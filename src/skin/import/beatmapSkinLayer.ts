@@ -1,7 +1,11 @@
 // 谱面自带素材层——官方 `LegacyBeatmapSkin` 语义：同一份 `.osz` 归档根目录下与 `.osu` 并排放着的
 // 贴图文件（含内嵌贴图），加上 `.osu` 本身 `[Colours]` 段解析出的连击色。复用 `LegacySkinLayer`
-// 的文件探测逻辑（basename 索引 + `@2x`/扩展名探测）——这正是"谱面自带贴图覆盖"与"玩家 `.osk`
+// 的文件探测逻辑（`@2x`/扩展名探测）——这正是"谱面自带贴图覆盖"与"玩家 `.osk`
 // 导入"结构上是同一件事，只是文件表来源不同"这条设计意图的落地。
+//
+// 48t：谱面层按**完整相对路径**索引文件（`fileIndex: 'path'`，大小写不敏感、分隔符统一为 `/`），不是玩家 `.osk` 层那种「小写文件名、忽略目录」：
+// 官方 `LegacyBeatmapSkin` 的文件查找走 `RealmBackedResourceStore`（`RealmBackedResourceStore.cs:48-72`，键 = 完整相对路径小写）。
+// 元素名 `hitcircle` 只命中根目录的 `hitcircle.png`；`sb/hitcircle.png` 不是谱面皮肤元素，故事板以精灵路径 `sb/hitcircle` 问时才命中它。
 //
 // 关键区别（已在官方源码核实，见 `LegacySkinLayer.ts` 与 `39-skin-import.md` 报告）：
 // `LegacyBeatmapSkin.cs:40` 显式把 `Configuration.AllowDefaultComboColoursFallback` 设成 `false`——
@@ -60,5 +64,5 @@ export function buildBeatmapSkinLayer(archive: BeatmapArchive, beatmap: Beatmap)
   const ini = iniText !== null ? parseSkinIni(iniText, { onWarning: () => {} }) : null
   const comboColours = resolveComboColours(withOpaqueAlpha(beatmap.comboColours), false)
 
-  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, allowManiaConfigLookups: false, allowVersionLookups: false })
+  return new LegacySkinLayer({ files: archive.files, ini, comboColours, allowHighResolutionSprites: false, allowManiaConfigLookups: false, allowVersionLookups: false, fileIndex: 'path' })
 }

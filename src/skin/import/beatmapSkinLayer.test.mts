@@ -74,6 +74,50 @@ test('buildBeatmapSkinLayer：谱面内嵌贴图（与 .osu 并排的文件）�
   assert.ok(url && url.startsWith('data:image/png;base64,'))
 })
 
+// 48t：谱面皮肤层按完整相对路径找文件（大小写不敏感，分隔符统一为 `/`），不是「小写文件名、忽略目录」。
+// 官方 `LegacyBeatmapSkin` 的文件查找走 `RealmBackedResourceStore`（`RealmBackedResourceStore.cs:48-72`，键 = 完整相对路径小写）。
+// 元素名 `hitcircle` 只命中归档根目录的 `hitcircle.png`；故事板 `UseSkinSprites` 以精灵路径 `sb/x` 去问时命中 `sb/x.png`。
+
+function decodeDataUri(uri: string): string {
+  return Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64').toString('utf8')
+}
+
+test('buildBeatmapSkinLayer（48t）：只有 SB/hitcircle.png 时元素名 hitcircle 查不到；根目录有 HitCircle.PNG 时命中；sb/x 命中 SB/x.png', () => {
+  const beatmap = parseBeatmap(MINIMAL_OSU_NO_COLOURS, { onWarning: () => {} })
+
+  const onlySub = buildBeatmapSkinLayer(archiveWith({ 'diff.osu': MINIMAL_OSU_NO_COLOURS, 'SB/hitcircle.png': 'sub-bytes', 'SB/x.png': 'sub-x' }), beatmap)
+  assert.equal(onlySub.getTextureUrl('hitcircle'), null, '子目录里的同名图不是谱面皮肤元素')
+  assert.equal(decodeDataUri(onlySub.getTextureUrl('sb/x')!), 'sub-x', '精灵路径 sb/x 命中归档里的 SB/x.png')
+  assert.equal(decodeDataUri(onlySub.getTextureUrl('SB/hitcircle')!), 'sub-bytes', '带目录的路径照样能命中那张子目录里的图')
+
+  const withRoot = buildBeatmapSkinLayer(archiveWith({ 'diff.osu': MINIMAL_OSU_NO_COLOURS, 'HitCircle.PNG': 'root-bytes', 'SB/hitcircle.png': 'sub-bytes' }), beatmap)
+  assert.equal(decodeDataUri(withRoot.getTextureUrl('hitcircle')!), 'root-bytes', '根目录的 HitCircle.PNG 大小写不敏感地命中')
+})
+
+test('buildBeatmapSkinLayer（48t）：根目录与 sb/ 下各有一张字节不同的 hit300.png：元素名 hit300 取根目录那张，精灵路径 sb/hit300 取子目录那张', () => {
+  const beatmap = parseBeatmap(MINIMAL_OSU_NO_COLOURS, { onWarning: () => {} })
+  // 子目录那张排在前面：旧的「小写文件名、重名先到先得」会让它盖住根目录的。
+  const archive = archiveWith({ 'diff.osu': MINIMAL_OSU_NO_COLOURS, 'sb/hit300.png': 'sub-hit300', 'hit300.png': 'root-hit300' })
+  const layer = buildBeatmapSkinLayer(archive, beatmap)
+  assert.equal(decodeDataUri(layer.getTextureUrl('hit300')!), 'root-hit300')
+  assert.equal(decodeDataUri(layer.getTextureUrl('sb/hit300')!), 'sub-hit300')
+})
+
+test('buildBeatmapSkinLayer（48t）：归档条目用反斜杠分隔（Windows 打的包）时同样按 / 匹配', () => {
+  const beatmap = parseBeatmap(MINIMAL_OSU_NO_COLOURS, { onWarning: () => {} })
+  const layer = buildBeatmapSkinLayer(archiveWith({ 'diff.osu': MINIMAL_OSU_NO_COLOURS, 'SB\\Bg.png': 'bg-bytes' }), beatmap)
+  assert.equal(decodeDataUri(layer.getTextureUrl('sb/bg')!), 'bg-bytes')
+  assert.equal(layer.getTextureUrl('bg'), null)
+})
+
+test('玩家 .osk 皮肤层的匹配方式不变（48t）：压缩包多包一层目录时仍按文件名命中，目录里的同名图先到先得', () => {
+  const result = loadOsk(zipSync({ 'My Skin/HitCircle.png': new TextEncoder().encode('wrapped-circle'), 'My Skin/sb/x.png': new TextEncoder().encode('wrapped-x') }))
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(decodeDataUri(result.skin.getTextureUrl('hitcircle')!), 'wrapped-circle')
+  assert.equal(decodeDataUri(result.skin.getTextureUrl('x')!), 'wrapped-x', '玩家层仍是文件名索引（带目录的名字另说，不在 48t 范围）')
+})
+
 test('buildBeatmapSkinLayer：不探测 @2x 高清变体（官方 LegacyBeatmapSkin.AllowHighResolutionSprites=false，"matches stable"）', () => {
   const beatmap = parseBeatmap(MINIMAL_OSU_NO_COLOURS, { onWarning: () => {} })
   const archive = archiveWith({

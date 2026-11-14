@@ -82,6 +82,11 @@ export interface LegacySkinLayerOptions {
    *  会先问它，盖掉玩家皮肤的版本（D339）。其余键照常读。默认 `true`（`.osk` 导入层不传，行为不变），
    *  `buildBeatmapSkinLayer` 显式传 `false`。 */
   allowVersionLookups?: boolean
+  /** 文件表怎么建索引（48t）。`'basename'`（缺省，`.osk` 玩家皮肤层）：按小写文件名、忽略目录，撞名先到先得——社区 `.osk` 常见「压缩包里包一层文件夹」，素材仍要找得到。
+   *  `'path'`（谱面自带素材层）：按完整相对路径，大小写不敏感，分隔符统一为 `/`，撞名后到的覆盖先到的——官方 `LegacyBeatmapSkin` 的文件查找走
+   *  `RealmBackedResourceStore`（`RealmBackedResourceStore.cs:48-72`，键 = 完整相对路径小写，`initialiseFileCache` 逐个 `dictionary[key] = …` 后写的赢）。
+   *  元素名 `hitcircle` 因此只命中根目录的 `hitcircle.png`，不命中 `sb/hitcircle.png`；以路径 `sb/x` 去问才命中 `sb/x.png`。 */
+  fileIndex?: 'basename' | 'path'
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
    *  （allowManiaConfigLookups 为真时，查不到对应 Keys 的段会现造官方旧版默认配置，见 getConfig；为假时恒返回 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
@@ -105,7 +110,8 @@ interface FileHit {
 }
 
 export class LegacySkinLayer {
-  #byBasename: Map<string, Uint8Array>
+  /** 文件索引：键是小写后的文件名（`fileIndex: 'basename'`）或完整相对路径（`'path'`），值是原始字节。 */
+  #files: Map<string, Uint8Array>
   #ini: LegacySkinConfig | null
   #comboColours: readonly LegacyColour[] | null
   #allowHighResolutionSprites: boolean
@@ -128,14 +134,19 @@ export class LegacySkinLayer {
   #layoutCache = new Map<SkinnableContainer, SkinLayoutInfo | null>()
 
   constructor(options: LegacySkinLayerOptions) {
-    // 按小写 basename 索引（忽略路径）——社区 `.osk` 常见的"压缩包里包一层文件夹"场景下，
-    // 素材仍然应该被找到；谱面自带素材本来就都在归档根目录，basename 索引对它同样成立。
-    // 撞名时先到先得（Map 迭代顺序 = 插入顺序），这是一个已知的简化,不逐一去重排序。
-    this.#byBasename = new Map()
+    // 玩家 `.osk` 层（`fileIndex` 缺省 `'basename'`）：按小写 basename 索引（忽略路径）——社区 `.osk` 常见的"压缩包里包一层文件夹"场景下，
+    // 素材仍然应该被找到。撞名时先到先得（Map 迭代顺序 = 插入顺序），这是一个已知的简化,不逐一去重排序。
+    // 谱面自带素材层（`'path'`，48t）：按完整相对路径索引，见 `LegacySkinLayerOptions.fileIndex`。
+    this.#files = new Map()
+    const byPath = options.fileIndex === 'path'
     for (const [path, bytes] of options.files) {
-      const basename = path.replace(/\\/g, '/').split('/').pop() ?? path
-      const key = basename.toLowerCase()
-      if (!this.#byBasename.has(key)) this.#byBasename.set(key, bytes)
+      const standardised = path.replace(/\\/g, '/')
+      if (byPath) {
+        this.#files.set(standardised.toLowerCase(), bytes)
+        continue
+      }
+      const key = (standardised.split('/').pop() ?? path).toLowerCase()
+      if (!this.#files.has(key)) this.#files.set(key, bytes)
     }
     this.#ini = options.ini
     this.#comboColours = options.comboColours
@@ -197,7 +208,7 @@ export class LegacySkinLayer {
     const suffixes = this.#allowHighResolutionSprites ? [{ suffix: '@2x', scale: 2 }, { suffix: '', scale: 1 }] : [{ suffix: '', scale: 1 }]
     for (const { suffix, scale } of suffixes) {
       for (const ext of IMAGE_EXTENSIONS) {
-        const bytes = this.#byBasename.get(`${base}${suffix}.${ext}`.toLowerCase())
+        const bytes = this.#files.get(`${base}${suffix}.${ext}`.toLowerCase())
         if (bytes) return { bytes, extension: ext, scale, loadName: `${base}${suffix}` }
       }
     }
@@ -247,7 +258,7 @@ export class LegacySkinLayer {
   getLayout(container: SkinnableContainer): SkinLayoutInfo | null {
     const cached = this.#layoutCache.get(container)
     if (cached !== undefined) return cached
-    const bytes = this.#byBasename.get(layoutFileName(container).toLowerCase())
+    const bytes = this.#files.get(layoutFileName(container).toLowerCase())
     const layout = bytes === undefined ? null : parseSkinLayoutInfo(new TextDecoder('utf-8').decode(bytes), container, KNOWN_RULESET_SHORT_NAMES)
     this.#layoutCache.set(container, layout)
     return layout
@@ -267,7 +278,7 @@ export class LegacySkinLayer {
     for (const candidate of candidates) {
       const base = candidate.trim().toLowerCase()
       for (const ext of SAMPLE_EXTENSIONS) {
-        const bytes = this.#byBasename.get(`${base}.${ext}`)
+        const bytes = this.#files.get(`${base}.${ext}`)
         if (bytes) {
           url = bytesToDataUri(bytes, audioMimeForExtension(ext))
           break
