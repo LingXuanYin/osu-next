@@ -156,6 +156,49 @@ test('静音时图标字号 = 12 × s1', async ({ page }) => {
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
+// 光晕半径（票面「已知偏离」一条：MAX 光晕、进度弧光晕、选中发光的半径同样按 s1；选中发光官方半径 10，`VolumeMeter.cs:196-201`）。
+// 本仓三处自绘光晕的 CSS 半径（单位数）：选中发光 box-shadow 模糊 10、扩散 2；MAX 进度弧 drop-shadow 模糊 4；MAX 数值 text-shadow 模糊 8。
+// 先红：这三处若仍是固定 px，1920×1080（s1 = 1.406）下分别读到 10 / 4 / 8 px，期望 14.06 / 5.63 / 11.25 px；390×844（s1 = 0.381）下期望 3.81 / 1.52 / 3.05 px。
+for (const vp of [{ width: 1920, height: 1080 }, NARROW]) {
+  test(`光晕半径 = 单位数 × s1：${label(vp)} 下选中发光、MAX 进度弧、MAX 数值`, async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await page.setViewportSize(vp)
+    await gotoSongSelect(page)
+    await setViewport(page, vp)
+    await showOverlay(page)
+    const s1 = s1Of(vp)
+
+    // 主音量滚到 MAX（条上滚轮，每格 +1 级并加速）；鼠标停在 Master 圆盘上，它同时是选中的那一条。
+    const box = await page.getByTestId('volume-meter-dial-master').boundingBox()
+    if (!box) throw new Error('Master 圆盘没有包围盒')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.3)
+    for (let i = 0; i < 80 && (await page.getByTestId('volume-meter-master').getAttribute('data-value')) !== 'MAX'; i++) {
+      await page.mouse.wheel(0, -100)
+      await page.waitForTimeout(30)
+    }
+    await expect(page.getByTestId('volume-meter-master')).toHaveAttribute('data-value', 'MAX')
+
+    /** 计算样式里最后一段形如「… <模糊>px [<扩散>px]」的长度（逗号分隔的多重阴影只取第一重）。 */
+    const lengths = (v: string): number[] => (v.split(/\)\s*,\s*/)[0]!.match(/-?[\d.]+px/g) ?? []).map(parseFloat)
+    // 选中发光的 box-shadow 有 500 ms 的过渡，视口刚变过时也在重新补间：轮询到稳定值。computed 值形如「<色> 0px 0px <模糊>px <扩散>px」。
+    await expect
+      .poll(
+        async () => {
+          const shadow = await page.getByTestId('volume-meter-dial-master').evaluate((el) => getComputedStyle(el).boxShadow)
+          const [, , blur = NaN, spread = NaN] = lengths(shadow)
+          return Math.abs(blur - 10 * s1) <= TOL / 2 && Math.abs(spread - 2 * s1) <= TOL / 2
+        },
+        { message: `${label(vp)}：选中发光 box-shadow 模糊 10·s1 = ${(10 * s1).toFixed(2)}、扩散 2·s1 = ${(2 * s1).toFixed(2)}`, timeout: 5000 },
+      )
+      .toBe(true)
+    const read = async (selector: string, prop: 'filter' | 'textShadow'): Promise<number> =>
+      page.locator(selector).evaluate((el, p) => getComputedStyle(el)[p as 'filter' | 'textShadow'], prop).then((v) => lengths(v)[2] ?? NaN)
+    expect(Math.abs((await read('[data-testid="volume-meter-master"] .vm-fill-max', 'filter')) - 4 * s1), 'MAX 进度弧 drop-shadow 模糊半径').toBeLessThanOrEqual(TOL / 2)
+    expect(Math.abs((await read('[data-testid="volume-meter-value-master"].vm-value-max', 'textShadow')) - 8 * s1), 'MAX 数值 text-shadow 模糊半径').toBeLessThanOrEqual(TOL / 2)
+    expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+  })
+}
+
 /** 主音量条上读到的整数（`data-value`：0–99 是数字，≥ 99.5% 是 MAX）。 */
 async function masterPercent(page: Page): Promise<number> {
   const text = await page.getByTestId('volume-meter-master').getAttribute('data-value')
