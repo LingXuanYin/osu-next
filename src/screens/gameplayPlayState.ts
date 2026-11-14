@@ -54,6 +54,8 @@
 //     （沿用 21 号票原有的"三者共用一个暂停请求"决策，只在 resultsPending 这一格拆开）。
 //   - 37c：尾声跳过按钮接入后，`complete` 事件带 `withDelay: false` 就是官方 `Player.cs:516` 的 skip 分支
 //     `progressToResults(false)`（不排延迟，直接 `finished`）。
+//   - 48a：通关之后、等故事板尾声的那段窗口（尾声按钮在场）状态仍是 `playing` / `replayPaused`，由输入 `awaitingOutro` 标出：官方此时已 `HasPassed`，
+//     返回键与快速退出立即结算、失焦不响应（出处见 `PlayStateTransitionInput.awaitingOutro`）。
 
 // 21b-1 号票（失败层与失败后的流程）：失败演出结束不再进结算，改进 `failed`——失败层（官方 `FailOverlay`，
 // 与暂停层共用 `GameplayMenuOverlay`）露出，时钟停住（`onFailComplete`，`Player.cs:1020-1025`：`Stop()`、
@@ -176,6 +178,11 @@ export interface PlayStateTransitionInput {
    *  `src/mods/failMods.ts` 的 `restartOnFail()` 算出；只在 `state==='playing'` 且 `event.type==='fail'` 时读取。
    *  为真：失败不演出，直接进 `restarting`（见文件头 22e-2b 段）；为假：照旧进 `failing`。 */
   readonly restartOnFail: boolean
+  /** 48a：已通关、在等故事板尾声放完（尾声跳过按钮在场，`Gameplay.svelte` 按 `decideOutro` 的 `overlay` 挂的那个按钮）。缺省为假。
+   *  官方这时已经 `HasPassed = true`、`ValidForResume = false`（`Player.cs:833`、`:837`），只是还没排结算（`:839-847`），所以：
+   *  返回键 / 暂停键与快速退出都落到 `PerformExit` 的 `HasPassed` 分支立即结算（`:642-666` → `:684-688`），失焦不响应（`:569`）。实况与观看相同。
+   *  只在 `requestPause` 与 `quickExit` 时读取。 */
+  readonly awaitingOutro?: boolean
 }
 
 export interface PlayStateTransitionResult {
@@ -230,6 +237,11 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       return { state: 'failed', effects: ['pauseClock', 'showFailMenu'] }
 
     case 'requestPause':
+      if (input.awaitingOutro === true && (state === 'playing' || state === 'replayPaused')) {
+        // 48a：通关等尾声（见 `awaitingOutro`）：不能暂停；返回键立即结算（不经 `resultsPending`，`progressToResults(false)` 不带延迟），失焦什么都不做。
+        if (event.source === 'focus') return NO_OP(state)
+        return { state: 'finished', effects: ['finishRun'] }
+      }
       if (watching && state !== 'resultsPending') {
         // 27：回放不支持暂停（`Player.cs:1054-1060`）。失焦什么都不做（`:567-569`）；Esc 直接退出（`:642-666` → `:668-700`）。
         // 已通关的那一格不在这里：与实况同一条（下面 `resultsPending` 分支）。
@@ -305,6 +317,8 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       // 官方 `PerformExit(skipTransition: true)`：HasPassed 时与 Esc 同样强推结算（`:681-685`）；否则直接退出，不要求先过暂停层。
       if (state === 'resultsPending') return { state: 'finished', effects: ['cancelScheduledResults', 'finishRun'] }
       if (state === 'loading' || state === 'restarting' || state === 'finished') return NO_OP(state)
+      // 48a：通关等尾声时同样是 `HasPassed` 分支（还没排结算，所以没有要撤的）。
+      if (input.awaitingOutro === true && (state === 'playing' || state === 'replayPaused')) return { state: 'finished', effects: ['finishRun'] }
       return { state: 'finished', effects: ['quitRun'] }
 
     default: {

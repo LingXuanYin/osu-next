@@ -32,7 +32,16 @@ export interface GameplayVisualInput {
   readonly replacesBackground: boolean
   /** 官方 `DimmableStoryboard.storyboardMustAlwaysBePresent`（`storyboardQueries.ts`）。 */
   readonly storyboardMustAlwaysBePresent: boolean
+  /** 47s：Cinema 开着（`ModCinema.ApplyToPlayer`，`ModCinema.cs:45-46`：背景与故事板都 `IgnoreUserSettings = true`）。只在游玩相位有意义：官方在 `Player.OnEntering`
+   *  里、背景的 `BlurAmount = 0` 与同名背景的绑定之后才设（`Player.cs:1127-1149`），所以同名背景照样生效。缺省关。 */
+  readonly cinema?: boolean
 }
+
+/** 47s：Cinema 时背景的压暗（背景的 `DimWhenUserSettingsIgnored`）。官方选歌页把它写成 0.1（`SongSelect.cs:846`），进过渡屏与游玩时 `BackgroundScreenStack.Push`
+ *  见到同一张谱面的背景就丢掉新实例、沿用旧的（`BackgroundScreenStack.cs:33-34`，`BackgroundScreenBeatmap.cs:120-125` 的 `Equals`），这个值随实例带进游玩。
+ *  Autoplay 观看只从选歌页进，所以 Cinema 期间官方背景的压暗是它。故事板那一份没有人写，是 `Bindable<float>` 的默认 0。
+ *  （加载相位同一个值本仓取 0，是 `backgroundVisuals.ts` 头注释写明的既有偏离，这里不动它。） */
+export const CINEMA_BACKDROP_DIM = 0.1
 
 /** 形状与 `GameplayScene.ProductVisual` 相同（`engine/` 的类型，这里不 import，免得 `screens/background/` 反向依赖引擎层）。 */
 export interface GameplayVisualTargets {
@@ -47,6 +56,11 @@ export interface GameplayVisualTargets {
 }
 
 export function gameplayVisualTargets(input: GameplayVisualInput): GameplayVisualTargets {
+  if (input.cinema === true && input.phase === 'playing') {
+    // `DimmableBackground.DimLevel`（`BackgroundScreenBeatmap.cs:187-196`）：忽略用户设置时同名背景照样取 1，否则取 `DimWhenUserSettingsIgnored`；
+    // 模糊只剩 `BlurAmount`（`:166-168`，游玩里是 0）；故事板 `DimLevel = DimWhenUserSettingsIgnored = 0`，`ShowDimContent` 恒真（`DimmableStoryboard.cs:91`）。
+    return { backdropDim: input.replacesBackground ? 1 : CINEMA_BACKDROP_DIM, blurSigma: 0, storyboardDim: 0, storyboardShown: true }
+  }
   const base = computeBackgroundVisual(input.phase, input.userDim, input.userBlur)
   const ignoreUserSettings = input.phase === 'loading'
   const storyboardDim = effectiveDim({
