@@ -183,10 +183,10 @@
   aria-label={t(ShellStrings.volumeTitle)}
   inert={!visible}
 >
-  <div class="vo-backdrop" aria-hidden="true"></div>
+  <div class="vo-backdrop" data-testid="volume-backdrop" aria-hidden="true"></div>
   <!-- 悬停只用来暂停自动收起（官方 `VolumeOverlay.cs` 的 `OnHover` / `OnHoverLost`），本身不是控件，没有语义。 -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="vo-flow" onpointerenter={() => controller.hoverEnter(performance.now())} onpointerleave={() => controller.hoverLeave(performance.now())}>
+  <div class="vo-flow" data-testid="volume-flow" onpointerenter={() => controller.hoverEnter(performance.now())} onpointerleave={() => controller.hoverLeave(performance.now())}>
     {#each VOLUME_METER_ORDER as id (id)}
       {@const meter = METERS[id]}
       {@const volume = snapshot.volume[id]}
@@ -212,7 +212,7 @@
         onpointerup={onMeterPointerUp}
         onpointercancel={onMeterPointerUp}
       >
-        <div class="vm-dial">
+        <div class="vm-dial" data-testid="volume-meter-dial-{id}">
           <svg class="vm-ring" viewBox="0 0 100 100" aria-hidden="true">
             <circle class="vm-track" cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={TRACK_ARC} />
             <circle class="vm-fill" class:vm-fill-max={isMax} cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={arcOf(shown[id])} />
