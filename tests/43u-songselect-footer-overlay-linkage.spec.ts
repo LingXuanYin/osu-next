@@ -289,7 +289,7 @@ test.describe('43u LINK：Mods 浮层与页脚的联动', () => {
     expect(errors).toEqual([])
   })
 
-  test('LINK-HUE：页脚背景与按钮发光色在浮层打开时 150 ms OutQuint 换成浮层色相，关闭时 150 ms 换回', async ({ page }) => {
+  test('LINK-HUE：页脚背景在浮层打开时 150 ms OutQuint 换成浮层色相，关闭时 150 ms 换回；按钮发光色不随色相变（49l）', async ({ page }) => {
     const errors = collectPageErrors(page)
     await songSelectWith(page, 'osu')
     const closedColours = await footerColours(page)
@@ -299,17 +299,17 @@ test.describe('43u LINK：Mods 浮层与页脚的联动', () => {
     const bg = pick(recs, 'song-select-footer', 'background-color')
     expect(bg.duration, '页脚背景换色 150 ms').toBe(150)
     expect(bg.easing).toBe(OUT_QUINT)
-    const glow = pick(recs, 'song-select-footer', '--ss-footer-glow-colour')
-    expect(glow.duration, '按钮发光色换色 150 ms').toBe(150)
-    expect(glow.easing).toBe(OUT_QUINT)
+    // 49l：发光层取按钮自己的强调色（`ScreenFooterButton.cs:255` 的 `buttonAccentColour`），与 `colourProvider` 无关：没有换色过渡，值也不变。
+    // 打开前后逐帧读发光层的专门用例在 `49l-footer-glow-fixed.spec.ts`。
+    expect(recs.filter((r) => r.property === '--ss-footer-glow-colour'), '发光色没有过渡').toEqual([])
     const openColours = await footerColours(page)
     expect(openColours.bg, '浮层开着时页脚背景换成浮层色相').not.toBe(closedColours.bg)
-    expect(openColours.glow, '浮层开着时发光色换成浮层色相').not.toBe(closedColours.glow)
+    expect(openColours.glow, '浮层开着时发光色仍是强调色').toBe(closedColours.glow)
 
     await closeModsRecorded(page)
     const back = await records(page)
     expect(pick(back, 'song-select-footer', 'background-color').duration, '背景换回 150 ms').toBe(150)
-    expect(pick(back, 'song-select-footer', '--ss-footer-glow-colour').duration, '发光色换回 150 ms').toBe(150)
+    expect(back.filter((r) => r.property === '--ss-footer-glow-colour'), '发光色没有过渡（关闭）').toEqual([])
     expect(await footerColours(page), '关闭后页脚换回默认色相').toEqual(closedColours)
     expect(errors).toEqual([])
   })
