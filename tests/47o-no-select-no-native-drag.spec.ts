@@ -115,12 +115,26 @@ test('T1 设置抽屉标题、选歌页集合面板、主菜单按钮的文字�
   await page.getByTestId('settings-close').click()
   await expect(page.getByTestId('settings-screen')).not.toBeVisible()
 
-  // 主菜单：按「首页」回去，点 logo 展开，在「开始游玩」按钮的文字上做同样的手势。
+  // 主菜单：按「首页」回去，在「开始游玩」按钮的文字上做同样的手势。
+  // 49x 之后从别的屏返回主菜单就是 TopLevel（官方 `MainMenu.cs:278-297` resuming），按钮已经展开：不再点 logo
+  // （TopLevel 上点 logo 就是触发「开始游玩」，`ButtonSystem.cs:390-404`），等进场（364 ms）走完、按钮停稳再量。
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
-  await page.getByTestId('menu-logo').click()
+  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
   const play = page.getByTestId('menu-button-play')
   await expect(play).toBeVisible()
+  let lastBox: { x: number; y: number; width: number } | null = null
+  await expect
+    .poll(
+      async () => {
+        const box = await play.boundingBox()
+        const steady = box !== null && lastBox !== null && Math.abs(box.x - lastBox.x) < 0.01 && Math.abs(box.y - lastBox.y) < 0.01 && Math.abs(box.width - lastBox.width) < 0.01
+        lastBox = box
+        return steady
+      },
+      { timeout: 8000, intervals: [150], message: '「开始游玩」按钮停稳（进场与展开都走完）' },
+    )
+    .toBe(true)
   await expectNoSelectionFrom(page, play, '主菜单按钮')
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
