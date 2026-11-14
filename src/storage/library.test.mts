@@ -106,6 +106,58 @@ test('reconcileLibrary: raw 已经没有对应条目的孤儿 meta 被清理', a
   assert.equal(await store.meta.get('orphan'), undefined)
 })
 
+// 49t：导入是「先写 raw、再写 meta」，两个库之间没有事务。reconcile 的两次读之间若恰好有一次导入，
+// 新 meta 必须不被当成孤儿清掉。注入点放在两次读里先完成的那一次之后（两个 store 共用一个只触发一次的开关），
+// 所以不论读序如何，导入都落在两次读之间。
+test('reconcileLibrary: 两次读之间导入写入新谱面集（先写 raw 再写 meta），新 meta 不被当孤儿清掉（49t）', async () => {
+  const rawKv = memoryStore<StoredBeatmapSet>()
+  const metaKv = memoryStore<StoredBeatmapSetMeta>()
+  let injected = false
+  const importBetweenReads = async (): Promise<void> => {
+    if (injected) return
+    injected = true
+    const incoming = rawSet('incoming', 'set-i', osuBytes('Insane'))
+    await rawKv.set('incoming', incoming)
+    const archive = await loadOszNarrow(incoming.data)
+    await metaKv.set('incoming', {
+      id: 'incoming',
+      addedAt: incoming.addedAt,
+      filename: incoming.filename,
+      contentHash: computeSetContentHash(archive),
+      sets: buildStoredDifficultyMetas(archive),
+    })
+  }
+  const store = createLibraryStore(
+    withImportBetweenReads(rawKv, importBetweenReads),
+    withImportBetweenReads(metaKv, importBetweenReads),
+  )
+
+  const result = await reconcileLibrary(store)
+
+  assert.equal(injected, true, '导入必须确实落在 reconcile 的两次读之间')
+  assert.deepEqual(result.pruned, [], '刚导入的谱面集不是孤儿，不能进 pruned')
+  assert.deepEqual(result.failed, [])
+  assert.ok(await store.meta.get('incoming'), '导入写下的 meta 必须还在')
+})
+
+function withImportBetweenReads<T>(inner: KvStore<T>, importBetweenReads: () => Promise<void>): KvStore<T> {
+  return {
+    get: inner.get,
+    set: inner.set,
+    del: inner.del,
+    keys: async () => {
+      const keys = await inner.keys()
+      await importBetweenReads()
+      return keys
+    },
+    values: async () => {
+      const values = await inner.values()
+      await importBetweenReads()
+      return values
+    },
+  }
+}
+
 test('reconcileLibrary: 已经一致的条目不受影响，一次调用能同时处理缺失与多余', async () => {
   const store = createLibraryStore(memoryStore(), memoryStore())
 

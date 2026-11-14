@@ -1,6 +1,6 @@
 # 50g：设置持久化防抖 300 ms，官方 100 ms 且退出时同步保存：300 ms 内刷新 / 关页丢改动
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：设置
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -61,3 +61,5 @@
 - 保证刷新或关页时 IndexedDB 事务一定落盘：这由浏览器决定，不写依赖它的端到端。
 - localStorage 同步镜像。
 - 改存储层。
+
+- 2026-11-14 leader 关票：并入集成分支 `b1258d8d`。设置写入防抖 100 ms（ConfigManager.cs:354-362），visibilitychange(hidden) / pagehide 时立即写出待写的键；先红 5/24。「关页即不丢」只能缓解：39b:666 实测 pagehide 里的写入有时不提交，刷新前仍须等写回落盘。有意偏离：官方 Dispose 整份保存，本仓只写待写的键。报告同 c-unit.md。
