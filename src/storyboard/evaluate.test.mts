@@ -124,6 +124,20 @@ test('evaluate: isLayerVisible follows Fail/Pass semantics', () => {
   assert.equal(isLayerVisible(foreground, false), true)
 })
 
+/** 值相同、读 `startTime` 时计数的命令列表：二分查找只读这个字段，读数就是它的复杂度。 */
+function withStartTimeReadCounter<T>(list: readonly Command<T>[], counter: { reads: number }): Command<T>[] {
+  return list.map((c) => ({
+    easing: c.easing,
+    get startTime() {
+      counter.reads++
+      return c.startTime
+    },
+    endTime: c.endTime,
+    startValue: c.startValue,
+    endValue: c.endValue,
+  }))
+}
+
 test('evaluate: binary search does not degrade near the end of a long command timeline (perf/complexity smoke test)', () => {
   const N = 20000
   const lines = ['Sprite,Foreground,TopLeft,"a.png",0,0']
@@ -131,17 +145,20 @@ test('evaluate: binary search does not degrade near the end of a long command ti
   const sprite = firstSprite(osuWithEvents(lines.join('\n')))
   const compiled = compiledFor(sprite)
 
-  const early = performance.now()
-  for (let i = 0; i < 500; i++) evaluateElementAt(compiled, 100 + (i % 50), sprite.initialPosition)
-  const earlyMs = performance.now() - early
-
-  const late = performance.now()
-  for (let i = 0; i < 500; i++) evaluateElementAt(compiled, N * 10 - 100 + (i % 50), sprite.initialPosition)
-  const lateMs = performance.now() - late
-
-  // O(log n) 二分查找：查询时间轴末尾不该比查询开头慢一个数量级——归档的线性前缀扫描在这里
-  // 会明显偏慢（`N`=20000 时通常慢上百倍）。给足够宽松的容差（10x）避免 CI 抖动误报。
-  assert.ok(lateMs < earlyMs * 10 + 5, `late query (${lateMs}ms) should not be far slower than early query (${earlyMs}ms)`)
+  // 用读取次数代替墙钟（全程不读任何时钟，负载再高结果也只取决于算法）：一次求值读 startTime 的次数
+  // 应为 O(log N)，上限 4·⌈log₂N⌉。线性前缀扫描在时间轴末尾要读约 N 次，一定超出上限。
+  const counter = { reads: 0 }
+  const counted: CompiledCommandGroup = { ...compiled, alpha: withStartTimeReadCounter(compiled.alpha, counter) }
+  const readsAt = (t: number): number => {
+    counter.reads = 0
+    evaluateElementAt(counted, t, sprite.initialPosition)
+    return counter.reads
+  }
+  const bound = 4 * Math.ceil(Math.log2(N))
+  const earlyReads = readsAt(100)
+  const lateReads = readsAt(N * 10 - 100)
+  assert.ok(earlyReads <= bound, `early query read startTime ${earlyReads} times, bound ${bound}`)
+  assert.ok(lateReads <= bound, `late query read startTime ${lateReads} times, bound ${bound} (a linear prefix scan reads ~${N})`)
 })
 
 test('evaluate: numeric command list is well-formed input for the binary search helper (sanity on Command<T> shape)', () => {

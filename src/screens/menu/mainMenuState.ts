@@ -40,6 +40,15 @@ export interface MenuStateMachine {
 export const INITIAL_MENU_STATE: MenuStateMachine = { stage: 'initial', lastInteractionMs: 0 }
 
 /**
+ * 主菜单挂载时的起始状态（49x）。官方 `MainMenu.LogoArriving(logo, resuming)`（`MainMenu.cs:289-291`）：`resuming`（从任何屏返回）时 `Buttons.State = TopLevel`；
+ * 第一次到达（Intro 之后，`OnEntering`）不是 resuming，按钮系统停在 Initial。闲置收起（6000 ms，`checkIdleCollapse`）从到达这一刻起算。
+ * `resuming` 由调用方给：本仓主菜单每次进入都是重新挂载，「是不是返回」是 `menuSounds.ts` 的 `mainMenuEntry.arrive()`。
+ */
+export function initialMenuState(resuming: boolean, nowMs: number): MenuStateMachine {
+  return resuming ? { stage: 'topLevel', lastInteractionMs: nowMs } : INITIAL_MENU_STATE
+}
+
+/**
  * 点击 logo 或按 Enter/Space 激活。修复轮 1（leader 裁定 2026-09-23 item 1，撤回此前"再点 logo 收起"
  * 的裁剪）：票面那句"再次点击logo收起"是票面本身写错了，不是本项目对两态模型的真实裁定——官方
  * `ButtonSystem.cs` 的 `onOsuLogo()`（`git show pinned-b11b274d:osu.Game/Screens/Menu/

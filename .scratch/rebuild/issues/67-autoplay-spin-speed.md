@@ -1,6 +1,6 @@
 # 67：osu! autoplay 转盘转速照官方 0.05 rad/ms（约 477 rpm）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：osu! 回放 / autoplay
 **来源**：收尾批次段 c-osu1（2026-11-14，47v 补做 autoplay 速率换算时）实现方回报；leader 核对官方后直接定为 ready-for-agent
@@ -45,3 +45,5 @@
 - [ ] `npm run check` 退出 0；22g 与 autoplay 相关 spec 不回归。
 
 **Out of scope:** 手转判定（47v 已做）；autoplay 的其他物件路径。
+
+- 2026-11-15 leader 关票：并入集成分支 `55132b9c`。autoplay 转盘角速度照官方 0.05 rad/ms，逐步取单精度（OsuAutoGenerator.cs:344-347），保留 47v 速率换算；改前一步 0.4189 rad。夹具 12 组（OD 10/5 × 1/3/5 秒 × 无 mod/HT/DT）bonus 数、判定、总分、rank 逐位不变，只有计入旋转与整圈数变（3 秒 8976°/24 圈 → 8571°/23 圈）。报告同 c-replay.md。范围外：起始角、转向、坐标公式与官方不同，开成 92。
