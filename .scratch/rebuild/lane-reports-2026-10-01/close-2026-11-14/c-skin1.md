@@ -57,7 +57,8 @@
 
 ## 合并与门禁终态
 
-- 交付前把集成分支并入过三次（`e92f3848`、`6e46cfc7`、`ce605eb0`），都与本段文件没有重叠（只有票面与 e2e 测试仪器 / helper，没有 `src/` 改动）。最终提交 `039e09a5`（并入 `ce605eb0` 后）在合并树上跑了完整 `npm run check`，结果见 `final-check-tail.txt`（末尾 20 行）。
+- 交付前把集成分支并入过四次（`e92f3848`、`6e46cfc7`、`ce605eb0`、`6eca6bbc`），都与本段文件没有重叠。前三次只有票面与 e2e 测试仪器 / helper；最后一次带来 c-vol 的音量浮层（`src/shell/VolumeOverlay.svelte`、`volumeControl.ts`），与皮肤 / 故事板无关。
+- 最终交付的合并提交 `d720d36e` 上的完整 `npm run check`：9277/9277，`check-exit=0`，末尾 20 行见 `final-check-tail.txt`。（此前并入 `ce605eb0` 后的 `039e09a5` 上同样 9276/9276。）
 - 上一节的两次远端 e2e 跑在并入 `e92f3848` 的 `18658d9f` 上。之后并入的 `f550dbc7`（c-ins5）与 `ce605eb0`（c-ins2）改了 `tests/helpers/gameplayReady.ts`（本段七个 spec 里五个 import 它），所以最终提交 `039e09a5` 上把同一份清单再投远端跑了一次（标签 `c-skin1-final-1`）：**71 passed、4 skipped、1 failed**，失败仍是同一条 `39e:508`（读到 68.4 ms，上限 53.4），其余与上一节相同。三次读数（48t 落地时 / 并入 `e92f3848` 后 / 最终提交）一致，没有因后两次并入引入新的红。
 
 ## 范围外发现（不新开票文件，交 leader 开票）
