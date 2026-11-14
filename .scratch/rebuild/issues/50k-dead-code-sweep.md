@@ -62,3 +62,7 @@ present。六项都仍在。
 **Out of scope:**
 - mania 从 catch 目录引用光晕烘焙函数：能用，不是死代码，挪位置是纯重构，不做。
 - 52 号票里的结构性重构。
+
+### leader 追加（2026-11-15）
+
+- c-ins3（47i）报回：设计令牌 `--surface-hover`（`src/app.css:1162`、`design/_tokens.css`，a425b409 上的行号）现在没有消费者；`src/app.css:1155` 的注释还写着旧消费点。并进本票的清单一起处理：先 `git grep` 确认没有消费者，再删令牌并改注释。
