@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import type { ManiaArgonReading, ManiaScrollReading, ManiaColumnReading } from './ManiaPlayfieldRenderer.ts'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { ManiaRuleset, type ManiaHoldState } from './ManiaRuleset.ts'
-import { createManiaRenderer, fakePng, installManiaStubs, readColumnsHook, settleTextures, stubRuleset, withManiaSkin } from './maniaRendererTestKit.mts'
+import { createManiaRenderer, fakePng, installComputedStyleStub, installManiaStubs, readColumnsHook, settleTextures, stubRuleset, withManiaSkin } from './maniaRendererTestKit.mts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 
@@ -105,8 +105,9 @@ test('竖屏单舞台（D397）：画布 600×1200 → 缩放 1200 / 614.4 = 1.9
   near(readArgon().stageTopY, 58.59375, '舞台上沿')
   near(readArgon().stageBottomY, 1141.40625, '舞台下沿')
   renderer.render(stubRuleset(8, 2), 1000)
-  // 双舞台：Minimum、1024×768 居中：缩放 min(600/1024, 1200/768) = 0.5859375，纵向偏移 375；判定线 375 + 628 × 0.5859375 = 743.
-  near(readArgon().hitLineY, 375 + 628 * 0.5859375, '双舞台的判定线')
+  // 双舞台：Minimum：缩放 min(600/1024, 1200/768) = 0.5859375，内容框照官方填满画布（48i）= 1024 × 2048，没有偏移；
+  // 判定线 = (2048 − 30 − 110) × 0.5859375 = 1117.96875。
+  near(readArgon().hitLineY, (2048 - 30 - 110) * 0.5859375, '双舞台的判定线')
 })
 
 // ---- 音符、长条、出场与离场 ----
@@ -282,15 +283,56 @@ test('长条（Up）：整体上下翻，头、尾的顶边在各自时刻上，
 
 test('长条按住：头钉在判定线上（628），高光颜色 = 槽位色 Lighten(0.2)（239 × 1.2 夹到 255、127 × 1.2 = 152.4 → 152、52 × 1.2 = 62.4 → 62）', async (t) => {
   const { renderer } = await setup(t)
+  installComputedStyleStub(t)
   const ruleset = rulesetOf('192,192,2250,128,0,2625:0:0:0:0:')
-  ;(ruleset.columnObjects[0] as ManiaHoldState).isHolding = true
-  // 按下沿在 2300；高光的循环对齐到下一个 160 ms 的倍数（2400），再过 40 ms 才开始升（`ArgonHoldNoteHittingLayer.cs:42-48`）。
+  // 48h：头要真的被命中（按下列 1），头才钉在判定线（官方 `DrawableHoldNote.cs:263` 的 `Head.IsHit`）；只置 isHolding 不够。
+  ruleset.advance(2240)
+  ruleset.applyInput({ column: 1, action: 'press', timeMs: 2250 })
+  assert.equal((ruleset.columnObjects[0] as ManiaHoldState).isHolding, true, '夹具前提：头命中、按住中')
+  // 渲染器第一次看到按住是 2300 这一帧，所以按下沿在 2300；高光的循环对齐到下一个 160 ms 的倍数（2400），再过 40 ms 才开始升（`ArgonHoldNoteHittingLayer.cs:42-48`）。
   renderer.render(ruleset, 2300)
   renderer.render(ruleset, 2440)
   const h = readScroll().holds[0]!
   near(h.headY, 628, '头钉在判定线上')
   assert.equal(h.highlight.visible, true)
   assert.equal(h.highlight.tint, 0xff983e)
+})
+
+// ---- 音符帽与音符身的四边形（48i (a)） ----
+// 帽与音符身是两张同尺寸的图叠在同一个矩形上。两张四边形若按同一条对角线剖成三角形、在同一批里先后画出，600×900、DPR 2（本机 --gpu）下
+// 帽在那条对角线上丢掉约 1/4 的采样点，露出一条音符身颜色的细线；帽水平镜像后两条对角线交叉、不再重合，线消失（证据见 48i 报告）。
+// 帽图左右对称，镜像不改画面：帽占的矩形必须与音符身完全相同。
+
+function sameRect(cap: { left: number; top: number; right: number; bottom: number }, x: number, width: number, top: number, bottom: number, label: string): void {
+  near(cap.left, x - width / 2, `${label}左`, 1e-6)
+  near(cap.right, x + width / 2, `${label}右`, 1e-6)
+  near(cap.top, top, `${label}上`, 1e-6)
+  near(cap.bottom, bottom, `${label}下`, 1e-6)
+}
+
+test('音符帽（Down / Up）：水平镜像（三角剖分的对角线与音符身交叉），占的矩形与音符身相同', async (t) => {
+  const { renderer } = await setup(t)
+  const ruleset = rulesetOf(TAP_COL0_AT_4000)
+  renderer.render(ruleset, 3000)
+  const down = readScroll().taps[0]!
+  assert.ok(down.cap, '内置外观的单点有帽')
+  assert.equal(down.cap.flipX, true, '帽的 x 缩放与音符身反号')
+  sameRect(down.cap, down.x, down.width, down.y - down.height, down.y, 'Down 帽')
+  setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
+  renderer.render(ruleset, 3000)
+  const up = readScroll().taps[0]!
+  assert.equal(up.cap!.flipX, true)
+  sameRect(up.cap!, up.x, up.width, up.y, up.y + up.height, 'Up 帽')
+})
+
+test('长条头帽：同样水平镜像，占的矩形与头相同', async (t) => {
+  const { renderer } = await setup(t)
+  const ruleset = rulesetOf('192,192,2250,128,0,2625:0:0:0:0:')
+  renderer.render(ruleset, 1500)
+  const h = readScroll().holds[0]!
+  assert.ok(h.headCap, '内置外观的长条头有帽')
+  assert.equal(h.headCap.flipX, true, '头帽的 x 缩放与头反号')
+  sameRect(h.headCap, h.x, h.width, h.headY - h.headHeight, h.headY, '头帽')
 })
 
 // ---- 小节线 ----

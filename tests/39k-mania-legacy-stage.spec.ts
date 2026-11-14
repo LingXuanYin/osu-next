@@ -149,24 +149,36 @@ test('上行：键位区贴舞台顶并翻转、舞台前景贴舞台顶、hint 
   expect(errors).toEqual([])
 })
 
-test('物件的竖直裁切（D412）：很长的长条身体画不到舞台上缘之外（高于 4:3 的窗口里舞台上方有留白）', async ({ page }) => {
+test('高于 4:3 的窗口（48i）：内容框照官方填满画布，旧版舞台从画布顶铺到画布底，物件裁切（D412）跟着舞台走，很长的长条身体一直画到画布顶，判定线跟着内容框底边走', async ({ page }) => {
   const errors = collectPageErrors(page)
-  // 竖屏单舞台（D397，20j）照官方用 Maximum 缩放、框跟着画布走，没有 4:3 的留白；所以取高于 4:3 但不是竖屏的窗口（宽高比 1.11）。
+  // 宽高比 1000 / 900 ≈ 1.11，在 1 与 4/3 之间：走 Minimum（D397 的 Maximum 只管竖屏单舞台）。官方 `ManiaPlayfieldAdjustmentContainer.cs:54-60` 与
+  // framework `DrawSizePreservingFillContainer.cs:44-70`：缩放 = min(W/1024, H/768)，内容框 = 画布 / 缩放，不留边。
+  // 改前（1024×768 的框居中、上下留边）舞台上方有约 75 px 的空白，舞台顶下不到画布顶；D412 原先的「舞台上缘之外没有身体」量的就是这段空白，
+  // 照官方它不存在了，裁切边就是画布边。物件裁切本身在内置外观上另有 20j 的像素对照（裁切边 [30, 738] 以上不变）。
   await page.setViewportSize({ width: 1000, height: 900 })
   const bodies = { 'mania-note1L.png': solid(40, 40, HOLD_BODY) }
-  // 长条 3000 到 12000：3600 时头早过了判定线、尾远在画面之上，身体从判定线一直铺到舞台顶之外。
+  // 长条 3000 到 12000：3600 时头早过了判定线、尾远在画面之上，身体从判定线一直铺到舞台顶。
   await startWithSkin(page, fullOsk([], bodies), buildOsz(['64,192,3000,128,0,12000:0:0:0:0:']))
   await seekToApproach(page)
   const shot = await stageShot(page)
+  const box = { width: shot.png.width / shot.sx, height: shot.png.height / shot.sy }
+  const aspect = box.width / box.height
+  expect(aspect > 1 && aspect < 4 / 3, `窗口应当高于 4:3 但不是竖屏（宽高比 ${aspect}）`).toBe(true)
+  // 手算：gs = min(W/1024, H/768)；内容框高 = H / gs（1000×900 时 0.9765625、921.6）；下行判定线 = 内容框高 − 124.8（796.8）→ 画布 (H/gs − 124.8) × gs。
+  const gs = Math.min(box.width / 1024, box.height / 768)
+  const frameHeight = box.height / gs
+  expect(frameHeight, '内容框比 768 高').toBeGreaterThan(768 + 40)
+  const scroll = await readScroll(page)
+  expect(Math.abs(scroll.hitLineY - (frameHeight - 124.8) * gs), `判定线 y=${scroll.hitLineY}，应为 ${(frameHeight - 124.8) * gs}`).toBeLessThan(0.5)
+  const legacy = await readLegacy(page)
+  expect(legacy.noteClip, '旧版组件启用时音符层挂着裁切').not.toBeNull()
+  expect(Math.abs(legacy.noteClip!.top - 0), `裁切上沿 = 舞台顶 = 画布顶（实际 ${legacy.noteClip!.top}）`).toBeLessThan(0.5)
+  expect(Math.abs(legacy.noteClip!.bottom - box.height), `裁切下沿 = 舞台底 = 画布底（实际 ${legacy.noteClip!.bottom}）`).toBeLessThan(0.5)
   const columnX = shot.ox + 440 * shot.gs
-  // 舞台里（顶边下 20 个逻辑单位）读得到身体，证明身体确实画到了舞台顶。
-  const inside = pixelAtCss(shot, columnX, shot.oy + 20 * shot.gs)
-  expect(isColour(inside, HOLD_BODY, 70), `舞台内靠顶处应有长条身体：${inside.join(',')}`).toBe(true)
-  // 舞台之外（画布上缘到舞台上缘）读不到身体的颜色。
-  expect(shot.oy, '窗口应当高于 4:3，舞台上方才有留白').toBeGreaterThan(40)
-  for (let y = 2; y < shot.oy - 2; y += 6) {
+  // 画布顶下 2 px 与舞台顶下 20 个逻辑单位都读得到身体：舞台顶就是画布顶（改前这里是留白，读不到）。
+  for (const y of [2, 20 * gs]) {
     const p = pixelAtCss(shot, columnX, y)
-    expect(isColour(p, HOLD_BODY, 70), `舞台上缘之外 y=${y} 不应出现长条身体：${p.join(',')}`).toBe(false)
+    expect(isColour(p, HOLD_BODY, 70), `画布 y=${y} 处应有长条身体：${p.join(',')}`).toBe(true)
   }
   expect(errors).toEqual([])
 })
