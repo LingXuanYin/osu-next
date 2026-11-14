@@ -42,7 +42,8 @@ import { actualTimeRangeMs, adjustScrollSpeed as adjustedScrollSpeed } from './s
 import { ARGON_HOLD_HIT_COLOUR_ALPHA, argonHoldHitAlpha, lightenAccent } from './argonHoldHighlight.ts'
 import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
-import { HitResult } from '../../scoring/hitResult.ts'
+import { HitResult, isHit } from '../../scoring/hitResult.ts'
+import { holdNoteSpan } from './holdNoteSpan.ts'
 import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
 import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
@@ -660,6 +661,8 @@ export interface ManiaScrollReading {
     /** 内置外观：头身、尾的精灵颜色（槽位色经 Lighten / 原色，再乘各自的节拍色）；导入皮肤的路径与 `headTint` / `tailTint` 同值。 */
     readonly headBodyTint: number
     readonly tailBodyTint: number
+    /** 48h：渲染器这一帧放开长条头所依据的状态——开始之后第一次结束按住的时刻（`ManiaHoldState.droppedHoldAtMs`）；没有为 `null`。 */
+    readonly droppedAtMs: number | null
     /** 长条身：顶边 y、高度（画布像素）、竖直缩放符号、颜色。 */
     readonly bodyTopY: number
     readonly bodyHeight: number
@@ -1963,15 +1966,24 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
           visual = this.acquireHold()
           this.assignedHolds.set(o.index, visual)
         }
+        // 48h：头只在「头已命中、开始之后没松过手」时停在判定线，否则随长条滚过判定线（`holdNoteSpan.ts`，两条绘制路径共用）。
+        const span = holdNoteSpan({
+          positioner,
+          headTimeMs: o.headTime,
+          tailTimeMs: o.tailTime,
+          nowMs: trackTimeMs,
+          headHit: o.headResult !== null && isHit(o.headResult),
+          droppedAtMs: o.droppedHoldAtMs,
+        })
         if (argon) {
-          this.placeArgonHold(visual, o, centreXLogical, columnWidthLogical, relativeHead, relativeTail, trackTimeMs, beatmap, perStageColumns)
+          this.placeArgonHold(visual, o, centreXLogical, columnWidthLogical, span.head, span.tail, trackTimeMs, beatmap, perStageColumns)
           if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
           continue
         }
         visual.headCap.visible = false
         visual.tailLight.visible = false
-        const headYLogical = scrollYLogical(this.layout, Math.max(0, relativeHead))
-        const tailYLogical = scrollYLogical(this.layout, Math.max(0, relativeTail))
+        const headYLogical = scrollYLogical(this.layout, span.head)
+        const tailYLogical = scrollYLogical(this.layout, span.tail)
         const headPos = toCanvas(this.layout, centreXLogical, headYLogical)
         const tailPos = toCanvas(this.layout, centreXLogical, tailYLogical)
         const bodyHeight = Math.max(HOLD_MIN_HEIGHT, Math.abs(headPos.y - tailPos.y))
@@ -2131,6 +2143,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
    * 头与尾都是高 42、底边（上行是顶边）在各自时刻位置上的音符件；身体从头件的中线一直铺到尾件的外沿，被头、尾盖住两端。
    * 头件和单点同一套（身 + 帽，帽上的图标是圆头横条）；尾件是另一张图（阴影 + 暗底 + 渐变，全部烘在一张图里）；身体是一块纯色矩形（槽位色 `Darken(0.6)`），不乘节拍色（官方身体没有时值着色，`ArgonHoldBodyPiece.cs`）。
    * 按住高光画在身体上与尾件里（同相位）。头、尾各自按自己的时刻查节拍色。
+   * `relativeHead` / `relativeTail` 是这一帧要画的位置（`holdNoteSpan` 已处理头钉在判定线与松手后放开，48h），这里不再钳位。
    */
   private placeArgonHold(
     visual: HoldVisual,
@@ -2149,8 +2162,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const sign = up ? -1 : 1
     const textures = this.argonTextures.note(widthLogical)
     const accent = this.argonAccentOf(o.column, perStageColumns)
-    const headPos = toCanvas(layout, centreXLogical, scrollYLogical(layout, Math.max(0, relativeHead)))
-    const tailPos = toCanvas(layout, centreXLogical, scrollYLogical(layout, Math.max(0, relativeTail)))
+    const headPos = toCanvas(layout, centreXLogical, scrollYLogical(layout, relativeHead))
+    const tailPos = toCanvas(layout, centreXLogical, scrollYLogical(layout, relativeTail))
     const w = widthLogical * gs
     const noteH = ARGON_NOTE_HEIGHT * gs
     const headBeat = this.partTint(beatmap, 'holdHead', o)
@@ -2864,7 +2877,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     }
     const holds: Array<ManiaScrollReading['holds'][number]> = []
     for (const [index, v] of this.assignedHolds) {
-      if (all[index]?.kind !== 'hold') continue
+      const o = all[index]
+      if (o?.kind !== 'hold') continue
       holds.push({
         index,
         x: v.head.position.x,
@@ -2879,6 +2893,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         tailTint: argon ? v.tailBeatTint : v.tail.tint,
         headBodyTint: v.head.tint,
         tailBodyTint: v.tail.tint,
+        droppedAtMs: o.droppedHoldAtMs,
         bodyTopY: v.body.position.y,
         bodyHeight: v.body.height,
         bodyScaleSign: sign(v.body),
