@@ -27,6 +27,9 @@ import { buildSolidColorPng, decodePng, dataUriToBytes, waitForStartClickable } 
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { computeTransform, toCanvas, CATCHER_LINE_Y } from '../src/modes/catch/CatchPlayfieldRenderer.ts'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { DEFAULT_COMBO_COLOURS } from '../src/skin/colours.ts'
+import { normaliseComboColour } from '../src/skin/import/hspaColour.ts'
+import { DEFAULT_COMBO_COLOUR_NORMALISATION_AMOUNT } from '../src/skin/import/ComposedSkin.ts'
 
 // ---------------------------------------------------------------------
 // 夹具
@@ -234,6 +237,8 @@ interface GlyphReading {
   readonly scale: number
   readonly glyphs: readonly { readonly textureName: string; readonly bounds: { x: number; y: number; width: number; height: number } }[]
   readonly bounds: { x: number; y: number; width: number; height: number } | null
+  /** 48g：catch 连击数两行的 Pixi tint。 */
+  readonly tint?: number
 }
 
 async function readGlyphs(page: Page): Promise<{ mode: string; entries: GlyphReading[] }> {
@@ -577,6 +582,63 @@ test.describe('39e catch 接盘区连击数', () => {
     expect(last[1], 'HUD 隐藏着，根 alpha 为 0').toBeLessThanOrEqual(0.001)
     expect(countAtHidden, '根淡到 0 的时候计数器还没到最后一个').toBeLessThan(24)
     expect(last[2], '隐藏期间计数器照常更新到 24').toBe(24)
+    expect(errors).toEqual([])
+  })
+
+  // 48g：catch 可接物件在玩家层与内置层按 `IndexInBeatmap + 1` 取色（`PalpableCatchHitObject.cs:51`），同一连击组里逐个顶层物件换色；
+  // 谱面层才用 `ComboIndexWithOffsets`（`LegacyBeatmapSkin.cs:89-90`）。连击数爆开副本着刚接到的物件的颜色（`CatchComboDisplay.cs:63`）。
+  // 读数：没有果实贴图时走 Argon 部件，`__owCatchObjects().falling[].parts` 里 `large` 层按 AccentColour 着色。
+
+  /** 下落层里这几个果实 `large` 层此刻的 tint（0xRRGGBB），按传入顺序。 */
+  async function fallingAccents(page: Page, times: readonly number[]): Promise<number[]> {
+    const snap = await page.evaluate(
+      () =>
+        (
+          window as unknown as { __owCatchObjects?: () => { falling: { kind: string; timeMs: number; look: string; parts: { id: string; visible: boolean; tint: number }[] }[] } }
+        ).__owCatchObjects?.() ?? null,
+    )
+    expect(snap, '渲染器应当已经把 __owCatchObjects 装到 window 上').not.toBeNull()
+    return times.map((t) => {
+      const f = snap!.falling.find((x) => x.kind === 'fruit' && x.timeMs === t)
+      expect(f, `下落层应有果实 @${t}`).toBeTruthy()
+      expect(f!.look, '没有果实贴图：Argon 部件').toBe('argon')
+      const large = f!.parts.find((p) => p.id === 'large' && p.visible)
+      expect(large, `果实 @${t} 应有可见的 large 层`).toBeTruthy()
+      return large!.tint
+    })
+  }
+
+  const packed = (c: { r: number; g: number; b: number }): number => (c.r << 16) | (c.g << 8) | c.b
+
+  test('48g 内置外观：同一连击组里相邻的三个果实颜色互不相同，依次是内置色表第 0、1、2 色（序号 = IndexInBeatmap + 1）', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importOszAndStart(page, catchThreeMap(3921))
+    await pauseGameplay(page)
+    await seekPaused(page, 5600) // AR 9：存活起点 = 时刻 − 736，三个果实（6000 / 6100 / 6200）都在下落层
+    const tints = await fallingAccents(page, [6000, 6100, 6200])
+    // 内置色表从序号 1 起（`DefaultSkin.getComboColour(i)` 取第 i − 1 色）；连击色归一化默认 0.2（`OsuConfigManager.cs:218`）
+    const expected = [0, 1, 2].map((i) => packed(normaliseComboColour(DEFAULT_COMBO_COLOURS[i]!, DEFAULT_COMBO_COLOUR_NORMALISATION_AMOUNT)))
+    expect(tints).toEqual(expected)
+    expect(new Set(tints).size, '同一连击组里三个果实三种颜色').toBe(3)
+    expect(errors).toEqual([])
+  })
+
+  test('48g 连击数爆开副本的颜色 = 刚接到的果实的颜色，与同一连击组的第一个果实不同', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, buildOsk(digitFiles('score')))
+    await importOszAndStart(page, catchThreeMap(3922))
+    await pauseGameplay(page)
+    await seekPaused(page, 5600)
+    const [first, , third] = await fallingAccents(page, [6000, 6100, 6200])
+    expect(first, '玩家层同样按 IndexInBeatmap + 1：第一个与第三个果实不同色').not.toBe(third)
+    await seekPaused(page, 6250) // 三个果实都接住，爆开副本刚换成 3（400 ms 内可见）
+    const explosion = entryOf((await readGlyphs(page)).entries, 'catchComboExplosion')
+    expect(explosion.text).toBe('3')
+    expect(explosion.tint, '爆开副本着刚接到的第三个果实的颜色').toBe(third)
     expect(errors).toEqual([])
   })
 })

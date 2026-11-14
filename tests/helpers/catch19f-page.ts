@@ -95,7 +95,8 @@ export interface JudgedState {
   judgedAtMs: number | null
   result: unknown
   maxResult: unknown
-  comboColourIndex: number
+  /** 48g：谱面层的连击色序号（官方 `ComboIndexWithOffsets`）；玩家层与内置层用 `indexInBeatmap + 1`。原名 `comboColourIndex`。 */
+  comboIndexWithOffsets: number
   indexInBeatmap: number
   hyperDashTarget: unknown
 }
@@ -112,7 +113,7 @@ export async function readJudged(page: Page): Promise<JudgedState[] | null> {
           judgedAtMs: o.judgedAtMs,
           result: o.result,
           maxResult: o.maxResult,
-          comboColourIndex: o.comboColourIndex,
+          comboIndexWithOffsets: o.comboIndexWithOffsets,
           indexInBeatmap: o.indexInBeatmap,
           hyperDashTarget: o.hyperDashTarget,
         }))

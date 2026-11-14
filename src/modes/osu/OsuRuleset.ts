@@ -148,9 +148,11 @@ export interface OsuCircleState {
   readonly preemptMs: number
   readonly fadeInMs: number
   readonly windows: OsuHitWindowsMs
-  /** 连击色序号：官方 `ComboIndexWithOffsets`（`OsuHitObject.cs:185-209`，算法见 `beatmap/comboInformation.ts`），第一个连击是 1，未做取模
-   *  （各层皮肤的 `getComboColour` 自己取模）。 */
+  /** 48g：官方 `ComboIndex`（`OsuHitObject.cs:185-209`，算法见 `beatmap/comboInformation.ts`），第一个连击是 1，未做取模（各层皮肤的 `getComboColour` 自己取模）。
+   *  玩家层与内置层的连击色按它取（`IHasComboInformation.cs:70`）。 */
   readonly comboIndex: number
+  /** 48g：官方 `ComboIndexWithOffsets`（同上，开新连击时加 `ComboOffset + 1`）。只有谱面层的连击色按它取（`LegacyBeatmapSkin.cs:89-90`）。 */
+  readonly comboIndexWithOffsets: number
   /** 22l：Synesthesia（SY）开着时这个圆（或滑条头）的强调色——开始时刻的节拍分数色（`OsuModSynesthesia.cs:41-44`），载入谱面时算好，同色同一个对象；
    *  不开 SY 为 `null`。渲染器读到非空就用它顶替连击色（官方 SY 每帧把 `AccentColour` 覆盖成它，`:47-52`）。滑条的身体、球、跟随圈用滑条头的这个值（同一个开始时刻）。 */
   readonly accent: RgbColour | null
@@ -216,7 +218,9 @@ export interface OsuSliderState {
   readonly followRadius: number
   readonly preemptMs: number
   readonly fadeInMs: number
+  /** 48g：连击色的两种序号，同 `OsuCircleState.comboIndex` / `comboIndexWithOffsets`。 */
   readonly comboIndex: number
+  readonly comboIndexWithOffsets: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像（滑条头与滑条同一个谱面对象）。 */
   readonly newCombo: boolean
   /** 17b S2b：谱面顺序（见 `OsuCircleState.beatmapOrder`）；滑条与它的头同值。 */
@@ -290,7 +294,9 @@ export interface OsuSpinnerState {
   readonly x: number
   readonly y: number
   readonly preemptMs: number
+  /** 48g：连击色的两种序号，同 `OsuCircleState.comboIndex` / `comboIndexWithOffsets`。 */
   readonly comboIndex: number
+  readonly comboIndexWithOffsets: number
   /** 17b S1 裁定 1b：官方 `OsuHitObject.NewCombo` 的只读镜像。 */
   readonly newCombo: boolean
   /** 17b S2b：谱面顺序（见 `OsuCircleState.beatmapOrder`）。 */
@@ -584,7 +590,8 @@ export class OsuRuleset implements ModeRuleset {
     for (const { object, stackHeight } of stackedAll) {
       const order = beatmapOrder++ // 17b S2b：谱面顺序（`stackedAll` 与 `beatmap.hitObjects` 同序，`stacking.ts` 的 `resolve`；`applyOsuRandom` 也保序）
       const info = comboInformation[order]
-      const comboIndex = info?.comboIndexWithOffsets ?? 0
+      const comboIndex = info?.comboIndex ?? 0
+      const comboIndexWithOffsets = info?.comboIndexWithOffsets ?? 0
       const indexInCurrentCombo = info?.indexInCurrentCombo ?? 0
 
       if (object.kind === 'circle') {
@@ -599,6 +606,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          comboIndexWithOffsets,
           accent: accentAt(object.time),
           indexInCurrentCombo,
           judged: false,
@@ -629,6 +637,7 @@ export class OsuRuleset implements ModeRuleset {
           fadeInMs,
           windows,
           comboIndex,
+          comboIndexWithOffsets,
           accent: accentAt(model.startTime),
           indexInCurrentCombo,
           judged: false,
@@ -673,6 +682,7 @@ export class OsuRuleset implements ModeRuleset {
           preemptMs,
           fadeInMs,
           comboIndex,
+          comboIndexWithOffsets,
           pathPoints,
           spanDuration: model.spanDuration,
           spanCount: model.spanCount,
@@ -729,6 +739,7 @@ export class OsuRuleset implements ModeRuleset {
           y: object.y,
           preemptMs,
           comboIndex,
+          comboIndexWithOffsets,
           samples: object.samples,
           spinningSample: deriveSpinningSample(object.samples),
           bonusSample: deriveSpinnerBonusSample(object.samples),
