@@ -38,6 +38,46 @@ export function installLongTaskProbe(): void {
     }))
     emit({ kind: 'loaf', start: Math.round(e.startTime), dur: Math.round(e.duration), scripts })
   })
+  // 主线程心跳（10 ms 计时器）与可见性变化：rAF 停摆却没有长任务时，靠它们分辨「主线程在跑、帧没来」（合成器 / GPU 一侧，或页面被判为不可见）与「主线程被占住」。
+  const w = window as unknown as { __owBeats: number[]; __owVisibility: { at: number; state: string }[] }
+  w.__owBeats = []
+  w.__owVisibility = [{ at: 0, state: document.visibilityState }]
+  setInterval(() => w.__owBeats.push(Math.round(performance.now())), 10)
+  document.addEventListener('visibilitychange', () => w.__owVisibility.push({ at: Math.round(performance.now()), state: document.visibilityState }))
+}
+
+export interface PageStalls {
+  /** 窗口内相邻两次 10 ms 心跳的最大间隔（ms）与它出现的时刻；窗口内没有心跳时为 null。 */
+  readonly timerMaxGapMs: number | null
+  readonly timerMaxGapAt: number | null
+  readonly timerBeats: number
+  /** 页面可见性变化记录（含初始状态，`at` 为 0）。 */
+  readonly visibility: ReadonlyArray<{ readonly at: number; readonly state: string }>
+}
+
+/** 取 `[fromMs, toMs]`（页面 `performance.now()`）内的心跳间隔与可见性记录；页面卡住读不到时返回 null。 */
+export async function readPageStalls(page: import('@playwright/test').Page, fromMs: number, toMs: number, timeoutMs = 5000): Promise<PageStalls | null> {
+  const read = page
+    .evaluate(
+      ([from, to]) => {
+        const w = window as unknown as { __owBeats?: number[]; __owVisibility?: { at: number; state: string }[] }
+        const beats = (w.__owBeats ?? []).filter((t) => t >= from && t <= to)
+        let maxGap = -1
+        let at = 0
+        for (let i = 1; i < beats.length; i++) {
+          const gap = beats[i]! - beats[i - 1]!
+          if (gap > maxGap) {
+            maxGap = gap
+            at = beats[i - 1]!
+          }
+        }
+        return { timerMaxGapMs: maxGap < 0 ? null : maxGap, timerMaxGapAt: maxGap < 0 ? null : at, timerBeats: beats.length, visibility: w.__owVisibility ?? [] }
+      },
+      [fromMs, toMs] as const,
+    )
+    .catch(() => null)
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs))
+  return Promise.race([read, timeout])
 }
 
 /**
