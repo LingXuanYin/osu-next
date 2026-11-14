@@ -744,7 +744,8 @@
 
   // ---- 49x：返回进场（官方 `LogoArriving(resuming: true)`，`MainMenu.cs:289-297`）----
   // 只在返回挂载时跑一次：逐帧写 `menuResumeAt` 的三个量，走满 `MENU_RESUME_MS` 后交还给静止值（`entering` 置假，模板不再接管 opacity / transform）。
-  // 时钟同退场：可注入的 `handoffNow()`。进场中途开始退场则让位给退场（它从当前值接着写）。
+  // 时钟同退场：可注入的 `handoffNow()`。进场中途开始退场则让位给退场：退场的时间轴从静止值起算，不接进场写到一半的值，
+  // 所以进场最初的几十毫秒里点「开始游玩」会有一次几十 px 的按钮行跳变（OutQuint 在 100 ms 时已走完 97%，实际只在这几帧里看得到）；不处理。
   $effect(() => {
     if (!resuming || !entering || exiting) return
     const startMs = handoffNow()
