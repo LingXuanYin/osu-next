@@ -479,41 +479,70 @@ export type SampleWithRejected = OsuFeedbackSnapshot & { readonly rejectedTimesM
  * `recordRejected`（55 号票 c）：每个样本再记下「这一帧开始时 ruleset 的 `rejectedPresses` 里已有哪些按下」（它们的 `timeMs`，字段 `rejectedTimesMs`）。
  * 渲染器每帧开头按同一份 `rejectedPresses` 建索引（`OsuPlayfieldRenderer.indexRejectedPresses`）再画摇晃，所以「这一帧开始时已在记录里」= 这一帧画的是处理过这次按下之后的样子；
  * 反过来，按下的时间戳比帧时刻早、但事件在这一帧的渲染之后才被处理时，样本的 `trackTimeMs` 已经晚于按下、画面却还没有它——只比已处理之后的样本，这样的帧就不会被拿去和曲线比。
+ * `recordTransitions`（65 号票 f）：同一做法，每个样本再记下「这一帧开始时各滑条已有的追踪切换」（字段 `trackingTransitionsBySlider`，见 `SampleWithTransitions`）；两个选项可以同时开。
  * 记录在 rAF 回调里读（此刻 ruleset 与同一帧的渲染读到的是同一份，rAF 回调之间不会插进输入事件），读数留到随后的宏任务里取：
  * 无论采样回调排在游戏渲染回调之前还是之后，此时 `__owOsuFeedback()` 读到的都是这一帧的渲染结果，不会出现「记录比画面新」。
  */
-export async function startSampler(page: Page, opts: { readonly recordRejected?: boolean } = {}): Promise<void> {
-  await page.evaluate((recordRejected) => {
-    const w = window as unknown as {
-      __ow17bSamples?: unknown[]
-      __ow17bStop?: () => void
-      __owOsuFeedback?: () => unknown
-      __owGameplayRuleset?: () => { rejectedPresses: ReadonlyArray<{ timeMs: number }> } | null
-    }
-    w.__ow17bSamples = []
-    let stop = false
-    w.__ow17bStop = () => {
-      stop = true
-    }
-    const tick = (): void => {
-      if (stop) return
-      if (recordRejected) {
-        const rejected = w.__owGameplayRuleset?.()?.rejectedPresses.map((p) => p.timeMs) ?? []
-        setTimeout(() => {
-          const snap = w.__owOsuFeedback?.() as Record<string, unknown> | undefined
-          if (snap) {
-            snap.rejectedTimesMs = rejected
-            w.__ow17bSamples!.push(snap)
-          }
-        }, 0)
-      } else {
-        const snap = w.__owOsuFeedback?.()
-        if (snap) w.__ow17bSamples!.push(snap)
+export async function startSampler(page: Page, opts: { readonly recordRejected?: boolean; readonly recordTransitions?: boolean } = {}): Promise<void> {
+  await page.evaluate(
+    (o) => {
+      const w = window as unknown as {
+        __ow17bSamples?: unknown[]
+        __ow17bStop?: () => void
+        __owOsuFeedback?: () => unknown
+        __owGameplayRuleset?: () => {
+          rejectedPresses: ReadonlyArray<{ timeMs: number }>
+          sliderStates: ReadonlyArray<{ index: number; trackingTransitions: ReadonlyArray<{ timeMs: number; tracking: boolean }> }>
+        } | null
+      }
+      w.__ow17bSamples = []
+      let stop = false
+      w.__ow17bStop = () => {
+        stop = true
+      }
+      const tick = (): void => {
+        if (stop) return
+        if (o.recordRejected || o.recordTransitions) {
+          // 记录在 rAF 回调里读（此刻 ruleset 与同一帧的渲染读到的是同一份），读数留到随后的宏任务里取。
+          const ruleset = w.__owGameplayRuleset?.() ?? null
+          const rejected = o.recordRejected ? (ruleset?.rejectedPresses.map((p) => p.timeMs) ?? []) : null
+          const transitions = o.recordTransitions
+            ? (ruleset?.sliderStates.map((s) => ({ index: s.index, transitions: s.trackingTransitions.map((t) => ({ timeMs: t.timeMs, tracking: t.tracking })) })) ?? [])
+            : null
+          setTimeout(() => {
+            const snap = w.__owOsuFeedback?.() as Record<string, unknown> | undefined
+            if (snap) {
+              if (rejected !== null) snap.rejectedTimesMs = rejected
+              if (transitions !== null) snap.trackingTransitionsBySlider = transitions
+              w.__ow17bSamples!.push(snap)
+            }
+          }, 0)
+        } else {
+          const snap = w.__owOsuFeedback?.()
+          if (snap) w.__ow17bSamples!.push(snap)
+        }
+        requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  }, opts.recordRejected === true)
+    },
+    { recordRejected: opts.recordRejected === true, recordTransitions: opts.recordTransitions === true },
+  )
+}
+
+/**
+ * `startSampler(page, { recordTransitions: true })` 的样本（65 (f)）：读数加上「采样这一帧开始时，ruleset 里每个滑条已有的追踪切换」（`OsuSliderState.trackingTransitions`，`index` 是滑条序号）。
+ * 渲染器每帧开头从同一份 `trackingTransitions` 重新推跟随圈事件（`OsuPlayfieldRenderer.followEventsOf`），所以这一帧画的是处理过这些切换之后的样子；
+ * 追踪切换的时刻取输入时间戳（头命中时是 `head.judgedAtMs`，`OsuRuleset.ts:1647-1650`），事件在某一帧的渲染之后才被处理时，这一帧样本的 `trackTimeMs` 已经晚于切换时刻、画面上却还没有它——
+ * 只拿「已经记下这次切换」的样本去和曲线比（`sampleHasTransition`），这样的帧不会被当成「画错了」。
+ */
+export type SampleWithTransitions = OsuFeedbackSnapshot & {
+  readonly trackingTransitionsBySlider: ReadonlyArray<{ readonly index: number; readonly transitions: ReadonlyArray<{ readonly timeMs: number; readonly tracking: boolean }> }>
+}
+
+/** 这个样本开始的那一帧，滑条 `sliderIndex` 的追踪切换里已经有 `{ timeMs, tracking }` 这一条。 */
+export function sampleHasTransition(s: SampleWithTransitions, sliderIndex: number, timeMs: number, tracking: boolean): boolean {
+  const entry = s.trackingTransitionsBySlider.find((x) => x.index === sliderIndex)
+  return entry !== undefined && entry.transitions.some((t) => t.timeMs === timeMs && t.tracking === tracking)
 }
 
 export async function stopSampler(page: Page): Promise<OsuFeedbackSnapshot[]> {
@@ -525,7 +554,7 @@ export async function stopSampler(page: Page): Promise<OsuFeedbackSnapshot[]> {
 }
 
 /**
- * 把样本整理成一条没有被撤销部分的时间线。`dispatchRealtimeInputUntilTimedIn` 派发超时会把时间倒回去重按（`ruleset.seekTo` 撤销第一次的判定）：
+ * 把样本整理成一条没有被撤销部分的时间线。`dispatchInPageAt`（`pressKeyInPageAt`）派发超时会把时间倒回去重按（`ruleset.seekTo` 撤销第一次的判定）：
  * 倒回之前收到的样本属于被撤销的那一次，里面的判定时刻与最终摘要里的 `judgedAtMs` 差 1–2 ms，对不上。发现倒回（谱面时间比上一个留下的样本早 50 ms 以上）时，
  * 把已留下的、谱面时间不早于倒回点的样本丢掉。没有倒回时原样返回。
  */
@@ -566,18 +595,27 @@ export async function trackNow(page: Page): Promise<number> {
 }
 
 /**
- * 到点按键（页内，47l 验收）：在页内用 2 ms 计时器等到轨道时刻 ≥ `targetMs`，**在读到这一刻的同一个任务里**派发 keydown 与 keyup，返回这一刻读到的轨道时刻与 `targetMs` 之差（超出量）。
- * 超出量超过 `maxOvershootMs` 就倒回 `seekBackMs`（`seekToTrackTime`，`ruleset.seekTo` 撤销这一次的判定）再来，最多 `maxRetries` 次，用尽抛错；每次尝试写一条 annotation。
- *
- * 为什么不用 `dispatchRealtimeInputUntilTimedIn(…, () => page.keyboard.press('z'))`：那条路径先 `waitUntilTrackTime`（rAF 轮询，一次往返）再 `keyboard.press`（又一次往返）再读时刻（第三次往返），
- * 超出量里含两次协议往返。02k 段 B 负载配方（16 个忙等进程）下往返各要几十到上百毫秒，E6 的第一下（目标 1000，允许 40）35 次尝试的超出量全在 128–271 ms，6 次重试用尽。
- * 页内派发的超出量只剩计时器轮询的步长（加上页面自己的主线程卡顿，那一份在同一个任务里读得到、算在超出量里，不会被藏起来）。
- * 输入路径本身（真实键盘事件进 `InputCapture`）由 `gameplay-real-input` 等用例管；这里的用例要的是「在给定谱面时刻按下 Z」，`driveSlider` / `driveSpinner` 也是页内派发。
+ * 页内到点派发的动作（`dispatchInPageAt`）：
+ *   `key`：keydown 与 keyup 派发到 `window`（`InputCapture` 的键盘监听挂在 window，`src/engine/InputCapture.ts:411-412`）；
+ *   `pointer`：pointerdown 与 pointerup 派发到 `playfield-stage`，`buttons` 取按下的是哪个键（左键 1、右键 2，抬起时 0），字段同 24b 原来的 `clickAt`。
  */
-export async function pressKeyInPageAt(
+export type InPageAction =
+  | { readonly kind: 'key'; readonly key: string; readonly code: string }
+  | { readonly kind: 'pointer'; readonly clientX: number; readonly clientY: number; readonly button: 0 | 2 }
+
+/**
+ * 到点派发（页内，47l 验收；65 (c) 推广到指针）：在页内用 2 ms 计时器等到轨道时刻 ≥ `targetMs`，**在读到这一刻的同一个任务里**派发 `action`，返回这一刻读到的轨道时刻与 `targetMs` 之差（超出量）。
+ * 超出量超过 `maxOvershootMs` 就倒回 `seekBackMs`（`seekToTrackTime`，`ruleset.seekTo` 撤销这一次的判定）再来，最多 `maxRetries` 次，用尽抛错；每次尝试写一条 annotation（`realtime-input-ok` / `realtime-input-invalid`）。
+ *
+ * 为什么不是「Node 侧 `waitUntilTrackTime`（rAF 轮询）→ Node 侧动作（`keyboard.press` / 一次 evaluate）→ 再一次 evaluate 读时刻」：那条路径的超出量里含两次协议往返和最多一个帧距（本机 `--gpu` 约 31 ms）。
+ * 02k 段 B 负载配方（16 个忙等进程）下往返各要几十到上百毫秒，17b E6 的第一下（目标 1000，允许 40）35 次尝试的超出量全在 128–271 ms，6 次重试用尽；39m 无负载时超出量 41–91 ms 对阈值 40。
+ * 页内派发的超出量只剩计时器轮询的步长（加上页面自己的主线程卡顿，那一份在同一个任务里读得到、算在超出量里，不会被藏起来）；Node 侧在这个函数之外怎么等，进不了超出量。
+ * 输入路径本身（真实键盘 / 指针事件进 `InputCapture`）由 `gameplay-real-input` 等用例管；这里的用例要的是「在给定谱面时刻按下 / 点下」，`driveSlider` / `driveSpinner` 也是页内派发。
+ */
+export async function dispatchInPageAt(
   page: Page,
   info: TestInfo,
-  cfg: { readonly key: string; readonly code: string; readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number },
+  cfg: { readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number; readonly action: InPageAction },
 ): Promise<void> {
   const { maxRetries = 6, seekBackMs = 150 } = cfg
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -588,16 +626,34 @@ export async function pressKeyInPageAt(
         poll()
       })
       const at = w.__owCurrentTrackTimeMs()
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: c.key, code: c.code, bubbles: true, cancelable: true }))
-      window.dispatchEvent(new KeyboardEvent('keyup', { key: c.key, code: c.code, bubbles: true, cancelable: true }))
+      const a = c.action
+      if (a.kind === 'key') {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, code: a.code, bubbles: true, cancelable: true }))
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: a.key, code: a.code, bubbles: true, cancelable: true }))
+      } else {
+        const stage = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+        const init = { clientX: a.clientX, clientY: a.clientY, button: a.button, bubbles: true, cancelable: true }
+        stage.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: a.button === 0 ? 1 : 2 }))
+        stage.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }))
+      }
       return at - c.targetMs
-    }, cfg)
+    }, { targetMs: cfg.targetMs, action: cfg.action })
     const ok = overshootMs <= cfg.maxOvershootMs
-    info.annotations.push({ type: ok ? 'realtime-input-ok' : 'realtime-input-invalid', description: `attempt=${attempt}/${maxRetries} threshold=${cfg.maxOvershootMs.toFixed(1)}ms inPage target=${cfg.targetMs} overshoot=${overshootMs.toFixed(1)}` })
+    info.annotations.push({ type: ok ? 'realtime-input-ok' : 'realtime-input-invalid', description: `attempt=${attempt}/${maxRetries} threshold=${cfg.maxOvershootMs.toFixed(1)}ms inPage ${cfg.action.kind} target=${cfg.targetMs} overshoot=${overshootMs.toFixed(1)}` })
     if (ok) return
-    if (attempt === maxRetries) throw new Error(`pressKeyInPageAt：目标 ${cfg.targetMs}ms，用尽 ${maxRetries} 次重试仍未能让页内派发落在阈值 ${cfg.maxOvershootMs.toFixed(1)}ms 内。最后一次超出 ${overshootMs.toFixed(1)}ms`)
+    if (attempt === maxRetries) throw new Error(`dispatchInPageAt：目标 ${cfg.targetMs}ms，用尽 ${maxRetries} 次重试仍未能让页内派发落在阈值 ${cfg.maxOvershootMs.toFixed(1)}ms 内。最后一次超出 ${overshootMs.toFixed(1)}ms`)
     await seekToTrackTime(page, cfg.targetMs - seekBackMs)
   }
+}
+
+/** 到点按键（键盘版入口，17b、39m、48w、17d 用）：`dispatchInPageAt` 的 `key` 动作。 */
+export function pressKeyInPageAt(
+  page: Page,
+  info: TestInfo,
+  cfg: { readonly key: string; readonly code: string; readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number },
+): Promise<void> {
+  const { key, code, ...rest } = cfg
+  return dispatchInPageAt(page, info, { ...rest, action: { kind: 'key', key, code } })
 }
 
 /** 等到轨道时刻 ≥ `ms`，在光标所在处按一下 Z（真实键盘）。返回按下那一刻读到的轨道时刻。 */
