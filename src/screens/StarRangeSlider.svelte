@@ -136,17 +136,22 @@
 
   /**
    * 49s：双击端点复位（官方 `ShearedSliderBar.cs:107-111` 端点的 `OnDoubleClicked`：`Current.Disabled` 为假才 `SetDefault()`；`ShearedNub.cs:216-221`）。
-   * 只认落在端点身上的双击：落点按 `onPointerDown` 同一套规则归到某一个端点（两端点的中点及其左侧归下界），再看指针是否在那个端点的宽度之内；
+   * 只认落在端点身上的双击，而「端点身上」指端点此刻**画出来**的位置（官方 `ShearedNub.OnDoubleClick` 是 drawable 自己收的，命中测试用的就是它此刻的位置）：
+   * 轨道上空处的第一下点按会把最近的端点跳过去，端点要 250 ms 才滑到指针下（`ShearedSliderBar.cs:202`），紧接着的第二下落在它滑过去之前的位置上，不算双击在端点上；
+   * 若按「值」算出的位置判断，第一下点按之后端点的值已经在指针下，同一下双击会被当成双击在端点上、把它复位。所以读 DOM 里端点的屏幕矩形，不读值。
+   * 落点按 `onPointerDown` 同一套规则归到某一个端点（两端点的中点及其左侧归下界），再看指针是否在那个端点的矩形之内；
    * 不用 `event.target` 判断，因为按下时轨道已经 `setPointerCapture`，抬起与随后的 `click` / `dblclick` 都以轨道为目标。
    * 双击的前两下仍各是一次点按（相对拖动，点在端点上不跳），所以到这里值还在原处。复位走与拖动、键盘同一条出口（`onchange`）：筛选、持久化、端点上的字都随之更新；
    * 不响刻度音——官方只有用户拖动 / 按键改值（`OnUserChange`）才响，`SetDefault()` 不经过它。
    */
   function onDoubleClick(event: MouseEvent): void {
     if (disabled || event.button !== 0 || !trackEl) return
-    const g = geometry()
-    if (!g) return
-    const bound = pickBound(event.clientX, centreOf('lower', g), centreOf('upper', g))
-    if (Math.abs(event.clientX - centreOf(bound, g)) > g.nubWidth / 2) return
+    const lower = trackEl.querySelector<HTMLElement>('[data-bound="lower"]')?.getBoundingClientRect()
+    const upper = trackEl.querySelector<HTMLElement>('[data-bound="upper"]')?.getBoundingClientRect()
+    if (!lower || !upper) return
+    const bound = pickBound(event.clientX, (lower.left + lower.right) / 2, (upper.left + upper.right) / 2)
+    const drawn = bound === 'lower' ? lower : upper
+    if (event.clientX < drawn.left || event.clientX > drawn.right) return
     const next = resetBound(range, bound)
     if (next !== range) onchange(next)
   }
