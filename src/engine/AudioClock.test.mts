@@ -64,6 +64,12 @@ class FakeAudioParam {
     this.calls.push({ method: 'linearRampToValueAtTime', args: [value, time] })
   }
 
+  exponentialRampToValueAtTime(value: number, time: number): void {
+    this.checkOverlap(time, 'exponentialRampToValueAtTime')
+    this.value = value
+    this.calls.push({ method: 'exponentialRampToValueAtTime', args: [value, time] })
+  }
+
   cancelScheduledValues(time: number): void {
     if (this.activeCurve && time <= this.activeCurve.end) this.activeCurve = null
     this.calls.push({ method: 'cancelScheduledValues', args: [time] })
@@ -1266,6 +1272,26 @@ test('21d：零长斜坡 rampFrequencyTo(基准, 0, 基准) 撤掉进行中的�
 // m(τ) = m0·e^(−r·τ/D′)，谱面位移 1000·D′·m0·(1 − e^(−r·τ/D′))（毫秒）。下面的断言一律与这个闭式比对。
 // -------------------------------------------------------------------------------------------
 
+/**
+ * 72：谱面斜坡在 source.playbackRate 上排的衰减段，折回「起点值、锚点、时间常数、斜坡终点」。
+ * 衰减段是 `setValueAtTime(起点, 锚点)` 加一段指数斜坡 `exponentialRampToValueAtTime(终值, 终点)`：几何插值
+ * v(t) = v0·(v1/v0)^((t − t0)/(t1 − t0)) = v0·e^(−(t − t0)/τ)，所以 τ = −(t1 − t0)/ln(v1/v0)。
+ * 为什么不是 `setTargetAtTime(0, 锚点, τ)`：见 `AudioClock.ts` 的 `scheduleGameDecay`（k-rate 的 playbackRate 上同一时刻的一对事件偶发丢掉起点值）。
+ */
+function decayOf(calls: FakeAudioParam['calls']): { startValue: number; anchorSec: number; timeConstantSec: number; endSec: number } {
+  const [set, ramp] = calls.slice(-2)
+  assert.equal(set?.method, 'setValueAtTime', '衰减段的第一条是 setValueAtTime(起点, 锚点)')
+  assert.equal(ramp?.method, 'exponentialRampToValueAtTime', '衰减段的第二条是指数斜坡，不是 setTargetAtTime')
+  assert.equal(
+    calls.filter((c) => c.method === 'setTargetAtTime').length,
+    0,
+    'playbackRate 上不排 setTargetAtTime（与 setValueAtTime 同一时刻的一对事件在 k-rate 参数上偶发丢起点值）',
+  )
+  const [startValue, anchorSec] = set!.args as [number, number]
+  const [endValue, endSec] = ramp!.args as [number, number]
+  return { startValue, anchorSec, timeConstantSec: -(endSec - anchorSec) / Math.log(endValue / startValue), endSec }
+}
+
 /** 谱面斜坡在墙钟 `tauSec` 处的谱面位移（毫秒）：起点乘数 `m0`，谱面时间每走 `spanMs` 毫秒降 1，基准速率 `rate`。 */
 function gameDisplacementMs(tauSec: number, rate: number, m0 = 1, spanMs = 1000): number {
   const spanSec = spanMs / 1000
@@ -1313,10 +1339,9 @@ test('21d-1b：从中途起扫（fromRate = 0.5，m0 = 0.5）：渐近线是起�
 
   clock.play(0, 1)
   clock.rampFrequencyByGameTime(1000, 0.5)
-  assert.deepEqual(ctx.lastBufferSource!.playbackRate.calls.slice(-2), [
-    { method: 'setValueAtTime', args: [0.5, 0] },
-    { method: 'setTargetAtTime', args: [0, 0, 1] },
-  ])
+  const d = decayOf(ctx.lastBufferSource!.playbackRate.calls)
+  assert.deepEqual([d.startValue, d.anchorSec], [0.5, 0])
+  assert.ok(Math.abs(d.timeConstantSec - 1) < 1e-9, `时间常数 ${d.timeConstantSec}`)
   ctx.currentTime = 1
   assert.ok(Math.abs(clock.getCurrentTimeMs() - gameDisplacementMs(1, 1, 0.5)) < 1e-6, `实际 ${clock.getCurrentTimeMs()}`)
   ctx.currentTime = 20
@@ -1346,14 +1371,12 @@ test('门禁修复 09b：fromRate 给成读数的函数时，只在锚点那一�
     seen.push(readingMs)
     return 0.5
   })
-  const [set, target] = ctx.lastBufferSource!.playbackRate.calls.slice(-2)
-  assert.equal(set!.method, 'setValueAtTime')
-  assert.equal(target!.method, 'setTargetAtTime')
-  const anchorSec = set!.args[1]!
+  const d = decayOf(ctx.lastBufferSource!.playbackRate.calls)
+  const anchorSec = d.anchorSec
   assert.equal(seen.length, 1, `函数只求值一次，实际 ${seen.length} 次`)
   assert.ok(Math.abs(seen[0]! - 1000 * anchorSec) < 1e-9, `锚点 ${anchorSec} s 处的读数应为 ${1000 * anchorSec}（不是谱面位置 ${1000 * anchorSec + 50}），函数收到 ${seen[0]}`)
-  assert.equal(set!.args[0], 0.5)
-  assert.deepEqual(target!.args, [0, anchorSec, 1])
+  assert.equal(d.startValue, 0.5)
+  assert.ok(Math.abs(d.timeConstantSec - 1) < 1e-9, `时间常数 ${d.timeConstantSec}`)
 })
 
 // 72：回放失败的低通与音高排在同一个锚点上，锚点只有 `AudioClock` 在排事件那一刻读的那次 `currentTime`；返回值把它连同起点乘数、时间常数交出去。
@@ -1375,10 +1398,56 @@ test('72：rampFrequencyByGameTime 返回排给 source 的那一对事件的锚�
     },
   })
   const anchor = clock.rampFrequencyByGameTime(1000, 1.5 * 0.5)
-  const [set, target] = ctx.lastBufferSource!.playbackRate.calls.slice(-2)
-  assert.deepEqual(anchor, { anchorSec: set!.args[1], startMultiplier: 0.5, timeConstantSec: 1 / 1.5 })
-  assert.equal(target!.args[1], anchor!.anchorSec, '返回的锚点就是 setTargetAtTime 的起点')
-  assert.equal(target!.args[2], anchor!.timeConstantSec)
+  const d = decayOf(ctx.lastBufferSource!.playbackRate.calls)
+  assert.deepEqual(anchor, { anchorSec: d.anchorSec, startMultiplier: 0.5, timeConstantSec: anchor!.timeConstantSec })
+  assert.equal(anchor!.timeConstantSec, 1 / 1.5)
+  assert.ok(Math.abs(d.timeConstantSec - anchor!.timeConstantSec!) < 1e-9, '返回的时间常数就是排给 source 的那一段的时间常数')
+})
+
+// 72：为什么衰减段是指数斜坡而不是 setTargetAtTime。本机微基准（.scratch/.../close-2026-11-14/c-play3/72/ap-race-*.txt）：同一个 AudioContext 里对一个
+// 循环播放的 AudioBufferSourceNode 反复排「cancelScheduledValues(now) + setValueAtTime(0.5, now) + setTargetAtTime(0, now, 0.95)」，随后读 playbackRate.value 反推起点：
+// 两轮共 310 次里 13 次，曲线是从旧值 1.0 起算的（setValueAtTime 的起点值丢了）；同样的起点换成「setValueAtTime + exponentialRampToValueAtTime」，
+// 310 次 0 次。27-2 :373 的超限现场就是这一种：低通超前的毫秒数恰好是 τ·ln(1/m0)（m0 = 0.9877、0.9662、0.5884 对应 11.7、32.5、504.8 ms）。
+test('72：谱面斜坡在 playbackRate 上排「setValueAtTime(起点) + 指数斜坡」，曲线逐点等于 m0·e^(−t/τ)，斜坡终点在 8 个时间常数之外；不排 setTargetAtTime', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+  clock.play(0, 1)
+  ctx.currentTime = 2
+  clock.rampFrequencyByGameTime(1000, 0.5) // m0 = 0.5，D′/r = 1 s
+  const calls = ctx.lastBufferSource!.playbackRate.calls
+  assert.deepEqual(calls.slice(-3, -1), [
+    { method: 'cancelScheduledValues', args: [2] },
+    { method: 'setValueAtTime', args: [0.5, 2] },
+  ])
+  const d = decayOf(calls)
+  assert.equal(d.anchorSec, 2)
+  assert.ok(Math.abs(d.startValue - 0.5) < 1e-12)
+  assert.ok(Math.abs(d.timeConstantSec - 1) < 1e-9, `时间常数 ${d.timeConstantSec}`)
+  assert.ok(d.endSec - d.anchorSec >= 8 * d.timeConstantSec, `斜坡终点要在 8 个时间常数之外，实际 ${d.endSec - d.anchorSec} s`)
+  // 逐点：几何插值与闭式 0.5·e^(−t) 相同（闭式来自 21d-1b 的 m(τ) = m0·e^(−r·τ/D′)，不是从被测代码推出来的）。
+  const [, ramp] = calls.slice(-2)
+  const [endValue, endSec] = ramp!.args as [number, number]
+  for (const t of [0.25, 0.5, 1, 2, 3.7, 6]) {
+    const geometric = 0.5 * Math.pow(endValue / 0.5, t / (endSec - 2))
+    assert.ok(Math.abs(geometric - 0.5 * Math.exp(-t)) < 1e-9, `t=${t}：${geometric} vs ${0.5 * Math.exp(-t)}`)
+  }
+})
+
+test('72：基准速率为 2、谱面斜坡进行中 setUserRate 重锚：新的一段同样是「setValueAtTime + 指数斜坡」，时间常数 D′/r_new，起点是此刻的可听速率', async () => {
+  const ctx = new FakeAudioContext()
+  ctx.outputLatency = 0
+  const clock = makeClock(ctx)
+  await loaded(clock)
+  clock.play(0, 1)
+  clock.rampFrequencyByGameTime(1000)
+  ctx.currentTime = 0.5
+  clock.setUserRate(2) // 乘数 e^(−0.5)，新时间常数 1 / 2 = 0.5 s
+  const d = decayOf(ctx.lastBufferSource!.playbackRate.calls)
+  assert.equal(d.anchorSec, 0.5)
+  assert.ok(Math.abs(d.startValue - 2 * Math.exp(-0.5)) < 1e-12, `起点 ${d.startValue}`)
+  assert.ok(Math.abs(d.timeConstantSec - 0.5) < 1e-9, `时间常数 ${d.timeConstantSec}`)
 })
 
 test('72：spanMs 非正（乘数立即为 0）时返回起点乘数 0、无时间常数', async () => {
@@ -1412,8 +1481,9 @@ test('72：谱面斜坡进行中 setRate / setUserRate 重锚时调用 onGameRam
   assert.equal(seen[0]!.anchorSec, 0.5)
   assert.ok(Math.abs(seen[0]!.startMultiplier - Math.exp(-0.5)) < 1e-12, `起点乘数 ${seen[0]!.startMultiplier}`)
   assert.equal(seen[0]!.timeConstantSec, 0.5)
-  const calls = ctx.lastBufferSource!.playbackRate.calls
-  assert.deepEqual(calls[calls.length - 1], { method: 'setTargetAtTime', args: [0, 0.5, 0.5] }, '通知的锚点与时间常数就是排给 source 的')
+  const d = decayOf(ctx.lastBufferSource!.playbackRate.calls)
+  assert.equal(d.anchorSec, 0.5, '通知的锚点就是排给 source 的')
+  assert.ok(Math.abs(d.timeConstantSec - 0.5) < 1e-9, '通知的时间常数就是排给 source 的')
   ctx.currentTime = 0.75
   clock.setRate(1.5)
   assert.equal(seen.length, 2, 'setRate 同样通知')
@@ -1490,11 +1560,12 @@ test('21d-1b：斜坡进行中 setRate：重锚前后读数不跳变；乘数原
   assert.equal(clock.getCurrentTimeMs(), before, 'setRate 那一刻读数不跳变')
   assert.equal(clock.currentRate, 2, 'currentRate 跟随基准速率')
   // 可听速率重排：取消旧调度，接上「新基准 × 此刻乘数」，时间常数 D′/r_new = 1/2
-  assert.deepEqual(ctx.lastBufferSource!.playbackRate.calls.slice(-3), [
+  const reanchored = ctx.lastBufferSource!.playbackRate.calls
+  assert.deepEqual(reanchored.slice(-3, -1), [
     { method: 'cancelScheduledValues', args: [1] },
     { method: 'setValueAtTime', args: [2 * Math.exp(-1), 1] },
-    { method: 'setTargetAtTime', args: [0, 1, 0.5] },
   ])
+  assert.ok(Math.abs(decayOf(reanchored).timeConstantSec - 0.5) < 1e-9, '新的一段衰减的时间常数 D′/r_new = 0.5 s')
   // 重锚后再走 σ 秒：谱面增加 1000·m(1)·(1 − e^(−2σ))，ctx=2 即 σ=1
   ctx.currentTime = 2
   assert.ok(
@@ -1639,7 +1710,9 @@ test('21d-1b 修复轮：基准 1.5、谱面斜坡进行到 τ = 0.5 s 时 setRa
     `可听速率应为 1.0 × e^(−0.75) = ${1.0 * Math.exp(-0.75)}，实际 ${audible}（若为 e^(−0.5) = ${Math.exp(-0.5)}，说明乘数没有随基准速率衰减）`,
   )
   // 时间常数 D′/r_new = 1 / 1.0 = 1 s
-  assert.deepEqual(calls[calls.length - 1], { method: 'setTargetAtTime', args: [0, 0.5, 1] })
+  const reanchored = decayOf(calls)
+  assert.equal(reanchored.anchorSec, 0.5)
+  assert.ok(Math.abs(reanchored.timeConstantSec - 1) < 1e-9, `时间常数 ${reanchored.timeConstantSec}`)
   // 重锚后再走 σ = 1 s（ctx = 1.5）：前段闭式 + 1000 · e^(−0.75) · (1 − e^(−1))
   ctx.currentTime = 1.5
   const expected = gameDisplacementMs(0.5, 1.5) + 1000 * Math.exp(-0.75) * (1 - Math.exp(-1))
@@ -1666,7 +1739,7 @@ test('21d-1b 修复轮：基准 1.5、谱面斜坡进行到 τ = 0.5 s 时不给
     `新斜坡起点可听速率应为 1.5 × e^(−0.75) = ${1.5 * Math.exp(-0.75)}，实际 ${start.args[0]}（若为 1.5 × e^(−0.5) = ${1.5 * Math.exp(-0.5)}，说明起点乘数没有随基准速率衰减）`,
   )
   assert.equal(start.args[1], 0.5, '起点排在替换那一刻')
-  assert.deepEqual(calls[calls.length - 1], { method: 'setTargetAtTime', args: [0, 0.5, 1 / 1.5] })
+  assert.ok(Math.abs(decayOf(calls).timeConstantSec - 1 / 1.5) < 1e-9, `时间常数 ${decayOf(calls).timeConstantSec}`)
   // 新斜坡 m0 = e^(−0.75)、r = 1.5：ctx = 1.5 时读数 = 替换前读数 + 1000 · e^(−0.75) · (1 − e^(−1.5))
   ctx.currentTime = 1.5
   const expected = before + 1000 * Math.exp(-0.75) * (1 - Math.exp(-1.5))
@@ -1750,11 +1823,12 @@ test('27：用户倍速与谱面斜坡相乘：扫频中 setUserRate 在当前�
   const before = clock.getCurrentTimeMs()
   clock.setUserRate(2)
   assert.equal(clock.getCurrentTimeMs(), before, '重锚那一刻读数不跳变')
-  assert.deepEqual(ctx.lastBufferSource!.playbackRate.calls.slice(-3), [
+  const reanchored = ctx.lastBufferSource!.playbackRate.calls
+  assert.deepEqual(reanchored.slice(-3, -1), [
     { method: 'cancelScheduledValues', args: [1] },
     { method: 'setValueAtTime', args: [2 * Math.exp(-1), 1] },
-    { method: 'setTargetAtTime', args: [0, 1, 0.5] },
   ])
+  assert.ok(Math.abs(decayOf(reanchored).timeConstantSec - 0.5) < 1e-9, '新的一段衰减的时间常数 D′/(mod × 用户) = 0.5 s')
   ctx.currentTime = 30
   assert.ok(Math.abs(clock.getCurrentTimeMs() - 1000) < 1e-3, '渐近线仍是起点之后 1000 ms（斜率按谱面时间定，与倍速无关）')
 })

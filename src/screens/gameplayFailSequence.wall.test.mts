@@ -20,7 +20,7 @@ import {
   FAIL_VOLUME_MULTIPLIER,
 } from './gameplayFailSequence.ts'
 
-type AutoEvent = { type: 'set' | 'lin' | 'target'; time: number; value: number; timeConstant?: number }
+type AutoEvent = { type: 'set' | 'lin' | 'exp' | 'target'; time: number; value: number; timeConstant?: number }
 
 class FakeAudioParam {
   value: number
@@ -49,8 +49,13 @@ class FakeAudioParam {
     this.push({ type: 'lin', time, value })
   }
 
+  /** 72：音高的衰减段是 `setValueAtTime` + 指数斜坡（几何插值），低通是 `setValueAtTime` + `setTargetAtTime`。 */
+  exponentialRampToValueAtTime(value: number, time: number): void {
+    this.push({ type: 'exp', time, value })
+  }
+
   setValueCurveAtTime(): void {
-    // 回放的低通与音高都走 `setValueAtTime` + `setTargetAtTime`；若有代码改用曲线自动化，这里直接报错，不静默求值。
+    // 回放的低通与音高都不走曲线自动化；若有代码改用，这里直接报错，不静默求值。
     throw new Error('wall test: setValueCurveAtTime is not modelled')
   }
 
@@ -76,17 +81,22 @@ class FakeAudioParam {
     this.events = this.events.filter((e) => e.time < time)
   }
 
-  /** 按 Web Audio 求值：最后一个时刻 ≤ t 的事件 A；若 A 之后紧跟线性斜坡 B，则在 [A.time, B.time] 上线性插值，否则保持 A.value。 */
+  /**
+   * 按 Web Audio 求值：最后一个时刻 ≤ t 的事件 A；若 A 之后紧跟线性斜坡 B，则在 [A.time, B.time] 上线性插值；紧跟指数斜坡则按几何插值
+   * `A.value·(B.value/A.value)^((t − A.time)/(B.time − A.time))`；否则保持 A.value。
+   */
   valueAt(t: number): number {
     let a = -1
     for (let i = 0; i < this.events.length; i++) if (this.events[i]!.time <= t) a = i
     if (a < 0) return this.value
     const from = this.events[a]!
     const to = this.events[a + 1]
-    if (!to || to.type !== 'lin') return from.value
+    if (!to || (to.type !== 'lin' && to.type !== 'exp')) return from.value
     const span = to.time - from.time
     if (span <= 0) return to.value
-    return from.value + (to.value - from.value) * ((t - from.time) / span)
+    const x = (t - from.time) / span
+    if (to.type === 'exp') return from.value * Math.pow(to.value / from.value, x)
+    return from.value + (to.value - from.value) * x
   }
 }
 
@@ -170,7 +180,7 @@ test('AudioClock 的扫频在墙钟上按闭式走：墙钟 1 s、3 s 的谱面�
 // 72：低通与音高排在同一个锚点上。音频时钟在调用方读时间与 `AudioClock` 排事件之间走过回调（本机实测 8.71 ms，浏览器里 `currentTime` 一步 384 帧），
 // 低通若自己再读一次时间，起点就比音高的晚；浏览器又把落在过去的新事件挪到当前量子，两条参数挪的幅度不一样，低通偶发超前 11–14 ms。
 // 这里让每读一次 `currentTime` 就走 8.71 ms：低通的两个事件（定格值与指数趋近）必须与音高的两个事件同一个起点，时间常数是音高的三分之一。
-test('72 回放低通与音高排在同一个锚点上：每读一次 currentTime 走 8.71 ms，两条参数的 setValueAtTime 与 setTargetAtTime 起点相同', async () => {
+test('72 回放低通与音高排在同一个锚点上：每读一次 currentTime 走 8.71 ms，两条参数的起点（setValueAtTime）与衰减的起点相同', async () => {
   const ctx = new FakeAudioContext()
   ctx.outputLatency = 0.027
   const clock = makeClock(ctx)
@@ -191,16 +201,18 @@ test('72 回放低通与音高排在同一个锚点上：每读一次 currentTim
 
   const pitchLog = ctx.sources.at(-1)!.playbackRate.log
   const pitchSet = pitchLog.filter((e) => e.type === 'set').at(-1)
-  const pitchTarget = pitchLog.filter((e) => e.type === 'target').at(-1)
-  assert.ok(pitchSet && pitchTarget, '音高斜坡排了一对事件')
+  const pitchRamp = pitchLog.filter((e) => e.type === 'exp').at(-1)
+  assert.ok(pitchSet && pitchRamp, '音高斜坡排了一对事件：起点与指数斜坡')
+  // 指数斜坡的时间常数：v(t) = v0·(v1/v0)^((t − t0)/(t1 − t0)) = v0·e^(−(t − t0)/τ)。
+  const pitchTau = -(pitchRamp.time - pitchSet.time) / Math.log(pitchRamp.value / pitchSet.value)
   const lowLog = lowpass.log
   const lowSet = lowLog.filter((e) => e.type === 'set').at(-1)
   const lowTarget = lowLog.filter((e) => e.type === 'target').at(-1)
   assert.ok(lowSet && lowTarget, `低通也要排一对事件：定格值与指数趋近，实际 ${JSON.stringify(lowLog)}`)
   assert.equal(lowSet.time, pitchSet.time, `定格值的起点：低通 ${lowSet.time} s，音高 ${pitchSet.time} s`)
-  assert.equal(lowTarget.time, pitchTarget.time, `指数趋近的起点：低通 ${lowTarget.time} s，音高 ${pitchTarget.time} s`)
+  assert.equal(lowTarget.time, pitchSet.time, `指数趋近的起点：低通 ${lowTarget.time} s，音高 ${pitchSet.time} s`)
   assert.equal(lowTarget.value, FAIL_FILTER_CUTOFF_HZ)
-  assert.ok(Math.abs(lowTarget.timeConstant! * 3 - pitchTarget.timeConstant!) < 1e-12, `低通的时间常数是音高的三分之一：${lowTarget.timeConstant} vs ${pitchTarget.timeConstant}`)
+  assert.ok(Math.abs(lowTarget.timeConstant! * 3 - pitchTau) < 1e-9, `低通的时间常数是音高的三分之一：${lowTarget.timeConstant} vs ${pitchTau}`)
   // 起点值：300 + (S − 300)·m₀³，m₀ = 音高起点 / 基准速率（基准 1）。
   assert.ok(Math.abs(lowSet.value - (FAIL_FILTER_CUTOFF_HZ + (START_HZ - FAIL_FILTER_CUTOFF_HZ) * pitchSet.value ** 3)) < 1e-6)
 })
