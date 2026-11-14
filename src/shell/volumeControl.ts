@@ -303,7 +303,10 @@ export interface VolumeController {
   adjustMeterFromWheel(meter: VolumeMeterId, scrollDeltaY: number, isPrecise: boolean, nowMs: number): boolean
   /** 拖动开始（官方 OnDragStart :339-343：累加清零）；随后的 `dragBy` 含这一次拖动的首个位移。 */
   dragStart(meter: VolumeMeterId): void
-  /** 拖动位移（官方 adjustFromDrag :345-355）：`deltaY` 为指针向下的像素数。 */
+  /**
+   * 拖动位移（官方 adjustFromDrag :345-355）：`deltaY` 为指针向下的位移，单位是**外层单位**（官方的拖动位移在浮层的本地坐标里，
+   * 浮层随外层 `ScalingContainer(Everything)` 缩放；1024×768 下 1 单位 = 1 CSS 像素）。屏幕上的 CSS 像素位移由调用方除以 `--s1` 换算后再交进来。
+   */
   dragBy(meter: VolumeMeterId, deltaY: number, nowMs: number): void
   mouseMoved(nowMs: number): void
   hoverEnter(nowMs: number): void
@@ -316,7 +319,7 @@ export interface VolumeController {
   subscribe(listener: () => void): () => void
 }
 
-/** 官方 `mouse_drag_divisor`（VolumeMeter.cs:347）。 */
+/** 官方 `mouse_drag_divisor`（VolumeMeter.cs:347）：拖动 200 个外层单位 = 满量程（单位见 `dragBy`）。 */
 export const MOUSE_DRAG_DIVISOR = 200
 
 export function createVolumeController(port: VolumeBusPort, muteOutput: MuteOutputPort = audioMuteOutput): VolumeController {
