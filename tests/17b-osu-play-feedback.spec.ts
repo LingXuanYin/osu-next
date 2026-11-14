@@ -605,8 +605,10 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
 // 拔线二（65 号票 f，「晚一帧」）：副本里 `followEventsOf` 只用「上一帧已经看到的」追踪切换（对新出现的切换晚一帧才起跟随圈动画）→ 按下段红：已记下这次按下的第一个样本画面还没有它（alpha 0，曲线要 > 0.03）。
 //   按下段、脱手段只拿「这一帧开始时 ruleset 已记下这次切换」的样本去比曲线（`startSampler` 的 `recordTransitions`、`sampleHasTransition`）：按下的时间戳比渲染这一帧的时刻早、事件却在这一帧之后才被处理时，
 //   这一帧的画面里还没有这次按下，不是渲染的错；没记下的样本只计数，写进 annotation `e7-unprocessed`。容差与各段样本数下限不变。
-// 拔线三（65 号票 f，「起点不夹」）：副本里 `followEventsOf` 的起点从 `Math.max(tr.timeMs, s.startTime)` 改成 `tr.timeMs`（头在开始时刻之前按下时起点不夹到 StartTime，官方 `FollowCircle.cs:39`）→ 按下早于 s1.t 的运行里按下段红。
-//   期望曲线的起点也夹：`pressFx = max(press1, s1.t)`，这才是本仓与官方都画的起点（实测的红就是这个：按下早 2.6 / 2.9 / 8.4 ms，差 0.038 / 0.039 / 0.110）。
+// 起点夹到 StartTime（65 号票 f 的第二个原因）：追踪切换的时刻是 ruleset 处理这次按下那一帧的时刻，帧恰好落在开始时刻 s1.t 之前几毫秒时它比 s1.t 早；
+//   官方 `FollowCircle.cs:39` 与本仓 `followEventsOf` 都把动画起点夹到 `max(切换时刻, StartTime)`，期望曲线的起点也要夹（`pressFx`）。不夹时，按下比 s1.t 早 2.3 ms 以上的运行里按下段的 alpha 差就超过 0.03 的容差
+//   （实测的红：早 2.6 / 2.9 / 8.4 ms，差 0.038 / 0.039 / 0.110）。反过来「渲染器不夹起点」（副本里 `followEventsOf` 取 `tr.timeMs` 不取 `max(tr.timeMs, s.startTime)`）只在 press1 早于 s1.t 约 2.3 ms 以上的运行里才红：帧落在 s1.t 之前几毫秒是随机的，造不出必现；
+//   远端 ×10 里 press1 早 3.6 / 4.4 / 3.2 ms 的 3 次都红（dt=4 / 3 / 8），晚于 s1.t 的 6 次全绿（65 号票报告）。
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、alpha → 1；tick 脉冲；脱手 150 ms 放大到 2.88、alpha → 0；滑条结束 scale → 1；LargeTickHit / SliderTailHit 不出判定', async ({ page }, info) => {
   const errors = collectPageErrors(page)
@@ -639,8 +641,8 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   expect(tick1, '前提：S1 的 tick 被追踪命中').toBeDefined()
   const tickT = tick1.judgedAtMs!
   // 跟随圈动画的起点：官方 `FollowCircle.cs:39` 是 `BeginAbsoluteSequence(Math.Max(Time.Current, StartTime))`，本仓 `OsuPlayfieldRenderer.ts` 的 `followEventsOf` 同取 `max(切换时刻, StartTime)`。
-  // 头在开始时刻之前按下（命中窗内的早按，输入时间戳 < s1.t）时，动画从 s1.t 起算，不从按下的时间戳起算；曲线要按这个时刻比。
-  // 65 号票 f：远端 / 负载下 `dt=10` 差 0.038、`dt=17` 差 0.039、`dt=21` 差 0.110，恰是「按下早于 1500 的 2.6 / 2.9 / 8.4 ms × 此处曲线斜率」，不是「还没处理到」的一帧（那样的帧 alpha 是 0，差 ≥ 0.15）。
+  // 追踪切换的时刻（press1）是 ruleset 处理这次按下那一帧的时刻，帧落在 s1.t 之前几毫秒时 press1 < s1.t，动画仍从 s1.t 起算；曲线要按这个时刻比。
+  // 65 号票 f：远端 / 负载下 `dt=10` 差 0.038、`dt=17` 差 0.039、`dt=21` 差 0.110，恰是「press1 早于 1500 的 2.6 / 2.9 / 8.4 ms × 此处曲线斜率」，不是「还没处理到」的一帧（那样的帧 alpha 是 0，差 ≥ 0.15）。
   const pressFx = Math.max(press1, s1.t)
   let sawPulse = 0
   let phases = { before: 0, rise: 0, hold: 0, release: 0, after: 0 }
