@@ -1,6 +1,6 @@
 # 收尾批次 c-set1（2026-11-14）
 
-分支 `impl/c-set1`，基于集成分支 `rebuild/lanes-2026-10-01`（开工时 9fd43737，交付前并入 <pruned>，交付时再并入 d4258ebc）。证据在同名子目录 `c-set1/`。
+分支 `impl/c-set1`，基于集成分支 `rebuild/lanes-2026-10-01`（开工时 9fd43737，交付前依次并入 <pruned>、d4258ebc、76942f99）。证据在同名子目录 `c-set1/`。
 
 | 票 | 处置 | 先红用例 |
 | --- | --- | --- |
@@ -66,11 +66,17 @@
 - 重建后跑本段 spec（49y、32f、32c、32d、32e、46c、46i，75 条；`c-set1/49y-post-merge-0458e8b5.txt`）：74 过、1 红，红的还是 32c B，位置与上一轮一样是 [2/75]（全新构建后第一个浏览器的第二条用例）。
 - 32c B 的定性：失败 trace 里，同一条用例在打开抽屉之前点主菜单「开始」按钮就用了 1259 ms，点工具栏「设置」1255 ms，第一次轮询光定位 `.settings-overlay` 就 632 ms。整页在冷启动时被拖慢，第一次读 `getAnimations()` 时 600 ms 的进场已经走完，列表为空。本票没有给抽屉挂载加任何脚本工作：`Dropdown` 的宽度探针只在展开菜单时读（`Dropdown.svelte:192`、`:141`），探针元素传不传 `unit` 都在。用例本身要在 600 ms 窗口里取样，负载一重就会漏，这是用例的写法问题，不是本票的回归（见范围外 2）。合并后的同一构建上单跑 32c 整份：25/25 过（`c-set1/49y-post-merge-32c-rerun.txt`）。
 
+### 交付前再并入 76942f99（c-watch 段）之后
+
+- 无冲突；集成分支这一侧没动本票的文件。语义上有交集的是 50b：回放面板 `WatchControls.svelte:322`、`:349` 挂了 `RevertToDefaultButton`，用的是 `variant="player"`，本票只改 settings 样式；面板自己在根节点上用 `--hud-u` 重新声明 `--settings-nub-*`（`WatchControls.svelte:369-375`），与本票在 `.settings-screen` 上的做法同构，互不影响。
+- `npm run check` 退出 0，9091/9091（末 20 行 `c-set1/check-tail20.txt`，已换成这一次的）。
+- 重建后跑本段 spec 加上读同一组件、同一组令牌的 50a、50b、16e（94 条；`c-set1/49y-post-merge-1781dd57.txt`）：94/94 过，32c B 这次也过。
+
 ### impeccable
 
 `detect --json` 对 `SettingsScreen.svelte`、`KeybindsPanel.svelte`、`RevertToDefaultButton.svelte`、`Dropdown.svelte`、`app.css`：全部 `[]`（`c-set1/49y-impeccable-*.json`；改行高之后对三个 settings 文件重跑仍是 `[]`）。静态模式只覆盖部分规则。
 
-### 视觉三轮（`tools/local/shot.mjs`，D3D11 硬件渲染；截图脚本去掉 headless 的 `--hide-scrollbars`，内容列滚动条像真浏览器一样占 15 px）
+### 视觉三轮（`tools/local/shot.mjs`，D3D11 硬件渲染；截图脚本去掉 headless 的 `--hide-scrollbars`，内容列滚动条像真浏览器一样占 15 px；脚本存为 `c-set1/49y-shots/drawer-shot.mjs.txt`）
 
 每轮 5 个视口（1024×768、1920×1080、640×480、390×844、360×640）× 5 个画面（顶部、皮肤、音频、mania、改键子面板），脚本同时量横向溢出，三轮的 `r*-report.json` 都是 10 个画面 `out: []`。挑出的 PNG 在 `c-set1/49y-shots/`。
 
