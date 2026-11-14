@@ -1,6 +1,6 @@
 # 47v：osu 转盘光标旋转没按游玩速率缩放
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：（22g 发现）osu 转盘光标旋转没按游玩速率缩放（SpinnerRotationTracker.cs:106-107）。；收尾批量开票 2026-11-13，leader roster
@@ -58,3 +58,5 @@ SO 路径不能再乘一次：整段累计仍然和 DT / HT 无关。RPM 读数�
 - 转盘判定阈值
 - RPM 显示组件的样式
 - taiko 的摇铃
+
+- 2026-11-14 leader 关票：并入集成分支 `e708b5d6`。impl/c-osu1 24219eb7、8cf97b44：手转旋转增量乘游玩速率绝对值（SpinnerRotationTracker.cs:106-107，DT 下同一条轨迹 2700°，改前 1800°，先红）；SO 不变。随之照官方让 autoplay 转盘帧角度按 mod 速率换算（OsuAutoGenerator.cs:344-373、OsuAutoGeneratorBase.cs:58-66），速率由 Gameplay.svelte 传给生成器（HT / DC / WD 下 OD 10 吃满 8 个 bonus，改前 HT 只吃 5 个，先红）。autoplay 转速常数仍是 500 rpm，官方 0.05 rad/ms 另开 67。并入后 check 退出 0。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-osu1.md。

@@ -12,15 +12,24 @@ export interface BarLine {
   readonly major: boolean
 }
 
-const EPSILON = 1e-3
+/** 54：生成器里的量都是 double，走 `Precision` 的 double 重载，缺省容差 `DOUBLE_EPSILON` = 1e-7
+ *  （osu-framework pinned-framework-2026.629.0 `Precision.cs:23`）。mania 原移植用的 1e-3 是 float 重载的 `FLOAT_EPSILON`（`:18`）。 */
+const DOUBLE_EPSILON = 1e-7
 
+/** `Precision.AlmostEquals(double, double)`（`Precision.cs:86`）：|a − b| ≤ ε，含等号。 */
 function almostEquals(a: number, b: number): boolean {
-  return Math.abs(a - b) < EPSILON
+  return Math.abs(a - b) <= DOUBLE_EPSILON
 }
 
-/** 对照官方 `Precision.AlmostBigger(a, b)`：`a` 大于等于 `b`（容许一点浮点误差）。 */
-function almostBiggerOrEqual(a: number, b: number): boolean {
-  return a - b > -EPSILON
+/** `Precision.AlmostBigger(double, double)`（`Precision.cs:59`）：a > b − ε。 */
+function almostBigger(a: number, b: number): boolean {
+  return a > b - DOUBLE_EPSILON
+}
+
+/** `Math.Round(t, MidpointRounding.AwayFromZero)`（`BarLineGenerator.cs:75`）。吸整阈值只有 1e-7，半值永远不会被吸，
+ *  所以取整方式在输出上看不出来；照抄是为了逐字对应。 */
+function roundAwayFromZero(t: number): number {
+  return Math.sign(t) * Math.round(Math.abs(t))
 }
 
 /**
@@ -53,8 +62,8 @@ export function generateBarLines(timingPoints: readonly TimingControlPoint[], fi
     if (current.omitFirstBarLine) startTime += barLength
 
     let currentBeat = 0
-    for (let t = startTime; almostBiggerOrEqual(endTime, t); t += barLength, currentBeat++) {
-      const roundedTime = Math.round(t)
+    for (let t = startTime; almostBigger(endTime, t); t += barLength, currentBeat++) {
+      const roundedTime = roundAwayFromZero(t)
       if (almostEquals(t, roundedTime)) t = roundedTime
 
       barLines.push({ time: t, major: currentBeat % current.timeSignature === 0 })

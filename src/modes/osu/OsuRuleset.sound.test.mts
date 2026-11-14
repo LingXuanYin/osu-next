@@ -223,6 +223,27 @@ test("滑条带 hitwhistle 加成（hitSound=2）⇒ loop 事件同时带 slider
   assert.deepEqual(loopEvents[loopEvents.length - 1]!.samples.map((s) => s.name).sort(), ['sliderslide', 'sliderwhistle'])
 })
 
+test('54：开始前已在追踪 ⇒ 滑动循环音不 active；从开始时刻起 active（DrawableSlider.cs:245 的 Time.Current >= StartTime）', () => {
+  // AR 5 ⇒ 出现于 1000 − 1200 = −200。S − 100 在头上按住左键：开始前追踪（SliderInputManager.Update 不看开始时刻），但循环音另有时间门。
+  const beatmap = beatmapWith('256,192,1000,2,0,L|356:192,1,100')
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const events = recordSounds(ruleset)
+  const lastLoopActive = (): boolean | undefined => {
+    const loops = events.filter((e) => e.kind === 'loop' && e.loopId === 'slider-0')
+    return loops.length > 0 ? (loops[loops.length - 1] as { active: boolean }).active : undefined
+  }
+  ruleset.applyInput({ kind: 'down', action: 'primary', x: slider.head.x, y: slider.head.y, timeMs: 900 })
+  ruleset.advance(900)
+  assert.equal(slider.tracking, true, '前提：开始前已在追踪')
+  assert.equal(lastLoopActive(), false, 'S − 100：在追踪但还没开始 ⇒ 不响')
+  ruleset.advance(999)
+  assert.equal(lastLoopActive(), false, 'S − 1：仍不响')
+  ruleset.advance(1000)
+  assert.equal(lastLoopActive(), true, 'S：开始响')
+})
+
 // ---- 28c-A 号：`updateSpinnerRotationTracker`（`SpinnerRotationTracker.cs:82` 的逐字等价）----
 // opus 核实指出 28b-fix 号那份"按着键就算在转"的实现是假的："偏差量级在一帧以内"这句注释与
 // Node 探针实测（光标完全不动、`totalRotation=0` 时仍连续 62 帧 `active:true`）矛盾。下面三条

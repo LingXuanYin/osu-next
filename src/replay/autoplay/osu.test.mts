@@ -7,6 +7,7 @@ import { ScoreRank } from '../../scoring/rank.ts'
 import { generateOsuAutoplayFrames } from './osu.ts'
 import { ReplayPlayer } from '../player.ts'
 import { attachPlaybackPatch } from '../patch.ts'
+import { determineRateMode, sampleRateMode } from '../../mods/rateMode.ts'
 
 function osuBeatmap(hitObjectLines: string) {
   const text = `osu file format v14
@@ -118,6 +119,71 @@ test('osu! autoplay：滑条还按着左键时，落在它里面的圆圈换右�
     [5000, 'primary'],
     [5300, 'secondary'],
   ])
+})
+
+// 47v 的后续：ruleset 把手转增量乘上游玩速率（`SpinnerRotationTracker.cs:106-107`），autoplay 的转盘帧就要照官方先除以速率：
+// `OsuAutoGenerator.cs:361-373` 每帧的角度增量是 `ApplyModsToTimeDelta(上一帧, 这一帧)`（`OsuAutoGeneratorBase.cs:58-66`：谱面时间差 ÷ 上一帧时刻的 mod 速率）
+// 乘角速度。两边一乘一除，计入的旋转量与速率无关，慢速 mod 下也吃满 bonus。
+// 夹具是 OD 10、3 秒的转盘，按官方 `Spinner.cs:66-77`：SpinsRequired = trunc(225 / 60 × 3) = 11，
+// MaximumBonusSpins = trunc(430 / 60 × 3) − 11 − 2 = 8。
+function spinnerOd10Beatmap() {
+  const text = `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:10
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,12,0,4000,0:0:0:0:
+`
+  return parseBeatmap(text, { onWarning: () => {} })
+}
+
+/** 照游玩屏的顺序回放 autoplay：每一步先把这一刻的 mod 速率推给 ruleset（`Gameplay.svelte` 的 `syncGameplayRate`），再推进回放。 */
+function playSpinnerAutoplay(mods: readonly string[]) {
+  const beatmap = spinnerOd10Beatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap, { mods })
+  const rateMode = determineRateMode(mods, beatmap)
+  const rateAt = (timeMs: number) => sampleRateMode(rateMode, timeMs)
+  const frames = generateOsuAutoplayFrames(ruleset, rateAt)
+  const player = new ReplayPlayer(frames, attachPlaybackPatch(ruleset).originalApplyInput)
+  for (let t = 0; t <= 4200; t += 16) {
+    ruleset.setGameplayRate(rateAt(t))
+    player.advanceTo(ruleset, t)
+  }
+  const spinner = ruleset.spinnerStates[0]!
+  const bonus = spinner.ticks.filter((t) => t.kind === 'bonus')
+  return { spinner, bonusCount: bonus.length, bonusHit: bonus.filter((t) => t.result === HitResult.LargeBonus).length }
+}
+
+test('47v：HT / DC / WD 下 OD 10 的 autoplay 转盘吃满 8 个 bonus，计入的整圈数与无 mod 相同', () => {
+  const nomod = playSpinnerAutoplay([])
+  assert.equal(nomod.bonusCount, 8, '夹具：OD 10、3 秒的转盘有 8 个 bonus')
+  assert.equal(nomod.bonusHit, 8, '对照：无 mod 吃满')
+  for (const mods of [['HT'], ['DC'], ['WD']]) {
+    const run = playSpinnerAutoplay(mods)
+    assert.equal(run.spinner.result, HitResult.Great, `${mods[0]}：转盘判 Great`)
+    assert.equal(run.bonusHit, 8, `${mods[0]}：8 个 bonus 应全部吃到，实际 ${run.bonusHit}`)
+    assert.equal(run.spinner.completedFullSpins, nomod.spinner.completedFullSpins, `${mods[0]}：计入的整圈数与速率无关`)
+  }
+})
+
+test('47v：DT 下 autoplay 计入的整圈数也与无 mod 相同（不再因为乘了 1.5 而多转）', () => {
+  const nomod = playSpinnerAutoplay([])
+  const dt = playSpinnerAutoplay(['DT'])
+  assert.equal(dt.bonusHit, 8)
+  assert.equal(dt.spinner.completedFullSpins, nomod.spinner.completedFullSpins)
 })
 
 test('osu! autoplay：带动作的帧不改判定——交替换手的一串圆圈加一个滑条照样全是 Great、rank X', () => {
