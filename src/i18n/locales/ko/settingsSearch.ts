@@ -70,6 +70,8 @@ export default {
   'settings.search.terms.storyboard_video': '스토리보드|영상|비디오',
   'settings.search.item.combo_colour_normalisation': '콤보 색상 정규화',
   'settings.search.terms.combo_colour_normalisation': '콤보|색상|정규화|밝기',
+  'settings.search.item.hit_lighting': '히트 라이팅',
+  'settings.search.terms.hit_lighting': '히트|라이팅|조명|빛',
   'settings.search.item.star_fountains': '별 분수',
   'settings.search.terms.star_fountains': '분수|별|키아이',
   'settings.search.item.background_dim': '배경 어둡게',

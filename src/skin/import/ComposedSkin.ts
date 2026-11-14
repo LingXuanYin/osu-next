@@ -164,8 +164,8 @@ export class ComposedSkin implements SkinSource {
    * 返回只含**显式声明**了的键，缺省值由 `legacyFontPrefix` / `legacyFontOverlap` 补。
    *
    * 谱面层不参与：官方 `LegacyBeatmapSkin` 把 `.osu` 当作配置文件名交给基类（`LegacyBeatmapSkin.cs:36-37`），不读谱面归档里的 skin.ini；
-   * `.osu` 里没有 `[Fonts]` 的这些键，所以这一层从不提供前缀与字距，实际取自玩家层，再是缺省值。本仓的谱面层会解析归档里的 skin.ini（别的配置
-   * 键受此影响，不在 39e 范围），字体配置按官方取，不读它。
+   * `.osu` 里没有 `[Fonts]` 的这些键，所以这一层从不提供前缀与字距，实际取自玩家层，再是缺省值。58 之后本仓的谱面层与官方一致，配置取本局 `.osu` 本身
+   * （不再读归档里的 skin.ini）；字体配置仍只问玩家层，谱面层不参与。
    */
   getFontsConfig(): Partial<LegacySkinFontsConfig> {
     return this.#userLayer?.getFontsConfig() ?? {}

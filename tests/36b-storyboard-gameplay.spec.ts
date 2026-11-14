@@ -116,7 +116,8 @@ Sample,500,Foreground,"sb-hit.wav",80
   return Buffer.from(
     zipSync({
       'fixture.osu': new TextEncoder().encode(osuText),
-      'fixture.osb': new TextEncoder().encode(osbText),
+      // 48t：官方只读文件名等于「艺术家 - 标题 (谱师).osb」的独立故事板（`WorkingBeatmapCache.cs:306-312`、`:354-361`），文件名照上面 [Metadata] 手写。
+      '36b - 36b Storyboard Fixture (36b).osb': new TextEncoder().encode(osbText),
       'audio.wav': wavBytes,
       'sb-fg.png': fgPng,
       'sb-fail.png': failPng,

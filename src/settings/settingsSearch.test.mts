@@ -113,8 +113,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    57,
-    '51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1',
+    58,
+    '51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1',
   )
 })
 
@@ -468,7 +468,7 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   assert.deepEqual(itemIds(searchSettings('菜单光标').itemVisible), ['menu-cursor-size'])
   assert.deepEqual(itemIds(searchSettings('旋转').itemVisible), ['cursor-rotation'])
   // 小节标题「通用」吃掉词时小节里的项都留着（原值只有旋转与大小两项，见上）。
-  // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
+  // 05c 起「游玩」分区里也有一个「通用」小节（GameplaySection.cs:24-25，里面是命中光效（69）与星幕喷泉），官方两个分区各有一个 General，所以这个词两边的项都留着。
   // 33 段 A 起顶层还有官方的 General 分区（`GeneralSection.cs:15`，Header = CommonStrings.General），标题同样是「通用」，里面的语言三项也留着。
   // 41 起 General 分区里还有「快捷操作」小节，分区标题吃掉「通用」，它的三项同样留着（排在语言之前，`GeneralSection.cs:24-25`）。
   assert.deepEqual(itemIds(searchSettings('通用').itemVisible), [
@@ -481,8 +481,19 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
     'cursor-rotation',
     'menu-cursor-size',
     'hold-to-confirm-delay',
+    'hit-lighting', // 69：游玩 > 通用的第一项（官方 `GeneralSettings.cs:33-37`，排在星幕喷泉之前）
     'star-fountains',
   ])
+})
+
+test('69：游玩 > 通用的「命中光效」（官方 GeneralSettings.cs:33-37）：按英文原文「Hit lighting」与译名搜得到，排在星幕喷泉之前', () => {
+  assert.deepEqual(
+    SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-general').map((it) => it.id),
+    ['hit-lighting', 'star-fountains'],
+  )
+  assert.deepEqual(itemIds(searchSettings('hit lighting').itemVisible), ['hit-lighting'])
+  assert.deepEqual(itemIds(searchSettings('命中光效').itemVisible), ['hit-lighting'])
+  assert.deepEqual(itemIds(searchSettings('光效').itemVisible), ['hit-lighting'])
 })
 
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
