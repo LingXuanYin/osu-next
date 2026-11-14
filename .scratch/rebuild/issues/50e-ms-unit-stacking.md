@@ -1,6 +1,6 @@
 # 50e：「按住确认的激活时间」的 ms 进了定宽数字格，m 与 s 叠在一起
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：设置
 **来源**：（33 段 C 报）滞留确认时长「200 ms」的 ms 进了定宽数字格，m 与 s 叠在一起（SettingsScreen.svelte 的 `${uiHoldActivationDelay} ms`）。／（09b）设置「按住确认的激活时间」（16d，FixedWidthText）ms 叠进数字格（收尾批量开票 2026-11-13，leader roster）
@@ -53,3 +53,5 @@
 **Out of scope:**
 - FixedWidthText 的参考字符和缺省排除表。
 - 抽屉以外的定宽文本。
+
+- 2026-11-15 leader 关票：并入集成分支 `856dc9f3`。抽屉里 11 处带单位的值标签走 fixedValue（FixedWidthText + exclude 非数字），单位不进定宽格；文案照官方 LabelFormat 不变。报告同 c-set2.md。范围外：设置页侧栏收起态「Gamepla / y」开成 89，缺计分显示模式设置开成 90。

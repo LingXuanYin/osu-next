@@ -238,7 +238,7 @@ for (const version of ['2.0', '1.0'] as const) {
     const c = play.toClient(256, 192)
     await waitUntilTrackTime(page, 2750)
     await page.mouse.move(c.x, c.y)
-    // 47l：页内到点按键（超出量在派发的同一个任务里读）。原来的 `dispatchRealtimeInputUntilTimedIn` 把两次协议往返算进超出量，本机无负载的全文件跑里这一条 7 次尝试的超出量是 41–91 ms（阈值 40），
+    // 47l：页内到点按键（超出量在派发的同一个任务里读）。原来的 Node 侧派发函数（65 (c) 已删）把两次协议往返算进超出量，本机无负载的全文件跑里这一条 7 次尝试的超出量是 41–91 ms（阈值 40），
     // 用尽重试而红；阈值与重试次数不变。
     // 采样器在按键之前就开着（`dt < 0` 的样本下面跳过）：原来是按完才 `startSampler`，这一次协议往返落在命中之后的 240 ms 窗口里，16 个忙等进程下往返吃掉窗口前半段，
     // 窗口内只读到 4 个样本（要求 ≥ 5）而红过一次（V1.0，×5 里 1 次）。倒回重按时被撤销那次的样本用 `dropUndoneSamples` 丢掉。

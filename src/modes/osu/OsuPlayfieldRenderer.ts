@@ -154,6 +154,7 @@ const ARGON_TEXTURE_NAMES: readonly string[] = [
   'argon-circle-border',
   'argon-circle-borderfade',
   'argon-circle-flash',
+  'argon-circle-flash-dim',
   'argon-followcircle',
   'argon-judgement-ring-small',
   'argon-judgement-ring-large',
@@ -181,8 +182,9 @@ export interface OsuFeedbackOptions {
   readonly cursor?: OsuCursorLayerOptions
 }
 
-/** 闪光图的画布边长（osu!px，`argonCircleFlash` 的 218：圆半径 32 + 发光半径 76.8 向上取整的两倍）。 */
+/** 闪光图的画布边长（osu!px）：`argonCircleFlash`（设置「命中光效」开）的 218 = 2 × ceil(圆半径 32 + 发光半径 76.8)；`argonCircleFlashDim`（关）的 142 = 2 × ceil(32 + 38.4)。 */
 const ARGON_FLASH_CANVAS = 218
+const ARGON_FLASH_CANVAS_DIM = 142
 
 function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
@@ -253,6 +255,8 @@ interface ArgonCircleVisual extends CircleVisualBase {
   readonly borderFade: Sprite
   /** 这个圈的强调色（0xRRGGBB，取出时按连击色写一次；外渐变与边框的 tint 每帧由它算）。 */
   accent: number
+  /** 69：设置「命中光效」在这个圈**命中那一刻**的值（官方 `ArgonMainCirclePiece.updateStateTransforms` 在 Hit 状态里读一次，`:214`）；没命中（或回池）时为 `null`，下一次命中重读。 */
+  hitLighting: boolean | null
 }
 
 type CircleVisual = LegacyCircleVisual | ArgonCircleVisual
@@ -1555,6 +1559,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
             outerGradientAlpha: 0,
             outerGradientTint: 0,
             flashAlpha: 0,
+            flashWidthPx: 0,
             legacy: {
               bodyWidthPx: v.body.width,
               overlayAlpha: v.overlay.alpha,
@@ -1589,6 +1594,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
             outerGradientAlpha: v.outerGradient.alpha,
             outerGradientTint: v.outerGradient.tint as number,
             flashAlpha: v.flash.visible ? v.flash.alpha : 0,
+            flashWidthPx: v.flash.width,
             legacy: null,
           })
         }
@@ -1792,7 +1798,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
    * 内置那一路的命中圈（17b S2b，Argon，`ArgonMainCirclePiece.cs`）。每帧把所有层的位置、尺寸、透明度、颜色都写一遍（不留上一次使用的残留，池化对象取出就是干净的）。
    *
    * 尺寸：各层的纹理都画在官方的 128 × 128 画布里（`argonCircle*`，闪光是 218），所以一层的尺寸 = 它在官方里的直径 × `unit`（画布像素 / 官方单位）。
-   * 命中后的各层变换全部取 `argonHitCircleAt`（开击中光效，本仓没有这个设置，官方默认开，`OsuConfigManager.cs:146`），边框尺寸与颜色取 `argonBorderSizeAt`、`argonBorderColourAt`。
+   * 命中后的各层变换全部取 `writeArgonHitCircle`（设置「命中光效」（69）在命中那一刻读：开 = 闪光常亮、发光半径 1.2 倍、整圈 800 ms 淡出；关 = 闪光 150 ms 后再 150 ms 淡出、发光半径 0.6 倍、整圈 640 ms 淡出，`:214-229`、`:271`），边框尺寸与颜色取 `argonBorderSizeAt`、`argonBorderColourAt`。
    * 整个圈的淡出（`:219` 的 `this.FadeOut(800, OutQuad)`）写在 `piece.alpha`，乘上物件自己的淡入 / HD / miss 淡出 / 所属滑条的淡出。
    * 滑条头不画外填充（`OsuArgonSkinTransformer.cs:49,52`：`ArgonMainCirclePiece(false)`）。
    * 已知的近似：(1) 边框的粗细：官方 `RingPiece` 的边宽固定、`ResizeTo` 只改外径（`ArgonMainCirclePiece.cs:195`），Pixi 的精灵整体缩放会让环变细，所以边框做成 `ARGON_BORDER_BANK_COUNT` 档厚度不同的纹理，
@@ -1852,8 +1858,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     let st: MutableArgonHitCircleState | null = null
     if (hit) {
+      // 69：设置「命中光效」在命中那一刻读（官方 `:214` 的 `configHitLighting.Value`），之后改设置不影响这个圈；换了判定（seek 撤销后重判）会重读。
+      if (v.hitLighting === null) v.hitLighting = getSetting(SETTINGS_SCHEMA.hitLighting)
       st = this.hitState
-      writeArgonHitCircle(st, hitMs, true, trackTimeMs)
+      writeArgonHitCircle(st, hitMs, v.hitLighting, trackTimeMs)
+    } else {
+      v.hitLighting = null
     }
     v.piece.alpha = objectAlpha * (st ? st.wholeAlpha : 1)
 
@@ -1885,11 +1895,18 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       v.number.visible = false
     }
 
-    // 闪光：加色，命中后 150 ms 淡入（`:214-229`）；发光图的画布 218（圆 64 + 发光 76.8 两侧）。
+    // 闪光：加色，命中后 150 ms 淡入（`:214-229`）；设置「命中光效」开：发光图画布 218（圆 64 + 发光 76.8 两侧）、之后一直亮到整圈淡出；
+    // 关：发光半径 0.6 倍（画布 142）、150 ms 后再 150 ms 淡出（`:221-229`、`:271`）。
     const flashAlpha = st ? st.flashAlpha : 0
     v.flash.visible = flashAlpha > 0
     v.flash.alpha = flashAlpha
-    v.flash.width = v.flash.height = ARGON_FLASH_CANVAS * unit
+    if (v.hitLighting === false) {
+      setTextureIfChanged(v.flash, getSkinTextureSync('argon-circle-flash-dim'))
+      v.flash.width = v.flash.height = ARGON_FLASH_CANVAS_DIM * unit
+    } else {
+      setTextureIfChanged(v.flash, getSkinTextureSync('argon-circle-flash'))
+      v.flash.width = v.flash.height = ARGON_FLASH_CANVAS * unit
+    }
 
     // 边框：命中后缩到 0.8 × 128 + 边厚（`:195`），颜色从白过渡到强调色、竖向 alpha 渐变 0.5 → 0（`:186-191`，拆成两层，见 `splitVerticalAlpha`）。
     // 粗细不随外径变（`RingPiece` 的边宽固定）：按当前外径比选厚度档的纹理（`osuTextures.ts` 的厚度档说明），两层用同一档。
@@ -1995,7 +2012,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     shakeBox.addChild(approach, piece)
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
-    return { kind: 'argon', container, shakeBox, approach, number, glyphRow, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff }
+    return { kind: 'argon', container, shakeBox, approach, number, glyphRow, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff, hitLighting: null }
   }
 
   private release(visual: CircleVisual): void {
@@ -2018,6 +2035,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     } else {
       // 17b S2b：内置那一路的各层每帧都由 `updateArgonCircle` 全写一遍，这里只复原会影响下次取出时第一帧之前状态的整体量。
       visual.piece.alpha = 1
+      visual.hitLighting = null
       visual.outerFill.visible = true
       visual.flash.visible = true
       visual.borderFade.visible = true

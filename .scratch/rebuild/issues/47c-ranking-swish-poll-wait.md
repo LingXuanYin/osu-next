@@ -1,6 +1,6 @@
 # 47c：44b E5 固定等待后读 swish，远端负载下延迟播放没到齐
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：测试：44b E5（:1157 一族）openRankingAndSettle 固定等 200+30n+400 ms 再读 swish（leader）（收尾批量开票 2026-11-13，leader roster）
@@ -55,3 +55,5 @@ V44（<pruned>）红 44b E5 :1157，swish 只到 2 声（要 ≥3）；R6 ×5 �
 - 产品里 swish 定时器的实现
 - 44b 其余用例
 - 远端 ×5 复跑由 leader 做
+
+- 2026-11-15 leader 关票：并入集成分支 `ce605eb0`。44b 排名 swish 改为轮询条数到齐，「恰好 N 声」的两条再等页内时钟越过最后触发时刻 +400 ms，断言与常数不变；先红：只对首张触发 swish 三条全红、定时器整体晚 800 ms 数量与取消两条红。本机无负载与 16 个忙等进程各 ×5 15/15。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins2.md`。

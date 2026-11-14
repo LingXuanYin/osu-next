@@ -151,6 +151,19 @@ test('Argon 闪光的发光图：圆内 alpha 1，圆外按 (1 − d/R)² 衰减
   assert.match(svg, /<stop offset="0\.9982" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="0"\/>/)
 })
 
+test('Argon 闪光的发光图（设置「命中光效」关）：发光半径是 0.6 × 64 = 38.4（`ArgonMainCirclePiece.cs:271`），圆半径 32，画布 142；可 tint', () => {
+  // 手算：发光半径 OBJECT_RADIUS × 0.6 = 38.4；画布 2 × ceil(32 + 38.4 = 70.4) = 142，半宽 71。
+  //   圆内到 32 / 71 = 0.4507；发光带 8 段，第 i 段末端 offset = (32 + 38.4 × i/8) / 71，alpha = (1 − i/8)²：
+  //   i = 4：offset (32 + 19.2) / 71 = 0.7211，alpha 0.25；i = 8：offset 70.4 / 71 = 0.9915，alpha 0。
+  assert.ok(TEXTURE_CATALOGUE['argon-circle-flash-dim'], '总表里应有 argon-circle-flash-dim')
+  assert.equal(TEXTURE_CATALOGUE['argon-circle-flash-dim']!.tintable, true, '要乘强调色，必须可 tint')
+  const svg = decode('argon-circle-flash-dim')
+  assert.match(svg, /width="426" height="426" viewBox="0 0 142 142"/)
+  assert.match(svg, /<stop offset="0\.4507" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="1"\/>/)
+  assert.match(svg, /<stop offset="0\.7211" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="0\.25"\/>/)
+  assert.match(svg, /<stop offset="0\.9915" stop-color="hsl\(0, 0%, 100%\)" stop-opacity="0"\/>/)
+})
+
 test('Argon 跟随圈：边宽 4、内填充 alpha 0.3、竖向渐变 100% → 66.67%（ArgonFollowCircle.cs:28-60，Darken(0.5)）', () => {
   const svg = decode('argon-followcircle')
   assert.match(svg, /stop-opacity="0\.3"/)

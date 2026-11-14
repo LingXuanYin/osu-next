@@ -34,6 +34,7 @@
   // 32c（D254 前半）：改键行显示动作的中文描述，不显示内部 id；描述与出处见 `actionDescriptions.ts`。
   import { actionDescription } from './actionDescriptions.ts'
   import { t } from '../i18n/index.ts'
+  import type { Message } from '../i18n/core.ts'
   import { KeybindsPanelStrings as K } from '../i18n/strings/keybindsPanel.ts'
   // 32d 2b（D304）：本面板现在住在改键子面板里（`SettingsScreen.svelte`）。子面板顶部的搜索框把查询词传进来，按动作名与键位文字过滤行
   // （官方 `KeyBindingRow.cs:76` 的 FilterTerms，规则见 `keybindSubPanel.ts`）。过滤只作用于当前标签页与规则集下的行。
@@ -70,7 +71,18 @@
     { value: 'mania', label: 'mania' },
   ]
   const MANIA_VARIANT_OPTIONS: readonly { value: number; label: string }[] = Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: `${i + 1}K` }))
-  const GLOBAL_CATEGORY_OPTIONS: readonly { value: GlobalCategory; label: string }[] = GLOBAL_CATEGORIES.map((category) => ({ value: category, label: category }))
+  // 50d：分类下拉的标签是官方小节名（`InputSettingsStrings.cs:30-50`），不是原始分类 id；随界面语言走，所以是 `$derived`。
+  const GLOBAL_CATEGORY_LABELS: Readonly<Record<GlobalCategory, Message>> = {
+    general: K.categoryGeneral,
+    overlays: K.categoryOverlays,
+    inGame: K.categoryInGame,
+    replay: K.categoryReplay,
+    songSelect: K.categorySongSelect,
+    audioControl: K.categoryAudio,
+  }
+  const globalCategoryOptions: readonly { value: GlobalCategory; label: string }[] = $derived(
+    GLOBAL_CATEGORIES.map((category) => ({ value: category, label: t(GLOBAL_CATEGORY_LABELS[category]) })),
+  )
 
   // 覆盖表与冲突弹窗必须是 `$state.raw`（32e 追加票，`.scratch/rebuild/issues/32e-keybind-override-clone-error.md`）：
   // 它们只整体替换、从不原地修改；`$state` 会把其中的数组与槽位对象深代理，代理被 `{ ...overrides, [key]: slots }`
@@ -361,7 +373,7 @@
   {:else}
     <div class="scope-select">
       <span class="select-field">
-        <Dropdown variant="form" unit="var(--s1)" label={t(K.globalCategoryLabel)} testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
+        <Dropdown variant="form" unit="var(--s1)" label={t(K.globalCategoryLabel)} testid="keybinds-global-category-select" value={globalCategory} options={globalCategoryOptions} onchange={(next) => (globalCategory = next)} />
       </span>
     </div>
   {/if}
@@ -430,7 +442,7 @@
         onkeydown={onConflictKeydown}
       >
         <p id="keybinds-conflict-desc">
-          {t(K.conflictBody, { key: formatSlot(conflictDialog.newSlot), action: conflictDialog.conflict.action, slot: conflictDialog.conflict.slotIndex + 1 })}
+          {t(K.conflictBody, { key: formatSlot(conflictDialog.newSlot), action: actionDescription(conflictDialog.conflict.action), slot: conflictDialog.conflict.slotIndex + 1 })}
         </p>
         <div class="conflict-actions">
           <button type="button" onclick={resolveConflictKeep} data-testid="keybinds-conflict-keep">{t(K.conflictKeep)}</button>

@@ -1,6 +1,6 @@
 # 48t：故事板皮肤层按小写 basename 匹配，且取归档第一个 .osb
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：皮肤
 **来源**：（37c）故事板皮肤层按小写 basename 匹配（官方完整相对路径）；取归档第一个 .osb（官方按主故事板文件名）；收尾批量开票 2026-11-13，leader roster
@@ -61,3 +61,5 @@ present：两处仍是上述行为。
 - 谱面皮肤层读不读归档里的 `skin.ini`（官方用 `.osu` 本身做配置文件，`LegacyBeatmapSkin.cs:36`），另开票。
 - 故事板精灵扩展名宽松匹配等 37c 记下的其余简化。
 - 玩家皮肤层的匹配方式。
+
+- 2026-11-15 leader 关票：并入集成分支 `33292f2f`。谱面皮肤层按完整路径匹配（LegacySkinLayer fileIndex 'path'，玩家 .osk 层仍按文件名）；故事板只读官方主文件名「艺术家 - 标题 (谱师).osb」并经 GetValidFilename 规整（WorkingBeatmapCache.cs:354-362），四处 e2e 夹具的 fixture.osb 随之改名。报告同 c-skin1.md。范围外：归档里有任意 .osb 就标「有故事板」（osz.ts:246/:275/:330）与之不再一致，开成 85。
