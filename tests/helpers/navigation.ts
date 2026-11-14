@@ -108,6 +108,31 @@ export async function clickToolbarHomeAndReachSongSelect(page: Page): Promise<vo
 }
 
 /**
+ * 冷启动到「第一次到达」的主菜单：Intro 播完落到 Initial 态（只有 logo）。要 Initial 态的用例用它。
+ * 49x 之前，用例常用「gotoSongSelect → 工具栏首页」来快速得到 Initial 的主菜单；官方 `MainMenu.LogoArriving(resuming)`（`MainMenu.cs:289-291`）里
+ * 从别的屏返回的主菜单是 TopLevel，只有第一次到达（Intro 之后）是 Initial，所以那条路径现在得到的是 TopLevel，不再是 Initial。
+ * 装快速过渡屏时钟的位置同 `gotoSongSelect`（必须排在 `goto` 之前）。
+ */
+export async function gotoMainMenuInitial(page: Page): Promise<void> {
+  await installFastLoaderClock(page)
+  await page.goto('/')
+  const menu = page.getByTestId('main-menu')
+  await expect(menu).toBeVisible({ timeout: 15_000 }) // Intro 不可跳过（`INTRO_TOTAL_MS = 3000`）
+  await expect(menu).toHaveAttribute('data-stage', 'initial')
+}
+
+/**
+ * 主菜单已可见时把它收到 Initial：Esc 是官方 `goBack()` 的 TopLevel → Initial（`ButtonSystem.cs`）。从别的屏返回的主菜单是 TopLevel（49x），
+ * 需要先在那个屏上做点准备（比如在选歌页导入谱面）、又要 Initial 态的用例不能冷启动，用它。已经是 Initial 则什么也不做。
+ */
+export async function collapseMainMenu(page: Page): Promise<void> {
+  const menu = page.getByTestId('main-menu')
+  await expect(menu).toBeVisible()
+  if ((await menu.getAttribute('data-stage')) === 'topLevel') await page.keyboard.press('Escape')
+  await expect(menu).toHaveAttribute('data-stage', 'initial')
+}
+
+/**
  * 在主菜单上点「开始游玩」进选歌页（主菜单已可见）。49x：从别的屏返回的主菜单直接是 TopLevel（官方 `MainMenu.LogoArriving(resuming)`，`MainMenu.cs:289-291`），
  * 第一次到达（Intro 之后）才是 Initial、只有 logo；Initial 才需要先点 logo 展开，TopLevel 上再点 logo 就是触发「开始游玩」本身（`ButtonSystem.cs:390-404`），
  * 所以这里按 `data-stage` 决定要不要点 logo，两种到达方式共用。
