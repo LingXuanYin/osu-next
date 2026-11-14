@@ -350,7 +350,24 @@ test('回放失败后游戏时钟按墙钟指数衰减：墙钟 1 s、3 s 后前
 // （`AudioClock.ts` 文件头；官方 `OffsetCorrectionClock.cs:39-43` 的 Offset × Rate）。官方两条补间都读这个 R（`ReplayFailIndicator.cs:48`、
 // `:137`、`:140`）：m = 1 − (R − T_fail)/D 代回得 m′ = −k·m，k = r·D/(D − T·r)（每秒）。T = 0 时 k = r，即 27 票面「m(t) = m₀·e^(−r·t/1000)」；
 // 订正前本条按 k = r 断言对数斜率、算容差里的斜率，T 由页面钩子 `__owGameplayClockOffsets` 读。
-test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = 一个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −k，k = r·D/(D − T·r)（D352）', async ({ page }) => {
+// 47n：逐点容差里斜率要乘的渲染量子数 K。原先 K = 1（只留了「读数本身对不齐」这一个量子），仓库里留存的通过记录最坏比值长期在 0.89–0.93，
+// 音频线程再偏一个量子就越线（间歇红：本机 ×6 红 1，远端回归红过）。K 由 Chromium 的 AudioParam 实现推出来，三个效应各至多一个量子，所以 K = 3
+// （源码是 Chromium 149.0.7827.55，`third_party/blink/renderer/modules/webaudio/audio_param_handler.cc`；行号按这个 tag 核过）：
+//   ① 读数晚一个量子。探针在主线程读 `AudioParam.value`，走 `AudioParamHandler::Value()`（:299-313）：不在音频线程时只返回 `IntrinsicValue()`，
+//      也就是音频线程渲染完上一个量子时存下的值（`SetValue`，:315-318；a-rate 的低通在 `CalculateTimelineValues` :412-425 里存，k-rate 的播放速率在
+//      `CalculateFinalValues` :346-358 里存）。探针一次调用先读低通、再读播放速率，两次读取之间音频线程若渲染了一个量子，两个读数就差一个量子。
+//   ② 锁冲突沿用一个量子。产品每帧 `cancelScheduledValues` + 128 次 `linearRampToValueAtTime`、音高 `cancelScheduledValues` + `setValueAtTime` + `setTargetAtTime`，
+//      每次调用各取一次时间线的 `events_lock_`；音频线程只能 `AutoTryLock`，拿不到时把这个量子的值整段填成 `default_value`（`ValuesForFrameRange`
+//      :1279-1284；k-rate 的 `ValueForContextTime` :1250-1254 同样返回 `default_value`），而调用方传进去的 `default_value` 就是 `IntrinsicValue()`（:347、:422），
+//      即上一个量子的值：这个量子沿用旧值，晚一个量子。
+//   ③ setTargetAtTime（音高）晚起一个量子。起点已经落在过去的新事件，下一次渲染时由 `ValuesForFrameRangeImpl`（:1322-1324）调
+//      `ClampNewEventsToCurrentTime`（:1567-1584）把时间挪到当前量子起点（`event->SetTime(current_time)`），指数衰减从那个量子起算，不按原起点补算。
+// 三个效应各自至多一个量子，叠加 K ≤ 3。读数的最坏偏差在 annotation（`worst-quanta`）里按「相当于几个量子」逐次记下：
+//   worstQuanta = max((|低通 − 期望| − REPLAY_LOWPASS_TOLERANCE_HZ) / (斜率 × 一个量子))，≤ K 即通过。
+// 硬上限：K 不再放宽。重复跑时若出现超过 K 个量子的读数，不要改 K，把断言消息里附的前后序列（ctx 时刻、低通、播放速率、基准速率）交回，另开 needs-triage 票。
+const REPLAY_LOWPASS_QUANTA = 3
+
+test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = K（= 3）个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −k，k = r·D/(D − T·r)（D352）', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await openSeededWatch(page, 271007, 'f', FRAMES.A)
@@ -379,21 +396,38 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
   expect(swept.length, '采样里要有扫频期间的读数').toBeGreaterThan(100)
   const quantum = 128 / (swept[0]!.sampleRate as number) // 一个渲染量子（128 帧）的秒数
   let worstRatio = 0
+  let worstQuanta = 0
+  let worstIndex = -1
+  const quantaList: number[] = []
   let maxRes = 0
   let maxTol = 0
-  for (const s of swept) {
+  for (const [i, s] of swept.entries()) {
     const S = s.lowpassStartHz as number
     const r = s.baseRate as number
     const m = (s.playbackRate as number) / r
     const expected = FAIL_FILTER_CUTOFF_HZ + (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3
     // 斜率：d/dt [300 + (S − 300)·m³]，m' = −k·m（每秒，k 见本条上方），即 3·k·(S − 300)·m³ Hz/s。
     const slope = Math.abs(3 * decayPerSec(r) * (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
-    const tol = slope * quantum + REPLAY_LOWPASS_TOLERANCE_HZ
+    const tol = slope * quantum * REPLAY_LOWPASS_QUANTA + REPLAY_LOWPASS_TOLERANCE_HZ
     const res = Math.abs((s.lowpassHz as number) - expected)
+    // 「相当于几个量子」：扣掉分段线性插值的 2 Hz 之后，剩下的偏差等于斜率 × 几个量子（斜率为 0 而仍有偏差时记无穷大）。
+    const over = Math.max(0, res - REPLAY_LOWPASS_TOLERANCE_HZ)
+    const quanta = over === 0 ? 0 : slope > 0 ? over / (slope * quantum) : Number.POSITIVE_INFINITY
+    quantaList.push(quanta)
+    if (res / tol > worstRatio) worstIndex = i
     worstRatio = Math.max(worstRatio, res / tol)
+    worstQuanta = Math.max(worstQuanta, quanta)
     maxRes = Math.max(maxRes, res)
     maxTol = Math.max(maxTol, tol)
   }
+  // 超过 K 个量子时交回现场：最坏读数前后各 3 个样本（ctx 时刻、低通、播放速率、基准速率）。
+  const surrounding =
+    worstIndex < 0
+      ? ''
+      : swept
+          .slice(Math.max(0, worstIndex - 3), worstIndex + 4)
+          .map((s, j) => `${j + Math.max(0, worstIndex - 3) === worstIndex ? '>' : ' '} ctx=${(s.ctxTimeSec as number).toFixed(5)} s lowpass=${(s.lowpassHz as number).toFixed(2)} Hz rate=${(s.playbackRate as number).toFixed(5)} base=${String(s.baseRate)}`)
+          .join('\n')
   // 对数斜率：m 的衰减率（中段 0.15 < m < 0.95 的最小二乘斜率，ctx 秒为自变量）。
   const mid = swept.filter((s) => { const m = (s.playbackRate as number) / (s.baseRate as number); return m > 0.15 && m < 0.95 })
   const xs = mid.map((s) => s.ctxTimeSec as number)
@@ -407,9 +441,24 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
   const mEnd = (last.playbackRate as number) / (last.baseRate as number)
   test.info().annotations.push({
     type: 'reading',
-    description: `低通：${swept.length} 个扫频读数；最大偏差 ${maxRes.toFixed(2)} Hz，最大容差 ${maxTol.toFixed(2)} Hz（= 斜率 × 一个渲染量子 ${(quantum * 1000).toFixed(3)} ms + ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz）；最坏比值 ${worstRatio.toFixed(3)}；音轨对数斜率 ${slopeLog.toFixed(4)} /s（基准速率 ${baseRate}，T = ${totalOffsetMs} ms，k = ${k.toFixed(4)} /s）；末读数 m = ${mEnd.toFixed(4)}，低通 ${(last.lowpassHz as number).toFixed(2)} Hz`,
+    description: `低通：${swept.length} 个扫频读数；最大偏差 ${maxRes.toFixed(2)} Hz，最大容差 ${maxTol.toFixed(2)} Hz（= 斜率 × ${REPLAY_LOWPASS_QUANTA} 个渲染量子（一个 ${(quantum * 1000).toFixed(3)} ms）+ ${REPLAY_LOWPASS_TOLERANCE_HZ} Hz）；最坏比值 ${worstRatio.toFixed(3)}（对 K = ${REPLAY_LOWPASS_QUANTA}）；最坏偏差相当于 ${worstQuanta.toFixed(3)} 个量子；音轨对数斜率 ${slopeLog.toFixed(4)} /s（基准速率 ${baseRate}，T = ${totalOffsetMs} ms，k = ${k.toFixed(4)} /s）；末读数 m = ${mEnd.toFixed(4)}，低通 ${(last.lowpassHz as number).toFixed(2)} Hz`,
   })
-  expect(worstRatio, '每个读数都在容差之内（最坏比值 ≤ 1）').toBeLessThanOrEqual(1)
+  // 机器可读的一份：每次运行的最坏偏差折合成几个量子（`--repeat-each` 时逐次读 JSON 的 annotations）。
+  test.info().annotations.push({ type: 'worst-quanta', description: worstQuanta.toFixed(4) })
+  // 诊断（不进断言）：最坏读数在第几个样本、前后 AudioContext 时刻的台阶（音频线程按设备回调成批渲染，ctx 时刻一次跳几个量子），以及超过 1 / 2 个量子的样本数。
+  const ctxStepMs = (i: number): string => {
+    const at = (j: number): number => swept[j]!.ctxTimeSec as number
+    let before = i
+    while (before > 0 && at(before) === at(i)) before--
+    let after = i
+    while (after < swept.length - 1 && at(after) === at(i)) after++
+    return `${before < i ? ((at(i) - at(before)) * 1000).toFixed(2) : 'n/a'}/${after > i ? ((at(after) - at(i)) * 1000).toFixed(2) : 'n/a'}`
+  }
+  test.info().annotations.push({
+    type: 'worst-at',
+    description: `index=${worstIndex}/${swept.length}；ctx 台阶（前/后，ms）=${worstIndex < 0 ? 'n/a' : ctxStepMs(worstIndex)}；第一个样本 ${quantaList[0]?.toFixed(3)} 个量子；> 1 个量子的样本 ${quantaList.filter((q) => q > 1).length}，> 2 个 ${quantaList.filter((q) => q > 2).length}，> ${REPLAY_LOWPASS_QUANTA} 个 ${quantaList.filter((q) => q > REPLAY_LOWPASS_QUANTA).length}`,
+  })
+  expect(worstRatio, `每个读数都在容差之内（最坏比值 ≤ 1；最坏偏差相当于 ${worstQuanta.toFixed(3)} 个量子，上限 K = ${REPLAY_LOWPASS_QUANTA}，不再放宽——超出就把下面的序列交回另开票）\n${surrounding}`).toBeLessThanOrEqual(1)
   expect(Math.abs(slopeLog + k), `音轨对数斜率 ${slopeLog.toFixed(4)} 应约为 −k = ${(-k).toFixed(4)}（基准速率 ${baseRate}，T = ${totalOffsetMs} ms）`).toBeLessThan(0.02 * k)
   expect(mEnd, '音轨频率被拉向 0').toBeLessThan(0.1)
   expect(errors).toEqual([])

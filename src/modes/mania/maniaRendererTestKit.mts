@@ -122,6 +122,21 @@ export async function withManiaSkin(
 }
 
 
+/**
+ * 判定字读 `getComputedStyle` 取字族（谱面里有判定时渲染器会画）；Node 里没有，装一个什么令牌都答空串的桩，`t.after` 里还原。
+ * 48h 起，「长条按住」的用例要真的命中头（按下），头的判定就会出判定字。
+ */
+export function installComputedStyleStub(t: TestContext): void {
+  const g = globalThis as unknown as { getComputedStyle?: unknown }
+  const had = 'getComputedStyle' in g
+  const saved = g.getComputedStyle
+  g.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => {
+    if (had) g.getComputedStyle = saved
+    else delete g.getComputedStyle
+  })
+}
+
 export async function createManiaRenderer(width: number, height: number): Promise<ManiaPlayfieldRenderer> {
   return ManiaPlayfieldRenderer.create(new Container(), width, height)
 }
