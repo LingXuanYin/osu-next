@@ -5,6 +5,7 @@
   // 结构照官方：左边一块标签（`ShearedRangeSlider.cs:105-130`），右边是轨道（`:131-165`）——底色是星级色谱（`DifficultyRangeSlider.cs:57-72`），选中区间以外压暗、
   // 选中区间带一圈描边（`:73-90`），两个斜切的端点（`ShearedNub`）带着当前值的字，上界在默认值时写「∞」。全部形状斜切（`OsuGame.SHEAR`），文字正立。
   // 点按落在两个端点中点的哪一侧，就是哪一个端点接手（`ShearedRangeSlider.cs:252-256`）；点在端点上按相对位移拖，点在轨道上直接跳到指针处再拖（`ShearedSliderBar.cs:164-165`，`ShouldHandleAsRelativeDrag`）。
+  // 双击端点复位到默认值（49s，`ShearedSliderBar.cs:107-111`、`ShearedNub.cs:216-221`）：下端 0、上端 10.1（「∞」），另一端不动，禁用时不响应。
   //
   // 键盘与读屏：每个端点背后各有一个原生 `<input type="range">`（`step=0.1` 即官方 `KeyboardStep`，`ShearedRangeSlider.cs:140`、`:148`）：方向键、Home / End、读屏的名称与当前值都是它的，
   // 视觉上透明、不接指针。选歌页的键盘路由（`textBoxKeys.ts` 的 `classifyKeyTarget`）把 `<input type="range">` 归为原生部件，方向键让路，不会同时去翻轮播。
@@ -19,6 +20,7 @@
   import {
     boundFraction,
     pickBound,
+    resetBound,
     setLower,
     setUpper,
     starRangeNubFillCss,
@@ -131,6 +133,23 @@
   function onInput(bound: StarRangeBound, event: Event): void {
     apply(bound, Number((event.currentTarget as HTMLInputElement).value))
   }
+
+  /**
+   * 49s：双击端点复位（官方 `ShearedSliderBar.cs:107-111` 端点的 `OnDoubleClicked`：`Current.Disabled` 为假才 `SetDefault()`；`ShearedNub.cs:216-221`）。
+   * 只认落在端点身上的双击：落点按 `onPointerDown` 同一套规则归到某一个端点（两端点的中点及其左侧归下界），再看指针是否在那个端点的宽度之内；
+   * 不用 `event.target` 判断，因为按下时轨道已经 `setPointerCapture`，抬起与随后的 `click` / `dblclick` 都以轨道为目标。
+   * 双击的前两下仍各是一次点按（相对拖动，点在端点上不跳），所以到这里值还在原处。复位走与拖动、键盘同一条出口（`onchange`）：筛选、持久化、端点上的字都随之更新；
+   * 不响刻度音——官方只有用户拖动 / 按键改值（`OnUserChange`）才响，`SetDefault()` 不经过它。
+   */
+  function onDoubleClick(event: MouseEvent): void {
+    if (disabled || event.button !== 0 || !trackEl) return
+    const g = geometry()
+    if (!g) return
+    const bound = pickBound(event.clientX, centreOf('lower', g), centreOf('upper', g))
+    if (Math.abs(event.clientX - centreOf(bound, g)) > g.nubWidth / 2) return
+    const next = resetBound(range, bound)
+    if (next !== range) onchange(next)
+  }
 </script>
 
 <div class="ss-star-range" class:is-disabled={disabled} role="group" aria-label={t(SongSelectStrings.starRangeGroup)} data-testid="star-range">
@@ -148,6 +167,7 @@
     onpointerup={onPointerUp}
     onpointercancel={endDrag}
     onlostpointercapture={endDrag}
+    ondblclick={onDoubleClick}
   >
     <!-- 斜切的底：底色色谱 + 选中区间以外压暗 + 选中区间的描边。形状整体斜切，端点在它上面、自己斜切。 -->
     <div class="ss-star-range-shape" aria-hidden="true">
