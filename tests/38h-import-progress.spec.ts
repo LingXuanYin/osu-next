@@ -381,6 +381,11 @@ test.describe('38h D251：进判定时收走正在显示的通知', () => {
       await expect(page.getByTestId('playfield-stage')).toBeVisible()
       await waitForGameplayPlaying(page)
 
+      // 57：开场时刻（首物件 4000 − 2000 = 2000）之前也是休息，闸门这时还开着、卡片还在。先 seek 进判定区间（开场之后、休息段 [1000, 2675] 之外）：
+      // 进判定的这一刻闸关上、卡片被收走（`FlushAllToasts`）。
+      await seekToTrackTime(page, 3000)
+      await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
+
       // 休息段：闸门开了（250 ms 之后），托盘挂回来。进判定之前显示过的错误卡不在；进行中的进度卡还在。
       await seekToTrackTime(page, 1500)
       await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
