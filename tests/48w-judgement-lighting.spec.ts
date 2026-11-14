@@ -21,7 +21,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { disableBreakLighten, importSkinViaSettings, seekPaused } from './helpers/catch19f-page'
 import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
-import { hitObjectScale, outQuad, pressKeyInPageAt, readFeedback, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
+import { hitObjectScale, outQuad, pressKeyInPageAt, readFeedback, readFeedbackAt, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { playGeometry, type Play17c } from './helpers/osu17c-fixtures'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { decodePng } from './helpers/skin39d'
@@ -120,7 +120,9 @@ async function hitAndFreeze(page: Page, info: TestInfo, play: Play17c, name: str
   expect(circle, '命中前圆在场').toBeDefined()
   await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: HIT_MS, maxOvershootMs: 40, maxRetries: 6 })
   await pauseAndClearCursor(page)
-  const snap = await readFeedback(page)
+  // 暂停那一刻画布停在「最后一次渲染」的帧，可能就是命中之前或命中后十几毫秒（首轮：光的透明度 ≈ 0.05、截图里看不见光，或命中还没画出来）。
+  // 所以暂停之后拨到命中后 150 ms 重画一帧（暂停态 seek，ruleset 保留命中、只撤销之后的判定），读数与截图都取这一帧。
+  const snap = await readFeedbackAt(page, (ms) => seekPaused(page, ms), HIT_MS + 150)
   const a = await shot(page, `${name}-light`)
   await seekPaused(page, HIT_MS + 2600) // 光的寿命 1400 ms，这时早已过期
   const b = await shot(page, `${name}-after`)
