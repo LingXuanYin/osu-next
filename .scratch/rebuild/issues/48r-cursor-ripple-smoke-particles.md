@@ -1,6 +1,6 @@
 # 48r：旧版光标缺 cursor-ripple、star2 粒子、cursor-smoke
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：皮肤
 **来源**：（39g）…cursor-ripple、star2 粒子、cursor-smoke 未做（不在票面）；收尾批量开票 2026-11-13，leader roster
@@ -64,3 +64,5 @@ present。git grep 在 src/ 没找到这三项的光标实现。
 - `cursor-smoke` 与 Smoke 功能（spec Out of Scope，决策地图 Q35「Smoke 不做」）。
 - 内置外观加光标粒子（官方只有旧版皮肤有）。
 - 光标、拖尾已有的旧版行为（39g）。
+
+- 2026-11-14 leader 关票：并入集成分支 `32e3ee17`。旧版光标补 cursor-ripple（顶替内置涟漪）与 star2 粒子（break / kiai 两路）；cursor-smoke 按 brief 不做。本机 --gpu 7/7，远端 9 个 spec 56 过。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-osu2.md`。

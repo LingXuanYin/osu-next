@@ -53,6 +53,9 @@ export interface LegacyFeedbackSkin {
   readonly sliderBorder: RgbColour
   /** 39g：旧版滑条体的主体色覆盖（`SliderTrackOverride`，`LegacySliderBody.cs:23`；没声明为 null，用连击色）。 */
   readonly sliderTrackOverride: RgbColour | null
+  /** 48w：判定光（`SkinnableLighting`，`SkinnableSprite("lighting")`）：皮肤链上第一个有 `lighting` 图的层答，单张图、`@2x` 取该层自己的；没有哪一层答为 null，渲染器不建判定光节点
+   *  （已知偏离：官方此时落到 classic 层或资源库的同名贴图，那些不是 MIT、不可抄；内置外观以命中闪光代替）。 */
+  readonly lighting: LegacyFrame | null
 }
 
 /** 旧版滑条球，取自答出它的那一层自己（官方 `LegacySliderBall(this)` 的 `skin` 是该层的变换器，只读这一层）。 */
@@ -69,7 +72,7 @@ export interface LegacySliderBallSkin {
 const FOLLOW_CIRCLE_MAX = 384
 
 /** 空的皮肤：没有任何旧版部件（节点单测、未导入皮肤时的形状）。 */
-export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null, sliderBorder: { r: 255, g: 255, b: 255 }, sliderTrackOverride: null }
+export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null, sliderBorder: { r: 255, g: 255, b: 255 }, sliderTrackOverride: null, lighting: null }
 
 const textureCache = new Map<string, Promise<Texture>>()
 onSkinChanged(() => textureCache.clear())
@@ -136,6 +139,15 @@ async function loadSliderBall(layers: readonly LegacySkinLayer[]): Promise<Legac
   }
 }
 
+/** 48w：皮肤链上第一个有 `lighting` 图的层的单张图（`SkinnableSprite` 的查找逐层问，先答的赢；不裁尺寸，`SkinnableLighting` 没有 `maxSize`）。 */
+async function loadLighting(layers: readonly LegacySkinLayer[]): Promise<LegacyFrame | null> {
+  for (const layer of layers) {
+    const url = layer.getTextureUrl('lighting')
+    if (url !== null) return loadFrame(layer, url, 'lighting', Infinity, Infinity)
+  }
+  return null
+}
+
 async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJudgementPlan): Promise<LegacyJudgementSkin> {
   if (plan.kind === 'none') return { kind: 'none' }
   const layer = layers[plan.layer]!
@@ -165,10 +177,11 @@ export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
       if (plan !== null) judgements.set(result, await loadJudgement(layers, plan))
     }),
   )
-  const [followPoint, followCircle, sliderBall] = await Promise.all([
+  const [followPoint, followCircle, sliderBall, lighting] = await Promise.all([
     loadChainAnimation(layers, 'followpoint', OBJECT_RADIUS * 2, OBJECT_RADIUS),
     loadChainAnimation(layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
     loadSliderBall(layers),
+    loadLighting(layers),
   ])
   return {
     version: currentSkin.getConfig<number>('Version'),
@@ -179,5 +192,6 @@ export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
     sliderBall,
     sliderBorder: currentSkin.getConfig<RgbColour>('SliderBorder') ?? { r: 255, g: 255, b: 255 },
     sliderTrackOverride: currentSkin.getConfig<RgbColour>('SliderTrackOverride') ?? null,
+    lighting,
   }
 }
