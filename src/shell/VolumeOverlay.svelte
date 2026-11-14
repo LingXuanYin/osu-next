@@ -347,7 +347,7 @@
     stroke: var(--vm-colour);
   }
   .vm-fill-max {
-    filter: drop-shadow(0 0 4px var(--vm-colour));
+    filter: drop-shadow(0 0 calc(var(--s1) * 4) var(--vm-colour));
   }
 
   /* 圆心的数值：字号 0.16 × 直径（`VolumeMeter.cs:226`）；MAX 时发光（:267-272）。 */
