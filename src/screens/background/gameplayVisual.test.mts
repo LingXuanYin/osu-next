@@ -79,6 +79,22 @@ test('加载期忽略用户设置：压暗 0、模糊固定 15，同名背景还
   assert.deepEqual(t, { backdropDim: 0, blurSigma: 15, storyboardDim: 0, storyboardShown: true })
 })
 
+// 47s：Cinema（`ModCinema.cs:45-46`，在 `Player.OnEntering` 里、背景与故事板都绑好之后才设 `IgnoreUserSettings`，`Player.cs:1127-1149`）。
+//   背景：DimLevel = DimWhenUserSettingsIgnored——官方选歌页在同一个背景实例上写的 0.1（`SongSelect.cs:846`；进游玩时 `BackgroundScreenStack.Push` 见到同一张谱面的背景就复用旧实例，
+//         `BackgroundScreenStack.cs:33-34`、`BackgroundScreenBeatmap.cs:120-125`）；模糊 = BlurAmount（游玩里 0，`Player.cs:1130`），不加用户模糊（`BackgroundScreenBeatmap.cs:166-168`）。
+//   故事板：DimWhenUserSettingsIgnored 没人写过，是 0；ShowDimContent 恒真，总开关关着也显示（`UserDimContainer.cs:28-31` 的注释、`DimmableStoryboard.cs:91`）。
+test('Cinema：背景与故事板无视用户的压暗、模糊、间奏减弱与故事板总开关', () => {
+  const t = gameplayVisualTargets({ ...play, userDim: 1, userBlur: 1, isBreak: true, showStoryboard: false, cinema: true })
+  assert.deepEqual(t, { backdropDim: 0.1, blurSigma: 0, storyboardDim: 0, storyboardShown: true })
+})
+
+test('Cinema：同名背景照样让背景取 1（`(IgnoreUserSettings || ShowStoryboard) && StoryboardReplacesBackground`），总开关关着也一样；故事板层不跟着', () => {
+  const t = gameplayVisualTargets({ ...play, userDim: 0.4, replacesBackground: true, showStoryboard: false, cinema: true })
+  assert.equal(t.backdropDim, 1)
+  assert.equal(t.storyboardDim, 0)
+  assert.equal(t.storyboardShown, true)
+})
+
 // 本仓的选择（不照官方 `IgnoreUserSettings ||` 那一支）：总开关关着时，加载期也不显示故事板。官方加载期故事板虽然建出来，但整个 Player 在过渡屏后面不可见；
 // 本仓的入场层同样盖住它，但没有入场层的路径（重开）会让视频在加载期闪一下，所以总开关关着一律不显示、不建视频。
 test('总开关关着时加载期也不显示故事板', () => {

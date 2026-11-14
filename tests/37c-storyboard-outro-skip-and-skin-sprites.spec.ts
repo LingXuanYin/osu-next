@@ -75,7 +75,8 @@ ${spec.events}
 `
   const audio = dataUriBytes(synthSoundDataUri({ durationMs: spec.audioMs ?? 12000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 }))
   const archive: Record<string, Uint8Array> = { 'fixture.osu': new TextEncoder().encode(osuText), 'audio.wav': audio, ...(spec.files ?? {}) }
-  if (spec.osbEvents) archive['fixture.osb'] = new TextEncoder().encode(`osu file format v14\n\n[Events]\n${spec.osbEvents}\n`)
+  // 48t：官方只读文件名等于「艺术家 - 标题 (谱师).osb」的独立故事板（`WorkingBeatmapCache.cs:306-312`、`:354-361`），文件名照上面 [Metadata] 手写。
+  if (spec.osbEvents) archive[`37c - ${spec.title} (37c).osb`] = new TextEncoder().encode(`osu file format v14\n\n[Events]\n${spec.osbEvents}\n`)
   return Buffer.from(zipSync(archive))
 }
 

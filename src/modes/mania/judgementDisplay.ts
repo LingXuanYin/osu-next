@@ -259,10 +259,13 @@ export function legacyFrameIndex(ageMs: number, frameCount: number): number {
 }
 
 /**
- * 件中心的 y（768 框架，y 向下）。
+ * 件中心的 y（内容框坐标，逻辑单位，y 向下）。
  * Argon：锚点在判定线上（Down）或下（Up）180 处（ArgonJudgementPiece.cs:56-60）。
- * 旧版：两支的中心化简为 Down = scorePosition、Up = 768 − scorePosition
- * （LegacyManiaJudgementPiece.cs:50-66 代入 HitPositionPaddedContainer.cs:39-41 的 padding；hitPosition 在化简中消掉）。
+ * 旧版（LegacyManiaJudgementPiece.cs:50-66）：hitPositionFromTop = 768 − hitPosition；scorePosition 大于它的一半时，Down 锚在判定区底边
+ * （内容框高 − hitPosition，`HitPositionPaddedContainer.cs:39-41`）、Y = scorePosition − hitPositionFromTop，Up 锚在判定区顶边（hitPosition）、
+ * Y = hitPositionFromTop − scorePosition；否则 Down 锚在顶（0）、Y = scorePosition，Up 锚在底（内容框高）、Y = −scorePosition。
+ * 旧版舞台留白为 0，判定区铺满内容框。内容框高 768 时四支都化简为 Down = scorePosition、Up = 768 − scorePosition（hitPosition 消掉）；
+ * 48i 起内容框照官方填满画布，高度可以不是 768，按锚点各自跟着内容框走。
  */
 export function judgementCentreY(args: {
   direction: ScrollDirection
@@ -270,13 +273,22 @@ export function judgementCentreY(args: {
   hitLineY: number
   /** 旧版用：ScorePosition（768 框架）。缺省 0，照官方 `?? 0`（LegacyManiaJudgementPiece.cs:53）。 */
   scorePosition?: number
+  /** 旧版用：内容框高（逻辑单位）。缺省 768。 */
+  frameHeight?: number
+  /** 旧版用：HitPosition（距 768 框架底边，`LegacyManiaJudgementPiece.cs:52`）。缺省 0，照官方 `?? 0`。 */
+  hitPosition?: number
 }): number {
   const down = args.direction === 'down'
   if (args.family === 'argon') {
     return down ? args.hitLineY - C.argonYOffset : args.hitLineY + C.argonYOffset
   }
   const scorePosition = args.scorePosition ?? 0
-  return down ? scorePosition : C.legacyFieldHeight - scorePosition
+  const frameHeight = args.frameHeight ?? C.legacyFieldHeight
+  const hitPositionFromTop = C.legacyFieldHeight - (args.hitPosition ?? 0)
+  if (scorePosition > hitPositionFromTop / 2) {
+    return down ? frameHeight - C.legacyFieldHeight + scorePosition : C.legacyFieldHeight - scorePosition
+  }
+  return down ? scorePosition : frameHeight - scorePosition
 }
 
 /** Argon 的一个环。angleRad 是官方直接喂给 cos/sin 的值（弧度，照官方不换算）；distance 是飞出的终点距离。 */

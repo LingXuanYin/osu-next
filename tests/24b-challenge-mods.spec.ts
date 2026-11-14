@@ -22,9 +22,9 @@ import {
   waitForGameplayPlaying,
   seekToTrackTime,
   waitForNextRenderFrame,
-  dispatchRealtimeInputUntilTimedIn,
   playCirclesPreciselyUntilTimedIn,
 } from './helpers/gameplayReady'
+import { dispatchInPageAt } from './helpers/osu17b-fixtures'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -126,7 +126,7 @@ async function readHitResults(page: import('@playwright/test').Page): Promise<nu
 //
 // 上一轮（leader「零偶发收口轮」02b-c2）在这里记录过：F-b07 五槽并发下 AP/taiko SG 各撞过一次
 // "判 Miss"的假红，尝试加一层「seek 回物件之前 + 真实经过时间逼近，超前太多就作废重试」的结构
-// （`dispatchRealtimeInputUntilTimedIn`）时，撞见 `seekToTrackTime()` 回退之后 `hitEvents` 里
+// （当时的 Node 侧派发函数，现已由页内到点派发 `dispatchInPageAt` 取代）时，撞见 `seekToTrackTime()` 回退之后 `hitEvents` 里
 // 出现陈旧未来 Miss，当时判断为候选产品缺陷、撤回了改动。**这个判断是错的**：独立诊断（另派核实方）
 // 逐行核对原始诊断代码后查明，根因是 `tests/helpers/trackTime.ts` 起播捕获闩锁自己的伪象——闩锁
 // 只认"重新武装之后的第一次" `AudioBufferSourceNode.start()`，当时的重试逻辑在 seek **之后**
@@ -137,8 +137,8 @@ async function readHitResults(page: import('@playwright/test').Page): Promise<nu
 // seek 回退时产品回滚完全正确（`hitEvents` 清零、时钟单调，栈 `seekTo ← performSeek ←
 // __owRequestSeek`）。`trackTime.ts` 已经收口重做（捕获只认「主音轨」这个 buffer 对象，不是
 // 「第一次」这个时间点，游玩中不再需要调用 `__owResetTrackTimeCapture()`），回退 seek 现在是
-// 安全的——两条用例重新用上「先证明再算数」结构，见下方 `dispatchRealtimeInputUntilTimedIn()`
-// 调用点（该函数定义在 `tests/helpers/gameplayReady.ts`）。
+// 安全的——两条用例重新用上「先证明再算数」结构，见下方 `dispatchInPageAt()`
+// 调用点（该函数定义在 `tests/helpers/osu17b-fixtures.ts`）。
 
 // -------------------------------------------------------------------------------------------
 // AL（Alternate）：同一个键连按两次，第二次必须被拦（该物件最终判 Miss）；换键的一对必须放行
@@ -265,17 +265,22 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
   // 与节拍器 `advanceMutedMetronome()` 同一种"帧驱动状态机"，不是"当前时刻的纯函数"）——
   // `seekToTrackTime()` 只同步跳判定/时钟状态，完全不驱动这个周期状态机，会让 `autopilotCursorPos`
   // 停留在跳转前的陈旧值（甚至从未被渲染过、仍是 `null`），点击落在错误坐标上判 Miss。必须用真实
-  // 经过时间逼近目标时刻（不能换成纯 seek），见 `gameplayReady.ts` `dispatchRealtimeInputUntilTimedIn`
-  // 头注释。
+  // 经过时间逼近目标时刻（不能换成纯 seek），见 `osu17b-fixtures.ts` `dispatchInPageAt` 头注释
+  // （它取代了原来的 `gameplayReady.ts` 里 Node 侧派发的旧函数，65 (c)）。
   //
   // 02b 收口重做（诊断 `.tmp/diag-39b-s2/report-s2b.md`，2026-09-23）：重新推广「先证明再算数」——
   // 见文件头注释「撤回候选产品缺陷」一段，上一轮撞见的陈旧 Miss 是 `trackTime.ts` 起播捕获闩锁的
   // 伪象，已经收口重做，回退 seek 现在安全。半窗按 `odToHitWindows(0).meh`（199.5ms，本用例只要求
   // 「非 Miss」，不要求 Great 级精度）减安全余量。
   const apOvershootMs = odToHitWindows(0).meh - 15
+  // 65 (c)：页内到点派发（`dispatchInPageAt`）：页内 2 ms 计时器等到轨道时刻，在读到这一刻的同一个任务里派发 pointerdown + pointerup（到 playfield-stage，坐标同 `clickAt`），
+  // 超出量在这个任务里算，不含协议往返。阈值 `apOvershootMs`、重试次数 4、超限回退 seek 150 ms 重来都不变。
   for (const c of circles) {
-    await dispatchRealtimeInputUntilTimedIn(page, c.timeMs, () => clickAt(page, wrongClientX, wrongClientY, 0), test.info(), {
+    await dispatchInPageAt(page, test.info(), {
+      targetMs: c.timeMs,
       maxOvershootMs: apOvershootMs,
+      maxRetries: 4,
+      action: { kind: 'pointer', clientX: wrongClientX, clientY: wrongClientY, button: 0 },
     })
   }
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
@@ -482,7 +487,7 @@ ${objects}
   //    的区间、被 SG 门禁之外的判定阶梯本身判成 Miss（不是门禁拦的，测试却会把它算成门禁拦的）。
   //    改成 `ok - 15` = 104.5，与 osu 侧 AP 用例同一手法（半窗取"绝不会被判定阶梯本身判 Miss"的
   //    边界再减安全余量，不是取"绝不会被拦下"与"绝不会被判 Miss"这两件不同事情里更宽的那个）。
-  // 2. 重试不许回退 seek：`dispatchRealtimeInputUntilTimedIn` 无效时回退 seek 到目标前
+  // 2. 重试不许回退 seek：当时的派发函数（现为 `dispatchInPageAt`，AP 用例用它）无效时回退 seek 到目标前
   //    150ms 重试——回退 seek 会真的改变被测的门禁状态，不只是"重新等一次机会"：门禁状态
   //    （两把键道锁）不随 seek 复位，重试会带着上一次尝试留下的锁（51 R1 / P1-42 删掉了本仓
   //    原先的倒放清锁，官方 `TaikoModSingleTap` 没有；删之前的写法是回拨时清锁，同样改变状态）。
