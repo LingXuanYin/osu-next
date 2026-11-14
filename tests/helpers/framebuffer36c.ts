@@ -4,7 +4,7 @@
 // 像素证据一律读 `page.screenshot()`（Chromium 合成器的真实输出）——不读 CSS 属性，也不读 canvas
 // 的 `toDataURL`（`preserveDrawingBuffer` 为假时读到的可能是空白）。
 
-import { expect, type Page } from '@playwright/test'
+import { errors as playwrightErrors, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { gotoSongSelect } from './navigation'
@@ -194,6 +194,110 @@ export async function backdropState(page: Page): Promise<BackdropStateLike | nul
 
 export async function storyboardState(page: Page): Promise<{ underlay: StoryboardStageLike | null; overlay: StoryboardStageLike | null } | null> {
   return page.evaluate(() => (window as unknown as Hooked).__owStoryboardState?.() ?? null)
+}
+
+// ---------------------------------------------------------------------------
+// 75：有限窗口里的读数逐帧取样
+// ---------------------------------------------------------------------------
+//
+// 故事板的读数有的只在一段谱面时刻里成立（两层 dim 恰为平台值、在场精灵恰为 N 个）。Node 侧用 `expect.poll` 读，每次读要跨一次 CDP 往返，
+// 退避间隔最长 1000 ms，前面任何一个 poll 通过的时刻又是窗口里的随机一点——读晚了就从窗口之后才开始，读不到、跑满超时，游玩屏早已进结算，
+// 钩子返回 null，报出 NaN（75：36b 的 dim 平台）。这里改成在页面里每个 rAF 取一次样，窗口内读到就把**那一帧**的整组读数带回；
+// 谱面时刻越过窗口上沿、或钩子已返回 null 就带着那一帧的读数失败，消息里写出谱面时刻、两层 dim 与 tint 和在场路径，不再拿 NaN 当读数。
+
+/** 一帧里的故事板读数（两层各取 dim 与根 tint，加上这一帧的谱面时刻与在场精灵路径）。 */
+export interface StoryboardFrame {
+  /** `hit`：要等的条件在这一帧成立；`window-passed`：谱面时刻越过了窗口上沿；`hook-null`：`__owStoryboardState` 返回 null（游玩屏已卸载）；
+   *  `timeout`：到 `timeoutMs` 还没读到也没越界（谱面时刻读不到有限值等）。 */
+  why: 'hit' | 'window-passed' | 'hook-null' | 'timeout'
+  hit: boolean
+  /** `__owCurrentTrackTimeMs()`，取样那一帧；读不到时是 NaN。 */
+  trackTimeMs: number
+  /** [underlay, overlay]；那一层不存在时是 NaN。 */
+  dim: [number, number]
+  tint: [number, number]
+  /** 两层在场精灵的 path，排序后。 */
+  paths: string[]
+}
+
+export interface StoryboardFrameWant {
+  /** 两层的 dim 都严格等于它。 */
+  dim?: number
+  /** 两层在场精灵合计恰为这么多个。 */
+  spriteCount?: number
+  /** 谱面时刻 ≥ 它仍没读到就失败（窗口上沿）。 */
+  untilMs: number
+  /** 整个等待的上限（墙钟），默认 15000。 */
+  timeoutMs?: number
+}
+
+/** 在页面里跑的取样函数（`waitForFunction` 与超时后的补读都用它，所以不得引用外层闭包）：条件成立或已越界给出一帧读数，否则返回 false 继续等下一帧。 */
+const sampleStoryboardFrame = (want: StoryboardFrameWant & { final?: boolean }): StoryboardFrame | false => {
+  const w = window as unknown as {
+    __owStoryboardState?: () => {
+      underlay: { dim: number; tint: number; sprites: Array<{ path: string }> } | null
+      overlay: { dim: number; tint: number; sprites: Array<{ path: string }> } | null
+    } | null
+    __owCurrentTrackTimeMs?: () => number
+  }
+  const sb = w.__owStoryboardState?.() ?? null
+  const u = sb?.underlay ?? null
+  const o = sb?.overlay ?? null
+  const trackTimeMs = w.__owCurrentTrackTimeMs?.() ?? Number.NaN
+  const frame: StoryboardFrame = {
+    why: 'hit',
+    hit: false,
+    trackTimeMs,
+    dim: [u?.dim ?? Number.NaN, o?.dim ?? Number.NaN],
+    tint: [u?.tint ?? Number.NaN, o?.tint ?? Number.NaN],
+    paths: [...(u?.sprites ?? []), ...(o?.sprites ?? [])].map((s) => s.path).sort(),
+  }
+  if (sb === null) {
+    frame.why = 'hook-null'
+    return frame
+  }
+  const dimOk = want.dim === undefined || (frame.dim[0] === want.dim && frame.dim[1] === want.dim)
+  const countOk = want.spriteCount === undefined || frame.paths.length === want.spriteCount
+  if (dimOk && countOk) {
+    frame.hit = true
+    return frame
+  }
+  if (trackTimeMs >= want.untilMs) {
+    frame.why = 'window-passed'
+    return frame
+  }
+  // `final`：墙钟超时之后补读的最后一帧，不管读到什么都带回（谱面时刻读不到有限值时也不例外）。
+  if (want.final === true) {
+    frame.why = 'timeout'
+    return frame
+  }
+  return false
+}
+
+/** 每个 rAF 取一次样，直到 `want` 在某一帧成立（`hit`）或失败（越界、钩子 null、墙钟超时）；失败也带着那一帧的读数返回，由调用方用 `describeStoryboardFrame` 写进断言消息。 */
+export async function waitStoryboardFrame(page: Page, want: StoryboardFrameWant): Promise<StoryboardFrame> {
+  const timeout = want.timeoutMs ?? 15000
+  try {
+    const handle = await page.waitForFunction(sampleStoryboardFrame, want, { polling: 'raf', timeout })
+    return (await handle.jsonValue()) as StoryboardFrame
+  } catch (err) {
+    if (!(err instanceof playwrightErrors.TimeoutError)) throw err
+    // 墙钟超时：再读一帧（`final`），让失败消息也带着当时的读数；页面已经没了就抛原来的超时错误。
+    const last = await page.evaluate(sampleStoryboardFrame, { ...want, final: true })
+    if (last === false) throw err
+    return last
+  }
+}
+
+/** 一帧读数的人读形式：谱面时刻、两层 dim 与 tint、在场路径。失败消息里要带上它。 */
+export function describeStoryboardFrame(frame: StoryboardFrame, what: string): string {
+  const hex = (n: number) => (Number.isNaN(n) ? 'NaN' : `0x${n.toString(16)}`)
+  const reason = { hit: '读到', 'window-passed': '窗口已过仍没读到', 'hook-null': '钩子返回 null（游玩屏已卸载）', timeout: '墙钟超时仍没读到' }[frame.why]
+  return (
+    `${what}——${reason}：谱面时刻 ${Number.isNaN(frame.trackTimeMs) ? 'NaN' : frame.trackTimeMs.toFixed(0)} ms，` +
+    `dim [underlay ${frame.dim[0]}, overlay ${frame.dim[1]}]，tint [${hex(frame.tint[0])}, ${hex(frame.tint[1])}]，` +
+    `在场 ${frame.paths.length} 个 ${JSON.stringify(frame.paths)}`
+  )
 }
 
 export async function resourceCounts(page: Page): Promise<ResourceCountsLike | null> {
