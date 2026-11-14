@@ -155,12 +155,10 @@
   }
 
   /* 33 段 D（视觉第 2–3 轮）：右栏很窄，日文、韩文的标签折行时从词中间断开（「マウ／スボタン」「버／튼」）。定案同 33 段 A 的语言小节（`SettingsScreen.svelte`）：
-   * 韩文 `keep-all` 只在空格处断（过长的词仍由上面的 `overflow-wrap: anywhere` 兜底），日文 `auto-phrase` 按文节断。回放设置面板里的同名组件同样受益。 */
+   * 韩文 `keep-all` 只在空格处断（过长的词仍由上面的 `overflow-wrap: anywhere` 兜底）；日文的 `auto-phrase` 按文节断已经是全局规则（`app.css` 的 `:root:lang(ja)`，50f）。
+   * 回放设置面板里的同名组件同样受益。 */
   .lsi-label:lang(ko) {
     word-break: keep-all;
-  }
-  .lsi-label:lang(ja) {
-    word-break: auto-phrase;
   }
 
   /* 开关：标签在左、nub 在右（`OsuCheckbox.cs:50-70`）；nub 50 × 15、白边 3（令牌见 `app.css` 的 `--settings-nub-*`，同设置页）。 */
