@@ -152,7 +152,7 @@ export interface RulesetInputEvent<A = unknown> {
   action: A
   timeMs: number
   /** 只有 `type:'press'` 且被模式的输入拦截器拦下时才有（taiko 的 Single Tap：官方拦截器排在计数触发器之后、鼓面之前，
-   *  `TaikoModSingleTap.cs:56`、`RulesetInputManager.cs:174-184`；osu 的 Single Tap / Alternate：`heldOnly` 的按下，`InputBlockingMod.cs:84`）：
+   *  `TaikoModSingleTap.cs:56`、`RulesetInputManager.cs:174-184`；osu 的 Single Tap / Alternate：`heldOnly` 的按下，`InputBlockingMod.cs:98`）：
    *  这次按下只给按键计数器数，不判定、不发声；taiko 的鼓面不该亮，osu 的光标闪红。 */
   blocked?: true
 }

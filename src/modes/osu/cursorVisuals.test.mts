@@ -359,7 +359,7 @@ test('游玩光标显示：鼠标输入、游玩区是悬停的提供者时显�
   assert.equal(gameplayCursorVisible({ replay: false, hovered: true, lastInputTouch: false, showDuringTouch: false }), true)
 })
 
-// ---- 输入拦截的闪红（InputBlockingMod.cs:25、:84；Interpolation.cs:281-298 的颜色在线性空间插值） ----
+// ---- 输入拦截的闪红（InputBlockingMod.cs:27、:98；Interpolation.cs:281-298 的颜色在线性空间插值） ----
 
 /** 官方 `Colour4.ToSRGB` 的单通道（GAMMA 2.4），测试内独立抄写。 */
 const linearToSrgb01 = (c: number): number => (c === 1 ? 1 : c < 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
