@@ -3,8 +3,9 @@
 // 读数钩子：`window.__owManiaLegacy()`（旧版舞台组件，类型见 `ManiaLegacyReading`）、`window.__owManiaScroll()`（滚动读数，含小节线与键条）。
 // 判据以画布像素为准（`stageShot` 截播放区元素，`decodePng` 解码）；钩子读数是结构对照。期望值由夹具里写的数与官方规则手写，不 import 被测函数。
 //
-// 坐标约定：逻辑框架 1024×768（`createLayout`：gameScale = min(宽/1024, 高/768)，水平、垂直居中）。4K 单舞台默认列宽 48，舞台宽 192，左缘 416、右缘 608；
-// 旧版舞台留白 0，舞台 y 从 0 到 768，下行判定线 643.2（768 − 124.8），上行 124.8。
+// 坐标约定：gameScale = min(宽/1024, 高/768)；内容框照官方填满画布（48i，`DrawSizePreservingFillContainer.cs:44-70`）= 画布 / gameScale，左上角贴画布左上角。
+// x 按「1024 宽、水平居中」的框写（单舞台在内容框里水平居中，与填满的框给出同一个像素）：4K 单舞台默认列宽 48，舞台宽 192，左缘 416、右缘 608；
+// y 从内容框顶边起算：旧版舞台留白 0，舞台 y 从 0 到内容框高（不比 4:3 高的窗口是 768），下行判定线 = 内容框高 − 124.8（768 时 643.2），上行 124.8。
 
 import { zipSync } from 'fflate'
 import { crc32, deflateSync } from 'node:zlib'
@@ -172,10 +173,12 @@ export interface StageShot {
   /** 截图像素 / CSS 像素。 */
   readonly sx: number
   readonly sy: number
-  /** 逻辑框架 → CSS 像素：x = ox + 逻辑 x × gs，y = oy + 逻辑 y × gs。 */
+  /** 逻辑坐标 → CSS 像素：x = ox + 逻辑 x × gs（x 按 1024 宽的居中框写），y = oy + 逻辑 y × gs（内容框填满画布，oy 恒为 0）。 */
   readonly gs: number
   readonly ox: number
   readonly oy: number
+  /** 内容框高（逻辑单位）= 播放区高 / gs；不比 4:3 高的窗口是 768。 */
+  readonly frameHeight: number
 }
 
 /** 只截播放区元素（原点是它的左上角）。 */
@@ -185,7 +188,7 @@ export async function stageShot(page: Page): Promise<StageShot> {
   const size = await stage.evaluate((el) => ({ width: (el as HTMLElement).clientWidth, height: (el as HTMLElement).clientHeight }))
   const decoded = decodePng(bytes)
   const gs = Math.min(size.width / 1024, size.height / 768)
-  return { png: decoded, sx: decoded.width / size.width, sy: decoded.height / size.height, gs, ox: (size.width - 1024 * gs) / 2, oy: (size.height - 768 * gs) / 2 }
+  return { png: decoded, sx: decoded.width / size.width, sy: decoded.height / size.height, gs, ox: (size.width - 1024 * gs) / 2, oy: 0, frameHeight: size.height / gs }
 }
 
 /** 逻辑框架里 (x, y) 处的截图像素。 */

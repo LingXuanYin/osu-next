@@ -760,11 +760,19 @@ test('长条光：缺图画自绘替身（已知偏离），时序与加色相�
 
 // ---- 双舞台 ----
 // 12 列 = 两个舞台各 6 列（官方 `ManiaBeatmapConverter.cs:67-72`：列数超过 MAX_STAGE_KEYS（10）时对半拆）。每个舞台各有自己的舞台边、判定线、舞台前景，键位区与打击光按全局列号落在各自的舞台里。
-// 手算：皮肤写死 6 列各宽 48，每个舞台宽 288；两个舞台之间的间距 60 是渲染器自己的版式常量（不是旧版组件的内容），总宽 288 + 60 + 288 = 636，
-// 起点 (1024 − 636) / 2 = 194，所以舞台 0 是 194..482，舞台 1 是 542..830（逻辑单位）。
+// 版式照官方（48i）：内容框填满画布，960×540 时 scale = min(960/1024, 540/768) = 0.703125，框宽 960 / 0.703125 = 4096/3 ≈ 1365.333、不留边（`DrawSizePreservingFillContainer.cs:44-70`）；
+// 舞台装在两个等宽格子里各自居中（`ManiaPlayfield.cs:63-80` 的 GridContainer、`Stage.cs:70-73` 的 Anchor/Origin Centre），舞台之间没有固定间距。
+// 手算：皮肤写死 6 列各宽 48，每个舞台宽 288；舞台 0 中心 4096/3 × 1/4 = 1024/3 ≈ 341.333，舞台 1 中心 4096/3 × 3/4 = 1024，
+// 所以舞台 0 是 1024/3 − 144 .. 1024/3 + 144 ≈ 197.333..485.333，舞台 1 是 880..1168（内容框逻辑单位）。中心折成像素正好是画布宽的 1/4、3/4：240、720。
+// 内容框不留边，所以这里换算像素用 fx（x × GS），不用单舞台测试的 px（px 的 OX = 120 是 1024 宽居中框的左缘，单舞台居中时与填满的框给出同一个像素）。
 const DUAL_INI = '[Mania]\nKeys: 6\nColumnWidth: 48,48,48,48,48,48\n'
 /** 12K 里 x=405 落在列 9（舞台 1 的第四列，局部下标 3）。 */
 const DUAL_TAP_COL9_AT_1000 = '405,192,1000,1,0,0:0:0:0:'
+const fx = (frameX: number): number => frameX * GS
+const DUAL_S0_LEFT = 1024 / 3 - 144
+const DUAL_S0_RIGHT = 1024 / 3 + 144
+const DUAL_S1_LEFT = 880
+const DUAL_S1_RIGHT = 1168
 
 test('双舞台：舞台边、判定线 hint 与线、舞台前景各画两份，各自落在自己的舞台上', async (t) => {
   const { renderer, ruleset } = await setupSkin(
@@ -776,24 +784,24 @@ test('双舞台：舞台边、判定线 hint 与线、舞台前景各画两份�
   renderer.render(ruleset, 1000)
   const stage = readStage()
   const edge = (s: number, side: 'left' | 'right') => stage.edges.find((e) => e.stage === s && e.side === side)!
-  // 舞台 0：左图 x = 194 + 0.05 − 20，右图 x = 482 − 0.05；舞台 1：左图 x = 542 + 0.05 − 20，右图 x = 830 − 0.05。
-  assert.ok(close(edge(0, 'left').x, px(174.05), 1e-6), `舞台 0 左图 x=${edge(0, 'left').x}`)
-  assert.ok(close(edge(0, 'right').x, px(481.95), 1e-6), `舞台 0 右图 x=${edge(0, 'right').x}`)
-  assert.ok(close(edge(1, 'left').x, px(522.05), 1e-6), `舞台 1 左图 x=${edge(1, 'left').x}`)
-  assert.ok(close(edge(1, 'right').x, px(829.95), 1e-6), `舞台 1 右图 x=${edge(1, 'right').x}`)
+  // 舞台 0：左图 x = 左缘 + 0.05 − 20，右图 x = 右缘 − 0.05；舞台 1 同理。
+  assert.ok(close(edge(0, 'left').x, fx(DUAL_S0_LEFT + 0.05 - 20), 1e-6), `舞台 0 左图 x=${edge(0, 'left').x}`)
+  assert.ok(close(edge(0, 'right').x, fx(DUAL_S0_RIGHT - 0.05), 1e-6), `舞台 0 右图 x=${edge(0, 'right').x}`)
+  assert.ok(close(edge(1, 'left').x, fx(DUAL_S1_LEFT + 0.05 - 20), 1e-6), `舞台 1 左图 x=${edge(1, 'left').x}`)
+  assert.ok(close(edge(1, 'right').x, fx(DUAL_S1_RIGHT - 0.05), 1e-6), `舞台 1 右图 x=${edge(1, 'right').x}`)
   for (const e of stage.edges) assert.equal(e.visible, true, `舞台 ${e.stage} ${e.side} 应当可见`)
-  // hint 图中心：舞台 0 是 (194 + 482) / 2 = 338，舞台 1 是 (542 + 830) / 2 = 686；宽都是 288；线的左缘是舞台左缘。
-  for (const [s, centre, left] of [[0, 338, 194], [1, 686, 542]] as const) {
+  // hint 图中心是舞台中心，折成像素是画布宽的 1/4、3/4（240、720）；宽都是 288；线的左缘是舞台左缘。
+  for (const [s, centrePx, left] of [[0, 240, DUAL_S0_LEFT], [1, 720, DUAL_S1_LEFT]] as const) {
     const target = stage.hitTarget.find((h) => h.stage === s)!
     assert.equal(target.hint.visible, true, `舞台 ${s} hint`)
-    assert.ok(close(target.hint.x, px(centre), 1e-6), `舞台 ${s} hint 中心 x=${target.hint.x}`)
+    assert.ok(close(target.hint.x, centrePx, 1e-6), `舞台 ${s} hint 中心 x=${target.hint.x}`)
     assert.ok(close(target.hint.width, 288 * GS, 1e-6), `舞台 ${s} hint 宽=${target.hint.width}`)
-    assert.ok(close(target.line.x, px(left), 1e-6), `舞台 ${s} 线左缘 x=${target.line.x}`)
+    assert.ok(close(target.line.x, fx(left), 1e-6), `舞台 ${s} 线左缘 x=${target.line.x}`)
     assert.ok(close(target.line.width, 288 * GS, 1e-6), `舞台 ${s} 线宽=${target.line.width}`)
   }
   // 舞台前景水平居中于各自的舞台。
-  assert.ok(close(stage.foreground.find((f) => f.stage === 0)!.x, px(338), 1e-6), '舞台 0 前景居中')
-  assert.ok(close(stage.foreground.find((f) => f.stage === 1)!.x, px(686), 1e-6), '舞台 1 前景居中')
+  assert.ok(close(stage.foreground.find((f) => f.stage === 0)!.x, 240, 1e-6), '舞台 0 前景居中')
+  assert.ok(close(stage.foreground.find((f) => f.stage === 1)!.x, 720, 1e-6), '舞台 1 前景居中')
   assert.equal(stage.foreground.find((f) => f.stage === 1)!.visible, true)
 })
 
@@ -802,11 +810,11 @@ test('双舞台：键位区 12 条各在自己的列上；舞台 1 的列 9 命�
   renderer.render(ruleset, 1000)
   const strips = readKeyArea().strips
   assert.equal(strips.length, 12)
-  // 列 c 的中心：舞台 0 是 194 + 48c + 24，舞台 1 是 542 + 48(c − 6) + 24。
-  const centreOf = (c: number): number => (c < 6 ? 194 + 48 * c + 24 : 542 + 48 * (c - 6) + 24)
+  // 列 c 的中心：舞台 0 是 左缘 + 48c + 24，舞台 1 是 880 + 48(c − 6) + 24。
+  const centreOf = (c: number): number => (c < 6 ? DUAL_S0_LEFT + 48 * c + 24 : DUAL_S1_LEFT + 48 * (c - 6) + 24)
   for (let c = 0; c < 12; c++) {
     const strip = strips.find((k) => k.column === c)!
-    assert.ok(close(strip.x, px(centreOf(c)), 1e-6), `列 ${c} 键图中心 x=${strip.x}，应为 ${px(centreOf(c))}`)
+    assert.ok(close(strip.x, fx(centreOf(c)), 1e-6), `列 ${c} 键图中心 x=${strip.x}，应为 ${fx(centreOf(c))}`)
     assert.ok(close(strip.y, py(768), 1e-6), `列 ${c} 键图贴舞台底`)
   }
   pressAt(ruleset, 9, 1000)
@@ -814,6 +822,6 @@ test('双舞台：键位区 12 条各在自己的列上；舞台 1 的列 9 命�
   const shown = shownExplosions()
   assert.equal(shown.length, 1)
   assert.equal(shown[0]!.column, 9)
-  assert.ok(close(shown[0]!.x, px(710), 1e-6), `列 9 打击光中心 x=${shown[0]!.x}（舞台 1 局部下标 3：542 + 3 × 48 + 24 = 710）`)
+  assert.ok(close(shown[0]!.x, fx(1048), 1e-6), `列 9 打击光中心 x=${shown[0]!.x}（舞台 1 局部下标 3：880 + 3 × 48 + 24 = 1048）`)
   assert.ok(close(shown[0]!.y, py(643.2), 1e-6), `打击光中心在判定线上 y=${shown[0]!.y}`)
 })

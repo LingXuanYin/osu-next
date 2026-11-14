@@ -93,7 +93,7 @@ export function readArgonPalette(): ArgonPalette {
 const SS = 3
 /** 大面积的平盒（列背景、键区背景）的超采样倍数：只有四个圆角有细节。 */
 const SS_BOX = 2
-/** 列背景的基准高（逻辑单位，1024×768 框内的舞台内容框高）；实际高度不同（竖屏单舞台）时由精灵拉伸。 */
+/** 列背景的基准高（逻辑单位，1024×768 框内的舞台内容框高）；实际高度不同（竖屏单舞台、比 4:3 高的画布）时由精灵拉伸。 */
 const COLUMN_BG_BASE_HEIGHT = 708
 /** 列背景叠层的最大 alpha 与渐变行数（`ArgonColumnBackground.cs:66` 的 `accent.Opacity(0.6)`）。 */
 const OVERLAY_ALPHA = 0.6

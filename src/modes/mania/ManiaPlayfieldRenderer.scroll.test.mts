@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { ManiaRuleset, type ManiaHoldState } from './ManiaRuleset.ts'
 import type { ManiaScrollReading } from './ManiaPlayfieldRenderer.ts'
-import { createManiaRenderer, fakePng, installManiaStubs, settleTextures, withManiaSkin } from './maniaRendererTestKit.mts'
+import { createManiaRenderer, fakePng, installComputedStyleStub, installManiaStubs, settleTextures, withManiaSkin } from './maniaRendererTestKit.mts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { getSetting, resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 
@@ -214,8 +214,12 @@ test('方向：音符、长条、小节线的纵向位置按方向换算（Up：
 
 test('方向：长条被按住、头越过判定线后，头钉在判定线上（Up 时是 140）', async (t) => {
   const { renderer } = await setup(t)
+  installComputedStyleStub(t)
   const ruleset = rulesetOf(SCENE)
-  ;(ruleset.columnObjects[2] as ManiaHoldState).isHolding = true
+  // 48h：头要真的被命中（按下列 1），头才钉在判定线（官方 `DrawableHoldNote.cs:263` 的 `Head.IsHit`）；只置 isHolding 不够。
+  ruleset.advance(2240)
+  ruleset.applyInput({ column: 1, action: 'press', timeMs: 2250 })
+  assert.equal((ruleset.columnObjects[2] as ManiaHoldState).isHolding, true, '夹具前提：头命中、按住中')
   setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
   renderer.render(ruleset, 2400)
   const hold = readScroll().holds.find((x) => x.index === 2)!
