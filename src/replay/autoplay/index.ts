@@ -19,11 +19,12 @@ import type { ReplayFrame } from '../types.ts'
 
 /** `ruleset` 必须已经 `loadBeatmap()` 过，且必须是 `mode` 对应的具体实现——与
  *  `createModeRuleset(mode)` 的产出配对，调用方（`Gameplay.svelte`）本来就是这么用的
- *  （先 `createModeRuleset(mode)` 再 `loadBeatmap()`），这里不重复校验运行期类型。 */
-export function generateAutoplayFrames(mode: RulesetId, ruleset: ModeRuleset): ReplayFrame[] {
+ *  （先 `createModeRuleset(mode)` 再 `loadBeatmap()`），这里不重复校验运行期类型。
+ *  `rateAt`：谱面时刻上的 mod 速率（不含用户倍速），不传就是 1。官方只有 osu! 的生成器读它（`OsuAutoGeneratorBase.cs:58-73`），这里也只交给 osu!。 */
+export function generateAutoplayFrames(mode: RulesetId, ruleset: ModeRuleset, rateAt: (trackTimeMs: number) => number = () => 1): ReplayFrame[] {
   switch (mode) {
     case 'osu':
-      return generateOsuAutoplayFrames(ruleset as OsuRuleset)
+      return generateOsuAutoplayFrames(ruleset as OsuRuleset, rateAt)
     case 'taiko':
       return generateTaikoAutoplayFrames(ruleset as TaikoRuleset)
     case 'catch':
