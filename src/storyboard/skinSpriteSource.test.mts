@@ -25,19 +25,12 @@ test('皮肤没有实现 getTextureScale（内置默认层）：ScaleAdjust 取 
   assert.equal(source.texture('x')?.scaleAdjust, 1)
 })
 
-test('故事板的素材名来自用户文件：皮肤查询对任意名字都不得抛（`constructor` 这类和 Object.prototype 同名的也一样），抛了就按「皮肤没有」处理', () => {
+test('故事板的素材名来自用户文件：真实的皮肤链对任意名字都不抛（`constructor` 这类和 Object.prototype 同名的也一样），按「皮肤没有」处理；适配器本身不再兜底（48s）', () => {
   const real = createSkinSpriteSource(new ComposedSkin())
   for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
     assert.equal(real.has(name), false, name)
     assert.equal(real.texture(name), undefined, name)
   }
-  const throwing = createSkinSpriteSource({
-    getTextureUrl: () => {
-      throw new Error('boom')
-    },
-  })
-  assert.equal(throwing.has('a'), false)
-  assert.equal(throwing.texture('a'), undefined)
 })
 
 test('不是 base64 data URI 的结果（不该出现，但来自皮肤链内部）按「没有」处理，不抛', () => {
