@@ -7,6 +7,7 @@
 import type { RulesetId } from '../beatmap/types.ts'
 import type { Replay } from '../replay/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
+import type { HitResult } from '../scoring/hitResult.ts'
 import type { SaveScoreInput } from './scoreStore.ts'
 
 export interface FailedScoreSource {
@@ -16,8 +17,15 @@ export interface FailedScoreSource {
     readonly metadata: { readonly title: string; readonly titleUnicode?: string; readonly artist: string; readonly artistUnicode?: string; readonly version: string }
   }
   readonly mods: readonly string[]
-  /** 失败那一刻的成绩快照（`ModeRulesetScoreState` 的这三项，HP 闩锁之后不再变）。 */
-  readonly state: { readonly totalScore: number; readonly accuracy: number; readonly highestCombo: number; readonly rank: ScoreRank }
+  /** 失败那一刻的成绩快照（`ModeRulesetScoreState` 的这几项，HP 闩锁之后不再变）。48o：判定计数与满数一并存（与通过局的入库口径相同）。 */
+  readonly state: {
+    readonly totalScore: number
+    readonly accuracy: number
+    readonly highestCombo: number
+    readonly rank: ScoreRank
+    readonly scoreResultCounts?: ReadonlyMap<HitResult, number>
+    readonly maximumResultCounts?: ReadonlyMap<HitResult, number>
+  }
   readonly replay: Replay
   readonly playedAt: number
 }
@@ -38,6 +46,8 @@ export function failedScoreInput(source: FailedScoreSource): SaveScoreInput {
     // 原生数组副本：`screen` 是 `$state`，里面的 `mods` 是 Proxy，IndexedDB 的结构化克隆认不出它（见 `App.svelte` `handleFinish` 的同一处注释）。
     mods: [...source.mods],
     replay: source.replay,
+    scoreResultCounts: source.state.scoreResultCounts,
+    maximumResultCounts: source.state.maximumResultCounts,
     now: () => source.playedAt,
   }
 }

@@ -77,6 +77,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     /** 30 号票（成绩详情页）：这条成绩没法重新模拟时的说明。有值时，判定计数、命中分布、UR、平均偏差、命中位置都不显示（它们要靠命中事件，算不出来就不给错的数），
      *  在统计区换成这一句；`state` 里只有存档记下的几样（总分、准确率、最大连击、评级）。缺省 = 正常（实况结算页与能重新模拟的详情页）。 */
     statsUnavailable?: string
+    /** 48o（所有者 2026-11-14 裁定 C）：这条成绩的记录里存了判定计数（官方 `ScoreInfo.Statistics`）。`statsUnavailable` 有值时，判定计数、满数与「最大连击 / 满数」照常显示（读存档值），
+     *  只有靠命中事件的统计（分布、UR、平均偏差、命中位置）换成那句说明。缺省 = 没有存档计数，`statsUnavailable` 有值时判定计数也不显示（旧记录照旧）。 */
+    judgementCountsStored?: boolean
     onBack: () => void
   }
   let {
@@ -95,6 +98,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     playTimeline = false,
     playedAt,
     statsUnavailable,
+    judgementCountsStored = false,
     onBack,
   }: Props = $props()
 
@@ -122,7 +126,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // 统计网格（46h，照官方 `ExpandedPanelMiddleContent.cs:192-229`）：`ScoreInfo.GetStatisticsForDisplay` 的行（见 `resultsBreakdown.ts`），
   // 第二、三行按「不高于 Perfect」切开（`results/statisticGrid.ts`）。每一项带它在 `statistics` 里的序号：淡入时刻是 `statOpacityAt(3 + index)`，
   // 与 46g 裁定 5 的顺序相同。
-  const statistics = $derived(mode === undefined || statsUnavailable ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
+  /** 判定计数与满数能不能显示：正常（能重新模拟）总是；重新模拟不了时只有记录里存了判定计数才行（48o）。 */
+  const countsShown = $derived(!statsUnavailable || judgementCountsStored)
+  const statistics = $derived(mode === undefined || !countsShown ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
   const statItems = $derived(
     statistics.map((row, index) => ({
       row,
@@ -137,9 +143,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   )
   const statSplit = $derived(splitStatisticRows(statItems))
   /** 最大连击等于本局可达的最大连击时亮 PERFECT（`ComboStatistic.cs:33`）。 */
-  const comboPerfect = $derived(!statsUnavailable && isComboPerfect(state.highestCombo, state.maximumResultCounts))
+  const comboPerfect = $derived(countsShown && isComboPerfect(state.highestCombo, state.maximumResultCounts))
   /** 最大连击的满数（永远有，可达连击为 0 时是 0，`comboMaxCount`）与它的「/N」文本（`maxCountLabel`，官方 `CounterStatistic.cs:64`）。 */
-  const comboMax = $derived(statsUnavailable ? undefined : comboMaxCount(state.maximumResultCounts))
+  const comboMax = $derived(countsShown ? comboMaxCount(state.maximumResultCounts) : undefined)
   const comboMaxText = $derived(maxCountLabel(comboMax))
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
   const playedOnText = $derived(playedOnLabel(playedAt, prefer24HourTime()))
