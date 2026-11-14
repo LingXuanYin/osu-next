@@ -144,7 +144,8 @@
   }
 
   /* 条目：右留白 20，左边 20 px 是「恢复默认」钮的槽（`SettingsItem.cs:189-205`）；标签与控件间距 5（`:210`）。字号 16 = `OsuFont.DEFAULT_FONT_SIZE`。
-     尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 用设置页共用的 `--settings-nub-*` 令牌，不在这里缩放。 */
+     尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 读设置页共用的 `--settings-nub-*` 令牌（49z：过渡屏的栏根 `LoaderSettingsColumn.svelte` 与回放面板
+     的 `WatchControls.svelte` 各自把它们接到本处的单位），这里不重复声明。 */
   .lsi {
     display: flex;
     flex-direction: column;
