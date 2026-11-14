@@ -124,6 +124,8 @@ async function hitAndFreeze(page: Page, info: TestInfo, play: Play17c, name: str
   // 所以暂停之后拨到命中后 150 ms 重画一帧（暂停态 seek，ruleset 保留命中、只撤销之后的判定），读数与截图都取这一帧。
   const snap = await readFeedbackAt(page, (ms) => seekPaused(page, ms), HIT_MS + 150)
   const a = await shot(page, `${name}-light`)
+  await seekPaused(page, HIT_MS + 900) // 淡出途中（透明度 [400,1400] 1 → 0，缩放已近 1.2）：只留 PNG 给视觉验证看，不断言
+  await shot(page, `${name}-fade`)
   await seekPaused(page, HIT_MS + 2600) // 光的寿命 1400 ms，这时早已过期
   const b = await shot(page, `${name}-after`)
   expect(play.box.width).toBeGreaterThan(0)
