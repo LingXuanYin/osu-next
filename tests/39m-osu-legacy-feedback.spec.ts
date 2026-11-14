@@ -15,7 +15,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { disableBreakLighten, importSkinViaSettings, pauseOnce, seekPaused } from './helpers/catch19f-page'
-import { dispatchRealtimeInputUntilTimedIn, seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame, waitUntilTrackTime } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -28,17 +28,20 @@ import {
   buildOsz17b,
   circleDiameterPx,
   driveSlider,
+  dropUndoneSamples,
   followCircleOsz,
   followOsz,
   hitObjectScale,
   inQuad,
   missOsz,
   outQuad,
+  pressKeyInPageAt,
   readFeedback,
   readFeedbackAt,
   readRuleset,
   startSampler,
   stopSampler,
+  stopSamplerWithBrief,
   type OsuFeedbackSnapshot,
   type RulesetBrief,
 } from './helpers/osu17b-fixtures'
@@ -235,10 +238,14 @@ for (const version of ['2.0', '1.0'] as const) {
     const c = play.toClient(256, 192)
     await waitUntilTrackTime(page, 2750)
     await page.mouse.move(c.x, c.y)
-    await dispatchRealtimeInputUntilTimedIn(page, 3000, () => page.keyboard.press('z'), info, { maxOvershootMs: 40, maxRetries: 6 })
+    // 47l：页内到点按键（超出量在派发的同一个任务里读）。原来的 `dispatchRealtimeInputUntilTimedIn` 把两次协议往返算进超出量，本机无负载的全文件跑里这一条 7 次尝试的超出量是 41–91 ms（阈值 40），
+    // 用尽重试而红；阈值与重试次数不变。
+    // 采样器在按键之前就开着（`dt < 0` 的样本下面跳过）：原来是按完才 `startSampler`，这一次协议往返落在命中之后的 240 ms 窗口里，16 个忙等进程下往返吃掉窗口前半段，
+    // 窗口内只读到 4 个样本（要求 ≥ 5）而红过一次（V1.0，×5 里 1 次）。倒回重按时被撤销那次的样本用 `dropUndoneSamples` 丢掉。
     await startSampler(page)
+    await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: 3000, maxOvershootMs: 40, maxRetries: 6 })
     await waitUntilTrackTime(page, 3450)
-    const samples = await stopSampler(page)
+    const samples = dropUndoneSamples(await stopSampler(page))
     const brief = await readRuleset(page)
     const circle = brief.circles.find((x) => x.index === 0)!
     expect(circle.result, '前提：真实按下判成 Great').toBe(HitResult.Great)
@@ -414,7 +421,7 @@ test('判定（新式）：真实命中 Great 画 hit300 主体（物件层之�
   const c = play.toClient(256, 192)
   await waitUntilTrackTime(page, 2750)
   await page.mouse.move(c.x, c.y)
-  await dispatchRealtimeInputUntilTimedIn(page, 3000, () => page.keyboard.press('z'), info, { maxOvershootMs: 40, maxRetries: 6 })
+  await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: 3000, maxOvershootMs: 40, maxRetries: 6 })
   // 17c：游玩光标（官方在判定层之上）合进来之后，鼠标停在圈心就会把读像素的那一点盖住（白色中心点），所以命中之后把鼠标挪到游玩区角落再读像素。
   const away = play.toClient(40, 340)
   await page.mouse.move(away.x, away.y)
@@ -470,8 +477,8 @@ test('滑条 tick / 尾（皮肤 Version 1.0，带 sliderpoint30 / sliderpoint10
   // S2：不碰，头 miss、tick 与尾漏接。
   await seekToTrackTime(page, s2.t - 300)
   await waitUntilTrackTime(page, s2.t + 1500)
-  const samples = await stopSampler(page)
-  const brief = await readRuleset(page)
+  // 47l：S2 在 ≈5393 结束、游玩屏 ≈6393 结算，上面等到 s2.t + 1500 = 6000；停采样与读摘要在同一个页内任务里完成。
+  const { samples, brief } = await stopSamplerWithBrief(page)
   const [r1, r2] = brief.sliders as [(typeof brief.sliders)[number], (typeof brief.sliders)[number]]
   const hitTicks = r1.nested.filter((n) => n.kind === 'tick' && n.result === HitResult.LargeTickHit)
   const tail1 = r1.nested.find((n) => n.kind === 'tail')!
@@ -528,8 +535,8 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
   await driveSlider(page, { headX: head1.x, headY: head1.y, boxLeft: play.box.left, boxTop: play.box.top, sliderIndex: 0, pressAtMs: s1.t, releaseAtMs: s1.t + 800, untilMs: s1.t + 1500 })
   await seekToTrackTime(page, s2.t - 300)
   await driveSlider(page, { headX: head2.x, headY: head2.y, boxLeft: play.box.left, boxTop: play.box.top, sliderIndex: 1, pressAtMs: s2.t, releaseAtMs: null, untilMs: s2.t + 1600 })
-  const samples = await stopSampler(page)
-  const brief = await readRuleset(page)
+  // 47l：S2 在 ≈5393 结束、游玩屏 ≈6393 结算，`driveSlider` 跑到 s2.t + 1600；停采样与读摘要在同一个页内任务里完成。
+  const { samples, brief } = await stopSamplerWithBrief(page)
   const [r1, r2] = brief.sliders as [(typeof brief.sliders)[number], (typeof brief.sliders)[number]]
 
   const followOf = (s: OsuFeedbackSnapshot, index: number): { scale: number; alpha: number; blend: string; frame: number } | null => {

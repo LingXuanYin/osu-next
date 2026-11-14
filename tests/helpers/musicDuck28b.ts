@@ -5,12 +5,13 @@
 //     `volume` = duck 出口增益 `output.gain.value`，`cutoffHz` = duck 低通 `frequency.value`，`lowpassAttached` = 低通此刻是否接在链上，
 //     `ctxSec` = 读的那一刻的 `AudioContext.currentTime`。
 //   - `window.__owLoaderFilterAttached()` 与 16b 的双二阶探针（`loader16b.ts`）：载入屏扫频那一对。
-// 另一类证据是输出端的采样（`installOutputTap`）：在 `ctx.destination` 前挂一个只读的 ScriptProcessor，逐块记下 RMS、峰值、相邻样本最大差、
+// 另一类证据是输出端的采样（`installOutputTap`）：在 `ctx.destination` 前挂一个只读的 AudioWorklet（音频线程上），逐块记下 RMS、峰值、相邻样本最大差、
 // 连续全零样本数。它回答「声音真的经过了这条链、有没有断」，节点参数回答不了这一点。
 //
 // 页内函数（`install*`）会被序列化进浏览器，不能引用本文件的外部标识符，所以常量写成字面量。
 
 import { expect, type Page } from '@playwright/test'
+import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
 
 /** 官方 `AudioFilter.MAX_LOWPASS_CUTOFF`（`AudioFilter.cs:16`）：低通直通值。 */
 export const PASS_THROUGH_HZ = 22049
@@ -192,7 +193,7 @@ export function worstDropAfterBottom(samples: readonly Pick<DuckSample, 'cutoffH
 // ---------------------------------------------------------------------------------------------
 
 export interface TapBlock {
-  /** 这一块的播放时刻（`AudioProcessingEvent.playbackTime`，与钩子的 `ctxSec` 同一个时间轴）。 */
+  /** 这一块第一个样本的播放时刻（worklet 里的 `currentTime`，与钩子的 `ctxSec` 同一个时间轴）。 */
   t: number
   rms: number
   peak: number
@@ -200,6 +201,11 @@ export interface TapBlock {
   maxDiff: number
   /** 块内最长的连续全零样本数（含从上一块带进来的）。 */
   longestZeroRun: number
+  /**
+   * 这一块与上一块在音频时间轴上不相邻（`currentFrame` 不连续）。采样在音频线程上，音频线程每个渲染量程都跑，正常恒为 false；只记账，`summarizeTap` 的 `gaps` 数它，
+   * 不参与任何判据。留着它是为了能在 annotation 里证明「这一次的采样没有漏块」（见 `installOutputTap` 的说明）。
+   */
+  gapBefore: boolean
 }
 
 interface TapWindow {
@@ -207,52 +213,105 @@ interface TapWindow {
 }
 
 /**
- * `page.addInitScript`：在每个连到 `ctx.destination` 的节点上多接一个 ScriptProcessor（只读，输出写零）。
+ * `page.addInitScript`：在每个连到 `ctx.destination` 的节点上多接一个只读采样节点（输出恒为零）。
  * 必须在页面脚本之前装（包 `AudioNode.prototype.connect`，`AudioManager` 建 `masterGain → destination` 那一刻就被接住）。
+ *
+ * 55 号票（d）：采样跑在**音频线程**上（`AudioWorkletProcessor`，每 2048 样本向主线程发一条汇总），不是主线程上的 `ScriptProcessorNode`。
+ * ScriptProcessor 的 `onaudioprocess` 在主线程上，采样得看主线程的脸色；它的 `playbackTime` 本身还有抖动，拿它判块是否相邻会把正常的块判成缺口
+ * （本机主线程没有压力时，一段 32 块的基线里 29 块被标缺口），所以没法用它记连续性。音频线程上的采样不依赖主线程：消息排队，晚到但一块不少，
+ * `gapBefore` 用 `currentFrame` 是否连续记账（正常恒为 false）。「全零段 +8、相邻差 3 倍基线」两条判据原样不动，突跳出现在连续样本之内照样红。
+ * 注意：远端 E9 红的那几个相邻差（0.057–0.23）不是漏块读出来的假突跳——换成音频线程采样、`gaps` 为 0 之后本机无负载就是 0.047–0.066，
+ * 那是输出里真有的界面采样起音（见 `quietEffectVolumeInStore`），不是音乐链的跳变。界面采样隔掉之后输出里剩下的 1–3.5 倍基线的最大差是 duck 自己的
+ * （曲线起点取主线程读到的 `ctx.currentTime`，负载下偏晚；取证见 55 号票报告），所以这条采样在负载下仍可能让 E9 红。
+ *
+ * 页内函数会被序列化进浏览器，worklet 的源码写成字符串、经 Blob URL 载入（`audioWorklet.addModule`）。节点要等模块载完才能建：模块没载完之前连上来的源先排队，载完后补接。
  */
 export function installOutputTap(): void {
   const blocks: TapBlock[] = []
   ;(window as unknown as TapWindow).__owTapBlocks = blocks
+  const BLOCK_FRAMES = 2048
+  const workletSource = `
+    class OwOutputTap extends AudioWorkletProcessor {
+      constructor() {
+        super()
+        this.prev = 0
+        this.zeroRun = 0
+        this.expectFrame = -1
+        this.reset(0)
+      }
+      reset(startSec) {
+        this.frames = 0
+        this.startSec = startSec
+        this.peak = 0
+        this.sumSq = 0
+        this.maxDiff = 0
+        this.longest = this.zeroRun
+        this.gap = false
+      }
+      process(inputs) {
+        const channel = inputs[0] && inputs[0][0]
+        const n = channel ? channel.length : 128
+        if (this.frames === 0) {
+          this.startSec = currentTime
+          this.gap = this.expectFrame >= 0 && currentFrame !== this.expectFrame
+        }
+        this.expectFrame = currentFrame + n
+        for (let i = 0; i < n; i++) {
+          const x = channel ? channel[i] : 0
+          const a = Math.abs(x)
+          if (a > this.peak) this.peak = a
+          this.sumSq += x * x
+          const d = Math.abs(x - this.prev)
+          if (d > this.maxDiff) this.maxDiff = d
+          this.prev = x
+          if (a < 1e-9) {
+            this.zeroRun++
+            if (this.zeroRun > this.longest) this.longest = this.zeroRun
+          } else {
+            this.zeroRun = 0
+          }
+        }
+        this.frames += n
+        if (this.frames >= ${BLOCK_FRAMES}) {
+          this.port.postMessage({ t: this.startSec, rms: Math.sqrt(this.sumSq / this.frames), peak: this.peak, maxDiff: this.maxDiff, longestZeroRun: this.longest, gapBefore: this.gap })
+          this.reset(0)
+        }
+        return true
+      }
+    }
+    registerProcessor('ow-output-tap', OwOutputTap)
+  `
   const originalConnect = AudioNode.prototype.connect as unknown as (this: AudioNode, ...args: unknown[]) => unknown
   const tapped = new WeakSet<AudioNode>()
-  const processors = new WeakMap<BaseAudioContext, ScriptProcessorNode>()
-  let previous = 0
-  let zeroRun = 0
+  interface TapState {
+    node: AudioWorkletNode | null
+    pending: AudioNode[]
+  }
+  const states = new WeakMap<BaseAudioContext, TapState>()
   AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]): unknown {
     const result = originalConnect.apply(this, args)
     if (args[0] instanceof AudioDestinationNode && !tapped.has(this)) {
       tapped.add(this)
       const ctx = this.context
-      let processor = processors.get(ctx)
-      if (!processor) {
-        processor = ctx.createScriptProcessor(2048, 1, 1)
-        processor.onaudioprocess = (event: AudioProcessingEvent): void => {
-          const input = event.inputBuffer.getChannelData(0)
-          let peak = 0
-          let sumSq = 0
-          let maxDiff = 0
-          let longest = zeroRun
-          for (let i = 0; i < input.length; i++) {
-            const x = input[i]!
-            const a = Math.abs(x)
-            if (a > peak) peak = a
-            sumSq += x * x
-            const d = Math.abs(x - previous)
-            if (d > maxDiff) maxDiff = d
-            previous = x
-            if (a < 1e-9) {
-              zeroRun++
-              if (zeroRun > longest) longest = zeroRun
-            } else {
-              zeroRun = 0
-            }
+      let state = states.get(ctx)
+      if (!state) {
+        const fresh: TapState = { node: null, pending: [] }
+        state = fresh
+        states.set(ctx, fresh)
+        const url = URL.createObjectURL(new Blob([workletSource], { type: 'text/javascript' }))
+        void ctx.audioWorklet.addModule(url).then(() => {
+          const node = new AudioWorkletNode(ctx, 'ow-output-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] })
+          node.port.onmessage = (event: MessageEvent<TapBlock>): void => {
+            blocks.push(event.data)
           }
-          blocks.push({ t: event.playbackTime, rms: Math.sqrt(sumSq / input.length), peak, maxDiff, longestZeroRun: longest })
-        }
-        processors.set(ctx, processor)
-        originalConnect.call(processor, ctx.destination)
+          originalConnect.call(node, ctx.destination)
+          fresh.node = node
+          for (const source of fresh.pending) originalConnect.call(source, node)
+          fresh.pending.length = 0
+        })
       }
-      originalConnect.call(this, processor)
+      if (state.node) originalConnect.call(this, state.node)
+      else state.pending.push(this)
     }
     return result
   } as unknown as typeof AudioNode.prototype.connect
@@ -279,6 +338,8 @@ export interface TapSummary {
   longestZeroRun: number
   /** 峰值低于 1e-4 的块数：整块都是静音。 */
   silentBlocks: number
+  /** 与上一块在音频时间轴上不相邻的块数（音频线程采样，正常为 0）。只记账，不参与任何判据。 */
+  gaps: number
 }
 
 export function summarizeTap(blocks: readonly TapBlock[]): TapSummary {
@@ -290,12 +351,30 @@ export function summarizeTap(blocks: readonly TapBlock[]): TapSummary {
     maxDiff: blocks.reduce((m, b) => Math.max(m, b.maxDiff), 0),
     longestZeroRun: blocks.reduce((m, b) => Math.max(m, b.longestZeroRun), 0),
     silentBlocks: blocks.filter((b) => b.peak < 1e-4).length,
+    gaps: blocks.filter((b) => b.gapBefore).length,
   }
 }
 
-/** 取一段 ctx 时间里的输出汇总：先等钩子读数走过 `toSec`。 */
+/**
+ * 等到采样器已经收到覆盖到 `sec`（ctx 时间）的块。采样在音频线程上，块经消息送回主线程：主线程忙时消息晚到（一块不少），
+ * 只等 `ctx.currentTime` 走过 `sec` 不保证窗口尾部的块已经到了，所以读块之前先等这个。
+ */
+export async function waitTapPast(page: Page, sec: number, timeoutMs = 15_000): Promise<void> {
+  await page.waitForFunction(
+    (target) => {
+      const blocks = (window as unknown as TapWindow).__owTapBlocks ?? []
+      const last = blocks[blocks.length - 1]
+      return last !== undefined && last.t + 0.047 >= target
+    },
+    sec,
+    { timeout: timeoutMs },
+  )
+}
+
+/** 取一段 ctx 时间里的输出汇总：先等钩子读数走过 `toSec`、采样器收到覆盖到 `toSec` 的块。 */
 export async function tapSummaryBetween(page: Page, fromSec: number, toSec: number): Promise<TapSummary> {
   await waitCtxPast(page, toSec + 0.1)
+  await waitTapPast(page, toSec)
   return summarizeTap(blocksBetween(await tapBlocks(page), fromSec, toSec))
 }
 
@@ -331,6 +410,41 @@ export async function hideEveryDifficultyInStore(page: Page): Promise<number> {
     })
     return md5s.length
   })
+}
+
+/** 设置页「音效」滑块的最小非零档（`SETTINGS_SCHEMA.volumeEffect` 的步长）。 */
+const QUIET_EFFECT_VOLUME = 0.01
+
+/**
+ * 把「音效」音量写成最小的非零档 0.01（持久设置 `volumeEffect`，`src/settings/schema.ts`，默认 0.6；应用启动时 `bindPersistence` 从 IndexedDB 的 `settings` / `kv` 读进来）。
+ * 写完要重新打开站点才生效：先 `page.goto('/')` 打开一次站点写进去，再走 `gotoSongSelect` 的正式入口。
+ *
+ * 55 号票（d）：E9 量的是「点唱机的音乐链在开关确认框时不断音、不突跳」，输出端采样量的是**整个输出**——界面采样（点删除钮、点取消钮时同时起 4–5 个采样，峰值 0.39–0.48）也在里面，
+ * 它们的起音在输出上就是 0.047–0.064 的相邻样本差（本机无负载 3/3、16 个忙等进程 5/5，最大差的那一块与采样起点同一时刻，见 55 报告），超过基线 0.0113 的 3 倍（0.034）。
+ * 那不是音乐链的突跳。音效总线降到 0.01，界面采样在输出上只剩约 1/60（0.6 → 0.01）。
+ *
+ * **不能写 0**：官方 `MusicController.Duck`（`MusicController.cs:298-300`）在样本音量为 0 时整段不做，本仓照做（`AudioManager.duckMusic`、`musicDuck.ts:116`），
+ * 写成 0 则确认框根本不压低音乐，`__owMusicDuckState` 钩子也永远不会出现，E9 就不再量压低了。非零时 duck 的行为与音量大小无关（只比较是否为 0）。
+ */
+export async function quietEffectVolumeInStore(page: Page): Promise<void> {
+  // 设置键只经 `SETTINGS_SCHEMA` 访问（`noBareStringKeys.test.mts` 查全仓裸字符串键）。
+  await page.evaluate(async ([settingKey, volume]) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('settings')
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv')
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('kv', 'readwrite')
+      tx.objectStore('kv').put(volume, settingKey)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  }, [SETTINGS_SCHEMA.volumeEffect.key, QUIET_EFFECT_VOLUME] as const)
 }
 
 // ---------------------------------------------------------------------------------------------
