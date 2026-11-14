@@ -39,7 +39,7 @@
 import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { blurToBody, songSelectWithLibrary } from './helpers/songSelect43l'
 import {
   DEFAULT_FIXTURE,
@@ -316,11 +316,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
 
   // M1 / M2（2a 审查裁定 2，主菜单）：同一个作用域判断，主菜单的热键照样要认工具栏按钮。M1：方向键照常展开；M2：按钮上的 Enter 归按钮，
   // 抽屉照常打开，主菜单不因为 Initial 态「任意键展开」先 preventDefault 掉它。
-  async function gotoMainMenuInitial(page: Page): Promise<void> {
-    await gotoSongSelect(page)
-    await page.getByTestId('toolbar-home').click()
-    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
-  }
+  // 49x：从选歌页点首页回来的主菜单是 TopLevel（官方 `LogoArriving(resuming)`），要 Initial 态就冷启动（`helpers/navigation.ts` 的 `gotoMainMenuInitial`）。
 
   test('M1 主菜单热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 照常把主菜单展开（不是被当成背后的按钮）', async ({ page }) => {
     await gotoMainMenuInitial(page)
