@@ -350,18 +350,18 @@
     <div class="scope-select">
       <!-- 46a：三个下拉的触发器补可读名称（WCAG 4.1.2 / 3.3.2）。读屏此前只念选项文字「osu!」「5K」，分不出它们是规则集、键数还是分类；不加可见文字、不改版式。 -->
       <span class="select-field">
-        <Dropdown variant="form" label={t(K.rulesetLabel)} testid="keybinds-ruleset-select" value={ruleset} options={RULESET_OPTIONS} onchange={(next) => (ruleset = next)} />
+        <Dropdown variant="form" unit="var(--s1)" label={t(K.rulesetLabel)} testid="keybinds-ruleset-select" value={ruleset} options={RULESET_OPTIONS} onchange={(next) => (ruleset = next)} />
       </span>
       {#if ruleset === 'mania'}
         <span class="select-field">
-          <Dropdown variant="form" label={t(K.maniaVariantLabel)} testid="keybinds-mania-variant-select" value={maniaVariant} options={MANIA_VARIANT_OPTIONS} onchange={(next) => (maniaVariant = next)} />
+          <Dropdown variant="form" unit="var(--s1)" label={t(K.maniaVariantLabel)} testid="keybinds-mania-variant-select" value={maniaVariant} options={MANIA_VARIANT_OPTIONS} onchange={(next) => (maniaVariant = next)} />
         </span>
       {/if}
     </div>
   {:else}
     <div class="scope-select">
       <span class="select-field">
-        <Dropdown variant="form" label={t(K.globalCategoryLabel)} testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
+        <Dropdown variant="form" unit="var(--s1)" label={t(K.globalCategoryLabel)} testid="keybinds-global-category-select" value={globalCategory} options={GLOBAL_CATEGORY_OPTIONS} onchange={(next) => (globalCategory = next)} />
       </span>
     </div>
   {/if}
@@ -442,24 +442,31 @@
 </div>
 
 <style>
-  /* 32d 2b：住进子面板之后，面板填满子面板的内容区（标签页与下拉固定在上面），行列表自己滚动。 */
+  /* 32d 2b：住进子面板之后，面板填满子面板的内容区（标签页与下拉固定在上面），行列表自己滚动。
+   * 49y：面板在设置抽屉里，长度一律 `calc(var(--s1) * 单位数)`（单位数 = 1024×768 下原来的像素数，rem 按 16 折算；1 px 描边不缩），
+   * 字号、圆角令牌由抽屉根节点按 s1 重新声明（`SettingsScreen.svelte` 的 `.settings-screen`）。 */
   .keybinds-panel {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
-    gap: 0.75rem;
+    gap: calc(var(--s1) * 12);
     color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
   }
 
   .tabs {
     display: flex;
-    gap: 0.5rem;
+    gap: calc(var(--s1) * 8);
   }
 
+  /* 原生按钮的 UA 字号是固定的 13.333 px（`font: -webkit-small-control`），不跟着抽屉缩放；照它当单位数。下面对话框里的两个按钮同。
+   * 行高（49y）：UA 给原生按钮的是 `line-height: normal`，Chromium 按字体度量取整到整像素，不随字号线性缩放（1280×720 下键位槽比等比值高 1.3 px）；
+   * 本面板没写 `font: inherit` 的按钮（标签页、键位槽、取消 / 清除、冲突对话框的两个按钮）一律用全站行高 1.5（`--line-height-normal`，与继承字体的控件一致）。 */
   .tabs button {
-    padding: 0.4rem 0.9rem;
+    padding: calc(var(--s1) * 6.4) calc(var(--s1) * 14.4);
+    font-size: calc(var(--s1) * 13.333);
+    line-height: var(--line-height-normal);
     border-radius: var(--radius-md, 0.5rem);
     border: 1px solid var(--surface-4);
     background: var(--surface-2);
@@ -477,26 +484,26 @@
 
   .scope-select {
     display: flex;
-    gap: 0.5rem;
+    gap: calc(var(--s1) * 8);
   }
 
   /* 46a：`--danger-surface` / `--danger-text` 现在有定义了（`app.css`）；删掉原来唯一生效的回退字面量 `#4a1d1d` / `#ffb3b3`。 */
   .error {
-    padding: 0.5rem 0.75rem;
+    padding: calc(var(--s1) * 8) calc(var(--s1) * 12);
     border-radius: var(--radius-sm, 0.25rem);
     background: var(--danger-surface);
     color: var(--danger-text);
   }
 
-  /* 32f：行右缘外挂着「恢复默认」按钮（24 px 的裁剪窗，`RevertToDefaultButton.svelte`），列表是滚动容器，会把越界的部分裁掉。
-   * 右内边距 24 把窗留在列表里面，同样大的负外边距把行宽还原成原来的宽度。 */
+  /* 32f：行右缘外挂着「恢复默认」按钮（22 单位的裁剪窗，`RevertToDefaultButton.svelte`），列表是滚动容器，会把越界的部分裁掉。
+   * 右内边距 24 单位把窗留在列表里面，同样大的负外边距把行宽还原成原来的宽度。 */
   .action-list {
     list-style: none;
-    margin: 0 -24px 0 0;
-    padding: 0 24px 0 0;
+    margin: 0 calc(var(--s1) * -24) 0 0;
+    padding: 0 calc(var(--s1) * 24) 0 0;
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: calc(var(--s1) * 5.6);
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -514,8 +521,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
-    padding: 0.35rem 0.5rem;
+    gap: calc(var(--s1) * 12);
+    padding: calc(var(--s1) * 5.6) calc(var(--s1) * 8);
     border-radius: var(--radius-sm, 0.25rem);
     background: var(--surface-1);
   }
@@ -525,25 +532,26 @@
     flex: 1;
     white-space: nowrap;
     font-family: var(--font-family-base, sans-serif);
-    font-size: 0.85rem;
+    font-size: calc(var(--s1) * 13.6);
     opacity: 0.85;
   }
 
   .slots {
     display: flex;
-    gap: 0.35rem;
+    gap: calc(var(--s1) * 5.6);
   }
 
   .slot {
-    min-width: 6.5rem;
-    padding: 0.3rem 0.5rem;
+    min-width: calc(var(--s1) * 104);
+    padding: calc(var(--s1) * 4.8) calc(var(--s1) * 8);
     border-radius: var(--radius-sm, 0.25rem);
     border: 1px solid var(--surface-4);
     background: var(--surface-3);
     color: inherit;
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
-    font-size: 0.8rem;
+    font-size: calc(var(--s1) * 12.8);
+    line-height: var(--line-height-normal);
     white-space: nowrap;
   }
 
@@ -558,18 +566,18 @@
   /* 分类「全部恢复」：危险样式（官方 `DangerousSettingsButtonV2`），形状同设置页的「删除」皮肤按钮；高 40、整行宽、上边距 5（`KeyBindingsSubsection.cs:132-138`）。
    * 禁用态（所有行都等于缺省）降到 0.3，与设置页其它禁用控件一致。 */
   .reset-category-row {
-    margin-top: 5px;
+    margin-top: calc(var(--s1) * 5);
   }
 
   .reset-category {
     width: 100%;
-    height: 40px;
+    height: calc(var(--s1) * 40);
     border: 1px solid var(--danger);
     border-radius: var(--radius-sm, 0.25rem);
     background: transparent;
     color: var(--danger);
     font: inherit;
-    font-size: 0.875rem;
+    font-size: calc(var(--s1) * 14);
     cursor: pointer;
   }
 
@@ -589,18 +597,19 @@
     flex-basis: 100%;
     display: flex;
     justify-content: flex-end;
-    gap: 0.35rem;
+    gap: calc(var(--s1) * 5.6);
   }
 
   .capture-control {
-    padding: 0.3rem 0.6rem;
+    padding: calc(var(--s1) * 4.8) calc(var(--s1) * 9.6);
     border-radius: var(--radius-sm, 0.25rem);
     border: 1px solid var(--surface-4);
     background: var(--surface-3);
     color: inherit;
     cursor: pointer;
     font-family: var(--font-family-base, sans-serif);
-    font-size: 0.75rem;
+    font-size: calc(var(--s1) * 12);
+    line-height: var(--line-height-normal);
     white-space: nowrap;
   }
 
@@ -617,9 +626,9 @@
   .conflict-dialog {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
-    padding: 1.25rem;
-    min-width: 260px;
+    gap: calc(var(--s1) * 16);
+    padding: calc(var(--s1) * 20);
+    min-width: calc(var(--s1) * 260);
     border-radius: var(--radius-lg, 1rem);
     background: var(--surface-2);
   }
@@ -632,11 +641,13 @@
   .conflict-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.5rem;
+    gap: calc(var(--s1) * 8);
   }
 
   .conflict-actions button {
-    padding: 0.4rem 0.8rem;
+    padding: calc(var(--s1) * 6.4) calc(var(--s1) * 12.8);
+    font-size: calc(var(--s1) * 13.333);
+    line-height: var(--line-height-normal);
     border-radius: var(--radius-md, 0.5rem);
     border: 1px solid var(--surface-4);
     background: var(--surface-3);
