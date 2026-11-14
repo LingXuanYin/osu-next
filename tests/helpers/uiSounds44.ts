@@ -6,7 +6,8 @@ import type { Page } from '@playwright/test'
 
 export interface UiSoundEvent {
   readonly seq: number
-  readonly kind: 'play' | 'loopStart' | 'loopGain' | 'loopStop'
+  /** `playStop`：一次性音被调用方停掉（47a），带起播那次的样本与来源标记。 */
+  readonly kind: 'play' | 'playStop' | 'loopStart' | 'loopGain' | 'loopStop'
   /** 样本 id（本项目自己的语义名，如 `hover:default`、`select:dialogOk`、`error`、`cursorTap`）。 */
   readonly sample: string
   /** 播放速率倍率（官方 `Frequency`）。 */
