@@ -1,6 +1,6 @@
 # 48m：结算页底栏「重试」仍走首次进场分支（无重开音效、闲置计时归零、工具栏不藏）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：结算
 **来源**：（16d）结算页底栏「重试」仍走首次进场分支（restart=null：无重开音效、闲置计时归零、工具栏不藏）；官方 RetryButton 调 player.Restart()；16d 关票评论（ae6506c6）也记为范围外 needs-triage；46e 票面写重试是 player.Restart()（RetryButton.cs:51）；收尾批量开票 2026-11-13，leader roster
@@ -56,3 +56,5 @@ present。底栏按钮仍传 null。
 **Out of scope:**
 - 过渡屏重开分支本身的版式与时序（16d、46c）。
 - 结算页的其它按钮。
+
+- 2026-11-14 leader 关票：并入集成分支 `c78eddd3`。impl/c-res 55e636d7：结算页「重试」走普通重开，实况 / 回放 / autoplay 三条过渡屏读数 normal（先红）。验收「设置抽屉关闭」一条：抽屉盖住整屏、点不到结算页的重试，抽屉开着点重试的情形不存在；按住 quickRetry 途中开抽屉的情形由 16d 守着，本次重跑通过。并入后 check 9132/9132；远端 48m ×3 全过。

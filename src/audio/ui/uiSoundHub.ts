@@ -39,14 +39,20 @@ export interface UiLoopVoice {
   stop(): void
 }
 
+/** 输出端起播的一次性音的句柄：只能停（47a，官方 `PoolableSkinnableSample.Stop()`）。 */
+export interface UiOneShotVoice {
+  stop(): void
+}
+
 export interface UiSoundOutput {
   /** 现在能不能出声：effect 音量大于 0、音频上下文已在运行。不能时 hub 只记日志，不调用 `play` / `startLoop`。 */
   canPlay(): boolean
-  play(request: ResolvedUiSound): void
+  /** 返回这次起播的句柄；不关心停止的输出端可以什么都不返回，hub 对它的 `stop` 是空操作。 */
+  play(request: ResolvedUiSound): UiOneShotVoice | void
   startLoop(sample: UiSampleId, volume: number): UiLoopVoice
 }
 
-export type UiSoundEventKind = 'play' | 'loopStart' | 'loopGain' | 'loopStop'
+export type UiSoundEventKind = 'play' | 'playStop' | 'loopStart' | 'loopGain' | 'loopStop'
 
 export interface UiSoundEvent {
   /** 自增序号（不会因清空而回退）。 */
@@ -66,6 +72,11 @@ export interface UiSoundEvent {
 
 export interface UiLoopHandle {
   setVolume(volume: number): void
+  stop(): void
+}
+
+/** `play` 返回的句柄：停掉这一次起播的音。重复调用只生效一次；输出端当时不可播（或没给句柄）时是空操作。 */
+export interface UiOneShotHandle {
   stop(): void
 }
 
@@ -136,8 +147,11 @@ export class UiSoundHub {
     if (this.#events.length > MAX_EVENTS) this.#events.splice(0, this.#events.length - MAX_EVENTS)
   }
 
-  /** 一次性播放。 */
-  play(request: UiSoundRequest): void {
+  /**
+   * 一次性播放。返回的句柄能停掉这一次起播的音（官方离开屏幕时停掌声，`ResultsScreen.OnExiting`）；大多数调用方不关心，直接忽略返回值。
+   * 停止也记一条 `playStop`（带起播那次的样本与来源标记），`audible` 为这次起播有没有交给输出端。
+   */
+  play(request: UiSoundRequest): UiOneShotHandle {
     const resolved: ResolvedUiSound = {
       sample: request.sample,
       pitch: request.pitch ?? 1,
@@ -145,11 +159,23 @@ export class UiSoundHub {
       pan: request.pan ?? 0,
       delayMs: request.delayMs ?? 0,
     }
+    const tag = request.tag ?? ''
     const audible = this.#output.canPlay()
-    this.#log('play', request.sample, { ...resolved, tag: request.tag ?? '' }, audible)
-    if (!audible) return
-    this.#started += 1
-    this.#output.play(resolved)
+    this.#log('play', request.sample, { ...resolved, tag }, audible)
+    let voice: UiOneShotVoice | null = null
+    if (audible) {
+      this.#started += 1
+      voice = this.#output.play(resolved) ?? null
+    }
+    let stopped = false
+    return {
+      stop: () => {
+        if (stopped) return
+        stopped = true
+        this.#log('playStop', request.sample, { ...resolved, volume: 0, tag }, audible)
+        voice?.stop()
+      },
+    }
   }
 
   /** 循环播放（暂停层 / 失败层的底噪）。返回的句柄调音量与停止；开始时输出端不可播则整个循环不创建，之后的调用只记日志。 */

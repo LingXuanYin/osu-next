@@ -15,6 +15,8 @@ import { createIdbStore, generateId } from '../storage/kvStore.ts'
 import type { Replay } from '../replay/types.ts'
 import type { RulesetId } from '../beatmap/types.ts'
 import type { ScoreRank } from '../scoring/rank.ts'
+import type { HitResult } from '../scoring/hitResult.ts'
+import { toStoredStatistics } from './storedStatistics.ts'
 import type { StoredScoreRecord } from './types.ts'
 
 export interface ScoreStore {
@@ -47,6 +49,9 @@ export interface SaveScoreInput {
   rank: ScoreRank
   mods: readonly string[]
   replay: Replay
+  /** 48o：各判定结果的计数与满分模拟计数（`ModeRulesetScoreState` 的同名两项），存成 `statistics` / `maximumStatistics`（`storedStatistics.ts`）。不给就不存（旧调用方）。 */
+  scoreResultCounts?: ReadonlyMap<HitResult, number>
+  maximumResultCounts?: ReadonlyMap<HitResult, number>
   /** 供测试注入固定时钟；生产默认 `Date.now`。 */
   now?: () => number
 }
@@ -69,6 +74,9 @@ export async function saveScore(store: ScoreStore, input: SaveScoreInput): Promi
     rank: input.rank,
     mods: input.mods,
     playedAt: (input.now ?? Date.now)(),
+    // 48o：只在调用方给了计数时才带这两个字段（没给 = 旧形状，字段根本不在记录上）。
+    ...(input.scoreResultCounts !== undefined ? { statistics: toStoredStatistics(input.scoreResultCounts) } : {}),
+    ...(input.maximumResultCounts !== undefined ? { maximumStatistics: toStoredStatistics(input.maximumResultCounts) } : {}),
   }
   await store.records.set(id, record)
   return record
