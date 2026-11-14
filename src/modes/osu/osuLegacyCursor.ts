@@ -12,7 +12,9 @@
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import type { RgbColour } from '../../skin/types.ts'
 import type { LegacyFrame } from './osuLegacySkin.ts'
+import { STAR_BREAK_ADDITIVE_DEFAULT } from './osuCursorParticles.ts'
 
 export interface LegacyCursorSkin {
   /** `cursor` 图：按下放大与旋转的对象（官方 `ExpandTarget`，`LegacyCursor.cs:39-44`）。 */
@@ -40,10 +42,21 @@ export interface LegacyCursorSkins {
   readonly expand: boolean
   readonly cursor: LegacyCursorSkin | null
   readonly trail: LegacyCursorTrailSkin | null
+  /** 48r：`cursor-ripple` 图（`OsuLegacySkinTransformer.cs:221-241`，单张、不动画）；这一层没有为 null，涟漪画内置的环。 */
+  readonly ripple: LegacyFrame | null
+  /** 48r：光标粒子（`OsuLegacySkinTransformer.cs:243-247`，门是 `star2`）；没有为 null，光标层不建粒子节点。 */
+  readonly particles: LegacyCursorParticleSkin | null
+}
+
+export interface LegacyCursorParticleSkin {
+  /** `star2` 图；官方 `ScaleAdjust *= 1.6`（`LegacyCursorParticles.cs:51`）由光标层按显示尺寸折算。 */
+  readonly texture: LegacyFrame
+  /** `[Colours] StarBreakAdditive`（`:46`，皮肤链上第一个答的）；没声明为 (255, 182, 193)。 */
+  readonly colour: RgbColour
 }
 
 /** 空的皮肤：没有任何旧版光标部件（节点单测、未导入皮肤时的形状）。 */
-export const NO_LEGACY_CURSOR_SKIN: LegacyCursorSkins = { expand: true, cursor: null, trail: null }
+export const NO_LEGACY_CURSOR_SKIN: LegacyCursorSkins = { expand: true, cursor: null, trail: null, ripple: null, particles: null }
 
 async function loadFrameOf(layer: LegacySkinLayer, name: string): Promise<LegacyFrame | null> {
   const url = layer.getTextureUrl(name)
@@ -76,5 +89,18 @@ export async function loadLegacyCursorSkin(): Promise<LegacyCursorSkins> {
       centre: trailLayer.getConfig<boolean>('CursorCentre') ?? true,
     }
   }
-  return { expand, cursor, trail }
+  // 48r：涟漪同样各问各的，取第一个有 `cursor-ripple` 的层（`OsuLegacySkinTransformer.cs:222`），图取那一层自己的。
+  const rippleLayer = layers.find((l) => l.getTextureUrl('cursor-ripple') !== null)
+  const ripple = rippleLayer === undefined ? null : await loadFrameOf(rippleLayer, 'cursor-ripple')
+  // 48r：粒子的门是 `star2`（`OsuLegacySkinTransformer.cs:244`，逐层问）；部件里 `skin.GetTexture("star2")` 与 `GetConfig(StarBreakAdditive)` 读的是整条皮肤链（`ISkinSource`），
+  // 图取链上第一个有它的层，颜色取链上第一个答的（没声明为 (255, 182, 193)）。
+  const particleLayer = layers.find((l) => l.getTextureUrl('star2') !== null)
+  let particles: LegacyCursorParticleSkin | null = null
+  if (particleLayer !== undefined) {
+    particles = {
+      texture: (await loadFrameOf(particleLayer, 'star2'))!,
+      colour: currentSkin.getConfig<RgbColour>('StarBreakAdditive') ?? STAR_BREAK_ADDITIVE_DEFAULT,
+    }
+  }
+  return { expand, cursor, trail, ripple, particles }
 }
