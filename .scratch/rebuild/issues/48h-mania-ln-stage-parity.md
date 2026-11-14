@@ -1,6 +1,6 @@
 # 48h：mania 未命中的长条头停在判定线上；双舞台间距 60 为本仓常量
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：39k：未命中的长条头停在判定线上（官方滚走，ManiaPlayfieldRenderer.ts 约 1773）；双舞台间距 60 本仓常量；收尾批量开票 2026-11-13，leader roster
@@ -63,3 +63,5 @@ present。头位置的钳位不区分命中与否，STAGE_GAP 仍是本仓常量
 **Out of scope:**
 - 双舞台间距：并到 48i（与内容框缩放在同一处版式计算）。
 - 长条漏判后的变暗、尾的判定、整条淡出的时机。
+
+- 2026-11-15 leader 关票：并入集成分支 `c80fb860`。未命中的长条头不再停在判定线上（holdNoteSpan 照官方）；单测先红 holdNoteSpan 3/6、holdDrop 4/5、渲染器 holdSpan 4/6，e2e 在变异副本上 4/4 红。双舞台间距 60 的本仓常量换成官方两等分格（随 48i 做，见报告 48i 一节）。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-mania.md`。

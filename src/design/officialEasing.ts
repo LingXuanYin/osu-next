@@ -17,6 +17,14 @@ export function outElasticHalf(t: number): number {
   return Math.pow(2, -10 * t) * Math.sin((0.5 * t - ELASTIC_CONST2) * ELASTIC_CONST) + 1 - ELASTIC_OFFSET_HALF * t
 }
 
+// `:25`（49k：集合面板折角宽度，`PanelBeatmapSet.cs:182`）。
+const ELASTIC_OFFSET_QUARTER = Math.pow(2, -10) * Math.sin((0.25 - ELASTIC_CONST2) * ELASTIC_CONST)
+
+/** `Easing.OutElasticQuarter`（`:132-133`）。 */
+export function outElasticQuarter(t: number): number {
+  return Math.pow(2, -10 * t) * Math.sin((0.25 * t - ELASTIC_CONST2) * ELASTIC_CONST) + 1 - ELASTIC_OFFSET_QUARTER * t
+}
+
 /** `Easing.OutQuint`。 */
 export function outQuint(t: number): number {
   return 1 - Math.pow(1 - t, 5)

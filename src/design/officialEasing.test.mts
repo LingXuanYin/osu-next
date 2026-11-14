@@ -1,7 +1,7 @@
 // 43u：`officialEasing.ts` 的单测。期望值是对着 osu-framework `DefaultEasingFunction.cs:126-133`（`pinned-framework-2026.629.0`）的公式手算出的字面值（Python 复算，6 位小数）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { linearEasingCss, outElastic, outElasticHalf, outQuint } from './officialEasing.ts'
+import { linearEasingCss, outElastic, outElasticHalf, outElasticQuarter, outQuint } from './officialEasing.ts'
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} ≠ ${expected}`)
 
@@ -21,6 +21,17 @@ test('outElastic：端点 0 / 1，过冲点与官方公式一致', () => {
   close(outElastic(1), 1)
 })
 
+test('outElasticQuarter：端点 0 / 1，过冲点与官方公式一致（49k；字面值由 DefaultEasingFunction.cs:132-133 的公式独立算出，6 位小数）', () => {
+  close(outElasticQuarter(0), 0)
+  close(outElasticQuarter(0.1), 0.567036)
+  close(outElasticQuarter(0.2), 0.875098)
+  close(outElasticQuarter(0.25), 0.954369)
+  close(outElasticQuarter(0.3), 1.000146)
+  close(outElasticQuarter(0.5), 1.027307)
+  close(outElasticQuarter(0.75), 1.004272)
+  close(outElasticQuarter(1), 1)
+})
+
 test('outQuint：1 − (1 − t)^5', () => {
   close(outQuint(0), 0)
   close(outQuint(0.5), 0.96875)
@@ -30,4 +41,6 @@ test('outQuint：1 − (1 − t)^5', () => {
 test('linearEasingCss：取 4 段 = 5 个点，首尾是 0 与 1，中间点是缓动在 1/4、1/2、3/4 处的值（4 位小数）', () => {
   // 1/4 处 1.152971、1/2 处 0.984131 取自上面的字面值；3/4 处 0.999634。
   assert.equal(linearEasingCss(outElasticHalf, 4), 'linear(0, 1.153, 0.9841, 0.9996, 1)')
+  // 49k：OutElasticQuarter 在 1/4、1/2、3/4 处的值（上面 outElasticQuarter 的字面值，4 位小数）。
+  assert.equal(linearEasingCss(outElasticQuarter, 4), 'linear(0, 0.9544, 1.0273, 1.0043, 1)')
 })
