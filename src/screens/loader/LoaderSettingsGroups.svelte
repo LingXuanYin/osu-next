@@ -13,6 +13,8 @@
   // 「等于缺省」读存储里的值（官方 `Current.IsDefault`；「禁用鼠标按键」只是显示取反，缺省仍按存储值比）。
   import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
   import { sliderTrackFill } from '../../settings/sliderTrack.ts'
+  // 48v：方向键每次 5%（官方这三条滑条没设 `KeyboardStep`，`SliderBar.cs:193`），拖动仍是 1%。
+  import { sliderKeyboardStep } from '../../settings/sliderKeyboardStep.ts'
   import { atDefaultOf, revertSetting } from '../../settings/revertToDefault.ts'
   import RevertToDefaultButton from '../../settings/RevertToDefaultButton.svelte'
   import { DEFAULT_COMPOSED_SKIN_SWITCHES } from '../../skin/import/ComposedSkin.ts'
@@ -110,6 +112,7 @@
               style:background-image={sliderTrackFill(value)}
               oninput={(e) => writeSlider(item, e)}
               use:sliderSounds={{ tag: `${scope}-slider:${item.id}` }}
+              use:sliderKeyboardStep
               data-testid={`${scope}-setting-${item.id}-input`}
             />
             <span class="lsi-tip" style:--lsi-v={value} data-testid={`${scope}-setting-${item.id}-value`}>{Math.round(value * 100)}%</span>
