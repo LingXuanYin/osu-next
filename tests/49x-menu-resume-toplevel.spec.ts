@@ -12,8 +12,9 @@
 
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { waitForLogoSettled } from './helpers/sharedLogo05e'
+import { playsOf, readUiSounds } from './helpers/uiSounds44'
 
 /** 官方 `GameIdleTracker(6000)`（`OsuGame.cs:1088`）。 */
 const IDLE_MS = 6000
@@ -60,6 +61,26 @@ test('X3 返回后不操作 6000 ms：收回 Initial', async ({ page }) => {
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial', { timeout: IDLE_MS + 4000 })
   const waited = Date.now() - backAt
   expect(waited, `收起发生在返回之后约 ${IDLE_MS} ms（实际 ${waited} ms），不是立刻`).toBeGreaterThan(IDLE_MS - 1500)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// 官方「首页」是 `menuScreen.MakeCurrent()`（`OsuGame.cs:1186-1191`），对已经是当前屏的主菜单什么也不做；本仓若把它当成「从别的屏返回」重建主菜单，
+// Initial 态点首页就会把按钮展开、重放进场动画与重现音（`App.svelte` 的 `handleToolbarHome` 每次都 `menuInstance++`）。
+test('X5 在 Initial 的主菜单上点工具栏首页：主菜单不重建，仍是 Initial，不响重现音，焦点留在首页按钮上', async ({ page }) => {
+  test.setTimeout(90_000)
+  const errors = collectPageErrors(page)
+  await gotoMainMenuInitial(page)
+  await waitForLogoSettled(page)
+  await page.evaluate(() => {
+    ;(window as unknown as { __x5Node: Element | null }).__x5Node = document.querySelector('[data-testid="main-menu"]')
+  })
+  await page.getByTestId('toolbar-home').click()
+  await page.waitForTimeout(800)
+  await expect(page.getByTestId('main-menu'), '点首页之后仍是 Initial').toHaveAttribute('data-stage', 'initial')
+  const sameNode = await page.evaluate(() => (window as unknown as { __x5Node: Element | null }).__x5Node === document.querySelector('[data-testid="main-menu"]'))
+  expect(sameNode, '主菜单节点没有被重建').toBe(true)
+  await expect(page.getByTestId('toolbar-home'), '焦点留在首页按钮上').toBeFocused()
+  expect(playsOf((await readUiSounds(page)).events, 'menuReappearSwoosh'), '没有重放重现音（第一次到达不响，点首页也不该响）').toHaveLength(0)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
