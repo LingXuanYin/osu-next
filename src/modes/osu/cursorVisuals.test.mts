@@ -14,6 +14,7 @@ import {
   cursorPopInAt,
   cursorPopOutAt,
   cursorRippleAt,
+  legacyCursorRippleAt,
   cursorScaleFor,
   cursorScaleForCircleSize,
   gameplayCursorVisible,
@@ -196,6 +197,20 @@ test('涟漪：到 700 ms 返回 null，之后也是 null；699 ms 仍有极小�
   const almost = rippleOf(699, 1)
   assertApprox(almost.alpha, 0.1 * (1 - 699 / 700), '699 ms 透明度')
   assert.ok(almost.alpha > 0 && almost.alpha < 0.001, '699 ms 时透明度应接近 0')
+})
+
+test('皮肤涟漪（48r）：t = 0 时 80 × 40 的图、光标缩放 2 → 16 × 8，透明度 1（不乘内置环的 0.1）；350 ms 缩放 0.775、透明度 0.5；700 ms 起为 null', () => {
+  const start = legacyCursorRippleAt(0, 2, 80, 40)
+  assert.ok(start !== null)
+  assertApprox(start.widthPx, 80 * 2 * 0.1, '起始宽')
+  assertApprox(start.heightPx, 40 * 2 * 0.1, '起始高')
+  assertApprox(start.alpha, 1, '起始透明度')
+  // 350 ms：t = 0.5，OutQuad(0.5) = 0.75 → 缩放 0.1 + 0.9 × 0.75 = 0.775。
+  const half = legacyCursorRippleAt(350, 2, 80, 40)
+  assert.ok(half !== null)
+  assertApprox(half.widthPx, 80 * 2 * 0.775, '350 ms 宽')
+  assertApprox(half.alpha, 0.5, '350 ms 透明度')
+  assert.equal(legacyCursorRippleAt(700, 2, 80, 40), null)
 })
 
 // ---- 拖尾一片的透明度（推断曲线，票面裁定 H；ArgonCursorTrail.cs:16、:26；CursorTrail.cs:129） ----

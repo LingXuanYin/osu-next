@@ -75,6 +75,7 @@ import {
   type OsuSpinnerReading,
 } from './osuFeedbackStats.ts'
 import { OsuJudgementLayer, type OsuJudgementLayerOptions } from './osuJudgementLayer.ts'
+import { accentOf } from './osuAccent.ts'
 import { ArgonSpinnerView, readArgonSpinnerColoursFromTokens, type ArgonSpinnerColours } from './osuArgonSpinnerView.ts'
 import { LegacySpinnerView, loadLegacySpinnerAssets, type LegacySpinnerAssets } from './osuLegacySpinnerView.ts'
 import { LEGACY_FADE_OUT_MS, legacySpinnerKindOfSkin, windowToPlayfield } from './osuLegacySpinner.ts'
@@ -98,6 +99,8 @@ import {
 } from './osuSliderParts.ts'
 import { ARGON_ARROW_SLOTS, ArgonBallView, ArrowSlot } from './osuSliderPartsView.ts'
 import { CURSOR_TEXTURE_NAMES, OsuCursorLayer, type OsuCursorLayerOptions, type OsuCursorSettings } from './osuCursorLayer.ts'
+import { cursorParticleKiaiActive } from './osuCursorParticles.ts'
+import { isBreakTimeFor } from '../../screens/localPlayingState.ts'
 import { OsuReplayAnalysisLayer, type OsuReplayAnalysisSettings } from './replayAnalysisLayer.ts'
 import type { AnalysisFrameSource } from './replayAnalysis.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -183,12 +186,6 @@ const ARGON_FLASH_CANVAS = 218
 
 function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
-}
-
-/** 22l：一个物件的强调色（官方 `DrawableHitObject.AccentColour`）：开 Synesthesia 时是 ruleset 载入谱面时按节拍分数算好的时值色（`OsuModSynesthesia.cs:41-53`，
- *  官方每帧把它覆盖在组合色上），否则是皮肤的连击色。同一种时值色是同一个对象，这里只按引用读，不分配。 */
-function accentOf(accent: RgbColour | null, comboIndex: number): RgbColour {
-  return accent ?? currentSkin.getComboColour(comboIndex)
 }
 
 /** 22l：内置折返箭头的图标色 = 强调色 `Darken(4)`（`ArgonReverseArrow.cs:77`；`Darken(4)` 是各分量除以 5）。 */
@@ -678,6 +675,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     cursorSettings.borderStyle = getSetting(SETTINGS_SCHEMA.playfieldBorderStyle)
     cursorSettings.cursorSize = getSetting(SETTINGS_SCHEMA.gameplayCursorSize)
     cursorSettings.autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
+    if (this.cursorLayer.hasParticles) {
+      // 48r：旧版光标粒子的两路激活条件。break 路读官方 `Player.IsBreakTime`（`BreakTracker.cs:54-68` 三支：间奏内、开局之前、计分完成之后，`isBreakTimeFor`，同 `Gameplay.svelte` 的 `isBreakNow`）；
+      // kiai 路读当前时刻在 kiai 内且有 kiai 中的滑条在跟随 / 转盘在被转（`LegacyCursorParticles.cs:76-103`）。
+      cursorSettings.breakTime = isBreakTimeFor(this.visibility.breaks, trackTimeMs, { gameplayStartMs: this.visibility.gameplayStartTimeMs ?? 0, scoreCompleted: r.isComplete() })
+      cursorSettings.kiaiTracking = controlPoints ? cursorParticleKiaiActive(controlPoints, trackTimeMs, r.sliderStates, r.spinnerStates, r.isCursorDownAt(trackTimeMs)) : false
+    }
     this.cursorLayer.update(r, trackTimeMs, transform, cursorSettings)
     this.updateFlashlight(r, trackTimeMs)
     // 25d：回放分析叠层画在最上面（官方代理深度负无穷，`DrawableOsuRuleset.cs:49`）；隐藏游玩光标只在挂着叠层（= 观看）时生效（`:45-56`）。
@@ -1497,6 +1500,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         judgementText: judgement.text,
         judgementRing: judgement.ring,
         judgementDot: judgement.dot,
+        judgementLighting: judgement.lighting,
       },
     }
   }
@@ -1651,6 +1655,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       spinners,
       followPoints,
       judgements: this.judgement.readings(),
+      lightings: this.judgement.lightingReadings(),
     }
   }
 
