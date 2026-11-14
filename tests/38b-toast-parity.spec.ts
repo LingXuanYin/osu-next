@@ -256,7 +256,9 @@ test.describe('38b 点击（官方 Notification.cs:235-255）', () => {
       await expect(card.getByRole('progressbar'), '前提：这是进行中的进度卡（有进度条）').toBeVisible()
       await expect(card, '前提：进行中').toHaveAttribute('data-state', 'ongoing')
       await expect(card.getByTestId('notification-dismiss').locator('svg[data-icon="times"]'), '进行中的进度卡有 ×，图标是 times（46f 交接、ProgressNotification.cs:78）').toHaveCount(1)
-      expect(await card.evaluate((el) => getComputedStyle(el).cursor), '点了不会关的卡不给手形光标').not.toBe('pointer')
+      // 17e 起全站 computed cursor 恒为 none（官方 `OsuGame.cs:369` 的 `CursorState |= CursorState.Hidden` 隐藏系统指针，`app.css` 的 `cursor: none !important`）；
+      // 原来这里断言「不是手形」，全站规则下对任何实现都成立（47g）。改成与本文件另外两处一致的「系统指针不可见」，去掉全站规则或让卡自己带回指针时才会红。
+      expect(await card.evaluate((el) => getComputedStyle(el).cursor), '系统指针不可见（官方 OsuGame.cs:369）').toBe('none')
       const message = await card.locator('.message').textContent()
 
       const p = await cardBodyPoint(card)
