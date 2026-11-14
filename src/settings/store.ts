@@ -91,11 +91,15 @@ export interface CancellableTimer {
 }
 
 export interface BindPersistenceOptions {
-  /** 防抖窗口，默认 300ms。测试通过注入 `schedule` 绕开真实计时器，这个值本身在测试里无所谓。 */
+  /** 防抖窗口，默认 100ms：官方 `ConfigManager.QueueBackgroundSave` 的 `Task.Delay(100)`（`ConfigManager.cs:354-361`，50g）。
+   *  测试通过注入 `schedule` 绕开真实计时器，这个值本身在测试里无所谓。 */
   readonly debounceMs?: number
   /** 可注入的定时器实现，默认包 `setTimeout`。测试传一个同步/手动推进的假实现，
    *  这样"写入被防抖"这条行为可以在 `node --test` 里不真的等待墙钟时间地断言。 */
   readonly schedule?: (run: () => void, ms: number) => CancellableTimer
+  /** 可注入的「页面隐藏」订阅：收到 `onHide` 即表示页面转为隐藏；返回解除订阅的函数。
+   *  缺省订阅 `document` 的 `visibilitychange`（变为 hidden）与 `window` 的 `pagehide`。 */
+  readonly subscribePageHide?: (onHide: () => void) => () => void
 }
 
 function defaultSchedule(run: () => void, ms: number): CancellableTimer {
@@ -103,15 +107,33 @@ function defaultSchedule(run: () => void, ms: number): CancellableTimer {
   return { cancel: () => clearTimeout(id) }
 }
 
+/** 缺省的页面隐藏订阅。没有 DOM 的运行环境（node 单测）里是空操作。 */
+function defaultSubscribePageHide(onHide: () => void): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+  const onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') onHide()
+  }
+  const onPageHide = (): void => onHide()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('pagehide', onPageHide)
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('pagehide', onPageHide)
+  }
+}
+
 /**
  * 应用启动壳层调用一次：
  *   1. 开机把 KV 里已存的值灌入单例（KV 没有的键保留编译期默认值）——这一步不触发任何写回。
  *   2. 订阅单例后续的每一次变更，按键分别防抖后写回 KV。
+ *   3. 页面转为隐藏时，待写的键立即全部写出、取消它们的计时器（官方 `ConfigManager.Dispose` 同步 `Save`，
+ *      `ConfigManager.cs:385-391`）：300 ms 之内刷新或关页，改动不再丢。
  * 返回「解除这条桥接」的函数（正常运行不需要调用，测试用来清理）。
  */
 export async function bindPersistence(kv: SettingsKvStore, options: BindPersistenceOptions = {}): Promise<() => void> {
-  const debounceMs = options.debounceMs ?? 300
+  const debounceMs = options.debounceMs ?? 100
   const schedule = options.schedule ?? defaultSchedule
+  const subscribePageHide = options.subscribePageHide ?? defaultSubscribePageHide
   const keys = Object.keys(SETTINGS_SCHEMA) as SettingKey[]
 
   await Promise.all(
@@ -121,24 +143,30 @@ export async function bindPersistence(kv: SettingsKvStore, options: BindPersiste
     }),
   )
 
-  const pending = new Map<SettingKey, CancellableTimer>()
+  // 待写的键：最新的值，与它的防抖计时器。
+  const pending = new Map<SettingKey, { value: unknown; timer: CancellableTimer }>()
+  const flush = (key: SettingKey): void => {
+    const entry = pending.get(key)
+    if (!entry) return
+    entry.timer.cancel()
+    pending.delete(key)
+    // 写回失败已由存储边界上报（出卡片），这里只接住拒绝、不再重复提示。
+    void kv.set(key, entry.value).catch(() => {})
+  }
   const unsubs = keys.map((key) =>
     rawSubscribe(key, (value) => {
-      pending.get(key)?.cancel()
-      pending.set(
-        key,
-        schedule(() => {
-          pending.delete(key)
-          // 写回失败已由存储边界上报（出卡片），这里只接住拒绝、不再重复提示。
-          void kv.set(key, value).catch(() => {})
-        }, debounceMs),
-      )
+      pending.get(key)?.timer.cancel()
+      pending.set(key, { value, timer: schedule(() => flush(key), debounceMs) })
     }),
   )
+  const unsubPageHide = subscribePageHide(() => {
+    for (const key of [...pending.keys()]) flush(key)
+  })
 
   return () => {
+    unsubPageHide()
     for (const unsub of unsubs) unsub()
-    for (const timer of pending.values()) timer.cancel()
+    for (const entry of pending.values()) entry.timer.cancel()
     pending.clear()
   }
 }
