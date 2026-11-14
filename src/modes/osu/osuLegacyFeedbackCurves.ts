@@ -8,12 +8,13 @@
 //   tick / 尾命中   `osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyJudgementPieceSliderTickHit.cs:13-21`
 //   跟随圈          `osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyFollowCircle.cs:23-58`、`FollowCircle.cs:34-116`
 //   帧动画          `osu.Game/Skinning/LegacySkinExtensions.cs:22-56`、`:187-240`、framework `Animations/Animation.cs`、`AnimationClockComposite.cs:84-99`
+//   判定光（48w）   `osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs:73-87`、`SkinnableLighting.cs:41-47`
 //
 // 单位：时间毫秒（谱面时间）；长度是物件 osu!px（调用方乘物件缩放与画布缩放）；透明度 0..1；缩放为倍数；角度为度。
 // 「过渡」语义同 `osuFeedbackCurves.ts` 头注释（framework 的 `Transform` 与 `TargetGroupingTransformTracker`）。缓动序号照抄 framework 的 `Easing` 枚举。
 
 import type { ControlPointInfo } from '../../beatmap/controlPoints.ts'
-import { HitResult, isMiss } from '../../scoring/hitResult.ts'
+import { HitResult, isHit, isMiss, isTick } from '../../scoring/hitResult.ts'
 import { latestTriggeredBeat } from '../../shell/beatSync.ts'
 import { evalSegments, tweenValue, type FollowCircleEventKind, type FollowCircleStep, type KiaiBeat, type TweenSegment } from './osuFeedbackCurves.ts'
 import { Easing } from '../../storyboard/easing.ts'
@@ -330,6 +331,40 @@ export const LEGACY_TICK_HIT_LIFETIME_MS = 360
 export function writeLegacyTickHit(out: { alpha: number; offsetY: number }, dt: number): void {
   out.offsetY = -10 * tweenValue(0, 1, 0, 300, Easing.Out, dt)
   out.alpha = tweenValue(1, 0, 300, 60, Easing.None, dt)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 判定光（48w：皮肤元素 `lighting`，`DrawableOsuJudgement.Lighting`）
+// ---------------------------------------------------------------------------------------------
+
+/** 判定光整条曲线的长度：淡入 200 + 保持 200 + 淡出 1000（`DrawableOsuJudgement.cs:83`；`:86` 官方把判定的 `LifetimeEnd` 延到 `Lighting.LatestTransformEndTime`，即这个 1400）。 */
+export const JUDGEMENT_LIGHTING_LIFETIME_MS = 1400
+
+/**
+ * 判定光在距判定 `dt` ms 时的透明度与缩放（`DrawableOsuJudgement.cs:73-87`）。「命中光效」设置关时官方只把 `Alpha` 置 0、不播任何过渡（`:77-79`），这里返回 `false`、不写输出。
+ *   - 缩放：`ScaleTo(0.8f).ScaleTo(1.2f, 600, Easing.Out)`（`:82`）。
+ *   - 透明度：`FadeIn(200).Then().Delay(200).FadeOut(1000)`（`:83`）：[0, 200] 0 → 1，[200, 400] 保持，[400, 1400] 1 → 0，线性。
+ * 还没到判定时刻（`dt < 0`）也返回 `false`；超过 1400 ms 透明度为 0、缩放 1.2（调用方按 `JUDGEMENT_LIGHTING_LIFETIME_MS` 不再摆它）。逐帧调用，不分配。
+ */
+export function writeJudgementLighting(out: { alpha: number; scale: number }, dt: number, enabled: boolean): boolean {
+  if (!enabled || dt < 0) return false
+  out.scale = tweenValue(0.8, 1.2, 0, 600, Easing.Out, dt)
+  out.alpha = dt < 400 ? tweenValue(0, 1, 0, 200, Easing.None, dt) : tweenValue(1, 0, 400, 1000, Easing.None, dt)
+  return true
+}
+
+/** 分配新对象的版本（测试与一次性读数用）；渲染层逐帧用 `writeJudgementLighting`。 */
+export function judgementLightingAt(dt: number, enabled: boolean): { alpha: number; scale: number } | null {
+  const out = { alpha: 0, scale: 1 }
+  return writeJudgementLighting(out, dt, enabled) ? out : null
+}
+
+/**
+ * 这个判定的判定光有没有颜色（`SkinnableLighting.cs:46`）：命中且不是 tick 类（`IsTick` 含 `SliderTailHit`）时取判定那一刻的强调色，否则 `Color4.Transparent`。
+ * 透明的光画出来看不见，所以渲染层对它不建节点。
+ */
+export function judgementLightingLit(result: HitResult): boolean {
+  return isHit(result) && !isTick(result)
 }
 
 // ---------------------------------------------------------------------------------------------

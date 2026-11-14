@@ -1,6 +1,6 @@
 # 47p：选歌页右键拖动绝对滚动：Linux 上按下即发 contextmenu，手势后补发菜单多一次
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌
 **来源**：（43m 诊断）Linux Chrome 在按下时发 contextmenu、Windows 在松开后：songSelectScrollInput.ts createAbsoluteScrollSession 在手势后补发菜单，Linux 上会多一次（远端 43m TR19a 红即此）；（43v 门禁）Linux 上 Chromium 在右键按下时就发 contextmenu，按下那一刻的 contextmenu 是否被吞、原生菜单会不会盖住拖动，未在 Linux 上验证；43m TR19a（Linux contextmenu 时机，产品问题已记 needs-triage）；收尾批量开票 2026-11-13，leader roster
@@ -59,3 +59,5 @@ present：「松开时一律记欠一次」的逻辑仍在，Linux 事件顺序�
 - 绝对滚动的目标公式、开始 / 结束条件。
 - 工具栏、通知托盘里同款「欠一次」写法（若同样有 Linux 问题，另开票）。
 - 43d :516 的门禁修（fix/gate-43v）。
+
+- 2026-11-14 leader 关票：并入集成分支 `b1258d8d`。右键绝对滚动松开时只在本次手势没吞过 contextmenu 才记欠一次（Linux 顺序）；先红 1/36；43m TR19a 改为两段手势。范围外发现：工具栏同类标记，开成 68 号票。报告同 c-unit.md。

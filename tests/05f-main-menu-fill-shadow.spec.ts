@@ -36,9 +36,6 @@ const RESIZE_MS = 500
 const INITIAL_WIDTH = 160
 /** 悬停宽 = `INITIAL_WIDTH` × 1.5（`MainMenuButton.cs:229`）。 */
 const HOVER_WIDTH = 240
-const FRAME_MS = 1000 / 60
-/** 布局读到的宽度可能落后两帧（写入与读取不在同一帧），容差按两帧的斜率算。 */
-const LAG_MS = 2 * FRAME_MS
 /** 按钮投影的模糊半径（`MainMenuButton.cs:109`，Radius 8）。 */
 const SHADOW_RADIUS_PX = 8
 
@@ -153,9 +150,36 @@ function expectedWidth(elapsed: number, from: number, to: number): number {
   return from + (to - from) * applyEasing(Easing.OutElastic, Math.max(0, elapsed) / RESIZE_MS)
 }
 
-/** 容差：采样读数可能落后 `LAG_MS`，所以允许的偏差是「此刻」与「落后两帧」两个期望值之差，再加 2px 的取整。 */
-function widthTolerance(elapsed: number, from: number, to: number): number {
-  return Math.abs(expectedWidth(elapsed, from, to) - expectedWidth(Math.max(0, elapsed - LAG_MS), from, to)) + 2
+/**
+ * 本次运行实测的帧间隔：页内 rAF 采样相邻时间差排序后取中位数。按帧计时的容差一律从它推出，不写死 16.7 或 31.3
+ * （`tools/local/README.md`：按帧计时的阈值从本次运行实测的帧间隔推出；远端约 21 ms，本机 `--gpu` 约 31 ms，加载 16 个忙等进程后 50 ms 以上）。
+ */
+function medianFrameMs(frames: readonly { readonly t: number }[]): number {
+  const gaps = frames.slice(1).map((f, i) => f.t - frames[i]!.t).sort((a, b) => a - b)
+  return gaps[Math.floor(gaps.length / 2)] ?? Number.NaN
+}
+
+/**
+ * 第 `i` 帧的宽度读数最多可能落后宽度的真实值多少毫秒。读数来自页内 rAF 回调里的 `getBoundingClientRect()`，读到的是产品自己的 rAF 回调
+ * （`MainMenuButton.svelte` 的 `tick`）最近一次写下的宽度；产品的回调与采样回调在同一帧里先后执行时，读数落后一个回调间隔，
+ * 采样回调排在产品之前时落后上一帧的整个间隔（负载下个别帧很长，所以取本帧自己的间隔，不取中位数）。再加一个中位帧长，盖住同一帧里两个回调之间的距离。
+ * 间隔均匀时就是两帧。
+ */
+function readingLagMs(frames: readonly { readonly t: number }[], i: number, frameMs: number): number {
+  const gap = i > 0 ? frames[i]!.t - frames[i - 1]!.t : frameMs
+  return gap + frameMs
+}
+
+/**
+ * 容差：读数落后 `lagMs` 以内的任何值都算对，所以允许的偏差是「此刻」的期望值与「落后 0 到 `lagMs` 毫秒」的期望值之间的最大差，再加 2px 的取整。
+ * 不能只比「此刻」与「落后整整 `lagMs`」两个端点：OutElastic 不是单调的，在峰谷附近两个端点的值可能恰好接近，而中间某个落后量的差已经很大
+ * （远端 U6 在 t = 88 ms 读到 132.1 对官方 139.6：落后约 13 ms 就会这样，端点差只有 4 px，旧容差 6 px 把它判成了红）。
+ */
+function widthTolerance(elapsed: number, from: number, to: number, lagMs: number): number {
+  const now = expectedWidth(elapsed, from, to)
+  let worst = 0
+  for (let lag = 0; lag <= lagMs; lag += 0.5) worst = Math.max(worst, Math.abs(now - expectedWidth(Math.max(0, elapsed - lag), from, to)))
+  return worst + 2
 }
 
 /** 官方标签透明度公式（`MainMenuButton.cs:303`）。 */
@@ -312,27 +336,40 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     const settingsBefore = await rectOf(page, '[data-testid="menu-button-settings"]')
     const playBefore = await rectOf(page, '[data-testid="menu-button-play"]')
 
-    const rec = await record(page, 'settings', 800, () => page.getByTestId('menu-button-settings').hover({ force: true }))
-    expect(rec.enterT, '悬停事件应被页面捕获').not.toBeNull()
-    const t0 = rec.enterT!
-
-    for (const f of rec.frames.filter((f) => f.t < t0)) {
-      expect(Math.abs(f.w - INITIAL_WIDTH), `悬停前宽度应是 160，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
-    }
+    // 仪器自检要的「能分开 OutElastic 与 OutQuad 的采样」不够时（帧间隔大、采样稀，例如加载了忙等进程）：离开、等收回、重新悬停再录一轮，
+    // 累计到 ≥ 3 或到轮数上限（4 轮）。每一轮的逐帧断言都照做，不放宽。容差里的帧长是本次运行实测的帧间隔中位数（见 `medianFrameMs`），不写死。
+    const MAX_ROUNDS = 4
     let discriminating = 0
-    for (const f of rec.frames.filter((f) => f.t >= t0)) {
-      const e = f.t - t0
-      if (e > RESIZE_MS + 100) continue
-      const exact = expectedWidth(e, INITIAL_WIDTH, HOVER_WIDTH)
-      const tol = widthTolerance(e, INITIAL_WIDTH, HOVER_WIDTH)
-      expect(Math.abs(f.w - exact), `t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}`).toBeLessThanOrEqual(tol)
-      const quad = INITIAL_WIDTH + (HOVER_WIDTH - INITIAL_WIDTH) * applyEasing(Easing.Out, Math.min(1, e / RESIZE_MS))
-      if (Math.abs(exact - quad) > tol) discriminating += 1
+    let rounds = 0
+    const frameMsSeen: string[] = []
+    while (rounds < MAX_ROUNDS && discriminating < 3) {
+      if (rounds > 0) {
+        await page.mouse.move(2, 2)
+        await page.waitForTimeout(RESIZE_MS + 200)
+      }
+      rounds += 1
+      const rec = await record(page, 'settings', 800, () => page.getByTestId('menu-button-settings').hover({ force: true }))
+      expect(rec.enterT, '悬停事件应被页面捕获').not.toBeNull()
+      const t0 = rec.enterT!
+      const frameMs = medianFrameMs(rec.frames)
+      frameMsSeen.push(frameMs.toFixed(1))
+      for (const [i, f] of rec.frames.entries()) {
+        const e = f.t - t0
+        if (e < 0) {
+          expect(Math.abs(f.w - INITIAL_WIDTH), `悬停前宽度应是 160，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
+        } else if (e >= RESIZE_MS + 100) {
+          expect(Math.abs(f.w - HOVER_WIDTH), `悬停稳定后宽度应是 240，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
+        } else {
+          const exact = expectedWidth(e, INITIAL_WIDTH, HOVER_WIDTH)
+          const tol = widthTolerance(e, INITIAL_WIDTH, HOVER_WIDTH, readingLagMs(rec.frames, i, frameMs))
+          expect(Math.abs(f.w - exact), `t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}（容差 ${tol.toFixed(1)}，帧间隔中位数 ${frameMs.toFixed(1)} ms）`).toBeLessThanOrEqual(tol)
+          const quad = INITIAL_WIDTH + (HOVER_WIDTH - INITIAL_WIDTH) * applyEasing(Easing.Out, Math.min(1, e / RESIZE_MS))
+          if (Math.abs(exact - quad) > tol) discriminating += 1
+        }
+      }
     }
+    test.info().annotations.push({ type: 'u5-reading', description: `轮数 ${rounds}，可分辨采样 ${discriminating}，各轮帧间隔中位数 ${frameMsSeen.join(' / ')} ms` })
     expect(discriminating, '仪器自检：这些采样能把 OutElastic 与 OutQuad 分开（否则换了缓动也会过）').toBeGreaterThanOrEqual(3)
-    for (const f of rec.frames.filter((f) => f.t - t0 >= RESIZE_MS + 100)) {
-      expect(Math.abs(f.w - HOVER_WIDTH), `悬停稳定后宽度应是 240，实际 ${f.w.toFixed(1)}`).toBeLessThanOrEqual(1)
-    }
 
     const settingsAfter = await rectOf(page, '[data-testid="menu-button-settings"]')
     const playAfter = await rectOf(page, '[data-testid="menu-button-play"]')
@@ -356,15 +393,21 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     const rec = await record(page, 'settings', 800, () => page.mouse.move(2, 2))
     expect(rec.leaveT, '离开事件应被页面捕获').not.toBeNull()
     const t0 = rec.leaveT!
-    for (const f of rec.frames.filter((f) => f.t >= t0)) {
+    // 容差里的帧长是本次运行实测的帧间隔中位数（`medianFrameMs`），读数落后的窗口见 `readingLagMs`，不写死 60 Hz。
+    const frameMs = medianFrameMs(rec.frames)
+    let worstRatio = 0
+    for (const [i, f] of rec.frames.entries()) {
       const e = f.t - t0
-      if (e > RESIZE_MS + 100) continue
+      if (e < 0 || e > RESIZE_MS + 100) continue
       const exact = expectedWidth(e, HOVER_WIDTH, INITIAL_WIDTH)
+      const tol = widthTolerance(e, HOVER_WIDTH, INITIAL_WIDTH, readingLagMs(rec.frames, i, frameMs))
+      worstRatio = Math.max(worstRatio, Math.abs(f.w - exact) / tol)
       expect(
         Math.abs(f.w - exact),
-        `离开 t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}`,
-      ).toBeLessThanOrEqual(widthTolerance(e, HOVER_WIDTH, INITIAL_WIDTH))
+        `离开 t=${e.toFixed(0)} ms 宽度 ${f.w.toFixed(1)}，官方 ${exact.toFixed(1)}（容差 ${tol.toFixed(1)}，帧间隔中位数 ${frameMs.toFixed(1)} ms）`,
+      ).toBeLessThanOrEqual(tol)
     }
+    test.info().annotations.push({ type: 'u6-reading', description: `帧间隔中位数 ${frameMs.toFixed(1)} ms，${rec.frames.length} 帧；偏差 / 容差 最坏 ${worstRatio.toFixed(3)}` })
     const settingsEnd = await rectOf(page, '[data-testid="menu-button-settings"]')
     expect(settingsEnd.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(errors).toEqual([])
@@ -375,24 +418,32 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     const errors = collectPageErrors(page)
     await enterMenu(page)
 
-    const open = await record(page, 'play', 1000, async () => { const b = (await page.getByTestId('menu-logo').boundingBox())!; await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2) }) // 真指针点在 logo 中心；不用 locator.click()：它的可操作性等待可能吃掉 1000 ms 录制窗口，展开就采不到了（run3 的 e9 因此 mid=0）
-    const close = await record(page, 'play', 900, () => page.keyboard.press('Escape'))
+    // 仪器自检：中段采样（透明度落在 (0.05, 0.95) 的帧）要 ≥ 3。标签透明度只在宽度约 82–126 px 之间是中间值，展开与收起各自只过这一段几十毫秒：
+    // 本机 `--gpu` 的 rAF 约 32 Hz、远端约 21 Hz、加载忙等进程后更疏，一轮「展开 + 收起」常常只数到 2 个。不够时再来一轮「展开、收起」，累计到 ≥ 3 或到轮数上限（5 轮）。
+    // 每一帧的公式断言（同一帧或落后一帧的宽度算出的透明度，差 ≤ 0.02）每一轮都照做，不放宽。
+    const MAX_ROUNDS = 5
     let mid = 0
-    for (const rec of [open, close]) {
-      const frames = rec.frames
-      for (let i = 1; i < frames.length; i++) {
-        const f = frames[i]!
-        const prev = frames[i - 1]!
-        const now = Math.abs(f.op - expectedLabelOpacity(f.w))
-        const lagged = Math.abs(f.op - expectedLabelOpacity(prev.w))
-        expect(Math.min(now, lagged), `t=${f.t.toFixed(0)} ms：宽 ${f.w.toFixed(1)}，标签透明度 ${f.op.toFixed(3)}`).toBeLessThanOrEqual(0.02)
-        if (f.op > 0.05 && f.op < 0.95) mid += 1
+    let rounds = 0
+    while (rounds < MAX_ROUNDS && mid < 3) {
+      rounds += 1
+      const open = await record(page, 'play', 1000, async () => { const b = (await page.getByTestId('menu-logo').boundingBox())!; await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2) }) // 真指针点在 logo 中心；不用 locator.click()：它的可操作性等待可能吃掉 1000 ms 录制窗口，展开就采不到了（run3 的 e9 因此 mid=0）
+      const close = await record(page, 'play', 900, () => page.keyboard.press('Escape'))
+      for (const rec of [open, close]) {
+        const frames = rec.frames
+        for (let i = 1; i < frames.length; i++) {
+          const f = frames[i]!
+          const prev = frames[i - 1]!
+          const now = Math.abs(f.op - expectedLabelOpacity(f.w))
+          const lagged = Math.abs(f.op - expectedLabelOpacity(prev.w))
+          expect(Math.min(now, lagged), `第 ${rounds} 轮 t=${f.t.toFixed(0)} ms：宽 ${f.w.toFixed(1)}，标签透明度 ${f.op.toFixed(3)}`).toBeLessThanOrEqual(0.02)
+          if (f.op > 0.05 && f.op < 0.95) mid += 1
+        }
       }
+      expect(open.frames[open.frames.length - 1]!.op, `第 ${rounds} 轮展开落定后标签应不透明`).toBeGreaterThanOrEqual(0.98)
+      expect(close.frames[close.frames.length - 1]!.op, `第 ${rounds} 轮收起落定后标签应透明`).toBeLessThanOrEqual(0.02)
     }
-    // 仪器自检：中段采样要够。本机 --gpu 的 rAF 约 32 Hz，一次过渡的中段只落 2 帧左右，所以展开与收起两段合起来数。
-    expect(mid, '展开与收起的过程中应有足够的中间透明度采样（否则没有测到公式的中段）').toBeGreaterThanOrEqual(3)
-    expect(open.frames[open.frames.length - 1]!.op).toBeGreaterThanOrEqual(0.98)
-    expect(close.frames[close.frames.length - 1]!.op).toBeLessThanOrEqual(0.02)
+    test.info().annotations.push({ type: 'u7-reading', description: `轮数 ${rounds}，中段采样 ${mid}` })
+    expect(mid, `展开与收起的过程中应有足够的中间透明度采样（否则没有测到公式的中段）；${rounds} 轮后只有 ${mid} 个`).toBeGreaterThanOrEqual(3)
     expect(errors).toEqual([])
   })
 
@@ -552,26 +603,38 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     expect(await opacityOf('settings'), '展开落定后不透明度为 1（设置）').toBe(1)
     expect(await opacityOf('play'), '展开落定后不透明度为 1（开始游玩）').toBe(1)
 
-    // 收起：Escape 走 topLevel → initial。页内每帧记录设置按钮的不透明度，keydown 时记下时刻（过渡起点在它之后一帧内）。
+    // 收起：Escape 走 topLevel → initial。整体淡出是 CSS 过渡（`.mm-button` 基础规则的 `opacity var(--duration-menu-expand) linear`，官方 `FadeOut(500)`）。
+    // 计时用这条过渡自己的时间轴，不用 keydown 的时刻当 0 点：keydown 到过渡起步之间隔着「状态变更 → 样式重算 → 下一帧才开始过渡」，
+    // 远端实测落后 2–3 帧（约 50 ms；读数阶梯 0.967 / 0.933 / 0.900 = 1 − k/30），把它记成淡出的一部分曲线就整体晚了一截。
+    // 每一帧在 rAF 回调里同时读：计算样式的不透明度、该元素上 opacity 的 CSSTransition 的 `currentTime`（它在同一帧、同一条文档时间线上，
+    // 读到的就是这一帧样式用的过渡进度）。期望值 = 1 − currentTime / 500（线性、500 ms），容差只留读数取整的余量。
     await page.evaluate(() => {
       const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
       const rec = {
-        t0: performance.now(),
+        startedAt: performance.now(),
         keyT: null as number | null,
-        frames: [] as Array<{ t: number; op: number }>,
+        frames: [] as Array<{ ts: number; op: number; cur: number | null }>,
+        timing: null as { duration: number; delay: number; easing: string; startTime: number | null } | null,
         done: false,
       }
       window.addEventListener(
         'keydown',
         (e) => {
-          if (e.key === 'Escape' && rec.keyT === null) rec.keyT = performance.now() - rec.t0
+          if (e.key === 'Escape' && rec.keyT === null) rec.keyT = performance.now()
         },
         { capture: true },
       )
-      const step = (): void => {
-        const now = performance.now()
-        rec.frames.push({ t: now - rec.t0, op: Number(getComputedStyle(el).opacity) })
-        if (now - rec.t0 < 900) requestAnimationFrame(step)
+      const step = (ts: number): void => {
+        const tr = el.getAnimations().find((a): a is CSSTransition => a instanceof CSSTransition && a.transitionProperty === 'opacity')
+        if (tr) {
+          const t = tr.effect!.getTiming()
+          rec.timing ??= { duration: Number(t.duration), delay: Number(t.delay), easing: String(t.easing), startTime: null }
+          if (tr.startTime !== null) rec.timing.startTime = Number(tr.startTime)
+        }
+        rec.frames.push({ ts, op: Number(getComputedStyle(el).opacity), cur: tr && tr.currentTime !== null ? Number(tr.currentTime) : null })
+        // 收到 keydown 之后再录 900 ms；一直没有 keydown 时 3 s 后自己收尾，让外面的断言报「没收到 Escape」。
+        const limit = rec.keyT !== null ? rec.keyT + 900 : rec.startedAt + 3000
+        if (ts < limit) requestAnimationFrame(step)
         else rec.done = true
       }
       ;(window as unknown as { __fade?: typeof rec }).__fade = rec
@@ -582,26 +645,46 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
       timeout: 5000,
     })
     const rec = await page.evaluate(
-      () => (window as unknown as { __fade: { keyT: number | null; frames: Array<{ t: number; op: number }> } }).__fade,
+      () =>
+        (window as unknown as {
+          __fade: {
+            keyT: number | null
+            frames: Array<{ ts: number; op: number; cur: number | null }>
+            timing: { duration: number; delay: number; easing: string; startTime: number | null } | null
+          }
+        }).__fade,
     )
     expect(rec.keyT, '应收到 Escape 的 keydown').not.toBeNull()
-    const keyT = rec.keyT!
-    // 本次运行实测的帧间隔（相邻采样时间差的中位数）：容差按它推出，不写死 16.7 或 31.3。
-    const ts = rec.frames.map((f) => f.t)
-    const gaps = ts.slice(1).map((t, i) => t - ts[i]!).sort((a, b) => a - b)
-    const frameMs = gaps[Math.floor(gaps.length / 2)]!
-    // 线性淡出的斜率是 1 / 500 每毫秒；读数落后与过渡起点落后各一帧，所以容差取两帧的斜率，再加 0.01 的取值余量。
-    const tol = (2 * frameMs) / 500 + 0.01
-    for (const target of [100, 250, 400]) {
-      const sampled = rec.frames.filter((f) => f.t >= keyT)
-      const f = sampled.reduce((best, cur) => (Math.abs(cur.t - keyT - target) < Math.abs(best.t - keyT - target) ? cur : best))
-      const e = f.t - keyT
-      const expected = Math.max(0, 1 - e / 500)
+    expect(rec.timing, '收起时按钮上应有一条 opacity 的 CSS 过渡（官方 FadeOut(500)）').not.toBeNull()
+    const timing = rec.timing!
+    // 官方 `FadeOut(500)`（`MainMenuButton.cs:337`）：500 ms、线性、没有延迟（收起方向不带 `--mm-expand-delay`）。
+    const FADE_OUT_MS = 500
+    expect({ duration: timing.duration, easing: timing.easing, delay: timing.delay }, '收起淡出的过渡参数应是 500 ms、linear、无延迟').toEqual({ duration: FADE_OUT_MS, easing: 'linear', delay: 0 })
+    // 本次运行实测的帧间隔（rAF 时间戳相邻差的中位数）：只用来换算「过渡起步滞后几帧」，不写死 16.7 或 31.3。
+    const frameMs = medianFrameMs(rec.frames.map((f) => ({ t: f.ts })))
+    expect(timing.startTime, '过渡应已起步（有 startTime）').not.toBeNull()
+    const startLagMs = timing.startTime! - rec.keyT!
+    test.info().annotations.push({
+      type: 'u14-fade-start-lag',
+      description: `过渡起点比 keydown 晚 ${startLagMs.toFixed(1)} ms（${(startLagMs / frameMs).toFixed(2)} 帧；帧间隔中位数 ${frameMs.toFixed(1)} ms，${rec.frames.length} 帧）`,
+    })
+    // 起步滞后的界限：keydown → 状态变更 → 下一帧样式重算 → 过渡起步，实测 2–3 帧；界限取 5 帧（实测的两倍），按本次实测帧长换算。
+    // 它只是防「收起根本不开始 / 隔了很久才开始」，不参与曲线判断。
+    expect(startLagMs, `过渡起点相对 keydown 的滞后应在 5 帧（${(5 * frameMs).toFixed(0)} ms）之内`).toBeLessThanOrEqual(5 * frameMs)
+    // 容差：只留读数取整的余量（计算样式的不透明度是 6 位有效数字的序列化，currentTime 是双精度），0.01 ≈ 线性曲线上的 5 ms；
+    // 同一帧、同一条时间线上读，没有读数落后，所以不再按帧长放宽。
+    const FADE_ROUNDING_TOL = 0.01
+    let mid = 0
+    for (const f of rec.frames) {
+      if (f.cur === null || f.cur < 0 || f.cur > FADE_OUT_MS) continue
+      const expected = 1 - f.cur / FADE_OUT_MS
       expect(
         Math.abs(f.op - expected),
-        `收起 t=${e.toFixed(0)} ms：不透明度 ${f.op.toFixed(3)}，线性 500 ms 应为 ${expected.toFixed(3)}（容差 ${tol.toFixed(3)}，帧间隔 ${frameMs.toFixed(1)} ms）`,
-      ).toBeLessThanOrEqual(tol)
+        `收起 过渡进度 ${f.cur.toFixed(1)} ms：不透明度 ${f.op.toFixed(3)}，线性 500 ms 应为 ${expected.toFixed(3)}`,
+      ).toBeLessThanOrEqual(FADE_ROUNDING_TOL)
+      if (f.cur >= 50 && f.cur <= 450) mid += 1
     }
+    expect(mid, '仪器自检：过渡中段（50–450 ms）要有 ≥ 3 个采样').toBeGreaterThanOrEqual(3)
     expect(await opacityOf('settings'), '收起落定后不透明度为 0').toBeLessThan(0.01)
     expect(errors).toEqual([])
   })

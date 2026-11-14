@@ -1,6 +1,6 @@
 # 49r：搜索 star 关键字比较原值，官方先 FloorToDecimalDigits(2)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -57,3 +57,5 @@
 **Out of scope:**
 - 其它关键字（ar / od / cs / hp / bpm / length）的比较口径。
 - 星级的显示取整（43t 已做）。
+
+- 2026-11-14 leader 关票：并入集成分支 `b1258d8d`。搜索 star 关键字按 FloorToDecimalDigits(2) 取整，userStar 滑块用原值；先红 3/114。并入后 check 9144/9144，远端 22 行清单 48/48。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-unit.md`。
