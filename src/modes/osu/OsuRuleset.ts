@@ -1175,6 +1175,11 @@ export class OsuRuleset implements ModeRuleset {
     return this.cursor.isDownAt(timeMs)
   }
 
+  /** 48r：只读探针——`CursorTrack.isActionDownAt` 的公开镜像（`primary` = 官方 LeftButton、`secondary` = RightButton）。光标层在 seek 之后据此恢复左右键的按住状态（光标粒子的朝向）。 */
+  isCursorActionDownAt(action: OsuTrackedAction, timeMs: number): boolean {
+    return this.cursor.isActionDownAt(action, timeMs)
+  }
+
   /** 22h-2：只读探针——`CursorTrack.positionAt` 的公开镜像，供 FL 渲染器取光标位置（报告 §3.5）。跟随真实输入、回放帧与 AP
    *  的光标，三种来源统一（它们都经 `applyInput` 记进同一份 `CursorTrack`）。osu!pixel 坐标；尚未收到过任何指针事件时为 `null`。
    *  不改变任何状态。 */

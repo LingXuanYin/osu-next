@@ -98,6 +98,8 @@ import {
 } from './osuSliderParts.ts'
 import { ARGON_ARROW_SLOTS, ArgonBallView, ArrowSlot } from './osuSliderPartsView.ts'
 import { CURSOR_TEXTURE_NAMES, OsuCursorLayer, type OsuCursorLayerOptions, type OsuCursorSettings } from './osuCursorLayer.ts'
+import { cursorParticleKiaiActive } from './osuCursorParticles.ts'
+import { isBreakTimeFor } from '../../screens/localPlayingState.ts'
 import { OsuReplayAnalysisLayer, type OsuReplayAnalysisSettings } from './replayAnalysisLayer.ts'
 import type { AnalysisFrameSource } from './replayAnalysis.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -678,6 +680,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     cursorSettings.borderStyle = getSetting(SETTINGS_SCHEMA.playfieldBorderStyle)
     cursorSettings.cursorSize = getSetting(SETTINGS_SCHEMA.gameplayCursorSize)
     cursorSettings.autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
+    if (this.cursorLayer.hasParticles) {
+      // 48r：旧版光标粒子的两路激活条件。break 路读官方 `Player.IsBreakTime`（`BreakTracker.cs:54-68` 三支：间奏内、开局之前、计分完成之后，`isBreakTimeFor`，同 `Gameplay.svelte` 的 `isBreakNow`）；
+      // kiai 路读当前时刻在 kiai 内且有 kiai 中的滑条在跟随 / 转盘在被转（`LegacyCursorParticles.cs:76-103`）。
+      cursorSettings.breakTime = isBreakTimeFor(this.visibility.breaks, trackTimeMs, { gameplayStartMs: this.visibility.gameplayStartTimeMs ?? 0, scoreCompleted: r.isComplete() })
+      cursorSettings.kiaiTracking = controlPoints ? cursorParticleKiaiActive(controlPoints, trackTimeMs, r.sliderStates, r.spinnerStates, r.isCursorDownAt(trackTimeMs)) : false
+    }
     this.cursorLayer.update(r, trackTimeMs, transform, cursorSettings)
     this.updateFlashlight(r, trackTimeMs)
     // 25d：回放分析叠层画在最上面（官方代理深度负无穷，`DrawableOsuRuleset.cs:49`）；隐藏游玩光标只在挂着叠层（= 观看）时生效（`:45-56`）。
