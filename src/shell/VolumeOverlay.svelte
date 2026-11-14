@@ -13,12 +13,18 @@
   //   · 出现 / 收起各淡 100 ms（`VolumeOverlay.cs:156-167`）；1000 ms 后自动收起，悬停在条上时不收（:188-198）。
   // 交互：条上滚轮调这一条（:388-392）；条上拖动调这一条（:339-355）。
   //
+  // 缩放（64）：官方浮层在外层 `ScalingContainer(ScalingMode.Everything)` 里（`OsuGame.cs:1141-1149` 的 `leftFloatingOverlayContent`、:1195），
+  // 所以上面写的每个长度都是「官方单位数 × `--s1`」（`calc(var(--s1) * N)`，`--s1` = min(W/1024, H/768)，`design/screenUnits.ts` 写在 `:root`，
+  // 与设置抽屉同一个单位），拖动位移也按外层单位算（屏上 CSS 像素 ÷ s1；满量程 200 单位，`VolumeMeter.cs:345-355`）。
+  // 已知偏离：静音钮的键盘焦点环保持 CSS 像素（无障碍用，官方没有这个元素）。
+  //
   // 声音（44 段 E，规则与官方出处在 `volumeSounds.ts`）：刻度音在补间每帧显示整数变化时试响（30 ms 严格节流、音高随音量、0 与 100 再降 0.5）；
   // 悬停音在条变成选中时播（button 集的悬停样本）。
   // 输入的穿透：根元素 `pointer-events: none`，只有三条音量条接收鼠标——官方浮层的渐变底不处理点击（只有 `OnHover` 返回 true 吃掉悬停），
   // 本仓让渐变底完全穿透，不挡住下面的屏幕。
   import { onMount } from 'svelte'
   import { quintOut } from 'svelte/easing'
+  import { screenUnits } from '../design/screenUnits.ts'
   import Icon from './Icon.svelte'
   import { VOLUME_METER_ORDER, displayText, wheelScrollDelta, type VolumeController, type VolumeMeterId } from './volumeControl.ts'
   import { VolumeMeterSounds, shouldPlayVolumeHover } from './volumeSounds.ts'
@@ -29,7 +35,7 @@
 
   let { controller }: { controller: VolumeController } = $props()
 
-  /** `name` 是文案条目、不是已翻译的字符串：模块加载时语言可能还没定，渲染时再 `t()`。 */
+  /** `name` 是文案条目、不是已翻译的字符串：模块加载时语言可能还没定，渲染时再 `t()`。`size` 是圆盘直径，单位是外层单位（`calc(var(--s1) * size)`，不是 px）。 */
   const METERS: Readonly<Record<VolumeMeterId, { name: Message; size: number }>> = {
     effect: { name: ShellStrings.volumeEffect, size: 125 },
     master: { name: ShellStrings.volumeMaster, size: 150 },
@@ -154,7 +160,8 @@
   function onMeterPointerMove(e: PointerEvent, id: VolumeMeterId): void {
     controller.mouseMoved(performance.now())
     if (!dragging || dragging.id !== id || dragging.pointerId !== e.pointerId) return
-    const dy = e.clientY - dragging.lastY
+    // 官方的拖动位移在浮层的本地坐标里（外层单位，`VolumeMeter.cs:345-355`）；屏上的 CSS 像素除以 s1（同一份 `screenUnits`，输入与全局写入方相同）才是单位。
+    const dy = (e.clientY - dragging.lastY) / screenUnits(window.innerWidth, window.innerHeight).s1
     dragging.lastY = e.clientY
     controller.dragBy(id, dy, performance.now())
   }
@@ -183,10 +190,10 @@
   aria-label={t(ShellStrings.volumeTitle)}
   inert={!visible}
 >
-  <div class="vo-backdrop" aria-hidden="true"></div>
+  <div class="vo-backdrop" data-testid="volume-backdrop" aria-hidden="true"></div>
   <!-- 悬停只用来暂停自动收起（官方 `VolumeOverlay.cs` 的 `OnHover` / `OnHoverLost`），本身不是控件，没有语义。 -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="vo-flow" onpointerenter={() => controller.hoverEnter(performance.now())} onpointerleave={() => controller.hoverLeave(performance.now())}>
+  <div class="vo-flow" data-testid="volume-flow" onpointerenter={() => controller.hoverEnter(performance.now())} onpointerleave={() => controller.hoverLeave(performance.now())}>
     {#each VOLUME_METER_ORDER as id (id)}
       {@const meter = METERS[id]}
       {@const volume = snapshot.volume[id]}
@@ -196,7 +203,7 @@
         class="vm"
         class:vm-master={id === 'master'}
         class:vm-selected={snapshot.overlay.selected === id}
-        style="--vm-size: {meter.size}px;"
+        style="--vm-size: calc(var(--s1) * {meter.size});"
         data-testid="volume-meter-{id}"
         data-selected={snapshot.overlay.selected === id ? 'true' : 'false'}
         data-value={displayText(volume)}
@@ -212,7 +219,7 @@
         onpointerup={onMeterPointerUp}
         onpointercancel={onMeterPointerUp}
       >
-        <div class="vm-dial">
+        <div class="vm-dial" data-testid="volume-meter-dial-{id}">
           <svg class="vm-ring" viewBox="0 0 100 100" aria-hidden="true">
             <circle class="vm-track" cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={TRACK_ARC} />
             <circle class="vm-fill" class:vm-fill-max={isMax} cx="50" cy="50" r={RING_RADIUS} stroke-width={RING_WIDTH} stroke-dasharray={arcOf(shown[id])} />
@@ -264,11 +271,11 @@
       visibility 0s linear 100ms;
   }
 
-  /* 渐变底：宽 300，左黑 0.75 → 右透明（`VolumeOverlay.cs:38-43`）。装饰，不接收输入。 */
+  /* 渐变底：宽 300，左黑 0.75 → 右透明（`VolumeOverlay.cs:47-52`）。装饰，不接收输入。 */
   .vo-backdrop {
     position: absolute;
     inset: 0 auto 0 0;
-    width: 300px;
+    width: calc(var(--s1) * 300);
     background: linear-gradient(to right, hsl(0 0% 0% / 0.75), hsl(0 0% 0% / 0));
   }
 
@@ -276,19 +283,19 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-left: 10px;
+    gap: calc(var(--s1) * 10);
+    margin-left: calc(var(--s1) * 10);
     pointer-events: auto;
   }
 
   /* 一条音量条。圆盘在左，名字标签在右（圆盘右侧 10，垂直居中，`VolumeMeter.cs:196-224`）。 */
   .vm {
     --vm-colour: var(--volume-meter-colour);
-    --vm-size: 125px;
+    --vm-size: calc(var(--s1) * 125);
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: calc(var(--s1) * 10);
     width: fit-content;
     user-select: none;
     touch-action: none;
@@ -315,7 +322,7 @@
   }
   /* 选中的发光：`meterColour` 0.1 不透明度、半径 10（`VolumeMeter.cs:164-176`）。 */
   .vm-selected .vm-dial {
-    box-shadow: 0 0 10px 2px color-mix(in srgb, var(--vm-colour) 22%, transparent);
+    box-shadow: 0 0 calc(var(--s1) * 10) calc(var(--s1) * 2) color-mix(in srgb, var(--vm-colour) 22%, transparent);
   }
 
   .vm-ring {
@@ -340,7 +347,7 @@
     stroke: var(--vm-colour);
   }
   .vm-fill-max {
-    filter: drop-shadow(0 0 4px var(--vm-colour));
+    filter: drop-shadow(0 0 calc(var(--s1) * 4) var(--vm-colour));
   }
 
   /* 圆心的数值：字号 0.16 × 直径（`VolumeMeter.cs:226`）；MAX 时发光（:267-272）。 */
@@ -357,20 +364,20 @@
   }
   .vm-value-max {
     color: var(--vm-colour);
-    text-shadow: 0 0 8px var(--vm-colour);
+    text-shadow: 0 0 calc(var(--s1) * 8) var(--vm-colour);
   }
 
-  /* 名字标签：高 20、圆角 10、最小宽 120，左右各 32 的内边距（`VolumeMeter.cs:196-224`）。 */
+  /* 名字标签：高 20、圆角 10、最小宽 120，左右各 32 的内边距，字号 16 粗体（`VolumeMeter.cs:39`、:215-240；默认字号 `OsuFont.cs:16`）。 */
   .vm-label {
     box-sizing: border-box;
-    min-width: 120px;
-    height: 20px;
-    padding: 0 32px;
-    border-radius: 10px;
+    min-width: calc(var(--s1) * 120);
+    height: calc(var(--s1) * 20);
+    padding: 0 calc(var(--s1) * 32);
+    border-radius: calc(var(--s1) * 10);
     display: grid;
     place-items: center;
     white-space: nowrap;
-    font-size: var(--font-size-caption1, 0.875rem);
+    font-size: calc(var(--s1) * 16);
     font-weight: var(--font-weight-bold, 700);
     line-height: 1;
     color: var(--text-primary);
@@ -388,20 +395,20 @@
     display: grid;
     place-items: center;
     box-sizing: border-box;
-    width: 30px;
-    height: 30px;
+    width: calc(var(--s1) * 30);
+    height: calc(var(--s1) * 30);
     padding: 0;
-    border: 3px solid var(--vm-mute-bg);
+    border: calc(var(--s1) * 3) solid var(--vm-mute-bg);
     border-radius: 50%;
     background: var(--vm-mute-bg);
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: calc(var(--s1) * 16);
     cursor: pointer;
     transition: border-color 500ms var(--ease-out-quint, cubic-bezier(0.23, 1, 0.32, 1));
   }
   .vm-mute-on {
-    padding-right: 2px;
-    font-size: 12px;
+    padding-right: calc(var(--s1) * 2);
+    font-size: calc(var(--s1) * 12);
   }
   .vm-mute:hover {
     border-color: color-mix(in srgb, var(--vm-colour) 55%, white);
