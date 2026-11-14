@@ -605,6 +605,8 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
 // 拔线二（65 号票 f，「晚一帧」）：副本里 `followEventsOf` 只用「上一帧已经看到的」追踪切换（对新出现的切换晚一帧才起跟随圈动画）→ 按下段红：已记下这次按下的第一个样本画面还没有它（alpha 0，曲线要 > 0.03）。
 //   按下段、脱手段只拿「这一帧开始时 ruleset 已记下这次切换」的样本去比曲线（`startSampler` 的 `recordTransitions`、`sampleHasTransition`）：按下的时间戳比渲染这一帧的时刻早、事件却在这一帧之后才被处理时，
 //   这一帧的画面里还没有这次按下，不是渲染的错；没记下的样本只计数，写进 annotation `e7-unprocessed`。容差与各段样本数下限不变。
+// 拔线三（65 号票 f，「起点不夹」）：副本里 `followEventsOf` 的起点从 `Math.max(tr.timeMs, s.startTime)` 改成 `tr.timeMs`（头在开始时刻之前按下时起点不夹到 StartTime，官方 `FollowCircle.cs:39`）→ 按下早于 s1.t 的运行里按下段红。
+//   期望曲线的起点也夹：`pressFx = max(press1, s1.t)`，这才是本仓与官方都画的起点（实测的红就是这个：按下早 2.6 / 2.9 / 8.4 ms，差 0.038 / 0.039 / 0.110）。
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、alpha → 1；tick 脉冲；脱手 150 ms 放大到 2.88、alpha → 0；滑条结束 scale → 1；LargeTickHit / SliderTailHit 不出判定', async ({ page }, info) => {
   const errors = collectPageErrors(page)
@@ -636,6 +638,10 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   expect(release1, '前提：约 +800 脱手').toBeGreaterThan(s1.t + 700)
   expect(tick1, '前提：S1 的 tick 被追踪命中').toBeDefined()
   const tickT = tick1.judgedAtMs!
+  // 跟随圈动画的起点：官方 `FollowCircle.cs:39` 是 `BeginAbsoluteSequence(Math.Max(Time.Current, StartTime))`，本仓 `OsuPlayfieldRenderer.ts` 的 `followEventsOf` 同取 `max(切换时刻, StartTime)`。
+  // 头在开始时刻之前按下（命中窗内的早按，输入时间戳 < s1.t）时，动画从 s1.t 起算，不从按下的时间戳起算；曲线要按这个时刻比。
+  // 65 号票 f：远端 / 负载下 `dt=10` 差 0.038、`dt=17` 差 0.039、`dt=21` 差 0.110，恰是「按下早于 1500 的 2.6 / 2.9 / 8.4 ms × 此处曲线斜率」，不是「还没处理到」的一帧（那样的帧 alpha 是 0，差 ≥ 0.15）。
+  const pressFx = Math.max(press1, s1.t)
   let sawPulse = 0
   let phases = { before: 0, rise: 0, hold: 0, release: 0, after: 0 }
   const unprocessed: { press: number[]; release: number[] } = { press: [], release: [] }
@@ -645,15 +651,15 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
     const t = s.trackTimeMs
     if (t < s1.t - 5) {
       expect(f.visible, `t=${t.toFixed(0)}：滑条还没开始，跟随圈不画`).toBe(false)
-    } else if (t < press1 - 1) {
+    } else if (t < pressFx - 1) {
       // 跟随圈只在 `t >= 滑条开始时刻` 才画（`OsuPlayfieldRenderer.ts` 的 `showFollow`，`visible = showFollow`）；t 落在 [s1.t - 5, s1.t) 的帧里它没画，精灵的 alpha 是初值 1，
       // 不是状态机的值（暂停态读 s1.t - 1 得 visible=false、alpha=1，见 `47l` 报告）。没画的帧没有「alpha 0」可断言；画出来的帧（≥ s1.t、还没按下）照旧要求 alpha 0。
       if (f.visible) {
         expect(f.alpha, `t=${t.toFixed(0)}：还没抓取（按下之前），alpha 0`).toBeLessThanOrEqual(0.001)
         phases.before += 1
       }
-    } else if (t - press1 < 300 && t < tickT - 5) {
-      const dt = Math.max(0, t - press1)
+    } else if (t >= s1.t && t - pressFx < 300 && t < tickT - 5) {
+      const dt = Math.max(0, t - pressFx)
       // 65（f）：这一帧开始时 ruleset 还没记下这次按下的样本，画的是「还没有这次按下」的一帧：追踪切换的时刻取输入时间戳，事件在这一帧的渲染之后才被处理时，样本的 trackTimeMs 已晚于它、画面却还没有它（alpha 0）。
       // 这样的帧不拿去和曲线比，只记账（annotation `e7-unprocessed`）；已记下之后的样本照旧逐个比，容差、样本数下限都不变——渲染器没把已记下的按下画出来（拔线、晚一帧）仍然红。
       if (!sampleHasTransition(s, 0, press1, true)) {
@@ -663,7 +669,7 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
       expect(Math.abs(f.alpha - outQuint(dt / 300)), `按下后 dt=${dt.toFixed(0)}：alpha = OutQuint(dt/300)`).toBeLessThanOrEqual(0.03)
       expect(Math.abs(f.scale - (1 + (FOLLOW_AREA - 1) * outQuint(dt / 300))), `按下后 dt=${dt.toFixed(0)}：scale 1 → 2.4（OutQuint）`).toBeLessThanOrEqual(0.04)
       phases.rise += 1
-    } else if (t >= press1 + 300 && (t < tickT - 5 || t > tickT + 245) && t < release1) {
+    } else if (t >= pressFx + 300 && (t < tickT - 5 || t > tickT + 245) && t < release1) {
       expect(Math.abs(f.alpha - 1), `追踪中 t=${t.toFixed(0)}：alpha 1`).toBeLessThanOrEqual(0.02)
       expect(Math.abs(f.scale - FOLLOW_AREA), `追踪中 t=${t.toFixed(0)}：scale 2.4`).toBeLessThanOrEqual(0.02)
       phases.hold += 1
