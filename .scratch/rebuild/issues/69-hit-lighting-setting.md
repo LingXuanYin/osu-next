@@ -1,6 +1,6 @@
 # 69：设置缺官方「游玩 → 通用 → 命中光效」开关
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：设置 / 游玩
 **来源**：收尾批次段 c-osu2（2026-11-14，48w 实现时）实现方回报
@@ -63,3 +63,5 @@
 **Out of scope:**
 - 光的观感本身（48w、19e 已经定了）。
 - mania / taiko 的命中光：官方不读这个设置。
+
+- 2026-11-15 leader 关票：并入集成分支 `856dc9f3`。命中光效（hit lighting）设置：游玩 → 通用开关，osu! 判定光效与 catch 接住光效受它控制。报告同 c-set2.md。范围外：16d quickRetry 重开音效读到 2（基线同样红）开成 87。

@@ -13,6 +13,8 @@
   // 「等于缺省」读存储里的值（官方 `Current.IsDefault`；「禁用鼠标按键」只是显示取反，缺省仍按存储值比）。
   import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
   import { sliderTrackFill } from '../../settings/sliderTrack.ts'
+  // 48v：方向键每次 5%（官方这三条滑条没设 `KeyboardStep`，`SliderBar.cs:193`），拖动仍是 1%。
+  import { sliderKeyboardStep } from '../../settings/sliderKeyboardStep.ts'
   import { atDefaultOf, revertSetting } from '../../settings/revertToDefault.ts'
   import RevertToDefaultButton from '../../settings/RevertToDefaultButton.svelte'
   import { DEFAULT_COMPOSED_SKIN_SWITCHES } from '../../skin/import/ComposedSkin.ts'
@@ -110,6 +112,7 @@
               style:background-image={sliderTrackFill(value)}
               oninput={(e) => writeSlider(item, e)}
               use:sliderSounds={{ tag: `${scope}-slider:${item.id}` }}
+              use:sliderKeyboardStep
               data-testid={`${scope}-setting-${item.id}-input`}
             />
             <span class="lsi-tip" style:--lsi-v={value} data-testid={`${scope}-setting-${item.id}-value`}>{Math.round(value * 100)}%</span>
@@ -141,7 +144,8 @@
   }
 
   /* 条目：右留白 20，左边 20 px 是「恢复默认」钮的槽（`SettingsItem.cs:189-205`）；标签与控件间距 5（`:210`）。字号 16 = `OsuFont.DEFAULT_FONT_SIZE`。
-     尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 用设置页共用的 `--settings-nub-*` 令牌，不在这里缩放。 */
+     尺寸单位（46c）：同 `LoaderSettingsGroup.svelte` 的注释——过渡屏里乘 `--loader-u`，回放设置面板回落 1 px。开关与滑条的 nub 读设置页共用的 `--settings-nub-*` 令牌（49z：过渡屏的栏根 `LoaderSettingsColumn.svelte` 与回放面板
+     的 `WatchControls.svelte` 各自把它们接到本处的单位），这里不重复声明。 */
   .lsi {
     display: flex;
     flex-direction: column;

@@ -8,7 +8,6 @@
 //
 // 单测 `actionDescriptions.test.mts`：每个动作都有描述，且描述不等于 id。
 
-import type { GlobalActionId, RulesetActionId } from './keybinds.ts'
 import type { Message } from '../i18n/core.ts'
 import { t } from '../i18n/index.ts'
 import { ActionStrings as A } from '../i18n/strings/actions.ts'
@@ -106,8 +105,12 @@ export function maniaColumnDescription(columnIndex: number): string {
   return t(A.maniaKey, { number: columnIndex + 1 })
 }
 
-/** 动作 id → 当前界面语言的描述（33 段 C：随语言走；英文原文照官方，见 `strings/actions.ts`）。给 `KeybindsPanel.svelte` 的改键行用。 */
-export function actionDescription(actionId: RulesetActionId | GlobalActionId): string {
+/**
+ * 动作 id → 当前界面语言的描述（33 段 C：随语言走；英文原文照官方，见 `strings/actions.ts`）。给 `KeybindsPanel.svelte` 的改键行与冲突对话框用
+ * （50d：冲突方动作的名字就是它在改键列表里的行标签，官方 `KeyBindingConflictPopover.cs:221` 的 `action.GetLocalisableDescription()`）。
+ * 参数收成 `string`：冲突对象的动作 id 在冲突检查里就是字符串；表里没有的 id 走兜底，不会把原始 id 露出来。
+ */
+export function actionDescription(actionId: string): string {
   const direct = RULESET_ACTION_DESCRIPTIONS[actionId] ?? GLOBAL_ACTION_DESCRIPTIONS[actionId]
   if (direct !== undefined) return t(direct)
   const mania = /^key(\d+)$/.exec(actionId)

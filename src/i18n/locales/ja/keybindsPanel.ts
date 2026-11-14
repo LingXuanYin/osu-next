@@ -6,6 +6,12 @@ export default {
   'settings.keybinds.ruleset_label': 'ルールセット',
   'settings.keybinds.mania_variant_label': 'mania のキー数',
   'settings.keybinds.global_category_label': 'グローバルショートカットの分類',
+  'settings.keybinds.category_general': '一般',
+  'settings.keybinds.category_overlays': 'オーバーレイ',
+  'settings.keybinds.category_in_game': 'ゲーム内',
+  'settings.keybinds.category_replay': 'リプレイ',
+  'settings.keybinds.category_song_select': '選曲',
+  'settings.keybinds.category_audio': 'オーディオ',
 
   'settings.keybinds.empty': '一致するキー割り当てがありません',
   'settings.keybinds.capturing': 'キーの組み合わせを押して新しい割り当てを設定…',
