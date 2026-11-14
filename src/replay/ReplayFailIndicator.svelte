@@ -35,9 +35,13 @@
 </div>
 
 <style>
+  /* 50a：尺寸单位。官方回放失败指示器在屏幕层里随缩放链等比（`ReplayFailIndicator.cs:70-100`：圆角 20、内边距 20、间距 15、按钮宽 150），一个官方单位 = `--hud-u` 个屏幕像素，
+     同 HUD 与回放浮层（`Gameplay.svelte` 的 `.watch-overlay`）；这一层不在回放浮层里，自己做容器、自己定义。下面的长度是 `calc(var(--hud-u) * 单位数)`，1 px 的描边不乘。 */
   .replay-fail {
     position: absolute;
     inset: 0;
+    container-type: size;
+    --hud-u: min(calc(100cqw / 1024), calc(100cqh / 768));
     z-index: 15; /* 低于暂停菜单（20），高于游玩画面与 HUD：回放失败时画面上方仍可看到谱面在走 */
     display: flex;
     align-items: center;
@@ -49,10 +53,10 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.9rem;
-    min-width: 220px;
-    padding: 1.5rem 2rem;
-    border-radius: var(--radius-lg, 1.25rem);
+    gap: calc(var(--hud-u) * 15);
+    min-width: calc(var(--hud-u) * 220);
+    padding: calc(var(--hud-u) * 24) calc(var(--hud-u) * 32);
+    border-radius: calc(var(--hud-u) * 20);
     background: var(--surface-2);
     box-shadow: var(--shadow-lg);
     pointer-events: auto;
@@ -62,17 +66,17 @@
     margin: 0;
     color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
-    font-size: 1.25rem;
+    font-size: calc(var(--hud-u) * 20);
   }
 
   button {
-    padding: 0.6rem 1.4rem;
-    border-radius: var(--radius-md, 0.625rem);
+    padding: calc(var(--hud-u) * 10) calc(var(--hud-u) * 22);
+    border-radius: calc(var(--hud-u) * 10);
     border: 1px solid var(--surface-4);
     background: var(--surface-3);
     color: var(--text-primary);
     font-family: var(--font-family-base, sans-serif);
-    font-size: 1rem;
+    font-size: calc(var(--hud-u) * 16);
     cursor: pointer;
     transition: background-color 120ms ease;
   }

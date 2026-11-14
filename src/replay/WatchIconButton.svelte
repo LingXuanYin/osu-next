@@ -1,7 +1,7 @@
 <script lang="ts">
   // 27-3b：回放面板里的图标按钮（官方 `IconButton` ← `OsuAnimatedButton`；`pinned-b11b274d`）。
   //
-  // - 尺寸 30、图标 18（`IconButton.cs:14`、`:57-62`）；`scale` 与 `iconScale` 照官方的 `Scale` / `IconScale`（暂停钮各 1.4，`PlaybackSettings.cs:96-97`）。
+  // - 尺寸 30、图标 18（`IconButton.cs:14`、`:57-62`），都是官方单位，乘 HUD 单位 `--hud-u`（50a，回放浮层里由 `Gameplay.svelte` 的 `.watch-overlay` 定义；没有时回落 1 px）；`scale` 与 `iconScale` 照官方的 `Scale` / `IconScale`（暂停钮各 1.4，`PlaybackSettings.cs:96-97`）。
   // - 悬停：白 0.1 的叠层淡入淡出 500 ms OutQuint；点击：叠层闪白 0.3、800 ms OutQuint（`OsuAnimatedButton.cs:25-27`、`:110-128`）。
   // - 按下缩到 0.75（2000 ms OutQuint），松开回到 1（1000 ms OutElastic，`:130-140`）。OutElastic 用 CSS `linear()` 按官方公式取样
   //   （`storyboard/easing.ts` 的 25 号缓动），不拿三次贝塞尔冒充（`app.css` 缓动一节的约定）。
@@ -95,8 +95,8 @@
   data-testid={testid}
   aria-label={label}
   title={label}
-  style:width={`${BUTTON_SIZE_PX * scale}px`}
-  style:height={`${BUTTON_SIZE_PX * scale}px`}
+  style:width={`calc(var(--hud-u, 1px) * ${BUTTON_SIZE_PX * scale})`}
+  style:height={`calc(var(--hud-u, 1px) * ${BUTTON_SIZE_PX * scale})`}
   use:hoverClickSounds={{ set: 'button', tag: `watch-button:${testid}` }}
   onmousedown={(e) => e.preventDefault()}
   onpointerdown={onPointerDown}
@@ -110,7 +110,7 @@
 >
   <span class="content" class:pressed style:transition={pressed ? undefined : RELEASE_TRANSITION}>
     <span class="layer" class:hovered bind:this={layerEl}></span>
-    <span class="glyph" style:font-size={`${ICON_SIZE_PX * iconScale * scale}px`}><Icon name={icon} /></span>
+    <span class="glyph" style:font-size={`calc(var(--hud-u, 1px) * ${ICON_SIZE_PX * iconScale * scale})`}><Icon name={icon} /></span>
   </span>
 </button>
 
@@ -128,7 +128,7 @@
   .icon-button:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
-    border-radius: 10px;
+    border-radius: calc(var(--hud-u, 1px) * 10);
   }
 
   .content {
@@ -137,7 +137,7 @@
     flex: 1;
     align-items: center;
     justify-content: center;
-    border-radius: 10px;
+    border-radius: calc(var(--hud-u, 1px) * 10);
   }
 
   .content.pressed {

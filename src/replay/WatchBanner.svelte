@@ -45,10 +45,11 @@
 </div>
 
 <style>
-  /* Y = 96 是 1024×768 参考画布上的值（`DrawSizePreservingFillContainer` 的目标尺寸），换成比例 96 / 768 = 12.5%，与 HUD 的 `.hud-score` 同一换算。 */
+  /* Y = 96 是 1024×768 参考画布上的官方单位（`ReplayPlayer.cs:122-127`），乘 HUD 单位 `--hud-u`（50a，`Gameplay.svelte` 的 `.watch-overlay` 定义）。
+     此前换成百分比 96 / 768 = 12.5%：只在高度是短边时成立，竖屏与超宽屏上是错的。 */
   .watch-banner {
     position: absolute;
-    top: 12.5%;
+    top: calc(var(--hud-u) * 96);
     left: 0;
     right: 0;
     overflow: hidden;
@@ -61,7 +62,7 @@
     white-space: nowrap;
     color: var(--text-primary);
     font-family: var(--font-family-base);
-    font-size: var(--font-size-body);
+    font-size: calc(var(--hud-u) * 16);
     text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
   }
 

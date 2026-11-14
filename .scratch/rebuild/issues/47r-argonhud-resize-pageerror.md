@@ -1,6 +1,6 @@
 # 47r：退出游玩的离场窗口里 ArgonHud 的 ResizeObserver 取不到 beatmap，抛 pageerror
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：（34c 段 C 报）ArgonHud.svelte measurePlayfield 的 ResizeObserver 在退出游玩的离场窗口里读 mode，screen 已切走取不到 beatmap → pageerror「Cannot read properties of undefined (reading 'general')」。产品缺陷。（收尾批量开票 2026-11-13，leader roster）
@@ -56,3 +56,5 @@ ArgonHud 用 `ResizeObserver` 回调量 playfield 外框，回调里读 `mode` �
 - 去掉 `|global` 淡出
 - 重开路径（`retiringGameplay`）的其它行为
 - 和这个错误无关的离场动效
+
+- 2026-11-14 leader 关票：并入集成分支 `7aedff42`。impl/c-watch 02c785d1：游玩屏在挂载时定住一局的谱面 / 音频 / mod / 回放，暂停层、失败层退出时 ArgonHud 的 ResizeObserver 不再抛 pageerror（先红各 2 条）。并入后 check 9091/9091。报告 ../lane-reports-2026-10-01/close-2026-11-14/c-watch.md。
