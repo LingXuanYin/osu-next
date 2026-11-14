@@ -4,13 +4,13 @@
 // 解析谱面、不重复难度换算，理由同 `mania.ts`/`taiko.ts` 头注释："直接读判定核心自己已经算好的值"
 // 从根上排除了任何 mods/CS 换算分叉的风险。
 //
-// **本文件目标是"打出全连"，不是复刻官方 Autoplay 的运镜观感**（缓动曲线/225BPM 换手/官方转速
-// 都不在这里——见 25 号票最终报告"已知偏离"一节）。circles 直接命中圆心；滑条按固定步长
+// **本文件目标是"打出全连"，不是复刻官方 Autoplay 的运镜观感**（缓动曲线/225BPM 换手
+// 都不在这里——见 25 号票最终报告"已知偏离"一节；转盘转速 67 起照官方）。circles 直接命中圆心；滑条按固定步长
 // （8ms）沿路径连续采样光标位置，跟随圈半径是命中圈半径的 2.4 倍（`OsuRuleset.ts` 的
 // `FOLLOW_AREA`），8ms 的采样间距在正常滑条速度下产生的路径位移远小于这个容差；转盘按固定角速度
-// （500rpm，`SPINNER_ANGULAR_SPEED_DEG_PER_MS`）画圆，取值故意远高于官方 OD10 时的最高 bonus
-// 门槛（430rpm）以确保稳定越过 `spinsRequired`。这是墙钟转速：帧角度先除以 mod 速率（官方同款，见 `framesForSpinner`），
-// ruleset 计入时再乘回来，所以任何速率下计入的转速都是 500rpm。
+// 画圆：官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477rpm，`SPINNER_RADS_PER_MS`），高于官方 OD10 时的最高 bonus
+// 门槛（430rpm），所以稳定越过 `spinsRequired`。这是墙钟转速：帧角度先除以 mod 速率（官方同款，见 `framesForSpinner`），
+// ruleset 计入时再乘回来，所以任何速率下计入的转速都是 0.05 rad/ms。
 //
 // **`advance()`-先于-`applyInput()` 的顺序陷阱**（`player.ts` 头注释、25 号票报告"最不确定的两处"
 // 之一）：`ReplayPlayer.advanceTo()` 对每一帧先调 `ruleset.advance(frame.timeMs)` 再施加这一帧的
@@ -24,9 +24,21 @@ import type { ReplayFrame } from '../types.ts'
 
 const SLIDER_SAMPLE_STEP_MS = 8
 const SPINNER_SAMPLE_STEP_MS = 8
-/** 500rpm＝8.33 转/秒——远超官方 OD10 时 bonus tick 的最高门槛（430rpm，见 `OsuRuleset.ts`
- *  `maxRps = difficultyRange(od,250,380,430)/60`），确保稳定吃满所有 tick 而不只是勉强达到及格线。 */
-const SPINNER_ANGULAR_SPEED_DEG_PER_MS = 3
+/**
+ * 转盘角速度（rad/ms），照官方 `OsuAutoGenerator.cs:344-347`（pinned-b11b274d）：
+ *
+ *     // 0.05 rad/ms, or ~477 RPM, as per stable.
+ *     const float spin_rpm = 0.05f / (2 * MathF.PI) * 60000;
+ *     float radsPerMillisecond = float.DegreesToRadians(spin_rpm * 360) / 60000;
+ *
+ * 先换成 rpm 再换回 rad/ms（官方说是为了方便测自定义转速）；这些是 C# `float` 运算，每一步都舍入到单精度，这里逐步 `Math.fround` 保持一致，
+ * 所以结果是 0.05f 附近的那个单精度数，不是双精度的 0.05。`float.DegreesToRadians(x)` = `x * float.Pi / 180`（`float.Pi` = `MathF.PI`）。
+ * 477 rpm 高于官方 OD10 时 bonus tick 的最高门槛（430rpm，`OsuRuleset.ts` 的 `maxRps = difficultyRange(od,250,380,430)/60`），所以稳定越过 `spinsRequired`。
+ */
+const f32 = Math.fround
+const SPINNER_PI = f32(Math.PI)
+const SPINNER_RPM = f32(f32(f32(0.05) / f32(2 * SPINNER_PI)) * 60000)
+const SPINNER_RADS_PER_MS = f32(f32(f32(f32(SPINNER_RPM * 360) * SPINNER_PI) / 180) / 60000)
 const SPINNER_RADIUS = 50
 
 // **这里曾经有一套"交错配对"的 workaround，2026-09-12 连同它绕开的那个 bug 一起删掉了**，
@@ -98,37 +110,36 @@ function framesForSlider(slider: OsuSliderState): ReplayFrame[] {
   return frames
 }
 
-function spinnerPositionAt(spinner: OsuSpinnerState, angleDeg: number): { x: number; y: number } {
-  const angleRad = (angleDeg * Math.PI) / 180
+function spinnerPositionAt(spinner: OsuSpinnerState, angleRad: number): { x: number; y: number } {
   return { x: spinner.x + SPINNER_RADIUS * Math.sin(angleRad), y: spinner.y + SPINNER_RADIUS * Math.cos(angleRad) }
 }
 
 /**
- * 角速度按墙钟算：每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度，照官方 `OsuAutoGenerator.cs:361-373` 的
- * `ApplyModsToTimeDelta(previousFrame, nextFrame)`（`OsuAutoGeneratorBase.cs:58-66`）。ruleset 计入时再乘回速率（47v，
- * `SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_ANGULAR_SPEED_DEG_PER_MS`，与速率无关。
+ * 角速度按墙钟算：每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度，照官方 `OsuAutoGenerator.cs:361-373`（`:357-370` 的循环，单精度累加：
+ * `angle += (float)t * radsPerMillisecond`）的 `ApplyModsToTimeDelta(previousFrame, nextFrame)`（`OsuAutoGeneratorBase.cs:58-66`）。ruleset 计入时再乘回速率（47v，
+ * `SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_RADS_PER_MS`（0.05 rad/ms），与速率无关。
  */
 function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number): ReplayFrame[] {
   const times: number[] = []
   for (let t = spinner.startTime; t < spinner.endTime; t += SPINNER_SAMPLE_STEP_MS) times.push(t)
   times.push(spinner.endTime)
 
-  let angleDeg = 0
-  const first = spinnerPositionAt(spinner, angleDeg)
+  let angleRad = 0
+  const first = spinnerPositionAt(spinner, angleRad)
   const frames: ReplayFrame[] = [down(first.x, first.y, times[0]!)]
 
   for (let k = 1; k < times.length; k++) {
     const previous = times[k - 1]!
     const t = times[k]!
-    angleDeg += ((t - previous) / rateAt(previous)) * SPINNER_ANGULAR_SPEED_DEG_PER_MS
-    const pos = spinnerPositionAt(spinner, angleDeg)
+    angleRad = f32(angleRad + f32(f32((t - previous) / rateAt(previous)) * SPINNER_RADS_PER_MS))
+    const pos = spinnerPositionAt(spinner, angleRad)
     frames.push(move(pos.x, pos.y, t))
   }
 
   // 最后一个采样点上松手：它与上一条 move 同刻，排序稳定所以仍排在 move 之后，
   // 那一次 `advance()` 会先把 move 的采样扫进积分再判定转盘。
   const last = times[times.length - 1]!
-  const lastPos = spinnerPositionAt(spinner, angleDeg)
+  const lastPos = spinnerPositionAt(spinner, angleRad)
   frames.push(up(lastPos.x, lastPos.y, last))
   return frames
 }
