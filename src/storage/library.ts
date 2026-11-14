@@ -98,8 +98,11 @@ export async function reconcileLibrary(
   store: LibraryStore,
   calculateStarRating?: StarRatingCalculator,
 ): Promise<ReconcileResult> {
-  const rawIds = new Set(await store.raw.keys())
+  // 先取 meta 快照，再取 raw 键集合（49t）：导入是「先写 raw、再写 meta」，两次读之间若有一次导入，
+  // 倒过来读会让刚写下的 meta 在旧的 raw 键集合里缺席、被当孤儿清掉。这样孤儿只可能是「读 meta 时已存在、
+  // 读 raw 时 raw 已经没有」的条目，删除谱面集（先删 raw、后删 meta）留下的孤儿照常清。
   const metaEntries = await store.meta.values()
+  const rawIds = new Set(await store.raw.keys())
   const metaIds = new Set(metaEntries.map((m) => m.id))
   const staleIds = new Set(metaEntries.filter(isStale).map((m) => m.id))
 
