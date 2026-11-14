@@ -104,7 +104,19 @@ export async function clickToolbarHomeAndReachSongSelect(page: Page): Promise<vo
 
   if (await page.getByTestId('song-select').isVisible()) return // 旧构建，行为不变。
 
-  await page.getByTestId('menu-logo').click()
+  await playFromMainMenu(page)
+}
+
+/**
+ * 在主菜单上点「开始游玩」进选歌页（主菜单已可见）。49x：从别的屏返回的主菜单直接是 TopLevel（官方 `MainMenu.LogoArriving(resuming)`，`MainMenu.cs:289-291`），
+ * 第一次到达（Intro 之后）才是 Initial、只有 logo；Initial 才需要先点 logo 展开，TopLevel 上再点 logo 就是触发「开始游玩」本身（`ButtonSystem.cs:390-404`），
+ * 所以这里按 `data-stage` 决定要不要点 logo，两种到达方式共用。
+ */
+export async function playFromMainMenu(page: Page): Promise<void> {
+  const menu = page.getByTestId('main-menu')
+  await expect(menu).toBeVisible()
+  if ((await menu.getAttribute('data-stage')) === 'initial') await page.getByTestId('menu-logo').click()
+  await expect(menu).toHaveAttribute('data-stage', 'topLevel')
   await page.getByTestId('menu-button-play').click()
   await expect(page.getByTestId('song-select')).toBeVisible()
 }

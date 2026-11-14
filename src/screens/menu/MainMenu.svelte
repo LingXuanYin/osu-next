@@ -35,7 +35,7 @@
   import { createStarFountainSoundOutput } from '../../audio/starFountainSoundOutput.ts'
   import { FOUNTAIN_STAR_ELEMENT } from '../fountain/fountainTexture.ts'
   import {
-    INITIAL_MENU_STATE,
+    initialMenuState,
     activateLogo,
     collapseMenu,
     recordInteraction,
@@ -72,6 +72,7 @@
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
+  import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { Easing } from '../../storyboard/easing.ts'
@@ -123,7 +124,11 @@
   }
   let { onPlay, onSettings, overlayOpen = false, exiting = false, onExited }: Props = $props()
 
-  let menuState = $state<MenuStateMachine>(INITIAL_MENU_STATE)
+  // 49x：这一次挂载是不是「从别的屏返回」（官方 `LogoArriving(logo, resuming)`，`MainMenu.cs:278-297`）：第一次到达（Intro 之后，`OnEntering`）为假，之后每次为真
+  // （本仓主菜单每次进入都是重新挂载，`App.svelte` 的 `menuInstance`）。返回时按钮系统直接是 TopLevel（`:291`），整屏淡入、按钮行回位、侧翼闪光延后淡入（`:293-296`，
+  // 时间轴在 `menuResumeTimeline.ts`）；同一个信号也决定响不响重现音（`onMount`）。只能在这里取一次：`arrive()` 每调一次就记一次到达。
+  const resuming = mainMenuEntry.arrive()
+  let menuState = $state<MenuStateMachine>(initialMenuState(resuming, performance.now()))
   let expanded = $derived(menuState.stage === 'topLevel')
 
   /** 按钮行里 logo 的占位（官方 `LogoFacade`）：宽度每帧跟着共享 logo 的当前尺寸（D308），见 `claimSharedLogo` 那一段。 */
@@ -133,9 +138,13 @@
   let exitStartMs: number | null = null
   let exitNotified = false
   let exitRaf = 0
-  let sideFlashExit = $state(1)
-  let stageOpacity = $state(1)
-  let areaOffsetX = $state(0)
+  // 进场（49x）与退场共用这三个量：返回挂载时从 `menuResumeAt(0)` 起（整屏 0、按钮行 −800、侧翼 0），其余时候是静止值。
+  const resumeStart = menuResumeAt(0)
+  let entering = $state(resuming)
+  let sideFlashExit = $state(resuming ? resumeStart.sideFlashAlpha : 1)
+  let stageOpacity = $state(resuming ? resumeStart.screenAlpha : 1)
+  let areaOffsetX = $state(resuming ? resumeStart.buttonRowX : 0)
+  let enterRaf = 0
   let bottomScale = $state(1)
   let bottomAlpha = $state(1)
   // [settings, play]——键盘方向键在这两个索引之间移动焦点（`nextButtonIndex`）。
@@ -488,7 +497,7 @@
 
   onMount(() => {
     // 44：主菜单重现音（官方 `MainMenu.OnResuming`，`MainMenu.cs:388`）：第一次进入（Intro 之后，`OnEntering`）不响，之后每次从别的屏回来响。
-    if (mainMenuEntry.arrive()) uiSounds.play({ sample: 'menuReappearSwoosh', tag: 'menu-reappear' })
+    if (resuming) uiSounds.play({ sample: 'menuReappearSwoosh', tag: 'menu-reappear' })
     // 浏览器自动播放限制：`jukebox.resume()` 内部的 `element.play()` 在页面还没有任何真实用户
     // 手势时可能被浏览器拒绝（返回被拒绝的 Promise，`resume()` 已经 `.catch(() => {})` 吞掉，
     // 不会抛到这里，但也不会重试）。下面已有的 `onGestureActivity`（首次真实指针/键盘输入）
@@ -733,6 +742,28 @@
     return () => claim.release()
   })
 
+  // ---- 49x：返回进场（官方 `LogoArriving(resuming: true)`，`MainMenu.cs:289-297`）----
+  // 只在返回挂载时跑一次：逐帧写 `menuResumeAt` 的三个量，走满 `MENU_RESUME_MS` 后交还给静止值（`entering` 置假，模板不再接管 opacity / transform）。
+  // 时钟同退场：可注入的 `handoffNow()`。进场中途开始退场则让位给退场（它从当前值接着写）。
+  $effect(() => {
+    if (!resuming || !entering || exiting) return
+    const startMs = handoffNow()
+    const step = (): void => {
+      const t = handoffNow() - startMs
+      const f = menuResumeAt(t)
+      stageOpacity = f.screenAlpha
+      areaOffsetX = f.buttonRowX
+      sideFlashExit = f.sideFlashAlpha
+      if (t >= MENU_RESUME_MS) {
+        entering = false
+        return
+      }
+      enterRaf = requestAnimationFrame(step)
+    }
+    step()
+    return () => cancelAnimationFrame(enterRaf)
+  })
+
   // ---- 05e：D319 退场 ----
   // `exiting` 变真时开始：逐帧写 `menuExitAt` 的各个量（整屏 alpha、按钮行位移、按钮宽与 alpha、侧翼、底部元素组），走满 `MENU_EXIT_MS` 后通知 App 卸载。
   // 时钟是可注入的 `handoffNow()`（与共享 logo 同一个），所以端到端能把任意一帧定格。
@@ -780,7 +811,7 @@
   bind:this={stageEl}
   inert={exiting}
   style:--mm-row-offset="{rowOffsetX()}px"
-  style:opacity={exiting ? stageOpacity : undefined}
+  style:opacity={exiting || entering ? stageOpacity : undefined}
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
   style:--mm-bottom-alpha={exiting ? bottomAlpha : undefined}
 >
@@ -810,7 +841,7 @@
        搁板（`ButtonAreaBackground`）与按钮流（`Flow`）都在它里面，`State` 的 setter 对这一个容器 `FadeTo(…, 300)`
        （`:75-86`，`:83`）。`.mm-area` 是它的对应物：整块一起淡入淡出，搁板自己的 `opacity: 0.85` 与按钮不动。
        它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
-  <div class="mm-area" style:transform={exiting ? `translateX(${areaOffsetX}px)` : undefined}>
+  <div class="mm-area" style:transform={exiting || entering ? `translateX(${areaOffsetX}px)` : undefined}>
     <div class="mm-band" aria-hidden="true"></div>
 
     <div class="mm-row">
