@@ -10,6 +10,7 @@ import {
   STAR_RANGE_DEFAULT_UPPER,
   boundFraction,
   pickBound,
+  resetBound,
   setLower,
   setUpper,
   starRangeFilter,
@@ -141,6 +142,31 @@ test('值取整到 0.1 的倍数、夹进各自的范围：下界 [0, 10]，上�
   assert.deepEqual(setLower({ lower: 3, upper: 10.1 }, -2), { lower: 0, upper: 10.1 })
   assert.deepEqual(setUpper({ lower: 0, upper: 4 }, 12), { lower: 0, upper: 10.1 })
   assert.deepEqual(setUpper({ lower: 0, upper: 4 }, 10.04), { lower: 0, upper: 10 })
+})
+
+// ---- 双击端点复位（49s：ShearedSliderBar.cs:107-111 `Current.SetDefault()`，ShearedNub.cs:216-221；默认值 OsuConfigManager.cs:49-50）----
+
+test('双击下端点：下界回 0，上界不变（下界回默认 ⇒ 上界 = max(0.1, 上界)）', () => {
+  assert.deepEqual(resetBound({ lower: 3, upper: 6 }, 'lower'), { lower: 0, upper: 6 })
+  assert.deepEqual(resetBound({ lower: 10, upper: 10.1 }, 'lower'), { lower: 0, upper: 10.1 })
+})
+
+test('双击上端点：上界回 10.1（「∞」），下界不变（上界回默认 ⇒ 下界 = min(10.0, 下界)）', () => {
+  assert.deepEqual(resetBound({ lower: 3, upper: 6 }, 'upper'), { lower: 3, upper: 10.1 })
+  assert.deepEqual(resetBound({ lower: 0, upper: 0.1 }, 'upper'), { lower: 0, upper: 10.1 })
+})
+
+test('两端本来就在默认值：双击什么都不变（返回同一个对象，不触发 onchange）', () => {
+  const range = { lower: STAR_RANGE_DEFAULT_LOWER, upper: STAR_RANGE_DEFAULT_UPPER }
+  assert.equal(resetBound(range, 'lower'), range)
+  assert.equal(resetBound(range, 'upper'), range)
+})
+
+test('复位后的两端与默认值逐位相同：不再写进筛选条件', () => {
+  const lowerReset = resetBound({ lower: 3, upper: 10.1 }, 'lower')
+  assert.equal(starRangeFilter(lowerReset), undefined)
+  const upperReset = resetBound({ lower: 0, upper: 6 }, 'upper')
+  assert.equal(starRangeFilter(upperReset), undefined)
 })
 
 test('取整后的上界 10.1 与默认值逐位相同（不是 10.100000000000001 之类）：不写进条件', () => {
