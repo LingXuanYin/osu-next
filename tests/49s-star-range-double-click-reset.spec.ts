@@ -12,8 +12,9 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { reloadToSongSelect } from './helpers/navigation'
 import { buildOsz34d, starsOf34d, type Set34d } from './helpers/search34d'
 import { openLibrary } from './helpers/songSelect43m'
-import { difficultyRow, setPanel } from './helpers/songSelect43o'
-import { clickAtRest, dismissNotifications, holdConfirm } from './helpers/songSelect43v'
+import { openSongSelectOptions } from './helpers/songSelect43d'
+import { difficultyRow } from './helpers/songSelect43o'
+import { dismissNotifications, holdConfirm } from './helpers/songSelect43v'
 
 test.use({ viewport: { width: 1280, height: 720 } })
 test.setTimeout(90_000)
@@ -157,10 +158,13 @@ test('滑块禁用时（库是空的）双击端点，值不变', async ({ page 
   await expectListShows(page, stars, expectedVersions(stars, Number(lowerV), Number(upperV)))
 
   // 删掉唯一的集合：库空 ⇒ 筛选栏整条禁用（`controlsDisabled`），滑块带着刚才的值留在那里。
-  await clickAtRest(page, setPanel(page, STAR_SET.title).first().getByTestId('set-title'), 'right')
-  await page.getByTestId('context-menu-item-delete').click()
+  // 走页脚「选项」里的「删除整份谱面集」：它删的是当前选中的集合，不依赖集合面板此刻有没有挂载在可见范围里（星级区间筛过之后列表只剩两行）。
+  await openSongSelectOptions(page)
+  await page.getByTestId('options-delete-set').click()
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
   await holdConfirm(page)
-  await expect(page.getByTestId('beatmap-set')).toHaveCount(0)
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('empty-library')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('song-select-controls')).toHaveClass(/is-disabled/)
   await expect(inputOf(page, 'lower')).toBeDisabled()
   await expect(inputOf(page, 'lower')).toHaveValue(lowerV)
