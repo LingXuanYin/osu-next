@@ -63,6 +63,8 @@ class StarFountainAudioOutput implements StarFountainSoundOutput {
   #loop: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   /** 循环音的解码（首次）或排队正在进行：避免连续调用时重复起。落地时按「此刻是否还想要它」再决定。 */
   #loopPending = false
+  /** 所属的 `StarFountainSounds` 已释放（49v）：此后没开始的音都不再开始。 */
+  #disposed = false
 
   constructor(audio: AudioBus) {
     this.#audio = audio
@@ -79,8 +81,10 @@ class StarFountainAudioOutput implements StarFountainSoundOutput {
   }
 
   playShoot(): void {
+    if (this.#disposed) return
     void this.#decode('shoot').then((buffer) => {
-      if (!buffer) return
+      // 49v：首次异步解码慢，落地时宿主可能已经释放（离开了主菜单）：以此刻为准，不再起。
+      if (!buffer || this.#disposed) return
       const ctx = this.#audio.context
       const source = ctx.createBufferSource()
       source.buffer = buffer
@@ -93,8 +97,16 @@ class StarFountainAudioOutput implements StarFountainSoundOutput {
   }
 
   startLoop(): void {
+    if (this.#disposed) return
     this.#loopRequested = true
     this.#sync()
+  }
+
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    this.#loopRequested = false
+    this.#stopLoopSource()
   }
 
   stopLoop(): void {
@@ -124,7 +136,7 @@ class StarFountainAudioOutput implements StarFountainSoundOutput {
     void this.#decode('loop').then((buffer) => {
       this.#loopPending = false
       // 解码期间状态又变了（停了、暂停了、已经有一路）：以此刻为准。
-      if (!buffer || !this.#loopRequested || this.#paused || this.#loop !== null) return
+      if (!buffer || this.#disposed || !this.#loopRequested || this.#paused || this.#loop !== null) return
       const ctx = this.#audio.context
       const source = ctx.createBufferSource()
       source.buffer = buffer

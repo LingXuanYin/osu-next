@@ -20,7 +20,7 @@ import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
-import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
+import { openSongSelectMods, closeSongSelectMods, expandCustomisation } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { disableBreakLighten, pauseOnce } from './helpers/catch19f-page'
@@ -52,13 +52,6 @@ interface SettingInput {
   readonly acronym: string
   readonly key: string
   readonly value: number | boolean | string
-}
-
-/** Mods 浮层开着时展开定制区：鼠标移到头部上（官方 `ModCustomisationHeader.OnHover` 的展开方式）。 */
-async function expandCustomisation(page: Page): Promise<void> {
-  await page.getByTestId('mod-customisation-header').hover()
-  await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'true')
-  await expect(page.getByTestId('mod-customisation-content')).toBeVisible()
 }
 
 function settingControl(page: Page, acronym: string, key: string) {
@@ -244,6 +237,70 @@ test('定制区的下拉：点菜单里的选项 → 值改了、定制区仍展
   // 点定制区以外（Mods 面板里的搜索框）仍然收起：规则没有被放宽。
   await page.getByTestId('mod-panel-search').click()
   await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'false')
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// 60：定制区 400 ms 的长高（官方 `ModCustomisationPanel.cs:162-179`，OutQuint）期间内容区带 `overflow: hidden`，里面可收缩的滚动区被压矮，第一个下拉的触发器落在可见区之外。
+// Playwright 点它之前会把它滚进视野；面板继续长高，滚动区的 scrollTop 被钳回，触发器下移并派发 scroll，共用下拉按 46i 的规则（触发器的祖先在滚、且触发器真动了）收起。
+// 官方的下拉菜单是下拉的子节点，祖先滚动时跟着头部走，不会收起；本仓菜单在 body 下，这条偏离由 46i 钉着。用鼠标的用户点不到被裁掉的触发器，所以这不是用户路径，
+// 问题出在测试辅助返回得太早：`expandCustomisation` 要等长高走完。本例用 CDP 把文档时间线放慢到 0.1（长高 4 s），让「长高中点下拉」必然发生，
+// 同时在 window 捕获阶段记下 scroll / blur / resize，失败时随错误一起交出（先红那次读它确认收起的原因）。
+test('定制区长高中点下拉：辅助等长高走完再返回 → 点选项值改了、定制区仍展开（时间线放慢到 0.1）', async ({ page }) => {
+  test.setTimeout(90_000)
+  const errors = collectPageErrors(page)
+  // 记录从页面一条条 console.log 出来、在 Node 侧攒着：红的时候 `selectOption` 会一直等到用例超时、页面被关，那之后再去页里取已经取不到。
+  const trace: string[] = []
+  page.on('console', (message) => {
+    if (message.text().startsWith('__owCollapse ')) trace.push(message.text().slice('__owCollapse '.length))
+  })
+  await gotoSongSelect(page)
+  await importFixture(page, buildRateFixtureOsz(RATE_CIRCLES, 'grow-dd-22i'), 'grow-dd-22i')
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-mr').click()
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Animation.enable')
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 })
+  await page.evaluate(() => {
+    // 触发器在定制区展开之后才挂上，每次现查；`ancestor` = 事件目标是不是触发器的祖先（共用下拉只认这样的 scroll）。
+    const trigger = (): Element | null => document.querySelector('[data-testid="mod-setting-mr-reflection"]')
+    const describe = (t: EventTarget | null): string =>
+      t instanceof Element ? `${t.tagName.toLowerCase()}.${String(t.getAttribute('class') ?? '').replace(/\s+/g, '.')}[${t.getAttribute('data-testid') ?? ''}]` : t === window ? 'window' : t === document ? 'document' : String(t)
+    const note = (kind: string, target: EventTarget | null): void => {
+      const el = trigger()
+      console.log(
+        '__owCollapse ' +
+          JSON.stringify({
+            kind,
+            target: describe(target),
+            ancestor: target instanceof Node && el ? target.contains(el) : null,
+            scrollTop: target instanceof Element ? target.scrollTop : null,
+            triggerTop: el ? Math.round(el.getBoundingClientRect().top * 100) / 100 : null,
+            ariaExpanded: el?.getAttribute('aria-expanded') ?? null,
+            now: Math.round(performance.now()),
+          }),
+      )
+    }
+    for (const kind of ['scroll', 'blur', 'resize']) window.addEventListener(kind, (event) => note(kind, event.target), true)
+    new MutationObserver((records) => {
+      for (const r of records) if (r.target instanceof Element && r.target.getAttribute('data-testid') === 'mod-setting-mr-reflection') note('aria-expanded', r.target)
+    }).observe(document.body, { attributes: true, attributeFilter: ['aria-expanded'], subtree: true })
+  })
+
+  try {
+    await expandCustomisation(page)
+    const trigger = settingControl(page, 'MR', 'reflection')
+    await expect(trigger).toHaveAttribute('data-value', 'horizontal')
+    await selectOption(trigger, 'vertical')
+    await expect(trigger).toHaveAttribute('data-value', 'vertical')
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n收起记录（捕获阶段的 scroll / blur / resize 与 aria-expanded 变化）:\n${trace.join('\n')}`, { cause: error })
+  }
+  // 恢复原速，等过收起动画（400 ms）再读：收起时触发器还在 DOM 里留着淡出，读早了会误判。
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
+  await page.waitForTimeout(600)
+  await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'true')
+  await expect(settingControl(page, 'MR', 'reflection')).toHaveAttribute('data-value', 'vertical')
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 

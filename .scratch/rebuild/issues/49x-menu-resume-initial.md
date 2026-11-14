@@ -1,6 +1,6 @@
 # 49x：从选歌页回主菜单落在 Initial，官方 resuming 是 TopLevel
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：壳层
 **来源**：（05e 发现）从选歌页回主菜单落在 Initial，官方 resuming 是 TopLevel（05b 既有行为）；05e 关票评论同记；收尾批量开票 2026-11-13，leader roster
@@ -62,3 +62,5 @@ present：回到主菜单仍从 `initial` 起，没有 resuming 分支。
 - logo 交接时序。
 - 键盘焦点，那是 49w。
 - 重现音。
+
+- 2026-11-15 leader 关票：并入集成分支 `4f643163`。从其它屏返回主菜单是 TopLevel（官方 MainMenu.OnResuming）；工具栏首页在已是主菜单时为空操作（官方 MakeCurrent 对当前屏不动作，用例 X5）。19 条把「选歌页 → 首页」当成取得 Initial 的捷径的存量用例改走 tests/helpers/navigation.ts 的 gotoMainMenuInitial / collapseMainMenu / playFromMainMenu。已知瑕疵：进场头几十毫秒内点「开始游玩」，按钮行会跳变一次（MainMenu.svelte 注释）。报告同 c-menu.md。

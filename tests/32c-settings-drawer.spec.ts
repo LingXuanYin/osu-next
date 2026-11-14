@@ -39,7 +39,7 @@
 import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { blurToBody, songSelectWithLibrary } from './helpers/songSelect43l'
 import {
   DEFAULT_FIXTURE,
@@ -148,14 +148,25 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
 
   test('B 时序：抽屉的进场动画时长为 600 ms（官方 TRANSITION_LENGTH）', async ({ page }) => {
     await gotoSongSelect(page)
+    // 65 (a)：点击之前给 `Element.prototype.animate` 包一层，记下抽屉外壳每一次动画的 `duration`（参数原样转发，返回原来的 Animation）。
+    // 原来点击之后才用 `expect.poll` 读 `getAnimations()`：Svelte 的 `in:` 过渡在 introend 时把动画撤掉（`transitions.js:257-262`），第一次取样只要晚于 600 ms
+    // （冷启动或有负载时，点「设置」前后的协议往返就可能用掉一两秒），读到的就是空列表，而且以后一直是空的。
+    // Svelte 5 的 css 过渡走 `element.animate(keyframes, { duration })`（先一个 `duration: delay` 的占位动画，再是主动画，`transitions.js:405`、`:466`），所以在调用处记录，
+    // 断言不再依赖什么时候取样。
+    await page.evaluate(() => {
+      const w = window as unknown as { __ow32cDrawerAnimateDurations?: Array<number | null> }
+      const durations: Array<number | null> = (w.__ow32cDrawerAnimateDurations = [])
+      const original = Element.prototype.animate
+      Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions): Animation {
+        if (this.classList.contains('settings-overlay')) durations.push(typeof options === 'number' ? options : typeof options?.duration === 'number' ? options.duration : null)
+        return original.call(this, keyframes, options)
+      }
+    })
     await page.getByTestId('toolbar-settings').click()
-    // 进场动画在 600 ms 内结束；轮询读取它的时长（Svelte 把 css 过渡转成 Web Animation）。
-    await expect
-      .poll(() =>
-        drawerShell(page).evaluate((el) => el.getAnimations().map((a) => (a.effect ? a.effect.getComputedTiming().duration : null))),
-      )
-      .toContain(OFFICIAL_TRANSITION_MS)
     await expect(page.getByTestId('settings-screen')).toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __ow32cDrawerAnimateDurations?: Array<number | null> }).__ow32cDrawerAnimateDurations ?? []))
+      .toContain(OFFICIAL_TRANSITION_MS)
   })
 
   test('C 焦点：Tab 与 Shift+Tab 各连按 30 次，焦点始终在抽屉里；关闭后焦点回到「设置」按钮', async ({ page }) => {
@@ -305,11 +316,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
 
   // M1 / M2（2a 审查裁定 2，主菜单）：同一个作用域判断，主菜单的热键照样要认工具栏按钮。M1：方向键照常展开；M2：按钮上的 Enter 归按钮，
   // 抽屉照常打开，主菜单不因为 Initial 态「任意键展开」先 preventDefault 掉它。
-  async function gotoMainMenuInitial(page: Page): Promise<void> {
-    await gotoSongSelect(page)
-    await page.getByTestId('toolbar-home').click()
-    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
-  }
+  // 49x：从选歌页点首页回来的主菜单是 TopLevel（官方 `LogoArriving(resuming)`），要 Initial 态就冷启动（`helpers/navigation.ts` 的 `gotoMainMenuInitial`）。
 
   test('M1 主菜单热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 照常把主菜单展开（不是被当成背后的按钮）', async ({ page }) => {
     await gotoMainMenuInitial(page)
