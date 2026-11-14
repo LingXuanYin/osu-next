@@ -387,7 +387,7 @@ test('快速切图 + 慢且乱序的计算器：在飞的旧结果（旧 mods）
   // 变异 m2「在飞的旧结果不丢弃」因此漏过去了）。
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ow43iStarFollower: { cacheSize: number } }).__ow43iStarFollower.cacheSize), { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
 
-  // 计算器慢且乱序（测试专用钩子，见 `SongSelect.svelte` 的 `__ow43iCalculateStarRating`）：**第一次带 HR 的**调用挂在一道门后面（D389-b：不靠固定时长），
+  // 计算器慢且乱序（测试专用钩子 `__ow43iCalculateStarRating`，由两屏共用的星级计算入口 `calculateStarRatingForDisplay` 每次调用时读取，见 `src/shell/beatmapDifficultyCache.ts`）：**第一次带 HR 的**调用挂在一道门后面（D389-b：不靠固定时长），
   // 直到测试在检查点之后放行，再返回一个不可能出现的错值（0.01）；其余调用立刻返回真值。旧结果若不丢弃，页面就会显示那个错值。
   // "它还在飞"由测试自己保证：门没放行之前它一定没回来，用例在放行之前等它真的开始、并确认它还没回来。
   await page.evaluate(() => {

@@ -1,6 +1,6 @@
 # 47i：测试注释 / 悬停模型 / 规则表停在旧状态
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：43w（tests/43i-songselect-mod-star-rating.spec.ts 注释）；43n（songSelectRowContrast.test.mts 悬停模型）；43r（43p 规则表 C24 / N8）；收尾批量开票 2026-11-13，leader roster
@@ -61,3 +61,5 @@ present。三处都仍停在旧状态。
 **Out of scope:**
 - 面板选中层（右侧加色渐变）是否也该进入模型。确认缺了就另开 needs-triage 票，本票不做
 - 任何产品 CSS 或颜色
+
+- 2026-11-15 leader 关票：并入集成分支 `a425b409`。测试注释、悬停模型、规则表跟上当前实现；悬停层参数改从 PanelLayers.svelte 读，对比度单测加「单独悬停」状态，三种临时改动各自转红。真实模型最紧处 active+hover 副行 4.972:1 @4.2★。选中层与键盘光标层没进模型，开成 73。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins3.md`。
