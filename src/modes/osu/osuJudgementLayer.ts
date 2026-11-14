@@ -22,6 +22,8 @@ import { canvasFontFamily } from '../../design/canvasText.ts'
 import type { PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { judgementColourVar } from '../../screens/resultsBreakdown.ts'
+import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+import { getSetting } from '../../settings/store.ts'
 import { readColourToken } from '../shared/judgementTints.ts'
 import type { OsuRuleset } from './OsuRuleset.ts'
 import {
@@ -80,11 +82,6 @@ export interface OsuJudgementLayerOptions {
   readonly random?: () => number
   /** 39m：导入皮肤解出来的旧版判定部件；缺省没有（全部画内置的 Argon 判定）。 */
   readonly legacy?: LegacyFeedbackSkin
-  /**
-   * 48w：官方设置「命中光效」（`OsuSetting.HitLighting`，`DrawableOsuJudgement.cs:75`）。本仓没有这个设置项，官方默认开（`OsuConfigManager.cs:146`），所以缺省 `true`、产品里不传；
-   * 关时判定光不出、不建节点（官方此时 `Lighting.Alpha = 0` 不播过渡，`:77-79`）。给节点单测证「设置关时为空」用。
-   */
-  readonly hitLighting?: boolean
 }
 
 /** 判定文字的字号、字距（`ArgonJudgementPiece.cs:52-53`：Bold 20，Spacing (5, 0)）。 */
@@ -132,7 +129,7 @@ export class OsuJudgementLayer {
   /** 39m：导入皮肤的旧版判定。表里有的结果由 `legacyView` 画（`none` 压掉），没有的走下面的 Argon 路径。 */
   private readonly legacy: LegacyFeedbackSkin
   private readonly legacyView: OsuLegacyJudgementView
-  /** 48w：判定光。只有皮肤链带 `lighting` 且「命中光效」开才建（没有就是 null，渲染器里没有光的节点）。 */
+  /** 48w：判定光。只有皮肤链带 `lighting` 才建（没有就是 null，渲染器里没有光的节点）。设置「命中光效」每帧读一次（69），在每条判定出生时生效，见 `OsuJudgementLightingView.update`。 */
   private readonly lighting: OsuJudgementLightingView | null
 
   private readonly active = new Map<number, JudgementRecord>()
@@ -171,7 +168,7 @@ export class OsuJudgementLayer {
     this.legacy = options?.legacy ?? NO_LEGACY_FEEDBACK_SKIN
     this.legacyView = new OsuLegacyJudgementView(nodes, below, above, this.random)
     const lightingFrame = this.legacy.lighting
-    this.lighting = lightingFrame !== null && (options?.hitLighting ?? true) ? new OsuJudgementLightingView(nodes, below, lightingFrame) : null
+    this.lighting = lightingFrame !== null ? new OsuJudgementLightingView(nodes, below, lightingFrame) : null
   }
 
   /** 每帧一次：为 `[判定时刻, 判定时刻 + 寿命)` 里的判定摆好文字、环、圆点；寿命外的回池。 */
@@ -196,6 +193,8 @@ export class OsuJudgementLayer {
     // 48w：判定光与判定本身无关（不论判定画的是旧版贴图还是 Argon），所以在各条 `continue` 之前摆。
     const lighting = this.lighting
     if (lighting !== null) lighting.beginFrame()
+    // 69：设置「命中光效」（官方 `DrawableOsuJudgement.cs:75`，缺省开）每帧读一次，只在判定出生时被采用（`OsuJudgementLightingView.update`）。
+    const hitLightingOn = lighting !== null && getSetting(SETTINGS_SCHEMA.hitLighting)
 
     const circles = r.circleStates
     for (let ci = 0; ci < circles.length; ci++) {
@@ -206,7 +205,7 @@ export class OsuJudgementLayer {
       if (dt < 0) continue
       // 滑条头也在这里（取头的位置）；滑条自己的判定不显示（非 Classic），滑条的 tick 与尾是 tick 类，光透明，所以滑条下面的嵌套物件不出光。
       if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(c.result)) {
-        lighting.update(c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, c.accent, c.comboIndex)
+        lighting.update(c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, c.accent, c.comboIndex, hitLightingOn)
       }
       const legacySkin = legacy.size > 0 ? legacy.get(c.result) : undefined
       if (legacySkin !== undefined) {
@@ -253,7 +252,7 @@ export class OsuJudgementLayer {
       const dt = trackTimeMs - hitMs
       if (dt < 0) continue
       if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(s.result)) {
-        lighting.update(SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, s.accent, s.comboIndex)
+        lighting.update(SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, s.accent, s.comboIndex, hitLightingOn)
       }
       const legacySkin = legacy.size > 0 ? legacy.get(s.result) : undefined
       if (legacySkin !== undefined) {

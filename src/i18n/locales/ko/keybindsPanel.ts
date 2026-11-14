@@ -6,6 +6,12 @@ export default {
   'settings.keybinds.ruleset_label': '룰셋',
   'settings.keybinds.mania_variant_label': 'mania 키 수',
   'settings.keybinds.global_category_label': '전역 단축키 분류',
+  'settings.keybinds.category_general': '일반',
+  'settings.keybinds.category_overlays': '오버레이',
+  'settings.keybinds.category_in_game': '게임 내',
+  'settings.keybinds.category_replay': '리플레이',
+  'settings.keybinds.category_song_select': '곡 선택',
+  'settings.keybinds.category_audio': '오디오',
 
   'settings.keybinds.empty': '일치하는 키 설정이 없습니다',
   'settings.keybinds.capturing': '키 조합을 눌러 새 키를 설정하세요…',

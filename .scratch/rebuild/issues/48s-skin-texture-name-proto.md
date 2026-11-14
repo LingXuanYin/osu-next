@@ -1,6 +1,6 @@
 # 48s：ComposedSkin.getTextureUrl('constructor' / '__proto__') 抛 entry.build is not a function
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：皮肤
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -56,3 +56,5 @@
 **Out of scope:**
 - 采样（音效）查找、skin.ini 配置键查找。
 - 名字表的其它重构。
+
+- 2026-11-15 leader 关票：并入集成分支 `33292f2f`。皮肤按名查表只认自有键（DefaultSkin、LegacySkinLayer 取单张与取帧序列两处），故事板适配器里为此加的 try/catch 删掉；先红 protoNames 单测与 NoteImage0: constructor 两条，共 9 条。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-skin1.md`。

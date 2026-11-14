@@ -2,7 +2,7 @@
 // 这张图有没有（`has`，计划帧时问），以及它的字节与 ScaleAdjust（`texture`，纹理缓存解码时取）。
 //
 // 皮肤给的是 `data:` URI（`SkinSource.getTextureUrl` 的契约：同步、可直接当 `<img>` 的 src）；故事板纹理缓存走「字节 → 解码」，所以这里解回字节。
-// 素材名来自用户的 .osb / .osu，是系统边界：皮肤层按名字查表，遇到和 `Object.prototype` 同名的（`constructor` 之类）会抛，这里一律当「皮肤没有」。
+// 素材名来自用户的 .osb / .osu，是系统边界：`SkinSource` 的按名查询对任意名字都不抛（48s：与 `Object.prototype` 同名的名字只是普通的缺图名），这里不再另设兜底。
 
 import type { SkinSource } from '../skin/types.ts'
 import type { SkinSpriteLookup } from './spriteFrames.ts'
@@ -20,28 +20,15 @@ export interface SkinSpriteSource extends SkinSpriteLookup {
 const DATA_URI = /^data:[^;,]*;base64,/
 
 export function createSkinSpriteSource(skin: Pick<SkinSource, 'getTextureUrl' | 'getTextureScale'>): SkinSpriteSource {
-  const urlOf = (name: string): string | null => {
-    try {
-      return skin.getTextureUrl(name)
-    } catch {
-      return null
-    }
-  }
   return {
-    has: (name) => urlOf(name) !== null,
+    has: (name) => skin.getTextureUrl(name) !== null,
     texture(name) {
-      const url = urlOf(name)
+      const url = skin.getTextureUrl(name)
       if (url === null || !DATA_URI.test(url)) return undefined
       const binary = atob(url.slice(url.indexOf(',') + 1))
       const bytes = new Uint8Array(binary.length)
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-      let scaleAdjust: number | undefined
-      try {
-        scaleAdjust = skin.getTextureScale?.(name)
-      } catch {
-        scaleAdjust = undefined
-      }
-      return { bytes, scaleAdjust: scaleAdjust ?? 1 }
+      return { bytes, scaleAdjust: skin.getTextureScale?.(name) ?? 1 }
     },
   }
 }

@@ -16,6 +16,7 @@ import {
   argonCircleBorder,
   argonCircleBorderFade,
   argonCircleFlash,
+  argonCircleFlashDim,
   argonCircleInner,
   argonCircleKiai,
   argonCircleOuterFill,
@@ -84,6 +85,8 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   'argon-circle-borderfade': { tintable: true, build: argonCircleBorderFade },
   ...BORDER_BANK_ENTRIES,
   'argon-circle-flash': { tintable: true, build: argonCircleFlash },
+  // 69：设置「命中光效」关时的闪光（发光半径 0.6 倍，`ArgonMainCirclePiece.cs:271`）。
+  'argon-circle-flash-dim': { tintable: true, build: argonCircleFlashDim },
   approachcircle: { tintable: true, build: approachCircle },
   reversearrow: { tintable: true, build: reverseArrow },
   // 跟随点：Argon 外观的渐变是固定色（`ArgonFollowPoint.cs:19`），不吃连击色，所以不是 tintable（见 `osuTextures.ts` 的 `followPoint`）。

@@ -99,7 +99,8 @@ SliderTickRate:1
     'audio.wav': silentWav(secondObjectMs + 8000),
   }
   if (spec.osbEvents !== undefined) {
-    files['fixture.osb'] = new TextEncoder().encode(`osu file format v14\n\n[Events]\n${spec.osbEvents}\n`)
+    // 48t：官方只读文件名等于「艺术家 - 标题 (谱师).osb」的独立故事板（`WorkingBeatmapCache.cs:306-312`、`:354-361`），文件名照上面 [Metadata] 手写。
+    files[`16c-agent - 16c skip intro ${spec.setId} (16c-agent).osb`] = new TextEncoder().encode(`osu file format v14\n\n[Events]\n${spec.osbEvents}\n`)
     files['sb-neg.png'] = buildSolidColorPng(4, 4, [255, 0, 0, 255])
   }
   for (const [name, durationMs] of Object.entries(spec.sampleWavs ?? {})) files[name] = silentWav(durationMs)

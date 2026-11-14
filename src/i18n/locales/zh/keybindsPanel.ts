@@ -6,6 +6,12 @@ export default {
   'settings.keybinds.ruleset_label': '规则集',
   'settings.keybinds.mania_variant_label': 'mania 键数',
   'settings.keybinds.global_category_label': '全局快捷键分类',
+  'settings.keybinds.category_general': '通用',
+  'settings.keybinds.category_overlays': '浮层',
+  'settings.keybinds.category_in_game': '游戏内',
+  'settings.keybinds.category_replay': '回放',
+  'settings.keybinds.category_song_select': '选歌',
+  'settings.keybinds.category_audio': '音频',
 
   'settings.keybinds.empty': '没有匹配的键位',
   'settings.keybinds.capturing': '按下新键…',
