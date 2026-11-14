@@ -75,6 +75,7 @@ import {
   type OsuSpinnerReading,
 } from './osuFeedbackStats.ts'
 import { OsuJudgementLayer, type OsuJudgementLayerOptions } from './osuJudgementLayer.ts'
+import { accentOf } from './osuAccent.ts'
 import { ArgonSpinnerView, readArgonSpinnerColoursFromTokens, type ArgonSpinnerColours } from './osuArgonSpinnerView.ts'
 import { LegacySpinnerView, loadLegacySpinnerAssets, type LegacySpinnerAssets } from './osuLegacySpinnerView.ts'
 import { LEGACY_FADE_OUT_MS, legacySpinnerKindOfSkin, windowToPlayfield } from './osuLegacySpinner.ts'
@@ -185,12 +186,6 @@ const ARGON_FLASH_CANVAS = 218
 
 function rgbToPixiTint(rgb: { r: number; g: number; b: number }): number {
   return (rgb.r << 16) | (rgb.g << 8) | rgb.b
-}
-
-/** 22l：一个物件的强调色（官方 `DrawableHitObject.AccentColour`）：开 Synesthesia 时是 ruleset 载入谱面时按节拍分数算好的时值色（`OsuModSynesthesia.cs:41-53`，
- *  官方每帧把它覆盖在组合色上），否则是皮肤的连击色。同一种时值色是同一个对象，这里只按引用读，不分配。 */
-function accentOf(accent: RgbColour | null, comboIndex: number): RgbColour {
-  return accent ?? currentSkin.getComboColour(comboIndex)
 }
 
 /** 22l：内置折返箭头的图标色 = 强调色 `Darken(4)`（`ArgonReverseArrow.cs:77`；`Darken(4)` 是各分量除以 5）。 */
@@ -1505,6 +1500,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         judgementText: judgement.text,
         judgementRing: judgement.ring,
         judgementDot: judgement.dot,
+        judgementLighting: judgement.lighting,
       },
     }
   }
@@ -1659,6 +1655,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       spinners,
       followPoints,
       judgements: this.judgement.readings(),
+      lightings: this.judgement.lightingReadings(),
     }
   }
 

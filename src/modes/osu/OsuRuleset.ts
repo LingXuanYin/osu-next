@@ -298,6 +298,9 @@ export interface OsuSpinnerState {
   /** 17b S2b-F1：物件缩放 `HitObject.Scale`，由谱面 CS 算（`OsuHitObject.cs:182` `Scale = CalculateScaleFromCircleSize(CS, true)`，转盘同样是 `OsuHitObject`；`csToScale`）。
    *  判定文字的缩放取它（`DrawableOsuJudgement.cs:59` `Scale = new Vector2(osuObject.HitObject.Scale)`）。圆与滑条的 `radius` 是 `OBJECT_RADIUS × scale`，转盘没有半径，所以单独给这一个数。 */
   readonly scale: number
+  /** 48w：Synesthesia 开着时转盘的强调色——开始时刻的节拍分数色（`OsuModSynesthesia.cs:41-44` 对所有 `DrawableHitObject` 一视同仁，转盘按 `StartTime`）；不开 SY 为 `null`，
+   *  这时强调色是皮肤的连击色（`comboIndex`）。判定光用它着色（`DrawableOsuJudgement.cs:46`）。 */
+  readonly accent: RgbColour | null
   /** 28b 号票：转盘完成时（`judgeSpinner`）的一次性打击音——官方 `Spinner.Samples`
    *  （`HitObjectBase.samples`），播放条件与命中圈相同（`isHit(result)`）。 */
   readonly samples: readonly HitSample[]
@@ -754,6 +757,7 @@ export class OsuRuleset implements ModeRuleset {
           newCombo: object.newCombo,
           beatmapOrder: order,
           scale,
+          accent: accentAt(object.time),
         }
         spinners.push(spinner)
         if (lastInComboAt(order)) this.comboEnds.add(spinner)

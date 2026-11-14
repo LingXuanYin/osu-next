@@ -15,8 +15,8 @@ import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
 export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
 
-/** 渲染器里的可视对象池：圆（含滑条头；导入皮肤与内置 Argon 两种合计）、滑条、转盘、跟随点；17b S2b 加判定文字、环爆环、tick miss 圆点三个池。 */
-export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow' | 'judgementText' | 'judgementRing' | 'judgementDot'
+/** 渲染器里的可视对象池：圆（含滑条头；导入皮肤与内置 Argon 两种合计）、滑条、转盘、跟随点；17b S2b 加判定文字、环爆环、tick miss 圆点三个池；48w 加判定光（皮肤带 `lighting` 才有节点）。 */
+export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow' | 'judgementText' | 'judgementRing' | 'judgementDot' | 'judgementLighting'
 
 export interface OsuPoolReading {
   /** 正在显示（分配给某个物件）的对象数。 */
@@ -271,6 +271,25 @@ export interface OsuLegacyJudgementReading {
   readonly particles: { readonly count: number; readonly alphaMax: number; readonly widthPx: number; readonly blend: string; readonly layer: 'above' | 'below' } | null
 }
 
+/** 48w：一条判定光（皮肤元素 `lighting`）这一帧写进 Pixi 的值（画布像素）。 */
+export interface OsuJudgementLightingReading {
+  /** `HitResult` 的数值与判定时刻（谱面时间，ms）。 */
+  readonly result: number
+  readonly hitMs: number
+  readonly x: number
+  readonly y: number
+  readonly alpha: number
+  /** 光自己的缩放过渡（0.8 → 1.2）当前值，已含在 `widthPx` / `heightPx` 里。 */
+  readonly scale: number
+  readonly widthPx: number
+  readonly heightPx: number
+  /** 着色（0xRRGGBB）：物件的强调色（开 SY 是时值色）。 */
+  readonly tint: number
+  readonly blend: string
+  /** 画在物件层之下（`below`，官方光是判定自己的子节点，只有判定文字代理到物件层之上）还是之上。 */
+  readonly layer: 'above' | 'below'
+}
+
 export interface OsuFeedbackSnapshot {
   /** 渲染器最近一次 `render` 收到的谱面时间。 */
   readonly trackTimeMs: number
@@ -280,6 +299,8 @@ export interface OsuFeedbackSnapshot {
   readonly spinners: readonly OsuSpinnerReading[]
   readonly followPoints: readonly OsuFollowPointReading[]
   readonly judgements: readonly OsuJudgementReading[]
+  /** 48w：在场的判定光；皮肤没有 `lighting`（或「命中光效」关）时恒为空。 */
+  readonly lightings: readonly OsuJudgementLightingReading[]
 }
 
 type FeedbackHookWindow = { __owOsuFeedback?: () => OsuFeedbackSnapshot }
