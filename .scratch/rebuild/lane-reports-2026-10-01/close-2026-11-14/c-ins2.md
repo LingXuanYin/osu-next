@@ -1,6 +1,6 @@
 # c-ins2 段报告：47c / 47f / 47g / 47h（测试仪器票）
 
-分支 `impl/c-ins2`，基于集成分支 9bfaa0bb，已并入 74757b15。只改了测试与测试 helper，没动 `src/`。
+分支 `impl/c-ins2`，基于集成分支 9bfaa0bb，已并入 f550dbc7。只改了测试与测试 helper，没动 `src/`。
 证据在 `c-ins2/`（`47c/ 47f/ 47g/ 47h/ final/ check/ tools/`），每个子目录里是运行日志（`*.txt`）与逐次 Playwright JSON（`*.json.txt`）；`47f/remote/` 是远端对照的汇总，`tools/mutations.txt` 记所有拔线与探针的改法。
 
 提交（按顺序）：
@@ -94,7 +94,7 @@ brief 的验收（窗口、作废重来、阈值 400 红）仍成立且改前的
 
 ## 门禁
 
-`npm run check`（第二次合并 74757b15 之后，`aaff455b`）：退出 0，svelte-check 0 错误，单测 9246/9246（第一次合并 aa3cf019 之后是 9199/9199）。末 20 行在 `check/check-tail20.txt`。
+`npm run check`（最后一次合并 f550dbc7 之后，`8c15d854`；这次合并只带来 c-ins5 的测试与 helper，没碰我这四个文件，浏览器用例没有再跑）：退出 0，svelte-check 0 错误，单测 9246/9246（第一次合并 aa3cf019 之后是 9199/9199，第二次合并 74757b15 之后是 9246/9246）。末 20 行在 `check/check-tail20.txt`。
 改动里没有 `.svelte` / CSS，没跑 impeccable。
 
 ## 范围外发现
