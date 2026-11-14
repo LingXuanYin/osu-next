@@ -90,8 +90,10 @@ test('70 间奏里：恢复之后立刻再暂停，不被冷却挡住', async ({
 
   await openResumeGate(page)
   await resumeThenPauseAtOnce(page)
-  await expect(page.getByTestId('pause-menu'), '间奏（break）里没有冷却：恢复之后立刻能再暂停').toBeVisible({ timeout: 2000 })
-  // 拔线：`Gameplay.svelte` 的 `dispatch` 把冷却条件改回 `playState === 'playing'` ⇒ 这一步的暂停被冷却吞掉，菜单不出现，这条红。
+  // 读游玩屏的状态机相位，不读暂停菜单：点「继续」之后旧菜单还要淡出 200 ms，这段时间里它仍在 DOM 里、`toBeVisible` 会被它满足（先前版本的断言因此在没有任何修复时也绿）。
+  await expect(page.getByTestId('gameplay'), '间奏（break）里没有冷却：恢复之后立刻能再暂停').toHaveAttribute('data-play-state', 'paused', { timeout: 2000 })
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
+  // 拔线：`Gameplay.svelte` 的 `dispatch` 把冷却条件改回 `playState === 'playing'` ⇒ 这一步的暂停被冷却吞掉，相位留在 playing，这条红。
 })
 
 test('70 开场之前：恢复之后立刻再暂停，不被冷却挡住', async ({ page }) => {
@@ -103,7 +105,8 @@ test('70 开场之前：恢复之后立刻再暂停，不被冷却挡住', async
 
   await openResumeGate(page)
   await resumeThenPauseAtOnce(page)
-  await expect(page.getByTestId('pause-menu'), '开场之前（break）没有冷却').toBeVisible({ timeout: 2000 })
+  await expect(page.getByTestId('gameplay'), '开场之前（break）没有冷却').toHaveAttribute('data-play-state', 'paused', { timeout: 2000 })
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
 })
 
 test('70 判定区间里：恢复之后 1000 ms 谱面时间内再暂停仍被冷却挡住，过了就能暂停', async ({ page }) => {
@@ -128,4 +131,5 @@ test('70 判定区间里：恢复之后 1000 ms 谱面时间内再暂停仍被�
     if ((await menu.count()) === 0) await page.keyboard.press('Escape')
     await expect(menu).toBeVisible({ timeout: 300 })
   }).toPass({ timeout: 10_000, intervals: [300] })
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused')
 })
