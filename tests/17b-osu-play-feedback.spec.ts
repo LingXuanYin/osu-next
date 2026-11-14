@@ -59,8 +59,10 @@ import {
   startSampler,
   stopSampler,
   stopSamplerWithBrief,
+  sampleHasTransition,
   type OsuFeedbackSnapshot,
   type SampleWithRejected,
+  type SampleWithTransitions,
 } from './helpers/osu17b-fixtures'
 
 const SCALE_CS5 = hitObjectScale(5)
@@ -80,7 +82,7 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
 
   // 按键在页内到点派发（`pressKeyInPageAt`，超出量在派发的同一个任务里读）：旧写法 `pressZAt` 的「等时刻 → keyboard.press → 读时刻」要过三次协议往返，远端 / 16 个忙等进程下第一下（900）
   // 晚到 A 的 miss 窗（1149.5）之后，A 已判、B 不再被 note lock 挡，第一条记录变成 `tooEarly`，前提断言红（本机负载配方 5 次里 1 次）。超出量上限 100：三下各自的窗口都容得下（见下）。
-  const pressAt = (atMs: number): Promise<void> => pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 })
+  const pressAt = async (atMs: number): Promise<void> => void (await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 }))
   // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回（A 在 1149.5 之前一直没判，超出量 ≤ 100 时按下落在 900–1000）。
   await seekToTrackTime(page, SHAKE_MAP.pressB.atMs - 150)
   await moveTo(SHAKE_MAP.pressB.x, SHAKE_MAP.pressB.y)
@@ -599,12 +601,19 @@ test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小�
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // E7 跟随圈四态
-// 拔线：副本里 `OsuPlayfieldRenderer.ts` 的 `updateSliderVisual`，内置分支的 `visual.follow.alpha = fc.alpha` 改成 `s.tracking ? 0.9 : 0.4`（旧两态写法），整条红。
+// 拔线一：副本里 `OsuPlayfieldRenderer.ts` 的 `updateSliderVisual`，内置分支的 `visual.follow.alpha = fc.alpha` 改成 `s.tracking ? 0.9 : 0.4`（旧两态写法），整条红。
+// 拔线二（65 号票 f，「晚一帧」）：副本里 `followEventsOf` 只用「上一帧已经看到的」追踪切换（对新出现的切换晚一帧才起跟随圈动画）→ 按下段红：已记下这次按下的第一个样本画面还没有它（alpha 0，曲线要 > 0.03）。
+//   按下段、脱手段只拿「这一帧开始时 ruleset 已记下这次切换」的样本去比曲线（`startSampler` 的 `recordTransitions`、`sampleHasTransition`）：按下的时间戳比渲染这一帧的时刻早、事件却在这一帧之后才被处理时，
+//   这一帧的画面里还没有这次按下，不是渲染的错；没记下的样本只计数，写进 annotation `e7-unprocessed`。容差与各段样本数下限不变。
+// 起点夹到 StartTime（65 号票 f 的第二个原因）：追踪切换的时刻是 ruleset 处理这次按下那一帧的时刻，帧恰好落在开始时刻 s1.t 之前几毫秒时它比 s1.t 早；
+//   官方 `FollowCircle.cs:39` 与本仓 `followEventsOf` 都把动画起点夹到 `max(切换时刻, StartTime)`，期望曲线的起点也要夹（`pressFx`）。不夹时，按下比 s1.t 早 2.3 ms 以上的运行里按下段的 alpha 差就超过 0.03 的容差
+//   （实测的红：早 2.6 / 2.9 / 8.4 ms，差 0.038 / 0.039 / 0.110）。反过来「渲染器不夹起点」（副本里 `followEventsOf` 取 `tr.timeMs` 不取 `max(tr.timeMs, s.startTime)`）只在 press1 早于 s1.t 约 2.3 ms 以上的运行里才红：帧落在 s1.t 之前几毫秒是随机的，造不出必现；
+//   远端 ×10 里 press1 早 3.6 / 4.4 / 3.2 ms 的 3 次都红（dt=4 / 3 / 8），晚于 s1.t 的 6 次全绿（65 号票报告）。
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、alpha → 1；tick 脉冲；脱手 150 ms 放大到 2.88、alpha → 0；滑条结束 scale → 1；LargeTickHit / SliderTailHit 不出判定', async ({ page }, info) => {
   const errors = collectPageErrors(page)
   const { box, toClient } = await startPlay17b(page, followCircleOsz(), '17b-followcircle')
-  await startSampler(page)
+  await startSampler(page, { recordTransitions: true }) // 65（f）：每个样本带「这一帧开始时各滑条已有的追踪切换」
   const { s1, s2 } = FOLLOWCIRCLE_MAP
   const head1 = toClient(s1.x, s1.y)
   const head2 = toClient(s2.x, s2.y)
@@ -613,7 +622,8 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   await seekToTrackTime(page, s2.t - 300)
   await driveSlider(page, { headX: head2.x, headY: head2.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 1, pressAtMs: s2.t, releaseAtMs: null, untilMs: s2.t + 1600 })
   // 47l：S2 在 ≈5393 结束、游玩屏 ≈6393 结算；`untilMs` 离它只有几百毫秒，停采样与读摘要在同一个页内任务里完成。
-  const { samples, brief } = await stopSamplerWithBrief(page)
+  const { samples: rawSamples, brief } = await stopSamplerWithBrief(page)
+  const samples = rawSamples as SampleWithTransitions[]
   const [r1, r2] = brief.sliders as [(typeof brief.sliders)[number], (typeof brief.sliders)[number]]
   info.annotations.push({ type: 'e7-transitions', description: JSON.stringify({ s1: r1.transitions, s2: r2.transitions }) })
 
@@ -630,27 +640,38 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   expect(release1, '前提：约 +800 脱手').toBeGreaterThan(s1.t + 700)
   expect(tick1, '前提：S1 的 tick 被追踪命中').toBeDefined()
   const tickT = tick1.judgedAtMs!
+  // 跟随圈动画的起点：官方 `FollowCircle.cs:39` 是 `BeginAbsoluteSequence(Math.Max(Time.Current, StartTime))`，本仓 `OsuPlayfieldRenderer.ts` 的 `followEventsOf` 同取 `max(切换时刻, StartTime)`。
+  // 追踪切换的时刻（press1）是 ruleset 处理这次按下那一帧的时刻，帧落在 s1.t 之前几毫秒时 press1 < s1.t，动画仍从 s1.t 起算；曲线要按这个时刻比。
+  // 65 号票 f：远端 / 负载下 `dt=10` 差 0.038、`dt=17` 差 0.039、`dt=21` 差 0.110，恰是「press1 早于 1500 的 2.6 / 2.9 / 8.4 ms × 此处曲线斜率」，不是「还没处理到」的一帧（那样的帧 alpha 是 0，差 ≥ 0.15）。
+  const pressFx = Math.max(press1, s1.t)
   let sawPulse = 0
   let phases = { before: 0, rise: 0, hold: 0, release: 0, after: 0 }
+  const unprocessed: { press: number[]; release: number[] } = { press: [], release: [] }
   for (const s of samples) {
     const f = followOf(s, 0)
     if (!f) continue
     const t = s.trackTimeMs
     if (t < s1.t - 5) {
       expect(f.visible, `t=${t.toFixed(0)}：滑条还没开始，跟随圈不画`).toBe(false)
-    } else if (t < press1 - 1) {
+    } else if (t < pressFx - 1) {
       // 跟随圈只在 `t >= 滑条开始时刻` 才画（`OsuPlayfieldRenderer.ts` 的 `showFollow`，`visible = showFollow`）；t 落在 [s1.t - 5, s1.t) 的帧里它没画，精灵的 alpha 是初值 1，
       // 不是状态机的值（暂停态读 s1.t - 1 得 visible=false、alpha=1，见 `47l` 报告）。没画的帧没有「alpha 0」可断言；画出来的帧（≥ s1.t、还没按下）照旧要求 alpha 0。
       if (f.visible) {
         expect(f.alpha, `t=${t.toFixed(0)}：还没抓取（按下之前），alpha 0`).toBeLessThanOrEqual(0.001)
         phases.before += 1
       }
-    } else if (t - press1 < 300 && t < tickT - 5) {
-      const dt = Math.max(0, t - press1)
+    } else if (t >= s1.t && t - pressFx < 300 && t < tickT - 5) {
+      const dt = Math.max(0, t - pressFx)
+      // 65（f）：这一帧开始时 ruleset 还没记下这次按下的样本，画的是「还没有这次按下」的一帧：追踪切换的时刻取输入时间戳，事件在这一帧的渲染之后才被处理时，样本的 trackTimeMs 已晚于它、画面却还没有它（alpha 0）。
+      // 这样的帧不拿去和曲线比，只记账（annotation `e7-unprocessed`）；已记下之后的样本照旧逐个比，容差、样本数下限都不变——渲染器没把已记下的按下画出来（拔线、晚一帧）仍然红。
+      if (!sampleHasTransition(s, 0, press1, true)) {
+        unprocessed.press.push(Math.round(dt))
+        continue
+      }
       expect(Math.abs(f.alpha - outQuint(dt / 300)), `按下后 dt=${dt.toFixed(0)}：alpha = OutQuint(dt/300)`).toBeLessThanOrEqual(0.03)
       expect(Math.abs(f.scale - (1 + (FOLLOW_AREA - 1) * outQuint(dt / 300))), `按下后 dt=${dt.toFixed(0)}：scale 1 → 2.4（OutQuint）`).toBeLessThanOrEqual(0.04)
       phases.rise += 1
-    } else if (t >= press1 + 300 && (t < tickT - 5 || t > tickT + 245) && t < release1) {
+    } else if (t >= pressFx + 300 && (t < tickT - 5 || t > tickT + 245) && t < release1) {
       expect(Math.abs(f.alpha - 1), `追踪中 t=${t.toFixed(0)}：alpha 1`).toBeLessThanOrEqual(0.02)
       expect(Math.abs(f.scale - FOLLOW_AREA), `追踪中 t=${t.toFixed(0)}：scale 2.4`).toBeLessThanOrEqual(0.02)
       phases.hold += 1
@@ -660,6 +681,11 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
       if (f.scale > FOLLOW_AREA + 0.04) sawPulse += 1
     } else if (t >= release1 && t - release1 < 150) {
       const dt = t - release1
+      // 同上：脱手段只拿已经记下这次脱手的样本。
+      if (!sampleHasTransition(s, 0, release1, false)) {
+        unprocessed.release.push(Math.round(dt))
+        continue
+      }
       expect(Math.abs(f.alpha - (1 - outQuint(dt / 150))), `脱手后 dt=${dt.toFixed(0)}：alpha 1 → 0（OutQuint 150）`).toBeLessThanOrEqual(0.04)
       expect(Math.abs(f.scale - (FOLLOW_AREA + FOLLOW_AREA * 0.2 * outQuint(dt / 150))), `脱手后 dt=${dt.toFixed(0)}：scale 2.4 → 2.88`).toBeLessThanOrEqual(0.05)
       phases.release += 1
@@ -669,6 +695,7 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
       phases.after += 1
     }
   }
+  info.annotations.push({ type: 'e7-unprocessed', description: `press（按下后 dt，ms，这一帧开始时还没记下按下）=${JSON.stringify(unprocessed.press)} release（脱手后 dt）=${JSON.stringify(unprocessed.release)} phases=${JSON.stringify(phases)}` })
   expect(phases.before + phases.rise, '读到过按下前后的样本').toBeGreaterThanOrEqual(3)
   expect(phases.hold, '读到过追踪中的稳态样本').toBeGreaterThanOrEqual(5)
   expect(phases.release, '读到过脱手过渡样本').toBeGreaterThanOrEqual(2)
