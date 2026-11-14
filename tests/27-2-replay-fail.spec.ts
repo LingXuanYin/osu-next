@@ -398,6 +398,7 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
   let worstRatio = 0
   let worstQuanta = 0
   let worstIndex = -1
+  const quantaList: number[] = []
   let maxRes = 0
   let maxTol = 0
   for (const [i, s] of swept.entries()) {
@@ -412,6 +413,7 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
     // 「相当于几个量子」：扣掉分段线性插值的 2 Hz 之后，剩下的偏差等于斜率 × 几个量子（斜率为 0 而仍有偏差时记无穷大）。
     const over = Math.max(0, res - REPLAY_LOWPASS_TOLERANCE_HZ)
     const quanta = over === 0 ? 0 : slope > 0 ? over / (slope * quantum) : Number.POSITIVE_INFINITY
+    quantaList.push(quanta)
     if (res / tol > worstRatio) worstIndex = i
     worstRatio = Math.max(worstRatio, res / tol)
     worstQuanta = Math.max(worstQuanta, quanta)
@@ -443,6 +445,19 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
   })
   // 机器可读的一份：每次运行的最坏偏差折合成几个量子（`--repeat-each` 时逐次读 JSON 的 annotations）。
   test.info().annotations.push({ type: 'worst-quanta', description: worstQuanta.toFixed(4) })
+  // 诊断（不进断言）：最坏读数在第几个样本、前后 AudioContext 时刻的台阶（音频线程按设备回调成批渲染，ctx 时刻一次跳几个量子），以及超过 1 / 2 个量子的样本数。
+  const ctxStepMs = (i: number): string => {
+    const at = (j: number): number => swept[j]!.ctxTimeSec as number
+    let before = i
+    while (before > 0 && at(before) === at(i)) before--
+    let after = i
+    while (after < swept.length - 1 && at(after) === at(i)) after++
+    return `${before < i ? ((at(i) - at(before)) * 1000).toFixed(2) : 'n/a'}/${after > i ? ((at(after) - at(i)) * 1000).toFixed(2) : 'n/a'}`
+  }
+  test.info().annotations.push({
+    type: 'worst-at',
+    description: `index=${worstIndex}/${swept.length}；ctx 台阶（前/后，ms）=${worstIndex < 0 ? 'n/a' : ctxStepMs(worstIndex)}；第一个样本 ${quantaList[0]?.toFixed(3)} 个量子；> 1 个量子的样本 ${quantaList.filter((q) => q > 1).length}，> 2 个 ${quantaList.filter((q) => q > 2).length}，> ${REPLAY_LOWPASS_QUANTA} 个 ${quantaList.filter((q) => q > REPLAY_LOWPASS_QUANTA).length}`,
+  })
   expect(worstRatio, `每个读数都在容差之内（最坏比值 ≤ 1；最坏偏差相当于 ${worstQuanta.toFixed(3)} 个量子，上限 K = ${REPLAY_LOWPASS_QUANTA}，不再放宽——超出就把下面的序列交回另开票）\n${surrounding}`).toBeLessThanOrEqual(1)
   expect(Math.abs(slopeLog + k), `音轨对数斜率 ${slopeLog.toFixed(4)} 应约为 −k = ${(-k).toFixed(4)}（基准速率 ${baseRate}，T = ${totalOffsetMs} ms）`).toBeLessThan(0.02 * k)
   expect(mEnd, '音轨频率被拉向 0').toBeLessThan(0.1)
