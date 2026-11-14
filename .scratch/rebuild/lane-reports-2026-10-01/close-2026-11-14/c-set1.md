@@ -1,6 +1,6 @@
 # 收尾批次 c-set1（2026-11-14）
 
-分支 `impl/c-set1`，基于集成分支 `rebuild/lanes-2026-10-01`（开工时 9fd43737，交付前并入 <pruned>）。证据在同名子目录 `c-set1/`。
+分支 `impl/c-set1`，基于集成分支 `rebuild/lanes-2026-10-01`（开工时 9fd43737，交付前并入 <pruned>，交付时再并入 d4258ebc）。证据在同名子目录 `c-set1/`。
 
 | 票 | 处置 | 先红用例 |
 | --- | --- | --- |
@@ -57,7 +57,14 @@
   - :975（成绩卡焦点环）：基线副本上同样红过一次（`c-set1/49y-baseline-46a.txt`，`page.screenshot` 30 s 超时），另一次整份 46a 在基线上 24/24 过（`c-set1/49y-baseline-46a-full.txt`）⇒ 两边都是间歇。
   - :393（选歌页焦点环）：本分支单跑 ×3 是 2 过 1 红（`c-set1/49y-46a-393-branch-x3.txt`），基线 2/2 过。红的那次 trace：48 次 Tab 共 5.6 s，之后对 `sort-direction` 的 `evaluate` 挂了 20 多 s 直到超时，而失败现场的页面快照里「升序」按钮在（`error-context.md`）⇒ 是页面主线程卡住，不是元素没了。这条用例全程在选歌页、不打开设置抽屉；本票改的三个组件只在抽屉里挂载，`app.css` 与 `Dropdown.svelte` 只改了注释，选歌页的 DOM 与样式与基线逐字节相同。判为间歇（与本票无关），样本小，请远端全量时留意这条。
 
-32c（B 见上）、32d、32f、46c、46i、09b、20b、32b、32e、33a、33c、38f、39c-skin-manage、44a、44e、46d2b、05b-overlay-gating 全过。`npm run check` 退出 0（9043/9043，末 20 行 `c-set1/check-tail20.txt`，提交后的树上又跑一遍同样退出 0）。
+32c（B 见上）、32d、32f、46c、46i、09b、20b、32b、32e、33a、33c、38f、39c-skin-manage、44a、44e、46d2b、05b-overlay-gating 全过。
+
+### 交付前并入 d4258ebc 之后
+
+- 集成分支并入 c-ss1、c-taiko 两段（合并提交 2b892da7），无冲突；并进来的源码都不在本票的文件里（`git diff --stat 664b5363 HEAD -- src/app.css src/settings src/shell/Dropdown.svelte` 为空）。
+- `npm run check` 退出 0，9091/9091（末 20 行 `c-set1/check-tail20.txt`）。
+- 重建后跑本段 spec（49y、32f、32c、32d、32e、46c、46i，75 条；`c-set1/49y-post-merge-0458e8b5.txt`）：74 过、1 红，红的还是 32c B，位置与上一轮一样是 [2/75]（全新构建后第一个浏览器的第二条用例）。
+- 32c B 的定性：失败 trace 里，同一条用例在打开抽屉之前点主菜单「开始」按钮就用了 1259 ms，点工具栏「设置」1255 ms，第一次轮询光定位 `.settings-overlay` 就 632 ms。整页在冷启动时被拖慢，第一次读 `getAnimations()` 时 600 ms 的进场已经走完，列表为空。本票没有给抽屉挂载加任何脚本工作：`Dropdown` 的宽度探针只在展开菜单时读（`Dropdown.svelte:192`、`:141`），探针元素传不传 `unit` 都在。用例本身要在 600 ms 窗口里取样，负载一重就会漏，这是用例的写法问题，不是本票的回归（见范围外 2）。合并后的同一构建上单跑 32c 整份：25/25 过（`c-set1/49y-post-merge-32c-rerun.txt`）。
 
 ### impeccable
 
@@ -81,3 +88,4 @@
 ### 范围外发现
 
 1. 音量浮层不随外层缩放：`src/shell/VolumeOverlay.svelte:271`（`width: 300px`）、`:279-280`、`:287`（`--vm-size: 125px`）、`:199`（逐条 `{meter.size}px`）都是固定 px。官方 `VolumeOverlay` 与设置面板挂在同一个 `leftFloatingOverlayContent`（`OsuGame.cs:1195`），在外层 `ScalingContainer(Everything)` 里，应同样 × s1。现象：390×844 下三个音量圈约占屏宽 2/3，盖住设置抽屉（第 1 轮截图 `r1-390x844-1-top.png`）。
+2. `tests/32c-settings-drawer.spec.ts:149`（B 时序）要在抽屉 600 ms 的进场里用 `expect.poll` 读到 `getAnimations()`；页面主线程一忙（冷启动、别的槽位在构建），第一次取样就晚于进场结束，读到空列表。本段两次整批回归都红在这条（都在 [2/75]），单跑都过。可以改成在点击之前用 `page.evaluate` 包一层 `Element.prototype.animate`（Svelte 5 的 css 过渡走它），记下抽屉那次调用传入的 `duration`，就不依赖取样时机了。
