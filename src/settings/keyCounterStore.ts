@@ -10,23 +10,55 @@
 /** 第二个参数是此刻按住的动作集合（07b：Argon 按键计数器的按下态）。 */
 export type KeyCounterListener = (counts: ReadonlyMap<string, number>, held: ReadonlySet<string>) => void
 
+/** 48l：一次按下或松开，带它的谱面时刻（回放帧的时刻）。`rewindTo` 按它撤回。 */
+interface KeyCounterEntry {
+  readonly timeMs: number
+  readonly actionId: string
+  readonly pressed: boolean
+}
+
 export class KeyCounterStore {
   private readonly counts = new Map<string, number>()
   private readonly held = new Set<string>()
   private readonly listeners = new Set<KeyCounterListener>()
+  /** 48l：这一局记过的按下与松开，按发生顺序。不带时刻记下的（缺省 −∞）永远不会被 `rewindTo` 撤回。 */
+  private entries: KeyCounterEntry[] = []
 
   /** 记一次某个动作被按下。同一次判定如果被多个物理键同时命中导致 `matchActions` 返回同一个
    *  动作两次，调用方应该已经去重（`matchActions` 本身对同一动作只推入一次，见 `keybinds.ts`
-   *  `break` 注释），这里不做二次去重。 */
-  press(actionId: string): void {
+   *  `break` 注释），这里不做二次去重。`timeMs`（48l）是这次按下的谱面时刻，供往回 seek 时撤回。 */
+  press(actionId: string, timeMs = Number.NEGATIVE_INFINITY): void {
     this.counts.set(actionId, (this.counts.get(actionId) ?? 0) + 1)
     this.held.add(actionId)
+    this.entries.push({ timeMs, actionId, pressed: true })
     this.notify()
   }
 
   /** 07b：记一次某个动作被松开（官方 `KeyCounter.Deactivate`）；没按住的松开不通知。不改计数。 */
-  release(actionId: string): void {
-    if (this.held.delete(actionId)) this.notify()
+  release(actionId: string, timeMs = Number.NEGATIVE_INFINITY): void {
+    if (!this.held.delete(actionId)) return
+    this.entries.push({ timeMs, actionId, pressed: false })
+    this.notify()
+  }
+
+  /** 48l：回放往回 seek 到 `timeMs`。官方计数触发器（`InputTrigger.cs:52-68`）只在正向播放时对按下 +1、只在反向播放时对松开 −1，
+   *  帧稳定时钟倒着经过落点之后的帧，于是落点之后的按下全部撤回：计数 = 时刻 ≤ `timeMs` 的按下次数，按住集合 = 到那一刻为止最后一次是按下的动作。
+   *  时刻等于 `timeMs` 的算在内（回放游标 `ReplayPlayer.seekTo` 同样把它们当已经喂过，之后不会再喂）。没有要撤的就什么都不做。 */
+  rewindTo(timeMs: number): void {
+    const kept = this.entries.filter((e) => e.timeMs <= timeMs)
+    if (kept.length === this.entries.length) return
+    this.entries = kept
+    this.counts.clear()
+    this.held.clear()
+    for (const e of kept) {
+      if (e.pressed) {
+        this.counts.set(e.actionId, (this.counts.get(e.actionId) ?? 0) + 1)
+        this.held.add(e.actionId)
+      } else {
+        this.held.delete(e.actionId)
+      }
+    }
+    this.notify()
   }
 
   getHeld(): ReadonlySet<string> {
@@ -45,6 +77,7 @@ export class KeyCounterStore {
   reset(): void {
     this.counts.clear()
     this.held.clear()
+    this.entries = []
     this.notify()
   }
 
