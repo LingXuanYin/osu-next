@@ -101,6 +101,11 @@ async function readStates(page: Page): Promise<StateLogEntry[]> {
   return page.evaluate(() => (window as unknown as { __48aStates?: StateLogEntry[] }).__48aStates ?? [])
 }
 
+/** 日志里出现过的状态，去掉 `finished`：进 `finished` 的同一拍 App 就换成结算页、游玩屏卸载，这一格常常来不及写进 DOM（37c 同样只断言没有 `resultsPending`）。 */
+async function statesBeforeResults(page: Page): Promise<string[]> {
+  return (await readStates(page)).map((s) => s.state).filter((s) => s !== 'finished')
+}
+
 /** 尾声按钮挂出（计分完成、故事板还在放），状态仍是 playing。 */
 async function waitOutroWaiting(page: Page): Promise<void> {
   await expect
@@ -123,11 +128,11 @@ test('实况等尾声时按 Esc：直接进结算页（不经 resultsPending）�
   await logPlayStates(page)
   await waitOutroWaiting(page)
 
+  const tEsc = await trackTime(page)
+  expect(tEsc, `按 Esc 时远早于故事板结束点 ${OUTRO_LATEST_MS}（结算页 3 s 内出现就不可能是等尾声放完）`).toBeLessThan(OUTRO_LATEST_MS - 3500)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 3000 })
-  const states = await readStates(page)
-  expect(states.map((s) => s.state), '直接 finished：不暂停、不排 1000 ms 延迟').toEqual(['playing', 'finished'])
-  expect(states[states.length - 1]!.t, `进结算页时远早于故事板结束点 ${OUTRO_LATEST_MS}`).toBeLessThan(OUTRO_LATEST_MS - 500)
+  expect(await statesBeforeResults(page), '直接结算：不暂停（paused）、不排 1000 ms 延迟（resultsPending）').toEqual(['playing'])
   await expect(page.getByTestId('pause-menu')).toHaveCount(0)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
@@ -150,9 +155,9 @@ test('实况等尾声时失焦、页面隐藏：不暂停，尾声放完照常�
   await expect(page.getByTestId('pause-menu')).toHaveCount(0)
 
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 12_000 })
-  const states = await readStates(page)
-  expect(states.map((s) => s.state)).toEqual(['playing', 'resultsPending', 'finished'])
-  expect(states[1]!.t, '尾声放完才排结算').toBeGreaterThanOrEqual(OUTRO_LATEST_MS - 100)
+  expect(await statesBeforeResults(page), '一直在 playing，尾声放完才排结算').toEqual(['playing', 'resultsPending'])
+  const pending = (await readStates(page)).find((s) => s.state === 'resultsPending')!
+  expect(pending.t, '尾声放完才排结算').toBeGreaterThanOrEqual(OUTRO_LATEST_MS - 100)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
@@ -167,10 +172,10 @@ test('Autoplay 观看等尾声时按 Esc：进结算页，不是退回选歌页'
   await logPlayStates(page)
   await waitOutroWaiting(page)
 
+  expect(await trackTime(page)).toBeLessThan(OUTRO_LATEST_MS - 3500)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 3000 })
   await expect(page.getByTestId('song-select')).toHaveCount(0)
-  const states = await readStates(page)
-  expect(states.map((s) => s.state)).toEqual(['playing', 'finished'])
+  expect(await statesBeforeResults(page), '直接结算，不排 1000 ms 延迟').toEqual(['playing'])
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
