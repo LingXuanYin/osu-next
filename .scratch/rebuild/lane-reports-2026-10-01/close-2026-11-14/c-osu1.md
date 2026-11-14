@@ -2,6 +2,12 @@
 
 分支 `impl/c-osu1`：从 `<pruned>` 起，交付前两次并入集成分支（`5e7b5ec7`、`76942f99`）。证据在同名子目录 `c-osu1/`。
 
+交付后，协调方裁定把两条范围外发现在本分支一并做掉：
+- `8cf97b44`（47v）：autoplay 转盘照官方先除以 mod 速率；
+- `1ded944d`（51 R3 P1-43）：24c-blocked 闪红断言的测试竞态。
+
+之后再并入集成分支 `0b448066`（合并提交 `d694fb72`）。合并后 check 9104/9104，本机 18 个 spec 105/105 通过。详见文末「交付后追加」。
+
 | 票 | 处置 | 先红用例 |
 | --- | --- | --- |
 | 47v | 做了（`24219eb7`） | `OsuRuleset.spinnerRate.test.mts`「DT（1.5）下同一条光标轨迹的旋转量是无 mod 的 1.5 倍…」：期望 2700，实际 1800 |
@@ -99,6 +105,7 @@ DT 局里，光标按谱面时间匀速转（每谱面 ms 1.5°）。改前 RPM 
 ## 受影响的 spec 面（给 leader 的全量回归）
 
 - 47v：osu! 转盘在游玩速率不为 1 时的一切（DT / HT / NC / DC / WU / WD / AS 加转盘）。现在没有 spec 覆盖这一面：`git grep` 了 tests/ 里带速率 mod 的 spec 与带转盘的 spec，交集为空。速率为 1 时乘法是恒等，存量转盘 spec 不受影响（`17f-osu-argon-spinner`、`39f-legacy-spinner`、`22g-automation-mods`、`gameplay-hitsound-loops` 的转盘段、`gameplay-osu-slider-spinner-pooling`、`gameplay-real-input` 的转盘段、`24c-interleave` 的 SG 转盘段）。
+- 47v 后续（`8cf97b44`）：autoplay 观看与 AP 下、带速率 mod 的转盘。新加的 `22g-automation-mods:273` 覆盖 AT + HT；AP 的 `24b-challenge-mods` 与逐帧时刻表的 `27-3-watch-controls` 也会走到改过的代码。
 - 54 小节线：mania / taiko 的小节线（`20b-mania-pooling`、`20b-mania-scroll-settings`、`20j-mania-argon`、`39k-mania-legacy-stage`、`18b-taiko-hit-effects`、`21e-fail-visuals`、`24d-clock-interpolation`）。这些夹具都是整数拍长、整数红线时刻，输出不变。
 - 54 滑条：凡是在滑条开始前就按住、光标落在头附近的 osu! 用例，跟随态的切换时刻（`trackingTransitions`）现在会落在开始之前，开始时刻改按扩展半径判；跟随圈动画、FL 压暗、循环音都有开始时刻门，可见时序不变。重点：`17b-osu-play-feedback` E7、`39m-osu-legacy-feedback` 跟随圈、`24e-slider-head-key-rule`、`gameplay-hitsound-loops`、`22h4-flashlight` E2c dim、`24c-*` / `24e-replay-fidelity`（回放保真）、`gameplay-osu-slider-spinner-pooling`。
 
@@ -113,3 +120,43 @@ DT 局里，光标按谱面时间匀速转（每谱面 ms 1.5°）。改前 RPM 
    - 本机 32 Hz 帧下，改前 / 改后加起来红过 15 次（`c-osu1/ab-*.txt`、`c-osu1/e2e-run*.txt`、`c-osu1/race-*.txt`），与 ruleset 无关。
    - 修法：seek 之后先等一帧（`tests/helpers/gameplayReady.ts:153` 的 `waitForNextRenderFrame`）再按键。已经验证过：只加这一行的副本（`c-osu1/race-frame-wait.tmp.spec.ts.txt`）在改前、改后两个构建上各 8/8 通过。产品侧另有一个小差异：官方 `InputBlockingMod.cs:84` 的 `FlashColour` 不会因为 seek 被清，本仓在 seek 的同一帧里被拦下的按下不闪。
    - 这张 spec 来自 51 R3 / P1-43，不在本段范围。
+
+上面两条，协调方已裁定在本分支一并做掉，见下一节。
+
+## 交付后追加：两条范围外发现（协调方裁定）
+
+### 1. autoplay 转盘照官方先除以 mod 速率（`8cf97b44`，归 47v）
+
+- 改动：
+  - `src/replay/autoplay/osu.ts`：转盘每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度。照官方 `OsuAutoGenerator.cs:361-373` 的 `ApplyModsToTimeDelta(previousFrame, nextFrame)`，即 `OsuAutoGeneratorBase.cs:58-66`（谱面时间差逐个除以 `IApplicableToRate.ApplyToRate(startTime)`）。ruleset 计入时再乘回速率，所以计入量恒为每谱面 ms 3°，与速率无关。墙钟转速仍是 500 rpm，不改成官方的 0.05 rad/ms，现有夹具因此一条不变。
+  - 生成器新增 `rateAt` 参数，不传就是 1。分发点 `generateAutoplayFrames` 只把它交给 osu!：官方四个模式的自动生成器里只有 osu! 的读速率（`git grep ApplyModsTo -- *AutoGenerator*.cs`）。
+  - `Gameplay.svelte`：新增 `modRateAt(rateMode)`，即官方 `ApplyToRate(time)` 的连乘。恒定与 WU / WD 按时刻取；AS 取初值，因为官方 `ModAdaptiveSpeed.cs:160` 的 `ApplyToRate` 就是 `rate × InitialRate`。观看 autoplay（`armRulesetForRun`）与 AP（`setUpAutopilotMod`）两处生成帧时都传入；官方 `OsuModAutopilot.cs:68` 生成帧时也带 `drawableRuleset.Mods`。逐帧时刻表 `buildWatchStepFrameTimes` 原先就地写着同一个三分支表达式，改为共用这一份，行为不变。
+  - `tests/helpers/input25e.ts`：`mapOsz25e` 加可选 `od`，缺省 5，现有调用方不变。
+- 先红（`c-osu1/followup-47v-autoplay-red.txt`）：
+  - 单测 `src/replay/autoplay/osu.test.mts`，夹具是 OD 10、3 秒的转盘。按官方 `Spinner.cs:66-77`，SpinsRequired 为 11，bonus 为 8 个。
+    - 「HT / DC / WD 吃满 8 个 bonus」：改前 HT 只吃到 5 个。
+    - 「DT 下整圈数与无 mod 相同」：改前 37 ≠ 24。
+  - 端到端 `tests/22g-automation-mods.spec.ts:273`「AT + HT 吃满 8 个 bonus」：用只改了生成器、游玩屏还没接线的构建跑，`hit` 为 5/8。
+- 改后（`c-osu1/followup-47v-autoplay-green.txt`）：
+  - 单测 7/7；调用生成器的 11 个单测文件共 113 条全部通过。
+  - 接线后 AT + HT 端到端 ×4 通过。
+- `Gameplay.svelte` 只改了 `<script>`。impeccable `detect --json` 改前、改后都是 `[]`（`c-osu1/followup-impeccable-Gameplay.json`）。
+- 可见后果：慢速 mod 下 autoplay 的光标转得比以前快，墙钟转速恒为 500 rpm；DT 下转得比 47v 之后慢，与官方一致。这里没有可调的视觉参数，没有另做截图轮。
+
+### 2. 24c-blocked 闪红断言的测试竞态（`1ded944d`，只改测试）
+
+- `tests/24c-blocked-press-held-state.spec.ts`：seek 之后先 `waitForNextRenderFrame`，再按被拦的键。
+- 本机 `--repeat-each 4` 下 SG / AL 8/8 通过（同在 `c-osu1/followup-47v-autoplay-green.txt` 第 3 节）。改前同一条红过 15 次，见上一节。
+- 产品侧的差异没有改：官方 `InputBlockingMod.cs:84` 的闪红不会因为 seek 被清，本仓在 seek 同一帧被拦下的按下不闪红。协调方已另开 66 号票。
+
+### 并入 `0b448066` 之后
+
+- `npm run check` 退出 0，单测 9104/9104（`c-osu1/followup-check-tail20.txt`）。
+- 本机 e2e（`--gpu`，`c-osu1/followup-e2e-run3.txt`）：105/105 通过。范围是 18 个 spec：
+  - 前两遍的 14 个；
+  - 加上 AP 的 `24b-challenge-mods`；
+  - autoplay / 回放按键反馈的 `25e-playback-input-feedback`；
+  - 逐帧时刻表的 `27-3-watch-controls`；
+  - 回放失败的 `27-2-replay-fail`。
+- 前两遍出过红的 `17b` E6、`24c-replay-fidelity` R1、`24c-blocked` SG / AL，这一遍都通过。
+- 命令：`node tools/local/e2e.mjs c-osu1 42650 --gpu --trace off --global-timeout 5400000 --reporter=line <18 个 spec>`。
