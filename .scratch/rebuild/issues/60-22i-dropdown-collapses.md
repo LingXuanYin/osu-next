@@ -1,6 +1,6 @@
 # 60：22i「定制区下拉」偶发红：下拉点开后很快自己收回
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌 / 共享控件
 **来源**：收尾批次段 c-ss1（2026-11-14）实现方回报
@@ -62,3 +62,5 @@
 - 改共用下拉的收起规则（比如改成菜单跟着触发器重排）：那是 46i 的设计，要改另开票。
 - 在定制区里只点复选框、滑条、文本框的其余 spec（22j、23c、33c、44c、44f、49e）：它们不经过下拉。
 - 定制区长高动画本身。
+
+- 2026-11-15 leader 关票：并入集成分支 `87aab217`。expandCustomisation 挪进 tests/helpers/songSelect43d.ts，22i / 22f 共用，返回前等内容区动画（占位动画与主动画两批）走完；先红：新增 22i「定制区长高中点下拉」，CDP 把时间线放慢到 0.1，旧辅助远端 ×3 全红。收起原因实测是长高期间 .ss-customise-content 滚动（brief 推断是内层 .ss-customise-scroll，同属祖先滚动）。src/ 零改动。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins6.md`。范围外：43m-c E1 远端多数红开成 93；队列 推送失败静默跑到别的提交，leader 已在 <remote-runner> 尾部改为对照请求的提交（exit 5）。
