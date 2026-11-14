@@ -1,6 +1,6 @@
 # 47h：过渡屏共用 helper dismissNotifications 点关闭后有竞态（count -1）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：（16e）共用 helper loader16b.ts dismissNotifications 点关闭后有竞态（count -1）（收尾批量开票 2026-11-13，leader roster）
@@ -51,3 +51,5 @@
 **Out of scope:**
 - tests/helpers/songSelect43v.ts 的同名函数
 - 两份同名 helper 的合并
+
+- 2026-11-15 leader 关票：并入集成分支 `ce605eb0`。dismissNotifications 改为点击前读数、点后等数量变少或首卡离开进行中（进度卡点 × 是请求取消）；先红：2 条普通通知时旧实现 ×5 每次抛错，新实现 ×5 188–599 ms 清空。签名不变。报告同 c-ins2.md。
