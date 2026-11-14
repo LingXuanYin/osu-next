@@ -79,6 +79,25 @@ export function isBreakTimeFor(breaks: readonly BreakPeriodLike[], trackMs: numb
   return isBreakTimeAt(breaks, trackMs) || trackMs < context.gameplayStartMs || context.scoreCompleted
 }
 
+export interface PauseCooldownInput {
+  /** 本地游玩状态（`deriveLocalPlayingState` 的结果）。 */
+  readonly localPlayingState: LocalUserPlayingState
+  readonly trackTimeMs: number
+  /** 上一次成功暂停时的谱面时间；没暂停过为 `-Infinity`（官方 `lastPauseActionTime` 没有值）。 */
+  readonly lastPauseTrackTimeMs: number
+  /** 官方 `PauseCooldownDuration`（1000 ms）。 */
+  readonly cooldownMs: number
+}
+
+/**
+ * 官方 `Player.PauseCooldownActive`（`Player.cs:1046-1047`）：
+ *   `PlayingState.Value == Playing && lastPauseActionTime.HasValue && GameplayClockContainer.CurrentTime < lastPauseActionTime + PauseCooldownDuration`。
+ * 只在本地游玩状态为 playing 时冷却：间奏、开场之前、计分完成、暂停 / 恢复确认门（都是 break）与不在游玩（观看、失败等）都可以立刻再暂停。
+ */
+export function isPauseCooldownActive(input: PauseCooldownInput): boolean {
+  return input.localPlayingState === 'playing' && input.trackTimeMs < input.lastPauseTrackTimeMs + input.cooldownMs
+}
+
 export function deriveLocalPlayingState(input: DeriveLocalPlayingStateInput): LocalUserPlayingState {
   const { playState, isWatching, breaks, trackTimeMs, gameplayStartMs, scoreCompleted } = input
   if (isWatching) return 'notPlaying' // LocalUserPlayingState.cs 文档注释

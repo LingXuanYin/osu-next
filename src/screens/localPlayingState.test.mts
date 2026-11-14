@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveLocalPlayingState, isBreakTimeAt, isBreakTimeFor, type DeriveLocalPlayingStateInput } from './localPlayingState.ts'
+import { deriveLocalPlayingState, isBreakTimeAt, isBreakTimeFor, isPauseCooldownActive, type DeriveLocalPlayingStateInput } from './localPlayingState.ts'
 
 /** 基线：游玩中、没有间奏、开场时刻 0（不会触发「开场之前」）、计分未完成、谱面时间 1000。各用例只改要考的那一两项。 */
 const base: DeriveLocalPlayingStateInput = {
@@ -129,4 +129,23 @@ test('isBreakTimeFor：间奏末尾闭区间沿用 isBreakTimeAt（2675 仍算�
   const breaks = [{ startTime: 1000, endTime: 3000 }]
   assert.equal(isBreakTimeFor(breaks, 2675, { gameplayStartMs: 0, scoreCompleted: false }), true)
   assert.equal(isBreakTimeFor(breaks, 2676, { gameplayStartMs: 0, scoreCompleted: false }), false)
+})
+
+// 70：暂停冷却只在本地游玩状态为 playing 时生效（官方 `Player.cs:1046-1047` 的 `PauseCooldownActive`）。
+const cooldown = { lastPauseTrackTimeMs: 5000, cooldownMs: 1000 } as const
+
+test('70：playing 状态下，距上次暂停不足 1000 ms 谱面时间被冷却挡住；满 1000 ms 起放行（严格小于）', () => {
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'playing', trackTimeMs: 5000 }), true)
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'playing', trackTimeMs: 5999 }), true)
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'playing', trackTimeMs: 6000 }), false)
+})
+
+test('70：break 状态（间奏、开场之前、计分完成、暂停 / 恢复确认门）里不冷却，立刻可以再暂停', () => {
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'break', trackTimeMs: 5000 }), false)
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'break', trackTimeMs: 5500 }), false)
+})
+
+test('70：notPlaying 状态不冷却；从没暂停过（-Infinity）也不冷却', () => {
+  assert.equal(isPauseCooldownActive({ ...cooldown, localPlayingState: 'notPlaying', trackTimeMs: 5500 }), false)
+  assert.equal(isPauseCooldownActive({ localPlayingState: 'playing', trackTimeMs: 0, lastPauseTrackTimeMs: -Infinity, cooldownMs: 1000 }), false)
 })
