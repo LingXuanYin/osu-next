@@ -184,7 +184,7 @@ test('T2 同一处文字连续两次拖动都转到期望的角度，在 img 与
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // T2b 真实的背景图：选歌页背景与集合面板背景是 `<img>`，在它们上面按下拖动，旋转正常
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('T2b 带背景图的谱面：在选歌页背景图所在位置按下拖动，旋转正常', async ({ page }) => {
+test('T2b 带背景图的谱面：在选歌页背景图所在位置按下拖动，旋转正常（回归保险：背景图层 pointer-events: none，改前也绿）', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await installPointerCancelCounter(page)
@@ -208,11 +208,12 @@ test('T4 选歌页搜索框里可以拖选、可以输入', async ({ page }) => 
   await page.keyboard.type('abcdefghij')
   await expect(search).toHaveValue('abcdefghij')
 
-  // 鼠标从框的右部拖到左部：选区在输入框里，非空。
+  // 鼠标从文字起点附近拖向右：选区在输入框里，非空。（`type=search` 的右端有浏览器自带的清除钮，不从右端起拖。）
   const box = (await search.boundingBox())!
-  await page.mouse.move(box.x + box.width - 12, box.y + box.height / 2)
+  const textLeft = await search.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).borderLeftWidth))
+  await page.mouse.move(box.x + textLeft + 2, box.y + box.height / 2)
   await page.mouse.down()
-  await page.mouse.move(box.x + 6, box.y + box.height / 2, { steps: 8 })
+  await page.mouse.move(box.x + textLeft + 42, box.y + box.height / 2, { steps: 8 })
   await page.mouse.up()
   const picked = await search.evaluate((el) => {
     const input = el as HTMLInputElement
