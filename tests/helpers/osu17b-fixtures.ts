@@ -470,10 +470,26 @@ export async function readRuleset(page: Page): Promise<RulesetBrief> {
   return reading.brief
 }
 
-/** 页内 rAF 逐帧采样：每帧把 `__owOsuFeedback()` 的读数收进数组（读数里自带渲染器收到的 trackTimeMs）。 */
-export async function startSampler(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __ow17bSamples?: unknown[]; __ow17bStop?: () => void; __owOsuFeedback?: () => unknown }
+/** `startSampler(page, { recordRejected: true })` 的样本：读数加上「采样这一帧开始时，ruleset 的 `rejectedPresses` 里已有的按下的谱面时刻」。 */
+export type SampleWithRejected = OsuFeedbackSnapshot & { readonly rejectedTimesMs: readonly number[] }
+
+/**
+ * 页内 rAF 逐帧采样：每帧把 `__owOsuFeedback()` 的读数收进数组（读数里自带渲染器收到的 trackTimeMs）。
+ *
+ * `recordRejected`（55 号票 c）：每个样本再记下「这一帧开始时 ruleset 的 `rejectedPresses` 里已有哪些按下」（它们的 `timeMs`，字段 `rejectedTimesMs`）。
+ * 渲染器每帧开头按同一份 `rejectedPresses` 建索引（`OsuPlayfieldRenderer.indexRejectedPresses`）再画摇晃，所以「这一帧开始时已在记录里」= 这一帧画的是处理过这次按下之后的样子；
+ * 反过来，按下的时间戳比帧时刻早、但事件在这一帧的渲染之后才被处理时，样本的 `trackTimeMs` 已经晚于按下、画面却还没有它——只比已处理之后的样本，这样的帧就不会被拿去和曲线比。
+ * 记录在 rAF 回调里读（此刻 ruleset 与同一帧的渲染读到的是同一份，rAF 回调之间不会插进输入事件），读数留到随后的宏任务里取：
+ * 无论采样回调排在游戏渲染回调之前还是之后，此时 `__owOsuFeedback()` 读到的都是这一帧的渲染结果，不会出现「记录比画面新」。
+ */
+export async function startSampler(page: Page, opts: { readonly recordRejected?: boolean } = {}): Promise<void> {
+  await page.evaluate((recordRejected) => {
+    const w = window as unknown as {
+      __ow17bSamples?: unknown[]
+      __ow17bStop?: () => void
+      __owOsuFeedback?: () => unknown
+      __owGameplayRuleset?: () => { rejectedPresses: ReadonlyArray<{ timeMs: number }> } | null
+    }
     w.__ow17bSamples = []
     let stop = false
     w.__ow17bStop = () => {
@@ -481,12 +497,23 @@ export async function startSampler(page: Page): Promise<void> {
     }
     const tick = (): void => {
       if (stop) return
-      const snap = w.__owOsuFeedback?.()
-      if (snap) w.__ow17bSamples!.push(snap)
+      if (recordRejected) {
+        const rejected = w.__owGameplayRuleset?.()?.rejectedPresses.map((p) => p.timeMs) ?? []
+        setTimeout(() => {
+          const snap = w.__owOsuFeedback?.() as Record<string, unknown> | undefined
+          if (snap) {
+            snap.rejectedTimesMs = rejected
+            w.__ow17bSamples!.push(snap)
+          }
+        }, 0)
+      } else {
+        const snap = w.__owOsuFeedback?.()
+        if (snap) w.__ow17bSamples!.push(snap)
+      }
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-  })
+  }, opts.recordRejected === true)
 }
 
 export async function stopSampler(page: Page): Promise<OsuFeedbackSnapshot[]> {

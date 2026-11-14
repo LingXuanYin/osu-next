@@ -50,7 +50,6 @@ import {
   officialTickMissDot,
   outQuint,
   pressKeyInPageAt,
-  pressZAt,
   readFeedback,
   readFeedbackAt,
   readRuleset,
@@ -61,6 +60,7 @@ import {
   stopSampler,
   stopSamplerWithBrief,
   type OsuFeedbackSnapshot,
+  type SampleWithRejected,
 } from './helpers/osu17b-fixtures'
 
 const SCALE_CS5 = hitObjectScale(5)
@@ -72,29 +72,33 @@ const SCALE_CS5 = hitObjectScale(5)
 test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 ms 内走官方四段（振幅 8 × Scale）；滑条头被拒时滑条身体一起摇', async ({ page }, info) => {
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, shakeOsz(), '17b-shake')
-  await startSampler(page)
+  await startSampler(page, { recordRejected: true }) // 55（c）：每个样本带「这一帧开始时哪些按下已被 ruleset 记下」
   const moveTo = async (x: number, y: number): Promise<void> => {
     const p = toClient(x, y)
     await page.mouse.move(p.x, p.y)
   }
 
-  // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回。
+  // 按键在页内到点派发（`pressKeyInPageAt`，超出量在派发的同一个任务里读）：旧写法 `pressZAt` 的「等时刻 → keyboard.press → 读时刻」要过三次协议往返，远端 / 16 个忙等进程下第一下（900）
+  // 晚到 A 的 miss 窗（1149.5）之后，A 已判、B 不再被 note lock 挡，第一条记录变成 `tooEarly`，前提断言红（本机负载配方 5 次里 1 次）。超出量上限 100：三下各自的窗口都容得下（见下）。
+  const pressAt = (atMs: number): Promise<void> => pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 })
+  // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回（A 在 1149.5 之前一直没判，超出量 ≤ 100 时按下落在 900–1000）。
   await seekToTrackTime(page, SHAKE_MAP.pressB.atMs - 150)
   await moveTo(SHAKE_MAP.pressB.x, SHAKE_MAP.pressB.y)
-  await pressZAt(page, SHAKE_MAP.pressB.atMs)
+  await pressAt(SHAKE_MAP.pressB.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressB.atMs + 330)
-  // 2) 3000 按 C（4000）：太早（result None）。
+  // 2) 3000 按 C（4000）：太早（result None；C 的 Meh 窗从 3850 起）。
   await seekToTrackTime(page, SHAKE_MAP.pressC.atMs - 150)
   await moveTo(SHAKE_MAP.pressC.x, SHAKE_MAP.pressC.y)
-  await pressZAt(page, SHAKE_MAP.pressC.atMs)
+  await pressAt(SHAKE_MAP.pressC.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressC.atMs + 330)
-  // 3) 5600 按滑条头（6400）：D（6000）没判且更早，note lock 挡回；头被拒，身体一起摇。
+  // 3) 5600 按滑条头（6400）：D（6000）没判且更早，note lock 挡回（D 在 6149.5 之前一直没判）；头被拒，身体一起摇。
   await seekToTrackTime(page, SHAKE_MAP.pressHead.atMs - 150)
   await moveTo(SHAKE_MAP.pressHead.x, SHAKE_MAP.pressHead.y)
-  await pressZAt(page, SHAKE_MAP.pressHead.atMs)
+  await pressAt(SHAKE_MAP.pressHead.atMs)
   await waitUntilTrackTime(page, SHAKE_MAP.pressHead.atMs + 330)
 
-  const samples = await stopSampler(page)
+  // 页内派发超时会倒回重按（`ruleset.seekTo` 把被撤销那一次的 `rejectedPresses` 一并滤掉）：倒回之前的样本属于被撤销的按下，丢掉；没有倒回时原样。
+  const samples = dropUndoneSamples((await stopSampler(page)) as SampleWithRejected[])
   const brief = await readRuleset(page)
   expect(
     brief.rejected.map((p) => [p.kind, p.circleIndex, p.sliderHead]),
@@ -120,9 +124,17 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
   for (const press of brief.rejected) {
     let moving = 0
     let sliderMoving = 0
+    // 55（c）：按下之后、但这一帧开始时 ruleset 还没记下这次按下的样本，画的是「还没有这次按下」的一帧：按键事件的时间戳比帧时刻早 2 ms 左右，事件却在这一帧的渲染之后才被处理
+    // （远端负载下派发延迟，「圆 4」按下后 dt 2–6 ms 的样本读到位移 0，与曲线差约 1.2 px，约等于官方第一段 OutSine(2/15) × 振幅）。这样的帧不拿去和曲线比，只记账；
+    // 已被记下之后的样本照旧逐个和官方曲线比，容差 0.03 px 不变——渲染器没把已记下的按下画出来（拔线）仍然红。
+    const beforeProcessed: number[] = []
     for (const s of samples) {
       const dt = s.trackTimeMs - press.timeMs
       if (dt < -200 || dt > SHAKE_TOTAL_MS + 200) continue
+      if (dt > 0 && !s.rejectedTimesMs.includes(press.timeMs)) {
+        beforeProcessed.push(Math.round(dt))
+        continue
+      }
       const unit = officialShakeUnit(dt)
       const target = s.circles.find((c) => c.index === press.circleIndex)
       if (!target) continue
@@ -138,6 +150,7 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
         if (press.sliderHead && Math.abs(sl.bodyShakeX) > 0.02 * sliderAmp) sliderMoving += 1
       }
     }
+    info.annotations.push({ type: `e1-before-processed-press-${press.timeMs.toFixed(0)}`, description: `skipped=${beforeProcessed.length} dt=${JSON.stringify(beforeProcessed)}` })
     // 帧间隔本机 RDP 会话下约 32 ms，120 ms 窗口里只有 3–4 个样本，采样相位随机：单次按下不一定正负两个方向都采到，
     // 所以每次按下只要求至少 2 个样本偏离 0，正负两个方向放到整段样本上查（下面）；曲线形状由上面的逐样本比对保证。
     expect(moving, `按下 ${press.timeMs.toFixed(1)} 之后的 120 ms 里至少 2 个帧样本读到了位移`).toBeGreaterThanOrEqual(2)
