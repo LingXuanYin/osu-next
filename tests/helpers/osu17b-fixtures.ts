@@ -618,9 +618,16 @@ export async function dispatchInPageAt(
   cfg: { readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number; readonly action: InPageAction },
 ): Promise<void> {
   const { maxRetries = 6, seekBackMs = 150 } = cfg
+  // 重试：倒回在下一次尝试的页内任务开头做（`seekToMs`），不是 Node 侧单独一次往返。后者的往返延迟里时钟照常往前走，`seekBackMs` 小（17d 第二下只倒回 15 ms）时，
+  // 负载下往返一次就超过倒回量，重试每次都晚到，用尽重试而红。
+  let seekToMs: number | null = null
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const overshootMs = await page.evaluate(async (c) => {
-      const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
+      const w = window as unknown as { __owCurrentTrackTimeMs: () => number; __owRequestSeek: (targetMs: number) => void }
+      if (c.seekToMs !== null) {
+        w.__owRequestSeek(c.seekToMs)
+        await new Promise<void>((resolve) => setTimeout(resolve, 4)) // 让 seek 的时钟重新起算落定再读
+      }
       await new Promise<void>((resolve) => {
         const poll = (): void => (w.__owCurrentTrackTimeMs() >= c.targetMs ? resolve() : void setTimeout(poll, 2))
         poll()
@@ -637,12 +644,12 @@ export async function dispatchInPageAt(
         stage.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }))
       }
       return at - c.targetMs
-    }, { targetMs: cfg.targetMs, action: cfg.action })
+    }, { targetMs: cfg.targetMs, action: cfg.action, seekToMs })
     const ok = overshootMs <= cfg.maxOvershootMs
     info.annotations.push({ type: ok ? 'realtime-input-ok' : 'realtime-input-invalid', description: `attempt=${attempt}/${maxRetries} threshold=${cfg.maxOvershootMs.toFixed(1)}ms inPage ${cfg.action.kind} target=${cfg.targetMs} overshoot=${overshootMs.toFixed(1)}` })
     if (ok) return
     if (attempt === maxRetries) throw new Error(`dispatchInPageAt：目标 ${cfg.targetMs}ms，用尽 ${maxRetries} 次重试仍未能让页内派发落在阈值 ${cfg.maxOvershootMs.toFixed(1)}ms 内。最后一次超出 ${overshootMs.toFixed(1)}ms`)
-    await seekToTrackTime(page, cfg.targetMs - seekBackMs)
+    seekToMs = cfg.targetMs - seekBackMs
   }
 }
 
