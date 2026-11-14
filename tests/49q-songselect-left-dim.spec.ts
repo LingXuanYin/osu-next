@@ -90,6 +90,12 @@ test('压暗层的层序与指针：在背景之上、在楔形与轮播之下�
   const O = official(W, H)
   const points = await pointerPoints(page, O.u)
 
+  // 左列、中列空轨道上的落点同样穿过去：中列空轨道上 elementFromPoint 是 `.ss-body`（压暗层覆盖到的地方也是）。
+  // 要在滚轮与右键之前读：滚一格之后弧形轮播的面板会挪到中列的空轨道上，同一个点就不再是空的了（远端先读到过）。
+  expect(await elementAt(page, points.middle, 'ss-body'), '中列落点穿过压暗层到 .ss-body').toBe(true)
+  // 左列里的楔形在压暗层之上：左列落点的最上层元素在左列里。
+  expect(await elementAt(page, points.left, 'left'), '左列落点在左列里').toBe(true)
+
   // 取一个同时落在压暗层（左 60%）与轮播面板（右列从 50% 起）里的点：集合面板上、x = 0.55W 之后。
   const panel = (await setPanel(page, WHITE_SET.title).first().boundingBox())!
   const y = panel.y + panel.height / 2
@@ -158,11 +164,6 @@ test('压暗层的层序与指针：在背景之上、在楔形与轮播之下�
   await expect(page.getByTestId('context-menu')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('context-menu')).toHaveCount(0)
-
-  // 左列、中列空轨道上的落点同样穿过去：中列空轨道上 elementFromPoint 是 `.ss-body`（压暗层覆盖到的地方也是）。
-  expect(await elementAt(page, points.middle, 'ss-body'), '中列落点穿过压暗层到 .ss-body').toBe(true)
-  // 左列里的楔形在压暗层之上：左列落点的最上层元素在左列里。
-  expect(await elementAt(page, points.left, 'left'), '左列落点在左列里').toBe(true)
   expect(errors).toEqual([])
   // 拔线：压暗层 `pointer-events: none` 去掉 ⇒ wheel / pointerdown 的目标是压暗层，`inDim` 断言红；z-index 改成 0 或正数 ⇒ 层序断言红（盖在轮播之上）。
 })
