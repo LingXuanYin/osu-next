@@ -11,6 +11,7 @@
 // 滑条自身的判定不显示：`DrawableSlider.DisplayResult => HitObject.ClassicSliderBehaviour`（`DrawableSlider.cs:58`），本仓不做 Classic（决策地图 Q6），
 // 所以 `DrawableOsuJudgement.cs:51-52` 的「滑条取尾」在这里只体现为：尾自己的判定（IgnoreMiss 的圆点）画在尾的位置。
 //
+// 48w：皮肤链带 `lighting` 时，命中且非 tick 类的判定（圆、滑条头、转盘）另有一张判定光，画在 `below` 最前，与判定画的是哪一路（Argon / 旧版贴图）无关，细节见 `osuJudgementLightingView.ts`。
 // 池化：文字、环、圆点三个池，只增不减，`acquire` 先从池取；节点都经渲染器传进来的计数工厂建。判定记录（JS 对象）也池化。
 // 逐帧不分配（17b S2b-F1）：曲线读数用 `write*` 写进本层的复用对象，画布坐标用 `PlayfieldTransform` 的线性式（原点按 transform 的身份缓存），循环用下标，
 // 「本帧还看见谁」用帧号戳而不是 Set，回收遍历一个数组。读已有判定的逐帧路径上不新建数组或对象；一个判定「出生」那一帧（取记录、抽环爆的方向与距离）是一次性的，不在逐帧路径上。
@@ -37,10 +38,11 @@ import {
   type MutableJudgementTextState,
 } from './osuFeedbackCurves.ts'
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
-import type { OsuJudgementReading, OsuJudgementRingReading, OsuNodeFactory } from './osuFeedbackStats.ts'
+import type { OsuJudgementLightingReading, OsuJudgementReading, OsuJudgementRingReading, OsuNodeFactory } from './osuFeedbackStats.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
-import { LEGACY_JUDGEMENT_LIFETIME_MS } from './osuLegacyFeedbackCurves.ts'
+import { JUDGEMENT_LIGHTING_LIFETIME_MS, LEGACY_JUDGEMENT_LIFETIME_MS, judgementLightingLit } from './osuLegacyFeedbackCurves.ts'
 import { OsuLegacyJudgementView, legacyJudgementLifetimeMs } from './osuLegacyJudgementView.ts'
+import { OsuJudgementLightingView } from './osuJudgementLightingView.ts'
 import { NO_LEGACY_FEEDBACK_SKIN, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
 
 /** 判定色表（0xRRGGBB）。`ignoreMiss` 是 `OsuColour.ForHitResult(IgnoreMiss)` 的灰（`OsuColour.cs:118-120`）。 */
@@ -78,6 +80,11 @@ export interface OsuJudgementLayerOptions {
   readonly random?: () => number
   /** 39m：导入皮肤解出来的旧版判定部件；缺省没有（全部画内置的 Argon 判定）。 */
   readonly legacy?: LegacyFeedbackSkin
+  /**
+   * 48w：官方设置「命中光效」（`OsuSetting.HitLighting`，`DrawableOsuJudgement.cs:75`）。本仓没有这个设置项，官方默认开（`OsuConfigManager.cs:146`），所以缺省 `true`、产品里不传；
+   * 关时判定光不出、不建节点（官方此时 `Lighting.Alpha = 0` 不播过渡，`:77-79`）。给节点单测证「设置关时为空」用。
+   */
+  readonly hitLighting?: boolean
 }
 
 /** 判定文字的字号、字距（`ArgonJudgementPiece.cs:52-53`：Bold 20，Spacing (5, 0)）。 */
@@ -125,6 +132,8 @@ export class OsuJudgementLayer {
   /** 39m：导入皮肤的旧版判定。表里有的结果由 `legacyView` 画（`none` 压掉），没有的走下面的 Argon 路径。 */
   private readonly legacy: LegacyFeedbackSkin
   private readonly legacyView: OsuLegacyJudgementView
+  /** 48w：判定光。只有皮肤链带 `lighting` 且「命中光效」开才建（没有就是 null，渲染器里没有光的节点）。 */
+  private readonly lighting: OsuJudgementLightingView | null
 
   private readonly active = new Map<number, JudgementRecord>()
   /** 与 `active` 同一批记录，回收时按下标遍历（不建迭代器）。 */
@@ -161,6 +170,8 @@ export class OsuJudgementLayer {
     this.random = options?.random ?? Math.random
     this.legacy = options?.legacy ?? NO_LEGACY_FEEDBACK_SKIN
     this.legacyView = new OsuLegacyJudgementView(nodes, below, above, this.random)
+    const lightingFrame = this.legacy.lighting
+    this.lighting = lightingFrame !== null && (options?.hitLighting ?? true) ? new OsuJudgementLightingView(nodes, below, lightingFrame) : null
   }
 
   /** 每帧一次：为 `[判定时刻, 判定时刻 + 寿命)` 里的判定摆好文字、环、圆点；寿命外的回池。 */
@@ -182,6 +193,9 @@ export class OsuJudgementLayer {
     const legacyView = this.legacyView
     legacyView.beginFrame()
     const version = this.legacy.version
+    // 48w：判定光与判定本身无关（不论判定画的是旧版贴图还是 Argon），所以在各条 `continue` 之前摆。
+    const lighting = this.lighting
+    if (lighting !== null) lighting.beginFrame()
 
     const circles = r.circleStates
     for (let ci = 0; ci < circles.length; ci++) {
@@ -190,6 +204,10 @@ export class OsuJudgementLayer {
       if (hitMs === null || c.result === null) continue
       const dt = trackTimeMs - hitMs
       if (dt < 0) continue
+      // 滑条头也在这里（取头的位置）；滑条自己的判定不显示（非 Classic），滑条的 tick 与尾是 tick 类，光透明，所以滑条下面的嵌套物件不出光。
+      if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(c.result)) {
+        lighting.update(c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, c.accent, c.comboIndex)
+      }
       const legacySkin = legacy.size > 0 ? legacy.get(c.result) : undefined
       if (legacySkin !== undefined) {
         if (legacySkin.kind !== 'none' && dt < legacyJudgementLifetimeMs(legacySkin)) legacyView.update(legacySkin, c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, version)
@@ -234,6 +252,9 @@ export class OsuJudgementLayer {
       const hitMs = s.endTime
       const dt = trackTimeMs - hitMs
       if (dt < 0) continue
+      if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(s.result)) {
+        lighting.update(SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, s.accent, s.comboIndex)
+      }
       const legacySkin = legacy.size > 0 ? legacy.get(s.result) : undefined
       if (legacySkin !== undefined) {
         if (legacySkin.kind !== 'none' && dt < legacyJudgementLifetimeMs(legacySkin)) legacyView.update(legacySkin, SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, version)
@@ -246,6 +267,7 @@ export class OsuJudgementLayer {
     }
 
     legacyView.endFrame()
+    if (lighting !== null) lighting.endFrame()
 
     // 这一帧没被看见的回池（从后往前，换尾删除，不建迭代器）。
     const list = this.activeList
@@ -259,13 +281,19 @@ export class OsuJudgementLayer {
     }
   }
 
-  /** 每个池的 live / free（给 `__owOsuFeedbackStats` 钩子）。 */
-  pools(): { text: { live: number; free: number }; ring: { live: number; free: number }; dot: { live: number; free: number } } {
+  /** 每个池的 live / free（给 `__owOsuFeedbackStats` 钩子）。`lighting` 在没有判定光时是空池。 */
+  pools(): { text: { live: number; free: number }; ring: { live: number; free: number }; dot: { live: number; free: number }; lighting: { live: number; free: number } } {
     return {
       text: { live: this.liveText, free: this.textFree.length },
       ring: { live: this.liveRing, free: this.ringSmallFree.length + this.ringLargeFree.length },
       dot: { live: this.liveDot, free: this.dotFree.length },
+      lighting: this.lighting !== null ? this.lighting.pools() : { live: 0, free: 0 },
     }
+  }
+
+  /** 48w 测试钩子 `__owOsuFeedback().lightings`：在场的每条判定光当前写进 Pixi 的值（没有判定光时为空）。调用时才分配。 */
+  lightingReadings(): OsuJudgementLightingReading[] {
+    return this.lighting !== null ? this.lighting.readings() : []
   }
 
   /** 17b S3 测试钩子 `__owOsuFeedback().judgements`：在场的每条判定当前写进 Pixi 的值。调用时才分配，渲染的逐帧路径不碰。 */
@@ -300,6 +328,7 @@ export class OsuJudgementLayer {
 
   dispose(): void {
     this.legacyView.dispose()
+    this.lighting?.dispose()
     for (const record of this.active.values()) this.release(record)
     this.active.clear()
     this.activeList.length = 0

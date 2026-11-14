@@ -54,7 +54,7 @@ const CATCH_COLOUR_CONFIG_KEYS: Readonly<Record<string, 'hyperDash' | 'hyperDash
 })
 
 /** 官方 `OsuSkinColour`（`OsuSkinColour.cs:8-11`）里本仓消费的几个：`getConfig` 收到这些键时查 `[Colours]` 的同名自定义色（`SkinCustomColourLookup`，`OsuLegacySkinTransformer.cs:296-297`）。 */
-const OSU_SKIN_COLOUR_KEYS: ReadonlySet<string> = new Set(['SliderTrackOverride', 'SliderBorder', 'SliderBall', 'SpinnerBackground', 'InputOverlayText']) // 39i：`InputOverlayText`（`LegacyKeyCounterDisplay.cs:58`）同样走 `SkinCustomColourLookup`
+const OSU_SKIN_COLOUR_KEYS: ReadonlySet<string> = new Set(['SliderTrackOverride', 'SliderBorder', 'SliderBall', 'SpinnerBackground', 'InputOverlayText', 'StarBreakAdditive']) // 39i：`InputOverlayText`（`LegacyKeyCounterDisplay.cs:58`）同样走 `SkinCustomColourLookup`；48r：`StarBreakAdditive`（`OsuSkinColour.cs:12`，`LegacyCursorParticles.cs:46`）
 
 export interface LegacySkinLayerOptions {
   /** 归档/皮肤包里的全部文件，相对路径 → 原始字节（`.osk` 解压结果或 `BeatmapArchive.files`

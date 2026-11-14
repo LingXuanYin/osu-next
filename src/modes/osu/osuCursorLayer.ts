@@ -33,6 +33,15 @@ import { NO_LEGACY_CURSOR_SKIN, type LegacyCursorSkins } from './osuLegacyCursor
 import { getSkinTextureSync } from './skinTextureBridge.ts'
 import { CURSOR_TRAIL_CAPACITY, CursorTrailModel } from './cursorTrailModel.ts'
 import {
+  CURSOR_PARTICLES_BREAK_PER_SECOND,
+  CURSOR_PARTICLES_KIAI_PER_SECOND,
+  CursorParticleSpewer,
+  LEGACY_PARTICLE_SCALE_ADJUST,
+  cursorParticleDirection,
+  type CursorParticleFrame,
+  type CursorParticlePose,
+} from './osuCursorParticles.ts'
+import {
   cursorBlockedFlashTintAt,
   cursorContractScaleAt,
   cursorExpandScaleAt,
@@ -44,6 +53,7 @@ import {
   LEGACY_TRAIL_SCALE_ADJUST,
   legacyCursorContractScaleAt,
   legacyCursorExpandScaleAt,
+  legacyCursorRippleAt,
   legacyCursorRotationAt,
   legacyTrailPartAlpha,
   playfieldBorderGeometry,
@@ -73,6 +83,10 @@ export interface OsuCursorSettings {
   cursorSize: number
   /** `AutoCursorSize`。 */
   autoCursorSize: boolean
+  /** 48r：这一帧是不是 break 时间（官方 `Player.IsBreakTime`，`BreakTracker.cs:54-68`；本仓 `isBreakTimeFor`）：旧版光标粒子的 break 路的激活条件。缺省 false。 */
+  breakTime?: boolean
+  /** 48r：这一帧 kiai 路粒子该不该激活（`cursorParticleKiaiActive`）。缺省 false。 */
+  kiaiTracking?: boolean
 }
 
 export interface OsuCursorColours {
@@ -89,6 +103,8 @@ export interface OsuCursorLayerOptions {
   readonly readColours?: () => OsuCursorColours
   /** 39g：导入皮肤的旧版光标 / 拖尾部件与 `CursorExpand`；缺省没有（画内置光标与拖尾，按下放大）。渲染器按皮肤链装好传进来。 */
   readonly legacy?: LegacyCursorSkins
+  /** 48r：光标粒子的随机源（缺省 `Math.random`）；节点单测注入。 */
+  readonly particleRng?: () => number
 }
 
 const WHITE = 0xffffff
@@ -125,6 +141,11 @@ const PENDING_RELEASE = 2
 const PENDING_RELEASE_ALL = 3
 /** 被 Single Tap / Alternate 拦下的那一下（`blocked` 的按下同时还排一个 `PENDING_PRESS`）。 */
 const PENDING_BLOCKED = 4
+
+/** 待处理事件带的动作：`OsuTrackedAction` 的 `primary`（官方 LeftButton）、`secondary`（RightButton）；没有指明为 0。 */
+const ACTION_NONE = 0
+const ACTION_PRIMARY = 1
+const ACTION_SECONDARY = 2
 
 /** 钩子 `window.__owOsuCursorLayer()` 读到的：这一帧真正写进 Pixi 节点的值（画布像素）。调用时才分配，逐帧路径不碰。 */
 export interface OsuCursorReading {
@@ -177,7 +198,42 @@ export interface OsuCursorReading {
       readonly anchor: number
     }>
   }
-  readonly ripples: ReadonlyArray<{ readonly x: number; readonly y: number; readonly widthPx: number; readonly alpha: number; readonly elapsedMs: number }>
+  readonly ripples: ReadonlyArray<{
+    readonly x: number
+    readonly y: number
+    readonly widthPx: number
+    /** 48r：皮肤的 `cursor-ripple` 不是正方形时与宽不同；内置环等于宽。 */
+    readonly heightPx: number
+    readonly alpha: number
+    readonly elapsedMs: number
+    /** 48r：涟漪精灵的纹理来自哪里（`skin` = 皮肤的 `cursor-ripple`，`builtin` = 内置的环）。 */
+    readonly source: 'skin' | 'builtin'
+    /** 48r：精灵实际挂着的纹理的原生像素宽（皮肤图是它自己的宽，内置环是内置纹理的）。 */
+    readonly textureWidthPx: number
+  }>
+  /** 48r：旧版光标粒子（`star2`）。皮肤没有这张图时 `nodeCount` 为 0、其余为空。 */
+  readonly particles: {
+    /** 粒子层里的节点数（预建的精灵：break 路 20 + kiai 路 60）。 */
+    readonly nodeCount: number
+    /** 这一帧两路的激活状态（官方两个 spewer 的 `Active`）。 */
+    readonly breakActive: boolean
+    readonly kiaiActive: boolean
+    /** 粒子的着色（`StarBreakAdditive`，0xRRGGBB）。 */
+    readonly tint: number
+    /** 这一帧显示着的粒子（精灵节点上的值，画布像素）。 */
+    readonly parts: ReadonlyArray<{
+      readonly spewer: 'break' | 'kiai'
+      readonly x: number
+      readonly y: number
+      readonly widthPx: number
+      readonly heightPx: number
+      readonly alpha: number
+      /** Pixi 的转角（顺时针为正）。 */
+      readonly rotationRad: number
+      readonly blend: string
+      readonly textureWidthPx: number
+    }>
+  }
   readonly border: {
     readonly style: PlayfieldBorderStyle
     readonly alpha: number
@@ -258,6 +314,33 @@ export class OsuCursorLayer {
   // ---- 待处理的按下 / 松开（`onRulesetInput` 里记，`update` 里按时间顺序消化）----
   private readonly pendingKind: number[] = []
   private readonly pendingMs: number[] = []
+  private readonly pendingAction: number[] = []
+
+  // ---- 48r：旧版光标粒子（`LegacyCursorParticles.cs`）。皮肤没有 `star2` 时下面全是 null / 空，光标层不建粒子节点 ----
+  private readonly particleLayer: Container | null = null
+  private readonly breakParticles: CursorParticleSpewer | null = null
+  private readonly kiaiParticles: CursorParticleSpewer | null = null
+  /** 前 `breakParticles.capacity` 个属于 break 路，其余属于 kiai 路。 */
+  private readonly particleSprites: Sprite[] = []
+  /** `star2` 的显示尺寸（osu 像素 = 像素 / (@2x 倍率 × 1.6)）。 */
+  private readonly particleSize: { readonly width: number; readonly height: number } | null = null
+  private readonly particleTint: number = WHITE
+  /** 逐帧复用的输入与位姿（不分配）。 */
+  private readonly particleFrame: { -readonly [K in keyof CursorParticleFrame]: CursorParticleFrame[K] } = {
+    timeMs: 0,
+    elapsedFrameMs: 0,
+    active: false,
+    hasPosition: false,
+    x: 0,
+    y: 0,
+    screenScale: 1,
+  }
+  private readonly particlePose: CursorParticlePose = { x: 0, y: 0, scale: 1, alpha: 1, angleRad: 0 }
+  /** 官方 `leftPressed` / `rightPressed`（`LegacyCursorParticles.cs:117-118`）：break 路的朝向。 */
+  private leftHeld = false
+  private rightHeld = false
+  private breakActive = false
+  private kiaiActive = false
 
   // ---- 叠层盖住 / 移开（墙钟）----
   private popTargetVisible = true
@@ -324,6 +407,8 @@ export class OsuCursorLayer {
   private readonly rippleY: number[] = []
   private readonly rippleScale: number[] = []
   private readonly rippleTexture: Texture
+  /** 48r：皮肤的 `cursor-ripple` 图的显示尺寸（osu 像素 = 像素 / @2x 倍率）；没有这张图为 null，画内置环。 */
+  private readonly rippleSkinSize: { readonly width: number; readonly height: number } | null
 
   // ---- 边框 ----
   private borderStyle: PlayfieldBorderStyle = 'none'
@@ -373,6 +458,31 @@ export class OsuCursorLayer {
     this.root.addChild(this.fade)
     this.fade.addChild(this.trailLayer)
     this.fade.addChild(this.rippleLayer)
+    // 48r：皮肤带 `star2` 时有粒子层，在涟漪之上、光标之下（`OsuCursorContainer.cs:41-47`；光标由 `CursorContainer.cs:38` 的 `Add` 追加在最后）。粒子精灵一次建好：
+    // break 路 20（每秒 20 个 × 寿命上限 1 s）、kiai 路 60，环形缓冲定长，稳态不新建。
+    const legacyParticles = this.legacy.particles
+    if (legacyParticles !== null) {
+      const layer = nodes.container()
+      layer.label = 'osu-cursor-particles'
+      this.particleLayer = layer
+      this.fade.addChild(layer)
+      const { texture, scale } = legacyParticles.texture
+      this.particleSize = { width: texture.width / (scale * LEGACY_PARTICLE_SCALE_ADJUST), height: texture.height / (scale * LEGACY_PARTICLE_SCALE_ADJUST) }
+      const { r, g, b } = legacyParticles.colour
+      this.particleTint = (r << 16) | (g << 8) | b
+      const rng = options?.particleRng ?? Math.random
+      this.breakParticles = new CursorParticleSpewer(CURSOR_PARTICLES_BREAK_PER_SECOND, rng)
+      this.kiaiParticles = new CursorParticleSpewer(CURSOR_PARTICLES_KIAI_PER_SECOND, rng)
+      for (let i = 0; i < this.breakParticles.capacity + this.kiaiParticles.capacity; i++) {
+        const sprite = nodes.sprite(texture)
+        sprite.anchor.set(0.5)
+        sprite.blendMode = 'add' // `ParticleSpewer.cs:43`
+        sprite.tint = this.particleTint
+        sprite.visible = false
+        layer.addChild(sprite)
+        this.particleSprites.push(sprite)
+      }
+    }
     this.fade.addChild(this.cursorRoot)
 
     // 光标精灵（`ArgonCursor.cs:25-76`）：外环与内环在 `ExpandTarget` 里一起放大，光晕与中心点不放大。
@@ -455,7 +565,15 @@ export class OsuCursorLayer {
       this.trailLifetimeMs = TRAIL_PART_LIFETIME_MS
       this.trailModel = new CursorTrailModel({ textureDisplayWidthPx: CURSOR_TRAIL_DISPLAY_WIDTH })
     }
-    this.rippleTexture = getSkinTextureSync('argon-cursor-ripple')
+    // 48r：皮肤带 `cursor-ripple` 时涟漪画它（`OsuLegacySkinTransformer.cs:221-241`），否则画内置环。
+    const legacyRipple = this.legacy.ripple
+    if (legacyRipple !== null) {
+      this.rippleTexture = legacyRipple.texture
+      this.rippleSkinSize = { width: legacyRipple.texture.width / legacyRipple.scale, height: legacyRipple.texture.height / legacyRipple.scale }
+    } else {
+      this.rippleTexture = getSkinTextureSync('argon-cursor-ripple')
+      this.rippleSkinSize = null
+    }
     for (let i = 0; i < TRAIL_SPRITES_INITIAL; i++) this.trailSprite(i).visible = false
     for (let i = 0; i < RIPPLE_POOL_INITIAL; i++) this.rippleFree.push(this.newRippleSprite())
 
@@ -479,15 +597,17 @@ export class OsuCursorLayer {
 
   /** ruleset 的输入通知（`ModeRenderer.onRulesetInput`）：只记下来，`update` 里按时间顺序消化（要读按下那一刻的光标位置）。 */
   onRulesetInput(event: RulesetInputEvent): void {
+    const action = event.action === 'primary' ? ACTION_PRIMARY : event.action === 'secondary' ? ACTION_SECONDARY : ACTION_NONE
     if (event.type === 'press') {
-      this.queue(PENDING_PRESS, event.timeMs)
-      if (event.blocked) this.queue(PENDING_BLOCKED, event.timeMs)
-    } else this.queue(event.action === undefined ? PENDING_RELEASE_ALL : PENDING_RELEASE, event.timeMs)
+      this.queue(PENDING_PRESS, event.timeMs, action)
+      if (event.blocked) this.queue(PENDING_BLOCKED, event.timeMs, action)
+    } else this.queue(event.action === undefined ? PENDING_RELEASE_ALL : PENDING_RELEASE, event.timeMs, action)
   }
 
-  private queue(kind: number, timeMs: number): void {
+  private queue(kind: number, timeMs: number, action: number): void {
     this.pendingKind.push(kind)
     this.pendingMs.push(timeMs)
+    this.pendingAction.push(action)
   }
 
   /** 每帧一次。 */
@@ -506,6 +626,8 @@ export class OsuCursorLayer {
     const last = this.lastTrackMs
     if (last !== null && (trackTimeMs < last - 1 || trackTimeMs - last > SEEK_JUMP_MS)) this.resetAfterSeek(r, trackTimeMs)
     this.lastTrackMs = trackTimeMs
+    // 48r：粒子的 `Clock.ElapsedFrameTime`（光标速度窗口）——这一帧游玩时间的增量。
+    const elapsedFrameMs = last === null ? 0 : trackTimeMs - last
 
     this.cursorScale = cursorScaleFor({ userScale: settings.cursorSize, modScaleAdjust: 1, autoSize: settings.autoCursorSize, circleSize: r.circleSize })
 
@@ -520,7 +642,13 @@ export class OsuCursorLayer {
     this.updateCursorSprite(k)
     this.updateTrail(nowMs, k, settings.trail, settings.cursorSize)
     this.updateRipples(trackTimeMs, k)
+    this.updateParticles(trackTimeMs, elapsedFrameMs, k, settings)
     this.updateBorder(nowMs, k, settings.borderStyle, r.circleSize)
+  }
+
+  /** 这个光标层有没有旧版光标粒子（皮肤带 `star2`）；渲染器据此决定要不要算 break / kiai 状态。 */
+  get hasParticles(): boolean {
+    return this.particleLayer !== null
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -551,7 +679,11 @@ export class OsuCursorLayer {
     for (let i = 0; i < n; i++) {
       const kind = this.pendingKind[i]!
       const timeMs = this.pendingMs[i]!
+      const action = this.pendingAction[i]!
       if (kind === PENDING_PRESS) {
+        // 48r：粒子朝向读左右键（`LegacyCursorParticles.cs:120-131`）。
+        if (action === ACTION_PRIMARY) this.leftHeld = true
+        else if (action === ACTION_SECONDARY) this.rightHeld = true
         // `OsuCursorContainer.cs:102-105`：每次按下 downCount 加一并重新放大（`Expand()` 先 `ScaleTo(1)`）。
         this.downCount += 1
         // `CursorExpand` 关（`OsuCursor.cs:121-123`）：`Expand()` 在入口返回，不放大；计数与松开时的收回照旧。
@@ -566,17 +698,22 @@ export class OsuCursorLayer {
         // `InputBlockingMod.cs:84`：每被拦一次，`FlashColour` 从红重来（后一次的 transform 盖掉前一次）。
         this.flashStartMs = timeMs
       } else if (kind === PENDING_RELEASE) {
+        if (action === ACTION_PRIMARY) this.leftHeld = false
+        else if (action === ACTION_SECONDARY) this.rightHeld = false
         // `:116-123`：downCount 减一（不低于 0），归零才收回。
         this.downCount = Math.max(0, this.downCount - 1)
         if (this.downCount === 0) this.contract(timeMs)
       } else {
         // 合并松开（全部键都松开）。
+        this.leftHeld = false
+        this.rightHeld = false
         this.downCount = 0
         this.contract(timeMs)
       }
     }
     this.pendingKind.length = 0
     this.pendingMs.length = 0
+    this.pendingAction.length = 0
   }
 
   private resetAfterSeek(r: OsuRuleset, trackTimeMs: number): void {
@@ -586,7 +723,13 @@ export class OsuCursorLayer {
     while (this.rippleSprites.length > 0) this.releaseRipple(this.rippleSprites.length - 1)
     this.pendingKind.length = 0
     this.pendingMs.length = 0
+    this.pendingAction.length = 0
     this.flashStartMs = Number.NEGATIVE_INFINITY
+    // 48r：粒子——左右键按落点那一刻重算；光标位置与速度窗口清掉（位置跳了，不是移动）；已出的粒子留着，未来的那些由 `poseInto` 不画（`ParticleSpewer.cs:161-163`）。
+    this.leftHeld = r.isCursorActionDownAt('primary', trackTimeMs)
+    this.rightHeld = r.isCursorActionDownAt('secondary', trackTimeMs)
+    this.breakParticles?.resetVelocityCalculation()
+    this.kiaiParticles?.resetVelocityCalculation()
     // 按下状态：seek 落点那一刻键是不是按着。按着就直接是放大完成的样子（起点取得足够早）。
     const down = r.isCursorDownAt(trackTimeMs)
     this.downCount = down ? 1 : 0
@@ -731,18 +874,79 @@ export class OsuCursorLayer {
   }
 
   private updateRipples(trackTimeMs: number, k: number): void {
+    const skinSize = this.rippleSkinSize
     for (let i = this.rippleSprites.length - 1; i >= 0; i--) {
-      const pose = cursorRippleAt(Math.max(0, trackTimeMs - this.rippleStartMs[i]!), this.rippleScale[i]!)
-      if (pose === null) {
-        this.releaseRipple(i)
+      const elapsedMs = Math.max(0, trackTimeMs - this.rippleStartMs[i]!)
+      const sprite = this.rippleSprites[i]!
+      if (skinSize !== null) {
+        // 48r：皮肤图按它自己的显示尺寸（宽高各自），透明度从 1 起。
+        const pose = legacyCursorRippleAt(elapsedMs, this.rippleScale[i]!, skinSize.width, skinSize.height)
+        if (pose === null) {
+          this.releaseRipple(i)
+          continue
+        }
+        sprite.width = pose.widthPx * k
+        sprite.height = pose.heightPx * k
+        sprite.alpha = pose.alpha
+      } else {
+        const pose = cursorRippleAt(elapsedMs, this.rippleScale[i]!)
+        if (pose === null) {
+          this.releaseRipple(i)
+          continue
+        }
+        const size = pose.diameterPx * k
+        sprite.width = size
+        sprite.height = size
+        sprite.alpha = pose.alpha
+      }
+      sprite.position.set(this.originX + this.rippleX[i]! * k, this.originY + this.rippleY[i]! * k)
+      sprite.visible = true
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 48r：旧版光标粒子（`LegacyCursorParticles.cs`）
+  // ---------------------------------------------------------------------------------------------
+
+  private updateParticles(trackTimeMs: number, elapsedFrameMs: number, k: number, settings: OsuCursorSettings): void {
+    const breakSpewer = this.breakParticles
+    const kiaiSpewer = this.kiaiParticles
+    const size = this.particleSize
+    if (breakSpewer === null || kiaiSpewer === null || size === null) return
+    const frame = this.particleFrame
+    frame.timeMs = trackTimeMs
+    frame.elapsedFrameMs = elapsedFrameMs
+    frame.hasPosition = this.hasPos
+    frame.x = this.pos.x
+    frame.y = this.pos.y
+    frame.screenScale = k
+    // break 路：`Active` 绑 `IsBreakTime`，朝向随左右键；kiai 路：朝向恒为 None（`:54-70`）。
+    breakSpewer.direction = cursorParticleDirection(this.leftHeld, this.rightHeld)
+    this.breakActive = settings.breakTime === true
+    frame.active = this.breakActive
+    breakSpewer.update(frame)
+    this.kiaiActive = settings.kiaiTracking === true
+    frame.active = this.kiaiActive
+    kiaiSpewer.update(frame)
+    this.writeParticles(breakSpewer, 0, trackTimeMs, k, size)
+    this.writeParticles(kiaiSpewer, breakSpewer.capacity, trackTimeMs, k, size)
+  }
+
+  private writeParticles(spewer: CursorParticleSpewer, offset: number, trackTimeMs: number, k: number, size: { readonly width: number; readonly height: number }): void {
+    const pose = this.particlePose
+    for (let slot = 0; slot < spewer.capacity; slot++) {
+      const sprite = this.particleSprites[offset + slot]!
+      if (!spewer.poseInto(slot, trackTimeMs, pose)) {
+        sprite.visible = false
         continue
       }
-      const sprite = this.rippleSprites[i]!
-      const size = pose.diameterPx * k
-      sprite.position.set(this.originX + this.rippleX[i]! * k, this.originY + this.rippleY[i]! * k)
-      sprite.width = size
-      sprite.height = size
+      // 粒子的位置是出生时的光标位置 + 位移（osu 像素），官方在粒子层的局部坐标里画（`ParticleSpewer.cs:187-213`）；大小是 `Texture.DisplayWidth × 缩放`。
+      sprite.position.set(this.originX + pose.x * k, this.originY + pose.y * k)
+      sprite.width = size.width * pose.scale * k
+      sprite.height = size.height * pose.scale * k
       sprite.alpha = pose.alpha
+      // 官方 `transformPosition` 的方向是屏幕上逆时针为正，Pixi 的 `rotation` 顺时针为正。
+      sprite.rotation = -pose.angleRad
       sprite.visible = true
     }
   }
@@ -815,11 +1019,20 @@ export class OsuCursorLayer {
       const s = this.trailSprites[i]!
       parts.push({ x: s.position.x, y: s.position.y, widthPx: s.width, heightPx: s.height, alpha: s.alpha, ageMs: this.trailAges[i]!, rotationRad: s.rotation, anchor: s.anchor.x })
     }
-    const ripples: Array<{ x: number; y: number; widthPx: number; alpha: number; elapsedMs: number }> = []
+    const ripples: OsuCursorReading['ripples'][number][] = []
     const last = this.lastTrackMs ?? 0
     for (let i = 0; i < this.rippleSprites.length; i++) {
       const s = this.rippleSprites[i]!
-      ripples.push({ x: s.position.x, y: s.position.y, widthPx: s.width, alpha: s.alpha, elapsedMs: last - this.rippleStartMs[i]! })
+      ripples.push({
+        x: s.position.x,
+        y: s.position.y,
+        widthPx: s.width,
+        heightPx: s.height,
+        alpha: s.alpha,
+        elapsedMs: last - this.rippleStartMs[i]!,
+        source: this.rippleSkinSize === null ? 'builtin' : 'skin',
+        textureWidthPx: s.texture.width,
+      })
     }
     return {
       trackTimeMs: last,
@@ -850,6 +1063,7 @@ export class OsuCursorLayer {
       },
       trail: { alpha: this.trailLayer.alpha, parts },
       ripples,
+      particles: this.particleReading(),
       border: {
         style: this.borderStyle,
         alpha: this.border.alpha,
@@ -857,6 +1071,33 @@ export class OsuCursorLayer {
         armRatio: this.borderRatio,
         lines: this.lines.map((s) => ({ x: s.position.x, y: s.position.y, width: s.width, height: s.height })),
       },
+    }
+  }
+
+  private particleReading(): OsuCursorReading['particles'] {
+    const parts: Array<OsuCursorReading['particles']['parts'][number]> = []
+    const breakCapacity = this.breakParticles?.capacity ?? 0
+    for (let i = 0; i < this.particleSprites.length; i++) {
+      const s = this.particleSprites[i]!
+      if (!s.visible) continue
+      parts.push({
+        spewer: i < breakCapacity ? 'break' : 'kiai',
+        x: s.position.x,
+        y: s.position.y,
+        widthPx: s.width,
+        heightPx: s.height,
+        alpha: s.alpha,
+        rotationRad: s.rotation,
+        blend: s.blendMode,
+        textureWidthPx: s.texture.width,
+      })
+    }
+    return {
+      nodeCount: this.particleLayer === null ? 0 : this.particleLayer.children.length,
+      breakActive: this.breakActive,
+      kiaiActive: this.kiaiActive,
+      tint: this.particleSprites[0]?.tint ?? WHITE,
+      parts,
     }
   }
 
@@ -877,6 +1118,9 @@ export class OsuCursorLayer {
     this.rippleFree.length = 0
     for (const sprite of this.trailSprites) sprite.destroy()
     this.trailSprites.length = 0
+    for (const sprite of this.particleSprites) sprite.destroy()
+    this.particleSprites.length = 0
+    this.particleLayer?.destroy({ children: false })
     for (const sprite of this.lines) sprite.destroy()
     this.lines.length = 0
     this.ring.destroy()
