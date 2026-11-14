@@ -2,12 +2,14 @@
   // 27-3b：回放横幅（官方 `ReplayPlayer.cs:111-127` 的 `ScrollingMessage`）。
   //
   // - 结构照官方「Watching <玩家> play <谱面> on <日期>」，三处半粗（`:112-120`）；整句是一条译文（`ReplayStrings.bannerText`），zh / ja / ko 自译。
-  // - 顶部居中、Y = 96（`:122-127`）。整条横幅占满宽（`ScrollingMessage.cs:15`），文字从右缘外 10 px 起（`:41`），
-  //   每帧左移 Δt × 0.05 px（`:29-37`），整段越过左缘后回到右缘外重来。挂载起淡入 2000 ms OutQuint（`:25`）。
+  // - 顶部居中、Y = 96（`:122-127`）。整条横幅占满宽（`ScrollingMessage.cs:15`），文字从右缘外 10 个单位起（`:41`），
+  //   每帧左移 Δt × 0.05 个单位（`:29-37`），整段越过左缘后回到右缘外重来。挂载起淡入 2000 ms OutQuint（`:25`）。
+  //   这里的「单位」是官方屏幕层单位（61）：X、DrawWidth、0.05、10 都按它算，一个单位 = `--hud-u` 个屏幕像素，位置存单位、画出来时乘 u。
   //   纯函数见 `watchBanner.ts`。走墙钟：官方横幅挂在 `GameplayClockContainer` 的内容层下，那一层继承墙钟，回放暂停时照样滚动。
   // - 显隐不归这里：与回放面板同一个容器，由 Ctrl+H 一起淡入淡出（`ReplayOverlay.cs:36-44`，见 `Gameplay.svelte`）。
   import { onMount } from 'svelte'
-  import { bannerFadeInAlpha, bannerParts, bannerScrollStep } from './watchBanner.ts'
+  import { bannerFadeInAlpha, bannerFrame, bannerParts, bannerSpawn } from './watchBanner.ts'
+  import { hudUnit } from '../screens/hud/hudLayout.ts'
 
   interface Props {
     playerName: string
@@ -21,16 +23,31 @@
 
   let hostEl: HTMLDivElement | undefined = $state()
   let textEl: HTMLParagraphElement | undefined = $state()
-  let x = $state(0)
+  /** 画到屏幕上的 translateX（px）= 官方单位的 X × u（`bannerFrame`）。X 本身（官方单位）只在帧循环里存，不进渲染。 */
+  let screenX = $state(0)
   let alpha = $state(0)
+
+  /** 一个官方单位的屏幕像素（61）：回放浮层铺满游玩屏，单位同 HUD 与回放面板（`hudLayout.ts` 的 `hudUnit`，CSS 里的 `--hud-u` 是同一个量）；
+   *  取法同 `WatchControls.svelte` 的 `unitPx()`：用浮层（本组件的父元素）的宽高。浮层还没布局时是 0。 */
+  function unitPx(): number {
+    const host = hostEl?.parentElement
+    return host ? hudUnit(host.clientWidth, host.clientHeight) : 0
+  }
 
   onMount(() => {
     const start = performance.now()
     let last = start
-    x = hostEl!.clientWidth + 10
+    /** 官方单位的 X；还没出生是 null。出生在第一个能换算的帧（浮层已布局、u > 0）：`ScrollingMessage.cs:26` 挂载时复位到 `DrawWidth + 10`。 */
+    let x: number | null = null
     let raf = requestAnimationFrame(function frame(now: number) {
       alpha = bannerFadeInAlpha(now - start)
-      x = bannerScrollStep(x, now - last, hostEl!.clientWidth, textEl!.offsetWidth)
+      const u = unitPx()
+      if (u > 0) {
+        const placed =
+          x === null ? bannerSpawn(hostEl!.clientWidth, u) : bannerFrame(x, now - last, hostEl!.clientWidth, textEl!.offsetWidth, u)
+        x = placed.x
+        screenX = placed.screenX
+      }
       last = now
       raf = requestAnimationFrame(frame)
     })
@@ -39,7 +56,7 @@
 </script>
 
 <div class="watch-banner" data-testid="watch-banner" bind:this={hostEl}>
-  <p class="message" bind:this={textEl} style:transform={`translateX(${x}px)`} style:opacity={alpha}>
+  <p class="message" bind:this={textEl} style:transform={`translateX(${screenX}px)`} style:opacity={alpha}>
     {#each parts as part, i (i)}{#if part.strong}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
   </p>
 </div>
