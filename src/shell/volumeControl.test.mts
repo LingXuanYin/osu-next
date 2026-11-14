@@ -362,6 +362,18 @@ test('拖动：dragDelta 累加 delta/200，不到 0.01 不动；到了 Volume -
   assert.equal(bus.values.master, 0.69)
 })
 
+test('拖动的单位是外层单位：向下 40 单位降 0.20，200 单位 = 满量程（mouse_drag_divisor = 200，VolumeMeter.cs:347；换算 CSS 像素由调用方做）', () => {
+  const bus = fakeBus(START)
+  const c = createVolumeController(bus.port)
+  c.handleAction('increaseVolume', false, 0)
+  c.dragStart('master')
+  c.dragBy('master', 40, 10)
+  assert.equal(bus.values.master, 0.4, '0.6 − 40/200')
+  c.dragStart('master')
+  c.dragBy('master', -200, 20)
+  assert.equal(bus.values.master, 1, '向上 200 单位：满量程（夹在 1）')
+})
+
 test('dragStart 清零累加：上一次拖动剩下的零头不带进下一次', () => {
   const bus = fakeBus(START)
   const c = createVolumeController(bus.port)
