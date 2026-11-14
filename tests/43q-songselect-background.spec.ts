@@ -315,16 +315,18 @@ test.describe('43q 面板背景（缩略图）与 D238', () => {
   })
 
   // 拔线：保留 `.ss-set.is-expanded` 的强调色叠底 → 改 `--accent-h` 前后左缘像素不同，红；
-  // 折角的白底块去掉（`.ss-set-chevron` 不设 `background`）→ 展开面板折角不是白，红。
+  // 折角的白色背景层去掉（`.ss-set-fold-bg` 不设 `background`）→ 展开面板的白层不是白，红。
+  // 49k：折角的几何（白条宽 18、背景图在白条右边）与动效归 `49k-songselect-fold-corner.spec.ts`；这里只管「展开面板没有强调色叠底」与白层的有无，
+  // 取点从面板左缘 + 4 px 改成内容区左缘 + 4 px（面板左缘 18 单位现在是白条，白条不受 `--accent-h` 影响，取在那里等于什么也没测）。
   test('D238：展开的集合面板左缘没有强调色叠底（改 --accent-h 前后像素不变），折角处白色底块淡入', async ({ page }) => {
     const errors = await openThreeSets(page)
     await waitForSettledImage(page, SET_A.bg!.file)
     await expect(panelBg(page, SET_A)).toHaveAttribute('data-bg-state', 'image', { timeout: 15_000 })
     const panelA = setPanel(page, SET_A.title).first()
     await expect(panelA).toHaveAttribute('aria-expanded', 'true')
-    await page.waitForTimeout(700) // 条带 400 ms 淡入、折角 200 ms
+    await page.waitForTimeout(900) // 条带 400 ms 淡入、白层 200 ms、折角宽 600 ms
 
-    const box = (await panelA.boundingBox())!
+    const box = (await panelA.locator('[data-testid="set-content"]').boundingBox())!
     const point = { x: Math.round(box.x + 4), y: Math.round(box.y + box.height / 2) }
     const before = (await screenshotPixels(page)).getPixel(point.x, point.y).slice(0, 3)
     await page.evaluate(() => document.documentElement.style.setProperty('--accent-h', '40'))
@@ -336,9 +338,9 @@ test.describe('43q 面板背景（缩略图）与 D238', () => {
     expect(within(after, before, 2), `--accent-h 40：${before} → ${after}`).toBe(true)
     expect(within(after2, before, 2), `--accent-h 200：${before} → ${after2}`).toBe(true)
 
-    const chevron = (set: BgSet) => setPanel(page, set.title).first().locator('.ss-set-chevron').evaluate((el) => ({ opacity: getComputedStyle(el).opacity, background: getComputedStyle(el).backgroundColor }))
-    expect(await chevron(SET_A)).toEqual({ opacity: '1', background: 'rgb(255, 255, 255)' })
-    expect((await chevron(SET_B)).opacity, '没展开的面板：折角底块不可见').toBe('0')
+    const foldBg = (set: BgSet) => setPanel(page, set.title).first().locator('[data-testid="set-fold-bg"]').evaluate((el) => ({ opacity: getComputedStyle(el).opacity, background: getComputedStyle(el).backgroundColor }))
+    expect(await foldBg(SET_A)).toEqual({ opacity: '1', background: 'rgb(255, 255, 255)' })
+    expect((await foldBg(SET_B)).opacity, '没展开的面板：折角白层不可见').toBe('0')
     expect(errors).toEqual([])
   })
 })
