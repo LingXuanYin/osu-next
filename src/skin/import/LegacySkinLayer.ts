@@ -87,6 +87,13 @@ export interface LegacySkinLayerOptions {
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
 }
 
+/** 逻辑名（已小写）→ 要探测的候选文件名：映射表里有就用表里的，没有就原样探测。
+ *  48s：名字来自用户文件（故事板精灵路径、mania skin.ini 图名），表是带 `Object.prototype` 的普通对象字面量，
+ *  不判自有键的话 `constructor` 会取到函数、`__proto__` 会取到原型对象，随后遍历抛 TypeError。官方按名查文件（`LegacySkin.cs:545-582`），没有名字是特殊的。 */
+function candidateNamesOf(key: string): readonly string[] {
+  return Object.hasOwn(LEGACY_TEXTURE_CANDIDATES, key) ? LEGACY_TEXTURE_CANDIDATES[key] : [key]
+}
+
 /** 一次文件名探测的结果——找到了具体是哪个候选文件，用于把它编码成 `data:` URI。`scale` 是
  *  官方 `Texture.ScaleAdjust`（`@2x` 命中时为 2，否则 1），见 `getTextureScale` 头注释。 */
 interface FileHit {
@@ -147,7 +154,7 @@ export class LegacySkinLayer {
     const cached = this.#textureCache.get(key)
     if (cached !== undefined) return cached
 
-    const candidates = LEGACY_TEXTURE_CANDIDATES[key] ?? [key]
+    const candidates = candidateNamesOf(key)
     let url: string | null = null
     for (const base of candidates) {
       const hit = this.#findImage(base)
@@ -215,7 +222,7 @@ export class LegacySkinLayer {
         urls.push(cached)
         continue
       }
-      const candidates = LEGACY_TEXTURE_CANDIDATES[frameKey] ?? [frameKey]
+      const candidates = candidateNamesOf(frameKey)
       let url: string | null = null
       for (const candidateBase of candidates) {
         const hit = this.#findImage(candidateBase)
