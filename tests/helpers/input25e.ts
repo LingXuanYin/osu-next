@@ -18,8 +18,8 @@ import { parkPointerOffLoaderColumn } from './loaderPointer'
 // 谱面
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-/** 一份自造的单难度谱面（`mode` 0 osu、1 taiko、2 catch、3 mania）。`objects` 是 `[HitObjects]` 的行。HP 0：全部漏接也不会失败；红线 120 BPM。 */
-export function mapOsz25e(spec: { mode: 0 | 1 | 2 | 3; setId: number; objects: readonly string[]; audioMs: number; cs?: number }): Buffer {
+/** 一份自造的单难度谱面（`mode` 0 osu、1 taiko、2 catch、3 mania）。`objects` 是 `[HitObjects]` 的行。HP 0：全部漏接也不会失败；红线 120 BPM。OD 缺省 5。 */
+export function mapOsz25e(spec: { mode: 0 | 1 | 2 | 3; setId: number; objects: readonly string[]; audioMs: number; cs?: number; od?: number }): Buffer {
   const text = `osu file format v14
 
 [General]
@@ -40,7 +40,7 @@ BeatmapSetID:${spec.setId}
 [Difficulty]
 HPDrainRate:0
 CircleSize:${spec.cs ?? 4}
-OverallDifficulty:5
+OverallDifficulty:${spec.od ?? 5}
 ApproachRate:5
 SliderMultiplier:1.4
 SliderTickRate:1

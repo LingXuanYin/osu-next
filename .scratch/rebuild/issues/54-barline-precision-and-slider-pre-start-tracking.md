@@ -1,6 +1,6 @@
 # 54：共享小节线生成器的容差与取整、滑条开始前的跟随态
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：taiko / mania 小节线，osu! 滑条判定
 **来源**：51 号票 R1 实现方交回的范围外发现（2026-11-13，报告 `../lane-reports-2026-10-01/code-review-2026-11-13/R1.md`）。
@@ -61,3 +61,5 @@
 - 小节线的渲染
 - 滑条头部判定和 `PostProcessHeadJudgement`
 - 结束以后 `!AllJudged` 期间的追踪延续
+
+- 2026-11-14 leader 关票：并入集成分支 `e708b5d6`。impl/c-osu1 182eb902：小节线容差 1e-7 并照官方比较与取整（mania 180 BPM 边界上多出一条线，先红）；滑条从出现起判跟随、循环音加开始时刻门（开始前 100 ms 按住时跟随态为假，先红）。现有数值夹具一条不变。顺带 tests/24c-blocked-press-held-state.spec.ts seek 后先等一帧再按（只改测试，8/8）；产品侧 seek 清掉被拦按键闪红的差异开成 66。本机 18 个 spec 105/105，并入后 check 退出 0。
