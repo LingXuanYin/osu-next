@@ -615,15 +615,19 @@ export type InPageAction =
 export async function dispatchInPageAt(
   page: Page,
   info: TestInfo,
-  cfg: { readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number; readonly action: InPageAction },
-): Promise<void> {
+  cfg: { readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number; readonly action: InPageAction; readonly snapshotCircles?: boolean },
+): Promise<InPageDispatchResult> {
   const { maxRetries = 6, seekBackMs = 150 } = cfg
   // 重试：倒回在下一次尝试的页内任务开头做（`seekToMs`），不是 Node 侧单独一次往返。后者的往返延迟里时钟照常往前走，`seekBackMs` 小（17d 第二下只倒回 15 ms）时，
   // 负载下往返一次就超过倒回量，重试每次都晚到，用尽重试而红。
   let seekToMs: number | null = null
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const overshootMs = await page.evaluate(async (c) => {
-      const w = window as unknown as { __owCurrentTrackTimeMs: () => number; __owRequestSeek: (targetMs: number) => void }
+    const out = await page.evaluate(async (c) => {
+      const w = window as unknown as {
+        __owCurrentTrackTimeMs: () => number
+        __owRequestSeek: (targetMs: number) => void
+        __owGameplayRuleset?: () => { circleStates: ReadonlyArray<{ judged: boolean; result: number | null }> } | null
+      }
       if (c.seekToMs !== null) {
         w.__owRequestSeek(c.seekToMs)
         await new Promise<void>((resolve) => setTimeout(resolve, 4)) // 让 seek 的时钟重新起算落定再读
@@ -643,22 +647,31 @@ export async function dispatchInPageAt(
         stage.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: a.button === 0 ? 1 : 2 }))
         stage.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }))
       }
-      return at - c.targetMs
-    }, { targetMs: cfg.targetMs, action: cfg.action, seekToMs })
+      // 输入同步进 `ruleset.applyInput()`（`Gameplay.svelte` 的输入回调），所以紧接着在同一个任务里读到的就是这一下的判定结果；Node 侧再读要过协议往返，往返里时钟照常走，晚到的读数会混进别的物件的超时判定。
+      const circles = c.snapshotCircles ? (w.__owGameplayRuleset?.()?.circleStates.map((s) => ({ judged: s.judged, result: s.result })) ?? null) : null
+      return { overshootMs: at - c.targetMs, circles }
+    }, { targetMs: cfg.targetMs, action: cfg.action, seekToMs, snapshotCircles: cfg.snapshotCircles === true })
+    const overshootMs = out.overshootMs
     const ok = overshootMs <= cfg.maxOvershootMs
     info.annotations.push({ type: ok ? 'realtime-input-ok' : 'realtime-input-invalid', description: `attempt=${attempt}/${maxRetries} threshold=${cfg.maxOvershootMs.toFixed(1)}ms inPage ${cfg.action.kind} target=${cfg.targetMs} overshoot=${overshootMs.toFixed(1)}` })
-    if (ok) return
+    if (ok) return { circles: out.circles }
     if (attempt === maxRetries) throw new Error(`dispatchInPageAt：目标 ${cfg.targetMs}ms，用尽 ${maxRetries} 次重试仍未能让页内派发落在阈值 ${cfg.maxOvershootMs.toFixed(1)}ms 内。最后一次超出 ${overshootMs.toFixed(1)}ms`)
     seekToMs = cfg.targetMs - seekBackMs
   }
+  throw new Error('dispatchInPageAt：不可达')
+}
+
+/** `dispatchInPageAt` 的返回：开了 `snapshotCircles` 时是被接受的那一次派发之后、同一个页内任务里读到的各个圆的判定状态（`circleStates`，按时间升序）；没开或读不到钩子时 `circles` 为 null。 */
+export interface InPageDispatchResult {
+  readonly circles: ReadonlyArray<{ readonly judged: boolean; readonly result: number | null }> | null
 }
 
 /** 到点按键（键盘版入口，17b、39m、48w、17d 用）：`dispatchInPageAt` 的 `key` 动作。 */
 export function pressKeyInPageAt(
   page: Page,
   info: TestInfo,
-  cfg: { readonly key: string; readonly code: string; readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number },
-): Promise<void> {
+  cfg: { readonly key: string; readonly code: string; readonly targetMs: number; readonly maxOvershootMs: number; readonly maxRetries?: number; readonly seekBackMs?: number; readonly snapshotCircles?: boolean },
+): Promise<InPageDispatchResult> {
   const { key, code, ...rest } = cfg
   return dispatchInPageAt(page, info, { ...rest, action: { kind: 'key', key, code } })
 }

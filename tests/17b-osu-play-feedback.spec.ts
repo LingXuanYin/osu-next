@@ -82,7 +82,7 @@ test('E1 摇晃：被 note lock 挡回、太早的按下，被点的圆在 120 m
 
   // 按键在页内到点派发（`pressKeyInPageAt`，超出量在派发的同一个任务里读）：旧写法 `pressZAt` 的「等时刻 → keyboard.press → 读时刻」要过三次协议往返，远端 / 16 个忙等进程下第一下（900）
   // 晚到 A 的 miss 窗（1149.5）之后，A 已判、B 不再被 note lock 挡，第一条记录变成 `tooEarly`，前提断言红（本机负载配方 5 次里 1 次）。超出量上限 100：三下各自的窗口都容得下（见下）。
-  const pressAt = (atMs: number): Promise<void> => pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 })
+  const pressAt = async (atMs: number): Promise<void> => void (await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: atMs, maxOvershootMs: 100 }))
   // 1) 900 按 B（1500）：A（1000）没判且更早，note lock 挡回（A 在 1149.5 之前一直没判，超出量 ≤ 100 时按下落在 900–1000）。
   await seekToTrackTime(page, SHAKE_MAP.pressB.atMs - 150)
   await moveTo(SHAKE_MAP.pressB.x, SHAKE_MAP.pressB.y)

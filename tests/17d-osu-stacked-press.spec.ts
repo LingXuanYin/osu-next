@@ -168,33 +168,33 @@ test('叠圈：前一个没判时在叠合处按下，判定落在 A（开始得
   // 页内到点派发（`pressKeyInPageAt`，65 (c)）：页内 2 ms 计时器等到轨道时刻，在读到这一刻的同一个任务里派发 keydown + keyup，超出量就在这个任务里算。
   // 旧写法（Node 侧等时刻 → `keyboard.press` → 再读时刻）的超出量含两次协议往返和最多一个帧距，负载下大概率超过阈值 20。
   // 动作是一整下（down + up）：派发超阈值会倒回重试，只按下不松开的话重试时 Z 还按着，会被当成重复键忽略（`src/engine/InputCapture.ts:378`）。
-  await pressKeyInPageAt(page, test.info(), { key: 'z', code: 'KeyZ', targetMs: FIRST_PRESS_MS, maxOvershootMs: MAX_OVERSHOOT_MS, maxRetries: 8 })
+  // `snapshotCircles`：在派发的同一个页内任务里读两个圆的判定状态。读数不能留到 Node 侧：往返里轨道时钟照常走（负载下几十到几百毫秒），
+  // B 的 miss 窗在 1249.5 关，晚到的读数会读到「B 因超时判了 Miss」，把它当成「B 被第一下判了」（旧写法 16 个忙等进程下 10 次里 5 次红在这一句）。
+  const first = await pressKeyInPageAt(page, test.info(), { key: 'z', code: 'KeyZ', targetMs: FIRST_PRESS_MS, maxOvershootMs: MAX_OVERSHOOT_MS, maxRetries: 8, snapshotCircles: true })
 
-  // 读数 (a)：第一下之后，A 已判且结果是 Ok，B 未判。
-  await expect.poll(async () => (await readCircles(page))[0]?.judged ?? false, {
-    timeout: 3000,
-    message: '第一下按在叠合处，A 应当被判定（官方：A 开始得早，先收到输入）',
-  }).toBe(true)
-  const afterFirst = await readCircles(page)
-  expect(afterFirst[0]?.result, `A 应判 Ok（偏移约 ${FIRST_PRESS_MS - A_TIME_MS} ms 落在 ok 窗内），实际 result=${afterFirst[0]?.result}`).toBe(HitResult.Ok)
-  expect(afterFirst[1]?.judged, 'B 不应被第一下判定：第一下只归 A，B 留给下一下按下').toBe(false)
+  // 读数 (a)：第一下之后，A 已判且结果是 Ok，B 未判（输入同步进 ruleset，同一个任务里读到的就是这一下的结果）。
+  const afterFirst = first.circles
+  expect(afterFirst, '前提不成立：派发的同一个任务里应当读到游玩页钩子的两个圆').not.toBeNull()
+  expect(afterFirst![0]?.judged, '第一下按在叠合处，A 应当被判定（官方：A 开始得早，先收到输入）').toBe(true)
+  expect(afterFirst![0]?.result, `A 应判 Ok（偏移约 ${FIRST_PRESS_MS - A_TIME_MS} ms 落在 ok 窗内），实际 result=${afterFirst![0]?.result}`).toBe(HitResult.Ok)
+  expect(afterFirst![1]?.judged, 'B 不应被第一下判定：第一下只归 A，B 留给下一下按下').toBe(false)
 
   // 第二下：光标不动（叠合中心在 B 圆内，前置断言已核），1125 ms 派发。A 已判，目标只剩 B。
-  await pressKeyInPageAt(page, test.info(), {
+  // 同样在派发的同一个任务里读：B 判完之后 1 s 游玩屏就结算卸载（`RESULTS_DISPLAY_DELAY_MS`），Node 侧晚到的读数会读到钩子已不在（两个圆都读不到）。
+  const second = await pressKeyInPageAt(page, test.info(), {
     key: 'z',
     code: 'KeyZ',
     targetMs: SECOND_PRESS_MS,
     maxOvershootMs: MAX_OVERSHOOT_MS,
     seekBackMs: SECOND_SEEK_BACK_MS,
     maxRetries: 8,
+    snapshotCircles: true,
   })
-  await expect.poll(async () => (await readCircles(page))[1]?.judged ?? false, {
-    timeout: 3000,
-    message: 'A 判完之后的第二下应判 B',
-  }).toBe(true)
-  const afterSecond = await readCircles(page)
-  expect(afterSecond[1]?.result, `B 应判 Great（偏移约 ${SECOND_PRESS_MS - B_TIME_MS} ms），实际 result=${afterSecond[1]?.result}`).toBe(HitResult.Great)
-  expect(afterSecond[0]?.result, 'A 的结果不应因为第二下而改变').toBe(HitResult.Ok)
+  const afterSecond = second.circles
+  expect(afterSecond, '前提不成立：派发的同一个任务里应当读到游玩页钩子的两个圆').not.toBeNull()
+  expect(afterSecond![1]?.judged, 'A 判完之后的第二下应判 B').toBe(true)
+  expect(afterSecond![1]?.result, `B 应判 Great（偏移约 ${SECOND_PRESS_MS - B_TIME_MS} ms），实际 result=${afterSecond![1]?.result}`).toBe(HitResult.Great)
+  expect(afterSecond![0]?.result, 'A 的结果不应因为第二下而改变').toBe(HitResult.Ok)
 
   // 读数 (b)：结算页的判定明细计数。旧逻辑下 A 被强制 miss，miss 为 1，这里会红。
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
