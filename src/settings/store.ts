@@ -126,8 +126,10 @@ function defaultSubscribePageHide(onHide: () => void): () => void {
  * 应用启动壳层调用一次：
  *   1. 开机把 KV 里已存的值灌入单例（KV 没有的键保留编译期默认值）——这一步不触发任何写回。
  *   2. 订阅单例后续的每一次变更，按键分别防抖后写回 KV。
- *   3. 页面转为隐藏时，待写的键立即全部写出、取消它们的计时器（官方 `ConfigManager.Dispose` 同步 `Save`，
- *      `ConfigManager.cs:385-392`）：100 ms 之内刷新或关页，改动不再丢。
+ *   3. 页面转为隐藏（`visibilitychange` 变为 hidden，或 `pagehide`）时，待写的键立即全部写出、取消它们的计时器
+ *      （官方 `ConfigManager.Dispose` 同步 `Save`，`ConfigManager.cs:385-392`）。浏览器里 `pagehide` 中的 IndexedDB
+ *      写入不保证提交（`tests/39b-imported-skin-gameplay.spec.ts:666` 记过一次实测），所以这里不承诺「关页即不丢」，
+ *      刷新前仍须等写回落盘（39b 的做法）。
  * 返回「解除这条桥接」的函数（正常运行不需要调用，测试用来清理）。
  */
 export async function bindPersistence(kv: SettingsKvStore, options: BindPersistenceOptions = {}): Promise<() => void> {
