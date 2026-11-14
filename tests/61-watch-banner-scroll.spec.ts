@@ -128,7 +128,7 @@ test('同一局里 1024×768 换到 1920×1080：位置按官方单位连续、�
   const after = await sampleBanner(page, 1500)
   // 换视口那一两帧里测试读到的可能还是旧 u 画的位置，所以位置连续性取第 4 帧之后的样本。
   const probe = after[4]!
-  expect(unitOf(probe), '换完之后 u 是 1920×1080 的').toBeCloseTo(1920 / 1024, 6)
+  expect(unitOf(probe), '换完之后 u 是 1920×1080 的 = min(1920 / 1024, 1080 / 768) = 1.40625').toBeCloseTo(1.40625, 6)
   const probeUnits = probe.x / unitOf(probe)
   const expectedUnits = lastUnits - OFFICIAL_SPEED * (probe.t - last.t)
   // 容差 5 个单位：一帧约 1.6 单位，再留测量的时序余量；按屏幕像素存位置的旧写法在这里会差 ~ 0.4 × x ≈ 300 个单位。
