@@ -519,6 +519,40 @@ test('滑条跟随迟滞：晚按头时光标在 1× 外、2.4× 内且没有到
   assert.equal(slider.nested[1]!.result, HitResult.SliderTailHit)
 })
 
+// 54：滑条出现以后（StartTime − TimePreempt 起，`DrawableOsuHitObject.cs:124` 的 InitialLifetimeOffset）就每帧更新跟随态。
+// 官方 `SliderInputManager.Update`（`:72-76`）每帧 `updateTracking(IsMouseInFollowArea(Tracking))`；`IsMouseInFollowArea` 把跟随进度夹到
+// [0, 1]（`:191`），开始之前跟随点就是头；`Tracking` 的条件（`:263-270`）里没有开始时刻门。所以开始前按住、光标在头上 ⇒ 开始前就在追踪，
+// 到开始时刻按 2.4× 的扩展半径判。singleSliderBeatmap：AR 9 ⇒ 出现于 1000 − 600 = 400；球半径约 36.5 px，扩展半径约 87.6 px。
+const PRE_START_OFFSET_PX = 1.5 * 64 * csToScale(4)
+
+test('54：开始前 100 ms 在头上按住左键 ⇒ 开始前跟随态就为真；之后移到离头 1.5 倍半径处，到开始时刻仍在追踪（扩展半径）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(singleSliderBeatmap())
+  const slider = ruleset.sliderStates[0]!
+  assert.ok(PRE_START_OFFSET_PX > slider.radius && PRE_START_OFFSET_PX < slider.followRadius, '前提：1.5 倍半径在 1× 之外、2.4× 之内')
+  ruleset.applyInput({ kind: 'down', action: 'primary', x: 100, y: 100, timeMs: 900 })
+  ruleset.advance(900)
+  assert.equal(slider.tracking, true, 'S − 100：光标在头上、左键按着 ⇒ 已在追踪')
+  ruleset.applyInput({ kind: 'move', x: 100, y: 100 + PRE_START_OFFSET_PX, timeMs: 950 })
+  ruleset.advance(950)
+  assert.equal(slider.tracking, true, 'S − 50：离头 1.5 倍半径，追踪中按扩展半径判，仍在追踪')
+  ruleset.advance(1000)
+  assert.equal(slider.tracking, true, 'S：仍在追踪')
+  assert.deepEqual(slider.trackingTransitions, [{ timeMs: 900, tracking: true }])
+})
+
+test('54 对照：开始前没有追踪 ⇒ 同样停在离头 1.5 倍半径处，开始时刻按 1× 半径判，不在追踪', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(singleSliderBeatmap())
+  const slider = ruleset.sliderStates[0]!
+  ruleset.applyInput({ kind: 'move', x: 100, y: 100 + PRE_START_OFFSET_PX, timeMs: 900 })
+  ruleset.advance(900)
+  ruleset.applyInput({ kind: 'down', action: 'primary', x: 100, y: 100 + PRE_START_OFFSET_PX, timeMs: 1000 })
+  ruleset.advance(1000)
+  assert.equal(slider.tracking, false)
+  assert.deepEqual(slider.trackingTransitions, [])
+})
+
 test('滑条头参与 note lock：滑条头继承 HitCircle 的阻挡语义（=DrawableHitCircle 集合的一员）', () => {
   const beatmap = parseBeatmap(
     `osu file format v14
