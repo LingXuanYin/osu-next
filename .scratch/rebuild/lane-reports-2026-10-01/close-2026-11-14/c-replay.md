@@ -67,5 +67,5 @@
 
 ## 终局检查
 
-`npm run check` 退出 0，9254 / 9254（`check-tail-final.txt`，合并集成分支 f7b359f0 之后在提交 dc6db4f3 上跑的；合并之前是 9253 / 9253，`check-tail-before-merge.txt`）。
+`npm run check` 退出 0，**9304 / 9304**（`check-tail-final.txt`，第二次同步集成分支 08766ff7 之后在合并提交 de896b91 上跑的；第二次同步带来的改动不碰 `src/replay/`、`WatchBanner`、`hudLayout`）。更早两次：合并之前 9253 / 9253（`check-tail-before-merge.txt`）；第一次同步 f7b359f0 之后 9254 / 9254。
 合并后的第一次 check 红过一条：`src/storage/import.test.mts:720`「importOszFiles 替换成功……」，两份 .osz 夹具先后打包、跨过 DOS 时间 2 秒边界（zip 头里修改时间差 1），是票 76 已记录的墙钟偶发，与本段无关（`check-first-run-import76.txt`）；该文件单独连跑 3 次 28 / 28，整条 check 重跑 9254 / 9254。
