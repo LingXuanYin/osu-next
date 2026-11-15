@@ -1,6 +1,6 @@
 # 77：mania 物件判定后的淡出与官方不同（命中应即刻消失，Miss 150 ms Easing.In）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：mania 游玩
 **来源**：收尾批次段 c-mania（2026-11-15）实现方回报；leader 已核对官方
@@ -69,3 +69,5 @@
 - 旧版皮肤长条断开后身体变暗（`LegacyBodyPiece.cs:173-179` 的 `FadeColour(DarkGray, 60)`）：本仓没做，另开票。
 - 判定文字、打击光、列光、键区的动画；小节线的淡出（已有）。
 - 失败掉落（21e）的动画本身：只要求和本票叠加时不出错，现有 failDrop 测试保持绿。
+
+- 2026-11-16 leader 关票：并入集成分支 `1cc900fa`。mania 物件判定后照官方：命中当即消失，Miss 从判定时刻起 150 ms Easing.In 淡出，长条整条跟尾的结果走；被动 resultTimeMs 钳位、已判淡出物件免于底边剔除、旧版皮肤长条光淡完（LegacyBodyPiece.cs:132-137）一并处理。先红渲染器单测 13 条、规则层 resultTimeMs 2 条；视觉三轮 88 张。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-mania2.md`。
