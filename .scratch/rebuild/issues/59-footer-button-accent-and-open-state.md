@@ -1,6 +1,6 @@
 # 59：选歌页脚按钮各自的强调色，以及 Mods 浮层打开时按钮的配色反转
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌
 **来源**：49l 分诊（2026-11-14）Out of scope 里的两项
@@ -89,3 +89,5 @@ leader 排程：与 49l 改同一组页脚 CSS 规则，49l 所在的段交回�
 
 - 49l 已并入（28df0aaa）：发光层「固定用按钮自己的强调色」已落地，本票在它上面做，先读 `tests/49l-footer-glow-fixed.spec.ts` 与 c-ss2 报告。
 - 顺带一处（c-ss2 报回）：zh 的「Selected Mods」没翻译，`src/i18n/locales/zh/songSelect.ts:114` 的值还是英文，ja、ko 都翻了。照 ja / ko 的处理补上 zh 译文。
+
+- 2026-11-16 leader 关票：并入集成分支 `f6763073`。页脚三个发光层两两不同、Options 强调色明度 66%（推荐的 62% 对比度只有 4.2:1，低于验收的 4.5:1），新令牌 --ss-footer-deepest 登记；先红 5 条（含 49l 新增一条）；59-B/C/D 计时断言改读 aria-expanded 翻转时的浮层与计算出的 transition，59-D 变异（150→300 ms）可抓；远端 ×6 24/24。报告同 c-ss3.md。
