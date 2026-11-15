@@ -220,7 +220,8 @@ async function closeModsRecorded(page: Page): Promise<void> {
 }
 
 const footerColours = (page: Page) =>
-  page.getByTestId('song-select-footer').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, glow: getComputedStyle(el).getPropertyValue('--ss-footer-glow-colour').trim() }))
+  // 59：发光层读每个按钮自己的强调色（页脚级的 `--ss-footer-glow-colour` 没有了），这里读 Mods 按钮发光层（`::before`）的计算背景。
+  page.getByTestId('song-select-footer').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, glow: getComputedStyle(el.querySelector('[data-testid="footer-mods"]')!, '::before').backgroundImage }))
 
 test.describe('43u LINK：Mods 浮层与页脚的联动', () => {
   test.use({ viewport: { width: 1920, height: 1080 } })
@@ -301,7 +302,7 @@ test.describe('43u LINK：Mods 浮层与页脚的联动', () => {
     expect(bg.easing).toBe(OUT_QUINT)
     // 49l：发光层取按钮自己的强调色（`ScreenFooterButton.cs:255` 的 `buttonAccentColour`），与 `colourProvider` 无关：没有换色过渡，值也不变。
     // 打开前后逐帧读发光层的专门用例在 `49l-footer-glow-fixed.spec.ts`。
-    expect(recs.filter((r) => r.property === '--ss-footer-glow-colour'), '发光色没有过渡').toEqual([])
+    expect(recs.filter((r) => r.id === 'footer-mods' && r.pseudo === '::before'), '发光色没有过渡').toEqual([])
     const openColours = await footerColours(page)
     expect(openColours.bg, '浮层开着时页脚背景换成浮层色相').not.toBe(closedColours.bg)
     expect(openColours.glow, '浮层开着时发光色仍是强调色').toBe(closedColours.glow)
@@ -309,7 +310,7 @@ test.describe('43u LINK：Mods 浮层与页脚的联动', () => {
     await closeModsRecorded(page)
     const back = await records(page)
     expect(pick(back, 'song-select-footer', 'background-color').duration, '背景换回 150 ms').toBe(150)
-    expect(back.filter((r) => r.property === '--ss-footer-glow-colour'), '发光色没有过渡（关闭）').toEqual([])
+    expect(back.filter((r) => r.id === 'footer-mods' && r.pseudo === '::before'), '发光色没有过渡（关闭）').toEqual([])
     expect(await footerColours(page), '关闭后页脚换回默认色相').toEqual(closedColours)
     expect(errors).toEqual([])
   })
