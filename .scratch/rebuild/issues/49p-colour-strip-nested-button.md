@@ -1,6 +1,6 @@
 # 49p：色块条 <button> 嵌在 role=button 面板里（无 axe 检查）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌
 **来源**：（43v）色块条 <button> 嵌在 role=button 面板里（无 axe 检查）（收尾批量开票 2026-11-13，leader roster）
@@ -55,3 +55,5 @@
 - 引入 axe 一类的新依赖。
 - 难度面板、分组标题等其它面板的无障碍改造（若发现同类嵌套，另开票）。
 - 色块条的视觉与悬停眼睛图标（49n）。
+
+- 2026-11-16 leader 关票：并入集成分支 `f6763073`。色块条改 <span aria-hidden>，键盘入口为面板后紧跟的 set-spread-key；先红 DOM 嵌套与键盘入口。报告同 c-ss3.md。
