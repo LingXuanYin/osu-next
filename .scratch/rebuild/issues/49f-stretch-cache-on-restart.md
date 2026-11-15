@@ -1,6 +1,6 @@
 # 49f：重开不缓存时间伸缩结果
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 **类别建议**：enhancement · **区域**：游玩
 **来源**：（23c）重开不缓存伸缩结果（收尾批量开票 2026-11-13，leader roster）
@@ -36,3 +36,34 @@
 3. 每条音轨 ×（无 mod、DT、HT）×（快速重开、普通重开），各重开 5 次，报每一格的中位数和最大值。
 
 **交回的判断依据：** 和无 mod 比，DT / HT 重开到起播多出来的中位数。如果超过约 100 ms（官方的快速重开几乎是即时的），就转 ready-for-agent，按（音轨, tempo）缓存伸缩结果，同时看解码结果要不要一起缓存；如果不超过，就 wontfix。
+
+### 分诊（2026-11-16，leader，据 c-meas 取证）
+
+**结论**：ready-for-agent · enhancement
+**依据**：c-meas 读数（`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-meas.md` 49f 一节）：DT 重开到起播比无 mod 多 518–923 ms（3 分钟音轨）/ 839–906 ms（5 分钟），HT 多 648–874 / 767–1407 ms；每次重开都重新解码（449–1134 ms）。官方同一游玩会话里重开复用已加载的音轨与变速，不重新解码。
+
+## Agent Brief
+
+**Category:** enhancement
+**Summary:** 同一游玩会话里重开，复用解码后的音轨与伸缩后的音轨，DT / HT 重开到起播与无 mod 相差 ≤ 100 ms。
+
+**Current behavior:** `src/screens/Gameplay.svelte:2647` 每局重新 `loadTrack`；`:2651-2653` 每局新起伸缩 worker；`:2709` `Promise.all` 等这两件做完才起播（行号以 c-meas 取证时的 src 为准）。
+
+**Desired behavior:**
+- 按（音轨字节身份, tempo）缓存解码后的 buffer 与伸缩后的 buffer；只保留当前这一首。
+- 换谱面（音轨不同）、换 tempo（DT 换 HT 等）、离开游玩时释放；不会命中旧缓存。
+- 重开的其余流程（过渡屏、计分重置、起播时刻）不变。
+
+**Key interfaces:** `Gameplay.svelte` 的音轨加载与起播段；`src/audio/stretchTrack.ts`；打点方法见 `c-meas/49f/`。
+
+**Acceptance criteria:**
+- [ ] 先红：计数断言——第二次起重开不再调 `decodeAudioData`、不新建伸缩 worker（改前红）。
+- [ ] 本机 `--gpu` 下 DT / HT 重开到 `clock.play` 的中位数（×5）与无 mod 相差 ≤ 100 ms，打点同 c-meas 49f。
+- [ ] DT 换 HT、换谱面之后重新解码 / 伸缩（不命中旧缓存），用例覆盖。
+- [ ] 重开相关存量 spec（16d、48m 等）远端不新增红；`npm run check` 退出 0。
+
+**Out of scope:** 载入屏放行前固定的约 530 ms（assembledToGate）；首次进游玩的加载时间。
+
+注：Gameplay.svelte 同时有别的段在改 HUD / 皮肤部分，只动音轨加载与起播那一段。
+
+本票范围内，Desired behavior 没有逐条写出的细节，以上面引用的官方类在 pinned-b11b274d 的实现为准；与官方不同的地方只限 brief 明写的已知偏离。
