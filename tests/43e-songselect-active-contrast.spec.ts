@@ -159,7 +159,8 @@ for (const viewport of [
       await page.keyboard.press('ArrowUp')
       await expect(page.locator('.ss-row.active[data-keyboard-selected="true"]')).toHaveCount(0)
       await page.waitForTimeout(600)
-      // 指针移开：选中行在 hover 时背景规则不同（`.ss-row:hover`），测的是静止态；悬停态在下面单独量一遍。
+      // 指针移开：量的是静止态（没有悬停）。悬停不在行自己的背景上：43n 之后行上没有 `.ss-row:hover` 背景规则，悬停是行的子元素 `.pl-hover` 的加色层（`Panel.cs:136-142`）。
+      // 下面「选中 + 悬停」那一段的读数仍是行自己的背景——仪器只读 computed style，看不见子元素上的加色层（详见那一段的注释）。
       await page.mouse.move(viewport.width - 2, viewport.height - 2)
 
       // 43o（CONTRAST-6034）逐元素量：夹具是三个单难度集合，点第一个集合面板后展开的那张难度面板就是选中行，
@@ -175,8 +176,11 @@ for (const viewport of [
       expectPillText(pill, '选中行星级胶囊', 'black')
       expectAA(await measure(page, '[data-testid="details-tab"]'), '「详情」激活')
 
-      // 选中 + 悬停：CSS 里 `.ss-row.active` 排在 `.ss-row:hover` 之后、优先级相同，选中态的背景盖过悬停层；这里用真鼠标悬停到选中行上量一遍，
-      // 证明两个状态叠在一起时也不低于 4.5（不靠读 CSS 推断）。
+      // 选中 + 悬停：用真鼠标悬停到选中行上，再量一遍（73 改写这条注释：原先写的是「`.ss-row.active` 排在 `.ss-row:hover` 之后、选中态的背景盖过悬停层」，那条 CSS 规则 43n 之后已不存在）。
+      // **这一段的读数不含悬停层**：悬停层 `.pl-hover`、选中层 `.pl-selection`、激活闪光 `.pl-flash` 是行的子元素，键盘光标层是行的 `::after`，全是 `mix-blend-mode: plus-lighter` 的加色层，
+      // 画在文字之上（`Panel.cs:136-165`）；仪器只读行与祖先的 computed style、不拼子元素和伪元素，所以悬停时读到的与静止时读到的是同一份行底背景，
+      // 这里只能证明「行自己的背景在悬停下没变」，不能证明「悬停时文字对真实像素 ≥ 4.5」。加色层叠在一起时文字对真实像素的对比度由
+      // `73-songselect-layers-contrast.spec.ts`（星级 × 状态 × 文字位置的网格；干净树上有读数 < 4.5:1，按票 73 没有并入集成分支，等产品票修好后并入）与 `43n-songselect-panel-motion.spec.ts` 的对比度用例（短名字、指针移开）量。
       // 43n：选中的难度面板整块右移（`Panel.updateXOffset`，选中且不是键盘选中 = 95u 加弧形偏移），右侧超出列表的部分被裁掉（官方面板也伸出屏幕右缘）。
       // 行宽的 90% 处在窄视口下落到列表外面（命中的是列表右侧的别的东西）：取「行内、列表内」的那一段的 90% 处。
       const activeBox = (await page.locator('.ss-row.active').boundingBox())!

@@ -1,6 +1,6 @@
 # 48g：连击数显示两处与官方不同：色序偏移用到用户层 / 内置层，catch 淡入淡出按曲目时间
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：39e：用户层与内置层用 ComboIndexWithOffsets（官方只谱面层用）；catch 连击数淡入淡出按曲目时间走，暂停时停住。（收尾批量开票 2026-11-13，leader roster）
@@ -62,3 +62,5 @@ osu 与 catch 物件的连击色序号一律取 `ComboIndexWithOffsets`，同一
 **Out of scope:**
 - catch 连击数淡入淡出用的时钟：官方连击数在 `CatcherArea` 里（`CatcherArea.cs:59`），走游戏时钟，暂停时同样停住，与本仓一致，不改（票面第 (b) 条不成立）。
 - 连击色本身的取值、归一化、谱面颜色开关。
+
+- 2026-11-16 leader 关票：并入集成分支 `62456d8f`。连击色按皮肤层取不同序号：谱面层用 ComboIndexWithOffsets（LegacyBeatmapSkin.cs:89-90），玩家层与内置层 osu 用 ComboIndex（IHasComboInformation.cs:70）、catch 用 IndexInBeatmap + 1（PalpableCatchHitObject.cs:51）；SkinSource.getComboColour(colourIndex, comboIndexWithOffsets)，osu 判定光效 / 强调色一并改；catch 连击数颜色取刚接到的物件（CatchComboDisplay.cs:63）。先红 39e:613 / :628 与单测四组。39e:513 的红是用例量法（alpha ≥ 0.999 在 300 ms OutQuint 的 224.6 ms 就到，量出约 225–233 ms），不是 48g，结论记入 82。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-skin2.md`。
