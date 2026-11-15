@@ -273,6 +273,15 @@ export class ManiaLegacyStage {
     this.updateHoldLights(frame)
   }
 
+  /**
+   * 此刻还有长条光状态的长条编号（正在亮、或松开后还在淡出）。77：长条判定之后整条当即离场（命中）或 150 ms 内淡出（Miss），
+   * 但长条光不是长条的子件——官方挂在列的顶层容器上，自己 `FadeOut(120)` 再移除（`LegacyBodyPiece.cs:132-137`）；
+   * 渲染器据此把已离场长条的按住状态继续喂给舞台，让光淡完。
+   */
+  holdLightIndices(): IterableIterator<number> {
+    return this.holdLightStates.keys()
+  }
+
   /** 这一列按下（墙钟毫秒）。通知来自 `ModeRenderer.onRulesetInput`；越界的列忽略。 */
   pressColumn(column: number, wallMs: number): void {
     this.press.press(column, wallMs)

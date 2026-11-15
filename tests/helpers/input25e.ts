@@ -18,8 +18,13 @@ import { parkPointerOffLoaderColumn } from './loaderPointer'
 // 谱面
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-/** 一份自造的单难度谱面（`mode` 0 osu、1 taiko、2 catch、3 mania）。`objects` 是 `[HitObjects]` 的行。HP 0：全部漏接也不会失败；红线 120 BPM。OD 缺省 5。 */
-export function mapOsz25e(spec: { mode: 0 | 1 | 2 | 3; setId: number; objects: readonly string[]; audioMs: number; cs?: number; od?: number }): Buffer {
+/**
+ * 一份自造的单难度谱面（`mode` 0 osu、1 taiko、2 catch、3 mania）。`objects` 是 `[HitObjects]` 的行。HP 0：全部漏接也不会失败；红线缺省 120 BPM（拍长 500 ms、4/4，一小节 2000 ms）。OD 缺省 5。
+ *
+ * `beatLengthMs`（79）：红线的拍长，缺省 500，缺省时输出与加这个参数之前逐字节相同。拍长同时决定小节线的间隔（官方 `BarLineGenerator.cs:51` 每小节一条，小节长 = 拍长 × 拍号 4）：
+ * 要让一段取样时段里没有小节线进入舞台的 spec（20j 键区像素对照）把它调大，把小节线挪到取样时段之外。
+ */
+export function mapOsz25e(spec: { mode: 0 | 1 | 2 | 3; setId: number; objects: readonly string[]; audioMs: number; cs?: number; od?: number; beatLengthMs?: number }): Buffer {
   const text = `osu file format v14
 
 [General]
@@ -46,7 +51,7 @@ SliderMultiplier:1.4
 SliderTickRate:1
 
 [TimingPoints]
-0,500,4,1,0,100,1,0
+0,${spec.beatLengthMs ?? 500},4,1,0,100,1,0
 
 [HitObjects]
 ${spec.objects.join('\n')}
