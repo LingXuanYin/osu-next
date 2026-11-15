@@ -46,6 +46,8 @@ export default {
   'settings.search.terms.cursor_rotation': 'カーソル|回転|ドラッグ',
   'settings.search.item.menu_cursor_size': 'メニューカーソルのサイズ',
   'settings.search.terms.menu_cursor_size': 'カーソル|サイズ|大きさ|ポインター',
+  'settings.search.item.menu_parallax': '視差効果',
+  'settings.search.terms.menu_parallax': '視差|パララックス',
   'settings.search.item.hold_to_confirm_delay': '長押し確定の有効化時間',
   'settings.search.terms.hold_to_confirm_delay': '長押し|有効化|遅延',
   'settings.search.item.menu_tips': 'メニューのヒント',
