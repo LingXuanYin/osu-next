@@ -375,8 +375,9 @@ export function sbToPage(stage: Box, sbX: number, sbY: number, aspect = 4 / 3): 
 // 重拍次数写进用例的 annotation `47d-像素读数`。
 //
 // 读回只在这些条件下做，否则退回只读截图（计入「无法印证」）：画布是 `playfield-stage` 里的那一块、探针区完全在画布内、探针区四角与中心最上层都是这块画布
-// （否则截图里有 DOM 盖在上面，与读回不同是正常的）。读回全黑就不拿它当参照、立刻按截图读（计入「读回为黑」）：加载期的帧只在画面变了才重画，
-// 没重画的帧缓冲读回是空的，等也等不来，白等只会拖慢时序敏感的读数（c-ins7 远端 36c 用例 11 的读数就在这类帧上）。
+// （否则截图里有 DOM 盖在上面，与读回不同是正常的）。读回全黑就不拿它当参照：截图有内容就立刻按截图读（计入「读回为黑」）——加载期的帧只在画面变了
+// 才重画，没重画的帧缓冲读回是空的，等也等不来，白等只会拖慢时序敏感的读数（c-ins7 远端 36c 用例 11 的加载期读数就在这类帧上）；
+// 截图也是黑就等一帧重拍，一直黑才按黑读（本来就黑的画面、产品真画黑帧都照常读到黑；远端 36c 用例 11 起播后那一读读到 0.0 就是两边同时为黑）。
 
 /** 截图均值与 GL 读回均值（两次读回张成的区间）逐通道允许的差；健康时两者来自同一块 8 位缓冲，差 ≤ 1。 */
 const SHOT_VS_GL_TOL = 3
@@ -492,8 +493,20 @@ async function readVerified(page: Page, clip: Box, what: string): Promise<Return
       return png
     }
     if (before.rgb.every((v) => v < 0.5)) {
-      recordRead(attempt, 'gl-black', `${what} 读回为黑，截图 ${fmtRgb(mean)}`)
-      return png
+      if (!mean.every((v) => v < 0.5)) {
+        // 读回为黑、截图有内容：加载期没重画的帧（合成器留着上一帧，缓冲区读回是空的）。没有参照可比，按截图读，不等帧。
+        recordRead(attempt, 'gl-black', `${what} 读回为黑，截图 ${fmtRgb(mean)}`)
+        return png
+      }
+      // 读回与截图都是黑：可能是本来就黑的画面（压暗 1、产品真画出黑帧），也可能是这一帧没画出来（远端 36c 用例 11 起播后那一读读到 0.0，
+      // 读回也是黑）。等一帧重拍；一直黑才按黑读，断言照常红，产品真画黑帧不会被重拍掩盖。
+      notes.push(`截图 ${fmtRgb(mean)} 读回 ${fmtRgb(before.rgb)} 都是黑`)
+      if (attempt >= MAX_RETAKES) {
+        recordRead(attempt, 'gl-black', `${what} 重拍 ${attempt} 次仍全黑，按黑读：${notes.join(' → ')}`)
+        return png
+      }
+      await waitForNextRenderFrame(page)
+      continue
     }
     const after = await glMean(page, clip)
     if (after.kind !== 'ok') {
