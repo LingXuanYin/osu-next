@@ -20,13 +20,15 @@
   //   · 无历史成绩（空态）：官方没有专门的空态——列表里只有本局一条，名次 1（第一名的颜色）。本组件照办，不另加文字。
   //   · 官方每行的头像、用户名来自在线账号，本地没有：头像位留着官方的占位块（`ScoreAvatar` 的 `placeholder`），名字栏历史成绩写游玩时间
   //     （与选歌页成绩卡同一个短相对时间），本局写「你」（回放横幅同款）或 Autoplay。好友、退出（联机）两种配色不移植。
-  //   · 官方行内文字的顶 / 底渐隐是逐行改透明度，这里用视口遮罩近似；滚动量并进每行的 `top`、与重排共用 450 ms OutQuint，近似官方逐帧跟随本局那一行的滚动。
-  //   · 展开 / 折叠时 `scoreComponents` 的淡入淡出照官方（500 ms / 200 ms OutQuint）；右层宽度的 500 ms OutQuint 与面板位移、左层宽的 OutElastic 也照官方，
-  //     OutElastic 用 CSS `linear()` 按官方公式取样（`design/officialEasing.ts`）。官方还会按右层当前宽度（< 150 隐藏准确率与连击、< 50 隐藏名字与分数）
-  //     逐帧切换，那只在窄屏或动画途中才有区别，这里只在展开 / 折叠整体切换。
+  //   · 官方行内文字的顶 / 底渐隐是逐行改透明度，这里用视口遮罩近似；滚动量并进每行的位置、与重排共用 450 ms OutQuint，近似官方逐帧跟随本局那一行的滚动。
+  //   · 展开 / 折叠时 `scoreComponents` 的淡入淡出照官方（500 ms / 200 ms OutQuint，CSS 过渡）。
+  //   · 48j：行的位置（450 ms OutQuint）、面板位移与左层宽（500 ms OutElastic）、右层宽（500 ms OutQuint）不用 CSS 过渡，按官方 transform 的语义逐帧取值
+  //     （`leaderboardMotion.ts`，为什么见那里的头注释），值是官方单位、写成 `calc(var(--gl-u) * 值)`：视口缩放下一帧就是新单位下的终值，不重新走过渡。
+  //     行内文字按右层此刻的宽度逐帧显隐（< 150 隐藏准确率与连击、< 50 隐藏名字与分数，`DrawableGameplayLeaderboardScore.cs:383-406`），
+  //     隐藏的那段不占位（官方 Alpha 0 的格子不计入自动列宽，osu-framework `GridContainer.cs:316-317`）。
   //   · 颜色：三个角色（第一名、本局、其余）的底色是本仓自选，不抄官方色值；透明度梯度（左层 0.2 → 0.5、右层 0.1 → 0.3、描边 0.2 → 1）照官方。
   //   · 尺寸：官方的 HUD 在 `DrawSizePreservingFillContainer`（参考画布 1024 × 768）里，按短边等比缩放、贴屏幕边。`--gl-u` = 一个官方单位的屏幕像素。
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import type { StoredScoreRecord } from '../../scores/types.ts'
   import { createGameplayLeaderboard, type LeaderboardRow, type TrackedScore } from './gameplayLeaderboardModel.ts'
   import { leaderboardExpanded, leaderboardGeometry, leaderboardScroll, leaderboardVisible, panelGeometry, rowAppearance, rowTopUnits } from './gameplayLeaderboardLayout.ts'
@@ -36,9 +38,10 @@
   import { formatShortRelativeTime } from '../../scores/scoreTimeLabel.ts'
   import { currentLanguage } from '../../i18n/index.ts'
   import { htmlLangOf } from '../../i18n/languages.ts'
-  import { linearEasingCss, outElastic } from '../../design/officialEasing.ts'
+  import { motionRunning, motionValue, moveTo, rowTextVisibility, still, type Motion } from './leaderboardMotion.ts'
   import { hudLayoutState, type HudLayoutState } from '../hud/hudLayoutBus.ts'
-  import { placementStyle } from '../hud/hudLayout.ts'
+  import { argonLeaderboardLayout, placementStyle } from '../hud/hudLayout.ts'
+  import { get } from 'svelte/store'
   import { legacyLeaderboardLayout } from '../hud/legacyHudGeometry.ts'
   import type { LocalUserPlayingState } from '../localPlayingState.ts'
 
@@ -57,7 +60,6 @@
   let { history, score, trackedLabel, playingState, holdingForHud, collapseDuringGameplay = true }: Props = $props()
 
   const g = leaderboardGeometry()
-  const ELASTIC = linearEasingCss(outElastic, 60)
   const REFRESH_MS = 100
 
   const board = createGameplayLeaderboard(performance.now())
@@ -102,15 +104,86 @@
   const expanded = $derived(leaderboardExpanded({ collapseDuringGameplay, playingState, holdingForHud }))
   // 39i：主 HUD 换成旧版容器时，排行榜跟着换位置（旧版容器里的排行榜，`LegacySkin.cs:409-414` 与各玩法变换器）；HUD 把这份决定放在 `hudLayoutBus`。
   // osu / taiko 的位置要连击那件的高，旧版连击的素材装好之前先不画（`comboPending`），免得先画在 Argon 的位置再跳。
-  let layoutState = $state<HudLayoutState | null>(null)
+  // 初值同步取（`ArgonHud` 在渲染本组件之前已经写好）：不先按 osu 的位置与高度画一帧，再换到 taiko 的（高度一变，滚动量会走 450 ms 的过渡）。
+  let layoutState = $state<HudLayoutState | null>(get(hudLayoutState))
   $effect(() => hudLayoutState.subscribe((v) => (layoutState = v)))
   const legacyFrame = $derived(layoutState !== null && layoutState.legacyLayout && !layoutState.comboPending ? legacyLeaderboardLayout({ mode: layoutState.mode, rulesetProvided: layoutState.rulesetProvided, comboHeight: layoutState.comboHeight }) : null)
   const awaitingCombo = $derived(layoutState !== null && layoutState.legacyLayout && layoutState.comboPending)
-  const frameHeight = $derived(legacyFrame?.height ?? g.height)
-  /** 默认 Argon：TopLeft、位置 (36, 115)（`ArgonSkin.cs:109-139`）。 */
-  const frameStyle = $derived(legacyFrame ? placementStyle(legacyFrame.placement) : `left:calc(var(--gl-u) * 36);top:calc(var(--gl-u) * 115)`)
+  /** 47x：默认 Argon 的位置与高度按玩法取（taiko 在左下 (36, −140)、高 140；其余左上 (36, 115)、高 300，`hudLayout.ts` 的 `argonLeaderboardLayout`）。
+   *  旧版容器给了位置就用它的（高没给时是组件缺省的 300：官方旧版容器里的是新建的排行榜，不经 Argon 的变换器）。 */
+  const argonFrame = $derived(argonLeaderboardLayout(layoutState?.mode ?? 'osu'))
+  const frameHeight = $derived(legacyFrame ? (legacyFrame.height ?? g.height) : argonFrame.height)
+  const frameStyle = $derived(placementStyle((legacyFrame ?? argonFrame).placement))
 
   const scroll = $derived(leaderboardScroll({ rowCount: view.length, trackedIndex: view.findIndex((row) => row.tracked), height: frameHeight }))
+
+  // ---- 48j：行内动画逐帧取值（`leaderboardMotion.ts`）。目标变了就从此刻的值起步重新过渡；有过渡在走时每帧取一次值，走完停下。 ----
+  /** 官方 `LayoutDuration` / `LayoutEasing`（`DrawableGameplayLeaderboard.cs:74-75`）、`panel_transition_duration`（`DrawableGameplayLeaderboardScore.cs:51`）。 */
+  const LAYOUT_MS = 450
+  const PANEL_MS = 500
+  interface RowMotion {
+    top: Motion
+    x: Motion
+    left: Motion
+  }
+  interface RowFrame {
+    top: number
+    x: number
+    left: number
+  }
+  const rightWidthOf = (isExpanded: boolean): number => panelGeometry({ expanded: isExpanded, extended: false }).rightWidth
+  const rowMotions = new Map<string, RowMotion>()
+  // 新挂上的组件不从别处滑进来：右层宽从此刻的展开状态起（官方 `LoadComplete` 末尾 `FinishTransforms(true)`，`:321`）。
+  let rightMotion: Motion = still(untrack(() => rightWidthOf(expanded)))
+  let rendered = $state.raw<{ rows: ReadonlyMap<string, RowFrame>; right: number }>({ rows: new Map(), right: rightMotion.to })
+  let raf = 0
+
+  function sampleMotions(nowMs: number): boolean {
+    const rows = new Map<string, RowFrame>()
+    let running = motionRunning(rightMotion, nowMs)
+    for (const [id, m] of rowMotions) {
+      rows.set(id, { top: motionValue(m.top, nowMs), x: motionValue(m.x, nowMs), left: motionValue(m.left, nowMs) })
+      running ||= motionRunning(m.top, nowMs) || motionRunning(m.x, nowMs) || motionRunning(m.left, nowMs)
+    }
+    rendered = { rows, right: motionValue(rightMotion, nowMs) }
+    return running
+  }
+
+  function animationFrame(): void {
+    raf = 0
+    if (sampleMotions(performance.now())) raf = requestAnimationFrame(animationFrame)
+  }
+
+  // 目标：每行的位置（行号 × 行距 − 滚动量）、面板位移与左层宽（是否加宽），右层宽（是否展开）。`$effect.pre`：同一次更新里先定好动画、再画 DOM。
+  $effect.pre(() => {
+    const targets = view.map((row, index) => {
+      const panel = panelGeometry({ expanded, extended: rowAppearance({ position: row.position, tracked: row.tracked }).extended })
+      return { id: row.id, top: rowTopUnits(index) - scroll.scrollY, x: panel.x, left: panel.leftWidth }
+    })
+    const rightTarget = rightWidthOf(expanded)
+    untrack(() => {
+      const nowMs = performance.now()
+      const live = new Set<string>()
+      for (const target of targets) {
+        live.add(target.id)
+        const m = rowMotions.get(target.id)
+        rowMotions.set(
+          target.id,
+          m
+            ? { top: moveTo(m.top, target.top, nowMs, LAYOUT_MS, 'outQuint'), x: moveTo(m.x, target.x, nowMs, PANEL_MS, 'outElastic'), left: moveTo(m.left, target.left, nowMs, PANEL_MS, 'outElastic') }
+            : { top: still(target.top), x: still(target.x), left: still(target.left) },
+        )
+      }
+      for (const id of [...rowMotions.keys()]) if (!live.has(id)) rowMotions.delete(id)
+      rightMotion = moveTo(rightMotion, rightTarget, nowMs, PANEL_MS, 'outQuint')
+      if (sampleMotions(nowMs) && raf === 0) raf = requestAnimationFrame(animationFrame)
+    })
+  })
+  onMount(() => () => {
+    cancelAnimationFrame(raf)
+    raf = 0
+  })
+  const text = $derived(rowTextVisibility(rendered.right))
 
   const u = (n: number): string => `calc(var(--gl-u) * ${n})`
   const fadeMask = $derived(
@@ -145,6 +218,7 @@
         {#each view as row, index (row.id)}
           {@const look = rowAppearance({ position: row.position, tracked: row.tracked })}
           {@const panel = panelGeometry({ expanded, extended: look.extended })}
+          {@const at = rendered.rows.get(row.id) ?? { top: rowTopUnits(index) - scroll.scrollY, x: panel.x, left: panel.leftWidth }}
           <div
             class="gl-row"
             data-testid="gameplay-leaderboard-row"
@@ -153,29 +227,29 @@
             data-position={row.position}
             data-role={look.role}
             data-extended={look.extended}
-            style:top={u(rowTopUnits(index) - scroll.scrollY)}
+            style:top={u(at.top)}
             style:width={u(g.width)}
             style:height={u(g.rowHeight)}
           >
-            <div class="gl-panel" style:left={u(panel.x)} style:width={u(panel.width)} style:transition={`left 500ms ${ELASTIC}, width 500ms var(--ease-out-quint)`}>
-              <div class="gl-left" style:width={u(panel.leftWidth)} style:transition={`width 500ms ${ELASTIC}`}>
+            <div class="gl-panel" style:left={u(at.x)} style:width={u(at.left + rendered.right)}>
+              <div class="gl-left" style:width={u(at.left)}>
                 <div class="gl-pos-box" style:width={u(g.avatarSize * 1.5)} style:padding-right={u(g.avatarSize / 2 - (g.avatarSize * g.shear) / 2)}>
                   <span class="gl-upright gl-pos" data-testid="gameplay-leaderboard-position">#{formatRank(row.position)}</span>
                 </div>
               </div>
-              <div class="gl-right" style:left={u(panel.leftWidth)} style:width={u(panel.rightWidth)} style:transition={`left 500ms ${ELASTIC}, width 500ms var(--ease-out-quint)`}>
+              <div class="gl-right" style:left={u(at.left)} style:width={u(rendered.right)}>
                 <div class="gl-body" class:gl-body-hidden={!expanded} style:padding-left={u(g.avatarSize / 2 + 4)} style:padding-right={u(20)} style:padding-top={u(5)} style:padding-bottom={u(5)} style:transition={`opacity ${expanded ? 500 : 200}ms var(--ease-out-quint)`}>
                   <div class="gl-line gl-line-top">
-                    <span class="gl-name" data-testid="gameplay-leaderboard-name">{nameOf(row)}</span>
-                    <span class="gl-small" data-testid="gameplay-leaderboard-accuracy">{formatAccuracy(row.accuracy)}</span>
+                    <span class="gl-name" class:gl-text-off={!text.usernameAndScore} data-testid="gameplay-leaderboard-name">{nameOf(row)}</span>
+                    <span class="gl-small" class:gl-text-off={!text.accuracyAndCombo} data-testid="gameplay-leaderboard-accuracy">{formatAccuracy(row.accuracy)}</span>
                   </div>
                   <div class="gl-line gl-line-bottom">
-                    <span class="gl-score" data-testid="gameplay-leaderboard-score">{Math.round(row.totalScore).toLocaleString(numberLocale)}</span>
-                    <span class="gl-small" data-testid="gameplay-leaderboard-combo">{row.combo}x</span>
+                    <span class="gl-score" class:gl-text-off={!text.usernameAndScore} data-testid="gameplay-leaderboard-score">{Math.round(row.totalScore).toLocaleString(numberLocale)}</span>
+                    <span class="gl-small" class:gl-text-off={!text.accuracyAndCombo} data-testid="gameplay-leaderboard-combo">{row.combo}x</span>
                   </div>
                 </div>
               </div>
-              <div class="gl-avatar" style:left={u(panel.leftWidth - g.avatarSize / 2)} style:width={u(g.avatarSize)} style:height={u(g.avatarSize)} style:transition={`left 500ms ${ELASTIC}`} aria-hidden="true"></div>
+              <div class="gl-avatar" style:left={u(at.left - g.avatarSize / 2)} style:width={u(g.avatarSize)} style:height={u(g.avatarSize)} aria-hidden="true"></div>
               <span class="gl-ring" aria-hidden="true"></span>
             </div>
           </div>
@@ -208,12 +282,12 @@
   }
 
   /* 滚动：本局那一行居中（`DrawableGameplayLeaderboard.cs:164-169`）。官方每帧按本局那一行此刻（动画中）的位置取滚动目标；
-     这里把滚动量直接并进每一行的 `top`，让滚动与重排共用同一条 450 ms OutQuint，本局那一行在动画途中也始终落在视口里。 */
+     这里把滚动量直接并进每一行的位置，让滚动与重排共用同一条 450 ms OutQuint，本局那一行在动画途中也始终落在视口里。
+     显示时不写 `visibility`（继承）：HUD 主件层隐藏时（48j，`ArgonHud` 的 `hud-main`）这里跟着隐藏，不会被自己的 `visible` 顶回来。 */
   .gl-flow {
     position: absolute;
     top: 0;
     opacity: 1;
-    visibility: visible;
     transition:
       opacity 100ms var(--ease-out-quint),
       visibility 0s linear 0s;
@@ -228,13 +302,12 @@
       visibility 0s linear 100ms;
   }
 
-  /* 行：斜切以自己的左上角为原点（官方 `Shear = OsuGame.SHEAR`，正的 X 切变把下边推向左）；行位置的变化是 450 ms OutQuint（`LayoutDuration`/`LayoutEasing`）。 */
+  /* 行：斜切以自己的左上角为原点（官方 `Shear = OsuGame.SHEAR`，正的 X 切变把下边推向左）；行位置的变化（450 ms OutQuint）逐帧写在 `top` 上，见脚本。 */
   .gl-row {
     position: absolute;
     left: 0;
     transform: matrix(1, 0, calc(var(--shear-factor) * -1), 1, 0, 0);
     transform-origin: 0 0;
-    transition: top 450ms var(--ease-out-quint);
     font-family: var(--font-family-base);
     color: var(--text-primary);
   }
@@ -365,6 +438,11 @@
     font-weight: var(--font-weight-semibold);
     line-height: 1;
     white-space: nowrap;
+  }
+
+  /* 48j：右层此刻太窄时这段文字不显示、也不占位（`DrawableGameplayLeaderboardScore.cs:398-406` 的 Alpha 0；osu-framework `GridContainer.cs:316-317` 不计入列宽）。 */
+  .gl-text-off {
+    display: none;
   }
 
   /* 头像位：官方在头像还没加载（本地没有头像数据，永远是这个状态）时显示的占位块（`ScoreAvatar` 的 `placeholder`，Gray 0.1）。 */
