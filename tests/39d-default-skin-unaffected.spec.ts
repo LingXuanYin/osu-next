@@ -25,6 +25,7 @@ function writeVisualPng(name: string, png: Buffer): void {
   writeFileSync(`${dir}/${name}.png`, png)
 }
 import { gotoSongSelect } from './helpers/navigation'
+import { setCheckboxInSettings } from './helpers/fountain05c'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { hideHudForPixels, hidePauseMenuForPixels, waitForBackdropSettled } from './helpers/pauseMenu'
@@ -298,6 +299,8 @@ function describeBandDiff(t: number, d: BandDiff): string {
 test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、判定圈、鼓面、音符、鼓卷、摇铃、kiai）与入库基线逐像素一致（带容差），旧版组件一个都没挂', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
+  // kiai 的星星喷泉用 Math.random 撒粒子，t=1500（kiai 刚开始 500 ms）时会有紫色粒子落进玩法带的边缘行，每次不同；基线要逐像素比，所以这个用例把喷泉关掉。
+  await setCheckboxInSettings(page, 'settings-star-fountains-toggle', false)
   await importOszAndStart(
     page,
     buildMapOsz({ setId: -39301, hits: [{ t: 2500 }, { t: 3200, kat: true }], rolls: [{ t: 4200, length: 300 }], swells: [{ start: 7000, end: 9000 }], kiai: { from: 1000, to: 20000 } }),
