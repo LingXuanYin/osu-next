@@ -48,11 +48,15 @@ export class KiaiGameplayFountains {
   #displayHeight: number = FOUNTAIN_STAR_DISPLAY_SIZE
   #trackTimeMs = 0
   #disposed = false
+  readonly #loadTexture: (url: string) => Promise<Texture>
+  /** 48u：粒子贴图的代数。开局那一次与每次换层各取一个号，晚到的旧结果（号不是最新的）直接销毁，不覆盖新的。 */
+  #textureToken = 0
 
   constructor(options: KiaiGameplayFountainsOptions) {
     this.#root = options.root
     this.#size = options.size
     this.#isEnabled = options.isEnabled
+    this.#loadTexture = options.loadTexture ?? loadImageTexture
     // 发射间隔按发射时刻的谱面时钟差算（暂停时不走）。
     this.#sounds = new StarFountainSounds(() => this.#trackTimeMs, options.soundOutput ?? createStarFountainSoundOutput())
     this.#core = new GameplayKiaiFountainsCore({
@@ -61,12 +65,32 @@ export class KiaiGameplayFountains {
       // 官方 `Shoot()` 在发射左右喷泉的同时调 `sounds.Play()`（`KiaiGameplayFountains.cs:73`）。
       onShoot: () => this.#sounds.play(),
     })
-    void this.#loadParticleTexture(options.skin, options.loadTexture ?? loadImageTexture).catch((err) => {
-      console.warn('[KiaiGameplayFountains] Particle texture failed to load, this run has no fountain particles', err)
-    })
+    const token = ++this.#textureToken
+    void this.#decodeParticle(options.skin)
+      .then((particle) => this.#install(particle, token))
+      .catch((err) => {
+        console.warn('[KiaiGameplayFountains] Particle texture failed to load, this run has no fountain particles', err)
+      })
   }
 
-  async #loadParticleTexture(skin: FountainTextureLookup, load: (url: string) => Promise<Texture>): Promise<void> {
+  /**
+   * 48u：游玩中改「谱面皮肤」「谱面颜色」，粒子贴图按新的皮肤链重取（官方 `StarFountain : SkinReloadableDrawable`，`SkinChanged` 里重设 `spewer.Texture`，`StarFountain.cs:31-35`）。
+   * 解码完才返回；返回的函数在换层提交的同步块里换上（已在飞的粒子下一帧起画新图，`#draw` 每帧写 `sprite.texture`）。解码失败时保持原来的贴图。
+   */
+  async prepareSkinSwap(skin: FountainTextureLookup): Promise<() => void> {
+    const token = ++this.#textureToken
+    let particle: { texture: Texture; displayWidth: number; displayHeight: number }
+    try {
+      particle = await this.#decodeParticle(skin)
+    } catch (err) {
+      console.warn('[KiaiGameplayFountains] Particle texture failed to load after the skin switches changed, keeping the previous one', err)
+      return () => undefined
+    }
+    return () => this.#install(particle, token)
+  }
+
+  async #decodeParticle(skin: FountainTextureLookup): Promise<{ texture: Texture; displayWidth: number; displayHeight: number }> {
+    const load = this.#loadTexture
     let source = pickFountainStarSource(skin)
     let texture: Texture
     try {
@@ -78,14 +102,25 @@ export class KiaiGameplayFountains {
       source = pickFountainStarSource({ getTextureUrl: () => null })
       texture = await load(source.url)
     }
-    if (this.#disposed) {
-      texture.destroy(true)
+    // 皮肤贴图：显示尺寸 = 原生像素 / ScaleAdjust；自绘粒子：固定 14。
+    return {
+      texture,
+      displayWidth: source.fromSkin ? texture.width / source.scaleAdjust : FOUNTAIN_STAR_DISPLAY_SIZE,
+      displayHeight: source.fromSkin ? texture.height / source.scaleAdjust : FOUNTAIN_STAR_DISPLAY_SIZE,
+    }
+  }
+
+  /** 换上一份解好的粒子贴图；已销毁、或这一份不是最新取的（换层之后开局那一次才落地），就地销毁它。 */
+  #install(particle: { texture: Texture; displayWidth: number; displayHeight: number }, token: number): void {
+    if (this.#disposed || token !== this.#textureToken) {
+      particle.texture.destroy(true)
       return
     }
-    this.#texture = texture
-    // 皮肤贴图：显示尺寸 = 原生像素 / ScaleAdjust；自绘粒子：固定 14。
-    this.#displayWidth = source.fromSkin ? texture.width / source.scaleAdjust : FOUNTAIN_STAR_DISPLAY_SIZE
-    this.#displayHeight = source.fromSkin ? texture.height / source.scaleAdjust : FOUNTAIN_STAR_DISPLAY_SIZE
+    const old = this.#texture
+    this.#texture = particle.texture
+    this.#displayWidth = particle.displayWidth
+    this.#displayHeight = particle.displayHeight
+    if (old && old !== particle.texture) old.destroy(true)
   }
 
   /** 每帧调用一次，在渲染之前。`clockRunning`：游玩时钟是否在走（暂停为假）。 */

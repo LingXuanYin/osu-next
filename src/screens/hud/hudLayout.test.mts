@@ -12,7 +12,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { comboPlacement, hudContainer, hudUnit, placementParts, placementStyle, placeRect, PLACEMENTS, shearedBounds, WEDGES, type Placement } from './hudLayout.ts'
+import { argonLeaderboardLayout, comboPlacement, hudContainer, hudUnit, placementParts, placementStyle, placeRect, PLACEMENTS, shearedBounds, WEDGES, type Placement } from './hudLayout.ts'
 
 test('单位：参考画布 1024 × 768，取短边缩放，容器填满屏幕', () => {
   assert.equal(hudUnit(1024, 768), 1)
@@ -60,6 +60,23 @@ test('连击：osu / taiko / catch 在左下 × 1.3；mania 在顶部居中 Y = 
   assert.deepEqual(placeRect(comboPlacement('mania', 'down'), size, c), { x: 482, y: 185, width: 60, height: 30 })
   // 上行：BottomCentre 锚点，Y = −200 → 中心 (512, 568)。
   assert.deepEqual(placeRect(comboPlacement('mania', 'up'), size, c), { x: 482, y: 553, width: 60, height: 30 })
+})
+
+// 47x：默认 Argon 外观下游玩排行榜的位置与高度。osu / catch：`ArgonSkin.cs:118-119`（TopLeft、(36, 115)，高是组件缺省的 300，`DrawableGameplayLeaderboard.cs:58`）；
+// mania：`ManiaArgonSkinTransformer.cs:47-48`（同 (36, 115)）；taiko：`TaikoArgonSkinTransformer.cs:38-43`（Anchor = Origin = BottomLeft、(36, −140)、高 140）。
+test('排行榜（默认 Argon）：osu / catch / mania 在左上 (36, 115) 高 300；taiko 在左下 (36, −140) 高 140，底边比 HUD 底边高 140', () => {
+  const c = { width: 1024, height: 768 }
+  for (const mode of ['osu', 'catch', 'mania'] as const) {
+    const frame = argonLeaderboardLayout(mode)
+    assert.equal(frame.height, 300, mode)
+    assert.deepEqual(placeRect(frame.placement, { width: 277.6, height: frame.height }, c), { x: 36, y: 115, width: 277.6, height: 300 }, mode)
+  }
+  const taiko = argonLeaderboardLayout('taiko')
+  assert.equal(taiko.height, 140)
+  // 底边 = 768 − 140 = 628，顶 = 628 − 140 = 488。
+  assert.deepEqual(placeRect(taiko.placement, { width: 277.6, height: 140 }, c), { x: 36, y: 488, width: 277.6, height: 140 })
+  // 宽屏（1280 × 720 → 容器 1365.33 × 768）：左下锚点不随宽度动。
+  assert.deepEqual(placeRect(taiko.placement, { width: 277.6, height: 140 }, hudContainer(1280, 720)), { x: 36, y: 488, width: 277.6, height: 140 })
 })
 
 test('两块斜切底板：位置 (−50, 15) 与 (−46, 20)，380 × 72，Shear 0.8；包围盒向左多出 0.8 × 72 = 57.6', () => {

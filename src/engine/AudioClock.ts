@@ -426,8 +426,16 @@ export class AudioClock {
   }
 
   async loadTrack(encoded: ArrayBuffer): Promise<void> {
-    this.buffer = await this.context.decodeAudioData(encoded)
-    this.playBuffer = this.buffer
+    this.useDecodedTrack(await this.context.decodeAudioData(encoded))
+  }
+
+  /**
+   * 49f：换上别处已经解码好的音轨（游玩屏重开复用，`src/audio/playTrackCache.ts`）。与 `loadTrack()` 同一个落点：原始音轨、出声音轨都是它，未伸缩（tempo 1）。
+   * 这个 `AudioBuffer` 不归时钟：`dispose()` 只丢引用，不改它的内容，缓存可以把同一个交给下一局的时钟。
+   */
+  useDecodedTrack(decoded: AudioBuffer): void {
+    this.buffer = decoded
+    this.playBuffer = decoded
     this.tempo = 1
   }
 

@@ -22,6 +22,7 @@
 //     变成"会和真管线赛跑的 bug 源"，见各自渲染器文件头注释。
 
 import type { ModeRuleset, RulesetInputEvent } from '../modes/types.ts'
+import type { ComposedSkin } from '../skin/import/ComposedSkin.ts'
 
 export interface ModeRenderer {
   /** 画布像素坐标 + 已修正的谱面时间 + 输入生命周期阶段 → 判定输入（不透明，见文件头）；
@@ -74,5 +75,10 @@ export interface ModeRenderer {
   /** 可选（17e）：画布坐标 (x, y) 在不在提供者的悬停区里（官方 `ReceivePositionalInputAt`）。osu! 恒真（`DrawableOsuRuleset.cs:62`，不实现即整块舞台）；
    *  catch 只看横向：落在玩法区的宽度内（`CatchPlayfield.cs:37-39`）。只在 `providesCursor` 为真时有意义。 */
   cursorProviderContains?(canvasX: number, canvasY: number): boolean
+  /** 可选（48u）：游玩中改「谱面皮肤」「谱面颜色」（官方 `BeatmapSkinProvidingContainer.cs:44-46` 即时 `TriggerSourceChanged`，皮肤化元素重新取图取色）。
+   *  按 `skin`（目标开关下的合成皮肤快照，`ComposedSkin.snapshot`）把渲染器开局时按皮肤链装好的部件再装一份，全部解码完才返回；返回的函数由游玩屏在换层提交的同步块里调，
+   *  此时 `currentSkin` 与各模式纹理桥已经切到目标开关（`currentSkin.ts` 的 `SkinSwapParticipant`），渲染器把新部件换上，之后的第一帧整体是新开关的画面。
+   *  不实现就是渲染器逐帧按 `currentSkin` 与纹理桥现取，换层不需要它做什么（mania：逐列贴图计划按 `skinTextureGeneration()` 失效重算）。 */
+  prepareSkinSwap?(skin: ComposedSkin): Promise<() => void>
   dispose(): void
 }
