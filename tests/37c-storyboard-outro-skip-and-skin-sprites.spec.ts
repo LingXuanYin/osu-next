@@ -17,6 +17,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { buildSolidColorPng } from './helpers/pngTools'
 import { probeRgb, sbToPage, stageBox, storyboardState } from './helpers/framebuffer36c'
+import { importSkinFileInSettings } from './helpers/skinImport'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 夹具
@@ -271,8 +272,7 @@ function skinOsk(): Buffer {
 async function importSkin(page: Page, osk: Buffer, options: { beatmapSkins: boolean }): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-37c.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
+  await importSkinFileInSettings(page, osk, 'fixture-37c.osk')
   const toggle = page.getByTestId('settings-beatmap-skins-toggle')
   if ((await toggle.isChecked()) !== options.beatmapSkins) await toggle.click()
   await expect(toggle).toBeChecked({ checked: options.beatmapSkins })

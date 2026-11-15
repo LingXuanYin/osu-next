@@ -28,6 +28,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { disableBreakLighten, getStageBox, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
+import { importSkinViaSettings } from './helpers/skinImport'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { buildSolidColorPng, buildTaikoSkinOskFiles, decodePng, scanHorizontalRun, scanVerticalRun } from './helpers/skin39d'
@@ -556,22 +557,12 @@ function buildImportedSkin(includeTail: boolean): Buffer {
   return buildTaikoSkinOskFiles(files)
 }
 
-async function importSkin(page: Page, osk: Buffer, name: string): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
-}
-
 test('18d（D226）：导入皮肤带 taiko-roll-end——尾盖出现在鼓卷尾部（左缘 = 主体右缘 = 结束时刻，宽 H·ar），主体拉满 [头心, 尾心]', async ({ page }, testInfo) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await importSkin(page, buildImportedSkin(true), 'fixture-18d-tail.osk')
+  await importSkinViaSettings(page, buildImportedSkin(true), 'fixture-18d-tail.osk')
   // 长鼓卷在官方标度下的尾心 x = 240 + 2000 ms × 0.588 px/ms = 1416 > 画布宽 1280：尾盖整个在屏外，像素扫描看不到（18h 第二阶段，2026-10-27）。
   // 这里只把这条鼓卷缩到 1200 ms（length 336：336 / (SM 1.4 × 100 × SV 1) × 500 = 1200），尾心 ≈ 946，尾盖在屏内。
   // 测的仍是同一件事（尾盖在鼓卷尾部、左缘 = 主体右缘 = 结束时刻）；时长与 `FX.rollLongLen` 的区别只在这一条用例里。
@@ -644,7 +635,7 @@ test('18d（D226）：导入皮肤缺 taiko-roll-end——不画尾盖（官方 
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await importSkin(page, buildImportedSkin(false), 'fixture-18d-notail.osk')
+  await importSkinViaSettings(page, buildImportedSkin(false), 'fixture-18d-notail.osk')
   // 夹具长度同「带尾盖」那条，理由见那条里 startFixture 上方的注释。
   await startFixture(page, -18430, 336)
 

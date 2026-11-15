@@ -47,6 +47,7 @@ import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, buildSolidColorPng, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
 import { waitForStartClickable } from './helpers/skin39c-catch'
 import { unzipSync, zipSync } from 'fflate'
+import { importSkinViaSettings } from './helpers/skinImport'
 
 // 39h 第二阶段（逐列贴图）夹具补全：4K 的第 1、2 列是类型 2，旧版组件按 `mania-key2` 取按键图
 // （官方 `LegacyManiaColumnElement.cs:28-40` 的 FallbackColumnIndex，`LegacyKeyArea.cs:38-42` 的查找名）。
@@ -58,16 +59,6 @@ function withColumnTypeTwoKeys(osk: Buffer): Buffer {
   files['mania-key2.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
   files['mania-key2D.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
   return Buffer.from(zipSync(files))
-}
-
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39c-mania.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 async function importOszAndStart(page: Page, osz: Buffer): Promise<void> {
