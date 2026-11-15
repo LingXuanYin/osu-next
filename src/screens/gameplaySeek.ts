@@ -86,6 +86,9 @@ export interface RequestSeekResult {
   scoreState: ReturnType<ModeRuleset['getScoreState']>
   /** 调用方应该把自己的 `lastAppliedClockRate` 置成这个值（原函数步骤 4 旁）。 */
   lastAppliedClockRate: number
+  /** 66：ruleset 的时间线是不是真的被搬到了落点（倒放，或没有挂回放的 seek；回放前跳靠追帧、不搬 ruleset 的那条路径为假）。
+   *  为真时调用方应该把落点通知渲染器（`ModeRenderer.onSeek`），让光标层这类靠输入通知驱动的视觉当场重置。 */
+  rulesetMoved: boolean
   /** 调用方应该把自己的 `pendingSeekSuppressionRelease` 置成这个值——`performSeek` 自己不在
    *  成功路径解除静音（原函数步骤 6 的注释：解除点是下一次 `pixiApp.render()` 之后，防止这一帧
    *  因为 seek 批量产生的判定被渲染循环误当成"这一帧真实发生的判定"而放出打击音）。中途抛错时
@@ -134,6 +137,7 @@ export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSee
       playfieldTimeMs: catchesUpLater ? currentPlayfieldTimeMs : targetMs,
       scoreState: ruleset.getScoreState(),
       lastAppliedClockRate: rate,
+      rulesetMoved: !catchesUpLater,
       pendingSeekSuppressionRelease: true,
     }
   } catch (err) {

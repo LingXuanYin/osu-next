@@ -340,12 +340,13 @@ test('P1 Break 态：break 区间内 data-playing-state 为 break，判定区间
   // `trackTime` 可能已经跳过 break 窗口（[1000,2675) 只有 1.675s 宽）直接冲到局末。改用
   // `seekToTrackTime`——同步跳到目标谱面时间，不依赖 rAF 调度，见 `gameplayReady.ts` 头注释。
 
-  // 判定区间（开局到 break 开始前）：应为 'playing'。
-  await seekToTrackTime(page, 300)
+  // 判定区间（开场时刻之后、间奏之外）：应为 'playing'。57：开场时刻 = 4000 − max(2000, preempt 600) = 2000，之前的时刻（含原来的 300）是 break，
+  // 所以判定区间取间奏有效窗口 [1000, 2675] 之后的 3000（`BreakTracker.cs:66`、`DrawableOsuRuleset.cs:82-91`）。
+  await seekToTrackTime(page, 3000)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
 
-  // break 区间内（start=1000, end=3000, fade=325 → 有效窗口 [1000, 2675)）：应为 'break'。
-  await seekToTrackTime(page, 1500)
+  // break 区间内（start=1000, end=3000, fade=325 → 有效窗口 [1000, 2675]）：应为 'break'。2300 已过开场时刻 2000，这一格只靠间奏判据成立。
+  await seekToTrackTime(page, 2300)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
 
   // 修复轮 3（核实方 F5）：票面原话要求「break 区间内发出的通知立即显示」——此前只覆盖了
@@ -355,6 +356,30 @@ test('P1 Break 态：break 区间内 data-playing-state 为 break，判定区间
   await page.evaluate(() => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification('break 区间内注入的测试通知'))
   await expect(page.getByTestId('notification-tray')).toBeVisible({ timeout: 2000 })
   await expect(page.locator('[data-testid="notification-item"][data-kind="error"]')).toContainText('break 区间内注入的测试通知')
+})
+
+// 57 号票：开场时刻（GameplayStartTime）之前是 break，通知闸在那段时间照常开着（官方 `BreakTracker.cs:66` 的 `time < gameplayStartTime`，
+// `Player.cs:548-556` 的 `inBreak`、`:559` 的 OverlayActivationMode）。走过开场时刻、且不在间奏内，才变 playing、关闸并收走正在显示的通知卡。
+// 夹具：首物件 4000、没有间奏、AR9 ⇒ 开场时刻 = 4000 − max(2000, preempt 600) = 2000（`DrawableOsuRuleset.cs:82-91`）。
+test('57 开场之前是 break：通知照常显示；走过开场时刻变 playing，那条通知被收走', async ({ page }) => {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+
+  const osz = buildOsz(buildOsu('before-start', 832011, [{ x: 200, y: 150, timeMs: 4000 }]), 'bf.osu', 8000)
+  await startGameplay(page, osz, 'bf.osz')
+
+  // 开场之前。取 500（不是 1000）：同步 seek 之后真实时钟还在走，要给后面几条断言留够到 2000 的余量。
+  await seekToTrackTime(page, 500)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+  await page.evaluate(() => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification('57 开场之前注入的测试通知'))
+  await expect(page.getByTestId('notification-tray')).toBeVisible({ timeout: 2000 })
+  await expect(page.locator('[data-testid="notification-item"][data-kind="error"]')).toContainText('57 开场之前注入的测试通知')
+
+  // 走过开场时刻：playing，闸关上，卡片收走。
+  await seekToTrackTime(page, 2500)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
+  await expect(page.getByTestId('notification-item'), '进判定时收走正在显示的通知').toHaveCount(0)
+  // 拔线：`Gameplay.svelte` 的 `deriveLocalPlayingState` 去掉 `...breakTimeContext`（或 `localPlayingState.ts` 的 inBreak 退回只看 `isBreakTimeAt`）⇒ 第一条 `data-playing-state` 断言红。
 })
 
 // -------------------------------------------------------------------------------------------
@@ -663,8 +688,8 @@ test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出
 
   const hud = page.getByTestId('hud')
 
-  // 判定区间（break 开始前）：HUD 应隐藏。
-  await seekToTrackTime(page, 300)
+  // 判定区间（开场时刻 2000 之后、间奏有效窗口 [1000, 2675] 之外，57）：HUD 应隐藏。
+  await seekToTrackTime(page, 3000)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await expect
     .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
@@ -672,6 +697,18 @@ test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出
 
   // break 区间内：HUD 应重新出现。
   await seekToTrackTime(page, 1500)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+  await expect
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
+    .toBe('block')
+
+  // 57：开场时刻之前也是 break（`HUDOverlay.cs:350-352`：`ShowHud = replayLoaded || !IsPlaying`），HUD 可见；再进判定区间又隐藏。
+  await seekToTrackTime(page, 3000)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
+  await expect
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
+    .toBe('none')
+  await seekToTrackTime(page, 300)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
   await expect
     .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })

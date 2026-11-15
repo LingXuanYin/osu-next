@@ -112,6 +112,16 @@ export function setUpper(range: StarRange, value: number): StarRange {
   return update(range, 'upper', value)
 }
 
+/**
+ * 双击端点：该端点回到默认值（下界 0、上界 10.1），另一端经同一条联动保持（49s）。
+ * 官方 `ShearedSliderBar.cs:107-111`：端点的 `OnDoubleClicked` 里 `Current.SetDefault()`（`ShearedNub.cs:216-221` 的 `OnDoubleClick` 触发），默认值 `OsuConfigManager.cs:49-50`；
+ * `SetDefault()` 改的是绑定值本身，联动（`ShearedRangeSlider.cs:167-168`）照常接着触发——下界回 0 ⇒ 上界 = max(0.1, 上界) 不变，上界回 10.1 ⇒ 下界 = min(10.0, 下界) 不变。
+ * 已经在默认值时返回同一个对象（调用方据此不触发 `onchange`）。
+ */
+export function resetBound(range: StarRange, bound: StarRangeBound): StarRange {
+  return bound === 'lower' ? setLower(range, STAR_RANGE_DEFAULT_LOWER) : setUpper(range, STAR_RANGE_DEFAULT_UPPER)
+}
+
 /** 指针在可用行程里的位置（0–1）换成值：每个端点按自己的范围归一化（官方每条 `BoundSliderBar` 各有 `MinValue` / `MaxValue`），取整到 0.1。 */
 export function valueFromFraction(bound: StarRangeBound, fraction: number): number {
   const clamped = Math.min(1, Math.max(0, fraction))

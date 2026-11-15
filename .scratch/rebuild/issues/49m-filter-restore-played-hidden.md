@@ -1,6 +1,6 @@
 # 49m：恢复筛选后刚打的难度可能被筛掉，轮播无高亮无展开
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -59,3 +59,5 @@
 - 筛选条件的恢复本身（43y）。
 - 随机回落、单结果补位的规则本身。
 - 点唱机与选中的同步规则（43s）。
+
+- 2026-11-16 leader 关票：并入集成分支 `f6763073`。星级范围从主菜单再进保持（另加 rememberAbsentSelection）；先红：星级范围从主菜单再进（远端 3 红 5 过）；brief 的 played=false 示例在本夹具不红，留作回归。合并 57 后进游玩不再收走通知卡（break 中不算 playing，与官方一致），spec 里导入前与拖端点前先清卡。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ss3.md`。

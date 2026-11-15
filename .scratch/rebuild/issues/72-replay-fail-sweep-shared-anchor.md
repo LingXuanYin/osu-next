@@ -1,6 +1,6 @@
 # 72：回放失败扫频的低通与音高斜坡不在同一个锚点上，低通偶发超前 11–14 ms
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：观看回放
 **来源**：收尾批次段 c-ins3（2026-11-14，47n）实现方回报
@@ -47,3 +47,5 @@
 - [ ] 27-2 其余用例与回放失败相关 spec 不回归；`npm run check` 退出 0。
 
 **Out of scope:** 非回放的失败动画；47n 的容差（已定）。
+
+- 2026-11-15 leader 关票：并入集成分支 `dbbd95a5`。回放失败低通与变速对齐：锚点统一，且根因另有一处——k-rate playbackRate 上同一时刻 setValueAtTime + setTargetAtTime 偶发丢起点值（微基准 13/310），衰减段改为 exponentialRampToValueAtTime（几何插值与原曲线逐点相同）。先红 AudioClock 单测两条、gameplayFailSequence.wall 单测与 27-2:376；27-2 低通远端 ×20、本机 ×20、02k 段 B 负载 ×10 全过，K=3 未放宽。报告同 c-play3.md。范围外：线性斜坡同类风险与 failSequencer 过时注释开成 97，47r 远端高红率与 gotoSongSelect 卡死开成 96。
