@@ -85,6 +85,12 @@ export interface ManiaTapState {
   readonly index: number
   judged: boolean
   result: HitResult | null
+  /**
+   * 77：这次判定的时刻（游玩时刻，毫秒），未判为 `null`——官方 `Result.TimeAbsolute`（`JudgementResult.cs:55`）：输入或被动判定那一帧的时刻，
+   * 钳到「物件时刻 + 这次判定的上限（Miss 窗）」。判定之后的淡出从它起算（`maniaHitState.ts`，官方 `HitStateUpdateTime`，`DrawableHitObject.cs:688`）。
+   * 渲染器只读；只有 `judgeTap` 写，同一次判定的撤销闭包里清回 `null`。不等于判定栈的 `judgedAtMs`（那个经过单调化）。
+   */
+  resultTimeMs: number | null
   /** 28b 号票：这个物件自己的原始采样组——`GameplaySampleTriggerSource.Play()` 按键反馈音要用它
    *  （`osu.Game.Rulesets.Mania/UI/Column.cs:192`，与判定结果无关地读"当前最合适物件"）。 */
   readonly samples: readonly HitSample[]
@@ -112,6 +118,12 @@ export interface ManiaHoldState {
    * 之后再按住也不撤销。渲染器据它把长条头从判定线放开（`holdNoteSpan.ts`，`DrawableHoldNote.cs:263`）。倒回由 `seekTo` 按 `holdInputLog` 重新推导。
    */
   droppedHoldAtMs: number | null
+  /**
+   * 77：长条本身得到结果的时刻（游玩时刻，毫秒），未得到为 `null`——官方长条自己的 `Result.TimeAbsolute`（尾判定落定那一刻，或被强制 Miss 的那一刻；
+   * 上限取尾的，`HoldNote.cs:94`）。整条（头、头帽、身、尾、尾灯、按住高光）判定之后的淡出从它起算，命中与否看 `tailResult`。
+   * 渲染器只读；只有 `applyHoldJudgement` 写，同一次判定的撤销闭包里清回 `null`。
+   */
+  resultTimeMs: number | null
   /** 28b 号票：同 `ManiaTapState.samples`——长条自己的采样组（按键反馈的"整个长条"候选用它）。 */
   readonly samples: readonly HitSample[]
   /** 20c 号票：头判定播放的采样（`HoldNote.GetNodeSamples(0)`，`HoldNote.cs:108`）。类型 128 与它的 `samples` 相同。 */
@@ -408,13 +420,14 @@ export class ManiaRuleset implements ModeRuleset {
         bodyBroken: false,
         isHolding: false,
         droppedHoldAtMs: null,
+        resultTimeMs: null,
         samples: converted.samples,
         headSamples: converted.headSamples,
         tailSamples: converted.tailSamples,
         playSlidingSamples: converted.playSlidingSamples,
       }
     }
-    return { kind: 'tap', column: converted.column, time: converted.time, index, judged: false, result: null, samples: converted.samples }
+    return { kind: 'tap', column: converted.column, time: converted.time, index, judged: false, result: null, resultTimeMs: null, samples: converted.samples }
   }
 
   /** 按判定发生时刻（头=开始时间，尾=结束时间）排序——mania 多列同时出判定是常态，`ScoreProcessor`/
@@ -876,14 +889,17 @@ export class ManiaRuleset implements ModeRuleset {
    * 长条本身的判定（官方 `HoldNote.CreateJudgement()` = `IgnoreJudgement`：满 IgnoreHit，最低 IgnoreMiss；`HitWindows.Empty`，
    * `HoldNote.cs:126-128`）。上限取尾的（`HoldNote.cs:94` 覆写 `MaximumJudgementOffset => Tail.MaximumJudgementOffset`，即
    * `TailNote.cs:23` 的 miss 窗 × `RELEASE_WINDOW_LENIENCE`，与 `judgeTailAndBody` 的尾判定同一个式子）。时刻与尾判定相同；
-   * `type` 由尾判定结果定（尾命中 → IgnoreHit，否则 IgnoreMiss，见 `judgeTailAndBody`）。它不改任何物件字段，撤销只需要
-   * ScoreProcessor/HealthProcessor 的 revertResult。判定落定时结束按住（`settleHolding`）。
+   * `type` 由尾判定结果定（尾命中 → IgnoreHit，否则 IgnoreMiss，见 `judgeTailAndBody`）。它只改 `resultTimeMs`（77，淡出的起点），
+   * 撤销清回它并由判定栈调 ScoreProcessor/HealthProcessor 的 revertResult。判定落定时结束按住（`settleHolding`）。
    */
   private applyHoldJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
     const judgedAtMs = this.deliveryKeyMs(atTimeMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
+    // 77：长条本身得到结果的时刻 = 官方 `Result.TimeAbsolute`（`JudgementResult.cs:55`），上限同下面的 `maxJudgementOffsetMs`。整条判定之后的淡出从它起算。
+    const holdMaxOffsetMs = this.tailWindows.miss * RELEASE_WINDOW_LENIENCE
+    hold.resultTimeMs = hold.tailTime + Math.min(atTimeMs - hold.tailTime, holdMaxOffsetMs)
     this.applyAndTrack(
       createJudgementResult({
         type,
@@ -891,14 +907,16 @@ export class ManiaRuleset implements ModeRuleset {
         timeOffsetMs: atTimeMs - hold.tailTime,
         endTimeMs: hold.tailTime,
         // 官方 HoldNote.cs:94 → TailNote.cs:23：取尾的上限（与 judgeTailAndBody 的尾判定同一个式子）。
-        maxJudgementOffsetMs: this.tailWindows.miss * RELEASE_WINDOW_LENIENCE,
+        maxJudgementOffsetMs: holdMaxOffsetMs,
         passiveThresholdMs,
         gameplayRate: this.getGameplayRate(),
         hasHitWindows: false,
       }),
       undefined,
       judgedAtMs,
-      () => {},
+      () => {
+        hold.resultTimeMs = null
+      },
       [],
       hold.column,
     )
@@ -937,6 +955,8 @@ export class ManiaRuleset implements ModeRuleset {
 
     tap.judged = true
     tap.result = result
+    // 77：官方 `Result.TimeAbsolute = min(RawTime, End + MaximumJudgementOffset)`（`JudgementResult.cs:55`）；上限与下面 `maxJudgementOffsetMs` 同一个值。
+    tap.resultTimeMs = tap.time + Math.min(offset, this.windows.miss)
     this.judgedCount++
     this.applyAndTrack(
       createJudgementResult({
@@ -956,6 +976,7 @@ export class ManiaRuleset implements ModeRuleset {
       () => {
         tap.judged = false
         tap.result = null
+        tap.resultTimeMs = null
         this.judgedCount--
       },
       tap.samples,

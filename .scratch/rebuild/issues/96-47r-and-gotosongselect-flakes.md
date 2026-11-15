@@ -12,6 +12,10 @@
 
 3. `tests/helpers/songSelect43v.ts:67-76` 的 `clickAtRest` 在目标不完整落在可视区时回落到 Playwright 自己的 `click`，右键会被随后到的 scroll 关掉菜单（c-ss3 在 49n 里绕开，共用 helper 没动）。
 
+4. `tests/helpers/catch19f-page.ts:67-77` 的 `pauseOnce` 要等 `__owBackdropState().dim`，没有背景图的夹具读不到，会等到超时（c-mania2 报）。
+5. `tests/20b-mania-scroll-settings.spec.ts:40` 的按下时刻容差只有 40 ms，读的是渲染器第一帧看到按住的时刻（`src/modes/mania/ManiaPlayfieldRenderer.ts:2133`）；改动前的 mania 源码上本机 16 条红 3 条。建议放宽或改读按键事件时刻（c-mania2 报）。
+6. 20j 的基线截图 `baseB` 实时拍，若同一条小节线正好扫过，噪声被抬高、断言既不报红也不报对；79 只让取样时段里没有小节线进键区，没改比较方法（c-mania2 报）。
+
 c-ss3 段（2026-11-16）对第 2 条多一份旁证：它本机 59 ×4 里有一遍卡在 `gotoSongSelect`。
 
 ## 证据
