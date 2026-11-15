@@ -171,7 +171,7 @@ impeccable：本票改过的 `.svelte` 只有 `src/screens/Gameplay.svelte`，�
 - 本机：`node tools/local/e2e.mjs c-skin3 42950 --gpu --no-build tests/48u-skin-switch-during-play.spec.ts`，构建取自 `644b3ad8`，3/3 绿，换色延迟 osu 2 帧（53 ms）、catch 2 帧（51 ms）（`e2e-local-gpu-100c849f.txt`）。
 - 终态 `1727ae9a`：远端 48u 3/3、16e 17/17，共 20 条全绿（`e2e-final-8019f8d3-remote.txt`）；`npm run check` 退出 0。
 
-<!-- LOCAL-FINAL -->
+- 在 `1727ae9a` 上没有再跑本机：浏览器锁连续二十多分钟被 c-ins7 占用，后面还排着 c-perf。`644b3ad8` → `1727ae9a` 带进来的 src 是 49f（音轨解码缓存）与选歌页对比度，不碰换层。终态以上面的远端结果为准。
 
 ## 范围外发现
 
