@@ -2,35 +2,31 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { starColourMix, evaluateStarColour, starTextBand, STAR_TEXT_LIGHT_RANGES, type Rgb } from './songSelectStarColour.ts'
+import { PANEL_LAYER_TIMING, PULSE_PEAK } from './songSelectPanelLayers.ts'
 
-// 43o（CONTRAST-6034，leader 2026-10-16）：选中的难度面板上，**每一个星级**、每一种状态下，文字对它身后合成背景的对比度不低于 4.5:1（WCAG AA 正文，43e 的验收线）。
+// 难度面板文字对它身后合成背景的对比度不低于 4.5:1（WCAG AA 正文，43e 的验收线），**每一个星级**、每一种状态下。分三段：
 //
-// 背景（`SongSelect.svelte` `.ss-row` / `.ss-row.active`；悬停层在 `PanelLayers.svelte`）：行自己有不透明底（43q：最底层是 `--ss-row-base` = `--surface-1`），
-//   行的底 = body（`--surface-1`）← 星级色水平渐变（`to right`，星级色 25% 不透明 → 0）← 选中：`--accent` 16% 淡染（`.ss-row.active` 的背景简写里排在最上）；
-//   再往上，悬停时是面板的悬停层 `.pl-hover`（43n，官方 `Panel.cs:338-348`）：铺满面板的一个子元素，`mix-blend-mode: plus-lighter`（加色）、
-//   `background: hsl(210 95% 62% / 0.1)`、`:hover` 时 `opacity: 1`。行因内联 `transform` 自成层叠上下文，混合的对象就是行自己的底，而行的底是不透明的，所以
-//   加色的结果是「行的底 + 悬停色 × alpha」逐通道相加、夹到 1（plus-lighter 在合成器的 sRGB 编码值上做，预乘形式：`Co = min(1, αs·Cs + αb·Cb)`，`αb = 1`）。
-// 悬停层的混合模式、颜色、alpha、悬停时的不透明度**都从 `PanelLayers.svelte` 的 `<style>` 读出来**，不在这里再写一份字面值：产品改了悬停色，这里读到新值；
-// 混合模式不再是 plus-lighter，就在模块加载时红，提醒来改合成函数。
-// 这里**没有**建模、也没有声称检查的层：选中层 `.pl-selection`（右侧 80% 的星级色加色渐变）、键盘光标层 `.ss-row::after`、激活闪光 `.pl-flash`、三角纹层 `.ss-row-tri`。
-// 后三层的归属（73）：
-//   · 选中层、键盘光标层、悬停层叠在一起时的文字对比度，由 `tests/73-songselect-layers-contrast.spec.ts` 用真实像素量（A/B 截图法，`tests/helpers/glyphContrast.ts`）：
-//     状态 { 选中 + 键盘光标、选中 + 键盘光标 + 悬停、选中 + 悬停 } × 星级 { 0.1、2.0、3.3、4.2、4.9、6.7、8.0 } × 难度名 / 谱师名伸到省略号处 × 脉动盒钉在 PULSE_PEAK 0.8，断言 ≥ 4.5:1。
-//     这几层都画在文字之上（官方 `Panel.cs:136-165`），文字和底一起被加亮，而本文件的合成只把加色加在行底上、文字不动，所以本文件的读数对叠层状态偏乐观（只在悬停层这一层上与真实像素同口径），不能当作叠层的验收。
-//     ⚠️ 73 的 spec 在干净树上有读数 < 4.5:1（脉动盒 0.8 的 42 格里 25 格，最低 2.94:1，读数表见 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ss4.md`），按票面没有并入集成分支，
-//     等产品票把读数修到 ≥ 4.5 后并入。在它并入之前，上面这一条验收在集成分支里**还不存在**。
-//   · 选中 + 键盘光标 + 选中层 + 脉动（短名字、指针移开）另有 `tests/43n-songselect-panel-motion.spec.ts` 的真实像素用例。
-//   · 激活闪光 `.pl-flash`（一次性瞬态，1000 ms 内从 0.4 降到 0）与三角纹层 `.ss-row-tri`（随机排布的装饰）两条测试路径都不量。
+// 一、未选中的难度面板（43o，CONTRAST-6034，leader 2026-10-16）：静止、悬停。
+//   行的底（`SongSelect.svelte` `.ss-row`）：行自己有不透明底（43q：最底层是 `--ss-row-base` = `--surface-1`）← 星级色水平渐变（`to right`，星级色 25% 不透明 → 0）；
+//   悬停时再盖面板的悬停层 `.pl-hover`（43n，官方 `Panel.cs:338-348`）：铺满面板的一个子元素，`mix-blend-mode: plus-lighter`（加色）、`:hover` 时 `opacity: 1`。
+//   行因内联 `transform` 自成层叠上下文，混合的对象就是行自己的底，而行的底是不透明的，所以加色的结果是「行的底 + 悬停色 × alpha」逐通道相加、夹到 1
+//   （plus-lighter 在合成器的 sRGB 编码值上做，预乘形式：`Co = min(1, αs·Cs + αb·Cb)`，`αb = 1`）。这一段只把加色加在行底上、文字不动（浅字被提亮只会更好，偏保守）。
+//   最坏点：渐变在行的最左端（t = 0）最浓，往右只会更淡，所以取 t = 0 当上界；悬停层均匀铺满，对每个位置都一样。三角纹不进这一段（见文件末「范围外」一句）。
+//
+// 二、选中的难度面板（102）：选中层 + 键盘光标层 + 悬停层 + 三角纹交叉，文字和底被同一份加色一起提亮，横向逐位置算（见下面「102」一节的说明）。
+//   它是 `tests/73-songselect-layers-contrast.spec.ts`（真实像素网格：状态 3 × 星级 7 × 难度名 / 谱师名伸到省略号处 × 脉动盒 PULSE_PEAK）的不开浏览器的快速护栏。
+//   另有 `tests/43n-songselect-panel-motion.spec.ts` 的真实像素用例（短名字、指针移开、脉动不钉）。激活闪光 `.pl-flash`（一次性瞬态，1000 ms 内从 0.4 降到 0）两条路径都不量。
+//
+// 三、星级胶囊与 ruleset 图标的字色（PILLTONE-6035），见那一节。
 //
 // 渐变的第一个色标是 `color-mix(in srgb-linear, 星级色 25%, transparent)`，第二个是 `transparent`：浏览器按预乘 alpha 插值，终点预乘分量为 0，
 // 所以任一位置的颜色都还是星级色本身、只有 alpha 按 0.25·(1 − t) 衰减——结果与插值色彩空间无关（sRGB / 线性 / Oklab 都一样），
 // 这就是「按 CSS 实际写的插值空间算」的落点：CSS 里没写 `in …`，而这一对色标在预乘下不依赖空间。合成本身在 sRGB 编码值上做（合成器的做法）。
-//
-// 最坏点：渐变在行的最左端（t = 0）最浓，往右只会更淡，所以取 t = 0 当上界；各文字元素的左边缘都在 t ≥ 0 处，它们的实际读数只会更好。
-// 悬停层是均匀铺满的，没有位置上的衰减，所以对每个位置都一样。
-// 期望的颜色一律从 `src/app.css` 的令牌里读（`--star-0..12`、`--gray-*`、`--accent-h`），悬停层从 `PanelLayers.svelte` 读，不在测试里再写一份色值。
+// 期望的颜色与各层的取值一律从产品源码读：令牌从 `src/app.css`（`--star-0..12`、`--gray-*`、`--accent-h`、`--ov-*`、加色层系数），各层从 `PanelLayers.svelte` 与 `SongSelect.svelte` 的 `<style>` 读，
+// 不在测试里再写一份；写法变了（读不出来、混合模式不再是 plus-lighter），在模块加载时红，提醒来改模型。
 
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8')
+const svelte = readFileSync(new URL('./SongSelect.svelte', import.meta.url), 'utf8')
 
 function token(name: string): string {
   const match = new RegExp(`^\\s*--${name}:\\s*([^;]+);`, 'm').exec(css)
@@ -72,6 +68,77 @@ function colourToken(name: string): Rgb {
   return parseHsl(raw.replace(/var\(--accent-h\)/, token('accent-h')))
 }
 
+/** 从 `open`（一个左括号的位置）起找到配对的右括号，返回括号里的内容。 */
+function balanced(text: string, open: number): string {
+  let depth = 0
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')' && --depth === 0) return text.slice(open + 1, i)
+  }
+  throw new Error(`括号不配对：${text}`)
+}
+
+/** 按顶层逗号切（括号里的逗号不切）。 */
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let from = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')') depth--
+    else if (text[i] === ',' && depth === 0) {
+      parts.push(text.slice(from, i).trim())
+      from = i + 1
+    }
+  }
+  parts.push(text.slice(from).trim())
+  return parts
+}
+
+/** 函数调用 `name(...)` 的参数（顶层逗号切开）；整段不是这一个调用就返回 null。 */
+function callArgs(text: string, name: string): string[] | null {
+  const t = text.trim()
+  if (!t.startsWith(`${name}(`) || !t.endsWith(')')) return null
+  const inner = balanced(t, name.length)
+  if (name.length + inner.length + 2 !== t.length) return null
+  return splitTopLevel(inner)
+}
+
+/** 数值表达式：`0.1`、`50%`（→ 0.5）、`var(--x)`（app.css 令牌）、`calc(a * b …)`（只有乘法：产品里就是「官方值 × 本仓系数」这一种写法）。 */
+function amount(expr: string): number {
+  const e = expr.trim()
+  const pct = /^(-?[\d.]+)%$/.exec(e)
+  if (pct) return Number(pct[1]) / 100
+  if (/^-?[\d.]+$/.test(e)) return Number(e)
+  const alias = /^var\(--([\w-]+)\)$/.exec(e)
+  if (alias) return amount(token(alias[1]!))
+  const calc = callArgs(e, 'calc')
+  if (calc && calc.length === 1) return calc[0]!.split('*').map(amount).reduce((a, b) => a * b, 1)
+  throw new Error(`读不出数值：${expr}`)
+}
+
+/** 选歌页的叠层色相（`app.css` 的 `[data-theme='song-select']`；选歌页 `<main data-theme="song-select">`，见 43m）。 */
+const SONG_SELECT_HUE = (() => {
+  const match = /\[data-theme='song-select'\]\s*\{\s*--ov-hue:\s*([\d.]+);/.exec(css)
+  assert.ok(match, "app.css 里没有 [data-theme='song-select'] 的 --ov-hue")
+  assert.match(svelte, /data-theme="song-select"/, '选歌页的根元素不再挂 data-theme="song-select"：叠层色相的读法要改')
+  return match[1]!
+})()
+
+/** 颜色表达式（令牌别名、`hsl(h s% l% [/ alpha 表达式])`；`--ov-hue` 取选歌页色相、`--accent-h` 取令牌）→ sRGB 0..1 与 alpha。 */
+function colour(expr: string): { rgb: Rgb; alpha: number } {
+  const e = expr.trim()
+  const alias = /^var\(--([\w-]+)\)$/.exec(e)
+  if (alias) return colour(token(alias[1]!))
+  const args = callArgs(e.replace(/var\(--ov-hue\)/g, SONG_SELECT_HUE).replace(/var\(--accent-h\)/g, token('accent-h')), 'hsl')
+  assert.ok(args && args.length === 1, `读不出颜色：${expr}`)
+  const slash = args[0]!.indexOf('/')
+  const hslPart = (slash < 0 ? args[0]! : args[0]!.slice(0, slash)).trim()
+  const match = /^([\d.]+)\s+([\d.]+)%\s+([\d.]+)%$/.exec(hslPart)
+  assert.ok(match, `读不出 hsl()：${expr}`)
+  return { rgb: hslToRgb(Number(match[1]), Number(match[2]), Number(match[3])), alpha: slash < 0 ? 1 : amount(args[0]!.slice(slash + 1)) }
+}
+
 const STAR_STOPS: readonly Rgb[] = Array.from({ length: 13 }, (_, i) => colourToken(`star-${i}`))
 const SURFACE_1 = colourToken('surface-1')
 const TEXT_PRIMARY = colourToken('text-primary')
@@ -107,14 +174,13 @@ function ruleDeclaration(source: string, selector: string, property: string): st
 
 const HOVER_BLEND = ruleDeclaration(panelLayers, '.pl-hover', 'mix-blend-mode')
 assert.equal(HOVER_BLEND, 'plus-lighter', `悬停层的混合模式不再是 plus-lighter（读到 ${HOVER_BLEND}）：这条测试按「逐通道相加再夹到 1」合成，换了混合模式要同步改下面的 plusLighter()`)
-const HOVER_COLOUR = parseHslAlpha(ruleDeclaration(panelLayers, '.pl-hover', 'background'))
+const HOVER_COLOUR = colour(ruleDeclaration(panelLayers, '.pl-hover', 'background'))
 const HOVER_OPACITY = Number(ruleDeclaration(panelLayers, ':global(.ss-row:hover) > .pl-hover', 'opacity'))
 assert.ok(Number.isFinite(HOVER_OPACITY) && HOVER_OPACITY > 0 && HOVER_OPACITY <= 1, `难度面板悬停时的悬停层不透明度应在 (0, 1]：${HOVER_OPACITY}`)
 /** 悬停稳态（淡入完成之后；淡入淡出的中间帧只会更淡）的有效颜色与 alpha。 */
 const HOVER_LAYER = { rgb: HOVER_COLOUR.rgb, alpha: HOVER_COLOUR.alpha * HOVER_OPACITY }
 
 const GRADIENT_ALPHA = 0.25 // `color-mix(in srgb-linear, 星级色 25%, transparent)`
-const ACTIVE_TINT_ALPHA = 0.16 // `color-mix(in srgb, var(--accent) 16%, transparent)`
 
 type Layer = { rgb: Rgb; alpha: number }
 
@@ -128,15 +194,15 @@ function plusLighter(top: Layer, base: Rgb): Rgb {
   return [0, 1, 2].map((k) => Math.min(1, top.rgb[k]! * top.alpha + base[k]!)) as unknown as Rgb
 }
 
-type State = 'idle' | 'hover' | 'active' | 'active+hover'
-const STATES: readonly State[] = ['idle', 'hover', 'active', 'active+hover']
+/** 未选中的难度面板（一）：静止、悬停。选中的面板在「102」一节，那里各层都建了模。 */
+type State = 'idle' | 'hover'
+const STATES: readonly State[] = ['idle', 'hover']
 
 function composite(star: number, state: State): Rgb {
   const x = evaluateStarColour(STAR_STOPS, starColourMix(star))
-  // 行的底（自下而上）：body ← 渐变（t = 0，最浓）← 选中淡染（`.ss-row.active` 的背景简写里它排在最上）；悬停层是行的子元素，加色盖在这整个底之上。
+  // 行的底（自下而上）：行底 ← 渐变（t = 0，最浓）；悬停层是行的子元素，加色盖在这整个底之上。
   let bg = over({ rgb: x, alpha: GRADIENT_ALPHA }, SURFACE_1)
-  if (state === 'active' || state === 'active+hover') bg = over({ rgb: ACCENT, alpha: ACTIVE_TINT_ALPHA }, bg)
-  if (state === 'hover' || state === 'active+hover') bg = plusLighter(HOVER_LAYER, bg)
+  if (state === 'hover') bg = plusLighter(HOVER_LAYER, bg)
   return bg
 }
 
@@ -174,10 +240,10 @@ for (const state of STATES) {
   }
 }
 
-test('对照：谱师名 / 副行文字若用 --text-muted，选中态下确有星级跌破 4.5:1（这条测试能分辨对错）', (t) => {
-  const worst = lowest(TEXT_MUTED, 'active')
-  t.diagnostic(`active · --text-muted：最低 ${worst.ratio.toFixed(3)}:1，在星级 ${worst.star}`)
-  assert.ok(worst.ratio < AA, `--text-muted 在选中态下最低 ${worst.ratio.toFixed(3)}:1 ≥ ${AA}：夹具/合成不再能分辨 muted 与 secondary，检查合成函数`)
+test('对照：谱师名 / 副行文字若用 --text-muted，静止态下确有星级跌破 4.5:1（这条测试能分辨对错）', (t) => {
+  const worst = lowest(TEXT_MUTED, 'idle')
+  t.diagnostic(`idle · --text-muted：最低 ${worst.ratio.toFixed(3)}:1，在星级 ${worst.star}`)
+  assert.ok(worst.ratio < AA, `--text-muted 在静止态下最低 ${worst.ratio.toFixed(3)}:1 ≥ ${AA}：夹具/合成不再能分辨 muted 与 secondary，检查合成函数`)
 })
 
 // ---- 星级胶囊与 ruleset 图标的字色（PILLTONE-6035）----------------------------------------------------------------
@@ -187,8 +253,6 @@ test('对照：谱师名 / 副行文字若用 --text-muted，选中态下确有�
 //   1. `starTextBand` 给出的档，就是纯黑 / 纯白里对比度高的那一档；
 //   2. 所取档的对比度不低于 4.5:1。
 // 色板一改而分界没跟着改 ⇒ 1. 红；CSS 把字色改成半透明或别的颜色（黑 75%、`--star-1`）⇒ 解出来的颜色对比度低于高档 ⇒ 红；分界改回 6.5 ⇒ 红。
-
-const svelte = readFileSync(new URL('./SongSelect.svelte', import.meta.url), 'utf8')
 
 /** 把一个 CSS 颜色值（`var(--x)`、`#rgb`、`#rrggbb`、`hsl()`、`rgb(r g b / a)`）解成 sRGB 0..1 与 alpha。 */
 function parseCssColour(value: string): { rgb: Rgb; alpha: number } {
@@ -252,6 +316,197 @@ test('字色档：0.00–11.00 星每个两位小数（及「未知」= 0 星）
   }
   t.diagnostic(`全范围最低 ${lowestRatio.toFixed(4)}:1 @ ${lowestStar.toFixed(2)} 星（下界 √21 = ${Math.sqrt(21).toFixed(4)}）`)
   assert.ok(lowestRatio >= Math.sqrt(21) - 1e-9, '纯黑 / 纯白取高档的对比度下界应为 √21')
+})
+
+
+const songSelectStyle = styleRules(svelte)
+
+function songSelectDeclaration(selector: string, property: string): string | null {
+  const declaration = new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`)
+  const values = songSelectStyle.flatMap((rule) => {
+    if (!rule.selectors.includes(selector)) return []
+    const match = declaration.exec(rule.body)
+    return match ? [match[1]!.trim()] : []
+  })
+  assert.ok(values.length <= 1, `SongSelect.svelte 里选择器 ${selector} 的 ${property} 声明多于一条：${JSON.stringify(values)}`)
+  return values[0] ?? null
+}
+
+/** `color-mix(in srgb, <颜色> <比例>, transparent)`：颜色以 <比例> 的不透明度出现（与透明混色按预乘，颜色不变、只有 alpha）。 */
+function mixWithTransparent(expr: string): { colourExpr: string; alpha: number } {
+  const args = callArgs(expr, 'color-mix')
+  assert.ok(args && args.length === 3 && args[0] === 'in srgb' && args[2] === 'transparent', `不是 color-mix(in srgb, X p, transparent)：${expr}`)
+  // 比例是最后一个顶层的词（它自己可以是 `calc(… * …)`，里面的空格不算）。
+  const stop = args[1]!
+  let depth = 0
+  let at = -1
+  for (let i = 0; i < stop.length; i++) {
+    if (stop[i] === '(') depth++
+    else if (stop[i] === ')') depth--
+    else if (stop[i] === ' ' && depth === 0) at = i
+  }
+  assert.ok(at > 0, `color-mix 的色标里没有比例：${expr}`)
+  return { colourExpr: stop.slice(0, at).trim(), alpha: amount(stop.slice(at + 1)) }
+}
+
+/** `linear-gradient(to right, A, B)` 的两个色标；`transparent` 记作 alpha 0。 */
+function horizontalStops(expr: string): Array<{ colourExpr: string | null; alpha: number }> {
+  const args = callArgs(expr, 'linear-gradient')
+  assert.ok(args && args.length === 3 && args[0] === 'to right', `不是两色标的 linear-gradient(to right, …)：${expr}`)
+  return args.slice(1).map((stop) => (stop === 'transparent' ? { colourExpr: null, alpha: 0 } : mixWithTransparent(stop)))
+}
+
+interface SelectedRowLayers {
+  hover: Layer
+  /** 选中层：锚在右缘、宽 `width`，左端透明 → 右端星级色 `alpha`（`Panel.cs:143-151,277-284`）。 */
+  selection: { width: number; alpha: number }
+  /** 键盘光标层：铺满，Highlight1 左 `from` → 右 `to`，乘稳态不透明度 `settle`（`Panel.cs:152-158,225-237`）。 */
+  keyboard: { rgb: Rgb; from: number; to: number; settle: number }
+  pulse: number
+  /** 选中淡染（`.ss-row.active` 背景简写里最上面那层，没有就是 0）。 */
+  tint: Layer | null
+  /** 三角纹：每条线顶端的 α（星级色）与选中行上整层的不透明度。 */
+  triangles: { top: number; opacity: number }
+  title: Rgb
+  secondary: Rgb
+}
+
+function readSelectedRowLayers(): SelectedRowLayers {
+  // 悬停层：PanelLayers 的 `.pl-hover`（颜色可带 alpha 表达式），悬停时不透明度见上面 HOVER_OPACITY。
+  const hover = colour(ruleDeclaration(panelLayers, '.pl-hover', 'background'))
+  // 选中层：`.pl-selection` 的宽与 `.pl-pulse` 的渐变（强调色 `--pl-accent` = 难度面板的星级色）。
+  const width = amount(ruleDeclaration(panelLayers, '.pl-selection', 'width'))
+  const [left, right] = horizontalStops(ruleDeclaration(panelLayers, '.pl-pulse', 'background'))
+  assert.equal(left!.alpha, 0, '选中层渐变的左端应是透明')
+  assert.match(right!.colourExpr ?? '', /^var\(--pl-accent\b/, '选中层渐变的右端应是面板强调色 --pl-accent')
+  assert.equal(songSelectDeclaration('.ss-row', '--pl-accent'), 'var(--ss-diff-colour)', '难度面板的强调色应是星级色')
+  assert.equal(ruleDeclaration(panelLayers, '.pl-selection', 'mix-blend-mode'), 'plus-lighter', '选中层不再是 plus-lighter')
+  // 键盘光标层：`.ss-row::after`（三种面板共用一条规则）。
+  const keyboardStops = horizontalStops(songSelectDeclaration('.ss-row::after', 'background') ?? '')
+  assert.equal(songSelectDeclaration('.ss-row::after', 'mix-blend-mode'), 'plus-lighter', '键盘光标层不再是 plus-lighter')
+  assert.ok(keyboardStops.every((s) => s.colourExpr === 'var(--ov-highlight1)'), '键盘光标层两端应都是 --ov-highlight1')
+  // 行底：`.ss-row` 是「星级色渐变, 行底」两层；选中时 `.ss-row.active` 若另写背景，排在最上的纯色层（两个相同色标的 linear-gradient）就是选中淡染。
+  assert.equal(songSelectDeclaration('.ss-row', 'background'), 'var(--ss-diff-gradient), var(--ss-row-base)', '.ss-row 的背景应是星级色渐变 + 行底两层')
+  const activeBackground = songSelectDeclaration('.ss-row.active', 'background')
+  let tint: Layer | null = null
+  if (activeBackground !== null) {
+    const layers = splitTopLevel(activeBackground)
+    assert.deepEqual(layers.slice(-2), ['var(--ss-diff-gradient)', 'var(--ss-row-base)'], '.ss-row.active 背景的最下两层应是星级色渐变与行底')
+    assert.ok(layers.length <= 3, `.ss-row.active 背景多了不认识的层：${activeBackground}`)
+    if (layers.length === 3) {
+      const stops = callArgs(layers[0]!, 'linear-gradient')
+      assert.ok(stops && stops.length === 2 && stops[0] === stops[1], `选中淡染应是两个相同色标的 linear-gradient：${layers[0]}`)
+      const mix = mixWithTransparent(stops[0]!)
+      tint = { rgb: colour(mix.colourExpr).rgb, alpha: mix.alpha }
+    }
+  }
+  // 三角纹：难度面板 `<Triangles … top="color-mix(in srgb, var(--ss-diff-colour) 25%, transparent)" bottom="transparent">`；选中（`data-lit`）时整层的不透明度。
+  const triTop = /class="ss-row-tri"[\s\S]*?top="([^"]+)"\s+bottom="transparent"/.exec(svelte)
+  assert.ok(triTop, '读不出难度面板三角纹的 top 颜色')
+  const triMix = mixWithTransparent(triTop[1]!)
+  assert.equal(triMix.colourExpr, 'var(--ss-diff-colour)', '三角纹的颜色应是星级色')
+  assert.equal(songSelectDeclaration('.ss-row-tri', 'opacity'), null, '三角纹层的基础不透明度应是缺省的 1')
+  const triOpacity = songSelectDeclaration(".ss-row[data-lit='true'] .ss-row-tri", 'opacity')
+  // 文字：标题行（难度名）继承 body 的 `--text-primary`；谱师名 `.ss-row-mapper`，选中行上可以另取。
+  assert.equal(songSelectDeclaration('.ss-row-title', 'color'), null, '标题行自己声明了颜色：模型按继承 body 的 --text-primary 算，要改')
+  const secondary = songSelectDeclaration('.ss-row.active .ss-row-mapper', 'color') ?? songSelectDeclaration('.ss-row-mapper', 'color')
+  assert.ok(secondary, '读不出谱师名的颜色')
+  return {
+    hover: { rgb: hover.rgb, alpha: hover.alpha * HOVER_OPACITY },
+    selection: { width, alpha: right!.alpha },
+    keyboard: { rgb: colour('var(--ov-highlight1)').rgb, from: keyboardStops[0]!.alpha, to: keyboardStops[1]!.alpha, settle: PANEL_LAYER_TIMING.keyboardSettleAlpha },
+    pulse: PULSE_PEAK,
+    tint,
+    triangles: { top: triMix.alpha, opacity: triOpacity === null ? 1 : amount(triOpacity) },
+    title: colourToken('text-primary'),
+    secondary: colour(secondary).rgb,
+  }
+}
+
+const TEXT_RIGHT_MAX = 0.5
+
+type SelectedState = 'keyboard' | 'keyboard+hover' | 'hover'
+const SELECTED_STATES: readonly SelectedState[] = ['keyboard', 'keyboard+hover', 'hover']
+type TriangleCase = 'none' | 'crossing'
+const TRIANGLE_CASES: readonly TriangleCase[] = ['none', 'crossing']
+
+function selectedCell(m: SelectedRowLayers, star: number, state: SelectedState, t: number, tri: TriangleCase, text: Rgb): number {
+  const x = evaluateStarColour(STAR_STOPS, starColourMix(star))
+  let bg = over({ rgb: x, alpha: GRADIENT_ALPHA * (1 - t) }, SURFACE_1)
+  if (m.tint) bg = over(m.tint, bg)
+  // 两条环在同一平面里先叠（1 − (1 − a)²），整个平面再乘竖直蒙版（面板顶端是 1）与选中时整层的不透明度。
+  if (tri === 'crossing') bg = over({ rgb: x, alpha: m.triangles.opacity * (1 - (1 - m.triangles.top) ** 2) }, bg)
+  let fg = text
+  const added: Layer[] = []
+  if (state !== 'keyboard') added.push(m.hover)
+  added.push({ rgb: x, alpha: m.selection.alpha * Math.max(0, (t - (1 - m.selection.width)) / m.selection.width) * m.pulse })
+  if (state !== 'hover') added.push({ rgb: m.keyboard.rgb, alpha: (m.keyboard.from + (m.keyboard.to - m.keyboard.from) * t) * m.keyboard.settle })
+  for (const layer of added) {
+    bg = plusLighter(layer, bg)
+    fg = plusLighter(layer, fg)
+  }
+  return contrast(fg, bg)
+}
+
+interface SelectedWorst {
+  ratio: number
+  star: number
+  t: number
+  tri: TriangleCase
+}
+
+function selectedWorst(m: SelectedRowLayers, state: SelectedState, text: 'title' | 'secondary'): SelectedWorst {
+  let worst: SelectedWorst = { ratio: Infinity, star: NaN, t: NaN, tri: 'none' }
+  for (const star of STARS)
+    for (const tri of TRIANGLE_CASES)
+      for (let i = 0; i <= 50; i++) {
+        const t = (TEXT_RIGHT_MAX * i) / 50
+        const ratio = selectedCell(m, star, state, t, tri, text === 'title' ? m.title : m.secondary)
+        if (ratio < worst.ratio) worst = { ratio, star, t, tri }
+      }
+  return worst
+}
+
+const SELECTED = readSelectedRowLayers()
+const describeWorst = (w: SelectedWorst) => `${w.ratio.toFixed(3)}:1（星级 ${w.star}、t = ${w.t.toFixed(2)}、三角纹 ${w.tri}）`
+
+for (const state of SELECTED_STATES) {
+  for (const [name, text] of [
+    ['难度名（标题行，--text-primary）', 'title'],
+    ['谱师名', 'secondary'],
+  ] as const) {
+    test(`选中的难度面板：选中层 + ${state} · ${name}，星级 0–10 × t ∈ [0, ${TEXT_RIGHT_MAX}] × 三角纹交叉，脉动盒 ${PULSE_PEAK} 与 1 时都 ≥ ${AA}:1`, (t) => {
+      const peak = selectedWorst(SELECTED, state, text)
+      const initial = selectedWorst({ ...SELECTED, pulse: 1 }, state, text)
+      t.diagnostic(`${state} · ${name}：脉动盒 ${PULSE_PEAK} 最低 ${describeWorst(peak)}；脉动盒 1（首拍之前 / 没有节拍）最低 ${describeWorst(initial)}`)
+      assert.ok(peak.ratio >= AA, `${state} · ${name}（脉动盒 ${PULSE_PEAK}）：最低 ${describeWorst(peak)}，低于 ${AA}:1`)
+      assert.ok(initial.ratio >= AA, `${state} · ${name}（脉动盒 1）：最低 ${describeWorst(initial)}，低于 ${AA}:1`)
+    })
+  }
+}
+
+test('对照：102 之前的取值（加色层官方强度、三角纹不压、16% 淡染）在这个模型里跌破 4.5:1，与 73 在干净树上量到的红同向（模型能分辨对错）', (t) => {
+  const before: SelectedRowLayers = {
+    ...SELECTED,
+    hover: { rgb: SELECTED.hover.rgb, alpha: 0.1 * HOVER_OPACITY },
+    selection: { width: 0.8, alpha: 0.5 },
+    keyboard: { ...SELECTED.keyboard, from: 0.1, to: 0.4 },
+    tint: { rgb: ACCENT, alpha: 0.16 },
+    triangles: { top: 0.25, opacity: 1 },
+  }
+  const lowestOf = (m: SelectedRowLayers): number => Math.min(...SELECTED_STATES.flatMap((state) => (['title', 'secondary'] as const).map((text) => selectedWorst(m, state, text).ratio)))
+  const worst = lowestOf(before)
+  // 只把三角纹压到现在的值、加色层仍是官方强度：也红——单压三角纹不够，加色层的强度系数是必需的（反过来见下一条）。
+  const trianglesOnly = lowestOf({ ...before, tint: SELECTED.tint, triangles: SELECTED.triangles })
+  t.diagnostic(`102 之前：最低 ${worst.toFixed(3)}:1；只压三角纹、去掉淡染、加色层官方强度：${trianglesOnly.toFixed(3)}:1`)
+  assert.ok(worst < AA, `102 之前的取值在模型里最低 ${worst.toFixed(3)}:1 ≥ ${AA}：模型分辨不出 73 量到的红`)
+  assert.ok(trianglesOnly < AA, `加色层官方强度时最低 ${trianglesOnly.toFixed(3)}:1 ≥ ${AA}：那强度系数就不是必需的，回来重看取值`)
+})
+
+test('对照：只用加色层的强度系数、三角纹不压时，交叉处跌破 4.5:1（三角纹在选中面板上压低是必需的）', (t) => {
+  const lowest = Math.min(...SELECTED_STATES.flatMap((state) => (['title', 'secondary'] as const).map((text) => selectedWorst({ ...SELECTED, triangles: { top: SELECTED.triangles.top, opacity: 1 } }, state, text).ratio)))
+  t.diagnostic(`三角纹不压：最低 ${lowest.toFixed(3)}:1`)
+  assert.ok(lowest < AA, `三角纹不压时最低 ${lowest.toFixed(3)}:1 ≥ ${AA}：那压三角纹就不是必需的，回来重看取值`)
 })
 
 test('字色档：分界表里的切换点落在两位小数网格上，且恰好是黑白对比度高低翻转的位置', () => {
