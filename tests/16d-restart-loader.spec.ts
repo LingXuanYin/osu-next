@@ -521,6 +521,9 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     await reachPlaying(page)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
+    // 49f：同一游玩会话里重开复用解码好的音轨，新一局几乎立刻装配完成，快速重开的过渡屏（去抖为 0）装配完就放行；窗口激活的闸一直开着时，
+    // 下面的 Esc 可能落在放行之后的游玩屏上（那是暂停），不是过渡屏。和上一条一样只让过渡屏读到「窗口未激活」，过渡屏就停在等待上，Esc 才确定落在它身上。
+    await forceFocus(page, false)
     await pressBackquote(page)
     await expect(loaderRoot(page)).toBeVisible({ timeout: 5_000 })
     await releaseBackquote(page)
