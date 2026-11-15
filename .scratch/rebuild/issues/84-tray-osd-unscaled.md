@@ -18,3 +18,7 @@
 
 - 官方 pinned-b11b274d `osu.Game/OsuGame.cs:1147-1148` 外层 ScalingContainer(Everything)；`NotificationOverlay` 加在 `rightFloatingOverlayContent`（`OsuGame.cs:1204-1208`），宽度 `osu.Game/Overlays/NotificationOverlay.cs:38` 的 320 是外层单位；`OnScreenDisplay` 经 `OsuGame.cs:1202` 加在游戏内容里，高度 `osu.Game/Overlays/OSD/OnScreenDisplay.cs:46`（路径分诊时核）是外层单位。
 - 64 与 49y 已确立 `--s1` 的写法和等比用例模板：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-vol.md`。
+
+### leader 追加（2026-11-15，c-menu 报回）
+
+第 1 项（通知托盘）已被 49u 做掉（托盘宽 320·s1，`src/shell/NotificationTray.svelte:300`）。本票只剩第 2 项 `OnScreenDisplay.svelte`。

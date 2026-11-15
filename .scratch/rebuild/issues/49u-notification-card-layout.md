@@ -1,6 +1,6 @@
 # 49u：通知卡 / 托盘版式与官方不同
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：壳层
 **来源**：（38h）普通 info / error 通知没有 40 宽图标区，文字比进度卡左 40px（Notification.cs:170-174、SimpleNotification.cs:60-80）；托盘固定 320 px 而页面按比例缩，1920 下偏小（NotificationOverlay.cs:38）；进行中卡悬停时空进度轨几乎看不见（--surface-5 on --surface-4）（收尾批量开票 2026-11-13，leader roster）
@@ -65,3 +65,5 @@
 **Out of scope:**
 - 进行中的进度卡悬停时，空进度轨看不清：官方 `ProgressBar` 没有轨道底，只有填充（`ProgressNotification.cs:283-334`），不改。
 - 通知的文案、声音、出现与消失时序、层级。
+
+- 2026-11-15 leader 关票：并入集成分支 `4f643163`。通知卡版式：托盘宽 320·s1（原 300 px），info 卡图标区有图标；先红 4 条。顺带做掉 84 的第 1 项（NotificationTray.svelte:300 随 s1）。报告同 c-menu.md。

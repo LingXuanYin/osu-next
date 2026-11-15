@@ -25,7 +25,7 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, playFromMainMenu } from './helpers/navigation'
 import { openSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
@@ -436,9 +436,7 @@ test('S1 选歌页返回键与工具栏首页各响一次退出音；片头进�
   expect(await uiSoundsAfterSettle(page, (e) => e.tag === 'screen-exit' && e.seq !== back[0]!.seq, 300)).toEqual([])
 
   // 再进选歌页，工具栏首页：同样响一次。
-  await page.getByTestId('menu-logo').click()
-  await page.getByTestId('menu-button-play').click()
-  await expect(page.getByTestId('song-select')).toBeVisible()
+  await playFromMainMenu(page) // 49x：返回的主菜单已经是 TopLevel，不需要（也不能）再点 logo 展开
   await clearUiSounds(page)
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()

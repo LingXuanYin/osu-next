@@ -98,7 +98,8 @@
   .lsg-bg {
     position: absolute;
     inset: 0;
-    background: var(--surface-2);
+    /* 组底色的唯一出处（71）：回放面板里手写的「播放」「分析设置」两组也读它，四组同色（官方 `colourProvider.Background4`，`SettingsToolboxGroup.cs:89-94`）。 */
+    background: var(--settings-toolbox-group-bg);
     transition: opacity 500ms var(--ease-out-quint);
   }
 

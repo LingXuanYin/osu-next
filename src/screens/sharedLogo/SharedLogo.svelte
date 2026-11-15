@@ -228,7 +228,11 @@
   .shared-logo {
     position: absolute;
   }
-  .shared-logo.is-hidden {
+  /* 49w：持有焦点（键盘用户停在 logo 按钮上）时不隐藏。`visibility: hidden` 会让浏览器在下一次渲染更新里把已聚焦、变得不可聚焦的元素失焦（焦点落到 body、不回来）；
+   * select→menu 交接在 120 ms 处 alpha 到 0（`logoHandoff.ts` 的 SELECT_EXIT_MS），隐藏阈值（`render()` 里的 0.0005）会让那一两帧被隐藏。
+   * 球自己的 `opacity` 写的就是 alpha（`MenuLogo.svelte`，焦点环也跟着淡出），所以保持可见不改变任何画面，交接的时序、透明度、缩放、位置都不变；
+   * 焦点一离开（Tab 走、点别处）`:focus-within` 不再匹配，照常隐藏。 */
+  .shared-logo.is-hidden:not(:focus-within) {
     visibility: hidden;
   }
   /* 过渡屏期间（官方 logo 在整个屏幕栈之上，`OsuGame.cs:1103-1117`）：过渡屏覆盖层是 `z-index: 20`，logo 要比它高、比设置浮层（40）低。
