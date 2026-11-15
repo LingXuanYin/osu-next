@@ -17,6 +17,8 @@ import { starColourMix, evaluateStarColour, starTextBand, STAR_TEXT_LIGHT_RANGES
 //   · 选中层、键盘光标层、悬停层叠在一起时的文字对比度，由 `tests/73-songselect-layers-contrast.spec.ts` 用真实像素量（A/B 截图法，`tests/helpers/glyphContrast.ts`）：
 //     状态 { 选中 + 键盘光标、选中 + 键盘光标 + 悬停、选中 + 悬停 } × 星级 { 0.1、2.0、3.3、4.2、4.9、6.7、8.0 } × 难度名 / 谱师名伸到省略号处 × 脉动盒钉在 PULSE_PEAK 0.8，断言 ≥ 4.5:1。
 //     这几层都画在文字之上（官方 `Panel.cs:136-165`），文字和底一起被加亮，而本文件的合成只把加色加在行底上、文字不动，所以本文件的读数对叠层状态偏乐观（只在悬停层这一层上与真实像素同口径），不能当作叠层的验收。
+//     ⚠️ 73 的 spec 在干净树上有读数 < 4.5:1（脉动盒 0.8 的 42 格里 25 格，最低 2.94:1，读数表见 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ss4.md`），按票面没有并入集成分支，
+//     等产品票把读数修到 ≥ 4.5 后并入。在它并入之前，上面这一条验收在集成分支里**还不存在**。
 //   · 选中 + 键盘光标 + 选中层 + 脉动（短名字、指针移开）另有 `tests/43n-songselect-panel-motion.spec.ts` 的真实像素用例。
 //   · 激活闪光 `.pl-flash`（一次性瞬态，1000 ms 内从 0.4 降到 0）与三角纹层 `.ss-row-tri`（随机排布的装饰）两条测试路径都不量。
 //
