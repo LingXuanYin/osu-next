@@ -13,7 +13,7 @@
 import type { Container, Sprite } from 'pixi.js'
 import { HitResult } from '../../scoring/hitResult.ts'
 import type { RgbColour } from '../../skin/types.ts'
-import { accentOf } from './osuAccent.ts'
+import { accentOf, type OsuComboIndices } from './osuAccent.ts'
 import { writeJudgementLighting } from './osuLegacyFeedbackCurves.ts'
 import type { OsuJudgementLightingReading, OsuNodeFactory } from './osuFeedbackStats.ts'
 import type { LegacyFrame } from './osuLegacySkin.ts'
@@ -65,7 +65,7 @@ export class OsuJudgementLightingView {
   /**
    * 摆一条判定光。`x`、`y` 是画布坐标的物件位置，`objectScale` 是物件缩放（半径 / `OBJECT_RADIUS`），`canvasScale` 是画布比例。
    * 调用方已判过：这个结果有颜色（`judgementLightingLit`）、`dt` 在 `[0, JUDGEMENT_LIGHTING_LIFETIME_MS)` 内。
-   * `accent` / `comboIndex` 是物件的强调色来源（开 SY 取 `accent`，否则取皮肤的连击色）。
+   * `accent` / `combo` 是物件的强调色来源（开 SY 取 `accent`，否则按物件的两种连击序号取皮肤的连击色，48g）。
    *
    * `enabled` 是设置「命中光效」此刻的值，**只在这条判定第一次被看见（出生）时采用**：官方 `DrawableOsuJudgement.ApplyHitAnimations`（`:73-79`）每次判定读一次设置，
    * 关着就 `Lighting.Alpha = 0` 不播过渡——之后再改设置，这一条判定不受影响（开着出生的放完，关着出生的不补）。关着出生的判定留一条没有精灵的记录，让它寿命内不再被重新问。
@@ -80,15 +80,15 @@ export class OsuJudgementLightingView {
     objectScale: number,
     canvasScale: number,
     accent: RgbColour | null,
-    comboIndex: number,
+    combo: OsuComboIndices,
     enabled: boolean,
   ): void {
     let record = this.active.get(key)
     if (record === undefined) {
       record = this.birth(key, enabled)
-      if (record.sprite !== null) this.recolour(record, result, accent, comboIndex)
+      if (record.sprite !== null) this.recolour(record, result, accent, combo)
     } else if (record.sprite !== null && record.result !== result) {
-      this.recolour(record, result, accent, comboIndex)
+      this.recolour(record, result, accent, combo)
     }
     record.seenFrame = this.frame
     record.hitMs = hitMs
@@ -161,8 +161,8 @@ export class OsuJudgementLightingView {
 
   // ---------------------------------------------------------------------------------------------
 
-  private recolour(record: LightingRecord, result: HitResult, accent: RgbColour | null, comboIndex: number): void {
-    const c = accentOf(accent, comboIndex)
+  private recolour(record: LightingRecord, result: HitResult, accent: RgbColour | null, combo: OsuComboIndices): void {
+    const c = accentOf(accent, combo)
     record.result = result
     record.tint = (c.r << 16) | (c.g << 8) | c.b
   }

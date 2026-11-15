@@ -114,7 +114,7 @@ export function buildFixtureCatch19dClearDropOsz(beatmapSetId: number): Buffer {
 /** 2026-09-30 订正专用夹具：整份谱面以一个 spinner（→ 香蕉雨）收尾，前面有 2 个同连击组的 fruit
  *  （x=256，必定接住，留在盘上）。Spinner 不带 newCombo 位——`convert.ts` 的 `forcedNewCombo` 只在
  *  「上一个是 shower」时强制**下一个**物件新连击，不会让 shower 自己另起一组，所以这两个 fruit 与
- *  整个香蕉雨共享同一个 `comboColourIndex`，中途不会有任何一次 `isLastInCombo` 提前触发清盘——
+ *  整个香蕉雨共享同一个 `comboIndexWithOffsets`（48g 前叫 `comboColourIndex`），中途不会有任何一次 `isLastInCombo` 提前触发清盘——
  *  它们会一直留在盘上，直到香蕉雨最后一个 banana（= 全谱面最后一个物件）触发清盘。
  *
  *  这个夹具故意**不加垫场物件**——加了就不再是「谱面以 banana shower 收尾」，测不到
