@@ -6,7 +6,7 @@
 //   - `OverlayState == Visible`（Mods 浮层、Options 弹层打开期间，`FooterButtonOptions.Popover.cs:98-102`）时：底色 = 强调色，文字 / 图标 / 底条 = `colourProvider.Background6`（`:237-239`）；
 //     悬停 `Lighten(0.2)` = RGB × 1.2（`:243-244`，framework `Color4Extensions.cs:106`）；颜色变化 150 ms OutQuint（`:246-253`）；
 //   - 退出打开态从「开始关闭」那一刻算起，不等出场动效结束。
-// 色值本仓自选（`docs/SPEC.md` §0），不得等于官方三个 hex；本 spec 读真实页面的计算样式（计算颜色、动画记录器），不读源码。
+// 色值本仓自选（`docs/SPEC.md` §0），不得等于官方三个 hex；本 spec 读真实页面的计算样式（计算颜色、计算出的 transition 声明、aria-expanded 与浮层挂载的先后），不读源码。
 //
 // 范围：只读 Mods / Random / Options 三个按钮（`.ss-footer-button` 的底色、文字、图标 `.ss-footer-button-icon`、底条 `::after`），不读页脚背景（43u / 49l）。
 import { expect, test, type Page } from '@playwright/test'
@@ -152,64 +152,70 @@ async function takeCloseOrdering(page: Page): Promise<{ flipped: boolean; overla
   return page.evaluate(() => (window as unknown as { __flip59: { flipped: boolean; overlayMounted: boolean | null } }).__flip59)
 }
 
-/** 记录 `transitionrun`：到 `getAnimations()` 里取这条过渡的时长 / 延迟 / 缓动。`part` = 按钮自己 / 图标 / 文字 / 伪元素。 */
-async function installTransitionRecorder(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __rec59?: unknown[]; __rec59On?: boolean }
-    w.__rec59 = []
-    if (w.__rec59On) return
-    w.__rec59On = true
-    document.addEventListener(
-      'transitionrun',
-      (event) => {
-        const e = event as TransitionEvent
-        const target = e.target as HTMLElement
-        const pseudo = e.pseudoElement ?? ''
-        const owner = target.closest('[data-testid]')?.getAttribute('data-testid') ?? ''
-        if (!owner.startsWith('footer-') && owner !== 'random-button') return
-        const anim = document
-          .getAnimations()
-          .filter((a): a is CSSTransition => a instanceof CSSTransition && a.transitionProperty === e.propertyName && (a.effect as KeyframeEffect | null)?.target === target && ((a.effect as KeyframeEffect).pseudoElement ?? '') === pseudo)
-          .pop()
-        // 同一帧里先后两次样式改动（悬停刚结束、接着 aria-expanded 翻）会让前一条过渡被后一条顶掉，事件到的时候它已经取消、`getAnimations()` 里找不到：
-        // 那一条没有可读的参数，跳过（顶掉它的那一条自己会有记录）；「应有某某过渡」的断言仍要求至少一条能读到参数。
-        if (!anim) return
-        const timing = (anim.effect as KeyframeEffect | undefined)?.getTiming()
-        const part = pseudo ? pseudo : target.classList.contains('ss-footer-button-icon') ? 'icon' : target.classList.contains('ss-footer-button-text') ? 'text' : target.getAttribute('data-testid') === owner ? 'button' : 'other'
-        ;(w.__rec59 as unknown[]).push({ owner, part, property: e.propertyName, duration: Number(timing?.duration ?? Number.NaN), delay: Number(timing?.delay ?? Number.NaN), easing: timing?.easing ?? '' })
-      },
-      true,
-    )
-  })
-}
+type TransitionPart = 'button' | 'icon' | '::after'
 
-interface TransitionRecord {
-  owner: string
-  part: 'button' | 'icon' | 'text' | '::after' | '::before' | 'other'
+interface TransitionDecl {
   property: string
+  /** 毫秒。 */
   duration: number
+  /** 毫秒。 */
   delay: number
   easing: string
 }
 
-async function takeTransitions(page: Page): Promise<TransitionRecord[]> {
-  return page.evaluate(() => {
-    const w = window as unknown as { __rec59: unknown[] }
-    const out = w.__rec59.slice()
-    w.__rec59.length = 0
-    return out as TransitionRecord[]
-  })
+/**
+ * 读按钮自己 / 图标 / 底条 `::after` 在**此刻**状态下计算出来的 `transition` 声明，逐属性展开（四个列表按属性个数循环对齐，CSS Transitions §2）。
+ * 过渡的参数取自样式改变**之后**的那一份（CSS Transitions §3.1），所以「进入打开态」读打开态里的声明，「退出」读关闭态里的声明。
+ * 不用 `transitionrun` + `getAnimations()` 读正在跑的过渡：同一帧里先后两次样式改动（悬停刚结束、接着 `aria-expanded` 翻）会让前一条被后一条顶掉，
+ * 主线程停顿超过 150 ms 时过渡在事件派发之前就已结束，两种情况下 `getAnimations()` 里都找不到，读不到参数（远端和本机各读到过一次），是时机而不是产品。
+ */
+async function readTransitionDecls(page: Page, id: ButtonId): Promise<Record<TransitionPart, TransitionDecl[]>> {
+  return page.evaluate((testid) => {
+    const split = (value: string): string[] => {
+      const out: string[] = []
+      let depth = 0
+      let current = ''
+      for (const ch of value) {
+        if (ch === '(') depth++
+        if (ch === ')') depth--
+        if (ch === ',' && depth === 0) {
+          out.push(current.trim())
+          current = ''
+        } else current += ch
+      }
+      out.push(current.trim())
+      return out
+    }
+    const ms = (value: string): number => (value.endsWith('ms') ? parseFloat(value) : parseFloat(value) * 1000)
+    const read = (style: CSSStyleDeclaration): TransitionDecl[] => {
+      const properties = split(style.transitionProperty)
+      const durations = split(style.transitionDuration)
+      const delays = split(style.transitionDelay)
+      const easings = split(style.transitionTimingFunction)
+      return properties.map((property, i) => ({ property, duration: ms(durations[i % durations.length]!), delay: ms(delays[i % delays.length]!), easing: easings[i % easings.length]! }))
+    }
+    const button = document.querySelector(`[data-testid="${testid}"]`)!
+    const icon = button.querySelector('.ss-footer-button-icon')!
+    return { button: read(getComputedStyle(button)), icon: read(getComputedStyle(icon)), '::after': read(getComputedStyle(button, '::after')) }
+  }, id)
 }
 
-/** 一条 `owner` 按钮的 `part` 上 `property` 的过渡：至少一条，且全部是 150 ms、无延迟、OutQuint。 */
-function expectOutQuint150(recs: readonly TransitionRecord[], owner: string, part: TransitionRecord['part'], property: string, when: string): void {
-  const found = recs.filter((r) => r.owner === owner && r.part === part && r.property === property)
-  expect(found.length, `${when}：${owner} 的 ${part} 应有 ${property} 过渡（读到 ${recs.map((r) => `${r.owner}/${r.part}/${r.property}`).join(', ')}）`).toBeGreaterThan(0)
-  for (const r of found) {
-    expect(r.duration, `${when}：${owner} ${part} ${property} 150 ms`).toBe(150)
-    expect(r.delay, `${when}：${owner} ${part} ${property} 无延迟`).toBe(0)
-    expect(r.easing, `${when}：${owner} ${part} ${property} OutQuint`).toBe(OUT_QUINT)
+/** `part` 上 `property` 的过渡声明：存在，且是 150 ms、无延迟、OutQuint。 */
+function expectOutQuint150(decls: Record<TransitionPart, TransitionDecl[]>, owner: string, part: TransitionPart, property: string, when: string): void {
+  const found = decls[part].filter((d) => d.property === property)
+  expect(found.length, `${when}：${owner} 的 ${part} 应有 ${property} 过渡（读到 ${decls[part].map((d) => d.property).join(', ')}）`).toBeGreaterThan(0)
+  for (const d of found) {
+    expect(d.duration, `${when}：${owner} ${part} ${property} 150 ms`).toBe(150)
+    expect(d.delay, `${when}：${owner} ${part} ${property} 无延迟`).toBe(0)
+    expect(d.easing, `${when}：${owner} ${part} ${property} OutQuint`).toBe(OUT_QUINT)
   }
+}
+
+function expectButtonTransitions(decls: Record<TransitionPart, TransitionDecl[]>, owner: string, when: string): void {
+  expectOutQuint150(decls, owner, 'button', 'background-color', when)
+  expectOutQuint150(decls, owner, 'button', 'color', when)
+  expectOutQuint150(decls, owner, 'icon', 'color', when)
+  expectOutQuint150(decls, owner, '::after', 'background-color', when)
 }
 
 test('59-A 关闭态：三个按钮各有自己的强调色（底条两两不同、不取官方三个 hex、色族不变），图标与自己的底条同色，文字色不动', async ({ page }) => {
@@ -333,43 +339,26 @@ test('59-C Options 弹层打开：Options 按钮同样反转（默认配色下�
 test('59-D 进入 / 退出打开态：按钮底色、文字、图标、底条的颜色变化都是 150 ms OutQuint、无延迟（Mods 与 Options 各一遍）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openCleanSongSelect(page)
-  await installTransitionRecorder(page)
 
-  // Mods：进入。
-  await takeTransitions(page)
+  // 退出打开态的过渡参数取自变化之后的样式 = 关闭态里的声明：先读（此刻两个按钮都是关闭态）。
+  expectButtonTransitions(await readTransitionDecls(page, 'footer-mods'), 'footer-mods', 'Mods 退出（关闭态的声明）')
+  expectButtonTransitions(await readTransitionDecls(page, 'footer-options'), 'footer-options', 'Options 退出（关闭态的声明）')
+
+  // 进入打开态的过渡参数 = 打开态里的声明。
   await openSongSelectMods(page)
-  const modsIn = await takeTransitions(page)
-  expectOutQuint150(modsIn, 'footer-mods', 'button', 'background-color', 'Mods 进入')
-  expectOutQuint150(modsIn, 'footer-mods', 'button', 'color', 'Mods 进入')
-  expectOutQuint150(modsIn, 'footer-mods', 'icon', 'color', 'Mods 进入')
-  expectOutQuint150(modsIn, 'footer-mods', '::after', 'background-color', 'Mods 进入')
-  // Mods：退出（从点关闭钮的那一刻起，不等出场动效）。
-  await page.getByTestId('footer-mods-close').click()
-  await expect(page.getByTestId('mods-overlay')).toHaveCount(0)
-  const modsOut = await takeTransitions(page)
-  expectOutQuint150(modsOut, 'footer-mods', 'button', 'background-color', 'Mods 退出')
-  expectOutQuint150(modsOut, 'footer-mods', 'button', 'color', 'Mods 退出')
-  expectOutQuint150(modsOut, 'footer-mods', 'icon', 'color', 'Mods 退出')
-  expectOutQuint150(modsOut, 'footer-mods', '::after', 'background-color', 'Mods 退出')
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(300)
+  expect((await readAll(page))['footer-mods'].expanded).toBe('true')
+  expectButtonTransitions(await readTransitionDecls(page, 'footer-mods'), 'footer-mods', 'Mods 进入（打开态的声明）')
   await closeSongSelectMods(page)
   await page.mouse.move(0, 0)
   await page.waitForTimeout(300)
 
-  // Options：进入与退出。
-  await takeTransitions(page)
   await openSongSelectOptions(page)
-  const optionsIn = await takeTransitions(page)
-  expectOutQuint150(optionsIn, 'footer-options', 'button', 'background-color', 'Options 进入')
-  expectOutQuint150(optionsIn, 'footer-options', 'button', 'color', 'Options 进入')
-  expectOutQuint150(optionsIn, 'footer-options', 'icon', 'color', 'Options 进入')
-  expectOutQuint150(optionsIn, 'footer-options', '::after', 'background-color', 'Options 进入')
-  await page.getByTestId('footer-options-close').click()
-  await expect(page.getByTestId('options-panel')).toHaveCount(0)
-  const optionsOut = await takeTransitions(page)
-  expectOutQuint150(optionsOut, 'footer-options', 'button', 'background-color', 'Options 退出')
-  expectOutQuint150(optionsOut, 'footer-options', 'button', 'color', 'Options 退出')
-  expectOutQuint150(optionsOut, 'footer-options', 'icon', 'color', 'Options 退出')
-  expectOutQuint150(optionsOut, 'footer-options', '::after', 'background-color', 'Options 退出')
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(300)
+  expect((await readAll(page))['footer-options'].expanded).toBe('true')
+  expectButtonTransitions(await readTransitionDecls(page, 'footer-options'), 'footer-options', 'Options 进入（打开态的声明）')
   expect(errors).toEqual([])
   // 拔线：按钮 `transition` 里没有 `color` ⇒ `color` 条红；图标 / `::after` 没有各自的 `transition` ⇒ 对应条红；时长或缓动写错 ⇒ 150 / OutQuint 红。
 })
