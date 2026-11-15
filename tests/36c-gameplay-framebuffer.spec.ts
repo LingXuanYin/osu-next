@@ -562,11 +562,12 @@ test('用例 11（对照 / 回退守卫）：加载期（主音轨解码被拖�
   const stage = await stageBox(page)
   const samples: Array<{ t: number; state: string | null; rgb: [number, number, number] }> = []
   const t0 = Date.now()
-  // 47d：采样窗口限时（原来只限 8 个）。主音轨解码只拖慢 4 s，过渡屏放行（背景回白、dim 往 0.7 走）之后读到的是过渡中的值；
-  // 8 个样本 × (250 ms + 每次读像素的耗时) 一旦超过 ~4 s，第 8 个样本就落在放行之后（远端 3b31d690 整份读到 50，本机 --gpu 读到 38），
-  // 只与读一次要多久有关。窗口卡在 2.8 s 内起采，留出放行之前的余量；样本数下限（≥ 4）、非纯黑、末样本 96 ± 6 的断言原样保留，
+  // 47d：采样窗口限时（原来只限 8 个）。过渡屏放行（背景回白、dim 往 0.7 走）之后读到的是过渡中的值；放行落在 t0 之后约 7 ～ 8 s
+  // （本机 --gpu 24 次没设窗口的运行里末样本最晚 t = 6.5 s 仍是 96；远端 3b31d690 整份里第 7 个样本 t = 7.5 s 是 96、第 8 个 t = 8.2 s 读到 50）。
+  // 8 个样本 × (250 ms + 每次读像素的耗时) 读得慢时（远端当时每次约 1 s）第 8 个样本就落在放行之后，本机 --gpu 整份里红过 1 次读到 38，
+  // 只与读一次要多久有关。窗口卡在 4 s 内起采，离放行至少隔 2 s；样本数下限（≥ 4）、非纯黑、末样本 96 ± 6 的断言原样保留，
   // 读得太慢（采不满 4 个）会在下面的样本数断言上红，不会静默放过。
-  const LOADING_SAMPLING_WINDOW_MS = 2800
+  const LOADING_SAMPLING_WINDOW_MS = 4000
   for (let i = 0; i < 8 && Date.now() - t0 < LOADING_SAMPLING_WINDOW_MS; i++) {
     const state = await page.getByTestId('gameplay').getAttribute('data-play-state')
     const rgb = await probeRgb(page, stage.x + stage.width * 0.08, stage.y + stage.height * 0.5, 10)
