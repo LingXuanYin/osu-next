@@ -15,7 +15,7 @@
 //   u2 `MainMenu.svelte` 按钮容器的 `use:menuButtonsParallaxContent` ⇒ P1、P3 红；
 //   u3 `BackgroundImageLayer.svelte` 的 `use:backgroundParallaxContent` ⇒ P2 红；
 //   u4 `App.svelte` 按当前屏设 amount 的 `$effect` ⇒ P4 红（游玩里仍是 1.02）；
-//   u5 `Backdrop.ts` 读背景栈视差（`#parallax`）⇒ P4 红（缩放停在 1）；
+//   u5 `Gameplay.svelte` 建 `GameplayScene` 时注入 `parallax: () => backgroundParallax.frame()` ⇒ P4 红（缩放停在 1）；
 //   u6 `SettingsScreen.svelte` 视差复选的 `setSetting` ⇒ P3 红。
 
 import { test, expect, type Page } from '@playwright/test'

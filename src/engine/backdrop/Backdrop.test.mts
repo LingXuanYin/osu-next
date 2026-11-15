@@ -288,6 +288,16 @@ test('50h 视差：根节点绕视口中心缩放、按偏移平移（官方背�
   assert.deepEqual([backdrop.root.position.x, backdrop.root.position.y], [501.5, 249.5])
 })
 
+test('50h 视差：不注入时背景不动（偏移 0、缩放 1），由游玩屏决定接不接全站背景栈视差', () => {
+  const { backdrop } = setup()
+  backdrop.setTargets({ dim: 0.7, blurSigma: 0 }, 0, { snap: true })
+  backdrop.update(0)
+  assert.deepEqual(backdrop.getState(0).parallax, { x: 0, y: 0, scale: 1 })
+  assert.deepEqual([backdrop.root.scale.x, backdrop.root.scale.y], [1, 1])
+  // 平移为 0：内容中心与视口中心重合，等于没有变换。
+  assert.deepEqual([backdrop.root.position.x - backdrop.root.pivot.x, backdrop.root.position.y - backdrop.root.pivot.y], [0, 0])
+})
+
 test('getState 的 plan 与 officialBlur 的 planBlur 一致（σ=25）', () => {
   const { backdrop } = setup()
   backdrop.setTargets({ dim: 0.7, blurSigma: 25 }, 0, { snap: true })

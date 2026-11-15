@@ -22,8 +22,6 @@ import { Tween, dimToTint } from './dimTransition.ts'
 import { trackResource } from './resourceCounts.ts'
 import { coverFit } from './layout.ts'
 import { planBlur, type BlurPlan } from './officialBlur.ts'
-import { backgroundParallax } from '../../screens/background/parallaxDriver.ts'
-import type { ParallaxFrame } from '../../screens/background/parallax.ts'
 
 /** 本类需要的渲染器能力：把一个容器画进一张 RT。`Renderer` 满足它（见 `asBackdropRenderer`）。 */
 export interface BackdropRenderer {
@@ -68,10 +66,21 @@ export interface BackdropOptions {
   createFallbackTexture?: (pixelWidth: number, pixelHeight: number) => Texture
   /**
    * 50h：背景栈的视差（官方背景屏幕栈包在 `ParallaxContainer` 里，`OsuScreenStack.cs:28-31`）。每帧 `update` 读一次，偏移（CSS 像素）与缩放
-   * 作用在 `root` 上、绕视口中心。缺省读全站共用的背景栈视差（`screens/background/parallaxDriver.ts`），单测注入固定值。
+   * 作用在 `root` 上、绕视口中心。缺省不动（偏移 0、缩放 1）；游玩屏注入全站共用的背景栈视差（`screens/background/parallaxDriver.ts`），单测注入固定值。
    */
-  parallax?: () => ParallaxFrame
+  parallax?: () => BackdropParallaxFrame
 }
+
+/** 50h：作用在背景根上的视差（与 `screens/background/parallax.ts` 的 `ParallaxFrame` 同形；这里只要形状，不 import 屏幕层）。 */
+export interface BackdropParallaxFrame {
+  /** 偏移，CSS 像素。 */
+  x: number
+  y: number
+  /** 缩放，绕视口中心。 */
+  scale: number
+}
+
+const NO_PARALLAX: BackdropParallaxFrame = { x: 0, y: 0, scale: 1 }
 
 export interface BackdropTargets {
   /** `DimLevel`，0..1。 */
@@ -97,7 +106,7 @@ export interface BackdropState {
   redrawCount: number
   imageSize: { width: number; height: number } | null
   /** 50h：这一帧作用在 `root` 上的视差（偏移为 CSS 像素，缩放绕视口中心）。 */
-  parallax: ParallaxFrame
+  parallax: BackdropParallaxFrame
 }
 
 /**
@@ -118,8 +127,8 @@ export class Backdrop {
   readonly #renderer: BackdropRenderer
   readonly #blur: BlurFilterHandle
   readonly #createFallbackTexture: (pixelWidth: number, pixelHeight: number) => Texture
-  readonly #parallax: () => ParallaxFrame
-  #lastParallax: ParallaxFrame = { x: 0, y: 0, scale: 1 }
+  readonly #parallax: () => BackdropParallaxFrame
+  #lastParallax: BackdropParallaxFrame = { ...NO_PARALLAX }
   readonly #sourceRoot = new Container({ label: 'backdrop-source' })
   readonly #imageSprite = new Sprite()
   readonly #fallbackSprite = new Sprite()
@@ -149,7 +158,7 @@ export class Backdrop {
     this.#renderer = options.renderer
     this.#blur = options.blur ?? createOfficialBlurHandle()
     this.#createFallbackTexture = options.createFallbackTexture ?? createFallbackGradientTexture
-    this.#parallax = options.parallax ?? (() => backgroundParallax.frame())
+    this.#parallax = options.parallax ?? (() => NO_PARALLAX)
     this.#width = Math.max(1, options.width)
     this.#height = Math.max(1, options.height)
     this.#dpr = options.dpr > 0 ? options.dpr : 1
