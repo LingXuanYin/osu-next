@@ -2,9 +2,12 @@
 
 分支 `impl/c-skin3`，基于集成分支 `afd5bcd7`。逐票提交，提交信息以票号开头，没有署名行。证据在同名子目录 `c-skin3/`。
 
-交付前并入集成分支两次，都自动合并、无冲突：
+交付前并入集成分支三次，都自动合并、无冲突：
 - `185bc6f2`，合并提交 `644b3ad8`。
-- `1ffe1564`（含 49f），合并提交 `1727ae9a`。两边都改过的只有 `src/screens/Gameplay.svelte`：49f 改的是音轨解码与缓存释放，48u 改的是换层登记与放行前等待，区域不重叠。合并后核过 48u 的接线都还在。
+- `1ffe1564`（含 49f），合并提交 `1727ae9a`。两边都改过的只有 `src/screens/Gameplay.svelte`：49f 改的是音轨解码与缓存释放，48u 改的是换层登记与放行前等待，区域不重叠。
+- `18a7c172`（含 c-play4 的 48j、47x），合并提交 `f551515e`。两边都改过的仍只有 `Gameplay.svelte`：c-play4 改的是 HUD 显隐与按键动作，区域不重叠。
+
+每次合并后都核过 48u 在 `Gameplay.svelte` 里的接线（换层登记、渲染器交接、放行前等待，共 11 处）都还在。
 
 | 票 | 提交 | 结果 |
 | --- | --- | --- |
@@ -129,6 +132,7 @@ brief 与代码、官方相符（HEAD `afd5bcd7`）：
 - `637b77e9`（提交前）退出 0，单测 9417/9417。
 - 第一次并入后的 `644b3ad8` 退出 0，单测 9424/9424（`check-tail20-100c849f.txt`）。
 - 第二次并入后的 `1727ae9a` 退出 0，单测 9442/9442（`check-tail20-8019f8d3.txt`）。
+- 第三次并入后的 `f551515e`（终态）退出 0，单测 9455/9455（`check-tail20-350889b2.txt`）。
 
 ## 视觉三轮
 
@@ -168,16 +172,20 @@ impeccable：本票改过的 `.svelte` 只有 `src/screens/Gameplay.svelte`，�
 
 ## 本机与终态
 
-- 本机：`node tools/local/e2e.mjs c-skin3 42950 --gpu --no-build tests/48u-skin-switch-during-play.spec.ts`，构建取自 `644b3ad8`，3/3 绿，换色延迟 osu 2 帧（53 ms）、catch 2 帧（51 ms）（`e2e-local-gpu-100c849f.txt`）。
-- 终态 `1727ae9a`：远端 48u 3/3、16e 17/17，共 20 条全绿（`e2e-final-8019f8d3-remote.txt`）；`npm run check` 退出 0。
+终态是 `f551515e`（第三次并入后）：
+- 本机：`node tools/local/e2e.mjs c-skin3 42950 --gpu tests/48u-skin-switch-during-play.spec.ts`，构建取自 `f551515e`，3/3 绿，换色延迟 osu 2 帧（55 ms）、catch 2 帧（52 ms）（`e2e-local-gpu-350889b2.txt`）。
+- 远端：48u 3/3、16e 17/17，共 20 条全绿（`e2e-final-350889b2-remote.txt`）。
+- `npm run check` 退出 0，单测 9455/9455。
 
-- 在 `1727ae9a` 上没有再跑本机：浏览器锁连续二十多分钟被 c-ins7 占用，后面还排着 c-perf。`644b3ad8` → `1727ae9a` 带进来的 src 是 49f（音轨解码缓存）与选歌页对比度，不碰换层。终态以上面的远端结果为准。
+更早的两次：
+- `644b3ad8`：本机 3/3（`e2e-local-gpu-100c849f.txt`）。
+- `1727ae9a`：远端 20/20（`e2e-final-8019f8d3-remote.txt`）。当时浏览器锁被别的槽位占着，本机没跑。
 
 ## 范围外发现
 
 1. **HUD 不跟着换层**。
    - 官方 HUD 在 `rulesetSkinProvider` 之下（`Player.cs:363-366` 的注释与 `failAnimationContainer.Add(createOverlayComponents())`，`HUDOverlay` 在 `:484`），所以三个开关一变，HUD 的皮肤化部件（分数、连击、血条、按键计数）也重取。
-   - 本仓 `src/screens/hud/ArgonHud.svelte:74-75` 在挂载时按 `currentSkin` 定一次计划（`planHudSkin`），并按计划装旧版 HUD 字体（`:86` 的 `loadLegacyHudKit`）。注释写的前提是「游玩中套用被挂起」，48u 之后对这两个开关已不成立。
+   - 本仓 `src/screens/hud/ArgonHud.svelte:87-88` 在挂载时按 `currentSkin` 定一次计划（`planHudSkin`），并按计划装旧版 HUD 字体（`:99` 的 `loadLegacyHudKit`）。行号按 `f551515e`。注释写的前提是「游玩中套用被挂起」，48u 之后对这两个开关已不成立。
    - 后果：谱面自带 HUD 元素（如 `score-0.png`）时，游玩中关「谱面皮肤」，物件换了，HUD 仍是谱面的图，直到下一局。
    - HUD 是 c-play4 的区域，本段没动。建议开票：HUD 计划与旧版字体登记为换层参与方（`registerSkinSwapParticipant`，order 1），预载新计划所需字体、提交时换上。
 
