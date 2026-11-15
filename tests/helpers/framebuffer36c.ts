@@ -375,7 +375,8 @@ export function sbToPage(stage: Box, sbX: number, sbY: number, aspect = 4 / 3): 
 // 重拍次数写进用例的 annotation `47d-像素读数`。
 //
 // 读回只在这些条件下做，否则退回只读截图（计入「无法印证」）：画布是 `playfield-stage` 里的那一块、探针区完全在画布内、探针区四角与中心最上层都是这块画布
-// （否则截图里有 DOM 盖在上面，与读回不同是正常的）。读回全黑时再等几帧（那一帧可能还没画），仍然全黑就不拿它当参照（计入「读回为黑」）。
+// （否则截图里有 DOM 盖在上面，与读回不同是正常的）。读回全黑就不拿它当参照、立刻按截图读（计入「读回为黑」）：加载期的帧只在画面变了才重画，
+// 没重画的帧缓冲读回是空的，等也等不来，白等只会拖慢时序敏感的读数（c-ins7 远端 36c 用例 11 的读数就在这类帧上）。
 
 /** 截图均值与 GL 读回均值（两次读回张成的区间）逐通道允许的差；健康时两者来自同一块 8 位缓冲，差 ≤ 1。 */
 const SHOT_VS_GL_TOL = 3
@@ -383,16 +384,14 @@ const SHOT_VS_GL_TOL = 3
 const MAX_RETAKES = 3
 
 type Rgb = [number, number, number]
-type GlRead = { kind: 'ok'; rgb: Rgb; frames: number } | { kind: 'na'; why: string }
+type GlRead = { kind: 'ok'; rgb: Rgb } | { kind: 'na'; why: string }
 
-/** 页面 CSS px 的 `clip` 区域在画布绘制缓冲里的平均 RGB；在 rAF 里读（全黑就再等几帧，最多 6 帧）。 */
+/** 页面 CSS px 的 `clip` 区域在画布绘制缓冲里的平均 RGB；在 rAF 里读。 */
 async function glMean(page: Page, clip: Box): Promise<GlRead> {
   return page.evaluate(
     (c) =>
       new Promise<GlRead>((resolve) => {
-        let frames = 0
         const step = () => {
-          frames++
           const canvas = document.querySelector('[data-testid="playfield-stage"] canvas') as HTMLCanvasElement | null
           if (!canvas) return resolve({ kind: 'na', why: '没有 playfield-stage 里的画布' })
           const rect = canvas.getBoundingClientRect()
@@ -435,8 +434,7 @@ async function glMean(page: Page, clip: Box): Promise<GlRead> {
           }
           const n = w * h
           const rgb: Rgb = [sum[0]! / n, sum[1]! / n, sum[2]! / n]
-          if (rgb.every((v) => v < 0.5) && frames < 6) return requestAnimationFrame(step)
-          resolve({ kind: 'ok', rgb, frames })
+          resolve({ kind: 'ok', rgb })
         }
         requestAnimationFrame(step)
       }),
@@ -493,13 +491,13 @@ async function readVerified(page: Page, clip: Box, what: string): Promise<Return
       recordRead(attempt, 'unverified', attempt > 0 ? `${what} 重拍 ${attempt} 次后无法印证：${before.why}` : null)
       return png
     }
+    if (before.rgb.every((v) => v < 0.5)) {
+      recordRead(attempt, 'gl-black', `${what} 读回为黑，截图 ${fmtRgb(mean)}`)
+      return png
+    }
     const after = await glMean(page, clip)
     if (after.kind !== 'ok') {
       recordRead(attempt, 'unverified', `${what} 无法印证：${after.why}`)
-      return png
-    }
-    if (before.rgb.every((v) => v < 0.5) && after.rgb.every((v) => v < 0.5)) {
-      recordRead(attempt, 'gl-black', `${what} 读回为黑，截图 ${fmtRgb(mean)}`)
       return png
     }
     const consistent = mean.every((v, c) => {
