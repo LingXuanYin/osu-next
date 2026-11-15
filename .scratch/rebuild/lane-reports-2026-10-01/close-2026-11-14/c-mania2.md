@@ -1,6 +1,6 @@
 # 收尾批次 c-mania2：77 → 47j → 79
 
-分支 `impl/c-mania2`，基于集成分支 `ce605eb0`，最后并入集成分支 `36429544`（合并提交 `f75e649e`；上一次并入 `3fc89b98` 的合并提交是 `82e714fe`）。证据在同名子目录 `c-mania2/`：`77/`、`47j/`、`79/`、`remote/`（合并后的远端各批）。
+分支 `impl/c-mania2`，基于集成分支 `ce605eb0`，最后并入集成分支 `f53afeee`（合并提交 `11a966e3`；之前几次：`aec4c564` → `9945aa0a`，`36429544` → `f75e649e`，`3fc89b98` → `82e714fe`）。证据在同名子目录 `c-mania2/`：`77/`、`47j/`、`79/`、`remote/`（合并后的远端各批）。
 77 改 `src/modes/mania/**` 与 mania 单测；47j、79 只改测试与 `tests/helpers/input25e.ts`。没有改 `.svelte` / CSS，impeccable 不适用（见文末）。
 
 | 票 | 处置 | 提交 | 先红 |
@@ -9,7 +9,7 @@
 | 47j | 做了 | `7df57d6e` | (b) 夹具去掉 HitPosition ×5 红、去掉 hint 图 ×5 红（像素断言）、产品变异 m1 / m2 各红（像素断言）；(a) 本机 ×8、远端 ×7 读数全部 ≤ 1，注释换成实测数 |
 | 79 | 做了 | `bb64006e` | 旧夹具把 `down` 截图钉在小节线扫过键区的时刻：第 3 列差 20–42；新夹具同样钉住差 0；变异 m1 红（207）、m3 红，brief 的 m2 仍绿（已记） |
 
-门禁：最后一次合并后（`f75e649e`）`npm run check` 见文末「回归与受影响面」：退出 0，9350/9350；上一次合并（`82e714fe`）退出 0、9342/9342（`check-tail20-final.txt`）。
+门禁：最后一次合并后（`11a966e3`）`npm run check` 退出 0，9398/9398（`check-tail20-306d6c98.txt`）；回归见文末「回归与受影响面」。
 
 ---
 
@@ -121,7 +121,9 @@ brief 说「在拍 down 截图之前插一句等谱面时刻 ≥ 2010，必红�
 
 ### 最终门禁
 
-最后一次并入集成分支（`36429544`，合并提交 `f75e649e`）后：`npm run check`（`set -o pipefail`，TEMP 指进 `.tmp/c-mania2-tmp`）退出 0，9350/9350（`check-tail20-998e2e97.txt`）。再往前的 `82e714fe` 上是 9342/9342（`check-tail20-final.txt`）。
+最后一次并入集成分支（`f53afeee`，合并提交 `11a966e3`）后：`npm run check`（`set -o pipefail`，TEMP 指进 `.tmp/c-mania2-tmp`）退出 0，9398/9398（`check-tail20-306d6c98.txt`）。再往前：`9945aa0a` 上 9380/9380（`check-tail20-fd3a15a8.txt`），`f75e649e` 上 9350/9350（`check-tail20-998e2e97.txt`），`82e714fe` 上 9342/9342（`check-tail20-final.txt`）。
+后两次并入（`aec4c564` 的 c-play3 / c-ss3，`f53afeee` 的 c-menu2 50h 视差）没有碰 mania 源码，也没有碰我的 spec 与 `tests/helpers/input25e.ts`，也没有碰下面「受影响的 spec」里的任何一份（合并后 `git diff --name-only HEAD~1 HEAD` 在这些路径上为空；只动了 `tests/helpers/firstRunStorage41.ts`，50h 的 `parallaxOffAtBoot`）。50h 新增的视差缺省开，作用在主菜单按钮与背景（游玩屏背景 0.1 系数，约 0.6 px，跟光标走）：我的三份像素用例读的是舞台里的键条 / 判定文字 / 键区，夹具没有背景图，光标不动，本机与远端在 `11a966e3` 上都全过（见本节末），没有加 `parallaxOffAtBoot`。
+下面各批次是在更早的合并上跑的，最后一次合并后另跑了一批，见本节末「最后一次并入之后」。
 
 ### 受影响的 spec
 
@@ -158,6 +160,13 @@ HEAD `f75e649e`，上面 26 份（`remote/c-mania2-final-2-*`）：**156 过 1 �
 各批在 `remote/c-mania2-ch3-*`。单独跑这一条（不接在链后面）原提交与我的各 ×6 全过（`remote/c-mania2-48m-*`）。红的那次这条用例只用了约 16 s，过的约 17.4 s。
 
 原因（推断，没有逐条抓到是哪一条采样）：这条用例的探针 `installRestartProbe` 数的是「时长在 0.17 ~ 0.19 s 之间的缓冲起播」，把它当成重开音效；但 `src/audio/ui/uiSamples.ts:65、66、102、114、129` 里有五条 180 ms 的 UI 采样（对话框弹出 / 收起、logo 重拍、楔形收起、结算页顶部出现）也落在这个窗口里，结算页一出来其中一条恰好在读数之前起播，就多数出一次。这是用例本身的竞态，与 mania 无关；本段没有改它。
+
+### 最后一次并入之后（`11a966e3`）
+
+- `npm run check` 退出 0，9398/9398。
+- 远端 4090，10 份（20h、20j、39c、20b-mania-scroll-settings、21e-fail-visuals、22h4-mania-cover、25e、39k、48h、48i）：**74 过 0 红**（`remote/c-mania2-fin4-*`）；前一次合并 `9945aa0a` 上同一批也是 74 过（`remote/c-mania2-fin3-*`）。
+- 本机 `--gpu`（`node tools/local/e2e.mjs c-mania2 42812 --gpu tests/20h-mania-judgements.spec.ts tests/20j-mania-argon.spec.ts tests/39c-mania-skin.spec.ts`）：**17 过 0 红**（20h 9、20j 6、39c 2）；`11a966e3` 与 `9945aa0a` 各一次（`local/20h-20j-39c-HEAD-306d6c98*`、`local/20h-20j-39c-HEAD-fd3a15a8*`）。
+- 其余的受影响 spec（上面 26 份里没列在这一批的）没有在最后几次合并之后重跑：后三次并入都没碰它们的路径与 mania 源码，它们在 `f75e649e` 上的读数是远端 156 过 1 红（红的是 48m:88，原提交同样会红）、本机批 F 101/104（三红都已对照）。
 
 ## 范围外发现（没开票，交 leader 定）
 
