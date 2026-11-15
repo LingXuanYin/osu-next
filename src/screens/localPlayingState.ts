@@ -15,7 +15,9 @@
 //   `osu.Game/Screens/Play/BreakTracker.cs:54-68`（`updateBreakTime()`；修复轮 4 重新核实，
 //   修复轮 3 头注释的 `:53-67` 有 1 行漂移）：
 //     `isBreakTime = breaks.IsInAny(time) || time < gameplayStartTime || scoreProcessor.HasCompleted`——
-//     本仓的 deriveLocalPlayingState 不建模"尚未到 gameplayStartTime"/"HasCompleted"两支；isBreakTimeFor（本文件下方）建模了这两支，它的结果是 dimLighten.ts 的 effectiveDim 的 isBreak 输入。目前生产代码还没有调用这两个函数，只有单测调用。
+//     本仓的 isBreakTimeFor（本文件下方）建模了这三支，是背景压暗（dimLighten.ts 的 effectiveDim 的 isBreak 输入）、光标粒子、滚速热键、跳过尾声共用的 IsBreakTime；
+//     deriveLocalPlayingState（57 号票起）也走它，再并上暂停（Player.cs:548-556 的 `IsBreakTime || IsPaused`），所以开场时刻（GameplayStartTime：首物件 − 2000 ms，
+//     osu! 是 − max(2000, preempt)，`DrawableRuleset.cs:64`、`DrawableOsuRuleset.cs:82-91`）之前与计分完成之后都是 break，不是 playing。
 //   `osu.Game/Beatmaps/Timing/BreakPeriod.cs:26,51`：`MIN_BREAK_DURATION = 650`、
 //     `HasEffect => Duration >= MIN_BREAK_DURATION`——时长不足的 break 不算数。
 //   `osu.Game/Screens/Play/BreakOverlay.cs:27`：`BREAK_FADE_DURATION = MIN_BREAK_DURATION / 2`——
@@ -52,19 +54,19 @@ export function isBreakTimeAt(breaks: readonly BreakPeriodLike[], trackTimeMs: n
   return false
 }
 
-export interface DeriveLocalPlayingStateInput {
-  readonly playState: GameplayPlayState
-  readonly isWatching: boolean
-  readonly breaks: readonly BreakPeriodLike[]
-  readonly trackTimeMs: number
-}
-
 /** 官方 `BreakTracker.updateBreakTime`（`BreakTracker.cs:54-68`）里除谱面间奏以外的两支。 */
 export interface BreakTimeContext {
   /** 官方 `gameplayStartTime`（毫秒，谱面时间）：早于它的时刻算 break（`BreakTracker.cs:66`）。 */
   readonly gameplayStartMs: number
   /** 官方 `scoreProcessor.HasCompleted`：计分完成之后算 break（`BreakTracker.cs:66`）。 */
   readonly scoreCompleted: boolean
+}
+
+export interface DeriveLocalPlayingStateInput extends BreakTimeContext {
+  readonly playState: GameplayPlayState
+  readonly isWatching: boolean
+  readonly breaks: readonly BreakPeriodLike[]
+  readonly trackTimeMs: number
 }
 
 /**
@@ -77,11 +79,31 @@ export function isBreakTimeFor(breaks: readonly BreakPeriodLike[], trackMs: numb
   return isBreakTimeAt(breaks, trackMs) || trackMs < context.gameplayStartMs || context.scoreCompleted
 }
 
+export interface PauseCooldownInput {
+  /** 本地游玩状态（`deriveLocalPlayingState` 的结果）。 */
+  readonly localPlayingState: LocalUserPlayingState
+  readonly trackTimeMs: number
+  /** 上一次成功暂停时的谱面时间；没暂停过为 `-Infinity`（官方 `lastPauseActionTime` 没有值）。 */
+  readonly lastPauseTrackTimeMs: number
+  /** 官方 `PauseCooldownDuration`（1000 ms）。 */
+  readonly cooldownMs: number
+}
+
+/**
+ * 官方 `Player.PauseCooldownActive`（`Player.cs:1046-1047`）：
+ *   `PlayingState.Value == Playing && lastPauseActionTime.HasValue && GameplayClockContainer.CurrentTime < lastPauseActionTime + PauseCooldownDuration`。
+ * 只在本地游玩状态为 playing 时冷却：间奏、开场之前、计分完成、暂停 / 恢复确认门（都是 break）与不在游玩（观看、失败等）都可以立刻再暂停。
+ */
+export function isPauseCooldownActive(input: PauseCooldownInput): boolean {
+  return input.localPlayingState === 'playing' && input.trackTimeMs < input.lastPauseTrackTimeMs + input.cooldownMs
+}
+
 export function deriveLocalPlayingState(input: DeriveLocalPlayingStateInput): LocalUserPlayingState {
-  const { playState, isWatching, breaks, trackTimeMs } = input
+  const { playState, isWatching, breaks, trackTimeMs, gameplayStartMs, scoreCompleted } = input
   if (isWatching) return 'notPlaying' // LocalUserPlayingState.cs 文档注释
   const inGameplay = playState === 'playing' || playState === 'paused' || playState === 'resumeGate'
   if (!inGameplay) return 'notPlaying'
-  const inBreak = playState === 'paused' || playState === 'resumeGate' || isBreakTimeAt(breaks, trackTimeMs)
+  // `Player.cs:548-556`：inBreak = IsBreakTime（`BreakTracker.cs:54-68` 三支，`isBreakTimeFor`）|| IsPaused。
+  const inBreak = playState === 'paused' || playState === 'resumeGate' || isBreakTimeFor(breaks, trackTimeMs, { gameplayStartMs, scoreCompleted })
   return inBreak ? 'break' : 'playing'
 }

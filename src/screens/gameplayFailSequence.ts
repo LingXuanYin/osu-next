@@ -25,6 +25,7 @@
 // 实况调用点仍只传两个参数，行为不变。
 
 import { FAIL_INDICATOR_SWEEP_MS } from '../replay/failIndicator.ts'
+import type { GameRampAnchor } from '../engine/AudioClock.ts'
 
 /** 与官方 `duration = 2500`（`FailAnimationContainer.cs`）逐字相同。 */
 export const FAIL_ANIMATION_DURATION_MS = 2500
@@ -172,43 +173,31 @@ export function resetFailAudioSequence(clock: FailAudioClock, filters: FailAudio
 // ---------------------------------------------------------------------------
 // 27-2：回放失败指示器的音频。与实况（上面 `startFailAudioSequence`）不同：扫频挂在**游戏时钟**上，
 // 官方 `ReplayFailIndicator.cs:137` 的 `trackFreq` 按游戏时间线性 1 → 0（1000 ms）；墙钟上因此是指数衰减，
-// 永远到不了 0（`AudioClock.rampFrequencyByGameTime`）。低通 `:140` 同样按游戏时间 OutCubic，本段换成墙钟曲线。
+// 永远到不了 0（`AudioClock.rampFrequencyByGameTime`）。低通 `:140` 同样按游戏时间 OutCubic，本段与音高斜坡排在同一个锚点上（72，见 `scheduleReplayLowpass`）。
 // 音量与高通是瞬时的（`:138-139`，无时长参数）。
 // ---------------------------------------------------------------------------
 
 /** 回放扫频的游戏时长（ms）：`ReplayFailIndicator.cs:133` 的 `audio_sweep_duration`（注释「intentionally shorter than the actual fail animation」）。 */
 export const REPLAY_SWEEP_DURATION_MS = FAIL_INDICATOR_SWEEP_MS
-/** 墙钟低通曲线的采样点数。点在游戏时间上取均匀步长，墙钟间距随 m 指数变大；分段线性的误差上界见 `REPLAY_LOWPASS_TOLERANCE_HZ`。 */
-export const REPLAY_LOWPASS_CURVE_SAMPLES = 128
-/** 曲线取到游戏进度 q = 0.999 为止（渐近线之前）。之后保持最后一个点的值：OutCubic(0.999) 与 1 的差是 1e-9 量级，截止频率差 < 1e-4 Hz。 */
-export const REPLAY_LOWPASS_END_Q = 0.999
 /**
- * 墙钟低通的容差（Hz）：分段线性插值相对于 `OutCubic(q)` 的最大偏差。曲线在 q ∈ [q₀, 0.999] 上均匀取 N 点，
- * 相邻点墙钟间距 Δt，偏差 ≤ Δt²/8 · max|f″(t)|，f(t) = 300 + (S−300)·e^(−3t)（r·m₀ = 1 时），max|f″| = 9·(S−300) ≈ 2·10⁵ Hz/s²，
- * q₀ = 0 时 N = 128 的 Δt ≈ 7.8 ms，偏差 ≈ 1.5 Hz。取 2 Hz 作上界（截止频率 300…22049 Hz，相对误差 < 0.01%）。
- * 第二阶段在浏览器里逐点读 `BiquadFilterNode.frequency` 对此上界核一次。
+ * 27-2 端到端用例比对低通读数时，在「斜率 × 渲染量子数」之外再加的绝对容差（Hz）。原先是墙钟折线（128 点）相对 `OutCubic(q)` 的插值误差上界
+ * （约 1.5 Hz）；72 把低通改成与音高同锚点的指数趋近之后没有插值误差，值保留不动：用例的容差口径不变（K = 3 个量子不放宽）。
  */
 export const REPLAY_LOWPASS_TOLERANCE_HZ = 2
 
-/** 墙钟低通用的 `AudioParam` 最小子集：除了实况用的三个方法，还需要线性斜坡。 */
-export interface ReplayLowpassParam extends FailAudioParam {
-  linearRampToValueAtTime(value: number, endTime: number): void
-}
-
 /** 回放用的 `AudioClock` 最小子集（`AudioClock` 本身满足）。 */
 export interface ReplayAudioClock extends FailAudioClock {
-  /** `fromRate` 给成函数时，在锚点那一刻、换斜坡之前的读数上求值（见 `AudioClock.rampFrequencyByGameTime`）。 */
-  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): void
+  /** `fromRate` 给成函数时，在锚点那一刻、换斜坡之前的读数上求值（见 `AudioClock.rampFrequencyByGameTime`）。返回排程的锚点，没排（不在播放）为 `null`。 */
+  rampFrequencyByGameTime(spanMs: number, fromRate?: number | ((readingMs: number) => number)): GameRampAnchor | null
   /** 输出延迟 + 用户偏移（真实毫秒），读数里减去的是它 × 有效速率（D352）。 */
   readonly totalOffsetMs: number
-  /**
-   * 读数（`getCurrentTimeMs()` 的源时钟值，游戏时间的语言）→ `AudioContext` 时刻：`AudioClock.contextTimeAtReading()`，
-   * 读数 R(t) = track(t) − (L + U)·r(t) 的精确逆（D352）。扫频期间有效速率 r(t) 随斜坡乘数变，所以这里不能用
-   * 「`contextTimeAtTrackTime(g + L × 基准速率)`」那种恒速近似。
-   */
-  contextTimeAtReading(readingMs: number): number | null
   readonly currentRate: number
   readonly isPlaying: boolean
+}
+
+/** 回放低通用的 `AudioParam` 最小子集：除了实况用的三个方法，还需要指数趋近。 */
+export interface ReplayLowpassParam extends FailAudioParam {
+  setTargetAtTime(value: number, startTime: number, timeConstant: number): void
 }
 
 /**
@@ -221,8 +210,8 @@ export function replaySweepMultiplier(nowMs: number, failTimeMs: number, duratio
 }
 
 /**
- * 排回放扫频（`Gameplay.svelte` 的 `rampFrequency` 动作）：在 `clock` 上装谱面斜坡，让可听速率的乘数 m 与低通曲线
- * （`buildReplayLowpassWallCurve` + `contextTimeAtReading`）在任一时刻同一个进度上，即 m = 1 − (R − T_fail)/D，R 为读数。
+ * 排回放扫频（`Gameplay.svelte` 的 `rampFrequency` 动作）：在 `clock` 上装谱面斜坡，同时把低通排到同一个锚点上（`scheduleReplayLowpass`），
+ * 让可听速率的乘数 m 与低通在任一时刻同一个进度上，即 m = 1 − (R − T_fail)/D，R 为读数。
  *
  * 为什么跨度不是 `durationMs`：官方的两条补间——`trackFreq` 1 → 0（`ReplayFailIndicator.cs:137`）与低通 OutCubic（`:140`）——都挂在游戏时钟上
  * （`:48` `Clock = gameplayClockContainer`），读同一个读数 R，进度 q = (R − T_fail)/D，所以任一时刻乘数 m = 1 − q、低通 = 300 + (S − 300)·m³。
@@ -237,74 +226,47 @@ export function replaySweepMultiplier(nowMs: number, failTimeMs: number, duratio
  * 一次回调，起点乘数对应的是锚点之前 Δ 毫秒，此后低通一直比音高超前 c = r₀·Δ/D 的乘数（门禁修复 09b 本机一次实测 Δ = 8.71 ms，
  * 27-2 端到端「低通与音轨频率按墙钟排程」最坏比值 7.4）。
  */
-export function startReplaySweep(clock: ReplayAudioClock, failTimeMs: number, baseRate: number, durationMs = REPLAY_SWEEP_DURATION_MS): void {
+export function startReplaySweep(
+  clock: ReplayAudioClock,
+  lowpass: ReplayLowpassParam,
+  failTimeMs: number,
+  baseRate: number,
+  lowpassStartHz: number,
+  durationMs = REPLAY_SWEEP_DURATION_MS,
+): void {
   const spanMs = durationMs - clock.totalOffsetMs * baseRate
-  clock.rampFrequencyByGameTime(spanMs, (readingMs) => baseRate * replaySweepMultiplier(readingMs, failTimeMs, spanMs))
-}
-
-/** 墙钟曲线的一个点：AudioContext 时刻（秒）与截止频率（Hz）。 */
-export interface ReplayLowpassPoint {
-  readonly ctxTimeSec: number
-  readonly hz: number
+  const anchor = clock.rampFrequencyByGameTime(spanMs, (readingMs) => baseRate * replaySweepMultiplier(readingMs, failTimeMs, spanMs))
+  if (anchor) scheduleReplayLowpass(lowpass, anchor, lowpassStartHz)
 }
 
 /**
- * 回放低通的墙钟曲线（27 票面「27-2 开工前的裁定」第 1 条）：在游戏时间上取样，用调用方给的 `contextTimeOfGameMs`
- * 换成墙钟时刻。调用方必须传与扫频同一个游戏时间基的映射（Gameplay 里是 `AudioClock.contextTimeAtReading(g)`：
- * 扫频的游戏时间是 `getCurrentTimeMs()` 的读数，即音轨位置减去 totalOffset × 有效速率，`contextTimeAtReading` 是这个读数的精确逆，
- * 扫频中 r(t) 随时间变也成立，见 Gameplay 的 `lowpassFollow`）。
+ * 把回放低通排到与音高斜坡同一个锚点上（72）。音高斜坡是乘数 m(τ) = m₀·e^(−τ/τ_m)（`AudioClock.rampFrequencyByGameTime`），
+ * 低通按官方（`ReplayFailIndicator.cs:140`）是游戏进度 q 的 OutCubic，而 m = 1 − q（见 `startReplaySweep`），所以
+ *   hz = S + (300 − S)·OutCubic(q) = 300 + (S − 300)·m³ = 300 + (S − 300)·m₀³·e^(−3τ/τ_m)，
+ * 即对 300 Hz 的指数趋近：起点 300 + (S − 300)·m₀³，时间常数 τ_m / 3，起点用同一个 `anchor`。低通是 a-rate 参数，「setValueAtTime + setTargetAtTime」
+ * 这一对在微基准里没丢过起点（0 / 160 次）；音高是 k-rate，同样的一对会丢（13 / 310 次），所以音高那一半排的是指数斜坡（`AudioClock.scheduleGameDecay`）。
  *
- * 截止频率与游戏时间的关系与 `failIndicatorStateAt().lowpassHz` 逐点相同：q = (g − T_fail)/D，
- * hz = S + (300 − S)·OutCubic(q)；所以墙钟上 hz(t) = OutCubic(p(t)) 中的 p(t) = q(g(t))，p 就是
- * 27 票面的 1 − m₀·e^(−r·t/1000)。
- *
- * 返回 `contextTimeOfGameMs` 给出 `null` 或非有限值的样本直接截断（渐近线之外，或 AudioClock 不在播放）。
+ * 为什么不再每帧重排一条墙钟折线：折线的起点读的是调用方自己的 `currentTime`，而音高斜坡的事件起点在 `AudioClock` 里读，
+ * 两次读数之间音频时钟走过回调（本机实测 8.71 ms），低通因此偶发比音高早起 8.71 ms 的整数倍。同一个锚点，两条参数的起点相同，
+ * 偏差只剩音频线程两次取时间线锁各至多一个量子的沿用（27-2 用例的 K = 3 里算的那部分）。
+ * 速率中途改变时 `AudioClock` 重锚音高（`GameRampAnchor` 经 `onGameRampReanchor` 交出），调用方同样用这个函数重排低通。
  */
-export function buildReplayLowpassWallCurve(input: {
-  readonly nowMs: number
-  readonly failTimeMs: number
-  readonly startHz: number
-  readonly contextTimeOfGameMs: (gameMs: number) => number | null
-  readonly samples?: number
-  readonly durationMs?: number
-}): ReplayLowpassPoint[] {
-  const samples = Math.max(2, input.samples ?? REPLAY_LOWPASS_CURVE_SAMPLES)
-  const duration = input.durationMs ?? REPLAY_SWEEP_DURATION_MS
-  const qNow = Math.min(REPLAY_LOWPASS_END_Q, Math.max(0, (input.nowMs - input.failTimeMs) / duration))
-  const points: ReplayLowpassPoint[] = []
-  for (let i = 0; i < samples; i++) {
-    const q = qNow + ((REPLAY_LOWPASS_END_Q - qNow) * i) / (samples - 1)
-    const ctxTimeSec = input.contextTimeOfGameMs(input.failTimeMs + q * duration)
-    if (ctxTimeSec === null || !Number.isFinite(ctxTimeSec)) break
-    points.push({ ctxTimeSec, hz: input.startHz + (FAIL_FILTER_CUTOFF_HZ - input.startHz) * outCubic(q) })
-  }
-  return points
-}
-
-/**
- * 把墙钟曲线排进低通：先在 `nowSec` 定格到第一个点的值（撤掉之前排的全部自动化），再逐点线性接到之后的点。
- * 时刻不晚于 `nowSec` 的点跳过（它们已经过去；第一个点的值就是此刻的值）。每帧调用一次即可跟随游戏时钟的速率变化。
- */
-export function applyReplayLowpassWallCurve(param: ReplayLowpassParam, nowSec: number, points: readonly ReplayLowpassPoint[]): void {
-  param.cancelScheduledValues(nowSec)
-  if (points.length === 0) return
-  param.setValueAtTime(points[0]!.hz, nowSec)
-  for (let i = 1; i < points.length; i++) {
-    const point = points[i]!
-    if (point.ctxTimeSec <= nowSec) continue
-    param.linearRampToValueAtTime(point.hz, point.ctxTimeSec)
-  }
+export function scheduleReplayLowpass(param: ReplayLowpassParam, anchor: GameRampAnchor, lowpassStartHz: number): void {
+  const startHz = FAIL_FILTER_CUTOFF_HZ + (lowpassStartHz - FAIL_FILTER_CUTOFF_HZ) * anchor.startMultiplier ** 3
+  param.cancelScheduledValues(anchor.anchorSec)
+  param.setValueAtTime(startHz, anchor.anchorSec)
+  if (anchor.timeConstantSec !== null) param.setTargetAtTime(FAIL_FILTER_CUTOFF_HZ, anchor.anchorSec, anchor.timeConstantSec / 3)
 }
 
 /** 暂停时定格低通：撤掉曲线，停在 `hz`。暂停中 AudioContext 仍在走，不定格的话排好的曲线会在没有声音的时候继续演。 */
-export function holdReplayLowpass(param: ReplayLowpassParam, nowSec: number, hz: number): void {
+export function holdReplayLowpass(param: FailAudioParam, nowSec: number, hz: number): void {
   param.cancelScheduledValues(nowSec)
   param.setValueAtTime(hz, nowSec)
 }
 
 /**
  * 回放失败的瞬时效果（越过 T_fail 时执行一次）：音量乘 0.5、高通瞬时到 300 Hz。音量以 `baseVolume`（失败前的音量）为准，
- * 与调用次数无关（幂等，不累乘）。扫频斜坡与低通曲线由调用方另排（`ReplayAudioClock.rampFrequencyByGameTime`、`applyReplayLowpassWallCurve`）。
+ * 与调用次数无关（幂等，不累乘）。扫频斜坡与低通由调用方另排（`startReplaySweep`）。
  */
 export function engageReplayFailAudio(
   clock: Pick<ReplayAudioClock, 'setVolume'>,
@@ -315,31 +277,4 @@ export function engageReplayFailAudio(
   clock.setVolume(baseVolume * FAIL_VOLUME_MULTIPLIER)
   highpass.cancelScheduledValues(nowSec)
   highpass.setValueAtTime(FAIL_FILTER_CUTOFF_HZ, nowSec)
-}
-
-/**
- * 音频时刻 → 游戏时间的逆映射（二分）：求 g 使 `ctxOfGameMs(g)` 等于 `ctxSec`。`ctxOfGameMs` 单调递增（`AudioClock.contextTimeAtReading`
- * 在读数单调时如此），区间两端没有夹住 `ctxSec` 时返回 `null`。用来把「此刻的音频时刻」换回与扫频同一个音频时钟映射下的游戏时间，
- * 不取视图的插值读数（那个读数与音频映射之间有偏差，见 Gameplay 的 `lowpassFollow`）。
- */
-export function gameMsAtContextTime(
-  ctxSec: number,
-  ctxOfGameMs: (gameMs: number) => number | null,
-  loMs: number,
-  hiMs: number,
-  iterations = 48,
-): number | null {
-  const loCtx = ctxOfGameMs(loMs)
-  const hiCtx = ctxOfGameMs(hiMs)
-  if (loCtx === null || hiCtx === null || !(loCtx <= ctxSec && ctxSec <= hiCtx)) return null
-  let lo = loMs
-  let hi = hiMs
-  for (let i = 0; i < iterations; i++) {
-    const mid = (lo + hi) / 2
-    const c = ctxOfGameMs(mid)
-    if (c === null) return null
-    if (c < ctxSec) lo = mid
-    else hi = mid
-  }
-  return (lo + hi) / 2
 }

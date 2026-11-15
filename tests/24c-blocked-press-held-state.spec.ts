@@ -42,7 +42,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { waitForGameplayPlaying, seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { waitForGameplayPlaying, seekToTrackTime } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -198,10 +198,9 @@ for (const scenario of [
     // 滑条身体期间，按下一个会被门拦下的键——门必须真的拦下（前提断言），而不是"光标状态没变化"
     // 这种间接观察。
     const blockedBefore = await readGateBlockedCount(page)
+    // 66：seek 之后立刻按键。`requestSeek` 在搬动 ruleset 时间线的同一个同步调用栈里通知光标层（`ModeRenderer.onSeek`），光标层当场按落点重置，
+    // 之后、下一帧之前到达的按下按自己的时刻生效，闪红不会被下一帧才发现的跳变清掉（c-osu1 段报告「范围外发现」第 2 条：原写法本机 32 Hz 下 8 次红 3–5 次，曾靠「先等一帧」绕开）。
     await seekToTrackTime(page, BLOCKED_PRESS_TIME_MS)
-    // seek 是同步搬时间，光标层要到下一帧才看到这次跳变，并在那一帧清掉还没画出来的闪红（`osuCursorLayer.ts` 的 `resetAfterSeek`）。
-    // 先等一帧再按，闪红才不会被这次 seek 吞掉；不等的话本机 32 Hz 帧下时常读不到闪红（c-osu1 段报告「范围外发现」第 2 条）。
-    await waitForNextRenderFrame(page)
     const tintLogBeforeBlocked = (await readCursorTintLog(page)).length
     await page.keyboard.down(scenario.blockedKey)
     const blockedAfter = await readGateBlockedCount(page)
@@ -210,7 +209,7 @@ for (const scenario of [
       `${scenario.gateAcronym} 门应该拦下这次按键（键=${scenario.blockedKey}），拦截计数应该 +1；拦截前=${blockedBefore}，拦截后=${blockedAfter}`,
     ).toBe(blockedBefore + 1)
 
-    // 51 R3（P1-43，`InputBlockingMod.cs:25`、`:84`）：被拦下的按下让光标闪红，1000 ms OutQuint 回到白；放行的打头按下不闪。
+    // 51 R3（P1-43，`InputBlockingMod.cs:27`、`:98`）：被拦下的按下让光标闪红，1000 ms OutQuint 回到白；放行的打头按下不闪。
     // 红的那一段（红通道 255、绿蓝 < 255）整段记在页内日志里；绿蓝只增不减（OutQuint 单调），最后回到 0xffffff。
     await expect
       .poll(async () => (await readCursorTintLog(page)).slice(tintLogBeforeBlocked).some((tint) => (tint >> 16) & 0xff && (tint & 0xff) < 0xff), {
