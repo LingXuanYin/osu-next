@@ -1,5 +1,6 @@
 // 23c：把解码好的音轨按 `tempo` 时间伸缩成一份新的 `AudioBuffer`（时长 = 原始 / tempo，音高不变）。算法在 `timeStretch.ts`，
 // 在 `timeStretchWorker.ts` 起的 worker 里跑（每次一个，算完即停）；结果交给 `AudioClock.useTimeStretchedTrack()`。
+// 49f：这个函数本身每次调用都起一个 worker、算一份新的；同一游玩会话里重开复用结果靠 `playTrackCache.ts`（游玩屏只经它调用）。
 
 import { LocalizedError } from '../i18n/localizedError.ts'
 import { GameplayStrings } from '../i18n/strings/gameplay.ts'
