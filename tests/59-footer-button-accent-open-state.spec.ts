@@ -66,6 +66,9 @@ function readAll(page: Page): Promise<Record<ButtonId, Reading>> {
   }, IDS as unknown as string[]) as Promise<Record<ButtonId, Reading>>
 }
 
+/** 四个颜色读数（底色 / 文字 / 图标 / 底条），不含发光层与 aria 状态。 */
+const colours = (r: Reading): Pick<Reading, 'bg' | 'text' | 'icon' | 'bar'> => ({ bg: r.bg, text: r.text, icon: r.icon, bar: r.bar })
+
 function parseColour(text: string): Rgb {
   const legacy = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(text)
   if (legacy) return [Number(legacy[1]), Number(legacy[2]), Number(legacy[3])]
@@ -123,45 +126,30 @@ async function openCleanSongSelect(page: Page): Promise<void> {
   await page.waitForTimeout(300)
 }
 
-/** 页面里逐帧记录某个按钮四个读数，从下一次 click 的那一刻起算「回到某个读数用了多久」。 */
-async function startReturnSampler(page: Page, id: ButtonId): Promise<void> {
-  await page.evaluate((testid) => {
-    const w = window as unknown as { __ret: { t0: number; on: boolean; frames: Array<{ t: number; bg: string; text: string; icon: string; bar: string }> } }
-    const button = document.querySelector(`[data-testid="${testid}"]`)!
-    const icon = button.querySelector('.ss-footer-button-icon')!
-    const text = button.querySelector('.ss-footer-button-text')!
-    w.__ret = { t0: Number.NaN, on: true, frames: [] }
-    document.addEventListener('click', () => { if (Number.isNaN(w.__ret.t0)) w.__ret.t0 = performance.now() }, { capture: true, once: true })
-    const tick = (): void => {
-      if (!w.__ret.on) return
-      w.__ret.frames.push({
-        t: performance.now(),
-        bg: getComputedStyle(button).backgroundColor,
-        text: getComputedStyle(text).color,
-        icon: getComputedStyle(icon).color,
-        bar: getComputedStyle(button, '::after').backgroundColor,
-      })
-      requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  }, id)
+/**
+ * 「退出打开态从开始关闭那一刻算起，不等出场动效」（官方 `ScreenFooterButton.cs:235-256`）的检查，用**先后次序**而不是墙钟：
+ * 页面里给按钮的 `aria-expanded` 挂 MutationObserver，它翻成非 `true` 的那一刻（观察者回调与改动同一个微任务检查点，DOM 还是改动当时的样子）记下浮层元素是否还挂着。
+ * 浮层的出场动效期间元素仍挂着（500 ms 后才摘），所以「翻的时候浮层还在」= 没有等出场动效；颜色回到关闭态的时长由 59-D 读 150 ms OutQuint 的过渡参数担保。
+ * 不用逐帧采样 + 「≤ 200 ms」：那条把帧间隔与主线程停顿都算进去（本机一次读到「回到关闭态」在 252 ms、远端槽 2 一次 241 ms，而过渡参数都没变），不是产品读数。
+ */
+async function observeCloseOrdering(page: Page, buttonTestId: string, overlayTestId: string): Promise<void> {
+  await page.evaluate(
+    ([button, overlay]) => {
+      const w = window as unknown as { __flip59: { flipped: boolean; overlayMounted: boolean | null } }
+      w.__flip59 = { flipped: false, overlayMounted: null }
+      const el = document.querySelector(`[data-testid="${button}"]`)!
+      new MutationObserver(() => {
+        if (w.__flip59.flipped || el.getAttribute('aria-expanded') === 'true') return
+        w.__flip59.flipped = true
+        w.__flip59.overlayMounted = document.querySelector(`[data-testid="${overlay}"]`) !== null
+      }).observe(el, { attributes: true, attributeFilter: ['aria-expanded'] })
+    },
+    [buttonTestId, overlayTestId],
+  )
 }
 
-async function stopReturnSampler(page: Page, target: Pick<Reading, 'bg' | 'text' | 'icon' | 'bar'>): Promise<{ elapsed: number; lastOpen: number; frames: number }> {
-  const sampled = await page.evaluate(() => {
-    const w = window as unknown as { __ret: { t0: number; on: boolean; frames: Array<{ t: number; bg: string; text: string; icon: string; bar: string }> } }
-    w.__ret.on = false
-    return { t0: w.__ret.t0, frames: w.__ret.frames }
-  })
-  expect(Number.isNaN(sampled.t0), '采样期间发生了一次 click').toBe(false)
-  const back = sampled.frames.find((f) => f.t >= sampled.t0 && f.bg === target.bg && f.text === target.text && f.icon === target.icon && f.bar === target.bar)
-  expect(back, '关闭之后按钮四个读数回到了关闭态的值').toBeDefined()
-  // 最后一个仍读到「没回到」的帧离点击多久：回到关闭态读数的时刻晚于它、不晚于下一帧。判据用它而不用「第一个回到的帧」，
-  // 因为后者把帧间隔也算进去：本机（核显 + 远程桌面会话）一次读到第一个回到的帧在 252 ms，超过旧的 250 ms 上限，而 150 ms 过渡本身没变（同一轮 59-D 读到的仍是 150 ms OutQuint）。
-  // 帧间隔拖长不会让它变大；过渡真的拖到 200 ms 之后（比如关闭态要等 500 ms 的出场动效）时，200 ms 之后仍有帧读到「没回到」，它就超了。
-  const stillOpen = sampled.frames.filter((f) => f.t >= sampled.t0 && f.t < back!.t)
-  const lastOpen = stillOpen.length === 0 ? 0 : stillOpen[stillOpen.length - 1]!.t - sampled.t0
-  return { elapsed: back!.t - sampled.t0, lastOpen, frames: sampled.frames.length }
+async function takeCloseOrdering(page: Page): Promise<{ flipped: boolean; overlayMounted: boolean | null }> {
+  return page.evaluate(() => (window as unknown as { __flip59: { flipped: boolean; overlayMounted: boolean | null } }).__flip59)
 }
 
 /** 记录 `transitionrun`：到 `getAnimations()` 里取这条过渡的时长 / 延迟 / 缓动。`part` = 按钮自己 / 图标 / 文字 / 伪元素。 */
@@ -183,7 +171,10 @@ async function installTransitionRecorder(page: Page): Promise<void> {
           .getAnimations()
           .filter((a): a is CSSTransition => a instanceof CSSTransition && a.transitionProperty === e.propertyName && (a.effect as KeyframeEffect | null)?.target === target && ((a.effect as KeyframeEffect).pseudoElement ?? '') === pseudo)
           .pop()
-        const timing = (anim?.effect as KeyframeEffect | undefined)?.getTiming()
+        // 同一帧里先后两次样式改动（悬停刚结束、接着 aria-expanded 翻）会让前一条过渡被后一条顶掉，事件到的时候它已经取消、`getAnimations()` 里找不到：
+        // 那一条没有可读的参数，跳过（顶掉它的那一条自己会有记录）；「应有某某过渡」的断言仍要求至少一条能读到参数。
+        if (!anim) return
+        const timing = (anim.effect as KeyframeEffect | undefined)?.getTiming()
         const part = pseudo ? pseudo : target.classList.contains('ss-footer-button-icon') ? 'icon' : target.classList.contains('ss-footer-button-text') ? 'text' : target.getAttribute('data-testid') === owner ? 'button' : 'other'
         ;(w.__rec59 as unknown[]).push({ owner, part, property: e.propertyName, duration: Number(timing?.duration ?? Number.NaN), delay: Number(timing?.delay ?? Number.NaN), easing: timing?.easing ?? '' })
       },
@@ -253,7 +244,7 @@ test('59-A 关闭态：三个按钮各有自己的强调色（底条两两不同
   // 拔线：三个按钮仍共用一个 `--ss-footer-accent` ⇒ 「两两不同」红；图标不读强调色 ⇒ 「图标与底条同色」红。
 })
 
-test('59-B Mods 浮层打开：Mods 按钮底色 = 自己的强调色，文字 / 图标 / 底条同色（浮层色相下最深的背景角色）且对比度 ≥ 4.5；悬停 = 强调色 × 1.2；关闭后 ≤ 200 ms 回到关闭态读数；Random / Options 不动', async ({ page }) => {
+test('59-B Mods 浮层打开：Mods 按钮底色 = 自己的强调色，文字 / 图标 / 底条同色（浮层色相下最深的背景角色）且对比度 ≥ 4.5；悬停 = 强调色 × 1.2；点关闭时按钮立刻翻回关闭态、不等出场动效；Random / Options 不动', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openCleanSongSelect(page)
   const closed = await readAll(page)
@@ -289,19 +280,20 @@ test('59-B Mods 浮层打开：Mods 按钮底色 = 自己的强调色，文字 /
   await page.mouse.move(0, 0)
   await page.waitForTimeout(300)
 
-  // 关闭：从点击的那一刻起 ≤ 200 ms 回到关闭态的读数（过渡本身 150 ms；判据 = 最后一个仍没回到的帧 ≤ 200 ms，不受帧间隔影响）。不等 500 ms 的出场动效。
-  await startReturnSampler(page, 'footer-mods')
+  // 关闭：点关闭的那一刻按钮就翻回关闭态（`aria-expanded` 不再是 true），那时浮层还挂着（出场动效还没走完）；颜色随后的 150 ms OutQuint 过渡见 59-D。
+  await observeCloseOrdering(page, 'footer-mods', 'mods-overlay')
   await page.getByTestId('footer-mods-close').click()
   await expect(page.getByTestId('mods-overlay')).toHaveCount(0)
-  const { elapsed, lastOpen, frames } = await stopReturnSampler(page, closed['footer-mods'])
-  test.info().annotations.push({ type: 'return', description: `frames=${frames} lastOpen=${lastOpen.toFixed(0)}ms back=${elapsed.toFixed(0)}ms` })
-  expect(lastOpen, `Mods 按钮点击关闭 ${lastOpen.toFixed(0)} ms 之后还有帧读到没回到关闭态（第一个回到的帧在 ${elapsed.toFixed(0)} ms）`).toBeLessThanOrEqual(200)
+  const ordering = await takeCloseOrdering(page)
+  expect(ordering.flipped, 'Mods 按钮的 aria-expanded 在关闭时翻掉了').toBe(true)
+  expect(ordering.overlayMounted, 'Mods 按钮翻回关闭态的那一刻浮层还挂着（不等出场动效结束）').toBe(true)
+  expect(colours((await readAll(page))['footer-mods']), '出场动效结束后四个颜色读数都回到关闭态').toEqual(colours(closed['footer-mods']))
   expect(errors).toEqual([])
   // 拔线：没有 `[aria-expanded='true']` 的规则 ⇒ 打开态底色仍是 surface，第一条红；文字 / 图标 / 底条取别的色 ⇒ 同色或对比度红；悬停不乘 1.2 ⇒ 悬停断言红；
-  //   关闭态等出场动效结束才回 ⇒ 耗时断言红。
+  //   关闭态等出场动效结束才翻（`aria-expanded` 绑在出场结束之后的状态上）⇒ 翻的时候浮层已摘，`overlayMounted` 红。
 })
 
-test('59-C Options 弹层打开：Options 按钮同样反转（默认配色下最深的背景角色），Mods / Random 读数不变；关闭后 ≤ 200 ms 回到关闭态读数', async ({ page }) => {
+test('59-C Options 弹层打开：Options 按钮同样反转（默认配色下最深的背景角色），Mods / Random 读数不变；点关闭时按钮立刻翻回关闭态、不等出场动效', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openCleanSongSelect(page)
   const closed = await readAll(page)
@@ -328,12 +320,13 @@ test('59-C Options 弹层打开：Options 按钮同样反转（默认配色下�
   }
   expect(open['random-button'].expanded, 'Random 没有浮层，永远不进入打开态').toBeNull()
 
-  await startReturnSampler(page, 'footer-options')
+  await observeCloseOrdering(page, 'footer-options', 'options-panel')
   await page.getByTestId('footer-options-close').click()
   await expect(page.getByTestId('options-panel')).toHaveCount(0)
-  const { elapsed, lastOpen, frames } = await stopReturnSampler(page, closed['footer-options'])
-  test.info().annotations.push({ type: 'return', description: `frames=${frames} lastOpen=${lastOpen.toFixed(0)}ms back=${elapsed.toFixed(0)}ms` })
-  expect(lastOpen, `Options 按钮点击关闭 ${lastOpen.toFixed(0)} ms 之后还有帧读到没回到关闭态（第一个回到的帧在 ${elapsed.toFixed(0)} ms）`).toBeLessThanOrEqual(200)
+  const ordering = await takeCloseOrdering(page)
+  expect(ordering.flipped, 'Options 按钮的 aria-expanded 在关闭时翻掉了').toBe(true)
+  expect(ordering.overlayMounted, 'Options 按钮翻回关闭态的那一刻弹层还挂着（不等出场动效结束）').toBe(true)
+  expect(colours((await readAll(page))['footer-options']), '出场动效结束后四个颜色读数都回到关闭态').toEqual(colours(closed['footer-options']))
   expect(errors).toEqual([])
 })
 
