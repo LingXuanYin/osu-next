@@ -66,3 +66,4 @@ present。六项都仍在。
 ### leader 追加（2026-11-15）
 
 - c-ins3（47i）报回：设计令牌 `--surface-hover`（`src/app.css:1162`、`design/_tokens.css`，a425b409 上的行号）现在没有消费者；`src/app.css:1155` 的注释还写着旧消费点。并进本票的清单一起处理：先 `git grep` 确认没有消费者，再删令牌并改注释。
+- c-audio（63）报回：`src/audio/AudioManager.ts:85、93-94、112、333`（5f154c98 上的行号）的注释还在写「摘掉 / 接在链上」，但 63 之后低通常驻在链上，钩子字段 `lowpassAttached`（:385）现在的意思是「低通在生效」。只改注释，字段名不动。
