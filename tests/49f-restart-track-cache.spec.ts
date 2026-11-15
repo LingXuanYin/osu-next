@@ -49,12 +49,14 @@ interface Probe49f {
   mainDecodes: number
   stretchWorkers: number
   mainStarts: { durationSec: number }[]
+  /** 主音轨解码结果的弱引用（只记弱引用，不拦回收）：用来看缓存放手之后它是不是真的能被回收。 */
+  decodedRefs: WeakRef<AudioBuffer>[]
 }
 
 /** `page.addInitScript(installProbe49f)`。会被序列化进浏览器，**不能引用外部标识符**。 */
 function installProbe49f(): void {
   const w = window as unknown as { __p49f: Probe49f }
-  w.__p49f = { mainDecodes: 0, stretchWorkers: 0, mainStarts: [] }
+  w.__p49f = { mainDecodes: 0, stretchWorkers: 0, mainStarts: [], decodedRefs: [] }
   const proto = BaseAudioContext.prototype as unknown as { decodeAudioData: (this: BaseAudioContext, data: ArrayBuffer, ...rest: unknown[]) => Promise<AudioBuffer> }
   const nativeDecode = proto.decodeAudioData
   proto.decodeAudioData = function patchedDecode(this: BaseAudioContext, data: ArrayBuffer, ...rest: unknown[]): Promise<AudioBuffer> {
@@ -63,7 +65,10 @@ function installProbe49f(): void {
     // 主音轨 = 游玩屏挂着时解出来、长过 3 s 的那几次（失败音效 1.5 s、打击音采样更短）。
     result.then(
       (decoded) => {
-        if (gameplayMounted && decoded.duration > 3) w.__p49f.mainDecodes += 1
+        if (gameplayMounted && decoded.duration > 3) {
+          w.__p49f.mainDecodes += 1
+          w.__p49f.decodedRefs.push(new WeakRef(decoded))
+        }
       },
       () => undefined,
     )
@@ -95,6 +100,22 @@ async function readCounts(page: Page): Promise<Counts> {
     const p = (window as unknown as { __p49f: Probe49f }).__p49f
     return { decodes: p.mainDecodes, stretches: p.stretchWorkers, startDurations: p.mainStarts.map((s) => s.durationSec) }
   })
+}
+
+/** 让页面里的 V8 做一次完整回收（CDP `HeapProfiler.collectGarbage`，不需要 `--expose-gc`）。 */
+async function collectGarbage(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('HeapProfiler.collectGarbage')
+  } finally {
+    await cdp.detach().catch(() => undefined)
+  }
+}
+
+/** 先回收一次，再数页内记下的主音轨解码结果里还活着的有几份。 */
+async function aliveDecodedAfterGc(page: Page): Promise<number> {
+  await collectGarbage(page)
+  return page.evaluate(() => (window as unknown as { __p49f: Probe49f }).__p49f.decodedRefs.filter((ref) => ref.deref() !== undefined).length)
 }
 
 /** 只看计数，不看时长。 */
@@ -258,7 +279,8 @@ test.describe('49f 重开复用解码与伸缩结果', () => {
 // ---------------------------------------------------------------------------------------------
 
 test.describe('49f 不命中旧缓存', () => {
-  // 拔线：缓存不随离开游玩释放 → 回选歌页再开同一首、同一个 tempo，计数仍是 1，红。
+  // 契约：离开游玩之后新一次游玩重新解码、重新伸缩。注意这条拔不掉「释放」——从选歌页开始每次都重新取一份字节（`loadPlayMaterials`），缓存按字节身份认，
+  // 不释放也只是不命中；「放手」本身由下面两条回收用例锁住（变异核实：去掉 `handleBackToSelect` 里的释放，本条与下一条过渡屏用例仍绿，回收用例红）。
   test('离开游玩（暂停菜单退出）之后再开同一首、同一个 tempo：重新解码、重新伸缩', async ({ page }) => {
     const { errors } = await setup(page)
     await setMod(page, 'dt')
@@ -318,7 +340,7 @@ test.describe('49f 不命中旧缓存', () => {
     expect(errors).toEqual([])
   })
 
-  // 拔线：重开的过渡屏上 Esc 回选歌页时不释放（旧一局已卸载、新一局还没挂，只有 `App` 能放）→ 再开同一首计数仍是 1，红。
+  // 契约：重开的过渡屏上 Esc 回选歌页之后，再开同一首重新解码、重新伸缩（同上，这条不单独锁释放）。
   test('重开之后在过渡屏上 Esc 回选歌页（新一局还没挂）：缓存随离开释放，再开同一首重新解码、重新伸缩', async ({ page }) => {
     const { errors } = await setup(page)
     await setMod(page, 'dt')
@@ -337,6 +359,50 @@ test.describe('49f 不命中旧缓存', () => {
 
     await startAndReachPlaying(page)
     expect(await readPair(page), '离开游玩时释放：再开同一首重新解码、重新伸缩').toEqual({ decodes: 2, stretches: 2 })
+    expect(errors).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// 离开游玩：缓存放手（解码结果回到只有缓存握着、随后连缓存也放掉，能被回收）
+// ---------------------------------------------------------------------------------------------
+
+test.describe('49f 离开游玩缓存放手', () => {
+  // 拔线：`App.handleBackToSelect` 不释放 → 重开的过渡屏上 Esc 之后，缓存还握着解码结果（旧一局重开时已卸载、没有人替它放；新一局还没挂），
+  // 回收不掉，轮询到超时，红。前一步的「握着」读数是对照：此刻没有 Gameplay，能握住它的只有缓存，读到 1 才说明下面读到 0 是缓存放手了、不是页内记录失灵。
+  test('重开之后在过渡屏上 Esc 回选歌页：缓存放手，解码出来的那份能被回收', async ({ page }) => {
+    const { errors } = await setup(page)
+    await startAndReachPlaying(page)
+    expect(await readPair(page)).toEqual({ decodes: 1, stretches: 0 })
+
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.getByTestId('pause-restart').click()
+    await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
+    await expect(page.getByTestId('gameplay'), '旧一局卸载了、新一局还没挂').toHaveCount(0, { timeout: 5_000 })
+    expect(await aliveDecodedAfterGc(page), '重开的间隙：只有缓存握着解码结果').toBe(1)
+
+    await page.keyboard.press('Escape')
+    await advanceLoaderClock(page, 400) // 过渡屏退场走完
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    await expect
+      .poll(() => aliveDecodedAfterGc(page), { message: '回到选歌页：缓存放手，解码结果能被回收', timeout: 20_000, intervals: [250, 500, 1_000] })
+      .toBe(0)
+    expect(errors).toEqual([])
+  })
+
+  // 拔线：`App.handleBackToSelect` 与 `Gameplay` 卸载处都不释放 → 回选歌页后缓存握着解码结果，回收不掉，红。（两处放的是同一份，任去一处这条仍绿；去 `App` 那处由上一条红。）
+  test('重开之后暂停菜单退出回选歌页：缓存放手，解码出来的那份能被回收', async ({ page }) => {
+    const { errors } = await setup(page)
+    await startAndReachPlaying(page)
+    await restartQuick(page)
+    expect(await readPair(page), '快速重开复用，没有再解码').toEqual({ decodes: 1, stretches: 0 })
+    expect(await aliveDecodedAfterGc(page), '游玩中：解码结果在用').toBe(1)
+
+    await quitToSelect(page)
+    await expect
+      .poll(() => aliveDecodedAfterGc(page), { message: '回到选歌页：缓存放手，解码结果能被回收', timeout: 20_000, intervals: [250, 500, 1_000] })
+      .toBe(0)
     expect(errors).toEqual([])
   })
 })
