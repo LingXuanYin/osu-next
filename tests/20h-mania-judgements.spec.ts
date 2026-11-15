@@ -354,8 +354,6 @@ function expectLegacyHit(j: JudgementReading, g: Geometry, centreX: number, scor
  * 所以 `ageMs` 与目标的差可以是 起点与处理时刻之差（倒带撤销的时刻、deliveryKeyMs 的单调钳位，最多约 1 ms）加 0.1 ms。
  */
 const SETTLE_MS = 0.1
-// 像素容差（逐通道最大差，0–255）。令牌色的文字核心像素在可用构建上实测差 1 与 3（副本 20h-d2 的颜色用例）；
-// 白字或灰字在缺陷构建上实测差 34 与 53，所以 8 能分开它们（40 会把浅紫令牌的白字也当成通过）。
 const PIXEL_TOL = 8
 
 async function seekAndRead(page: Page, targetMs: number): Promise<JudgementReading[]> {
@@ -678,8 +676,17 @@ test('颜色：内置皮肤 Perfect 与 Good 的文字颜色读像素，等于�
   const win = await hitWindowsOf(page)
   // Good：按在音符后 (great + good) / 2，判定落在 Great 之外、Good 之内。
   const goodOffset = (win.great + win.good) / 2
-  await playCirclesPreciselyUntilTimedIn(page, [{ kind: 'key', timeMs: NOTE_A, code: MANIA_KEY_CODES[0]!, key: 'd' }], testInfo, { maxOvershootMs: 5 })
-  await playCirclesPreciselyUntilTimedIn(page, [{ kind: 'key', timeMs: NOTE_G + goodOffset, code: MANIA_KEY_CODES[1]!, key: 'f' }], testInfo, { maxOvershootMs: 5 })
+  // 两次按键必须在同一次调用里派发（47j）：派发落在半窗之外时，这个 helper 会退到选歌页整局重开，分开两次调用的话，第二次的重开会把第一次已经判出的 Perfect 一起丢掉
+  // （本机 ×10 里 2 次红在「应当判出 Perfect」，那两次的 annotation 都是第一次派发 ok、第二次派发 invalid 后重开）。一次调用里任何一次越界都整体重开，两条判定总是同一局的。
+  await playCirclesPreciselyUntilTimedIn(
+    page,
+    [
+      { kind: 'key', timeMs: NOTE_A, code: MANIA_KEY_CODES[0]!, key: 'd' },
+      { kind: 'key', timeMs: NOTE_G + goodOffset, code: MANIA_KEY_CODES[1]!, key: 'f' },
+    ],
+    testInfo,
+    { maxOvershootMs: 5 },
+  )
   await pauseOnce(page)
   const entries = await judgedEntries(page)
   const perfect = entries.find((e) => e.type === HitResult.Perfect)
