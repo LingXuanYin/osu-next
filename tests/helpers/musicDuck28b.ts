@@ -13,10 +13,20 @@
 import { expect, type Page } from '@playwright/test'
 import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
 
-/** 官方 `AudioFilter.MAX_LOWPASS_CUTOFF`（`AudioFilter.cs:16`）：低通直通值。 */
+/**
+ * 官方 `AudioFilter.MAX_LOWPASS_CUTOFF`（`AudioFilter.cs:16`）：低通直通值，也是产品 duck 模型里「没有压低」的截止。
+ * 63 号票之后它不再是低通参数的实际读数：写进 `lowpass.frequency` 的扫频值夹到 0.45 × sampleRate（见 `SWEEP_CAP_MIN_HZ`），
+ * 不生效时截止停在恒等值 sampleRate / 2（44.1 kHz 下 22050，48 kHz 下 24000），两者都不是 22049。
+ */
 export const PASS_THROUGH_HZ = 22049
 /** 官方 `DuckParameters.DuckCutoffTo` 缺省（`MusicController.cs:612`）：确认框与进选歌页渐回都用它。 */
 export const DUCK_CUTOFF_HZ = 300
+/**
+ * 63 号票：产品把写进低通的扫频值夹到 0.45 × sampleRate（`src/audio/trackFilters.ts` 的 `lowpassSweepCapHz`），恢复扫频只升到这里，
+ * 过渡走完后截止停到恒等值 sampleRate / 2（不再生效）。钩子不给采样率；测试上下文的采样率不低于 44.1 kHz，所以夹值不低于这个数
+ * （44.1 kHz 下恰是它，48 kHz 下是 21600）。判「没有压低」「渐回的截止」都以它为下限，不以 22048 为下限。
+ */
+export const SWEEP_CAP_MIN_HZ = 0.45 * 44_100
 
 export interface DuckReading {
   volume: number
@@ -65,12 +75,16 @@ export async function resetDuckSamples(page: Page): Promise<void> {
   })
 }
 
-/** 一条读数是否已经「没有压低」：音量回到 1、截止回到直通值。 */
+/**
+ * 一条读数是否已经「没有压低」：音量回到 1、截止回到扫频的上限（或已停在恒等值）。
+ * 截止的下限是 `SWEEP_CAP_MIN_HZ` 而不是 22048（63 号票）：恢复扫频只升到 0.45 × sampleRate，19.8 kHz 以上的低通听不出来；
+ * 低通是否还在生效看 `lowpassAttached`（`waitDuckSettled` 两条一起要）。
+ */
 export function isSettled(r: Pick<DuckReading, 'volume' | 'cutoffHz'>): boolean {
-  return r.volume >= 0.999 && r.cutoffHz >= PASS_THROUGH_HZ - 1
+  return r.volume >= 0.999 && r.cutoffHz >= SWEEP_CAP_MIN_HZ - 1
 }
 
-/** 等 duck 没有任何压低、低通也摘掉了。钩子还没注册（还没有过任何 duck）也算。 */
+/** 等 duck 没有任何压低、低通也不再生效（截止停在恒等值 sampleRate / 2）。钩子还没注册（还没有过任何 duck）也算。 */
 export async function waitDuckSettled(page: Page, timeoutMs = 15_000): Promise<void> {
   await expect
     .poll(
@@ -78,7 +92,7 @@ export async function waitDuckSettled(page: Page, timeoutMs = 15_000): Promise<v
         const r = await readDuckNow(page)
         return r === null || (isSettled(r) && !r.lowpassAttached)
       },
-      { message: '等 duck 回到没有压低的状态（音量 1、截止 22049、低通摘掉）', timeout: timeoutMs },
+      { message: '等 duck 回到没有压低的状态（音量 1、截止回到扫频上限、低通不再生效）', timeout: timeoutMs },
     )
     .toBe(true)
 }
@@ -118,7 +132,10 @@ export interface RampAnalysis {
   startEstimates: number[]
   /** 起点估计的最大减最小（秒）：曲线形状对，各估计互相一致；形状不对（线性、起点不是 0、时长不是 800 ms）则散开。 */
   startSpreadSec: number
-  /** 窗口里 `cutoff` 与 `300 + (22049 - 300) * volume` 的最大偏差（Hz）：低通与音量走同一条曲线（同一个 restore 的两个轴）。 */
+  /**
+   * 窗口里 `cutoff` 偏离 `[min(m, SWEEP_CAP_MIN_HZ), m]` 的最大距离（Hz），`m = 300 + (22049 - 300) * volume`：低通与音量走同一条曲线（同一个 restore 的两个轴），
+   * 直到扫频的夹值（63 号票：0.45 × sampleRate，不低于 `SWEEP_CAP_MIN_HZ`）。m 不超过 `SWEEP_CAP_MIN_HZ` 时区间退化成 m 一个点。
+   */
   cutoffRelationWorstHz: number
   /** 窗口首尾的 `ctxSec` 之差（秒）。 */
   spanCtxSec: number
@@ -140,7 +157,11 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
     .filter((s) => s.volume >= 0.05 && s.volume <= 0.9)
     .map((s) => s.ctxSec - (ARRIVAL_RESTORE_MS / 1000) * invOutQuint(s.volume))
   let worst = 0
-  for (const s of window) worst = Math.max(worst, Math.abs(s.cutoffHz - (DUCK_CUTOFF_HZ + (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ) * s.volume)))
+  for (const s of window) {
+    const model = DUCK_CUTOFF_HZ + (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ) * s.volume
+    const low = Math.min(model, SWEEP_CAP_MIN_HZ)
+    worst = Math.max(worst, s.cutoffHz < low ? low - s.cutoffHz : Math.max(0, s.cutoffHz - model))
+  }
   return {
     window,
     midRampCount: window.filter((s) => s.volume > 0.02 && s.volume < 0.98).length,
@@ -168,7 +189,8 @@ export function countDips(samples: readonly Pick<DuckSample, 'cutoffHz'>[]): num
 
 /**
  * 这条读数只可能来自「没有结果」占位的压低（D344：音量 1、截止压到 500）：音量几乎是 1，截止却明显低于直通，低通挂着。
- * 进选歌页的渐回（D170）里截止 = 300 + 21749 × 音量，音量 ≥ 0.98 时截止 ≥ 21600，不会满足这个条件；确认框的压低（音量 1、截止 300）要有人开确认框才有。
+ * 进选歌页的渐回（D170）里截止 = min(300 + 21749 × 音量, 扫频夹值)，音量 ≥ 0.98 时截止 ≥ min(21600, `SWEEP_CAP_MIN_HZ`) = 19845，不会满足这个条件；
+ * 确认框的压低（音量 1、截止 300）要有人开确认框才有。
  */
 export function isPlaceholderDuck(s: Pick<DuckReading, 'volume' | 'cutoffHz' | 'lowpassAttached'>): boolean {
   return s.volume >= 0.98 && s.cutoffHz <= 15_000 && s.lowpassAttached
@@ -221,8 +243,9 @@ interface TapWindow {
  * （本机主线程没有压力时，一段 32 块的基线里 29 块被标缺口），所以没法用它记连续性。音频线程上的采样不依赖主线程：消息排队，晚到但一块不少，
  * `gapBefore` 用 `currentFrame` 是否连续记账（正常恒为 false）。「全零段 +8、相邻差 3 倍基线」两条判据原样不动，突跳出现在连续样本之内照样红。
  * 注意：远端 E9 红的那几个相邻差（0.057–0.23）不是漏块读出来的假突跳——换成音频线程采样、`gaps` 为 0 之后本机无负载就是 0.047–0.066，
- * 那是输出里真有的界面采样起音（见 `quietEffectVolumeInStore`），不是音乐链的跳变。界面采样隔掉之后输出里剩下的 1–3.5 倍基线的最大差是 duck 自己的
- * （曲线起点取主线程读到的 `ctx.currentTime`，负载下偏晚；取证见 55 号票报告），所以这条采样在负载下仍可能让 E9 红。
+ * 那是输出里真有的界面采样起音（见 `quietEffectVolumeInStore`），不是音乐链的跳变。界面采样隔掉之后输出里剩下的 1–3.5 倍基线的最大差是 duck 自己的：
+ * c-meas 取证（`close-2026-11-14/c-meas.md` 63 一节）定位在恢复扫频逼近奈奎斯特的最后约 100 ms 与扫完到摘除之间的奈奎斯特振荡，
+ * 外加低通接上 / 摘掉的重接瞬态；排程起点并不晚（实际曲线只比排程晚约 1 个采样）。63 号票的修法见 `src/audio/musicDuck.ts` 头注释。
  *
  * 页内函数会被序列化进浏览器，worklet 的源码写成字符串、经 Blob URL 载入（`audioWorklet.addModule`）。节点要等模块载完才能建：模块没载完之前连上来的源先排队，载完后补接。
  */

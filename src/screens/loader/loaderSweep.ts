@@ -11,6 +11,8 @@
 //
 // 时间一律用 `AudioContext.currentTime` 排程（不用主线程计时器），所以装配 Gameplay 把主线程占满时扫频也不卡。
 // `detachSettled` 靠定期调用，加载页每帧调一次（`tick`）；加载页卸载之后用一个短计时器把退场收尾（只管「摘」，不影响声音）。
+// 63 号票：低通写进参数的扫频值夹到 0.45 × sampleRate，走完的滤镜停到恒等截止（低通 sampleRate / 2、高通 0）、留在链上，
+// 两个都停了整条链才离开链路（都在 `trackFilters.ts` 里，本模块的调用不变）。
 
 import { audioManager } from '../../audio/AudioManager.ts'
 import { createFilterChain, FILTER_EXIT_MS, type FilterChain } from '../../audio/trackFilters.ts'
@@ -71,7 +73,7 @@ export function releaseLoaderSweep(): void {
 
 /**
  * Esc 退出（官方 `OnExiting` → `ContentOut`，`PlayerLoader.cs:429-448,668-669`）：滤镜 300 ms 回到不生效，**不停轨**。
- * 回到不生效之后摘掉（官方在 `Update` 里 `Cutoff` 跨过阈值的那一帧摘；这里每 50 ms 查一次，晚一点摘声音不变）。
+ * 回到不生效之后摘掉（官方在 `Update` 里 `Cutoff` 跨过阈值的那一帧摘；这里每 50 ms 查一次：截止先停到恒等值，两个都停了整条链离开链路，晚一点摘声音不变）。
  */
 export function exitLoaderSweep(): void {
   const active = chain
@@ -85,7 +87,8 @@ export function exitLoaderSweep(): void {
     const started = Date.now()
     settleTimer = setInterval(() => {
       active.detachSettled()
-      // 退场走完（再留一点余量）无论如何摘掉：低通回到 22049、高通到 0 都已经直通，摘掉不改声音。
+      // 正常路径：`detachSettled` 已经把两个滤镜停到恒等值、整条链离开了链路，`detachNow` 只把链标成放行（拓扑不变，不碰任何边）。
+      // 墙钟兜底：退场走完（再留一点余量）无论如何摘掉。这时低通在扫频上限（0.45 × sampleRate）附近、高通在 0 附近，摘掉听不出来。
       if (!active.isAttached || Date.now() - started > FILTER_EXIT_MS + 400) {
         clearSettleTimer()
         active.detachNow()

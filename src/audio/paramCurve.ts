@@ -29,3 +29,15 @@ export function replaceParamCurve(param: AudioParam, now: number, durationSec: n
   if (durationSec > 0) param.setValueCurveAtTime(curve, now, durationSec)
   else param.setValueAtTime(curve[curve.length - 1]!, now)
 }
+
+/**
+ * 从 `now` 起取消参数上排着的一切，把它停在 `value`（63 号票：滤镜「摘掉」改为把截止停在恒等值）。
+ * 用 `value` 的 setter 而不是 `setValueAtTime`：规范规定 setter 立即改 [[current value]]（读数马上就是 `value`），
+ * 同时在 `currentTime` 排一次 `setValueAtTime`。`setValueAtTime` 只排事件，读数要等音频线程渲染过一个量子才变，
+ * 同一个任务里读它的人（duck 的测试钩子、16b 的摘除探针）会读到停之前的值。
+ * cancel 之后 setter 才排事件，所以不会与正在走的曲线重叠（重叠时 setter 与 `setValueAtTime` 一样抛 NotSupportedError）。
+ */
+export function holdParamValue(param: AudioParam, now: number, value: number): void {
+  param.cancelScheduledValues(now)
+  param.value = value
+}

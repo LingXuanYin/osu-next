@@ -85,6 +85,8 @@ class FakeGain extends FakeNode {
 
 class FakeAudioContext {
   currentTime = 0
+  /** 扫频链与 duck 的恒等截止、扫频夹值按它算（63 号票）。 */
+  readonly sampleRate = 44_100
   state: 'suspended' | 'running' | 'closed' = 'running'
   readonly env: SweepEnv = { failCurves: false }
   readonly destination = new FakeNode()

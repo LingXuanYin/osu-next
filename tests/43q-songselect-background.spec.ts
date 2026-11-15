@@ -186,6 +186,85 @@ test.describe('43q 按住揭示', () => {
   const bodyStyle = (page: Page) => page.locator('.ss-body').evaluate((el) => ({ opacity: getComputedStyle(el).opacity, transform: getComputedStyle(el).transform }))
   const footerTransform = (page: Page) => page.getByTestId('song-select-footer').evaluate((el) => getComputedStyle(el).transform)
 
+  // 拖动反例的页面侧记录（74）。
+  //
+  // 反例要成立，「越过 10 px 的移动」必须在 200 ms 计时器回调之前送到页面脚本；Node 侧只能给 `mouse.*` 打墙钟，而每次 `mouse.*` 都要等渲染进程回执，
+  // 负载下按下到第一个越界移动最长 209 ms（c-meas 74：本机 24 次，余量最小 49 ms），墙钟余量不是判据。
+  // 所以在页面里按事件发生的先后记：window 捕获阶段的 pointerdown / pointermove，加 `data-bg-reveal` 的 MutationObserver。
+  // 计时器回调里 `applyRevealEffects` 改状态，属性在同一个任务的微任务里写出、MutationObserver 的回调紧随其后，
+  // 所以数组里「移动」排在「属性离开 pending」之前，就等于该移动的任务先于计时器任务执行（先后用数组下标判，不比 performance.now，后者有粒度）。
+  type DragRecEvent = { kind: 'down' | 'move' | 'reveal'; at: number; dist?: number; value?: string | null }
+  type DragWindow = { __c74Drag?: { events: DragRecEvent[]; stop: () => void } }
+
+  const installDragRecorder = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as DragWindow
+      w.__c74Drag?.stop()
+      const events: DragRecEvent[] = []
+      let down: { x: number; y: number } | null = null
+      const onDown = (e: PointerEvent): void => {
+        if (down) return
+        down = { x: e.clientX, y: e.clientY }
+        events.push({ kind: 'down', at: performance.now() })
+      }
+      const onMove = (e: PointerEvent): void => {
+        if (!down) return
+        events.push({ kind: 'move', at: performance.now(), dist: Math.hypot(e.clientX - down.x, e.clientY - down.y) })
+      }
+      window.addEventListener('pointerdown', onDown, { capture: true })
+      window.addEventListener('pointermove', onMove, { capture: true, passive: true })
+      const target = document.querySelector('[data-testid="song-select"]')!
+      const mo = new MutationObserver(() => events.push({ kind: 'reveal', at: performance.now(), value: target.getAttribute('data-bg-reveal') }))
+      mo.observe(target, { attributes: true, attributeFilter: ['data-bg-reveal'] })
+      w.__c74Drag = {
+        events,
+        stop: () => {
+          window.removeEventListener('pointerdown', onDown, { capture: true })
+          window.removeEventListener('pointermove', onMove, { capture: true })
+          mo.disconnect()
+          delete w.__c74Drag
+        },
+      }
+    })
+
+  const stopDragRecorder = (page: Page) => page.evaluate(() => (window as unknown as DragWindow).__c74Drag?.stop())
+
+  /** 等计时器回调把状态推出 pending（最长 3 s），取出整段记录。 */
+  async function readDragRecEvents(page: Page): Promise<DragRecEvent[]> {
+    await page
+      .waitForFunction(() => (window as unknown as DragWindow).__c74Drag!.events.some((e) => e.kind === 'reveal' && e.value !== 'pending'), undefined, { timeout: 3000 })
+      .catch(() => undefined)
+    return page.evaluate(() => (window as unknown as DragWindow).__c74Drag!.events)
+  }
+
+  type DragVerdict = {
+    sawPending: boolean
+    /** 计时器回调把状态推到哪个值（没等到为 null）。 */
+    fired: string | null
+    /** 越过 10 px 的移动在计时器回调之前送到了页面脚本。 */
+    delivered: boolean
+    /** 计时器回调时刻 − 越界移动送达时刻（ms，只做记录）。 */
+    marginMs: number | null
+    /** 越界移动 / 计时器回调距按下的时间（ms，只做记录）。 */
+    moveAfterDownMs: number | null
+    fireAfterDownMs: number | null
+  }
+  function judgeDrag(events: readonly DragRecEvent[]): DragVerdict {
+    const downIdx = events.findIndex((e) => e.kind === 'down')
+    const pendingIdx = events.findIndex((e) => e.kind === 'reveal' && e.value === 'pending')
+    const fireIdx = pendingIdx < 0 ? -1 : events.findIndex((e, i) => i > pendingIdx && e.kind === 'reveal' && e.value !== 'pending')
+    const moveIdx = events.findIndex((e) => e.kind === 'move' && (e.dist ?? 0) > 10)
+    const round = (v: number): number => Math.round(v * 10) / 10
+    return {
+      sawPending: pendingIdx >= 0,
+      fired: fireIdx < 0 ? null : (events[fireIdx]!.value ?? null),
+      delivered: moveIdx >= 0 && fireIdx >= 0 && moveIdx < fireIdx,
+      marginMs: moveIdx >= 0 && fireIdx >= 0 ? round(events[fireIdx]!.at - events[moveIdx]!.at) : null,
+      moveAfterDownMs: moveIdx >= 0 && downIdx >= 0 ? round(events[moveIdx]!.at - events[downIdx]!.at) : null,
+      fireAfterDownMs: fireIdx >= 0 && downIdx >= 0 ? round(events[fireIdx]!.at - events[downIdx]!.at) : null,
+    }
+  }
+
   // 拔线：`createRevealMachine` 的 `fire` 不进 `revealed` / `handleRevealPointerDown` 不注册 → 状态不变，红；
   // `revealActive` 不写回（`applyRevealEffects` 里 blur 分支删掉）→ 模糊不归 0，红；`.ss-body` 不吃变量 → 内容不放大不淡出，红；页脚不加 `is-reveal-hidden` → 页脚不下移，红。
   test('空白处按住 200 ms：模糊归 0、内容放大到 1.2 并淡出、页脚下移；松手全部恢复', async ({ page }) => {
@@ -257,11 +336,38 @@ test.describe('43q 按住揭示', () => {
       await page.mouse.up()
     }
 
-    // 拖动：按下后 100 ms 内移动超过 10 px，到 200 ms 时取消，之后再按住也不揭示。
-    await page.mouse.move(points.middle.x, points.middle.y)
-    await page.mouse.down()
-    await page.waitForTimeout(40)
-    await page.mouse.move(points.middle.x + 30, points.middle.y + 30, { steps: 3 })
+    // 拖动（74）：按下后立即移动超过 10 px，200 ms 计时器回调时取消，之后再按住也不揭示（官方 `SongSelect.cs:970-974`，判据 `ClickDragDistance = 10`，
+    // framework `MouseButtonEventManager.cs:58`）。要紧的是越界移动真的赶在计时器回调之前送到了页面：页面侧记录核实，没赶上的这次手势作废、重做，最多 3 次。
+    // idle 断言不因此放宽：赶上了计时器的手势，状态只要不是 idle 就红；3 次都没赶上，红在「仪器」那一条，不当作产品通过。
+    expect(await elementAt(page, points.middle, 'ss-body'), '拖动的按下点在中列空轨道（.ss-body）上').toBe(true)
+    const dragLog: (DragVerdict & { attempt: number })[] = []
+    let dragValid = false
+    for (let attempt = 1; attempt <= 3 && !dragValid; attempt++) {
+      await page.mouse.move(points.middle.x, points.middle.y)
+      await expect(main(page), `拖动第 ${attempt} 次：按下前是 idle`).toHaveAttribute('data-bg-reveal', 'idle')
+      await installDragRecorder(page)
+      let verdict: DragVerdict
+      try {
+        await page.mouse.down()
+        await page.mouse.move(points.middle.x + 30, points.middle.y + 30, { steps: 3 }) // 第一步就是 (+10, +10)，位移 14.1 px
+        verdict = judgeDrag(await readDragRecEvents(page))
+      } finally {
+        await stopDragRecorder(page)
+      }
+      dragLog.push({ attempt, ...verdict })
+      expect(verdict.sawPending, `拖动第 ${attempt} 次：按下后状态进入 pending（没进去是产品没接住按下，不是仪器问题）`).toBe(true)
+      expect(verdict.fired, `拖动第 ${attempt} 次：200 ms 计时器在 3 s 内回调过（没回调是产品的计时器丢了，不是仪器问题）`).not.toBeNull()
+      dragValid = verdict.delivered
+      if (!dragValid) {
+        // 作废：这次的移动晚于计时器（或根本没越界），状态已被计时器推到 revealed / idle，松手并等恢复完，重来。
+        await page.mouse.up()
+        await expect(main(page)).toHaveAttribute('data-bg-reveal', 'idle')
+        await expect.poll(async () => (await readBackground(page)).blurPx, { timeout: 5000 }).toBe(20)
+        await expect.poll(async () => (await bodyStyle(page)).opacity, { timeout: 5000 }).toBe('1')
+      }
+    }
+    test.info().annotations.push({ type: 'drag-attempts', description: JSON.stringify({ attempts: dragLog.length, log: dragLog }) })
+    expect(dragValid, `拖动：3 次手势里越界移动都晚于 200 ms 计时器（仪器问题，不是产品通过）：${JSON.stringify(dragLog)}`).toBe(true)
     await idleAfter('拖动')
     await page.mouse.up()
 

@@ -4,8 +4,8 @@
 // 两层，互不依赖：
 //   - 纯状态（`MusicDuckState`）：维护当前生效的操作列表。每增、减一个操作，按官方算出目标，经 `DuckOutput`
 //     发出「过渡到 X、时长 T、缓动 E」的指令。不碰 Web Audio，单测直接断言指令序列。
-//   - Web Audio 薄适配层（`createMusicDuck`）：入口 GainNode → [低通 BiquadFilterNode] → 音量 GainNode（出口）。
-//     把指令排进 AudioParam。低通的挂接与摘除照 `trackFilters.ts` 的既有做法（见 `createMusicDuck`）。
+//   - Web Audio 薄适配层（`createMusicDuck`）：入口 GainNode → 低通 BiquadFilterNode → 音量 GainNode（出口），三者一直连着。
+//     把指令排进 AudioParam。低通「接上 / 摘掉」只改截止，不改连接（63 号票，见 `createMusicDuck`）。
 //
 // 接线：`AudioManager` 持有并挂上这个 duck（`duckMusic` / `duckMusicMomentarily`，并轮询 `detachSettled`）；
 // 调用方（确认框、选歌页）只用文件末尾的两组预设与 `AudioManager` 的方法，不直接碰节点。
@@ -26,8 +26,8 @@
 //     这里保留连续值（与 `trackFilters.ts` 相同），「直通」的判定阈值用同一个整数口径。
 
 import { Easing, applyEasing } from '../storyboard/easing.ts'
-import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, sampleCurve } from './trackFilters.ts'
-import { replaceParamCurve } from './paramCurve.ts'
+import { MAX_LOWPASS_CUTOFF, WEB_AUDIO_FILTER_Q_DB, capCurve, lowpassIdentityHz, lowpassSweepCapHz, sampleCurve } from './trackFilters.ts'
+import { holdParamValue, replaceParamCurve } from './paramCurve.ts'
 
 /** 官方 `DuckParameters`（`MusicController.cs:594-631`）。时长单位毫秒，截止频率单位 Hz，音量 0..1。 */
 export interface DuckParameters {
@@ -180,7 +180,13 @@ function valueAt(transition: Transition | null, idle: number, sec: number): numb
   return transition.from + (transition.to - transition.from) * applyEasing(transition.easing, progress)
 }
 
-function scheduleTransition(param: AudioParam, transition: Transition): void {
+/** 过渡走完了：时长为 0 的过渡在起点之后算走完，其余要过了终点。起点那一刻不算（与 `trackFilters.ts` 的 `isSettled` 同一约定）。 */
+function hasEnded(transition: Transition, sec: number): boolean {
+  return sec > transition.startSec && sec >= transition.startSec + transition.durationSec
+}
+
+/** `cap` 给定时，写进参数的每个值夹到它以下（低通截止用，见 `trackFilters.ts` 的 `lowpassSweepCapHz`）；模型 `transition` 本身不变。 */
+function scheduleTransition(param: AudioParam, transition: Transition, cap = Number.POSITIVE_INFINITY): void {
   // 与 `trackFilters.ts` 的 `scheduleExit` 同一做法（见 `paramCurve.ts`）：从这一刻起用新过渡替换参数上已经排好的一切。
   // 曲线采样用 `trackFilters.ts` 导出的 `sampleCurve`（首点是 `from`，末点是 `to`，中间按缓动取样）。
   // 时长为 0 时 `replaceParamCurve` 只取末点做瞬时赋值，所以这里只给一个元素，末点是 `to`。
@@ -192,61 +198,62 @@ function scheduleTransition(param: AudioParam, transition: Transition): void {
           durationMs,
         )
       : Float32Array.of(transition.to)
-  replaceParamCurve(param, transition.startSec, transition.durationSec, curve)
+  replaceParamCurve(param, transition.startSec, transition.durationSec, capCurve(curve, cap))
 }
 
 export interface MusicDuck {
-  /** 入口：接在音乐总线的上游。它是一个单位增益的 GainNode，低通摘挂时它本身不动，上游连接不用改。 */
+  /** 入口：接在音乐总线的上游。它是一个单位增益的 GainNode，连接建好之后不再改。 */
   readonly input: GainNode
   /** 出口：音量 GainNode（官方 `audio.Tracks` 上的 `audioDuckVolume`，`MusicController.cs:74`、`:87`），接回音乐总线的下游。 */
   readonly output: GainNode
-  /** 低通节点（官方 `audioDuckFilter`，`MusicController.cs:86`）。只读暴露，给测试钩子读实际截止频率；摘挂用 `isLowpassAttached`。 */
+  /** 低通节点（官方 `audioDuckFilter`，`MusicController.cs:86`）。只读暴露，给测试钩子读实际截止频率；是否生效看 `isLowpassAttached`。 */
   readonly lowpass: BiquadFilterNode
   /** 纯状态：`duck` / `duckMomentarily` 从这里进。 */
   readonly state: MusicDuckState
-  /** 低通当前是否接在链上（官方 `AudioFilter.IsAttached`，`AudioFilter.cs:21`）。 */
+  /**
+   * 低通当前是否生效（官方 `AudioFilter.IsAttached`，`AudioFilter.cs:21`）。低通一直接在链上；不生效时截止停在恒等值 sampleRate / 2，
+   * 输出逐样本等于输入（见 `createMusicDuck`）。
+   */
   readonly isLowpassAttached: boolean
   /**
-   * 直通时摘掉低通（官方 `AudioFilter.updateFilter`：`Cutoff >= 22049` 时 `ensureDetached`，`AudioFilter.cs:87-93`）。
+   * 直通时让低通不再生效（官方 `AudioFilter.updateFilter`：`Cutoff >= 22049` 时 `ensureDetached`，`AudioFilter.cs:87-93`）：截止停到恒等值。
    * 与 `trackFilters.ts` 的 `detachSettled` 同一约定：由调用方按 `ctx.currentTime` 定期调用，不靠计时器；
-   * 漏调只会让低通多挂一会儿，声音不变（直通值的低通几乎透明）。
+   * 漏调只会让低通在扫频上限（0.45 × sampleRate）多停一会儿，听不出来。
    */
   detachSettled(): void
 }
 
 /**
- * Web Audio 适配层。初始状态与官方一致：低通不在链上（`AudioFilter` 构造时就 `ensureDetached`，`AudioFilter.cs:63-65`），
- * 入口直连出口。截止离开上限时接上低通（`AudioFilter.cs:108-111`）；过渡到上限并直通后，由 `detachSettled` 摘掉，
- * 摘掉后入口直连出口（与 `trackFilters.ts` 的 `#rewire` 同一种重接）。
+ * Web Audio 适配层。入口 → 低通 → 出口建好就一直连着（63 号票）；低通「接上 / 摘掉」只改截止：
+ *  - 不生效时截止停在恒等值 sampleRate / 2（`lowpassIdentityHz`）：输出逐样本等于输入，与官方 `AudioFilter` 构造时 `ensureDetached`
+ *    （`AudioFilter.cs:63-65`）听感相同。
+ *  - 截止离开上限时生效（`AudioFilter.cs:108-111`）：从这一刻起排过渡曲线，写进参数的值夹到 0.45 × sampleRate（`lowpassSweepCapHz`），
+ *    不停在、也不扫过贴近奈奎斯特的值。模型（`cutoffTransition`、直通判据）仍是官方的 22049。
+ *  - 过渡走完、终值直通之后，由 `detachSettled` 把截止停回恒等值。
+ *
+ * 已知偏离（63 号票 brief）：官方截止到 22049 那一帧就把效果从混音器上摘掉（`AudioFilter.cs:87-93`，注释说的正是 nyquist − 1 Hz 的怪行为）；
+ * 这里改为常驻 + 恒等截止，因为 Web Audio 里断开、重接本身会产生瞬态（主线程在两次调用之间被抢占时，中间那个渲染量子是空档）。
+ * 可闻结果与官方相同（恒等滤波）。另一处细节：官方在模型到 22049 那一帧就摘，这里等曲线走完才停（缓动先到直通的，如 OutQuint，
+ * 晚几十毫秒）：取消一条正在走的曲线时，若恰好插进一个渲染量子，参数会退回上一个事件的值（`paramCurve.ts` 头注释），这里是压低时的 300 Hz；
+ * 曲线走完之后取消不到任何东西。这段时间里截止停在夹值 0.45 × sampleRate，听不出来。
  */
 export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions): MusicDuck {
+  const identityHz = lowpassIdentityHz(ctx.sampleRate)
+  const sweepCapHz = lowpassSweepCapHz(ctx.sampleRate)
   const input = ctx.createGain()
   input.gain.value = 1
   const lowpass = ctx.createBiquadFilter()
   lowpass.type = 'lowpass'
-  lowpass.frequency.value = MAX_LOWPASS_CUTOFF
+  lowpass.frequency.value = identityHz
   lowpass.Q.value = WEB_AUDIO_FILTER_Q_DB
   const output = ctx.createGain()
   output.gain.value = 1
-  input.connect(output)
+  input.connect(lowpass)
+  lowpass.connect(output)
 
-  let lowpassAttached = false
+  let lowpassActive = false
   let volumeTransition: Transition | null = null
   let cutoffTransition: Transition | null = null
-
-  function setLowpassAttached(attached: boolean): void {
-    if (attached === lowpassAttached) return
-    if (attached) {
-      input.disconnect(output)
-      input.connect(lowpass)
-      lowpass.connect(output)
-    } else {
-      input.disconnect(lowpass)
-      lowpass.disconnect(output)
-      input.connect(output)
-    }
-    lowpassAttached = attached
-  }
 
   const out: DuckOutput = {
     volumeTo(to, durationMs, easing) {
@@ -259,19 +266,21 @@ export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions
       const now = ctx.currentTime
       const from = valueAt(cutoffTransition, MAX_LOWPASS_CUTOFF, now)
       cutoffTransition = { startSec: now, durationSec: durationMs / 1000, from, to, easing }
-      // 官方 `AudioFilter.updateFilter`（:108）：截止一离开上限就挂上。
-      if (from < LOWPASS_PASS_THROUGH_HZ || to < LOWPASS_PASS_THROUGH_HZ) setLowpassAttached(true)
-      scheduleTransition(lowpass.frequency, cutoffTransition)
+      // 官方 `AudioFilter.updateFilter`（:87-93、:108）：截止一离开上限就生效。低通不生效、这一段又整段在上限上（如压低参数的截止就是 22049）时
+      // 什么都不排，截止留在恒等值；生效中则照常排（参数上的曲线始终对应 `cutoffTransition`，`detachSettled` 看它走完没有）。
+      if (from < LOWPASS_PASS_THROUGH_HZ || to < LOWPASS_PASS_THROUGH_HZ) lowpassActive = true
+      if (lowpassActive) scheduleTransition(lowpass.frequency, cutoffTransition, sweepCapHz)
     },
   }
 
   function detachSettled(): void {
-    if (!lowpassAttached || cutoffTransition === null) return
+    if (!lowpassActive || cutoffTransition === null) return
     const now = ctx.currentTime
-    // 与 `trackFilters.ts` 的 `isSettled` 同一判据：过渡已经开始（`sec > startSec`，曲线起点那一刻不算走完），
-    // 并且这一刻的值已经直通。
-    if (!(now > cutoffTransition.startSec)) return
-    if (valueAt(cutoffTransition, MAX_LOWPASS_CUTOFF, now) >= LOWPASS_PASS_THROUGH_HZ) setLowpassAttached(false)
+    // 过渡走完、终值直通才停（为什么等走完见上面的说明）。起点那一刻不算走完，与 `trackFilters.ts` 的 `isSettled` 同一约定。
+    if (!hasEnded(cutoffTransition, now) || cutoffTransition.to < LOWPASS_PASS_THROUGH_HZ) return
+    // 取消截止上排着的一切（曲线已经走完，取消不到正在走的东西），停在恒等值；读数立即是它（见 `holdParamValue`）。
+    holdParamValue(lowpass.frequency, now, identityHz)
+    lowpassActive = false
   }
 
   return {
@@ -280,7 +289,7 @@ export function createMusicDuck(ctx: BaseAudioContext, options: MusicDuckOptions
     lowpass,
     state: new MusicDuckState(out, options),
     get isLowpassAttached() {
-      return lowpassAttached
+      return lowpassActive
     },
     detachSettled,
   }
