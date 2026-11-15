@@ -4,7 +4,7 @@
 // 像素证据一律读 `page.screenshot()`（Chromium 合成器的真实输出）——不读 CSS 属性，也不读 canvas
 // 的 `toDataURL`（`preserveDrawingBuffer` 为假时读到的可能是空白）。
 
-import { errors as playwrightErrors, expect, type Page } from '@playwright/test'
+import { errors as playwrightErrors, expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../../src/skin/audio/wavSynth.ts'
 import { gotoSongSelect } from './navigation'
@@ -361,10 +361,169 @@ export function sbToPage(stage: Box, sbX: number, sbY: number, aspect = 4 / 3): 
   return { x: stage.x + spriteOffsetX + sbX * scale, y: stage.y + offsetY + sbY * scale, scale }
 }
 
-/** 页面 (cssX, cssY) 为中心、边长 `size` 的方块的平均 RGB（读真实合成后的截图）。 */
+// ---------------------------------------------------------------------------
+// 47d：读合成像素 = 截图与 GL 读回在新帧上互相印证（照 19f `shoot`，`catch19f-page.ts`）
+// ---------------------------------------------------------------------------
+//
+// 远端偶发：`page.screenshot({clip})` 的首读是整块纯黑 / 近黑，或是 dim 过渡中的旧帧，而同一刻页内 `gl.readPixels` 读回正常、
+// 下一帧再截也正常（c-meas 取证，`c-meas.md` 47d 一节：6 条用例各 ×10，3 次首读近黑，play-state、帧计数、绘制次数都在前进，没丢上下文、没改尺寸，
+// 探针点最上层是 canvas）。所以截图通路偶发拿到未合成的帧，产品画面是对的；不能直接重读掩盖，要用画布自己的读回当参照。
+//
+// 做法：每次读像素 = 一次 GL 读回（rAF 里，Pixi 的 ticker 已先画过这一帧，缓冲区是新的）→ 截图 → 再一次 GL 读回；截图的区域均值在两次读回均值张成的
+// 区间 ± `SHOT_VS_GL_TOL` 里才采用（过渡中的画面截图落在两次读回之间；旧帧 / 近黑截图落在区间外）。不一致就等一帧重拍，最多 `MAX_RETAKES` 次，
+// 仍不一致就判该读数无效（抛错，红）。重拍不会掩盖产品问题：产品真画出黑帧时，截图与读回一致地黑，照常读到黑、断言照常红。
+// 重拍次数写进用例的 annotation `47d-像素读数`。
+//
+// 读回只在这些条件下做，否则退回只读截图（计入「无法印证」）：画布是 `playfield-stage` 里的那一块、探针区完全在画布内、探针区四角与中心最上层都是这块画布
+// （否则截图里有 DOM 盖在上面，与读回不同是正常的）。读回全黑时再等几帧（那一帧可能还没画），仍然全黑就不拿它当参照（计入「读回为黑」）。
+
+/** 截图均值与 GL 读回均值（两次读回张成的区间）逐通道允许的差；健康时两者来自同一块 8 位缓冲，差 ≤ 1。 */
+const SHOT_VS_GL_TOL = 3
+/** 不一致时最多重拍几次（19f `shoot` 同数）。 */
+const MAX_RETAKES = 3
+
+type Rgb = [number, number, number]
+type GlRead = { kind: 'ok'; rgb: Rgb; frames: number } | { kind: 'na'; why: string }
+
+/** 页面 CSS px 的 `clip` 区域在画布绘制缓冲里的平均 RGB；在 rAF 里读（全黑就再等几帧，最多 6 帧）。 */
+async function glMean(page: Page, clip: Box): Promise<GlRead> {
+  return page.evaluate(
+    (c) =>
+      new Promise<GlRead>((resolve) => {
+        let frames = 0
+        const step = () => {
+          frames++
+          const canvas = document.querySelector('[data-testid="playfield-stage"] canvas') as HTMLCanvasElement | null
+          if (!canvas) return resolve({ kind: 'na', why: '没有 playfield-stage 里的画布' })
+          const rect = canvas.getBoundingClientRect()
+          if (c.x < rect.left - 0.5 || c.y < rect.top - 0.5 || c.x + c.width > rect.right + 0.5 || c.y + c.height > rect.bottom + 0.5) {
+            return resolve({ kind: 'na', why: '探针区不在画布内' })
+          }
+          const pts: Array<[number, number]> = [
+            [c.x + 0.5, c.y + 0.5],
+            [c.x + c.width - 0.5, c.y + 0.5],
+            [c.x + 0.5, c.y + c.height - 0.5],
+            [c.x + c.width - 0.5, c.y + c.height - 0.5],
+            [c.x + c.width / 2, c.y + c.height / 2],
+          ]
+          for (const [px, py] of pts) {
+            if (document.elementsFromPoint(px, py)[0] !== canvas) return resolve({ kind: 'na', why: '探针区最上层不是画布' })
+          }
+          const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGL2RenderingContext | null
+          if (!gl || gl.isContextLost()) return resolve({ kind: 'na', why: '没有可用的 GL 上下文' })
+          const W = gl.drawingBufferWidth
+          const H = gl.drawingBufferHeight
+          const sx = W / rect.width
+          const sy = H / rect.height
+          const x0 = Math.max(0, Math.round((c.x - rect.left) * sx))
+          const x1 = Math.min(W, Math.round((c.x + c.width - rect.left) * sx))
+          const y0 = Math.max(0, Math.round((c.y - rect.top) * sy))
+          const y1 = Math.min(H, Math.round((c.y + c.height - rect.top) * sy))
+          const w = x1 - x0
+          const h = y1 - y0
+          if (w <= 0 || h <= 0) return resolve({ kind: 'na', why: '探针区换算到绘制缓冲后为空' })
+          const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          const buf = new Uint8Array(w * h * 4)
+          gl.readPixels(x0, H - y1, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, prev)
+          const sum = [0, 0, 0]
+          for (let i = 0; i < buf.length; i += 4) {
+            sum[0]! += buf[i]!
+            sum[1]! += buf[i + 1]!
+            sum[2]! += buf[i + 2]!
+          }
+          const n = w * h
+          const rgb: Rgb = [sum[0]! / n, sum[1]! / n, sum[2]! / n]
+          if (rgb.every((v) => v < 0.5) && frames < 6) return requestAnimationFrame(step)
+          resolve({ kind: 'ok', rgb, frames })
+        }
+        requestAnimationFrame(step)
+      }),
+    clip,
+  )
+}
+
+interface ReadStats {
+  reads: number
+  retakes: number
+  maxRetakes: number
+  unverified: number
+  glBlack: number
+  notes: string[]
+  annotation: { type: string; description: string }
+}
+const readStatsByRun = new Map<string, ReadStats>()
+
+function recordRead(retakes: number, mode: 'verified' | 'unverified' | 'gl-black', note: string | null): void {
+  let info: ReturnType<typeof test.info>
+  try {
+    info = test.info()
+  } catch {
+    return
+  }
+  const key = `${info.testId}#${info.repeatEachIndex}#${info.retry}`
+  let s = readStatsByRun.get(key)
+  if (!s) {
+    s = { reads: 0, retakes: 0, maxRetakes: 0, unverified: 0, glBlack: 0, notes: [], annotation: { type: '47d-像素读数', description: '' } }
+    readStatsByRun.set(key, s)
+    info.annotations.push(s.annotation)
+  }
+  s.reads++
+  s.retakes += retakes
+  s.maxRetakes = Math.max(s.maxRetakes, retakes)
+  if (mode === 'unverified') s.unverified++
+  if (mode === 'gl-black') s.glBlack++
+  if (note && s.notes.length < 6) s.notes.push(note)
+  s.annotation.description =
+    `读 ${s.reads} 次，重拍 ${s.retakes} 次（单次最多 ${s.maxRetakes}），无法印证 ${s.unverified} 次，读回为黑 ${s.glBlack} 次` +
+    (s.notes.length > 0 ? `；${s.notes.join('；')}` : '')
+}
+
+const fmtRgb = (v: readonly number[]): string => `(${v.map((x) => x.toFixed(1)).join(',')})`
+
+/** `clip`（页面 CSS px，整数）里的合成像素：截图，与 GL 读回印证，不一致就重拍。返回通过印证（或无法印证）的那张截图。 */
+async function readVerified(page: Page, clip: Box, what: string): Promise<ReturnType<typeof decodePng>> {
+  const notes: string[] = []
+  for (let attempt = 0; ; attempt++) {
+    const before = await glMean(page, clip)
+    const png = decodePng(await page.screenshot({ clip }))
+    const mean = meanRgb(png, 0, 0, png.width, png.height)
+    if (before.kind !== 'ok') {
+      recordRead(attempt, 'unverified', attempt > 0 ? `${what} 重拍 ${attempt} 次后无法印证：${before.why}` : null)
+      return png
+    }
+    const after = await glMean(page, clip)
+    if (after.kind !== 'ok') {
+      recordRead(attempt, 'unverified', `${what} 无法印证：${after.why}`)
+      return png
+    }
+    if (before.rgb.every((v) => v < 0.5) && after.rgb.every((v) => v < 0.5)) {
+      recordRead(attempt, 'gl-black', `${what} 读回为黑，截图 ${fmtRgb(mean)}`)
+      return png
+    }
+    const consistent = mean.every((v, c) => {
+      const lo = Math.min(before.rgb[c]!, after.rgb[c]!) - SHOT_VS_GL_TOL
+      const hi = Math.max(before.rgb[c]!, after.rgb[c]!) + SHOT_VS_GL_TOL
+      return v >= lo && v <= hi
+    })
+    if (consistent) {
+      recordRead(attempt, 'verified', attempt > 0 ? `${what} 重拍 ${attempt} 次后印证：${notes.join(' → ')}` : null)
+      return png
+    }
+    notes.push(`截图 ${fmtRgb(mean)} 读回 ${fmtRgb(before.rgb)}~${fmtRgb(after.rgb)}`)
+    if (attempt >= MAX_RETAKES) {
+      recordRead(attempt, 'verified', `${what} 重拍 ${attempt} 次仍不一致`)
+      throw new Error(`${what}：截图与 GL 读回持续不一致（重拍 ${MAX_RETAKES} 次），该读数无效（47d）：${notes.join(' → ')}`)
+    }
+    await waitForNextRenderFrame(page)
+  }
+}
+
+/** 页面 (cssX, cssY) 为中心、边长 `size` 的方块的平均 RGB（读真实合成后的截图，经 GL 读回印证，见上）。 */
 export async function probeRgb(page: Page, cssX: number, cssY: number, size = 8): Promise<[number, number, number]> {
-  const shot = await page.screenshot({ clip: { x: Math.round(cssX - size / 2), y: Math.round(cssY - size / 2), width: size, height: size } })
-  const png = decodePng(shot)
+  const clip = { x: Math.round(cssX - size / 2), y: Math.round(cssY - size / 2), width: size, height: size }
+  const png = await readVerified(page, clip, `探针 (${cssX.toFixed(0)},${cssY.toFixed(0)})`)
   return meanRgb(png, 0, 0, png.width, png.height)
 }
 
@@ -377,6 +536,9 @@ export async function probeRgb(page: Page, cssX: number, cssY: number, size = 8)
  * dim、tint 都一样）。实测远端 3c3644fa 上 36b 的像素段 40 次里读偏 3 次，并入 3446bcaf 后诊断 spec 的 120 次晚读里读偏 1 次（谱面时刻 2320，不在任何精灵的生命期边界上）。
  * 原因没查明，也不在 75 号票（dim 读数踩不中平台）的范围里；这里只让「持续读偏」仍然红（连读 `maxReads` 次都不对就照常断言失败），
  * 单帧的偏差不再让整条用例红，同时把偏差留在 annotation 里，由旁支的分诊去查。
+ *
+ * 47d 之后 `probeRgb` 自己会把截图与 GL 读回对一遍、不一致就重拍；这里的按期望值重读仍然留着：它覆盖的是「读回也读成了偏色」的情形
+ * （47d 取证里读回都正常，但 75 的偏色读数没有读回对照，不能断定它同属截图通路）。
  */
 export async function probeRgbSettled(
   page: Page,
@@ -399,10 +561,10 @@ export async function probeRgbSettled(
   return { rgb, reads, deviations }
 }
 
-/** 取一块区域的整张截图并解码（模糊剖面等要读一整行时用）。 */
+/** 取一块区域的整张截图并解码（模糊剖面等要读一整行时用）；同 `probeRgb`，截图经 GL 读回印证（区域均值），不一致就重拍。 */
 export async function shotRegion(page: Page, box: Box) {
-  const shot = await page.screenshot({ clip: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } })
-  return decodePng(shot)
+  const clip = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+  return readVerified(page, clip, `区域 (${clip.x},${clip.y} ${clip.width}×${clip.height})`)
 }
 
 export function expectNear(actual: number, expected: number, tol: number, what: string): void {

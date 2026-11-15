@@ -38,7 +38,7 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
-import { buildSolidColorPng, decodePng } from './helpers/pngTools'
+import { buildSolidColorPng } from './helpers/pngTools'
 import { describeStoryboardFrame, expectNear, probeRgb, probeRgbSettled, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
 import { hideHudForPixels } from './helpers/pauseMenu'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
@@ -423,7 +423,7 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
   })
 
   // 36c：Overlay 精灵是 Pixi 精灵，位置由故事板坐标 (320,240) 经 `sbToPage` 换到页面坐标（读钩子里的 bounds 核对落点），
-  // 像素读 `page.screenshot()`。
+  // 像素读 `probeRgb`（`page.screenshot()`，47d 起经 GL 读回印证、不一致重拍）。
   const stage = await stageBox(page)
   const at = sbToPage(stage, 320, 240)
   const state = await storyboardState(page)
@@ -433,15 +433,8 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
   const b = overlaySprite!.bounds
   expectNear(b.x + b.width / 2, at.x - stage.x, 3, 'Overlay 精灵包围盒中心 x（舞台局部）')
   expectNear(b.y + b.height / 2, at.y - stage.y, 3, 'Overlay 精灵包围盒中心 y（舞台局部）')
-  const overlayShot = await page.screenshot({
-    clip: {
-      x: Math.round(at.x) - 8,
-      y: Math.round(at.y) - 8,
-      width: 16,
-      height: 16,
-    },
-  })
-  const overlayPixel = decodePng(overlayShot).getPixel(8, 8)
+  // 47d：原先直接 `page.screenshot` 取 16×16 里的一个像素；改走 `probeRgb`（中心 2×2 的均值，经 GL 读回印证）。
+  const overlayPixel = await probeRgb(page, Math.round(at.x), Math.round(at.y), 2)
   // 原色青 (0,255,255),playing 相位默认 DimLevel=0.7 → 约 (0,76,76)。若 Overlay 图层被挂回
   // playfield 之后（接线拔掉）,这片区域会读到命中圈自身的 combo 色（`DEFAULT_COMBO_COLOURS[0]`，
   // 红橙色系,R 通道明显高于 G/B）,不会是青色。
