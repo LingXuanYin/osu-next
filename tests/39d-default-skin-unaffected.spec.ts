@@ -13,7 +13,8 @@
 // 抄被测颜色管线，没必要——本文件只关心"尺寸"这一个量）。
 
 import { test, expect, type Page } from '@playwright/test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 /** 视觉验证证据——不用 `test.info().attach()`（实测通过的测试不会把附件写进 `test-results/`，
  *  云端 `scp -r test-results` 拉不回本机，见 `.tmp/39d-fix-r1.md`），直接写文件，工作树里
@@ -32,6 +33,7 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
 import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
+import { buildPng } from './helpers/pngTools'
 import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
 
 /** 与 `tests/39b-imported-skin-gameplay.spec.ts` 同一套「HSL 字符串 → RGB」/「Pixi tint 相乘」
@@ -222,32 +224,78 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
 })
 
 /**
- * 39j（验收「未导入皮肤时 taiko 内置外观与现状逐像素一致」）：玩法带（轨道条上沿 … 下沿，整行宽）里的 RGB 字节做 FNV-1a 32 位哈希。
- * 期望值是 39j 开工时的集成分支 tip（`2c107ac7`，还没有旧版鼓面 / 判定圈 / 右条 / 摇铃 / 卷轴 / kiai 光）的构建在同一局面同一暂停时刻截出来的，
- * 不是本分支算出来再抄回来的；官方布局（barHeight = 高 × 200/768，barTop = 高 × 135/480）手写，不 import 产品里的计算。
+ * 78（取代 39j 的写死哈希）：玩法带（轨道条上沿 … 下沿，整行宽，1280 × 189 像素）与入库的基线 PNG 逐像素比较，容差 T / K 见下。
+ * 官方布局（barHeight = 高 × 200/768，barTop = 高 × 135/480）手写，不 import 产品里的计算。
+ *
+ * 为什么不再比哈希：39j 写下的四个 FNV-1a 哈希是本机 `--gpu` 在 `2c107ac7` 上截的，字节级哈希随执行环境变（远端 Linux + NVIDIA 的 ANGLE GL 在 t=1500 恒得
+ * 0xac9e4961，门禁从 2026-11-11 起每次红），之后 48e / 48f / 51 R1 又有意改了内置外观，冻结在 39j 之前的值已经不是正确外观。
  */
-function playBandHash(decoded: ReturnType<typeof decodePng>, box: { left: number; top: number; width: number; height: number }): number {
+const TAIKO_BASELINE_DIR = fileURLToPath(new URL('./fixtures/39d-taiko-builtin/', import.meta.url))
+/** 基线时刻（暂停后 seek 到的谱面时刻）：1500 = kiai 空场；2450 = 两个音符逼近判定圈；4500 = 鼓卷中；7300 = 摇铃（没人打）。 */
+const TAIKO_BASELINE_TIMES = [1500, 2450, 4500, 7300] as const
+/** 逐像素容差 T：RGB 三个通道里最大的差 ≤ T 算相同。 */
+const PIXEL_TOLERANCE = 0
+/** 超过 T 的像素数上限 K。 */
+const MAX_PIXELS_OVER = 0
+/** 失败消息与日志里列出的容差阶梯：每一级给出「差 > 该级」的像素数，换环境、重截时靠它看噪声分布。 */
+const TOLERANCE_LADDER = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64] as const
+
+interface BandBox { left: number; top: number; width: number; height: number }
+interface BandPixels { width: number; height: number; getPixel: (x: number, y: number) => [number, number, number, number] }
+
+/** 整页截图里的玩法带：行 floor(barTop) … ceil(barTop + barHeight)（含两端），整行宽。 */
+function cropPlayBand(decoded: ReturnType<typeof decodePng>, box: BandBox): BandPixels {
   const barHeight = box.height * (200 / 768)
   const barTop = (box.height * 135) / 480
-  let h = 0x811c9dc5
-  for (let y = Math.floor(barTop); y <= Math.ceil(barTop + barHeight); y++) {
-    for (let x = 0; x < box.width; x++) {
-      const p = decoded.getPixel(Math.round(box.left + x), Math.round(box.top + y))
-      for (let c = 0; c < 3; c++) h = Math.imul(h ^ p[c]!, 0x01000193) >>> 0
+  const y0 = Math.floor(barTop)
+  const height = Math.ceil(barTop + barHeight) - y0 + 1
+  return { width: box.width, height, getPixel: (x, y) => decoded.getPixel(Math.round(box.left + x), Math.round(box.top + y0 + y)) }
+}
+
+interface BandDiff {
+  /** 差 > T 的像素数。 */
+  over: number
+  /** 全带里 RGB 三通道最大差的最大值。 */
+  maxDiff: number
+  /** 第一个差 > T 的像素（先行后列），带两边的 RGB。 */
+  first: { x: number; y: number; got: [number, number, number, number]; want: [number, number, number, number] } | null
+  /** 超出点的包围盒（带内坐标）；没有超出点时为 null。聚成一块的差异（某个元素有没有、位置不同）和零散的低幅噪声靠它分辨。 */
+  box: { x0: number; y0: number; x1: number; y1: number } | null
+  /** `TOLERANCE_LADDER` 每一级的「差 > 该级」像素数。 */
+  ladder: number[]
+}
+
+function diffBands(got: BandPixels, want: BandPixels, tolerance: number): BandDiff {
+  const ladder = TOLERANCE_LADDER.map(() => 0)
+  let over = 0
+  let maxDiff = 0
+  let first: BandDiff['first'] = null
+  let box: BandDiff['box'] = null
+  for (let y = 0; y < want.height; y++) {
+    for (let x = 0; x < want.width; x++) {
+      const g = got.getPixel(x, y)
+      const w = want.getPixel(x, y)
+      const d = Math.max(Math.abs(g[0] - w[0]), Math.abs(g[1] - w[1]), Math.abs(g[2] - w[2]))
+      if (d > maxDiff) maxDiff = d
+      for (let i = 0; i < TOLERANCE_LADDER.length; i++) if (d > TOLERANCE_LADDER[i]!) ladder[i]!++
+      if (d > tolerance) {
+        over++
+        if (first === null) first = { x, y, got: g, want: w }
+        box = box === null ? { x0: x, y0: y, x1: x, y1: y } : { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
+      }
     }
   }
-  return h
+  return { over, maxDiff, first, box, ladder }
 }
 
-/** 基线哈希，1280 × 720：键是暂停后 seek 到的谱面时刻。1500 = kiai 空场；2450 = 两个音符逼近判定圈；4500 = 鼓卷中；7300 = 摇铃（没人打）。 */
-const TAIKO_BUILTIN_BASELINE: Readonly<Record<number, number>> = {
-  1500: 0x48ab1b3f,
-  2450: 0xaa173bd1,
-  4500: 0xd2218268,
-  7300: 0x6e3e9bc7,
+function describeBandDiff(t: number, d: BandDiff): string {
+  const ladder = TOLERANCE_LADDER.map((l, i) => `>${l}:${d.ladder[i]}`).join(' ')
+  const first = d.first ? `，第一个超出点 (${d.first.x}, ${d.first.y}) 实得 rgb(${d.first.got.slice(0, 3)}) 基线 rgb(${d.first.want.slice(0, 3)})` : ''
+  const box = d.box ? `，超出点包围盒 x ${d.box.x0}..${d.box.x1} y ${d.box.y0}..${d.box.y1}` : ''
+  return `t=${t} ms：差 > ${PIXEL_TOLERANCE} 的像素 ${d.over} 个（上限 ${MAX_PIXELS_OVER}），最大差 ${d.maxDiff}${first}${box}；阶梯 ${ladder}`
 }
 
-test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、判定圈、鼓面、音符、鼓卷、摇铃、kiai）逐像素与 39j 改动前一致，旧版组件一个都没挂', async ({ page }) => {
+test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、判定圈、鼓面、音符、鼓卷、摇铃、kiai）与入库基线逐像素一致（带容差），旧版组件一个都没挂', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importOszAndStart(
@@ -259,12 +307,27 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
   expect(box, '基线是在 1280 × 720、舞台铺满视口的画面上截的').toMatchObject({ left: 0, top: 0, width: 1280, height: 720 })
 
   await pauseGameplay(page)
-  for (const t of Object.keys(TAIKO_BUILTIN_BASELINE).map(Number)) {
+  const recapture = process.env.OW_39D_RECAPTURE === '1'
+  const diffs: string[] = []
+  for (const t of TAIKO_BASELINE_TIMES) {
     await seekToTrackTime(page, t)
     await waitForNextRenderFrame(page)
-    const decoded = decodePng(await page.screenshot())
-    const got = playBandHash(decoded, box)
-    expect(got.toString(16), `t=${t} ms 玩法带哈希应与改动前的构建一致（0x${TAIKO_BUILTIN_BASELINE[t]!.toString(16)}），实际 0x${got.toString(16)}——内置外观被改动了`).toBe(TAIKO_BUILTIN_BASELINE[t]!.toString(16))
+    const band = cropPlayBand(decodePng(await page.screenshot()), box)
+    const file = `${TAIKO_BASELINE_DIR}baseline-${t}.png`
+    if (recapture) {
+      mkdirSync(TAIKO_BASELINE_DIR, { recursive: true })
+      writeFileSync(file, buildPng(band.width, band.height, (x, y) => band.getPixel(x, y)))
+    } else {
+      const want = decodePng(readFileSync(file))
+      expect(want, `基线 baseline-${t}.png 的尺寸应是 ${band.width} × ${band.height}`).toMatchObject({ width: band.width, height: band.height })
+      const d = diffBands(band, want, PIXEL_TOLERANCE)
+      console.log(`39d-taiko-builtin ${describeBandDiff(t, d)}`)
+      if (d.over > MAX_PIXELS_OVER) {
+        diffs.push(describeBandDiff(t, d))
+        // 失败帧存下来看形状（test-results/39d-visual/，同上面的 writeVisualPng）。
+        writeVisualPng(`taiko-builtin-${t}-got`, buildPng(band.width, band.height, (x, y) => band.getPixel(x, y)))
+      }
+    }
 
     // 结构侧：没有导入皮肤时，旧版鼓面 / 卷轴 / 摇铃的旧版读数都是空的（钩子读的是真实 Pixi 节点状态）。
     const vis = await readVis(page)
@@ -272,6 +335,7 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
     expect(vis.scroller ?? null, `t=${t} ms 没有旧版卷轴`).toBeNull()
     for (const o of vis.objects) expect(o.taikoSwell?.legacy ?? null, `t=${t} ms 内置摇铃时没有旧版摇铃读数`).toBeNull()
   }
+  expect(diffs, '内置外观被改动了：四个时刻都读完再报，每帧一条').toEqual([])
 
   expect(errors).toEqual([])
 })
