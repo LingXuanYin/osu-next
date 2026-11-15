@@ -15,6 +15,8 @@
 
 一条可能的原因（推断，未读到那次 buffer 的来源）：`tests/16d-restart-loader.spec.ts:70` 的探针把所有时长 0.17–0.19 s 的 buffer 都当成重开音效，而主菜单 logo 的 downbeat `menuLogoDownbeat` 正好 180 ms（`src/audio/ui/uiSamples.ts:102`，在 `src/screens/sharedLogo/logoHeartbeat.ts:34` 触发）。c-menu2 分支上 16d:257 多红一次（2/15，基线 0/13）可能同源。建议探针按样本身份认，不按时长认。分诊时先证这一条。
 
+c-mania2（2026-11-16）报同类：`tests/48m-results-retry-restart.spec.ts:44-53` 的探针同样按 0.17–0.19 s 数缓冲起播，`src/audio/ui/uiSamples.ts:65、66、102、114、129` 有五条 180 ms 的 UI 采样落在这个窗口里；48m-results-retry-restart:88 在 36429544 上 ×6 红 2。两处探针应一起改。
+
 ## 证据
 
 - c-set2 报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-set2.md`「回归」第 2 条。

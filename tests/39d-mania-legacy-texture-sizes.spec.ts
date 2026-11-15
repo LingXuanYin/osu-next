@@ -438,14 +438,15 @@ test('mania hold 头/尾：真实 hold note 端到端量出头/尾高度（各�
   //    `divisorTint(closestBeatDivisor(...))`）。本夹具头 4000ms、尾 5000ms，beatLength=500
   //    （`:501`，`[TimingPoints] 0,500`），两者都是 500 的整数倍 ⇒ 落在主拍 ⇒ 除数 1 ⇒
   //    `divisorTint(1) = 0xffffff`（`beatDivisorColour.ts`）——纯白即乘法恒等元，所以断言原始贴图色成立。
-  //  - alpha：`visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha`（`:401`），
-  //    `alpha = o.tailJudged ? … : o.isHolding ? 1 : 0.85`。本用例全程不发输入 ⇒ `isHolding=false`
-  //    ⇒ **alpha=0.85**（不是 1！）。渲染结果是 `0.85*贴图色 + 0.15*其下已绘制像素`。
+  //  - alpha：`visual.head.alpha = visual.body.alpha = visual.tail.alpha = alpha`（`:401`）。
+  //    写这条判据时 `alpha = o.tailJudged ? … : o.isHolding ? 1 : 0.85`，本用例全程不发输入 ⇒ alpha=0.85，
+  //    渲染结果是 `0.85*贴图色 + 0.15*其下已绘制像素`；77 之后长条判定之前恒为 1（官方长条判定前没有任何不透明度变化，
+  //    `DrawableHoldNote.cs`），领先量只会更大，下面的判据不变。
   //  - z 序（已按工作树核实，不是推断）：键条 sprite 在第 1 帧由 `ensureKeyStrips` 经
   //    `this.stage.addChild(sprite)` 加入 stage（`:256`），hold 的容器随后才由 `acquireHold` 的
   //    `this.stage.addChild(container)` 加入（`:486`）——Pixi 后加入者画在上层，所以 **hold 盖在
-  //    键条之上**，采样点处 hold 显式可见；hold 自身的 85% 不透明度再和"它下方已画的东西"混合。
-  //  - 无论下方是什么，对纯红头最坏情形是 `p[0]≈0.85*255=217`、非主导通道被 15% 底色抬到至多
+  //    键条之上**，采样点处 hold 显式可见。
+  //  - 无论下方是什么，按改前的 0.85 算对纯红头最坏情形是 `p[0]≈0.85*255=217`、非主导通道被 15% 底色抬到至多
   //    `0.15*255≈38`，领先量 ≥179；纯蓝尾、纯绿 body 同理。用"通道领先量 > 100"（远小于 179 的
   //    安全裕度，远大于任何单一底色干扰）代替绝对色值容差匹配，背景无关。
   const isHeadColour = (p: [number, number, number, number]) => p[0] > p[1] + 100 && p[0] > p[2] + 100
@@ -548,7 +549,7 @@ test('mania hold 头/尾贴图缺失时回落链 note1H→note1、note1T→note1
   const hitLineYCanvas = Math.round(box.top + gameOffsetY + HIT_LINE_FROM_TOP_LOGICAL * gameScale)
 
   // 同上一用例：头/尾/body 共用同一 tint（节拍除数白，`:402-404`+`beatDivisorColour.ts`）与同一
-  // alpha=0.85（`:401`，未持有 ⇒ isHolding=false），合成后纯红贴图主导通道最低仍领先非主导通道
+  // alpha（`:401`；改前未持有时是 0.85，77 之后判定之前恒为 1），纯红贴图主导通道最低仍领先非主导通道
   // ≥179，用 >100 的领先量判据，背景无关。
   const isNote1Colour = (p: [number, number, number, number]) => p[0] > p[1] + 100 && p[0] > p[2] + 100
 

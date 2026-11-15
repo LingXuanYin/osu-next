@@ -169,15 +169,20 @@ test('稳态：+250ms 之后数字换成 3，弹跳完回到缩放 1；根 alpha
   near(s.entry('catchComboRoot').alpha, 0.5, '4350：淡出的一半')
 })
 
-test('爆开副本：加色混合，着色 = 打到的果实的连击色（不是白色）；缩放 / alpha 读自场景图', async (t) => {
+test('爆开副本：加色混合，着色 = 刚接到的果实的颜色（不是白色）；缩放 / alpha 读自场景图', async (t) => {
   const s = await setup(t, { user: { files: digitFiles('score') } })
   for (const time of [2500, 3000, 3100, 3200]) s.frame(time)
   const root = s.comboRoot()!
   const explosionRow = root.children[0] as Container
   assert.equal(explosionRow.blendMode, 'add')
+  // 48g：玩家层没有连击色（`comboColours: null`），落到内置色板，序号 = IndexInBeatmap + 1（`PalpableCatchHitObject.cs:51`）。
+  // 第三个果实是顶层物件 2 → 序号 3 → 色表第 2 色（与同一连击组的前两个果实不同色）。原值 → 新值：48g 之前按连击组取色，三个果实都是色表第 0 色。
   const hit = s.ruleset.objectStates[2]!
-  assert.equal(explosionRow.tint, comboColourTint(hit.comboColourIndex))
-  assert.notEqual(explosionRow.tint, 0xffffff, '默认皮肤的第一个连击色不是白色，否则这条断言分不出着色接没接')
+  assert.equal(hit.indexInBeatmap, 2)
+  assert.equal(explosionRow.tint, comboColourTint(hit))
+  assert.equal(explosionRow.tint, comboColourTint({ indexInBeatmap: 2, comboIndexWithOffsets: 1 }))
+  assert.notEqual(explosionRow.tint, comboColourTint({ indexInBeatmap: 0, comboIndexWithOffsets: 1 }), '同一连击组的第一个果实是另一种颜色')
+  assert.notEqual(explosionRow.tint, 0xffffff, '默认皮肤的连击色不是白色，否则这条断言分不出着色接没接')
   // 计数器那一行是普通混合、不着色
   const counterRow = root.children[1] as Container
   assert.notEqual(counterRow.blendMode, 'add')

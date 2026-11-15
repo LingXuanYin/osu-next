@@ -374,7 +374,7 @@ for (const variant of ['full', 'fruit-only'] as const) {
         if (f.look === 'skin') {
           // 香蕉：官方固定三色（独立模型）；其余：与同一连击组里另一路径的物件同色（下面的跨路径对照）
           if (f.kind === 'banana') {
-            const accent = accentOf('banana', info.comboColourIndex, f.timeMs)
+            const accent = accentOf('banana', info.indexInBeatmap + 1, f.timeMs)
             if (!f.skinSprite || f.skinSprite.tint !== accent) bad.push(`${f.kind}@${f.timeMs} 贴图 tint 应为香蕉固定色 0x${accent.toString(16)}，实际 ${f.skinSprite ? '0x' + f.skinSprite.tint.toString(16) : 'null'}`)
           } else if (!f.skinSprite || f.skinSprite.tint === 0xffffff) bad.push(`${f.kind}@${f.timeMs} 贴图应被连击色染色（tint ≠ 白），实际 ${f.skinSprite ? '0x' + f.skinSprite.tint.toString(16) : 'null'}`)
           if (f.parts.some((p) => p.visible)) bad.push(`${f.kind}@${f.timeMs} 走贴图路径时 Argon 部件应全部隐藏`)
@@ -384,7 +384,8 @@ for (const variant of ['full', 'fruit-only'] as const) {
         }
       }
     }
-    // 跨路径对照（官方 AccentColour 在皮肤替换前后是同一个值）：t=2300 时滑条头果实（2500）与同一滑条的水滴同在下落层、同一连击组——
+    // 跨路径对照（官方 AccentColour 在皮肤替换前后是同一个值）：t=2300 时滑条头果实（2500）与同一滑条的水滴同在下落层、同一个顶层物件
+    // （48g：玩家层按 `IndexInBeatmap + 1` 取色，嵌套物件与父物件同号，所以同色）——
     // full：两者都走贴图，tint 相同；fruit-only：果实走贴图、水滴走 Argon 部件，贴图 tint = 水滴大层 tint。
     {
       const { snap } = await read(page, 2300)

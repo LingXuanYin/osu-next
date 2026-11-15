@@ -205,7 +205,7 @@ export class OsuJudgementLayer {
       if (dt < 0) continue
       // 滑条头也在这里（取头的位置）；滑条自己的判定不显示（非 Classic），滑条的 tick 与尾是 tick 类，光透明，所以滑条下面的嵌套物件不出光。
       if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(c.result)) {
-        lighting.update(c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, c.accent, c.comboIndex, hitLightingOn)
+        lighting.update(c.index, c.result, hitMs, trackTimeMs, ox + c.x * k, oy + c.y * k, c.radius / OBJECT_RADIUS, k, c.accent, c, hitLightingOn)
       }
       const legacySkin = legacy.size > 0 ? legacy.get(c.result) : undefined
       if (legacySkin !== undefined) {
@@ -252,7 +252,7 @@ export class OsuJudgementLayer {
       const dt = trackTimeMs - hitMs
       if (dt < 0) continue
       if (lighting !== null && dt < JUDGEMENT_LIGHTING_LIFETIME_MS && judgementLightingLit(s.result)) {
-        lighting.update(SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, s.accent, s.comboIndex, hitLightingOn)
+        lighting.update(SPINNER_KEY_BASE + s.index, s.result, hitMs, trackTimeMs, ox + s.x * k, oy + s.y * k, s.scale, k, s.accent, s, hitLightingOn)
       }
       const legacySkin = legacy.size > 0 ? legacy.get(s.result) : undefined
       if (legacySkin !== undefined) {

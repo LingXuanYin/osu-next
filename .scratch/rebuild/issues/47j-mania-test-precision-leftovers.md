@@ -1,6 +1,6 @@
 # 47j：mania 门禁修遗留：20h 颜色核心像素偏低、39c HitPosition 覆盖降级
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：收尾批量开票 2026-11-13，leader roster。
@@ -54,3 +54,5 @@
 - 产品判定线和 hint 图的实现
 - 20h 其它用例的容差
 - 「缺 hint 图时用 classic 默认」这条已知偏离
+
+- 2026-11-16 leader 关票：并入集成分支 `1cc900fa`。39c HitPosition 恢复像素级证据（夹具去 HitPosition ×5 红、去 hint 图 ×5 红，产品变异 m1 m2 各红）；20h 颜色容差注释换成实测（本机 ×8、远端 ×7 逐通道差 ≤ 1，容差 8 不动）；顺带修颜色用例重开局丢第一次判定（两次派发合成一次）。报告同 c-mania2.md。

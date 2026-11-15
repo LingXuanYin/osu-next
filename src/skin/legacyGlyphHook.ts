@@ -28,6 +28,8 @@ export interface LegacyGlyphReading {
   readonly glyphs: readonly { readonly textureName: string; readonly bounds: LegacyGlyphRect }[]
   /** 整行的世界包围盒；没有可见内容时为 null。 */
   readonly bounds: LegacyGlyphRect | null
+  /** 48g：整行容器的 Pixi `tint`（0xRRGGBB）。只有 catch 连击数的两行填（爆开副本着刚接到的物件的颜色，`CatchComboDisplay.cs:63`）；其余挂载点不填。 */
+  readonly tint?: number
 }
 
 export interface LegacyGlyphSnapshot {
