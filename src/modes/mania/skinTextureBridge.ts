@@ -7,24 +7,121 @@
 // （缓存的是同一份 `defaultSkin` 单例产出的 data URI 字符串结果，内容一致，只是缓存副本各自持有）。
 
 import { Texture } from 'pixi.js'
-import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 
-const cache = new Map<string, Promise<Texture>>()
-const resolved = new Map<string, Texture>()
-/** 20h 段 3：判定贴图的帧组（见 `ensureSkinFrameVisual`）。`null` = 皮肤里没有这一档的图。 */
-const frameVisualResolved = new Map<string, SkinFrameVisual | null>()
-const frameVisualPending = new Map<string, Promise<void>>()
+/** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）：单张图与判定贴图的帧组各自按逻辑名缓存。 */
+export class ManiaSkinTextures {
+  readonly skin: ComposedSkin
+  readonly #cache = new Map<string, Promise<Texture>>()
+  readonly #resolved = new Map<string, Texture>()
+  /** 20h 段 3：判定贴图的帧组（见 `ensureSkinFrameVisual`）。`null` = 皮肤里没有这一档的图。 */
+  readonly #frameResolved = new Map<string, SkinFrameVisual | null>()
+  readonly #framePending = new Map<string, Promise<void>>()
 
-// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
-// 39h 第一阶段：同时递增代数，渲染器的逐列贴图计划用它判断要不要重算。
+  constructor(skin: ComposedSkin) {
+    this.skin = skin
+  }
+
+  get(elementName: string): Promise<Texture> {
+    const cached = this.#cache.get(elementName)
+    if (cached) return cached
+
+    const url = this.skin.getTextureUrl(elementName)
+    if (!url) {
+      const failed = Promise.reject(new Error(`skinTextureBridge: default skin has no texture for "${elementName}"`))
+      this.#cache.set(elementName, failed)
+      return failed
+    }
+
+    const promise = decodeImage(url).then((img) => {
+      const texture = Texture.from(img)
+      this.#resolved.set(elementName, texture)
+      return texture
+    })
+    this.#cache.set(elementName, promise)
+    return promise
+  }
+
+  getSync(elementName: string): Texture {
+    const texture = this.#resolved.get(elementName)
+    if (!texture) {
+      throw new Error(`skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
+    }
+    return texture
+  }
+
+  tryGetSync(elementName: string): Texture | null {
+    return this.#resolved.get(elementName) ?? null
+  }
+
+  /** 催一下这组判定贴图的解码；返回它落定的 Promise（已经落定或在途的直接给那一个）。结果只写回这一套（换掉之后迟到的结果不影响在用的那一套）。 */
+  ensureFrameVisual(elementName: string): Promise<void> {
+    if (this.#frameResolved.has(elementName)) return Promise.resolve()
+    const inFlight = this.#framePending.get(elementName)
+    if (inFlight) return inFlight
+    const pending = loadSkinFrameVisual(this.skin, elementName)
+      .then(
+        (visual) => void this.#frameResolved.set(elementName, visual),
+        () => void this.#frameResolved.set(elementName, null),
+      )
+      .finally(() => this.#framePending.delete(elementName))
+    this.#framePending.set(elementName, pending)
+    return pending
+  }
+
+  tryGetFrameVisualSync(elementName: string): SkinFrameVisual | null | undefined {
+    return this.#frameResolved.get(elementName)
+  }
+
+  /** 请求过的单张图与帧组的逻辑名：换层时新的一套照单预载。 */
+  names(): { textures: string[]; frames: string[] } {
+    return { textures: [...this.#cache.keys()], frames: [...this.#frameResolved.keys(), ...this.#framePending.keys()] }
+  }
+}
+
+/** 在用的那一套。39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理：换一套新的。 */
+let live = new ManiaSkinTextures(currentSkin)
+const stagedSets = new Map<ComposedSkin, ManiaSkinTextures>()
+
+// 39h 第一阶段：皮肤一变（含 48u 换层的提交：通知在换上预载好的那一套之前）代数加一，渲染器的逐列贴图计划用它判断要不要重算。
 let generation = 0
 onSkinChanged(() => {
-  cache.clear()
-  resolved.clear()
-  frameVisualResolved.clear()
-  frameVisualPending.clear()
+  live = new ManiaSkinTextures(currentSkin)
   generation++
 })
+
+/** 48u：按某一份合成皮肤取纹理的那一套（同 osu 那份 `skinTexturesFor`）。 */
+export function skinTexturesFor(skin: ComposedSkin): ManiaSkinTextures {
+  if (skin === currentSkin || skin === live.skin) return live
+  let set = stagedSets.get(skin)
+  if (!set) {
+    set = new ManiaSkinTextures(skin)
+    stagedSets.set(skin, set)
+  }
+  return set
+}
+
+// 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份；判定贴图的帧组一并预载。
+registerSkinSwapParticipant(
+  {
+    async prepare(skin) {
+      const set = skinTexturesFor(skin)
+      const { textures, frames } = live.names()
+      await Promise.all([...textures.map((name) => set.get(name).then(noop, noop)), ...frames.map((name) => set.ensureFrameVisual(name))])
+    },
+    commit(skin) {
+      live = skinTexturesFor(skin)
+      stagedSets.delete(skin)
+    },
+    abort(skin) {
+      stagedSets.delete(skin)
+    },
+  },
+  0,
+)
+
+function noop(): void {}
 
 /** 皮肤内容代数：每次皮肤切换 +1。逐列贴图计划按它失效重算。 */
 export function skinTextureGeneration(): number {
@@ -38,7 +135,7 @@ export function hasSkinTexture(elementName: string): boolean {
 
 /** 已经解码好的纹理，否则 `null`（不抛错，与 `getSkinTextureSync` 不同）。逐列贴图用它判断"这一帧能不能用"。 */
 export function tryGetSkinTextureSync(elementName: string): Texture | null {
-  return resolved.get(elementName) ?? null
+  return live.tryGetSync(elementName)
 }
 
 /** 催一下这个元素的解码（不等结果）。调用方先用内置图顶着，下一帧 `tryGetSkinTextureSync` 就能拿到。 */
@@ -57,33 +154,13 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
 }
 
 export function getSkinTexture(elementName: string): Promise<Texture> {
-  const cached = cache.get(elementName)
-  if (cached) return cached
-
-  const url = currentSkin.getTextureUrl(elementName)
-  if (!url) {
-    const failed = Promise.reject(new Error(`skinTextureBridge: default skin has no texture for "${elementName}"`))
-    cache.set(elementName, failed)
-    return failed
-  }
-
-  const promise = decodeImage(url).then((img) => {
-    const texture = Texture.from(img)
-    resolved.set(elementName, texture)
-    return texture
-  })
-  cache.set(elementName, promise)
-  return promise
+  return live.get(elementName)
 }
 
 /** 同步取一份已确认加载完毕的纹理——只应该在调用方已经 `await` 过对应的 `getSkinTexture()` 之后
  *  调用（渲染器构造阶段预加载，渲染帧内新建可视对象时用这个同步入口）。 */
 export function getSkinTextureSync(elementName: string): Texture {
-  const texture = resolved.get(elementName)
-  if (!texture) {
-    throw new Error(`skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
-  }
-  return texture
+  return live.getSync(elementName)
 }
 
 /**
@@ -105,41 +182,27 @@ export interface SkinFrameVisual {
   readonly scale: number
 }
 
-/** 帧走 `currentSkin.getAnimationFrameUrls`（`LegacySkinExtensions.cs:92-108` 的 `-0`、`-1`… 连续探测，第一次探测不到就停）；
+/** 帧走 `getAnimationFrameUrls`（`LegacySkinExtensions.cs:92-108` 的 `-0`、`-1`… 连续探测，第一次探测不到就停）；
  *  没有帧再退到单张图（裸名）。两条都没有返回 `null`：导入的皮肤缺这一档，渲染器改用自绘文字（裁定 4）。 */
-async function loadSkinFrameVisual(elementName: string): Promise<SkinFrameVisual | null> {
-  const frameUrls = currentSkin.getAnimationFrameUrls?.(elementName) ?? []
+async function loadSkinFrameVisual(skin: ComposedSkin, elementName: string): Promise<SkinFrameVisual | null> {
+  const frameUrls = skin.getAnimationFrameUrls(elementName)
   if (frameUrls.length > 0) {
     const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => Texture.from(img))))
-    return { frames, scale: currentSkin.getTextureScale?.(`${elementName}-0`) ?? 1 }
+    return { frames, scale: skin.getTextureScale(`${elementName}-0`) ?? 1 }
   }
-  const url = currentSkin.getTextureUrl(elementName)
+  const url = skin.getTextureUrl(elementName)
   if (!url) return null
   const texture = await decodeImage(url).then((img) => Texture.from(img))
-  return { frames: [texture], scale: currentSkin.getTextureScale?.(elementName) ?? 1 }
+  return { frames: [texture], scale: skin.getTextureScale(elementName) ?? 1 }
 }
 
 /** 催一下这组判定贴图的解码（不等结果）。渲染器在皮肤配置变了的那一帧调用；之后 `tryGetSkinFrameVisualSync` 才有结果。
- *  结果只写回发起时的那一代皮肤（`onSkinChanged` 之后迟到的解码结果丢弃）。 */
+ *  结果只写回发起时在用的那一套（`onSkinChanged` 之后迟到的解码结果不影响新的那一套）。 */
 export function ensureSkinFrameVisual(elementName: string): void {
-  if (frameVisualResolved.has(elementName) || frameVisualPending.has(elementName)) return
-  const gen = generation
-  const pending = loadSkinFrameVisual(elementName)
-    .then(
-      (visual) => {
-        if (gen === generation) frameVisualResolved.set(elementName, visual)
-      },
-      () => {
-        if (gen === generation) frameVisualResolved.set(elementName, null)
-      },
-    )
-    .finally(() => {
-      if (gen === generation) frameVisualPending.delete(elementName)
-    })
-  frameVisualPending.set(elementName, pending)
+  void live.ensureFrameVisual(elementName)
 }
 
 /** 同步取一组判定贴图：`undefined` = 还没解码完（调用方先用自绘文字顶着，并催一下）；`null` = 皮肤里没有这一档的图。 */
 export function tryGetSkinFrameVisualSync(elementName: string): SkinFrameVisual | null | undefined {
-  return frameVisualResolved.get(elementName)
+  return live.tryGetFrameVisualSync(elementName)
 }

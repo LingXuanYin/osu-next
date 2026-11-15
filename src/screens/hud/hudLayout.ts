@@ -85,6 +85,16 @@ export function comboPlacement(mode: HudMode, scrollDirection: ScrollDirection):
   return scrollDirection === 'up' ? place([0.5, 1], [0.5, 0.5], [0, -200]) : place([0.5, 0], [0.5, 0.5], [0, 200])
 }
 
+/**
+ * 47x：默认 Argon 外观下游玩排行榜的位置与高度。osu / catch：`ArgonSkin.cs:118-119`（TopLeft、(36, 115)；高是组件缺省的 300，`DrawableGameplayLeaderboard.cs:58`）；
+ * mania 同值（`ManiaArgonSkinTransformer.cs:47-48`）；taiko：`TaikoArgonSkinTransformer.cs:38-43`（Anchor = Origin = BottomLeft、(36, −140)、高 140），
+ * 排行榜在 taiko 的连击（(36, −66)）之上，行数超出时在这 140 的高度里按原有规则滚动、渐隐。
+ */
+export function argonLeaderboardLayout(mode: HudMode): { placement: Placement; height: number } {
+  if (mode === 'taiko') return { placement: place([0, 1], [0, 1], [36, -140]), height: 140 }
+  return { placement: place([0, 0], [0, 0], [36, 115]), height: 300 }
+}
+
 export interface UnitRect {
   readonly x: number
   readonly y: number

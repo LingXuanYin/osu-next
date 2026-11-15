@@ -4,7 +4,8 @@
 // 与"为什么用已解码的 `HTMLImageElement` 而不是字符串 data URI"。
 
 import { Texture } from 'pixi.js'
-import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 import { greyscaleTextureFromImage } from '../../skin/legacyGreyscaleTexture.ts'
 import { legacyFontMaxDisplaySize, legacyFontOverlap, legacyFontPrefix, legacyGlyphTextureNames } from '../../skin/legacyFont.ts'
@@ -51,15 +52,6 @@ export function maxDisplaySizeFor(elementName: string): number {
   }
 }
 
-const cache = new Map<string, Promise<Texture>>()
-const resolved = new Map<string, Texture>()
-
-// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
-onSkinChanged(() => {
-  cache.clear()
-  resolved.clear()
-})
-
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -69,42 +61,109 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
   })
 }
 
-export function getSkinTexture(elementName: string): Promise<Texture> {
-  const cached = cache.get(elementName)
-  if (cached) return cached
+/** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）。 */
+export class TaikoSkinTextures {
+  readonly skin: ComposedSkin
+  readonly #cache = new Map<string, Promise<Texture>>()
+  readonly #resolved = new Map<string, Texture>()
 
-  const url = currentSkin.getTextureUrl(elementName)
-  if (!url) {
-    const failed = Promise.reject(new Error(`taiko skinTextureBridge: default skin has no texture for "${elementName}"`))
-    cache.set(elementName, failed)
-    return failed
+  constructor(skin: ComposedSkin) {
+    this.skin = skin
   }
 
-  const promise = decodeImage(url).then((img) => {
-    // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
-    const rawTexture = currentSkin.getTextureGreyscale?.(elementName) === true ? greyscaleTextureFromImage(img) : Texture.from(img)
-    // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
-    // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
-    // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
-    // 圆形贴图裁掉外圈后中心只剩纯色方形区域，肉眼看起来像直角方块——A/B 实测复现，见
-    // `.tmp/39d-fix-r2.md`。
-    const scale = getSkinTextureScale(elementName)
-    const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
-    resolved.set(elementName, texture)
+  get(elementName: string): Promise<Texture> {
+    const cached = this.#cache.get(elementName)
+    if (cached) return cached
+
+    const url = this.skin.getTextureUrl(elementName)
+    if (!url) {
+      const failed = Promise.reject(new Error(`taiko skinTextureBridge: default skin has no texture for "${elementName}"`))
+      this.#cache.set(elementName, failed)
+      return failed
+    }
+
+    const promise = decodeImage(url).then((img) => {
+      // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
+      const rawTexture = this.skin.getTextureGreyscale(elementName) ? greyscaleTextureFromImage(img) : Texture.from(img)
+      // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
+      // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
+      // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
+      // 圆形贴图裁掉外圈后中心只剩纯色方形区域，肉眼看起来像直角方块——A/B 实测复现，见
+      // `.tmp/39d-fix-r2.md`。
+      const scale = this.scale(elementName)
+      const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
+      this.#resolved.set(elementName, texture)
+      return texture
+    })
+    this.#cache.set(elementName, promise)
+    return promise
+  }
+
+  getSync(elementName: string): Texture {
+    const texture = this.#resolved.get(elementName)
+    if (!texture) {
+      throw new Error(`taiko skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
+    }
     return texture
-  })
-  cache.set(elementName, promise)
-  return promise
+  }
+
+  /** 见模块函数 `getSkinTextureScale`（问的是这一套自己的皮肤）。 */
+  scale(elementName: string): number | undefined {
+    return this.skin.getTextureScale(elementName)
+  }
+
+  names(): string[] {
+    return [...this.#cache.keys()]
+  }
+}
+
+/** 在用的那一套。39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理：换一套新的。 */
+let live = new TaikoSkinTextures(currentSkin)
+const stagedSets = new Map<ComposedSkin, TaikoSkinTextures>()
+
+onSkinChanged(() => {
+  live = new TaikoSkinTextures(currentSkin)
+})
+
+/** 48u：按某一份合成皮肤取纹理的那一套（同 osu 那份 `skinTexturesFor`）。 */
+export function skinTexturesFor(skin: ComposedSkin): TaikoSkinTextures {
+  if (skin === currentSkin || skin === live.skin) return live
+  let set = stagedSets.get(skin)
+  if (!set) {
+    set = new TaikoSkinTextures(skin)
+    stagedSets.set(skin, set)
+  }
+  return set
+}
+
+// 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份。
+registerSkinSwapParticipant(
+  {
+    async prepare(skin) {
+      const set = skinTexturesFor(skin)
+      await Promise.all(live.names().map((name) => set.get(name).then(noop, noop)))
+    },
+    commit(skin) {
+      live = skinTexturesFor(skin)
+      stagedSets.delete(skin)
+    },
+    abort(skin) {
+      stagedSets.delete(skin)
+    },
+  },
+  0,
+)
+
+function noop(): void {}
+
+export function getSkinTexture(elementName: string): Promise<Texture> {
+  return live.get(elementName)
 }
 
 /** 同步取一份已确认加载完毕的纹理——只应该在 `await getSkinTexture()` 之后调用，见
  *  `src/modes/osu/skinTextureBridge.ts` 同名函数的头注释。 */
 export function getSkinTextureSync(elementName: string): Texture {
-  const texture = resolved.get(elementName)
-  if (!texture) {
-    throw new Error(`taiko skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
-  }
-  return texture
+  return live.getSync(elementName)
 }
 
 /**
@@ -120,8 +179,8 @@ export function getSkinTextureScale(elementName: string): number | undefined {
 }
 
 /** 39j：皮肤的 `Version`（官方 `LegacySetting.Version`，没有 `skin.ini` 的 `.osk` 取最新 2.7，谱面自带层不答，D313 / D339）。没有答案时返回 undefined（官方 `null >= 2.1m` 为假）。 */
-export function getSkinVersion(): number | undefined {
-  return currentSkin.getConfig<number>('Version')
+export function getSkinVersion(skin: ComposedSkin = currentSkin): number | undefined {
+  return skin.getConfig<number>('Version')
 }
 
 /** 皮肤的分数字体（官方 `LegacyFont.Score`）：前缀、字距与 `0-9 , . % x PP ?` 的字形表（缺的记 null，只读皮肤，没有就是没有）。摇铃的剩余次数用它（`LegacySwell.cs:90`）。 */
@@ -131,12 +190,12 @@ export interface SkinScoreFont {
   readonly glyphs: Map<string, LegacyGlyphTexture | null>
 }
 
-export async function loadSkinScoreFont(): Promise<SkinScoreFont> {
-  const overlapRaw = Number.parseFloat(currentSkin.getConfig<string>('ScoreOverlap') ?? '')
-  const fonts = { scorePrefix: currentSkin.getConfig<string>('ScorePrefix'), scoreOverlap: Number.isFinite(overlapRaw) ? overlapRaw : undefined }
+export async function loadSkinScoreFont(skin: ComposedSkin = currentSkin): Promise<SkinScoreFont> {
+  const overlapRaw = Number.parseFloat(skin.getConfig<string>('ScoreOverlap') ?? '')
+  const fonts = { scorePrefix: skin.getConfig<string>('ScorePrefix'), scoreOverlap: Number.isFinite(overlapRaw) ? overlapRaw : undefined }
   const prefix = legacyFontPrefix('score', fonts)
   const overlap = legacyFontOverlap('score', fonts)
   // 分数字体的字形没有显示上限（`legacyFontMaxDisplaySize('score')` 为 undefined）。
-  const glyphs = await loadLegacyGlyphTable(currentSkin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => Texture.from(await decodeImage(url)) })
+  const glyphs = await loadLegacyGlyphTable(skin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => Texture.from(await decodeImage(url)) })
   return { prefix, overlap, glyphs }
 }

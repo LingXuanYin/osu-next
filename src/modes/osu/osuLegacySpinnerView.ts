@@ -11,8 +11,9 @@
 // 皮肤没有分数字体（score-0）时官方也由 classic 答，本仓不画 bonus 与 SPM 数字（SPM 底图照画）。
 
 import { Container, Graphics, Sprite, Texture } from 'pixi.js'
-import { getSkinTexture, getSkinTextureScale } from './skinTextureBridge.ts'
+import { skinTexturesFor, type OsuSkinTextures } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { loadLegacyFontKit, type LegacyFontKit } from '../../skin/legacyFontKit.ts'
 import { LegacyGlyphRow, type LegacyGlyphRowReading } from '../../skin/legacyGlyphRow.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
@@ -67,25 +68,26 @@ const NEW_STYLE_NAMES = ['spinner-glow', 'spinner-bottom', 'spinner-top', 'spinn
 const OLD_STYLE_NAMES = ['spinner-background', 'spinner-circle', 'spinner-metre', 'spinner-approachcircle'] as const
 const COMMON_NAMES = ['spinner-rpm', 'spinner-spin', 'spinner-clear'] as const
 
-async function tryLoadPart(name: string): Promise<LegacySpinnerPart | null> {
+async function tryLoadPart(textures: OsuSkinTextures, name: string): Promise<LegacySpinnerPart | null> {
   try {
-    const texture = await getSkinTexture(name)
-    return { texture, scaleAdjust: getSkinTextureScale(name) ?? 1 }
+    const texture = await textures.get(name)
+    return { texture, scaleAdjust: textures.scale(name) ?? 1 }
   } catch {
     return null // 皮肤链上没有这张图：官方从 classic 取，本仓不画这一层（已知偏离）
   }
 }
 
-/** 装一次：按选出的样式取各层贴图（缺的跳过）、分数字体、背景色与闪烁开关。 */
-export async function loadLegacySpinnerAssets(style: 'new' | 'old'): Promise<LegacySpinnerAssets> {
+/** 装一次：按选出的样式取各层贴图（缺的跳过）、分数字体、背景色与闪烁开关。皮肤缺省为 `currentSkin`；48u：游玩中换层时传目标开关下的快照。 */
+export async function loadLegacySpinnerAssets(style: 'new' | 'old', skin: ComposedSkin = currentSkin): Promise<LegacySpinnerAssets> {
+  const textures = skinTexturesFor(skin)
   const names = [...(style === 'new' ? NEW_STYLE_NAMES : OLD_STYLE_NAMES), ...COMMON_NAMES]
-  const loaded = await Promise.all(names.map(async (name) => [name, await tryLoadPart(name)] as const))
+  const loaded = await Promise.all(names.map(async (name) => [name, await tryLoadPart(textures, name)] as const))
   const parts = new Map<string, LegacySpinnerPart>()
   for (const [name, part] of loaded) if (part) parts.set(name, part)
-  const scoreFont = await loadLegacyFontKit(currentSkin, 'score', { loadTexture: loadImageTexture })
-  const background = currentSkin.getConfig<{ r: number; g: number; b: number }>('SpinnerBackground')
+  const scoreFont = await loadLegacyFontKit(skin, 'score', { loadTexture: loadImageTexture })
+  const background = skin.getConfig<{ r: number; g: number; b: number }>('SpinnerBackground')
   const backgroundTint = background ? (background.r << 16) | (background.g << 8) | background.b : OLD_STYLE_DEFAULT_BACKGROUND_TINT
-  return { style, parts, scoreFont, backgroundTint, blink: currentSkin.getConfig<boolean>('SpinnerNoBlink') !== true }
+  return { style, parts, scoreFont, backgroundTint, blink: skin.getConfig<boolean>('SpinnerNoBlink') !== true }
 }
 
 /** 每帧的输入。渲染器每帧往 `view.frame` 里写字段再调 `update()`（复用对象）。 */

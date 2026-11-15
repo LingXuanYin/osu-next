@@ -652,6 +652,45 @@ export class OsuCursorLayer {
     return this.particleLayer !== null
   }
 
+  /**
+   * 48u：游玩中换层时新建的光标层接着旧的那一层往下走（渲染器在同一个同步块里先建它、再调这个、再销毁旧的）。
+   * 接过来的是与皮肤无关的运行状态：按下计数与放大 / 收回、闪红、左右键、还没消化的输入、叠层盖住时的淡入淡出、回放分析的隐藏、拖尾开关的淡入淡出、边框的过渡、旋转的起点。
+   * 拖尾的片、涟漪、粒子随皮肤部件一起重来：官方光标、拖尾、涟漪、粒子各是一个 `SkinnableDrawable`（`OsuCursorContainer.cs`），换皮肤时整个重建。
+   */
+  continueFrom(prev: OsuCursorLayer): void {
+    this.lastTrackMs = prev.lastTrackMs
+    this.downCount = prev.downCount
+    this.expandPhase = prev.expandPhase
+    this.phaseStartMs = prev.phaseStartMs
+    this.contractFromScale = prev.contractFromScale
+    this.flashStartMs = prev.flashStartMs
+    this.pendingKind.push(...prev.pendingKind)
+    this.pendingMs.push(...prev.pendingMs)
+    this.pendingAction.push(...prev.pendingAction)
+    this.leftHeld = prev.leftHeld
+    this.rightHeld = prev.rightHeld
+    this.popTargetVisible = prev.popTargetVisible
+    this.popStartMs = prev.popStartMs
+    this.popFromAlpha = prev.popFromAlpha
+    this.popFromScale = prev.popFromScale
+    this.popAlpha = prev.popAlpha
+    this.popScale = prev.popScale
+    this.root.alpha = prev.root.alpha
+    this.trailTarget = prev.trailTarget
+    this.trailFadeFrom = prev.trailFadeFrom
+    this.trailFadeStartMs = prev.trailFadeStartMs
+    this.trailAlpha = prev.trailAlpha
+    this.borderStyle = prev.borderStyle
+    this.borderStartMs = prev.borderStartMs
+    this.borderFromAlpha = prev.borderFromAlpha
+    this.borderFromRatio = prev.borderFromRatio
+    this.borderAlpha = prev.borderAlpha
+    this.borderRatio = prev.borderRatio
+    this.borderTargetAlpha = prev.borderTargetAlpha
+    this.borderTargetRatio = prev.borderTargetRatio
+    this.spinStartMs = prev.spinStartMs
+  }
+
   // ---------------------------------------------------------------------------------------------
   // 按下放大
   // ---------------------------------------------------------------------------------------------

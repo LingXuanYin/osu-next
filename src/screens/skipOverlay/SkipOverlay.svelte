@@ -54,6 +54,15 @@
   }
   let { kind, startTimeMs, displayTimeMs, shown = true, enabled = true, pointerBlocked = false, onSkip }: Props = $props()
 
+  // 48k：`pointerBlocked` 在非响应式的入口（宿主主循环每帧调的 `step`、窗口级指针监听）里只读这份快照，不直接读属性。
+  // 宿主传的是表达式（`playState === 'paused' || …`），编译成属于宿主模板的 derived。游玩屏离场时（暂停 / 失败层 `transition:fade|global` 淡出 200 ms，
+  // 整个游玩屏分支停在 inert），主循环与窗口监听还在调这里，`playState` 已经变了，读属性就是读一个属于 inert effect 的脏 derived：
+  // Svelte dev 每帧报一条 derived_inert（失败 → 保存 → 观看那一下 18 条）。快照由 effect 同步，离场期间停在最后一刻的值（那时指针输入已不再有意义）。
+  let pointerBlockedNow = untrack(() => pointerBlocked)
+  $effect.pre(() => {
+    pointerBlockedNow = pointerBlocked
+  })
+
   type MutableSnapshot = { -readonly [K in keyof SkipOverlaySnapshot]: SkipOverlaySnapshot[K] }
 
   /** 创建时读一次：宿主每局换新实例（`{#key}`），本局的 `startTimeMs` / `displayTimeMs` 不会变。 */
@@ -81,7 +90,7 @@
 
   /** 宿主每帧调一次（暂停中也要）。 */
   export function step(currentTimeMs: number, nowMs: number): void {
-    const point = pointerBlocked ? null : lastPointer
+    const point = pointerBlockedNow ? null : lastPointer
     const inBand = point !== null && bandContains(point.x, point.y)
     if (inBand !== pointerInBand) {
       pointerInBand = inBand
@@ -126,7 +135,7 @@
 
   function onWindowPointerMove(e: PointerEvent): void {
     rememberPointer(e)
-    if (pointerBlocked) return
+    if (pointerBlockedNow) return
     model.pointerMove(e.buttons !== 0, performance.now())
     sync()
   }
@@ -146,7 +155,7 @@
   }
 
   function onBandPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || pointerBlocked || pressPointerId !== null) return
+    if (e.button !== 0 || pointerBlockedNow || pressPointerId !== null) return
     rememberPointer(e)
     if (!model.pointerDown(performance.now())) return
     sync()

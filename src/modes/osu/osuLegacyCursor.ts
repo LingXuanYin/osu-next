@@ -10,6 +10,7 @@
 // 没有哪一层有 `cursor` / `cursortrail` 时对应字段为 null，光标层画内置（Argon）光标 / 拖尾（官方此时落到默认皮肤的那一支，本仓的默认皮肤是 Argon，Q38）。
 
 import { currentSkin } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
 import type { RgbColour } from '../../skin/types.ts'
@@ -64,10 +65,10 @@ async function loadFrameOf(layer: LegacySkinLayer, name: string): Promise<Legacy
   return { texture: await loadImageTexture(url), scale: layer.getTextureScale(name) ?? 1 }
 }
 
-/** 按当前皮肤链（谱面层、玩家层）把光标与拖尾的旧版部件与行为开关解出来。渲染器构造时 `await` 一次。 */
-export async function loadLegacyCursorSkin(): Promise<LegacyCursorSkins> {
-  const expand = currentSkin.getConfig<boolean>('CursorExpand') ?? true
-  const layers = currentSkin.legacyLayers()
+/** 按皮肤链（谱面层、玩家层）把光标与拖尾的旧版部件与行为开关解出来。渲染器构造时按 `currentSkin` `await` 一次；48u：游玩中换层时按目标开关下的快照再解一份。 */
+export async function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Promise<LegacyCursorSkins> {
+  const expand = skin.getConfig<boolean>('CursorExpand') ?? true
+  const layers = skin.legacyLayers()
   const cursorLayer = layers.find((l) => l.getTextureUrl('cursor') !== null)
   const trailLayer = layers.find((l) => l.getTextureUrl('cursortrail') !== null)
   let cursor: LegacyCursorSkin | null = null
@@ -99,7 +100,7 @@ export async function loadLegacyCursorSkin(): Promise<LegacyCursorSkins> {
   if (particleLayer !== undefined) {
     particles = {
       texture: (await loadFrameOf(particleLayer, 'star2'))!,
-      colour: currentSkin.getConfig<RgbColour>('StarBreakAdditive') ?? STAR_BREAK_ADDITIVE_DEFAULT,
+      colour: skin.getConfig<RgbColour>('StarBreakAdditive') ?? STAR_BREAK_ADDITIVE_DEFAULT,
     }
   }
   return { expand, cursor, trail, ripple, particles }

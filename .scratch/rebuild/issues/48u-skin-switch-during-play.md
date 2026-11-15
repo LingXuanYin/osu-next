@@ -1,6 +1,6 @@
 # 48u：游玩屏挂着时改谱面皮肤 / 谱面颜色挂起到下一局，官方即时生效
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：皮肤
 **来源**：（16e）游玩屏挂着时改谱面皮肤 / 谱面颜色挂起到下一局（currentSkin pendingSwitches），官方 BeatmapSkinProvidingContainer.cs:44-46 即时 TriggerSourceChanged——要即时生效需纹理桥支持游玩中换层预载；…；收尾批量开票 2026-11-13，leader roster
@@ -61,3 +61,15 @@
 - 游玩中切换玩家皮肤（皮肤键、启动时的恢复结果）仍挂起到离开游玩屏。
 - 「谱面打击音」开关。
 - 开关控件的界面。
+
+- 2026-11-16 leader 关票：并入集成分支 `16cbf132`。两个开关在游玩屏挂着时不再挂起：新的合成皮肤先预载，预载完成后贴图与颜色在同一次通知里整体切换。四个模式的纹理桥都能在游玩中换层，各模式渲染器的旧版部件计划可以重建。
+
+  先红：`currentSkin.liveSwitch` 5 条、四个模式 `skinTextureBridge.liveSwap` 各 1 条，改前全红；e2e `48u-skin-switch-during-play.spec.ts` 3 条，在只带这份 spec 的 `5eaf2530` 上远端 3/3 红。
+
+  改后：本机 --gpu 3/3，关开关后整帧换色 osu 用 2 帧（55 ms）、catch 用 2 帧（52 ms）；远端 48u + 16e 20/20。16e 的单测按新语义改写：开关经换层落定才生效，只通知一次。
+
+  视觉三轮已看图；impeccable `detect --json` 为 `[]`。
+
+  已知限制：mania 有些贴图名要到渲染中途才第一次请求，换层时还没请求过的元素，在它换层后第一次出现的头一两帧画内置图。
+
+  范围外发现：HUD 不跟着换层，开 107（官方语义下属于 48u 的「皮肤化元素」，但验收条款没有列 HUD，当时 HUD 目录归 c-play4）；故事板同名精灵 MIME 问题，开 108；`39j:214`、`39j:474`、`39d:250` 在基点 `afd5bcd7` 上远端就红，留给全量回归分类。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-skin3.md`。

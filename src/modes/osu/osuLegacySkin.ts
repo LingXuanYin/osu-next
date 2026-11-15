@@ -9,6 +9,7 @@
 
 import type { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 import { loadImageTexture } from '../../skin/loadImageTexture.ts'
@@ -163,11 +164,11 @@ async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJud
 }
 
 /**
- * 按当前皮肤链（谱面层、玩家层）把打击反馈用到的旧版部件全部解出来。没有导入皮肤时返回的各字段都是空的（`judgements` 空表、跟随点与跟随圈为 null）。
- * 渲染器构造时 `await` 一次；皮肤中途换了不影响已经构造的渲染器（同命中圈走哪条皮肤路径在构造时定下）。
+ * 按皮肤链（谱面层、玩家层）把打击反馈用到的旧版部件全部解出来。没有导入皮肤时返回的各字段都是空的（`judgements` 空表、跟随点与跟随圈为 null）。
+ * 渲染器构造时按 `currentSkin` `await` 一次；48u：游玩中改「谱面皮肤」「谱面颜色」时按目标开关下的快照（`ComposedSkin.snapshot`）再解一份，渲染器换层时整份换上。
  */
-export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
-  const layers = currentSkin.legacyLayers()
+export async function loadLegacyFeedbackSkin(skin: ComposedSkin = currentSkin): Promise<LegacyFeedbackSkin> {
+  const layers = skin.legacyLayers()
   if (layers.length === 0) return NO_LEGACY_FEEDBACK_SKIN
   const views = layers.map(legacyLayerView)
   const judgements = new Map<HitResult, LegacyJudgementSkin>()
@@ -184,14 +185,14 @@ export async function loadLegacyFeedbackSkin(): Promise<LegacyFeedbackSkin> {
     loadLighting(layers),
   ])
   return {
-    version: currentSkin.getConfig<number>('Version'),
+    version: skin.getConfig<number>('Version'),
     followPoint,
     followCircle,
     judgements,
-    overlayAboveNumber: currentSkin.getConfig<boolean>('HitCircleOverlayAboveNumber') ?? true,
+    overlayAboveNumber: skin.getConfig<boolean>('HitCircleOverlayAboveNumber') ?? true,
     sliderBall,
-    sliderBorder: currentSkin.getConfig<RgbColour>('SliderBorder') ?? { r: 255, g: 255, b: 255 },
-    sliderTrackOverride: currentSkin.getConfig<RgbColour>('SliderTrackOverride') ?? null,
+    sliderBorder: skin.getConfig<RgbColour>('SliderBorder') ?? { r: 255, g: 255, b: 255 },
+    sliderTrackOverride: skin.getConfig<RgbColour>('SliderTrackOverride') ?? null,
     lighting,
   }
 }

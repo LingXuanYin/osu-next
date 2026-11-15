@@ -12,8 +12,9 @@
 import { AlphaFilter, Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale } from './skinTextureBridge.ts'
+import { getSkinTextureSync, getSkinTextureScale, skinTexturesFor, type OsuSkinTextures } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import type { RgbColour } from '../../skin/types.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
@@ -210,12 +211,64 @@ function legacyCircleElementSize(elementName: string, sprite: Sprite, radius: nu
  *  用 `getSkinTexture()` 的必得路径会在解析不到时抛错，这里包一层 try/catch，解析不到就返回
  *  `null`（不是编码错误，是官方"这张图不存在，回落 hitcircle"的正常路径）。跟
  *  `TaikoPlayfieldRenderer.ts` 的同名函数是同一个模式，独立复制一份。 */
-async function tryLoadOptionalTexture(elementName: string): Promise<Texture | null> {
+async function tryLoadOptionalTexture(textures: OsuSkinTextures, elementName: string): Promise<Texture | null> {
   try {
-    return await getSkinTexture(elementName)
+    return await textures.get(elementName)
   } catch {
     return null
   }
+}
+
+/** 渲染帧里同步取的皮肤纹理：开局（`create`）与游玩中换层（`prepareSkinSwap`）都先把它们全部解码好。 */
+function requiredTextureNames(): string[] {
+  return [
+    'hitcircle',
+    'hitcircleoverlay',
+    'approachcircle',
+    'sliderball',
+    'sliderfollowcircle',
+    'reversearrow',
+    'followpoint',
+    // 17b S2b：内置那一路（Argon）的分层纹理、跟随圈、判定的环与圆点。
+    ...ARGON_TEXTURE_NAMES,
+    // 17c：光标、拖尾、涟漪的内置纹理。
+    ...CURSOR_TEXTURE_NAMES,
+    // 17b S2b-F1：边框的厚度档（第 0 档已在上面）。
+    ...BORDER_BANK_NAMES.slice(1),
+    ...BORDER_FADE_BANK_NAMES.slice(1),
+  ]
+}
+
+/** 按皮肤链装好的旧版部件与可选贴图（见 `loadOsuSkinParts`）。 */
+interface OsuSkinParts {
+  readonly optionalTextures: Map<string, Texture | null>
+  readonly hitCircleFont: LegacyFontKit | null
+  readonly legacySpinner: LegacySpinnerAssets | null
+  readonly legacy: LegacyFeedbackSkin
+  readonly legacyCursor: LegacyCursorSkins
+}
+
+/** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）把渲染器的皮肤部件全部装好：必需纹理解码、可选贴图、命中圈数字字体、旧版转盘、旧版反馈部件、旧版光标。 */
+async function loadOsuSkinParts(skin: ComposedSkin): Promise<OsuSkinParts> {
+  const textures = skinTexturesFor(skin)
+  await Promise.all(requiredTextureNames().map((name) => textures.get(name)))
+  const optionalNames = ['sliderstartcircle', 'sliderstartcircleoverlay', 'sliderendcircle', 'sliderendcircleoverlay']
+  const optionalTextures = new Map<string, Texture | null>()
+  await Promise.all(
+    optionalNames.map(async (name) => {
+      optionalTextures.set(name, await tryLoadOptionalTexture(textures, name))
+    }),
+  )
+  // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
+  const hitCircleFont = await loadLegacyFontKit(skin, 'hitCircle', { loadTexture: loadImageTexture })
+  // 39f：转盘按官方选新式 / 旧式（`OsuLegacySkinTransformer.cs:267-275`，逐层判 `spinner-background` / `spinner-top`）；两张都没有时画内置转盘。
+  const spinnerStyle = legacySpinnerKindOfSkin(skin)
+  const legacySpinner = spinnerStyle === null ? null : await loadLegacySpinnerAssets(spinnerStyle, skin)
+  // 39m：旧版判定贴图、跟随点帧、跟随圈帧、`Version`（逐层取第一个答的，没带的部件为空，画内置外观）。
+  const legacy = await loadLegacyFeedbackSkin(skin)
+  // 39g：旧版光标、拖尾（`cursor` / `cursormiddle` / `cursortrail`）与 `CursorExpand` / `CursorRotate` / `CursorCentre` / `CursorTrailRotate`。
+  const legacyCursor = await loadLegacyCursorSkin(skin)
+  return { optionalTextures, hitCircleFont, legacySpinner, legacy, legacyCursor }
 }
 
 /** 圆（含滑条头）的两种可视对象：`legacy` = 导入皮肤那一路（`hitcircle` 贴图存在于导入皮肤里，行为同 17b 之前）；`argon` = 内置那一路（17b S2b，Argon 分层）。
@@ -376,8 +429,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly stage: Container
   /** 17b S2a：所有 Pixi 节点经这一个工厂建（按种类计数，供 `__owOsuFeedbackStats` 钩子与节点单测用）。 */
   private readonly nodes = new OsuNodeFactory()
-  /** 17c：光标层（游玩区边框、光标、拖尾、涟漪）。边框在舞台最底，光标容器在判定层与 FL 之间。 */
-  private readonly cursorLayer: OsuCursorLayer
+  /** 17c：光标层（游玩区边框、光标、拖尾、涟漪）。边框在舞台最底，光标容器在判定层与 FL 之间。48u：游玩中换层时整个重建（`applySkinParts`）。 */
+  private cursorLayer: OsuCursorLayer
+  /** 判定层与光标层的构造选项（单测注入），48u 换层重建两层时沿用。 */
+  private readonly feedback: OsuFeedbackOptions | undefined
   /** 17c：光标层每帧读的设置，复用同一个对象（`render()` 开头改写）。 */
   private readonly cursorSettings: OsuCursorSettings = { trail: true, ripple: false, borderStyle: 'none', cursorSize: 1, autoCursorSize: false }
   /** 25d：回放分析叠层。只有观看（回放 / autoplay）时 `setReplayAnalysis()` 才建它；实况里恒为 null，叠层的节点与钩子都不存在。 */
@@ -393,13 +448,13 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
    *  Argon 判定的环爆在 `judgementLayer`（物件层之下），文字与圆点代理到 `judgementAboveHitObjectLayer`（物件层之上）。 */
   private readonly judgementBelow: Container
   private readonly judgementAbove: Container
-  private readonly judgement: OsuJudgementLayer
+  private judgement: OsuJudgementLayer
   /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly objectsLayer: Container
-  /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。 */
-  private readonly optionalTextures: Map<string, Texture | null>
+  /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。48u：游玩中换层时整份替换。 */
+  private optionalTextures: Map<string, Texture | null>
   /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
-  private readonly hitCircleFont: LegacyFontKit | null
+  private hitCircleFont: LegacyFontKit | null
   /** 圆的池：导入皮肤那一路（legacy）与内置那一路（argon）各一个，取出时按当时的皮肤选。 */
   private readonly freePool: LegacyCircleVisual[] = []
   private readonly argonFreePool: ArgonCircleVisual[] = []
@@ -408,8 +463,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private frameKiaiAlpha = 0
   /** 39m：本帧旧版 kiai 闪的 alpha（`LegacyKiaiFlashingDrawable`：拍点瞬时 0.3，OutSine 淡出；所有旧版圈共用）。 */
   private frameLegacyKiaiAlpha = 0
-  /** 39m：导入皮肤解出来的旧版反馈部件（判定贴图、跟随点帧、跟随圈帧、`Version`）；构造时装一次，没有导入皮肤时为空。 */
-  private readonly legacy: LegacyFeedbackSkin
+  /** 39m：导入皮肤解出来的旧版反馈部件（判定贴图、跟随点帧、跟随圈帧、`Version`）；构造时装一次，没有导入皮肤时为空。48u：游玩中换层时整份替换。 */
+  private legacy: LegacyFeedbackSkin
   /** 39m：旧版命中圈命中后各层状态的逐帧复用输出。 */
   private readonly legacyHit: LegacyHitCircleState = { bodyAlpha: 1, bodyScale: 1, numberAlpha: 1, numberScale: 1 }
   /** 17b S2b-F1：命中圈各层状态与边框颜色的逐帧复用输出（`write*` 写进去，不建新对象）。 */
@@ -489,8 +544,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly removeLegacyGlyphHook: () => void
   /** 17f：内置转盘的颜色（设计令牌），构造时读一次。 */
   private readonly spinnerColours: ArgonSpinnerColours
-  /** 39f：导入皮肤的旧版转盘（新式 / 旧式）用到的贴图与开关，`create()` 里按皮肤链装一次；两张主图（top / background）都没有时为 null，画内置转盘。 */
-  private readonly legacySpinner: LegacySpinnerAssets | null
+  /** 39f：导入皮肤的旧版转盘（新式 / 旧式）用到的贴图与开关，`create()` 里按皮肤链装一次；两张主图（top / background）都没有时为 null，画内置转盘。48u：游玩中换层时整份替换。 */
+  private legacySpinner: LegacySpinnerAssets | null
 
   private constructor(
     stage: Container,
@@ -506,6 +561,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   ) {
     this.stage = stage
     this.legacy = legacy
+    this.feedback = feedback
     this.transform = createOsuPlayfieldTransform(initialWidth, initialHeight)
     this.optionalTextures = optionalTextures
     this.hitCircleFont = hitCircleFont
@@ -549,41 +605,40 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须
    *  await 这一步，不在渲染帧里现加载纹理。 */
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions, feedback?: OsuFeedbackOptions): Promise<OsuPlayfieldRenderer> {
-    await Promise.all([
+    const [, parts] = await Promise.all([
       // 46d 2b（D249）：命中圈数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。39e：连击内序号不回绕，会出现多位数，含 0。
       loadCanvasTextFonts('0123456789'),
-      getSkinTexture('hitcircle'),
-      getSkinTexture('hitcircleoverlay'),
-      getSkinTexture('approachcircle'),
-      getSkinTexture('sliderball'),
-      getSkinTexture('sliderfollowcircle'),
-      getSkinTexture('reversearrow'),
-      getSkinTexture('followpoint'),
-      // 17b S2b：内置那一路（Argon）的分层纹理、跟随圈、判定的环与圆点。
-      ...ARGON_TEXTURE_NAMES.map((name) => getSkinTexture(name)),
-      // 17c：光标、拖尾、涟漪的内置纹理。
-      ...CURSOR_TEXTURE_NAMES.map((name) => getSkinTexture(name)),
-      // 17b S2b-F1：边框的厚度档（第 0 档已在上面）。
-      ...BORDER_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
-      ...BORDER_FADE_BANK_NAMES.slice(1).map((name) => getSkinTexture(name)),
+      loadOsuSkinParts(currentSkin),
     ])
-    const optionalNames = ['sliderstartcircle', 'sliderstartcircleoverlay', 'sliderendcircle', 'sliderendcircleoverlay']
-    const optionalTextures = new Map<string, Texture | null>()
-    await Promise.all(
-      optionalNames.map(async (name) => {
-        optionalTextures.set(name, await tryLoadOptionalTexture(name))
-      }),
-    )
-    // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
-    const hitCircleFont = await loadLegacyFontKit(currentSkin, 'hitCircle', { loadTexture: loadImageTexture })
-    // 39f：转盘按官方选新式 / 旧式（`OsuLegacySkinTransformer.cs:267-275`，逐层判 `spinner-background` / `spinner-top`）；两张都没有时画内置转盘。
-    const spinnerStyle = legacySpinnerKindOfSkin(currentSkin)
-    const legacySpinner = spinnerStyle === null ? null : await loadLegacySpinnerAssets(spinnerStyle)
-    // 39m：旧版判定贴图、跟随点帧、跟随圈帧、`Version`（逐层取第一个答的，没带的部件为空，画内置外观）。
-    const legacy = await loadLegacyFeedbackSkin()
-    // 39g：旧版光标、拖尾（`cursor` / `cursormiddle` / `cursortrail`）与 `CursorExpand` / `CursorRotate` / `CursorCentre` / `CursorTrailRotate`。
-    const legacyCursor = await loadLegacyCursorSkin()
-    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, optionalTextures, hitCircleFont, legacySpinner, legacy, legacyCursor, options?.visibility, feedback)
+    return new OsuPlayfieldRenderer(stage, initialWidth, initialHeight, parts.optionalTextures, parts.hitCircleFont, parts.legacySpinner, parts.legacy, parts.legacyCursor, options?.visibility, feedback)
+  }
+
+  /**
+   * 48u：游玩中改「谱面皮肤」「谱面颜色」（`ModeRenderer.prepareSkinSwap`）。按目标开关下的快照装好一整份皮肤部件，返回的函数在换层提交的那个同步块里换上：
+   * 部件字段整份替换；池里与在场的物件可视对象全部收掉（它们的贴图与连击色是取出时写的，下一帧按新皮肤重新取出）；判定层与光标层按新部件重建，
+   * 光标层接着旧的运行状态（`OsuCursorLayer.continueFrom`）。物件状态全部来自 ruleset 与游玩时间，所以重新取出的可视对象与换层前同一帧位置、透明度一致。
+   */
+  async prepareSkinSwap(skin: ComposedSkin): Promise<() => void> {
+    const parts = await loadOsuSkinParts(skin)
+    return () => this.applySkinParts(parts)
+  }
+
+  private applySkinParts(parts: OsuSkinParts): void {
+    this.releaseObjectVisuals()
+    this.optionalTextures = parts.optionalTextures
+    this.hitCircleFont = parts.hitCircleFont
+    this.legacySpinner = parts.legacySpinner
+    this.legacy = parts.legacy
+    this.judgement.dispose()
+    this.judgement = new OsuJudgementLayer(this.nodes, this.judgementBelow, this.judgementAbove, { ...this.feedback?.judgement, legacy: parts.legacy })
+    // 光标层的两个节点（边框在舞台最底、光标容器在判定层与 FL 之间）插在旧节点原来的位置上，再销毁旧的。
+    const prev = this.cursorLayer
+    const next = new OsuCursorLayer(this.nodes, { ...this.feedback?.cursor, legacy: parts.legacyCursor })
+    this.stage.addChildAt(next.border, this.stage.getChildIndex(prev.border))
+    this.stage.addChildAt(next.root, this.stage.getChildIndex(prev.root))
+    next.continueFrom(prev)
+    prev.dispose()
+    this.cursorLayer = next
   }
 
   /** 画布尺寸变化时调用——重新构造 `PlayfieldTransform`（唯一换算点，见该文件头注释），
@@ -2221,9 +2276,32 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
   }
 
-  /** 全部销毁：正在显示的先并入池，再排空整个池——排空条件是"池里还有东西"（`pool.length`），
-   *  不是固定次数（`acquire()` 在池空时会静默新建，用固定次数排空会变成边排空边造）。 */
+  /** 全部销毁：物件可视对象先全部收掉（`releaseObjectVisuals`），再销毁判定层、钩子、光标层与各层容器。 */
   dispose(): void {
+    this.releaseObjectVisuals()
+
+    // 17b S2b：判定层的节点（文字、环、圆点）先销毁，再销毁它们所在的容器。
+    this.judgement.dispose()
+
+    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
+    this.removeVisibilityHook()
+    this.removeFailDropHook()
+    this.removeFeedbackStatsHook()
+    this.removeFeedbackHook()
+    this.removeLegacyGlyphHook()
+    this.flField?.dispose()
+    this.replayAnalysis?.dispose()
+    this.replayAnalysis = null
+    this.cursorLayer.dispose()
+    this.followLayer.destroy({ children: false })
+    this.judgementBelow.destroy({ children: false })
+    this.objectsLayer.destroy({ children: false })
+    this.judgementAbove.destroy({ children: false })
+  }
+
+  /** 物件可视对象（圆、滑条、转盘、跟随点）全部收掉：正在显示的先并入池，再排空整个池——排空条件是"池里还有东西"（`pool.length`），
+   *  不是固定次数（`acquire()` 在池空时会静默新建，用固定次数排空会变成边排空边造）。`dispose` 与 48u 换层（`applySkinParts`：贴图与连击色是取出时写的）共用。 */
+  private releaseObjectVisuals(): void {
     for (const visual of this.assigned.values()) this.release(visual)
     this.assigned.clear()
 
@@ -2235,6 +2313,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.shakeBox.destroy({ children: false })
       visual.body.destroy()
       visual.overlay.destroy()
+      visual.flash.destroy()
       visual.approach.destroy()
       visual.number.destroy()
       visual.glyphRow?.destroy() // 只销毁字形精灵，不销毁共享的字形纹理
@@ -2273,6 +2352,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       for (const slot of visual.arrows) slot.destroy()
       visual.tail.destroy()
       visual.tailOverlay.destroy()
+      visual.tailFlash.destroy()
       // 21e 1b-A2：孩子都已单独销毁（从容器上摘下），再销毁逐物件容器本身（先子后父）。
       visual.bodyShake.destroy({ children: false })
       visual.partsShake.destroy({ children: false })
@@ -2294,24 +2374,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     for (const sprite of this.followAssigned.values()) this.releaseFollow(sprite)
     this.followAssigned.clear()
     while (this.followFreePool.length > 0) this.followFreePool.pop()!.destroy()
-
-    // 17b S2b：判定层的节点（文字、环、圆点）先销毁，再销毁它们所在的容器。
-    this.judgement.dispose()
-
-    // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。
-    this.removeVisibilityHook()
-    this.removeFailDropHook()
-    this.removeFeedbackStatsHook()
-    this.removeFeedbackHook()
-    this.removeLegacyGlyphHook()
-    this.flField?.dispose()
-    this.replayAnalysis?.dispose()
-    this.replayAnalysis = null
-    this.cursorLayer.dispose()
-    this.followLayer.destroy({ children: false })
-    this.judgementBelow.destroy({ children: false })
-    this.objectsLayer.destroy({ children: false })
-    this.judgementAbove.destroy({ children: false })
   }
 
   /** 22h-2 测试钩子 `window.__owVisibility()` 的读数（见 `visibilityHook.ts`）：真实 Pixi 状态，调用时才分配。 */

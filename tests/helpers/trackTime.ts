@@ -346,6 +346,10 @@ function initScriptSource(): string {
       } else if (this.buffer === mainTrackBuffer) {
         // 同一条主音轨的 source 被重新 start()（seek / 恢复 / 变速重锚都会走到这里）——
         // 重新起锚而不是只计数：这就是本轮收口要解决的问题本身，见 initScriptSource 头注释。
+        // 49f：同一游玩会话里重开复用解码后的 buffer（src/audio/playTrackCache.ts），重开后的新一局起播的就是这同一个 buffer——
+        // 带重开标记的过渡屏在这里就算兑现了，不留到之后的跨局边界上把「忘记重置」放过去。
+        // 注意：本段处在 initScriptSource() 的模板字符串里，注释内不得出现反引号。
+        restartBoundaryPending = false;
         armMainTrackCapture(this, when, offset);
       } else if (mainSourceStopped) {
         // 第 3 次终态核实（opus，2026-09-23）K1：当前追踪的主音轨已经被 stop() 过（真正的跨局

@@ -29,19 +29,8 @@
 //    @2x 折算，只是不需要 `getSkinCatcherVisual` 那套帧序列探测。
 
 import { Texture } from 'pixi.js'
-import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
-
-const cache = new Map<string, Promise<Texture>>()
-const resolved = new Map<string, Texture>()
-/** 接盘专用：`elementName` → 该元素当前的可用帧 + 命中的 `@2x` 缩放，见 `getSkinCatcherVisual`。 */
-const catcherVisualCache = new Map<string, Promise<CatcherVisual | null>>()
-
-// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
-onSkinChanged(() => {
-  cache.clear()
-  resolved.clear()
-  catcherVisualCache.clear()
-})
+import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -52,34 +41,128 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
   })
 }
 
-export function getSkinTexture(elementName: string): Promise<Texture> {
-  const cached = cache.get(elementName)
-  if (cached) return cached
+/** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）：果实等单张图与接盘的帧组各自按逻辑名缓存。 */
+export class CatchSkinTextures {
+  readonly skin: ComposedSkin
+  readonly #cache = new Map<string, Promise<Texture>>()
+  readonly #resolved = new Map<string, Texture>()
+  /** 接盘专用：`elementName` → 该元素的可用帧 + 命中的 `@2x` 缩放，见 `getSkinCatcherVisual`。 */
+  readonly #catcherVisuals = new Map<string, Promise<CatcherVisual | null>>()
 
-  const url = currentSkin.getTextureUrl(elementName)
-  if (!url) {
-    const failed = Promise.reject(new Error(`catch skinTextureBridge: default skin has no texture for "${elementName}"`))
-    cache.set(elementName, failed)
-    return failed
+  constructor(skin: ComposedSkin) {
+    this.skin = skin
   }
 
-  const promise = decodeImage(url).then((img) => {
-    const texture = Texture.from(img)
-    resolved.set(elementName, texture)
+  get(elementName: string): Promise<Texture> {
+    const cached = this.#cache.get(elementName)
+    if (cached) return cached
+
+    const url = this.skin.getTextureUrl(elementName)
+    if (!url) {
+      const failed = Promise.reject(new Error(`catch skinTextureBridge: default skin has no texture for "${elementName}"`))
+      this.#cache.set(elementName, failed)
+      return failed
+    }
+
+    const promise = decodeImage(url).then((img) => {
+      const texture = Texture.from(img)
+      this.#resolved.set(elementName, texture)
+      return texture
+    })
+    this.#cache.set(elementName, promise)
+    return promise
+  }
+
+  getSync(elementName: string): Texture {
+    const texture = this.#resolved.get(elementName)
+    if (!texture) {
+      throw new Error(`catch skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
+    }
     return texture
-  })
-  cache.set(elementName, promise)
-  return promise
+  }
+
+  /** 见模块函数 `getSkinTextureScale`（问的是这一套自己的皮肤）。 */
+  scale(elementName: string): number {
+    return this.skin.getTextureScale(elementName) ?? 1
+  }
+
+  /** 见模块函数 `getSkinCatcherVisual`。 */
+  catcherVisual(elementName: string): Promise<CatcherVisual | null> {
+    const cached = this.#catcherVisuals.get(elementName)
+    if (cached) return cached
+
+    const promise = (async (): Promise<CatcherVisual | null> => {
+      const frameUrls = this.skin.getAnimationFrameUrls(elementName)
+      if (frameUrls.length > 0) {
+        const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => Texture.from(img))))
+        const scale = this.skin.getTextureScale(`${elementName}-0`) ?? 1
+        return { frames, scale }
+      }
+      try {
+        const texture = await this.get(elementName)
+        return { frames: [texture], scale: this.scale(elementName) }
+      } catch {
+        return null
+      }
+    })()
+    this.#catcherVisuals.set(elementName, promise)
+    return promise
+  }
+
+  /** 请求过的单张图与接盘的逻辑名：换层时新的一套照单预载。 */
+  names(): { textures: string[]; catchers: string[] } {
+    return { textures: [...this.#cache.keys()], catchers: [...this.#catcherVisuals.keys()] }
+  }
+}
+
+/** 在用的那一套。39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理：换一套新的。 */
+let live = new CatchSkinTextures(currentSkin)
+const stagedSets = new Map<ComposedSkin, CatchSkinTextures>()
+
+onSkinChanged(() => {
+  live = new CatchSkinTextures(currentSkin)
+})
+
+/** 48u：按某一份合成皮肤取纹理的那一套（同 osu 那份 `skinTexturesFor`）。 */
+export function skinTexturesFor(skin: ComposedSkin): CatchSkinTextures {
+  if (skin === currentSkin || skin === live.skin) return live
+  let set = stagedSets.get(skin)
+  if (!set) {
+    set = new CatchSkinTextures(skin)
+    stagedSets.set(skin, set)
+  }
+  return set
+}
+
+// 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份。
+registerSkinSwapParticipant(
+  {
+    async prepare(skin) {
+      const set = skinTexturesFor(skin)
+      const { textures, catchers } = live.names()
+      await Promise.all([...textures.map((name) => set.get(name).then(noop, noop)), ...catchers.map((name) => set.catcherVisual(name).then(noop, noop))])
+    },
+    commit(skin) {
+      live = skinTexturesFor(skin)
+      stagedSets.delete(skin)
+    },
+    abort(skin) {
+      stagedSets.delete(skin)
+    },
+  },
+  0,
+)
+
+function noop(): void {}
+
+export function getSkinTexture(elementName: string): Promise<Texture> {
+  return live.get(elementName)
 }
 
 /** 同步取一份已确认加载完毕的纹理——只应该在 `await getSkinTexture()` 之后调用，见
  *  `src/modes/osu/skinTextureBridge.ts` 同名函数的头注释。 */
 export function getSkinTextureSync(elementName: string): Texture {
-  const texture = resolved.get(elementName)
-  if (!texture) {
-    throw new Error(`catch skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
-  }
-  return texture
+  return live.getSync(elementName)
 }
 
 /** catch 模式预加载遍历用的元素名清单（缺哪个元素，那个元素就回落到 Argon 外观），与上面第 1 点的官方 legacy lookup key 一一对应。
@@ -126,25 +209,7 @@ export function getSkinTextureScale(elementName: string): number {
 /** 39c 修复轮 3：接盘专用的贴图解析——先探测帧序列（`fruit-catcher-idle-0`/`-1`/...），有就解码
  *  整组帧；没有帧序列再退到单张静态贴图（既有的 `getSkinTexture` 路径）；两条都没有则返回 `null`
  *  （调用方画 Argon 接盘节点，与既有 `getSkinTexture` reject 时的处理一致）。按 `elementName` 缓存，
- *  `onSkinChanged` 时随其它缓存一起清空。 */
+ *  `onSkinChanged` 时随其它缓存一起换掉（48u：换层时按目标开关预载好的那一套整套换上）。 */
 export function getSkinCatcherVisual(elementName: string): Promise<CatcherVisual | null> {
-  const cached = catcherVisualCache.get(elementName)
-  if (cached) return cached
-
-  const promise = (async (): Promise<CatcherVisual | null> => {
-    const frameUrls = currentSkin.getAnimationFrameUrls?.(elementName) ?? []
-    if (frameUrls.length > 0) {
-      const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => Texture.from(img))))
-      const scale = currentSkin.getTextureScale?.(`${elementName}-0`) ?? 1
-      return { frames, scale }
-    }
-    try {
-      const texture = await getSkinTexture(elementName)
-      return { frames: [texture], scale: getSkinTextureScale(elementName) }
-    } catch {
-      return null
-    }
-  })()
-  catcherVisualCache.set(elementName, promise)
-  return promise
+  return live.catcherVisual(elementName)
 }

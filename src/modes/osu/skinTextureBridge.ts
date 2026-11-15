@@ -14,7 +14,8 @@
 // 这条不变量在这一层就成立，不需要调用方自己再去重）。
 
 import { Texture } from 'pixi.js'
-import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
+import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
 
 /** 官方 `WithMaximumSize`/`GetAnimation(maxSize:...)` 的上限，逐元素对齐——**不是一律 256**（39d
@@ -39,17 +40,6 @@ function maxDisplaySizeFor(elementName: string): number {
   }
 }
 
-const cache = new Map<string, Promise<Texture>>()
-/** 已经 resolve 完毕的纹理，供确定"这份纹理一定已经加载好"的调用方同步取值（比如渲染循环里
- *  `acquire()` 新建可视对象——渲染帧本身是同步的，不能在那里 `await`）。 */
-const resolved = new Map<string, Texture>()
-
-// 39b 号票——皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理。
-onSkinChanged(() => {
-  cache.clear()
-  resolved.clear()
-})
-
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -60,38 +50,119 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
+ * 48u：一套按某一份合成皮肤（`currentSkin`，或游玩中换层时目标开关下的快照 `ComposedSkin.snapshot`）解出来的纹理。
+ * 按逻辑名缓存 Promise 与已解完的纹理；模块里同一时刻只有一套「在用」（`live`），换层预载时另起一套，提交时整套换上。
+ */
+export class OsuSkinTextures {
+  readonly skin: ComposedSkin
+  readonly #cache = new Map<string, Promise<Texture>>()
+  /** 已经 resolve 完毕的纹理，供确定"这份纹理一定已经加载好"的调用方同步取值（比如渲染循环里
+   *  `acquire()` 新建可视对象——渲染帧本身是同步的，不能在那里 `await`）。 */
+  readonly #resolved = new Map<string, Texture>()
+
+  constructor(skin: ComposedSkin) {
+    this.skin = skin
+  }
+
+  /** 见模块函数 `getSkinTexture`。 */
+  get(elementName: string): Promise<Texture> {
+    const cached = this.#cache.get(elementName)
+    if (cached) return cached
+
+    const url = this.skin.getTextureUrl(elementName)
+    if (!url) {
+      const failed = Promise.reject(new Error(`skinTextureBridge: default skin has no texture for "${elementName}"`))
+      this.#cache.set(elementName, failed)
+      return failed
+    }
+
+    const promise = decodeImage(url).then((img) => {
+      const rawTexture = Texture.from(img)
+      // 39d 修复轮 2：裁切只对**真的从导入皮肤解析到**的贴图生效（`getSkinTextureScale` 返回定义值）
+      // ——默认皮肤（`DefaultSkin`）的 SVG 贴图按 `RASTER_SCALE=3`（`src/skin/svg/primitives.ts`）
+      // 光栅化成比 authored 逻辑尺寸大 3 倍的原生像素，纯粹是内部提高清晰度的实现细节，不是官方
+      // legacy 皮肤概念里的 `@2x` scale；早期版本对 `scale=undefined` 落到 `?? 1` 后无差别裁切，
+      // 把默认命中圈（128 logical × 3 = 384 原生像素）按 256 上限硬裁掉外圈——圆形贴图裁掉外圈之后
+      // 中心剩下的方形区域刚好落在纯色填充范围内，肉眼看起来像"直角方块"，taiko 默认鼓点（
+      // 128×3=384 裁到 160，裁掉的比例更狠）比 osu（裁到 256）更明显。云端 A/B 实测确认：纯 HEAD
+      // 是正常圆形，本文件这处改动落地后变成方块，见 `.tmp/39d-fix-r2.md`。
+      const scale = this.scale(elementName)
+      const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
+      this.#resolved.set(elementName, texture)
+      return texture
+    })
+    this.#cache.set(elementName, promise)
+    return promise
+  }
+
+  /** 见模块函数 `getSkinTextureSync`。 */
+  getSync(elementName: string): Texture {
+    const texture = this.#resolved.get(elementName)
+    if (!texture) {
+      throw new Error(`skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
+    }
+    return texture
+  }
+
+  /** 见模块函数 `getSkinTextureScale`（问的是这一套自己的皮肤）。 */
+  scale(elementName: string): number | undefined {
+    return this.skin.getTextureScale(elementName)
+  }
+
+  /** 这一套请求过的逻辑名（含解析不到的）：换层时新的一套照这张单子预载。 */
+  names(): string[] {
+    return [...this.#cache.keys()]
+  }
+}
+
+/** 在用的那一套。39b 号票：皮肤切换后按 elementName 缓存的纹理必须失效，否则要刷新页面才能看到新皮肤的纹理——换一套新的。 */
+let live = new OsuSkinTextures(currentSkin)
+/** 换层预载中的那一套（按快照；同一时刻至多一轮换层）。 */
+const stagedSets = new Map<ComposedSkin, OsuSkinTextures>()
+
+onSkinChanged(() => {
+  live = new OsuSkinTextures(currentSkin)
+})
+
+/** 48u：按某一份合成皮肤取纹理的那一套：`currentSkin` 是在用的那一套，换层的快照是预载中的那一套（渲染器按它装新部件）。 */
+export function skinTexturesFor(skin: ComposedSkin): OsuSkinTextures {
+  if (skin === currentSkin || skin === live.skin) return live
+  let set = stagedSets.get(skin)
+  if (!set) {
+    set = new OsuSkinTextures(skin)
+    stagedSets.set(skin, set)
+  }
+  return set
+}
+
+// 48u：两段式换层的纹理那一层（先于消费纹理的渲染器提交，`order` 0）：在用的那一套请求过的名字，全部按目标开关预载一遍；提交时整套换上，
+// 所以提交之后的第一帧同步取任何一个此前取过的名字都不抛错，取到的是新开关下的图。
+registerSkinSwapParticipant(
+  {
+    async prepare(skin) {
+      const set = skinTexturesFor(skin)
+      await Promise.all(live.names().map((name) => set.get(name).then(noop, noop)))
+    },
+    commit(skin) {
+      live = skinTexturesFor(skin)
+      stagedSets.delete(skin)
+    },
+    abort(skin) {
+      stagedSets.delete(skin)
+    },
+  },
+  0,
+)
+
+function noop(): void {}
+
+/**
  * 按皮肤逻辑名取一份 Pixi `Texture`，找不到该元素时抛错（调用方在本票范围内只请求已知一定存在
  * 于 `TEXTURE_CATALOGUE` 的 osu! 元素名，找不到就是编码错误，不是"皮肤没提供"的正常路径——
  * 后者是 `getTextureUrl` 返回 `null` 的语义，本函数不吞掉这种情况，直接暴露给调用方决定怎么办）。
  */
 export function getSkinTexture(elementName: string): Promise<Texture> {
-  const cached = cache.get(elementName)
-  if (cached) return cached
-
-  const url = currentSkin.getTextureUrl(elementName)
-  if (!url) {
-    const failed = Promise.reject(new Error(`skinTextureBridge: default skin has no texture for "${elementName}"`))
-    cache.set(elementName, failed)
-    return failed
-  }
-
-  const promise = decodeImage(url).then((img) => {
-    const rawTexture = Texture.from(img)
-    // 39d 修复轮 2：裁切只对**真的从导入皮肤解析到**的贴图生效（`getSkinTextureScale` 返回定义值）
-    // ——默认皮肤（`DefaultSkin`）的 SVG 贴图按 `RASTER_SCALE=3`（`src/skin/svg/primitives.ts`）
-    // 光栅化成比 authored 逻辑尺寸大 3 倍的原生像素，纯粹是内部提高清晰度的实现细节，不是官方
-    // legacy 皮肤概念里的 `@2x` scale；早期版本对 `scale=undefined` 落到 `?? 1` 后无差别裁切，
-    // 把默认命中圈（128 logical × 3 = 384 原生像素）按 256 上限硬裁掉外圈——圆形贴图裁掉外圈之后
-    // 中心剩下的方形区域刚好落在纯色填充范围内，肉眼看起来像"直角方块"，taiko 默认鼓点（
-    // 128×3=384 裁到 160，裁掉的比例更狠）比 osu（裁到 256）更明显。云端 A/B 实测确认：纯 HEAD
-    // 是正常圆形，本文件这处改动落地后变成方块，见 `.tmp/39d-fix-r2.md`。
-    const scale = getSkinTextureScale(elementName)
-    const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
-    resolved.set(elementName, texture)
-    return texture
-  })
-  cache.set(elementName, promise)
-  return promise
+  return live.get(elementName)
 }
 
 /**
@@ -101,11 +172,7 @@ export function getSkinTexture(elementName: string): Promise<Texture> {
  * 提前调用（纹理还没 resolve）是编码错误，直接抛错而不是返回占位纹理。
  */
 export function getSkinTextureSync(elementName: string): Texture {
-  const texture = resolved.get(elementName)
-  if (!texture) {
-    throw new Error(`skinTextureBridge: "${elementName}" was not preloaded — call and await getSkinTexture() first`)
-  }
-  return texture
+  return live.getSync(elementName)
 }
 
 /**

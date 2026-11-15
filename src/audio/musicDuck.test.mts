@@ -229,7 +229,7 @@ test('duckMomentarily：先压低，到点自动释放，过渡按 Restore* 参�
 // ---------------------------------------------------------------------
 
 class FakeParam {
-  value: number
+  #value: number
   /** 最近一次排进去的曲线（`setValueCurveAtTime`）。 */
   curve: Float32Array | null = null
   curveStart: number | null = null
@@ -238,15 +238,23 @@ class FakeParam {
   instants: Array<{ value: number; at: number }> = []
   /** `cancelScheduledValues` 的调用时刻。 */
   cancels: number[] = []
-  /** 按调用顺序记下的排程操作（`cancel@t` / `hold@t` / `curve@起点+时长` / `instant@t`），断言调用序列用。 */
+  /** 按调用顺序记下的排程操作（`cancel@t` / `hold@t` / `curve@起点+时长` / `instant@t` / `value=v`），断言调用序列用。 */
   ops: string[] = []
   constructor(initial: number) {
-    this.value = initial
+    this.#value = initial
+  }
+  /** `value` 的 setter（产品直接赋值）记进调用序列；读数是最近一次赋值或排程的终值。 */
+  get value(): number {
+    return this.#value
+  }
+  set value(value: number) {
+    this.ops.push(`value=${value}`)
+    this.#value = value
   }
   setValueAtTime(value: number, at: number): void {
     this.instants.push({ value, at })
     this.ops.push(`instant@${at}`)
-    this.value = value
+    this.#value = value
   }
   setValueCurveAtTime(curve: Float32Array, start: number, duration: number): void {
     if (!(duration > 0)) throw new Error('RangeError: setValueCurveAtTime 要求时长为正')
@@ -254,7 +262,7 @@ class FakeParam {
     this.curveStart = start
     this.curveDuration = duration
     this.ops.push(`curve@${start}+${duration}`)
-    this.value = curve[curve.length - 1]!
+    this.#value = curve[curve.length - 1]!
   }
   cancelScheduledValues(at: number): void {
     this.cancels.push(at)
@@ -290,8 +298,12 @@ class FakeBiquad extends FakeNode {
 
 class FakeCtx {
   currentTime = 0
+  readonly sampleRate: number
   readonly gains: FakeGain[] = []
   readonly biquads: FakeBiquad[] = []
+  constructor(sampleRate = 44_100) {
+    this.sampleRate = sampleRate
+  }
   createGain(): FakeGain {
     const node = new FakeGain()
     this.gains.push(node)
@@ -304,32 +316,44 @@ class FakeCtx {
   }
 }
 
-function makeAdapter() {
-  const ctx = new FakeCtx()
+/** 建一份适配层。构造期间的赋值（入口 / 出口增益、低通初值、Q）照常发生，之后清空各参数的调用序列，用例只断言构造之后的调用。 */
+function makeAdapter(sampleRate = 44_100) {
+  const ctx = new FakeCtx(sampleRate)
   const duck = createMusicDuck(ctx as unknown as BaseAudioContext, { sampleVolume: () => 1, after: () => {} })
   const input = duck.input as unknown as FakeGain
   const output = duck.output as unknown as FakeGain
   // 构造时创建的第一个增益节点是入口，第二个是出口；低通是唯一的一个 BiquadFilterNode。
   const lowpass = ctx.biquads[0]!
+  for (const param of [input.gain, output.gain, lowpass.frequency, lowpass.Q]) param.ops.length = 0
   return { ctx, duck, input, output, lowpass }
 }
 
-test('适配层：初始入口直连出口（低通不在链上），第一次压低时接上低通，截止曲线从上限下行到 300 Hz', () => {
+/** 低通常驻在链上：入口 → 低通 → 出口，没有入口直连出口的边。 */
+function assertLowpassResident(input: FakeGain, lowpass: FakeBiquad, output: FakeGain, message: string): void {
+  assert.ok(input.outs.has(lowpass) && lowpass.outs.has(output) && !input.outs.has(output) && input.outs.size === 1 && lowpass.outs.size === 1, message)
+}
+
+// 期望值的出处（63 号票，不从产品代码取）：44.1 kHz 下恒等截止 = 22050（sampleRate / 2，Chromium `Biquad::SetLowpassParams` 归一化截止为 1 时
+// 系数恒等 b0 = 1、其余 0），扫频夹值 = 0.45 × 44100 = 19845；48 kHz 下分别是 24000 与 21600。
+
+test('适配层：低通常驻在链上（入口 → 低通 → 出口），不生效时截止恰为 sampleRate / 2；第一次压低不重接，截止曲线从夹值 19845 下行到 300 Hz', () => {
   const { ctx, duck, input, output, lowpass } = makeAdapter()
   assert.equal(duck.isLowpassAttached, false)
-  assert.ok(input.outs.has(output) && !input.outs.has(lowpass))
+  assertLowpassResident(input, lowpass, output, '构造之后低通就在链上')
+  assert.equal(lowpass.frequency.value, 22_050, '不生效时截止停在恒等值 sampleRate / 2，不是 BiquadFilterNode 缺省的 350，也不是贴近奈奎斯特的 22049')
 
   duck.state.duck()
 
   assert.equal(duck.isLowpassAttached, true)
-  assert.ok(input.outs.has(lowpass) && lowpass.outs.has(output) && !input.outs.has(output), '入口 → 低通 → 出口')
+  assertLowpassResident(input, lowpass, output, '压低不改连接（不重接，就没有重接的瞬态）')
   assert.equal(lowpass.type, 'lowpass')
   assert.equal(lowpass.Q.value, WEB_AUDIO_FILTER_Q_DB, 'Q 与 trackFilters.ts 同一口径（线性 0.7 换算 dB）')
 
   const curve = lowpass.frequency.curve!
-  assert.equal(curve[0], MAX_LOWPASS_CUTOFF, '曲线首点是挂接前的上限')
+  assert.equal(curve[0], 19_845, '曲线首点是模型的上限 22049 夹到 0.45 × sampleRate')
   assert.equal(curve[curve.length - 1], 300, '曲线末点是压低目标')
   for (let i = 1; i < curve.length; i++) assert.ok(curve[i]! <= curve[i - 1]!, `第 ${i} 点单调不增`)
+  assert.ok(Math.max(...curve) <= 19_845, '没有一个点贴近奈奎斯特')
   assert.equal(lowpass.frequency.curveDuration, 0.1)
   assert.equal(lowpass.frequency.curveStart, ctx.currentTime)
   // 调用序列：先 cancelScheduledValues(now)，再排曲线（音量与截止两条都是）。
@@ -342,7 +366,23 @@ test('适配层：初始入口直连出口（低通不在链上），第一次�
   assert.equal(output.gain.curveDuration, 0.1)
 })
 
-test('适配层：过渡到上限并直通后，detachSettled 才摘掉低通（回到入口直连出口）；过渡未完成前不摘', () => {
+test('适配层：恢复曲线写进低通的值夹到 0.45 × sampleRate（只升到 19845）；夹之前的部分与模型相同；音量曲线不夹', () => {
+  const { ctx, duck, output, lowpass } = makeAdapter()
+  const handle = duck.state.duck({ restoreDuration: 500, restoreEasing: Easing.In })
+  ctx.currentTime = 0.2
+  handle.dispose()
+
+  const curve = lowpass.frequency.curve!
+  assert.equal(curve[0], 300, '从压低目标起步')
+  assert.equal(curve[curve.length - 1], 19_845, '末点是模型终值 22049 夹到 19845')
+  assert.ok(Math.max(...curve) <= 19_845, '没有一个点越过夹值')
+  // In（t²）：第 32 点在 300 + 21749 × (32/63)² ≈ 5911，远低于夹值，原样保留。
+  assert.ok(Math.abs(curve[32]! - (300 + 21_749 * (32 / 63) ** 2)) < 0.01, `第 32 点 ${curve[32]} 应等于模型值`)
+  const volume = output.gain.curve!
+  assert.equal(volume[volume.length - 1], 1, '音量曲线照常回到 1')
+})
+
+test('适配层：过渡走完、终值直通之后，detachSettled 先取消排程、再把截止停在恰为 sampleRate / 2；链路不动；过渡未走完前不停', () => {
   const { ctx, duck, input, output, lowpass } = makeAdapter()
   // t=0 压低（截止 22049 → 300，100 ms）。
   const handle = duck.state.duck({ restoreDuration: 500, restoreEasing: Easing.In })
@@ -350,22 +390,66 @@ test('适配层：过渡到上限并直通后，detachSettled 才摘掉低通（
   ctx.currentTime = 0.2
   handle.dispose()
   assert.equal(lowpass.frequency.curveStart, 0.2)
-  assert.equal(lowpass.frequency.curve![lowpass.frequency.curve!.length - 1], MAX_LOWPASS_CUTOFF)
 
   ctx.currentTime = 0.5
   duck.detachSettled()
   assert.equal(duck.isLowpassAttached, true, 't=0.5 仍在过渡中，值还没直通')
 
+  lowpass.frequency.ops.length = 0
   ctx.currentTime = 0.8
   duck.detachSettled()
-  assert.equal(duck.isLowpassAttached, false, 't=0.8 已直通，摘掉')
-  assert.ok(input.outs.has(output) && !input.outs.has(lowpass) && !lowpass.outs.has(output))
+  assert.equal(duck.isLowpassAttached, false, 't=0.8 已直通，不再生效')
+  assert.equal(lowpass.frequency.value, 22_050, '不生效时截止恰为 sampleRate / 2（恒等）')
+  assert.deepEqual(lowpass.frequency.ops, ['cancel@0.8', 'value=22050'], '先取消排程，再经 setter 停住（读数立即是恒等值）')
+  assertLowpassResident(input, lowpass, output, '「摘掉」不改连接')
 
-  // 再次压低：重新接上低通。
+  // 再次压低：不重接，曲线从夹值起步（恒等值不进曲线）。
   ctx.currentTime = 1
   duck.state.duck()
   assert.equal(duck.isLowpassAttached, true)
-  assert.ok(input.outs.has(lowpass) && lowpass.outs.has(output) && !input.outs.has(output))
+  assertLowpassResident(input, lowpass, output, '再次压低也不改连接')
+  assert.equal(lowpass.frequency.curve![0], 19_845)
+})
+
+test('适配层：模型已经到直通、曲线还没走完时不停（OutQuint 800 ms 恢复：0.706 s 起模型 ≥ 22048.5，曲线 0.8 s 才走完），走完之后才停', () => {
+  const { ctx, duck, lowpass } = makeAdapter()
+  const handle = duck.state.duck({ restoreDuration: 800, restoreEasing: Easing.OutQuint })
+  ctx.currentTime = 0.2
+  handle.dispose()
+  lowpass.frequency.ops.length = 0
+
+  // 0.2 + 0.75 = 0.95：OutQuint(0.9375) 让模型到 22049 − 21749 × 0.0625⁵ ≈ 22048.98（已直通），曲线到 1.0 才走完。
+  ctx.currentTime = 0.95
+  duck.detachSettled()
+  assert.equal(duck.isLowpassAttached, true, '曲线还在走：不取消它（取消一条正在走的曲线时，插进来的那个渲染量子会退回上一个事件的值，这里是 300 Hz）')
+  assert.deepEqual(lowpass.frequency.ops, [], '没有取消、没有赋值')
+
+  ctx.currentTime = 1.0001
+  duck.detachSettled()
+  assert.equal(duck.isLowpassAttached, false)
+  assert.equal(lowpass.frequency.value, 22_050)
+})
+
+test('适配层：48 kHz 下恒等截止是 24000、扫频夹值是 21600（都按 sampleRate 算，不写死 44.1 kHz）', () => {
+  const { ctx, duck, lowpass } = makeAdapter(48_000)
+  assert.equal(lowpass.frequency.value, 24_000)
+  const handle = duck.state.duck({ restoreDuration: 100 })
+  assert.equal(lowpass.frequency.curve![0], 21_600)
+  ctx.currentTime = 0.2
+  handle.dispose()
+  assert.equal(lowpass.frequency.curve![lowpass.frequency.curve!.length - 1], 21_600)
+  ctx.currentTime = 0.4
+  duck.detachSettled()
+  assert.equal(lowpass.frequency.value, 24_000)
+})
+
+test('适配层：压低参数的截止就是上限 22049（只降音量）时低通不生效：截止上什么都不排，留在恒等值', () => {
+  const { duck, output, lowpass } = makeAdapter()
+  duck.state.duck({ duckCutoffTo: 22_049 })
+  assert.equal(duck.isLowpassAttached, false, '官方 AudioFilter.cs:87-93：Cutoff ≥ 22049 时不挂')
+  assert.deepEqual(lowpass.frequency.ops, [], '低通截止上没有任何排程')
+  assert.equal(lowpass.frequency.value, 22_050)
+  assert.equal(output.gain.curve![output.gain.curve!.length - 1], 0.25, '音量照常压低')
 })
 
 test('适配层：过渡时长为 0 时瞬时赋值，不排曲线（setValueCurveAtTime 要求正时长）', () => {
@@ -380,7 +464,7 @@ test('适配层：过渡时长为 0 时瞬时赋值，不排曲线（setValueCur
   assert.deepEqual(output.gain.ops, ['cancel@0', 'instant@0'])
 })
 
-test('适配层：样本音量为 0 时整段不碰节点（不接低通、不排曲线）', () => {
+test('适配层：样本音量为 0 时整段不碰节点（低通不生效、不排曲线）', () => {
   const ctx = new FakeCtx()
   const duck = createMusicDuck(ctx as unknown as BaseAudioContext, { sampleVolume: () => 0, after: () => {} })
   const input = duck.input as unknown as FakeGain
@@ -389,7 +473,8 @@ test('适配层：样本音量为 0 时整段不碰节点（不接低通、不�
   duck.state.duck()
   duck.state.duckMomentarily(100)
   assert.equal(duck.isLowpassAttached, false)
-  assert.ok(input.outs.has(output) && !input.outs.has(lowpass))
+  assertLowpassResident(input, lowpass, output, '连接与构造时一样')
+  assert.equal(lowpass.frequency.value, 22_050, '截止仍是恒等值')
   assert.equal(output.gain.curve, null)
   assert.equal(lowpass.frequency.curve, null)
 })

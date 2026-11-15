@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replaceParamCurve } from './paramCurve.ts'
+import { holdParamValue, replaceParamCurve } from './paramCurve.ts'
 
 /** 打断曲线的那个 API 的名字，由拼接得到：守卫不许它字面出现在 src/ 里。拔线副本里的代码会调它。 */
 const HOLD_API = ['cancel', 'AndHoldAtTime'].join('')
@@ -13,9 +13,21 @@ type Op =
   | { method: 'setValueCurveAtTime'; curve: Float32Array; time: number; duration: number }
   | { method: 'setValueAtTime'; value: number; time: number }
   | { method: 'hold'; time: number }
+  | { method: 'value='; value: number }
 
 class FakeParam {
   ops: Op[] = []
+  #value = 0
+
+  /** `value` 的 setter：规范要求读数立即是新值（并在 currentTime 排一次 setValueAtTime，假参数不模拟这一半）。 */
+  get value(): number {
+    return this.#value
+  }
+
+  set value(value: number) {
+    this.#value = value
+    this.ops.push({ method: 'value=', value })
+  }
 
   cancelScheduledValues(time: number): void {
     this.ops.push({ method: 'cancelScheduledValues', time })
@@ -72,4 +84,15 @@ test('replaceParamCurve：时长为负同样走瞬时分支，不抛 RangeError'
     { method: 'cancelScheduledValues', time: 4 },
     { method: 'setValueAtTime', value: 0.5, time: 4 },
   ])
+})
+
+test('holdParamValue：cancelScheduledValues(now) 之后经 value 的 setter 停在给定值，读数立即是它；不排曲线、不用 setValueAtTime', () => {
+  const param = new FakeParam()
+  holdParamValue(asParam(param), 3.25, 22050)
+
+  assert.deepEqual(param.ops, [
+    { method: 'cancelScheduledValues', time: 3.25 },
+    { method: 'value=', value: 22050 },
+  ])
+  assert.equal(param.value, 22050, '读数立即是停住的值（16b 的摘除探针、duck 钩子都在同一个任务里读它）')
 })
