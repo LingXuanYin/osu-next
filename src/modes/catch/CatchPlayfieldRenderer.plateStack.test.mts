@@ -31,17 +31,17 @@ import type { CatchObjectKind } from './convert.ts'
 import { csScaleNoFudge } from './geometry.ts'
 
 // ---------------------------------------------------------------------------
-// 小工具：`isLastInCombo` 只读 `.kind`/`.comboColourIndex`，但类型要求一个完整的
+// 小工具：`isLastInCombo` 只读 `.kind`/`.comboIndexWithOffsets`，但类型要求一个完整的
 // `CatchObjectState`——其它字段与本票的断言无关，给固定的占位值即可（`node --test` 跑在 TS
 // strip-only 模式，运行期不检查类型，但 `npm run check` 的 `tsc` 会检查，所以字段要配全）。
 // ---------------------------------------------------------------------------
-function makeObj(kind: CatchObjectKind, comboColourIndex: number): CatchObjectState {
+function makeObj(kind: CatchObjectKind, comboIndexWithOffsets: number): CatchObjectState {
   return {
     kind,
     time: 0,
     x: 256,
     maxResult: HitResult.Great,
-    comboColourIndex,
+    comboIndexWithOffsets,
     indexInBeatmap: 0,
     kiai: false,
     hyperDashTarget: null,
@@ -152,24 +152,24 @@ test('isLastInCombo：数组最后一个物件是 banana 时恒 true（2026-09-3
   assert.strictEqual(isLastInCombo(objects, 1), true)
 })
 
-test('isLastInCombo：中间物件——下一个 comboColourIndex 不同则 true（不论自己是什么 kind）', () => {
+test('isLastInCombo：中间物件——下一个 comboIndexWithOffsets 不同则 true（不论自己是什么 kind）', () => {
   const objects = [makeObj('fruit', 0), makeObj('fruit', 1)]
   assert.strictEqual(isLastInCombo(objects, 0), true)
 })
 
-test('isLastInCombo：中间物件——下一个 comboColourIndex 相同则 false', () => {
+test('isLastInCombo：中间物件——下一个 comboIndexWithOffsets 相同则 false', () => {
   const objects = [makeObj('fruit', 0), makeObj('fruit', 0)]
   assert.strictEqual(isLastInCombo(objects, 0), false)
 })
 
-test('isLastInCombo：同一个 banana shower 内部的非末尾 banana（与下一个香蕉共享 comboColourIndex）为 false——只有 shower 里最后一个才可能是 true', () => {
+test('isLastInCombo：同一个 banana shower 内部的非末尾 banana（与下一个香蕉共享 comboIndexWithOffsets）为 false——只有 shower 里最后一个才可能是 true', () => {
   // 官方：PreProcess 只处理顶层物件；shower 内部的相邻 banana 之间不会互相触发 LastInCombo 回填，
   // 只有 PostProcess（CatchBeatmapProcessor.cs:55-56）把顶层标记传播到 `NestedHitObjects.LastOrDefault()`
-  // 这一个位置。本仓的等价推导：同一个 shower 里的 banana 共享同一个 comboColourIndex
-  // （`convert.ts` `convertSpinner` 对每个嵌套 banana 传的是同一个 `comboColourIndex` 参数）。
+  // 这一个位置。本仓的等价推导：同一个 shower 里的 banana 共享同一个 comboIndexWithOffsets
+  // （`convert.ts` `convertSpinner` 对每个嵌套 banana 传的是同一个 `comboIndexWithOffsets` 参数）。
   const objects = [makeObj('banana', 2), makeObj('banana', 2), makeObj('banana', 2)]
-  assert.strictEqual(isLastInCombo(objects, 0), false, 'shower 内第 1 个 banana：下一个也是 comboColourIndex=2，不该是 true')
-  assert.strictEqual(isLastInCombo(objects, 1), false, 'shower 内第 2 个 banana：下一个也是 comboColourIndex=2，不该是 true')
+  assert.strictEqual(isLastInCombo(objects, 0), false, 'shower 内第 1 个 banana：下一个也是 comboIndexWithOffsets=2，不该是 true')
+  assert.strictEqual(isLastInCombo(objects, 1), false, 'shower 内第 2 个 banana：下一个也是 comboIndexWithOffsets=2，不该是 true')
 })
 
 test('isLastInCombo：banana shower 的最后一个 banana，后面还跟着新连击的 fruit——true（正常传播路径，不依赖 2026-09-30 的终局特判）', () => {
@@ -177,7 +177,7 @@ test('isLastInCombo：banana shower 的最后一个 banana，后面还跟着新�
   assert.strictEqual(isLastInCombo(objects, 1), true)
 })
 
-test('isLastInCombo：39e（D378）连续两个香蕉雨共享 comboColourIndex（转盘永不开新连击），前一个雨的最后一个 banana 仍是 true（BananaShower.cs:14 恒 true，PostProcess 传给嵌套流末位）', () => {
+test('isLastInCombo：39e（D378）连续两个香蕉雨共享 comboIndexWithOffsets（转盘永不开新连击），前一个雨的最后一个 banana 仍是 true（BananaShower.cs:14 恒 true，PostProcess 传给嵌套流末位）', () => {
   const objects = [{ ...makeObj('banana', 2), indexInBeatmap: 0 }, { ...makeObj('banana', 2), indexInBeatmap: 0 }, { ...makeObj('banana', 2), indexInBeatmap: 1 }]
   assert.strictEqual(isLastInCombo(objects, 0), false, '同一个雨的中间位置')
   assert.strictEqual(isLastInCombo(objects, 1), true, '第一个雨的末位：下一个 banana 属于另一个顶层物件')

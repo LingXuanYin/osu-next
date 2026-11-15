@@ -26,9 +26,11 @@ export interface SkinSource {
    */
   getSampleUrl(sampleName: string | readonly string[]): string | null
 
-  /** 连击序号 → RGB 颜色，实现必须循环取色、对任意非负整数都恒有定义。序号是官方的 ComboIndex / ComboIndexWithOffsets，
-   *  第一个连击是 1（39e，`beatmap/comboInformation.ts`）；各层按 `序号 % 色数` 取色，与官方 `LegacySkin.GetComboColour` 一致。 */
-  getComboColour(index: number): RgbColour
+  /** 连击序号 → RGB 颜色，实现必须循环取色、对任意非负整数都恒有定义。各层按 `序号 % 色数` 取色，与官方 `LegacySkin.GetComboColour` 一致。
+   *  48g：物件问色时带两种序号（官方 `SkinComboColourLookup(ColourIndex, Combo)`）。`colourIndex` 给玩家层与内置层：osu 是 `ComboIndex`
+   *  （`IHasComboInformation.cs:70`，第一个连击是 1），catch 是 `IndexInBeatmap + 1`（`PalpableCatchHitObject.cs:51`）；
+   *  `comboIndexWithOffsets` 只给谱面层（`LegacyBeatmapSkin.cs:89-90` 把序号换成 `combo.ComboIndexWithOffsets`），缺省与 `colourIndex` 相同（不分层的调用，如设置页预览）。 */
+  getComboColour(colourIndex: number, comboIndexWithOffsets?: number): RgbColour
 
   /** 配置键 → 值，或 `undefined`（未声明）。键空间由 skin.ini 解析器（15 号票）之后统一定义；
    *  本实现只提供一套内置默认值，供尚未接入用户皮肤时的行为参考。 */

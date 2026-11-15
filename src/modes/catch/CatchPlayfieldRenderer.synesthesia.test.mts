@@ -117,5 +117,7 @@ test('皮肤路径：不开 SY，果实与水滴还是皮肤的连击色', async
     return (c.r << 16) | (c.g << 8) | c.b
   }
   const fruits = ruleset.objectStates.filter((o) => o.kind === 'fruit' && o.time <= 1333)
-  assert.deepEqual(fruits.map((o) => tintAt(falling(), 'fruit', o.time)), fruits.map((o) => combo(o.comboColourIndex)))
+  // 48g：玩家层按 `IndexInBeatmap + 1` 取色（`PalpableCatchHitObject.cs:51`）；这三个果实是顶层物件 0、1、2。
+  assert.deepEqual(fruits.map((o) => o.indexInBeatmap), [0, 1, 2])
+  assert.deepEqual(fruits.map((o) => tintAt(falling(), 'fruit', o.time)), [1, 2, 3].map(combo))
 })

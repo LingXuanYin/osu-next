@@ -1,4 +1,5 @@
-// 39e 段 2（D378）：catch 转换把官方 CatchHitObject.UpdateComboInformation 的结果写进 comboColourIndex。
+// 39e 段 2（D378）：catch 转换把官方 CatchHitObject.UpdateComboInformation 的结果写进 comboIndexWithOffsets。
+// 48g：它只是谱面层的颜色序号（`LegacyBeatmapSkin.cs:89-90`）；玩家层与内置层用 `indexInBeatmap + 1`（见 CatchPlayfieldRenderer.comboColour.test.mts）。字段原名 comboColourIndex。
 // 期望值是 ppy 自己的测试向量：LegacyBeatmapDecoderTest.cs:480-499（TestDecodeBeatmapComboOffsetsCatch，catch）与 :1191-1230
 // （TestSpinnerNewComboBetweenObjects 的 "catch" 取值），断言的都是 ComboIndexWithOffsets，与 osu 同一组数。
 
@@ -12,13 +13,13 @@ function fixture(name: string): string {
   return readFileSync(new URL(`../../beatmap/fixtures/legacy-decoder/${name}`, import.meta.url), 'utf8')
 }
 
-/** 第 n 个顶层物件（官方 `HitObjects.ElementAt(n)`）产出的物件的 comboColourIndex。 */
+/** 第 n 个顶层物件（官方 `HitObjects.ElementAt(n)`）产出的物件的 comboIndexWithOffsets。 */
 function colourIndexOfTopLevel(text: string, topLevel: number): number {
   const beatmap = parseBeatmap(text, { applyOffsets: false, onWarning: () => {} })
   const { objects } = convertBeatmapToCatchObjects(beatmap)
   const hit = objects.find((o) => o.indexInBeatmap === topLevel)
   assert.ok(hit, `顶层物件 ${topLevel} 没有产出任何物件`)
-  return hit.comboColourIndex
+  return hit.comboIndexWithOffsets
 }
 
 test('ppy TestDecodeBeatmapComboOffsetsCatch：第 0、2、4、6、8、11 个物件的 ComboIndexWithOffsets = 1、2、3、4、8、9', () => {

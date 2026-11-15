@@ -115,7 +115,7 @@ test('hyperdash 目标：两个果实间距过近（按官方常量算不出足�
 // 39c 修复轮 2：`CatchBeatmapProcessor.PostProcess` 的 `IndexInBeatmap`——按顶层物件递增，
 // 与 newCombo 无关；一个顶层物件（这里用滑条）产出的全部嵌套物件共享同一个序号。
 test('indexInBeatmap：按顶层物件（不看 newCombo）递增，嵌套物件共享父物件的序号', () => {
-  // 三个顶层物件：两个 circle（第二个不开新连击组，comboColourIndex 应该相同）+ 一个会产生
+  // 三个顶层物件：两个 circle（第二个不开新连击组，comboIndexWithOffsets 应该相同）+ 一个会产生
   // droplet/tick 的滑条（第三个顶层物件）。
   const beatmap = catchBeatmap(
     ['0,200,1000,1,0,0:0:0:0:', '10,200,1100,1,0,0:0:0:0:', '256,192,1300,2,0,B|300:150|350:200,1,150'].join('\n'),
@@ -126,7 +126,7 @@ test('indexInBeatmap：按顶层物件（不看 newCombo）递增，嵌套物件
   const circle1 = objects.find((o) => o.time === 1100)!
   assert.equal(circle0.indexInBeatmap, 0)
   assert.equal(circle1.indexInBeatmap, 1, '第二个顶层物件即使不开新连击组，indexInBeatmap 也要递增')
-  assert.equal(circle0.comboColourIndex, circle1.comboColourIndex, '两个 circle 同一连击组，comboColourIndex 应相同（对照组，确认两个字段不是同一回事）')
+  assert.equal(circle0.comboIndexWithOffsets, circle1.comboIndexWithOffsets, '两个 circle 同一连击组，comboIndexWithOffsets 应相同（对照组，确认两个字段不是同一回事）')
 
   const sliderNested = objects.filter((o) => o.time > 1100)
   assert.ok(sliderNested.length > 1, '滑条应该产出不止一个嵌套物件（含至少一个 tick）')
