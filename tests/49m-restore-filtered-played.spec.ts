@@ -253,6 +253,9 @@ async function animationsDone(page: Page): Promise<void> {
 
 /** 真实指针：按在上界端点中心、拖到「行程的 `fraction`」处再松开（同 34d 的 `dragNub`）。 */
 async function dragUpper(page: Page, fraction: number): Promise<void> {
+  // 导入留下的完成卡盖在右上角，会拦住按在端点上的鼠标（57 之后进游玩不再收走它，只有进判定才收；远端一遍读到上界没动、仍是 10.1）：先清掉。
+  await dismissNotifications(page)
+  await expect(page.getByTestId('notification-item')).toHaveCount(0)
   await animationsDone(page)
   const track = await page.getByTestId('star-range-track').boundingBox()
   const nub = await nubOf(page, 'upper').boundingBox()
