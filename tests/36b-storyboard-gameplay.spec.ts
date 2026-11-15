@@ -54,6 +54,9 @@ const CIRCLE = { x: 256, y: 192, timeMs: 300 }
 const OD0_MEH_WINDOW_MS = 199.5
 /** 75：圈被判 miss、计分完成、dim 离开 0.7 的谱面时刻（≈ 499.5）。dim 恰为 0.7 的平台在它之前结束。 */
 const PLATEAU_END_MS = CIRCLE.timeMs + OD0_MEH_WINDOW_MS
+/** 47d：「Overlay / 空白处」那份探针夹具（`buildStackingProbeOsz`）里唯一的圈的时刻；它被自动判 miss 的时刻（dim 平台的尾）= 圈时刻 + OD0 的 meh 窗。 */
+const STACKING_PROBE_HIT_MS = 1500
+const STACKING_PLATEAU_END_MS = STACKING_PROBE_HIT_MS + OD0_MEH_WINDOW_MS
 /** 75：探针精灵（`sb-probe.png`）F 命令的起止（见 `buildStoryboardOsz`）：在场精灵 = 3 只在 [0, 800)，= 4 只在 [800, 1600)。 */
 const PROBE_FADE_IN_MS = 800
 const PROBE_FADE_OUT_MS = 1600
@@ -154,7 +157,7 @@ Sample,500,Foreground,"sb-hit.wav",80
  *  `AR9`/`OD0` 给足判定窗口,`hitTime=1500` 让 spawn(约 900ms)到自动 miss 之间有约 1 秒的可截图
  *  窗口,测试里显式等到 `trackTimeMs>=1300` 再截图,不依赖 Playwright 调用本身的随机耗时。 */
 function buildStackingProbeOsz(): Buffer {
-  const hitTime = 1500
+  const hitTime = STACKING_PROBE_HIT_MS
   const osuText = `osu file format v14
 
 [General]
@@ -464,7 +467,12 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   })
   expect(ctxAlpha, 'playfield canvas 的 WebGL 上下文属性 alpha 必须是 false').toBe(false)
 
-  await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1300, {
+  // 47d：读数窗口。这个夹具的圈在 `STACKING_PROBE_HIT_MS`（1500），OD0 的 meh 窗 199.5（`OsuHitWindows.cs:14`、`:43`），约 1699.5 被自动判 miss（`DrawableHitCircle.cs:137`），
+  // 之后计分完成 → 间奏，dim 从 0.7 走 800 ms OutQuint 到 0.4（`BreakTracker.cs:66`、`UserDimContainer.cs:56-58`），背景与探针都会变亮。
+  // dim 恰为 0.7 的平台 = 起播过渡结束（谱面时刻约 0 之前）～ 1699.5。原先等到 ≥ 1300 才读，平台尾只剩 ~400 ms，Playwright 的往返在负载下一慢，空白处就读进了 0.7 → 0.4 的过渡里：
+  // 本机 02k 段 B 负载（16 个忙等进程）下 10 次里 6 次读到 G = 94 ~ 108（目标 77），远端 x10 里 1 次 G = 88、1 次 110；截图与 GL 读回一致，是真实的过渡画面、不是旧帧，重拍救不了。
+  // 这两处像素（左侧品红探针、左缘空白处）既不会被命中圈盖到（圈在屏幕中心），HUD 读前也隐藏，所以在平台的前半段读：等到 ≥ 400 就读，留出 ~1.3 s 余量。
+  await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 400, {
     timeout: 5000,
   })
   // 07b 起游玩 HUD 是官方 Argon 整套，盖在画布之上：分数（`ArgonSkin.cs:191-192`，原点 TopRight、位置 (250, 50)）的末位数字与两块斜切底板
@@ -481,13 +489,14 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   // 没有背景事件时用第一个 Sprite 当背景）把第一个 Sprite（青色 `sb-overlay.png`）当成了背景图——HEAD 的 DOM 背景层也是同一张图。
   // 所以空白处是 cover 铺满的青色 × dim 0.3 = (0,77,77)；读数前先等 dim 到位。这一点证明背景图确实由画布自己画出。
   await expect.poll(async () => (await storyboardState(page))?.underlay?.dim ?? Number.NaN, { message: 'dim 应过渡到 0.7' }).toBe(DEFAULT_DIM_LEVEL)
-  // 47d：空白处读的是背景（Backdrop）自己画的像素，它的 dim 与故事板 stage 的 dim 是两处读数；只等 stage 的 dim 到位时背景可能还差一截。
-  // 本机 02k 段 B 负载（16 个忙等进程）下 10 次里 6 次读到 G = 94 ~ 108（目标 77），截图与 GL 读回一致地偏亮，是过渡中的真实画面、不是旧帧，
-  // 所以重拍救不了，要等 Backdrop 的 dim 也走到目标。
+  // 47d：空白处读的是背景（Backdrop）自己画的像素，它的 dim 与故事板 stage 的 dim 是两处读数，两个都等到位再读。
   await expect.poll(async () => (await backdropState(page))?.dim ?? Number.NaN, { message: 'Backdrop 的 dim 应过渡到 0.7' }).toBeCloseTo(DEFAULT_DIM_LEVEL, 6)
-  const blank =await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
+  const blank = await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
+  const readEndMs = await page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs())
+  // 读数必须在平台里完成；越过平台尾（圈被判 miss，dim 开始走向 0.4）就明说是读晚了，而不是留一个看不懂的 G。
+  expect(readEndMs, `读数应在 dim 平台里完成（谱面时刻 < ${STACKING_PLATEAU_END_MS}，之后 dim 走向 0.4）`).toBeLessThan(STACKING_PLATEAU_END_MS)
   expectNear(blank[0], 0, 4, '空白处 R（背景图是青色）')
-  expectNear(blank[1], 255 * G, 4, '空白处 G ≈ 77')
+  expectNear(blank[1], 255 * G, 4, `空白处 G ≈ 77（读完时谱面时刻 ${readEndMs.toFixed(0)}）`)
   expectNear(blank[2], 255 * G, 4, '空白处 B ≈ 77')
 })
 
