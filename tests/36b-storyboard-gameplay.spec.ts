@@ -41,6 +41,11 @@ import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.t
 import { buildSolidColorPng, decodePng } from './helpers/pngTools'
 import { describeStoryboardFrame, expectNear, probeRgb, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
 import { hideHudForPixels } from './helpers/pauseMenu'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件读合成后的游玩画布像素（探针精灵的中心点 3×3 / 8×8）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
+// （`OsuScreenStack.cs:66-67`、`Player.cs:69`），6×6 的探针精灵会被挪出读取窗。开机即关视差：背景根节点的变换是单位阵（理由见 `parallaxOffAtBoot`）。
+test.use({ storageState: parallaxOffAtBoot })
 
 /** 默认 DimLevel 0.7 → 根 tint 0x4d（= 77/255），像素读数的乘数。 */
 const G = 77 / 255

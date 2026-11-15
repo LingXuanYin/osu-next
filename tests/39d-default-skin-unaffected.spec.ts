@@ -36,6 +36,11 @@ import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
 import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
 import { buildPng } from './helpers/pngTools'
 import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件逐像素读游玩画布（命中圈 / 鼓点的扫描线、taiko 带状区域对照入库基线）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
+// （`OsuScreenStack.cs:66-67`、`Player.cs:69`），基线是在无视差时截的，阶跃边缘会挪。开机即关视差（理由见 `parallaxOffAtBoot`）；不放宽容差。
+test.use({ storageState: parallaxOffAtBoot })
 
 /** 与 `tests/39b-imported-skin-gameplay.spec.ts` 同一套「HSL 字符串 → RGB」/「Pixi tint 相乘」
  *  手写实现，独立复制（那份不在本票文件所有权内）。 */
