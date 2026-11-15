@@ -59,3 +59,16 @@ Windows 顺序（抬起时还没来过 contextmenu）照旧欠一次；中键不
 - `npm run check` 退出 0，9317 / 9317（`68-evidence/check-tail20.txt` 已换成合并后的末 20 行）。
 - 远端 Linux 整份 05b 在合并提交上 **35 passed**（`68-evidence/remote-final-908b15e2-05b.txt`）。
 - 本机 `--gpu` 整份 05b：合并前（构建 `be6b3b14`）已 35 passed（4.6m）；合并后那次重跑前面排着 6 个会话，没有等，合并带进来的改动不碰工具栏与点唱机，本机读数以合并前那次为准。
+
+## 附带：05b E3(b) 改走 gotoMainMenuInitial（leader 指令，不开票）
+
+范围外发现里的 E3(b)（`tests/05b-main-menu-overlay-gating.spec.ts:569`）是 49x 并入后漏改的用例，按 leader 指令算进本段修掉，只动这一条用例。
+
+- **原因**：49x 之后从选歌页点工具栏首页回来的主菜单直接是 TopLevel（官方 `MainMenu.cs:289-291`），再点 logo 是「开始游玩」（`ButtonSystem.cs:390-404`）、会进选歌页；点击落在交接前后时偶发红。
+- **改法**：开头 `gotoSongSelect` + 点首页 + 等主菜单，换成 `gotoMainMenuInitial(page)`（冷启动到 Initial），后面的点 logo 展开、点唱机、Esc 断言原样不动，同文件其余用例就是这种写法。提交 `<pruned>`。
+- **远端 Linux**（`bash <remote-runner-dir>/<remote-runner> <pruned> …`）：
+  - 整份 05b：**35 passed**（标签 `c-shell-e3b-1`，`68-evidence/remote-e3b-fix-9087c92c-05b-full.txt`）；
+  - E3(b) 单条 `--repeat-each=6`：**6 passed**（标签 `c-shell-e3b-2`，`68-evidence/remote-e3b-fix-9087c92c-e3b-x6.txt`）。
+  - 参数只作用于所在的块，整份与 ×6 不能放同一块，所以分两次投、标签是 `-1` 与 `-2`。
+- 本机不再跑（leader 指令）；`tsc -p tsconfig.tests.json` 通过。
+- 改前读数：本机整份里红过一次（页面停在选歌页）；远端 base ×6、本机 ×3 都绿，是计时相关的偶发红，没有稳定的先红，这一条不是行为改动，只是让起点与 49x 的语义一致。
