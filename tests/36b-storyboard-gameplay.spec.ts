@@ -39,7 +39,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 import { buildSolidColorPng } from './helpers/pngTools'
-import { describeStoryboardFrame, expectNear, probeRgb, probeRgbSettled, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
+import { backdropState, describeStoryboardFrame, expectNear, probeRgb, probeRgbSettled, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
 import { hideHudForPixels } from './helpers/pauseMenu'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 
@@ -481,7 +481,11 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   // 没有背景事件时用第一个 Sprite 当背景）把第一个 Sprite（青色 `sb-overlay.png`）当成了背景图——HEAD 的 DOM 背景层也是同一张图。
   // 所以空白处是 cover 铺满的青色 × dim 0.3 = (0,77,77)；读数前先等 dim 到位。这一点证明背景图确实由画布自己画出。
   await expect.poll(async () => (await storyboardState(page))?.underlay?.dim ?? Number.NaN, { message: 'dim 应过渡到 0.7' }).toBe(DEFAULT_DIM_LEVEL)
-  const blank = await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
+  // 47d：空白处读的是背景（Backdrop）自己画的像素，它的 dim 与故事板 stage 的 dim 是两处读数；只等 stage 的 dim 到位时背景可能还差一截。
+  // 本机 02k 段 B 负载（16 个忙等进程）下 10 次里 6 次读到 G = 94 ~ 108（目标 77），截图与 GL 读回一致地偏亮，是过渡中的真实画面、不是旧帧，
+  // 所以重拍救不了，要等 Backdrop 的 dim 也走到目标。
+  await expect.poll(async () => (await backdropState(page))?.dim ?? Number.NaN, { message: 'Backdrop 的 dim 应过渡到 0.7' }).toBeCloseTo(DEFAULT_DIM_LEVEL, 6)
+  const blank =await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
   expectNear(blank[0], 0, 4, '空白处 R（背景图是青色）')
   expectNear(blank[1], 255 * G, 4, '空白处 G ≈ 77')
   expectNear(blank[2], 255 * G, 4, '空白处 B ≈ 77')
