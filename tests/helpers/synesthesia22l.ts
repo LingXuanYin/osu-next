@@ -13,6 +13,7 @@ import { hidePauseMenuForPixels } from './pauseMenu'
 import { buildOsz17b, type StageBox } from './osu17b-fixtures'
 import { buildConcentricRingsPng, buildFramedSquarePng, buildOsuSkinOsk, buildSolidColorPng } from './skin39d'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
+import { importSkinViaSettings as importSkinViaSettingsAndWait } from './skinImport'
 
 /** 时值色板（字面量）：除数 → 0xRRGGBB。 */
 export const SY_TINT = { one: 0xffffff, two: 0xe0435c, three: 0xb864e8, four: 0x4d8cff, eight: 0xf2e34d } as const
@@ -102,15 +103,9 @@ export function catchSynesthesiaOsz(): Buffer {
   return buildOsz17b(mapText(2, '22l CATCH', 922002, objects), '22l-catch.osu', 12000)
 }
 
-/** 设置页导入皮肤（同 `39d-osu-legacy-texture-sizes.spec.ts`），回到选歌页。 */
+/** 设置页导入皮肤（共用 helper，等导入真的完成，47e），回到选歌页。 */
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-22l.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
+  await importSkinViaSettingsAndWait(page, osk)
   await expect(page.getByTestId('song-select')).toBeVisible()
 }
 

@@ -17,6 +17,7 @@ import { waitForGameplayPlaying } from './gameplayReady'
 import { waitForSkipOverlayClear } from './skipIntroFixtures'
 import { waitForStartClickable } from './skin39c-catch'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
+import { importSkinFileInSettings } from './skinImport'
 
 export type { ManiaLegacyReading, ManiaScrollReading }
 
@@ -127,10 +128,9 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByTestId('settings-screen')).toHaveCount(0)
 }
 
-/** 设置页：导入 `.osk`（已在设置页里时用）。 */
+/** 设置页：导入 `.osk`（已在设置页里时用；等导入真的完成，47e：共用实现在 `./skinImport`）。 */
 export async function importOsk(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39k.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
+  await importSkinFileInSettings(page, osk, 'fixture-39k.osk')
 }
 
 /** 选歌页导入 `.osz` 并开局。 */
