@@ -16,6 +16,7 @@
   // 键盘选中层的外观在面板自己的 `::after` 上（43m 的状态与外观，见 `SongSelect.svelte`），它的淡入淡出时序（`Panel.cs:225-237`）由这里按 `keyboard` 驱动。
   // 边缘阴影也不在这里（它画在面板自己的盒子上，`[data-lit]` 驱动）。
   // 颜色本站自选（官方 hex 不抄）：悬停层是带 0.1 不透明度的蓝；选中层是面板强调色（没有强调色时白色）的横向渐变，左 0 右 0.5；闪光层是带 0.4 不透明度的白。
+  // 102：悬停层与选中层的 alpha 再乘 `--panel-layer-gain`（`app.css`，键盘光标层同样乘它），理由见那个令牌的注释；闪光层是一次性瞬态，保持官方强度。
   import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes } from './songSelectPanelLayers.ts'
   const KEYBOARD_IN_TOTAL_MS = PANEL_LAYER_TIMING.keyboardInMs + PANEL_LAYER_TIMING.keyboardSettleMs
 
@@ -118,10 +119,10 @@
   }
 
   /* 悬停层：铺满面板；进入 100 ms OutQuint 淡入（下面 `:hover` 规则里的 transition 是淡入的时长），离开 1000 ms OutQuint 淡出（`Panel.cs:338-348`）。
-   * 颜色：带 0.1 不透明度的蓝（官方 `colours.Blue.Opacity(0.1)`，色值本站自选）。 */
+   * 颜色：带 0.1 × 强度系数 不透明度的蓝（官方 `colours.Blue.Opacity(0.1)`，色值本站自选；系数见 `--panel-layer-gain`）。 */
   .pl-hover {
     inset: 0;
-    background: hsl(210 95% 62% / 0.1);
+    background: hsl(210 95% 62% / calc(0.1 * var(--panel-layer-gain)));
     transition: opacity 1000ms var(--ease-out-quint);
   }
 
@@ -133,7 +134,7 @@
   }
 
   /* 选中层：锚在面板右上、宽 0.8 倍面板宽；选中或展开时 100 ms OutQuint 淡入，否则 200 ms OutQuint 淡出（`Panel.cs:143-151,314-318`）。
-   * 渐变是面板强调色（`--pl-accent`，难度面板取星级色，没有时白）的横向渐变，左端 0、右端 0.5（`:277-284`）；盒子随节拍脉动（初始 1，闪过之后 0.4–0.8）。 */
+   * 渐变是面板强调色（`--pl-accent`，难度面板取星级色，没有时白）的横向渐变，左端 0、右端 0.5 × 强度系数（`:277-284`；系数见 `--panel-layer-gain`）；盒子随节拍脉动（初始 1，闪过之后 0.4–0.8）。 */
   .pl-selection {
     top: 0;
     right: 0;
@@ -150,7 +151,7 @@
   .pl-pulse {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--pl-accent, #fff) 50%, transparent));
+    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--pl-accent, #fff) calc(50% * var(--panel-layer-gain)), transparent));
   }
 
   /* 激活闪光：白色自带 0.4 不透明度、加色混合；初始不可见，被激活时由脚本把层的不透明度从 1 起 1000 ms OutQuint 降到 0（`Panel.cs:159-162,391-394`）。 */
