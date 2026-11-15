@@ -44,6 +44,10 @@
 //   - 读数（g、elapsed、各元素第一帧）写进 annotations，`--reporter=line,json` 可逐次读。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件量按钮区与各按钮的版式（宽度落到 160），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
+test.use({ storageState: parallaxOffAtBoot })
 
 /** 官方 `ButtonSystem.cs:441`，逐字的毫秒数。 */
 const OFFICIAL_INITIAL_DELAY_MS = 150

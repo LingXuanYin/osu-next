@@ -48,6 +48,11 @@ import {
   waitTrackTime,
 } from './helpers/framebuffer36c'
 import { fallbackGradientGeometry, FALLBACK_INNER_RGB, FALLBACK_OUTER_RGB } from '../src/engine/backdrop/layout.ts'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件逐像素对照背景管线（cover 铺图、兜底渐变、模糊剖面），参照里没有视差；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
+// （`OsuScreenStack.cs:66-67`、`Player.cs:69`），阶跃边缘与渐变采样点都会挪。开机即关菜单视差：背景根节点的变换是单位阵（理由见 `parallaxOffAtBoot`）。
+test.use({ storageState: parallaxOffAtBoot })
 
 /** 默认 dim 0.7 之后的乘数（tint 0x4d = 77）。 */
 const G = 77 / 255

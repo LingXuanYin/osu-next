@@ -64,7 +64,23 @@ export interface BackdropOptions {
   blur?: BlurFilterHandle
   /** 兜底渐变纹理工厂，参数是**物理**像素尺寸。 */
   createFallbackTexture?: (pixelWidth: number, pixelHeight: number) => Texture
+  /**
+   * 50h：背景栈的视差（官方背景屏幕栈包在 `ParallaxContainer` 里，`OsuScreenStack.cs:28-31`）。每帧 `update` 读一次，偏移（CSS 像素）与缩放
+   * 作用在 `root` 上、绕视口中心。缺省不动（偏移 0、缩放 1）；游玩屏注入全站共用的背景栈视差（`screens/background/parallaxDriver.ts`），单测注入固定值。
+   */
+  parallax?: () => BackdropParallaxFrame
 }
+
+/** 50h：作用在背景根上的视差（与 `screens/background/parallax.ts` 的 `ParallaxFrame` 同形；这里只要形状，不 import 屏幕层）。 */
+export interface BackdropParallaxFrame {
+  /** 偏移，CSS 像素。 */
+  x: number
+  y: number
+  /** 缩放，绕视口中心。 */
+  scale: number
+}
+
+const NO_PARALLAX: BackdropParallaxFrame = { x: 0, y: 0, scale: 1 }
 
 export interface BackdropTargets {
   /** `DimLevel`，0..1。 */
@@ -89,6 +105,8 @@ export interface BackdropState {
   /** 缓存 RT 自创建以来被重画的次数。稳态下不变，σ 过渡期间每帧 +1。 */
   redrawCount: number
   imageSize: { width: number; height: number } | null
+  /** 50h：这一帧作用在 `root` 上的视差（偏移为 CSS 像素，缩放绕视口中心）。 */
+  parallax: BackdropParallaxFrame
 }
 
 /**
@@ -109,6 +127,8 @@ export class Backdrop {
   readonly #renderer: BackdropRenderer
   readonly #blur: BlurFilterHandle
   readonly #createFallbackTexture: (pixelWidth: number, pixelHeight: number) => Texture
+  readonly #parallax: () => BackdropParallaxFrame
+  #lastParallax: BackdropParallaxFrame = { ...NO_PARALLAX }
   readonly #sourceRoot = new Container({ label: 'backdrop-source' })
   readonly #imageSprite = new Sprite()
   readonly #fallbackSprite = new Sprite()
@@ -138,6 +158,7 @@ export class Backdrop {
     this.#renderer = options.renderer
     this.#blur = options.blur ?? createOfficialBlurHandle()
     this.#createFallbackTexture = options.createFallbackTexture ?? createFallbackGradientTexture
+    this.#parallax = options.parallax ?? (() => NO_PARALLAX)
     this.#width = Math.max(1, options.width)
     this.#height = Math.max(1, options.height)
     this.#dpr = options.dpr > 0 ? options.dpr : 1
@@ -235,7 +256,13 @@ export class Backdrop {
       this.#sourceRoot.visible = false
       this.#cacheSprite.visible = true
     }
-    const key = `${this.root.tint}|${plan?.sigmaScreen ?? 0}|${this.#redrawCount}|${this.#layoutVersion}`
+    // 50h：视差。内容中心（视口中心）落在视口中心 + 偏移，绕它缩放（官方内容容器 Anchor / Origin = Centre，`ParallaxContainer.cs:36-41`）。
+    const p = this.#parallax()
+    this.#lastParallax = { x: p.x, y: p.y, scale: p.scale }
+    this.root.pivot.set(this.#width / 2, this.#height / 2)
+    this.root.position.set(this.#width / 2 + p.x, this.#height / 2 + p.y)
+    this.root.scale.set(p.scale)
+    const key = `${this.root.tint}|${plan?.sigmaScreen ?? 0}|${this.#redrawCount}|${this.#layoutVersion}|${p.x}|${p.y}|${p.scale}`
     const changed = key !== this.#lastFrameKey
     this.#lastFrameKey = key
     return changed
@@ -256,6 +283,7 @@ export class Backdrop {
       cache: rt ? { width: rt.width, height: rt.height, resolution: rt.source.resolution } : null,
       redrawCount: this.#redrawCount,
       imageSize: this.#image ? { width: this.#image.width, height: this.#image.height } : null,
+      parallax: { ...this.#lastParallax },
     }
   }
 

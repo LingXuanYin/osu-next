@@ -11,6 +11,10 @@
 
 分诊时要分清：quickRetry 时重开音效真的播了两次（产品问题），还是计数钩子把同一次播放数了两次（测试仪器问题）。
 
+### leader 追加（2026-11-16，c-menu2 报回）
+
+一条可能的原因（推断，未读到那次 buffer 的来源）：`tests/16d-restart-loader.spec.ts:70` 的探针把所有时长 0.17–0.19 s 的 buffer 都当成重开音效，而主菜单 logo 的 downbeat `menuLogoDownbeat` 正好 180 ms（`src/audio/ui/uiSamples.ts:102`，在 `src/screens/sharedLogo/logoHeartbeat.ts:34` 触发）。c-menu2 分支上 16d:257 多红一次（2/15，基线 0/13）可能同源。建议探针按样本身份认，不按时长认。分诊时先证这一条。
+
 ## 证据
 
 - c-set2 报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-set2.md`「回归」第 2 条。

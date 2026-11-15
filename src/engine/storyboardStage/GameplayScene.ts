@@ -66,6 +66,8 @@ export interface GameplaySceneOptions {
   resolveVideo?: StoryboardStageOptions['resolveVideo']
   /** 故事板（含视频）进场时是否显示（官方 `ShowStoryboard`）。关着进来时不取字节、不建 `<video>`；缺省显示。 */
   storyboardShown?: boolean
+  /** 50h：背景的视差（只作用在背景上，故事板与玩法不跟，官方背景栈的 `ParallaxContainer` 只包背景屏幕）；缺省不动。 */
+  parallax?: ConstructorParameters<typeof Backdrop>[0]['parallax']
 }
 
 /**
@@ -135,6 +137,7 @@ export class GameplayScene {
       dpr: options.dpr,
       blur: options.blur,
       createFallbackTexture: options.createFallbackTexture,
+      parallax: options.parallax,
     })
     options.stage.addChild(this.backdrop.root)
     options.stage.addChild(this.contentRoot)

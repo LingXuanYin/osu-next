@@ -46,6 +46,8 @@ export default {
   'settings.search.terms.cursor_rotation': '커서|회전|드래그',
   'settings.search.item.menu_cursor_size': '메뉴 커서 크기',
   'settings.search.terms.menu_cursor_size': '커서|크기|포인터',
+  'settings.search.item.menu_parallax': '시차 효과',
+  'settings.search.terms.menu_parallax': '시차|패럴랙스',
   'settings.search.item.hold_to_confirm_delay': '길게 눌러 확인 활성화 시간',
   'settings.search.terms.hold_to_confirm_delay': '길게 누르기|활성화|지연',
   'settings.search.item.menu_tips': '메뉴 팁',

@@ -258,6 +258,46 @@ test('update 的返回值：画面没变化时为 false，过渡期与脏变更�
   assert.equal(backdrop.update(1032), true)
 })
 
+test('50h 视差：根节点绕视口中心缩放、按偏移平移（官方背景栈包在 ParallaxContainer 里，OsuScreenStack.cs:28-31）；变了 update 返回 true，钩子读得到', () => {
+  const blur = new FakeBlur()
+  let frame = { x: 0, y: 0, scale: 1 }
+  const backdrop = new Backdrop({
+    renderer: new FakeRenderer(blur),
+    blur,
+    width: 1280,
+    height: 720,
+    dpr: 1,
+    createFallbackTexture: () => makeTexture(8, 8),
+    parallax: () => frame,
+  })
+  backdrop.setTargets({ dim: 0.7, blurSigma: 0 }, 0, { snap: true })
+  assert.equal(backdrop.update(0), true)
+  assert.equal(backdrop.update(16), false, '视差不变、别的也不变：没有变化')
+  frame = { x: 1.5, y: -0.5, scale: 1.002 }
+  assert.equal(backdrop.update(32), true, '视差变了要重画这一帧')
+  // 内容中心（640, 360）落在视口中心 + 偏移；绕中心缩放 1.002。
+  assert.deepEqual([backdrop.root.pivot.x, backdrop.root.pivot.y], [640, 360])
+  assert.deepEqual([backdrop.root.position.x, backdrop.root.position.y], [641.5, 359.5])
+  assert.deepEqual([backdrop.root.scale.x, backdrop.root.scale.y], [1.002, 1.002])
+  assert.deepEqual(backdrop.getState(32).parallax, { x: 1.5, y: -0.5, scale: 1.002 })
+  assert.equal(backdrop.update(48), false)
+  // 视口变了：中心跟着变。
+  backdrop.resize(1000, 500)
+  backdrop.update(64)
+  assert.deepEqual([backdrop.root.pivot.x, backdrop.root.pivot.y], [500, 250])
+  assert.deepEqual([backdrop.root.position.x, backdrop.root.position.y], [501.5, 249.5])
+})
+
+test('50h 视差：不注入时背景不动（偏移 0、缩放 1），由游玩屏决定接不接全站背景栈视差', () => {
+  const { backdrop } = setup()
+  backdrop.setTargets({ dim: 0.7, blurSigma: 0 }, 0, { snap: true })
+  backdrop.update(0)
+  assert.deepEqual(backdrop.getState(0).parallax, { x: 0, y: 0, scale: 1 })
+  assert.deepEqual([backdrop.root.scale.x, backdrop.root.scale.y], [1, 1])
+  // 平移为 0：内容中心与视口中心重合，等于没有变换。
+  assert.deepEqual([backdrop.root.position.x - backdrop.root.pivot.x, backdrop.root.position.y - backdrop.root.pivot.y], [0, 0])
+})
+
 test('getState 的 plan 与 officialBlur 的 planBlur 一致（σ=25）', () => {
   const { backdrop } = setup()
   backdrop.setTargets({ dim: 0.7, blurSigma: 25 }, 0, { snap: true })
