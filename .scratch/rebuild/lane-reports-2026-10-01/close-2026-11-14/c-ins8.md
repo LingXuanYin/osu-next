@@ -47,11 +47,16 @@
 | 远端 RTX 4090 D，×10 | `<remote-runner> 44031352 …:305 --repeat-each=10`，标签 `c-ins8-74-x10-1` | 10/10 过，重做次数分布 `{1: 10}`；余量 min 140.5 / p50 186 / max 211 ms |
 | 远端整份 43q spec | 标签 `c-ins8-74-full-1` | 11/11 过 |
 
+| 远端，并入集成分支 `69070b08`（c-ss4 的 73 对比度 helper、`tests/helpers/glyphContrast.ts`）之后的 `6d3ad9a7`，×10 | 标签 `c-ins8-74-x10-2` | 10/10 过，重做次数分布 `{1: 10}`；余量 min 117.1 / p50 188 / max 205.8 ms（`remote2-x10.*`） |
+| 同上，整份 43q spec | 标签 `c-ins8-74-full-2` | 11/11 过（`remote2-full-43q.log.txt`） |
+
+第二次并入（`69070b08`）只带进 `tests/helpers/glyphContrast.ts` 与 `src/screens/songSelectRowContrast.test.mts` 的 8 行，没有碰 43q spec 与产品源码；并入后 `npm run check` 重跑，退出 0。本机浏览器没有在 `6d3ad9a7` 上重跑（本机锁排队 10+ 分钟，且合并没有碰被测的任何文件），本机读数以 `72047090` 为准。
+
 两边读数一致：本批次的手势在无负载与负载下都是一次就赶上计时器，重做路径只在人为注入慢时出现（先红那一节）。
 
 ### 检查链
 
-`npm run check` 退出 0（9408/9408 单测；合并 `rebuild/lanes-2026-10-01` 的 `afd5bcd7` 之后跑的）。末尾 20 行见 `c-ins8/74/check-tail.txt`。`svelte-check` 有 1 条既存警告（见下「旁支」），与本段无关。
+`npm run check` 退出 0（9408/9408 单测）；在 `6d3ad9a7`（末次并入集成分支 `69070b08` 之后）上重跑过。末尾 20 行见 `c-ins8/74/check-tail.txt`。`svelte-check` 有 1 条既存警告（见下「旁支」），与本段无关。
 
 ### impeccable / 截图
 
