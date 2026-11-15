@@ -1,6 +1,6 @@
 # 74：43q「反例·拖动」本机 --gpu 在基线上 5/6 红，远端 6/6 过
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 **类别建议**：bug · **区域**：测试仪器（选歌）
 **来源**：收尾批次段 c-ss2（2026-11-14）实现方回报
@@ -55,3 +55,31 @@
    2b. 没有长任务，但 G ≥ 100 ms，按帧派发的 pointermove 被帧间隔推过了 200 ms：开产品票。官方每帧先处理输入、再跑场景里的延迟任务（InputManager 在 Update 里处理积压输入；Drawable.UpdateSubTree 先 scheduler 后 Update；父节点先于子节点），所以 200 ms 判定看到的是那一帧已处理完的输入。本仓用的是裸 setTimeout，可能抢在同一帧的 pointermove 之前执行。产品应改为在 200 ms 之后的第一帧、处理完该帧输入之后再判定。不得归因于 GPU 或渲染引擎。
 3. 越过 10 px 的移动在 F 之前已经送到脚本，却仍然 revealed：是产品缺陷（revealDragged 没置位或被重置），开产品票。
 4. 远端读数是对照组：预期 M1 在 100 ms 以内，而且每次都是 idle。远端也出现 1/2/3 的形态时，同样按上面的判据走。
+
+### 分诊（2026-11-16，leader，据 c-meas 取证）
+
+**结论**：ready-for-agent · bug（测试仪器）
+**依据**：c-meas 本机加远端 104 次手势零红（`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-meas.md` 74 一节），产品侧没有缺陷；但越过 10 px 的移动送达时刻与计时器回调之间的余量在负载下最小只有 49 ms，晚到主要在 Node / CDP 注入一侧。余量太薄，按仪器问题加固，不以复现不了结案。
+
+## Agent Brief
+
+**Category:** bug（测试仪器，只改测试）
+**Summary:** 43q「反例·拖动」在页面侧确认拖动手势真的赶在计时器之前送到，没送到就重做手势，不再靠墙钟余量。
+
+**Current behavior:** 用例按下后等 40 ms 再移动，每次 `mouse.*` 都要等渲染进程回执；负载下越过 10 px 的移动距按下最大 209 ms，计时器回调在 200–370 ms，最小余量 49 ms。
+
+**Desired behavior:**
+- 按下后立即移动（去掉中间的等待）。
+- 在页面侧记录「越过 10 px 的移动送达脚本」与「计时器触发」两个时刻；移动晚于计时器时这次手势作废，重做，最多 3 次，并记下重做次数。
+- idle 断言不放宽。
+
+**Key interfaces:** `tests/43q-songselect-background.spec.ts:226` 附近；c-meas 的探针源码 `c-meas/74/`。
+
+**Acceptance criteria:**
+- [ ] 变异：产品让计时器触发时不看 `dragging`（`fire` 无条件）时，新用例仍然红。
+- [ ] 本机 02k 段 B 负载 ×10、远端 ×10 全过，报告重做次数分布。
+- [ ] 产品源码零改动；`npm run check` 退出 0。
+
+**Out of scope:** 选歌页长任务（93）；产品的背景拖动逻辑。
+
+本票范围内，Desired behavior 没有逐条写出的细节，以上面引用的官方类在 pinned-b11b274d 的实现为准；与官方不同的地方只限 brief 明写的已知偏离。

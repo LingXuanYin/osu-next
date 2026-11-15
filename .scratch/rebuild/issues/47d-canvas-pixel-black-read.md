@@ -1,6 +1,6 @@
 # 47d：游玩画布读像素偶发读到整帧纯黑（36b :431 / 36c :457）
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：测试仪器：36b :431 与 36c :457 远端偶发读到纯黑 0.0（R4 各 1/5），游玩画布读像素的那一刻整帧是黑的；与 HUD 无关。（R4，leader）；收尾批量开票 2026-11-13，leader roster
@@ -59,3 +59,32 @@ unknown。只读代码看，36b 读数前已有等帧步骤，36c 该点只等�
    - 画布读回正常、只有截图是黑、下一帧再读也正常 ⇒ (B)，转成仪器票，改读法。
 
 结果连同附件路径写回本票。
+
+### 分诊（2026-11-16，leader，据 c-meas 取证）
+
+**结论**：ready-for-agent · bug（测试仪器）
+**依据**：c-meas 远端 6 条用例各 ×10 带插桩（`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-meas.md` 47d 一节）：3 次首读近黑，同一刻 GL 读回正常、下一帧重读正常；play-state、帧计数、绘制次数都在前进，没丢上下文、没改尺寸、探针点最上层是 canvas。本机负载下 60 次零近黑。判为截图通路偶发拿到未合成的帧，产品画面正常。
+
+## Agent Brief
+
+**Category:** bug（测试仪器，只改测试）
+**Summary:** 游玩画布的像素读法改为「截图与 GL 读回在同一新帧上互相印证，不一致就重拍」，不再把偶发的近黑截图当成产品读数。
+
+**Current behavior:** `probeRgb`（`tests/helpers/framebuffer36c.ts:261-265`）以及 36b / 37b 的同类读法直接取页面截图的像素；远端偶发首读 0,0,0 或近黑（36c:189、36c:457、37b legacy-wmv2），而同一刻 `gl.readPixels` 读回正常。
+
+**Desired behavior:**
+- 照 19f `shoot` 的做法：在有新绘制的帧上，把截图像素与 `gl.readPixels` 对一遍；不一致就等下一帧重拍，最多 3 次，并把重拍次数记进用例输出。
+- 36b、36c、37b 用到同类读法的地方统一走它；容差与断言不放宽。
+- `tests/36b-storyboard-gameplay.spec.ts:432`「空白处 G ≈ 77」本机负载下 6/10 读偏亮（截到 dim 未到位的旧帧），一并按「新帧 + 印证」读。
+
+**Key interfaces:** `tests/helpers/framebuffer36c.ts` 的 `probeRgb` 与 36b / 37b 的读像素 helper；19f 的 `shoot`。
+
+**Acceptance criteria:**
+- [ ] 远端：c-meas 用的 6 条用例各 ×10，零次近黑首读导致的红；记录重拍次数分布。
+- [ ] 变异：产品清空一帧画布（或让某帧不绘制）时，新读法仍然红（不是被重拍掩盖）。
+- [ ] 36b:432 本机 02k 段 B 负载 ×10 全过。
+- [ ] 产品源码零改动；`npm run check` 退出 0。
+
+**Out of scope:** 36c DPR 2 模糊 σ（95）；产品渲染。
+
+本票范围内，Desired behavior 没有逐条写出的细节，以上面引用的官方类在 pinned-b11b274d 的实现为准；与官方不同的地方只限 brief 明写的已知偏离。

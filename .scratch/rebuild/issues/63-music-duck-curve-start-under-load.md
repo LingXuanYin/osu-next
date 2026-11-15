@@ -1,6 +1,6 @@
 # 63：音乐压低 / 滤波的曲线起点取主线程读到的 currentTime，负载下偏晚，开关确认框时出现突跳
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 **类别建议**：bug · **区域**：音频
 **来源**：收尾批次段 c-ins1（2026-11-14，55 (d) 取证）
@@ -67,3 +67,33 @@
 - 只有 V1 / V1a / V1b 能压到 ≤ 2.0 倍 → 修法是排程前置量，只加在有效的那一半。brief 还必须写两条：一是「打断正在走的过渡时，输出不退回旧值」（跨过新起点的曲线要由新排程接续，不能只靠 cancelScheduledValues）；二是验收要有「渐回中打开确认框：输出没有全零段、音量读数不回落」的用例。trackFilters 的 scheduleEntry / scheduleExit 一并处理。
 - F3 没有 worklet 时滞后 ≤ 一个渲染量子（128/44100 ≈ 2.9 ms），加了 worklet 后明显变大 → 产品路径不受影响。E9 的负载红划归测试仪器（并到 65 类处理），本票的产品部分 wontfix（not-a-problem）。
 - 最大块的二阶差 ≫ 7.1e-4，并且落在「实际扫完 → 摘除」之间 → 奈奎斯特振荡成立。不管前几条结论如何，都单列一条要求：低通不得停在贴近奈奎斯特的值上（官方 `AudioFilter.cs:87-93` 当帧摘除）。这条同样适用于载入屏扫频的低通退场（`trackFilters` 回到 22049 后要等 50 ms 一次的 `detachSettled`）。
+
+### 分诊（2026-11-16，leader，据 c-meas 取证）
+
+**结论**：ready-for-agent · bug（产品，机制改写）
+**依据**：c-meas（`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-meas.md` 63 一节）证明票面机制不成立：排程起点等于调用时 `currentTime`，实际曲线只晚约 1 个采样。残余出在恢复扫频逼近奈奎斯特的最后约 100 ms，并有一次可闻的奈奎斯特振荡爆发（峰值为信号的 10 倍）。票面列的前置量修法（V1 系、V3、V4）×10 都做不到全部 ≤ 2.0；V5 在负载 ×10 下最大 1.485。
+
+## Agent Brief
+
+**Category:** bug
+**Summary:** 音乐压低 / 滤波的低通在接上、扫频、摘掉的全过程里不产生瞬态或奈奎斯特振荡。
+
+**Current behavior:** 恢复扫频 300 → 22049 Hz 的最后约 100 ms 二阶差远高于基线；扫完到摘除之间可出现纯奈奎斯特振荡；接上 / 摘掉低通本身会带来瞬态。
+
+**Desired behavior:**
+- 低通不停在、也不扫过贴近奈奎斯特的值：扫频值夹到 0.45 × sampleRate。
+- 接上 / 摘掉不产生瞬态：照 c-meas 的 V5，低通常驻链上，「摘掉」改为把截止停在恰好 sampleRate / 2（Chromium `Biquad::SetLowpassParams` 在归一化截止为 1 时系数恒等，b0 = 1、其余 0）。
+- `trackFilters` 的 scheduleEntry / scheduleExit 与载入屏扫频（`loaderSweep`）一并处理。
+- 已知偏离：官方 `AudioFilter.cs:87-93` 截止到 22049 就当场摘除（注释说的正是 nyquist − 1 Hz 的怪行为）；本仓改为常驻 + 恒等截止，因为 Web Audio 里摘除本身会产生瞬态。可闻结果与官方一致（恒等滤波）。
+
+**Key interfaces:** `src/audio/trackFilters.ts`、`src/audio/musicDuck.ts`、`src/audio/paramCurve.ts`、`src/screens/loader/loaderSweep.ts`；E7 / E8 / E9 在 `tests/28b-2-music-duck.spec.ts`；V5 的变异源码在 `c-meas/63/`。
+
+**Acceptance criteria:**
+- [ ] 先红：E9 在 02k 段 B 负载 ×10 下有超过 2.0 的（改前，c-meas 已有读数可引用，再跑一次留档）。
+- [ ] 改后 E9 负载 ×10 全部 ≤ 2.0；E7 / E8 不回归（c-meas 没在 V5 上跑过，必须跑）；E9 的 waitDuckSettled 判据随夹值调整（截止上限不再是 22048）。
+- [ ] 恒等截止只在 Chromium 上验证过：报告里写明，并在单测里断言摘掉态的截止恰为 sampleRate / 2。
+- [ ] 28b-2 整份、载入屏扫频相关 spec 远端不新增红；`npm run check` 退出 0。
+
+**Out of scope:** 播放速率曲线（97）；28b-2 E2–E6 的读法偶发（82）。
+
+本票范围内，Desired behavior 没有逐条写出的细节，以上面引用的官方类在 pinned-b11b274d 的实现为准；与官方不同的地方只限 brief 明写的已知偏离。
