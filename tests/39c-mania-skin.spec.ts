@@ -26,7 +26,8 @@
 // 官方 `LegacyKeyArea.cs:53` Origin BottomCentre、`:86-87` 下行时锚在 BottomCentre，键位区是整列高的子元素 `Column.cs:98`）：夹具皮肤把 `mania-key1.png`/`mania-key1D.png` 都画成
 // `KEY_TEXTURE_COLOUR` 不透明纯色（`legacyNames.ts:79` 的 `'mania-key': ['mania-key1']` 映射），
 // 在「皮肤几何」预测点采样应为该色。取样的 y 在列底往上 4 个逻辑单位（旧版舞台上下留白为 0，`Stage.cs:176-177`，列底 = 1024×768 游戏区底边 768；
-// 夹具的按键图高 8，取图的正中）；判定线（HitPosition）不再能由按键图的位置读出，改读渲染器写进 Pixi 的判定线位置（见第一条用例）。
+// 夹具的按键图高 8，取图的正中）；判定线（HitPosition）不再能由按键图的位置读出：第一条用例读渲染器写进 Pixi 的判定线位置，
+// 并（47j）用夹具皮肤里一张纯色的 `mania-stage-hint.png` 读屏上像素——hint 图画在判定线上（官方 `LegacyHitTarget.cs:45`），它出现的位置就是判定线在屏幕上的位置。
 //
 // **changedExistingAssertions（39d 修复轮 3）**：原本靠 4 条 key strip 之间 0.1 倍列宽的天然间隙
 // 把它们切成 4 段独立游程，逐列比对宽度（旧：`expectedWidthsCanvasPx = SKIN_COLUMN_WIDTHS.map(w =>
@@ -46,6 +47,8 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { buildManiaSkinOsk, buildManiaSkinOskWithoutManiaSection, buildManiaFixtureOsz, buildSolidColorPng, KEY_TEXTURE_COLOUR, decodePng } from './helpers/skin39c-mania'
 import { waitForStartClickable } from './helpers/skin39c-catch'
+import { seekPaused } from './helpers/catch19f-page'
+import { hideHudForPixels, hidePauseMenuForPixels } from './helpers/pauseMenu'
 import { unzipSync, zipSync } from 'fflate'
 import { importSkinViaSettings } from './helpers/skinImport'
 
@@ -58,6 +61,19 @@ function withColumnTypeTwoKeys(osk: Buffer): Buffer {
   const files: Record<string, Uint8Array> = unzipSync(new Uint8Array(osk))
   files['mania-key2.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
   files['mania-key2D.png'] = buildSolidColorPng(8, 8, KEY_TEXTURE_COLOUR)
+  return Buffer.from(zipSync(files))
+}
+
+// 47j (b)：HitPosition 的像素级证据。旧版判定线的 hint 图（`mania-stage-hint`，官方 `LegacyHitTarget.cs:27,45,53-55`）横向铺满舞台宽、
+// 纵向缩放 0.9 × 1.6025、中心在判定线上；产品实现见 `ManiaLegacyStage.updateHitTarget`。夹具加一张纯色、有别于按键图（绿）的 hint 图（品红，高 40），
+// 它画出来的位置就是判定线在屏幕上的位置：皮肤 HitPosition 算出的判定线 y（逻辑 480）上下应读到品红，内置外观的判定线 y（628）读不到。
+const STAGE_HINT_COLOUR: [number, number, number, number] = [255, 0, 255, 255]
+const STAGE_HINT_HEIGHT_PX = 40
+/** 官方 hint 图的纵向缩放：`Scale = new Vector2(0.9f, 1.6025f)`（`LegacyHitTarget.cs:45`，导入皮肤的版面里 x 方向是拉伸到舞台宽，所以只剩 y 的 0.9 × 1.6025）。 */
+const STAGE_HINT_SCALE_Y = 0.9 * 1.6025
+function withStageHint(osk: Buffer): Buffer {
+  const files: Record<string, Uint8Array> = unzipSync(new Uint8Array(osk))
+  files['mania-stage-hint.png'] = buildSolidColorPng(8, STAGE_HINT_HEIGHT_PX, STAGE_HINT_COLOUR)
   return Buffer.from(zipSync(files))
 }
 
@@ -102,7 +118,7 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
-  await importSkinViaSettings(page, withColumnTypeTwoKeys(buildManiaSkinOsk()))
+  await importSkinViaSettings(page, withStageHint(withColumnTypeTwoKeys(buildManiaSkinOsk())))
   await importOszAndStart(page, buildManiaFixtureOsz())
 
   const stageBox = await page.evaluate(() => {
@@ -138,6 +154,47 @@ test('皮肤 [Mania] 段的 ColumnWidth/HitPosition 真正改变了游玩里判�
   // （`__owManiaColumns` 的 `lineBottomY`，画布像素，与舞台元素同坐标系）；皮肤没生效时它是内置外观的 628。
   const hitLineY = await page.evaluate(() => (window as unknown as { __owManiaColumns: () => ReadonlyArray<{ lineBottomY: number }> }).__owManiaColumns()[0]!.lineBottomY)
   expect(Math.abs(hitLineY - toCanvas(0, skinHitLineY).y), `判定线应在皮肤 HitPosition 算出的 y=${skinHitLineY}（画布 ${toCanvas(0, skinHitLineY).y.toFixed(1)}），实际 ${hitLineY}`).toBeLessThan(0.5)
+
+  // 47j (b)：HitPosition 的像素级证据（上面那条读数是渲染器自报的值，屏上画面没有核对）。hint 图的几何：横向铺满舞台宽 [skinStartX, skinStartX + 288)，
+  // 纵向 = 图高 × 0.9 × 1.6025 = 40 × 1.4422 = 57.69，中心在判定线（逻辑 480）上，即 [451.2, 508.8]。1 px 的判定线在 480 上，探针避开它。
+  // 读像素的画面要定格：实时游玩里夹具的小节线（拍长 500、4/4，每 2000 ms 一条）和 4000 处的音符会扫过判定线附近，恰好落在探针点上就是假红。
+  // 暂停并定格在谱面时刻 1000：下一条小节线（2000）此刻在判定线之上 1000 ms（约 407 逻辑单位），音符（4000）更远，hint 区里只有 hint 图与那条 1 px 判定线。
+  // 不用 `pauseOnce`：它还要等 `__owBackdropState().dim`，本夹具没有背景图、没有这个钩子。暂停菜单与 HUD 藏起来（不让遮罩、HUD 改像素），再 seek。
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'paused', { timeout: 5000 })
+  await hidePauseMenuForPixels(page)
+  await hideHudForPixels(page)
+  await seekPaused(page, 1000)
+  const pausedDecoded = decodePng(await page.screenshot())
+  const isHintColour = (p: [number, number, number, number]) =>
+    Math.abs(p[0] - STAGE_HINT_COLOUR[0]) < 20 && Math.abs(p[1] - STAGE_HINT_COLOUR[1]) < 20 && Math.abs(p[2] - STAGE_HINT_COLOUR[2]) < 20 && p[3] > 200
+  const hintHalf = (STAGE_HINT_HEIGHT_PX * STAGE_HINT_SCALE_Y) / 2 // 28.84
+  const BUILTIN_HIT_LINE_LOGICAL = 628 // 没导入皮肤时内置外观的判定线（768 − 30 − 110）
+  const hintProbe = (label: string, xLogical: number, yLogical: number, expectHint: boolean): void => {
+    const point = toCanvas(xLogical, yLogical)
+    const pixel = pausedDecoded.getPixel(Math.round(point.x), Math.round(point.y))
+    expect(
+      isHintColour(pixel),
+      `hint 探针「${label}」（逻辑 (${xLogical.toFixed(1)}, ${yLogical.toFixed(1)})，画布 (${point.x.toFixed(1)}, ${point.y.toFixed(1)})）应${expectHint ? '' : '不'}是 hint 色 ${STAGE_HINT_COLOUR}，实际 ${pixel}`,
+    ).toBe(expectHint)
+  }
+  for (const column of [0, 3]) {
+    const x = skinStartX + columnScreenXFromWidths(column, SKIN_COLUMN_WIDTHS)
+    hintProbe(`列 ${column} 判定线之上 10`, x, skinHitLineY - 10, true)
+    hintProbe(`列 ${column} 判定线之下 10`, x, skinHitLineY + 10, true)
+    // 纵向缩放 0.9 × 1.6025：半高 28.84；缩放写成 1（半高 20）会让 ±24 落到外面，写成别的会让 ±34 落进来。
+    hintProbe(`列 ${column} 判定线之上 24（缩放内）`, x, skinHitLineY - 24, true)
+    hintProbe(`列 ${column} 判定线之下 24（缩放内）`, x, skinHitLineY + 24, true)
+    hintProbe(`列 ${column} 判定线之上 ${Math.round(hintHalf + 5)}（缩放外）`, x, skinHitLineY - (hintHalf + 5), false)
+    hintProbe(`列 ${column} 判定线之下 ${Math.round(hintHalf + 5)}（缩放外）`, x, skinHitLineY + (hintHalf + 5), false)
+    // 内置外观的判定线 y（628）同一列：读不到 hint 色（皮肤没生效时判定线会落在这里）。
+    hintProbe(`列 ${column} 内置外观判定线 y=${BUILTIN_HIT_LINE_LOGICAL}`, x, BUILTIN_HIT_LINE_LOGICAL, false)
+  }
+  // 横向铺满舞台宽：舞台左右边界内侧读到、外侧读不到。
+  hintProbe('舞台左边界内侧', skinStartX + 8, skinHitLineY - 10, true)
+  hintProbe('舞台左边界外侧', skinStartX - 8, skinHitLineY - 10, false)
+  hintProbe('舞台右边界内侧', skinStartX + 288 - 8, skinHitLineY - 10, true)
+  hintProbe('舞台右边界外侧', skinStartX + 288 + 8, skinHitLineY - 10, false)
 
   // 修复轮 1（F1）：单点采样只能分辨判定线高度，分辨不出列宽——只拔掉 `ColumnWidth`（保留
   // `HitPosition`）时默认等宽版式在列 3 的单点采样仍会命中 key strip（核实方拔线 m1 实测）。

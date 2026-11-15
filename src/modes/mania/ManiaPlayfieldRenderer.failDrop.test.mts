@@ -29,6 +29,7 @@ import type { FailDropContainerReading, FailDropObjectReading, FailDropSnapshot 
 import type { ManiaPlayfieldRenderer } from './ManiaPlayfieldRenderer.ts'
 import type { ManiaRuleset } from './ManiaRuleset.ts'
 import { createManiaRenderer, installManiaStubs, settleTextures } from './maniaRendererTestKit.mts'
+import { HitResult } from '../../scoring/hitResult.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
 
@@ -100,8 +101,8 @@ SliderTickRate:1
 }
 
 /** 一局的谱面状态：只给渲染器每帧读的字段。音符与长条是测试自己写的状态（每个测试新建一份，judged 等会被改）。 */
-function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRuleset; tap: { judged: boolean }; hold: Record<string, unknown> } {
-  const tap = { kind: 'tap', column: 0, time: 1500, index: 1, judged: false, result: null, samples: [] as const }
+function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRuleset; tap: { judged: boolean; result: HitResult | null; resultTimeMs: number | null }; hold: Record<string, unknown> } {
+  const tap = { kind: 'tap', column: 0, time: 1500, index: 1, judged: false, result: null as HitResult | null, resultTimeMs: null as number | null, samples: [] as const }
   const hold = {
     kind: 'hold',
     column: 1,
@@ -116,6 +117,7 @@ function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRu
     bodyBroken: false,
     isHolding: false,
     droppedHoldAtMs: null,
+    resultTimeMs: null,
     samples: [] as const,
   }
   const ruleset = {
@@ -146,7 +148,7 @@ function internalsOf(renderer: ManiaPlayfieldRenderer): Internals {
 interface Rig {
   readonly renderer: ManiaPlayfieldRenderer
   readonly ruleset: ManiaRuleset
-  readonly tap: { judged: boolean }
+  readonly tap: { judged: boolean; result: HitResult | null; resultTimeMs: number | null }
   readonly hook: () => FailDropSnapshot
 }
 
@@ -354,11 +356,14 @@ test('判定状态变化后照样按当帧重新套用：音符被判定（未�
   const r = await rig(t)
   startFail(r)
   r.renderer.render(r.ruleset, 1625)
+  // 77：判定之后的淡出从判定时刻起算；这里 1500 判 Miss（`Result.TimeAbsolute`）。
   r.tap.judged = true
+  r.tap.result = HitResult.Miss
+  r.tap.resultTimeMs = 1500
   r.renderer.render(r.ruleset, 1625)
   const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
-  // 判定后 alpha = 1 − (1625 − 1500) / 200 = 0.375（音符自己的淡出，不是层的）。
-  close(sprite.alpha, 0.375, '判定后音符 alpha', 1e-9)
+  // 判定后 alpha = 1 − ((1625 − 1500) / 150)² = 1 − 25/36 = 11/36（音符自己的 Miss 淡出 FadeOut(150, Easing.In)，不是层的）。
+  close(sprite.alpha, 11 / 36, '判定后音符 alpha', 1e-9)
   expectDrop(containerOf(r.hook(), 'note:1'), '判定后音符', {
     x: NOTE_PIVOT.x,
     y: NOTE_PIVOT.y + 100,
@@ -373,7 +378,9 @@ test('回池复原：音符判定后消失、放回池，精灵的枢轴、位�
   startFail(r)
   const sprite = internalsOf(r.renderer).assignedTaps.get(1)!.sprite
   r.tap.judged = true
-  // 1800 ms：判定后超过 200 ms，音符消失并回池。
+  r.tap.result = HitResult.Miss
+  r.tap.resultTimeMs = 1500
+  // 1800 ms：判定（1500）后超过 150 ms，音符消失并回池。
   r.renderer.render(r.ruleset, 1800)
   assert.ok(internalsOf(r.renderer).tapPool.some((p) => p.sprite === sprite), '消失的音符应回到池里')
   assert.equal(sprite.rotation, 0)
@@ -404,6 +411,8 @@ test('onStage 与枢轴无关：在场且套上掉落为真；在场但掉落没
   assert.equal(noPivot.live, false, '枢轴没了，live 为假')
   // 3) 回池：onStage 与 live 都为假。
   r.tap.judged = true
+  r.tap.result = HitResult.Miss
+  r.tap.resultTimeMs = 1500
   r.renderer.render(r.ruleset, 1800)
   const pooled = objectOf(r.hook(), 'note:1')
   assert.equal(pooled.onStage, false, '回池后 onStage 为假')
