@@ -26,6 +26,7 @@ import { enterSongSelectFromMenu, goToMenu, leaveGameplay } from './helpers/juke
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildImportOsz, cardBodyPoint } from './helpers/toast38b'
+import { dismissNotifications } from './helpers/songSelect43v'
 import { zipSync } from 'fflate'
 
 test.setTimeout(180_000)
@@ -146,6 +147,9 @@ test.describe('49m-A 回来（resume）时 played=false 把刚打的难度筛掉
     await selectPlayAndQuit(page, BRAVO.title, BRAVO.version)
     await expectPlayedOut(page, BRAVO, 2)
 
+    // 先清掉首次导入留下的「导入完成」卡：鼠标悬停会让卡片的自动消失暂停，它可能还在，数卡片时会把它当成这一次的、之后又多出一张（远端一遍读到两张）。
+    await dismissNotifications(page)
+    await expect(page.getByTestId('notification-item')).toHaveCount(0)
     await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(849_201, '49m Present P')])
     const done = page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ hasText: '导入完成' })
     await expect(done).toHaveCount(1, { timeout: 20_000 })
@@ -379,6 +383,8 @@ test.describe('49m-B 从主菜单再进（enter）时星级范围把刚打的难
     await expect(page.getByTestId('beatmap-set')).toHaveCount(3)
 
     // 导入的 buildImportOsz 只有一个圆（星级很低），落在上界之内：集合出现在列表里。
+    await dismissNotifications(page)
+    await expect(page.getByTestId('notification-item')).toHaveCount(0)
     await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(849_202, '49m Present Q')])
     const done = page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ hasText: '导入完成' })
     await expect(done).toHaveCount(1, { timeout: 20_000 })
