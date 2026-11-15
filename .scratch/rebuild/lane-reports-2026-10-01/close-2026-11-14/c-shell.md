@@ -36,7 +36,7 @@ Windows 顺序（抬起时还没来过 contextmenu）照旧欠一次；中键不
 
 ### 验收读数
 
-- **远端 Linux，整份 05b**：改前 <pruned> → 34 passed、1 failed（只有新用例）；改后 be6b3b14 → **35 passed**（真实右键走 Linux 顺序）。日志 `68-evidence/remote-red-d1f5f9c8-05b.txt`、`remote-green-8e828f89-05b.log`。
+- **远端 Linux，整份 05b**：改前 <pruned> → 34 passed、1 failed（只有新用例）；改后 be6b3b14 → **35 passed**（真实右键走 Linux 顺序）。日志 `68-evidence/remote-red-d1f5f9c8-05b.txt`、`remote-green-8e828f89-05b.txt`。
 - **本机 `--gpu`，整份 05b**（`node tools/local/e2e.mjs c-shell 42861 --gpu tests/05b-main-menu-overlay-gating.spec.ts`，D3D11 硬件）：
   - 第一次：34 passed、1 failed，红的是 `E3(b)`（`:569`），不是本票用例，也不是本票改动造成的，见下「范围外发现」；
   - E3(b) 单条本机 ×3：3 passed；远端在 base `882b37bb` 上 E3(b) ×6：6 passed；
