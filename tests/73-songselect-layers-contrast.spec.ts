@@ -2,7 +2,7 @@
 //
 // 为什么要这条：官方 `Panel.cs:136-165` 的结构是内容在下、四层加色层（悬停 / 选中 / 键盘光标 / 激活闪光）在上，所以文字和底一起被加亮。
 // 对比度的另外三处验收各缺一块：
-//   · `src/screens/songSelectRowContrast.test.mts`（单测）只建模了行底 + 悬停层，没有选中层、键盘光标层；
+//   · `src/screens/songSelectRowContrast.test.mts`（单测）只建模了行底 + 悬停层，没有选中层、键盘光标层（102 起补上了：选中层、键盘光标层、三角纹交叉都在它的「102」一节里）；
 //   · `43n-songselect-panel-motion.spec.ts` 的真实像素用例只有一个夹具、一个星级、短名字，指针已移开（没有悬停）；
 //   · `43e-songselect-active-contrast.spec.ts` 读 computed style，看不见子元素上的加色层与伪元素。
 // 点一行之后最常见的状态是「选中 + 键盘光标 + 指针还在行上」，名字长的行字形会伸到面板右半边，加色渐变在那里最亮——这个组合此前没有被量过。
