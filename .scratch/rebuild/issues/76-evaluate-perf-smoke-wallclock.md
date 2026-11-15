@@ -1,6 +1,6 @@
 # 76：两条单测依赖墙钟，整机负载下偶发红（故事板二分查找性能冒烟、导入替换的 zip 字节比较）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器（单测）
 **来源**：leader 2026-11-15，c-play2 并入后（2a950e1c）连续两次 `npm run check` 各红一条，换了一条红；两条都与 c-play2 无关
@@ -64,3 +64,5 @@
 - 产品代码（命令求值、采样查询、导入）。
 - 其它测试文件里的 `zipSync` 夹具：它们都不跨两次打包比字节。
 - 75 号票，以及其它依赖墙钟的测试。
+
+- 2026-11-15 leader 关票：并入集成分支 `3314256e`。三条墙钟单测改成不依赖墙钟：evaluate 与 getStoryboardSamplesInRange 改数读次数（真实代码 17 / 32 次，线性变异 19993 / 39964 次，界 60）；importOszFiles 替换用例固定 mtime（原先 2000 ms 跨度只差 DOS 时间字节 170/171）。变异与 ×10 复跑见证据 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-unit2/`（76-verify.txt）。产品源码零改动。范围外：songSelectCarousel 的 Date.now 预算与 generate 系列等待期限开成 91。

@@ -1,6 +1,6 @@
 # 47g：38b-toast-parity 里 .not.toBe('pointer') 断言在全站 cursor:none 后恒成立
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：测试仪器
 **来源**：（17e）…38b-toast-parity:250 的 .not.toBe('pointer') 在全站 cursor:none 后恒成立。；收尾批量开票 2026-11-13，leader roster
@@ -47,3 +47,5 @@
 **Out of scope:**
 - 组件里被全站规则压掉的 `cursor: pointer` 声明
 - 17e 菜单光标本身
+
+- 2026-11-15 leader 关票：并入集成分支 `ce605eb0`。38b 光标断言改为 toBe('none')（官方 OsuGame.cs:369 全站隐藏系统光标）；先红：副本去掉全站 cursor:none 后新断言红、旧断言仍绿。报告同 c-ins2.md。

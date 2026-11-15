@@ -27,6 +27,7 @@ interface LightingRecord {
   tint: number
   /** 本帧写进精灵的光缩放，给读数钩子。 */
   scale: number
+  /** 出生那一刻「命中光效」关着的判定没有精灵（`null`）：记录留着，只是为了让这条判定在寿命内不再被重新问设置（见 `update` 的 `enabled`）。 */
   sprite: Sprite | null
 }
 
@@ -46,7 +47,7 @@ export class OsuJudgementLightingView {
   /** 逐帧复用的曲线输出，不建新对象。 */
   private readonly state = { alpha: 0, scale: 1 }
 
-  /** 只在判定光会出的时候建（皮肤带 `lighting` 且「命中光效」开）；容器插在 `below` 的第 0 位。 */
+  /** 只在皮肤带 `lighting` 时建；容器插在 `below` 的第 0 位。「命中光效」关着时容器是空的（不建精灵）。 */
   constructor(nodes: OsuNodeFactory, below: Container, frame: LegacyFrame) {
     this.nodes = nodes
     this.below = below
@@ -65,19 +66,35 @@ export class OsuJudgementLightingView {
    * 摆一条判定光。`x`、`y` 是画布坐标的物件位置，`objectScale` 是物件缩放（半径 / `OBJECT_RADIUS`），`canvasScale` 是画布比例。
    * 调用方已判过：这个结果有颜色（`judgementLightingLit`）、`dt` 在 `[0, JUDGEMENT_LIGHTING_LIFETIME_MS)` 内。
    * `accent` / `comboIndex` 是物件的强调色来源（开 SY 取 `accent`，否则取皮肤的连击色）。
+   *
+   * `enabled` 是设置「命中光效」此刻的值，**只在这条判定第一次被看见（出生）时采用**：官方 `DrawableOsuJudgement.ApplyHitAnimations`（`:73-79`）每次判定读一次设置，
+   * 关着就 `Lighting.Alpha = 0` 不播过渡——之后再改设置，这一条判定不受影响（开着出生的放完，关着出生的不补）。关着出生的判定留一条没有精灵的记录，让它寿命内不再被重新问。
    */
-  update(key: number, result: HitResult, hitMs: number, tMs: number, x: number, y: number, objectScale: number, canvasScale: number, accent: RgbColour | null, comboIndex: number): void {
+  update(
+    key: number,
+    result: HitResult,
+    hitMs: number,
+    tMs: number,
+    x: number,
+    y: number,
+    objectScale: number,
+    canvasScale: number,
+    accent: RgbColour | null,
+    comboIndex: number,
+    enabled: boolean,
+  ): void {
     let record = this.active.get(key)
     if (record === undefined) {
-      record = this.birth(key)
-      this.recolour(record, result, accent, comboIndex)
-    } else if (record.result !== result) {
+      record = this.birth(key, enabled)
+      if (record.sprite !== null) this.recolour(record, result, accent, comboIndex)
+    } else if (record.sprite !== null && record.result !== result) {
       this.recolour(record, result, accent, comboIndex)
     }
     record.seenFrame = this.frame
     record.hitMs = hitMs
+    const sprite = record.sprite
+    if (sprite === null) return // 出生时设置是关的：没有光
     const out = this.state
-    const sprite = record.sprite!
     if (!writeJudgementLighting(out, tMs - hitMs, true)) {
       sprite.alpha = 0 // 还没到判定时刻（调用方不该走到这里）：不显示
       return
@@ -114,7 +131,8 @@ export class OsuJudgementLightingView {
   readings(): OsuJudgementLightingReading[] {
     const out: OsuJudgementLightingReading[] = []
     for (const record of this.activeList) {
-      const sprite = record.sprite!
+      const sprite = record.sprite
+      if (sprite === null) continue
       out.push({
         result: record.result,
         hitMs: record.hitMs,
@@ -149,10 +167,10 @@ export class OsuJudgementLightingView {
     record.tint = (c.r << 16) | (c.g << 8) | c.b
   }
 
-  private birth(key: number): LightingRecord {
+  private birth(key: number, enabled: boolean): LightingRecord {
     const record = this.recordFree.pop() ?? { key, seenFrame: 0, result: HitResult.None, hitMs: 0, tint: 0xffffff, scale: 1, sprite: null }
     record.key = key
-    record.sprite = this.acquire()
+    record.sprite = enabled ? this.acquire() : null
     this.active.set(key, record)
     this.activeList.push(record)
     return record

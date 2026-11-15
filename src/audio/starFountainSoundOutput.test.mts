@@ -188,6 +188,74 @@ test('解码完成前就停了：不会在解码落地后凭空响起来', async
   assert.equal(ctx.sources.filter((s) => s.loop && s.started).length, 0)
 })
 
+/** 49v：让两段音源的解码停在半路，由测试决定何时完成（首次异步解码慢的情形）。 */
+function holdDecoding(ctx: FakeContext): { finish(): void } {
+  const waiting: Array<() => void> = []
+  ctx.decodeAudioData = (buffer: ArrayBuffer): Promise<{ id: number }> =>
+    new Promise((resolve) => {
+      ctx.decodes.push(buffer.byteLength)
+      waiting.push(() => resolve({ id: ctx.decodes.length }))
+    })
+  return {
+    finish: () => {
+      for (const resolve of waiting.splice(0)) resolve()
+    },
+  }
+}
+
+test('49v 释放：解码还没完成就 dispose，解码落地后不创建也不起任何发射音（不在离开主菜单之后才响一声）', async () => {
+  const { ctx, output, outputGains } = setup()
+  const decoding = holdDecoding(ctx)
+  output.playShoot()
+  output.playShoot()
+  output.dispose()
+  decoding.finish()
+  await settle()
+  assert.equal(ctx.sources.length, 0, '没有创建音源')
+  assert.equal(outputGains().length, 0, '也没有创建增益节点')
+})
+
+test('49v 释放：不 dispose 时，同样挂起的解码完成后照常起一次（对照）', async () => {
+  const { ctx, output } = setup()
+  const decoding = holdDecoding(ctx)
+  output.playShoot()
+  decoding.finish()
+  await settle()
+  assert.equal(ctx.sources.filter((s) => s.started).length, 1)
+})
+
+test('49v 释放：dispose 之前已经起的发射音照常播完（不被停）；dispose 之后的 playShoot / startLoop 都不出声', async () => {
+  const { ctx, output } = setup()
+  output.playShoot()
+  await settle()
+  const before = ctx.sources.filter((s) => s.started)
+  assert.equal(before.length, 1)
+  output.dispose()
+  assert.equal(before[0]!.stopped, false, '已经起的发射音不被停')
+  output.playShoot()
+  output.startLoop()
+  await settle()
+  assert.equal(ctx.sources.length, 1, 'dispose 之后没有新的音源')
+})
+
+test('49v 释放：循环音解码挂起时 dispose，落地后也不起；已经在播的循环音随 dispose 停掉', async () => {
+  const { ctx, output } = setup()
+  const decoding = holdDecoding(ctx)
+  output.startLoop()
+  output.dispose()
+  decoding.finish()
+  await settle()
+  assert.equal(ctx.sources.filter((s) => s.started).length, 0)
+
+  const second = setup()
+  second.output.startLoop()
+  await settle()
+  const loop = second.ctx.sources.find((s) => s.loop)!
+  assert.equal(loop.started, true)
+  second.output.dispose()
+  assert.equal(loop.stopped, true, '在播的循环音停掉')
+})
+
 test('两段音源各只解码一次（缓存）', async () => {
   const { ctx, output } = setup()
   output.playShoot()

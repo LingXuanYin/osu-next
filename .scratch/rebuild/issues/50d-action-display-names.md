@@ -1,6 +1,6 @@
 # 50d：设置里动作显示名多源 / 缺失：randomSkin 两个来源，冲突对话框与分类下拉显示原始 id
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：设置
 **来源**：（33 段 D 报）src/settings/actionDescriptions.ts 的 randomSkin 与 ModesStrings.skinRandomName 是同一概念两个来源。（33 段 C 报）改键冲突对话框显示原始动作 id（如 rightButton），全局快捷键分类下拉显示原始 id（如 general），各语言一样，早已存在。；收尾批量开票 2026-11-13，leader roster
@@ -58,3 +58,5 @@
 **Out of scope:**
 - randomSkin 的两处文案：官方也是两个来源，动作名「Random skin」（`GlobalActionKeyBindingStrings.cs:230`）和皮肤列表项「<Random Skin>」（`SkinManager.cs:73`），保持两处。
 - 冲突一次只处理一个（50c）。
+
+- 2026-11-15 leader 关票：并入集成分支 `856dc9f3`。改键冲突对话框用冲突方动作的本地化行标签（KeyBindingConflictPopover.cs:221）；全局快捷键分类下拉用官方小节名（InputSettingsStrings.cs:30-50），随界面语言走。已知偏离：本仓用下拉，官方逐小节平铺。报告同 c-set2.md。

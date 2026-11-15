@@ -1,6 +1,6 @@
 # 58：谱面皮肤层的配置文件应是 .osu 本身，不读归档里的 skin.ini
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：皮肤
 **来源**：48t 分诊（2026-11-14）的附带发现
@@ -75,3 +75,5 @@ leader 排程：与 48t 改同一个构造函数 `buildBeatmapSkinLayer`，放�
 - 合成皮肤取字体配置时只问玩家层（39e 的做法；`.osu` 本来就没有 `[Fonts]`）。
 - 谱面自带打击音的查找路径。
 - 玩家 `.osk` 皮肤层的配置读取。
+
+- 2026-11-15 leader 关票：并入集成分支 `33292f2f`。谱面皮肤层的配置取本局 .osu 本身（buildBeatmapSkinLayer 第三参数 difficultyFilename，解码跳过 [Events] [TimingPoints] [HitObjects]），SliderBorder / SliderTrackOverride 生效，归档里的 skin.ini 不再生效；先红 6 条。报告同 c-skin1.md。

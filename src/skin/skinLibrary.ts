@@ -121,8 +121,8 @@ const INVALID_FILENAME_CHARS: readonly string[] = [
   ':', '*', '?', '\\', '/',
 ]
 
-/** 官方 `GetValidFilename`（ModelExtensions.cs:179-184）：每个非法字符的所有出现都去掉。 */
-function validFilename(s: string): string {
+/** 官方 `GetValidFilename`（ModelExtensions.cs:179-184）：每个非法字符的所有出现都去掉。皮肤导入名与 48t 的主故事板文件名共用。 */
+export function validFilename(s: string): string {
   let out = s
   for (const c of INVALID_FILENAME_CHARS) out = out.split(c).join('')
   return out

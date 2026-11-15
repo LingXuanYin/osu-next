@@ -1,6 +1,6 @@
 // 27-3a-1：回放横幅（「Watching …」）的纯函数。
 // 官方出处（pinned-b11b274d，回源读过）：
-//   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即 50 px/s；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
+//   - osu.Game/Screens/Play/ScrollingMessage.cs:25（淡入 2000 ms，OutQuint）、:29-37（每帧 X -= ElapsedFrameTime × 0.05f，即每秒 50 个屏幕层单位；判断在前）、:41（越过左缘后 X = DrawWidth + 10）。
 // 缓动用本仓现有的实现：src/storyboard/easing.ts 的 applyEasing(Easing.OutQuint, t)。
 import { Easing, applyEasing } from '../storyboard/easing.ts'
 import { pickRomanisable } from '../i18n/romanisable.ts'
@@ -35,8 +35,8 @@ export function bannerParts(playerName: string, beatmapTitle: string, dateText: 
   }
   return parts
 }
-/** :34 `ElapsedFrameTime × 0.05f`：0.05f 是 float 字面量。 */
-const SCROLL_PX_PER_MS = Math.fround(0.05)
+/** :34 `ElapsedFrameTime × 0.05f`：0.05f 是 float 字面量；单位是官方屏幕层单位 / ms（61：`bannerFrame` 把它换成屏幕像素）。 */
+const SCROLL_UNITS_PER_MS = Math.fround(0.05)
 
 /**
  * 淡入透明度（ScrollingMessage.cs:25 的 FadeInFromZero(2000, OutQuint)）。
@@ -52,14 +52,46 @@ export function bannerFadeInAlpha(elapsedMs: number): number {
  *  - 判断在前（:33）：x + textWidth > 0 时才移动：x −= fround(elapsedFrameMs) × 0.05f（:34）。
  *    所以文字越过左缘的那一帧仍然移动，下一帧才回绕。
  *  - 否则回到 drawWidth + 10（:36、:41）。
- * textWidth 是 messageContent.DrawWidth；drawWidth 是 ScrollingMessage 自己的 DrawWidth。
+ * textWidth 是 messageContent.DrawWidth；drawWidth 是 ScrollingMessage 自己的 DrawWidth。四个量（x、drawWidth、textWidth 与返回值）都是官方屏幕层单位（61），
+ * 屏幕像素的换算在 `bannerFrame` / `bannerSpawn`。
  */
 export function bannerScrollStep(x: number, elapsedFrameMs: number, drawWidth: number, textWidth: number): number {
   if (Math.fround(x + textWidth) > 0) {
-    const step = Math.fround(Math.fround(elapsedFrameMs) * SCROLL_PX_PER_MS)
+    const step = Math.fround(Math.fround(elapsedFrameMs) * SCROLL_UNITS_PER_MS)
     return Math.fround(x - step)
   }
   return Math.fround(drawWidth + 10)
+}
+
+/** 横幅文字在一帧里的位置：`x` 是官方单位（屏幕层单位，存这个），`screenX` 是画到屏幕上的 translateX（px）= `x × u`。 */
+export interface BannerPlacement {
+  readonly x: number
+  readonly screenX: number
+}
+
+/**
+ * 61：官方 `ScrollingMessage` 的 X、DrawWidth、每帧 0.05 与复位偏移 10 都是屏幕层单位（`ScrollingMessage.cs:34`、`:41`），
+ * 屏幕层按 1024 × 768 参考画布取短边缩放（`ScalingContainer.cs` 的 `ScalingDrawSizePreservingFillContainer`，`OsuGame.cs:940`），一个单位 = `u` 个屏幕像素，
+ * `u` = `hudUnit(宽, 高)` = CSS 的 `--hud-u`。所以 `x` 按官方单位保存，每帧用当下的 `u` 换算：游玩中换视口，下一帧起按新的 `u` 走，位置在单位里不跳。
+ * `u` 不是正数（浮层还没布局）时没有可换算的单位：`x` 取 0、不产生 NaN / Infinity，帧循环等布局好了再来。
+ */
+function placeAt(x: number, u: number): BannerPlacement {
+  return { x, screenX: x * u }
+}
+
+/** 挂载时的出生位置（`ScrollingMessage.cs:26`、`:41`）：`DrawWidth + 10`，`DrawWidth` 取横幅屏幕宽 ÷ u。 */
+export function bannerSpawn(widthPx: number, u: number): BannerPlacement {
+  if (!(u > 0)) return placeAt(0, 0)
+  return placeAt(Math.fround(Math.fround(widthPx / u) + 10), u)
+}
+
+/**
+ * 下一帧的位置：把屏幕宽与文字宽（px）除以 `u` 换成官方单位后交给 `bannerScrollStep`（float 语义与回绕判断都在那里），再乘回 `u` 画出来。
+ * `elapsedFrameMs` 是帧间隔（ms），不随 `u` 缩放。
+ */
+export function bannerFrame(x: number, elapsedFrameMs: number, widthPx: number, textWidthPx: number, u: number): BannerPlacement {
+  if (!(u > 0)) return placeAt(x, 0)
+  return placeAt(bannerScrollStep(x, elapsedFrameMs, Math.fround(widthPx / u), Math.fround(textWidthPx / u)), u)
 }
 
 /** 横幅里的谱面名（27-3b）：官方 `GetDisplayTitleRomanisable()` 的结构「艺术家 - 标题 (作者) [难度]」

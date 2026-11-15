@@ -56,6 +56,10 @@
     // `pointerdown` 先于 `mousedown` 到，光标位置（声像）已更新。
     const onMouseDown = (): void => cursorDisplay.buttonDown()
     const onMouseUp = (e: MouseEvent): void => cursorDisplay.buttonUp(e.buttons)
+    // 47o：页面里任何内容（图片、链接、选中的文字）上的原生拖拽一开始，浏览器就对这次按下发 `pointercancel`，此后收不到移动与松开，拖动旋转停在 0°。
+    // 官方没有原生拖拽（`MenuCursorContainer.cs:145-212` 只看按下、移动、松开），所以一律取消；从操作系统把 `.osz` / `.osk` 拖进窗口走的是 `drop`，不经 `dragstart`。
+    const onDragStart = (e: DragEvent): void => e.preventDefault()
+    window.addEventListener('dragstart', onDragStart, true)
     window.addEventListener('mousedown', onMouseDown, true)
     window.addEventListener('mouseup', onMouseUp, true)
     window.addEventListener('pointermove', onPointerMove, true)
@@ -109,6 +113,7 @@
 
     return () => {
       cancelAnimationFrame(raf)
+      window.removeEventListener('dragstart', onDragStart, true)
       window.removeEventListener('mousedown', onMouseDown, true)
       window.removeEventListener('mouseup', onMouseUp, true)
       window.removeEventListener('pointermove', onPointerMove, true)

@@ -89,6 +89,10 @@ export interface LegacySkinConfig {
 export interface ParseSkinIniOptions {
   /** 解析失败的行会 console.warn；测试期可以传 `() => {}` 消音。 */
   onWarning?: (message: string) => void
+  /** 整段跳过的段名（不含方括号，如 `'HitObjects'`）。把 `.osu` 当皮肤配置解码时（58）用来跳过 `[Events]`、`[TimingPoints]`、`[HitObjects]`：
+   *  这些段的行本来就只会落进平铺配置表、没有任何查找会用到，而一份大谱面可能有几十万行，跳过免得开局多一次整文件的逐行处理。
+   *  被跳过的段里的行不取注释、不存键；段头照常识别，下一个段头起恢复解析。 */
+  skipSections?: ReadonlySet<string>
 }
 
 type Section = 'General' | 'Colours' | 'CatchTheBeat' | 'GenericOnly'
@@ -215,8 +219,12 @@ export function parseSkinIni(text: string, options: ParseSkinIniOptions = {}): L
   const customColours: Record<string, LegacyColour> = {}
 
   let section: Section = 'General'
+  const skipSections = options.skipSections
+  let skipping = false
 
   for (const rawLine of splitLines(text)) {
+    // 58：被跳过的段里，不是以 `[` 起头的行一律略过（段头必须以 `[` 起头，见下面的 `startsWith('[')`），免去逐行 trim / 取注释。
+    if (skipping && rawLine.charCodeAt(0) !== 0x5b) continue
     if (shouldSkipLine(rawLine)) continue
 
     // 皮肤配置没有 `.osu` 那种"Metadata 段落不剥离注释"的特判——那条规则本来就只为
@@ -225,9 +233,12 @@ export function parseSkinIni(text: string, options: ParseSkinIniOptions = {}): L
     if (line.trim().length === 0) continue
 
     if (line.startsWith('[') && line.endsWith(']')) {
-      section = sectionFromHeader(line.slice(1, -1))
+      const name = line.slice(1, -1)
+      section = sectionFromHeader(name)
+      skipping = skipSections !== undefined && skipSections.has(name)
       continue
     }
+    if (skipping) continue
 
     try {
       switch (section) {

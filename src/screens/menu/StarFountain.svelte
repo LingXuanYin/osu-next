@@ -87,7 +87,10 @@
 
   let particles = $state<Particle[]>([])
   let nextId = 0
-  let pendingTimeouts: ReturnType<typeof setTimeout>[] = []
+  /** 还没生成的粒子的生成计时器：每次 `shoot()` 重开一段喷发窗口，只取消这些（官方每次 Shoot 重置 `lastShootTime`，已经生成的粒子不受影响）。 */
+  let pendingSpawns: ReturnType<typeof setTimeout>[] = []
+  /** 已生成粒子的消失计时器：粒子只能靠它移出 `particles`（动画是 `fill: 'forwards'`，结束后看不见但节点还在），所以 `shoot()` 不能碰它；只在组件卸载时清掉。到点自己从集合里摘掉。 */
+  const pendingDespawns = new Set<ReturnType<typeof setTimeout>>()
 
   /**
    * 官方 `KiaiMenuFountains.Shoot()` 调用 `leftFountain.Shoot(direction)`/`rightFountain.Shoot(direction)`
@@ -98,8 +101,9 @@
    * `lastShootTime` 多久"），复现"喷发早期横向初速大、晚期反向"的时间轴形状。
    */
   export function shoot(direction: FountainDirection): void {
-    for (const handle of pendingTimeouts) clearTimeout(handle)
-    pendingTimeouts = []
+    // 49v：只取消还没生成的粒子；已生成的粒子按各自寿命结束后移除（消失计时器不碰）。
+    for (const handle of pendingSpawns) clearTimeout(handle)
+    pendingSpawns = []
 
     for (let n = 0; n < particleCount; n++) {
       const spawnDelayMs = (n / particleCount) * FOUNTAIN_SHOOT_DURATION
@@ -117,11 +121,12 @@
         particles = [...particles, { id, velocityX, velocityY, durationMs, endScale, startAngleRad, endAngleRad }]
 
         const despawnHandle = setTimeout(() => {
+          pendingDespawns.delete(despawnHandle)
           particles = particles.filter((p) => p.id !== id)
         }, durationMs)
-        pendingTimeouts.push(despawnHandle)
+        pendingDespawns.add(despawnHandle)
       }, spawnDelayMs)
-      pendingTimeouts.push(spawnHandle)
+      pendingSpawns.push(spawnHandle)
     }
   }
 
@@ -152,8 +157,10 @@
   }
 
   onDestroy(() => {
-    for (const handle of pendingTimeouts) clearTimeout(handle)
-    pendingTimeouts = []
+    for (const handle of pendingSpawns) clearTimeout(handle)
+    pendingSpawns = []
+    for (const handle of pendingDespawns) clearTimeout(handle)
+    pendingDespawns.clear()
   })
 </script>
 

@@ -83,6 +83,8 @@ export const SettingsSearchStrings = {
   storyboardVideoTerms: msg('settings.search.terms.storyboard_video', 'storyboard|video'),
   comboColourNormalisation: msg('settings.search.item.combo_colour_normalisation', 'Combo colour normalisation'),
   comboColourNormalisationTerms: msg('settings.search.terms.combo_colour_normalisation', 'color|colour|combo|normalisation|normalization'),
+  hitLighting: msg('settings.search.item.hit_lighting', 'Hit lighting'),
+  hitLightingTerms: msg('settings.search.terms.hit_lighting', 'hit|lighting|light|hit lighting'),
   starFountains: msg('settings.search.item.star_fountains', 'Star fountains'),
   starFountainsTerms: msg('settings.search.terms.star_fountains', 'kiai|star|fountain|fountains|star fountains'),
   backgroundDim: msg('settings.search.item.background_dim', 'Background dim'),
