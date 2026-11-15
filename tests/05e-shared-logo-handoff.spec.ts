@@ -22,6 +22,7 @@ import {
   startFromSelect,
 } from './helpers/loader16b'
 import { useRealLoaderClock } from './helpers/navigation'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { official, pointerPoints } from './helpers/songSelect43m'
 import {
   advanceHandoff,
@@ -78,6 +79,8 @@ function contrast(a: [number, number, number], b: [number, number, number]): num
 }
 
 test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏移', () => {
+  // 50h：量的是按钮系统自己的版式（占位宽、按钮行偏移），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
+  test.use({ storageState: parallaxOffAtBoot })
   // 拔线：`App.svelte` 里去掉 `<SharedLogo />`（或让 `MainMenu` 又自己画一个 `<MenuLogo>`）→ 「恰好一个 logo 元素」与随后的帧读数红。
   test('只有一个 logo 元素；Initial 时在屏心、缩放 1、直径 200（选歌页与过渡屏上的计数见 H2 一条）', async ({ page }) => {
     const errors = collectPageErrors(page)
@@ -187,6 +190,8 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
 })
 
 test.describe('05e 主菜单 → 选歌页：D319 退场与 H1 交接', () => {
+  // 50h：退场读的是按钮宽与 logo 相对占位的位置（版式），开机即关菜单视差（理由见 `parallaxOffAtBoot`）。
+  test.use({ storageState: parallaxOffAtBoot })
   // 拔线：`App.svelte` 的 `menuLeaving` 不挂主菜单（立即卸载）→ t=200 读不到整屏透明度，红；`MainMenu.svelte` 退场 `$effect` 不写 `stageOpacity` 等 → 读数不随时间变，红；
   // `Intro`/`MainMenu` 不认领占位 → `data-logo-owner` 不是 select，红；`SongSelect` 的 `geometry()` 不读页脚占位 → t=300 的位置不在页脚，红。
   test('退场 0 / 200 / 400 / 1000 ms 的读数；logo 在 0 / 240 / 300 / 420 / 540 ms 的位置、缩放、透明度', async ({ page }) => {

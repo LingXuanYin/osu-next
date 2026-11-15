@@ -3,7 +3,7 @@
 // 两个实例，对应官方的两处 `ParallaxContainer`：
 //   - `backgroundParallax`：背景栈（`OsuScreenStack.cs:28-31`）。官方只有一个，包着整个背景屏幕栈，跨屏连续、amount 随当前屏变（`:66-67`）。
 //     本仓每个屏幕各画各的背景，所以是**一个状态、多个挂点**：主菜单的背景层、选歌页与过渡屏的 `BackgroundImageLayer`、游玩的 Pixi 背景
-//     （`engine/backdrop/Backdrop.ts` 每帧读 `frame()`）都用同一份偏移与缩放，屏幕之间切换时连续。amount 由壳层按当前屏设
+//     （`Gameplay.svelte` 把 `frame()` 注入 `engine/backdrop/Backdrop.ts`，每帧读一次）都用同一份偏移与缩放，屏幕之间切换时连续。amount 由壳层按当前屏设
 //     （`setBackgroundParallaxAmount`，系数表在 `parallax.ts` 的 `screenBackgroundParallax`）。官方的背景栈从开机起一直在更新，
 //     所以它第一次被设 amount（壳层挂载时）起就一直跑，没有挂点时也照样推进（例如结算页：本仓结算页还没有背景，回到选歌页时缩放已经回到 1.02）。
 //   - `menuButtonsParallax`：主菜单按钮容器（`MainMenu.cs:145-147`，amount 0.01）。官方 `MainMenu` 实例常驻，离开主菜单后不可见、不更新
