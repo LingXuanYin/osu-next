@@ -29,7 +29,7 @@ function obj(kind: CatchObjectKind, x: number, extra: Partial<CatchGameplayObjec
     time: 1000,
     x,
     maxResult: HitResult.Great,
-    comboColourIndex: 2,
+    comboIndexWithOffsets: 2,
     indexInBeatmap: 7,
     kiai: true,
     hyperDashTarget: null,
@@ -73,7 +73,7 @@ test('除 x 与 hyperDashTarget 之外的字段原样保留（时间、判定、
   assert.equal(out.kind, 'droplet')
   assert.equal(out.time, 1000)
   assert.equal(out.maxResult, HitResult.Great)
-  assert.equal(out.comboColourIndex, 2)
+  assert.equal(out.comboIndexWithOffsets, 2)
   assert.equal(out.indexInBeatmap, 7)
   assert.equal(out.kiai, true)
   assert.equal(out.samples, samples)
