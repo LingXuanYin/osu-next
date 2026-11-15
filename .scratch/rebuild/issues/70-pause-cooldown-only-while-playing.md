@@ -1,6 +1,6 @@
 # 70：暂停冷却只应在游玩状态为 Playing 时生效，本仓在间奏里也冷却
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：57 号票分诊（2026-11-14）的附带发现
@@ -41,3 +41,5 @@
 - [ ] 现有暂停相关 spec 不回归；`npm run check` 退出 0。
 
 **Out of scope:** 冷却时长本身；57 号票的其余内容。
+
+- 2026-11-15 leader 关票：并入集成分支 `dbbd95a5`。暂停冷却只在 playing 状态生效（break 中暂停不受冷却限制）；先红 localPlayingState 冷却单测与 70-pause-cooldown-break.spec.ts:83/:99/:112。报告同 c-play3.md。

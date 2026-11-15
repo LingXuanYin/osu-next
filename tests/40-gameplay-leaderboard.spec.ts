@@ -17,7 +17,7 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { playCirclesPreciselyUntilTimedIn, waitForGameplayPlaying } from './helpers/gameplayReady'
+import { playCirclesPreciselyUntilTimedIn, seekToTrackTime, waitForGameplayPlaying } from './helpers/gameplayReady'
 import { evenTimes, importWatchFixture, pressFrames, type FrameAction, type WatchFixture } from './helpers/watch27'
 import { reloadAndSelectFirst } from './helpers/loader16b'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
@@ -154,7 +154,8 @@ async function expectFlowVisibility(page: Page, visibility: 'visible' | 'hidden'
     .toBe(visibility === 'visible' ? 'visible 1' : 'hidden 0')
 }
 
-const FIXTURE_LIVE: WatchFixture = { mode: 'osu', setId: 940001, label: '40 live', objectTimes: evenTimes(20_000, 500, 6), audioMs: 40_000 }
+// 57：首个物件 20000 ⇒ 开场时刻 18000，之前是 break（排行榜展开）；「游玩中折叠」要先 seek 进 18000 之后。物件每 2 s 一个铺到 42000（一直是 playing，不会在读数中途打完变回 break）。
+const FIXTURE_LIVE: WatchFixture = { mode: 'osu', setId: 940001, label: '40 live', objectTimes: evenTimes(20_000, 2_000, 12), audioMs: 60_000 }
 
 const HISTORY: SeedScore[] = [
   { id: 'hist-b', totalScore: 700_000, accuracy: 0.5, highestCombo: 80, playedAt: Date.now() - 2 * DAY_MS },
@@ -170,6 +171,9 @@ test('历史成绩按总分排好，本局排在最后；几何照官方；游�
   const board = page.getByTestId('gameplay-leaderboard')
   await expect(board).toBeVisible()
   await expect(board).toHaveAttribute('data-row-count', '4')
+  // 57：开场时刻（20000 − 2000）之前是 break，排行榜展开（`DrawableGameplayLeaderboard.cs:119`）；走进判定区间（下面 seek 到 19000）才折叠。
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
+  await expectExpanded(page, true)
   const rows = await readRows(page)
   expect(rows.map((r) => r.id)).toEqual(['hist-a', 'hist-b', 'hist-c', 'tracked'])
   expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4])
@@ -189,11 +193,17 @@ test('历史成绩按总分排好，本局排在最后；几何照官方；游�
   expect(box.width).toBeCloseTo(277.6 * u, 0)
   expect(box.height).toBeCloseTo(300 * u, 0)
   rows.forEach((row, i) => expect(row.top).toBeCloseTo(115 * u + i * 40.5 * u, 0))
-  await expectExpanded(page, false)
   // `offsetWidth` 取整，容差 1 px。
   const widthsMatch = (actual: number[], expectedUnits: number[]): boolean => actual.every((w, i) => Math.abs(w - expectedUnits[i]! * u) <= 1)
-  expect(widthsMatch(rows.map((r) => r.panelWidth), [96, 76, 76, 96]), `折叠时的面板宽 ${rows.map((r) => r.panelWidth)}（u = ${u}）`).toBe(true)
-  expect(rows.every((r) => r.bodyOpacity === 0), '折叠时文字淡出').toBe(true)
+  // 开场之前（break）是展开的：面板宽 = 左层 + 文字层（258.6 / 238.6）。
+  await expect.poll(async () => widthsMatch((await readRows(page)).map((r) => r.panelWidth), [258.6, 238.6, 238.6, 258.6]), { timeout: 4000 }).toBe(true)
+
+  // 走进判定区间：折叠（500 ms 的过渡走完之后再读）。
+  await seekToTrackTime(page, 19_000)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
+  await expectExpanded(page, false)
+  await expect.poll(async () => widthsMatch((await readRows(page)).map((r) => r.panelWidth), [96, 76, 76, 96]), { timeout: 4000, message: '折叠时的面板宽' }).toBe(true)
+  await expect.poll(async () => (await readRows(page)).every((r) => r.bodyOpacity === 0), { timeout: 4000, message: '折叠时文字淡出' }).toBe(true)
 
   // 按住 Ctrl（`HoldForHUD`）：展开；松开：折叠。
   await page.keyboard.down('Control')

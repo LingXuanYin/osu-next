@@ -712,6 +712,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.cursorLayer.onRulesetInput(event)
   }
 
+  /** 66：ruleset 时间线被搬到落点（`ModeRenderer.onSeek`）。光标层当场按落点重置，之后到达的按下按自己的时刻生效；闪红跟着游玩时间走，seek 不清掉落点之前开始的闪红。 */
+  onSeek(ruleset: ModeRuleset, landingMs: number): void {
+    this.cursorLayer.onSeek(ruleset as OsuRuleset, landingMs)
+  }
+
   /** 17e：osu! 的玩法区提供用户光标（官方 `Playfield.Cursor` 是 `OsuCursorContainer`，`OsuPlayfield.cs:49`）；悬停区是整块舞台（`DrawableOsuRuleset.cs:62`），所以不实现 `cursorProviderContains`。 */
   readonly providesCursor = true
 

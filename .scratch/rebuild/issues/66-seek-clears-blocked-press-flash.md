@@ -1,6 +1,6 @@
 # 66：seek 同一帧被拦下的按键不闪红（官方的闪红不因 seek 清掉）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：osu! 游玩 / 回放
 **来源**：收尾批次段 c-osu1（2026-11-14）实现方回报
@@ -64,3 +64,5 @@ osu! 的光标层只在每一帧比较游玩时间时才发现 seek（倒退超�
 - 拦截门在回拨时的状态复位（已照 `InputBlockingMod.cs:70-71` 做）。
 - taiko、mania 的渲染器：它们没有帧内 seek 检测。
 - 闪红颜色曲线、涟漪、放大的参数都不改。
+
+- 2026-11-15 leader 关票：并入集成分支 `dbbd95a5`。seek 落点后通知光标层（gameplaySeek）；先红 gameplaySeek 单测与 24c 被挡按键；远端 24c ×10 20/20，本机 19/20（红的一次死在 navigation.ts gotoSongSelect，未走到被测代码，见 96）。报告同 c-play3.md。
