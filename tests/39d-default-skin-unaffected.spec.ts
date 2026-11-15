@@ -317,6 +317,9 @@ function describeBandDiff(t: number, d: BandDiff): string {
 }
 
 test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、判定圈、鼓面、音符、鼓卷、摇铃、kiai）与入库基线逐像素一致（带容差），旧版组件一个都没挂', async ({ page }) => {
+  // 本机默认环境（SwiftShader 软渲染）下这条要跑 27 ～ 33 s（开设置页、导入、暂停、四个时刻各 seek + 整页截图 + 解码），贴着全局 30 s 的超时，78 标定时 5 次里出过 1 次纯超时；
+  // 给足时间，红只应该来自像素比较。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   // kiai 的星星喷泉用 Math.random 撒粒子，t=1500（kiai 刚开始 500 ms）时会有紫色粒子落进玩法带的边缘行，每次不同；基线要逐像素比，所以这个用例把喷泉关掉。
