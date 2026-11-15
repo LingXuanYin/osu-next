@@ -22,6 +22,7 @@ import { waitForSkipOverlayClear, type SkipReading } from './helpers/skipIntroFi
 import { buildManiaFixtureOsz, buildManiaSkinOsk, KEY_TEXTURE_COLOUR } from './helpers/skin39c-mania'
 import { gotoSongSelect } from './helpers/navigation'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { importSkinViaSettings } from './helpers/skinImport'
 import {
   backdropState,
   buildFixtureOsz,
@@ -633,16 +634,6 @@ test('用例 11b（取消路径）：加载中途离开——场景在卸载那�
 // 旧版舞台上下留白为 0，`Stage.cs:176-177`，列底 = 1024×768 游戏区底边 768；夹具的按键图高 8），布局尺寸错了它就落到别处。
 // 首局读数是对照（HEAD 上绿）；重开后的读数是被测量（HEAD 上预测红）。
 // 读像素前要等跳过前奏的带子走完：可用期内它盖在画面上，读点可能落在带子里（16c S4b，见 `waitForSkipOverlayClear`）。
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-36c-mania.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
-}
-
 test('用例 12：mania 开局后重开一次——重开后列与判定线的位置仍与舞台尺寸一致（key strip 采样，与首局一致）', async ({ page }) => {
   test.setTimeout(120000)
   const errors = collectPageErrors(page)

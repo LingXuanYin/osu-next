@@ -127,13 +127,13 @@ export function cursorPopOutAt(elapsedMs: number, from: CursorPose): CursorPose 
 
 // ---- 输入拦截的闪红（InputBlockingMod.cs） ----
 
-/** 闪红的时长（`InputBlockingMod.cs:25` `flash_duration = 1000`）。 */
+/** 闪红的时长（`InputBlockingMod.cs:27` `flash_duration = 1000`）。 */
 export const CURSOR_BLOCKED_FLASH_MS = 1000
 const FLASH_RED = 0xff0000
 const FLASH_NONE = 0xffffff
 
 /**
- * 被 Single Tap / Alternate 拦下一次按下之后，整个光标容器（光标、拖尾、涟漪）的着色（`InputBlockingMod.cs:84`：
+ * 被 Single Tap / Alternate 拦下一次按下之后，整个光标容器（光标、拖尾、涟漪）的着色（`InputBlockingMod.cs:98`：
  * `ruleset.Cursor.FlashColour(Colour4.Red, flash_duration, Easing.OutQuint)`）。`FlashColour`（`TransformableExtensions.cs:572-578`）
  * 先瞬时染成红，再 1000 ms OutQuint 回到原来的颜色（白，即无着色）；颜色在线性空间插值（`Interpolation.cs:281-298`），
  * 所以红通道恒为 255、绿蓝通道从 0 起。返回 0xRRGGBB，直接可作 Pixi 的 `tint`。

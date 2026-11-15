@@ -43,6 +43,11 @@ export interface ModeRenderer {
    *  游玩屏不按 `playState` 过滤（press / release 配对出来的状态不能丢松开）；暂停中的真实输入本来就到不了 `applyInput`。
    *  `event.action` 是该模式自己的动作值（见 `RulesetInputEvent`）。不实现就是该模式没有按键驱动的视觉。 */
   onRulesetInput?(event: RulesetInputEvent): void
+  /** 可选（66）：ruleset 的时间线被搬到 `landingMs`（游玩屏唯一的 seek 入口 `requestSeek`，在 `ruleset.seekTo` 之后、同一个同步调用栈里调；回放前跳靠追帧、不搬 ruleset 的那条路径不调）。
+   *  `ruleset` 此刻的状态就是落点的状态。靠按键输入驱动视觉的渲染器（osu! 光标层的闪红、涟漪、放大）据此当场重置，**之后**到达的 `onRulesetInput` 按自己的时刻生效，
+   *  不必等下一帧比较游玩时间才发现跳变（那样会把 seek 之后、下一帧之前的按下一起清掉）。官方的光标在帧稳定容器里，闪红是游玩时钟上的 transform、seek 不移除它
+   *  （`InputBlockingMod.cs:98`）。不实现就是没有这类状态。 */
+  onSeek?(ruleset: ModeRuleset, landingMs: number): void
   /** 可选（21e 1b-A2）：实况失败时的物件掉落与物件层淡出（官方 `FailAnimationContainer.cs:133`、`:194-229`，规则与出处见 `modes/shared/failDrop.ts`）。
    *  失败开始时（`startFailSequence`）传 `{ failStartTrackMs: 失败那一刻的游戏时间, terminal: false }`；演出中按返回键时传同一个起点、`terminal: true`
    *  （官方 `FinishTransforms(true)`：掉落直接到终点、物件层透明度直接到 0）；`null` 复原（清掉记下的旋转角与起点、物件层透明度回到 1、容器回恒等）。

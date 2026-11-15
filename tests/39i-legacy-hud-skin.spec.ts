@@ -13,12 +13,13 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { enableKeyCounter } from './helpers/input25e'
 import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { COLOUR, DIGIT_RGB, DIGIT_RGB_ALT, OSU_CIRCLES, SIZE, buildOsk, catchMap, fullHudFiles, fullSkin, healthOnlySkin, layoutJson, maniaMap, osuMap, solidPng, taikoMap, type Rgb } from './helpers/skin39i'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { importSkinViaSettings as importSkinViaSettingsAndWait } from './helpers/skinImport'
 
 interface Rect {
   x: number
@@ -98,14 +99,9 @@ function expectPixel(png: Png, label: string, rect: Rect, rgb: Rgb, tolerance = 
 // 驱动
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+/** 共用 helper 导入（等导入真的完成，47e），再确认设置页已收起——HUD 的入场动画从这之后算。 */
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39i.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10_000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
+  await importSkinViaSettingsAndWait(page, osk)
   await expect(page.getByTestId('settings-screen')).not.toBeVisible()
 }
 
@@ -134,6 +130,10 @@ async function startOsz(page: Page, osz: Buffer): Promise<void> {
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
+  // 57：首个圆在 3000 ⇒ 开场时刻 1000，之前是 break，通知闸还开着——导入皮肤留下的通知卡还挂在右上角、盖住分数字形（官方 `BreakTracker.cs:66`、`Player.cs:559`）。
+  // 先 seek 进判定区间（开场之后），进判定的这一刻闸关上、卡片收走，再取像素。
+  await seekToTrackTime(page, 1100)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await waitHudSettled(page)
 }
 

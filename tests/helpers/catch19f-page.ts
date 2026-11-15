@@ -52,15 +52,8 @@ export async function importOszAndStart(page: Page, osz: Buffer, fixtureName: st
   await waitForGameplayPlaying(page)
 }
 
-export async function importSkinViaSettings(page: Page, osk: Buffer, fileName = 'fixture-19f.osk'): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: fileName, mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
-}
+/** 设置页导入皮肤并等导入真的完成（47e）：共用实现在 `./skinImport`，这里转出，19f / 39g / 39m / 48x / 69 等照旧从本文件引。 */
+export { importSkinViaSettings } from './skinImport'
 
 /** 开局立刻暂停（一局只能暂停一次）、隐藏暂停菜单遮罩、等背景 dim 走到默认值（见 19e spec `pauseOnceAndHideOverlays` 的说明）。
  *  前提：开局之前已 `disableBreakLighten`（各开局入口自己调）；否则首个物件晚的夹具在开场之前算间奏，dim 停在 0.4，这里等不到 0.7。 */

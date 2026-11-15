@@ -308,7 +308,7 @@ export class OsuCursorLayer {
   private phaseStartMs = 0
   private contractFromScale = 1
 
-  // ---- 输入拦截的闪红（`InputBlockingMod.cs:84`）：最近一次被拦下的游玩时间，-∞ = 没有（同按下放大，走游玩时间）----
+  // ---- 输入拦截的闪红（`InputBlockingMod.cs:27`、`:98`）：最近一次被拦下的游玩时间，-∞ = 没有（同按下放大，走游玩时间）----
   private flashStartMs = Number.NEGATIVE_INFINITY
 
   // ---- 待处理的按下 / 松开（`onRulesetInput` 里记，`update` 里按时间顺序消化）----
@@ -622,7 +622,8 @@ export class OsuCursorLayer {
       this.originY = origin.y
     }
 
-    // 游玩时间倒带或大幅跳进（回放 seek、跳过前奏）：拖尾、涟漪、按下状态都不再有意义，重来。
+    // 游玩时间倒带或大幅跳进（回放 seek、跳过前奏）：拖尾、涟漪、按下状态都不再有意义，重来。ruleset 时间线被搬动的 seek 已经由 `onSeek` 当场处理（`lastTrackMs` 已记为落点，不会走到这里）；
+    // 这里是没有通知的跳变的兜底（回放前跳靠追帧、不搬 ruleset 的那条路径，以及别的帧内跳变），行为不变：整队清掉、闪红也清掉。
     const last = this.lastTrackMs
     if (last !== null && (trackTimeMs < last - 1 || trackTimeMs - last > SEEK_JUMP_MS)) this.resetAfterSeek(r, trackTimeMs)
     this.lastTrackMs = trackTimeMs
@@ -695,7 +696,7 @@ export class OsuCursorLayer {
           this.spawnRipple(timeMs, this.eventPos.x, this.eventPos.y)
         }
       } else if (kind === PENDING_BLOCKED) {
-        // `InputBlockingMod.cs:84`：每被拦一次，`FlashColour` 从红重来（后一次的 transform 盖掉前一次）。
+        // `InputBlockingMod.cs:98`：每被拦一次，`FlashColour` 从红重来（后一次的 transform 盖掉前一次）。
         this.flashStartMs = timeMs
       } else if (kind === PENDING_RELEASE) {
         if (action === ACTION_PRIMARY) this.leftHeld = false
@@ -714,6 +715,23 @@ export class OsuCursorLayer {
     this.pendingKind.length = 0
     this.pendingMs.length = 0
     this.pendingAction.length = 0
+  }
+
+  /**
+   * 66：ruleset 的时间线被搬到 `landingMs`（`ModeRenderer.onSeek`，`requestSeek` 在 `ruleset.seekTo` 之后同步调；此刻 `r` 的状态就是落点的状态）。
+   *
+   * 当场按落点重置（拖尾、涟漪、按下状态、粒子，同帧内跳变检测的那一套），并把下一帧会看到的跳变记为已处理（`lastTrackMs = landingMs`）：
+   * 这之后、下一帧之前到达的输入通知按自己的时刻排进队列，由下一帧正常消化，不会再被「发现跳变」整队清掉。
+   * seek 之前已经排队、还没被任何一帧消化的记录属于旧时间线，这里随重置一起丢掉。
+   *
+   * 闪红不同：官方的光标在帧稳定容器里，闪红是游玩时钟上的 transform，seek 不移除它（`InputBlockingMod.cs:98`），颜色照常按「落点 − 起点」算。
+   * 起点不晚于落点的留下；起点晚于落点的（向回 seek 越过了它）清掉。
+   */
+  onSeek(r: OsuRuleset, landingMs: number): void {
+    const flashStartMs = this.flashStartMs
+    this.resetAfterSeek(r, landingMs)
+    if (flashStartMs <= landingMs) this.flashStartMs = flashStartMs
+    this.lastTrackMs = landingMs
   }
 
   private resetAfterSeek(r: OsuRuleset, trackTimeMs: number): void {

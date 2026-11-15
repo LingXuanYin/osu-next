@@ -124,14 +124,8 @@ export async function closeSettings(page: Page): Promise<void> {
   else await page.keyboard.press('Escape')
 }
 
-/** 选歌页上经工具栏打开设置、导入一份 `.osk`、关上。 */
-export async function importSkinViaSettings(page: Page, osk: Buffer, name = 'fountain-05c.osk'): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  await closeSettings(page)
-}
+/** 选歌页上经工具栏打开设置、导入一份 `.osk`（等导入真的完成，47e）、关上：共用实现在 `./skinImport`。 */
+export { importSkinViaSettings } from './skinImport'
 
 /** 选歌页上经工具栏打开设置，把某个复选框设成 `checked`，关上。 */
 export async function setCheckboxInSettings(page: Page, testId: string, checked: boolean): Promise<void> {
