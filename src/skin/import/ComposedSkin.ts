@@ -134,15 +134,17 @@ export class ComposedSkin implements SkinSource {
     return this.#base.getSampleUrl(sampleName)
   }
 
-  getComboColour(index: number): RgbColour {
+  /** 48g：谱面层用 `comboIndexWithOffsets`（`LegacyBeatmapSkin.cs:89-90`），玩家层与内置层用 `colourIndex`（`IHasComboInformation.cs:70`、
+   *  `PalpableCatchHitObject.cs:51`）。问询顺序照旧：谱面层（「谱面颜色」开着且谱面带色）→ 玩家层 → 内置。 */
+  getComboColour(colourIndex: number, comboIndexWithOffsets: number = colourIndex): RgbColour {
     let raw: RgbColour | null = null
     if (this.#switches.beatmapColours && this.#beatmapLayer) {
-      raw = this.#beatmapLayer.getComboColour(index)
+      raw = this.#beatmapLayer.getComboColour(comboIndexWithOffsets)
     }
     if (raw === null && this.#userLayer) {
-      raw = this.#userLayer.getComboColour(index)
+      raw = this.#userLayer.getComboColour(colourIndex)
     }
-    if (raw === null) raw = this.#base.getComboColour(index)
+    if (raw === null) raw = this.#base.getComboColour(colourIndex)
     return normaliseComboColour(raw, this.#normalisationAmount)
   }
 

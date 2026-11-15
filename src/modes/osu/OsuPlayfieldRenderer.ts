@@ -632,7 +632,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquire(argonCircles)
         this.assigned.set(c.index, visual)
-        const accent = accentOf(c.accent, c.comboIndex)
+        const accent = accentOf(c.accent, c)
         const tint = rgbToPixiTint(accent)
         visual.approach.tint = tint
         // 39e（D375）：数字 = 连击内序号 + 1（`LegacyMainCirclePiece.cs:151`），同一连击从 1 数起、超过 9 不回绕；内置外观与皮肤字形两条路径同一个数。
@@ -781,7 +781,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         // 反向箭头在导入皮肤路径下官方公式恒等于纯白（黑色分支只在贴图来自内置默认皮肤时可能触发，
         // 与本仓讨论的导入皮肤场景无关）。
         const ballSkin = this.legacy.sliderBall
-        visual.ball.tint = ballSkin === null ? 0xffffff : ballSkin.allowTint ? rgbToPixiTint(accentOf(s.head.accent, s.comboIndex)) : rgbToPixiTint(ballSkin.colour)
+        visual.ball.tint = ballSkin === null ? 0xffffff : ballSkin.allowTint ? rgbToPixiTint(accentOf(s.head.accent, s)) : rgbToPixiTint(ballSkin.colour)
       }
 
       this.updateSliderVisual(visual, s, trackTimeMs, transform, argonCircles)
@@ -831,7 +831,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     // 22l：滑条身、球、跟随圈取滑条自己的强调色（官方 `DrawableSlider.AccentColour`，开 SY 时是开始时刻的时值色，也就是头的）；
     // tick、折返、尾各取自己的（下面分别读 `n.accent`、`tailEvent.accent`）。
-    const comboColour = accentOf(s.head.accent, s.comboIndex)
+    const comboColour = accentOf(s.head.accent, s)
     const comboTint = rgbToPixiTint(comboColour)
     // 39g：旧版滑条体（导入皮肤带 `hitcircle`）的主体色是 `SliderTrackOverride ?? 连击色`、边框色是 `SliderBorder`（`LegacySliderBody.cs:19-23`），见 `osuLegacySliderBody.ts`。
     const legacyBody = !argonCircles
