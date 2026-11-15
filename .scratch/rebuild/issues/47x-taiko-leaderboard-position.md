@@ -1,6 +1,6 @@
 # 47x：taiko 排行榜位置落在左上 (36,115)，官方是 BottomLeft (36,-140)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：（07b）taiko 排行榜官方 BottomLeft (36,-140) 高 140（TaikoArgonSkinTransformer.cs:40-42），40 号落在左上 (36,115)；收尾批量开票 2026-11-13，leader roster
@@ -55,3 +55,5 @@ osu 和 catch 保持 (36, 115)；mania 也保持 (36, 115)（`ManiaArgonSkinTran
 - 排行榜的内容和行样式
 - 旧版皮肤的布局
 - 观战列表（本仓没有）
+
+- 2026-11-16 leader 关票：并入集成分支 `a9959873`。taiko 排行榜的位置照官方（`TaikoRuleset` 布局 `:38-43`，Mania `:47-48`；brief 里的行号差两行，内容一致）。先红：远端 `c-play4-47x-red-1` 上 taiko 那条红（框高 300 u，期望 140 u），另有 `hudLayout` 单测先红。改后远端 `c-play4-47x-green-1` 39/39，并入 `c-play4-final-2` 的 116 过。报告同 48j。
