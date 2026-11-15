@@ -12,6 +12,10 @@
 
 c-menu2 段（2026-11-16）对照：36c 读到全黑的偶发在基线上同样多（基线 ×6 红 3 次，它的分支 ×6 红 1 次）；36c:117 用例 4 基线 ×10 红 1 次。
 
+### leader 追加（2026-11-16，c-play5 报回）
+
+- 36c 用例 7（DPR 2，`tests/36c-gameplay-framebuffer.spec.ts:244`）在 49f 之前的基线 `25303743` 上同样红，报错相同。16d :433 在这个基线上也红。
+
 ## 证据
 
 - c-set3 报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-set3.md`「旁支」；证据 `c-set3/remote-pair-base-36c.txt`。
