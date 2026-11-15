@@ -369,6 +369,34 @@ test('E12 屏幕不要光标（启动屏）时不触发；空闲把光标淡出�
   assert.equal(idle.taps.length, 1)
 })
 
+// 46b：命中检测是浏览器里的同步布局读取（`document.elementFromPoint`，在 rAF 里会逼浏览器先把样式与布局算完）。
+// 只有游玩屏登记提供者；其余各屏（主菜单、设置、结算）一个提供者都没有，判出的提供者恒为空，不必每帧去问指针下是谁。
+test('46b：没有任何提供者时每帧不做命中检测，菜单光标照常显示；登记后恢复每帧检测，注销后又不做', () => {
+  const host = fakeHost()
+  let hitTests = 0
+  const counting: CursorDisplayHost = { ...host, elementFromPoint: (x, y) => (hitTests++, host.elementFromPoint(x, y)) }
+  const d = new CursorDisplay(counting)
+  d.frame(0)
+  moveTo(d, 300, 200, 10)
+  for (let t = 20; t <= 20 + SETTLE_MS; t += 20) d.frame(t)
+  assert.equal(hitTests, 0, '没有提供者：一次命中检测都不该做')
+  assert.equal(d.frame(30 + SETTLE_MS).pose.alpha, 1, '菜单光标照常淡入')
+
+  const stage = node('stage')
+  host.under = stage
+  const unregister = d.registerProvider(stage, { providing: () => true })
+  d.frame(2000)
+  d.frame(2020)
+  assert.equal(hitTests, 2, '有提供者：每帧一次')
+  assert.equal(d.isProviderHovered(stage), true)
+
+  unregister()
+  d.frame(2040)
+  d.frame(2060)
+  assert.equal(hitTests, 2, '注销之后又不做')
+  assert.equal(d.isProviderHovered(stage), false)
+})
+
 test('E12 还没有任何鼠标输入：不触发', () => {
   const taps: TapRecord[] = []
   const d = new CursorDisplay(fakeHost(), { playTap: (t) => taps.push(t), viewportWidth: () => 1000 })

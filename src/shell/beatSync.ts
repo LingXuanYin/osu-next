@@ -190,9 +190,53 @@ export interface BeatSyncHandle {
   detach(): void
 }
 
+/** `CSS.registerProperty` 的那一小块（单测注入假的）。 */
+export interface BeatPropertyRegistry {
+  registerProperty(definition: { name: string; syntax: string; inherits: boolean; initialValue: string }): void
+}
+
+export interface BeatSyncOptions {
+  /**
+   * 逐帧属性（`--beat-phase`、`--beat-pulse`）写到哪个节点；缺省是挂载节点本身。
+   * 读 `--beat-pulse` 的元素在挂载节点深处时（结算页的评级光晕）传它：逐帧属性不继承（见 `registerBeatFrameProperties`），
+   * 只有写着它的节点（与它显式 `inherit` 的伪元素）读得到。每帧调一次，返回 `null` 时这一帧不写。
+   */
+  readonly frameTarget?: () => HTMLElement | null
+  /** 登记逐帧属性用的接口，缺省取全局 `CSS`（浏览器外没有就不登记）；`null` = 不登记（单测）。 */
+  readonly registry?: BeatPropertyRegistry | null
+}
+
+/** 每帧都变的两个属性。`--beat-length` 只在拍长变化时写，不在其列。 */
+const BEAT_FRAME_PROPERTIES = ['--beat-phase', '--beat-pulse'] as const
+
+const registeredWith = new WeakSet<BeatPropertyRegistry>()
+
+function globalRegistry(): BeatPropertyRegistry | null {
+  const css = (globalThis as { CSS?: Partial<BeatPropertyRegistry> }).CSS
+  return css && typeof css.registerProperty === 'function' ? (css as BeatPropertyRegistry) : null
+}
+
 /**
- * 挂载到一个 DOM 元素：每帧读 `getSource()` 的最新节拍来源、写 `--beat-phase` 自定义属性
- * （给 CSS `@property`/`calc()` 驱动的呼吸动画用）与 `beat-live`/`idle`/`kiai` 三个类名。
+ * 46b：把两个逐帧属性登记成**不继承**的 `<number>`（初值 0，与各处 `var(--beat-pulse, 0)` 的兜底同值）。
+ * 未登记的自定义属性是继承的：每帧在挂载节点上写一次，挂载节点的整棵子树（设置抽屉的全部表单、过渡屏）都要跟着重算样式，
+ * 而真正读它的只有挂载节点自己（工具栏点唱机按钮、logo 脉动层）或它的伪元素（设置抽屉的 `::before`，那里写 `--beat-pulse: inherit`）。
+ * 登记之后写入只让挂载节点自己重算。全站只登记一次；已经登记过（同名 `@property`、热重载）时 `registerProperty` 抛错，照原样用。
+ */
+export function registerBeatFrameProperties(registry: BeatPropertyRegistry | null = globalRegistry()): void {
+  if (registry === null || registeredWith.has(registry)) return
+  registeredWith.add(registry)
+  for (const name of BEAT_FRAME_PROPERTIES) {
+    try {
+      registry.registerProperty({ name, syntax: '<number>', inherits: false, initialValue: '0' })
+    } catch {
+      // 已登记：照原样用
+    }
+  }
+}
+
+/**
+ * 挂载到一个 DOM 元素：每帧读 `getSource()` 的最新节拍来源，写 `--beat-phase`、`--beat-pulse`（逐帧；写到 `options.frameTarget`，
+ * 缺省就是挂载节点）、`--beat-length`（拍长变了才写）与 `beat-live`/`idle`/`kiai` 三个类名（`classList.toggle` 在状态没变时不改 DOM）。
  * 两种类名写法（正极性 `beat-live` / 反极性 `idle`）都写，供调用方任选其一做样式（draft §2.8
  * 明确不裁定哪种是唯一标准）。
  */
@@ -200,16 +244,25 @@ export function attachBeatSync(
   el: HTMLElement,
   getSource: () => BeatSyncSource | null,
   scheduler: BeatSyncScheduler = defaultScheduler(),
+  options: BeatSyncOptions = {},
 ): BeatSyncHandle {
+  registerBeatFrameProperties(options.registry === undefined ? globalRegistry() : options.registry)
+  const frameTarget = options.frameTarget ?? (() => el)
   let handle: number | null = null
 
   function tick(nowMs: number): void {
     const frame = resolveBeatSyncFrame(getSource(), nowMs)
-    el.style.setProperty('--beat-phase', frame.phase.toFixed(4))
-    el.style.setProperty('--beat-length', `${frame.beatLength}ms`)
-    // 见 `beatPulse` 头注释：消费方的 CSS 必须读这个值而不是自起一条 `animation`，否则会与真实
-    // 相位脱钩（核实方证伪 #3）。
-    el.style.setProperty('--beat-pulse', beatPulse(frame.phase).toFixed(4))
+    const target = frameTarget()
+    if (target) {
+      target.style.setProperty('--beat-phase', frame.phase.toFixed(4))
+      // 见 `beatPulse` 头注释：消费方的 CSS 必须读这个值而不是自起一条 `animation`，否则会与真实
+      // 相位脱钩（核实方证伪 #3）。
+      target.style.setProperty('--beat-pulse', beatPulse(frame.phase).toFixed(4))
+    }
+    // 拍长变了才写。比的是节点上现有的行内值（读行内声明不触发样式计算），不是上次写的值：
+    // 设置抽屉根节点有动态 `style={…}`，Svelte 改它时会整串重写 style 属性，把这里写过的值冲掉，下一帧要能补回来。
+    const length = `${frame.beatLength}ms`
+    if (el.style.getPropertyValue('--beat-length') !== length) el.style.setProperty('--beat-length', length)
     el.classList.toggle('beat-live', frame.active)
     el.classList.toggle('idle', !frame.active)
     el.classList.toggle('kiai', frame.kiai)

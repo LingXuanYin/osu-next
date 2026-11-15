@@ -13,6 +13,7 @@
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { MENU_BUTTON_HOVER_SAMPLE } from './menuSounds.ts'
   import { clamp01 } from '../../scoring/mathUtils.ts'
+  import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
 
   interface Props {
     role: 'settings' | 'play'
@@ -322,7 +323,11 @@
 
     // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
-    const width = buttonEl.getBoundingClientRect().width
+    // 46b：布局宽在每帧最先跑的读取段里读（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算。
+    // CSS 过渡（展开、收起）在走时读到的仍是这一帧的宽；JS 接管宽度（上面那句写入）的那几段读到的是上一帧写的宽，
+    // 标签透明度、按下层、悬停门槛最多晚一帧跟上。那几段的宽通常 ≥ 128（悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132），
+    // 三者的判定结果不变；只有在放大的过冲峰上离开、复原从约 268 起跳时，过冲会短暂低于 128，那一两帧的标签透明度晚一帧。
+    const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
     if (labelEl) labelEl.style.opacity = String(clamp01((width / INITIAL_WIDTH - 0.5) / 0.3))
     // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
     // `:active` 的规则只在带这个类时生效（见样式）。
@@ -340,14 +345,23 @@
     writeIcon(now)
   }
 
+  /** 按钮的布局宽，每帧在读取段里读一次（见 `frame()` 里的注释）。 */
+  let layoutWidth: PerFrameReading<number> | null = null
+
   $effect(() => {
     let handle = 0
+    const width = perFrameReading(frameReads, () => buttonEl?.getBoundingClientRect().width ?? 0)
+    layoutWidth = width
     const tick = (): void => {
       frame(performance.now())
       handle = requestAnimationFrame(tick)
     }
     handle = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(handle)
+    return () => {
+      cancelAnimationFrame(handle)
+      width.dispose()
+      layoutWidth = null
+    }
   })
 
   // ---------------------------------------------------------------------------------------------

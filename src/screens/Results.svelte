@@ -307,10 +307,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     })
     const mountedAtMs = performance.now()
     if (rootEl) {
-      beatHandle = attachBeatSync(rootEl, () => {
-        if (controlPoints) return { controlPoints, trackTimeMs: performance.now() - mountedAtMs }
-        return jukebox.beatSyncSource()
-      })
+      // 46b：类名写在 `<main>`（`AccuracyCircle.svelte` 的 `main.beat-live .rank-glow` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级光晕上——
+      // 写在 `<main>` 上会让整页每帧重算样式（c-meas 实测每帧 6.3 → 1.9 ms）；逐帧属性已登记为不继承（`beatSync.ts` 的 `registerBeatFrameProperties`）。
+      const root = rootEl
+      let glowEl: HTMLElement | null = null
+      beatHandle = attachBeatSync(
+        root,
+        () => {
+          if (controlPoints) return { controlPoints, trackTimeMs: performance.now() - mountedAtMs }
+          return jukebox.beatSyncSource()
+        },
+        undefined,
+        { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.rank-glow'))) },
+      )
     }
     return () => {
       beatHandle?.detach()

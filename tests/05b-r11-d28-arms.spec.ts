@@ -1013,13 +1013,14 @@ test('D28 七臂 · ⑦★ 拔线对照：把 plus-lighter 强制改回 normal �
 
   // 拔线：把**条形自身**与**其父 svg** 的 plus-lighter 都改成 normal。
   // 两层都要改——只改一层仍是半加法（父级那条仍会把组结果按加法并到承托层上），斜率会被削掉一半。
+  // 46b：条形从每根一个 `<rect class="logo-visualiser-bar">` 改成每轮一条 `<path class="logo-visualiser-round">`，混合写在路径上。
   await page.addStyleTag({
-    content: `.logo-visualiser, .logo-visualiser-bar { mix-blend-mode: normal !important; }`,
+    content: `.logo-visualiser, .logo-visualiser-round { mix-blend-mode: normal !important; }`,
   })
   await page.waitForTimeout(150)
   const applied = await page.evaluate(() => {
     const v = document.querySelector('.logo-visualiser')
-    const b = document.querySelector('.logo-visualiser-bar')
+    const b = document.querySelector('.logo-visualiser-round')
     return {
       visualiser: v ? getComputedStyle(v).mixBlendMode : '(none)',
       bar: b ? getComputedStyle(b).mixBlendMode : '(none)',
@@ -1029,7 +1030,7 @@ test('D28 七臂 · ⑦★ 拔线对照：把 plus-lighter 强制改回 normal �
     `\n[⑦ 拔线] 运行时混合 = svg:${applied.visualiser}  bar:${applied.bar}（两者都应为 normal）`,
   )
   expect(applied.visualiser, '⑦：`.logo-visualiser` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
-  expect(applied.bar, '⑦：`.logo-visualiser-bar` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
+  expect(applied.bar, '⑦：`.logo-visualiser-round` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
 
   // 正对照仍然必须成立（注入是活的）——否则下面那个"负斜率"同样可能是坏的。
   await setBackdropBg(page, cssHex(PROBE_BG))

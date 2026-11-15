@@ -2,7 +2,7 @@
   // 05b 号票：logo 的外观（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
   // 05e 号票：全站只有一个 logo，由 `../sharedLogo/SharedLogo.svelte` 挂在 `App.svelte` 的屏幕舞台上，位置、直径、透明度每帧由它按
   // 交接计划算出再传进来；本组件只负责把这些值画出来，不知道自己在哪一屏。闪光、Impact、ripple 的逐帧值同样由 SharedLogo
-  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`、`--logo-ripple-*`）放在外层，本组件的样式读它们。
+  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`、`--logo-ripple-*`），写在球上（`pulseHost()`，46b），本组件的样式读它们。
   //
   // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑，见其"视觉验证第 1 轮
   // 发现的真实 bug"注释）：静息心跳是**逐帧刷新的连续动画**，绝不能加在可点击元素自身的
@@ -45,6 +45,14 @@
   /** 把 DOM 焦点送到球上（主菜单 Esc / 闲置收起后，logo 是唯一恒可交互的焦点落点，理由见 `MainMenu.svelte` 的 `returnFocusToLogo()`）。 */
   export function focus(): void {
     buttonEl?.focus()
+  }
+
+  /**
+   * 46b：SharedLogo 逐帧写闪光、Impact、ripple 自定义属性（`--logo-*`）的节点——球本身。读它们的三层（ripple、flash、impact）都在球里；
+   * 写在外层会继承进频谱环的子树，每次写都让整个环重算样式。
+   */
+  export function pulseHost(): HTMLElement | null {
+    return buttonEl
   }
 
   /** 球是否正被指针悬停（过渡屏用它判就绪，官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。 */
