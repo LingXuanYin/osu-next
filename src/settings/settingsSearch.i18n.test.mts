@@ -58,6 +58,7 @@ test('每个条目的标签在四种语言下都能被自己搜到，英文标�
 test('英文标题与标签逐字照官方 *Strings.cs（几条钉死）', () => {
   withLanguage('en', () => {
     assert.equal(settingsItemLabel('hold-to-confirm-delay'), 'Hold-to-confirm activation time') // UserInterfaceStrings.cs HoldToConfirmActivationTime
+    assert.equal(settingsItemLabel('menu-parallax'), 'Parallax') // UserInterfaceStrings.cs:35 Parallax（50h）
     assert.equal(settingsItemLabel('background-dim'), 'Background dim') // GameplaySettingsStrings.cs BackgroundDim
     assert.equal(settingsItemLabel('hitsound-positional-level'), 'Hitsound stereo separation') // AudioSettingsStrings.cs PositionalLevel
     assert.equal(settingsItemLabel('osu-playfield-border-style'), 'Playfield border style') // RulesetSettingsStrings.cs PlayfieldBorderStyle

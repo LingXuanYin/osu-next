@@ -113,8 +113,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    58,
-    '51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1',
+    59,
+    '50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1',
   )
 })
 
@@ -455,7 +455,8 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
   // 原值 → 新值：并入 16d 之前通用小节只有这两项（['cursor-rotation', 'menu-cursor-size']）；16d 在同一小节加了「按住确认的激活时间」，官方顺序排在这两项之后（GeneralSettings.cs:43）。
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'interface-general').map((it) => it.id),
-    ['cursor-rotation', 'menu-cursor-size', 'hold-to-confirm-delay'],
+    // 50h：视差复选排在光标大小之后、按住确认时间之前（GeneralSettings.cs:38-42）。
+    ['cursor-rotation', 'menu-cursor-size', 'menu-parallax', 'hold-to-confirm-delay'],
   )
   assert.equal(settingsSubsectionTitle('interface-general'), '通用')
   // 小节排在界面分区的最前，早于主菜单与选歌。
@@ -480,10 +481,18 @@ test('17e：用户界面 > 通用的旋转与大小两项（GeneralSettings.cs:2
     'prefer-24-hour-time',
     'cursor-rotation',
     'menu-cursor-size',
+    'menu-parallax',
     'hold-to-confirm-delay',
     'hit-lighting', // 69：游玩 > 通用的第一项（官方 `GeneralSettings.cs:33-37`，排在星幕喷泉之前）
     'star-fountains',
   ])
+})
+
+test('50h：用户界面 > 通用的「视差」（官方 GeneralSettings.cs:38-42，Caption UserInterfaceStrings.Parallax = 「Parallax」，没有 Keywords）：英文原文与译名都搜得到', () => {
+  assert.equal(settingsItemLabel('menu-parallax'), '视差')
+  assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'menu-parallax')?.subsection, 'interface-general')
+  assert.deepEqual(itemIds(searchSettings('parallax').itemVisible), ['menu-parallax'])
+  assert.deepEqual(itemIds(searchSettings('视差').itemVisible), ['menu-parallax'])
 })
 
 test('69：游玩 > 通用的「命中光效」（官方 GeneralSettings.cs:33-37）：按英文原文「Hit lighting」与译名搜得到，排在星幕喷泉之前', () => {
