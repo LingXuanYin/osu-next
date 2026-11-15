@@ -51,3 +51,11 @@ Windows 顺序（抬起时还没来过 contextmenu）照旧欠一次；中键不
 ## 范围外发现
 
 1. **`tests/05b-main-menu-overlay-gating.spec.ts:573-577`（E3(b)）：49x 之后遗留的计时相关偶发红。** 用例用 `gotoSongSelect` + 工具栏首页回主菜单，再 `menu-logo.click()` 想「展开」。49x 之后从选歌页回来的主菜单直接是 TopLevel（官方 `MainMenu.LogoArriving(resuming)`，`MainMenu.cs:289-291`），TopLevel 上点 logo 是「开始游玩」（`src/screens/menu/MainMenu.svelte:202-211`，官方 `ButtonSystem.cs:390-404`），会把页面带到选歌页。本机整份跑时红过一次，error-context 里页面停在选歌页，`getByTestId('main-menu')` 找不到；远端 base ×6、本机 ×3 都绿，取决于点击时落在交接前还是后。同文件的 O2 / E3(a) 等已被 49x 改成 `gotoMainMenuInitial`，只有这条漏了。建议修法：`:573-575` 换成 `await gotoMainMenuInitial(page)`，后面 `menu-logo.click()` 再展开到 topLevel。不在 68 范围内，没改。
+
+## 交付前同步
+
+集成分支在我做完之后前进到 `3fc89b98`（并入 71：回放设置面板组底色，改 `design/_tokens.css`、`src/app.css`、`WatchControls.svelte`、`LoaderSettingsGroup.svelte`、`16e` spec，与 `Toolbar.svelte`、05b spec 无重叠）。已并进 `impl/c-shell`（合并提交 `6e8728f3`），合并后：
+
+- `npm run check` 退出 0，9317 / 9317（`68-evidence/check-tail20.txt` 已换成合并后的末 20 行）。
+- 远端 Linux 整份 05b 在合并提交上 **35 passed**（`68-evidence/remote-final-908b15e2-05b.txt`）。
+- 本机 `--gpu` 整份 05b：合并前（构建 `be6b3b14`）已 35 passed（4.6m）；合并后那次重跑前面排着 6 个会话，没有等，合并带进来的改动不碰工具栏与点唱机，本机读数以合并前那次为准。
