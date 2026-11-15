@@ -2219,6 +2219,36 @@ test('49d：NC 速度 1.2（Tempo 0.8）：出声 source 的 playbackRate = 1.5�
   assert.ok(Math.abs(clock.getCurrentTimeMs() - before - 1200) < 1e-6, '读数 1 s 前进 1200 ms（总速率 1.2）')
 })
 
+// 49f：游玩屏重开复用解码好的音轨（`playTrackCache`）。`useDecodedTrack()` 与 `loadTrack()` 落在同一个点：原始音轨、出声音轨都是它，未伸缩；
+// 之前换上的伸缩音轨与 tempo 一并作废；`dispose()` 只丢引用，那个 AudioBuffer 还能交给下一个时钟。
+test('49f：useDecodedTrack 换上别处解码好的音轨：时长、出声音轨、不伸缩（之前的伸缩音轨作废），dispose 不动它', () => {
+  const decoded = { duration: 90 } as unknown as AudioBuffer
+  const ctx = new FakeAudioContext()
+  const first = makeClock(ctx, { userOffsetMs: 0 })
+  first.useDecodedTrack(decoded)
+  assert.equal(first.decodedTrack, decoded)
+  assert.equal(first.durationMs, 90_000)
+  first.play(2000, 1)
+  assert.equal(ctx.lastBufferSource!.buffer, decoded, '出声的是它')
+  assert.equal(ctx.lastBufferSource!.startedOffsetSec, 2, '没有伸缩：起播偏移就是谱面位置')
+  assert.equal(ctx.lastBufferSource!.playbackRate.value, 1)
+
+  const stretched = { duration: 60 } as unknown as AudioBuffer
+  first.useTimeStretchedTrack(stretched, 1.5)
+  first.useDecodedTrack(decoded)
+  first.play(3000, 1)
+  assert.equal(ctx.lastBufferSource!.buffer, decoded, '换回原音轨之后出声的不再是伸缩音轨')
+  assert.equal(ctx.lastBufferSource!.startedOffsetSec, 3)
+  assert.equal(ctx.lastBufferSource!.playbackRate.value, 1, 'tempo 回到 1')
+
+  first.dispose()
+  assert.equal((decoded as unknown as { duration: number }).duration, 90, 'AudioBuffer 本身没被动')
+  const second = makeClock(ctx, { userOffsetMs: 0 })
+  second.useDecodedTrack(decoded)
+  second.play(0, 1)
+  assert.equal(ctx.lastBufferSource!.buffer, decoded, '同一个 AudioBuffer 可以交给下一个时钟')
+})
+
 async function checkTimeStretchInvariant(modRate: number, tempo: number): Promise<void> {
   const stretchedBuffer = { duration: 120 / tempo }
   const plainCtx = new FakeAudioContext()
