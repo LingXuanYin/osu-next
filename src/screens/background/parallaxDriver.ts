@@ -92,15 +92,17 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
     raf = 0
     const elapsed = lastTs === null ? 0 : ts - lastTs
     lastTs = ts
-    const rect = containerRect()
-    state = stepParallax(state ?? initialParallaxState(getSetting(SETTINGS_SCHEMA.menuParallax)), {
+    const enabled = getSetting(SETTINGS_SCHEMA.menuParallax)
+    // 关着时不跟光标，用不到容器几何：不读 `getBoundingClientRect()`（它会逼浏览器在 rAF 里同步排版）。
+    const rect = enabled ? containerRect() : null
+    state = stepParallax(state ?? initialParallaxState(enabled), {
       nowMs: ts,
       elapsedMs: elapsed,
-      enabled: getSetting(SETTINGS_SCHEMA.menuParallax),
+      enabled,
       amount,
-      pointer: pointer ? { x: pointer.x - rect.left, y: pointer.y - rect.top } : null,
-      width: rect.width,
-      height: rect.height,
+      pointer: rect && pointer ? { x: pointer.x - rect.left, y: pointer.y - rect.top } : null,
+      width: rect?.width ?? 0,
+      height: rect?.height ?? 0,
     })
     const css = parallaxTransformCss(state)
     for (const entry of attached) write(entry, css)
