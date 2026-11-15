@@ -197,15 +197,8 @@ export async function newSession(browser: Browser): Promise<Session> {
   return { page, errors, close: () => context.close() }
 }
 
-export async function importSkin(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39j.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const close = page.getByTestId('settings-close')
-  if (await close.count()) await close.click()
-  else await page.keyboard.press('Escape')
-}
+/** 设置页导入皮肤并等导入真的完成（47e）：共用实现在 `./skinImport`，39j / 25e / 48f 等照旧用 `importSkin` 这个名字。 */
+export { importSkinViaSettings as importSkin } from './skinImport'
 
 export async function startGame(page: Page, osz: Buffer): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()

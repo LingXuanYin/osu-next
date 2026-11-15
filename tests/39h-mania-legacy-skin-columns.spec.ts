@@ -44,6 +44,7 @@ import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { waitForStartClickable } from './helpers/skin39c-catch'
 import { buildSolidColorPng, decodePng, dataUriToBytes } from './helpers/skin39c-mania'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
+import { importSkinViaSettings } from './helpers/skinImport'
 
 // 单条用例 60 秒（缺省 30 秒）：拔线时钩子软断言会各自报红，贴图等待与截图叠加起来超过 30 秒，像素断言就跑不到了。
 test.setTimeout(60_000)
@@ -167,17 +168,6 @@ ${lines}
 `
   const audioBytes = dataUriToBytes(synthSoundDataUri({ durationMs: 6000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 }))
   return Buffer.from(zipSync({ 'fixture-39h.osu': new TextEncoder().encode(osuText), 'audio.wav': audioBytes }))
-}
-
-/** 设置页导入 `.osk`（真实入口，同 `tests/39c-mania-skin.spec.ts` 的 `importSkinViaSettings`）。 */
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39h.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 /** 选歌页导入 `.osz` 并开局（真实入口，同 39c 的 `importOszAndStart`）。 */

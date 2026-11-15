@@ -1,7 +1,7 @@
 // 20h 段 4：mania 判定字的端到端（票面「段 4」、设计笔记 notes-03 §5 的 E2E-1、E2E-3 至 E2E-6；
 // 另加颜色、同舞台连判两条）。E2E-2（方向）由 20b B 段补上（D410）：设置页切到上行，读判定字的 y 与 alpha。
 //
-// 真实入口：选歌页导入 `.osz` → 开局；导入皮肤走设置页（同 39h 的 `importSkinViaSettings`）。
+// 真实入口：选歌页导入 `.osz` → 开局；导入皮肤走设置页（共用 helper `tests/helpers/skinImport.ts` 的 `importSkinViaSettings`，等导入真的完成）。
 // 读数：`window.__owManiaJudgements()`（渲染器里的只读钩子，字段见 `ManiaJudgementReading`）。
 // 时间：开局后用 `playCirclesPreciselyUntilTimedIn` 在音符时刻派发真实按键（Perfect、Good），再按 Escape 暂停；
 // 之后 `seekPaused` 精确定格（`AudioClock.seek()` 的暂停分支），读数的 `ageMs` 就是「谱面时刻 − 判定的处理时刻」。
@@ -24,6 +24,7 @@ import { waitForSkipOverlayClear } from './helpers/skipIntroFixtures'
 import { waitForStartClickable } from './helpers/skin39c-catch'
 import { buildSolidColorPng, decodePng } from './helpers/skin39c-mania'
 import { disableBreakLighten, pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { importSkinViaSettings } from './helpers/skinImport'
 import { MANIA_KEY_CODES, buildOsz22h4, stageBox } from './helpers/visibility22h4'
 import { closeSettings, openSettings, setScrollDirection } from './helpers/maniaScroll20b'
 import { HitResult } from '../src/scoring/hitResult.ts'
@@ -96,17 +97,6 @@ function oskOf(skinIni: string, files: Record<string, Uint8Array>): Buffer {
 
 function pngOf(rgb: Rgb): Uint8Array {
   return buildSolidColorPng(48, 24, [rgb[0], rgb[1], rgb[2], 255])
-}
-
-/** 设置页导入 `.osk`（真实入口，同 39h）。 */
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-20h.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 /** 选歌页导入 `.osz` 并开局（真实入口，同 39h）。 */

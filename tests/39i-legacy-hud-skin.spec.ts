@@ -19,6 +19,7 @@ import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { COLOUR, DIGIT_RGB, DIGIT_RGB_ALT, OSU_CIRCLES, SIZE, buildOsk, catchMap, fullHudFiles, fullSkin, healthOnlySkin, layoutJson, maniaMap, osuMap, solidPng, taikoMap, type Rgb } from './helpers/skin39i'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { importSkinViaSettings as importSkinViaSettingsAndWait } from './helpers/skinImport'
 
 interface Rect {
   x: number
@@ -98,14 +99,9 @@ function expectPixel(png: Png, label: string, rect: Rect, rgb: Rgb, tolerance = 
 // 驱动
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+/** 共用 helper 导入（等导入真的完成，47e），再确认设置页已收起——HUD 的入场动画从这之后算。 */
 async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39i.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10_000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
+  await importSkinViaSettingsAndWait(page, osk)
   await expect(page.getByTestId('settings-screen')).not.toBeVisible()
 }
 
