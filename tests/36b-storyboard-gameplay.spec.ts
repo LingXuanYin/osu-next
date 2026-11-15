@@ -39,7 +39,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 import { buildSolidColorPng, decodePng } from './helpers/pngTools'
-import { describeStoryboardFrame, expectNear, probeRgb, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
+import { describeStoryboardFrame, expectNear, probeRgb, probeRgbSettled, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
 import { hideHudForPixels } from './helpers/pauseMenu'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 
@@ -394,9 +394,17 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   const stage = await stageBox(page)
   const fgAt = sbToPage(stage, 256, 192)
   const ovAt = sbToPage(stage, 320, 240)
-  const [fr, fg, fb] = await probeRgb(page, fgAt.x, fgAt.y, 3)
-  const [or, og, ob] = await probeRgb(page, ovAt.x, ovAt.y, 8)
   const GC = 1 - COMPLETED_DIM
+  // 75：读到落在期望值 ± 6 里为止（至多 3 次，隔两帧），原容差不变；单次读偏留痕，连读 3 次都偏仍然红。理由见 `probeRgbSettled`。
+  const fgProbe = await probeRgbSettled(page, fgAt.x, fgAt.y, 3, [255 * GC, 0, 0], 6)
+  const ovProbe = await probeRgbSettled(page, ovAt.x, ovAt.y, 8, [0, 255 * GC, 255 * GC], 6)
+  const deviations = [
+    ...fgProbe.deviations.map((rgb) => `Foreground ${rgb.map((v) => v.toFixed(0)).join(',')}`),
+    ...ovProbe.deviations.map((rgb) => `Overlay ${rgb.map((v) => v.toFixed(0)).join(',')}`),
+  ]
+  if (deviations.length > 0) test.info().annotations.push({ type: '75-单帧读偏', description: deviations.join('；') })
+  const [fr, fg, fb] = fgProbe.rgb
+  const [or, og, ob] = ovProbe.rgb
   expectNear(fr, 255 * GC, 6, 'Foreground 红精灵 R（计分完成后压暗到 ≈153）')
   expectNear(fg, 0, 6, 'Foreground 红精灵 G')
   expectNear(fb, 0, 6, 'Foreground 红精灵 B')
