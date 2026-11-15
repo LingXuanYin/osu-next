@@ -43,9 +43,12 @@ import type { CatcherVisual } from './skinTextureBridge.ts'
 // 测试用独立算好的 `nextInt(3, Math.trunc(timeMs))` 反推期望下标，不是照抄实现——`statelessRng.ts`
 // 已经用交叉实现验证过算法本身，这里只验证"banana 分支确实调用了它、且传的种子是 timeMs"。
 
-test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按 timeMs（=RandomSeed）确定性选色，不随 comboColourIndex 变', () => {
+/** 48g：物件的两种连击序号（`indexInBeatmap` 给玩家层 / 内置层、`comboIndexWithOffsets` 给谱面层）；这里两者取同一个数，只用来让颜色随它变。 */
+const combo = (i: number) => ({ indexInBeatmap: i, comboIndexWithOffsets: i })
+
+test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按 timeMs（=RandomSeed）确定性选色，不随连击序号变', () => {
   for (const timeMs of [0, 1, 1000, 1337, 8000, 12000.7, -50]) {
-    const colour = texturedKindColour('banana', 0, timeMs)
+    const colour = texturedKindColour('banana', combo(0), timeMs)
     assert.ok(
       (BANANA_COLOURS as readonly number[]).includes(colour),
       `timeMs=${timeMs} 的香蕉贴图 tint 应该落在 ${JSON.stringify(BANANA_COLOURS)} 里，实际 0x${colour.toString(16)}`,
@@ -54,17 +57,17 @@ test('texturedKindColour(banana, ...) 恒落在官方固定三色表里，且按
     // 用的是同一个纯函数但不是同一次调用（抓不住"传参传错"，但能抓住"完全没调用/调用参数错"）。
     const expectedColour = BANANA_COLOURS[nextInt(BANANA_COLOURS.length, Math.trunc(timeMs))]!
     assert.strictEqual(colour, expectedColour, `timeMs=${timeMs}：应该等于 nextInt(3, Math.trunc(timeMs)) 选出的颜色`)
-    // comboColourIndex 不同、timeMs 相同 ⇒ 颜色必须相同（回归锁：不能退回 comboColourIndex 近似）。
-    const withDifferentCombo = texturedKindColour('banana', 7, timeMs)
-    assert.strictEqual(withDifferentCombo, colour, `timeMs=${timeMs}：改变 comboColourIndex 不应该影响香蕉颜色`)
+    // 连击序号不同、timeMs 相同 ⇒ 颜色必须相同（回归锁：不能退回连击序号近似）。
+    const withDifferentCombo = texturedKindColour('banana', combo(7), timeMs)
+    assert.strictEqual(withDifferentCombo, colour, `timeMs=${timeMs}：改变连击序号不应该影响香蕉颜色`)
     // 与连击色 tint 正交（同 39b/39c 既有断言纪律）。
-    assert.notStrictEqual(colour, comboColourTint(0), `timeMs=${timeMs}：香蕉贴图 tint 不应该等于谱面连击色 tint（Banana.cs 覆盖了 GetComboColour）`)
+    assert.notStrictEqual(colour, comboColourTint(combo(0)), `timeMs=${timeMs}：香蕉贴图 tint 不应该等于谱面连击色 tint（Banana.cs 覆盖了 GetComboColour）`)
   }
 })
 
 test('texturedKindColour(banana, ...) 不同 timeMs 至少产出两种不同颜色（不是恒定单值，证明真的在按种子变化）', () => {
   const colours = new Set<number>()
-  for (let timeMs = 0; timeMs < 50; timeMs++) colours.add(texturedKindColour('banana', 0, timeMs))
+  for (let timeMs = 0; timeMs < 50; timeMs++) colours.add(texturedKindColour('banana', combo(0), timeMs))
   assert.ok(colours.size > 1, `50 个连续 timeMs 应该覆盖不止一种颜色，实际只有 ${colours.size} 种：${JSON.stringify([...colours])}`)
 })
 
@@ -72,19 +75,15 @@ test('texturedKindColour(banana, ...) 不同 timeMs 至少产出两种不同颜�
 // 理由：官方 catch 没有任何漏接变色（`DrawableCatchHitObject.UpdateHitStateTransforms` 的 Miss 只有 FadeOut）。
 // `texturedKindColour` 已不再接收 `judged`/`isMiss`——颜色在判定前后是同一个值是由签名保证的，这里钉的是「值本身仍是种子选色」。
 test('texturedKindColour(banana) 漏接前后同色：就是 nextInt(3, 种子) 选出的香蕉色，不再有 0x555555（D65）', () => {
-  const colour = texturedKindColour('banana', 0, 1234)
+  const colour = texturedKindColour('banana', combo(0), 1234)
   assert.notStrictEqual(colour, 0x555555)
   assert.strictEqual(colour, BANANA_COLOURS[nextInt(BANANA_COLOURS.length, 1234)]!)
 })
 
 test('texturedKindColour(fruit/droplet, ...) 仍然直接用连击色 tint（与 banana 分支互不影响，timeMs 不影响非 banana 分支）', () => {
   for (const kind of ['fruit', 'droplet', 'tinyDroplet'] as const) {
-    for (let comboColourIndex = 0; comboColourIndex < 4; comboColourIndex++) {
-      assert.strictEqual(
-        texturedKindColour(kind, comboColourIndex, 9999),
-        comboColourTint(comboColourIndex),
-        `kind=${kind} comboColourIndex=${comboColourIndex} 应该直接用连击色 tint`,
-      )
+    for (let i = 0; i < 4; i++) {
+      assert.strictEqual(texturedKindColour(kind, combo(i), 9999), comboColourTint(combo(i)), `kind=${kind} 连击序号 ${i} 应该直接用连击色 tint`)
     }
   }
 })
@@ -92,10 +91,10 @@ test('texturedKindColour(fruit/droplet, ...) 仍然直接用连击色 tint（与
 // 22l：Synesthesia 的强调色顶替连击色（官方 SY 每帧把 `AccentColour` 覆盖掉，`CatchModSynesthesia.cs:52-57`）；`accentTint` 为 null（不开 SY，或香蕉）则一切照旧。
 test('texturedKindColour：accentTint 非空时顶替连击色（fruit / droplet / tinyDroplet），null 时与原来逐位相同（含香蕉的固定三色）', () => {
   for (const kind of ['fruit', 'droplet', 'tinyDroplet'] as const) {
-    assert.strictEqual(texturedKindColour(kind, 2, 1500, 0xe0435c), 0xe0435c, kind)
-    assert.strictEqual(texturedKindColour(kind, 2, 1500, null), comboColourTint(2), kind)
+    assert.strictEqual(texturedKindColour(kind, combo(2), 1500, 0xe0435c), 0xe0435c, kind)
+    assert.strictEqual(texturedKindColour(kind, combo(2), 1500, null), comboColourTint(combo(2)), kind)
   }
-  assert.strictEqual(texturedKindColour('banana', 2, 1234, null), BANANA_COLOURS[nextInt(BANANA_COLOURS.length, 1234)]!)
+  assert.strictEqual(texturedKindColour('banana', combo(2), 1234, null), BANANA_COLOURS[nextInt(BANANA_COLOURS.length, 1234)]!)
 })
 
 // 核实报告第 3 条（第 0 轮）：接盘贴图之前用 `anchor.set(0.5)` 整体居中骑在判定线上，官方

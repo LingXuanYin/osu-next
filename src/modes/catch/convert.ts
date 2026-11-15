@@ -110,16 +110,17 @@ export interface CatchGameplayObject {
   readonly x: number
   /** 满分判定档：fruit=Great、droplet=LargeTickHit、tinyDroplet=SmallTickHit、banana=LargeBonus。 */
   readonly maxResult: HitResult
-  /** 连击色序号，仅供渲染消费。 */
-  readonly comboColourIndex: number
+  /** 官方 `ComboIndexWithOffsets`（`CatchHitObject.cs:158-182`），嵌套物件与父物件同值。谱面层的连击色按它取（`LegacyBeatmapSkin.cs:89-90`），
+   *  玩家层与内置层按 `indexInBeatmap + 1`（48g，`PalpableCatchHitObject.cs:51`）；连击组的分界（`isLastInCombo`）也看它。仅供渲染消费。 */
+  readonly comboIndexWithOffsets: number
   /** 39c 修复轮 2：官方 `CatchHitObject.IndexInBeatmap`（`CatchBeatmapProcessor.PostProcess`：
    *  `int index = 0; foreach (var obj in Beatmap.HitObjects.OfType<CatchHitObject>()) { obj.
    *  IndexInBeatmap = index; foreach (nested) nested.IndexInBeatmap = index; index++; }`）——
    *  按**顶层**物件（circle/slider/spinner，对应 Fruit/JuiceStream/BananaShower）从 0 起递增，
-   *  与 `newCombo` 无关（不像 `comboColourIndex` 只在新连击组开始时才变）；一个 JuiceStream/
+   *  与 `newCombo` 无关（不像 `comboIndexWithOffsets` 只在新连击组开始时才变）；一个 JuiceStream/
    *  BananaShower 产出的所有嵌套物件（droplet/tinyDroplet/banana）共享同一个父物件的序号。
-   *  仅供 `Fruit.GetVisualRepresentation(indexInBeatmap) = indexInBeatmap % 4`（渲染消费，见
-   *  `CatchPlayfieldRenderer.ts` 的 `kindElementName`）——只有 `kind==='fruit'` 才读它。 */
+   *  渲染消费两处：`Fruit.GetVisualRepresentation(indexInBeatmap) = indexInBeatmap % 4`（见 `CatchPlayfieldRenderer.ts` 的 `kindElementName`，
+   *  只有 `kind==='fruit'` 读）；48g 起玩家层与内置层的连击色序号 `indexInBeatmap + 1`（`PalpableCatchHitObject.cs:51`，见 `comboColourTint`）。 */
   readonly indexInBeatmap: number
   /** 39c 修复轮 2：官方 `HitObject.Kiai`（`HitObject.cs:158`：`controlPointInfo.EffectPointAt(
    *  StartTime + control_point_leniency).KiaiMode`，`control_point_leniency=1`ms，`:37`）——
@@ -240,7 +241,7 @@ function buildNestedFromEvents(
   startTime: number,
   juiceStreamEffectiveX: number,
   geometry: SliderGeometry,
-  comboColourIndex: number,
+  comboIndexWithOffsets: number,
   rng: LegacyRandom,
   samples: readonly HitSample[],
   nodeSamples: readonly HitSample[][],
@@ -281,7 +282,7 @@ function buildNestedFromEvents(
             time: startTime + lastEvent.time + t,
             x: clampX(Math.fround(originalX + offset)),
             maxResult: HitResult.SmallTickHit,
-            comboColourIndex,
+            comboIndexWithOffsets,
             // 39c 修复轮 2：占位值，`convertBeatmapToCatchObjects` 结尾按 `[pushStart, objects.
             // length)` 统一装配真实的 `indexInBeatmap`/`kiai`（见该处注释）——这里不知道自己在
             // 顶层物件里的下标，也拿不到 `beatmap.controlPoints`。
@@ -304,7 +305,7 @@ function buildNestedFromEvents(
         // 19i 段 A：官方 `X = EffectiveX + Path.PositionAt(…).X` 是 float 和（JuiceStream.cs:123），XOffset = 0，EffectiveX = clamp。
         x: clampX(Math.fround(juiceStreamEffectiveX + pos.x)),
         maxResult: HitResult.LargeTickHit,
-        comboColourIndex,
+        comboIndexWithOffsets,
         indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
         kiai: false,
         hyperDashTarget: null,
@@ -323,7 +324,7 @@ function buildNestedFromEvents(
         // 19i 段 A：同上，Fruit 的 X = EffectiveX + PositionAt.X 是 float 和（JuiceStream.cs:134）。
         x: clampX(Math.fround(juiceStreamEffectiveX + pos.x)),
         maxResult: HitResult.Great,
-        comboColourIndex,
+        comboIndexWithOffsets,
         indexInBeatmap: -1, // 占位，见上方 tinyDroplet 分支同名注释。
         kiai: false,
         hyperDashTarget: null,
@@ -337,7 +338,7 @@ function buildNestedFromEvents(
   return { objects, nestedMaxResults }
 }
 
-function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColourIndex: number): { object: CatchGameplayObject; drain: LegacyDrainObject } {
+function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboIndexWithOffsets: number): { object: CatchGameplayObject; drain: LegacyDrainObject } {
   const fruit: CatchGameplayObject = {
     kind: 'fruit',
     time: object.time,
@@ -345,7 +346,7 @@ function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColo
     // 写进对象的 x 由顶层循环写入时决定：不开 HR 时 clampX，开 HR 时用 applyHardRockOffset 已夹的 effectiveX（8c）。
     x: object.x,
     maxResult: HitResult.Great,
-    comboColourIndex,
+    comboIndexWithOffsets,
     indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
     kiai: false,
     hyperDashTarget: null,
@@ -354,7 +355,7 @@ function convertCircle(object: Extract<HitObject, { kind: 'circle' }>, comboColo
   return { object: fruit, drain: { startTimeMs: object.time, endTimeMs: object.time, maxResult: HitResult.Great } }
 }
 
-function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>, comboColourIndex: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
+function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: 'slider' }>, comboIndexWithOffsets: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
   const geometry = computeSliderGeometry(sliderObj.controlPoints, sliderObj.expectedDistance)
   const pathDistance = geometry.distance
 
@@ -384,7 +385,7 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
       time: sliderObj.time,
       x: juiceStreamEffectiveX,
       maxResult: HitResult.Great,
-      comboColourIndex,
+      comboIndexWithOffsets,
       indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
       kiai: false,
       hyperDashTarget: null,
@@ -399,7 +400,7 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
     sliderObj.time,
     juiceStreamEffectiveX,
     geometry,
-    comboColourIndex,
+    comboIndexWithOffsets,
     rng,
     sliderObj.samples,
     sliderObj.nodeSamples,
@@ -415,7 +416,7 @@ function convertSlider(beatmap: Beatmap, sliderObj: Extract<HitObject, { kind: '
 /** `BananaShower.createBananas`，逐字移植（含"int 截断对齐 stable"与"间距减半直到 <=100ms"的
  *  搜索）。`x` 用 `rng.NextDouble() * CatchPlayfield.WIDTH`（`Banana.OriginalX` 默认 0，
  *  `EffectiveX = OriginalX + XOffset` 因此就是这个随机值本身）。 */
-function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboColourIndex: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
+function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboIndexWithOffsets: number, rng: LegacyRandom): { objects: CatchGameplayObject[]; drain: LegacyDrainObject } {
   const startTime = Math.trunc(spinner.time)
   const endTime = Math.trunc(spinner.endTime)
   // ⚠️ **`spacing` 与循环变量 `time` 都必须按 float32 走**：官方
@@ -446,7 +447,7 @@ function convertSpinner(spinner: Extract<HitObject, { kind: 'spinner' }>, comboC
         time,
         x: clampX(x),
         maxResult: HitResult.LargeBonus,
-        comboColourIndex,
+        comboIndexWithOffsets,
         indexInBeatmap: -1, // 占位，见 `buildNestedFromEvents` 同名注释——由调用方顶层循环统一装配。
         kiai: false,
         hyperDashTarget: null,
@@ -549,7 +550,8 @@ function convertCatchInternal(
   // 求值出来的路径终点、时间用滑条**起点**而不是终点）。BananaShower 分支完全不碰它们。
   let hrState: HardRockOffsetState = { lastPosition: null, lastStartTime: 0 }
 
-  // 39e（D378）：连击色序号取官方 `CatchHitObject.UpdateComboInformation`（`CatchHitObject.cs:158-182`）的 `ComboIndexWithOffsets`，
+  // 39e（D378）：谱面层的连击色序号取官方 `CatchHitObject.UpdateComboInformation`（`CatchHitObject.cs:158-182`）的 `ComboIndexWithOffsets`
+  // （48g：玩家层与内置层不用它，用 `indexInBeatmap + 1`，见 `CatchGameplayObject.comboIndexWithOffsets`），
   // 与 osu 共用同一个函数（`beatmap/comboInformation.ts`）：香蕉雨永不开新连击、它之后的第一个物件强制新连击、第一个物件按 `ComboOffset + 1` 计。
   // 官方对 `HitObjects.OfType<CatchHitObject>()` 逐个算，本仓的顶层物件序号 `indexInBeatmap` 就是同一个下标。
   const comboInformation = computeComboInformation(beatmap.hitObjects.filter((ho) => ho.kind !== 'maniaHold'))
@@ -563,7 +565,7 @@ function convertCatchInternal(
     if (ho.kind === 'maniaHold') continue // catch 谱面不应出现，防御性跳过。
     indexInBeatmap++
 
-    const comboColourIndex = comboInformation[indexInBeatmap]!.comboIndexWithOffsets
+    const comboIndexWithOffsets = comboInformation[indexInBeatmap]!.comboIndexWithOffsets
 
     // 39c 修复轮 2：这个顶层物件即将 push 进 `objects` 的区间起点——处理完（switch 分支结束）后，
     // 统一给 `[pushStart, objects.length)` 这一段装配真实的 `indexInBeatmap`/`kiai`（上面各
@@ -573,7 +575,7 @@ function convertCatchInternal(
     const pushStart = objects.length
 
     if (ho.kind === 'circle') {
-      const { object, drain } = convertCircle(ho, comboColourIndex)
+      const { object, drain } = convertCircle(ho, comboIndexWithOffsets)
       if (hardRockOffsets) {
         const r = applyHardRockOffset(object.x, object.time, hrState, rng)
         hrState = r.nextState
@@ -596,11 +598,11 @@ function convertCatchInternal(
         lastPosition: Math.fround(ho.x + (lastControlPoint ? lastControlPoint.position.x : 0)),
         lastStartTime: ho.time,
       }
-      const { objects: nested, drain } = convertSlider(beatmap, ho, comboColourIndex, rng)
+      const { objects: nested, drain } = convertSlider(beatmap, ho, comboIndexWithOffsets, rng)
       objects.push(...nested)
       legacyDrainObjects.push(drain)
     } else if (ho.kind === 'spinner') {
-      const { objects: nested, drain } = convertSpinner(ho, comboColourIndex, rng)
+      const { objects: nested, drain } = convertSpinner(ho, comboIndexWithOffsets, rng)
       objects.push(...nested)
       legacyDrainObjects.push(drain)
     }

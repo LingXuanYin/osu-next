@@ -14,32 +14,50 @@ const bytesOf = (s: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode
 
 // 用户皮肤 A、B（都是字面名字），列表是 [内置, 随机, A, B]。
 const twoUsers = listSkins([
-  { id: 'A', name: 'A' },
-  { id: 'B', name: 'B' },
+  { id: 'A', name: 'A', creator: '' },
+  { id: 'B', name: 'B', creator: '' },
 ])
 
 // ---- 列表 ----
 
 test('列表：内置、随机，然后用户皮肤按名字不区分大小写排序，并列时按 id', () => {
   const list = listSkins([
-    { id: 'u-beta', name: 'beta' },
-    { id: 'u-Zeta', name: 'Zeta' },
-    { id: 'u-alpha2', name: 'alpha' },
-    { id: 'u-ALPHA', name: 'ALPHA' },
-    { id: 'u-Charlie', name: 'Charlie' },
+    { id: 'u-beta', name: 'beta', creator: '' },
+    { id: 'u-Zeta', name: 'Zeta', creator: '' },
+    { id: 'u-alpha2', name: 'alpha', creator: '' },
+    { id: 'u-ALPHA', name: 'ALPHA', creator: '' },
+    { id: 'u-Charlie', name: 'Charlie', creator: '' },
   ])
   assert.deepEqual(list.map((e) => e.id), [BUILTIN, RANDOM, 'u-ALPHA', 'u-alpha2', 'u-beta', 'u-Charlie', 'u-Zeta'])
   assert.deepEqual(list.slice(0, 2), [
-    { id: BUILTIN, name: '内置默认外观', kind: 'builtin' },
-    { id: RANDOM, name: '随机皮肤', kind: 'random' },
+    { id: BUILTIN, name: '内置默认外观', displayName: '内置默认外观', kind: 'builtin' },
+    { id: RANDOM, name: '随机皮肤', displayName: '随机皮肤', kind: 'random' },
   ])
   assert.equal(list[2].kind, 'user')
 })
 
+test('48x 列表项的显示名 = 官方 SkinInfo.ToString（SkinInfo.cs:87-91）：作者非空是「名字 (作者)」，作者为空串只有名字；排序仍按名字（SkinManager.cs:162）', () => {
+  const list = listSkins([
+    { id: 'u-2', name: 'Bar', creator: 'Abe' },
+    { id: 'u-1', name: 'Bar', creator: 'Zed' },
+    { id: 'u-3', name: 'Baz', creator: '' },
+    { id: 'u-4', name: 'Bar', creator: 'Foo' },
+  ])
+  // 三套同名 Bar：按名字并列，并列按 id（u-1、u-2、u-4）；若按显示名排，Bar (Abe) 会排到 Bar (Zed) 前面。
+  assert.deepEqual(list.slice(2).map((e) => [e.id, e.name, e.displayName]), [
+    ['u-1', 'Bar', 'Bar (Zed)'],
+    ['u-2', 'Bar', 'Bar (Abe)'],
+    ['u-4', 'Bar', 'Bar (Foo)'],
+    ['u-3', 'Baz', 'Baz'],
+  ])
+  // 内置与「随机」的显示名就是它们的名字（39l 裁定 7 / N8、N9，不加作者）。
+  assert.deepEqual(list.slice(0, 2).map((e) => e.displayName), ['内置默认外观', '随机皮肤'])
+})
+
 test('列表：空库只有内置与随机', () => {
   assert.deepEqual(listSkins([]), [
-    { id: BUILTIN, name: '内置默认外观', kind: 'builtin' },
-    { id: RANDOM, name: '随机皮肤', kind: 'random' },
+    { id: BUILTIN, name: '内置默认外观', displayName: '内置默认外观', kind: 'builtin' },
+    { id: RANDOM, name: '随机皮肤', displayName: '随机皮肤', kind: 'random' },
   ])
 })
 
@@ -71,7 +89,7 @@ test('随机：只有内置且当前是内置时没有候选，回到内置', ()
 })
 
 test('随机：只有一套用户皮肤且当前就是它时，候选只剩内置', () => {
-  const one = listSkins([{ id: 'A', name: 'A' }])
+  const one = listSkins([{ id: 'A', name: 'A', creator: '' }])
   assert.equal(pickRandomSkinId(one, 'A', () => 0.7), BUILTIN)
 })
 

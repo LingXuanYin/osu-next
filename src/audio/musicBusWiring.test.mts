@@ -93,6 +93,8 @@ class FakeBiquad extends FakeNode {
 
 class FakeAudioContext {
   currentTime = 0
+  /** 63 号票：duck 与扫频链的恒等截止（sampleRate / 2）与扫频夹值（0.45 × sampleRate）都按它算。 */
+  readonly sampleRate = 44_100
   state: 'suspended' | 'running' | 'closed' = 'running'
   readonly destination = new FakeNode('destination')
   readonly gains: FakeGain[] = []
@@ -204,10 +206,11 @@ function expected(...edges: string[]): string[] {
 /** 只有总线本身（没有扫频链、没有 duck）时的边。 */
 const BUS_ONLY = [`${MUSIC}>${BUS_OUT}`, `${BUS_OUT}>${MASTER}`, `${EFFECT}>${MASTER}`, `${MASTER}>${DEST}`]
 const SWEEP_EDGES = [`${MUSIC}>${SWEEP_LOW}`, `${SWEEP_LOW}>${SWEEP_HIGH}`, `${SWEEP_HIGH}>${BUS_OUT}`]
-/** duck 挂上、低通在链上。 */
+/** duck 挂上：入口 → 低通 → 出口。低通常驻（63 号票），生效与否只看截止，这几条边不变。 */
 const DUCK_EDGES = [`${BUS_OUT}>${DUCK_IN}`, `${DUCK_IN}>${DUCK_LOW}`, `${DUCK_LOW}>${DUCK_OUT}`, `${DUCK_OUT}>${MASTER}`]
-/** duck 挂上、低通已经摘掉（入口直连出口）。 */
-const DUCK_DIRECT = [`${BUS_OUT}>${DUCK_IN}`, `${DUCK_IN}>${DUCK_OUT}`, `${DUCK_OUT}>${MASTER}`]
+/** 44.1 kHz 下的恒等截止（sampleRate / 2）与扫频夹值（0.45 × sampleRate）。 */
+const IDENTITY_HZ = 22_050
+const SWEEP_CAP_HZ = 19_845
 /** 两段都不在链上时，musicGain 直接接出口；其余边与 BUS_ONLY 相同。 */
 const MUSIC_TO_OUT = `${MUSIC}>${BUS_OUT}`
 const REST = [`${EFFECT}>${MASTER}`, `${MASTER}>${DEST}`]
@@ -287,21 +290,22 @@ test('扫频链进场、退场走完后 detachSettled 摘掉，duck 的边不动
   assert.deepEqual(edgesOf(ctx), expected(MUSIC_TO_OUT, ...DUCK_EDGES, ...REST))
 })
 
-test('duck 的低通在恢复走完、直通后被轮询摘掉，扫频链的边不动', () => {
+test('duck 的低通在恢复走完、直通后被轮询停到恒等值，所有边都不动（duck 与扫频链都是）', () => {
   const { manager, ctx, timers } = rig()
   ctx.currentTime = 0
   sweepAttach(ctx, manager)
   duckAttach(ctx, manager).dispose()
-  assert.equal(duckState().lowpassAttached, true, '恢复开始前低通在链上')
+  assert.equal(duckState().lowpassAttached, true, '恢复开始前低通在生效')
 
-  // 恢复（500 ms，In）走完之后，轮询里的 detachSettled 把低通摘掉。
+  // 恢复（500 ms，In）走完之后，轮询里的 detachSettled 把截止停到恒等值。
   ctx.currentTime = 1
   const [poll] = timers.liveIntervals()
   assert.ok(poll, '有一个轮询在跑')
   poll.fn()
 
   assert.equal(duckState().lowpassAttached, false)
-  assert.deepEqual(edgesOf(ctx), expected(...SWEEP_EDGES, ...DUCK_DIRECT, ...REST))
+  assert.equal(duckState().cutoffHz, IDENTITY_HZ, '不生效时截止恰为 sampleRate / 2')
+  assert.deepEqual(edgesOf(ctx), expected(...SWEEP_EDGES, ...DUCK_EDGES, ...REST))
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -410,7 +414,7 @@ test('选歌页无结果预设解析成官方值：音量到 1、截止 500、�
   })
 })
 
-test('进选歌页的渐回曲线：瞬时静音，恢复时音量从 0 以 800 ms OutQuint 升到 1，截止从 300 Hz 升到 22049', () => {
+test('进选歌页的渐回曲线：瞬时静音，恢复时音量从 0 以 800 ms OutQuint 升到 1，截止从 300 Hz 升向 22049、写进参数的值夹到 19845', () => {
   const { manager, ctx, timers } = rig()
   ctx.currentTime = 0
   withTag(ctx, 'duck', () => manager.duckMusicMomentarily(0, SONG_SELECT_ARRIVAL_DUCK))
@@ -437,5 +441,5 @@ test('进选歌页的渐回曲线：瞬时静音，恢复时音量从 0 以 800 
   const lowpass = ctx.biquads.find((b) => b.label === DUCK_LOW)!
   assert.equal(lowpass.frequency.curveDuration, 0.8)
   assert.equal(lowpass.frequency.curve![0], 300)
-  assert.equal(lowpass.frequency.curve![lowpass.frequency.curve!.length - 1], 22049)
+  assert.equal(lowpass.frequency.curve![lowpass.frequency.curve!.length - 1], SWEEP_CAP_HZ, '模型的终点是 22049，写进参数的值夹到 0.45 × sampleRate')
 })

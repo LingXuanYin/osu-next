@@ -112,6 +112,40 @@ test('谱面层三个开关各自独立生效（3×2 矩阵：beatmapSkins/beatm
   }
 })
 
+// 48g：官方按皮肤层取不同的序号。物件问色时带两种序号（`SkinComboColourLookup(ColourIndex, Combo)`）：玩家层与内置层按 `ColourIndex`
+// （osu 是 `ComboIndex`，`IHasComboInformation.cs:70`；catch 是 `IndexInBeatmap + 1`，`PalpableCatchHitObject.cs:51`），
+// 只有谱面层换成 `combo.ComboIndexWithOffsets`（`LegacyBeatmapSkin.cs:89-90`）。每层 8 个互不相同的颜色，序号取模后哪一层、哪一号一眼可辨；归一化关成 0 读原色。
+test('48g 连击色两种序号：谱面层有色时用带偏移的序号；谱面层没色或「谱面颜色」关着时，玩家层 / 内置层用另一种序号', () => {
+  const palette = (base: number) => Array.from({ length: 8 }, (_, i) => ({ r: base, g: i * 10, b: 0, a: 255 }))
+  const beatmapColoured = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: palette(200) })
+  const beatmapPlain = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: null })
+  const user = new LegacySkinLayer({ files: new Map(), ini: null, comboColours: palette(100) })
+  const composed = new ComposedSkin({ base: new StubBaseSkin() })
+  composed.setComboColourNormalisationAmount(0)
+
+  // 只有内置层：取第一种序号（StubBaseSkin 的 b = 3 + 序号）
+  assert.deepEqual(composed.getComboColour(1, 4), { r: 1, g: 2, b: 4 }, '内置层用 ColourIndex 1，不是带偏移的 4')
+  // 玩家层：同样取第一种序号
+  composed.setUserSkin(user)
+  assert.deepEqual(composed.getComboColour(1, 4), { r: 100, g: 10, b: 0 }, '玩家层用 ColourIndex 1')
+  // 谱面层带色、「谱面颜色」开着：取带偏移的序号
+  composed.setBeatmapLayer(beatmapColoured)
+  assert.deepEqual(composed.getComboColour(1, 4), { r: 200, g: 40, b: 0 }, '谱面层用 ComboIndexWithOffsets 4')
+  assert.deepEqual(composed.getComboColour(2, 7), { r: 200, g: 70, b: 0 }, '谱面层用 ComboIndexWithOffsets 7')
+  // 「谱面颜色」关着：谱面层不答，玩家层仍用第一种序号
+  composed.setSwitches({ beatmapColours: false })
+  assert.deepEqual(composed.getComboColour(1, 4), { r: 100, g: 10, b: 0 }, '谱面颜色关：玩家层用 ColourIndex 1')
+  composed.setSwitches({ beatmapColours: true })
+  // 谱面层没有连击色（`AllowDefaultComboColoursFallback = false`，`LegacyBeatmapSkin.cs:40`）：落到玩家层、内置层，用第一种序号
+  composed.setBeatmapLayer(beatmapPlain)
+  assert.deepEqual(composed.getComboColour(2, 7), { r: 100, g: 20, b: 0 }, '谱面层没色：玩家层用 ColourIndex 2')
+  composed.setUserSkin(null)
+  assert.deepEqual(composed.getComboColour(2, 7), { r: 1, g: 2, b: 5 }, '谱面层没色、没有玩家层：内置层用 ColourIndex 2')
+  // 只给一个序号时两种序号相同（设置页预览等不分层的调用）
+  composed.setBeatmapLayer(beatmapColoured)
+  assert.deepEqual(composed.getComboColour(3), { r: 200, g: 30, b: 0 })
+})
+
 test('beatmapHitsounds 开关只是状态暴露，不参与 getSampleUrl（谱面自带打击音走独立路径）', () => {
   const composed = new ComposedSkin({ base: new StubBaseSkin() })
   composed.setSwitches({ beatmapHitsounds: false })

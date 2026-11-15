@@ -26,18 +26,23 @@
 //   - Q 的单位：MDN `BiquadFilterNode/Q` 写明 lowpass / highpass 的 Q「以 dB 解释」（已核）。
 //     这里把 `FILTER_Q = 0.7` 当成线性 Q 换算成 `20·log10(0.7)`，**BASS 的 fQ 是不是线性 Q 没有核过**。
 //   - 摘除时机：官方在 Cutoff 跨过阈值的那一帧摘。这里由调用方调 `detachSettled()`，可能晚一点；
-//     晚了声音不变，因为阈值之外两个滤镜都接近直通（残余的 22 kHz 以上衰减与 1 Hz 高通的影响没有测过）。
+//     晚了声音不变，因为阈值之外两个滤镜都接近直通（低通在扫频上限 0.45 × sampleRate、高通在 0 附近）。
 //     阈值按官方 `Cutoff` 的整数口径取（`LOWPASS_PASS_THROUGH_HZ` / `HIGHPASS_PASS_THROUGH_HZ`）：
 //     票面字面写的是「≥ 22049」「≤ 1」，官方的 Cutoff 是 int、`TransformTo` 对它四舍五入（`Interpolation.cs:316-317`），
 //     所以高通实际在连续值降到 1.5 Hz 以下时摘掉，约 1243.75 ms，比「降到 1 Hz」早约 2 ms。这是有意的偏离，理由就是这一条。
-//   - 挂接时两个滤镜先接上、放在直通值。官方构造时两个滤镜都是 `ensureDetached`（不在链上），到 `CutoffTo` 才挂。
-//     这是为了让「挂接」与「摘除」是链路上的两个对称动作（`isAttached` 语义清楚）。直通值的听感差异推断可以忽略，没有实测。
+//   - 「摘」的做法（63 号票，已知偏离）：官方把效果从混音器上摘掉；这里滤镜不再生效时截止停到恒等值（低通 sampleRate / 2、高通 0，
+//     见 `lowpassIdentityHz` / `HIGHPASS_IDENTITY_HZ`），留在链上，两个都停了整条链才离开链路（这时离开前后声音逐样本相同）。
+//     Web Audio 里断开、重接本身会产生瞬态；载入期间链路因此只在挂接与放行（或退场收尾）时各改一次。低通写进参数的扫频值夹到
+//     0.45 × sampleRate（`lowpassSweepCapHz`），不扫过、也不停在贴近奈奎斯特的值；模型（`lowPassCutoffAt` 等、直通判据）仍是官方的 22049。
+//   - 挂接时两个滤镜先接上、放在官方构造时的值（低通 22049、高通 1，`AudioFilter.cs:68-81`）。官方构造时两个滤镜都是 `ensureDetached`
+//     （不在链上），到 `CutoffTo` 才挂。产品里挂接与进场排程在同一段同步代码里（`loaderSweep.ts` 的 `beginLoaderSweep`），进场曲线从挂接那一刻起盖住初值，
+//     22049 不会停在参数上（16b 的用例断言挂接时第一次赋的值就是这两个数）。
 //   - 退场的高通：官方进场那段走完后高通已经是 0 并且已经摘掉，`ContentOut` 对它的 `CutoffTo(0, 300)` 实际不起作用。
 //     本实现对「已摘掉的滤镜」不再排退场曲线，与此等价；只有进场没走完时 Esc 才会让高通真的动起来。
 //   - `BiquadFilterNode.frequency` 的默认值是 350 Hz（MDN 已核），所以挂接时必须显式设成直通值，否则整首曲子会被闷掉。
 
 import { Easing, applyEasing } from '../storyboard/easing.ts'
-import { replaceParamCurve } from './paramCurve.ts'
+import { holdParamValue, replaceParamCurve } from './paramCurve.ts'
 
 /** `AudioFilter.cs:16`。 */
 export const MAX_LOWPASS_CUTOFF = 22049
@@ -66,6 +71,36 @@ const CURVE_SAMPLES = 64
  */
 const LOWPASS_PASS_THROUGH_HZ = MAX_LOWPASS_CUTOFF - 0.5
 const HIGHPASS_PASS_THROUGH_HZ = MIN_HIGHPASS_CUTOFF + 0.5
+
+/**
+ * 63 号票：写进低通 `frequency` 的扫频值的上限是 0.45 × sampleRate（44.1 kHz 下 19845，48 kHz 下 21600）。
+ * 官方的 22049 在 44.1 kHz 下只比奈奎斯特低 1 Hz：Chromium 的 lowpass 在这里极点半径约 0.9999，扫频逼近它时残留的奈奎斯特振荡
+ * 要约 0.2 s 才衰减（官方 `AudioFilter.cs:88` 的注释说的就是这种怪行为，所以官方一到 22049 就当帧摘掉）。0.45 处极点半径约 0.8，几个采样就衰减完，
+ * 19.8 kHz 以上的衰减听不出来。模型（官方的 22049、直通判据）不变，只夹写进参数的值。取证：`close-2026-11-14/c-meas.md` 63 一节（V4 / V5）。
+ */
+export const LOWPASS_SWEEP_CAP_RATIO = 0.45
+
+export function lowpassSweepCapHz(sampleRate: number): number {
+  return LOWPASS_SWEEP_CAP_RATIO * sampleRate
+}
+
+/**
+ * 低通的恒等截止：恰为 sampleRate / 2（`BiquadFilterNode.frequency` 名义范围的上端）。Chromium `Biquad::SetLowpassParams` 在归一化截止
+ * （frequency / nyquist）为 1 时把系数设成恒等（b0 = 1、其余 0），输出逐样本等于输入，与内部状态无关。63 号票起低通「摘掉」改为停在这里，
+ * 不再断开重接：Web Audio 里断开、重接本身就会产生瞬态。只在 Chromium 上验证过（Firefox / WebKit 的 Biquad 源自同一份代码，没测）。
+ */
+export function lowpassIdentityHz(sampleRate: number): number {
+  return sampleRate / 2
+}
+
+/** 高通的恒等截止：0。Chromium `Biquad::SetHighpassParams` 在截止为 0 时同样把系数设成恒等（b0 = 1、其余 0）。进场 / 退场曲线的终点本来就是 0。 */
+export const HIGHPASS_IDENTITY_HZ = 0
+
+/** 曲线逐点夹到 `cap` 以下（原地改，返回同一个数组）。 */
+export function capCurve(curve: Float32Array, cap: number): Float32Array {
+  for (let i = 0; i < curve.length; i++) if (curve[i]! > cap) curve[i] = cap
+  return curve
+}
 
 /** 线性 Q → Web Audio 的 Q（dB）：`20·log10(q)`。 */
 export function qDbFromLinearQ(q: number): number {
@@ -134,12 +169,16 @@ interface CurveSegment {
 /** 一个滤镜节点与它的排程记录。 */
 interface FilterSlot {
   readonly node: BiquadFilterNode
-  /** 还没有任何排程开始时的值（低通 22049，高通 1）。 */
+  /** 还没有任何排程开始时的值（低通 22049，高通 1）。这是模型的值，也是挂接时写进参数的初值。 */
   readonly idleHz: number
   /** 这个值是否已经直通到可以摘掉（阈值见 `LOWPASS_PASS_THROUGH_HZ` 的注释，对应 `AudioFilter.cs:87-103`）。 */
   readonly isPassThrough: (hz: number) => boolean
-  /** 当前是否接在链路上。 */
-  inPath: boolean
+  /** 不再生效时截止停的恒等值（低通 sampleRate / 2，高通 0）。 */
+  readonly identityHz: number
+  /** 写进参数的扫频值的上限（低通 0.45 × sampleRate，高通不夹）。 */
+  readonly capHz: number
+  /** 当前是否在生效（还没停到恒等值）。 */
+  active: boolean
   entry: CurveSegment | null
   exit: CurveSegment | null
 }
@@ -184,14 +223,14 @@ interface Route {
 }
 
 export interface FilterChain {
-  /** 链路上至少还有一个滤镜时为真。挂接前与放行后为假。 */
+  /** 至少还有一个滤镜在生效（链路上有滤镜）时为真。挂接前、两个都停到恒等值之后、放行后为假。 */
   readonly isAttached: boolean
   /**
    * 挂接：断开 `source → destination`，改接成 `source → 低通 → 高通 → destination`。
-   * 两个滤镜先放在直通值上。只能调一次。
+   * 两个滤镜先放在官方构造时的值上（低通 22049、高通 1，`AudioFilter.cs:68-81`）。只能调一次。
    */
   attach(ctx: BaseAudioContext, source: AudioNode, destination: AudioNode): void
-  /** 进场：从 `atSeconds`（ctx 时间，秒）起按官方曲线排程。 */
+  /** 进场：从 `atSeconds`（ctx 时间，秒）起按官方曲线排程。低通写进参数的值夹到 0.45 × sampleRate。 */
   scheduleEntry(atSeconds: number): void
   /**
    * 退场（Esc，`PlayerLoader.cs:429-448`）：从 `atSeconds` 那一刻的当前值起，300 ms 回到不生效。
@@ -199,8 +238,9 @@ export interface FilterChain {
    */
   scheduleExit(atSeconds: number): void
   /**
-   * 摘掉已经排程开始、并且已经直通的滤镜，链路随之重接。由调用方定期调用（按 `ctx.currentTime` 判断，不靠计时器）；
-   * 漏调只会让滤镜多挂一会儿，声音不变。
+   * 已经排程开始、并且已经直通的滤镜不再生效：截止停到恒等值（低通 sampleRate / 2、高通 0），留在链上，不断开重接。
+   * 两个都不再生效时，整条链离开链路（这时两个都是恒等滤波，离开前后声音逐样本相同）。
+   * 由调用方定期调用（按 `ctx.currentTime` 判断，不靠计时器）；漏调只会让滤镜多生效一会儿，声音不变。
    */
   detachSettled(): void
   /** 放行（`OnSuspending`，`:425-426`）：立即摘掉两个滤镜，恢复 `source → destination` 直连。之后这条链不再可用。 */
@@ -212,11 +252,11 @@ class TrackFilterChain implements FilterChain {
   #route: Route | null = null
   #low: FilterSlot | null = null
   #high: FilterSlot | null = null
-  /** 当前接在链路上的每一条边。重接时先全部断开，再按新顺序连上。 */
+  /** 当前接在链路上的每一条边。重接时先全部断开，再按新顺序连上；拓扑不变就不碰。 */
   #edges: Array<readonly [AudioNode, AudioNode]> = []
 
   get isAttached(): boolean {
-    return this.#state === 'live' && (this.#low?.inPath === true || this.#high?.inPath === true)
+    return this.#state === 'live' && (this.#low?.active === true || this.#high?.active === true)
   }
 
   attach(ctx: BaseAudioContext, source: AudioNode, destination: AudioNode): void {
@@ -237,7 +277,9 @@ class TrackFilterChain implements FilterChain {
       node: low,
       idleHz: MAX_LOWPASS_CUTOFF,
       isPassThrough: (hz) => hz >= LOWPASS_PASS_THROUGH_HZ,
-      inPath: true,
+      identityHz: lowpassIdentityHz(ctx.sampleRate),
+      capHz: lowpassSweepCapHz(ctx.sampleRate),
+      active: true,
       entry: null,
       exit: null,
     }
@@ -245,7 +287,9 @@ class TrackFilterChain implements FilterChain {
       node: high,
       idleHz: MIN_HIGHPASS_CUTOFF,
       isPassThrough: (hz) => hz < HIGHPASS_PASS_THROUGH_HZ,
-      inPath: true,
+      identityHz: HIGHPASS_IDENTITY_HZ,
+      capHz: Number.POSITIVE_INFINITY,
+      active: true,
       entry: null,
       exit: null,
     }
@@ -260,7 +304,7 @@ class TrackFilterChain implements FilterChain {
     const { low, high } = live
 
     low.entry = { startSec: atSeconds, valueAtMs: lowPassCutoffAt }
-    low.node.frequency.setValueCurveAtTime(sampleCurve(lowPassCutoffAt, LOWPASS_ENTRY_MS), atSeconds, LOWPASS_ENTRY_MS / 1000)
+    low.node.frequency.setValueCurveAtTime(capCurve(sampleCurve(lowPassCutoffAt, LOWPASS_ENTRY_MS), low.capHz), atSeconds, LOWPASS_ENTRY_MS / 1000)
 
     high.entry = { startSec: atSeconds, valueAtMs: highPassCutoffAt }
     high.node.frequency.setValueCurveAtTime(sampleCurve(highPassCutoffAt, HIGHPASS_ENTRY_MS), atSeconds, HIGHPASS_ENTRY_MS / 1000)
@@ -271,8 +315,8 @@ class TrackFilterChain implements FilterChain {
     if (live === null) return
 
     for (const slot of [live.low, live.high]) {
-      // 已经摘掉的滤镜不再排（见文件头：高通在进场走完后已经是 0 并摘掉）。
-      if (!slot.inPath) continue
+      // 已经停到恒等值的滤镜不再排（见文件头：高通在进场走完后已经是 0，不再生效）。
+      if (!slot.active) continue
 
       const fromHz = hzAt(slot, atSeconds)
       const valueAtMs = slot === live.low
@@ -280,7 +324,7 @@ class TrackFilterChain implements FilterChain {
         : (elapsedMs: number) => highPassExitCutoffAt(elapsedMs, fromHz)
 
       // 从 atSeconds 起删掉已经排好的进场曲线（见 paramCurve.ts），再接退场曲线。
-      replaceParamCurve(slot.node.frequency, atSeconds, FILTER_EXIT_MS / 1000, sampleCurve(valueAtMs, FILTER_EXIT_MS))
+      replaceParamCurve(slot.node.frequency, atSeconds, FILTER_EXIT_MS / 1000, capCurve(sampleCurve(valueAtMs, FILTER_EXIT_MS), slot.capHz))
       slot.exit = { startSec: atSeconds, valueAtMs }
     }
   }
@@ -290,14 +334,15 @@ class TrackFilterChain implements FilterChain {
     if (live === null) return
     const now = live.route.ctx.currentTime
 
-    let changed = false
     for (const slot of [live.low, live.high]) {
-      if (slot.inPath && isSettled(slot, now)) {
-        slot.inPath = false
-        changed = true
+      if (slot.active && isSettled(slot, now)) {
+        // 不再生效：截止停到恒等值，留在链上（不断开重接，就没有重接的瞬态）。读数立即是恒等值（`holdParamValue`）。
+        holdParamValue(slot.node.frequency, now, slot.identityHz)
+        slot.active = false
       }
     }
-    if (changed) this.#rewire()
+    // 两个都是恒等滤波了：整条链离开链路，离开前后声音逐样本相同。还有一个在生效时拓扑不变，`#rewire` 什么都不碰。
+    this.#rewire()
   }
 
   detachNow(): void {
@@ -305,8 +350,8 @@ class TrackFilterChain implements FilterChain {
     const live = this.#liveParts()
     if (live === null) return
 
-    live.low.inPath = false
-    live.high.inPath = false
+    live.low.active = false
+    live.high.active = false
     this.#state = 'released'
     this.#rewire()
   }
@@ -319,18 +364,22 @@ class TrackFilterChain implements FilterChain {
     return { route: this.#route, low: this.#low, high: this.#high }
   }
 
-  /** 按当前哪些滤镜在链上，重接 `source → […] → destination`。先断开旧边，所以摘掉后的直连与挂接前逐边相同。 */
+  /**
+   * 按链此刻该不该在链路上，重接 `source → […] → destination`：至少一个滤镜在生效时两个都在（不生效的那个停在恒等值上），
+   * 否则直连。先断开旧边，所以摘掉后的直连与挂接前逐边相同。拓扑与现在相同就什么都不碰：每一次断开重接，
+   * 主线程在两次调用之间被抢占时都可能漏掉一个渲染量子。
+   */
   #rewire(): void {
     const route = this.#route
     if (route === null) return
 
-    for (const [from, to] of this.#edges) from.disconnect(to)
-
     const nodes: AudioNode[] = [route.source]
-    if (this.#low?.inPath === true) nodes.push(this.#low.node)
-    if (this.#high?.inPath === true) nodes.push(this.#high.node)
+    if (this.isAttached && this.#low !== null && this.#high !== null) nodes.push(this.#low.node, this.#high.node)
     nodes.push(route.destination)
+    const unchanged = nodes.length === this.#edges.length + 1 && this.#edges.every(([from, to], i) => from === nodes[i] && to === nodes[i + 1])
+    if (unchanged) return
 
+    for (const [from, to] of this.#edges) from.disconnect(to)
     this.#edges = []
     for (let i = 0; i + 1 < nodes.length; i++) {
       nodes[i].connect(nodes[i + 1])
