@@ -23,6 +23,7 @@
   import { BACKGROUND_FADE_DURATION_MS } from './backgroundVisuals.ts'
   import { expireLayers, layerAlpha, layersAnimating, swapLayers, type CrossfadeLayer } from './backgroundCrossfade.ts'
   import { fallbackGradientCss } from './fallbackGradient.ts'
+  import { backgroundParallaxContent } from './parallaxDriver.ts'
 
   interface Shown {
     key: string
@@ -173,19 +174,23 @@
 </script>
 
 <div class="bg-image-layer" data-testid={testid} aria-hidden="true">
-  <div
-    class="bg-stage"
-    style:--bg-blur="{blurPx}px"
-    style:--bg-brightness={brightnessCss}
-    style:--bg-edge-scale={edgeScale}
-    style:--bg-transition="{transitionMs}ms"
-  >
-    {#if fallback}
-      <div class="bg-fallback" data-testid={testid ? `${testid}-fallback` : undefined} style:background={fallbackGradientCss()}></div>
-    {/if}
-    {#each layers as layer, i (layer.item.url)}
-      <img class="bg-img" src={layer.item.url} alt="" data-bg-key={layer.item.key} style:opacity={alphas[i] ?? 0} />
-    {/each}
+  <!-- 50h：背景栈的视差内容（官方背景屏幕栈包在 `ParallaxContainer` 里，`OsuScreenStack.cs:28-31`）。外层 `.bg-image-layer` 是容器，这一层每帧写变换；
+       压暗、模糊与糊边放大都在它里面，跟官方「背景（含模糊缓冲）整块被视差容器缩放、平移」同序。 -->
+  <div class="bg-parallax" data-testid={testid ? `${testid}-parallax` : undefined} data-parallax="background" use:backgroundParallaxContent>
+    <div
+      class="bg-stage"
+      style:--bg-blur="{blurPx}px"
+      style:--bg-brightness={brightnessCss}
+      style:--bg-edge-scale={edgeScale}
+      style:--bg-transition="{transitionMs}ms"
+    >
+      {#if fallback}
+        <div class="bg-fallback" data-testid={testid ? `${testid}-fallback` : undefined} style:background={fallbackGradientCss()}></div>
+      {/if}
+      {#each layers as layer, i (layer.item.url)}
+        <img class="bg-img" src={layer.item.url} alt="" data-bg-key={layer.item.key} style:opacity={alphas[i] ?? 0} />
+      {/each}
+    </div>
   </div>
 </div>
 
@@ -195,6 +200,14 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
+  }
+
+  /* 50h：变换由 `parallaxDriver.ts` 每帧写在行内；缺省 `transform-origin` 就是中心（官方内容 Anchor / Origin = Centre）。
+   * `will-change` 让它单独成层，逐帧改变换只走合成、不重绘整屏背景。 */
+  .bg-parallax {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
   }
 
   .bg-stage {

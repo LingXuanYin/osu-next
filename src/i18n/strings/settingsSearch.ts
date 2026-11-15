@@ -59,6 +59,9 @@ export const SettingsSearchStrings = {
   cursorRotationTerms: msg('settings.search.terms.cursor_rotation', 'spin|rotate cursor when dragging|rotate|cursor|dragging'),
   menuCursorSize: msg('settings.search.item.menu_cursor_size', 'Menu cursor size'),
   menuCursorSizeTerms: msg('settings.search.terms.menu_cursor_size', 'menu cursor size|menu|cursor|size'),
+  // 50h：官方 `UserInterfaceStrings.cs:35` Parallax（`GeneralSettings.cs:38-42` 没有 Keywords，搜索词只有标签本身）。
+  menuParallax: msg('settings.search.item.menu_parallax', 'Parallax'),
+  menuParallaxTerms: msg('settings.search.terms.menu_parallax', 'parallax'),
   holdToConfirmDelay: msg('settings.search.item.hold_to_confirm_delay', 'Hold-to-confirm activation time'),
   holdToConfirmDelayTerms: msg('settings.search.terms.hold_to_confirm_delay', 'delay|hold-to-confirm|hold to confirm|activation time'),
   menuTips: msg('settings.search.item.menu_tips', 'Menu tips'),
