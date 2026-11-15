@@ -13,6 +13,10 @@
 // `decisionsForLeader`。
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件量按钮的版式宽度（终态 160），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
+test.use({ storageState: parallaxOffAtBoot })
 
 test('首次加载先放 Intro 再落到主菜单 Initial 态；同一会话再回主菜单不重放；刷新会再放', async ({ page }) => {
   const errors = collectPageErrors(page)

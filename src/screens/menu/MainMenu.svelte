@@ -76,6 +76,8 @@
   import { metadataText, t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { Easing } from '../../storyboard/easing.ts'
+  // 50h：视差（官方 `ParallaxContainer`）：背景跟背景栈共用一份（`OsuScreenStack.cs:28-31`），按钮容器 amount 0.01（`MainMenu.cs:145-147`）。
+  import { backgroundParallaxContent, menuButtonsParallaxContent } from '../background/parallaxDriver.ts'
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -816,14 +818,19 @@
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
   style:--mm-bottom-alpha={exiting ? bottomAlpha : undefined}
 >
-  {#if skinMenuBackgroundUrl}
-    <div
-      class="mm-skin-background"
-      data-testid="menu-skin-background"
-      aria-hidden="true"
-      style:background-image={`url(${skinMenuBackgroundUrl})`}
-    ></div>
-  {/if}
+  <!-- 50h：主菜单的背景（官方 `BackgroundScreenDefault`，在背景屏幕栈里）随背景栈的视差缩放、平移（`OsuScreenStack.cs:28-31`）。
+       `.mm-background` 是容器，`.mm-background-content` 每帧写变换；兜底渐变画在内容层上（原先画在 `.menu-stage` 自己身上），皮肤贴图层在它里面。 -->
+  <div class="mm-background" aria-hidden="true">
+    <div class="mm-background-content" data-testid="menu-background-parallax" data-parallax="background" use:backgroundParallaxContent>
+      {#if skinMenuBackgroundUrl}
+        <div
+          class="mm-skin-background"
+          data-testid="menu-skin-background"
+          style:background-image={`url(${skinMenuBackgroundUrl})`}
+        ></div>
+      {/if}
+    </div>
+  </div>
 
   <!-- 05b 关票修复轮 item 2（leader 2026-10-04）：层次照官方，自下而上
        搁板/按钮 → 侧翼闪光 → 跑马灯 → 喷泉 → 提示条 → logo。
@@ -842,7 +849,10 @@
        搁板（`ButtonAreaBackground`）与按钮流（`Flow`）都在它里面，`State` 的 setter 对这一个容器 `FadeTo(…, 300)`
        （`:75-86`，`:83`）。`.mm-area` 是它的对应物：整块一起淡入淡出，搁板自己的 `opacity: 0.85` 与按钮不动。
        它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
+  <!-- 50h：`.mm-area` 也是官方按钮容器 `buttonsContainer`（`ParallaxContainer { ParallaxAmount = 0.01f }`，`MainMenu.cs:145-147`）本身：
+       退场 / 返回时移动的是它（`:294`、`:368`），视差作用在它里面的内容层 `.mm-parallax` 上。展开态 logo 追踪按钮行里的占位，所以跟着一起动。 -->
   <div class="mm-area" style:transform={exiting || entering ? `translateX(${areaOffsetX}px)` : undefined}>
+    <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 
     <div class="mm-row">
@@ -878,6 +888,7 @@
         getBeatSyncSource={() => jukebox.beatSyncSource()}
         getExit={() => exitFrame}
       />
+    </div>
     </div>
   </div>
 
@@ -947,15 +958,28 @@
     overflow: clip;
     width: 100%;
     height: 100vh;
-    background:
-      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
-      linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
   }
   .menu-stage.is-kiai {
     --mm-kiai: 1;
   }
 
-  /* 修复轮 1 item 5：皮肤 `menu-background` 贴图层——铺满舞台、置于最底层（`.menu-stage` 自身的
+  /* 50h：背景的视差容器（铺满舞台）与内容层。兜底渐变从 `.menu-stage` 自身挪到内容层上，跟皮肤贴图一起被视差缩放、平移
+   * （官方默认背景同在背景屏幕栈里，`OsuScreenStack.cs:28-31`）。变换由 `parallaxDriver.ts` 每帧写在行内，缺省 `transform-origin` 即中心；
+   * `will-change` 让它单独成层，逐帧改变换只走合成、不重绘整屏渐变。 */
+  .mm-background {
+    position: absolute;
+    inset: 0;
+  }
+  .mm-background-content {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
+    background:
+      radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
+      linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
+  }
+
+  /* 修复轮 1 item 5：皮肤 `menu-background` 贴图层——铺满背景内容层、置于最底层（内容层自身的
    * token 渐变仍然是没有皮肤背景时的兜底，两者不冲突：这一层只在 `skinMenuBackgroundUrl` 非空时
    * 才会挂载）。 */
   .mm-skin-background {
@@ -981,6 +1005,13 @@
   .menu-stage.is-expanded .mm-area {
     opacity: 1;
     transition: opacity var(--duration-fast) linear var(--mm-expand-delay);
+  }
+
+  /* 50h：按钮容器的视差内容层（`MainMenu.cs:145-147`），与 `.mm-area` 同大；变换由 `parallaxDriver.ts` 每帧写在行内，绕中心。 */
+  .mm-parallax {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
   }
 
   /* 官方 ButtonAreaBackground：展开态下logo/按钮所在的水平"搁板"。 */

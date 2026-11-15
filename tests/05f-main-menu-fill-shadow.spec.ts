@@ -26,6 +26,7 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { decodePng } from './helpers/pngTools'
 import { readBothPreferences, readMenuHover } from './helpers/reducedMotion46j'
 import { Easing, applyEasing } from '../src/storyboard/easing.ts'
@@ -213,6 +214,8 @@ async function afterOpacity(page: Page, role: 'settings' | 'play'): Promise<numb
 }
 
 test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开浏览器）', () => {
+  // 50h：按钮宽、占位位置、悬停宽度随时间都是按钮系统自己的版式，开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
+  test.use({ storageState: parallaxOffAtBoot })
   test('U1 底色与投影（计算样式）：背景图 none；设置 #555555；开始游玩 --accent；黑 0.2、模糊 8px', async ({ page }) => {
     // 拔线：MainMenuButton.svelte 的 `.mm-button[data-role='play'] .mm-button-fill` 底色改回 linear-gradient → 应红。
     const errors = collectPageErrors(page)
