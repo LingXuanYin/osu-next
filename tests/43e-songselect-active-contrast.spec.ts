@@ -47,6 +47,9 @@
 // `background: <淡染>, <星级色渐变>, var(--ss-row-base)`。只有颜色的那一层在 computed `background-image` 里序列化成 `none`，
 // 原仪器把 `none` 当成「不认识的背景图」报错，三个用例都停在「仪器报错」。原值 → 新值：仪器遇到 `none` 层直接跳过（它不画任何东西），
 // 颜色照常从 `background-color` 收集——走链现在停在行自己的不透明底上，不再上溯到 body。断言、阈值、两个视口、校准的「≤ 2 级」都没动。
+//
+// 102：上面两段说的 16% 强调色淡染已从选中的难度面板上去掉（官方没有这一层，理由见 `SongSelect.svelte` 里「102：选中的难度面板不再叠 `--accent` 16% 淡染」那段注释），
+// 选中行的背景简写现在是 `<星级色渐变>, var(--ss-row-base)`，与未选中的行相同。仪器、断言、阈值都没动。
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
