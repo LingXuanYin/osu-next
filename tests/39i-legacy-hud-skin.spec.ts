@@ -13,7 +13,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { enableKeyCounter } from './helpers/input25e'
 import { decodePng } from './helpers/pngTools'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
@@ -130,6 +130,10 @@ async function startOsz(page: Page, osz: Buffer): Promise<void> {
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
+  // 57：首个圆在 3000 ⇒ 开场时刻 1000，之前是 break，通知闸还开着——导入皮肤留下的通知卡还挂在右上角、盖住分数字形（官方 `BreakTracker.cs:66`、`Player.cs:559`）。
+  // 先 seek 进判定区间（开场之后），进判定的这一刻闸关上、卡片收走，再取像素。
+  await seekToTrackTime(page, 1100)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await waitHudSettled(page)
 }
 
