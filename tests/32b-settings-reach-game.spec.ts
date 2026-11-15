@@ -210,7 +210,9 @@ test('FPS 表：开启后全局出现读数，且渲染帧数随时间推进真�
 })
 
 // -------------------------------------------------------------------------------------------
-// 验收 1c：HUD 可见性——`hudVisibilityMode=never` → 游玩 HUD 真的不可见（display:none，不是只读 CSS class）。
+// 验收 1c：HUD 可见性——`hudVisibilityMode=never` → 游玩 HUD 真的不可见（读计算样式，不是只读 CSS class）。
+// 48j 起隐藏是主件层（`hud-main`）300 ms 的淡出、走完之后 `visibility: hidden`（`HUDOverlay.cs:220`），`.hud` 本身不再 `display: none`
+// （皮肤的游玩区层不随 HUD 隐藏，`HUDOverlay.cs:178-183`）。
 // -------------------------------------------------------------------------------------------
 test('HUD 可见性：设为 never 后游玩 HUD 不可见；设回 always 后重新可见', async ({ page }) => {
   await installTrackTimeCapture(page)
@@ -231,10 +233,12 @@ test('HUD 可见性：设为 never 后游玩 HUD 不可见；设回 always 后�
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
   await waitForGameplayPlaying(page)
 
-  const hud = page.getByTestId('hud')
-  await expect(hud).toBeHidden()
-  const displayValue = await hud.evaluate((el) => getComputedStyle(el).display)
-  expect(displayValue, 'hudVisibilityMode=never 时 .hud 的 computed display 应该是 none').toBe('none')
+  await expect(page.getByTestId('hud')).toHaveAttribute('data-hud-visible', 'false')
+  const main = page.getByTestId('hud-main')
+  await expect(main).toBeHidden()
+  await expect(page.getByTestId('hud-health')).toBeHidden()
+  const look = await main.evaluate((el) => `${getComputedStyle(el).visibility} ${getComputedStyle(el).opacity}`)
+  expect(look, 'hudVisibilityMode=never 时主件层的 computed visibility / opacity 应该是 hidden 0').toBe('hidden 0')
 })
 
 // -------------------------------------------------------------------------------------------
@@ -664,7 +668,7 @@ test('设置变更提示：hudVisibilityMode 的 toast 文案是本地化中文�
 // `ShowHud = replayLoaded || !IsPlaying`）。此前 13 条 e2e 只覆盖了 never/always 两档，
 // `Gameplay.svelte:292` 的 `localPlayingState !== 'playing'` 判据被拔线换成恒 `true` 后
 // （官方行为整条失效——选了"游玩中隐藏"，判定中 HUD 照常显示）服务器副本拔线变异 13/13 仍全绿。
-// 这条专门钉住 playing → break 两态之间 `.hud` computed display 的真实切换。
+// 这条专门钉住 playing → break 两态之间 HUD 计算样式的真实切换（48j 起读主件层 `hud-main` 的 visibility：淡出 300 ms 走完之后 hidden）。
 // -------------------------------------------------------------------------------------------
 test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出现', async ({ page }) => {
   await installTrackTimeCapture(page)
@@ -686,33 +690,33 @@ test('HUD 可见性：hideDuringGameplay 在判定中隐藏、break 中重新出
   // 02b 号票：地基级等待点——见 tests/helpers/gameplayReady.ts 头注释。
   await waitForGameplayPlaying(page)
 
-  const hud = page.getByTestId('hud')
+  const hud = page.getByTestId('hud-main')
 
   // 判定区间（开场时刻 2000 之后、间奏有效窗口 [1000, 2675] 之外，57）：HUD 应隐藏。
   await seekToTrackTime(page, 3000)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await expect
-    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
-    .toBe('none')
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).visibility), { timeout: 2000 })
+    .toBe('hidden')
 
   // break 区间内：HUD 应重新出现。
   await seekToTrackTime(page, 1500)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
   await expect
-    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
-    .toBe('block')
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).visibility), { timeout: 2000 })
+    .toBe('visible')
 
   // 57：开场时刻之前也是 break（`HUDOverlay.cs:350-352`：`ShowHud = replayLoaded || !IsPlaying`），HUD 可见；再进判定区间又隐藏。
   await seekToTrackTime(page, 3000)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'playing')
   await expect
-    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
-    .toBe('none')
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).visibility), { timeout: 2000 })
+    .toBe('hidden')
   await seekToTrackTime(page, 300)
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-playing-state', 'break')
   await expect
-    .poll(async () => hud.evaluate((el) => getComputedStyle(el).display), { timeout: 2000 })
-    .toBe('block')
+    .poll(async () => hud.evaluate((el) => getComputedStyle(el).visibility), { timeout: 2000 })
+    .toBe('visible')
 })
 
 // -------------------------------------------------------------------------------------------

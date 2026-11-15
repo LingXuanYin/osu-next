@@ -19,7 +19,14 @@
   //   · 误差条：一份，BottomCentre / CentreLeft、旋转 −90°（`:446-453`）；Argon 的左右两份不出现；
   //   · 排行榜：旧版位置（`legacyLeaderboardLayout`，经 `hudLayoutBus` 告诉游玩屏里的排行榜）。
   // 皮肤布局 JSON 里的 `Playfield.json`：`SkinLayoutLayer` 挂在 playfield 的矩形上（`HUDOverlay.cs:252-257`），本站已有的部件按条目的锚点、位置、缩放画。
-  import { onMount, untrack } from 'svelte'
+  //
+  // 48j：显隐分两层，照官方 `HUDOverlay`（`pinned-b11b274d`）：
+  //   · 主件层（`hud-main`：排行榜（游玩屏经 `children` 传进来，主清单第一项）与上面这些 Argon / 旧版件）是 `hideTargets`（`:178-183`），
+  //     `shown`（= 官方 `ShowHud`）变化时 300 ms OutQuint 淡入淡出（`FADE_DURATION` / `FADE_EASING`，`:37-39`、`:220`）。淡出走完之后 `visibility: hidden`：
+  //     官方隐藏时 HUD 不收输入（`ShouldBeConsideredForInput`，`:41-50`），件本身照常更新（`AlwaysPresent`）；
+  //   · 皮肤的游玩区层（`PlayfieldSkinLayer`）不在 `hideTargets` 里，不随 HUD 隐藏；只有 Cinema 把它 `Hide()`（`ModCinema.cs:40`，没有时长）：`playfieldLayerShown`。
+  //     层次照 `HUDOverlay` 的子件顺序（`:118-176`）：主件层在下、游玩区层在上。
+  import { onMount, untrack, type Snippet } from 'svelte'
   import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
   import { resolveManiaSkinConfig } from '../../modes/mania/maniaSkinConfig.ts'
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
@@ -68,8 +75,14 @@
     keyCounterStore: KeyCounterStore
     keyCounterActionIds: readonly string[]
     songProgress: ProgressProps
+    /** 官方 `ShowHud`：主件层显示与否（48j，见头注释）。 */
+    shown: boolean
+    /** 皮肤的游玩区层显示与否：只有 Cinema 关它（`ModCinema.cs:40`）。 */
+    playfieldLayerShown: boolean
+    /** 主件层最前面的件（游玩屏的排行榜）。 */
+    children?: Snippet
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, songProgress }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, songProgress, shown, playfieldLayerShown, children }: Props = $props()
 
   // 皮肤在一局里不会变（游玩中套用被挂起，`setSkinApplyDeferred`），挂载时定一次。
   const plan = untrack(() => planHudSkin(currentSkin, mode))
@@ -272,74 +285,79 @@
 {/snippet}
 
 <div class="hud-root" data-testid="hud-root" data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
-  {#if showDecor}
-    {#each WEDGES as wedge, i (i)}
-      <div
-        class="wedge"
-        data-testid="hud-wedge"
-        style:left={`calc(var(--hud-u) * ${wedge.x})`}
-        style:top={`calc(var(--hud-u) * ${wedge.y})`}
-        style:width={`calc(var(--hud-u) * ${wedge.width})`}
-        style:height={`calc(var(--hud-u) * ${wedge.height})`}
-        style:transform={`matrix(1, 0, ${-wedge.shear}, 1, 0, 0)`}
-      ></div>
-    {/each}
-  {/if}
-  {#if healthFamily === 'builtin'}
-    <ArgonHealthDisplay health={score.health} {missCount} placement={plan.health.placement} showLine={showDecor} />
-  {/if}
-  {#if scoreFamily === 'builtin'}
-    <ArgonScoreCounter value={score.totalScore} placement={plan.score.placement} />
-  {:else if legacyScore}
-    <LegacyScoreCounter value={score.totalScore} kit={legacyScore} placement={plan.score.placement} />
-  {/if}
-  {#if accuracyFamily === 'builtin'}
-    <ArgonAccuracyCounter value={score.accuracy} placement={plan.accuracy.placement} />
-  {:else if legacyAccuracy}
-    <LegacyAccuracyCounter value={score.accuracy} kit={legacyAccuracy} placement={plan.accuracy.placement} />
-  {/if}
-  {#if plan.combo.visible}
-    {#if comboFamily === 'builtin'}
-      <ArgonComboCounter value={score.combo} {mode} {scrollDirection} placement={plan.combo.placement} />
-    {:else if legacyCombo}
-      <LegacyComboCounter
-        value={score.combo}
-        kit={legacyCombo}
-        kind={mode === 'mania' ? 'mania' : 'default'}
-        {scrollDirection}
-        placement={plan.combo.placement}
-        maniaComboPosition={maniaSkin?.comboPosition}
-        breakColour={breakColour === undefined ? undefined : { r: breakColour.r, g: breakColour.g, b: breakColour.b }}
-      />
+  <div class="hud-main" class:hud-main-hidden={!shown} data-testid="hud-main" data-shown={shown}>
+    {@render children?.()}
+    {#if showDecor}
+      {#each WEDGES as wedge, i (i)}
+        <div
+          class="wedge"
+          data-testid="hud-wedge"
+          style:left={`calc(var(--hud-u) * ${wedge.x})`}
+          style:top={`calc(var(--hud-u) * ${wedge.y})`}
+          style:width={`calc(var(--hud-u) * ${wedge.width})`}
+          style:height={`calc(var(--hud-u) * ${wedge.height})`}
+          style:transform={`matrix(1, 0, ${-wedge.shear}, 1, 0, 0)`}
+        ></div>
+      {/each}
     {/if}
-  {/if}
-  {#if plan.hitErrors}
-    {#each plan.hitErrors as hitErrorPlacement, i (i)}
-      <HitErrorMeter side={`json${i}`} placement={hitErrorPlacement} windows={meterWindows} {lines} {average} />
-    {/each}
-  {:else if plan.legacyLayout}
-    <HitErrorMeter side="legacy" windows={meterWindows} {lines} {average} />
-  {:else}
-    <HitErrorMeter side="left" windows={meterWindows} {lines} {average} />
-    <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
-  {/if}
-  {#if keysFamily === 'builtin'}
-    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} />
-  {:else if legacyKeys}
-    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} legacy={legacyKeys} />
-  {/if}
-  {#if plan.songProgress.family === 'legacy'}
-    {#if progressPlacement}
-      <LegacySongProgress placement={progressPlacement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
+    {#if healthFamily === 'builtin'}
+      <ArgonHealthDisplay health={score.health} {missCount} placement={plan.health.placement} showLine={showDecor} />
     {/if}
-  {:else}
-    <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} placement={plan.songProgress.placement} />
-  {/if}
-  <SkinLayoutLayer container="Playfield" ruleset={RULESET_SHORT_NAMES[mode]} frame={playfieldFrame} role={playfieldRole} />
-  <!-- 官方旧版血条在最前（"to match stable, health bars are in front of everything else"，`LegacySkin.cs:466-468`）：放在最后。 -->
-  {#if legacyHealth}
-    <LegacyHealthDisplay health={score.health} kit={legacyHealth} {hitCount} placement={plan.health.placement} />
-  {/if}
+    {#if scoreFamily === 'builtin'}
+      <ArgonScoreCounter value={score.totalScore} placement={plan.score.placement} />
+    {:else if legacyScore}
+      <LegacyScoreCounter value={score.totalScore} kit={legacyScore} placement={plan.score.placement} />
+    {/if}
+    {#if accuracyFamily === 'builtin'}
+      <ArgonAccuracyCounter value={score.accuracy} placement={plan.accuracy.placement} />
+    {:else if legacyAccuracy}
+      <LegacyAccuracyCounter value={score.accuracy} kit={legacyAccuracy} placement={plan.accuracy.placement} />
+    {/if}
+    {#if plan.combo.visible}
+      {#if comboFamily === 'builtin'}
+        <ArgonComboCounter value={score.combo} {mode} {scrollDirection} placement={plan.combo.placement} />
+      {:else if legacyCombo}
+        <LegacyComboCounter
+          value={score.combo}
+          kit={legacyCombo}
+          kind={mode === 'mania' ? 'mania' : 'default'}
+          {scrollDirection}
+          placement={plan.combo.placement}
+          maniaComboPosition={maniaSkin?.comboPosition}
+          breakColour={breakColour === undefined ? undefined : { r: breakColour.r, g: breakColour.g, b: breakColour.b }}
+        />
+      {/if}
+    {/if}
+    {#if plan.hitErrors}
+      {#each plan.hitErrors as hitErrorPlacement, i (i)}
+        <HitErrorMeter side={`json${i}`} placement={hitErrorPlacement} windows={meterWindows} {lines} {average} />
+      {/each}
+    {:else if plan.legacyLayout}
+      <HitErrorMeter side="legacy" windows={meterWindows} {lines} {average} />
+    {:else}
+      <HitErrorMeter side="left" windows={meterWindows} {lines} {average} />
+      <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
+    {/if}
+    {#if keysFamily === 'builtin'}
+      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} />
+    {:else if legacyKeys}
+      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} legacy={legacyKeys} />
+    {/if}
+    {#if plan.songProgress.family === 'legacy'}
+      {#if progressPlacement}
+        <LegacySongProgress placement={progressPlacement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
+      {/if}
+    {:else}
+      <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} placement={plan.songProgress.placement} />
+    {/if}
+    <!-- 官方旧版血条在旧版容器里最前（"to match stable, health bars are in front of everything else"，`LegacySkin.cs:466-468`）：主件层的最后。 -->
+    {#if legacyHealth}
+      <LegacyHealthDisplay health={score.health} kit={legacyHealth} {hitCount} placement={plan.health.placement} />
+    {/if}
+  </div>
+  <div class="hud-playfield-layer" class:hud-playfield-layer-hidden={!playfieldLayerShown} data-testid="hud-playfield-layer" data-shown={playfieldLayerShown}>
+    <SkinLayoutLayer container="Playfield" ruleset={RULESET_SHORT_NAMES[mode]} frame={playfieldFrame} role={playfieldRole} />
+  </div>
 </div>
 
 <style>
@@ -352,6 +370,34 @@
     pointer-events: none;
     color: #fff;
     font-family: var(--font-family-base);
+  }
+
+  /* 48j：主件层与游玩区层都铺满根节点（子件的位置、`Playfield.json` 外框的百分比都相对根节点，套这一层不改它们）。 */
+  .hud-main,
+  .hud-playfield-layer {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* 主件层的显隐：`FadeTo(…, 300, OutQuint)`（`HUDOverlay.cs:220`）；隐藏时淡出走完再 `visibility: hidden`，显示时立即可见、再淡入。 */
+  .hud-main {
+    opacity: 1;
+    transition:
+      opacity 300ms var(--ease-out-quint),
+      visibility 0s linear 0s;
+  }
+
+  .hud-main-hidden {
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 300ms var(--ease-out-quint),
+      visibility 0s linear 300ms;
+  }
+
+  /* Cinema 的 `PlayfieldSkinLayer.Hide()`：没有时长。 */
+  .hud-playfield-layer-hidden {
+    visibility: hidden;
   }
 
   /* 斜切底板（`ArgonWedgePiece.cs`）：圆角 10、竖向渐变（强调色透明度 0 → 0.25）、斜切 0.8（`:36-45`）；强调色取 HUD 的 `--hud-accent`（不抄官方蓝 #66CCFF）。 */
