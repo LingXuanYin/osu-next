@@ -198,8 +198,8 @@ export interface BeatPropertyRegistry {
 export interface BeatSyncOptions {
   /**
    * 逐帧属性（`--beat-phase`、`--beat-pulse`）写到哪个节点；缺省是挂载节点本身。
-   * 读 `--beat-pulse` 的元素在挂载节点深处时（结算页的评级光晕）传它：逐帧属性不继承（见 `registerBeatFrameProperties`），
-   * 只有写着它的节点（与它显式 `inherit` 的伪元素）读得到。每帧调一次，返回 `null` 时这一帧不写。
+   * 读 `--beat-pulse` 的元素在挂载节点深处时（结算页的评级光晕、设置抽屉的背景光晕层）传它：逐帧属性不继承（见 `registerBeatFrameProperties`），
+   * 只有写着它的节点读得到。每帧调一次，返回 `null` 时这一帧不写。
    */
   readonly frameTarget?: () => HTMLElement | null
   /** 登记逐帧属性用的接口，缺省取全局 `CSS`（浏览器外没有就不登记）；`null` = 不登记（单测）。 */
@@ -219,7 +219,7 @@ function globalRegistry(): BeatPropertyRegistry | null {
 /**
  * 46b：把两个逐帧属性登记成**不继承**的 `<number>`（初值 0，与各处 `var(--beat-pulse, 0)` 的兜底同值）。
  * 未登记的自定义属性是继承的：每帧在挂载节点上写一次，挂载节点的整棵子树（设置抽屉的全部表单、过渡屏）都要跟着重算样式，
- * 而真正读它的只有挂载节点自己（工具栏点唱机按钮、logo 脉动层）或它的伪元素（设置抽屉的 `::before`，那里写 `--beat-pulse: inherit`）。
+ * 而真正读它的只有一个元素（工具栏点唱机按钮、logo 脉动层，或调用方用 `frameTarget` 指定的结算页评级光晕、设置抽屉背景光晕层）。
  * 登记之后写入只让挂载节点自己重算。全站只登记一次；已经登记过（同名 `@property`、热重载）时 `registerProperty` 抛错，照原样用。
  */
 export function registerBeatFrameProperties(registry: BeatPropertyRegistry | null = globalRegistry()): void {

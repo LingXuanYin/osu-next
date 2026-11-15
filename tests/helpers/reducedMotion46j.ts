@@ -155,7 +155,7 @@ export async function readToolbarBreath(page: Page): Promise<string[]> {
   return out
 }
 
-/** 设置页：从工具栏打开，之后读背景光晕（`.settings-screen::before`）的不透明度，它在静息心跳下随拍呼吸。 */
+/** 设置页：从工具栏打开，之后读背景光晕（`.settings-beat-glow`，46b 之前是 `.settings-screen::before`）的不透明度，它在静息心跳下随拍呼吸。 */
 export async function readSettingsBreath(page: Page): Promise<string[]> {
   const ready = await gotoMenuFrozen(page)
   await page.getByTestId('toolbar-settings').click()
@@ -164,7 +164,7 @@ export async function readSettingsBreath(page: Page): Promise<string[]> {
   for (const step of BREATH_STEPS_MS) {
     await advanceTo(page, ready + step)
     out.push(
-      await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="settings-screen"]') as HTMLElement, '::before').opacity),
+      await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="settings-screen"] > .settings-beat-glow') as HTMLElement).opacity),
     )
   }
   return out
