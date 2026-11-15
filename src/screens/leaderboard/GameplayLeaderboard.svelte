@@ -40,7 +40,8 @@
   import { htmlLangOf } from '../../i18n/languages.ts'
   import { motionRunning, motionValue, moveTo, rowTextVisibility, still, type Motion } from './leaderboardMotion.ts'
   import { hudLayoutState, type HudLayoutState } from '../hud/hudLayoutBus.ts'
-  import { placementStyle } from '../hud/hudLayout.ts'
+  import { argonLeaderboardLayout, placementStyle } from '../hud/hudLayout.ts'
+  import { get } from 'svelte/store'
   import { legacyLeaderboardLayout } from '../hud/legacyHudGeometry.ts'
   import type { LocalUserPlayingState } from '../localPlayingState.ts'
 
@@ -103,13 +104,16 @@
   const expanded = $derived(leaderboardExpanded({ collapseDuringGameplay, playingState, holdingForHud }))
   // 39i：主 HUD 换成旧版容器时，排行榜跟着换位置（旧版容器里的排行榜，`LegacySkin.cs:409-414` 与各玩法变换器）；HUD 把这份决定放在 `hudLayoutBus`。
   // osu / taiko 的位置要连击那件的高，旧版连击的素材装好之前先不画（`comboPending`），免得先画在 Argon 的位置再跳。
-  let layoutState = $state<HudLayoutState | null>(null)
+  // 初值同步取（`ArgonHud` 在渲染本组件之前已经写好）：不先按 osu 的位置与高度画一帧，再换到 taiko 的（高度一变，滚动量会走 450 ms 的过渡）。
+  let layoutState = $state<HudLayoutState | null>(get(hudLayoutState))
   $effect(() => hudLayoutState.subscribe((v) => (layoutState = v)))
   const legacyFrame = $derived(layoutState !== null && layoutState.legacyLayout && !layoutState.comboPending ? legacyLeaderboardLayout({ mode: layoutState.mode, rulesetProvided: layoutState.rulesetProvided, comboHeight: layoutState.comboHeight }) : null)
   const awaitingCombo = $derived(layoutState !== null && layoutState.legacyLayout && layoutState.comboPending)
-  const frameHeight = $derived(legacyFrame?.height ?? g.height)
-  /** 默认 Argon：TopLeft、位置 (36, 115)（`ArgonSkin.cs:109-139`）。 */
-  const frameStyle = $derived(legacyFrame ? placementStyle(legacyFrame.placement) : `left:calc(var(--gl-u) * 36);top:calc(var(--gl-u) * 115)`)
+  /** 47x：默认 Argon 的位置与高度按玩法取（taiko 在左下 (36, −140)、高 140；其余左上 (36, 115)、高 300，`hudLayout.ts` 的 `argonLeaderboardLayout`）。
+   *  旧版容器给了位置就用它的（高没给时是组件缺省的 300：官方旧版容器里的是新建的排行榜，不经 Argon 的变换器）。 */
+  const argonFrame = $derived(argonLeaderboardLayout(layoutState?.mode ?? 'osu'))
+  const frameHeight = $derived(legacyFrame ? (legacyFrame.height ?? g.height) : argonFrame.height)
+  const frameStyle = $derived(placementStyle((legacyFrame ?? argonFrame).placement))
 
   const scroll = $derived(leaderboardScroll({ rowCount: view.length, trackedIndex: view.findIndex((row) => row.tracked), height: frameHeight }))
 
