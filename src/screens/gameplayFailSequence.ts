@@ -243,12 +243,11 @@ export function startReplaySweep(
  * 把回放低通排到与音高斜坡同一个锚点上（72）。音高斜坡是乘数 m(τ) = m₀·e^(−τ/τ_m)（`AudioClock.rampFrequencyByGameTime`），
  * 低通按官方（`ReplayFailIndicator.cs:140`）是游戏进度 q 的 OutCubic，而 m = 1 − q（见 `startReplaySweep`），所以
  *   hz = S + (300 − S)·OutCubic(q) = 300 + (S − 300)·m³ = 300 + (S − 300)·m₀³·e^(−3τ/τ_m)，
- * 即对 300 Hz 的指数趋近：起点 300 + (S − 300)·m₀³，时间常数 τ_m / 3。事件的种类也与音高一样（`setValueAtTime` + `setTargetAtTime`）、
- * 起点用同一个 `anchor`。
+ * 即对 300 Hz 的指数趋近：起点 300 + (S − 300)·m₀³，时间常数 τ_m / 3，起点用同一个 `anchor`。低通是 a-rate 参数，「setValueAtTime + setTargetAtTime」
+ * 这一对在微基准里没丢过起点（0 / 160 次）；音高是 k-rate，同样的一对会丢（13 / 310 次），所以音高那一半排的是指数斜坡（`AudioClock.scheduleGameDecay`）。
  *
  * 为什么不再每帧重排一条墙钟折线：折线的起点读的是调用方自己的 `currentTime`，而音高斜坡的事件起点在 `AudioClock` 里读，
- * 两次读数之间音频时钟走过回调；浏览器又把「起点已落在过去」的新事件挪到当前渲染量子（Chromium `ClampNewEventsToCurrentTime`），
- * 音高因此晚起、折线不晚，低通偶发比音高超前 11–14 ms（4–5 个量子）。同一个锚点、同一种事件，两条参数被挪的幅度一样，
+ * 两次读数之间音频时钟走过回调（本机实测 8.71 ms），低通因此偶发比音高早起 8.71 ms 的整数倍。同一个锚点，两条参数的起点相同，
  * 偏差只剩音频线程两次取时间线锁各至多一个量子的沿用（27-2 用例的 K = 3 里算的那部分）。
  * 速率中途改变时 `AudioClock` 重锚音高（`GameRampAnchor` 经 `onGameRampReanchor` 交出），调用方同样用这个函数重排低通。
  */
