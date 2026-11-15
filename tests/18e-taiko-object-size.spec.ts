@@ -27,6 +27,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { getStageBox, importOszAndStart, pauseOnce, saveJson, seekPaused } from './helpers/catch19f-page'
+import { importSkinViaSettings } from './helpers/skinImport'
 import { hideHudForPixels } from './helpers/pauseMenu'
 import { buildSolidColorPng, buildTaikoSkinOskFiles, decodePng, scanHorizontalRun, scanVerticalRun } from './helpers/skin39d'
 import { buildOsz, readVisibility, type TaikoVisibilitySnapshot } from './helpers/visibility22h'
@@ -209,16 +210,6 @@ async function startFixture(page: Page, beatmapSetId: number): Promise<void> {
   await hideHudForPixels(page) // 左侧中部的判定误差条（宽 26 单位）会被鼓面外圈的灰度扫描算进去
 }
 
-async function importSkin(page: Page, osk: Buffer, name: string): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
-}
-
 async function readAt(page: Page, timeMs: number): Promise<{ snap: Hook; reading: VisibilityObjectReading }> {
   await seekPaused(page, timeMs)
   const snap = await snapshot(page)
@@ -378,7 +369,7 @@ test('18e（D241）：导入皮肤带 taikohitcircle + taiko-roll-middle——�
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await importSkin(page, buildImportedHeadSkin(), 'fixture-18e-head.osk')
+  await importSkinViaSettings(page, buildImportedHeadSkin(), 'fixture-18e-head.osk')
   await startFixture(page, -18520)
 
   const stage = await readStage(page)

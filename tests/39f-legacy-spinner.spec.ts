@@ -28,6 +28,7 @@ import { decodePng } from './helpers/skin39d'
 import { driveSpinner, readFeedback, startSampler, stopSampler, type OsuFeedbackSnapshot } from './helpers/osu17b-fixtures'
 import { COLOUR, COMMON_PARTS, NEW_STYLE, OLD_STYLE, SPIN_39F, buildSkinOsk39f, discPng, newStyleFiles, oldStyleFiles, ringPng, solidPng, spinnerOsz39f } from './helpers/skin39f'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { importSkinViaSettings } from './helpers/skinImport'
 
 // ---------------------------------------------------------------------------------------------
 // 官方公式（本文件自己写；出处见文件头）
@@ -68,16 +69,6 @@ interface Play {
   readonly win: (x: number, y: number) => { x: number; y: number }
   /** 官方窗口单位 → 页面像素的缩放。 */
   readonly k: number
-}
-
-async function importSkinViaSettings(page: Page, osk: Buffer): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39f.osk', mimeType: 'application/octet-stream', buffer: osk })
-  await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
-  const closeButton = page.getByTestId('settings-close')
-  if (await closeButton.count()) await closeButton.click()
-  else await page.keyboard.press('Escape')
 }
 
 /** 首页 → （设置页导入皮肤）→ 选歌导入 .osz → 开始 → 等到时钟真正在走。`osk` 为 null 时不导入皮肤（内置外观）。 */

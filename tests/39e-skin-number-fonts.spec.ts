@@ -13,6 +13,7 @@
 // 暂停态 seek 是确定性的（同步重放，不吃真实时间），截图前关掉暂停菜单的半透明壳（只影响它自己的绘制）。
 
 import { selectOption } from './helpers/dropdown'
+import { importSkinFileInSettings } from './helpers/skinImport'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { deflateSync } from 'node:zlib'
@@ -158,8 +159,7 @@ async function importSkinViaSettings(page: Page, osk: Buffer, options: { beatmap
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   if (osk.length > 0) {
-    await page.getByTestId('settings-skin-import').setInputFiles({ name: 'fixture-39e.osk', mimeType: 'application/octet-stream', buffer: osk })
-    await expect(page.getByTestId('settings-skin-import-label')).toBeVisible({ timeout: 10000 })
+    await importSkinFileInSettings(page, osk, 'fixture-39e.osk')
   }
   if (options.beatmapSkins === false) await page.getByTestId('settings-beatmap-skins-toggle').uncheck()
   if (options.hudMode) await selectOption(page.getByTestId('settings-hud-visibility-mode'), options.hudMode)
