@@ -13,6 +13,12 @@ import { starColourMix, evaluateStarColour, starTextBand, STAR_TEXT_LIGHT_RANGES
 // 悬停层的混合模式、颜色、alpha、悬停时的不透明度**都从 `PanelLayers.svelte` 的 `<style>` 读出来**，不在这里再写一份字面值：产品改了悬停色，这里读到新值；
 // 混合模式不再是 plus-lighter，就在模块加载时红，提醒来改合成函数。
 // 这里**没有**建模、也没有声称检查的层：选中层 `.pl-selection`（右侧 80% 的星级色加色渐变）、键盘光标层 `.ss-row::after`、激活闪光 `.pl-flash`、三角纹层 `.ss-row-tri`。
+// 后三层的归属（73）：
+//   · 选中层、键盘光标层、悬停层叠在一起时的文字对比度，由 `tests/73-songselect-layers-contrast.spec.ts` 用真实像素量（A/B 截图法，`tests/helpers/glyphContrast.ts`）：
+//     状态 { 选中 + 键盘光标、选中 + 键盘光标 + 悬停、选中 + 悬停 } × 星级 { 0.1、2.0、3.3、4.2、4.9、6.7、8.0 } × 难度名 / 谱师名伸到省略号处 × 脉动盒钉在 PULSE_PEAK 0.8，断言 ≥ 4.5:1。
+//     这几层都画在文字之上（官方 `Panel.cs:136-165`），文字和底一起被加亮，而本文件的合成只把加色加在行底上、文字不动，所以本文件的读数对叠层状态偏乐观（只在悬停层这一层上与真实像素同口径），不能当作叠层的验收。
+//   · 选中 + 键盘光标 + 选中层 + 脉动（短名字、指针移开）另有 `tests/43n-songselect-panel-motion.spec.ts` 的真实像素用例。
+//   · 激活闪光 `.pl-flash`（一次性瞬态，1000 ms 内从 0.4 降到 0）与三角纹层 `.ss-row-tri`（随机排布的装饰）两条测试路径都不量。
 //
 // 渐变的第一个色标是 `color-mix(in srgb-linear, 星级色 25%, transparent)`，第二个是 `transparent`：浏览器按预乘 alpha 插值，终点预乘分量为 0，
 // 所以任一位置的颜色都还是星级色本身、只有 alpha 按 0.25·(1 − t) 衰减——结果与插值色彩空间无关（sRGB / 线性 / Oklab 都一样），
