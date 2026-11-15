@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseStoryboard } from './parser.ts'
-import { collectStoryboardSamples, getStoryboardSamplesInRange } from './audio.ts'
+import { collectStoryboardSamples, getStoryboardSamplesInRange, type StoryboardSampleTrigger } from './audio.ts'
 
 function osuWithEvents(eventsBody: string): string {
   return `osu file format v14\n\n[Events]\n${eventsBody}\n`
@@ -39,6 +39,18 @@ test('getStoryboardSamplesInRange: an empty sample list always returns empty, re
   assert.deepEqual(getStoryboardSamplesInRange([], 0, 999999), [])
 })
 
+/** 值相同、读 `time` 时计数的采样列表：二分查找只读这个字段，读数就是它的复杂度。 */
+function withTimeReadCounter(samples: readonly StoryboardSampleTrigger[], counter: { reads: number }): StoryboardSampleTrigger[] {
+  return samples.map((s) => ({
+    get time() {
+      counter.reads++
+      return s.time
+    },
+    path: s.path,
+    volume: s.volume,
+  }))
+}
+
 test('getStoryboardSamplesInRange: does not degrade for a query window far past a long, densely-packed sample list (binary search, not linear scan)', () => {
   const N = 20000
   const lines: string[] = []
@@ -47,13 +59,18 @@ test('getStoryboardSamplesInRange: does not degrade for a query window far past 
   const samples = collectStoryboardSamples(sb.layers)
   assert.equal(samples.length, N)
 
-  const early = performance.now()
-  for (let i = 0; i < 500; i++) getStoryboardSamplesInRange(samples, 100 + i, 105 + i)
-  const earlyMs = performance.now() - early
-
-  const late = performance.now()
-  for (let i = 0; i < 500; i++) getStoryboardSamplesInRange(samples, N * 10 - 200 + i, N * 10 - 195 + i)
-  const lateMs = performance.now() - late
-
-  assert.ok(lateMs < earlyMs * 10 + 5, `late query (${lateMs}ms) should not be far slower than early query (${earlyMs}ms)`)
+  // 用读取次数代替墙钟（全程不读任何时钟）：一次区间查询读 time 的次数应为 O(log N)，上限 4·⌈log₂N⌉。
+  // 线性扫描在时间轴末尾要读约 N 次，一定超出上限。
+  const counter = { reads: 0 }
+  const counted = withTimeReadCounter(samples, counter)
+  const readsIn = (fromMs: number, toMs: number): number => {
+    counter.reads = 0
+    getStoryboardSamplesInRange(counted, fromMs, toMs)
+    return counter.reads
+  }
+  const bound = 4 * Math.ceil(Math.log2(N))
+  const earlyReads = readsIn(100, 105)
+  const lateReads = readsIn(N * 10 - 200, N * 10 - 195)
+  assert.ok(earlyReads <= bound, `early window read time ${earlyReads} times, bound ${bound}`)
+  assert.ok(lateReads <= bound, `late window read time ${lateReads} times, bound ${bound} (a linear scan reads ~${N})`)
 })

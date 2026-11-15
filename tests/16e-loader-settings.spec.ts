@@ -13,6 +13,7 @@ import { songSelectMetrics } from '../src/screens/songSelectLayout.ts'
 import { backdropState, waitBackdropSettled } from './helpers/framebuffer36c'
 import { seekToTrackTime, waitForGameplayPlaying } from './helpers/gameplayReady'
 import { collectPageErrors } from './helpers/pageErrors'
+import { decodePng, meanRgb } from './helpers/pngTools'
 import { evenTimes, expandWatchPanel, openWatch, pressFrames } from './helpers/watch27'
 import {
   DEFAULT_FIXTURE,
@@ -831,6 +832,108 @@ test.describe('16e 回放设置面板：视觉、音频两组', () => {
     await openSettings(page)
     await expect(page.getByTestId('settings-background-dim')).toHaveValue('35')
     await expect(page.getByTestId('settings-beatmap-hitsounds-toggle')).not.toBeChecked()
+    expect(errors).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// 9. 回放设置面板里四个组的组底色（71）
+// ---------------------------------------------------------------------------------------------
+
+/** 一个组头里「没有字也没有钮」的位置：指针停在组头左缘内侧；取样块在字的右缘与折叠钮的左缘正中（离指针至少一个标题宽）。 */
+interface HeaderSpot {
+  pointer: { x: number; y: number }
+  patch: { x: number; y: number; size: number }
+  gap: number
+}
+
+const PATCH_SIZE = 6
+
+async function headerSpot(page: Page, group: { id: string; title: string; toggle: string }): Promise<HeaderSpot> {
+  return page.evaluate(
+    ({ id, title, toggle, size }) => {
+      const groupEl = document.querySelector(`[data-testid="${id}"]`)
+      const titleEl = groupEl?.querySelector(title)
+      const toggleEl = document.querySelector(`[data-testid="${toggle}"]`)
+      if (!groupEl || !titleEl || !toggleEl) throw new Error(`${id}：找不到组、标题或折叠钮`)
+      const range = document.createRange()
+      range.selectNodeContents(titleEl)
+      const text = range.getBoundingClientRect()
+      const btn = toggleEl.getBoundingClientRect()
+      const box = groupEl.getBoundingClientRect()
+      const centerY = btn.top + btn.height / 2
+      const mid = (text.right + btn.left) / 2
+      return {
+        pointer: { x: box.left + 4, y: centerY },
+        patch: { x: Math.round(mid - size / 2), y: Math.round(centerY - size / 2), size },
+        gap: btn.left - text.right,
+      }
+    },
+    { ...group, size: PATCH_SIZE },
+  )
+}
+
+/** 浏览器合成之后的像素：`page.screenshot` 截一小块，解码取平均。 */
+async function patchRgb(page: Page, patch: HeaderSpot['patch']): Promise<[number, number, number]> {
+  const png = await page.screenshot({ clip: { x: patch.x, y: patch.y, width: patch.size, height: patch.size } })
+  const [r, g, b] = meanRgb(decodePng(png), 0, 0, patch.size, patch.size)
+  return [Math.round(r), Math.round(g), Math.round(b)]
+}
+
+/** 样式里的颜色值按浏览器的算法解成 rgb（用一个挂在 body 上的探针元素）。 */
+async function resolvedColour(page: Page, cssValue: string): Promise<[number, number, number, number]> {
+  return page.evaluate((value) => {
+    const probe = document.createElement('div')
+    probe.style.background = value
+    document.body.appendChild(probe)
+    const rgba = getComputedStyle(probe).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []
+    probe.remove()
+    return [rgba[0] ?? 0, rgba[1] ?? 0, rgba[2] ?? 0, rgba[3] ?? 1] as [number, number, number, number]
+  }, cssValue)
+}
+
+test.describe('16e 回放设置面板：四个组的组底色（71）', () => {
+  // 官方四组都是 `PlayerSettingsGroup`（`SettingsToolboxGroup`），底色取 `colourProvider.Background4`，指针在组内时 0.1 → 1（`SettingsToolboxGroup.cs:89-94`、`:197-203`）。
+  // 本仓「播放」「分析设置」两组由 `WatchControls` 手写、「视觉」「音频」两组复用 `LoaderSettingsGroup`：组底色必须从同一个令牌取。
+  // 拔线：「播放」「分析设置」的 `.group` 底色改回 `rgb(0 0 0 / …)` 或另写一个色值 → 四组读数不一致，红；`LoaderSettingsGroup` 的 `.lsg-bg` 不读令牌（取值改了别的）→ 与令牌不等，红。
+  test('osu! 存档回放，指针依次停在四个组的组头空白处（每次 ≥ 700 ms）：四组取样块的颜色逐通道相差不超过 2 级，且等于「设置工具组底色」令牌', async ({ page }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    const times = evenTimes(1000, 200, 60)
+    await openWatch(page, { mode: 'osu', setId: 16502, label: '71-replay', objectTimes: times, audioMs: 16000 }, pressFrames('osu', times))
+    await expandWatchPanel(page)
+
+    const groups = [
+      { name: '播放', id: 'watch-playback-group', title: 'h3', toggle: 'watch-playback-group-toggle' },
+      { name: '视觉', id: 'replay-settings-group-visual', title: '[data-testid="replay-settings-title-visual"]', toggle: 'replay-settings-toggle-visual' },
+      { name: '音频', id: 'replay-settings-group-audio', title: '[data-testid="replay-settings-title-audio"]', toggle: 'replay-settings-toggle-audio' },
+      { name: '分析设置', id: 'watch-analysis-group', title: 'h3', toggle: 'watch-analysis-group-toggle' },
+    ]
+    const readings: { name: string; rgb: [number, number, number] }[] = []
+    for (const group of groups) {
+      await page.getByTestId(group.id).scrollIntoViewIfNeeded()
+      const spot = await headerSpot(page, group)
+      expect(spot.gap, `${group.name}：组头里字与折叠钮之间要有放得下取样块的空白`).toBeGreaterThan(PATCH_SIZE + 4)
+      await page.mouse.move(spot.pointer.x, spot.pointer.y, { steps: 4 })
+      await expect(page.getByTestId('watch-controls'), `${group.name}：指针还在面板里，面板保持展开`).toHaveAttribute('data-expanded', 'true')
+      await page.waitForTimeout(700)
+      readings.push({ name: group.name, rgb: await patchRgb(page, spot.patch) })
+    }
+
+    const summary = readings.map((r) => `${r.name} rgb(${r.rgb.join(', ')})`).join('；')
+    for (let channel = 0; channel < 3; channel++) {
+      const values = readings.map((r) => r.rgb[channel]!)
+      expect(Math.max(...values) - Math.min(...values), `四组读到的颜色逐通道相差不超过 2 级（通道 ${channel}）：${summary}`).toBeLessThanOrEqual(2)
+    }
+
+    // 令牌本身：解得出来（不是透明），而且四组读到的就是它。
+    const token = await resolvedColour(page, 'var(--settings-toolbox-group-bg)')
+    expect(token[3], '`--settings-toolbox-group-bg` 必须声明、不透明').toBe(1)
+    for (const r of readings) {
+      for (let channel = 0; channel < 3; channel++) {
+        expect(Math.abs(r.rgb[channel]! - token[channel]!), `${r.name} 读到 rgb(${r.rgb.join(', ')})，令牌是 rgb(${token.slice(0, 3).join(', ')})`).toBeLessThanOrEqual(2)
+      }
+    }
     expect(errors).toEqual([])
   })
 })

@@ -68,7 +68,8 @@
   //     200ms、OutQuint。
   //
   // **38h：进度卡的三种状态与关闭钮**（官方 `ProgressNotification.cs`、`Notification.cs`；取消与结束的规则见 `notifications.ts` 的 `requestClose`）：
-  //   - 官方每张通知都是「图标区 | 内容 | 关闭钮」三栏（`Notification.cs:152-199`，图标区宽 40）。本组件只给进度卡补图标区（`.state-cell`）：
+  //   - 官方每张通知都是「图标区 | 内容 | 关闭钮」三栏（`Notification.cs:152-199`，图标区宽 40）。图标区（`.state-cell`）每张卡都画（38h 先补了进度卡，49u 补上 info / error 卡：
+  //     info-circle / bomb，底色 `Background5`，`SimpleNotification.cs:31,66-97`、`SimpleErrorNotification.cs:14`）；托盘与卡片的尺寸一律进 `--s1`（宽 320、内边距 20、字号 14、图标区 40、图标 16、内容内边距 10）。进度卡的图标区：
   //     进行中是加载指示（`ProgressNotification.cs:121,130`，`loading_spinner_size = 22`）；取消态（含全部失败，官方用同一个状态）是 ban（`:140-148`），
   //     底色渐变转灰（`:136`）；完成是 check（官方完成时另发的 `ProgressCompletionNotification`，`Icon = Check`，本仓并进同一张卡）。
   //     官方进度卡的光点（`Notification.NotificationLight`）在 toast 区里 `Alpha = 0`（`Notification.cs:130`，离开 toast 区才淡入，`:108-113`），所以这里不画。
@@ -230,16 +231,17 @@
         onpointerdown={(event) => handlePointerDown(event, item.id)}
         onkeydown={(event) => handleKeydown(event, item.id)}
       >
-        {#if item.kind === 'progress'}
-          <!-- 图标区（官方 `IconContent`，宽 40）。进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）。 -->
-          <span class="state-cell" data-testid="notification-state" aria-hidden="true">
-            {#if ongoing}
-              <LoadingSpinner size="22px" label={t(ShellStrings.notificationImporting)} />
-            {:else}
-              <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
-            {/if}
-          </span>
-        {/if}
+        <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
+             info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
+        <span class="state-cell" data-testid="notification-state" aria-hidden="true">
+          {#if item.kind !== 'progress'}
+            <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
+          {:else if ongoing}
+            <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
+          {:else}
+            <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
+          {/if}
+        </span>
         <p class="message">{item.message}</p>
         {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
           {@const pct = progressPercent(item)}
@@ -292,9 +294,11 @@
     z-index: 60;
     display: flex;
     flex-direction: column-reverse;
-    gap: var(--space-xs);
-    width: 320px;
-    padding: 20px;
+    /* 49u：尺寸进 `--s1` 缩放链（`main.ts` 写在 `:root` 上，1 官方单位 = `--s1` 个 CSS px；通知层在外层 `ScalingContainer(Everything)` 里，`OsuGame.cs:1184-1193`）：
+     * 宽 320（`NotificationOverlay.cs:38`）、内边距 20（`NotificationOverlayToastTray.cs:55`）；卡间距 6 = 每张卡上下各 3 的内边距（`Notification.cs:139`）。1 px 描边不缩。 */
+    gap: calc(var(--s1) * 6);
+    width: calc(var(--s1) * 320);
+    padding: calc(var(--s1) * 20);
     /* 通知区最高不超过视口剩余高度，堆叠再多也不会长出视口底边——官方没有这条（`AutoSizeAxes.Y`
      * 无限向下长），但没有滚动兜底的话卡片堆多了会直接被裁掉看不见，比"官方没有的一条上限"更糟。 */
     max-height: calc(100vh - var(--toolbar-height, 2.5rem));
@@ -317,8 +321,13 @@
     pointer-events: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2xs);
-    padding: var(--space-sm) var(--space-md);
+    justify-content: center;
+    gap: calc(var(--s1) * 4);
+    /* 49u：官方一行「图标区 40 | 内容（内边距 10）| 关闭钮」，行最小高 60（`Notification.cs:158-179`）：文字起点 = 40 + 10，三种卡对齐。
+     * `overflow: hidden` 让图标区（绝对定位、贴左铺满）的直角跟着卡片的圆角走。 */
+    min-height: calc(var(--s1) * 60);
+    padding: calc(var(--s1) * 10) calc(var(--s1) * 10) calc(var(--s1) * 10) calc(var(--s1) * 50);
+    overflow: hidden;
     background: var(--surface-3);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
@@ -349,23 +358,23 @@
     border-color: var(--judgement-miss);
   }
 
-  /* 38h：进度卡的图标区（官方 `IconContent`，宽 40，`Notification.cs:170-174`）。贴着卡片左边铺满整个高度；`overflow: hidden` 让它的直角跟着卡片的圆角走。
-   * 底色是竖直渐变（官方 `ColourInfo.GradientVertical(c, c.Lighten(0.5))`，`ProgressNotification.cs:120,129,136`）：进行中用品牌强调色（官方是蓝，色值自选，`docs/SPEC.md` §0），
+  /* 图标区（官方 `IconContent`，宽 40，`Notification.cs:170-174`；38h 起进度卡有，49u 起 info / error 卡也有）。贴着卡片左边铺满整个高度（卡片的 `overflow: hidden` 让它的直角跟着圆角走）。
+   * info / error 卡的底色是 `Background5`（`SimpleNotification.cs:95`，本仓令牌 `--ov-background5`），图标 16 单位（`:74-80`）。
+   * 进度卡的底色是竖直渐变（官方 `ColourInfo.GradientVertical(c, c.Lighten(0.5))`，`ProgressNotification.cs:120,129,136`）：进行中用品牌强调色（官方是蓝，色值自选，`docs/SPEC.md` §0），
    * 取消态转灰（官方 `Color4.Gray`），完成用语义色 success（官方完成通知的 `GreenDark → GreenLight`，`ProgressCompletionNotification.cs:23`）。 */
-  .notification-item.is-progress {
-    padding-left: calc(2.5rem + var(--space-sm)); /* 图标区宽 2.5rem（= 官方 40，`Notification.cs:172`）+ 间距 */
-    overflow: hidden;
-  }
-
   .state-cell {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 0;
-    width: 2.5rem;
+    width: calc(var(--s1) * 40);
     display: grid;
     place-items: center;
     color: var(--text-primary);
+    background: var(--ov-background5);
+  }
+
+  .is-progress .state-cell {
     background: linear-gradient(to bottom, var(--success-strong), var(--success));
   }
 
@@ -377,11 +386,15 @@
     background: linear-gradient(to bottom, var(--surface-5), var(--surface-6));
   }
 
-  /* 官方图标尺寸 22（`loading_spinner_size`，`ProgressNotification.cs:26,145`）。取消态的 ban 淡入 200 ms OutQuint（`:150`）。 */
+  /* info / error 卡的图标 16 单位（`SimpleNotification.cs:79`）；进度卡的完成 / 取消图标按官方图标尺寸 22（`loading_spinner_size`，`ProgressNotification.cs:26,145`）。取消态的 ban 淡入 200 ms OutQuint（`:150`）。 */
   .state-icon {
     display: grid;
     place-items: center;
-    font-size: 1.375rem;
+    font-size: calc(var(--s1) * 16);
+  }
+
+  .is-progress .state-icon {
+    font-size: calc(var(--s1) * 22);
   }
 
   .is-cancelled .state-icon {
@@ -400,14 +413,14 @@
   /* 10b-2c 裁定 4：正文只在这一处用 balance（去掉行首「——」与末行孤字）。全局 pretty（app.css:1829）对这张卡不起作用。 */
   .message {
     margin: 0;
-    font-size: 0.875rem;
-    padding-right: var(--space-lg);
+    font-size: calc(var(--s1) * 14); /* `SimpleNotification.cs:83` 字号 14 */
+    padding-right: calc(var(--s1) * 24); /* 给右上角的关闭钮让位 */
     position: relative;
     text-wrap: balance;
   }
 
   .progress-track {
-    height: 0.25rem;
+    height: calc(var(--s1) * 4);
     border-radius: var(--radius-pill);
     background: var(--surface-5);
     overflow: hidden;
@@ -427,17 +440,17 @@
 
   .dismiss {
     position: absolute;
-    top: var(--space-xs);
-    right: var(--space-xs);
-    width: 1.25rem;
-    height: 1.25rem;
+    top: calc(var(--s1) * 8);
+    right: calc(var(--s1) * 8);
+    width: calc(var(--s1) * 20);
+    height: calc(var(--s1) * 20);
     border: none;
     border-radius: 50%;
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
     line-height: 1;
-    font-size: 1rem;
+    font-size: calc(var(--s1) * 16);
   }
 
   .dismiss:hover {

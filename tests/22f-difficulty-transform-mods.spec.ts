@@ -20,7 +20,7 @@ import { dismissibleButtons } from './helpers/toast38b'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
-import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
+import { openSongSelectMods, closeSongSelectMods, expandCustomisation } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { buildRateFixtureOsz, type CircleFixture } from './helpers/failFixtures'
@@ -41,12 +41,6 @@ interface CircleReading {
   readonly time: number
   readonly radius: number
   readonly preemptMs: number
-}
-
-async function expandCustomisation(page: Page): Promise<void> {
-  await page.getByTestId('mod-customisation-header').hover()
-  await expect(page.getByTestId('mod-customisation')).toHaveAttribute('data-expanded', 'true')
-  await expect(page.getByTestId('mod-customisation-content')).toBeVisible()
 }
 
 const control = (page: Page, acronym: string, key: string) => page.getByTestId(`mod-setting-${acronym.toLowerCase()}-${key}`)

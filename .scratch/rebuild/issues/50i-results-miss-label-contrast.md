@@ -1,6 +1,6 @@
 # 50i：结算页 Miss 标签对比度 4.17:1，低于 4.5
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：结算
 **来源**：21b：…结算页 Miss 标签对比 4.17:1（#f01997 / #1f1e24，46h 成绩卡版式）；…；收尾批量开票 2026-11-13，leader roster
@@ -55,3 +55,5 @@
 - 其它判定色。
 - 小牌底色。
 - 官方色值。
+
+- 2026-11-15 leader 关票：并入集成分支 `4f643163`。判定小牌文字对底色对比度 ≥ 4.5：Miss 4.168、Great / 滑条 tick / 滑条尾 4.479 都抬到 4.5 以上。偏离 brief：Great 也不到 4.5，--judgement-great 明度 68% → 69%（app.css 与 design/_tokens.css 同步）。报告同 c-menu.md。
