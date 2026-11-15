@@ -1,6 +1,6 @@
 # 57：游玩中通知关闸在首个物件之前就生效，比官方早
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：壳层 / 游玩
 **来源**：48d 分诊（2026-11-14）的附带发现
@@ -85,3 +85,5 @@
 - 游玩中强制关设置抽屉的不变量：它看的是屏幕相位，不看游玩状态。
 - 其余直接读 IsBreakTime 的消费方（背景压暗、滚速热键、跳过尾声）已经在用 `isBreakTimeFor`，不动。
 - 通知处理门本身：250 ms 开闸延迟、收走规则、托盘展开不变。
+
+- 2026-11-15 leader 关票：并入集成分支 `dbbd95a5`。开场之前与计分完成之后按 break 处理（localPlayingState）；先红 localPlayingState 单测两支与 32b「57 开场之前是 break」；夹具调整落在 32b:364、34c、38h、39i、40。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-play3.md`。
