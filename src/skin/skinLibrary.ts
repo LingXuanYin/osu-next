@@ -35,14 +35,18 @@ export type SkinKind = 'builtin' | 'random' | 'user'
 /** 列表里的一项（裁定 7）。 */
 export interface SkinEntry {
   readonly id: string
+  /** 名字（官方 `SkinInfo.Name`）：排序、删除确认框（SkinSection.cs:247）、改名输入框的初值用它。 */
   readonly name: string
+  /** 48x：显示名（官方 `SkinInfo.ToString`，见 `skinDisplayString`）：设置页下拉的条目用它（SkinSection.cs:134）。内置与「随机」就是 `name`。 */
+  readonly displayName: string
   readonly kind: SkinKind
 }
 
-/** 库里的一套用户皮肤（裁定 7；排序只用到 id 与名字，官方取的是 SkinInfo.Name，SkinManager.cs:162）。 */
+/** 库里的一套用户皮肤（裁定 7；排序只用到 id 与名字，官方取的是 SkinInfo.Name，SkinManager.cs:162；作者只进显示名）。 */
 export interface UserSkinRef {
   readonly id: string
   readonly name: string
+  readonly creator: string
 }
 
 /** .NET `StringComparer.OrdinalIgnoreCase` 的近似（SkinManager.cs:162）：逐个码点取大写；大写后 UTF-16 长度变了就保留原字符（如 ß）。 */
@@ -69,11 +73,11 @@ function compareText(a: string, b: string): number {
 export function listSkins(userSkins: readonly UserSkinRef[]): SkinEntry[] {
   const users: SkinEntry[] = [...userSkins]
     .sort((a, b) => compareText(foldCase(a.name), foldCase(b.name)) || compareText(a.id, b.id))
-    .map((u): SkinEntry => ({ id: u.id, name: u.name, kind: 'user' }))
+    .map((u): SkinEntry => ({ id: u.id, name: u.name, displayName: skinDisplayString(u.name, u.creator), kind: 'user' }))
   return [
-    // `name` 用 getter：设置页的下拉在模板里读它，语言切换后随之更新。
-    { id: BUILTIN_SKIN_ID, get name() { return builtinSkinName() }, kind: 'builtin' },
-    { id: RANDOM_SKIN_ID, get name() { return randomSkinName() }, kind: 'random' },
+    // `name` 与 `displayName` 用 getter：设置页的下拉在模板里读它，语言切换后随之更新。
+    { id: BUILTIN_SKIN_ID, get name() { return builtinSkinName() }, get displayName() { return builtinSkinName() }, kind: 'builtin' },
+    { id: RANDOM_SKIN_ID, get name() { return randomSkinName() }, get displayName() { return randomSkinName() }, kind: 'random' },
     ...users,
   ]
 }
@@ -132,8 +136,10 @@ export function validFilename(s: string): string {
  * 官方 `SkinInfo.ToString`（SkinInfo.cs:87-91）：`名字 (作者)`，作者为空时只有名字，两端去空白。
  * 官方的 `GetDisplayString()` 对 SkinInfo 没有专门分支，落到 `ToString()`（ModelExtensions.cs:37、:68-70）。
  * C# 的 Trim 与 JS 的 trim 去掉的空白字符集不完全相同，这里不处理这个差别。
+ * 用处（48x）：导入名的判重（`skinImportName`）、列表项的显示名（设置页下拉，SkinSection.cs:134）、切换皮肤的屏显提示
+ * （`getSkinDisplayName`，OsuGameBase.cs:439）、只导入一套时的完成通知（RealmArchiveModelImporter.cs:179）。
  */
-function skinDisplayString(name: string, creator: string): string {
+export function skinDisplayString(name: string, creator: string): string {
   const author = creator === '' ? '' : `(${creator})` // SkinInfo.cs:89，string.IsNullOrEmpty
   return `${name} ${author}`.trim() // SkinInfo.cs:90
 }
