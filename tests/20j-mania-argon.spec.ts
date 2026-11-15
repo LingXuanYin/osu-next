@@ -163,15 +163,29 @@ test('物件滑入（Down）：长条头在裁切边以上时，裁切边以上�
 
 // ---- 键区按下反馈：真实键盘（读数 + 像素） ----
 
+// 79：这条用例的像素对照（键区按下前后的截图相减）只在「取样时段里没有任何东西经过键区」时才只量键区自己。经过键区的东西有两种，都要算：
+//   · 音符：夹具里唯一的物件在 9000。
+//   · 小节线：官方 `BarLineGenerator.cs:51` 每小节一条（小节长 = 拍长 × 拍号），`DrawableBarLine.cs:54`（`UpdateStartTimeStateTransforms => FadeOut(150)`）让它过判定线后再下行 150 ms 才淡完；
+//     Argon 的小节线层遮罩是整个舞台内容框（`Stage.cs:97-106`），键区背景静止时透明（`ArgonKeyArea.cs:68`，Alpha = 0）、键区高 = 110 + 2 × 3.4（`ArgonKeyArea.cs:57`）——所以小节线下行扫过键区时，
+//     键区那一块里每一列都有一条线。共用夹具的缺省计时点是拍长 500、一小节 2000 ms（小节线 0、2000、4000…），谱面时刻约 1983–2150 之间键区里有一条线，截图落进去「第 3 列键区不应变化」就假红
+//     （本机接在长串 spec 之后跑，差 33、24）；同一条线还会让「第 0 列键区像素应变化」在键区根本没亮时照样通过。
+//   本用例的夹具把拍长换成 3000（小节线 0、12000）：取样从谱面时刻 800 起（0 处那条在 150 ms 时已淡完），到 12000 处的小节线进入键区、9000 处的音符进入键区之前结束。取样结束后读一次谱面时刻核实这个前提。
+const MANIA_20J_KEY_BEAT_MS = 3000 // 夹具计时点的拍长；小节长 = 拍长 × 4（4/4），小节线在 0、12000
+const MANIA_20J_KEY_NOTE_MS = 9000 // 夹具里唯一的物件（第 3 列）
+/** 默认滚动速度下判定线到舞台内容框上沿（滚动长度 598）的时间跨度，手算同 `:150`：11485 / 8 × 658 / 643.2。 */
+const MANIA_20J_SCROLL_SPAN_MS = 1468.6586
+
 test('键区与列背景叠层：真实按键每次按下都亮（70 ms 起、松开 800 ms 淡回），键区像素变了、远处的列不变；松开后读数回到静止', async ({ page }) => {
   const errors = collectPageErrors(page)
-  // 唯一的物件在 9000：键区在整个用例里没有音符经过，像素差只来自键区自己。
-  await startLive25e(page, { osz: mapOsz25e({ mode: 3, setId: -20201, objects: ['448,192,9000,1,0,0:0:0:0:'], audioMs: 12_000 }) })
+  await startLive25e(page, {
+    osz: mapOsz25e({ mode: 3, setId: -20201, objects: [`448,192,${MANIA_20J_KEY_NOTE_MS},1,0,0:0:0:0:`], audioMs: 12_000, beatLengthMs: MANIA_20J_KEY_BEAT_MS }),
+  })
   const g = await geometryOf(page)
   const width = await page.getByTestId('playfield-stage').evaluate((el) => (el as HTMLElement).clientWidth)
   const offsetX = (width - 1024 * g.gs) / 2
   await waitTrack25e(page, 800)
-  const idle = (await readArgon(page)).stage!.columns[0]!
+  const idleReading = await readArgon(page)
+  const idle = idleReading.stage!.columns[0]!
   expect(idle.overlay.visible, '没按过：叠层不显示').toBe(false)
   const area = idle.keyBox
   const left0 = offsetX + 389 * g.gs
@@ -188,6 +202,17 @@ test('键区与列背景叠层：真实按键每次按下都亮（70 ms 起、�
   await expect.poll(async () => (await readArgon(page)).stage!.columns[0]!.keyBox.alpha, { message: '按下之后键区背景亮起（≥ 0.8）' }).toBeGreaterThanOrEqual(0.8)
   expect((await readArgon(page)).stage!.columns[0]!.overlay.visible, '按下之后叠层显示').toBe(true)
   const down = await shootStage(page)
+  // 前提核实（79，说明见本用例上方）：三张截图都已拍完，此刻的谱面时刻就是取样时段的上界；它必须早于下一条小节线、唯一那个音符进入键区的时刻。
+  // 进入键区的时刻 = 它们到达判定线的时刻 − 键区上沿高出判定线的那一段所花的时间（键区 [621.2, 738]、判定线 628：6.8 / 598 × 1468.66 ≈ 16.7 ms）。不满足就在这里失败，不让像素断言替它红。
+  const lastShotTrack = await page.evaluate(() => (window as unknown as { __owVisibility?: () => { trackTimeMs: number } | null }).__owVisibility?.()?.trackTimeMs ?? Number.NaN)
+  const keyTopLeadMs = ((idleReading.hitLineY - area.top) / idleReading.scrollLength) * MANIA_20J_SCROLL_SPAN_MS
+  for (const next of [
+    { label: '小节线', arrivesMs: MANIA_20J_KEY_BEAT_MS * 4 },
+    { label: '音符', arrivesMs: MANIA_20J_KEY_NOTE_MS },
+  ]) {
+    const entersMs = next.arrivesMs - keyTopLeadMs
+    expect(lastShotTrack < entersMs, `前提不成立：谱面时刻 ${lastShotTrack.toFixed(1)} 已到${next.label}（${next.arrivesMs} 到达判定线）进入键区的时刻 ${entersMs.toFixed(1)}`).toBe(true)
+  }
   expect(maxDiff(baseB, down, left0, area.top + 2, left0 + 60 * g.gs, area.bottom - 2), '按下时第 0 列键区的像素应变化').toBeGreaterThan(12)
   expect(maxDiff(baseB, down, left1, area.top + 2, left1 + 60 * g.gs, area.bottom - 2), '第 3 列键区不应变化').toBeLessThanOrEqual(noise + 2)
   await page.keyboard.up('d')
