@@ -96,6 +96,17 @@ export class ComposedSkin implements SkinSource {
     return { ...this.#switches }
   }
 
+  /** 48u：同样的三层、同样的归一化量，开关换成 `switches` 的一份独立快照（之后改这一份或原来那一份互不影响）。
+   *  游玩屏挂着时改开关，纹理桥与渲染器按它预载「目标开关下」的部件，`currentSkin` 本身在预载完之前继续答旧开关（`currentSkin.ts` 的两段式换层）。 */
+  snapshot(switches: Partial<ComposedSkinSwitches> = {}): ComposedSkin {
+    const copy = new ComposedSkin({ base: this.#base })
+    copy.#userLayer = this.#userLayer
+    copy.#beatmapLayer = this.#beatmapLayer
+    copy.#switches = { ...this.#switches, ...switches }
+    copy.#normalisationAmount = this.#normalisationAmount
+    return copy
+  }
+
   setComboColourNormalisationAmount(amount: number): void {
     this.#normalisationAmount = Number.isFinite(amount) ? amount : DEFAULT_COMBO_COLOUR_NORMALISATION_AMOUNT
   }

@@ -28,7 +28,7 @@ import { resourceCounts, trackResource } from '../backdrop/resourceCounts.ts'
 import { compiledSpritesFor } from '../../storyboard/evaluate.ts'
 import type { Storyboard } from '../../storyboard/types.ts'
 import { registerStoryboardHook } from './hooks.ts'
-import { StoryboardFramePlan } from '../../storyboard/spriteFrames.ts'
+import { StoryboardFramePlan, skinKeyPrefixOf, splitSkinKeyName } from '../../storyboard/spriteFrames.ts'
 import type { SkinSpriteSource } from '../../storyboard/skinSpriteSource.ts'
 import { StoryboardStage, type StoryboardStageOptions } from './StoryboardStage.ts'
 import type { StoryboardPlayback } from './storyboardVideoEntity.ts'
@@ -108,8 +108,11 @@ export class GameplayScene {
   readonly textures: StoryboardTextureCache | null
 
   readonly #storyboard: Storyboard | null
-  /** 37c：每个精灵画哪些帧（皮肤优先时取皮肤的）；预载与两个故事板共用同一份。 */
-  readonly #frames: StoryboardFramePlan
+  /** 37c：每个精灵画哪些帧（皮肤优先时取皮肤的）；预载与两个故事板共用同一份。48u：游玩中换层时换成新的一份（`prepareSkinSwap`）。 */
+  #frames: StoryboardFramePlan
+  /** 48u：第 1 代起每次换层的皮肤源（第 0 代是构造时的 `options.skin`）；皮肤帧的缓存键带代数（`skinKeyPrefixOf`），纹理缓存按代数找回它。 */
+  readonly #skinSources = new Map<number, SkinSpriteSource>()
+  #skinGeneration = 0
   #backgroundHandle: ImageTextureHandle | null = null
   #backgroundToken = 0
   #override: BackdropVisualOverride | null = null
@@ -146,7 +149,17 @@ export class GameplayScene {
     const sb = options.storyboard
     this.#frames = new StoryboardFramePlan(sb?.useSkinSprites && options.skin ? options.skin : null)
     if (sb && options.resolveAsset) {
-      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture, skin: options.skin })
+      const initialSkin = options.skin
+      const skinSources = this.#skinSources
+      const skin = initialSkin
+        ? {
+            texture(rest: string) {
+              const { generation, name } = splitSkinKeyName(rest)
+              return (generation === 0 ? initialSkin : skinSources.get(generation))?.texture(name)
+            },
+          }
+        : undefined
+      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture, skin })
       this.under = new StoryboardStage({
         storyboard: sb,
         scope: 'underlay',
@@ -224,6 +237,36 @@ export class GameplayScene {
     const paths: string[] = []
     for (const e of entries) for (const p of this.#frames.framesOf(e.sprite)) paths.push(p)
     await cache.prefetch(paths)
+  }
+
+  /**
+   * 48u：游玩中改「谱面皮肤」「谱面颜色」，`UseSkinSprites` 的精灵按新的皮肤链取图（官方 `DrawableStoryboardSprite` 在 `SourceChanged` 时重新取，`DrawableStoryboardSprite.cs:112-130`）。
+   * 按 `skin`（目标开关下的皮肤链）另建一份帧计划，皮肤帧的键带新的代数；帧有变化的精灵先预载，返回的函数在换层提交的同步块里把两个故事板换到新计划上。
+   * 故事板没声明 `UseSkinSprites`（或根本没有故事板）时什么也不用换。
+   */
+  async prepareSkinSwap(skin: SkinSpriteSource): Promise<() => void> {
+    const sb = this.#storyboard
+    const cache = this.textures
+    if (!sb?.useSkinSprites || !cache || this.#disposed) return () => undefined
+    const generation = ++this.#skinGeneration
+    this.#skinSources.set(generation, skin)
+    const plan = new StoryboardFramePlan(skin, skinKeyPrefixOf(generation))
+    const current = this.#frames
+    const entries = [...compiledSpritesFor(sb.layers).values()].flat().sort((a, b) => a.lifetimeStart - b.lifetimeStart)
+    const paths: string[] = []
+    for (const e of entries) {
+      const next = plan.framesOf(e.sprite)
+      const before = current.framesOf(e.sprite)
+      if (next.length === before.length && next.every((p, i) => p === before[i])) continue
+      for (const p of next) paths.push(p)
+    }
+    await cache.prefetch(paths)
+    return () => {
+      if (this.#disposed) return
+      this.#frames = plan
+      this.under?.setFrames(plan)
+      this.over?.setFrames(plan)
+    }
   }
 
   /** 产品算出的视觉目标；测试钩子的覆盖优先于它。`snap` 用于首次出现（不带过渡）。 */

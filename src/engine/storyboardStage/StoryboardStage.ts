@@ -155,7 +155,7 @@ export class StoryboardStage {
   readonly scope: LayerScope
 
   readonly #cache: StoryboardTextureCache
-  readonly #frames: StoryboardFramePlan
+  #frames: StoryboardFramePlan
   readonly #aspect: number
   readonly #dim = new Tween(0)
   /** 官方 `UserDimContainer.ShowDimContent` 的 `FadeTo(show ? 1 : 0)`（`UserDimContainer.cs:101-106`）。 */
@@ -210,6 +210,11 @@ export class StoryboardStage {
       const options = this.#resolveVideo(video)
       if (options) this.#videos.push(new StoryboardVideoEntity({ video, options, slot }))
     }
+  }
+
+  /** 48u：换一份帧计划（游玩中改「谱面皮肤」「谱面颜色」，`UseSkinSprites` 的精灵按新的皮肤链取图）。下一次 `update` 起按它取帧；新计划用到的纹理由调用方先预载好。 */
+  setFrames(frames: StoryboardFramePlan): void {
+    this.#frames = frames
   }
 
   /** Video 层的屏幕空间槽（37b 把视频放进去）。overlay 实例或没有 Video 层时为 `null`。 */
