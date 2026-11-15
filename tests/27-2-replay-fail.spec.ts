@@ -359,12 +359,18 @@ test('回放失败后游戏时钟按墙钟指数衰减：墙钟 1 s、3 s 后前
 //   ② 锁冲突沿用一个量子。产品每帧 `cancelScheduledValues` + 128 次 `linearRampToValueAtTime`、音高 `cancelScheduledValues` + `setValueAtTime` + `setTargetAtTime`，
 //      每次调用各取一次时间线的 `events_lock_`；音频线程只能 `AutoTryLock`，拿不到时把这个量子的值整段填成 `default_value`（`ValuesForFrameRange`
 //      :1279-1284；k-rate 的 `ValueForContextTime` :1250-1254 同样返回 `default_value`），而调用方传进去的 `default_value` 就是 `IntrinsicValue()`（:347、:422），
-//      即上一个量子的值：这个量子沿用旧值，晚一个量子。
+//      即上一个量子的值：这个量子沿用旧值，晚一个量子。（72：低通不再每帧重排，只在扫频起点与中途改速率时与音高一起排一次，这一条里低通那一半的每帧锁竞争没有了。）
 //   ③ setTargetAtTime（音高）晚起一个量子。起点已经落在过去的新事件，下一次渲染时由 `ValuesForFrameRangeImpl`（:1322-1324）调
 //      `ClampNewEventsToCurrentTime`（:1567-1584）把时间挪到当前量子起点（`event->SetTime(current_time)`），指数衰减从那个量子起算，不按原起点补算。
 // 三个效应各自至多一个量子，叠加 K ≤ 3。读数的最坏偏差在 annotation（`worst-quanta`）里按「相当于几个量子」逐次记下：
 //   worstQuanta = max((|低通 − 期望| − REPLAY_LOWPASS_TOLERANCE_HZ) / (斜率 × 一个量子))，≤ K 即通过。
 // 硬上限：K 不再放宽。重复跑时若出现超过 K 个量子的读数，不要改 K，把断言消息里附的前后序列（ctx 时刻、低通、播放速率、基准速率）交回，另开 needs-triage 票。
+//
+// 72：47n 的超限现场（低通超前音高 11–35 ms，个别 505 ms，持续整段扫频）不属于上面三个效应，也不是低通与音高的锚点不同。本机 30 次诊断运行（逐次记下音高的
+// setValueAtTime 起点 m₀ 与低通相对音高的时间差 Δ）里，Δ 在每次运行内是一个常数，且恰好等于 τ·ln(1/m₀)：音高的 `setTargetAtTime` 是从旧值 1.0 而不是从 m₀ 起算的
+// （m₀ = 0.9877、0.9662、0.5884 对应 Δ − 一个量子 = 11.66、32.46、504.8 ms）。k-rate 的 `playbackRate` 上，「同一时刻的 setValueAtTime + setTargetAtTime」偶发丢掉起点值；
+// 微基准 13 / 310 次，换成「setValueAtTime + exponentialRampToValueAtTime」0 / 310 次（`AudioClock.scheduleGameDecay`，证据 `.scratch/.../c-play3/72/`）。
+// 低通是 a-rate，同样一对写法在微基准里 0 / 160 次，所以低通仍是 `setValueAtTime` + `setTargetAtTime`，起点与音高同一个锚点（`scheduleReplayLowpass`）。
 const REPLAY_LOWPASS_QUANTA = 3
 
 test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次调用读低通与播放速率，截止频率逐点等于 300 + (S − 300)·m³（= OutCubic(1 − m)），容差 = K（= 3）个渲染量子的斜率 + REPLAY_LOWPASS_TOLERANCE_HZ；m 的对数斜率 = −k，k = r·D/(D − T·r)（D352）', async ({ page }) => {

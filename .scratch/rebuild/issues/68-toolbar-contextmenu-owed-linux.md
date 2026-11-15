@@ -1,6 +1,6 @@
 # 68：工具栏关浮层后欠一次 contextmenu 的标记在 Linux 顺序下悬置，可能吞掉键盘触发的菜单
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：壳层
 **来源**：收尾批次段 c-unit（2026-11-14，47p 核对时）实现方回报
@@ -58,3 +58,5 @@
 **Out of scope:**
 - 通知托盘和选歌页绝对滚动的同款标记：前者两种顺序都没问题，后者 47p 已修。也不把三处抽成一份共用实现。
 - 点唱机浮层的关闭判定、滚轮拦截、焦点陷阱。
+
+- 2026-11-15 leader 关票：并入集成分支 `e970ab5c`。Toolbar.svelte 浮层 effect 加 swallowedInGesture（语义同 47p）：右键关浮层的手势里只有 contextmenu 还没来过时才记「欠一次」，Linux 顺序（down → contextmenu → up）不再多吞下一次裸 contextmenu；Windows 顺序照旧恰好吞一次。先红：05b 新增「68：浮层外的右键按 Linux 顺序…」改前读到 defaultPrevented === true。远端 Linux 05b 整份 35/35、本机 --gpu 35/35。附带：05b E3(b) 改走 gotoMainMenuInitial（49x 遗留，远端 ×6 全过）。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-shell.md`。

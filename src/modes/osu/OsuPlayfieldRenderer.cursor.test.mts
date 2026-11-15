@@ -21,6 +21,7 @@ import { OsuPlayfieldRenderer } from './OsuPlayfieldRenderer.ts'
 import { OsuRuleset } from './OsuRuleset.ts'
 import type { OsuFeedbackStatsSnapshot } from './osuFeedbackStats.ts'
 import type { OsuCursorReading } from './osuCursorLayer.ts'
+import { cursorBlockedFlashTintAt } from './cursorVisuals.ts'
 
 const WIDTH = 1280
 const HEIGHT = 720
@@ -369,7 +370,7 @@ test('倒带（回放 seek）：拖尾与涟漪清空，按下状态按落点那
   assertClose(cursorHook().cursor.expandScale, 1, '落点那一刻没按着：不放大')
 })
 
-test('输入拦截闪红（P1-43，`InputBlockingMod.cs:25`、`:84`）：被拦下的按下（blocked）让整个光标容器染红，1000 ms OutQuint 回到白；走游玩时间；再被拦一次从红重来；倒带清掉', async (t) => {
+test('输入拦截闪红（P1-43，`InputBlockingMod.cs:27`、`:98`）：被拦下的按下（blocked）让整个光标容器染红，1000 ms OutQuint 回到白；走游玩时间；再被拦一次从红重来；倒带清掉', async (t) => {
   const rig = await setup(t)
   const { renderer, ruleset } = rig
   ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 900 })
@@ -402,6 +403,80 @@ test('输入拦截闪红（P1-43，`InputBlockingMod.cs:25`、`:84`）：被拦�
   assert.equal(cursorHook().cursor.flashTint, 0xff0000)
   renderer.render(ruleset, 1000)
   assert.equal(cursorHook().cursor.flashTint, 0xffffff, '倒带后清掉')
+})
+
+// 66 号票：seek 通知（`ModeRenderer.onSeek`，游玩屏的 `requestSeek` 在 ruleset 时间线真的被搬动之后调）。光标层当场按落点重置，通知之后、下一帧之前到达的输入按自己的时刻生效，
+// 不再被下一帧才发现的跳变清掉（官方的闪红是游玩时钟上的 transform、seek 不移除它，`InputBlockingMod.cs:98`；按下即放大，`OsuCursorContainer.cs:98-125`，没有待处理队列）。
+
+/** 先把游玩时间推到 5000（光标层的 `lastTrackMs` 在 5000），让「seek 到 1000」是一次真的倒退。 */
+function renderTo5000(rig: Rig): void {
+  rig.ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 900 })
+  rig.renderer.render(rig.ruleset, 5000)
+}
+
+test('seek 通知之后、下一帧之前到达的被拦下的按下照常闪红：从它自己的时刻起，1000 ms OutQuint 回白（`InputBlockingMod.cs:27`、`:98`）', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  renderTo5000(rig)
+  renderer.onSeek(ruleset, 1000)
+  renderer.onRulesetInput({ type: 'press', action: 'secondary', timeMs: 1000, blocked: true })
+  renderer.render(ruleset, 1031)
+  const tint = cursorHook().cursor.flashTint
+  assert.notEqual(tint, 0xffffff, '闪红没有被 seek 吞掉')
+  assert.equal((tint >> 16) & 0xff, 0xff, '红通道恒 255')
+  assert.equal(tint, cursorBlockedFlashTintAt(31), '31 ms 处的颜色（OutQuint）')
+  renderer.render(ruleset, 2000)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '1000 ms 后回白')
+})
+
+test('seek 通知之后到达的普通按下照常计数、放大、出涟漪（`OsuCursorContainer.cs:98-125`）', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  setSetting(SETTINGS_SCHEMA.cursorRippleEnabled, true)
+  renderTo5000(rig)
+  renderer.onSeek(ruleset, 1000)
+  ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 1000 })
+  renderer.onRulesetInput({ type: 'press', action: 'primary', timeMs: 1000 })
+  renderer.render(ruleset, 1031)
+  assert.equal(cursorHook().ripples.length, 1, '按下出一圈涟漪')
+  // 手算：放大从按下那一刻起算，31 ms = 0.0775 × 400 ms → 1 + 0.2 × OutElasticHalf(0.0775)。
+  assertClose(cursorHook().cursor.expandScale, 1 + 0.2 * outElasticHalf(31 / 400), '放大 31 ms 处的值', 1e-9)
+  // 松开只有一次：downCount 是 1，不是被重置后又重算出的 2（松开之后要收回）。
+  renderer.onRulesetInput({ type: 'release', action: 'primary', timeMs: 1100 })
+  renderer.render(ruleset, 1600)
+  assertClose(cursorHook().cursor.expandScale, 1, '松开 500 ms 后收回到 1，没有残留的按下计数')
+})
+
+test('seek 之前排队、还没被任何一帧消化的记录属于旧时间线：通知时丢掉，不补闪红也不补涟漪', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  setSetting(SETTINGS_SCHEMA.cursorRippleEnabled, true)
+  renderTo5000(rig)
+  renderer.onRulesetInput({ type: 'press', action: 'secondary', timeMs: 5000, blocked: true }) // 旧时间线上的，还没渲染
+  renderer.onSeek(ruleset, 1000)
+  renderer.render(ruleset, 1031)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '不闪红')
+  assert.equal(cursorHook().ripples.length, 0, '不出涟漪')
+})
+
+test('seek 之前已经开始的闪红不被 seek 清掉：落点在起点之后、1000 ms 之内仍是红；起点在落点之后的才清掉', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 800 })
+  renderer.render(ruleset, 800)
+  renderer.onRulesetInput({ type: 'press', action: 'secondary', timeMs: 900, blocked: true })
+  renderer.render(ruleset, 1500)
+  // 落点 1200 在起点 900 之后：颜色按 1200 − 900 = 300 ms 算（改前是白）。
+  renderer.onSeek(ruleset, 1200)
+  renderer.render(ruleset, 1200)
+  assert.equal(cursorHook().cursor.flashTint, cursorBlockedFlashTintAt(300), '落点 300 ms 处的颜色')
+  assert.notEqual(cursorHook().cursor.flashTint, 0xffffff)
+  // 落点在起点之前（向回 seek 越过了它）：清掉。
+  renderer.onSeek(ruleset, 500)
+  renderer.render(ruleset, 500)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '起点 900 在落点 500 之后：清掉')
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.flashTint, 0xffffff, '之后推过 900 也不会又红起来')
 })
 
 /** 官方 `CalculateScaleFromCircleSize(cs, applyFudge: true)`（`LegacyRulesetExtensions.cs:46-58`）× `OBJECT_RADIUS` 64 = 边框外扩量（`OsuPlayfield.cs:170-172`），测试内抄写。

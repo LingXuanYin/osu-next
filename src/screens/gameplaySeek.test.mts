@@ -96,6 +96,7 @@ test('performSeek: 倒放（没有 replayPlayer）——走 ruleset.seekTo，静
     playfieldTimeMs: 2000,
     scoreState: { score: 42 },
     lastAppliedClockRate: 1.5,
+    rulesetMoved: true, // 66：ruleset 时间线真的搬到了落点——调用方据此通知渲染器（`ModeRenderer.onSeek`）
     pendingSeekSuppressionRelease: true,
   })
 })
@@ -131,6 +132,7 @@ test('performSeek: 前跳且挂着回放/autoplay（27-3d）——只把音轨�
     playfieldTimeMs: 1000,
     scoreState: { score: 7 },
     lastAppliedClockRate: 1,
+    rulesetMoved: false, // 66：回放前跳靠追帧、不搬 ruleset：不通知渲染器，光标层走帧内跳变检测，行为不变
     pendingSeekSuppressionRelease: true,
   })
 })
@@ -144,6 +146,7 @@ test('performSeek: 前跳但没有挂 replayPlayer——退回 ruleset.seekTo（
 
   assert.deepEqual(ruleset.seekToCalls, [3000], '没有回放挂载时，前跳也走 ruleset.seekTo 这条统一路径')
   assert.equal(result?.playfieldTimeMs, 3000)
+  assert.equal(result?.rulesetMoved, true, '66：搬了 ruleset 就要通知渲染器')
 })
 
 test('performSeek: 暂停态 seek（currentPlayfieldTimeMs 与 targetMs 无关，clock 是否在播放对本函数透明）——照常同步 clock/scoreState', () => {

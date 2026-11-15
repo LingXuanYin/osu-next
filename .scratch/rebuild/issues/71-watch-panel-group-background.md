@@ -1,6 +1,6 @@
 # 71：回放面板里「播放」「分析设置」两组的底色与视觉、音频两组不同
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：观看回放
 **来源**：62 号票分诊（2026-11-14）的附带发现
@@ -61,3 +61,5 @@ leader 排程：src/replay/** 此刻归 c-replay，排在它之后，或并给�
 - 组底色的具体取值：不重新选色，也不引入按色相驱动的回放色板。
 - 面板整体的黑色渐变底（官方 `ReplaySettingsOverlay.cs:79-87` 就是黑色）。
 - 把两个手写组改成复用设置组组件。可以做，但不要求；如果做，折叠状态的持久化、拖滑条时保持展开等行为不能变。
+
+- 2026-11-15 leader 关票：并入集成分支 `cc88e38d`。回放设置面板四组同一个组底色：新增 --settings-toolbox-group-bg（= var(--surface-2)，取值不变，app.css 与 design/_tokens.css 同步），LoaderSettingsGroup 的底色层与 WatchControls 两个手写组都读它；静止 0.1、悬停 1、500 ms OutQuint 不变（SettingsToolboxGroup.cs:89-94、:197-203）。先红 16e:899（播放 / 分析设置读到 rgb(0,0,0)，视觉 / 音频 rgb(23,23,28)）。手写组没改成复用组件（可选项，保留折叠持久化行为）。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-replay2.md`。

@@ -115,9 +115,10 @@
       contextMenuOwed = false
       e.preventDefault()
     }
-    // 清除点之一：任由标记活过一次手势就会误吞下一次（Linux 顺序下 `contextmenu` 排在 `pointerup`
-    // 之前，标记被设上却没等到配对的 `contextmenu`）。下一次手势的 `pointerdown` 必然先于它自己的
-    // `contextmenu` 到来，所以这里无条件清掉——不管按在哪儿、也不管是哪个键。
+    // 清除点之一：任由标记活过一次手势就会误吞下一次（例如 Windows 顺序下抬起欠了一次、却没等到配对的
+    // `contextmenu` 就被打断）。下一次手势的 `pointerdown` 必然先于它自己的 `contextmenu` 到来，
+    // 所以这里无条件清掉——不管按在哪儿、也不管是哪个键。（68：Linux 顺序不再经由这里兜底，
+    // 抬起时根本不置标记，见 `handlePointerUp` 的 `swallowedInGesture`。）
     function clearOwedContextMenuOnPointerDown(): void {
       contextMenuOwed = false
     }
@@ -253,10 +254,18 @@
 
     let downOutside = false
     let upOutside = false
+    // 68：本次手势（自这次 `pointerdown` 起）里，浮层自己的捕获监听器是否已经吞过一次 `contextmenu`。
+    // Linux / macOS 顺序（`pointerdown → contextmenu → pointerup`）下，原生 `contextmenu` 在按下时就到了、
+    // 浮层还开着，已被 `handleContextMenuCapture` 吞掉；抬起关浮层时就不该再欠一次——欠了也没有下一个
+    // 配对的 `contextmenu` 来消费，标记会悬到下一次 `pointerdown`，其间键盘菜单键 / Shift+F10 的
+    // `contextmenu` 会被误吞。语义同选歌页绝对滚动的 `swallowedInGesture`
+    // （`songSelectScrollInput.ts` 的 `createAbsoluteScrollSession`，47p）。
+    let swallowedInGesture = false
 
     function handlePointerDown(e: PointerEvent): void {
       upOutside = false // 半截手势（按下后没等到配对的 pointerup）不该让残留值污染下一次判断。
       downOutside = isOutside(e.target)
+      swallowedInGesture = false
     }
 
     function handlePointerUp(e: PointerEvent): void {
@@ -290,14 +299,17 @@
       // （`button === 2`）在这里关掉浮层时置 `contextMenuOwed`，由注册在 `onMount`（浮层 effect
       // 之外，所以浮层关掉之后它仍然活着，组件销毁时才摘）的 `handleOwedContextMenu` 在下一次
       // `contextmenu` 上 `preventDefault()` 并清掉；下一次 `pointerdown` 也清一次，防止标记漏进
-      // 下一个手势（Linux 顺序下这次手势的 `contextmenu` 已经先来过，不会有人替它消费）。
+      // 下一个手势。**68 更正**：Linux 顺序下这次手势的 `contextmenu` 已经先来过（被浮层 effect 里的
+      // `handleContextMenuCapture` 吞了，记在 `swallowedInGesture`），那就根本不置标记——此前一律置，
+      // 标记悬到下一次 `pointerdown`，期间键盘菜单键 / Shift+F10 的 `contextmenu` 会被误吞。
       // 中键没有 `contextmenu`，不置标记。这样"该不该关"依旧只由真实的按下/抬起位置决定，与
       // `contextmenu` 什么时候来完全无关——第 7 轮那道取舍的两头现在都保住了。
       if (e.button !== 0 && downOutside && upOutside) {
         // 只有右键欠一次 `contextmenu`（中键没有 `contextmenu` 事件）。置标记要发生在
         // `closeJukebox()` 之前——后者会让浮层的 effect 在下一个微任务里被拆掉，而吞菜单的那个
         // 监听器必须在浮层关掉之后还活着（它注册在 `onMount` 里，与浮层 effect 无关）。
-        if (e.button === 2) contextMenuOwed = true
+        // 68：本次手势里已经吞过 `contextmenu`（Linux 顺序）就不再欠——见 `swallowedInGesture`。
+        if (e.button === 2 && !swallowedInGesture) contextMenuOwed = true
         closeJukebox()
         downOutside = false
         upOutside = false
@@ -307,7 +319,10 @@
     function handleContextMenuCapture(e: MouseEvent): void {
       // 只负责吞掉原生右键菜单（浮层外才吞，浮层内部——例如队列列表——正常弹出），不做任何
       // 关闭判定，理由见上面 handlePointerUp 的头注释。
-      if (isOutside(e.target)) e.preventDefault()
+      if (isOutside(e.target)) {
+        swallowedInGesture = true
+        e.preventDefault()
+      }
     }
 
     function handleClickCapture(e: MouseEvent): void {
