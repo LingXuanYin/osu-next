@@ -147,7 +147,7 @@ async function startReturnSampler(page: Page, id: ButtonId): Promise<void> {
   }, id)
 }
 
-async function stopReturnSampler(page: Page, target: Pick<Reading, 'bg' | 'text' | 'icon' | 'bar'>): Promise<{ elapsed: number; frames: number }> {
+async function stopReturnSampler(page: Page, target: Pick<Reading, 'bg' | 'text' | 'icon' | 'bar'>): Promise<{ elapsed: number; lastOpen: number; frames: number }> {
   const sampled = await page.evaluate(() => {
     const w = window as unknown as { __ret: { t0: number; on: boolean; frames: Array<{ t: number; bg: string; text: string; icon: string; bar: string }> } }
     w.__ret.on = false
@@ -156,7 +156,12 @@ async function stopReturnSampler(page: Page, target: Pick<Reading, 'bg' | 'text'
   expect(Number.isNaN(sampled.t0), '采样期间发生了一次 click').toBe(false)
   const back = sampled.frames.find((f) => f.t >= sampled.t0 && f.bg === target.bg && f.text === target.text && f.icon === target.icon && f.bar === target.bar)
   expect(back, '关闭之后按钮四个读数回到了关闭态的值').toBeDefined()
-  return { elapsed: back!.t - sampled.t0, frames: sampled.frames.length }
+  // 最后一个仍读到「没回到」的帧离点击多久：回到关闭态读数的时刻晚于它、不晚于下一帧。判据用它而不用「第一个回到的帧」，
+  // 因为后者把帧间隔也算进去：本机（核显 + 远程桌面会话）一次读到第一个回到的帧在 252 ms，超过旧的 250 ms 上限，而 150 ms 过渡本身没变（同一轮 59-D 读到的仍是 150 ms OutQuint）。
+  // 帧间隔拖长不会让它变大；过渡真的拖到 200 ms 之后（比如关闭态要等 500 ms 的出场动效）时，200 ms 之后仍有帧读到「没回到」，它就超了。
+  const stillOpen = sampled.frames.filter((f) => f.t >= sampled.t0 && f.t < back!.t)
+  const lastOpen = stillOpen.length === 0 ? 0 : stillOpen[stillOpen.length - 1]!.t - sampled.t0
+  return { elapsed: back!.t - sampled.t0, lastOpen, frames: sampled.frames.length }
 }
 
 /** 记录 `transitionrun`：到 `getAnimations()` 里取这条过渡的时长 / 延迟 / 缓动。`part` = 按钮自己 / 图标 / 文字 / 伪元素。 */
@@ -284,13 +289,13 @@ test('59-B Mods 浮层打开：Mods 按钮底色 = 自己的强调色，文字 /
   await page.mouse.move(0, 0)
   await page.waitForTimeout(300)
 
-  // 关闭：从点击的那一刻起 ≤ 200 ms 回到关闭态的读数（过渡本身 150 ms；采样按帧，再给一帧半的粒度）。不等 500 ms 的出场动效。
+  // 关闭：从点击的那一刻起 ≤ 200 ms 回到关闭态的读数（过渡本身 150 ms；判据 = 最后一个仍没回到的帧 ≤ 200 ms，不受帧间隔影响）。不等 500 ms 的出场动效。
   await startReturnSampler(page, 'footer-mods')
   await page.getByTestId('footer-mods-close').click()
   await expect(page.getByTestId('mods-overlay')).toHaveCount(0)
-  const { elapsed, frames } = await stopReturnSampler(page, closed['footer-mods'])
-  test.info().annotations.push({ type: 'return', description: `frames=${frames} elapsed=${elapsed.toFixed(0)}ms` })
-  expect(elapsed, `Mods 按钮从点击关闭到回到关闭态读数用了 ${elapsed.toFixed(0)} ms`).toBeLessThanOrEqual(250)
+  const { elapsed, lastOpen, frames } = await stopReturnSampler(page, closed['footer-mods'])
+  test.info().annotations.push({ type: 'return', description: `frames=${frames} lastOpen=${lastOpen.toFixed(0)}ms back=${elapsed.toFixed(0)}ms` })
+  expect(lastOpen, `Mods 按钮点击关闭 ${lastOpen.toFixed(0)} ms 之后还有帧读到没回到关闭态（第一个回到的帧在 ${elapsed.toFixed(0)} ms）`).toBeLessThanOrEqual(200)
   expect(errors).toEqual([])
   // 拔线：没有 `[aria-expanded='true']` 的规则 ⇒ 打开态底色仍是 surface，第一条红；文字 / 图标 / 底条取别的色 ⇒ 同色或对比度红；悬停不乘 1.2 ⇒ 悬停断言红；
   //   关闭态等出场动效结束才回 ⇒ 耗时断言红。
@@ -326,9 +331,9 @@ test('59-C Options 弹层打开：Options 按钮同样反转（默认配色下�
   await startReturnSampler(page, 'footer-options')
   await page.getByTestId('footer-options-close').click()
   await expect(page.getByTestId('options-panel')).toHaveCount(0)
-  const { elapsed, frames } = await stopReturnSampler(page, closed['footer-options'])
-  test.info().annotations.push({ type: 'return', description: `frames=${frames} elapsed=${elapsed.toFixed(0)}ms` })
-  expect(elapsed, `Options 按钮从点击关闭到回到关闭态读数用了 ${elapsed.toFixed(0)} ms`).toBeLessThanOrEqual(250)
+  const { elapsed, lastOpen, frames } = await stopReturnSampler(page, closed['footer-options'])
+  test.info().annotations.push({ type: 'return', description: `frames=${frames} lastOpen=${lastOpen.toFixed(0)}ms back=${elapsed.toFixed(0)}ms` })
+  expect(lastOpen, `Options 按钮点击关闭 ${lastOpen.toFixed(0)} ms 之后还有帧读到没回到关闭态（第一个回到的帧在 ${elapsed.toFixed(0)} ms）`).toBeLessThanOrEqual(200)
   expect(errors).toEqual([])
 })
 
