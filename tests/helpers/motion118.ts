@@ -4,7 +4,7 @@
 // Node 侧把采样与官方曲线比：已知「从哪到哪、什么缓动、名义时长」，在名义起点附近搜起点偏移、在名义时长附近搜时长，取最大误差最小的一组，
 // 报告拟合出的起点（相对触发事件）、时长偏差与该组的最大误差（占总变化量的比例）。起点与时长都放开搜，是为了把「一帧的相位差」与「曲线不对」分开：
 // 曲线形状对、只是晚了一帧的，误差很小、起点偏一帧；形状不对（线性、CSS ease、瞬切）的，任何偏移下误差都大。
-import type { Page, TestInfo } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -223,4 +223,23 @@ export async function saveReading(testInfo: TestInfo, name: string, data: unknow
   const sub = join(dir, '118')
   mkdirSync(sub, { recursive: true })
   writeFileSync(join(sub, `${name}-r${testInfo.repeatEachIndex}.json`), json)
+}
+
+/** 118：卡片进场（卡片从自身宽度滑入 500 ms、旧卡让位 150 ms）期间包围盒在动，量版式要等托盘里的位移与透明度轨走完（加亮层 2000 ms 的淡出不影响几何，不等）。供 49u、shell-toolbar-jukebox 用。 */
+export async function waitForTrayAnimations(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.getAnimations().filter((a) => {
+              // 只等 118 的脚本轨（WAAPI）；卡片自己的常驻 CSS 动画（进度卡的进度条、加载圈）不算
+              if (a instanceof CSSAnimation || a instanceof CSSTransition) return false
+              const target = (a.effect as KeyframeEffect | null)?.target
+              return target instanceof Element && target.closest('[data-testid="notification-tray"]') !== null && !target.classList.contains('initial-flash')
+            }).length,
+        ),
+      { message: '托盘里的进场 / 让位动画走完', timeout: 5000 },
+    )
+    .toBe(0)
 }

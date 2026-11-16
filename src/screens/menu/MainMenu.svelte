@@ -376,6 +376,9 @@
     if (overlayOpen) return
     if (isEditableEventTarget(e.target, e)) return
     if (e.key === 'Escape') {
+      // 118：点唱机浮层改为常驻挂载（收起动画要走完），它的 window 监听器注册得比主菜单早，先收到 Esc、关掉浮层并 `preventDefault()`；
+      // 到这里 `overlayOpen` 已经是 false。官方 Back 只被浮层吃掉一次（`OsuFocusedOverlayContainer.OnPressed` 返回 true），所以已被处理过的 Esc 不再收菜单。
+      if (e.defaultPrevented) return
       if (menuState.stage === 'topLevel') {
         e.preventDefault()
         playStageChangeSounds(true)
