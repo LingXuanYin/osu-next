@@ -36,10 +36,13 @@ test('beatIndexAt: omitFirstBarLine 额外减 1', () => {
 
 test('advanceMetronome: 提前一整小节起播，之前不响', () => {
   const t = tp({ time: 0, beatLength: 500, timeSignature: 4 })
-  const state = createMetronomeState()
   const firstHit = 4000
-  // 一整小节 = 500*4 = 2000ms，提前起播时刻 = 2000
-  assert.equal(advanceMetronome(state, t, firstHit, 1999, 0, 1), null)
+  // 一整小节 = 500*4 = 2000ms，提前起播时刻 = 2000。
+  // 1500 这一拍贴着自己的拍点也不响（早于门槛）。
+  assert.equal(advanceMetronome(createMetronomeState(), t, firstHit, 1500, 0, 1), null)
+  // 115：1999 这一帧返回的是 2000 这一拍的前瞻排定（在 2000 响，不早于门槛）；此前整帧返回 null，门槛那一拍只能等反应式分支。
+  const state = createMetronomeState()
+  assert.deepEqual(advanceMetronome(state, t, firstHit, 1999, 0, 1), { pitchMultiplier: 1, boundaryTrackTimeMs: 2000 })
 })
 
 test('advanceMetronome: downbeat 用 pitchMultiplier=1，其余拍 0.5；boundaryTrackTimeMs 是这一拍自己的谱面时刻', () => {
@@ -390,4 +393,50 @@ test('24f 恢复 / seek 回退：重复调用与回退不产生有效步长，�
   assert.deepEqual(state.recentFrameDeltaMs, [], '前提：历史仍然为空')
   const event = advanceMetronome(state, t, 0, 500 - FLOOR_1X_MS + 5, 0, 1)
   assert.ok(event, '历史为空时窗口也不是 0')
+})
+
+// -------------------------------------------------------------------------------------------
+// 115：官方 `AllowMistimedEventFiring = false`（`MetronomeBeat.cs:24`）跳过的是「离自己那一拍超过 MISTIMED_ALLOWANCE 才响」的点击
+// （`BeatSyncedContainer.cs` 文档：「cases where the event is to be fired more than MISTIMED_ALLOWANCE from the related beat will be skipped」）。
+// 官方的点击与主音轨走同一条输出管线，`TimeSinceLastBeat` 就是点击相对这一拍晚了多少；本仓 `timeMs` 是听到的时间（已减输出延迟），
+// 点击真正相对这一拍晚多少要在到达时间轴上量：`timeMs + outputLatencyMs × rate − 拍点`（推导见 `advanceMetronome` 的「前瞻」一节）。
+// -------------------------------------------------------------------------------------------
+
+test('115 开局拍与起播重合：听到的时间刚过拍点 5ms、输出延迟 32ms 时这一拍会晚 37ms 才响，按官方语义跳过，不发事件', () => {
+  // 24d / 24f 误差用例的夹具：第一个物件 500 → 节拍器门槛 = 500 − 500×4 = −1500，起播也在 −1500（`first − 2000`）。
+  const t = tp({ time: 0, beatLength: 500, timeSignature: 4 })
+  const state = createMetronomeState()
+  assert.equal(advanceMetronome(state, t, 500, -1495, 32, 1), null, '起播后第一帧：−1500 这一拍的点击此刻才能起播，比拍点晚 5 + 32 = 37ms ≥ 16ms')
+  assert.equal(advanceMetronome(state, t, 500, -1488, 32, 1), null, '之后的帧也不补发')
+  // 下一拍照常前瞻排定（到达时间轴上距 −1000 不超过下限）。
+  let next = null
+  for (let ms = -1480; ms <= -1000 && next === null; ms += 16) next = advanceMetronome(state, t, 500, ms, 32, 1)
+  assert.ok(next, '−1000 这一拍照常排上')
+  assert.equal(next!.boundaryTrackTimeMs, -1000)
+})
+
+test('115 反应式分支的 16ms 量在到达时间轴上：听到的迟到 + 输出延迟 × 速率 < 16 才响', () => {
+  const t = tp({ time: 0, beatLength: 500, timeSignature: 4 })
+  // 输出延迟 10ms：听到的时间晚 5ms → 点击晚 15ms，响；晚 7ms → 17ms，不响。
+  assert.ok(advanceMetronome(createMetronomeState(), t, 0, 505, 10, 1), '5 + 10 = 15 < 16，响')
+  assert.equal(advanceMetronome(createMetronomeState(), t, 0, 507, 10, 1), null, '7 + 10 = 17 ≥ 16，不响')
+  // 输出延迟是真实 ms，换成谱面 ms 乘速率：1.5x 下 10ms 延迟 = 15 谱面 ms，听到晚 2ms → 17，不响。
+  assert.equal(advanceMetronome(createMetronomeState(), t, 0, 502, 10, 1.5), null, '2 + 10 × 1.5 = 17 ≥ 16，不响')
+  assert.ok(advanceMetronome(createMetronomeState(), t, 0, 502, 10, 1), '同一个距离在 1.0x 下是 12，响')
+})
+
+test('115 节拍器第一拍（第一个物件前一整小节）能提前排定：门槛按「这一拍响的时刻」判，不按「这一帧听到的时刻」判', () => {
+  // 官方 `MetronomeBeat.OnNewBeat`：`Clock.CurrentTime < firstHitTime − BeatLength × 拍号` 就不响——判的是点击发声那一刻的时钟。
+  // 前瞻排定的点击在自己的拍点上响，所以门槛那一拍（2000）在 2000 响，照官方要响；它不能因为排定发生在 2000 之前就被挡掉——
+  // 挡掉之后只剩反应式分支，输出延迟 32ms 下它必然晚 ≥ 32ms（上一条用例的跳过规则），第一拍就永远不响。
+  const t = tp({ time: 0, beatLength: 500, timeSignature: 4 })
+  const firstHit = 4000
+  const state = createMetronomeState()
+  const events: number[] = []
+  for (let ms = 1600; ms <= 2100; ms += 16) {
+    const e = advanceMetronome(state, t, firstHit, ms, 32, 1)
+    if (e) events.push(e.boundaryTrackTimeMs)
+  }
+  assert.ok(events.includes(2000), `门槛那一拍（2000）要被前瞻排上，实际事件：${JSON.stringify(events)}`)
+  assert.ok(events.every((b) => b >= 2000), `门槛之前的拍（1500）不响，实际事件：${JSON.stringify(events)}`)
 })

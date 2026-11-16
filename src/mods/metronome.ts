@@ -178,6 +178,22 @@
 //
 // 这个下限同时是"重开 / 恢复 / 首帧"的保证：这些时刻 `estimatedLookaheadMs` 的历史要么为空要么
 // 过时，下限不依赖历史。
+//
+// ## 115 号票：两道官方门槛按「点击发声的时刻」判
+//
+// 官方两道门槛判的都是点击发声那一刻：`AllowMistimedEventFiring = false` 跳过离自己那一拍超过 MISTIMED_ALLOWANCE 才响的点击
+// （`BeatSyncedContainer.cs` 该字段的文档；`Update()` 里的注释：「sometimes used for sound triggers ... avoid firing it if too far away from the beat」），
+// 「从第一个物件前一整小节开始播」判的是 `OnNewBeat` 里的 `BeatSyncSource.Clock.CurrentTime`。官方的点击与主音轨走同一条 BASS 输出管线，
+// 时钟读数就是送进输出的那一刻。本仓的 `timeMs` 是听到的时间（`AudioClock` 已减输出延迟），点击与主音轨对齐的是到达时间轴
+// （`contextTimeAtTrackTime`，比听到的时间早 `outputLatencyMs × rate` 个谱面 ms）。所以两道门槛都在到达时间轴上判（`advanceMetronome` 的 `eventFor`）：
+//   - 反应式分支此刻才排的点击立即起播，比拍点晚 `听到的 sinceLastBeat + outputLatencyMs × rate`。此前只用前一项和 16 比，
+//     输出延迟 32ms 时晚 32–48ms 的点击照样发出。
+//   - 门槛此前按这一帧听到的时刻整帧返回 null，门槛那一拍（第一个物件落在拍上时就在拍上）的前瞻排定也被挡掉，只剩反应式分支，
+//     而反应式分支必然晚 ≥ 输出延迟。现在按每一拍判：前瞻排定的点击在自己的拍点上响，拍点不早于门槛就排。
+// 后果：起播时刻正好落在一拍上（24d / 24f 误差用例的夹具：第一个物件 500，起播与门槛都在 −1500）时，这一拍的到达时刻在
+// `clock.play()` 之前 `outputLatencyMs` 就已经过去，准点排不进去（读数从起播值开始走是官方 `Reset(StartTime)` 的语义，不动它）；
+// 它晚 ≥ 16ms，按官方语义不响。此前它响不响取决于起播后第一帧来得多快：46b 之前那一帧在起播后 50–60ms，听到的时间已过拍点 16ms，
+// 跳过；46b 减轻了每帧开销，那一帧提前到 9–22ms，落进 16ms，于是晚 40–52ms 响出来（115 票的三条红）。
 
 import type { TimingControlPoint } from '../beatmap/controlPoints.ts'
 
@@ -307,15 +323,15 @@ function estimatedLookaheadMs(state: MetronomeState, rate: number): number {
  * `outputLatencyMs` 是调用方 `AudioClock` 此刻的 `outputLatencyMs`（`clock.outputLatencyMs`）——
  * **必填、不给默认值**：前瞻窗口用它补偿"听到的时间轴"与"排定目标所在的到达时间轴"之间的落差，
  * 忘记传会退化成 0（=不补偿），静默复现核实第 2 轮缺陷 1（见下方前瞻分支注释），不给默认值让
- * "忘记传"在类型层面写不出来。
+ * "忘记传"在类型层面写不出来。115 起它也用来判点击会晚多少（文件头「115 号票」）。
  * `rate`（24f）是调用方 `AudioClock` 此刻的播放速率（`clock.currentRate`）——同样**必填、不给默认值**：
- * 只用来换算前瞻窗口的下限（`lookaheadFloorMs`，文件头「24f 号票」），不参与拍点位置的计算。
+ * 用来换算前瞻窗口的下限（`lookaheadFloorMs`，文件头「24f 号票」）与输出延迟换成的谱面 ms（`outputLatencyWindowMs`），不参与拍点位置的计算。
  *
  * 返回这一帧应该触发的节拍事件（`MetronomeBeatEvent.boundaryTrackTimeMs` 是这一拍的谱面时刻，
  * 调用方统一用 `AudioClock.contextTimeAtTrackTime()` 换算成精确的音频时刻再排定——见文件头
- * 注释与 `MetronomeBeatEvent` 文档）；同一拍不会在自己的官方窗口重复触发（不双响），seek 造成的
- * beatIndex 大幅跳变（不贴着拍点边界、也不在前瞻窗口内）不触发（`MISTIMED_ALLOWANCE` 门槛，见
- * 文件头注释），`state` 就地更新以记住"已经处理过这个 beatIndex"、"最近几帧的谱面时间步长"。
+ * 注释与 `MetronomeBeatEvent` 文档）；同一拍不会在自己的官方窗口重复触发（不双响），点击会比自己的拍点晚
+ * ≥ `MISTIMED_ALLOWANCE` 才响的（seek 跳变、停顿越过、起播时已经过去的拍）不触发（在到达时间轴上判，见
+ * 文件头「115 号票」），`state` 就地更新以记住"已经处理过这个 beatIndex"、"最近几帧的谱面时间步长"。
  */
 export function advanceMetronome(
   state: MetronomeState,
@@ -331,14 +347,25 @@ export function advanceMetronome(
   const lookaheadMs = estimatedLookaheadMs(state, rate)
   recordFrameDelta(state, timeMs)
   const timeSignature = timingPoint.timeSignature > 0 ? timingPoint.timeSignature : 4
-
-  // "从第一个物件前一整小节开始播"——早于这个时刻的任何拍都不触发。
-  if (timeMs < firstHitTimeMs - timingPoint.beatLength * timeSignature) return null
+  // "从第一个物件前一整小节开始播"（`MetronomeBeat.OnNewBeat`）。115：按每一拍判（见 `eventFor`），不在这里按这一帧的时刻整帧返回——
+  // 整帧返回会把门槛那一拍的前瞻也挡掉。
+  const measureStartMs = firstHitTimeMs - timingPoint.beatLength * timeSignature
 
   const beatIndex = beatIndexAt(timingPoint, timeMs)
   const key = `${timingPoint.time}:${beatIndex}`
   const sinceLastBeat = timeSinceLastBeatMs(timingPoint, timeMs)
   const boundaryTrackTimeMsFor = (b: number): number => timingPoint.time + b * timingPoint.beatLength
+  // 115：到达时间轴（`AudioClock.contextTimeAtTrackTime` 换算 `when` 用的那条，点击与主音轨在这条轴上对齐）上的「现在」，谱面 ms。
+  // `timeMs` 是听到的时间，比它晚 `outputLatencyMs × rate`（推导见下面「前瞻」一节）。
+  const outputNowMs = timeMs + outputLatencyWindowMs(outputLatencyMs, rate)
+  /** 第 `b` 拍的事件，两道官方门槛都按点击发声的时刻在到达时间轴上判（文件头「115 号票」）：
+   *  点击在 `max(拍点, outputNowMs)` 发声（`when` 已经过去时 `start(when)` 立即起播）；晚于拍点 ≥ MISTIMED_ALLOWANCE、或早于门槛，返回 null。 */
+  const eventFor = (b: number): MetronomeBeatEvent | null => {
+    const boundaryTrackTimeMs = boundaryTrackTimeMsFor(b)
+    if (outputNowMs - boundaryTrackTimeMs >= MISTIMED_ALLOWANCE_MS) return null
+    if (Math.max(boundaryTrackTimeMs, outputNowMs) < measureStartMs) return null
+    return { pitchMultiplier: b % timeSignature === 0 ? 1 : 0.5, boundaryTrackTimeMs }
+  }
 
   if (state.lastFiredKey !== key) {
     // seek 之后 beatIndex 可能一次跨越很多拍——只在真正贴着拍点边界（16ms 门槛）或已经被前瞻
@@ -348,7 +375,8 @@ export function advanceMetronome(
     state.lastFiredKey = key
     if (wasScheduled) state.scheduledKey = null
     if (!wasScheduled && Math.abs(sinceLastBeat) < MISTIMED_ALLOWANCE_MS) {
-      return { pitchMultiplier: beatIndex % timeSignature === 0 ? 1 : 0.5, boundaryTrackTimeMs: boundaryTrackTimeMsFor(beatIndex) }
+      const event = eventFor(beatIndex)
+      if (event) return event
     }
   }
 
@@ -414,8 +442,7 @@ export function advanceMetronome(
   // `playMetronomeClick` 的 post-decode 二次检查负责收尾，见该方法文档），成本可以忽略。
   if (msUntilNextBoundary > lookaheadMs + outputLatencyWindowMs(outputLatencyMs, rate)) return null
 
-  const nextPitch: 1 | 0.5 = nextBeatIndex % timeSignature === 0 ? 1 : 0.5
-
-  state.scheduledKey = nextKey
-  return { pitchMultiplier: nextPitch, boundaryTrackTimeMs: boundaryTrackTimeMsFor(nextBeatIndex) }
+  const event = eventFor(nextBeatIndex)
+  if (event) state.scheduledKey = nextKey
+  return event
 }
