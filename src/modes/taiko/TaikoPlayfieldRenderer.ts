@@ -913,7 +913,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {
     const [, parts] = await Promise.all([
       // 46d 2b（D249）：判定词与其数字是画布文字，栅格化前等字体加载完成（见 design/canvasText.ts）。
-      loadCanvasTextFonts('0123456789 PERFECT GREAT GOOD OK MEH MISS'),
+      loadCanvasTextFonts('0123456789 PERFECT GREAT GOOD OK MEH MISS', 400),
       loadTaikoSkinParts(currentSkin),
     ])
     // 卷轴只在谱面故事板里非 Overlay 层、按贴图路径去重的精灵 < 10 个时挂（`DrawableTaikoRuleset.cs:55-66`）；没有故事板按 0 个算。
