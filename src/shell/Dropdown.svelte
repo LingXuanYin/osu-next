@@ -302,6 +302,25 @@
     }
   })
 
+  // 143：菜单挂在 body 下、`position: fixed`，不随触发器祖先的 `transform` 走（设置抽屉 600 ms 的滑入就是 `transform` 动画，官方的菜单是抽屉的子节点，跟着抽屉动）。
+  // 打开期间逐帧比对触发器的位置，没有 scroll 事件却动了（祖先的 transform 动画）就把菜单平移同样的量；真滚动由上面的 scroll 监听先收起（scroll 事件先于 rAF 回调派发），不会走到这里。
+  $effect(() => {
+    if (!open) return
+    let frame = requestAnimationFrame(function follow() {
+      if (triggerEl && place && anchor) {
+        const rect = triggerEl.getBoundingClientRect()
+        const dx = rect.left - anchor.left
+        const dy = rect.top - anchor.top
+        if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+          place = { ...place, left: place.left + dx, top: place.top + dy, bottom: place.bottom - dy }
+          anchor = { top: rect.top, left: rect.left }
+        }
+      }
+      frame = requestAnimationFrame(follow)
+    })
+    return () => cancelAnimationFrame(frame)
+  })
+
   // 浮层门：打开期间登记，关闭或卸载就撤销。
   $effect(() => {
     if (!open) return
