@@ -3,7 +3,7 @@
   // 组与条目在 `LoaderSettingsGroups.svelte`（回放设置面板共用）。
   //
   // 位置：整栏的横移与淡入由过渡屏每帧写进根元素的 `--loader-side-offset`、`--loader-side-alpha`（`loaderTimeline.ts` 的 `sideOffset`、`sideAlpha`，
-  // 首次进场延迟 750 ms，重开延迟 0），底部让出页脚高度（`:246-248`，`--loader-side-bottom`），顶部让出工具栏（与左边的提示卡同一个让法）。
+  // 首次进场延迟 750 ms，重开延迟 0；140 起画面由过渡屏建在本栏根上的合成器动画给出，同一条曲线，见 `loaderSideTracks.ts`），底部让出页脚高度（`:246-248`，`--loader-side-bottom`），顶部让出工具栏（与左边的提示卡同一个让法）。
   // 窄视口（≤ 720 宽，49z）：进过渡屏的纵向流，排在内容之后、页脚之前，见样式里的 `@media`；宽视口仍是官方的右上角绝对定位（`:244`，宽 320、纵向滚动）。
   import LoaderSettingsGroups from './LoaderSettingsGroups.svelte'
 </script>
