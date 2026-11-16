@@ -349,6 +349,21 @@ test('B-06 标题楔形：星级是按星级着色的胶囊、难度信息在自
         subBg,
         lengthIcon: wedge.querySelector('[data-testid="selected-length"] svg') !== null,
         bpmIcon: wedge.querySelector('[data-testid="selected-bpm"] svg') !== null,
+        // 内底在文字之下：物件数与难度条中心处最上层的元素是它们自己（第一轮截图里内底盖住了物件数，文字被压暗）。
+        // 装饰层都是 `pointer-events: none`（命中测试会跳过它们），量之前临时打开，量完复原。
+        onTop: (() => {
+          const decor = [...wedge.querySelectorAll<HTMLElement>('[aria-hidden="true"]')].filter((e) => getComputedStyle(e).pointerEvents === 'none')
+          for (const d of decor) d.style.pointerEvents = 'auto'
+          const ids = ['object-stats', 'difficulty-stats'].filter((id) => {
+            const el = wedge.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+            if (!el) return false
+            const r = el.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + Math.min(20, r.width / 2), r.top + r.height / 2)
+            return hit !== null && el.contains(hit)
+          })
+          for (const d of decor) d.style.pointerEvents = ''
+          return ids
+        })(),
       }
     })
   const easy = await read()
@@ -365,6 +380,7 @@ test('B-06 标题楔形：星级是按星级着色的胶囊、难度信息在自
   expect(easy.subHas).toEqual(['selected-star', 'selected-version', 'selected-mapper', 'difficulty-stats'])
   expect(easy.subBg, '子楔形自带底色').not.toBeNull()
   expect(easy.lengthIcon && easy.bpmIcon, '长度与 BPM 带图标').toBe(true)
+  expect(easy.onTop, '物件数与难度条不被内底盖住').toEqual(['object-stats', 'difficulty-stats'])
 })
 
 // ---- B-07 ------------------------------------------------------------------------------------------------------------
