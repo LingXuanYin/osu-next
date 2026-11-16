@@ -14,8 +14,8 @@
 //     `:622-629` 在 `metadata_delay + 250 = 750` 之后 `FadeInFromZero(500, Easing.Out) + MoveToX(0, 500, Easing.OutQuint)`。
 //   - logo：`:462` `logo.ScaleTo(0.15, 300, OutQuint)`（目标缩放 0.15；300 ms 的过渡本身是跨屏移动的一部分，归 05e），
 //     `:470` `logo.FadeIn(350)`（easing 缺省 = None 线性）。
-//   - 背景压暗：`:123-134` `BackgroundBrightnessReduction = true` 时 `FadeColour(OsuColour.Gray(0.8f), 200)`
-//     （缺省 easing = None），`:536` 在 `Update()` 里设置；`:418`、`:442` 放行 / Esc 时设回 false（再 200 ms 回到 1）。
+//   - 背景压暗（`:123-134`，`:536` 设置，`:418`、`:442` 放行 / Esc 时设回 false）不在本模块：加载页上的亮度由 `PlayerLoader.svelte`
+//     用 `loaderSettingsRules.ts` 的 `brightnessAt` 与 dim 补间相乘，放行后的回升是 `playerEntry.ts` 的 `playerEntryBackgroundBrightness`。
 //   - 退场（`ContentOut()`，`:644-669`）：内容 `ScaleTo(0.7, CONTENT_OUT_DURATION*2 = 600, OutQuint)`、
 //     `FadeOut(CONTENT_OUT_DURATION = 300, OutQuint)`（`:650-651`）；卡片 `FadeOut(300, Easing.Out)` +
 //     `MoveToX(-宽, 600, OutQuint)`（`:663-664`）；侧栏 `FadeOut(300, OutQuint)` + `MoveToX(+宽, 600, OutQuint)`（`:665-666`）。
@@ -61,8 +61,6 @@ export const LOGO_SCALE = 0.15
 export const LOGO_FADE_IN_MS = 350
 /** `:497` logo 放行时淡出时长 = `CONTENT_OUT_DURATION / 2`。 */
 export const LOGO_FADE_OUT_MS = 150
-/** `:132` 背景颜色过渡时长。 */
-export const BACKGROUND_FADE_MS = 200
 /** `:132` 加载页上背景压到的灰阶。 */
 export const BACKGROUND_DIM_BRIGHTNESS = 0.8
 /** `:53,55` `CONTENT_OUT_DURATION`：内容、卡片、侧栏的淡出时长。 */
@@ -98,8 +96,6 @@ export interface LoaderVisual {
   logoScale: number
   /** logo 的 alpha（`:470` 线性淡入，`:497` 放行淡出）。 */
   logoAlpha: number
-  /** 背景颜色乘数：1 = 原样，0.8 = 压暗（`:132`）。 */
-  backgroundBrightness: number
   /** 退场的淡出段是否已经走完（`t >= releaseAtMs + CONTENT_OUT_MS`）。 */
   exited: boolean
 }
@@ -169,7 +165,6 @@ interface EntryCurves {
   sideOffset(tMs: number): number
   sideAlpha(tMs: number): number
   logoAlpha(tMs: number): number
-  backgroundBrightness(tMs: number, releaseAtMs: number | null): number
 }
 
 const FIRST_ENTRY: EntryCurves = {
@@ -181,7 +176,6 @@ const FIRST_ENTRY: EntryCurves = {
   sideOffset: sideOffsetIn,
   sideAlpha: sideAlphaIn,
   logoAlpha: logoAlphaIn,
-  backgroundBrightness: (tMs, releaseAtMs) => backgroundBrightnessAt(tMs, releaseAtMs),
 }
 
 /** 普通重开：`contentIn()` 的 else 分支（`:612-630`），`delayBeforeSideDisplays = 0`；元数据早已显示。 */
@@ -204,7 +198,6 @@ const QUICK_RESTART: EntryCurves = {
   sideOffset: () => 1,
   sideAlpha: () => 0,
   logoAlpha: (tMs) => tween(0, 1, tMs - QUICK_RESTART_INITIAL_DELAY_MS, LOGO_FADE_IN_MS, Easing.None),
-  backgroundBrightness: () => 1,
 }
 
 function curvesFor(opts: LoaderVisualOptions): EntryCurves {
@@ -233,18 +226,6 @@ export function restartBackdropAlphaAt(tMs: number, opts: Pick<LoaderVisualOptio
 }
 
 /**
- * 背景颜色乘数（`:123-134`，`:418`，`:442`，`:536`）：进场后 200 ms 内线性从 1 压到 0.8；
- * 放行或 Esc 之后从**那一刻的值**线性回到 1（同样 200 ms）。`releaseAtMs` 为 null 时不回升。
- */
-export function backgroundBrightnessAt(tMs: number, releaseAtMs: number | null): number {
-  if (releaseAtMs === null || tMs < releaseAtMs) {
-    return tween(1, BACKGROUND_DIM_BRIGHTNESS, tMs, BACKGROUND_FADE_MS, Easing.None)
-  }
-  const atRelease = tween(1, BACKGROUND_DIM_BRIGHTNESS, releaseAtMs, BACKGROUND_FADE_MS, Easing.None)
-  return tween(atRelease, 1, tMs - releaseAtMs, BACKGROUND_FADE_MS, Easing.None)
-}
-
-/**
  * `tMs`（t=0 为进场）这一刻过渡屏的全部视觉量。负的 `tMs` 按进场起点算，超过退场终点的 `tMs` 返回端点值，
  * 两个方向都不抛异常。
  */
@@ -263,7 +244,6 @@ export function loaderVisualAt(tMs: number, opts: LoaderVisualOptions = {}): Loa
       sideAlpha: entry.sideAlpha(tMs),
       logoScale: LOGO_SCALE,
       logoAlpha: entry.logoAlpha(tMs),
-      backgroundBrightness: entry.backgroundBrightness(tMs, null),
       exited: false,
     }
   }
@@ -281,7 +261,6 @@ export function loaderVisualAt(tMs: number, opts: LoaderVisualOptions = {}): Loa
     sideAlpha: tween(entry.sideAlpha(releaseAtMs), 0, elapsed, CONTENT_OUT_MS, Easing.OutQuint),
     logoScale: LOGO_SCALE,
     logoAlpha: tween(entry.logoAlpha(releaseAtMs), 0, elapsed, LOGO_FADE_OUT_MS, Easing.OutQuint),
-    backgroundBrightness: entry.backgroundBrightness(tMs, releaseAtMs),
     exited: tMs >= releaseAtMs + CONTENT_OUT_MS,
   }
 }

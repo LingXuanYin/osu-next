@@ -71,7 +71,7 @@ async function setup(t: TestContext, mapText: string, skin: { files: Record<stri
       ini: skin.ini === undefined ? null : parseSkinIni(skin.ini, { onWarning: () => {} }),
       comboColours: null,
     })
-    await applyImportedSkin(new Uint8Array(0), layer, 'hit-circle-number-fixture')
+    await applyImportedSkin(layer, 'hit-circle-number-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   const stage = new Container()

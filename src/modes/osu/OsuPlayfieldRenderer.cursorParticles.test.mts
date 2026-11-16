@@ -81,7 +81,7 @@ async function rigWith(t: TestContext, options: RigOptions = {}): Promise<Rig> {
   })
   if (options.files) {
     const ini = options.ini === undefined ? null : parseSkinIni(options.ini, { onWarning: () => {} })
-    await applyImportedSkin(new Uint8Array(0), new LegacySkinLayer({ files: new Map(Object.entries(options.files)), ini, comboColours: null }), '48r-fixture')
+    await applyImportedSkin(new LegacySkinLayer({ files: new Map(Object.entries(options.files)), ini, comboColours: null }), '48r-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   const rig = { wall: 10_000 } as Rig

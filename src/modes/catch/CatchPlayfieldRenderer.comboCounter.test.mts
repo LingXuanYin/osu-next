@@ -97,7 +97,7 @@ async function setup(
     setBeatmapSkinLayer(null)
     setSkinSwitches({ beatmapSkins: true })
   })
-  if (skins.user) await applyImportedSkin(new Uint8Array(0), layerOf(skins.user.files, skins.user.ini), 'combo-counter-fixture')
+  if (skins.user) await applyImportedSkin(layerOf(skins.user.files, skins.user.ini), 'combo-counter-fixture')
   if (skins.beatmap) setBeatmapSkinLayer(layerOf(skins.beatmap.files, skins.beatmap.ini))
   if (skins.beatmapSkinsOn === false) setSkinSwitches({ beatmapSkins: false })
   const stage = new Container()
