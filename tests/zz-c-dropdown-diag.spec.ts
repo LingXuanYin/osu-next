@@ -1,31 +1,40 @@
-import { test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 
 test.use({ viewport: { width: 1280, height: 720 } })
 test.setTimeout(120_000)
 
-test('diag', async ({ page }) => {
-  await gotoSongSelect(page)
-  await page.getByTestId('toolbar-settings').click()
-  await page.getByTestId('settings-screen').waitFor({ state: 'visible' })
-  const log = await page.evaluate(async () => {
-    const raf = (): Promise<number> => new Promise((r) => requestAnimationFrame((t) => r(t)))
-    const out: string[] = []
-    const trigger = document.querySelector<HTMLElement>('[data-testid="settings-hud-visibility-mode"]')!
-    const drawer = document.querySelector<HTMLElement>('[data-testid="settings-screen"]')!
-    trigger.scrollIntoView({ block: 'start' })
-    const t0 = await raf()
-    for (let i = 0; i < 120; i++) {
-      const t = await raf()
-      const r = trigger.getBoundingClientRect()
-      let sc: HTMLElement | null = trigger.parentElement
-      while (sc && getComputedStyle(sc).overflowY !== 'auto' && getComputedStyle(sc).overflowY !== 'scroll') sc = sc.parentElement
-      const d = drawer.closest<HTMLElement>('[data-shown]')
-      out.push(
-        `${Math.round(t - t0)}ms left=${r.left.toFixed(1)} top=${r.top.toFixed(1)} scrollTop=${sc?.scrollTop.toFixed(1)} sh=${sc?.scrollHeight} drawerTf=${d ? getComputedStyle(d).transform : 'n/a'} shown=${d?.dataset.shown}`,
-      )
+const probe = `
+  window.__ddlog = []
+  const t0 = performance.now()
+  const trig = () => document.querySelector('[data-testid="settings-hud-visibility-mode"]')
+  const tick = () => {
+    const el = trig()
+    const menu = document.querySelector('[data-testid="settings-hud-visibility-mode-menu"]')
+    const drawer = document.querySelector('[data-shown]')
+    if (el) {
+      const r = el.getBoundingClientRect()
+      const m = menu ? menu.getBoundingClientRect() : null
+      window.__ddlog.push(Math.round(performance.now() - t0) + 'ms trig=' + r.left.toFixed(0) + ',' + r.top.toFixed(0) + '-' + r.bottom.toFixed(0) + ' menu=' + (m ? m.left.toFixed(0) + ',' + m.top.toFixed(0) + '-' + m.bottom.toFixed(0) + ' below=' + menu.classList.contains('is-below') + ' sty=' + menu.style.cssText.slice(0, 80) : '-') + ' tf=' + (drawer ? getComputedStyle(drawer).transform : '') + ' exp=' + el.getAttribute('aria-expanded'))
     }
-    return out
-  })
-  console.log('DIAG\n' + log.join('\n'))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+`
+
+test('diag-162', async ({ page }) => {
+  await gotoSongSelect(page)
+  await page.evaluate(probe)
+  await page.getByTestId('toolbar-settings').click()
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  const trigger = page.getByTestId('settings-hud-visibility-mode')
+  await trigger.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  await page.waitForTimeout(1200)
+  const log = await page.evaluate(() => (window as unknown as { __ddlog: string[] }).__ddlog)
+  const compact: string[] = []
+  for (const l of log) if (compact.length === 0 || compact[compact.length - 1]!.replace(/^\d+ms /, '') !== l.replace(/^\d+ms /, '')) compact.push(l)
+  console.log('DIAG162\n' + compact.join('\n'))
 })
