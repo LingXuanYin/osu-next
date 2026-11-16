@@ -217,6 +217,74 @@ test('叠层盖住：光标层淡到 0.05、光标缩到 0.8（450 ms OutQuint�
   assertClose(cursorHook().cursor.popScale, 1, '缩放完成')
 })
 
+test('恢复门的游玩光标（128，`OsuResumeOverlay.cs:82-83`）：给了实时位置就跟着它走，不读游玩时间上的样本、也不往 ruleset 里记任何输入', async (t) => {
+  const { renderer, ruleset } = await setup(t)
+  ruleset.applyInput({ kind: 'move', x: 100, y: 200, timeMs: 1000 })
+  renderer.render(ruleset, 1000)
+  const sample = K.toCanvas(100, 200)
+  assertClose(cursorHook().cursor.x, sample.x, '前提：光标在样本位置')
+  // 暂停：游玩时间不走；指针在画布像素 (640, 100) 处。
+  renderer.setLiveCursorPosition(640, 100)
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.visible, true)
+  assertClose(cursorHook().cursor.x, 640, '实时位置 x')
+  assertClose(cursorHook().cursor.y, 100, '实时位置 y')
+  renderer.setLiveCursorPosition(300, 500)
+  renderer.render(ruleset, 1000)
+  assertClose(cursorHook().cursor.x, 300, '指针再动：光标跟着，游玩时间仍是 1000')
+  assertClose(cursorHook().cursor.y, 500, '指针再动 y')
+  const track = ruleset.cursorPositionAt(1000)!
+  assertClose(track.x, 100, 'ruleset 的样本没被改（x）')
+  assertClose(track.y, 200, 'ruleset 的样本没被改（y）')
+})
+
+test('恢复门放行之后：光标留在指针处，直到 ruleset 收到下一个真实样本再交还给它（不弹回暂停前的样本位置）', async (t) => {
+  const { renderer, ruleset } = await setup(t)
+  ruleset.applyInput({ kind: 'move', x: 100, y: 200, timeMs: 1000 })
+  renderer.render(ruleset, 1000)
+  renderer.setLiveCursorPosition(300, 500)
+  renderer.render(ruleset, 1000)
+  renderer.setLiveCursorPosition(null) // 门放行
+  renderer.render(ruleset, 1000)
+  assertClose(cursorHook().cursor.x, 300, '放行当帧：仍在指针处（x）')
+  assertClose(cursorHook().cursor.y, 500, '放行当帧：仍在指针处（y）')
+  renderer.render(ruleset, 1016)
+  assertClose(cursorHook().cursor.x, 300, '时钟重新走起、指针没动：仍在指针处')
+  ruleset.applyInput({ kind: 'move', x: 150, y: 250, timeMs: 1030 })
+  renderer.render(ruleset, 1030)
+  const next = K.toCanvas(150, 250)
+  assertClose(cursorHook().cursor.x, next.x, '下一个真实样本到了：交还给 ruleset（x）')
+  assertClose(cursorHook().cursor.y, next.y, '下一个真实样本到了：交还给 ruleset（y）')
+  // 之后不再回到实时位置。
+  renderer.render(ruleset, 1046)
+  assertClose(cursorHook().cursor.x, next.x, '之后一直跟样本')
+})
+
+test('恢复门的游玩光标：没有任何样本时（暂停前没动过指针）也画；进入实时位置时拖尾清空、不把样本与指针之间连成一道', async (t) => {
+  const rig = await setup(t)
+  const { renderer, ruleset } = rig
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.visible, false, '前提：没有样本不画')
+  renderer.setLiveCursorPosition(200, 200)
+  renderer.render(ruleset, 1000)
+  assert.equal(cursorHook().cursor.visible, true, '有实时位置就画')
+  renderer.setLiveCursorPosition(null)
+  renderer.render(ruleset, 1000)
+  // 有样本的情形：样本在远处，进入实时位置时拖尾不能把两处连起来。
+  const end = sweepRight(rig, 2000, 6)
+  assert.ok(cursorHook().trail.parts.length > 0, '前提：拖尾有片')
+  rig.wall += 16
+  renderer.setLiveCursorPosition(1000, 600)
+  renderer.render(ruleset, end)
+  assert.equal(cursorHook().trail.parts.length, 0, '进入实时位置：拖尾清空')
+  rig.wall += 16
+  renderer.setLiveCursorPosition(1040, 600)
+  renderer.render(ruleset, end)
+  const parts = cursorHook().trail.parts
+  assert.ok(parts.length > 0, '实时位置移动之后拖尾跟着出片')
+  for (const p of parts) assert.ok(p.x >= 1000 - 1e-6, `拖尾只在实时路径上：x = ${p.x}`)
+})
+
 /** 沿 y = 100 从 x = 50 起每帧右移 40 osu 像素，一共 `frames` 帧，每帧游玩时间与墙钟各走 16 ms。返回最后一帧的游玩时间。 */
 function sweepRight(rig: Rig, startMs: number, frames: number, y = 100): number {
   let t = startMs

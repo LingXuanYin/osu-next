@@ -159,6 +159,8 @@ export interface JukeboxAudioHost {
     pause(): void
     loop: boolean
     currentTime: number
+    /** 132：`HTMLMediaElement.duration`（秒）；元数据未到时是 NaN，进度条的总长据此退回谱面给的长度。 */
+    readonly duration: number
     /** 只用得到 `'ended'` 这一种——见 `#startTrack` 头注释：官方 `PrepareTrackForPreview` 循环回的
      *  是 `previewTime`（`Track.RestartPoint`），不是曲目起点 0，`HTMLAudioElement.loop` 原生只会
      *  循环回 0，因此手动监听 `ended` 自己 seek 回预览起点再重新 `play()`。 */
@@ -429,8 +431,8 @@ export class JukeboxPlayer {
   /**
    * 直接把当前播放元素的位置跳到指定毫秒——仅供**确定性 e2e 测试**用（例如让 kiai 边界触发类
    * 用例不必真的等上好几秒真实播放时间流逝，从而避免长真实等待窗口在云端并发负载下被
-   * `requestAnimationFrame` 停顿撞上小概率错过），不是面向玩家的产品功能（本站目前没有拖动进度条
-   * 这类 UI）。没有当前播放元素（还没 `play()` 过/已 `stop()`）时静默无操作。
+   * `requestAnimationFrame` 停顿撞上小概率错过），不是面向玩家的产品功能（玩家拖进度条走下面带
+   * `AllowTrackControl` 守卫的 `seekTo`）。没有当前播放元素（还没 `play()` 过/已 `stop()`）时静默无操作。
    *
    * 这个方法只改变**播放位置**这一个底层事实，不模拟/绕过任何上层判定逻辑——调用方（测试）之后
    * 仍然要靠真实的 `requestAnimationFrame` 驱动的 `kiaiTick`/`stepFountainTrigger` 之类的生产代码
@@ -440,6 +442,26 @@ export class JukeboxPlayer {
   seekToMs(ms: number): void {
     if (!this.#element) return
     this.#element.currentTime = ms / 1000
+  }
+
+  /**
+   * 132：当前曲目的总长（毫秒），进度条的 `EndTime`（官方 `NowPlayingOverlay.cs:337` `track.Length`）。取元素的 `duration`；
+   * 元数据还没到（`NaN`）时退回队列里这首给的长度；没有曲目为 0。
+   */
+  currentLengthMs(): number {
+    const d = this.#element?.duration
+    if (d !== undefined && Number.isFinite(d) && d > 0) return d * 1000
+    return this.currentTrack?.lengthMs ?? 0
+  }
+
+  /**
+   * 132：用户拖动 / 点击进度条的 seek。官方 `MusicController.SeekTo`（`MusicController.cs:129-139`）：不允许控制音轨
+   * （`AllowTrackControl` 假，游玩与加载期间）时直接返回；选中被锁（`beatmap.Disabled`）不管它。没有当前元素时是空操作。
+   * 与 `seekToMs`（e2e 钩子，不带守卫）不同，这是面向玩家的入口。
+   */
+  seekTo(ms: number): void {
+    if (!this.#trackControlAllowed) return
+    this.seekToMs(ms)
   }
 
   /** 便捷方法：把当前播放状态转成 `attachBeatSync` 需要的 `BeatSyncSource | null`——

@@ -1,6 +1,6 @@
 # 132：点唱机浮层缺进度条和播放列表开关
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（功能 parity） · **区域**：外壳 / 点唱机
 **来源**：118（c-ux-shell，2026-11-16）实现方报告的范围外发现，见 `close-2026-11-14/c-ux-shell.md`。
@@ -25,3 +25,4 @@
 
 **验收（通用）：** 行为改动用 `/tdd` 先红后绿；动效做逐帧采样，与官方缓动对照；元件级截图用 DPR 2，三个视口各一张，亲眼看三轮；`npm run check` 退出 0；受影响的存量 spec 在远端不新增红；改过的 `.svelte` / CSS 跑 impeccable。与官方不同的取舍写进报告并给理由。
 
+- 2026-11-17 leader 关票：并入集成分支 `a76cd83d`。报告 `close-2026-11-14/c-shell2.md`。leader 合并后 check 9565/9565。点唱机浮层其余的 parity 开 148；38c、43s 起点上就红，开 147。

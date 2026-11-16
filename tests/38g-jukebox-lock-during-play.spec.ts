@@ -34,6 +34,7 @@
 //   `handleLoaderRelease` 里的 `jukebox.pause()` 摘掉 → 放行之后「无元素在响」红。
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
+import { openJukeboxPlaylist } from './helpers/jukeboxPlaylist'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { installJukeboxAudioProbe, readJukeboxAudioProbe, type JukeboxAudioElementSeen } from './helpers/jukeboxLoadWindow'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
@@ -111,6 +112,8 @@ async function expectLocked(popover: Locator, playPause: 'enabled' | 'disabled',
   await expect(popover.getByTestId('jukebox-next'), '下一首禁用').toBeDisabled({ timeout })
   await expect(popover.getByTestId('jukebox-queue-item'), '队列区收起：一个队列项都没有').toHaveCount(0, { timeout })
   await expect(popover.getByTestId('jukebox-queue'), '队列区收起：列表本身也没有').toHaveCount(0, { timeout })
+  await expect(popover.getByTestId('jukebox-playlist'), '132：播放列表整个收起（官方 `playlist?.Hide()`，解锁前它是开着的）').toHaveCount(0, { timeout })
+  await expect(popover.getByTestId('jukebox-playlist-toggle'), '132：列表钮禁用（`NowPlayingOverlay.cs:424`）').toBeDisabled({ timeout })
   const pp = popover.getByTestId('jukebox-play-pause')
   if (playPause === 'enabled') await expect(pp, '结算页上播放 / 暂停可用').toBeEnabled({ timeout })
   else await expect(pp, '播放 / 暂停禁用').toBeDisabled({ timeout })
@@ -122,6 +125,8 @@ async function expectUnlocked(popover: Locator, queueSize: number): Promise<void
   await expect(popover.getByTestId('jukebox-prev'), '上一首可用').toBeEnabled()
   await expect(popover.getByTestId('jukebox-next'), '下一首可用').toBeEnabled()
   await expect(popover.getByTestId('jukebox-play-pause'), '播放 / 暂停可用').toBeEnabled()
+  await expect(popover.getByTestId('jukebox-playlist-toggle'), '132：列表钮可用').toBeEnabled()
+  await openJukeboxPlaylist(popover) // 132：播放列表默认收着，解锁后要点列表钮才回来；前置里开着它，锁定时才证明得了「收起」
   await expect(popover.getByTestId('jukebox-queue-item'), '解锁后队列区回来').toHaveCount(queueSize)
 }
 

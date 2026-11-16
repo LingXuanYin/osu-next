@@ -92,6 +92,8 @@ class FakeElement {
   /** 49e：`HTMLMediaElement.playbackRate` / `preservesPitch` 的缺省（1 倍、变速不变调）。 */
   playbackRate = 1
   preservesPitch = true
+  /** 132：`HTMLMediaElement.duration`（秒），元数据未到时是 NaN。 */
+  duration = Number.NaN
   playCalls = 0
   pauseCalls = 0
   /** 38c：元素当前的 `src`——`createElement(url)` 时设为 url，`removeAttribute('src')` 清空。撤销 URL 的
@@ -1910,4 +1912,48 @@ test('49e：暂停中的元素也跟着调整（恢复播放时就是新速率�
   jb.resume()
   await flush()
   assert.equal(host.elements.at(-1)!.playbackRate, 1.5)
+})
+
+// 132：进度条用的两个读数与一个入口。官方 `MusicController.SeekTo`（`MusicController.cs:129-139`）：不允许控制音轨时直接返回；
+// 进度条的总长是轨道自己的长度（`NowPlayingOverlay.cs:337`），本仓取元素的 `duration`，元数据还没出来时退回谱面给的长度。
+
+test('132：seekTo 把当前元素的位置跳到给定毫秒；没有元素时是空操作', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.seekTo(5000)
+  assert.equal(host.elements.length, 0, '还没有元素：不建元素、不报错')
+  jb.play('a')
+  await flush()
+  jb.seekTo(12_345)
+  assert.equal(host.elements.at(-1)!.currentTime, 12.345)
+  assert.equal(jb.currentTimeMs(), 12_345)
+})
+
+test('132：不允许控制音轨时 seekTo 无效（官方 MusicController.SeekTo 的 AllowTrackControl 守卫）；选中被锁不挡 seek', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await flush()
+  jb.seekTo(1000)
+  jb.setTrackControlAllowed(false)
+  jb.seekTo(9000)
+  assert.equal(host.elements.at(-1)!.currentTime, 1, '被挡')
+  jb.setTrackControlAllowed(true)
+  jb.setSelectionLocked(true)
+  jb.seekTo(9000)
+  assert.equal(host.elements.at(-1)!.currentTime, 9, '只有 AllowTrackControl 管 seek，beatmap.Disabled 不管')
+})
+
+test('132：currentLengthMs 取元素 duration；duration 还不是有限数（元数据未到）时退回队列曲目给的长度；没有曲目为 0', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  assert.equal(jb.currentLengthMs(), 0)
+  jb.setQueue([track('a', 0, 90_000)])
+  jb.play('a')
+  await flush()
+  assert.equal(jb.currentLengthMs(), 90_000, 'FakeElement.duration 是 NaN：退回曲目长度')
+  host.elements.at(-1)!.duration = 93.5
+  assert.equal(jb.currentLengthMs(), 93_500)
 })
