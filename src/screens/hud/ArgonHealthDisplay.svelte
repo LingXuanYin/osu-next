@@ -65,9 +65,9 @@
 >
   <div class="track"></div>
   <!-- 损伤段：显示值到发光值（失误时变红，500 ms 后收回）。胶囊两端各一个半径：左端藏在主条下面，右端落在发光值的位置（与主条同一套「端点 ± 半径」）。 -->
-  <div class="damage" class:on={missing} style:left={`calc(var(--hud-u) * ${endX(healthBar) - R})`} style:width={`calc(var(--hud-u) * ${Math.max(endX(glowBar) - endX(healthBar), 0) + 2 * R})`}></div>
-  <div class="fill" style:width={`calc(var(--hud-u) * ${endX(healthBar) + R})`} style:opacity={mainAlpha}></div>
-  <div class="glow" class:missing style:left={`calc(var(--hud-u) * ${endX(healthBar) - 40})`} style:opacity={mainAlpha}></div>
+  <div class="damage" data-testid="hud-health-damage" class:on={missing} style:left={`calc(var(--hud-u) * ${endX(healthBar) - R})`} style:width={`calc(var(--hud-u) * ${Math.max(endX(glowBar) - endX(healthBar), 0) + 2 * R})`}></div>
+  <div class="fill" data-testid="hud-health-fill" style:width={`calc(var(--hud-u) * ${endX(healthBar) + R})`} style:opacity={mainAlpha}></div>
+  <div class="glow" data-testid="hud-health-glow" class:missing style:left={`calc(var(--hud-u) * ${endX(healthBar) - 40})`} style:opacity={mainAlpha}></div>
 </div>
 <!-- 血条线（`ArgonSkin.cs:178-184`、`:266-269`）：45 × 3，原点 CentreLeft、Y = 30，圆角 0.5 × 短边。 -->
 {#if showLine}
