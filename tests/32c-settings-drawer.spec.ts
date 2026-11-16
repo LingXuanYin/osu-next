@@ -140,9 +140,9 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     expect(box!.width).toBeCloseTo(OFFICIAL_DRAWER_WIDTH * s1, 1)
 
     await expect(page.getByTestId('screen-dim')).toBeVisible()
-    // 推屏：每帧 DampContinuously 趋近，到位后落在目标值（`App.svelte` 的 pushStep 到位即归位）。屏幕外层的 `left` 读的就是它。
+    // 推屏：每帧 DampContinuously 趋近，到位后落在目标值（`App.svelte` 的 pushStep 到位即归位）。124 / F-02 起照官方只平移（`OsuGame.cs:1749` 的 X），读屏幕外层 `transform` 的 x 分量。
     await expect
-      .poll(async () => page.locator('.screen-stage').evaluate((el) => Number.parseFloat(getComputedStyle(el).left)))
+      .poll(async () => page.locator('.screen-stage').evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform).m41))
       .toBeCloseTo(OFFICIAL_PUSH_PX * s1, 1)
   })
 

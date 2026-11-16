@@ -12,7 +12,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
-import { difficultyRow, useFlatCarousel } from './helpers/songSelect43o'
+import { clickUnlessSelected, difficultyRow, useFlatCarousel } from './helpers/songSelect43o'
 
 const ART = process.env.OW_ARTIFACT_DIR
 
@@ -132,7 +132,7 @@ test.describe('124 流畅度', () => {
     await expect(difficultyRow(page, 'Light')).toHaveCount(1)
 
     // 先停在轻集上，等它的预览、详情、背景都读完。
-    await difficultyRow(page, 'Light').click()
+    await clickUnlessSelected(difficultyRow(page, 'Light'))
     await page.waitForTimeout(3000)
 
     const t0 = await now(page)
@@ -164,7 +164,7 @@ test.describe('124 流畅度', () => {
 
     await page.evaluate(() => {
       const w = window as unknown as { __push124: { frames: { t: number; x: number; w: number; sw: number }[]; stop: boolean } }
-      const state = (w.__push124 = { frames: [], stop: false })
+      const state: { frames: { t: number; x: number; w: number; sw: number }[]; stop: boolean } = (w.__push124 = { frames: [], stop: false })
       const loop = (t: number): void => {
         const stage = document.querySelector('.screen-stage')
         if (stage) {
