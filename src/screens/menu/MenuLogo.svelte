@@ -245,13 +245,15 @@
     cursor: default;
   }
 
-  /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。 */
+  /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。
+   * `will-change: transform`：这层每帧由脚本改缩放，提前升成合成层，缩放只在合成器里做，不每帧重画球里的渐变、12 个三角与外发光。 */
   .menu-logo-visual {
     position: absolute;
     inset: 0;
     display: grid;
     place-items: center;
     pointer-events: none;
+    will-change: transform;
   }
 
   /* 球：官方 logoContainer（CircularContainer，Masking，`OsuLogo.cs:172-213`）。 */
