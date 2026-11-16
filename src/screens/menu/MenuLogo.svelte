@@ -109,7 +109,8 @@
     }
     if (ripple !== lastRipple) {
       lastRipple = ripple
-      if (rippleEl) rippleEl.style.transform = ripple
+      // 写成自定义属性、由圆盘自己的 `transform` 读：外层一旦有 `transform` 就成了隔离组，圆盘的 `plus-lighter` 只能在组内相加。
+      if (rippleEl) rippleEl.style.setProperty('--logo-ripple-motion', ripple)
     }
     if (Math.abs(trianglesVelocity - lastVelocity) > 1e-3 && trianglesEl) {
       lastVelocity = trianglesVelocity
@@ -168,7 +169,7 @@
   style:--menu-logo-glow-scale={diameter / MAIN_MENU_LOGO_DIAMETER}
 >
   <!-- ripple：官方是整张 logo 贴图的一份加法拷贝，在振幅层之下、遮罩之外（`OsuLogo.cs:133-148`、`:325-329`），露出来的是球边外的一圈。 -->
-  <span class="menu-logo-ripple" bind:this={rippleEl} aria-hidden="true" style:opacity={alpha}>
+  <span class="menu-logo-ripple" bind:this={rippleEl} aria-hidden="true" style:--logo-ripple-layer-alpha={alpha}>
     <span class="menu-logo-ripple-disc"></span>
   </span>
 
@@ -276,8 +277,10 @@
     inset: 0;
   }
 
-  /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：一份球的加法拷贝，alpha 与缩放是 SharedLogo 每帧按 `logoPulse.ts` 写进来的自定义属性。
-   * 外层承接悬停 / 按下 / 拖动（`setMotion()`），内层的圆盘读自己的缩放；画在频谱环与球之下，看得见的是球边外扩出来的那一圈。 */
+  /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：一份球的加法拷贝（`Blending.Additive`，`:142`），alpha 与缩放是 SharedLogo 每帧按
+   * `logoPulse.ts` 写进来的自定义属性；画在频谱环与球之下，看得见的是球边外扩出来的那一圈。
+   * 外层只传自定义属性、自己不设 `transform` / `opacity`（否则成了隔离组，圆盘的 `plus-lighter` 只在组内相加、对页面退化成 alpha 合成）：
+   * 悬停 / 按下 / 拖动（`--logo-ripple-motion`，`setMotion()`）、交接透明度（`--logo-ripple-layer-alpha`）都乘在圆盘自己身上。两层同盒、同支点，结果相同。 */
   .menu-logo-ripple {
     position: absolute;
     inset: 0;
@@ -289,8 +292,8 @@
     border-radius: 50%;
     background: linear-gradient(180deg, #ff66ab, #cc5289);
     mix-blend-mode: plus-lighter;
-    opacity: var(--logo-ripple-alpha, 0);
-    transform: scale(var(--logo-ripple-scale, 1));
+    opacity: calc(var(--logo-ripple-alpha, 0) * var(--logo-ripple-layer-alpha, 1));
+    transform: var(--logo-ripple-motion, scale(1)) scale(var(--logo-ripple-scale, 1));
   }
 
   .menu-logo-face {
