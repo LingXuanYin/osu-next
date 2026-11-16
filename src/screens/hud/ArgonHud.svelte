@@ -74,6 +74,8 @@
     scrollDirection: ScrollDirection
     keyCounterStore: KeyCounterStore
     keyCounterActionIds: readonly string[]
+    /** 回放 / Autoplay：按键计数器一律显示（官方 `KeyCounterDisplay.AlwaysVisible = HasReplayLoaded`，122 D-01）。 */
+    replayLoaded?: boolean
     songProgress: ProgressProps
     /** 官方 `ShowHud`：主件层显示与否（48j，见头注释）。 */
     shown: boolean
@@ -82,7 +84,7 @@
     /** 主件层最前面的件（游玩屏的排行榜）。 */
     children?: Snippet
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, songProgress, shown, playfieldLayerShown, children }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, children }: Props = $props()
 
   // 皮肤在一局里不会变（游玩中套用被挂起，`setSkinApplyDeferred`），挂载时定一次。
   const plan = untrack(() => planHudSkin(currentSkin, mode))
@@ -269,10 +271,10 @@
     {#if component.family === 'legacy' && kit?.health}
       <LegacyHealthDisplay health={score.health} kit={kit.health} {hitCount} {placement} />
     {:else}
-      <ArgonHealthDisplay health={score.health} {missCount} {placement} showLine={false} />
+      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} {placement} showLine={false} />
     {/if}
   {:else if component.role === 'keyCounter'}
-    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} {placement} legacy={component.family === 'legacy' ? (kit?.keys ?? undefined) : undefined} />
+    <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} {placement} legacy={component.family === 'legacy' ? (kit?.keys ?? undefined) : undefined} />
   {:else if component.role === 'songProgress'}
     {#if component.family === 'legacy'}
       <LegacySongProgress {placement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
@@ -301,7 +303,7 @@
       {/each}
     {/if}
     {#if healthFamily === 'builtin'}
-      <ArgonHealthDisplay health={score.health} {missCount} placement={plan.health.placement} showLine={showDecor} />
+      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} placement={plan.health.placement} showLine={showDecor} />
     {/if}
     {#if scoreFamily === 'builtin'}
       <ArgonScoreCounter value={score.totalScore} placement={plan.score.placement} />
@@ -339,9 +341,9 @@
       <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
     {/if}
     {#if keysFamily === 'builtin'}
-      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} />
+      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} />
     {:else if legacyKeys}
-      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} placement={plan.keyCounter.placement} legacy={legacyKeys} />
+      <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} legacy={legacyKeys} />
     {/if}
     {#if plan.songProgress.family === 'legacy'}
       {#if progressPlacement}
