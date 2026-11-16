@@ -187,7 +187,8 @@
     <!-- 126：预热 lazer logo 的绘制程序。环的进度用 stroke-dasharray 画，Skia 在 GPU 上用 ButtCappedDashedCircleOp 画它，
          浏览器 GPU 进程里第一次画时要现编着色器程序（远端冷启动 trace：GrGLProgramBuilder::finalize → driver_link_program 约 95 ms），
          此前这一下落在 logo 出现后约 40–120 ms，卡掉一大帧。这里从片头第一帧起画一个同样结构、同样描边与虚线的环（黑色画在黑底上，看不见），
-         让那次编译落在开场 0–200 ms 的纯黑静止段里；logo 真正出现时程序已经在缓存里。 -->
+         让那次编译落在开场的欢迎字段（远端实测落在 300–450 ms：画面只有静止的「wel」，400 ms 换字可能晚一帧，没有连续动画可卡）；
+         logo 真正出现时程序已经在缓存里。 -->
     <svg class="intro-lazer-logo-warmup" data-testid="intro-lazer-logo-warmup" viewBox="0 0 960 960" aria-hidden="true">
       <g transform="rotate(-90 480 480)">
         <circle class="logo-highlight" cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" />
