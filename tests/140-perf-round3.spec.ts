@@ -2,7 +2,7 @@
 //
 //   A  C-06 剩余：过渡屏左列提示卡与右栏的滑入、淡入是合成器动画——主线程被长任务占住期间，屏幕上的卡片照样在走（CDP 截屏流逐帧量卡片右缘）。
 //      官方在后台线程装配 Player（`PlayerLoader.cs:549-564` `LoadComponentAsync`），装配期间过渡屏动画不受影响；浏览器里最接近的就是合成器动画（leader 2026-11-17 裁定）。
-//   A2 卡片与右栏的逐帧位置仍是官方曲线：750 ms 起 500 ms OutQuint 横移（`PlayerLoader.cs:622-629`），rAF 逐帧读计算样式。
+//   A2 卡片与右栏的位置与透明度仍是官方曲线：750 ms 起 500 ms OutQuint 横移、Out 淡入（`PlayerLoader.cs:622-629`），定格时钟下读计算样式。
 //   B  设置页预挂载不在主菜单期间留下 ≥ 100 ms 的长任务（124 的空闲预挂载在远端是一整段 288 ms）。
 //   C  片头开场（冷启动浏览器）不掉大帧：虚线环着色器的首次编译挪到片头挂载之前（126 交回的那一下，落在 el 300–450）。
 //
@@ -15,6 +15,7 @@ import { gotoMainMenuInitial, gotoSongSelect, useRealLoaderClock } from './helpe
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { decodePng } from './helpers/pngTools'
+import { installLoaderClock, setLoaderElapsed } from './helpers/loader16b'
 
 const ART = process.env.OW_ARTIFACT_DIR
 
@@ -40,33 +41,24 @@ async function toLoaderReady(page: Page): Promise<void> {
   await page.waitForTimeout(1500)
 }
 
-/** 官方 OutQuint（`DefaultEasingFunction.cs`）：1 − (1 − x)^5。 */
-function outQuint(x: number): number {
-  const c = Math.min(1, Math.max(0, x))
-  return 1 - (1 - c) ** 5
-}
-
-/** 首次进场的左列横移（列宽倍数）：750 ms 之前 −1，之后 500 ms OutQuint 到 0（`PlayerLoader.cs:375,622-629`）。 */
-function cardOffsetAt(tMs: number): number {
-  return -1 + outQuint((tMs - 750) / 500)
-}
 
 test.describe('140 流畅度第三轮', () => {
-  test('A C-06 主线程被 350 ms 长任务占住期间，过渡屏左列提示卡仍在滑入（屏幕上的位置逐帧在变，不停住再一下跳到位）', async ({ page }) => {
+  test('A C-06 主线程被 600 ms 长任务占住期间，过渡屏左列提示卡仍在滑入（屏幕上的位置逐帧在变，不停住再一下跳到位）', async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await toLoaderReady(page)
     // 卡片涂成品红，截屏流里好认；只改颜色，不碰位置、透明度与动画。
     await page.addStyleTag({ content: '.loader-card { background: rgb(255, 0, 255) !important; box-shadow: none !important; }' })
-    // 卡片刚开始滑（过渡屏时钟 780 ms）时，在 rAF 回调里忙等 350 ms：模拟过渡屏帧回调里挂游玩屏组件那一段（124 报告：远端 282 ms + 188 ms）。
+    // 过渡屏时钟到 600 ms（卡片 750 ms 起滑，游玩屏 650 ms 起挂）时，在 rAF 回调里忙等 600 ms，盖住滑入的前一大半：模拟过渡屏帧回调里挂游玩屏组件、
+    // 再初始化 Pixi 那一段（124 报告：远端 282 ms + 188 ms，正落在滑入前后）。从 600 ms 起而不是等滑起来再卡：游玩屏自己的挂载会把下一帧推到 900 ms 以后，那时再卡就错过了滑入。
     await page.evaluate(() => {
       const w = window as unknown as { __stall140: { start: number; end: number } | null }
       w.__stall140 = null
       const loop = (): void => {
         const root = document.querySelector<HTMLElement>('[data-loader-t]')
-        if (root && Number(root.dataset.loaderT) >= 780 && w.__stall140 === null) {
+        if (root && Number(root.dataset.loaderT) >= 600 && w.__stall140 === null) {
           const start = performance.timeOrigin + performance.now()
-          while (performance.timeOrigin + performance.now() - start < 350) {
+          while (performance.timeOrigin + performance.now() - start < 600) {
             // 忙等
           }
           w.__stall140 = { start, end: performance.timeOrigin + performance.now() }
@@ -112,7 +104,7 @@ test.describe('140 流畅度第三轮', () => {
     // 长任务正中的那一帧原图，留作肉眼核对。
     const mid = shots.find((s) => s.ts - stall.start >= (stall.end - stall.start) / 2)
     if (ART && mid) fs.writeFileSync(path.join(ART, 'A-stall-mid.png'), Buffer.from(mid.data, 'base64'))
-    // 主线程卡住的 350 ms 里，屏幕上的卡片右缘至少换过 3 个位置，且一直往右（OutQuint 横移单调）。
+    // 主线程卡住的 600 ms 里，屏幕上的卡片右缘至少换过 3 个位置，且一直往右（OutQuint 横移单调）。
     expect(positions.length, `长任务期间截屏流里卡片右缘出现过的位置：${JSON.stringify(during)}`).toBeGreaterThanOrEqual(3)
     const seen = during.flatMap((f) => (f.right === null ? [] : [f.right]))
     expect(
@@ -122,49 +114,48 @@ test.describe('140 流畅度第三轮', () => {
     expect(errors).toEqual([])
   })
 
-  test('A2 C-06 左列与右栏逐帧仍是官方曲线：750 ms 起 500 ms OutQuint 横移（rAF 逐帧读计算样式）', async ({ page }) => {
+  test('A2 C-06 定格时钟下左列与右栏的位置与透明度仍是官方曲线：750 ms 起 500 ms OutQuint 横移、Out 淡入（读计算样式）', async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
-    await toLoaderReady(page)
-    await page.evaluate(() => {
-      const w = window as unknown as { __curve140: { lt: number; card: number; side: number; late: number }[]; __curve140stop: boolean }
-      w.__curve140 = []
-      w.__curve140stop = false
-      const tx = (el: HTMLElement): number => {
-        const m = new DOMMatrixReadOnly(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform)
-        return m.m41 / el.offsetWidth
-      }
-      const loop = (ts: number): void => {
-        const root = document.querySelector<HTMLElement>('[data-loader-t]')
-        const cards = document.querySelector<HTMLElement>('[data-testid="loader-cards"]')
-        const side = document.querySelector<HTMLElement>('[data-testid="loader-side"]')
-        // `late`：这次读样式比本帧起点晚了多少（同一帧里过渡屏自己的回调可能先占住主线程几百毫秒，比如挂游玩屏；合成器动画在这段时间里照走）。
-        if (root && cards && side) w.__curve140.push({ lt: Number(root.dataset.loaderT), card: tx(cards), side: tx(side), late: performance.now() - ts })
-        if (!w.__curve140stop) requestAnimationFrame(loop)
-      }
-      requestAnimationFrame(loop)
-    })
+    // 手动时钟（16b 的写法）：每个时刻定格后读计算样式，与官方曲线的手算值比。真实时钟下的逐帧行为由 A 量（rAF 回调与合成器取样的时刻对不齐，不在这里比）。
+    await installLoaderClock(page, 0)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles([{ name: 'cards.osz', mimeType: 'application/octet-stream', buffer: epilepsyOsz() }])
+    await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(1500)
     await page.keyboard.press('Control+Enter')
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __curve140: { lt: number }[] }).__curve140.some((f) => f.lt > 1400)), { timeout: 15_000 }).toBe(true)
-    const samples = await page.evaluate(() => {
-      const w = window as unknown as { __curve140: { lt: number; card: number; side: number; late: number }[]; __curve140stop: boolean }
-      w.__curve140stop = true
-      return w.__curve140.filter((f) => f.lt <= 1400)
-    })
-    artifact('A2-curve.json', samples)
-    // 主线程装配游玩屏期间 rAF 本来就停（合成器动画照走，那是 A 量的），这里只要求滑入段里有采样可比。
-    expect(samples.filter((s) => s.lt > 750 && s.lt < 1250).length, '滑入期间的采样帧').toBeGreaterThanOrEqual(2)
-    for (const s of samples) {
-      // `data-loader-t` 是过渡屏在本帧起点附近读的时钟；读计算样式时动画取的是读的那一刻（合成器动画不等主线程），
-      // 所以允许落在 [lt − 40, lt + late + 5] 这段时刻的曲线值之间（`late` = 读样式时距本帧起点多久）。
-      const lo = cardOffsetAt(s.lt - 40) - 0.01
-      const hi = cardOffsetAt(s.lt + s.late + 5) + 0.01
-      expect(s.card, `左列横移 @${s.lt}（官方 OutQuint 在 ${lo.toFixed(3)}..${hi.toFixed(3)}）`).toBeGreaterThanOrEqual(lo)
-      expect(s.card, `左列横移 @${s.lt}`).toBeLessThanOrEqual(hi)
-      // 右栏与左列镜像（`:376,626`）。
-      expect(s.side, `右栏横移 @${s.lt}`).toBeGreaterThanOrEqual(-hi)
-      expect(s.side, `右栏横移 @${s.lt}`).toBeLessThanOrEqual(-lo)
+    await expect(page.getByTestId('player-loader')).toBeVisible()
+    const read = (): Promise<{ card: number; cardAlpha: number; side: number; sideAlpha: number }> =>
+      page.evaluate(() => {
+        const of = (el: HTMLElement): { x: number; a: number } => {
+          const cs = getComputedStyle(el)
+          return { x: new DOMMatrixReadOnly(cs.transform === 'none' ? undefined : cs.transform).m41 / el.offsetWidth, a: Number(cs.opacity) }
+        }
+        const c = of(document.querySelector<HTMLElement>('[data-testid="loader-cards"]')!)
+        const s = of(document.querySelector<HTMLElement>('[data-testid="loader-side"]')!)
+        return { card: c.x, cardAlpha: c.a, side: s.x, sideAlpha: s.a }
+      })
+    // 手算值：横移 −(1 − x)^5（OutQuint），透明度 1 − (1 − x)^2（Easing.Out），x = (t − 750) / 500。
+    const expected: [number, number, number][] = [
+      [700, -1, 0],
+      [760, -0.90392, 0.0396],
+      [800, -0.59049, 0.19],
+      [900, -0.16807, 0.51],
+      [1000, -0.03125, 0.75],
+      [1300, 0, 1],
+    ]
+    const got: unknown[] = []
+    for (const [t, offset, alpha] of expected) {
+      await setLoaderElapsed(page, t)
+      const v = await read()
+      got.push({ t, ...v })
+      // 列宽取整到像素（offsetWidth）带来约 0.002 的误差，关键帧插值 < 0.003。
+      expect(Math.abs(v.card - offset), `@${t} 左列横移 ${v.card.toFixed(4)}，官方 ${offset}`).toBeLessThan(0.006)
+      expect(Math.abs(v.side + offset), `@${t} 右栏横移 ${v.side.toFixed(4)}，官方 ${-offset}`).toBeLessThan(0.006)
+      expect(Math.abs(v.cardAlpha - alpha), `@${t} 左列透明度 ${v.cardAlpha}，官方 ${alpha}`).toBeLessThan(0.006)
+      expect(Math.abs(v.sideAlpha - alpha), `@${t} 右栏透明度 ${v.sideAlpha}，官方 ${alpha}`).toBeLessThan(0.006)
     }
+    artifact('A2-curve.json', got)
     expect(errors).toEqual([])
   })
 
