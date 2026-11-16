@@ -41,11 +41,60 @@ export class ChordCapture {
   }
 }
 
+/** 可读键名表：官方 `ReadableKeyCombinationProvider.GetReadableString`（osu-framework `Input/ReadableKeyCombinationProvider.cs`，`pinned-framework-2026.629.0`）
+ *  里的名字，键是本仓 `PhysicalKey`（`KeyboardEvent.code` 归一化后的小写名，`inputEvents.ts`）。表里没有的键（字母、数字、F 键、其余）走 `readableKeyName` 的兜底。
+ *  方向键官方走基础库的 `InputKey.ToString()`，读出来是 `Left` / `Right` / `Up` / `Down`；`equal` 在官方是 `Plus`，`minus` 是 `Minus`。 */
+const READABLE_KEY_NAMES: Readonly<Record<string, string>> = {
+  control: 'Ctrl',
+  shift: 'Shift',
+  alt: 'Alt',
+  super: 'Win',
+  escape: 'Esc',
+  backspace: 'Backsp',
+  insert: 'Ins',
+  delete: 'Del',
+  pageup: 'PgUp',
+  pagedown: 'PgDn',
+  capslock: 'Caps',
+  numpadenter: 'NumpadEnter',
+  arrowup: 'Up',
+  arrowdown: 'Down',
+  arrowleft: 'Left',
+  arrowright: 'Right',
+  backquote: '~',
+  minus: 'Minus',
+  equal: 'Plus',
+  bracketleft: '[',
+  bracketright: ']',
+  semicolon: ';',
+  quote: '"',
+  comma: ',',
+  period: '.',
+  slash: '/',
+  backslash: '\\',
+  mediatrackprevious: 'Media Previous',
+  mediatracknext: 'Media Next',
+  mediaplaypause: 'Media Play',
+  mouseleft: 'M1',
+  mousemiddle: 'M3',
+  mouseright: 'M2',
+  mouseback: 'M4',
+  mouseforward: 'M5',
+  wheelup: 'Wheel Up',
+  wheeldown: 'Wheel Down',
+  wheelleft: 'Wheel Left',
+  wheelright: 'Wheel Right',
+}
+
+/** 一个物理键的可读名：表里有就用表，没有就首字母大写（`a` → `A`、`f4` → `F4`、`space` → `Space`）。 */
+export function readableKeyName(key: string): string {
+  return READABLE_KEY_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
+}
+
+/** 官方用 '-' 把一个组合里的键连起来（`ReadableKeyCombinationProvider.cs:36`）。 */
 export function formatSlot(slot: Slot): string {
   if (!slot) return t(ActionStrings.noKeyBinding)
-  return slot.keys
-    .map((k) => k.charAt(0).toUpperCase() + k.slice(1))
-    .join('+')
+  return slot.keys.map(readableKeyName).join('-')
 }
 
 export type ApplyOutcome =

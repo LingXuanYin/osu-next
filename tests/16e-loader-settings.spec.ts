@@ -110,7 +110,7 @@ async function openSettings(page: Page): Promise<void> {
 
 async function closeSettings(page: Page): Promise<void> {
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 async function setSettingsSlider(page: Page, testid: string, percent: number): Promise<void> {

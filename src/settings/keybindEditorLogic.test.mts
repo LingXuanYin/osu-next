@@ -6,7 +6,32 @@ import { ChordCapture, capturePointerEffect, evaluateBinding, formatSlot, withSl
 test('formatSlot：空槽位与组合键的展示文本', () => {
   assert.equal(formatSlot(null), '(空)')
   assert.equal(formatSlot(chord('z')), 'Z')
-  assert.equal(formatSlot(chord('control', 'f4')), 'Control+F4')
+  assert.equal(formatSlot(chord('control', 'f4')), 'Ctrl-F4')
+})
+
+// E-11：键名照官方 `ReadableKeyCombinationProvider`（`GetReadableString` 用 '-' 连接，`:36`；名字表 `:289-296` 一带）。
+test('formatSlot：可读键名照官方（鼠标键 M1/M2/M3、Ctrl、方括号、滚轮、方向键）', () => {
+  assert.equal(formatSlot(chord('mouseleft')), 'M1')
+  assert.equal(formatSlot(chord('mouseright')), 'M2')
+  assert.equal(formatSlot(chord('mousemiddle')), 'M3')
+  assert.equal(formatSlot(chord('mouseback')), 'M4')
+  assert.equal(formatSlot(chord('mouseforward')), 'M5')
+  assert.equal(formatSlot(chord('control', 'arrowright')), 'Ctrl-Right')
+  assert.equal(formatSlot(chord('arrowleft')), 'Left')
+  assert.equal(formatSlot(chord('arrowup')), 'Up')
+  assert.equal(formatSlot(chord('bracketleft')), '[')
+  assert.equal(formatSlot(chord('bracketright')), ']')
+  assert.equal(formatSlot(chord('semicolon')), ';')
+  assert.equal(formatSlot(chord('backquote')), '~')
+  assert.equal(formatSlot(chord('wheelup')), 'Wheel Up')
+  assert.equal(formatSlot(chord('wheeldown')), 'Wheel Down')
+  assert.equal(formatSlot(chord('numpadenter')), 'NumpadEnter')
+  assert.equal(formatSlot(chord('escape')), 'Esc')
+  assert.equal(formatSlot(chord('backspace')), 'Backsp')
+  assert.equal(formatSlot(chord('space')), 'Space')
+  assert.equal(formatSlot(chord('control', 'alt', 'r')), 'Ctrl-Alt-R')
+  assert.equal(formatSlot(chord('f11')), 'F11')
+  assert.equal(formatSlot(chord('1')), '1')
 })
 
 test('evaluateBinding：与当前值相同——unchanged', () => {

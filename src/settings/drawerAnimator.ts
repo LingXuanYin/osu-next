@@ -1,0 +1,50 @@
+// 123（E-01、E-03、F-03）：设置抽屉的进出场。官方 `SettingsPanel.PopIn` / `PopOut`（`SettingsPanel.cs:175-209`，`pinned-b11b274d`）：
+// 每次都从**当前位置**出发：内容 `MoveToX(目标, 600, OutQuint)`、整体 `FadeTo(目标, 300, OutQuint)`，中途反向也不跳变、不重播。
+//
+// 旧做法是 Svelte 的 `in:` / `out:` 过渡挂在 `{#if}` 上：它们是两条互不相识的动画，在出场中途重开会复用同一个节点并从 0 重播入场；入场中途关会先跳到终点再起出场。
+// 现在抽屉常驻，显隐只是一个布尔值；动画用 Web Animations API 现起：读出此刻（含正在播的动画）的位移与透明度，作为新动画的起点，时长与缓动照官方给满。
+// CSS `transition` 做不到这一点：反向时 Chromium 会按「反转缩短」折算时长。
+//
+// 缓动 OutQuint = `1 − (1 − t)^5`（`osu-framework` `DefaultEasingFunction.cs`），写成 CSS `linear()` 采样（`SAMPLES` 个点，最大误差见单测），
+// 与全站其它处用的 `svelte/easing` 的 `quintOut` 是同一条公式。
+
+import { quintOut } from 'svelte/easing'
+import { SETTINGS_DRAWER_FADE_MS, SETTINGS_DRAWER_SLIDE_MS } from './settingsDrawerMotion.ts'
+
+const SAMPLES = 64
+
+/** OutQuint 的 CSS `linear()` 采样表达式。 */
+export function quintOutLinearEasing(samples: number = SAMPLES): string {
+  const stops: string[] = []
+  for (let i = 0; i <= samples; i++) stops.push(String(Math.round(quintOut(i / samples) * 10000) / 10000))
+  return `linear(${stops.join(', ')})`
+}
+
+/** 抽屉处于「收起」时的位移（CSS，`--s1` 是外层单位）：整整一个抽屉宽，滑到视口左缘之外。 */
+export const DRAWER_HIDDEN_TRANSFORM = 'translateX(calc(var(--s1) * -570))'
+
+const running = new WeakMap<HTMLElement, Animation[]>()
+
+function currentTranslateX(el: HTMLElement): number {
+  const transform = getComputedStyle(el).transform
+  if (transform === '' || transform === 'none') return 0
+  return new DOMMatrixReadOnly(transform).m41
+}
+
+/**
+ * 把抽屉动画到 `shown` 的终态：先读出此刻的位移与透明度（有动画在播时是动画当前值，没有就是上一个终态），撤掉在播的动画，再把终态写到 `data-shown`（终态的基础样式在 `App.svelte` 里按它写），
+ * 然后从读到的起点起两条动画。读与写在同一个同步段里，中间不会插进一帧。
+ */
+export function slideDrawer(el: HTMLElement, shown: boolean): void {
+  const fromX = currentTranslateX(el)
+  const fromOpacity = Number(getComputedStyle(el).opacity)
+  for (const animation of running.get(el) ?? []) animation.cancel()
+  el.dataset.shown = shown ? 'true' : 'false'
+  const easing = quintOutLinearEasing()
+  // 终点位移取基础样式（收起态是 `DRAWER_HIDDEN_TRANSFORM`，显示态是 `none`）。起点读数是像素，终点用同一种写法的 CSS 值。
+  const endTransform = shown ? 'translateX(0px)' : DRAWER_HIDDEN_TRANSFORM
+  running.set(el, [
+    el.animate([{ transform: `translateX(${fromX}px)` }, { transform: endTransform }], { duration: SETTINGS_DRAWER_SLIDE_MS, easing }),
+    el.animate([{ opacity: fromOpacity }, { opacity: shown ? 1 : 0 }], { duration: SETTINGS_DRAWER_FADE_MS, easing }),
+  ])
+}
