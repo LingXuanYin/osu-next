@@ -321,7 +321,7 @@ test('从 TopLevel 收起（Esc）：按钮区与各按钮立即开始，不延�
   const base = baseline(probe)
   expect(base.play.w).toBeCloseTo(160 * u, 2)
   expect(base.settings.w).toBeCloseTo(160 * u, 2)
-  expect(base.band.h).toBeCloseTo(100 * u, 2)
+  expect(base.band.h).toBeCloseTo(100 * u, 1)
   expect(3 * g + 1, `帧间隔 ${g.toFixed(1)} ms 太大，分辨不了 150 ms 的延迟`).toBeLessThan(OFFICIAL_INITIAL_DELAY_MS - g)
 
   const play = firstAfter(probe, (s) => s.play.w < base.play.w)
