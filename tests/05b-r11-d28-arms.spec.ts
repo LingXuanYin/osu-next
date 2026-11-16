@@ -635,7 +635,9 @@ async function setupArmPage(
   // （43q 并入前后正对照 122.00 → 16.00）。它与条形不在同一条祖先链上，不改条形的混合分组，所以在这里把它隐藏
   // （同 `freezeAndNeutralize` 对 `.game-wide-flash` 的中和）：采样点的合成底回到 `body`，与 43q 之前逐位相同。
   // 不改成往它里面注入 B：那一层在压暗滤镜之内，注入值到像素只剩 0.9 倍，正对照「≈128 ±12」就不再成立。
-  await page.addStyleTag({ content: `.ss-background { display: none !important; }` })
+  // 120 / B-07 之后同理：右列的横向渐变底 `.ss-right-gradient`（官方 `SongSelect.cs:257-261`，黑 0 → 0.5，`pointer-events:none`）
+  // 铺在轮播列、画在条形之下，采样点正落在它上面（远端实测正对照 128 → 68 ≈ 128 × (1 − 0.47)）。一并隐藏，合成底回到 `body`。
+  await page.addStyleTag({ content: `.ss-background, .ss-right-gradient { display: none !important; }` })
   await page.waitForTimeout(150)
 
   // 修复轮 12 前提：无条形时 r₀ 处 5×5 device px 邻域（= `bandPeak` 5 个点的覆盖范围）平坦。
