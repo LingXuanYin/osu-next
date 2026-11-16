@@ -13,6 +13,7 @@ import { gotoMainMenuInitial, gotoSongSelect, revealToolbar, useRealLoaderClock 
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { clickUnlessSelected, difficultyRow, useFlatCarousel } from './helpers/songSelect43o'
+import { installLongTaskProbe, readLongTasks } from './helpers/longTaskProbe'
 
 const ART = process.env.OW_ARTIFACT_DIR
 
@@ -209,11 +210,11 @@ test.describe('124 流畅度', () => {
     // 官方只改 X，`ScreenOffsetContainer` 的尺寸不变（`OsuGame.cs:1103-1105` RelativeSizeAxes.Both）：整页宽度每一帧都等于视口宽。
     expect(report.widths, '推屏期间整页宽度不变').toEqual([viewport.width])
     expect(report.maxScrollWidth, '推出视口的那一截不产生横向滚动').toBeLessThanOrEqual(viewport.width)
-    // 不逐帧整页重算：推屏（开 + 关）期间样式与布局的总耗时，比不开设置的等长对照多出的部分不到 120 ms。
-    // 改前远端：开 579 ms + 关 408 ms（每帧约 425 个元素的样式重算加整页重排）；只平移之后这部分只剩抽屉自己的样式变化。
+    // 不逐帧整页重算：推屏（开 + 关）期间样式与布局的总耗时，比不开设置的等长对照多出的部分不到 250 ms。
+    // 远端 4090 成对读数（c-ux-perf-red4 / green3，×3）：改前多出 736 ms 上下（每帧约 425 个元素的样式重算加整页重排），改后 120–156 ms（抽屉自己的显隐与动画）。
     const pushMs = report.open.styleMs + report.open.layoutMs + report.close.styleMs + report.close.layoutMs
     const idleMs = report.idle.styleMs + report.idle.layoutMs
-    expect(pushMs - idleMs, `推屏期间样式 + 布局耗时（ms）比对照多出的部分；推屏 ${pushMs.toFixed(0)}，对照 ${idleMs.toFixed(0)}`).toBeLessThan(120)
+    expect(pushMs - idleMs, `推屏期间样式 + 布局耗时（ms）比对照多出的部分；推屏 ${pushMs.toFixed(0)}，对照 ${idleMs.toFixed(0)}`).toBeLessThan(250)
     expect(errors).toEqual([])
   })
 
@@ -288,6 +289,7 @@ test.describe('124 流畅度', () => {
     const errors = collectPageErrors(page)
     useRealLoaderClock(page)
     await installLongTasks(page)
+    await page.addInitScript(installLongTaskProbe) // 诊断：long-animation-frame 的脚本归因（谁、哪种回调）写进采样 JSON
     await gotoSongSelect(page)
     await page.getByTestId('osz-file-input').setInputFiles([{ name: 'slider.osz', mimeType: 'application/octet-stream', buffer: sliderOsz() }])
     await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 30_000 })
@@ -316,7 +318,8 @@ test.describe('124 流畅度', () => {
     })
     const tasks = (await longTasksSince(page, t0)).filter((t) => t.start <= t1)
     const slide = frames.filter((f) => f.lt >= 700 && f.lt <= 1300)
-    const report = { t0, t1, tasks, pacing: pacing(frames.map((f) => f.t)), slidePacing: pacing(slide.map((f) => f.t)), frames }
+    const loafs = ((await readLongTasks(page)) ?? []).filter((r) => r.kind === 'loaf' && r.start >= t0 && r.start <= t1)
+    const report = { t0, t1, tasks, loafs, pacing: pacing(frames.map((f) => f.t)), slidePacing: pacing(slide.map((f) => f.t)), frames }
     artifact('E-loader.json', report)
     expect(Math.max(0, ...tasks.map((t) => t.dur)), `过渡屏期间的长任务：${JSON.stringify(tasks)}`).toBeLessThan(120)
     expect(errors).toEqual([])

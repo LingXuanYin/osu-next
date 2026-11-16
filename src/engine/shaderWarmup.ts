@@ -35,18 +35,22 @@ const yieldTask = (): Promise<void> => new Promise((resolve) => setTimeout(resol
  * 逐条画一遍。`alive()` 为假（游玩屏已经卸载、Pixi 应用已销毁）时停下。从不抛：预热失败只意味着游玩里第一次用到时再编译。
  */
 export async function warmGameplayShaders(renderer: Renderer, alive: () => boolean): Promise<void> {
-  for (const make of SAMPLES) {
-    await yieldTask()
-    if (!alive()) return
-    const target = RenderTexture.create({ width: 1, height: 1 })
-    const sample = make()
-    try {
-      renderer.render({ container: sample, target })
-    } catch (error) {
-      console.warn('[shaderWarmup] warm-up render failed; this pipeline compiles on first use instead:', error)
-    } finally {
-      sample.destroy({ children: true })
-      target.destroy(true)
+  // 离屏目标只建一张、各条共用。每条建一张时远端读到每条 120–290 ms 的长任务，而同一上下文里第二个程序的编译链接只要约 16 ms（远端探针），成本在新建渲染目标这一侧。
+  const target = RenderTexture.create({ width: 1, height: 1 })
+  try {
+    for (const make of SAMPLES) {
+      await yieldTask()
+      if (!alive()) return
+      const sample = make()
+      try {
+        renderer.render({ container: sample, target })
+      } catch (error) {
+        console.warn('[shaderWarmup] warm-up render failed; this pipeline compiles on first use instead:', error)
+      } finally {
+        sample.destroy({ children: true })
+      }
     }
+  } finally {
+    if (alive()) target.destroy(true)
   }
 }
