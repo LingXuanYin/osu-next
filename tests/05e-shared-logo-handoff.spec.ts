@@ -139,17 +139,17 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     await gotoMenu(page)
     await freezeHandoff(page)
     // 同一个 JS 任务里点击并读闪光层：不经过任何 rAF，读到的就是输入处理当帧写下的值。
+    // 46b：闪光、Impact 的自定义属性写在球（`menu-logo`）上，不再写在 `.shared-logo` 上（那里会继承进频谱环的子树）。
     const flashAtClick = await page.evaluate(() => {
       const button = document.querySelector('[data-testid="menu-logo"]') as HTMLButtonElement
       button.click()
-      const layer = document.querySelector('[data-testid="shared-logo"]') as HTMLElement
-      return layer.style.getPropertyValue('--logo-flash-alpha')
+      return button.style.getPropertyValue('--logo-flash-alpha')
     })
     expectNear(Number(flashAtClick), 0.4, 1e-3, '点击同帧的闪光 alpha')
 
     const impact = async (): Promise<{ alpha: number; scale: number }> =>
       page.evaluate(() => {
-        const layer = document.querySelector('[data-testid="shared-logo"]') as HTMLElement
+        const layer = document.querySelector('[data-testid="menu-logo"]') as HTMLElement
         return {
           alpha: Number(layer.style.getPropertyValue('--logo-impact-alpha')),
           scale: Number(layer.style.getPropertyValue('--logo-impact-scale')),
@@ -167,7 +167,7 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     expectNear((await impact()).alpha, 0, 1e-3, 'Impact 走完后 alpha 回 0')
     // 点击闪光 1500 ms OutExpo：t=525 时已经很低，t>1500 为 0。
     await advanceHandoff(page, 1500)
-    const flashEnd = await page.getByTestId('shared-logo').evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--logo-flash-alpha')))
+    const flashEnd = await page.getByTestId('menu-logo').evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--logo-flash-alpha')))
     expectNear(flashEnd, 0, 1e-3, '点击闪光 1500 ms 后')
 
     // D308：展开态 logo 缩到 0.5（直径 100），占位宽 = 100 / 0.94 × 0.74；按钮行整行左移 20 × 2 - (140 + (200 / 0.94) / 4)。

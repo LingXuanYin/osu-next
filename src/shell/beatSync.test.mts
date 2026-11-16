@@ -83,13 +83,17 @@ test('beatPulse：四分之一拍（phase=0.25）在中点，值为 0.5', () => 
 // beatPulse(真实相位) 的值」，这是证伪 #3 的直接回归：旧代码从不写这个属性，CSS 也从不读它。
 // -------------------------------------------------------------------------------------------
 
-function fakeElement(): { style: { props: Map<string, string>; setProperty(k: string, v: string): void }; classList: { classes: Set<string>; toggle(name: string, on: boolean): void } } {
+function fakeElement(): {
+  style: { props: Map<string, string>; setProperty(k: string, v: string): void; getPropertyValue(k: string): string }
+  classList: { classes: Set<string>; toggle(name: string, on: boolean): void }
+} {
   const props = new Map<string, string>()
   const classes = new Set<string>()
   return {
     style: {
       props,
       setProperty: (k, v) => props.set(k, v),
+      getPropertyValue: (k) => props.get(k) ?? '',
     },
     classList: {
       classes,
@@ -162,6 +166,78 @@ test('attachBeatSync：detach() 后不再请求下一帧（cancel 被调用）',
   scheduler.fire(0)
   handle.detach()
   assert.equal(scheduler.cancelled, true)
+})
+
+// -------------------------------------------------------------------------------------------
+// 46b：逐帧写入只落在真正读它们的节点上。挂载节点（结算页 `<main>`、设置抽屉根）的子树很大，自定义属性又是继承的，
+// 每帧在它上面写一次，整棵子树都要重算样式（c-meas 实测结算页每帧 6.3 → 1.9 ms）。
+// -------------------------------------------------------------------------------------------
+
+function countingElement(): ReturnType<typeof fakeElement> & { writes: string[] } {
+  const el = fakeElement()
+  const writes: string[] = []
+  const set = el.style.setProperty
+  el.style.setProperty = (k, v) => {
+    writes.push(k)
+    set(k, v)
+  }
+  return Object.assign(el, { writes })
+}
+
+test('46b：给了逐帧节点时，--beat-phase / --beat-pulse 每帧写在它上面；挂载节点只有类名与 --beat-length', () => {
+  const root = countingElement()
+  const glow = countingElement()
+  const scheduler = fakeScheduler()
+  const controlPoints = new ControlPointInfo()
+  controlPoints.add(0, { kind: 'timing', time: 0, beatLength: 250, timeSignature: 4, omitFirstBarLine: false })
+  let source: BeatSyncSource = { controlPoints, trackTimeMs: 125 } // phase = 0.5
+  attachBeatSync(root as unknown as HTMLElement, () => source, scheduler, { frameTarget: () => glow as unknown as HTMLElement, registry: null })
+  scheduler.fire(0)
+  assert.equal(glow.style.props.get('--beat-phase'), '0.5000')
+  assert.equal(glow.style.props.get('--beat-pulse'), '0.0000')
+  assert.ok(root.classList.classes.has('beat-live'))
+  assert.equal(root.style.props.get('--beat-length'), '250ms')
+  assert.equal(root.style.props.has('--beat-phase'), false)
+  assert.equal(root.style.props.has('--beat-pulse'), false)
+
+  source = { controlPoints, trackTimeMs: 250 } // phase = 0
+  scheduler.fire(16)
+  assert.equal(glow.style.props.get('--beat-pulse'), '1.0000')
+  assert.deepEqual(root.writes, ['--beat-length'], '拍长没变：挂载节点上只写过第一帧那一次')
+})
+
+test('46b：--beat-length 只在拍长变化时写（没变的那些帧不碰挂载节点的样式）', () => {
+  const el = countingElement()
+  const scheduler = fakeScheduler()
+  attachBeatSync(el as unknown as HTMLElement, () => null, scheduler, { registry: null })
+  for (let t = 0; t < 5; t++) scheduler.fire(t * 16)
+  assert.equal(el.writes.filter((k) => k === '--beat-length').length, 1)
+  assert.equal(el.writes.filter((k) => k === '--beat-pulse').length, 5, '没给逐帧节点时逐帧属性照旧写在挂载节点上')
+  // 整串重写 style 属性（Svelte 的动态 `style={…}`）冲掉了行内值：下一帧补回来。
+  el.style.props.clear()
+  scheduler.fire(100)
+  assert.equal(el.style.props.get('--beat-length'), `${DEFAULT_BEAT_LENGTH}ms`)
+})
+
+test('46b：逐帧属性登记为不继承的数值属性（CSS.registerProperty），全站只登记一次；已登记过（抛错）不影响挂载', () => {
+  const defs: { name: string; syntax: string; inherits: boolean; initialValue: string }[] = []
+  const registry = {
+    registerProperty(def: { name: string; syntax: string; inherits: boolean; initialValue: string }) {
+      defs.push(def)
+      if (def.name === '--beat-phase') throw new Error('InvalidModificationError: already registered')
+    },
+  }
+  const scheduler = fakeScheduler()
+  attachBeatSync(fakeElement() as unknown as HTMLElement, () => null, scheduler, { registry })
+  attachBeatSync(fakeElement() as unknown as HTMLElement, () => null, fakeScheduler(), { registry })
+  assert.deepEqual(
+    defs.map((d) => [d.name, d.syntax, d.inherits, d.initialValue]),
+    [
+      ['--beat-phase', '<number>', false, '0'],
+      ['--beat-pulse', '<number>', false, '0'],
+    ],
+  )
+  scheduler.fire(0) // 第一个挂载照常跑
 })
 
 // -------------------------------------------------------------------------------------------

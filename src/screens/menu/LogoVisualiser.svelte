@@ -8,7 +8,15 @@
   // 05 号静态稿（`design/screen-main-menu.html`）只画了 5 轮里的 1 轮，本票要求画满 5 轮
   // （`design/screen-main-menu.tone.md` §7 第一条明确点名）。振幅计算的数值核心在
   // `./logoVisualiser.ts`（已离线单测），本文件只是命令式外壳 + SVG 绘制。
-  import { attachLogoVisualiser, dftAmplitudes, BARS_PER_VISUALISER, VISUALISER_ROUNDS, LOGO_BAR_RATIO, type LogoVisualiserHandle } from './logoVisualiser.ts'
+  import {
+    attachLogoVisualiser,
+    createVisualiserRoundPath,
+    dftAmplitudes,
+    BARS_PER_VISUALISER,
+    VISUALISER_ROUNDS,
+    LOGO_BAR_RATIO,
+    type LogoVisualiserHandle,
+  } from './logoVisualiser.ts'
   import { jukebox } from '../../shell/jukebox.ts'
 
   interface Props {
@@ -83,16 +91,18 @@
    *  同尺度相乘，两个 logo 尺寸（主菜单 D=200、选歌页 D=48）用同一个公式，不是写死的常量。
    *  此前的实现把条宽写死成 `5`（SVG 用户单位，本轮 8 之后=CSS px）——D=200 时官方公式给出
    *  ≈3.14px，固定 5px 偏粗；D=48 时官方公式给出 ≈0.75px（不到 1px，符合小 logo 上条形应该
-   *  纤细的观感），固定 5px 相对偏粗了近 7 倍，是明显可见的 parity 缺陷。 */
-  const BAR_WIDTH_FACTOR = Math.sqrt(2 * (1 - Math.cos((2 * Math.PI) / BARS_PER_VISUALISER))) / 2
+   *  纤细的观感），固定 5px 相对偏粗了近 7 倍，是明显可见的 parity 缺陷。
+   *  46b：系数（`LOGO_BAR_WIDTH_FACTOR`）与条形几何移到 `logoVisualiser.ts` 的 `createVisualiserRoundPath`。 */
 
-  const innerRadius = $derived(diameter / 2)
   // 修复轮 7 item 1：bar_length 与官方 size（直径）同尺度，不是半径的百分比——用 diameter，
   // 不是 innerRadius（此前的版本在这里用了半径，少算了整整一半，见上面 Props 头注释）。
   const maxBarLength = $derived(diameter * BAR_RATIO)
-  const barWidth = $derived(diameter * BAR_WIDTH_FACTOR)
 
   let amplitudes = $state<readonly number[]>(new Array(BARS_PER_VISUALISER).fill(0))
+  /** 46b：一轮 200 根条拼成的路径（5 轮共用同一条，各自旋转 72° × j）。原先是 1000 个 `<rect>`、每帧改 2000 个属性；
+   *  现在每帧只改 5 个 `d`（振幅没变时字符串相同，Svelte 不写 DOM）。几何逐根不变，推导见 `createVisualiserRoundPath`。 */
+  const roundPath = createVisualiserRoundPath()
+  const d = $derived(roundPath(amplitudes, diameter))
   // 修复轮 7 item 2（核实第 6 轮 leader 裁定）：改用 `getFloatTimeDomainData()`（原始时域采样，
   // 长度 = `fftSize`）自己做 DFT（`dftAmplitudes()`），不再依赖浏览器内置 FFT 的
   // `getFloatFrequencyData()`（窗函数/dB 归一化黑盒，此前两轮分别在这条路径上留下过量级错误，
@@ -136,17 +146,16 @@
     return () => handle.detach()
   })
 
-  const barAngles = Array.from({ length: BARS_PER_VISUALISER }, (_, i) => (i / BARS_PER_VISUALISER) * 360)
   // 官方 `j * 360 / visualiser_rounds`（LogoVisualisation.cs 的 `VisualisationDrawNode.Draw`）：
   // 5 轮各偏移 72°，与内层每根 bar 自己的角度相加，形成互相错开的"5 臂螺旋"叠加观感，不是 5 份
-  // 完全重合的复制。SVG 里两层 `rotate()` 天然相加，效果与官方单次相加等价。
+  // 完全重合的复制。路径里每根条已经转到 `i × 1.8°`，外面再套这一层 `rotate()`，两角相加，与官方单次相加等价。
   const roundOffsets = Array.from({ length: VISUALISER_ROUNDS }, (_, j) => (j * 360) / VISUALISER_ROUNDS)
 
   // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte`/`MainMenu.svelte` 的
   // `window.__ow*`，无条件暴露，不加 env 判断）。
   //
   // 05b 修复轮 11 item 2/3 为什么需要它：频谱条的**对外合成**要靠截图量像素增量来判定，而
-  // `<rect>` 的 y/height 每个 rAF 都会被引擎重写成真实音频的振幅——测量方从外部写死几何后，
+  // 条形几何（46b 起是每轮路径的 `d`，此前是 `<rect>` 的 y/height）每个 rAF 都会被引擎重写成真实音频的振幅——测量方从外部写死几何后，
   // 不冻住这个每帧重写，下一帧就会被覆盖（修复轮 10 踩过：不读回属性无法区分「修法无效」与
   // 「根本没生效」）。
   //
@@ -156,7 +165,7 @@
   // （`72j + 1.8i ≡ 288 (mod 360)`，逐对核过）。
   //
   // ⚠️ 修复轮 11 更正（leader 2026-10-02，云端全 360° 直方图实测，`.tmp/05b-fix-r11.md`）：
-  // 本注释此前把这个 288 当成了**屏幕方向角**，是错的。`<rect>` 画在 **−y 方向**（`y` 取负），
+  // 本注释此前把这个 288 当成了**屏幕方向角**，是错的。条形画在 **−y 方向**（`y` 取负，46b 的路径几何与原 `<rect>` 逐根相同），
   // 而 SVG `rotate(θ)` 的矩阵在 y 轴向下的屏幕坐标系里把 −y 基底映到屏幕角 `270° + θ`，
   // 故 θ=288 的真实屏幕方向是 **198°**（`(−0.951, −0.309)`）。实测：198° 处墨量密集、
   // 288° 处为 0（两者点积恰为 0，即原注释的采样方向与条形**垂直**，这解释了早期「恰好 0.00」）。
@@ -204,19 +213,7 @@
   style:opacity={alpha}
 >
   {#each roundOffsets as roundOffset, roundIndex (roundIndex)}
-    <g transform="rotate({roundOffset})">
-      {#each barAngles as angle, i (i)}
-        <g transform="rotate({angle})">
-          <rect
-            class="logo-visualiser-bar"
-            x={-barWidth / 2}
-            y={-(innerRadius + maxBarLength * amplitudes[i])}
-            width={barWidth}
-            height={maxBarLength * amplitudes[i]}
-          />
-        </g>
-      {/each}
-    </g>
+    <path class="logo-visualiser-round" transform="rotate({roundOffset})" {d} />
   {/each}
 </svg>
 
@@ -234,7 +231,7 @@
     overflow: visible;
     /* 修复轮 4（leader 裁定 2026-09-24 item 5）：官方 `OsuLogo.cs` 把整个 visualiser 挂件本身
      * 又整体乘了一层 `visualizer_default_alpha = 0.5f`（`v.Alpha = visualizer_default_alpha`，
-     * `OsuLogo.cs:97/164`）——这一层与 `.logo-visualiser-bar` 自己的 `opacity: 0.2`（对应官方
+     * `OsuLogo.cs:97/164`）——这一层与每轮路径 `.logo-visualiser-round` 自己的 `opacity: 0.2`（对应官方
      * 每根 bar 绘制色的 `transparent_white` 不透明度）是两个独立的乘数，缺这一层此前只有单条
      * 不透明度，整环比官方更亮。CSS `opacity` 在父子节点上会连乘，两层叠加即可复现。
      * 修复轮 5 item 5：这个值不再是静态 CSS——kiai 拍上要脉冲，改由 `alpha` prop 经
@@ -247,20 +244,22 @@
      *      两者任一都会给它建一个新的层叠上下文，并且默认**隔离**内部的混合模式：子元素的
      *      `mix-blend-mode` 只在这个隔离组内部彼此之间生效（组内部的"背景"一开始是全透明，
      *      与组外面的任何东西无关），不会跨过组的边界去跟组外面的东西（logo 球、页面背景）混合。
-     *      这一层解释了为什么`.logo-visualiser-bar`各自的`mix-blend-mode:plus-lighter`只够让
-     *      同一角度槽上叠的 5 根 bar 彼此之间线性求和（`5×0.2=1.0`，见下面 `.logo-visualiser-bar`
+     *      这一层解释了为什么每轮路径各自的`mix-blend-mode:plus-lighter`只够让
+     *      同一角度槽上叠的 5 根 bar 彼此之间线性求和（`5×0.2=1.0`，见下面 `.logo-visualiser-round`
      *      注释），不足以让"已经求和好的那个环"本身再跟球/背景做 additive。
      *   2) 所以这个父级 `<svg>` 自己也要有 `mix-blend-mode: plus-lighter`——组内线性求和完之后
      *      （内部premultiplied白色，组自身`opacity`再乘一层官方的0.5），这一层负责让"整个组"当成
      *      一个整体，再跟组外面的背景（logo 球、页面）做一次 additive 合成。两层缺一不可：只挂在
-     *      `<rect>` 上（此前的版本）会让组内 5 层是线性求和了，但求和完的结果对外仍然是普通
+     *      条形上（修复轮 8 之前的版本）会让组内 5 层是线性求和了，但求和完的结果对外仍然是普通
      *      source-over 合成到背景上；只挂在这个父级 `<svg>` 上（更早的版本）则是反过来——组内 5
      *      层先按默认 source-over 合成（`1-(1-0.2)^5≈0.672`），求和错了，对外混合对了。两层都挂，
      *      最终结果精确对齐官方"5 层线性叠加"（`5×(0.2×0.5)=0.5`）。 */
     mix-blend-mode: plus-lighter;
   }
 
-  .logo-visualiser-bar {
+  /* 46b：每轮一条路径（200 根条，彼此不重叠），原先是每根条一个 `<rect class="logo-visualiser-bar">`。
+   * 透明度与混合原样挂在每轮的路径上：一轮之内条与条不重叠，逐根画与整轮一次画结果相同；5 轮之间照旧按加法求和。 */
+  .logo-visualiser-round {
     fill: white;
     /* 官方 `transparent_white = Color4.White.Opacity(0.2f)`（VisualisationDrawNode 字面量）——
      * 修复轮 8 item 3 更正：此前这里是 0.22，不是官方的 0.2，本身偏亮（不是偏暗）的一处小偏差。 */

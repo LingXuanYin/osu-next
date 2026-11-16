@@ -15,10 +15,15 @@ import { collapseMainMenu, gotoSongSelect, reloadToSongSelect } from './helpers/
 import { clickUnlessSelected } from './helpers/songSelect43o'
 import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
+import { installVisualiserBarReader, type VisualiserBarWindow } from './helpers/visualiserBars46b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
 
+// 46b：频谱环每轮一条路径（`.logo-visualiser-round`，5 条 × 200 根条），不再是 1000 个 rect。量条形几何的用例经
+// `installVisualiserBarReader`（`tests/helpers/visualiserBars46b.ts`）把路径拆回每根条，再用路径的 `getScreenCTM()` 换到屏幕——
+// 判据与原先读 rect 时一字不改，量的仍是浏览器画出来的几何。
+
 declare global {
-  interface Window {
+  interface Window extends VisualiserBarWindow {
     __owMenuChannelAmplitudes?: () => { left: number; right: number }
     __owMenuTrackTimeMs?: () => number | null
     __owMenuSeekTrackMs?: (ms: number) => void
@@ -85,17 +90,25 @@ async function uploadAndSelect(
 
 test('logo 频谱环在选歌页与主菜单都渲染满官方 5 轮（1000 根条形，200×5）', async ({ page }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   const osuText = buildMenuTestOsu({ setId: 820001, version: 'Baseline', previewTimeMs: 500, lastObjectTimeMs: 6000 })
   await uploadAndSelect(page, osuText, 8)
 
-  // 选歌页挂件：`visualiser_rounds=5` × `bars_per_visualiser=200`。
-  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser-bar')).toHaveCount(1000)
+  // 选歌页挂件：`visualiser_rounds=5` × `bars_per_visualiser=200`（5 条路径，每条 200 根）。
+  const scope = '[data-testid="shared-logo"]'
+  const shape = () => page.evaluate((s) => {
+    const bars = window.__owTestVisualiserBars?.(s) ?? []
+    return { rounds: new Set(bars.map((b) => b.j)).size, bars: bars.length }
+  }, scope)
+  await expect(page.locator(`${scope} .logo-visualiser-round`)).toHaveCount(5)
+  expect(await shape()).toEqual({ rounds: 5, bars: 1000 })
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
-  await expect(page.locator('[data-testid="shared-logo"] .logo-visualiser-bar')).toHaveCount(1000)
+  await expect(page.locator(`${scope} .logo-visualiser-round`)).toHaveCount(5)
+  expect(await shape()).toEqual({ rounds: 5, bars: 1000 })
 
   expect(errors).toEqual([])
 })
@@ -221,6 +234,7 @@ test('真实进入 kiai 附近：星幕喷泉确实喷发，侧翼闪光强度�
 
 test('修复轮 2（item 3）：宽带音频下频谱环各条形长度明显起伏，不叠成一圈实心', async ({ page }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   const osuText = buildMenuTestOsu({ setId: 820004, version: 'Broadband', previewTimeMs: 500, lastObjectTimeMs: 6000 })
@@ -233,12 +247,11 @@ test('修复轮 2（item 3）：宽带音频下频谱环各条形长度明显起
   await page.waitForTimeout(600)
 
   const readHeights = (): Promise<number[]> =>
-    page.evaluate(() => {
-      const bars = document.querySelectorAll('[data-testid="shared-logo"] .logo-visualiser-bar')
-      return Array.from(bars)
-        .slice(0, 200) // 只取第一圈（200 根），5 圈是同一份 amplitudes 的重复，取一圈即可看出起伏
-        .map((el) => Number(el.getAttribute('height') ?? '0'))
-    })
+    page.evaluate(() =>
+      (window.__owTestVisualiserBars?.('[data-testid="shared-logo"]') ?? [])
+        .filter((b) => b.j === 0) // 只取第一圈（200 根），5 圈是同一份 amplitudes 的重复，取一圈即可看出起伏
+        .map((b) => b.length),
+    )
 
   // "叠成一圈实心"的可观察特征是几乎所有条形都逼近同一个（接近最大）长度——宽带白噪声下
   // 200 个频段的真实振幅应该有明显差异。
@@ -311,38 +324,25 @@ function measureVisualiserGeometryPx(
     const root = document.querySelector(scope)
     if (!root) return null
     const logo = root.querySelector('[data-testid="menu-logo"]') as HTMLElement | null
-    const bars = Array.from(root.querySelectorAll('.logo-visualiser-bar')) as SVGRectElement[]
+    const bars = window.__owTestVisualiserBars?.(scope) ?? []
     if (!logo || bars.length === 0) return null
 
-    let best: SVGRectElement = bars[0]!
-    let bestHeight = -1
-    for (const bar of bars) {
-      const h = Number(bar.getAttribute('height') ?? '0')
-      if (h > bestHeight) {
-        bestHeight = h
-        best = bar
-      }
-    }
+    let best = bars[0]!
+    for (const bar of bars) if (bar.length > best.length) best = bar
 
-    const ctm = best.getScreenCTM()
-    if (!ctm) return null
-    const y = Number(best.getAttribute('y') ?? '0')
-    const height = Number(best.getAttribute('height') ?? '0')
-    // 本地坐标系里 y 从 `-(innerRadius+len)`（尖端，远离圆心）到 `-innerRadius`（根部，贴着球边缘）。
-    const rootLocal = new DOMPoint(0, y + height)
-    const tipLocal = new DOMPoint(0, y)
-    const rootScreen = rootLocal.matrixTransform(ctm)
-    const tipScreen = tipLocal.matrixTransform(ctm)
+    // 46b：条在路径里，根部中点贴着球边缘、尖端中点远离圆心；经路径的 `getScreenCTM()` 换到屏幕（读法见 `tests/helpers/visualiserBars46b.ts`）。
+    const screen = window.__owTestVisualiserBarScreen?.(scope, best.j, best.i)
+    if (!screen) return null
 
     const logoRect = logo.getBoundingClientRect()
     const centerX = logoRect.x + logoRect.width / 2
     const centerY = logoRect.y + logoRect.height / 2
-    const dist = (p: DOMPoint): number => Math.hypot(p.x - centerX, p.y - centerY)
+    const dist = (p: { x: number; y: number }): number => Math.hypot(p.x - centerX, p.y - centerY)
 
     return {
       ballRadiusPx: logoRect.width / 2,
-      rootDistPx: dist(rootScreen),
-      tipDistPx: dist(tipScreen),
+      rootDistPx: dist(screen.root),
+      tipDistPx: dist(screen.tip),
     }
   }, scopeSelector)
 }
@@ -368,6 +368,7 @@ function measureVisualiserGeometryPx(
 // 都大于两种比值之间 6.4% 的差。判别条长比的是下面「修复轮 12：条长比 BAR_RATIO」那条。
 test('修复轮 8 item 2：非 kiai 段响亮音频下，条形根部落在球边缘、尖端在真实屏幕像素上明显探出球外', async ({ page }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   const osuText = buildMenuTestOsu({ setId: 880001, version: 'R8GeomNonKiai', previewTimeMs: 500, lastObjectTimeMs: 10000 })
@@ -402,6 +403,7 @@ test('修复轮 8 item 2：kiai 段响亮音频下，条形尖端在真实屏幕
   page,
 }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   const osuText = buildMenuTestOsu({
@@ -562,7 +564,7 @@ function binAlignedToneWav(
 }
 
 interface MaxBarObservation {
-  /** 全程最大的 `height` 属性（svg 用户单位）。 */
+  /** 全程最大的条长（svg 用户单位；46b 前读 `<rect height>`，现从路径拆出，见 `tests/helpers/visualiserBars46b.ts`）。 */
   maxHeightAttr: number
   /** 那一根条在屏幕上的长度：尖端到根部的 `getScreenCTM()` 距离（CSS px）。 */
   lengthPx: number
@@ -593,8 +595,8 @@ function observeMaxBar(
       new Promise<MaxBarObservation | null>((resolve) => {
         const root = document.querySelector(scope)
         const logo = root?.querySelector('[data-testid="menu-logo"]') as HTMLElement | null
-        const bars = root ? (Array.from(root.querySelectorAll('.logo-visualiser-bar')) as SVGRectElement[]) : []
-        if (!logo || bars.length === 0) {
+        const readBars = () => window.__owTestVisualiserBars?.(scope) ?? []
+        if (!logo || readBars().length === 0) {
           resolve(null)
           return
         }
@@ -603,22 +605,20 @@ function observeMaxBar(
         const t0 = performance.now()
         const tick = (): void => {
           let fm = -1
-          let fb: SVGRectElement | null = null
-          for (const bar of bars) {
-            const h = Number(bar.getAttribute('height') ?? '0')
-            if (h > fm) {
-              fm = h
+          let fb: { j: number; i: number } | null = null
+          for (const bar of readBars()) {
+            if (bar.length > fm) {
+              fm = bar.length
               fb = bar
             }
           }
           frameMax.push(fm)
           if (fb && (best === null || fm > best.maxHeightAttr)) {
-            const ctm = fb.getScreenCTM()
-            if (ctm) {
-              const y = Number(fb.getAttribute('y') ?? '0')
-              // 本地坐标：尖端 y=-(innerRadius+len)，根部 y=-innerRadius（同 `measureVisualiserGeometryPx`）。
-              const rootP = new DOMPoint(0, y + fm).matrixTransform(ctm)
-              const tipP = new DOMPoint(0, y).matrixTransform(ctm)
+            // 根部中点、尖端中点经路径的 `getScreenCTM()` 换到屏幕（同 `measureVisualiserGeometryPx`）。
+            const screen = window.__owTestVisualiserBarScreen?.(scope, fb.j, fb.i)
+            if (screen) {
+              const rootP = screen.root
+              const tipP = screen.tip
               const lr = logo.getBoundingClientRect()
               const cx = lr.x + lr.width / 2
               const cy = lr.y + lr.height / 2
@@ -628,7 +628,7 @@ function observeMaxBar(
                 rootRadiusPx: Math.hypot(rootP.x - cx, rootP.y - cy),
                 tipRadiusPx: Math.hypot(tipP.x - cx, tipP.y - cy),
                 ballDiameterPx: lr.width,
-                ctmScale: Math.hypot(ctm.a, ctm.b),
+                ctmScale: screen.ctmScale,
               }
             }
           }
@@ -658,6 +658,7 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 }) => {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   // WAV 按页面 AudioContext 的默认采样率生成（产品的 `AudioManager` 同样是 `new AudioContext()` 默认值）
@@ -758,20 +759,11 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 // 讲究，见 item 2 的 `measureVisualiserGeometryPx`）。
 function measureBarWidthPx(page: import('@playwright/test').Page, scopeSelector: string): Promise<number | null> {
   return page.evaluate((scope) => {
-    const root = document.querySelector(scope)
-    if (!root) return null
-    const bar = root.querySelector('.logo-visualiser-bar') as SVGRectElement | null
-    if (!bar) return null
-    const ctm = bar.getScreenCTM()
-    if (!ctm) return null
-    const width = Number(bar.getAttribute('width') ?? '0')
-    const y = Number(bar.getAttribute('y') ?? '0')
-    // 本地坐标系里取一条水平线段（左边缘到右边缘，`x` 属性是 `-width/2`），变换到屏幕坐标后
-    // 量欧氏距离——两层 `<g transform="rotate()">` 只做旋转，保长度，不管这根 bar 转到哪个
-    // 角度，量出来的都是真实屏幕像素宽度。
-    const left = new DOMPoint(-width / 2, y).matrixTransform(ctm)
-    const right = new DOMPoint(width / 2, y).matrixTransform(ctm)
-    return Math.hypot(right.x - left.x, right.y - left.y)
+    // 46b：条在路径里（每轮一条 `.logo-visualiser-round`）。取第一轮第一根条的根边（根左 → 根右），经路径的 `getScreenCTM()`
+    // 换到屏幕后量欧氏距离——这一轮的 `rotate()` 只做旋转，保长度，不管这根条转到哪个角度，量出来的都是真实屏幕像素宽度。
+    const screen = window.__owTestVisualiserBarScreen?.(scope, 0, 0)
+    if (!screen) return null
+    return Math.hypot(screen.rootRight.x - screen.rootLeft.x, screen.rootRight.y - screen.rootLeft.y)
   }, scopeSelector)
 }
 
@@ -785,6 +777,7 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   page,
 }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
@@ -794,7 +787,7 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
 
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = 200 * BAR_WIDTH_FACTOR
-  expect(widthPx, '主菜单 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
+  expect(widthPx, '主菜单 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
     `条形真实屏幕像素宽度=${widthPx}px，官方公式 200×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
@@ -822,6 +815,7 @@ test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（
   page,
 }) => {
   const errors = collectPageErrors(page)
+  await installVisualiserBarReader(page)
   await gotoSongSelect(page)
 
   const viewport = page.viewportSize()
@@ -830,7 +824,7 @@ test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（
   await waitForLogoSettled(page)
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = diameter * BAR_WIDTH_FACTOR
-  expect(widthPx, '选歌页 logo 的 logo-visualiser-bar 未找到或 getScreenCTM 取不到').not.toBeNull()
+  expect(widthPx, '选歌页 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
     `条形真实屏幕像素宽度=${widthPx}px，官方公式 D(${diameter.toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,

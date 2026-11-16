@@ -17,9 +17,66 @@ import {
   LogoVisualiserEngine,
   dftAmplitudes,
   attachLogoVisualiser,
+  createVisualiserRoundPath,
   type LogoVisualiserSource,
   type LogoVisualiserScheduler,
 } from './logoVisualiser.ts'
+
+// -------------------------------------------------------------------------------------------
+// 46b：一轮 200 根条画成一条 `<path>`（每帧只改 5 个 `d`，不再改 1000 根 rect 的 y / height）。
+// 几何与此前的 rect 逐根相同：rect `x=-w/2, y=-(R+L), width=w, height=L`，外面套 `rotate(i × 1.8°)`。
+// 期望值是手算的字面量：D=200 ⇒ R=100；w = 200 × sqrt(2(1−cos 1.8°))/2 = 3.14146；
+// L = 200 × 600/(0.94×460) × a = 277.5208 × a。
+// -------------------------------------------------------------------------------------------
+
+/** 把 `d` 拆回每根条的四个角：`M 根左 l 根左→根右 l 根右→尖右 l 尖右→尖左 z`。 */
+function barsOf(d: string): { rootLeft: [number, number]; rootRight: [number, number]; tipRight: [number, number]; tipLeft: [number, number] }[] {
+  return d
+    .split('M')
+    .filter((s) => s.trim() !== '')
+    .map((s) => {
+      const n = (s.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number)
+      assert.equal(n.length, 8, `每根条 8 个数：${s}`)
+      const rootLeft: [number, number] = [n[0]!, n[1]!]
+      const rootRight: [number, number] = [rootLeft[0] + n[2]!, rootLeft[1] + n[3]!]
+      const tipRight: [number, number] = [rootRight[0] + n[4]!, rootRight[1] + n[5]!]
+      const tipLeft: [number, number] = [tipRight[0] + n[6]!, tipRight[1] + n[7]!]
+      return { rootLeft, rootRight, tipRight, tipLeft }
+    })
+}
+
+function near(actual: [number, number], expected: [number, number], what: string): void {
+  assert.ok(Math.abs(actual[0] - expected[0]) <= 0.006 && Math.abs(actual[1] - expected[1]) <= 0.006, `${what}：${actual} ≠ ${expected}`)
+}
+
+test('46b：一轮的路径有 200 根条，几何与原来的 rotate(i×1.8°) 矩形逐角相同', () => {
+  const amps = new Array(BARS_PER_VISUALISER).fill(0)
+  amps[50] = 0.5 // 90°：朝右
+  amps[0] = 0.25 // 0°：朝上
+  const bars = barsOf(createVisualiserRoundPath()(amps, 200))
+  assert.equal(bars.length, 200)
+  // i=50：径向 (1, 0)，切向 (0, 1)；L = 138.7604
+  near(bars[50]!.rootLeft, [100, -1.57073], 'i=50 根左')
+  near(bars[50]!.rootRight, [100, 1.57073], 'i=50 根右')
+  near(bars[50]!.tipRight, [238.7604, 1.57073], 'i=50 尖右')
+  near(bars[50]!.tipLeft, [238.7604, -1.57073], 'i=50 尖左')
+  // i=0：径向 (0, −1)，切向 (1, 0)；L = 69.3802
+  near(bars[0]!.rootLeft, [-1.57073, -100], 'i=0 根左')
+  near(bars[0]!.tipRight, [1.57073, -169.3802], 'i=0 尖右')
+  // 振幅 0：退化成根部的一条线，不画任何面积
+  near(bars[100]!.tipRight, bars[100]!.rootRight, 'i=100 尖 = 根')
+  near(bars[100]!.rootLeft, [1.57073, 100], 'i=100（180°，朝下）根左')
+})
+
+test('46b：直径变了，静态部分（根部与条宽）跟着变', () => {
+  const build = createVisualiserRoundPath()
+  const amps = new Array(BARS_PER_VISUALISER).fill(0)
+  amps[50] = 1
+  build(amps, 200)
+  const bars = barsOf(build(amps, 100)) // D=100：R=50，w=1.57073，L=138.7604
+  near(bars[50]!.rootLeft, [50, -0.785365], 'D=100 根左')
+  near(bars[50]!.tipRight, [188.7604, 0.785365], 'D=100 尖右')
+})
 
 // -------------------------------------------------------------------------------------------
 // 常量：逐字对照官方 `LogoVisualisation.cs` 的原始字面量（防止移植时手滑改掉）。

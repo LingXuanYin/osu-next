@@ -27,6 +27,7 @@ import {
   type ParallaxFrame,
   type ParallaxState,
 } from './parallax.ts'
+import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
 
 /** 最后一次指针事件的客户区坐标。 */
 let pointer: { x: number; y: number } | null = null
@@ -73,12 +74,20 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
   let lastTs: number | null = null
   const attached: Attached[] = []
 
+  /** 容器的布局矩形；视差关着或没有 DOM 挂点时不读（`null`）。 */
+  function readHostRect(): DOMRect | null {
+    if (!getSetting(SETTINGS_SCHEMA.menuParallax)) return null
+    return attached.at(-1)?.el.parentElement?.getBoundingClientRect() ?? null
+  }
+
+  // 46b：容器几何在每帧最先跑的读取段里读（`../../shell/frameReads.ts`），排在本帧任何写入之前，稳态里不强制同步重算。
+  // 会挪动容器的写入（推屏、按钮行位移）原先就排在本驱动的回调之后，读到的值不变。
+  let hostRect: PerFrameReading<DOMRect | null> | null = null
+
   function containerRect(): { left: number; top: number; width: number; height: number } {
-    const host = attached.at(-1)?.el.parentElement
-    if (host) {
-      const r = host.getBoundingClientRect()
-      return { left: r.left, top: r.top, width: r.width, height: r.height }
-    }
+    hostRect ??= perFrameReading(frameReads, readHostRect)
+    const r = hostRect.current()
+    if (r) return { left: r.left, top: r.top, width: r.width, height: r.height }
     return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
   }
 

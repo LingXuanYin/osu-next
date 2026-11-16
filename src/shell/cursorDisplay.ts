@@ -56,7 +56,8 @@ export interface MenuCursorFrame {
 
 export class CursorDisplay {
   private readonly motion = new MenuCursorMotion()
-  private readonly providers = new WeakMap<HoverNode, CursorProvider>()
+  /** 登记着的提供者。不用 `WeakMap`：要知道有没有（`size`），注销函数负责删掉，不会留住已卸载的节点。 */
+  private readonly providers = new Map<HoverNode, CursorProvider>()
 
   private hasPointer = false
   private x = 0
@@ -221,7 +222,13 @@ export class CursorDisplay {
     return true
   }
 
+  /**
+   * 指针下的提供者（官方每帧在 `GlobalCursorDisplay.Update` 里看悬停的 Drawable，`:76-91`）。
+   * 46b：命中检测在浏览器里是一次同步布局读取（`elementFromPoint` 会逼浏览器先把这一帧已经写下的样式与布局算完），
+   * 一个提供者都没登记时（只有游玩屏登记，主菜单、设置、结算等都没有）结果恒为空，不做这次读取。
+   */
   private resolveHoveredProvider(): HoverNode | null {
+    if (this.providers.size === 0) return null
     for (let el = this.host.elementFromPoint(this.x, this.y); el; el = el.parentElement) {
       const provider = this.providers.get(el)
       if (provider && provider.providing() && (provider.contains === undefined || provider.contains(this.x, this.y))) return el

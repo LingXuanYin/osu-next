@@ -225,6 +225,67 @@ export function dftAmplitudes(timeDomainSamples: Float32Array | ArrayLike<number
 }
 
 // -------------------------------------------------------------------------------------------
+// 绘制：一轮 200 根条拼成一条 SVG 路径（46b）。
+// -------------------------------------------------------------------------------------------
+
+/** 条宽 ÷ 彩球直径：官方 `LogoVisualisation.cs:220` 的 `size * sqrt(2 * (1 - cos(360° / bars_per_visualiser))) / 2`
+ *  （相邻两根条中心在半径 1 的圆上的弦长的一半 × 直径，200 根条在球边上首尾相接）。≈ 0.0157073。 */
+export const LOGO_BAR_WIDTH_FACTOR = Math.sqrt(2 * (1 - Math.cos((2 * Math.PI) / BARS_PER_VISUALISER))) / 2
+
+/** 路径坐标保留 3 位小数（SVG 用户单位 = CSS px，见 `LogoVisualiser.svelte`）。 */
+function coord(v: number): string {
+  return String(Math.round(v * 1000) / 1000)
+}
+
+/**
+ * 46b：返回一个「振幅 + 直径 → 一轮 200 根条的路径 `d`」的函数。频谱环原先是 1000 个 `<rect>`，每帧改写 2000 个属性
+ * （c-meas 实测去掉这些写入每帧少 5 ms）；改成每轮一条 `<path>` 之后每帧只改 5 个 `d`。
+ *
+ * 几何与原来的 rect 逐根相同：第 i 根是 `x=-w/2, y=-(R+L), width=w, height=L` 的矩形再 `rotate(i × 360/200)`，
+ * R = 直径/2（条根落在球边），w = 直径 × `LOGO_BAR_WIDTH_FACTOR`，L = 直径 × `LOGO_BAR_RATIO` × 振幅。
+ * 转角 θ 处径向单位向量 (sinθ, −cosθ)、切向 (cosθ, sinθ)，四个角写成 `M 根左 l 根左→根右 l 根右→尖右 l 尖右→尖左 z`：
+ * 只有中间那一段随振幅变，根部与两条横边只随直径变，按直径缓存成字符串，每帧每根条只格式化两个数。
+ * 振幅为 0 的条退化成根部的一条线（不占面积，不画任何东西），与原来高度为 0 的 rect 一样；条数恒为 200，
+ * 每轮的顺序就是索引 i（端到端按这个顺序把每根条拆回来量屏幕几何）。
+ *
+ * 同一条路径里的 200 根条互不重叠（条宽就是相邻条在球边上的弦长，往外只会分开），所以单条路径的填充与逐根绘制一样；
+ * 5 轮之间的叠加（同一角度上 5 根条按加法求和）靠每轮各自一条路径、各自 `plus-lighter`，见 `LogoVisualiser.svelte`。
+ */
+export function createVisualiserRoundPath(): (amplitudes: readonly number[], diameter: number) => string {
+  const n = BARS_PER_VISUALISER
+  const sin = new Float64Array(n)
+  const cos = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    const theta = (i / n) * 2 * Math.PI
+    sin[i] = Math.sin(theta)
+    cos[i] = Math.cos(theta)
+  }
+  let builtFor = Number.NaN
+  const heads: string[] = new Array<string>(n)
+  const tails: string[] = new Array<string>(n)
+  return (amplitudes, diameter) => {
+    if (diameter !== builtFor) {
+      const r = diameter / 2
+      const w = diameter * LOGO_BAR_WIDTH_FACTOR
+      for (let i = 0; i < n; i++) {
+        const s = sin[i]!
+        const c = cos[i]!
+        heads[i] = `M${coord(r * s - (w / 2) * c)} ${coord(-r * c - (w / 2) * s)}l${coord(w * c)} ${coord(w * s)}l`
+        tails[i] = `l${coord(-w * c)} ${coord(-w * s)}z`
+      }
+      builtFor = diameter
+    }
+    const maxLength = diameter * LOGO_BAR_RATIO
+    let d = ''
+    for (let i = 0; i < n; i++) {
+      const length = maxLength * (amplitudes[i] ?? 0)
+      d += heads[i]! + coord(length * sin[i]!) + ' ' + coord(-length * cos[i]!) + tails[i]!
+    }
+    return d
+  }
+}
+
+// -------------------------------------------------------------------------------------------
 // 命令式外壳：把引擎接到一个真实 rAF 循环上（风格比照 `src/shell/beatSync.ts` 的 `attachBeatSync`）。
 // -------------------------------------------------------------------------------------------
 

@@ -7,6 +7,10 @@ import { createIdbStore } from './storage/kvStore.ts'
 import { setStorageFailureSink, STORAGE_FAILURE_COPY } from './storage/storageFailure.ts'
 import { pushError } from './shell/notifications.ts'
 import { installScreenUnitWriter } from './design/screenUnits.ts'
+import { frameReads } from './shell/frameReads.ts'
+
+// 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
+frameReads.start()
 
 // 两个全局缩放单位（46c）：`--s1`（外层）与 `--u`（屏幕层）写在 `:root` 上，挂载之前写好，之后随 resize 重写。
 // 公式只在 `screenUnits.ts` 一份；`app.css` 里的工具栏高、设置抽屉宽等令牌是 `calc(var(--s1) * N)`，第一帧就要有值。

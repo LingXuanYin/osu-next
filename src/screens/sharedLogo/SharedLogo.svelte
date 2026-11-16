@@ -19,6 +19,7 @@
   import { logoHeartbeat } from './logoHeartbeat.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { logoLayer, registerSharedLogoFocus } from './logoLayerHost.ts'
+  import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
   import type { LogoFrame } from './logoHandoff.ts'
   import type { LogoSlot } from './logoSlot.ts'
 
@@ -45,18 +46,25 @@
   let overLoader = $state(false)
 
   const beat = createLogoBeat()
-  /** 上一帧写进 DOM 的自定义属性值，没变就不写（每帧 `setProperty` 会让整棵子树重算样式）。 */
+  /** 上一帧写进 DOM 的自定义属性值，没变就不写（每帧 `setProperty` 会让写入点的子树重算样式）。 */
   const writtenVars = new Map<string, string>()
+  /** 写入点：球本身（`MenuLogo` 的 `pulseHost()`）。46b：原先写在 `.shared-logo` 上，自定义属性继承，每次写都让频谱环整棵子树重算样式。 */
+  let varHost: HTMLElement | null = null
   let hovered = false
   /** 没有持有者且 logo 已经淡到 0：不再每帧量布局。 */
   let idle = false
 
   function setVar(name: string, value: number): void {
-    if (!logoEl) return
+    const host = menuLogo?.pulseHost() ?? null
+    if (!host) return
+    if (host !== varHost) {
+      writtenVars.clear()
+      varHost = host
+    }
     const text = value.toFixed(4)
     if (writtenVars.get(name) === text) return
     writtenVars.set(name, text)
-    logoEl.style.setProperty(name, text)
+    host.style.setProperty(name, text)
   }
 
   /** 把闪光、Impact、ripple 写成 CSS 自定义属性（球内的样式读它们，见 `MenuLogo.svelte`）。 */
@@ -132,14 +140,38 @@
     if (sound !== null) uiSounds.play({ sample: sound.sample, pitch: sound.pitch, delayMs: sound.delayMs, tag: `logo-beat:${newBeat.beatIndex}` })
   }
 
-  function tick(): void {
-    raf = requestAnimationFrame(tick)
-    if (!layerEl || !logoEl) return
+  interface FrameInput {
+    readonly slot: LogoSlot | null
+    readonly nowMs: number
+    readonly origin: DOMRect
+    readonly frame: LogoFrame | null
+  }
+
+  /**
+   * 这一帧的布局输入：层的位置（`origin`）与交接层按持有者占位算出的 logo 帧（占位的 `geometry()` 读 `getBoundingClientRect()`）。
+   * 只读不写 DOM。46b：在每帧最先跑的读取段里调（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算样式与布局；
+   * 原先它在本组件的 rAF 回调里读，排在频谱环、节拍属性的写入之后，每帧都要先把它们写脏的样式与布局算一遍。
+   * 读到的值不变：会挪动层与占位的写入（推屏、按钮行位移、视差）原先就排在这里之后。返回 `null` = 这一帧不用画（还没挂上、或已经空闲）。
+   */
+  function readFrameInput(): FrameInput | null {
+    if (!layerEl || !logoEl) return null
     const slot = logoLayer.current()
-    if (slot === null && idle) return
+    if (slot === null && idle) return null
     const nowMs = handoffNow()
     const origin = layerEl.getBoundingClientRect()
     const frame = logoLayer.frame(nowMs, { cx: origin.left + origin.width / 2, cy: origin.top + origin.height / 2 })
+    return { slot, nowMs, origin, frame }
+  }
+
+  let frameInput: PerFrameReading<FrameInput | null> | null = null
+
+  function tick(): void {
+    raf = requestAnimationFrame(tick)
+    let input = frameInput ? frameInput.current() : readFrameInput()
+    // 读取段之后、本回调之前换了持有者（本帧里认领或释放）：按新持有者当场重读，与原先同帧接手一致。
+    if ((input?.slot ?? null) !== logoLayer.current()) input = readFrameInput()
+    if (input === null) return
+    const { slot, nowMs, origin, frame } = input
     if (frame === null) {
       if (shown) shown = false
       idle = true
@@ -178,9 +210,12 @@
   onMount(() => {
     registerSharedLogoFocus(() => menuLogo?.focus())
     ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
+    frameInput = perFrameReading(frameReads, readFrameInput)
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
+      frameInput?.dispose()
+      frameInput = null
       registerSharedLogoFocus(null)
       delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
     }
