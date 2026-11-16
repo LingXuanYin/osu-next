@@ -193,13 +193,15 @@
     <span class="menu-logo-visual" bind:this={visualEl} data-testid="menu-logo-visual" aria-hidden="true">
       <span class="menu-logo-ball" data-testid="menu-logo-ball">
         <!-- A-14：官方 TrianglesV2（`OsuLogo.cs:193-202`）：Thickness 0.009、ScaleAdjust 3、SpawnRatio 1.4、竖向渐变 #ff66ab → #b6346f；
-             层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。 -->
-        <span class="menu-logo-triangles" bind:this={trianglesEl}>
+             层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。
+             三角层固定按 1 单位 = 1px 排（460 × 460 px），再整体 `scale(球径 / 460)`：球径在交接 / 展开 / 收起时逐帧变，若把它传进 `unit`，
+             24 条三角动画的盒子每帧变尺寸、合成器上的动画每帧重算（远端 05d：点击后头两帧 33 ms）；改成外层缩放，逐帧只动一个 transform。 -->
+        <span class="menu-logo-triangles" bind:this={trianglesEl} style:--menu-logo-tri-scale={diameter / LOGO_LOCAL_SIZE}>
           <Triangles
             variant="v2"
             width={LOGO_LOCAL_SIZE}
             height={LOGO_LOCAL_SIZE}
-            unit="{diameter / LOGO_LOCAL_SIZE}px"
+            unit="1px"
             seed={trianglesSeed}
             thickness={0.009}
             scaleAdjust={3}
@@ -274,7 +276,12 @@
 
   .menu-logo-triangles {
     position: absolute;
-    inset: 0;
+    left: 0;
+    top: 0;
+    width: 460px;
+    height: 460px;
+    transform-origin: 0 0;
+    transform: scale(var(--menu-logo-tri-scale, 1));
   }
 
   /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：一份球的加法拷贝（`Blending.Additive`，`:142`），alpha 与缩放是 SharedLogo 每帧按
