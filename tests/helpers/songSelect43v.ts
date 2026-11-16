@@ -68,7 +68,8 @@ export async function quiet(page: Page): Promise<void> {
 export async function clickAtRest(page: Page, target: Locator, button: 'left' | 'right' = 'left'): Promise<void> {
   await quiet(page)
   const box = await target.boundingBox()
-  const list = await page.getByTestId('beatmap-sets').boundingBox()
+  // 136：列表带出血、上下压在筛选栏与页脚下面；「可视区」取轮播盒（占位盒 `beatmap-sets-box`），那里的面板才露在外面、点得到。
+  const list = await page.getByTestId('beatmap-sets-box').boundingBox()
   if (!box || !list || box.y < list.y || box.y + box.height > list.y + list.height) {
     await target.click({ button })
     return
