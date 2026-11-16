@@ -251,6 +251,9 @@ test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +15
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
   await dismissNotifications(page)
   await quiet(page)
+  // 帧统计只量「进页」本身：导入之后的后台收尾（难度计算等）先落定。不等的话，它会随 `gotoSongSelect` 等进场的那点时差落进下面的采样窗口
+  // （远端：同一份产品代码，helper 等不等进场，进页最长帧 83 ↔ 283 ms）。
+  await page.waitForTimeout(2000)
   const unit = await u(page)
   const rest = await page.evaluate(() => {
     const r = (s: string) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect()
