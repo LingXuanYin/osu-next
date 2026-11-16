@@ -31,7 +31,7 @@ interface Sample {
   logoScale: number | null
   logoProgress: number | null
   trianglesVisible: boolean
-  /** 故障层容器区域内最亮像素的通道值与点亮像素数。 */
+  /** 故障层画布上最亮像素的通道值与点亮像素数（126 起画布只盖官方容器与三角的出界余量，整张读）。 */
   litMax: number
   litCount: number
 }
@@ -60,13 +60,8 @@ async function sampleIntro(page: Page): Promise<Sample[]> {
           let litMax = 0
           let litCount = 0
           if (tri && tri.width > 0) {
-            const ctx = tri.getContext('2d')
-            const dpr = tri.width / stage.clientWidth
-            const w = Math.round(stage.clientWidth * 0.4 * dpr)
-            const h = Math.round(stage.clientHeight * 0.16 * dpr)
-            const x = Math.round((tri.width - w) / 2)
-            const y = Math.round((tri.height - h) / 2)
-            const d = ctx!.getImageData(x, y, w, h).data
+            const ctx = tri.getContext('2d', { willReadFrequently: true })
+            const d = ctx!.getImageData(0, 0, tri.width, tri.height).data
             for (let i = 0; i < d.length; i += 4) {
               const a = d[i + 3]!
               if (a > 0) {

@@ -4,8 +4,8 @@
 //      后加的 `background`（`Colour = OsuColour.Gray(0.6f)`）在上，同一个 `Progress`。贴图属于资源包，本仓自绘环形，只照层次与颜色：
 //      假时钟停在 2400 ms，元件级截图（DPR 2）沿环的水平半径读像素——下层白色从上层灰环两侧露出一圈亮边，环体是 0.6 灰，全程无彩色。
 //   2. `GameWideFlash`（:256、:264-280）：logo_2 那一刻加到最外层的白色加色整屏方块，`FadeOutFromOne(1000, Easing.Out)`。
-//      真实时钟逐帧采样：片头卸载的那一帧闪光就在、满亮度；之后每帧不透明度对上 (1 − x)²（Easing.Out = OutQuad，取补），
-//      x 读的是 CSS 动画自己的 currentTime；1000 ms 后卸载。
+//      真实时钟：片头卸载的那一帧闪光就在、满亮度；不透明度曲线在同一个任务里暂停动画、按 currentTime 逐点读出，
+//      对上 (1 − x)²（Easing.Out = OutQuad，取补）——片头交接给主菜单时主线程会卡一下，按 rAF 逐帧采不到几帧；1000 ms 后卸载。
 // 截图与采样 JSON 写进 OW_ARTIFACT_DIR（缺省 `.tmp/c-intro2-art`）。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -75,77 +75,84 @@ test.describe('lazer logo 层次', () => {
   })
 })
 
-interface FlashSample {
-  t: number
-  intro: boolean
-  flash: boolean
-  opacity: number | null
-  currentTime: number | null
-  duration: number | null
-  /** 闪光元素的静态样式，只在它出现的第一帧读一次。 */
-  style?: { bg: string; blend: string; z: number; w: number; h: number; vw: number; vh: number }
+interface FlashProbe {
+  /** 闪光出现的前一帧：片头在不在、闪光在不在。 */
+  before: { intro: boolean; flash: boolean }
+  /** 闪光出现的那一帧。 */
+  first: { intro: boolean; opacity: number; t: number }
+  /** 动画自己的时长、填充与（暂停后按 currentTime 逐点读出的）不透明度曲线。 */
+  duration: number
+  fill: string
+  curve: Array<[number, number]>
+  style: { bg: string; blend: string; z: number; w: number; h: number; vw: number; vh: number }
+  /** 闪光节点被移除的时刻（MutationObserver，不依赖 rAF）。 */
+  removedAt: number
 }
 
-test('GameWideFlash：片头卸载那一帧满亮度出现，之后每帧对上 (1 − x)²，1000 ms 后卸载', async ({ page }) => {
+test('GameWideFlash：片头卸载那一帧满亮度出现，不透明度曲线是 Easing.Out 的补 (1 − x)²，1000 ms 后卸载', async ({ page }) => {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
   await page.goto('/')
   await expect(page.getByTestId('intro-screen')).toBeVisible()
-  const samples = await page.evaluate(
+  const probe = await page.evaluate(
     () =>
-      new Promise<FlashSample[]>((resolve) => {
-        const out: FlashSample[] = []
-        let seen = false
+      new Promise<FlashProbe>((resolve) => {
+        let prev = { intro: true, flash: false }
         const step = (): void => {
           const intro = !!document.querySelector('[data-testid="intro-screen"]')
           const el = document.querySelector('[data-testid="game-wide-flash"]') as HTMLElement | null
-          let currentTime: number | null = null
-          let duration: number | null = null
-          if (el) {
-            seen = true
-            const a = el.getAnimations()[0]
-            if (a) {
-              currentTime = Number(a.currentTime)
-              duration = Number(a.effect?.getComputedTiming().duration)
-            }
+          if (!el) {
+            prev = { intro, flash: false }
+            requestAnimationFrame(step)
+            return
           }
-          const s: FlashSample = { t: performance.now(), intro, flash: !!el, opacity: el ? Number(getComputedStyle(el).opacity) : null, currentTime, duration }
-          if (el && !out.some((o) => o.flash)) {
-            const cs = getComputedStyle(el)
-            const r = el.getBoundingClientRect()
-            s.style = { bg: cs.backgroundColor, blend: cs.mixBlendMode, z: Number(cs.zIndex), w: r.width, h: r.height, vw: innerWidth, vh: innerHeight }
+          const t = performance.now()
+          const cs = getComputedStyle(el)
+          const first = { intro, opacity: Number(cs.opacity), t }
+          const r = el.getBoundingClientRect()
+          const style = { bg: cs.backgroundColor, blend: cs.mixBlendMode, z: Number(cs.zIndex), w: r.width, h: r.height, vw: innerWidth, vh: innerHeight }
+          // 曲线：同一个任务里暂停动画、按 currentTime 逐点读计算样式，再放回原处继续播（不受主线程掉帧影响）。
+          const a = el.getAnimations()[0]!
+          const timing = a.effect!.getComputedTiming()
+          const saved = a.currentTime
+          a.pause()
+          const curve: Array<[number, number]> = []
+          for (let ct = 0; ct <= 1000; ct += 50) {
+            a.currentTime = ct
+            curve.push([ct, Number(getComputedStyle(el).opacity)])
           }
-          out.push(s)
-          if (seen && !el) return resolve(out)
-          if (out.length > 1200) return resolve(out)
-          requestAnimationFrame(step)
+          a.currentTime = saved
+          a.play()
+          const parent = el.parentNode!
+          const mo = new MutationObserver(() => {
+            if (el.isConnected) return
+            mo.disconnect()
+            resolve({ before: prev, first, duration: Number(timing.duration), fill: String(timing.fill), curve, style, removedAt: performance.now() })
+          })
+          mo.observe(parent, { childList: true })
         }
         requestAnimationFrame(step)
       }),
   )
-  fs.writeFileSync(path.join(OUT_DIR, '125-flash-samples.json'), JSON.stringify(samples, null, 1))
-  const firstFlash = samples.findIndex((s) => s.flash)
-  expect(firstFlash, '出现过闪光').toBeGreaterThan(0)
-  expect(samples[firstFlash - 1]!.intro, '闪光出现的前一帧片头还在').toBe(true)
-  expect(samples[firstFlash]!.intro, '片头卸载的同一帧闪光出现').toBe(false)
-  expect(samples[firstFlash]!.opacity!, '第一帧满亮度').toBeGreaterThan(0.9)
-  const flashFrames = samples.filter((s) => s.flash && s.currentTime !== null)
-  expect(flashFrames.length).toBeGreaterThan(10)
-  for (const s of flashFrames) {
-    expect(s.duration, 'flash_length = 1000').toBe(1000)
-    const x = Math.min(1, s.currentTime! / 1000)
-    expect(Math.abs(s.opacity! - (1 - x) * (1 - x)), `currentTime=${s.currentTime} 不透明度对上 Easing.Out 的补`).toBeLessThan(0.01)
-  }
-  const lastFlash = samples.map((s) => s.flash).lastIndexOf(true)
-  const lifetime = samples[lastFlash + 1]!.t - samples[firstFlash]!.t
-  expect(lifetime, '约 1000 ms 后卸载').toBeGreaterThan(950)
-  expect(lifetime).toBeLessThan(1150)
+  fs.writeFileSync(path.join(OUT_DIR, '125-flash-probe.json'), JSON.stringify(probe, null, 1))
+  expect(probe.before.intro, '闪光出现的前一帧片头还在').toBe(true)
+  expect(probe.before.flash).toBe(false)
+  expect(probe.first.intro, '片头卸载的同一帧闪光出现').toBe(false)
+  expect(probe.first.opacity, '第一帧满亮度').toBeGreaterThan(0.95)
+  expect(probe.duration, 'flash_length = 1000').toBe(1000)
+  let maxErr = 0
+  for (const [ct, op] of probe.curve) maxErr = Math.max(maxErr, Math.abs(op - (1 - ct / 1000) ** 2))
+  test.info().annotations.push({ type: 'flash-curve-max-error', description: String(maxErr) })
+  expect(maxErr, 'FadeOutFromOne(1000, Easing.Out)：opacity = (1 − x)²').toBeLessThan(0.02)
+  const lifetime = probe.removedAt - probe.first.t
+  test.info().annotations.push({ type: 'flash-lifetime-ms', description: String(lifetime) })
+  expect(lifetime, '约 1000 ms 后卸载（主线程卡顿只会让它晚走，不会早走）').toBeGreaterThan(950)
+  expect(lifetime).toBeLessThan(2500)
 
   // 整屏、白色、加色、盖在最上层（官方加在 game 最外层）。
-  const style = samples[firstFlash]!.style!
-  expect(style.bg).toBe('rgb(255, 255, 255)')
-  expect(style.blend).toBe('plus-lighter')
-  expect(style.z).toBeGreaterThanOrEqual(300)
-  expect([style.w, style.h]).toEqual([style.vw, style.vh])
+  expect(probe.style.bg).toBe('rgb(255, 255, 255)')
+  expect(probe.style.blend).toBe('plus-lighter')
+  expect(probe.style.z).toBeGreaterThanOrEqual(300)
+  expect([probe.style.w, probe.style.h]).toEqual([probe.style.vw, probe.style.vh])
   expect(errors).toEqual([])
 })

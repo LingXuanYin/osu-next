@@ -17,7 +17,7 @@
   // 本组件（模块级变量随整页刷新自然重置，天然实现"刷新会再放、同会话内不重复"）。
   import { onMount, onDestroy } from 'svelte'
   import { introFrameAt, type IntroFrame } from './introTimeline.ts'
-  import { createGlitchTriangles, stepGlitchTriangles, type GlitchTriangle } from './introGlitch.ts'
+  import { createGlitchTriangles, glitchTriangleShape, stepGlitchTriangles, type GlitchTriangle, type Point } from './introGlitch.ts'
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
@@ -42,43 +42,57 @@
    * 119（A-13）：官方 GlitchingTriangles（`IntroTriangles.cs` `Update()`）——容器 0.4 x 0.16 屏幕、居中，
    * 每 22 ms 在里面随机位置生成一个三角（边长 (rand+0.2)x80，一半只描边），120 ms 线性淡出，加色混合；
    * 整层在 text_glitch 瞬时出现、rulesets_1 瞬时消失（`trianglesVisible` 直接切，没有层级淡入淡出）。
+   * 125：边长与挖空宽度是官方屏幕单位，乘 u（`glitchTriangleShape`）；只描边的那种照官方 `OutlineTriangle` 用外三角挖掉同心内三角（evenodd 填充）。
+   */
+  let glitchHue: string | null = null
+  let glitchCtx: CanvasRenderingContext2D | null = null
+  /** 上一帧画过东西：只有这时才需要清屏（不画也不清的帧不让画布变脏，省掉一次上传）。 */
+  let glitchDirty = false
+  function tracePoints(ctx: CanvasRenderingContext2D, pts: readonly [Point, Point, Point]): void {
+    ctx.moveTo(pts[0][0], pts[0][1])
+    ctx.lineTo(pts[1][0], pts[1][1])
+    ctx.lineTo(pts[2][0], pts[2][1])
+    ctx.closePath()
+  }
+  /**
+   * 画布只盖住官方容器（0.4 x 0.16 屏幕、居中）再向右下各留 96 个单位（三角最大边长 1.2 x 80），见样式里的 `.intro-triangles`。
+   * 126：用 CPU 画布（`willReadFrequently`）。GPU 画布第一次画这种路径时，GPU 进程要现编一个着色器程序（远端冷启动 trace：
+   * Skia `StrokeTessellateOp` → `GrGLProgramBuilder::finalize` → `driver_link_program` 约 200 ms），text_glitch 那一刻卡一大帧；
+   * 几十个小三角在 CPU 上画只要零点几毫秒，合成时按纹理贴上去，用的是开场早已编好的程序。
    */
   function drawGlitch(atMs: number, visible: boolean): void {
     const canvas = glitchCanvas
     if (!canvas || !stageEl) return
-    const w = stageEl.clientWidth
-    const h = stageEl.clientHeight
+    if (!visible && !glitchDirty) return
+    const cssW = canvas.clientWidth
+    const cssH = canvas.clientHeight
     const dpr = window.devicePixelRatio || 1
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr)
-      canvas.height = Math.round(h * dpr)
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr)
+      canvas.height = Math.round(cssH * dpr)
     }
-    const ctx = canvas.getContext('2d')
+    glitchCtx ??= canvas.getContext('2d', { willReadFrequently: true })
+    const ctx = glitchCtx
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
+    ctx.clearRect(0, 0, cssW, cssH)
+    glitchDirty = false
     if (!visible) return
     const tris: readonly GlitchTriangle[] = stepGlitchTriangles(glitch, atMs, Math.random)
-    const cw = w * 0.4
-    const ch = h * 0.16
-    const ox = (w - cw) / 2
-    const oy = (h - ch) / 2
-    const hue = getComputedStyle(stageEl).getPropertyValue('--accent-h').trim() || '220'
+    const box = { x: 0, y: 0, w: stageEl.clientWidth * 0.4, h: stageEl.clientHeight * 0.16 }
+    // 品牌色相在片头这三秒里不会变：读一次，不在每帧强制样式计算。
+    glitchHue ??= getComputedStyle(stageEl).getPropertyValue('--accent-h').trim() || '220'
+    const unit = menuUnit()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.fillStyle = `hsl(${hue} 60% 88%)`
-    ctx.strokeStyle = `hsl(${hue} 60% 88%)`
-    ctx.lineWidth = 2.5
+    ctx.fillStyle = `hsl(${glitchHue} 60% 88%)`
     for (const t of tris) {
-      const px = ox + t.x * cw
-      const py = oy + t.y * ch
+      const shape = glitchTriangleShape(t, box, unit)
       ctx.globalAlpha = t.alpha
       ctx.beginPath()
-      ctx.moveTo(px + t.size / 2, py)
-      ctx.lineTo(px + t.size, py + t.size)
-      ctx.lineTo(px, py + t.size)
-      ctx.closePath()
-      if (t.outlineOnly) ctx.stroke()
-      else ctx.fill()
+      tracePoints(ctx, shape.outer)
+      if (shape.inner) tracePoints(ctx, shape.inner)
+      ctx.fill('evenodd')
+      glitchDirty = true
     }
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -141,24 +155,24 @@
   <canvas class="intro-triangles" data-testid="intro-triangles" data-visible={frame.trianglesVisible} bind:this={glitchCanvas} aria-hidden="true"></canvas>
 
   {#if frame.welcomeTextVisible && frame.welcomeText}
-    <!-- 官方 :139-145：Light 42，Spacing 起始 5，text_4 起 5000 ms 线性到 50；Padding.Bottom 10。
+    <!-- 官方 :139-145：Light 42，Spacing 起始 5，text_4 起 5000 ms 线性到 50；Padding.Bottom 10（都是屏幕单位，125 起乘 u）。
          CSS 的 letter-spacing 会在末字之后也留一份，右侧负边距抵掉，字距增大时文字仍以屏心为中。 -->
     <p
       class="intro-welcome-text"
       data-testid="intro-welcome-text"
-      style:letter-spacing="{frame.welcomeSpacing}px"
-      style:margin-right="{-frame.welcomeSpacing}px"
+      style:letter-spacing="calc(var(--u) * {frame.welcomeSpacing})"
+      style:margin-right="calc(var(--u) * {-frame.welcomeSpacing})"
     >{frame.welcomeText}</p>
   {/if}
 
   {#if frame.rulesetsVisible}
     <!-- 官方 RulesetFlow（:271-300）：外层容器线性缩放，内层图标行的 Scale 与 Spacing 在 1450/1650/1850 瞬切（200/30/10，1/2/4）。
-         图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），不使用官方 OsuIcon 字体字形。每个图标占 30x30 的槽。 -->
+         图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），不使用官方 OsuIcon 字体字形。每个图标占 30x30 单位的槽（125 起乘 u）。 -->
     <div class="intro-rulesets-outer" data-testid="intro-rulesets-outer" style:transform="scale({frame.rulesetsOuterScale})">
       <div
         class="intro-rulesets"
         data-testid="intro-rulesets"
-        style:gap="{frame.rulesetsSpacing}px"
+        style:gap="calc(var(--u) * {frame.rulesetsSpacing})"
         style:transform="scale({frame.rulesetsScale})"
       >
         <span class="intro-ruleset-icon" data-mode="osu" aria-hidden="true"><span class="glyph"><RulesetIcon mode="osu" /></span></span>
@@ -169,10 +183,24 @@
     </div>
   {/if}
 
+  {#if !frame.lazerLogoVisible && !frame.complete}
+    <!-- 126：预热 lazer logo 的绘制程序。环的进度用 stroke-dasharray 画，Skia 在 GPU 上用 ButtCappedDashedCircleOp 画它，
+         浏览器 GPU 进程里第一次画时要现编着色器程序（远端冷启动 trace：GrGLProgramBuilder::finalize → driver_link_program 约 95 ms），
+         此前这一下落在 logo 出现后约 40–120 ms，卡掉一大帧。这里从片头第一帧起画一个同样结构、同样描边与虚线的环（黑色画在黑底上，看不见），
+         让那次编译落在开场 0–200 ms 的纯黑静止段里；logo 真正出现时程序已经在缓存里。 -->
+    <svg class="intro-lazer-logo-warmup" data-testid="intro-lazer-logo-warmup" viewBox="0 0 960 960" aria-hidden="true">
+      <g transform="rotate(-90 480 480)">
+        <circle class="logo-highlight" cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" />
+        <circle class="logo-background" cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" />
+      </g>
+    </svg>
+  {/if}
+
   {#if frame.lazerLogoVisible}
-    <!-- 官方 LazerLogo（960 见方）：Progress 0 到 1 逐笔画出，Scale 先 1.2x1.2 停住、再 InQuint 收到 0.4（总缩放见 introTimeline.ts）。
+    <!-- 官方 LazerLogo（960 见方，IntroTriangles.cs:282-320）：Progress 0 到 1 逐笔画出，Scale 先 1.2x1.2 停住、再 InQuint 收到 0.4（总缩放见 introTimeline.ts）。
          剪影是自绘的环（官方 logo 贴图属于资源包，不抄）：环外径 500/960，收尾 0.4 倍时约 200 个屏幕单位，与主菜单球径（200u，117）对上。
-         两层：暗底环 + 亮高光环，进度同走 stroke-dashoffset。 -->
+         125：层次照官方 InternalChildren 的顺序——先加的 highlight（Color4.White）在下，后加的 background（OsuColour.Gray(0.6f)）在上，
+         两层同一个 Progress（stroke-dashoffset）。highlight 比 background 宽，从灰环两侧各露出一圈白边。颜色是官方 .cs 里的值，且无彩色。 -->
     <svg
       class="intro-lazer-logo"
       data-testid="intro-lazer-logo"
@@ -182,8 +210,8 @@
       aria-hidden="true"
     >
       <g transform="rotate(-90 480 480)">
-        <circle class="ring-bg" cx="480" cy="480" r="240" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
-        <circle class="ring-hi" cx="480" cy="480" r="246" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
+        <circle class="logo-highlight" data-layer="highlight" cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
+        <circle class="logo-background" data-layer="background" cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
       </g>
     </svg>
   {/if}
@@ -204,12 +232,15 @@
     overflow: hidden;
   }
 
-  /* 官方整层瞬时出现 / 消失（IntroTriangles.cs:213、:220），没有淡入淡出；可见与否由 canvas 里画不画决定。 */
+  /* 官方整层瞬时出现 / 消失（IntroTriangles.cs:213、:220），没有淡入淡出；可见与否由 canvas 里画不画决定。
+   * 126：画布只盖官方容器（Size 0.4 x 0.16、居中，:131-137）加右下 96 个单位（三角左上角落在容器里，最大边长 1.2 x 80），
+   * CPU 画布每帧上传的面积因此只有全屏的十分之一左右。 */
   .intro-triangles {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    left: 30%;
+    top: 42%;
+    width: calc(40% + var(--u) * 96);
+    height: calc(16% + var(--u) * 96);
     pointer-events: none;
   }
 
@@ -218,9 +249,10 @@
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-light, 300);
-    /* 官方 OsuFont Light 42（IntroTriangles.cs:141）；字距由内联样式逐帧给（5 到 50 px）。 */
-    font-size: 42px;
-    padding-bottom: 10px;
+    /* 官方 OsuFont Light 42（IntroTriangles.cs:143）；字距由内联样式逐帧给（5 到 50 个单位）。
+     * 125：片头在官方 ScalingContainer 里，长度都是屏幕单位，乘 `--u`（与主菜单同一个 u，117；交接给主菜单的 logo 也按它算）。 */
+    font-size: calc(var(--u) * 42);
+    padding-bottom: calc(var(--u) * 10);
     /* 46a：同上，黑底上的白字属于「无主题可换」的固定值（官方开场欢迎语是默认白色的 `OsuSpriteText`，
      * `IntroTriangles.cs:138`），不进令牌；0.92 是在纯白上压一点、留出与故障层的层次。 */
     color: hsl(0 0% 100% / 0.92);
@@ -238,32 +270,32 @@
     color: hsl(var(--accent-h) 75% 68%);
   }
 
-  /* 官方 ConstrainedIconContainer 30x30（IntroTriangles.cs:290）；形状盒按可见高度换算：
-     RulesetIcon 的 osu 环外径 13.8/16、taiko 圆环 13/16，要在槽里画满 30 px，盒取 30/(13.8/16)=34.8 px；
-     catch 水滴高 12/16、mania 柱高 11/16，按与环等高放大（46f 视觉循环定的比例 0.92 / 1 对 0.8）。 */
+  /* 官方 ConstrainedIconContainer 30x30（IntroTriangles.cs:339）；形状盒按可见高度换算：
+     RulesetIcon 的 osu 环外径 13.8/16、taiko 圆环 13/16，要在槽里画满 30 个单位，盒取 30/(13.8/16)=34.8；
+     catch 水滴高 12/16、mania 柱高 11/16，按与环等高放大（46f 视觉循环定的比例 0.92 / 1 对 0.8）。125 起都乘 `--u`。 */
   .intro-ruleset-icon {
     position: relative;
     display: block;
     flex: none;
-    width: 30px;
-    height: 30px;
+    width: calc(var(--u) * 30);
+    height: calc(var(--u) * 30);
   }
   .intro-ruleset-icon .glyph {
     position: absolute;
     left: 50%;
     top: 50%;
     display: block;
-    width: 34.8px;
-    height: 34.8px;
+    width: calc(var(--u) * 34.8);
+    height: calc(var(--u) * 34.8);
     transform: translate(-50%, -50%);
   }
   .intro-ruleset-icon[data-mode='catch'] .glyph {
-    width: 40px;
-    height: 40px;
+    width: calc(var(--u) * 40);
+    height: calc(var(--u) * 40);
   }
   .intro-ruleset-icon[data-mode='mania'] .glyph {
-    width: 43.5px;
-    height: 43.5px;
+    width: calc(var(--u) * 43.5);
+    height: calc(var(--u) * 43.5);
   }
 
   /* 117（A-01）：960 是官方屏幕单位（`IntroTriangles` 在 ScalingContainer 里），乘 `--u`，收尾时环与接手的主菜单球（200u）同大，
@@ -276,15 +308,30 @@
     width: calc(var(--u) * 960);
     height: calc(var(--u) * 960);
   }
-  .intro-lazer-logo circle {
+  .intro-lazer-logo circle,
+  .intro-lazer-logo-warmup circle {
     fill: none;
   }
-  .ring-bg {
-    stroke: hsl(var(--accent-h) 55% 42%);
+  /* 126：预热环（见模板注释）。左上角、240 px 见方（描边约 4–6 px，与正式的环走同一种绘制，不落到发丝线的分支），黑色画在片头的黑底上。 */
+  .intro-lazer-logo-warmup {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 240px;
+    height: 240px;
+    pointer-events: none;
+  }
+  .intro-lazer-logo-warmup circle {
+    stroke: #000;
+  }
+  /* 125：官方 LazerLogo 两层的颜色（IntroTriangles.cs:310、:316），写在 .cs 里的值可抄；黑底上的固定值，同上不进令牌。
+   * 宽度是 960 见方里的单位：highlight 228–250、background 231–247，两侧各露 3 个单位的白边；外径 250 与主菜单球径对上（见模板注释）。 */
+  .logo-highlight {
+    stroke: #fff;
     stroke-width: 22px;
   }
-  .ring-hi {
-    stroke: hsl(var(--accent-h) 80% 82%);
-    stroke-width: 8px;
+  .logo-background {
+    stroke: rgb(153 153 153);
+    stroke-width: 16px;
   }
 </style>

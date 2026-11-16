@@ -64,3 +64,38 @@ export function stepGlitchTriangles(state: GlitchTrianglesState, nowMs: number, 
     alpha: 1 - (nowMs - b.bornMs) / GLITCH_FADE_MS,
   }))
 }
+
+/** 官方 `OutlineTriangle`：只描边的那种在外三角上居中盖一个边长 `size - 5` 的黑三角（`Blending = None`，即挖空）。 */
+export const GLITCH_OUTLINE_INSET = 5
+
+export type Point = readonly [number, number]
+
+export interface GlitchTriangleShape {
+  /** 外三角三个顶点（屏幕 px）：顶边中点、右下、左下（osu-framework `Triangle` 在自身盒子里的形状）。 */
+  readonly outer: readonly [Point, Point, Point]
+  /** 只描边时挖掉的同心内三角；实心时 null。 */
+  readonly inner: readonly [Point, Point, Point] | null
+}
+
+function trianglePoints(left: number, top: number, side: number): [Point, Point, Point] {
+  return [
+    [left + side / 2, top],
+    [left + side, top + side],
+    [left, top + side],
+  ]
+}
+
+/**
+ * 125：一个故障三角在屏幕上的形状。`box` 是 0.4 × 0.16 屏幕的容器（px），`unit` 是屏幕单位 u（px / 官方单位）：
+ * 官方边长 `(rand + 0.2) × 80` 与挖空的 5 都是 `ScalingContainer` 里的单位，屏幕上乘 u。
+ */
+export function glitchTriangleShape(t: GlitchTriangle, box: { x: number; y: number; w: number; h: number }, unit: number): GlitchTriangleShape {
+  const left = box.x + t.x * box.w
+  const top = box.y + t.y * box.h
+  const side = t.size * unit
+  const outer = trianglePoints(left, top, side)
+  if (!t.outlineOnly) return { outer, inner: null }
+  const innerSide = Math.max(0, t.size - GLITCH_OUTLINE_INSET) * unit
+  const off = (side - innerSide) / 2
+  return { outer, inner: trianglePoints(left + off, top + off, innerSide) }
+}
