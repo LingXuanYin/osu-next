@@ -211,10 +211,14 @@ export function fitCurve(samples: readonly { t: number; v: number }[], spec: Cur
   const slack = spec.startSlackMs ?? Math.ceil(startLateMs() + stall)
   // 往早的方向只搜到 30 ms（断言的下限是 −20）：卡顿只会让起点变晚；往早搜得太宽，平坦段采样稀疏时会拟合到一个更早、误差更小的假起点。
   const early = Math.min(slack, 30)
+  // 候选起点要让动画区间里至少有 2 个采样：搜索范围放宽到卡顿那么长以后，一条短曲线（125 ms 的 FadeIn）整段放进一个长帧的空档里，
+  // 区间内没有采样，误差是 0，会被当成最优——那是退化解。只有所有候选都不够 2 个采样时才退回不加这条限制（随后的采样数断言会红）。
+  const better = (cand: { err: number; n: number }, cur: { err: number; n: number }): boolean =>
+    cand.n >= 2 && cur.n < 2 ? true : cand.n < 2 && cur.n >= 2 ? false : cand.err < cur.err
   let fixed = { err: Infinity, start: spec.startAt, n: 0 }
   for (let dt = -early; dt <= slack; dt += 1) {
     const { err, n } = curveError(samples, spec, spec.startAt + dt, spec.durationMs)
-    if (err < fixed.err) fixed = { err, start: spec.startAt + dt, n }
+    if (better({ err, n }, fixed)) fixed = { err, start: spec.startAt + dt, n }
   }
   let best = { err: Infinity, start: spec.startAt, duration: spec.durationMs, n: 0 }
   const dMin = Math.round(spec.durationMs * 0.8)
@@ -223,7 +227,7 @@ export function fitCurve(samples: readonly { t: number; v: number }[], spec: Cur
   for (let dt = -early; dt <= slack; dt += 1) {
     for (let d = dMin; d <= dMax; d += dStep) {
       const { err, n } = curveError(samples, spec, spec.startAt + dt, d)
-      if (err < best.err) best = { err, start: spec.startAt + dt, duration: d, n }
+      if (better({ err, n }, best)) best = { err, start: spec.startAt + dt, duration: d, n }
     }
   }
   return {
