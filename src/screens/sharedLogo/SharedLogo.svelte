@@ -366,7 +366,7 @@
     z-index: 21;
   }
   /* 透明度不足（官方 `OsuLogo.cs:383`）或没有持有者时，球不接收指针，点击穿过去落在它底下的屏幕上。 */
-  .shared-logo.no-pointer :global(.menu-logo) {
+  .shared-logo.no-pointer :global(.menu-logo-hit) {
     pointer-events: none;
   }
 </style>

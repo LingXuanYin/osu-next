@@ -38,7 +38,16 @@ import {
   thawHandoff,
   waitForLogoSettled,
 } from './helpers/sharedLogo05e'
-import { readScreenUnit } from './helpers/screenUnit117'
+import { readInitialScreenUnit, readScreenUnit } from './helpers/screenUnit117'
+
+/** 134：主菜单 logo 在 scale 1 时的球径（屏幕单位）= 贴图 460 × 0.94（`OsuLogo.cs:42`、`IntroSequence.cs:21`）。 */
+const BALL_UNITS = 460 * 0.94
+
+/** 131：工具栏收起（片头、主菜单 Initial）时屏幕区域就是整个视口，屏心 = 视口中心（`OsuGame.cs:1722` 的 toolbarOffset 为 0）。 */
+function viewportCentre(page: Page): { cx: number; cy: number } {
+  const vp = page.viewportSize()!
+  return { cx: vp.width / 2, cy: vp.height / 2 }
+}
 
 test.setTimeout(150_000)
 
@@ -83,7 +92,7 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
   // 50h：量的是按钮系统自己的版式（占位宽、按钮行偏移），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
   test.use({ storageState: parallaxOffAtBoot })
   // 拔线：`App.svelte` 里去掉 `<SharedLogo />`（或让 `MainMenu` 又自己画一个 `<MenuLogo>`）→ 「恰好一个 logo 元素」与随后的帧读数红。
-  test('只有一个 logo 元素；Initial 时在屏心、缩放 1、直径 200（选歌页与过渡屏上的计数见 H2 一条）', async ({ page }) => {
+  test('只有一个 logo 元素；Initial 时在屏心、缩放 1、直径 432.4 个单位（选歌页与过渡屏上的计数见 H2 一条）', async ({ page }) => {
     const errors = collectPageErrors(page)
     await gotoMenu(page)
     await expect(page.locator('.menu-logo')).toHaveCount(1)
@@ -91,11 +100,13 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     await expect(page.getByTestId('shared-logo')).toHaveCount(1)
     expect(await logoOwner(page)).toBe('menu')
     const frame = await readLogoFrame(page)
-    const stage = await centreOf(page, 'main-menu')
+    // 131：屏心是屏幕区域的中心；Initial 态工具栏收起，区域就是整个视口（`OsuGame.cs:1722`），单位是 s1。
+    const stage = viewportCentre(page)
     expectNear(frame.cx, stage.cx, 1, 'Initial cx')
     expectNear(frame.cy, stage.cy, 1, 'Initial cy')
     expectNear(frame.scale, 1, 1e-6, 'Initial scale')
-    expectNear(frame.diameter, 200 * (await readScreenUnit(page)), 0.5, 'Initial 直径（117 起 200 个屏幕单位）')
+    // 134：球径 = 贴图 460 × 0.94 = 432.4 个屏幕单位（`OsuLogo.cs:42`、`IntroSequence.cs:21`）。
+    expectNear(frame.diameter, BALL_UNITS * (await readInitialScreenUnit(page)), 0.5, 'Initial 直径（432.4 个屏幕单位，单位 s1）')
     expect(errors).toEqual([])
   })
 
@@ -171,18 +182,18 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     const flashEnd = await page.locator('.menu-logo-flash').evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--logo-flash-alpha')))
     expectNear(flashEnd, 0, 1e-3, '点击闪光 1500 ms 后')
 
-    // D308：展开态 logo 缩到 0.5（直径 100），占位宽 = 100 / 0.94 × 0.74；按钮行整行左移 20 × 2 - (140 + (200 / 0.94) / 4)。
-    // 117（A-01）：这些长度都是官方屏幕单位，屏幕上乘 u。
+    // D308：展开态 logo 缩到 0.5（134：直径 216.2），占位宽 = 216.2 / 0.94 × 0.74；按钮行整行左移 20 × 2 - (140 + 460 / 4)。
+    // 117（A-01）：这些长度都是官方屏幕单位，屏幕上乘 u（131：展开后工具栏全显）。
     const u = await readScreenUnit(page)
     const frame = await readLogoFrame(page)
     expectNear(frame.scale, 0.5, 1e-6, 'TopLevel scale')
-    expectNear(frame.diameter, 100 * u, 0.5, 'TopLevel 直径')
+    expectNear(frame.diameter, 0.5 * BALL_UNITS * u, 0.5, 'TopLevel 直径')
     const facade = await centreOf(page, 'menu-logo-facade')
-    expectNear(facade.width, ((100 * u) / 0.94) * 0.74, 0.6, '占位宽')
+    expectNear(facade.width, ((0.5 * BALL_UNITS * u) / 0.94) * 0.74, 0.6, '占位宽')
     expectNear(frame.cx, facade.cx, 1, 'logo 跟着占位 cx')
     expectNear(frame.cy, facade.cy, 1, 'logo 跟着占位 cy')
     const rowShift = await page.locator('.mm-row').evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41)
-    expectNear(rowShift, u * (20 * 2 - (140 + 200 / 0.94 / 4)), 0.05, '按钮行偏移')
+    expectNear(rowShift, u * (20 * 2 - (140 + BALL_UNITS / 0.94 / 4)), 0.05, '按钮行偏移')
     // 按钮的内端藏在 logo 底下（原先露出约 30 px 色带）。
     const logoBox = (await page.getByTestId('menu-logo').boundingBox())!
     const playBox = (await page.getByTestId('menu-button-play').boundingBox())!
@@ -533,7 +544,7 @@ test.describe('05e 选歌页：占位移动 logo 跟着走；回主菜单（H4�
     const f120 = await readLogoFrame(page)
     // 主菜单回来是 Initial（05b 的既有行为，见返回单里的越界发现）：logo 在舞台中心；展开态才跟按钮行里的占位。
     const initial = (await page.getByTestId('main-menu').getAttribute('data-stage')) === 'initial'
-    const facade = await centreOf(page, initial ? 'main-menu' : 'menu-logo-facade')
+    const facade = initial ? viewportCentre(page) : await centreOf(page, 'menu-logo-facade')
     expectNear(f120.alpha, 0, 0.01, 'H4 t=120 alpha')
     expectNear(f120.scale, 0.2, 0.005, 'H4 t=120 scale')
     expectNear(f120.cx, facade.cx, 2, 'H4 t=120 cx 在主菜单占位上')
@@ -546,9 +557,9 @@ test.describe('05e 选歌页：占位移动 logo 跟着走；回主菜单（H4�
     await advanceHandoff(page, 300) // t=470：全部走完
     const end = await readLogoFrame(page)
     expectNear(end.alpha, 1, 0.01, 'H4 终点 alpha')
-    const endFacade = await centreOf(page, initial ? 'main-menu' : 'menu-logo-facade')
+    const endFacade = initial ? viewportCentre(page) : await centreOf(page, 'menu-logo-facade')
     expectNear(end.cx, endFacade.cx, 1.5, 'H4 终点 cx = 主菜单上 logo 的位置')
-    expectNear(end.diameter, 200 * (await readScreenUnit(page)) * end.scale, 1, 'H4 终点直径 = 200u × 主菜单静止缩放（117 起按屏幕单位）')
+    expectNear(end.diameter, BALL_UNITS * (initial ? await readInitialScreenUnit(page) : await readScreenUnit(page)) * end.scale, 1, 'H4 终点直径 = 432.4 个单位 × 主菜单静止缩放（117 起按屏幕单位；131：Initial 工具栏收起是 s1）')
     expectNear(f170.scale, 0.2 + (end.scale - 0.2) * outQuint(50 / 200), 0.01, 'H4 t=170 scale（200 ms OutQuint 从 0.2 到静止缩放）')
     await thawHandoff(page)
     expect(errors).toEqual([])
@@ -585,13 +596,14 @@ test.describe('05e 片头 → 主菜单：原地交接', () => {
     const handed = claims[1]!.from
     expect(handed, '主菜单接手时拿到上一个持有者（intro）交来的最后一帧').not.toBeNull()
     expect(handed!.owner).toBe('intro')
-    const stage = await centreOf(page, 'main-menu')
+    const stage = viewportCentre(page) // 131：片头与 Initial 态都是工具栏收起，屏心 = 视口中心
     expectNear(handed!.last.cx, stage.cx, 1, 'intro 最后一帧 cx（屏心）')
     expectNear(handed!.last.cy, stage.cy, 1, 'intro 最后一帧 cy（屏心）')
     expectNear(handed!.last.scale, 1, 1e-6, 'intro 最后一帧 scale')
     expectNear(handed!.last.alpha, 1, 1e-6, 'intro 最后一帧 alpha（官方片头结束时 logo 完全不透明）')
-    const u = await readScreenUnit(page) // 117（A-01）：片头与主菜单的 logo 都是 200 个屏幕单位，交接不跳
-    expectNear(handed!.last.diameter, 200 * u, 0.5, 'intro 最后一帧直径')
+    // 117（A-01）：片头与主菜单的 logo 是同一个基准，交接不跳。131：两者都是工具栏收起，单位 s1；134：432.4 个单位。
+    const u = await readInitialScreenUnit(page)
+    expectNear(handed!.last.diameter, BALL_UNITS * u, 0.5, 'intro 最后一帧直径')
 
     // 交接的几帧（时钟冻结，t=0 即认领那一刻）：官方主菜单到达是原地 `FadeIn(100, OutQuint)`、不移动不缩放（`MainMenu.cs:278-289`），
     // 同一属性上起点相同的两段取后一段（H2 同理），起点是进入时的 1，所以 alpha 恒 1、位置恒在屏心、缩放恒 1、直径恒 200。
@@ -605,7 +617,7 @@ test.describe('05e 片头 → 主菜单：原地交接', () => {
       expectNear(f.cx, stage.cx, 1, `${label} cx`)
       expectNear(f.cy, stage.cy, 1, `${label} cy`)
       expectNear(f.scale, 1, 1e-6, `${label} scale`)
-      expectNear(f.diameter, 200 * u, 0.5, `${label} 直径`)
+      expectNear(f.diameter, BALL_UNITS * u, 0.5, `${label} 直径`)
       expectNear(f.alpha, 1, 1e-6, `${label} alpha`)
       await expect(page.locator('.menu-logo'), `${label}：.menu-logo 恒 1 个`).toHaveCount(1)
     }

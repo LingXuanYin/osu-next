@@ -106,8 +106,10 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
   await expectTransform(page, 'menu-background-parallax', { scale: 1.02, ...bg }, '右下角：背景向右下偏')
   await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(vp, corner, 0.01) }, '右下角：按钮容器向右下偏')
   // logo 不在按钮容器里，由按钮系统里的占位每帧把位置带过去（`ButtonSystem.cs:104`、`:496`，`LogoTrackingContainer.StartTracking` 只同步位置）：
-  // 占位在视差内容层里，屏幕上的宽 = 版式宽（100 / 0.94 × 0.74，`ButtonSystem.cs:134`）× 1.01；logo 圆心跟着占位，直径仍是 TopLevel 的 100，不乘 1.01。
+  // 占位在视差内容层里，屏幕上的宽 = 版式宽（球径 / 0.94 × 0.74，`ButtonSystem.cs:134`）× 1.01；logo 圆心跟着占位，直径仍是 TopLevel 的球径，不乘 1.01。
   const u = await readScreenUnit(page) // 117（A-01）：主菜单几何是官方屏幕单位
+  // 134：TopLevel 球径 = 贴图 460 × 0.94 × 0.5 = 216.2 个单位（`OsuLogo.cs:42`、`ButtonSystem.cs:514`），此前写的是 100。
+  const TOP_LEVEL_BALL = 460 * 0.94 * 0.5
   await expect
     .poll(
       async () => {
@@ -116,8 +118,8 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
         const ok =
           Math.abs(frame.cx - facade.cx) <= 1 &&
           Math.abs(frame.cy - facade.cy) <= 1 &&
-          Math.abs(frame.diameter - 100 * u) <= 0.5 &&
-          Math.abs(facade.width - ((100 * u) / 0.94) * 0.74 * 1.01) <= 0.3
+          Math.abs(frame.diameter - TOP_LEVEL_BALL * u) <= 0.5 &&
+          Math.abs(facade.width - ((TOP_LEVEL_BALL * u) / 0.94) * 0.74 * 1.01) <= 0.3
         return ok ? 'ok' : `logo ${JSON.stringify(frame)}，占位 ${JSON.stringify(facade)}`
       },
       { timeout: 5_000, message: '右下角：logo 跟着视差里的占位走，直径不随按钮容器缩放' },
