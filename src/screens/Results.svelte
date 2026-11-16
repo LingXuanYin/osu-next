@@ -789,12 +789,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     text-align: center;
   }
 
-  /* 121（C-02）：定宽格放宽到 1.12ch（两侧各 0.06ch）。官方的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
-   * （数字见 `shell/fixedWidth.ts` 头注释），字距 −5 是从这个格里扣的。本仓的格是 `0` 的前进宽（1ch），照抄 −5 之后格比数字墨迹还窄：Poppins Light 的 `4` 墨迹 0.554em、
-   * 格只剩 0.533em，`3,` 的墨迹包围盒重叠 0.013em、`54` 只隔 0.009em（字体文件 hmtx / glyf 实算）。Poppins 的数字相对前进宽比 Torus 胖，照官方的 1.08 倍
-   * `3,` 仍只隔 0.012em，所以再多给 4%：1.12ch 下「203,354」相邻墨迹最小间隔 0.024em、数字之间约 0.12em。排除表里的 `,` `.` 仍是自然宽（`SpriteText.cs:34`）。 */
+  /* 121（C-02）：定宽格放宽到 1.2ch（两侧各 0.10ch）。官方的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
+   * （数字见 `shell/fixedWidth.ts` 头注释），字距 −5 从这个格里扣。本仓的格是 `0` 的前进宽（1ch），照抄 −5 之后格比数字墨迹还窄：Poppins Light 的 `4` 墨迹 0.554em、
+   * 格只剩 0.533em；逗号（排除表里，自然宽，`SpriteText.cs:34`）的墨迹 0.152em 比它扣过字距的前进宽 0.090em 还宽，只能靠两侧的格留出空隙。
+   * 远端实测（Linux Chromium，canvas 墨迹 + Range 原点）：两侧各 0 / 0.06ch 时「2,」墨迹重叠 0.052 / 0.015em，随补宽线性收；0.10ch 起逗号两侧都分开。
+   * 偏离：数字之间的空隙（约 0.1em）比官方 Torus 的松，理由是 Poppins 的逗号与数字比 Torus 胖，照官方的格宽比例字形会压住（findings C-02）。 */
   .total-score :global(.fw-cell) {
-    padding-inline: 0.06ch;
+    padding-inline: 0.1ch;
   }
 
   /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。
