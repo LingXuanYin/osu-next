@@ -449,9 +449,16 @@ export function official(W: number, H: number): Official {
   return { u, vhh: vhhU * u, bleedTop: 136 * u, bleedBottom: 55 * u }
 }
 
+/**
+ * 列表几何。136 起滚动元素（`beatmap-sets`）带出血：上伸到选歌页顶、下伸到屏幕底（官方 `SongSelect.cs:276-277`）；
+ * 官方的轮播盒（出血之前的那块）是占位盒 `beatmap-sets-box`。`top` / `bottom` 是滚动元素（内容坐标的原点、虚拟化与横向偏移夹取用的滚动口），
+ * `boxTop` / `boxBottom` 是轮播盒——居中线、绝对滚动这些官方按轮播盒算的量读它（= 滚动元素减去出血）。
+ */
 export interface ListGeometry {
   top: number
   bottom: number
+  boxTop: number
+  boxBottom: number
   scrollTop: number
   scrollHeight: number
   clientHeight: number
@@ -461,9 +468,12 @@ export interface ListGeometry {
 export async function listGeometry(page: Page): Promise<ListGeometry> {
   return page.getByTestId('beatmap-sets').evaluate((el) => {
     const r = el.getBoundingClientRect()
+    const box = document.querySelector('[data-testid="beatmap-sets-box"]')!.getBoundingClientRect()
     return {
       top: r.top + el.clientTop,
       bottom: r.bottom - parseFloat(getComputedStyle(el).borderBottomWidth),
+      boxTop: box.top,
+      boxBottom: box.bottom,
       scrollTop: el.scrollTop,
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
@@ -472,8 +482,8 @@ export async function listGeometry(page: Page): Promise<ListGeometry> {
   })
 }
 
-/** 居中线（官方 `Carousel.cs:1017`，同 43g）：滚动口底 + BleedBottom − vhh。 */
-export const centreLine = (g: ListGeometry, o: Official) => g.bottom + o.bleedBottom - o.vhh
+/** 居中线（官方 `Carousel.cs:1017`，同 43g）：轮播盒底 + BleedBottom − vhh（= 选歌页正中；136 起滚动元素底 = 屏幕底 = 轮播盒底 + BleedBottom）。 */
+export const centreLine = (g: ListGeometry, o: Official) => g.boxBottom + o.bleedBottom - o.vhh
 
 /** 光标面板的中心 y 与居中线的差（px）。 */
 export async function cursorOffsetFromCentre(page: Page, o: Official): Promise<number> {
@@ -641,9 +651,16 @@ export async function pointerPoints(page: Page, u: number): Promise<PointerPoint
     const footerEl = document.querySelector<HTMLElement>('[data-testid="song-select-footer"]')
     if (!footerEl) throw new Error('找不到页脚')
     const footer = footerEl.getBoundingClientRect()
-    const centreY = list.top + list.height / 2
-    const panel = listEl.querySelector<HTMLElement>('[data-panel-kind="set"]')
-    if (!panel) throw new Error('列表里没有挂载的集合面板')
+    // 136：列表带出血、上下伸进筛选栏与页脚下面；纵向的「列表中部」取轮播盒（占位盒）的中线，那里才是列表露在外面、接指针的地方。
+    const box = document.querySelector<HTMLElement>('[data-testid="beatmap-sets-box"]')!.getBoundingClientRect()
+    const centreY = box.top + box.height / 2
+    // 136：挂载的面板有的在出血区（筛选栏、页脚下面），取中心落在轮播盒里的第一块集合面板。
+    const panel = [...listEl.querySelectorAll<HTMLElement>('[data-panel-kind="set"]')].find((el) => {
+      const r = el.getBoundingClientRect()
+      const cy = r.top + r.height / 2
+      return cy > box.top && cy < box.bottom
+    })
+    if (!panel) throw new Error('轮播盒里没有挂载的集合面板')
     const pr = panel.getBoundingClientRect()
     // 页脚的空处：从页脚水平中点起向右每 12 px 试一次，直到最上层元素就是页脚本身。
     const footerY = footer.top + footer.height / 2
@@ -798,9 +815,11 @@ export function absoluteScrollTolerance(g: { viewport: number; content: number; 
 
 /** 指针在视口 y = `clientY` 时，绝对滚动应落在哪、公差多大：此刻读一次 DOM 几何，算好。 */
 export async function absoluteScrollPrediction(page: Page, u: number, clientY: number): Promise<{ expected: number; tolerance: number }> {
+  // 136：官方的滚动容器 = 轮播盒（出血只扩可视区，不扩 `DrawHeight`，`Carousel.cs:316-319`）⇒ 视口 = 轮播盒高（占位盒），指针 y 从轮播盒顶量；
+  // 可滚范围 = 列表的 `scrollHeight − clientHeight`（与官方逐值相等），官方内容高 = 轮播盒高 + 可滚范围。
   const g = await page.getByTestId('beatmap-sets').evaluate((el) => {
-    const r = el.getBoundingClientRect()
-    return { viewport: r.height - 2 * el.clientTop, content: el.scrollHeight, top: r.top + el.clientTop }
+    const box = document.querySelector('[data-testid="beatmap-sets-box"]')!.getBoundingClientRect()
+    return { viewport: box.height, content: box.height + (el.scrollHeight - el.clientHeight), top: box.top }
   })
   const geometry = { viewport: g.viewport, content: g.content, u }
   const localY = clientY - g.top

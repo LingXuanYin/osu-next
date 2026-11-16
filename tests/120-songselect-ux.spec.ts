@@ -475,20 +475,158 @@ test('B-07 轮播没有描边与圆角裁剪框，右侧有黑 0 → 0.5 的横�
   expect(probe.gradient ?? '', '右侧渐变底').toContain('linear-gradient')
 })
 
-// 出血（BleedTop / BleedBottom）要改 43g 定下的滚动几何契约（`songSelectLayout.ts` 的 `carouselGeometry` 把官方出血按底边对齐折进滚动口）与 43g/43m/43n/43o 的几何探针，
-// 还要给筛选栏补一层不透明的楔形底（43f 裁定楔形不在筛选栏块内）——等 leader 裁定，见 120 报告 B-07 一节。裁定前这条只登记、不跑。
-test.fixme('B-07 出血：面板延伸到筛选栏下与页脚后（BleedTop / BleedBottom，SongSelect.cs:276-277）', async ({ page }) => {
+// 136：出血（官方 `SongSelect.cs:276-277` `BleedTop = FilterControl.HEIGHT_FROM_SCREEN_TOP + 5`、`BleedBottom = ScreenFooter.HEIGHT + 5`）。
+// 官方轮播的 `Scroll` 不裁剪（`Carousel.cs:318` `Masking = false`），可视区 = 轮播盒向上伸 BleedTop、向下伸 BleedBottom = 整个选歌页（`Carousel.cs:961-963`）：
+// 面板滑到筛选栏下面、页脚后面。筛选栏铺着一块楔形底（`FilterControl.cs:97-107` `WedgeBackground`，水平镜像，`InputBlockingContainer`），画在轮播之上（同一容器里排在轮播之后，`SongSelect.cs:290`）；
+// 页脚在整个选歌页之上（`OsuGame.cs:1125-1130`）。本仓：滚动元素（`beatmap-sets`）上伸到选歌页顶、下伸到屏幕底，原来的位置留一个占位盒（`beatmap-sets-box`）。
+
+/** 把列表滚到 `where`（`'top'` / `'bottom'` / 一个 0–1 的比例），等滚动与面板都停下。 */
+async function scrollListTo(page: Page, where: 'top' | 'bottom' | number): Promise<void> {
+  await page.getByTestId('beatmap-sets').evaluate((el, w) => {
+    const max = el.scrollHeight - el.clientHeight
+    el.scrollTop = w === 'top' ? 0 : w === 'bottom' ? max : Math.round(max * w)
+  }, where)
+  await quiet(page)
+}
+
+interface BleedProbe {
+  screenTop: number
+  viewportH: number
+  list: { top: number; bottom: number; left: number; right: number }
+  box: { top: number; bottom: number } | null
+  controlsBottom: number
+  footerTop: number
+  wedge: { top: number; bottom: number; left: number; right: number; bg: string; pointerEvents: string } | null
+  /** 每个取样点上：最上面那个元素属于谁，以及下面有没有面板。 */
+  stacks: Array<{ at: string; x: number; y: number; top: 'controls' | 'footer' | 'panel' | 'other'; panelBelow: boolean }>
+}
+
+async function bleedProbe(page: Page, points: Array<{ at: string; y: 'controls-bottom' | 'footer-mid' | 'gap-above-footer' }>): Promise<BleedProbe> {
+  return page.evaluate((pts) => {
+    const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+    const list = q('beatmap-sets')!
+    const lr = list.getBoundingClientRect()
+    const box = q('beatmap-sets-box')?.getBoundingClientRect() ?? null
+    const controls = q('song-select-controls')!
+    const footer = q('song-select-footer')!
+    const main = q('song-select')!
+    const cr = controls.getBoundingClientRect()
+    const fr = footer.getBoundingClientRect()
+    const wedgeEl = q('song-select-filter-wedge')
+    const wr = wedgeEl?.getBoundingClientRect()
+    const owner = (e: Element): 'controls' | 'footer' | 'panel' | 'other' =>
+      controls.contains(e) ? 'controls' : footer.contains(e) ? 'footer' : e.closest('[data-panel-kind]') ? 'panel' : 'other'
+    // 取样的横坐标：列表宽的 70% 处（面板带弧形与状态横移，左缘离列表左缘最多约 180 单位，70% 处在所有面板之内）。
+    const x = lr.left + lr.width * 0.7
+    const stacks = pts.map((p) => {
+      const y = p.y === 'controls-bottom' ? cr.bottom - 2 : p.y === 'footer-mid' ? fr.top + fr.height / 2 : fr.top - 1.5
+      const els = document.elementsFromPoint(x, y)
+      return { at: p.at, x, y, top: els.length ? owner(els[0]!) : 'other', panelBelow: els.some((e) => e.closest('[data-panel-kind]') !== null) }
+    })
+    return {
+      screenTop: main.getBoundingClientRect().top + parseFloat(getComputedStyle(main).paddingTop),
+      viewportH: window.innerHeight,
+      list: { top: lr.top, bottom: lr.bottom, left: lr.left, right: lr.right },
+      box: box ? { top: box.top, bottom: box.bottom } : null,
+      controlsBottom: cr.bottom,
+      footerTop: fr.top,
+      wedge: wr && wedgeEl ? { top: wr.top, bottom: wr.bottom, left: wr.left, right: wr.right, bg: getComputedStyle(wedgeEl).backgroundImage, pointerEvents: getComputedStyle(wedgeEl).pointerEvents } : null,
+      stacks,
+    }
+  }, points)
+}
+
+test('B-07 出血：滚动元素上伸到选歌页顶、下伸到屏幕底（BleedTop / BleedBottom，SongSelect.cs:276-277）；面板滑到筛选栏的楔形底与页脚之下，被它们盖住（FilterControl.cs:97-107、SongSelect.cs:290）', async ({ page }) => {
   await openLibrary(page)
   await dismissNotifications(page)
   await quiet(page)
-  const probe = await page.evaluate(() => {
-    const clip = document.querySelector<HTMLElement>('[data-testid="beatmap-sets"]')!.getBoundingClientRect()
-    const controls = document.querySelector<HTMLElement>('[data-testid="song-select-controls"]')!.getBoundingClientRect()
-    const footer = document.querySelector<HTMLElement>('[data-testid="song-select-footer"]')!.getBoundingClientRect()
-    return { clipTop: clip.top, clipBottom: clip.bottom, controlsBottom: controls.bottom, footerTop: footer.top }
-  })
-  expect(probe.clipTop, '面板的裁剪区伸到筛选栏底之上').toBeLessThan(probe.controlsBottom)
-  expect(probe.clipBottom, '面板的裁剪区伸到页脚顶之下').toBeGreaterThan(probe.footerTop)
+  // 滚到底：末项底停在居中线上方 BleedBottom（官方），上面的面板一直排到选歌页顶，正压在筛选栏下面。
+  await scrollListTo(page, 'bottom')
+  const atBottom = await bleedProbe(page, [{ at: '筛选栏底边内侧', y: 'controls-bottom' }])
+  // 滚到顶：首项顶在居中线下方 BleedTop，面板一直排到屏幕底，正压在页脚后面。
+  await scrollListTo(page, 'top')
+  const atTop = await bleedProbe(page, [
+    { at: '页脚正中', y: 'footer-mid' },
+    { at: '轮播盒底与页脚顶之间的 5 单位', y: 'gap-above-footer' },
+  ])
+  artifact('B07-bleed', { atBottom, atTop })
+  await shot(page, 'B07-bleed-right-column', '[data-testid="song-select-right"]')
+
+  expect(atTop.list.top, '面板的裁剪区伸到筛选栏底之上').toBeLessThan(atTop.controlsBottom)
+  expect(atTop.list.bottom, '面板的裁剪区伸到页脚顶之下').toBeGreaterThan(atTop.footerTop)
+  expect(Math.abs(atTop.list.top - atTop.screenTop), `滚动元素顶 = 选歌页顶（工具栏底）：${atTop.list.top} vs ${atTop.screenTop}`).toBeLessThan(0.5)
+  expect(Math.abs(atTop.list.bottom - atTop.viewportH), `滚动元素底 = 屏幕底：${atTop.list.bottom} vs ${atTop.viewportH}`).toBeLessThan(0.5)
+  expect(atTop.box, '原来的位置留着占位盒').not.toBeNull()
+  expect(atTop.box!.top, '占位盒在筛选栏之下').toBeGreaterThan(atTop.controlsBottom)
+  expect(atTop.box!.bottom, '占位盒在页脚之上').toBeLessThan(atTop.footerTop)
+
+  // 筛选栏的楔形底：盖住从选歌页顶到筛选栏底的整块，接指针（官方 `WedgeBackground` 是 `InputBlockingContainer`）。
+  expect(atTop.wedge, '筛选栏有楔形底').not.toBeNull()
+  expect(atTop.wedge!.bg, '楔形底有底色').toContain('gradient')
+  expect(atTop.wedge!.top, '楔形底顶到选歌页顶之上（官方 Margin.Top = −10 藏起上方圆角）').toBeLessThan(atTop.screenTop)
+  expect(atTop.wedge!.bottom, '楔形底盖到筛选栏底').toBeGreaterThanOrEqual(atTop.controlsBottom)
+  expect(atTop.wedge!.pointerEvents, '楔形底接指针，点不穿到下面的面板').not.toBe('none')
+
+  for (const s of [...atBottom.stacks, ...atTop.stacks]) {
+    if (s.at === '轮播盒底与页脚顶之间的 5 单位') {
+      expect(s.top, `${s.at}（${s.x.toFixed(0)}, ${s.y.toFixed(1)}）：面板露在这里、在最上面`).toBe('panel')
+      continue
+    }
+    expect(s.panelBelow, `${s.at}（${s.x.toFixed(0)}, ${s.y.toFixed(1)}）：下面有面板（滑进了出血区）`).toBe(true)
+    expect(s.top, `${s.at}（${s.x.toFixed(0)}, ${s.y.toFixed(1)}）：盖在面板上面的是${s.at.startsWith('页脚') ? '页脚' : '筛选栏'}`).toBe(s.at.startsWith('页脚') ? 'footer' : 'controls')
+  }
+})
+
+// 136 验收：元件级截图（DPR 2；1280×720、1920×1080、1024×768）。只在远端（`OW_ARTIFACT_DIR`）落盘；改前、改后跑同一条，图在 `120/B07-dpr2-*.png`。
+// 截的是右列整条（选歌页顶到屏幕底，含页脚那一段）：列表滚到中段，面板同时压在筛选栏下与页脚后。
+test.describe('B-07 出血截图（DPR 2）', () => {
+  test.use({ deviceScaleFactor: 2 })
+  for (const vp of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 1024, height: 768 },
+  ]) {
+    test(`${vp.width}x${vp.height}`, async ({ page }) => {
+      await page.setViewportSize(vp)
+      await openLibrary(page)
+      await dismissNotifications(page)
+      await quiet(page)
+      await scrollListTo(page, 0.5)
+      const right = (await page.getByTestId('song-select-right').boundingBox())!
+      artifact(`B07-dpr2-${vp.width}x${vp.height}`, { right })
+      if (!ART) return
+      mkdirSync(ART, { recursive: true })
+      const x = Math.max(0, right.x - 60)
+      await page.screenshot({ path: join(ART, `B07-dpr2-${vp.width}x${vp.height}.png`), clip: { x, y: 0, width: vp.width - x, height: vp.height } })
+    })
+  }
+})
+
+// 136 验收「滚动帧间隔不比改前差」：页内每帧把 scrollTop 加 6 px，连走 180 帧（出血之后挂载的面板更多），记 rAF 的帧间隔。
+// 只登记读数（`120/B07-scroll-frames.json`）；改前、改后在远端同一负载下成对跑，比较在报告里。
+test('B-07 滚动帧间隔（读数，改前改后成对比较）', async ({ page }) => {
+  await openLibrary(page)
+  await dismissNotifications(page)
+  await quiet(page)
+  await scrollListTo(page, 'top')
+  const rec = await page.getByTestId('beatmap-sets').evaluate(
+    (el) =>
+      new Promise<Array<{ t: number; v: number }>>((resolve) => {
+        const out: Array<{ t: number; v: number }> = []
+        let n = 0
+        const step = (ts: number): void => {
+          out.push({ t: ts, v: el.scrollTop })
+          el.scrollTop += 6
+          if (++n < 180) requestAnimationFrame(step)
+          else resolve(out)
+        }
+        requestAnimationFrame(step)
+      }),
+  )
+  const mounted = await page.locator('[data-testid="beatmap-sets"] [data-panel-kind]').count()
+  const stats = frameStats(rec)
+  artifact('B07-scroll-frames', { stats, mounted, intervals: rec.slice(1).map((r, i) => +(r.t - rec[i]!.t).toFixed(2)) })
+  expect(rec.length).toBe(180)
 })
 
 // ---- B-08 ------------------------------------------------------------------------------------------------------------
