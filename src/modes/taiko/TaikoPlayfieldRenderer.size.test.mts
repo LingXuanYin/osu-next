@@ -351,7 +351,7 @@ test('18e（D230）：判定圈在物件层之下（stage 子层顺序：轨道�
   // 18b：爆炸在判定圈之下（`TaikoPlayfield.cs:110-117`）、小节线在判定圈与物件之间（`:120-133`）、代理层在判定文字之后（`:168`）、飞出的小音符在最后（`:173`）。
   assert.deepEqual(
     stage.children.map((c) => c.label),
-    ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-proxy', 'taiko-flying'],
+    ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-judgement-rings', 'taiko-proxy', 'taiko-flying'],
     '轨道条（没设标签的 Graphics，Pixi 默认标签）、爆炸、判定圈、鼓面、小节线、物件层、判定文字层、代理层、飞出层',
   )
   assert.equal((stage.children[2] as Container).children.length, 4, '外圈、内圈、上下短条各一个图形')
