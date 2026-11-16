@@ -230,26 +230,34 @@ export function judgementSlug(result: HitResult): string {
 }
 
 /**
- * 判定档 → 语义色桶。设计令牌开了六档语义色（perfect、great、good、ok、meh、miss，见 `design/tokens-judgement.html`），
- * 六个基础判定各占一档，不再把 Perfect 并进 great、Good 并进 ok（D386，20h 段 3）。与官方 `OsuColour.ForHitResult`（OsuColour.cs:114-145）
- * 的对应：Perfect → BlueLight（:324）、Great → Blue（:325）、Good → GreenLight（:336）、Ok → Green（:337）。
+ * 判定档 → 令牌名，逐分支照官方 `OsuColour.ForHitResult`（pinned-b11b274d `OsuColour.cs:118-143`）；令牌值是官方 hex（127，`src/app.css`）：
+ * IgnoreMiss、SmallTickMiss → 灰；Miss、LargeTickMiss → Red；ComboBreak → Red（`--judgement-combo-break`，值同 Miss）；Meh → Yellow；Ok → Green；
+ * Good → GreenLight；Great、tick 命中、滑条尾命中 → Blue；default（Perfect、奖励分、None 等）→ BlueLight。
+ * 六个基础判定各占一档（D386，20h 段 3）。`judgementColours.test.mts` 对每个 HitResult 核到官方 hex。
  */
 export function judgementColourVar(result: HitResult): string {
   switch (result) {
-    case HitResult.Perfect:
-      return '--judgement-perfect'
-    case HitResult.Great:
-      return '--judgement-great'
-    case HitResult.Good:
-      return '--judgement-good'
-    case HitResult.Ok:
-      return '--judgement-ok'
+    case HitResult.IgnoreMiss:
+    case HitResult.SmallTickMiss:
+      return '--judgement-ignore-miss'
+    case HitResult.Miss:
+    case HitResult.LargeTickMiss:
+      return '--judgement-miss'
+    case HitResult.ComboBreak:
+      return '--judgement-combo-break'
     case HitResult.Meh:
       return '--judgement-meh'
-    case HitResult.Miss:
-      return '--judgement-miss'
+    case HitResult.Ok:
+      return '--judgement-ok'
+    case HitResult.Good:
+      return '--judgement-good'
+    case HitResult.SmallTickHit:
+    case HitResult.LargeTickHit:
+    case HitResult.SliderTailHit:
+    case HitResult.Great:
+      return '--judgement-great'
     default:
-      return '--judgement-miss'
+      return '--judgement-perfect'
   }
 }
 

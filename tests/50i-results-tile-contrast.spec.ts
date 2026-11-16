@@ -2,13 +2,14 @@
 //
 // 运行：node tools/local/e2e.mjs c-menu 42700 --gpu tests/50i-results-tile-contrast.spec.ts
 //
-// 官方结构：`StatisticDisplay.cs:56-66`，判定结果色的标题文字压在 #222 胶囊上；本仓的色值是自选的原创色（`--judgement-*`、`--stat-title-bg`）。
+// 官方结构：`StatisticDisplay.cs:56-66`，判定结果色的标题文字压在 #222 胶囊上；判定色 127 起取官方值（Miss 一档放宽到 3:1，见 MIN_CONTRAST_MISS），`--stat-title-bg` 仍是自选色。
 // 46a 当时只按结算页底 #0e0e11 给 Miss 调过明度（4.86:1），没有按小牌底算：Miss 在小牌上是 4.17:1。
 //
 // 读数全部来自渲染后的计算色（`getComputedStyle` 的 `color` 与 `background-color`），WCAG 公式在本文件里独立写一份，不 import 产品代码。
 // 用有 Miss 的成绩进结算页（什么也不按：谱面的头、tick、尾都判 Miss），Miss 计数大于 0，同一页上列出的每一张判定小牌都要达标。
 //
-// 拔线（先红后绿由本文件满足）：`src/app.css` 的 `--judgement-miss` 明度改回 52% ⇒ miss 一条红；`--judgement-great` 明度改回 68% ⇒ great / tick / slider end 三条红。
+// 拔线（50i 当时，先红后绿由本文件满足）：`--judgement-miss` 明度改回 52% ⇒ miss 一条红；`--judgement-great` 明度改回 68% ⇒ great / tick / slider end 三条红。
+// 127 之后各档是官方值（Miss 一档的下限放宽到 3:1），上面两条拔线不再适用；本文件改守「小牌文字压在小牌底上看得清」这个现象。
 
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -19,6 +20,9 @@ import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const ROUND_TIMEOUT_MS = 180_000
 const MIN_CONTRAST = 4.5
+// 127：判定色改用官方 `OsuColour.ForHitResult`（所有者 2026-11-16 裁定）。官方 Miss 是 Red #ed1121，压在 --stat-title-bg 上约 3.7:1（官方的 #222 胶囊上更低），
+// 色值不能再为对比度调：Miss 一档只守 WCAG 的 3:1 下限（大字 / 非文字），其余各档仍 4.5。
+const MIN_CONTRAST_MISS = 3
 
 type Rgb = [number, number, number]
 
@@ -87,7 +91,8 @@ test('50i 结算页判定小牌：每一张小牌的文字色压在小牌底上�
 
   const soft = expect.configure({ soft: true })
   for (const r of readings) {
-    soft(r.ratio, `${r.slug}（${r.text}）文字色对小牌底的对比度应不低于 ${MIN_CONTRAST}，实际 ${r.ratio.toFixed(3)}\n${table}`).toBeGreaterThanOrEqual(MIN_CONTRAST)
+    const min = r.slug === 'miss' ? MIN_CONTRAST_MISS : MIN_CONTRAST
+    soft(r.ratio, `${r.slug}（${r.text}）文字色对小牌底的对比度应不低于 ${min}，实际 ${r.ratio.toFixed(3)}\n${table}`).toBeGreaterThanOrEqual(min)
   }
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
