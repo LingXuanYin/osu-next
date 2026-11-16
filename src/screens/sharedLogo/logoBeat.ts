@@ -76,6 +76,10 @@ export interface LogoBeatValues {
 export interface LogoNewBeat {
   readonly beatIndex: number
   readonly timeSignature: number
+  /** 117：这一拍的拍长、amplitudeAdjust（`OsuLogo.cs:297-299`）与是否 kiai，logo 的节拍缩放与三角纹提速用（`logoMotion.ts`）。 */
+  readonly beatLengthMs: number
+  readonly amplitude: number
+  readonly kiai: boolean
 }
 
 export interface LogoBeat {
@@ -86,6 +90,8 @@ export interface LogoBeat {
   /** 安排一次 Impact（开始时刻，时钟 ms）；同一个开始时刻重复安排不会重播。 */
   scheduleImpact(startMs: number): void
   values(nowMs: number): LogoBeatValues
+  /** 117：最近一拍的 ripple 参数（SharedLogo 按振幅层的当前缩放求它的帧，官方 `ripple.ScaleTo(logoAmplitudeContainer.Scale)`，`OsuLogo.cs:326-328`）。 */
+  rippleBeat(): RippleBeat | null
 }
 
 export function createLogoBeat(): LogoBeat {
@@ -108,8 +114,7 @@ export function createLogoBeat(): LogoBeat {
     return logoVisualiserAlphaPulse(visualiser.startAlpha, visualiser.peak, nowMs - visualiser.startMs, visualiser.beatLengthMs)
   }
 
-  function onNewBeat(nowMs: number, beatLengthMs: number, kiai: boolean, maxAmplitude: number): void {
-    const amplitude = amplitudeAdjust(maxAmplitude)
+  function onNewBeat(nowMs: number, beatLengthMs: number, kiai: boolean, amplitude: number): void {
     ripple = nextRipple(ripple, { kind: 'beat', beat: { atMs: nowMs, beatLengthMs, amplitude } })
     const current = flashAt(nowMs)
     if (kiai && current < KIAI_FLASH_GATE) {
@@ -145,14 +150,18 @@ export function createLogoBeat(): LogoBeat {
       const previous = lastBeatIndex
       lastBeatIndex = beatIndex
       if (previous === null || previous === beatIndex) return null
-      onNewBeat(nowMs, beatLengthMs, kiai, readMaxAmplitude())
-      return { beatIndex, timeSignature }
+      const amplitude = amplitudeAdjust(readMaxAmplitude())
+      onNewBeat(nowMs, beatLengthMs, kiai, amplitude)
+      return { beatIndex, timeSignature, beatLengthMs, amplitude, kiai }
     },
     click(nowMs) {
       flash = { kind: 'click', startMs: nowMs, startAlpha: CLICK_FLASH_ALPHA, amplitude: 1, beatLengthMs: 0 }
     },
     scheduleImpact(startMs) {
       if (startMs !== impactStart) impactStart = startMs
+    },
+    rippleBeat() {
+      return ripple
     },
     values(nowMs) {
       return {

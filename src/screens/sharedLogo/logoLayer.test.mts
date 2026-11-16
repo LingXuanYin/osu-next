@@ -303,6 +303,45 @@ test('主菜单状态补间：Initial → TopLevel 时位置与 scale 按 200 ms
   near(f200.diameter, 100, 't=200 diameter')
 })
 
+// 117（A-16）：官方 `ButtonSystem.cs:462-475` 回 Initial 时 `Scheduler.AddDelayed(…, buttonArea.Alpha * 150)`，TopLevel 时 buttonArea.Alpha 恒为 1 ⇒
+// 先停 150 ms（logo 留在原处），再 MoveTo / ScaleTo 800 ms OutExpo。OutExpo = 1 − 2^(−10p) + 2^(−10)·p（framework DefaultEasingFunction.cs:104-105）。
+test('主菜单状态补间带延迟：TopLevel → Initial 先原地停 150 ms，再 800 ms OutExpo 回屏心、scale 1；延迟里再展开就从原处起', () => {
+  const outExpo = (p: number): number => 1 - 2 ** (-10 * p) + 2 ** -10 * p
+  const { layer, clock } = setup()
+  const menu = slot('menu', geo(480, 360, 0.5))
+  // 与主菜单的占位同一写法：状态键变的那一刻读到的是「刚进入的那个状态」的补间（`MainMenu.svelte` 的 `stateTween` getter）。
+  Object.defineProperty(menu, 'stateTween', {
+    get: () => (menu.key === 'Initial' ? { ms: 800, easing: 19, delayMs: 150 } : { ms: 200, easing: 2 }),
+  })
+  menu.key = 'TopLevel'
+  layer.claim(menu)
+  layer.frame(1000, CENTRE)
+  clock.t = 2000
+  menu.geo = geo(640, 360, 1)
+  menu.key = 'Initial'
+  near(layer.frame(2000, CENTRE)!.cx, 480, 't=0 原处')
+  const f149 = layer.frame(2149, CENTRE)!
+  near(f149.cx, 480, 't=149 仍在原处')
+  near(f149.scale, 0.5, 't=149 scale 未变')
+  const f550 = layer.frame(2550, CENTRE)!
+  near(f550.scale, lerp(0.5, 1, outExpo(400 / 800)), 't=550 scale（延迟后 400 ms）')
+  near(f550.cx, lerp(480, 640, outExpo(400 / 800)), 't=550 cx')
+  near(layer.frame(2950, CENTRE)!.scale, 1, 't=950 到位')
+  // 第二段：收起后 100 ms（还在延迟里）又展开——新补间从原处（480、0.5）起。
+  menu.geo = geo(480, 360, 0.5)
+  menu.key = 'TopLevel'
+  layer.frame(3000, CENTRE)
+  near(layer.frame(3300, CENTRE)!.cx, 480, '再次展开到位')
+  menu.geo = geo(640, 360, 1)
+  menu.key = 'Initial'
+  layer.frame(4000, CENTRE)
+  near(layer.frame(4100, CENTRE)!.cx, 480, '收起后 100 ms 仍在原处')
+  menu.geo = geo(480, 360, 0.5)
+  menu.key = 'TopLevel'
+  near(layer.frame(4100, CENTRE)!.cx, 480, '延迟里展开：起点仍是原处')
+  near(layer.frame(4300, CENTRE)!.cx, 480, '展开到位，没有被收起那一段带走')
+})
+
 test('Impact：Initial → TopLevel 且切换时 logo 缩放大于 0.6，200 ms 后触发；缩放不大于 0.6 不触发', () => {
   const { layer, clock } = setup()
   const menu = slot('menu', geo(640, 360, 1), { stateTween: { ms: 200, easing: 2 } })

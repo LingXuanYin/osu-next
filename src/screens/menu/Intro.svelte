@@ -21,6 +21,7 @@
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  import { menuUnit } from './menuUnit.ts'
 
   interface Props {
     onComplete: () => void
@@ -97,7 +98,7 @@
       owner: 'intro',
       input: 'click',
       disabled: true,
-      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER }),
+      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * menuUnit() }), // 117（A-01）：与主菜单同为 200 个屏幕单位，交接不跳
     })
   }
 
@@ -170,7 +171,7 @@
 
   {#if frame.lazerLogoVisible}
     <!-- 官方 LazerLogo（960 见方）：Progress 0 到 1 逐笔画出，Scale 先 1.2x1.2 停住、再 InQuint 收到 0.4（总缩放见 introTimeline.ts）。
-         剪影是自绘的环（官方 logo 贴图属于资源包，不抄）：环外径 500/960，收尾 0.4 倍时约 200 px，与主菜单球径对上。
+         剪影是自绘的环（官方 logo 贴图属于资源包，不抄）：环外径 500/960，收尾 0.4 倍时约 200 个屏幕单位，与主菜单球径（200u，117）对上。
          两层：暗底环 + 亮高光环，进度同走 stroke-dashoffset。 -->
     <svg
       class="intro-lazer-logo"
@@ -265,13 +266,15 @@
     height: 43.5px;
   }
 
+  /* 117（A-01）：960 是官方屏幕单位（`IntroTriangles` 在 ScalingContainer 里），乘 `--u`，收尾时环与接手的主菜单球（200u）同大，
+   * 不在交接那一帧跳一下（1920×1080 时此前环收到 200 px、球是 266.6 px）。 */
   .intro-lazer-logo {
     position: absolute;
     left: 50%;
     top: 50%;
     z-index: 1;
-    width: 960px;
-    height: 960px;
+    width: calc(var(--u) * 960);
+    height: calc(var(--u) * 960);
   }
   .intro-lazer-logo circle {
     fill: none;

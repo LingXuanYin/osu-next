@@ -21,6 +21,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, decodePng } from './helpers/menu05b'
 import { advanceHandoff, freezeHandoff, installHandoffClock } from './helpers/sharedLogo05e'
+import { holdLogoMotion } from './helpers/screenUnit117'
 
 // 05e：logo 是 `App.svelte` 里全站唯一的共享层（`[data-testid="shared-logo"]`），选歌页只留页脚占位；淡出不再是 CSS 过渡，
 // 而是共享层按交接时钟逐帧写在球与频谱环各自身上（`logoLayer.ts` 的 `dimmed` 补间，200 ms OutQuint）。所以「暂停在第 20 ms」改成
@@ -118,8 +119,10 @@ test('Mods 浮层打开的 logo 淡出过渡中间帧：频谱环对背景仍是
   await freezeAnimationsKeepTransitions(page)
   // 05e：主菜单 → 选歌页的交接与主菜单退场（约 1 s）已在上面的等待里走完，此刻冻结交接时钟，淡出的 20 ms 由用例自己推进。
   await freezeHandoff(page)
+  // 117：球的外发光在 `.menu-logo-ball` 上（`.menu-logo` 改成透明命中区）；频谱环随节拍 / 振幅缩放（`OsuLogo.cs:149-165`），量之前停在恒等。
+  await holdLogoMotion(page)
   await page.addStyleTag({
-    content: `.menu-logo { box-shadow: none !important; }
+    content: `.menu-logo, .menu-logo-ball { box-shadow: none !important; }
               html, body { background: rgb(${BACKDROP}, ${BACKDROP}, ${BACKDROP}) !important; }
               .ss-footer-panel-backdrop { display: none !important; }`,
   })

@@ -30,15 +30,22 @@ import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { decodePng } from './helpers/pngTools'
 import { readBothPreferences, readMenuHover } from './helpers/reducedMotion46j'
 import { Easing, applyEasing } from '../src/storyboard/easing.ts'
+import { readScreenUnit, screenUnitFor } from './helpers/screenUnit117'
 
 /** `MainMenuButton.cs:229`、`:241-242`。 */
 const RESIZE_MS = 500
+/**
+ * 117（A-01）：主菜单的长度都是官方屏幕单位，屏幕上乘 u（`--u`，`src/screens/menu/menuUnit.ts`）。本文件全部用例跑在配置的缺省视口 1280×720
+ * （u = 0.888671875），`enterMenu` 核对实际视口的 u 与它相同；下面的「× U」把官方单位换成屏幕 px。
+ */
+const U = screenUnitFor(1280, 720)
 /** 原始（展开）宽 = 官方 `initialSize` = `BUTTON_WIDTH` 140 + `WEDGE_WIDTH` 20（`MainMenuButton.cs:74`、`ButtonSystem.cs:38-39`）。 */
-const INITIAL_WIDTH = 160
+const INITIAL_WIDTH = 160 * U
 /** 悬停宽 = `INITIAL_WIDTH` × 1.5（`MainMenuButton.cs:229`）。 */
-const HOVER_WIDTH = 240
-/** 按钮投影的模糊半径（`MainMenuButton.cs:109`，Radius 8）。 */
-const SHADOW_RADIUS_PX = 8
+const HOVER_WIDTH = 240 * U
+/** 按钮投影的模糊半径（`MainMenuButton.cs:109`，Radius 8 个屏幕单位）。 */
+const SHADOW_RADIUS_UNITS = 8
+const SHADOW_RADIUS_PX = SHADOW_RADIUS_UNITS * U
 
 interface Frame {
   readonly t: number
@@ -123,6 +130,7 @@ async function record(page: Page, role: 'settings' | 'play', durationMs: number,
 }
 
 async function enterMenu(page: Page): Promise<void> {
+  expect(await readScreenUnit(page), '本文件按 1280×720 的屏幕单位换算（见 U 的注释）').toBeCloseTo(U, 9)
   await page.goto('/')
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
@@ -242,17 +250,26 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     // （`hsl(268 70% 56%)` = rgb(138, 64, 221)，白字 5.4:1，见 `tests/05e-shared-logo-handoff.spec.ts` 的 D403 一条）。仍是官方的纯色 Box，没有渐变。
     expect(read.play.colour, '开始游玩底色 = hsl(accent-h 70% 56%)（accentColour 压暗一档，D403）').toBe('rgb(138, 64, 221)')
     expect(read.accent, '`--accent` 本身没改（别处仍用它）').toBe('rgb(154, 90, 226)')
-    expect(read.settings.shadow, '设置：黑 0.2、Radius 8、无偏移（MainMenuButton.cs:104-110）').toBe('rgba(0, 0, 0, 0.2) 0px 0px 8px 0px')
-    expect(read.play.shadow, '开始游玩：黑 0.2、Radius 8、无偏移').toBe('rgba(0, 0, 0, 0.2) 0px 0px 8px 0px')
+    // 117（A-01）：Radius 8 是屏幕单位，计算样式里是 8u px（浏览器取到 1/64 px 左右）。
+    const shadowRe = /^rgba\(0, 0, 0, 0\.2\) 0px 0px ([\d.]+)px 0px$/
+    for (const [name, sh] of [
+      ['设置', read.settings.shadow],
+      ['开始游玩', read.play.shadow],
+    ] as const) {
+      const m = shadowRe.exec(sh)
+      expect(m, `${name}：黑 0.2、无偏移（MainMenuButton.cs:104-110），实际 ${sh}`).not.toBeNull()
+      expect(Number(m![1]), `${name}：模糊 Radius 8u`).toBeCloseTo(SHADOW_RADIUS_PX, 1)
+    }
     expect(errors).toEqual([])
   })
 
-  test('U2 logo 阴影无彩色分量（.menu-logo 每一层颜色 R = G = B）', async ({ page }) => {
+  test('U2 logo 阴影无彩色分量（球 .menu-logo-ball 每一层颜色 R = G = B）', async ({ page }) => {
     // 拔线：MenuLogo.svelte 的 `.menu-logo` 两层外发光改回 hsl(var(--accent-h, 268) …) → 应红。
     const errors = collectPageErrors(page)
     await enterMenu(page)
 
-    const shadow = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="menu-logo"]')!).boxShadow)
+    // 117：`menu-logo` 改成透明的命中区，球（含阴影）是里面的 `menu-logo-ball`（随悬停 / 节拍缩放，命中区不动）。
+    const shadow = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="menu-logo-ball"]')!).boxShadow)
     const colours = [...shadow.matchAll(/rgba?\(([^)]*)\)/g)].map((m) => m[1]!.split(',').slice(0, 3).map((v) => Number(v.trim())))
     expect(colours.length, `logo 阴影应有颜色层，实际 ${shadow}`).toBeGreaterThanOrEqual(2)
     for (const [r, g, b] of colours) {
@@ -320,10 +337,10 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     expect(settings.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(play.width).toBeCloseTo(INITIAL_WIDTH, 0)
     // 05e（D308）：按钮行整行左移 `WEDGE_WIDTH × 2 − (BUTTON_WIDTH + SizeForFlow / 4)`（`ButtonSystem.cs:72`，SizeForFlow = 200 / 0.94），占位仍在行的正中。
-    const rowOffset = 20 * 2 - (140 + 200 / 0.94 / 4)
+    const rowOffset = U * (20 * 2 - (140 + 200 / 0.94 / 4))
     expect(facade.centre, '占位中心 = 舞台中心 + 行偏移（行内居中）').toBeCloseTo(stage.centre + rowOffset, 0)
-    expect(settings.right, '设置右缘咬进占位 20px（WEDGE_WIDTH）').toBeCloseTo(facade.left + 20, 0)
-    expect(play.left, '开始游玩左缘咬进占位 20px').toBeCloseTo(facade.right - 20, 0)
+    expect(settings.right, '设置右缘咬进占位 20u（WEDGE_WIDTH）').toBeCloseTo(facade.left + 20 * U, 0)
+    expect(play.left, '开始游玩左缘咬进占位 20u').toBeCloseTo(facade.right - 20 * U, 0)
     expect(errors).toEqual([])
   })
 
@@ -563,7 +580,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     await expandMenu(page)
 
     for (const role of ['settings', 'play'] as const) {
-      const clipping = await page.evaluate((r) => {
+      const clipping = await page.evaluate(({ r, blurPx }) => {
         const fill = document.querySelector(`[data-testid="menu-button-${r}"] .mm-button-fill`) as HTMLElement
         const f = fill.getBoundingClientRect()
         const bad: string[] = []
@@ -572,16 +589,16 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
           const cs = getComputedStyle(el)
           if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
           const b = el.getBoundingClientRect()
-          const blur = 8
+          const blur = blurPx
           if (b.left > f.left - blur || b.right < f.right + blur || b.top > f.top - blur || b.bottom < f.bottom + blur) {
             bad.push(`${el.className || el.tagName}: overflow ${cs.overflowX}/${cs.overflowY}`)
           }
         }
         return bad
-      }, role)
+      }, { r: role, blurPx: SHADOW_RADIUS_PX })
       expect(clipping, `${role}：投影之内的裁剪祖先（阴影被裁）`).toEqual([])
     }
-    expect(SHADOW_RADIUS_PX).toBe(8)
+    expect(SHADOW_RADIUS_UNITS).toBe(8)
     expect(errors).toEqual([])
   })
 
@@ -716,20 +733,21 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
       const weight = await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)!).fontWeight, `${btn} .mm-button-text`)
       expect(weight, `${role}：文字计算字重应是 400（官方 Medium 在 Torus 下退回 Regular，OsuFont.cs:134-141）`).toBe('400')
 
-      expect(Math.abs(icon.w - 32), `${role}：图标宽应是 32，实际 ${icon.w.toFixed(2)}`).toBeLessThanOrEqual(1)
-      expect(Math.abs(icon.h - 32), `${role}：图标高应是 32，实际 ${icon.h.toFixed(2)}`).toBeLessThanOrEqual(1)
+      // 117（A-01）：以下长度都是官方屏幕单位，乘 U。
+      expect(Math.abs(icon.w - 32 * U), `${role}：图标宽应是 32u，实际 ${icon.w.toFixed(2)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(icon.h - 32 * U), `${role}：图标高应是 32u，实际 ${icon.h.toFixed(2)}`).toBeLessThanOrEqual(1)
       const iconDy = cy(icon) - cy(label)
-      expect(Math.abs(iconDy + 2), `${role}：图标中心应比内容层中心高 2 px，实际 ${iconDy.toFixed(2)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(iconDy + 2 * U), `${role}：图标中心应比内容层中心高 2u，实际 ${iconDy.toFixed(2)}`).toBeLessThanOrEqual(1)
       const textBottomGap = label.y + label.h - (text.y + text.h)
-      expect(Math.abs(textBottomGap - 7), `${role}：文字底边应距内容层底 7 px，实际 ${textBottomGap.toFixed(2)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(textBottomGap - 7 * U), `${role}：文字底边应距内容层底 7u，实际 ${textBottomGap.toFixed(2)}`).toBeLessThanOrEqual(1)
       const iconDx = cx(icon) - cx(button)
-      const expectedDx = role === 'settings' ? -10 : 10
+      const expectedDx = (role === 'settings' ? -10 : 10) * U
       expect(
         Math.abs(iconDx - expectedDx),
         `${role}：内容中心应偏 ${expectedDx} px（挨着 logo 的 20 px 内边距），实际 ${iconDx.toFixed(2)}`,
       ).toBeLessThanOrEqual(1)
       const textDx = cx(text) - cx(icon)
-      expect(Math.abs(textDx + 1.5), `${role}：文字水平中心应比图标中心偏左 1.5 px，实际 ${textDx.toFixed(2)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(textDx + 1.5 * U), `${role}：文字水平中心应比图标中心偏左 1.5u，实际 ${textDx.toFixed(2)}`).toBeLessThanOrEqual(1)
     }
     expect(errors).toEqual([])
   })
@@ -744,30 +762,31 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     // 收起过程中每帧读宽度；读到 0 < 宽 < 128 的那一帧，对按钮派一次 detail = 1 的点击（官方 HandlePositionalInput 在这一刻不收）。
     // 先装好探针，再按 Escape（按键在探针之后发出）。
     const probe = page.evaluate(
-      () =>
+      (gate) =>
         new Promise<number>((resolve, reject) => {
           const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
           const started = performance.now()
           const tick = (): void => {
             const w = el.getBoundingClientRect().width
-            if (w > 0 && w < 128) {
+            if (w > 0 && w < gate) {
               el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
               resolve(w)
               return
             }
             if (performance.now() - started > 3000) {
-              reject(new Error('收起过程中没有读到 0 < 宽 < 128 的帧'))
+              reject(new Error(`收起过程中没有读到 0 < 宽 < ${gate} 的帧`))
               return
             }
             requestAnimationFrame(tick)
           }
           requestAnimationFrame(tick)
         }),
+      0.8 * INITIAL_WIDTH,
     )
     await page.keyboard.press('Escape')
     const widthAtClick = await probe
     expect(widthAtClick, '派发点击时宽度应大于 0').toBeGreaterThan(0)
-    expect(widthAtClick, '派发点击时宽度应小于 128（0.8 × 160）').toBeLessThan(128)
+    expect(widthAtClick, '派发点击时宽度应小于 0.8 × 160u').toBeLessThan(0.8 * INITIAL_WIDTH)
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
     await expect(page.getByTestId('settings-screen')).toBeHidden()
     await expect(page.getByTestId('song-select')).toBeHidden()
@@ -850,8 +869,8 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     })
     expect(
       extrapolated,
-      `is-resizing 首次出现（t=${frames[first]!.t.toFixed(0)} ms）的前一帧宽 ${prev.w.toFixed(1)}，外推后 ${extrapolated.toFixed(1)}，应已 ≥ 128（0.8 × 160）`,
-    ).toBeGreaterThanOrEqual(128 - 1)
+      `is-resizing 首次出现（t=${frames[first]!.t.toFixed(0)} ms）的前一帧宽 ${prev.w.toFixed(1)}，外推后 ${extrapolated.toFixed(1)}，应已 ≥ 0.8 × 160u = ${(0.8 * INITIAL_WIDTH).toFixed(1)}`,
+    ).toBeGreaterThanOrEqual(0.8 * INITIAL_WIDTH - 1)
     const settled = frames[frames.length - 1]!
     expect(Math.abs(settled.w - HOVER_WIDTH), `悬停开始后宽度应到 240，实际 ${settled.w.toFixed(1)}`).toBeLessThanOrEqual(1)
     expect(errors).toEqual([])

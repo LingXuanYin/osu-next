@@ -38,6 +38,7 @@ import {
   thawHandoff,
   waitForLogoSettled,
 } from './helpers/sharedLogo05e'
+import { readScreenUnit } from './helpers/screenUnit117'
 
 test.setTimeout(150_000)
 
@@ -94,7 +95,7 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     expectNear(frame.cx, stage.cx, 1, 'Initial cx')
     expectNear(frame.cy, stage.cy, 1, 'Initial cy')
     expectNear(frame.scale, 1, 1e-6, 'Initial scale')
-    expectNear(frame.diameter, 200, 0.5, 'Initial 直径')
+    expectNear(frame.diameter, 200 * (await readScreenUnit(page)), 0.5, 'Initial 直径（117 起 200 个屏幕单位）')
     expect(errors).toEqual([])
   })
 
@@ -139,17 +140,17 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     await gotoMenu(page)
     await freezeHandoff(page)
     // 同一个 JS 任务里点击并读闪光层：不经过任何 rAF，读到的就是输入处理当帧写下的值。
-    // 46b：闪光、Impact 的自定义属性写在球（`menu-logo`）上，不再写在 `.shared-logo` 上（那里会继承进频谱环的子树）。
+    // 闪光、Impact 的自定义属性写在读它们的那一层自己身上（117：`.menu-logo-flash`、`.menu-logo-impact`；写在祖先上会让频谱环、球面三角纹逐帧重算样式）。
     const flashAtClick = await page.evaluate(() => {
       const button = document.querySelector('[data-testid="menu-logo"]') as HTMLButtonElement
       button.click()
-      return button.style.getPropertyValue('--logo-flash-alpha')
+      return (document.querySelector('.menu-logo-flash') as HTMLElement).style.getPropertyValue('--logo-flash-alpha')
     })
     expectNear(Number(flashAtClick), 0.4, 1e-3, '点击同帧的闪光 alpha')
 
     const impact = async (): Promise<{ alpha: number; scale: number }> =>
       page.evaluate(() => {
-        const layer = document.querySelector('[data-testid="menu-logo"]') as HTMLElement
+        const layer = document.querySelector('.menu-logo-impact') as HTMLElement
         return {
           alpha: Number(layer.style.getPropertyValue('--logo-impact-alpha')),
           scale: Number(layer.style.getPropertyValue('--logo-impact-scale')),
@@ -167,19 +168,21 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     expectNear((await impact()).alpha, 0, 1e-3, 'Impact 走完后 alpha 回 0')
     // 点击闪光 1500 ms OutExpo：t=525 时已经很低，t>1500 为 0。
     await advanceHandoff(page, 1500)
-    const flashEnd = await page.getByTestId('menu-logo').evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--logo-flash-alpha')))
+    const flashEnd = await page.locator('.menu-logo-flash').evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--logo-flash-alpha')))
     expectNear(flashEnd, 0, 1e-3, '点击闪光 1500 ms 后')
 
     // D308：展开态 logo 缩到 0.5（直径 100），占位宽 = 100 / 0.94 × 0.74；按钮行整行左移 20 × 2 - (140 + (200 / 0.94) / 4)。
+    // 117（A-01）：这些长度都是官方屏幕单位，屏幕上乘 u。
+    const u = await readScreenUnit(page)
     const frame = await readLogoFrame(page)
     expectNear(frame.scale, 0.5, 1e-6, 'TopLevel scale')
-    expectNear(frame.diameter, 100, 0.5, 'TopLevel 直径')
+    expectNear(frame.diameter, 100 * u, 0.5, 'TopLevel 直径')
     const facade = await centreOf(page, 'menu-logo-facade')
-    expectNear(facade.width, (100 / 0.94) * 0.74, 0.6, '占位宽')
+    expectNear(facade.width, ((100 * u) / 0.94) * 0.74, 0.6, '占位宽')
     expectNear(frame.cx, facade.cx, 1, 'logo 跟着占位 cx')
     expectNear(frame.cy, facade.cy, 1, 'logo 跟着占位 cy')
     const rowShift = await page.locator('.mm-row').evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41)
-    expectNear(rowShift, 20 * 2 - (140 + 200 / 0.94 / 4), 0.05, '按钮行偏移')
+    expectNear(rowShift, u * (20 * 2 - (140 + 200 / 0.94 / 4)), 0.05, '按钮行偏移')
     // 按钮的内端藏在 logo 底下（原先露出约 30 px 色带）。
     const logoBox = (await page.getByTestId('menu-logo').boundingBox())!
     const playBox = (await page.getByTestId('menu-button-play').boundingBox())!
@@ -223,9 +226,11 @@ test.describe('05e 主菜单 → 选歌页：D319 退场与 H1 交接', () => {
       })
 
     // t=0：各量在静止值；logo 仍由主菜单的占位承载（选歌页已认领，交接起点是主菜单最后一帧）。
+    // 117（A-01）：按钮宽 160 与按钮行位移 −800 都是官方屏幕单位（`MainMenu.cs:368`），屏幕上乘 u。
+    const u = await readScreenUnit(page)
     const r0 = await exitReading()
     expectNear(r0.screenAlpha, 1, 1e-3, 't=0 整屏 alpha')
-    expectNear(r0.buttonWidth, 160, 1, 't=0 按钮宽')
+    expectNear(r0.buttonWidth, 160 * u, 1, 't=0 按钮宽')
     expectNear(r0.buttonAlpha, 1, 1e-3, 't=0 按钮 alpha')
     expect(await logoOwner(page)).toBe('select')
     const f0 = await readLogoFrame(page)
@@ -239,8 +244,8 @@ test.describe('05e 主菜单 → 选歌页：D319 退场与 H1 交接', () => {
     const r200 = await exitReading()
     const k200 = inSine(0.5)
     expectNear(r200.screenAlpha, 1 - k200, 0.01, 't=200 整屏 alpha（InSine）')
-    expectNear(r200.rowX, -800 * k200, 1.5, 't=200 按钮行位移（InSine）')
-    expectNear(r200.buttonWidth, 160 * (1 - k200), 1.5, 't=200 按钮宽（InSine）')
+    expectNear(r200.rowX, -800 * u * k200, 1.5, 't=200 按钮行位移（InSine）')
+    expectNear(r200.buttonWidth, 160 * u * (1 - k200), 1.5, 't=200 按钮宽（InSine）')
     expectNear(r200.buttonAlpha, 0.75, 0.01, 't=200 按钮 alpha（线性 800 ms，不是 InSine）')
     expectNear(r200.bottomScale, 1 - 0.1 * outQuint(0.2), 0.005, 't=200 底部元素组缩放（OutQuint 1000 ms）')
     expectNear(r200.bottomAlpha, 1 - outQuint(0.4), 0.01, 't=200 底部元素组 alpha（OutQuint 500 ms）')
@@ -265,7 +270,7 @@ test.describe('05e 主菜单 → 选歌页：D319 退场与 H1 交接', () => {
     await advanceHandoff(page, 100) // t=400
     const r400 = await exitReading()
     expectNear(r400.screenAlpha, 0, 0.01, 't=400 整屏 alpha')
-    expectNear(r400.rowX, -800, 1.5, 't=400 按钮行位移')
+    expectNear(r400.rowX, -800 * u, 1.5, 't=400 按钮行位移')
     expectNear(r400.buttonWidth, 0, 1.5, 't=400 按钮宽')
     expectNear(r400.buttonAlpha, 0.5, 0.01, 't=400 按钮 alpha')
     await expect(stage, 't=400 主菜单还挂着').toBeAttached()
@@ -543,7 +548,7 @@ test.describe('05e 选歌页：占位移动 logo 跟着走；回主菜单（H4�
     expectNear(end.alpha, 1, 0.01, 'H4 终点 alpha')
     const endFacade = await centreOf(page, initial ? 'main-menu' : 'menu-logo-facade')
     expectNear(end.cx, endFacade.cx, 1.5, 'H4 终点 cx = 主菜单上 logo 的位置')
-    expectNear(end.diameter, 200 * end.scale, 1, 'H4 终点直径 = 200 × 主菜单静止缩放')
+    expectNear(end.diameter, 200 * (await readScreenUnit(page)) * end.scale, 1, 'H4 终点直径 = 200u × 主菜单静止缩放（117 起按屏幕单位）')
     expectNear(f170.scale, 0.2 + (end.scale - 0.2) * outQuint(50 / 200), 0.01, 'H4 t=170 scale（200 ms OutQuint 从 0.2 到静止缩放）')
     await thawHandoff(page)
     expect(errors).toEqual([])
@@ -585,7 +590,8 @@ test.describe('05e 片头 → 主菜单：原地交接', () => {
     expectNear(handed!.last.cy, stage.cy, 1, 'intro 最后一帧 cy（屏心）')
     expectNear(handed!.last.scale, 1, 1e-6, 'intro 最后一帧 scale')
     expectNear(handed!.last.alpha, 1, 1e-6, 'intro 最后一帧 alpha（官方片头结束时 logo 完全不透明）')
-    expectNear(handed!.last.diameter, 200, 0.5, 'intro 最后一帧直径')
+    const u = await readScreenUnit(page) // 117（A-01）：片头与主菜单的 logo 都是 200 个屏幕单位，交接不跳
+    expectNear(handed!.last.diameter, 200 * u, 0.5, 'intro 最后一帧直径')
 
     // 交接的几帧（时钟冻结，t=0 即认领那一刻）：官方主菜单到达是原地 `FadeIn(100, OutQuint)`、不移动不缩放（`MainMenu.cs:278-289`），
     // 同一属性上起点相同的两段取后一段（H2 同理），起点是进入时的 1，所以 alpha 恒 1、位置恒在屏心、缩放恒 1、直径恒 200。
@@ -599,7 +605,7 @@ test.describe('05e 片头 → 主菜单：原地交接', () => {
       expectNear(f.cx, stage.cx, 1, `${label} cx`)
       expectNear(f.cy, stage.cy, 1, `${label} cy`)
       expectNear(f.scale, 1, 1e-6, `${label} scale`)
-      expectNear(f.diameter, 200, 0.5, `${label} 直径`)
+      expectNear(f.diameter, 200 * u, 0.5, `${label} 直径`)
       expectNear(f.alpha, 1, 1e-6, `${label} alpha`)
       await expect(page.locator('.menu-logo'), `${label}：.menu-logo 恒 1 个`).toHaveCount(1)
     }

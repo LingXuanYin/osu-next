@@ -785,7 +785,7 @@ test('D28 七臂 · ④ ③+辉光关：直接测辉光对「外层合成」的�
   // ⇒ 它是一层前景 source-over 叠加 `glow(x)=αR·G+(1−αR)·x`，对 on/off **同乘** ⇒
   // 理论上它只压标度、不改 Δ(B) 的斜率。本臂实测它到底占多少。
   const withGlow = await readAtFixedRadius(page, ball, barsOfK(ARMS_MAIN_K)) - (await readOff(page, ball))
-  await page.addStyleTag({ content: `.menu-logo{box-shadow:none !important}` })
+  await page.addStyleTag({ content: `.menu-logo, .menu-logo-ball{box-shadow:none !important}` }) // 117：球的外发光在 .menu-logo-ball 上
   await page.waitForTimeout(150)
   const glowOff = await readAtFixedRadius(page, ball, barsOfK(ARMS_MAIN_K)) - (await readOff(page, ball))
   console.log(

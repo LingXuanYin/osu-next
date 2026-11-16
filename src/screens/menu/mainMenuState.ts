@@ -105,3 +105,24 @@ export function nextButtonIndex(current: number, direction: 1 | -1, count: numbe
   if (count <= 0) return 0
   return ((current + direction) % count + count) % count
 }
+
+/** 117（A-12）：展开态按钮的字母热键（物理键位，`KeyboardEvent.code`）。官方 `ButtonSystem.cs:112` 设置 `Key.O, Key.S`；
+ *  `:178` 开始游玩 `Key.P, Key.M, Key.L`（官方 Play 先开子菜单，本仓开始游玩直接进选歌页，三个键都到这里）。 */
+const TOP_LEVEL_HOTKEYS: Readonly<Record<string, 'play' | 'settings'>> = {
+  KeyP: 'play',
+  KeyM: 'play',
+  KeyL: 'play',
+  KeyO: 'settings',
+  KeyS: 'settings',
+}
+
+/** 一次按键算不算展开态按钮的热键：只在 TopLevel（按钮 Expanded，`MainMenuButton.cs:296`）、不是连发、没有 Ctrl / Shift / Alt / Super
+ *  （`MainMenuButton.cs:269-280`）时，命中上表才算。 */
+export function topLevelHotkey(
+  stage: MenuStage,
+  e: { readonly code: string; readonly repeat: boolean; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean },
+): 'play' | 'settings' | null {
+  if (stage !== 'topLevel') return null
+  if (e.repeat || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return null
+  return TOP_LEVEL_HOTKEYS[e.code] ?? null
+}

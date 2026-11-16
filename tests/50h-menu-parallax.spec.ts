@@ -23,6 +23,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { buildFixtureOsz, grayPng, startFixture } from './helpers/framebuffer36c'
 import { centreOf, readLogoFrame } from './helpers/sharedLogo05e'
+import { readScreenUnit } from './helpers/screenUnit117'
 
 /** 设置写回的防抖（100 ms，`store.ts`）之后再留余量（同 `tests/17e-menu-cursor.spec.ts`）。 */
 const PERSIST_WAIT_MS = 600
@@ -106,6 +107,7 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
   await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(vp, corner, 0.01) }, '右下角：按钮容器向右下偏')
   // logo 不在按钮容器里，由按钮系统里的占位每帧把位置带过去（`ButtonSystem.cs:104`、`:496`，`LogoTrackingContainer.StartTracking` 只同步位置）：
   // 占位在视差内容层里，屏幕上的宽 = 版式宽（100 / 0.94 × 0.74，`ButtonSystem.cs:134`）× 1.01；logo 圆心跟着占位，直径仍是 TopLevel 的 100，不乘 1.01。
+  const u = await readScreenUnit(page) // 117（A-01）：主菜单几何是官方屏幕单位
   await expect
     .poll(
       async () => {
@@ -114,8 +116,8 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
         const ok =
           Math.abs(frame.cx - facade.cx) <= 1 &&
           Math.abs(frame.cy - facade.cy) <= 1 &&
-          Math.abs(frame.diameter - 100) <= 0.5 &&
-          Math.abs(facade.width - (100 / 0.94) * 0.74 * 1.01) <= 0.3
+          Math.abs(frame.diameter - 100 * u) <= 0.5 &&
+          Math.abs(facade.width - ((100 * u) / 0.94) * 0.74 * 1.01) <= 0.3
         return ok ? 'ok' : `logo ${JSON.stringify(frame)}，占位 ${JSON.stringify(facade)}`
       },
       { timeout: 5_000, message: '右下角：logo 跟着视差里的占位走，直径不随按钮容器缩放' },

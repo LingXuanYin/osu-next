@@ -56,6 +56,8 @@ interface Tween {
   readonly fromScale: number
   readonly ms: number
   readonly easing: Easing
+  /** 补间前原地停的时长（缺省 0）。 */
+  readonly delayMs?: number
 }
 
 interface Active {
@@ -219,7 +221,7 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
       let cy = geo.cy
       let scale = geo.restScale
       if (a.tween !== null) {
-        const p = clamp01((nowMs - a.tween.startMs) / a.tween.ms)
+        const p = clamp01((nowMs - a.tween.startMs - (a.tween.delayMs ?? 0)) / a.tween.ms)
         const k = applyEasing(a.tween.easing, p)
         cx = a.tween.fromCx + (geo.cx - a.tween.fromCx) * k
         cy = a.tween.fromCy + (geo.cy - a.tween.fromCy) * k

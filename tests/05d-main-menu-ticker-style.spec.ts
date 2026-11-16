@@ -23,6 +23,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsz, toneWav } from './helpers/menu05b'
+import { readScreenUnit } from './helpers/screenUnit117'
 
 /** 160 个无空格字母：远超旧上限 280 px，也远超 1366 的视口宽（标题向左生长，被舞台 `overflow: hidden` 裁掉）。 */
 const LONG_WORD = Array.from({ length: 160 }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i % 26]).join('')
@@ -197,19 +198,21 @@ test('主菜单跑马灯的样式：两行都有官方文字阴影、标题直�
     expect.soft(s.alpha, `${name}阴影 alpha 应为 0.2 × max(R,G,B)² = ${expectedAlpha.toFixed(4)}（文字色 ${line.color}）`).toBeCloseTo(expectedAlpha, 2)
   }
 
+  // 117（A-01）：以下长度都是官方屏幕单位，屏幕上乘 u（1280×720 时 0.888671875）。字号经浏览器量化到 1/64 px 左右，容差 0.05。
+  const u = await readScreenUnit(page)
   // 2. 直体（官方 getItalics() 恒为 false）与字号 24 / 16，行盒高 = 字号（UseFullGlyphHeight）。
   expect.soft(t.fontStyle, '标题应为直体').toBe('normal')
   expect.soft(a.fontStyle, '艺术家应为直体').toBe('normal')
-  expect.soft(t.fontSizePx).toBe(24)
-  expect.soft(a.fontSizePx).toBe(16)
-  expect.soft(t.height, '标题行盒高 = 字号（单行、line-height 1）').toBeCloseTo(24, 2)
-  expect.soft(a.height, '艺术家行盒高 = 字号').toBeCloseTo(16, 2)
+  expect.soft(t.fontSizePx).toBeCloseTo(24 * u, 1)
+  expect.soft(a.fontSizePx).toBeCloseTo(16 * u, 1)
+  expect.soft(t.height, '标题行盒高 = 字号（单行、line-height 1）').toBeCloseTo(t.fontSizePx, 1)
+  expect.soft(a.height, '艺术家行盒高 = 字号').toBeCloseTo(a.fontSizePx, 1)
 
   // 3. 两行盒之间恰好是 Spacing = (0, 3)。
-  expect.soft(a.top - t.bottom, '标题盒下沿到艺术家盒上沿').toBeCloseTo(OFFICIAL_SPACING_PX, 2)
+  expect.soft(a.top - t.bottom, '标题盒下沿到艺术家盒上沿').toBeCloseTo(OFFICIAL_SPACING_PX * u, 1)
 
   // 4. 右缘距视口 15（宿主 Margin.Right）。
-  expect.soft(tickerRect.viewportW - tickerRect.right, '跑马灯右缘到视口右缘').toBeCloseTo(OFFICIAL_RIGHT_MARGIN_PX, 2)
+  expect.soft(tickerRect.viewportW - tickerRect.right, '跑马灯右缘到视口右缘').toBeCloseTo(OFFICIAL_RIGHT_MARGIN_PX * u, 1)
 
   // 5. 宽度不设上限：160 字母的标题把跑马灯撑到远大于旧上限 280 px，且不折行（标题盒仍是单行高 24，上面已断言）。
   expect.soft(tickerRect.maxWidth, '不设 max-width').toBe('none')

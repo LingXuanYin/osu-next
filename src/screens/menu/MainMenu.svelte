@@ -41,6 +41,7 @@
     recordInteraction,
     checkIdleCollapse,
     nextButtonIndex,
+    topLevelHotkey,
     type MenuStateMachine,
   } from './mainMenuState.ts'
   import {
@@ -71,6 +72,8 @@
   import type { LogoFrame } from '../sharedLogo/logoHandoff.ts'
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  // 117（A-01）：主菜单整屏按官方屏幕层单位等比缩放（`menuUnit.ts` 头注释）；CSS 里用同一个数的 `--u`。
+  import { menuUnit } from './menuUnit.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
@@ -85,6 +88,12 @@
   const LOGO_TOP_LEVEL_SCALE = 0.5
   /** TopLevel → Initial 收起：`logo.MoveTo(0.5, 800, OutExpo)`、`ScaleTo(1, 800, OutExpo)`（`ButtonSystem.cs:467-473`）。OutExpo 序号 19。 */
   const LOGO_COLLAPSE_MS = 800
+  /** 117（A-16）：收起的 logo 补间排在 `Scheduler.AddDelayed(…, buttonArea.Alpha * 150)` 里（`ButtonSystem.cs:462-475`）；
+   *  `buttonArea` 自己的 Alpha 从不改（淡入淡出的是它的 `InternalChild`，`ButtonArea.cs:31-48`、`:75-86`），恒为 1 ⇒ 150 ms。
+   *  按钮与搁板不等（它们在 `:441` 的 `BeginDelayedSequence(lastState == Initial ? 150 : 0)` 里，回 Initial 时是 0）。 */
+  const LOGO_COLLAPSE_DELAY_MS = 150
+  /** 117（A-18）：跑马灯从显示起 4000 ms 开始淡出（`SongTicker.cs:104-106`，推导见 `checkTicker()`）。 */
+  const TICKER_FADE_OUT_AT_MS = 4000
 
   interface Props {
     onPlay: () => void
@@ -399,6 +408,16 @@
       }
       return
     }
+    // 117（A-12）：展开态按钮的字母热键（官方 `MainMenuButton.OnKeyDown`，`MainMenuButton.cs:269-280`；键位 `ButtonSystem.cs:112`、`:178`）。
+    // 走与点击同一个入口（`trigger()`：响触发音、闪一下、执行动作，`:284-294`）。
+    const hotkey = topLevelHotkey(menuState.stage, e)
+    if (hotkey !== null) {
+      e.preventDefault()
+      recordActivity()
+      if (hotkey === 'play') handleActivatePlay()
+      else handleActivateSettings()
+      return
+    }
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
       recordActivity()
@@ -660,9 +679,11 @@
         tickerArtistUnicode = track.artistUnicode ?? ''
         if (tickerTimer) clearTimeout(tickerTimer)
         tickerVisible = true
+        // 117（A-18）：官方 `FadeInFromZero(400).Delay(4000).Then().FadeOut(800)`（`SongTicker.cs:104-106`）：`Delay` 从序列起点算、
+        // `Then` 取 max(当前偏移 4000, 已有变换结束 400) ⇒ 4000 ms 开始淡出（此前写成 400 + 4000，晚 400 ms）。
         tickerTimer = setTimeout(() => {
           tickerVisible = false
-        }, 400 + 4000)
+        }, TICKER_FADE_OUT_AT_MS)
       }
     }
     checkTicker()
@@ -737,17 +758,20 @@
         const centre = expanded ? rectCentre(facadeEl) : rectCentre(stageEl)
         if (!centre) return null
         const restScale = expanded ? LOGO_TOP_LEVEL_SCALE : 1
-        return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * restScale }
+        // 117（A-01）：logo 也在主菜单这一屏的缩放里（官方 `logoContainer` 与屏幕栈同在 `ScreenContainer`，`OsuGame.cs:1108-1117`）。
+        return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * menuUnit() * restScale }
       },
       stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
       // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
       get stateTween() {
-        return expanded ? { ms: LOGO_EXPAND_MS, easing: Easing.In } : { ms: LOGO_COLLAPSE_MS, easing: Easing.OutExpo }
+        return expanded
+          ? { ms: LOGO_EXPAND_MS, easing: Easing.In }
+          : { ms: LOGO_COLLAPSE_MS, easing: Easing.OutExpo, delayMs: LOGO_COLLAPSE_DELAY_MS }
       },
       onActivate: handleActivateLogo,
-      // D308：占位宽度每帧跟着 logo 当前的球径（`LogoTrackingContainer.cs:94`）。
-      onFrame(frame: LogoFrame) {
-        if (facadeEl) facadeEl.style.width = `${facadeWidthFor(frame.diameter)}px`
+      // D308：占位宽度每帧跟着 logo 当前的流尺寸（`LogoTrackingContainer.cs:94`：`SizeForFlow × Logo.Scale`；117：`SizeForFlow` 含悬停与按下两层，`OsuLogo.cs:76`）。
+      onFrame(frame: LogoFrame, flowScale: number) {
+        if (facadeEl) facadeEl.style.width = `${facadeWidthFor(frame.diameter * flowScale)}px`
       },
     }
     const claim = claimSharedLogo(slot)
@@ -823,8 +847,8 @@
   data-exiting={exiting}
   bind:this={stageEl}
   inert={exiting}
-  style:--mm-row-offset="{rowOffsetX()}px"
-  style:opacity={exiting || entering ? stageOpacity : undefined}
+  style:--mm-row-offset="calc(var(--u) * {rowOffsetX()})"
+  style:opacity={exiting ? stageOpacity : undefined}
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
   style:--mm-bottom-alpha={exiting ? bottomAlpha : undefined}
 >
@@ -842,6 +866,11 @@
     </div>
   </div>
 
+  <!-- 117（A-04）：返回进场（49x）时淡入的只有菜单的内容，背景不跟着淡。官方背景 `BackgroundScreenDefault` 在独立的背景屏幕栈里
+       （`MainMenu.cs:93` `CreateBackground`），`LogoArriving(resuming)` 的 `this.FadeIn(300, OutQuint)`（`:293`）只作用在主菜单屏自己身上；
+       此前整屏（含背景）从 0 淡入，返回的头几帧整屏发黑。退场（D319）仍是整屏淡出：主菜单盖在选歌页上，背景要一起淡掉才露得出选歌页。
+       `.mm-content` 只在进场的 300 ms 里有 `opacity`（那时它是一个隔离组；侧翼闪光此时为 0、喷泉不发，加法混合没有可见差别）。 -->
+  <div class="mm-content" style:opacity={entering && !exiting ? stageOpacity : undefined}>
   <!-- 05b 关票修复轮 item 2（leader 2026-10-04）：层次照官方，自下而上
        搁板/按钮 → 侧翼闪光 → 跑马灯 → 喷泉 → 提示条 → logo。
        官方 `MainMenu.cs:141-219` 的 `AddRangeInternal` 按加入顺序叠放（后加的在上）：
@@ -861,7 +890,8 @@
        它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
   <!-- 50h：`.mm-area` 也是官方按钮容器 `buttonsContainer`（`ParallaxContainer { ParallaxAmount = 0.01f }`，`MainMenu.cs:145-147`）本身：
        退场 / 返回时移动的是它（`:294`、`:368`），视差作用在它里面的内容层 `.mm-parallax` 上。展开态 logo 追踪按钮行里的占位，所以跟着一起动。 -->
-  <div class="mm-area" style:transform={exiting || entering ? `translateX(${areaOffsetX}px)` : undefined}>
+  <!-- 117（A-01）：退场 / 返回的按钮行位移 −800 是官方屏幕单位（`MainMenu.cs:368` 的 `buttonsContainer.MoveTo(-800, …)`），乘 `--u`。 -->
+  <div class="mm-area" style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
     <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 
@@ -883,7 +913,7 @@
       <div
         class="mm-logo-facade"
         bind:this={facadeEl}
-        style:width="{facadeWidthFor(MAIN_MENU_LOGO_DIAMETER)}px"
+        style:width="calc(var(--u) * {facadeWidthFor(MAIN_MENU_LOGO_DIAMETER)})"
         aria-hidden="true"
         data-testid="menu-logo-facade"
       ></div>
@@ -923,18 +953,19 @@
     {/if}
   </div>
 
-  <div class="mm-fountain-anchor mm-fountain-anchor-left" style:left="{FOUNTAIN_X_ANCHOR}px">
+  <div class="mm-fountain-anchor mm-fountain-anchor-left" style:left="calc(var(--u) * {FOUNTAIN_X_ANCHOR})">
     <!-- 修复轮 2（leader 裁定 2026-09-23 item 6）：官方 `StarFountainSpewer() : this(240)`
          （`StarFountain.cs`）× `ShootDuration=800ms` ≈ 192 颗/次喷发（`perSecond * ShootDuration
          / 1000`）。组件默认值 60 是面向多个调用方的共用保守值（见 `StarFountain.svelte` 头注释），
          主菜单是官方这个数字唯一对应的场景，这里显式传官方原值。 -->
-    <StarFountain bind:this={leftFountainRef} particleCount={192} particleSkin={fountainParticleSkin} />
+    <StarFountain bind:this={leftFountainRef} particleCount={192} particleSkin={fountainParticleSkin} unit={menuUnit} />
   </div>
-  <div class="mm-fountain-anchor mm-fountain-anchor-right" style:right="{FOUNTAIN_X_ANCHOR}px">
-    <StarFountain bind:this={rightFountainRef} particleCount={192} particleSkin={fountainParticleSkin} />
+  <div class="mm-fountain-anchor mm-fountain-anchor-right" style:right="calc(var(--u) * {FOUNTAIN_X_ANCHOR})">
+    <StarFountain bind:this={rightFountainRef} particleCount={192} particleSkin={fountainParticleSkin} unit={menuUnit} />
   </div>
 
   <MenuTipDisplay />
+  </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
        （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
 </div>
@@ -992,6 +1023,12 @@
   /* 修复轮 1 item 5：皮肤 `menu-background` 贴图层——铺满背景内容层、置于最底层（内容层自身的
    * token 渐变仍然是没有皮肤背景时的兜底，两者不冲突：这一层只在 `skinMenuBackgroundUrl` 非空时
    * 才会挂载）。 */
+  /* 117（A-04）：菜单内容层（背景之外的一切），与舞台同大；只在返回进场时带 `opacity`（模板注释）。 */
+  .mm-content {
+    position: absolute;
+    inset: 0;
+  }
+
   .mm-skin-background {
     position: absolute;
     inset: 0;
@@ -1030,7 +1067,8 @@
     left: 0;
     right: 0;
     top: 50%;
-    height: 100px;
+    /* 官方 `ButtonArea.BUTTON_AREA_HEIGHT = 100`（`ButtonArea.cs:25`），屏幕单位（117 A-01）。 */
+    height: calc(var(--u) * 100);
     transform: translateY(-50%) scaleY(0);
     transform-origin: center;
     background: linear-gradient(90deg, transparent, var(--surface-5) 15%, var(--surface-5) 85%, transparent);
@@ -1081,17 +1119,17 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 400px;
+    width: calc(var(--u) * 400);
     mix-blend-mode: plus-lighter;
     opacity: var(--flash-alpha, 0);
     pointer-events: none;
   }
   .mm-flash-left {
-    left: -200px;
+    left: calc(var(--u) * -200);
     background: linear-gradient(90deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
   }
   .mm-flash-right {
-    right: -200px;
+    right: calc(var(--u) * -200);
     background: linear-gradient(270deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
   }
 
@@ -1118,8 +1156,9 @@
      * 让位、工具栏浮在最上层"的坐标系里。`NotificationTray` 同样贴 TopRight 但 DOM 顺序在
      * `.menu-stage`之后、`z-index:60` 明确更高，两者同时出现时通知天然盖在跑马灯上面——这条不需要
      * 额外代码，只需要截图验证（见视觉验证第 4 轮）。 */
-    top: calc(var(--toolbar-height, 2.5rem) + 5px);
-    right: 15px;
+    /* 117（A-01）：边距是屏幕单位（`MainMenu.cs:183-187`），工具栏高是外层单位（它不在屏幕层里）。 */
+    top: calc(var(--toolbar-height, 2.5rem) + var(--u) * 5);
+    right: calc(var(--u) * 15);
     /* 05d 号票（leader 裁定 2026-10-19）：宽度上限去掉，照官方——推翻 43 号票当时的「保留」（DEBTS D57）。
      * 官方 `SongTicker` 是 `AutoSizeAxes = Axes.Both`（`osu.Game/Screens/Menu/SongTicker.cs:32`、
      * 内层文本流同为 `Axes.Both` `:68`），`OsuSpriteText` 单行不折行、没有 `MaxWidth`——长标题向左生长，
@@ -1136,7 +1175,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: calc(var(--space-2xs) * 3 / 4);
+    gap: calc(var(--u) * 3);
     /* 行高（05d 号票「第二段的额外要求」，读数见证据 `05d-evidence/`）：原值继承 `line-height: 1.5` → 新值 `1`。
      * 官方 `SpriteText.UseFullGlyphHeight` 缺省 true（框架 `SpriteText.cs:233`），此时 `TextBuilder` 每一行的高度就是字号
      * （`osu.Framework/Text/TextBuilder.cs:191`：`useFontSizeAsHeight ? font.Size : glyph.Height`）⇒ 标题盒高 24、艺术家盒高 16，
@@ -1185,31 +1224,29 @@
   .mm-ticker::before {
     content: '';
     position: absolute;
-    inset: -10px -10px 0 0;
+    inset: calc(var(--u) * -10) calc(var(--u) * -10) 0 0;
     z-index: -1;
     border-radius: 9999px;
     background: rgb(10.2 10.2 10.2 / 0.3);
-    box-shadow: 0 0 40px 26px rgb(10.2 10.2 10.2 / 0.3);
+    box-shadow: 0 0 calc(var(--u) * 40) calc(var(--u) * 26) rgb(10.2 10.2 10.2 / 0.3);
   }
   /* 字号：官方标题 `size: 24, Light, italics`、艺术家 `size: 16`（`SongTicker.cs:77`、`:83`），比例 3:2。
    * 原值：标题 `1.1rem`（17.6px）、艺术家 `--font-size-caption1`（14px），比例 1.26 → 新值：
-   *   - 艺术家 = `--font-size-body`（16px = `OsuFont.DEFAULT_FONT_SIZE`，刻度里正是官方 16）；
-   *   - 标题 = `--font-size-body` × 1.5（= 24px）。刻度里没有 24px 这一档；唯一恰好 3:2 的一对是
-   *     `--font-size-heading2` : `--font-size-caption2` = 18 : 12，但那会把两行都缩到官方的 75%，
-   *     所以用 body 做基准按比例算，绝对值与官方一致、随根字号等比、3:2 不依赖具体取值。
+   *   - 117（A-01）起两行都按官方屏幕单位写：标题 24u、艺术家 16u（`--u`，`menuUnit.ts`）。05d 当时用 `--font-size-body`（×1.5）
+   *     换算出同样的 24 / 16px，但那不随屏幕缩放；官方字号是 `ScalingContainer` 里的单位，1920×1080 时画出来约 1.33 倍。
    *
    * 斜体（05d 号票「裁定第 3 条订正」，2026-10-19）：原值 `font-style: italic` → 新值 `normal`（Light 直体）。
    * `SongTicker.cs:77` 的调用确实写了 `italics: true`，但 `OsuFont.GetFont` 把它交给 `getItalics()`，后者恒返回 false
    * （`osu.Game/Graphics/OsuFont.cs:96-101`：「right now none of our fonts support italics」）⇒ 官方屏幕上画出来的是
    * `Torus-Light` 直体。读到调用点就当成斜体是错的，要读到被调函数的实现。 */
   .mm-ticker-title {
-    font-size: calc(var(--font-size-body) * 1.5);
+    font-size: calc(var(--u) * 24);
     font-weight: var(--font-weight-light);
     font-style: normal;
     color: var(--text-primary);
   }
   .mm-ticker-artist {
-    font-size: var(--font-size-body);
+    font-size: calc(var(--u) * 16);
     color: var(--text-secondary);
   }
   /* 文字阴影（05d 号票第 6 条，leader 2026-10-19 审查追加）：`OsuSpriteText` 的构造函数设 `Shadow = true`

@@ -43,9 +43,9 @@
 //   · 夹具行文字刻意与 d28-arms ⑤ 相同（版本名 / 文件名 `D28ArmsKsweep`）⇒ 撤层后的收缩居中版面、
 //     也就是小数像素相位，与 ⑤ 当时读到 20.4 的那次相同——让上面的两口径对照落在同一相位上。
 //
-// 主菜单对照组与仪表自检**不变**：主菜单条宽 3.14 CSS px ≈ 12.6 device px，旧的 4 px 步长至少有两个
-// 采样点落在条内，旧口径在那里是有效的（验收 C02 主菜单读 26.00/50.33/76.33/101.00/127.00，与历史基线
-// 26/51/77/101/126 逐档差 ≤1）。
+// 主菜单对照组当时沿用旧口径：主菜单条宽 3.14 CSS px ≈ 12.6 device px，旧的 4 px 步长至少有两个
+// 采样点落在条内（验收 C02 主菜单读 26.00/50.33/76.33/101.00/127.00，与历史基线 26/51/77/101/126 逐档差 ≤1）。
+// 117 起主菜单按屏幕单位缩放，TopLevel 条宽只剩 ≈ 5.6 device px，主菜单梯子也改成逐 device px、逐像素差（见 `measureLadder`）。
 // ══════════════════════════════════════════════════════════════════════════════════════════════
 //
 // ⚠️ **主菜单那份 k 梯子不能区分「对外加法」与「对外 alpha」，不是 D28 的判据。** 梯子里 **k 与半径
@@ -87,6 +87,7 @@ import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, decodePng } from './helpers/menu05b'
+import { holdLogoMotion } from './helpers/screenUnit117'
 
 // ⚠️ 必须 dpr=4：选歌页小 logo（D=48）的条宽 = 48 × 0.0157073 ≈ 0.754 CSS px，**不足 1 个
 // device pixel**。dpr=1 时条形只落进 1~2 个像素列，覆盖列数随亚像素相位跳变，任何口径都测不稳
@@ -152,13 +153,14 @@ async function freezeAndNeutralize(page: import('@playwright/test').Page): Promi
   await page.waitForSelector('[data-testid="game-wide-flash"]', { state: 'detached', timeout: 3000 }).catch(() => {})
   await page.waitForTimeout(1100)
   await page.evaluate(() => window.__owVisualiserFreeze?.())
+  // 117：官方频谱环在振幅层与节拍层里随拍缩放（`OsuLogo.cs:149-165`）；两张截图相减之前让 logo 的变换停在恒等，否则两张之间条形半径不同。
+  await holdLogoMotion(page)
   await page.waitForTimeout(150)
 }
 
 /**
- * 主菜单梯子：沿 54° 方向、半径 `R+dxs[i]` 处，取垂直于径向、**步长 1 CSS px**（= dpr 个 device px）
- * 的 5 个采样点里的**峰值增量**。（修复轮 12 订正注释：这里的 `s` 是 CSS px，不是旧注释写的 device px；
- * 主菜单条宽 ≈12.6 device px，这个步长下至少两个点落在条内，口径有效。选歌页的细条不能用它，见文件头。）
+ * 主菜单梯子：沿 54° 方向、半径 `R+dxs[i]` 处，垂直于径向逐 device px 走 ±2 CSS px，取同一像素「有条 − 无条」的**最大增量**
+ * （117 起；此前是步长 1 CSS px 的 5 个点、两张图各取峰值相减，条变细后会落在半覆盖的边缘上）。
  * 由于 5 根条形都从球边缘 R 向外长、长度递减，半径 R+dxs[i] 处恰好有 `5-i` 根重叠（i=0..4 ⇒ k=5..1）。
  * 返回每档的「有条形 − 无条形」三通道均值增量（峰值口径）。
  */
@@ -186,24 +188,32 @@ async function measureLadder(
   const withBars = decodePng(await shotWith(geo.len))
   const withoutBars = decodePng(await shotWith([0, 0, 0, 0, 0]))
 
-  const bandPeak = (img: DecodedPng, rCss: number): number => {
-    let peak = 0
-    for (let s = -2; s <= 2; s++) {
-      const px = Math.round((ball!.cx + UX * rCss + TX * s) * dpr)
-      const py = Math.round((ball!.cy + UY * rCss + TY * s) * dpr)
-      const [r, g, b] = img.getPixel(px, py) as [number, number, number, number]
-      const v = (r + g + b) / 3
-      if (v > peak) peak = v
+  const lumAt = (img: DecodedPng, px: number, py: number): number => {
+    const [r, g, b] = img.getPixel(px, py) as [number, number, number, number]
+    return (r + g + b) / 3
+  }
+  // 117：垂直于径向、**逐 device px** 走 ±2 CSS px，取同一像素「有条 − 无条」的最大值（与选歌页定半径用例的新口径相同）。
+  // 原先是步长 1 CSS px（= dpr 个 device px）、两张图各取峰值再相减：主菜单 logo 改按屏幕单位后 TopLevel 直径 100u（1280×720 时 88.9 px），
+  // 条宽 = 直径 × 0.0157 ≈ 1.40 CSS px = 5.6 device px，比步长只宽 1.6 个 device px，5 个采样点可能都落在条的半覆盖边缘上，
+  // 读数随亚像素相位跳（远端 k=4 读到 70 / 102，本机同一用例 k=3 准、k=1 差 7.5）——量具的单位要小于被测对象。
+  const bandDelta = (rCss: number): { delta: number; bg: number } => {
+    const x0 = (ball!.cx + UX * rCss) * dpr
+    const y0 = (ball!.cy + UY * rCss) * dpr
+    let delta = -Infinity
+    for (let s = -2 * dpr; s <= 2 * dpr; s++) {
+      const px = Math.round(x0 + TX * s)
+      const py = Math.round(y0 + TY * s)
+      delta = Math.max(delta, lumAt(withBars, px, py) - lumAt(withoutBars, px, py))
     }
-    return peak
+    return { delta, bg: lumAt(withoutBars, Math.round(x0), Math.round(y0)) }
   }
 
   const rows: ProbeRow[] = []
   for (let i = 0; i < 5; i++) {
     const k = 5 - i
     const rCss = ball!.radius + geo.dxs[i]!
-    const measured = bandPeak(withBars, rCss) - bandPeak(withoutBars, rCss)
-    rows.push({ k, radius: rCss, measured, predicted: PER_BAR_FULL_CHANNEL * k, bg: bandPeak(withoutBars, rCss) })
+    const { delta, bg } = bandDelta(rCss)
+    rows.push({ k, radius: rCss, measured: delta, predicted: PER_BAR_FULL_CHANNEL * k, bg })
   }
   return rows
 }
@@ -362,7 +372,7 @@ test('修复轮 12：选歌页小 logo 频谱条在定半径 R+34 上逐根满�
 
   await freezeAndNeutralize(page)
   // 辉光是画在条之上的前景层，关掉它 25.5k 才是精确预测（见文件头）。
-  await page.addStyleTag({ content: '.menu-logo{box-shadow:none !important}' })
+  await page.addStyleTag({ content: '.menu-logo, .menu-logo-ball{box-shadow:none !important}' }) // 117：球的外发光在 .menu-logo-ball 上
   await page.waitForTimeout(150)
   // 探针缺席时 `?.()` 会静默跳过 ⇒ 所有 Δ 恒为 0；先确认它在。
   expect(await page.evaluate(() => typeof window.__owVisualiserProbeBars), '探针 __owVisualiserProbeBars 不在').toBe('function')

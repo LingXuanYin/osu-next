@@ -38,13 +38,14 @@
 //       有 150 ms 延迟 ⇒ 第一个非零宽度出现在 `t - T > 150` 的第一帧，所以 `elapsed >= 150`（取 `150 - g` 作下界留
 //       一帧的余量）；没有延迟 ⇒ 实测在动作后第 2 帧读到变化，`elapsed ≈ 2g`（计时读数见
 //       `.scratch/rebuild/lane-reports-2026-10-01/05d-evidence/seg2/`）。上界取 `3g + 1`，比实测多留一帧：原先的
-//       `2g + 1` 只比实测多 1 ms 左右，机器忙时掉一帧就会误报。logo 与收起方向的「不延迟」都用这个上界。
+//       `2g + 1` 只比实测多 1 ms 左右，机器忙时掉一帧就会误报。展开时 logo 与收起方向按钮区的「不延迟」都用这个上界（收起时 logo 推迟 150 ms，117 A-16）。
 //   - 仪器自检：`3g + 1 < 150 - g`（帧间隔小于约 37 ms）才分辨得出 150 ms 与 0 ms；否则直接报「仪器分辨不了」，
 //     不给假绿。本机 `--gpu` 下 rAF 约 31 ms（RDP 会话 32 Hz，见 CLAUDE.md），16.7 ms 只是 SwiftShader 下的值。
 //   - 读数（g、elapsed、各元素第一帧）写进 annotations，`--reporter=line,json` 可逐次读。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+import { readScreenUnit } from './helpers/screenUnit117'
 
 // 50h：本文件量按钮区与各按钮的版式（宽度落到 160），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
 test.use({ storageState: parallaxOffAtBoot })
@@ -303,23 +304,24 @@ test('从 TopLevel 收起（Esc）：按钮区与各按钮立即开始，不延�
   await page.goto('/')
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
 
-  // 真实展开并等它落稳（含 05d 的 150 ms 延迟）：宽度到 160（原始宽，`MainMenuButton.cs:74`）。
+  // 真实展开并等它落稳（含 05d 的 150 ms 延迟）：宽度到 160（原始宽，`MainMenuButton.cs:74`）；117（A-01）起是 160 个屏幕单位。
+  const u = await readScreenUnit(page)
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
   // 05e（D308）：按钮行左移后「开始游玩」会落在点击 logo 时指针停的地方，悬停放大到 240；本条量的是不悬停的 160，所以把指针移开。
   await page.mouse.move(5, 5)
   await expect
-    .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, { message: '展开没有落到 160' })
-    .toBe(160)
+    .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, { message: '展开没有落到 160u' })
+    .toBeCloseTo(160 * u, 2)
 
   await startProbe(page, 'escape')
   // 20 帧（本机约 625 ms）：收起的淡出要 300 ms，加上起步的 1~2 帧，原来的 12 帧（约 375 ms）到 0 太紧。
   const probe = await readProbe(page, 20)
   const g = medianFrameGap(probe)
   const base = baseline(probe)
-  expect(base.play.w).toBe(160)
-  expect(base.settings.w).toBe(160)
-  expect(base.band.h).toBeCloseTo(100, 3)
+  expect(base.play.w).toBeCloseTo(160 * u, 2)
+  expect(base.settings.w).toBeCloseTo(160 * u, 2)
+  expect(base.band.h).toBeCloseTo(100 * u, 1)
   expect(3 * g + 1, `帧间隔 ${g.toFixed(1)} ms 太大，分辨不了 150 ms 的延迟`).toBeLessThan(OFFICIAL_INITIAL_DELAY_MS - g)
 
   const play = firstAfter(probe, (s) => s.play.w < base.play.w)
@@ -337,7 +339,10 @@ test('从 TopLevel 收起（Esc）：按钮区与各按钮立即开始，不延�
   expect(play!.elapsed, `从按下 Esc 到「开始游玩」开始变窄 ${play!.elapsed.toFixed(1)} ms（g=${g.toFixed(1)} ms）`).toBeLessThanOrEqual(bound)
   expect(settings!.elapsed, `从按下 Esc 到「设置」开始变窄 ${settings!.elapsed.toFixed(1)} ms`).toBeLessThanOrEqual(bound)
   expect(band!.elapsed, `从按下 Esc 到搁板开始收 ${band!.elapsed.toFixed(1)} ms`).toBeLessThanOrEqual(bound)
-  expect(logo!.elapsed, `从按下 Esc 到 logo 开始放大 ${logo!.elapsed.toFixed(1)} ms`).toBeLessThanOrEqual(bound)
+  // 117（A-16）：logo 回屏心推迟 `buttonArea.Alpha × 150` ms（`ButtonSystem.cs:464-474` 的 `Scheduler.AddDelayed`；TopLevel 时 Alpha = 1），
+  // 与按钮区「不延迟」不同——此前这里断言 logo 也立即起步，与官方不符。下界留一帧，上界同展开那条的 150 ms 延迟 + 3g + 1。
+  expect(logo!.elapsed, `从按下 Esc 到 logo 开始放大 ${logo!.elapsed.toFixed(1)} ms，应推迟 150 ms`).toBeGreaterThanOrEqual(OFFICIAL_INITIAL_DELAY_MS - g)
+  expect(logo!.elapsed, `从按下 Esc 到 logo 开始放大 ${logo!.elapsed.toFixed(1)} ms`).toBeLessThanOrEqual(OFFICIAL_INITIAL_DELAY_MS + bound)
 
   // 05d 第 7 条（收起方向）：按钮区整块 1 → 0，不延迟（官方 lastState == TopLevel 时 BeginDelayedSequence(0)），
   // 但时长与展开一样是 300 ms 线性（`ButtonArea.cs:83` 的 `FadeTo(…, 300)` 两个方向相同）——「不延迟」不等于「瞬间」，

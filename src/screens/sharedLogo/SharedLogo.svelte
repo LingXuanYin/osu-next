@@ -15,7 +15,9 @@
   import { analyserPeakAmplitude } from '../menu/menuKiai.ts'
   import { jukebox } from '../../shell/jukebox.ts'
   import { handoffNow } from './handoffClock.ts'
-  import { createLogoBeat, type LogoNewBeat } from './logoBeat.ts'
+  import { createLogoBeat, LOGO_EARLY_ACTIVATION_MS, type LogoNewBeat } from './logoBeat.ts'
+  import { createLogoMotion } from './logoMotion.ts'
+  import { rippleFrameAt } from './logoPulse.ts'
   import { logoHeartbeat } from './logoHeartbeat.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { logoLayer, registerSharedLogoFocus } from './logoLayerHost.ts'
@@ -46,35 +48,102 @@
   let overLoader = $state(false)
 
   const beat = createLogoBeat()
-  /** 上一帧写进 DOM 的自定义属性值，没变就不写（每帧 `setProperty` 会让写入点的子树重算样式）。 */
-  const writtenVars = new Map<string, string>()
-  /** 写入点：球本身（`MenuLogo` 的 `pulseHost()`）。46b：原先写在 `.shared-logo` 上，自定义属性继承，每次写都让频谱环整棵子树重算样式。 */
-  let varHost: HTMLElement | null = null
+  /** 117（A-02、A-09、A-14）：悬停、按下、拖动、振幅、节拍几层容器的变换与三角纹速度（`logoMotion.ts`）。 */
+  const motion = createLogoMotion()
+  /** 上一帧写进 DOM 的自定义属性值（按写入点分开），没变就不写（每次 `setProperty` 都让写入点重算样式）。 */
+  const writtenVars = new WeakMap<HTMLElement, Map<string, string>>()
   let hovered = false
   /** 没有持有者且 logo 已经淡到 0：不再每帧量布局。 */
   let idle = false
 
+  /** 写入点是读它的那一层自己（`MenuLogo` 的 `varHost()`）：自定义属性继承，写在祖先上会让整棵子树（频谱环、球面三角纹）逐帧重算样式。 */
   function setVar(name: string, value: number): void {
-    const host = menuLogo?.pulseHost() ?? null
+    const host = menuLogo?.varHost(name) ?? null
     if (!host) return
-    if (host !== varHost) {
-      writtenVars.clear()
-      varHost = host
+    let written = writtenVars.get(host)
+    if (!written) {
+      written = new Map()
+      writtenVars.set(host, written)
     }
     const text = value.toFixed(4)
-    if (writtenVars.get(name) === text) return
-    writtenVars.set(name, text)
+    if (written.get(name) === text) return
+    written.set(name, text)
     host.style.setProperty(name, text)
   }
 
-  /** 把闪光、Impact、ripple 写成 CSS 自定义属性（球内的样式读它们，见 `MenuLogo.svelte`）。 */
+  /** 把闪光、Impact、ripple 写成 CSS 自定义属性（样式读它们，见 `MenuLogo.svelte`）。 */
   function writePulse(nowMs: number): void {
     const values = beat.values(nowMs)
     setVar('--logo-flash-alpha', values.flashAlpha)
     setVar('--logo-impact-alpha', values.impact.alpha)
     setVar('--logo-impact-scale', values.impact.scale)
-    setVar('--logo-ripple-alpha', values.ripple.alpha)
-    setVar('--logo-ripple-scale', values.ripple.scale)
+    // 官方 ripple 从振幅层当前的缩放起扩（`ripple.ScaleTo(logoAmplitudeContainer.Scale)`，`OsuLogo.cs:326-328`）。
+    const ripple = rippleFrameAt(beat.rippleBeat(), nowMs, motion.values(nowMs).amplitudeScale)
+    setVar('--logo-ripple-alpha', ripple.alpha)
+    setVar('--logo-ripple-scale', ripple.scale)
+  }
+
+  /** 官方 logo 贴图边长（本地单位）× 0.94 = 球径：一个 logo 本地单位的 px = 球径 / 432.4（`MenuLogo.svelte` 同一换算）。 */
+  const LOCAL_BALL_UNITS = 460 * 0.94
+
+  /** 117：此刻的悬停 × 按下（官方 `SizeForFlow` 含这两层，`OsuLogo.cs:76`），主菜单占位跟着它（D308）。 */
+  function flowScale(nowMs: number): number {
+    const v = motion.values(nowMs)
+    return v.hoverScale * v.bounceScale
+  }
+
+  /**
+   * 测试钩子 `window.__owLogoMotionHold(true)`：几层容器的变换停在恒等（不随节拍 / 振幅 / 悬停动），三角纹停住。给逐像素量频谱条几何的存量
+   * spec 用（05b-r11 两张截图相减、05b 条长比要求 CTM = 1）：官方的频谱环在振幅层与节拍层里（`OsuLogo.cs:149-165`），会随拍缩放，
+   * 量几何时必须先让它静止，同 `__owVisualiserFreeze` 的惯例。`false` 时与没有这个钩子逐字等价。
+   */
+  let motionHeld = false
+
+  /**
+   * 117：几层容器的合成变换写进 DOM。拖动位移是 logo 本地单位（在悬停层里，`OsuLogo.cs:447`），换成 px 要乘悬停缩放与本地单位的 px。
+   * 球、字样、Impact、频谱环共用 悬停 × 按下 × 振幅 × 节拍；ripple 只到按下那一层（它的缩放另由 `--logo-ripple-scale` 给）。
+   */
+  function writeMotion(nowMs: number, ballDiameter: number): void {
+    if (motionHeld) {
+      menuLogo?.setMotion('scale(1)', 'scale(1)', 0)
+      return
+    }
+    const v = motion.values(nowMs)
+    const unitPx = ballDiameter / LOCAL_BALL_UNITS
+    const dx = v.dragX * v.hoverScale * unitPx
+    const dy = v.dragY * v.hoverScale * unitPx
+    const outer = v.hoverScale * v.bounceScale
+    const move = dx === 0 && dy === 0 ? '' : `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) `
+    const visual = `${move}scale(${(outer * v.amplitudeScale * v.beatScale).toFixed(5)})`
+    const ripple = `${move}scale(${outer.toFixed(5)})`
+    menuLogo?.setMotion(visual, ripple, v.trianglesVelocity)
+  }
+
+  /** 悬停是否放大：官方「有 Action 才放大」（`OsuLogo.cs:418`）——片头与只悬停的过渡屏没有 Action。 */
+  function hoverEnlarges(slot: LogoSlot | null): boolean {
+    return slot !== null && slot.input === 'click' && slot.owner !== 'intro'
+  }
+
+  function handleHoverChange(inside: boolean): void {
+    motion.hover(handoffNow(), inside, hoverEnlarges(logoLayer.current()))
+  }
+
+  function handlePressChange(down: boolean): void {
+    const nowMs = handoffNow()
+    if (down) motion.press(nowMs)
+    else motion.release(nowMs)
+  }
+
+  /** 拖动：屏幕 px 换成 OsuLogo 的本地单位（OsuLogo 自身的缩放已在球径里，不含悬停层）。 */
+  function handleDrag(dxPx: number, dyPx: number, ended: boolean): void {
+    const nowMs = handoffNow()
+    if (ended) {
+      motion.dragEnd(nowMs)
+      return
+    }
+    const unitPx = diameter / LOCAL_BALL_UNITS
+    if (!(unitPx > 0)) return
+    motion.drag(nowMs, dxPx / unitPx, dyPx / unitPx)
   }
 
   let leftBuffer: Float32Array<ArrayBuffer> | null = null
@@ -179,12 +248,23 @@
     }
     idle = slot === null && frame.alpha <= 0.0005
     lastFrame = frame
-    const newBeat = beat.step(nowMs, jukebox.beatSyncSource(), readMaxAmplitude)
-    if (newBeat !== null) playHeartbeat(newBeat, slot)
+    const source = jukebox.beatSyncSource()
+    const newBeat = beat.step(nowMs, source, readMaxAmplitude)
+    if (newBeat !== null) {
+      playHeartbeat(newBeat, slot)
+      motion.beat(nowMs, newBeat.beatLengthMs, newBeat.amplitude, newBeat.kiai)
+    }
+    // 官方 `Update()`（`OsuLogo.cs:364-381`）：曲目在走时振幅层跟着当前振幅、三角纹速度回落到在走的基准；`IsKiaiTime` 按 early_activation 查。
+    motion.update(nowMs, {
+      running: source !== null,
+      kiai: source !== null && source.controlPoints.effectPointAt(source.trackTimeMs + LOGO_EARLY_ACTIVATION_MS).kiaiMode,
+      maxAmplitude: source !== null ? readMaxAmplitude() : 0,
+    })
     const impactAt = logoLayer.impactStartMs()
     if (impactAt !== null) beat.scheduleImpact(impactAt)
     render(frame, origin, slot, nowMs)
-    slot?.onFrame?.(frame)
+    writeMotion(nowMs, frame.diameter)
+    slot?.onFrame?.(frame, flowScale(nowMs))
 
     // 只悬停的持有者（过渡屏）：悬停每帧量一次，变了才通知（官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。
     const nowHovered = slot !== null && slot.input === 'hover' && menuLogo?.isHovered() === true
@@ -210,6 +290,11 @@
   onMount(() => {
     registerSharedLogoFocus(() => menuLogo?.focus())
     ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
+    // 117：几层容器此刻的变换（悬停、按下、拖动、振幅、节拍、三角纹速度），端到端逐帧采样它对照官方曲线（同 `__owLogoFrame` 的惯例）。
+    ;(window as unknown as { __owLogoMotion?: () => unknown }).__owLogoMotion = () => motion.values(handoffNow())
+    ;(window as unknown as { __owLogoMotionHold?: (on: boolean) => void }).__owLogoMotionHold = (on) => {
+      motionHeld = on
+    }
     frameInput = perFrameReading(frameReads, readFrameInput)
     raf = requestAnimationFrame(tick)
     return () => {
@@ -218,6 +303,8 @@
       frameInput = null
       registerSharedLogoFocus(null)
       delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
+      delete (window as unknown as { __owLogoMotion?: unknown }).__owLogoMotion
+      delete (window as unknown as { __owLogoMotionHold?: unknown }).__owLogoMotionHold
     }
   })
 </script>
@@ -247,7 +334,9 @@
       {ariaLabel}
       {tabbable}
       onPress={press}
-      getBeatSyncSource={() => jukebox.beatSyncSource()}
+      onHoverChange={handleHoverChange}
+      onPressChange={handlePressChange}
+      onDrag={handleDrag}
     />
   </div>
 </div>

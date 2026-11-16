@@ -111,7 +111,8 @@ async function readMenuFrame(page: Page): Promise<MenuHoverFrame> {
     const btn = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
     const icon = btn.querySelector('.mm-button-icon') as HTMLElement
     const label = btn.querySelector('.mm-button-label') as HTMLElement
-    const pulse = document.querySelector('.menu-logo-pulse.idle, .menu-logo-pulse.beat-live') as HTMLElement
+    // 117：logo 的节拍缩放写在 `.menu-logo-visual` 上（此前写在一个空的 `.menu-logo-pulse` 层上）。
+    const pulse = document.querySelector('[data-testid="menu-logo-visual"]') as HTMLElement
     return {
       w: btn.getBoundingClientRect().width,
       iconY: parseFloat(icon.style.getPropertyValue('translate').split(' ')[1] ?? '0') || 0,
@@ -129,7 +130,12 @@ async function readMenuFrame(page: Page): Promise<MenuHoverFrame> {
 export async function readMenuHover(page: Page): Promise<MenuHoverFrame[]> {
   const ready = await gotoMenuFrozen(page)
   await page.getByTestId('menu-logo').click()
-  await expect.poll(() => widthOf(page, 'menu-button-play'), { timeout: 10_000 }).toBeCloseTo(160, 0)
+  // 117（A-01）：按钮宽 160 个屏幕单位，u = min(W/1024, (H − 40·s1)/768)。
+  const u = await page.evaluate(() => {
+    const s1 = Math.min(innerWidth / 1024, innerHeight / 768)
+    return Math.min(innerWidth / 1024, (innerHeight - 40 * s1) / 768)
+  })
+  await expect.poll(() => widthOf(page, 'menu-button-play'), { timeout: 10_000 }).toBeCloseTo(160 * u, 0)
   await settleButtonTransitions(page, 'main-menu')
   await advanceTo(page, ready + 2000)
   await page.mouse.move(2, 2)

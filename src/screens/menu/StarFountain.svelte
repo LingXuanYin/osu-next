@@ -49,8 +49,10 @@
     rng?: () => number
     /** 皮肤里的粒子贴图：`scale` 是 `@2x` 一类的缩放标注（官方 `Texture.ScaleAdjust`），显示尺寸 = 原生像素 / `scale`；`null` / 不传 = 自绘星形。 */
     particleSkin?: { readonly url: string; readonly scale: number } | null
+    /** 117（A-01）：一个官方屏幕单位的 px（喷泉在主菜单屏里，随屏幕等比缩放）；每颗粒子生成时读一次。缺省 1。 */
+    unit?: () => number
   }
-  let { particleCount, rng = Math.random, particleSkin = null }: Props = $props()
+  let { particleCount, rng = Math.random, particleSkin = null, unit = () => 1 }: Props = $props()
 
   /** 自绘星形的盒子边长（`.star-fountain-particle` 的 CSS 尺寸）：皮肤贴图的中心摆在与它同一个位置上。 */
   const DEFAULT_BOX = 14
@@ -139,6 +141,8 @@
    */
   function animateParticle(node: HTMLElement, particle: Particle): void {
     const frames: Keyframe[] = []
+    // 117（A-01）：轨迹与大小都是屏幕单位，按此刻的单位换成 px（粒子盒是 14 px，缩放里一并乘上）。
+    const u = unit()
     for (let i = 0; i <= TRAJECTORY_SAMPLES; i++) {
       const progress = i / TRAJECTORY_SAMPLES
       const { dx, dy } = fountainParticlePositionAtProgress(particle.velocityX, particle.velocityY, particle.durationMs, progress)
@@ -151,7 +155,7 @@
       // 官方 `AngleAtTime` 返回弧度，`rotate()` 需要角度——渲染层自己换算，不污染纯数值核。
       const angleRad = fountainParticleAngleAtProgressRad(particle.startAngleRad, particle.endAngleRad, progress)
       const angleDeg = (angleRad * 180) / Math.PI
-      frames.push({ transform: `translate(${x}px, ${y}px) rotate(${angleDeg}deg) scale(${scale})`, opacity, offset: progress })
+      frames.push({ transform: `translate(${x * u}px, ${y * u}px) rotate(${angleDeg}deg) scale(${scale * u})`, opacity, offset: progress })
     }
     node.animate(frames, { duration: particle.durationMs, easing: 'linear', fill: 'forwards' })
   }
