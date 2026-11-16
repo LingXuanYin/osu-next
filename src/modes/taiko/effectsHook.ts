@@ -94,8 +94,27 @@ export interface TaikoEffectsSwellReading {
   readonly flashAlpha: number | null
 }
 
+/** 122（D-02）：一个在场的判定字（Argon）的读数；`scale` 是相对「字号 20 的原始大小」的倍数（命中 1 → 1.4；Miss 是整块 1.6 → 1），`y` 是文字中心的画布 y。 */
+export interface TaikoEffectsJudgementReading {
+  readonly key: string
+  readonly result: 'great' | 'ok' | 'miss'
+  readonly x: number
+  readonly y: number
+  readonly alpha: number
+  readonly scale: number
+  readonly rotationRad: number
+  /** 环爆的环数（Great 8、Ok 4、Miss 0）与第一个环此刻的 alpha（含整组淡出，不含整块淡出）。 */
+  readonly ringCount: number
+  readonly ringAlpha: number | null
+  readonly additive: boolean
+  /** 字号 / 字距，折回官方局部单位（20 / 10）。 */
+  readonly fontUnits: number
+  readonly letterSpacingUnits: number
+}
+
 export interface TaikoEffectsSnapshot {
   readonly trackTimeMs: number
+  readonly judgements: readonly TaikoEffectsJudgementReading[]
   /** 渲染器这一帧用的设置与倍速。 */
   readonly settings: { readonly hitAnimations: boolean; readonly rateAdjusted: boolean; readonly rate: number }
   /** 舞台的直接子层名，自下而上（层序断言用）。 */
