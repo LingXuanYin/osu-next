@@ -87,6 +87,10 @@ for (const vp of [
       const shown = await rectOf(page, '[data-testid="menu-ticker"]')
       expect(Math.abs(shown.top - (40 * s1 + 5 * u)), `工具栏全显时跑马灯顶 ${shown.top}`).toBeLessThanOrEqual(0.75)
       expect(Math.abs(shown.right - (w - 15 * u)), `工具栏全显时跑马灯右缘 ${shown.right}`).toBeLessThanOrEqual(0.75)
+      // 背景也在屏幕区域里（背景屏幕栈在 `OsuScreenStack` 里，`OsuGame.cs:1103-1115`）：视差容器是工具栏以下那一块，视差中心与尺寸按它算。
+      const area = await rectOf(page, '.mm-background')
+      expect(Math.abs(area.top - 40 * s1), `工具栏全显时背景区域顶 ${area.top}，应为 40·s1 = ${40 * s1}`).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(area.bottom - h), '背景区域底').toBeLessThanOrEqual(0.5)
       expect(errors).toEqual([])
     })
   })
@@ -104,7 +108,7 @@ test.describe('1280×720 动效', () => {
     const { w, h } = await viewport(page)
     const { full, u } = units(w, h)
 
-    await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]' })
+    await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]' }, { afterFrame: true })
     await page.getByTestId('menu-logo').click()
     await page.mouse.move(5, 5)
     await page.waitForTimeout(1100)
@@ -141,7 +145,7 @@ test.describe('1280×720 动效', () => {
     await page.waitForTimeout(900)
     expect(Math.abs((await rectOf(page, '.settings-overlay')).top - full), '抽屉顶边在工具栏底').toBeLessThanOrEqual(0.5)
 
-    await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]', drawer: '.settings-overlay' })
+    await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]', drawer: '.settings-overlay' }, { afterFrame: true })
     await page.keyboard.press('Control+t')
     await page.waitForTimeout(900)
     const r = await stopSampler(page)

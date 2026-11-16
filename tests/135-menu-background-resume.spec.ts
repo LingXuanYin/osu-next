@@ -26,7 +26,7 @@ test('135：返回主菜单时默认背景从 −50 单位 500 ms OutExpo 回到
   const s1 = Math.min(W / 1024, H / 768)
   const u = Math.min(W / 1024, (H - 40 * s1) / 768)
 
-  await startSampler(page, { bg: '[data-testid="menu-background-screen"]' })
+  await startSampler(page, { bg: '[data-testid="menu-background-screen"]' }, { afterFrame: true })
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
   await page.waitForTimeout(1000)

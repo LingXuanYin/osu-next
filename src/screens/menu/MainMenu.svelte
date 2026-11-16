@@ -1040,10 +1040,13 @@
 
   /* 50h：背景的视差容器（铺满舞台）与内容层。兜底渐变从 `.menu-stage` 自身挪到内容层上，跟皮肤贴图一起被视差缩放、平移
    * （官方默认背景同在背景屏幕栈里，`OsuScreenStack.cs:28-31`）。变换由 `parallaxDriver.ts` 每帧写在行内，缺省 `transform-origin` 即中心；
-   * `will-change` 让它单独成层，逐帧改变换只走合成、不重绘整屏渐变。 */
+   * `will-change` 让它单独成层，逐帧改变换只走合成、不重绘整屏渐变。
+   * 131：容器是屏幕区域（工具栏以下，与 `.mm-content` 同一块）：官方背景屏幕栈在 `OsuScreenStack` 里，整个屏幕栈在 `ScreenOffsetContainer` 里
+   * （`OsuGame.cs:1103-1115`，顶部内边距 = `toolbarOffset`，`:1722`），所以视差的中心与尺寸、135 的放大都按这块区域算。
+   * 工具栏收起时它就是整屏；全显时工具栏（不透明）盖着的那一条没有背景，与官方相同。舞台变换下顶部那一条映射到工具栏后面或视口之外。 */
   .mm-background {
     position: absolute;
-    inset: 0;
+    inset: var(--toolbar-height) 0 0 0;
   }
   .mm-background-content {
     position: absolute;
