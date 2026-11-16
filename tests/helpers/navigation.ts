@@ -85,13 +85,21 @@ export async function gotoSongSelect(page: Page): Promise<void> {
 
 /**
  * 120 / B-03：选歌页进场照官方滑入（楔形 ±150 单位 600 ms、页脚 75 单位 500 ms、页脚按钮 100 单位 240 ms + 序号 × 30 ms），
- * 进场途中读到的几何是半路值。量静态版式的用例在进场走完后再读：等选歌页子树里所有**有限**动画结束（无限循环的装饰动画不等）。
+ * 进场途中读到的几何是半路值。量静态版式的用例在进场走完后再读：读出选歌页子树里正在跑的**有限**动画还剩多久（无限循环的装饰动画不算），
+ * 在测试进程这边按真实时间等这么久（上限 2 s）。不在页面里等 `animation.finished` / `setTimeout`：装了 `page.clock` 的用例里页面时间不走，那样会一直等下去（39c 实测超时）。
  */
 export async function settleSongSelectEntrance(page: Page): Promise<void> {
-  await page.getByTestId('song-select').evaluate(async (root) => {
-    const finite = root.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
-    await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
-  })
+  const remaining = await page.getByTestId('song-select').evaluate((root) =>
+    Math.max(
+      0,
+      ...root.getAnimations({ subtree: true }).map((a) => {
+        const timing = a.effect?.getComputedTiming()
+        if (a.playState !== 'running' || !timing || timing.endTime === Infinity) return 0
+        return (Number(timing.endTime) - Number(timing.localTime ?? 0)) / Math.abs(a.playbackRate || 1)
+      }),
+    ),
+  )
+  if (remaining > 0) await page.waitForTimeout(Math.min(remaining + 50, 2000))
 }
 
 /**
