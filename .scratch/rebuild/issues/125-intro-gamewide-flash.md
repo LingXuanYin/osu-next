@@ -26,3 +26,8 @@ A-13 只列了节奏，没有提到这一闪，所以 119 没有做。
   2. lazer logo 尽量贴官方 `LazerLogo`（`IntroTriangles.cs` 同文件）的层次：底层、高光、逐笔画出的进度和发光。贴图本身来自 osu-resources，不能抄，只照结构自绘 SVG。SVG 保持纯 ASCII，画成无彩色以便 tint。
 - 验收照 119 的 brief：逐帧采样对官方时序，DPR 2 元件截图看三轮，帧间隔不比改前差。
 - 等 117 并入后再派，117 也会改 `src/screens/menu/**`。
+
+- 2026-11-16 leader 追加（来自 117 范围外发现 5）：片头还有元素的长度没乘屏幕单位 u，仍写死 px。
+  - 欢迎字：`Intro.svelte:222`
+  - 图标行：`Intro.svelte:248`
+  - 主菜单一侧 117 已全部改成乘 u。本票一并改。
