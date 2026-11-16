@@ -1,0 +1,204 @@
+// 118：浮层动效的逐帧采样与曲线比对。
+//
+// 页面里一条 rAF 循环每帧读一次各目标元素的计算样式与包围盒（`performance.now()` 时间轴），输入事件在捕获阶段记 `event.timeStamp`（同一时间轴）。
+// Node 侧把采样与官方曲线比：已知「从哪到哪、什么缓动、名义时长」，在名义起点附近搜起点偏移、在名义时长附近搜时长，取最大误差最小的一组，
+// 报告拟合出的起点（相对触发事件）、时长偏差与该组的最大误差（占总变化量的比例）。起点与时长都放开搜，是为了把「一帧的相位差」与「曲线不对」分开：
+// 曲线形状对、只是晚了一帧的，误差很小、起点偏一帧；形状不对（线性、CSS ease、瞬切）的，任何偏移下误差都大。
+import type { Page, TestInfo } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export interface Sample {
+  readonly t: number
+  readonly present: boolean
+  readonly opacity: number
+  readonly scale: number
+  readonly rotate: number
+  readonly tx: number
+  readonly ty: number
+  readonly width: number
+  readonly height: number
+  readonly top: number
+  readonly rectTop: number
+  readonly rectLeft: number
+  readonly rectWidth: number
+  readonly rectHeight: number
+}
+
+export interface InputEventRecord {
+  readonly type: string
+  readonly t: number
+  readonly key?: string
+}
+
+export interface SamplerResult {
+  readonly frames: readonly number[]
+  readonly series: Record<string, readonly Sample[]>
+  readonly events: readonly InputEventRecord[]
+}
+
+/** 起一条采样循环：`targets` 是「名字 → 选择器」。同一页面同时只跑一条。 */
+export async function startSampler(page: Page, targets: Record<string, string>): Promise<void> {
+  await page.evaluate((targets) => {
+    type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
+    const w = window as unknown as W
+    if (w.__m118) w.__m118.stop = true
+    const state = { stop: false, frames: [] as number[], series: {} as Record<string, unknown[]>, events: [] as unknown[] }
+    w.__m118 = state
+    for (const name of Object.keys(targets)) state.series[name] = []
+    const onEvent = (e: Event): void => {
+      state.events.push({ type: e.type, t: e.timeStamp, key: e instanceof KeyboardEvent ? e.key : undefined })
+    }
+    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.addEventListener(type, onEvent, true)
+    const num = (s: string): number => {
+      const v = parseFloat(s)
+      return Number.isFinite(v) ? v : 0
+    }
+    const pair = (s: string): [number, number] => {
+      if (!s || s === 'none') return [0, 0]
+      const parts = s.split(' ')
+      return [num(parts[0] ?? '0'), num(parts[1] ?? '0')]
+    }
+    const frame = (now: number): void => {
+      if (state.stop) {
+        for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.removeEventListener(type, onEvent, true)
+        return
+      }
+      state.frames.push(now)
+      for (const [name, selector] of Object.entries(targets)) {
+        const el = document.querySelector<HTMLElement>(selector)
+        if (!el) {
+          state.series[name]!.push({ t: now, present: false })
+          continue
+        }
+        const cs = getComputedStyle(el)
+        const r = el.getBoundingClientRect()
+        const [tx, ty] = pair(cs.translate)
+        const scale = cs.scale === 'none' ? 1 : num(cs.scale.split(' ')[0] ?? '1')
+        state.series[name]!.push({
+          t: now,
+          present: true,
+          opacity: num(cs.opacity),
+          scale,
+          rotate: cs.rotate === 'none' ? 0 : num(cs.rotate),
+          tx,
+          ty,
+          width: num(cs.width),
+          height: num(cs.height),
+          top: num(cs.top),
+          rectTop: r.top,
+          rectLeft: r.left,
+          rectWidth: r.width,
+          rectHeight: r.height,
+        })
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }, targets)
+}
+
+export async function stopSampler(page: Page): Promise<SamplerResult> {
+  return page.evaluate(() => {
+    type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
+    const state = (window as unknown as W).__m118!
+    state.stop = true
+    return { frames: state.frames, series: state.series, events: state.events } as unknown as SamplerResult
+  })
+}
+
+export async function pageNow(page: Page): Promise<number> {
+  return page.evaluate(() => performance.now())
+}
+
+/** 采样期间的帧间隔统计。 */
+export function frameStats(frames: readonly number[]): { count: number; p50: number; p95: number; max: number; over25: number } {
+  const gaps: number[] = []
+  for (let i = 1; i < frames.length; i++) gaps.push(frames[i]! - frames[i - 1]!)
+  const sorted = [...gaps].sort((a, b) => a - b)
+  const q = (p: number): number => (sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!)
+  return { count: gaps.length, p50: q(0.5), p95: q(0.95), max: sorted[sorted.length - 1] ?? 0, over25: gaps.filter((g) => g > 25).length }
+}
+
+export interface CurveSpec {
+  /** 名义起点（页面时间轴，毫秒）：触发时刻 + 官方延迟。 */
+  readonly startAt: number
+  readonly durationMs: number
+  readonly from: number
+  readonly to: number
+  readonly easing: (t: number) => number
+  /** 起点搜索的半宽（毫秒），缺省 50：覆盖一到三帧的相位差。 */
+  readonly startSlackMs?: number
+}
+
+export interface CurveFit {
+  /** 拟合起点 − 名义起点（毫秒）。 */
+  readonly startOffsetMs: number
+  /** 拟合时长 − 名义时长（毫秒）。 */
+  readonly durationErrorMs: number
+  /** 该组参数下，采样与官方曲线的最大偏差 / |to − from|。 */
+  readonly maxError: number
+  /** 名义参数（不拟合）下的最大偏差，供参考。 */
+  readonly nominalMaxError: number
+  /** 参与比对的采样数（落在动画区间内的）。 */
+  readonly samplesInWindow: number
+}
+
+function curveError(samples: readonly { t: number; v: number }[], spec: CurveSpec, start: number, duration: number): { err: number; n: number } {
+  const span = Math.abs(spec.to - spec.from) || 1
+  let err = 0
+  let n = 0
+  for (const s of samples) {
+    const p = duration <= 0 ? 1 : (s.t - start) / duration
+    if (p < -0.2 || p > 1.3) continue
+    const clamped = Math.min(1, Math.max(0, p))
+    const expected = spec.from + (spec.to - spec.from) * spec.easing(clamped)
+    err = Math.max(err, Math.abs(s.v - expected) / span)
+    if (p >= 0 && p <= 1) n++
+  }
+  return { err, n }
+}
+
+/** 拿一列 (t, v) 去比官方曲线：起点在 ±startSlack 内、时长在 ±20% 内搜，取最大误差最小的一组。 */
+export function fitCurve(samples: readonly { t: number; v: number }[], spec: CurveSpec): CurveFit {
+  const slack = spec.startSlackMs ?? 50
+  let best = { err: Infinity, start: spec.startAt, duration: spec.durationMs, n: 0 }
+  const dMin = Math.round(spec.durationMs * 0.8)
+  const dMax = Math.round(spec.durationMs * 1.2)
+  const dStep = Math.max(1, Math.round(spec.durationMs / 100))
+  for (let dt = -slack; dt <= slack; dt += 1) {
+    for (let d = dMin; d <= dMax; d += dStep) {
+      const { err, n } = curveError(samples, spec, spec.startAt + dt, d)
+      if (err < best.err) best = { err, start: spec.startAt + dt, duration: d, n }
+    }
+  }
+  return {
+    startOffsetMs: Math.round((best.start - spec.startAt) * 10) / 10,
+    durationErrorMs: best.duration - spec.durationMs,
+    maxError: Math.round(best.err * 1000) / 1000,
+    nominalMaxError: Math.round(curveError(samples, spec, spec.startAt, spec.durationMs).err * 1000) / 1000,
+    samplesInWindow: best.n,
+  }
+}
+
+/** 从一列采样里取某个读数（只取元素在 DOM 上的帧）。 */
+export function values(series: readonly Sample[], pick: (s: Sample) => number): { t: number; v: number }[] {
+  return series.filter((s) => s.present).map((s) => ({ t: s.t, v: pick(s) }))
+}
+
+/** 采样里第一次满足条件的时刻（没有则 null）。 */
+export function firstTime(series: readonly Sample[], pred: (s: Sample) => boolean): number | null {
+  for (const s of series) if (pred(s)) return s.t
+  return null
+}
+
+/** 把一次读数写进 `OW_ARTIFACT_DIR`（远端门禁拉回）与 testInfo 附件。 */
+export async function saveReading(testInfo: TestInfo, name: string, data: unknown): Promise<void> {
+  const json = JSON.stringify(data, null, 1)
+  await testInfo.attach(name, { body: json, contentType: 'application/json' })
+  const dir = process.env.OW_ARTIFACT_DIR
+  if (!dir) return
+  const sub = join(dir, '118')
+  mkdirSync(sub, { recursive: true })
+  writeFileSync(join(sub, `${name}-r${testInfo.repeatEachIndex}.json`), json)
+}

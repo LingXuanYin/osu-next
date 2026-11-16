@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FRAME_SYNC_ORDER, createGlobalHandlers, nextFrameSync, type GlobalHandlerDeps } from './globalHandlers.ts'
-import { GLOBAL_ACTION_RULES } from './globalActions.ts'
+import { GLOBAL_ACTION_RULES, resolveDispatchBindings } from './globalActions.ts'
 import { createVolumeController, type VolumeBusPort, type VolumeMeterId } from './volumeControl.ts'
 import { createOsdChannel } from '../settings/osd.ts'
 import { SETTINGS_SCHEMA, type FrameSyncMode } from '../settings/schema.ts'
@@ -56,6 +56,7 @@ function harness(over: Partial<GlobalHandlerDeps> = {}) {
     toggleToolbar: () => void calls.push('toggleToolbar'),
     toggleSettings: () => void calls.push('toggleSettings'),
     toggleNotifications: () => void calls.push('toggleNotifications'),
+    goHome: () => void calls.push('home'),
     toggleNowPlaying: () => {
       calls.push('toggleNowPlaying')
       return true
@@ -151,6 +152,22 @@ test('工具栏四个热键（ToggleToolbar、ToggleSettings、ToggleNotificatio
     assert.equal(off.handlers[action]!(action), false, `${action} 游玩中不处理（Toolbar.cs:301-303 OverlayActivation.Disabled）`)
   }
   assert.deepEqual(off.calls, [])
+})
+
+test('118 A-11：Home（Alt+Home）等于点一下工具栏「主菜单」（ToolbarHomeButton.cs:16 Hotkey、ToolbarButton.cs:195-200 TriggerClick）；游玩中不处理', () => {
+  const h = harness()
+  assert.equal(h.handlers.home?.('home'), true)
+  assert.deepEqual(h.calls, ['home'])
+
+  const off = harness({ toolbarShortcutsEnabled: () => false })
+  assert.equal(off.handlers.home?.('home'), false, '游玩中 OverlayActivation.Disabled，工具栏不收键')
+  assert.deepEqual(off.calls, [])
+})
+
+test('118 A-11：Home 在分发表里（general 分类、不处理按键重复、intro 期间不分发），默认绑定 Alt+Home 能解到它', () => {
+  const rule = GLOBAL_ACTION_RULES.find((r) => r.action === 'home')
+  assert.deepEqual(rule, { action: 'home', category: 'general', allowRepeat: false, needsReady: true })
+  assert.deepEqual(resolveDispatchBindings({}).get('home'), [chord('alt', 'home')])
 })
 
 test('toggleNowPlaying：工具栏按钮不在（被 Ctrl+T 收起等）时 deps 回 false，键不被吃掉', () => {
