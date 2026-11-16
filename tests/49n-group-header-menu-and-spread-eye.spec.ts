@@ -96,7 +96,7 @@ test('从分组标题按下右键并拖动：列表不开始绝对滚动（现�
   const O = official(1280, 720)
   const pts = await pointerPoints(page, O.u)
   const header = await groupHeader(page, 'B').boundingBox()
-  const list = await page.getByTestId('beatmap-sets').boundingBox()
+  const list = await page.getByTestId('beatmap-sets-box').boundingBox() // 136：轮播盒（列表露在外面的那块）
   if (!header || !list) throw new Error('找不到分组标题或列表')
   const before = (await listScroll(page)).scrollTop
   await page.mouse.move(header.x + header.width / 2, header.y + header.height / 2)
