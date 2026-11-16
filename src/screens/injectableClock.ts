@@ -15,3 +15,8 @@ export function injectableClock(key: string): () => number {
     return injected ? injected.now() : performance.now()
   }
 }
+
+/** `globalThis[key]` 上此刻有没有注入的时钟（140：过渡屏的合成器动画据此决定自己走还是逐帧定位）。 */
+export function injectableClockInjected(key: string): boolean {
+  return (globalThis as unknown as Record<string, InjectableClock | undefined>)[key] !== undefined
+}
