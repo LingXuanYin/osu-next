@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nextFocusIndex } from './drawerFocus.ts'
+import { FOCUSABLE_SELECTOR, nextFocusIndex } from './drawerFocus.ts'
 
 test('Tab：从最后一个回到第一个，其余逐个向后', () => {
   assert.equal(nextFocusIndex(3, 0, false), 1)
@@ -44,4 +44,9 @@ test('连按 30 次 Tab 与 30 次 Shift+Tab：下标始终在范围内，且与
     assert.ok(index >= 0 && index < count)
   }
   assert.equal(index, (((30 % count) - 30) % count + count) % count)
+})
+
+// E-15：快捷操作里的两个外链（带 href 的 a）也要在抽屉的 Tab 循环里：焦点陷阱只轮询 FOCUSABLE_SELECTOR，漏了它们键盘就够不到。
+test('FOCUSABLE_SELECTOR 含带 href 的链接', () => {
+  assert.ok(FOCUSABLE_SELECTOR.split(',').map((s) => s.trim()).includes('a[href]'))
 })

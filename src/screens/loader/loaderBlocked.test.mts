@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockedLayerAlphaAt, BLOCKED_DELAY_MS, BLOCKED_FADE_IN_MS, BLOCKED_PULSE_MS, BLOCKED_PULSE_LOW } from './loaderBlocked.ts'
+import { blockedLayerAlphaAt, blockedLayerFadeOutAlpha, BLOCKED_DELAY_MS, BLOCKED_FADE_IN_MS, BLOCKED_PULSE_MS, BLOCKED_PULSE_LOW } from './loaderBlocked.ts'
 import { applyEasing } from '../../storyboard/easing.ts'
 
 const near = (actual: number, expected: number, message: string): void => assert.ok(Math.abs(actual - expected) < 1e-9, `${message}：${actual} ≠ ${expected}`)
@@ -34,4 +34,14 @@ test('第二圈：淡入的起点是 0.6，不是 0（循环里层不会再消�
     const value = blockedLayerAlphaAt(cycleStart + k * 137)
     assert.ok(value >= BLOCKED_PULSE_LOW - 1e-9 && value <= 1 + 1e-9, `第 ${k} 个采样 ${value} 超出 [0.6, 1]`)
   }
+})
+
+// 121（C-09）：不再被挡住时 `blockingLoadLayer.FadeOut(500, Easing.OutQuint)`（BeatmapMetadataDisplay.cs:76-77），从撤掉那一刻的透明度淡到 0。
+test('撤掉：从当时的透明度起 500 ms OutQuint 淡到 0，不是一帧消失', () => {
+  near(blockedLayerFadeOutAlpha(0.8, 0), 0.8, '撤掉那一刻')
+  near(blockedLayerFadeOutAlpha(0.8, 250), 0.8 * 0.03125, '中点 1 − OutQuint(0.5)')
+  near(blockedLayerFadeOutAlpha(0.8, 100), 0.8 * Math.pow(0.8, 5), '100 ms：(1 − 0.2)^5')
+  near(blockedLayerFadeOutAlpha(0.8, 500), 0, '终点')
+  near(blockedLayerFadeOutAlpha(0.8, 9000), 0, '之后保持 0')
+  near(blockedLayerFadeOutAlpha(0, 100), 0, '本来就不可见')
 })

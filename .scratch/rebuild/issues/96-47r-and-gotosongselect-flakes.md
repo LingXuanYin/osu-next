@@ -42,3 +42,8 @@ c-ss3 段（2026-11-16）对第 2 条多一份旁证：它本机 59 ×4 里有�
 ## 证据
 
 - c-play3 报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-play3.md`「范围外的发现」3、4；47r ×10 / ×20 对照在 `c-play3/regression-remote.txt`。
+
+- 2026-11-16 leader 追加：121 回归里又出现两条偶发红，一并归入本票。
+  - `48m-results-retry-restart:88`：负载高时偶发红。
+  - `21b-1-fail-overlay:348`：要在 200 ms 淡出窗口内连做三次 evaluate。
+  - 见 `close-2026-11-14/c-ux-play.md` 的「范围外发现」第 3 条。

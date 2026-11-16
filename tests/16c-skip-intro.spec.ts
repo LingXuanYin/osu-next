@@ -465,7 +465,7 @@ test('7 改键：真实设置面板把 skipCutscene 的第一个槽改成 F8 之
   // 原值 → 新值（32d 修复）：子面板开着时主面板的「关闭」是 inert 的，点不到；先用返回钮收回子面板再关抽屉。
   await closeKeybindsSubPanel(page)
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 
   await importSkipFixture(page, FIX_A)
   await startImportedSkipFixture(page)

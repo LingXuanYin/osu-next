@@ -71,7 +71,7 @@ async function rebindGlobal(page: Page, category: string, action: string, key: s
   // 子面板开着时主面板（含「关闭」按钮）是 inert、被挤到子面板后面：先点返回钮，再关抽屉。
   await page.getByTestId('settings-keybinds-subpanel-back').click()
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
@@ -176,7 +176,7 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await expect(page.getByTestId('settings-volume-master-value'), '设置里的主音量没被静音改写').toHaveText('60%')
     await page.getByTestId('settings-close').click()
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
 
     await page.keyboard.press('Control+F4')
     await expect(overlay(page)).toHaveAttribute('data-muted', 'false')

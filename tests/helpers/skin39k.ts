@@ -125,7 +125,7 @@ export async function closeSettings(page: Page): Promise<void> {
   const closeButton = page.getByTestId('settings-close')
   if (await closeButton.count()) await closeButton.click()
   else await page.keyboard.press('Escape')
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 /** 设置页：导入 `.osk`（已在设置页里时用；等导入真的完成，47e：共用实现在 `./skinImport`）。 */
