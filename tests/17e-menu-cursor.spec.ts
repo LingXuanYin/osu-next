@@ -58,6 +58,11 @@ async function openSettings(page: Page): Promise<void> {
   await revealToolbar(page) // 118 A-03：主菜单 Initial 态工具栏收着（官方 `ButtonSystem.cs:462-475`），刷新后回到的就是 Initial；先叫出来再点（已在显示时什么也不做）
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  // 等抽屉滑完（600 ms OutQuint，`SettingsPanel.cs:175-209`；Web Animation 播完后回到展开态的基础样式 `transform: none`）。
+  // `toBeVisible` 在滑入第一帧就成立，那时量出的 `dragAnchor` 比停稳后偏左 160–250 px，帧快时落到视口左缘之外（抽屉外）。
+  // 123 起抽屉照官方「按下与抬起都在浮层外就关」（`OsuFocusedOverlayContainer.cs:78-89`），拖动不豁免（framework `MouseButtonEventManager.cs:123-128`
+  // 不论拖没拖都先发 MouseUp，拖动只拦 Click）——在那个点上按下、拖动、抬起会把抽屉关掉。
+  await expect(page.locator('.settings-overlay'), '设置抽屉滑入停稳').toHaveCSS('transform', 'none')
 }
 
 async function closeSettings(page: Page): Promise<void> {
@@ -68,7 +73,11 @@ async function closeSettings(page: Page): Promise<void> {
 /** 设置抽屉顶部标题「设置」的中心（不用滚动就在视口里，点它什么也不会发生）：按下、拖动都在这里做。 */
 async function dragAnchor(page: Page): Promise<{ x: number; y: number }> {
   const box = (await page.getByTestId('settings-body').locator('header h1').boundingBox())!
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  // 前提：这一点上命中的就是这个标题（在抽屉里）。不在抽屉里，按下-抬起会按「点外面」把抽屉关掉，后面的设置操作全落空。
+  const onTitle = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="settings-body"] header h1') != null, at)
+  expect(onTitle, `锚点 (${at.x.toFixed(1)}, ${at.y.toFixed(1)}) 命中设置标题`).toBe(true)
+  return at
 }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
