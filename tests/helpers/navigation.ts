@@ -131,6 +131,8 @@ export async function revealToolbar(page: Page): Promise<void> {
   if ((await toolbar.count()) > 0 && (await toolbar.getAttribute('data-shown')) === 'true') return
   await page.keyboard.press('Control+t')
   await expect(toolbar).toHaveAttribute('data-shown', 'true')
+  // PopIn 是 MoveToY 500 OutQuint（Toolbar.cs:287-292）：等滑到位再返回，调用方随后按包围盒点按钮、移指针才不会落空。
+  await expect.poll(() => toolbar.evaluate((el) => el.getAnimations().length), { message: '工具栏滑入走完' }).toBe(0)
 }
 
 /**

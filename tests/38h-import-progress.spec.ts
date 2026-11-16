@@ -159,7 +159,8 @@ test.describe('38h 取消：右键、中键、关闭钮都是请求取消（官�
       }
 
       const card = progressCards(page)
-      await expect(card.locator('.message'), '放行后：第 1 个已进库，其余不处理，有成功 ⇒ 完成态').toHaveText('已导入 1 个（共 3 个）', { timeout: 20_000 })
+      // 118 E-16：完成卡可点（跳到导入的谱面集）时文案末尾加「，点击查看」（官方 `CompletionText += " Click to view."`，`RealmArchiveModelImporter.cs:181-183`，部分成功同样加）。原值「…」→ 新值「…，点击查看」。
+      await expect(card.locator('.message'), '放行后：第 1 个已进库，其余不处理，有成功 ⇒ 完成态').toHaveText('已导入 1 个（共 3 个），点击查看', { timeout: 20_000 })
       await expect(card).toHaveAttribute('data-state', 'done')
       await expect(card.getByTestId('notification-state').locator('svg[data-icon="check"]')).toHaveCount(1)
       const sets = page.getByTestId('beatmap-set')
@@ -191,7 +192,8 @@ test.describe('38h 取消：右键、中键、关闭钮都是请求取消（官�
     }
     const completion = progressCards(page)
     await expect(completion, '导入以有成功结束：完成通知照发').toHaveCount(1, { timeout: 20_000 })
-    await expect(completion.locator('.message')).toHaveText('已导入 1 个（共 2 个）')
+    // 118 E-16：完成卡可点（跳到导入的谱面集）时文案末尾加「，点击查看」（官方 `CompletionText += " Click to view."`，`RealmArchiveModelImporter.cs:181-183`，部分成功同样加）。原值「…」→ 新值「…，点击查看」。
+    await expect(completion.locator('.message')).toHaveText('已导入 1 个（共 2 个），点击查看')
     await expect(completion).toHaveAttribute('data-state', 'done')
     expect(errors).toEqual([])
     // 拔线：`completeProgress` 改回「卡不在就直接返回」⇒ 完成通知丢了，这一条红（单测 M10）。
