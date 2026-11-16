@@ -150,7 +150,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
-  let accuracyCircle: AccuracyCircle | undefined = $state()
+  // 只在退场函数里命令式地调，不参与渲染，用普通变量（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。
+  let accuracyCircle: AccuracyCircle | undefined
   function resultsExit(node: HTMLElement): TransitionConfig {
     // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页；交互已由 Svelte 的 outro 设为 inert。
     node.dataset.testid = 'results-leaving'
