@@ -2,7 +2,7 @@
   // 05b 号票：logo 的外观（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
   // 05e 号票：全站只有一个 logo，由 `../sharedLogo/SharedLogo.svelte` 挂在 `App.svelte` 的屏幕舞台上，位置、直径、透明度每帧由它按
   // 交接计划算出再传进来；本组件只负责把这些值画出来，不知道自己在哪一屏。闪光、Impact 的逐帧值同样由 SharedLogo
-  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`），写在按钮上（`pulseHost()`，46b）；ripple 的写在 ripple 自己身上（`rippleHost()`）。
+  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`、`--logo-ripple-*`），各写在读它的那一层自己身上（`varHost()`）。
   //
   // 117（A-02、A-08、A-09、A-14）：层次照官方 `OsuLogo` 的容器树（`OsuLogo.cs:117-248`）：
   //   悬停 / 按下 / 拖动（logoHoverContainer、logoBounceContainer）→ ripple（遮罩外，在最下）、振幅层 → 节拍层 →
@@ -65,9 +65,17 @@
   let rippleEl: HTMLSpanElement | null = null
   let wrapEl: HTMLDivElement | null = null
   let trianglesEl: HTMLSpanElement | null = null
+  let flashEl: HTMLSpanElement | null = null
+  let impactEl: HTMLSpanElement | null = null
 
   /** 一个 logo 本地单位的 px（贴图边长 460 单位 ↔ 球径 / 0.94）。Impact 环宽 10（`OsuLogo.cs:228`）按它换算。 */
   const localUnit = $derived(diameter / (LOGO_LOCAL_SIZE * SCALE_ADJUST))
+  /** 05b 关票修复轮 item 1b：外发光半径按直径等比（40/200 = 0.2D、90/200 = 0.45D）。官方 logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`），
+   * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。05f 号票：黑色、透明度 0.35（无官方数值）。 */
+  const ballShadow = $derived.by(() => {
+    const k = diameter / MAIN_MENU_LOGO_DIAMETER
+    return `var(--shadow-inset-highlight), 0 0 ${40 * k}px hsl(0 0% 0% / 0.35), 0 0 ${90 * k}px hsl(0 0% 0% / 0.35)`
+  })
 
   /** 把 DOM 焦点送到球上（主菜单 Esc / 闲置收起后，logo 是唯一恒可交互的焦点落点，理由见 `MainMenu.svelte` 的 `returnFocusToLogo()`）。 */
   export function focus(): void {
@@ -75,16 +83,16 @@
   }
 
   /**
-   * 46b：SharedLogo 逐帧写闪光、Impact 自定义属性（`--logo-*`）的节点——按钮本身。读它们的两层（flash、impact）都在按钮里；
-   * 写在外层会继承进频谱环的子树，每次写都让整个环重算样式。
+   * SharedLogo 逐帧写的自定义属性（`--logo-flash-*`、`--logo-impact-*`、`--logo-ripple-*`）该写在哪个节点：读它的那一层自己身上。
+   * 自定义属性会继承，写在祖先上每次都让整棵子树重算样式：46b 从 `.shared-logo` 挪到按钮，是为了不碰频谱环的子树；
+   * 117 起按钮里有了球面三角纹（24 个三角形各自一条动画），写在按钮上同样会让它们逐帧重算（远端 05d：点击后闪光 1500 ms 逐帧写，
+   * 主线程样式重算 ~55 ms），所以再往下挪到叶子上。ripple 写在它的外层（圆盘是外层唯一的子节点，外层之外没有别的东西读它们）。
    */
-  export function pulseHost(): HTMLElement | null {
-    return buttonEl
-  }
-
-  /** ripple 在按钮之外（官方 rippleContainer 不在遮罩里，`OsuLogo.cs:133-148`），它的两个自定义属性写在它自己身上。 */
-  export function rippleHost(): HTMLElement | null {
-    return rippleEl
+  export function varHost(name: string): HTMLElement | null {
+    if (name.startsWith('--logo-flash-')) return flashEl
+    if (name.startsWith('--logo-impact-')) return impactEl
+    if (name.startsWith('--logo-ripple-')) return rippleEl
+    return null
   }
 
   /** 球是否正被指针悬停（过渡屏用它判就绪，官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。 */
@@ -165,8 +173,6 @@
   bind:this={wrapEl}
   style:width="{diameter}px"
   style:height="{diameter}px"
-  style:--menu-logo-face-size="{diameter * 0.128}px"
-  style:--menu-logo-glow-scale={diameter / MAIN_MENU_LOGO_DIAMETER}
 >
   <!-- ripple：官方是整张 logo 贴图的一份加法拷贝，在振幅层之下、遮罩之外（`OsuLogo.cs:133-148`、`:325-329`），露出来的是球边外的一圈。 -->
   <span class="menu-logo-ripple" bind:this={rippleEl} aria-hidden="true" style:--logo-ripple-layer-alpha={alpha}>
@@ -191,12 +197,13 @@
     data-testid="menu-logo"
   >
     <span class="menu-logo-visual" bind:this={visualEl} data-testid="menu-logo-visual" aria-hidden="true">
-      <span class="menu-logo-ball" data-testid="menu-logo-ball">
+      <span class="menu-logo-ball" data-testid="menu-logo-ball" style:box-shadow={ballShadow}>
         <!-- A-14：官方 TrianglesV2（`OsuLogo.cs:193-202`）：Thickness 0.009、ScaleAdjust 3、SpawnRatio 1.4、竖向渐变 #ff66ab → #b6346f；
              层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。
              三角层固定按 1 单位 = 1px 排（460 × 460 px），再整体 `scale(球径 / 460)`：球径在交接 / 展开 / 收起时逐帧变，若把它传进 `unit`，
-             24 条三角动画的盒子每帧变尺寸、合成器上的动画每帧重算（远端 05d：点击后头两帧 33 ms）；改成外层缩放，逐帧只动一个 transform。 -->
-        <span class="menu-logo-triangles" bind:this={trianglesEl} style:--menu-logo-tri-scale={diameter / LOGO_LOCAL_SIZE}>
+             24 条三角动画的盒子每帧变尺寸、合成器上的动画每帧重算；改成外层缩放，逐帧只动一个 transform。
+             球径相关的值都直接写成本层 / 叶子的普通属性（缩放、阴影、字号），不经继承的自定义属性：祖先上的自定义属性一变，三角形全部重算样式。 -->
+        <span class="menu-logo-triangles" bind:this={trianglesEl} style:transform="scale({diameter / LOGO_LOCAL_SIZE})">
           <Triangles
             variant="v2"
             width={LOGO_LOCAL_SIZE}
@@ -210,10 +217,10 @@
             bottom="#b6346f"
           />
         </span>
-        <span class="menu-logo-flash"></span>
+        <span class="menu-logo-flash" bind:this={flashEl}></span>
       </span>
-      <span class="menu-logo-face">osu!</span>
-      <span class="menu-logo-impact" style:border-width="{10 * localUnit}px"></span>
+      <span class="menu-logo-face" style:font-size="{diameter * 0.128}px">osu!</span>
+      <span class="menu-logo-impact" bind:this={impactEl} style:border-width="{10 * localUnit}px"></span>
     </span>
   </button>
 </div>
@@ -266,12 +273,7 @@
     /* D402：官方的球是一块竖向渐变（`OsuLogo.cs:187-192`：`ColourInfo.GradientVertical(ff66ab, cc5289)`，值写在 osu.Game 的 C# 里，可抄），
      * 明暗烘在渐变里：上亮下暗。此前是 `--accent-h` 的三段紫色径向渐变，被渲染态检测器判为 `ai-color-palette`。 */
     background: linear-gradient(180deg, #ff66ab, #cc5289);
-    /* 05b 关票修复轮 item 1b：外发光半径按直径等比（40/200 = 0.2D、90/200 = 0.45D）。官方 logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`），
-     * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。05f 号票：黑色、透明度 0.35（无官方数值）。 */
-    box-shadow:
-      var(--shadow-inset-highlight),
-      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35),
-      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35);
+    /* 外发光按直径等比，写在模板的 `style:box-shadow`（`ballShadow`）。 */
   }
 
   .menu-logo-triangles {
@@ -281,7 +283,6 @@
     width: 460px;
     height: 460px;
     transform-origin: 0 0;
-    transform: scale(var(--menu-logo-tri-scale, 1));
   }
 
   /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：一份球的加法拷贝（`Blending.Additive`，`:142`），alpha 与缩放是 SharedLogo 每帧按
@@ -308,8 +309,7 @@
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-black, 900);
-    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放（0.128 × 直径，200px 时是 25.6px）。 */
-    font-size: var(--menu-logo-face-size, 1.6rem);
+    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放（0.128 × 直径，200px 时是 25.6px），写在模板的 `style:font-size`。 */
     color: hsl(0 0% 100% / 0.92);
     letter-spacing: -0.02em;
     user-select: none;

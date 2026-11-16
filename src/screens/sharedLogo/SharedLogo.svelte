@@ -50,41 +50,24 @@
   const beat = createLogoBeat()
   /** 117（A-02、A-09、A-14）：悬停、按下、拖动、振幅、节拍几层容器的变换与三角纹速度（`logoMotion.ts`）。 */
   const motion = createLogoMotion()
-  /** 上一帧写进 DOM 的自定义属性值，没变就不写（每帧 `setProperty` 会让写入点的子树重算样式）。 */
-  const writtenVars = new Map<string, string>()
-  /** 写入点：球本身（`MenuLogo` 的 `pulseHost()`）。46b：原先写在 `.shared-logo` 上，自定义属性继承，每次写都让频谱环整棵子树重算样式。 */
-  let varHost: HTMLElement | null = null
+  /** 上一帧写进 DOM 的自定义属性值（按写入点分开），没变就不写（每次 `setProperty` 都让写入点重算样式）。 */
+  const writtenVars = new WeakMap<HTMLElement, Map<string, string>>()
   let hovered = false
   /** 没有持有者且 logo 已经淡到 0：不再每帧量布局。 */
   let idle = false
 
+  /** 写入点是读它的那一层自己（`MenuLogo` 的 `varHost()`）：自定义属性继承，写在祖先上会让整棵子树（频谱环、球面三角纹）逐帧重算样式。 */
   function setVar(name: string, value: number): void {
-    const host = menuLogo?.pulseHost() ?? null
+    const host = menuLogo?.varHost(name) ?? null
     if (!host) return
-    if (host !== varHost) {
-      writtenVars.clear()
-      varHost = host
+    let written = writtenVars.get(host)
+    if (!written) {
+      written = new Map()
+      writtenVars.set(host, written)
     }
     const text = value.toFixed(4)
-    if (writtenVars.get(name) === text) return
-    writtenVars.set(name, text)
-    host.style.setProperty(name, text)
-  }
-
-  /** ripple 的写入点（它在按钮之外，`MenuLogo` 的 `rippleHost()`）与它已写的值。 */
-  let rippleVarHost: HTMLElement | null = null
-  const writtenRippleVars = new Map<string, string>()
-
-  function setRippleVar(name: string, value: number): void {
-    const host = menuLogo?.rippleHost() ?? null
-    if (!host) return
-    if (host !== rippleVarHost) {
-      writtenRippleVars.clear()
-      rippleVarHost = host
-    }
-    const text = value.toFixed(4)
-    if (writtenRippleVars.get(name) === text) return
-    writtenRippleVars.set(name, text)
+    if (written.get(name) === text) return
+    written.set(name, text)
     host.style.setProperty(name, text)
   }
 
@@ -96,8 +79,8 @@
     setVar('--logo-impact-scale', values.impact.scale)
     // 官方 ripple 从振幅层当前的缩放起扩（`ripple.ScaleTo(logoAmplitudeContainer.Scale)`，`OsuLogo.cs:326-328`）。
     const ripple = rippleFrameAt(beat.rippleBeat(), nowMs, motion.values(nowMs).amplitudeScale)
-    setRippleVar('--logo-ripple-alpha', ripple.alpha)
-    setRippleVar('--logo-ripple-scale', ripple.scale)
+    setVar('--logo-ripple-alpha', ripple.alpha)
+    setVar('--logo-ripple-scale', ripple.scale)
   }
 
   /** 官方 logo 贴图边长（本地单位）× 0.94 = 球径：一个 logo 本地单位的 px = 球径 / 432.4（`MenuLogo.svelte` 同一换算）。 */
