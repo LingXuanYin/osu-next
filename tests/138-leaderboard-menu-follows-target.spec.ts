@@ -79,3 +79,37 @@ test('滚得很远（卡片滚出视野）菜单也不收起：目标还在场�
   await page.waitForTimeout(600)
   await expect(menu, '卡还在场（只是滚出了视野），菜单跟着它，不收起').toBeVisible()
 })
+
+// 验收：元件级截图（DPR 2；1280×720、1920×1080、1024×768）。菜单开着、滚动前后各一张，截排行榜整条加菜单所在的区域。只在远端（`OW_ARTIFACT_DIR`）落盘。
+test.describe('菜单跟随截图（DPR 2）', () => {
+  test.use({ deviceScaleFactor: 2 })
+  for (const vp of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 1024, height: 768 },
+  ]) {
+    test(`${vp.width}x${vp.height}`, async ({ page }) => {
+      await page.setViewportSize(vp)
+      await openRankingWithScores(page, MANY)
+      await expect(page.getByTestId('score-row')).toHaveCount(14)
+      await settleLeaderboard(page)
+      await page.getByTestId('score-row').nth(1).click({ button: 'right' })
+      const menu = page.getByTestId('context-menu')
+      await expect(menu).toBeVisible()
+      await page.waitForTimeout(600)
+      const wedge = (await page.getByTestId('score-wedge').boundingBox())!
+      const x0 = Math.max(0, wedge.x - 20)
+      const y0 = Math.max(0, wedge.y - 10)
+      const clip = { x: x0, y: y0, width: Math.min(vp.width - x0, wedge.width + 40), height: Math.min(vp.height - y0, wedge.height + 20) }
+      if (ART) {
+        mkdirSync(ART, { recursive: true })
+        await page.screenshot({ path: join(ART, `menu-before-${vp.width}x${vp.height}.png`), clip })
+      }
+      await page.mouse.move(wedge.x + wedge.width / 2, wedge.y + wedge.height * 0.75)
+      await page.mouse.wheel(0, 150)
+      await page.waitForTimeout(800)
+      await expect(menu).toBeVisible()
+      if (ART) await page.screenshot({ path: join(ART, `menu-after-${vp.width}x${vp.height}.png`), clip })
+    })
+  }
+})
