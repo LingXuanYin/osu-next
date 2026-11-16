@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import type { TransitionConfig } from 'svelte/transition'
   import { writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
@@ -33,7 +34,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import Icon from '../shell/Icon.svelte'
   import { csToRadius } from '../difficulty/difficultyRanges.ts'
   import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
-  import { physicalKeyFromKeyboardEvent } from '../settings/inputEvents.ts'
+  import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
+  import { resultsBackHit } from './results/resultsBack.ts'
+  import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
+  /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
+  const RESULTS_EXIT_FADE_MS = 100
   import { pressedKeysOf } from './songSelectKeys.ts'
   import { getSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -113,9 +118,43 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       e.preventDefault()
       return
     }
+    // 121（C-01、F-07）：返回键（缺省 Esc）退出结算页（`resultsBack.ts`）。
+    if (resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)) {
+      e.preventDefault()
+      requestBack()
+      return
+    }
     if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return
     e.preventDefault()
     if (resultsReplayHotkeyFires(canWatchReplay, e.repeat)) onWatchReplay?.()
+  }
+
+  // 121（C-01）：侧键「后退」（缺省 back 槽里的 `mouseback`，官方 `ExtraMouseButton1`）与键盘走同一套匹配。捕获阶段挂，页面里的组件吞不掉。
+  function onWindowPointerdown(e: PointerEvent): void {
+    if (e.button !== 3 && e.button !== 4) return
+    const key = physicalKeyFromMouseButton(e.button)
+    if (!key || !screenHotkeysEnabled()) return
+    if (!resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), false)) return
+    e.preventDefault()
+    requestBack()
+  }
+
+  /** 121：退出只发生一次。结算页的退场淡出（100 ms）期间组件还挂着，窗口监听仍在，连按 Esc 不能把 `onBack` 调两次。 */
+  let leaving = false
+  function requestBack(): void {
+    if (leaving) return
+    leaving = true
+    onBack()
+  }
+
+  // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
+  // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
+  let skipExitTransition = false
+  function resultsExit(_node: HTMLElement): TransitionConfig {
+    return {
+      duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS,
+      css: (t) => `position: fixed; inset: 0; z-index: 25; opacity: ${t};`,
+    }
   }
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
@@ -303,7 +342,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         holdOverlayAlpha.set(s.overlayAlpha)
         audioManager.setHoldDim(s.volumeMultiplier)
       },
-      onFire: () => onQuickRetry?.(),
+      onFire: () => {
+        skipExitTransition = true // 官方热键重试 `skipExitTransition = true`（`ResultsScreen.cs:225`），退场不淡出
+        onQuickRetry?.()
+      },
     })
     const mountedAtMs = performance.now()
     if (rootEl) {
@@ -329,10 +371,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   })
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onblur={() => holdDriver?.releaseAll()} />
+<svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onpointerdowncapture={onWindowPointerdown} onblur={() => holdDriver?.releaseAll()} />
 
 <!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
-<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
+<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl} out:resultsExit>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -525,27 +567,34 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
        返回 = 旧式 `BackButton` 里的 `TwoLayerButton : OsuClickableContainer`（缺省样本集，`BackButton.cs:25`、`TwoLayerButton.cs:75`）；悬停加点击（`OsuClickableContainer.cs:31`）。
        回放不可用时按禁用态：悬停不播、点击播禁用样本。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar">
+    <!-- 121（C-08）：按钮照官方 `OsuAnimatedButton` 的结构：圆角 10 的内容层（底色、加色悬停层、文字）随按下缩放，反馈见 `results/osuAnimatedButton.ts`。
+         静息底色：回放 = `DownloadButton` 本地可用时的 Green（`DownloadButton.cs:68-70`），不可用时 `GrayButton` 的 Gray4 乘 Gray9（`OsuAnimatedButton.cs:96`）；
+         重试 = `RetryButton` 的 Green（`RetryButton.cs:44`）；返回在官方是全局页脚的返回钮（另一种元素），这里用 Gray4。 -->
     <button
       type="button"
-      class="bottom-button"
+      class="bottom-button bb-green"
       data-testid="results-replay"
       disabled={!canWatchReplay}
       title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
       use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
-      onclick={() => onWatchReplay?.()}>{t(ResultsStrings.replay)}</button
+      use:osuAnimatedButton
+      onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.replay)}</span></span></button
     >
     <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
     {#if onRetry !== undefined}
       <button
         type="button"
-        class="bottom-button"
+        class="bottom-button bb-green"
         data-testid="results-retry"
         title={t(ResultsStrings.retryTitle)}
         use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
-        onclick={() => onRetry()}>{t(ResultsStrings.retry)}</button
+        use:osuAnimatedButton
+        onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.retry)}</span></span></button
       >
     {/if}
-    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} onclick={onBack}>{t(ResultsStrings.back)}</button>
+    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} use:osuAnimatedButton onclick={requestBack}
+      ><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.back)}</span></span></button
+    >
   </footer>
 </main>
 
@@ -740,6 +789,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     text-align: center;
   }
 
+  /* 121（C-02）：定宽格放宽到 1.12ch（两侧各 0.06ch）。官方的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
+   * （数字见 `shell/fixedWidth.ts` 头注释），字距 −5 是从这个格里扣的。本仓的格是 `0` 的前进宽（1ch），照抄 −5 之后格比数字墨迹还窄：Poppins Light 的 `4` 墨迹 0.554em、
+   * 格只剩 0.533em，`3,` 的墨迹包围盒重叠 0.013em、`54` 只隔 0.009em（字体文件 hmtx / glyf 实算）。Poppins 的数字相对前进宽比 Torus 胖，照官方的 1.08 倍
+   * `3,` 仍只隔 0.012em，所以再多给 4%：1.12ch 下「203,354」相邻墨迹最小间隔 0.024em、数字之间约 0.12em。排除表里的 `,` `.` 仍是自然宽（`SpriteText.cs:34`）。 */
+  .total-score :global(.fw-cell) {
+    padding-inline: 0.06ch;
+  }
+
   /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。
    * 46h：统计网格（官方 `ExpandedPanelMiddleContent.cs:192-229`）是竖排的三行，行距 5（`:197`）。每一项的样式在 `results/StatisticDisplay.svelte`。 */
   .stat-grid {
@@ -877,22 +934,89 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background: #333;
   }
 
+  /* 121（C-08）：按钮本身只是命中区（透明、无边框）；看得见的是 `.bb-face`（官方 `OsuAnimatedButton.content`：圆角 10、黑 0.04 半径 5 的阴影，`:56-66`）。 */
   .bottom-button {
     flex: 0 1 calc(var(--u) * 300);
     min-width: 0;
     height: calc(var(--u) * 40);
-    padding: 0 calc(var(--u) * 16);
-    border-radius: calc(var(--u) * 6);
-    border: 1px solid var(--border-default);
+    padding: 0;
+    border: 0;
     background: transparent;
     color: inherit;
     /* 字号随 u（46c 视觉第 1 轮：原先没写，按钮落在 UA 的 13.33 px 不缩放，2560 宽下字比按钮小一半）。本仓是文字钮（官方是图标钮），取字阶 Caption1（14）的单位数，与工具栏的文字钮一致。 */
     font-size: calc(var(--u) * 14);
+    font-weight: var(--font-weight-semibold);
     cursor: pointer;
   }
 
+  /* 松开：1000 ms OutElastic 回到 1（`OsuAnimatedButton.cs:133`）；`linear()` 是官方公式按 40 段取样（`design/officialEasing.ts` 的 `outElastic`）。 */
+  .bb-face {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 0 calc(var(--u) * 16);
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: calc(var(--u) * 10);
+    box-shadow: 0 0 calc(var(--u) * 5) rgba(0, 0, 0, 0.04);
+    background: #444; /* `OsuColour.Gray4`（`GrayButton.cs:33`）：白字 9.74:1 */
+    color: #fff;
+    transition: transform 1000ms linear(0, 0.2718, 0.6464, 1, 1.25, 1.3641, 1.3535, 1.2574, 1.1249, 0.9999, 0.9115, 0.8711, 0.8749, 0.9088, 0.9556, 0.9998, 1.0311, 1.0453, 1.044, 1.032, 1.0154, 0.9997, 0.9887, 0.9836, 0.9841, 0.9883, 0.9942, 0.9997, 1.0036, 1.0053, 1.0052, 1.0036, 1.0016, 0.9996, 0.9982, 0.9976, 0.9976, 0.9981, 0.9988, 0.9995, 1);
+  }
+
+  /* Green：本仓的 `OsuColour.Green` 是 `--dialog-button-continue`（#759900，白字 3.33:1，够 28 号粗体）；这里的字是 14 号，再压暗到 80%（#5e7a00，白字 4.93:1，WCAG 1.4.3 小字 4.5:1）。 */
+  .bb-green .bb-face {
+    background: color-mix(in srgb, var(--dialog-button-continue) 80%, black);
+  }
+
+  /* 按下：2000 ms OutQuint 缩到 0.75（`OsuAnimatedButton.cs:125`）。只认鼠标主键（`pressed` 类由 `osuAnimatedButton.ts` 切）。 */
+  .bottom-button:global(.pressed) .bb-face {
+    transform: scale(0.75);
+    transition: transform 2000ms linear(0, 0.2262, 0.4095, 0.5563, 0.6723, 0.7627, 0.8319, 0.884, 0.9222, 0.9497, 0.9688, 0.9815, 0.9898, 0.9947, 0.9976, 0.999, 0.9997, 0.9999, 1, 1, 1);
+  }
+
+  /* 悬停层：白 0.1、加色混合（官方 `Blending = Additive`），500 ms OutQuint 淡入淡出（`:101-111`）。点击闪色由脚本的 Web Animations 叠在它上面。 */
+  .bb-hover {
+    position: absolute;
+    inset: 0;
+    background: rgb(255 255 255 / 0.1);
+    mix-blend-mode: plus-lighter;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 500ms linear(0, 0.2262, 0.4095, 0.5563, 0.6723, 0.7627, 0.8319, 0.884, 0.9222, 0.9497, 0.9688, 0.9815, 0.9898, 0.9947, 0.9976, 0.999, 0.9997, 0.9999, 1, 1, 1);
+  }
+
+  .bottom-button:hover .bb-hover {
+    opacity: 1;
+  }
+
+  .bb-label {
+    position: relative;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 不可用：内容乘 `Gray9`（`OsuAnimatedButton.cs:96`，0x99 / 0xff = 0.6），底色回到 Gray4（`DownloadButton` 不是本地可用时不是绿色）。 */
   .bottom-button:disabled {
-    opacity: 0.45;
     cursor: default;
+  }
+
+  .bottom-button:disabled .bb-face {
+    background: #444;
+    filter: brightness(0.6);
+  }
+
+  /* 焦点环画在看得见的内容层上（按钮本身是透明的命中区）。颜色与粗细同全局 `:focus-visible`（app.css）。 */
+  .bottom-button:focus-visible {
+    outline: none;
+  }
+
+  .bottom-button:focus-visible .bb-face {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 </style>

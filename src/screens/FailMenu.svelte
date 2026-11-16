@@ -29,7 +29,7 @@
     accuracyText: string
     /** 保存成绩钮的状态（`saveReplay.ts`）。 */
     saveState: SaveButtonState
-    onSelect: (index: number) => void
+    onSelect: (index: number | null) => void
     onActivate: (id: MenuButtonId) => void
     /** 点击保存成绩钮：未保存是保存，已保存是观看（动作由 `saveReplay.ts` 的 `saveButtonClickAction` 决定，`Gameplay.svelte` 执行）。 */
     onSave: () => void

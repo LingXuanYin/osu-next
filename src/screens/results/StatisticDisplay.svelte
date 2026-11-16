@@ -101,6 +101,12 @@
     color: var(--text-secondary);
   }
 
+  /* 121（C-02）：定宽格放宽到 1.12ch，理由与数据同 `Results.svelte` 的 `.total-score`（官方格宽约为数字前进宽的 1.08 倍，Poppins 数字更胖再多给 4%）。
+   * 照抄 −2 而格只有 1ch 时，「62.50%」里小数点两侧的墨迹只隔 0.014 / 0.017em、`0%` 重叠 0.061em，读起来像 6250%；1.12ch 下小数点两侧约 0.05em。 */
+  .stat-value :global(.fw-cell) {
+    padding-inline: 0.06ch;
+  }
+
   /* PERFECT（官方 `ComboStatistic.cs:59-68`）：数值右边 10，11、SemiBold，竖直渐变（颜色走令牌）。
    * impeccable `gradient-text` 提示在此保留：观感 parity 优先，官方就是渐变字（`ComboStatistic.cs:65` 的 `ColourInfo.GradientVertical`），票面明写「竖直渐变」。 */
   .stat-perfect {

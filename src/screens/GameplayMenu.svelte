@@ -13,7 +13,13 @@
   // 色块本身是 `::after`（伪元素装不下子元素，46j 的用例也在读它的计算样式），所以三角纹放在一个与它同几何的真元素 `.tri-block` 里，宽度规则一并镜像。
   //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
-  // 方向键、悬停改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）。
+  // 方向键、鼠标移动改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）；选中清空时焦点也离开按钮。
+  //
+  // 选中与悬停（121，C-05）照官方：按钮的 `OnHover` 不改选中（`GameplayMenuOverlay.cs:283-284`），`OnMouseMove` 才选中（`:286-290`），
+  // 鼠标离开该按钮时它取消选中（`DialogButton.cs:268-272` 的 `OnHoverLost` → `NotSelected`，容器随之 `Deselect`，`SelectionCycleFillFlowContainer.cs:78-84`）。
+  // 高亮只跟选中走，不跟 `:hover` 走（`DialogButton.cs:276-290` 的 `selectionChanged`），所以同一时刻只有一项亮。
+  //
+  // 焦点圈在对话框里（121，C-11）：本层声明了 `aria-modal`，Tab / Shift+Tab 在对话框内的可聚焦元素之间循环（WAI-ARIA APG 的 Dialog 模式；官方没有 Tab 焦点，没有对应物）。
   import { onMount, untrack, type Snippet } from 'svelte'
   import { fade } from 'svelte/transition'
   import { quadIn } from 'svelte/easing'
@@ -34,7 +40,8 @@
     retryCount: number
     songProgressPercent: number
     accuracyText: string
-    onSelect: (index: number) => void
+    /** 选中某一项；`null` = 取消选中（鼠标离开选中的那一项）。 */
+    onSelect: (index: number | null) => void
     onActivate: (id: MenuButtonId) => void
     /** 盖在遮罩上、贴着视口底部的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-56` 往基类里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
     footer?: Snippet
@@ -55,10 +62,42 @@
   const buttonEls: (HTMLButtonElement | undefined)[] = []
 
   $effect(() => {
-    if (selectedIndex === null) return
+    if (selectedIndex === null) {
+      // 取消选中时焦点离开菜单按钮，焦点环不再留在没被选中的那一项上（C-05）。焦点在别处（如失败层的保存钮）时不动。
+      const active = document.activeElement
+      if (active instanceof HTMLElement && buttonEls.includes(active as HTMLButtonElement)) active.blur()
+      return
+    }
     const el = buttonEls[selectedIndex]
     if (el && document.activeElement !== el) el.focus({ preventScroll: true })
   })
+
+  /** 鼠标离开某一项：它正被选中时取消选中（官方 `OnHoverLost`）；选中的是别的项（比如刚用键盘选的）时不动——官方 `State` 没变就不发 `StateChanged`。 */
+  function onButtonLeave(index: number): void {
+    if (selectedIndex === index) onSelect(null)
+  }
+
+  let rootEl: HTMLDivElement | undefined = $state()
+
+  /** C-11：Tab 在对话框里循环。淡出期间（`inert`）不拦。 */
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || !rootEl || rootEl.inert) return
+    const focusables = Array.from(rootEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(
+      (el) => el.getClientRects().length > 0,
+    )
+    if (focusables.length === 0) return
+    const first = focusables[0]!
+    const last = focusables[focusables.length - 1]!
+    const active = document.activeElement
+    const inside = active instanceof HTMLElement && rootEl.contains(active)
+    if (e.shiftKey && (!inside || active === first)) {
+      e.preventDefault()
+      last.focus({ preventScroll: true })
+    } else if (!e.shiftKey && (!inside || active === last)) {
+      e.preventDefault()
+      first.focus({ preventScroll: true })
+    }
+  }
 
   // 循环底噪（44 段 D，E8；规则与出处在 `gameplayMenuLoop.ts`）：菜单出现时开始循环，消失的淡出开始时收声，窗口焦点变化时按 1000 ms 渐变。
   // 本组件在淡出的 200 ms 里还挂着（`transition:fade|global`），所以消失用 `onoutrostart`，不用卸载；卸载只做兜底的立即停止。
@@ -96,7 +135,7 @@
   })
 </script>
 
-<svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} />
+<svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} onkeydown={onWindowKeydown} />
 <svelte:document onvisibilitychange={onWindowFocusChange} />
 
 <!-- 淡出期间的 inert（点不到、聚焦不到，读屏也跳过）由 Svelte 的过渡运行时设：`out()` 在淡出开始时设 `element.inert = true`，
@@ -105,6 +144,7 @@
      所以以 `rootTestId` 起头的 id 在页面上唯一。 -->
 <div
   class="game-menu"
+  bind:this={rootEl}
   data-testid={rootTestId}
   role="dialog"
   aria-modal="true"
@@ -129,7 +169,10 @@
           data-selected={selectedIndex === index ? 'true' : 'false'}
           onfocus={() => onSelect(index)}
           onmousedown={(event) => event.preventDefault()}
-          onmousemove={() => onSelect(index)}
+          onmousemove={() => {
+            if (selectedIndex !== index) onSelect(index)
+          }}
+          onmouseleave={() => onButtonLeave(index)}
           use:hoverClickSounds={{ set: 'button', tag: `gameplay-menu:${button.id}` }}
           onclick={() => onActivate(button.id)}
           ><span class="tri-block" aria-hidden="true"
@@ -288,22 +331,19 @@
     outline-offset: -2px;
   }
 
-  /* 悬停与键盘选中是同一个外观。官方 hover_duration = 300，OutQuint；离开用一半时长（DialogButton.cs:28、:283-291）。 */
-  .menu-button:hover::before,
+  /* 高亮只跟选中走（121，C-05：官方 `selectionChanged` 只看 `State`，`DialogButton.cs:276-290`；悬停本身不改选中，鼠标移动才选中）。
+     官方 hover_duration = 300，OutQuint；离开用一半时长（DialogButton.cs:28、:283-291）。 */
   .menu-button.selected::before {
     opacity: 1;
     transition-duration: 300ms;
   }
 
-  .menu-button:hover::after,
   .menu-button.selected::after,
-  .menu-button:hover .tri-block,
   .menu-button.selected .tri-block {
     width: 90%;
     transition-duration: 300ms;
   }
 
-  .menu-button:hover .label,
   .menu-button.selected .label {
     letter-spacing: calc(var(--s1) * 1.4); /* 官方 hoverSpacing = (1.4, 0)（DialogButton.cs:57、:283） */
     transition-duration: 300ms;
