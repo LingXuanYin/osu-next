@@ -1,6 +1,6 @@
 # 50k：无调用方 / 位置不当的残留代码清单
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement · **区域**：代码清理
 **来源**：（16e）loaderVisualAt().backgroundBrightness 与 backgroundBrightnessAt 已无调用方；（38h）App 托盘 toolbarHidden 的 intro 条件已不可能为真；39e 的 LegacySwellRemainingHits 无调用方；25e：InputCapture.onAction 只剩测试用；39l：applyImportedSkin 第一个参数只剩测试夹具用；20j 发现：光晕跨模式 import catch/catchGlow.ts；收尾批量开票 2026-11-13，leader roster
@@ -70,3 +70,11 @@ present。六项都仍在。
 - 2026-11-16 leader 再追加两项（都是 check / 注释层面的小事，不改行为）：
   - c-skin2 报回：`src/screens/Gameplay.svelte` 的 `__owComboColourAt` 测试钩子注释（a02f62be 上 :2336，现在行号已变，用 `git grep -n __owComboColourAt` 找）还引用渲染器的旧调用 `getComboColour(c.comboIndex)`；48g 之后渲染器经 `accentOf` 传两种序号。把注释改成现状，钩子本身不动。
   - c-ins8 报回：`npm run check` 的 svelte-check 常驻 1 条警告 `src/screens/SongSelect.svelte:7091:5`「With 'display: block', vertical-align should not be used」（行号可能已变）。删掉这条不生效的 `vertical-align`（先确认该元素确实是 `display: block`，删后渲染不变），让 check 输出里不再常驻警告。
+
+- 2026-11-16 leader 关票：并入集成分支 `1cbeb003`。brief 的五项都删了：过渡屏 `backgroundBrightness` / `BACKGROUND_FADE_MS` / `backgroundBrightnessAt` 及入场曲线上的同名方法、托盘的 intro 条件、`LegacySwellRemainingHits`、`InputCapture` 的 `onAction`、`applyImportedSkin` 的字节参数；只为它们存在的 14 条单测一并删除。两段 leader 追加也做完：`--surface-hover` 令牌，AudioManager / `__owComboColourAt` / PlayerLoader / backgroundVisuals 的注释，SongSelect 不生效的 `vertical-align`（svelte-check 常驻警告随之消失，0 错误 0 警告）。(6) 跨模式导入 catchGlow 按 brief 跳过。
+
+  实现方在 `a9b5fb52` 上 check 9441/9441（基线 9455 − 14）。leader 并入 `8a03abd5` 后重跑 check：9441/9441，svelte-check 0 错误 0 警告。远端 30 个 spec，A 156 过 1 红、B 195 全过；红的 `16d:257` 判为偶发（之后 8 次全绿），`16d:433` 是既有的红（87）。
+
+  选歌页删改前后像素对比：定住动画、UUID、节拍脉冲之后，差 2–4 px（最大通道差 1），低于两次基线运行之间的噪声；几何快照 254 个元素逐字段相同。impeccable 六个文件都是 `[]`。
+
+  实现方写不了 `.md`，报告由 leader 照返回全文入库：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-sweep.md`。旁支：`applyImportedSkin` 没有生产调用点、测试套件注释过时，开成 111；三角纹种子含导入 UUID，追加到 104。

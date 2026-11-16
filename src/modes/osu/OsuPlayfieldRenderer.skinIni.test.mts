@@ -78,7 +78,7 @@ async function setup(t: TestContext, mapText: string, options: { readonly skin?:
     delete g.getComputedStyle
   })
   if (options.skin) {
-    await applyImportedSkin(new Uint8Array(0), layerOf(options.skin), 'skin-ini-fixture')
+    await applyImportedSkin(layerOf(options.skin), 'skin-ini-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   const stage = new Container()

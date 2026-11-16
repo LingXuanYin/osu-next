@@ -284,12 +284,11 @@ test('attachInputCapture: 左键在 target 外按下并拖入，再在 target �
 
   const kinds: InputPress['kind'][] = []
   const actions: string[] = []
-  const handle = attachInputCapture(
-    fakeTarget,
-    fakeClock() as never,
-    (press) => kinds.push(press.kind),
-    (action) => actions.push(action),
-  )
+  const handle = attachInputCapture(fakeTarget, fakeClock() as never, (press) => {
+    kinds.push(press.kind)
+    // 点击动作的身份：'down' 只在单个动作命中时带 actionId（见 `emit`）。
+    if (press.kind === 'down' && press.actionId !== undefined) actions.push(press.actionId)
+  })
 
   // 拖入：左键仍按着（buttons=1），这一帧没有按键状态变化（button=-1）。
   fakeTarget.dispatchEvent(fakePointerEvent('pointermove', 1, 1, 5, 5, -1))
@@ -323,14 +322,12 @@ test('attachInputCapture: 只按 C（smoke）再松开，不产出任何事件',
   ;(globalThis as { window?: unknown }).window = fakeWindow
 
   const kinds: InputPress['kind'][] = []
-  const actions: string[] = []
-  const handle = attachInputCapture(fakeTarget, fakeClock() as never, (press) => kinds.push(press.kind), (action) => actions.push(action))
+  const handle = attachInputCapture(fakeTarget, fakeClock() as never, (press) => kinds.push(press.kind))
 
   fakeWindow.dispatchEvent(fakeEvent('keydown', { code: 'KeyC', repeat: false, timeStamp: 1 }))
   fakeWindow.dispatchEvent(fakeEvent('keyup', { code: 'KeyC', timeStamp: 2 }))
 
   assert.deepEqual(kinds, [], 'smoke 不是点击动作，不应该产出任何 down/move/up')
-  assert.deepEqual(actions, [], 'onAction 只在 CLICK_ACTIONS 命中时调用，smoke 不该触发它')
 
   handle.detach()
 })
@@ -359,7 +356,6 @@ test('attachInputCapture: onActionRelease 在单个动作松开时立即调用�
     fakeTarget,
     fakeClock() as never,
     (press) => kinds.push(press.kind),
-    undefined,
     (actionId, timeMs) => {
       assert.equal(typeof timeMs, 'number')
       assert.ok(Number.isFinite(timeMs), 'onActionRelease 的 timeMs 必须是有限数（经过与 emit() 同一套 correctedTrackTimeMs 换算）')
@@ -420,7 +416,6 @@ test('attachInputCapture: 同一次松开触发的合并 up 与 onActionRelease 
     (press) => {
       if (press.kind === 'up') upTimeMs = press.timeMs
     },
-    undefined,
     (actionId, timeMs) => {
       if (actionId === 'leftButton') actionReleaseTimeMs = timeMs
     },

@@ -562,7 +562,13 @@ test('用例 11（对照 / 回退守卫）：加载期（主音轨解码被拖�
   const stage = await stageBox(page)
   const samples: Array<{ t: number; state: string | null; rgb: [number, number, number] }> = []
   const t0 = Date.now()
-  for (let i = 0; i < 8; i++) {
+  // 47d：采样窗口限时（原来只限 8 个）。过渡屏放行（背景回白、dim 往 0.7 走）之后读到的是过渡中的值；放行时刻随环境和读像素的快慢变：
+  // 本机 --gpu 没设窗口的运行里末样本最晚 t = 7.8 s 仍是 96（采样间隔拉长到 1 s 的变体）；远端 3b31d690 整份里第 7 个样本 t = 7.5 s 是 96、
+  // 第 8 个 t = 8.2 s 读到 50（当时每次读约 1 s）；本机 --gpu 整份里还红过 1 次读到 38。8 个样本 × (250 ms + 每次读像素的耗时)
+  // 读得慢时第 8 个样本就可能落在放行之后。窗口卡在 4 s 内起采，离已见过的最早放行至少隔 3 s；样本数下限（≥ 4）、非纯黑、末样本 96 ± 6 的断言原样保留，
+  // 读得太慢（采不满 4 个）会在下面的样本数断言上红，不会静默放过。
+  const LOADING_SAMPLING_WINDOW_MS = 4000
+  for (let i = 0; i < 8 && Date.now() - t0 < LOADING_SAMPLING_WINDOW_MS; i++) {
     const state = await page.getByTestId('gameplay').getAttribute('data-play-state')
     const rgb = await probeRgb(page, stage.x + stage.width * 0.08, stage.y + stage.height * 0.5, 10)
     samples.push({ t: Date.now() - t0, state, rgb })
@@ -587,7 +593,7 @@ test('用例 11（对照 / 回退守卫）：加载期（主音轨解码被拖�
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 20000 })
   await waitTrackTime(page, 1500)
   const playing = await probeRgb(page, stage.x + stage.width * 0.08, stage.y + stage.height * 0.5, 10)
-  for (const c of playing) expectNear(c, 120 * G, 4, '起播后（dim 0.7）')
+  for (const c of playing) expectNear(c, 120 * G, 4, `起播后（dim 0.7，三通道读数 ${playing.map((v) => v.toFixed(1)).join(',')}）`)
 })
 
 test('用例 11b（取消路径）：加载中途离开——场景在卸载那一刻同步销毁，晚到的解码结果不留泄漏、不报错', async ({ page }) => {

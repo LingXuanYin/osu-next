@@ -63,7 +63,7 @@ async function rigWith(t: TestContext, files: Record<string, Uint8Array> | undef
     delete g.getComputedStyle
   })
   if (files) {
-    await applyImportedSkin(new Uint8Array(0), new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null }), '48r-fixture')
+    await applyImportedSkin(new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null }), '48r-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   const rig = { wall: 10_000 } as Rig

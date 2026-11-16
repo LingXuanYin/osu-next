@@ -82,7 +82,8 @@ const GLOBAL_TIMERS: AudioTimers = {
 
 /**
  * duck 的低通摘除轮询（`MusicDuck.detachSettled` 的调用方，见 musicDuck.ts 头注释）。
- * 过渡走完、低通直通之后就摘掉，轮询随之收掉；摘掉之前每 50 ms 查一次（与载入屏的收尾计时器同一间隔）。
+ * 过渡走完、低通直通之后由 `detachSettled` 把截止停回恒等值（低通本身一直接在链上，「摘除」只改截止），轮询随之收掉；
+ * 在那之前每 50 ms 查一次（与载入屏的收尾计时器同一间隔）。
  */
 const DUCK_DETACH_POLL_MS = 50
 
@@ -90,7 +91,7 @@ const DUCK_DETACH_POLL_MS = 50
 const NO_DUCK: DuckHandle = { dispose: () => {} }
 
 interface DuckWindow {
-  /** 只读测试钩子：duck 的实际音量（出口增益）、截止频率（低通节点）、低通是否接在链上，以及读的那一刻的 `ctxSec`（`AudioContext.currentTime`，秒）。duck 还没挂上时没有这个钩子。 */
+  /** 只读测试钩子：duck 的实际音量（出口增益）、截止频率（低通节点）、低通是否在生效（`isLowpassAttached`），以及读的那一刻的 `ctxSec`（`AudioContext.currentTime`，秒）。duck 还没挂上时没有这个钩子。 */
   __owMusicDuckState?: () => { volume: number; cutoffHz: number; lowpassAttached: boolean; ctxSec: number }
 }
 
@@ -109,7 +110,7 @@ export class AudioManager {
   #musicBusOut: GainNode | null = null
   /** 音乐总线上的 duck：首次 `duckMusic` / `duckMusicMomentarily` 时才创建并挂上（见 `#ensureDuck`）。 */
   #duck: MusicDuck | null = null
-  /** duck 低通摘除的轮询句柄：只在有低通接在链上时存在，直通摘掉后自己收掉（见 `#armDuckPoll`）。 */
+  /** duck 低通摘除的轮询句柄：只在低通还在生效时存在，直通之后自己收掉（见 `#armDuckPoll`）。 */
   #duckPoll: unknown = null
   /** 按住确认的音量压低节点（`masterGain → holdDim → destination`）：首次压低时才建（见 `setHoldDim`）。 */
   #holdDim: GainNode | null = null
@@ -330,7 +331,7 @@ export class AudioManager {
   }
 
   /**
-   * 轮询 `detachSettled`：低通接在链上时每 50 ms 调一次，直通之后摘掉并收掉轮询。已经在轮询就什么都不做。
+   * 轮询 `detachSettled`：低通还在生效（`isLowpassAttached`）时每 50 ms 调一次，直通之后停回恒等值并收掉轮询。已经在轮询就什么都不做。
    * 只在 duck 被用到时才会有轮询，没有 duck 的时候没有任何计时器。
    */
   #armDuckPoll(duck: MusicDuck): void {

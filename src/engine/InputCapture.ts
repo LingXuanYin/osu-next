@@ -221,25 +221,18 @@ export class PointerButtonsTracker {
  * 路径上插入 Promise/setTimeout（全站既有不变量）。返回的 `detach()` 摘除全部监听，供
  * `Gameplay.svelte` 卸载时调用，不留下悬挂的全局事件监听器。
  *
- * `onAction`（可选）在一次按下**确实**命中 `leftButton`/`rightButton` 时额外调用一次，
- * 传入命中的动作 id——供按键计数器（`KeyCounterStore`）消费；调用方只应在当前谱面是 osu! 时接这个
- * 回调（其余模式的按键计数走各自的 `attachModeSpecificInput` 通道，避免同一次物理按键被两条通道
- * 重复计数——见 `Gameplay.svelte` 接线处的注释）。**25e 起 `Gameplay.svelte` 不再接它**：按键计数改由 ruleset 的输入通知喂
- * （真实输入与回放同一入口，`handleRulesetInput`）；这个回调只剩 `InputCapture.test.mts` 在用。
- *
- * `onActionRelease`（可选，24e 号票，同 `onAction` 先例）：某个 *click* 动作（`leftButton`/
+ * `onActionRelease`（可选，24e 号票）：某个 *click* 动作（`leftButton`/
  * `rightButton`）单独松开时调用一次，传入这个动作的 id 与时间戳——供滑条头"打头键"规则
  * （`OsuRuleset` 的按键分别记区间）消费，是与 `emit('up', ...)` **并行**的独立信号，不是替代：
  * 后者只在 `activeClickActions` 清空（全部松开）时发一次，语义不变；这个回调在**每一次**单个
  * 点击动作退出激活时都调用一次（哪怕还有别的点击动作仍按着）——`releasedClickActions` 本来就是
  * 精确的"这次松开事件让哪些动作退出激活"集合，见下方 `handleRelease`。调用方只应在当前谱面是
- * osu! 时接这个回调（同 `onAction`）。
+ * osu! 时接这个回调。
  */
 export function attachInputCapture(
   target: HTMLElement,
   clock: AudioClock,
   onPress: (press: InputPress) => void,
-  onAction?: (actionId: string) => void,
   onActionRelease?: (actionId: string, timeMs: number) => void,
 ): InputCaptureHandle {
   let lastCanvasX = 0
@@ -293,7 +286,6 @@ export function attachInputCapture(
     // 互不相交），`clickHits.length === 1` 时把它带上；理论上的多命中不携带身份，交由调用方按
     // 无门禁处理（与此前行为一致，不倒退）。
     emit('down', timeStampMs, clickHits.length === 1 ? clickHits[0] : undefined)
-    for (const action of clickHits) onAction?.(action)
   }
 
   function handleRelease(key: PhysicalKey | null, timeStampMs: number): void {

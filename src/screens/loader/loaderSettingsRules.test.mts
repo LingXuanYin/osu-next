@@ -2,7 +2,6 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { backgroundBrightnessAt } from './loaderTimeline.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import {
   LOADER_SETTINGS_GROUPS,
@@ -180,14 +179,3 @@ test('亮度：目标一变就从当前值起 200 ms 线性走到新目标；目
   assert.equal(brightnessAt(half, 250), 1)
 })
 
-test('亮度：没有悬停时，跟随目标得到的曲线与 `loaderTimeline` 的进场压下、放行回升逐点相同', () => {
-  const releaseAt = 500
-  const entered = retargetBrightness(initialBrightness(), 0.8, 0)
-  const released = retargetBrightness(entered, 1, releaseAt)
-  for (const t of [0, 50, 100, 199, 200, 300, 499, 500, 550, 600, 699, 700, 900]) {
-    const f = t < releaseAt ? entered : released
-    assert.ok(Math.abs(brightnessAt(f, t) - backgroundBrightnessAt(t, releaseAt)) < 1e-12, `t=${t}`)
-  }
-  // 进场 100 ms 时放行（压到一半）：从 0.9 起回升，不是从 0.8。
-  assert.ok(Math.abs(brightnessAt(retargetBrightness(entered, 1, 100), 200) - backgroundBrightnessAt(200, 100)) < 1e-12)
-})

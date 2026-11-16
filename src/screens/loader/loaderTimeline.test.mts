@@ -11,7 +11,6 @@ import {
   FOOTER_POP_OUT_MS,
   FOOTER_POP_OUT_UNITS,
   STAR_PILL_FADE_IN_MS,
-  backgroundBrightnessAt,
   contentInDelayMs,
   footerPopOutAt,
   loaderVisualAt,
@@ -46,7 +45,7 @@ test('U5 缓动曲线：OutQuint、Out、None、InOutQuart 各给出正确的值
 
 // ---- 进场（t 从 0 起算，没有放行） ----
 
-test('U5 进场 t=0：内容缩放 0.7、alpha 0；元数据、卡片、侧栏都在屏外或透明；背景亮度 1；logo 透明', () => {
+test('U5 进场 t=0：内容缩放 0.7、alpha 0；元数据、卡片、侧栏都在屏外或透明；logo 透明', () => {
   const v = loaderVisualAt(0)
   near(v.contentScale, 0.7)
   near(v.contentAlpha, 0)
@@ -57,7 +56,6 @@ test('U5 进场 t=0：内容缩放 0.7、alpha 0；元数据、卡片、侧栏�
   near(v.sideAlpha, 0)
   near(v.logoScale, 0.15)
   near(v.logoAlpha, 0)
-  near(v.backgroundBrightness, 1)
   assert.equal(v.exited, false)
 })
 
@@ -109,14 +107,6 @@ test('U5 logo：350 ms 线性淡入，缩放恒为 0.15', () => {
   assert.equal(loaderVisualAt(2000).logoScale, 0.15)
 })
 
-test('U5 背景压暗：进场后 200 ms 内线性从 1 到 0.8，之后保持 0.8（加载页上不回升）', () => {
-  near(backgroundBrightnessAt(0, null), 1)
-  near(backgroundBrightnessAt(100, null), 0.9)
-  near(backgroundBrightnessAt(200, null), 0.8)
-  near(backgroundBrightnessAt(1000, null), 0.8)
-  near(loaderVisualAt(100).backgroundBrightness, 0.9)
-})
-
 // ---- 退场：放行（或 Esc）在 1800 ms，此时进场已经完成 ----
 
 test('U5 退场起点（1800）：所有量与进场末值一致，尚未 exited', () => {
@@ -129,7 +119,6 @@ test('U5 退场起点（1800）：所有量与进场末值一致，尚未 exited
   near(v.sideOffset, 0)
   near(v.sideAlpha, 1)
   near(v.logoAlpha, 1)
-  near(v.backgroundBrightness, 0.8)
   assert.equal(v.exited, false)
 })
 
@@ -180,13 +169,6 @@ test('U5 退场：元数据自身 alpha 不随退场改变（它的过渡独立�
   assert.equal(loaderVisualAt(2100, { releaseAtMs: 1800 }).metadataAlpha, 1)
 })
 
-test('U5 退场：背景在放行那一刻从 0.8 回到 1，200 ms 线性（放行后 +100 ms 为 0.9）', () => {
-  near(backgroundBrightnessAt(1800, 1800), 0.8)
-  near(backgroundBrightnessAt(1900, 1800), 0.9)
-  near(backgroundBrightnessAt(2000, 1800), 1)
-  near(loaderVisualAt(1900, { releaseAtMs: 1800 }).backgroundBrightness, 0.9)
-})
-
 // ---- 进场途中放行：退场从那一刻的值起步（票面要求的 releaseAtMs = 300 用例） ----
 
 test('U5 进场途中放行（releaseAtMs=300）：退场从放行那一刻的缩放与 alpha 起步，不是从 1 起步', () => {
@@ -222,17 +204,6 @@ test('U5 进场途中放行（releaseAtMs=300）：元数据仍按自己的时�
   near(loaderVisualAt(750, { releaseAtMs: 300 }).metadataAlpha, 0.96875)
 })
 
-test('U5 进场途中放行（releaseAtMs=300）：背景亮度从放行那一刻的值回升（放行时已经压到 0.8）', () => {
-  // 进场只用 200 ms 把背景压到 0.8，所以放行在 300 ms 时亮度已经是 0.8，之后 200 ms 线性回到 1。
-  near(backgroundBrightnessAt(300, 300), 0.8)
-  near(backgroundBrightnessAt(400, 300), 0.9)
-  near(backgroundBrightnessAt(500, 300), 1)
-  // 放行比压暗还早（100 ms）：从 0.9 起回升，而不是从 0.8 起。
-  near(backgroundBrightnessAt(100, 100), 0.9)
-  near(backgroundBrightnessAt(200, 100), 0.95)
-  near(backgroundBrightnessAt(300, 100), 1)
-})
-
 // ---- 边界：不崩，返回端点 ----
 
 test('U5 负的 t：按进场起点处理，不抛异常', () => {
@@ -240,7 +211,6 @@ test('U5 负的 t：按进场起点处理，不抛异常', () => {
   near(v.contentScale, 0.7)
   near(v.contentAlpha, 0)
   near(v.cardOffset, -1)
-  near(v.backgroundBrightness, 1)
   assert.equal(v.exited, false)
   assert.equal(loaderVisualAt(-5, { releaseAtMs: -10 }).exited, false)
 })
@@ -278,11 +248,10 @@ test('U5 普通重开：内容照常 500 ms 淡入、650 ms 缩放（:614-618）
   near(done.cardOffset, 0)
 })
 
-test('U5 普通重开：logo 线性 350 ms 淡入（LogoArriving 的 FadeIn(350)，:470），背景亮度与首次进场相同', () => {
+test('U5 普通重开：logo 线性 350 ms 淡入（LogoArriving 的 FadeIn(350)，:470）', () => {
   near(loaderVisualAt(0, { restarted: true }).logoAlpha, 0)
   near(loaderVisualAt(175, { restarted: true }).logoAlpha, 0.5)
   near(loaderVisualAt(350, { restarted: true }).logoAlpha, 1)
-  near(loaderVisualAt(100, { restarted: true }).backgroundBrightness, loaderVisualAt(100).backgroundBrightness)
 })
 
 test('U5 快速重开：内容 500 ms 之前不可见，之后 500 ms OutQuint 淡入，缩放一直是 1（:604-607）', () => {
@@ -306,11 +275,10 @@ test('U5 快速重开：元数据已显示，侧栏与提示卡不淡入（:586-
   }
 })
 
-test('U5 快速重开：logo 等 500 ms 再线性淡入 350 ms（LogoArriving 的 Delay(500).FadeIn(350)，:464-468）；背景不压暗（:516、:525）', () => {
+test('U5 快速重开：logo 等 500 ms 再线性淡入 350 ms（LogoArriving 的 Delay(500).FadeIn(350)，:464-468）', () => {
   near(loaderVisualAt(499, { restarted: true, quickRestart: true }).logoAlpha, 0)
   near(loaderVisualAt(675, { restarted: true, quickRestart: true }).logoAlpha, 0.5)
   near(loaderVisualAt(850, { restarted: true, quickRestart: true }).logoAlpha, 1)
-  for (const t of [0, 100, 400, 2000]) near(loaderVisualAt(t, { restarted: true, quickRestart: true }).backgroundBrightness, 1, `brightness@${t}`)
 })
 
 test('U5 快速重开中途放行：内容从那一刻的 alpha 起退，缩放从 1 起退，卡片仍在屏外', () => {

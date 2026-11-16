@@ -38,13 +38,28 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
-import { buildSolidColorPng, decodePng } from './helpers/pngTools'
-import { expectNear, probeRgb, sbToPage, stageBox, storyboardState } from './helpers/framebuffer36c'
+import { buildSolidColorPng } from './helpers/pngTools'
+import { backdropState, describeStoryboardFrame, expectNear, probeRgb, sbToPage, stageBox, storyboardState, waitStoryboardFrame } from './helpers/framebuffer36c'
 import { hideHudForPixels } from './helpers/pauseMenu'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+
+// 50h：本文件读合成后的游玩画布像素（探针精灵的中心点 3×3 / 8×8）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
+// （`OsuScreenStack.cs:66-67`、`Player.cs:69`），6×6 的探针精灵会被挪出读取窗。开机即关视差：背景根节点的变换是单位阵（理由见 `parallaxOffAtBoot`）。
+test.use({ storageState: parallaxOffAtBoot })
 
 /** 默认 DimLevel 0.7 → 根 tint 0x4d（= 77/255），像素读数的乘数。 */
 const G = 77 / 255
 const CIRCLE = { x: 256, y: 192, timeMs: 300 }
+/** 75：OD0 的 meh 窗 = floor(200) − 0.5（`OsuHitWindows.cs:14`、`:43`）。圈超出它就被自动判 miss（`DrawableHitCircle.cs:137`）。 */
+const OD0_MEH_WINDOW_MS = 199.5
+/** 75：圈被判 miss、计分完成、dim 离开 0.7 的谱面时刻（≈ 499.5）。dim 恰为 0.7 的平台在它之前结束。 */
+const PLATEAU_END_MS = CIRCLE.timeMs + OD0_MEH_WINDOW_MS
+/** 47d：「Overlay / 空白处」那份探针夹具（`buildStackingProbeOsz`）里唯一的圈的时刻；它被自动判 miss 的时刻（dim 平台的尾）= 圈时刻 + OD0 的 meh 窗。 */
+const STACKING_PROBE_HIT_MS = 1500
+const STACKING_PLATEAU_END_MS = STACKING_PROBE_HIT_MS + OD0_MEH_WINDOW_MS
+/** 75：探针精灵（`sb-probe.png`）F 命令的起止（见 `buildStoryboardOsz`）：在场精灵 = 3 只在 [0, 800)，= 4 只在 [800, 1600)。 */
+const PROBE_FADE_IN_MS = 800
+const PROBE_FADE_OUT_MS = 1600
 /** 故事板尾声（Foreground/Fail/Pass 三个精灵共用的 F 命令结束时间）——比 hit circle 晚得多，
  *  专门覆盖"通关后仍要等故事板放完"这条延迟路径。也是 `storyboard.latestEventTime` 的值。 */
 const STORYBOARD_LATEST_EVENT_MS = 3500
@@ -142,7 +157,7 @@ Sample,500,Foreground,"sb-hit.wav",80
  *  `AR9`/`OD0` 给足判定窗口,`hitTime=1500` 让 spawn(约 900ms)到自动 miss 之间有约 1 秒的可截图
  *  窗口,测试里显式等到 `trackTimeMs>=1300` 再截图,不依赖 Playwright 调用本身的随机耗时。 */
 function buildStackingProbeOsz(): Buffer {
-  const hitTime = 1500
+  const hitTime = STACKING_PROBE_HIT_MS
   const osuText = `osu file format v14
 
 [General]
@@ -296,34 +311,41 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   // 36c：故事板（含 Overlay 层）不再是 DOM 节点，而是 `GameplayScene` 里两个 `StoryboardStage` 的 Pixi 精灵，与背景、玩法画进同一个
   // 不透明帧缓冲。结构读 `__owStoryboardState`（`{ underlay, overlay }`，只列**可见层**里的在场精灵），像素读 `page.screenshot()`。
   // 故事板的 F 命令从 t=0 起就是 alpha=1。起播是 −1700（16c：`min(0, 300 − max(2000, 600), 故事板最早事件 0)`；旧 −300），trackTimeMs 要走过
-  // 1700 ms 才到 0，精灵到 0 才在场——下面的 poll 因此最多多等 1700 ms（在它自己的 5000 ms 超时之内）；这里的 `early` 读的是起播后头一刻，只看两层的可见性，不看精灵数。
+  // 1700 ms 才到 0，精灵到 0 才在场；这里的 `early` 读的是起播后头一刻，只看两层的可见性，不看精灵数。
   const early = await storyboardState(page)
   expect(early, '缺少 __owStoryboardState 钩子（36c）').not.toBeNull()
   expect(early!.underlay?.visible, 'underlay（Background / Fail / Pass / Foreground 层）可见').toBe(true)
   expect(early!.overlay?.visible, 'overlay（Overlay 层）可见').toBe(true)
-  // fg + pass（underlay，Fail 层在满血时整层隐藏、不列出）+ overlay（overlay）——探针精灵（sb-probe.png）的 F 命令要到 800ms 才开始淡入，
-  // 此刻（起播后头一刻，trackTime 约 −1700）还不在场（alpha=0 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）。
-  const listed = (s: Awaited<ReturnType<typeof storyboardState>>) => [...(s?.underlay?.sprites ?? []), ...(s?.overlay?.sprites ?? [])]
-  await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 5000, message: '起播后在场精灵应为 fg + pass + overlay' }).toBe(3)
-  const earlyPaths = listed(await storyboardState(page)).map((s) => s.path).sort()
-  expect(earlyPaths).toEqual(['sb-fg.png', 'sb-overlay.png', 'sb-pass.png'])
 
+  // 75：下面三处读数（dim 平台、在场 = 3、在场 = 4）都只在一段谱面时刻里成立，用 `waitStoryboardFrame` 在页面里逐帧取样、窗口内读到为止，
+  // 窗口上沿一过就带着那一帧的读数失败（谱面时刻、两层 dim 与 tint、在场路径）。此前用 Node 侧的 `expect.poll`（退避间隔最长 1000 ms），
+  // 前一个 poll 通过的时刻是窗口里的随机一点，后面的 poll 常从窗口之后才开始：dim 读不到 0.7，跑满超时，到那时游玩屏已进结算，钩子返回 null，报 NaN。
+  // 所以三处按窗口先后排，并且排在 `__owStoryboardSampleTriggerCount` / `ConnectCount` 那两处「等了才返回、耗时不定」的步骤前面。
+  //
   // 02f（DEBTS D96）→ 36c → 37b：dim 的终态由「产品相位」与间奏信号共同决定。
   //   - 起播（−1700）切到 `playing` 后，两个 stage 的 dim 走 800 ms OutQuint 到默认 0.7，根容器 tint = `Gray(1−0.7)` = 0x4d4d4d（Pixi 在顶点色里逐级相乘，包括加法精灵）。
   //     开场之前算间奏的判据是 `time < GameplayStartTime`（官方 `BreakTracker.cs:66`；`GameplayStartTime` = 首个物件 − max(2000, preempt) = 300 − 2000 = −1700，
-  //     `DrawableOsuRuleset.cs:87`），起播时刻本身（−1700）不算，所以 0.7 在起播 800 ms 之后就位。
-  //   - 这张谱面只有一个圈（300 ms）。它被判 miss 后计分即完成，官方 `scoreProcessor.HasCompleted` 让 `IsBreakTime` 为真（`BreakTracker.cs:66`），
-  //     故事板与背景的有效压暗 = 0.7 − 0.3 = 0.4（`UserDimContainer.cs:56-58`，`Player.cs:1144`）。所以 0.7 只在「起播后 800 ms ～ 圈被判 miss」这段平台上：
-  //     先在这里（精灵刚在场、谱面时刻约 0）读 0.7；圈被判 miss 之后的读数（下面像素那一段）按 0.4。
-  await expect
-    .poll(async () => {
-      const s = await storyboardState(page)
-      return [s?.underlay?.dim ?? Number.NaN, s?.overlay?.dim ?? Number.NaN]
-    }, { message: `两个 stage 的 dim 应过渡到平台值 ${DEFAULT_DIM_LEVEL}（02f，DEBTS D96）` })
-    .toEqual([DEFAULT_DIM_LEVEL, DEFAULT_DIM_LEVEL])
-  const plateau = await storyboardState(page)
-  expect(plateau!.underlay!.tint, 'underlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
-  expect(plateau!.overlay!.tint, 'overlay 根 tint = Gray(1−0.7)').toBe(0x4d4d4d)
+  //     `DrawableOsuRuleset.cs:87`），起播时刻本身（−1700）不算，所以 0.7 在起播 800 ms 之后（谱面时刻约 −900）就位。
+  //   - 这张谱面只有一个圈（300 ms，OD0）。它超出 meh 窗（`OsuHitWindows.cs:14`、`:43`：OD0 时 floor(200) − 0.5 = 199.5）后被自动判 miss（`DrawableHitCircle.cs:137`），
+  //     约在谱面时刻 500。计分完成，官方 `scoreProcessor.HasCompleted` 让 `IsBreakTime` 为真（`BreakTracker.cs:66`），故事板与背景的有效压暗 = 0.7 − 0.3 = 0.4
+  //     （`UserDimContainer.cs:56-58`，`Player.cs:1144`）。所以 dim 恰为 0.7 只在「起播后 800 ms（约 −900）～ 圈被判 miss（约 500）」这段约 1.4 s 的平台上，读数必须在平台内逐帧取；
+  //     圈被判 miss 之后的读数（下面像素那一段）按 0.4。
+  const plateau = await waitStoryboardFrame(page, { dim: DEFAULT_DIM_LEVEL, untilMs: PLATEAU_END_MS })
+  expect(plateau.hit, describeStoryboardFrame(plateau, `两个 stage 的 dim 应在平台内读到 ${DEFAULT_DIM_LEVEL}（02f，DEBTS D96；平台 = 起播后 800 ms 至谱面时刻 ${PLATEAU_END_MS}）`)).toBe(true)
+  // tint 取命中那一帧的，与 dim 同帧。
+  expect(plateau.tint[0], describeStoryboardFrame(plateau, 'underlay 根 tint = Gray(1−0.7)')).toBe(0x4d4d4d)
+  expect(plateau.tint[1], describeStoryboardFrame(plateau, 'overlay 根 tint = Gray(1−0.7)')).toBe(0x4d4d4d)
+
+  // fg + pass（underlay，Fail 层在满血时整层隐藏、不列出）+ overlay（overlay）——探针精灵（sb-probe.png）的 F 命令要到 800ms 才开始淡入，
+  // 所以只在谱面时刻 [0, 800) 里是 3 个（alpha=0 时 `isSpriteAlive` 为假，见 `evaluate.ts` 的 `spriteLifetimeStart`）；路径取命中那一帧的。
+  const three = await waitStoryboardFrame(page, { spriteCount: 3, untilMs: PROBE_FADE_IN_MS })
+  expect(three.hit, describeStoryboardFrame(three, '起播后在场精灵应为 fg + pass + overlay（窗口 [0, 800)）')).toBe(true)
+  expect(three.paths, describeStoryboardFrame(three, '在场精灵路径')).toEqual(['sb-fg.png', 'sb-overlay.png', 'sb-pass.png'])
+
+  // 核实方证伪 #4：探针精灵的 F 命令在 [800,1600) 区间才 alive——这个跳变直接依赖 `trackTimeMs`
+  // 真的在流逝；接线拔掉、`trackTimeMs` 被冻结在 0 时，在场精灵数会永远停在 3（窗口上沿一过就带着读数失败）。
+  const four = await waitStoryboardFrame(page, { spriteCount: 4, untilMs: PROBE_FADE_OUT_MS })
+  expect(four.hit, describeStoryboardFrame(four, '探针精灵淡入后应在场（4 个，窗口 [800, 1600)）')).toBe(true)
 
   // 核实方证伪 #1：`.osb` 的 `Sample,500,...` 事件此前零断言碰过——等真实入口越过事件时刻之后，
   // 断言它真的送进了 `StoryboardSamplePlayer.trigger()`（`window.__owStoryboardSampleTriggerCount`，
@@ -349,12 +371,10 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   )
   expect(connectCount, '故事板采样应真的解码成功并接上效果总线,不只是 trigger() 被调用过').toBeGreaterThanOrEqual(1)
 
-  // 核实方证伪 #4：探针精灵的 F 命令在 [800,1600) 区间才 alive——这个跳变直接依赖 `trackTimeMs`
-  // 真的在流逝；接线拔掉、`trackTimeMs` 被冻结在 0 时，在场精灵数会永远停在 3。
+  // 像素读数放在 trackTime ≥ 1200 之后（见下）：命中圈会盖住 Foreground 精灵到它被判 miss 并淡出。这一步原先排在「在场 = 4」之前，现在「在场 = 4」已在上面逐帧读过。
   await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1200, {
     timeout: 5000,
   })
-  await expect.poll(async () => listed(await storyboardState(page)).length, { timeout: 3000, message: '探针精灵淡入后应在场（4 个）' }).toBe(4)
 
   // 圈（300 ms）被判 miss 之后计分完成 → 间奏 → 有效压暗 0.7 − 0.3 = 0.4（见上），两个 stage 的 dim 走 800 ms OutQuint 到 0.4，根 tint = Gray(0.6) = 0x999999。
   // 先 poll 到终态再读像素，不依赖「≥1200 ms 一定比过渡宽」这种旁证。结算页要等故事板结束（3500 ms）之后，读数窗口足够。
@@ -377,9 +397,12 @@ test('导入带故事板的谱面并开始游玩：故事板精灵真的画进�
   const stage = await stageBox(page)
   const fgAt = sbToPage(stage, 256, 192)
   const ovAt = sbToPage(stage, 320, 240)
+  const GC = 1 - COMPLETED_DIM
+  // 75 / 47d：远端偶发 Overlay 青精灵的中心点读成 (153,0,0)（Foreground 红精灵压暗后的颜色）。`probeRgb` 的 GL 读回印证抓到过一次：截图读 (153,0,0)，
+  // 同一刻读回 (0,153,153)，重拍一次就对了（远端 36b 这条 ×30 里 1 次，证据 `75-diag-pixel-glitch-remote.txt` 与 47d 一节）——所以那个偏色读数同属截图通路，
+  // 由 `probeRgb` 的重拍处理，这里直接读、直接断言，容差不动。
   const [fr, fg, fb] = await probeRgb(page, fgAt.x, fgAt.y, 3)
   const [or, og, ob] = await probeRgb(page, ovAt.x, ovAt.y, 8)
-  const GC = 1 - COMPLETED_DIM
   expectNear(fr, 255 * GC, 6, 'Foreground 红精灵 R（计分完成后压暗到 ≈153）')
   expectNear(fg, 0, 6, 'Foreground 红精灵 G')
   expectNear(fb, 0, 6, 'Foreground 红精灵 B')
@@ -398,7 +421,7 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
   })
 
   // 36c：Overlay 精灵是 Pixi 精灵，位置由故事板坐标 (320,240) 经 `sbToPage` 换到页面坐标（读钩子里的 bounds 核对落点），
-  // 像素读 `page.screenshot()`。
+  // 像素读 `probeRgb`（`page.screenshot()`，47d 起经 GL 读回印证、不一致重拍）。
   const stage = await stageBox(page)
   const at = sbToPage(stage, 320, 240)
   const state = await storyboardState(page)
@@ -408,15 +431,8 @@ test('修复轮 3：核实方证伪 #1——Overlay 图层必须画在 playfield
   const b = overlaySprite!.bounds
   expectNear(b.x + b.width / 2, at.x - stage.x, 3, 'Overlay 精灵包围盒中心 x（舞台局部）')
   expectNear(b.y + b.height / 2, at.y - stage.y, 3, 'Overlay 精灵包围盒中心 y（舞台局部）')
-  const overlayShot = await page.screenshot({
-    clip: {
-      x: Math.round(at.x) - 8,
-      y: Math.round(at.y) - 8,
-      width: 16,
-      height: 16,
-    },
-  })
-  const overlayPixel = decodePng(overlayShot).getPixel(8, 8)
+  // 47d：原先直接 `page.screenshot` 取 16×16 里的一个像素；改走 `probeRgb`（中心 2×2 的均值，经 GL 读回印证）。
+  const overlayPixel = await probeRgb(page, Math.round(at.x), Math.round(at.y), 2)
   // 原色青 (0,255,255),playing 相位默认 DimLevel=0.7 → 约 (0,76,76)。若 Overlay 图层被挂回
   // playfield 之后（接线拔掉）,这片区域会读到命中圈自身的 combo 色（`DEFAULT_COMBO_COLOURS[0]`，
   // 红橙色系,R 通道明显高于 G/B）,不会是青色。
@@ -446,7 +462,12 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   })
   expect(ctxAlpha, 'playfield canvas 的 WebGL 上下文属性 alpha 必须是 false').toBe(false)
 
-  await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 1300, {
+  // 47d：读数窗口。这个夹具的圈在 `STACKING_PROBE_HIT_MS`（1500），OD0 的 meh 窗 199.5（`OsuHitWindows.cs:14`、`:43`），约 1699.5 被自动判 miss（`DrawableHitCircle.cs:137`），
+  // 之后计分完成 → 间奏，dim 从 0.7 走 800 ms OutQuint 到 0.4（`BreakTracker.cs:66`、`UserDimContainer.cs:56-58`），背景与探针都会变亮。
+  // dim 恰为 0.7 的平台 = 起播过渡结束（谱面时刻约 0 之前）～ 1699.5。原先等到 ≥ 1300 才读，平台尾只剩 ~400 ms，Playwright 的往返在负载下一慢，空白处就读进了 0.7 → 0.4 的过渡里：
+  // 本机 02k 段 B 负载（16 个忙等进程）下 10 次里 6 次读到 G = 94 ~ 108（目标 77），远端 x10 里 1 次 G = 88、1 次 110；截图与 GL 读回一致，是真实的过渡画面、不是旧帧，重拍救不了。
+  // 这两处像素（左侧品红探针、左缘空白处）既不会被命中圈盖到（圈在屏幕中心），HUD 读前也隐藏，所以在平台的前半段读：等到 ≥ 400 就读，留出 ~1.3 s 余量。
+  await page.waitForFunction(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= 400, {
     timeout: 5000,
   })
   // 07b 起游玩 HUD 是官方 Argon 整套，盖在画布之上：分数（`ArgonSkin.cs:191-192`，原点 TopRight、位置 (250, 50)）的末位数字与两块斜切底板
@@ -463,9 +484,14 @@ test('36c（取代修复轮 3 的「canvas 空白处必须透明」）：游玩�
   // 没有背景事件时用第一个 Sprite 当背景）把第一个 Sprite（青色 `sb-overlay.png`）当成了背景图——HEAD 的 DOM 背景层也是同一张图。
   // 所以空白处是 cover 铺满的青色 × dim 0.3 = (0,77,77)；读数前先等 dim 到位。这一点证明背景图确实由画布自己画出。
   await expect.poll(async () => (await storyboardState(page))?.underlay?.dim ?? Number.NaN, { message: 'dim 应过渡到 0.7' }).toBe(DEFAULT_DIM_LEVEL)
+  // 47d：空白处读的是背景（Backdrop）自己画的像素，它的 dim 与故事板 stage 的 dim 是两处读数，两个都等到位再读。
+  await expect.poll(async () => (await backdropState(page))?.dim ?? Number.NaN, { message: 'Backdrop 的 dim 应过渡到 0.7' }).toBeCloseTo(DEFAULT_DIM_LEVEL, 6)
   const blank = await probeRgb(page, stage.x + 0.04 * stage.width, stage.y + 0.55 * stage.height, 6)
+  const readEndMs = await page.evaluate(() => (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs())
+  // 读数必须在平台里完成；越过平台尾（圈被判 miss，dim 开始走向 0.4）就明说是读晚了，而不是留一个看不懂的 G。
+  expect(readEndMs, `读数应在 dim 平台里完成（谱面时刻 < ${STACKING_PLATEAU_END_MS}，之后 dim 走向 0.4）`).toBeLessThan(STACKING_PLATEAU_END_MS)
   expectNear(blank[0], 0, 4, '空白处 R（背景图是青色）')
-  expectNear(blank[1], 255 * G, 4, '空白处 G ≈ 77')
+  expectNear(blank[1], 255 * G, 4, `空白处 G ≈ 77（读完时谱面时刻 ${readEndMs.toFixed(0)}）`)
   expectNear(blank[2], 255 * G, 4, '空白处 B ≈ 77')
 })
 
