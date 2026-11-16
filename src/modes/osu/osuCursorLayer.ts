@@ -295,6 +295,19 @@ export class OsuCursorLayer {
   // ---- 位置与尺寸 ----
   private readonly pos = { x: 0, y: 0 }
   private readonly eventPos = { x: 0, y: 0 }
+  // ---- 128：恢复门期间的实时位置（官方 `OsuResumeOverlay.cs:82-83`：门里另起一个 `OsuCursorContainer` 跟着指针）----
+  /** 门里给的指针位置（画布像素）；`liveActive` 为真时光标画在这里，不读游玩时间上的样本。 */
+  private liveX = 0
+  private liveY = 0
+  private liveActive = false
+  /** 门已放行、等 ruleset 收到下一个真实样本再把光标交还给它（暂停期间样本不更新，直接交还会弹回暂停前的位置）。 */
+  private liveReleasing = false
+  /** 放行那一刻 ruleset 样本位置的快照，下一帧取（`liveReleaseSnapshotPending`）；之后样本与它不同就算收到了新样本。 */
+  private liveReleaseSnapshotPending = false
+  private liveSnapshotHas = false
+  private liveSnapshotX = 0
+  private liveSnapshotY = 0
+  private readonly samplePos = { x: 0, y: 0 }
   private hasPos = false
   private cursorScale = 1
   private expandScale = 1
@@ -589,6 +602,56 @@ export class OsuCursorLayer {
     this.popTargetVisible = visible
   }
 
+  /**
+   * 128：恢复门期间的指针位置（画布像素）；传 `null` 表示门放行了。
+   * 官方门出现时另起一个跟着指针的游玩光标（`OsuResumeOverlay.cs:82-83`），暂停期间游玩时间不走、ruleset 的样本不更新，所以光标位置不能再从样本里读。
+   * 这里只改光标自己画在哪，不碰 ruleset（回放、判定都不受影响）。进入时拖尾清空：官方是一个新建的光标容器，没有旧拖尾，也不会把暂停前的位置连到指针处。
+   */
+  setLivePosition(canvasX: number | null, canvasY = 0): void {
+    if (canvasX === null) {
+      if (this.liveActive && !this.liveReleasing) {
+        this.liveReleasing = true
+        this.liveReleaseSnapshotPending = true
+      }
+      return
+    }
+    if (!this.liveActive) {
+      this.trailModel.clear()
+      this.trailLastAddedX = Number.NaN
+      this.trailLastAddedY = Number.NaN
+    }
+    this.liveActive = true
+    this.liveReleasing = false
+    this.liveReleaseSnapshotPending = false
+    this.liveX = canvasX
+    this.liveY = canvasY
+  }
+
+  /** 每帧定这一帧光标的位置（osu 像素，写进 `pos`）与有没有位置：实时位置在时用实时位置，放行之后等到 ruleset 有了新样本再交还。 */
+  private resolvePosition(r: OsuRuleset, trackTimeMs: number, k: number): void {
+    const hasSample = r.cursorPositionInto(trackTimeMs, this.samplePos)
+    if (this.liveActive && this.liveReleasing) {
+      if (this.liveReleaseSnapshotPending) {
+        this.liveReleaseSnapshotPending = false
+        this.liveSnapshotHas = hasSample
+        this.liveSnapshotX = this.samplePos.x
+        this.liveSnapshotY = this.samplePos.y
+      } else if (hasSample !== this.liveSnapshotHas || this.samplePos.x !== this.liveSnapshotX || this.samplePos.y !== this.liveSnapshotY) {
+        this.liveActive = false
+        this.liveReleasing = false
+      }
+    }
+    if (this.liveActive) {
+      this.pos.x = (this.liveX - this.originX) / k
+      this.pos.y = (this.liveY - this.originY) / k
+      this.hasPos = true
+    } else {
+      this.pos.x = this.samplePos.x
+      this.pos.y = this.samplePos.y
+      this.hasPos = hasSample
+    }
+  }
+
   /** 25d：回放分析的「隐藏游玩光标」（官方 `Playfield.Cursor.FadeTo(enabled ? 0 : 1)`，`DrawableOsuRuleset.cs:56`）：整个光标容器（光标、拖尾、涟漪）的不透明度归零 / 复原。
    *  写在容器自己（`root`）上，与 `fade`（叠层盖住时的淡出）互不相干，所以光标收起再显示的动画不受影响。 */
   setHidden(hidden: boolean): void {
@@ -638,7 +701,7 @@ export class OsuCursorLayer {
     this.updatePop(nowMs)
     // 整个光标容器（光标、拖尾、涟漪）一起着色：官方的 `FlashColour` 作用在 `ruleset.Cursor`（`OsuCursorContainer`）上。
     this.root.tint = cursorBlockedFlashTintAt(trackTimeMs - this.flashStartMs)
-    this.hasPos = r.cursorPositionInto(trackTimeMs, this.pos)
+    this.resolvePosition(r, trackTimeMs, k)
 
     this.updateCursorSprite(k)
     this.updateTrail(nowMs, k, settings.trail, settings.cursorSize)
@@ -689,6 +752,14 @@ export class OsuCursorLayer {
     this.borderTargetAlpha = prev.borderTargetAlpha
     this.borderTargetRatio = prev.borderTargetRatio
     this.spinStartMs = prev.spinStartMs
+    this.liveX = prev.liveX
+    this.liveY = prev.liveY
+    this.liveActive = prev.liveActive
+    this.liveReleasing = prev.liveReleasing
+    this.liveReleaseSnapshotPending = prev.liveReleaseSnapshotPending
+    this.liveSnapshotHas = prev.liveSnapshotHas
+    this.liveSnapshotX = prev.liveSnapshotX
+    this.liveSnapshotY = prev.liveSnapshotY
   }
 
   // ---------------------------------------------------------------------------------------------

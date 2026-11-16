@@ -156,7 +156,7 @@ test('S2 结算页上系统指针不可见，菜单光标显示', async ({ page 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // P1 osu! 游玩区的提供者切换：游玩光标 ⇄ 菜单光标（暂停、恢复确认门、跳过按钮、指针不在舞台上）
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('P1 osu! 游玩：悬停游玩区时游玩光标显示、菜单光标收起；暂停菜单、恢复确认门盖住时反过来；恢复后再切回', async ({ page }) => {
+test('P1 osu! 游玩：悬停游玩区时游玩光标显示、菜单光标收起；暂停菜单盖住时反过来；恢复确认门里仍是游玩光标；恢复后再切回', async ({ page }) => {
   test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   const play = await startPlay17c(page, mapOsz17c(5, 917302, '17e P1'), '17e-p1')
@@ -174,11 +174,11 @@ test('P1 osu! 游玩：悬停游玩区时游玩光标显示、菜单光标收起
   await page.mouse.move(640, 360)
   await expectMenuShown(page, '暂停菜单盖住时、鼠标一动：菜单光标显示')
 
-  // 恢复确认门（osu! 是点橙色光标）：同样盖住游玩区。
+  // 恢复确认门（osu! 是点橙色光标）：门盖住游玩区，但门是光标提供者——门里显示游玩光标、菜单光标收起（官方 `OsuResumeOverlay.cs:27`、`:78`、`:81-82`；128 改，原先这里断言门里是菜单光标）。
   await page.getByTestId('pause-resume').click()
   await expect(page.getByTestId('resume-gate')).toBeVisible()
-  await expectMenuShown(page, '恢复确认门盖住时菜单光标显示')
-  expect((await readCursor(page)).cursor.alpha, '恢复确认门期间游玩光标仍收起').toBeLessThan(0.06)
+  await expect.poll(async () => (await readCursor(page)).cursor.alpha, { timeout: 5000, message: '恢复确认门里游玩光标显示' }).toBeGreaterThan(0.999)
+  await expectMenuHidden(page, '恢复确认门里菜单光标收起')
 
   // 点橙色光标放行：之后指针悬停在游玩区上，游玩光标回来、菜单光标收起。
   await page.getByTestId('resume-cursor').click()
