@@ -130,6 +130,8 @@ async function readMenuFrame(page: Page): Promise<MenuHoverFrame> {
 export async function readMenuHover(page: Page): Promise<MenuHoverFrame[]> {
   const ready = await gotoMenuFrozen(page)
   await page.getByTestId('menu-logo').click()
+  // 131：展开 200 ms 后工具栏滑入（500 ms），屏幕舞台的单位跟着从 s1 变到 u。时钟是假的：先推过这 700 ms，舞台才停在 u。两种偏好推进的时刻相同。
+  await advanceTo(page, ready + 1000)
   // 117（A-01）：按钮宽 160 个屏幕单位，u = min(W/1024, (H − 40·s1)/768)。
   const u = await page.evaluate(() => {
     const s1 = Math.min(innerWidth / 1024, innerHeight / 768)

@@ -333,7 +333,8 @@ async function tagBackdrop(
       // 采样点命中 `div.ss-list` 本身，往上第 6 个元素就是不透明的 `body`；43f 把筛选栏加高后（搜索框 54、
       // 其余控件 30，列表整体下移），同一个采样点落到了列表里的一个无类名 `div`（尾留白）上，`body` 变成第 7 个，
       // 6 的上限在它前面一步截断，误报「没有合成底」。像素底色仍是 `body` 的 rgb(14,14,17)，与基线同一层。
-      while (n && chain.length < 8) {
+      // 131：上限 8 → 10。屏幕之外多了一层 `.screen-fit`（屏幕舞台跟随工具栏的那一层，静止时无背景、无变换），`body` 又往后推了一步。
+      while (n && chain.length < 10) {
         const bg = getComputedStyle(n).backgroundColor
         chain.push(`${label(n)} bg=${bg}`)
         if (target === null && isOpaque(bg)) target = n
