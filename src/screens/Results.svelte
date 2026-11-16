@@ -150,9 +150,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
+  let accuracyCircle: AccuracyCircle | undefined = $state()
   function resultsExit(node: HTMLElement): TransitionConfig {
     // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页；交互已由 Svelte 的 outro 设为 inert。
     node.dataset.testid = 'results-leaving'
+    // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
+    accuracyCircle?.exitScreen()
     return {
       duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS,
       css: (t) => `position: fixed; inset: 0; z-index: 25; opacity: ${t};`,
@@ -390,6 +393,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
       <!-- 46g 修复轮 C 裁定 5（官方 `ExpandedPanelMiddleContent.cs:96-190`）：标题、艺术家 → 上边距 40 → 圈（高 230）→ 总分 → 星数、mods → 难度名、谱师 → 统计项。 -->
       <AccuracyCircle
+        bind:this={accuracyCircle}
         rank={displayRank}
         accuracy={state.accuracy}
         silver={hasHiddenOrFlashlight}

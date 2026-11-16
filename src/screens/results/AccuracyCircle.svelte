@@ -66,6 +66,17 @@
   // （官方 `PlayApplause` 只在结算页仍是当前屏时才播，`ResultsScreen.cs:265-266`）。
   // 47a：已经起播的掌声也在离开时停（官方 `ResultsScreen.OnExiting` 的 `rankApplauseSound?.Stop()`，`:423`）。只停掌声，swoosh / dink / impact 照响完
   // （官方只停掌声）。官方从结算页进回放时结算页是挂起而不是退出，掌声不停；本仓没有挂起的屏幕，结算页离开就卸载，一律卸载即停（票面写明的已知偏离）。
+  // 121（F-08）：结算页退场淡出（100 ms）期间组件还挂着，卸载要等淡出走完。所以停掌声、不再触发时间线上的声音放在退场开始那一刻
+  // （`exitScreen`，由结算页的 out 过渡调用），对应官方 `OnExiting` 里的 `rankApplauseSound?.Stop()`（`:423`）与「只在仍是当前屏时播」（`:265-266`）；
+  // 画面照常走完淡出。
+  let exited = false
+  let applause: UiOneShotHandle | null = null
+  export function exitScreen(): void {
+    exited = true
+    applause?.stop()
+    applause = null
+  }
+
   $effect.pre(() => {
     if (!playTimeline) {
       elapsed = Number.POSITIVE_INFINITY
@@ -76,15 +87,16 @@
     const cues = untrack(() => resultsSoundCues({ rank, accuracy, silver, cutoffs }))
     let fired = 0
     let frame = 0
-    let applause: UiOneShotHandle | null = null
     const tick = (): void => {
       const nowMs = resultsNow()
       elapsed = nowMs - startMs
       const next = cuesDue(cues, fired, elapsed)
       fired = next.fired
-      for (const cue of next.due) {
-        const voice = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
-        if (cue.kind === 'applause') applause = voice
+      if (!exited) {
+        for (const cue of next.due) {
+          const voice = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
+          if (cue.kind === 'applause') applause = voice
+        }
       }
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)
       else elapsed = Number.POSITIVE_INFINITY
@@ -93,6 +105,7 @@
     return () => {
       cancelAnimationFrame(frame)
       applause?.stop()
+      applause = null
     }
   })
 
