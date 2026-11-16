@@ -7,6 +7,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { globalSettled, openLibrary, oszOf, setByKey, type SetDef } from './songSelect43m'
 import type { SeedScore } from './songSelect43r'
 import { difficultyRow, setPanel } from './songSelect43o'
+import { waitForConfirmDialogSettled } from './motion118'
 
 export type { SeedScore }
 
@@ -146,6 +147,7 @@ export async function seedScoresFor(page: Page, version: string, scores: readonl
 
 /** 危险确认钮要按住（`ConfirmDialog` 的按住确认，官方 `HoldToConfirmContainer`）：按下 650 ms 再松开。 */
 export async function holdConfirm(page: Page): Promise<void> {
+  await waitForConfirmDialogSettled(page) // 118：确认框 PopIn 750 ms 期间按钮在动（缩放 0.7 → 1），按着时会被动移出按钮；等它停稳再取包围盒
   const box = await page.getByTestId('confirm-dialog-confirm').boundingBox()
   if (!box) throw new Error('confirm-dialog-confirm 没有可见的 bounding box')
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)

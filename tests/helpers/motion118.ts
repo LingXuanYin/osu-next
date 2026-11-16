@@ -101,9 +101,35 @@ export async function startSampler(page: Page, targets: Record<string, string>):
 
 /** 最近一次采样的帧间隔中位数（毫秒）。起点的容差按它放宽：本机远程桌面会话下 rAF 是 31 ms 一帧，动画在按键后第二、三帧才开始走。 */
 let lastFrameMs = 16.7
+/** 最近一次采样的全部帧时刻，给 `fitCurve` 算起点前后的主线程卡顿。 */
+let lastFrames: readonly number[] = []
 
 export function currentFrameMs(): number {
   return lastFrameMs
+}
+
+/**
+ * 起点允许晚到多少（毫秒）：max(60, 3 帧 + 15)。事件落在一帧里的任意位置，到下一次 rAF 最多一帧；新起的 WAAPI 动画在下一帧提交时才定起点，又一帧；
+ * 拟合起点的分辨率是一个采样间隔，再一帧；15 ms 是帧间隔的抖动。本机远程桌面会话一帧 31–33 ms，远端 16.7 ms。
+ */
+export function startLateMs(): number {
+  return Math.max(60, 3 * lastFrameMs + 15)
+}
+
+/**
+ * [from, to] 里主线程卡住的时长：每个和区间相交的帧间隔超出 2 帧的部分之和。
+ * 卡顿期间计时器与动画的起点都会顺延（官方的 `Scheduler.AddDelayed` 与变换起点同样按卡顿之后的时钟算），所以起点容差要加上它。
+ * 远端的主菜单展开、刚进选歌页都有 150–280 ms 的长帧，改前同样有（见量帧）。
+ */
+export function stallMs(frames: readonly number[], from: number, to: number): number {
+  let sum = 0
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1]!
+    const b = frames[i]!
+    if (b < from || a > to) continue
+    sum += Math.max(0, b - a - 2 * lastFrameMs)
+  }
+  return sum
 }
 
 export async function stopSampler(page: Page): Promise<SamplerResult> {
@@ -115,6 +141,7 @@ export async function stopSampler(page: Page): Promise<SamplerResult> {
   })
   const p50 = frameStats(result.frames).p50
   if (p50 > 0) lastFrameMs = p50
+  lastFrames = result.frames
   return result
 }
 
@@ -138,13 +165,17 @@ export interface CurveSpec {
   readonly from: number
   readonly to: number
   readonly easing: (t: number) => number
-  /** 起点搜索的半宽（毫秒），缺省 max(50, 3 帧)：覆盖一到三帧的相位差。 */
+  /** 起点搜索的半宽（毫秒），缺省 startLateMs() 加上名义起点前 250 ms 到后 300 ms 之间的卡顿（`stallMs`）。 */
   readonly startSlackMs?: number
 }
 
 export interface CurveFit {
   /** 名义时长下拟合出的起点 − 名义起点（毫秒）。 */
   readonly startOffsetMs: number
+  /** 起点允许晚到的上限（毫秒）= 搜索半宽：startLateMs() + 卡顿。 */
+  readonly allowedLateMs: number
+  /** 名义起点附近的主线程卡顿（毫秒），见 `stallMs`。 */
+  readonly stallMs: number
   /** 名义时长、拟合起点下，采样与官方曲线的最大偏差 / |to − from|。这是断言用的误差。 */
   readonly maxError: number
   /** 起点与时长都放开拟合时：时长 − 名义时长（毫秒）。只作报告：Out 系缓动的尾巴很平，时长在尾部几乎不可辨，不拿来断言。 */
@@ -174,11 +205,14 @@ function curveError(samples: readonly { t: number; v: number }[], spec: CurveSpe
   return { err, n }
 }
 
-/** 拿一列 (t, v) 去比官方曲线：起点在 ±startSlack 内、时长在 ±20% 内搜，取最大误差最小的一组。 */
+/** 拿一列 (t, v) 去比官方曲线：起点在 −30 … +startSlack 内、时长在 ±20% 内搜，取最大误差最小的一组。 */
 export function fitCurve(samples: readonly { t: number; v: number }[], spec: CurveSpec): CurveFit {
-  const slack = spec.startSlackMs ?? Math.max(50, Math.ceil(3 * lastFrameMs))
+  const stall = Math.round(stallMs(lastFrames, spec.startAt - 250, spec.startAt + 300))
+  const slack = spec.startSlackMs ?? Math.ceil(startLateMs() + stall)
+  // 往早的方向只搜到 30 ms（断言的下限是 −20）：卡顿只会让起点变晚；往早搜得太宽，平坦段采样稀疏时会拟合到一个更早、误差更小的假起点。
+  const early = Math.min(slack, 30)
   let fixed = { err: Infinity, start: spec.startAt, n: 0 }
-  for (let dt = -slack; dt <= slack; dt += 1) {
+  for (let dt = -early; dt <= slack; dt += 1) {
     const { err, n } = curveError(samples, spec, spec.startAt + dt, spec.durationMs)
     if (err < fixed.err) fixed = { err, start: spec.startAt + dt, n }
   }
@@ -186,7 +220,7 @@ export function fitCurve(samples: readonly { t: number; v: number }[], spec: Cur
   const dMin = Math.round(spec.durationMs * 0.8)
   const dMax = Math.round(spec.durationMs * 1.2)
   const dStep = Math.max(1, Math.round(spec.durationMs / 100))
-  for (let dt = -slack; dt <= slack; dt += 1) {
+  for (let dt = -early; dt <= slack; dt += 1) {
     for (let d = dMin; d <= dMax; d += dStep) {
       const { err, n } = curveError(samples, spec, spec.startAt + dt, d)
       if (err < best.err) best = { err, start: spec.startAt + dt, duration: d, n }
@@ -194,6 +228,8 @@ export function fitCurve(samples: readonly { t: number; v: number }[], spec: Cur
   }
   return {
     startOffsetMs: Math.round((fixed.start - spec.startAt) * 10) / 10,
+    allowedLateMs: slack,
+    stallMs: stall,
     maxError: Math.round(fixed.err * 1000) / 1000,
     durationErrorMs: best.duration - spec.durationMs,
     freeMaxError: Math.round(best.err * 1000) / 1000,
@@ -240,6 +276,20 @@ export async function waitForTrayAnimations(page: Page): Promise<void> {
             }).length,
         ),
       { message: '托盘里的进场 / 让位动画走完', timeout: 5000 },
+    )
+    .toBe(0)
+}
+
+/** 118：确认框 PopIn（内容 0.7 → 1 750 ms OutElasticHalf、环 750 ms、图标延迟 100 再 750 ms）期间按钮在动，按包围盒按住 / 移指针的用例要等它走完。 */
+export async function waitForConfirmDialogSettled(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const content = document.querySelector('[data-testid="confirm-dialog-content"]')
+          return content ? content.getAnimations({ subtree: true }).length : -1
+        }),
+      { message: '确认框 PopIn 走完' },
     )
     .toBe(0)
 }
