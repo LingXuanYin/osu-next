@@ -42,7 +42,10 @@ test('时间点常量逐字对应官方 IntroTriangles.cs 第 171–183 行', ()
 })
 
 // 各阶段共享的空帧片段（仅作书写便利；每行仍逐字段深比较整帧，漏改任一字段都会在该行暴露）。
-const BEFORE_TEXT: IntroFrame = {
+// 表格只列离散字段；连续量在文件后半单独核。
+type DiscreteFrame = Pick<IntroFrame, 'welcomeText' | 'welcomeTextVisible' | 'trianglesVisible' | 'rulesetsVisible' | 'rulesetsScale' | 'lazerLogoVisible' | 'complete'>
+
+const BEFORE_TEXT: DiscreteFrame = {
   welcomeText: '',
   welcomeTextVisible: true,
   trianglesVisible: false,
@@ -54,7 +57,7 @@ const BEFORE_TEXT: IntroFrame = {
 
 interface Case {
   readonly t: number
-  readonly expected: IntroFrame
+  readonly expected: DiscreteFrame
 }
 
 const cases: readonly Case[] = [
@@ -277,10 +280,10 @@ const cases: readonly Case[] = [
 ]
 
 // 表格只管离散字段；连续量（字距、间距、外层缩放、logo 缩放与进度）在下面单独按官方公式核。
-function discrete(frame: IntroFrame): IntroFrame {
+function discrete(frame: IntroFrame): DiscreteFrame {
   const out: Record<string, unknown> = {}
   for (const k of Object.keys(BEFORE_TEXT)) out[k] = (frame as unknown as Record<string, unknown>)[k]
-  return out as unknown as IntroFrame
+  return out as unknown as DiscreteFrame
 }
 
 test('introFrameAt：每个区间内部代表值与每个边界值逐一匹配时间点表格', () => {

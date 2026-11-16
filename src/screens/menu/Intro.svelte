@@ -272,7 +272,6 @@
     z-index: 1;
     width: 960px;
     height: 960px;
-    will-change: transform;
   }
   .intro-lazer-logo circle {
     fill: none;
