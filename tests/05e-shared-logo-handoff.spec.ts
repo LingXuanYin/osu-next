@@ -192,6 +192,9 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
 
     // D308：展开态 logo 缩到 0.5（134：直径 216.2），占位宽 = 216.2 / 0.94 × 0.74；按钮行整行左移 20 × 2 - (140 + 460 / 4)。
     // 117（A-01）：这些长度都是官方屏幕单位，屏幕上乘 u（131：展开后工具栏全显）。
+    // 131：工具栏滑入（500 ms OutQuint）走真实时钟，不随上面的交接假时钟推进；屏幕单位跟着它从 s1 走到 u。等它滑完、舞台停在恒等再量。
+    await expect.poll(() => page.getByTestId('toolbar').evaluate((el) => el.getAnimations().length), { message: '工具栏滑入走完' }).toBe(0)
+    await settleFrames(page, 3)
     const u = await readScreenUnit(page)
     const frame = await readLogoFrame(page)
     expectNear(frame.scale, 0.5, 1e-6, 'TopLevel scale')
