@@ -657,6 +657,8 @@
   .notification-slot {
     flex: none;
     box-sizing: border-box;
+    /* 进场、补位、关闭、转走都在这一层上走透明度与位移；常驻图层，免得补位起轨时每张卡临时升层重绘（远端量帧里关掉一张时掉一帧）。 */
+    will-change: opacity, translate;
   }
 
   /* `is-detached` 由脚本直接加在元素上（与补位的测量同一拍，不等下一轮渲染），所以用 `:global`。 */
