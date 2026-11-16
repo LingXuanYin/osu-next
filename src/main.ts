@@ -38,4 +38,6 @@ void bindPersistence(createIdbStore<unknown>('settings', 'kv'))
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
     bindDocumentLanguage(document.documentElement)
     mount(App, { target: document.getElementById('app')! })
+    // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
+    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('ow-shader-warmup')?.remove()))
   })

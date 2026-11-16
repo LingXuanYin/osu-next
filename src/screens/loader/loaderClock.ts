@@ -7,7 +7,10 @@
 //
 // 与 `beatSync.ts` 的 `BeatSyncScheduler.now()` 同一个写法（测试可注入可控时钟）。**不用 CSS keyframes**：
 // keyframes 走的是文档时间线，注入的时钟管不到它，快进时钟下退场动画就不会瞬间收尾。
-import { injectableClock } from '../injectableClock.ts'
+import { injectableClock, injectableClockInjected } from '../injectableClock.ts'
 
 /** 此刻的毫秒数：注入了时钟就读它，否则读 `performance.now()`。 */
 export const loaderNow: () => number = injectableClock('__owLoaderClock')
+
+/** 测试注入了过渡屏时钟（手动 / 快进）。产品里恒为 false。 */
+export const loaderClockInjected: () => boolean = () => injectableClockInjected('__owLoaderClock')
