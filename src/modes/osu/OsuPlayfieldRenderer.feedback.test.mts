@@ -2141,16 +2141,16 @@ test('判定色表的默认读法：生产构建把令牌压成 #rrggbb 也读�
   }
 
   // 生产构建的写法：#rrggbb。
-  useTokens({ '--judgement-great': '#8f70eb', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  useTokens({ '--judgement-great': '#8f70eb', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--judgement-ignore-miss': '#6f6e7c' })
   assert.deepEqual(readOsuJudgementColoursFromTokens(), { great: 0x8f70eb, ok: 0x30a66b, meh: 0xef9a39, miss: 0xf01997, ignoreMiss: 0x6f6e7c }, '#rrggbb 令牌读成对应的 0xRRGGBB，不是白')
   assert.deepEqual(warnings, [], '读得出就不记 warn')
 
   // 开发构建的写法：hsl()。
-  useTokens({ '--judgement-great': 'hsl(255 75% 68%)', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  useTokens({ '--judgement-great': 'hsl(255 75% 68%)', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--judgement-ignore-miss': '#6f6e7c' })
   assert.equal(readOsuJudgementColoursFromTokens().great, 0x8f70eb, 'hsl() 令牌读成对应的 0xRRGGBB')
 
   // 读不出的非空令牌：回落白并记一条。
-  useTokens({ '--judgement-great': 'not-a-colour', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--gray-500': '#6f6e7c' })
+  useTokens({ '--judgement-great': 'not-a-colour', '--judgement-ok': '#30a66b', '--judgement-meh': '#ef9a39', '--judgement-miss': '#f01997', '--judgement-ignore-miss': '#6f6e7c' })
   assert.equal(readOsuJudgementColoursFromTokens().great, 0xffffff, '读不出回落白')
   assert.equal(warnings.length, 1, '记一条 warn')
   assert.match(warnings[0]!, /--judgement-great/, 'warn 里写明是哪个令牌')
