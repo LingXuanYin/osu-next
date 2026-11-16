@@ -15,7 +15,7 @@ const probe = `
     if (el) {
       const r = el.getBoundingClientRect()
       const m = menu ? menu.getBoundingClientRect() : null
-      window.__ddlog.push(Math.round(performance.now() - t0) + 'ms trig=' + r.left.toFixed(0) + ',' + r.top.toFixed(0) + '-' + r.bottom.toFixed(0) + ' menu=' + (m ? m.left.toFixed(0) + ',' + m.top.toFixed(0) + '-' + m.bottom.toFixed(0) + ' below=' + menu.classList.contains('is-below') + ' sty=' + menu.style.cssText.slice(0, 80) : '-') + ' tf=' + (drawer ? getComputedStyle(drawer).transform : '') + ' exp=' + el.getAttribute('aria-expanded'))
+      window.__ddlog.push(Math.round(performance.now() - t0) + 'ms trig=' + r.left.toFixed(0) + ',' + r.top.toFixed(0) + '-' + r.bottom.toFixed(0) + ' menu=' + (m ? m.left.toFixed(0) + ',' + m.top.toFixed(0) + '-' + m.bottom.toFixed(0) + ' below=' + menu.classList.contains('is-below') + ' sty=' + menu.style.cssText.slice(0, 80) : '-') + ' tf=' + (drawer ? getComputedStyle(drawer).transform : '') + ' exp=' + el.getAttribute('aria-expanded') + ' hit=' + (() => { const h = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return h ? h.tagName + '.' + String(h.className).slice(0, 40) + '#' + (h.getAttribute('data-testid') || '') : 'null' })())
     }
     requestAnimationFrame(tick)
   }
