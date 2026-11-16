@@ -514,9 +514,10 @@
     box-shadow: 0 0 calc(var(--u) * 8) hsl(0 0% 0% / 0.2);
   }
   /* 117（A-20）：键盘焦点环画在斜切的填充上（跟着斜边走），向里收 3 个单位、不伸出搁板；只在按钮宽到能接收指针（`is-pressable`，
-   * 宽 ≥ 0.8 × 初始宽，`frame()` 里按宽度加减）时才画——展开的头 150 ms 按钮宽还是 0，不在 logo 旁画空框。官方没有键盘焦点环（无对应物）。 */
+   * 宽 ≥ 0.8 × 初始宽，`frame()` 里按宽度加减）时才画——展开的头 150 ms 按钮宽还是 0，不在 logo 旁画空框。官方没有键盘焦点环（无对应物）。
+   * 环宽 2 个单位、但不细于 2 CSS px（WCAG 2.4.13 的下限；1280×720 时 2u 只有 1.78 px，截图里在灰底上看不清）。 */
   .mm-button:global(.is-pressable):focus-visible .mm-button-fill {
-    outline: calc(var(--u) * 2) solid var(--focus-ring);
+    outline: max(2px, calc(var(--u) * 2)) solid var(--focus-ring);
     outline-offset: calc(var(--u) * -3);
   }
   /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。

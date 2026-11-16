@@ -1221,10 +1221,8 @@
   }
   /* 字号：官方标题 `size: 24, Light, italics`、艺术家 `size: 16`（`SongTicker.cs:77`、`:83`），比例 3:2。
    * 原值：标题 `1.1rem`（17.6px）、艺术家 `--font-size-caption1`（14px），比例 1.26 → 新值：
-   *   - 艺术家 = `--font-size-body`（16px = `OsuFont.DEFAULT_FONT_SIZE`，刻度里正是官方 16）；
-   *   - 标题 = `--font-size-body` × 1.5（= 24px）。刻度里没有 24px 这一档；唯一恰好 3:2 的一对是
-   *     `--font-size-heading2` : `--font-size-caption2` = 18 : 12，但那会把两行都缩到官方的 75%，
-   *     所以用 body 做基准按比例算，绝对值与官方一致、随根字号等比、3:2 不依赖具体取值。
+   *   - 117（A-01）起两行都按官方屏幕单位写：标题 24u、艺术家 16u（`--u`，`menuUnit.ts`）。05d 当时用 `--font-size-body`（×1.5）
+   *     换算出同样的 24 / 16px，但那不随屏幕缩放；官方字号是 `ScalingContainer` 里的单位，1920×1080 时画出来约 1.33 倍。
    *
    * 斜体（05d 号票「裁定第 3 条订正」，2026-10-19）：原值 `font-style: italic` → 新值 `normal`（Light 直体）。
    * `SongTicker.cs:77` 的调用确实写了 `italics: true`，但 `OsuFont.GetFont` 把它交给 `getItalics()`，后者恒返回 false
