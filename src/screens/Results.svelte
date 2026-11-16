@@ -150,7 +150,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
-  function resultsExit(_node: HTMLElement): TransitionConfig {
+  function resultsExit(node: HTMLElement): TransitionConfig {
+    // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页；交互已由 Svelte 的 outro 设为 inert。
+    node.dataset.testid = 'results-leaving'
     return {
       duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS,
       css: (t) => `position: fixed; inset: 0; z-index: 25; opacity: ${t};`,
@@ -785,17 +787,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     font-size: calc(var(--u) * 60);
     font-weight: var(--font-weight-light);
     line-height: 1;
-    letter-spacing: calc(var(--u) * -5);
+    letter-spacing: 0; /* 121（C-02）：官方的字距 −5 只落在数字格上，见下面 `.fw-cell` */
     text-align: center;
   }
 
-  /* 121（C-02）：定宽格放宽到 1.2ch（两侧各 0.10ch）。官方的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
-   * （数字见 `shell/fixedWidth.ts` 头注释），字距 −5 从这个格里扣。本仓的格是 `0` 的前进宽（1ch），照抄 −5 之后格比数字墨迹还窄：Poppins Light 的 `4` 墨迹 0.554em、
-   * 格只剩 0.533em；逗号（排除表里，自然宽，`SpriteText.cs:34`）的墨迹 0.152em 比它扣过字距的前进宽 0.090em 还宽，只能靠两侧的格留出空隙。
-   * 远端实测（Linux Chromium，canvas 墨迹 + Range 原点）：两侧各 0 / 0.06ch 时「2,」墨迹重叠 0.052 / 0.015em，随补宽线性收；0.10ch 起逗号两侧都分开。
-   * 偏离：数字之间的空隙（约 0.1em）比官方 Torus 的松，理由是 Poppins 的逗号与数字比 Torus 胖，照官方的格宽比例字形会压住（findings C-02）。 */
+  /* 121（C-02）：数字格照官方的比例重建。官方 `fixedWidth` 的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
+   * （见 `shell/fixedWidth.ts` 头注释），字距 −5 从这个格里扣（`TotalScoreCounter.cs:68`）。本仓的格是 `0` 的前进宽（1ch），以前直接在整段上写 `letter-spacing: −5`，
+   * 格比数字墨迹还窄（Poppins Light 的 `4` 墨迹 0.554em、格 0.533em），逗号（排除表里、自然宽，`SpriteText.cs:34`）也被扣成 0.090em、比它 0.152em 的墨迹还窄，于是字形互相压住。
+   * 现在：格 = 1.08ch，再扣 −5（写成两侧各 0.04ch − 2.5 单位的外边距，字形在格内居中不动）；逗号不扣字距、保持自然宽。
+   * 偏离：官方的字距也作用在逗号上；Poppins 的逗号与数字比 Torus 胖，照扣会压住（findings C-02），所以只扣数字格。 */
   .total-score :global(.fw-cell) {
-    padding-inline: 0.1ch;
+    margin-inline: calc(0.04ch + var(--u) * -2.5);
   }
 
   /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。
