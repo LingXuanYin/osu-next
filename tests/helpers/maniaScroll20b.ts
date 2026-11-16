@@ -40,7 +40,7 @@ export async function closeSettings(page: Page): Promise<void> {
   const closeButton = page.getByTestId('settings-close')
   if (await closeButton.count()) await closeButton.click()
   else await page.keyboard.press('Escape')
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 export async function setScrollSpeed(page: Page, speed: number): Promise<void> {

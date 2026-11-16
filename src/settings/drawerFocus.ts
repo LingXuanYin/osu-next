@@ -7,6 +7,7 @@
 
 /** 可聚焦元素的选择器（不含 `tabindex="-1"` 与禁用的控件）。 */
 export const FOCUSABLE_SELECTOR = [
+  'a[href]',
   'button:not([disabled])',
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',

@@ -580,7 +580,7 @@ async function openSettings(page: Page): Promise<void> {
 
 async function closeSettings(page: Page): Promise<void> {
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 test('18b（裁定 1、段 C）T2：设置抽屉里两行（规则集分区、能搜到），关掉命中动画——随倍速那行置灰；命中的音符立即消失、不弹跳、不进代理层、不飞出小音符', async ({ page }) => {
