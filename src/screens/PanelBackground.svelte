@@ -32,7 +32,6 @@
     <img class="panel-bg-img" data-testid="set-background-image" src={image.url} alt="" />
   {/if}
   <span class="panel-bg-shade"></span>
-  <span class="panel-bg-hover"></span>
 </span>
 
 <style>
@@ -62,7 +61,10 @@
     }
   }
 
-  /* 剪切 0.8（≈ 38.66°）的三段黑：宽度合计 1.05 倍面板宽（官方注释「slightly more than 1.0 in total to account for shear」），各段边界按 1.05 折成百分比。 */
+  /* 剪切 0.8（≈ 38.66°）的三段黑：宽度合计 1.05 倍面板宽（官方注释「slightly more than 1.0 in total to account for shear」），各段边界按 1.05 折成百分比。
+   * 斜切方向（120 / B-01）：官方 `Shear = (0.8, 0)` 经 `DrawInfo.cs:46-50` 以 `ShearFromLeft(ref Matrix, -shear)` 进矩阵（framework `MatrixExtensions.cs:86-91`），
+   * 行向量约定下 x′ = x − 0.8·y：顶边不动、底边左移 0.8 × 高（「/」形），左缘整列都在遮罩之内。CSS `skewX(θ)` 是 x′ = x + tan θ·y，所以取负角；
+   * 原先的正角让底边右移，面板左下角露出一块高 = 面板高、底宽 ≈ 0.8 × 高的亮三角。原点 = 左上（官方 FillFlowContainer 缺省 Origin = TopLeft）。 */
   .panel-bg-shade {
     position: absolute;
     top: 0;
@@ -70,7 +72,7 @@
     left: 0;
     width: 105%;
     transform-origin: 0 0;
-    transform: skewX(38.66deg);
+    transform: skewX(-38.66deg);
     background: linear-gradient(
       to right,
       rgb(0 0 0 / 0.5) 0%,
@@ -81,16 +83,6 @@
     );
   }
 
-  /* 悬停提亮：原先是 `.ss-set:hover` 换底色，现在底色被背景盖住，改成面板自己的一层白（只在悬停时出现）。 */
-  .panel-bg-hover {
-    position: absolute;
-    inset: 0;
-    background: rgb(255 255 255 / 0.1);
-    opacity: 0;
-    transition: opacity 120ms linear;
-  }
-
-  :global(.ss-set:hover) .panel-bg-hover {
-    opacity: 1;
-  }
+  /* 120 / B-10：这里原先还有一层 120 ms 线性的白色悬停提亮（`.ss-set:hover` 换底色的遗留）。官方 `PanelSetBackground` 没有悬停层，
+   * 悬停反馈只有 `Panel` 的 `hoverLayer`（`Panel.cs:338-348`：进 100 ms、出 1000 ms OutQuint），本仓在 `PanelLayers.svelte` 的 `.pl-hover`，画在背景之上。已删。 */
 </style>

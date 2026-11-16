@@ -14,6 +14,8 @@
   //   · 打开期间登记浮层门（`overlayGate.ts` 的 `'contextMenu'`），选歌页的屏幕热键不响应：官方菜单打开时持有焦点（`Menu.RequestsFocus`，`Menu.cs:651`）。
   //   · 关闭条件：Esc；菜单外按下指针（点击照常落到被点的东西上，官方 `ContextMenuContainer.OnMouseDown` 的 `default:` 分支返回 false）；
   //     窗口失焦（`Menu.OnFocusLost`，`:653-662`）；页面缩放 / 任何滚动（偏离：官方菜单跟着目标走，这里直接收起）。
+  //     例外（120 / B-12）：宿主传了 `anchor`（被右键的那个元素）时照官方——滚动不收起，菜单每帧跟着目标走（framework `ContextMenuContainer.cs:107-131`
+  //     `UpdateAfterChildren`：位置 = 目标里按下时的相对点换回屏幕坐标、再按溢出夹回），目标不在场（`anchor()` 返回空或已脱离文档）时收起（`:113-117`）。选歌页轮播面板的菜单用它。
   //   · 焦点：打开后落在菜单容器上（不画环）；方向键 / Home / End / Tab 在项之间移动，Enter / Space 走原生按钮激活。官方没有键盘焦点，这是 DOM 才有的无障碍补充。
   //     Esc 关闭时焦点交还打开前持有焦点的元素；选中一项或点菜单外关闭时不交还（接管焦点是那次动作自己的事，例如确认框）。
   import { tick, untrack } from 'svelte'
@@ -35,8 +37,10 @@
     unit?: number
     onSelect: (id: string) => void
     onClose: () => void
+    /** 120 / B-12：菜单的目标元素（按下右键的那个）。给了就跟着它走、滚动不收起；返回空 = 目标已不在场，收起。不给 = 原来的行为（任何滚动都收起）。 */
+    anchor?: () => Element | null
   }
-  let { open, x, y, items, label, unit = 1, onSelect, onClose }: Props = $props()
+  let { open, x, y, items, label, unit = 1, onSelect, onClose, anchor }: Props = $props()
 
   /** 官方 `OsuMenu.FADE_DURATION` / `DELAY_BEFORE_FADE_OUT`（`OsuMenu.cs:19-20`）；打开时高度 300 ms OutQuint 展开（`OsuMenu.cs:90-100`），淡入 `:68-75`、淡出 `:77-86`。 */
   const CLOSE_DELAY_MS = 50
@@ -126,8 +130,11 @@
     window.addEventListener('keydown', onWindowKeydown, true)
     window.addEventListener('blur', dismiss)
     window.addEventListener('resize', dismiss)
-    window.addEventListener('scroll', dismissOutside, true)
-    window.addEventListener('wheel', dismissOutside, { passive: true })
+    const anchored = untrack(() => anchor) !== undefined
+    if (!anchored) {
+      window.addEventListener('scroll', dismissOutside, true)
+      window.addEventListener('wheel', dismissOutside, { passive: true })
+    }
     return () => {
       window.removeEventListener('pointerdown', dismissOutside, true)
       window.removeEventListener('keydown', onWindowKeydown, true)
@@ -136,6 +143,30 @@
       window.removeEventListener('scroll', dismissOutside, true)
       window.removeEventListener('wheel', dismissOutside)
     }
+  })
+
+  // 120 / B-12：跟随目标（只在宿主给了 `anchor` 时）。打开那一刻记下指针相对目标左上角的偏移（官方 `targetRelativePosition = menuTarget.ToLocalSpace(...)`，`ContextMenuContainer.cs:85`），
+  // 之后每帧：目标还在就把落点换成「目标此刻的左上角 + 偏移」，按同一个溢出规则夹回视口；不在了就收起。
+  $effect(() => {
+    const el = menuEl
+    const getTarget = anchor
+    if (!open || !el || !getTarget) return
+    const target = untrack(() => getTarget())
+    if (!target) return
+    const start = target.getBoundingClientRect()
+    const offset = { x: untrack(() => x) - start.left, y: untrack(() => y) - start.top }
+    let frame = requestAnimationFrame(function follow() {
+      const now = getTarget()
+      if (!now || !now.isConnected) {
+        onClose()
+        return
+      }
+      const r = now.getBoundingClientRect()
+      const size = { width: el.offsetWidth, height: el.offsetHeight }
+      placement = placeContextMenu({ x: r.left + offset.x, y: r.top + offset.y }, size, { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight })
+      frame = requestAnimationFrame(follow)
+    })
+    return () => cancelAnimationFrame(frame)
   })
 
   // 关闭之后（淡出结束、已卸载）交还焦点：只在 Esc 关闭时。
