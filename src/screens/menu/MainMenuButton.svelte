@@ -14,6 +14,8 @@
   import { MENU_BUTTON_HOVER_SAMPLE } from './menuSounds.ts'
   import { clamp01 } from '../../scoring/mathUtils.ts'
   import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
+  // 117（A-01）：按钮在主菜单屏里，所有长度是官方屏幕单位，脚本里换成 px 时乘它（CSS 里是同一个数的 `--u`）。
+  import { menuUnit } from './menuUnit.ts'
 
   interface Props {
     role: 'settings' | 'play'
@@ -61,6 +63,10 @@
    * 宽度、悬停宽、标签透明度的分母、点击门槛（`:297`）都按它算；`BUTTON_WIDTH` 只留作它的组成部分。
    */
   const INITIAL_WIDTH = BUTTON_WIDTH + WEDGE_WIDTH
+  /** 此刻的初始宽（px）：`INITIAL_WIDTH` 个屏幕单位。 */
+  function initialPx(): number {
+    return INITIAL_WIDTH * menuUnit()
+  }
   /**
    * 指针输入的宽度门槛（官方 `HandlePositionalInput`，`MainMenuButton.cs:297`：`background.Width / initialSize.X >= 0.8f`）。
    * 悬停开始（`syncHover()`）、按下白层（`frame()` 的 `is-pressable`）、点击（`handleClick()`）都过它。
@@ -136,7 +142,8 @@
   const iconRotation = chan(0)
   // 宽度（官方 `background.Width`）：只在 JS 接管的那几段里用，平时宽度由 CSS 决定（见 `resizeTo()`）。
   const widthChan = chan(INITIAL_WIDTH)
-  let widthTarget = INITIAL_WIDTH
+  /** JS 接管的这一段是不是在回到初始宽（走完就把宽度交还给 CSS）。 */
+  let widthTargetIsRest = true
   let widthOwned = false
 
   // 官方 `MainMenuButton` 的几个私有字段：`IsHovered`、`rightward`（`:195`）。
@@ -166,11 +173,11 @@
   // CSS 的宽度过渡此时让位（否则每一帧的内联宽度都会被 CSS 再插值一次，弹性曲线就失真了）。
   // ---------------------------------------------------------------------------------------------
 
-  function resizeTo(target: number, now: number): void {
+  function resizeTo(target: number, now: number, toRest: boolean): void {
     if (!buttonEl) return
     // 先读当前（可能还在 CSS 过渡中途的）宽度，再关掉 CSS 过渡：顺序反了会读到已经被冻结的值。
     const current = buttonEl.getBoundingClientRect().width
-    widthTarget = target
+    widthTargetIsRest = toRest
     widthOwned = true
     // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 过渡）：否则宽度会跳到 CSS 的目标值（展开 160、收起 0）。
     // 悬停门槛是 128，所以悬停可以在展开过渡中途开始，当前宽度远小于 160 也是常见的。
@@ -208,7 +215,7 @@
    * （`InputManager.cs:657-704`），所以宽度跌到门槛以下，官方同样当作离开。
    */
   function hoverGateOpen(width: number): boolean {
-    return pointerInside && expanded && width >= POSITIONAL_MIN_RATIO * INITIAL_WIDTH
+    return pointerInside && expanded && width >= POSITIONAL_MIN_RATIO * initialPx()
   }
 
   /** 官方 `OnHover` 的开始部分（`:218-232`）：宽度放大；图标转到下一拍的姿态。 */
@@ -217,7 +224,7 @@
     prevPhase = -1
     // 44（E6）：官方 `OnHover` 里 `sampleHover?.Play()`（`:228`），在展开态与宽度门槛两个前置之后；直接播，没有音高随机、没有节流、不经通用悬停音。
     uiSounds.play({ sample: MENU_BUTTON_HOVER_SAMPLE, tag: `menu-button-hover:${role}` })
-    resizeTo(INITIAL_WIDTH * HOVER_WIDTH_RATIO, now) // `:229`
+    resizeTo(initialPx() * HOVER_WIDTH_RATIO, now, false) // `:229`
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
     clearIcon(now) // `:224` ClearTransforms
@@ -238,7 +245,7 @@
     tweenTo(iconLift, now, 0, ICON_RESET_MS, Easing.Out) // `:238` MoveTo(Zero, 500, Out)
     tweenTo(iconScaleX, now, 1, ICON_SCALE_RESET_MS, Easing.Out) // `:239` ScaleTo(One, 200, Out)
     tweenTo(iconScaleY, now, 1, ICON_SCALE_RESET_MS, Easing.Out)
-    if (expanded) resizeTo(INITIAL_WIDTH, now) // `:241-242`
+    if (expanded) resizeTo(initialPx(), now, true) // `:241-242`
   }
 
   /** 每帧与指针进入时判一次门槛：首次同时成立走悬停开始；悬停中不再成立（宽度跌破 128、收起）走悬停结束。 */
@@ -265,8 +272,8 @@
    * 回车、空格合成的点击 `detail` 是 0，照常触发。
    */
   function handleClick(event: MouseEvent): void {
-    const width = buttonEl?.getBoundingClientRect().width ?? INITIAL_WIDTH
-    if (event.detail > 0 && width / INITIAL_WIDTH < POSITIONAL_MIN_RATIO) return
+    const width = buttonEl?.getBoundingClientRect().width ?? initialPx()
+    if (event.detail > 0 && width / initialPx() < POSITIONAL_MIN_RATIO) return
     onActivate()
   }
 
@@ -283,7 +290,7 @@
 
   function writeIcon(now: number): void {
     if (!iconEl) return
-    iconEl.style.setProperty('translate', `0px ${sample(iconLift, now)}px`)
+    iconEl.style.setProperty('translate', `0px ${sample(iconLift, now) * menuUnit()}px`) // 上移 10 个屏幕单位（117 A-01）
     iconEl.style.setProperty('scale', `${sample(iconScaleX, now)} ${sample(iconScaleY, now)}`)
     iconEl.style.setProperty('rotate', `${sample(iconRotation, now)}deg`)
   }
@@ -309,7 +316,7 @@
       const exitWidth = exitStartWidth * exit.buttonWidthFactor
       buttonEl.style.width = `${exitWidth}px`
       buttonEl.style.opacity = String(exit.buttonAlpha)
-      if (labelEl) labelEl.style.opacity = String(clamp01((exitWidth / INITIAL_WIDTH - 0.5) / 0.3))
+      if (labelEl) labelEl.style.opacity = String(clamp01((exitWidth / initialPx() - 0.5) / 0.3))
       writeIcon(now)
       return
     }
@@ -317,7 +324,7 @@
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
-      if (!expanded || (finished && widthTarget === INITIAL_WIDTH)) releaseWidth()
+      if (!expanded || (finished && widthTargetIsRest)) releaseWidth()
       else buttonEl.style.width = `${sample(widthChan, now)}px`
     }
 
@@ -328,10 +335,11 @@
     // 标签透明度、按下层、悬停门槛最多晚一帧跟上。那几段的宽通常 ≥ 128（悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132），
     // 三者的判定结果不变；只有在放大的过冲峰上离开、复原从约 268 起跳时，过冲会短暂低于 128，那一两帧的标签透明度晚一帧。
     const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
-    if (labelEl) labelEl.style.opacity = String(clamp01((width / INITIAL_WIDTH - 0.5) / 0.3))
+    const rest = initialPx()
+    if (labelEl) labelEl.style.opacity = String(clamp01((width / rest - 0.5) / 0.3))
     // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
     // `:active` 的规则只在带这个类时生效（见样式）。
-    buttonEl.classList.toggle('is-pressable', width >= POSITIONAL_MIN_RATIO * INITIAL_WIDTH)
+    buttonEl.classList.toggle('is-pressable', width >= POSITIONAL_MIN_RATIO * rest)
     // 悬停门槛每帧判一次：宽度在展开或收起的过渡里跨过 128 的那一帧，悬停就在那一帧开始或结束（R12）。
     syncHover(now, width)
 
@@ -430,12 +438,19 @@
     flex: none;
     position: relative;
     isolation: isolate;
-    height: 100px;
+    /* 117（A-01）：长度都是官方屏幕单位（`--u`，`menuUnit.ts`）。 */
+    height: calc(var(--u) * 100);
     width: 0;
     z-index: 1;
     cursor: pointer;
     border: none;
     padding: 0;
+    /* 117（A-10）：按钮自己没有底色。官方背景是斜切的遮罩容器（`MainMenuButton.cs:104-110`、`:167-175`），斜边外面直接是搁板；
+     * 浏览器给 `<button>` 的默认底色（`color-scheme: dark` 下是 rgb(107, 107, 107)）会从斜切填充盖不到的两个角露出来。 */
+    background: none;
+    appearance: none;
+    /* 117（A-20）：矩形按钮盒的焦点环关掉，改画在斜切的填充上（见下面 `.mm-button-fill` 的焦点规则）。 */
+    outline: none;
     /* 收起：整体透明度为 0。官方 `animateState()` 的收起分支是 `this.FadeOut(500)`（`MainMenuButton.cs:337`），默认缓动即线性。 */
     opacity: 0;
     transition:
@@ -465,7 +480,7 @@
    * 变量在 `MainMenu.svelte` 的 `.menu-stage` 上声明；兜底 0ms 让本组件脱离主菜单使用时不带延迟。
    * 收起不漏延迟的计时读数：`tests/05d-main-menu-expand-delay.spec.ts` 第二条用例（`05d-collapse` annotation）。 */
   .mm-button.is-expanded {
-    width: 160px; /* INITIAL_WIDTH（脚本），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74` */
+    width: calc(var(--u) * 160); /* INITIAL_WIDTH（脚本），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74` */
     opacity: 1; /* 展开：整体透明度淡入到 1，官方 `FadeIn(expand_duration / 6f)`（`MainMenuButton.cs:351`），见 `--duration-menu-expand-fade` */
     transition:
       width var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
@@ -474,10 +489,10 @@
   }
   /* 官方 `WEDGE_WIDTH=20` 的负向重叠（`Flow.Spacing=(-WEDGE_WIDTH,0)`），让相邻楔形互相咬合。 */
   .mm-button.is-expanded[data-role='settings'] {
-    margin-right: -20px;
+    margin-right: calc(var(--u) * -20);
   }
   .mm-button.is-expanded[data-role='play'] {
-    margin-left: -20px;
+    margin-left: calc(var(--u) * -20);
   }
   /* 05f：JS 接管宽度的那几段（悬停放大与复原，见脚本里的 `resizeTo()`）时，CSS 的宽度过渡让位。 */
   /* `is-resizing` 由脚本的 `classList` 命令式加减（见 `resizeTo()` / `releaseWidth()`），模板里看不见，所以用 `:global`。 */
@@ -496,7 +511,13 @@
      * 外扩 `Radius`（8）、圆角 = 容器圆角 0 + `Radius` + `Roundness` = 13、透明度在这 8 px 里衰减（`BlendRange = Radius`）。
      * CSS 的 `box-shadow` 模糊 8px 也是「向外 8 px、边缘渐隐」，结构一致；这里不追圆角 13 的像素形状（票面 R2）。
      * 填充去掉了 `border-radius`，所以填充角是直的。 */
-    box-shadow: 0 0 8px hsl(0 0% 0% / 0.2);
+    box-shadow: 0 0 calc(var(--u) * 8) hsl(0 0% 0% / 0.2);
+  }
+  /* 117（A-20）：键盘焦点环画在斜切的填充上（跟着斜边走），向里收 3 个单位、不伸出搁板；只在按钮宽到能接收指针（`is-pressable`，
+   * 宽 ≥ 0.8 × 初始宽，`frame()` 里按宽度加减）时才画——展开的头 150 ms 按钮宽还是 0，不在 logo 旁画空框。官方没有键盘焦点环（无对应物）。 */
+  .mm-button:global(.is-pressable):focus-visible .mm-button-fill {
+    outline: calc(var(--u) * 2) solid var(--focus-ring);
+    outline-offset: calc(var(--u) * -3);
   }
   /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。
    * 05e（D403）：文字改白色之后，`--accent`（`hsl(268 70% 62%)`）压白字只有 4.25:1（WCAG 相对亮度手算），不到正文线 4.5:1；
@@ -547,10 +568,10 @@
     pointer-events: none;
   }
   .mm-button[data-role='settings'] .mm-button-label {
-    padding-right: 20px;
+    padding-right: calc(var(--u) * 20);
   }
   .mm-button[data-role='play'] .mm-button-label {
-    padding-left: 20px;
+    padding-left: calc(var(--u) * 20);
   }
 
   /* 图标（官方 `SpriteIcon`，`MainMenuButton.cs:152-161`）：`Anchor = Origin = Centre`、`Size = 32`、`Margin.Top = -4`。
@@ -567,11 +588,11 @@
     justify-content: center;
     width: 1em;
     height: 1em;
-    font-size: 2rem; /* 32 px */
+    font-size: calc(var(--u) * 32);
     line-height: 1;
-    margin-top: -4px;
-    transform-origin: 16px 18px;
-    filter: drop-shadow(0 2px 0 hsl(0 0% 0% / 0.2));
+    margin-top: calc(var(--u) * -4);
+    transform-origin: calc(var(--u) * 16) calc(var(--u) * 18);
+    filter: drop-shadow(0 calc(var(--u) * 2) 0 hsl(0 0% 0% / 0.2));
   }
   .mm-play-mark {
     display: block;
@@ -588,8 +609,8 @@
     grid-area: 1 / 1;
     align-self: end;
     justify-self: center;
-    margin: 0 0 7px -3px;
-    font-size: var(--font-size-body);
+    margin: 0 0 calc(var(--u) * 7) calc(var(--u) * -3);
+    font-size: calc(var(--u) * 16);
     font-weight: var(--font-weight-regular);
     /* D403：官方没给文字设颜色（`MainMenuButton.cs:139-151`），`OsuSpriteText` 默认白色。 */
     color: hsl(0 0% 100%);

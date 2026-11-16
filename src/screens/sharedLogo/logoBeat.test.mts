@@ -117,11 +117,11 @@ test('没有曲目（source 为 null）：退回 60 BPM 的静息拍，ripple �
 })
 
 // 44 段 C（C11 logo 悬停心跳）：`step` 把「这一帧触发了新拍」报给调用方（官方 `OnNewBeat` 的 `beatIndex` 与 `timingPoint.TimeSignature.Numerator`，`OsuLogo.cs:291-318`）。
-test('step 返回新拍：没有新拍（拍号没变、第一次读）返回 null；新拍返回拍号与该处计时点的拍号分子', () => {
+test('step 返回新拍：没有新拍（拍号没变、第一次读）返回 null；新拍返回拍号、该处计时点的拍号分子、拍长、amplitudeAdjust 与 kiai（117：logo 节拍缩放要用）', () => {
   const b = createLogoBeat()
   assert.equal(b.step(1000, source(380), () => 0), null, '第一次读只记拍号，不算新拍')
   assert.equal(b.step(1010, source(390), () => 0), null, '拍号没变')
-  assert.deepEqual(b.step(1060, source(440), () => 0), { beatIndex: 1, timeSignature: 4 }, '440 + 60 = 500 越过第 1 拍')
+  assert.deepEqual(b.step(1060, source(440), () => 0), { beatIndex: 1, timeSignature: 4, beatLengthMs: 500, amplitude: 0.4, kiai: true }, '440 + 60 = 500 越过第 1 拍')
 })
 
 test('step 返回的拍号分子取计时点的 TimeSignature（3/4 拍：分子 3）', () => {
@@ -130,13 +130,13 @@ test('step 返回的拍号分子取计时点的 TimeSignature（3/4 拍：分子
   controlPoints.add(0, { kind: 'effect', time: 0, kiaiMode: false, scrollSpeed: 1 })
   const b = createLogoBeat()
   b.step(1000, { controlPoints, trackTimeMs: 900 }, () => 0) // 900 + 60 = 960 → 第 1 拍
-  assert.deepEqual(b.step(1060, { controlPoints, trackTimeMs: 1000 }, () => 0), { beatIndex: 2, timeSignature: 3 }, '1000 + 60 = 1060 / 500 → 第 2 拍')
+  assert.deepEqual(b.step(1060, { controlPoints, trackTimeMs: 1000 }, () => 0), { beatIndex: 2, timeSignature: 3, beatLengthMs: 500, amplitude: 0.4, kiai: false }, '1000 + 60 = 1060 / 500 → 第 2 拍')
 })
 
 test('没有曲目（静息 60 BPM）的新拍：拍号按 1000 ms 一拍算，分子 4（`TimingControlPoint.DEFAULT` 是 4/4）', () => {
   const b = createLogoBeat()
   b.step(900, null, () => 0)
-  assert.deepEqual(b.step(950, null, () => 0), { beatIndex: 1, timeSignature: 4 })
+  assert.deepEqual(b.step(950, null, () => 0.7), { beatIndex: 1, timeSignature: 4, beatLengthMs: 1000, amplitude: 1, kiai: false })
 })
 
 test('Impact：安排之后到点才出现，250 ms In 淡出、缩放 0.94 → 1.12；没安排时不可见', () => {

@@ -12,6 +12,7 @@ import {
   initialMenuState,
   nextButtonIndex,
   recordInteraction,
+  topLevelHotkey,
   type MenuStateMachine,
 } from './mainMenuState.ts'
 
@@ -100,4 +101,29 @@ test('nextButtonIndex：count=2 时双向环绕（含负数取模规整）', () 
 test('nextButtonIndex：count=0 时防御性返回 0，不抛异常', () => {
   assert.equal(nextButtonIndex(0, 1, 0), 0)
   assert.equal(nextButtonIndex(0, -1, 0), 0)
+})
+
+// 117（A-12）：展开态按钮的字母热键（官方 `ButtonSystem.cs:112` 设置 `Key.O, Key.S`；`:178` 开始游玩 `Key.P, Key.M, Key.L`；
+// `MainMenuButton.OnKeyDown`（`MainMenuButton.cs:269-280`）排除 Repeat 与 Ctrl / Shift / Alt / Super，命中 TriggerKeys 就触发，
+// 且只在按钮是 Expanded 时收得到（`:296`）。按物理键位（`KeyboardEvent.code`）判，与输入法、键盘布局无关。
+test('topLevelHotkey：P / M / L → 开始游玩，O / S → 设置；带修饰键、连发、Initial 态、别的键都不算', () => {
+  const key = (code: string, extra: Partial<{ repeat: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean }> = {}) => ({
+    code,
+    repeat: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ...extra,
+  })
+  for (const c of ['KeyP', 'KeyM', 'KeyL']) assert.equal(topLevelHotkey('topLevel', key(c)), 'play', c)
+  for (const c of ['KeyO', 'KeyS']) assert.equal(topLevelHotkey('topLevel', key(c)), 'settings', c)
+  assert.equal(topLevelHotkey('topLevel', key('KeyQ')), null, '别的字母')
+  assert.equal(topLevelHotkey('topLevel', key('Enter')), null, 'Enter 交给按钮自己')
+  assert.equal(topLevelHotkey('initial', key('KeyP')), null, 'Initial 态按钮没展开（任意键展开走另一条路）')
+  assert.equal(topLevelHotkey('topLevel', key('KeyP', { repeat: true })), null, '连发')
+  assert.equal(topLevelHotkey('topLevel', key('KeyP', { ctrlKey: true })), null, 'Ctrl')
+  assert.equal(topLevelHotkey('topLevel', key('KeyO', { shiftKey: true })), null, 'Shift')
+  assert.equal(topLevelHotkey('topLevel', key('KeyS', { altKey: true })), null, 'Alt')
+  assert.equal(topLevelHotkey('topLevel', key('KeyP', { metaKey: true })), null, 'Super')
 })

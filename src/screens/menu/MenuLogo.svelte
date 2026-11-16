@@ -1,18 +1,28 @@
 <script lang="ts">
   // 05b 号票：logo 的外观（官方 `osu.Game/Screens/Menu/OsuLogo.cs` 的结构等价物，像素自绘）。
   // 05e 号票：全站只有一个 logo，由 `../sharedLogo/SharedLogo.svelte` 挂在 `App.svelte` 的屏幕舞台上，位置、直径、透明度每帧由它按
-  // 交接计划算出再传进来；本组件只负责把这些值画出来，不知道自己在哪一屏。闪光、Impact、ripple 的逐帧值同样由 SharedLogo
-  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`、`--logo-ripple-*`），写在球上（`pulseHost()`，46b），本组件的样式读它们。
+  // 交接计划算出再传进来；本组件只负责把这些值画出来，不知道自己在哪一屏。闪光、Impact 的逐帧值同样由 SharedLogo
+  // 写成 CSS 自定义属性（`--logo-flash-alpha`、`--logo-impact-*`），写在按钮上（`pulseHost()`，46b）；ripple 的写在 ripple 自己身上（`rippleHost()`）。
   //
-  // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑，见其"视觉验证第 1 轮
-  // 发现的真实 bug"注释）：静息心跳是**逐帧刷新的连续动画**，绝不能加在可点击元素自身的
-  // `transform` 上——那会让元素的几何包围盒永远在变，Playwright 的可点击性检查要求连续两帧几何
-  // 稳定才判定"可点"，于是这个按钮会**永远点不中**。这里心跳动画只加在 `.menu-logo-pulse`
-  // （按钮内部一个 `pointer-events:none` 的纯装饰子层），`<button class="menu-logo">` 本身的尺寸
-  // 在没有交接时恒定不变（交接中它在动，Playwright 会等它停下来再点）。
-  import { attachBeatSync, type BeatSyncHandle, type BeatSyncSource } from '../../shell/beatSync.ts'
+  // 117（A-02、A-08、A-09、A-14）：层次照官方 `OsuLogo` 的容器树（`OsuLogo.cs:117-248`）：
+  //   悬停 / 按下 / 拖动（logoHoverContainer、logoBounceContainer）→ ripple（遮罩外，在最下）、振幅层 → 节拍层 →
+  //   频谱环、球（logoContainer，唯一被圆形遮罩的一层：渐变底 + 三角纹 + 闪光）、logo 字样、Impact 环（遮罩外）。
+  // 这几层的变换由 SharedLogo 每帧算好（`logoMotion.ts`），经 `setMotion()` 直接写在三处：球与字样与 Impact 所在的 `.menu-logo-visual`、
+  // 频谱环的 `<svg>`、ripple。不写在包裹层上：包裹层一旦有 `transform` 就成了隔离组，频谱环的 `plus-lighter` 只能在组内相加
+  // （`tests/43j-logo-fade-additive.spec.ts`、`05b-r11-blend-additive.spec.ts` 守这条）；`transform` 写在用 `plus-lighter` 的元素自己身上不影响它对页面相加。
+  //
+  // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑）：逐帧在变的缩放绝不能加在可点击元素自身的盒子上——
+  // Playwright 要求连续两帧几何稳定才判定「可点」。所以 `<button class="menu-logo">` 只是一块几何恒定（没有交接时）的圆形热区，
+  // 逐帧的缩放与位移都在它里面的 `.menu-logo-visual` 上（`transform` 不改按钮自己的盒子）。
+  // 与官方的差别：官方的热区就是被缩放、被拖动的那个圆（`OsuLogo.cs:89`），本仓热区留在静止位置（悬停时差 10%，拖动时差位移）。
   import LogoVisualiser from './LogoVisualiser.svelte'
+  import Triangles from '../../shell/Triangles.svelte'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+
+  /** 官方 logo 贴图的边长（本地单位），本仓沿用的代用值（`logoVisualiser.ts` 的 `LOGO_REFERENCE_SIZE` 同一个数，来历见那里）。球径 = 它 × 0.94。 */
+  const LOGO_LOCAL_SIZE = 460
+  /** OsuLogo.cs:42：球（logoContainer）= 贴图 × 0.94。 */
+  const SCALE_ADJUST = 0.94
 
   interface Props {
     diameter: number
@@ -27,20 +37,37 @@
     tabbable?: boolean
     /** 点击、Enter、空格都走这里（SharedLogo 在里面做点击门，并同步起播点击闪光）。 */
     onPress: () => void
-    /** beatSync 节拍来源：没有相关谱面时返回 `null`，本组件退回静息心跳（CLAUDE.md「界面不允许彻底静止」）。 */
-    getBeatSyncSource?: () => BeatSyncSource | null
+    /** 117：指针进入 / 离开球（官方 `OnHover` / `OnHoverLost`）。 */
+    onHoverChange?: (inside: boolean) => void
+    /** 117：左键按下 / 松开（官方 `OnMouseDown` / `OnMouseUp`，`OsuLogo.cs:385-398`）。 */
+    onPressChange?: (down: boolean) => void
+    /** 117：拖动（官方 `OnDrag` / `OnDragEnd`，`OsuLogo.cs:438-454`）：从按下点起的屏幕偏移（px）；`ended` 为真是松开。 */
+    onDrag?: (dxPx: number, dyPx: number, ended: boolean) => void
+    /** 117（A-14）：三角纹的种子（布局随机数）。 */
+    trianglesSeed?: number
   }
-  let { diameter, alpha = 1, visualiserAlpha, disabled = false, ariaLabel = 'osu! logo', tabbable = true, onPress, getBeatSyncSource = () => null }: Props = $props()
+  let {
+    diameter,
+    alpha = 1,
+    visualiserAlpha,
+    disabled = false,
+    ariaLabel = 'osu! logo',
+    tabbable = true,
+    onPress,
+    onHoverChange,
+    onPressChange,
+    onDrag,
+    trianglesSeed = 117,
+  }: Props = $props()
 
-  let pulseEl: HTMLElement | null = $state(null)
   let buttonEl: HTMLButtonElement | null = $state(null)
+  let visualEl: HTMLSpanElement | null = null
+  let rippleEl: HTMLSpanElement | null = null
+  let wrapEl: HTMLDivElement | null = null
+  let trianglesEl: HTMLSpanElement | null = null
 
-  $effect(() => {
-    const el = pulseEl
-    if (!el) return
-    const handle: BeatSyncHandle = attachBeatSync(el, getBeatSyncSource)
-    return () => handle.detach()
-  })
+  /** 一个 logo 本地单位的 px（贴图边长 460 单位 ↔ 球径 / 0.94）。Impact 环宽 10（`OsuLogo.cs:228`）按它换算。 */
+  const localUnit = $derived(diameter / (LOGO_LOCAL_SIZE * SCALE_ADJUST))
 
   /** 把 DOM 焦点送到球上（主菜单 Esc / 闲置收起后，logo 是唯一恒可交互的焦点落点，理由见 `MainMenu.svelte` 的 `returnFocusToLogo()`）。 */
   export function focus(): void {
@@ -48,16 +75,46 @@
   }
 
   /**
-   * 46b：SharedLogo 逐帧写闪光、Impact、ripple 自定义属性（`--logo-*`）的节点——球本身。读它们的三层（ripple、flash、impact）都在球里；
+   * 46b：SharedLogo 逐帧写闪光、Impact 自定义属性（`--logo-*`）的节点——按钮本身。读它们的两层（flash、impact）都在按钮里；
    * 写在外层会继承进频谱环的子树，每次写都让整个环重算样式。
    */
   export function pulseHost(): HTMLElement | null {
     return buttonEl
   }
 
+  /** ripple 在按钮之外（官方 rippleContainer 不在遮罩里，`OsuLogo.cs:133-148`），它的两个自定义属性写在它自己身上。 */
+  export function rippleHost(): HTMLElement | null {
+    return rippleEl
+  }
+
   /** 球是否正被指针悬停（过渡屏用它判就绪，官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。 */
   export function isHovered(): boolean {
     return buttonEl?.matches(':hover') === true
+  }
+
+  let lastVisual = ''
+  let lastRipple = ''
+  let lastVelocity = -1
+  /**
+   * 117：每帧的容器变换。`visual` 是球、字样、Impact 与频谱环共用的那一串（悬停 × 按下 × 振幅 × 节拍，加拖动位移）；
+   * `ripple` 是 ripple 的（只到按下那一层，加拖动位移，缩放另由 `--logo-ripple-scale` 给）。没变就不写。
+   * `trianglesVelocity`：三角纹的速度（1 = 基准），改的是每个三角形 CSS 动画的 `playbackRate`，当前进度不跳。
+   */
+  export function setMotion(visual: string, ripple: string, trianglesVelocity: number): void {
+    if (visual !== lastVisual) {
+      lastVisual = visual
+      if (visualEl) visualEl.style.transform = visual
+      const svg = wrapEl?.querySelector<SVGElement>('.logo-visualiser')
+      if (svg) svg.style.transform = `translate(-50%, -50%) ${visual}`
+    }
+    if (ripple !== lastRipple) {
+      lastRipple = ripple
+      if (rippleEl) rippleEl.style.transform = ripple
+    }
+    if (Math.abs(trianglesVelocity - lastVelocity) > 1e-3 && trianglesEl) {
+      lastVelocity = trianglesVelocity
+      for (const a of trianglesEl.getAnimations({ subtree: true })) a.playbackRate = trianglesVelocity
+    }
   }
 
   function handleKeydown(e: KeyboardEvent): void {
@@ -68,15 +125,53 @@
       onPress()
     }
   }
+
+  /** 框架开始拖动的门槛（屏幕 px，`MouseButtonEventManager.ClickDragDistance = 10`）。 */
+  const DRAG_START_PX = 10
+
+  /**
+   * 117（A-02）：左键按下 → 缩到 0.9；松开 → 弹回；按住移动超过 10 px 开始拖动（橡皮筋位移），松开弹回原处。
+   * 移动与松开挂在 `window` 上（指针离开球之后照样跟），不用指针捕获：捕获会把松开之后的 `click` 也送到球上，官方在球外松开不算点击。
+   */
+  function handlePointerDown(e: PointerEvent): void {
+    if (e.button !== 0) return
+    onPressChange?.(true)
+    const x0 = e.clientX
+    const y0 = e.clientY
+    let dragging = false
+    const move = (ev: PointerEvent): void => {
+      const dx = ev.clientX - x0
+      const dy = ev.clientY - y0
+      if (!dragging && Math.hypot(dx, dy) > DRAG_START_PX) dragging = true
+      if (dragging) onDrag?.(dx, dy, false)
+    }
+    const up = (ev: PointerEvent): void => {
+      if (ev.pointerId !== e.pointerId) return
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      onPressChange?.(false)
+      if (dragging) onDrag?.(ev.clientX - x0, ev.clientY - y0, true)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
 </script>
 
 <div
   class="menu-logo-wrap"
+  bind:this={wrapEl}
   style:width="{diameter}px"
   style:height="{diameter}px"
   style:--menu-logo-face-size="{diameter * 0.128}px"
   style:--menu-logo-glow-scale={diameter / MAIN_MENU_LOGO_DIAMETER}
 >
+  <!-- ripple：官方是整张 logo 贴图的一份加法拷贝，在振幅层之下、遮罩之外（`OsuLogo.cs:133-148`、`:325-329`），露出来的是球边外的一圈。 -->
+  <span class="menu-logo-ripple" bind:this={rippleEl} aria-hidden="true" style:opacity={alpha}>
+    <span class="menu-logo-ripple-disc"></span>
+  </span>
+
   <LogoVisualiser {diameter} alpha={visualiserAlpha} />
 
   <button
@@ -85,24 +180,45 @@
     bind:this={buttonEl}
     onclick={onPress}
     onkeydown={handleKeydown}
+    onpointerenter={() => onHoverChange?.(true)}
+    onpointerleave={() => onHoverChange?.(false)}
+    onpointerdown={handlePointerDown}
     aria-label={ariaLabel}
     {disabled}
     tabindex={tabbable ? 0 : -1}
     style:opacity={alpha}
     data-testid="menu-logo"
   >
-    <span class="menu-logo-ripple" aria-hidden="true"></span>
-    <span class="menu-logo-pulse" bind:this={pulseEl} aria-hidden="true"></span>
-    <span class="menu-logo-flash" aria-hidden="true"></span>
-    <span class="menu-logo-face">osu!</span>
-    <span class="menu-logo-impact" aria-hidden="true"></span>
+    <span class="menu-logo-visual" bind:this={visualEl} data-testid="menu-logo-visual" aria-hidden="true">
+      <span class="menu-logo-ball" data-testid="menu-logo-ball">
+        <!-- A-14：官方 TrianglesV2（`OsuLogo.cs:193-202`）：Thickness 0.009、ScaleAdjust 3、SpawnRatio 1.4、竖向渐变 #ff66ab → #b6346f；
+             层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。 -->
+        <span class="menu-logo-triangles" bind:this={trianglesEl}>
+          <Triangles
+            variant="v2"
+            width={LOGO_LOCAL_SIZE}
+            height={LOGO_LOCAL_SIZE}
+            unit="{diameter / LOGO_LOCAL_SIZE}px"
+            seed={trianglesSeed}
+            thickness={0.009}
+            scaleAdjust={3}
+            spawnRatio={1.4}
+            top="#ff66ab"
+            bottom="#b6346f"
+          />
+        </span>
+        <span class="menu-logo-flash"></span>
+      </span>
+      <span class="menu-logo-face">osu!</span>
+      <span class="menu-logo-impact" style:border-width="{10 * localUnit}px"></span>
+    </span>
   </button>
 </div>
 
 <style>
   /* 包裹层不设 `opacity`、`transform`、`filter`：频谱环靠 `mix-blend-mode: plus-lighter` 对**页面**做加法，包裹层一旦成为层叠上下文
    * 就成了隔离组，环只能在组内相加（`tests/43j-logo-fade-additive.spec.ts`、`05b-r11-blend-additive.spec.ts` 守这条）。
-   * 透明度因此分别写在球（`.menu-logo` 的 `opacity`）与频谱环（`LogoVisualiser` 的 `opacity`）自己身上。 */
+   * 透明度因此分别写在球（`.menu-logo` 的 `opacity`）、ripple 与频谱环（`LogoVisualiser` 的 `opacity`）自己身上。 */
   .menu-logo-wrap {
     position: relative;
     flex: none;
@@ -110,67 +226,69 @@
 
   button.menu-logo { pointer-events: auto; }
 
+  /* 热区：几何恒定的圆（`border-radius` 也裁命中测试），自己不画任何东西；不设 `overflow: hidden`——
+   * 官方被圆形遮罩的只有球本身（logoContainer，`OsuLogo.cs:172-179`），Impact 环与 ripple 都在遮罩之外，要向外扩（A-08）。 */
   .menu-logo {
     position: absolute;
     inset: 0;
     border-radius: 50%;
-    overflow: hidden;
-    isolation: isolate;
     border: none;
     padding: 0;
+    background: none;
     cursor: pointer;
-    display: grid;
-    place-items: center;
-    /* D402：官方的球是一块竖向渐变（`OsuLogo.cs:187-192`：`ColourInfo.GradientVertical(ff66ab, cc5289)`，值写在 osu.Game 的 C# 里，可抄），
-     * 明暗烘在渐变里：上亮下暗。此前是 `--accent-h` 的三段紫色径向渐变，被渲染态检测器判为 `ai-color-palette`。
-     * 球面的明暗结构保留（上亮下暗），颜色不再跟强调色走（官方也不跟）。 */
-    background: linear-gradient(180deg, #ff66ab, #cc5289);
-    /* 05b 关票修复轮 item 1b（leader 2026-10-04）：外发光半径按直径等比，不再是绝对 px。
-     * 来源：几何是 05 号静态稿 `design/screen-main-menu.html:268-270`（`--mm-logo-d: 200px`，`:96`）定的 `0 0 40px` / `0 0 90px`；
-     * 官方没有对应的 box-shadow，logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`：「The osu! logo sprite has a shadow included in its texture」），
-     * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。
-     * 比例取主菜单直径算：40/200 = 0.2D、90/200 = 0.45D ⇒ 主菜单（D=200）逐 px 不变；选歌页 D=48 时
-     * 变成 9.6px / 21.6px。`--menu-logo-glow-scale = diameter / MAIN_MENU_LOGO_DIAMETER`（模板 `style:` 绑定）。
-     * 05f 号票：颜色改成黑色。官方 logo 没有彩色外发光，这两层是贴图阴影的类比，无官方数值；透明度先取 0.35。 */
-    box-shadow:
-      var(--shadow-inset-highlight),
-      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35),
-      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35);
+    /* 不让浏览器把按住拖动当成文字选择或触屏平移。 */
+    touch-action: none;
   }
 
   .menu-logo:disabled {
     cursor: default;
   }
 
-  /* 静息心跳——`attachBeatSync` 命令式写入 `beat-live`/`idle`/`kiai` 三个类名与
-   * `--beat-pulse` 自定义属性（见 `src/shell/beatSync.ts`），风格与 `Toolbar.svelte` 同款。
-   * 只在这一层做逐帧动画，`.menu-logo` 按钮本身几何恒定，见文件头注释。 */
-  .menu-logo-pulse {
+  /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。 */
+  .menu-logo-visual {
     position: absolute;
     inset: 0;
-    border-radius: 50%;
+    display: grid;
+    place-items: center;
     pointer-events: none;
   }
 
-  .menu-logo-pulse:global(.idle),
-  .menu-logo-pulse:global(.beat-live) {
-    /* 官方 logoBeatContainer：先快速下压（60ms，Easing.Out）再用两拍时间 OutQuint 弹回，
-     * 净效果是"拍点最紧缩、拍间最舒张"——直接复用 `beatSync.ts` 的 `--beat-pulse` 钟形强度
-     * （拍点=1，半拍=0），映射到 `scale(1 - 0.02 * pulse)`，02 号系数近似官方 `ScaleTo(1-0.02*amp,…)`
-     * 里的降幅量级。 */
-    transform: scale(calc(1 - 0.02 * var(--beat-pulse, 0)));
+  /* 球：官方 logoContainer（CircularContainer，Masking，`OsuLogo.cs:172-213`）。 */
+  .menu-logo-ball {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    isolation: isolate;
+    /* D402：官方的球是一块竖向渐变（`OsuLogo.cs:187-192`：`ColourInfo.GradientVertical(ff66ab, cc5289)`，值写在 osu.Game 的 C# 里，可抄），
+     * 明暗烘在渐变里：上亮下暗。此前是 `--accent-h` 的三段紫色径向渐变，被渲染态检测器判为 `ai-color-palette`。 */
+    background: linear-gradient(180deg, #ff66ab, #cc5289);
+    /* 05b 关票修复轮 item 1b：外发光半径按直径等比（40/200 = 0.2D、90/200 = 0.45D）。官方 logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`），
+     * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。05f 号票：黑色、透明度 0.35（无官方数值）。 */
+    box-shadow:
+      var(--shadow-inset-highlight),
+      0 0 calc(40px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35),
+      0 0 calc(90px * var(--menu-logo-glow-scale, 1)) hsl(0 0% 0% / 0.35);
   }
-  /* D309：kiai 拍上不再有强调色外发光；kiai 拍的演出是白色加法闪光层（`.menu-logo-flash`）与频谱环透明度脉冲，逐帧值由 SharedLogo 算
-   * （官方 `OsuLogo.cs:331-342`）。 */
 
-  /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：alpha 与缩放是 SharedLogo 每帧按 `logoPulse.ts` 写进来的自定义属性，不再是无限循环的 keyframes。 */
+  .menu-logo-triangles {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* ripple 只在拍上发（官方 `OsuLogo.cs:325-329`）：一份球的加法拷贝，alpha 与缩放是 SharedLogo 每帧按 `logoPulse.ts` 写进来的自定义属性。
+   * 外层承接悬停 / 按下 / 拖动（`setMotion()`），内层的圆盘读自己的缩放；画在频谱环与球之下，看得见的是球边外扩出来的那一圈。 */
   .menu-logo-ripple {
     position: absolute;
     inset: 0;
-    border-radius: 50%;
-    border: 2px solid hsl(0 0% 100% / 0.5);
-    mix-blend-mode: plus-lighter;
     pointer-events: none;
+  }
+  .menu-logo-ripple-disc {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: linear-gradient(180deg, #ff66ab, #cc5289);
+    mix-blend-mode: plus-lighter;
     opacity: var(--logo-ripple-alpha, 0);
     transform: scale(var(--logo-ripple-scale, 1));
   }
@@ -180,9 +298,7 @@
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-black, 900);
-    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，不再是与直径无关
-     * 的固定 `1.6rem`——200px 场景下算出来仍是 25.6px（=1.6rem）。`--menu-logo-face-size` 由
-     * `.menu-logo-wrap` 按同一个 0.128 比例算出（见上面 `<div class="menu-logo-wrap">` 的 `style:` 绑定）。 */
+    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放（0.128 × 直径，200px 时是 25.6px）。 */
     font-size: var(--menu-logo-face-size, 1.6rem);
     color: hsl(0 0% 100% / 0.92);
     letter-spacing: -0.02em;
@@ -191,23 +307,25 @@
     text-shadow: 0 2px 6px hsl(340 60% 22% / 0.55);
   }
 
-  /* 官方 `OsuLogo` 的 flashLayer：白色加法层。点击（同帧置 0.4，再 1500 ms OutExpo）与 kiai 拍（0.2·amp）共用，逐帧 alpha 由 SharedLogo 写进来。 */
+  /* 官方 `OsuLogo` 的 flashLayer：白色加法层，在球的遮罩里。点击（同帧置 0.4，再 1500 ms OutExpo）与 kiai 拍（0.2·amp）共用，逐帧 alpha 由 SharedLogo 写进来。 */
   .menu-logo-flash {
     position: absolute;
     inset: 0;
-    border-radius: 50%;
     background: white;
     mix-blend-mode: plus-lighter;
     opacity: var(--logo-flash-alpha, 0);
     pointer-events: none;
   }
 
-  /* 官方 `OsuLogo.Impact()`——`BorderThickness=10` 逐字；透明度 FadeOutFromOne(250, In)、缩放 0.94 → 1.12 由 SharedLogo 按 `logoPulse.ts` 写进来。 */
+  /* 官方 `OsuLogo.Impact()`（`:221-239`、`:429-434`）：圆环的盒子是贴图大小（球径 / 0.94），不在球的遮罩里；
+   * 从 0.94（外缘正好是球边）线性扩到 1.12，同时 FadeOutFromOne(250, In)，逐帧值由 SharedLogo 按 `logoPulse.ts` 写进来。
+   * 环宽 `BorderThickness = 10` 是 logo 本地单位（随 logo 缩放），换算写在模板的 `border-width` 上。 */
   .menu-logo-impact {
     position: absolute;
-    inset: 0;
+    inset: calc(-50% * (1 / 0.94 - 1));
     border-radius: 50%;
-    border: 10px solid white;
+    border-style: solid;
+    border-color: white;
     pointer-events: none;
     opacity: var(--logo-impact-alpha, 0);
     transform: scale(var(--logo-impact-scale, 1));
