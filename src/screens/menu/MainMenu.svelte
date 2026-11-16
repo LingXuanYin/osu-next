@@ -68,7 +68,7 @@
   import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
   // 05e：logo 是全站唯一的共享层（`../sharedLogo/SharedLogo.svelte`），本屏只登记占位（按钮行里的 `LogoFacade`）并接收它每帧的尺寸。
   import { claimSharedLogo, focusSharedLogo } from '../sharedLogo/logoLayerHost.ts'
-  import { handoffNow } from '../sharedLogo/handoffClock.ts'
+  import { handoffClockInjected, handoffNow } from '../sharedLogo/handoffClock.ts'
   import type { LogoFrame } from '../sharedLogo/logoHandoff.ts'
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
@@ -792,11 +792,19 @@
   // 只在返回挂载时跑一次：逐帧写 `menuResumeAt` 的三个量，走满 `MENU_RESUME_MS` 后交还给静止值（`entering` 置假，模板不再接管 opacity / transform）。
   // 时钟同退场：可注入的 `handoffNow()`。进场中途开始退场则让位给退场：退场的时间轴从静止值起算，不接进场写到一半的值，
   // 所以进场最初的几十毫秒里点「开始游玩」会有一次几十 px 的按钮行跳变（OutQuint 在 100 ms 时已走完 97%，实际只在这几帧里看得到）；不处理。
+  // 135：没注入时钟时用 rAF 的帧时刻、从挂载后的第一帧起算：主菜单常在一个长帧里挂上，`performance.now()` 比这一帧的帧时刻晚几十毫秒，
+  // 按它算出的进度与画到屏上的那一帧对不上（第一帧已走了一截、之后又整段落后），500 ms 的 OutExpo 起步段会被拉歪。
   $effect(() => {
     if (!resuming || !entering || exiting) return
-    const startMs = handoffNow()
-    const step = (): void => {
-      const t = handoffNow() - startMs
+    const injected = handoffClockInjected()
+    let startMs = injected ? handoffNow() : Number.NaN
+    const step = (frameMs?: number): void => {
+      let t = 0
+      if (injected) t = handoffNow() - startMs
+      else if (frameMs !== undefined) {
+        if (Number.isNaN(startMs)) startMs = frameMs
+        t = frameMs - startMs
+      }
       const f = menuResumeAt(t)
       stageOpacity = f.screenAlpha
       areaOffsetX = f.buttonRowX
