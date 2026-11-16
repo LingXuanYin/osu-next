@@ -68,9 +68,11 @@ async function startSampler(page: Page, probe: string, markOn: string | null = n
           { capture: true },
         )
       }
-      const loop = (): void => {
+      // 时间戳取 rAF 回调的参数（= 这一帧的 `document.timeline` 时刻，CSS / WAAPI 动画按它取样），不取回调里的 `performance.now()`：
+      // 主线程有长任务时（远端 c-ux-select-green-2 的 B-03：一帧 64 ms、再一帧 329 ms）后者会比动画实际取样的时刻晚几十毫秒，拟合误差被冤枉放大。
+      const loop = (ts: number): void => {
         if (!state.running) return
-        state.rec.push({ t: performance.now(), v: fn() })
+        state.rec.push({ t: ts, v: fn() })
         requestAnimationFrame(loop)
       }
       state.rec.push({ t: performance.now(), v: fn() })
@@ -102,14 +104,15 @@ function frameStats(rec: Rec<unknown>[]): { p50: number; p95: number; max: numbe
 
 /**
  * 归一化曲线误差：样本 (t, value) 相对 [from → to] 的进度，与 `ease((t − t0) / duration)` 比，返回最大绝对差。
- * t0 是动画起点：允许落在 [起点下界, 起点下界 + 2.5 帧] 里取最优。调用方传的下界 = 元素第一次被采到的那一帧减一帧；
- * 上沿多给的一帧是浏览器的起播延迟：WAAPI / CSS 动画在元素第一次绘制之后的下一帧才定 `startTime`（pending → ready），
- * 本机实测元素在初值上停两帧（`B03-enter.json` 28 → 60 ms 两帧相同），之后与闭式曲线逐帧吻合。浏览器时间戳取整再差半帧。
+ * t0 是动画起点：允许落在 [起点下界, 起点下界 + 3.5 帧] 里取最优。调用方传的下界 = 元素第一次被采到的那一帧减一帧；
+ * 上沿多给的是起播延迟：WAAPI / CSS 动画在元素第一次绘制之后才定 `startTime`（pending → ready），元素在初值上停两到三帧
+ * （本机 `B03-enter.json` 28 → 60 ms 两帧相同；远端 c-ux-select-green-2 `B05-to-ranking.json` 44 / 61 / 73 ms 三帧为 0），之后与闭式曲线逐帧吻合。
+ * 这一两帧的起播延迟是浏览器的，曲线形状（缓动、时长）才是官方要对照的。
  */
 function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number): { err: number; t0: number } {
   let best = { err: Infinity, t0: t0Low }
-  for (let k = 0; k <= 50; k++) {
-    const t0 = t0Low + (k / 50) * frame * 2.5
+  for (let k = 0; k <= 70; k++) {
+    const t0 = t0Low + (k / 70) * frame * 3.5
     let err = 0
     for (const s of samples) {
       const progress = (s.value - from) / (to - from)
