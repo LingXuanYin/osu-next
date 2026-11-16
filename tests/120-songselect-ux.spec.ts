@@ -217,6 +217,31 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
   expect(last.filter((x) => x.v.startsWith('Ash-')).length, '旧行最终被移除').toBe(0)
 })
 
+test('B-02 回收中途同一集合又回来（Ash → Birch → Ash，间隔短于 200 ms）：被复用的面板还原成正常面板，不留下回收中的残影', async ({ page }) => {
+  await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
+  await dismissNotifications(page)
+  await quiet(page)
+  const click = async (name: string): Promise<void> => {
+    const box = (await setPanel(page, name).first().getByTestId('set-title').boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  await click('43m 02 Birch')
+  await page.waitForTimeout(60)
+  await click('43m 01 Ash')
+  await page.waitForTimeout(800)
+  const state = await page.evaluate(() => ({
+    expiring: document.querySelectorAll('[data-panel-expiring]').length,
+    rows: [...document.querySelectorAll<HTMLElement>('.ss-row')].map((r) => ({ testid: r.getAttribute('data-testid'), kind: r.getAttribute('data-panel-kind'), inert: r.inert, position: getComputedStyle(r).position })),
+  }))
+  artifact('B02-reuse', state)
+  expect(state.expiring, '没有残留的回收中面板').toBe(0)
+  expect(state.rows.length).toBeGreaterThan(0)
+  for (const r of state.rows) {
+    expect(r, '复用的行是正常面板').toEqual({ testid: 'beatmap-row', kind: 'beatmap', inert: false, position: expect.not.stringMatching(/^absolute$/) })
+  }
+  await expect(page.getByTestId('selected-version')).toHaveText(/^Ash-/)
+})
+
 // ---- B-03 ------------------------------------------------------------------------------------------------------------
 
 test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +150 单位 600 ms OutQuint 滑入并 200 ms In 淡入（BeatmapTitleWedge.cs:207-211、BeatmapDetailsArea.cs:57-61、FilterControl.cs:365-369）；页脚 500 ms OutQuint 上移 75 单位（ScreenFooter.cs:169-175）', async ({ page }) => {
