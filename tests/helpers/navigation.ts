@@ -80,6 +80,18 @@ export async function gotoSongSelect(page: Page): Promise<void> {
   await page.getByTestId('menu-logo').click()
   await page.getByTestId('menu-button-play').click()
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await settleSongSelectEntrance(page)
+}
+
+/**
+ * 120 / B-03：选歌页进场照官方滑入（楔形 ±150 单位 600 ms、页脚 75 单位 500 ms、页脚按钮 100 单位 240 ms + 序号 × 30 ms），
+ * 进场途中读到的几何是半路值。量静态版式的用例在进场走完后再读：等选歌页子树里所有**有限**动画结束（无限循环的装饰动画不等）。
+ */
+export async function settleSongSelectEntrance(page: Page): Promise<void> {
+  await page.getByTestId('song-select').evaluate(async (root) => {
+    const finite = root.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+    await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
+  })
 }
 
 /**

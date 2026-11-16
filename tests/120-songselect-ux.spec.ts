@@ -104,15 +104,18 @@ function frameStats(rec: Rec<unknown>[]): { p50: number; p95: number; max: numbe
 
 /**
  * 归一化曲线误差：样本 (t, value) 相对 [from → to] 的进度，与 `ease((t − t0) / duration)` 比，返回最大绝对差。
- * t0 是动画起点：允许落在 [起点下界, 起点下界 + 3.5 帧] 里取最优。调用方传的下界 = 元素第一次被采到的那一帧减一帧；
- * 上沿多给的是起播延迟：WAAPI / CSS 动画在元素第一次绘制之后才定 `startTime`（pending → ready），元素在初值上停两到三帧
- * （本机 `B03-enter.json` 28 → 60 ms 两帧相同；远端 c-ux-select-green-2 `B05-to-ranking.json` 44 / 61 / 73 ms 三帧为 0），之后与闭式曲线逐帧吻合。
- * 这一两帧的起播延迟是浏览器的，曲线形状（缓动、时长）才是官方要对照的。
+ * t0 是动画起点：下界由调用方给（= 元素第一次被采到的那一帧减一帧），上界 = 第一次采到之后的第 3 个渲染帧，按帧数不按毫秒。
+ * 起播要等几帧：Svelte 的过渡先挂一个 0 时长的占位动画、它结束（下一帧）才建真正的动画，后者再在下一次绘制时定 `startTime`；
+ * 元素因此在初值上停两到三帧，主线程有长帧时这几帧就长（远端 c-ux-select-frames-after `B02-switch-set.json`：出现于 13 ms，
+ * 13 → 63 ms 一个 50 ms 的长帧，约 97 ms 起播；`B05-to-ranking.json`：出现于 4 ms，约 70 ms 起播，都是第三帧之内）。起播之后与闭式曲线逐帧吻合。
+ * 起播的帧数是框架与浏览器的调度，曲线形状（缓动、时长）才是官方要对照的；起播延迟另记在返回值里（`startDelay`，毫秒）。
  */
-function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number): { err: number; t0: number } {
+function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number): { err: number; t0: number; startDelay: number } {
+  const sorted = [...samples].sort((a, b) => a.t - b.t)
+  const t0High = Math.max(t0Low + frame, sorted[Math.min(3, sorted.length - 1)]?.t ?? t0Low + frame)
   let best = { err: Infinity, t0: t0Low }
-  for (let k = 0; k <= 70; k++) {
-    const t0 = t0Low + (k / 70) * frame * 3.5
+  for (let k = 0; k <= 100; k++) {
+    const t0 = t0Low + (k / 100) * (t0High - t0Low)
     let err = 0
     for (const s of samples) {
       const progress = (s.value - from) / (to - from)
@@ -121,7 +124,7 @@ function curveError(samples: Array<{ t: number; value: number }>, from: number, 
     }
     if (err < best.err) best = { err, t0 }
   }
-  return { err: +best.err.toFixed(3), t0: best.t0 }
+  return { err: +best.err.toFixed(3), t0: best.t0, startDelay: +(best.t0 - (sorted[0]?.t ?? best.t0)).toFixed(1) }
 }
 
 /** 页内：元素自身到 `<body>` 的累乘不透明度（WAAPI / CSS 动画都反映在计算样式里）。 */
@@ -356,6 +359,29 @@ test('B-05 详情 → 排行榜：详情内容 300 ms OutQuint 淡出并左移 1
   expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.12)
   expect(after.some((r) => r.v.d && r.v.r), '两者有同时在场的帧（交叉淡化）').toBe(true)
   expect(s.rec[s.rec.length - 1]!.v.d, '详情内容最终卸载').toBeNull()
+})
+
+test('B-05 离场途中又换回来（详情 → 排行榜 → 详情，间隔短于 300 ms）：被复用的内容还原成正常页签内容，能点', async ({ page }) => {
+  await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
+  await dismissNotifications(page)
+  await quiet(page)
+  await page.getByTestId('ranking-tab').click()
+  await page.waitForTimeout(60)
+  await page.getByTestId('details-tab').click()
+  await page.waitForTimeout(800)
+  const state = await page.getByTestId('metadata-wedge').evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { id: el.id, ariaHidden: el.getAttribute('aria-hidden'), inert: (el as HTMLElement).inert, position: cs.position, pointerEvents: cs.pointerEvents, opacity: cs.opacity, translate: cs.translate }
+  })
+  artifact('B05-reuse', state)
+  expect(state, '复用的详情内容是正常页签内容').toEqual({ id: 'song-select-details-content', ariaHidden: null, inert: false, position: expect.not.stringMatching(/^absolute$/), pointerEvents: 'auto', opacity: '1', translate: 'none' })
+  await expect(page.getByTestId('metadata-wedge')).toHaveCount(1)
+  const hit = await page.getByTestId('metadata-wedge').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(r.height / 2, 20))
+    return !!top && el.contains(top)
+  })
+  expect(hit, '详情内容在命中测试里是最上层').toBe(true)
 })
 
 // ---- B-06 ------------------------------------------------------------------------------------------------------------
