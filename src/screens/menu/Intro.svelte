@@ -103,7 +103,7 @@
 
   function tick(nowMs: number): void {
     if (startMs === null) startMs = nowMs
-    elapsedMs = Math.round((nowMs - startMs) * 10) / 10
+    elapsedMs = nowMs - startMs
     const next = introFrameAt(nowMs - startMs)
     frame = next
     drawGlitch(nowMs - startMs, next.trianglesVisible)
