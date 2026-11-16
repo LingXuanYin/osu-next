@@ -37,7 +37,6 @@ import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
 import { buildPng } from './helpers/pngTools'
 import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
-import { shotRegion } from './helpers/framebuffer36c'
 
 // 50h：本文件逐像素读游玩画布（命中圈 / 鼓点的扫描线、taiko 带状区域对照入库基线）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
 // （`OsuScreenStack.cs:66-67`、`Player.cs:69`），基线是在无视差时截的，阶跃边缘会挪。开机即关视差（理由见 `parallaxOffAtBoot`）；不放宽容差。
@@ -264,24 +263,47 @@ const TAIKO_BASELINE_TIMES = [1500, 2450, 4500, 7300] as const
 const PIXEL_TOLERANCE = 16
 /** 超过 T 的像素数上限 K。 */
 const MAX_PIXELS_OVER = 100
+/** 47d：玩法带取到两张一致的截图为止，最多取几张（见 `shotPlayBandStable`）。 */
+const MAX_BAND_SHOTS = 4
 /** 失败消息与日志里列出的容差阶梯：每一级给出「差 > 该级」的像素数，换环境、重截时靠它看噪声分布。 */
 const TOLERANCE_LADDER = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64] as const
 
 interface BandBox { left: number; top: number; width: number; height: number }
 interface BandPixels { width: number; height: number; getPixel: (x: number, y: number) => [number, number, number, number] }
 
-/**
- * 页面里的玩法带：行 floor(barTop) … ceil(barTop + barHeight)（含两端），整行宽。
- * 47d：原来是整页 `page.screenshot()` 再裁，远端整份里 t=7300 读到过一次近黑的整带（115030 个像素差 > 16，第一个超出点 (238, 0) 实得 rgb(8,7,9)，基线 rgb(131,131,132)），
- * 这是 47d 的截图通路偶发拿到未合成的帧；改成取这块区域的截图，经页内 GL 读回（区域均值）印证，不一致就重拍（`shotRegion`，见 framebuffer36c.ts）。像素与整页截图裁出来的相同。
- */
+/** 页面里的玩法带的截图：行 floor(barTop) … ceil(barTop + barHeight)（含两端），整行宽。像素与整页截图裁出来的相同。 */
 async function shotPlayBand(page: Page, box: BandBox): Promise<BandPixels> {
   const barHeight = box.height * (200 / 768)
   const barTop = (box.height * 135) / 480
   const y0 = Math.floor(barTop)
   const height = Math.ceil(barTop + barHeight) - y0 + 1
-  const decoded = await shotRegion(page, { x: box.left, y: box.top + y0, width: box.width, height })
+  const decoded = decodePng(await page.screenshot({ clip: { x: box.left, y: box.top + y0, width: box.width, height } }))
   return { width: box.width, height, getPixel: (x, y) => decoded.getPixel(x, y) }
+}
+
+/**
+ * 47d：玩法带取到两张互相一致的截图才采用。原来是整页 `page.screenshot()` 取一张就比基线，交付前最后一轮远端整份里 t=7300 红过一次：
+ * 读到近黑的整带（115030 个像素差 > 16，第一个超出点 (238, 0) 实得 rgb(8,7,9)，基线 rgb(131,131,132)；其余三个时刻差 <= 1），
+ * 同一提交的 taiko 用例单跑 x5 与此前各批都过——47d 的截图通路偶发拿到未合成的帧。
+ * 这块带有 DOM 盖在上面（`shotRegion` 的页内 GL 读回要求探针区最上层是画布，这里 60 次读数全是「无法印证」），所以不拿 GL 当参照，
+ * 改用这个场景自己的性质：已暂停并 seek 到定点、喷泉关掉，画面是静止的，连着两张截图必须一致（差 > T 的像素数 <= K，与比基线用同一把尺）。
+ * 与之前取到的任何一张都不一致就等一帧再取，最多 4 张；取不到一致的两张就抛错，红。
+ * 不会掩盖产品问题：产品真画错时两张都是错的、彼此一致，照常拿去比基线、照常红（变异 m1 / m2 / m3 不变）。
+ */
+async function shotPlayBandStable(page: Page, box: BandBox, label: string): Promise<{ band: BandPixels; shots: number }> {
+  const shots: BandPixels[] = []
+  const notes: string[] = []
+  for (let n = 1; n <= MAX_BAND_SHOTS; n++) {
+    const cur = await shotPlayBand(page, box)
+    for (const earlier of shots) {
+      const d = diffBands(cur, earlier, PIXEL_TOLERANCE)
+      if (d.over <= MAX_PIXELS_OVER) return { band: cur, shots: n }
+      notes.push(`第 ${n} 张与前一张差 > ${PIXEL_TOLERANCE} 的像素 ${d.over} 个、最大差 ${d.maxDiff}`)
+    }
+    shots.push(cur)
+    await waitForNextRenderFrame(page)
+  }
+  throw new Error(`${label}：连着 ${MAX_BAND_SHOTS} 张截图里没有两张互相一致（静止画面，47d）：${notes.slice(0, 8).join('；')}`)
 }
 
 interface BandDiff {
@@ -346,10 +368,13 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
   await pauseGameplay(page)
   const recapture = process.env.OW_39D_RECAPTURE === '1'
   const diffs: string[] = []
+  const bandShots: string[] = []
   for (const t of TAIKO_BASELINE_TIMES) {
     await seekToTrackTime(page, t)
     await waitForNextRenderFrame(page)
-    const band = await shotPlayBand(page, box)
+    const stable = await shotPlayBandStable(page, box, `t=${t} ms 的玩法带`)
+    const band = stable.band
+    bandShots.push(`t=${t}:${stable.shots}`)
     const file = `${TAIKO_BASELINE_DIR}baseline-${t}.png`
     if (recapture) {
       mkdirSync(TAIKO_BASELINE_DIR, { recursive: true })
@@ -372,6 +397,8 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
     expect(vis.scroller ?? null, `t=${t} ms 没有旧版卷轴`).toBeNull()
     for (const o of vis.objects) expect(o.taikoSwell?.legacy ?? null, `t=${t} ms 内置摇铃时没有旧版摇铃读数`).toBeNull()
   }
+  // 47d：每个时刻取了几张截图才凑到两张一致的（2 = 第二张就一致；> 2 = 重拍过）。
+  test.info().annotations.push({ type: '47d-39d-玩法带截图数', description: bandShots.join(' ') })
   expect(diffs, '内置外观被改动了：四个时刻都读完再报，每帧一条').toEqual([])
 
   expect(errors).toEqual([])

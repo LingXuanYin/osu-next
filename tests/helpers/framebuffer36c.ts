@@ -489,7 +489,7 @@ async function readVerified(page: Page, clip: Box, what: string): Promise<Return
     const png = decodePng(await page.screenshot({ clip }))
     const mean = meanRgb(png, 0, 0, png.width, png.height)
     if (before.kind !== 'ok') {
-      recordRead(attempt, 'unverified', attempt > 0 ? `${what} 重拍 ${attempt} 次后无法印证：${before.why}` : null)
+      recordRead(attempt, 'unverified', attempt > 0 ? `${what} 重拍 ${attempt} 次后无法印证：${before.why}` : `${what} 无法印证：${before.why}`)
       return png
     }
     if (before.rgb.every((v) => v < 0.5)) {
