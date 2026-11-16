@@ -127,18 +127,19 @@ test.describe('140 流畅度第三轮', () => {
     const errors = collectPageErrors(page)
     await toLoaderReady(page)
     await page.evaluate(() => {
-      const w = window as unknown as { __curve140: { lt: number; card: number; side: number }[]; __curve140stop: boolean }
+      const w = window as unknown as { __curve140: { lt: number; card: number; side: number; late: number }[]; __curve140stop: boolean }
       w.__curve140 = []
       w.__curve140stop = false
       const tx = (el: HTMLElement): number => {
         const m = new DOMMatrixReadOnly(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform)
         return m.m41 / el.offsetWidth
       }
-      const loop = (): void => {
+      const loop = (ts: number): void => {
         const root = document.querySelector<HTMLElement>('[data-loader-t]')
         const cards = document.querySelector<HTMLElement>('[data-testid="loader-cards"]')
         const side = document.querySelector<HTMLElement>('[data-testid="loader-side"]')
-        if (root && cards && side) w.__curve140.push({ lt: Number(root.dataset.loaderT), card: tx(cards), side: tx(side) })
+        // `late`：这次读样式比本帧起点晚了多少（同一帧里过渡屏自己的回调可能先占住主线程几百毫秒，比如挂游玩屏；合成器动画在这段时间里照走）。
+        if (root && cards && side) w.__curve140.push({ lt: Number(root.dataset.loaderT), card: tx(cards), side: tx(side), late: performance.now() - ts })
         if (!w.__curve140stop) requestAnimationFrame(loop)
       }
       requestAnimationFrame(loop)
@@ -146,7 +147,7 @@ test.describe('140 流畅度第三轮', () => {
     await page.keyboard.press('Control+Enter')
     await expect.poll(() => page.evaluate(() => (window as unknown as { __curve140: { lt: number }[] }).__curve140.some((f) => f.lt > 1400)), { timeout: 15_000 }).toBe(true)
     const samples = await page.evaluate(() => {
-      const w = window as unknown as { __curve140: { lt: number; card: number; side: number }[]; __curve140stop: boolean }
+      const w = window as unknown as { __curve140: { lt: number; card: number; side: number; late: number }[]; __curve140stop: boolean }
       w.__curve140stop = true
       return w.__curve140.filter((f) => f.lt <= 1400)
     })
@@ -154,9 +155,10 @@ test.describe('140 流畅度第三轮', () => {
     // 主线程装配游玩屏期间 rAF 本来就停（合成器动画照走，那是 A 量的），这里只要求滑入段里有采样可比。
     expect(samples.filter((s) => s.lt > 750 && s.lt < 1250).length, '滑入期间的采样帧').toBeGreaterThanOrEqual(2)
     for (const s of samples) {
-      // 合成器动画按帧时刻取值，`data-loader-t` 是同一帧里稍晚读的 performance.now()：允许落在 [lt − 40, lt + 5] 这段时刻的曲线值之间。
+      // `data-loader-t` 是过渡屏在本帧起点附近读的时钟；读计算样式时动画取的是读的那一刻（合成器动画不等主线程），
+      // 所以允许落在 [lt − 40, lt + late + 5] 这段时刻的曲线值之间（`late` = 读样式时距本帧起点多久）。
       const lo = cardOffsetAt(s.lt - 40) - 0.01
-      const hi = cardOffsetAt(s.lt + 5) + 0.01
+      const hi = cardOffsetAt(s.lt + s.late + 5) + 0.01
       expect(s.card, `左列横移 @${s.lt}（官方 OutQuint 在 ${lo.toFixed(3)}..${hi.toFixed(3)}）`).toBeGreaterThanOrEqual(lo)
       expect(s.card, `左列横移 @${s.lt}`).toBeLessThanOrEqual(hi)
       // 右栏与左列镜像（`:376,626`）。
@@ -183,23 +185,26 @@ test.describe('140 流畅度第三轮', () => {
       new MutationObserver(() => {
         if (w.__menuAt140 === null && document.querySelector('[data-testid="main-menu"]')) w.__menuAt140 = performance.now()
         if (w.__settingsAt140 === null && document.querySelector('[data-testid="settings-screen"]')) w.__settingsAt140 = performance.now()
+        // 诊断：各分区挂上的时刻（分片挂载时逐个出现）。
+        const sections = (window as unknown as { __sections140?: Record<string, number> }).__sections140 ?? ((window as unknown as { __sections140: Record<string, number> }).__sections140 = {})
+        for (const el of document.querySelectorAll<HTMLElement>('[data-testid="settings-screen"] section[data-section]')) sections[el.dataset.section!] ??= Math.round(performance.now())
       }).observe(document, { subtree: true, childList: true })
     })
     await gotoMainMenuInitial(page)
     await expect(page.locator('[data-testid="settings-screen"]'), '空闲时预挂上').toHaveCount(1, { timeout: 8000 })
     // 分片挂载可能还在跑：再等 2 s，覆盖主菜单出现后的整段空闲。
     await page.waitForTimeout(2000)
-    const { tasks, menuAt, settingsAt } = await page.evaluate(() => {
-      const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number; __settingsAt140: number }
-      return { tasks: w.__lt140, menuAt: w.__menuAt140, settingsAt: w.__settingsAt140 }
+    const { tasks, menuAt, settingsAt, sections } = await page.evaluate(() => {
+      const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number; __settingsAt140: number; __sections140?: Record<string, number> }
+      return { tasks: w.__lt140, menuAt: w.__menuAt140, settingsAt: w.__settingsAt140, sections: w.__sections140 ?? {} }
     })
     const after = tasks.filter((t) => t.start >= menuAt)
-    artifact('B-menu-longtasks.json', { menuAt, settingsAt, tasks })
+    artifact('B-menu-longtasks.json', { menuAt, settingsAt, sections, tasks })
     expect(Math.max(0, ...after.map((t) => t.dur)), `主菜单出现（${Math.round(menuAt)}）之后的长任务：${JSON.stringify(after)}`).toBeLessThan(100)
     expect(errors).toEqual([])
   })
 
-  test('C 冷启动的浏览器里放片头：开场段（片头第一帧到 600 ms）没有大帧（虚线环着色器在片头挂载之前就已编好）', async () => {
+  test('C 冷启动的浏览器里放片头：开场段（片头时钟起步到 600 ms）没有大帧（虚线环着色器在片头挂载之前就已编好）', async () => {
     test.setTimeout(180_000)
     const use = test.info().project.use
     for (let k = 0; k < 2; k++) {
@@ -236,10 +241,13 @@ test.describe('140 流畅度第三轮', () => {
         test.info().annotations.push({ type: `cold-run${k}`, description: JSON.stringify({ p50, long }) })
         expect(pageErrors).toEqual([])
         const limit = Math.max(50, 3 * p50)
-        // 片头第一帧之后的第一个帧间隔起算（第一帧本身是挂载那一帧，前面没有帧可比）。
+        // 从片头时钟写出第一个非 0 读数的那一帧起算，到 600 ms。之前那几帧 `data-elapsed` 还是 0：挂载那一段（远端改前改后都是约 250 ms 的一个间隔，
+        // 屏幕上是黑底、还没有任何东西——200 ms 之前欢迎字为空），不是这里要量的着色器编译；它单独记在报告里。
+        // 改前（126 之后）预热环自己的编译落在 el 283–400（远端 88 ms），正好在「wel」出现之后。
         for (let i = 1; i < frames.length; i++) {
           const a = frames[i - 1]!
           const b = frames[i]!
+          if (a.el <= 0) continue
           if (a.el > 600) break
           expect(b.t - a.t, `第 ${k} 轮开场段 el ${Math.round(a.el)}→${Math.round(b.el)} 的帧间隔`).toBeLessThanOrEqual(limit)
         }
