@@ -102,12 +102,14 @@ function frameStats(rec: Rec<unknown>[]): { p50: number; p95: number; max: numbe
 
 /**
  * 归一化曲线误差：样本 (t, value) 相对 [from → to] 的进度，与 `ease((t − t0) / duration)` 比，返回最大绝对差。
- * t0 是动画起点：允许落在 [起点下界, 起点下界 + 1.5 帧] 里取最优（输入到这一帧的样式落地之间最多差一帧，浏览器时间戳的取整再差半帧）。
+ * t0 是动画起点：允许落在 [起点下界, 起点下界 + 2.5 帧] 里取最优。调用方传的下界 = 元素第一次被采到的那一帧减一帧；
+ * 上沿多给的一帧是浏览器的起播延迟：WAAPI / CSS 动画在元素第一次绘制之后的下一帧才定 `startTime`（pending → ready），
+ * 本机实测元素在初值上停两帧（`B03-enter.json` 28 → 60 ms 两帧相同），之后与闭式曲线逐帧吻合。浏览器时间戳取整再差半帧。
  */
 function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number): { err: number; t0: number } {
   let best = { err: Infinity, t0: t0Low }
-  for (let k = 0; k <= 30; k++) {
-    const t0 = t0Low + (k / 30) * frame * 1.5
+  for (let k = 0; k <= 50; k++) {
+    const t0 = t0Low + (k / 50) * frame * 2.5
     let err = 0
     for (const s of samples) {
       const progress = (s.value - from) / (to - from)
@@ -200,6 +202,10 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
   const ashAfter = s.rec.filter((r) => r.t > mark).flatMap((r) => r.v.filter((x) => x.v.startsWith('Ash-')).map((x) => ({ t: r.t - mark, ...x })))
   const fading = ashAfter.filter((x) => x.o > 0.02 && x.o < 0.95)
   expect(fading.length, '旧行有处在淡出中途的帧').toBeGreaterThan(0)
+  const expE = ashAfter.filter((x) => x.expiring && x.v === 'Ash-E').map((x) => ({ t: x.t + mark, value: x.o }))
+  const fadeOut = curveError(expE, 1, 0, 150, outQuint, expE[0]!.t - frame, frame)
+  artifact('B02-fadeout-fit', fadeOut)
+  expect(fadeOut.err, '旧行淡出与 OutQuint 150 的最大归一化偏差').toBeLessThan(0.12)
   const moved = ashAfter.filter((x) => x.expiring && x.x - (ashX[x.v] ?? x.x) > 5)
   expect(moved.length, '旧行在淡出时向右移动').toBeGreaterThan(0)
   const maxShift = Math.max(...ashAfter.filter((x) => x.expiring).map((x) => x.x - (ashX[x.v] ?? x.x)))
