@@ -780,6 +780,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.cursorLayer.setVisible(visible)
   }
 
+  /** 128：恢复确认门期间游玩光标跟着真实指针走（官方 `OsuResumeOverlay.cs:82-83` 的门内光标）。传舞台内的画布像素坐标；传 `null` = 门放行，光标留在指针处直到 ruleset 收到下一个真实样本。 */
+  setLiveCursorPosition(canvasX: number | null, canvasY = 0): void {
+    this.cursorLayer.setLivePosition(canvasX, canvasY)
+  }
+
   /** 22h-2：FL 层每帧一次。中心跟随光标（`OsuRuleset.cursorPositionAt`，步进用游玩时间的帧间增量），尺寸由 `FlashlightSizeDriver` 给，
    *  dim 由存活滑条的跟踪状态给（`renderSliders` 已算好）。没有 FL 时整段不执行。 */
   private updateFlashlight(r: OsuRuleset, trackTimeMs: number): void {

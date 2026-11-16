@@ -24,8 +24,9 @@
   //     放行键：鼠标左右键点中光标，或光标悬停在它上面时按 osu! 的左 / 右键（缺省 Z / X，`:133-148`）。键盘这一路在 `Gameplay.svelte`：
   //     判定输入（`InputCapture.ts`）认出左 / 右键之后，门打开期间若 `cursorHovered` 为真就放行，这一下不进判定（`playState` 还不是 playing，
   //     等价于官方 `OsuResumeOverlayInputBlocker` 吃掉那一下）。悬停按指针位置与光标的包围盒算（官方 `IsHovered`），所以门一出现、指针没动时也算得出来。
-  //   - 偏离（写进 121 报告）：官方门期间显示游玩光标（`OsuResumeOverlay.cs:82-83`），本仓仍是菜单光标——游玩光标画在 osu! 渲染器里，
-  //     暂停期间不接收移动，补它要动渲染器，不在本票的文件范围。
+  //   - 128：官方门期间显示游玩光标、菜单光标收起（`OsuResumeOverlay.cs:82-83`：门里另起一个 `OsuCursorContainer`，门显示时 `LocalCursor` 返回它）。
+  //     本仓游玩光标画在 osu! 渲染器里：点击门把自己登记成光标提供者（应用级光标层据此收起菜单光标，等价 `LocalCursor != null`），
+  //     `Gameplay.svelte` 每帧把真实指针位置交给渲染器（`setLiveCursorPosition`），渲染器的光标层照指针画、不推进游戏时钟，也不记任何输入。
   //
   // 与 PauseMenu.svelte 同一个结构性理由：本组件是 .stage 的**兄弟节点**而非子节点，点击落在
   // 这个元素上不会经过 stageEl 的捕获阶段监听，天然不会被 InputCapture 当成一次判定输入。
@@ -36,6 +37,7 @@
   import { t } from '../i18n/index.ts'
   import { GameplayStrings } from '../i18n/strings/gameplay.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { cursorDisplay } from '../shell/menuCursorService.ts'
   import { resumeCountdownPitch } from './resumeGateSounds.ts'
   import { Easing, applyEasing } from '../storyboard/easing.ts'
   import { linearEasingCss, outQuint } from '../design/officialEasing.ts'
@@ -75,6 +77,20 @@
 
   let width = $state(0)
   let height = $state(0)
+  let gateEl: HTMLElement | undefined = $state()
+
+  // 128：点击门是光标提供者（官方 `OsuResumeOverlay.LocalCursor`，`OsuResumeOverlay.cs:25`）：指针悬停在门上时菜单光标收起，由 `Gameplay.svelte` 让游玩光标出现。
+  // 倒数门没有（官方 `DelayedResumeOverlay` 不覆写 `LocalCursor`）。放行后的 500 ms 淡出里仍登记着：游玩光标不间断地留在指针处，不先闪一下菜单光标。
+  $effect(() => {
+    const el = gateEl
+    if (!el || kind !== 'click') return
+    return cursorDisplay.registerProvider(el, { providing: () => true })
+  })
+
+  /** 128：指针此刻悬停在点击门上（应用级光标层上一帧的判定）；`Gameplay.svelte` 据此让游玩光标显示。 */
+  export function cursorProvided(): boolean {
+    return gateEl !== undefined && cursorDisplay.isProviderHovered(gateEl)
+  }
 
   // ---- 点击门 ----
   const osuLayout = $derived(osuResumeLayout(width, height))
@@ -212,7 +228,7 @@
 
 <svelte:window onpointermovecapture={kind === 'click' ? onWindowPointermove : undefined} />
 
-<div class="resume-gate" data-testid="resume-gate" data-kind={kind} bind:clientWidth={width} bind:clientHeight={height} in:gateIn out:gateOut>
+<div class="resume-gate" data-testid="resume-gate" data-kind={kind} bind:this={gateEl} bind:clientWidth={width} bind:clientHeight={height} in:gateIn out:gateOut>
   {#if kind === 'click'}
     <p
       class="message"

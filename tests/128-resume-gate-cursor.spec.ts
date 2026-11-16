@@ -122,3 +122,46 @@ test('128：恢复门期间游玩光标显示并跟着指针走，菜单光标�
   expect((await readMenuCursor(page)).alpha, '游玩中菜单光标仍收起').toBeLessThan(0.01)
   expect(errors).toEqual([])
 })
+
+// ---------------------------------------------------------------- 截图（只在设了 OW_ARTIFACT_DIR 时跑：视觉验证用，不是门禁）
+
+for (const vp of [
+  { w: 1280, h: 720 },
+  { w: 1920, h: 1080 },
+  { w: 1024, h: 768 },
+] as const) {
+  test.describe(`截图 ${vp.w}x${vp.h} DPR 2`, () => {
+    test.use({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 2 })
+    test.skip(!ART, '截图只在设了 OW_ARTIFACT_DIR 时跑')
+
+    test('恢复门里：游玩光标（指针处）与橙色光标（暂停前位置）同屏', async ({ page }) => {
+      test.setTimeout(120_000)
+      await installFocusStub(page)
+      const play = await startPlay17c(page, mapOsz17c(5, 128001, '128'), 'c128')
+      const orangeAt = play.toClient(200, 140)
+      await page.mouse.move(orangeAt.x - 3, orangeAt.y - 3)
+      await page.mouse.move(orangeAt.x, orangeAt.y)
+      await page.waitForTimeout(600)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('pause-menu')).toBeVisible()
+      const btn = (await page.getByTestId('pause-resume').boundingBox())!
+      await page.mouse.move(btn.x + btn.width / 2 - 5, btn.y + btn.height / 2 - 5)
+      await page.mouse.move(btn.x + btn.width / 2, btn.y + btn.height / 2)
+      await page.mouse.down()
+      await page.mouse.up()
+      await expect(page.getByTestId('resume-gate')).toBeVisible()
+      // 指针挪到游玩区右侧一处空地，慢慢划一小段让拖尾出来；橙色光标缩回需要 1000 ms。
+      const stage = { left: play.box.left, top: play.box.top }
+      const to = { x: stage.left + play.box.width * 0.68, y: stage.top + play.box.height * 0.62 }
+      await page.mouse.move(to.x - 90, to.y - 40, { steps: 6 })
+      await page.mouse.move(to.x, to.y, { steps: 6 })
+      await page.waitForTimeout(1300)
+      const tag = `${vp.w}x${vp.h}`
+      await shot(page, `128-gate-${tag}-full.png`)
+      const orange = (await page.getByTestId('resume-cursor').boundingBox())!
+      const clip = (cx: number, cy: number, half: number) => ({ x: Math.max(0, cx - half), y: Math.max(0, cy - half), width: half * 2, height: half * 2 })
+      await page.screenshot({ path: join(ART!, `128-gate-${tag}-live-cursor.png`), clip: clip(to.x, to.y, 90) })
+      await page.screenshot({ path: join(ART!, `128-gate-${tag}-orange-cursor.png`), clip: clip(orange.x + orange.width / 2, orange.y + orange.height / 2, 90) })
+    })
+  })
+}
