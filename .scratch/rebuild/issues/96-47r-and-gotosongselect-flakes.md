@@ -18,6 +18,10 @@
 
 c-ss3 段（2026-11-16）对第 2 条多一份旁证：它本机 59 ×4 里有一遍卡在 `gotoSongSelect`。
 
+### leader 追加（2026-11-16，c-play4 报回）
+
+- `tests/21b-1-fail-overlay.spec.ts:348`：远端回归 `c-play4-48k-reg-2`（`<pruned>`）上红过一次。这条用例在 `:359-378` 要在暂停菜单淡出的 200 ms 里做完三次 Playwright 往返，远端延迟一大就来不及，在 `:378` 红。本分支和起点 `afd5bcd7` 各单条复跑 6 次，全过。可以减少往返次数，只改测试。证据：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-play4/remote/c-play4-48k-reg-2-1.txt`、`c-play4-21b1-{head,base}-1*.txt`。
+
 ## 证据
 
 - c-play3 报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-play3.md`「范围外的发现」3、4；47r ×10 / ×20 对照在 `c-play3/regression-remote.txt`。
