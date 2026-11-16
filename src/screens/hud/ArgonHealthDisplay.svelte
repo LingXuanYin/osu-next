@@ -3,10 +3,11 @@
   // 路径着色器（`ArgonBarPath`）是官方资源库里的文件，不在 `.cs` 里，路径形状自绘：横向胶囊，粗 20（半径 10），中心线在盒子顶端的 y = 10 ——
   // 依据是血条线（`ArgonSkin.cs:182`）的 Y = 血条 Y + `MAIN_PATH_RADIUS`，正好接在这条中心线上；分数在它下面（`:192` 的 Y = 50）。已知偏离：盒子下半（BarHeight 的 30）官方怎样用在路径上不可知，这里留空（发光溢出用）。
   // 动态照官方：显示值按半衰期 50 ms 阻尼追血量；失误时「损伤段」（显示值 → 失误前的发光值）停 500 ms 变红再收回（`healthDisplayModel.ts`）。
+  // 122：开局 3 s 逐步充满并每步闪一次（`HealthDisplay.cs:105-123`）、命中时光晕闪白（`ArgonHealthDisplay.cs:188-198`）、失误时损伤段从白经粉到红（`:200-216`）；曲线都在 `healthDisplayModel.ts`，这里每帧把它的读数写成 CSS 变量与宽度。
   import { onMount } from 'svelte'
   import { t } from '../../i18n/index.ts'
   import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
-  import { createHealthDisplay, stepHealthDisplay } from './healthDisplayModel.ts'
+  import { createHealthDisplay, startInitialAnimation, stepHealthDisplay } from './healthDisplayModel.ts'
   import { HEALTH, HEALTH_LINE, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
 
   interface Props {
@@ -14,12 +15,14 @@
     health: number
     /** 自上次以来出现了新的失误（命中判定但血量减少），每次递增。 */
     missCount: number
+    /** 自上次以来成功命中的判定数，每次递增（官方 `HealthDisplay.onNewJudgement`：`IsHit` 且不是 `IgnoreHit` 时 `Flash`）。 */
+    hitCount?: number
     /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
     placement?: Placement | null
     /** 血条线（`ArgonSkin.cs:178-184`）是血条 / 分数 / 准确率这一组的衬底，组里有旧版件时不画（39i）。 */
     showLine?: boolean
   }
-  let { health, missCount, placement = null, showLine = true }: Props = $props()
+  let { health, missCount, hitCount = 0, placement = null, showLine = true }: Props = $props()
 
   const R = HEALTH.radius
   const SPAN = HEALTH.width - 2 * R
@@ -27,21 +30,38 @@
   let healthBar = $state(0)
   let glowBar = $state(0)
   let mainAlpha = $state(0)
+  let glowAlpha = $state(0)
+  let glowWhite = $state(0)
+  let glowRed = $state(0)
+  let glowBase = $state(1)
+  let damageRgb = $state('rgb(255 255 255)')
   let missing = $state(false)
 
   let seenMisses = 0
+  let seenHits = 0
   onMount(() => {
-    // 初始值：官方 `PlayInitialIncreaseAnimation` 默认真，血条从 0 涨到当前值（`HealthDisplay.cs` 的 `startInitialAnimation`）；这里直接从 0 起让阻尼完成这件事。
+    // 初始值：官方 `PlayInitialIncreaseAnimation` 默认真（`HealthDisplay.cs:105-123`）：从 0 起每 150 ms 涨 0.05、每步闪一次，血量第一次变化时结束；时钟是墙钟（官方也没接游玩时钟，`:107` 的 TODO）。
+    seenMisses = missCount
+    seenHits = hitCount
     let last = performance.now()
+    startInitialAnimation(display, last, health)
     let frame = requestAnimationFrame(function tick(now: number) {
       const missed = missCount !== seenMisses
+      const hits = hitCount - seenHits
       seenMisses = missCount
-      stepHealthDisplay(display, { health, nowMs: now, dtMs: Math.min(now - last, 100), missed })
+      seenHits = hitCount
+      stepHealthDisplay(display, { health, nowMs: now, dtMs: Math.min(now - last, 100), missed, hits })
       last = now
       healthBar = display.healthBar
       glowBar = display.glowBar
       mainAlpha = display.mainAlpha
+      glowAlpha = display.glowAlpha
       missing = display.missing
+      glowWhite = display.glow.white
+      glowRed = display.glow.red
+      glowBase = display.glow.base
+      const [r, g, b] = display.damageColour
+      damageRgb = `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`
       frame = requestAnimationFrame(tick)
     })
     return () => cancelAnimationFrame(frame)
@@ -65,9 +85,26 @@
 >
   <div class="track"></div>
   <!-- 损伤段：显示值到发光值（失误时变红，500 ms 后收回）。胶囊两端各一个半径：左端藏在主条下面，右端落在发光值的位置（与主条同一套「端点 ± 半径」）。 -->
-  <div class="damage" data-testid="hud-health-damage" class:on={missing} style:left={`calc(var(--hud-u) * ${endX(healthBar) - R})`} style:width={`calc(var(--hud-u) * ${Math.max(endX(glowBar) - endX(healthBar), 0) + 2 * R})`}></div>
+  <div
+    class="damage"
+    data-testid="hud-health-damage"
+    style:left={`calc(var(--hud-u) * ${endX(healthBar) - R})`}
+    style:width={`calc(var(--hud-u) * ${Math.max(endX(glowBar) - endX(healthBar), 0) + 2 * R})`}
+    style:background-color={damageRgb}
+    style:opacity={glowAlpha}
+  ></div>
   <div class="fill" data-testid="hud-health-fill" style:width={`calc(var(--hud-u) * ${endX(healthBar) + R})`} style:opacity={mainAlpha}></div>
-  <div class="glow" data-testid="hud-health-glow" class:missing style:left={`calc(var(--hud-u) * ${endX(healthBar) - 40})`} style:opacity={mainAlpha}></div>
+  <!-- 光晕在发光条的末端（`ProgressRange.Y = max(发光值, 显示值)`）：平时与主条末端重合，失误时落在损伤段的远端。颜色 = 基色 / 红 / 白三个锚点的加权（`GlowWeights`），alpha 基色 0.5、红与白 1。 -->
+  <div
+    class="glow"
+    data-testid="hud-health-glow"
+    data-glow-white={glowWhite.toFixed(3)}
+    data-glow-red={glowRed.toFixed(3)}
+    style:left={`calc(var(--hud-u) * ${endX(Math.max(glowBar, healthBar)) - 40})`}
+    style:opacity={glowAlpha * (0.5 * glowBase + glowWhite + glowRed)}
+    style:--glow-white={`${(glowWhite * 100).toFixed(2)}%`}
+    style:--glow-red={`${(glowRed + glowBase > 0 ? (glowRed / (glowRed + glowBase)) * 100 : 0).toFixed(2)}%`}
+  ></div>
 </div>
 <!-- 血条线（`ArgonSkin.cs:178-184`、`:266-269`）：45 × 3，原点 CentreLeft、Y = 30，圆角 0.5 × 短边。 -->
 {#if showLine}
@@ -104,14 +141,9 @@
     mix-blend-mode: plus-lighter;
   }
 
-  /* 失误的损伤段（官方 `ArgonHealthDisplay.cs:211-212`：发光条颜色 (255, 147, 147) → (255, 93, 93)，100 ms 与 800 ms OutQuint）。 */
+  /* 损伤段（官方发光条的 `BarColour`，`ArgonHealthDisplay.cs:211-212`）：平时白，失误时 (255,147,147)（100 ms OutQuint）→ (255,93,93)（800 ms OutQuint）；颜色与不透明度由 `healthDisplayModel.ts` 逐帧给。 */
   .damage {
-    background: rgb(255 93 93 / 0);
-    transition: background-color 800ms var(--ease-out-quint);
-  }
-
-  .damage.on {
-    background: rgb(255 93 93);
+    background-color: rgb(255 255 255);
   }
 
   /* 发光：官方发光条半径 40、占比 0.6、颜色 #7ED7FD α0.5、加法混合（`:50`、`:62-63`、`:~96-103`）；颜色本仓取 HUD 强调色（`--hud-health-glow`）。失误时发光变 (253, 0, 0)（`:214-215`）。 */
@@ -121,13 +153,12 @@
     width: calc(var(--hud-u) * 80);
     height: calc(var(--hud-u) * 80);
     border-radius: 50%;
-    background: radial-gradient(circle, color-mix(in srgb, var(--hud-health-glow) 50%, transparent) 0%, transparent 70%);
+    --glow-white: 0%;
+    --glow-red: 0%;
+    /* 基色 → 红（失误）→ 白（命中闪）；alpha 另由 opacity 给（基色 0.5，闪与失误 1）。 */
+    background: radial-gradient(circle, color-mix(in srgb, white var(--glow-white), color-mix(in srgb, rgb(253 0 0) var(--glow-red), var(--hud-health-glow))) 0%, transparent 70%);
     mix-blend-mode: plus-lighter;
     pointer-events: none;
-  }
-
-  .glow.missing {
-    background: radial-gradient(circle, rgb(253 0 0 / 0.5) 0%, transparent 70%);
   }
 
   .health-line {

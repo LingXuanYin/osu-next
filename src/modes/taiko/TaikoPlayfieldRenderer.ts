@@ -29,7 +29,7 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { BufferImageSource, Container, FillGradient, Graphics, GraphicsPath, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
+import { BufferImageSource, Container, FillGradient, Graphics, GraphicsContext, GraphicsPath, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { readJudgementTints, WHITE_JUDGEMENT_TINT, type JudgementTint } from '../shared/judgementTints.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
@@ -37,6 +37,7 @@ import { getSkinTextureSync, getSkinTextureScale, getSkinVersion, loadSkinScoreF
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
+import { JUDGEMENT_MS, judgementPieceAt, ringAt, ringSpecs, type RingSpec } from './taikoJudgementMotion.ts'
 import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import type { ModeRenderer } from '../../engine/ModeRenderer.ts'
@@ -282,8 +283,12 @@ const EXPLOSION_INNER_RADIUS_UNITS = (TAIKO_DEFAULT_SIZE * TAIKO_PLAYFIELD_BASE_
 const EXPLOSION_GLOW_PLATEAU = EXPLOSION_INNER_RADIUS_UNITS / (EXPLOSION_INNER_RADIUS_UNITS + ARGON_GLOW_RADIUS)
 /** 旧版导入皮肤的命中图名（`TaikoLegacySkinTransformer.cs:228-239` 的 `getHitName`）：Great → `taiko-hit300`、Ok → `taiko-hit100`、Miss → `taiko-hit0`，强击图加 `k`（`:185`）。 */
 const LEGACY_HIT_NAME: Readonly<Record<ExplosionResult, string>> = { great: 'taiko-hit300', ok: 'taiko-hit100', miss: 'taiko-hit0' }
-/** 飘字反馈存活时长。 */
-const FLOATING_TEXT_MS = 600
+/** 122（D-02）：判定字（官方 `ArgonJudgementPiece`）的字体：Regular 20、字距 10（局部单位）。文字以 2 倍字号画、再按 `unit × 0.5` 缩放，放大到 2 倍显示（1080p 以上）时仍清晰。 */
+const JUDGEMENT_FONT_UNITS = 20
+const JUDGEMENT_SPACING_UNITS = 10
+const JUDGEMENT_TEXT_SUPERSAMPLE = 2
+/** 环爆的环厚（官方 `RingExplosion` 的 `thickness`）。 */
+const JUDGEMENT_RING_THICKNESS = 4
 
 const TAIKO_SCOPE: RulesetScope = { ruleset: 'taiko', variant: 1 }
 
@@ -530,6 +535,17 @@ interface SwellVisual {
 
 interface FloatingTextVisual {
   readonly text: Text
+  /** 环爆的环（最多 8 个，`ringSpecs` 给个数；池里复用）。 */
+  readonly rings: Graphics[]
+}
+
+/** 一个在场的判定字：判定后经过的时间从 `spawnedAtMs` 起算（判定时刻，D343）。 */
+interface FloatingTextEntry {
+  readonly visual: FloatingTextVisual
+  readonly key: string
+  readonly spawnedAtMs: number
+  readonly result: ExplosionResult
+  readonly specs: readonly RingSpec[]
 }
 
 type FailDropKind = 'hit' | 'drumRoll' | 'swell'
@@ -545,6 +561,13 @@ interface FailDropPivot {
   baseScale: number
   frozenX: number
   frozenY: number
+}
+
+/** 字符串键 → 32 位种子（FNV-1a）。 */
+function hashKey(key: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193)
+  return h | 0
 }
 
 function judgementLabel(result: HitResult | null): string {
@@ -748,7 +771,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly swellPool: SwellVisual[] = []
   private readonly swellAssigned = new Map<number, SwellVisual>()
   private readonly floatingTextPool: FloatingTextVisual[] = []
-  private readonly floatingTextActive: { visual: FloatingTextVisual; spawnedAtMs: number; baseY: number }[] = []
+  private readonly floatingTextActive: FloatingTextEntry[] = []
+  private readonly judgementRingLayer: Container
+  private readonly ringContexts = new Map<number, GraphicsContext>()
   /** 判定飘字的颜色：`create()` 从 `--judgement-*` 令牌读一次（51 R1 / T2-17，与 osu、mania 同一出处）。 */
   private judgementTint: JudgementTint = WHITE_JUDGEMENT_TINT
   private readonly spawnedFloatingText = new Set<string>()
@@ -859,6 +884,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.objectsLayer.mask = this.objectsMask
     this.judgementLayer = new Container()
     this.judgementLayer.label = 'taiko-judgement'
+    this.judgementRingLayer = new Container()
+    this.judgementRingLayer.label = 'taiko-judgement-rings'
     this.explosionLayer = new Container()
     this.explosionLayer.label = 'taiko-explosions'
     this.barLineLayer = new Container()
@@ -1009,6 +1036,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.barLineLayer,
       this.objectsLayer,
       this.judgementLayer,
+      this.judgementRingLayer,
       this.proxyLayer,
       this.flyingLayer,
     ]
@@ -1309,6 +1337,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     while (this.floatingTextPool.length > 0) {
       const v = this.floatingTextPool.pop()!
       v.text.destroy()
+      for (const ring of v.rings) ring.destroy()
     }
     this.spawnedFloatingText.clear()
 
@@ -1341,6 +1370,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.objectsMask.destroy() // 自烘几何，必须销毁（它是物件层名下唯一剩下的子节点）
     this.objectsLayer.destroy({ children: false })
     this.judgementLayer.destroy({ children: false })
+    this.judgementRingLayer.destroy({ children: false })
+    for (const c of this.ringContexts.values()) c.destroy()
+    this.ringContexts.clear()
     this.explosionLayer.destroy({ children: false })
     this.barLineLayer.destroy({ children: false })
     this.proxyLayer.destroy({ children: false })
@@ -1809,7 +1841,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     if (this.failBook.active) this.applyFailDrop('hit', obj.index, visual.container, scale, trackTimeMs)
 
     // 18b（D335）：有 `taiko-hit300` 的导入皮肤把判定文字整个藏起来（`TaikoLegacySkinTransformer.cs:96-103`，爆炸替代它）。D343：飘字从判定时刻起播，不是物件时刻。
-    if (!this.hideJudgementText) this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, x, this.layout.barTop - 8, trackTimeMs, judgedAt ?? obj.time)
+    if (!this.hideJudgementText) this.maybeSpawnFloatingText(`hit:${obj.index}`, obj.judged, obj.result, judgedAt ?? obj.time)
   }
 
   /**
@@ -2471,8 +2503,23 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       flashAlpha: v.flash.visible ? v.flash.alpha * v.container.alpha : null,
     }))
     const swells = [...this.swellAssigned].map(([index, v]) => ({ index, layer: v.container.parent?.label ?? null, flashAlpha: v.legacy === null ? v.centreFlash.alpha * v.centre.alpha * v.container.alpha : null }))
+    const judgements = this.floatingTextActive.map((e) => ({
+      key: e.key,
+      result: e.result,
+      x: e.visual.text.x,
+      y: e.visual.text.y,
+      alpha: e.visual.text.alpha,
+      scale: (e.visual.text.scale.x * JUDGEMENT_TEXT_SUPERSAMPLE) / unit,
+      rotationRad: e.visual.text.rotation,
+      ringCount: e.specs.length,
+      ringAlpha: e.specs.length > 0 ? e.visual.rings[0]!.alpha : null,
+      additive: e.visual.text.blendMode === 'add',
+      fontUnits: Number(e.visual.text.style.fontSize) / JUDGEMENT_TEXT_SUPERSAMPLE,
+      letterSpacingUnits: Number(e.visual.text.style.letterSpacing) / JUDGEMENT_TEXT_SUPERSAMPLE,
+    }))
     return {
       trackTimeMs: this.lastTrackTimeMs,
+      judgements,
       settings: { hitAnimations: this.hitAnimationsNow, rateAdjusted: this.rateAdjustedNow, rate: this.rateNow },
       stageOrder: this.stage.children.map((c) => c.label ?? ''),
       hits,
@@ -2776,36 +2823,107 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       pooled.text.visible = true
       return pooled
     }
-    const text = new Text({ text: '', style: { fill: 0xffffff, fontFamily: canvasFontFamily(), fontWeight: 'bold', fontSize: 20 } })
+    // 122（D-02）：官方 Argon 判定字 Regular 20、字距 10、加色混合（`ArgonJudgementPiece.cs:47-56`）。
+    const text = new Text({
+      text: '',
+      style: {
+        fill: 0xffffff,
+        fontFamily: canvasFontFamily(),
+        fontWeight: 'normal',
+        fontSize: JUDGEMENT_FONT_UNITS * JUDGEMENT_TEXT_SUPERSAMPLE,
+        letterSpacing: JUDGEMENT_SPACING_UNITS * JUDGEMENT_TEXT_SUPERSAMPLE,
+      },
+    })
     text.anchor.set(0.5)
+    text.blendMode = 'add'
     this.judgementLayer.addChild(text)
-    return { text }
+    return { text, rings: [] }
   }
 
   private releaseFloatingText(visual: FloatingTextVisual): void {
     visual.text.visible = false
     visual.text.alpha = 1
+    visual.text.rotation = 0
+    for (const ring of visual.rings) ring.visible = false
   }
 
-  private maybeSpawnFloatingText(key: string, judged: boolean, result: HitResult | null, x: number, y: number, trackTimeMs: number, anchorTimeMs: number): void {
+  /** 环（官方 `RingPiece`：圆形、描边厚 4 画在圆内）：同直径的环共用一份几何。 */
+  private ringContext(size: number): GraphicsContext {
+    let c = this.ringContexts.get(size)
+    if (!c) {
+      c = new GraphicsContext().circle(0, 0, size / 2).fill(0xffffff).circle(0, 0, Math.max(size / 2 - JUDGEMENT_RING_THICKNESS, 0)).cut()
+      this.ringContexts.set(size, c)
+    }
+    return c
+  }
+
+  private maybeSpawnFloatingText(key: string, judged: boolean, result: HitResult | null, anchorTimeMs: number): void {
     if (!judged || result === null || this.spawnedFloatingText.has(key)) return
     this.spawnedFloatingText.add(key)
     const visual = this.acquireFloatingText()
     visual.text.text = judgementLabel(result)
-    visual.text.tint = this.judgementTint(result)
-    visual.text.position.set(x, y)
-    this.floatingTextActive.push({ visual, spawnedAtMs: anchorTimeMs, baseY: y })
+    const tint = this.judgementTint(result)
+    visual.text.tint = tint
+    const kind: ExplosionResult = result === HitResult.Great ? 'great' : result === HitResult.Ok ? 'ok' : 'miss'
+    // 环爆的随机量按键播种：回退再重播时同一个判定长得一样。
+    let seed = 0x9e3779b9 ^ hashKey(key)
+    const random = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    const specs = ringSpecs(kind, random)
+    while (visual.rings.length < specs.length) {
+      const ring = new Graphics(this.ringContext(specs[visual.rings.length]!.size))
+      ring.blendMode = 'add'
+      this.judgementRingLayer.addChild(ring)
+      visual.rings.push(ring)
+    }
+    for (let i = 0; i < visual.rings.length; i++) {
+      const ring = visual.rings[i]!
+      const spec = specs[i]
+      ring.visible = spec !== undefined
+      if (spec) {
+        ring.context = this.ringContext(spec.size)
+        ring.tint = tint
+      }
+    }
+    this.floatingTextActive.push({ visual, key, spawnedAtMs: anchorTimeMs, result: kind, specs })
   }
 
+  /**
+   * 122（D-02）：判定字的摆放与动效（官方 `ArgonJudgementPiece.PlayAnimation`；曲线在 `taikoJudgementMotion.ts`）。判定容器是边长 = 播放场高的方块（`FillMode.Fit`，
+   * `TaikoPlayfield.cs:157-163`），横向以判定线为中心；整块锚在方块中心，文字的 Y 相对方块高。Miss 的整块缩放与旋转绕方块中心：文字的下坠位移先缩放、再旋转。
+   */
   private updateFloatingText(trackTimeMs: number): void {
+    const { barTop, barHeight, hitTargetX } = this.layout
+    const unit = barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
+    const cx = hitTargetX
+    const cy = barTop + barHeight / 2
     for (let i = this.floatingTextActive.length - 1; i >= 0; i--) {
       const entry = this.floatingTextActive[i]!
-      const progress = clamp01((trackTimeMs - entry.spawnedAtMs) / FLOATING_TEXT_MS)
-      entry.visual.text.alpha = 1 - progress
-      entry.visual.text.y = entry.baseY - progress * 24 // 向上飘一段后淡出（故事 14）
-      if (progress >= 1) {
+      const elapsed = Math.max(trackTimeMs - entry.spawnedAtMs, 0)
+      if (elapsed >= JUDGEMENT_MS) {
         this.releaseFloatingText(entry.visual)
         this.floatingTextActive.splice(i, 1)
+        continue
+      }
+      const miss = entry.result === 'miss'
+      const st = judgementPieceAt(miss, elapsed)
+      const theta = (st.rotationDeg * Math.PI) / 180
+      const offset = st.textY * barHeight * st.pieceScale
+      const text = entry.visual.text
+      text.position.set(cx - Math.sin(theta) * offset, cy + Math.cos(theta) * offset)
+      text.rotation = theta
+      text.scale.set((unit / JUDGEMENT_TEXT_SUPERSAMPLE) * st.textScale * st.pieceScale)
+      text.alpha = st.alpha
+      for (let r = 0; r < entry.specs.length; r++) {
+        const ring = entry.visual.rings[r]!
+        const p = ringAt(entry.specs[r]!, elapsed)
+        ring.position.set(cx + p.x * unit, cy + p.y * unit)
+        ring.scale.set(unit)
+        ring.alpha = p.alpha * st.alpha
       }
     }
   }
