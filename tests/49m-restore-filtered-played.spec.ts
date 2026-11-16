@@ -18,7 +18,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { parseBeatmap } from '../src/beatmap/parser.ts'
 import { getDifficultyCalculator } from '../src/difficulty/registry.ts'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, settleSongSelectEntrance } from './helpers/navigation'
 import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
 import { frames, globalProbe, globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
@@ -256,6 +256,8 @@ async function dragUpper(page: Page, fraction: number): Promise<void> {
   // 导入留下的完成卡盖在右上角，会拦住按在端点上的鼠标（57 之后进游玩不再收走它，只有进判定才收；远端一遍读到上界没动、仍是 10.1）：先清掉。
   await dismissNotifications(page)
   await expect(page.getByTestId('notification-item')).toHaveCount(0)
+  // 120 / B-03：从游玩回来选歌页重新进场，筛选栏 600 ms 从右滑入（官方 `FilterControl.cs:365-375`）；读端点位置之前让进场走到终点，否则按下的点落在滑动前的位置上（远端上界一直读到 10.1）。
+  await settleSongSelectEntrance(page)
   await animationsDone(page)
   const track = await page.getByTestId('star-range-track').boundingBox()
   const nub = await nubOf(page, 'upper').boundingBox()
