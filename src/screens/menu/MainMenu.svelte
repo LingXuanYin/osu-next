@@ -11,7 +11,7 @@
   // 🔴 三条红线（票面）：官方常量/行为一律回参照树核实、不写"合理推断"；不写"怎么错都是绿"的
   // 断言；素材一律自绘。本文件引用的每一个官方数值都能在上面列的纯函数模块里指到源码行号，
   // 这里不重复贴引用。
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
@@ -132,8 +132,11 @@
      */
     exiting?: boolean
     onExited?: () => void
+    /** 118 A-03：按钮系统状态（挂载时报一次，之后每次变化报一次）。`App.svelte` 据此显隐工具栏（官方 `ButtonSystem.updateLogoState` 里的
+     *  `Toolbar.Show / Hide`，`ButtonSystem.cs:462-505`；规则在 `src/shell/toolbarVisibility.ts`）。 */
+    onStageChange?: (stage: 'initial' | 'topLevel') => void
   }
-  let { onPlay, onSettings, overlayOpen = false, exiting = false, onExited }: Props = $props()
+  let { onPlay, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange }: Props = $props()
 
   // 49x：这一次挂载是不是「从别的屏返回」（官方 `LogoArriving(logo, resuming)`，`MainMenu.cs:278-297`）：第一次到达（Intro 之后，`OnEntering`）为假，之后每次为真
   // （本仓主菜单每次进入都是重新挂载，`App.svelte` 的 `menuInstance`）。返回时按钮系统直接是 TopLevel（`:291`），整屏淡入、按钮行回位、侧翼闪光延后淡入（`:293-296`，
@@ -141,6 +144,10 @@
   const resuming = mainMenuEntry.arrive()
   let menuState = $state<MenuStateMachine>(initialMenuState(resuming, performance.now()))
   let expanded = $derived(menuState.stage === 'topLevel')
+  $effect(() => {
+    const stage = menuState.stage
+    untrack(() => onStageChange?.(stage))
+  })
 
   /** 按钮行里 logo 的占位（官方 `LogoFacade`）：宽度每帧跟着共享 logo 的当前尺寸（D308），见 `claimSharedLogo` 那一段。 */
   let facadeEl: HTMLDivElement | null = null
@@ -378,6 +385,9 @@
     if (overlayOpen) return
     if (isEditableEventTarget(e.target, e)) return
     if (e.key === 'Escape') {
+      // 118：点唱机浮层改为常驻挂载（收起动画要走完），它的 window 监听器注册得比主菜单早，先收到 Esc、关掉浮层并 `preventDefault()`；
+      // 到这里 `overlayOpen` 已经是 false。官方 Back 只被浮层吃掉一次（`OsuFocusedOverlayContainer.OnPressed` 返回 true），所以已被处理过的 Esc 不再收菜单。
+      if (e.defaultPrevented) return
       if (menuState.stage === 'topLevel') {
         e.preventDefault()
         playStageChangeSounds(true)

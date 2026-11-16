@@ -20,7 +20,7 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { buildFixtureOsz, grayPng, startFixture } from './helpers/framebuffer36c'
 import { centreOf, readLogoFrame } from './helpers/sharedLogo05e'
 import { readScreenUnit } from './helpers/screenUnit117'
@@ -78,6 +78,7 @@ async function moveMouse(page: Page, x: number, y: number): Promise<void> {
 }
 
 async function openSettings(page: Page): Promise<void> {
+  await revealToolbar(page) // 118 A-03：主菜单 Initial 态工具栏收着（官方 `ButtonSystem.cs:462-475`），刷新后回到的就是 Initial；先叫出来再点（已在显示时什么也不做）
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
 }

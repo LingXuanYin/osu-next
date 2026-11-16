@@ -12,7 +12,7 @@
 
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { playsOf, readUiSounds } from './helpers/uiSounds44'
 
@@ -71,6 +71,7 @@ test('X5 在 Initial 的主菜单上点工具栏首页：主菜单不重建，�
   const errors = collectPageErrors(page)
   await gotoMainMenuInitial(page)
   await waitForLogoSettled(page)
+  await revealToolbar(page) // 118 A-03：Initial 态工具栏照官方收着（ButtonSystem.cs:462-475），先 Ctrl+T 叫出来（Toolbar.cs:44-45）
   await page.evaluate(() => {
     ;(window as unknown as { __x5Node: Element | null }).__x5Node = document.querySelector('[data-testid="main-menu"]')
   })

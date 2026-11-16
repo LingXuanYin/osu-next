@@ -69,7 +69,8 @@ test.describe('10c 段 2b：悬空 Promise 接住之后的端到端', () => {
     })
 
     // 导入本身成功（进度卡走到「导入完成」，没有「不是合法的 .osz」）；注入只发生在它之后的 refresh 里。
-    await expect(page.locator('[data-testid="notification-item"][data-kind="progress"] p.message')).toHaveText(['导入完成'], {
+    // 118 E-16：完成文案带上谱面集名（官方 RealmArchiveModelImporter.cs:174-183「Imported {name}!」），原值整串「导入完成」→ 以「导入完成：」开头。
+    await expect(page.locator('[data-testid="notification-item"][data-kind="progress"] p.message')).toHaveText([/^导入完成：/], {
       timeout: 15000,
     })
     await expect(errorMessages(page)).toHaveText([READWRITE_COPY], { timeout: 15000 })

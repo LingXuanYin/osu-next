@@ -24,7 +24,7 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 
 // 三份夹具标题互不相同、互不包含（`toHaveText` 精确比对）。内容各不相同，避开导入的内容去重
@@ -92,6 +92,7 @@ test('05b D50：刷新后主菜单从曲库垫底——整库入队，按随机�
   // 前置条件：钉死确实生效（否则下面的红/绿都只是 1/3 的运气）。
   expect(await page.evaluate(() => [Math.random(), Math.random()])).toEqual([STUB_RANDOM, STUB_RANDOM])
 
+  await revealToolbar(page) // 118 A-03：刷新后落在 Initial 态，工具栏照官方收着（ButtonSystem.cs:462-475），先 Ctrl+T 叫出来
   await page.getByTestId('toolbar-jukebox-toggle').click()
   const popover = page.getByTestId('jukebox-popover')
   await expect(popover).toBeVisible()

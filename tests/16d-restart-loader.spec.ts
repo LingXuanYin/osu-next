@@ -13,7 +13,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { failerOsz, silentWav } from './helpers/failFixtures'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { clickEmptySpotOnce, saveFailureWatchAndGoToResults } from './helpers/saveFailed21b'
@@ -676,6 +676,8 @@ test.describe('16d 结算页按住 quickRetry', () => {
     await waitForGameplayPlaying(page)
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 60_000 })
     await watchLoaders(page)
+    // 118 A-03：结算页出现时工具栏才开始 PopIn（500 ms），点击会等它停稳；按住只有 500 ms，等它停稳再开始按，点击才落在按住途中。
+    await revealToolbar(page)
 
     await pressBackquote(page)
     await page.getByTestId('toolbar-settings').click()
