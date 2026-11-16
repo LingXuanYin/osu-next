@@ -26,6 +26,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
+import { openJukeboxPlaylist } from './helpers/jukeboxPlaylist'
 
 // 三份夹具标题互不相同、互不包含（`toHaveText` 精确比对）。内容各不相同，避开导入的内容去重
 // （`src/storage/setContentHash.ts`，`menu05b.ts` 的 `title` 选项头注释）。
@@ -97,12 +98,13 @@ test('05b D50：刷新后主菜单从曲库垫底——整库入队，按随机�
   const popover = page.getByTestId('jukebox-popover')
   await expect(popover).toBeVisible()
 
-  // 差异 2：队列 = 整库，顺序 = 存储顺序（旧实现只入队一首）。
-  await expect(popover.getByTestId('jukebox-queue-item')).toHaveText(storeOrder)
+  // 差异 2：队列 = 整库，顺序 = 存储顺序（旧实现只入队一首）。132：列表默认收着，先展开；行文字是「标题 + 艺术家」，这里只比标题那一段。
+  await openJukeboxPlaylist(popover)
+  await expect(popover.getByTestId('jukebox-queue-item-title')).toHaveText(storeOrder)
 
   // 差异 1：起播的是随机源指向的那一首（旧实现 = 存储顺序第一个）。
   await expect(popover.getByTestId('jukebox-current-title')).toHaveText(expectedTitle)
-  await expect(popover.locator('[data-testid="jukebox-queue-item"].is-current')).toHaveText(expectedTitle)
+  await expect(popover.locator('[data-testid="jukebox-queue-item"].is-current').getByTestId('jukebox-queue-item-title')).toHaveText(expectedTitle)
 
   // 主菜单自己的跑马灯走另一条渲染路径，同样是这一首。
   await expect(page.getByTestId('menu-ticker').locator('.mm-ticker-title')).toHaveText(expectedTitle)
