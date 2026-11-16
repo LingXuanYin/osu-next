@@ -1,6 +1,6 @@
 # 48k：每局出现 17 条 Svelte derived_inert 警告
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩
 **来源**：21b：每局 17 条 Svelte derived_inert 警告（来源未查清，非 21b）。；收尾批量开票 2026-11-13，leader roster
@@ -50,3 +50,11 @@ dev 模式（带 Svelte dev 检查的编译：`npm run dev` 起的服务，或�
 **Out of scope:**
 - 其它 Svelte dev 警告（除非与同一个根因相关）。
 - 把 dev 模式警告接进自动化门禁。
+
+- 2026-11-16 leader 关票：并入集成分支 `<pruned>`。根因：暂停层或失败层淡出的 200 ms 里，整个游玩屏分支停在 inert，主循环却还在每帧读 derived。两处改动：`fd8affc9` 让 `SkipOverlay` 的 `step` 和指针入口改读 `pointerBlocked` 的快照；`<pruned>` 把 `Gameplay.svelte` 的 `storyboardPassing` 从 `$derived` 改成同名函数，两处非响应式调用（ResizeObserver 回调、主循环）加括号。这一处改动在 leader 授权下越出了 c-play4 原定的区域。
+
+  先红：起点上流程 (2) 每次 18 / 20 / 16 条警告。改后在远端开发构建下（确认页面元素带 `__svelte_meta`）三条流程各跑两次，`<pruned>` 与 `<pruned>` 上都是 0 / 0 / 0。
+
+  回归：远端 `c-play4-48k-reg-2` 79 过、1 红、1 跳过；直接测 `storyboardPassing` 的 `36b:529`、`36b:541` 绿；红的 `21b-1:348` 判为计时偶发，单条复跑 6 次全过，追加到 96。
+
+  主循环在离场窗口里停下的做法 leader 裁定不做；剩下的 `isWatching` / `showHud` / `visualTargets` 有同样的潜在问题，也没有常驻用例看住这个警告，开成 109。报告 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-play4.md`。
