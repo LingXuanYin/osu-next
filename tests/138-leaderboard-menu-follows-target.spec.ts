@@ -59,7 +59,8 @@ test('菜单开着时滚动排行榜：菜单留着，并跟着它的卡片移�
   const cardDy = after.card.y - before.card.y
   expect(Math.abs(cardDy), '卡片确实被滚动了').toBeGreaterThan(10)
   expect(after.menu.y - before.menu.y, '菜单跟着卡片走').toBeCloseTo(cardDy, 0)
-  expect(after.menu.x, '水平方向不动').toBeCloseTo(before.menu.x, 0)
+  // 排行榜整体是斜切的，沿滚动方向走也带着水平位移；菜单跟的是卡片在屏幕上的位置，水平方向也同步。
+  expect(after.menu.x - before.menu.x, '水平方向也跟着卡片').toBeCloseTo(after.card.x - before.card.x, 0)
 
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)

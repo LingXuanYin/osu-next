@@ -260,6 +260,8 @@ test('排序方式与分组方式记住：选「按来源」排序、「按艺�
   await selectOption(page.getByTestId('sort-select'), 'source')
   await selectOption(page.getByTestId('group-select'), 'artist')
   await expect(page.getByTestId('sort-select')).toHaveAttribute('data-value', 'source')
+  // 137：排序 / 分组与搜索共用 250 ms 防抖，分组标题在去抖到点之后才出现，所以先等它出现再读个数。
+  await expect(page.getByTestId('group-header').first()).toBeVisible()
   const groups = await page.getByTestId('group-header').count()
   expect(groups).toBeGreaterThan(0)
 
