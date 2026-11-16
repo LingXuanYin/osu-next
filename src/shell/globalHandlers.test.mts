@@ -165,7 +165,7 @@ test('音乐热键：下一首成功 → 点唱机 next、OSD 弹「音乐播放
   const shown = h.osd.latest()
   assert.equal(shown?.toast.description, '音乐播放')
   assert.equal(shown?.toast.value, '下一首')
-  assert.equal(shown?.toast.shortcut, 'Mediatracknext / F5')
+  assert.equal(shown?.toast.shortcut, 'Media Next / F5')
   assert.equal(shown?.shownAtMs, 5000)
 })
 

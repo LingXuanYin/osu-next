@@ -70,7 +70,7 @@ test('子面板搜索：多词要全部命中，描述与键位可以分别命�
 // 一行的搜索词由「动作描述 + 每个非空槽位的可读文字」组成（官方 KeyBindingRow.cs:76：caption 在前，随后是每个绑定的可读文字）。
 test('行的搜索词：描述在前，随后是每个非空槽位的可读文字；空槽位不进（字面量）', () => {
   const row = keyBindingRowTerms('左键', [{ keys: ['z'] }, null, { keys: ['control', 'x'] }])
-  assert.deepEqual(row, { description: '左键', keyTexts: ['Z', 'Control+X'] })
+  assert.deepEqual(row, { description: '左键', keyTexts: ['Z', 'Ctrl-X'] })
 })
 
 test('行的搜索词接上搜索：按键位文字找得到、按空槽位的占位文字找不到', () => {

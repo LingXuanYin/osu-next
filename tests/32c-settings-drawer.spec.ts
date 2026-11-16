@@ -68,7 +68,7 @@ async function openSettingsFromToolbar(page: Page): Promise<void> {
 
 async function closeSettingsWithButton(page: Page): Promise<void> {
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 /** 抽屉外壳（App.svelte 的 `.settings-overlay`）。 */
@@ -191,7 +191,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await gotoSongSelect(page)
     await openSettingsFromToolbar(page)
     await page.keyboard.press('Escape')
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
     await expect(page.getByTestId('toolbar-settings')).toBeFocused()
   })
 
@@ -203,7 +203,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     expect(toolbarInert).toBe(false)
 
     await page.getByTestId('toolbar-settings').click()
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
     await expect(page.locator('.screen-stage')).not.toHaveAttribute('inert', '')
   })
 
@@ -242,7 +242,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('notification-item').filter({ hasText: 'FPS 表' }), '提示条不进通知托盘').toHaveCount(0)
 
     await tray.click()
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
     await expect(tray).toHaveAttribute('aria-expanded', 'true')
     await expect(tray).toBeFocused()
 
@@ -344,7 +344,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await page.keyboard.press('Control+o')
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await page.keyboard.press('Control+o')
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
   })
 
   test('O2 Ctrl+O 的自动重复键不切换（官方 ToolbarButton.cs:197 的 !e.Repeat）', async ({ page }) => {
@@ -352,11 +352,11 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     // 注意：用例先保证抽屉是关着的，只派发一个 `repeat: true` 的合成 keydown。断言「仍然关着」才能证明 `!repeat` 生效；
     // 若只按非重复键、看它开着，证明不了任何东西。
     await gotoSongSelect(page)
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', code: 'KeyO', ctrlKey: true, repeat: true, bubbles: true }))
     })
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
   })
 
   test('O3 改键后新键照样能开关抽屉：证明走的是改键表，不是写死的 Ctrl+O', async ({ page }) => {
@@ -374,7 +374,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     // 原值 → 新值（32d 修复）：子面板开着时主面板的「关闭」是 inert 的，点不到；先用返回钮收回子面板再关抽屉。
     await closeKeybindsSubPanel(page)
     await closeSettingsWithButton(page)
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
 
     await page.keyboard.press('F8')
     await expect(page.getByTestId('settings-screen')).toBeVisible()
@@ -429,7 +429,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await gotoSongSelect(page)
     const { slot } = await startCaptureOnLeftButton(page)
     await page.keyboard.press('Escape')
-    await expect(slot).toHaveText('Escape')
+    await expect(slot).toHaveText('Esc') // 123（E-11）：官方 ReadableKeyCombinationProvider 把 Escape 读作 Esc
     await expect(page.getByTestId('settings-screen')).toBeVisible()
   })
 
@@ -506,6 +506,6 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await closeSettingsWithButton(page)
     await advanceLoaderClock(page, 3000)
     await waitForGameplayPlaying(page)
-    await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+    await expect(page.getByTestId('settings-screen')).toBeHidden()
   })
 })

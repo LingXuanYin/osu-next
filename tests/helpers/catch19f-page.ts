@@ -36,7 +36,7 @@ export async function disableBreakLighten(page: Page): Promise<void> {
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   await page.getByTestId('settings-lighten-during-breaks-toggle').setChecked(false)
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 export async function importOszAndStart(page: Page, osz: Buffer, fixtureName: string): Promise<void> {

@@ -137,7 +137,7 @@ async function applySettings(page: Page, s: Settings): Promise<void> {
   if (s.lighten !== undefined) await page.getByTestId('settings-lighten-during-breaks-toggle').setChecked(s.lighten)
   if (s.fadeRed !== undefined) await page.getByTestId('settings-fade-playfield-when-health-low-toggle').setChecked(s.fadeRed)
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 async function importOsz(page: Page, file: { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
@@ -511,7 +511,7 @@ async function toggleStoryboardInLoader(page: Page, on: boolean): Promise<void> 
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   await page.getByTestId('settings-storyboard-video-toggle').setChecked(on)
   await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).toHaveCount(0)
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
 }
 
 // 拔线：`PlayerLoader` 不把 `showStoryboard` 传给 `buildCards` → 关掉时卡仍可见，红；`storyboardShown` 不传给场景 → 关掉后 `shown` 仍为真、视频仍在，红；

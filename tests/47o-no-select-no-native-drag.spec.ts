@@ -61,6 +61,8 @@ async function expectNoSelectionFrom(page: Page, el: Locator, where: string): Pr
 async function openSettings(page: Page): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  // 123（E-05）：点抽屉外面会关抽屉。滑入（600 ms）没走完时按「当时的位置」算出的点可能已经落到抽屉外，等它停稳再量。
+  await page.waitForFunction(() => (document.querySelector('.settings-overlay')?.getAnimations().length ?? 0) === 0)
 }
 
 const settingsTitle = (page: Page): Locator => page.getByTestId('settings-body').locator('header h1')
