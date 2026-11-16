@@ -38,3 +38,13 @@ export function blockedLayerAlphaAt(sinceMs: number): number {
   const pulse = (within - BLOCKED_FADE_IN_MS) / BLOCKED_PULSE_MS
   return 1 + (BLOCKED_PULSE_LOW - 1) * applyEasing(Easing.In, pulse)
 }
+
+/** `:77` 撤掉时的淡出时长（OutQuint）。 */
+export const BLOCKED_FADE_OUT_MS = 500
+
+/** 121（C-09）：撤掉 `sinceMs` 毫秒之后的透明度。`fromAlpha` 是撤掉那一刻的透明度（官方 `FadeOut` 从当前值起）。 */
+export function blockedLayerFadeOutAlpha(fromAlpha: number, sinceMs: number): number {
+  if (!Number.isFinite(sinceMs) || sinceMs <= 0) return fromAlpha
+  if (sinceMs >= BLOCKED_FADE_OUT_MS) return 0
+  return fromAlpha * (1 - applyEasing(Easing.OutQuint, sinceMs / BLOCKED_FADE_OUT_MS))
+}

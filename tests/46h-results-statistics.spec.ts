@@ -211,7 +211,20 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
     const cs = getComputedStyle(el)
     const max = el.querySelector('.stat-max')
     const mcs = max === null ? null : getComputedStyle(max)
-    return { size: cs.fontSize, spacing: cs.letterSpacing, maxSize: mcs?.fontSize ?? null, maxSpacing: mcs?.letterSpacing ?? null, maxText: max?.textContent ?? null }
+    // 121（C-02）：字距 −2 落在数字格上（格 = 1.08ch，两侧外边距合计 0.08ch − 2 单位），不再是整段的 `letter-spacing`。格的布局宽就是 1ch（参考字符 `0` 的前进宽）。
+    const spacingOf = (cell: Element | null | undefined): number => {
+      if (!cell) return Number.NaN
+      const c = getComputedStyle(cell)
+      const ch = cell.getBoundingClientRect().width
+      return Number.parseFloat(c.marginLeft) + Number.parseFloat(c.marginRight) - 0.08 * ch
+    }
+    return {
+      size: cs.fontSize,
+      spacing: String(spacingOf(el.querySelector(':scope > .fixed-width .fw-cell'))),
+      maxSize: mcs?.fontSize ?? null,
+      maxSpacing: String(spacingOf(max?.querySelector('.fw-cell'))),
+      maxText: max?.textContent ?? null,
+    }
   })
   sx(Number.parseFloat(valueStyle.size), '数值字号 20').toBeCloseTo(20 * u, 1)
   sx(Number.parseFloat(valueStyle.spacing), '数值字距 −2').toBeCloseTo(-2 * u, 1)
@@ -224,7 +237,7 @@ test('osu（滑条一局，不按键）：PERFECT 标记不出现，标题小牌
 
   sx(errors, '页面报错').toEqual([])
   // 拔线：`src/screens/results/StatisticDisplay.svelte` 的 `.stat-header` 的 `height: 12px` 改成 `14px`：标题小牌高度断言红。
-  //       同一处 `border-radius: 999px` 改成 `2px`：全圆角断言红。`.stat-value` 的 `font-size: 20px` 改成 `18px`、`letter-spacing: -2px` 改成 `0`：数值字号、字距断言红；
+  //       同一处 `border-radius: 999px` 改成 `2px`：全圆角断言红。`.stat-value` 的 `font-size: 20px` 改成 `18px`、数字格外边距里的 `−1` 单位改成 `0`：数值字号、字距断言红；
   //       `.stat-max` 的 `font-size: 12px` 改成 `10px`：满数字号断言红。
   //       `src/screens/results/statisticGrid.ts` 的 `perfectMarkOpacityAt` 里 `if (!perfect) return 0` 去掉：PERFECT 恒显示，本用例 toHaveCount(0) 红。
 })
