@@ -51,6 +51,9 @@ export const GLOBAL_ACTION_RULES: readonly GlobalActionRule[] = [
   { action: 'randomSkin', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'nextSkin', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'previousSkin', category: 'general', allowRepeat: false, needsReady: true },
+  // 118 A-11：回主菜单（官方 `GlobalActionContainer.cs:99` Alt+Home）。官方由工具栏的「主菜单」按钮收键（`ToolbarHomeButton.cs:16` Hotkey，`ToolbarButton.cs:195-200` 不处理重复）；
+  // 工具栏在启动屏 `OverlayActivation.Disabled` 时不收键（`Toolbar.cs:45`），所以同在 intro 门之后。
+  { action: 'home', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'increaseVolume', category: 'audioControl', allowRepeat: true, needsReady: false },
   { action: 'decreaseVolume', category: 'audioControl', allowRepeat: true, needsReady: false },
   { action: 'previousVolumeMeter', category: 'audioControl', allowRepeat: false, needsReady: true },

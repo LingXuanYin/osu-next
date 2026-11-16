@@ -158,6 +158,11 @@
   // ---- 右键菜单、删除 ----
   let menu = $state.raw<{ x: number; y: number; preset: ModPreset; el: HTMLElement } | null>(null)
   let deleteTarget = $state.raw<ModPreset | null>(null)
+  /** 118 A-05：最近一次要删的预设。确认框常挂、`open` 跟着 `deleteTarget` 走，收起动画期间正文用它。 */
+  let lastDeleteTarget = $state.raw<ModPreset | null>(null)
+  $effect.pre(() => {
+    if (deleteTarget !== null) lastDeleteTarget = deleteTarget
+  })
 
   function openMenu(event: MouseEvent, preset: ModPreset): void {
     event.preventDefault()
@@ -307,11 +312,12 @@
 />
 
 <!-- 官方 `DeleteModPresetDialog`（`DeletionDialog` 的按住确认框，正文是预设名）；确认即删，没有回收站、没有撤销（Q30）。 -->
-{#if deleteTarget}
+<!-- 118 A-05：常挂，`open` 跟着 `deleteTarget` 走（原来 `{#if deleteTarget}` 一关就卸载，收起动画走不了）。 -->
+{#if lastDeleteTarget}
   <ConfirmDialog
-    open={true}
+    open={deleteTarget !== null}
     title={t(ModsStrings.deleteTitle)}
-    message={deleteTarget.name}
+    message={(deleteTarget ?? lastDeleteTarget).name}
     confirmLabel={t(ModsStrings.delete)}
     dangerous={true}
     onConfirm={() => confirmDelete().catch(ignoreReportedStorageFailure)}

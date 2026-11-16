@@ -80,8 +80,27 @@
   //
   // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
-  import { onMount } from 'svelte'
-  import { subscribe, dismiss, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, type NotificationItem } from './notifications.ts'
+  //
+  // **118（A-06 / E-06）：进场、退场、补位与托盘开合的动效**，照官方 `Notification` / `NotificationOverlayToastTray` / `NotificationOverlay` 的变换做（变换原语见 `overlayMotion.ts`）。
+  // 每张卡三层，对应官方三层：`.notification-slot` = `Notification`（整体透明度、在 flow 里的位置）；`.notification-drag` = `DragContainer`（上下内边距各 3，甩出时的位移与旋转）；
+  // `.notification-item` = `MainContent`（卡片本身，进场时横向滑入）。
+  //   - 进场（`Notification.cs:257-267`）：整张 `FadeInFromZero(200)`（线性）；卡片从自身宽度处 `MoveToX(0, 500, OutQuint)`；白色加亮层（`initialFlash`，白 0.8、加色混合，`:201-206`）`FadeOutFromOne(2000, OutQuart)`。
+  //     组件挂载那一刻已经在的卡（托盘收起再展开、游玩后重新挂载）不再进场一次，`seen` 记着见过的卡。
+  //   - 补位（`NotificationOverlayToastTray.cs:81-82`）：flow 的 `LayoutDuration = 150`、`OutQuart`——位置变了的卡从屏幕上的当前位置走 150 ms 到新位置，中途再变就从当下接着走（`FlowContainer.cs:201-207`）。
+  //     新卡插在最上面，它的目标位置就是起点，不移动；下面的卡让位。做法是 FLIP：DOM 改动前记下每张卡在屏幕上的位置，改动后把位移差写成 `translate` 再走回 0。
+  //   - 退场分三种（原因由 `notifications.ts` 的 `takeRemovalReason` 给）：
+  //       · `closed`（左键点卡片，`Close(false)`，`Notification.cs:280-283`）：原地 `FadeOut(100)`，走完撤掉，下面的卡再补位；
+  //       · `flung`（× 钮与非左键，`Close(true)` → `DragContainer.FlingLeft`，`:377-391`）：水平速度取 −0.3 − 0.5·随机（单位/毫秒，`:386`），每帧竖直速度加 dt·0.005（重力，`:356-357`），
+  //         旋转 = min(0, X·0.1) 度、绕左上角（`:352`），这张卡在 flow 里占的高度按 max(0, 1 + X/300) 收缩（`BoundingBox`，`:300-311`），下面的卡跟着补位；整张 `FadeOut(600, In)`，走完撤掉；
+  //       · `forwarded`（到期、关闸收走，`NotificationOverlayToastTray.cs:136-161`）：先从 flow 里拿出来（其余卡立刻补位），原地 `MoveToOffset(400, 0)` + `FadeOut`，各 600 ms OutQuint（`NotificationOverlay.TRANSITION_LENGTH = 600`）。
+  //     退场中的卡不接收输入、不进读屏（`inert` + `aria-hidden`），`data-testid` 换成 `notification-item-leaving`：它已经不是一条通知了（官方 `WasClosed`）。
+  //   - 托盘开合（工具栏「通知」，`NotificationOverlay.cs:230-248`）：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`；收起时 600 ms 走完才撤掉。
+  //   - 托盘顶边跟着工具栏走（`OsuGame.cs:1720-1723` 每帧按 `Toolbar.Position.Y + DrawHeight` 写 `overlayOffsetContainer` 的上内边距）：工具栏 `MoveToY` 500 ms OutQuint，托盘的 `top` 同样 500 ms OutQuint。
+  //   - 托盘不再给自己开滚动：滚动容器会把甩出、转走的卡裁在自己的边框里（官方不裁）。只有卡片总高超过视口剩余高度时才打开纵向滚动（`.is-overflowing`），见样式。
+  import { onMount, untrack } from 'svelte'
+  import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, takeRemovalReason, type NotificationItem, type RemovalReason } from './notifications.ts'
+  import { setProp, tweenTo } from './overlayMotion.ts'
+  import { inQuad, linearEase, outQuart, outQuint } from '../design/officialEasing.ts'
   import Icon from './Icon.svelte'
   import LoadingSpinner from './LoadingSpinner.svelte'
   // 44 段 E：关闭钮是官方 `Notification.CloseButton : OsuClickableContainer`（`Notification.cs:400`，缺省悬停加点击）；卡片本身没有悬停 / 点击音。
@@ -92,24 +111,329 @@
 
   interface Props {
     /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
-     *  Toolbar.DrawHeight`——托盘的垂直偏移量跟着工具栏自己的位置走，不是写死的常量。工具栏隐藏时
-     *  （`Toolbar.Position.Y` 与 `DrawHeight` 的组合效果等价于工具栏这块空间不存在）托盘应该贴到
-     *  视口顶边（`top: 0`），不是继续空出一条工具栏高度的空白。上一轮 `top: var(--toolbar-height)`
-     *  是写死的，从未随 `App.svelte` 的 `hidden`（游玩中 `screen.name === 'play'`、Ctrl+T
-     *  `toolbarHidden`）变化——调用方原样传同一个布尔表达式即可，本组件不需要知道"为什么"隐藏。 */
+     *  Toolbar.DrawHeight`——托盘的垂直偏移量跟着工具栏自己的位置走，不是写死的常量。工具栏隐藏时托盘贴到视口顶边（`top: 0`）。
+     *  118：工具栏现在是动画进出的，托盘的 `top` 跟着同样走 500 ms OutQuint（见头注释）。调用方原样传工具栏的显示状态即可。 */
     toolbarHidden?: boolean
   }
   let { toolbarHidden = false }: Props = $props()
 
+  /** 渲染列表里的一项：还在的通知，或正在退场的那张（`leaving` 记着为什么离开）。 */
+  interface Entry {
+    readonly id: string
+    readonly item: NotificationItem
+    readonly leaving: RemovalReason | null
+  }
+
   // 与本仓「模块级 Map + 订阅者集合」单例的既有约定一致（`src/settings/store.ts` + 其消费方
   // `FpsMeter.svelte`/`KeybindsPanel.svelte` 等）：`subscribe()` 只推送**之后**的变更，不会在
   // 订阅那一刻重放当前快照。初值必须用同步的 `getAll()` 现取一次——否则任何在本组件挂载**之前**
-  // 已经存在的通知（例如壳层自身还在初始化、另一处代码抢先 `pushError` 了一条）会被吞掉，直到
-  // 下一次变更才第一次显示，这正是本文件自己要杜绝的那类"技术上没丢、但用户看不到"的静默失败。
-  let items = $state<readonly NotificationItem[]>(getAll())
+  // 已经存在的通知会被吞掉，直到下一次变更才第一次显示。
+  const initialItems = getAll()
+  let rendered = $state.raw<readonly Entry[]>(initialItems.map((item) => ({ id: item.id, item, leaving: null })))
+  /** 见过的卡：挂载时已经在的、以及进过场的。只有不在这里的新卡才走进场动画。 */
+  const seen = new Set<string>(initialItems.map((item) => item.id))
   // 核实方证伪 #8：工具栏通知入口现在是真正可交互的收起/展开开关（见 `notifications.ts`
   // `toggleTrayVisible` 头注释）——本组件只是它的一个渲染视图，不持有这份状态本身。
   let visible = $state(isTrayVisible())
+  /** 托盘在不在 DOM 上：比 `visible` 晚落下，收起动画走完才撤。 */
+  let trayPresent = $state(isTrayVisible())
+
+  let trayEl = $state<HTMLDivElement | null>(null)
+  let flowEl = $state<HTMLDivElement | null>(null)
+  let overflowing = $state(false)
+
+  /** 每张卡的三层元素（`registerSlot` 登记）。 */
+  interface SlotEls {
+    readonly slot: HTMLElement
+    readonly drag: HTMLElement
+    readonly card: HTMLElement
+    readonly flash: HTMLElement
+  }
+  const slots = new Map<string, SlotEls>()
+  /** 已经起了退场动画的卡，及其退场的「代」（同一 id 重新出现时作废旧的那次退场）。 */
+  const exiting = new Map<string, number>()
+  let exitGeneration = 0
+  /** 已经从 flow 里拿出来的卡（`forwarded`）。 */
+  const detached = new Set<string>()
+  /** 正在甩出的卡：每帧推进一次（`rAF`）。 */
+  const flinging = new Map<string, { x: number; y: number; vx: number; vy: number; naturalHeight: number; last: number | null }>()
+  let flingFrame: number | null = null
+
+  /** 1 个官方单位是多少 CSS px（`main.ts` 写在 `:root` 上的 `--s1`）。 */
+  function s1(): number {
+    const value = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s1'))
+    return Number.isFinite(value) && value > 0 ? value : 1
+  }
+
+  /** 把新快照并进渲染列表：还在的更新内容；不在了的原地留下、标上离开的原因；新来的接在末尾（`column-reverse` 下即最上面）。 */
+  function reconcile(next: readonly NotificationItem[]): void {
+    const byId = new Map(next.map((item) => [item.id, item] as const))
+    const known = new Set<string>()
+    const out: Entry[] = []
+    for (const entry of rendered) {
+      known.add(entry.id)
+      const live = byId.get(entry.id)
+      if (live) {
+        // 退场途中同一个 id 又出现了（调用方重新 push 了同一 id）：作废这次退场，复位成普通的卡。
+        if (entry.leaving !== null) reviveSlot(entry.id)
+        out.push({ id: entry.id, item: live, leaving: null })
+      } else if (entry.leaving !== null) {
+        out.push(entry)
+      } else {
+        const reason = takeRemovalReason(entry.id)
+        // 托盘收着时没有东西可看，直接撤掉。
+        if (trayPresent) out.push({ ...entry, leaving: reason })
+      }
+    }
+    for (const item of next) {
+      if (known.has(item.id)) continue
+      // 托盘收着时来的卡不进场：展开时它们随托盘一起滑进来。
+      if (!trayPresent) seen.add(item.id)
+      out.push({ id: item.id, item, leaving: null })
+    }
+    rendered = out
+  }
+
+  function finishExit(id: string, generation: number): void {
+    if (exiting.get(id) !== generation) return
+    exiting.delete(id)
+    detached.delete(id)
+    flinging.delete(id)
+    rendered = rendered.filter((entry) => entry.id !== id)
+  }
+
+  function reviveSlot(id: string): void {
+    exiting.delete(id)
+    detached.delete(id)
+    flinging.delete(id)
+    const els = slots.get(id)
+    if (!els) return
+    els.slot.classList.remove('is-detached')
+    for (const prop of ['top', 'height'] as const) els.slot.style.removeProperty(prop)
+    setProp(els.slot, 'opacity', '1')
+    setProp(els.slot, 'translate', '0px 0px')
+    setProp(els.drag, 'translate', '0px 0px')
+    setProp(els.drag, 'rotate', '0deg')
+  }
+
+  // ---- 补位（FLIP，150 ms OutQuart） ----
+  interface Measured {
+    readonly visualTop: number
+    readonly layoutTop: number
+  }
+
+  function translateY(el: HTMLElement): number {
+    const value = getComputedStyle(el).translate
+    if (!value || value === 'none') return 0
+    const parts = value.split(' ')
+    return parts.length > 1 ? parseFloat(parts[1]!) || 0 : 0
+  }
+
+  /** 记下 flow 里每张卡此刻在屏幕上的位置（含正在走的补位位移）与布局位置。 */
+  function measure(): Map<string, Measured> {
+    const out = new Map<string, Measured>()
+    if (!flowEl) return out
+    const base = flowEl.getBoundingClientRect().top
+    for (const [id, els] of slots) {
+      if (detached.has(id)) continue
+      const visualTop = els.slot.getBoundingClientRect().top - base
+      out.set(id, { visualTop, layoutTop: visualTop - translateY(els.slot) })
+    }
+    return out
+  }
+
+  /** DOM 改动之后：布局位置变了的卡，从改动前的屏幕位置走 150 ms OutQuart 到新位置（`FlowContainer.cs:201-207`：目标没变就不重起）。 */
+  function settle(before: Map<string, Measured>): void {
+    if (!flowEl) return
+    const base = flowEl.getBoundingClientRect().top
+    for (const [id, els] of slots) {
+      if (detached.has(id)) continue
+      const prev = before.get(id)
+      if (!prev) continue
+      const currentY = translateY(els.slot)
+      const layoutTop = els.slot.getBoundingClientRect().top - base - currentY
+      if (Math.abs(layoutTop - prev.layoutTop) < 0.5) continue
+      setProp(els.slot, 'translate', `0px ${prev.visualTop - layoutTop}px`)
+      void tweenTo(els.slot, 'translate', '0px 0px', 150, outQuart)
+    }
+    updateOverflow()
+  }
+
+  /** 卡片总高（加上托盘内边距）超过托盘的最大高度时才打开纵向滚动（见样式）。 */
+  function updateOverflow(): void {
+    if (!trayEl || !flowEl) return
+    const style = getComputedStyle(trayEl)
+    const needed = flowEl.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+    const available = parseFloat(style.maxHeight)
+    overflowing = Number.isFinite(available) && needed > available + 0.5
+  }
+
+  let pendingMeasure: Map<string, Measured> | null = null
+  $effect.pre(() => {
+    void rendered
+    untrack(() => {
+      pendingMeasure = measure()
+    })
+  })
+
+  $effect(() => {
+    const list = rendered
+    untrack(() => {
+      const before = pendingMeasure ?? new Map<string, Measured>()
+      pendingMeasure = null
+      const unit = s1()
+      // 1) 转走的卡先从 flow 里拿出来，钉在它此刻的屏幕位置上。
+      for (const entry of list) {
+        if (entry.leaving !== 'forwarded' || exiting.has(entry.id)) continue
+        const els = slots.get(entry.id)
+        const at = before.get(entry.id)
+        if (!els) continue
+        detached.add(entry.id)
+        els.slot.style.top = `${at ? at.visualTop : els.slot.offsetTop}px`
+        els.slot.classList.add('is-detached')
+        setProp(els.slot, 'translate', '0px 0px')
+      }
+      // 2) 其余的卡补位。
+      settle(before)
+      // 3) 新卡进场，退场的卡起退场动画。
+      for (const entry of list) {
+        const els = slots.get(entry.id)
+        if (!els) continue
+        if (entry.leaving === null) {
+          if (seen.has(entry.id)) continue
+          seen.add(entry.id)
+          setProp(els.slot, 'opacity', '0')
+          void tweenTo(els.slot, 'opacity', '1', 200, linearEase)
+          setProp(els.card, 'translate', `${els.card.offsetWidth}px 0px`)
+          void tweenTo(els.card, 'translate', '0px 0px', 500, outQuint)
+          setProp(els.flash, 'opacity', '1')
+          void tweenTo(els.flash, 'opacity', '0', 2000, outQuart)
+          continue
+        }
+        if (exiting.has(entry.id)) continue
+        const generation = ++exitGeneration
+        exiting.set(entry.id, generation)
+        seen.add(entry.id)
+        if (entry.leaving === 'closed') {
+          void tweenTo(els.slot, 'opacity', '0', 100, linearEase).then(() => finishExit(entry.id, generation))
+        } else if (entry.leaving === 'forwarded') {
+          void tweenTo(els.slot, 'translate', `${400 * unit}px 0px`, 600, outQuint)
+          void tweenTo(els.slot, 'opacity', '0', 600, outQuint).then(() => finishExit(entry.id, generation))
+        } else {
+          flinging.set(entry.id, { x: 0, y: 0, vx: -0.3 - 0.5 * Math.random(), vy: 0, naturalHeight: els.slot.offsetHeight, last: null })
+          void tweenTo(els.slot, 'opacity', '0', 600, inQuad).then(() => finishExit(entry.id, generation))
+          if (flingFrame === null) flingFrame = requestAnimationFrame(stepFling)
+        }
+      }
+    })
+  })
+
+  /** 甩出的物理（`Notification.cs:348-358`，单位是官方单位与毫秒）：每帧推进位置、按 X 写旋转，并按 X 收缩这张卡在 flow 里占的高度，其余的卡跟着补位。 */
+  function stepFling(now: number): void {
+    flingFrame = null
+    if (flinging.size === 0) return
+    const before = measure()
+    const unit = s1()
+    for (const [id, state] of flinging) {
+      const els = slots.get(id)
+      if (!els) {
+        flinging.delete(id)
+        continue
+      }
+      const dt = state.last === null ? 0 : Math.min(100, now - state.last)
+      state.last = now
+      state.vy += dt * 0.005
+      state.x += dt * state.vx
+      state.y += dt * state.vy
+      setProp(els.drag, 'translate', `${state.x * unit}px ${state.y * unit}px`)
+      setProp(els.drag, 'rotate', `${Math.min(0, state.x * 0.1)}deg`)
+      els.slot.style.height = `${state.naturalHeight * Math.max(0, 1 + state.x / 300)}px`
+    }
+    settle(before)
+    if (flinging.size > 0) flingFrame = requestAnimationFrame(stepFling)
+  }
+
+  /** 登记一张卡的三层元素；撤掉时一并清掉。 */
+  function registerSlot(node: HTMLElement, id: string) {
+    const drag = node.querySelector<HTMLElement>('.notification-drag')!
+    const card = node.querySelector<HTMLElement>('.notification-item')!
+    const flash = node.querySelector<HTMLElement>('.initial-flash')!
+    slots.set(id, { slot: node, drag, card, flash })
+    return {
+      destroy(): void {
+        if (slots.get(id)?.slot === node) slots.delete(id)
+      },
+    }
+  }
+
+  // ---- 托盘开合（600 ms OutQuint 横移 + 300 ms OutQuint 淡入淡出） ----
+  /** 托盘元素当前摆在哪一头（null = 刚挂上、还没摆）。 */
+  let trayPose: boolean | null = null
+  /** 这次挂上是「收起后再展开」：要从收起位走进来；组件初次挂载时已经展开的直接落位。 */
+  let trayEnterPending = false
+  $effect(() => {
+    const v = visible
+    const el = trayEl
+    untrack(() => {
+      if (v && !trayPresent) {
+        trayPresent = true
+        trayEnterPending = true
+        return
+      }
+      if (!el) {
+        trayPose = null
+        return
+      }
+      const width = 320 * s1()
+      if (trayPose === null) {
+        if (v && trayEnterPending) {
+          setProp(el, 'translate', `${width}px 0px`)
+          setProp(el, 'opacity', '0')
+          trayPose = false
+        } else {
+          trayPose = v
+          setProp(el, 'translate', v ? '0px 0px' : `${width}px 0px`)
+          setProp(el, 'opacity', v ? '1' : '0')
+          return
+        }
+      }
+      trayEnterPending = false
+      if (v === trayPose) return
+      trayPose = v
+      if (v) {
+        void tweenTo(el, 'translate', '0px 0px', 600, outQuint)
+        void tweenTo(el, 'opacity', '1', 300, outQuint)
+      } else {
+        void tweenTo(el, 'opacity', '0', 300, outQuint)
+        void tweenTo(el, 'translate', `${width}px 0px`, 600, outQuint).then((done) => {
+          if (!done || visible) return
+          trayPresent = false
+          // 收着的时候没有退场动画可看：退场中的卡直接撤掉。
+          exiting.clear()
+          detached.clear()
+          flinging.clear()
+          rendered = rendered.filter((entry) => entry.leaving === null)
+        })
+      }
+    })
+  })
+
+  // ---- 顶边跟着工具栏（500 ms OutQuint） ----
+  let lastToolbarHidden: boolean | null = null
+  $effect(() => {
+    const h = toolbarHidden
+    const el = trayEl
+    untrack(() => {
+      if (!el) {
+        lastToolbarHidden = null
+        return
+      }
+      const top = h ? '0px' : 'var(--toolbar-height)'
+      if (lastToolbarHidden === null) setProp(el, 'top', top)
+      else if (lastToolbarHidden !== h) void tweenTo(el, 'top', top, 500, outQuint)
+      lastToolbarHidden = h
+    })
+  })
 
   /** 「这次手势还欠一次 `contextmenu` 要吞」的一次性标记——与 `Toolbar.svelte` 的 `contextMenuOwed`
    *  （38d / D89）同一机制：非左键按下关掉卡片后，浏览器随后发的 `contextmenu` 落在已被拆掉的卡片
@@ -118,7 +442,7 @@
 
   onMount(() => {
     const unsub = subscribe((next) => {
-      items = next
+      reconcile(next)
     })
     const unsubVisible = subscribeTrayVisible((next) => {
       visible = next
@@ -137,11 +461,14 @@
     }
     window.addEventListener('contextmenu', handleOwedContextMenu, true)
     window.addEventListener('pointerdown', clearOwedContextMenu, true)
+    window.addEventListener('resize', updateOverflow)
     return () => {
       unsub()
       unsubVisible()
+      if (flingFrame !== null) cancelAnimationFrame(flingFrame)
       window.removeEventListener('contextmenu', handleOwedContextMenu, true)
       window.removeEventListener('pointerdown', clearOwedContextMenu, true)
+      window.removeEventListener('resize', updateOverflow)
     }
   })
 
@@ -194,77 +521,88 @@
 <!-- 46a：live region **常驻挂载**，内容后到（WCAG 4.1.3 Status Messages；46 号票审计 P2「`aria-live` 区域是条件挂载的」）。
      原来 `aria-live="polite"` 就写在 `{#if visible}` 里面那个托盘容器上：用户在工具栏收起、再展开托盘时，区域与卡片同时新建，多数读屏不会播报
      「区域创建时已有的内容」。现在 live region 是外面这一层，只要本组件挂着它就在；`visible` 只控制里面的托盘（卡片）出不出现。
-     `data-testid="notification-tray"` 仍在托盘上，收起时整块摘掉（`38b-toast-parity.spec.ts` 的 `toHaveCount(0)` 断言不变）。
+     `data-testid="notification-tray"` 仍在托盘上，收起动画走完后整块摘掉（`38b-toast-parity.spec.ts` 的 `toHaveCount(0)` 断言不变）；收起途中不接收输入（`inert`）。
      这一层必须是 `position: fixed`（见样式）：`#app` 是 `display: grid`，一个在流内的零高度 div 会成为额外的隐式网格行，把主屏内容挤偏。
      游玩判定中 `App.svelte` 卸载本组件；官方的 `FlushAllToasts()`（关闸即收走正在显示的 toast）由 `notifications.ts` 的 `setNotificationsProcessing(false)` 做（38h，D251），不靠这里的卸载，所以重新挂载时不会冒出进判定之前显示过的卡。 -->
 <div class="notification-live" aria-live="polite" data-testid="notification-live-region">
-{#if visible}
-  <div class="notification-tray" class:toolbar-hidden={toolbarHidden} data-testid="notification-tray">
-    {#each items as item (item.id)}
+{#if trayPresent}
+  <div class="notification-tray" class:is-overflowing={overflowing} data-testid="notification-tray" data-open={visible} inert={!visible} bind:this={trayEl}>
+    <div class="toast-flow" bind:this={flowEl}>
+    {#each rendered as entry (entry.id)}
+      {@const item = entry.item}
+      {@const leaving = entry.leaving !== null}
       {@const ongoing = isOngoingProgress(item)}
       {@const cancelled = item.kind === 'progress' && item.cancelled === true}
       <!-- 进度卡三种状态（38h）：`ongoing`（进行中）、`cancelled`（取消态：请求取消被接受后，或以取消态外观结束——零成功的取消、全部失败）、`done`（完成）。
            非进度卡没有这个属性。左键点得动的只有「不在进行中、也不是取消态」的卡（官方进度卡的 `Activated = () => false`，进行中与取消态点了不关）。 -->
       {@const progressState = item.kind !== 'progress' ? undefined : ongoing ? 'ongoing' : cancelled ? 'cancelled' : 'done'}
-      {@const actionable = !ongoing && !cancelled}
-      <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
-           附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
-           46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
-           `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-      <div
-        class="notification-item"
-        class:is-error={item.kind === 'error'}
-        class:is-progress={item.kind === 'progress'}
-        class:is-info={item.kind === 'info'}
-        class:is-ongoing={ongoing}
-        class:is-cancelled={cancelled}
-        class:is-actionable={actionable}
-        role={item.kind === 'error' ? 'alert' : 'group'}
-        aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
-        tabindex={actionable ? 0 : undefined}
-        data-testid="notification-item"
-        data-kind={item.kind}
-        data-state={progressState}
-        use:trackHover={item.id}
-        onclick={() => activate(item.id)}
-        onpointerdown={(event) => handlePointerDown(event, item.id)}
-        onkeydown={(event) => handleKeydown(event, item.id)}
-      >
-        <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
-             info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
-        <span class="state-cell" data-testid="notification-state" aria-hidden="true">
-          {#if item.kind !== 'progress'}
-            <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
-          {:else if ongoing}
-            <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
-          {:else}
-            <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
-          {/if}
-        </span>
-        <p class="message">{item.message}</p>
-        {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
-          {@const pct = progressPercent(item)}
-          <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
-            {#if pct !== null}
-              <div class="progress-fill" style:width="{pct}%"></div>
+      {@const actionable = !ongoing && !cancelled && !leaving}
+      <!-- 118：三层（见 script 头注释）：slot = `Notification`，drag = `DragContainer`，item = `MainContent`。退场中的卡 `inert`、不进读屏。 -->
+      <div class="notification-slot" data-leaving={entry.leaving ?? undefined} inert={leaving} aria-hidden={leaving ? 'true' : undefined} use:registerSlot={entry.id}>
+        <div class="notification-drag">
+          <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
+               附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
+               46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
+               `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+          <div
+            class="notification-item"
+            class:is-error={item.kind === 'error'}
+            class:is-progress={item.kind === 'progress'}
+            class:is-info={item.kind === 'info'}
+            class:is-ongoing={ongoing}
+            class:is-cancelled={cancelled}
+            class:is-actionable={actionable}
+            role={item.kind === 'error' ? 'alert' : 'group'}
+            aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
+            tabindex={actionable ? 0 : undefined}
+            data-testid={leaving ? 'notification-item-leaving' : 'notification-item'}
+            data-kind={item.kind}
+            data-state={progressState}
+            use:trackHover={item.id}
+            onclick={() => activate(item.id)}
+            onpointerdown={(event) => handlePointerDown(event, item.id)}
+            onkeydown={(event) => handleKeydown(event, item.id)}
+          >
+            <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
+                 info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
+            <span class="state-cell" data-testid="notification-state" aria-hidden="true">
+              {#if item.kind !== 'progress'}
+                <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
+              {:else if ongoing}
+                <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
+              {:else}
+                <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
+              {/if}
+            </span>
+            <p class="message">{item.message}</p>
+            {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
+              {@const pct = progressPercent(item)}
+              <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+                {#if pct !== null}
+                  <div class="progress-fill" style:width="{pct}%"></div>
+                {/if}
+              </div>
             {/if}
+            <!-- 关闭钮每张卡都有（官方 `Notification.cs:192-197`，进度卡也有）。图标按官方分状态：进度卡进行中与取消态用 times（`ProgressNotification.cs:78`），
+                 其余（完成的进度卡、error、info）用 check（`Notification.cs:89`）。点它走 `requestClose`：进行中的进度卡 = 请求取消，其余 = 移出（46f 交接、38h）。 -->
+            <button
+              type="button"
+              class="dismiss"
+              use:hoverClickSounds={{ set: 'default', tag: 'notification-dismiss' }}
+              onclick={(event) => {
+                event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
+                requestClose(item.id)
+              }}
+              data-testid="notification-dismiss"
+              aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
+            <!-- 118：进场的白色加亮层（官方 `initialFlash`：白 0.8、加色混合，`Notification.cs:201-206`），盖在卡片最上面，2000 ms OutQuart 淡掉。不接收输入。 -->
+            <span class="initial-flash" aria-hidden="true"></span>
           </div>
-        {/if}
-        <!-- 关闭钮每张卡都有（官方 `Notification.cs:192-197`，进度卡也有）。图标按官方分状态：进度卡进行中与取消态用 times（`ProgressNotification.cs:78`），
-             其余（完成的进度卡、error、info）用 check（`Notification.cs:89`）。点它走 `requestClose`：进行中的进度卡 = 请求取消，其余 = 移出（46f 交接、38h）。 -->
-        <button
-          type="button"
-          class="dismiss"
-          use:hoverClickSounds={{ set: 'default', tag: 'notification-dismiss' }}
-          onclick={(event) => {
-            event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
-            requestClose(item.id)
-          }}
-          data-testid="notification-dismiss"
-          aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
+        </div>
       </div>
     {/each}
+    </div>
   </div>
 {/if}
 </div>
@@ -287,30 +625,51 @@
     position: fixed;
     /* 第三修复轮：官方几何——`Anchor`/`Origin` 都是 `TopRight`，紧贴工具栏底边、贴视口右边缘，
      * `WIDTH = 320`，`Padding(20)`（卡片在 320 宽的框内缩进 20px，见上面 script 块头注释引用的
-     * 三处官方常量/行号）。`column-reverse` 沿用不变——数组末尾（最新一条）渲染在容器顶端，
-     * 对应官方"depth 越高越靠前"排序出的"新通知在上"。 */
+     * 三处官方常量/行号）。118：`top`、`translate`、`opacity` 由脚本按工具栏位置与托盘开合写（见 script 头注释），这里是静止值。 */
     top: var(--toolbar-height, 2.5rem);
     right: 0;
     z-index: 60;
-    display: flex;
-    flex-direction: column-reverse;
     /* 49u：尺寸进 `--s1` 缩放链（`main.ts` 写在 `:root` 上，1 官方单位 = `--s1` 个 CSS px；通知层在外层 `ScalingContainer(Everything)` 里，`OsuGame.cs:1184-1193`）：
-     * 宽 320（`NotificationOverlay.cs:38`）、内边距 20（`NotificationOverlayToastTray.cs:55`）；卡间距 6 = 每张卡上下各 3 的内边距（`Notification.cs:139`）。1 px 描边不缩。 */
-    gap: calc(var(--s1) * 6);
+     * 宽 320（`NotificationOverlay.cs:38`）、内边距 20（`NotificationOverlayToastTray.cs:55`）。1 px 描边不缩。 */
     width: calc(var(--s1) * 320);
     padding: calc(var(--s1) * 20);
-    /* 通知区最高不超过视口剩余高度，堆叠再多也不会长出视口底边——官方没有这条（`AutoSizeAxes.Y`
-     * 无限向下长），但没有滚动兜底的话卡片堆多了会直接被裁掉看不见，比"官方没有的一条上限"更糟。 */
+    /* 通知区最高不超过视口剩余高度——官方没有这条（`AutoSizeAxes.Y` 无限向下长），但卡片堆多了没有滚动兜底会直接看不见。
+     * 118：平时不开滚动（滚动容器会把甩出、转走的卡裁在自己的边框里，官方不裁），卡片总高真的超过这个高度时才打开（`.is-overflowing`，脚本判断）。 */
     max-height: calc(100vh - var(--toolbar-height, 2.5rem));
-    overflow-y: auto;
+    overflow: visible;
     pointer-events: none;
   }
 
-  /* 第四修复轮：工具栏隐藏时（`toolbarHidden` prop，见上面 script 头注释）跟着贴到视口顶边——
-   * 官方 `toolbarOffset` 本来就是随工具栏位置算出来的，不是一个与工具栏可见性无关的常量。 */
-  .notification-tray.toolbar-hidden {
-    top: 0;
-    max-height: 100vh;
+  .notification-tray.is-overflowing {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  /* 官方 `toastFlow`（`FillFlowContainer`）。`column-reverse` 沿用不变——数组末尾（最新一条）渲染在容器顶端，
+   * 对应官方"depth 越高越靠前"排序出的"新通知在上"。转走的卡从 flow 里拿出来（`.is-detached`）钉在原位，所以这里是定位上下文。 */
+  .toast-flow {
+    position: relative;
+    display: flex;
+    flex-direction: column-reverse;
+  }
+
+  /* 官方 `Notification`：整体透明度与 flow 里的位置（补位 / 转走的 `translate`）。甩出时脚本写 `height`，按 max(0, 1 + X/300) 收缩它在 flow 里占的高度。 */
+  .notification-slot {
+    flex: none;
+    box-sizing: border-box;
+  }
+
+  /* `is-detached` 由脚本直接加在元素上（与补位的测量同一拍，不等下一轮渲染），所以用 `:global`。 */
+  .notification-slot:global(.is-detached) {
+    position: absolute;
+    left: 0;
+    right: 0;
+  }
+
+  /* 官方 `DragContainer`：上下内边距各 3（`Notification.cs:137-141`，两张卡之间因此隔 6），甩出时的位移与旋转绕左上角（`Origin` 缺省 TopLeft）。 */
+  .notification-drag {
+    padding-block: calc(var(--s1) * 3);
+    transform-origin: 0 0;
   }
 
   .notification-item {
@@ -461,5 +820,15 @@
   .dismiss-icon {
     display: inline-block;
     font-size: 1.2em;
+  }
+
+  /* 118：进场加亮层（官方 `initialFlash`，白 0.8、`BlendingParameters.Additive`）：`plus-lighter` 是加色混合。静止时透明，只有新卡进场时脚本把它从 1 淡到 0。 */
+  .initial-flash {
+    position: absolute;
+    inset: 0;
+    background: rgb(255 255 255 / 0.8);
+    mix-blend-mode: plus-lighter;
+    opacity: 0;
+    pointer-events: none;
   }
 </style>

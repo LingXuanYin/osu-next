@@ -18,6 +18,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { holdLibraryMeta, importOszProgressCard, importSkinCards, releaseLibraryMeta } from './helpers/toast38b'
+import { waitForTrayAnimations } from './helpers/motion118'
 import { ICONS } from '../src/shell/icons.ts'
 
 /** 官方单位的像素数：外层 `ScalingContainer(Everything)`，目标绘制尺寸 1024 × 768（`OsuGame.cs:940`）。 */
@@ -42,7 +43,9 @@ async function postThreeCards(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="notification-item"][data-kind="info"]')).toBeVisible()
   await expect(page.locator('[data-testid="notification-item"][data-kind="error"]')).toBeVisible()
   await expect(page.locator('[data-testid="notification-item"][data-kind="progress"][data-state="ongoing"]')).toBeVisible()
+  await waitForTrayAnimations(page)
 }
+
 
 const VIEWPORTS = [
   { width: 1280, height: 720 },

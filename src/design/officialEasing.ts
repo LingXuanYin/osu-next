@@ -30,6 +30,31 @@ export function outQuint(t: number): number {
   return 1 - Math.pow(1 - t, 5)
 }
 
+/** `Easing.Out` / `Easing.OutQuad`（`:50-52`）。 */
+export function outQuad(t: number): number {
+  return t * (2 - t)
+}
+
+/** `Easing.In` / `Easing.InQuad`（`:46-48`）。 */
+export function inQuad(t: number): number {
+  return t * t
+}
+
+/** `Easing.OutQuart`（`:73-74`）。 */
+export function outQuart(t: number): number {
+  return 1 - Math.pow(1 - t, 4)
+}
+
+/** `Easing.InQuint`（`:81-82`）。 */
+export function inQuint(t: number): number {
+  return t * t * t * t * t
+}
+
+/** `Easing.None`。 */
+export function linearEase(t: number): number {
+  return t
+}
+
 /** 把缓动函数取 `segments` 段（`segments + 1` 个点，首尾固定 0 与 1）写成 CSS `linear(...)`。 */
 export function linearEasingCss(easing: (t: number) => number, segments: number): string {
   const points: string[] = ['0']

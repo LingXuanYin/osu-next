@@ -20,6 +20,7 @@ import {
   requestClose,
   setNotificationsProcessing,
   toggleTrayVisible,
+  takeRemovalReason,
 } from './notifications.ts'
 
 test('pushProgress 创建一条进行中的通知，pendingCount 计入', (t) => {
@@ -565,6 +566,25 @@ test('pushError 传 autoDismissMs: null 时不会自动消失，只能手动 dis
   assert.equal(getAll().length, 1, '不该被自动计时器清掉')
   dismiss(id)
   assert.equal(getAll().length, 0)
+})
+
+test('118 E-06：卡片为什么离开——左键点 = 关闭（Close(false)，淡出），× 钮 / 非左键 = 甩出（Close(true)），到期与关闸收走 = 转走（forward）；读一次即清', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  const clicked = pushError('a')
+  const flung = pushError('b')
+  const expired = pushError('c', { autoDismissMs: 1000 })
+  const flushed = pushInfo('d')
+  activate(clicked)
+  requestClose(flung)
+  t.mock.timers.tick(1000)
+  setNotificationsProcessing(false)
+  assert.equal(takeRemovalReason(clicked), 'closed', 'Notification.OnClick → Close(false)（Notification.cs:247-255）')
+  assert.equal(takeRemovalReason(flung), 'flung', 'OnMouseDown 非左键 / CloseButton → Close(true)（Notification.cs:192-197、:235-245）')
+  assert.equal(takeRemovalReason(expired), 'forwarded', '到期 forwardNotification（NotificationOverlayToastTray.cs:132）')
+  assert.equal(takeRemovalReason(flushed), 'forwarded', '关闸 FlushAllToasts（NotificationOverlayToastTray.cs:91-99）')
+  assert.equal(takeRemovalReason(clicked), 'closed', '读过就清，缺省是关闭')
+  setNotificationsProcessing(true)
 })
 
 test('pushInfo 与 pushError 形状一致，kind 不同', () => {

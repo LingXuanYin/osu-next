@@ -7,7 +7,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { DEFAULT_FIXTURE, loaderOsz, openLibraryWith, startFromSelect } from './helpers/loader16b'
 import { failerOsz } from './helpers/failFixtures'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
-import { readBothPreferences, readSettingsBreath, readToolbarBreath, settleButtonTransitions } from './helpers/reducedMotion46j'
+import { readBothPreferences, readSettingsBreath, settleButtonTransitions } from './helpers/reducedMotion46j'
 
 /** 按钮上的过渡读数：字距（悬停时到 1.4 px，过渡中是中间值）、`::before` 的不透明度、`::after` 的宽度。 */
 interface ButtonAt {
@@ -92,12 +92,8 @@ test('暂停层与失败层：系统减少动效时，按钮的悬停过渡照�
   expect(new Set(noPreference.fail.map((step) => step[0].letterSpacing)).size, '失败层：悬停按钮的字距应随过渡变化').toBeGreaterThan(1)
 })
 
-test('工具栏：系统减少动效时，点唱机按钮的拍点呼吸照常播（与 no-preference 同一时刻读数相等）', async ({ browser }, testInfo) => {
-  test.setTimeout(180_000)
-  const { reduce, noPreference } = await readBothPreferences(browser, testInfo, readToolbarBreath)
-  expect(reduce, '点唱机按钮的不透明度读数应与 no-preference 相等').toEqual(noPreference)
-  expect(new Set(noPreference).size, 'no-preference 下不透明度应随拍变化（否则两边都静止也会相等）').toBeGreaterThan(1)
-})
+// 118 A-17：原有一条「工具栏：减少动效时点唱机按钮的拍点呼吸照常播」。官方 `ToolbarMusicButton` 没有节拍呼吸，118 按官方去掉了它，
+// 这条用例没有可读的对象了，随之删除（主菜单 Initial 态工具栏本身也收着，`ButtonSystem.cs:462-475`）。
 
 test('设置页：系统减少动效时，背景光晕的拍点呼吸照常播（与 no-preference 同一时刻读数相等）', async ({ browser }, testInfo) => {
   test.setTimeout(180_000)
