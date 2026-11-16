@@ -85,7 +85,7 @@ test('帧率上限的快捷键提示是固定的 Ctrl+F7（框架 FrameworkConfi
 })
 
 test('HUD 模式的快捷键提示列出两个动作（切换界面、按住显示）', () => {
-  assert.equal(shortcutFor(SETTINGS_SCHEMA.hudVisibilityMode, NO_OVERRIDES), '切换界面：Shift+Tab · 按住显示：Control')
+  assert.equal(shortcutFor(SETTINGS_SCHEMA.hudVisibilityMode, NO_OVERRIDES), '切换界面：Shift-Tab · 按住显示：Ctrl')
 })
 
 test('describeTrackedSetting：布尔显示 开/关，枚举显示中文，展示名来自 DISPLAY_NAMES', () => {
@@ -106,7 +106,7 @@ test('音乐热键的提示：标题「音乐播放」、值按动作与结果�
   const next = describeMusicToast('musicNext', 'next', NO_OVERRIDES)
   assert.equal(next.description, '音乐播放')
   assert.equal(next.value, '下一首')
-  assert.equal(next.shortcut, 'Mediatracknext / F5')
+  assert.equal(next.shortcut, 'Media Next / F5')
   assert.deepEqual(next.lights, [])
   const rebound = { [globalOverrideKey('audioControl', 'musicNext')]: [chord('f8')] } as GlobalShortcutOverrides
   assert.equal(describeMusicToast('musicNext', 'next', rebound).shortcut, 'F8 / F5', '改键后提示跟着变（改的是第一个槽，第二个槽仍是 F5）')
@@ -179,12 +179,12 @@ test('当前皮肤的提示：标题「皮肤」、值是 valueLabel 查出的�
   assert.equal(SETTINGS_SCHEMA.currentSkinId.tracked, true, '官方 Skin 在追踪白名单里')
   const names: Record<string, string> = { 'id-1': '示例皮肤 A' }
   const toast = describeTrackedSetting(SETTINGS_SCHEMA.currentSkinId, 'id-1', NO_OVERRIDES, (def, value) => (def === SETTINGS_SCHEMA.currentSkinId ? names[String(value)] : undefined))
-  assert.deepEqual(toast, { description: '皮肤', value: '示例皮肤 A', shortcut: '随机皮肤：Control+Shift+R', lights: [] })
+  assert.deepEqual(toast, { description: '皮肤', value: '示例皮肤 A', shortcut: '随机皮肤：Ctrl-Shift-R', lights: [] })
 })
 
 test('当前皮肤的提示：额外行读随机键位的当前绑定（改键后跟着变，不是改了哪个动作就写哪个动作）', () => {
   const rebound = { [globalOverrideKey('general', 'randomSkin')]: [chord('control', 'shift', 'u')] } as GlobalShortcutOverrides
-  assert.equal(shortcutFor(SETTINGS_SCHEMA.currentSkinId, rebound), '随机皮肤：Control+Shift+U')
+  assert.equal(shortcutFor(SETTINGS_SCHEMA.currentSkinId, rebound), '随机皮肤：Ctrl-Shift-U')
   const unbound = { [globalOverrideKey('general', 'randomSkin')]: [null] } as GlobalShortcutOverrides
   assert.equal(shortcutFor(SETTINGS_SCHEMA.currentSkinId, unbound), '', '随机键被清空：没有额外行')
 })

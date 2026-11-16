@@ -304,7 +304,7 @@ test.describe('32f 改键', () => {
     await expect(page.getByTestId('keybinds-conflict-dialog')).toBeVisible()
     await page.getByTestId('keybinds-conflict-keep').click()
     await expect(slot(page, 'rightButton')).toHaveText('(空)') // 保留原绑定：槽位 0 不动
-    await expect(slot(page, 'rightButton', 1)).toHaveText('Mouseright') // 其余槽位仍是缺省
+    await expect(slot(page, 'rightButton', 1)).toHaveText('M2') // 其余槽位仍是缺省（123 E-11：官方把右键读作 M2）
     await expectState(rowButton(page, 'rightButton'), 'shown') // 仍不等于缺省，按钮还在
 
     await rowButton(page, 'rightButton').click()

@@ -18,7 +18,7 @@
     retryCount: number
     songProgressPercent: number
     accuracyText: string
-    onSelect: (index: number) => void
+    onSelect: (index: number | null) => void
     onActivate: (id: MenuButtonId) => void
   }
   let { selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate }: Props = $props()

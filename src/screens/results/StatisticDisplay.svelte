@@ -88,17 +88,22 @@
   .stat-value {
     font-size: calc(var(--u) * 20);
     line-height: 1;
-    letter-spacing: calc(var(--u) * -2);
-    font-variant-numeric: tabular-nums;
+    letter-spacing: 0; /* 121（C-02）：字距 −2 只落在数字格上，见下面 `.fw-cell` */
     color: var(--text-primary);
   }
 
   /* 满数（官方 `CounterStatistic.cs:56-66`）：12、等宽、字距 −2（同一个像素值，`CounterStatistic.cs:63`），底对齐（`flex-end` 与数值的底线齐）。 */
   .stat-max {
     font-size: calc(var(--u) * 12);
-    letter-spacing: calc(var(--u) * -2);
-    font-variant-numeric: tabular-nums;
+    letter-spacing: 0; /* 121（C-02）：字距 −2 只落在数字格上，见下面 `.fw-cell` */
     color: var(--text-secondary);
+  }
+
+  /* 121（C-02）：数字格 = 1.08ch 再扣官方字距 −2（两侧各 0.04ch − 1 单位的外边距；数值与满数同一个单位值，`StatisticCounter.cs:22`、`CounterStatistic.cs:63`），
+   * 小数点、`%`、`/` 等不在格里的字符不扣字距、保持自然宽。理由同 `Results.svelte` 的 `.total-score`。照旧写法「62.50%」里小数点两侧只剩约 0.015em、`0%` 重叠，读起来像 6250%。
+   * 同时去掉了原先的 `font-variant-numeric: tabular-nums`：定宽格已经让每个数字等宽（官方 `fixedWidth` 也没有这一层），叠上表格数字只是换了一套字形。 */
+  .stat-value :global(.fw-cell) {
+    margin-inline: calc(0.04ch + var(--u) * -1);
   }
 
   /* PERFECT（官方 `ComboStatistic.cs:59-68`）：数值右边 10，11、SemiBold，竖直渐变（颜色走令牌）。
