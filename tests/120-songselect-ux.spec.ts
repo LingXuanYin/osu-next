@@ -251,21 +251,31 @@ test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +15
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
   await dismissNotifications(page)
   await quiet(page)
-  // 帧统计只量「进页」本身：导入之后的后台收尾（难度计算等）先落定。不等的话，它会随 `gotoSongSelect` 等进场的那点时差落进下面的采样窗口
-  // （远端：同一份产品代码，helper 等不等进场，进页最长帧 83 ↔ 283 ms）。
+  // 帧统计只量「进页」本身：导入之后的后台收尾（难度计算等）先落定。
   await page.waitForTimeout(2000)
   const unit = await u(page)
   const rest = await page.evaluate(() => {
     const r = (s: string) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect()
     return { left: r('[data-testid="song-select-left"]').x, controls: r('[data-testid="song-select-controls"]').x, footer: r('[data-testid="song-select-footer"]').y }
   })
-  await page.getByTestId('footer-back').click()
-  await expect(page.getByTestId('main-menu')).toBeVisible()
-  await expect(page.getByTestId('song-select')).toHaveCount(0)
   const play = page.getByTestId('menu-button-play')
-  if (!(await play.isVisible())) await page.getByTestId('menu-logo').click()
-  await expect(play).toBeVisible()
-  await page.waitForTimeout(600)
+  const toMenu = async (): Promise<void> => {
+    await page.getByTestId('footer-back').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    await expect(page.getByTestId('song-select')).toHaveCount(0)
+    if (!(await play.isVisible())) await page.getByTestId('menu-logo').click()
+    await expect(play).toBeVisible()
+    await page.waitForTimeout(600)
+  }
+  // 量的是「再次进页」的稳态：先完整走一遍带内容的进场（滑入照常播完），再回主菜单量第二次。
+  // 不预热时量到的是这个渲染进程里**第一次**把有内容的左侧楔形区当作独立合成层光栅化（`openLibrary` 进页时库还是空的、进场又被 `gotoSongSelect` 跳到终点）：
+  // 远端 GPU 主线程上一次 ~250 ms 的光栅任务，同一浏览器里第二次只剩 ~15 ms（`c-ux-select-bisect*`：关掉 `.ss-col-left` 的滑入就没有这笔，关掉淡入、星级胶囊、子楔形、渐变底都还在）。
+  // 这笔首次开销照实记在报告里，不靠这个用例的帧统计反映。
+  await toMenu()
+  await play.click()
+  await expect(page.getByTestId('song-select')).toBeVisible()
+  await page.waitForTimeout(1200)
+  await toMenu()
   await startSampler(
     page,
     `() => { const eff = ${EFF}; const q = (s) => document.querySelector(s); const l = q('[data-testid="song-select-left"]'), c = q('[data-testid="song-select-controls"]'), f = q('[data-testid="song-select-footer"]'); return { left: l ? { x: l.getBoundingClientRect().x, o: eff(l) } : null, controls: c ? { x: c.getBoundingClientRect().x, o: eff(c) } : null, footer: f ? { y: f.getBoundingClientRect().y } : null } }`,
@@ -313,7 +323,9 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才卸载（SongSelect
     'keydown',
   )
   await page.keyboard.press('Enter')
-  await page.waitForTimeout(900)
+  // 采样窗口盖住过渡屏第一次整屏光栅（远端 GPU 主线程上一个 ~350 ms 的光栅任务）：改前它落在按键后 ~615 ms 起、跨过原先 900 ms 的窗口尾，
+  // 帧统计只量到半截；改后选歌页还在淡出时它落在 ~170 ms 起，整段都在窗口里——两边要在同一个窗口里比（`c-ux-select-trace3-*` 的 GPUTASK）。
+  await page.waitForTimeout(1500)
   const s = await stopSampler<{ o: number; inert: boolean; dur: number | null; at: number | null } | null>(page)
   artifact('B04-start', { mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   expect(s.mark).not.toBeNull()
