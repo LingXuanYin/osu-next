@@ -1,6 +1,6 @@
 // 判定字的颜色：HitResult → `--judgement-*` 令牌（`src/app.css`，结果 → 令牌名用结算页的 `judgementColourVar`）→ Pixi 的 0xRRGGBB。
 // osu、mania、taiko 三个渲染器共用（51 R1 / T2-17、T2-25）；渲染器在构造或 `create()` 时读一次，之后每帧只查表。
-// 令牌在 `app.css` 里写 `hsl()`，生产构建的压缩器把它改成 `#rrggbb`：不认写法，交给画布归一化（`cssColourToPixi`）。
+// 令牌在 `app.css` 里写 `#rrggbb`（127：官方 hex），生产构建的压缩器会把可压缩的写成 `#rgb`（如 #99eeff → #9ef）：不认写法，交给画布归一化（`cssColourToPixi`）。
 
 import { cssColourToPixi } from '../../design/cssColour.ts'
 import { HitResult } from '../../scoring/hitResult.ts'

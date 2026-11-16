@@ -1,6 +1,6 @@
 # 125：片头 logo_2 时缺官方的全屏加色闪光（GameWideFlash）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（观感 parity，官方有、本仓没有） · **区域**：片头
 **来源**：119（c-ux-intro，2026-11-16）实现方回报的范围外发现
@@ -32,3 +32,5 @@ A-13 只列了节奏，没有提到这一闪，所以 119 没有做。
   - 图标行：`Intro.svelte:248`
   - 主菜单一侧 117 已全部改成乘 u。本票一并改。
 - 2026-11-17 leader：**126 并入本段**（片头 lazer logo 首次出现约 120 ms 后有一帧 74–96 ms）。本段重画 logo 的层次，正好一并查清根因；做完后 126 和 125 一起关票。
+
+- 2026-11-17 leader 关票：并入集成分支 `e45e4a70`。报告 `close-2026-11-14/c-intro2.md`。核对后发现本票正文有误：GameWideFlash 早就有了（05b 修复轮 4，对照 IntroTriangles.cs:256、:264-280 逐项吻合），审计 A7 的 flash 字段有 58 帧值，正文是 leader 转述 119 的报告时写错了。本票实际做的是：lazer logo 改成官方 LazerLogo 的层次，片头长度改为乘 u，描边三角挖空。
