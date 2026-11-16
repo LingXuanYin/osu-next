@@ -410,6 +410,11 @@ export async function settle(page: Page): Promise<void> {
   )
 }
 
+export async function filterDebounced(page: Page): Promise<void> {
+  await page.waitForTimeout(350)
+  await settle(page)
+}
+
 /** 按一个键，等遍历在下一帧执行、居中动画停稳。 */
 export async function press(page: Page, key: string): Promise<void> {
   await page.keyboard.press(key)
