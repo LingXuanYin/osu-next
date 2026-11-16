@@ -20,6 +20,8 @@ export interface PixiAppHandle {
   resize(width: number, height: number): void
   /** 画一帧。调用方决定调用频率（限帧只节流这一半，见文件头）。 */
   render(): void
+  /** 124 / D-05：游玩会用到的 WebGL 程序预热完成（逐条、中间让出，见 `shaderWarmup.ts`）。起播之前等它；不会 reject。 */
+  readonly warmed: Promise<void>
   /** 销毁 Pixi 应用与其 canvas。**不**遍历/销毁 `app.stage` 的子节点——那些子节点（命中圈等）
    *  的池化/销毁是各模式渲染器自己的职责，必须在调用本方法之前先完成，否则皮肤纹理这类共享
    *  资源的销毁时机会被这里的兜底销毁打乱。 */
@@ -72,13 +74,15 @@ export async function createPixiApp(container: HTMLElement, options: CreatePixiA
     throw new WebGLUnavailableError(actual)
   }
   app.ticker.stop()
-  // 124 / D-05：游玩会用到的程序在这里（载入期）一次编完，游玩中第一次画滑条不再同步编译（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler`）。
-  warmGameplayShaders(app.renderer)
   container.appendChild(app.canvas)
+  // 124 / D-05：游玩会用到的程序在载入期编完，游玩中第一次画滑条不再同步编译（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler`）。
+  let disposed = false
+  const warmed = warmGameplayShaders(app.renderer, () => !disposed)
 
   return {
     app,
     canvas: app.canvas,
+    warmed,
     resize(width: number, height: number) {
       app.renderer.resize(width, height)
     },
@@ -90,6 +94,7 @@ export async function createPixiApp(container: HTMLElement, options: CreatePixiA
       // children/texture/textureSource）= 不触碰 stage 的子节点——各模式渲染器必须在调用本方法
       // 之前先排空/销毁自己的池，这里的 `app.stage.destroy(false)` 才不会替它们做错误的清理
       // （皮肤纹理是共享缓存，绝不能被这里的兜底销毁连坐）。
+      disposed = true
       app.destroy(true, false)
     },
   }

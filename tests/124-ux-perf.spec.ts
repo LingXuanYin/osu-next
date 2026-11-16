@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, revealToolbar, useRealLoaderClock } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { clickUnlessSelected, difficultyRow, useFlatCarousel } from './helpers/songSelect43o'
@@ -175,6 +175,9 @@ test.describe('124 流畅度', () => {
       }
       requestAnimationFrame(loop)
     })
+    // 对照：同一页面、同一采样器、不开设置的 2.7 s（与下面开 1.5 s + 关 1.2 s 等长）。选歌页本身每帧也有样式与布局（视差、节拍），推屏的代价是两段之差。
+    const idleStart = await metric()
+    await page.waitForTimeout(2700)
     const before = await metric()
     await page.getByTestId('toolbar-settings').click()
     await page.waitForTimeout(1500)
@@ -191,6 +194,7 @@ test.describe('124 流畅度', () => {
     const report = {
       viewport,
       s1,
+      idle: { layouts: delta(idleStart, before, 'LayoutCount'), styles: delta(idleStart, before, 'RecalcStyleCount'), layoutMs: delta(idleStart, before, 'LayoutDuration') * 1000, styleMs: delta(idleStart, before, 'RecalcStyleDuration') * 1000 },
       open: { layouts: delta(before, afterOpen, 'LayoutCount'), styles: delta(before, afterOpen, 'RecalcStyleCount'), layoutMs: delta(before, afterOpen, 'LayoutDuration') * 1000, styleMs: delta(before, afterOpen, 'RecalcStyleDuration') * 1000 },
       close: { layouts: delta(afterOpen, afterClose, 'LayoutCount'), styles: delta(afterOpen, afterClose, 'RecalcStyleCount'), layoutMs: delta(afterOpen, afterClose, 'LayoutDuration') * 1000, styleMs: delta(afterOpen, afterClose, 'RecalcStyleDuration') * 1000 },
       pacing: pacing(frames.map((f) => f.t)),
@@ -205,9 +209,11 @@ test.describe('124 流畅度', () => {
     // 官方只改 X，`ScreenOffsetContainer` 的尺寸不变（`OsuGame.cs:1103-1105` RelativeSizeAxes.Both）：整页宽度每一帧都等于视口宽。
     expect(report.widths, '推屏期间整页宽度不变').toEqual([viewport.width])
     expect(report.maxScrollWidth, '推出视口的那一截不产生横向滚动').toBeLessThanOrEqual(viewport.width)
-    // 不逐帧重排：开、关各约 1 s 的推屏里布局次数远少于帧数（改前每帧一次）。
-    const pushFrames = report.pacing.count
-    expect(report.open.layouts + report.close.layouts, `推屏期间的布局次数（${pushFrames} 帧）`).toBeLessThan(Math.max(12, pushFrames / 4))
+    // 不逐帧整页重算：推屏（开 + 关）期间样式与布局的总耗时，比不开设置的等长对照多出的部分不到 120 ms。
+    // 改前远端：开 579 ms + 关 408 ms（每帧约 425 个元素的样式重算加整页重排）；只平移之后这部分只剩抽屉自己的样式变化。
+    const pushMs = report.open.styleMs + report.open.layoutMs + report.close.styleMs + report.close.layoutMs
+    const idleMs = report.idle.styleMs + report.idle.layoutMs
+    expect(pushMs - idleMs, `推屏期间样式 + 布局耗时（ms）比对照多出的部分；推屏 ${pushMs.toFixed(0)}，对照 ${idleMs.toFixed(0)}`).toBeLessThan(120)
     expect(errors).toEqual([])
   })
 
@@ -277,4 +283,50 @@ test.describe('124 流畅度', () => {
     expect(after, '开局之后链接的程序（官方 `ShaderPrecompiler` 在载入时预编译，游玩中不临时编译）').toEqual([])
     expect(errors).toEqual([])
   })
+
+  test('E C-06 / F-05 过渡屏显示期间（装配游玩屏、预热着色器）主线程没有 ≥ 120 ms 的长任务；卡片与侧栏照官方 750 ms 起 500 ms OutQuint 滑入', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    useRealLoaderClock(page)
+    await installLongTasks(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles([{ name: 'slider.osz', mimeType: 'application/octet-stream', buffer: sliderOsz() }])
+    await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(1500)
+    // 逐帧记卡片列的位移与过渡屏时钟（`data-loader-t`）：看卡片是不是「从屏外一下跳到半路」。
+    await page.evaluate(() => {
+      const w = window as unknown as { __card124: { t: number; lt: number; x: number }[]; __card124stop: boolean }
+      w.__card124 = []
+      w.__card124stop = false
+      const loop = (t: number): void => {
+        const cards = document.querySelector<HTMLElement>('[data-testid="loader-cards"]')
+        const root = cards?.closest<HTMLElement>('[data-loader-t]')
+        if (cards && root) w.__card124.push({ t, lt: Number(root.dataset.loaderT), x: cards.getBoundingClientRect().x })
+        if (!w.__card124stop) requestAnimationFrame(loop)
+      }
+      requestAnimationFrame(loop)
+    })
+    const t0 = await now(page)
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const t1 = await now(page)
+    const frames = await page.evaluate(() => {
+      const w = window as unknown as { __card124: { t: number; lt: number; x: number }[]; __card124stop: boolean }
+      w.__card124stop = true
+      return w.__card124
+    })
+    const tasks = (await longTasksSince(page, t0)).filter((t) => t.start <= t1)
+    const slide = frames.filter((f) => f.lt >= 700 && f.lt <= 1300)
+    const report = { t0, t1, tasks, pacing: pacing(frames.map((f) => f.t)), slidePacing: pacing(slide.map((f) => f.t)), frames }
+    artifact('E-loader.json', report)
+    expect(Math.max(0, ...tasks.map((t) => t.dur)), `过渡屏期间的长任务：${JSON.stringify(tasks)}`).toBeLessThan(120)
+    expect(errors).toEqual([])
+  })
 })
+
+function sliderOsz(): Buffer {
+  const osu = buildMenuTestOsu({ setId: 1240003, version: 'Slider', previewTimeMs: 1000, lastObjectTimeMs: 1500, title: '124 Slider' }).replace(
+    /\[HitObjects\][\s\S]*$/,
+    '[HitObjects]\n256,192,1500,1,0,0:0:0:0:\n100,100,3000,2,0,B|200:300|350:50|450:300,1,600\n256,192,7000,1,0,0:0:0:0:\n',
+  )
+  return buildMenuTestOsz({ 'slider.osu': osu }, toneWav(10))
+}
