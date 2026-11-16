@@ -231,4 +231,50 @@ test.describe('124 流畅度', () => {
     expect(Math.max(0, ...openTasks.map((t) => t.dur)), `第一次打开的长任务：${JSON.stringify(openTasks)}`).toBeLessThan(100)
     expect(errors).toEqual([])
   })
+
+  test('D D-05 着色器在载入时编译：osu autoplay 开局之后（含第一个滑条）不再链接任何 WebGL 程序', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    // 每次 `linkProgram` 记一个时刻（页面 performance.now）。编译链接是同步的（getProgramParameter 等它完成），首个滑条那一帧的卡顿就是它（审计 D-05 的远端剖析）。
+    await page.addInitScript(() => {
+      const w = window as unknown as { __link124: number[]; __linkWhat124: string[]; __playing124: number | null }
+      w.__link124 = []
+      w.__linkWhat124 = []
+      w.__playing124 = null
+      for (const proto of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
+        const original = proto.linkProgram
+        proto.linkProgram = function (this: WebGLRenderingContext, program: WebGLProgram) {
+          w.__link124.push(performance.now())
+          // 诊断：片元着色器里声明的 uniform 名，用来认出是哪条管线的程序。
+          const sources = (this.getAttachedShaders(program) ?? []).map((sh) => this.getShaderSource(sh) ?? '')
+          w.__linkWhat124.push(sources.map((src) => [...src.matchAll(/uniform\s+\w+\s+(\w+)/g)].map((m) => m[1]).join(',')).join(' | '))
+          return original.call(this, program)
+        }
+      }
+      new MutationObserver(() => {
+        if (w.__playing124 === null && document.querySelector('[data-testid="gameplay"][data-play-state="playing"]')) w.__playing124 = performance.now()
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-play-state'], childList: true })
+    })
+    await gotoSongSelect(page)
+    const osu = buildMenuTestOsu({ setId: 1240003, version: 'Slider', previewTimeMs: 1000, lastObjectTimeMs: 1500, title: '124 Slider' }).replace(
+      /\[HitObjects\][\s\S]*$/,
+      '[HitObjects]\n256,192,1500,1,0,0:0:0:0:\n100,100,3000,2,0,B|200:300|350:50|450:300,1,600\n256,192,7000,1,0,0:0:0:0:\n',
+    )
+    await page.getByTestId('osz-file-input').setInputFiles([{ name: 'slider.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ 'slider.osu': osu }, toneWav(10)) }])
+    await expect(difficultyRow(page, 'Slider').or(page.getByTestId('beatmap-set')).first()).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(800)
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    // 第一个滑条在 3000 ms 出现（接近圈提前进场）：放到它走完。
+    await page.waitForTimeout(6000)
+    const { links, what, playing } = await page.evaluate(() => {
+      const w = window as unknown as { __link124: number[]; __linkWhat124: string[]; __playing124: number | null }
+      return { links: w.__link124, what: w.__linkWhat124, playing: w.__playing124 }
+    })
+    const after = links.flatMap((t, i) => (playing !== null && t > playing ? [{ t: Math.round(t - playing), what: what[i] }] : []))
+    artifact('D-D05-links.json', { playing, links: links.map((t, i) => ({ t: Math.round(t), what: what[i] })), after })
+    expect(playing, '开局时刻').not.toBeNull()
+    expect(links.length, '载入时确实链接过程序（探针接上了）').toBeGreaterThan(0)
+    expect(after, '开局之后链接的程序（官方 `ShaderPrecompiler` 在载入时预编译，游玩中不临时编译）').toEqual([])
+    expect(errors).toEqual([])
+  })
 })

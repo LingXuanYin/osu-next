@@ -10,6 +10,7 @@
 import { Application, RendererType } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
+import { warmGameplayShaders } from './shaderWarmup.ts'
 
 export interface PixiAppHandle {
   readonly app: Application
@@ -71,6 +72,8 @@ export async function createPixiApp(container: HTMLElement, options: CreatePixiA
     throw new WebGLUnavailableError(actual)
   }
   app.ticker.stop()
+  // 124 / D-05：游玩会用到的程序在这里（载入期）一次编完，游玩中第一次画滑条不再同步编译（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler`）。
+  warmGameplayShaders(app.renderer)
   container.appendChild(app.canvas)
 
   return {
