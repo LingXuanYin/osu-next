@@ -18,7 +18,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { parseBeatmap } from '../src/beatmap/parser.ts'
 import { getDifficultyCalculator } from '../src/difficulty/registry.ts'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, settleSongSelectEntrance } from './helpers/navigation'
 import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
 import { frames, globalProbe, globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
@@ -153,7 +153,7 @@ test.describe('49m-A 回来（resume）时 played=false 把刚打的难度筛掉
     await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(849_201, '49m Present P')])
     const done = page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ hasText: '导入完成' })
     await expect(done).toHaveCount(1, { timeout: 20_000 })
-    const p = await cardBodyPoint(done)
+    const p = await restingCardPoint(page, done)
     await page.mouse.click(p.x, p.y)
     await expect(page.getByTestId('selected-title'), '点开完成通知：选中导入的集合').toHaveText('49m Present P', { timeout: 8_000 })
     expect(errors).toEqual([])
@@ -256,6 +256,8 @@ async function dragUpper(page: Page, fraction: number): Promise<void> {
   // 导入留下的完成卡盖在右上角，会拦住按在端点上的鼠标（57 之后进游玩不再收走它，只有进判定才收；远端一遍读到上界没动、仍是 10.1）：先清掉。
   await dismissNotifications(page)
   await expect(page.getByTestId('notification-item')).toHaveCount(0)
+  // 120 / B-03：从游玩回来选歌页重新进场，筛选栏 600 ms 从右滑入（官方 `FilterControl.cs:365-375`）；读端点位置之前让进场走到终点，否则按下的点落在滑动前的位置上（远端上界一直读到 10.1）。
+  await settleSongSelectEntrance(page)
   await animationsDone(page)
   const track = await page.getByTestId('star-range-track').boundingBox()
   const nub = await nubOf(page, 'upper').boundingBox()
@@ -265,6 +267,21 @@ async function dragUpper(page: Page, fraction: number): Promise<void> {
   await page.mouse.down()
   await page.mouse.move(track.x + nub.width / 2 + (track.width - nub.width) * fraction, y, { steps: 12 })
   await page.mouse.up()
+}
+
+/**
+ * 完成卡停稳之后的卡身一点。卡片出现时从视口右缘外滑入，`toHaveCount(1)` 一成立就读包围盒，读到的是滑入起点（本机 x = 1261，卡身点落在视口外，点空），
+ * 慢机器上轮询晚一拍才碰巧落在卡上。先等它的横坐标连续两次读数不变。
+ */
+async function restingCardPoint(page: Page, card: Locator): Promise<{ x: number; y: number }> {
+  await expect
+    .poll(async () => {
+      const a = (await card.boundingBox())?.x
+      await page.waitForTimeout(100)
+      return a !== undefined && a === (await card.boundingBox())?.x
+    })
+    .toBe(true)
+  return cardBodyPoint(card)
 }
 
 /** 把上界拖到「低星难度之上、高星难度之下」。返回拖到的值。 */
@@ -391,7 +408,7 @@ test.describe('49m-B 从主菜单再进（enter）时星级范围把刚打的难
     await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(849_202, '49m Present Q')])
     const done = page.locator('[data-testid="notification-item"][data-kind="progress"]').filter({ hasText: '导入完成' })
     await expect(done).toHaveCount(1, { timeout: 20_000 })
-    const p = await cardBodyPoint(done)
+    const p = await restingCardPoint(page, done)
     await page.mouse.click(p.x, p.y)
     await expect(page.getByTestId('selected-title'), '点开完成通知：选中导入的集合').toHaveText('49m Present Q', { timeout: 8_000 })
     expect(errors).toEqual([])

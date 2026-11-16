@@ -80,6 +80,28 @@ export async function gotoSongSelect(page: Page): Promise<void> {
   await page.getByTestId('menu-logo').click()
   await page.getByTestId('menu-button-play').click()
   await expect(page.getByTestId('song-select')).toBeVisible()
+  await settleSongSelectEntrance(page)
+}
+
+/**
+ * 120 / B-03：选歌页进场照官方滑入（楔形 ±150 单位 600 ms、页脚 75 单位 500 ms、页脚按钮 100 单位 240 ms + 序号 × 30 ms），
+ * 进场途中读到的几何是半路值。量静态版式的用例要读的是进场走完的样子：把选歌页子树里正在跑的**有限**动画直接跳到终点（`finish()`；无限循环的装饰动画不动），
+ * 与本票之前「一进页就是静止版式」的前提一致，不花等待时间。
+ * 不按剩余时长去等：每次进页多等 0.6 s，远端 39c「果实半径按 CS 缩放」（三次进页、原本就要 25–28 s）因此超出 30 s 上限；
+ * 也不在页面里等 `animation.finished` / `setTimeout`：装了 `page.clock` 的用例里页面时间不走，那样会一直等下去。
+ */
+export async function settleSongSelectEntrance(page: Page): Promise<void> {
+  const finishAll = (): Promise<void> =>
+    page.getByTestId('song-select').evaluate((root) => {
+      for (const a of root.getAnimations({ subtree: true })) {
+        const timing = a.effect?.getComputedTiming()
+        if (a.playState === 'running' && timing && timing.endTime !== Infinity) a.finish()
+      }
+    })
+  await finishAll()
+  // Svelte 的过渡先放一个 0 时长的占位动画，下一帧它的 `finish` 事件里才建真正的淡入（面板 400 ms）：隔几帧再跳一次，把它们也跳到终点。
+  await page.waitForTimeout(50)
+  await finishAll()
 }
 
 /**
