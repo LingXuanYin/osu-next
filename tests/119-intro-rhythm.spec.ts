@@ -12,6 +12,7 @@ import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { introFrameAt } from '../src/screens/menu/introTimeline.ts'
+import { screenUnitFor } from './helpers/screenUnit117'
 
 const OUT_DIR = process.env.OW_ARTIFACT_DIR ?? '.tmp/c-ux-intro-art'
 fs.mkdirSync(OUT_DIR, { recursive: true })
@@ -233,9 +234,11 @@ for (const vp of VIEWPORTS) {
       }
       // 收尾环：环外径（含描边 480~502 个单位）按当前总缩放换算。InQuint 在最后几毫秒才收到底，2990 时还是 0.5 倍左右；
       // 落到 0.4 倍的值（500 个单位 x 0.4 = 200 = MAIN_MENU_LOGO_DIAMETER）由 introTimeline.test.mts 的 2999 那一行钉住。
+      // 117（A-01）：lazer logo 的 960 见方是官方屏幕单位，屏幕上乘 u（与主菜单球径 200u 对上），换算回单位时除掉。
       const modelScale = introFrameAt(await elapsed()).lazerLogoScale
-      expect(ringOuter / modelScale, `${tag} 环外径按缩放换算回单位`).toBeGreaterThan(470)
-      expect(ringOuter / modelScale).toBeLessThan(510)
+      const u = screenUnitFor(vp.w, vp.h)
+      expect(ringOuter / modelScale / u, `${tag} 环外径按缩放与屏幕单位换算回单位`).toBeGreaterThan(470)
+      expect(ringOuter / modelScale / u).toBeLessThan(510)
       expect(errors).toEqual([])
     })
   })
