@@ -21,7 +21,7 @@
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
-  import { menuUnit } from './menuUnit.ts'
+  import { liveMenuUnit } from './menuUnit.ts'
 
   interface Props {
     onComplete: () => void
@@ -82,7 +82,7 @@
     const box = { x: 0, y: 0, w: stageEl.clientWidth * 0.4, h: stageEl.clientHeight * 0.16 }
     // 品牌色相在片头这三秒里不会变：读一次，不在每帧强制样式计算。
     glitchHue ??= getComputedStyle(stageEl).getPropertyValue('--accent-h').trim() || '220'
-    const unit = menuUnit()
+    const unit = liveMenuUnit()
     ctx.globalCompositeOperation = 'lighter'
     ctx.fillStyle = `hsl(${glitchHue} 60% 88%)`
     for (const t of tris) {
@@ -112,7 +112,7 @@
       owner: 'intro',
       input: 'click',
       disabled: true,
-      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * menuUnit() }), // 117（A-01）：与主菜单同为 200 个屏幕单位，交接不跳
+      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * liveMenuUnit() }), // 117（A-01）：与主菜单同一个基准；131：此刻的屏上单位（工具栏收起，= s1），与 Initial 态主菜单相同，交接不跳
     })
   }
 
@@ -220,6 +220,9 @@
 
 <style>
   .intro-stage {
+    /* 131：片头期间工具栏收起（`StartupScreen`），官方屏幕层的单位此刻等于外层单位 s1（`OsuGame.cs:1722` 的 toolbarOffset 为 0）。
+     * 片头不进屏幕舞台的映射（`App.svelte` 的 `.screen-fit`），所以本屏里的 `--u` 直接取 `--s1`；脚本里同一个数是 `liveMenuUnit()`。 */
+    --u: var(--s1);
     position: fixed;
     inset: 0;
     z-index: 100;

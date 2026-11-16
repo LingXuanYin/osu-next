@@ -73,7 +73,7 @@
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
   import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   // 117（A-01）：主菜单整屏按官方屏幕层单位等比缩放（`menuUnit.ts` 头注释）；CSS 里用同一个数的 `--u`。
-  import { menuUnit } from './menuUnit.ts'
+  import { liveMenuUnit, menuUnit } from './menuUnit.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
@@ -151,6 +151,8 @@
 
   /** 按钮行里 logo 的占位（官方 `LogoFacade`）：宽度每帧跟着共享 logo 的当前尺寸（D308），见 `claimSharedLogo` 那一段。 */
   let facadeEl: HTMLDivElement | null = null
+  /** 131：菜单内容层 = 官方屏幕区域（工具栏以下），Initial 态 logo 的屏心就是它的中心。 */
+  let contentEl: HTMLDivElement | null = null
   /** 退场的逐帧值；没在退场时是 null。非响应式：按钮在自己的每帧循环里读它（`MainMenuButton` 的 `getExit`）。 */
   let exitFrame: MenuExitFrame | null = null
   let exitStartMs: number | null = null
@@ -756,11 +758,13 @@
         return t(MenuStrings.logoLabel)
       },
       geometry() {
-        const centre = expanded ? rectCentre(facadeEl) : rectCentre(stageEl)
+        // 131：Initial 的屏心是屏幕区域（工具栏以下，`.mm-content`）的中心，不是整个视口的中心（官方 `MoveTo((0.5, 0.5))` 相对 `logoContainer`，`ButtonSystem.cs:473`）。
+        const centre = expanded ? rectCentre(facadeEl) : rectCentre(contentEl)
         if (!centre) return null
         const restScale = expanded ? LOGO_TOP_LEVEL_SCALE : 1
         // 117（A-01）：logo 也在主菜单这一屏的缩放里（官方 `logoContainer` 与屏幕栈同在 `ScreenContainer`，`OsuGame.cs:1108-1117`）。
-        return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * menuUnit() * restScale }
+        // 131：共享 logo 按视口 px 画，所以乘此刻的屏上单位（跟着工具栏比例变），不乘排版单位 `menuUnit()`。
+        return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * liveMenuUnit() * restScale }
       },
       stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
       // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
@@ -772,7 +776,8 @@
       onActivate: handleActivateLogo,
       // D308：占位宽度每帧跟着 logo 当前的流尺寸（`LogoTrackingContainer.cs:94`：`SizeForFlow × Logo.Scale`；117：`SizeForFlow` 含悬停与按下两层，`OsuLogo.cs:76`）。
       onFrame(frame: LogoFrame, flowScale: number) {
-        if (facadeEl) facadeEl.style.width = `${facadeWidthFor(frame.diameter * flowScale)}px`
+        // 131：`frame.diameter` 是视口 px，占位在舞台的变换里（排版 px），换回排版 px 要除以此刻的舞台缩放（屏上单位 / 排版单位）。
+        if (facadeEl) facadeEl.style.width = `${(facadeWidthFor(frame.diameter * flowScale) * menuUnit()) / liveMenuUnit()}px`
       },
     }
     const claim = claimSharedLogo(slot)
@@ -871,7 +876,7 @@
        （`MainMenu.cs:93` `CreateBackground`），`LogoArriving(resuming)` 的 `this.FadeIn(300, OutQuint)`（`:293`）只作用在主菜单屏自己身上；
        此前整屏（含背景）从 0 淡入，返回的头几帧整屏发黑。退场（D319）仍是整屏淡出：主菜单盖在选歌页上，背景要一起淡掉才露得出选歌页。
        `.mm-content` 只在进场的 300 ms 里有 `opacity`（那时它是一个隔离组；侧翼闪光此时为 0、喷泉不发，加法混合没有可见差别）。 -->
-  <div class="mm-content" style:opacity={entering && !exiting ? stageOpacity : undefined}>
+  <div class="mm-content" bind:this={contentEl} style:opacity={entering && !exiting ? stageOpacity : undefined}>
   <!-- 05b 关票修复轮 item 2（leader 2026-10-04）：层次照官方，自下而上
        搁板/按钮 → 侧翼闪光 → 跑马灯 → 喷泉 → 提示条 → logo。
        官方 `MainMenu.cs:141-219` 的 `AddRangeInternal` 按加入顺序叠放（后加的在上）：
@@ -999,7 +1004,8 @@
      * `clip` 裁得一样，但不是滚动容器。 */
     overflow: clip;
     width: 100%;
-    height: 100vh;
+    /* 131：高随屏幕舞台的排版盒（宽度受限的窄屏上，工具栏收起时排版盒比视口高，见 `stageFit`）；舞台平时至少满视口高。 */
+    height: 100%;
   }
   .menu-stage.is-kiai {
     --mm-kiai: 1;
@@ -1024,10 +1030,13 @@
   /* 修复轮 1 item 5：皮肤 `menu-background` 贴图层——铺满背景内容层、置于最底层（内容层自身的
    * token 渐变仍然是没有皮肤背景时的兜底，两者不冲突：这一层只在 `skinMenuBackgroundUrl` 非空时
    * 才会挂载）。 */
-  /* 117（A-04）：菜单内容层（背景之外的一切），与舞台同大；只在返回进场时带 `opacity`（模板注释）。 */
+  /* 117（A-04）：菜单内容层（背景之外的一切）；只在返回进场时带 `opacity`（模板注释）。
+   * 131：它就是官方的屏幕区域——工具栏以下（`ScreenOffsetContainer.Padding.Top = toolbarOffset`，`OsuGame.cs:1722`）。本屏按工具栏全显排，
+   * 顶部让出 `--toolbar-height`；工具栏收起或滑动中，屏幕舞台的变换（`App.svelte` 的 `.screen-fit`）把这块区域映射到工具栏实际让出之后的区域上。
+   * 搁板、按钮行、侧翼闪光、跑马灯、喷泉、提示条都相对这块区域定位，所以 Initial 态 logo 与按钮行的中心是区域中心。背景仍铺满整个舞台。 */
   .mm-content {
     position: absolute;
-    inset: 0;
+    inset: var(--toolbar-height) 0 0 0;
   }
 
   .mm-skin-background {
@@ -1157,8 +1166,8 @@
      * 让位、工具栏浮在最上层"的坐标系里。`NotificationTray` 同样贴 TopRight 但 DOM 顺序在
      * `.menu-stage`之后、`z-index:60` 明确更高，两者同时出现时通知天然盖在跑马灯上面——这条不需要
      * 额外代码，只需要截图验证（见视觉验证第 4 轮）。 */
-    /* 117（A-01）：边距是屏幕单位（`MainMenu.cs:183-187`），工具栏高是外层单位（它不在屏幕层里）。 */
-    top: calc(var(--toolbar-height, 2.5rem) + var(--u) * 5);
+    /* 117（A-01）：边距是屏幕单位（`MainMenu.cs:183-187`）。131：跑马灯在 `.mm-content`（屏幕区域，已在工具栏以下）里，只剩官方的 `Top = 5`。 */
+    top: calc(var(--u) * 5);
     right: calc(var(--u) * 15);
     /* 05d 号票（leader 裁定 2026-10-19）：宽度上限去掉，照官方——推翻 43 号票当时的「保留」（DEBTS D57）。
      * 官方 `SongTicker` 是 `AutoSizeAxes = Axes.Both`（`osu.Game/Screens/Menu/SongTicker.cs:32`、
