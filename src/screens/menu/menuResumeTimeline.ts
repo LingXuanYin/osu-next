@@ -8,7 +8,7 @@
 //     本仓主菜单每次返回都是新挂载的实例（`App.svelte` 的 `menuInstance`），所以从同一个起点开始。
 //
 // 与 `menuExitTimeline.ts` 对称：退场逐帧值在那边，进场的在这里；`MainMenu.svelte` 用同一条可注入的交接时钟（`handoffNow()`）驱动。
-// 静止值：整屏 1、按钮行 0、侧翼闪光 1。
+// 静止值：整屏 1、按钮行 0、侧翼闪光 1、背景 x 0。
 //
 // 没做的（官方 `OnResuming`，`:382-402`，与按钮系统状态无关）：底部元素组 1000 ms 缩放回 1 并淡入（本仓的对应物 `MenuTipDisplay` 没有整组缩放与淡出，见 `menuExitTimeline.ts` 头注释）。
 
@@ -20,9 +20,14 @@ const FADE_IN_DURATION_MS = 300
 const SIDE_FLASH_FADE_IN_MS = 64
 /** 按钮行进场前所在的 x（官方 `OnSuspending` 的 `MoveTo(new Vector2(-800, 0))`，`MainMenu.cs:368`；`menuExitTimeline.ts` 的 `ROW_TRAVEL_X`）。 */
 const ROW_START_X = -800
+/** 135：默认背景返回的位移（官方 `BackgroundScreen`：`x_movement_amount = 50`、`TRANSITION_LENGTH = 500`，`BackgroundScreen.cs:16-18`）。
+ *  主菜单去选歌页时背景屏幕栈把默认背景挂起（`OnSuspending`：`MoveToX(-50, 500, InOutQuart)`，`:66-70`），返回时 `OnResuming`：`MoveToX(0, 500, OutExpo)`（`:83-87`）。
+ *  本仓主菜单每次返回是新挂载的实例，所以从挂起留下的 −50 起。单位是屏幕单位（背景屏幕栈在屏幕层里）。 */
+const BACKGROUND_START_X = -50
+const BACKGROUND_RESUME_MS = 500
 
-/** 进场总时长：最长的一段（侧翼闪光 300 ms 延迟 + 64 ms 淡入）走完之后所有量都不再变化。 */
-export const MENU_RESUME_MS = FADE_IN_DURATION_MS + SIDE_FLASH_FADE_IN_MS
+/** 进场总时长：最长的一段（背景 500 ms）走完之后所有量都不再变化。 */
+export const MENU_RESUME_MS = Math.max(FADE_IN_DURATION_MS + SIDE_FLASH_FADE_IN_MS, BACKGROUND_RESUME_MS)
 
 export interface MenuResumeFrame {
   /** 整屏 alpha：FadeIn(300, OutQuint)。 */
@@ -31,6 +36,8 @@ export interface MenuResumeFrame {
   readonly buttonRowX: number
   /** 侧翼闪光的整体透明度（乘在闪光自己的包络上）：Delay(300) 之后 FadeIn(64, InQuint)。 */
   readonly sideFlashAlpha: number
+  /** 135：默认背景的 x（屏幕单位，相对静止位置）：从 −50 MoveToX(0, 500, OutExpo)。 */
+  readonly backgroundX: number
 }
 
 /** 进度 p = clamp(t / 时长, 0, 1)；时长 0 即 1。 */
@@ -46,5 +53,6 @@ export function menuResumeAt(tMs: number): MenuResumeFrame {
     screenAlpha: k,
     buttonRowX: ROW_START_X * (1 - k),
     sideFlashAlpha: applyEasing(Easing.InQuint, progress(tMs - FADE_IN_DURATION_MS, SIDE_FLASH_FADE_IN_MS)),
+    backgroundX: BACKGROUND_START_X * (1 - applyEasing(Easing.OutExpo, progress(tMs, BACKGROUND_RESUME_MS))),
   }
 }

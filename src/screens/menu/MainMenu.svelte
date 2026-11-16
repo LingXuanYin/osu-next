@@ -164,6 +164,10 @@
   let sideFlashExit = $state(resuming ? resumeStart.sideFlashAlpha : 1)
   let stageOpacity = $state(resuming ? resumeStart.screenAlpha : 1)
   let areaOffsetX = $state(resuming ? resumeStart.buttonRowX : 0)
+  /** 135：默认背景的 x（屏幕单位）：返回时从挂起留下的 −50 走回 0（`BackgroundScreen.cs:83-87`，`menuResumeTimeline.ts`）。 */
+  let backgroundX = $state(resuming ? resumeStart.backgroundX : 0)
+  /** 135：默认背景恒定的放大 `1 + 50 / DrawSize.X × 2`（`BackgroundScreen.cs:49-52`），左右各多出 50 个单位，位移时不露边。DrawSize.X = 舞台宽 / 单位。 */
+  let backgroundScale = $state(1)
   let enterRaf = 0
   let bottomScale = $state(1)
   let bottomAlpha = $state(1)
@@ -797,6 +801,7 @@
       stageOpacity = f.screenAlpha
       areaOffsetX = f.buttonRowX
       sideFlashExit = f.sideFlashAlpha
+      backgroundX = f.backgroundX
       if (t >= MENU_RESUME_MS) {
         entering = false
         return
@@ -805,6 +810,20 @@
     }
     step()
     return () => cancelAnimationFrame(enterRaf)
+  })
+
+  // 135：背景放大量跟着舞台宽（排版 px）与排版单位变：resize、工具栏滑动时舞台的排版宽都会变（131 的 `stageFit`）。
+  $effect(() => {
+    const el = stageEl
+    if (!el) return
+    const update = (): void => {
+      const w = el.clientWidth
+      if (w > 0) backgroundScale = 1 + (100 * menuUnit()) / w
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
   })
 
   // ---- 05e：D319 退场 ----
@@ -862,13 +881,21 @@
        `.mm-background` 是容器，`.mm-background-content` 每帧写变换；兜底渐变画在内容层上（原先画在 `.menu-stage` 自己身上），皮肤贴图层在它里面。 -->
   <div class="mm-background" aria-hidden="true">
     <div class="mm-background-content" data-testid="menu-background-parallax" data-parallax="background" use:backgroundParallaxContent>
-      {#if skinMenuBackgroundUrl}
-        <div
-          class="mm-skin-background"
-          data-testid="menu-skin-background"
-          style:background-image={`url(${skinMenuBackgroundUrl})`}
-        ></div>
-      {/if}
+      <!-- 135：背景屏本身（官方 `BackgroundScreenDefault`，在视差容器里面，`OsuScreenStack.cs:28-31`）：恒定放大 + 返回时的 x 位移。 -->
+      <div
+        class="mm-background-screen"
+        data-testid="menu-background-screen"
+        style:translate={backgroundX === 0 ? undefined : `calc(var(--u) * ${backgroundX}) 0px`}
+        style:scale={backgroundScale}
+      >
+        {#if skinMenuBackgroundUrl}
+          <div
+            class="mm-skin-background"
+            data-testid="menu-skin-background"
+            style:background-image={`url(${skinMenuBackgroundUrl})`}
+          ></div>
+        {/if}
+      </div>
     </div>
   </div>
 
@@ -1022,6 +1049,11 @@
     position: absolute;
     inset: 0;
     will-change: transform;
+  }
+  /* 135：背景屏（官方 `BackgroundScreen`，`Anchor/Origin = Centre`）：兜底渐变画在这一层，放大与 x 位移写在行内（`scale` / `translate`，绕中心）。 */
+  .mm-background-screen {
+    position: absolute;
+    inset: 0;
     background:
       radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
       linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
