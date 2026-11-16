@@ -48,6 +48,21 @@ export interface PushOptions {
 type Listener = (items: readonly NotificationItem[]) => void
 
 const items = new Map<string, NotificationItem>()
+
+/** 118 E-06：一张卡为什么离开托盘，决定它的退场动画（`NotificationTray.svelte`）：
+ *   · `closed`：`Close(false)`——左键点卡片执行完动作后关（`Notification.cs:247-255`），`FadeOut(100)`（`:280-283`）；
+ *   · `flung`：`Close(true)`——× 钮与非左键（`:192-197`、`:235-245`），在 toast 区里总是甩出（`DragContainer.FlingLeft`，`:377-391`），`FadeOut(600, In)`；
+ *   · `forwarded`：到期与关闸收走（`NotificationOverlayToastTray.cs:91-99`、`:132`），`MoveToOffset(400, 0)` + `FadeOut`，各 600 ms OutQuint（`:143-161`）。
+ *  调用方以外的 `dismiss(id)`（导入流程等收掉不再相关的卡）按 `closed` 算。 */
+export type RemovalReason = 'closed' | 'flung' | 'forwarded'
+const removalReasons = new Map<string, RemovalReason>()
+
+/** 取出并清掉这张卡离开的原因（没有记录时是 `closed`）。托盘在看到它从快照里消失的那一刻读一次。 */
+export function takeRemovalReason(id: string): RemovalReason {
+  const reason = removalReasons.get(id) ?? 'closed'
+  removalReasons.delete(id)
+  return reason
+}
 const listeners = new Set<Listener>()
 /** 44 段 E（E10）：通知的弹出 / 关闭 / 取消音。弹出与关闭共用一个节流时间戳，所以整个通道一个实例。规则与官方出处见 `notificationSounds.ts`。 */
 let sounds = new NotificationSounds(uiSounds)
@@ -123,6 +138,7 @@ function flushToasts(): void {
   const flushed = getAll().filter((item) => !isOngoingProgress(item))
   if (flushed.length === 0) return
   for (const item of flushed) {
+    removalReasons.set(item.id, 'forwarded')
     clearAutoDismiss(item.id)
     hoveredIds.delete(item.id)
     activationActions.delete(item.id)
@@ -186,6 +202,7 @@ let nextId = 0
 export function resetNotificationsForTest(soundHub: UiSoundHub = uiSounds): void {
   sounds = new NotificationSounds(soundHub)
   items.clear()
+  removalReasons.clear()
   listeners.clear()
   for (const timer of autoDismissTimers.values()) clearTimeout(timer)
   autoDismissTimers.clear()
@@ -245,6 +262,7 @@ function scheduleAutoDismiss(id: string, ms: number): void {
         scheduleAutoDismiss(id, ms)
         return
       }
+      removalReasons.set(id, 'forwarded')
       dismiss(id)
     }, ms),
   )
@@ -439,13 +457,14 @@ export function activate(id: string): void {
   if (!item || isOngoingProgress(item)) return
   if (item.kind === 'progress' && item.cancelled) return
   if (activationActions.get(id)?.() === false) return
-  close(id)
+  close(id, 'closed')
 }
 
 /** 用户关掉一张卡（官方 `Close` → `Closed` → 收起音，`NotificationOverlay.cs:250-257`）。自动到期、关闸收走是「转走」不是关闭，不走这里。 */
-function close(id: string): void {
+function close(id: string, reason: RemovalReason): void {
   const item = items.get(id)
   if (item) sounds.popOut(item)
+  if (item) removalReasons.set(id, reason)
   dismiss(id)
 }
 
@@ -466,7 +485,7 @@ export function requestClose(id: string): void {
     markCancelled(id)
     return
   }
-  close(id)
+  close(id, 'flung')
 }
 
 /** 请求取消被接受：卡片进入取消态外观，但不结束（导入还在收尾），不排自动消失——结束时由 `completeProgress` /

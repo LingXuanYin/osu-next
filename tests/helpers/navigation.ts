@@ -142,6 +142,21 @@ export async function gotoMainMenuInitial(page: Page): Promise<void> {
 }
 
 /**
+ * 118 A-03：主菜单 Initial 态工具栏是收着的（官方 `ButtonSystem.cs:462-475` 进 Initial 时 `toolbar.Hide()`），要在 Initial 态点工具栏的用例先按 Ctrl+T 叫出来——
+ * 官方工具栏收着时照样接收 `ToggleToolbar`（`Toolbar.cs:44-45`），用户在 Initial 态也是这样把它叫出来的。返回时工具栏已在显示（PopIn 在走）。
+ * 注意：主菜单再从 TopLevel 回到 Initial 时工具栏又会收起（同一处官方代码），之后还要用就再调一次。
+ * 已经在显示时不按键，但同样等 PopIn 走完（刚进一个屏时工具栏正在滑入，点击会等它停稳，按时序设计的用例要先等它）。
+ */
+export async function revealToolbar(page: Page): Promise<void> {
+  const toolbar = page.getByTestId('toolbar')
+  const shown = (await toolbar.count()) > 0 && (await toolbar.getAttribute('data-shown')) === 'true'
+  if (!shown) await page.keyboard.press('Control+t')
+  await expect(toolbar).toHaveAttribute('data-shown', 'true')
+  // PopIn 是 MoveToY 500 OutQuint（Toolbar.cs:287-292）：等滑到位再返回，调用方随后按包围盒点按钮、移指针才不会落空。
+  await expect.poll(() => toolbar.evaluate((el) => el.getAnimations().length), { message: '工具栏滑入走完' }).toBe(0)
+}
+
+/**
  * 主菜单已可见时把它收到 Initial：Esc 是官方 `goBack()` 的 TopLevel → Initial（`ButtonSystem.cs`）。从别的屏返回的主菜单是 TopLevel（49x），
  * 需要先在那个屏上做点准备（比如在选歌页导入谱面）、又要 Initial 态的用例不能冷启动，用它。已经是 Initial 则什么也不做。
  */

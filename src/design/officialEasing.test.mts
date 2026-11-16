@@ -1,7 +1,7 @@
 // 43u：`officialEasing.ts` 的单测。期望值是对着 osu-framework `DefaultEasingFunction.cs:126-133`（`pinned-framework-2026.629.0`）的公式手算出的字面值（Python 复算，6 位小数）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { linearEasingCss, outElastic, outElasticHalf, outElasticQuarter, outQuint } from './officialEasing.ts'
+import { inQuad, inQuint, linearEasingCss, outElastic, outElasticHalf, outElasticQuarter, outQuad, outQuart, outQuint } from './officialEasing.ts'
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} ≠ ${expected}`)
 
@@ -30,6 +30,17 @@ test('outElasticQuarter：端点 0 / 1，过冲点与官方公式一致（49k；
   close(outElasticQuarter(0.5), 1.027307)
   close(outElasticQuarter(0.75), 1.004272)
   close(outElasticQuarter(1), 1)
+})
+
+test('118：OutQuad（Easing.Out）、InQuad（Easing.In）、OutQuart、InQuint 与 DefaultEasingFunction.cs:46-85 的公式一致（字面值手算）', () => {
+  close(outQuad(0.5), 0.75)
+  close(inQuad(0.5), 0.25)
+  close(outQuart(0.5), 0.9375)
+  close(inQuint(0.5), 0.03125)
+  for (const f of [outQuad, inQuad, outQuart, inQuint]) {
+    close(f(0), 0)
+    close(f(1), 1)
+  }
 })
 
 test('outQuint：1 − (1 − t)^5', () => {

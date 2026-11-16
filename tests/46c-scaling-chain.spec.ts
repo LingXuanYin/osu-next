@@ -207,7 +207,10 @@ test('写入方与外层：:root 的 --s1 / --u 随 resize 重算（选歌页 --
     const metrics = {
       homeLeft: home.x,
       homeCenterY: home.y + home.height / 2,
-      settingsToNotifications: notifications.x - (settings.x + settings.width),
+      // 118 A-15：设置钮照官方移到左组（[设置, 首页]，Toolbar.cs:118-130），与右组的通知钮之间隔着整条工具栏的空白，宽高比不同的视口里不成比例；
+      // 原值「设置钮右缘到通知钮左缘」→ 新值「设置钮左缘」与「设置钮右缘到首页钮左缘」（同组内的间距）。
+      settingsLeft: settings.x,
+      settingsToHome: home.x - (settings.x + settings.width),
       notificationsRightGap: vp.width - (notifications.x + notifications.width),
       notificationsCenterY: notifications.y + notifications.height / 2,
     }

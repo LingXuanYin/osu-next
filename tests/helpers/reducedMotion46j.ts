@@ -144,21 +144,11 @@ export async function readMenuHover(page: Page): Promise<MenuHoverFrame[]> {
   return frames
 }
 
-/** 工具栏的点唱机按钮：静息心跳下它的不透明度随拍呼吸（`.jukebox-btn:global(.idle)`）。 */
-export async function readToolbarBreath(page: Page): Promise<string[]> {
-  const ready = await gotoMenuFrozen(page)
-  const out: string[] = []
-  for (const step of BREATH_STEPS_MS) {
-    await advanceTo(page, ready + step)
-    out.push(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="toolbar-jukebox-toggle"]') as HTMLElement).opacity))
-  }
-  return out
-}
-
 /** 设置页：从工具栏打开，之后读背景光晕（`.settings-beat-glow`，46b 之前是 `.settings-screen::before`）的不透明度，它在静息心跳下随拍呼吸。 */
 export async function readSettingsBreath(page: Page): Promise<string[]> {
   const ready = await gotoMenuFrozen(page)
-  await page.getByTestId('toolbar-settings').click()
+  // 118 A-03：主菜单 Initial 态工具栏收着（官方 `ButtonSystem.cs:462-475`），原来点工具栏「设置」→ 改按 Ctrl+O（同一个全局动作，`keybinds.ts` toggleSettings）。
+  await page.keyboard.press('Control+o')
   await expect(page.getByTestId('settings-screen')).toBeVisible()
   const out: string[] = []
   for (const step of BREATH_STEPS_MS) {

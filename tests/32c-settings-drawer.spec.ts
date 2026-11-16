@@ -39,7 +39,7 @@
 import { selectOption } from './helpers/dropdown'
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { blurToBody, songSelectWithLibrary } from './helpers/songSelect43l'
 import {
   DEFAULT_FIXTURE,
@@ -320,6 +320,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
 
   test('M1 主菜单热键：关抽屉后焦点在工具栏「设置」按钮上，ArrowRight 照常把主菜单展开（不是被当成背后的按钮）', async ({ page }) => {
     await gotoMainMenuInitial(page)
+    await revealToolbar(page) // 118 A-03：Initial 态工具栏照官方收着（ButtonSystem.cs:462-475），先 Ctrl+T 叫出来（Toolbar.cs:44-45）
     await openSettingsFromToolbar(page)
     await closeSettingsWithButton(page)
     await expect(page.getByTestId('toolbar-settings')).toBeFocused()
@@ -329,6 +330,7 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
 
   test('M2 主菜单热键：工具栏「设置」按钮上按 Enter 打开抽屉，主菜单不展开（Enter 归按钮）', async ({ page }) => {
     await gotoMainMenuInitial(page)
+    await revealToolbar(page) // 118 A-03：Initial 态工具栏照官方收着（ButtonSystem.cs:462-475），先 Ctrl+T 叫出来（Toolbar.cs:44-45）
     await openSettingsFromToolbar(page)
     await closeSettingsWithButton(page)
     await expect(page.getByTestId('toolbar-settings')).toBeFocused()
