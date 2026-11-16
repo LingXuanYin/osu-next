@@ -379,9 +379,11 @@ function hslToRgb(h: number, sPct: number, lPct: number): Rgb {
 function parseCssColour(css: string): Rgb {
   const hsl = /hsl\(\s*([\d.]+)[,\s]+([\d.]+)%[,\s]+([\d.]+)%/.exec(css)
   if (hsl) return hslToRgb(Number(hsl[1]), Number(hsl[2]), Number(hsl[3]))
-  const hex = /^#([0-9a-fA-F]{6})$/.exec(css.trim())
+  // 生产构建会把 #99eeff 压成 #9ef（127：判定色改成官方 hex 之后第一次出现可压缩的值），三位写法每位重复一次。
+  const hex = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.exec(css.trim())
   if (hex) {
-    const v = parseInt(hex[1]!, 16)
+    const digits = hex[1]!.length === 3 ? [...hex[1]!].map((c) => c + c).join('') : hex[1]!
+    const v = parseInt(digits, 16)
     return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
   }
   throw new Error(`无法解析的颜色令牌：「${css}」`)

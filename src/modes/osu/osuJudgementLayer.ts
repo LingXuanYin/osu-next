@@ -56,8 +56,8 @@ export interface OsuJudgementColours {
   readonly ignoreMiss: number
 }
 
-/** 灰没有 `--judgement-*` 令牌，取中性灰令牌。 */
-const IGNORE_MISS_TOKEN = '--gray-500'
+/** 灰（`Color4.Gray`）：127 起有自己的 `--judgement-ignore-miss` 令牌（`judgementColourVar(IgnoreMiss)`），不再借中性灰令牌。 */
+const IGNORE_MISS_TOKEN = judgementColourVar(HitResult.IgnoreMiss)
 
 const WHITE = 0xffffff
 

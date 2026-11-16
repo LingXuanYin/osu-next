@@ -466,7 +466,7 @@ test('E6 判定层：GREAT / OK / MEH / MISS 的文字、位置、字号、alpha
       ctx.fillStyle = style.getPropertyValue(name).trim()
       return parseInt(String(ctx.fillStyle).slice(1), 16)
     }
-    return { great: read('--judgement-great'), ok: read('--judgement-ok'), meh: read('--judgement-meh'), miss: read('--judgement-miss'), gray: read('--gray-500') }
+    return { great: read('--judgement-great'), ok: read('--judgement-ok'), meh: read('--judgement-meh'), miss: read('--judgement-miss'), gray: read('--judgement-ignore-miss') }
   })
   for (const [name, value] of Object.entries(tokenColours)) expect(value, `前提：令牌 ${name} 读得出，且不是白`).not.toBe(0xffffff)
   const tintOf = (result: number): number =>
