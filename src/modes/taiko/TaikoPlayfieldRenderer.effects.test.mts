@@ -468,7 +468,7 @@ function judgementTexts(): NonNullable<FailDropSnapshot['judgementTexts']> {
   return fn().judgementTexts ?? []
 }
 
-test('18b（D343）：判定文字从判定时刻起飘（600 ms 淡出），不是物件时刻', async (t) => {
+test('18b（D343）：判定文字从判定时刻起飘（800 ms OutQuint 淡出，122），不是物件时刻', async (t) => {
   defaultSettings(t)
   const { readEffects } = stubs(t)
   const renderer = await createRenderer(W, H)
@@ -478,9 +478,63 @@ test('18b（D343）：判定文字从判定时刻起飘（600 ms 淡出），不
   renderer.render(ruleset, judgedAt)
   assert.equal(readEffects().hits.length, 1)
   close(judgementTexts()[0]?.alpha, 1, '判定那一刻文字 alpha 1')
-  // 判定后 300 ms：alpha 0.5（从物件时刻起算会是 1 − 330/600 = 0.45）。
+  // 判定后 300 ms：官方 `FadeOutFromOne(800, OutQuint)`：alpha = (1 − 300/800)^5 = 0.0953674（从物件时刻起算会是 (1 − 330/800)^5 = 0.0710）。
   renderer.render(ruleset, judgedAt + 300)
-  close(judgementTexts()[0]?.alpha, 0.5, '判定后 300 ms 文字 alpha')
+  close(judgementTexts()[0]?.alpha, Math.pow(0.625, 5), '判定后 300 ms 文字 alpha')
+  // 判定后 200 ms：(1 − 200/800)^5 = 0.2373（旧的线性 600 ms 是 0.667）。
+  renderer.render(ruleset, judgedAt + 200)
+  close(judgementTexts()[0]?.alpha, Math.pow(0.75, 5), '判定后 200 ms 文字 alpha')
+  renderer.render(ruleset, judgedAt + 801)
+  assert.equal(judgementTexts().length, 0, '800 ms 之后离场')
+})
+
+// 122（D-02）：官方 `ArgonJudgementPiece`：判定容器是 `FillMode.Fit` 的方块（边长 = 播放场高，`TaikoPlayfield.cs:157-163`），横向以判定线为中心、顶 = 条带顶；
+// 文字锚在方块中心，Y 相对方块高。1280×720：barTop = 202.5、barHeight = 187.5、判定线 x = 240，方块中心 y = 296.25。
+test('122（D-02）：命中判定字的位置——x = 判定线，Y 从中心上 0.6 个播放场高升到 1.0（OutQuint 800 ms），缩放 1 → 1.4；Great 带 8 个环、Ok 带 4 个', async (t) => {
+  defaultSettings(t)
+  const { readEffects } = stubs(t)
+  const renderer = await createRenderer(W, H)
+  t.after(() => renderer.dispose())
+  const ruleset = rulesetOf([greatHit(0, S), hitState(S + 100, 1, 0.1, { judged: true, result: HitResult.Ok, judgedAtMs: S + 100 })])
+  renderer.render(ruleset, S + 100)
+  const first = readEffects().judgements
+  const great0 = first.find((j) => j.key === 'hit:0')!
+  const ok0 = first.find((j) => j.key === 'hit:1')!
+  // 刚判定的 Ok：Y = 296.25 − 0.6 × 187.5 = 183.75；Great 已过 100 ms：p = 0.125，OutQuint = 1 − 0.875⁵ = 0.486969。
+  close(ok0.x, 240, 'Ok 的 x = 判定线')
+  close(ok0.y, 296.25 - 0.6 * 187.5, 'Ok 刚判定的 y')
+  close(ok0.scale, 1, 'Ok 刚判定的缩放')
+  const e = 1 - Math.pow(0.875, 5)
+  close(great0.y, 296.25 + 187.5 * (-0.6 - 0.4 * e), 'Great +100 ms 的 y')
+  close(great0.scale, 1 + 0.4 * e, 'Great +100 ms 的缩放')
+  close(great0.rotationRad, 0, '命中不旋转')
+  assert.equal(great0.ringCount, 8, 'Great：4 小 + 4 大')
+  assert.equal(ok0.ringCount, 4, 'Ok：4 小')
+  // 字距 10 个官方单位（Regular 20 的字体、加色混合）。
+  assert.equal(great0.additive, true, '加色混合')
+  close(great0.letterSpacingUnits, 10, '字距 10')
+  close(great0.fontUnits, 20, '字号 20')
+})
+
+test('122（D-02）：Miss 判定字——整块 1.6 → 1、下坠、倾斜 40°，没有环爆', async (t) => {
+  defaultSettings(t)
+  const { readEffects } = stubs(t)
+  const renderer = await createRenderer(W, H)
+  t.after(() => renderer.dispose())
+  const ruleset = rulesetOf([hitState(S, 0, 0.1, { judged: true, result: HitResult.Miss, judgedAtMs: S })])
+  renderer.render(ruleset, S)
+  const at0 = readEffects().judgements[0]!
+  close(at0.scale, 1.6, 'Miss 起始整块缩放')
+  close(at0.y, 296.25, 'Miss 文字起点在方块中心')
+  close(at0.rotationRad, 0, '起始不旋转')
+  assert.equal(at0.ringCount, 0, 'Miss 没有环爆')
+  // +160 ms：p = 0.2，InQuint = 0.00032；文字下移 100 × 187.5 × 0.00032 = 6 px；旋转 40° × 0.00032；整块缩放 1。
+  renderer.render(ruleset, S + 160)
+  const mid = readEffects().judgements[0]!
+  close(mid.scale, 1, '+160 ms 整块缩放回到 1')
+  close(mid.y, 296.25 + 187.5 * 100 * Math.pow(0.2, 5), '+160 ms 文字 y（下坠）', 1e-3)
+  close(mid.rotationRad, ((40 * Math.PI) / 180) * Math.pow(0.2, 5), '+160 ms 旋转', 1e-6)
+  close(mid.alpha, Math.pow(0.8, 5), '+160 ms alpha')
 })
 
 test('18b（D335）：导入皮肤带 taiko-hit300——判定文字整个藏起来，爆炸换成旧版（0.6 → 1.1 缩放、120 ms 渐入 + 180 ms 渐出）；没有 taiko-hit100 的 Ok 档仍用 Argon', async (t) => {

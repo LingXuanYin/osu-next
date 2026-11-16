@@ -379,7 +379,7 @@ test('39j 判定圈：内置皮肤 ⇒ 没有任何旧版层，stage 层序与�
   const { stage } = await setup(t, {})
   assert.deepEqual(
     stage.children.map((c) => c.label),
-    ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-proxy', 'taiko-flying'],
+    ['Graphics', 'taiko-explosions', 'taiko-hit-target', 'taiko-drum', 'taiko-bar-lines', 'taiko-objects', 'taiko-judgement', 'taiko-judgement-rings', 'taiko-proxy', 'taiko-flying'],
   )
   void officialBarTop
 })
