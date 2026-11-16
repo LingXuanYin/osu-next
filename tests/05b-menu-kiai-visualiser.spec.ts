@@ -17,6 +17,7 @@ import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
 import { installVisualiserBarReader, type VisualiserBarWindow } from './helpers/visualiserBars46b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
+import { holdLogoMotion, readScreenUnit } from './helpers/screenUnit117'
 
 // 46b：频谱环每轮一条路径（`.logo-visualiser-round`，5 条 × 200 根条），不再是 1000 个 rect。量条形几何的用例经
 // `installVisualiserBarReader`（`tests/helpers/visualiserBars46b.ts`）把路径拆回每根条，再用路径的 `getScreenCTM()` 换到屏幕——
@@ -706,7 +707,10 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
     peakFloat * 1.01,
   )
 
-  // ② 逐帧观测 2.5s（≈50 次引擎更新）。
+  // ② 逐帧观测 2.5s（≈50 次引擎更新）。117：官方频谱环在振幅层与节拍层里随拍缩放（`OsuLogo.cs:149-165`），量几何前让 logo 的变换停在恒等，
+  //    否则 CTM ≠ 1、条长里混进节拍缩放。
+  await holdLogoMotion(page)
+  const u = await readScreenUnit(page)
   const obs = await observeMaxBar(page, '[data-testid="shared-logo"]', 2500)
   expect(obs, '主菜单下取不到 logo 或频谱条').not.toBeNull()
   const o = obs!
@@ -726,8 +730,8 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 
   // ③ 前提（任一不成立，下面的预期式就不适用——先报前提，不让它伪装成比值错）。
   expect(
-    Math.abs(o.ballDiameterPx - MAIN_MENU_LOGO_DIAMETER),
-    `主菜单 logo 直径 ${o.ballDiameterPx}px ≠ ${MAIN_MENU_LOGO_DIAMETER}（logo 被缩放了？应处于 Initial 态）`,
+    Math.abs(o.ballDiameterPx - MAIN_MENU_LOGO_DIAMETER * u),
+    `主菜单 logo 直径 ${o.ballDiameterPx}px ≠ ${MAIN_MENU_LOGO_DIAMETER}u = ${MAIN_MENU_LOGO_DIAMETER * u}（logo 被缩放了？应处于 Initial 态；117 起按屏幕单位）`,
   ).toBeLessThan(0.5)
   expect(Math.abs(o.ctmScale - 1), `频谱条 CTM 缩放 ${o.ctmScale} ≠ 1 ⇒ svg 用户单位不再等于 CSS px`).toBeLessThan(0.01)
   expect(
@@ -784,13 +788,15 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   await collapseMainMenu(page) // 49x：返回的主菜单是 TopLevel（logo D=100），本条量的是 Initial 的大 logo（D=200），先 Esc 收起
   // 05e：logo 是共享层里全站唯一的那一个，从选歌页回到主菜单要走一段交接（H4），直径在途中；等它停稳再量。
   await waitForLogoSettled(page)
+  await holdLogoMotion(page) // 117：同修复轮 12，量几何前让随拍缩放停在恒等
 
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
-  const expected = 200 * BAR_WIDTH_FACTOR
+  const u = await readScreenUnit(page) // 117（A-01）：主菜单直径是 200 个官方屏幕单位
+  const expected = 200 * u * BAR_WIDTH_FACTOR
   expect(widthPx, '主菜单 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
-    `条形真实屏幕像素宽度=${widthPx}px，官方公式 200×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
+    `条形真实屏幕像素宽度=${widthPx}px，官方公式 200u(${(200 * u).toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
   ).toBeLessThan(0.3)
 
   expect(errors).toEqual([])

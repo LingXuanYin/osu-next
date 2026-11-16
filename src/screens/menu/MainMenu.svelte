@@ -880,7 +880,8 @@
        它自己不画任何东西、不改版面（`inset: 0` 与原来两个兄弟节点共用的包含块同尺寸）。 -->
   <!-- 50h：`.mm-area` 也是官方按钮容器 `buttonsContainer`（`ParallaxContainer { ParallaxAmount = 0.01f }`，`MainMenu.cs:145-147`）本身：
        退场 / 返回时移动的是它（`:294`、`:368`），视差作用在它里面的内容层 `.mm-parallax` 上。展开态 logo 追踪按钮行里的占位，所以跟着一起动。 -->
-  <div class="mm-area" style:transform={exiting || entering ? `translateX(${areaOffsetX}px)` : undefined}>
+  <!-- 117（A-01）：退场 / 返回的按钮行位移 −800 是官方屏幕单位（`MainMenu.cs:368` 的 `buttonsContainer.MoveTo(-800, …)`），乘 `--u`。 -->
+  <div class="mm-area" style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
     <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 

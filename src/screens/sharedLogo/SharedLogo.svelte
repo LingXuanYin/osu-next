@@ -110,10 +110,21 @@
   }
 
   /**
+   * 测试钩子 `window.__owLogoMotionHold(true)`：几层容器的变换停在恒等（不随节拍 / 振幅 / 悬停动），三角纹停住。给逐像素量频谱条几何的存量
+   * spec 用（05b-r11 两张截图相减、05b 条长比要求 CTM = 1）：官方的频谱环在振幅层与节拍层里（`OsuLogo.cs:149-165`），会随拍缩放，
+   * 量几何时必须先让它静止，同 `__owVisualiserFreeze` 的惯例。`false` 时与没有这个钩子逐字等价。
+   */
+  let motionHeld = false
+
+  /**
    * 117：几层容器的合成变换写进 DOM。拖动位移是 logo 本地单位（在悬停层里，`OsuLogo.cs:447`），换成 px 要乘悬停缩放与本地单位的 px。
    * 球、字样、Impact、频谱环共用 悬停 × 按下 × 振幅 × 节拍；ripple 只到按下那一层（它的缩放另由 `--logo-ripple-scale` 给）。
    */
   function writeMotion(nowMs: number, ballDiameter: number): void {
+    if (motionHeld) {
+      menuLogo?.setMotion('scale(1)', 'scale(1)', 0)
+      return
+    }
     const v = motion.values(nowMs)
     const unitPx = ballDiameter / LOCAL_BALL_UNITS
     const dx = v.dragX * v.hoverScale * unitPx
@@ -298,6 +309,9 @@
     ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
     // 117：几层容器此刻的变换（悬停、按下、拖动、振幅、节拍、三角纹速度），端到端逐帧采样它对照官方曲线（同 `__owLogoFrame` 的惯例）。
     ;(window as unknown as { __owLogoMotion?: () => unknown }).__owLogoMotion = () => motion.values(handoffNow())
+    ;(window as unknown as { __owLogoMotionHold?: (on: boolean) => void }).__owLogoMotionHold = (on) => {
+      motionHeld = on
+    }
     frameInput = perFrameReading(frameReads, readFrameInput)
     raf = requestAnimationFrame(tick)
     return () => {
@@ -307,6 +321,7 @@
       registerSharedLogoFocus(null)
       delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
       delete (window as unknown as { __owLogoMotion?: unknown }).__owLogoMotion
+      delete (window as unknown as { __owLogoMotionHold?: unknown }).__owLogoMotionHold
     }
   })
 </script>

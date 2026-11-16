@@ -87,6 +87,7 @@ import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, decodePng } from './helpers/menu05b'
+import { holdLogoMotion } from './helpers/screenUnit117'
 
 // ⚠️ 必须 dpr=4：选歌页小 logo（D=48）的条宽 = 48 × 0.0157073 ≈ 0.754 CSS px，**不足 1 个
 // device pixel**。dpr=1 时条形只落进 1~2 个像素列，覆盖列数随亚像素相位跳变，任何口径都测不稳
@@ -152,6 +153,8 @@ async function freezeAndNeutralize(page: import('@playwright/test').Page): Promi
   await page.waitForSelector('[data-testid="game-wide-flash"]', { state: 'detached', timeout: 3000 }).catch(() => {})
   await page.waitForTimeout(1100)
   await page.evaluate(() => window.__owVisualiserFreeze?.())
+  // 117：官方频谱环在振幅层与节拍层里随拍缩放（`OsuLogo.cs:149-165`）；两张截图相减之前让 logo 的变换停在恒等，否则两张之间条形半径不同。
+  await holdLogoMotion(page)
   await page.waitForTimeout(150)
 }
 

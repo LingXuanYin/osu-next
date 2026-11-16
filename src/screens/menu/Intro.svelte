@@ -20,6 +20,7 @@
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  import { menuUnit } from './menuUnit.ts'
 
   interface Props {
     onComplete: () => void
@@ -46,7 +47,7 @@
       owner: 'intro',
       input: 'click',
       disabled: true,
-      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER }),
+      geometry: () => ({ cx, cy, restScale: 1, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * menuUnit() }), // 117（A-01）：与主菜单同为 200 个屏幕单位，交接不跳
     })
   }
 

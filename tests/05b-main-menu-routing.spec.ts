@@ -14,6 +14,7 @@
 import { test, expect } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+import { readScreenUnit } from './helpers/screenUnit117'
 
 // 50h：本文件量按钮的版式宽度（终态 160），开机即关菜单视差，屏幕坐标 = 版式坐标（理由见 `parallaxOffAtBoot`）。
 test.use({ storageState: parallaxOffAtBoot })
@@ -84,11 +85,13 @@ test('点击 logo 展开；Esc 收起；再次点击 logo 进选歌页（官方 
   // +0.4 ms 变更）；过渡的起点（`getAnimations()` 的 currentTime 反推）约在 +55～57 ms，即点击之后的第二帧
   // （帧时刻 +56～59 ms，本机帧间隔约 31 ms），第一个宽度大于 0 的采样在 +87 ms。
   // 所以这里等的是终态 160（「展开落地」，`MainMenuButton.cs:74`），判据不变：下面仍然断言 `width > 0`。
+  // 117（A-01）：160 是官方屏幕单位，屏幕上是 160u（1280×720 时 142.1875 px）。
+  const u = await readScreenUnit(page)
   await expect
     .poll(async () => (await page.getByTestId('menu-button-play').boundingBox())?.width ?? 0, {
-      message: '展开后「开始游玩」按钮宽度应该过渡到终态 160（02e，DEBTS D92；05f 修复轮 1 起原始宽 160）',
+      message: '展开后「开始游玩」按钮宽度应该过渡到终态 160u（02e，DEBTS D92；05f 修复轮 1 起原始宽 160；117 起按屏幕单位）',
     })
-    .toBe(160)
+    .toBeCloseTo(160 * u, 2)
   const playButtonBox1 = await page.getByTestId('menu-button-play').boundingBox()
   expect(playButtonBox1?.width ?? 0).toBeGreaterThan(0)
 
