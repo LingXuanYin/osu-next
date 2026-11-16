@@ -13,7 +13,8 @@ import type { StoredDifficultyMeta } from '../storage/library.ts'
 export function jukeboxTrackFor(
   setId: string,
   diff: StoredDifficultyMeta,
-  loadArchive: (setId: string) => Promise<BeatmapArchive | null>,
+  /** 取归档。第二个参数是这首曲目要用到的文件（音频、这一份难度）：取法可以只解出它们（124 / F-01，`osz.ts` 的 `loadOszEntries`），也可以给整份。 */
+  loadArchive: (setId: string, wanted: readonly string[]) => Promise<BeatmapArchive | null>,
 ): JukeboxTrack {
   return {
     id: setId,
@@ -25,7 +26,7 @@ export function jukeboxTrackFor(
     lengthMs: diff.lengthMs,
     diffKey: diff.difficultyFilename,
     load: async () => {
-      const archive = await loadArchive(setId)
+      const archive = await loadArchive(setId, [diff.audioFilename, diff.difficultyFilename])
       if (!archive) throw new Error(`Raw data of beatmap set ${setId} not found`)
       const audioBytes = getArchiveFile(archive, diff.audioFilename)
       if (!audioBytes) throw new Error(`Beatmap set ${setId} is missing audio file ${diff.audioFilename}`)

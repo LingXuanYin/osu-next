@@ -23,7 +23,7 @@
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
   // 不依赖 `SongSelect.svelte` 的 UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
   import { library, type StoredBeatmapSetMeta } from '../../storage/library.ts'
-  import { loadOsz, type BeatmapArchive } from '../../beatmap/osz.ts'
+  import { loadOszEntries, type BeatmapArchive } from '../../beatmap/osz.ts'
   import { jukeboxTrackFor } from '../jukeboxTrack.ts'
   // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
   // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
@@ -494,9 +494,10 @@
     return jukeboxTrackFor(setMeta.id, diff, loadArchiveUncached)
   }
 
-  async function loadArchiveUncached(setId: string): Promise<BeatmapArchive | null> {
+  /** 124 / F-01：只解出这首要用的音频与那一份难度（在后台线程上），不解整份归档、不逐个解析集里的难度。 */
+  async function loadArchiveUncached(setId: string, wanted: readonly string[]): Promise<BeatmapArchive | null> {
     const raw = await library.raw.get(setId)
-    return raw ? loadOsz(raw.data) : null
+    return raw ? loadOszEntries(raw.data, wanted) : null
   }
 
   async function bootstrapJukeboxFromLibrary(): Promise<void> {

@@ -11,6 +11,8 @@ import type { Beatmap, HitObject, RulesetId } from './types.ts'
 import { parseBeatmap } from './parser.ts'
 import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
+import { normalizeArchiveName, selectorMatches, type EntrySelector } from './oszWorkerProtocol.ts'
+import { parseEntryOffThread, parseOsuOffThread, unzipOffThread } from './oszOffThread.ts'
 
 /** 分块解压时，每一批"实际产出字节"（不是 zip 中央目录声明的字节，见下）的让出预算。
  *
@@ -123,10 +125,12 @@ export interface LoadOszOptions {
  * 归档没问题，但 `LOAD_OSZ_CHUNK_BYTES` 文档里提到的两个真实病态 mania 难度（各 ~23MB）恰恰会落在
  * 这条"只解压 .osu"的窄路径里，不该只有 `loadOsz` 那条路径有让出保护。
  */
-async function unzipChunked(
-  data: Uint8Array,
-  shouldInclude: (name: string) => boolean = () => true,
-): Promise<Record<string, Uint8Array>> {
+function unzipChunked(data: Uint8Array, selector: EntrySelector = { kind: 'all' }): Promise<Record<string, Uint8Array>> {
+  // 124 / F-01：有 Worker 时整个解压在后台线程上做（`oszOffThread.ts`），主线程不 inflate 任何字节；下面的分块让出只是没有 Worker 时（Node 单测）的同线程做法。
+  return unzipOffThread(data, selector, () => unzipChunkedInThread(data, (name) => selectorMatches(selector, name)))
+}
+
+async function unzipChunkedInThread(data: Uint8Array, shouldInclude: (name: string) => boolean): Promise<Record<string, Uint8Array>> {
   // 先枚举匹配 entry 的名字、不 inflate 任何字节——filter 回调对每个中央目录条目都会触发一次，
   // 只在这里记录名字、永远返回 false，就意味着这一遍不产出任何字节。
   const entryNames: string[] = []
@@ -205,7 +209,6 @@ async function buildDifficultyMeta(
   hasOsb: boolean,
   calculateStarRating?: StarRatingCalculator,
 ): Promise<DifficultyMeta> {
-  const bpms = timingBpms(beatmap)
   let starRating = 0
   if (calculateStarRating) {
     try {
@@ -219,6 +222,12 @@ async function buildDifficultyMeta(
       console.warn(`[buildDifficultyMeta] calculateStarRating threw, falling back to 0 (difficulty file: ${name}):`, error)
     }
   }
+  return metaOf(name, beatmap, hasOsb, starRating)
+}
+
+/** `buildDifficultyMeta` 的同步部分：字段全部取自已解析的谱面，星级由调用方给。 */
+function metaOf(name: string, beatmap: Beatmap, hasOsb: boolean, starRating: number): DifficultyMeta {
+  const bpms = timingBpms(beatmap)
   return {
     difficultyFilename: name,
     title: beatmap.metadata.title,
@@ -259,11 +268,45 @@ function reparseOne(files: Map<string, Uint8Array>, name: string): () => Promise
   return async () => {
     const bytes = files.get(name)
     if (!bytes) throw new Error(`osz: ${name} is no longer present in this archive`)
-    // 解析本身可能很重（见 LOAD_OSZ_CHUNK_BYTES 的文档），解析前先让出一次，给调用方的加载态
-    // UI 一个绘制机会。
-    await yieldToEventLoop()
-    return parseBeatmap(new TextDecoder('utf-8').decode(bytes))
+    // 124 / F-01：解析在后台线程上做（官方 `WorkingBeatmap.cs:228-253`）。没有 Worker 时同线程解析：解析本身可能很重（见 LOAD_OSZ_CHUNK_BYTES 的文档），
+    // 解析前先让出一次，给调用方的加载态 UI 一个绘制机会。
+    return parseOsuOffThread(bytes, async () => {
+      await yieldToEventLoop()
+      return parseBeatmap(new TextDecoder('utf-8').decode(bytes))
+    })
   }
+}
+
+/**
+ * 不急着解析的难度句柄（124 / F-01）：`load()` 照常；`meta` 第一次被读时才在当前线程解析这一份（星级留 0），之后复用。
+ * 游玩、试听、看回放只读 `load()`，从不读 `meta`；读 `meta` 的只有游玩屏挑主故事板文件（集内第一份难度的艺术家 / 标题 / 谱师 / 音频名，`Gameplay.svelte`）。
+ * 解析失败时 `meta` 取空谱面的默认值，不抛：读它的一侧只拿它去匹配文件名，匹配不上就是「没有主故事板」。
+ */
+function lazyHandle(files: Map<string, Uint8Array>, name: string, hasOsb: boolean): DifficultyHandle {
+  let meta: DifficultyMeta | null = null
+  return {
+    get meta(): DifficultyMeta {
+      if (meta) return meta
+      let beatmap: Beatmap
+      try {
+        beatmap = parseBeatmap(new TextDecoder('utf-8').decode(files.get(name) ?? new Uint8Array(0)))
+      } catch (err) {
+        console.warn(`osz: failed to parse ${name}`, err)
+        beatmap = parseBeatmap('')
+      }
+      meta = metaOf(name, beatmap, hasOsb, 0)
+      return meta
+    },
+    load: reparseOne(files, name),
+  }
+}
+
+function lazyArchive(files: Map<string, Uint8Array>, hasOsb: boolean): BeatmapArchive {
+  const difficulties = new Map<string, DifficultyHandle>()
+  for (const name of files.keys()) {
+    if (name.toLowerCase().endsWith('.osu')) difficulties.set(name, lazyHandle(files, name, hasOsb))
+  }
+  return { files, difficulties }
 }
 
 /** 完整解压一份 .osz：每个文件的原始字节都进 `files`（游玩前必须这样——渲染需要背景/视频/
@@ -273,6 +316,10 @@ export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {
   const unzipped = await unzipChunked(new Uint8Array(fileData))
   const files = new Map<string, Uint8Array>(Object.entries(unzipped))
   const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
+
+  // 124 / F-01：调用方不要星级时（游玩、试听、看回放，现有的全部调用方），不逐个解析难度：集里一份 24 MB 的难度曾让选中同集任何一份难度都冻住 1.4–2.4 s。
+  // 官方只解析被选中的那一份（`WorkingBeatmap.cs:228-253`）。要星级的调用方仍然逐个解析，走下面的老路径。
+  if (!options.calculateStarRating) return lazyArchive(files, hasOsb)
 
   const difficulties = new Map<string, DifficultyHandle>()
   const decoder = new TextDecoder('utf-8')
@@ -299,8 +346,13 @@ export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {
   return { files, difficulties }
 }
 
-function normalizeArchiveName(name: string): string {
-  return name.replace(/\\/g, '/').toLowerCase()
+/**
+ * 只解出点名的几个文件（124 / F-01）：点唱机试听只要音频与这一份难度（拿控制点），不该为它解出视频、故事板素材和别的难度。
+ * 名字按 `getArchiveFile` 的规则比较（忽略大小写与斜杠方向）。结果与 `loadOsz` 同形：`files` 里只有点名且存在的文件，`difficulties` 是其中的 `.osu`（惰性句柄）。
+ */
+export async function loadOszEntries(fileData: ArrayBuffer, names: readonly string[]): Promise<BeatmapArchive> {
+  const unzipped = await unzipChunked(new Uint8Array(fileData), { kind: 'names', names: names.map(normalizeArchiveName) })
+  return lazyArchive(new Map<string, Uint8Array>(Object.entries(unzipped)), false)
 }
 
 /**
@@ -321,10 +373,7 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
   // 第一遍——只解压 .osu（与 .osb，体积很小），保证每个难度都能完整解析。走 unzipChunked 而不是
   // 一次性 unzipSync：.osu 本身通常很小，但 LOAD_OSZ_CHUNK_BYTES 文档里记录的两个真实病态 mania
   // 难度（各 ~23MB）恰好会落在这一遍里，窄解压不该因为"只解压一小部分文件"就被认为不需要分块。
-  const osuUnzipped = await unzipChunked(data, (name) => {
-    const n = name.toLowerCase()
-    return n.endsWith('.osu') || n.endsWith('.osb')
-  })
+  const osuUnzipped = await unzipChunked(data, { kind: 'extensions', extensions: ['.osu', '.osb'] })
 
   const files = new Map<string, Uint8Array>(Object.entries(osuUnzipped))
   const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
@@ -349,7 +398,7 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
 
   // 第二遍——只解压被引用到的背景/音频资源（跳过视频与 storyboard 贴图素材），同样走分块。
   if (referenced.size > 0) {
-    const assetUnzipped = await unzipChunked(data, (name) => referenced.has(normalizeArchiveName(name)))
+    const assetUnzipped = await unzipChunked(data, { kind: 'names', names: [...referenced] })
     for (const [name, bytes] of Object.entries(assetUnzipped)) files.set(name, bytes)
   }
 
@@ -369,12 +418,16 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
  * 与 `DifficultyHandle.load()` 一样**刻意不 memoize**：调用方需要结果活得更久就自己持有。
  */
 export async function loadOszDifficulty(fileData: ArrayBuffer, difficultyFilename: string): Promise<Beatmap | null> {
-  const target = normalizeArchiveName(difficultyFilename)
-  const unzipped = await unzipChunked(new Uint8Array(fileData), (name) => normalizeArchiveName(name) === target)
-  const entry = Object.entries(unzipped)[0]
-  if (!entry) return null
-  await yieldToEventLoop()
-  return parseBeatmap(new TextDecoder('utf-8').decode(entry[1]))
+  const data = new Uint8Array(fileData)
+  // 124 / F-01：解压与解析一起在后台线程上做，只有解析结果回到主线程。
+  return parseEntryOffThread(data, difficultyFilename, async () => {
+    const target = normalizeArchiveName(difficultyFilename)
+    const unzipped = await unzipChunkedInThread(data, (name) => normalizeArchiveName(name) === target)
+    const entry = Object.entries(unzipped)[0]
+    if (!entry) return null
+    await yieldToEventLoop()
+    return parseBeatmap(new TextDecoder('utf-8').decode(entry[1]))
+  })
 }
 
 /** 按归档内相对路径查找一个文件的原始字节，忽略大小写与斜杠方向差异（引用它的 .osu 字段与实际

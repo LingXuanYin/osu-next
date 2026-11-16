@@ -252,7 +252,7 @@ test('写入方与外层：:root 的 --s1 / --u 随 resize 重算（选歌页 --
     expectPx(bodyPad['padding-right']!, 22, s1, `${at}：内容列右内边距（官方 CONTENT_PADDING.Right）`)
     // 推屏：底下的屏幕右移 28.5·s1（到位后）。
     await expect
-      .poll(async () => page.locator('.screen-stage').evaluate((el) => parseFloat(getComputedStyle(el).left)), { message: `${at}：推屏` })
+      .poll(async () => page.locator('.screen-stage').evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform).m41), { message: `${at}：推屏（124 起是 transform 的 x 分量）` })
       .toBeCloseTo(28.5 * s1, 1)
     const inUnits = expectProportional({ navLeft: nav.x, bodyLeft: body.x, bodyTop: body.y }, s1, drawerRef, `${at}：骨架`)
     if (drawerRef === null) drawerRef = inUnits
