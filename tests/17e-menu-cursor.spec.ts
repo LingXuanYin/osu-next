@@ -16,7 +16,7 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { mapOsz25e, startLive25e } from './helpers/input25e'
 import { buildOsz17b } from './helpers/osu17b-fixtures'
 import { mapOsz17c, moveMouseToOsu, readCursor, readMenuCursor, readSystemCursor, startPlay17c, type MenuCursorReading } from './helpers/osu17c-fixtures'
@@ -55,6 +55,7 @@ async function elementsWithVisibleSystemPointer(page: Page): Promise<string[]> {
 }
 
 async function openSettings(page: Page): Promise<void> {
+  await revealToolbar(page) // 118 A-03：主菜单 Initial 态工具栏收着（官方 `ButtonSystem.cs:462-475`），刷新后回到的就是 Initial；先叫出来再点（已在显示时什么也不做）
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
 }
