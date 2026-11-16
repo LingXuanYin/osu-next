@@ -146,6 +146,15 @@
     }
   }
 
+  /** 触发器水平方向相对排版时动了（祖先的 transform 动画，不是滚动）：菜单平移同样的量，并把锚点的横坐标换成现在的，纵坐标不动（纵向的位移留给滚动判定）。 */
+  function followTriggerX(): void {
+    if (!triggerEl || !place || !anchor) return
+    const dx = triggerEl.getBoundingClientRect().left - anchor.left
+    if (Math.abs(dx) <= 0.01) return
+    place = { ...place, left: place.left + dx }
+    anchor = { top: anchor.top, left: anchor.left + dx }
+  }
+
   /** 选中的那一项滚进菜单的可见高度里（官方 `SelectItem` 的 `ScrollIntoView`，`Dropdown.cs:520-526`）；展开动画开始前就定好，菜单长到目标高时它已经在视野里。 */
   function scrollSelectedIntoView(): void {
     if (!menuEl || !place || selectedIndex === null) return
@@ -285,6 +294,7 @@
     const onScroll = (event: Event): void => {
       const target = event.target
       if (!(target instanceof Node) || !triggerEl || !target.contains(triggerEl)) return
+      followTriggerX() // 滑入中的抽屉先于 rAF 回调收到 scroll：横向的位移先并进锚点，免得把「正在滑」当成「被滚走」
       if (triggerMoved(anchor, triggerEl.getBoundingClientRect())) closeMenu()
     }
     const dismiss = (): void => closeMenu()
@@ -303,19 +313,11 @@
   })
 
   // 143：菜单挂在 body 下、`position: fixed`，不随触发器祖先的 `transform` 走（设置抽屉 600 ms 的滑入就是 `transform` 动画，官方的菜单是抽屉的子节点，跟着抽屉动）。
-  // 打开期间逐帧比对触发器的位置，没有 scroll 事件却动了（祖先的 transform 动画）就把菜单平移同样的量；真滚动由上面的 scroll 监听先收起（scroll 事件先于 rAF 回调派发），不会走到这里。
+  // 打开期间逐帧把触发器水平方向的位移同步给菜单（`followTriggerX`）；垂直方向不跟：垂直移动只会来自滚动，由 scroll 监听按 `triggerMoved` 收起。
   $effect(() => {
     if (!open) return
     let frame = requestAnimationFrame(function follow() {
-      if (triggerEl && place && anchor) {
-        const rect = triggerEl.getBoundingClientRect()
-        const dx = rect.left - anchor.left
-        const dy = rect.top - anchor.top
-        if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
-          place = { ...place, left: place.left + dx, top: place.top + dy, bottom: place.bottom - dy }
-          anchor = { top: rect.top, left: rect.left }
-        }
-      }
+      followTriggerX()
       frame = requestAnimationFrame(follow)
     })
     return () => cancelAnimationFrame(frame)
