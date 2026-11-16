@@ -16,7 +16,8 @@
   // 纯前端语境下没有"启动进程"概念）——`App.svelte` 只在模块级 `introPlayed` 标记为 false 时渲染
   // 本组件（模块级变量随整页刷新自然重置，天然实现"刷新会再放、同会话内不重复"）。
   import { onMount, onDestroy } from 'svelte'
-  import { introFrameAt, INTRO_TOTAL_MS, type IntroFrame } from './introTimeline.ts'
+  import { introFrameAt, type IntroFrame } from './introTimeline.ts'
+  import { createGlitchTriangles, stepGlitchTriangles, type GlitchTriangle } from './introGlitch.ts'
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
@@ -27,10 +28,60 @@
   let { onComplete }: Props = $props()
 
   let frame = $state<IntroFrame>(introFrameAt(0))
+  /** 测试读数：当前帧喂给 `introFrameAt` 的毫秒数（e2e 逐帧采样时用它把渲染值对回时间轴模型）。 */
+  let elapsedMs = $state(0)
   let rafHandle: number | null = null
   let startMs: number | null = null
   let completed = false
   let stageEl: HTMLDivElement | null = null
+  let glitchCanvas: HTMLCanvasElement | null = null
+  const glitch = createGlitchTriangles()
+
+  /**
+   * 119（A-13）：官方 GlitchingTriangles（`IntroTriangles.cs` `Update()`）——容器 0.4 x 0.16 屏幕、居中，
+   * 每 22 ms 在里面随机位置生成一个三角（边长 (rand+0.2)x80，一半只描边），120 ms 线性淡出，加色混合；
+   * 整层在 text_glitch 瞬时出现、rulesets_1 瞬时消失（`trianglesVisible` 直接切，没有层级淡入淡出）。
+   */
+  function drawGlitch(atMs: number, visible: boolean): void {
+    const canvas = glitchCanvas
+    if (!canvas || !stageEl) return
+    const w = stageEl.clientWidth
+    const h = stageEl.clientHeight
+    const dpr = window.devicePixelRatio || 1
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+    }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, w, h)
+    if (!visible) return
+    const tris: readonly GlitchTriangle[] = stepGlitchTriangles(glitch, atMs, Math.random)
+    const cw = w * 0.4
+    const ch = h * 0.16
+    const ox = (w - cw) / 2
+    const oy = (h - ch) / 2
+    const hue = getComputedStyle(stageEl).getPropertyValue('--accent-h').trim() || '220'
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.fillStyle = `hsl(${hue} 60% 88%)`
+    ctx.strokeStyle = `hsl(${hue} 60% 88%)`
+    ctx.lineWidth = 2.5
+    for (const t of tris) {
+      const px = ox + t.x * cw
+      const py = oy + t.y * ch
+      ctx.globalAlpha = t.alpha
+      ctx.beginPath()
+      ctx.moveTo(px + t.size / 2, py)
+      ctx.lineTo(px + t.size, py + t.size)
+      ctx.lineTo(px, py + t.size)
+      ctx.closePath()
+      if (t.outlineOnly) ctx.stroke()
+      else ctx.fill()
+    }
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = 'source-over'
+  }
 
   /**
    * 05e：片头结束时在屏心认领共享 logo（官方 `IntroTriangles.cs:246-258`：`logo_2` 处 `logo.FadeIn()`，然后 `LoadMenu()`）。
@@ -52,8 +103,10 @@
 
   function tick(nowMs: number): void {
     if (startMs === null) startMs = nowMs
+    elapsedMs = nowMs - startMs
     const next = introFrameAt(nowMs - startMs)
     frame = next
+    drawGlitch(nowMs - startMs, next.trianglesVisible)
     if (next.complete) {
       if (!completed) {
         completed = true
@@ -82,33 +135,56 @@
   })
 </script>
 
-<div class="intro-stage" data-testid="intro-screen" data-complete={frame.complete} bind:this={stageEl}>
-  <!-- 官方 GlitchingTriangles：随机三角形闪现故障层。素材自绘（纯 CSS 三角形，非官方贴图）。 -->
-  <div class="intro-triangles" class:is-visible={frame.trianglesVisible} aria-hidden="true">
-    <span class="intro-triangle t1"></span>
-    <span class="intro-triangle t2"></span>
-    <span class="intro-triangle t3"></span>
-  </div>
+<div class="intro-stage" data-testid="intro-screen" data-complete={frame.complete} data-elapsed={elapsedMs} bind:this={stageEl}>
+  <!-- 官方 GlitchingTriangles：随机三角形闪现故障层（`introGlitch.ts` 出时间与位置，canvas 加色混合自绘）。 -->
+  <canvas class="intro-triangles" data-testid="intro-triangles" data-visible={frame.trianglesVisible} bind:this={glitchCanvas} aria-hidden="true"></canvas>
 
   {#if frame.welcomeTextVisible && frame.welcomeText}
-    <p class="intro-welcome-text" data-testid="intro-welcome-text">{frame.welcomeText}</p>
+    <!-- 官方 :139-145：Light 42，Spacing 起始 5，text_4 起 5000 ms 线性到 50；Padding.Bottom 10。
+         CSS 的 letter-spacing 会在末字之后也留一份，右侧负边距抵掉，字距增大时文字仍以屏心为中。 -->
+    <p
+      class="intro-welcome-text"
+      data-testid="intro-welcome-text"
+      style:letter-spacing="{frame.welcomeSpacing}px"
+      style:margin-right="{-frame.welcomeSpacing}px"
+    >{frame.welcomeText}</p>
   {/if}
 
   {#if frame.rulesetsVisible}
-    <!-- 官方 RulesetFlow：四模式图标横排飞向镜头（Scale 从 0.8 涨到 4）。图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），
-         不使用官方 OsuIcon 字体字形。 -->
-    <div class="intro-rulesets" data-testid="intro-rulesets" style:--intro-ruleset-scale={frame.rulesetsScale}>
-      <span class="intro-ruleset-icon" data-mode="osu" aria-hidden="true"><RulesetIcon mode="osu" /></span>
-      <span class="intro-ruleset-icon" data-mode="taiko" aria-hidden="true"><RulesetIcon mode="taiko" /></span>
-      <span class="intro-ruleset-icon" data-mode="catch" aria-hidden="true"><RulesetIcon mode="catch" /></span>
-      <span class="intro-ruleset-icon" data-mode="mania" aria-hidden="true"><RulesetIcon mode="mania" /></span>
+    <!-- 官方 RulesetFlow（:271-300）：外层容器线性缩放，内层图标行的 Scale 与 Spacing 在 1450/1650/1850 瞬切（200/30/10，1/2/4）。
+         图标与难度面板共用同一套自绘形状（RulesetIcon.svelte），不使用官方 OsuIcon 字体字形。每个图标占 30x30 的槽。 -->
+    <div class="intro-rulesets-outer" data-testid="intro-rulesets-outer" style:transform="scale({frame.rulesetsOuterScale})">
+      <div
+        class="intro-rulesets"
+        data-testid="intro-rulesets"
+        style:gap="{frame.rulesetsSpacing}px"
+        style:transform="scale({frame.rulesetsScale})"
+      >
+        <span class="intro-ruleset-icon" data-mode="osu" aria-hidden="true"><span class="glyph"><RulesetIcon mode="osu" /></span></span>
+        <span class="intro-ruleset-icon" data-mode="taiko" aria-hidden="true"><span class="glyph"><RulesetIcon mode="taiko" /></span></span>
+        <span class="intro-ruleset-icon" data-mode="catch" aria-hidden="true"><span class="glyph"><RulesetIcon mode="catch" /></span></span>
+        <span class="intro-ruleset-icon" data-mode="mania" aria-hidden="true"><span class="glyph"><RulesetIcon mode="mania" /></span></span>
+      </div>
     </div>
   {/if}
 
   {#if frame.lazerLogoVisible}
-    <!-- 官方 LazerLogo：双层剪影随 Progress 展开——本移植用一个简单描边圆环近似"正在成形的
-         logo 剪影"，播完立即让位给真正的 MenuLogo（由 App.svelte 切到 'menu' 屏后接手）。 -->
-    <div class="intro-lazer-logo" data-testid="intro-lazer-logo" aria-hidden="true"></div>
+    <!-- 官方 LazerLogo（960 见方）：Progress 0 到 1 逐笔画出，Scale 先 1.2x1.2 停住、再 InQuint 收到 0.4（总缩放见 introTimeline.ts）。
+         剪影是自绘的环（官方 logo 贴图属于资源包，不抄）：环外径 500/960，收尾 0.4 倍时约 200 px，与主菜单球径对上。
+         两层：暗底环 + 亮高光环，进度同走 stroke-dashoffset。 -->
+    <svg
+      class="intro-lazer-logo"
+      data-testid="intro-lazer-logo"
+      data-progress={frame.lazerLogoProgress.toFixed(4)}
+      viewBox="0 0 960 960"
+      style:transform="translate(-50%, -50%) scale({frame.lazerLogoScale})"
+      aria-hidden="true"
+    >
+      <g transform="rotate(-90 480 480)">
+        <circle class="ring-bg" cx="480" cy="480" r="240" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
+        <circle class="ring-hi" cx="480" cy="480" r="246" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset={1 - frame.lazerLogoProgress} />
+      </g>
+    </svg>
   {/if}
 </div>
 
@@ -127,35 +203,13 @@
     overflow: hidden;
   }
 
+  /* 官方整层瞬时出现 / 消失（IntroTriangles.cs:213、:220），没有淡入淡出；可见与否由 canvas 里画不画决定。 */
   .intro-triangles {
     position: absolute;
     inset: 0;
-    opacity: 0;
-    transition: opacity 120ms linear;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-  }
-  .intro-triangles.is-visible {
-    opacity: 1;
-  }
-  .intro-triangle {
-    position: absolute;
-    width: 60px;
-    height: 60px;
-    background: hsl(var(--accent-h) 70% 60% / 0.5);
-    clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
-    mix-blend-mode: plus-lighter;
-  }
-  .t1 {
-    left: 20%;
-    top: 30%;
-  }
-  .t2 {
-    left: 65%;
-    top: 55%;
-  }
-  .t3 {
-    left: 40%;
-    top: 70%;
   }
 
   .intro-welcome-text {
@@ -163,61 +217,71 @@
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-light, 300);
-    font-size: 2.5rem;
-    letter-spacing: 0.2em;
+    /* 官方 OsuFont Light 42（IntroTriangles.cs:141）；字距由内联样式逐帧给（5 到 50 px）。 */
+    font-size: 42px;
+    padding-bottom: 10px;
     /* 46a：同上，黑底上的白字属于「无主题可换」的固定值（官方开场欢迎语是默认白色的 `OsuSpriteText`，
      * `IntroTriangles.cs:138`），不进令牌；0.92 是在纯白上压一点、留出与故障层的层次。 */
     color: hsl(0 0% 100% / 0.92);
     margin: 0;
   }
 
-  .intro-rulesets {
+  .intro-rulesets-outer {
     position: relative;
     z-index: 1;
+  }
+  .intro-rulesets {
     display: flex;
-    gap: var(--space-lg);
-    font-size: 1.5rem;
+    align-items: center;
+    justify-content: center;
     color: hsl(var(--accent-h) 75% 68%);
-    transform: scale(var(--intro-ruleset-scale, 1));
-    transition: transform 200ms linear;
   }
 
-  /* 46f：RulesetIcon 撑满这个盒子。盒子取 0.8em（osu 环外径 13.8/16 个单位，taiko 圆环 13/16，二者同高）；
-     catch 水滴高 12/16、mania 柱高 11/16，按可见高度放大到与环同高（视觉循环第一轮定）。 */
+  /* 官方 ConstrainedIconContainer 30x30（IntroTriangles.cs:290）；形状盒按可见高度换算：
+     RulesetIcon 的 osu 环外径 13.8/16、taiko 圆环 13/16，要在槽里画满 30 px，盒取 30/(13.8/16)=34.8 px；
+     catch 水滴高 12/16、mania 柱高 11/16，按与环等高放大（46f 视觉循环定的比例 0.92 / 1 对 0.8）。 */
   .intro-ruleset-icon {
+    position: relative;
     display: block;
-    width: 0.8em;
-    height: 0.8em;
+    flex: none;
+    width: 30px;
+    height: 30px;
   }
-
-  .intro-ruleset-icon[data-mode='catch'] {
-    width: 0.92em;
-    height: 0.92em;
+  .intro-ruleset-icon .glyph {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: block;
+    width: 34.8px;
+    height: 34.8px;
+    transform: translate(-50%, -50%);
   }
-
-  .intro-ruleset-icon[data-mode='mania'] {
-    width: 1em;
-    height: 1em;
+  .intro-ruleset-icon[data-mode='catch'] .glyph {
+    width: 40px;
+    height: 40px;
+  }
+  .intro-ruleset-icon[data-mode='mania'] .glyph {
+    width: 43.5px;
+    height: 43.5px;
   }
 
   .intro-lazer-logo {
-    position: relative;
+    position: absolute;
+    left: 50%;
+    top: 50%;
     z-index: 1;
-    width: 220px;
-    height: 220px;
-    border-radius: 50%;
-    border: 4px solid hsl(var(--accent-h) 80% 68% / 0.9);
-    box-shadow: 0 0 60px hsl(var(--accent-h) 70% 55% / 0.5);
-    animation: intro-logo-appear 400ms var(--ease-out-expo, ease-out) both;
+    width: 960px;
+    height: 960px;
   }
-  @keyframes intro-logo-appear {
-    0% {
-      opacity: 0;
-      transform: scale(0.6);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
+  .intro-lazer-logo circle {
+    fill: none;
+  }
+  .ring-bg {
+    stroke: hsl(var(--accent-h) 55% 42%);
+    stroke-width: 22px;
+  }
+  .ring-hi {
+    stroke: hsl(var(--accent-h) 80% 82%);
+    stroke-width: 8px;
   }
 </style>
