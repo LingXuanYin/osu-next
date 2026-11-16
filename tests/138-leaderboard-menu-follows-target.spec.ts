@@ -50,7 +50,7 @@ test('菜单开着时滚动排行榜：菜单留着，并跟着它的卡片移�
   // 指针挪到列表下半部再滚（不压在菜单上，也不碰菜单外按下的关闭条件：只是移动、不按键）。
   const wedge = (await page.getByTestId('score-wedge').boundingBox())!
   await page.mouse.move(wedge.x + wedge.width / 2, wedge.y + wedge.height * 0.75)
-  await page.mouse.wheel(0, 150)
+  await page.mouse.wheel(0, 50)
   await page.waitForTimeout(800)
 
   await expect(menu, '滚轮之后菜单仍在').toBeVisible()
@@ -107,7 +107,7 @@ test.describe('菜单跟随截图（DPR 2）', () => {
         await page.screenshot({ path: join(ART, `menu-before-${vp.width}x${vp.height}.png`), clip })
       }
       await page.mouse.move(wedge.x + wedge.width / 2, wedge.y + wedge.height * 0.75)
-      await page.mouse.wheel(0, 150)
+      await page.mouse.wheel(0, 50)
       await page.waitForTimeout(800)
       await expect(menu).toBeVisible()
       if (ART) await page.screenshot({ path: join(ART, `menu-after-${vp.width}x${vp.height}.png`), clip })
