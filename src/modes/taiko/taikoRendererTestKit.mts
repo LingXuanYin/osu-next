@@ -156,7 +156,7 @@ export async function createRenderer(width: number, height: number, options?: Re
 /** 把一组「文件名 → 字节」当导入皮肤装上（`installBrowserStubs` 返回的 `onCleanup` 登记清理，桩还装着时先 `clearImportedSkin`）。必须在 `createRenderer` 之前调：渲染器构造时就定下走哪条皮肤路径。 */
 export async function withImportedSkin(onCleanup: (fn: () => void) => void, files: Record<string, Uint8Array>, name = 'taiko-fixture'): Promise<void> {
   const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null })
-  await applyImportedSkin(new Uint8Array(0), layer, name)
+  await applyImportedSkin(layer, name)
   onCleanup(() => clearImportedSkin())
 }
 

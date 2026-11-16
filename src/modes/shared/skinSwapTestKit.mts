@@ -84,7 +84,7 @@ export function beatmapLayerOf(files: Record<string, Uint8Array>): LegacySkinLay
 /** 玩家层：一份导入皮肤，装上（只改内存）。 */
 export async function applyUserLayer(files: Record<string, Uint8Array>): Promise<LegacySkinLayer> {
   const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: null, comboColours: null })
-  await applyImportedSkin(new Uint8Array(0), layer, 'user-fixture')
+  await applyImportedSkin(layer, 'user-fixture')
   return layer
 }
 

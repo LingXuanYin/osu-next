@@ -94,7 +94,7 @@ async function setup(t: TestContext, mapText: string, options: SetupOptions = {}
     delete g.getComputedStyle
   })
   if (options.skin) {
-    await applyImportedSkin(new Uint8Array(0), layerOf(options.skin), 'legacy-feedback-fixture')
+    await applyImportedSkin(layerOf(options.skin), 'legacy-feedback-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   if (options.beatmapSkin) {

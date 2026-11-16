@@ -89,7 +89,7 @@ async function setup(t: TestContext, skin: Skin | null): Promise<{ renderer: Osu
       ini: skin.ini === undefined ? null : parseSkinIni(skin.ini, { onWarning: () => {} }),
       comboColours: null,
     })
-    await applyImportedSkin(new Uint8Array(0), layer, 'legacy-spinner-fixture')
+    await applyImportedSkin(layer, 'legacy-spinner-fixture')
     stubs.onCleanup(() => clearImportedSkin())
   }
   const renderer = await OsuPlayfieldRenderer.create(new Container(), WIDTH, HEIGHT)

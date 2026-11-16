@@ -117,7 +117,7 @@ export async function withManiaSkin(
     comboColours: null,
     maniaConfigs: parseManiaSkinIni(skinIni),
   })
-  await applyImportedSkin(new Uint8Array(0), layer, name)
+  await applyImportedSkin(layer, name)
   onCleanup(() => clearImportedSkin())
 }
 

@@ -43,7 +43,7 @@ async function setup(t: TestContext, files: Record<string, Uint8Array>, iniText?
   const { onCleanup, readHook } = installBrowserStubs(t)
   if (iniText !== undefined) {
     const layer = new LegacySkinLayer({ files: new Map(Object.entries(files)), ini: parseSkinIni(iniText, { onWarning: () => {} }), comboColours: null })
-    await applyImportedSkin(new Uint8Array(0), layer, '39j-fixture-ini')
+    await applyImportedSkin(layer, '39j-fixture-ini')
     onCleanup(() => clearImportedSkin())
   } else if (Object.keys(files).length > 0) await withImportedSkin(onCleanup, files, '39j-fixture')
   const stage = new Container()
