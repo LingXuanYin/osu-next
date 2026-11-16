@@ -37,6 +37,7 @@ import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
 import { buildPng } from './helpers/pngTools'
 import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
+import { shotRegion } from './helpers/framebuffer36c'
 
 // 50h：本文件逐像素读游玩画布（命中圈 / 鼓点的扫描线、taiko 带状区域对照入库基线）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
 // （`OsuScreenStack.cs:66-67`、`Player.cs:69`），基线是在无视差时截的，阶跃边缘会挪。开机即关视差（理由见 `parallaxOffAtBoot`）；不放宽容差。
@@ -269,13 +270,18 @@ const TOLERANCE_LADDER = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64] as const
 interface BandBox { left: number; top: number; width: number; height: number }
 interface BandPixels { width: number; height: number; getPixel: (x: number, y: number) => [number, number, number, number] }
 
-/** 整页截图里的玩法带：行 floor(barTop) … ceil(barTop + barHeight)（含两端），整行宽。 */
-function cropPlayBand(decoded: ReturnType<typeof decodePng>, box: BandBox): BandPixels {
+/**
+ * 页面里的玩法带：行 floor(barTop) … ceil(barTop + barHeight)（含两端），整行宽。
+ * 47d：原来是整页 `page.screenshot()` 再裁，远端整份里 t=7300 读到过一次近黑的整带（115030 个像素差 > 16，第一个超出点 (238, 0) 实得 rgb(8,7,9)，基线 rgb(131,131,132)），
+ * 这是 47d 的截图通路偶发拿到未合成的帧；改成取这块区域的截图，经页内 GL 读回（区域均值）印证，不一致就重拍（`shotRegion`，见 framebuffer36c.ts）。像素与整页截图裁出来的相同。
+ */
+async function shotPlayBand(page: Page, box: BandBox): Promise<BandPixels> {
   const barHeight = box.height * (200 / 768)
   const barTop = (box.height * 135) / 480
   const y0 = Math.floor(barTop)
   const height = Math.ceil(barTop + barHeight) - y0 + 1
-  return { width: box.width, height, getPixel: (x, y) => decoded.getPixel(Math.round(box.left + x), Math.round(box.top + y0 + y)) }
+  const decoded = await shotRegion(page, { x: box.left, y: box.top + y0, width: box.width, height })
+  return { width: box.width, height, getPixel: (x, y) => decoded.getPixel(x, y) }
 }
 
 interface BandDiff {
@@ -343,7 +349,7 @@ test('默认皮肤（未导入任何 .osk）：taiko 内置外观（轨道条、
   for (const t of TAIKO_BASELINE_TIMES) {
     await seekToTrackTime(page, t)
     await waitForNextRenderFrame(page)
-    const band = cropPlayBand(decodePng(await page.screenshot()), box)
+    const band = await shotPlayBand(page, box)
     const file = `${TAIKO_BASELINE_DIR}baseline-${t}.png`
     if (recapture) {
       mkdirSync(TAIKO_BASELINE_DIR, { recursive: true })
