@@ -17,7 +17,7 @@
   // 边缘阴影也不在这里（它画在面板自己的盒子上，`[data-lit]` 驱动）。
   // 颜色本站自选（官方 hex 不抄）：悬停层是带 0.1 不透明度的蓝；选中层是面板强调色（没有强调色时白色）的横向渐变，左 0 右 0.5；闪光层是带 0.4 不透明度的白。
   // 102：悬停层与选中层的 alpha 再乘 `--panel-layer-gain`（`app.css`，键盘光标层同样乘它），理由见那个令牌的注释；闪光层是一次性瞬态，保持官方强度。
-  import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes } from './songSelectPanelLayers.ts'
+  import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes, pulseOpacityAt, type PulseRun } from './songSelectPanelLayers.ts'
   const KEYBOARD_IN_TOTAL_MS = PANEL_LAYER_TIMING.keyboardInMs + PANEL_LAYER_TIMING.keyboardSettleMs
 
   let {
@@ -43,6 +43,8 @@
   let pulseBox: HTMLSpanElement | undefined = $state()
   let flashLayer: HTMLSpanElement | undefined = $state()
   let lastBeat: PanelBeat | null = null
+  /** 盒子上一次脉动（起点、起点值、降落时长），换了盒子节点就作废。新一拍的起点值由它算（`pulseOpacityAt`），不读计算样式。 */
+  let pulseRun: { box: HTMLSpanElement; run: PulseRun } | null = null
   let lastActivationSeq = 0
 
   // 脉动（`Panel.PulsatingBox.OnNewBeat`，`:181-200`）：节拍序号能被 2^FlashOffset 整除才闪；`FadeTo(0.8, 40, Out).Then().FadeTo(0.4, 拍长, Out)`，
@@ -53,9 +55,13 @@
     if (!b || !box || b === lastBeat) return
     lastBeat = b
     if (!lit || !pulseFlashes(b.index, depth)) return
-    const from = Number.parseFloat(getComputedStyle(box).opacity)
+    // 124 / F-04：起点值由上一次脉动的包络算出（原先 `getComputedStyle`：每个点亮面板每拍强制一次样式重算，进选歌页那一帧 18.7 ms）。
+    const now = document.timeline.currentTime
+    const nowMs = typeof now === 'number' ? now : performance.now()
+    const from = pulseOpacityAt(pulseRun?.box === box ? pulseRun.run : null, nowMs)
     const fall = pulseFallMs(b.lengthMs)
     const total = PULSE_RISE_MS + fall
+    pulseRun = { box, run: { startMs: nowMs, from, fallMs: fall } }
     box.getAnimations().forEach((a) => a.cancel())
     box.animate(
       [

@@ -9,6 +9,7 @@ import {
   panelDepthLayer,
   pulseFlashes,
   pulseFallMs,
+  pulseOpacityAt,
   PANEL_LAYER_TIMING,
   PANEL_EDGE_EFFECT,
 } from './songSelectPanelLayers.ts'
@@ -79,4 +80,18 @@ test('43n 面板各层的时长（官方字面值）', () => {
 test('43n 边缘阴影（官方 `Panel.updateSelectedState`，`Panel.cs:286-318`）：选中或展开 半径 2、无偏移、强调色 0.8；其余 半径 4、下移 1、黑 0.2', () => {
   assert.deepEqual({ ...PANEL_EDGE_EFFECT.lit }, { radiusUnits: 2, offsetYUnits: 0, alpha: 0.8 })
   assert.deepEqual({ ...PANEL_EDGE_EFFECT.idle }, { radiusUnits: 4, offsetYUnits: 1, alpha: 0.2 })
+})
+
+// 124 / F-04：新一拍的起点不再用 getComputedStyle 读（每个点亮面板一次强制样式重算），改由包络自己算出此刻的值。
+test('pulseOpacityAt：没闪过是初始 1；闪过之后 40 ms 二次缓出升到 0.8，再按降落时长缓出降到 0.4，之后停在 0.4', () => {
+  assert.equal(pulseOpacityAt(null, 1234), 1)
+  const p = { startMs: 1000, from: 0.4, fallMs: 500 }
+  assert.equal(pulseOpacityAt(p, 1000), 0.4)
+  // 升段一半：Out = 1 - (1 - 0.5)^2 = 0.75 => 0.4 + 0.4 * 0.75 = 0.7
+  assert.ok(Math.abs(pulseOpacityAt(p, 1020) - 0.7) < 1e-9)
+  assert.ok(Math.abs(pulseOpacityAt(p, 1040) - 0.8) < 1e-9)
+  // 降段一半：0.8 - 0.4 * 0.75 = 0.5
+  assert.ok(Math.abs(pulseOpacityAt(p, 1290) - 0.5) < 1e-9)
+  assert.equal(pulseOpacityAt(p, 1540), 0.4)
+  assert.equal(pulseOpacityAt(p, 99_999), 0.4)
 })

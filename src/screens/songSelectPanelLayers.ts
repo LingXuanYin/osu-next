@@ -67,3 +67,25 @@ export function pulseFallMs(beatLengthMs: number): number {
 /** `Easing.Out`（二次缓出）与 `Easing.OutQuint` 的三次贝塞尔近似，与 `app.css` 的 `--ease-out-quad` / `--ease-out-quint` 同一张表（Web Animations 的 easing 字符串解不了 `var()`，所以在这里写一份）。 */
 export const EASE_OUT_QUAD = 'cubic-bezier(0.5, 1, 0.89, 1)'
 export const EASE_OUT_QUINT = 'cubic-bezier(0.23, 1, 0.32, 1)'
+
+/** 一次脉动：起点时刻（ms）、起点值、降落时长。 */
+export interface PulseRun {
+  readonly startMs: number
+  readonly from: number
+  readonly fallMs: number
+}
+
+/**
+ * 盒子在 `nowMs` 的不透明度（124 / F-04）：没闪过是初始 1；闪过之后先 40 ms `Easing.Out` 从起点升到 0.8，再按降落时长 `Easing.Out` 降到 0.4，之后停在 0.4。
+ * 新一拍从「此刻的值」起（官方 `FadeTo` 相对当前值）。原先用 `getComputedStyle` 读，每个点亮面板每拍强制一次样式重算，进选歌页那一帧尤其贵；包络是自己起的，自己算得出来。
+ */
+export function pulseOpacityAt(run: PulseRun | null, nowMs: number): number {
+  if (!run) return 1
+  const out = (t: number): number => 1 - (1 - t) * (1 - t)
+  const elapsed = nowMs - run.startMs
+  if (elapsed <= 0) return run.from
+  if (elapsed < PULSE_RISE_MS) return run.from + (PULSE_PEAK - run.from) * out(elapsed / PULSE_RISE_MS)
+  const fall = elapsed - PULSE_RISE_MS
+  if (fall >= run.fallMs) return PULSE_FLOOR
+  return PULSE_PEAK + (PULSE_FLOOR - PULSE_PEAK) * out(fall / run.fallMs)
+}

@@ -321,6 +321,31 @@ test.describe('124 流畅度', () => {
     expect(Math.max(0, ...tasks.map((t) => t.dur)), `过渡屏期间的长任务：${JSON.stringify(tasks)}`).toBeLessThan(120)
     expect(errors).toEqual([])
   })
+
+  test('F F-04 主菜单进选歌页：转场期间主线程没有 ≥ 100 ms 的长任务（官方新屏先在后台载好再开始转场）', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await installLongTasks(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles([
+      { name: 'light.osz', mimeType: 'application/octet-stream', buffer: lightOsz() },
+      { name: 'slider.osz', mimeType: 'application/octet-stream', buffer: sliderOsz() },
+    ])
+    await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(1500)
+    // 重新进站：片头 → 主菜单，库里已有两集。
+    await page.goto('/')
+    await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+    await page.getByTestId('menu-logo').click()
+    await page.waitForTimeout(1500)
+    const t0 = await now(page)
+    await page.getByTestId('menu-button-play').click()
+    await expect(page.getByTestId('song-select')).toBeVisible()
+    await page.waitForTimeout(1500)
+    const tasks = await longTasksSince(page, t0)
+    artifact('F-menu-to-select.json', { t0, tasks })
+    expect(Math.max(0, ...tasks.map((t) => t.dur)), `进选歌页的长任务：${JSON.stringify(tasks)}`).toBeLessThan(100)
+    expect(errors).toEqual([])
+  })
 })
 
 function sliderOsz(): Buffer {
