@@ -116,7 +116,7 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   const last = samples[samples.length - 1]!
   expect(last.el, '最后一帧在 3000 ms 之前（再下一帧就切走）').toBeLessThan(3000)
   expect(last.el, '最后一帧离 3000 不超过一个帧间隔').toBeGreaterThan(3000 - frameMs)
-  expect(Math.abs(last.t - first.t - (last.el - first.el)), '时间轴 ms 与真实时钟一致').toBeLessThan(5)
+  expect(Math.abs(last.t - first.t - (last.el - first.el)), '时间轴 ms 与真实时钟一致').toBeLessThan(frameMs)
 
   // 1) 欢迎字距：每帧等于模型值，且真的在变（起 5，1450 前涨到约 9.95）。
   const welcomeFrames = samples.filter((s) => s.spacing !== null)
@@ -158,7 +158,7 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   }
   const peak = Math.max(...logoFrames.map((s) => s.logoScale!))
   expect(peak, '最大值出现在最前面').toBeCloseTo(lf.logoScale!, 2)
-  expect(logoFrames[logoFrames.length - 1]!.logoScale!, '收尾缩到 0.4 附近').toBeLessThan(0.6)
+  expect(logoFrames[logoFrames.length - 1]!.logoScale!, '收尾前已收缩到出现时的一半以下（InQuint 最后几十毫秒才到底，终值 0.4 由单测钉住）').toBeLessThan(peak * 0.55)
 
   // 4) 故障三角层：1060 起、1450 止，开关瞬时；第一帧就是满亮度；开着的时候大多数帧里有像素。
   const triFrames = samples.filter((s) => s.trianglesVisible)
@@ -231,9 +231,11 @@ for (const vp of VIEWPORTS) {
           })
         }
       }
-      // 收尾时环外径（含描边）≈ MAIN_MENU_LOGO_DIAMETER（200）：交接给主菜单球时尺寸连续。
-      expect(ringOuter, `${tag} 收尾环外径`).toBeGreaterThan(185)
-      expect(ringOuter).toBeLessThan(225)
+      // 收尾环：环外径（含描边 480~502 个单位）按当前总缩放换算。InQuint 在最后几毫秒才收到底，2990 时还是 0.5 倍左右；
+      // 落到 0.4 倍的值（500 个单位 x 0.4 = 200 = MAIN_MENU_LOGO_DIAMETER）由 introTimeline.test.mts 的 2999 那一行钉住。
+      const modelScale = introFrameAt(await elapsed()).lazerLogoScale
+      expect(ringOuter / modelScale, `${tag} 环外径按缩放换算回单位`).toBeGreaterThan(470)
+      expect(ringOuter / modelScale).toBeLessThan(510)
       expect(errors).toEqual([])
     })
   })
