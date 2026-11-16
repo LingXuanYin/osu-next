@@ -63,7 +63,8 @@ test.describe('38h 进度按已完成计（官方 RealmArchiveModelImporter.cs:1
       await expect(card).toHaveCount(1, { timeout: 10_000 })
       await expect(card, '前提：进行中').toHaveAttribute('data-state', 'ongoing')
       expect(await barValue(card), '导入刚开始、一个文件都还没处理完：进度条是空的（官方 :108 `Progress = 0`，:140 处理完才加）').toBe(0)
-      await expect(card.locator('.message')).toHaveText('正在导入 0/共 1 个')
+      // 118 E-16：进度文案照官方形状改了（RealmArchiveModelImporter.cs:116 准备中、:139 已完成 k/N），原值「正在导入 k/共 N 个」。
+      await expect(card.locator('.message')).toHaveText('正在导入谱面：准备中…')
       await expect(card.getByTestId('notification-state').locator('.loading-spinner'), '图标区是加载指示（官方 ProgressNotification.cs:121,130）').toHaveCount(1)
       const dismiss = card.getByTestId('notification-dismiss')
       await expect(dismiss, '进行中的进度卡也有关闭钮（官方 Notification.cs:192-197）').toHaveCount(1)
@@ -90,7 +91,7 @@ test.describe('38h 进度按已完成计（官方 RealmArchiveModelImporter.cs:1
     try {
       await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(838_201, '38h N3 one'), buildImportOsz(838_202, '38h N3 two'), buildImportOsz(838_203, '38h N3 three')])
       const card = progressCards(page)
-      await expect(card.locator('.message')).toHaveText('正在导入 1/共 3 个', { timeout: 15_000 })
+      await expect(card.locator('.message')).toHaveText('正在导入谱面：已完成 1/3', { timeout: 15_000 })
       expect(await barValue(card), '1/3 取整 33').toBe(33)
       await awaitLibraryMetaHeld(page)
     } finally {
@@ -138,14 +139,14 @@ test.describe('38h 取消：右键、中键、关闭钮都是请求取消（官�
       try {
         await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(838_211, '38h cancel one'), buildImportOsz(838_212, '38h cancel two'), buildImportOsz(838_213, '38h cancel three')])
         const card = progressCards(page)
-        await expect(card.locator('.message')).toHaveText('正在导入 1/共 3 个', { timeout: 15_000 })
+        await expect(card.locator('.message')).toHaveText('正在导入谱面：已完成 1/3', { timeout: 15_000 })
         await expect(card).toHaveAttribute('data-state', 'ongoing')
         await awaitLibraryMetaHeld(page)
 
         await way.act(card, page)
 
         await expect(card, '请求被接受：取消态').toHaveAttribute('data-state', 'cancelled', { timeout: 3000 })
-        await expect(card.locator('.message'), '文案原样（官方取消不改文案）').toHaveText('正在导入 1/共 3 个')
+        await expect(card.locator('.message'), '文案原样（官方取消不改文案）').toHaveText('正在导入谱面：已完成 1/3')
         await expect(card.getByTestId('notification-state').locator('svg[data-icon="ban"]'), '图标区是 ban（ProgressNotification.cs:140-148）').toHaveCount(1)
         await expect(card.getByTestId('notification-state').locator('.loading-spinner')).toHaveCount(0)
         await expect(card.getByRole('progressbar'), '进度条留着、停在 1/3').toBeVisible()
@@ -178,7 +179,7 @@ test.describe('38h 取消：右键、中键、关闭钮都是请求取消（官�
     try {
       await page.getByTestId('osz-file-input').setInputFiles([buildImportOsz(838_221, '38h reclose one'), buildImportOsz(838_222, '38h reclose two')])
       const card = progressCards(page)
-      await expect(card.locator('.message')).toHaveText('正在导入 1/共 2 个', { timeout: 15_000 })
+      await expect(card.locator('.message')).toHaveText('正在导入谱面：已完成 1/2', { timeout: 15_000 })
       await awaitLibraryMetaHeld(page)
       const p = await cardBodyPoint(card)
       await page.mouse.click(p.x, p.y, { button: 'right' })
@@ -219,7 +220,8 @@ test.describe('38h 取消：右键、中键、关闭钮都是请求取消（官�
     // 零成功的取消：卡以取消态外观结束，文案保留最后的进度文字（官方 :162-165），库里什么也没有进。
     const card = progressCards(page)
     await expect(card).toHaveAttribute('data-state', 'cancelled')
-    await expect(card.locator('.message')).toHaveText('正在导入 0/共 2 个')
+    // 118 E-16：进度文案照官方形状改了（RealmArchiveModelImporter.cs:116 准备中、:139 已完成 k/N），原值「正在导入 k/共 N 个」。
+    await expect(card.locator('.message')).toHaveText('正在导入谱面：准备中…')
     await expect(page.getByTestId('beatmap-set')).toHaveCount(0)
     appearedAt = await pageNow(page)
     await expect(card, '取消态的卡寿命 12 秒（裁定 R4）').toHaveCount(0, { timeout: 20_000 })

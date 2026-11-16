@@ -46,8 +46,9 @@ export async function startSampler(page: Page, targets: Record<string, string>):
     const state = { stop: false, frames: [] as number[], series: {} as Record<string, unknown[]>, events: [] as unknown[] }
     w.__m118 = state
     for (const name of Object.keys(targets)) state.series[name] = []
+    // 记处理时刻的 performance.now()，不用 event.timeStamp：CDP 合成的按键事件在有的 Chromium 构建里时间戳不在同一时间轴上。
     const onEvent = (e: Event): void => {
-      state.events.push({ type: e.type, t: e.timeStamp, key: e instanceof KeyboardEvent ? e.key : undefined })
+      state.events.push({ type: e.type, t: performance.now(), key: e instanceof KeyboardEvent ? e.key : undefined })
     }
     for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.addEventListener(type, onEvent, true)
     const num = (s: string): number => {
@@ -98,13 +99,23 @@ export async function startSampler(page: Page, targets: Record<string, string>):
   }, targets)
 }
 
+/** 最近一次采样的帧间隔中位数（毫秒）。起点的容差按它放宽：本机远程桌面会话下 rAF 是 31 ms 一帧，动画在按键后第二、三帧才开始走。 */
+let lastFrameMs = 16.7
+
+export function currentFrameMs(): number {
+  return lastFrameMs
+}
+
 export async function stopSampler(page: Page): Promise<SamplerResult> {
-  return page.evaluate(() => {
+  const result = await page.evaluate(() => {
     type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
     const state = (window as unknown as W).__m118!
     state.stop = true
     return { frames: state.frames, series: state.series, events: state.events } as unknown as SamplerResult
   })
+  const p50 = frameStats(result.frames).p50
+  if (p50 > 0) lastFrameMs = p50
+  return result
 }
 
 export async function pageNow(page: Page): Promise<number> {
@@ -127,21 +138,25 @@ export interface CurveSpec {
   readonly from: number
   readonly to: number
   readonly easing: (t: number) => number
-  /** 起点搜索的半宽（毫秒），缺省 50：覆盖一到三帧的相位差。 */
+  /** 起点搜索的半宽（毫秒），缺省 max(50, 3 帧)：覆盖一到三帧的相位差。 */
   readonly startSlackMs?: number
 }
 
 export interface CurveFit {
-  /** 拟合起点 − 名义起点（毫秒）。 */
+  /** 名义时长下拟合出的起点 − 名义起点（毫秒）。 */
   readonly startOffsetMs: number
-  /** 拟合时长 − 名义时长（毫秒）。 */
-  readonly durationErrorMs: number
-  /** 该组参数下，采样与官方曲线的最大偏差 / |to − from|。 */
+  /** 名义时长、拟合起点下，采样与官方曲线的最大偏差 / |to − from|。这是断言用的误差。 */
   readonly maxError: number
+  /** 起点与时长都放开拟合时：时长 − 名义时长（毫秒）。只作报告：Out 系缓动的尾巴很平，时长在尾部几乎不可辨，不拿来断言。 */
+  readonly durationErrorMs: number
+  /** 起点与时长都放开时的最大误差。 */
+  readonly freeMaxError: number
   /** 名义参数（不拟合）下的最大偏差，供参考。 */
   readonly nominalMaxError: number
   /** 参与比对的采样数（落在动画区间内的）。 */
   readonly samplesInWindow: number
+  /** 原始读数：[相对名义起点的毫秒, 值]，留作证据与排查。 */
+  readonly points: readonly (readonly [number, number])[]
 }
 
 function curveError(samples: readonly { t: number; v: number }[], spec: CurveSpec, start: number, duration: number): { err: number; n: number } {
@@ -161,7 +176,12 @@ function curveError(samples: readonly { t: number; v: number }[], spec: CurveSpe
 
 /** 拿一列 (t, v) 去比官方曲线：起点在 ±startSlack 内、时长在 ±20% 内搜，取最大误差最小的一组。 */
 export function fitCurve(samples: readonly { t: number; v: number }[], spec: CurveSpec): CurveFit {
-  const slack = spec.startSlackMs ?? 50
+  const slack = spec.startSlackMs ?? Math.max(50, Math.ceil(3 * lastFrameMs))
+  let fixed = { err: Infinity, start: spec.startAt, n: 0 }
+  for (let dt = -slack; dt <= slack; dt += 1) {
+    const { err, n } = curveError(samples, spec, spec.startAt + dt, spec.durationMs)
+    if (err < fixed.err) fixed = { err, start: spec.startAt + dt, n }
+  }
   let best = { err: Infinity, start: spec.startAt, duration: spec.durationMs, n: 0 }
   const dMin = Math.round(spec.durationMs * 0.8)
   const dMax = Math.round(spec.durationMs * 1.2)
@@ -173,11 +193,13 @@ export function fitCurve(samples: readonly { t: number; v: number }[], spec: Cur
     }
   }
   return {
-    startOffsetMs: Math.round((best.start - spec.startAt) * 10) / 10,
+    startOffsetMs: Math.round((fixed.start - spec.startAt) * 10) / 10,
+    maxError: Math.round(fixed.err * 1000) / 1000,
     durationErrorMs: best.duration - spec.durationMs,
-    maxError: Math.round(best.err * 1000) / 1000,
+    freeMaxError: Math.round(best.err * 1000) / 1000,
     nominalMaxError: Math.round(curveError(samples, spec, spec.startAt, spec.durationMs).err * 1000) / 1000,
-    samplesInWindow: best.n,
+    samplesInWindow: fixed.n,
+    points: samples.map((s) => [Math.round((s.t - spec.startAt) * 10) / 10, Math.round(s.v * 1000) / 1000] as const),
   }
 }
 
