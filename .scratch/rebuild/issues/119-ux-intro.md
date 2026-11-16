@@ -1,6 +1,6 @@
 # 119：片头节奏照官方 IntroTriangles
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 / 交互 parity） · **区域**：片头
 **来源**：2026-11-16 UI/UX 模块级自查（`.scratch/rebuild/audit-2026-11-16/findings.md`），所有者 2026-11-16「该修的修好」
@@ -44,3 +44,5 @@
 **Out of scope:** 表外的 findings 条目（归别的票）；81–116 号 needs-triage 票，除非上表条目注明相关。
 
 本票范围内，Desired behavior 没有逐条写出的细节，以各条引用的官方类在 pinned-b11b274d 的实现为准；与官方不同的地方只限报告里写明理由的偏离。
+
+- 2026-11-16 leader 关票：并入集成分支 `28b802c2`。报告 `close-2026-11-14/c-ux-intro.md`。远端先红 4/4，改后 ×3 12/12 绿；回归 6 份 spec 74/74 绿。范围外开了两张票：125（GameWideFlash）、126（lazer logo 首次出现的长帧）。

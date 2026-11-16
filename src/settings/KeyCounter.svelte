@@ -36,19 +36,22 @@
     placement?: Placement | null
     /** 旧版素材；省略用 Argon 形态。 */
     legacy?: LegacyKeyKit | null
+    /** 122（D-01）：回放 / Autoplay 里一律显示，不看设置（官方 `KeyCounterDisplay.AlwaysVisible` 绑到 `drawableRuleset.HasReplayLoaded`，`:55-56`；可见 = `AlwaysVisible || ConfigVisibility`，`:72`）。 */
+    alwaysVisible?: boolean
   }
-  let { store, actionIds, placement = null, legacy = null }: Props = $props()
+  let { store, actionIds, placement = null, legacy = null, alwaysVisible = false }: Props = $props()
 
   /** `LegacyKeyCounterDisplay.cs:18-19`：前两键 #ffde00，其余 #f8009e。 */
   const ACTIVE_TOP = { r: 255, g: 222, b: 0 }
   const ACTIVE_BOTTOM = { r: 248, g: 0, b: 158 }
 
-  let visible = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  let configVisible = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  const visible = $derived(alwaysVisible || configVisible)
   let counts = $state<ReadonlyMap<string, number>>(new Map())
   let held = $state<ReadonlySet<string>>(new Set())
 
   $effect(() => {
-    const unsubVisible = subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (visible = v))
+    const unsubVisible = subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (configVisible = v))
     counts = store.getCounts() // 挂载/`store` prop 换新实例时先同步一次当前快照，不等下一次 press()。
     held = store.getHeld()
     const unsubCounts = store.subscribe((c, h) => {

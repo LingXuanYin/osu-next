@@ -42,7 +42,10 @@ test('时间点常量逐字对应官方 IntroTriangles.cs 第 171–183 行', ()
 })
 
 // 各阶段共享的空帧片段（仅作书写便利；每行仍逐字段深比较整帧，漏改任一字段都会在该行暴露）。
-const BEFORE_TEXT: IntroFrame = {
+// 表格只列离散字段；连续量在文件后半单独核。
+type DiscreteFrame = Pick<IntroFrame, 'welcomeText' | 'welcomeTextVisible' | 'trianglesVisible' | 'rulesetsVisible' | 'rulesetsScale' | 'lazerLogoVisible' | 'complete'>
+
+const BEFORE_TEXT: DiscreteFrame = {
   welcomeText: '',
   welcomeTextVisible: true,
   trianglesVisible: false,
@@ -54,7 +57,7 @@ const BEFORE_TEXT: IntroFrame = {
 
 interface Case {
   readonly t: number
-  readonly expected: IntroFrame
+  readonly expected: DiscreteFrame
 }
 
 const cases: readonly Case[] = [
@@ -105,7 +108,7 @@ const cases: readonly Case[] = [
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
-      rulesetsScale: 0.8,
+      rulesetsScale: 1,
       lazerLogoVisible: false,
       complete: false,
     },
@@ -117,7 +120,7 @@ const cases: readonly Case[] = [
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
-      rulesetsScale: 0.8,
+      rulesetsScale: 1,
       lazerLogoVisible: false,
       complete: false,
     },
@@ -129,7 +132,7 @@ const cases: readonly Case[] = [
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
-      rulesetsScale: 0.8,
+      rulesetsScale: 1,
       lazerLogoVisible: false,
       complete: false,
     },
@@ -276,15 +279,80 @@ const cases: readonly Case[] = [
   },
 ]
 
+// 表格只管离散字段；连续量（字距、间距、外层缩放、logo 缩放与进度）在下面单独按官方公式核。
+function discrete(frame: IntroFrame): DiscreteFrame {
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(BEFORE_TEXT)) out[k] = (frame as unknown as Record<string, unknown>)[k]
+  return out as unknown as DiscreteFrame
+}
+
 test('introFrameAt：每个区间内部代表值与每个边界值逐一匹配时间点表格', () => {
   for (const { t, expected } of cases) {
-    assert.deepEqual(introFrameAt(t), expected, `t=${t}`)
+    assert.deepEqual(discrete(introFrameAt(t)), expected, `t=${t}`)
   }
 })
 
 test('introFrameAt：负数 elapsedMs 等价于 0', () => {
   assert.deepEqual(introFrameAt(-50), introFrameAt(0))
-  assert.deepEqual(introFrameAt(-50), cases[0].expected)
+  assert.deepEqual(discrete(introFrameAt(-50)), cases[0].expected)
   // 极负值同样被夹到 0，不产出 NaN/异常。
   assert.deepEqual(introFrameAt(Number.NEGATIVE_INFINITY), introFrameAt(0))
+})
+
+
+// ---- 119（A-13）：连续量，公式逐条取自官方 IntroTriangles.cs:204-240 ----
+const near = (a: number, b: number, msg: string, eps = 1e-9): void =>
+  assert.ok(Math.abs(a - b) <= eps, `${msg}：实际 ${a}，期望 ${b}`)
+const inQuad = (x: number): number => x * x
+const inQuint = (x: number): number => x * x * x * x * x
+
+test('欢迎文字字距：官方 :186 起始 5，:208 起 text_4 之后 5000 ms 线性到 50', () => {
+  near(introFrameAt(0).welcomeSpacing, 5, 't=0')
+  near(introFrameAt(900).welcomeSpacing, 5, 't=900')
+  near(introFrameAt(1450).welcomeSpacing, 5 + (45 * 550) / 5000, 't=1450（欢迎文字最后一帧）')
+  near(introFrameAt(3400).welcomeSpacing, 5 + (45 * 2500) / 5000, '线性不夹到片头结束')
+  near(introFrameAt(99999).welcomeSpacing, 50, '5000 ms 后停在 50')
+})
+
+test('模式图标行：内层缩放与间距在 1450/1650/1850 瞬切（官方 :216-231），不是平滑过渡', () => {
+  const step = (t: number): [number, number] => [introFrameAt(t).rulesetsScale, introFrameAt(t).rulesetsSpacing]
+  assert.deepEqual(step(1449), [0, 0])
+  assert.deepEqual(step(1450), [1, 200])
+  assert.deepEqual(step(1649), [1, 200])
+  assert.deepEqual(step(1650), [2, 30])
+  assert.deepEqual(step(1849), [2, 30])
+  assert.deepEqual(step(1850), [4, 10])
+  assert.deepEqual(step(2079), [4, 10])
+  assert.deepEqual(step(2080), [0, 0])
+})
+
+test('模式图标行外层缩放：1450 起 1000 ms 线性 1→0.8；1850 起以当前值 0.92 用 1000 ms 线性到 1.3（后一段顶掉前一段）', () => {
+  near(introFrameAt(0).rulesetsOuterScale, 1, 't=0')
+  near(introFrameAt(1450).rulesetsOuterScale, 1, 't=1450')
+  near(introFrameAt(1650).rulesetsOuterScale, 0.96, 't=1650')
+  near(introFrameAt(1850).rulesetsOuterScale, 0.92, 't=1850')
+  near(introFrameAt(2079).rulesetsOuterScale, 0.92 + 0.38 * 0.229, 't=2079')
+  near(introFrameAt(2850).rulesetsOuterScale, 1.3, 't=2850')
+})
+
+test('lazer logo：出现即 Scale 1.2×1.2，644 ms 停住，再 InQuint 276 ms 收到 0.4；外层 1.2→1.0 走 InQuad 920 ms（官方 :233-240）', () => {
+  const at = (t: number): number => introFrameAt(t).lazerLogoScale
+  const outer = (t: number): number => 1.2 - 0.2 * inQuad((t - 2080) / 920)
+  const inner = (t: number): number => (t < 2724 ? 1.2 : 1.2 - 0.8 * inQuint((t - 2724) / 276))
+  near(at(2080), 1.44, 't=2080 出现时已是 1.2×1.2，不从小放大')
+  for (const t of [2200, 2500, 2723, 2724, 2800, 2862, 2950, 2999]) near(at(t), inner(t) * outer(t), `t=${t}`)
+  // 停住那一段里没有收缩：644 ms 内只有外层 InQuad 在缓慢缩。
+  assert.ok(at(2724) > 1.2 * 1.0, '2724 时 logo 仍比 1.2 大')
+  // 收尾落在 0.4×~1.0：与主菜单球径 200 对得上（球径换算在 Intro.svelte）。
+  near(at(2999), inner(2999) * outer(2999), '收尾')
+  assert.ok(at(2999) < 0.42 && at(2999) > 0.4, '收尾 0.4 附近')
+  assert.equal(introFrameAt(1000).lazerLogoScale, 0, '不可见时为 0')
+  assert.equal(introFrameAt(3000).lazerLogoScale, 0, '到点让位后为 0')
+})
+
+test('lazer logo 描画进度：0→1 在 920 ms 内线性（官方 :238 Progress，logo 逐笔画出）', () => {
+  near(introFrameAt(2080).lazerLogoProgress, 0, 't=2080')
+  near(introFrameAt(2540).lazerLogoProgress, 0.5, 't=2540')
+  near(introFrameAt(2999).lazerLogoProgress, 919 / 920, 't=2999')
+  assert.equal(introFrameAt(1000).lazerLogoProgress, 0)
 })

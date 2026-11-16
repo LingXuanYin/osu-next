@@ -173,7 +173,7 @@ test('失败掉落（手算）：打击音符、鼓卷、摇铃各绕自己的�
   const frames = [
     { t: 3000, p: 0, layer: 1, textAlpha: 1 },
     { t: 3625, p: 0.25, layer: 0.5, textAlpha: 1 },
-    { t: 4250, p: 0.5, layer: 0, textAlpha: 1 - 100 / 600 },
+    { t: 4250, p: 0.5, layer: 0, textAlpha: Math.pow(1 - 100 / 800, 5) },
   ]
   for (const [i, f] of frames.entries()) {
     renderer.render(ruleset, f.t)
@@ -190,7 +190,7 @@ test('失败掉落（手算）：打击音符、鼓卷、摇铃各绕自己的�
     const text = judgementLayer.children[0] as Text
     assert.ok(text instanceof Text, '判定文字层里应是 Text')
     assert.equal(text.text, 'GREAT')
-    close(text.alpha, f.textAlpha, `t=${f.t} 判定文字 alpha（随自己的 600 ms 淡出）`)
+    close(text.alpha, f.textAlpha, `t=${f.t} 判定文字 alpha（随自己的 800 ms OutQuint 淡出，122）`)
     assert.ok(objectsLayer.children.every((c) => !(c instanceof Text)), '物件层里不应再有判定文字')
     const texts = snap.judgementTexts ?? []
     assert.equal(texts.length, 1, `t=${f.t} 钩子应报 1 条仍在飘的判定文字`)
