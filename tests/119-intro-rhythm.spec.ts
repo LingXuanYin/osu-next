@@ -22,6 +22,9 @@ interface Sample {
   el: number
   welcomeText: string | null
   spacing: number | null
+  /** 125：欢迎字号与图标槽宽（px），按屏幕单位 u 换算回单位核。 */
+  fontSize: number | null
+  slotWidth: number | null
   gap: number | null
   innerScale: number | null
   outerScale: number | null
@@ -78,6 +81,8 @@ async function sampleIntro(page: Page): Promise<Sample[]> {
             el: Number(stage.getAttribute('data-elapsed')),
             welcomeText: welcome ? (welcome.textContent ?? '') : null,
             spacing: welcome ? parseFloat(getComputedStyle(welcome).letterSpacing) : null,
+            fontSize: welcome ? parseFloat(getComputedStyle(welcome).fontSize) : null,
+            slotWidth: flow?.firstElementChild ? parseFloat(getComputedStyle(flow.firstElementChild).width) : null,
             gap: flow ? parseFloat(getComputedStyle(flow).columnGap) : null,
             innerScale: scaleOf(flow),
             outerScale: scaleOf(outer),
@@ -111,6 +116,9 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
   const frameMs = Math.max(34, st.p95 * 1.5)
+  // 125：片头在官方 ScalingContainer 里，长度都是屏幕单位；屏幕上乘 u（与主菜单同一个 u，117），默认视口 1280×720 时 0.8887。
+  const vp = page.viewportSize()!
+  const u = screenUnitFor(vp.width, vp.height)
 
   // 整段约 3000 ms（官方 logo_2）。
   const first = samples.find((s) => s.el > 0) ?? samples[0]!
@@ -122,9 +130,12 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   // 1) 欢迎字距：每帧等于模型值，且真的在变（起 5，1450 前涨到约 9.95）。
   const welcomeFrames = samples.filter((s) => s.spacing !== null)
   expect(welcomeFrames.length).toBeGreaterThan(10)
-  for (const s of welcomeFrames) expect(Math.abs(s.spacing! - introFrameAt(s.el).welcomeSpacing), `el=${s.el} 字距`).toBeLessThan(0.02)
+  for (const s of welcomeFrames) {
+    expect(Math.abs(s.spacing! - introFrameAt(s.el).welcomeSpacing * u), `el=${s.el} 字距（单位 × u）`).toBeLessThan(0.02)
+    expect(Math.abs(s.fontSize! - 42 * u), `el=${s.el} 字号 42 个单位`).toBeLessThan(0.02)
+  }
   const spacingRange = Math.max(...welcomeFrames.map((s) => s.spacing!)) - Math.min(...welcomeFrames.map((s) => s.spacing!))
-  expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3)
+  expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3 * u)
 
   // 2) 图标行：内层缩放与间距只取 {1,2,4} / {200,30,10}（瞬切，没有中间值）；外层每帧等于模型。
   const rulesetFrames = samples.filter((s) => s.innerScale !== null)
@@ -133,16 +144,17 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
     const m = introFrameAt(s.el)
     expect([1, 2, 4], `el=${s.el} 内层缩放不是三级之一`).toContain(Math.round(s.innerScale! * 1000) / 1000)
     expect(Math.abs(s.innerScale! - m.rulesetsScale), `el=${s.el} 内层缩放`).toBeLessThan(0.001)
-    expect(s.gap, `el=${s.el} 间距`).toBe(m.rulesetsSpacing)
+    expect(Math.abs(s.gap! - m.rulesetsSpacing * u), `el=${s.el} 间距（单位 × u）`).toBeLessThan(0.01)
+    expect(Math.abs(s.slotWidth! - 30 * u), `el=${s.el} 图标槽 30 个单位`).toBeLessThan(0.01)
     expect(Math.abs(s.outerScale! - m.rulesetsOuterScale), `el=${s.el} 外层缩放`).toBeLessThan(0.001)
   }
   const firstRuleset = rulesetFrames[0]!
   expect(firstRuleset.el, '图标行在 1450 的第一帧出现').toBeGreaterThanOrEqual(1450)
   expect(firstRuleset.el).toBeLessThan(1450 + frameMs)
   expect(firstRuleset.innerScale).toBe(1)
-  expect(firstRuleset.gap).toBe(200)
+  expect(Math.round(firstRuleset.gap! / u)).toBe(200)
   // 间距的每次切换都落在 1650 / 1850 之后的第一帧，且一步到位。
-  const gaps = rulesetFrames.map((s) => s.gap)
+  const gaps = rulesetFrames.map((s) => Math.round(s.gap! / u))
   expect(Array.from(new Set(gaps))).toEqual([200, 30, 10])
 
   // 3) lazer logo：出现的第一帧就是 1.2×1.2，不是小的；描画进度线性；收尾缩到 0.4 附近。
@@ -227,7 +239,7 @@ for (const vp of VIEWPORTS) {
         if (target === 2990) {
           ringOuter = await page.evaluate(() => {
             const svg = document.querySelector('[data-testid="intro-lazer-logo"]')
-            const c = svg?.querySelector('.ring-bg')
+            const c = svg?.querySelector('circle') // 最外层的那一圈（125 起是 highlight 层）
             return c ? c.getBoundingClientRect().width : 0
           })
         }
