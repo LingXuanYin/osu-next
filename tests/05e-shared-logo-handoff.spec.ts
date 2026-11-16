@@ -118,10 +118,18 @@ test.describe('05e 主菜单：唯一的 logo、颜色、占位与按钮行偏�
     await page.mouse.move(5, 5)
     await settleFrames(page, 4)
     const ball = await centreOf(page, 'menu-logo')
+    // 134：球径 432.4 个屏幕单位（不再是 200），取样点按实测球径定。
+    const r = (await waitForLogoSettled(page)).diameter / 2
     const png = decodePng(await page.screenshot())
-    // 球半径 100：取 ±80 处，对应渐变的 10% 与 90%（避开中心的 osu! 字样与边缘的投影）。
-    const top = png.getPixel(Math.round(ball.cx), Math.round(ball.cy - 80))
-    const bottom = png.getPixel(Math.round(ball.cx), Math.round(ball.cy + 80))
+    // 取 ±0.8 r 处，对应渐变的 10% 与 90%（避开中心的 osu! 字样与边缘的投影）。球里有随时间漂移的三角形（`OsuLogo.cs:194-201`），
+    // 球放大到 432.4 个单位后三角形也跟着变大，单点容易落在一块三角形上：沿水平方向取 9 个点（渐变是竖向的，同一行理应同色），逐通道取中位数。
+    const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
+    const rowAt = (dy: number): [number, number, number] => {
+      const px = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((i) => png.getPixel(Math.round(ball.cx + i * 0.075 * r), Math.round(ball.cy + dy)))
+      return [0, 1, 2].map((c) => median(px.map((p) => p[c]!))) as [number, number, number]
+    }
+    const top = rowAt(-0.8 * r)
+    const bottom = rowAt(0.8 * r)
     const at = (k: number): [number, number, number] => [lerp(255, 204, k), lerp(102, 82, k), lerp(171, 137, k)]
     const wantTop = at(0.1)
     const wantBottom = at(0.9)

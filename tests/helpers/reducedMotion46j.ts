@@ -130,6 +130,9 @@ async function readMenuFrame(page: Page): Promise<MenuHoverFrame> {
 export async function readMenuHover(page: Page): Promise<MenuHoverFrame[]> {
   const ready = await gotoMenuFrozen(page)
   await page.getByTestId('menu-logo').click()
+  // 134：按钮行左移 215 个单位（SizeForFlow 460）以后，点 logo 时指针所在的屏心落在「开始游玩」上，展开后它是悬停态（宽 240）。
+  // 下面先读静息宽 160，指针先挪开；悬停从后面的「设置」开始量。
+  await page.mouse.move(2, 2)
   // 131：展开 200 ms 后工具栏滑入（500 ms），屏幕舞台的单位跟着从 s1 变到 u。时钟是假的：先推过这 700 ms，舞台才停在 u。两种偏好推进的时刻相同。
   await advanceTo(page, ready + 1000)
   // 117（A-01）：按钮宽 160 个屏幕单位，u = min(W/1024, (H − 40·s1)/768)。

@@ -29,6 +29,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { decodePng } from './helpers/pngTools'
 import { readBothPreferences, readMenuHover } from './helpers/reducedMotion46j'
+import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { Easing, applyEasing } from '../src/storyboard/easing.ts'
 import { readScreenUnit, screenUnitFor } from './helpers/screenUnit117'
 
@@ -288,6 +289,7 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     if (!logoBox) throw new Error('no logo box')
     const cx = logoBox.x + logoBox.width / 2
     const cy = logoBox.y + logoBox.height / 2
+    const ballR = (await waitForLogoSettled(page)).diameter / 2
 
     const ringHue = async (): Promise<number> => {
       const png = decodePng(await page.screenshot({ type: 'png' }))
@@ -298,7 +300,8 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
       let b = 0
       let n = 0
       for (let deg = 0; deg < 360; deg += 10) {
-        for (const radius of [115, 125]) {
+        // 134：球径 432.4 个屏幕单位以后，原来写死的 115 / 125 px 落进了球里；环带按球半径取 1.23 r 与 1.33 r（与原先相对球边的位置相同）。
+        for (const radius of [1.23 * ballR, 1.33 * ballR]) {
           const x = Math.round((cx + radius * Math.cos((deg * Math.PI) / 180)) * k)
           const y = Math.round((cy + radius * Math.sin((deg * Math.PI) / 180)) * k)
           if (x < 0 || y < 0 || x >= png.width || y >= png.height) continue
@@ -336,8 +339,9 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
 
     expect(settings.width).toBeCloseTo(INITIAL_WIDTH, 0)
     expect(play.width).toBeCloseTo(INITIAL_WIDTH, 0)
-    // 05e（D308）：按钮行整行左移 `WEDGE_WIDTH × 2 − (BUTTON_WIDTH + SizeForFlow / 4)`（`ButtonSystem.cs:72`，SizeForFlow = 200 / 0.94），占位仍在行的正中。
-    const rowOffset = U * (20 * 2 - (140 + 200 / 0.94 / 4))
+    // 05e（D308）：按钮行整行左移 `WEDGE_WIDTH × 2 − (BUTTON_WIDTH + SizeForFlow / 4)`（`ButtonSystem.cs:72`），占位仍在行的正中。
+    // 134：SizeForFlow = 贴图边长 460（`OsuLogo.cs:59`，本仓代用值），此前是 200 / 0.94。
+    const rowOffset = U * (20 * 2 - (140 + 460 / 4))
     expect(facade.centre, '占位中心 = 舞台中心 + 行偏移（行内居中）').toBeCloseTo(stage.centre + rowOffset, 0)
     expect(settings.right, '设置右缘咬进占位 20u（WEDGE_WIDTH）').toBeCloseTo(facade.left + 20 * U, 0)
     expect(play.left, '开始游玩左缘咬进占位 20u').toBeCloseTo(facade.right - 20 * U, 0)
