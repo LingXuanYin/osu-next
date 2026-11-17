@@ -493,6 +493,15 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
   //   恰好不少于「列表高能放下的行数」。136（8d42b830）照官方 `SongSelect.cs:276-277` 给列表加了出血，列表高从轮播盒长到整个选歌页，
   //   `ceil(列表高 / 行高)` 从 10 涨到 11，滚到底时挂载的行（屏幕 y 与 136 之前相同）没变，原下界从此恒红（远端 15628be4 上 10 对 11）。
   //   要证明的「其余行照常算完」= 仍然挂载（订阅）着的每一行都算过，所以下界直接数挂载的行。
+  //   数之前等挂载的行数稳定（连续两次读数相同，间隔 400 ms）：刚滚到底时离开的行还在 DOM 里走回收动画（120 B-02），
+  //   远端曾在这一刻数到 20（稳定后 9），它们已经退订，不该算进下界。
+  let lastMounted = -1
+  await expect.poll(async () => {
+    const now = await page.getByTestId('beatmap-row').count()
+    const settled = now === lastMounted
+    lastMounted = now
+    return settled
+  }, { message: '挂载的行数应当稳定下来', timeout: 10_000, intervals: [400] }).toBe(true)
   const geometry = await page.evaluate(() => {
     const listElement = document.querySelector('.ss-list') as HTMLElement
     const rows = [...document.querySelectorAll('[data-testid="beatmap-row"]')]
