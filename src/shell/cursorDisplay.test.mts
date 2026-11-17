@@ -95,6 +95,15 @@ test('提供者的子节点也算悬停在提供者上；叠层（兄弟节点�
   assert.equal(d.frame(20 + SETTLE_MS).pose.alpha, 1, '叠层盖住时菜单光标显示')
 })
 
+test('pointerPosition：没有任何鼠标输入时为空，收到过之后是最近一次的位置（146：恢复门要问光标中心在不在游玩区内）', () => {
+  const d = new CursorDisplay(fakeHost())
+  assert.equal(d.pointerPosition(), null, '从未有鼠标来源')
+  d.pointerMove(30, 40, 0, 0)
+  assert.deepEqual(d.pointerPosition(), { x: 30, y: 40 })
+  d.pointerDown(50, 60, 5, false)
+  assert.deepEqual(d.pointerPosition(), { x: 50, y: 60 }, '按下也更新位置')
+})
+
 test('提供者可以限定悬停区（contains）：区外不算悬停（官方 ReceivePositionalInputAt）', () => {
   const host = fakeHost()
   const d = new CursorDisplay(host)

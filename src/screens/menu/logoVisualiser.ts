@@ -247,6 +247,8 @@ function coord(v: number): string {
  * 只有中间那一段随振幅变，根部与两条横边只随直径变，按直径缓存成字符串，每帧每根条只格式化两个数。
  * 振幅为 0 的条退化成根部的一条线（不占面积，不画任何东西），与原来高度为 0 的 rect 一样；条数恒为 200，
  * 每轮的顺序就是索引 i（端到端按这个顺序把每根条拆回来量屏幕几何）。
+ * 112：振幅低于死区 `AMPLITUDE_DEAD_ZONE`（严格小于；官方 `LogoVisualisation.cs:211` 直接 `continue` 跳过）的条同样退化成零长度——不从路径里省掉，
+ * 否则索引与 M 的顺序错位；面积为零，画面与官方等价。
  *
  * 同一条路径里的 200 根条互不重叠（条宽就是相邻条在球边上的弦长，往外只会分开），所以单条路径的填充与逐根绘制一样；
  * 5 轮之间的叠加（同一角度上 5 根条按加法求和）靠每轮各自一条路径、各自 `plus-lighter`，见 `LogoVisualiser.svelte`。
@@ -278,7 +280,10 @@ export function createVisualiserRoundPath(): (amplitudes: readonly number[], dia
     const maxLength = diameter * LOGO_BAR_RATIO
     let d = ''
     for (let i = 0; i < n; i++) {
-      const length = maxLength * (amplitudes[i] ?? 0)
+      // 112：官方 `LogoVisualisation.cs:211` `if (audioData[i] < amplitude_dead_zone) continue;`（严格小于）。路径里条数与顺序要保持（索引 = M 的出现顺序），
+      // 所以死区内的条长度当 0：根部一条线，面积为零，画面与官方的 `continue` 等价。
+      const a = amplitudes[i] ?? 0
+      const length = a < AMPLITUDE_DEAD_ZONE ? 0 : maxLength * a
       d += heads[i]! + coord(length * sin[i]!) + ' ' + coord(-length * cos[i]!) + tails[i]!
     }
     return d

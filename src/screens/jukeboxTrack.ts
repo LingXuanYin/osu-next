@@ -3,6 +3,7 @@
 // 两处原来各写了一份字段搬运和 `load` 体，只差归档怎么取：选歌页走自己带缓存的 `loadArchive`（连续点同一个集合里的不同难度，不重复解压），
 // 主菜单每首只放一次、缓存没有用处，且缓存要随库的改动作废、要常驻一份整包解压的内存，所以用不带缓存的取法。取法由调用方传进来，其余只有这一份。
 import { getArchiveFile, type BeatmapArchive } from '../beatmap/osz.ts'
+import { guessImageMime } from '../engine/backdrop/imageTexture.ts'
 import type { JukeboxTrack } from '../shell/jukebox.ts'
 import type { StoredDifficultyMeta } from '../storage/library.ts'
 
@@ -25,6 +26,20 @@ export function jukeboxTrackFor(
     previewTime: diff.previewTime,
     lengthMs: diff.lengthMs,
     diffKey: diff.difficultyFilename,
+    // 148：播放器背景（官方 `WorkingBeatmap.GetBackground()`）。惰性：浮层显示到这首时才取；只解出背景这一个文件，取不到（没有背景、归档缺文件）回 `null`，
+    // 浮层保持纯色底。取法与音频 / 难度同一条（`loadArchive` 的点名解压）。
+    loadBackground: async () => {
+      const file = diff.backgroundFile
+      if (!file) return null
+      try {
+        const archive = await loadArchive(setId, [file])
+        const bytes = archive ? getArchiveFile(archive, file) : undefined
+        if (!bytes) return null
+        return new Blob([bytes as BlobPart], { type: guessImageMime(file) })
+      } catch {
+        return null
+      }
+    },
     load: async () => {
       const archive = await loadArchive(setId, [diff.audioFilename, diff.difficultyFilename])
       if (!archive) throw new Error(`Raw data of beatmap set ${setId} not found`)

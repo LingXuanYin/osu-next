@@ -5,9 +5,6 @@
 //      **按 data URI 读出真实的图像尺寸**（SVG 读 `width/height` 属性，PNG 读 IHDR），所以内置胶囊在这里与浏览器里一样是 576×288，
 //      导入皮肤的尾盖贴图可以指定任意长宽比。
 //   2. `globalThis.window = {}`：钩子装到这个对象上。
-//   2b. `globalThis.indexedDB`：`applyImportedSkin` / `clearImportedSkin`（`currentSkin.ts`）会顺手写生产 IndexedDB store，
-//       Node 里没有这个全局时 `getDB()` **同步**抛 ReferenceError，连它们自己的 try/catch 都进不去。这里装一个一调就失败的假实现：
-//       两条路径都只为「刷新后仍生效」持久化，失败本来就是可以接受的（同上注释），内存里的皮肤状态已经生效。
 //   3. `render()` 的 ruleset 只读 `objectStates`，用最小的状态数组代替真实的 `TaikoRuleset`。
 // 没有 WebGL：断言读的是 Pixi 场景图的几何（容器 `position`、精灵的 `getBounds()`、九宫格切片宽 × 缩放），不读像素；像素由
 // `tests/18d-taiko-drumroll-entry.spec.ts` 覆盖。
@@ -75,7 +72,7 @@ class FakeImage {
   }
 }
 
-type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; indexedDB?: unknown; document?: unknown }
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; document?: unknown }
 
 /** 18e（D250）：鼓面的亮色圆盘用 Pixi 的 `FillGradient`，`Graphics.fill(gradient)` 当场建一张 canvas 纹理（`FillGradient.buildLinearGradient`），Node 里没有 `document`。
  *  只给到「建得出来」的最小桩：`createElement('canvas')` 返回带宽高与 2d 上下文桩的对象。渲染从不发生，纹理内容无意义。 */
@@ -101,33 +98,22 @@ const canvasContextStub = new Proxy(
 )
 export const fakeDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => canvasContextStub }) }
 
-/** 一调就失败的 IndexedDB：`open()` 返回的请求在下一个微任务触发 `onerror`，`idb-keyval` 的 `promisifyRequest` 据此 reject，调用方的 `.catch` 吞掉
- *  （与真实浏览器里「隐私模式 / 配额满」的失败形状一致）。 */
-const failingIndexedDb = {
-  open(): { error: Error; result: undefined; onerror: (() => void) | null; onsuccess: (() => void) | null; onupgradeneeded: (() => void) | null } {
-    const request = { error: new Error('taikoRendererTestKit: indexedDB is stubbed out (node --test)'), result: undefined, onerror: null as (() => void) | null, onsuccess: null as (() => void) | null, onupgradeneeded: null as (() => void) | null }
-    queueMicrotask(() => request.onerror?.())
-    return request
-  },
-}
-
 /** 装三处桩，`t.after` 里还原。 */
 export function installBrowserStubs(t: TestContext): { readHook: () => TaikoHook; readEffects: () => TaikoEffectsSnapshot; onCleanup: (fn: () => void) => void } {
   const g = globalThis as StubbedGlobals
-  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB, document: g.document }
-  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g, document: 'document' in g }
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, document: g.document }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, document: 'document' in g }
   // `window` 是真的 `EventTarget`：18e（D250）的单测要经 `attachInput` 派发真实的键盘 / 指针事件（见 `TaikoPlayfieldRenderer.drum.test.mts`）。
   const fakeWindow = new EventTarget() as EventTarget & { __owVisibility?: () => TaikoHook; __owTaikoEffects?: () => TaikoEffectsSnapshot }
   g.Image = FakeImage
   g.HTMLImageElement = FakeImage
   g.window = fakeWindow
-  g.indexedDB = failingIndexedDb
   g.document = fakeDocument
-  // `onCleanup` 登记的清理在桩还装着时先跑（`clearImportedSkin` 要用 `indexedDB` 桩），再还原全局。
+  // `onCleanup` 登记的清理在桩还装着时先跑（`clearImportedSkin` 只改内存，登记的清理仍要赶在 `window` 等桩还在时跑），再还原全局。
   const cleanups: (() => void)[] = []
   t.after(() => {
     for (const fn of cleanups.reverse()) fn()
-    for (const k of ['Image', 'HTMLImageElement', 'window', 'indexedDB', 'document'] as const) {
+    for (const k of ['Image', 'HTMLImageElement', 'window', 'document'] as const) {
       if (had[k]) g[k] = saved[k]
       else delete g[k]
     }

@@ -155,10 +155,13 @@ test('历史成绩按总分排好，本局排在最后；几何照官方；游�
   await page.keyboard.up('Control')
   await expectExpanded(page, false)
 
-  // 暂停（不在 Playing 态）：展开。暂停菜单露出时 Tab 不切换排行榜。
+  // 暂停（不在 Playing 态）：展开。106：暂停菜单露出时 Tab 照样切换排行榜（官方 `HUDOverlay.OnPressed` 不看暂停层，`HUDOverlay.cs:389-424`；
+  // `GameplayMenuOverlay.OnPressed` 只吃上 / 下 / 确认 / 返回，`GameplayMenuOverlay.cs:209-231`）；之前断言「不切换」是 40 号票的本仓做法，没有官方依据。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await expectExpanded(page, true)
+  await page.keyboard.press('Tab')
+  await expect(board).toHaveAttribute('data-visible', 'false')
   await page.keyboard.press('Tab')
   await expect(board).toHaveAttribute('data-visible', 'true')
 

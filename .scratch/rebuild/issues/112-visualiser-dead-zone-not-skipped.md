@@ -1,6 +1,6 @@
 # 112：主菜单频谱环没有跳过死区内的条
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（观感 parity，影响很小） · **区域**：主菜单 logo 频谱
 **来源**：收尾批次段 c-perf（46b，2026-11-16）实现方回报
@@ -36,3 +36,5 @@ Desired behavior：振幅 a < AMPLITUDE_DEAD_ZONE（严格小于）的条不画�
 Key interfaces：src/screens/menu/logoVisualiser.ts:70,254-285；src/screens/menu/LogoVisualiser.svelte:104（调用点，不改）；src/screens/menu/logoVisualiser.test.mts:47-85（barsOf 与现有 46b 用例的写法）。
 
 Acceptance criteria（先红）：在 logoVisualiser.test.mts 加两条 node 单测：(1) amps[10]=AMPLITUDE_DEAD_ZONE*0.99、amps[11]=AMPLITUDE_DEAD_ZONE，barsOf 后 bars.length 仍为 200，bars[10] 的 tipRight 与 rootRight 重合（长度 0），bars[11] 长度 ≈ 200 直径下 maxLength*AMPLITUDE_DEAD_ZONE（>0）；(2) 现有 46b 两条几何用例不变。先写用例，bars[10] 一条当前为红。无需浏览器测试。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-shell3（并入 2f918fce）：频谱环跳过死区；先红 logoVisualiser 单测。

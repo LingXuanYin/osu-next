@@ -25,6 +25,7 @@
 // 实况调用点仍只传两个参数，行为不变。
 
 import { FAIL_INDICATOR_SWEEP_MS } from '../replay/failIndicator.ts'
+import { capCurve } from '../audio/trackFilters.ts'
 import type { GameRampAnchor } from '../engine/AudioClock.ts'
 
 /** 与官方 `duration = 2500`（`FailAnimationContainer.cs`）逐字相同。 */
@@ -87,6 +88,8 @@ export interface FailSequenceOptions {
   readonly phaseMs?: number
   /** 失败前的基准值。缺省即实况的旧行为。 */
   readonly base?: FailSequenceBase
+  /** 103：写进低通参数的值的上限（63 的 0.45 × sampleRate，`lowpassSweepCapHz`）。曲线逐点夹到它以下；模型（`lowpassStartHz`、官方 22049）不变。缺省不夹。 */
+  readonly lowpassCapHz?: number
 }
 
 /** 一个可调度的音频参数——`AudioParam` 的最小子集，同样只为了能用假实现单测。 */
@@ -151,6 +154,7 @@ export function startFailAudioSequence(
     filters.lowpassFrequency.setValueAtTime(FAIL_FILTER_CUTOFF_HZ, nowSec)
   } else {
     const curve = buildLowpassCutoffCurve(lowpassStartHz, FAIL_FILTER_CUTOFF_HZ, LOWPASS_CURVE_SAMPLES, phaseMs / durationMs)
+    if (options.lowpassCapHz !== undefined) capCurve(curve, options.lowpassCapHz)
     filters.lowpassFrequency.setValueCurveAtTime(curve, nowSec, (durationMs - phaseMs) / 1000)
   }
 }
@@ -233,14 +237,16 @@ export function startReplaySweep(
   baseRate: number,
   lowpassStartHz: number,
   durationMs = REPLAY_SWEEP_DURATION_MS,
+  lowpassCapHz?: number,
 ): void {
   const spanMs = durationMs - clock.totalOffsetMs * baseRate
   const anchor = clock.rampFrequencyByGameTime(spanMs, (readingMs) => baseRate * replaySweepMultiplier(readingMs, failTimeMs, spanMs))
-  if (anchor) scheduleReplayLowpass(lowpass, anchor, lowpassStartHz)
+  if (anchor) scheduleReplayLowpass(lowpass, anchor, lowpassStartHz, lowpassCapHz)
 }
 
 /**
- * 把回放低通排到与音高斜坡同一个锚点上（72）。音高斜坡是乘数 m(τ) = m₀·e^(−τ/τ_m)（`AudioClock.rampFrequencyByGameTime`），
+ * 把回放低通排到与音高斜坡同一个锚点上（72）。103：`capHz` 给定时写进参数的值不超过它（模型不变）：起点高于 `capHz` 就先停在 `capHz`，等模型的指数趋近降到 `capHz`
+ * 那一刻（τ_c = τ·ln((起点 − 300)/(capHz − 300))，τ = 时间常数 / 3）再接上同一条趋近，之后与不夹时逐点相同；即参数值 = min(capHz, 模型)。音高斜坡是乘数 m(τ) = m₀·e^(−τ/τ_m)（`AudioClock.rampFrequencyByGameTime`），
  * 低通按官方（`ReplayFailIndicator.cs:140`）是游戏进度 q 的 OutCubic，而 m = 1 − q（见 `startReplaySweep`），所以
  *   hz = S + (300 − S)·OutCubic(q) = 300 + (S − 300)·m³ = 300 + (S − 300)·m₀³·e^(−3τ/τ_m)，
  * 即对 300 Hz 的指数趋近：起点 300 + (S − 300)·m₀³，时间常数 τ_m / 3，起点用同一个 `anchor`。低通是 a-rate 参数，「setValueAtTime + setTargetAtTime」
@@ -251,11 +257,19 @@ export function startReplaySweep(
  * 偏差只剩音频线程两次取时间线锁各至多一个量子的沿用（27-2 用例的 K = 3 里算的那部分）。
  * 速率中途改变时 `AudioClock` 重锚音高（`GameRampAnchor` 经 `onGameRampReanchor` 交出），调用方同样用这个函数重排低通。
  */
-export function scheduleReplayLowpass(param: ReplayLowpassParam, anchor: GameRampAnchor, lowpassStartHz: number): void {
-  const startHz = FAIL_FILTER_CUTOFF_HZ + (lowpassStartHz - FAIL_FILTER_CUTOFF_HZ) * anchor.startMultiplier ** 3
+export function scheduleReplayLowpass(param: ReplayLowpassParam, anchor: GameRampAnchor, lowpassStartHz: number, capHz = Number.POSITIVE_INFINITY): void {
+  const modelStartHz = FAIL_FILTER_CUTOFF_HZ + (lowpassStartHz - FAIL_FILTER_CUTOFF_HZ) * anchor.startMultiplier ** 3
   param.cancelScheduledValues(anchor.anchorSec)
-  param.setValueAtTime(startHz, anchor.anchorSec)
-  if (anchor.timeConstantSec !== null) param.setTargetAtTime(FAIL_FILTER_CUTOFF_HZ, anchor.anchorSec, anchor.timeConstantSec / 3)
+  if (modelStartHz <= capHz) {
+    param.setValueAtTime(modelStartHz, anchor.anchorSec)
+    if (anchor.timeConstantSec !== null) param.setTargetAtTime(FAIL_FILTER_CUTOFF_HZ, anchor.anchorSec, anchor.timeConstantSec / 3)
+    return
+  }
+  param.setValueAtTime(capHz, anchor.anchorSec)
+  if (anchor.timeConstantSec === null) return
+  const tauSec = anchor.timeConstantSec / 3
+  const capReachedAfterSec = tauSec * Math.log((modelStartHz - FAIL_FILTER_CUTOFF_HZ) / (capHz - FAIL_FILTER_CUTOFF_HZ))
+  param.setTargetAtTime(FAIL_FILTER_CUTOFF_HZ, anchor.anchorSec + capReachedAfterSec, tauSec)
 }
 
 /** 暂停时定格低通：撤掉曲线，停在 `hz`。暂停中 AudioContext 仍在走，不定格的话排好的曲线会在没有声音的时候继续演。 */

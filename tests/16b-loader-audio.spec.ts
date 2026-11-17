@@ -163,6 +163,9 @@ test.describe('16b 过渡屏：进场扫频读数（真实时钟）', () => {
     expect(await sweepAttached(page), '进场时两个滤镜挂在 musicGain → musicBusOut 之间').toBe(true)
     const first = await readSweepFilters(page)
     // 产品挂接时第一次给 `frequency.value` 赋的值（直接读 setter 的入参）：直通值，不是 BiquadFilterNode 缺省的 350。
+    // 103：这里断言的 22049 / 1 是挂接那一刻的赋值，之后马上被 `scheduleEntry` 排的进场曲线（低通首点夹到 0.45 × sampleRate、高通 300）盖住，`loaderSweep.ts:54-56` 在同一段同步代码里先挂接再排程，
+    // 所以听不到这个值。靠的是「挂接与排程同步」：以后两者一旦拆开（中间让出事件循环），22049 会停在参数上而它在 44.1 kHz 下并不恒等（63 的探针，最大逐样本差 0.0053）；
+    // 到那时挂接的赋值要改成恒等值（`lowpassIdentityHz(sampleRate)` 与 `HIGHPASS_IDENTITY_HZ`），这两条断言同步改成 sampleRate / 2 与 0。
     expect(first.low?.assignedHz, '低通挂接时显式设成直通值 22049').toBe(MAX_LOWPASS_CUTOFF)
     expect(first.high?.assignedHz, '高通挂接时显式设成直通值 1').toBe(1)
     // 创建之后的微任务里读到的值：渲染线程可能已经按排程走了一两个量子，但绝不是缺省的 350（低通在 [1000, 22049]、高通在 [0, 300]）。

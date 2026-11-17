@@ -1,6 +1,6 @@
 # 146：恢复门在光标隐藏或不在游玩区时应直接放行；键盘继续时门里看不到光标
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（交互 parity） · **区域**：游玩 / 暂停恢复
 **来源**：128（c-cursor，2026-11-17）实现方旁支，见 `close-2026-11-14/c-cursor.md`。
@@ -36,3 +36,5 @@
 【Acceptance criteria】
 先红（纯函数接缝）：src/screens/gameplayPlayState.test.mts 新增：osu 且 skipResumeGate=true 时 requestResume 从 paused 直接得 {state:'playing', effects 含 resumeClock、不含 showResumeGate}；skipResumeGate=false 仍进 resumeGate；非 osu 模式调用方传 false。再加一个纯函数 resumeGateSkipped({mode, cursorVisibleLastFrame, cursorInStage}) 的真值表单测（osu×(可见,在区内)四格 + 非 osu）。接线前（无该输入）红。
 端到端（tests/128-resume-gate-cursor.spec.ts 同目录新增 146-resume-gate-skip.spec.ts，用 tools/local/e2e.mjs 146 <端口> --gpu）：① 指针在舞台外（如工具栏上）按 Esc 暂停再点「继续」→ 不出现 data-testid=resume-gate，playState 直接回 playing；② 触屏最后输入且 gameplayCursorDuringTouch 关 → 同样直接放行；③ 指针在舞台内 → 仍出门（128 与 121 的现有用例必须保持绿）；④ 第 4 条键盘回归。注意 128 报告里已记：用键盘点「继续」会让菜单光标前置条件不成立，spec 要按鼠标/键盘分别写前置。
+
+- 2026-11-17 leader 关票：并入集成分支 `5eb72a15`。c-play4：先红 gameplayPlayState / cursorDisplay 单测 + tests/146-resume-gate-skip.spec.ts。第一版只看游玩屏自己的指针事件，吞掉了该出的恢复门（存量 18 条红），改读应用级光标层 cursorDisplay.pointerPosition()（官方 GlobalCursorDisplay.cs:60-91）。

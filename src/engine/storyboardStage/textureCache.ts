@@ -142,19 +142,19 @@ export class StoryboardTextureCache {
   }
 
   async #run(path: string, entry: Entry): Promise<void> {
-    let found: { bytes: Uint8Array; name: string } | null = null
+    let found: { bytes: Uint8Array; name: string; mime: string } | null = null
     if (path.startsWith(SKIN_KEY_PREFIX)) {
-      // 37c：皮肤里的帧（`UseSkinSprites`）。皮肤的名字不带扩展名、不补扩展名猜；MIME 交给 `<img>` 嗅探（皮肤的 data URI 自己带了类型）。
+      // 37c：皮肤里的帧（`UseSkinSprites`）。皮肤的名字不带扩展名、不补扩展名猜；MIME 用皮肤 data URI 自带的类型（108：缓存键 `skin:hitcircle` 没有扩展名，按键猜得到 image/png，内置层的 SVG 就解不开）。
       const texture = this.#skin?.texture(path.slice(SKIN_KEY_PREFIX.length))
       if (texture) {
-        found = { bytes: texture.bytes, name: path }
+        found = { bytes: texture.bytes, name: path, mime: texture.mime }
         entry.scaleAdjust = texture.scaleAdjust
       }
     } else {
       for (const ext of IMAGE_EXTENSION_CANDIDATES) {
         const bytes = this.#resolveAsset(path + ext)
         if (bytes) {
-          found = { bytes, name: path + ext }
+          found = { bytes, name: path + ext, mime: guessImageMime(path + ext) }
           break
         }
       }
@@ -165,7 +165,7 @@ export class StoryboardTextureCache {
     }
     this.#decodeStarted++
     try {
-      const handle = await this.#decode(found.bytes, guessImageMime(found.name))
+      const handle = await this.#decode(found.bytes, found.mime)
       if (this.#disposed) {
         handle.dispose()
         return

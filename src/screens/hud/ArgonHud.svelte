@@ -32,7 +32,7 @@
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
-  import { currentSkin } from '../../skin/currentSkin.ts'
+  import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
   import { defaultHealthIncreaseFor, isHit } from '../../scoring/hitResult.ts'
@@ -52,7 +52,8 @@
   import LegacyScoreCounter from './legacy/LegacyScoreCounter.svelte'
   import LegacySongProgress from './legacy/LegacySongProgress.svelte'
   import { legacySongProgressPlacement } from './legacyHudGeometry.ts'
-  import { loadLegacyHudKit, type LegacyHudKit } from './legacyHudKit.ts'
+  import { createHudSkinSwap, loadHudKitFor, NO_HUD_KIT, planNeedsLegacyKit } from './hudSkinSwap.ts'
+  import type { LegacyHudKit } from './legacyHudKit.ts'
   import SkinLayoutLayer from './SkinLayoutLayer.svelte'
 
   interface ProgressProps {
@@ -86,32 +87,42 @@
   }
   let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, children }: Props = $props()
 
-  // 皮肤在一局里不会变（游玩中套用被挂起，`setSkinApplyDeferred`），挂载时定一次。
-  const plan = untrack(() => planHudSkin(currentSkin, mode))
-  const needsKit = plan.health.family === 'legacy' || plan.score.family === 'legacy' || plan.accuracy.family === 'legacy' || plan.combo.family === 'legacy' || plan.keyCounter.family === 'legacy'
+  // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
+  // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
+  // 其余的皮肤切换（换皮肤、导入）游玩中仍然挂起到离开游玩屏，不经这里。
+  let plan = $state.raw(untrack(() => planHudSkin(currentSkin, mode)))
   let kit = $state<LegacyHudKit | null>(null)
-  const noKit: LegacyHudKit = { score: null, combo: null, health: null, keys: null }
+  /** 每次换层提交加一：挂载时那次装素材还没回来就被换层越过的话，它迟到的结果不许盖掉换层给的新套件。 */
+  let kitGeneration = 0
 
   onMount(() => {
-    if (!needsKit) {
-      kit = noKit
-      return
-    }
     let alive = true
-    void loadLegacyHudKit(currentSkin, {
-      score: plan.score.family === 'legacy' || plan.accuracy.family === 'legacy',
-      combo: plan.combo.family === 'legacy',
-      health: plan.health.family === 'legacy' ? plan.healthLayer : null,
-      keys: plan.keyCounter.family === 'legacy',
-    })
-      .then((loaded) => {
-        if (alive) kit = loaded
+    const generation = kitGeneration
+    if (!planNeedsLegacyKit(plan)) {
+      kit = NO_HUD_KIT
+    } else {
+      void loadHudKitFor(currentSkin, plan).then((loaded) => {
+        if (alive && generation === kitGeneration) kit = loaded
       })
-      .catch(() => {
-        if (alive) kit = noKit
-      })
+    }
+    const swap = createHudSkinSwap(untrack(() => mode))
+    const unregister = registerSkinSwapParticipant(
+      {
+        prepare: (staged) => swap.prepare(staged),
+        commit(staged) {
+          const next = swap.take(staged)
+          if (next === null || !alive) return
+          kitGeneration++
+          plan = next.plan
+          kit = next.kit
+        },
+        abort: (staged) => swap.abort(staged),
+      },
+      1,
+    )
     return () => {
       alive = false
+      unregister()
     }
   })
 
@@ -136,7 +147,7 @@
   const comboHeight = $derived(legacyCombo === null || mode === 'mania' ? null : layoutLegacyKitText(legacyCombo, '0x', false).height)
   const comboPending = $derived(plan.combo.family === 'legacy' && comboFamily === 'waiting')
   // 同步写一次初值（排行榜与本组件同一帧挂载，不先画在 Argon 的位置再跳），素材装好之后由下面的 effect 更新。
-  hudLayoutState.set({ mode: untrack(() => mode), legacyLayout: plan.legacyLayout, rulesetProvided: plan.rulesetProvided, comboHeight: null, comboPending: plan.combo.family === 'legacy' })
+  untrack(() => hudLayoutState.set({ mode, legacyLayout: plan.legacyLayout, rulesetProvided: plan.rulesetProvided, comboHeight: null, comboPending: plan.combo.family === 'legacy' }))
   $effect(() => {
     hudLayoutState.set({ mode, legacyLayout: plan.legacyLayout, rulesetProvided: plan.rulesetProvided, comboHeight, comboPending })
   })
