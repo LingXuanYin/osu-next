@@ -45,7 +45,8 @@
 //     帧序号与首帧时刻都分不出「推迟与否」（第一版相对量判据 `logo.elapsed < 150 - g`、`logo.n < play.n` 在远端 10/10 红）。
 //     第二版判据（到按钮首次变宽那一帧 logo 已走 10%）在变异（logo 也推迟 150 ms）下 3 次只红 1 次：停顿把按钮首次变宽的那一帧推得很晚，被推迟的 logo 到那时也走了 10% 以上。
 //     所以 logo「没被 150 ms 推迟」改成反推补间的起点：Easing.In 的进度 p = (已走时间 / 200)²，占位宽与缩放成正比，由采样的宽度反推「已走多久」，
-//     起点 = 采样时刻 − 200 × √p；没被推迟的起点在点击后头几帧里，被推迟 150 ms 的 ≥ 150，界取 150 − g/2。不受停顿影响（停顿只让采样变稀，不改起点）。
+//     起点 = 采样时刻 − 200 × √p；再减去「点击之后第一帧」的时刻（点击任务里的停顿不算延迟）：没被推迟的 ≈ 0–2 帧，被推迟 150 ms 的 ≈ 150，界取 75 ms。
+//     第二版（起点 < 150 − g/2，不扣第一帧）在远端 10 次红 1 次（停顿 150 ms，起点 152.4）、变异 5/5 红；第三版把「第一帧」扣掉。
 //   - 仪器自检：`3g < 150` ms（帧间隔小于 50 ms）才在 150 ms 的窗口里采得到至少 3 帧；否则直接报「仪器分辨不了」，
 //     不给假绿。本机 `--gpu` 下 rAF 约 31 ms（RDP 会话 32 Hz，见 CLAUDE.md），16.7 ms 只是 SwiftShader 下的值。
 //     收起方向的自检与上界（`3g + 1 < 150 - g`）不动。
@@ -264,7 +265,11 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
     OFFICIAL_INITIAL_DELAY_MS - g,
   )
   // 上界只拦「延迟被写成了几百毫秒」：190 ms 处 OutExpo 已 ≈ 71 px。
-  expect(play!.elapsed, `从点击到「开始游玩」开始变宽 ${play!.elapsed.toFixed(1)} ms，超出 450 ms 上界`).toBeLessThanOrEqual(450)
+  // 94：远端点击后常有 100–500 ms 的主线程停顿（实测第一次变宽落在 466.7 / 533.2 ms），停顿不是延迟；先从 elapsed 里扣掉「超过两帧的那部分帧间隔」（Σ max(0, 帧间隔 − 2g)）再比 450。
+  const afterTimes = probe.samples.filter((s) => s.t > probe.dispatchT).map((s) => s.t)
+  const stallExcess = afterTimes.slice(0, play!.n).reduce((sum, t, i) => sum + Math.max(0, t - (i === 0 ? probe.dispatchT : afterTimes[i - 1]!) - 2 * g), 0)
+  note('expand-stall', { stallExcess, firstFrameElapsed: afterTimes[0]! - probe.dispatchT })
+  expect(play!.elapsed - stallExcess, `从点击到「开始游玩」开始变宽 ${play!.elapsed.toFixed(1)} ms（扣掉停顿 ${stallExcess.toFixed(1)} ms），超出 450 ms 上界`).toBeLessThanOrEqual(450)
 
   // 「一起」：设置按钮与搁板同一个延迟窗口（相差不超过 1 帧）。
   expect(Math.abs(settings!.n - play!.n), '两个按钮应当同一帧开始变宽').toBeLessThanOrEqual(1)
@@ -285,12 +290,16 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
   const pAt = logoProgress(progressed!.logo.w)
   const progressedElapsed = progressed!.t - probe.dispatchT
   const logoStartMs = pAt < 0.98 ? progressedElapsed - 200 * Math.sqrt(pAt) : progressedElapsed - 200
-  // 读到的宽度可能是上一帧层写下的（探针的 rAF 先于层的 rAF 时晚一帧），再留半帧：界取 150 − g/2。
-  const logoStartBound = OFFICIAL_INITIAL_DELAY_MS - g / 2
-  note('expand-logo-start', { logoStartMs, bound: logoStartBound, progress: pAt, sampleElapsed: progressedElapsed, logoN: logo!.n, playN: play!.n, playElapsed: play!.elapsed })
+  // 起点比的是「点击之后第一帧」而不是点击本身：点击的任务里有 0–500 ms 的停顿（上面的 `expand-stall`），层的 rAF 要等停顿之后的第一帧才发现状态键变了、补间才起步，
+  // 没被推迟的 logo 起点 ≈ 那一帧（第二版用「起点 < 150 − g/2」在远端 1/10 红：停顿 150 ms，起点 152.4）；被推迟 150 ms 的 logo 起点 ≈ 那一帧 + 150（变异读数 176.7 / 187.7 / 202.0 / 185.2 / 180.4，第一帧 26–52 ms）。
+  // 读到的宽度可能是上一帧层写下的（探针的 rAF 先于层的 rAF 时晚一帧），所以界取 150 的一半：没被推迟的最多 2 帧（本机 62 ms），被推迟的 ≈ 150。
+  const firstFrameElapsed = afterSamples[0]!.t - probe.dispatchT
+  const logoStartRel = logoStartMs - firstFrameElapsed
+  const logoStartBound = OFFICIAL_INITIAL_DELAY_MS / 2
+  note('expand-logo-start', { logoStartMs, firstFrameElapsed, logoStartRel, bound: logoStartBound, progress: pAt, sampleElapsed: progressedElapsed, logoN: logo!.n, playN: play!.n, playElapsed: play!.elapsed })
   expect(
-    logoStartMs,
-    `logo 补间的起点约在点击后 ${logoStartMs.toFixed(1)} ms（第一个进度 ${(pAt * 100).toFixed(0)}% 的采样在 ${progressedElapsed.toFixed(1)} ms）：不应受 150 ms 影响，应早于 ${logoStartBound.toFixed(1)} ms`,
+    logoStartRel,
+    `logo 补间的起点在点击后第一帧（${firstFrameElapsed.toFixed(1)} ms）之后 ${logoStartRel.toFixed(1)} ms（起点 ${logoStartMs.toFixed(1)} ms；第一个进度 ${(pAt * 100).toFixed(0)}% 的采样在 ${progressedElapsed.toFixed(1)} ms）：不应受 150 ms 影响，应小于 ${logoStartBound} ms`,
   ).toBeLessThan(logoStartBound)
 
   // 05d 第 7 条：按钮区整块淡入（官方 `ButtonArea.cs:75-86` 的 `InternalChild.FadeTo(1, 300)`，线性），延迟同 150 ms。
