@@ -35,9 +35,14 @@ export interface DuckReading {
   ctxSec: number
 }
 
-/** 采样器的一条记录：页面时钟 `at`（`performance.now()`）加上钩子读数。 */
+/**
+ * 采样器的一条记录：页面时钟 `at`（`performance.now()`，调钩子之前）与 `done`（调钩子之后）加上钩子读数。
+ * 钩子里依次读 `gain.value`、`frequency.value`、`currentTime` 三个属性，它们各自取音频线程最近一块渲染的值：主线程在这三次读之间被抢占时，三个值来自不同的渲染块，
+ * 抢占了多久由 `done - at` 量出来（165）。
+ */
 export interface DuckSample extends DuckReading {
   at: number
+  done: number
 }
 
 interface DuckWindow {
@@ -52,7 +57,10 @@ export function installDuckSampler(): void {
   w.__owDuckSamples = samples
   setInterval(() => {
     const hook = w.__owMusicDuckState
-    if (hook) samples.push({ at: performance.now(), ...hook() })
+    if (!hook) return
+    const at = performance.now()
+    const reading = hook()
+    samples.push({ at, done: performance.now(), ...reading })
   }, 8)
 }
 
