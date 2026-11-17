@@ -5,6 +5,41 @@
 
 import { circle, donut, roundedRect, svgDataUri } from './primitives.ts'
 import { TINT_BASE } from '../colours.ts'
+import { ICONS } from '../../shell/icons.ts'
+
+/**
+ * 185：Argon 鼓卷 tick 的 V 形与摇铃的星号字形（官方 `SpriteIcon`，字体贴图自带抗锯齿；`ArgonTickPiece.cs:56-63`、`ArgonSwellCirclePiece.cs:23-31`）。
+ * 关 MSAA（173）之后 `Graphics` 的路径填充是阶梯边，所以字形烘成贴图：把 `icons.ts` 的 path 按墨迹框裁成一张无彩色（白）的 SVG 贴图，浏览器光栅化时抗锯齿，
+ * 渲染器按 `SpriteIcon` 的适配规则（墨迹框等比放进方框）摆放，开 mipmap。贴图正好是墨迹框（没有留白），所以精灵的包围盒就是墨迹框。
+ * 墨迹框是 Pixi `GraphicsPath(path).bounds` 的值（`taikoTextures.test.mts` 钉住）。
+ */
+export const TAIKO_GLYPHS = {
+  'taiko-glyph-chevron': { icon: 'angle-left', minX: 24.7685, minY: 96.0601, maxX: 231.2399, maxY: 415.9399 },
+  'taiko-glyph-asterisk': { icon: 'asterisk', minX: 21.3418, minY: 0, maxX: 490.6583, maxY: 512 },
+} as const
+
+export type TaikoGlyphName = keyof typeof TAIKO_GLYPHS
+
+/** 字形贴图的逻辑尺寸 = 墨迹框 × 这个比例（`svgDataUri` 再按它的栅格倍数放大）。 */
+const GLYPH_SCALE = 0.15
+
+function taikoGlyph(name: TaikoGlyphName): string {
+  const g = TAIKO_GLYPHS[name]
+  const width = (g.maxX - g.minX) * GLYPH_SCALE
+  const height = (g.maxY - g.minY) * GLYPH_SCALE
+  const body = `<g transform="scale(${GLYPH_SCALE}) translate(${(-g.minX).toFixed(4)} ${(-g.minY).toFixed(4)})"><path d="${ICONS[g.icon].path}" fill="${TINT_BASE[0]}"/></g>`
+  return svgDataUri(width, height, body)
+}
+
+/** V 形字形（`angle-left`）。 */
+export function taikoGlyphChevron(): string {
+  return taikoGlyph('taiko-glyph-chevron')
+}
+
+/** 星号字形（`asterisk`）。 */
+export function taikoGlyphAsterisk(): string {
+  return taikoGlyph('taiko-glyph-asterisk')
+}
 
 const NOTE_SIZE = 128
 

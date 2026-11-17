@@ -10,8 +10,8 @@
 // 单位：`root` 里一律是 osu!px（root 自己乘画布比例），所以官方的数字可以原样写。bonus 读数是画布文字，放在 root 外面（文字在放大处要保持清晰）。
 // 池化：节点只在 `new ArgonSpinnerView` 时建（全部经 `OsuNodeFactory`），之后每帧只改属性；弧与环（173 起是 `SmoothShapes`）每帧 `clear()` 后重画，不新建。
 
-import type { Container, Sprite, Text } from 'pixi.js'
-import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
+import type { Container, Text } from 'pixi.js'
+import { WorldCircleClip, type ClippedSprite, type SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { canvasFontFamily } from '../../design/canvasText.ts'
 import { cssColourToPixi } from '../../design/cssColour.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
@@ -162,7 +162,7 @@ export class ArgonSpinnerView {
   }
 
   private readonly discBox: Container
-  private readonly fill: Sprite
+  private readonly fill: ClippedSprite
   private readonly ticksBox: Container
   // 173：弧与环画成带抗锯齿的图元（`engine/smoothShapesView.ts`；官方是 `CircularProgress` 的着色器抹边，`sh_CircularProgressUtils.h`）。
   private readonly ringArcs: SmoothShapes
@@ -177,32 +177,28 @@ export class ArgonSpinnerView {
     this.root = nodes.container()
     this.root.label = 'osu-argon-spinner'
     this.discBox = nodes.container()
-    this.fill = nodes.sprite(getSkinTextureSync('argon-spinner-fill'))
-    this.fill.anchor.set(0.5)
+    // 盘是圆形容器（`CircularContainer` 自带遮罩）：盘里的内容被盘的圆边裁，边带抗锯齿（官方遮罩着色器按到圆边的距离抹边，`sh_Masking.h`）。
+    // 185：不用模板遮罩（模板只有在 / 不在，关 MSAA 后圆边是阶梯），而是盘里每个元素在着色器里乘到圆边的覆盖率（`WorldCircleClip`）。
+    const clip = new WorldCircleClip(this.discBox, ARGON_SPINNER_SIZE / 2)
+    this.fill = nodes.clippedSprite(getSkinTextureSync('argon-spinner-fill'), clip)
     this.fill.tint = colours.fill
     this.ticksBox = nodes.container()
     const tickTexture = getSkinTextureSync('argon-spinner-tick')
     const tickWidth = ARGON_SPINNER_TICK_WIDTH + 2 * ARGON_SPINNER_TICK_GLOW
     const tickHeight = ARGON_SPINNER_TICK_HEIGHT + 2 * ARGON_SPINNER_TICK_GLOW
     for (let i = 0; i < TICK_COUNT; i++) {
-      const tick = nodes.sprite(tickTexture)
-      tick.anchor.set(0.5)
-      tick.width = tickWidth
-      tick.height = tickHeight
+      const tick = nodes.clippedSprite(tickTexture, clip)
+      tick.setSize(tickWidth, tickHeight)
       const angle = (i / TICK_COUNT) * 2 * Math.PI
       tick.position.set(Math.sin(angle) * TICK_RING_RADIUS, Math.cos(angle) * TICK_RING_RADIUS)
       tick.rotation = (-(i / TICK_COUNT) * 360 - 120) * DEG
       this.ticksBox.addChild(tick)
     }
-    this.ringArcs = nodes.smoothShapes()
-    this.progressGlow = nodes.smoothShapes()
+    this.ringArcs = nodes.smoothShapes(clip)
+    this.progressGlow = nodes.smoothShapes(clip)
     this.progressGlow.blendMode = 'add'
-    this.progressArcs = nodes.smoothShapes()
-    // 盘是圆形容器（`CircularContainer` 自带遮罩）：填充圆的发光、刻度的发光都被盘的圆边裁掉。
-    const mask = nodes.graphics()
-    mask.circle(0, 0, ARGON_SPINNER_SIZE / 2).fill({ color: WHITE })
-    this.discBox.addChild(this.fill, this.ticksBox, this.ringArcs, this.progressGlow, this.progressArcs, mask)
-    this.discBox.mask = mask
+    this.progressArcs = nodes.smoothShapes(clip)
+    this.discBox.addChild(this.fill, this.ticksBox, this.ringArcs, this.progressGlow, this.progressArcs)
     this.centreBox = nodes.container()
     this.centreRings = nodes.smoothShapes()
     this.centreBox.addChild(this.centreRings)
@@ -240,7 +236,8 @@ export class ArgonSpinnerView {
     this.centreBox.scale.set(r.centreScale)
 
     // 填充圆
-    this.fill.width = this.fill.height = ARGON_SPINNER_FILL_FULL_SIZE * a.fillScale
+    const fillSize = ARGON_SPINNER_FILL_FULL_SIZE * a.fillScale
+    this.fill.setSize(fillSize, fillSize)
     this.fill.alpha = a.fillAlpha
     r.fillAlpha = a.fillAlpha
     r.fillScale = a.fillScale

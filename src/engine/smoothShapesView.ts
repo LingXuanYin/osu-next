@@ -2,7 +2,7 @@
 //
 // 着色器程序在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文），所以 node 单测里可以随便构造、画、读。
 
-import { Bounds, Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
+import { Bounds, Buffer, BufferUsage, Container, Geometry, GlProgram, Mesh, Point, Shader, UniformGroup, type Texture } from 'pixi.js'
 import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill, type SmoothShapeRecord } from './smoothShapes.ts'
 
 const VERTEX = `#version 300 es
@@ -17,6 +17,9 @@ out vec2 vLocal;
 out vec4 vShape;
 out float vKind;
 out vec4 vColor;
+#ifdef CLIP
+out vec2 vWorld;
+#endif
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
@@ -28,6 +31,9 @@ void main(void)
 {
     mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
     gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
+#ifdef CLIP
+    vWorld = (uWorldTransformMatrix * uTransformMatrix * vec3(aPosition, 1.0)).xy;
+#endif
     vLocal = aLocal;
     vShape = aShape;
     vKind = aKind;
@@ -43,6 +49,10 @@ in vec2 vLocal;
 in vec4 vShape;
 in float vKind;
 in vec4 vColor;
+#ifdef CLIP
+in vec2 vWorld;
+uniform vec3 uClip;
+#endif
 out vec4 finalColor;
 
 float sdArc(vec2 p, vec2 sc, float ra, float rb)
@@ -58,11 +68,27 @@ float sdRoundBox(vec2 p, vec2 b, vec2 rTopBottom)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+float sdBox(vec2 p, vec2 b)
+{
+    vec2 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
 void main(void)
 {
-    float d = vKind < 0.5 ? sdArc(vLocal, vShape.zw, vShape.x, vShape.y) : sdRoundBox(vLocal, vShape.xy, vShape.zw);
+    float d;
+    if (vKind < 0.5) d = sdArc(vLocal, vShape.zw, vShape.x, vShape.y);
+    else if (vKind < 1.5) d = sdRoundBox(vLocal, vShape.xy, vShape.zw);
+    // 平头半环：中线半径 x、半宽 y；局部 +y 是半环朝向，y < 0 的一半裁掉（切线过圆心）。
+    else if (vKind < 2.5) d = max(abs(length(vLocal) - vShape.x) - vShape.y, -vLocal.y);
+    // 圆（半径 x）与以圆心为中心、半宽 y、半高 z 的矩形的交。
+    else d = max(length(vLocal) - vShape.x, sdBox(vLocal, vShape.yz));
     float w = max(fwidth(d), 1e-4);
     float cover = clamp(0.5 - d / w, 0.0, 1.0);
+#ifdef CLIP
+    float dc = length(vWorld - uClip.xy) - uClip.z;
+    cover *= clamp(0.5 - dc / max(fwidth(dc), 1e-4), 0.0, 1.0);
+#endif
     finalColor = clamp(vColor, 0.0, 1.0) * cover;
 }
 `
@@ -70,10 +96,136 @@ void main(void)
 let sharedShader: Shader | null = null
 const STRIDE_BYTES = SMOOTH_SHAPE_VERTEX_FLOATS * 4
 
+/** 带圆形裁剪的程序变体：源码头加 `#define CLIP`（顶点着色器多输出世界坐标，片元着色器多乘一个到裁剪圆边的覆盖率）。 */
+const withClip = (source: string): string => source.replace('#version 300 es', '#version 300 es\n#define CLIP')
+
 /** 所有抗锯齿图元共用一个着色器（没有自己的资源；网格管线每次绘制前填它的全局 / 局部 uniform 组）。第一次渲染前才建：`GlProgram.from` 要探测浏览器上下文。 */
 function smoothShapeShader(): Shader {
   sharedShader ??= new Shader({ glProgram: GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' }), resources: {} })
   return sharedShader
+}
+
+/** 带圆形裁剪的着色器：程序共用，裁剪圆的 uniform 组是各个图元共享的那一个（`WorldCircleClip.uniforms`）。 */
+function clippedShapeShader(clip: WorldCircleClip): Shader {
+  return new Shader({ glProgram: GlProgram.from({ vertex: withClip(VERTEX), fragment: withClip(SMOOTH_SHAPE_FRAGMENT), name: 'smooth-shapes-clip' }), resources: { clipUniforms: clip.uniforms } })
+}
+
+const ORIGIN = new Point(0, 0)
+
+/**
+ * 185：世界空间里的一个裁剪圆——圆心在 `frame` 局部坐标的原点、半径 `radius`（`frame` 局部单位），随 `frame` 的全局变换走。
+ * 顶替 Pixi 的模板遮罩：模板只有「在 / 不在」，边没有抗锯齿；官方的 `CircularContainer` 遮罩着色器按到圆边的距离抹边（`sh_Masking.h`）。
+ * 带这个裁剪的图元（`SmoothShapes` 的 `clip`、`ClippedSprite`）在着色器里算到圆边的距离，覆盖率乘上去。裁剪圆在渲染时按 `frame` 的当前全局变换更新。
+ */
+export class WorldCircleClip {
+  /** 着色器的 `uClip`：世界坐标的圆心 x、y 与半径。 */
+  readonly uniforms = new UniformGroup({ uClip: { value: new Float32Array(3), type: 'vec3<f32>' } })
+  private readonly centre = new Point()
+  private readonly edge = new Point()
+  private readonly edgeLocal: Point
+  private readonly frame: Container
+
+  constructor(frame: Container, radius: number) {
+    this.frame = frame
+    this.edgeLocal = new Point(radius, 0)
+  }
+
+  /** 按 `frame` 当前的全局变换更新世界圆，返回 [圆心 x、圆心 y、半径]。 */
+  refresh(): Float32Array {
+    const out = this.uniforms.uniforms.uClip as Float32Array
+    this.frame.toGlobal(ORIGIN, this.centre)
+    this.frame.toGlobal(this.edgeLocal, this.edge)
+    out[0] = this.centre.x
+    out[1] = this.centre.y
+    out[2] = Math.hypot(this.edge.x - this.centre.x, this.edge.y - this.centre.y)
+    return out
+  }
+}
+
+const SPRITE_VERTEX = `#version 300 es
+precision highp float;
+in vec2 aPosition;
+in vec2 aUV;
+
+out vec2 vUV;
+out vec2 vWorld;
+out vec4 vColor;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform vec4 uWorldColorAlpha;
+uniform mat3 uTransformMatrix;
+uniform vec4 uColor;
+
+void main(void)
+{
+    mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
+    gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
+    vWorld = (uWorldTransformMatrix * uTransformMatrix * vec3(aPosition, 1.0)).xy;
+    vUV = aUV;
+    vColor = uColor * uWorldColorAlpha;
+}
+`
+
+/** 贴图精灵的片元：贴图色乘染色，再乘到裁剪圆边的覆盖率（预乘 alpha，与 Pixi 精灵的输出一致）。 */
+export const CLIPPED_SPRITE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec2 vWorld;
+in vec4 vColor;
+out vec4 finalColor;
+
+uniform sampler2D uTexture;
+uniform vec3 uClip;
+
+void main(void)
+{
+    float dc = length(vWorld - uClip.xy) - uClip.z;
+    float cover = clamp(0.5 - dc / max(fwidth(dc), 1e-4), 0.0, 1.0);
+    finalColor = texture(uTexture, vUV) * vColor * cover;
+}
+`
+
+let unitQuad: Geometry | null = null
+function unitQuadGeometry(): Geometry {
+  unitQuad ??= new Geometry({
+    attributes: {
+      aPosition: { buffer: new Float32Array([-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5]), format: 'float32x2' },
+      aUV: { buffer: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), format: 'float32x2' },
+    },
+    indexBuffer: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    topology: 'triangle-list',
+  })
+  return unitQuad
+}
+
+/**
+ * 185：被圆形裁剪（`WorldCircleClip`）按到圆边的距离抹边的贴图精灵。居中（锚点 0.5）、边长由 `setSize` 给；`tint` / `alpha` / 位置 / 旋转照常。
+ * 用在 Argon 转盘盘面里的填充圆与刻度（官方是 `CircularContainer` 里的子节点，遮罩着色器抹边）。
+ */
+export class ClippedSprite extends Mesh<Geometry, Shader> {
+  private readonly clip: WorldCircleClip
+  private readonly skinTexture: Texture
+
+  constructor(texture: Texture, clip: WorldCircleClip) {
+    super({ geometry: unitQuadGeometry() })
+    this.clip = clip
+    this.skinTexture = texture
+    this.onRender = () => {
+      if (!this.shader) {
+        this.shader = new Shader({
+          glProgram: GlProgram.from({ vertex: SPRITE_VERTEX, fragment: CLIPPED_SPRITE_FRAGMENT, name: 'clipped-sprite' }),
+          resources: { uTexture: this.skinTexture.source, uSampler: this.skinTexture.source.style, clipUniforms: this.clip.uniforms },
+        })
+      }
+      this.clip.refresh()
+    }
+  }
+
+  /** 显示尺寸（局部单位）。 */
+  setSize(width: number, height: number): void {
+    this.scale.set(width, height)
+  }
 }
 
 function shapeGeometry(vertexBuffer: Buffer, indexBuffer: Buffer): Geometry {
@@ -146,19 +298,23 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
   private indices = new Uint32Array(0)
   private dirty = false
   private readonly shapeBounds = new Bounds(0, 0, 0, 0)
+  private readonly clip: WorldCircleClip | null
 
-  constructor() {
+  /** `clip`：给了就按这个世界圆再裁一次（边带抗锯齿，见 `WorldCircleClip`）。 */
+  constructor(clip: WorldCircleClip | null = null) {
     const vertexBuffer = new Buffer({ data: new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: 'smooth-shapes-vertices' })
     const indexBuffer = new Buffer({ data: new Uint32Array(6), usage: BufferUsage.INDEX | BufferUsage.COPY_DST, label: 'smooth-shapes-indices' })
     const geometry = shapeGeometry(vertexBuffer, indexBuffer)
     // 着色器在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文；不渲染的 node 单测里不碰它）。
     super({ geometry })
+    this.clip = clip
     this.vertexBuffer = vertexBuffer
     this.indexBuffer = indexBuffer
     this.renderable = false
     // 画完一帧的所有图元之后、渲染之前才上传一次（同一帧里多次 clear / 画不重复上传）。
     this.onRender = () => {
-      if (!this.shader) this.shader = smoothShapeShader()
+      if (!this.shader) this.shader = this.clip ? clippedShapeShader(this.clip) : smoothShapeShader()
+      this.clip?.refresh()
       this.flush()
     }
   }
@@ -205,6 +361,18 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
 
   roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill, bottomRadius = radius): this {
     this.batch.roundRect(x, y, w, h, radius, fill, bottomRadius)
+    return this.touched()
+  }
+
+  /** 185：平头半环（`SmoothShapeBatch.halfRing`）。 */
+  halfRing(cx: number, cy: number, radius: number, width: number, centreAngle: number, fill: SmoothFill): this {
+    this.batch.halfRing(cx, cy, radius, width, centreAngle, fill)
+    return this.touched()
+  }
+
+  /** 185：圆与居中矩形的交（`SmoothShapeBatch.discRect`）。 */
+  discRect(cx: number, cy: number, radius: number, halfWidth: number, halfHeight: number, fill: SmoothFill): this {
+    this.batch.discRect(cx, cy, radius, halfWidth, halfHeight, fill)
     return this.touched()
   }
 
