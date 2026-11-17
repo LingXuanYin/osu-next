@@ -129,6 +129,7 @@ async function startSliderPlay(page: Page): Promise<{ box: StageBox; toClient: (
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 滑条体（`ArgonSliderBody`）
 // 拔线：副本里 `OsuPlayfieldRenderer.ts` 的 `updateSliderVisual` 内置分支把内层描边（`innerWidth`）那一笔删掉，或边框宽取 `2 * s.radius * k`（旧的整圈粗线）——剖面里「边框 / 内部」分层与外缘位置整条红。
+// （173 起滑条体按路径纹理着色，对应的拔线是 `argonSliderPathColourAt` 的边框占比或半径写错。）
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E1 滑条体：垂直于直滑条读剖面——< 44.14×Scale 是连击色 ÷ 5（不透明度 0.98），44.14–55.17×Scale 是连击色，> 55.17×Scale 没有滑条体', async ({ page }) => {
   const errors = collectPageErrors(page)
@@ -156,6 +157,9 @@ test('E1 滑条体：垂直于直滑条读剖面——< 44.14×Scale 是连击�
     const pathD = (d * k) / (SCALE * k) // = d / SCALE
     const nearBoundary = (target: number): boolean => Math.abs(pathD - target) * SCALE * k * DPR < 1.5
     if (nearBoundary(OUTER_GRADIENT_SIZE / 2 - GRADIENT_THICKNESS) || nearBoundary(OUTER_GRADIENT_SIZE / 2)) continue
+    // 173：外缘的抗锯齿带在半径以内（官方路径纹理最外 2% 的 alpha 渐变，`SmoothPath.cs:56-66`；纹理宽 2R 格、线性采样，
+    // 第 2 格中心才完全不透明，约 0.04 R）。这一带不判。
+    if (pathD > (OUTER_GRADIENT_SIZE / 2) * (1 - 0.04) && pathD < OUTER_GRADIENT_SIZE / 2) continue
     const p = shot.at(c.x, c.y + dy * k)
     if (pathD < OUTER_GRADIENT_SIZE / 2 - GRADIENT_THICKNESS) {
       expect(within(p, innerOfficial, 2), `距中线 ${pathD.toFixed(1)}（< 44.14）：${p} 应 ≈ ${innerOfficial.map((v) => v.toFixed(1))}（连击色 ÷ 5 与背景以 0.98 混合）`).toBe(true)

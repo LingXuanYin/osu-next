@@ -174,7 +174,8 @@ async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<vo
   const ratio = partial / ring
   info.annotations.push({ type: '173-edge', description: `dpr=${dpr} r=${r.toFixed(2)}px ring=${ring} partial=${partial} inside=${inside} ratio=${ratio.toFixed(3)} bg=${bg.map((v) => v.toFixed(0))} combo=${combo}` })
   expect(inside, '环带里有被边框盖满的像素（圆头确实画在这里）').toBeGreaterThan(ring * 0.2)
-  expect(ratio, `圆头边缘的部分覆盖像素占环带 ${(ratio * 100).toFixed(1)}%（硬台阶时近 0）`).toBeGreaterThanOrEqual(0.12)
+  // 先红（只关 MSAA、滑条体仍是 Graphics 描边）远端读到 0 / 722；官方路径纹理本机 11.5%、远端 14.1%；改前 MSAA 远端 8.3–13.3%。门槛取 5%。
+  expect(ratio, `圆头边缘的部分覆盖像素占环带 ${(ratio * 100).toFixed(1)}%（硬台阶时近 0）`).toBeGreaterThanOrEqual(0.05)
 
   // 转盘（只截图）。
   await seekToTrackTime(page, SPINNER.sampleMs)
