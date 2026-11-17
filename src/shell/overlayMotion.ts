@@ -63,8 +63,8 @@ export function buildTrack(current: string, segments: readonly MotionSegment[]):
   }
 }
 
-/** `top` 只给固定定位的浮层跟着工具栏让位用（官方 `overlayOffsetContainer` 的顶部内边距跟着工具栏位置走，`OsuGame.cs:1720-1723`），它走主线程布局。 */
-export type MotionProp = 'opacity' | 'translate' | 'scale' | 'rotate' | 'width' | 'height' | 'top'
+/** `width` / `height` 走主线程布局，只给音量条这类很小的元素用。（`top` 曾给固定定位的浮层跟着工具栏让位用：它让每帧布局算两遍，170 起由 `toolbarFollow.ts` 跟着每帧写。） */
+export type MotionProp = 'opacity' | 'translate' | 'scale' | 'rotate' | 'width' | 'height'
 
 const running = new WeakMap<Element, Map<MotionProp, Animation>>()
 

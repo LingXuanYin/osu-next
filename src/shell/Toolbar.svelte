@@ -4,7 +4,7 @@
   //
   // **118（A-03 / A-15 / A-17）照官方改的几处**：
   //   · 显隐是动画，不是挂卸（A-03）：PopIn = `MoveToY(0, 500, OutQuint)` + `FadeIn(125, OutQuint)`，PopOut = `MoveToY(-H, 500, OutQuint)` + `FadeOut(500, InQuint)`（`Toolbar.cs:287-299`）。
-  //     收起动画走完才从 DOM 撤掉（存量 spec 的 `toHaveCount(0)` 读的是这个终态）；收起期间整条 `inert`，不再接收输入。何时显隐由 `App.svelte` 决定（`toolbarVisibility.ts`）。
+  //     169：常驻挂载，收起 = 隐藏态（`visibility: hidden` + `inert`），不再从 DOM 撤掉（见下面「显隐」）；收起期间不接收输入。何时显隐由 `App.svelte` 决定（`toolbarVisibility.ts`）。
   //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），右「音乐、时钟、通知」（`:156-180`；新闻 / 排行等在线按钮与用户按钮本仓没有，模式选择器见下）。
   //   · 每个按钮（`ToolbarButton.cs`）：悬停层 `FadeIn(300, OutQuint)` / `FadeOut(200, Out)`（`:181-193`）；点击闪光 `FadeIn(50).Then().FadeOutFromOne(800, OutQuint)`（`:174-179`）；
   //     按下没有形变（`:172` `OnMouseDown => false`）；悬停说明挂在按钮下方 (5, 5) 处，主标题 22 粗体 + 说明 + 热键框（`:124-170`），
@@ -114,8 +114,12 @@
     }
   })
 
-  // ---- 显隐（A-03）----------------------------------------------------------------------------------------------
-  let present = $state(false)
+  // ---- 显隐（A-03 / 169）----------------------------------------------------------------------------------------------
+  // 169：工具栏常驻挂载，只在「收起 / 出现」两个状态之间切（官方 `Toolbar` 在 `OsuGame` 加载时就一直在，`Show()` / `Hide()` 走 `PopIn` / `PopOut`，不存在「第一次挂载」）。
+  // 此前每次出现都是新挂一整棵子树，要在出现那一帧里同步算样式（11–32 ms，163 的读数）；现在子树的样式与布局在空闲时（挂载那一刻）就算好了，
+  // 出现那一帧只写 `visibility` 与起两条位移 / 透明度动画。
+  // 收起态 = 滑出视口 + 透明 + `visibility: hidden`（不可见，不可聚焦，不吃指针）+ `inert`（再加一道：焦点、指针、辅助技术都进不去）；
+  // `visibility` 在收起动画走完之后才写上，出现的那一刻先写掉，所以滑动期间能看见。
   let toolbarEl: HTMLDivElement | null = $state(null)
   let gradientEl: HTMLDivElement | null = $state(null)
   /** 最后一次要的是「出现」还是「收起」，避免同一个方向重复起动画。 */
@@ -125,22 +129,16 @@
     const h = hidden
     const el = toolbarEl
     untrack(() => {
-      if (!h && !present) {
-        present = true // 先挂上，绑定到元素后这个 effect 再跑一次，起 PopIn
-        return
-      }
       if (!el) return
       if (!h && !poseShown) {
         poseShown = true
+        el.style.visibility = 'visible'
         void tweenTo(el, 'translate', '0 0', 500, outQuint)
         void tweenTo(el, 'opacity', '1', 125, outQuint)
       } else if (h && poseShown) {
         poseShown = false
         void Promise.all([tweenTo(el, 'translate', '0 -100%', 500, outQuint), tweenTo(el, 'opacity', '0', 500, inQuint)]).then((done) => {
-          if (done.every(Boolean) && hidden) {
-            present = false
-            toolbarEl = null
-          }
+          if (done.every(Boolean) && hidden) el.style.visibility = 'hidden'
         })
       }
     })
@@ -430,119 +428,117 @@
   </span>
 {/snippet}
 
-{#if present}
-  <!-- 起始姿态写在内联样式里（收起态），挂上后由 PopIn 从这里走到位。 -->
-  <div
-    class="toolbar"
-    data-testid="toolbar"
-    data-shown={!hidden}
-    bind:this={toolbarEl}
-    inert={hidden}
-    style="translate: 0 -100%; opacity: 0"
-    use:hoverGradient
-  >
-    <div class="toolbar-gradient" bind:this={gradientEl} aria-hidden="true"></div>
-    <div class="toolbar-inner">
-      <!-- 44（H 表工具栏行）：官方 `ToolbarButton : OsuClickableContainer` 默认挂 `HoverClickSounds`（`OsuClickableContainer.cs:31,59`）。 -->
-      <div class="toolbar-group" data-testid="toolbar-left">
-        <div class="toolbar-item">
-          <button
-            type="button"
-            class="toolbar-btn"
-            onclick={(e) => {
-              flash(e.currentTarget)
-              onSettings()
-            }}
-            onpointerenter={hoverIn}
-            onpointerleave={hoverOut}
-            aria-expanded={settingsOpen}
-            aria-describedby="toolbar-tooltip-settings"
-            data-testid="toolbar-settings"
-            use:hoverClickSounds={{ tag: 'toolbar-settings' }}
-            >{@render layers(true, settingsOpen)}<span class="btn-label">{t(ShellStrings.toolbarSettings)}</span></button
-          >
-          {@render tooltip('toolbar-tooltip-settings', t(ShellStrings.toolbarSettingsTooltip), t(ShellStrings.toolbarSettingsTooltipSub), settingsKeys, false)}
-        </div>
-        <div class="toolbar-item">
-          <button
-            type="button"
-            class="toolbar-btn"
-            onclick={(e) => {
-              flash(e.currentTarget)
-              onHome()
-            }}
-            onpointerenter={hoverIn}
-            onpointerleave={hoverOut}
-            aria-describedby="toolbar-tooltip-home"
-            data-testid="toolbar-home"
-            use:hoverClickSounds={{ tag: 'toolbar-home' }}
-            >{@render layers(false, false)}<span class="btn-label">{t(ShellStrings.toolbarHome)}</span></button
-          >
-          {@render tooltip('toolbar-tooltip-home', t(ShellStrings.toolbarHomeTooltip), t(ShellStrings.toolbarHomeTooltipSub), homeKeys, false)}
-        </div>
+<!-- 起始姿态写在内联样式里（收起态：滑出、透明、不可见），出现时由 PopIn 从这里走到位。 -->
+<div
+  class="toolbar"
+  data-testid="toolbar"
+  data-shown={!hidden}
+  bind:this={toolbarEl}
+  inert={hidden}
+  style="translate: 0 -100%; opacity: 0; visibility: hidden"
+  use:hoverGradient
+>
+  <div class="toolbar-gradient" bind:this={gradientEl} aria-hidden="true"></div>
+  <div class="toolbar-inner">
+    <!-- 44（H 表工具栏行）：官方 `ToolbarButton : OsuClickableContainer` 默认挂 `HoverClickSounds`（`OsuClickableContainer.cs:31,59`）。 -->
+    <div class="toolbar-group" data-testid="toolbar-left">
+      <div class="toolbar-item">
+        <button
+          type="button"
+          class="toolbar-btn"
+          onclick={(e) => {
+            flash(e.currentTarget)
+            onSettings()
+          }}
+          onpointerenter={hoverIn}
+          onpointerleave={hoverOut}
+          aria-expanded={settingsOpen}
+          aria-describedby="toolbar-tooltip-settings"
+          data-testid="toolbar-settings"
+          use:hoverClickSounds={{ tag: 'toolbar-settings' }}
+          >{@render layers(true, settingsOpen)}<span class="btn-label">{t(ShellStrings.toolbarSettings)}</span></button
+        >
+        {@render tooltip('toolbar-tooltip-settings', t(ShellStrings.toolbarSettingsTooltip), t(ShellStrings.toolbarSettingsTooltipSub), settingsKeys, false)}
+      </div>
+      <div class="toolbar-item">
+        <button
+          type="button"
+          class="toolbar-btn"
+          onclick={(e) => {
+            flash(e.currentTarget)
+            onHome()
+          }}
+          onpointerenter={hoverIn}
+          onpointerleave={hoverOut}
+          aria-describedby="toolbar-tooltip-home"
+          data-testid="toolbar-home"
+          use:hoverClickSounds={{ tag: 'toolbar-home' }}
+          >{@render layers(false, false)}<span class="btn-label">{t(ShellStrings.toolbarHome)}</span></button
+        >
+        {@render tooltip('toolbar-tooltip-home', t(ShellStrings.toolbarHomeTooltip), t(ShellStrings.toolbarHomeTooltipSub), homeKeys, false)}
+      </div>
+    </div>
+
+    <div class="toolbar-spacer"></div>
+
+    <div class="toolbar-group" data-testid="toolbar-right">
+      <div class="toolbar-item">
+        <button
+          type="button"
+          class="toolbar-btn jukebox-btn"
+          bind:this={jukeboxButtonEl}
+          onclick={(e) => {
+            flash(e.currentTarget)
+            toggleJukebox()
+          }}
+          onwheel={handleMusicButtonWheel}
+          onpointerenter={hoverIn}
+          onpointerleave={hoverOut}
+          aria-expanded={jukeboxOpen}
+          aria-haspopup="true"
+          aria-describedby="toolbar-tooltip-jukebox"
+          data-testid="toolbar-jukebox-toggle"
+          use:hoverClickSounds={{ tag: 'toolbar-jukebox' }}
+          >{@render layers(true, jukeboxOpen)}<span class="btn-label">{t(ShellStrings.toolbarJukebox)}</span><span
+            class="volume-display"
+            bind:this={volumeDisplayEl}
+            data-testid="toolbar-volume-bar"
+            aria-hidden="true"><span class="volume-fill" use:volumeFill={masterVolume}></span></span
+          ></button
+        >
+        {@render tooltip('toolbar-tooltip-jukebox', t(ShellStrings.toolbarJukeboxTooltip), t(ShellStrings.toolbarJukeboxTooltipSub), jukeboxKeys, true)}
       </div>
 
-      <div class="toolbar-spacer"></div>
+      <ToolbarClock />
 
-      <div class="toolbar-group" data-testid="toolbar-right">
-        <div class="toolbar-item">
-          <button
-            type="button"
-            class="toolbar-btn jukebox-btn"
-            bind:this={jukeboxButtonEl}
-            onclick={(e) => {
-              flash(e.currentTarget)
-              toggleJukebox()
-            }}
-            onwheel={handleMusicButtonWheel}
-            onpointerenter={hoverIn}
-            onpointerleave={hoverOut}
-            aria-expanded={jukeboxOpen}
-            aria-haspopup="true"
-            aria-describedby="toolbar-tooltip-jukebox"
-            data-testid="toolbar-jukebox-toggle"
-            use:hoverClickSounds={{ tag: 'toolbar-jukebox' }}
-            >{@render layers(true, jukeboxOpen)}<span class="btn-label">{t(ShellStrings.toolbarJukebox)}</span><span
-              class="volume-display"
-              bind:this={volumeDisplayEl}
-              data-testid="toolbar-volume-bar"
-              aria-hidden="true"><span class="volume-fill" use:volumeFill={masterVolume}></span></span
-            ></button
-          >
-          {@render tooltip('toolbar-tooltip-jukebox', t(ShellStrings.toolbarJukeboxTooltip), t(ShellStrings.toolbarJukeboxTooltipSub), jukeboxKeys, true)}
-        </div>
-
-        <ToolbarClock />
-
-        <div class="toolbar-item">
-          <button
-            type="button"
-            class="toolbar-btn notification-indicator"
-            aria-expanded={trayVisible}
-            aria-label={t(ShellStrings.toolbarNotifications)}
-            aria-describedby="toolbar-tooltip-notifications"
-            onclick={(e) => {
-              flash(e.currentTarget)
-              onNotifications(e.currentTarget)
-            }}
-            onpointerenter={hoverIn}
-            onpointerleave={hoverOut}
-            data-testid="toolbar-notifications"
-            use:hoverClickSounds={{ tag: 'toolbar-notifications' }}
-          >
-            {@render layers(false, false)}<span class="btn-label">{t(ShellStrings.toolbarNotifications)}</span>
-            {#if pending > 0}
-              <span class="badge" data-testid="toolbar-notification-badge">{pending}</span>
-            {/if}
-          </button>
-          {@render tooltip('toolbar-tooltip-notifications', t(ShellStrings.toolbarNotificationsTooltip), t(ShellStrings.toolbarNotificationsTooltipSub), notificationKeys, true)}
-        </div>
+      <div class="toolbar-item">
+        <button
+          type="button"
+          class="toolbar-btn notification-indicator"
+          aria-expanded={trayVisible}
+          aria-label={t(ShellStrings.toolbarNotifications)}
+          aria-describedby="toolbar-tooltip-notifications"
+          onclick={(e) => {
+            flash(e.currentTarget)
+            onNotifications(e.currentTarget)
+          }}
+          onpointerenter={hoverIn}
+          onpointerleave={hoverOut}
+          data-testid="toolbar-notifications"
+          use:hoverClickSounds={{ tag: 'toolbar-notifications' }}
+        >
+          {@render layers(false, false)}<span class="btn-label">{t(ShellStrings.toolbarNotifications)}</span>
+          {#if pending > 0}
+            <span class="badge" data-testid="toolbar-notification-badge">{pending}</span>
+          {/if}
+        </button>
+        {@render tooltip('toolbar-tooltip-notifications', t(ShellStrings.toolbarNotificationsTooltip), t(ShellStrings.toolbarNotificationsTooltipSub), notificationKeys, true)}
       </div>
     </div>
   </div>
-{/if}
+</div>
 
-<JukeboxPopover open={jukeboxOpen} toolbarHidden={hidden} onClose={closeJukebox} bind:element={popoverEl} />
+<JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 
 <style>
   .toolbar {

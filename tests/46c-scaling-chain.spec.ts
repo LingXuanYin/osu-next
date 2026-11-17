@@ -18,6 +18,7 @@ import { buildOsz as buildResultsOsz, playSliderRound } from './helpers/results4
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { expectToolbarHidden } from './helpers/toolbarHidden'
 import {
   DEFAULT_FIXTURE,
   advanceLoaderClock,
@@ -274,7 +275,7 @@ test('游玩中（工具栏隐藏，单位 s1）：跳过按钮 100·s1 高、�
   await page.setViewportSize(REFERENCE)
   await startSkipGameplay(page, { name: 'A', setId: 1_646_301, firstObjectMs: 9000 })
   await expect(page.getByTestId('skip-overlay')).toHaveCount(1)
-  await expect(page.getByTestId('toolbar'), '游玩中工具栏隐藏').toHaveCount(0)
+  await expectToolbarHidden(page, '游玩中工具栏隐藏')
   // 暂停：音轨停住，跳过按钮留在前奏里，两者可以在同一组视口里量。
   await page.keyboard.press('Escape')
   const menu = page.getByTestId('pause-menu')
@@ -492,7 +493,7 @@ test('过渡屏：从选歌页进来工具栏显示，左列宽 320·u、内边�
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await page.getByTestId('pause-restart').click()
   await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
-  await expect(page.getByTestId('toolbar'), '重开回到过渡屏：工具栏隐藏').toHaveCount(0)
+  await expectToolbarHidden(page, '重开回到过渡屏：工具栏隐藏')
   for (const vp of [REFERENCE, { width: 1920, height: 1080 }]) {
     const at = `过渡屏（重开）${label(vp)}`
     const { s1, u } = await setViewport(page, vp)
