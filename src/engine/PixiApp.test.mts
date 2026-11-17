@@ -1,0 +1,194 @@
+/**
+ * 141：游玩用的 Pixi 应用跨局复用（官方渲染器进程内只有一个，着色器启动时编一次，`osu.Game/Screens/Loader.cs:117-144`）。
+ * 接缝是 `createPixiAppPool` 的 acquire / 归还；创建 Application、上下文丢失探针、DPR 都注入，Node 里不碰 WebGL。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { RendererType, type Application } from 'pixi.js'
+import { createPixiAppPool, type PixiAppPoolDeps } from './PixiApp.ts'
+
+class FakeContainer {
+  readonly children: FakeCanvas[] = []
+  appendChild(c: FakeCanvas): void {
+    c.remove()
+    this.children.push(c)
+    c.parent = this
+  }
+}
+
+class FakeCanvas {
+  parent: FakeContainer | null = null
+  remove(): void {
+    if (!this.parent) return
+    this.parent.children.splice(this.parent.children.indexOf(this), 1)
+    this.parent = null
+  }
+}
+
+interface FakeApp {
+  canvas: FakeCanvas
+  destroyed: boolean
+  renders: number
+  resizes: Array<[number, number, number | undefined]>
+  stageChildren: unknown[]
+}
+
+function harness(): {
+  deps: Partial<PixiAppPoolDeps>
+  created: FakeApp[]
+  lost: Set<FakeApp>
+  warmCalls: FakeApp[]
+  dpr: { value: number }
+  container: () => HTMLElement & FakeContainer
+} {
+  const created: FakeApp[] = []
+  const lost = new Set<FakeApp>()
+  const warmCalls: FakeApp[] = []
+  const dpr = { value: 1 }
+  const toApp = (f: FakeApp): Application => {
+    const app = {
+      canvas: f.canvas,
+      ticker: { stop() {} },
+      stage: {
+        get children() {
+          return f.stageChildren
+        },
+        removeChildren() {
+          return f.stageChildren.splice(0)
+        },
+      },
+      renderer: {
+        type: RendererType.WEBGL,
+        background: { color: 0, alpha: 1 },
+        get resolution() {
+          return f.resizes.at(-1)?.[2] ?? 1
+        },
+        resize(w: number, h: number, r?: number) {
+          f.resizes.push([w, h, r])
+        },
+        render() {
+          f.renders++
+        },
+      },
+      destroy() {
+        f.destroyed = true
+        f.canvas.remove()
+      },
+      __fake: f,
+    }
+    return app as unknown as Application
+  }
+  const fakeOf = (app: Application): FakeApp => (app as unknown as { __fake: FakeApp }).__fake
+  const deps: Partial<PixiAppPoolDeps> = {
+    async createApplication(init) {
+      const f: FakeApp = { canvas: new FakeCanvas(), destroyed: false, renders: 0, resizes: [[init.width ?? 0, init.height ?? 0, init.resolution]], stageChildren: [] }
+      created.push(f)
+      return toApp(f)
+    },
+    warm(app) {
+      warmCalls.push(fakeOf(app))
+      return Promise.resolve()
+    },
+    isContextLost: (app) => lost.has(fakeOf(app)),
+    devicePixelRatio: () => dpr.value,
+    purgeTextures() {},
+  }
+  return { deps, created, lost, warmCalls, dpr, container: () => new FakeContainer() as unknown as HTMLElement & FakeContainer }
+}
+
+const SIZE = { width: 800, height: 600 }
+
+test('① 连续 acquire → 归还 → acquire：只创建一次、拿到同一个应用，预热只做一次', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const first = await pool.acquire(h.container(), SIZE)
+  first.dispose()
+  const second = await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 1, '第二局不应再创建 Application')
+  assert.equal(second.app, first.app, '两局拿到同一个应用')
+  assert.equal(h.warmCalls.length, 1, '着色器预热只在新建时跑')
+  await second.warmed
+  assert.equal(h.created[0]!.destroyed, false)
+})
+
+test('② 归还后 container 里没有 canvas、舞台被清空；下一局的 container 里有且只有这块 canvas', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const c1 = h.container()
+  const first = await pool.acquire(c1, SIZE)
+  assert.equal(c1.children.length, 1)
+  h.created[0]!.stageChildren.push({}, {})
+  first.dispose()
+  assert.equal(c1.children.length, 0, '归还时 canvas 移出 DOM')
+  assert.equal(h.created[0]!.stageChildren.length, 0, '归还时舞台的子节点被摘掉（不销毁）')
+  const c2 = h.container()
+  await pool.acquire(c2, SIZE)
+  assert.equal(c2.children.length, 1)
+  assert.equal(c2.children[0], h.created[0]!.canvas)
+})
+
+test('③ 槽里的应用上下文丢了：下一次 acquire 销毁旧的、新建一个', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const first = await pool.acquire(h.container(), SIZE)
+  first.dispose()
+  h.lost.add(h.created[0]!)
+  const second = await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 2, '上下文丢失后重建')
+  assert.equal(h.created[0]!.destroyed, true, '旧应用被销毁')
+  assert.notEqual(second.app, first.app)
+  assert.equal(h.warmCalls.length, 2, '新上下文重新预热')
+})
+
+test('④ 复用时按新尺寸 resize，resolution 取当前 devicePixelRatio', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  h.dpr.value = 1
+  const first = await pool.acquire(h.container(), SIZE)
+  first.dispose()
+  h.dpr.value = 2
+  await pool.acquire(h.container(), { width: 1024, height: 768 })
+  assert.deepEqual(h.created[0]!.resizes.at(-1), [1024, 768, 2])
+})
+
+test('归还过的句柄不再碰共享应用：旧句柄的 render / resize / 再次归还都是空操作', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const first = await pool.acquire(h.container(), SIZE)
+  first.dispose()
+  const c2 = h.container()
+  await pool.acquire(c2, SIZE)
+  const renders = h.created[0]!.renders
+  const resizes = h.created[0]!.resizes.length
+  first.render()
+  first.resize(10, 10)
+  first.dispose()
+  assert.equal(h.created[0]!.renders, renders)
+  assert.equal(h.created[0]!.resizes.length, resizes)
+  assert.equal(c2.children.length, 1, '旧句柄重复归还不把新一局的 canvas 摘掉')
+})
+
+test('上一局还没归还就再 acquire：另建一个不入池的应用，归还时销毁；池里的那个不受影响', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const held = await pool.acquire(h.container(), SIZE)
+  const extra = await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 2)
+  assert.notEqual(extra.app, held.app)
+  extra.dispose()
+  assert.equal(h.created[1]!.destroyed, true, '不入池的应用归还即销毁')
+  held.dispose()
+  const again = await pool.acquire(h.container(), SIZE)
+  assert.equal(again.app, held.app)
+  assert.equal(h.created.length, 2)
+})
+
+test('reset 销毁池里的应用，下一次 acquire 新建', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  ;(await pool.acquire(h.container(), SIZE)).dispose()
+  pool.reset()
+  assert.equal(h.created[0]!.destroyed, true)
+  await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 2)
+})
