@@ -52,6 +52,15 @@ async function watchStage(page: Page): Promise<void> {
       for (const r of records) w.__s190.names.push(r.attributeName ?? '')
       if (stage.inert || stage.hasAttribute('inert')) w.__s190.inertSeen = true
     }).observe(stage, { attributes: true })
+    // 抽屉自己（约 1100 个元素）的 inert 同理：切一次整树样式重算。抽屉没挂过时（首次运行向导的用例）不观察。
+    const drawer = document.querySelector<HTMLElement>('.settings-overlay')
+    if (drawer) {
+      new MutationObserver((records) => {
+        for (const r of records) w.__s190.names.push('drawer:' + (r.attributeName ?? ''))
+        if (drawer.inert || drawer.hasAttribute('inert')) w.__s190.inertSeen = true
+      }).observe(drawer, { attributes: true })
+      if (drawer.inert) w.__s190.inertSeen = true
+    }
   }, STAGE)
 }
 
@@ -147,11 +156,30 @@ async function expectNeverInert(page: Page, label: string): Promise<void> {
   const { names, inertSeen } = await page.evaluate(() => (window as unknown as { __s190: { names: string[]; inertSeen: boolean } }).__s190)
   test.info().annotations.push({ type: `190-stage-attrs-${label}`, description: JSON.stringify({ names: [...new Set(names)], inertSeen }) })
   expect.soft(inertSeen, `${label}：开关期间舞台根节点从没有 inert（inert 变化让整棵舞台子树重算样式）`).toBe(false)
-  expect.soft(names.filter((n) => n === 'inert'), `${label}：舞台根节点的 inert 属性没有被改写过`).toEqual([])
+  expect.soft(names.filter((n) => n === 'inert' || n === 'drawer:inert'), `${label}：舞台根节点与抽屉的 inert 属性没有被改写过`).toEqual([])
 }
 
 async function stageElementCount(page: Page): Promise<number> {
   return page.evaluate((sel) => document.querySelector(sel)!.querySelectorAll('*').length + 1, STAGE)
+}
+
+/** 抽屉滑出的那 600 ms（还看得见）：读屏看不到、焦点不在里面、Tab 进不去、指针命中落在抽屉挡板上。 */
+async function expectDrawerLeavingIsolated(page: Page, label: string): Promise<void> {
+  const p = await page.evaluate(() => {
+    const d = document.querySelector<HTMLElement>('.settings-overlay')!
+    const r = d.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return { inert: d.inert, ariaHidden: d.getAttribute('aria-hidden'), focusInside: d.contains(document.activeElement), hit: hit?.getAttribute('data-testid') ?? null, visible: getComputedStyle(d).visibility }
+  })
+  expect.soft(p.inert, `${label} 滑出：抽屉不设 inert`).toBe(false)
+  expect.soft(p.ariaHidden, `${label} 滑出：读屏看不到抽屉`).toBe('true')
+  expect.soft(p.focusInside, `${label} 滑出：焦点不在抽屉里`).toBe(false)
+  if (p.visible === 'visible') expect.soft(p.hit, `${label} 滑出：抽屉中心的命中是挡板`).toBe('drawer-shield')
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    const inside = await page.evaluate(() => document.querySelector('.settings-overlay')!.contains(document.activeElement))
+    expect.soft(inside, `${label} 滑出：Tab 第 ${i + 1} 次之后焦点在抽屉里`).toBe(false)
+  }
 }
 
 /** 开合一次设置抽屉：读隔离状态与（trace 里的）样式重算。 */
@@ -171,6 +199,7 @@ async function settingsRound(page: Page, browser: Browser, label: string): Promi
 
   const closeEv = await traced(browser, page, `${label}-close`, async () => {
     await page.getByTestId('toolbar-settings').click()
+    await expectDrawerLeavingIsolated(page, label)
     await expect(page.getByTestId('settings-screen')).toBeHidden()
     await page.waitForTimeout(700)
   })
