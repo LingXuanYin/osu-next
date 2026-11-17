@@ -46,7 +46,9 @@
 //     第二版判据（到按钮首次变宽那一帧 logo 已走 10%）在变异（logo 也推迟 150 ms）下 3 次只红 1 次：停顿把按钮首次变宽的那一帧推得很晚，被推迟的 logo 到那时也走了 10% 以上。
 //     所以 logo「没被 150 ms 推迟」改成反推补间的起点：Easing.In 的进度 p = (已走时间 / 200)²，占位宽与缩放成正比，由采样的宽度反推「已走多久」，
 //     起点 = 采样时刻 − 200 × √p；再减去「点击之后第一帧」的时刻（点击任务里的停顿不算延迟）：没被推迟的 ≈ 0–2 帧，被推迟 150 ms 的 ≈ 150，界取 75 ms。
-//     第二版（起点 < 150 − g/2，不扣第一帧）在远端 10 次红 1 次（停顿 150 ms，起点 152.4）、变异 5/5 红；第三版把「第一帧」扣掉。
+//     第二版（起点 < 150 − g/2，不扣第一帧）在远端 10 次红 1 次（停顿 150 ms，起点 152.4）、变异 5/5 红；第三版把「第一帧」扣掉（界 75）；第三/四版在远端 10 次仍红 2 次（起点比第一帧晚 86.2 / 77.3 ms）：
+//     层的起点取的是它自己读取段里的 `performance.now()`（`SharedLogo.svelte` 的 `readFrameInput`），而「第一帧」取的是 rAF 帧时间戳，两者之间隔着第一帧里的样式重算与布局（点击后菜单整页换版式，远端 80 ms 量级）。
+//     第五版：「第一帧」改取探针在该帧读完几何之后的 `performance.now()`（`Sample.pn`），帧内的工作量两边抵掉；界取 0.6 × 150 = 90（被推迟的 ≈ 150，没被推迟的 ≈ 0）。
 //   - 仪器自检：`3g < 150` ms（帧间隔小于 50 ms）才在 150 ms 的窗口里采得到至少 3 帧；否则直接报「仪器分辨不了」，
 //     不给假绿。本机 `--gpu` 下 rAF 约 31 ms（RDP 会话 32 Hz，见 CLAUDE.md），16.7 ms 只是 SwiftShader 下的值。
 //     收起方向的自检与上界（`3g + 1 < 150 - g`）不动。
@@ -69,6 +71,8 @@ interface Rect {
 
 interface Sample {
   readonly t: number
+  /** 这一帧采样读完之后的 `performance.now()`（与帧时间戳同一条时间线）：帧里的工作（样式重算、布局）做完的时刻，94 用它当「第一帧」的参照。 */
+  readonly pn: number
   readonly play: Rect
   readonly settings: Rect
   readonly logo: Rect
@@ -106,14 +110,14 @@ async function startProbe(page: Page, action: 'click' | 'escape'): Promise<void>
       if (!el) throw new Error(`05d 探针：找不到 ${sel}`)
       return el
     }
-    const read = (): Omit<Sample, 't'> => ({
+    const read = (): Omit<Sample, 't' | 'pn'> => ({
       play: rect(must('[data-testid="menu-button-play"]')),
       settings: rect(must('[data-testid="menu-button-settings"]')),
       logo: rect(must('.menu-logo-wrap')),
       band: rect(must('.mm-band')),
       area: Number(getComputedStyle(must('.mm-area')).opacity),
     })
-    const same = (a: Omit<Sample, 't'>, b: Omit<Sample, 't'>): boolean =>
+    const same = (a: Omit<Sample, 't' | 'pn'>, b: Omit<Sample, 't' | 'pn'>): boolean =>
       a.play.w === b.play.w &&
       a.settings.w === b.settings.w &&
       a.logo.w === b.logo.w &&
@@ -131,7 +135,7 @@ async function startProbe(page: Page, action: 'click' | 'escape'): Promise<void>
       const now = read()
       stable = same(now, last) ? stable + 1 : 0
       last = now
-      probe.samples.push({ t, ...now })
+      probe.samples.push({ t, pn: performance.now(), ...now })
       if (!fired && stable >= 6) {
         // 同一次回调里先采样、再派发：这一帧的采样是动作之前的基线，动作之后的第一个采样在下一帧。
         fired = true
@@ -293,9 +297,9 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
   // 起点比的是「点击之后第一帧」而不是点击本身：点击的任务里有 0–500 ms 的停顿（上面的 `expand-stall`），层的 rAF 要等停顿之后的第一帧才发现状态键变了、补间才起步，
   // 没被推迟的 logo 起点 ≈ 那一帧（第二版用「起点 < 150 − g/2」在远端 1/10 红：停顿 150 ms，起点 152.4）；被推迟 150 ms 的 logo 起点 ≈ 那一帧 + 150（变异读数 176.7 / 187.7 / 202.0 / 185.2 / 180.4，第一帧 26–52 ms）。
   // 读到的宽度可能是上一帧层写下的（探针的 rAF 先于层的 rAF 时晚一帧），所以界取 150 的一半：没被推迟的最多 2 帧（本机 62 ms），被推迟的 ≈ 150。
-  const firstFrameElapsed = afterSamples[0]!.t - probe.dispatchT
+  const firstFrameElapsed = afterSamples[0]!.pn - probe.dispatchT
   const logoStartRel = logoStartMs - firstFrameElapsed
-  const logoStartBound = OFFICIAL_INITIAL_DELAY_MS / 2
+  const logoStartBound = OFFICIAL_INITIAL_DELAY_MS * 0.6
   note('expand-logo-start', { logoStartMs, firstFrameElapsed, logoStartRel, bound: logoStartBound, progress: pAt, sampleElapsed: progressedElapsed, logoN: logo!.n, playN: play!.n, playElapsed: play!.elapsed })
   expect(
     logoStartRel,
