@@ -4,10 +4,10 @@
 // 解析谱面、不重复难度换算，理由同 `mania.ts`/`taiko.ts` 头注释："直接读判定核心自己已经算好的值"
 // 从根上排除了任何 mods/CS 换算分叉的风险。
 //
-// **本文件目标是"打出全连"**：判定一侧的帧（按下 / 抬键 / 滑条采样 / 转盘）只求稳定判满分；物件之间的光标移动（起始帧 (256, 500)、等待点、Out / In 缓动、1000/60 × rate 步长）
-// 153 起照官方 `moveToHitObject`，见 `moveToHitObject`；按键的换手与重叠物件的删帧 / 改键 166 起照官方（`addClickFrames`）；转盘转速 67 起、起点 / 转向 / 坐标公式 / 步长 92 起照官方。circles 直接命中圆心；滑条按固定步长
-// （8ms）沿路径连续采样光标位置，跟随圈半径是命中圈半径的 2.4 倍（`OsuRuleset.ts` 的
-// `FOLLOW_AREA`），8ms 的采样间距在正常滑条速度下产生的路径位移远小于这个容差；转盘按固定角速度
+// **本文件目标是"打出全连"**：帧序列照官方 `OsuAutoGenerator` 逐帧生成，判定读它而不是反过来；物件之间的光标移动（起始帧 (256, 500)、等待点、Out / In 缓动、1000/60 × rate 步长）
+// 153 起照官方 `moveToHitObject`，见 `moveToHitObject`；按键的换手与重叠物件的删帧 / 改键 166 起照官方（`addClickFrames`）；转盘转速 67 起、起点 / 转向 / 坐标公式 / 步长 92 起照官方；滑条的跟随帧（1000/60 × rate 一帧）与抬键帧（结束 + 50 ms，转盘 + 51 ms）167 起照官方。
+// circles 直接命中圆心；滑条沿路径采样光标位置，跟随圈半径是命中圈半径的 2.4 倍（`OsuRuleset.ts` 的
+// `FOLLOW_AREA`），60 Hz 采样间距在正常滑条速度下产生的路径位移（含折返处插值抄近道）仍小于这个容差；转盘按固定角速度
 // 画圆（起点、转向、步长见 `spinnerBody`）：官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477rpm，`SPINNER_RADS_PER_MS`），高于官方 OD10 时的最高 bonus
 // 门槛（430rpm），所以稳定越过 `spinsRequired`。这是墙钟转速：帧角度先除以 mod 速率（官方同款，见 `spinnerBody`），
 // ruleset 计入时再乘回来，所以任何速率下计入的转速都是 0.05 rad/ms。
@@ -24,7 +24,6 @@ import type { OsuRuleset, OsuCircleState, OsuSliderState, OsuSpinnerState, OsuIn
 import type { OsuTrackedAction } from '../../modes/osu/cursorTrack.ts'
 import type { ReplayFrame } from '../types.ts'
 
-const SLIDER_SAMPLE_STEP_MS = 8
 /**
  * 转盘角速度（rad/ms），照官方 `OsuAutoGenerator.cs:344-347`（pinned-b11b274d）：
  *
@@ -111,10 +110,17 @@ function ballPositionAt(slider: OsuSliderState, timeMs: number): { x: number; y:
   return { x: slider.head.x + rel.x, y: slider.head.y + rel.y }
 }
 
-/** 滑条跟随用的采样帧（不含起点的按下帧，含 `endTime` 的末帧）。步长 8 ms 是判定一侧的取舍，不是官方的 60 Hz，见 `generateOsuAutoplayFrames` 头注释。 */
-function sliderSamples(slider: OsuSliderState): Pt[] {
+/**
+ * 滑条跟随用的采样帧（不含起点的按下帧，含 `endTime` 的末帧），官方 `addHitObjectClickFrames` 的 `case Slider`（`OsuAutoGenerator.cs:371-379`，pinned-b11b274d）：
+ * `for (j = GetFrameDelay(StartTime); j < Duration; j += GetFrameDelay(StartTime + j))`，帧时刻 `StartTime + j`（不取整），位置是进度 `j / Duration` 处的滑条位置；
+ * `GetFrameDelay(t)` = 1000/60 × 速率(t)（`OsuAutoGeneratorBase.cs:80-81`）。位置读 `ballPositionAt`（按时间折叠，与官方按进度折叠同一条曲线）。
+ */
+function sliderSamples(slider: OsuSliderState, rateAt: (trackTimeMs: number) => number): Pt[] {
   const samples: Pt[] = []
-  for (let t = slider.startTime + SLIDER_SAMPLE_STEP_MS; t < slider.endTime; t += SLIDER_SAMPLE_STEP_MS) {
+  const duration = slider.endTime - slider.startTime
+  const frameDelay = (time: number): number => (1000 / 60) * rateAt(time)
+  for (let j = frameDelay(slider.startTime); j < duration; j += frameDelay(slider.startTime + j)) {
+    const t = slider.startTime + j
     const pos = ballPositionAt(slider, t)
     samples.push({ time: t, x: pos.x, y: pos.y })
   }
@@ -198,8 +204,7 @@ function spinnerBody(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => 
   return { mids, end }
 }
 
-/** 官方 `AutoGenerator.KEY_UP_DELAY`（`AutoGenerator.cs:17`）：抬键帧比物件结束晚这么久。生成过程里用官方的时刻（移动帧的起点、重叠物件的删帧窗口都读它）；
- *  输出里那一下 `up` 只晚 1 ms（转盘 0 ms），见 `generateOsuAutoplayFrames` 头注释。 */
+/** 官方 `AutoGenerator.KEY_UP_DELAY`（`AutoGenerator.cs:17`）：抬键帧比物件结束晚这么久（转盘再晚 1 ms）。输入事件里的 `up` 就落在这一帧上；移动帧的起点、重叠物件的删帧窗口也读它。 */
 const KEY_UP_DELAY_MS = 50
 /** 官方 `getReactionTime`（`:283`）的基数：`ApplyModsToRate(t, 100)`。 */
 const REACTION_TIME_MS = 100
@@ -210,8 +215,8 @@ const START_POSITION = { x: 256, y: 500 }
 const MIN_FRAME_SEPARATION_FOR_ALTERNATING_MS = 266
 
 /**
- * 官方 `Replay.Frames` 里的一帧（`OsuReplayFrame`）：时刻、位置、按着的键。`keyUp` 对应官方的 `OsuKeyUpReplayFrame`（`:400-406`，物件结束后 `KEY_UP_DELAY` 的那一帧），
- * `up` 是它在输出里那一下松开的时刻与位置。只在生成过程里存在，最后由 `toInputEvents` 变成输入事件。
+ * 官方 `Replay.Frames` 里的一帧（`OsuReplayFrame`）：时刻、位置、按着的键。`keyUp` 对应官方的 `OsuKeyUpReplayFrame`（`:400-406`，物件结束后 `KEY_UP_DELAY` 的那一帧）。
+ * 只在生成过程里存在，最后由 `toInputEvents` 变成输入事件。
  */
 interface AutoFrame {
   time: number
@@ -219,7 +224,6 @@ interface AutoFrame {
   y: number
   actions: OsuTrackedAction[]
   keyUp: boolean
-  up?: Pt
 }
 
 /** 一次生成的状态：官方的 `Frames` 与 `buttonIndex`（`:67`，偶数左键、奇数右键）。 */
@@ -305,8 +309,6 @@ interface ClickObject {
   startPos: { x: number; y: number }
   /** 官方 `hEndTime (+ endDelay)`：抬键帧的时刻（物件结束 + `KEY_UP_DELAY`，转盘再 + 1）。 */
   keyUpTime: number
-  /** 输出里那一下 `up` 的时刻。 */
-  upTime: number
   endPos: { x: number; y: number }
   /** 物件自己的中间帧（滑条跟随、转盘转动），拿到这一次用的键；返回抬键帧的位置（不返回就是 `endPos`）。 */
   body?: (key: OsuTrackedAction) => { x: number; y: number }
@@ -345,22 +347,20 @@ function addClickFrames(gen: Generator, o: ClickObject): void {
 
   const end = o.body?.(key) ?? o.endPos
   if (frames[frames.length - 1]!.time <= o.keyUpTime) {
-    addFrame(frames, { time: o.keyUpTime, x: end.x, y: end.y, actions: [], keyUp: true, up: { time: o.upTime, x: end.x, y: end.y } })
+    addFrame(frames, { time: o.keyUpTime, x: end.x, y: end.y, actions: [], keyUp: true })
   }
 }
 
 /**
  * 把官方的帧列表（时刻、位置、按着的键）变成输入事件：按键集合比前一帧多了键就是 `down`（带键），少了键：全松开是合并的 `up`、还剩一个键按着是 `actionUp`，没变就是 `move`。
- * 抬键帧的 `up` 用输出时刻（见 `ClickObject.upTime`），它的位置被 `moveToHitObject` 挪过的话另出一个 `move`。
+ * 抬键帧就是那一下 `up`（官方只有这一帧，位置是 `moveToHitObject` 可能挪过的）。
  */
 function toInputEvents(frames: readonly AutoFrame[]): ReplayFrame[] {
   const out: ReplayFrame[] = []
   let held: OsuTrackedAction[] = []
   for (const f of frames) {
     if (f.keyUp) {
-      const u = f.up!
-      if (held.length > 0) out.push(up(u.x, u.y, u.time))
-      if (f.x !== u.x || f.y !== u.y) out.push(move(f.x, f.y, f.time))
+      out.push(held.length > 0 ? up(f.x, f.y, f.time) : move(f.x, f.y, f.time))
       held = []
       continue
     }
@@ -374,8 +374,7 @@ function toInputEvents(frames: readonly AutoFrame[]): ReplayFrame[] {
     if (lost.length === 0 && gained.length === 0) out.push(move(f.x, f.y, f.time))
     held = f.actions
   }
-  // 稳定排序：抬键的输出时刻早于它自己的帧时刻，其余帧本来就按时刻排好。
-  return out.sort((a, b) => a.timeMs - b.timeMs)
+  return out
 }
 
 /**
@@ -388,9 +387,9 @@ function toInputEvents(frames: readonly AutoFrame[]): ReplayFrame[] {
  * 官方每个物件结束后 `Frames[^1]` 是它的抬键帧（物件结束 + 50 ms，转盘再 + 1 ms），位置是物件的末位置——后一个物件的移动从那里起步。
  *
  * 166：生成过程里维护的就是官方的帧列表（每帧带按着的键），重叠物件上「删掉夹在中间的帧、改写按键」（`:321-338`）、按键交替（`:270-274`、`:290`、`:314-319`）都在这个列表上照官方做；
- * 最后才把列表变成输入事件（`toInputEvents`）。与官方列表仍有两处刻意的不同，都是判定一侧的取舍：
- *   - 滑条的跟随帧是 8 ms 一帧（官方 `GetFrameDelay`，60 Hz），判定对光标位置的滞后留足了余量；
- *   - 抬键帧在输出里的 `up` 只比物件结束晚 1 ms（转盘 0 ms），官方是 50 ms（转盘 51）。生成过程里（移动起点、删帧窗口、换手的间隔）用的是官方的抬键帧时刻。
+ * 最后才把列表变成输入事件（`toInputEvents`）。
+ *
+ * 167：滑条跟随帧每 `GetFrameDelay`（1000/60 × 速率）一帧、抬键帧在物件结束 + 50 ms（转盘 + 51 ms）也照官方，不再有刻意的差异：同样的物件与速率下，帧列表（时刻、位置、按着的键）与官方逐帧一致。
  */
 export function generateOsuAutoplayFrames(ruleset: OsuRuleset, rateAt: (trackTimeMs: number) => number = () => 1): ReplayFrame[] {
   type Entry =
@@ -427,17 +426,16 @@ export function generateOsuAutoplayFrames(ruleset: OsuRuleset, rateAt: (trackTim
     if (e.kind === 'circle') {
       const c = e.state
       moveToHitObject(gen, c.time, c.preemptMs, c, 'out')
-      addClickFrames(gen, { startTime: c.time, startPos: c, keyUpTime: c.time + KEY_UP_DELAY_MS, upTime: c.time + 1, endPos: c })
+      addClickFrames(gen, { startTime: c.time, startPos: c, keyUpTime: c.time + KEY_UP_DELAY_MS, endPos: c })
     } else if (e.kind === 'slider') {
       const s = e.state
       moveToHitObject(gen, s.startTime, s.preemptMs, s.head, 'out')
-      const samples = sliderSamples(s)
+      const samples = sliderSamples(s, rateAt)
       const tail = samples[samples.length - 1]!
       addClickFrames(gen, {
         startTime: s.startTime,
         startPos: s.head,
         keyUpTime: s.endTime + KEY_UP_DELAY_MS,
-        upTime: s.endTime + 1,
         endPos: tail,
         body: (key) => {
           for (const p of samples) addFrame(frames, { time: p.time, x: p.x, y: p.y, actions: [key], keyUp: false })
@@ -459,9 +457,6 @@ export function generateOsuAutoplayFrames(ruleset: OsuRuleset, rateAt: (trackTim
         startTime: sp.startTime,
         startPos: start,
         keyUpTime: sp.endTime + KEY_UP_DELAY_MS + 1,
-        // 最后一个采样点上松手：与最后那条 move 同刻，排序稳定所以仍排在它之后，
-        // 那一次 `advance()` 会先把 move 的采样扫进积分再判定转盘。
-        upTime: sp.endTime,
         endPos: end,
         body: (key) => {
           for (const p of mids) addFrame(frames, { time: p.time, x: p.x, y: p.y, actions: [key], keyUp: false })
