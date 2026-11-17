@@ -176,9 +176,9 @@ test('osu!：按键有早有晚的一局，重新模拟的终局与原局逐项�
   assert.ok(Math.abs(ur - 86.54) < 0.05, `UR 实得 ${ur}`)
 })
 
-/** autoplay 帧（每个圆圈一对 down / up）按圆圈整体平移：第 i 个圆圈的两帧都平移 `offsets[i]`。 */
+/** autoplay 帧里的按下 / 松开（每个圆圈一对）按圆圈整体平移：第 i 个圆圈的两帧都平移 `offsets[i]`；153 起 autoplay 还带物件之间的移动帧，不是这一局要平移的东西，先滤掉。 */
 function shiftedPairs(frames: readonly ReplayFrame[], offsets: readonly number[]): ReplayFrame[] {
-  return frames.map((f, i) => {
+  return frames.filter((f) => (f.action as { kind: string }).kind !== 'move').map((f, i) => {
     const t = f.timeMs + offsets[Math.floor(i / 2)]!
     return { timeMs: t, action: { ...(f.action as object), timeMs: t } }
   })

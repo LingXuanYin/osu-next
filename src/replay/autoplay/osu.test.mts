@@ -416,3 +416,112 @@ test('92：新起点 / 转向下，圆圈 + 转盘 + 滑条混排的判定、ran
     assert.equal(ruleset.spinnerStates[0]!.result, HitResult.Great, preceding)
   }
 })
+
+// 153：物件之间的缓动光标帧与起始帧，照官方 `OsuAutoGenerator.moveToHitObject`（`:232-275`）与 `Generate`（`:76`）。
+// 期望值全部是对着官方公式手算：`Easing.Out` = `t(2 − t)`（`DefaultEasingFunction.cs:50-52`），`Easing.In` = `t²`，
+// 帧时刻 = 起点时刻 + k × 1000/60（`GetFrameDelay`，rate 1），取整；起点在 key-up 帧（物件结束 + `KEY_UP_DELAY` 50 ms，`AutoGenerator.cs:17`）。
+// 夹具 AR 9 ⇒ preempt 600，反应时间 100 ms ⇒ 光标在 start − 500 起开始移动。
+type MovePt = { kind: string; x: number; y: number; timeMs: number }
+function moveFrames(ruleset: OsuRuleset, from: number, to: number, rateAt: (t: number) => number = () => 1): MovePt[] {
+  return generateOsuAutoplayFrames(ruleset, rateAt)
+    .map((f) => f.action as MovePt)
+    .filter((a) => a.kind === 'move' && a.timeMs >= from && a.timeMs <= to)
+}
+const outEase = (p: number) => p * (2 - p)
+const inEase = (p: number) => p * p
+
+test('153：起始帧——第一个物件之前 1500 ms，光标在 (256, 500)（官方 :76）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap('100,100,3000,1,0,0:0:0:0:'))
+  const first = generateOsuAutoplayFrames(ruleset)[0]!.action as MovePt
+  assert.equal(first.kind, 'move')
+  assert.equal(first.timeMs, 1500)
+  assert.deepEqual([first.x, first.y], [256, 500])
+})
+
+test('153：第一个物件——等到 start − 500，再 Out 缓动到物件（起点是 (256, 500)）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap('100,100,3000,1,0,0:0:0:0:'))
+  const pts = moveFrames(ruleset, 2500, 2999)
+  assert.deepEqual([pts[0]!.timeMs, pts[0]!.x, pts[0]!.y], [2500, 256, 500], '等待帧停在起始位置')
+  const mid = pts[15]! // 2750 ⇒ 进度 0.5 ⇒ Out 0.75
+  assert.ok(Math.abs(mid.x - (256 - 0.75 * 156)) < 0.01 && Math.abs(mid.y - (500 - 0.75 * 400)) < 0.01, `2750 处 (${mid.x}, ${mid.y})`)
+})
+
+test('153：两圈之间——先在 start − 500 处出一帧「等待」（停在前一圈上），之后 Out 缓动到下一圈，每 1000/60 ms 一帧', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['100,100,1000,1,0,0:0:0:0:', '400,300,2000,1,0,0:0:0:0:'].join('\n')))
+  // 前一圈的 key-up 在 1050，waitTime = 2000 − (600 − 100) = 1500 > 1050，所以先等到 1500。
+  const pts = moveFrames(ruleset, 1500, 2000)
+  assert.deepEqual([pts[0]!.timeMs, pts[0]!.x, pts[0]!.y], [1500, 100, 100], '等待帧：停在前一圈上')
+  const steps = pts.slice(1)
+  assert.equal(steps.length, 29, '1500→2000 的 1000/60 步长：16.67 … 483.33，共 29 帧')
+  steps.forEach((m, i) => {
+    const t = 1500 + ((i + 1) * 1000) / 60
+    assert.equal(m.timeMs, Math.trunc(t), `第 ${i + 1} 帧时刻`)
+    const e = outEase((t - 1500) / 500)
+    assert.ok(Math.abs(m.x - (100 + e * 300)) < 0.01 && Math.abs(m.y - (100 + e * 200)) < 0.01, `第 ${i + 1} 帧 (${m.x}, ${m.y})，期望 (${100 + e * 300}, ${100 + e * 200})`)
+  })
+  // 中点：1750 ⇒ 进度 0.5 ⇒ Out 0.75 ⇒ (325, 250)（字面值，不是上面循环里的同一个表达式）。
+  const mid = steps[14]!
+  assert.ok(Math.abs(mid.x - 325) < 0.01 && Math.abs(mid.y - 250) < 0.01, `中点 (${mid.x}, ${mid.y})`)
+})
+
+test('153：间隔太短来不及等待——key-up 帧（start + 50）先被拉到缓动曲线上，再接着缓动（官方 :250-258）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['100,100,1000,1,0,0:0:0:0:', '300,100,1100,1,0,0:0:0:0:'].join('\n')))
+  // waitTime = 1100 − 500 = 600 < 1050，不等待。key-up 在 1050、位置按 [1000, 1100] 上的 Out 曲线 p = 0.5 → 0.75 ⇒ x = 250。
+  const pts = moveFrames(ruleset, 1050, 1099)
+  assert.deepEqual([pts[0]!.timeMs, pts[0]!.x, pts[0]!.y], [1050, 250, 100], 'key-up 帧被拉到曲线上')
+  // 之后从 (250,100) 起、以 1050 为起点时刻缓动到 (300,100)：1066.67 ⇒ p = 1/3 ⇒ 5/9；1083.33 ⇒ p = 2/3 ⇒ 8/9。
+  assert.ok(Math.abs(pts[1]!.x - (250 + (5 / 9) * 50)) < 0.01 && pts[1]!.timeMs === 1066, `${pts[1]!.timeMs} ${pts[1]!.x}`)
+  assert.ok(Math.abs(pts[2]!.x - (250 + (8 / 9) * 50)) < 0.01 && pts[2]!.timeMs === 1083, `${pts[2]!.timeMs} ${pts[2]!.x}`)
+  for (const p of pts) assert.equal(p.y, 100)
+})
+
+test('153：滑条后接圈——缓动的起点是滑条尾（不是头）；来不及等待时 key-up 帧在滑条结束帧与目标之间插值', () => {
+  const far = new OsuRuleset()
+  far.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|300:100,1,200', '300,300,6500,1,0,0:0:0:0:'].join('\n')))
+  // 滑条尾 (300,100)，key-up = end + 50 < 6000 = waitTime：等待帧停在尾上，再 Out 到 (300,300)。
+  const pts = moveFrames(far, 6000, 6499)
+  assert.ok(Math.abs(pts[0]!.x - 300) < 1e-3 && Math.abs(pts[0]!.y - 100) < 1e-3, `等待帧在滑条尾：(${pts[0]!.x}, ${pts[0]!.y})`)
+  const mid = pts[15]! // 6250 ⇒ 进度 0.5 ⇒ 0.75 ⇒ y = 100 + 150
+  assert.ok(Math.abs(mid.x - 300) < 0.01 && Math.abs(mid.y - 250) < 0.01, `6250 ⇒ (300, 250)：(${mid.x}, ${mid.y})`)
+
+  const near = new OsuRuleset()
+  near.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|300:100,1,200', '300,300,5900,1,0,0:0:0:0:'].join('\n')))
+  const end = near.sliderStates[0]!.endTime
+  const keyUp = moveFrames(near, Math.trunc(end + 50), Math.trunc(end + 50) + 1)[0]!
+  const p = 50 / (5900 - end)
+  assert.ok(Math.abs(keyUp.x - 300) < 0.01 && Math.abs(keyUp.y - (100 + outEase(p) * 200)) < 0.01, `key-up 帧 (${keyUp.x}, ${keyUp.y})，期望 y = ${100 + outEase(p) * 200}`)
+})
+
+test('153：转盘在圈外进入——缓动用 In（慢进快出），目标是转盘的起点', () => {
+  const ruleset = spinnerRuleset('100,100,1000,1,0,0:0:0:0:')
+  const start = generateOsuAutoplayFrames(ruleset).map((f) => f.action as MovePt).find((a) => a.kind === 'down' && a.timeMs === SPIN_START)!
+  // 前一圈 (100,100) key-up 1050，waitTime = 3000 − 500 = 2500：等待帧后 In 缓动，2750 ⇒ 进度 0.5 ⇒ 0.25。
+  const pts = moveFrames(ruleset, 2500, 2999)
+  assert.deepEqual([pts[0]!.timeMs, pts[0]!.x, pts[0]!.y], [2500, 100, 100])
+  const mid = pts[15]!
+  assert.ok(Math.abs(mid.x - (100 + inEase(0.5) * (start.x - 100))) < 0.01 && Math.abs(mid.y - (100 + inEase(0.5) * (start.y - 100))) < 0.01, `2750 处 (${mid.x}, ${mid.y})`)
+})
+
+test('153：mod 速率——等待点在 start − (preempt − 100 × rate)、步长 1000/60 × rate（DT：反应时间 150 ms、帧间隔 25 ms）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['100,100,1000,1,0,0:0:0:0:', '400,300,2000,1,0,0:0:0:0:'].join('\n')))
+  const pts = moveFrames(ruleset, 1100, 2000, () => 1.5)
+  assert.ok(pts.find((p) => p.timeMs === 1550), '等待帧在 2000 − (600 − 150) = 1550')
+  const after = pts.filter((p) => p.timeMs > 1550)
+  assert.equal(after[0]!.timeMs, 1575)
+  assert.equal(after[1]!.timeMs, 1600)
+})
+
+test('153：判定、总分、rank 与改前一致——圆 + 滑条 + 转盘混排仍然全连 rank X，帧按时间升序', () => {
+  const ruleset = spinnerRuleset('100,100,1000,1,0,0:0:0:0:', ['100,100,6000,2,0,L|300:100,1,200', '300,300,7000,1,0,0:0:0:0:'].join('\n'))
+  const frames = generateOsuAutoplayFrames(ruleset)
+  for (let i = 1; i < frames.length; i++) assert.ok(frames[i]!.timeMs >= frames[i - 1]!.timeMs, '升序')
+  new ReplayPlayer(frames, attachPlaybackPatch(ruleset).originalApplyInput).advanceTo(ruleset, 7300)
+  const state = ruleset.getScoreState()
+  assert.equal(state.judgedCount, state.totalCount)
+  assert.equal(state.rank, ScoreRank.X)
+})
