@@ -9,6 +9,8 @@
 // 拔线（先红后绿）：基线代码里过渡屏、回放面板改这两个开关挂起到离开游玩屏（`currentSkin.ts` 的 `setSkinSwitches`），
 // 开局画面是谱面的图（第一条红）、回放里颜色一直是谱面的红（后两条等不到换色，红）。
 
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
@@ -327,7 +329,15 @@ test.describe('48u 游玩中改谱面皮肤 / 谱面颜色', () => {
     await input.scrollIntoViewIfNeeded()
     await expect(input).toBeChecked()
     const layoutOf = (): Promise<string | null> => page.getByTestId('hud-root').getAttribute('data-layout')
+    // 视觉取证（只在设了 OW_ARTIFACT_DIR 时截，远端门禁把它拉回）：谱面皮肤开 / 关 / 再开三个状态下的 HUD 与游玩区。
+    const art = process.env.OW_ARTIFACT_DIR
+    const shot = async (name: string): Promise<void> => {
+      if (!art) return
+      mkdirSync(art, { recursive: true })
+      await page.getByTestId('gameplay').screenshot({ path: join(art, `107-${name}.png`) })
+    }
     await expect.poll(layoutOf, { message: '谱面带 score-* 字体：HUD 用旧版件' }).toBe('legacy')
+    await shot('1-beatmap-skin-on')
 
     // 页内每帧记 [HUD 的 data-layout, 第一个命中圈的外观]；没有命中圈的帧外观记 null。
     await page.evaluate(() => {
@@ -345,9 +355,12 @@ test.describe('48u 游玩中改谱面皮肤 / 谱面颜色', () => {
 
     await input.uncheck()
     await expect.poll(layoutOf, { timeout: 10_000, message: '关掉「谱面皮肤」：HUD 换成内置（Argon）件' }).toBe('argon')
+    await page.waitForTimeout(400)
+    await shot('2-beatmap-skin-off')
     await input.check()
     await expect.poll(layoutOf, { timeout: 10_000, message: '再打开：HUD 换回旧版件' }).toBe('legacy')
     await page.waitForTimeout(500)
+    await shot('3-beatmap-skin-on-again')
     const all = await page.evaluate(() => {
       const w = window as unknown as { __107: { layout: string | null; kind: string | null }[]; __107Stop: boolean }
       w.__107Stop = true
