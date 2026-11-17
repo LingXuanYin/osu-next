@@ -37,9 +37,23 @@ export interface SamplerResult {
   readonly events: readonly InputEventRecord[]
 }
 
+/** 采样选项。 */
+export interface SamplerOptions {
+  /**
+   * 在这一帧的 rAF 回调全部跑完、排版之后读，时刻仍记这一帧的 rAF 时刻。缺省 false：在 rAF 回调里读。
+   * 做法：采样的 rAF 回调每帧改一个看不见的探针元素的宽，`ResizeObserver` 的回调在同一帧的「rAF 回调 → 样式与排版 → 尺寸观察 → 绘制」里
+   * 排在排版之后、绘制之前（HTML「update the rendering」），读到的就是这一帧要画的值。不用 `MessageChannel` / `setTimeout`：
+   * 输入之后 Chromium 会先排下一帧，排到画完之后的任务可能晚一帧才跑（本机实测：按键后第一帧的读数是第二帧的值）。
+   * 在 rAF 回调里读时，读数排在页面自己同一帧的 rAF 写入之前（回调按登记先后跑，采样循环先登记），读到的是上一帧写的值：
+   * 页面用 rAF 逐帧写的动画（131 的舞台 / 抽屉、135 的背景位移）整条晚一帧，遇到 60–80 ms 的卡顿帧，晚的就是那一整段，曲线拟合不出一个固定起点。
+   * 画完再读，读到的就是这一帧画到屏上的值，WAAPI 驱动的元素读数不变（它按这一帧的时间轴取值）。
+   */
+  readonly afterFrame?: boolean
+}
+
 /** 起一条采样循环：`targets` 是「名字 → 选择器」。同一页面同时只跑一条。 */
-export async function startSampler(page: Page, targets: Record<string, string>): Promise<void> {
-  await page.evaluate((targets) => {
+export async function startSampler(page: Page, targets: Record<string, string>, options: SamplerOptions = {}): Promise<void> {
+  await page.evaluate(([targets, afterFrame]) => {
     type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
     const w = window as unknown as W
     if (w.__m118) w.__m118.stop = true
@@ -60,11 +74,38 @@ export async function startSampler(page: Page, targets: Record<string, string>):
       const parts = s.split(' ')
       return [num(parts[0] ?? '0'), num(parts[1] ?? '0')]
     }
+    let probe: HTMLDivElement | null = null
+    let observer: ResizeObserver | null = null
+    let pendingT: number | null = null
+    let flip = false
+    if (afterFrame) {
+      probe = document.createElement('div')
+      probe.setAttribute('aria-hidden', 'true')
+      probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none'
+      document.body.append(probe)
+      observer = new ResizeObserver(() => {
+        if (pendingT === null) return
+        const t = pendingT
+        pendingT = null
+        read(t)
+      })
+      observer.observe(probe)
+    }
     const frame = (now: number): void => {
       if (state.stop) {
         for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.removeEventListener(type, onEvent, true)
+        observer?.disconnect()
+        probe?.remove()
         return
       }
+      if (probe) {
+        pendingT = now
+        flip = !flip
+        probe.style.width = flip ? '2px' : '1px'
+      } else read(now)
+      requestAnimationFrame(frame)
+    }
+    const read = (now: number): void => {
       state.frames.push(now)
       for (const [name, selector] of Object.entries(targets)) {
         const el = document.querySelector<HTMLElement>(selector)
@@ -93,10 +134,9 @@ export async function startSampler(page: Page, targets: Record<string, string>):
           rectHeight: r.height,
         })
       }
-      requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
-  }, targets)
+  }, [targets, options.afterFrame === true] as const)
 }
 
 /** 最近一次采样的帧间隔中位数（毫秒）。起点的容差按它放宽：本机远程桌面会话下 rAF 是 31 ms 一帧，动画在按键后第二、三帧才开始走。 */

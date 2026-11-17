@@ -6,7 +6,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { installScreenUnitWriter, screenUnits, screenUnitCssVars } from './screenUnits.ts'
+import { installScreenUnitWriter, screenUnits, screenUnitCssVars, stageFit } from './screenUnits.ts'
 import { officialChain } from '../screens/songSelectLayout.ts'
 
 const TOL = 1e-9
@@ -111,4 +111,56 @@ test('installScreenUnitWriter：装上即写 --s1 / --u；resize 之后按新视
   for (const listener of resizeListeners) listener()
   assert.equal(written.get('--s1'), '0.87890625px')
   assert.equal(written.get('--u'), '0.87890625px')
+})
+
+// 131：屏幕舞台跟着工具栏的实时偏移。接缝是 `stageFit`（纯函数）：给定视口与工具栏此刻占的高度 T（外层 px，0 = 收起，40·s1 = 全显），
+// 返回舞台的排版盒（宽、高，CSS px）与变换（`translate(0, translateY) scale(scale)`，原点左上）。舞台里的屏按「工具栏全显」排（单位 `--u`，顶部自己让出 40·s1）。
+// oracle 是官方结构逐步复现：`ScreenOffsetContainer.Padding.Top = toolbarOffset`（`OsuGame.cs:1722`）之下的区域 W × (H − T)，
+// 在里面按 1024×768 等比缩放（`ScalingContainer.cs:86`、`:117-124`，DrawSizePreservingFill 取 min）。所以：
+//   - 区域顶（排版坐标 y = 40·s1）落在屏上 y = T，底（y = 排版高）落在 H，右缘（x = 排版宽）落在 W；
+//   - 一个屏幕单位在屏上的 px = u × scale = min(W/1024, (H − T)/768)。
+function officialUnitAt(W: number, H: number, T: number): number {
+  return Math.min(W / 1024, (H - T) / 768)
+}
+
+test('stageFit：任意偏移下，排版里的区域四边落在官方区域四边上，屏上单位等于官方单位', () => {
+  let n = 0
+  for (const [W, H] of [[1280, 720], [1920, 1080], [1024, 768], [1024, 600], [900, 1000], [1275, 1000], [1260, 1000], [2560, 1080], [640, 1136]] as const) {
+    const s1 = Math.min(W / 1024, H / 768)
+    const full = 40 * s1
+    const u = Math.min(W / 1024, (H - full) / 768)
+    for (let i = 0; i <= 20; i++) {
+      const T = (full * i) / 20
+      const f = stageFit(W, H, T)
+      const top = f.translateY + full * f.scale
+      const bottom = f.translateY + f.height * f.scale
+      const right = f.width * f.scale
+      assert.ok(Math.abs(top - T) <= 1e-6, `${W}×${H} T=${T}：区域顶在 ${top}，应为 ${T}`)
+      assert.ok(Math.abs(bottom - H) <= 1e-6, `${W}×${H} T=${T}：区域底在 ${bottom}，应为 ${H}`)
+      assert.ok(Math.abs(right - W) <= 1e-6, `${W}×${H} T=${T}：右缘在 ${right}，应为 ${W}`)
+      assert.ok(Math.abs(u * f.scale - officialUnitAt(W, H, T)) <= 1e-9, `${W}×${H} T=${T}：屏上单位 ${u * f.scale}`)
+      assert.ok(Math.abs(f.unit - officialUnitAt(W, H, T)) <= 1e-9, `${W}×${H} T=${T}：unit ${f.unit}`)
+      n++
+    }
+  }
+  assert.ok(n > 150)
+})
+
+test('stageFit：点名读数（1280×720 收起 / 全显；900×1000 宽度受限收起）', () => {
+  // 工具栏全显：恒等，排版盒就是视口
+  assert.deepEqual(stageFit(1280, 720, 37.5), { scale: 1, translateY: 0, width: 1280, height: 720, unit: 682.5 / 768 })
+  // 1280×720 收起：单位 s1 = 0.9375，scale = 0.9375 / (682.5/768) = 720/682.5；排版宽 1280 × 682.5/720 = 1213.333…，高 720；
+  // 区域顶 37.5 移到 0：translateY = −37.5 × 720/682.5
+  const a = stageFit(1280, 720, 0)
+  assert.ok(Math.abs(a.scale - 720 / 682.5) <= 1e-12)
+  assert.ok(Math.abs(a.width - (1280 * 682.5) / 720) <= 1e-9)
+  assert.ok(Math.abs(a.height - 720) <= 1e-9)
+  assert.ok(Math.abs(a.translateY + (37.5 * 720) / 682.5) <= 1e-9)
+  assert.ok(Math.abs(a.unit - 0.9375) <= 1e-12)
+  // 900×1000 宽度受限：单位恒为 900/1024，scale 1；收起时区域多出 40·s1 = 35.15625 px 的高，排版高跟着多出这么多
+  const b = stageFit(900, 1000, 0)
+  assert.equal(b.scale, 1)
+  assert.ok(Math.abs(b.height - (1000 + 35.15625)) <= 1e-9)
+  assert.ok(Math.abs(b.translateY + 35.15625) <= 1e-9)
+  assert.equal(b.width, 900)
 })

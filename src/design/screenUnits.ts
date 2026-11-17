@@ -26,6 +26,61 @@ export function screenUnits(viewportW: number, viewportH: number): ScreenUnits {
   return { s1, u }
 }
 
+/**
+ * 131：屏幕舞台跟着工具栏实时偏移时的排版盒与变换（纯函数）。
+ *
+ * 官方：`ScreenOffsetContainer.Padding.Top = toolbarOffset`（`OsuGame.cs:1722`，`toolbarOffset = Toolbar.Position.Y + DrawHeight`，`:183`），
+ * 屏幕层 `ScalingContainer(ExcludeOverlays)` 在剩下的 W × (H − T) 里按 1024×768 等比缩放（`ScalingContainer.cs:86`、`:117-124`）。
+ * 工具栏滑入滑出的 500 ms 里 T 连续变，屏幕层的单位与区域跟着连续变。
+ *
+ * 本仓舞台里的屏按「工具栏全显」排：单位 `--u`（= `screenUnits().u`），顶部自己让出 40·s1（`--toolbar-height`）。这里给出一个排版盒
+ * （宽 `width`、高 `height`，CSS px）与变换 `translate(0, translateY) scale(scale)`（原点左上），把这套排版映射到官方此刻的区域上：
+ *   - 区域顶（排版 y = 40·s1）落在屏上 y = T，底（排版 y = height）落在 H，右缘（排版 x = width）落在 W；
+ *   - 屏上一个单位 = u × scale = `unit` = min(W/1024, (H − T)/768)。
+ * 只用一个变换、不逐帧改 `:root` 的 `--u`（那会让整页逐帧重算样式）。工具栏全显（T = 40·s1）时是恒等：scale 1、translateY 0、盒即视口。
+ * 高度受限（常见的宽屏）时排版高恒为 H、只有宽在变；宽度受限（W/H < 1024/808）时 scale 恒为 1、只有高在变。
+ *
+ * `toolbarPx`：工具栏此刻占的高度（外层 px），夹在 [0, 40·s1]。
+ */
+export function stageFit(viewportW: number, viewportH: number, toolbarPx: number): StageFit {
+  const { s1, u } = screenUnits(viewportW, viewportH)
+  const full = OFFICIAL_TOOLBAR_UNITS * s1
+  const t = Math.min(Math.max(toolbarPx, 0), full)
+  const unit = Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - t) / TARGET_DRAW_HEIGHT)
+  const scale = unit / u
+  return { scale, translateY: t - full * scale, width: viewportW / scale, height: full + (viewportH - t) / scale, unit }
+}
+
+export interface StageFit {
+  /** 排版 px → 屏上 px 的等比缩放 */
+  scale: number
+  /** 原点左上、先缩放后平移的竖直位移（屏上 px） */
+  translateY: number
+  /** 排版盒的宽、高（排版 px） */
+  width: number
+  height: number
+  /** 屏上一个屏幕单位的 px（官方此刻的屏幕层单位） */
+  unit: number
+}
+
+// ---- 131：工具栏此刻显示的比例（0 = 收起，1 = 全显），由 `App.svelte` 每帧写（与工具栏的 500 ms OutQuint 同起同走） ----
+let shownFraction = 0
+
+/** `App.svelte` 写：工具栏此刻显示的比例。 */
+export function setToolbarShownFraction(f: number): void {
+  shownFraction = Math.min(Math.max(f, 0), 1)
+}
+
+/** 工具栏此刻显示的比例（启动时工具栏收起：0）。 */
+export function toolbarShownFraction(): number {
+  return shownFraction
+}
+
+/** 此刻的屏幕层单位（px / 官方屏幕单位）：工具栏收起时等于 s1，全显时等于 u，滑动中连续变。舞台外的元素（共享 logo）要按它画到屏上。 */
+export function liveScreenLayerUnit(viewportW: number, viewportH: number): number {
+  return stageFit(viewportW, viewportH, shownFraction * OFFICIAL_TOOLBAR_UNITS * screenUnits(viewportW, viewportH).s1).unit
+}
+
 /** 写到 `:root` 的两个自定义属性；格式同 `songSelectCssVars`（`<数>px`）。 */
 export function screenUnitCssVars(viewportW: number, viewportH: number): { '--s1': string; '--u': string } {
   const { s1, u } = screenUnits(viewportW, viewportH)

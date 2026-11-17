@@ -17,7 +17,7 @@ import { waitForLogoSettled } from './helpers/sharedLogo05e'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav, stereoToneWav, broadbandNoiseWav } from './helpers/menu05b'
 import { installVisualiserBarReader, type VisualiserBarWindow } from './helpers/visualiserBars46b'
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
-import { holdLogoMotion, readScreenUnit } from './helpers/screenUnit117'
+import { holdLogoMotion, readInitialScreenUnit } from './helpers/screenUnit117'
 
 // 46b：频谱环每轮一条路径（`.logo-visualiser-round`，5 条 × 200 根条），不再是 1000 个 rect。量条形几何的用例经
 // `installVisualiserBarReader`（`tests/helpers/visualiserBars46b.ts`）把路径拆回每根条，再用路径的 `getScreenCTM()` 换到屏幕——
@@ -530,8 +530,8 @@ const RIVAL_BAR_RATIO = OFFICIAL_BAR_LENGTH / PROXY_LOGO_SIZE // ≈1.304348
 /** 在 44.1k（bin 160）与 48k（bin 147）下都恰好落在 bin 中心的频率；两个 bin 都 < 200，引擎读得到。 */
 const BIN_ALIGNED_TONE_HZ = 13781.25
 const BAR_RATIO_TONE_AMPLITUDE = 0.9
-/** 主菜单大 logo 的直径（`MainMenu.svelte` 传给 `MenuLogo` 的 `diameter`）。 */
-const MAIN_MENU_LOGO_DIAMETER = 200
+/** 主菜单大 logo 的直径（屏幕单位）。134：贴图 460 × 0.94 = 432.4（`OsuLogo.cs:42`、`IntroSequence.cs:21`），此前是 200。 */
+const MAIN_MENU_LOGO_DIAMETER = 460 * 0.94
 
 /** 单声道 16-bit PCM 纯音 WAV（`toneWav()` 的频率/振幅是写死的 440Hz/0.5，这里需要可控的两者）。
  *  返回解码后（int16/32768）的**实际**峰值振幅 A，预测值用它，不用名义的 0.9。 */
@@ -710,7 +710,7 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
   // ② 逐帧观测 2.5s（≈50 次引擎更新）。117：官方频谱环在振幅层与节拍层里随拍缩放（`OsuLogo.cs:149-165`），量几何前让 logo 的变换停在恒等，
   //    否则 CTM ≠ 1、条长里混进节拍缩放。
   await holdLogoMotion(page)
-  const u = await readScreenUnit(page)
+  const u = await readInitialScreenUnit(page) // 131：Initial 态工具栏收起，屏幕单位是 s1
   const obs = await observeMaxBar(page, '[data-testid="shared-logo"]', 2500)
   expect(obs, '主菜单下取不到 logo 或频谱条').not.toBeNull()
   const o = obs!
@@ -791,12 +791,12 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   await holdLogoMotion(page) // 117：同修复轮 12，量几何前让随拍缩放停在恒等
 
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
-  const u = await readScreenUnit(page) // 117（A-01）：主菜单直径是 200 个官方屏幕单位
-  const expected = 200 * u * BAR_WIDTH_FACTOR
+  const u = await readInitialScreenUnit(page) // 117（A-01）：主菜单直径按官方屏幕单位；131：Initial 态工具栏收起，单位是 s1
+  const expected = MAIN_MENU_LOGO_DIAMETER * u * BAR_WIDTH_FACTOR
   expect(widthPx, '主菜单 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
-    `条形真实屏幕像素宽度=${widthPx}px，官方公式 200u(${(200 * u).toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
+    `条形真实屏幕像素宽度=${widthPx}px，官方公式 432.4u(${(MAIN_MENU_LOGO_DIAMETER * u).toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
   ).toBeLessThan(0.3)
 
   expect(errors).toEqual([])
