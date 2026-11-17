@@ -65,12 +65,12 @@ test('U1 自动游玩：生成的帧经 ReplayPlayer.advanceTo 施加，通知�
   const player = new ReplayPlayer(frames, patch.originalApplyInput)
   player.advanceTo(ruleset, 2000)
 
-  // 25e：自动挡的按下帧带动作（按键计数器在 autoplay 里数左右键）；两个圆圈相隔 499 ms，都是默认的左键 primary。松开是合并的 kind:'up'，没有动作。
+  // 25e：自动挡的按下帧带动作（按键计数器在 autoplay 里数左右键）；两个圆圈相隔 499 ms，都是默认的左键 primary。松开是合并的 kind:'up'，没有动作；167 起落在官方抬键帧（物件结束 + 50 ms）上。
   assert.deepEqual(events, [
     { type: 'press', action: 'primary', timeMs: 1000 },
-    { type: 'release', action: undefined, timeMs: 1001 },
+    { type: 'release', action: undefined, timeMs: 1050 },
     { type: 'press', action: 'primary', timeMs: 1500 },
-    { type: 'release', action: undefined, timeMs: 1501 },
+    { type: 'release', action: undefined, timeMs: 1550 },
   ])
 })
 

@@ -19,6 +19,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { failerOsz } from './helpers/failFixtures'
+import { hideBreakOverlayForPixels } from './helpers/pauseMenu'
 import {
   backdropState,
   grayPng,
@@ -60,6 +61,8 @@ interface OszSpec {
   audioMs?: number
   /** 第一个圈的时刻（毫秒），缺省 300；第二个圈固定在 600000，保证读数期间本局不会完成。 */
   firstObjectMs?: number
+  /** 首个圈的位置（osu! 像素，缺省 256,192 = 画布正中）。读画布中点亮度又要等到首个圈显示之后的用例要把它挪开（171）。 */
+  firstObjectAt?: readonly [number, number]
 }
 
 function osz(spec: OszSpec): { name: string; mimeType: string; buffer: Buffer } {
@@ -95,7 +98,7 @@ SliderTickRate:1
 ${(spec.events ?? []).join('\n')}
 
 [HitObjects]
-256,192,${spec.firstObjectMs ?? 300},5,0,0:0:0:0:
+${(spec.firstObjectAt ?? [256, 192]).join(',')},${spec.firstObjectMs ?? 300},5,0,0:0:0:0:
 256,192,600000,5,0,0:0:0:0:
 `
   const wav = synthSoundDataUri({ durationMs: spec.audioMs ?? 20000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
@@ -160,6 +163,8 @@ async function begin(page: Page, file: { name: string; mimeType: string; buffer:
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
+  // 本文件量的都是背景 / 故事板压暗后的亮度；间奏覆盖层（中央阴影）盖在画布中点上，截图读数会比 GL 读回高（160）。
+  await hideBreakOverlayForPixels(page)
 }
 
 async function videos(page: Page): Promise<StoryboardVideoStateLike[]> {
@@ -718,10 +723,12 @@ test('间奏减弱关掉：间奏里压暗不变', async ({ page }) => {
 // 官方 `BreakTracker.cs:66`：`time < GameplayStartTime` 也算间奏，`GameplayStartTime` = 首个物件 − max(2000, preempt)（`DrawableRuleset.cs:64`、`DrawableOsuRuleset.cs:87`）。
 // 首个圈在 7000 ms、AR 9（preempt 600）→ GameplayStartTime = 5000：之前有效压暗 0.7 − 0.3 = 0.4（`UserDimContainer.cs:56-58`），之后回到 0.7。
 // 36c 用例 11 曾经就是这个情形的无意读数（首个圈在 600 s，整局都在开场之前）。
+// 171：首个圈挪到左上角（40,40）。它在 7000 − 600 = 6400 ms 起淡入、落在画布正中的话，本机帧慢 + 截图要 1 s 左右时，读数落在圈的存续期里（152 / 108 / 77，随圈的透明度变）；
+// 压暗本身 5000 ms 起按官方 800 ms OutQuint 回到 0.7，5710 ms 已落定（本机逐帧读过，见 close-2026-11-14/c-37b.md）。
 // 拔线：`isBreakTimeFor` 里 `time < gameplayStartMs` 的判据去掉 → 开场之前读到 0.7，红；`gameplayStartMs` 恒为 0 → 同样红。
 test('间奏减弱：开场之前（早于首个物件 − 2000 ms）也算间奏，过了之后回到用户压暗', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await begin(page, osz({ title: '37b 开场之前', setId: 370019, firstObjectMs: 7000, events: sbSprite, files: sbFile }))
+  await begin(page, osz({ title: '37b 开场之前', setId: 370019, firstObjectMs: 7000, firstObjectAt: [40, 40], events: sbSprite, files: sbFile }))
   await waitTrackTime(page, 1500)
   await waitBackdropSettled(page, { dim: 0.4, blurSigma: 0 })
   expect((await storyboardState(page))!.underlay!.dim, '故事板层同样减弱').toBeCloseTo(0.4, 6)

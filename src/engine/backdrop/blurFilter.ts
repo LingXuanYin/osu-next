@@ -15,7 +15,7 @@
 //   （后者是逻辑尺寸，DPR≠1 时差一个倍数；Pixi 自带 BlurFilter 的 strength 用的正是逻辑尺寸）。
 //
 // 只支持 WebGL（`compatibleRenderers = WEBGL`）：其他后端上这个滤镜被 Pixi 判为不兼容而跳过（背景不模糊），
-//   2b 要在 `createPixiApp` 里钉 `preference: 'webgl'`。
+//   2b 要在 `PixiApp.ts` 创建应用处钉 `preference: 'webgl'`。
 //
 // 注意：`GlProgram.from` 会探测浏览器上下文，node 里没有 `document`，所以滤镜**只能在浏览器里构造**。
 //   node 单测覆盖 `BLUR_FRAGMENT_SOURCE` 的结构与 `uniformsFromPlan`，不构造 `Filter`。

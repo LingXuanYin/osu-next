@@ -1,6 +1,6 @@
 # 141：每局新建 Pixi 应用，着色器每局重编（官方启动时预编译一次）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（流畅度 parity） · **区域**：游玩 / 渲染基建
 **来源**：124（c-ux-perf，2026-11-17）实现方报告，见 `close-2026-11-14/c-ux-perf.md`。
@@ -46,3 +46,5 @@
 端到端：node tools/local/e2e.mjs 141 <端口> --gpu，连打两局同一谱面（osu 与 taiko 各一次混打）：__PIXI_APP_INIT__ 钩子总触发数为 1、两局 canvas 在局间归零、第二局 renderer 的 texture 源数量不高于第一局（泄漏断言）、tests/gameplay-osu-pooling.spec.ts 与 124-ux-perf、21e-fail-visuals、39c 相关用例不回归。
 读数（远端，工具参见 tools/local/README.md）：第二局过渡屏期间 LoAF 里不再有 Pixi app.init 的 import.then 长帧（对比 c-ux-perf/remote/green5/E-loader.json），并记录第一局与第二局装配耗时。
 风险点：皮肤纹理是共享缓存（别在归还时 destroy 子节点）；DPR 变化；WebGL 上下文数量上限不会再涨。
+
+- 2026-11-17 leader 关票：并入集成分支 `97818ded`。c-pixi：PixiApp.ts 改单槽池 acquirePixiApp，Gameplay.svelte 改调；归还时移出 canvas、摘空舞台、卸掉渲染器管着的纹理（离屏渲染面除外），上下文丢失或背景透明度不同才重建，着色器预热只在新建时做。brief 的「归还时清空 RenderTexture 池」不能照做：清池会销毁滤镜系统仍引用的离屏纹理，第二局背景模糊抛错；现在不清池，池按尺寸复用不增长。先红单测 7 条（接线前 5 红）+ e2e（旧代码三局初始化 3 次）。远端第 2 局起过渡屏 152 ms 的 app.init 长帧消失，装配约 2.9 → 2.4 s。判据比较第 2、3 局 GPU 上的纹理：人为每局漏一张离屏纹理远端红（30 对 29），漏普通纹理被归还卸载兜住为绿。合并后 check 9725/9725。纹理桥换套不销毁旧套（根因）开成 175。

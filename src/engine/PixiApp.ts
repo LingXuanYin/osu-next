@@ -1,13 +1,19 @@
-// Pixi 生命周期的薄封装：创建/挂载/resize/销毁。**不**驱动任何渲染循环——渲染什么时候画、画不画
+// Pixi 生命周期的薄封装：取用/挂载/resize/归还。**不**驱动任何渲染循环——渲染什么时候画、画不画
 // 由调用方（`Gameplay.svelte` 里那一个"主循环只是泵"的 rAF）决定，这里只负责"给我一块 canvas 与
 // 一个 stage，我拿着它们摆东西/画一帧"。16 号票正文第 3 条："不要再引入第三个每子系统的循环"——
 // Pixi 自带的 `Ticker`/`autoStart` 会是那个多余的第三循环，本模块显式关掉它。
+//
+// 141：应用跨局复用。官方进程里只有一个渲染器，着色器启动时编一次之后全程复用（`osu.Game/Screens/Loader.cs:117-144`
+// 的 `ShaderPrecompiler`）；浏览器里程序不跨 WebGL 上下文复用，每个上下文的 `app.init` 约 188 ms、第一个程序编译 155–220 ms（远端，
+// c-ux-perf D-05），所以每局新建应用就是每局重付这笔。这里在模块级留一个槽：第一局建，之后每局取同一个应用，
+// 归还时只把 canvas 移出 DOM、摘空舞台；上下文丢失或 `resetPixiAppForTests` 时才真销毁。四个模式共用它
+// （Pixi 渲染器与模式无关，模式差别都在各自渲染器的 Container 里）。
 //
 // 无 GPU 开发机注意（CLAUDE.md）：**绝不**给 `Application.init()` 传 `powerPreference:
 // 'high-performance'`——已经在 SwiftShader 纯软件 WebGL 上验证过会在约 40 秒后崩渲染进程，
 // 表征像时序坏了、其实是渲染坏了。
 
-import { Application, RendererType } from 'pixi.js'
+import { Application, RendererType, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
 import { warmGameplayShaders } from './shaderWarmup.ts'
@@ -20,11 +26,13 @@ export interface PixiAppHandle {
   resize(width: number, height: number): void
   /** 画一帧。调用方决定调用频率（限帧只节流这一半，见文件头）。 */
   render(): void
-  /** 124 / D-05：游玩会用到的 WebGL 程序预热完成（逐条、中间让出，见 `shaderWarmup.ts`）。起播之前等它；不会 reject。 */
+  /** 124 / D-05：游玩会用到的 WebGL 程序预热完成（逐条、中间让出，见 `shaderWarmup.ts`）。起播之前等它；不会 reject。
+   *  141：只在新建应用时预热一次，之后各局拿到的是同一个（多半已经 resolve 的）promise。 */
   readonly warmed: Promise<void>
-  /** 销毁 Pixi 应用与其 canvas。**不**遍历/销毁 `app.stage` 的子节点——那些子节点（命中圈等）
-   *  的池化/销毁是各模式渲染器自己的职责，必须在调用本方法之前先完成，否则皮肤纹理这类共享
-   *  资源的销毁时机会被这里的兜底销毁打乱。 */
+  /** 归还（141）：canvas 移出 DOM、`app.stage` 的子节点被摘下但**不销毁**，应用留在池里给下一局。
+   *  那些子节点（命中圈等）的池化/销毁是各模式渲染器与场景自己的职责，必须在调用本方法之前先完成，
+   *  否则皮肤纹理这类共享资源的销毁时机会被这里的兜底销毁打乱。归还之后这个句柄的 `render` / `resize` / `dispose` 都是空操作，
+   *  不会碰到下一局手里的同一个应用。 */
   dispose(): void
 }
 
@@ -37,7 +45,8 @@ export interface CreatePixiAppOptions {
    *  `background.alpha < 1` 决定 WebGL 上下文是否带 alpha 通道，不透明时上下文是 `alpha:false`，
    *  于是 `blendMode = 'add'` 的 `ONE, ONE` 直接加在帧缓冲里已有的背景上，等于官方的 `bg + ΔC`；
    *  背景与故事板由 `GameplayScene` 画进同一个帧缓冲，不再靠一块透明 canvas 透出 DOM 层
-   *  （透明 canvas 上 `add` 会连 alpha 一起累加，合成成 `C + (1−A)·bg`，对背景不是加法，见 DEBTS D64）。 */
+   *  （透明 canvas 上 `add` 会连 alpha 一起累加，合成成 `C + (1−A)·bg`，对背景不是加法，见 DEBTS D64）。
+   *  141：它定在上下文创建时，所以池里应用的 alpha 与这次要的不同时不复用、重建。 */
   backgroundAlpha?: number
 }
 
@@ -50,52 +59,191 @@ export class WebGLUnavailableError extends Error {
   }
 }
 
-export async function createPixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
-  const app = new Application()
-  await app.init({
-    width: options.width,
-    height: options.height,
-    background: options.background ?? 0x000000,
-    backgroundAlpha: options.backgroundAlpha ?? 1,
-    antialias: true,
-    autoDensity: true,
-    resolution: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-    // 36c：背景模糊滤镜只有 WebGL 实现。`preference` 只是偏好（拿不到 WebGL 时 Pixi 会退到 WebGPU / canvas），
-    // 所以下面还要断言实际类型。
-    preference: 'webgl',
-    // autoStart:false + 不 add 任何 ticker 回调——本类完全不驱动渲染，调用方显式 render()。
-    autoStart: false,
-    sharedTicker: false,
-    // 刻意不设置 powerPreference：见文件头注释。
-  })
-  if (app.renderer.type !== RendererType.WEBGL) {
-    const actual = app.renderer.type
-    app.destroy(true, false)
-    throw new WebGLUnavailableError(actual)
+/** 池对外界的全部依赖。单测注入假的（Node 里没有 WebGL）；产品用 `defaultDeps`。 */
+export interface PixiAppPoolDeps {
+  /** `new Application()` + `init(init)`。 */
+  createApplication(init: Partial<ApplicationOptions>): Promise<Application>
+  /** 着色器预热（124）。`alive()` 为假时停下。 */
+  warm(app: Application, alive: () => boolean): Promise<void>
+  /** 上下文丢了（或丢过）的应用不再复用。 */
+  isContextLost(app: Application): boolean
+  devicePixelRatio(): number
+  /** 归还时回收两局之间不该留着的 GPU 纹理（闲置超时的纹理从 GPU 卸载；不销毁仍可能被渲染器引用的纹理，见 `defaultDeps`）。 */
+  purgeTextures(app: Application): void
+}
+
+/** 收到过 `webglcontextlost` 的画布。Pixi 会 `preventDefault` 等上下文恢复，但恢复后的状态不值得赌：丢过就重建。 */
+const lostCanvases = new WeakSet<HTMLCanvasElement>()
+
+const defaultDeps: PixiAppPoolDeps = {
+  async createApplication(init) {
+    const app = new Application()
+    await app.init(init)
+    app.canvas.addEventListener('webglcontextlost', () => lostCanvases.add(app.canvas))
+    return app
+  },
+  warm: (app, alive) => warmGameplayShaders(app.renderer, alive),
+  isContextLost: (app) => lostCanvases.has(app.canvas) || (app.renderer as WebGLRenderer).context.isLost,
+  devicePixelRatio: () => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
+  purgeTextures(app) {
+    const renderer = app.renderer as WebGLRenderer
+    // 每局新建应用时，上一局留下的 GPU 纹理随上下文一起释放；复用之后要在这里放掉。渲染器管着的纹理源（`GlTextureSystem` 的托管表）里，
+    // 有一类是上一局丢了却没销毁的：例如谱面皮肤层每局重设、各模式的纹理桥按 `onSkinChanged` 换一套新的，旧的一套只是不再引用（`osu/skinTextureBridge.ts` 等）。
+    // 以前它们随上下文销毁、JS 侧再被回收；现在托管表还拿着强引用，`TextureSource.autoGarbageCollect` 默认关着，Pixi 的 GC 也不会卸（本机诊断：每局多 7 张）。
+    // 所以归还时把托管表里的纹理源全部 `unload()`：只放 GPU 那一份与托管表的引用，不销毁源；还在用的（共享的皮肤缓存）下一局第一次画时重新上传，
+    // 与以前每局新上下文时一样。离屏渲染面（`RenderTexture` 与画布本身）**不卸**：`RenderTargetSystem` 不跟踪纹理源的卸载，帧缓冲会留着指向已删除纹理的附件。
+    const renderSurfaces = new Set<unknown>()
+    const targets = (renderer.renderTarget as unknown as { _renderSurfaceToRenderTargetHash: Map<unknown, { colorTextures: readonly unknown[] }> })._renderSurfaceToRenderTargetHash
+    for (const target of targets.values()) for (const source of target.colorTextures) renderSurfaces.add(source)
+    for (const source of renderer.texture.managedTextures) {
+      // 托管表移除时留 null 墓碑（`GCManagedHash.remove`）。
+      if (source && !renderSurfaces.has(source)) source.unload()
+    }
+    // Pixi 8 的资源回收：闲置超过 `gcMaxUnusedTime`（默认 60 s）且允许回收的资源从 GPU 卸载。平时它挂在渲染回合上按间隔跑，归还后不再渲染，这里补跑一次。
+    // **不清 `TexturePool`**：`TexturePool.clear(true)` 会销毁池里的离屏纹理，而 `FilterSystem` 的全局绑定组（每个渲染器一个，`_globalFilterBindGroup`）还引用着上一次滤镜回合的输入 / 背景纹理，
+    // 被引用的纹理一销毁，`BindGroup.onResourceChange` 就把绑定组自己销毁（`resources = null`），复用的渲染器下一次画滤镜就抛「Cannot read properties of null (reading '2')」
+    // （本机第二局装配失败，CDP 栈顶 `FilterSystem._applyFiltersToTexture` → `BindGroup.setResource`）。池按尺寸取用，下一局同尺寸直接复用，不会逐局增长。
+    app.renderer.gc.run()
+  },
+}
+
+interface PoolEntry {
+  readonly app: Application
+  warmed: Promise<void>
+  readonly backgroundAlpha: number
+  /** 被某一局借着（含正在新建）。 */
+  leased: boolean
+  destroyed: boolean
+}
+
+export interface PixiAppPool {
+  acquire(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle>
+  /** 真销毁池里的应用（下一次 acquire 新建）。借出中的不动。 */
+  reset(): void
+}
+
+export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): PixiAppPool {
+  const deps: PixiAppPoolDeps = { ...defaultDeps, ...overrides }
+  let slot: PoolEntry | null = null
+  /** 槽空、第一个应用正在建：这期间再来的 acquire 不等它，走不入池的分支。 */
+  let creating = false
+
+  const destroy = (entry: PoolEntry): void => {
+    if (entry.destroyed) return
+    entry.destroyed = true
+    // `true` = removeView；`false` = 不触碰 stage 的子节点（见 `PixiAppHandle.dispose`）。
+    entry.app.destroy(true, false)
   }
-  app.ticker.stop()
-  container.appendChild(app.canvas)
-  // 124 / D-05：游玩会用到的程序在载入期编完，游玩中第一次画滑条不再同步编译（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler`）。
-  let disposed = false
-  const warmed = warmGameplayShaders(app.renderer, () => !disposed)
+
+  const create = async (options: CreatePixiAppOptions, backgroundAlpha: number): Promise<PoolEntry> => {
+    const app = await deps.createApplication({
+      width: options.width,
+      height: options.height,
+      background: options.background ?? 0x000000,
+      backgroundAlpha,
+      antialias: true,
+      autoDensity: true,
+      resolution: deps.devicePixelRatio(),
+      // 36c：背景模糊滤镜只有 WebGL 实现。`preference` 只是偏好（拿不到 WebGL 时 Pixi 会退到 WebGPU / canvas），
+      // 所以下面还要断言实际类型。
+      preference: 'webgl',
+      // autoStart:false + 不 add 任何 ticker 回调——本类完全不驱动渲染，调用方显式 render()。
+      autoStart: false,
+      sharedTicker: false,
+      // 刻意不设置 powerPreference：见文件头注释。
+    })
+    if (app.renderer.type !== RendererType.WEBGL) {
+      const actual = app.renderer.type
+      app.destroy(true, false)
+      throw new WebGLUnavailableError(actual)
+    }
+    app.ticker.stop()
+    const entry: PoolEntry = { app, backgroundAlpha, leased: true, destroyed: false, warmed: Promise.resolve() }
+    // 124 / D-05：游玩会用到的程序在载入期编完（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler`）。应用活着就编下去，
+    // 中途归还也不停：程序留在这个上下文里给下一局。
+    entry.warmed = deps.warm(app, () => !entry.destroyed)
+    return entry
+  }
+
+  const lease = (entry: PoolEntry, container: HTMLElement, pooled: boolean): PixiAppHandle => {
+    const { app } = entry
+    container.appendChild(app.canvas)
+    let returned = false
+    return {
+      app,
+      canvas: app.canvas,
+      warmed: entry.warmed,
+      resize(width: number, height: number) {
+        if (!returned) app.renderer.resize(width, height)
+      },
+      render() {
+        if (!returned) app.renderer.render(app.stage)
+      },
+      dispose() {
+        if (returned) return
+        returned = true
+        if (!pooled) {
+          destroy(entry)
+          return
+        }
+        app.canvas.remove()
+        app.stage.removeChildren()
+        deps.purgeTextures(app)
+        entry.leased = false
+      },
+    }
+  }
 
   return {
-    app,
-    canvas: app.canvas,
-    warmed,
-    resize(width: number, height: number) {
-      app.renderer.resize(width, height)
+    async acquire(container, options) {
+      const backgroundAlpha = options.backgroundAlpha ?? 1
+      const current = slot
+      if (current && !current.leased) {
+        if (!current.destroyed && current.backgroundAlpha === backgroundAlpha && !deps.isContextLost(current.app)) {
+          current.leased = true
+          const { app } = current
+          app.renderer.background.color = options.background ?? 0x000000
+          app.renderer.resize(options.width, options.height, deps.devicePixelRatio())
+          const handle = lease(current, container, true)
+          // 舞台此时是空的：同步清一帧，挂上去的画布不会先露出上一局最后一帧。
+          app.renderer.render(app.stage)
+          return handle
+        }
+        destroy(current)
+        slot = null
+      }
+      if (current?.leased || creating) {
+        // 上一局还没归还（重开时上一局的创建还在途等）：另建一个不入池的，归还即销毁。池里的那个不动。
+        return lease(await create(options, backgroundAlpha), container, false)
+      }
+      // 槽空：建一个放进槽里。
+      creating = true
+      let entry: PoolEntry
+      try {
+        entry = await create(options, backgroundAlpha)
+      } finally {
+        creating = false
+      }
+      slot = entry
+      return lease(entry, container, true)
     },
-    render() {
-      app.renderer.render(app.stage)
-    },
-    dispose() {
-      // `true`（第一个参数）= removeView，顺带移出 canvas；`false`（第二个参数，等价不传
-      // children/texture/textureSource）= 不触碰 stage 的子节点——各模式渲染器必须在调用本方法
-      // 之前先排空/销毁自己的池，这里的 `app.stage.destroy(false)` 才不会替它们做错误的清理
-      // （皮肤纹理是共享缓存，绝不能被这里的兜底销毁连坐）。
-      disposed = true
-      app.destroy(true, false)
+    reset() {
+      const current = slot
+      if (!current || current.leased) return
+      destroy(current)
+      slot = null
     },
   }
+}
+
+const pool = createPixiAppPool()
+
+/** 取游玩用的 Pixi 应用（141：跨局复用同一个）。 */
+export function acquirePixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
+  return pool.acquire(container, options)
+}
+
+/** 测试用：真销毁池里的应用。 */
+export function resetPixiAppForTests(): void {
+  pool.reset()
 }
