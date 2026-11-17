@@ -72,3 +72,4 @@ overlap 组插值整体：167 生成器下 60 张变化（27 更好、33 更差�
 
 - 先红：只有测试的提交 de8fde8d，17c R1 `--repeat-each=3` 3/3 红（`172/remote-17c-red*.txt`）。
 - 改后回归：提交 0843aebe（与 f60dce77 同一棵树，只改了提交信息），上面「受影响面」列的 20 个 spec 共 102 条，102 过 0 败（`172/remote-reg*.txt`）。并入 a546a23c 带进来的只有 37b / 19f / 36c 的测试辅助改动，与这 20 个 spec 不相交，没有重跑。
+- 并入 76306b46 之后（提交 7ca2f134）：17c、27-3-watch-controls、25e 共 34 条，34 过（`172/remote-post-merge.txt`）。
