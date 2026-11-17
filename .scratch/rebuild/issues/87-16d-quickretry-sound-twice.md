@@ -1,6 +1,6 @@
 # 87：16d「quickRetry 重开音效响一次」远端读到 2 次（基线同样红）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（待分清产品还是测试仪器） · **区域**：游玩 / 过渡屏
 **来源**：收尾批次段 c-set2（2026-11-15）实现方回报
@@ -53,3 +53,5 @@ c-mania2（2026-11-16）报同类：`tests/48m-results-retry-restart.spec.ts:44-
 
 ## Acceptance criteria
 测试仪器票。先红：用同一份新探针对现状基线（没改产品）在 16d、48m 上跑，证明新探针读数恒为 1（旧探针偶发 2）；再加一条探针自测：在页内手动 start 一个 180 ms 的非 restart buffer（例如 dialogPopIn 同款）计数不增加，手动播 restart buffer 计数 +1。验收：16d :433、:257 与 48m :88 本机 ×10 与远端并发 ×10 全绿。
+
+- 2026-11-17 leader 关票：并入集成分支 `2a35e81d`。c-tests：重开音效探针按样本身份认，抽成 tests/helpers/restartSoundProbe.ts，自测 tests/87-restart-sound-probe.spec.ts；自测与 48m 远端 24/24，16d ×10 远端 140/140。

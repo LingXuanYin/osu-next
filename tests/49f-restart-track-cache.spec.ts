@@ -406,3 +406,129 @@ test.describe('49f 离开游玩缓存放手', () => {
     expect(errors).toEqual([])
   })
 })
+
+// ---------------------------------------------------------------------------------------------
+// 105：结算页「重试」同样复用（官方 `ResultsScreen.cs:211-227`：重试 = `player.Restart`，不重新解码）
+// ---------------------------------------------------------------------------------------------
+//
+// 一局要真的打完才有结算页：用 AT（自动游玩）跑一局短谱面。结算页的「重试」（实况、重看、autoplay 三类）都走 `App.loadPlayMaterials`，每次从归档重新切一份字节；
+// 缓存按归档对象 + 音频文件名认（`playTrackCache.ts` 的 `PlayTrackKey`），游玩屏通关进结算页时不释放，离开结算页（回选歌页 / 主菜单）才放。
+//
+// 拔线：缓存改回按字节对象认 ⇒ 结算页重试之后计数是 { 2, 2 }（无 mod：{ 2, 0 }），红；`Gameplay` 通关卸载时仍释放 ⇒ 同样 { 2, 2 }，红；
+//       `App` 离开结算页不释放 ⇒ 最后一条「回收」用例轮询到超时，红。
+
+/** 谱面 R：音轨 14 s，第一个物件在 3 s，共 4 个：AT 一局很快打完，进结算页。 */
+const MAP_R: LoaderFixture = { ...DEFAULT_FIXTURE, setId: 949610, title: '105 Results Retry', audioSeconds: 14, objectMs: 3_000, objectCount: 4, background: false }
+
+/** Mods 浮层里只留 `chip`（`null` = 无速度 mod）与 AT。 */
+async function setModWithAutoplay(page: Page, chip: 'dt' | 'ht' | null): Promise<void> {
+  await openSongSelectMods(page)
+  const clear = page.getByTestId('mod-deselect-all')
+  if (await clear.isEnabled()) await clear.click()
+  if (chip) {
+    await page.getByTestId(`mod-chip-${chip}`).click()
+    await expect(page.getByTestId(`mod-chip-${chip}`)).toHaveClass(/active/)
+  }
+  await page.getByTestId('mod-chip-at').click()
+  await expect(page.getByTestId('mod-chip-at')).toHaveClass(/active/)
+  await closeSongSelectMods(page)
+}
+
+async function setupResults(page: Page): Promise<{ errors: string[] }> {
+  await installLoaderClock(page)
+  await installFocusStub(page)
+  await page.addInitScript(installProbe49f)
+  const errors = collectPageErrors(page)
+  await openLibraryWith(page, loaderOsz(MAP_R))
+  return { errors }
+}
+
+/** 等 AT 局打完、结算页出现（真实时间：音轨在放）。 */
+async function waitForResults(page: Page): Promise<void> {
+  await expect(page.getByTestId('results-retry')).toBeVisible({ timeout: 60_000 })
+}
+
+/** 结算页点「重试」（普通）：过渡屏按重开进入，手动时钟走完进场缩放与去抖，新一局放行并起播。 */
+async function retryNormalFromResults(page: Page): Promise<void> {
+  await rememberGameplayNode(page)
+  await page.getByTestId('results-retry').click()
+  await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
+  await setLoaderElapsed(page, 650)
+  await waitForNewGameplayNode(page)
+  await waitForAssembled(page)
+  await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'debouncing')
+  await setLoaderElapsed(page, 1150)
+  await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'released')
+  await waitForGameplayPlaying(page)
+  await advanceLoaderClock(page, 1200)
+  await expect(loaderRoot(page)).toHaveCount(0)
+}
+
+test.describe('105 结算页重试复用解码与伸缩结果', () => {
+  for (const mod of [
+    { chip: 'dt', tempo: DT, expected: { decodes: 1, stretches: 1 } },
+    { chip: 'ht', tempo: HT, expected: { decodes: 1, stretches: 1 } },
+    { chip: null, tempo: 1, expected: { decodes: 1, stretches: 0 } },
+  ] as const) {
+    test(`${mod.chip ?? '无速度 mod'}：打完一局进结算页，点「重试」不再解码、不再新建伸缩 worker，起播的仍是${mod.tempo === 1 ? '原始' : '伸缩后'}的音轨`, async ({ page }) => {
+      test.setTimeout(240_000)
+      const { errors } = await setupResults(page)
+      await setModWithAutoplay(page, mod.chip)
+      await startAndReachPlaying(page)
+      expect(await readPair(page), '第一局').toEqual(mod.expected)
+      await waitForResults(page)
+      expect(await readPair(page), '进结算页之后（卸载游玩屏）没有再解码').toEqual(mod.expected)
+
+      await retryNormalFromResults(page)
+      expect(await readPair(page), '结算页重试之后').toEqual(mod.expected)
+      const { startDurations } = await readCounts(page)
+      expect(startDurations.at(-1)!, '重试起播的是缓存里的那份').toBeCloseTo(MAP_R.audioSeconds / mod.tempo, 1)
+      expect(errors).toEqual([])
+    })
+  }
+
+  test('DT：结算页按住 quickRetry 快速重试，同样复用', async ({ page }) => {
+    test.setTimeout(240_000)
+    const { errors } = await setupResults(page)
+    await setModWithAutoplay(page, 'dt')
+    await startAndReachPlaying(page)
+    await waitForResults(page)
+    expect(await readPair(page)).toEqual({ decodes: 1, stretches: 1 })
+
+    await restartQuick(page)
+    expect(await readPair(page), '结算页快速重试之后').toEqual({ decodes: 1, stretches: 1 })
+    expect(errors).toEqual([])
+  })
+
+  test('DT：结算页点回选歌页再开同一首——离开这条链就释放，重新解码、重新伸缩', async ({ page }) => {
+    test.setTimeout(240_000)
+    const { errors } = await setupResults(page)
+    await setModWithAutoplay(page, 'dt')
+    await startAndReachPlaying(page)
+    await waitForResults(page)
+    expect(await readPair(page)).toEqual({ decodes: 1, stretches: 1 })
+
+    await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    await startAndReachPlaying(page)
+    expect(await readPair(page), '离开结算页时释放：新一次游玩重新解码、重新伸缩').toEqual({ decodes: 2, stretches: 2 })
+    expect(errors).toEqual([])
+  })
+
+  // 内存：缓存只握着当前这一首；离开结算页回选歌页之后解码结果能被回收（与上面「回收」两条同一个判据）。
+  test('DT：结算页回选歌页之后，缓存放手，解码出来的那份能被回收；结算页上它还握着', async ({ page }) => {
+    test.setTimeout(240_000)
+    const { errors } = await setupResults(page)
+    await setModWithAutoplay(page, 'dt')
+    await startAndReachPlaying(page)
+    await waitForResults(page)
+    expect(await aliveDecodedAfterGc(page), '结算页上：缓存握着解码结果（重试要用）').toBe(1)
+
+    await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    await expect
+      .poll(() => aliveDecodedAfterGc(page), { message: '回到选歌页：缓存放手，解码结果能被回收', timeout: 20_000, intervals: [250, 500, 1_000] })
+      .toBe(0)
+    expect(errors).toEqual([])
+  })
+})

@@ -384,6 +384,19 @@ for (const colouring of [false, true]) {
     // 列 0 的长条头在 3250：到点附近按下并保持（真实按键）。高光的时刻全部取渲染器读数里的 pressTime / releaseTime，
     // 不依赖按键落在哪一毫秒；只要落在判定窗里（OD 5 的 Meh 窗 ±136 ms）长条头就被接住、进入按住状态。
     await waitUntilTrackTime(page, NOTE.longHeadMs - 20)
+    // 96：「按下时刻」另外读按键事件自己的游玩时刻（页内 keydown 捕获监听里读 `__owCurrentTrackTimeMs`），不拿渲染器「第一帧看到按住」的时刻去和长条头比 40 ms
+    // （`ManiaPlayfieldRenderer.ts:2120-2140` 的 pressTime 是渲染这一帧的游玩时刻：按键往返 + 输入处理 + 最多一帧，本机 `--gpu` 帧 31 ms，改前本机 16 条红 3 条）。
+    await page.evaluate(() => {
+      const w = window as unknown as { __owCurrentTrackTimeMs: () => number; __ow20bKeyAt?: number }
+      w.__ow20bKeyAt = undefined
+      window.addEventListener(
+        'keydown',
+        (e) => {
+          if (e.key === 'd' && w.__ow20bKeyAt === undefined) w.__ow20bKeyAt = w.__owCurrentTrackTimeMs()
+        },
+        true,
+      )
+    })
     await page.keyboard.down('d')
     const held = await sampleHighlight(page, 900)
     await page.keyboard.up('d')
@@ -393,7 +406,17 @@ for (const colouring of [false, true]) {
     const pressTime = held.find((s) => s.pressTime !== null)?.pressTime
     expect(pressTime, '按住期应当读到按下时刻').toBeDefined()
     const press = pressTime as number
-    close(press, NOTE.longHeadMs, 40, '按下时刻（游玩时刻）应在长条头附近')
+    const keyAt = await page.evaluate(() => (window as unknown as { __ow20bKeyAt?: number }).__ow20bKeyAt)
+    expect(keyAt, '页内读到了按键事件的游玩时刻').toBeDefined()
+    // 按键事件落在长条头的判定窗里（OD 5 的 Meh 窗 ±136 ms）：头被接住、进入按住状态，后面的高光读数才成立（这条是原来 ±40 ms 想守的前提，往返延迟不该让它红）。
+    close(keyAt as number, NOTE.longHeadMs, 136, '按键事件的游玩时刻应落在长条头的判定窗里')
+    // 渲染器读到的按下时刻（pressTime）= 按键之后的第一个渲染帧：不早于按键事件，至多晚 2 帧（输入处理 + 一帧量化）再留 20 ms。
+    const gaps = held.slice(1).map((s, i) => s.t - held[i]!.t).sort((a, b) => a - b)
+    const frameGap = gaps[Math.floor(gaps.length / 2)] ?? 17
+    const lag = press - (keyAt as number)
+    test.info().annotations.push({ type: '20b-press-lag', description: JSON.stringify({ keyAt, press, lagMs: Math.round(lag * 10) / 10, frameGap: Math.round(frameGap * 10) / 10 }) })
+    expect(lag, `渲染器读到的按下时刻不早于按键事件（差 ${lag.toFixed(1)} ms）`).toBeGreaterThanOrEqual(-2)
+    expect(lag, `渲染器读到的按下时刻至多晚按键事件 2 帧 + 20 ms（差 ${lag.toFixed(1)} ms，帧间隔 ${frameGap.toFixed(1)} ms）`).toBeLessThanOrEqual(2 * frameGap + 20)
     const start = press + (160 - (press % 160))
     const steady = held.filter((s) => s.releaseTime === null && s.t >= start)
     expect(steady.length, `起点 ${start} 之后至少采到 15 帧（共 ${held.length} 帧，按下 ${press}）`).toBeGreaterThan(15)

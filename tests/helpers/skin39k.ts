@@ -119,6 +119,8 @@ ${lines}
 export async function openSettings(page: Page): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  // 96：同 maniaScroll20b 的 openSettings——等抽屉滑完（`transform: none`）再返回。
+  await expect(page.locator('.settings-overlay'), '设置抽屉滑入停稳').toHaveCSS('transform', 'none')
 }
 
 export async function closeSettings(page: Page): Promise<void> {

@@ -1,6 +1,6 @@
 # 96：47r 退出窗口用例远端高红率；gotoSongSelect 本机偶发卡在主菜单
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（测试仪器，第 2 条可能与 49x 有关） · **区域**：测试仪器 / 主菜单导航
 **来源**：收尾批次段 c-play3（2026-11-15）实现方回报
@@ -95,3 +95,5 @@ c-ss3 段（2026-11-16）对第 2 条多一份旁证：它本机 59 ×4 里有�
 【B 档（本票不做，写进 needs-repro 另开）】songSelect43v.ts clickAtRest 右键会被后到的 scroll 关菜单（c-ss3 已在 49n 绕开，要复现需选歌页滚动 + 右键菜单时序）；gotoSongSelect 本机偶发卡在点主菜单按钮（navigation.ts:80-81，需要在本机 ×20 抓卡死时的 DOM：menu-logo / menu-button-play 是否可点、是否被 intro 或过渡层盖住）；39d taiko:352、36c:552、37b:261 读像素偶发；46i:162 Form 菜单向上翻转；43n:396-419 共用 window.__s43n 竞态；44b:830、44d:636、39e、18b S6、48m:88。这些要先拿到失败时的读数再定，不要盲改。
 
 【验收/先红接缝】A 档每条先在原用例上拿到失败读数或构造最小竞态再改：1/2 用远端 ×20（node tools/local/e2e.mjs <槽位> <端口> --gpu tests/47r-...）；其余改完后受影响 spec 本机 ×10 全绿即可，不新增产品断言。改完只提交 tests/，commit 信息以 96 开头。
+
+- 2026-11-17 leader 关票：并入集成分支 `2a35e81d`。c-tests：A 档完成，47r 远端基线 ×10 红 11 → 20/20；21b-1、toast38b、设置抽屉 helper、20b 一并改稳，远端 ×3 共 240/240。核对不成立的 catch19f pauseOnce、20j baseB、waitForFilterApplied 未动。28b-2 渐回判据不锚定起点开成 156。
