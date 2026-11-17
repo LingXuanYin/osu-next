@@ -5,14 +5,15 @@
 // （`LegacySkinExtensions.GetTextures` 的 `FindProvider`，`:66-81`），帧、`@2x`、`AnimationFramerate` 都取那一层自己的。没有哪一层答时对应字段为 null，渲染器画内置外观
 // （已知偏离：官方此时由 classic 默认层答出旧版部件；classic 的贴图不是 MIT、不可抄，内置外观是它的替身）。
 //
-// 贴图缓存：按 data URI + 裁切上限，随皮肤变更清空（同 `skinTextureBridge.ts`：皮肤纹理是共享只读缓存项，不销毁）。
+// 贴图缓存：按 data URI + 裁切上限，归所属皮肤的那一套纹理（179：`skinTexturesFor(skin)` 的 `lazy`，随这一套过帧后退役；以前是模块级缓存、换皮肤只清表不销毁）。
 
 import type { Texture } from 'pixi.js'
-import { currentSkin, onSkinChanged } from '../../skin/currentSkin.ts'
+import { skinTexturesFor } from './skinTextureBridge.ts'
+import type { LazyTextureSet } from '../shared/textureSetRetirement.ts'
+import { currentSkin } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
-import { loadImageTexture } from '../../skin/loadImageTexture.ts'
 import { OBJECT_RADIUS } from '../../difficulty/difficultyRanges.ts'
 import type { HitResult } from '../../scoring/hitResult.ts'
 import type { RgbColour } from '../../skin/types.ts'
@@ -75,17 +76,12 @@ const FOLLOW_CIRCLE_MAX = 384
 /** 空的皮肤：没有任何旧版部件（节点单测、未导入皮肤时的形状）。 */
 export const NO_LEGACY_FEEDBACK_SKIN: LegacyFeedbackSkin = { version: undefined, followPoint: null, followCircle: null, judgements: new Map(), overlayAboveNumber: true, sliderBall: null, sliderBorder: { r: 255, g: 255, b: 255 }, sliderTrackOverride: null, lighting: null }
 
-const textureCache = new Map<string, Promise<Texture>>()
-onSkinChanged(() => textureCache.clear())
-
-function loadCropped(url: string, scale: number, maxWidth: number, maxHeight: number): Promise<Texture> {
-  const key = `${maxWidth}x${maxHeight}@${scale}|${url}`
-  let promise = textureCache.get(key)
-  if (promise === undefined) {
-    promise = loadImageTexture(url).then((raw) => (Number.isFinite(maxWidth) ? cropTextureToMaxDisplaySize(raw, scale, maxWidth, maxHeight) : raw))
-    textureCache.set(key, promise)
-  }
-  return promise
+/** 179：同一套里，同一张图按同一个裁切上限只解一次；纹理（含裁出来的那份）登记在这一套名下。 */
+function loadCropped(textures: LazyTextureSet, url: string, scale: number, maxWidth: number, maxHeight: number): Promise<Texture> {
+  return textures.lazy(`frame:${maxWidth}x${maxHeight}@${scale}|${url}`, async (scope) => {
+    const raw = await scope.loadImage(url)
+    return Number.isFinite(maxWidth) ? scope.trackCrop(cropTextureToMaxDisplaySize(raw, scale, maxWidth, maxHeight)) : raw
+  })
 }
 
 /** 皮肤层 → 规则表要问的三件事（`LegacyLayerView`）。 */
@@ -97,41 +93,41 @@ export function legacyLayerView(layer: LegacySkinLayer): LegacyLayerView {
   }
 }
 
-async function loadFrame(layer: LegacySkinLayer, url: string, textureName: string, maxWidth: number, maxHeight: number): Promise<LegacyFrame> {
+async function loadFrame(textures: LazyTextureSet, layer: LegacySkinLayer, url: string, textureName: string, maxWidth: number, maxHeight: number): Promise<LegacyFrame> {
   const scale = layer.getTextureScale(textureName) ?? 1
-  return { texture: await loadCropped(url, scale, maxWidth, maxHeight), scale }
+  return { texture: await loadCropped(textures, url, scale, maxWidth, maxHeight), scale }
 }
 
 /** 取这一层答的动画：有 `名-0` 起的帧序列用帧序列（连续取到第一个缺的为止），否则单张 `名`；两者都没有为 null。`maxWidth/maxHeight` 是每帧的显示尺寸上限（`WithMaximumSize`）。
  *  48e：taiko 的旧版命中爆炸也用它（`TaikoPlayfieldRenderer.ts`，普通图与强击图取自同一层）。 */
-export async function loadLayerAnimation(layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean, separator = '-'): Promise<LegacyAnimation | null> {
+export async function loadLayerAnimation(textures: LazyTextureSet, layer: LegacySkinLayer, name: string, maxWidth: number, maxHeight: number, readFrameRate: boolean, separator = '-'): Promise<LegacyAnimation | null> {
   const urls = layer.getAnimationFrameUrls(name, separator)
   let frames: LegacyFrame[]
   if (urls.length > 0) {
-    frames = await Promise.all(urls.map((url, i) => loadFrame(layer, url, `${name}${separator}${i}`, maxWidth, maxHeight)))
+    frames = await Promise.all(urls.map((url, i) => loadFrame(textures, layer, url, `${name}${separator}${i}`, maxWidth, maxHeight)))
   } else {
     const url = layer.getTextureUrl(name)
     if (url === null) return null
-    frames = [await loadFrame(layer, url, name, maxWidth, maxHeight)]
+    frames = [await loadFrame(textures, layer, url, name, maxWidth, maxHeight)]
   }
   const frameLengthMs = readFrameRate ? legacyFrameLengthMs(frames.length, layer.getConfig<string>('AnimationFramerate')) : LEGACY_SIXTY_FRAME_MS
   return { frames, frameLengthMs }
 }
 
 /** 皮肤链上第一个答出这个动画的层的动画。 */
-async function loadChainAnimation(layers: readonly LegacySkinLayer[], name: string, maxWidth: number, maxHeight: number): Promise<LegacyAnimation | null> {
+async function loadChainAnimation(textures: LazyTextureSet, layers: readonly LegacySkinLayer[], name: string, maxWidth: number, maxHeight: number): Promise<LegacyAnimation | null> {
   for (const layer of layers) {
-    const animation = await loadLayerAnimation(layer, name, maxWidth, maxHeight, true)
+    const animation = await loadLayerAnimation(textures, layer, name, maxWidth, maxHeight, true)
     if (animation !== null) return animation
   }
   return null
 }
 
 /** 皮肤链上第一个有 `sliderb` / `sliderb0` 的层的滑条球（`OsuLegacySkinTransformer.cs:173-177` 的门，逐层问）。帧的取法是 `GetTextures("sliderb", …, animatable: true, separator: "")`（`LegacySliderBall.cs:48`）。 */
-async function loadSliderBall(layers: readonly LegacySkinLayer[]): Promise<LegacySliderBallSkin | null> {
+async function loadSliderBall(textures: LazyTextureSet, layers: readonly LegacySkinLayer[]): Promise<LegacySliderBallSkin | null> {
   const layer = layers.find((l) => l.getTextureUrl('sliderball') !== null)
   if (layer === undefined) return null
-  const animation = await loadLayerAnimation(layer, 'sliderb', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX, false, '')
+  const animation = await loadLayerAnimation(textures, layer, 'sliderb', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX, false, '')
   if (animation === null) return null
   return {
     frames: animation.frames,
@@ -141,25 +137,25 @@ async function loadSliderBall(layers: readonly LegacySkinLayer[]): Promise<Legac
 }
 
 /** 48w：皮肤链上第一个有 `lighting` 图的层的单张图（`SkinnableSprite` 的查找逐层问，先答的赢；不裁尺寸，`SkinnableLighting` 没有 `maxSize`）。 */
-async function loadLighting(layers: readonly LegacySkinLayer[]): Promise<LegacyFrame | null> {
+async function loadLighting(textures: LazyTextureSet, layers: readonly LegacySkinLayer[]): Promise<LegacyFrame | null> {
   for (const layer of layers) {
     const url = layer.getTextureUrl('lighting')
-    if (url !== null) return loadFrame(layer, url, 'lighting', Infinity, Infinity)
+    if (url !== null) return loadFrame(textures, layer, url, 'lighting', Infinity, Infinity)
   }
   return null
 }
 
-async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJudgementPlan): Promise<LegacyJudgementSkin> {
+async function loadJudgement(textures: LazyTextureSet, layers: readonly LegacySkinLayer[], plan: LegacyJudgementPlan): Promise<LegacyJudgementSkin> {
   if (plan.kind === 'none') return { kind: 'none' }
   const layer = layers[plan.layer]!
   if (plan.kind === 'tickHit') {
     const url = layer.getTextureUrl(plan.texture)!
-    return { kind: 'tickHit', frame: await loadFrame(layer, url, plan.texture, Infinity, Infinity) }
+    return { kind: 'tickHit', frame: await loadFrame(textures, layer, url, plan.texture, Infinity, Infinity) }
   }
   // 判定动画：`GetAnimation(名, true, false)`，没有 `maxSize`、帧长固定 1000 / 60、不循环。
-  const animation = (await loadLayerAnimation(layer, plan.animation, Infinity, Infinity, false))!
+  const animation = (await loadLayerAnimation(textures, layer, plan.animation, Infinity, Infinity, false))!
   let particle: LegacyFrame | null = null
-  if (plan.particle !== null) particle = await loadFrame(layer, layer.getTextureUrl(plan.particle)!, plan.particle, Infinity, Infinity)
+  if (plan.particle !== null) particle = await loadFrame(textures, layer, layer.getTextureUrl(plan.particle)!, plan.particle, Infinity, Infinity)
   return { kind: 'piece', animation, particle }
 }
 
@@ -168,21 +164,27 @@ async function loadJudgement(layers: readonly LegacySkinLayer[], plan: LegacyJud
  * 渲染器构造时按 `currentSkin` `await` 一次；48u：游玩中改「谱面皮肤」「谱面颜色」时按目标开关下的快照（`ComposedSkin.snapshot`）再解一份，渲染器换层时整份换上。
  */
 export async function loadLegacyFeedbackSkin(skin: ComposedSkin = currentSkin): Promise<LegacyFeedbackSkin> {
+  if (skin.legacyLayers().length === 0) return NO_LEGACY_FEEDBACK_SKIN
+  // 179：归这一套纹理（`skinTexturesFor(skin)`）：同一套里只解一次，解出的纹理随这一套过帧后退役。
+  const textures = skinTexturesFor(skin)
+  return textures.lazy('legacyFeedback', () => decodeLegacyFeedbackSkin(textures, skin))
+}
+
+async function decodeLegacyFeedbackSkin(textures: LazyTextureSet, skin: ComposedSkin): Promise<LegacyFeedbackSkin> {
   const layers = skin.legacyLayers()
-  if (layers.length === 0) return NO_LEGACY_FEEDBACK_SKIN
   const views = layers.map(legacyLayerView)
   const judgements = new Map<HitResult, LegacyJudgementSkin>()
   await Promise.all(
     LEGACY_JUDGEMENT_RESULTS.map(async (result) => {
       const plan = planLegacyJudgement(result, views)
-      if (plan !== null) judgements.set(result, await loadJudgement(layers, plan))
+      if (plan !== null) judgements.set(result, await loadJudgement(textures, layers, plan))
     }),
   )
   const [followPoint, followCircle, sliderBall, lighting] = await Promise.all([
-    loadChainAnimation(layers, 'followpoint', OBJECT_RADIUS * 2, OBJECT_RADIUS),
-    loadChainAnimation(layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
-    loadSliderBall(layers),
-    loadLighting(layers),
+    loadChainAnimation(textures, layers, 'followpoint', OBJECT_RADIUS * 2, OBJECT_RADIUS),
+    loadChainAnimation(textures, layers, 'sliderfollowcircle', FOLLOW_CIRCLE_MAX, FOLLOW_CIRCLE_MAX),
+    loadSliderBall(textures, layers),
+    loadLighting(textures, layers),
   ])
   return {
     version: skin.getConfig<number>('Version'),

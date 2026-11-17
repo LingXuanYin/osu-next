@@ -31,7 +31,7 @@
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
-import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet, type LazyTextureSet, type OwnedTextureScope } from '../shared/textureSetRetirement.ts'
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -43,7 +43,7 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
 }
 
 /** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）：果实等单张图与接盘的帧组各自按逻辑名缓存。 */
-export class CatchSkinTextures implements DisposableTextureSet {
+export class CatchSkinTextures implements DisposableTextureSet, LazyTextureSet {
   readonly skin: ComposedSkin
   /** 175：这一套创建的全部纹理（含接盘的帧组），换掉之后由 `dispose` 销毁。 */
   readonly #owner = new TextureOwner()
@@ -111,6 +111,11 @@ export class CatchSkinTextures implements DisposableTextureSet {
     })()
     this.#catcherVisuals.set(elementName, promise)
     return promise
+  }
+
+  /** 179：属于这一套、但不是按逻辑名单张取的部件（连击数字体）的懒取：同一个 `key` 在这一套里只加载一次，解出的纹理登记在这一套名下，随它退役。 */
+  lazy<T>(key: string, load: (scope: OwnedTextureScope) => Promise<T>): Promise<T> {
+    return this.#owner.once(key, () => load(this.#owner))
   }
 
   /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
