@@ -200,3 +200,79 @@ test.describe('1280×720 动效', () => {
     expect(errors).toEqual([])
   })
 })
+
+// 199：工具栏第一次出现时，位移动画要在调度之后的下一帧起步，不是三帧之后。
+//
+// 量法：页内把 `Element.prototype.animate` 包一层，工具栏的位移动画（关键帧里有 `translate`）创建时记下那一帧的时钟（`document.timeline.currentTime`，帧内所有回调共用同一个值）；
+// 此后每个 rAF 记 `currentTime` 与 `pending`。从创建那一帧往后数：第 1 帧动画被「定起点」（`currentTime` 仍是 0），第 2 帧 `currentTime > 0`，这是 WAAPI 在主线程上的最好成绩，
+// 所以判据是 `currentTime > 0` 最晚出现在创建之后的第 2 帧。官方的变换在调度那一帧的 `Update` 里就从 0 起步（`Toolbar.cs:287-298`、`ButtonSystem.cs:498`）。
+// 冷 / 暖分档同上（192）：冷档（新浏览器第一次）里 GPU 程序编译会让头几帧变成长帧，只记读数；暖档断言。
+test.describe('1280×720 工具栏首次出现的起步', () => {
+  test.use({ viewport: { width: 1280, height: 720 } })
+
+  test('主菜单点 logo：工具栏位移动画创建后 2 帧内 currentTime > 0（暖档断言，冷档记读数）', async ({}, testInfo) => {
+    testInfo.setTimeout(180_000)
+    const use = testInfo.project.use
+    let storageState: unknown
+    await parallaxOffAtBoot({ baseURL: use.baseURL }, async (state) => {
+      storageState = state
+    })
+    const browser = await chromium.launch({ ...(use.launchOptions ?? {}), channel: use.channel, headless: use.headless ?? true })
+    try {
+      for (const tier of ['cold', 'warm'] as const) {
+        const ctx = await browser.newContext({ baseURL: use.baseURL, storageState: storageState as never, viewport: { width: 1280, height: 720 } })
+        try {
+          const page = await ctx.newPage()
+          const errors = collectPageErrors(page)
+          await gotoMainMenuInitial(page)
+          await page.mouse.move(5, 5)
+          await waitForLogoSettled(page)
+          await page.waitForTimeout(800)
+          await page.evaluate(() => {
+            const w = window as unknown as { __owSlide: { created: number | null; frames: { now: number; ct: number | null; pending: boolean }[]; anim: Animation | null; stop: boolean } }
+            const state: typeof w.__owSlide = { created: null, frames: [], anim: null, stop: false }
+            w.__owSlide = state
+            const orig = Element.prototype.animate
+            Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions): Animation {
+              const a = orig.call(this, keyframes, options)
+              if (state.anim === null && this.getAttribute('data-testid') === 'toolbar' && Array.isArray(keyframes) && keyframes.some((k) => 'translate' in k)) {
+                state.anim = a
+                state.created = Number(document.timeline.currentTime)
+              }
+              return a
+            }
+            const frame = (now: number): void => {
+              if (state.stop) return
+              const a = state.anim
+              state.frames.push({ now, ct: a === null ? null : typeof a.currentTime === 'number' ? a.currentTime : Number(a.currentTime), pending: a?.pending ?? false })
+              requestAnimationFrame(frame)
+            }
+            requestAnimationFrame(frame)
+          })
+          await page.getByTestId('menu-logo').click()
+          await page.mouse.move(5, 5)
+          await page.waitForTimeout(1100)
+          const r = await page.evaluate(() => {
+            const s = (window as unknown as { __owSlide: { created: number | null; frames: { now: number; ct: number | null; pending: boolean }[]; stop: boolean } }).__owSlide
+            s.stop = true
+            return { created: s.created, frames: s.frames }
+          })
+          expect(r.created, `${tier}：工具栏位移动画有创建`).not.toBeNull()
+          const after = r.frames.filter((f) => f.now > r.created!)
+          const idx = after.findIndex((f) => f.ct !== null && f.ct > 0 && !f.pending)
+          const framesToStart = idx < 0 ? Infinity : idx + 1
+          const startMs = idx < 0 ? null : after[idx]!.now - r.created!
+          const stats = frameStats(r.frames.map((f) => f.now))
+          await saveReading(testInfo, `131-first-show-start-${tier}`, { tier, created: r.created, framesToStart, startMs, firstFrames: after.slice(0, 8), stats })
+          testInfo.annotations.push({ type: `131-first-show-${tier}`, description: JSON.stringify({ framesToStart, startMs, p50: stats.p50, max: stats.max }) })
+          expect(errors, `${tier} 页面错误`).toEqual([])
+          if (tier === 'warm') expect(framesToStart, `暖档：创建后第 ${framesToStart} 帧 currentTime 才 > 0（${startMs} ms），应 ≤ 2`).toBeLessThanOrEqual(2)
+        } finally {
+          await ctx.close()
+        }
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+})

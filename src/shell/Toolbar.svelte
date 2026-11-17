@@ -133,8 +133,9 @@
       if (!h && !poseShown) {
         poseShown = true
         el.style.visibility = 'visible'
-        void tweenTo(el, 'translate', '0 0', 500, outQuint)
-        void tweenTo(el, 'opacity', '1', 125, outQuint)
+        // 199：出现的两条轨在创建这一刻就定起点（`startNow`），不等合成器：调度那一帧起步，`currentTime` 下一帧就 > 0（官方 `Toolbar.cs:287-298` 在 `Update` 里从 0 起步）。
+        void tweenTo(el, 'translate', '0 0', 500, outQuint, 0, true)
+        void tweenTo(el, 'opacity', '1', 125, outQuint, 0, true)
       } else if (h && poseShown) {
         poseShown = false
         void Promise.all([tweenTo(el, 'translate', '0 -100%', 500, outQuint), tweenTo(el, 'opacity', '0', 500, inQuint)]).then((done) => {
