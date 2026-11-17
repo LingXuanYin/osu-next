@@ -218,11 +218,18 @@
    * 从当前值起步、满时长（官方 `ResizeTo` 是从当前值新起一段变换），打断时不再有 CSS 过渡的「反向缩短」。
    * 先把当前宽与外边距钉在内联样式上：类刚翻，CSS 的终态值（160 / 0）已经生效，不钉就会在这一帧跳过去。
    */
+  /** 展开的时长与延迟（计算样式里的 `--duration-menu-expand`、`--mm-expand-delay`）。挂载时读一次缓存：点击那一刻读计算样式会强制一遍样式重算（点击帧多一遍布局）。 */
+  let expandTokens: { duration: number; delay: number } | null = null
+  function readExpandTokens(el: HTMLElement): { duration: number; delay: number } {
+    const cs = getComputedStyle(el)
+    return { duration: cssMs(cs.getPropertyValue('--duration-menu-expand')), delay: cssMs(cs.getPropertyValue('--mm-expand-delay')) }
+  }
+
   function startExpand(now: number): void {
     if (!buttonEl) return
-    const cs = getComputedStyle(buttonEl)
-    const duration = cssMs(cs.getPropertyValue('--duration-menu-expand'))
-    const delay = expanded ? cssMs(cs.getPropertyValue('--mm-expand-delay')) : 0
+    const tokens = expandTokens ?? readExpandTokens(buttonEl)
+    const duration = tokens.duration
+    const delay = expanded ? tokens.delay : 0
     // 起点：JS 正接管着就取它此刻的值，否则就是上一个静止态（本次翻转之前的 `!expanded`）。
     const fromWidth = widthOwned ? sample(widthChan, now) : expanded ? 0 : initialPx()
     const fromProgress = marginOwned ? sample(expandChan, now) : expanded ? 0 : 1
@@ -374,14 +381,12 @@
       return
     }
 
-    // JS 接管宽度的那几段（展开 / 收起、悬停放大与复原）：写完就是本帧的布局宽，下面直接用它，不再读 DOM。
-    let ownedWidth: number | null = null
+    // JS 接管宽度的那几段（展开 / 收起、悬停放大与复原）：逐帧写内联宽；走完且回到静止宽就交还给 CSS。
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
-      ownedWidth = sample(widthChan, now)
       if (finished && widthTargetIsRest) releaseWidth()
-      else buttonEl.style.width = `${ownedWidth}px`
+      else buttonEl.style.width = `${sample(widthChan, now)}px`
     }
     if (marginOwned) {
       const last = expandChan.segs[expandChan.segs.length - 1]
@@ -392,9 +397,11 @@
     // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
     // 46b：布局宽在每帧最先跑的读取段里读（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算。
-    // 182：展开 / 收起也由 JS 接管之后，宽度只有两端的静止态由 CSS 决定，那时读到的就是这一帧的宽；JS 接管的那几段用上面刚写的值，
-    // 标签透明度、按下层、悬停门槛与这一帧画出来的宽同帧。
-    const width = ownedWidth ?? (layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width)
+    // 182：展开 / 收起也由 JS 接管之后，这里读到的是上一帧写完、帧末布局出来的宽，标签透明度、按下层、悬停门槛最多晚一帧跟上（原先 CSS 过渡走的那几段是同帧的）。
+    // 不用上面刚写的值（布局空间 `u` 里的 px）：读到的是屏上的宽（含舞台缩放，Initial 态与工具栏滑动中舞台比 `u` 大约 5%），与 `initialPx()` 的比对一直是这个口径，
+    // `05f` U7 的公式也按屏上宽逐帧对（允许落后一帧）。
+    // 悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132，展开 / 收起的宽过 128 的那一帧晚一帧，判定结果不变。
+    const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
     const rest = initialPx()
     if (labelEl) labelEl.style.opacity = String(clamp01((width / rest - 0.5) / 0.3))
     // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
@@ -418,6 +425,7 @@
 
   $effect(() => {
     let handle = 0
+    if (buttonEl) expandTokens = readExpandTokens(buttonEl)
     const width = perFrameReading(frameReads, () => buttonEl?.getBoundingClientRect().width ?? 0)
     layoutWidth = width
     const tick = (): void => {
