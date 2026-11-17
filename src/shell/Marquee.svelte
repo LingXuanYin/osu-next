@@ -21,14 +21,17 @@
     align?: 'center' | 'start'
     /** 左右内边距（官方单位）。官方 `Padding = Horizontal 15`：只参与「溢出与否」的判断，不裁内容。 */
     paddingUnits?: number
+    /** 内容变了就换一个值（比如文字本身）：内容换了要立刻重新量，不等尺寸观察器下一轮回调，免得换曲那几帧还拿着旧宽度在滚。 */
+    contentKey?: string
     /** 内容本身，会渲染两份：主份（参数 false）与滚动时的补位份（参数 true，调用方在补位份里别带 data-testid 之类的标识）。 */
     children: Snippet<[boolean]>
   }
-  let { allowScrolling = true, initialDelayMs = 1000, align = 'center', paddingUnits = 15, children }: Props = $props()
+  let { allowScrolling = true, initialDelayMs = 1000, align = 'center', paddingUnits = 15, contentKey = '', children }: Props = $props()
 
   let rootEl: HTMLDivElement | null = $state(null)
   let flowEl: HTMLDivElement | null = $state(null)
-  let mainEl: HTMLSpanElement | null = $state(null)
+  /** 主份里的内联文字壳：量内容的自然宽用它（块级的主份在不滚动时撑满容器，量它的 scrollWidth 会把「刚好放得下」量成溢出）。 */
+  let textEl: HTMLSpanElement | null = $state(null)
   let contentWidth = $state(0)
   let containerWidth = $state(0)
   let unitPx = $state(1)
@@ -38,10 +41,10 @@
   const scrolling = $derived(timeline !== null)
 
   function measure(): void {
-    if (!rootEl || !mainEl) return
+    if (!rootEl || !textEl) return
     const style = getComputedStyle(rootEl)
-    containerWidth = rootEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    contentWidth = mainEl.scrollWidth
+    containerWidth = rootEl.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    contentWidth = textEl.getBoundingClientRect().width
     unitPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s1')) || 1
   }
 
@@ -55,11 +58,17 @@
     measure()
     const observer = new ResizeObserver(measure)
     if (rootEl) observer.observe(rootEl)
-    if (mainEl) observer.observe(mainEl)
+    if (textEl) observer.observe(textEl)
     return () => {
       media.removeEventListener('change', onMedia)
       observer.disconnect()
     }
+  })
+
+  // 内容换了：在这一帧绘制之前重新量（见 `contentKey`）。
+  $effect(() => {
+    contentKey
+    measure()
   })
 
   // 一圈：先停在 0，再线性移 `travelPx`，无限循环。关键帧偏移 = 停留 / 一圈。
@@ -98,8 +107,8 @@
   data-scrolling={scrolling ? 'true' : 'false'}
 >
   <div class="marquee-flow" bind:this={flowEl} style={scrolling ? `gap: calc(var(--s1) * ${MARQUEE_OVERFLOW_SPACING})` : undefined}>
-    <span class="marquee-main" bind:this={mainEl}>{@render children(false)}</span>
-    {#if scrolling}<span class="marquee-filler" aria-hidden="true">{@render children(true)}</span>{/if}
+    <span class="marquee-main"><span class="marquee-text" bind:this={textEl}>{@render children(false)}</span></span>
+    {#if scrolling}<span class="marquee-filler" aria-hidden="true"><span class="marquee-text">{@render children(true)}</span></span>{/if}
   </div>
 </div>
 
