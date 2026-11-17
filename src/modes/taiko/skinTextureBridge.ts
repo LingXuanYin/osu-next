@@ -67,6 +67,7 @@ export class TaikoSkinTextures implements DisposableTextureSet {
   readonly skin: ComposedSkin
   /** 175：这一套创建的全部纹理（含裁切、灰阶转换出来的），换掉之后由 `dispose` 销毁。 */
   readonly #owner = new TextureOwner()
+  #scoreFont: Promise<SkinScoreFont> | null = null
   readonly #cache = new Map<string, Promise<Texture>>()
   readonly #resolved = new Map<string, Texture>()
 
@@ -117,10 +118,24 @@ export class TaikoSkinTextures implements DisposableTextureSet {
     return this.skin.getTextureScale(elementName)
   }
 
+  /** 175：摇铃剩余次数用的分数字体，属于这一套：同一套里只解一次，字形纹理登记在这一套名下，换掉之后随它一起销毁。 */
+  scoreFont(): Promise<SkinScoreFont> {
+    if (!this.#scoreFont) {
+      const loading = loadScoreFont(this.skin, (texture) => this.#owner.track(texture))
+      this.#scoreFont = loading
+      // 失败不缓存：下一局重新取。
+      loading.catch(() => {
+        if (this.#scoreFont === loading) this.#scoreFont = null
+      })
+    }
+    return this.#scoreFont
+  }
+
   /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
   dispose(): void {
     this.#owner.destroyAll()
     this.#resolved.clear()
+    this.#scoreFont = null
   }
 
   names(): string[] {
@@ -216,12 +231,17 @@ export interface SkinScoreFont {
   readonly glyphs: Map<string, LegacyGlyphTexture | null>
 }
 
-export async function loadSkinScoreFont(skin: ComposedSkin = currentSkin): Promise<SkinScoreFont> {
+/** 取某一份皮肤的分数字体：它属于那一份皮肤对应的那一套纹理（`skinTexturesFor`），随那一套退役（175）。 */
+export function loadSkinScoreFont(skin: ComposedSkin = currentSkin): Promise<SkinScoreFont> {
+  return skinTexturesFor(skin).scoreFont()
+}
+
+async function loadScoreFont(skin: ComposedSkin, track: (texture: Texture) => Texture): Promise<SkinScoreFont> {
   const overlapRaw = Number.parseFloat(skin.getConfig<string>('ScoreOverlap') ?? '')
   const fonts = { scorePrefix: skin.getConfig<string>('ScorePrefix'), scoreOverlap: Number.isFinite(overlapRaw) ? overlapRaw : undefined }
   const prefix = legacyFontPrefix('score', fonts)
   const overlap = legacyFontOverlap('score', fonts)
   // 分数字体的字形没有显示上限（`legacyFontMaxDisplaySize('score')` 为 undefined）。
-  const glyphs = await loadLegacyGlyphTable(skin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => Texture.from(await decodeImage(url)) })
+  const glyphs = await loadLegacyGlyphTable(skin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => track(Texture.from(await decodeImage(url))) })
   return { prefix, overlap, glyphs }
 }

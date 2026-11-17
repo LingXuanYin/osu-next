@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getSkinTexture, getSkinTextureSync } from './skinTextureBridge.ts'
+import { getSkinTexture, getSkinTextureSync, loadSkinScoreFont } from './skinTextureBridge.ts'
 import { applyUserLayer, fakePng, installSkinSwapStubs } from '../shared/skinSwapTestKit.mts'
 import { installFakeFrames } from '../shared/fakeFrames.mts'
 
@@ -30,4 +30,36 @@ test('175 taiko 纹理桥：换皮肤，换的那一帧旧纹理（含裁切出�
   const fresh = await getSkinTexture('taiko-barline')
   assert.equal(fresh.destroyed, false)
   assert.equal(getSkinTextureSync('taiko-barline'), fresh)
+})
+
+test('175 taiko 纹理桥：摇铃用的分数字体属于它所属的那一套，换皮肤后过帧一并销毁（字形纹理与源图）', async (t) => {
+  installSkinSwapStubs(t)
+  const frames = installFakeFrames(t)
+  await applyUserLayer({ 'score-0.png': fakePng(20, 24), 'score-1.png': fakePng(21, 24) })
+  const font = await loadSkinScoreFont()
+  const glyphs = ['score-0', 'score-1'].map((name) => font.glyphs.get(name)).filter((glyph) => glyph != null)
+  assert.equal(glyphs.length, 2, '夹具：两个字形取到了')
+  const textures = glyphs.map((glyph) => glyph.texture)
+  const sources = textures.map((texture) => texture.source)
+
+  await applyUserLayer({ 'score-0.png': fakePng(30, 24), 'score-1.png': fakePng(31, 24) })
+  assert.deepEqual(textures.map((texture) => texture.destroyed), [false, false], '换的那一帧：旧字体仍可画')
+
+  frames.stepFrame()
+  frames.stepFrame()
+  assert.deepEqual(textures.map((texture) => texture.destroyed), [true, true])
+  assert.deepEqual(sources.map((source) => source.destroyed), [true, true], '字形的源图一并销毁')
+
+  const fresh = await loadSkinScoreFont()
+  assert.notEqual(fresh, font, '新一套取到的是它自己的字体')
+  assert.equal(fresh.glyphs.get('score-0')?.texture.destroyed, false)
+})
+
+test('175 taiko 纹理桥：同一套里分数字体只加载一次（每局不重复解码）', async (t) => {
+  installSkinSwapStubs(t)
+  installFakeFrames(t)
+  await applyUserLayer({ 'score-0.png': fakePng(20, 24) })
+  const first = await loadSkinScoreFont()
+  const second = await loadSkinScoreFont()
+  assert.equal(second, first)
 })
