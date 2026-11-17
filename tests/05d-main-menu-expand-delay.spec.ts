@@ -38,9 +38,14 @@
 //       有 150 ms 延迟 ⇒ 第一个非零宽度出现在 `t - T > 150` 的第一帧，所以 `elapsed >= 150`（取 `150 - g` 作下界留
 //       一帧的余量）；没有延迟 ⇒ 实测在动作后第 2 帧读到变化，`elapsed ≈ 2g`（计时读数见
 //       `.scratch/rebuild/lane-reports-2026-10-01/05d-evidence/seg2/`）。上界取 `3g + 1`，比实测多留一帧：原先的
-//       `2g + 1` 只比实测多 1 ms 左右，机器忙时掉一帧就会误报。展开时 logo 与收起方向按钮区的「不延迟」都用这个上界（收起时 logo 推迟 150 ms，117 A-16）。
-//   - 仪器自检：`3g + 1 < 150 - g`（帧间隔小于约 37 ms）才分辨得出 150 ms 与 0 ms；否则直接报「仪器分辨不了」，
+//       `2g + 1` 只比实测多 1 ms 左右，机器忙时掉一帧就会误报。收起方向按钮区的「不延迟」用这个上界（收起时 logo 推迟 150 ms，117 A-16）；展开时的 logo 见下一条（94）。
+//   - 94：展开方向的 logo 不再用 `3g + 1`。logo 直径由共享 logo 层 JS 逐帧驱动（`logoLayer.ts` 在 rAF 里发现状态键变化才起补间，起点是那一帧），
+//     点击之后要经「层的 rAF → 写直径 → 探针 rAF」才读得到首个变化，帧延迟 2–4 帧随回调先后与帧率变（本机 31 ms 帧 2–3 帧；远端 16.7 ms 帧第 4 帧 = 66.6 ms 才起步，
+//     上界 3g + 1 = 51 ms 在那里基线 19/20 红）。logo「没被 150 ms 推迟」的判据改成相对量：被推迟的元素（按钮、搁板、按钮区）第一帧都 > 150 ms，
+//     所以 logo 的首帧必须早于 `150 - g`（比任何被推迟的读数都早），且比「开始游玩」按钮的首帧序号小（`logo.n < play.n`）。logo 被错误地也推迟 150 ms 时两条都红。
+//   - 仪器自检：`3g < 150` ms（帧间隔小于 50 ms）才在 150 ms 的窗口里采得到至少 3 帧，`logo.n < play.n` 才有意义；否则直接报「仪器分辨不了」，
 //     不给假绿。本机 `--gpu` 下 rAF 约 31 ms（RDP 会话 32 Hz，见 CLAUDE.md），16.7 ms 只是 SwiftShader 下的值。
+//     收起方向的自检与上界（`3g + 1 < 150 - g`）不动。
 //   - 读数（g、elapsed、各元素第一帧）写进 annotations，`--reporter=line,json` 可逐次读。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -238,8 +243,8 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
   expect(base.settings.w).toBe(0)
   expect(base.band.h).toBe(0)
   expect(base.logo.w).toBe(base.logo.h)
-  // 仪器自检：分辨得出 150 ms 与 0 ms。
-  expect(3 * g + 1, `帧间隔 ${g.toFixed(1)} ms 太大，分辨不了 150 ms 的延迟`).toBeLessThan(OFFICIAL_INITIAL_DELAY_MS - g)
+  // 仪器自检：150 ms 的窗口里至少采得到 3 帧（94：logo 判据是相对量，见文件头）。
+  expect(3 * g, `帧间隔 ${g.toFixed(1)} ms 太大，分辨不了 150 ms 的延迟`).toBeLessThan(OFFICIAL_INITIAL_DELAY_MS)
 
   const play = firstAfter(probe, (s) => s.play.w > 0)
   const settings = firstAfter(probe, (s) => s.settings.w > 0)
@@ -265,8 +270,12 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
     OFFICIAL_INITIAL_DELAY_MS - g,
   )
 
-  // logo 不延迟（`updateLogoState` 在 `BeginDelayedSequence` 之前）：动作后第 2 帧就开始收缩；上界 3g + 1 多留一帧（见文件头）。
-  expect(logo!.elapsed, `logo ${logo!.elapsed.toFixed(1)} ms 开始收缩，不应受 150 ms 影响`).toBeLessThanOrEqual(3 * g + 1)
+  // logo 不延迟（官方 `ButtonSystem.cs:435` 的 `updateLogoState` 在 `BeginDelayedSequence` 之前，`:441` 只有 lastState == Initial 的按钮区才延迟 150 ms，`:493` 的 `logo.ScaleTo(0.5, 200, In)`）。
+  // 94：判据是相对量，不依赖 logo 点击到起步的 2–4 帧合成延迟（见文件头）：首帧早于被推迟元素的下界 150 - g，且序号早于「开始游玩」按钮。
+  expect(logo!.elapsed, `logo ${logo!.elapsed.toFixed(1)} ms（第 ${logo!.n} 帧）开始收缩，应早于被推迟元素的下界 ${(OFFICIAL_INITIAL_DELAY_MS - g).toFixed(1)} ms（不应受 150 ms 影响）`).toBeLessThan(
+    OFFICIAL_INITIAL_DELAY_MS - g,
+  )
+  expect(logo!.n, `logo 第 ${logo!.n} 帧起步，「开始游玩」第 ${play!.n} 帧：logo 应当先起步`).toBeLessThan(play!.n)
 
   // 05d 第 7 条：按钮区整块淡入（官方 `ButtonArea.cs:75-86` 的 `InternalChild.FadeTo(1, 300)`，线性），延迟同 150 ms。
   expect(base.area, '基线：按钮区整块应当是全透明（官方 InternalChild.Alpha = 0，ButtonArea.cs:37）').toBe(0)
