@@ -523,3 +523,93 @@ test('字色档：分界表里的切换点落在两位小数网格上，且恰�
   const declared = [0, ...STAR_TEXT_LIGHT_RANGES.flatMap(([from, to]) => (Number.isFinite(to) ? [from, to] : [from]))]
   assert.deepEqual(declared, flips, '分界表（STAR_TEXT_LIGHT_RANGES）应与由 app.css 色板重算出来的切换点一致')
 })
+
+// ---- 104：未选中的难度面板，三角纹交叉落在文字身后 -----------------------------------------------------------------------------
+//
+// 上面「一」没有建模三角纹，所以量不到「三角纹两条描边环交叉、恰好落在谱师名身后」这个最坏相位（c-ss5 的合成读数最坏 2.98:1，c-ss4 冻在一个无交叉的相位上读到 ≥ 4.91，
+// 两份证据不矛盾：一个量了最坏相位，一个冻在了碰巧没有交叉的相位）。三角纹的图案由面板键哈希出的种子定（`panelSeed`），面板键含导入时生成的 UUID，
+// 每次导入图案都不同，真实像素里没有办法「指定」最坏相位，所以这里按模型把交叉放到每一处：
+//   环叠在一起的 α = (1 − (1 − 顶端 α)²)（两条环在同一平面里先叠），整个平面再乘竖直蒙版 m（面板顶端 1 → 底端 0，`Triangles.svelte` 头注释）。
+//   叠在「行底 ← 星级色渐变（t = 0，最浓）」之上，悬停时再加色（与「一」同）。文字不受三角纹影响（三角纹在文字之下，`.ss-row-tri` 的 `z-index: -1`）。
+//
+// m 取文字在面板内的真实竖直位置。2026-11-17 在 1280×720、DPR 2 的未选中集内难度面板上量过一次（面板高 39.98、三角纹层高 38.98 单位 px）：
+//   对元件截图逐行找字色像素，得到字形墨迹最高一行距面板顶：难度名（--text-primary，18 px）5.5 px ⇒ m = 1 − 5.5 / 38.98 = 0.86；谱师名（14 px，与难度名同一行、基线对齐，大写字母顶更低）
+//   7.5 px ⇒ m = 0.81。笔画只在墨迹范围内，蒙版在墨迹顶最大（m 随竖直位置线性下降），所以取墨迹顶，向上取整到两位小数。
+//   （行盒顶的 m 是 0.94，那里没有墨迹；票面 leader 的粗算取 0.7，低于真实墨迹顶。）证据：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-select3/104-geometry.txt`。
+// 单独成行的面板（标题 / 副行两行，副行文字在第二行，m 更小）比这里的位置更低，由这一格覆盖。
+// 这是最坏相位的模型：两条描边环的交叉点落在每一笔字形最高的那一点后面，且面板的星级恰好取最差的那一档；真实面板上交叉点只有一两个像素大，三角纹又在动，
+// 所以实际读数只会更好。它仍是对「字色能不能压住最坏相位」的判据，不放宽 4.5:1。
+
+const MAPPER_INK_TOP_MASK = 0.81
+const TITLE_INK_TOP_MASK = 0.86
+
+/** 一格：星级 `star`、状态 `state`、三角纹蒙版 `mask`、字色 `text` 的对比度。悬停层在文字之上、同为加色，文字与它身后的底被同一份加色一起提亮（见「102」一节的说明）。 */
+function crossingRatio(text: Rgb, star: number, state: State, mask: number): number {
+  const x = evaluateStarColour(STAR_STOPS, starColourMix(star))
+  const top = SELECTED.triangles.top
+  let bg = over({ rgb: x, alpha: GRADIENT_ALPHA }, SURFACE_1)
+  // 未选中的行：三角纹层不透明度缺省 1（选中行才压到 0.3，见 `readSelectedRowLayers` 里对 `.ss-row-tri` 的断言）。
+  bg = over({ rgb: x, alpha: mask * (1 - (1 - top) ** 2) }, bg)
+  let fg = text
+  if (state === 'hover') {
+    bg = plusLighter(HOVER_LAYER, bg)
+    fg = plusLighter(HOVER_LAYER, fg)
+  }
+  return contrast(fg, bg)
+}
+
+function lowestWithTriangles(text: Rgb, state: State, mask: number): { star: number; ratio: number } {
+  let worst = { star: NaN, ratio: Infinity }
+  for (const star of STARS) {
+    const ratio = crossingRatio(text, star, state, mask)
+    if (ratio < worst.ratio) worst = { star, ratio }
+  }
+  return worst
+}
+
+/** 未选中面板上谱师名与副行文字的实际字色，从产品的 CSS 读（不在这里另写一份）。 */
+const IDLE_MAPPER = colour(songSelectDeclaration('.ss-row-mapper', 'color') ?? '').rgb
+const IDLE_SUB_TEXT = colour(songSelectDeclaration('.ss-row-sub-text', 'color') ?? '').rgb
+
+for (const state of STATES) {
+  for (const [name, text, mask] of [
+    ['谱师名（.ss-row-mapper）', IDLE_MAPPER, MAPPER_INK_TOP_MASK],
+    ['副行文字（.ss-row-sub-text）', IDLE_SUB_TEXT, MAPPER_INK_TOP_MASK],
+    ['难度名（标题行，--text-primary）', TEXT_PRIMARY, TITLE_INK_TOP_MASK],
+  ] as const) {
+    test(`未选中的难度面板 + 三角纹交叉：${state} · ${name} 在星级 0–10 每一档上都 ≥ 4.5:1（蒙版 m = ${mask}）`, (t) => {
+      const worst = lowestWithTriangles(text, state, mask)
+      t.diagnostic(`${state} · ${name}：最低 ${worst.ratio.toFixed(3)}:1，在星级 ${worst.star}`)
+      assert.ok(worst.ratio >= AA, `${state} · ${name}：最低点在星级 ${worst.star}，读数 ${worst.ratio.toFixed(3)}:1，低于 ${AA}:1`)
+    })
+  }
+}
+
+test('对照：谱师名若仍用 --text-secondary，未选中面板上三角纹交叉处确有星级跌破 4.5:1（这条测试能分辨对错）', (t) => {
+  const worst = lowestWithTriangles(TEXT_SECONDARY, 'idle', MAPPER_INK_TOP_MASK)
+  t.diagnostic(`idle · --text-secondary：最低 ${worst.ratio.toFixed(3)}:1，在星级 ${worst.star}`)
+  assert.ok(worst.ratio < AA, `--text-secondary 在三角纹交叉处最低 ${worst.ratio.toFixed(3)}:1 ≥ ${AA}：测试分辨不出 secondary 与 Content2，检查合成函数`)
+})
+
+test('对照：不带三角纹的「一」读不到这个红——--text-secondary 在没有交叉的静止态下 ≥ 4.5:1（c-ss4 那一侧的读数）', (t) => {
+  const worst = lowest(TEXT_SECONDARY, 'idle')
+  t.diagnostic(`idle · --text-secondary（无交叉）：最低 ${worst.ratio.toFixed(3)}:1，在星级 ${worst.star}`)
+  assert.ok(worst.ratio >= AA)
+})
+
+test('诊断：三角纹蒙版 m 取不同值时，各字色在未选中面板上的最低对比度（写进 diagnostic，不断言）', (t) => {
+  const OV_CONTENT2 = colour('var(--ov-content2)').rgb
+  for (const state of STATES)
+    for (const m of [0.5, 0.7, 0.85, 0.94, 1]) {
+      const row = (
+        [
+          ['text-primary', TEXT_PRIMARY],
+          ['text-secondary', TEXT_SECONDARY],
+          ['ov-content2', OV_CONTENT2],
+        ] as const
+      )
+        .map(([name, rgb]) => `${name} ${lowestWithTriangles(rgb, state, m).ratio.toFixed(2)}`)
+        .join(' | ')
+      t.diagnostic(`${state} m=${m}：${row}`)
+    }
+})
