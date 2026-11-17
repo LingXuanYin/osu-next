@@ -6,8 +6,9 @@
 // 每条管线单独一个任务（中间让出），冷缓存下一个程序远端约 100 ms：全挤在一个任务里，过渡屏的动画会停一大段（C-06 / F-05 的同类问题）。
 
 import { AlphaFilter, Container, Graphics, Mesh, MeshGeometry, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
+import { SmoothPathView } from './smoothPathView.ts'
 
-/** 每条管线的最小样本：合批的 Graphics / Sprite（批处理程序）、不合批的 Graphics（GraphicsPipe 自己的程序）、Mesh、带 AlphaFilter 的容器（滤镜程序与它的离屏回合）。 */
+/** 每条管线的最小样本：合批的 Graphics / Sprite（批处理程序）、不合批的 Graphics（GraphicsPipe 自己的程序）、Mesh、带 AlphaFilter 的容器（滤镜程序与它的离屏回合）、平滑路径（173）。 */
 const SAMPLES: ReadonlyArray<() => Container> = [
   () => new Sprite(Texture.WHITE),
   () => new Graphics().circle(0, 0, 1).fill(0xffffff),
@@ -26,6 +27,16 @@ const SAMPLES: ReadonlyArray<() => Container> = [
     filtered.addChild(new Graphics().rect(0, 0, 1, 1).fill(0xffffff))
     filtered.filters = [new AlphaFilter({ alpha: 0.5 })]
     return filtered
+  },
+  // 173：osu 滑条体的平滑路径（预备趟网格 + 着色趟滤镜，`smoothPathView.ts`）。
+  () => {
+    const path = new SmoothPathView()
+    path.setPath([{ x: 0, y: 0 }, { x: 1, y: 0 }], 2, 1)
+    path.setColours(1, () => [1, 1, 1, 1])
+    const holder = new Container()
+    holder.addChild(path.root)
+    holder.on('destroyed', () => path.destroy())
+    return holder
   },
 ]
 

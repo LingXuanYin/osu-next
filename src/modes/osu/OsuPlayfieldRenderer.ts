@@ -9,7 +9,8 @@
 // `sprite.destroy()` 用默认参数（不传 `{texture:true}`），绝不销毁 `skinTextureBridge` 缓存的
 // 共享 Texture。
 
-import { AlphaFilter, Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import type { SmoothPathView } from '../../engine/smoothPathView.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTextureSync, getSkinTextureScale, skinTexturesFor, type OsuSkinTextures } from './skinTextureBridge.ts'
@@ -86,7 +87,7 @@ import {
   argonBallAlphaAt,
   argonBallAngleDeg,
   argonBallArrowScaleAt,
-  argonSliderBodyColours,
+  argonSliderPathColourAt,
   repeatArrowAngleRad,
   repeatArrowPoseInto,
   sliderEndCircleAppearMs,
@@ -122,7 +123,7 @@ import {
 } from './osuLegacyFeedbackCurves.ts'
 import { loadLegacyCursorSkin, type LegacyCursorSkins } from './osuLegacyCursor.ts'
 import { loadLegacyFeedbackSkin, type LegacyFeedbackSkin } from './osuLegacySkin.ts'
-import { legacySliderBodyBands } from './osuLegacySliderBody.ts'
+import { legacySliderPathColourAt } from './osuLegacySliderBody.ts'
 
 /** 判定结果消失后继续可见的时长（毫秒）——纯观感缓冲，不影响判定分辨率（判定早已由
  *  `OsuRuleset` 定型），只是给命中/miss 反馈一个不那么突兀的收尾。 */
@@ -332,12 +333,9 @@ interface SliderVisual {
   readonly bodyShake: Container
   /** 17b S2a 摇晃：身体之外的、会摇的部件（ticks、tail、tailOverlay、arrow、missArrow）所在的内层容器（同一个位移，见 `updateSliderVisual`）。 */
   readonly partsShake: Container
-  readonly body: Graphics
-  /** 17f：内置滑条体淡入 / 淡出时的整体透明度滤镜（只在 `bodyAlpha < 1` 时挂在 `bodyShake` 上；描边本身恒按稳态的 1 / 0.98 画）。
-   *  边框与内部是叠着画的两笔，各自乘 `bodyAlpha` 会让不透明的边框从内部透出来；官方是整块体画成一张图再整体乘 alpha。 */
-  readonly bodyFade: AlphaFilter
-  readonly bodyFadeFilters: AlphaFilter[]
-  bodyFaded: boolean
+  /** 173：滑条体是官方的平滑路径（`engine/smoothPathView.ts`）：路径画进离屏、按路径纹理着色、整体乘 `bodyAlpha`（官方整块体画成一张图再整体乘 alpha，17f）。
+   *  坐标是 osu!px，`body.root` 按画布比例缩放。边缘平滑来自路径纹理最外 2% 的 alpha 渐变，不靠 MSAA。 */
+  readonly body: SmoothPathView
   readonly ticks: Graphics
   /** 导入皮肤的滑条球（一张精灵）。内置外观画 `ballArgon`。 */
   readonly ball: Sprite
@@ -359,12 +357,14 @@ interface SliderVisual {
   lastBodyTint: number
   /** 39g：本帧写进旧版滑条体的边框色（`SliderBorder`）；内置外观没有，保持缺省白。 */
   lastBodyBorderTint: number
-  /** 39g：旧版滑条体上一次画的几何的键（可见点数、画布变换、边框色、主体色、半径）；变了才重画。`legacyBodyCount` 为 0 表示画布上没有（或要重画）。 */
-  legacyBodyTransform: PlayfieldTransform | null
-  legacyBodyCount: number
-  legacyBodyBorder: number
-  legacyBodyAccent: number
-  legacyBodyRadius: number
+  /** 173：上一次建的路径几何的键（可见点数、半径，osu!px）；变了才重建。`pathCount` 为 0 表示没有（或要重建）。 */
+  pathCount: number
+  pathRadius: number
+  /** 173：上一次建的路径纹理的键（外观 0 内置 / 1 旧版 / −1 没建、边框色、主体色、半径）；变了才重建。 */
+  pathColourKind: number
+  pathColourBorder: number
+  pathColourAccent: number
+  pathColourRadius: number
   /** 22h-2：本帧写进 tick 描边的各 alpha（原地复用，每帧 `length = 0` 重填，不分配新数组）。 */
   readonly lastTickAlphas: number[]
   /** 17f：本帧每个 tick 圈的读数（对象只增不减，`tickReadCount` 为本帧有效个数；测试钩子读）。 */
@@ -899,48 +899,32 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const bodyTint = legacyBody ? rgbToPixiTint(bodyColour) : comboTint
     visual.lastBodyTint = bodyTint
     if (legacyBody) visual.lastBodyBorderTint = rgbToPixiTint(this.legacy.sliderBorder)
-    // 17f：内置滑条体淡入 / 淡出时，两笔描边恒按稳态的不透明度画，整体乘 `bodyAlpha` 交给滤镜（只在 < 1 时挂）；稳态不经滤镜。
-    // 39g：旧版滑条体的各带是「替换」叠画（`none` 混合），必须在一块独立的离屏里画完再整体乘 `bodyAlpha`，所以恒挂滤镜。
-    const fadeBody = legacyBody || bodyAlpha < 1
-    if (fadeBody) visual.bodyFade.alpha = bodyAlpha
-    if (fadeBody !== visual.bodyFaded) {
-      visual.bodyShake.filters = fadeBody ? visual.bodyFadeFilters : null
-      visual.bodyFaded = fadeBody
-    }
     const drawsBody = visibleFraction > 0 && bodyAlpha > 0 && s.pathPoints.length >= 2
     const visiblePointCount = drawsBody ? Math.max(2, Math.round(s.pathPoints.length * visibleFraction)) : 0
-    if (legacyBody) {
-      // 旧版滑条体的几何只在这几个量变了时重画（贴着路径的 11 笔描边，逐帧重画太贵）：可见点数（snaking）、画布变换、颜色、半径。
-      if (!drawsBody) {
-        if (visual.legacyBodyCount !== 0) {
-          visual.body.clear()
-          visual.legacyBodyCount = 0
-        }
-      } else if (visual.legacyBodyTransform !== transform || visual.legacyBodyCount !== visiblePointCount || visual.legacyBodyBorder !== visual.lastBodyBorderTint || visual.legacyBodyAccent !== bodyTint || visual.legacyBodyRadius !== s.radius) {
-        visual.body.clear()
-        visual.body.blendMode = 'none'
-        const halfWidthPx = s.radius * k
-        for (const band of legacySliderBodyBands(this.legacy.sliderBorder, bodyColour)) {
-          this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-          visual.body.stroke({ width: 2 * halfWidthPx * band.widthRatio, color: band.colour, alpha: band.alpha, cap: 'round', join: 'round' })
-        }
-        visual.legacyBodyTransform = transform
-        visual.legacyBodyCount = visiblePointCount
-        visual.legacyBodyBorder = visual.lastBodyBorderTint
-        visual.legacyBodyAccent = bodyTint
-        visual.legacyBodyRadius = s.radius
+    // 173：滑条体照官方画成平滑路径（`engine/smoothPathView.ts`）。路径半径（osu!px）：内置 `OUTER_GRADIENT_SIZE / 2 × Scale`（`ArgonSliderBody.cs:19-24`），
+    // 旧版 `OBJECT_RADIUS × Scale`（`PlaySliderBody.cs:34`）。取色：内置边框连击色 + `Darken(4)` 内部、0.98（`osuSliderParts.ts`）；旧版阴影 / SliderBorder / 渐变主体（`osuLegacySliderBody.ts`）。
+    // 几何只在可见点数或半径变了时重建，路径纹理只在颜色或半径变了时重建；整体透明度每帧写进着色趟。
+    visual.bodyShake.visible = drawsBody
+    if (drawsBody) {
+      const pathRadius = legacyBody ? s.radius : (ARGON_OUTER_GRADIENT_SIZE / 2) * (s.radius / OBJECT_RADIUS)
+      if (visual.pathCount !== visiblePointCount || visual.pathRadius !== pathRadius) {
+        visual.body.setPath(s.pathPoints, visiblePointCount, pathRadius)
+        visual.pathCount = visiblePointCount
+        visual.pathRadius = pathRadius
       }
-    } else visual.body.clear()
-    if (argonCircles && drawsBody) {
-      // 17f：内置滑条体（`ArgonSliderBody.cs`）：路径半径 `OUTER_GRADIENT_SIZE / 2`（比命中圈外径窄），外侧 `GRADIENT_THICKNESS` 宽的一圈是连击色边框（不透明），里面是 `Darken(4)` 的连击色、不透明度 0.98。
-      // 两笔描边叠画：先整宽的边框色，再窄一圈的内部色（用修正色抵掉不透明边框透出的 2%，见 `argonSliderBodyColours`）。
-      const colours = argonSliderBodyColours(comboColour)
-      const outerWidth = ARGON_OUTER_GRADIENT_SIZE * unitPx
-      const innerWidth = (ARGON_OUTER_GRADIENT_SIZE - 2 * ARGON_GRADIENT_THICKNESS) * unitPx
-      this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-      visual.body.stroke({ width: outerWidth, color: colours.border, alpha: 1, cap: 'round', join: 'round' })
-      this.traceSliderPath(visual.body, s, visiblePointCount, transform)
-      visual.body.stroke({ width: innerWidth, color: colours.inner, alpha: colours.innerAlpha, cap: 'round', join: 'round' })
+      const colourKind = legacyBody ? 1 : 0
+      const borderTint = legacyBody ? visual.lastBodyBorderTint : 0
+      if (visual.pathColourKind !== colourKind || visual.pathColourBorder !== borderTint || visual.pathColourAccent !== bodyTint || visual.pathColourRadius !== pathRadius) {
+        visual.body.setColours(pathRadius, legacyBody ? legacySliderPathColourAt(this.legacy.sliderBorder, bodyColour) : argonSliderPathColourAt(comboColour))
+        visual.pathColourKind = colourKind
+        visual.pathColourBorder = borderTint
+        visual.pathColourAccent = bodyTint
+        visual.pathColourRadius = pathRadius
+      }
+      const origin = transform.toCanvas(0, 0)
+      visual.body.root.position.set(origin.x, origin.y)
+      visual.body.root.scale.set(k)
+      visual.body.alpha = bodyAlpha
     }
 
     // 17f：tick、折返（箭头）按它们各自的出现时刻与命中 / 漏接过渡画（官方 `DrawableSliderTick`、`DrawableSliderRepeat`，对所有皮肤共用）。
@@ -1231,7 +1215,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
 
-    const body = this.nodes.graphics() // 独立 GraphicsContext（默认构造），见类头注释——永不共享。
+    const body = this.nodes.smoothPath() // 173：每个滑条各自一套几何与路径纹理，永不共享。
     const ticks = this.nodes.graphics()
     const ball = this.nodes.sprite(getSkinTextureSync('sliderball'))
     const follow = this.nodes.sprite(getSkinTextureSync('sliderfollowcircle'))
@@ -1242,8 +1226,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     tailFlash.visible = false
     for (const s of [ball, follow, tail, tailOverlay, tailFlash]) s.anchor.set(0.5)
     const ballArgon = new ArgonBallView(this.nodes)
-    // Pixi 8 的滤镜默认 `resolution: 1`、`antialias: 'off'`：高 DPI 屏上体会被放大糊开、圆头出锯齿（第二轮视觉验证里看到），所以两项都跟随渲染器。
-    const bodyFade = new AlphaFilter({ alpha: 1, resolution: 'inherit', antialias: 'inherit' })
     const arrows: ArrowSlot[] = []
     for (let i = 0; i < ARGON_ARROW_SLOTS; i++) arrows.push(new ArrowSlot(this.nodes))
     // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。
@@ -1259,19 +1241,20 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const partsShake = this.nodes.container()
     bodyContainer.label = 'osu-slider-body'
     partsContainer.label = 'osu-slider-parts'
-    bodyShake.addChild(body) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
+    bodyShake.addChild(body.root) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
     partsShake.addChild(tail, tailOverlay, tailFlash, ticks) // 尾（kiai 闪在 overlay 之上）< tick < 折返
     for (const slot of arrows) partsShake.addChild(slot.root, slot.legacy)
     bodyContainer.addChild(bodyShake, partsShake)
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
     this.objectsLayer.addChildAt(bodyContainer, 0)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, bodyShake, partsShake, body, bodyFade, bodyFadeFilters: [bodyFade], bodyFaded: false, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, legacyBodyTransform: null, legacyBodyCount: 0, legacyBodyBorder: 0, legacyBodyAccent: 0, legacyBodyRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, pathCount: 0, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
 
   private releaseSlider(visual: SliderVisual): void {
-    visual.body.clear()
-    visual.legacyBodyCount = 0 // 画布清了，旧版滑条体下次取出时必须重画
+    visual.bodyShake.visible = false
+    visual.pathCount = 0 // 下次取出时按新滑条重建几何与路径纹理
+    visual.pathColourKind = -1
     visual.ticks.clear()
     visual.ball.visible = false
     visual.ballArgon.hide()
@@ -1285,10 +1268,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.tail.alpha = 1
     visual.tailOverlay.alpha = 1
     visual.lastBodyAlpha = 1
-    if (visual.bodyFaded) {
-      visual.bodyShake.filters = null
-      visual.bodyFaded = false
-    }
     visual.lastTickAlphas.length = 0
     visual.tickReadCount = 0
     // 21e 1b-A2：失败掉落写在逐物件容器上，回池时复原成恒等；不清纹理、几何引用（回池不等于销毁）。
@@ -1671,7 +1650,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           bodyTint: v.lastBodyTint,
           bodyBorderTint: v.lastBodyBorderTint,
           tailTint: v.tail.tint as number,
-          bodyFadeFilterAlpha: v.bodyFaded ? v.bodyFade.alpha : null,
+          bodyFadeFilterAlpha: v.bodyShake.visible ? v.body.alpha : null,
           ballVisible: v.ballArgon.root.visible || v.ball.visible,
           ballX: v.ballArgon.root.visible ? v.ballArgon.root.position.x : v.ball.position.x,
           ballY: v.ballArgon.root.visible ? v.ballArgon.root.position.y : v.ball.position.y,
@@ -2347,8 +2326,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // `body`/`ticks` 各自默认构造、各自拥有独立 `GraphicsContext`——`destroy()` 不传参数只销毁
       // 自己独占的那份，不会连坐任何其它滑条（类头注释）。`ball`/`follow`/`arrow` 是皮肤纹理
       // Sprite，同上不传 `{texture:true}`，绝不销毁共享纹理本身。
-      visual.bodyShake.filters = null
-      visual.bodyFade.destroy()
       visual.body.destroy()
       visual.ticks.destroy()
       visual.ball.destroy()

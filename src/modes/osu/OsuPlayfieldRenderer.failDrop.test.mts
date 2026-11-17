@@ -11,7 +11,7 @@
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { Container, Graphics, Mesh, Sprite, Text } from 'pixi.js'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { FailDropSnapshot } from '../shared/failDropHook.ts'
@@ -116,8 +116,9 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
   //   Graphics(ticks), Sprite(tail), Sprite(tailOverlay), Sprite(ball), Sprite(follow), Sprite(arrow)
   //   Sprite(glow), Sprite(disc), Sprite(ring)
+  //   (6) 173：滑条体从 Graphics 描边换成官方的平滑路径（`engine/smoothPathView.ts`）：身体内层里是挂着着色趟滤镜的容器，叶子是预备趟的网格。
   const want = [
-    Graphics, // 滑条体
+    Mesh, // 滑条体（平滑路径的预备趟网格）
     Sprite, // 尾
     Sprite, // 尾 overlay
     Sprite, // 尾 kiai 闪（39m）
@@ -158,7 +159,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   assert.equal(body!.children.length, 2)
   const bodyShake = body!.children[0] as Container
   assert.equal(bodyShake.children.length, 1)
-  assert.ok(bodyShake.children[0] instanceof Graphics)
+  assert.equal((bodyShake.children[0] as Container).label, 'smooth-path', '173：身体内层里是平滑路径的根容器')
   const partsShake = body!.children[1] as Container
   assert.deepEqual(
     partsShake.children.map((c) => c.constructor.name),

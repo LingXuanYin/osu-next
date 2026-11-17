@@ -698,7 +698,8 @@ test('滑条 snaking in（D362）：设置 sliderSnakingIn 关掉后，淡入期
     const objects = rig.stage.children.find((c) => c.label === 'osu-objects') as Container
     const bodyContainer = objects.children.find((c) => c.label === 'osu-slider-body') as Container
     const shake = bodyContainer.children[0] as Container
-    return (shake.children[0] as Container).getLocalBounds().width
+    // 173：滑条体是平滑路径（`body.root` 按画布比例缩放、内部是 osu!px），量画布上的包围盒。
+    return (shake.children[0] as Container).getBounds().width
   }
   // AR 5：preempt 1200、淡入 400（官方 `400 × min(1, preempt / 450)`）；t = 2100 时淡入进度 (2100 − 1800) / 400 = 0.75。
   rig.renderer.render(rig.ruleset, 2100)

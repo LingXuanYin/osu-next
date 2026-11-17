@@ -9,11 +9,12 @@
 // 判据（17b 设计 §2.4、票面验收 3）：同一张谱面第二轮播放时，`created` 不增长，每个池的 live + free 不增长。
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
+import { SmoothPathView } from '../../engine/smoothPathView.ts'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
 import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
 
-export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container'
+export type OsuNodeKind = 'Sprite' | 'Graphics' | 'Text' | 'Container' | 'SmoothPath'
 
 /** 渲染器里的可视对象池：圆（含滑条头；导入皮肤与内置 Argon 两种合计）、滑条、转盘、跟随点；17b S2b 加判定文字、环爆环、tick miss 圆点三个池；48w 加判定光（皮肤带 `lighting` 才有节点）。 */
 export type OsuPoolName = 'circle' | 'slider' | 'spinner' | 'follow' | 'judgementText' | 'judgementRing' | 'judgementDot' | 'judgementLighting'
@@ -35,7 +36,7 @@ export interface OsuFeedbackStatsSnapshot {
 
 /** 渲染器里所有 Pixi 节点的唯一建造入口，按种类计数。 */
 export class OsuNodeFactory {
-  private readonly counts: Record<OsuNodeKind, number> = { Sprite: 0, Graphics: 0, Text: 0, Container: 0 }
+  private readonly counts: Record<OsuNodeKind, number> = { Sprite: 0, Graphics: 0, Text: 0, Container: 0, SmoothPath: 0 }
 
   sprite(texture: Texture): Sprite {
     this.counts.Sprite += 1
@@ -45,6 +46,12 @@ export class OsuNodeFactory {
   graphics(): Graphics {
     this.counts.Graphics += 1
     return new Graphics()
+  }
+
+  /** 173：滑条体（官方平滑路径：网格 + 着色趟滤镜 + 路径纹理）。 */
+  smoothPath(): SmoothPathView {
+    this.counts.SmoothPath += 1
+    return new SmoothPathView()
   }
 
   text(options: TextOptions): Text {

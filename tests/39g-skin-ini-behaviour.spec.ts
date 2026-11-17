@@ -360,10 +360,10 @@ const COMBO: Rgb = [12, 140, 36] // buildSkinOsk39f 写的 Combo1
 /** 圈半径（osu 像素）：`LegacyRulesetExtensions.cs:46-60`，CS 5。 */
 const CIRCLE_RADIUS_OSU = 64 * hitObjectScale(5)
 
-/** 官方 `LegacySliderBody.cs:27-44` 的体心颜色（sRGB 直接插值，通道 0..255）：`Darken(0.1)` → `lighten(accent, 0.5)`，本仓体心带取第 8 带中点 t = 15/16；再以 0.7 的不透明度叠在背景上。 */
+/** 官方 `LegacySliderBody.cs:27-44` 的体心颜色（sRGB 直接插值，通道 0..255）：`Darken(0.1)` → `lighten(accent, 0.5)`，中心线 t = 1（173 起按路径纹理着色，不再离散成带）；再以 0.7 的不透明度叠在背景上。 */
 function bodyCentreOver(accent: Rgb, bg: Rgb): Rgb {
   const lighten = (c: number): number => Math.min(1, (c / 255) * (1 + 0.5 * 0.25) + 0.25) * 255
-  const t = 15 / 16
+  const t = 1
   const body = accent.map((c) => c / 1.1 + t * (lighten(c) - c / 1.1))
   return [0, 1, 2].map((i) => bg[i]! + 0.7 * (body[i]! - bg[i]!)) as unknown as Rgb
 }
@@ -413,7 +413,7 @@ async function objectsProbe(page: Page, ini: Record<string, string | number>, fr
       }
     }
   }
-  // 淡出（结束 5714.3 之后 240 ms 线性）：5834 是一半左右。整体 alpha 走滤镜（旧版滑条体恒挂它），读钩子给的滤镜 alpha 与边框带像素。
+  // 淡出（结束 5714.3 之后 240 ms 线性）：5834 是一半左右。整体 alpha 乘在平滑路径的着色趟上（173），读钩子给的 alpha 与边框带像素。
   const fadeSnap = await seekPausedAt(page, 5834)
   const fadeImg = await shot(page, `${name}-fadeout`)
   const cy = play.toClient(OBJECTS_MAP.slider.x, OBJECTS_MAP.slider.y).y
