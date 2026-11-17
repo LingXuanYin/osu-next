@@ -1,7 +1,7 @@
 // 21 号票：`gameplayPlayState.ts` 的穷举转移测试——纯函数，不需要 DOM/AudioContext。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { transitionPlayState, RESULTS_DISPLAY_DELAY_MS, menuKindFor, canRestartFrom, type GameplayPlayState } from './gameplayPlayState.ts'
+import { transitionPlayState, resumeGateSkipped, RESULTS_DISPLAY_DELAY_MS, menuKindFor, canRestartFrom, type GameplayPlayState } from './gameplayPlayState.ts'
 
 function step(
   state: GameplayPlayState,
@@ -44,6 +44,43 @@ test('requestResume：osu!（有确认门）paused → resumeGate，时钟仍不
   assert.equal(result.state, 'resumeGate')
   assert.deepEqual(result.effects, ['hidePauseMenu', 'showResumeGate'])
   assert.ok(!result.effects.includes('resumeClock'), '确认门阶段时钟还不能启动')
+})
+
+// 146：官方 `OsuResumeOverlay.PopIn`（`OsuResumeOverlay.cs:67-73`）：暂停前最后一帧游玩光标是隐藏的（`GameplayCursor.LastFrameState == Hidden`，`GameplayCursorContainer.cs:12-23`），
+// 或光标中心不在 drawableRuleset 内，不出门、直接 `Resume()`。只有 osu! 有这个分支（taiko / catch / mania 的 `DelayedResumeOverlay` 没有）。
+test('requestResume（146）：skipResumeGate 为真时 paused → playing + 恢复时钟，不经确认门（与无确认门的分支同构）', () => {
+  const result = step('paused', { type: 'requestResume', skipResumeGate: true }, { usesResumeGate: true })
+  assert.equal(result.state, 'playing')
+  assert.deepEqual(result.effects, ['hidePauseMenu', 'resumeClock'])
+  assert.ok(!result.effects.includes('showResumeGate'))
+})
+
+test('requestResume（146）：skipResumeGate 为假或缺省仍进确认门', () => {
+  for (const event of [{ type: 'requestResume' as const, skipResumeGate: false }, { type: 'requestResume' as const }]) {
+    const result = step('paused', event, { usesResumeGate: true })
+    assert.equal(result.state, 'resumeGate')
+    assert.deepEqual(result.effects, ['hidePauseMenu', 'showResumeGate'])
+  }
+})
+
+test('requestResume（146）：skipResumeGate 只在 paused 里读，其余状态仍是 no-op', () => {
+  for (const s of ['loading', 'playing', 'resumeGate', 'failing', 'failed', 'resultsPending', 'finished'] as const) {
+    assert.deepEqual(step(s, { type: 'requestResume', skipResumeGate: true }, { usesResumeGate: true }), { state: s, effects: [] })
+  }
+})
+
+test('resumeGateSkipped（146）真值表：osu! 只在「最后一帧光标可见且在游玩区内」时出门，其余三格直接放行；非 osu! 恒不放行', () => {
+  assert.equal(resumeGateSkipped({ mode: 'osu', cursorVisibleLastFrame: true, cursorInStage: true }), false)
+  assert.equal(resumeGateSkipped({ mode: 'osu', cursorVisibleLastFrame: true, cursorInStage: false }), true)
+  assert.equal(resumeGateSkipped({ mode: 'osu', cursorVisibleLastFrame: false, cursorInStage: true }), true)
+  assert.equal(resumeGateSkipped({ mode: 'osu', cursorVisibleLastFrame: false, cursorInStage: false }), true)
+  for (const mode of ['taiko', 'catch', 'mania'] as const) {
+    for (const visible of [true, false]) {
+      for (const inStage of [true, false]) {
+        assert.equal(resumeGateSkipped({ mode, cursorVisibleLastFrame: visible, cursorInStage: inStage }), false, `${mode} 的倒数门官方没有放行分支`)
+      }
+    }
+  }
 })
 
 test('gateResumeClicked：resumeGate → playing + 恢复时钟；非 resumeGate 状态是 no-op', () => {
