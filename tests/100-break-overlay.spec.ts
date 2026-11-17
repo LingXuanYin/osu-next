@@ -114,9 +114,8 @@ test('100 休息段中点：覆盖层各部件在，准确率与计分一致，�
   expect(accuracy).toBeLessThan(1)
   await expect(page.getByTestId('break-accuracy')).toHaveText(formatAccuracy(accuracy))
   await expect(page.getByTestId('break-grade')).not.toHaveText('')
-  await expect(page.getByTestId('break-info')).toContainText('CURRENT PROGRESS'.toLowerCase(), { ignoreCase: true })
 
-  // 标题大写由样式给（官方 `.ToUpper()`）：渲染后的文本是大写。
+  // 标题大写由样式给（官方 `.ToUpper()`）；界面语言不固定，不比文字，读计算样式。
   const titleTransform = await page.getByTestId('break-info').locator('.info-title').evaluate((el) => getComputedStyle(el).textTransform)
   expect(titleTransform).toBe('uppercase')
 })
