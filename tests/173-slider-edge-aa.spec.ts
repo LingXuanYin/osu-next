@@ -143,9 +143,9 @@ async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<vo
   const bgSamples = [mean(cx + 1.4 * r, cy), mean(cx + r, cy - r), mean(cx + r, cy + r)]
   const bg = [0, 1, 2].map((i) => (bgSamples[0]![i]! + bgSamples[1]![i]! + bgSamples[2]![i]!) / 3) as unknown as Rgb
 
-  // 颜色：边框带（离中线 0.9 R，正上方，尾端点左侧 0.5 R 处是直段）是连击色；体心是 0.98 × 连击色 / 5 叠在背景上。
-  const border = mean(cx - 0.5 * r, cy - 0.9 * r)
-  const centre = mean(cx - 0.5 * r, cy)
+  // 颜色：边框带（离中线 0.9 R，正上方，尾端点左侧 1.3 R 处是直段，避开 380 处的 tick 圈）是连击色；体心是 0.98 × 连击色 / 5 叠在背景上。
+  const border = mean(cx - 1.3 * r, cy - 0.9 * r)
+  const centre = mean(cx - 1.3 * r, cy)
   for (let i = 0; i < 3; i++) {
     expect(Math.abs(border[i]! - combo[i]!), `边框带通道 ${i}：${border.map((v) => v.toFixed(0))}，连击色 ${combo}`).toBeLessThanOrEqual(8)
     const wantCentre = bg[i]! + 0.98 * (combo[i]! / 5 - bg[i]!)
