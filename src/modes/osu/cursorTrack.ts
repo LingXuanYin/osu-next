@@ -68,7 +68,10 @@ export class CursorTrack {
   }
 
   private static isDownAtIn(list: readonly DownInterval[], timeMs: number): boolean {
-    for (const iv of list) {
+    // 181：从后往前找（结果是「有没有区间覆盖」，与遍历顺序无关）。判定按 1 ms 网格采样后，滑条跟踪每毫秒查一次「现在按着没有」，
+    // 按着时覆盖它的通常就是最后一个区间，从后往前一步就停；从前往后要走完整局的全部按键。
+    for (let i = list.length - 1; i >= 0; i--) {
+      const iv = list[i]!
       if (timeMs < iv.start) continue
       if (iv.end === null || timeMs <= iv.end) return true
     }
@@ -183,19 +186,22 @@ export class CursorTrack {
       return true
     }
 
-    // 有序数组，线性扫描足够（单局游玩的采样密度不会让这里成为热点；如需要可换二分）。
-    for (let i = 1; i < n; i++) {
-      const b = this.samples[i]!
-      if (b.timeMs < timeMs) continue
-      const a = this.samples[i - 1]!
-      const span = b.timeMs - a.timeMs
-      const w = span < 1e-9 ? 0 : (timeMs - a.timeMs) / span
-      out.x = a.x + (b.x - a.x) * w
-      out.y = a.y + (b.y - a.y) * w
-      return true
+    // 181：二分找第一个 `timeMs >= 查询时刻` 的采样 b（`recordMove` 保证按 timeMs 单调不减）。原来是从头线性扫描：现场游玩时
+    // 1000 Hz 指针一局几十万个采样，而 181 起判定每毫秒查一次落在最新采样之前的时刻，线性扫描会让每帧耗时随局内时间线性增长。
+    // 此处 first.timeMs < timeMs < last.timeMs，所以 b 存在且下标 >= 1，结果与线性扫描取到的同一对 (a, b) 相同。
+    let lo = 1
+    let hi = n - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.samples[mid]!.timeMs < timeMs) lo = mid + 1
+      else hi = mid
     }
-    out.x = last.x
-    out.y = last.y
+    const b = this.samples[lo]!
+    const a = this.samples[lo - 1]!
+    const span = b.timeMs - a.timeMs
+    const w = span < 1e-9 ? 0 : (timeMs - a.timeMs) / span
+    out.x = a.x + (b.x - a.x) * w
+    out.y = a.y + (b.y - a.y) * w
     return true
   }
 
@@ -257,7 +263,31 @@ export class CursorTrack {
    *  时间表达就会退化成上面说的那个吞样本 bug。2026-09-12 一度只留序号游标、把这个下界弄丢了，
    *  后果是转盘开始**之前**按住鼠标划一圈就能白拿一个 bonus tick（实测 360°/1 tick）。 */
   samplesAfterSeq(afterSeq: number, fromInclusive: number, toInclusive: number): CursorSample[] {
-    return this.samples.filter((s) => s.seq > afterSeq && s.timeMs >= fromInclusive && s.timeMs <= toInclusive)
+    // 180：二分找第一个 seq > afterSeq 的位置再往后取，不再整表 filter（结果相同：`samples` 按记录顺序存，seq 严格递增、timeMs 单调不减）。
+    // 现场游玩时输入前的扫除也要消费转盘采样（`OsuRuleset.passivePass` 扫除分支），每个指针事件都会调到这里。
+    // 起点取「seq > afterSeq」与「timeMs >= fromInclusive」两个下界中较晚的一个：还没开始的转盘 afterSeq 是 -1，只按 seq 找会从头走到 toInclusive。
+    const list = this.samples
+    let lo = 0
+    let hi = list.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (list[mid]!.seq <= afterSeq) lo = mid + 1
+      else hi = mid
+    }
+    let lo2 = lo
+    hi = list.length
+    while (lo2 < hi) {
+      const mid = (lo2 + hi) >>> 1
+      if (list[mid]!.timeMs < fromInclusive) lo2 = mid + 1
+      else hi = mid
+    }
+    const out: CursorSample[] = []
+    for (let i = lo2; i < list.length; i++) {
+      const s = list[i]!
+      if (s.timeMs > toInclusive) break
+      out.push(s)
+    }
+    return out
   }
 
   /** 丢弃早于 `beforeMs` 的采样/已闭合的按下区间——调用方保证不会再查询这之前的时刻。 */
