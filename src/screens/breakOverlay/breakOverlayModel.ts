@@ -36,6 +36,26 @@ export const GLOW_ICON_FINAL_OFFSET = 0.22
 export const BLURRED_ICON_OFFSCREEN_OFFSET = 0.7
 export const BLURRED_ICON_FINAL_OFFSET = 0.38
 
+// 中央阴影（`BreakOverlay.cs:58-81`）：80×4 的 CircularContainer（CornerRadius = 2）带 EdgeEffect（Radius 260、Roundness 12、色 Gray(0.2) α0.8）。
+// 框架逐步代入（`CompositeDrawable.DrawNode.cs:115-146`、`sh_Masking.h:63-124`）：遮罩矩形外扩 260 → 600×524；
+// CornerRadius = 2 + 260 + 12 = 274；BlendRange = 260；AlphaExponent = 2。着色器每轴取 |x| − 300 + 274 = |x| − 26 与 |y| − 262 + 274 = |y| + 12，
+// 后者恒正，所以恒走「缩小矩形之外」那支：dist = hypot(max(0, |x| − 26), |y| + 12) / 260，alpha = min(274 / 260 − dist, 1)²。
+export const SHADOW_COLOUR_ALPHA = 0.8
+export const SHADOW_HALF_WIDTH = 300
+export const SHADOW_HALF_HEIGHT = 262
+const SHADOW_CORNER_RADIUS = 2 + 260 + 12
+const SHADOW_BLEND_RANGE = 260
+
+/** 阴影在相对容器中心的 (x, y)（官方单位）处的 alpha 因子（0..1，尚未乘色的 0.8 与淡入淡出）。遮罩矩形之外为 0。 */
+export function shadowAlphaAt(x: number, y: number): number {
+  const ax = Math.abs(x)
+  const ay = Math.abs(y)
+  if (ax >= SHADOW_HALF_WIDTH || ay >= SHADOW_HALF_HEIGHT) return 0
+  const dist = Math.hypot(Math.max(0, ax - 26), ay + 12) / SHADOW_BLEND_RANGE
+  const factor = Math.min(SHADOW_CORNER_RADIUS / SHADOW_BLEND_RANGE - dist, 1)
+  return factor <= 0 ? 0 : factor * factor
+}
+
 /** 官方 `Period`（`BreakTracker` 收窄后的区间）。 */
 export interface BreakDisplayPeriod {
   readonly start: number

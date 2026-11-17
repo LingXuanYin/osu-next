@@ -22,6 +22,7 @@
   import { rankLetter } from '../resultsRank.ts'
   import { breakArrowsBlurredParallaxContent, breakArrowsGlowParallaxContent } from '../background/parallaxDriver.ts'
   import type { BreakPeriodLike } from '../localPlayingState.ts'
+  import { breakShadowTextureUrl } from './shadowTexture.ts'
   import { breakPeriodsOf, displayPeriodAt, remainingFractionAt, stateAt, stepRemainingBar } from './breakOverlayModel.ts'
 
   interface Props {
@@ -37,6 +38,9 @@
     shown?: boolean
   }
   let { breaks, timeMs, accuracy, rank, shown = true }: Props = $props()
+
+  /** 阴影位图（运行期生成一次，见 `shadowTexture.ts`）。 */
+  const shadowImage = breakShadowTextureUrl()
 
   const periods = $derived(breakPeriodsOf(breaks))
   const period = $derived(displayPeriodAt(periods, timeMs))
@@ -77,7 +81,7 @@
   style:--break-fade={view.fadeAlpha}
   aria-hidden="true"
 >
-  <div class="shadow" data-testid="break-glow"></div>
+  <div class="shadow" data-testid="break-glow" style:background-image={shadowImage}></div>
 
   <div class="bar-adjust" data-testid="break-remaining" data-bar-adjust-width={view.barAdjustWidth.toFixed(4)} style:--break-adjust={view.barAdjustWidth}>
     <div class="bar" style:--break-fraction={barFraction}></div>
@@ -110,13 +114,27 @@
           <span class="glyph">{@render chevron()}</span>
         </div>
       </div>
-      <div class="parallax" use:breakArrowsBlurredParallaxContent>
-        <div class="icon blurred left" style:--break-offset={-view.arrowOffsets.blurred}>
-          <span class="halo">{@render chevron()}</span>
-        </div>
-        <div class="icon blurred right" style:--break-offset={view.arrowOffsets.blurred}>
-          <span class="halo">{@render chevron()}</span>
-        </div>
+    </div>
+  {/if}
+</div>
+
+<!-- 外侧的模糊箭头（官方 `BlurredIcon`：`EffectBlending = Additive`、`DrawOriginal = false`，`BlurredIcon.cs:13-14`）：加法混合要和下面的游玩画布叠，
+     所以它必须是 `.break-overlay` 的兄弟、自己带 z-index（混合的背景是最近的层叠上下文）；它的祖先链上不能有层叠上下文（`.break-overlay` 因 `container-type` 与 `z-index` 就是一个，所以不能包着它）。
+     混合元素本身可以带 transform 的子节点（视差容器）。 -->
+<div
+  class="break-additive"
+  class:hidden={!visible}
+  data-testid="break-arrows-additive"
+  style:--break-fade={view.fadeAlpha}
+  aria-hidden="true"
+>
+  {#if visible}
+    <div class="parallax" use:breakArrowsBlurredParallaxContent>
+      <div class="icon blurred left" style:--break-offset={-view.arrowOffsets.blurred}>
+        <span class="halo">{@render chevron()}</span>
+      </div>
+      <div class="icon blurred right" style:--break-offset={view.arrowOffsets.blurred}>
+        <span class="halo">{@render chevron()}</span>
       </div>
     </div>
   {/if}
@@ -139,11 +157,26 @@
     color: #fff;
   }
 
-  .break-overlay.hidden {
+  .break-overlay.hidden,
+  .break-additive.hidden {
     visibility: hidden;
   }
 
-  /* 中央发光横条的阴影：外接 600 × 524（80 + 2·260，4 + 2·260），alpha 从中心 0.8 按 (1 − ρ)² 衰减到 0（ρ 为归一化半径）。灰 0.2 = rgb(51, 51, 51)。 */
+  /* 加法混合的箭头层：与 `.break-overlay` 同层（z-index 6）、DOM 在它之后，所以画在它的发光箭头之上（官方 BreakArrows 里模糊层在后）。
+     `plus-lighter`：结果 = 背景 + 源（按源的 alpha），对应官方 `BlendingParameters.Additive`。 */
+  .break-additive {
+    --break-u: var(--s1);
+    --break-glow: #ddffff;
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+    container-type: inline-size;
+    overflow: hidden;
+    mix-blend-mode: plus-lighter;
+  }
+
+  /* 中央发光横条的阴影：外接 600 × 524（80 + 2·260，4 + 2·260）；形状与 alpha 来自官方 EdgeEffect 着色器的逐点复现（`shadowAlphaAt`，`shadowTexture.ts` 生成位图，由 `style:background-image` 给）。 */
   .shadow {
     position: absolute;
     left: 50%;
@@ -152,17 +185,8 @@
     height: calc(524 * var(--break-u));
     transform: translate(-50%, -50%);
     opacity: var(--break-fade, 0);
-    background: radial-gradient(
-      ellipse 50% 50% at 50% 50%,
-      rgba(51, 51, 51, 0.8) 0%,
-      rgba(51, 51, 51, 0.648) 10%,
-      rgba(51, 51, 51, 0.512) 20%,
-      rgba(51, 51, 51, 0.338) 35%,
-      rgba(51, 51, 51, 0.2) 50%,
-      rgba(51, 51, 51, 0.072) 70%,
-      rgba(51, 51, 51, 0.018) 85%,
-      rgba(51, 51, 51, 0) 100%
-    );
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
   }
 
   /* 外框：相对屏宽 `--break-adjust`（0..0.3），居中；里面的圆条宽 = `--break-fraction` × 外框宽，高 = min(8, 绘制宽)。 */
