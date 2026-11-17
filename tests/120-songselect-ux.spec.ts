@@ -127,6 +127,14 @@ function curveError(samples: Array<{ t: number; value: number }>, from: number, 
   return { err: +best.err.toFixed(3), t0: best.t0, startDelay: +(best.t0 - (sorted[0]?.t ?? best.t0)).toFixed(1) }
 }
 
+/** 页内读到的一条关键帧动画的声明（`KeyframeEffect`）：回收中的行身上 Svelte 建的退场动画。 */
+interface ExpiryAnimation {
+  duration: number
+  delay: number
+  easing: string
+  kf: Array<{ offset: number; opacity: number | null; transform: string | null }>
+}
+
 /** 页内：元素自身到 `<body>` 的累乘不透明度（WAAPI / CSS 动画都反映在计算样式里）。 */
 const EFF = `(el) => { let o = 1; for (let e = el; e && e instanceof HTMLElement; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o }`
 
@@ -180,14 +188,31 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
   const ashX = Object.fromEntries(before.map((b) => [b.v, b.x]))
   await startSampler(
     page,
-    `() => { const eff = ${EFF}; return [...document.querySelectorAll('.ss-row')].map((r) => ({ v: r.querySelector('[data-testid="row-version"]')?.textContent ?? '', x: +r.getBoundingClientRect().x.toFixed(2), o: +eff(r).toFixed(4), expiring: r.hasAttribute('data-panel-expiring') })) }`,
+    // 回收中的行第一次被采到时，顺手读它身上退场动画的声明（时长、延迟、逐关键帧的不透明度与 transform），之后每帧只带一个标记：
+    // 「淡出中途有没有帧落在里面」取决于帧落在哪（OutQuint 150 ms：不透明度 0.95 → 0.02 只占 1.5 → 82 ms，起播那一帧后面若紧跟一个 ≥ 82 ms 的长帧就一个中间帧也采不到），
+    // 动画本身的声明不依赖帧时刻。
+    `() => {
+      const eff = ${EFF}
+      return [...document.querySelectorAll('.ss-row')].map((r) => {
+        const expiring = r.hasAttribute('data-panel-expiring')
+        if (expiring && !r.__kf) {
+          r.__kf = r.getAnimations().flatMap((a) => {
+            const e = a.effect
+            if (!(e instanceof KeyframeEffect)) return []
+            const t = e.getComputedTiming()
+            return [{ duration: t.duration, delay: t.delay, easing: e.getTiming().easing, kf: e.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity === undefined ? null : Number(k.opacity), transform: typeof k.transform === 'string' ? k.transform : null })) }]
+          })
+        }
+        return { v: r.querySelector('[data-testid="row-version"]')?.textContent ?? '', x: +r.getBoundingClientRect().x.toFixed(2), o: +eff(r).toFixed(4), expiring, kf: expiring && r.__kf && !r.__kfSent ? ((r.__kfSent = true), r.__kf) : undefined }
+      })
+    }`,
     'pointerdown',
   )
   const target = setPanel(page, '43m 02 Birch').first().getByTestId('set-title')
   const box = (await target.boundingBox())!
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(900)
-  const s = await stopSampler<Array<{ v: string; x: number; o: number; expiring: boolean }>>(page)
+  const s = await stopSampler<Array<{ v: string; x: number; o: number; expiring: boolean; kf?: ExpiryAnimation[] }>>(page)
   const frame = frameMedian(s.rec)
   artifact('B02-switch-set', { frame, mark: s.mark, ashX, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   expect(s.mark).not.toBeNull()
@@ -206,14 +231,41 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
 
   // 旧行（Ash-*）：动作之后仍在 DOM 里若干帧，不透明度逐帧下降、x 逐帧右移，然后移除。
   const ashAfter = s.rec.filter((r) => r.t > mark).flatMap((r) => r.v.filter((x) => x.v.startsWith('Ash-')).map((x) => ({ t: r.t - mark, ...x })))
-  const fading = ashAfter.filter((x) => x.o > 0.02 && x.o < 0.95)
-  expect(fading.length, '旧行有处在淡出中途的帧').toBeGreaterThan(0)
+  // 「旧行淡出、右移，而不是一下消失」：不数「落在淡出中途的采样帧」——OutQuint 150 ms 里不透明度处在 0.95 → 0.02 的只有起播后 1.5 → 82 ms，
+  // 起播那一帧后面紧跟一个 ≥ 82 ms 的长帧（远端换集合时 50–67 ms 的帧一直有）就一个中间帧也采不到，用例因此偶发红（129 分支 12 次红 1，`旧行有处在淡出中途的帧` 收到 0），
+  // 红的时候产品并没有错。改读回收中的行身上退场动画的声明（第一次被采到时读下来的关键帧）：它不依赖帧落在哪，淡出与右移两条曲线都逐关键帧与官方闭式比。
+  const expiryAnimations = (version: string): ExpiryAnimation[] => s.rec.flatMap((r) => r.v.filter((x) => x.v === version && x.kf !== undefined).flatMap((x) => x.kf!))
+  const dxOf = (transform: string | null): number => {
+    const match = transform ? [...transform.matchAll(/translateX\(([-\d.e]+)px\)/g)].pop() : undefined
+    return match ? Number(match[1]) : Number.NaN
+  }
+  const expiryFits: Array<{ version: string; opacityErr: number; shiftErr: number; finalShift: number; keyframes: number }> = []
+  for (const version of ['Ash-E', 'Ash-N', 'Ash-H']) {
+    const outro = expiryAnimations(version).filter((a) => a.kf.some((k) => k.transform !== null))
+    expect(outro.length, `旧行 ${version} 回收时带着退场动画（不是一下摘掉）`).toBe(1)
+    const a = outro[0]!
+    expect(a.duration, '退场总时长 200 ms（淡出 150、右移 200 取长的）').toBe(200)
+    expect(a.delay).toBe(0)
+    expect(a.kf.length, '关键帧不止首尾').toBeGreaterThan(4)
+    let opacityErr = 0
+    let shiftErr = 0
+    for (const k of a.kf) {
+      const elapsed = k.offset * 200
+      opacityErr = Math.max(opacityErr, Math.abs((k.opacity ?? Number.NaN) - (1 - outQuint(elapsed / 150))))
+      shiftErr = Math.max(shiftErr, Math.abs(dxOf(k.transform) - 100 * unit * (1 - (1 - elapsed / 200) ** 2)) / (100 * unit))
+    }
+    expiryFits.push({ version, opacityErr: +opacityErr.toFixed(4), shiftErr: +shiftErr.toFixed(4), finalShift: dxOf(a.kf[a.kf.length - 1]!.transform), keyframes: a.kf.length })
+    expect(opacityErr, `${version} 淡出关键帧与 OutQuint 150 的最大偏差`).toBeLessThan(0.03)
+    expect(shiftErr, `${version} 右移关键帧与 Out（二次）200 的最大归一化偏差`).toBeLessThan(0.03)
+    expect(dxOf(a.kf[a.kf.length - 1]!.transform), `${version} 右移总量 100 单位`).toBeCloseTo(100 * unit, 0)
+    expect(a.kf[a.kf.length - 1]!.opacity, `${version} 终点完全透明`).toBe(0)
+  }
+  artifact('B02-expiry-keyframes', expiryFits)
   const expE = ashAfter.filter((x) => x.expiring && x.v === 'Ash-E').map((x) => ({ t: x.t + mark, value: x.o }))
+  expect(expE.length, '旧行回收中至少被采到一帧').toBeGreaterThan(0)
   const fadeOut = curveError(expE, 1, 0, 150, outQuint, expE[0]!.t - frame, frame)
   artifact('B02-fadeout-fit', fadeOut)
   expect(fadeOut.err, '旧行淡出与 OutQuint 150 的最大归一化偏差').toBeLessThan(0.12)
-  const moved = ashAfter.filter((x) => x.expiring && x.x - (ashX[x.v] ?? x.x) > 5)
-  expect(moved.length, '旧行在淡出时向右移动').toBeGreaterThan(0)
   const maxShift = Math.max(...ashAfter.filter((x) => x.expiring).map((x) => x.x - (ashX[x.v] ?? x.x)))
   expect(maxShift, '右移总量不超过 100 单位（加一帧余量）').toBeLessThanOrEqual(100 * unit + 2)
   const last = s.rec[s.rec.length - 1]!.v
