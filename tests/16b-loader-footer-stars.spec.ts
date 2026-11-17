@@ -125,9 +125,19 @@ test.describe('16b 修复轮 A1：页脚的退场', () => {
     expect(await translateY(), '进场时页脚不动').toBeCloseTo(0, 1)
     await advanceToRelease(page)
     await advanceLoaderClock(page, 150)
-    const expected = footerPopOutAt(150) * FOOTER_POP_OUT_UNITS * u
+    // 151：放行时进游玩，工具栏收起（`Player.HideOverlaysOnEnter`），页脚与屏幕栈同在屏幕层的 `ScalingContainer` 里（`OsuGame.cs:1108-1130`），
+    // 单位跟着工具栏从 u 走向 s1（工具栏走真实时钟，过渡屏是手动时钟，所以此刻走到哪不固定）。下沉量按页脚此刻的单位比，单位本身夹在 [u, s1] 里。
+    // 单位与位移在同一次求值里读（同一份计算样式），工具栏在两次读之间不会走。
+    const s1 = Math.min(1280 / 1024, 720 / 768)
+    const now = await page.getByTestId('loader-footer').evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return { unit: Number.parseFloat(cs.getPropertyValue('--ss-u')), ty: new DOMMatrixReadOnly(cs.transform).m42 }
+    })
+    expect(now.unit, `页脚此刻的单位 ${now.unit} 在 u = ${u} 与 s1 = ${s1} 之间`).toBeGreaterThanOrEqual(u - 1e-3)
+    expect(now.unit).toBeLessThanOrEqual(s1 + 1e-3)
+    const expected = footerPopOutAt(150) * FOOTER_POP_OUT_UNITS * now.unit
     expect(expected, '读数有判别力：+150 ms 时已下沉可见的一段').toBeGreaterThan(20)
-    expect(await translateY(), '放行 +150 ms：页脚下沉量').toBeCloseTo(expected, 0)
+    expect(now.ty, '放行 +150 ms：页脚下沉量').toBeCloseTo(expected, 0)
     expect(errors).toEqual([])
   })
 
