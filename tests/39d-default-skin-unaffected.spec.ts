@@ -23,6 +23,12 @@ function writeVisualPng(name: string, png: Buffer): void {
   const dir = 'test-results/39d-visual'
   mkdirSync(dir, { recursive: true })
   writeFileSync(`${dir}/${name}.png`, png)
+  // 远端队列只拉回 OW_ARTIFACT_DIR（185 起）：同时写一份，失败帧才看得到。
+  const art = process.env.OW_ARTIFACT_DIR
+  if (art) {
+    mkdirSync(art, { recursive: true })
+    writeFileSync(`${art}/39d-${name}.png`, png)
+  }
 }
 import { gotoSongSelect } from './helpers/navigation'
 import { setCheckboxInSettings } from './helpers/fountain05c'
