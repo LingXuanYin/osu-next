@@ -345,13 +345,12 @@ function lazyArchive(files: Map<string, Uint8Array>, hasMainOsb: () => boolean):
  *  storyboard 贴图，音效需要谱面自带采样）。大包场景下，分块 + 按实际产出字节让出（见
  *  `LOAD_OSZ_CHUNK_BYTES`）避免这一步冻住主线程。 */
 export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {}): Promise<BeatmapArchive> {
-  const unzipped = await unzipChunked(new Uint8Array(fileData))
-  const files = new Map<string, Uint8Array>(Object.entries(unzipped))
-  const hasMainOsb = hasMainOsbOf(files)
+  const files = await unzipOsz(fileData, { kind: 'all' })
 
   // 124 / F-01：调用方不要星级时（游玩、试听、看回放，现有的全部调用方），不逐个解析难度：集里一份 24 MB 的难度曾让选中同集任何一份难度都冻住 1.4–2.4 s。
   // 官方只解析被选中的那一份（`WorkingBeatmap.cs:228-253`）。要星级的调用方仍然逐个解析，走下面的老路径。
-  if (!options.calculateStarRating) return lazyArchive(files, hasMainOsb)
+  if (!options.calculateStarRating) return archiveFromFiles(files, true)
+  const hasMainOsb = hasMainOsbOf(files)
 
   const difficulties = new Map<string, DifficultyHandle>()
   const decoder = new TextDecoder('utf-8')
@@ -383,8 +382,20 @@ export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {
  * 名字按 `getArchiveFile` 的规则比较（忽略大小写与斜杠方向）。结果与 `loadOsz` 同形：`files` 里只有点名且存在的文件，`difficulties` 是其中的 `.osu`（惰性句柄）。
  */
 export async function loadOszEntries(fileData: ArrayBuffer, names: readonly string[]): Promise<BeatmapArchive> {
-  const unzipped = await unzipChunked(new Uint8Array(fileData), { kind: 'names', names: names.map(normalizeArchiveName) })
-  return lazyArchive(new Map<string, Uint8Array>(Object.entries(unzipped)), () => false)
+  return archiveFromFiles(await unzipOsz(fileData, { kind: 'names', names: names.map(normalizeArchiveName) }), false)
+}
+
+/** 解出 `selector` 选中的条目（有 Worker 时在后台线程上），以归档内的原名为键。152：选歌页的归档缓存分两次解（试听一次、开局补解一次）时直接用它。 */
+export async function unzipOsz(fileData: ArrayBuffer, selector: EntrySelector): Promise<Map<string, Uint8Array>> {
+  return new Map<string, Uint8Array>(Object.entries(await unzipChunked(new Uint8Array(fileData), selector)))
+}
+
+/**
+ * 已解出的文件 → 归档（难度是惰性句柄，同 `loadOsz` 不要星级时）。`whole`：`files` 是不是整份归档——只有整份才看得出有没有主故事板；
+ * 只解出一部分时（试听）按「没有」，同 `loadOszEntries`。
+ */
+export function archiveFromFiles(files: Map<string, Uint8Array>, whole: boolean): BeatmapArchive {
+  return lazyArchive(files, whole ? hasMainOsbOf(files) : () => false)
 }
 
 /**
