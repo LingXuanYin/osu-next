@@ -118,6 +118,9 @@ function rulesetOf(beatmap: ReturnType<typeof parseBeatmap>): { ruleset: ManiaRu
     isHolding: false,
     droppedHoldAtMs: null,
     resultTimeMs: null,
+    headMissedAtMs: null,
+    bodyBrokenAtMs: null,
+    tailMissedAtMs: null,
     samples: [] as const,
   }
   const ruleset = {

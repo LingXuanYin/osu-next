@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { ManiaRuleset } from './ManiaRuleset.ts'
-import type { ManiaLegacyReading } from './ManiaPlayfieldRenderer.ts'
+import type { ManiaLegacyReading, ManiaScrollReading } from './ManiaPlayfieldRenderer.ts'
 import { createManiaRenderer, fakePng, installManiaStubs, settleTextures, withManiaSkin } from './maniaRendererTestKit.mts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
@@ -824,4 +824,109 @@ test('双舞台：键位区 12 条各在自己的列上；舞台 1 的列 9 命�
   assert.equal(shown[0]!.column, 9)
   assert.ok(close(shown[0]!.x, fx(1048), 1e-6), `列 9 打击光中心 x=${shown[0]!.x}（舞台 1 局部下标 3：880 + 3 × 48 + 24 = 1048）`)
   assert.ok(close(shown[0]!.y, py(643.2), 1e-6), `打击光中心在判定线上 y=${shown[0]!.y}`)
+})
+
+// ---- 长条出问题之后变暗（81） ----
+// 官方 `LegacyBodyPiece.cs:173-179`、`LegacyHoldNoteHeadPiece.cs:31-44`、`LegacyHoldNoteTailPiece.cs:32-45`：三件各自在 `MissingStartTime`（头漏 / 身体断 / 尾漏里最先的判定时刻，
+// `DrawableHoldNote.cs:222-230`）起，`FadeColour(Colour4.DarkGray, 60)`——60 ms 线性，从件原有的着色渐变到 DarkGray（169,169,169），乘在原有 tint 上（头、尾带节拍色，身体白）。
+// 只在导入旧版皮肤贴图的路径；内置外观官方没有这一支。期望值手算：DarkGray 系数 169/255；起点 + 30 ms 为 1 + (169/255 − 1) × 0.5。
+// 夹具：第 2 列（x=192）一条 1400 → 1800 的长条；OD 5：头 Miss 被动判在 1537（头 Meh 窗 136.5），尾被动判在 2005。
+
+const DIM_FULL = 169 / 255
+const dimAt = (elapsedMs: number): number => 1 + (DIM_FULL - 1) * Math.min(1, Math.max(0, elapsedMs / 60))
+const channels = (rgb: number): [number, number, number] => [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255]
+
+const HOLD_SKIN_FILES = Object.fromEntries(
+  ['mania-note1', 'mania-note2', 'mania-note1H', 'mania-note1T', 'mania-note1L', 'mania-note2H', 'mania-note2T', 'mania-note2L'].map((n) => [`${n}.png`, fakePng(48, 20)]),
+)
+
+function readHolds(): ManiaScrollReading['holds'] {
+  const fn = (globalThis as unknown as { window?: { __owManiaScroll?: () => ManiaScrollReading } }).window?.__owManiaScroll
+  assert.ok(fn, '渲染器应当已经把 __owManiaScroll 装到 window 上')
+  return fn().holds
+}
+
+type HoldTints = { head: number; body: number; tail: number }
+
+/** 推进到 `now` 再画这一帧，返回长条 0 的三件着色。 */
+function holdTints(rig: Rig, now: number): HoldTints {
+  rig.ruleset.advance(now)
+  rig.renderer.render(rig.ruleset, now)
+  const h = readHolds().find((x) => x.index === 0)
+  assert.ok(h, `t=${now} 长条应在场`)
+  return { head: h.headBodyTint, body: h.bodyTint, tail: h.tailBodyTint }
+}
+
+/** 断言 `actual` 是 `base` 每通道乘 `factor` 四舍五入的结果（容 1 个色阶：渲染器与这里各自取整的顺序不同时的差）。 */
+function assertScaled(actual: number, base: number, factor: number, label: string): void {
+  const a = channels(actual)
+  const b = channels(base)
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i]! - Math.round(b[i]! * factor)) <= 1, `${label}：通道 ${i} 得 ${a[i]}，想要 ${Math.round(b[i]! * factor)}（base ${b[i]} × ${factor}）`)
+}
+
+function assertAllScaled(c: HoldTints, base: HoldTints, factor: number, label: string): void {
+  assertScaled(c.head, base.head, factor, `${label} 头`)
+  assertScaled(c.body, base.body, factor, `${label} 身`)
+  assertScaled(c.tail, base.tail, factor, `${label} 尾`)
+}
+
+async function holdDimRig(t: TestContext, files: Record<string, Uint8Array> = HOLD_SKIN_FILES): Promise<{ rig: Rig; base: HoldTints }> {
+  const rig = await setupSkin(t, files, '[Mania]\nKeys: 4\n', { objects: HOLD_COL1_1400_TO_1800 })
+  const base = holdTints(rig, 1300)
+  assert.equal(base.body, 0xffffff, '夹具前提：身体白')
+  return { rig, base }
+}
+
+test('长条变暗：头漏——判头 Miss 的那一帧（1537）起点，之后 60 ms 内三件线性降到 169/255，再恒定；起点之前系数 1', async (t) => {
+  const { rig, base } = await holdDimRig(t)
+  for (const now of [1400, 1536]) assert.deepEqual(holdTints(rig, now), base, `t=${now} 头判之前不变`)
+  for (const [now, elapsed] of [[1537, 0], [1552, 15], [1567, 30], [1582, 45], [1597, 60], [1700, 163]] as const) {
+    assertAllScaled(holdTints(rig, now), base, dimAt(elapsed), `t=${now}`)
+  }
+})
+
+test('长条变暗：提前松手——松手那一刻（1500）为起点；之后尾被动判 Miss（2005）不改起点', async (t) => {
+  const { rig, base } = await holdDimRig(t)
+  pressAt(rig.ruleset, 1, 1400)
+  holdTints(rig, 1400)
+  assert.deepEqual(holdTints(rig, 1490), base, '按住中不变')
+  releaseAt(rig.ruleset, 1, 1500)
+  for (const [now, elapsed] of [[1500, 0], [1515, 15], [1530, 30], [1560, 60], [1800, 300]] as const) {
+    assertAllScaled(holdTints(rig, now), base, dimAt(elapsed), `t=${now}`)
+  }
+  assertScaled(holdTints(rig, 2005).body, base.body, DIM_FULL, 't=2005 尾判之后身体仍是满暗，不重新起算')
+})
+
+test('长条变暗：尾漏（按住不放到尾过期）——起点是身体断的时刻 = 尾时刻 1800，判 Miss 的帧（2005）已经暗到底', async (t) => {
+  const { rig, base } = await holdDimRig(t)
+  pressAt(rig.ruleset, 1, 1400)
+  assert.deepEqual(holdTints(rig, 1790), base, '按住中不变')
+  assert.deepEqual(holdTints(rig, 2004), base, '尾判之前不变')
+  assertAllScaled(holdTints(rig, 2005), base, DIM_FULL, 't=2005')
+})
+
+test('长条变暗：全程命中的长条永远不变暗', async (t) => {
+  const { rig, base } = await holdDimRig(t)
+  pressAt(rig.ruleset, 1, 1400)
+  for (const now of [1400, 1500, 1700, 1799]) assert.deepEqual(holdTints(rig, now), base, `t=${now}`)
+})
+
+test('长条变暗：seek 到出问题之前恢复原色', async (t) => {
+  const { rig, base } = await holdDimRig(t)
+  pressAt(rig.ruleset, 1, 1400)
+  releaseAt(rig.ruleset, 1, 1500)
+  assertScaled(holdTints(rig, 1600).body, base.body, DIM_FULL, '1600 已暗')
+  rig.ruleset.seekTo(1450)
+  rig.renderer.render(rig.ruleset, 1450)
+  const back = readHolds().find((h) => h.index === 0)!
+  assert.equal(back.bodyTint, 0xffffff, '倒回松手之前：恢复原色')
+  assert.equal(back.headBodyTint, base.head)
+})
+
+test('长条变暗：导入皮肤缺长条身体图时，身体画自绘替身，不变暗（只对导入贴图的件）', async (t) => {
+  const files = Object.fromEntries(['mania-note1', 'mania-note2', 'mania-note1H', 'mania-note2H', 'mania-note1T', 'mania-note2T'].map((n) => [`${n}.png`, fakePng(48, 20)]))
+  const { rig, base } = await holdDimRig(t, files)
+  const c = holdTints(rig, 1700)
+  assert.equal(c.body, base.body, '身体用替身：不变暗')
+  assertScaled(c.head, base.head, DIM_FULL, '头图是导入的：变暗')
 })
