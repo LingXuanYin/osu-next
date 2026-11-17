@@ -8,9 +8,10 @@
 //     └ 进度弧（左右各一，右边一条横向镜像）
 //   centre（中心环：`RingPiece(10)` 占 0.8、`RingPiece(3)` 占 1，边宽不随尺寸变）
 // 单位：`root` 里一律是 osu!px（root 自己乘画布比例），所以官方的数字可以原样写。bonus 读数是画布文字，放在 root 外面（文字在放大处要保持清晰）。
-// 池化：节点只在 `new ArgonSpinnerView` 时建（全部经 `OsuNodeFactory`），之后每帧只改属性；Graphics 每帧 `clear()` 后重画，不新建。
+// 池化：节点只在 `new ArgonSpinnerView` 时建（全部经 `OsuNodeFactory`），之后每帧只改属性；弧与环（173 起是 `SmoothShapes`）每帧 `clear()` 后重画，不新建。
 
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import type { Container, Sprite, Text } from 'pixi.js'
+import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { canvasFontFamily } from '../../design/canvasText.ts'
 import { cssColourToPixi } from '../../design/cssColour.ts'
 import { getSkinTextureSync } from './skinTextureBridge.ts'
@@ -163,11 +164,12 @@ export class ArgonSpinnerView {
   private readonly discBox: Container
   private readonly fill: Sprite
   private readonly ticksBox: Container
-  private readonly ringArcs: Graphics
-  private readonly progressArcs: Graphics
-  private readonly progressGlow: Graphics
+  // 173：弧与环画成带抗锯齿的图元（`engine/smoothShapesView.ts`；官方是 `CircularProgress` 的着色器抹边，`sh_CircularProgressUtils.h`）。
+  private readonly ringArcs: SmoothShapes
+  private readonly progressArcs: SmoothShapes
+  private readonly progressGlow: SmoothShapes
   private readonly centreBox: Container
-  private readonly centreRings: Graphics
+  private readonly centreRings: SmoothShapes
   private readonly colours: ArgonSpinnerColours
 
   constructor(nodes: OsuNodeFactory, colours: ArgonSpinnerColours) {
@@ -192,17 +194,17 @@ export class ArgonSpinnerView {
       tick.rotation = (-(i / TICK_COUNT) * 360 - 120) * DEG
       this.ticksBox.addChild(tick)
     }
-    this.ringArcs = nodes.graphics()
-    this.progressGlow = nodes.graphics()
+    this.ringArcs = nodes.smoothShapes()
+    this.progressGlow = nodes.smoothShapes()
     this.progressGlow.blendMode = 'add'
-    this.progressArcs = nodes.graphics()
+    this.progressArcs = nodes.smoothShapes()
     // 盘是圆形容器（`CircularContainer` 自带遮罩）：填充圆的发光、刻度的发光都被盘的圆边裁掉。
     const mask = nodes.graphics()
     mask.circle(0, 0, ARGON_SPINNER_SIZE / 2).fill({ color: WHITE })
     this.discBox.addChild(this.fill, this.ticksBox, this.ringArcs, this.progressGlow, this.progressArcs, mask)
     this.discBox.mask = mask
     this.centreBox = nodes.container()
-    this.centreRings = nodes.graphics()
+    this.centreRings = nodes.smoothShapes()
     this.centreBox.addChild(this.centreRings)
     this.bonus = nodes.text({ text: '', style: { fill: WHITE, fontFamily: canvasFontFamily(), fontWeight: '700', fontSize: BONUS_FONT_SIZE } })
     this.bonus.anchor.set(0.5)
@@ -291,13 +293,8 @@ export class ArgonSpinnerView {
     const radius = INNER_SIZE / 2 - thickness / 2
     this.reading.ringThickness = thickness
     const half = fill * Math.PI
-    // 每条弧单独描边，且每条前 `beginPath()`、不 `moveTo`：Pixi 8 的 `stroke()` 之后新路径会带着上一笔的终点（第二条弧的首点读成 undefined），
-    // 先 `moveTo` 到弧起点则在起点留一段零长线段；两种都让圆头在起点那一端退化成平头（视觉验证两轮里弧的一端都是平的）。`beginPath()` 后直接 `arc` 的多边形没有这两个毛病（节点探针核过）。
-    for (const centre of [-Math.PI / 2, Math.PI / 2]) {
-      g.beginPath()
-      g.arc(0, 0, radius, centre - half, centre + half)
-      g.stroke({ width: thickness, color: WHITE, cap: 'round' })
-    }
+    if (half <= 0) return
+    for (const centre of [-Math.PI / 2, Math.PI / 2]) g.arc(0, 0, radius, centre - half, centre + half, thickness, { color: WHITE })
   }
 
   /** 左右进度弧（`ArgonSpinnerProgressArc.cs:25-72`）：在 384 的容器里，描边宽 = `0.5 × 0.12 × 384`，圆头。背景（白 0.25，弧长 0.15）与填充都以 3 点钟为中心，另一条横向镜像。 */
@@ -308,11 +305,9 @@ export class ArgonSpinnerView {
     glow.clear()
     const thickness = 0.5 * ARGON_PROGRESS_ARC_RADIUS * ARGON_SPINNER_SIZE
     const radius = ARGON_SPINNER_SIZE / 2 - thickness / 2
-    // 每条弧单独描边、`beginPath()` 后直接 `arc`（原因见 `drawRingArcs`）；两条弧画在同一个 Graphics 里，各自一笔。
-    const strokeArc = (g: Graphics, centre: number, half: number, width: number, color: number, alpha: number): void => {
-      g.beginPath()
-      g.arc(0, 0, radius, centre - half, centre + half)
-      g.stroke({ width, color, alpha, cap: 'round' })
+    // 两条弧画在同一批里，圆头（`CircularProgress.RoundedCaps`）。
+    const strokeArc = (g: SmoothShapes, centre: number, half: number, width: number, color: number, alpha: number): void => {
+      if (half > 0) g.arc(0, 0, radius, centre - half, centre + half, width, { color, alpha })
     }
     const reading = this.reading
     reading.progressBackgroundVisible = backgroundAlpha > 0
@@ -340,7 +335,7 @@ export class ArgonSpinnerView {
       [size * 0.8, 10],
       [size, 3],
     ] as const) {
-      g.circle(0, 0, Math.max(0, diameter / 2 - border / 2)).stroke({ width: border, color: WHITE })
+      g.ring(0, 0, Math.max(0, diameter / 2 - border / 2), border, { color: WHITE })
     }
   }
 }

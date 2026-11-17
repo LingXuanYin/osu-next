@@ -473,7 +473,7 @@ test('钩子：构造时装 window.__owOsuFeedbackStats，dispose 时摘（成�
   // 17c：加上光标层构造时一次建好的节点（见 `CURSOR_LAYER_NODES`）。
   assert.deepEqual(
     snap.created,
-    { Sprite: CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 0, Container: 4 + CURSOR_LAYER_NODES.Container },
+    { Sprite: CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 0, Container: 4 + CURSOR_LAYER_NODES.Container, SmoothPath: 0 },
     '构造时建了四个层（跟随点层、判定层的两个容器、物件层）与光标层',
   )
   assert.deepEqual(snap.pools.circle, { live: 0, free: 0 })
@@ -846,7 +846,7 @@ test('内置命中圈（Argon 分层）的节点数：approach + 7 层精灵 = 8
   renderer.render(ruleset, 900)
   assert.deepEqual(
     hook().created,
-    { Sprite: 8 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 7 + CURSOR_LAYER_NODES.Container },
+    { Sprite: 8 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 7 + CURSOR_LAYER_NODES.Container, SmoothPath: 0 },
     '内置：Argon 分层（加光标层的常量节点）',
   )
 })
@@ -863,7 +863,7 @@ test('导入皮肤（hitcircle 来自导入）：命中圈的节点结构、纹�
   // 导入：approach、body、overlay 三个精灵与一个文字，39m 再加一个 kiai 闪精灵；容器 = 4 个层 + 物件容器、shakeBox，没有 piece；再加光标层的常量节点（17c）。
   assert.deepEqual(
     hook().created,
-    { Sprite: 4 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 6 + CURSOR_LAYER_NODES.Container },
+    { Sprite: 4 + CURSOR_LAYER_NODES.Sprite, Graphics: 0, Text: 1, Container: 6 + CURSOR_LAYER_NODES.Container, SmoothPath: 0 },
     '导入皮肤：17b 之前的结构 + 39m 的 kiai 闪（加光标层的常量节点）',
   )
   const layer = layerNamed(stage, 'osu-objects')

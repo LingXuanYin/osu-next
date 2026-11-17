@@ -19,6 +19,7 @@
 // 逐音符与按键的既有几何（`renderObjects`、`renderKeyStrips` 里的 `stageBoxFor` 与 `toCanvas`）仍沿用改动前的写法，本轮不动。
 
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
 import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration, ensureSkinFrameVisual, tryGetSkinFrameVisualSync } from './skinTextureBridge.ts'
 import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
@@ -562,7 +563,8 @@ interface JudgementVisual {
   readonly holder: Container
   readonly text: Text
   readonly sprite: Sprite
-  readonly rings: Graphics[]
+  /** 173：环画成带抗锯齿的图元（`engine/smoothShapesView.ts`；官方 RingPiece 是 Masking 的圆，遮罩着色器抹边）。 */
+  readonly rings: SmoothShapes[]
   stage: number
   entry: JudgementStackEntry | null
   result: HitResult
@@ -2780,14 +2782,14 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     for (let r = 0; r < v.ringsActive; r++) {
       let ring = v.rings[r]
       if (ring === undefined) {
-        ring = new Graphics()
+        ring = new SmoothShapes()
         ring.blendMode = 'add'
         v.piece.addChild(ring)
         v.rings.push(ring)
       }
       const spec = v.ringSpecs[r]!
       ring.clear()
-      ring.circle(0, 0, spec.size / 2 - spec.thickness / 2).stroke({ width: spec.thickness, color: 0xffffff })
+      ring.ring(0, 0, spec.size / 2 - spec.thickness / 2, spec.thickness, { color: 0xffffff })
       ring.tint = v.tint
       ring.visible = true
     }

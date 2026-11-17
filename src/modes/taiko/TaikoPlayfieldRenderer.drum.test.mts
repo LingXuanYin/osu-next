@@ -15,12 +15,15 @@
 //     `PropagatePressed` 用 `FirstOrDefault` 在第一个返回 true 的处理者处停下（`:322-345`）；拦截器 `OnPressed => !checkCorrectAction`（被拦的按键返回 true）排在 `TaikoHalfDrum` 之前 ⇒ 被拦的按键不闪。
 //
 // **预期值纪律**：下面的比例、颜色、时长与曲线全是官方源码字面值手写，不 import 渲染器里的常量；时序的几个关键值是手算的字面数（OutQuint(x) = 1 − (1 − x)⁵）。
-// 读数全是钩子里的真实 Pixi 状态（世界包围盒、象限 alpha），颜色 / 渐变 / 发光读 stage 场景图里 `Graphics.context.instructions` 的填充样式。
+// 读数全是钩子里的真实 Pixi 状态（世界包围盒、象限 alpha），颜色 / 渐变 / 发光读 stage 场景图里的填充样式：中缝是 `Graphics.context.instructions`，
+// 底色与亮色圆盘（173 起是带抗锯齿的 `SmoothShapes`）读它画过的图元 `records`。
 // 拔线（第二段）：象限压回咚 / 咔两类 → 「只亮被敲的那一象限」红；闪光改回墙钟 → 「走游玩时间」红；中缝不画 → 「中缝」红；鼓面改回 drumWidth / 0.62 → size 测试里「输入鼓面」红。
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, Sprite, type FillGradient, type Graphics } from 'pixi.js'
+import { Container, Sprite, type Graphics } from 'pixi.js'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
+import type { SmoothFill } from '../../engine/smoothShapes.ts'
 import type { DrumRollPixelRect, TaikoDrumReading } from '../shared/visibilityHook.ts'
 import { resetSettingsStoreForTest } from '../../settings/store.ts'
 import { createTaikoSingleTapGate } from '../../mods/taikoSingleTapGate.ts'
@@ -67,22 +70,29 @@ function drumTree(stage: Container): { body: Container; left: Container; right: 
 interface FillRead {
   readonly color: number
   readonly alpha: number
-  readonly gradient: FillGradient | null
+  /** 两色渐变（`SmoothShapes` 的填充）；纯色时 null。 */
+  readonly gradient: Extract<SmoothFill, { direction: 'x' | 'y' }> | null
   readonly radius: number | null
 }
-/** 一个 Graphics 里全部填充指令：样式（颜色 / 不透明度 / 渐变）与第一个圆的半径。 */
-function fillsOf(g: Graphics): FillRead[] {
-  type Ins = { action: string; data: { style: { color: number; alpha: number; fill?: unknown }; path: { shapePath: { shapePrimitives: { shape: { type?: string; radius?: number } }[] } } } }
+/** 一个图形里全部填充：样式（颜色 / 不透明度 / 渐变）与圆的半径。`SmoothShapes` 读画过的图元，`Graphics` 读填充指令。 */
+function fillsOf(g: Graphics | SmoothShapes): FillRead[] {
+  if (g instanceof SmoothShapes) {
+    return g.records.map((r) =>
+      'color' in r.fill
+        ? { color: r.fill.color, alpha: r.fill.alpha ?? 1, gradient: null, radius: r.kind === 'arc' ? r.radius : null }
+        : { color: NaN, alpha: NaN, gradient: r.fill, radius: r.kind === 'arc' ? r.radius : null },
+    )
+  }
+  type Ins = { action: string; data: { style: { color: number; alpha: number }; path: { shapePath: { shapePrimitives: { shape: { type?: string; radius?: number } }[] } } } }
   const out: FillRead[] = []
   for (const ins of g.context.instructions as unknown as Ins[]) {
     if (ins.action !== 'fill') continue
     const prim = ins.data.path.shapePath.shapePrimitives[0]
-    const fill = ins.data.style.fill as { colorStops?: unknown } | undefined
-    out.push({ color: ins.data.style.color, alpha: ins.data.style.alpha, gradient: fill && fill.colorStops ? (fill as FillGradient) : null, radius: prim?.shape.type === 'circle' ? (prim.shape.radius ?? null) : null })
+    out.push({ color: ins.data.style.color, alpha: ins.data.style.alpha, gradient: null, radius: prim?.shape.type === 'circle' ? (prim.shape.radius ?? null) : null })
   }
   return out
 }
-const hex = (r: number, g: number, b: number): string => '#' + [r, g, b, 255].map((c) => c.toString(16).padStart(2, '0')).join('')
+const rgb = (r: number, g: number, b: number): number => (r << 16) | (g << 8) | b
 
 /** 官方 `Easing.OutQuint`：`1 − (1 − x)⁵`。 */
 const outQuint = (x: number): number => 1 - Math.pow(1 - x, 5)
@@ -143,8 +153,8 @@ test('18e（D250）：静止底色与绘制顺序——咔底 Gray(51)、咚底 
   ] as const) {
     assert.equal(half.children.length, 5, `${label}：咔底、咔闪光、咚底、咚闪光、遮罩`)
     assert.ok(half.mask, `${label}应带遮罩（官方 Masking = true）`)
-    const rimBase = fillsOf(half.children[0] as Graphics)
-    const centreBase = fillsOf(half.children[2] as Graphics)
+    const rimBase = fillsOf(half.children[0] as SmoothShapes)
+    const centreBase = fillsOf(half.children[2] as SmoothShapes)
     assert.deepEqual(rimBase.map((f) => [f.color, f.alpha]), [[51 * 0x010101, 1]], `${label}咔底应是 Gray(51)`)
     assert.deepEqual(centreBase.map((f) => [f.color, f.alpha]), [[64 * 0x010101, 1]], `${label}咚底应是 Gray(64)`)
     assert.equal((half.children[0] as Container).children.length, 0, '咔底是单个图形')
@@ -160,22 +170,23 @@ test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,
     [left, '左半'],
     [right, '右半'],
   ] as const) {
-    const rimBody = ((half.children[1] as Container).children[1] as Graphics)
-    const centreBody = ((half.children[3] as Container).children[1] as Graphics)
+    const rimBody = (half.children[1] as Container).children[1] as SmoothShapes
+    const centreBody = (half.children[3] as Container).children[1] as SmoothShapes
     for (const [g, from, to, name] of [
-      [rimBody, hex(227, 248, 255), hex(198, 245, 255), '咔'],
-      [centreBody, hex(255, 227, 236), hex(255, 198, 211), '咚'],
+      [rimBody, rgb(227, 248, 255), rgb(198, 245, 255), '咔'],
+      [centreBody, rgb(255, 227, 236), rgb(255, 198, 211), '咚'],
     ] as const) {
+      assert.ok(g instanceof SmoothShapes, `${label}${name}亮色圆盘是带抗锯齿的图元（173：画布不开 MSAA）`)
       const fills = fillsOf(g)
       assert.equal(fills.length, 1, `${label}${name}亮色圆盘是单个填充`)
-      const grad = fills[0]!.gradient as unknown as { type: string; start: { x: number; y: number }; end: { x: number; y: number }; textureSpace: string; colorStops: { offset: number; color: string }[] } | null
+      const grad = fills[0]!.gradient
       assert.ok(grad, `${label}${name}亮色圆盘应是渐变填充`)
-      assert.equal(grad.type, 'linear')
-      assert.deepEqual([grad.start, grad.end], [{ x: 0, y: 0 }, { x: 1, y: 0 }], '水平：从包围盒左缘到右缘')
-      assert.equal(grad.textureSpace, 'local', '坐标是相对圆自己的包围盒的比例（官方 ColourInfo.GradientHorizontal 铺在这个 Circle 上）')
-      // 右半：图形转了 π，局部坐标里的「左 → 右」在屏上是「右 → 左」，所以局部色标是 止色 → 起色；屏上（世界坐标）左 → 右 = 起色 → 止色。
-      const want = half === right ? [{ offset: 0, color: to }, { offset: 1, color: from }] : [{ offset: 0, color: from }, { offset: 1, color: to }]
-      assert.deepEqual(grad.colorStops, want, `${label}${name}渐变色标`)
+      // 水平：两端落在圆自己的左右外缘（官方 ColourInfo.GradientHorizontal 铺在这个 Circle 上；`smoothShapes.test.mts` 核了两端落在外缘）。
+      assert.equal(grad.direction, 'x', '水平渐变')
+      // 右半：图形转了 π，局部坐标里的「左 → 右」在屏上是「右 → 左」，所以局部是 止色 → 起色；屏上（世界坐标）左 → 右 = 起色 → 止色。
+      const want = half === right ? [to, from] : [from, to]
+      assert.deepEqual([grad.from, grad.to], want, `${label}${name}渐变两端`)
+      assert.deepEqual([grad.fromAlpha ?? 1, grad.toAlpha ?? 1], [1, 1], `${label}${name}渐变不透明`)
       assert.ok(near(g.rotation, half === right ? Math.PI : 0, 1e-12), `${label}${name}亮色圆盘的旋转 ${g.rotation}，应为 ${half === right ? 'π（右半，接缝落到被裁掉的一侧）' : '0'}`)
     }
   }
@@ -196,7 +207,7 @@ test('18e（D250）：亮色圆盘的尺寸——咔亮 = 外圈、咚亮 = 内�
     ] as const) {
       assert.equal(flash.children.length, 2, `${name}闪光层：发光、亮色圆盘`)
       const glow = flash.children[0] as Sprite
-      const body = flash.children[1] as Graphics
+      const body = flash.children[1] as SmoothShapes
       assert.ok(glow instanceof Sprite, `${name}发光应是一个精灵（一次加色混合；不是一叠同心圆，层层四舍五入会把外缘整层丢掉）`)
       assert.equal(glow.blendMode, 'add', `${name}发光应是加色混合（Glow 边缘效果 BlendingParameters.Additive）`)
       assert.ok(near(fillsOf(body)[0]!.radius, bodyR), `${name}亮色圆盘半径 ${fillsOf(body)[0]!.radius}，应为 ${bodyR}`)
