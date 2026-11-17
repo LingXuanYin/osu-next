@@ -265,6 +265,7 @@ export class CursorTrack {
   samplesAfterSeq(afterSeq: number, fromInclusive: number, toInclusive: number): CursorSample[] {
     // 180：二分找第一个 seq > afterSeq 的位置再往后取，不再整表 filter（结果相同：`samples` 按记录顺序存，seq 严格递增、timeMs 单调不减）。
     // 现场游玩时输入前的扫除也要消费转盘采样（`OsuRuleset.passivePass` 扫除分支），每个指针事件都会调到这里。
+    // 起点取「seq > afterSeq」与「timeMs >= fromInclusive」两个下界中较晚的一个：还没开始的转盘 afterSeq 是 -1，只按 seq 找会从头走到 toInclusive。
     const list = this.samples
     let lo = 0
     let hi = list.length
@@ -273,11 +274,18 @@ export class CursorTrack {
       if (list[mid]!.seq <= afterSeq) lo = mid + 1
       else hi = mid
     }
+    let lo2 = lo
+    hi = list.length
+    while (lo2 < hi) {
+      const mid = (lo2 + hi) >>> 1
+      if (list[mid]!.timeMs < fromInclusive) lo2 = mid + 1
+      else hi = mid
+    }
     const out: CursorSample[] = []
-    for (let i = lo; i < list.length; i++) {
+    for (let i = lo2; i < list.length; i++) {
       const s = list[i]!
       if (s.timeMs > toInclusive) break
-      if (s.timeMs >= fromInclusive) out.push(s)
+      out.push(s)
     }
     return out
   }
