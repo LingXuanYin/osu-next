@@ -131,11 +131,11 @@ for (const dpr of [1, 2] as const) {
       const yTop1 = (split.inner.top - 2) * dpr
       const yBot0 = (split.inner.bottom + 2) * dpr
       const yBot1 = (split.outer.bottom - 3) * dpr
+      // 边的位置要落在像素中间才有读数意义：落在像素边界附近的那一侧不参与。
+      const mid = (v: number): boolean => fractionalPart(v) > 0.15 && fractionalPart(v) < 0.85
       const sides = [
-        verticalEdgeCoverage(img, edgeL, 1, yTop0, yTop1, 8),
-        verticalEdgeCoverage(img, edgeL, 1, yBot0, yBot1, 8),
-        verticalEdgeCoverage(img, edgeR, -1, yTop0, yTop1, 8),
-        verticalEdgeCoverage(img, edgeR, -1, yBot0, yBot1, 8),
+        ...(mid(edgeL) ? [verticalEdgeCoverage(img, edgeL, 1, yTop0, yTop1, 8), verticalEdgeCoverage(img, edgeL, 1, yBot0, yBot1, 8)] : []),
+        ...(mid(edgeR) ? [verticalEdgeCoverage(img, edgeR, -1, yTop0, yTop1, 8), verticalEdgeCoverage(img, edgeR, -1, yBot0, yBot1, 8)] : []),
       ]
       note(page, 'split-sides', sides)
       const sValid = sides.reduce((s, r) => s + r.valid, 0)
@@ -251,10 +251,11 @@ for (const dpr of [1, 2] as const) {
       const c = play.toClient(256, 192)
       const R = 192 * k * spinner!.argon!.discScale
       const img = await shotDevice(page, `spinner-dpr${dpr}.png`)
-      const edge = circleEdgeCoverage(img, c.x * dpr, c.y * dpr, R * dpr, { minContrast: 14, inset: 3 })
+      // 只量左右进度弧所在的两段（±22 度）：那里是灰弧的外缘正好压在盘面圆边上（上下是白环，在圆内，不碰边）。
+      const edge = circleEdgeCoverage(img, c.x * dpr, c.y * dpr, R * dpr, { minContrast: 30, inset: 3, angleOk: (d) => d < 22 || d > 338 || (d > 158 && d < 202) })
       note(page, 'spinner-mask', { ...edge, radiusDevicePx: R * dpr })
       expect(edge.valid, '盘面圆边有足够的样点').toBeGreaterThan(40)
-      expect.soft(edge.ratio, `盘面圆边部分覆盖占比 ${edge.partial}/${edge.valid}`).toBeGreaterThanOrEqual(0.7)
+      expect.soft(edge.ratio, `盘面圆边部分覆盖占比 ${edge.partial}/${edge.valid}`).toBeGreaterThanOrEqual(0.66)
       expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
     })
   })

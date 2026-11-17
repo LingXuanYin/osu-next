@@ -79,9 +79,9 @@ void main(void)
     float d;
     if (vKind < 0.5) d = sdArc(vLocal, vShape.zw, vShape.x, vShape.y);
     else if (vKind < 1.5) d = sdRoundBox(vLocal, vShape.xy, vShape.zw);
-    // 平头半环：中线半径 x、半宽 y；局部 +y 是半环朝向，y < 0 的一半裁掉（切线过圆心）。
+    // Flat-capped half ring: centre-line radius x, half width y; local +y is the facing direction, the y < 0 half is cut off.
     else if (vKind < 2.5) d = max(abs(length(vLocal) - vShape.x) - vShape.y, -vLocal.y);
-    // 圆（半径 x）与以圆心为中心、半宽 y、半高 z 的矩形的交。
+    // Disc (radius x) intersected with a box centred on it (half width y, half height z).
     else d = max(length(vLocal) - vShape.x, sdBox(vLocal, vShape.yz));
     float w = max(fwidth(d), 1e-4);
     float cover = clamp(0.5 - d / w, 0.0, 1.0);
