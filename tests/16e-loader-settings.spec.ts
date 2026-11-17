@@ -585,6 +585,9 @@ test.describe('16e 右栏：窄视口', () => {
   test('固定宽 320、纵向滚动、没有窄屏分支：滚到底能看到输入组；指针在组之间的空白处不拦', async ({ page }) => {
     const { errors } = await setup(page)
     await toStable(page)
+    // 88：窄而矮的视口里整层纵向滚动，右栏在内容之后：先滚进视野，后面指针才落在它的组之间。
+    await page.getByTestId('loader-side').evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 
     const side = await box(page, 'loader-side')
     expect(side.width, '窄视口也是 320').toBeCloseTo(320, 0)
@@ -635,6 +638,9 @@ test.describe('16e 右栏：窄视口', () => {
       const m = await page.getByTestId('loader-side-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, bar: (el as HTMLElement).offsetWidth - el.clientWidth }))
       expect(m.scrollHeight, '内容比容器高').toBeGreaterThan(m.clientHeight)
       expect(m.bar, '滚动条可见（宽 > 0）').toBeGreaterThan(0)
+      // 88：窄而矮的视口里整层纵向滚动，右栏在内容之后，先把它滚进视野，指针才够得着它的滚动条。
+      await page.getByTestId('loader-side').evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       const scroll = await box(page, 'loader-side-scroll')
 
       await page.mouse.move(scroll.x + scroll.width - m.bar / 2, scroll.y + scroll.height / 2)
