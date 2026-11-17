@@ -51,6 +51,8 @@ const SHADOW_RADIUS_PX = SHADOW_RADIUS_UNITS * U
 interface Frame {
   readonly t: number
   readonly w: number
+  /** 187：此刻舞台（`.screen-fit`）的缩放；`w` 是屏上宽，除以它才是官方 `background.Width` 所在的布局空间。 */
+  readonly scale: number
   readonly op: number
   readonly after: number
   readonly iY: number
@@ -76,10 +78,11 @@ async function record(page: Page, role: 'settings' | 'play', durationMs: number,
       const label = el.querySelector('.mm-button-label') as HTMLElement
       const icon = el.querySelector('.mm-button-icon') as HTMLElement
       const fill = el.querySelector('.mm-button-fill') as HTMLElement
+      const stage = document.querySelector('[data-testid="screen-fit"]') as HTMLElement
       const rec = {
         done: false,
         t0: performance.now(),
-        frames: [] as Array<{ t: number; w: number; op: number; after: number; iY: number; rot: number }>,
+        frames: [] as Array<{ t: number; w: number; scale: number; op: number; after: number; iY: number; rot: number }>,
         marks: { enter: null as number | null, leave: null as number | null, click: null as number | null },
       }
       el.addEventListener('pointerenter', () => {
@@ -97,6 +100,7 @@ async function record(page: Page, role: 'settings' | 'play', durationMs: number,
         rec.frames.push({
           t: now - rec.t0,
           w: el.getBoundingClientRect().width,
+          scale: Number.parseFloat(getComputedStyle(stage).scale) || 1, // `scale: none`（恒等）解析不出数
           op: Number(getComputedStyle(label).opacity),
           after: Number(getComputedStyle(fill, '::after').opacity),
           iY: parseFloat(parts[1] ?? '0') || 0,
@@ -192,9 +196,12 @@ function widthTolerance(elapsed: number, from: number, to: number, lagMs: number
   return worst + 2
 }
 
-/** 官方标签透明度公式（`MainMenuButton.cs:303`）。 */
-function expectedLabelOpacity(width: number): number {
-  return Math.min(1, Math.max(0, (width / INITIAL_WIDTH - 0.5) / 0.3))
+/**
+ * 官方标签透明度公式（`MainMenuButton.cs:301-305`：`content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3)`）。
+ * 187：`background.Width` 与 `initialSize.X` 同在布局空间里；屏上宽含舞台缩放（Initial 态与工具栏滑动中比布局宽大约 5%），所以先除以 `scale`。
+ */
+function expectedLabelOpacity(screenWidth: number, scale: number): number {
+  return Math.min(1, Math.max(0, (screenWidth / scale / INITIAL_WIDTH - 0.5) / 0.3))
 }
 
 function hueOf(rgb: readonly [number, number, number]): number {
@@ -457,8 +464,8 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
         for (let i = 1; i < frames.length; i++) {
           const f = frames[i]!
           const prev = frames[i - 1]!
-          const now = Math.abs(f.op - expectedLabelOpacity(f.w))
-          const lagged = Math.abs(f.op - expectedLabelOpacity(prev.w))
+          const now = Math.abs(f.op - expectedLabelOpacity(f.w, f.scale))
+          const lagged = Math.abs(f.op - expectedLabelOpacity(prev.w, prev.scale))
           expect(Math.min(now, lagged), `第 ${rounds} 轮 t=${f.t.toFixed(0)} ms：宽 ${f.w.toFixed(1)}，标签透明度 ${f.op.toFixed(3)}`).toBeLessThanOrEqual(0.02)
           if (f.op > 0.05 && f.op < 0.95) mid += 1
         }
