@@ -59,3 +59,14 @@ export async function hideHudForPixels(page: Page): Promise<void> {
   await page.addStyleTag({ content: '[data-testid="hud-root"] { opacity: 0 !important; }' })
   await waitForNextRenderFrame(page)
 }
+
+/**
+ * 读游玩区像素之前，让间奏覆盖层（100 起的 `BreakOverlay`）不画。官方间奏里这层也盖在玩法区之上（`BreakOverlay.cs`：中央 `EdgeEffect` 阴影 + 左右箭头 + 倒计时），
+ * 覆盖本身是对的，但中央阴影正好落在画布中点，截图读数比 GL 读回高（37b 间奏减弱：截图 192、读回 120，`probeRgb` 的印证会抛「持续不一致」）。
+ * 要量「背景 / 故事板被压暗后的亮度」的用例不该含它；要看覆盖层本身的用例（100）不要调。
+ * 两个节点都要藏：箭头的加法混合层 `break-arrows-additive` 是 `break-overlay` 的兄弟，不在它里面。用 `opacity:0`，布局不变，`isBreakNow` 之类的状态读数不受影响。
+ */
+export async function hideBreakOverlayForPixels(page: Page): Promise<void> {
+  await page.addStyleTag({ content: '[data-testid="break-overlay"], [data-testid="break-arrows-additive"] { opacity: 0 !important; }' })
+  await waitForNextRenderFrame(page)
+}
