@@ -155,8 +155,15 @@ function startValue(el: HTMLElement, prop: MotionProp, map: Map<MotionProp, Runn
  * 在 `el` 的 `prop` 上起一条轨：从此刻的值起走完 `segments`，延迟 `delayMs` 后开始（`Delay(100).ScaleTo(...)`，延迟期间停在起点值）。
  * 同一属性上正在跑的轨被打断（框架同一属性的新变换替换旧变换）。返回的 Promise 在这条轨走完时以 `true` 结束，被打断时以 `false` 结束。
  * 内联样式在起轨时就写成终值，轨走完后撤掉动画、露出终值——所以动画之外的任何时刻，元素停在最后一次要的值上。
+ *
+ * 199：`startNow` 在创建的同一刻把起点定成此刻（`startTime = performance.now()`），不等合成器回报。
+ * 缺省时 WAAPI 动画创建后是 pending，要等合成器把这条轨接过去、第一次提交之后才定起点：`opacity` / `translate` 这类走合成器的轨，`currentTime` 要到创建之后第 3 帧才大于 0
+ * （远端暖档 50 ms；工具栏每一次出现都是，与第一次还是以后无关，也与层是否常驻无关，见 `close-2026-11-14/c-tbstart.md`）。
+ * 官方的变换在调度那一帧的 `Update` 里就从 0 起步（`Transformable` 按帧时钟，`Toolbar.cs:287-298`），没有这段等待。
+ * 起点提前定下后，合成器按这个起点算每一帧的值（和主线程读 `currentTime` 的是同一条时间线），只是第一帧画出来时已经走了两帧的量，而不是从 0 起再晚两帧。
+ * 只给「调度那一帧就要起步、且有别的东西（舞台跟随）读它的 `currentTime`」的轨用；其余轨保持原样。
  */
-export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0): Promise<boolean> {
+export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0, startNow = false): Promise<boolean> {
   const map = tracksOf(el)
   const current = startValue(el, prop, map)
   map.get(prop)?.animation.cancel()
@@ -169,6 +176,7 @@ export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonl
     track.keyframes.map((k) => ({ [prop]: k.value, offset: k.offset, easing: k.easing })),
     { duration: track.durationMs, delay: delayMs, fill: 'both' },
   )
+  if (startNow) animation.startTime = performance.now()
   map.set(prop, { animation, start: current, segments, delayMs })
   return animation.finished.then(
     () => {
@@ -182,8 +190,8 @@ export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonl
 }
 
 /** 一段的简写：从当前值到 `to`。 */
-export function tweenTo(el: HTMLElement, prop: MotionProp, to: string, durationMs: number, easing: Easing, delayMs = 0): Promise<boolean> {
-  return animateProp(el, prop, [{ to, durationMs, easing }], delayMs)
+export function tweenTo(el: HTMLElement, prop: MotionProp, to: string, durationMs: number, easing: Easing, delayMs = 0, startNow = false): Promise<boolean> {
+  return animateProp(el, prop, [{ to, durationMs, easing }], delayMs, startNow)
 }
 
 /** 立即落值（框架不带时长的 `FadeTo(x)` / `ScaleTo(x)`），并打断这个属性上正在跑的轨。 */
