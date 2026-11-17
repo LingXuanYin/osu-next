@@ -7,6 +7,15 @@
     <title>osu!web</title>
   </head>
   <body>
+    <!-- 140（126 交回）：片头 lazer logo 的环用 stroke-dasharray 画，浏览器 GPU 进程第一次画它要现编着色器（远端冷启动约 95 ms）。
+         这里在应用脚本加载之前就画一个同结构的环（同样的虚线与描边，240 px，描边色 = 页面底色，看不见），让那次编译落在加载阶段，
+         片头开场不再卡一帧。`main.ts` 在应用挂上、画过两帧之后摘掉它。 -->
+    <svg id="ow-shader-warmup" viewBox="0 0 960 960" aria-hidden="true" style="position: fixed; left: 0; top: 0; z-index: -1; width: 240px; height: 240px; pointer-events: none">
+      <g transform="rotate(-90 480 480)" fill="none" style="stroke: var(--surface-1, transparent)">
+        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="22" />
+        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="16" />
+      </g>
+    </svg>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
