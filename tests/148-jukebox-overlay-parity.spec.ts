@@ -39,6 +39,7 @@ function synthWav(durationMs = 4000): Uint8Array {
 }
 
 function buildOsz(setId: number, title: string, background: [number, number, number] | null): Buffer {
+  const artist = `148-artist-${setId}`
   const events = background ? '0,0,"bg.png",0,0' : ''
   const osu = `osu file format v14
 
@@ -50,8 +51,8 @@ PreviewTime: -1
 [Metadata]
 Title:${title}
 TitleUnicode:${title}
-Artist:148-artist
-ArtistUnicode:148-artist
+Artist:${artist}
+ArtistUnicode:${artist}
 Creator:148
 Version:Normal
 BeatmapID:0
@@ -308,7 +309,9 @@ test('背景：播放器里画当前谱面的背景图；点「下一首」新�
     requestAnimationFrame(read)
   })
   await page.getByTestId('jukebox-next').click()
-  await expect.poll(async () => (await bgLayers(page)).length, { message: '换曲时两层并存', timeout: 8000 }).toBe(2)
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __148Samples: unknown[][] }).__148Samples.some((s) => s.length === 2)), { message: '换曲时两层并存（rAF 采样）', timeout: 8000 })
+    .toBe(true)
   await expect.poll(async () => (await bgLayers(page)).length, { message: '滑完之后只剩新的一层', timeout: 3000 }).toBe(1)
   const samples = await page.evaluate(() => (window as unknown as { __148Samples: Array<Array<{ slide: string | null; x: number }>> }).__148Samples)
   const both = samples.filter((s) => s.length === 2)
@@ -338,7 +341,9 @@ test('背景：播放器里画当前谱面的背景图；点「下一首」新�
     requestAnimationFrame(read)
   })
   await page.getByTestId('jukebox-prev').click()
-  await expect.poll(async () => (await bgLayers(page)).length, { message: '上一首：两层并存', timeout: 8000 }).toBe(2)
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __148Samples: unknown[][] }).__148Samples.some((s) => s.length === 2)), { message: '上一首：两层并存（rAF 采样）', timeout: 8000 })
+    .toBe(true)
   await expect.poll(async () => (await bgLayers(page)).length, { timeout: 3000 }).toBe(1)
   const back = await page.evaluate(() => (window as unknown as { __148Samples: Array<Array<{ slide: string | null; x: number }>> }).__148Samples)
   const backBoth = back.filter((s) => s.length === 2)
