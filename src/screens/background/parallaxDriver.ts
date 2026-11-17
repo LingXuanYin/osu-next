@@ -192,9 +192,22 @@ export function setBackgroundParallaxAmount(amount: number): void {
   backgroundParallax.setAmount(amount)
 }
 
-/** Svelte action：`use:backgroundParallaxContent` 挂到背景层的内容元素上。 */
-export function backgroundParallaxContent(node: HTMLElement): { destroy(): void } {
-  return { destroy: backgroundParallax.attach(node) }
+/** Svelte action：`use:backgroundParallaxContent` 挂到背景层的内容元素上。参数为假时摘下（177：挂起的选歌页不 present，背景不跟视差走），再为真时重新挂上并立刻写当前值。 */
+export function backgroundParallaxContent(node: HTMLElement, enabled: boolean = true): { update(next?: boolean): void; destroy(): void } {
+  let detach: (() => void) | null = enabled ? backgroundParallax.attach(node) : null
+  return {
+    update(next = true) {
+      if (next && !detach) detach = backgroundParallax.attach(node)
+      else if (!next && detach) {
+        detach()
+        detach = null
+      }
+    },
+    destroy() {
+      detach?.()
+      detach = null
+    },
+  }
 }
 
 /** Svelte action：`use:menuButtonsParallaxContent` 挂到主菜单按钮容器的内容元素上。 */

@@ -105,12 +105,19 @@ test('游玩往返：暂停「退出」回来是同一个实例，选中、搜�
   await parkPointerOffLoaderColumn(page)
   await waitForGameplayPlaying(page)
 
-  // 挂起：同一个根节点还在，带 data-suspended，看不见（visibility: hidden），惰性。
+  // 挂起：同一个根节点还在，带 data-suspended，看不见（visibility: hidden），不接输入。
+  // 177 起不再给根节点设 `inert`（露面那一帧整树样式重算）：读结果——脚本聚焦搜索框不生效、读屏跳过（`aria-hidden`）；命中与 Tab 在 `177-songselect-reshow.spec.ts`。
   const root = page.getByTestId('song-select')
   await expect(root).toHaveAttribute('data-suspended', 'true')
   await expect(root).toHaveAttribute('data-instance-id', 'probe-129')
   await expect(root).toBeHidden()
-  expect(await root.evaluate((el) => (el as HTMLElement).inert), '挂起的选歌页是 inert').toBe(true)
+  expect(
+    await root.evaluate((el) => {
+      el.querySelector<HTMLInputElement>('[data-testid="search-input"]')?.focus()
+      return { focusInside: el.contains(document.activeElement), ariaHidden: el.getAttribute('aria-hidden') }
+    }),
+    '挂起的选歌页不接焦点、读屏跳过',
+  ).toEqual({ focusInside: false, ariaHidden: 'true' })
 
   // 暂停菜单里打字：选歌页在前台时，字母键会被转进搜索框（`handleWindowKeydownForward`）；挂起时不能生效。
   await page.keyboard.press('Escape')
