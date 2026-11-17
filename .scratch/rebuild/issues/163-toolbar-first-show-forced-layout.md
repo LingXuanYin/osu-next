@@ -1,6 +1,6 @@
 # 163：点 logo 后工具栏第一次出现那一帧 48–58 ms（强制样式与布局）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（流畅度） · **区域**：外壳工具栏 / 主菜单
 **来源**：c-perfx（152/155，2026-11-17）的范围外发现，见 `close-2026-11-14/c-perfx.md`。
@@ -17,3 +17,7 @@
 **Acceptance criteria:**
 - [ ] 远端成对 ×20 读数（冷 / 暖分档，见 `tools/local/README.md`「量长帧先分冷暖」）：工具栏出现那一帧的强制布局降到 ≤ 10 ms，点击处理 ≤ 30 ms（暖档）。
 - [ ] 117、118、05d、155、131 的逐帧采样用例保持绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-17 leader 关票：并入集成分支 `dd69569c`。c-shell4：brief 的路径证伪。点击处理那半不成立（focus() 0.5 ms，点击处理 13–32 ms，12 次里 11 次已 ≤ 30 ms）；工具栏出现那帧成立（新子树第一次 getComputedStyle 同步重算 11–32 ms），但把三处强制读挪走后，工具栏自己的强制读降到 0，共享 logo 读几何的耗时等量上涨，帧间隔没改善，源码改动已撤回，只留仪器用例 tests/163-toolbar-first-show-layout.spec.ts。leader 裁定转两张票：169 照官方让工具栏常驻挂载、隐藏态切换（官方 Toolbar 本就常驻）；170 理顺滑入期间每帧先写舞台尺寸、后读 logo 几何的双布局。

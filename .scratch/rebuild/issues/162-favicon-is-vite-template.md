@@ -1,6 +1,6 @@
 # 162：站点图标还是 Vite 模板的 logo
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（模板残留） · **区域**：站点外壳 / `public/`
 **来源**：c-perfx（152/155，2026-11-17）的范围外发现，见 `close-2026-11-14/c-perfx.md`。
@@ -17,3 +17,7 @@
 - [ ] `faviconRaster.test.mts` 仍绿；新增断言：favicon 不再含 Vite 模板的路径特征。
 - [ ] 16 / 32 / 64 px 渲染截图各一张，亮色与暗色标签栏背景下都看得清，亲眼看三轮。
 - [ ] `npm run check` 退出 0；155、05d 在远端全绿。
+
+## Comments
+
+- 2026-11-17 leader 关票：并入集成分支 `dd69569c`。c-shell4：public/favicon.svg 换成主菜单球的简化版（竖向渐变、三枚半透明三角、白环，760 B，无滤镜）；先红 faviconRaster.test.mts 新增两条（无 Vite 模板特征、用主菜单球的渐变色）；16 / 32 / 64 px 亮暗底截图两轮，第一轮环太细已加粗。合并后 check 9712/9712。

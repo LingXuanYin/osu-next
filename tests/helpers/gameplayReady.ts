@@ -9,7 +9,7 @@ import { parkPointerOffLoaderColumn } from './loaderPointer'
 //
 //   `src/screens/Gameplay.svelte` 的 `[data-testid="playfield-stage"]`（`.stage`）与
 //   `[data-testid="hud-health"]` 都在 `onMount` 的异步装配（`clock.loadTrack()` /
-//   `createPixiApp()` / `createModeRenderer()` 等一串 `await`）完成**之前**就已经在 DOM 里、
+//   `acquirePixiApp()` / `createModeRenderer()` 等一串 `await`）完成**之前**就已经在 DOM 里、
 //   `toBeVisible()` 因此只证明"这个节点存在且未被隐藏"，不证明音频时钟已经起步——`clock.play()`
 //   （同步调用 `AudioBufferSourceNode.start()`）与 `dispatch({type:'ready'})`（把 `playState` 从
 //   `'loading'` 切到 `'playing'`）要等这一整串 `await` 全部落地才会执行。诊断脚本用 12x CPU 节流
