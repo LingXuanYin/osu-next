@@ -32,17 +32,24 @@ async function toInitial(page: Page): Promise<void> {
   await expect(menu).toHaveAttribute('data-stage', 'initial')
 }
 
-/** 点 logo 展开并量 650 ms。`pointerAway`：点完把指针移到空白处（见文件头）。 */
+/**
+ * 点 logo 展开并量 650 ms。`pointerAway`：点完把指针移到空白处（见文件头）。
+ * 191：窗口起点 = 页面收到 click 的那一刻（捕获阶段打 mark），窗口里不放 Playwright 自己的轮询：
+ * `locator.click()` 的可操作性检查（可见、稳定）每帧在 rAF 里读包围盒，`expect(...).toHaveCSS` 每隔 100 / 250 / 500 ms 读一次计算样式，
+ * 页面上有脏样式时这些读都会把样式与布局提前算掉，下一次写入再弄脏，帧末又一遍——量到的是测试自己造成的第二遍布局（trace 里 FORCED 的栈在 `computeBox` / `isElementVisible` / `expect`）。
+ * 展开完成与否在窗口结束之后再断言。
+ */
 async function clickExpand(page: Page, browser: Browser, pointerAway: boolean): Promise<FrameTraceSummary> {
   await toInitial(page)
   await page.waitForTimeout(1500) // 过了开机的长帧
   await startFrameTrace(browser, page)
-  await page.evaluate(() => performance.mark('ow-window'))
+  await page.evaluate(() => window.addEventListener('click', () => performance.mark('ow-window'), { capture: true, once: true }))
   await page.getByTestId('menu-logo').click()
   if (pointerAway) await page.mouse.move(40, 600)
-  await expect(page.getByTestId('menu-button-play')).toHaveCSS('opacity', '1')
   await page.waitForTimeout(WINDOW_MS + 300)
-  return stopFrameTrace(browser, WINDOW_MS)
+  const summary = await stopFrameTrace(browser, WINDOW_MS)
+  await expect(page.getByTestId('menu-button-play')).toHaveCSS('opacity', '1')
+  return summary
 }
 
 async function warmUp(browser: Browser): Promise<void> {
