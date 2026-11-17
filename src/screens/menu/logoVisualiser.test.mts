@@ -403,3 +403,27 @@ test('attachLogoVisualiser：detach() 后不再请求下一帧（cancel 被调�
   handle.detach()
   assert.equal(scheduler.cancelled, true)
 })
+
+// -------------------------------------------------------------------------------------------
+// 112：死区。官方 `LogoVisualisation.cs:211`：`if (audioData[i] < amplitude_dead_zone) continue;`（严格小于，等于死区的照画）。
+// 本仓的路径要保持「每轮 200 根条、第 i 个 M 就是索引 i」（端到端按这个顺序拆条），所以死区内的条不是从字符串里省掉，而是长度当 0 画（根部一条线，面积为零）。
+// -------------------------------------------------------------------------------------------
+
+test('112：低于死区的条不画（长度 0，仍占索引位）；等于死区的照画；条数恒为 200', () => {
+  const amps = new Array(BARS_PER_VISUALISER).fill(0)
+  amps[10] = AMPLITUDE_DEAD_ZONE * 0.99
+  amps[11] = AMPLITUDE_DEAD_ZONE
+  amps[12] = 0.5
+  const bars = barsOf(createVisualiserRoundPath()(amps, 200))
+  assert.equal(bars.length, BARS_PER_VISUALISER)
+  near(bars[10]!.tipRight, bars[10]!.rootRight, 'i=10（低于死区）尖 = 根')
+  near(bars[10]!.tipLeft, bars[10]!.rootLeft, 'i=10（低于死区）尖左 = 根左')
+  // i=11 的长度 = 200 × 600/(0.94×460) × (1/600) = 0.462535 px，沿径向 (sin θ, −cos θ)，θ = 11 × 1.8°。
+  const theta = (11 / BARS_PER_VISUALISER) * 2 * Math.PI
+  const length = 0.462535
+  const grown = [bars[11]!.tipRight[0] - bars[11]!.rootRight[0], bars[11]!.tipRight[1] - bars[11]!.rootRight[1]]
+  assert.ok(Math.abs(Math.hypot(grown[0]!, grown[1]!) - length) < 0.006, `i=11（等于死区）长度 ${Math.hypot(grown[0]!, grown[1]!)} ≈ ${length}`)
+  assert.ok(Math.abs(grown[0]! - length * Math.sin(theta)) < 0.006 && Math.abs(grown[1]! + length * Math.cos(theta)) < 0.006, 'i=11 方向沿径向')
+  // 正常条不受影响
+  assert.ok(Math.hypot(bars[12]!.tipRight[0] - bars[12]!.rootRight[0], bars[12]!.tipRight[1] - bars[12]!.rootRight[1]) > 100, 'i=12 照画')
+})

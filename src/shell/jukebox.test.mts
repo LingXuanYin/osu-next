@@ -1957,3 +1957,30 @@ test('132：currentLengthMs 取元素 duration；duration 还不是有限数（�
   host.elements.at(-1)!.duration = 93.5
   assert.equal(jb.currentLengthMs(), 93_500)
 })
+
+// 148：快照带上最近一次换曲的方向（官方 `TrackChangeDirection`），给浮层的背景滑动用：next() / prev() 换曲是 next / prev，点选是 none。
+test('148：snapshot.trackChangeDirection——next() 之后是 next，prev() 之后是 prev，play(id) 点选是 none', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle() // 顺序模式，方向与队列顺序一致，便于断言
+  assert.equal(jb.getSnapshot().trackChangeDirection, 'none', '还没换过曲')
+  jb.play('a')
+  await flush()
+  assert.equal(jb.getSnapshot().trackChangeDirection, 'none', '点选是 none')
+
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(jb.getSnapshot().trackChangeDirection, 'next')
+
+  jb.prev()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(jb.getSnapshot().trackChangeDirection, 'prev')
+
+  jb.play('c')
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.equal(jb.getSnapshot().trackChangeDirection, 'none', '点选把方向重置，不沿用上一次的 prev')
+})

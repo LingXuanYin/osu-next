@@ -9,6 +9,8 @@
 // 拔线（先红后绿）：基线代码里过渡屏、回放面板改这两个开关挂起到离开游玩屏（`currentSkin.ts` 的 `setSkinSwitches`），
 // 开局画面是谱面的图（第一条红）、回放里颜色一直是谱面的红（后两条等不到换色，红）。
 
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
@@ -32,6 +34,7 @@ import { buildSolidColorPng } from './helpers/menu05b'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { evenTimes, expandWatchPanel, pressFrames, readScore, seedWatchReplay, silentWav } from './helpers/watch27'
+import { scoreFont } from './helpers/skin39i'
 
 test.setTimeout(150_000)
 
@@ -313,4 +316,101 @@ test.describe('48u 游玩中改谱面皮肤 / 谱面颜色', () => {
       expect(errors).toEqual([])
     })
   }
+
+  // 107：HUD 也是换层参与方。谱面自带 `score-*` 数字字体时 HUD 用旧版位图件（`data-layout="legacy"`）；在回放设置面板里关「谱面皮肤」后，HUD 与命中圈的贴图在同一帧一起换成内置外观，
+  // 再打开又一起换回。拔线（先红后绿）：HUD 不登记换层参与方时，HUD 的 `data-layout` 一直停在 legacy，命中圈却换了。
+  async function hudSwapScenario(page: Page, setId: number, tag: string): Promise<void> {
+    const errors = collectPageErrors(page)
+    const times = evenTimes(1000, 250, 160)
+    const fixture: SkinnedFixture = { mode: 'osu', setId, label: 'replay-hud', objectTimes: times, audioMs: 45_000, skin: { ...OSU_SKIN, ...scoreFont() } }
+    await openSkinnedReplay(page, fixture)
+    await expandWatchPanel(page)
+    const input = page.getByTestId('replay-setting-beatmap-skins-input')
+    await input.scrollIntoViewIfNeeded()
+    await expect(input).toBeChecked()
+    const layoutOf = (): Promise<string | null> => page.getByTestId('hud-root').getAttribute('data-layout')
+    // 视觉取证（只在设了 OW_ARTIFACT_DIR 时截，远端门禁把它拉回）：谱面皮肤开 / 关（换层那一帧与稳定后）/ 再开的 HUD 与游玩区，
+    // 整屏、HUD 根（`hud-root`）、游玩区（`playfield-stage`）各一张（元件级）。
+    const art = process.env.OW_ARTIFACT_DIR
+    const shot = async (name: string): Promise<void> => {
+      if (!art) return
+      mkdirSync(art, { recursive: true })
+      const base = join(art, `107-${tag}-${name}`)
+      await page.getByTestId('gameplay').screenshot({ path: `${base}-screen.png` })
+      await page.getByTestId('hud-root').screenshot({ path: `${base}-hud.png` })
+      await page.getByTestId('playfield-stage').screenshot({ path: `${base}-stage.png` })
+    }
+    await expect.poll(layoutOf, { message: '谱面带 score-* 字体：HUD 用旧版件' }).toBe('legacy')
+    await shot('1-beatmap-skin-on')
+
+    // 页内每帧记 [HUD 的 data-layout, 第一个命中圈的外观]；没有命中圈的帧外观记 null。
+    await page.evaluate(() => {
+      const w = window as unknown as { __107: { layout: string | null; kind: string | null }[]; __107Stop: boolean; __owOsuFeedback?: () => { circles: { kind: string }[] } }
+      w.__107 = []
+      w.__107Stop = false
+      const tick = (): void => {
+        if (w.__107Stop) return
+        const circles = w.__owOsuFeedback?.()?.circles ?? []
+        w.__107.push({ layout: document.querySelector('[data-testid="hud-root"]')?.getAttribute('data-layout') ?? null, kind: circles[0]?.kind ?? null })
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+
+    await input.uncheck()
+    await expect.poll(layoutOf, { timeout: 10_000, message: '关掉「谱面皮肤」：HUD 换成内置（Argon）件' }).toBe('argon')
+    await shot('2a-beatmap-skin-off-swap-frame')
+    await page.waitForTimeout(400)
+    await shot('2b-beatmap-skin-off-settled')
+    await input.check()
+    await expect.poll(layoutOf, { timeout: 10_000, message: '再打开：HUD 换回旧版件' }).toBe('legacy')
+    await shot('3a-beatmap-skin-on-again-swap-frame')
+    await page.waitForTimeout(500)
+    await shot('3b-beatmap-skin-on-again-settled')
+    const all = await page.evaluate(() => {
+      const w = window as unknown as { __107: { layout: string | null; kind: string | null }[]; __107Stop: boolean }
+      w.__107Stop = true
+      return w.__107
+    })
+
+    // 命中圈外观的序列里，每一次换外观，HUD 的 data-layout 在同一帧（容差一帧）跟着换。
+    const kindIsLegacy = (k: string | null): boolean | null => (k === null ? null : k !== 'argon')
+    // 换外观的那一刻屏上恰好没有命中圈的帧（kind 为 null）不丢掉这次变化：拿「上一个有外观的帧」当 before，换外观的帧记在第一个与它不同的有外观帧上。
+    let checked = 0
+    let lastKnown: boolean | null = null
+    for (let i = 0; i < all.length; i++) {
+      const after = kindIsLegacy(all[i]!.kind)
+      if (after === null) continue
+      const before = lastKnown
+      lastKnown = after
+      if (before === null || before === after) continue
+      checked++
+      const hudAfter = all[i]!.layout === 'legacy'
+      const hudNext = all[Math.min(i + 1, all.length - 1)]!.layout === 'legacy'
+      const around = JSON.stringify(all.slice(Math.max(0, i - 2), i + 3))
+      expect(hudAfter === after || hudNext === after, `第 ${i} 帧命中圈换成${after ? '旧版' : '内置'}外观：HUD 同一帧（容差一帧）跟着换（${around}）`).toBe(true)
+    }
+    expect(checked, '记到了命中圈外观的两次变化（关、开各一次）').toBeGreaterThanOrEqual(2)
+    expect(errors).toEqual([])
+  }
+
+  test('回放（osu）中开关「谱面皮肤」：HUD 的旧版分数字体与命中圈贴图在同一帧一起换，再打开一起换回', async ({ page }) => {
+    await hudSwapScenario(page, 948107, 'base')
+  })
+
+  // 107 视觉取证：三个视口、设备像素比 2，元件级截图（只在设了 OW_ARTIFACT_DIR 时跑；断言与上一条相同，多出来的是截图）。
+  const VIEWPORTS = [
+    { width: 1280, height: 720 },
+    { width: 1366, height: 768 },
+    { width: 1920, height: 1080 },
+  ]
+  VIEWPORTS.forEach((viewport, i) => {
+    test.describe(`107 视觉取证 ${viewport.width}x${viewport.height} @2x`, () => {
+      test.use({ viewport, deviceScaleFactor: 2 })
+      test('HUD 与命中圈换皮肤前后一致', async ({ page }) => {
+        test.skip(!process.env.OW_ARTIFACT_DIR, '只在取证时跑（设 OW_ARTIFACT_DIR）')
+        await hudSwapScenario(page, 948110 + i, `${viewport.width}x${viewport.height}-dpr2`)
+      })
+    })
+  })
 })

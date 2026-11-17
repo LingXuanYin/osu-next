@@ -31,6 +31,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './helpers/loader16b'
 import { sampleFailClock, trackAt, firstWallWhere } from './helpers/failClock'
+import { lowpassSweepCapHz } from '../src/audio/trackFilters.ts'
 import { FAIL_FILTER_CUTOFF_HZ, REPLAY_LOWPASS_TOLERANCE_HZ, REPLAY_SWEEP_DURATION_MS } from '../src/screens/gameplayFailSequence.ts'
 
 const FIRST_MS = 1000
@@ -411,7 +412,8 @@ test('低通与音轨频率按墙钟排程（27 验收 2、U5/U7）：同一次�
     const S = s.lowpassStartHz as number
     const r = s.baseRate as number
     const m = (s.playbackRate as number) / r
-    const expected = FAIL_FILTER_CUTOFF_HZ + (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3
+    // 103：写进参数的值是 min(0.45 × sampleRate, 模型)（63 的扫频夹值，`lowpassSweepCapHz`）；模型起点 S（≈ 22049）高于夹值的那一段参数停在 19845，不再跟 22049 走。
+    const expected = Math.min(lowpassSweepCapHz(s.sampleRate as number), FAIL_FILTER_CUTOFF_HZ + (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
     // 斜率：d/dt [300 + (S − 300)·m³]，m' = −k·m（每秒，k 见本条上方），即 3·k·(S − 300)·m³ Hz/s。
     const slope = Math.abs(3 * decayPerSec(r) * (S - FAIL_FILTER_CUTOFF_HZ) * m ** 3)
     const tol = slope * quantum * REPLAY_LOWPASS_QUANTA + REPLAY_LOWPASS_TOLERANCE_HZ

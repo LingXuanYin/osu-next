@@ -1,6 +1,6 @@
 # 84：通知托盘与设置变更提示条不随外层 UI 缩放（s1）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：壳层
 **来源**：收尾批次段 c-vol（2026-11-15，64）实现方回报；与 64（音量浮层）同一根因
@@ -46,3 +46,5 @@
 
 ## Acceptance criteria
 先红：新建 tests/84-osd-scale.spec.ts（槽位 84，端口 42000-42999，浏览器全机一把锁），经 settings 里切一个 bool 设置触发 OSD（见 tests/32b-settings-reach-game.spec.ts:322-330 的触发方式），在 1024×768 与 390×844、1920×1080、2560×1440 读 osd-toast 高 = 110·s1、宽 ≥ 240·s1、三行字号 = 14/24/12·s1、灯 25·s1 × 5·s1；接线之前 390×844 / 1920×1080 / 2560×1440 红，1024×768 绿。然后跑已有 32b、32c、33c、38f、44e、48j 中读 osd-toast 的用例回归。UI 改动按 CLAUDE.md 做三轮截图（tools/local/shot.mjs，三个视口）并对改过的 .svelte 跑 impeccable detect --json。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-shell3（并入 2f918fce）：托盘 OSD 按 s1 等比；先红 tests/84-osd-scale.spec.ts。

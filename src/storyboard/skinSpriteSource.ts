@@ -9,6 +9,8 @@ import type { SkinSpriteLookup } from './spriteFrames.ts'
 
 export interface SkinSpriteTexture {
   readonly bytes: Uint8Array
+  /** data URI 自带的 MIME（内置默认层是 `image/svg+xml`，玩家皮肤是 `image/png` 等）；解码用它，不按缓存键猜（108）。 */
+  readonly mime: string
   /** 官方 `Texture.ScaleAdjust`：`@2x` 命中为 2，显示尺寸 = 像素尺寸 / ScaleAdjust（`Texture.cs:39,44`）。 */
   readonly scaleAdjust: number
 }
@@ -17,18 +19,19 @@ export interface SkinSpriteSource extends SkinSpriteLookup {
   texture(name: string): SkinSpriteTexture | undefined
 }
 
-const DATA_URI = /^data:[^;,]*;base64,/
+const DATA_URI = /^data:([^;,]*);base64,/
 
 export function createSkinSpriteSource(skin: Pick<SkinSource, 'getTextureUrl' | 'getTextureScale'>): SkinSpriteSource {
   return {
     has: (name) => skin.getTextureUrl(name) !== null,
     texture(name) {
       const url = skin.getTextureUrl(name)
-      if (url === null || !DATA_URI.test(url)) return undefined
+      const match = url === null ? null : DATA_URI.exec(url)
+      if (url === null || match === null) return undefined
       const binary = atob(url.slice(url.indexOf(',') + 1))
       const bytes = new Uint8Array(binary.length)
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-      return { bytes, scaleAdjust: skin.getTextureScale?.(name) ?? 1 }
+      return { bytes, mime: match[1] || 'image/png', scaleAdjust: skin.getTextureScale?.(name) ?? 1 }
     },
   }
 }
