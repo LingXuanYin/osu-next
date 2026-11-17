@@ -419,13 +419,13 @@ test('92：新起点 / 转向下，圆圈 + 转盘 + 滑条混排的判定、ran
 
 // 153：物件之间的缓动光标帧与起始帧，照官方 `OsuAutoGenerator.moveToHitObject`（`:232-275`）与 `Generate`（`:76`）。
 // 期望值全部是对着官方公式手算：`Easing.Out` = `t(2 − t)`（`DefaultEasingFunction.cs:50-52`），`Easing.In` = `t²`，
-// 帧时刻 = 起点时刻 + k × 1000/60（`GetFrameDelay`，rate 1），取整；起点在 key-up 帧（物件结束 + `KEY_UP_DELAY` 50 ms，`AutoGenerator.cs:17`）。
+// 帧时刻 = 起点时刻 + k × 1000/60（`GetFrameDelay`，rate 1），取整；起点在 key-up 帧（物件结束 + `KEY_UP_DELAY` 50 ms，`AutoGenerator.cs:17`；它在输出里是那一下 up，167 起位置也在 up 上）。
 // 夹具 AR 9 ⇒ preempt 600，反应时间 100 ms ⇒ 光标在 start − 500 起开始移动。
 type MovePt = { kind: string; x: number; y: number; timeMs: number }
 function moveFrames(ruleset: OsuRuleset, from: number, to: number, rateAt: (t: number) => number = () => 1): MovePt[] {
   return generateOsuAutoplayFrames(ruleset, rateAt)
     .map((f) => f.action as MovePt)
-    .filter((a) => a.kind === 'move' && a.timeMs >= from && a.timeMs <= to)
+    .filter((a) => (a.kind === 'move' || a.kind === 'up') && a.timeMs >= from && a.timeMs <= to)
 }
 const outEase = (p: number) => p * (2 - p)
 const inEase = (p: number) => p * p
@@ -529,7 +529,7 @@ test('153：判定、总分、rank 与改前一致——圆 + 滑条 + 转盘混
 // 166：重叠物件上的删帧与改键，照官方 `OsuAutoGenerator.addHitObjectClickFrames`（`:286-396`，pinned-b11b274d）。
 // 官方的帧列表里每帧带按着的键；物件的抬键帧在结束后 `KEY_UP_DELAY` 50 ms（`AutoGenerator.cs:17`），所以「上一个物件还没抬键」的窗口是它结束后的 50 ms，
 // 不只是它自己的持续时间。新物件开始时（`:305-320`）前一帧还按着键：取到同一个键就换另一个；再「删掉夹在新物件按下帧与抬键帧之间的帧，把之后的帧都改成现在这个键」（`:321-338`）；
-// 新物件的抬键帧只在没有更晚的帧时追加（`:394`）。输入事件的对应：键集合变了才出 down / actionUp，全松开出合并的 up；输出里的 up 比官方抬键帧早（物件结束 + 1 ms，见 `generateOsuAutoplayFrames` 头注释）。
+// 新物件的抬键帧只在没有更晚的帧时追加（`:394`）。输入事件的对应：键集合变了才出 down / actionUp，全松开出合并的 up；输出里的 up 就是官方的抬键帧（物件结束 + 50 ms，转盘 + 51 ms，167 起）。
 // 期望值全是对着官方算法手推的（过程写在每条用例前），不是跑出来再抄。
 type Ev = [kind: string, key: unknown, timeMs: number, x: number, y: number]
 function events(frames: ReturnType<typeof generateOsuAutoplayFrames>, from: number, to: number, withMoves = false): Ev[] {
@@ -543,7 +543,7 @@ test('166：三个圆圈各隔 30 ms（都在上一个的抬键帧之前）—�
   // AR 9：1000 的圆圈前面 buttonIndex = 0 → 左键，抬键帧在 1050。
   // 1030 的圆圈：上一帧（1000，左）还按着；谱面时间差 1030 − 1050 < 0 → buttonIndex 归 0 → 想用左键，撞了 → 右键；
   //   删 (1030, 1080] 里的帧：1050 的抬键帧被删；它自己的抬键帧 1080 追加。
-  // 1060 的圆圈：上一帧（1030，右）；buttonIndex 0 → 左键，不撞；删 (1060, 1110]：1080 的抬键帧被删；抬键帧 1110（输出 1061）追加。
+  // 1060 的圆圈：上一帧（1030，右）；buttonIndex 0 → 左键，不撞；删 (1060, 1110]：1080 的抬键帧被删；抬键帧 1110 追加（就是输出里的 up）。
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(osuBeatmap(['256,192,1000,1,0,0:0:0:0:', '356,192,1030,1,0,0:0:0:0:', '156,192,1060,1,0,0:0:0:0:'].join('\n')))
   assert.deepEqual(events(generateOsuAutoplayFrames(ruleset), 1000, 1200), [
@@ -552,39 +552,40 @@ test('166：三个圆圈各隔 30 ms（都在上一个的抬键帧之前）—�
     ['down', 'secondary', 1030, 356, 192],
     ['actionUp', 'secondary', 1060, 156, 192],
     ['down', 'primary', 1060, 156, 192],
-    ['up', undefined, 1061, 156, 192],
+    ['up', undefined, 1110, 156, 192],
   ])
 })
 
 test('166：圆圈落在滑条里面——滑条的跟随帧在 (圆圈开始, 圆圈抬键帧] 里被删，之后的帧改成右键，圆圈自己的 up 不出，滑条的 up 留到最后', () => {
-  // 滑条 (100,100) → (300,100)，5000 开始，持续 200 / 140 × 500 = 714.29 ms；跟随帧 5000 + 8k。圆圈 (256,192) 在 5300。
-  // 1) 圆圈的移动：上一帧是滑条的抬键帧（结束 + 50）晚于 5300，谱面时间差为负，不移动，buttonIndex 归 0 → 左键；
-  // 2) 上一帧（5296 的跟随帧）按着左键 → 换右键；3) 删 (5300, 5350]：跟随帧 5304 … 5344 被删，圆圈的抬键帧 5350 不会追加（滑条的抬键帧更晚）；
-  // 4) 5350 之后的跟随帧改成右键，没有事件；滑条的抬键帧不动。
+  // 滑条 (100,100) → (300,100)，5000 开始，持续 200 / 140 × 500 = 714.29 ms；跟随帧 5000 + k × 1000/60。圆圈 (256,192) 在 5310（避开 k = 18 的 5300 整点）。
+  // 1) 圆圈的移动：上一帧是滑条的抬键帧（结束 + 50）晚于 5310，谱面时间差为负，不移动，buttonIndex 归 0 → 左键；
+  // 2) 上一帧（k = 18，约 5300 的跟随帧）按着左键 → 换右键；3) 删 (5310, 5360]：k = 19、20、21（5316.67、5333.33、5350）被删，圆圈的抬键帧 5360 不会追加（滑条的抬键帧更晚）；
+  // 4) 5360 之后的跟随帧（k = 22，5366.67 起）改成右键，没有事件；滑条的抬键帧不动。
   const ruleset = new OsuRuleset()
-  ruleset.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|300:100,1,200', '256,192,5300,1,0,0:0:0:0:'].join('\n')))
+  ruleset.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|300:100,1,200', '256,192,5310,1,0,0:0:0:0:'].join('\n')))
   const slider = ruleset.sliderStates[0]!
-  assert.ok(slider.endTime > 5350 + 100, '夹具前提：滑条远比 5350 长')
+  assert.ok(slider.endTime > 5360 + 100, '夹具前提：滑条远比 5360 长')
   const frames = generateOsuAutoplayFrames(ruleset)
   assert.deepEqual(events(frames, 4900, 9000), [
     ['down', 'primary', 5000, 100, 100],
-    ['actionUp', 'primary', 5300, 256, 192],
-    ['down', 'secondary', 5300, 256, 192],
-    ['up', undefined, slider.endTime + 1, 300, 100],
+    ['actionUp', 'primary', 5310, 256, 192],
+    ['down', 'secondary', 5310, 256, 192],
+    ['up', undefined, slider.endTime + 50, 300, 100],
   ])
-  const inWindow = events(frames, 5300.5, 5350, true)
-  assert.deepEqual(inWindow, [], '(5300, 5350] 里一帧都没有')
-  const around = events(frames, 5290, 5360, true).map((e) => [e[0], e[2]])
-  assert.deepEqual(around, [['move', 5296], ['actionUp', 5300], ['down', 5300], ['move', 5352], ['move', 5360]])
+  const inWindow = events(frames, 5310.5, 5360, true)
+  assert.deepEqual(inWindow, [], '(5310, 5360] 里一帧都没有')
+  const around = events(frames, 5290, 5370, true).map((e) => [e[0], Math.round(e[2] * 100) / 100])
+  assert.deepEqual(around, [['move', 5300], ['actionUp', 5310], ['down', 5310], ['move', 5366.67]])
   // 删窗口之外的跟随帧位置照旧：x = 100 + 200 × (t − 5000) / 持续时间。
-  const at5352 = events(frames, 5352, 5352, true)[0]!
-  assert.ok(Math.abs(at5352[3] - (100 + (200 * 352) / (slider.endTime - 5000))) < 1e-3, `5352 处 x = ${at5352[3]}`)
+  const t22 = 5000 + (22 * 1000) / 60
+  const at22 = events(frames, t22 - 0.01, t22 + 0.01, true)[0]!
+  assert.ok(Math.abs(at22[3] - (100 + (200 * (22 * 1000) / 60) / (slider.endTime - 5000))) < 1e-3, `k = 22 处 x = ${at22[3]}`)
 })
 
 test('166：圆圈紧跟在滑条之后 20 ms（落在滑条抬键帧的 50 ms 里）——换右键，滑条自己的 up 被盖住，只剩圆圈的 up', () => {
   // 滑条 (100,100) → (240,100)，5000 开始，持续 140 / 140 × 500 = 500 ms，结束 5500，抬键帧 5550。圆圈 (300,200) 在 5520。
   // 圆圈：上一帧是滑条的末帧（5500，左）；谱面时间差 5520 − 5550 < 0 → buttonIndex 0 → 想用左键，撞了 → 右键；
-  // 删 (5520, 5570]：滑条的抬键帧 5550 被删；圆圈的抬键帧 5570（输出 5521）追加。
+  // 删 (5520, 5570]：滑条的抬键帧 5550 被删；圆圈的抬键帧 5570 追加（就是输出里的 up）。
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(osuBeatmap(['100,100,5000,2,0,L|240:100,1,140', '300,200,5520,1,0,0:0:0:0:'].join('\n')))
   assert.equal(ruleset.sliderStates[0]!.endTime, 5500, '夹具前提：滑条 5000 → 5500')
@@ -592,7 +593,7 @@ test('166：圆圈紧跟在滑条之后 20 ms（落在滑条抬键帧的 50 ms �
     ['down', 'primary', 5000, 100, 100],
     ['actionUp', 'primary', 5520, 300, 200],
     ['down', 'secondary', 5520, 300, 200],
-    ['up', undefined, 5521, 300, 200],
+    ['up', undefined, 5570, 300, 200],
   ])
 })
 
@@ -606,7 +607,7 @@ test('166：转盘里面的圆圈——转盘的帧在圆圈的窗口里被删�
       ['down', 'primary', 3000],
       ['actionUp', 'primary', 3600],
       ['down', 'secondary', 3600],
-      ['up', undefined, 4500],
+      ['up', undefined, 4551],
     ],
   )
   assert.deepEqual(events(frames, 3600.5, 3650, true), [], '(3600, 3650] 里没有转盘帧')
@@ -636,4 +637,71 @@ test('166：重叠物件上的判定——圆圈在滑条里、圆圈紧跟滑�
     assert.equal(state.judgedCount, state.totalCount, lines[0])
     assert.equal(state.rank, ScoreRank.X, lines[0])
   }
+})
+
+// 167：滑条的跟随帧与抬键帧照官方 `addHitObjectClickFrames`（`OsuAutoGenerator.cs:286-396`，pinned-b11b274d）。
+//   - 跟随帧 `:371-376`：`for (j = GetFrameDelay(StartTime); j < Duration; j += GetFrameDelay(StartTime + j))`，帧时刻 `StartTime + j`（不取整），
+//     位置 `StackedPositionAt(j / Duration)`；`GetFrameDelay(t)` = `1000/60 × 速率(t)`（`OsuAutoGeneratorBase.cs:80-81`）；最后一帧 `slider.EndTime`（`:379`）。
+//   - 抬键帧 `:297-299`、`:394-395`：物件结束 + `KEY_UP_DELAY`（50 ms，`AutoGenerator.cs:17`），转盘再 + 1 ms（`endDelay`）；输入事件里的 `up` 就落在这一帧上。
+// 夹具：滑条 (100,100) → (300,100)，5000 开始，持续 200 / (1.4 × 100) × 500 = 714.2857 ms；k 帧在 5000 + k × 1000/60，
+// 1000/60 × 42 = 700 < 714.29 < 716.67 = 1000/60 × 43，所以 42 个跟随帧，再加 endTime 处的末帧。
+test('167：滑条的跟随帧——每 1000/60 ms 一帧（42 帧）+ 末帧在 endTime，位置沿路径线性；up 在结束后 50 ms', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap('100,100,5000,2,0,L|300:100,1,200'))
+  const slider = ruleset.sliderStates[0]!
+  const duration = (200 / (1.4 * 100)) * 500
+  assert.ok(Math.abs(slider.endTime - 5000 - duration) < 1e-6, `夹具前提：滑条持续 ${duration} ms，实际 ${slider.endTime - 5000}`)
+  const evs = events(generateOsuAutoplayFrames(ruleset), 5000, 9000, true)
+  assert.deepEqual(evs[0], ['down', 'primary', 5000, 100, 100])
+  const follow = evs.slice(1, -1)
+  assert.equal(follow.length, 43, '42 个跟随帧 + 1 个末帧')
+  follow.forEach((e, i) => {
+    const k = i + 1
+    const j = i < 42 ? (k * 1000) / 60 : duration
+    assert.equal(e[0], 'move')
+    assert.ok(Math.abs(e[2] - (5000 + j)) < 1e-6, `第 ${k} 帧时刻 ${e[2]}，期望 ${5000 + j}`)
+    assert.ok(Math.abs(e[3] - (100 + (200 * j) / duration)) < 1e-3 && e[4] === 100, `第 ${k} 帧位置 (${e[3]}, ${e[4]})，期望 x = ${100 + (200 * j) / duration}`)
+  })
+  const up = evs[evs.length - 1]!
+  assert.equal(up[0], 'up')
+  assert.ok(Math.abs(up[2] - (slider.endTime + 50)) < 1e-6 && Math.abs(up[3] - 300) < 1e-3 && up[4] === 100, `up 在 (${up[2]}, ${up[3]}, ${up[4]})，期望 ${slider.endTime + 50}、(300, 100)`)
+})
+
+test('167：DT（速率 1.5）下跟随帧间隔 25 ms（28 帧），up 仍是结束后 50 ms（KEY_UP_DELAY 不随速率）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap('100,100,5000,2,0,L|300:100,1,200'))
+  const slider = ruleset.sliderStates[0]!
+  const evs = events(generateOsuAutoplayFrames(ruleset, () => 1.5), 5000, 9000, true)
+  const follow = evs.slice(1, -1)
+  assert.equal(follow.length, 29, '28 个跟随帧（25 × 28 = 700 < 714.29 < 725）+ 末帧')
+  follow.slice(0, 28).forEach((e, i) => assert.ok(Math.abs(e[2] - (5000 + (i + 1) * 25)) < 1e-6, `第 ${i + 1} 帧时刻 ${e[2]}`))
+  assert.ok(Math.abs(evs[evs.length - 1]![2] - (slider.endTime + 50)) < 1e-6)
+})
+
+test('167：折返滑条的跟随帧位置按段折叠（官方 StackedPositionAt(j / Duration)）：第二段是回程', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap('100,100,5000,2,0,L|300:100,2,200'))
+  const slider = ruleset.sliderStates[0]!
+  const duration = 2 * (200 / (1.4 * 100)) * 500
+  assert.ok(Math.abs(slider.endTime - 5000 - duration) < 1e-6)
+  // k = 60 ⇒ j = 1000 ⇒ 进度 0.7 ⇒ 2 段里的 1.4 ⇒ 第二段 0.4 ⇒ 回程：路径进度 0.6 ⇒ x = 100 + 200 × 0.6 = 220。
+  const all = events(generateOsuAutoplayFrames(ruleset), 5000, 9000, true)
+  const f60 = all.find((e) => Math.abs(e[2] - 6000) < 1e-6)
+  assert.ok(f60 && Math.abs(f60[3] - 220) < 1e-3, `6000 处 x = ${f60?.[3]}，期望 220`)
+  const last = all.filter((e) => e[0] === 'move').pop()!
+  assert.ok(Math.abs(last[2] - slider.endTime) < 1e-6 && Math.abs(last[3] - 100) < 1e-3, `末帧回到头 (${last[3]})`)
+})
+
+test('167：抬键帧——圆圈在结束后 50 ms，转盘在结束后 51 ms，位置是物件的末位置', () => {
+  const circle = new OsuRuleset()
+  circle.loadBeatmap(osuBeatmap('256,192,1000,1,0,0:0:0:0:'))
+  assert.deepEqual(events(generateOsuAutoplayFrames(circle), 1000, 2000), [
+    ['down', 'primary', 1000, 256, 192],
+    ['up', undefined, 1050, 256, 192],
+  ])
+  const spinner = new OsuRuleset()
+  spinner.loadBeatmap(osuBeatmap(`256,192,${SPIN_START},12,0,${SPIN_END},0:0:0:0:`))
+  const ups = events(generateOsuAutoplayFrames(spinner), SPIN_START, SPIN_END + 200).filter((e) => e[0] === 'up')
+  assert.equal(ups.length, 1)
+  assert.equal(ups[0]![2], SPIN_END + 51)
 })
