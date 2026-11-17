@@ -19,6 +19,9 @@ import { loadOsz, loadOszDifficulty, loadOszNarrow, getArchiveFile, LOAD_OSZ_CHU
 
 const encoder = new TextEncoder()
 
+/** `validOsu` / 窄解压用例那份谱面的官方主故事板文件名：`Artist - Title (Creator).osb`（`WorkingBeatmapCache.cs:354-361`）。 */
+const MAIN_OSB = 'Test Artist - Test Track (Test Creator).osb'
+
 function validOsu(overrides: Partial<{ title: string; version: string; beatmapSetId: number }> = {}): Uint8Array {
   const title = overrides.title ?? 'Test Track'
   const version = overrides.version ?? 'Normal'
@@ -280,7 +283,7 @@ test('loadOszNarrow: 只解压 .osu/.osb 与被引用的背景音频，视频与
   const archive = await loadOszNarrow(
     zipSync({
       'diff.osu': osu,
-      'story.osb': encoder.encode('[Events]\n'),
+      [MAIN_OSB]: encoder.encode('[Events]\n'),
       'audio.mp3': new Uint8Array([1, 2, 3]),
       'bg.jpg': new Uint8Array([4, 5, 6]),
       'video.avi': new Uint8Array(2000), // 被引用为视频——绝不能被解压
@@ -291,7 +294,7 @@ test('loadOszNarrow: 只解压 .osu/.osb 与被引用的背景音频，视频与
   assert.equal(archive.difficulties.size, 1)
   assert.equal(archive.difficulties.get('diff.osu')?.meta.hasStoryboard, true)
   assert.ok(getArchiveFile(archive, 'diff.osu'))
-  assert.ok(getArchiveFile(archive, 'story.osb'))
+  assert.ok(getArchiveFile(archive, MAIN_OSB))
   assert.ok(getArchiveFile(archive, 'audio.mp3'))
   assert.ok(getArchiveFile(archive, 'bg.jpg'))
   assert.equal(getArchiveFile(archive, 'video.avi'), undefined)
@@ -324,4 +327,45 @@ test('loadOszDifficulty: 只解析点名的那个难度，找不到时返回 nul
   assert.equal(await loadOszDifficulty(zip.buffer as ArrayBuffer, 'extra.osu'), null)
   // 大小写/斜杠方向归一化与 `getArchiveFile` 是同一套规则。
   assert.equal((await loadOszDifficulty(zip.buffer as ArrayBuffer, 'HARD.OSU'))?.metadata.version, 'Hard')
+})
+
+// 85：`hasStoryboard` 与游玩同一口径——游玩只读主故事板文件名的 `.osb`（48t，`WorkingBeatmapCache.cs:306-312`），
+// 所以只有「存在相符的 .osb」或「.osu 自带内联故事板事件」才算有故事板。三条加载路径（完整 / 窄 / 惰性）结果必须一致。
+async function hasStoryboardOnAllPaths(files: Record<string, Uint8Array>): Promise<boolean[]> {
+  const buffer = zipSync(files).buffer as ArrayBuffer
+  const stars = async () => 1
+  const full = await loadOsz(buffer, { calculateStarRating: stars })
+  const narrow = await loadOszNarrow(buffer, { calculateStarRating: stars })
+  const lazy = await loadOsz(buffer)
+  return [full, narrow, lazy].map((a) => a.difficulties.get('diff.osu')!.meta.hasStoryboard)
+}
+
+test('hasStoryboard: 只带文件名不相符的 .osb 时为 false（三条路径一致）', async () => {
+  const result = await hasStoryboardOnAllPaths({
+    'diff.osu': validOsu(),
+    'story.osb': encoder.encode('[Events]\n'),
+  })
+  assert.deepEqual(result, [false, false, false])
+})
+
+test('hasStoryboard: 带相符主故事板文件名的 .osb 时为 true（三条路径一致）', async () => {
+  const result = await hasStoryboardOnAllPaths({
+    'diff.osu': validOsu(),
+    [MAIN_OSB.toUpperCase().replace('.OSB', '.osb')]: encoder.encode('[Events]\n'),
+  })
+  assert.deepEqual(result, [true, true, true])
+})
+
+test('hasStoryboard: 只有 .osu 内联故事板事件、没有 .osb 时为 true（三条路径一致）', async () => {
+  const inline = encoder.encode(
+    new TextDecoder()
+      .decode(validOsu())
+      .replace('[TimingPoints]', '[Events]\nSprite,Background,Centre,"a.png",320,240\n F,0,0,100,0,1\n\n[TimingPoints]'),
+  )
+  const result = await hasStoryboardOnAllPaths({ 'diff.osu': inline })
+  assert.deepEqual(result, [true, true, true])
+})
+
+test('hasStoryboard: 既无 .osb 也无内联事件时为 false', async () => {
+  assert.deepEqual(await hasStoryboardOnAllPaths({ 'diff.osu': validOsu() }), [false, false, false])
 })
