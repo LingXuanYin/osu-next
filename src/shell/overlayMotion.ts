@@ -77,6 +77,24 @@ function tracksOf(el: Element): Map<MotionProp, Animation> {
   return map
 }
 
+/** 读内联值就够的属性：值与单位不依赖布局（`width` / `height` 的百分比要换成像素再插值，仍读计算样式）。 */
+const INLINE_START_PROPS: ReadonlySet<MotionProp> = new Set<MotionProp>(['opacity', 'translate', 'scale', 'rotate'])
+
+/**
+ * 193：轨的起点。这个属性上没有在跑的轨、内联样式里已有值时，起点就是那个内联值——每条轨起步时都把内联值写成终值（见下面 `animateProp`），
+ * 轨走完后动画撤掉，元素停在内联值上，所以它就是此刻的值；不用读计算样式。
+ * 读计算样式会在这一刻同步重算样式（要把前面写脏的、包括可继承属性 `visibility` 那种整棵子树的重算一并做掉）：工具栏出现时起轨紧跟在 `visibility` 写入之后，
+ * 读的人付整棵子树的钱（169:94 偶发 9–33 ms）。不读，重算就并进这一帧自己的样式更新。
+ * 轨在跑时（要打断）、没有内联值时，才读计算样式。
+ */
+function startValue(el: HTMLElement, prop: MotionProp, map: Map<MotionProp, Animation>): string {
+  if (!map.has(prop) && INLINE_START_PROPS.has(prop)) {
+    const inline = el.style.getPropertyValue(prop)
+    if (inline !== '') return inline
+  }
+  return getComputedStyle(el).getPropertyValue(prop)
+}
+
 /**
  * 在 `el` 的 `prop` 上起一条轨：从此刻的值起走完 `segments`，延迟 `delayMs` 后开始（`Delay(100).ScaleTo(...)`，延迟期间停在起点值）。
  * 同一属性上正在跑的轨被打断（框架同一属性的新变换替换旧变换）。返回的 Promise 在这条轨走完时以 `true` 结束，被打断时以 `false` 结束。
@@ -84,7 +102,7 @@ function tracksOf(el: Element): Map<MotionProp, Animation> {
  */
 export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0): Promise<boolean> {
   const map = tracksOf(el)
-  const current = getComputedStyle(el).getPropertyValue(prop)
+  const current = startValue(el, prop, map)
   map.get(prop)?.cancel()
   map.delete(prop)
   const final = segments.length > 0 ? segments[segments.length - 1]!.to : current
