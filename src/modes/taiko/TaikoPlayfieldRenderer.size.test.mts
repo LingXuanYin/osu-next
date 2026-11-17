@@ -21,7 +21,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, type Graphics } from 'pixi.js'
+import { Container } from 'pixi.js'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import type { DrumRollPixelRect, TaikoDrumReading, TaikoHitTargetReading, VisibilityObjectReading } from '../shared/visibilityHook.ts'
 import {
   createRenderer,
@@ -234,13 +235,13 @@ for (const { width, height } of SIZES) {
   })
 }
 
-/** 一个 Graphics 上所有填充指令的样式（颜色与不透明度）；18e 用它钉住「圈是 alpha 0.1、短条不透明」。 */
-function fillsOf(g: Graphics): { color: number; alpha: number }[] {
-  const out: { color: number; alpha: number }[] = []
-  for (const ins of g.context.instructions as unknown as { action: string; data: { style: { color: number; alpha: number } } }[]) {
-    if (ins.action === 'fill') out.push({ color: ins.data.style.color, alpha: ins.data.style.alpha })
-  }
-  return out
+/** 判定圈一个图形上所有图元的填充（颜色与不透明度）；18e 用它钉住「圈是 alpha 0.1、短条不透明」。173 起判定圈画成带抗锯齿的 `SmoothShapes`。 */
+function fillsOf(g: SmoothShapes): { color: number; alpha: number }[] {
+  assert.ok(g instanceof SmoothShapes, '判定圈的圈与短条是带抗锯齿的图元（173：画布不开 MSAA）')
+  return g.records.map((r) => {
+    assert.ok('color' in r.fill, '判定圈是纯色')
+    return { color: r.fill.color, alpha: r.fill.alpha ?? 1 }
+  })
 }
 
 for (const { width, height } of SIZES) {
@@ -265,7 +266,7 @@ for (const { width, height } of SIZES) {
     assert.equal(target.blend.barLower, 'inherit', '下短条保持 Pixi 缺省混合模式')
 
     // 颜色与不透明度：stage 里标签为 taiko-hit-target 的是判定圈容器，子图形顺序 = 上短条、外圈、内圈、下短条；先用包围盒对上钩子读数，再读填充样式。
-    const [upper, outer, inner, lower] = (stage.children.find((c) => c.label === 'taiko-hit-target') as Container).children as Graphics[]
+    const [upper, outer, inner, lower] = (stage.children.find((c) => c.label === 'taiko-hit-target') as Container).children as SmoothShapes[]
     for (const [g, want, label] of [
       [upper!, target.barUpper, '上短条'],
       [outer!, target.outer, '外圈'],

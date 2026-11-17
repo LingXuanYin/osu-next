@@ -7,7 +7,7 @@
 //
 // 本文件是纯计算（顶点数据），node 单测直接测；Pixi 网格与着色器在 `smoothShapesView.ts`。
 
-/** 每个顶点的浮点数：位置 (x, y)、相对图元的局部坐标 (u, v)、形状参数 ×4、形状种类、预乘颜色 rgba。 */
+/** 每个顶点的浮点数：位置 (x, y)、相对图元的局部坐标 (u, v)、形状参数 ×4（圆弧带：中线半径、半宽、sin / cos 半跨度；圆角矩形：半宽、半高、上 / 下半圆角）、形状种类、预乘颜色 rgba。 */
 export const SMOOTH_SHAPE_VERTEX_FLOATS = 13
 
 /** 形状种类（着色器里同名分支）：圆弧带（含整环、实心圆）、圆角矩形。 */
@@ -32,15 +32,31 @@ function premul(color: number, alpha: number, out: Rgba): Rgba {
   return out
 }
 
+/** 画过的一个图元（测试与读数用：哪种形状、多大、什么填充）。 */
+export interface SmoothShapeRecord {
+  readonly kind: 'arc' | 'roundRect'
+  /** 圆弧带：中线半径 + 半宽（= 外径）；圆角矩形：上 / 下半的圆角半径里较大的那个。 */
+  readonly radius: number
+  readonly fill: SmoothFill
+}
+
 export class SmoothShapeBatch {
   vertices = new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4 * 8)
   count = 0
+  /** 图元本身（不含抗锯齿外扩）的局部包围盒；没有图元时全 0。 */
+  minX = 0
+  minY = 0
+  maxX = 0
+  maxY = 0
+  readonly records: SmoothShapeRecord[] = []
 
   private readonly c0: Rgba = [0, 0, 0, 0]
   private readonly c1: Rgba = [0, 0, 0, 0]
 
   clear(): void {
     this.count = 0
+    this.records.length = 0
+    this.minX = this.minY = this.maxX = this.maxY = 0
   }
 
   /**
@@ -63,13 +79,15 @@ export class SmoothShapeBatch {
     return this.arcShape(cx, cy, 0, radius, -Math.PI / 2, Math.PI, fill)
   }
 
-  /** 圆角矩形（左上角 (x, y)、宽高、圆角半径；与 `Graphics.roundRect` 同一几何）。 */
-  roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill): this {
+  /** 圆角矩形（左上角 (x, y)、宽高、圆角半径；与 `Graphics.roundRect` 同一几何）。`bottomRadius` 给了时下半两个角用它、上半用 `radius`（一端平切的胶囊）。 */
+  roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill, bottomRadius = radius): this {
     const hw = w / 2
     const hh = h / 2
-    const r = Math.max(0, Math.min(radius, hw, hh))
-    // 局部坐标以矩形中心为原点、轴向不转。
-    this.quad(x + hw, y + hh, hw + MARGIN, hh + MARGIN, 1, 0, hw, hh, r, 0, SMOOTH_SHAPE_ROUND_BOX, fill)
+    const rt = Math.max(0, Math.min(radius, hw, hh))
+    const rb = Math.max(0, Math.min(bottomRadius, hw, hh))
+    // 局部坐标以矩形中心为原点、轴向不转（+y 朝下）。
+    this.quad(x + hw, y + hh, hw + MARGIN, hh + MARGIN, 1, 0, hw, hh, rt, rb, SMOOTH_SHAPE_ROUND_BOX, fill)
+    this.records.push({ kind: 'roundRect', radius: Math.max(rt, rb), fill })
     return this
   }
 
@@ -79,6 +97,7 @@ export class SmoothShapeBatch {
     // 把方向 (cos c, sin c) 转到 (0, 1)：转角 φ = π/2 − c。
     const phi = Math.PI / 2 - centre
     this.quad(cx, cy, ext, ext, Math.cos(phi), Math.sin(phi), ra, rb, Math.sin(half), Math.cos(half), SMOOTH_SHAPE_ARC, fill)
+    this.records.push({ kind: 'arc', radius: ra + rb, fill })
     return this
   }
 
@@ -101,6 +120,22 @@ export class SmoothShapeBatch {
       a = premul(fill.from, fill.fromAlpha ?? 1, this.c0)
       b = premul(fill.to, fill.toAlpha ?? 1, this.c1)
       alongX = fill.direction === 'x'
+    }
+    // 包围盒按图元本身（外扩之前）。
+    const x0 = cx - (ex - MARGIN)
+    const x1 = cx + (ex - MARGIN)
+    const y0 = cy - (ey - MARGIN)
+    const y1 = cy + (ey - MARGIN)
+    if (this.count === 0) {
+      this.minX = x0
+      this.maxX = x1
+      this.minY = y0
+      this.maxY = y1
+    } else {
+      this.minX = Math.min(this.minX, x0)
+      this.maxX = Math.max(this.maxX, x1)
+      this.minY = Math.min(this.minY, y0)
+      this.maxY = Math.max(this.maxY, y1)
     }
     const v = this.vertices
     let o = this.count * stride

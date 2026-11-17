@@ -2,8 +2,8 @@
 //
 // 着色器程序在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文），所以 node 单测里可以随便构造、画、读。
 
-import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
-import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill } from './smoothShapes.ts'
+import { Bounds, Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
+import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill, type SmoothShapeRecord } from './smoothShapes.ts'
 
 const VERTEX = `#version 300 es
 precision highp float;
@@ -51,15 +51,16 @@ float sdArc(vec2 p, vec2 sc, float ra, float rb)
     return ((sc.y * p.x > sc.x * p.y) ? length(p - sc * ra) : abs(length(p) - ra)) - rb;
 }
 
-float sdRoundBox(vec2 p, vec2 b, float r)
+float sdRoundBox(vec2 p, vec2 b, vec2 rTopBottom)
 {
+    float r = p.y > 0.0 ? rTopBottom.y : rTopBottom.x;
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
 void main(void)
 {
-    float d = vKind < 0.5 ? sdArc(vLocal, vShape.zw, vShape.x, vShape.y) : sdRoundBox(vLocal, vShape.xy, vShape.z);
+    float d = vKind < 0.5 ? sdArc(vLocal, vShape.zw, vShape.x, vShape.y) : sdRoundBox(vLocal, vShape.xy, vShape.zw);
     float w = max(fwidth(d), 1e-4);
     float cover = clamp(0.5 - d / w, 0.0, 1.0);
     finalColor = clamp(vColor, 0.0, 1.0) * cover;
@@ -110,12 +111,16 @@ function quadIndices(count: number): Uint32Array<ArrayBuffer> {
  * 一份不再改动的图元几何（画一次、多个 `SmoothShapeMesh` 共用；Argon 接盘与残影就是这样共用几何，19f / D68 的「持久几何」）。
  * 用完由持有者 `destroy(true)`。
  */
+const staticBounds = new WeakMap<Geometry, Bounds>()
+
 export function staticSmoothShapeGeometry(draw: (batch: SmoothShapeBatch) => void): Geometry {
   const batch = new SmoothShapeBatch()
   draw(batch)
   const vertexBuffer = new Buffer({ data: batch.vertices.slice(0, batch.count * 4 * SMOOTH_SHAPE_VERTEX_FLOATS), usage: BufferUsage.VERTEX, label: 'smooth-shapes-static-vertices' })
   const indexBuffer = new Buffer({ data: quadIndices(batch.count), usage: BufferUsage.INDEX, label: 'smooth-shapes-static-indices' })
-  return shapeGeometry(vertexBuffer, indexBuffer)
+  const geometry = shapeGeometry(vertexBuffer, indexBuffer)
+  staticBounds.set(geometry, new Bounds(batch.minX, batch.minY, batch.maxX, batch.maxY))
+  return geometry
 }
 
 /** 用一份共享几何画的网格（不拥有几何，`destroy()` 不碰它）。`tint` / `alpha` / `blendMode` 照常生效。 */
@@ -126,6 +131,11 @@ export class SmoothShapeMesh extends Mesh<Geometry, Shader> {
       if (!this.shader) this.shader = smoothShapeShader()
     }
   }
+
+  /** 包围盒是图元本身（不含抗锯齿外扩），与同一几何的 `Graphics` 一致。 */
+  override get bounds(): Bounds {
+    return staticBounds.get(this.geometry) ?? this.geometry.bounds
+  }
 }
 
 /** 一批抗锯齿图元（一个网格、一次绘制）。坐标与 `Graphics` 一样是自己的局部坐标；`tint` / `alpha` / `blendMode` 照常生效。 */
@@ -135,6 +145,7 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
   private readonly indexBuffer: Buffer
   private indices = new Uint32Array(0)
   private dirty = false
+  private readonly shapeBounds = new Bounds(0, 0, 0, 0)
 
   constructor() {
     const vertexBuffer = new Buffer({ data: new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: 'smooth-shapes-vertices' })
@@ -157,10 +168,23 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
     return this.batch.count
   }
 
+  /** 已画的图元（测试与读数用）。 */
+  get records(): readonly SmoothShapeRecord[] {
+    return this.batch.records
+  }
+
+  /** 包围盒是图元本身（不含抗锯齿外扩），与画同样形状的 `Graphics` 一致；不等上传，画完立即可读。 */
+  override get bounds(): Bounds {
+    const b = this.batch
+    this.shapeBounds.set(b.minX, b.minY, b.maxX, b.maxY)
+    return this.shapeBounds
+  }
+
   clear(): this {
     this.batch.clear()
     this.dirty = true
     this.renderable = false
+    this.onViewUpdate()
     return this
   }
 
@@ -179,14 +203,15 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
     return this.touched()
   }
 
-  roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill): this {
-    this.batch.roundRect(x, y, w, h, radius, fill)
+  roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill, bottomRadius = radius): this {
+    this.batch.roundRect(x, y, w, h, radius, fill, bottomRadius)
     return this.touched()
   }
 
   private touched(): this {
     this.dirty = true
     this.renderable = true
+    this.onViewUpdate()
     return this
   }
 

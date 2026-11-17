@@ -50,7 +50,7 @@ test('圆角矩形：局部坐标以中心为原点、不转；参数 = 半宽�
   const b = new SmoothShapeBatch().roundRect(0, 0, 40, 10, 8, { color: 0xffffff })
   const tl = vertex(b, 0, 0)
   near(tl.slice(0, 4), [-2, -2, -22, -7], '左上角位置与局部坐标')
-  near(tl.slice(4, 9), [20, 5, 5, 0, SMOOTH_SHAPE_ROUND_BOX], '形状参数')
+  near(tl.slice(4, 9), [20, 5, 5, 5, SMOOTH_SHAPE_ROUND_BOX], '形状参数（上 / 下半圆角同为 5）')
 })
 
 test('两色渐变：图元外缘上正好是 from / to（外扩的角上按比例外推）', () => {
@@ -70,4 +70,13 @@ test('clear 之后从头写，缓冲按需增长', () => {
   near(vertex(b, 19, 0).slice(0, 2), [16, -3], '第 20 个')
   b.clear()
   assert.equal(b.count, 0)
+})
+
+test('包围盒是图元本身（不含抗锯齿外扩）；一端平切的胶囊：上 / 下半圆角分开给', () => {
+  const b = new SmoothShapeBatch().ring(10, 20, 5, 2, { color: 0 }).roundRect(0, 30, 4, 10, 0, { color: 0 }, 2)
+  near([b.minX, b.minY, b.maxX, b.maxY], [0, 14, 16, 40], '两个图元的并（环 x 4..16、y 14..26；矩形 x 0..4、y 30..40）')
+  near(vertex(b, 1, 0).slice(6, 8), [0, 2], '上半 0、下半 2')
+  assert.deepEqual(b.records.map((r) => [r.kind, r.radius]), [['arc', 6], ['roundRect', 2]])
+  b.clear()
+  near([b.minX, b.minY, b.maxX, b.maxY], [0, 0, 0, 0], '清空后全 0')
 })
