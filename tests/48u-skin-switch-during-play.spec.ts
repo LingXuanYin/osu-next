@@ -369,11 +369,15 @@ test.describe('48u 游玩中改谱面皮肤 / 谱面颜色', () => {
 
     // 命中圈外观的序列里，每一次换外观，HUD 的 data-layout 在同一帧（容差一帧）跟着换。
     const kindIsLegacy = (k: string | null): boolean | null => (k === null ? null : k !== 'argon')
+    // 换外观的那一刻屏上恰好没有命中圈的帧（kind 为 null）不丢掉这次变化：拿「上一个有外观的帧」当 before，换外观的帧记在第一个与它不同的有外观帧上。
     let checked = 0
-    for (let i = 1; i < all.length; i++) {
-      const before = kindIsLegacy(all[i - 1]!.kind)
+    let lastKnown: boolean | null = null
+    for (let i = 0; i < all.length; i++) {
       const after = kindIsLegacy(all[i]!.kind)
-      if (before === null || after === null || before === after) continue
+      if (after === null) continue
+      const before = lastKnown
+      lastKnown = after
+      if (before === null || before === after) continue
       checked++
       const hudAfter = all[i]!.layout === 'legacy'
       const hudNext = all[Math.min(i + 1, all.length - 1)]!.layout === 'legacy'
