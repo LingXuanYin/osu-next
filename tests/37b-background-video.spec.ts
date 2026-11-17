@@ -19,6 +19,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { failerOsz } from './helpers/failFixtures'
+import { hideBreakOverlayForPixels } from './helpers/pauseMenu'
 import {
   backdropState,
   grayPng,
@@ -160,6 +161,8 @@ async function begin(page: Page, file: { name: string; mimeType: string; buffer:
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
+  // 本文件量的都是背景 / 故事板压暗后的亮度；间奏覆盖层（中央阴影）盖在画布中点上，截图读数会比 GL 读回高（160）。
+  await hideBreakOverlayForPixels(page)
 }
 
 async function videos(page: Page): Promise<StoryboardVideoStateLike[]> {
