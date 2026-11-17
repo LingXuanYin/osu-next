@@ -67,6 +67,8 @@ interface PerfReading {
 }
 
 async function measurePlay(page: Page, cdp: CDPSession): Promise<PerfReading> {
+  // 跨局边界：上一局的主音轨已经停了，新一局开局前解除捕获闩锁（`tests/helpers/gameplayReady.ts` 头注释）。
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await waitForGameplayPlaying(page)
