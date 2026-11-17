@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 import { syncCanvasFrames } from './helpers/frameSync'
+import { collectPageErrors } from './helpers/pageErrors'
 import { seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { buildOsz17b, hitObjectScale, readFeedbackAt, startPlay17b } from './helpers/osu17b-fixtures'
 import { decodePng } from './helpers/skin39d'
@@ -93,6 +94,8 @@ for (const dpr of [1, 2] as const) {
 }
 
 async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<void> {
+  // 着色器编不过时 Pixi 只在控制台报错、那一批不画：页面错误一律算红。
+  const errors = collectPageErrors(page)
 
   const play = await startPlay17b(page, buildOsz17b(osuText(), '173 EDGE.osu', 6000), '173-edge', { breakLighten: false })
   await pauseAndSettle(page)
@@ -149,7 +152,8 @@ async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<vo
     expect(Math.abs(centre[i]! - wantCentre), `体心通道 ${i}：${centre.map((v) => v.toFixed(0))}，应为 ${wantCentre.toFixed(1)}`).toBeLessThanOrEqual(6)
   }
 
-  // 圆头边缘：尾端点右侧的半圆上，离圆心 [R − 2.5, R + 2.5] 的环带。覆盖率 = 像素在「背景 → 连击色」上的投影。
+  // 圆头边缘：尾端点右侧的半圆上，离圆心 [0.95 R − 2, R + 2]（设备像素）的环带。官方的渐变带是半径的 2%、全在半径以内（`SmoothPath.cs:56-66`），
+  // DPR 2 时约 0.8–3.8 个设备像素，所以环带往里多留 5% R。覆盖率 = 像素在「背景 → 连击色」上的投影。
   const span = [0, 1, 2].map((i) => combo[i]! - bg[i]!)
   const span2 = span.reduce((s, v) => s + v * v, 0)
   expect(span2, '连击色与背景要分得开').toBeGreaterThan(60 * 60)
@@ -159,7 +163,7 @@ async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<vo
   for (let y = Math.floor(cy - r - 3); y <= Math.ceil(cy + r + 3); y++) {
     for (let x = Math.ceil(cx + 2); x <= Math.ceil(cx + r + 3); x++) {
       const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy)
-      if (d < r - 2.5 || d > r + 2.5) continue
+      if (d < 0.95 * r - 2 || d > r + 2) continue
       const p = img.getPixel(x, y)
       const cover = ((p[0] - bg[0]!) * span[0]! + (p[1] - bg[1]!) * span[1]! + (p[2] - bg[2]!) * span[2]!) / span2
       ring++
@@ -179,4 +183,5 @@ async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<vo
   const sc = play.toClient(256, 192)
   const sr = Math.round(200 * k)
   saveShot(`spinner-dpr${dpr}-${info.repeatEachIndex}.png`, await page.screenshot({ clip: { x: Math.round(sc.x - sr), y: Math.round(sc.y - sr), width: 2 * sr, height: 2 * sr } }))
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 }

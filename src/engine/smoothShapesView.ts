@@ -5,7 +5,8 @@
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
 import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill } from './smoothShapes.ts'
 
-const VERTEX = `
+const VERTEX = `#version 300 es
+precision highp float;
 in vec2 aPosition;
 in vec2 aLocal;
 in vec4 aShape;
@@ -34,8 +35,10 @@ void main(void)
 }
 `
 
-/** 有符号距离（内负外正）：圆弧带用 iq 的 `sdArc`（对称轴 +y，sc = (sin 半跨度, cos 半跨度)），圆角矩形用 `sdRoundBox`。覆盖率是一个设备像素宽的线性坡度。 */
-export const SMOOTH_SHAPE_FRAGMENT = `precision highp float;
+/** GLSL ES 3.00（显式 `#version 300 es`：Pixi 对不带版本行的源码按 ES 1.00 编、只靠宏把 in / out 映射过去，那样 `fwidth` 要扩展、编不过）。
+ *  有符号距离（内负外正）：圆弧带用 iq 的 `sdArc`（对称轴 +y，sc = (sin 半跨度, cos 半跨度)），圆角矩形用 `sdRoundBox`。覆盖率是一个设备像素宽的线性坡度。 */
+export const SMOOTH_SHAPE_FRAGMENT = `#version 300 es
+precision highp float;
 in vec2 vLocal;
 in vec4 vShape;
 in float vKind;
