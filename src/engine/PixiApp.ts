@@ -13,7 +13,7 @@
 // 'high-performance'`——已经在 SwiftShader 纯软件 WebGL 上验证过会在约 40 秒后崩渲染进程，
 // 表征像时序坏了、其实是渲染坏了。
 
-import { Application, RendererType, TexturePool, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
+import { Application, RendererType, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
 import { warmGameplayShaders } from './shaderWarmup.ts'
@@ -68,7 +68,7 @@ export interface PixiAppPoolDeps {
   /** 上下文丢了（或丢过）的应用不再复用。 */
   isContextLost(app: Application): boolean
   devicePixelRatio(): number
-  /** 归还时回收两局之间不该留着的 GPU 纹理（滤镜的离屏纹理池、闲置超时的纹理）。 */
+  /** 归还时回收两局之间不该留着的 GPU 纹理（闲置超时的纹理从 GPU 卸载；不销毁仍可能被渲染器引用的纹理，见 `defaultDeps`）。 */
   purgeTextures(app: Application): void
 }
 
@@ -86,9 +86,10 @@ const defaultDeps: PixiAppPoolDeps = {
   isContextLost: (app) => lostCanvases.has(app.canvas) || (app.renderer as WebGLRenderer).context.isLost,
   devicePixelRatio: () => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
   purgeTextures(app) {
-    // 滤镜（背景模糊）借还的离屏纹理：两局之间清掉，下一局按需再借（全局池，与哪个应用无关）。
-    TexturePool.clear(true)
-    // Pixi 8 的资源回收：闲置超过 `gcMaxUnusedTime`（默认 60 s）的纹理卸载。平时它挂在渲染回合上按间隔跑，归还后不再渲染，这里补跑一次。
+    // Pixi 8 的资源回收：闲置超过 `gcMaxUnusedTime`（默认 60 s）的纹理从 GPU 卸载（不销毁，再用时重新上传）。平时它挂在渲染回合上按间隔跑，归还后不再渲染，这里补跑一次。
+    // **不清 `TexturePool`**：`TexturePool.clear(true)` 会销毁池里的离屏纹理，而 `FilterSystem` 的全局绑定组（每个渲染器一个，`_globalFilterBindGroup`）还引用着上一次滤镜回合的输入 / 背景纹理，
+    // 被引用的纹理一销毁，`BindGroup.onResourceChange` 就把绑定组自己销毁（`resources = null`），复用的渲染器下一次画滤镜就抛「Cannot read properties of null (reading '2')」
+    // （本机第二局装配失败，CDP 栈顶 `FilterSystem._applyFiltersToTexture` → `BindGroup.setResource`）。池按尺寸取用，下一局同尺寸直接复用，不会逐局增长。
     app.renderer.gc.run()
   },
 }
