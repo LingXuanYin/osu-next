@@ -132,10 +132,8 @@
       if (!el) return
       if (!h && !poseShown) {
         poseShown = true
-        // 出现前的姿态一定是收起态（挂上时的内联样式，或上一次收起的终值：`translate: 0 -100%; opacity: 0`）；收起的轨还在跑时动画原语忽略这里给的值、读真值。
-        // 直接告诉它，不读计算样式：刚挂上的工具栏上读一次计算样式，会把整棵子树的样式重算在点击后 200 ms 那一帧里同步做掉（163：11–32 ms）。
-        void tweenTo(el, 'translate', '0 0', 500, outQuint, 0, '0 -100%')
-        void tweenTo(el, 'opacity', '1', 125, outQuint, 0, '0')
+        void tweenTo(el, 'translate', '0 0', 500, outQuint)
+        void tweenTo(el, 'opacity', '1', 125, outQuint)
       } else if (h && poseShown) {
         poseShown = false
         void Promise.all([tweenTo(el, 'translate', '0 -100%', 500, outQuint), tweenTo(el, 'opacity', '0', 500, inQuint)]).then((done) => {

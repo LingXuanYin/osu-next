@@ -81,14 +81,10 @@ function tracksOf(el: Element): Map<MotionProp, Animation> {
  * 在 `el` 的 `prop` 上起一条轨：从此刻的值起走完 `segments`，延迟 `delayMs` 后开始（`Delay(100).ScaleTo(...)`，延迟期间停在起点值）。
  * 同一属性上正在跑的轨被打断（框架同一属性的新变换替换旧变换）。返回的 Promise 在这条轨走完时以 `true` 结束，被打断时以 `false` 结束。
  * 内联样式在起轨时就写成终值，轨走完后撤掉动画、露出终值——所以动画之外的任何时刻，元素停在最后一次要的值上。
- *
- * `startValue`：调用方已经知道的此刻的值（元素刚挂上、起始姿态就写在内联样式里的那种）。给了就不读 `getComputedStyle`：
- * 在刚挂上的元素上读计算样式，会把整棵新子树的样式重算提前同步做掉（163：工具栏第一次出现那一帧 11–32 ms），而这份重算本来就在渲染阶段做。
- * 这个属性上有轨在跑时忽略它，仍读此刻的值（从屏幕上的值接着走）。
  */
-export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0, startValue?: string): Promise<boolean> {
+export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0): Promise<boolean> {
   const map = tracksOf(el)
-  const current = startValue !== undefined && !map.has(prop) ? startValue : getComputedStyle(el).getPropertyValue(prop)
+  const current = getComputedStyle(el).getPropertyValue(prop)
   map.get(prop)?.cancel()
   map.delete(prop)
   const final = segments.length > 0 ? segments[segments.length - 1]!.to : current
@@ -112,8 +108,8 @@ export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonl
 }
 
 /** 一段的简写：从当前值到 `to`。 */
-export function tweenTo(el: HTMLElement, prop: MotionProp, to: string, durationMs: number, easing: Easing, delayMs = 0, startValue?: string): Promise<boolean> {
-  return animateProp(el, prop, [{ to, durationMs, easing }], delayMs, startValue)
+export function tweenTo(el: HTMLElement, prop: MotionProp, to: string, durationMs: number, easing: Easing, delayMs = 0): Promise<boolean> {
+  return animateProp(el, prop, [{ to, durationMs, easing }], delayMs)
 }
 
 /** 立即落值（框架不带时长的 `FadeTo(x)` / `ScaleTo(x)`），并打断这个属性上正在跑的轨。 */
@@ -127,9 +123,4 @@ export function setProp(el: HTMLElement, prop: MotionProp, value: string): void 
 /** 这个属性上有没有正在跑的轨。 */
 export function isAnimating(el: Element, prop: MotionProp): boolean {
   return running.get(el)?.has(prop) ?? false
-}
-
-/** 这个属性上正在跑的那条动画本身（没有则 null）。读它不刷样式，`getAnimations()` 会（163：工具栏第一次出现那一帧里按它找位移动画，要付整页脏样式的重算）。 */
-export function runningAnimation(el: Element, prop: MotionProp): Animation | null {
-  return running.get(el)?.get(prop) ?? null
 }
