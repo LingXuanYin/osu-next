@@ -4,7 +4,7 @@
 // pinned-b11b274d `osu.Game.Rulesets.Osu/Objects/Drawables/SliderInputManager.cs:72-76`），同一次更新里 tick / 尾读这个
 // Tracking 判（`:142-177`）。更新频率默认是刷新率的 4 倍、上限 1000 Hz（osu-framework pinned-framework-2026.629.0
 // `osu.Framework/Platform/GameHost.cs:1314-1325,1338-1378`，默认 `FrameSync.Limit2x`，`FrameworkConfigManager.cs:42`）；
-// 回放下还停在每一个回放帧上（`FrameStabilityContainer.cs:216-247`，`FramedReplayInputHandler.cs:139-171`）。
+// 回放下还停在每一个回放帧上（`FrameStabilityContainer.cs:216-247`，`FramedReplayInputHandler.cs:127-164`）。
 // 本仓一帧（~16.7 ms）只看一次，尾的宽限窗 (End − 36, End] 与跟踪的迟滞只在帧时刻采样，结果随帧步长变。
 //
 // seam：`ReplayPlayer.advanceTo` + `OsuRuleset.getScoreState()`。

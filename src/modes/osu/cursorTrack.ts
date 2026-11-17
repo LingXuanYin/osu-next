@@ -263,7 +263,23 @@ export class CursorTrack {
    *  时间表达就会退化成上面说的那个吞样本 bug。2026-09-12 一度只留序号游标、把这个下界弄丢了，
    *  后果是转盘开始**之前**按住鼠标划一圈就能白拿一个 bonus tick（实测 360°/1 tick）。 */
   samplesAfterSeq(afterSeq: number, fromInclusive: number, toInclusive: number): CursorSample[] {
-    return this.samples.filter((s) => s.seq > afterSeq && s.timeMs >= fromInclusive && s.timeMs <= toInclusive)
+    // 180：二分找第一个 seq > afterSeq 的位置再往后取，不再整表 filter（结果相同：`samples` 按记录顺序存，seq 严格递增、timeMs 单调不减）。
+    // 现场游玩时输入前的扫除也要消费转盘采样（`OsuRuleset.passivePass` 扫除分支），每个指针事件都会调到这里。
+    const list = this.samples
+    let lo = 0
+    let hi = list.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (list[mid]!.seq <= afterSeq) lo = mid + 1
+      else hi = mid
+    }
+    const out: CursorSample[] = []
+    for (let i = lo; i < list.length; i++) {
+      const s = list[i]!
+      if (s.timeMs > toInclusive) break
+      if (s.timeMs >= fromInclusive) out.push(s)
+    }
+    return out
   }
 
   /** 丢弃早于 `beforeMs` 的采样/已闭合的按下区间——调用方保证不会再查询这之前的时刻。 */
