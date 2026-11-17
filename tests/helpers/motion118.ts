@@ -337,3 +337,86 @@ export async function waitForConfirmDialogSettled(page: Page): Promise<void> {
     )
     .toBe(0)
 }
+
+// ---- 动画声明的记录（183）--------------------------------------------------------------------------------------------------
+// 短动画（工具栏 PopIn 的 `FadeIn(125)`）靠逐帧采样去拟合，在主菜单展开那段的长帧（远端 100–300 ms 一帧）里整段落在两帧之间，
+// 采到的点全在曲线之外（拟合误差 0.3–1.0，产品没错）。这些动画都是 WAAPI（`overlayMotion.ts` 的 `animateProp`）：
+// 起一条动画时把它的声明（时长、延迟、关键帧与缓动串）与它**真正起步的时间线时刻**（`animation.ready` 之后的 `startTime`）记下来，
+// 判据读声明，不依赖有没有帧落在这 125 ms 里。
+
+export interface RecordedAnimation {
+  /** `animate()` 被调用的时刻（`performance.now()`）。 */
+  readonly createdAt: number
+  /** 动画起步的时间线时刻（`animation.ready` 之后的 `startTime`；延迟另算）。没等到起步为 null。 */
+  readonly startTime: number | null
+  readonly duration: number
+  readonly delay: number
+  /** 关键帧里出现过的属性名（不含 offset / easing / composite）。 */
+  readonly props: readonly string[]
+  readonly keyframes: readonly { offset: number | null; easing: string | null; values: Record<string, string> }[]
+}
+
+/** 此后在匹配 `selector` 的元素上起的 WAAPI 动画都被记下来。同一页面重复调用以最后一次的选择器为准。 */
+export async function recordAnimations(page: Page, selector: string): Promise<void> {
+  await page.evaluate((sel) => {
+    type Rec = { createdAt: number; startTime: number | null; duration: number; delay: number; props: string[]; keyframes: { offset: number | null; easing: string | null; values: Record<string, string> }[] }
+    const w = window as unknown as { __a118?: { selector: string; list: Rec[] } }
+    if (w.__a118) {
+      w.__a118.selector = sel
+      return
+    }
+    const state = { selector: sel, list: [] as Rec[] }
+    w.__a118 = state
+    const original = Element.prototype.animate
+    Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions): Animation {
+      const animation = original.call(this, keyframes, options)
+      if (this.matches(state.selector) && Array.isArray(keyframes)) {
+        const timing = typeof options === 'number' ? { duration: options } : (options ?? {})
+        const props = new Set<string>()
+        const frames = keyframes.map((k) => {
+          const values: Record<string, string> = {}
+          for (const [name, value] of Object.entries(k)) {
+            if (name === 'offset' || name === 'easing' || name === 'composite') continue
+            props.add(name)
+            values[name] = String(value)
+          }
+          return { offset: typeof k.offset === 'number' ? k.offset : null, easing: typeof k.easing === 'string' ? k.easing : null, values }
+        })
+        const record: Rec = { createdAt: performance.now(), startTime: null, duration: Number(timing.duration ?? 0), delay: Number(timing.delay ?? 0), props: [...props], keyframes: frames }
+        state.list.push(record)
+        void animation.ready.then(
+          () => {
+            record.startTime = animation.startTime === null ? null : Number(animation.startTime)
+          },
+          () => undefined,
+        )
+      }
+      return animation
+    }
+  }, selector)
+}
+
+/** 读到目前为止记下的动画声明。 */
+export async function readRecordedAnimations(page: Page): Promise<RecordedAnimation[]> {
+  return page.evaluate(() => (window as unknown as { __a118?: { list: unknown[] } }).__a118?.list ?? []) as Promise<RecordedAnimation[]>
+}
+
+/** 解析 CSS `linear(...)` 缓动串成 [位置, 值] 点（位置缺省按等分补齐）；不是 `linear(...)` 返回 null。 */
+export function parseLinearEasing(css: string): Array<readonly [number, number]> | null {
+  const match = /^linear\((.*)\)$/.exec(css.trim())
+  if (!match) return null
+  const stops = match[1]!.split(',').map((part) => part.trim().split(/\s+/))
+  const values = stops.map((tokens) => Number(tokens[0]))
+  const positions: Array<number | null> = stops.map((tokens) => (tokens[1] !== undefined ? parseFloat(tokens[1]) / 100 : null))
+  if (positions[0] === null) positions[0] = 0
+  if (positions[positions.length - 1] === null) positions[positions.length - 1] = 1
+  for (let i = 0; i < positions.length; i++) {
+    if (positions[i] !== null) continue
+    let j = i
+    while (positions[j] === null) j++
+    const a = positions[i - 1]!
+    const b = positions[j]!
+    for (let k = i; k < j; k++) positions[k] = a + ((b - a) * (k - i + 1)) / (j - i + 1)
+  }
+  return values.map((v, i) => [positions[i]!, v] as const)
+}
