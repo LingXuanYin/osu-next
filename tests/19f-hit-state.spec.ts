@@ -17,6 +17,7 @@
 import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
 import { waitForNextRenderFrame } from './helpers/gameplayReady'
+import { hideHudForPixels } from './helpers/pauseMenu'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildFixtureCatch19fAllKindsOsz, buildFixtureCatch19fHitMissOsz, ALLKINDS, HITMISS } from './helpers/catch19f-fixtures'
@@ -216,6 +217,9 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
   await gotoSongSelect(page)
   await importOszAndStart(page, buildFixtureCatch19fHitMissOsz(-19702), 'fixture-catch19f-hitmiss')
   await pauseOnce(page)
+  // 101：隐藏 DOM 的 HUD。底部居中的歌曲进度条（`hud-progress`）是 DOM，截图里有、画布读回里没有；19h-b 把接盘线降到 659 之后，J+40 的圆盘下缘（约 715）压到进度条（约 706–720）上，
+  // 圆盘与进度条的重叠处在背景差分里权重掉了，质心被拉高 5.5 px（钩子 canvasY 与模型位置逐位一致，产品位置没错）。同 19h 的 `openAnchor`、19e 的像素用例，量玩法像素时不带 HUD。
+  await hideHudForPixels(page)
   const layersIsolated = await showOnlyLayers(page, ['catch-objects'])
   const stage = await getStageBox(page)
 
@@ -357,6 +361,8 @@ test('盘上视觉随清盘归还：接住后盘上有一个物件；末件判�
 })
 
 test('D65 全种类：每个采样时刻，下落层 = 独立模型预测的集合；命中的不在、漏接的 α = 1 − (t − J)/250 且 rotation = 0（含向后 seek）', async ({ page }, testInfo) => {
+  // 101：129 个采样时刻，每个都 seek + 等两帧 + 读两个钩子，本机约 28 s、远端约 30 s；默认 30 s 的用例上限会在循环中途把它掐掉（远端 ×3 全红，报错是 `Test timeout of 30000ms exceeded`，不是断言）。
+  test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
