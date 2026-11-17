@@ -618,9 +618,11 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
   const head1 = toClient(s1.x, s1.y)
   const head2 = toClient(s2.x, s2.y)
   await seekToTrackTime(page, s1.t - 300)
-  await driveSlider(page, { headX: head1.x, headY: head1.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 0, pressAtMs: s1.t, releaseAtMs: s1.t + 800, untilMs: s1.t + 1500 })
+  const drive1 = await driveSlider(page, { headX: head1.x, headY: head1.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 0, pressAtMs: s1.t, releaseAtMs: s1.t + 800, untilMs: s1.t + 1500 })
   await seekToTrackTime(page, s2.t - 300)
-  await driveSlider(page, { headX: head2.x, headY: head2.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 1, pressAtMs: s2.t, releaseAtMs: null, untilMs: s2.t + 1600 })
+  const drive2 = await driveSlider(page, { headX: head2.x, headY: head2.y, boxLeft: box.left, boxTop: box.top, sliderIndex: 1, pressAtMs: s2.t, releaseAtMs: null, untilMs: s2.t + 1600 })
+  // 82：取证——S2「尾也被追踪命中」前提远端并发时 10 次掉 1 次，推断是页面停顿时光标落后球超过跟随区；把停顿与落后量留在 annotation 里，下次复现时对账（未复现，判据没动）。
+  info.annotations.push({ type: 'e7-drive', description: `S1 ${JSON.stringify(drive1)} S2 ${JSON.stringify(drive2)}（steps / 相邻步进最大间隔 ms / 一次步进里球相对上一次光标位置的最大距离 px）` })
   // 47l：S2 在 ≈5393 结束、游玩屏 ≈6393 结算；`untilMs` 离它只有几百毫秒，停采样与读摘要在同一个页内任务里完成。
   const { samples: rawSamples, brief } = await stopSamplerWithBrief(page)
   const samples = rawSamples as SampleWithTransitions[]
