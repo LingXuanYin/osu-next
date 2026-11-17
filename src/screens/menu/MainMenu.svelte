@@ -837,12 +837,20 @@
   // ---- 05e：D319 退场 ----
   // `exiting` 变真时开始：逐帧写 `menuExitAt` 的各个量（整屏 alpha、按钮行位移、按钮宽与 alpha、侧翼、底部元素组），走满 `MENU_EXIT_MS` 后通知 App 卸载。
   // 时钟是可注入的 `handoffNow()`（与共享 logo 同一个），所以端到端能把任意一帧定格。
+  // 151：没注入时钟时用 rAF 的帧时刻、从退场后的第一帧起算（同上面返回进场，135）：退场那几帧选歌页正在挂载，rAF 回调常常在帧里很晚才跑，
+  // 按回调里的 `performance.now()` 算出的进度与画到屏上的那一帧对不上，500 ms 的背景滑出（InOutQuart）逐帧忽前忽后。
   $effect(() => {
     if (!exiting) return
-    exitStartMs = handoffNow()
+    const injected = handoffClockInjected()
+    exitStartMs = injected ? handoffNow() : null
     exitNotified = false
-    const step = (): void => {
-      const t = handoffNow() - (exitStartMs ?? 0)
+    const step = (frameMs?: number): void => {
+      let t = 0
+      if (injected) t = handoffNow() - (exitStartMs ?? 0)
+      else if (frameMs !== undefined) {
+        if (exitStartMs === null) exitStartMs = frameMs
+        t = frameMs - exitStartMs
+      }
       const f = menuExitAt(t)
       exitFrame = f
       stageOpacity = f.screenAlpha
