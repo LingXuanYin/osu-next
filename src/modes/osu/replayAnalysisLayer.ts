@@ -2,13 +2,17 @@
 //
 // 只在观看里存在：`OsuPlayfieldRenderer.setReplayAnalysis()` 才构造这个类（游玩屏只在回放 / autoplay 时调），实况里它的节点与钩子都不会出现。
 //
-// 画法：每一层一个 `Graphics`，按「活着的那一段」重画——活着的集合没变（同一段下标、同一个换算、同一种开关）就不重画（暂停时每帧都是这样）。
-// 画之前先把这一段的画布坐标写进「画单」（复用的类型化数组，稳态不分配），`Graphics` 只读画单；测试钩子读的也是画单与 `Graphics` 的包围盒，不是公式副本。
+// 画法：每一层一个节点，按「活着的那一段」重画——活着的集合没变（同一段下标、同一个换算、同一种开关）就不重画（暂停时每帧都是这样）。
+// 画之前先把这一段的画布坐标写进「画单」（复用的类型化数组，稳态不分配），图元只读画单；测试钩子读的也是画单与图元的包围盒，不是公式副本。
 // 层次从下到上：轨迹、点击标记（中心点 → 环）、逐帧标记。同一层里按时间先后画，后出现的盖在上面。
 //
 // 全部自绘矢量（标记、半环、折线），没有任何贴图；颜色是官方 `OsuColour` 里的值（`replayAnalysis.ts` 文件头）。
+// 185：画布不开 MSAA（173），`Graphics` 的边是阶梯。光标轨迹是官方的 `SmoothPath`（`CursorPathContainer.cs:14`，`engine/smoothPathView.ts`），
+// 点击标记的点与环、逐帧标记的圆与半环是带抗锯齿的图元（`engine/smoothShapesView.ts`；官方是 `Circle` / `HalfRing` 的遮罩着色器抹边）。
 
-import { Container, Graphics } from 'pixi.js'
+import type { Container } from 'pixi.js'
+import type { SmoothPathView } from '../../engine/smoothPathView.ts'
+import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import type { PlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { OsuNodeFactory } from './osuFeedbackStats.ts'
 import {
@@ -97,7 +101,6 @@ export function installOsuReplayAnalysisHook(read: () => OsuReplayAnalysisReadin
 }
 
 const NOT_PAINTED = -1
-const HALF_PI = Math.PI / 2
 
 /** 类型化数组画单：按需翻倍增长。 */
 function grown(current: Float64Array<ArrayBuffer>, needed: number): Float64Array<ArrayBuffer> {
@@ -114,10 +117,13 @@ export class OsuReplayAnalysisLayer {
   private track: ReplayAnalysisTrack | null = null
   private readonly removeHook: () => void
 
-  private readonly pathGraphics: Graphics
-  private readonly clickDots: Graphics
-  private readonly clickRings: Graphics
-  private readonly frameGraphics: Graphics
+  private readonly pathView: SmoothPathView
+  private readonly clickDots: SmoothShapes
+  private readonly clickRings: SmoothShapes
+  private readonly frameGraphics: SmoothShapes
+  /** 轨迹的点（osu 像素；复用的对象，稳态不分配）与轨迹纹理上次设置的半径。 */
+  private pathPoints: Array<{ x: number; y: number }> = []
+  private pathColoursFor = -1
 
   private readonly clickGeometry: ClickMarkerGeometry = clickMarkerGeometry()
   private readonly frameIdle: FrameMarkerGeometry = frameMarkerGeometry(false)
@@ -165,14 +171,14 @@ export class OsuReplayAnalysisLayer {
     this.frames = frames
     this.root = nodes.container()
     this.root.label = 'osu-replay-analysis'
-    this.pathGraphics = nodes.graphics()
-    this.clickDots = nodes.graphics()
+    this.pathView = nodes.smoothPath()
+    this.clickDots = nodes.smoothShapes()
     this.clickDots.blendMode = 'add' // 中心点加色混合（`ClickMarker.cs:34`）
-    this.clickRings = nodes.graphics()
-    this.frameGraphics = nodes.graphics()
+    this.clickRings = nodes.smoothShapes()
+    this.frameGraphics = nodes.smoothShapes()
     // 次序：轨迹 → 点击标记 → 逐帧标记（`ReplayAnalysisOverlay.cs:88-91`，后加的在上）。
-    this.root.addChild(this.pathGraphics, this.clickDots, this.clickRings, this.frameGraphics)
-    for (const g of [this.pathGraphics, this.clickDots, this.clickRings, this.frameGraphics]) g.visible = false
+    this.root.addChild(this.pathView.root, this.clickDots, this.clickRings, this.frameGraphics)
+    for (const g of [this.pathView.root, this.clickDots, this.clickRings, this.frameGraphics]) g.visible = false
     this.removeHook = installOsuReplayAnalysisHook(() => this.readings())
   }
 
@@ -183,7 +189,7 @@ export class OsuReplayAnalysisLayer {
     const lengthMs = normalizeDisplayLengthMs(settings.displayLengthMs)
     this.lastLengthMs = lengthMs
 
-    this.pathGraphics.visible = settings.cursorPath
+    this.pathView.root.visible = settings.cursorPath
     this.clickDots.visible = settings.clickMarkers
     this.clickRings.visible = settings.clickMarkers
     this.frameGraphics.visible = settings.frameMarkers
@@ -227,7 +233,7 @@ export class OsuReplayAnalysisLayer {
     this.pathHi = NOT_PAINTED
     this.pathTransform = null
     this.pathShown = 0
-    this.pathGraphics.clear()
+    this.pathView.setPath(this.pathPoints, 0, REPLAY_ANALYSIS_RULES.pathRadiusOsu)
   }
 
   private paintPath(track: ReplayAnalysisTrack, lo: number, hi: number, transform: PlayfieldTransform): void {
@@ -247,12 +253,25 @@ export class OsuReplayAnalysisLayer {
     this.pathTransform = transform
     this.pathPaints += 1
 
-    const g = this.pathGraphics
-    g.clear()
-    if (n < 2) return // 一个顶点没有线段，官方什么都不画（framework `Path.DrawNode.cs:53`）
-    g.moveTo(px[0]!, py[0]!)
-    for (let i = 1; i < n; i++) g.lineTo(px[i]!, py[i]!)
-    g.stroke({ width: 2 * REPLAY_ANALYSIS_RULES.pathRadiusOsu * k, color: REPLAY_ANALYSIS_RULES.colours.pink2, cap: 'round', join: 'round' })
+    // 官方 `CursorPathContainer : SmoothPath`（`PathRadius` 在 osu 像素里，容器原点 = 画布原点、整体按画布比例缩放）：点用 osu 坐标，`root` 放在 osu 原点并缩放。
+    const view = this.pathView
+    while (this.pathPoints.length < n) this.pathPoints.push({ x: 0, y: 0 })
+    for (let i = 0; i < n; i++) {
+      const pt = this.pathPoints[i]!
+      pt.x = track.pathX[lo + i]!
+      pt.y = track.pathY[lo + i]!
+    }
+    const radius = REPLAY_ANALYSIS_RULES.pathRadiusOsu
+    if (this.pathColoursFor !== radius) {
+      const c = REPLAY_ANALYSIS_RULES.colours.pink2
+      const rgba: readonly [number, number, number, number] = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, 1]
+      view.setColours(radius, () => rgba)
+      this.pathColoursFor = radius
+    }
+    // 一个顶点没有线段，官方什么都不画（framework `Path.DrawNode.cs:53`）。
+    view.setPath(this.pathPoints, n < 2 ? 0 : n, radius)
+    view.root.position.set(this.originX, this.originY)
+    view.root.scale.set(k)
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -301,8 +320,8 @@ export class OsuReplayAnalysisLayer {
     for (let i = 0; i < n; i++) {
       const cx = px[i]!
       const cy = py[i]!
-      dots.circle(cx, cy, geometry.dotRadius * k).fill(colours.gray5)
-      rings.circle(cx, cy, ringMid * k).stroke({ width: ringWidth * k, color: colours.gray5 })
+      dots.disc(cx, cy, geometry.dotRadius * k, { color: colours.gray5 })
+      rings.ring(cx, cy, ringMid * k, ringWidth * k, { color: colours.gray5 })
       this.strokeHalf(rings, geometry, pb[i] === BUTTON_RIGHT, cx, cy, k)
     }
   }
@@ -347,31 +366,34 @@ export class OsuReplayAnalysisLayer {
       const geometry = held !== 0 ? this.frameHeld : this.frameIdle
       const cx = px[i]!
       const cy = py[i]!
-      g.circle(cx, cy, geometry.discRadius * k).fill(geometry.discColour)
+      g.disc(cx, cy, geometry.discRadius * k, { color: geometry.discColour })
       if ((held & BUTTON_LEFT) !== 0) this.strokeHalf(g, geometry, false, cx, cy, k)
       if ((held & BUTTON_RIGHT) !== 0) this.strokeHalf(g, geometry, true, cx, cy, k)
     }
   }
 
-  /** 一个黄色半环：环外沿 `halfOuterRadius`、环宽 = 外径 − 内径，用描边画（中线在两者正中，平头）。右半从正上方顺时针到正下方，左半从正下方顺时针到正上方。 */
-  private strokeHalf(g: Graphics, geometry: HalfRingGeometry, right: boolean, cx: number, cy: number, k: number): void {
+  /** 一个黄色半环：环外沿 `halfOuterRadius`、环宽 = 外径 − 内径（中线在两者正中，平头）。右半从正上方顺时针到正下方，左半从正下方顺时针到正上方。 */
+  private strokeHalf(g: SmoothShapes, geometry: HalfRingGeometry, right: boolean, cx: number, cy: number, k: number): void {
     const width = geometry.halfOuterRadius - geometry.halfInnerRadius
     const mid = geometry.halfOuterRadius - width / 2
     const x = cx + (right ? geometry.rightHalfCentreX : geometry.leftHalfCentreX) * k
-    const radius = mid * k
-    // 先落笔到弧的起点：空路径上直接 `arc` 会先从 (0, 0) 连一条线过来。
-    if (right) g.moveTo(x, cy - radius).arc(x, cy, radius, -HALF_PI, HALF_PI)
-    else g.moveTo(x, cy + radius).arc(x, cy, radius, HALF_PI, 3 * HALF_PI)
-    g.stroke({ width: width * k, color: REPLAY_ANALYSIS_RULES.colours.yellow, cap: 'butt' })
+    g.halfRing(x, cy, mid * k, width * k, right ? 0 : Math.PI, { color: REPLAY_ANALYSIS_RULES.colours.yellow })
   }
 
   // ---------------------------------------------------------------------------------------------
   // 钩子与销毁
   // ---------------------------------------------------------------------------------------------
 
-  private static boundsOf(g: Graphics, painted: boolean): Bounds | null {
+  private static boundsOf(g: SmoothShapes, painted: boolean): Bounds | null {
     if (!painted) return null
-    const b = g.getLocalBounds()
+    const b = g.bounds
+    return { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY }
+  }
+
+  /** 轨迹的包围盒（画布像素）：路径网格的世界包围盒；没画（不足两个顶点）为 null。 */
+  private pathBounds(): Bounds | null {
+    if (this.pathShown < 2) return null
+    const b = this.pathView.root.getBounds()
     return { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY }
   }
 
@@ -428,11 +450,11 @@ export class OsuReplayAnalysisLayer {
         boundsPx: OsuReplayAnalysisLayer.boundsOf(this.frameGraphics, this.frameShown > 0),
       },
       path: {
-        visible: this.pathGraphics.visible,
+        visible: this.pathView.root.visible,
         vertices,
         segments: Math.max(0, this.pathShown - 1),
         lineWidthPx: 2 * REPLAY_ANALYSIS_RULES.pathRadiusOsu * k,
-        boundsPx: OsuReplayAnalysisLayer.boundsOf(this.pathGraphics, this.pathShown > 1),
+        boundsPx: this.pathBounds(),
       },
     }
   }
@@ -440,7 +462,7 @@ export class OsuReplayAnalysisLayer {
   /** 销毁全部节点，并从父容器上摘下。 */
   dispose(): void {
     this.removeHook()
-    this.pathGraphics.destroy()
+    this.pathView.destroy()
     this.clickDots.destroy()
     this.clickRings.destroy()
     this.frameGraphics.destroy()

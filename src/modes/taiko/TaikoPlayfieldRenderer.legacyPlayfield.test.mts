@@ -330,12 +330,13 @@ test('39j 鼓卷 tick：导入皮肤带 sliderscorepoint ⇒ 每个 tick 画这�
   const { renderer } = await setup(t, { 'sliderscorepoint.png': pngOfSize(30, 20) })
   const ticks = [tickAt(TICK_S + 100), tickAt(TICK_S + 200)]
   renderer.render(rulesetOf([drumRollState(TICK_S, TICK_S + 300, 0, 0.1, { ticks })]), TICK_S)
-  const roll = priv<Map<number, { ticks: { graphics: Container; glyph: Container; legacy: Sprite | null }[] }>>(renderer, 'drumRollAssigned').get(0)!
+  const roll = priv<Map<number, { ticks: { graphics: Container; glyph: Container; dot: Container; legacy: Sprite | null }[] }>>(renderer, 'drumRollAssigned').get(0)!
   assert.equal(roll.ticks.length, 2)
   for (const tv of roll.ticks) {
     assert.ok(tv.legacy, '每个 tick 有旧版精灵')
     assert.equal(tv.legacy.visible, true)
-    assert.equal(tv.glyph.visible, false, 'Argon 字形不画')
+    assert.equal(tv.glyph.visible, false, 'Argon V 形不画')
+    assert.equal(tv.dot.visible, false, 'Argon 首 tick 圆不画')
     const b = tv.legacy.getBounds()
     assert.ok(near(b.maxX - b.minX, 30 * U, 1e-3) && near(b.maxY - b.minY, 20 * U, 1e-3), `显示 ${b.maxX - b.minX} × ${b.maxY - b.minY}，应为 30 × 20 单位 = ${30 * U} × ${20 * U}`)
     assert.ok(near((b.minX + b.maxX) / 2, tv.graphics.getGlobalPosition().x, 1e-3) && near((b.minY + b.maxY) / 2, officialLaneCentreY(W, H), 1e-3), '居中在 tick 的位置')
@@ -358,9 +359,10 @@ test('39j 鼓卷 tick：@2x 的 sliderscorepoint 显示尺寸 = 原生 / 2', asy
 test('39j 鼓卷 tick：没有 sliderscorepoint ⇒ 画内置 Argon tick，不建旧版精灵', async (t) => {
   const { renderer } = await setup(t, { 'taiko-bar-left.png': pngOfSize(64, 64) })
   renderer.render(rulesetOf([drumRollState(TICK_S, TICK_S + 300, 0, 0.1, { ticks: [tickAt(TICK_S + 100)] })]), TICK_S)
-  const roll = priv<Map<number, { ticks: { glyph: Container; legacy: Sprite | null }[] }>>(renderer, 'drumRollAssigned').get(0)!
+  const roll = priv<Map<number, { ticks: { glyph: Container; dot: Container; legacy: Sprite | null }[] }>>(renderer, 'drumRollAssigned').get(0)!
   assert.equal(roll.ticks[0]!.legacy, null)
-  assert.equal(roll.ticks[0]!.glyph.visible, true)
+  assert.equal(roll.ticks[0]!.dot.visible, true, '首个 tick 画 Argon 的实心圆')
+  assert.equal(roll.ticks[0]!.glyph.visible, false, '首个 tick 不画 V 形')
 })
 
 function spritesOfDeep(layer: Container): Sprite[] {

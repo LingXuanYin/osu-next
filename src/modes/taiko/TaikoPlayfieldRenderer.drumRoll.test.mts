@@ -16,7 +16,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { NineSliceGeometry } from 'pixi.js'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { taikoRollBody } from '../../skin/svg/taikoTextures.ts'
 import {
@@ -112,12 +112,12 @@ for (const lengthMs of [200, 1000, 4000]) {
   })
 }
 
-test('18d（D224）：九宫格在 GPU 里真正画的顶点——两端是半高宽的切片、贴图取左右各 1/4（半圆区），中段拉伸；随长度变，端头不变', async (t) => {
+test('185：内置胶囊是抗锯齿的圆角矩形图元——圆角半径 = 半高（两端整半圆）、总宽 = 头尾圆心距 + 直径、高 = 鼓卷高；随长度变，端头不变', async (t) => {
   const { readHook } = installBrowserStubs(t)
   const renderer = await createRenderer(1280, 720)
   t.after(() => renderer.dispose())
-  const capsuleOf = (): { leftWidth: number; rightWidth: number; width: number; height: number; scale: { x: number; y: number }; texture: { width: number; height: number } } => {
-    const visuals = (renderer as unknown as { drumRollAssigned: Map<number, { capsule: never }> }).drumRollAssigned
+  const capsuleOf = (): SmoothShapes => {
+    const visuals = (renderer as unknown as { drumRollAssigned: Map<number, { capsule: SmoothShapes }> }).drumRollAssigned
     return [...visuals.values()][0]!.capsule
   }
   const H = 89.0625 // 18e：原 93.75
@@ -125,28 +125,17 @@ test('18d（D224）：九宫格在 GPU 里真正画的顶点——两端是半�
     renderer.render(rulesetOf([drumRollState(S, S + lengthMs, 0, 0.1)]), S)
     readHook()
     const cap = capsuleOf()
-    // 与渲染管线同一份调用：`NineSliceSpritePipe._updateBatchableSprite` → `geometry.update(sprite)`。
-    const geometry = new NineSliceGeometry()
-    geometry.update(cap as never)
-    const p = geometry.positions
-    const uv = geometry.uvs
-    const k = cap.scale.x
-    assert.ok(near(cap.scale.y, k, 1e-12), '等比缩放：x、y 同一个系数（半圆不被拉成椭圆）')
-    // 横向 4 个顶点列：p[0]、p[2]、p[4]、p[6]（局部坐标，乘 k 得屏上像素）。
-    const screen = (v: number): number => v * k
-    assert.ok(near(screen(p[2]! - p[0]!), H / 2), `左端头在屏上宽 ${screen(p[2]! - p[0]!)}，应为半高 ${H / 2}`)
-    assert.ok(near(screen(p[6]! - p[4]!), H / 2), `右端头在屏上宽 ${screen(p[6]! - p[4]!)}，应为半高 ${H / 2}`)
+    assert.ok(cap instanceof SmoothShapes, '胶囊是带抗锯齿的图元（185：九宫格贴图的四边形上下缘在关 MSAA 后是硬台阶）')
+    assert.equal(cap.records.length, 1, '一个图元')
+    const rec = cap.records[0]!
+    assert.equal(rec.kind, 'roundRect')
+    assert.ok(near(rec.radius, H / 2), `圆角半径 ${rec.radius}，应为半高 ${H / 2}`)
+    assert.ok('color' in rec.fill && rec.fill.color === 0xffffff && (rec.fill.alpha ?? 1) === 1, '白色不透明，染色走 tint')
+    const b = cap.bounds
     const wantWidth = lengthMs * officialPxPerMs(1280, 720) + H
-    assert.ok(near(screen(p[6]! - p[0]!), wantWidth, 1e-5), `屏上总宽 ${screen(p[6]! - p[0]!)}，应为 ${wantWidth}`)
-    // 竖向：只有一个中间行（上下切片高 0），整行占满高度 H。
-    const rows = [p[1]!, p[9]!, p[17]!, p[25]!]
-    assert.ok(near(screen(rows[3]! - rows[0]!), H, 1e-9), `屏上高 ${screen(rows[3]! - rows[0]!)}，应为 ${H}`)
-    assert.equal(rows[1], rows[0], '上切片高 0')
-    assert.equal(rows[2], rows[3], '下切片高 0')
-    // UV：左端头取贴图左 1/4、右端头取右 1/4（宽 2h 的贴图里半圆各占 h/2 = 1/4 宽），中段取中间一半——贴图的半圆区与几何的端头切片一一对应。
-    assert.ok(near(uv[2]! - uv[0]!, 0.25, 1e-9), `左端头的 UV 宽 ${uv[2]! - uv[0]!}，应为 0.25`)
-    assert.ok(near(uv[6]! - uv[4]!, 0.25, 1e-9), `右端头的 UV 宽 ${uv[6]! - uv[4]!}，应为 0.25`)
-    geometry.destroy()
+    assert.ok(near(b.maxX - b.minX, wantWidth, 1e-5), `总宽 ${b.maxX - b.minX}，应为 ${wantWidth}`)
+    assert.ok(near(b.maxY - b.minY, H, 1e-9), `高 ${b.maxY - b.minY}，应为 ${H}`)
+    assert.ok(near(b.minX, -H / 2) && near(b.minY, -H / 2), '左缘在头心左半径、上缘在中线上半高（容器原点 = 头心）')
   }
 })
 

@@ -7,17 +7,20 @@
 //     单位 = min(W/1024, (H − T)/768)，T 在外层单位里是 0（收起）到 40（全显），乘 s1 = min(W/1024, H/768) 是 px。
 //   - 工具栏滑动是 `MoveToY(0 / −H, 500, OutQuint)`（`Toolbar.cs:287-298`），所以 T、单位、区域中心都跟着它连续变。
 // 期望值都从上面的公式独立算，不 import 产品代码。逐帧读数写进 `OW_ARTIFACT_DIR`。
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, chromium, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { waitForLogoSettled } from './helpers/sharedLogo05e'
-import { fitCurve, frameStats, saveReading, startSampler, stopSampler, values, type Sample } from './helpers/motion118'
+import { fitCurve, frameStats, saveReading, startLateMs, startSampler, stallMs, stopSampler, values, type Sample } from './helpers/motion118'
 
 test.setTimeout(120_000)
 test.use({ storageState: parallaxOffAtBoot })
 
 const outQuint = (p: number): number => 1 - (1 - p) ** 5
+
+/** 工具栏第一次出现时，位移轨从创建到真正起步多等的时间（毫秒）：拟合起点的搜索半宽在默认预算上加这一段，见主菜单展开用例里的说明。 */
+const TOOLBAR_COMPOSITOR_START_MS = 90
 
 function units(w: number, h: number): { s1: number; u: number; full: number } {
   const s1 = Math.min(w / 1024, h / 768)
@@ -99,38 +102,71 @@ for (const vp of [
 test.describe('1280×720 动效', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
 
-  test('主菜单展开：工具栏 200 ms 后滑入，舞台让出的高度与单位逐帧跟着它（OutQuint 500 ms），停下后是恒等', async ({ page }, testInfo) => {
-    const errors = collectPageErrors(page)
-    await gotoMainMenuInitial(page)
-    await page.mouse.move(5, 5)
-    await waitForLogoSettled(page)
-    await page.waitForTimeout(800)
-    const { w, h } = await viewport(page)
-    const { full, u } = units(w, h)
+  test('主菜单展开：工具栏 200 ms 后滑入，舞台让出的高度与单位逐帧跟着它（OutQuint 500 ms），停下后是恒等（暖档约束曲线，冷档只记读数）', async ({}, testInfo) => {
+    // 192：冷暖分档（142，`tools/local/README.md`「量长帧先分冷暖」；做法同 164 / 140 B）。同一个新浏览器里连走两遍：
+    // 第 0 遍是冷档——浏览器第一次用到这些层的 GPU 程序，编译落在工具栏滑入的头 200 ms 里（远端 ×8 每次都有 100–300 ms 的长帧，整个滑动只采到 1 个中途样本：
+    // 基线 fa52fc18 的 `mid` = 1 ×8），采样稀疏时曲线与起点读数都没有意义，只记读数；第 1 遍是暖档（同一浏览器、新上下文），曲线、起点、中途样本数都在这一档断言，阈值没有放宽。
+    // 与帧数无关的两条（每一帧单位与让出的高度一致、停下后恒等）两档都断言。
+    testInfo.setTimeout(180_000)
+    const use = testInfo.project.use
+    let storageState: unknown
+    await parallaxOffAtBoot({ baseURL: use.baseURL }, async (state) => {
+      storageState = state
+    })
+    const browser = await chromium.launch({ ...(use.launchOptions ?? {}), channel: use.channel, headless: use.headless ?? true })
+    try {
+      for (const tier of ['cold', 'warm'] as const) {
+        const ctx = await browser.newContext({ baseURL: use.baseURL, storageState: storageState as never, viewport: { width: 1280, height: 720 } })
+        try {
+          const page = await ctx.newPage()
+          const errors = collectPageErrors(page)
+          await gotoMainMenuInitial(page)
+          await page.mouse.move(5, 5)
+          await waitForLogoSettled(page)
+          await page.waitForTimeout(800)
+          const { w, h } = await viewport(page)
+          const { full, u } = units(w, h)
 
-    await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]' }, { afterFrame: true })
-    await page.getByTestId('menu-logo').click()
-    await page.mouse.move(5, 5)
-    await page.waitForTimeout(1100)
-    const r = await stopSampler(page)
-    const click = r.events.find((e) => e.type === 'click')!.t
-    const stage = values(r.series.fit!, (s) => stageToolbarPx(s, full))
-    const bar = values(r.series.toolbar!, (s) => s.rectTop + s.rectHeight)
-    // `ButtonSystem.cs:498`：离开 Initial 时 `logoDelayedAction = Scheduler.AddDelayed(() => toolbar.Show(), 200)`
-    const stageFit = fitCurve(stage, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint })
-    const barFit = fitCurve(bar, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint })
-    // 每一帧：舞台的屏上单位 = 由舞台让出的高度算出的官方单位（区域四边与单位是同一个 T 推出的）
-    let unitErr = 0
-    for (const s of r.series.fit!.filter((x) => x.present)) unitErr = Math.max(unitErr, Math.abs(u * s.scale - unitAt(w, h, stageToolbarPx(s, full))))
-    const mid = stage.filter((s) => s.v > 0.05 * full && s.v < 0.95 * full).length
-    await saveReading(testInfo, '131-menu-slide', { stageFit, barFit, unitErr, mid, stats: frameStats(r.frames) })
-    expect(mid, '滑动中途的采样数').toBeGreaterThanOrEqual(3)
-    expect(stageFit.maxError, `舞台曲线误差 ${stageFit.maxError}`).toBeLessThanOrEqual(0.05)
-    expect(Math.abs(stageFit.startOffsetMs - barFit.startOffsetMs), `舞台起点 ${stageFit.startOffsetMs} ms，工具栏 ${barFit.startOffsetMs} ms`).toBeLessThanOrEqual(20)
-    expect(unitErr, '单位与让出的高度一致').toBeLessThanOrEqual(1e-4)
-    const last = r.series.fit!.at(-1)!
-    expect(Math.abs(last.scale - 1) + Math.abs(last.ty), '停下后恒等').toBeLessThanOrEqual(1e-6)
-    expect(errors).toEqual([])
+          await startSampler(page, { toolbar: '[data-testid="toolbar"]', fit: '[data-testid="screen-fit"]' }, { afterFrame: true })
+          await page.getByTestId('menu-logo').click()
+          await page.mouse.move(5, 5)
+          await page.waitForTimeout(1100)
+          const r = await stopSampler(page)
+          const click = r.events.find((e) => e.type === 'click')!.t
+          const stage = values(r.series.fit!, (s) => stageToolbarPx(s, full))
+          const bar = values(r.series.toolbar!, (s) => s.rectTop + s.rectHeight)
+          // `ButtonSystem.cs:498`：离开 Initial 时 `logoDelayedAction = Scheduler.AddDelayed(() => toolbar.Show(), 200)`
+          // 起点搜索的半宽（只是拟合时搜多远，不是断言）：默认预算（3 帧 + 15 ms，加上名义起点附近的卡顿）再加一段 `TOOLBAR_COMPOSITOR_START_MS`。
+          // 暖档远端 ×10 拟合出的起点比 click + 200 晚 55–72 ms（无卡顿的 8 次：55 / 56 / 58 / 63 / 66 / 66 / 70 / 72），默认预算 66 ms 正压在中位数上，
+          // 晚 70 ms 的两次被夹在搜索上界，曲线误差读成 0.098 / 0.074（舞台与工具栏两条曲线逐个采样相差不到 0.07 px，形状没有问题，是起点超出了搜索范围）。
+          // 晚的来源：工具栏第一次出现，位移轨创建后要等合成器第一次提交这一层才开始走（trace：创建到 `running` 相隔约 3 帧）。
+          // 断言不动：曲线误差仍 ≤ 0.05，舞台与工具栏起点仍相差 ≤ 20 ms；绝对起点晚多少记在读数里。
+          const slack = Math.ceil(startLateMs() + stallMs(r.frames, click + 200 - 250, click + 200 + 300) + TOOLBAR_COMPOSITOR_START_MS)
+          const stageFit = fitCurve(stage, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint, startSlackMs: slack })
+          const barFit = fitCurve(bar, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint, startSlackMs: slack })
+          // 每一帧：舞台的屏上单位 = 由舞台让出的高度算出的官方单位（区域四边与单位是同一个 T 推出的）
+          let unitErr = 0
+          for (const s of r.series.fit!.filter((x) => x.present)) unitErr = Math.max(unitErr, Math.abs(u * s.scale - unitAt(w, h, stageToolbarPx(s, full))))
+          const mid = stage.filter((s) => s.v > 0.05 * full && s.v < 0.95 * full).length
+          const stats = frameStats(r.frames)
+          await saveReading(testInfo, `131-menu-slide-${tier}`, { tier, stageFit, barFit, unitErr, mid, stats })
+          testInfo.annotations.push({ type: `131-${tier}`, description: JSON.stringify({ mid, stageMaxError: stageFit.maxError, stageStartMs: stageFit.startOffsetMs, barStartMs: barFit.startOffsetMs, frames: stats.count, p50: stats.p50, max: stats.max, over25: stats.over25 }) })
+          expect(unitErr, `${tier}：单位与让出的高度一致`).toBeLessThanOrEqual(1e-4)
+          const last = r.series.fit!.at(-1)!
+          expect(Math.abs(last.scale - 1) + Math.abs(last.ty), `${tier}：停下后恒等`).toBeLessThanOrEqual(1e-6)
+          expect(errors, `${tier} 页面错误`).toEqual([])
+          if (tier === 'warm') {
+            expect(mid, '暖档：滑动中途的采样数').toBeGreaterThanOrEqual(3)
+            expect(stageFit.maxError, `暖档：舞台曲线误差 ${stageFit.maxError}`).toBeLessThanOrEqual(0.05)
+            expect(Math.abs(stageFit.startOffsetMs - barFit.startOffsetMs), `暖档：舞台起点 ${stageFit.startOffsetMs} ms，工具栏 ${barFit.startOffsetMs} ms`).toBeLessThanOrEqual(20)
+          }
+        } finally {
+          await ctx.close()
+        }
+      }
+    } finally {
+      await browser.close()
+    }
   })
 
   test('选歌页开着设置时 Ctrl+T：设置抽屉顶边与舞台都跟着工具栏收起（OutQuint 500 ms），收好后舞台单位是 s1', async ({ page }, testInfo) => {

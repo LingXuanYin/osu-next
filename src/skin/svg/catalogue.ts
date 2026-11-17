@@ -44,7 +44,7 @@ import {
   spinnerRing,
 } from './osuTextures.ts'
 import { argonCursorDot, argonCursorGlow, argonCursorInnerRing, argonCursorRing, argonCursorRipple, cursor, cursorTrail } from './cursorTextures.ts'
-import { taikoDon, taikoKat, taikoRollBody, taikoSwell } from './taikoTextures.ts'
+import { taikoDon, taikoGlyphAsterisk, taikoGlyphChevron, taikoKat, taikoRollBody, taikoSwell } from './taikoTextures.ts'
 import { catchBanana, catchCatcher, catchDroplet, catchFruitApple, catchFruitGrape, catchFruitOrange, catchFruitPear } from './catchTextures.ts'
 import {
   maniaKey,
@@ -129,6 +129,9 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   'taiko-kat': { tintable: true, build: taikoKat },
   'taiko-rollbody': { tintable: true, build: taikoRollBody },
   'taiko-swell': { tintable: true, build: taikoSwell },
+  // 185：Argon 鼓卷 tick 的 V 形与摇铃星号的字形贴图（白色，墨迹框大小，见 `taikoTextures.ts`）。
+  'taiko-glyph-chevron': { tintable: true, build: taikoGlyphChevron },
+  'taiko-glyph-asterisk': { tintable: true, build: taikoGlyphAsterisk },
 
   // catch
   'catch-fruit-apple': { tintable: true, build: catchFruitApple },
