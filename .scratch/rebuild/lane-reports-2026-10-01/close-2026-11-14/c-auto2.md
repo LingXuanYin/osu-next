@@ -30,7 +30,8 @@
 ## 验证
 
 - 单测 `npm run test:unit` 9710 / 9710。
-- `npm run check`、远端回归见下方「汇总」。
+- `npm run check` 退出 0，9710 / 9710（`166/check-tail20.txt`）。
+- 远端回归（提交 c68ce65e，RTX 4090 D）：22g、27-2、106、25e、47s、47t、47u、48w、122 共 45 过 0 败（`166/remote-reg.txt`、`remote-reg-1.txt`）。
 - 本票不改任何 `.svelte` / CSS，无 impeccable、截图项。
 
 ## 受影响面
