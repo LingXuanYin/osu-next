@@ -1,10 +1,10 @@
 // 120：选歌页 UI/UX 自查（`.scratch/rebuild/audit-2026-11-16/findings.md` B-01…B-13）的修复验收。
 //
 // 官方（`../ppy-osu-ref/osu` @ pinned-b11b274d）逐条出处写在每个用例的标题与注释里。期望值由本文件按官方常数独立写出（不 import 产品的 `src/screens/*`）。
-// 动效一律用页内 rAF 逐帧采样（performance.now + 计算样式），动作时刻取输入事件自己的 `timeStamp`（同一时基），归一化后与官方缓动的闭式比；
+// 动效一律用页内 rAF 逐帧采样（rAF 帧时刻 + 计算样式），「动作之后的帧」按事件到达时已采了几帧（`markIndex`，195）来划，不拿 `timeStamp` 与帧时刻比大小；归一化后与官方缓动的闭式比；
 // 不靠挂钟、不靠全屏截图。帧间隔取本次运行实测（本机 RDP 约 31 ms、远端约 16.7 ms，见 `tools/local/README.md`）。
 // 设了 `OW_ARTIFACT_DIR`（远端门禁）时，把每条动效的采样与元件级截图写进去，供报告引用。
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openLibrary, oszOf, setByKey } from './helpers/songSelect43m'
@@ -48,8 +48,57 @@ interface Rec<V> {
 }
 interface Sampled<V> {
   rec: Rec<V>[]
-  /** 第一条匹配的输入事件的 `timeStamp`（与 `performance.now()` 同一时基）；没有则为 null。 */
+  /** 第一条匹配的输入事件的 `timeStamp`（与 `performance.now()` 同一时基）；没有则为 null。只用来算「动作之后多少毫秒」的读数，不用来划「动作之后的帧」。 */
   mark: number | null
+  /**
+   * 事件到达那一刻 `rec` 已有的条数 = 事件之后第一条采样的下标；没有事件则为 null。
+   * 195：输入在一帧开始（rAF 回调的 `ts`）之后、同一帧的 rAF 回调之前到达时，那一帧的 `ts` 小于事件的 `timeStamp`，可是它采到的已经是事件处理之后的状态
+   * （退场动画在这一帧里已经存在）。按 `r.t > mark` 划「动作之后」会把这一帧滤掉；`rec.slice(markIndex)` 与帧落在事件的哪一侧无关。
+   */
+  markIndex: number | null
+}
+
+/** 动作之后的采样（按帧序号划，见 `Sampled.markIndex`）。 */
+function framesAfter<V>(s: Sampled<V>): Rec<V>[] {
+  return s.markIndex === null ? [] : s.rec.slice(s.markIndex)
+}
+
+/**
+ * 195：设 `OW_INPUT_MID_FRAME=1`，被观察的那一下输入改由页内在**一帧的 rAF 回调开头、采样器记这一帧之前**派发（pointerdown + click / keydown），
+ * 造出「输入在帧开始之后、同一帧的 rAF 回调之前到达」的相位：这一帧的 `ts` 小于事件 `timeStamp`，却已经采到事件处理之后的状态。没设走真实输入。
+ * 通过的判据在开关打开时也要通过；按 `r.t > mark` 划帧的旧判据在这个相位上必红。
+ */
+const MID_FRAME = process.env.OW_INPUT_MID_FRAME === '1'
+
+type SamplerWindow = { __s120: { pre: Array<() => void> } }
+
+/** 点一个元素：缺省走真实点击；`OW_INPUT_MID_FRAME=1` 时在下一帧的 rAF 回调开头派发（见上）。 */
+async function clickObserved(page: Page, target: Locator, midFrame: boolean = MID_FRAME): Promise<void> {
+  if (!midFrame) {
+    await target.click()
+    return
+  }
+  await target.evaluate((el) => {
+    ;(window as unknown as SamplerWindow).__s120.pre.push(() => {
+      const opts = { bubbles: true, composed: true, cancelable: true, button: 0, pointerId: 1, isPrimary: true }
+      el.dispatchEvent(new PointerEvent('pointerdown', opts))
+      el.dispatchEvent(new PointerEvent('pointerup', opts))
+      ;(el as HTMLElement).click()
+    })
+  })
+  await page.waitForFunction(() => (window as unknown as SamplerWindow).__s120.pre.length === 0)
+}
+
+/** 按一个键：缺省走真实按键；`OW_INPUT_MID_FRAME=1` 时在下一帧的 rAF 回调开头派发 keydown。 */
+async function pressObserved(page: Page, key: string): Promise<void> {
+  if (!MID_FRAME) {
+    await page.keyboard.press(key)
+    return
+  }
+  await page.evaluate((k) => {
+    ;(window as unknown as SamplerWindow).__s120.pre.push(() => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, composed: true, cancelable: true })))
+  }, key)
+  await page.waitForFunction(() => (window as unknown as SamplerWindow).__s120.pre.length === 0)
 }
 
 /** 装采样器：每帧调一次 `probe`（页内函数的源码），并在 `markOn` 这类输入事件第一次发生时记下它的 timeStamp。 */
@@ -60,23 +109,41 @@ async function startSampler(page: Page, probe: string, markOn: string | null = n
     ([src, markType]) => {
       const w = window as unknown as Record<string, unknown>
       const fn = new Function(`return (${src})`)() as () => unknown
-      const state = { rec: [] as Array<{ t: number; v: unknown }>, running: true, mark: null as number | null }
+      const state = { rec: [] as Array<{ t: number; v: unknown }>, running: true, mark: null as number | null, markIndex: null as number | null, pre: [] as Array<() => void> }
       w.__s120 = state
       if (markType) {
         window.addEventListener(
           markType,
           (e) => {
-            if (state.mark === null) state.mark = e.timeStamp
+            if (state.mark === null) {
+              state.mark = e.timeStamp
+              state.markIndex = state.rec.length
+            }
           },
           { capture: true },
         )
       }
       // 时间戳取 rAF 回调的参数（= 这一帧的 `document.timeline` 时刻，CSS / WAAPI 动画按它取样），不取回调里的 `performance.now()`：
       // 主线程有长任务时（远端 c-ux-select-green-2 的 B-03：一帧 64 ms、再一帧 329 ms）后者会比动画实际取样的时刻晚几十毫秒，拟合误差被冤枉放大。
-      const loop = (ts: number): void => {
-        if (!state.running) return
+      const sample = (ts: number): void => {
         state.rec.push({ t: ts, v: fn() })
         requestAnimationFrame(loop)
+      }
+      const loop = (ts: number): void => {
+        if (!state.running) return
+        // `OW_INPUT_MID_FRAME`：登记的动作在这一帧采样之前派发（`pre` 平时是空的）；派发完把这一帧的采样推迟 50 ms（别的帧照常走），
+        // 让事件之后的微任务、定时器和下一帧里才起播的动画都先落定：真实输入里「帧起点（`ts`）→ 输入事件及其后续 → 这一帧的 rAF 回调」就是这个次序，
+        // 采到的那一帧 `ts` 比事件 `timeStamp` 早、状态却已经是事件之后的。派发前先等到「现在」晚于 `ts`：
+        // 本机 RDP 下 rAF 的 `ts` 可以比 `performance.now()` 还靠后（预测的帧时刻），不等的话事件 `timeStamp` 反而小于 `ts`，造不出要的相位。
+        if (state.pre.length > 0) {
+          while (performance.now() < ts + 2) {
+            /* 等 */
+          }
+          for (const act of state.pre.splice(0)) act()
+          setTimeout(() => sample(ts), 50)
+          return
+        }
+        sample(ts)
       }
       state.rec.push({ t: performance.now(), v: fn() })
       requestAnimationFrame(loop)
@@ -87,9 +154,9 @@ async function startSampler(page: Page, probe: string, markOn: string | null = n
 
 async function stopSampler<V>(page: Page): Promise<Sampled<V>> {
   return page.evaluate(() => {
-    const s = (window as unknown as { __s120: { rec: Array<{ t: number; v: unknown }>; running: boolean; mark: number | null } }).__s120
+    const s = (window as unknown as { __s120: { rec: Array<{ t: number; v: unknown }>; running: boolean; mark: number | null; markIndex: number | null } }).__s120
     s.running = false
-    return { rec: s.rec, mark: s.mark }
+    return { rec: s.rec, mark: s.mark, markIndex: s.markIndex }
   }) as Promise<Sampled<V>>
 }
 
@@ -220,7 +287,8 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
   )
   const target = setPanel(page, '43m 02 Birch').first().getByTestId('set-title')
   const box = (await target.boundingBox())!
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  if (MID_FRAME) await clickObserved(page, target)
+  else await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(900)
   const s = await stopSampler<Array<{ v: string; x: number; o: number; expiring: boolean; kf?: ExpiryAnimation[] }>>(page)
   const frame = frameMedian(s.rec)
@@ -240,7 +308,7 @@ test('B-02 换选集合：新难度行 400 ms OutQuint 淡入（Panel.cs:253）�
   expect(fadeIn.err, '淡入与 OutQuint 400 的最大归一化偏差').toBeLessThan(0.12)
 
   // 旧行（Ash-*）：动作之后仍在 DOM 里若干帧，不透明度逐帧下降、x 逐帧右移，然后移除。
-  const ashAfter = s.rec.filter((r) => r.t > mark).flatMap((r) => r.v.filter((x) => x.v.startsWith('Ash-')).map((x) => ({ t: r.t - mark, ...x })))
+  const ashAfter = framesAfter(s).flatMap((r) => r.v.filter((x) => x.v.startsWith('Ash-')).map((x) => ({ t: r.t - mark, ...x })))
   // 「旧行淡出、右移，而不是一下消失」：不数「落在淡出中途的采样帧」——OutQuint 150 ms 里不透明度处在 0.95 → 0.02 的只有起播后 1.5 → 82 ms，
   // 起播那一帧后面紧跟一个 ≥ 82 ms 的长帧（远端换集合时 50–67 ms 的帧一直有）就一个中间帧也采不到，用例因此偶发红（129 分支 12 次红 1，`旧行有处在淡出中途的帧` 收到 0），
   // 红的时候产品并没有错。改读回收中的行身上退场动画的声明（第一次被采到时读下来的关键帧）：它不依赖帧落在哪，淡出与右移两条曲线都逐关键帧与官方闭式比。
@@ -385,7 +453,7 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect
     `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); if (!m || getComputedStyle(m).visibility === 'hidden') return null; const a = m.getAnimations().find((x) => (x.effect?.getKeyframes() ?? []).some((k) => 'opacity' in k)); return { o: eff(m), blocked: getComputedStyle(m).pointerEvents === 'none' && m.getAttribute('aria-hidden') === 'true', dur: a ? a.effect.getTiming().duration : null, at: a ? a.currentTime : null } }`,
     'keydown',
   )
-  await page.keyboard.press('Enter')
+  await pressObserved(page, 'Enter')
   // 采样窗口盖住过渡屏第一次整屏光栅（远端 GPU 主线程上一个 ~350 ms 的光栅任务）：改前它落在按键后 ~615 ms 起、跨过原先 900 ms 的窗口尾，
   // 帧统计只量到半截；改后选歌页还在淡出时它落在 ~170 ms 起，整段都在窗口里——两边要在同一个窗口里比（`c-ux-select-trace3-*` 的 GPUTASK）。
   await page.waitForTimeout(1500)
@@ -393,14 +461,14 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect
   artifact('B04-start', { mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   expect(s.mark).not.toBeNull()
   const mark = s.mark!
-  const fading = s.rec.filter((r) => r.t > mark && r.v !== null && r.v.at !== null).map((r) => r.v!)
+  const fading = framesAfter(s).filter((r) => r.v !== null && r.v.at !== null).map((r) => r.v!)
   expect(fading.length, '按下之后选歌页还在、带着淡出动画的帧数').toBeGreaterThan(0)
   expect(fading.every((f) => f.dur === 300), '淡出时长 300 ms').toBe(true)
   expect(fading.every((f) => f.blocked), '淡出期间不接收输入（177 起：pointer-events: none + aria-hidden，焦点移出并挡在外面，不再设 inert）').toBe(true)
   const err = Math.max(...fading.filter((f) => f.at! > 0 && f.at! < 300).map((f) => Math.abs(f.o - (1 - outQuint(f.at! / 300)))), 0)
   artifact('B04-fit', { err, n: fading.length })
   expect(err, '淡出曲线 vs OutQuint（按动画自己的时刻配对）').toBeLessThan(0.06)
-  const gone = s.rec.filter((r) => r.t > mark && r.v === null)
+  const gone = framesAfter(s).filter((r) => r.v === null)
   expect(gone.length, '最终不画（挂起）').toBeGreaterThan(0)
   expect(gone[0]!.t - mark, '不画不早于 300 ms').toBeGreaterThan(280)
   await expect(page.getByTestId('song-select'), '129：挂起而不卸载').toHaveAttribute('data-suspended', 'true')
@@ -409,55 +477,62 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect
 
 // ---- B-05 ------------------------------------------------------------------------------------------------------------
 
-test('B-05 详情 → 排行榜：详情内容 300 ms OutQuint 淡出并左移 100 单位（BeatmapMetadataWedge.cs:268-272），排行榜内容 300 ms OutQuint 淡入（BeatmapLeaderboardWedge.cs:207-210），两者交叉', async ({ page }) => {
-  await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
-  await dismissNotifications(page)
-  await quiet(page)
-  const unit = await u(page)
-  const x0 = (await page.getByTestId('metadata-wedge').boundingBox())!.x
-  await startSampler(
-    page,
-    // 离场中的详情内容（`aria-hidden`，`tabContentOut`）身上的退场动画：读到之后把它的声明（时长、逐关键帧的 opacity / translate）带在那一帧上，之后每帧不再带。
-    // 「淡出中途有没有帧落在里面」取决于帧落在哪（OutQuint 300 ms 里不透明度 0.98 → 0.02 只占起播后约 1 → 165 ms，起播后紧跟一个长帧就一个中间帧也采不到），动画声明不依赖帧落点。
-    `() => { const eff = ${EFF}; const d = document.querySelector('[data-testid="metadata-wedge"]'); const r = document.querySelector('#song-select-ranking-content'); if (d && d.getAttribute('aria-hidden') === 'true' && !d.__kf) { const kf = d.getAnimations().flatMap((a) => { const e = a.effect; if (!(e instanceof KeyframeEffect) || !e.getKeyframes().some((k) => 'translate' in k)) return []; return [{ duration: e.getComputedTiming().duration, delay: e.getComputedTiming().delay, kf: e.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity === undefined ? null : Number(k.opacity), translate: typeof k.translate === 'string' ? k.translate : null })) }] }); if (kf.length > 0) d.__kf = kf } return { d: d ? { x: d.getBoundingClientRect().x, o: eff(d), kf: d.__kf && !d.__kfSent ? ((d.__kfSent = true), d.__kf) : undefined } : null, r: r ? { o: eff(r) } : null } }`,
-    'pointerdown',
-  )
-  await page.getByTestId('ranking-tab').click()
-  await page.waitForTimeout(700)
-  const s = await stopSampler<{ d: { x: number; o: number; kf?: TabOutAnimation[] } | null; r: { o: number } | null }>(page)
-  const frame = frameMedian(s.rec)
-  artifact('B05-to-ranking', { frame, x0, unit, mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
-  const mark = s.mark!
-  const after = s.rec.filter((r) => r.t > mark)
-  // 183：不数「落在淡出中途的采样帧」（同 B-02：起播那一帧后面紧跟一个长帧就一个中间帧也采不到）。改读离场动画的声明，逐关键帧与官方闭式比：不透明度 1 − OutQuint(t/300)、左移 100 单位 × OutQuint(t/300)（`BeatmapMetadataWedge.cs:268-272`）。
-  const tabOut = after.flatMap((r) => (r.v.d?.kf !== undefined ? r.v.d.kf : []))
-  expect(tabOut.length, '详情内容离场时带着一条退场动画（不是一下摘掉）').toBe(1)
-  const out = tabOut[0]!
-  expect(out.duration, '退场总时长 300 ms').toBe(300)
-  expect(out.delay).toBe(0)
-  expect(out.kf.length, '关键帧不止首尾').toBeGreaterThan(4)
-  const shiftOf = (translate: string | null): number => parseFloat(translate ?? 'NaN')
-  let tabOpacityErr = 0
-  let tabShiftErr = 0
-  for (const k of out.kf) {
-    tabOpacityErr = Math.max(tabOpacityErr, Math.abs((k.opacity ?? Number.NaN) - (1 - outQuint(k.offset))))
-    tabShiftErr = Math.max(tabShiftErr, Math.abs(shiftOf(k.translate) + 100 * unit * outQuint(k.offset)) / (100 * unit))
+/** B-05 的用例体；`midFrame` 为真时输入落在一帧开始之后、同一帧的 rAF 回调之前（见 `MID_FRAME`，195）。 */
+const b05ToRanking =
+  (midFrame: boolean) =>
+  async ({ page }: { page: Page }): Promise<void> => {
+    await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
+    await dismissNotifications(page)
+    await quiet(page)
+    const unit = await u(page)
+    const x0 = (await page.getByTestId('metadata-wedge').boundingBox())!.x
+    await startSampler(
+      page,
+      // 离场中的详情内容（`aria-hidden`，`tabContentOut`）身上的退场动画：读到之后把它的声明（时长、逐关键帧的 opacity / translate）带在那一帧上，之后每帧不再带。
+      // 「淡出中途有没有帧落在里面」取决于帧落在哪（OutQuint 300 ms 里不透明度 0.98 → 0.02 只占起播后约 1 → 165 ms，起播后紧跟一个长帧就一个中间帧也采不到），动画声明不依赖帧落点。
+      `() => { const eff = ${EFF}; const d = document.querySelector('[data-testid="metadata-wedge"]'); const r = document.querySelector('#song-select-ranking-content'); if (d && d.getAttribute('aria-hidden') === 'true' && !d.__kf) { const kf = d.getAnimations().flatMap((a) => { const e = a.effect; if (!(e instanceof KeyframeEffect) || !e.getKeyframes().some((k) => 'translate' in k)) return []; return [{ duration: e.getComputedTiming().duration, delay: e.getComputedTiming().delay, kf: e.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity === undefined ? null : Number(k.opacity), translate: typeof k.translate === 'string' ? k.translate : null })) }] }); if (kf.length > 0) d.__kf = kf } return { d: d ? { x: d.getBoundingClientRect().x, o: eff(d), kf: d.__kf && !d.__kfSent ? ((d.__kfSent = true), d.__kf) : undefined } : null, r: r ? { o: eff(r) } : null } }`,
+      'pointerdown',
+    )
+    await clickObserved(page, page.getByTestId('ranking-tab'), midFrame)
+    await page.waitForTimeout(700)
+    const s = await stopSampler<{ d: { x: number; o: number; kf?: TabOutAnimation[] } | null; r: { o: number } | null }>(page)
+    const frame = frameMedian(s.rec)
+    artifact('B05-to-ranking', { frame, x0, unit, mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
+    expect(s.markIndex, '采到了动作').not.toBeNull()
+    const after = framesAfter(s)
+    // 183：不数「落在淡出中途的采样帧」（同 B-02：起播那一帧后面紧跟一个长帧就一个中间帧也采不到）。改读离场动画的声明，逐关键帧与官方闭式比：不透明度 1 − OutQuint(t/300)、左移 100 单位 × OutQuint(t/300)（`BeatmapMetadataWedge.cs:268-272`）。
+    const tabOut = after.flatMap((r) => (r.v.d?.kf !== undefined ? r.v.d.kf : []))
+    expect(tabOut.length, '详情内容离场时带着一条退场动画（不是一下摘掉）').toBe(1)
+    const out = tabOut[0]!
+    expect(out.duration, '退场总时长 300 ms').toBe(300)
+    expect(out.delay).toBe(0)
+    expect(out.kf.length, '关键帧不止首尾').toBeGreaterThan(4)
+    const shiftOf = (translate: string | null): number => parseFloat(translate ?? 'NaN')
+    let tabOpacityErr = 0
+    let tabShiftErr = 0
+    for (const k of out.kf) {
+      tabOpacityErr = Math.max(tabOpacityErr, Math.abs((k.opacity ?? Number.NaN) - (1 - outQuint(k.offset))))
+      tabShiftErr = Math.max(tabShiftErr, Math.abs(shiftOf(k.translate) + 100 * unit * outQuint(k.offset)) / (100 * unit))
+    }
+    artifact('B05-expiry-keyframes', { opacityErr: +tabOpacityErr.toFixed(4), shiftErr: +tabShiftErr.toFixed(4), keyframes: out.kf.length, last: out.kf[out.kf.length - 1] })
+    expect(tabOpacityErr, '详情内容淡出关键帧与 OutQuint 300 的最大偏差').toBeLessThan(0.03)
+    expect(tabShiftErr, '详情内容左移关键帧与 OutQuint 300 × 100 单位的最大归一化偏差').toBeLessThan(0.03)
+    expect(out.kf[out.kf.length - 1]!.opacity, '终点完全透明').toBe(0)
+    expect(shiftOf(out.kf[out.kf.length - 1]!.translate), '左移总量 100 单位').toBeCloseTo(-100 * unit, 0)
+    expect(Math.min(...after.filter((r) => r.v.d).map((r) => r.v.d!.x - x0)), '详情内容向左移').toBeLessThan(-5)
+    const ranking = after.filter((r) => r.v.r).map((r) => ({ t: r.t, value: r.v.r!.o }))
+    expect(ranking.length).toBeGreaterThan(0)
+    expect(ranking[0]!.value, '排行榜内容第一帧没满').toBeLessThan(0.9)
+    const fit = curveError(ranking.filter((x) => x.t - ranking[0]!.t < 400), 0, 1, 300, outQuint, ranking[0]!.t - frame, frame)
+    artifact('B05-fit', fit)
+    expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.12)
+    expect(after.some((r) => r.v.d && r.v.r), '两者有同时在场的帧（交叉淡化）').toBe(true)
+    expect(s.rec[s.rec.length - 1]!.v.d, '详情内容最终卸载').toBeNull()
   }
-  artifact('B05-expiry-keyframes', { opacityErr: +tabOpacityErr.toFixed(4), shiftErr: +tabShiftErr.toFixed(4), keyframes: out.kf.length, last: out.kf[out.kf.length - 1] })
-  expect(tabOpacityErr, '详情内容淡出关键帧与 OutQuint 300 的最大偏差').toBeLessThan(0.03)
-  expect(tabShiftErr, '详情内容左移关键帧与 OutQuint 300 × 100 单位的最大归一化偏差').toBeLessThan(0.03)
-  expect(out.kf[out.kf.length - 1]!.opacity, '终点完全透明').toBe(0)
-  expect(shiftOf(out.kf[out.kf.length - 1]!.translate), '左移总量 100 单位').toBeCloseTo(-100 * unit, 0)
-  expect(Math.min(...after.filter((r) => r.v.d).map((r) => r.v.d!.x - x0)), '详情内容向左移').toBeLessThan(-5)
-  const ranking = after.filter((r) => r.v.r).map((r) => ({ t: r.t, value: r.v.r!.o }))
-  expect(ranking.length).toBeGreaterThan(0)
-  expect(ranking[0]!.value, '排行榜内容第一帧没满').toBeLessThan(0.9)
-  const fit = curveError(ranking.filter((x) => x.t - ranking[0]!.t < 400), 0, 1, 300, outQuint, ranking[0]!.t - frame, frame)
-  artifact('B05-fit', fit)
-  expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.12)
-  expect(after.some((r) => r.v.d && r.v.r), '两者有同时在场的帧（交叉淡化）').toBe(true)
-  expect(s.rec[s.rec.length - 1]!.v.d, '详情内容最终卸载').toBeNull()
-})
+
+test('B-05 详情 → 排行榜：详情内容 300 ms OutQuint 淡出并左移 100 单位（BeatmapMetadataWedge.cs:268-272），排行榜内容 300 ms OutQuint 淡入（BeatmapLeaderboardWedge.cs:207-210），两者交叉', b05ToRanking(MID_FRAME))
+
+test('B-05 详情 → 排行榜（195：输入落在一帧开始之后、同一帧 rAF 回调之前，起点按帧序号划，带退场动画的那一帧不会被滤掉）', b05ToRanking(true))
 
 test('B-05 离场途中又换回来（详情 → 排行榜 → 详情，间隔短于 300 ms）：被复用的内容还原成正常页签内容，能点', async ({ page }) => {
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
