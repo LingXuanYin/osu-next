@@ -124,6 +124,16 @@ export interface ManiaHoldState {
    * 渲染器只读；只有 `applyHoldJudgement` 写，同一次判定的撤销闭包里清回 `null`。
    */
   resultTimeMs: number | null
+  /**
+   * 81：官方 `DrawableHoldNote.MissingStartTime` 的三个来源（`DrawableHoldNote.cs:222-230`），各记那次判定的处理时刻（官方 `Result.TimeAbsolute`，`JudgementResult.cs:55`，
+   * 游玩时刻毫秒），没发生为 `null`：头判为非命中（Miss）/ 身体判为 ComboBreak（提前松手、尾漏、被强制 Miss）/ 尾判为非命中（Miss）。
+   * 合起来由 `holdMissingStartMs` 取最小。旧版皮肤的头、身、尾三件从这一刻起 60 ms 内染成 DarkGray（`LegacyBodyPiece.cs:173-179`、
+   * `LegacyHoldNoteHeadPiece.cs:31-44`、`LegacyHoldNoteTailPiece.cs:32-45`）。渲染器只读；三处判定各自的撤销闭包把对应的那一项清回 `null`
+   * （各项独立，撤销顺序无关；`seekTo` 弹栈即得，倒到发生之前全回 `null`）。
+   */
+  headMissedAtMs: number | null
+  bodyBrokenAtMs: number | null
+  tailMissedAtMs: number | null
   /** 28b 号票：同 `ManiaTapState.samples`——长条自己的采样组（按键反馈的"整个长条"候选用它）。 */
   readonly samples: readonly HitSample[]
   /** 20c 号票：头判定播放的采样（`HoldNote.GetNodeSamples(0)`，`HoldNote.cs:108`）。类型 128 与它的 `samples` 相同。 */
@@ -139,6 +149,17 @@ export type ManiaColumnObject = ManiaTapState | ManiaHoldState
 /** 48h：一次结束按住（时刻 `atMs`）；开始时刻之后的第一次记进 `droppedHoldAtMs`（官方 `DroppedHoldAfter` 的判据 `state.time >= time`）。 */
 function noteHoldDropped(hold: ManiaHoldState, atMs: number): void {
   if (hold.droppedHoldAtMs === null && atMs >= hold.headTime) hold.droppedHoldAtMs = atMs
+}
+
+/**
+ * 81：官方 `MissingStartTime`：头 / 身体 / 尾里最先出问题的那次判定的时刻；都没出问题为 `null`。官方每帧按头 → 身 → 尾的顺序 `??=`，
+ * 跨帧时先发生的先写入；同一帧里身体的处理时刻被上限 0 钳在尾的结束时刻之前、不晚于尾，所以取三者最小与官方的先来后到一致。
+ * 旧版皮肤的 DarkGray 渐变从它起算（`LegacyBodyPiece.cs:173-179`）。
+ */
+export function holdMissingStartMs(hold: Pick<ManiaHoldState, 'headMissedAtMs' | 'bodyBrokenAtMs' | 'tailMissedAtMs'>): number | null {
+  let best: number | null = null
+  for (const t of [hold.headMissedAtMs, hold.bodyBrokenAtMs, hold.tailMissedAtMs]) if (t !== null && (best === null || t < best)) best = t
+  return best
 }
 
 /** 20c 号票：一条滑行音长条（`playSlidingSamples` 为真），`loadBeatmap` 里列好；`samples` 是 `deriveSlidingSamples(hold.samples)`，每条只算一次。 */
@@ -421,6 +442,9 @@ export class ManiaRuleset implements ModeRuleset {
         isHolding: false,
         droppedHoldAtMs: null,
         resultTimeMs: null,
+        headMissedAtMs: null,
+        bodyBrokenAtMs: null,
+        tailMissedAtMs: null,
         samples: converted.samples,
         headSamples: converted.headSamples,
         tailSamples: converted.tailSamples,
@@ -736,6 +760,8 @@ export class ManiaRuleset implements ModeRuleset {
 
     hold.tailJudged = true
     hold.tailResult = HitResult.Miss
+    // 81：尾非命中；处理时刻 = tailTime + min(offset, 尾上限)（同 `judgeTailAndBody`）。
+    hold.tailMissedAtMs = hold.tailTime + Math.min(atMs - hold.tailTime, this.tailWindows.miss * RELEASE_WINDOW_LENIENCE)
     this.judgedCount++
     this.applyAndTrack(
       createJudgementResult({
@@ -754,6 +780,7 @@ export class ManiaRuleset implements ModeRuleset {
       () => {
         hold.tailJudged = false
         hold.tailResult = null
+        hold.tailMissedAtMs = null
         this.judgedCount--
       },
       [],
@@ -777,6 +804,8 @@ export class ManiaRuleset implements ModeRuleset {
 
     hold.tailJudged = true
     hold.tailResult = capped
+    // 81：尾非命中（`DrawableHoldNote.cs:226-227`）；处理时刻 = tailTime + min(rawOffset, 尾上限)（与 77 的 `resultTimeMs` 同一式子）。
+    if (!this.isHitResult(capped)) hold.tailMissedAtMs = hold.tailTime + Math.min(rawOffset, this.tailWindows.miss * RELEASE_WINDOW_LENIENCE)
     this.judgedCount++
     this.applyAndTrack(
       createJudgementResult({
@@ -798,6 +827,7 @@ export class ManiaRuleset implements ModeRuleset {
       () => {
         hold.tailJudged = false
         hold.tailResult = null
+        hold.tailMissedAtMs = null
         this.judgedCount--
       },
       // 20c 号票：尾拿 `NodeSamples` 的末组（`HoldNote.cs:115`）。类型 128 的末组是 `CreateDefaultNodeSamples` 的
@@ -860,6 +890,9 @@ export class ManiaRuleset implements ModeRuleset {
 
     hold.bodyJudged = true
     hold.bodyBroken = type === HitResult.ComboBreak
+    // 81：身体断（`HasHoldBreak`，`DrawableHoldNote.cs:224-225`）；身体上限 0（`HoldNoteBody.cs:20`）：处理时刻 = tailTime + min(判定时刻 - tailTime, 0)：
+    // 提前松手是松手那一刻，尾漏 / 被动到期 / 强制 Miss 的判定时刻都 ≥ tailTime，即 tailTime。
+    if (hold.bodyBroken) hold.bodyBrokenAtMs = hold.tailTime + Math.min(atTimeMs - hold.tailTime, 0)
     this.applyAndTrack(
       createJudgementResult({
         type,
@@ -878,6 +911,7 @@ export class ManiaRuleset implements ModeRuleset {
       () => {
         hold.bodyJudged = false
         hold.bodyBroken = false
+        hold.bodyBrokenAtMs = null
       },
       // 身体判定不带打击音：传空表（`applyAndTrackNow` 对 `IgnoreHit` 也会把事件交给 soundListener，空表即不发声）。
       [],
@@ -992,6 +1026,9 @@ export class ManiaRuleset implements ModeRuleset {
 
     hold.headJudged = true
     hold.headResult = result
+    // 81：头判为非命中（Miss）：处理时刻 = headTime + min(offset, miss 窗)（`Result.TimeAbsolute`，`JudgementResult.cs:55`；`DrawableHoldNote.cs:222-223`）。
+    // 被动判定取判 Miss 那一帧的时刻（与 77 的 `resultTimeMs` 同一约定）。
+    if (!this.isHitResult(result)) hold.headMissedAtMs = hold.headTime + Math.min(offset, this.windows.miss)
     this.judgedCount++
     this.applyAndTrack(
       createJudgementResult({
@@ -1012,6 +1049,7 @@ export class ManiaRuleset implements ModeRuleset {
       () => {
         hold.headJudged = false
         hold.headResult = null
+        hold.headMissedAtMs = null
         this.judgedCount--
       },
       // 20c 号票：头拿 `NodeSamples` 的首组（`HoldNote.cs:108`）；类型 128 的首组就是物件自己的采样（`CreateDefaultNodeSamples`）。

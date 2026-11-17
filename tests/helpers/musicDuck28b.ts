@@ -139,12 +139,28 @@ export interface RampAnalysis {
   cutoffRelationWorstHz: number
   /** 窗口首尾的 `ctxSec` 之差（秒）。 */
   spanCtxSec: number
+  /**
+   * 82：窗口里相邻两条读数的 `ctxSec` 间隔的最大值（秒）。采样器是主线程上的 8 ms 计时器，页面长任务（离开游玩屏的卸载、导入）会让读数变稀（本机无负载 E3 ×10 红 2 次：窗口里只有 6 / 8 条，间隔约 100–140 ms，
+   * 健康时 37–49 条、间隔约 14 ms）；读数「够不够」的最低条数由它推出（`expectedReadings`），不再是写死的常数。
+   */
+  maxGapSec: number
+}
+
+/** OutQuint 渐回里音量在 (0.02, 0.98)（`midRampCount` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.98) − invOutQuint(0.02)) ≈ 0.44 s。 */
+export const ARRIVAL_MID_SPAN_SEC = (ARRIVAL_RESTORE_MS / 1000) * (invOutQuint(0.98) - invOutQuint(0.02))
+/** 音量在 [0.05, 0.9]（`startEstimates` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.9) − invOutQuint(0.05)) ≈ 0.29 s。 */
+export const ARRIVAL_ESTIMATE_SPAN_SEC = (ARRIVAL_RESTORE_MS / 1000) * (invOutQuint(0.9) - invOutQuint(0.05))
+
+/** 窗口里按最大读数间隔 `maxGapSec` 推出的「至少该有几条」读数：`floor(span / 间隔) − 1`，夹在 `[floor, cap]` 里（`cap` 是读数不稀时原来写死的条数）。 */
+export function expectedReadings(spanSec: number, maxGapSec: number, floor: number, cap: number): number {
+  if (!(maxGapSec > 0)) return cap
+  return Math.max(floor, Math.min(cap, Math.floor(spanSec / maxGapSec) - 1))
 }
 
 /** 分析一段采样里「进选歌页的渐回」。采样要从渐回开始之前清起（`resetDuckSamples`）。 */
 export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis {
   const first = samples.findIndex((s) => !isSettled(s))
-  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0 }
+  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0 }
   let end = samples.length - 1
   for (let i = first + 1; i < samples.length; i++) {
     if (isSettled(samples[i]!)) {
@@ -170,6 +186,7 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
     startSpreadSec: startEstimates.length >= 2 ? Math.max(...startEstimates) - Math.min(...startEstimates) : Number.NaN,
     cutoffRelationWorstHz: worst,
     spanCtxSec: window[window.length - 1]!.ctxSec - window[0]!.ctxSec,
+    maxGapSec: window.slice(1).reduce((m, s, i) => Math.max(m, s.ctxSec - window[i]!.ctxSec), 0),
   }
 }
 

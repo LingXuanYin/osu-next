@@ -84,6 +84,9 @@ async function quitAndResize(page: Page, menuTestId: string): Promise<ExitWindow
   })
   await Promise.all([pressed, ...resized])
   await page.setViewportSize({ width: 1280, height: 720 })
+  // 96：改尺寸的往返在远端 / 负载下会在淡出走完之前就全部返回，此刻读状态读到的 `menuGoneAtMs` 还是 null（c-play3 远端基线 ×10 的 11 次红全是「淡出走完后菜单卸载」那一条，读数是 null）。
+  // 先等页内逐帧轮询记下菜单卸载的时刻再读；菜单 200 ms 淡出，给 3 s。不放宽 `expectExitWindowExercised` 的任何一条断言。
+  await page.waitForFunction(() => (window as unknown as { __ow47r: ExitWindow }).__ow47r.menuGoneAtMs !== null, undefined, { timeout: 3_000 })
   return page.evaluate(() => (window as unknown as { __ow47r: ExitWindow }).__ow47r)
 }
 

@@ -6,6 +6,9 @@ import {
   DEFAULT_BLUR_LEVEL,
   DEFAULT_DIM_LEVEL,
   LOADING_BLUR_AMOUNT,
+  RESULTS_BACKGROUND_BLUR,
+  RESULTS_BACKGROUND_BRIGHTNESS,
+  RESULTS_BACKGROUND_FADE_MS,
   USER_BLUR_FACTOR,
   videoTimeSecondsFor,
   videoNeedsResync,
@@ -114,4 +117,10 @@ test('选歌页模糊：揭示中清零（即便开关开着），松开后回�
   assert.deepEqual(selectBackgroundVisual({ blurEnabled: true, revealActive: true }), { dimOpacity: 0.1, blurPx: 0 })
   assert.deepEqual(selectBackgroundVisual({ blurEnabled: false, revealActive: true }), { dimOpacity: 0.1, blurPx: 0 })
   assert.deepEqual(selectBackgroundVisual({ blurEnabled: true, revealActive: false }), { dimOpacity: 0.1, blurPx: 20 })
+})
+
+test('99 结算页背景：模糊 10、颜色乘 Gray(0.5)、进场 250 ms（官方 ResultsScreen.cs:42、:399-402）', () => {
+  assert.equal(RESULTS_BACKGROUND_BLUR, 10)
+  assert.equal(RESULTS_BACKGROUND_BRIGHTNESS, 0.5)
+  assert.equal(RESULTS_BACKGROUND_FADE_MS, 250)
 })

@@ -486,13 +486,40 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
   // 此时仍然订阅的 = 底部窗口里的行 + 被选中的那一行（楔形）；若滚出视口的行没有退订，30 行会全部开始。
   // 上界写成算式：窗口行数 = ceil(列表高 / 行高) + 1（`computeVisibleRange` 的 visibleCount）+ 上下各 overscan 4，
   // 再加一行楔形。下界：视口里的每一行都得真的算过。
+  // 149 改写：原值 `inView = ceil(列表高 / 行高)`（既当下界也当上界的底数）→ 新值：下界 = 此刻挂载着的行数（DOM 里的 `beatmap-row`，
+  //   每一行挂载即订阅，mods 一变全部重取），另断言其中与列表相交（看得见）的行至少一行；上界仍按 `ceil(列表高 / 行高)` 算（`rowsFitting`）。
+  //   理由：滚到底时列表并不被行填满——末项之后留着尾部空白（`songSelectLayout.ts` `carouselGeometry` 的 `tail = vhh + BleedBottom`，
+  //   官方 `Carousel.cs:897` 末项之后留 vhh），看得见的行只占列表上半段。原下界碰巧成立，是因为挂载窗口（看得见的行 + overscan）
+  //   恰好不少于「列表高能放下的行数」。136（8d42b830）照官方 `SongSelect.cs:276-277` 给列表加了出血，列表高从轮播盒长到整个选歌页，
+  //   `ceil(列表高 / 行高)` 从 10 涨到 11，滚到底时挂载的行（屏幕 y 与 136 之前相同）没变，原下界从此恒红（远端 15628be4 上 10 对 11）。
+  //   要证明的「其余行照常算完」= 仍然挂载（订阅）着的每一行都算过，所以下界直接数挂载的行。
+  //   数之前等挂载的行数稳定（连续两次读数相同，间隔 400 ms）：刚滚到底时离开的行还在 DOM 里走回收动画（120 B-02），
+  //   远端曾在这一刻数到 20（稳定后 9），它们已经退订，不该算进下界。
+  let lastMounted = -1
+  await expect.poll(async () => {
+    const now = await page.getByTestId('beatmap-row').count()
+    const settled = now === lastMounted
+    lastMounted = now
+    return settled
+  }, { message: '挂载的行数应当稳定下来', timeout: 10_000, intervals: [400] }).toBe(true)
   const geometry = await page.evaluate(() => {
     const listElement = document.querySelector('.ss-list') as HTMLElement
-    const row = document.querySelector('[data-testid="beatmap-row"]') as HTMLElement
-    return { listHeight: listElement.clientHeight, rowHeight: row.getBoundingClientRect().height }
+    const rows = [...document.querySelectorAll('[data-testid="beatmap-row"]')]
+    const box = listElement.getBoundingClientRect()
+    const top = box.top + listElement.clientTop
+    const bottom = top + listElement.clientHeight
+    const intersecting = rows.filter((element) => {
+      const rect = element.getBoundingClientRect()
+      return rect.bottom > top && rect.top < bottom
+    }).length
+    return { listHeight: listElement.clientHeight, rowHeight: rows[0]!.getBoundingClientRect().height, mounted: rows.length, intersecting }
   })
-  const inView = Math.ceil(geometry.listHeight / geometry.rowHeight)
-  const maxSubscribed = inView + 1 + 2 * 4 + 1
+  const inView = geometry.mounted
+  const rowsFitting = Math.ceil(geometry.listHeight / geometry.rowHeight)
+  const maxSubscribed = rowsFitting + 1 + 2 * 4 + 1
+  console.log(`[149 43i] 列表高 ${geometry.listHeight}、行高 ${geometry.rowHeight}、挂载的行 ${geometry.mounted}、其中看得见 ${geometry.intersecting}、上界 ${maxSubscribed}`)
+  expect(geometry.intersecting, '前置：滚到底时列表里看得见行').toBeGreaterThanOrEqual(1)
+  expect(geometry.mounted, '前置：顶部那一批已经摘掉，挂载的行少于 30').toBeLessThan(30)
   await page.evaluate(() => {
     const follower = (window as unknown as { __ow43iStarFollower: FollowerHandle }).__ow43iStarFollower
     follower.options.debounceMs = 150
@@ -507,7 +534,7 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
     return settled
   }, { message: '计算数应当稳定下来', timeout: 20_000, intervals: [400] }).toBe(true)
   const after = await counters()
-  expect(after.started, `视口里的每一行都得算过（≥ ${inView}）`).toBeGreaterThanOrEqual(inView)
+  expect(after.started, `挂载着的每一行都得算过（≥ ${inView}）`).toBeGreaterThanOrEqual(inView)
   expect(after.started, `最多只算挂载窗口里的行加楔形（≤ ${maxSubscribed}，行高 ${geometry.rowHeight}、列表高 ${geometry.listHeight}）；滚出去的行若没退订会到 30`).toBeLessThanOrEqual(maxSubscribed)
   expect(errors).toEqual([])
 })
