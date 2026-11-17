@@ -1,6 +1,6 @@
 # 105：结算页「重试」用不上 49f 的音轨缓存，DT / HT 仍要多等 0.5–1.4 s
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（性能 parity） · **区域**：结算页 / 游玩音频
 **来源**：收尾批次段 c-play5（49f，2026-11-16）实现方回报
@@ -47,3 +47,5 @@
 2. 先红（单测接缝）：src/audio/playTrackCache.test.mts 加用例——换一份字节相同但对象不同的 ArrayBuffer、同一键时命中缓存；换键则不命中；release 后不命中。
 3. 内存：缓存持有的是已解码 AudioBuffer（3 分钟立体声约 60 MB，加伸缩一份），只持有当前这一首，离开链路即释放；在报告里写明。
 4. 运行 49f spec 全部 + 结算页相关 spec（46e / 121 的重试用例），按 tools/local/README.md 走 e2e.mjs。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-select3：缓存键改归档 files Map + 音频名，结算页重试不重解码，离开结算页才释放；先红 playTrackCache 2 条 + 49f。

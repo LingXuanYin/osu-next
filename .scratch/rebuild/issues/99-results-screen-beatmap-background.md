@@ -1,6 +1,6 @@
 # 99：结算页没有谱面背景
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（功能 / 观感 parity） · **区域**：结算页
 **来源**：收尾批次段 c-menu2（2026-11-16，50h）实现方回报
@@ -36,3 +36,5 @@
 【Key interfaces】Results.svelte 加 prop backgroundBytes?: Uint8Array | null（以及用于 BackgroundImage.key 的 backgroundKey，见 src/screens/background/backgroundKey.ts）；App.svelte results 状态联合类型（:186-215）加字段，handleFinish（:1290 附近 screen = { name:'results', … }）从 play 屏的 screen.backgroundBytes 传入；handleOpenScore（:1060-1098）里用已有 archive + 谱面 backgroundFile 经 getArchiveFile 取字节（取不到传 null）。背景必须是 z-index 最底的一层（仿 SongSelect.svelte:4747 的 .ss-background 做法）。不要把背景挂到 body。
 
 【Acceptance / 先红】(1) 先红：tests/ 新增 results 背景 spec（可放进现有结算页 spec 或新 99-results-background.spec.ts）：打一局夹具谱面（夹具需含 BackgroundFile，参考 tests/helpers 里 43q 选歌页背景用例的夹具构造），进结算页后断言 getByTestId('results-background')（BackgroundImageLayer 的 testid 传 'results-background'）存在、有图元素、计算样式 filter 含 blur(10px) 与 brightness(0.5)、背景节点在 data-parallax="background" 容器内；详情页同断言。当前这些断言必红。(2) 视觉三轮（CLAUDE.md 硬性）：tools/local/shot.mjs 截结算页，用能读图的模型看 PNG，≥3 轮；改动涉及 .svelte 跑 impeccable detect --json。(3) 视差：沿用 parallax.test.mts 现有系数断言，不新增；e2e 里移动指针断言背景 transform 变化（可仿 50h 的视差 spec）。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-select3：结算页与成绩详情页加谱面背景（模糊 10、亮度 0.5、250 ms、视差）；先红 tests/99-results-background.spec.ts。官方展开成绩面板时压到 Gray(0.4)（ResultsScreen.cs:465）依赖本仓没有的「展开」，不做；进场起点与官方不同开成 154。
