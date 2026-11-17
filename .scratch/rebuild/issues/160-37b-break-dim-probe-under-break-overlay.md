@@ -1,6 +1,6 @@
 # 160：37b 间奏减弱用例（:690 / :706）在集成分支上 6/6 红
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试，疑似 100 引入） · **区域**：背景视频 / 间奏压暗
 **来源**：c-repro2（95/110/114/101，2026-11-17）的范围外发现，见 `close-2026-11-14/c-repro2.md`。
@@ -17,3 +17,7 @@
 - [ ] 成对读数与判读写进报告。
 - [ ] 改后远端 37b 全份 ×3 全绿；拔线（`isBreakNow` 恒 false）仍红。
 - [ ] `npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-17 leader 关票：并入集成分支 `664e682b`。c-flake2：成对确认是 100 引入（06112560^1 6/6 过，06112560 6/6 红）。间奏里画布中点被 BreakOverlay 的中央阴影盖住，截图读到 192，GL 读回 120，产品压暗值正确。tests/helpers/pauseMenu.ts 新增 hideBreakOverlayForPixels，37b 的 begin() 调用；远端 37b ×3 93/93；拔线 computeIsBreakNow 恒 false 2/2 红（票面写的 isBreakNow 那个 $derived 不管压暗，拔它仍绿）。本机 37b:725 稳定红（与本票无关）开成 171。
