@@ -43,8 +43,9 @@
 //     点击之后要经「层的 rAF → 写直径 → 探针 rAF」才读得到首个变化，帧延迟 2–4 帧随回调先后与帧率变（本机 31 ms 帧 2–3 帧；远端 16.7 ms 帧第 4 帧 = 66.6 ms 才起步，
 //     上界 3g + 1 = 51 ms 在那里基线 19/20 红）；另外远端点击之后常有一次 100–200 ms 的主线程停顿，第 2 帧就落在 133–233 ms 处，logo 与按钮落在同一帧里首次被读到，
 //     帧序号与首帧时刻都分不出「推迟与否」（第一版相对量判据 `logo.elapsed < 150 - g`、`logo.n < play.n` 在远端 10/10 红）。
-//     logo「没被 150 ms 推迟」的判据改成进度：到「开始游玩」按钮第一次变宽的那一帧，logo 已收缩过总收缩量的 10% 以上（没被推迟的补间在停顿之前就起步，停顿时长 / 200 ms 的平方就是它的进度；
-//     被推迟 150 ms 的 logo 此刻进度是 0）。logo 被错误地也推迟 150 ms 时这条红。
+//     第二版判据（到按钮首次变宽那一帧 logo 已走 10%）在变异（logo 也推迟 150 ms）下 3 次只红 1 次：停顿把按钮首次变宽的那一帧推得很晚，被推迟的 logo 到那时也走了 10% 以上。
+//     所以 logo「没被 150 ms 推迟」改成反推补间的起点：Easing.In 的进度 p = (已走时间 / 200)²，占位宽与缩放成正比，由采样的宽度反推「已走多久」，
+//     起点 = 采样时刻 − 200 × √p；没被推迟的起点在点击后头几帧里，被推迟 150 ms 的 ≥ 150，界取 150 − g/2。不受停顿影响（停顿只让采样变稀，不改起点）。
 //   - 仪器自检：`3g < 150` ms（帧间隔小于 50 ms）才在 150 ms 的窗口里采得到至少 3 帧；否则直接报「仪器分辨不了」，
 //     不给假绿。本机 `--gpu` 下 rAF 约 31 ms（RDP 会话 32 Hz，见 CLAUDE.md），16.7 ms 只是 SwiftShader 下的值。
 //     收起方向的自检与上界（`3g + 1 < 150 - g`）不动。
@@ -273,21 +274,24 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
   )
 
   // logo 不延迟（官方 `ButtonSystem.cs:435` 的 `updateLogoState` 在 `BeginDelayedSequence` 之前，`:441` 只有 lastState == Initial 的按钮区才延迟 150 ms，`:493` 的 `logo.ScaleTo(0.5, 200, In)`）。
-  // 94：判据是进度，不是帧序号或首帧时刻（见文件头）：到「开始游玩」按钮第一次变宽的那一帧，logo 必须已经收缩了相当一截。
-  // 远端点击之后有一次 100–200 ms 的主线程停顿（第 2 帧就在 133–233 ms 处），logo 与按钮会落在同一帧里首次被读到，序号与首帧时刻都分不出来；
-  // 但没被推迟的 logo 补间在停顿之前的那一帧就起步了，到这一帧已经走了（停顿的时长 / 200 ms）² 的进度（Easing.In），被推迟 150 ms 的 logo 此刻进度还是 0。
+  // 94：判据是补间的「起点」，不是帧序号或首帧时刻（见文件头）。远端点击之后有一次 100–200 ms 的主线程停顿（第 2 帧就在 133–233 ms 处），logo 与按钮落在同一帧里首次被读到，
+  // 序号与首帧时刻都分不出来；但 logo 的补间是 Easing.In（p = (已走时间 / 200)²）从缩放 1 到 0.5，占位宽与缩放成正比，所以每个中间采样都能反推「它已经走了多久」：
+  // 起点 = 采样时刻 − 200 × √p，p = (基线宽 − 当前宽) / (0.5 × 基线宽)。没被推迟的 logo 起点在点击后的头几帧里（≤ 3 帧）；被推迟 150 ms 的 logo 起点 ≥ 150。
+  // 取第一个进度在 5%–98% 的采样（进度太小反推放大噪声）；第一个变化的采样已经 ≥ 98%（停顿吞掉了整段补间）时只能给上界：起点 ≤ 采样时刻 − 200。
   const afterSamples = probe.samples.filter((s) => s.t > probe.dispatchT)
-  const logoAtPlay = afterSamples[play!.n - 1]!.logo.w
-  const logoMin = Math.min(...afterSamples.map((s) => s.logo.w))
-  const totalDrop = base.logo.w - logoMin
-  const dropAtPlay = base.logo.w - logoAtPlay
-  note('expand-logo-progress', { logoN: logo!.n, logoElapsed: logo!.elapsed, playN: play!.n, playElapsed: play!.elapsed, baseW: base.logo.w, logoAtPlay, logoMin })
-  expect(totalDrop, `logo 展开之后应当收缩（基线宽 ${base.logo.w.toFixed(1)}，最小 ${logoMin.toFixed(1)}）`).toBeGreaterThan(0.2 * base.logo.w)
+  const logoProgress = (w: number): number => (base.logo.w - w) / (0.5 * base.logo.w)
+  const progressed = afterSamples.find((s) => logoProgress(s.logo.w) >= 0.05)
+  expect(progressed, 'logo 展开之后应当收缩').toBeDefined()
+  const pAt = logoProgress(progressed!.logo.w)
+  const progressedElapsed = progressed!.t - probe.dispatchT
+  const logoStartMs = pAt < 0.98 ? progressedElapsed - 200 * Math.sqrt(pAt) : progressedElapsed - 200
+  // 读到的宽度可能是上一帧层写下的（探针的 rAF 先于层的 rAF 时晚一帧），再留半帧：界取 150 − g/2。
+  const logoStartBound = OFFICIAL_INITIAL_DELAY_MS - g / 2
+  note('expand-logo-start', { logoStartMs, bound: logoStartBound, progress: pAt, sampleElapsed: progressedElapsed, logoN: logo!.n, playN: play!.n, playElapsed: play!.elapsed })
   expect(
-    dropAtPlay,
-    `到「开始游玩」第一次变宽的那一帧（第 ${play!.n} 帧，${play!.elapsed.toFixed(1)} ms）logo 已收缩 ${dropAtPlay.toFixed(1)} / ${totalDrop.toFixed(1)}（不应受 150 ms 影响：至少已走 10%）`,
-  ).toBeGreaterThanOrEqual(0.1 * totalDrop)
-  expect(logo!.n, `logo 第 ${logo!.n} 帧起步，不应晚于「开始游玩」第 ${play!.n} 帧`).toBeLessThanOrEqual(play!.n)
+    logoStartMs,
+    `logo 补间的起点约在点击后 ${logoStartMs.toFixed(1)} ms（第一个进度 ${(pAt * 100).toFixed(0)}% 的采样在 ${progressedElapsed.toFixed(1)} ms）：不应受 150 ms 影响，应早于 ${logoStartBound.toFixed(1)} ms`,
+  ).toBeLessThan(logoStartBound)
 
   // 05d 第 7 条：按钮区整块淡入（官方 `ButtonArea.cs:75-86` 的 `InternalChild.FadeTo(1, 300)`，线性），延迟同 150 ms。
   expect(base.area, '基线：按钮区整块应当是全透明（官方 InternalChild.Alpha = 0，ButtonArea.cs:37）').toBe(0)
@@ -315,8 +319,12 @@ test('从 Initial 点击 logo：按钮区与各按钮的展开推迟 150 ms，lo
   // 线性（官方默认 Easing.None）：每个中间采样反推出的「起点」 = elapsed - opacity * 300 应当是同一个常数；
   // 换成 `ease` 之类的曲线，反推起点会随进度大幅漂移（见 `LINEAR_SPREAD_MS` 的注释；读数在 `05d-expand-area` annotation 的 partial 里）。
   const starts = partialAreaSamples(probe, 'in').map((p) => p.impliedStart)
-  expect(starts.length, '淡入过程里应当采到几个中间值').toBeGreaterThanOrEqual(3)
-  const spread = Math.max(...starts) - Math.min(...starts)
+  // 94：淡入窗口里的最大帧间隔决定采得到几个中间值（300 ms 的窗口 / 最大帧间隔 − 1，至多 3 个）；远端点击后的长帧会让它只剩 1–2 个，此时线性判据（≥ 2 个才有「漂移」）退化，
+  // 记进 annotation `expand-area-linear`，不把仪器采不到当成产品的错。
+  const fadeGaps = afterT.slice(area!.n - 1, areaFull!.n).map((t, i, all) => (i === 0 ? gapAt(area!.n) : t - all[i - 1]!))
+  const needPartial = Math.max(1, Math.min(3, Math.floor(FADE_DURATION_MS / Math.max(...fadeGaps)) - 1))
+  expect(starts.length, `淡入过程里应当采到几个中间值（窗口里最大帧间隔 ${Math.max(...fadeGaps).toFixed(1)} ms，至少 ${needPartial} 个）`).toBeGreaterThanOrEqual(needPartial)
+  const spread = starts.length >= 2 ? Math.max(...starts) - Math.min(...starts) : 0
   note('expand-area-linear', { spread, min: Math.min(...starts), max: Math.max(...starts) })
   expect(spread, `按钮区淡入反推起点的漂移 ${spread.toFixed(1)} ms，线性应当接近 0`).toBeLessThanOrEqual(LINEAR_SPREAD_MS)
 
