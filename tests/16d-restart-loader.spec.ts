@@ -18,6 +18,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { clickEmptySpotOnce, saveFailureWatchAndGoToResults } from './helpers/saveFailed21b'
 import { readSkipCount, readSkipOverlay } from './helpers/skipIntroFixtures'
+import { installRestartSoundProbe, noteUntaggedShortStarts, restartSoundCount } from './helpers/restartSoundProbe'
 import {
   DEFAULT_FIXTURE,
   advanceLoaderClock,
@@ -47,8 +48,6 @@ test.setTimeout(150_000)
 // ---------------------------------------------------------------------------------------------
 
 interface ProbeWindow {
-  /** 时长约 180 ms 的短缓冲起播时刻：重开音效的合成兜底（`restartSoundFallbackSpec`，180 ms）。本局夹具里没有别的 180 ms 音。 */
-  __ow16dShort?: number[]
   /** 直接接到 `AudioContext.destination` 的增益节点：[0] 是总音量节点，[1] 是按住确认的压低节点（首次压低才建）。 */
   __ow16dFeeders?: GainNode[]
   __ow16dHold?: Array<{ t: number; alpha: number; requested: number; gain: number }>
@@ -62,14 +61,7 @@ interface ProbeWindow {
 /** `page.addInitScript(installProbes16d)`。会被序列化进浏览器，**不能引用外部标识符**。 */
 function installProbes16d(): void {
   const w = window as unknown as ProbeWindow
-  w.__ow16dShort = []
   w.__ow16dFeeders = []
-  const originalStart = AudioBufferSourceNode.prototype.start
-  AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: Parameters<AudioBufferSourceNode['start']>): void {
-    const duration = this.buffer?.duration ?? 0
-    if (duration > 0.17 && duration < 0.19) w.__ow16dShort!.push(performance.now())
-    originalStart.apply(this, args)
-  }
   // 记下每个增益参数最近一次被产品要求的值：`AudioParam.value` 读到的是音频线程已经应用的值，比主线程的要求落后一个设备缓冲（慢机器、Linux 上十几毫秒），
   // 逐帧拿它去比黑层不透明度，比的是音频后端的延迟，不是产品。所以「要求的值」与黑层同帧比，「应用的值」只在平台期比。
   const originalSetValueAtTime = AudioParam.prototype.setValueAtTime
@@ -82,10 +74,6 @@ function installProbes16d(): void {
     if (this instanceof GainNode && args[0] instanceof AudioDestinationNode) w.__ow16dFeeders!.push(this)
     return originalConnect.apply(this, args)
   } as unknown as typeof AudioNode.prototype.connect
-}
-
-async function restartSoundCount(page: Page): Promise<number> {
-  return page.evaluate(() => (window as unknown as ProbeWindow).__ow16dShort?.length ?? -1)
 }
 
 /** 压低节点的增益（还没建过 = 1）：音频线程已经应用的值，落后产品的要求一个设备缓冲，要读「撤掉后回到 1」这类终态时用 `expect.poll` 等它。 */
@@ -224,6 +212,7 @@ async function setup(page: Page, overrides: Partial<LoaderFixture> = {}): Promis
   await installFocusStub(page)
   await page.addInitScript(installTrackProbe)
   await page.addInitScript(installProbes16d)
+  await installRestartSoundProbe(page)
   const errors = collectPageErrors(page)
   await openLibraryWith(page, loaderOsz({ ...DEFAULT_FIXTURE, ...overrides }))
   return { errors }
@@ -310,6 +299,7 @@ test.describe('16d 普通重开经过过渡屏', () => {
     expect(events.map((e) => e.type), '点重开之后：新一局起播了一路主音轨').toContain('track-start')
     expect(probe.max, '整个过程同时在响的音轨不超过 1 路').toBeLessThanOrEqual(1)
     expect(await restartSoundCount(page), '本次重开只响一次重开音效').toBe(1)
+    await noteUntaggedShortStarts(page, test.info())
 
     // 普通重开不自动跳前奏（只有快速重开才跳）：夹具的第一个物件在 20 s，等一会儿，计数仍是 0、时钟在开头。
     await page.waitForTimeout(1500)
@@ -450,6 +440,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-entry', 'live')
     await expect(page.getByTestId('toolbar')).toHaveCount(0)
     await expect.poll(() => restartSoundCount(page)).toBe(1)
+    await noteUntaggedShortStarts(page, test.info())
 
     // t = 0：全黑、卡片与内容都还没出来、返回钮藏着；新游玩屏立刻装配，不等进场缩放的 650 ms。
     expect(await loaderElapsed(page)).toBe(0)

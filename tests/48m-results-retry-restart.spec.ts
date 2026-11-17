@@ -16,6 +16,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { installRestartSoundProbe, noteUntaggedShortStarts, restartSoundCount } from './helpers/restartSoundProbe'
 import { importMap25e, mapOsz25e } from './helpers/input25e'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import {
@@ -35,26 +36,10 @@ import {
 test.setTimeout(150_000)
 
 interface ProbeWindow {
-  /** 时长约 180 ms 的短缓冲起播时刻：重开音效的合成兜底（`restartSoundFallbackSpec`，180 ms）。 */
-  __ow48mShort?: number[]
   __ow48mLoaders?: string[]
 }
 
-/** `page.addInitScript(installRestartProbe)`。会被序列化进浏览器，**不能引用外部标识符**。 */
-function installRestartProbe(): void {
-  const w = window as unknown as ProbeWindow
-  w.__ow48mShort = []
-  const originalStart = AudioBufferSourceNode.prototype.start
-  AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: Parameters<AudioBufferSourceNode['start']>): void {
-    const duration = this.buffer?.duration ?? 0
-    if (duration > 0.17 && duration < 0.19) w.__ow48mShort!.push(performance.now())
-    originalStart.apply(this, args)
-  }
-}
-
-async function restartSoundCount(page: Page): Promise<number> {
-  return page.evaluate(() => (window as unknown as ProbeWindow).__ow48mShort?.length ?? -1)
-}
+// 重开音效的起播计数在 `tests/helpers/restartSoundProbe.ts`（87：按样本身份认，不再按 180 ms 时长认，16d 共用）。
 
 /** 记下过渡屏出现过的「入口/重开」组合（`live/none`、`live/normal`、`replay/normal`…）。 */
 async function watchLoaders(page: Page): Promise<void> {
@@ -87,7 +72,7 @@ async function waitForResults(page: Page): Promise<void> {
 test.describe('48m 结算页底栏「重试」走普通重开', () => {
   test('实况局：过渡屏是 live/normal，工具栏隐藏、重开音效响一次、重试次数比上一局多 1；之后新一局照常起播', async ({ page }) => {
     const errors = collectPageErrors(page)
-    await page.addInitScript(installRestartProbe)
+    await installRestartSoundProbe(page)
     await gotoSongSelect(page)
     await importMap25e(page, circlesOsz(948001))
     await page.getByTestId('start-difficulty').first().click()
@@ -113,6 +98,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await expect(page.getByTestId('pause-retry-count'), '第一局 0，结算页重试一次后 1').toHaveText('1')
     expect(await restartSoundCount(page), '本次重开只响一次重开音效').toBe(soundsBefore + 1)
+    await noteUntaggedShortStarts(page, test.info())
     expect(errors).toEqual([])
   })
 
@@ -120,7 +106,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     const errors = collectPageErrors(page)
     await installLoaderClock(page)
     await installFocusStub(page)
-    await page.addInitScript(installRestartProbe)
+    await installRestartSoundProbe(page)
     await openLibraryWith(page, loaderOsz({ ...DEFAULT_FIXTURE, setId: 948002, objectMs: 1500, objectCount: 4, objectGapMs: 300, audioSeconds: 6 }))
     await seedReplayScore(page, [])
     await reloadAndSelectFirst(page)
@@ -146,7 +132,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
 
   test('autoplay 局：结算页「重试」同样是普通重开（live/normal），不是首次进场', async ({ page }) => {
     const errors = collectPageErrors(page)
-    await page.addInitScript(installRestartProbe)
+    await installRestartSoundProbe(page)
     await gotoSongSelect(page)
     await importMap25e(page, circlesOsz(948003))
     await openSongSelectMods(page)
