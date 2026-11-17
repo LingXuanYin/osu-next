@@ -187,7 +187,8 @@ test('47v：DT 下 autoplay 计入的整圈数也与无 mod 相同（不再因�
 })
 
 // 67：autoplay 转盘的角速度是官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477 rpm，「as per stable」），不是 500 rpm（3°/ms）。
-// 期望值全是手算的字面量：0.05 rad/ms × 8 ms = 0.4 rad 一步；3 秒转盘 = 150 rad = 150 × 180 / π = 8594.366926962348°（= 23.87 圈）。
+// 92：步长改成官方 `GetFrameDelay`（`OsuAutoGeneratorBase.cs:80`：1000/60 × mod 速率，真实时间恒 60 Hz），坐标公式改成官方的 `(cos, sin)`（`:118`），转向与起点见后面 92 的用例。
+// 期望值全是手算的字面量：0.05 rad/ms × (1000/60) ms = 0.8333… rad 一步（与速率无关：谱面步长 × r，再除以 r）；3 秒转盘 = 150 rad = 150 × 180 / π = 8594.366926962348°（= 23.87 圈）。
 
 /** 夹具转盘（OD 10、1000 → 4000 ms、中心 256,192）的所有光标帧，只留位置，按谱面时间升序。 */
 function spinnerCursorFrames(rateAt: (t: number) => number) {
@@ -200,9 +201,9 @@ function spinnerCursorFrames(rateAt: (t: number) => number) {
   return { center: { x: sp.x, y: sp.y }, pts }
 }
 
-/** 相邻两帧之间转过的角度（rad，已折回到 (−π, π]），位置是 `center + R·(sin a, cos a)`，所以 a = atan2(dx, dy)。 */
+/** 相邻两帧之间转过的角度（rad，已折回到 (−π, π]，带符号），位置是 `center + R·(cos a, sin a)`，所以 a = atan2(dy, dx)。 */
 function stepAngles(center: { x: number; y: number }, pts: Array<{ x: number; y: number }>): number[] {
-  const angle = (p: { x: number; y: number }) => Math.atan2(p.x - center.x, p.y - center.y)
+  const angle = (p: { x: number; y: number }) => Math.atan2(p.y - center.y, p.x - center.x)
   const out: number[] = []
   for (let i = 1; i < pts.length; i++) {
     let d = angle(pts[i]!) - angle(pts[i - 1]!)
@@ -213,28 +214,29 @@ function stepAngles(center: { x: number; y: number }, pts: Array<{ x: number; y:
   return out
 }
 
-test('67：autoplay 转盘每 8 ms 帧转 0.4 rad（0.05 rad/ms）；速率 r 下一步是 0.4 / r（官方 ApplyModsToTimeDelta，47v）', () => {
+test('67 / 92：autoplay 转盘每个 1/60 s 帧转 0.05 × 1000/60 = 0.8333 rad（0.05 rad/ms），与 mod 速率无关（官方 GetFrameDelay × r，再 ApplyModsToTimeDelta ÷ r，47v）', () => {
   for (const rate of [1, 0.75, 1.5]) {
     const { center, pts } = spinnerCursorFrames(() => rate)
-    const steps = stepAngles(center, pts)
-    assert.ok(steps.length > 300, '夹具有几百个 8 ms 帧')
-    // 8 ms 的整步（3000 / 8 = 375 步，刚好到 endTime）；与最后一个 move 同刻的抬键帧位置不动、步长为 0，不算。
-    const whole = steps.filter((s) => s > 0.01)
-    assert.equal(whole.length, 375)
-    const expected = 0.4 / rate
+    // 第 0 帧是切线起点，离圆心的距离不一定是 50（官方旋转切线向量那两行的既有写法），所以第一步从第 1 帧起量。
+    const steps = stepAngles(center, pts.slice(1)).map((d) => Math.abs(d))
+    // 3000 / (1000/60 × r) = 180 / r 个整步；与最后一个 move 同刻的抬键帧位置不动、步长为 0；到 endTime 的最后一步可能不满一整步。
+    const whole = steps.filter((s) => s > 0.8)
+    const expectedWhole = Math.floor(180 / rate + 1e-6) - 1 // 第 0 帧到第 1 帧那一步不量
+    assert.ok(whole.length === expectedWhole || whole.length === expectedWhole + 1, `速率 ${rate}：整步 ${whole.length}，期望 ${expectedWhole}（±1，末步不满）`)
+    const expected = 0.05 * (1000 / 60)
     // 单精度累加（官方 `angle += (float)t * radsPerMillisecond`），角度到 100 rad 量级时单精度的间距是 ~8e-6，所以一步的容差取 1e-4 rad。
     for (const s of whole) assert.ok(Math.abs(s - expected) < 1e-4, `速率 ${rate}：一步 ${s} rad，期望 ${expected}`)
-    // 整段：375 步 × 0.4 / r 的墙钟步长，折回谱面时间就是 3000 ms × 0.05 rad/ms = 150 rad（再乘回 r 才是 ruleset 计入的量）。
-    const total = whole.reduce((a, s) => a + s, 0) * rate
-    assert.ok(Math.abs(total - 150) < 1e-2, `速率 ${rate}：累计 ${total} rad，期望 150 rad（= 8594.37°）`)
+    // 整段（第 0 帧到最后一个 move 之间的第 1 帧起）：谱面时间折回就是 3000 ms × 0.05 rad/ms = 150 rad（再乘回 r 才是 ruleset 计入的量）。
+    const total = steps.reduce((a, s) => a + s, 0) * rate
+    assert.ok(total <= 150 + 1e-2 && total >= 150 - expected * rate - 1e-2, `速率 ${rate}：累计 ${total} rad，期望在 150 rad（= 8594.37°）减不到一步之内`)
   }
 })
 
 test('67：整段 3 秒转盘，ruleset 计入的累计旋转落在 150 rad = 8594.37° 之内（不是 500 rpm 的 9000°）；HT / DT 下相同（47v）', () => {
-  // ruleset 在转盘结束时刻那次 advance 里先判定、再吃同刻的最后一个 move（ReplayPlayer 先 advance 后施加这一帧的输入），所以实测比整段少最后一步（0.4 rad = 22.92°）。
+  // ruleset 在转盘结束时刻那次 advance 里先判定、再吃同刻的最后一个 move（ReplayPlayer 先 advance 后施加这一帧的输入），所以实测比整段少最后一步（0.8333 rad = 47.75°）。
   // 这里不钉这一步：上界是整段 150 rad，下界是整段减一步；500 rpm（3°/ms）计入的是 8976° 以上，两头都不沾。
   const full = 8594.366926962348
-  const oneStep = (0.4 * 180) / Math.PI
+  const oneStep = (0.05 * (1000 / 60) * 180 * 1.5) / Math.PI // 最后一步被 ruleset 乘回速率，最大 DT 的 1.5
   for (const mods of [[], ['HT'], ['DT']] as const) {
     const run = playSpinnerAutoplay(mods)
     const deg = run.spinner.totalRotationDeg
@@ -251,4 +253,166 @@ test('osu! autoplay：带动作的帧不改判定——交替换手的一串圆�
   const state = ruleset.getScoreState()
   assert.equal(state.judgedCount, state.totalCount)
   assert.equal(state.rank, ScoreRank.X)
+})
+
+// 92：autoplay 转盘的起点、转向、坐标公式、步长照官方 `OsuAutoGenerator`（pinned-b11b274d）：
+//   - `calcSpinnerStartPosAndDirection`（`:187-228`）：从前一帧的光标位置 prev 到圆心的偏移定起点与转向——
+//       圈外（距圆心 > 50）：起点是 prev 沿「旋转后的切线方向」走 √(d² − 50²)，转向 −1；
+//       圈内：圆上离 prev 最近的点，转向 +1；恰在圆心：圆心上方 50，转向 +1。
+//     旋转那两行（`:211-212`）第二行用的是已被改写的 X——官方既有写法，起点因此并不精确落在圆上，期望值下面按同一两行手写（双精度），不是标准旋转；
+//   - 起始角 = atan2(起点 − 圆心)；每步 angle += Δt/rate × 转向 × 0.05；位置 = 圆心 + 50·(cos, sin)（`OsuAutoGeneratorBase.cs:118`）；
+//   - 步长 `GetFrameDelay` = 1000/60 × rate，帧时刻取整（`(int)nextFrame`），最后一帧落在 endTime（`:362-377`）；
+//   - 前一帧位置：前一个物件的末位置（圆：自身；滑条：尾；转盘：末帧），第一个物件是官方起始帧 (256, 500)（`:84`）；
+//   - `SpinsRequired == 0` 的转盘直接返回、不出帧（`:151-153`）。
+// 夹具：OD 5、转盘 3000 → 4500 ms（SpinsRequired = trunc(150/60 × 1.5) = 3），中心 (256, 192)。
+
+const SPIN_CENTRE = { x: 256, y: 192 }
+const SPIN_START = 3000
+const SPIN_END = 4500
+
+type SpinPt = { kind: string; x: number; y: number; timeMs: number }
+
+/** 官方 `calcSpinnerStartPosAndDirection` 的双精度手写（含 :211-212 的既有写法），只给期望值用。 */
+function officialSpinnerStart(prev: { x: number; y: number }): { x: number; y: number; direction: 1 | -1 } {
+  let ox = SPIN_CENTRE.x - prev.x
+  let oy = SPIN_CENTRE.y - prev.y
+  const d = Math.hypot(ox, oy)
+  if (d > 50) {
+    const toTangent = Math.sqrt(d * d - 2500)
+    const a = Math.asin(50 / d)
+    ox = ox * Math.cos(a) - oy * Math.sin(a)
+    oy = ox * Math.sin(a) + oy * Math.cos(a) // 同官方：ox 已是新值
+    const n = Math.hypot(ox, oy)
+    return { x: prev.x + (ox / n) * toTangent, y: prev.y + (oy / n) * toTangent, direction: -1 }
+  }
+  if (d > 0) return { x: SPIN_CENTRE.x - ox * (50 / d), y: SPIN_CENTRE.y - oy * (50 / d), direction: 1 }
+  return { x: SPIN_CENTRE.x, y: SPIN_CENTRE.y - 50, direction: 1 }
+}
+
+function spinnerRuleset(preceding: string, rest = ''): OsuRuleset {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap([preceding, `256,192,${SPIN_START},12,0,${SPIN_END},0:0:0:0:`, rest].filter((l) => l !== '').join('\n')))
+  return ruleset
+}
+
+/** 转盘的光标帧（含按下 / 抬键帧）：时刻落在 [start, end] 内。 */
+function spinnerPts(ruleset: OsuRuleset, rateAt: (t: number) => number = () => 1, which = 0): SpinPt[] {
+  const sp = ruleset.spinnerStates[which]!
+  return generateOsuAutoplayFrames(ruleset, rateAt)
+    .map((f) => f.action as SpinPt)
+    .filter((a) => a.timeMs >= sp.startTime && a.timeMs <= sp.endTime)
+}
+
+function checkSpinnerTrack(ruleset: OsuRuleset, prev: { x: number; y: number }, label: string): void {
+  const pts = spinnerPts(ruleset)
+  const want = officialSpinnerStart(prev)
+  // 第一帧：按下，位置 = 官方起点（单精度，容 1e-3）。
+  assert.equal(pts[0]!.kind, 'down', `${label}：第一帧是按下`)
+  assert.equal(pts[0]!.timeMs, SPIN_START)
+  assert.ok(Math.abs(pts[0]!.x - want.x) < 1e-3 && Math.abs(pts[0]!.y - want.y) < 1e-3, `${label}：起点 (${pts[0]!.x}, ${pts[0]!.y})，期望 (${want.x}, ${want.y})`)
+  // 帧时刻：3000 + 1000/60 · k 取整；最后一个 move 落在 endTime。
+  const moves = pts.filter((p) => p.kind === 'move')
+  assert.equal(moves[0]!.timeMs, Math.trunc(SPIN_START + 1000 / 60), `${label}：第一个 move 的时刻`)
+  assert.equal(moves[1]!.timeMs, Math.trunc(SPIN_START + (2 * 1000) / 60))
+  assert.equal(moves[moves.length - 1]!.timeMs, SPIN_END)
+  // 位置满足 centre + 50·(cos a, sin a)，a = 起始角 + 转向 × 0.05 × (1000/60) × k；点到圆心的距离恒为 50。
+  const a0 = Math.atan2(want.y - SPIN_CENTRE.y, want.x - SPIN_CENTRE.x)
+  for (let k = 1; k <= 20; k++) {
+    const m = moves[k - 1]!
+    const a = a0 + want.direction * 0.05 * (1000 / 60) * k
+    const ex = SPIN_CENTRE.x + 50 * Math.cos(a)
+    const ey = SPIN_CENTRE.y + 50 * Math.sin(a)
+    assert.ok(Math.abs(m.x - ex) < 0.02 && Math.abs(m.y - ey) < 0.02, `${label}：第 ${k} 步 (${m.x}, ${m.y})，期望 (${ex}, ${ey})`)
+  }
+  for (const m of moves) assert.ok(Math.abs(Math.hypot(m.x - SPIN_CENTRE.x, m.y - SPIN_CENTRE.y) - 50) < 1e-3, `${label}：move 在半径 50 的圆上`)
+  // 转向：相邻 move 的角度增量符号 = 转向。
+  const ang = (p: { x: number; y: number }) => Math.atan2(p.y - SPIN_CENTRE.y, p.x - SPIN_CENTRE.x)
+  for (let i = 1; i < 10; i++) {
+    let d = ang(moves[i]!) - ang(moves[i - 1]!)
+    if (d > Math.PI) d -= 2 * Math.PI
+    if (d <= -Math.PI) d += 2 * Math.PI
+    assert.equal(Math.sign(d), want.direction, `${label}：第 ${i} 步转向`)
+  }
+}
+
+test('92：前一个圆在圈外——起点是切线点（官方 :211-212 写法）、转向 −1、位置 (cos, sin)、距圆心恒为 50', () => {
+  const rs = spinnerRuleset('100,100,1000,1,0,0:0:0:0:')
+  checkSpinnerTrack(rs, { x: 100, y: 100 }, '圈外')
+  const first = spinnerPts(rs)[0]!
+  assert.ok(first.x > 200 && first.x < 250, `起点在圆左侧附近，不是旧版固定的 (256, 242)：${first.x}`)
+})
+
+test('92：前一个圆在圈内——起点是圆上离它最近的点、转向 +1', () => {
+  const rs = spinnerRuleset('280,192,1000,1,0,0:0:0:0:')
+  checkSpinnerTrack(rs, { x: 280, y: 192 }, '圈内')
+  const first = spinnerPts(rs)[0]!
+  assert.ok(Math.abs(first.x - 306) < 1e-3 && Math.abs(first.y - 192) < 1e-3, '起点 = 圆心 + (50, 0)')
+})
+
+test('92：前一个圆恰在圆心——起点是圆心上方 50、转向 +1', () => {
+  const rs = spinnerRuleset('256,192,1000,1,0,0:0:0:0:')
+  checkSpinnerTrack(rs, { x: 256, y: 192 }, '圆心')
+  const first = spinnerPts(rs)[0]!
+  assert.ok(Math.abs(first.x - 256) < 1e-3 && Math.abs(first.y - 142) < 1e-3, '起点 = (256, 142)')
+})
+
+test('92：转盘是第一个物件——前一帧取官方起始帧 (256, 500)：起点在圆外的切线点、转向 −1', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(`256,192,${SPIN_START},12,0,${SPIN_END},0:0:0:0:`))
+  checkSpinnerTrack(ruleset, { x: 256, y: 500 }, '第一个物件')
+})
+
+test('92：前一个是滑条——前一帧取滑条尾位置；前一个是转盘——取那个转盘的末帧位置', () => {
+  // 滑条 (100,100) → (300,100)，尾在 (300, 100)，距圆心 √(44² + 92²) ≈ 102 > 50：圈外。
+  const sliderRs = spinnerRuleset('100,100,1000,2,0,L|300:100,1,200')
+  const tail = sliderRs.sliderStates[0]!
+  checkSpinnerTrack(sliderRs, { x: tail.head.x + 200, y: tail.head.y }, '滑条之后')
+
+  // 两个转盘：第二个的前一帧是第一个转盘的末帧（半径 50 的圆上）。
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['256,192,3000,12,0,4500,0:0:0:0:', '256,192,5000,12,0,6500,0:0:0:0:'].join('\n')))
+  const all = generateOsuAutoplayFrames(ruleset).map((f) => f.action as SpinPt)
+  const firstEnd = all.filter((p) => p.timeMs <= 4500).pop()!
+  const secondStart = all.find((p) => p.timeMs === 5000 && p.kind === 'down')!
+  assert.ok(Math.abs(Math.hypot(firstEnd.x - SPIN_CENTRE.x, firstEnd.y - SPIN_CENTRE.y) - 50) < 1e-3, '第一个转盘的末帧在圆上')
+  const want = officialSpinnerStart(firstEnd)
+  assert.ok(Math.abs(secondStart.x - want.x) < 0.02 && Math.abs(secondStart.y - want.y) < 0.02, `第二个转盘的起点 (${secondStart.x}, ${secondStart.y})，期望 (${want.x}, ${want.y})`)
+})
+
+test('92：mod 速率 r 下步长是 1000/60 × r（真实时间恒 60 Hz）：DT 帧间隔 25 ms，HT 帧间隔 12.5 ms，每步角度仍是 0.8333 rad', () => {
+  for (const [rate, gap] of [[1.5, 25], [0.75, 12.5]] as const) {
+    const rs = spinnerRuleset('100,100,1000,1,0,0:0:0:0:')
+    const moves = spinnerPts(rs, () => rate).filter((p) => p.kind === 'move')
+    assert.equal(moves[0]!.timeMs, Math.trunc(SPIN_START + gap))
+    assert.equal(moves[1]!.timeMs, Math.trunc(SPIN_START + 2 * gap))
+    assert.equal(moves[moves.length - 1]!.timeMs, SPIN_END)
+    const ang = (p: { x: number; y: number }) => Math.atan2(p.y - SPIN_CENTRE.y, p.x - SPIN_CENTRE.x)
+    let d = ang(moves[2]!) - ang(moves[1]!)
+    if (d <= -Math.PI) d += 2 * Math.PI
+    assert.ok(Math.abs(Math.abs(d) - 0.05 * (1000 / 60)) < 1e-4, `速率 ${rate}：一步 ${d} rad`)
+  }
+})
+
+test('92：SpinsRequired == 0 的转盘不出帧（官方 :151-153 直接返回）；它之后的转盘取再前一个物件的末位置', () => {
+  // OD 5、300 ms：SpinsRequired = trunc(2.5 × 0.3 + 0.0001) = 0。
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(osuBeatmap(['100,100,1000,1,0,0:0:0:0:', '256,192,2000,12,0,2300,0:0:0:0:', `256,192,${SPIN_START},12,0,${SPIN_END},0:0:0:0:`].join('\n')))
+  assert.equal(ruleset.spinnerStates[0]!.spinsRequired, 0, '夹具前提：短转盘 SpinsRequired 为 0')
+  const frames = generateOsuAutoplayFrames(ruleset).map((f) => f.action as SpinPt)
+  assert.equal(frames.filter((p) => p.timeMs >= 2000 && p.timeMs <= 2300).length, 0, '短转盘一帧都没有')
+  const start = frames.find((p) => p.timeMs === SPIN_START && p.kind === 'down')!
+  const want = officialSpinnerStart({ x: 100, y: 100 })
+  assert.ok(Math.abs(start.x - want.x) < 0.02 && Math.abs(start.y - want.y) < 0.02, '第三个物件的前一帧是第一个圆（100, 100），不是短转盘')
+})
+
+test('92：新起点 / 转向下，圆圈 + 转盘 + 滑条混排的判定、rank 不变（全连、rank X）；转盘 Great', () => {
+  for (const preceding of ['100,100,1000,1,0,0:0:0:0:', '280,192,1000,1,0,0:0:0:0:', '256,192,1000,1,0,0:0:0:0:']) {
+    const ruleset = spinnerRuleset(preceding, '100,100,6000,2,0,L|300:100,1,200')
+    const frames = generateOsuAutoplayFrames(ruleset)
+    new ReplayPlayer(frames, attachPlaybackPatch(ruleset).originalApplyInput).advanceTo(ruleset, ruleset.sliderStates[0]!.endTime + 100)
+    const state = ruleset.getScoreState()
+    assert.equal(state.judgedCount, state.totalCount, preceding)
+    assert.equal(state.rank, ScoreRank.X, preceding)
+    assert.equal(ruleset.spinnerStates[0]!.result, HitResult.Great, preceding)
+  }
 })
