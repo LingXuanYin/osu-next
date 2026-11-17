@@ -1108,6 +1108,11 @@
   .mm-area {
     position: absolute;
     inset: 0;
+    /* 191：始终是层叠上下文。它只在 opacity < 1 时才是；淡入走完（opacity 回到 1）的那一帧失去层叠上下文，Chromium 把这当成布局相关的样式变化
+     * （trace：`LayoutInvalidationTracking` 「Style changed」落在 `.mm-area` 与它的 8 个后代上），动画结束在帧开头先把样式弄脏，
+     * 每帧最先跑的读取段（`shell/frameReads.ts`）一读几何就当场把这次布局算掉，rAF 里的写入再弄脏它，帧末又一遍——展开头 650 ms 里固定多一遍布局。
+     * 里面的 `.mm-parallax`（`will-change: transform`）本来就是层叠上下文，所以绘制次序与像素不变。 */
+    isolation: isolate;
     opacity: 0;
     transition: opacity var(--duration-fast) linear;
   }

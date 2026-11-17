@@ -7,7 +7,7 @@
 
 import { AlphaFilter, Container, Graphics, Mesh, MeshGeometry, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
 import { SmoothPathView } from './smoothPathView.ts'
-import { SmoothShapes } from './smoothShapesView.ts'
+import { ClippedSprite, SmoothShapes, WorldCircleClip } from './smoothShapesView.ts'
 
 /** 每条管线的最小样本：合批的 Graphics / Sprite（批处理程序）、不合批的 Graphics（GraphicsPipe 自己的程序）、Mesh、带 AlphaFilter 的容器（滤镜程序与它的离屏回合）、平滑路径与抗锯齿图元（173）。 */
 const SAMPLES: ReadonlyArray<() => Container> = [
@@ -41,6 +41,13 @@ const SAMPLES: ReadonlyArray<() => Container> = [
   },
   // 173：带抗锯齿的圆 / 环 / 弧（osu 的 tick 圈、Argon 转盘的弧与中心环）。
   () => new SmoothShapes().ring(0, 0, 1, 1, { color: 0xffffff }),
+  // 185：被圆形裁剪按距离抹边的图元与贴图精灵（Argon 转盘的盘面；两个带 `#define CLIP` 的程序变体）。
+  () => {
+    const frame = new Container()
+    const clip = new WorldCircleClip(frame, 1)
+    frame.addChild(new SmoothShapes(clip).ring(0, 0, 1, 1, { color: 0xffffff }), new ClippedSprite(Texture.WHITE, clip))
+    return frame
+  },
 ]
 
 const yieldTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))

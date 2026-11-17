@@ -11,8 +11,8 @@
 
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, Graphics, Mesh, Sprite, Text } from 'pixi.js'
-import { SmoothShapes } from '../../engine/smoothShapesView.ts'
+import { Container, Mesh, Sprite, Text } from 'pixi.js'
+import { ClippedSprite, SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { FailDropSnapshot } from '../shared/failDropHook.ts'
@@ -109,7 +109,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //       身体容器 = [身体内层(body), 部件内层(tail, tailOverlay, ticks, 折返箭头 × 4 槽)]，部件容器 = [导入球, Argon 球, 跟随圈]。每个折返槽的叶子 = [胶囊, 图标, 边饰, 导入箭头]（Argon 根容器 [主体 [胶囊, 图标], 边饰] + 一张导入皮肤的精灵），
   //       Argon 球 = [填充, 方向箭头, 边框]（`ArgonSliderBall.cs`）。理由：17f 验收「层序：滑条体 < 尾 < tick < 折返 < 滑条头 < 滑条球」。missArrow 取消（每个折返各占一个箭头槽，判定后的淡出在槽里走完）。
   //   (4) 转盘容器里内置那一路画 Argon（17f）：[glow, disc, ring（导入皮肤那一路，内置时隐藏）, Argon 根容器, RPM 两段文字]；
-  //       Argon 根容器 = [盘(填充圆, 25 根刻度, 环弧, 进度弧辉光, 进度弧, 遮罩), 中心环, bonus 读数文字]。
+  //       Argon 根容器 = [盘(填充圆, 25 根刻度, 环弧, 进度弧辉光, 进度弧), 中心环, bonus 读数文字]（185 起盘没有模板遮罩：每个元素在着色器里按到圆边的距离抹边）。
   //   (5) 39f：导入皮肤的转盘改画官方的新式 / 旧式（`LegacySpinnerView`，只在皮肤带 spinner-top / spinner-background 时建），旧的三张写死比例的图 glow / disc / ring 拿掉，
   //       内置转盘的叶子就是 Argon 根容器 + RPM 两段文字（本用例没有导入皮肤）。
   // 改前（`addChildAt(body, 0)` + `addChild(ticks, tail, tailOverlay, ball, follow, arrow)` + `addChild(glow, disc, ring)`，圆是 `[approach, body, overlay, number]` 一个容器）的叶子顺序：
@@ -132,12 +132,11 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Sprite, // Argon 球：方向箭头
     Sprite, // Argon 球：边框
     Sprite, // 跟随圈
-    Sprite, // Argon 转盘：填充圆
-    ...Array.from({ length: 25 }, () => Sprite), // 25 根刻度
+    ClippedSprite, // Argon 转盘：填充圆（185：被盘的圆边按距离抹边的贴图精灵）
+    ...Array.from({ length: 25 }, () => ClippedSprite), // 25 根刻度
     SmoothShapes, // 环弧（173）
     SmoothShapes, // 进度弧辉光
     SmoothShapes, // 进度弧
-    Graphics, // 盘的遮罩
     SmoothShapes, // 中心环
     Text, // bonus 读数
     Text, // RPM 数字

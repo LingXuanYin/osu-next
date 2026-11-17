@@ -83,7 +83,17 @@
   $effect(() => {
     if (!active) return
     tick() // 再出现的第一次 `Update`：补上收起期间落下的秒
-    const timer = setInterval(tick, 100)
+    // 191：每 100 ms 的检查在定时器任务里只排一个 rAF，整秒跳变的文字与指针写入落在那一帧的 rAF 回调里。
+    // 在定时器任务里直接写，DOM 在两帧之间变脏，下一帧一开头处理悬停就得先把脏布局算掉（`HitTest` 前面一遍 `Layout`，没有脚本栈），
+    // 那一帧的 rAF 写入之后帧末再算一遍：整秒落在点 logo 展开的 650 ms 窗口里的那几次，窗口里多一遍布局。
+    let tickFrame = 0
+    const timer = setInterval(() => {
+      if (tickFrame !== 0) return
+      tickFrame = requestAnimationFrame(() => {
+        tickFrame = 0
+        tick()
+      })
+    }, 100)
     return () => {
       // 淡出期间还在更新；过了淡出时长再停（期间若又出现，旧定时器与新的共用 `lastSecond`，同一秒只落一次）。
       setTimeout(() => clearInterval(timer), HIDE_FADE_MS)

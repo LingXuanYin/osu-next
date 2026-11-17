@@ -233,7 +233,7 @@ test('光标轨迹：折线顶点是存活帧的坐标，线宽 2 osu 像素（P
   assert.deepEqual(r.path.vertices.map((v) => v.timeMs), [1000, 1100, 1200])
 })
 
-test('Graphics 的包围盒就是画单围出的范围：没有从原点拉出来的杂线（Pixi 的 arc 在空路径上会先连一条线到弧的起点），左右半环都查', async (t) => {
+test('图元的包围盒就是画单围出的范围：没有从原点拉出来的杂线（左右半环都查）；轨迹的路径网格盖得住折线，且不超出线宽的对角线', async (t) => {
   const { renderer, ruleset } = await setup(t)
   // 现在 1600、长度 800：1000–1600 共六帧都活着，左键点击（100, 100）与右键点击（300, 200）并存，所以左右两种半环都画了。
   renderer.setReplayAnalysis(FRAMES)
@@ -254,8 +254,16 @@ test('Graphics 的包围盒就是画单围出的范围：没有从原点拉出�
   near(r.clicks.boundsPx, [first.x - 12, first.y - 12, rightClick.x + 12, rightClick.y + 12], '点击标记')
   // 逐帧标记：按住时圆半径 2 osu 像素 = 3 画布像素（空闲的 1.25 osu 像素更小，不改外沿）。
   near(r.frames.boundsPx, [first.x - 3, first.y - 3, lastFrame.x + 3, lastFrame.y + 3], '逐帧标记')
-  // 路径：线宽 3，半宽 1.5。
-  near(r.path.boundsPx, [first.x - 1.5, first.y - 1.5, lastFrame.x + 1.5, lastFrame.y + 1.5], '光标轨迹')
+  // 路径（185：官方 SmoothPath 的路径网格，每段是一个比线宽多出半径的四边形，所以斜线段的外沿比 Graphics 描边的紧包围盒大一点）：线宽 3、半宽 1.5；
+  // 网格盖得住描边的紧包围盒，每边多出的不超过半宽的对角线 1.5 × √2。
+  const pb = r.path.boundsPx
+  assert.ok(pb, '光标轨迹：画过，应有包围盒')
+  const slack = 1.5 * Math.SQRT2 + 0.05
+  const want = [first.x - 1.5, first.y - 1.5, lastFrame.x + 1.5, lastFrame.y + 1.5]
+  assert.ok(pb.minX <= want[0]! + 0.05 && pb.minX >= want[0]! - slack, `光标轨迹 minX ${pb.minX}，应在 ${want[0]! - slack} ～ ${want[0]}`)
+  assert.ok(pb.minY <= want[1]! + 0.05 && pb.minY >= want[1]! - slack, `光标轨迹 minY ${pb.minY}`)
+  assert.ok(pb.maxX >= want[2]! - 0.05 && pb.maxX <= want[2]! + slack, `光标轨迹 maxX ${pb.maxX}`)
+  assert.ok(pb.maxY >= want[3]! - 0.05 && pb.maxY <= want[3]! + slack, `光标轨迹 maxY ${pb.maxY}`)
 })
 
 test('显示长度三档：200 / 800 / 2000 决定活着的帧数（同一时刻，现在 = 1700 与 2400）', async (t) => {
