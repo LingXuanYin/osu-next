@@ -140,11 +140,18 @@
   const iconScaleX = chan(1)
   const iconScaleY = chan(1)
   const iconRotation = chan(0)
-  // 宽度（官方 `background.Width`）：只在 JS 接管的那几段里用，平时宽度由 CSS 决定（见 `resizeTo()`）。
+  // 宽度（官方 `background.Width`）：只在 JS 接管的那几段里用（展开 / 收起 `animateState()`、悬停放大与复原，见 `startExpand()` / `resizeTo()`），
+  // 平时（两端的静止态）宽度由 CSS 决定。
   const widthChan = chan(INITIAL_WIDTH)
-  /** JS 接管的这一段是不是在回到初始宽（走完就把宽度交还给 CSS）。 */
+  /** JS 接管的这一段是不是在回到静止宽（展开态的初始宽、收起态的 0；走完就把宽度交还给 CSS）。 */
   let widthTargetIsRest = true
   let widthOwned = false
+  /** 内联宽度此刻的值（布局空间 `u` 里的 px）；没有内联宽度（交给 CSS）时是 null。逐帧用它把读取段读到的屏上宽推到「本帧写完之后」（见 `frame()`）。 */
+  let domWidth: number | null = null
+  // 182：展开 / 收起时挨着 logo 那一侧的负外边距（`-WEDGE_WIDTH` 个屏幕单位）随展开进度一起走：进度 0 → 1，缓动、时长、延迟与宽度那一段相同。
+  // 官方是 `Flow.Spacing = (-WEDGE_WIDTH, 0)` 常量（`ButtonArea.cs:45`），本仓两个按钮各自带外边距，所以得自己跟着宽度走。
+  const expandChan = chan(untrack(() => expanded) ? 1 : 0)
+  let marginOwned = false
 
   // 官方 `MainMenuButton` 的几个私有字段：`IsHovered`、`rightward`（`:195`）。
   let hovered = false
@@ -175,13 +182,14 @@
 
   function resizeTo(target: number, now: number, toRest: boolean): void {
     if (!buttonEl) return
-    // 先读当前（可能还在 CSS 过渡中途的）宽度，再关掉 CSS 过渡：顺序反了会读到已经被冻结的值。
+    // 当前宽度读 DOM（屏上宽，含舞台缩放）：JS 接管的几段里，模型值（`sample(widthChan, now)`）与 DOM 在时钟被测试冻结 / 回拨时会分叉（05e 退场读数红过一次）。
     const current = buttonEl.getBoundingClientRect().width
     widthTargetIsRest = toRest
     widthOwned = true
-    // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 过渡）：否则宽度会跳到 CSS 的目标值（展开 160、收起 0）。
-    // 悬停门槛是 128，所以悬停可以在展开过渡中途开始，当前宽度远小于 160 也是常见的。
+    // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 的 opacity 过渡）：否则宽度会跳到 CSS 的终态值（展开 160、收起 0）。
+    // 悬停门槛是 128，所以悬停可以在展开中途开始，当前宽度远小于 160 也是常见的。
     buttonEl.style.width = `${current}px`
+    domWidth = current
     buttonEl.classList.add('is-resizing')
     widthChan.base = current
     widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: Easing.OutElastic }]
@@ -189,10 +197,67 @@
 
   function releaseWidth(): void {
     widthOwned = false
+    domWidth = null
     if (!buttonEl) return
     buttonEl.style.removeProperty('width')
     buttonEl.classList.remove('is-resizing')
   }
+
+  /** 挨着 logo 那一侧的外边距属性（设置贴 logo 左缘、右侧外边距为负；开始游玩相反）。 */
+  const MARGIN_PROP = untrack(() => (role === 'settings' ? 'margin-right' : 'margin-left'))
+  function writeMargin(progress: number): void {
+    buttonEl?.style.setProperty(MARGIN_PROP, `${-WEDGE_WIDTH * menuUnit() * progress}px`)
+  }
+  function releaseMargin(): void {
+    marginOwned = false
+    buttonEl?.style.removeProperty(MARGIN_PROP)
+  }
+
+  /**
+   * 182：展开 / 收起（官方 `animateState()`，`MainMenuButton.cs:328-360`：`background.ResizeTo(initialSize | 0, 500, OutExpo)`）。
+   * 原先是 `.mm-button` 上 `width` / `margin` 的 CSS 过渡：它们在渲染更新里先于 rAF 回调走一步、把布局弄脏，
+   * 读取段（`frameReads`）的第一次读就得把布局提前算一遍，rAF 里的写入再弄脏它，帧末又一遍——点 logo 展开的头 650 ms 每帧两遍布局。
+   * 现在跟悬停放大一样由本组件的 rAF 在读取段之后逐帧写，一帧只剩帧末那一遍。
+   * 时长与展开方向的延迟（`--mm-expand-delay`，只给离开 Initial，见 `MainMenu.svelte`）从计算样式读，缓动用官方 `Easing.OutExpo`；
+   * 从当前值起步、满时长（官方 `ResizeTo` 是从当前值新起一段变换），打断时不再有 CSS 过渡的「反向缩短」。
+   * 先把当前宽与外边距钉在内联样式上：类刚翻，CSS 的终态值（160 / 0）已经生效，不钉就会在这一帧跳过去。
+   */
+  /** 展开的时长与延迟（计算样式里的 `--duration-menu-expand`、`--mm-expand-delay`）。挂载时读一次缓存：点击那一刻读计算样式会强制一遍样式重算（点击帧多一遍布局）。 */
+  let expandTokens: { duration: number; delay: number } | null = null
+  function readExpandTokens(el: HTMLElement): { duration: number; delay: number } {
+    const cs = getComputedStyle(el)
+    return { duration: cssMs(cs.getPropertyValue('--duration-menu-expand')), delay: cssMs(cs.getPropertyValue('--mm-expand-delay')) }
+  }
+
+  function startExpand(now: number): void {
+    if (!buttonEl) return
+    const tokens = expandTokens ?? readExpandTokens(buttonEl)
+    const duration = tokens.duration
+    const delay = expanded ? tokens.delay : 0
+    // 起点：JS 正接管着就取它此刻的值，否则就是上一个静止态（本次翻转之前的 `!expanded`）。
+    const fromWidth = widthOwned ? sample(widthChan, now) : expanded ? 0 : initialPx()
+    const fromProgress = marginOwned ? sample(expandChan, now) : expanded ? 0 : 1
+    const toProgress = expanded ? 1 : 0
+    const t0 = now + delay
+    widthTargetIsRest = true
+    widthOwned = true
+    widthChan.base = fromWidth
+    widthChan.segs = [{ t0, t1: t0 + duration, from: fromWidth, to: expanded ? initialPx() : 0, ease: Easing.OutExpo }]
+    marginOwned = true
+    expandChan.base = fromProgress
+    expandChan.segs = [{ t0, t1: t0 + duration, from: fromProgress, to: toProgress, ease: Easing.OutExpo }]
+    buttonEl.style.width = `${fromWidth}px`
+    domWidth = fromWidth
+    writeMargin(fromProgress)
+  }
+
+  let lastExpanded = untrack(() => expanded)
+  $effect(() => {
+    const e = expanded
+    if (e === lastExpanded) return
+    lastExpanded = e
+    startExpand(performance.now())
+  })
 
   // ---------------------------------------------------------------------------------------------
   // 悬停、离开、新拍（官方 `OnHover`、`OnHoverLost`、`OnNewBeat`）。
@@ -255,15 +320,18 @@
     else if (!open && hovered) endHover(now)
   }
 
+  /** 上一帧读取段里读到的屏上宽。指针进出的处理函数用它判门槛、不再当场读几何（那会强制一遍布局；每帧的 `frame()` 本来就逐帧再判，最多晚一帧）。 */
+  let lastWidth = 0
+
   function handleEnter(): void {
     pointerInside = true
-    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+    syncHover(performance.now(), lastWidth)
   }
 
   /** 指针离开：记下不在里面，再判一次。已悬停才有悬停结束（`:234-243`）；没开始过的悬停不发 `OnHoverLost`（框架只对收到过 `HoverEvent` 的按钮发）。 */
   function handleLeave(): void {
     pointerInside = false
-    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+    syncHover(performance.now(), lastWidth)
   }
 
   /**
@@ -321,20 +389,35 @@
       return
     }
 
+    // JS 接管宽度的那几段（展开 / 收起、悬停放大与复原）：逐帧写内联宽；走完且回到静止宽就交还给 CSS。
+    const domBefore = domWidth
+    let written: number | null = null
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
-      if (!expanded || (finished && widthTargetIsRest)) releaseWidth()
-      else buttonEl.style.width = `${sample(widthChan, now)}px`
+      written = sample(widthChan, now)
+      if (finished && widthTargetIsRest) releaseWidth()
+      else {
+        buttonEl.style.width = `${written}px`
+        domWidth = written
+      }
+    }
+    if (marginOwned) {
+      const last = expandChan.segs[expandChan.segs.length - 1]
+      if (last === undefined || now >= last.t1) releaseMargin()
+      else writeMargin(sample(expandChan, now))
     }
 
     // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
     // 46b：布局宽在每帧最先跑的读取段里读（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算。
-    // CSS 过渡（展开、收起）在走时读到的仍是这一帧的宽；JS 接管宽度（上面那句写入）的那几段读到的是上一帧写的宽，
-    // 标签透明度、按下层、悬停门槛最多晚一帧跟上。那几段的宽通常 ≥ 128（悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132），
-    // 三者的判定结果不变；只有在放大的过冲峰上离开、复原从约 268 起跳时，过冲会短暂低于 128，那一两帧的标签透明度晚一帧。
-    const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    // 182：展开 / 收起也由 JS 接管之后，读取段读到的是上一帧写完、帧末布局出来的宽。原先 CSS 过渡走的那几段，读取段读到的是本帧的宽（过渡在 rAF 之前就走了一步）；
+    // 现在把读到的屏上宽按「本帧写的内联宽 / 读取时的内联宽」推一步，得到本帧写完之后的屏上宽，标签透明度、按下层、悬停门槛与原先同帧。
+    // 不直接用写的值：它是布局空间 `u` 里的 px，屏上宽还含舞台缩放（Initial 态与工具栏滑动中舞台比 `u` 大约 5%），与 `initialPx()` 的比对一直是屏上宽的口径，
+    // `05f` U7 的公式也按屏上宽逐帧对。读取时内联宽为 0（展开延迟期）或没有内联宽（交给 CSS）时不推，用读到的宽。
+    const measured = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    const width = written !== null && domBefore !== null && domBefore > 1 ? measured * (written / domBefore) : measured
+    lastWidth = width
     const rest = initialPx()
     if (labelEl) labelEl.style.opacity = String(clamp01((width / rest - 0.5) / 0.3))
     // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
@@ -358,6 +441,7 @@
 
   $effect(() => {
     let handle = 0
+    if (buttonEl) expandTokens = readExpandTokens(buttonEl)
     const width = perFrameReading(frameReads, () => buttonEl?.getBoundingClientRect().width ?? 0)
     layoutWidth = width
     const tick = (): void => {
@@ -453,10 +537,8 @@
     outline: none;
     /* 收起：整体透明度为 0。官方 `animateState()` 的收起分支是 `this.FadeOut(500)`（`MainMenuButton.cs:337`），默认缓动即线性。 */
     opacity: 0;
-    transition:
-      width var(--duration-menu-expand) var(--ease-out-expo),
-      margin var(--duration-menu-expand) var(--ease-out-expo),
-      opacity var(--duration-menu-expand) linear;
+    /* 182：CSS 只过渡 opacity。宽度与负外边距的展开 / 收起由脚本在 rAF 里逐帧写（`startExpand()`）：它们的 CSS 过渡在 rAF 之前弄脏布局，每帧多一遍布局。 */
+    transition: opacity var(--duration-menu-expand) linear;
   }
   /* 05f：按钮行以 logo 占位为原点排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`，`ButtonSystem.cs:134/137`）。
    * 设置贴占位的左缘外侧、只向左长；开始游玩贴右缘外侧、只向右长。`.mm-row` 是网格，列宽见 `MainMenu.svelte`。 */
@@ -474,18 +556,16 @@
    * （模板里 `expanded` 一变就生效，`MainMenu.svelte` 的 `handleActivateLogo()` 同一刻把焦点送到「开始游玩」）。
    * 官方 `HandlePositionalInput`（`:297`）要求 `background.Width / initialSize.X >= 0.8`，宽度没动之前本来就点不到；
    * 这里宽度在延迟期里保持 0，同样点不到。
-   * 延迟只给展开方向，用两条规则各写各的过渡：基础规则 `.mm-button` 的 `transition` 是收起方向（回 Initial，
-   * 官方 `lastState == TopLevel` 时延迟 0），不带延迟；下面 `.is-expanded` 规则重写整条 `transition`、末尾加延迟，是展开方向。
+   * 延迟只给展开方向。宽度与负外边距（182 起由脚本逐帧写，`startExpand()`）按 `expanded` 的方向取延迟：展开读 `--mm-expand-delay`，收起（回 Initial，
+   * 官方 `lastState == TopLevel` 时延迟 0）不带。opacity 仍是 CSS 过渡，两条规则各写各的：基础规则 `.mm-button` 的 `transition` 是收起方向，不带延迟；
+   * 下面 `.is-expanded` 规则重写整条 `transition`、末尾加延迟，是展开方向。
    * CSS 过渡取「变化之后」那一侧的样式：展开时变化之后 = `.is-expanded` 规则（带延迟），收起时变化之后 = 基础规则（无延迟）。
    * 变量在 `MainMenu.svelte` 的 `.menu-stage` 上声明；兜底 0ms 让本组件脱离主菜单使用时不带延迟。
    * 收起不漏延迟的计时读数：`tests/05d-main-menu-expand-delay.spec.ts` 第二条用例（`05d-collapse` annotation）。 */
   .mm-button.is-expanded {
     width: calc(var(--u) * 160); /* INITIAL_WIDTH（脚本），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74` */
     opacity: 1; /* 展开：整体透明度淡入到 1，官方 `FadeIn(expand_duration / 6f)`（`MainMenuButton.cs:351`），见 `--duration-menu-expand-fade` */
-    transition:
-      width var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
-      margin var(--duration-menu-expand) var(--ease-out-expo) var(--mm-expand-delay, 0ms),
-      opacity var(--duration-menu-expand-fade) linear var(--mm-expand-delay, 0ms);
+    transition: opacity var(--duration-menu-expand-fade) linear var(--mm-expand-delay, 0ms);
   }
   /* 官方 `WEDGE_WIDTH=20` 的负向重叠（`Flow.Spacing=(-WEDGE_WIDTH,0)`），让相邻楔形互相咬合。 */
   .mm-button.is-expanded[data-role='settings'] {
@@ -494,7 +574,7 @@
   .mm-button.is-expanded[data-role='play'] {
     margin-left: calc(var(--u) * -20);
   }
-  /* 05f：JS 接管宽度的那几段（悬停放大与复原，见脚本里的 `resizeTo()`）时，CSS 的宽度过渡让位。 */
+  /* 05f：JS 接管宽度的悬停放大与复原（见脚本里的 `resizeTo()`）、以及退场时，CSS 的 opacity 过渡让位。 */
   /* `is-resizing` 由脚本的 `classList` 命令式加减（见 `resizeTo()` / `releaseWidth()`），模板里看不见，所以用 `:global`。 */
   .mm-button:global(.is-resizing) {
     transition: none;
