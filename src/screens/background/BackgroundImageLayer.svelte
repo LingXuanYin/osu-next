@@ -44,9 +44,11 @@
     /** 只读测试钩子的名字（`window[hookName]()` 读出当前状态）；不传就不挂。 */
     hookName?: string
     testid?: string
+    /** 跟不跟背景栈的视差（默认跟）。177：挂起的选歌页传假，游玩期间视差驱动不再每帧往它身上写变换。 */
+    parallax?: boolean
   }
 
-  let { image, blurPx = 0, brightness = 1, fallback = false, instant = false, transitionMs = 0, hookName, testid }: Props = $props()
+  let { image, blurPx = 0, brightness = 1, fallback = false, instant = false, transitionMs = 0, hookName, testid, parallax = true }: Props = $props()
 
   let layers = $state.raw<CrossfadeLayer<Shown>[]>([])
   let alphas = $state.raw<number[]>([])
@@ -176,7 +178,7 @@
 <div class="bg-image-layer" data-testid={testid} aria-hidden="true">
   <!-- 50h：背景栈的视差内容（官方背景屏幕栈包在 `ParallaxContainer` 里，`OsuScreenStack.cs:28-31`）。外层 `.bg-image-layer` 是容器，这一层每帧写变换；
        压暗、模糊与糊边放大都在它里面，跟官方「背景（含模糊缓冲）整块被视差容器缩放、平移」同序。 -->
-  <div class="bg-parallax" data-testid={testid ? `${testid}-parallax` : undefined} data-parallax="background" use:backgroundParallaxContent>
+  <div class="bg-parallax" data-testid={testid ? `${testid}-parallax` : undefined} data-parallax="background" use:backgroundParallaxContent={parallax}>
     <div
       class="bg-stage"
       style:--bg-blur="{blurPx}px"
