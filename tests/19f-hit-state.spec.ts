@@ -73,6 +73,15 @@ const fallY = (timeMs: number, t: number): number => fallYOf(timeMs, t, FIXTURE_
  *  旧注释写的「判定前两帧偏差 ≤ 0.04 px」在基线上也已不成立（实测 0.19–0.21），旧容差 0.5 在基线上只剩 0.04 px 余量。
  *  新容差 1.0 px：高于两棵树实测最大值（0.540）近一倍；冻结在接盘线（J+20 起 ≥ 22 px）与 T 错成 450（J+60 差 22 px）都仍然远超它。 */
 const CENTROID_TOL_PX = 1.0
+/** 174：中心白点的正期望容差（色阶）。白点是普通混合的纯白圆（`ArgonFruitPiece.cs:33-39`：`new Circle { Size = new Vector2(20) }`，无 Colour、无 Blending 覆盖 ⇒ 白、Normal），
+ *  整个果实容器带 α，所以中心像素 = 背景 + α·(255 − 背景)；其上三层 blob 是加法混合（`:46-70`），只会再变亮，所以这是下界。
+ *  ±8 盖住 patchMean 的 3×3 取样、8 位量化和圆心位置 ≤ 1 px 的偏差（白点半径约 8.5 css px，3×3 取样完全落在平台内）。 */
+const CENTRE_DOT_TOL = 8
+
+/** 各通道「实测 − 白点预测下界」：下界 = 背景 + α·(255 − 背景)。 */
+function centreDotMargin(centre: readonly number[], bg: readonly number[], alpha: number): number[] {
+  return centre.map((v, c) => v - (bg[c]! + alpha * (255 - bg[c]!)))
+}
 
 const maxAbsDiff = (a: readonly number[], b: readonly number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)))
 
@@ -244,6 +253,10 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
     const cen = centroid(f.img, bg.img, clip, cx, yModel, r + 8)
     calib.push({ t, centre: patchMean(f.img, clip, DPR, cx, yModel), centroidErr: cen ? cen.y - yModel : null, mass: cen?.mass ?? 0 })
     calibFrames.push({ t, img: f.img })
+    // 174：α = 1 的判定前帧，圆心应是白点（≥ 背景 + 255 − 背景 − 容差）。
+    const bgCal = patchMean(bg.img, clip, DPR, cx, yModel)
+    const centreCal = calib[calib.length - 1]!.centre
+    expect.soft(Math.min(...centreDotMargin(centreCal, bgCal, 1)), `校准 t=${t}：圆心中心白点应画出来（相对下界的余量应 ≥ ${-CENTRE_DOT_TOL}），实测 ${JSON.stringify(centreCal)} 背景 ${JSON.stringify(bgCal)}`).toBeGreaterThanOrEqual(-CENTRE_DOT_TOL)
   }
   const ref = calib[1]!.centre // α = 1 的参照像素（判定前一帧，圆心）
   const bgAtCentre = (t: number): [number, number, number] => patchMean(bg.img, clip, DPR, cx, toPage(stage, 0, fallY(HITMISS.missMs, t)).y)
@@ -268,6 +281,9 @@ test('D65 漏接：判定瞬间起 250 ms 线性淡出，圆心照常继续下�
     const alphaPred = Math.max(0, 1 - dt / MISS_FADE)
     const centre = patchMean(f.img, clip, DPR, cx, yPred)
     const bgC = bgAtCentre(t)
+    // 174：判定之后（J+0 … J+60）中心白点仍应画出来，亮度 ≥ 背景 + α·(255 − 背景) − 容差。「白点从来不画」时圆心读到的是背景，差 ≥ 170，这里一定红；
+    // 下面的比例量的是相对判定前一帧，前后都没有白点就看不出，所以补这条绝对下界。
+    expect.soft(Math.min(...centreDotMargin(centre, bgC, alphaPred)), `J+${dt}：中心白点应画出来（α = ${alphaPred.toFixed(3)}，相对下界的余量应 ≥ ${-CENTRE_DOT_TOL}），圆心实测 ${JSON.stringify(centre)} 背景 ${JSON.stringify(bgC)}`).toBeGreaterThanOrEqual(-CENTRE_DOT_TOL)
     const ratio = centre.map((v, c) => (v - bgC[c]!) / refDiff[c]!)
     const cen = centroid(f.img, bg.img, clip, cx, yPred, r + 8)
     const entry = (objs?.falling ?? []).find((e) => e.timeMs === HITMISS.missMs && e.x === HITMISS.missX)
