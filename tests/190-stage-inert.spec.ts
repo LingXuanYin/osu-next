@@ -118,35 +118,36 @@ async function probeStage(page: Page): Promise<StageProbe> {
   }, STAGE)
 }
 
+// 软断言：失败不中断，开关两段的 trace 读数照样落进注解（先红时也要有「改前」读数）。
 async function tabNeverEntersStage(page: Page, presses = 8): Promise<void> {
   for (const key of ['Tab', 'Shift+Tab']) {
     for (let i = 0; i < presses; i++) {
       await page.keyboard.press(key)
       const inside = await page.evaluate((sel) => document.querySelector(sel)!.contains(document.activeElement), STAGE)
-      expect(inside, `${key} 第 ${i + 1} 次之后焦点在舞台里`).toBe(false)
+      expect.soft(inside, `${key} 第 ${i + 1} 次之后焦点在舞台里`).toBe(false)
     }
   }
 }
 
 async function expectIsolated(page: Page, label: string): Promise<void> {
   const p = await probeStage(page)
-  expect(p.inert, `${label}：舞台根节点不设 inert`).toBe(false)
-  expect(p.ariaHidden, `${label}：读屏看不到舞台`).toBe('true')
-  expect(p.focusInStage, `${label}：焦点不在舞台里`).toBe(false)
-  expect(p.hits.filter((h) => h.inStage), `${label}：指针命中点落在舞台里（要落在挡板上）：${JSON.stringify(p.hits)}`).toEqual([])
+  expect.soft(p.inert, `${label}：舞台根节点不设 inert`).toBe(false)
+  expect.soft(p.ariaHidden, `${label}：读屏看不到舞台`).toBe('true')
+  expect.soft(p.focusInStage, `${label}：焦点不在舞台里`).toBe(false)
+  expect.soft(p.hits.filter((h) => h.inStage), `${label}：指针命中点落在舞台里（要落在挡板上）：${JSON.stringify(p.hits)}`).toEqual([])
   await tabNeverEntersStage(page)
 }
 
 async function expectReleased(page: Page, label: string): Promise<void> {
-  await expect.poll(async () => (await probeStage(page)).ariaHidden, { message: `${label}：关掉之后舞台的 aria-hidden 撤回` }).toBeNull()
-  await expect(page.getByTestId('stage-blocker'), `${label}：关掉之后挡板摘掉`).toHaveCount(0)
+  await expect.soft.poll(async () => (await probeStage(page)).ariaHidden, { message: `${label}：关掉之后舞台的 aria-hidden 撤回` }).toBeNull()
+  await expect.soft(page.getByTestId('stage-blocker'), `${label}：关掉之后挡板摘掉`).toHaveCount(0)
 }
 
 async function expectNeverInert(page: Page, label: string): Promise<void> {
   const { names, inertSeen } = await page.evaluate(() => (window as unknown as { __s190: { names: string[]; inertSeen: boolean } }).__s190)
   test.info().annotations.push({ type: `190-stage-attrs-${label}`, description: JSON.stringify({ names: [...new Set(names)], inertSeen }) })
-  expect(inertSeen, `${label}：开关期间舞台根节点从没有 inert（inert 变化让整棵舞台子树重算样式）`).toBe(false)
-  expect(names.filter((n) => n === 'inert'), `${label}：舞台根节点的 inert 属性没有被改写过`).toEqual([])
+  expect.soft(inertSeen, `${label}：开关期间舞台根节点从没有 inert（inert 变化让整棵舞台子树重算样式）`).toBe(false)
+  expect.soft(names.filter((n) => n === 'inert'), `${label}：舞台根节点的 inert 属性没有被改写过`).toEqual([])
 }
 
 async function stageElementCount(page: Page): Promise<number> {
