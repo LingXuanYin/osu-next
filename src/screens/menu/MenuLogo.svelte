@@ -14,10 +14,9 @@
   // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑）：逐帧在变的缩放绝不能加在可点击元素自身的盒子上——
   // Playwright 要求连续两帧几何稳定才判定「可点」。所以 `<button class="menu-logo">` 只是一块几何恒定（没有交接时）的圆形热区，
   // 逐帧的缩放与位移都在它里面的 `.menu-logo-visual` 上（`transform` 不改按钮自己的盒子）。
-  // 与官方的差别：官方的热区就是被缩放、被拖动的那个圆（`OsuLogo.cs:89`），本仓热区留在静止位置（悬停时差 10%，拖动时差位移）。
+  // 134：命中区与官方一致，是被缩放、被拖动的那个圆（`OsuLogo.cs:89`）：按钮不接收指针，命中区 `.menu-logo-hit` 在变换层里，按钮盒子仍恒定。
   import LogoVisualiser from './LogoVisualiser.svelte'
   import Triangles from '../../shell/Triangles.svelte'
-  import { MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
 
   /** 官方 logo 贴图的边长（本地单位），本仓沿用的代用值（`logoVisualiser.ts` 的 `LOGO_REFERENCE_SIZE` 同一个数，来历见那里）。球径 = 它 × 0.94。 */
   const LOGO_LOCAL_SIZE = 460
@@ -72,10 +71,8 @@
   const localUnit = $derived(diameter / (LOGO_LOCAL_SIZE * SCALE_ADJUST))
   /** 05b 关票修复轮 item 1b：外发光半径按直径等比（40/200 = 0.2D、90/200 = 0.45D）。官方 logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`），
    * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。05f 号票：黑色、透明度 0.35（无官方数值）。 */
-  const ballShadow = $derived.by(() => {
-    const k = diameter / MAIN_MENU_LOGO_DIAMETER
-    return `var(--shadow-inset-highlight), 0 0 ${40 * k}px hsl(0 0% 0% / 0.35), 0 0 ${90 * k}px hsl(0 0% 0% / 0.35)`
-  })
+  // 134：写成直径的比例（0.2D、0.45D），不再除以 `MAIN_MENU_LOGO_DIAMETER`：那个基准从 200 改成 432.4 之后，同一直径下的发光不能跟着变。
+  const ballShadow = $derived(`var(--shadow-inset-highlight), 0 0 ${0.2 * diameter}px hsl(0 0% 0% / 0.35), 0 0 ${0.45 * diameter}px hsl(0 0% 0% / 0.35)`)
 
   /** 把 DOM 焦点送到球上（主菜单 Esc / 闲置收起后，logo 是唯一恒可交互的焦点落点，理由见 `MainMenu.svelte` 的 `returnFocusToLogo()`）。 */
   export function focus(): void {
@@ -197,6 +194,10 @@
     data-testid="menu-logo"
   >
     <span class="menu-logo-visual" bind:this={visualEl} data-testid="menu-logo-visual" aria-hidden="true">
+      <!-- 134：命中区。官方 `OsuLogo.ReceivePositionalInputAt` 交给 logoContainer（`OsuLogo.cs:89`），它在悬停、按下、拖动、振幅、节拍几层容器里面，
+           所以命中区就是此刻画出来的那个圆，跟着这几层一起缩放、位移。这里是与球同大的圆（`border-radius` 也裁命中测试），在 `setMotion()` 写变换的这一层里；
+           按钮自己不接收指针，指针事件从这里冒泡到按钮（`:hover`、`pointerenter` 同样落在按钮上）。 -->
+      <span class="menu-logo-hit" data-testid="menu-logo-hit"></span>
       <span class="menu-logo-ball" data-testid="menu-logo-ball" style:box-shadow={ballShadow}>
         <!-- A-14：官方 TrianglesV2（`OsuLogo.cs:193-202`）：Thickness 0.009、ScaleAdjust 3、SpawnRatio 1.4、竖向渐变 #ff66ab → #b6346f；
              层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。
@@ -234,10 +235,18 @@
     flex: none;
   }
 
-  button.menu-logo { pointer-events: auto; }
+  /* 134：按钮的盒子几何恒定（Playwright 点击稳定、焦点环、键盘入口），但它自己不接收指针：命中区是 `.menu-logo-visual` 里的 `.menu-logo-hit`，
+   * 随悬停、按下、拖动、振幅、节拍一起变（官方 `OsuLogo.cs:89`）。此前按钮就是热区，悬停放大到 1.1 后外圈 10% 不响应。
+   * 不设 `overflow: hidden`——官方被圆形遮罩的只有球本身（logoContainer，`OsuLogo.cs:172-179`），Impact 环与 ripple 都在遮罩之外，要向外扩（A-08）。 */
+  button.menu-logo { pointer-events: none; }
 
-  /* 热区：几何恒定的圆（`border-radius` 也裁命中测试），自己不画任何东西；不设 `overflow: hidden`——
-   * 官方被圆形遮罩的只有球本身（logoContainer，`OsuLogo.cs:172-179`），Impact 环与 ripple 都在遮罩之外，要向外扩（A-08）。 */
+  .menu-logo-hit {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: auto;
+  }
+
   .menu-logo {
     position: absolute;
     inset: 0;

@@ -34,14 +34,27 @@ interface Transform {
   y: number
 }
 
-/** 官方目标偏移（像素），容器是视口。 */
-function predicted(viewport: { width: number; height: number }, pointer: { x: number; y: number }, amount: number): { x: number; y: number } {
-  const unit = Math.min(viewport.width / 1024, viewport.height / 768)
+/** 官方目标偏移（像素）。`container` 是视差容器在屏上的矩形；只给宽高时左上角在视口原点（容器是视口）。 */
+function predicted(
+  container: { left?: number; top?: number; width: number; height: number },
+  pointer: { x: number; y: number },
+  amount: number,
+): { x: number; y: number } {
+  const unit = Math.min(container.width / 1024, container.height / 768)
   const axis = (p: number, size: number): number => {
     const r = (p - size / 2) / unit
     return Math.sign(r) * (1 - 0.999 ** Math.abs(r)) * (size / 2) * amount
   }
-  return { x: axis(pointer.x, viewport.width), y: axis(pointer.y, viewport.height) }
+  return { x: axis(pointer.x - (container.left ?? 0), container.width), y: axis(pointer.y - (container.top ?? 0), container.height) }
+}
+
+/**
+ * 131：工具栏全显时主菜单的屏幕区域（工具栏以下 W × (H − 40·s1)）。官方主菜单的按钮容器在主菜单屏里、背景在背景屏幕栈里，
+ * 两者都在 `ScreenOffsetContainer` 里（`OsuGame.cs:1103-1115`，顶部内边距 = 工具栏占的高度，`:1722`），视差容器就是这块区域，不是整个视口。
+ */
+function screenArea(vp: { width: number; height: number }): { left: number; top: number; width: number; height: number } {
+  const t = 40 * Math.min(vp.width / 1024, vp.height / 768)
+  return { left: 0, top: t, width: vp.width, height: vp.height - t }
 }
 
 async function readTransform(page: Page, testid: string): Promise<Transform | null> {
@@ -93,21 +106,24 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
   const vp = page.viewportSize()!
 
-  await moveMouse(page, vp.width / 2, vp.height / 2)
+  const area = screenArea(vp)
+  await moveMouse(page, area.width / 2, area.top + area.height / 2)
   await expectTransform(page, 'menu-background-parallax', { scale: 1.02, x: 0, y: 0 }, '光标在中心：背景不偏、缩放 1.02')
   await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, x: 0, y: 0 }, '光标在中心：按钮容器不偏、缩放 1.01')
 
   const corner = { x: vp.width - 1, y: vp.height - 1 }
   await moveMouse(page, corner.x, corner.y)
   await page.waitForTimeout(300)
-  const bg = predicted(vp, corner, 0.02)
+  const bg = predicted(area, corner, 0.02)
   expect(bg.x, '预测值本身朝右下').toBeGreaterThan(1)
   expect(bg.y).toBeGreaterThan(1)
   await expectTransform(page, 'menu-background-parallax', { scale: 1.02, ...bg }, '右下角：背景向右下偏')
-  await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(vp, corner, 0.01) }, '右下角：按钮容器向右下偏')
+  await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(area, corner, 0.01) }, '右下角：按钮容器向右下偏')
   // logo 不在按钮容器里，由按钮系统里的占位每帧把位置带过去（`ButtonSystem.cs:104`、`:496`，`LogoTrackingContainer.StartTracking` 只同步位置）：
-  // 占位在视差内容层里，屏幕上的宽 = 版式宽（100 / 0.94 × 0.74，`ButtonSystem.cs:134`）× 1.01；logo 圆心跟着占位，直径仍是 TopLevel 的 100，不乘 1.01。
+  // 占位在视差内容层里，屏幕上的宽 = 版式宽（球径 / 0.94 × 0.74，`ButtonSystem.cs:134`）× 1.01；logo 圆心跟着占位，直径仍是 TopLevel 的球径，不乘 1.01。
   const u = await readScreenUnit(page) // 117（A-01）：主菜单几何是官方屏幕单位
+  // 134：TopLevel 球径 = 贴图 460 × 0.94 × 0.5 = 216.2 个单位（`OsuLogo.cs:42`、`ButtonSystem.cs:514`），此前写的是 100。
+  const TOP_LEVEL_BALL = 460 * 0.94 * 0.5
   await expect
     .poll(
       async () => {
@@ -116,8 +132,8 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
         const ok =
           Math.abs(frame.cx - facade.cx) <= 1 &&
           Math.abs(frame.cy - facade.cy) <= 1 &&
-          Math.abs(frame.diameter - 100 * u) <= 0.5 &&
-          Math.abs(facade.width - ((100 * u) / 0.94) * 0.74 * 1.01) <= 0.3
+          Math.abs(frame.diameter - TOP_LEVEL_BALL * u) <= 0.5 &&
+          Math.abs(facade.width - ((TOP_LEVEL_BALL * u) / 0.94) * 0.74 * 1.01) <= 0.3
         return ok ? 'ok' : `logo ${JSON.stringify(frame)}，占位 ${JSON.stringify(facade)}`
       },
       { timeout: 5_000, message: '右下角：logo 跟着视差里的占位走，直径不随按钮容器缩放' },
@@ -126,10 +142,10 @@ test('P1 主菜单：光标在中心时不偏；移到右下角，背景向右�
 
   await moveMouse(page, 0, 0)
   await page.waitForTimeout(300)
-  const topLeft = predicted(vp, { x: 0, y: 0 }, 0.02)
+  const topLeft = predicted(area, { x: 0, y: 0 }, 0.02)
   expect(topLeft.x).toBeLessThan(-1)
   await expectTransform(page, 'menu-background-parallax', { scale: 1.02, ...topLeft }, '左上角：背景向左上偏')
-  await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(vp, { x: 0, y: 0 }, 0.01) }, '左上角：按钮容器向左上偏')
+  await expectTransform(page, 'menu-buttons-parallax', { scale: 1.01, ...predicted(area, { x: 0, y: 0 }, 0.01) }, '左上角：按钮容器向左上偏')
   expect(errors).toEqual([])
 })
 
@@ -261,7 +277,7 @@ test('P3 关掉视差：偏移约 1000 ms 内按 OutQuint 回到 0，缩放保�
   await expect(page.getByTestId('settings-screen')).not.toBeVisible()
   const corner = { x: vp.width - 1, y: vp.height - 1 }
   await moveMouse(page, corner.x, corner.y)
-  await expectTransform(page, 'menu-background-parallax', { scale: 1.02, ...predicted(vp, corner, 0.02) }, '重新打开后背景照常视差')
+  await expectTransform(page, 'menu-background-parallax', { scale: 1.02, ...predicted(screenArea(vp), corner, 0.02) }, '重新打开后背景照常视差') // 工具栏此刻显示着（`openSettings` 里叫出来的）
   expect(errors).toEqual([])
 })
 

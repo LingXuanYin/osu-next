@@ -12,7 +12,7 @@ import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { introFrameAt } from '../src/screens/menu/introTimeline.ts'
-import { screenUnitFor } from './helpers/screenUnit117'
+import { initialScreenUnitFor } from './helpers/screenUnit117'
 
 const OUT_DIR = process.env.OW_ARTIFACT_DIR ?? '.tmp/c-ux-intro-art'
 fs.mkdirSync(OUT_DIR, { recursive: true })
@@ -111,9 +111,10 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
   const frameMs = Math.max(34, st.p95 * 1.5)
-  // 125：片头在官方 ScalingContainer 里，长度都是屏幕单位；屏幕上乘 u（与主菜单同一个 u，117），默认视口 1280×720 时 0.8887。
+  // 125：片头在官方 ScalingContainer 里，长度都是屏幕单位。131：片头期间工具栏收起（toolbarOffset = 0，`OsuGame.cs:1722`），
+  // 屏幕层单位等于 s1 = min(W/1024, H/768)，默认视口 1280×720 时 0.9375（此前按工具栏全显的 u）。
   const vp = page.viewportSize()!
-  const u = screenUnitFor(vp.width, vp.height)
+  const u = initialScreenUnitFor(vp.width, vp.height)
 
   // 整段约 3000 ms（官方 logo_2）。
   const first = samples.find((s) => s.el > 0) ?? samples[0]!
@@ -240,10 +241,10 @@ for (const vp of VIEWPORTS) {
         }
       }
       // 收尾环：环外径（含描边 480~502 个单位）按当前总缩放换算。InQuint 在最后几毫秒才收到底，2990 时还是 0.5 倍左右；
-      // 落到 0.4 倍的值（500 个单位 x 0.4 = 200 = MAIN_MENU_LOGO_DIAMETER）由 introTimeline.test.mts 的 2999 那一行钉住。
-      // 117（A-01）：lazer logo 的 960 见方是官方屏幕单位，屏幕上乘 u（与主菜单球径 200u 对上），换算回单位时除掉。
+      // 落到 0.4 倍的值（500 个单位 x 0.4 = 200）由 introTimeline.test.mts 的 2999 那一行钉住。
+      // 117（A-01）：lazer logo 的 960 见方是官方屏幕单位，换算回单位时除掉。131：片头工具栏收起，单位是 s1。
       const modelScale = introFrameAt(await elapsed()).lazerLogoScale
-      const u = screenUnitFor(vp.w, vp.h)
+      const u = initialScreenUnitFor(vp.w, vp.h)
       expect(ringOuter / modelScale / u, `${tag} 环外径按缩放与屏幕单位换算回单位`).toBeGreaterThan(470)
       expect(ringOuter / modelScale / u).toBeLessThan(510)
       expect(errors).toEqual([])
