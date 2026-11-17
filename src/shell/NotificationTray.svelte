@@ -95,11 +95,12 @@
   //       · `forwarded`（到期、关闸收走，`NotificationOverlayToastTray.cs:136-161`）：先从 flow 里拿出来（其余卡立刻补位），原地 `MoveToOffset(400, 0)` + `FadeOut`，各 600 ms OutQuint（`NotificationOverlay.TRANSITION_LENGTH = 600`）。
   //     退场中的卡不接收输入、不进读屏（`inert` + `aria-hidden`），`data-testid` 换成 `notification-item-leaving`：它已经不是一条通知了（官方 `WasClosed`）。
   //   - 托盘开合（工具栏「通知」，`NotificationOverlay.cs:230-248`）：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`；收起时 600 ms 走完才撤掉。
-  //   - 托盘顶边跟着工具栏走（`OsuGame.cs:1720-1723` 每帧按 `Toolbar.Position.Y + DrawHeight` 写 `overlayOffsetContainer` 的上内边距）：工具栏 `MoveToY` 500 ms OutQuint，托盘的 `top` 同样 500 ms OutQuint。
+  //   - 托盘顶边跟着工具栏走（`OsuGame.cs:1720-1723` 每帧按 `Toolbar.Position.Y + DrawHeight` 写 `overlayOffsetContainer` 的上内边距）：工具栏 `MoveToY` 500 ms OutQuint，托盘的 `top` 同样 500 ms OutQuint（170：由 `App.svelte` 每帧按工具栏位移动画的进度写，不是托盘自己的补间）。
   //   - 托盘不再给自己开滚动：滚动容器会把甩出、转走的卡裁在自己的边框里（官方不裁）。只有卡片总高超过视口剩余高度时才打开纵向滚动（`.is-overflowing`），见样式。
   import { onMount, untrack } from 'svelte'
   import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, takeRemovalReason, type NotificationItem, type RemovalReason } from './notifications.ts'
   import { setProp, tweenTo } from './overlayMotion.ts'
+  import { followToolbarTop } from './toolbarFollow.ts'
   import { inQuad, linearEase, outQuart, outQuint } from '../design/officialEasing.ts'
   import Icon from './Icon.svelte'
   import LoadingSpinner from './LoadingSpinner.svelte'
@@ -109,13 +110,9 @@
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
 
-  interface Props {
-    /** **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y +
-     *  Toolbar.DrawHeight`——托盘的垂直偏移量跟着工具栏自己的位置走，不是写死的常量。工具栏隐藏时托盘贴到视口顶边（`top: 0`）。
-     *  118：工具栏现在是动画进出的，托盘的 `top` 跟着同样走 500 ms OutQuint（见头注释）。调用方原样传工具栏的显示状态即可。 */
-    toolbarHidden?: boolean
-  }
-  let { toolbarHidden = false }: Props = $props()
+  // **第四修复轮修复**：官方 `OsuGame.cs:183` `toolbarOffset = Toolbar.Position.Y + Toolbar.DrawHeight`——托盘的垂直偏移量跟着工具栏自己的位置走，不是写死的常量。
+  // 工具栏隐藏时托盘贴到视口顶边（`top: 0`）。118：工具栏是动画进出的，托盘的 `top` 跟着走。170：跟的是 `App.svelte` 每帧写的工具栏显示比例（`toolbarFollow.ts`），
+  // 不再是组件自己的 `toolbarHidden` 属性 + 一条 500 ms 的 WAAPI `top` 补间。
 
   /** 渲染列表里的一项：还在的通知，或正在退场的那张（`leaving` 记着为什么离开）。 */
   interface Entry {
@@ -418,21 +415,11 @@
     })
   })
 
-  // ---- 顶边跟着工具栏（500 ms OutQuint） ----
-  let lastToolbarHidden: boolean | null = null
+  // ---- 顶边跟着工具栏（170：不起自己的补间，跟 `App.svelte` 每帧写的工具栏显示比例，见 `toolbarFollow.ts`） ----
   $effect(() => {
-    const h = toolbarHidden
     const el = trayEl
-    untrack(() => {
-      if (!el) {
-        lastToolbarHidden = null
-        return
-      }
-      const top = h ? '0px' : 'var(--toolbar-height)'
-      if (lastToolbarHidden === null) setProp(el, 'top', top)
-      else if (lastToolbarHidden !== h) void tweenTo(el, 'top', top, 500, outQuint)
-      lastToolbarHidden = h
-    })
+    if (!el) return
+    return followToolbarTop(el)
   })
 
   /** 「这次手势还欠一次 `contextmenu` 要吞」的一次性标记——与 `Toolbar.svelte` 的 `contextMenuOwed`

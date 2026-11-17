@@ -538,7 +538,7 @@
   </div>
 </div>
 
-<JukeboxPopover open={jukeboxOpen} toolbarHidden={hidden} onClose={closeJukebox} bind:element={popoverEl} />
+<JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 
 <style>
   .toolbar {
