@@ -46,6 +46,8 @@ const KEY_UP: Rgb = [220, 0, 0]
 const KEY_DOWN: Rgb = [0, 0, 220]
 const LIGHT_TINT: Rgb = [0, 255, 0]
 const HOLD_BODY: Rgb = [255, 0, 128]
+// 81：这条长条没有按（头在 3000 判 Miss），官方旧版身体从头漏那一刻起 60 ms 内乘上 DarkGray（169/255，`LegacyBodyPiece.cs:173-179`），读数在 3600，早已暗到底。
+const HOLD_BODY_DIMMED: Rgb = HOLD_BODY.map((c) => Math.round((c * 169) / 255)) as Rgb
 
 const KEY_FILES = {
   'mania-key1.png': bottomHalf(40, 200, KEY_UP),
@@ -178,7 +180,7 @@ test('高于 4:3 的窗口（48i）：内容框照官方填满画布，旧版舞
   // 画布顶下 2 px 与舞台顶下 20 个逻辑单位都读得到身体：舞台顶就是画布顶（改前这里是留白，读不到）。
   for (const y of [2, 20 * gs]) {
     const p = pixelAtCss(shot, columnX, y)
-    expect(isColour(p, HOLD_BODY, 70), `画布 y=${y} 处应有长条身体：${p.join(',')}`).toBe(true)
+    expect(isColour(p, HOLD_BODY_DIMMED, 70), `画布 y=${y} 处应有长条身体（头漏之后的 DarkGray 染色）：${p.join(',')}`).toBe(true)
   }
   expect(errors).toEqual([])
 })
