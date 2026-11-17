@@ -1093,6 +1093,59 @@ test('滑条头限定键：另一键在头判定之后有过一次完整的松�
   )
 })
 
+// 168 号票：滑条头键「接管」与「断开」的正反两组。官方规则逐条对照 `SliderInputManager.cs`（pinned-b11b274d）：
+//   :231-232 `headCircleHitAction == null` 时 `timeToAcceptAnyKeyAfter = null`；
+//   :234-241 头已命中且尚未解锁时，另一个键上一帧没按着 ⇒ `timeToAcceptAnyKeyAfter = Time.Current`（立刻解锁）；
+//   :281-290 `isValidTrackingAction`：解锁之后任意左右键都算；
+//   :258-261 `Tracking = 位置有效 && 存在有效按键`——没有任何有效键按着就断。
+// 这两条测的是「头判定时另一个键没按着」的情形（立刻解锁），与上面「另一键一直按着」的锁定情形互补。
+// 夹具：头 1000、tick 1500，所以 tick 判定时刻前后都可以安排按键变化。
+
+test('滑条头键接管：Z 打头、X 在滑条中途按下、Z 随后松开、X 一直按到 tick ⇒ 跟随不断，tick 命中 (SliderInputManager.cs:234-241,281-290)', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  assert.ok(tick.time - slider.head.time > 300, '前提不成立：夹具的头到 tick 间隔太短')
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.headHitAction, 'primary')
+  // 另一键在头判定时没按着 ⇒ 立刻解锁（:236-240），之后任意键都算有效跟踪。
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time + 100, action: 'secondary' })
+  ruleset.applyInput({ kind: 'actionUp', action: 'primary', x: 0, y: 0, timeMs: slider.head.time + 200 })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(tick.judged, true)
+  assert.equal(tick.result, HitResult.LargeTickHit, '头键已松开但 secondary 一直按着，且头判定时 secondary 没按着 ⇒ 已解锁 ⇒ 跟随不断')
+  assert.equal(slider.tracking, true)
+})
+
+test('滑条头键断开：Z 打头后松开，空档里没有任何键，X 在 tick 之后才按下 ⇒ 跟随断，tick miss (SliderInputManager.cs:258-261)', () => {
+  const beatmap = singleSliderBeatmap()
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmap)
+  const slider = ruleset.sliderStates[0]!
+  const tick = slider.nested[0]!
+  assert.ok(tick.time - slider.head.time > 300, '前提不成立：夹具的头到 tick 间隔太短')
+
+  ruleset.applyInput({ x: slider.head.x, y: slider.head.y, timeMs: slider.head.time, action: 'primary' })
+  assert.equal(slider.headHitAction, 'primary')
+  // 真实输入流里「最后一个键松开」发的是合并 'up'（`InputCapture`、autoplay 的 toInputEvents 都如此）。
+  ruleset.applyInput({ kind: 'up', x: slider.head.x, y: slider.head.y, timeMs: slider.head.time + 100 })
+  ruleset.applyInput({ kind: 'move', x: tick.x, y: tick.y, timeMs: tick.time })
+  ruleset.advance(tick.time)
+
+  assert.equal(tick.judged, true)
+  assert.equal(tick.result, HitResult.LargeTickMiss, '头键先松开、另一个键还没按下 ⇒ tick 时刻没有有效按键 ⇒ miss')
+  assert.equal(slider.tracking, false)
+
+  // 之后才按下 X：跟随恢复，但已 miss 的 tick 不会追回。
+  ruleset.applyInput({ x: tick.x, y: tick.y, timeMs: tick.time + 30, action: 'secondary' })
+  assert.equal(tick.result, HitResult.LargeTickMiss, '迟到的按键不能追回已判 miss 的 tick')
+})
+
 test('滑条头限定键：seek 回退撤销头判定后重新命中 ⇒ headHitAction/headHitTimeMs 正确随撤销清空、随重判重设', () => {
   const beatmap = singleSliderBeatmap()
   const ruleset = new OsuRuleset()
