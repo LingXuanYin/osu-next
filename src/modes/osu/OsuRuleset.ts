@@ -1202,6 +1202,20 @@ export class OsuRuleset implements ModeRuleset {
     return this.cursor.positionAt(timeMs)
   }
 
+  /** 172：回放 / autoplay 的「下一帧」——`ReplayPlayer.advanceTo` 在每次 `advance` 之前调用，`frames[nextIndex]` 是下一个还没施加的帧。
+   *  取从它起第一个会记光标采样的帧（`applyInput` 里 'move' / 'down' / 'up' 记采样，'actionUp' 不记），交给 `CursorTrack.setLookahead`，
+   *  让判定与光标层读到的位置在两帧之间线性插值，照官方 `OsuFramedReplayInputHandler.CollectReplayInputs`（pinned-b11b274d
+   *  `osu.Game.Rulesets.Osu/Replays/OsuFramedReplayInputHandler.cs:24`）。没有下一帧时清除（官方 `EndFrame` 夹到最后一帧，位置不再变）。 */
+  setReplayLookahead(frames: readonly { readonly action: unknown }[], nextIndex: number): void {
+    for (let i = nextIndex; i < frames.length; i++) {
+      const input = frames[i]!.action as OsuInputEvent | null
+      if (!input || input.kind === 'actionUp') continue
+      this.cursor.setLookahead({ x: input.x, y: input.y, timeMs: input.timeMs })
+      return
+    }
+    this.cursor.setLookahead(null)
+  }
+
   /** 17c：`cursorPositionAt` 的不分配版本（光标层每帧读），写进 `out`，返回有没有样本。 */
   cursorPositionInto(timeMs: number, out: { x: number; y: number }): boolean {
     return this.cursor.positionAtInto(timeMs, out)
