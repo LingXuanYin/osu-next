@@ -50,9 +50,22 @@ export function notificationsProcessingFor(input: {
 
 const openOverlays = new Set<OverlayKind>()
 
+const gateListeners = new Set<() => void>()
+
 export function setOverlayOpen(kind: OverlayKind, isOpen: boolean): void {
+  const had = openOverlays.has(kind)
   if (isOpen) openOverlays.add(kind)
   else openOverlays.delete(kind)
+  // 133：登记有变才通知（`modalOverlay.ts` 订阅它，合成「当前有模态浮层」）。
+  if (had !== isOpen) for (const l of [...gateListeners]) l()
+}
+
+/** 133：浮层登记有增减时通知（不带参数，读 `isOverlayOpen`）。返回退订函数。 */
+export function subscribeOverlayGate(listener: () => void): () => void {
+  gateListeners.add(listener)
+  return () => {
+    gateListeners.delete(listener)
+  }
 }
 
 export function isOverlayOpen(kind: OverlayKind): boolean {
@@ -67,4 +80,5 @@ export function screenHotkeysEnabled(): boolean {
 /** 单测用：清空记录。 */
 export function resetOverlayGateForTest(): void {
   openOverlays.clear()
+  gateListeners.clear()
 }
