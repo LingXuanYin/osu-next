@@ -30,6 +30,10 @@ const BOTTOM_SCALE_MS = 1000
 const BOTTOM_SCALE_TO = 0.9
 /** 底部元素组与支持者显示的淡出（MainMenu.cs:374、:376-377）。 */
 const FADE_OUT_500_MS = 500
+/** 151：默认背景被挂起（主菜单的背景屏 `BackgroundScreenDefault` 在背景屏幕栈里被选歌页的背景压下）：`OnSuspending` → `MoveToX(-50, 500, InOutQuart)`
+ *  （`osu.Game/Screens/BackgroundScreen.cs:16-18` 的 `x_movement_amount`、`TRANSITION_LENGTH`，`:66-70`）。单位是屏幕单位，与 135 的返回同一轴。 */
+const BACKGROUND_SUSPEND_X = -50
+const BACKGROUND_SUSPEND_MS = 500
 
 /** 退场总时长：最长的一段（底部元素组缩放 1000 ms）走完之后所有量都不再变化，主菜单这时才可以卸载。 */
 export const MENU_EXIT_MS = Math.max(
@@ -39,6 +43,7 @@ export const MENU_EXIT_MS = Math.max(
   SIDE_FLASH_MS,
   BOTTOM_SCALE_MS,
   FADE_OUT_500_MS,
+  BACKGROUND_SUSPEND_MS,
 )
 
 export interface MenuExitFrame {
@@ -58,6 +63,8 @@ export interface MenuExitFrame {
   readonly bottomElementsAlpha: number
   /** 支持者显示 alpha：FadeOut(500, OutQuint)。 */
   readonly supporterAlpha: number
+  /** 151：默认背景的 x（屏幕单位，相对静止位置）：MoveToX(-50, 500, InOutQuart)。 */
+  readonly backgroundX: number
 }
 
 /** 进度 p = clamp(t / 时长, 0, 1)；时长 0 即 1。 */
@@ -78,5 +85,6 @@ export function menuExitAt(tMs: number): MenuExitFrame {
     bottomElementsScale: 1 + (BOTTOM_SCALE_TO - 1) * applyEasing(Easing.OutQuint, progress(tMs, BOTTOM_SCALE_MS)),
     bottomElementsAlpha: 1 - applyEasing(Easing.OutQuint, progress(tMs, FADE_OUT_500_MS)),
     supporterAlpha: 1 - applyEasing(Easing.OutQuint, progress(tMs, FADE_OUT_500_MS)),
+    backgroundX: BACKGROUND_SUSPEND_X * applyEasing(Easing.InOutQuart, progress(tMs, BACKGROUND_SUSPEND_MS)),
   }
 }

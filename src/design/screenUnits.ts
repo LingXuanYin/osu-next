@@ -65,10 +65,20 @@ export interface StageFit {
 
 // ---- 131：工具栏此刻显示的比例（0 = 收起，1 = 全显），由 `App.svelte` 每帧写（与工具栏的 500 ms OutQuint 同起同走） ----
 let shownFraction = 0
+const shownFractionListeners = new Set<(f: number) => void>()
 
-/** `App.svelte` 写：工具栏此刻显示的比例。 */
+/** `App.svelte` 写：工具栏此刻显示的比例。变了就同步通知订阅者（与写入同一个 rAF 回调，订阅者这一帧就能跟上）。 */
 export function setToolbarShownFraction(f: number): void {
-  shownFraction = Math.min(Math.max(f, 0), 1)
+  const next = Math.min(Math.max(f, 0), 1)
+  if (next === shownFraction) return
+  shownFraction = next
+  for (const listener of shownFractionListeners) listener(next)
+}
+
+/** 151：订阅工具栏显示比例的变化（不在舞台映射里、要自己换单位的屏用，如过渡屏）。返回退订函数。 */
+export function subscribeToolbarShownFraction(listener: (f: number) => void): () => void {
+  shownFractionListeners.add(listener)
+  return () => shownFractionListeners.delete(listener)
 }
 
 /** 工具栏此刻显示的比例（启动时工具栏收起：0）。 */

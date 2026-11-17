@@ -394,7 +394,8 @@ test.describe('05e 选歌页 → 过渡屏 → 回选歌页 / 放行', () => {
     // 布局边长（样式里的 width），不是屏幕矩形：内容层 0.7 → 1 的缩放（过渡屏时钟冻结时还没走完）会把占位的屏幕矩形缩小，logo 的直径不受它影响。
     const layoutWidth = await page.getByTestId('loader-logo').evaluate((el) => Number.parseFloat(getComputedStyle(el).width))
     expectNear(layoutWidth, 69 * official(1280, 720).u, 0.5, 'H2 占位边长 = 69 单位 × u')
-    expectNear(f750.diameter, layoutWidth, 1, 'H2 t=750 直径 = 占位布局边长')
+    // 151：球径 = 占位边长 × SCALE_ADJUST 0.94（`OsuLogo.cs:42`、`:177`；占位是 `SizeForFlow × Scale`，`LogoTrackingContainer.cs:94`，不含 0.94）。
+    expectNear(f750.diameter, layoutWidth * 0.94, 1, 'H2 t=750 直径 = 占位布局边长 × 0.94')
     expectNear(f750.alpha, 1, 1e-3, 'H2 t=750 alpha')
     await expect(page.locator('.menu-logo')).toHaveCount(1)
     await thawHandoff(page)

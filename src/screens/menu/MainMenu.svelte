@@ -850,6 +850,7 @@
       sideFlashExit = f.sideFlashAlpha
       bottomScale = f.bottomElementsScale
       bottomAlpha = f.bottomElementsAlpha
+      backgroundX = f.backgroundX // 151：默认背景随挂起滑出（`BackgroundScreen.cs:66-70`）
       if (t >= MENU_EXIT_MS) {
         if (!exitNotified) {
           exitNotified = true
@@ -1117,14 +1118,17 @@
   /* 官方 ButtonAreaBackground：展开态下logo/按钮所在的水平"搁板"。 */
   .mm-band {
     position: absolute;
-    left: 0;
-    right: 0;
+    /* 151：官方 `ButtonAreaBackground` 是 `RelativeSizeAxes = Both`、`Size = (2, 1)`、居中（`ButtonArea.cs:99-106`）：宽是区域的 2 倍，左右各伸出半个区域。
+     * 按钮行（`.mm-area`）返回时从 −800 单位回位（`MainMenu.cs:294`），只有区域宽的搁板右端会露出一截缺口；2 倍宽之后与官方露得一样多。
+     * 官方是一块纯色（`Colour = OsuColour.Gray(50)`），原来两端 15% 的渐隐在 2 倍宽下本来就落在视口外，改成纯色，位移中右端是与官方一样的硬边。 */
+    left: -50%;
+    right: -50%;
     top: 50%;
     /* 官方 `ButtonArea.BUTTON_AREA_HEIGHT = 100`（`ButtonArea.cs:25`），屏幕单位（117 A-01）。 */
     height: calc(var(--u) * 100);
     transform: translateY(-50%) scaleY(0);
     transform-origin: center;
-    background: linear-gradient(90deg, transparent, var(--surface-5) 15%, var(--surface-5) 85%, transparent);
+    background: var(--surface-5);
     border-top: 1px solid var(--border-strong);
     border-bottom: 1px solid var(--border-strong);
     opacity: 0.85;
