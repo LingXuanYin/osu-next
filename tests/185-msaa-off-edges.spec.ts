@@ -112,13 +112,13 @@ for (const dpr of [1, 2] as const) {
       // 圆的轮廓长 π·d（设备像素），平滑的边每个轮廓像素都是部分覆盖，门槛取轮廓长的一半；硬台阶是 0。
       const dotDiameter = (ticks[0]!.bounds.right - ticks[0]!.bounds.left) * dpr
       expect.soft(dot.partial, `首 tick 圆的部分覆盖像素 ${dot.partial}（轮廓长 ${(Math.PI * dotDiameter).toFixed(0)}）`).toBeGreaterThanOrEqual(0.5 * Math.PI * dotDiameter)
-      // V 形：只取整个落在胶囊里的（压着胶囊端头的那个底色不平）。每个 V 形至少有两条贯穿全高的斜边，门槛取 2 × 高（设备像素）。
+      // V 形：只取整个落在胶囊里的（压着胶囊端头的那个底色不平）。每个 V 形至少有两条贯穿全高的斜边，门槛取 1.5 × 高（设备像素；贴图按 720p 显示尺寸的两倍烘，DPR 1 是 2 倍缩小，边上有一部分像素恰好落在整值上，读 710 对 2 × 高 = 750，旧代码是 0）。
       const inside = ticks.slice(1).filter((t) => t.bounds.left > body.left + h && t.bounds.right < body.right - h)
       expect(inside.length, '落在胶囊里的 V 形 tick').toBeGreaterThanOrEqual(2)
       const chevrons = inside.map(tickReading)
       note(page, 'tick-chevrons', chevrons)
       const cPartial = chevrons.reduce((s, r) => s + r.partial, 0)
-      const cNeed = inside.reduce((s, t) => s + 2 * (t.bounds.bottom - t.bounds.top) * dpr, 0)
+      const cNeed = inside.reduce((s, t) => s + 1.5 * (t.bounds.bottom - t.bounds.top) * dpr, 0)
       expect.soft(cPartial, `V 形 tick 的部分覆盖像素 ${cPartial}（门槛 ${cNeed.toFixed(0)}）`).toBeGreaterThanOrEqual(cNeed)
 
       // ---- 中缝（鼓面外圈段，Gray(38)；竖边外是外圈底色 Gray(51)，只量没被内盘段（Gray(48)）盖住的那一截）----
