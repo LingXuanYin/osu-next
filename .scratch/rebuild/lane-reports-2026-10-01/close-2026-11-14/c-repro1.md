@@ -13,7 +13,7 @@
   - 两边按住期间都有若干 ≥ 50 ms 的 Long Animation Frame（整帧 50–213 ms），但调起者全是 `FrameRequestCallback`，script 段 6–70 ms（最大一帧 70 ms 里是整帧不是单段脚本），其余是 render 段（浏览器自己的样式 / 布局 / 绘制，11–86 ms）；与 `commitsRel`（约 340–375 ms 与松开之后）不对齐。这是 E1 注释里早已说明的「整帧随机器快慢变」，不是单段长脚本，所以判据只看单段脚本是对的。
 - 判读：按分诊第一条分支（≥ 9/10 绿且最大值 < 50）→ 关为 already-fixed，引用 6542d9e3。红读数不再复现。
 - 分诊步骤 3：`maxScriptMs` 的失败信息现在带最长那一帧的 `t`（相对按下）、`d`、script / styleLayout / render、`inv` 与 `commitsRel`。验证：把阈值临时改成 5（临时分支 `tmp/c-repro1-93red`，`4cd9fe35`，不并入）远端跑一遍，红消息原文：
-  `最长那一帧：t=1835 d=74 script=30 styleLayout=3 render=46 inv=FrameRequestCallback；提交时刻 commitsRel=[358,3105]`，`Expected: < 5 / Received: 23`（`93/red-threshold5-remote.log`）。
+  `最长那一帧：t=1835 d=74 script=30 styleLayout=3 render=46 inv=FrameRequestCallback；提交时刻 commitsRel=[358,3105]`，`Expected: < 5 / Received: 23`（`93/red-threshold5-remote.txt`）。
 - 提交 `<pruned>`。
 
 ## 113：46b 之后三处残留
