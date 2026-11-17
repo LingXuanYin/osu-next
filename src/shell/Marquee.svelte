@@ -93,11 +93,11 @@
   class:is-scrolling={scrolling}
   class:align-start={align === 'start'}
   bind:this={rootEl}
-  style="--marquee-pad: {paddingUnits}; --marquee-gap: {MARQUEE_OVERFLOW_SPACING}"
+  style="padding-inline: calc(var(--s1) * {paddingUnits})"
   data-testid="marquee"
   data-scrolling={scrolling ? 'true' : 'false'}
 >
-  <div class="marquee-flow" bind:this={flowEl}>
+  <div class="marquee-flow" bind:this={flowEl} style={scrolling ? `gap: calc(var(--s1) * ${MARQUEE_OVERFLOW_SPACING})` : undefined}>
     <span class="marquee-main" bind:this={mainEl}>{@render children(false)}</span>
     {#if scrolling}<span class="marquee-filler" aria-hidden="true">{@render children(true)}</span>{/if}
   </div>
@@ -107,7 +107,6 @@
   .marquee {
     box-sizing: border-box;
     width: 100%;
-    padding-inline: calc(var(--s1) * var(--marquee-pad));
     text-align: center;
   }
   .marquee.align-start {
@@ -128,7 +127,6 @@
   /* 滚动：两份并排（相隔 15 单位），整条随 `translate` 左移；不再裁、不要省略号。 */
   .marquee.is-scrolling .marquee-flow {
     display: flex;
-    gap: calc(var(--s1) * var(--marquee-gap));
     width: max-content;
   }
   .marquee.is-scrolling .marquee-main,
