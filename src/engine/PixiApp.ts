@@ -86,7 +86,20 @@ const defaultDeps: PixiAppPoolDeps = {
   isContextLost: (app) => lostCanvases.has(app.canvas) || (app.renderer as WebGLRenderer).context.isLost,
   devicePixelRatio: () => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
   purgeTextures(app) {
-    // Pixi 8 的资源回收：闲置超过 `gcMaxUnusedTime`（默认 60 s）的纹理从 GPU 卸载（不销毁，再用时重新上传）。平时它挂在渲染回合上按间隔跑，归还后不再渲染，这里补跑一次。
+    const renderer = app.renderer as WebGLRenderer
+    // 每局新建应用时，上一局留下的 GPU 纹理随上下文一起释放；复用之后要在这里放掉。渲染器管着的纹理源（`GlTextureSystem` 的托管表）里，
+    // 有一类是上一局丢了却没销毁的：例如谱面皮肤层每局重设、各模式的纹理桥按 `onSkinChanged` 换一套新的，旧的一套只是不再引用（`osu/skinTextureBridge.ts` 等）。
+    // 以前它们随上下文销毁、JS 侧再被回收；现在托管表还拿着强引用，`TextureSource.autoGarbageCollect` 默认关着，Pixi 的 GC 也不会卸（本机诊断：每局多 7 张）。
+    // 所以归还时把托管表里的纹理源全部 `unload()`：只放 GPU 那一份与托管表的引用，不销毁源；还在用的（共享的皮肤缓存）下一局第一次画时重新上传，
+    // 与以前每局新上下文时一样。离屏渲染面（`RenderTexture` 与画布本身）**不卸**：`RenderTargetSystem` 不跟踪纹理源的卸载，帧缓冲会留着指向已删除纹理的附件。
+    const renderSurfaces = new Set<unknown>()
+    const targets = (renderer.renderTarget as unknown as { _renderSurfaceToRenderTargetHash: Map<unknown, { colorTextures: readonly unknown[] }> })._renderSurfaceToRenderTargetHash
+    for (const target of targets.values()) for (const source of target.colorTextures) renderSurfaces.add(source)
+    for (const source of renderer.texture.managedTextures) {
+      // 托管表移除时留 null 墓碑（`GCManagedHash.remove`）。
+      if (source && !renderSurfaces.has(source)) source.unload()
+    }
+    // Pixi 8 的资源回收：闲置超过 `gcMaxUnusedTime`（默认 60 s）且允许回收的资源从 GPU 卸载。平时它挂在渲染回合上按间隔跑，归还后不再渲染，这里补跑一次。
     // **不清 `TexturePool`**：`TexturePool.clear(true)` 会销毁池里的离屏纹理，而 `FilterSystem` 的全局绑定组（每个渲染器一个，`_globalFilterBindGroup`）还引用着上一次滤镜回合的输入 / 背景纹理，
     // 被引用的纹理一销毁，`BindGroup.onResourceChange` 就把绑定组自己销毁（`resources = null`），复用的渲染器下一次画滤镜就抛「Cannot read properties of null (reading '2')」
     // （本机第二局装配失败，CDP 栈顶 `FilterSystem._applyFiltersToTexture` → `BindGroup.setResource`）。池按尺寸取用，下一局同尺寸直接复用，不会逐局增长。
