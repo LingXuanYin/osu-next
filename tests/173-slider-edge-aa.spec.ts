@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
@@ -21,6 +21,8 @@ type Rgb = readonly [number, number, number]
 
 /** CS 4、一条从 (100, 192) 到 (400, 192) 的直线滑条（2000 ms 起，长 300 osu!px），尾端圆头周围没有别的物件。 */
 const SLIDER = { x0: 100, x1: 400, y: 192, startMs: 2000, sampleMs: 2300, cs: 4 } as const
+/** 只截图看观感（不参与判据）：Argon 转盘的弧与中心环（173 起是带抗锯齿的图元，`engine/smoothShapesView.ts`）。 */
+const SPINNER = { startMs: 4000, endMs: 7000, sampleMs: 4600 } as const
 
 function osuText(): string {
   return `osu file format v14
@@ -54,6 +56,7 @@ SliderTickRate:1
 
 [HitObjects]
 ${SLIDER.x0},${SLIDER.y},${SLIDER.startMs},6,0,L|${SLIDER.x1}:${SLIDER.y},1,300
+256,192,${SPINNER.startMs},12,0,${SPINNER.endMs}
 `
 }
 
@@ -72,7 +75,25 @@ async function pauseAndSettle(page: Page): Promise<void> {
   await page.waitForTimeout(800)
 }
 
-test('滑条体：画布不开 MSAA 时圆头边缘仍是平滑的（官方路径纹理的 2% 渐变），边框与体心颜色照官方', async ({ page }, info) => {
+/** 截图落盘：本机 `OW_173_SHOTS`，远端队列 `OW_ARTIFACT_DIR`（跑完拉回）。 */
+function saveShot(name: string, png: Buffer): void {
+  const dir = process.env.OW_173_SHOTS ?? process.env.OW_ARTIFACT_DIR
+  if (!dir) return
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, name), png)
+}
+
+for (const dpr of [1, 2] as const) {
+  test.describe(`DPR ${dpr}`, () => {
+    test.use({ deviceScaleFactor: dpr })
+    test('滑条体：画布不开 MSAA 时圆头边缘仍是平滑的（官方路径纹理的 2% 渐变），边框与体心颜色照官方', async ({ page }, info) => {
+      await runEdgeProbe(page, info, dpr)
+    })
+  })
+}
+
+async function runEdgeProbe(page: Page, info: TestInfo, dpr: number): Promise<void> {
+
   const play = await startPlay17b(page, buildOsz17b(osuText(), '173 EDGE.osu', 6000), '173-edge', { breakLighten: false })
   await pauseAndSettle(page)
   await syncCanvasFrames(page)
@@ -91,18 +112,21 @@ test('滑条体：画布不开 MSAA 时圆头边缘仍是平滑的（官方路�
   const o = play.toClient(0, 0)
   const k = play.toClient(1, 0).x - o.x
   const tail = play.toClient(SLIDER.x1, SLIDER.y)
-  const r = ARGON_PATH_RADIUS_OSU * k
-  const half = Math.ceil(r * 1.6)
+  const rCss = ARGON_PATH_RADIUS_OSU * k
+  const half = Math.ceil(rCss * 1.6)
   const clip = { x: Math.round(tail.x - half), y: Math.round(tail.y - half), width: 2 * half, height: 2 * half }
   const png = await page.screenshot({ clip })
-  const dir = process.env.OW_173_SHOTS
-  if (dir) {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, `tail-cap-${info.repeatEachIndex}.png`), png)
-  }
+  saveShot(`tail-cap-dpr${dpr}-${info.repeatEachIndex}.png`, png)
+  // 整条滑条（看观感用，不参与判据）。
+  const head = play.toClient(SLIDER.x0, SLIDER.y)
+  const wide = { x: Math.round(head.x - 2 * rCss), y: Math.round(head.y - 2 * rCss), width: Math.round(tail.x - head.x + 4 * rCss), height: Math.round(4 * rCss) }
+  saveShot(`slider-dpr${dpr}-${info.repeatEachIndex}.png`, await page.screenshot({ clip: wide }))
   const img = decodePng(png)
-  const cx = tail.x - clip.x
-  const cy = tail.y - clip.y
+  expect(img.width, '截图是设备像素').toBe(clip.width * dpr)
+  // 下面都在设备像素里量：圆心、半径、环带宽都乘 DPR。
+  const cx = (tail.x - clip.x) * dpr
+  const cy = (tail.y - clip.y) * dpr
+  const r = rCss * dpr
   const px = (x: number, y: number): Rgb => {
     const p = img.getPixel(Math.round(x), Math.round(y))
     return [p[0], p[1], p[2]]
@@ -144,7 +168,15 @@ test('滑条体：画布不开 MSAA 时圆头边缘仍是平滑的（官方路�
     }
   }
   const ratio = partial / ring
-  info.annotations.push({ type: '173-edge', description: `r=${r.toFixed(2)}px ring=${ring} partial=${partial} inside=${inside} ratio=${ratio.toFixed(3)} bg=${bg.map((v) => v.toFixed(0))} combo=${combo}` })
+  info.annotations.push({ type: '173-edge', description: `dpr=${dpr} r=${r.toFixed(2)}px ring=${ring} partial=${partial} inside=${inside} ratio=${ratio.toFixed(3)} bg=${bg.map((v) => v.toFixed(0))} combo=${combo}` })
   expect(inside, '环带里有被边框盖满的像素（圆头确实画在这里）').toBeGreaterThan(ring * 0.2)
   expect(ratio, `圆头边缘的部分覆盖像素占环带 ${(ratio * 100).toFixed(1)}%（硬台阶时近 0）`).toBeGreaterThanOrEqual(0.12)
-})
+
+  // 转盘（只截图）。
+  await seekToTrackTime(page, SPINNER.sampleMs)
+  await waitForNextRenderFrame(page)
+  await waitForNextRenderFrame(page)
+  const sc = play.toClient(256, 192)
+  const sr = Math.round(200 * k)
+  saveShot(`spinner-dpr${dpr}-${info.repeatEachIndex}.png`, await page.screenshot({ clip: { x: Math.round(sc.x - sr), y: Math.round(sc.y - sr), width: 2 * sr, height: 2 * sr } }))
+}

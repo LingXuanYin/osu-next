@@ -1,0 +1,169 @@
+// 173：抗锯齿图元的 Pixi 网格（顶点数据与做法见 `smoothShapes.ts` 的文件头）。用法同 `Graphics`：每帧 `clear()` 再画；一次绘制调用画完这一批。
+//
+// 只在浏览器里构造（`GlProgram.from` 要探测上下文；node 单测里用 taiko 测试工具的 document 桩）。
+
+import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
+import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill } from './smoothShapes.ts'
+
+const VERTEX = `
+in vec2 aPosition;
+in vec2 aLocal;
+in vec4 aShape;
+in float aKind;
+in vec4 aColor;
+
+out vec2 vLocal;
+out vec4 vShape;
+out float vKind;
+out vec4 vColor;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform vec4 uWorldColorAlpha;
+uniform mat3 uTransformMatrix;
+uniform vec4 uColor;
+
+void main(void)
+{
+    mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;
+    gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
+    vLocal = aLocal;
+    vShape = aShape;
+    vKind = aKind;
+    vColor = aColor * uColor * uWorldColorAlpha;
+}
+`
+
+/** 有符号距离（内负外正）：圆弧带用 iq 的 `sdArc`（对称轴 +y，sc = (sin 半跨度, cos 半跨度)），圆角矩形用 `sdRoundBox`。覆盖率是一个设备像素宽的线性坡度。 */
+export const SMOOTH_SHAPE_FRAGMENT = `precision highp float;
+in vec2 vLocal;
+in vec4 vShape;
+in float vKind;
+in vec4 vColor;
+out vec4 finalColor;
+
+float sdArc(vec2 p, vec2 sc, float ra, float rb)
+{
+    p.x = abs(p.x);
+    return ((sc.y * p.x > sc.x * p.y) ? length(p - sc * ra) : abs(length(p) - ra)) - rb;
+}
+
+float sdRoundBox(vec2 p, vec2 b, float r)
+{
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+void main(void)
+{
+    float d = vKind < 0.5 ? sdArc(vLocal, vShape.zw, vShape.x, vShape.y) : sdRoundBox(vLocal, vShape.xy, vShape.z);
+    float w = max(fwidth(d), 1e-4);
+    float cover = clamp(0.5 - d / w, 0.0, 1.0);
+    finalColor = clamp(vColor, 0.0, 1.0) * cover;
+}
+`
+
+let program: GlProgram | null = null
+const STRIDE_BYTES = SMOOTH_SHAPE_VERTEX_FLOATS * 4
+
+/** 一批抗锯齿图元（一个网格、一次绘制）。坐标与 `Graphics` 一样是自己的局部坐标；`tint` / `alpha` / `blendMode` 照常生效。 */
+export class SmoothShapes extends Mesh<Geometry, Shader> {
+  private readonly batch = new SmoothShapeBatch()
+  private readonly vertexBuffer: Buffer
+  private readonly indexBuffer: Buffer
+  private indices = new Uint32Array(0)
+  private dirty = false
+
+  constructor() {
+    program ??= GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' })
+    const vertexBuffer = new Buffer({ data: new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: 'smooth-shapes-vertices' })
+    const indexBuffer = new Buffer({ data: new Uint32Array(6), usage: BufferUsage.INDEX | BufferUsage.COPY_DST, label: 'smooth-shapes-indices' })
+    const attr = (format: 'float32' | 'float32x2' | 'float32x4', offset: number) => ({ buffer: vertexBuffer, format, stride: STRIDE_BYTES, offset })
+    const geometry = new Geometry({
+      attributes: {
+        aPosition: attr('float32x2', 0),
+        aLocal: attr('float32x2', 8),
+        aShape: attr('float32x4', 16),
+        aKind: attr('float32', 32),
+        aColor: attr('float32x4', 36),
+      },
+      indexBuffer,
+      topology: 'triangle-list',
+    })
+    super({ geometry, shader: new Shader({ glProgram: program, resources: {} }) })
+    this.vertexBuffer = vertexBuffer
+    this.indexBuffer = indexBuffer
+    this.renderable = false
+    // 画完一帧的所有图元之后、渲染之前才上传一次（同一帧里多次 clear / 画不重复上传）。
+    this.onRender = () => this.flush()
+  }
+
+  /** 已画的图元数（测试与读数用）。 */
+  get shapeCount(): number {
+    return this.batch.count
+  }
+
+  clear(): this {
+    this.batch.clear()
+    this.dirty = true
+    this.renderable = false
+    return this
+  }
+
+  arc(cx: number, cy: number, radius: number, start: number, end: number, width: number, fill: SmoothFill): this {
+    this.batch.arc(cx, cy, radius, start, end, width, fill)
+    return this.touched()
+  }
+
+  ring(cx: number, cy: number, radius: number, width: number, fill: SmoothFill): this {
+    this.batch.ring(cx, cy, radius, width, fill)
+    return this.touched()
+  }
+
+  disc(cx: number, cy: number, radius: number, fill: SmoothFill): this {
+    this.batch.disc(cx, cy, radius, fill)
+    return this.touched()
+  }
+
+  roundRect(x: number, y: number, w: number, h: number, radius: number, fill: SmoothFill): this {
+    this.batch.roundRect(x, y, w, h, radius, fill)
+    return this.touched()
+  }
+
+  private touched(): this {
+    this.dirty = true
+    this.renderable = true
+    return this
+  }
+
+  /** 把这一批写进 GPU 缓冲（包围盒随之更新）。渲染前自动调；要在渲染前读包围盒时也可以手动调。 */
+  flush(): void {
+    if (!this.dirty) return
+    this.dirty = false
+    const n = this.batch.count
+    if (n === 0) return
+    if (this.indices.length < n * 6) {
+      this.indices = new Uint32Array(Math.max(n * 6, this.indices.length * 2))
+      for (let q = 0; q < this.indices.length / 6; q++) {
+        const v = q * 4
+        const o = q * 6
+        this.indices[o] = v
+        this.indices[o + 1] = v + 1
+        this.indices[o + 2] = v + 2
+        this.indices[o + 3] = v
+        this.indices[o + 4] = v + 2
+        this.indices[o + 5] = v + 3
+      }
+    }
+    this.vertexBuffer.data = this.batch.vertices.subarray(0, n * 4 * SMOOTH_SHAPE_VERTEX_FLOATS)
+    this.indexBuffer.data = this.indices.subarray(0, n * 6)
+  }
+
+  override destroy(options?: Parameters<Mesh['destroy']>[0]): void {
+    const geometry = this.geometry
+    const shader = this.shader
+    super.destroy(options)
+    geometry.destroy(true)
+    shader?.destroy(false)
+  }
+}

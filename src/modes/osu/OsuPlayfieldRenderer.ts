@@ -11,6 +11,7 @@
 
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import type { SmoothPathView } from '../../engine/smoothPathView.ts'
+import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
 import { getSkinTextureSync, getSkinTextureScale, skinTexturesFor, type OsuSkinTextures } from './skinTextureBridge.ts'
@@ -336,7 +337,8 @@ interface SliderVisual {
   /** 173：滑条体是官方的平滑路径（`engine/smoothPathView.ts`）：路径画进离屏、按路径纹理着色、整体乘 `bodyAlpha`（官方整块体画成一张图再整体乘 alpha，17f）。
    *  坐标是 osu!px，`body.root` 按画布比例缩放。边缘平滑来自路径纹理最外 2% 的 alpha 渐变，不靠 MSAA。 */
   readonly body: SmoothPathView
-  readonly ticks: Graphics
+  /** 173：tick 圈画成带抗锯齿的环（`engine/smoothShapesView.ts`；官方 `ArgonSliderScorePoint` 是带边框的 `CircularContainer`，遮罩着色器抹边）。 */
+  readonly ticks: SmoothShapes
   /** 导入皮肤的滑条球（一张精灵）。内置外观画 `ballArgon`。 */
   readonly ball: Sprite
   /** 17f：内置滑条球（Argon：填充、方向箭头、边框）；与 `ball` 同在部件容器里，每帧按皮肤切显隐。 */
@@ -979,7 +981,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const ringAlpha = (hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1) * arrowPose.alpha
         tickAlphas.push(ringAlpha)
         const r = TICK_RADIUS_CANVAS_BASE * k * (s.radius / 32)
-        visual.ticks.circle(p.x, p.y, r).stroke({ width: Math.max(1, r / 4), color: 0xffffff, alpha: ringAlpha })
+        visual.ticks.ring(p.x, p.y, r, Math.max(1, r / 4), { color: 0xffffff, alpha: ringAlpha })
       }
       const angle = repeatArrowAngleRad(s.pathPoints, index) ?? 0
       const slot = visual.arrows[index % ARGON_ARROW_SLOTS]!
@@ -1183,12 +1185,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const scale = unitPx * popScale
       outerDiameterPx = ARGON_TICK_SIZE * scale
       borderPx = ARGON_TICK_BORDER * scale
-      visual.ticks.circle(p.x, p.y, outerDiameterPx / 2 - borderPx / 2).stroke({ width: borderPx, color: tint, alpha })
+      visual.ticks.ring(p.x, p.y, outerDiameterPx / 2 - borderPx / 2, borderPx, { color: tint, alpha })
     } else {
       const r = TICK_RADIUS_CANVAS_BASE * transform.scale * (s.radius / 32) * popScale // 半径随 CS 粗略缩放，非官方精确公式
       borderPx = Math.max(1, r / 4)
       outerDiameterPx = 2 * r + borderPx
-      visual.ticks.circle(p.x, p.y, r).stroke({ width: borderPx, color: 0xffffff, alpha })
+      visual.ticks.ring(p.x, p.y, r, borderPx, { color: 0xffffff, alpha })
     }
     let read = visual.tickReads[visual.tickReadCount]
     if (!read) {
@@ -1216,7 +1218,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     }
 
     const body = this.nodes.smoothPath() // 173：每个滑条各自一套几何与路径纹理，永不共享。
-    const ticks = this.nodes.graphics()
+    const ticks = this.nodes.smoothShapes()
     const ball = this.nodes.sprite(getSkinTextureSync('sliderball'))
     const follow = this.nodes.sprite(getSkinTextureSync('sliderfollowcircle'))
     const tail = this.nodes.sprite(getSkinTextureSync('hitcircle')) // 占位纹理，updateSliderVisual 里按需替换

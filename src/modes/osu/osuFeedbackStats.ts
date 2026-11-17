@@ -10,6 +10,7 @@
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
 import { SmoothPathView } from '../../engine/smoothPathView.ts'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
 import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
@@ -46,6 +47,12 @@ export class OsuNodeFactory {
   graphics(): Graphics {
     this.counts.Graphics += 1
     return new Graphics()
+  }
+
+  /** 173：带抗锯齿的圆 / 环 / 弧（顶替靠 MSAA 抹边的 `Graphics`，计在 Graphics 名下）。 */
+  smoothShapes(): SmoothShapes {
+    this.counts.Graphics += 1
+    return new SmoothShapes()
   }
 
   /** 173：滑条体（官方平滑路径：网格 + 着色趟滤镜 + 路径纹理）。 */

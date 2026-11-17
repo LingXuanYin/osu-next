@@ -158,6 +158,7 @@ export class SmoothPathView {
   private readonly prepassUniforms = new UniformGroup({ uRadius: { value: 1, type: 'f32' } })
   private readonly colourUniforms = new UniformGroup({ uAlpha: { value: 1, type: 'f32' } })
   private readonly filter: Filter
+  private ownAlpha = 1
   private pixels = new Uint8Array(2 * 4)
   private source = makePathSource(this.pixels, 2)
 
@@ -191,6 +192,11 @@ export class SmoothPathView {
     this.root.addChild(this.mesh)
     this.root.filters = [this.filter]
     this.root.label = 'smooth-path'
+    // 预备趟写的是编码后的距离，不能乘颜色 / 透明度（Pixi 会把祖先的 alpha 乘进网格的 uColor，这里的着色器不用它），
+    // 所以祖先容器的透明度（失败时物件层淡出等）在着色趟上乘：渲染前取一次链上的累计 alpha。
+    this.root.onRender = () => {
+      this.colourUniforms.uniforms.uAlpha = this.ownAlpha * this.root.getGlobalAlpha(false)
+    }
   }
 
   /** 路径的点（前 `count` 个）与半径（局部单位）。 */
@@ -235,13 +241,13 @@ export class SmoothPathView {
     old.destroy()
   }
 
-  /** 整条路径的不透明度（官方缓冲画回时的 alpha）。 */
+  /** 整条路径的不透明度（官方缓冲画回时的 alpha）。祖先容器的透明度在渲染时再乘上去（见构造函数里的 `onRender`）。 */
   set alpha(value: number) {
-    this.colourUniforms.uniforms.uAlpha = value
+    this.ownAlpha = value
   }
 
   get alpha(): number {
-    return this.colourUniforms.uniforms.uAlpha as number
+    return this.ownAlpha
   }
 
   /** 销毁容器、网格、几何缓冲、着色器、滤镜与路径纹理（共享的两个程序留着给别的路径）。容器已被上层连带销毁时只收拾其余资源。 */

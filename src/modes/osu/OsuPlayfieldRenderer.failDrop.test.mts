@@ -12,6 +12,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Container, Graphics, Mesh, Sprite, Text } from 'pixi.js'
+import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
 import type { FailDropSnapshot } from '../shared/failDropHook.ts'
@@ -116,13 +117,14 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //   圆 A、圆 B、滑条头圈各 [Sprite, Sprite, Sprite, Text]
   //   Graphics(ticks), Sprite(tail), Sprite(tailOverlay), Sprite(ball), Sprite(follow), Sprite(arrow)
   //   Sprite(glow), Sprite(disc), Sprite(ring)
-  //   (6) 173：滑条体从 Graphics 描边换成官方的平滑路径（`engine/smoothPathView.ts`）：身体内层里是挂着着色趟滤镜的容器，叶子是预备趟的网格。
+  //   (6) 173：滑条体从 Graphics 描边换成官方的平滑路径（`engine/smoothPathView.ts`）：身体内层里是挂着着色趟滤镜的容器，叶子是预备趟的网格；
+  //       tick 圈与 Argon 转盘的弧、中心环换成带抗锯齿的图元（`engine/smoothShapesView.ts`），盘的遮罩仍是 Graphics。
   const want = [
     Mesh, // 滑条体（平滑路径的预备趟网格）
     Sprite, // 尾
     Sprite, // 尾 overlay
     Sprite, // 尾 kiai 闪（39m）
-    Graphics, // ticks
+    SmoothShapes, // ticks（173：带抗锯齿的环）
     ...[0, 1, 2, 3].flatMap(() => [Sprite, Sprite, Sprite, Sprite]), // 折返箭头槽：胶囊、图标、边饰、导入箭头
     ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]), // 圆 A、圆 B、滑条头圈
     Sprite, // 导入的球
@@ -132,11 +134,11 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     Sprite, // 跟随圈
     Sprite, // Argon 转盘：填充圆
     ...Array.from({ length: 25 }, () => Sprite), // 25 根刻度
-    Graphics, // 环弧
-    Graphics, // 进度弧辉光
-    Graphics, // 进度弧
+    SmoothShapes, // 环弧（173）
+    SmoothShapes, // 进度弧辉光
+    SmoothShapes, // 进度弧
     Graphics, // 盘的遮罩
-    Graphics, // 中心环
+    SmoothShapes, // 中心环
     Text, // bonus 读数
     Text, // RPM 数字
     Text, // RPM 标签
@@ -163,7 +165,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   const partsShake = body!.children[1] as Container
   assert.deepEqual(
     partsShake.children.map((c) => c.constructor.name),
-    ['Sprite', 'Sprite', 'Sprite', 'Graphics', ...[0, 1, 2, 3].flatMap(() => ['Container', 'Sprite'])], // 39m：尾 overlay 之后多一个尾的 kiai 闪
+    ['Sprite', 'Sprite', 'Sprite', 'SmoothShapes', ...[0, 1, 2, 3].flatMap(() => ['Container', 'Sprite'])], // 39m：尾 overlay 之后多一个尾的 kiai 闪
   )
   assert.deepEqual(
     parts!.children.map((c) => c.constructor.name),
