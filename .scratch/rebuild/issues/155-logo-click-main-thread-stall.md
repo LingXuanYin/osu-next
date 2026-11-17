@@ -17,3 +17,7 @@
 - [ ] 改前 / 改后各 ×20 远端成对读数与 trace，改后点击到首帧 p95 ≤ 60 ms。
 - [ ] 05d、117 的逐帧采样用例保持绿；`npm run check` 退出 0。
 - [ ] 与 142 的 GPU 光栅长帧区分：这里是主线程任务，不是光栅。
+
+## 补充线索（142 c-raster，2026-11-17）
+
+140 留下的冷浏览器 trace（`c-perf3/trace/menu-expand-longframes.txt`，点击后约 155 ms 那一帧）里，渲染进程主线程上有一段 96 ms 的 `SkCanvas::drawPicture`，套在一个 111 ms 的 `PostTaskToMainThread` 里。它在主线程上，不是 GPU 编译。142 的 A 场景里，点击后 120–240 ms 的两帧（117、153 ms）也落在这一段。取证时把冷浏览器和暖浏览器分开量（`tools/local/README.md`「量长帧先分冷暖」）：如果暖读数里没有这一段，它就是首次编译的连带开销，按 142 的裁定处理。
