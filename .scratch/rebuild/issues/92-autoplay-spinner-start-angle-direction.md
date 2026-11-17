@@ -1,6 +1,6 @@
 # 92：autoplay 转盘的起始角、转向、坐标公式与官方不同（只影响回放光标画法）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（观感 parity） · **区域**：回放 / autoplay
 **来源**：收尾批次段 c-replay（2026-11-15，67）实现方回报
@@ -43,3 +43,5 @@ Acceptance criteria：
 - 原有 12 组夹具判定 / bonus / 总分 / rank 逐位不变（HT / DT 速率夹具照旧）；npm run check 退出 0。
 - 拔线：把方向恒改回 +1 或把公式改回 (sin,cos)，新用例红。
 - Out of scope：moveToHitObject 的缓动光标帧与「reaction time」等待（本仓 autoplay 没有，属另一类 parity，如要做另开票）。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-mania：转盘起点与转向照 OsuAutoGenerator，坐标 (cos, sin)，帧时刻取整，spinsRequired 0 不出帧。票面写的 `1000/60 / rate` 有误，官方是乘（OsuAutoGeneratorBase.cs:80 → ModRateAdjust.cs:26），实现按官方。切线向量两行照官方逐字（第二行用已改写的 X，OsuAutoGenerator.cs:211-212）。移向物件的缓动光标帧与起始帧 (256,500) 开成 153。
