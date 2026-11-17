@@ -205,3 +205,52 @@ test('decodeForPlay：交给 decodeAudioData 的是一份拷贝，原始字节�
   await decodeForPlay(fakeContext, bytes)
   assert.equal(received.length, 2)
 })
+
+// 105：结算页「重试」每次从归档重新切一份字节（对象身份必变），缓存要按调用方给的稳定键（归档对象 + 音频文件名）认，不按字节对象认。
+// 键缺省时仍按字节身份（上面各条）。
+const key = (source: object, name = 'audio.mp3') => ({ source, name })
+
+test('105 稳定键：同一键、字节是内容相同的另一份对象，decoded 命中缓存，不再解码', async () => {
+  const { cache, decodeCalls } = harness()
+  const ctx = context()
+  const archive = {}
+  const first = await cache.decoded(ctx, new ArrayBuffer(8), key(archive))
+  const second = await cache.decoded(ctx, new ArrayBuffer(8), key(archive))
+  assert.equal(second, first)
+  assert.equal(decodeCalls.length, 1)
+})
+
+test('105 稳定键：stretched 同样——同键同 tempo、字节对象换了，不再解码、不再伸缩', async () => {
+  const { cache, decodeCalls, stretchCalls } = harness()
+  const ctx = context()
+  const archive = {}
+  const first = await cache.stretched(ctx, new ArrayBuffer(8), 1.5, key(archive))
+  const second = await cache.stretched(ctx, new ArrayBuffer(8), 1.5, key(archive))
+  assert.equal(second, first)
+  assert.equal(decodeCalls.length, 1)
+  assert.equal(stretchCalls.length, 1)
+})
+
+test('105 稳定键：换键（别的归档，或同归档别的音频文件）不命中，且只保留当前这一首', async () => {
+  const { cache, decodeCalls } = harness()
+  const ctx = context()
+  const archiveA = {}
+  const archiveB = {}
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archiveA))
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archiveB))
+  assert.equal(decodeCalls.length, 2, '换归档')
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archiveB, 'other.mp3'))
+  assert.equal(decodeCalls.length, 3, '同归档换音频文件')
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archiveA))
+  assert.equal(decodeCalls.length, 4, '换回旧的也要重新解码')
+})
+
+test('105 稳定键：release 之后同键也不命中', async () => {
+  const { cache, decodeCalls } = harness()
+  const ctx = context()
+  const archive = {}
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archive))
+  cache.release()
+  await cache.decoded(ctx, new ArrayBuffer(8), key(archive))
+  assert.equal(decodeCalls.length, 2)
+})
