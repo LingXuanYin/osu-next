@@ -1,6 +1,6 @@
 # 81：旧版皮肤 mania 长条断开后身体不变暗
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：mania 皮肤
 **来源**：77 号票分诊（2026-11-15）的附带发现
@@ -38,3 +38,5 @@
 
 ## Acceptance criteria
 先红测试放在 src/modes/mania/ManiaPlayfieldRenderer.legacyPieces.test.mts（旧版部件的渲染器单测接缝，用注入的皮肤贴图 + 读数钩子）与 ManiaRuleset.holdJudgements.test.mts / ManiaRuleset.seek.test.mts（字段的时刻与倒回）：(1) 头未命中、提前松手、尾漏三种各自在对应判定时刻前 tint 乘数为 1、之后 60 ms 内单调降到 169/255、之后恒定；(2) 三种同时满足时取最先的；(3) 全程命中的长条永远不变暗；(4) 内置外观与 Argon 不变暗；(5) seek 到发生之前 missingStartMs 回 null。拔线：渲染器不读该字段 ⇒ (1) 红。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-mania：旧版皮肤长条头漏 / 身断 / 尾漏后头、身、尾 60 ms 线性变暗到 169/255（官方三件都变暗，票面只写身体，按官方做）；内置外观与 Argon 不动。

@@ -1,6 +1,6 @@
 # 104：未选中难度面板的谱师名，压在三角纹交叉处时可能 < 4.5:1
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌页难度面板
 **来源**：收尾批次段 c-ss5（102，2026-11-16）实现方回报
@@ -56,3 +56,5 @@
 2. 改字色后单测变绿；再加一条对照：用 --text-secondary 时该格 < 4.5（证明测试能分辨对错）。
 3. 真实像素复核（可选，M 档）：照 73 的 A/B 截图量法给未选中行加一个用例，用 page.addInitScript 把 crypto.randomUUID 定成固定序列并把三角纹摆到最坏位置（c-sweep 的做法），或多次导入取最坏；执行前先读 tools/local/README.md。
 4. 凡改 .svelte 的，跑 impeccable detect --json 并按 CLAUDE.md 处理发现，视觉三轮截图（同一个面板在 4 个星级上看谱师名）。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-select3：谱师名改官方 Content2，三角纹最坏相位对比度 3.38→4.77（悬停 3.23→4.51）；先红 songSelectRowContrast 三角纹交叉格。

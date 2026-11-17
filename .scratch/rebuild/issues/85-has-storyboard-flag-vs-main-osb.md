@@ -1,6 +1,6 @@
 # 85：「有故事板」标记按归档里有没有任意 .osb 判断，与 48t 后只播主文件名的 .osb 不一致
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：谱面库
 **来源**：收尾批次段 c-skin1（2026-11-15，48t）实现方回报
@@ -37,3 +37,5 @@
 
 ## Acceptance criteria
 先红放 src/beatmap/osz.test.mts（单测接缝，现有 :292 用例旁）：(1) 只带文件名不相符的 'story.osb' 的集 ⇒ meta.hasStoryboard === false（现状 true，红）；(2) 带「艺术家 - 标题 (谱师).osb」相符文件的集 ⇒ true；(3) 只有 .osu 内联故事板事件、无 .osb ⇒ true；(4) loadOsz、loadOszNarrow、lazy（无 calculateStarRating）三条路径结果一致。注意现有 :292 夹具文件名 'story.osb' 要改成相符名字，否则会因为新语义转红。不需要浏览器。
+
+- 2026-11-17 leader 关票：并入集成分支 `faa04d51`。c-select3：hasStoryboard 只认与主故事板同名的 .osb 或 .osu 内联事件，三条导入路径一致；先红 osz.test.mts。

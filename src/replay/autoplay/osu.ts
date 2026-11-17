@@ -5,10 +5,10 @@
 // 从根上排除了任何 mods/CS 换算分叉的风险。
 //
 // **本文件目标是"打出全连"，不是复刻官方 Autoplay 的运镜观感**（缓动曲线/225BPM 换手
-// 都不在这里——见 25 号票最终报告"已知偏离"一节；转盘转速 67 起照官方）。circles 直接命中圆心；滑条按固定步长
+// 都不在这里——见 25 号票最终报告"已知偏离"一节；转盘转速 67 起、起点 / 转向 / 坐标公式 / 步长 92 起照官方）。circles 直接命中圆心；滑条按固定步长
 // （8ms）沿路径连续采样光标位置，跟随圈半径是命中圈半径的 2.4 倍（`OsuRuleset.ts` 的
 // `FOLLOW_AREA`），8ms 的采样间距在正常滑条速度下产生的路径位移远小于这个容差；转盘按固定角速度
-// 画圆：官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477rpm，`SPINNER_RADS_PER_MS`），高于官方 OD10 时的最高 bonus
+// 画圆（起点、转向、步长见 `framesForSpinner`）：官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477rpm，`SPINNER_RADS_PER_MS`），高于官方 OD10 时的最高 bonus
 // 门槛（430rpm），所以稳定越过 `spinsRequired`。这是墙钟转速：帧角度先除以 mod 速率（官方同款，见 `framesForSpinner`），
 // ruleset 计入时再乘回来，所以任何速率下计入的转速都是 0.05 rad/ms。
 //
@@ -23,7 +23,6 @@ import type { OsuRuleset, OsuSliderState, OsuSpinnerState, OsuInputEvent } from 
 import type { ReplayFrame } from '../types.ts'
 
 const SLIDER_SAMPLE_STEP_MS = 8
-const SPINNER_SAMPLE_STEP_MS = 8
 /**
  * 转盘角速度（rad/ms），照官方 `OsuAutoGenerator.cs:344-347`（pinned-b11b274d）：
  *
@@ -110,38 +109,112 @@ function framesForSlider(slider: OsuSliderState): ReplayFrame[] {
   return frames
 }
 
-function spinnerPositionAt(spinner: OsuSpinnerState, angleRad: number): { x: number; y: number } {
-  return { x: spinner.x + SPINNER_RADIUS * Math.sin(angleRad), y: spinner.y + SPINNER_RADIUS * Math.cos(angleRad) }
+/** 官方 `OsuAutoGeneratorBase.CirclePosition`（`:118`）：`(cos t · r, sin t · r)`，先算双精度再转 float。 */
+function circleOffset(angleRad: number, radius: number): { x: number; y: number } {
+  return { x: f32(Math.cos(angleRad) * radius), y: f32(Math.sin(angleRad) * radius) }
 }
 
 /**
- * 角速度按墙钟算：每一步的角度增量 = 谱面时间差 ÷ 上一步时刻的 mod 速率 × 角速度，照官方 `OsuAutoGenerator.cs:361-377` 的循环（单精度累加：
- * `angle += (float)t * radsPerMillisecond`，`t` 是 `ApplyModsToTimeDelta(previousFrame, nextFrame)`，`OsuAutoGeneratorBase.cs:58-66`）。ruleset 计入时再乘回速率（47v，
- * `SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_RADS_PER_MS`（0.05 rad/ms），与速率无关。
+ * 官方 `OsuAutoGenerator.calcSpinnerStartPosAndDirection`（`:187-228`，pinned-b11b274d）：从前一帧的光标位置 `prev` 定转盘的起点与转向。
+ * 圈外：起点是从 prev 到圆的切线点，转向 -1（`asin(R/d) > 0` 恒成立）；圈内：圆上离 prev 最近的点，转向 +1；恰在圆心：圆心上方 R 处，转向 +1。
+ * 逐行照抄，C# `float` 运算每步 `f32`。**旋转切线向量那两行是官方既有写法**（`:211-212`）：第二行的 `X` 已经是上一行改写之后的新值，不是标准旋转，
+ * 照抄、不要「修正」成标准旋转（改了起点就和官方不同）。
  */
-function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number): ReplayFrame[] {
-  const times: number[] = []
-  for (let t = spinner.startTime; t < spinner.endTime; t += SPINNER_SAMPLE_STEP_MS) times.push(t)
-  times.push(spinner.endTime)
-
-  let angleRad = 0
-  const first = spinnerPositionAt(spinner, angleRad)
-  const frames: ReplayFrame[] = [down(first.x, first.y, times[0]!)]
-
-  for (let k = 1; k < times.length; k++) {
-    const previous = times[k - 1]!
-    const t = times[k]!
-    angleRad = f32(angleRad + f32(f32((t - previous) / rateAt(previous)) * SPINNER_RADS_PER_MS))
-    const pos = spinnerPositionAt(spinner, angleRad)
-    frames.push(move(pos.x, pos.y, t))
+function spinnerStartAndDirection(centre: { x: number; y: number }, prev: { x: number; y: number }): { start: { x: number; y: number }; direction: 1 | -1 } {
+  let ox = f32(centre.x - prev.x)
+  let oy = f32(centre.y - prev.y)
+  const length = f32(Math.sqrt(f32(f32(ox * ox) + f32(oy * oy))))
+  if (length > SPINNER_RADIUS) {
+    const distToTangentPoint = f32(Math.sqrt(f32(f32(length * length) - f32(SPINNER_RADIUS * SPINNER_RADIUS))))
+    const angle = f32(Math.asin(f32(SPINNER_RADIUS / length)))
+    const direction: 1 | -1 = angle > 0 ? -1 : 1
+    const cos = f32(Math.cos(angle))
+    const sin = f32(Math.sin(angle))
+    ox = f32(f32(ox * cos) - f32(oy * sin))
+    oy = f32(f32(ox * sin) + f32(oy * cos)) // 官方写法：这里的 ox 已是上一行的新值（:211-212）
+    const norm = f32(Math.sqrt(f32(f32(ox * ox) + f32(oy * oy))))
+    const scale = f32(1 / norm)
+    ox = f32(f32(ox * scale) * distToTangentPoint)
+    oy = f32(f32(oy * scale) * distToTangentPoint)
+    return { start: { x: f32(prev.x + ox), y: f32(prev.y + oy) }, direction }
   }
+  if (length > 0) {
+    const k = f32(SPINNER_RADIUS / length)
+    return { start: { x: f32(centre.x - f32(ox * k)), y: f32(centre.y - f32(oy * k)) }, direction: 1 }
+  }
+  return { start: { x: centre.x, y: f32(centre.y - SPINNER_RADIUS) }, direction: 1 }
+}
+
+/**
+ * 转盘的光标帧，照官方 `OsuAutoGenerator.addHitObjectClickFrames` 的转盘分支（`:343-377`，pinned-b11b274d）：
+ *   - 起点与转向：`prev`（前一帧的光标位置）经 `spinnerStartAndDirection`；第一帧（按下）就在这个起点；
+ *   - 起始角 = `atan2(起点 - 圆心)`（半径为 0 取 0）；每步 `angle += (float)t · 方向 · 角速度`；位置 = 圆心 + `CirclePosition(angle, 50)` = `(cos, sin) · 50`；
+ *   - 步长 `GetFrameDelay(t)` = `1000/60 × rate(t)`（`OsuAutoGeneratorBase.cs:80`，`ModRateAdjust.cs:26` 是乘；即真实时间恒为 60 Hz），帧时刻取整（`(int)nextFrame`），最后一帧落在 `endTime`；
+ *   - 角速度按墙钟算：每一步的谱面时间差 ÷ 上一帧时刻的 mod 速率（`ApplyModsToTimeDelta`，`OsuAutoGeneratorBase.cs:58-66`）× 角速度，单精度累加。ruleset 计入时再乘回速率
+ *     （47v，`SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_RADS_PER_MS`（0.05 rad/ms），与速率无关。
+ * 判定一侧（`OsuRuleset.advanceSpinner`）按相邻采样的有符号角度差累加、折叠到 ±180°，转向不影响计数。
+ */
+function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number, prev: { x: number; y: number }): ReplayFrame[] {
+  const centre = { x: spinner.x, y: spinner.y }
+  const { start, direction } = spinnerStartAndDirection(centre, prev)
+  const frames: ReplayFrame[] = [down(start.x, start.y, spinner.startTime)]
+
+  const dx = f32(start.x - centre.x)
+  const dy = f32(start.y - centre.y)
+  const radius = f32(Math.sqrt(f32(f32(dx * dx) + f32(dy * dy))))
+  let angleRad = radius === 0 ? 0 : f32(Math.atan2(dy, dx))
+  const positionAtAngle = (a: number): { x: number; y: number } => {
+    const o = circleOffset(a, SPINNER_RADIUS)
+    return { x: f32(centre.x + o.x), y: f32(centre.y + o.y) }
+  }
+  const advance = (previous: number, t: number): void => {
+    // (float)(ApplyModsToTimeDelta(previousFrame, t) * spinnerDirection) * radsPerMillisecond
+    angleRad = f32(angleRad + f32(f32(((t - previous) / rateAt(previous)) * direction) * SPINNER_RADS_PER_MS))
+  }
+
+  let previous = spinner.startTime
+  for (let next = spinner.startTime + (1000 / 60) * rateAt(spinner.startTime); next < spinner.endTime; next += (1000 / 60) * rateAt(next)) {
+    advance(previous, next)
+    const pos = positionAtAngle(angleRad)
+    frames.push(move(pos.x, pos.y, Math.trunc(next)))
+    previous = next
+  }
+  advance(previous, spinner.endTime)
+  const end = positionAtAngle(angleRad)
+  frames.push(move(end.x, end.y, spinner.endTime))
 
   // 最后一个采样点上松手：它与上一条 move 同刻，排序稳定所以仍排在 move 之后，
   // 那一次 `advance()` 会先把 move 的采样扫进积分再判定转盘。
-  const last = times[times.length - 1]!
-  const lastPos = spinnerPositionAt(spinner, angleRad)
-  frames.push(up(lastPos.x, lastPos.y, last))
+  frames.push(up(end.x, end.y, spinner.endTime))
   return frames
+}
+
+/**
+ * 全部转盘的帧。每个转盘开始时「前一帧的光标位置」是官方 `Frames[^1].Position`（`OsuAutoGenerator.cs:155`）。本仓 autoplay 没有 `moveToHitObject` 的缓动光标帧，帧只落在
+ * 按下 / 抬起 / 转盘 / 滑条采样上，所以取谱面顺序里前一个会出帧的物件的末位置：圆是自身位置，滑条是尾位置，转盘是它的末帧位置；第一个物件取官方的起始帧 (256, 500)（`:84`）。
+ * `spinsRequired == 0` 的转盘官方直接返回、不出帧（`:151-153`），不算前一个物件，也不出帧。
+ */
+function framesForSpinners(ruleset: OsuRuleset, rateAt: (trackTimeMs: number) => number): ReplayFrame[] {
+  type Entry = { order: number; spinner: OsuSpinnerState | null; end: { x: number; y: number } | null }
+  const entries: Entry[] = []
+  for (const c of ruleset.circleStates) if (!c.sliderRef) entries.push({ order: c.beatmapOrder, spinner: null, end: { x: c.x, y: c.y } })
+  for (const s of ruleset.sliderStates) entries.push({ order: s.beatmapOrder, spinner: null, end: ballPositionAt(s, s.endTime) })
+  for (const sp of ruleset.spinnerStates) if (sp.spinsRequired > 0) entries.push({ order: sp.beatmapOrder, spinner: sp, end: null })
+  entries.sort((a, b) => a.order - b.order)
+
+  const out: ReplayFrame[] = []
+  let prev = { x: 256, y: 500 }
+  for (const e of entries) {
+    if (e.spinner === null) {
+      prev = e.end!
+      continue
+    }
+    const frames = framesForSpinner(e.spinner, rateAt, prev)
+    out.push(...frames)
+    const last = frames[frames.length - 1]!.action as OsuInputEvent
+    prev = { x: last.x, y: last.y }
+  }
+  return out
 }
 
 /**
@@ -161,7 +234,7 @@ export function generateOsuAutoplayFrames(ruleset: OsuRuleset, rateAt: (trackTim
   }
 
   for (const s of ruleset.sliderStates) frames.push(...framesForSlider(s))
-  for (const sp of ruleset.spinnerStates) frames.push(...framesForSpinner(sp, rateAt))
+  frames.push(...framesForSpinners(ruleset, rateAt))
 
   frames.sort((a, b) => a.timeMs - b.timeMs)
   return withKeyActions(frames)

@@ -727,12 +727,16 @@ export async function driveSpinner(
 /**
  * 滑条驱动：到 `pressAtMs` 在滑条头按下，之后每个定时器步把光标挪到钩子读到的球的位置（球还没出现时留在头上），
  * `releaseAtMs`（可空）到了就松开并停止移动，`untilMs` 到了结束（没松开的在这里松开）。`sliderIndex` 是滑条的序号（不是头圈的序号）。
+ *
+ * 82：返回取证读数（用例写进 annotation）。远端并发时 E7 的 S2 前提「尾也被追踪命中」曾 10 次掉 1 次，推断是页面停顿时光标落后球超过跟随区（没有证实）：
+ * `maxStepGapMs` = 相邻两次步进的最大间隔（页面停顿的长度），`maxLagPx` = 一次步进读到的球位置与上一次派发的光标位置的最大距离（停顿期间球跑出去多远，页内坐标），
+ * `steps` = 步进次数。下次再红时看这三个数就能分清是光标落后还是别的。
  */
 export async function driveSlider(
   page: Page,
   cfg: { readonly headX: number; readonly headY: number; readonly boxLeft: number; readonly boxTop: number; readonly sliderIndex: number; readonly pressAtMs: number; readonly releaseAtMs: number | null; readonly untilMs: number },
-): Promise<void> {
-  await page.evaluate(async (c) => {
+): Promise<{ steps: number; maxStepGapMs: number; maxLagPx: number }> {
+  return page.evaluate(async (c) => {
     const w = window as unknown as { __owCurrentTrackTimeMs: () => number; __owOsuFeedback: () => { sliders: Array<{ index: number; ballVisible: boolean; ballX: number; ballY: number }> } }
     const stage = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
     const init = (x: number, y: number, extra: PointerEventInit): PointerEventInit => ({ clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...extra })
@@ -742,8 +746,18 @@ export async function driveSlider(
     })
     stage.dispatchEvent(new PointerEvent('pointerdown', init(c.headX, c.headY, { button: 0, buttons: 1 })))
     let released = false
+    let steps = 0
+    let maxStepGapMs = 0
+    let maxLagPx = 0
+    let lastStepAt = performance.now()
+    let cursorX = c.headX
+    let cursorY = c.headY
     await new Promise<void>((resolve) => {
       const step = (): void => {
+        const now = performance.now()
+        maxStepGapMs = Math.max(maxStepGapMs, now - lastStepAt)
+        lastStepAt = now
+        steps += 1
         const t = w.__owCurrentTrackTimeMs()
         if (t >= c.untilMs) return resolve()
         if (!released && c.releaseAtMs !== null && t >= c.releaseAtMs) {
@@ -754,6 +768,9 @@ export async function driveSlider(
           const sl = w.__owOsuFeedback().sliders.find((s) => s.index === c.sliderIndex)
           const x = sl && sl.ballVisible ? c.boxLeft + sl.ballX : c.headX
           const y = sl && sl.ballVisible ? c.boxTop + sl.ballY : c.headY
+          maxLagPx = Math.max(maxLagPx, Math.hypot(x - cursorX, y - cursorY))
+          cursorX = x
+          cursorY = y
           stage.dispatchEvent(new PointerEvent('pointermove', init(x, y, { button: -1, buttons: 1 })))
         }
         setTimeout(step, 4)
@@ -761,6 +778,7 @@ export async function driveSlider(
       step()
     })
     if (!released) stage.dispatchEvent(new PointerEvent('pointerup', init(c.headX, c.headY, { button: 0, buttons: 0 })))
+    return { steps, maxStepGapMs: Math.round(maxStepGapMs * 10) / 10, maxLagPx: Math.round(maxLagPx * 10) / 10 }
   }, cfg)
 }
 

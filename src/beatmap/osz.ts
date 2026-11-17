@@ -9,6 +9,7 @@
 import { unzipSync } from 'fflate'
 import type { Beatmap, HitObject, RulesetId } from './types.ts'
 import { parseBeatmap } from './parser.ts'
+import { pickMainStoryboardFile } from '../storyboard/mainStoryboardFile.ts'
 import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
 import { normalizeArchiveName, selectorMatches, type EntrySelector } from './oszWorkerProtocol.ts'
@@ -206,7 +207,7 @@ function longNotePercentOf(beatmap: Beatmap): number {
 async function buildDifficultyMeta(
   name: string,
   beatmap: Beatmap,
-  hasOsb: boolean,
+  hasMainOsb: () => boolean,
   calculateStarRating?: StarRatingCalculator,
 ): Promise<DifficultyMeta> {
   let starRating = 0
@@ -222,11 +223,11 @@ async function buildDifficultyMeta(
       console.warn(`[buildDifficultyMeta] calculateStarRating threw, falling back to 0 (difficulty file: ${name}):`, error)
     }
   }
-  return metaOf(name, beatmap, hasOsb, starRating)
+  return metaOf(name, beatmap, hasMainOsb, starRating)
 }
 
 /** `buildDifficultyMeta` 的同步部分：字段全部取自已解析的谱面，星级由调用方给。 */
-function metaOf(name: string, beatmap: Beatmap, hasOsb: boolean, starRating: number): DifficultyMeta {
+function metaOf(name: string, beatmap: Beatmap, hasMainOsb: () => boolean, starRating: number): DifficultyMeta {
   const bpms = timingBpms(beatmap)
   return {
     difficultyFilename: name,
@@ -250,15 +251,46 @@ function metaOf(name: string, beatmap: Beatmap, hasOsb: boolean, starRating: num
     bpmMax: bpms.length ? Math.round(Math.max(...bpms)) : 0,
     lengthMs: estimateLengthMs(beatmap),
     starRating,
-    // 36 号票追加：`hasOsb` 只覆盖"有配套 .osb 文件"，漏了 `.osu` 自己 [Events] 段里的内联
+    // 36 号票追加：`.osb` 只覆盖"有配套 .osb 文件"，漏了 `.osu` 自己 [Events] 段里的内联
     // storyboard 命令（`beatmap.hasInlineStoryboard`，见 `beatmap/types.ts`/`beatmap/parser.ts`）。
-    hasStoryboard: hasOsb || beatmap.hasInlineStoryboard,
+    // 85：「有配套 .osb」与游玩同一口径——只认主故事板文件名的那一份（`hasMainOsbOf`）。
+    hasStoryboard: beatmap.hasInlineStoryboard || hasMainOsb(),
     hasVideo: !!beatmap.videoFile,
     audioFilename: beatmap.general.audioFilename,
     previewTime: beatmap.general.previewTime,
     backgroundFile: beatmap.backgroundFile,
     beatmapId: beatmap.metadata.beatmapId,
     beatmapSetId: beatmap.metadata.beatmapSetId,
+  }
+}
+
+/**
+ * 85：这一集「有没有会真被游玩读到的独立 .osb」，与游玩同一口径（`Gameplay.svelte` 的 48t：元数据取集内第一个难度，
+ * `pickMainStoryboardFile`；官方 `WorkingBeatmapCache.cs:306-312`、`:354-361`）。官方的 `HasStoryboard` 只是联网 API 字段
+ * （`APIBeatmapSet.cs:50`），本地没有对应判定，所以本仓自定为「游玩时确实有故事板」。
+ * 返回记忆化的惰性函数：归档里没有任何 `.osb` 时一次都不解析；有时才解析集内第一份 `.osu`（惰性路径下这一步只在第一次有人读 `meta` 时发生，
+ * 不为它提前解析整集）。第一份解析失败时按空谱面取元数据，匹配不上就是「没有」。
+ */
+function hasMainOsbOf(files: Map<string, Uint8Array>): () => boolean {
+  let cached: boolean | null = null
+  return () => {
+    if (cached !== null) return cached
+    const names = [...files.keys()]
+    const firstOsu = names.find((n) => n.toLowerCase().endsWith('.osu'))
+    if (firstOsu === undefined || !names.some((n) => n.toLowerCase().endsWith('.osb'))) return (cached = false)
+    let first: Beatmap
+    try {
+      first = parseBeatmap(new TextDecoder('utf-8').decode(files.get(firstOsu) ?? new Uint8Array(0)))
+    } catch {
+      first = parseBeatmap('')
+    }
+    cached = pickMainStoryboardFile(names, {
+      artist: first.metadata.artist,
+      title: first.metadata.title,
+      creator: first.metadata.creator,
+      audioFilename: first.general.audioFilename,
+    }) !== null
+    return cached
   }
 }
 
@@ -282,7 +314,7 @@ function reparseOne(files: Map<string, Uint8Array>, name: string): () => Promise
  * 游玩、试听、看回放只读 `load()`，从不读 `meta`；读 `meta` 的只有游玩屏挑主故事板文件（集内第一份难度的艺术家 / 标题 / 谱师 / 音频名，`Gameplay.svelte`）。
  * 解析失败时 `meta` 取空谱面的默认值，不抛：读它的一侧只拿它去匹配文件名，匹配不上就是「没有主故事板」。
  */
-function lazyHandle(files: Map<string, Uint8Array>, name: string, hasOsb: boolean): DifficultyHandle {
+function lazyHandle(files: Map<string, Uint8Array>, name: string, hasMainOsb: () => boolean): DifficultyHandle {
   let meta: DifficultyMeta | null = null
   return {
     get meta(): DifficultyMeta {
@@ -294,17 +326,17 @@ function lazyHandle(files: Map<string, Uint8Array>, name: string, hasOsb: boolea
         console.warn(`osz: failed to parse ${name}`, err)
         beatmap = parseBeatmap('')
       }
-      meta = metaOf(name, beatmap, hasOsb, 0)
+      meta = metaOf(name, beatmap, hasMainOsb, 0)
       return meta
     },
     load: reparseOne(files, name),
   }
 }
 
-function lazyArchive(files: Map<string, Uint8Array>, hasOsb: boolean): BeatmapArchive {
+function lazyArchive(files: Map<string, Uint8Array>, hasMainOsb: () => boolean): BeatmapArchive {
   const difficulties = new Map<string, DifficultyHandle>()
   for (const name of files.keys()) {
-    if (name.toLowerCase().endsWith('.osu')) difficulties.set(name, lazyHandle(files, name, hasOsb))
+    if (name.toLowerCase().endsWith('.osu')) difficulties.set(name, lazyHandle(files, name, hasMainOsb))
   }
   return { files, difficulties }
 }
@@ -315,11 +347,11 @@ function lazyArchive(files: Map<string, Uint8Array>, hasOsb: boolean): BeatmapAr
 export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {}): Promise<BeatmapArchive> {
   const unzipped = await unzipChunked(new Uint8Array(fileData))
   const files = new Map<string, Uint8Array>(Object.entries(unzipped))
-  const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
+  const hasMainOsb = hasMainOsbOf(files)
 
   // 124 / F-01：调用方不要星级时（游玩、试听、看回放，现有的全部调用方），不逐个解析难度：集里一份 24 MB 的难度曾让选中同集任何一份难度都冻住 1.4–2.4 s。
   // 官方只解析被选中的那一份（`WorkingBeatmap.cs:228-253`）。要星级的调用方仍然逐个解析，走下面的老路径。
-  if (!options.calculateStarRating) return lazyArchive(files, hasOsb)
+  if (!options.calculateStarRating) return lazyArchive(files, hasMainOsb)
 
   const difficulties = new Map<string, DifficultyHandle>()
   const decoder = new TextDecoder('utf-8')
@@ -331,7 +363,7 @@ export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {
       // 可以被回收。这正是"同一时刻只有一个难度的 hitObjects 常驻"的实际落地，不是靠约定，是靠
       // 闭包捕获了什么。
       const beatmap = parseBeatmap(decoder.decode(bytes))
-      const meta = await buildDifficultyMeta(name, beatmap, hasOsb, options.calculateStarRating)
+      const meta = await buildDifficultyMeta(name, beatmap, hasMainOsb, options.calculateStarRating)
       difficulties.set(name, { meta, load: reparseOne(files, name) })
     } catch (err) {
       // 一个难度解析失败不能拖垮整包导入——见 CLAUDE.md 记录的"总函数"要求；parseBeatmap 自身
@@ -352,13 +384,13 @@ export async function loadOsz(fileData: ArrayBuffer, options: LoadOszOptions = {
  */
 export async function loadOszEntries(fileData: ArrayBuffer, names: readonly string[]): Promise<BeatmapArchive> {
   const unzipped = await unzipChunked(new Uint8Array(fileData), { kind: 'names', names: names.map(normalizeArchiveName) })
-  return lazyArchive(new Map<string, Uint8Array>(Object.entries(unzipped)), false)
+  return lazyArchive(new Map<string, Uint8Array>(Object.entries(unzipped)), () => false)
 }
 
 /**
  * 窄解压：只用于浏览（选歌页列表/星级排序），不用于真正开始游玩。只解压：
  *   - `.osu` 难度文件本身（每个难度仍然完整解析，星级/BPM/时长这些字段都准）；
- *   - `.osb` storyboard 文件（用于 `hasStoryboard` 标记，文本体积很小）；
+ *   - `.osb` storyboard 文件（用于 `hasStoryboard` 标记，只认主故事板文件名那一份，文本体积很小）；
  *   - 被至少一个难度引用到的背景图与音频文件；
  * 视频与 storyboard 贴图/动画素材**根本不解压**——它们往往是整份归档里最重的部分，浏览列表不需要
  * 它们，真正进入游玩时会走 `loadOsz` 的完整解压。fflate 的逐 entry `filter` 保证被跳过的条目从未
@@ -376,7 +408,7 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
   const osuUnzipped = await unzipChunked(data, { kind: 'extensions', extensions: ['.osu', '.osb'] })
 
   const files = new Map<string, Uint8Array>(Object.entries(osuUnzipped))
-  const hasOsb = [...files.keys()].some((n) => n.toLowerCase().endsWith('.osb'))
+  const hasMainOsb = hasMainOsbOf(files)
   const difficulties = new Map<string, DifficultyHandle>()
   const decoder = new TextDecoder('utf-8')
   const referenced = new Set<string>()
@@ -385,7 +417,7 @@ export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptio
     try {
       // 与 loadOsz 相同的作用域纪律：beatmap 只在这一次迭代里存活。
       const beatmap = parseBeatmap(decoder.decode(bytes))
-      const meta = await buildDifficultyMeta(name, beatmap, hasOsb, options.calculateStarRating)
+      const meta = await buildDifficultyMeta(name, beatmap, hasMainOsb, options.calculateStarRating)
       difficulties.set(name, { meta, load: reparseOne(files, name) })
       if (beatmap.backgroundFile) referenced.add(normalizeArchiveName(beatmap.backgroundFile))
       if (beatmap.general.audioFilename) referenced.add(normalizeArchiveName(beatmap.general.audioFilename))
