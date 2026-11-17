@@ -1,6 +1,10 @@
 # 149：43i-songselect-mod-star-rating:444 在基线上就红（行滚出可见范围，10 对 11）
 
-**Status:** needs-triage
+**Status:** done
 
 **类别建议**：bug · **区域**：选歌页
 **来源**：133/137/138（c-select2，2026-11-17）实现方报告。2e9eadbc 上同样红，证据在 `<gate-dir>/c-select2-base-*`。
+
+## Comments
+
+- 2026-11-17 leader 关票：并入集成分支 `92857d7a`。二分到 136：出血让列表变长后，原来的下界恒红；按官方的可见判据改成数订阅行数。只改了测试。
