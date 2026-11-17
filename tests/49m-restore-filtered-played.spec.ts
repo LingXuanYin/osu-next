@@ -22,7 +22,7 @@ import { gotoSongSelect, settleSongSelectEntrance } from './helpers/navigation'
 import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
 import { frames, globalProbe, globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
-import { enterSongSelectFromMenu, goToMenu, leaveGameplay } from './helpers/jukeboxFlow'
+import { enterSongSelectFromMenu, goToMenu, leaveGameplay, toolbarSlideDone } from './helpers/jukeboxFlow'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildImportOsz, cardBodyPoint } from './helpers/toast38b'
@@ -249,19 +249,6 @@ function nubOf(page: Page, bound: 'lower' | 'upper'): Locator {
 /** 端点移动有 250 ms 的缓动：量位置之前等页面上的动画走完。 */
 async function animationsDone(page: Page): Promise<void> {
   await page.getByTestId('star-range').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))))
-}
-
-/**
- * 工具栏滑入走完：屏幕舞台恢复恒等（`App.svelte` 的 `applyToolbarOffset`：工具栏全显时撤掉 `.screen-fit` 的 `scale` / `translate`）。
- * 从游玩回来时工具栏是收起的，选歌页一露面它才开始 500 ms OutQuint 滑入，舞台每帧跟着它缩放平移（官方 `OsuGame.cs:183`、`:1722-1723` 屏幕层跟着工具栏位移，`ScalingContainer.cs:86`）：
- * 滑入没走完时端点在屏上的位置还在变（远端实测同一个端点在 y = 61 → 94、宽 32.6 → 30.9 之间走，宽度比 = 工具栏高度带来的缩放 0.948）。
- * 慢时段里滑入的起步会被长帧推迟，用例读完端点位置之后它才开始走，按下的点落在搜索框上而不是端点上，上界读回 10.1（49m-B 偶发红）。所以读位置之前等舞台恒等。
- */
-async function toolbarSlideDone(page: Page): Promise<void> {
-  await page.waitForFunction(() => {
-    const fit = document.querySelector('[data-testid="screen-fit"]')
-    return fit !== null && getComputedStyle(fit).scale === 'none' && getComputedStyle(fit).translate === 'none'
-  })
 }
 
 /** 真实指针：按在上界端点中心、拖到「行程的 `fraction`」处再松开（同 34d 的 `dragNub`）。 */
