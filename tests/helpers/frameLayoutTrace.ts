@@ -36,7 +36,8 @@ export interface FrameTraceSummary {
   readonly maxWorkMs: number
 }
 
-const CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing']
+/** `BeginMainThreadFrame` 在 `...timeline.frame` 这个类别里：少了它切不出帧（读数是 0 帧）。 */
+const CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing']
 
 export async function startFrameTrace(browser: Browser, page: Page): Promise<void> {
   await browser.startTracing(page, { categories: CATEGORIES })
