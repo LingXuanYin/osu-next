@@ -1,6 +1,6 @@
 # 157：回放观看面板的「正在观看」标题行叠在「播放速度」一行上
 
-**Status:** ready-for-agent
+**Status:** wontfix
 
 **类别**：bug（版式） · **区域**：回放观看 / 游玩设置面板
 **来源**：107（c-play4，2026-11-17）截图里看到的范围外发现，见 `close-2026-11-14/c-play4.md`「补充」。
@@ -17,3 +17,7 @@
 - [ ] 先红：断言标题行与播放速度行的包围盒不相交（三个视口）。
 - [ ] 元件级 DPR 2 截图三轮，亲眼看。
 - [ ] `npm run check` 退出 0；回放相关 spec（27-*、22g、48u）在远端全绿；改过的 `.svelte` 跑 impeccable。
+
+## Comments
+
+- 2026-11-17 leader 关票（wontfix，官方即如此）：c-replayui 核对（并入 `7db389c7`，报告 close-2026-11-14/c-replayui.md）。官方回放标题是 Y=96 的走马灯（`ReplayPlayer.cs:122-127`、`ScrollingMessage.cs`），画在回放设置面板后面（`ReplayOverlay.cs:30-43`），面板只有 0→0.8 渐变底与 0.1 组背景，文字从面板下穿过；播放速度行顶在 97 单位，与标题同行。本仓三视口实测一致，按观感 parity 不改。
