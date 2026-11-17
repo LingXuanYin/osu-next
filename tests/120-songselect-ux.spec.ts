@@ -11,6 +11,7 @@ import { openLibrary, oszOf, setByKey } from './helpers/songSelect43m'
 import { clickAtRest, dismissNotifications, quiet } from './helpers/songSelect43v'
 import { difficultyRow, setPanel } from './helpers/songSelect43o'
 import { useRealLoaderClock } from './helpers/navigation'
+import { armFrameStall } from './helpers/frameStall'
 
 test.use({ viewport: { width: 1280, height: 720 } })
 test.setTimeout(120_000)
@@ -53,6 +54,8 @@ interface Sampled<V> {
 
 /** 装采样器：每帧调一次 `probe`（页内函数的源码），并在 `markOn` 这类输入事件第一次发生时记下它的 timeStamp。 */
 async function startSampler(page: Page, probe: string, markOn: string | null = null): Promise<void> {
+  // 183：设了 OW_FRAME_STALL_MS 时，动作之后第 2 帧起占住主线程一次（没设什么都不做），见 helpers/frameStall.ts。
+  await armFrameStall(page, markOn ? { on: [markOn] } : {})
   await page.evaluate(
     ([src, markType]) => {
       const w = window as unknown as Record<string, unknown>
@@ -133,6 +136,13 @@ interface ExpiryAnimation {
   delay: number
   easing: string
   kf: Array<{ offset: number; opacity: number | null; transform: string | null }>
+}
+
+/** 页内读到的离场动画的声明（`KeyframeEffect`）：详情内容（`tabContentOut`）退场时的不透明度与 translate。 */
+interface TabOutAnimation {
+  duration: number
+  delay: number
+  kf: Array<{ offset: number; opacity: number | null; translate: string | null }>
 }
 
 /** 页内：元素自身到 `<body>` 的累乘不透明度（WAAPI / CSS 动画都反映在计算样式里）。 */
@@ -407,18 +417,37 @@ test('B-05 详情 → 排行榜：详情内容 300 ms OutQuint 淡出并左移 1
   const x0 = (await page.getByTestId('metadata-wedge').boundingBox())!.x
   await startSampler(
     page,
-    `() => { const eff = ${EFF}; const d = document.querySelector('[data-testid="metadata-wedge"]'); const r = document.querySelector('#song-select-ranking-content'); return { d: d ? { x: d.getBoundingClientRect().x, o: eff(d) } : null, r: r ? { o: eff(r) } : null } }`,
+    // 离场中的详情内容（`aria-hidden`，`tabContentOut`）身上的退场动画：读到之后把它的声明（时长、逐关键帧的 opacity / translate）带在那一帧上，之后每帧不再带。
+    // 「淡出中途有没有帧落在里面」取决于帧落在哪（OutQuint 300 ms 里不透明度 0.98 → 0.02 只占起播后约 1 → 165 ms，起播后紧跟一个长帧就一个中间帧也采不到），动画声明不依赖帧落点。
+    `() => { const eff = ${EFF}; const d = document.querySelector('[data-testid="metadata-wedge"]'); const r = document.querySelector('#song-select-ranking-content'); if (d && d.getAttribute('aria-hidden') === 'true' && !d.__kf) { const kf = d.getAnimations().flatMap((a) => { const e = a.effect; if (!(e instanceof KeyframeEffect) || !e.getKeyframes().some((k) => 'translate' in k)) return []; return [{ duration: e.getComputedTiming().duration, delay: e.getComputedTiming().delay, kf: e.getKeyframes().map((k) => ({ offset: k.computedOffset, opacity: k.opacity === undefined ? null : Number(k.opacity), translate: typeof k.translate === 'string' ? k.translate : null })) }] }); if (kf.length > 0) d.__kf = kf } return { d: d ? { x: d.getBoundingClientRect().x, o: eff(d), kf: d.__kf && !d.__kfSent ? ((d.__kfSent = true), d.__kf) : undefined } : null, r: r ? { o: eff(r) } : null } }`,
     'pointerdown',
   )
   await page.getByTestId('ranking-tab').click()
   await page.waitForTimeout(700)
-  const s = await stopSampler<{ d: { x: number; o: number } | null; r: { o: number } | null }>(page)
+  const s = await stopSampler<{ d: { x: number; o: number; kf?: TabOutAnimation[] } | null; r: { o: number } | null }>(page)
   const frame = frameMedian(s.rec)
   artifact('B05-to-ranking', { frame, x0, unit, mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   const mark = s.mark!
   const after = s.rec.filter((r) => r.t > mark)
-  const detailsMid = after.filter((r) => r.v.d && r.v.d.o > 0.02 && r.v.d.o < 0.98)
-  expect(detailsMid.length, '详情内容在淡出中途的帧').toBeGreaterThan(0)
+  // 183：不数「落在淡出中途的采样帧」（同 B-02：起播那一帧后面紧跟一个长帧就一个中间帧也采不到）。改读离场动画的声明，逐关键帧与官方闭式比：不透明度 1 − OutQuint(t/300)、左移 100 单位 × OutQuint(t/300)（`BeatmapMetadataWedge.cs:268-272`）。
+  const tabOut = after.flatMap((r) => (r.v.d?.kf !== undefined ? r.v.d.kf : []))
+  expect(tabOut.length, '详情内容离场时带着一条退场动画（不是一下摘掉）').toBe(1)
+  const out = tabOut[0]!
+  expect(out.duration, '退场总时长 300 ms').toBe(300)
+  expect(out.delay).toBe(0)
+  expect(out.kf.length, '关键帧不止首尾').toBeGreaterThan(4)
+  const shiftOf = (translate: string | null): number => parseFloat(translate ?? 'NaN')
+  let tabOpacityErr = 0
+  let tabShiftErr = 0
+  for (const k of out.kf) {
+    tabOpacityErr = Math.max(tabOpacityErr, Math.abs((k.opacity ?? Number.NaN) - (1 - outQuint(k.offset))))
+    tabShiftErr = Math.max(tabShiftErr, Math.abs(shiftOf(k.translate) + 100 * unit * outQuint(k.offset)) / (100 * unit))
+  }
+  artifact('B05-expiry-keyframes', { opacityErr: +tabOpacityErr.toFixed(4), shiftErr: +tabShiftErr.toFixed(4), keyframes: out.kf.length, last: out.kf[out.kf.length - 1] })
+  expect(tabOpacityErr, '详情内容淡出关键帧与 OutQuint 300 的最大偏差').toBeLessThan(0.03)
+  expect(tabShiftErr, '详情内容左移关键帧与 OutQuint 300 × 100 单位的最大归一化偏差').toBeLessThan(0.03)
+  expect(out.kf[out.kf.length - 1]!.opacity, '终点完全透明').toBe(0)
+  expect(shiftOf(out.kf[out.kf.length - 1]!.translate), '左移总量 100 单位').toBeCloseTo(-100 * unit, 0)
   expect(Math.min(...after.filter((r) => r.v.d).map((r) => r.v.d!.x - x0)), '详情内容向左移').toBeLessThan(-5)
   const ranking = after.filter((r) => r.v.r).map((r) => ({ t: r.t, value: r.v.r!.o }))
   expect(ranking.length).toBeGreaterThan(0)

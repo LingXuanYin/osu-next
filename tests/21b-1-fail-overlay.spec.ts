@@ -354,7 +354,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await page.keyboard.press('ArrowDown')
     await expect(page.getByTestId('pause-resume')).toHaveAttribute('data-selected', 'true')
     await page.keyboard.press('Enter')
-    // 淡出中：菜单还在 DOM 里、根节点已 inert，osu! 的恢复门随即露出（resumeGate）。下面的动作要落在这 200 ms 里。
+    // 淡出中（186 起根节点不设 inert，改成 aria-hidden + pointer-events: none）：菜单还在 DOM 里、读屏跳过、不接指针，osu! 的恢复门随即露出（resumeGate）。下面的动作要落在这 200 ms 里。
     // 96：原来是「读状态（evaluate）→ 再按 Enter（keyboard.press）→ 程序点击（evaluate）」三次 Playwright 往返，远端延迟一大就来不及（c-play4 远端回归红在 :378）。
     // 现在读状态、再发一次 Enter 的 keydown、对两个按钮调 el.click() 收成页内同一次 evaluate，只有一次往返；断言一条没少。
     // Enter 用页内 `dispatchEvent(new KeyboardEvent('keydown', …))` 发到 window（菜单的键位解析读 `e.code`，窗口级监听）；程序发出的点击不经过 hit-test，直接落到按钮的 onclick，所以能覆盖「点击也过状态检查」这条路。
@@ -362,7 +362,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
       const el = document.querySelector<HTMLElement>('[data-testid="pause-menu"]')
       const fading = {
         present: el !== null,
-        inert: el?.inert === true,
+        nonInteractive: el?.getAttribute('aria-hidden') === 'true' && getComputedStyle(el).pointerEvents === 'none',
         state: document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') ?? null,
       }
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
@@ -377,7 +377,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
       }
       return { fading, clicked }
     })
-    expect(during.fading).toEqual({ present: true, inert: true, state: 'resumeGate' })
+    expect(during.fading).toEqual({ present: true, nonInteractive: true, state: 'resumeGate' })
     expect(during.clicked).toBe(true)
     await expect(menu).toHaveCount(0)
     // 淡出之后仍是恢复门：没有回到暂停，也没有退出或重开（退出会离开游玩屏，重开会把次数加一）。

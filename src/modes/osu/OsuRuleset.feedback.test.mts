@@ -179,7 +179,7 @@ test('判定时刻：滑条嵌套物件（尾）被被动判定后有 judgedAtMs
 // 追踪切换 trackingTransitions（advanceSlider 里 tracking 变化才记；seek 按回放起点过滤后重算）
 // ---------------------------------------------------------------------------------------------
 
-test('追踪切换：按住并跟在球上 ⇒ 1000 记 true；松开 ⇒ 1060 记 false；seek 回到 1030 后保留 1000 那条，续播得到同一结果', () => {
+test('追踪切换：按住并跟在球上 ⇒ 1000 记 true；松开（1050）⇒ 1051 记 false（181：1 ms 网格上松开后的第一个采样点）；seek 回到 1030 后保留 1000 那条，续播得到同一结果', () => {
   // 30 px 直线滑条头在 (300,100)@1000。光标按住不动：球以 0.28 px/ms 离开头，30 ms 后仍在跟随圈（≈130 px）内。
   const r = new OsuRuleset()
   r.loadBeatmap(beatmap(['300,100,1000,2,0,L|330:100,1,30']))
@@ -193,7 +193,7 @@ test('追踪切换：按住并跟在球上 ⇒ 1000 记 true；松开 ⇒ 1060 �
   r.advance(1060)
   assert.deepEqual(slider.trackingTransitions, [
     { timeMs: 1000, tracking: true },
-    { timeMs: 1060, tracking: false },
+    { timeMs: 1051, tracking: false },
   ])
   assert.equal(slider.tracking, false)
 
@@ -207,7 +207,7 @@ test('追踪切换：按住并跟在球上 ⇒ 1000 记 true；松开 ⇒ 1060 �
   r.advance(1060)
   assert.deepEqual(slider.trackingTransitions, [
     { timeMs: 1000, tracking: true },
-    { timeMs: 1060, tracking: false },
+    { timeMs: 1051, tracking: false },
   ])
 })
 
