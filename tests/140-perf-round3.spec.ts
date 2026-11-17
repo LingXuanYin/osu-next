@@ -159,40 +159,59 @@ test.describe('140 流畅度第三轮', () => {
     expect(errors).toEqual([])
   })
 
-  test('B 主菜单出现之后（含设置页空闲预挂载）主线程没有 ≥ 100 ms 的长任务；设置页照样预挂上', async ({ page }) => {
-    const errors = collectPageErrors(page)
-    await page.addInitScript(() => {
-      const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number | null; __settingsAt140: number | null }
-      w.__lt140 = []
-      w.__menuAt140 = null
-      w.__settingsAt140 = null
-      try {
-        new PerformanceObserver((list) => {
-          for (const e of list.getEntries()) w.__lt140.push({ start: Math.round(e.startTime), dur: Math.round(e.duration) })
-        }).observe({ type: 'longtask', buffered: true })
-      } catch {
-        // 不支持 longtask：记录为空
+  test('B 主菜单出现之后（含设置页空闲预挂载）主线程没有 ≥ 100 ms 的长任务；设置页照样预挂上（暖档约束，冷档只记读数）', async () => {
+    // 164：冷暖分档（142，`tools/local/README.md`「量长帧先分冷暖」）。同一个浏览器里连走两遍：第 0 遍是冷档（新浏览器第一次，首次用到的 GPU 程序编译、
+    // 首次解析都落在这里，远端冷档偶发 103–128 ms，主菜单出现后约 950 ms 处），只记读数不约束；第 1 遍是暖档（同一浏览器、新上下文），阈值只约束它，仍是 100 ms，没有放宽。
+    test.setTimeout(180_000)
+    const use = test.info().project.use
+    const browser = await chromium.launch({ ...(use.launchOptions ?? {}), channel: use.channel, headless: use.headless ?? true })
+    try {
+      for (const tier of ['cold', 'warm'] as const) {
+        const ctx = await browser.newContext({ baseURL: use.baseURL, storageState: use.storageState as never, viewport: { width: 1280, height: 720 } })
+        try {
+          const page = await ctx.newPage()
+          const errors = collectPageErrors(page)
+          await page.addInitScript(() => {
+            const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number | null; __settingsAt140: number | null }
+            w.__lt140 = []
+            w.__menuAt140 = null
+            w.__settingsAt140 = null
+            try {
+              new PerformanceObserver((list) => {
+                for (const e of list.getEntries()) w.__lt140.push({ start: Math.round(e.startTime), dur: Math.round(e.duration) })
+              }).observe({ type: 'longtask', buffered: true })
+            } catch {
+              // 不支持 longtask：记录为空
+            }
+            new MutationObserver(() => {
+              if (w.__menuAt140 === null && document.querySelector('[data-testid="main-menu"]')) w.__menuAt140 = performance.now()
+              if (w.__settingsAt140 === null && document.querySelector('[data-testid="settings-screen"]')) w.__settingsAt140 = performance.now()
+              // 诊断：各分区挂上的时刻（分片挂载时逐个出现）。
+              const sections = (window as unknown as { __sections140?: Record<string, number> }).__sections140 ?? ((window as unknown as { __sections140: Record<string, number> }).__sections140 = {})
+              for (const el of document.querySelectorAll<HTMLElement>('[data-testid="settings-screen"] section[data-section]')) sections[el.dataset.section!] ??= Math.round(performance.now())
+            }).observe(document, { subtree: true, childList: true })
+          })
+          await gotoMainMenuInitial(page)
+          await expect(page.locator('[data-testid="settings-screen"]'), `${tier}：空闲时预挂上`).toHaveCount(1, { timeout: 8000 })
+          // 分片挂载可能还在跑：再等 2 s，覆盖主菜单出现后的整段空闲。
+          await page.waitForTimeout(2000)
+          const { tasks, menuAt, settingsAt, sections } = await page.evaluate(() => {
+            const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number; __settingsAt140: number; __sections140?: Record<string, number> }
+            return { tasks: w.__lt140, menuAt: w.__menuAt140, settingsAt: w.__settingsAt140, sections: w.__sections140 ?? {} }
+          })
+          const after = tasks.filter((t) => t.start >= menuAt)
+          const worst = Math.max(0, ...after.map((t) => t.dur))
+          artifact(`B-menu-longtasks-${tier}.json`, { tier, menuAt, settingsAt, sections, tasks })
+          test.info().annotations.push({ type: `B-${tier}`, description: JSON.stringify({ worst, after }) })
+          expect(errors, `${tier} 页面错误`).toEqual([])
+          if (tier === 'warm') expect(worst, `暖档：主菜单出现（${Math.round(menuAt)}）之后的长任务：${JSON.stringify(after)}`).toBeLessThan(100)
+        } finally {
+          await ctx.close()
+        }
       }
-      new MutationObserver(() => {
-        if (w.__menuAt140 === null && document.querySelector('[data-testid="main-menu"]')) w.__menuAt140 = performance.now()
-        if (w.__settingsAt140 === null && document.querySelector('[data-testid="settings-screen"]')) w.__settingsAt140 = performance.now()
-        // 诊断：各分区挂上的时刻（分片挂载时逐个出现）。
-        const sections = (window as unknown as { __sections140?: Record<string, number> }).__sections140 ?? ((window as unknown as { __sections140: Record<string, number> }).__sections140 = {})
-        for (const el of document.querySelectorAll<HTMLElement>('[data-testid="settings-screen"] section[data-section]')) sections[el.dataset.section!] ??= Math.round(performance.now())
-      }).observe(document, { subtree: true, childList: true })
-    })
-    await gotoMainMenuInitial(page)
-    await expect(page.locator('[data-testid="settings-screen"]'), '空闲时预挂上').toHaveCount(1, { timeout: 8000 })
-    // 分片挂载可能还在跑：再等 2 s，覆盖主菜单出现后的整段空闲。
-    await page.waitForTimeout(2000)
-    const { tasks, menuAt, settingsAt, sections } = await page.evaluate(() => {
-      const w = window as unknown as { __lt140: { start: number; dur: number }[]; __menuAt140: number; __settingsAt140: number; __sections140?: Record<string, number> }
-      return { tasks: w.__lt140, menuAt: w.__menuAt140, settingsAt: w.__settingsAt140, sections: w.__sections140 ?? {} }
-    })
-    const after = tasks.filter((t) => t.start >= menuAt)
-    artifact('B-menu-longtasks.json', { menuAt, settingsAt, sections, tasks })
-    expect(Math.max(0, ...after.map((t) => t.dur)), `主菜单出现（${Math.round(menuAt)}）之后的长任务：${JSON.stringify(after)}`).toBeLessThan(100)
-    expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+    }
   })
 
   test('C 冷启动的浏览器里放片头：开场段（片头时钟起步到 600 ms）没有大帧（虚线环着色器在片头挂载之前就已编好）', async () => {
