@@ -23,7 +23,7 @@
 
 ### 回归（远端，已提交版本 25b45fc6 与 5d4999af 各一遍）
 
-清单 25 个 spec：05b×3（confirm-dialog-stacking / overlay-gating / routing）、05d×2、05e、117、118、131、151、155、16d、32c、33a、38b、38f、38g、38h、41、43l、46c、46e、48m、shell-toolbar-jukebox、163。25b45fc6：281 passed 2 skipped 0 failed；5d4999af：见文末。
+清单 25 个 spec：05b×3（confirm-dialog-stacking / overlay-gating / routing）、05d×2、05e、117、118、131、151、155、16d、32c、33a、38b、38f、38g、38h、41、43l、46c、46e、48m、shell-toolbar-jukebox、163。25b45fc6：281 passed 2 skipped 0 failed；5d4999af（含 170 的改动）：281 passed 2 skipped 0 failed（`169-reg-remote.txt`、`170-reg-remote.txt`）。本机（并入集成分支 46a3bdef 之后）169 + 170 + 163 共 11 条全绿，`npm run check` 9752/9752 退出 0。
 
 ## 170 工具栏滑动每帧布局算两遍：做了，但 brief 的因果与一条验收不成立，已改读
 
