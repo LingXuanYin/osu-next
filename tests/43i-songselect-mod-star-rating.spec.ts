@@ -486,13 +486,30 @@ test('行滚出可见范围：还没开始的请求被取消（droppedQueuedCoun
   // 此时仍然订阅的 = 底部窗口里的行 + 被选中的那一行（楔形）；若滚出视口的行没有退订，30 行会全部开始。
   // 上界写成算式：窗口行数 = ceil(列表高 / 行高) + 1（`computeVisibleRange` 的 visibleCount）+ 上下各 overscan 4，
   // 再加一行楔形。下界：视口里的每一行都得真的算过。
+  // 149 改写：原值 `inView = ceil(列表高 / 行高)`（既当下界也当上界的底数）→ 新值：下界 `inView` = 此刻与列表可见框相交的行数（DOM 里数），
+  //   上界仍按 `ceil(列表高 / 行高)` 算（`rowsFitting`）。
+  //   理由：滚到底时列表并不被行填满——末项之后留着尾部空白（`songSelectLayout.ts` `carouselGeometry` 的 `tail = vhh + BleedBottom`，
+  //   官方 `Carousel.cs:897` 末项之后留 vhh），可见的行只占列表上半段。136（41d37ec5）照官方 `SongSelect.cs:276-277` 给列表加了出血、
+  //   列表高从轮播盒长到整个选歌页，`ceil(列表高 / 行高)` 从 10 涨到 11，而滚到底时真正可见的行（屏幕 y 与 136 之前相同）没变，
+  //   原下界从此恒红（远端 15628be4 上 10 对 11）。官方「可见」= 与轮播可见区（轮播盒 + 两段出血 = 本仓列表元素）相交（`Carousel.cs:961-962`
+  //   `visibleUpperBound/visibleBottomBound`，`PanelBeatmap.cs:257-261` 不可见即取消），所以下界按相交来数。
   const geometry = await page.evaluate(() => {
     const listElement = document.querySelector('.ss-list') as HTMLElement
     const row = document.querySelector('[data-testid="beatmap-row"]') as HTMLElement
-    return { listHeight: listElement.clientHeight, rowHeight: row.getBoundingClientRect().height }
+    const box = listElement.getBoundingClientRect()
+    const top = box.top + listElement.clientTop
+    const bottom = top + listElement.clientHeight
+    const intersecting = [...document.querySelectorAll('[data-testid="beatmap-row"]')].filter((element) => {
+      const rect = element.getBoundingClientRect()
+      return rect.bottom > top && rect.top < bottom
+    }).length
+    return { listHeight: listElement.clientHeight, rowHeight: row.getBoundingClientRect().height, intersecting }
   })
-  const inView = Math.ceil(geometry.listHeight / geometry.rowHeight)
-  const maxSubscribed = inView + 1 + 2 * 4 + 1
+  const inView = geometry.intersecting
+  const rowsFitting = Math.ceil(geometry.listHeight / geometry.rowHeight)
+  const maxSubscribed = rowsFitting + 1 + 2 * 4 + 1
+  console.log(`[149 43i] 列表高 ${geometry.listHeight}、行高 ${geometry.rowHeight}、与列表相交的行 ${inView}、上界 ${maxSubscribed}`)
+  expect(inView, '前置：滚到底时列表里看得见行').toBeGreaterThanOrEqual(1)
   await page.evaluate(() => {
     const follower = (window as unknown as { __ow43iStarFollower: FollowerHandle }).__ow43iStarFollower
     follower.options.debounceMs = 150
