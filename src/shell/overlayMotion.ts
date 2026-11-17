@@ -66,15 +66,89 @@ export function buildTrack(current: string, segments: readonly MotionSegment[]):
 /** `width` / `height` 走主线程布局，只给音量条这类很小的元素用。（`top` 曾给固定定位的浮层跟着工具栏让位用：它让每帧布局算两遍，170 起由 `toolbarFollow.ts` 跟着每帧写。） */
 export type MotionProp = 'opacity' | 'translate' | 'scale' | 'rotate' | 'width' | 'height'
 
-const running = new WeakMap<Element, Map<MotionProp, Animation>>()
+/** 在跑的一条轨：动画本体，加上算它此刻的值要用的起点、各段与延迟（见 `trackValueAt`）。 */
+interface RunningTrack {
+  readonly animation: Animation
+  readonly start: string
+  readonly segments: readonly MotionSegment[]
+  readonly delayMs: number
+}
 
-function tracksOf(el: Element): Map<MotionProp, Animation> {
+const running = new WeakMap<Element, Map<MotionProp, RunningTrack>>()
+
+function tracksOf(el: Element): Map<MotionProp, RunningTrack> {
   let map = running.get(el)
   if (!map) {
     map = new Map()
     running.set(el, map)
   }
   return map
+}
+
+const NUMBER_WITH_UNIT = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i
+
+function parseNumber(value: string): { n: number; unit: string } | null {
+  const m = NUMBER_WITH_UNIT.exec(value.trim())
+  return m === null ? null : { n: Number(m[1]), unit: m[2]! }
+}
+
+/**
+ * 193：一条轨走了 `elapsedMs`（从延迟结束算起）时的值（纯函数，与 `buildTrack` 的段语义一致：每段从上一段的终值起，段自带起点则先跳到它）。
+ * 值不是「一个数加同一个单位」（`translate: 0px 12px`、`calc(…)` 这类）时返回 `null`，调用方改读计算样式。
+ */
+export function trackValueAt(start: string, segments: readonly MotionSegment[], elapsedMs: number): string | null {
+  const first = parseNumber(start)
+  if (first === null) return null
+  const { unit } = first
+  let cursor = first.n
+  let t = Math.max(0, elapsedMs)
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!
+    const to = parseNumber(segment.to)
+    if (to === null || to.unit !== unit) return null
+    let from = cursor
+    if (segment.from !== undefined) {
+      const f = parseNumber(segment.from)
+      if (f === null || f.unit !== unit) return null
+      from = f.n
+    }
+    const duration = Math.max(0, segment.durationMs)
+    if (t < duration || i === segments.length - 1) {
+      const progress = duration <= 0 ? 1 : Math.min(1, t / duration)
+      return `${Number((from + (to.n - from) * segment.easing(progress)).toFixed(6))}${unit}`
+    }
+    t -= duration
+    cursor = to.n
+  }
+  return start
+}
+
+/** 读内联值就够的属性：值与单位不依赖布局（`width` / `height` 的百分比要换成像素再插值，仍读计算样式）。 */
+const MODELLED_PROPS: ReadonlySet<MotionProp> = new Set<MotionProp>(['opacity', 'translate', 'scale', 'rotate'])
+
+/**
+ * 193：轨的起点——不读计算样式，从已知的模型值取：
+ * · 这个属性上没有在跑的轨、内联样式里已有值：起点就是那个内联值（每条轨起步时都把内联值写成终值，见 `animateProp`，轨走完后动画撤掉，元素停在内联值上）；
+ * · 有一条在跑的轨（要打断）：按那条轨的起点、各段与 `animation.currentTime` 算此刻的值（`trackValueAt`；读 `currentTime` 不刷样式）。
+ * 读计算样式会在这一刻同步重算样式，把前面写脏的、包括可继承属性 `visibility` 那种整棵子树的重算一并做掉：工具栏出现时起轨紧跟在 `visibility` 写入之后，
+ * 读的人付整棵子树的钱（169:94 偶发 9–33 ms）；时钟指针在上一轮转动未完时再转，也是这样读的。不读，重算就并进这一帧自己的样式更新。
+ * 值不能建模（没有内联值、`width` / `height`、多分量或带 `calc()` 的值）时才读计算样式。
+ */
+function startValue(el: HTMLElement, prop: MotionProp, map: Map<MotionProp, RunningTrack>): string {
+  if (MODELLED_PROPS.has(prop)) {
+    const prior = map.get(prop)
+    if (prior === undefined) {
+      const inline = el.style.getPropertyValue(prop)
+      if (inline !== '') return inline
+    } else {
+      const time = prior.animation.currentTime
+      if (typeof time === 'number') {
+        const modelled = trackValueAt(prior.start, prior.segments, time - prior.delayMs)
+        if (modelled !== null) return modelled
+      }
+    }
+  }
+  return getComputedStyle(el).getPropertyValue(prop)
 }
 
 /**
@@ -84,8 +158,8 @@ function tracksOf(el: Element): Map<MotionProp, Animation> {
  */
 export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonly MotionSegment[], delayMs = 0): Promise<boolean> {
   const map = tracksOf(el)
-  const current = getComputedStyle(el).getPropertyValue(prop)
-  map.get(prop)?.cancel()
+  const current = startValue(el, prop, map)
+  map.get(prop)?.animation.cancel()
   map.delete(prop)
   const final = segments.length > 0 ? segments[segments.length - 1]!.to : current
   el.style.setProperty(prop, final)
@@ -95,10 +169,10 @@ export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonl
     track.keyframes.map((k) => ({ [prop]: k.value, offset: k.offset, easing: k.easing })),
     { duration: track.durationMs, delay: delayMs, fill: 'both' },
   )
-  map.set(prop, animation)
+  map.set(prop, { animation, start: current, segments, delayMs })
   return animation.finished.then(
     () => {
-      if (map.get(prop) !== animation) return false
+      if (map.get(prop)?.animation !== animation) return false
       map.delete(prop)
       animation.cancel()
       return true
@@ -115,7 +189,7 @@ export function tweenTo(el: HTMLElement, prop: MotionProp, to: string, durationM
 /** 立即落值（框架不带时长的 `FadeTo(x)` / `ScaleTo(x)`），并打断这个属性上正在跑的轨。 */
 export function setProp(el: HTMLElement, prop: MotionProp, value: string): void {
   const map = tracksOf(el)
-  map.get(prop)?.cancel()
+  map.get(prop)?.animation.cancel()
   map.delete(prop)
   el.style.setProperty(prop, value)
 }

@@ -1,6 +1,6 @@
 # 193：工具栏出现时先写可继承的 visibility、紧接着同步读样式，付掉整树重算
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：工具栏 / overlayMotion
 **来源**：183（c-tests3，2026-11-18）定位 169:94 偶发时的发现，见 `close-2026-11-14/c-tests3.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红：169:94 本机 `--repeat-each=10` 改前有红；改后本机与远端各 ×20 全绿，阈值 8 ms 不放宽。
 - [ ] 169、170、182、131 远端全绿；工具栏出现截图三轮、impeccable；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `24a4fe06`。c-layout 做完，并入 24a4fe06。animateProp 起点不再同步读计算样式（优先内联值，在跑轨道用 trackValueAt 模型）；169 基线 9/40 红 → 8 ms 阈值全绿；截图三轮。首次显示合成器起步晚约 3 帧 → 199。

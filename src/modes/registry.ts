@@ -17,6 +17,7 @@ import { TaikoPlayfieldRenderer } from './taiko/TaikoPlayfieldRenderer.ts'
 import { CatchRuleset } from './catch/CatchRuleset.ts'
 import { CatchPlayfieldRenderer } from './catch/CatchPlayfieldRenderer.ts'
 import { attachCatchInput } from './catch/input.ts'
+import { startArgonAtlasBake, type ArgonAtlasBakeDeps } from './catch/argonAtlasBake.ts'
 import { ManiaRuleset } from './mania/ManiaRuleset.ts'
 import { ManiaPlayfieldRenderer } from './mania/ManiaPlayfieldRenderer.ts'
 import { attachManiaInput } from './mania/input.ts'
@@ -78,6 +79,19 @@ export async function createModeRenderer(mode: RulesetId, playfieldRoot: Contain
     default:
       throw new Error(`no ModeRenderer registered for mode "${mode}" yet`)
   }
+}
+
+/**
+ * 184：游玩屏装配一开始就调（早于 Pixi 创建、音轨解码、谱面转换），让模式渲染器把**与谱面、皮肤无关**的重活先动手。
+ * 目前只有 catch：Argon 图集烘焙（worker 里跑，一个页面会话一次，`startArgonAtlasBake` 返回缓存的同一个 Promise）。
+ * 原先烘焙在 `CatchPlayfieldRenderer.create()` 里才发起，那已经是装配链的最后一段；远端 4090 实测烘焙约 1.8–2.0 s，与前面各段串行，
+ * 第一局 catch 的装配 ≈ 4.2 s（热页 2.5 s）。提前发起后两段并行。不等它：渲染器 `create()` 照旧 `await` 同一个 Promise。
+ * 其余模式没有要预热的东西。`bakeDeps` 只给单测注入。
+ */
+export function warmModeRenderer(mode: RulesetId, bakeDeps?: ArgonAtlasBakeDeps): void {
+  if (mode !== 'catch') return
+  // 烘焙整体失败时 `startArgonAtlasBake` 会清掉会话缓存并 reject；这里不接，渲染器 `create()` 里的 `await` 会重试并把错误照常抛给装配链。
+  startArgonAtlasBake(bakeDeps).catch(() => undefined)
 }
 
 export interface ModeSpecificInputHandle {

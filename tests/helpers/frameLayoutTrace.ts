@@ -14,6 +14,7 @@ interface TraceEvent {
   readonly dur?: number
   readonly tid: number
   readonly pid: number
+  readonly args?: { readonly data?: { readonly frame?: string }; readonly beginData?: { readonly frame?: string } }
 }
 
 export interface TracedFrame {
@@ -72,6 +73,11 @@ export function summarizeFrameTrace(events: readonly TraceEvent[], windowMs: num
   // 主线程：BeginMainThreadFrame 所在的线程。
   const mainTid = events.find((e) => e.name === 'BeginMainThreadFrame' && e.pid === mark.pid)?.tid ?? mark.tid
   const main = events.filter((e) => e.tid === mainTid && e.pid === mark.pid)
+  // 191：只数页面自己的文档。主线程上还会出现别的文档的布局：Chrome 在页面加载一段时间之后下载 favicon，渲染进程为它建一个 512×512 的 SVG 图像文档，
+  // 在窗口里固定多出 2 次 `Layout`（根节点 `#document`、7 个对象，前面紧跟 `ResourceSendRequest favicon.svg`），与页面的样式、布局无关。
+  // 页面文档 = 窗口里第一个 rAF 回调（`FireAnimationFrame`）所在的文档：图像文档不跑 rAF。
+  const pageDoc = main.find((e) => e.name === 'FireAnimationFrame' && e.ts >= t0)?.args?.data?.frame
+  const ofPage = (e: TraceEvent): boolean => pageDoc === undefined || (e.args?.beginData?.frame ?? pageDoc) === pageDoc
   const begins = main.filter((e) => e.name === 'BeginMainThreadFrame').map((e) => e.ts).sort((a, b) => a - b)
   const frames: TracedFrame[] = []
   for (let i = 0; i < begins.length; i++) {
@@ -80,9 +86,9 @@ export function summarizeFrameTrace(events: readonly TraceEvent[], windowMs: num
     // 整帧都在窗口里的才算；窗口起点所在的那一帧（含打 mark 的任务）也算进来：mark 在 timer 任务里，下一个 BeginMainThreadFrame 才是出现之后的第一帧。
     if (start < t0 || end > t1) continue
     const inFrame = main.filter((e) => e.ph === 'X' && e.ts >= start && e.ts < end)
-    const layouts = inFrame.filter((e) => e.name === 'Layout').length
-    const styleRecalcs = inFrame.filter((e) => e.name === 'UpdateLayoutTree').length
-    const spans = inFrame.filter((e) => e.name === 'FireAnimationFrame' || e.name === 'Layout' || e.name === 'UpdateLayoutTree').map((e) => [e.ts, e.ts + (e.dur ?? 0)] as const).sort((a, b) => a[0] - b[0])
+    const layouts = inFrame.filter((e) => e.name === 'Layout' && ofPage(e)).length
+    const styleRecalcs = inFrame.filter((e) => e.name === 'UpdateLayoutTree' && ofPage(e)).length
+    const spans = inFrame.filter((e) => e.name === 'FireAnimationFrame' || ((e.name === 'Layout' || e.name === 'UpdateLayoutTree') && ofPage(e))).map((e) => [e.ts, e.ts + (e.dur ?? 0)] as const).sort((a, b) => a[0] - b[0])
     let work = 0
     let cursor = -Infinity
     for (const [s, e] of spans) {

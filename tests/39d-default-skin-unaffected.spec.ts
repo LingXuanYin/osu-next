@@ -23,6 +23,12 @@ function writeVisualPng(name: string, png: Buffer): void {
   const dir = 'test-results/39d-visual'
   mkdirSync(dir, { recursive: true })
   writeFileSync(`${dir}/${name}.png`, png)
+  // 远端队列只拉回 OW_ARTIFACT_DIR（185 起）：同时写一份，失败帧才看得到。
+  const art = process.env.OW_ARTIFACT_DIR
+  if (art) {
+    mkdirSync(art, { recursive: true })
+    writeFileSync(`${art}/39d-${name}.png`, png)
+  }
 }
 import { gotoSongSelect } from './helpers/navigation'
 import { setCheckboxInSettings } from './helpers/fountain05c'
@@ -240,6 +246,9 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
  * 的构建上截的；那一提交已含 48e / 48f / 51 R1 对 taiko 内置外观的有意改动。截图时星星喷泉是关着的（见用例里的设置页开关），原因见该处注释。
  * 173 重截（同一台机器、`--gpu`）：画布照官方不开 MSAA，判定圈 / 鼓面 / 闪光 / 摇铃的圆与环、小节线改成自带抗锯齿的图元（`engine/smoothShapesView.ts`）。
  * 重截前不带 `OW_39D_RECAPTURE` 跑的读数：四帧的超出点全在这些图元的边缘一像素上（判定圈短条两侧列、鼓卷胶囊上下缘与 tick 字形、摇铃环与星号、小节线列），没有成块的差。
+ * 185 重截（同一台机器、`--gpu`）：关 MSAA 后剩余的阶梯边也改成自带抗锯齿：鼓卷胶囊（圆角矩形图元）、首 tick 圆（图元）与 V 形 tick、摇铃中心星号（白色字形贴图，带 mipmap）、中缝外圈段（圆与矩形的交图元），鼓面右半不再转 π。
+ * 重截前不带 `OW_39D_RECAPTURE` 跑的读数（`--gpu`，T=16 / K=100 不变）：t=1500 为 0 个超出（最大差 6，判定圈与小节线没动）；t=2450 为 263 个、t=4500 为 2896 个、t=7300 为 189 个，
+ * 超出点包围盒分别落在鼓卷首 tick 圆 / 胶囊头、鼓卷胶囊上下缘与 V 形 tick、摇铃星号上，目视逐帧对过（基线是阶梯边，新图是抗锯齿边），没有元素位置或颜色的差。
  *
  * T / K 的取值依据（同一份基线，三种环境各跑 5 次的读数；证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins7/78-*`）：
  *  - 本机 `--gpu`：与基线逐字节相同，每个像素差 0；重截出来的 PNG 与入库的逐字节相同。
