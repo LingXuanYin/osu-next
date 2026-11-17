@@ -49,6 +49,15 @@ export const BACKGROUND_FADE_DURATION_MS = 800
 
 export type BackgroundPhase = 'loading' | 'playing'
 
+// ---- 99：结算页的背景 ------------------------------------------------------------------------------------------------------
+// 官方 `ResultsScreen : ScreenWithBeatmapBackground`（`ResultsScreen.cs:40`）：`:42` `BACKGROUND_BLUR = 10`；`OnEntering`（`:395-406`）
+// `b.BlurAmount.Value = BACKGROUND_BLUR; b.FadeColour(OsuColour.Gray(0.5f), 250)`（缺省缓动 None）。`ScreenWithBeatmapBackground.cs:12-14` 的背景是谱面的
+// `BackgroundScreenBeatmap`，`IgnoreUserSettings` 缺省真（用户的压暗与模糊设置不生效）。亮度 0.5 = 颜色乘 `Gray(0.5)`，与 `1 - dim` 同一个换算。
+// （`:465` 展开某张成绩面板时背景再压到 `Gray(0.4)` / 400 ms，`:489` 收起回 0.5：本仓的成绩卡没有「展开」，不做。）
+export const RESULTS_BACKGROUND_BLUR = 10
+export const RESULTS_BACKGROUND_BRIGHTNESS = 0.5
+export const RESULTS_BACKGROUND_FADE_MS = 250
+
 // ---- 16b：游玩前过渡屏上的背景压暗 ------------------------------------------------------------------------------------
 // 官方 `PlayerLoader.cs:123-134`：`BackgroundBrightnessReduction = true` 时 `background.FadeColour(OsuColour.Gray(0.8f), 200)`
 // （缺省 easing = 线性）；放行 / Esc 时设回 false，再 200 ms 回到白（`:418,:442`）；`Player.OnEntering` 里还有一句
