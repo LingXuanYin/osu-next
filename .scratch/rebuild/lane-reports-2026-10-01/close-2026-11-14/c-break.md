@@ -20,8 +20,8 @@
 
 ### 与官方的有意差异
 1. 图标：官方是 FontAwesome 字形（osu-resources，不可抄），这里是自画纯 ASCII SVG 单线 chevron。
-2. 阴影：官方 EdgeEffect 是 alpha² 衰减的圆角矩形（`CompositeDrawable.DrawNode.cs:115-146`），这里用椭圆径向渐变 8 个色标近似（600×524 外接）。
-3. 模糊层：官方 Additive 混合；DOM 视差容器带 transform，混合模式不可靠，改普通混合的浅青（BlueLighter `#ddffff`）模糊副本，α0.7。游玩背景是压暗过的，观感相近。
+2. 阴影：第三轮起不再近似，`shadowAlphaAt` 逐点复现官方着色器（见「第三轮」），再采样成位图（`shadowTexture.ts`，运行期生成 PNG data URI，不进仓库）。
+3. 模糊层：第三轮起用 `mix-blend-mode: plus-lighter` 做加法混合（见「第三轮」）；官方是 BlueLighter 模糊副本、α0.7、`DrawOriginal = false`，一致。
 4. 字体：`Numeric`（Venera）用基础字族令牌（同 `DrawableRank`）。
 
 ### 先红 → 改后
@@ -34,12 +34,25 @@
 
 ### 视觉两轮 + 元件级 DPR 2
 - `tools/local/shot.mjs c-break … --gpu`，5 个时刻（开始前 / 滑入 / 滑入完成 / 中点 / 淡出），1280×720 一轮、DPR 2 一轮。精选 PNG 在 `shots/`：中点、淡出中、滑入（DPR 2）。亲眼看过：版式与官方一致（倒计时在条上方、信息块在条下方、左右两对箭头指向中央、外侧一对是柔光模糊）；淡出时箭头回到屏外、条消失、数字与文字同步淡出。
-- 只做了两轮截图（票面要求三轮）：第三轮没有可改的缺陷，视觉上未发现需要改动的地方；这一条请 leader 酌定。
-- 抽查者需要肉眼定的部分：外侧模糊箭头的色相（我这里偏灰青，官方 Additive 叠加后会更亮一点）、阴影的衰减曲线是否与官方一样「软」。
+- 前两轮之后的两处存疑（模糊箭头偏灰、阴影软硬）在第三轮处理，见下一节。
 - impeccable detect：`[]`（`impeccable.json`）。
 
-### 门禁
-`npm run check` rc=0，9597/9597（末 20 行在 `check-tail.txt`）。（第一次我用 `| tail` 读到的 rc 是 tail 的，复跑时用重定向读真实 rc，第一次实际红在 `designTokenUsage` 白名单，已修。）
+### 第三轮（leader 追加：plus-lighter 与阴影衰减对比）
+
+**1. plus-lighter 能用，已改用。** 关键是层叠上下文：混合的背景是「最近的层叠上下文」。原先箭头在 `.break-overlay`（`z-index` + `container-type` 都会成层叠上下文）里面，`plus-lighter` 只会和该容器里的透明内容叠，等于没有。做法：把模糊箭头拆成 `.break-overlay` 的兄弟 `.break-additive`（自己 `z-index: 6`、`mix-blend-mode: plus-lighter`、自带 `container-type`，祖先链上没有层叠上下文），里面带 transform 的视差容器照常工作（混合元素的子节点有 transform 不影响）。DOM 顺序在 `.break-overlay` 之后，所以画在发光箭头之上，与官方 BreakArrows 里模糊层在后一致。
+
+实测（`shots/round3-measure.txt`、`shots/r3-additive-*.png`）：把游玩画布临时提亮（`filter: brightness(9)`，底约 RGB 115,109,135），读左外侧模糊箭头中心 3×3 均值——无箭头 115,109,135；plus-lighter 203,210,236；normal 混合 157,167,183。plus-lighter 明显比 normal 亮，且 = 底 + 源，证明它确实与 WebGL 画布叠加。右侧同。注意：在原本的暗底（约 RGB 12–20）上，加法与正常混合只差 a·底 ≈ 个位数，两者肉眼几乎一样；加法的差别只在亮背景（谱面背景图）上显现，所以第二轮「偏灰」是暗底下的正确样子，不是缺陷。
+
+**2. 阴影改成官方着色器的逐点复现，实测对得上。** 逐步代入框架（`CompositeDrawable.DrawNode.cs:115-146`、`sh_Masking.h:63-124`）：遮罩矩形外扩 260 → 600×524；CornerRadius = 2 + 260 + 12 = 274；BlendRange = 260；AlphaExponent = 2。每轴 |x|−26、|y|+12（后者恒正）⇒ `alpha = min(274/260 − hypot(max(0,|x|−26), |y|+12)/260, 1)²`，色 α 再乘 0.8。第二轮的椭圆渐变 `(1−ρ)²` 沿 y 轴碰巧一致，但沿 x 轴偏低（官方有一段 ±26 的平台、等距线是圆角矩形不是椭圆），如 x=100：官方 0.175 vs 旧 0.147。
+
+对比方法：同一时刻开 / 关阴影各截一张，`a = (开 − 关) / (51 − 关)`（R 通道，灰 0.2 = 51）。采样 45 点（x = +150 的竖线上下各 13 点、y = +110 的横线 15 点），与官方 `0.8·alpha²` 比：最大偏差 0.022，8 位量化步长约 0.026，全部落在量化噪声内；两端到 0 的位置也对（竖线 |y| ≥ 195 px 为 0，横线 x ≥ 240 px 为 0，对应官方 262 / 300 单位 × 0.9375）。旧渐变在同一批点上系统偏低约 0.02–0.03。
+
+单测：`breakShadow.test.mts` 2 条（先红：缺导出；后绿），手算期望含平台边 |y|=2、沿 y 轴 ((262−|y|)/260)²、沿 x 轴、对角、矩形外归零。
+
+**第三轮后门禁**：`npm run check` rc=0，9642/9642；远端 `c-break-100-r3-1`（a6649c09，`remote/r3-1.txt`）`100-break-overlay` + `70` + `16c` + `07b` 共 39/39 过。impeccable detect 仍是 `[]`。
+
+### 门禁（第一、二轮）
+`npm run check` rc=0，9597/9597（`check-tail.txt` 为最近一次的末 20 行）。第一次我用 `| tail` 读到的 rc 是 tail 的，复跑用重定向读真实 rc，第一次实际红在 `designTokenUsage` 白名单，已修。
 
 ### 受影响面
 `Gameplay.svelte`（挂载点）→ 远端回归 `c-break-100-reg-1`（b85381e7）`70-pause-cooldown-break`、`16c-skip-intro`、`07b-hud-argon` 共 35/35 过（`remote/reg-1.txt`）。i18n `gameplay.ts` 三语表新增 2 条。
