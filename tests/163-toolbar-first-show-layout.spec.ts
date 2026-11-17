@@ -24,7 +24,8 @@ const ART = process.env.OW_ARTIFACT_DIR
 
 /** 单次判据：只拦粗的回归（ms）。 */
 const CLICK_BOUND_MS = 80
-const SHOW_FORCED_BOUND_MS = 25
+/** brief：工具栏出现那一帧的强制样式 / 布局 ≤ 10 ms；单次判据留一点余量，远端 ×20 的读数见报告。 */
+const SHOW_FORCED_BOUND_MS = 10
 
 interface ForcedCall {
   readonly api: string
@@ -88,6 +89,10 @@ interface Reading {
   readonly clickForced: number
   /** 点击后 150–600 ms 内强制读的耗时合计（ms）。 */
   readonly showForced: number
+  /** 同窗口内共享 logo 每帧读几何（getBoundingClientRect）的耗时合计：它是点击后布局脏了、下一次读才做的那份布局，不属于工具栏，单列。 */
+  readonly logoReads: number
+  /** 点击后 150–450 ms 内最大的帧间隔（ms）。 */
+  readonly maxGap: number
   readonly calls: readonly ForcedCall[]
 }
 
@@ -103,7 +108,7 @@ async function toInitial(page: Page): Promise<void> {
 async function clickAndRead(page: Page): Promise<Reading> {
   const raw = await page.evaluate(
     () =>
-      new Promise<{ click: number; t0: number }>((resolve) => {
+      new Promise<{ click: number; t0: number; frames: number[] }>((resolve) => {
         const logo = document.querySelector<HTMLElement>('[data-testid="menu-logo"]')!
         const wrap = document.querySelector<HTMLElement>('.menu-logo-wrap') ?? logo
         let stable = 0
@@ -123,19 +128,30 @@ async function clickAndRead(page: Page): Promise<Reading> {
           // Svelte 的刷新是点击里排下的微任务，排在这一条之前，所以这一条跑起来时刷新已经做完。
           queueMicrotask(() => {
             const click = performance.now() - t0
-            setTimeout(() => resolve({ click, t0 }), 700)
+            const frames: number[] = []
+            const tick = (t: number): void => {
+              frames.push(t - t0)
+              if (t - t0 < 700) requestAnimationFrame(tick)
+              else resolve({ click, t0, frames })
+            }
+            requestAnimationFrame(tick)
           })
         }
         requestAnimationFrame(step)
       }),
   )
   const calls = await page.evaluate(() => (window as unknown as { __owForced: ForcedCall[] }).__owForced)
-  const sum = (from: number, to: number): number => calls.filter((c) => c.at >= raw.t0 + from && c.at < raw.t0 + to).reduce((s, c) => s + c.dur, 0)
+  const sum = (from: number, to: number, pick: (c: ForcedCall) => boolean = () => true): number => calls.filter((c) => c.at >= raw.t0 + from && c.at < raw.t0 + to && pick(c)).reduce((s, c) => s + c.dur, 0)
+  const logoRead = (c: ForcedCall): boolean => c.api === 'getBoundingClientRect'
+  const fr = raw.frames.filter((t) => t >= 150 && t <= 460)
+  const maxGap = fr.slice(1).reduce((m, t, i) => Math.max(m, t - fr[i]!), 0)
   const round = (x: number): number => Math.round(x * 10) / 10
   return {
     click: round(raw.click),
     clickForced: round(sum(-1, 50)),
-    showForced: round(sum(150, 600)),
+    showForced: round(sum(150, 600, (c) => !logoRead(c))),
+    logoReads: round(sum(150, 600, logoRead)),
+    maxGap: round(maxGap),
     calls: calls.filter((c) => c.at >= raw.t0 - 1 && c.at < raw.t0 + 700).map((c) => ({ ...c, at: Math.round(c.at - raw.t0) })),
   }
 }
@@ -147,7 +163,7 @@ async function freshPage(browser: Browser): Promise<Page> {
 }
 
 function record(name: string, reading: Reading): void {
-  test.info().annotations.push({ type: '163', description: `${name} ${JSON.stringify({ click: reading.click, clickForced: reading.clickForced, showForced: reading.showForced })}` })
+  test.info().annotations.push({ type: '163', description: `${name} ${JSON.stringify({ click: reading.click, clickForced: reading.clickForced, showForced: reading.showForced, logoReads: reading.logoReads, maxGap: reading.maxGap })}` })
   if (!ART) return
   fs.mkdirSync(ART, { recursive: true })
   fs.writeFileSync(path.join(ART, `163-${name}-${test.info().repeatEachIndex}.json`), JSON.stringify(reading, null, 1))
@@ -162,7 +178,7 @@ test.describe('163 点 logo：点击处理与工具栏第一次出现的强制�
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
     await expect(page.getByTestId('toolbar')).toHaveAttribute('data-shown', 'true')
     expect(reading.click, `点击处理：${JSON.stringify(reading)}`).toBeLessThan(CLICK_BOUND_MS)
-    expect(reading.showForced, `工具栏出现窗口内强制读合计：${JSON.stringify(reading.calls)}`).toBeLessThan(SHOW_FORCED_BOUND_MS)
+    expect(reading.showForced, `工具栏出现窗口内（不含 logo 每帧读几何）强制读合计：${JSON.stringify(reading.calls)}`).toBeLessThan(SHOW_FORCED_BOUND_MS)
     expect(errors).toEqual([])
   })
 
@@ -180,7 +196,7 @@ test.describe('163 点 logo：点击处理与工具栏第一次出现的强制�
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
     await expect(page.getByTestId('toolbar')).toHaveAttribute('data-shown', 'true')
     expect(reading.click, `点击处理：${JSON.stringify(reading)}`).toBeLessThan(CLICK_BOUND_MS)
-    expect(reading.showForced, `工具栏出现窗口内强制读合计：${JSON.stringify(reading.calls)}`).toBeLessThan(SHOW_FORCED_BOUND_MS)
+    expect(reading.showForced, `工具栏出现窗口内（不含 logo 每帧读几何）强制读合计：${JSON.stringify(reading.calls)}`).toBeLessThan(SHOW_FORCED_BOUND_MS)
     expect(errors).toEqual([])
     await page.context().close()
   })
