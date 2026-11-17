@@ -1,6 +1,6 @@
 # 95：36c 两处远端红——DPR 2 模糊 σ 偏差越阈值、重开后 key strip 读到全黑
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（待分清仿真模型 / 阈值 / 读法） · **区域**：游玩画布帧缓冲测试
 **来源**：收尾批次段 c-set3（2026-11-15）实现方回报
@@ -42,3 +42,5 @@ c-menu2 段（2026-11-16）对照：36c 读到全黑的偶发在基线上同样�
 4) 追加项：16d:433 与 36c 用例 7 同基线同红（票面 c-play5 追加），第 1 条查清后一起复核。
 
 要问所有者的话：无。
+
+- 2026-11-17 leader 关票：并入集成分支 `df73d91e`。c-repro2：产品缺陷。模糊着色器源码以换行开头，Pixi 只认最前面的 precision 声明，补成 mediump，Linux NVIDIA 上是 fp16，DPR 2 宽 2048 px 的缓存 RT 剖面成对重复；blurFilter.ts 开头写 precision highp float。先红 blurFilter.test.mts 新用例 + 远端 36c:244 DPR 2。用例 12 远端 ×20 全绿不改；16d 追加项已由 87 修。

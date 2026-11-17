@@ -70,7 +70,7 @@
       align-self: flex-end;
       width: min(320px, 100%);
       max-height: 40%;
-      min-height: 0;
+      min-height: 120px; /* 88 / 144：内容区不再被压缩，右栏吃剩下的高度；矮视口里剩下的不够 120 时由滚动层整层滚动 */
       margin-bottom: max(0px, calc(var(--loader-side-bottom, 0px) - var(--loader-footer-reserve, 0px)));
     }
 
