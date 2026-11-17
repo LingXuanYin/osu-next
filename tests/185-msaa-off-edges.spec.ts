@@ -109,13 +109,17 @@ for (const dpr of [1, 2] as const) {
       const dot = tickReading(ticks[0]!)
       note(page, 'tick-dot', dot)
       expect(dot.touched, '首 tick 圆画出来了').toBeGreaterThan(20)
-      expect.soft(dot.ratio, `首 tick 圆的部分覆盖占比 ${dot.partial}/${dot.touched}`).toBeGreaterThanOrEqual(0.12)
-      const chevrons = ticks.slice(1).map(tickReading)
+      // 圆的轮廓长 π·d（设备像素），平滑的边每个轮廓像素都是部分覆盖，门槛取轮廓长的一半；硬台阶是 0。
+      const dotDiameter = (ticks[0]!.bounds.right - ticks[0]!.bounds.left) * dpr
+      expect.soft(dot.partial, `首 tick 圆的部分覆盖像素 ${dot.partial}（轮廓长 ${(Math.PI * dotDiameter).toFixed(0)}）`).toBeGreaterThanOrEqual(0.5 * Math.PI * dotDiameter)
+      // V 形：只取整个落在胶囊里的（压着胶囊端头的那个底色不平）。每个 V 形至少有两条贯穿全高的斜边，门槛取 2 × 高（设备像素）。
+      const inside = ticks.slice(1).filter((t) => t.bounds.left > body.left + h && t.bounds.right < body.right - h)
+      expect(inside.length, '落在胶囊里的 V 形 tick').toBeGreaterThanOrEqual(2)
+      const chevrons = inside.map(tickReading)
       note(page, 'tick-chevrons', chevrons)
-      const cTouched = chevrons.reduce((s, r) => s + r.touched, 0)
       const cPartial = chevrons.reduce((s, r) => s + r.partial, 0)
-      expect(cTouched, 'V 形 tick 画出来了').toBeGreaterThan(20)
-      expect.soft(cPartial / cTouched, `V 形 tick 的部分覆盖占比 ${cPartial}/${cTouched}`).toBeGreaterThanOrEqual(0.15)
+      const cNeed = inside.reduce((s, t) => s + 2 * (t.bounds.bottom - t.bounds.top) * dpr, 0)
+      expect.soft(cPartial, `V 形 tick 的部分覆盖像素 ${cPartial}（门槛 ${cNeed.toFixed(0)}）`).toBeGreaterThanOrEqual(cNeed)
 
       // ---- 中缝（鼓面外圈段，Gray(38)；竖边外是外圈底色 Gray(51)，只量没被内盘段（Gray(48)）盖住的那一截）----
       const split = vis.drum.split
@@ -146,7 +150,8 @@ for (const dpr of [1, 2] as const) {
       const swell = swellVis.objects.find((o) => o.kind === 'swell')
       expect(swell?.taikoSwell, '7300 ms 时摇铃在场').toBeDefined()
       const swellImg = await shotDevice(page, `taiko-swell-dpr${dpr}.png`)
-      const half = (swell!.taikoSwell!.iconDiameter * 0.62) / 1
+      const iconD = swell!.taikoSwell!.iconDiameter
+      const half = iconD / 2 + 1
       const sx0 = (swell!.x - half) * dpr
       const sx1 = (swell!.x + half) * dpr
       const sy0 = (swell!.y - half) * dpr
@@ -155,7 +160,8 @@ for (const dpr of [1, 2] as const) {
       const star = regionPartialRatio(swellImg, sx0, sy0, sx1, sy1, sbg, white)
       note(page, 'swell-star', star)
       expect(star.touched, '星号画出来了').toBeGreaterThan(40)
-      expect.soft(star.ratio, `星号的部分覆盖占比 ${star.partial}/${star.touched}`).toBeGreaterThanOrEqual(0.15)
+      // 三条贯穿全高的辐条，六条长边：门槛取 2 × 图标高。
+      expect.soft(star.partial, `星号的部分覆盖像素 ${star.partial}（门槛 ${(2 * iconD * dpr).toFixed(0)}）`).toBeGreaterThanOrEqual(2 * iconD * dpr)
 
       expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
     })
