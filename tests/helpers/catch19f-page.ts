@@ -16,6 +16,7 @@ import { decodePng, at, type Image } from './catch19e-analysis'
 import { DEFAULT_DIM_LEVEL } from '../../src/screens/background/backgroundVisuals.ts'
 import type { CatchObjectsSnapshot } from '../../src/modes/catch/CatchPlayfieldRenderer.ts'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
+import { syncCanvasFrames } from './frameSync'
 
 export type { CatchObjectsSnapshot, Image }
 export { at }
@@ -226,7 +227,9 @@ export interface ShotRecord {
 }
 
 /** 在 `clip` 内截一张图并与页内读回对照。`probes` 是对照探针（页面 CSS px，须落在 clip 内，建议取平坦且内容确定的位置：
- *  接盘白条中心、背景角）。返回解码后的图像与记录；不一致重拍最多 3 次。 */
+ *  接盘白条中心、背景角）。返回解码后的图像与记录；不一致重拍最多 3 次。
+ *  截图之前先打开画布逐帧同步（159，`frameSync.ts`）：远端截图偶发截到缺一批绘制的帧（漏接果实缺中心白点，约 0.6% 的截图），
+ *  对照探针在背景上，查不出这种缺块。 */
 export async function shoot(
   page: Page,
   testInfo: TestInfo,
@@ -235,6 +238,7 @@ export async function shoot(
   dpr: number,
   probes: readonly (readonly [number, number])[],
 ): Promise<{ img: Image; record: ShotRecord }> {
+  await syncCanvasFrames(page)
   const attempts: ShotRecord['points'][] = []
   let png = await page.screenshot({ clip })
   let img = await decodePng(png)
