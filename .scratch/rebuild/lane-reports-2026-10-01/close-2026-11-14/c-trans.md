@@ -1,6 +1,6 @@
 # c-trans：139 Svelte 过渡第一帧（收尾批次，2026-11-17/18）
 
-分支 `impl/c-trans`，基于集成分支 `284fa5ee`，交付前并入 `rebuild/lanes-2026-10-01` 最新（`a6e8f2ee`）。
+分支 `impl/c-trans`，一个提交叠在集成分支 `45acb989` 之上（可快进）。
 
 ## 结论（先说坏消息）
 
@@ -34,11 +34,11 @@
 
 ## 门禁
 
-`npm run check` 退出 0，9752/9752（`c-trans/check-tail.txt`，并入 `a6e8f2ee` 之后）。impeccable `detect --json src/screens/Results.svelte` 零发现（`c-trans/impeccable.json`）；本票没有改动用户看得见的版式 / 配色 / 文案，淡出曲线与时长不变（100 ms 线性，官方 `ResultsScreen.cs:420-421`），所以没有走截图三轮。
+`npm run check` 退出 0，9769/9769（`c-trans/check-tail.txt`，并入 `45acb989` 之后）。impeccable `detect --json src/screens/Results.svelte` 零发现（`c-trans/impeccable.json`）；本票没有改动用户看得见的版式 / 配色 / 文案，淡出曲线与时长不变（100 ms 线性，官方 `ResultsScreen.cs:420-421`），所以没有走截图三轮。
 
 ## 受影响的 spec
 
-用到结算页退场 / `results-leaving` / 结算页根节点的：121（C-02、F-07/F-08、C-01/C-08）、129、154、16d-restart-loader、48m-results-retry-restart、99-results-background、46e/46g/46h、50i、results-screen、gameplay-results-delay-focus、21b-2。远端回归见下一节。
+用到结算页退场 / `results-leaving` / 结算页根节点的：121（C-02、F-07/F-08、C-01/C-08）、129、154、16d-restart-loader、48m-results-retry-restart、99-results-background、46e/46g/46h、50i、results-screen、gameplay-results-delay-focus、21b-2。远端回归（`624795ee`，上面 16 个 spec 文件，`c-trans-139-reg`）：102 passed、3 skipped（存量 skip）、0 failed。
 
 ## 范围外发现
 
