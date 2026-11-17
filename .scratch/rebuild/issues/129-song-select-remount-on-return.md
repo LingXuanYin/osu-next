@@ -1,6 +1,6 @@
 # 129：从结算页返回时选歌页整页重建（官方是恢复）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（观感 / 流畅度 parity） · **区域**：屏幕栈 / 选歌页
 **来源**：121（c-ux-play，2026-11-16）实现方报告的范围外发现 2。
@@ -47,3 +47,5 @@ Acceptance criteria：
 3. 回归面大：所有断言「离开选歌页后 DOM 里没有 song-select」的存量 spec（git grep -l 'song-select' tests 逐个看，49x 的 34d「离开选歌页再回来」、05b overlay-gating 等）按新语义改为查 data-suspended；改动逐条列在报告里。
 4. npm run check 绿；UI 改动走 CLAUDE.md 的视觉三轮与 impeccable。
 分批：第一段只做 App 层保持挂载 + suspended 开关 + F-08 读数；第二段做副作用清单与存量 spec 迁移。
+
+- 2026-11-17 leader 关票：并入集成分支 `a87bfb24`。c-stack 做完，并入 a87bfb24（合并后 check 9737/9737）。选歌页留在屏幕栈里，进游玩 / 结算回来同一实例不重挂。验收 1（F-08 起步 ≤2 帧）远端未达：剩余开销在结算页自己的 out: 过渡，转入 139 验收（已追加）；选歌页淡入延后（比官方晚 100 ms 加一帧）已登记，原因的根（重新露面首帧光栅 100–225 ms）→ 177。49m-B 偶发经远端对照判为存量 → 178。报告 close-2026-11-14/c-stack.md。

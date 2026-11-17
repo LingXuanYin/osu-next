@@ -69,7 +69,7 @@ import { applyOsuRandom, osuRandomOptionsOf } from './osuRandom.ts'
 import { synesthesiaRgbAt } from '../shared/synesthesia.ts'
 import type { RgbColour } from '../../skin/types.ts'
 import { OsuScoreProcessor } from '../../scoring/scoreProcessor.ts'
-import { OsuHealthProcessor, PassiveJudgementBatch } from '../../scoring/healthProcessor.ts'
+import { OsuHealthProcessor, PassiveJudgementBatch, type PassiveTreeOrder } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import { buildSliderModel, sliderNestedRelativePosition } from './sliderObjects.ts'
 import { CursorTrack, type OsuTrackedAction } from './cursorTrack.ts'
@@ -110,6 +110,16 @@ const TAIL_LENIENCY_MS = -36
 /** 51 R1（P1-38）：嵌套物件（滑条头 / tick / 折返 / 尾、转盘 tick）也是 `OsuHitObject`，同样进连击组状态机，
  *  但 `NewCombo` / `LastInCombo` 只在顶层物件上设（`OsuHitObject.UpdateComboInformation` 只对顶层调用，`Slider.cs:176-224` 建嵌套物件时不设）。 */
 const NESTED_COMBO_GROUP = { newCombo: false, lastInCombo: false } as const
+
+/** 176：同一物件内被动判定的官方更新顺序（`PassiveTreeOrder.rank`）。滑条的子项依次是 tick 容器、折返容器、尾容器、头容器
+ *  （`DrawableSlider.cs:100-121`）；转盘先把剩下的 tick 判 miss 再判自己（`DrawableSpinner.cs:257-272`）；普通圆圈只有自己。 */
+const PASSIVE_RANK = { circle: 0, tick: 0, repeat: 1, tail: 2, sliderHead: 3, spinnerTick: 0, spinner: 1 } as const
+
+/** 176：一个被动判定在批里的位置——实际发生的时刻（也是掉血推进到的时刻）与同一时刻的官方树序。 */
+interface PassiveSlot {
+  readonly atMs: number
+  readonly order: PassiveTreeOrder
+}
 
 /** 转盘 RPM 窗口（`SpinnerSpmCalculator.spm_count_duration`），仅用于 HUD 显示，无判定意义。 */
 const RPM_WINDOW_MS = 595
@@ -897,6 +907,8 @@ export class OsuRuleset implements ModeRuleset {
 
   /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
   private passiveBatch: PassiveJudgementBatch | null = null
+  /** 176：本批里进批的滑条头的位置。被它卡住的 tick / 折返 / 尾排在它之后（见 `nestedPassiveSlot`）。每批开始时清空。 */
+  private readonly batchHeadSlots = new Map<OsuCircleState, PassiveSlot>()
 
   advance(trackTimeMs: number): void {
     // 26c 号票：投递键先推到不早于这一帧——本帧内触发的被动判定（下面的 circle/slider/spinner
@@ -932,6 +944,7 @@ export class OsuRuleset implements ModeRuleset {
     // （见 PassiveJudgementBatch）。原来整段掉血先于全部判定生效，一次前跳的每个判定都吃到帧末的血量。
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
+    this.batchHeadSlots.clear()
     try {
       this.passivePass(trackTimeMs, false)
     } finally {
@@ -958,6 +971,7 @@ export class OsuRuleset implements ModeRuleset {
     const healthBefore = this.healthProcessor.health
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
+    this.batchHeadSlots.clear()
     try {
       this.passivePass(timeMs, true)
     } finally {
@@ -1461,6 +1475,7 @@ export class OsuRuleset implements ModeRuleset {
     undo: () => void,
     sound: { samples: readonly HitSamplePlayback[]; positionX: number },
     afterApply?: () => void,
+    passiveSlot?: PassiveSlot,
   ): void {
     // 26b-fix 号：验证在前、改状态在后——`checkMonotonic` 是纯函数,不产生副作用,调用方
     // （`judgeCircle`/`judgeSliderNested`/`judgeSpinnerTick`/`judgeSpinner`）在这之前已经把
@@ -1475,9 +1490,10 @@ export class OsuRuleset implements ModeRuleset {
       this.soundListener?.({ kind: 'judgement', result: jr, samples: sound.samples, position: clamp01(sound.positionX / 512) })
       afterApply?.()
     }
-    // 被动判定在 advance 帧内进批，帧末按规范时刻统一应用（根因 B）；其余（输入判定）立即应用。
-    if (this.passiveBatch !== null && jr.passiveThresholdMs !== undefined) this.passiveBatch.add(judgementProcessedTimeMs(jr), apply)
-    else apply()
+    // 被动判定在 advance 帧内进批，帧末按实际发生的时刻统一应用（根因 B；176：时刻由调用方给出，缺省为规范时刻）；其余（输入判定）立即应用。
+    if (this.passiveBatch !== null && jr.passiveThresholdMs !== undefined) {
+      this.passiveBatch.add(passiveSlot?.atMs ?? judgementProcessedTimeMs(jr), apply, passiveSlot?.order)
+    } else apply()
   }
 
   /**
@@ -1532,6 +1548,20 @@ export class OsuRuleset implements ModeRuleset {
       osuComboGroup: circle.sliderRef ? NESTED_COMBO_GROUP : this.comboGroupOf(circle),
     }
     const judgementResult: JudgementResult = createJudgementResult(init)
+    // 176：被动 miss 在 `time + meh` 发生（`!CanBeHit` 的第一刻，与规范时刻相同）。滑条头记下位置，供被它卡住的嵌套物件排在它之后。
+    const passiveSlot: PassiveSlot | undefined =
+      passiveThresholdMs === undefined
+        ? undefined
+        : {
+            atMs: circle.time + passiveThresholdMs,
+            order: {
+              deferredUpdates: 0,
+              ownerStartMs: circle.time,
+              ownerOrder: circle.beatmapOrder,
+              rank: circle.sliderRef ? PASSIVE_RANK.sliderHead : PASSIVE_RANK.circle,
+            },
+          }
+    if (passiveSlot && circle.sliderRef && this.passiveBatch !== null) this.batchHeadSlots.set(circle, passiveSlot)
     this.applyAndTrack(
       judgementResult,
       judgedAtMs,
@@ -1545,6 +1575,7 @@ export class OsuRuleset implements ModeRuleset {
       },
       { samples: isHit(result) ? circle.samples : [], positionX: circle.x },
       () => this.feedAdaptiveSpeed(circle, circle.time, timeOffsetMs, result),
+      passiveSlot,
     )
 
     if (circle.sliderRef && positions.press && isHit(result)) {
@@ -1705,6 +1736,9 @@ export class OsuRuleset implements ModeRuleset {
     if (trackTimeMs < slider.startTime) return
 
     const nested = slider.nested
+    // 176：头若是本批里刚被动 miss 的，被它卡住的嵌套物件排在它之后；尾排在本批里先判的 tick / 折返之后。
+    const headSlot = this.batchHeadSlots.get(slider.head)
+    let priorSlot: PassiveSlot | undefined
     for (let i = 0; i < nested.length; i++) {
       const n = nested[i]!
       if (n.judged) continue
@@ -1715,7 +1749,8 @@ export class OsuRuleset implements ModeRuleset {
         if (!slider.head.judged) break // 头还没判定：等下一帧（官方同样如此）
         const evalTime = Math.min(n.time, trackTimeMs)
         const hit = this.isTrackingAt(slider, evalTime, wasTracking)
-        this.judgeSliderNested(slider, n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0)
+        priorSlot = this.nestedPassiveSlot(slider, n, n.time, headSlot, undefined)
+        this.judgeSliderNested(slider, n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0, priorSlot)
       } else {
         // tail：允许提前 TAIL_LENIENCY_MS 命中，但不提前 miss（见 SliderEventGenerator.TAIL_LENIENCY 注释）。
         const timeOffset = trackTimeMs - n.time
@@ -1725,9 +1760,12 @@ export class OsuRuleset implements ModeRuleset {
         if (!slider.head.judged) break
         const evalTime = Math.min(n.time, trackTimeMs)
         if (this.isTrackingAt(slider, evalTime, wasTracking)) {
-          this.judgeSliderNested(slider, n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS)
+          // 176：上一次求值时已在跟踪，就按一直跟踪到宽限窗开头算（规范时刻 End − 36）；上一次没在跟踪，进圈发生在两次求值之间，
+          // 本仓只在 evalTime 看到它，就记在 evalTime。官方每次更新都看（`SliderInputManager.cs:72-76`），尾在进圈的那次更新判。
+          const ownMs = wasTracking ? n.time + TAIL_LENIENCY_MS : evalTime
+          this.judgeSliderNested(slider, n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS, this.nestedPassiveSlot(slider, n, ownMs, headSlot, priorSlot))
         } else if (timeOffset >= 0) {
-          this.judgeSliderNested(slider, n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0)
+          this.judgeSliderNested(slider, n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0, this.nestedPassiveSlot(slider, n, n.time, headSlot, priorSlot))
         }
         // 否则：仍在宽限窗内且未跟踪——本帧不判，等下一帧再试。
       }
@@ -1803,7 +1841,34 @@ export class OsuRuleset implements ModeRuleset {
     this.setTracking(slider, this.isTrackingAt(slider, hitTimeMs, allInRange), slider.head.judgedAtMs ?? hitTimeMs)
   }
 
-  private judgeSliderNested(slider: OsuSliderState, n: OsuSliderNestedState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
+  /**
+   * 176：滑条嵌套物件的被动判定在批里的位置。`ownMs` 是它自己条件满足的时刻；卡住它的判定若也在本批里，它不能早于它们：
+   * - 头：官方头在 tick / 折返 / 尾之后更新（`DrawableSlider.cs:100-121`），头被动 miss 的那次更新里它们还在等头（`SliderInputManager.cs:171-172`），
+   *   下一次更新才判，所以排在头之后（`deferredUpdates` 加一）；
+   * - 前面的 tick / 折返（只对尾）：官方尾等最后一个 tick / 折返判完（`SliderInputManager.cs:153-163`），尾容器在它们之后更新，同一次更新里紧随其后。
+   */
+  private nestedPassiveSlot(slider: OsuSliderState, n: OsuSliderNestedState, ownMs: number, headSlot: PassiveSlot | undefined, priorSlot: PassiveSlot | undefined): PassiveSlot {
+    let atMs = ownMs
+    let deferredUpdates = 0
+    if (headSlot && headSlot.atMs >= atMs) {
+      atMs = headSlot.atMs
+      deferredUpdates = headSlot.order.deferredUpdates + 1
+    }
+    if (priorSlot && (priorSlot.atMs > atMs || (priorSlot.atMs === atMs && priorSlot.order.deferredUpdates > deferredUpdates))) {
+      atMs = priorSlot.atMs
+      deferredUpdates = priorSlot.order.deferredUpdates
+    }
+    return { atMs, order: { deferredUpdates, ownerStartMs: slider.startTime, ownerOrder: slider.beatmapOrder, rank: PASSIVE_RANK[n.kind] } }
+  }
+
+  private judgeSliderNested(
+    slider: OsuSliderState,
+    n: OsuSliderNestedState,
+    result: HitResult,
+    timeOffsetMs: number,
+    passiveThresholdMs?: number,
+    passiveSlot?: PassiveSlot,
+  ): void {
     const judgedAtMs = this.deliveryKeyMs(n.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
@@ -1846,6 +1911,8 @@ export class OsuRuleset implements ModeRuleset {
         this.judgedCount--
       },
       { samples: isHit(result) ? n.samples : [], positionX: n.x },
+      undefined,
+      passiveSlot,
     )
   }
 
@@ -2112,7 +2179,14 @@ export class OsuRuleset implements ModeRuleset {
         this.judgedCount--
       },
       { samples: bonusSamples, positionX: 256 },
+      undefined,
+      spinner ? this.spinnerPassiveSlot(spinner, PASSIVE_RANK.spinnerTick) : undefined,
     )
+  }
+
+  /** 176：转盘结束时的被动判定（剩下的 tick 与转盘自己）都在 `endTime`，同一次更新里先 tick 后转盘（`DrawableSpinner.cs:257-272`）。 */
+  private spinnerPassiveSlot(spinner: OsuSpinnerState, rank: number): PassiveSlot {
+    return { atMs: spinner.endTime, order: { deferredUpdates: 0, ownerStartMs: spinner.startTime, ownerOrder: spinner.beatmapOrder, rank } }
   }
 
   private judgeSpinner(spinner: OsuSpinnerState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
@@ -2145,6 +2219,8 @@ export class OsuRuleset implements ModeRuleset {
         this.judgedCount--
       },
       { samples: isHit(result) ? spinner.samples : [], positionX: spinner.x },
+      undefined,
+      this.spinnerPassiveSlot(spinner, PASSIVE_RANK.spinner),
     )
   }
 }
