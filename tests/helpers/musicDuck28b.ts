@@ -144,6 +144,29 @@ export interface RampAnalysis {
    * 健康时 37–49 条、间隔约 14 ms）；读数「够不够」的最低条数由它推出（`expectedReadings`），不再是写死的常数。
    */
   maxGapSec: number
+  /**
+   * 156：起点锚定。压低是瞬时的（`DuckDuration = 0`，音量一步到 0），音量第一次读到不是 1 的那一刻就是压低发生的时刻（触发）；渐回的起点 = 各读数反推的起点（取中位数），
+   * 应当紧跟着触发：`startLeadSec = 第一条未恢复读数的 ctxSec − 起点`，正值 = 起点比这条读数早（读数是在压低之后才读到的），负值 = 起点比它晚（释放压低的计时器被主线程堆积推迟了）。
+   * 整条曲线平移（渐回晚开始 / 早开始 0.15 s）时它跟着平移，`startSpreadSec`（各读数反推的起点互相一致）看不出来。起点估计不足两条时为 NaN。界见 `arrivalStartBounds`。
+   */
+  startLeadSec: number
+  /** 压低发生的时刻最多比第一条未恢复读数早多久（秒）：它前面那条读数还是没压低的，所以压低发生在这两条读数之间；前面没有读数（钩子在压低那一刻才注册）时取窗口里的最大读数间隔。 */
+  startWindowSec: number
+}
+
+/** 起点的早侧误差（秒）：各读数反推的起点互相一致到约 0.1–3 ms（`startSpreadSec` 实测），`ctxSec` 按渲染量程（几 ms）步进；取 `startSpreadSec` 上限 0.06 的一半。 */
+export const ARRIVAL_ANCHOR_SLACK_SEC = 0.03
+/**
+ * 起点的晚侧基础容许（秒）与每一秒读数间隔追加的倍数：渐回在「释放压低」那一刻才起步，释放是主线程上的计时器，主线程堆积（页面卸载 / 挂载的长任务）把它推迟的同时也把采样器
+ * （同一条主线程上的 8 ms 计时器）推迟，所以推迟的量由窗口里最大的读数间隔量得出（本机并发负载下实测 E2：间隔 52 / 61 / 73 / 90 / 90 / 110 / 160 ms 时，
+ * 起点比第一条未恢复读数晚 73 / 41 / 61 / 52 / 90 / 49 / 160 ms，最大是间隔的 1.4 倍）。
+ */
+export const ARRIVAL_ANCHOR_LATE_BASE_SEC = 0.06
+export const ARRIVAL_ANCHOR_LATE_PER_GAP = 1.5
+
+/** `startLeadSec` 的界：[minLeadSec, maxLeadSec]。读数密时（间隔 14–50 ms）晚侧 ≈ 0.08–0.14 s，起点平移 0.15 s 的曲线两侧都出界；读数稀时界随之放宽，分辨不出就不假装分辨（界写在断言消息里）。 */
+export function arrivalStartBounds(ramp: Pick<RampAnalysis, 'maxGapSec' | 'startWindowSec'>): { minLeadSec: number; maxLeadSec: number } {
+  return { minLeadSec: -(ARRIVAL_ANCHOR_LATE_BASE_SEC + ARRIVAL_ANCHOR_LATE_PER_GAP * ramp.maxGapSec), maxLeadSec: ramp.startWindowSec + ARRIVAL_ANCHOR_SLACK_SEC }
 }
 
 /** OutQuint 渐回里音量在 (0.02, 0.98)（`midRampCount` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.98) − invOutQuint(0.02)) ≈ 0.44 s。 */
@@ -160,7 +183,7 @@ export function expectedReadings(spanSec: number, maxGapSec: number, floor: numb
 /** 分析一段采样里「进选歌页的渐回」。采样要从渐回开始之前清起（`resetDuckSamples`）。 */
 export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis {
   const first = samples.findIndex((s) => !isSettled(s))
-  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0 }
+  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0, startLeadSec: Number.NaN, startWindowSec: Number.NaN }
   let end = samples.length - 1
   for (let i = first + 1; i < samples.length; i++) {
     if (isSettled(samples[i]!)) {
@@ -178,15 +201,19 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
     const low = Math.min(model, SWEEP_CAP_MIN_HZ)
     worst = Math.max(worst, s.cutoffHz < low ? low - s.cutoffHz : Math.max(0, s.cutoffHz - model))
   }
+  const maxGapSec = window.slice(1).reduce((m, s, i) => Math.max(m, s.ctxSec - window[i]!.ctxSec), 0)
+  const sortedStarts = [...startEstimates].sort((a, b) => a - b)
   return {
     window,
+    startLeadSec: sortedStarts.length >= 2 ? window[0]!.ctxSec - sortedStarts[Math.floor(sortedStarts.length / 2)]! : Number.NaN,
+    startWindowSec: first > 0 ? window[0]!.ctxSec - samples[first - 1]!.ctxSec : maxGapSec,
     midRampCount: window.filter((s) => s.volume > 0.02 && s.volume < 0.98).length,
     firstVolume: window[0]!.volume,
     startEstimates,
     startSpreadSec: startEstimates.length >= 2 ? Math.max(...startEstimates) - Math.min(...startEstimates) : Number.NaN,
     cutoffRelationWorstHz: worst,
     spanCtxSec: window[window.length - 1]!.ctxSec - window[0]!.ctxSec,
-    maxGapSec: window.slice(1).reduce((m, s, i) => Math.max(m, s.ctxSec - window[i]!.ctxSec), 0),
+    maxGapSec,
   }
 }
 
