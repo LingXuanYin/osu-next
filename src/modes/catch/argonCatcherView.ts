@@ -1,11 +1,11 @@
 // Argon 接盘 / 残影的 Pixi 节点（19f-a）。几何本身（五块形状、单位换算）在 `argonCatcher.ts`（纯函数）；
 // 这里只做「持久几何 + 每帧只改 position / scale / tint / alpha」的 Pixi 侧封装。
 //
-// **持久几何**：`ArgonCatcherGeometry` 在渲染器构造时一次建好五份 `GraphicsContext`（板条、左右 bumper、
-// 左右长线），之后所有接盘节点（接盘本体 1 个 + 残影池里每条 1 个）都 `new Graphics(context)` 共用它们——
-// 每帧**不** `clear()`、不重新三角化（19g/D68 的对照实验里也列了「Graphics 改为持久几何」这一条）。
-// 几何按 `BUILD_SCALE`（4）倍的本地单位烘进去、显示时缩回 1/4：圆角在最终像素尺寸下的细分数由
-// `buildScale × pxPerUnit` 决定，不会在 1 个本地单位 ≈ 1 像素时被 Pixi 取得太粗。
+// **持久几何**：`ArgonCatcherGeometry` 在渲染器构造时一次建好五份几何（板条、左右 bumper、左右长线），
+// 之后所有接盘节点（接盘本体 1 个 + 残影池里每条 1 个）都 `new SmoothShapeMesh(geometry)` 共用它们——
+// 每帧**不**重画、不重新上传（19g/D68 的对照实验里也列了「Graphics 改为持久几何」这一条）。
+// 173：形状是带抗锯齿的圆角矩形（`engine/smoothShapesView.ts`，圆角由着色器按距离算，不再细分；画布不开 MSAA）。
+// 几何仍按 `BUILD_SCALE`（4）倍的本地单位建、显示时缩回 1/4（覆盖率坡度按屏上像素算，与建几何的倍数无关）。
 //
 // 官方出处与单位见 `argonCatcher.ts` 头注释；残影 `CatcherTrail.cs:23-29` 是同一个 `SkinnableCatcher`
 // 加法混合，所以残影节点用同一份几何、`blendMode = 'add'`。
