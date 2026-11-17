@@ -67,15 +67,25 @@ export class CursorTrack {
     }
   }
 
-  private static isDownAtIn(list: readonly DownInterval[], timeMs: number): boolean {
-    // 181：从后往前找（结果是「有没有区间覆盖」，与遍历顺序无关）。判定按 1 ms 网格采样后，滑条跟踪每毫秒查一次「现在按着没有」，
-    // 按着时覆盖它的通常就是最后一个区间，从后往前一步就停；从前往后要走完整局的全部按键。
-    for (let i = list.length - 1; i >= 0; i--) {
-      const iv = list[i]!
-      if (timeMs < iv.start) continue
-      if (iv.end === null || timeMs <= iv.end) return true
+  /** 188：区间表里最后一个 `start <= timeMs` 的下标，没有则 -1。区间按 `start` 升序、互不重叠（`openInterval` 只在没有开着的区间时才开新的，
+   *  `trim` / `truncateAfter` 都保序），所以 `timeMs` 若被某个区间覆盖，覆盖它的只可能是这一个（与上一个区间在同一毫秒收尾时两者都覆盖、答案相同）。 */
+  private static lastStartingAtOrBefore(list: readonly DownInterval[], timeMs: number): number {
+    let lo = 0
+    let hi = list.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (list[mid]!.start <= timeMs) lo = mid + 1
+      else hi = mid
     }
-    return false
+    return lo - 1
+  }
+
+  private static isDownAtIn(list: readonly DownInterval[], timeMs: number): boolean {
+    // 181 从后往前线性找，188 改二分：判定按 1 ms 网格采样后，滑条跟踪每毫秒查一次「现在按着没有」，没按着（结果为 false）时线性找要走完整局的全部按键。
+    const i = CursorTrack.lastStartingAtOrBefore(list, timeMs)
+    if (i < 0) return false
+    const iv = list[i]!
+    return iv.end === null || timeMs <= iv.end
   }
 
   private static trimIntervals(list: DownInterval[], beforeMs: number): DownInterval[] {
@@ -233,14 +243,16 @@ export class CursorTrack {
    *  惰性计算、不存状态：不需要在 `seekTo()`/`truncateAfter()` 时单独清空，天然安全——依赖的
    *  `actionIntervals` 本身已经是 seek 安全的（跟 `isDownAt`/`positionAt` 同一条不变量）。
    *
-   *  不变量（下面 `break` 的正确性依赖它）：`actionIntervals[action]` 必须按 `start` 升序排列——
+   *  不变量（下面二分的正确性依赖它）：`actionIntervals[action]` 必须按 `start` 升序排列——
    *  `recordActionDown` 总是 `push` 到数组末尾且只在没有开着的区间时才 push（新区间的 `start`
    *  恒不早于上一个区间的 `start`），`trim`/`truncateAfter` 都用 `filter`/`map` 保序不重排，
    *  所以这个前提在整个类的生命周期里恒成立。 */
   earliestReleaseAt(action: OsuTrackedAction, sinceMs: number): number | null {
+    // 188：二分找最后一个 `start <= sinceMs` 的区间（区间互不重叠，更早的区间收尾时刻不晚于它的开始，覆盖不了 sinceMs；更晚的开始晚于 sinceMs）。
     const list = this.actionIntervals[action]
-    for (const iv of list) {
-      if (iv.start > sinceMs) break // 区间按 start 升序；后面的都晚于 sinceMs，不可能覆盖它
+    const i = CursorTrack.lastStartingAtOrBefore(list, sinceMs)
+    if (i >= 0) {
+      const iv = list[i]!
       if (iv.end === null || iv.end > sinceMs) return iv.end
     }
     return sinceMs
