@@ -385,16 +385,20 @@ test.describe('16b 过渡屏：Esc 退场扫频（真实时钟）', () => {
 
 // D389-a 的间隔收尾那一根：加载页卸载之后，只剩 `exitLoaderSweep` 的收尾间隔能摘滤镜（`tickLoaderSweep` 只在加载页还在时每帧跑）。
 // 上面的 Esc 用例用真实时钟，加载页的退场与音频退场同时走完，每帧的 tick 通常先摘掉，间隔那一根只剩 4/30 红。
-// 这一条用手动时钟：Esc 之后在同一段同步代码里把加载页时钟推过退场，加载页在音频退场走完（300 ms）之前卸载；卸载时刻的音频时间由
-// MutationObserver 记下，要求早于 300 ms，否则这一次没测到要测的相位，重来（最多三次，每次写 annotation `unmount-late`）。
+// 这一条用手动时钟：Esc 之后在同一段同步代码里把加载页时钟推过退场，加载页下一帧就走完退场、回选歌页。
+// 前提是「卸载那一刻两个滤镜还挂在链上」（158）：此后没有每帧的 tick，能摘滤镜的只剩收尾间隔。前提由 MutationObserver 在加载页离开 DOM 的那一刻同步读
+// `__owLoaderFilterAttached()` 记下，不用「卸载距 Esc 的音频时间 < 300 ms」代替它：回选歌页那一帧要重挂选歌页，主线程被占 200-580 ms（远端实测），
+// 观察器的读数因此总是晚于 300 ms；而这段时间里加载页的帧与收尾间隔同样被堵着，tick 并没有机会摘，音频时间读数与「tick 能不能摘」无关。
+// 卸载那一刻已经摘掉了（每帧 tick 或收尾间隔先到）就没测到要测的相位，重来（最多三次，每次写 annotation `detached-before-unmount`）。
+// 等卸载要等到观察器真的记到了它：选歌页在过渡屏期间一直挂着（`selectLeaving`），`song-select` 可见不等于加载页已卸载（158 之前读在卸载之前，读到 NaN）。
 // 拔线 `d389a-interval-never-finishes`（收尾间隔里的 `detachSettled` 与墙钟兜底都拿掉）：卸载之后没有任何路径摘滤镜，红。
 test.describe('16b 过渡屏：Esc 之后加载页先卸载（手动时钟）', () => {
-  test('进场中按 Esc，加载页在音频退场走完之前卸载：之后仍由收尾间隔把两个滤镜摘掉，摘掉那一刻在可听范围之外', async ({ page }) => {
+  test('进场中按 Esc，加载页在滤镜摘掉之前卸载：之后仍由收尾间隔把两个滤镜摘掉，摘掉那一刻在可听范围之外', async ({ page }) => {
     await page.addInitScript(installSweepDetachProbe)
     await installLoaderClock(page)
     const errors = await openFixture(page)
 
-    let lateMs = Number.NaN
+    let attachedAtUnmount = false
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (attempt > 1) await openLibraryWith(page, loaderOsz(DEFAULT_FIXTURE))
       await page.evaluate(() => {
@@ -405,13 +409,15 @@ test.describe('16b 过渡屏：Esc 之后加载页先卸载（手动时钟）', 
       await expect.poll(() => sweepAttached(page), { timeout: 5_000, message: '进场时滤镜挂在链上' }).toBe(true)
 
       // 同一段同步代码里：记下 Esc 时的音频时间，装上卸载观察器，发 Esc，再把加载页时钟推过退场（1000 ms，远超退场所需）。
-      // 加载页在下一帧卸载，那时音频退场还在走。
+      // 观察器在加载页离开 DOM 的那一刻（微任务，早于任何计时器）记下音频时间与「滤镜是否还挂着」。
       await page.evaluate(() => {
         const w = window as unknown as {
           __owBiquads: BiquadFilterNode[]
           __owLoaderClockState: { t: number }
+          __owLoaderFilterAttached?: () => boolean
           __owEscSec?: number
           __owUnmountSec?: number
+          __owAttachedAtUnmount?: boolean
         }
         const sweepQ = 20 * Math.log10(0.7)
         let low: BiquadFilterNode | undefined
@@ -425,9 +431,11 @@ test.describe('16b 过渡屏：Esc 之后加载页先卸载（手动时钟）', 
         const ctx = low!.context
         w.__owEscSec = ctx.currentTime
         w.__owUnmountSec = undefined
+        w.__owAttachedAtUnmount = undefined
         const observer = new MutationObserver(() => {
           if (document.querySelector('[data-testid="player-loader"]') === null) {
             w.__owUnmountSec = ctx.currentTime
+            w.__owAttachedAtUnmount = w.__owLoaderFilterAttached?.() ?? false
             observer.disconnect()
           }
         })
@@ -435,19 +443,20 @@ test.describe('16b 过渡屏：Esc 之后加载页先卸载（手动时钟）', 
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
         w.__owLoaderClockState.t += 1000
       })
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __owUnmountSec?: number }).__owUnmountSec !== undefined), { timeout: 10_000, message: '加载页卸载（观察器记到了）' })
+        .toBe(true)
       await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10_000 })
-      lateMs = await page.evaluate(() => {
-        const w = window as unknown as { __owEscSec?: number; __owUnmountSec?: number }
-        return ((w.__owUnmountSec ?? Number.NaN) - (w.__owEscSec ?? Number.NaN)) * 1000
+      const seen = await page.evaluate(() => {
+        const w = window as unknown as { __owEscSec?: number; __owUnmountSec?: number; __owAttachedAtUnmount?: boolean }
+        return { lateMs: ((w.__owUnmountSec ?? Number.NaN) - (w.__owEscSec ?? Number.NaN)) * 1000, attached: w.__owAttachedAtUnmount === true }
       })
-      if (lateMs < 300) break
-      test.info().annotations.push({
-        type: 'unmount-late',
-        description: `第 ${attempt} 次：加载页在 Esc 后 ${lateMs.toFixed(0)} ms 才卸载（≥ 300 ms，音频退场已走完）${attempt < 3 ? '，重来' : '，三次都晚'}`,
-      })
+      attachedAtUnmount = seen.attached
+      test.info().annotations.push({ type: 'unmount-timing', description: `第 ${attempt} 次：加载页卸载距 Esc ${seen.lateMs.toFixed(0)} ms；卸载那一刻滤镜${seen.attached ? '还挂着' : '已经摘掉'}` })
+      if (attachedAtUnmount) break
+      test.info().annotations.push({ type: 'detached-before-unmount', description: `第 ${attempt} 次：卸载之前滤镜已经摘掉${attempt < 3 ? '，重来' : '，三次都先摘'}` })
     }
-    test.info().annotations.push({ type: 'unmount-timing', description: `加载页卸载距 Esc ${lateMs.toFixed(0)} ms（音频退场 300 ms）` })
-    expect(lateMs, '三次都没有在音频退场走完之前卸载（见 unmount-late 注解）').toBeLessThan(300)
+    expect(attachedAtUnmount, '三次都没有在滤镜还挂着的时候卸载加载页（见 detached-before-unmount 注解）').toBe(true)
 
     // 卸载之后没有每帧的 tick：摘掉只能来自收尾间隔（或墙钟兜底）。
     await expect.poll(() => sweepAttached(page), { timeout: 5_000, message: '加载页卸载之后，收尾间隔把两个滤镜摘掉' }).toBe(false)

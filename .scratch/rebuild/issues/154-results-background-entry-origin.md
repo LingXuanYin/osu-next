@@ -1,6 +1,6 @@
 # 154：结算页背景进场起点与官方不同
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 parity） · **区域**：结算页 / 背景
 **来源**：99（c-select3，2026-11-17）实现方报告的范围外发现，见 `close-2026-11-14/c-select3.md`。
@@ -19,3 +19,7 @@
 - [ ] 逐帧采样对照官方曲线（motion118 的 `afterFrame` 读法）。
 - [ ] 元件级 DPR 2 截图，三个视口，亲眼看三轮。
 - [ ] `npm run check` 退出 0；99、46e、46g、46h 在远端全绿；改过的 `.svelte` 跑 impeccable。
+
+## Comments
+
+- 2026-11-17 leader 关票：并入集成分支 `d33b1e68`。c-auto：结算页背景进场从游玩最后一帧的实际亮度与模糊起步，250 ms 线性（线性光）+ 800 ms OutQuint（ResultsScreen.cs:395-406）；先红 resultsBackground.test.mts 6 条 + tests/154-results-background-entry.spec.ts 两组背景设置；三视口截图、impeccable 通过；合并后 check 9704/9704。
