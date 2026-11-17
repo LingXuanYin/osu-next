@@ -18,6 +18,12 @@ test('着色器：uniform 数组容量与 MAX_BLUR_PAIRS 一致，循环上界�
   assert.match(BLUR_FRAGMENT_SOURCE, new RegExp(`for \\(int k = 0; k < ${MAX_BLUR_PAIRS}; k\\+\\+\\)`))
 })
 
+// 95：Pixi 的 `ensurePrecision` 只认「源码开头」的 precision 声明，没有就补它的默认值 mediump。mediump 在 D3D11 上是 fp32，但在 Linux NVIDIA 的 GLES 上是 fp16：
+// 纹理坐标 0.5..1 的间距 2^-11，落在 2048 宽的缓存 RT（DPR 2 × 缩放 0.8）上就是 1 纹素，采样偏移被吃掉，剖面出现成对的重复值（远端 36c 用例 7 DPR 2 σ=5 最大偏差 17.7）。
+test('着色器：开头声明 highp 精度（Pixi 只认源码开头的 precision 声明，缺省补 mediump，fp16 平台上坐标放不下 2048 纹素）', () => {
+  assert.match(BLUR_FRAGMENT_SOURCE, /^precision highp float;\n/)
+})
+
 test('着色器：采样步长用 uInputPixel（物理纹素），不用 uInputSize（逻辑尺寸，DPR≠1 时会差一个倍数）', () => {
   assert.match(BLUR_FRAGMENT_SOURCE, /uniform vec4 uInputPixel;/)
   assert.match(BLUR_FRAGMENT_SOURCE, /uDirection \* uInputPixel\.zw/)

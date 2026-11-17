@@ -25,6 +25,8 @@ export type EntrySelector =
   | { readonly kind: 'names'; readonly names: readonly string[] }
   /** 扩展名（小写、带点，如 `.osu`）在列表里的条目。 */
   | { readonly kind: 'extensions'; readonly extensions: readonly string[] }
+  /** 名字（已经过 `normalizeArchiveName`）**不在**列表里的条目（152：开局补解试听还没解过的那部分）。 */
+  | { readonly kind: 'exceptNames'; readonly names: readonly string[] }
 
 export function selectorMatches(selector: EntrySelector, name: string): boolean {
   switch (selector.kind) {
@@ -36,6 +38,8 @@ export function selectorMatches(selector: EntrySelector, name: string): boolean 
       const lower = name.toLowerCase()
       return selector.extensions.some((ext) => lower.endsWith(ext))
     }
+    case 'exceptNames':
+      return !selector.names.includes(normalizeArchiveName(name))
   }
 }
 

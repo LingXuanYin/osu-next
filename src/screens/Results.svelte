@@ -14,7 +14,8 @@
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
-  import { DEFAULT_DIM_LEVEL, RESULTS_BACKGROUND_BLUR, RESULTS_BACKGROUND_BRIGHTNESS, RESULTS_BACKGROUND_FADE_MS } from './background/backgroundVisuals.ts'
+  import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
+  import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
   import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
   import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
@@ -115,11 +116,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     onExited,
   }: Props = $props()
 
-  // 99：背景的模糊与亮度。官方进场时 `BlurAmount = 10`、`FadeColour(Gray(0.5), 250)`（`ResultsScreen.cs:399-402`），背景是从游玩一路连续下来的同一个实例，
-  // 所以是从游玩时的样子过渡到这一档；本仓每屏各画各的背景，起点取游玩背景的默认外观（亮度 `1 - 0.7`、不模糊）——只在进场的 250 ms 里过渡，之后恒为 10 / 0.5。
-  // 用户的压暗 / 模糊设置在这里不生效（`IgnoreUserSettings`，`BackgroundScreenBeatmap.cs:37`）。
+  // 99 / 154：背景的模糊与亮度。官方进场时 `BlurAmount = 10`、`FadeColour(Gray(0.5), 250)`（`ResultsScreen.cs:399-402`），背景是从游玩一路连续下来的同一个实例，
+  // 所以是从游玩结束那一刻的实际状态过渡到这一档：起点是游玩屏交接过来的值（`Gameplay` 在交出成绩前发布，含用户的压暗 / 模糊设置与间奏减弱）；不是从游玩屏过来的
+  // （成绩详情页从选歌页点开）取选歌页背景的值（`selectBackgroundVisual`，压暗 0.1，模糊按设置开关）。两条轨各走各的曲线：亮度 250 ms 线性（`FadeColour`，缓动缺省 None）、
+  // 模糊 800 ms OutQuint（`BlurTo` 的 `BACKGROUND_FADE_DURATION`，`BackgroundScreenBeatmap.cs:202`），数值与出处见 `background/resultsBackground.ts`；逐帧算好交给背景层，不靠 CSS 过渡
+  // （一条 CSS `filter` 过渡只有一个时长一个缓动）。用户的压暗 / 模糊设置在结算页不生效（`IgnoreUserSettings`，`BackgroundScreenBeatmap.cs:37`），只影响起点。
   // （本文件的 prop 叫 `state`，不能写 `$state`，见下面时钟一段的注释，这里同 `clock` 用 `writable`。）
-  const backgroundSettled = writable(false)
+  function backgroundStart(): ResultsBackgroundState {
+    const handed = consumeResultsBackgroundHandoff(performance.now())
+    if (handed !== null) return handed
+    const select = selectBackgroundVisual({ blurEnabled: getSetting(SETTINGS_SCHEMA.songSelectBackgroundBlur), revealActive: false })
+    return { brightness: 1 - select.dimOpacity, blurPx: select.blurPx }
+  }
+  const backgroundFrom = backgroundStart()
+  const backgroundVisual = writable<ResultsBackgroundState>(backgroundFrom)
 
   // 21b-2：`saveReplay`（缺省 F1，改键面板可改）在结算页上等于点底栏「回放」钮：官方 `ReplayDownloadButton` 的 `OnPressed(SaveReplay)` 就是 `button.TriggerClick()`
   // （`osu.Game/Screens/Ranking/ReplayDownloadButton.cs:114-123`），按键重复忽略；按钮不可用时（`:155-160`）点不动。命中就吞掉（浏览器的 F1 是打开帮助页），
@@ -355,8 +365,16 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   onMount(() => {
-    // 99：下一帧才把背景切到结算页的目标值，起点那一帧先落地，`BackgroundImageLayer` 的 CSS 过渡才有「从哪到哪」。
-    const settleFrame = requestAnimationFrame(() => backgroundSettled.set(true))
+    // 154：背景的进场过渡逐帧推进。第一次回调的时刻记作起点（第一帧画的就是游玩最后一帧的状态），走完（亮度 250 ms、模糊 800 ms）停。
+    let backgroundStartMs: number | null = null
+    let backgroundFrame = 0
+    const stepBackground = (now: number): void => {
+      backgroundStartMs ??= now
+      const elapsed = now - backgroundStartMs
+      backgroundVisual.set(resultsBackgroundAt(backgroundFrom, elapsed))
+      backgroundFrame = resultsBackgroundDone(elapsed) ? 0 : requestAnimationFrame(stepBackground)
+    }
+    backgroundFrame = requestAnimationFrame(stepBackground)
     // E18：结算页入场播一声（官方 `ResultsScreen.OnEntering` 里 `popInSample.Play()`，`ResultsScreen.cs:407`）。不看 `playTimeline`：
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
@@ -390,7 +408,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       )
     }
     return () => {
-      cancelAnimationFrame(settleFrame)
+      cancelAnimationFrame(backgroundFrame)
       beatHandle?.detach()
       holdDriver?.dispose()
       holdDriver = null
@@ -409,9 +427,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     image={background}
     fallback
     instant
-    blurPx={$backgroundSettled ? RESULTS_BACKGROUND_BLUR : 0}
-    brightness={$backgroundSettled ? RESULTS_BACKGROUND_BRIGHTNESS : 1 - DEFAULT_DIM_LEVEL}
-    transitionMs={RESULTS_BACKGROUND_FADE_MS}
+    blurPx={$backgroundVisual.blurPx}
+    brightness={$backgroundVisual.brightness}
     testid="results-background"
   />
 </div>

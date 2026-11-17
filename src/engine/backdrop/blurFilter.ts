@@ -52,8 +52,9 @@ void main(void)
 }
 `
 
-/** 导出给单测做结构核对（uniform 声明、数组容量与 `MAX_BLUR_PAIRS` 一致）。 */
-export const BLUR_FRAGMENT_SOURCE = `
+/** 导出给单测做结构核对（uniform 声明、数组容量与 `MAX_BLUR_PAIRS` 一致）。
+ *  开头必须是 precision 声明（95）：Pixi 的 `ensurePrecision` 只看源码最前面，没有就补 mediump；fp16 的 mediump 放不下 2048 纹素宽缓存 RT 的采样坐标（见单测注释）。官方 GLSL 同为 highp。 */
+export const BLUR_FRAGMENT_SOURCE = `precision highp float;
 in vec2 vTextureCoord;
 out vec4 finalColor;
 

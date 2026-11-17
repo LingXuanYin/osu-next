@@ -57,7 +57,9 @@ test('U1 自动游玩：生成的帧经 ReplayPlayer.advanceTo 施加，通知�
   ruleset.loadBeatmap(beatmapWith([CIRCLE_AT_1000, CIRCLE_AT_1500].join('\n')))
   const events = recordInputs(ruleset)
   const frames = generateOsuAutoplayFrames(ruleset)
-  assert.equal(frames.length, 4, '两个圆圈各一对按下/松开（移动帧只在滑条与转盘里出现）')
+  // 153：物件之间有缓动的移动帧，按下 / 松开仍是每个圆圈一对。
+  assert.equal(frames.filter((f) => (f.action as { kind: string }).kind !== 'move').length, 4, '两个圆圈各一对按下/松开')
+  assert.ok(frames.some((f) => (f.action as { kind: string }).kind === 'move'), '圆圈之间有缓动的移动帧')
 
   const patch = attachPlaybackPatch(ruleset)
   const player = new ReplayPlayer(frames, patch.originalApplyInput)
