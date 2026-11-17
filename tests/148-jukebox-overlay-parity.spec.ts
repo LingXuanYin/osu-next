@@ -89,6 +89,8 @@ async function importSets(page: Page, sets: Array<{ setId: number; title: string
 
 /** 选中标题为 `title` 的集合（点集合面板），再点开工具栏的点唱机浮层。 */
 async function openJukeboxOn(page: Page, title: string): Promise<void> {
+  // 「导入完成」通知（右上角）会盖在浮层上、吃掉指针事件：等它自己收掉。
+  await expect(page.getByTestId('notification-item')).toHaveCount(0, { timeout: 20_000 })
   await page.getByText(title).first().click()
   await page.getByTestId('toolbar-jukebox-toggle').click()
   await expect(page.getByTestId('jukebox-popover')).toBeVisible()
@@ -223,6 +225,7 @@ test('跑马灯：播放列表行只在悬停（或聚焦）时滚动，InitialM
   await openJukeboxOn(page, SHORT_TITLE)
   const popover = page.getByTestId('jukebox-popover')
   await openJukeboxPlaylist(popover)
+  await expect(popover.getByTestId('jukebox-queue-item'), '两个集合都在队列里').toHaveCount(2, { timeout: 10_000 })
 
   const rows = popover.getByTestId('jukebox-queue-item')
   const longRow = rows.filter({ hasText: '跑马灯' })
