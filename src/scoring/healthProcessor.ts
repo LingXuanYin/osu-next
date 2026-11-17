@@ -29,6 +29,26 @@ export type FailVeto = (processedAtMs: number) => boolean;
 const FAIL_HEALTH_EPSILON = 1e-7;
 
 /**
+ * 176：时刻相同的被动判定在官方是同一次更新里先后 `ApplyResult` 的，先后取决于 drawable 树的更新顺序（pinned-b11b274d）：
+ * - `deferredUpdates`：被同批里另一个判定卡住、官方要晚几次更新才判的（滑条头被动 miss 的那次更新里，tick / 折返 / 尾还在等头，
+ *   `SliderInputManager.cs:171-172`；头容器在它们之后更新，`DrawableSlider.cs:100-121`），小的先。
+ * - `ownerStartMs`：所属物件的开始时刻，晚的先（`HitObjectContainer.cs:179-187` 把开始时刻晚的排在前面，
+ *   osu-framework `CompositeDrawable.cs:924-936` 按子项顺序更新）。
+ * - `ownerOrder`：开始时刻相同时，后加入容器的先（`CompareReverseChildID`）；按谱面顺序近似，大的先。
+ * - `rank`：同一物件内的子项顺序，小的先（滑条：tick 容器、折返容器、尾容器、头容器，最后才是滑条自己）。
+ */
+export interface PassiveTreeOrder {
+  readonly deferredUpdates: number;
+  readonly ownerStartMs: number;
+  readonly ownerOrder: number;
+  readonly rank: number;
+}
+
+function compareTreeOrder(a: PassiveTreeOrder, b: PassiveTreeOrder): number {
+  return a.deferredUpdates - b.deferredUpdates || b.ownerStartMs - a.ownerStartMs || b.ownerOrder - a.ownerOrder || a.rank - b.rank;
+}
+
+/**
  * 一帧 `advance()` 内的被动判定批（27-2 第一阶段 c，前跳与逐帧等价）。
  *
  * 被动判定在帧内收集、帧末统一应用：按规范时刻（`judgementProcessedTimeMs`）稳定排序，逐个先把掉血推进到它的规范时刻，
@@ -36,17 +56,23 @@ const FAIL_HEALTH_EPSILON = 1e-7;
  * （`DrainingHealthProcessor.Update`，pinned-b11b274d 的 `DrainingHealthProcessor.cs:85-98`）与判定交替生效等价
  * （`FrameStabilityContainer.cs:34,107-122,256-277`）。不这样做的话，一次 advance 的整段掉血先于它里面的全部判定生效，
  * 前跳与逐帧的 HP 与失败时刻就会不同（根因 B）。
+ *
+ * 176：排序键是判定实际发生的时刻。taiko、mania 传规范时刻；osu! 对被同批判定卡住的、或进圈发生在两次求值之间的滑条嵌套物件
+ * 传更晚的时刻（`OsuRuleset.nestedPassiveSlot`），并带官方树序打破并列。官方一次更新远短于本仓一帧（默认更新频率是刷新率的 4 倍，
+ * osu-framework `GameHost.cs:1338-1352`），本仓一帧里的若干被动判定在官方分属先后几次更新，所以先按时刻、同一时刻再按树序。
  */
 export class PassiveJudgementBatch {
-  private readonly pending: Array<{ readonly atMs: number; readonly apply: () => void }> = [];
+  private readonly pending: Array<{ readonly atMs: number; readonly apply: () => void; readonly order: PassiveTreeOrder | undefined }> = [];
 
-  add(atMs: number, apply: () => void): void {
-    this.pending.push({ atMs, apply });
+  /** `order` 缺省时同一时刻的判定按加入顺序应用（taiko、mania）；osu! 传官方 drawable 树序（176，见 `PassiveTreeOrder`）。 */
+  add(atMs: number, apply: () => void, order?: PassiveTreeOrder): void {
+    this.pending.push({ atMs, apply, order });
   }
 
-  /** 从 `fromMs` 掉血到 `toMs`，中途按规范时刻应用待定判定。`fromMs` 是上一次掉血的终点（首帧取 drainStartTime，根因 A）。`drain` 为 null 的模式（taiko、mania 当前不掉血）只做排序应用。 */
+  /** 从 `fromMs` 掉血到 `toMs`，中途按各判定的时刻应用待定判定。`fromMs` 是上一次掉血的终点（首帧取 drainStartTime，根因 A）。`drain` 为 null 的模式（taiko、mania 当前不掉血）只做排序应用。 */
   flush(drain: ((fromMs: number, toMs: number) => void) | null, fromMs: number, toMs: number): void {
-    const ordered = [...this.pending].sort((a, b) => a.atMs - b.atMs); // Array.prototype.sort 稳定
+    // Array.prototype.sort 稳定：时刻相同、又没有树序的，保持加入顺序。
+    const ordered = [...this.pending].sort((a, b) => a.atMs - b.atMs || (a.order && b.order ? compareTreeOrder(a.order, b.order) : 0));
     this.pending.length = 0;
     let cursor = fromMs;
     for (const item of ordered) {
