@@ -31,6 +31,7 @@ import { SONG_SELECT_ARRIVAL_DUCK } from '../audio/musicDuck.ts'
 import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
 import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
+import type { TrackChangeDirection } from './jukeboxOverlayMotion.ts'
 
 // -----------------------------------------------------------------------------------------------
 // 纯函数：洗牌与队列导航——不碰任何 DOM/Audio API，可独立单测。
@@ -113,6 +114,9 @@ export interface JukeboxTrack {
    *  不参与本模块内部任何播放/导航逻辑（`setQueue`/`#step`/`ensurePlaying` 全部只认 `id`）。
    *  可选——洗牌算法测试用的裸夹具不需要它。 */
   readonly diffKey?: string
+  /** 148：这首曲目的谱面背景图（官方 `WorkingBeatmap.GetBackground()`，点唱机浮层的播放器背景用）。**惰性**：只有浮层要显示这首时才调用；没有背景图或取失败返回 `null`。
+   *  取法与选歌页的面板背景同一条（从归档里取该难度 `backgroundFile`），见 `screens/jukeboxTrack.ts`。可选——洗牌算法测试用的裸夹具不需要它。 */
+  readonly loadBackground?: () => Promise<Blob | null>
 }
 
 export interface JukeboxSnapshot {
@@ -131,6 +135,8 @@ export interface JukeboxSnapshot {
    *  `AllowGlobalTrackControl` 设置：`PlayerLoader.cs:63` false、`Player` 不声明沿用 false、`ResultsScreen.cs:47` true）。
    *  假 = 用户发起的播放、暂停、切换，以及上一首、下一首都无效。只有 `App.svelte` 置值，见 `setTrackControlAllowed()`。 */
   readonly trackControlAllowed: boolean
+  /** 148：最近一次换曲的方向（官方 `TrackChangeDirection`）。只有「当前曲目换了」那一刻读它才有意义：`next()` / `prev()` 换曲是 `next` / `prev`，点选与 `stop()` 是 `none`。 */
+  readonly trackChangeDirection: TrackChangeDirection
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -204,6 +210,9 @@ export class JukeboxPlayer {
    *  ——核实方证伪 #6 点名要核对这个默认值，之前这里是 `false`。 */
   #shuffled = true
   #currentPos = -1
+  /** 148：最近一次换曲的方向，给浮层的背景滑动用（官方 `TrackChangeDirection`，`NowPlayingOverlay.trackChanged`）。`next()` / `prev()` 换曲时是 `next` / `prev`，
+   *  点选（`play(id)` 与 `ensurePlaying(新 id)`）与 `stop()` 是 `none`。浮层只在当前曲目的 id 变了的那一刻读它。 */
+  #trackChangeDirection: TrackChangeDirection = 'none'
   /** 洗牌模式下：自本轮 `#order` 建立以来已经走过的 next()/prev() 步数——达到 `#order.length`
    *  时代表这一轮的 `length` 个位置已经全部走遍过一次（不论中途有没有跨过数组下标 0 这个边界，
    *  见 `stepOrderPosition` 头注释），下一步先重新洗牌再走。 */
@@ -338,6 +347,7 @@ export class JukeboxPlayer {
       startPending: this.#pendingLoad === 'play' || this.#confirming,
       selectionLocked: this.#selectionLocked,
       trackControlAllowed: this.#trackControlAllowed,
+      trackChangeDirection: this.#trackChangeDirection,
     }
   }
 
@@ -788,6 +798,7 @@ export class JukeboxPlayer {
     if (queueIndex < 0) return false
     const orderPos = this.#order.indexOf(queueIndex)
     this.#currentPos = orderPos
+    this.#trackChangeDirection = 'none'
     this.#roundSteps = 0
     const track = this.#queue[queueIndex]!
     void this.#startTrack(track).catch(ignoreReportedStorageFailure)
@@ -983,6 +994,7 @@ export class JukeboxPlayer {
     const pos = stepOrderPosition(this.#order.length, this.#currentPos, direction)
     if (pos < 0) return
     this.#currentPos = pos
+    this.#trackChangeDirection = direction === 1 ? 'next' : 'prev'
     this.#roundSteps++
     const queueIndex = this.#order[this.#currentPos]
     const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
@@ -1038,6 +1050,7 @@ export class JukeboxPlayer {
     this.#teardownElement()
     this.#playing = false
     this.#currentPos = -1
+    this.#trackChangeDirection = 'none'
     this.#emit()
   }
 }

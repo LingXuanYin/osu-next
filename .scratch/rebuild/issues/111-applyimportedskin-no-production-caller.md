@@ -1,6 +1,6 @@
 # 111：`applyImportedSkin` 在生产代码里没有调用点，测试套件注释仍写「会写 IndexedDB」
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（代码清理） · **区域**：皮肤
 **来源**：收尾批次段 c-sweep（50k，2026-11-16）实现方回报
@@ -42,3 +42,5 @@ Desired behavior：
 Key interfaces：src/skin/currentSkin.ts:119-122,210,237-247,629,714,770；两个 TestKit；src/modes/shared/skinSwapTestKit.mts:71,87（不动）。
 
 Acceptance criteria：行为不变的清理，无需先红。验证方式：删桩后在本机跑所有 import 这两个 kit 的 node --test（grep -l 'RendererTestKit' src/modes）与 src/skin/*.test.mts，全绿；若某条因 ReferenceError: indexedDB 变红，说明该桩还有别的触发路径，保留桩并只改注释，把触发路径写进报告。npm run check 通过。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-shell3（并入 2f918fce）：只清过期说法与无用测试桩，无行为改动。

@@ -1,6 +1,6 @@
 // 39e 段 2（D375）：osu 命中圈数字——真实 `OsuPlayfieldRenderer` + 真实 `OsuRuleset` 在 Node 里渲染，断言读 Pixi 场景图（不读像素；像素由 tests/39e-skin-number-fonts.spec.ts 覆盖）。
 //
-// 桩同 `OsuPlayfieldRenderer.failDrop.test.mts`（Image 按 data URI 读尺寸、window、indexedDB、document 与字体加载）。
+// 桩同 `OsuPlayfieldRenderer.failDrop.test.mts`（Image 按 data URI 读尺寸、window、document 与字体加载）。
 // 期望值是手算的字面数字，出处：
 //   - 数字 = 连击内序号 + 1：LegacyMainCirclePiece.cs:151（`(index.NewValue + 1).ToString()`）、OsuHitObject.cs:185-209；
 //   - 字形整体 0.8 倍（OsuLegacySkinTransformer.cs:259 `hitcircle_text_scale = 0.8f`）× 圈身缩放；单字上限 OBJECT_DIMENSIONS×2/0.8 = 320（:264）；

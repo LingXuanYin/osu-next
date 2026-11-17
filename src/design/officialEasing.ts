@@ -40,6 +40,11 @@ export function inQuad(t: number): number {
   return t * t
 }
 
+/** `Easing.OutCubic`（`DefaultEasingFunction.cs:62-63`：`--time * time * time + 1`）。 */
+export function outCubic(t: number): number {
+  return Math.pow(t - 1, 3) + 1
+}
+
 /** `Easing.OutQuart`（`:73-74`）。 */
 export function outQuart(t: number): number {
   return 1 - Math.pow(1 - t, 4)

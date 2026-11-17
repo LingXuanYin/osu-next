@@ -1,6 +1,6 @@
 # 106：HUD 相关按键的两处行为和官方不一致（未绑定的 Tab / Shift+Tab、暂停层与失败层下的 HUD 键）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩输入 / HUD
 **来源**：收尾批次段 c-play4（48j，2026-11-16）实现方回报
@@ -43,3 +43,5 @@
 1. 先红（最好无浏览器）：把「给定 playState 与按键，handleHudKeydown 应否动作 / 应否 preventDefault」抽到 hud/hudKeys.ts 的纯函数，写 node 单测：暂停态 + Shift+Tab 绑定 → 动作为 toggleInGameInterface（现在 null）；播放态 + Tab 未绑定 → 要 preventDefault。
 2. 先红（e2e，tests/48j-hud-overlay.spec.ts 或新 spec）：进游玩 → 暂停 → 按 Shift+Tab → 设置循环一格、OSD 弹出；失败层同；改键到 F8 后在播放中按 Shift+Tab / Tab → document 上 defaultPrevented 为真（page.evaluate 监听 keydown 看 defaultPrevented）且 data-playing-state 仍是 playing（不暂停）。
 3. 这是 S 档：若第 2 条里「真实 blur」在 headless 里复现不了，以 defaultPrevented 为准断言，并在报告里写明未取得真实浏览器 blur 的证据。
+
+- 2026-11-17 leader 关票：并入集成分支 `5eb72a15`。c-play4：先红 hudKeys.test.mts 4 条 + tests/106-hud-keys-overlay.spec.ts。有意偏离：菜单露出时 Tab / Shift+Tab 也翻排行榜 / HUD，但不吞键，菜单焦点循环仍靠 Tab（21b-1 裁定 g），leader 接受。

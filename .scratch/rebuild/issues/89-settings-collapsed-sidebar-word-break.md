@@ -1,6 +1,6 @@
 # 89：设置页侧栏收起时，英文分区名「Gameplay」折成「Gamepla / y」
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：设置页
 **来源**：收尾批次段 c-set2（2026-11-15）实现方回报
@@ -38,3 +38,5 @@ Acceptance criteria：
 - 改后绿；拔线（把 overflow-wrap 加回共用规则）红。
 - 视觉三轮：DPR 1 与 2、en/zh/ja 的收起态侧栏元件截图，亲眼看；改过的 .svelte 跑 impeccable detect --json 逐条处置。
 - 不需要新单测；纯 CSS，测试接缝就是上面的 e2e。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-shell3（并入 2f918fce）：设置页收起态侧栏分区名不折行；先红 32d E6a2（en/zh/ja）。

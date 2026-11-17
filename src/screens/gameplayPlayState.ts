@@ -111,7 +111,12 @@ export type GameplayPlayEvent =
    *  `resultsPending` 状态下行为不同，见文件头注释——其余状态行为相同。 */
   | { type: 'requestPause'; source: 'key' | 'focus' }
   /** 暂停菜单「继续」被点击。 */
-  | { type: 'requestResume' }
+  | {
+      type: 'requestResume'
+      /** 146：osu! 的恢复门出现时若暂停前最后一帧游玩光标是隐藏的、或光标不在游玩区内，官方直接 `Resume()`（`OsuResumeOverlay.cs:67-73`）：不出门，paused → playing。
+       *  由调用方按 `resumeGateSkipped` 算出；缺省为假（照旧进门）。 */
+      skipResumeGate?: boolean
+    }
   /** 恢复门放行：osu! 是点中了橙色光标，taiko/catch/mania 是 2 秒倒计时走完。
    *  四个模式都会经过 `resumeGate` 状态，只是放行方式不同。 */
   | { type: 'gateResumeClicked' }
@@ -192,6 +197,17 @@ export interface PlayStateTransitionResult {
 }
 
 const NO_OP = (state: GameplayPlayState): PlayStateTransitionResult => ({ state, effects: [] })
+
+/**
+ * 146：恢复门要不要跳过（官方 `OsuResumeOverlay.PopIn`，`OsuResumeOverlay.cs:67-73`）：`GameplayCursor.LastFrameState == Hidden`（暂停前最后一帧游玩光标的真实可见性，
+ * `GameplayCursorContainer.cs:12-23`）或光标中心不在 `drawableRuleset` 内，直接 `Resume()`、不出门。
+ * 只有 osu! 有这条分支：taiko / catch / mania 的 `DelayedResumeOverlay` 没有（照常倒数）。
+ * 「光标不可见」包括从未动过鼠标（`GlobalCursorDisplay.cs:60-65` 的 `lastMouseSource == null`）与最近输入是触屏而「触屏时显示光标」关着。
+ */
+export function resumeGateSkipped(input: { readonly mode: string; readonly cursorVisibleLastFrame: boolean; readonly cursorInStage: boolean }): boolean {
+  if (input.mode !== 'osu') return false
+  return !input.cursorVisibleLastFrame || !input.cursorInStage
+}
 
 /** 唯一的状态转移函数——`Gameplay.svelte` 与本文件的测试都只应该调这一个入口。 */
 export function transitionPlayState(input: PlayStateTransitionInput): PlayStateTransitionResult {
@@ -284,7 +300,7 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
 
     case 'requestResume':
       if (state !== 'paused') return NO_OP(state)
-      if (usesResumeGate) return { state: 'resumeGate', effects: ['hidePauseMenu', 'showResumeGate'] }
+      if (usesResumeGate && event.skipResumeGate !== true) return { state: 'resumeGate', effects: ['hidePauseMenu', 'showResumeGate'] }
       return { state: 'playing', effects: ['hidePauseMenu', 'resumeClock'] }
 
     case 'gateResumeClicked':

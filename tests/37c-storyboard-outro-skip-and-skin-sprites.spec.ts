@@ -472,3 +472,43 @@ test('D177：开局 200 ms 处的故事板采样，其 decodeAudioData 在主音
   ).toBeLessThanOrEqual(mainStart!.at)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 108：精灵名撞上内置素材名
+// ---------------------------------------------------------------------------------------------------------------------
+
+// 内置默认皮肤的纹理是 SVG data URI（`src/skin/svg/primitives.ts`）。精灵名 `hitcircle` 谱面文件夹里没有，皮肤链链尾（内置层）答应提供 → 走 `skin:hitcircle`。
+// 先红：纹理缓存按缓存键 `skin:hitcircle`（没有扩展名）猜 MIME，猜成 image/png，SVG 字节解码失败，精灵被记为缺失（`missing ≥ 1`）、该位置只有灰背景。
+test('108 UseSkinSprites 1 + 内置皮肤：精灵名 hitcircle（内置层的 SVG）要画出来，不被当成缺失', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  const at = { sbX: 320, sbY: 240 }
+  const osz = buildOsz({
+    title: '37c Skin Sprite Builtin Svg',
+    useSkinSprites: true,
+    events: ['0,0,"bg.png",0,0', `Sprite,Foreground,Centre,"hitcircle.png",${at.sbX},${at.sbY}\n F,0,0,${OUTRO_LATEST_MS},1,1\n S,0,0,${OUTRO_LATEST_MS},2`].join('\n'),
+    files: { 'bg.png': buildSolidColorPng(8, 8, [128, 128, 128, 255]) },
+  })
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await importOszAndStart(page, osz, 'fixture-37c-builtin-svg.osz')
+
+  await expect.poll(() => sampledPaths(page), { timeout: 10000, message: '精灵在场，路径带 skin: 前缀（走了皮肤链）' }).toContain('skin:hitcircle')
+  await expect
+    .poll(async () => (await storyboardState(page))?.underlay?.texture.missing ?? -1, { timeout: 10000, message: 'hitcircle 的 SVG 要解码成功（missing = 0）' })
+    .toBe(0)
+  const texture = (await storyboardState(page))?.underlay?.texture
+  expect(texture?.ready, `纹理就绪。现场 ${await diagnose(page)}`).toBeGreaterThanOrEqual(1)
+
+  // 页面上有对应像素：精灵中心附近一排采样点里，至少有一处与远处的背景明显不同（内置 hitcircle 是偏暗的无彩色圈，画在被压暗的背景上，读数 9–19，背景 48；缺失时整排都等于背景，所以比相对差、不比绝对亮度）。
+  const stage = await stageBox(page)
+  const lum = async (dx: number): Promise<number> => {
+    const p = sbToPage(stage, at.sbX + dx, at.sbY)
+    const [r, g, b] = await probeRgb(page, p.x, p.y, 4)
+    return (r + g + b) / 3
+  }
+  const readings: number[] = []
+  for (const dx of [-60, -40, -20, 0, 20, 40, 60]) readings.push(await lum(dx))
+  const background = await lum(-250)
+  expect(Math.max(...readings.map((v) => Math.abs(v - background))), `精灵位置的亮度读数 ${readings.map((v) => v.toFixed(0)).join(',')}，远处背景 ${background.toFixed(0)}：精灵处应与背景明显不同`).toBeGreaterThan(10)
+  expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
+})

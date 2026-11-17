@@ -1,6 +1,6 @@
 # 107：游玩中关「谱面皮肤」后 HUD 不跟着换，要到下一局
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（48u 留下的缺口） · **区域**：游玩 HUD / 皮肤
 **来源**：收尾批次段 c-skin3（48u，2026-11-16）实现方回报
@@ -48,3 +48,5 @@
 1. 先红（e2e，tests/48u-skin-switch-during-play.spec.ts 的现成接缝）：加一条用例——谱面皮肤带 score-0.png…（用该 spec 现有的 osk/谱面夹具构造法），开局 HUD 用谱面图；游玩中（暂停或播放）关「谱面皮肤」，断言 HUD 的分数元素在换层提交后与纹理同一时刻改用玩家 / 内置皮肤（读 ArgonHud 现有 data- 探针或 hud 的 family 标记；没有就加一个只读 data-hud-skin 属性）；再打开又换回。当前代码上该用例红（HUD 不动）。
 2. 先红（单测）：把计划+装套件的 prepare / commit 做成可注入 skin 的函数，node 单测（参照 src/skin/currentSkin.liveSwitch.test.mts 的 controller 写法）：prepare 期间 plan 仍是旧的，commit 后一次性换新，abort 后不变。
 3. 视觉三轮：换层瞬间截图 HUD（旧版 vs Argon），不出现缺图 / 半新半旧；改了 .svelte，跑 impeccable detect。
+
+- 2026-11-17 leader 关票：并入集成分支 `5eb72a15`。c-play4：先红 hudSkinSwap.test.mts + 48u:320；三轮截图（1280×720 / 1366×768 / 1920×1080，DPR 2），换层那一帧 HUD 与命中圈外观一致。回放标题行与播放速度行重叠开成 157。
