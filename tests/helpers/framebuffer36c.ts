@@ -387,7 +387,12 @@ const MAX_RETAKES = 3
 type Rgb = [number, number, number]
 type GlRead = { kind: 'ok'; rgb: Rgb } | { kind: 'na'; why: string }
 
-/** 页面 CSS px 的 `clip` 区域在画布绘制缓冲里的平均 RGB；在 rAF 里读。 */
+/** 页面 CSS px 的 `clip` 区域在画布绘制缓冲里的平均 RGB；在 rAF 里读。
+ *
+ *  110 取证（远端 RTX 4090 D，`.scratch/.../c-repro2/110-*`）：**rAF 里读绘制缓冲不保证落在产品这一帧的 `pixiApp.render()` 之后**——Pixi 的 ticker 是关着的（`PixiApp.ts`），
+ *  渲染只在 `Gameplay.svelte` 的 loop rAF 里发生，读回先于它执行时读到的是上一帧上屏后被清空的缓冲（`preserveDrawingBuffer` 为假），表现为 1–3 帧全黑（c-ins7 的 18/20、约 1% 的帧）。
+ *  把采样器挂到 `renderer.runners.postrender`（渲染同步之后、不经 rAF 先后）重量 ×20、17974 帧：只剩 2 帧全黑（1e-4），且这两帧的 draw call 数（9）、dim / tint 与常帧相同。
+ *  所以下面「读回为黑」的分支主要是读法，不是产品漏画；要在页内逐帧读缓冲，挂 postrender，不要挂 rAF。残余的 1e-4 见 110 号票的报告（远端 Linux 独有，本机 D3D11 480 帧 0 次）。 */
 async function glMean(page: Page, clip: Box): Promise<GlRead> {
   return page.evaluate(
     (c) =>
@@ -499,7 +504,7 @@ async function readVerified(page: Page, clip: Box, what: string): Promise<Return
         return png
       }
       // 读回与截图都是黑：可能是本来就黑的画面（压暗 1、产品真画出黑帧），也可能是这一帧没画出来（远端 36c 用例 11 起播后那一读读到 0.0，
-      // 读回也是黑）。等一帧重拍；一直黑才按黑读，断言照常红，产品真画黑帧不会被重拍掩盖。
+      // 读回也是黑；110 取证：多半是 rAF 里读到上屏后被清空的缓冲，见 `glMean` 注释，所以才要重拍）。等一帧重拍；一直黑才按黑读，断言照常红，产品真画黑帧不会被重拍掩盖。
       notes.push(`截图 ${fmtRgb(mean)} 读回 ${fmtRgb(before.rgb)} 都是黑`)
       if (attempt >= MAX_RETAKES) {
         recordRead(attempt, 'gl-black', `${what} 重拍 ${attempt} 次仍全黑，按黑读：${notes.join(' → ')}`)
