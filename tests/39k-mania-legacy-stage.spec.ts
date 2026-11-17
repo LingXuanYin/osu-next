@@ -47,7 +47,7 @@ const KEY_DOWN: Rgb = [0, 0, 220]
 const LIGHT_TINT: Rgb = [0, 255, 0]
 const HOLD_BODY: Rgb = [255, 0, 128]
 // 81：这条长条没有按（头在 3000 判 Miss），官方旧版身体从头漏那一刻起 60 ms 内乘上 DarkGray（169/255，`LegacyBodyPiece.cs:173-179`），读数在 3600，早已暗到底。
-const HOLD_BODY_DIMMED: Rgb = HOLD_BODY.map((c) => Math.round((c * 169) / 255)) as Rgb
+const HOLD_BODY_DIMMED: Rgb = [Math.round((HOLD_BODY[0] * 169) / 255), Math.round((HOLD_BODY[1] * 169) / 255), Math.round((HOLD_BODY[2] * 169) / 255)]
 
 const KEY_FILES = {
   'mania-key1.png': bottomHalf(40, 200, KEY_UP),
