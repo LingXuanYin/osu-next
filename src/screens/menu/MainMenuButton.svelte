@@ -146,6 +146,8 @@
   /** JS 接管的这一段是不是在回到静止宽（展开态的初始宽、收起态的 0；走完就把宽度交还给 CSS）。 */
   let widthTargetIsRest = true
   let widthOwned = false
+  /** 内联宽度此刻的值（布局空间 `u` 里的 px）；没有内联宽度（交给 CSS）时是 null。逐帧用它把读取段读到的屏上宽推到「本帧写完之后」（见 `frame()`）。 */
+  let domWidth: number | null = null
   // 182：展开 / 收起时挨着 logo 那一侧的负外边距（`-WEDGE_WIDTH` 个屏幕单位）随展开进度一起走：进度 0 → 1，缓动、时长、延迟与宽度那一段相同。
   // 官方是 `Flow.Spacing = (-WEDGE_WIDTH, 0)` 常量（`ButtonArea.cs:45`），本仓两个按钮各自带外边距，所以得自己跟着宽度走。
   const expandChan = chan(untrack(() => expanded) ? 1 : 0)
@@ -180,14 +182,14 @@
 
   function resizeTo(target: number, now: number, toRest: boolean): void {
     if (!buttonEl) return
-    // 182：当前宽度不读 DOM（pointerenter / leave 的处理函数里读几何会强制一遍布局，展开中指针停在按钮上时每次悬停起止多一遍）：
-    // JS 正接管着就取它此刻的值（展开 / 收起 / 上一段悬停），否则就在展开态的静止宽（`resizeTo` 只在展开态调用）。
-    const current = widthOwned ? sample(widthChan, now) : initialPx()
+    // 当前宽度读 DOM（屏上宽，含舞台缩放）：JS 接管的几段里，模型值（`sample(widthChan, now)`）与 DOM 在时钟被测试冻结 / 回拨时会分叉（05e 退场读数红过一次）。
+    const current = buttonEl.getBoundingClientRect().width
     widthTargetIsRest = toRest
     widthOwned = true
     // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 的 opacity 过渡）：否则宽度会跳到 CSS 的终态值（展开 160、收起 0）。
     // 悬停门槛是 128，所以悬停可以在展开中途开始，当前宽度远小于 160 也是常见的。
     buttonEl.style.width = `${current}px`
+    domWidth = current
     buttonEl.classList.add('is-resizing')
     widthChan.base = current
     widthChan.segs = [{ t0: now, t1: now + RESIZE_MS, from: current, to: target, ease: Easing.OutElastic }]
@@ -195,6 +197,7 @@
 
   function releaseWidth(): void {
     widthOwned = false
+    domWidth = null
     if (!buttonEl) return
     buttonEl.style.removeProperty('width')
     buttonEl.classList.remove('is-resizing')
@@ -244,6 +247,7 @@
     expandChan.base = fromProgress
     expandChan.segs = [{ t0, t1: t0 + duration, from: fromProgress, to: toProgress, ease: Easing.OutExpo }]
     buttonEl.style.width = `${fromWidth}px`
+    domWidth = fromWidth
     writeMargin(fromProgress)
   }
 
@@ -386,11 +390,17 @@
     }
 
     // JS 接管宽度的那几段（展开 / 收起、悬停放大与复原）：逐帧写内联宽；走完且回到静止宽就交还给 CSS。
+    const domBefore = domWidth
+    let written: number | null = null
     if (widthOwned) {
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
+      written = sample(widthChan, now)
       if (finished && widthTargetIsRest) releaseWidth()
-      else buttonEl.style.width = `${sample(widthChan, now)}px`
+      else {
+        buttonEl.style.width = `${written}px`
+        domWidth = written
+      }
     }
     if (marginOwned) {
       const last = expandChan.segs[expandChan.segs.length - 1]
@@ -401,11 +411,12 @@
     // 官方 `content.Alpha = clamp((background.Width / initialSize.X - 0.5) / 0.3, 0, 1)`（`:301-305`）。
     // 这里的 `background.Width` 就是按钮的布局宽；透明度每帧按它写入，展开/收起时跟着宽度走。
     // 46b：布局宽在每帧最先跑的读取段里读（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算。
-    // 182：展开 / 收起也由 JS 接管之后，这里读到的是上一帧写完、帧末布局出来的宽，标签透明度、按下层、悬停门槛最多晚一帧跟上（原先 CSS 过渡走的那几段是同帧的）。
-    // 不用上面刚写的值（布局空间 `u` 里的 px）：读到的是屏上的宽（含舞台缩放，Initial 态与工具栏滑动中舞台比 `u` 大约 5%），与 `initialPx()` 的比对一直是这个口径，
-    // `05f` U7 的公式也按屏上宽逐帧对（允许落后一帧）。
-    // 悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132，展开 / 收起的宽过 128 的那一帧晚一帧，判定结果不变。
-    const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    // 182：展开 / 收起也由 JS 接管之后，读取段读到的是上一帧写完、帧末布局出来的宽。原先 CSS 过渡走的那几段，读取段读到的是本帧的宽（过渡在 rAF 之前就走了一步）；
+    // 现在把读到的屏上宽按「本帧写的内联宽 / 读取时的内联宽」推一步，得到本帧写完之后的屏上宽，标签透明度、按下层、悬停门槛与原先同帧。
+    // 不直接用写的值：它是布局空间 `u` 里的 px，屏上宽还含舞台缩放（Initial 态与工具栏滑动中舞台比 `u` 大约 5%），与 `initialPx()` 的比对一直是屏上宽的口径，
+    // `05f` U7 的公式也按屏上宽逐帧对。读取时内联宽为 0（展开延迟期）或没有内联宽（交给 CSS）时不推，用读到的宽。
+    const measured = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    const width = written !== null && domBefore !== null && domBefore > 1 ? measured * (written / domBefore) : measured
     lastWidth = width
     const rest = initialPx()
     if (labelEl) labelEl.style.opacity = String(clamp01((width / rest - 0.5) / 0.3))
