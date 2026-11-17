@@ -116,3 +116,12 @@ test('单调性：整屏、按钮行、按钮宽与 alpha、侧翼、底部与�
     prev = cur
   }
 })
+
+// 151（第 6 条）：默认背景随主菜单被挂起而滑出。官方 `BackgroundScreen.OnSuspending` → `MoveToX(-x_movement_amount = -50, TRANSITION_LENGTH = 500, InOutQuart)`
+// （`osu.Game/Screens/BackgroundScreen.cs:16-18`、`:66-70`）。InOutQuart（framework `DefaultEasingFunction`）：p < 0.5 ? 8p⁴ : 1 − (−2p + 2)⁴ / 2。
+test('151：背景 x（屏幕单位）0 → −50，500 ms InOutQuart：t=0 为 0、t=125 为 −1.5625、t=250 为 −25、t=375 为 −48.4375、t≥500 停在 −50', () => {
+  const at = (t: number): number => menuExitAt(t).backgroundX
+  for (const [t, want] of [[0, 0], [125, -1.5625], [250, -25], [375, -48.4375], [500, -50], [MENU_EXIT_MS, -50]] as const) {
+    assert.ok(Math.abs(at(t) - want) < 1e-9, `t=${t}：应为 ${want}，实际 ${at(t)}`)
+  }
+})
