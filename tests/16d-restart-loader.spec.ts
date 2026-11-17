@@ -19,6 +19,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { clickEmptySpotOnce, saveFailureWatchAndGoToResults } from './helpers/saveFailed21b'
 import { readSkipCount, readSkipOverlay } from './helpers/skipIntroFixtures'
 import { installRestartSoundProbe, noteUntaggedShortStarts, restartSoundCount } from './helpers/restartSoundProbe'
+import { expectToolbarHidden } from './helpers/toolbarHidden'
 import {
   DEFAULT_FIXTURE,
   advanceLoaderClock,
@@ -269,7 +270,7 @@ test.describe('16d 普通重开经过过渡屏', () => {
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-entry', 'live')
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('toolbar'), '重开回到过渡屏：工具栏隐藏（官方 `prepareForRestart` 置 `hideOverlays`）').toHaveCount(0)
+    await expectToolbarHidden(page, '重开回到过渡屏：工具栏隐藏（官方 `prepareForRestart` 置 `hideOverlays`）')
     expect(await loaderElapsed(page)).toBe(0)
     await expect.poll(() => restartSoundCount(page), { message: '重开音效在重开那一刻响一次（玩家皮肤没有 pause-retry-click，用合成兜底）' }).toBe(1)
 
@@ -438,7 +439,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     expect(fireDelay).toBeLessThan(600)
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'quick')
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-entry', 'live')
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
     await expect.poll(() => restartSoundCount(page)).toBe(1)
     await noteUntaggedShortStarts(page, test.info())
 
@@ -520,7 +521,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     await releaseBackquote(page)
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'quick')
     await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
 
     await page.keyboard.press('Escape')
     await advanceLoaderClock(page, 400) // 过渡屏退场走完
@@ -644,7 +645,7 @@ test.describe('16d 结算页按住 quickRetry', () => {
     expect(Math.max(...samples.map((s) => s.alpha)), '按住期间黑层升起过').toBeGreaterThan(0.3)
     await expect(page.getByTestId('results')).toHaveCount(0)
     await waitForGameplayPlaying(page)
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
     expect(errors).toEqual([])
   })
 
@@ -676,7 +677,7 @@ test.describe('16d 结算页按住 quickRetry', () => {
     await expect.poll(async () => (await seenLoaders(page)).includes('live/quick'), { timeout: 10_000, message: '按住到点：快速重开' }).toBe(true)
     await releaseBackquote(page)
     await expect(page.getByTestId('settings-screen'), '重开把已打开的浮层关掉').toBeHidden()
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
     await waitForGameplayPlaying(page)
     expect(errors).toEqual([])
   })
