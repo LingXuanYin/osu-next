@@ -43,8 +43,9 @@
   function measure(): void {
     if (!rootEl || !textEl) return
     const style = getComputedStyle(rootEl)
-    containerWidth = rootEl.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    contentWidth = textEl.getBoundingClientRect().width
+    // 用布局宽（offsetWidth / clientWidth），不用 getBoundingClientRect：浮层进场时外层有 scale 0.9 → 1 的动画，包围盒宽会被它缩小，量出来的一圈就短了 10%。
+    containerWidth = rootEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    contentWidth = textEl.offsetWidth
     unitPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s1')) || 1
   }
 
