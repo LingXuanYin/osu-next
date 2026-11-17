@@ -13,6 +13,8 @@
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
+  import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
+  import { DEFAULT_DIM_LEVEL, RESULTS_BACKGROUND_BLUR, RESULTS_BACKGROUND_BRIGHTNESS, RESULTS_BACKGROUND_FADE_MS } from './background/backgroundVisuals.ts'
   import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
   import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
@@ -85,6 +87,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     /** 48o（所有者 2026-11-14 裁定 C）：这条成绩的记录里存了判定计数（官方 `ScoreInfo.Statistics`）。`statsUnavailable` 有值时，判定计数、满数与「最大连击 / 满数」照常显示（读存档值），
      *  只有靠命中事件的统计（分布、UR、平均偏差、命中位置）换成那句说明。缺省 = 没有存档计数，`statsUnavailable` 有值时判定计数也不显示（旧记录照旧）。 */
     judgementCountsStored?: boolean
+    /** 99：这一局谱面的背景图（官方结算页是 `ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`）。`null` / 缺省 = 没有图，画兜底渐变。 */
+    background?: BackgroundImage | null
     onBack: () => void
   }
   let {
@@ -104,8 +108,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     playedAt,
     statsUnavailable,
     judgementCountsStored = false,
+    background = null,
     onBack,
   }: Props = $props()
+
+  // 99：背景的模糊与亮度。官方进场时 `BlurAmount = 10`、`FadeColour(Gray(0.5), 250)`（`ResultsScreen.cs:399-402`），背景是从游玩一路连续下来的同一个实例，
+  // 所以是从游玩时的样子过渡到这一档；本仓每屏各画各的背景，起点取游玩背景的默认外观（亮度 `1 - 0.7`、不模糊）——只在进场的 250 ms 里过渡，之后恒为 10 / 0.5。
+  // 用户的压暗 / 模糊设置在这里不生效（`IgnoreUserSettings`，`BackgroundScreenBeatmap.cs:37`）。
+  // （本文件的 prop 叫 `state`，不能写 `$state`，见下面时钟一段的注释，这里同 `clock` 用 `writable`。）
+  const backgroundSettled = writable(false)
 
   // 21b-2：`saveReplay`（缺省 F1，改键面板可改）在结算页上等于点底栏「回放」钮：官方 `ReplayDownloadButton` 的 `OnPressed(SaveReplay)` 就是 `button.TriggerClick()`
   // （`osu.Game/Screens/Ranking/ReplayDownloadButton.cs:114-123`），按键重复忽略；按钮不可用时（`:155-160`）点不动。命中就吞掉（浏览器的 F1 是打开帮助页），
@@ -152,6 +163,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   let skipExitTransition = false
   // 只在退场函数里命令式地调，不参与渲染，用普通变量（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。
   let accuracyCircle: AccuracyCircle | undefined
+  /** 99：背景随结算页一起淡出（同一个时长，热键重试跳过）。 */
+  function backgroundExit(_node: HTMLElement): TransitionConfig {
+    return { duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS, css: (t) => `opacity: ${t};` }
+  }
   function resultsExit(node: HTMLElement): TransitionConfig {
     // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页；交互已由 Svelte 的 outro 设为 inert。
     node.dataset.testid = 'results-leaving'
@@ -337,6 +352,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   onMount(() => {
+    // 99：下一帧才把背景切到结算页的目标值，起点那一帧先落地，`BackgroundImageLayer` 的 CSS 过渡才有「从哪到哪」。
+    const settleFrame = requestAnimationFrame(() => backgroundSettled.set(true))
     // E18：结算页入场播一声（官方 `ResultsScreen.OnEntering` 里 `popInSample.Play()`，`ResultsScreen.cs:407`）。不看 `playTimeline`：
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
@@ -370,6 +387,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       )
     }
     return () => {
+      cancelAnimationFrame(settleFrame)
       beatHandle?.detach()
       holdDriver?.dispose()
       holdDriver = null
@@ -380,6 +398,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 <svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onpointerdowncapture={onWindowPointerdown} onblur={() => holdDriver?.releaseAll()} />
 
 <!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
+<!-- 99：谱面背景（官方 `ResultsScreen : ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`；模糊 10、颜色乘 Gray(0.5)，`:399-402`）。放在 `<main>` 的**外面**：
+     `<main>` 的入场动画带 `transform`（`.enter`，缩放 0.98 + 上移 12），背景在它里面会跟着缩、露出边；背景自己是定位元素、不占网格格子（`#app` 是网格）。
+     `z-index: -1`：画在 `<main>` 的所有内容之下（同 `SongSelect.svelte` 的 `.ss-background`）。退场与 `<main>` 同一个淡出（官方 `FadeOut(100)`，`ResultsScreen.cs:421`）。 -->
+<div class="rs-background" aria-hidden="true" out:backgroundExit>
+  <BackgroundImageLayer
+    image={background}
+    fallback
+    instant
+    blurPx={$backgroundSettled ? RESULTS_BACKGROUND_BLUR : 0}
+    brightness={$backgroundSettled ? RESULTS_BACKGROUND_BRIGHTNESS : 1 - DEFAULT_DIM_LEVEL}
+    transitionMs={RESULTS_BACKGROUND_FADE_MS}
+    testid="results-background"
+  />
+</div>
 <main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl} out:resultsExit>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
@@ -632,6 +664,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    * 没有的（卡下的统计区是本仓补充，官方 `StatisticsPanel` 是另一种版式）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），
    * 与官方元素同比。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
+  /* 99：谱面背景。绝对定位铺满、不占网格格子、不接收指针；`z-index: -1` 落在结算内容之下（`<main>` 不建层叠上下文，见 `SongSelect.svelte` 的 `.ss-background`）。 */
+  .rs-background {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+
   main {
     --results-content-width: calc(var(--u) * 360);
     font-size: calc(var(--u) * 16);

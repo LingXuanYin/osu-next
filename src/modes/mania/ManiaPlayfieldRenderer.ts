@@ -46,6 +46,7 @@ import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import { holdNoteSpan } from './holdNoteSpan.ts'
 import { maniaHitAlpha } from './maniaHitState.ts'
 import { judgementProcessedTimeMs } from '../../scoring/judgementResult.ts'
+import { holdDimFactorAt, multiplyTint } from './holdMissingDim.ts'
 import type { JudgementStackEntry } from '../judgementStack.ts'
 import { judgementCentreY, judgementFrameInto, judgementLifetimeMs, judgementRings, judgementText, legacyFrameIndex, type JudgementFamily, type JudgementFrameOut, type JudgementRing } from './judgementDisplay.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
@@ -2085,9 +2086,12 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         this.orientVertical(visual.body, verticalSignFor('holdBody', bodyScale !== undefined, direction), true)
         // 20b：时值染色只作用于头与尾，长条身不上色（`DrawableHoldNoteBody` 没有染色代码），尾按尾自己的时刻查色（`HoldNote.cs:37`、`:52`）。
         const headTint = this.partTint(beatmap, 'holdHead', o)
-        visual.head.tint = headTint
-        visual.tail.tint = this.partTint(beatmap, 'holdTail', o)
-        visual.body.tint = 0xffffff
+        // 81：头 / 身 / 尾出问题之后变暗（`LegacyBodyPiece.cs:173-179`、`LegacyHoldNoteHeadPiece.cs:31-44`、`LegacyHoldNoteTailPiece.cs:32-45`）：只对导入的贴图，
+        // 乘在各件原有的着色上；内置外观与 Argon 官方没有这一支。高光吃的是未变暗的节拍色（官方高光是长条自己的子件，不在这三件之内）。
+        const dim = holdDimFactorAt(o, trackTimeMs)
+        visual.head.tint = headScale === undefined ? headTint : multiplyTint(headTint, dim)
+        visual.tail.tint = multiplyTint(this.partTint(beatmap, 'holdTail', o), tailScale === undefined ? 1 : dim)
+        visual.body.tint = bodyScale === undefined ? 0xffffff : multiplyTint(0xffffff, dim)
         visual.head.alpha = visual.body.alpha = visual.tail.alpha = holdAlpha
         this.updateHoldHighlight(visual, o.isHolding, trackTimeMs, headPos.x, Math.min(headPos.y, tailPos.y), visual.body.width, bodyHeight, headTint, holdAlpha)
         if (failing) this.applyFailDropHold(`hold:${o.index}`, visual, trackTimeMs)
