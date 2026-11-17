@@ -13,6 +13,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { introFrameAt } from '../src/screens/menu/introTimeline.ts'
 import { initialScreenUnitFor } from './helpers/screenUnit117'
+import { frameStallMs } from './helpers/frameStall'
 
 const OUT_DIR = process.env.OW_ARTIFACT_DIR ?? '.tmp/c-ux-intro-art'
 fs.mkdirSync(OUT_DIR, { recursive: true })
@@ -36,11 +37,16 @@ interface Sample {
   litCount: number
 }
 
-async function sampleIntro(page: Page): Promise<Sample[]> {
+/**
+ * `stallMs` > 0（`OW_FRAME_STALL_MS`，见 helpers/frameStall.ts）：在每个「到点出现」的时刻（1060 / 1450 / 2080 ms）之前最后一帧里占住主线程一次，
+ * 让阈值之后的第一帧本身就是长帧——读数比阈值晚 `stallMs`，产品并没有晚出现。
+ */
+async function sampleIntro(page: Page, stallMs = 0): Promise<Sample[]> {
   return page.evaluate(
-    () =>
+    (stall) =>
       new Promise<Sample[]>((resolve) => {
         const samples: Sample[] = []
+        const stalled = new Set<number>()
         const scaleOf = (el: Element | null): number | null => {
           if (!el) return null
           const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
@@ -87,10 +93,22 @@ async function sampleIntro(page: Page): Promise<Sample[]> {
             litMax,
             litCount,
           })
+          if (stall > 0) {
+            const el = samples[samples.length - 1]!.el
+            for (const at of [1060, 1450, 2080]) {
+              if (stalled.has(at) || el < at - 45 || el >= at) continue
+              stalled.add(at)
+              const end = performance.now() + stall
+              while (performance.now() < end) {
+                /* 占住主线程 */
+              }
+            }
+          }
           requestAnimationFrame(step)
         }
         requestAnimationFrame(step)
       }),
+    stallMs,
   )
 }
 
@@ -101,12 +119,22 @@ function stats(samples: Sample[]) {
   return { frames: samples.length, p50: q(0.5), p95: q(0.95), max: sorted[sorted.length - 1] ?? 0, over25: dts.filter((d) => d > 25).length }
 }
 
+/**
+ * 某一项「到点就出现」的第一帧：它前一帧的时间轴读数。出现得对 ⇔ 前一帧还在阈值之前（出现的那一帧就是越过阈值之后的第一帧）。
+ * 不写成「出现帧的读数 < 阈值 + 帧间隔」：那要求越过阈值之后的第一帧不能是长帧（远端偶发长帧时，
+ * 越过阈值那一帧本身读数就超出一个帧间隔，产品并没有晚出现）。
+ */
+function elapsedBefore(samples: readonly Sample[], appeared: Sample): number {
+  const i = samples.indexOf(appeared)
+  return i > 0 ? samples[i - 1]!.el : Number.NEGATIVE_INFINITY
+}
+
 test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
   await page.goto('/')
   await expect(page.getByTestId('intro-screen')).toBeVisible()
-  const samples = await sampleIntro(page)
+  const samples = await sampleIntro(page, frameStallMs())
   const st = stats(samples)
   fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
@@ -146,19 +174,27 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   }
   const firstRuleset = rulesetFrames[0]!
   expect(firstRuleset.el, '图标行在 1450 的第一帧出现').toBeGreaterThanOrEqual(1450)
-  expect(firstRuleset.el).toBeLessThan(1450 + frameMs)
-  expect(firstRuleset.innerScale).toBe(1)
-  expect(Math.round(firstRuleset.gap! / u)).toBe(200)
-  // 间距的每次切换都落在 1650 / 1850 之后的第一帧，且一步到位。
+  expect(elapsedBefore(samples, firstRuleset), '图标行在越过 1450 之后的第一帧就出现（前一帧还在 1450 之前）').toBeLessThan(1450)
+  // 183：「出现的第一帧还是初始那一档（缩放 1、间距 200）」只在这一帧落在 1450–1650 之内时才有意义：它越过 1650 时（长帧）读到的就该是下一档（逐帧对模型的循环已经逐帧核了），
+  // 无条件断言会把远端偶发的长帧当成产品错误（`OW_FRAME_STALL_MS=250` 把长帧放在 1450 之前最后一帧里即红：Received 2）。
+  if (firstRuleset.el < 1650) {
+    expect(firstRuleset.innerScale).toBe(1)
+    expect(Math.round(firstRuleset.gap! / u)).toBe(200)
+  }
+  // 间距的每次切换都落在 1650 / 1850 之后的第一帧，且一步到位。三档都被采到只在每一档（200 ms）里都有帧时才成立：第一帧在第一档里且之后最大帧间隔 < 200 ms 才要求三档齐全；
+  // 否则要求观察到的档位恰好是模型在这些帧上取到的那几档，并且按 200 → 30 → 10 的顺序。
   const gaps = rulesetFrames.map((s) => Math.round(s.gap! / u))
-  expect(Array.from(new Set(gaps))).toEqual([200, 30, 10])
+  const modelGaps = Array.from(new Set(rulesetFrames.map((s) => Math.round(introFrameAt(s.el).rulesetsSpacing))))
+  expect(Array.from(new Set(gaps)), '观察到的间距档位 = 模型在这些帧上取到的档位').toEqual(modelGaps)
+  if (firstRuleset.el < 1650 && stats(rulesetFrames).max < 200) expect(Array.from(new Set(gaps)), '第一帧在第一档里、之后帧间隔都小于一档的长度：三档都采到').toEqual([200, 30, 10])
+  expect(Array.from(new Set(gaps)), '按 200 → 30 → 10 的顺序').toEqual([200, 30, 10].filter((g) => gaps.includes(g)))
 
   // 3) lazer logo：出现的第一帧就是 1.2×1.2，不是小的；描画进度线性；收尾缩到 0.4 附近。
   const logoFrames = samples.filter((s) => s.logoScale !== null)
   expect(logoFrames.length).toBeGreaterThan(10)
   const lf = logoFrames[0]!
   expect(lf.el).toBeGreaterThanOrEqual(2080)
-  expect(lf.el).toBeLessThan(2080 + frameMs)
+  expect(elapsedBefore(samples, lf), 'lazer logo 在越过 2080 之后的第一帧就出现（前一帧还在 2080 之前）').toBeLessThan(2080)
   expect(lf.logoScale!, '出现时 1.44 倍（官方先放大再收缩）').toBeGreaterThan(1.3)
   for (const s of logoFrames) {
     const m = introFrameAt(s.el)
@@ -171,9 +207,10 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
 
   // 4) 故障三角层：1060 起、1450 止，开关瞬时；第一帧就是满亮度；开着的时候大多数帧里有像素。
   const triFrames = samples.filter((s) => s.trianglesVisible)
-  expect(triFrames.length).toBeGreaterThan(5)
+  // 183：开着的这 390 ms 里至少要有的帧数随帧间隔走：帧间隔正常时是 6 帧（原 > 5），遇到长帧（最大帧间隔大）时按窗口长度折算，至少 1 帧——没有帧落进去的窗口读不出任何东西。
+  expect(triFrames.length).toBeGreaterThanOrEqual(Math.max(1, Math.min(6, Math.floor(390 / st.max))))
   expect(triFrames[0]!.el).toBeGreaterThanOrEqual(1060)
-  expect(triFrames[0]!.el).toBeLessThan(1060 + frameMs)
+  expect(elapsedBefore(samples, triFrames[0]!), '三角层在越过 1060 之后的第一帧就出现（前一帧还在 1060 之前）').toBeLessThan(1060)
   expect(triFrames[0]!.litMax, '第一帧就是满亮度，不是淡入').toBeGreaterThan(150)
   expect(triFrames[triFrames.length - 1]!.el).toBeLessThan(1450)
   expect(triFrames.filter((s) => s.litCount > 0).length / triFrames.length, '开着时多数帧有三角').toBeGreaterThan(0.8)
