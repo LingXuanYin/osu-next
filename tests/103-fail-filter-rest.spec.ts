@@ -113,7 +113,11 @@ test.describe('103：失败演出滤波器的静息值与扫频夹值', () => {
     const cap = 0.45 * sampleRate
     const failing = samples.filter((s) => s.state === 'failing')
     expect(failing.length, '采到了失败演出期间的读数').toBeGreaterThan(10)
-    const peak = Math.max(...failing.map((s) => s.low))
+    // `data-play-state` 变成 failing 的头几帧，扫频的自动化还没被音频线程接走，读到的仍是静息值（恰好 sampleRate / 2，恒等）：那不是扫频值，不参与夹值的判断。
+    // 本机读到过这几帧（远端没有）；旧实现的起点是 22049 / sampleRate/2 − 1，不等于静息值，照样会被这条抓到。
+    const swept = failing.filter((s) => s.low !== sampleRate / 2)
+    expect(swept.length, '采到了扫频期间的读数').toBeGreaterThan(10)
+    const peak = Math.max(...swept.map((s) => s.low))
     test.info().annotations.push({ type: 'reading', description: `${sampleRate} Hz：演出期间低通读数峰值 ${peak} Hz（上限 ${cap} Hz）；末读数 ${failing[failing.length - 1]!.low} Hz` })
     expect(peak, `扫频期间低通读数不超过 0.45 × sampleRate（${cap}）`).toBeLessThanOrEqual(cap + 1e-3)
     expect(failing[failing.length - 1]!.low, '扫频走到 300 Hz').toBeCloseTo(300, 0)
