@@ -84,10 +84,10 @@
 
 ## 5. 检查与回归
 
-- `npm run check`：退出 0，9712 / 9712（并入 `57aa905f` 之后，`c-frames/check-tail.txt`）。
+- `npm run check`：退出 0。并入 `57aa905f` 后 9712 / 9712；再并入 `86003880` 后 9718 / 9718（`c-frames/check-tail.txt`）。
 - 远端回归：读像素经 `shoot` / `readVerified` 的 12 份 spec（36c、19f ×5、19h-anchor、36b、37b、37c、39d、47s），见 `159-regression-remote.txt`。
-  - `f74e13cc`（并入前）与 `2187cce4`（并入后）都是 87 过 2 败。
-  - 两败都是 37b:690 / :706（间奏减弱，截图 192 对读回 120 / 60），即 160 号票的基线同红（c-repro2 在 5eb72a15 上 6 / 6 红），不是本票引入。
+  - 最终提交 `e7e9b26f`（并入 `86003880`）：**89 / 89 全绿**。
+  - 早先的 `f74e13cc` 与 `2187cce4` 都是 87 过 2 败。两败是 37b:690 / :706（间奏减弱，截图 192 对读回 120 / 60），即 160 号票的基线同红，c-flake2 修掉后不再出现，不是本票引入。
 - 本机 `--gpu`（并入后重建）：`node tools/local/e2e.mjs c-frames 42932 --gpu tests/19f-hit-state.spec.ts tests/36c-gameplay-framebuffer.spec.ts`，19 过 2 败。两败是 19f:105 / :321 的 30 s 用例超时。trace 显示超时前已在开局前的菜单操作上花了约 28 s（单次点击 1.4–2 s，本机当时有多段排队），第一次截图在 28.5 s，还没走到新加的同步。两条单独重跑 2 / 2 过。
 
 临时提交留在 `refs/tmp/c-frames-probe`（四个探针）、`refs/tmp/c-frames-aa0`（产品临时 `antialias:false`）、`refs/tmp/c-frames-mut`（两种人为漏画的变异）。
