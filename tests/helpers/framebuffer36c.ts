@@ -13,6 +13,7 @@ import { waitForGameplayPlaying, waitForNextRenderFrame } from './gameplayReady'
 import { buildPng, decodePng, meanRgb } from './pngTools'
 import { planBlur } from '../../src/engine/backdrop/officialBlur.ts'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
+import { syncCanvasFrames } from './frameSync'
 
 // ---------------------------------------------------------------------------
 // 谱面夹具
@@ -392,7 +393,9 @@ type GlRead = { kind: 'ok'; rgb: Rgb } | { kind: 'na'; why: string }
  *  110 取证（远端 RTX 4090 D，`.scratch/.../c-repro2/110-*`）：**rAF 里读绘制缓冲不保证落在产品这一帧的 `pixiApp.render()` 之后**——Pixi 的 ticker 是关着的（`PixiApp.ts`），
  *  渲染只在 `Gameplay.svelte` 的 loop rAF 里发生，读回先于它执行时读到的是上一帧上屏后被清空的缓冲（`preserveDrawingBuffer` 为假），表现为 1–3 帧全黑（c-ins7 的 18/20、约 1% 的帧）。
  *  把采样器挂到 `renderer.runners.postrender`（渲染同步之后、不经 rAF 先后）重量 ×20、17974 帧：只剩 2 帧全黑（1e-4），且这两帧的 draw call 数（9）、dim / tint 与常帧相同。
- *  所以下面「读回为黑」的分支主要是读法，不是产品漏画；要在页内逐帧读缓冲，挂 postrender，不要挂 rAF。残余的 1e-4 见 110 号票的报告（远端 Linux 独有，本机 D3D11 480 帧 0 次）。 */
+ *  所以下面「读回为黑」的分支主要是读法，不是产品漏画；要在页内逐帧读缓冲，挂 postrender，不要挂 rAF。
+ *  残余的 1e-4（159 取证，`close-2026-11-14/c-frames.md`）：黑帧发出的 WebGL 调用与前后正常帧逐条相同，原样再画一遍立即正确；帧画完后 `gl.finish()` 则 0 / 34911 帧。
+ *  所以 `readVerified` 读之前先打开画布逐帧同步（`frameSync.ts`）。 */
 async function glMean(page: Page, clip: Box): Promise<GlRead> {
   return page.evaluate(
     (c) =>
@@ -488,6 +491,8 @@ const fmtRgb = (v: readonly number[]): string => `(${v.map((x) => x.toFixed(1)).
 
 /** `clip`（页面 CSS px，整数）里的合成像素：截图，与 GL 读回印证，不一致就重拍。返回通过印证（或无法印证）的那张截图。 */
 async function readVerified(page: Page, clip: Box, what: string): Promise<ReturnType<typeof decodePng>> {
+  // 159：远端偶发整帧黑 / 缺一批绘制的帧，产品发出的调用与正常帧相同，帧画完后同步就不再出现；截之前打开逐帧同步（幂等）。
+  await syncCanvasFrames(page)
   const notes: string[] = []
   for (let attempt = 0; ; attempt++) {
     const before = await glMean(page, clip)
