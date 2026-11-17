@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_DIM_LEVEL } from '../src/screens/background/backgroundVisuals.ts'
 import { collectPageErrors } from './helpers/pageErrors'
+import { gotoSongSelect } from './helpers/navigation'
+import { installTrackTimeCapture } from './helpers/trackTime'
 import { syncCanvasFrames } from './helpers/frameSync'
 import { seekToTrackTime, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { hideHudForPixels, waitForBackdropSettled } from './helpers/pauseMenu'
@@ -62,6 +64,8 @@ for (const dpr of [1, 2] as const) {
 
     test('鼓卷：胶囊上下缘、首 tick 圆与 V 形 tick 字形，中缝竖边，摇铃星号的边缘都有部分覆盖像素', async ({ page }) => {
       const errors = collectPageErrors(page)
+      await installTrackTimeCapture(page)
+      await gotoSongSelect(page)
       await startGame(page, buildMapOsz(TAIKO_MAP))
       await pause(page)
       await hideHudForPixels(page)
@@ -90,8 +94,8 @@ for (const dpr of [1, 2] as const) {
       note(page, 'capsule-top', top)
       note(page, 'capsule-bottom', bottom)
       expect(top.valid, '胶囊上缘有足够的样点').toBeGreaterThan(40)
-      expect(top.ratio, `胶囊上缘部分覆盖占比 ${top.partial}/${top.valid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
-      expect(bottom.ratio, `胶囊下缘部分覆盖占比 ${bottom.partial}/${bottom.valid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
+      expect.soft(top.ratio, `胶囊上缘部分覆盖占比 ${top.partial}/${top.valid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
+      expect.soft(bottom.ratio, `胶囊下缘部分覆盖占比 ${bottom.partial}/${bottom.valid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
 
       // tick：首个（时刻最小的）是实心圆，其余是 V 形字形。底色是胶囊（取 tick 左侧 6 个像素处）、前景白。
       const ticks = [...(dr.ticks ?? [])].sort((a, b) => a.time - b.time)
@@ -105,13 +109,13 @@ for (const dpr of [1, 2] as const) {
       const dot = tickReading(ticks[0]!)
       note(page, 'tick-dot', dot)
       expect(dot.touched, '首 tick 圆画出来了').toBeGreaterThan(20)
-      expect(dot.ratio, `首 tick 圆的部分覆盖占比 ${dot.partial}/${dot.touched}`).toBeGreaterThanOrEqual(0.12)
+      expect.soft(dot.ratio, `首 tick 圆的部分覆盖占比 ${dot.partial}/${dot.touched}`).toBeGreaterThanOrEqual(0.12)
       const chevrons = ticks.slice(1).map(tickReading)
       note(page, 'tick-chevrons', chevrons)
       const cTouched = chevrons.reduce((s, r) => s + r.touched, 0)
       const cPartial = chevrons.reduce((s, r) => s + r.partial, 0)
       expect(cTouched, 'V 形 tick 画出来了').toBeGreaterThan(20)
-      expect(cPartial / cTouched, `V 形 tick 的部分覆盖占比 ${cPartial}/${cTouched}`).toBeGreaterThanOrEqual(0.15)
+      expect.soft(cPartial / cTouched, `V 形 tick 的部分覆盖占比 ${cPartial}/${cTouched}`).toBeGreaterThanOrEqual(0.15)
 
       // ---- 中缝（鼓面外圈段，Gray(38)；竖边外是外圈底色 Gray(51)，只量没被内盘段（Gray(48)）盖住的那一截）----
       const split = vis.drum.split
@@ -133,7 +137,7 @@ for (const dpr of [1, 2] as const) {
       const sValid = sides.reduce((s, r) => s + r.valid, 0)
       const sPartial = sides.reduce((s, r) => s + r.partial, 0)
       expect(sValid, '中缝竖边有足够的样点').toBeGreaterThan(10)
-      expect(sPartial / sValid, `中缝竖边部分覆盖占比 ${sPartial}/${sValid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
+      expect.soft(sPartial / sValid, `中缝竖边部分覆盖占比 ${sPartial}/${sValid}`).toBeGreaterThanOrEqual(LINE_MIN_RATIO)
 
       // ---- 摇铃星号 ----
       await seekPaused(page, SWELL_MS)
@@ -151,7 +155,7 @@ for (const dpr of [1, 2] as const) {
       const star = regionPartialRatio(swellImg, sx0, sy0, sx1, sy1, sbg, white)
       note(page, 'swell-star', star)
       expect(star.touched, '星号画出来了').toBeGreaterThan(40)
-      expect(star.ratio, `星号的部分覆盖占比 ${star.partial}/${star.touched}`).toBeGreaterThanOrEqual(0.15)
+      expect.soft(star.ratio, `星号的部分覆盖占比 ${star.partial}/${star.touched}`).toBeGreaterThanOrEqual(0.15)
 
       expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
     })
@@ -244,7 +248,7 @@ for (const dpr of [1, 2] as const) {
       const edge = circleEdgeCoverage(img, c.x * dpr, c.y * dpr, R * dpr, { minContrast: 14, inset: 3 })
       note(page, 'spinner-mask', { ...edge, radiusDevicePx: R * dpr })
       expect(edge.valid, '盘面圆边有足够的样点').toBeGreaterThan(40)
-      expect(edge.ratio, `盘面圆边部分覆盖占比 ${edge.partial}/${edge.valid}`).toBeGreaterThanOrEqual(0.7)
+      expect.soft(edge.ratio, `盘面圆边部分覆盖占比 ${edge.partial}/${edge.valid}`).toBeGreaterThanOrEqual(0.7)
       expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
     })
   })
@@ -328,7 +332,7 @@ for (const dpr of [1, 2] as const) {
       const pathReading = layerPartialRatio(pathOn, pathOff, pathBox.x0, pathBox.y0, pathBox.x1, pathBox.y1)
       note(page, 'replay-path', pathReading)
       expect(pathReading.touched, '折线画出来了').toBeGreaterThan(60)
-      expect(pathReading.ratio, `折线的部分覆盖占比 ${pathReading.partial}/${pathReading.touched}`).toBeGreaterThanOrEqual(0.2)
+      expect.soft(pathReading.ratio, `折线的部分覆盖占比 ${pathReading.partial}/${pathReading.touched}`).toBeGreaterThanOrEqual(0.2)
       await setToggle(page, 'watch-analysis-cursor-path', false)
 
       // ---- 逐帧标记（4000 ms 时 8 个空闲的粉色小圆）----
@@ -349,7 +353,7 @@ for (const dpr of [1, 2] as const) {
       }
       note(page, 'replay-frames', { touched: fTouched, partial: fPartial })
       expect(fTouched, '逐帧标记画出来了').toBeGreaterThan(20)
-      expect(fPartial / fTouched, `逐帧标记的部分覆盖占比 ${fPartial}/${fTouched}`).toBeGreaterThanOrEqual(0.2)
+      expect.soft(fPartial / fTouched, `逐帧标记的部分覆盖占比 ${fPartial}/${fTouched}`).toBeGreaterThanOrEqual(0.2)
       await setToggle(page, 'watch-analysis-frame-markers', false)
 
       // ---- 点击标记（2000 ms 左键）：外环外沿（右半没有黄色半环，只量右半）----
@@ -366,7 +370,7 @@ for (const dpr of [1, 2] as const) {
       })
       note(page, 'replay-click-ring', ring)
       expect(ring.valid, '点击标记外环有足够的样点').toBeGreaterThan(30)
-      expect(ring.ratio, `点击标记外环的部分覆盖占比 ${ring.partial}/${ring.valid}`).toBeGreaterThanOrEqual(0.5)
+      expect.soft(ring.ratio, `点击标记外环的部分覆盖占比 ${ring.partial}/${ring.valid}`).toBeGreaterThanOrEqual(0.5)
       expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
     })
   })
