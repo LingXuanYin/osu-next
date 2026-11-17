@@ -368,25 +368,25 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
   await dismissNotifications(page)
   await quiet(page)
-  // 每帧读：选歌页根节点的累乘不透明度、是否惰性（不接收输入）、它身上不透明度动画的时长与当前时刻（与计算样式同一时刻读，主线程卡顿时也成对）。
+  // 每帧读：选歌页根节点的累乘不透明度、是否不接收输入（指针与读屏）、它身上不透明度动画的时长与当前时刻（与计算样式同一时刻读，主线程卡顿时也成对）。
   // 129：淡出走完之后选歌页挂起、不画（`visibility: hidden`），与原先卸载一样记成 null。
   await startSampler(
     page,
-    `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); if (!m || getComputedStyle(m).visibility === 'hidden') return null; const a = m.getAnimations().find((x) => (x.effect?.getKeyframes() ?? []).some((k) => 'opacity' in k)); return { o: eff(m), inert: m.closest('[inert]') !== null, dur: a ? a.effect.getTiming().duration : null, at: a ? a.currentTime : null } }`,
+    `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); if (!m || getComputedStyle(m).visibility === 'hidden') return null; const a = m.getAnimations().find((x) => (x.effect?.getKeyframes() ?? []).some((k) => 'opacity' in k)); return { o: eff(m), blocked: getComputedStyle(m).pointerEvents === 'none' && m.getAttribute('aria-hidden') === 'true', dur: a ? a.effect.getTiming().duration : null, at: a ? a.currentTime : null } }`,
     'keydown',
   )
   await page.keyboard.press('Enter')
   // 采样窗口盖住过渡屏第一次整屏光栅（远端 GPU 主线程上一个 ~350 ms 的光栅任务）：改前它落在按键后 ~615 ms 起、跨过原先 900 ms 的窗口尾，
   // 帧统计只量到半截；改后选歌页还在淡出时它落在 ~170 ms 起，整段都在窗口里——两边要在同一个窗口里比（`c-ux-select-trace3-*` 的 GPUTASK）。
   await page.waitForTimeout(1500)
-  const s = await stopSampler<{ o: number; inert: boolean; dur: number | null; at: number | null } | null>(page)
+  const s = await stopSampler<{ o: number; blocked: boolean; dur: number | null; at: number | null } | null>(page)
   artifact('B04-start', { mark: s.mark, stats: frameStats(s.rec), rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   expect(s.mark).not.toBeNull()
   const mark = s.mark!
   const fading = s.rec.filter((r) => r.t > mark && r.v !== null && r.v.at !== null).map((r) => r.v!)
   expect(fading.length, '按下之后选歌页还在、带着淡出动画的帧数').toBeGreaterThan(0)
   expect(fading.every((f) => f.dur === 300), '淡出时长 300 ms').toBe(true)
-  expect(fading.every((f) => f.inert), '淡出期间不接收输入').toBe(true)
+  expect(fading.every((f) => f.blocked), '淡出期间不接收输入（177 起：pointer-events: none + aria-hidden，焦点移出并挡在外面，不再设 inert）').toBe(true)
   const err = Math.max(...fading.filter((f) => f.at! > 0 && f.at! < 300).map((f) => Math.abs(f.o - (1 - outQuint(f.at! / 300)))), 0)
   artifact('B04-fit', { err, n: fading.length })
   expect(err, '淡出曲线 vs OutQuint（按动画自己的时刻配对）').toBeLessThan(0.06)

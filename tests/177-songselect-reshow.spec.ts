@@ -176,8 +176,10 @@ async function readReveal(page: Page, events: Ev[]): Promise<{ revealElements: n
   const mark = events.find((e) => e.name === 'r177-reveal')
   expect(mark, 'trace 里有露面时刻').toBeTruthy()
   const ult = events.filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X' && e.pid === mark!.pid)
-  // 露面发生在一帧的 rAF 回调里：那一帧的样式重算在 mark 之后；取 mark 起 40 ms（约两帧）内最大的一次。
-  const after = ult.filter((e) => e.ts >= mark!.ts && e.ts <= mark!.ts + 40_000)
+  // 露面发生在一帧的 rAF 回调里，mark 打在回调之后的微任务里；回调里已经可能有被强制提前的样式重算（量几何），所以窗口从这一帧 rAF 回调的起点算起，到 mark 后 40 ms（约两帧）。
+  const fires = events.filter((e) => e.name === 'FireAnimationFrame' && e.pid === mark!.pid && e.ts <= mark!.ts)
+  const start = fires.length > 0 ? Math.max(...fires.map((e) => e.ts)) : mark!.ts - 16_000
+  const after = ult.filter((e) => e.ts >= start && e.ts <= mark!.ts + 40_000)
   const revealElements = Math.max(0, ...after.map((e) => Number((e.args as { elementCount?: number } | undefined)?.elementCount ?? 0)))
   const r = await page.evaluate(() => (window as unknown as { __r177: { reveal: number; raf: number[]; fadeStart: number } }).__r177)
   const from = r.raf.filter((t) => t >= r.reveal - 0.5)
