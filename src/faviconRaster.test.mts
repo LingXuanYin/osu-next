@@ -23,3 +23,16 @@ test('站点图标里没有滤镜、蒙版与模糊（主线程光栅化的代�
 test('站点图标是一个小文件（≤ 2 KB）：几条路径、至多一个渐变', () => {
   assert.ok(favicon.length <= 2048, `favicon.svg 有 ${favicon.length} 字节`)
 })
+
+// 162：站点图标换成本站自己的标志（主菜单 logo 的简化版：粉色渐变球 + 三角纹 + 白环），不再是 Vite 脚手架模板的闪电 logo。
+test('站点图标不再是 Vite 模板的 logo（模板的路径起点、紫蓝渐变色值都不在）', () => {
+  const viteTemplateTraits = ['M25.946 44.938', 'c-.664.845', '#8a2cff', '#a253ff', '#8f45ff', '#2d8dff', 'viewBox="0 0 48 46"']
+  assert.deepEqual(
+    viteTemplateTraits.filter((token) => favicon.includes(token)),
+    [],
+  )
+})
+
+test('站点图标用的是主菜单球的渐变色（官方 OsuLogo.cs:187-192 写在 C# 里的 #ff66ab → #cc5289）', () => {
+  assert.ok(favicon.includes('#ff66ab') && favicon.includes('#cc5289'))
+})
