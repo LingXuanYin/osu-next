@@ -1,6 +1,6 @@
 // 173：抗锯齿图元的 Pixi 网格（顶点数据与做法见 `smoothShapes.ts` 的文件头）。用法同 `Graphics`：每帧 `clear()` 再画；一次绘制调用画完这一批。
 //
-// 只在浏览器里构造（`GlProgram.from` 要探测上下文；node 单测里用 taiko 测试工具的 document 桩）。
+// 着色器程序在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文），所以 node 单测里可以随便构造、画、读。
 
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader } from 'pixi.js'
 import { SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch, type SmoothFill } from './smoothShapes.ts'
@@ -75,7 +75,6 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
   private dirty = false
 
   constructor() {
-    program ??= GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' })
     const vertexBuffer = new Buffer({ data: new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: 'smooth-shapes-vertices' })
     const indexBuffer = new Buffer({ data: new Uint32Array(6), usage: BufferUsage.INDEX | BufferUsage.COPY_DST, label: 'smooth-shapes-indices' })
     const attr = (format: 'float32' | 'float32x2' | 'float32x4', offset: number) => ({ buffer: vertexBuffer, format, stride: STRIDE_BYTES, offset })
@@ -90,12 +89,19 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
       indexBuffer,
       topology: 'triangle-list',
     })
-    super({ geometry, shader: new Shader({ glProgram: program, resources: {} }) })
+    // 着色器在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文；不渲染的 node 单测里不碰它）。
+    super({ geometry })
     this.vertexBuffer = vertexBuffer
     this.indexBuffer = indexBuffer
     this.renderable = false
     // 画完一帧的所有图元之后、渲染之前才上传一次（同一帧里多次 clear / 画不重复上传）。
-    this.onRender = () => this.flush()
+    this.onRender = () => {
+      if (!this.shader) {
+        program ??= GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' })
+        this.shader = new Shader({ glProgram: program, resources: {} })
+      }
+      this.flush()
+    }
   }
 
   /** 已画的图元数（测试与读数用）。 */
