@@ -12,7 +12,8 @@
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import type { LegacySkinLayer } from '../../skin/import/LegacySkinLayer.ts'
-import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import type { OwnedTextureScope } from '../shared/textureSetRetirement.ts'
+import { skinTexturesFor } from './skinTextureBridge.ts'
 import type { RgbColour } from '../../skin/types.ts'
 import type { LegacyFrame } from './osuLegacySkin.ts'
 import { STAR_BREAK_ADDITIVE_DEFAULT } from './osuCursorParticles.ts'
@@ -59,21 +60,26 @@ export interface LegacyCursorParticleSkin {
 /** 空的皮肤：没有任何旧版光标部件（节点单测、未导入皮肤时的形状）。 */
 export const NO_LEGACY_CURSOR_SKIN: LegacyCursorSkins = { expand: true, cursor: null, trail: null, ripple: null, particles: null }
 
-async function loadFrameOf(layer: LegacySkinLayer, name: string): Promise<LegacyFrame | null> {
+async function loadFrameOf(scope: OwnedTextureScope, layer: LegacySkinLayer, name: string): Promise<LegacyFrame | null> {
   const url = layer.getTextureUrl(name)
   if (url === null) return null
-  return { texture: await loadImageTexture(url), scale: layer.getTextureScale(name) ?? 1 }
+  return { texture: await scope.loadImage(url), scale: layer.getTextureScale(name) ?? 1 }
+}
+
+/** 179：归这一套纹理（`skinTexturesFor(skin)`），同一套里只解一次，解出的纹理随这一套退役。 */
+export function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Promise<LegacyCursorSkins> {
+  return skinTexturesFor(skin).lazy('legacyCursor', (scope) => decodeLegacyCursorSkin(scope, skin))
 }
 
 /** 按皮肤链（谱面层、玩家层）把光标与拖尾的旧版部件与行为开关解出来。渲染器构造时按 `currentSkin` `await` 一次；48u：游玩中换层时按目标开关下的快照再解一份。 */
-export async function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Promise<LegacyCursorSkins> {
+async function decodeLegacyCursorSkin(scope: OwnedTextureScope, skin: ComposedSkin): Promise<LegacyCursorSkins> {
   const expand = skin.getConfig<boolean>('CursorExpand') ?? true
   const layers = skin.legacyLayers()
   const cursorLayer = layers.find((l) => l.getTextureUrl('cursor') !== null)
   const trailLayer = layers.find((l) => l.getTextureUrl('cursortrail') !== null)
   let cursor: LegacyCursorSkin | null = null
   if (cursorLayer !== undefined) {
-    const [image, middle] = await Promise.all([loadFrameOf(cursorLayer, 'cursor'), loadFrameOf(cursorLayer, 'cursormiddle')])
+    const [image, middle] = await Promise.all([loadFrameOf(scope, cursorLayer, 'cursor'), loadFrameOf(scope, cursorLayer, 'cursormiddle')])
     cursor = {
       cursor: image!,
       middle,
@@ -84,7 +90,7 @@ export async function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Pr
   let trail: LegacyCursorTrailSkin | null = null
   if (trailLayer !== undefined) {
     trail = {
-      texture: (await loadFrameOf(trailLayer, 'cursortrail'))!,
+      texture: (await loadFrameOf(scope, trailLayer, 'cursortrail'))!,
       rotate: trailLayer.getConfig<boolean>('CursorTrailRotate') ?? true,
       disjoint: cursor === null || cursor.middle === null,
       centre: trailLayer.getConfig<boolean>('CursorCentre') ?? true,
@@ -92,14 +98,14 @@ export async function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Pr
   }
   // 48r：涟漪同样各问各的，取第一个有 `cursor-ripple` 的层（`OsuLegacySkinTransformer.cs:222`），图取那一层自己的。
   const rippleLayer = layers.find((l) => l.getTextureUrl('cursor-ripple') !== null)
-  const ripple = rippleLayer === undefined ? null : await loadFrameOf(rippleLayer, 'cursor-ripple')
+  const ripple = rippleLayer === undefined ? null : await loadFrameOf(scope, rippleLayer, 'cursor-ripple')
   // 48r：粒子的门是 `star2`（`OsuLegacySkinTransformer.cs:244`，逐层问）；部件里 `skin.GetTexture("star2")` 与 `GetConfig(StarBreakAdditive)` 读的是整条皮肤链（`ISkinSource`），
   // 图取链上第一个有它的层，颜色取链上第一个答的（没声明为 (255, 182, 193)）。
   const particleLayer = layers.find((l) => l.getTextureUrl('star2') !== null)
   let particles: LegacyCursorParticleSkin | null = null
   if (particleLayer !== undefined) {
     particles = {
-      texture: (await loadFrameOf(particleLayer, 'star2'))!,
+      texture: (await loadFrameOf(scope, particleLayer, 'star2'))!,
       colour: skin.getConfig<RgbColour>('StarBreakAdditive') ?? STAR_BREAK_ADDITIVE_DEFAULT,
     }
   }

@@ -17,7 +17,7 @@ import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
-import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet, type LazyTextureSet, type OwnedTextureScope } from '../shared/textureSetRetirement.ts'
 
 /** 官方 `WithMaximumSize`/`GetAnimation(maxSize:...)` 的上限，逐元素对齐——**不是一律 256**（39d
  *  修复轮 3 修正的回归：之前误把跟随圈裁到 256、把从不裁切的转盘贴图也裁到 256，外圈裁掉后中心
@@ -54,7 +54,7 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
  * 48u：一套按某一份合成皮肤（`currentSkin`，或游玩中换层时目标开关下的快照 `ComposedSkin.snapshot`）解出来的纹理。
  * 按逻辑名缓存 Promise 与已解完的纹理；模块里同一时刻只有一套「在用」（`live`），换层预载时另起一套，提交时整套换上。
  */
-export class OsuSkinTextures implements DisposableTextureSet {
+export class OsuSkinTextures implements DisposableTextureSet, LazyTextureSet {
   readonly skin: ComposedSkin
   /** 175：这一套创建的全部纹理，换掉之后由 `dispose` 销毁。 */
   readonly #owner = new TextureOwner()
@@ -112,6 +112,11 @@ export class OsuSkinTextures implements DisposableTextureSet {
   /** 见模块函数 `getSkinTextureScale`（问的是这一套自己的皮肤）。 */
   scale(elementName: string): number | undefined {
     return this.skin.getTextureScale(elementName)
+  }
+
+  /** 179：属于这一套、但不是按逻辑名单张取的部件（命中圈数字字体、旧版转盘、光标、旧版反馈部件）的懒取：同一个 `key` 在这一套里只加载一次，解出的纹理登记在这一套名下，随它退役。 */
+  lazy<T>(key: string, load: (scope: OwnedTextureScope) => Promise<T>): Promise<T> {
+    return this.#owner.once(key, () => load(this.#owner))
   }
 
   /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
