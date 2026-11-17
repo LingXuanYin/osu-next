@@ -137,6 +137,23 @@ export interface RampAnalysis {
    * 直到扫频的夹值（63 号票：0.45 × sampleRate，不低于 `SWEEP_CAP_MIN_HZ`）。m 不超过 `SWEEP_CAP_MIN_HZ` 时区间退化成 m 一个点。
    */
   cutoffRelationWorstHz: number
+  /**
+   * 165：同一次钩子调用里三个属性读（`gain.value`、`frequency.value`、`currentTime`）各自取音频线程「最近一块」渲染的值，两块之间差几个渲染量子（`RENDER_QUANTUM_SEC`，约 2.9 ms），
+   * 所以读数内部的时间错位是量子级的，与读数之间的间隔无关（远端 300 次渐回：钩子一次调用 ≤ 0.8 ms，`cutoff` 偏离恰是「最陡处斜率 × 一个量子」，起点估计的散开 ≤ 3 个量子）。
+   * 错位的容许取「两个量子」与本窗口里实测的最小读数间隔（`ctxSec` 相邻读数的最小正差，健康时是 8.7 ms，读数被负载拉稀时随之变大）中较大的一个。
+   */
+  skewSec: number
+  /**
+   * `cutoffRelationWorstHz` 扣掉时间错位带来的那一份之后的最大值：每条读数的偏离减去 `该点斜率 × skewSec`，`该点斜率 = 21749 × (5 / 0.8) × (1 − 音量)^0.8` Hz/s（OutQuint 的导数换到截止轴上）。
+   * 低通真的没跟上音量曲线（截止曲线被推迟、时长不同、缓动不同）时偏离是十到百倍的量级，扣掉错位也还在；只是读数时隔了一个量子时，这一项是 0。
+   */
+  cutoffExcessHz: number
+  /** 起点估计里偏离中位数超过 `startBandSec` 的条数。 */
+  startOutliers: number
+  /** 起点估计与中位数的容许差（秒）：`ARRIVAL_START_BAND_BASE_SEC + skewSec`。 */
+  startBandSec: number
+  /** 窗口最后两条读数的 `ctxSec` 之差（秒）：第一条「已恢复」的读数最多比真正恢复的那一刻晚这么久。 */
+  lastGapSec: number
   /** 窗口首尾的 `ctxSec` 之差（秒）。 */
   spanCtxSec: number
   /**
@@ -177,6 +194,27 @@ export function arrivalStartBounds(ramp: Pick<RampAnalysis, 'flatGapSec' | 'star
   return { minLeadSec: -(ARRIVAL_ANCHOR_LATE_BASE_SEC + ARRIVAL_ANCHOR_LATE_PER_GAP * ramp.flatGapSec), maxLeadSec: ramp.startWindowSec + ARRIVAL_ANCHOR_SLACK_SEC }
 }
 
+/** Web Audio 的渲染量子：128 帧；测试上下文的采样率不低于 44.1 kHz（见 `SWEEP_CAP_MIN_HZ`），量子 ≤ 这个数。 */
+export const RENDER_QUANTUM_SEC = 128 / 44_100
+/** 起点估计与中位数的基础容许（秒），再加 `skewSec`：健康时各估计互相一致到 ≤ 3 个量子（9 ms），这里取 20 ms 再加错位。 */
+export const ARRIVAL_START_BAND_BASE_SEC = 0.02
+/** `cutoffExcessHz` 的界（Hz）：0.5% 的截止量程；扣掉错位之后健康读数 ≤ 5 Hz（插值与浮点），低通偏离曲线 10 ms 以上时最陡处就是 1000 Hz 以上。 */
+export const CUTOFF_EXCESS_LIMIT_HZ = 0.005 * (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ)
+/** 音量到 0.999（`isSettled`）的时刻：OutQuint 800 ms，`(1 - x)^5 = 0.001` → x = 0.749 → 0.599 s。 */
+export const ARRIVAL_SETTLE_SEC = (ARRIVAL_RESTORE_MS / 1000) * (1 - Math.pow(0.001, 1 / 5))
+/** 窗口时长上界里除了「恢复时刻」「最后一个读数间隔」「起点晚于第一条读数的量」之外的余量（秒）。 */
+export const ARRIVAL_SPAN_SLACK_SEC = 0.08
+
+/** 起点估计的离群条数上限：偶发一条读数的 ctxSec 与音量对不上（负载下的偶发）不算曲线形状错；形状错（时长、缓动、整体平移）时偏离中位数的是一大片。 */
+export function allowedStartOutliers(estimateCount: number): number {
+  return Math.max(1, Math.floor(0.1 * estimateCount))
+}
+
+/** 窗口时长（首尾读数的 ctxSec 之差）的上界：真正恢复在起点之后 0.6 s；末条读数最多晚 `lastGapSec`；首条读数若早于起点（`startLeadSec < 0`，压低是瞬时的、渐回晚于它才开始）再加上早的那一份。 */
+export function arrivalSpanMaxSec(ramp: Pick<RampAnalysis, 'lastGapSec' | 'startLeadSec'>): number {
+  return ARRIVAL_SETTLE_SEC + ARRIVAL_SPAN_SLACK_SEC + ramp.lastGapSec + Math.max(0, -ramp.startLeadSec)
+}
+
 /** OutQuint 渐回里音量在 (0.02, 0.98)（`midRampCount` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.98) − invOutQuint(0.02)) ≈ 0.44 s。 */
 export const ARRIVAL_MID_SPAN_SEC = (ARRIVAL_RESTORE_MS / 1000) * (invOutQuint(0.98) - invOutQuint(0.02))
 /** 音量在 [0.05, 0.9]（`startEstimates` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.9) − invOutQuint(0.05)) ≈ 0.29 s。 */
@@ -191,7 +229,26 @@ export function expectedReadings(spanSec: number, maxGapSec: number, floor: numb
 /** 分析一段采样里「进选歌页的渐回」。采样要从渐回开始之前清起（`resetDuckSamples`）。 */
 export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis {
   const first = samples.findIndex((s) => !isSettled(s))
-  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0, startLeadSec: Number.NaN, startWindowSec: Number.NaN, flatGapSec: Number.NaN }
+  if (first < 0) {
+    return {
+      window: [],
+      midRampCount: 0,
+      firstVolume: Number.NaN,
+      startEstimates: [],
+      startSpreadSec: Number.NaN,
+      cutoffRelationWorstHz: Number.NaN,
+      skewSec: Number.NaN,
+      cutoffExcessHz: Number.NaN,
+      startOutliers: 0,
+      startBandSec: Number.NaN,
+      lastGapSec: Number.NaN,
+      spanCtxSec: 0,
+      maxGapSec: 0,
+      startLeadSec: Number.NaN,
+      startWindowSec: Number.NaN,
+      flatGapSec: Number.NaN,
+    }
+  }
   let end = samples.length - 1
   for (let i = first + 1; i < samples.length; i++) {
     if (isSettled(samples[i]!)) {
@@ -203,11 +260,21 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
   const startEstimates = window
     .filter((s) => s.volume >= 0.05 && s.volume <= 0.9)
     .map((s) => s.ctxSec - (ARRIVAL_RESTORE_MS / 1000) * invOutQuint(s.volume))
+  let minStep = Number.POSITIVE_INFINITY
+  for (let i = 1; i < window.length; i++) {
+    const step = window[i]!.ctxSec - window[i - 1]!.ctxSec
+    if (step > 1e-6) minStep = Math.min(minStep, step)
+  }
+  const skewSec = Math.max(2 * RENDER_QUANTUM_SEC, minStep)
   let worst = 0
+  let excess = 0
   for (const s of window) {
     const model = DUCK_CUTOFF_HZ + (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ) * s.volume
     const low = Math.min(model, SWEEP_CAP_MIN_HZ)
-    worst = Math.max(worst, s.cutoffHz < low ? low - s.cutoffHz : Math.max(0, s.cutoffHz - model))
+    const off = s.cutoffHz < low ? low - s.cutoffHz : Math.max(0, s.cutoffHz - model)
+    worst = Math.max(worst, off)
+    const slope = (PASS_THROUGH_HZ - DUCK_CUTOFF_HZ) * (5 / (ARRIVAL_RESTORE_MS / 1000)) * Math.pow(Math.max(0, 1 - Math.min(s.volume, 1)), 0.8)
+    excess = Math.max(excess, off - slope * skewSec)
   }
   const maxGapSec = window.slice(1).reduce((m, s, i) => Math.max(m, s.ctxSec - window[i]!.ctxSec), 0)
   let flatEnd = window.findIndex((s) => s.volume >= 0.02)
@@ -215,8 +282,15 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
   let flatGapSec = 0
   for (let i = 1; i <= flatEnd; i++) flatGapSec = Math.max(flatGapSec, window[i]!.ctxSec - window[i - 1]!.ctxSec)
   const sortedStarts = [...startEstimates].sort((a, b) => a - b)
+  const startMedian = sortedStarts.length > 0 ? sortedStarts[Math.floor(sortedStarts.length / 2)]! : Number.NaN
+  const startBandSec = ARRIVAL_START_BAND_BASE_SEC + skewSec
   return {
     window,
+    skewSec,
+    cutoffExcessHz: excess,
+    startBandSec,
+    startOutliers: startEstimates.filter((e) => Math.abs(e - startMedian) > startBandSec).length,
+    lastGapSec: window.length >= 2 ? window[window.length - 1]!.ctxSec - window[window.length - 2]!.ctxSec : 0,
     startLeadSec: sortedStarts.length >= 2 ? window[0]!.ctxSec - sortedStarts[Math.floor(sortedStarts.length / 2)]! : Number.NaN,
     flatGapSec,
     startWindowSec: first > 0 ? window[0]!.ctxSec - samples[first - 1]!.ctxSec : maxGapSec,

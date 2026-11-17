@@ -16,6 +16,10 @@
 
 export interface AdvanceableRuleset {
   advance(trackTimeMs: number): void
+  /** 172：告诉 ruleset 下一个还没施加的帧是 `frames[nextIndex]`（`nextIndex === frames.length` 表示没有了），每次 `advance` 之前调用。
+   *  osu! 用它在两帧之间插值光标（官方 `FramedReplayInputHandler` 的 `StartFrame` / `EndFrame`，
+   *  pinned-b11b274d `osu.Game/Rulesets/Replays/FramedReplayInputHandler.cs:49-74`）；不需要的模式不实现。 */
+  setReplayLookahead?(frames: readonly ReplayFrameLike[], nextIndex: number): void
 }
 
 export interface ReplayFrameLike {
@@ -70,10 +74,12 @@ export class ReplayPlayer {
   advanceTo(ruleset: AdvanceableRuleset, trackTimeMs: number): void {
     while (this.cursor < this.frames.length && this.frames[this.cursor]!.timeMs <= trackTimeMs) {
       const frame = this.frames[this.cursor]!
+      ruleset.setReplayLookahead?.(this.frames, this.cursor)
       ruleset.advance(frame.timeMs)
       this.applyInput(frame.action)
       this.cursor++
     }
+    ruleset.setReplayLookahead?.(this.frames, this.cursor)
     ruleset.advance(trackTimeMs)
   }
 }

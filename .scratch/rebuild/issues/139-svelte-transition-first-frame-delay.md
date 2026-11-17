@@ -40,3 +40,7 @@ Acceptance criteria（先红）：
 1. tests/139-transition-first-frame.spec.ts（浏览器，本机 --gpu，读 tools/local/README.md）：对 resultsExit、gateIn（click 型）、一个 panelIn 各做：在状态切换那一刻记 performance.now()，下一次 rAF 里读 el.getAnimations() 里该动画的 currentTime；断言动画在切换后的第一个 rAF 回调里已存在且 currentTime ≥ 0（改前：第一个 rAF 里只有 Svelte 占位动画，没有真动画，红）。
 2. 存量动效 spec（121 的 F-08/C-03/C-07 读 Web Animation 时长与 currentTime、120 的 B-02/B-05/B-09）仍绿；这些 spec 读时长的位置若假设 Svelte 的两段式动画（占位 + 真动画），按新结构改。
 3. 先量一遍的结果（上面 still_present 的清单）写进报告，列出哪些没迁及理由。UI 改动走视觉三轮 + impeccable。
+
+### 追加（2026-11-17，leader，129 交付后）
+
+129（c-stack）让选歌页留在屏幕栈里之后，121 F-08（结算页退场起步 ≤ 2 帧）在远端仍未达标（58–166 ms，改前改后无差别），剩下的开销在结算页自己的退场：`Results.svelte` 的 `out:` 过渡先建空动画、下一帧才起真动画，另有 `inert` 与固定定位引起约 25 ms 样式重算（`close-2026-11-14/c-stack.md`「范围外发现」1；官方 `ResultsScreen.cs:420-421` `FadeOut(100)` 当帧起步）。129 只记读数没加阈值。**本票验收追加：** 121 F-08 加上「起步 ≤ 2 帧」的阈值断言，远端 ×10 绿；`inert` / 定位引起的样式重算若仍让起步超 2 帧，一并在本票处理。另：129 让选歌页淡入等结算页退场走完才开始（比官方晚 100 ms 加一帧，偏差已登记），结算页退场当帧起步后，复核这段延后能否去掉（重新露面的光栅成本见 177）。

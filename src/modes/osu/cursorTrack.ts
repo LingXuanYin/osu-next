@@ -47,6 +47,12 @@ export class CursorTrack {
    *  （`OsuRuleset.isValidTrackingKeyAt`）读它们。 */
   private actionIntervals: Record<OsuTrackedAction, DownInterval[]> = { primary: [], secondary: [] }
   private nextSeq = 0
+  /** 172：回放 / autoplay 的「下一帧」——官方 `FramedReplayInputHandler.EndFrame`（pinned-b11b274d
+   *  `osu.Game/Rulesets/Replays/FramedReplayInputHandler.cs:63-74`）。只由 `setLookahead` 设置（`OsuRuleset.setReplayLookahead`
+   *  ← `ReplayPlayer.advanceTo`），现场输入从不设置（官方现场读的就是最新的鼠标位置，没有「下一帧」）。
+   *  不是采样：不进 `samples`、不占序号、不参与转盘积分（`samplesAfterSeq`），只让 `positionAt` 在最后一个已施加的采样
+   *  与它之间插值。时刻不晚于最后一个采样时（它已经被施加、或被同刻的采样取代）不起作用。 */
+  private lookahead: { x: number; y: number; timeMs: number } | null = null
 
   private static openInterval(list: DownInterval[], timeMs: number, deliveredAtMs: number): void {
     const open = list[list.length - 1]
@@ -128,8 +134,18 @@ export class CursorTrack {
     this.recordActionUp('secondary', timeMs, deliveredAtMs)
   }
 
+  /** 172：设置 / 清除回放的「下一帧」，见 `lookahead` 字段注释。 */
+  setLookahead(next: { x: number; y: number; timeMs: number } | null): void {
+    this.lookahead = next
+  }
+
   /** 任意历史时刻的光标位置——已知采样点之间线性插值，超出范围夹到最近端点。没有任何采样时
-   *  返回 null（尚未收到过任何指针事件，调用方应把它当"不在跟踪范围"处理）。 */
+   *  返回 null（尚未收到过任何指针事件，调用方应把它当"不在跟踪范围"处理）。
+   *  172：设了回放的「下一帧」（`setLookahead`）时，最后一个采样之后的时刻在它与下一帧之间插值（夹到下一帧），照官方
+   *  `OsuFramedReplayInputHandler.CollectReplayInputs` 的 `Interpolation.ValueAt(CurrentTime, StartFrame.Position, EndFrame.Position,
+   *  StartFrame.Time, EndFrame.Time)`（pinned-b11b274d `osu.Game.Rulesets.Osu/Replays/OsuFramedReplayInputHandler.cs:24`）；
+   *  一个采样都还没有时取下一帧的位置（官方 `currentFrameIndex == -1` 时 `StartFrame` 与 `EndFrame` 都是第一帧，
+   *  `FramedReplayInputHandler.cs:49-74`）。 */
   positionAt(timeMs: number): { x: number; y: number } | null {
     const out = { x: 0, y: 0 }
     return this.positionAtInto(timeMs, out) ? out : null
@@ -138,7 +154,13 @@ export class CursorTrack {
   /** 17c：`positionAt` 的不分配版本——把结果写进调用方给的 `out`，返回有没有样本（没有时 `out` 不动）。光标层每帧读位置，用它避免每帧新建对象。 */
   positionAtInto(timeMs: number, out: { x: number; y: number }): boolean {
     const n = this.samples.length
-    if (n === 0) return false
+    const ahead = this.lookahead
+    if (n === 0) {
+      if (!ahead) return false
+      out.x = ahead.x
+      out.y = ahead.y
+      return true
+    }
     const first = this.samples[0]!
     if (timeMs <= first.timeMs) {
       out.x = first.x
@@ -147,6 +169,15 @@ export class CursorTrack {
     }
     const last = this.samples[n - 1]!
     if (timeMs >= last.timeMs) {
+      if (ahead && ahead.timeMs > last.timeMs && timeMs > last.timeMs) {
+        // 官方 `Interpolation.ValueAt(Vector2)`（pinned-framework-2026.629.0 `osu.Framework/Utils/Interpolation.cs:351-361`）：
+        // `val1 + t * (val2 - val1)`；时刻夹到下一帧，同官方 `SetFrameFromTime` 把 `CurrentTime` 夹在 [frameStart, frameEnd]
+        // （`FramedReplayInputHandler.cs:166`）。官方是单精度运算，这里与本文件其余插值一样用双精度（判定链上的球位置也是双精度）。
+        const w = Math.min(1, (timeMs - last.timeMs) / (ahead.timeMs - last.timeMs))
+        out.x = last.x + (ahead.x - last.x) * w
+        out.y = last.y + (ahead.y - last.y) * w
+        return true
+      }
       out.x = last.x
       out.y = last.y
       return true
@@ -269,6 +300,8 @@ export class CursorTrack {
    */
   truncateAfter(targetMs: number): void {
     this.samples = this.samples.filter((s) => s.deliveredAtMs <= targetMs)
+    // 172：seek 之后的「下一帧」由下一次 `ReplayPlayer.advanceTo` 重新设置；旧的那一帧属于 seek 之前的回放游标。
+    this.lookahead = null
     // 起点在 targetMs 之后的区间整段属于被丢弃的未来，直接扔掉。起点不晚于 targetMs、但
     // 已知的闭合时刻晚于 targetMs（或尚未闭合）的区间——"到 targetMs 为止是否已经松开"这个信息
     // 本身就落在被丢弃的未来里，不能捏造成"已经在 targetMs 松开"（那会在 re-feed 补上真实
