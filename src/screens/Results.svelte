@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
   import { writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
@@ -180,15 +180,45 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   function backgroundExit(_node: HTMLElement): TransitionConfig {
     return { duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS, css: (t) => `opacity: ${t};` }
   }
-  function resultsExit(node: HTMLElement): TransitionConfig {
-    // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页；交互已由 Svelte 的 outro 设为 inert。
-    node.dataset.testid = 'results-leaving'
+  // 139：结算页根节点（约 440 个元素）自己不挂 Svelte 的 `out:`，退场挂在旁边一个空的标记元素上。原因：Svelte 的 outro 一开始就给挂了 `out:` 的元素设 `inert`
+  // （`transitions.js` 的 `out()`），`inert` 变化让整棵子树重算样式，本机实测 9–17 ms（`pointer-events: none` 也要 3–4 ms，一个新增的全屏透明挡板 0.4 ms），
+  // 全部落在按键后第一帧的主线程里，把淡出起步往后推了一帧以上。标记元素没有子孙，设 `inert` 几乎不花时间；淡出由这里直接起的 Web Animation 承担，
+  // 起点与状态切换在同一次刷新里。Svelte 只管计时（`duration` 之后摘掉整块、触发 `onoutroend`）。
+  // 淡出期间的「不可交互」：全屏透明挡板接走指针（原来的 `inert` 让点击穿到下面的选歌页，而选歌页此时也还是 inert 的，所以没有差别），焦点从按钮上移走，读屏跳过（`aria-hidden`）。
+  let exitBlocker: HTMLElement | null = null
+  function removeExitBlocker(): void {
+    exitBlocker?.remove()
+    exitBlocker = null
+  }
+  onDestroy(removeExitBlocker)
+  function resultsExit(_marker: HTMLElement): TransitionConfig {
+    const duration = skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS
+    const root = rootEl
+    if (root) {
+      // 淡出中的结算页已经不是当前屏幕（官方 `IsCurrentScreen()` 为假）：换掉 testid，等「结算页出现」的调用方不会认到正在离开的这一页。
+      root.dataset.testid = 'results-leaving'
+      if (duration > 0) {
+        root.setAttribute('aria-hidden', 'true')
+        const active = document.activeElement
+        if (active instanceof HTMLElement && root.contains(active)) active.blur()
+        exitBlocker = document.createElement('div')
+        exitBlocker.setAttribute('data-testid', 'results-exit-blocker')
+        exitBlocker.style.cssText = 'position: fixed; inset: 0; z-index: 26;'
+        document.body.appendChild(exitBlocker)
+        const fixed = { position: 'fixed', inset: '0', zIndex: '25' }
+        const fade = root.animate([{ ...fixed, opacity: 1 }, { ...fixed, opacity: 0 }], { duration, fill: 'forwards' })
+        // 起点定在时间线此刻的读数（= 最近一帧的时刻），不等合成器给 pending 动画分配起点（那要再晚一帧）。官方同理：`FadeOut(100)` 的起点是调用时的帧时钟（上一帧的时刻），
+        // 下一次 `Update` 就已经走了一帧的量（`ResultsScreen.cs:420-421`；framework `Transformable.cs:35` `TransformStartTime = Clock.CurrentTime + TransformDelay`）。
+        const now = document.timeline.currentTime
+        if (now !== null) fade.startTime = now
+      }
+    }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
     accuracyCircle?.exitScreen()
-    return {
-      duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS,
-      css: (t) => `position: fixed; inset: 0; z-index: 25; opacity: ${t};`,
-    }
+    // 节拍同步也停：回到选歌页那一刻点唱机的节拍源换了，`--beat-length` 与 `beat-live` / `idle` 类名的改写落在整棵结算页子树上（约 450 个元素，一次样式重算 18–20 ms，
+    // 追踪里是按键后第一帧里最大的一块，`StyleRecalcInvalidationTracking` 指到 `<main>` 的行内样式被改写）；淡出的 100 ms 里没人看得出光晕停在原处。
+    beatHandle?.detach()
+    return { duration }
   }
 
   const rankDisplay = $derived(computeRankDisplay(state.rank, state.hasFailed, hasHiddenOrFlashlight))
@@ -432,7 +462,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     testid="results-background"
   />
 </div>
-<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl} out:resultsExit onoutroend={() => onExited?.()}>
+<div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
+<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -685,6 +716,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    * 与官方元素同比。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
   /* 99：谱面背景。绝对定位铺满、不占网格格子、不接收指针；`z-index: -1` 落在结算内容之下（`<main>` 不建层叠上下文，见 `SongSelect.svelte` 的 `.ss-background`）。 */
+  /* 139：只给 Svelte 的退场计时用，不占格子、没有内容（见脚本里 `resultsExit` 的注释）。 */
+  .rs-exit-marker {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
   .rs-background {
     position: absolute;
     inset: 0;
