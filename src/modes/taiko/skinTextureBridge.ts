@@ -7,6 +7,7 @@ import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
 import { greyscaleTextureFromImage } from '../../skin/legacyGreyscaleTexture.ts'
 import { legacyFontMaxDisplaySize, legacyFontOverlap, legacyFontPrefix, legacyGlyphTextureNames } from '../../skin/legacyFont.ts'
 import { loadLegacyGlyphTable, type LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
@@ -62,8 +63,10 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
 }
 
 /** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）。 */
-export class TaikoSkinTextures {
+export class TaikoSkinTextures implements DisposableTextureSet {
   readonly skin: ComposedSkin
+  /** 175：这一套创建的全部纹理（含裁切、灰阶转换出来的），换掉之后由 `dispose` 销毁。 */
+  readonly #owner = new TextureOwner()
   readonly #cache = new Map<string, Promise<Texture>>()
   readonly #resolved = new Map<string, Texture>()
 
@@ -84,7 +87,7 @@ export class TaikoSkinTextures {
 
     const promise = decodeImage(url).then((img) => {
       // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
-      const rawTexture = this.skin.getTextureGreyscale(elementName) ? greyscaleTextureFromImage(img) : Texture.from(img)
+      const rawTexture = this.#owner.track(this.skin.getTextureGreyscale(elementName) ? greyscaleTextureFromImage(img) : Texture.from(img))
       // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
       // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
       // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
@@ -92,7 +95,9 @@ export class TaikoSkinTextures {
       // `.tmp/39d-fix-r2.md`。
       const scale = this.scale(elementName)
       const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
-      this.#resolved.set(elementName, texture)
+      if (texture !== rawTexture) this.#owner.track(texture, false)
+      // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
+      if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
     })
     this.#cache.set(elementName, promise)
@@ -112,6 +117,12 @@ export class TaikoSkinTextures {
     return this.skin.getTextureScale(elementName)
   }
 
+  /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
+  dispose(): void {
+    this.#owner.destroyAll()
+    this.#resolved.clear()
+  }
+
   names(): string[] {
     return [...this.#cache.keys()]
   }
@@ -121,8 +132,15 @@ export class TaikoSkinTextures {
 let live = new TaikoSkinTextures(currentSkin)
 const stagedSets = new Map<ComposedSkin, TaikoSkinTextures>()
 
+/** 175：换上新的一套，被换下的旧套在渲染过帧之后销毁（见 osu 那份 `replaceLive`）。 */
+function replaceLive(next: TaikoSkinTextures): void {
+  const previous = live
+  live = next
+  if (previous !== next) retireTextureSet(previous)
+}
+
 onSkinChanged(() => {
-  live = new TaikoSkinTextures(currentSkin)
+  replaceLive(new TaikoSkinTextures(currentSkin))
 })
 
 /** 48u：按某一份合成皮肤取纹理的那一套（同 osu 那份 `skinTexturesFor`）。 */
@@ -136,6 +154,13 @@ export function skinTexturesFor(skin: ComposedSkin): TaikoSkinTextures {
   return set
 }
 
+/** 175：作废的预载（没有上屏）：渲染器的预载也可能拿着它的纹理，所以同样过帧再销毁。 */
+function discardStaged(skin: ComposedSkin): void {
+  const set = stagedSets.get(skin)
+  stagedSets.delete(skin)
+  if (set && set !== live) retireTextureSet(set)
+}
+
 // 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份。
 registerSkinSwapParticipant(
   {
@@ -144,11 +169,12 @@ registerSkinSwapParticipant(
       await Promise.all(live.names().map((name) => set.get(name).then(noop, noop)))
     },
     commit(skin) {
-      live = skinTexturesFor(skin)
+      const set = skinTexturesFor(skin)
       stagedSets.delete(skin)
+      replaceLive(set)
     },
     abort(skin) {
-      stagedSets.delete(skin)
+      discardStaged(skin)
     },
   },
   0,

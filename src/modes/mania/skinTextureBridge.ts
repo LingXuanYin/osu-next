@@ -9,10 +9,13 @@
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
 
 /** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）：单张图与判定贴图的帧组各自按逻辑名缓存。 */
-export class ManiaSkinTextures {
+export class ManiaSkinTextures implements DisposableTextureSet {
   readonly skin: ComposedSkin
+  /** 175：这一套创建的全部纹理（含判定贴图的帧组），换掉之后由 `dispose` 销毁。 */
+  readonly #owner = new TextureOwner()
   readonly #cache = new Map<string, Promise<Texture>>()
   readonly #resolved = new Map<string, Texture>()
   /** 20h 段 3：判定贴图的帧组（见 `ensureSkinFrameVisual`）。`null` = 皮肤里没有这一档的图。 */
@@ -35,8 +38,9 @@ export class ManiaSkinTextures {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const texture = Texture.from(img)
-      this.#resolved.set(elementName, texture)
+      const texture = this.#owner.track(Texture.from(img))
+      // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
+      if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
     })
     this.#cache.set(elementName, promise)
@@ -60,9 +64,9 @@ export class ManiaSkinTextures {
     if (this.#frameResolved.has(elementName)) return Promise.resolve()
     const inFlight = this.#framePending.get(elementName)
     if (inFlight) return inFlight
-    const pending = loadSkinFrameVisual(this.skin, elementName)
+    const pending = loadSkinFrameVisual(this.skin, elementName, this.#owner)
       .then(
-        (visual) => void this.#frameResolved.set(elementName, visual),
+        (visual) => void (!this.#owner.disposed && this.#frameResolved.set(elementName, visual)),
         () => void this.#frameResolved.set(elementName, null),
       )
       .finally(() => this.#framePending.delete(elementName))
@@ -72,6 +76,13 @@ export class ManiaSkinTextures {
 
   tryGetFrameVisualSync(elementName: string): SkinFrameVisual | null | undefined {
     return this.#frameResolved.get(elementName)
+  }
+
+  /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
+  dispose(): void {
+    this.#owner.destroyAll()
+    this.#resolved.clear()
+    this.#frameResolved.clear()
   }
 
   /** 请求过的单张图与帧组的逻辑名：换层时新的一套照单预载。 */
@@ -86,8 +97,15 @@ const stagedSets = new Map<ComposedSkin, ManiaSkinTextures>()
 
 // 39h 第一阶段：皮肤一变（含 48u 换层的提交：通知在换上预载好的那一套之前）代数加一，渲染器的逐列贴图计划用它判断要不要重算。
 let generation = 0
+/** 175：换上新的一套，被换下的旧套在渲染过帧之后销毁（见 osu 那份 `replaceLive`）。 */
+function replaceLive(next: ManiaSkinTextures): void {
+  const previous = live
+  live = next
+  if (previous !== next) retireTextureSet(previous)
+}
+
 onSkinChanged(() => {
-  live = new ManiaSkinTextures(currentSkin)
+  replaceLive(new ManiaSkinTextures(currentSkin))
   generation++
 })
 
@@ -102,6 +120,13 @@ export function skinTexturesFor(skin: ComposedSkin): ManiaSkinTextures {
   return set
 }
 
+/** 175：作废的预载（没有上屏）：渲染器的预载也可能拿着它的纹理，所以同样过帧再销毁。 */
+function discardStaged(skin: ComposedSkin): void {
+  const set = stagedSets.get(skin)
+  stagedSets.delete(skin)
+  if (set && set !== live) retireTextureSet(set)
+}
+
 // 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份；判定贴图的帧组一并预载。
 registerSkinSwapParticipant(
   {
@@ -111,11 +136,12 @@ registerSkinSwapParticipant(
       await Promise.all([...textures.map((name) => set.get(name).then(noop, noop)), ...frames.map((name) => set.ensureFrameVisual(name))])
     },
     commit(skin) {
-      live = skinTexturesFor(skin)
+      const set = skinTexturesFor(skin)
       stagedSets.delete(skin)
+      replaceLive(set)
     },
     abort(skin) {
-      stagedSets.delete(skin)
+      discardStaged(skin)
     },
   },
   0,
@@ -184,15 +210,15 @@ export interface SkinFrameVisual {
 
 /** 帧走 `getAnimationFrameUrls`（`LegacySkinExtensions.cs:92-108` 的 `-0`、`-1`… 连续探测，第一次探测不到就停）；
  *  没有帧再退到单张图（裸名）。两条都没有返回 `null`：导入的皮肤缺这一档，渲染器改用自绘文字（裁定 4）。 */
-async function loadSkinFrameVisual(skin: ComposedSkin, elementName: string): Promise<SkinFrameVisual | null> {
+async function loadSkinFrameVisual(skin: ComposedSkin, elementName: string, owner: TextureOwner): Promise<SkinFrameVisual | null> {
   const frameUrls = skin.getAnimationFrameUrls(elementName)
   if (frameUrls.length > 0) {
-    const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => Texture.from(img))))
+    const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => owner.track(Texture.from(img)))))
     return { frames, scale: skin.getTextureScale(`${elementName}-0`) ?? 1 }
   }
   const url = skin.getTextureUrl(elementName)
   if (!url) return null
-  const texture = await decodeImage(url).then((img) => Texture.from(img))
+  const texture = await decodeImage(url).then((img) => owner.track(Texture.from(img)))
   return { frames: [texture], scale: skin.getTextureScale(elementName) ?? 1 }
 }
 

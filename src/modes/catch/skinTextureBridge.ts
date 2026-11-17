@@ -31,6 +31,7 @@
 import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
 
 function decodeImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -42,8 +43,10 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
 }
 
 /** 48u：一套按某一份合成皮肤解出来的纹理（见 osu 那份 `OsuSkinTextures`）：果实等单张图与接盘的帧组各自按逻辑名缓存。 */
-export class CatchSkinTextures {
+export class CatchSkinTextures implements DisposableTextureSet {
   readonly skin: ComposedSkin
+  /** 175：这一套创建的全部纹理（含接盘的帧组），换掉之后由 `dispose` 销毁。 */
+  readonly #owner = new TextureOwner()
   readonly #cache = new Map<string, Promise<Texture>>()
   readonly #resolved = new Map<string, Texture>()
   /** 接盘专用：`elementName` → 该元素的可用帧 + 命中的 `@2x` 缩放，见 `getSkinCatcherVisual`。 */
@@ -65,8 +68,9 @@ export class CatchSkinTextures {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const texture = Texture.from(img)
-      this.#resolved.set(elementName, texture)
+      const texture = this.#owner.track(Texture.from(img))
+      // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
+      if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
     })
     this.#cache.set(elementName, promise)
@@ -94,7 +98,7 @@ export class CatchSkinTextures {
     const promise = (async (): Promise<CatcherVisual | null> => {
       const frameUrls = this.skin.getAnimationFrameUrls(elementName)
       if (frameUrls.length > 0) {
-        const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => Texture.from(img))))
+        const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => this.#owner.track(Texture.from(img)))))
         const scale = this.skin.getTextureScale(`${elementName}-0`) ?? 1
         return { frames, scale }
       }
@@ -109,6 +113,12 @@ export class CatchSkinTextures {
     return promise
   }
 
+  /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
+  dispose(): void {
+    this.#owner.destroyAll()
+    this.#resolved.clear()
+  }
+
   /** 请求过的单张图与接盘的逻辑名：换层时新的一套照单预载。 */
   names(): { textures: string[]; catchers: string[] } {
     return { textures: [...this.#cache.keys()], catchers: [...this.#catcherVisuals.keys()] }
@@ -119,8 +129,15 @@ export class CatchSkinTextures {
 let live = new CatchSkinTextures(currentSkin)
 const stagedSets = new Map<ComposedSkin, CatchSkinTextures>()
 
+/** 175：换上新的一套，被换下的旧套在渲染过帧之后销毁（见 osu 那份 `replaceLive`）。 */
+function replaceLive(next: CatchSkinTextures): void {
+  const previous = live
+  live = next
+  if (previous !== next) retireTextureSet(previous)
+}
+
 onSkinChanged(() => {
-  live = new CatchSkinTextures(currentSkin)
+  replaceLive(new CatchSkinTextures(currentSkin))
 })
 
 /** 48u：按某一份合成皮肤取纹理的那一套（同 osu 那份 `skinTexturesFor`）。 */
@@ -134,6 +151,13 @@ export function skinTexturesFor(skin: ComposedSkin): CatchSkinTextures {
   return set
 }
 
+/** 175：作废的预载（没有上屏）：渲染器的预载也可能拿着它的纹理，所以同样过帧再销毁。 */
+function discardStaged(skin: ComposedSkin): void {
+  const set = stagedSets.get(skin)
+  stagedSets.delete(skin)
+  if (set && set !== live) retireTextureSet(set)
+}
+
 // 48u：两段式换层的纹理那一层（`order` 0，先于渲染器提交），同 osu 那份。
 registerSkinSwapParticipant(
   {
@@ -143,11 +167,12 @@ registerSkinSwapParticipant(
       await Promise.all([...textures.map((name) => set.get(name).then(noop, noop)), ...catchers.map((name) => set.catcherVisual(name).then(noop, noop))])
     },
     commit(skin) {
-      live = skinTexturesFor(skin)
+      const set = skinTexturesFor(skin)
       stagedSets.delete(skin)
+      replaceLive(set)
     },
     abort(skin) {
-      stagedSets.delete(skin)
+      discardStaged(skin)
     },
   },
   0,
