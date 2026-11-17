@@ -1,6 +1,6 @@
 // 21e 1b-A2：catch 渲染器的失败掉落与物件层淡出——真实 `CatchPlayfieldRenderer` + 真实 `CatchRuleset`，在 Node 里渲染（不读像素，断言读 Pixi 场景图的真实状态）。
 //
-// 桩同 taiko 的渲染器单测（`taikoRendererTestKit.mts`：Image / window / indexedDB / document）。随机源经渲染器的状态簿注入定值。
+// 桩同 taiko 的渲染器单测（`taikoRendererTestKit.mts`：Image / window / document）。随机源经渲染器的状态簿注入定值。
 //
 // 官方（`pinned-b11b274d`）：
 //   - 顶层物件 = 单个果实 / 整条果实串 / 整场香蕉雨（`FailAnimationContainer.cs:194-219`，嵌套物件跟着父物件走）；
