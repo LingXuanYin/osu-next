@@ -52,24 +52,41 @@
     rotateHand(secondEl, a.second, instant)
   }
 
+  /** 工具栏此刻是不是在场（没收起）。官方 `Toolbar` 收起时 `FadeOut(500, InQuint)`（`Toolbar.cs:297-298`），Alpha 落到 0 之后 `IsPresent` 为假，
+   *  `CompositeDrawable.UpdateSubTree` 不再更新子树（`CompositeDrawable.cs:918`）——时钟的 `Update()`（`ClockDisplay.cs:21-32`）跟着停；再出现的第一次 `Update` 补上落下的秒。
+   *  本仓工具栏常驻挂载（169），收起时子树还在，不收住这个定时器就会在隐藏、游玩期间每 100 ms 唤醒一次、每秒转一次指针。 */
+  let { active = true }: { active?: boolean } = $props()
+  /** 收起的淡出时长（`Toolbar.cs:298`）：Alpha 要等它走完才落到 0，定时器多留这么久再停。 */
+  const HIDE_FADE_MS = 500
+
+  let lastSecond = now.getSeconds()
+  /** 官方每帧看一次秒数变了没有（`ClockDisplay.cs:21-32`）。这里每 100 ms 看一次：整秒跳变最多晚 100 ms，换来不必每帧唤醒主线程。 */
+  function tick(): void {
+    const at = new Date()
+    if (at.getSeconds() === lastSecond) return
+    lastSecond = at.getSeconds()
+    now = at
+    runtimeText = formatRuntime(performance.now())
+    updateHands(at, false)
+  }
+
   onMount(() => {
     updateHands(now, true)
-    let lastSecond = now.getSeconds()
-    // 官方每帧看一次秒数变了没有（`ClockDisplay.cs:21-32`）。这里每 100 ms 看一次：整秒跳变最多晚 100 ms，换来不必每帧唤醒主线程。
-    const timer = setInterval(() => {
-      const at = new Date()
-      if (at.getSeconds() === lastSecond) return
-      lastSecond = at.getSeconds()
-      now = at
-      runtimeText = formatRuntime(performance.now())
-      updateHands(at, false)
-    }, 100)
     const unsubMode = subscribeSetting(SETTINGS_SCHEMA.toolbarClockDisplayMode, (v) => (mode = v))
     const unsub24 = subscribeSetting(SETTINGS_SCHEMA.prefer24HourTime, (v) => (use24Hour = v))
     return () => {
-      clearInterval(timer)
       unsubMode()
       unsub24()
+    }
+  })
+
+  $effect(() => {
+    if (!active) return
+    tick() // 再出现的第一次 `Update`：补上收起期间落下的秒
+    const timer = setInterval(tick, 100)
+    return () => {
+      // 淡出期间还在更新；过了淡出时长再停（期间若又出现，旧定时器与新的共用 `lastSecond`，同一秒只落一次）。
+      setTimeout(() => clearInterval(timer), HIDE_FADE_MS)
     }
   })
 

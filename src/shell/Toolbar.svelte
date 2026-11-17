@@ -509,7 +509,7 @@
         {@render tooltip('toolbar-tooltip-jukebox', t(ShellStrings.toolbarJukeboxTooltip), t(ShellStrings.toolbarJukeboxTooltipSub), jukeboxKeys, true)}
       </div>
 
-      <ToolbarClock />
+      <ToolbarClock active={!hidden} />
 
       <div class="toolbar-item">
         <button
