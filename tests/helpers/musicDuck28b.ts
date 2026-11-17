@@ -152,21 +152,27 @@ export interface RampAnalysis {
   startLeadSec: number
   /** 压低发生的时刻最多比第一条未恢复读数早多久（秒）：它前面那条读数还是没压低的，所以压低发生在这两条读数之间；前面没有读数（钩子在压低那一刻才注册）时取窗口里的最大读数间隔。 */
   startWindowSec: number
+  /**
+   * 渐回起点「晚到」的容许由这一段的读数间隔定：从第一条未恢复读数起，到音量第一次离开 0（≥ 0.02）的那条读数止，这一段里相邻读数 ctxSec 间隔的最大值（秒）。
+   * 压低是瞬时的、音量先停在 0，渐回在「释放压低」那一刻才起步；释放被主线程堆积推迟时，采样器同样被堆积卡住，推迟的量正好显现为这一段里的一个大间隔；
+   * 渐回被整体推迟 0.15 s 而读数照常密时，这一段里读数很密、却停在 0 达 0.15 s——间隔小、起点却晚，这才是要红的形状。第一条读数已经离开 0 时取 0。
+   */
+  flatGapSec: number
 }
 
 /** 起点的早侧误差（秒）：各读数反推的起点互相一致到约 0.1–3 ms（`startSpreadSec` 实测），`ctxSec` 按渲染量程（几 ms）步进；取 `startSpreadSec` 上限 0.06 的一半。 */
 export const ARRIVAL_ANCHOR_SLACK_SEC = 0.03
 /**
- * 起点的晚侧基础容许（秒）与每一秒读数间隔追加的倍数：渐回在「释放压低」那一刻才起步，释放是主线程上的计时器，主线程堆积（页面卸载 / 挂载的长任务）把它推迟的同时也把采样器
- * （同一条主线程上的 8 ms 计时器）推迟，所以推迟的量由窗口里最大的读数间隔量得出（本机并发负载下实测 E2：间隔 52 / 61 / 73 / 90 / 90 / 110 / 160 ms 时，
- * 起点比第一条未恢复读数晚 73 / 41 / 61 / 52 / 90 / 49 / 160 ms，最大是间隔的 1.4 倍）。
+ * 起点的晚侧基础容许（秒）与每一秒「停在 0 的那段」读数间隔追加的倍数（`flatGapSec`）：渐回在「释放压低」那一刻才起步，释放是主线程上的计时器，主线程堆积（页面卸载 / 挂载的长任务）
+ * 把它推迟的同时也把采样器（同一条主线程上的 8 ms 计时器）卡住，推迟的量显现为那一段里的一个大读数间隔。第一版用整个窗口的最大间隔定界，渐回整体推迟 0.15 s 的变异
+ * 在远端 E2 ×5 只红 1 次、E3 一次都不红（E3 窗口里常有 100–230 ms 的无关间隔，把界放得太宽），所以改成只看停在 0 的那一段。
  */
-export const ARRIVAL_ANCHOR_LATE_BASE_SEC = 0.06
+export const ARRIVAL_ANCHOR_LATE_BASE_SEC = 0.04
 export const ARRIVAL_ANCHOR_LATE_PER_GAP = 1.5
 
 /** `startLeadSec` 的界：[minLeadSec, maxLeadSec]。读数密时（间隔 14–50 ms）晚侧 ≈ 0.08–0.14 s，起点平移 0.15 s 的曲线两侧都出界；读数稀时界随之放宽，分辨不出就不假装分辨（界写在断言消息里）。 */
-export function arrivalStartBounds(ramp: Pick<RampAnalysis, 'maxGapSec' | 'startWindowSec'>): { minLeadSec: number; maxLeadSec: number } {
-  return { minLeadSec: -(ARRIVAL_ANCHOR_LATE_BASE_SEC + ARRIVAL_ANCHOR_LATE_PER_GAP * ramp.maxGapSec), maxLeadSec: ramp.startWindowSec + ARRIVAL_ANCHOR_SLACK_SEC }
+export function arrivalStartBounds(ramp: Pick<RampAnalysis, 'flatGapSec' | 'startWindowSec'>): { minLeadSec: number; maxLeadSec: number } {
+  return { minLeadSec: -(ARRIVAL_ANCHOR_LATE_BASE_SEC + ARRIVAL_ANCHOR_LATE_PER_GAP * ramp.flatGapSec), maxLeadSec: ramp.startWindowSec + ARRIVAL_ANCHOR_SLACK_SEC }
 }
 
 /** OutQuint 渐回里音量在 (0.02, 0.98)（`midRampCount` 的区间）停留的时长（秒）：800 ms × (invOutQuint(0.98) − invOutQuint(0.02)) ≈ 0.44 s。 */
@@ -183,7 +189,7 @@ export function expectedReadings(spanSec: number, maxGapSec: number, floor: numb
 /** 分析一段采样里「进选歌页的渐回」。采样要从渐回开始之前清起（`resetDuckSamples`）。 */
 export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis {
   const first = samples.findIndex((s) => !isSettled(s))
-  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0, startLeadSec: Number.NaN, startWindowSec: Number.NaN }
+  if (first < 0) return { window: [], midRampCount: 0, firstVolume: Number.NaN, startEstimates: [], startSpreadSec: Number.NaN, cutoffRelationWorstHz: Number.NaN, spanCtxSec: 0, maxGapSec: 0, startLeadSec: Number.NaN, startWindowSec: Number.NaN, flatGapSec: Number.NaN }
   let end = samples.length - 1
   for (let i = first + 1; i < samples.length; i++) {
     if (isSettled(samples[i]!)) {
@@ -202,10 +208,15 @@ export function analyzeArrivalRamp(samples: readonly DuckSample[]): RampAnalysis
     worst = Math.max(worst, s.cutoffHz < low ? low - s.cutoffHz : Math.max(0, s.cutoffHz - model))
   }
   const maxGapSec = window.slice(1).reduce((m, s, i) => Math.max(m, s.ctxSec - window[i]!.ctxSec), 0)
+  let flatEnd = window.findIndex((s) => s.volume >= 0.02)
+  if (flatEnd < 0) flatEnd = window.length - 1
+  let flatGapSec = 0
+  for (let i = 1; i <= flatEnd; i++) flatGapSec = Math.max(flatGapSec, window[i]!.ctxSec - window[i - 1]!.ctxSec)
   const sortedStarts = [...startEstimates].sort((a, b) => a - b)
   return {
     window,
     startLeadSec: sortedStarts.length >= 2 ? window[0]!.ctxSec - sortedStarts[Math.floor(sortedStarts.length / 2)]! : Number.NaN,
+    flatGapSec,
     startWindowSec: first > 0 ? window[0]!.ctxSec - samples[first - 1]!.ctxSec : maxGapSec,
     midRampCount: window.filter((s) => s.volume > 0.02 && s.volume < 0.98).length,
     firstVolume: window[0]!.volume,
