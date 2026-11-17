@@ -1,6 +1,6 @@
 # 97：实况失败演出的变速线性斜坡可能同样丢起点值（72 的同类）；failSequencer 注释过时
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（待取证） · **区域**：音频 / 失败演出
 **来源**：收尾批次段 c-play3（2026-11-15，72）实现方回报
@@ -33,3 +33,5 @@
 3. 读数 = 0/310（含负载）→ 关票为 wontfix（无证据），只做注释订正。读数 > 0 → 转 ready-for-agent：把 rampFrequencyTo 的线性斜坡换成与 59a2bf0c 同法（起点后再排，或把线性改成等价的 setValueCurveAtTime 采样曲线 / 指数不适用因为终点是 0），保持 AudioClock.test.mts:729-800、:1029-1200 的读数不变，并在 AudioClock.test.mts 里加一条断言「斜坡的第一个事件是 setValueAtTime(起点)」的单测接缝。
 
 【无论如何都做（顺手的 S 号修改，只改注释，可由任何后续票带上）】src/replay/failSequencer.ts:15 与 :62-63 的注释订正为：低通与音高斜坡同一个锚点一次排好（startReplaySweep / onGameRampReanchor，Gameplay.svelte:2300-2312）；lowpassFollow 在序列器里仍是每帧发，但执行端只在扫频走完时落 300 Hz；暂停时才 lowpassHold。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-repro1：线性斜坡不丢起点值（本机忙等负载 / 远端空闲各 0/400；对照组 setValueAtTime + setTargetAtTime 仍丢，本机 15/240、远端 9/240），不改 rampFrequencyTo，只订正 failSequencer.ts 注释。

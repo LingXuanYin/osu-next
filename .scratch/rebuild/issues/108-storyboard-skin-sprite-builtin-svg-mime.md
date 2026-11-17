@@ -1,6 +1,6 @@
 # 108：故事板 `UseSkinSprites` 精灵名撞上内置素材名时不画
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：故事板 / 皮肤
 **来源**：收尾批次段 c-skin3（48u，2026-11-16）实现方回报
@@ -50,3 +50,5 @@
 1. 先红（单测接缝，textureCache 已注入 #decode）：src/engine/storyboardStage/ 下的 textureCache 单测加一条——注入一个记录 mime 的假 decode 与一个返回 {bytes, mime:'image/svg+xml'} 的假皮肤源，请求键 `skin:hitcircle`，断言 decode 收到 'image/svg+xml'（现在收到 'image/png'）。再加 skinSpriteSource 单测：data:image/svg+xml;base64,… 解出 mime 为 image/svg+xml。
 2. e2e 补一条（扩展 tests/37c-storyboard-outro-skip-and-skin-sprites.spec.ts 的 UseSkinSprites 夹具）：故事板精灵名 `hitcircle`，UseSkinSprites:1，用内置皮肤，断言 __owStoryboardState 里该精灵在场且页面有对应像素（不是缺失）。执行前读 tools/local/README.md。
 3. 若第 2 条在浏览器里发现机理与此不符（例如 Blob 类型为 svg 时仍失败），回到票面回报，不要硬凑。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-shell3（并入 2f918fce）：故事板皮肤图按 data URI 自带 MIME 解码；先红 skinSpriteSource / textureCache 单测 + 37c。
