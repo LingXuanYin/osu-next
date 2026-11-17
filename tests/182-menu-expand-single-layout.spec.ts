@@ -4,7 +4,7 @@
 // 它们在渲染更新里先于 rAF 回调走一步、把布局弄脏；`SharedLogo` 与按钮自己在 rAF 前的读取段里读几何，第一次读就把布局提前算掉，rAF 里的写入又把它弄脏，帧末再算一遍：每帧两遍。
 // 修法：宽度与负外边距跟 hover 放大一样由按钮的 rAF 在读取段之后逐帧写（官方 `background.ResizeTo(initialSize, 500, OutExpo)`，`MainMenuButton.cs:346-349`），CSS 只留不碰布局的 opacity 过渡。
 //
-// 量法：同 170（`helpers/frameLayoutTrace.ts` 逐帧数页面文档的 `Layout`，不含 favicon 图像文档）。窗口 = 页面收到 click 那一刻打的 mark 起 650 ms（见 `clickExpand`）。判据：窗口内平均每帧布局数 ≤ 1.1（182 起 1.5–1.8 → 1.00–1.10；191 起：favicon 文档与测试自己的轮询不再算进来，`.mm-area` 淡入结束、工具栏出现、时钟整秒三处各多一遍布局修掉，远端 ×20 暖档每次恰好 1.000）。
+// 量法：同 170（`helpers/frameLayoutTrace.ts` 逐帧数页面文档的 `Layout`，不含 favicon 图像文档）。窗口 = 页面收到 click 那一刻打的 mark 起 650 ms（见 `clickExpand`）。判据：窗口内平均每帧布局数 ≤ 1.03（182 起 1.5–1.8 → 1.00–1.10；票面 191 要求收紧到 1.1，修后远端 ×20 暖档每次恰好 1.000，而把 191 的三处产品改动撤回的变体是 1.06–1.12（×20，只有 1 次超过 1.1），1.1 拦不住，所以取 1.03。191 起：favicon 文档与测试自己的轮询不再算进来，`.mm-area` 淡入结束、工具栏出现、时钟整秒三处各多一遍布局修掉，远端 ×20 暖档每次恰好 1.000）。
 // 指针：点完立刻把指针移到空白处再量。指针停在 logo 中心时，展开的按钮在指针底下长出来，浏览器要为悬停补发 pointerenter / leave，
 // 每次补发前先把布局算掉（trace 里这几帧的第一遍 Layout 在 pointer 事件派发之前，不是脚本读出来的），再加上按钮悬停放大的起止，窗口里有 3–4 帧多一遍；
 // 这是浏览器的悬停更新，与 WAAPI 的每帧两遍无关，单列「指针停在 logo 上」一档只记录。
@@ -22,8 +22,8 @@ import { startFrameTrace, stopFrameTrace, type FrameTraceSummary } from './helpe
 test.use({ storageState: parallaxOffAtBoot })
 
 const WINDOW_MS = 650
-/** 窗口内平均每帧布局数上限（改前 1.5–1.8）。 */
-const MEAN_LAYOUTS_MAX = 1.1
+/** 窗口内平均每帧布局数上限（182 之前 1.5–1.8；191 修后恰好 1.000）。 */
+const MEAN_LAYOUTS_MAX = 1.03
 
 async function toInitial(page: Page): Promise<void> {
   await page.goto('/')
@@ -72,7 +72,7 @@ function record(name: string, s: FrameTraceSummary): void {
 }
 
 test.describe('182 点 logo 展开主菜单按钮行：每帧布局一遍', () => {
-  test('暖（指针移开）：650 ms 窗口里平均每帧 ≤ 1.1 遍布局', async ({ browser }) => {
+  test('暖（指针移开）：650 ms 窗口里平均每帧 ≤ 1.03 遍布局', async ({ browser }) => {
     await warmUp(browser)
     const page = await freshPage(browser, test.info())
     const errors = collectPageErrors(page)
