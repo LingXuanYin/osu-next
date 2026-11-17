@@ -164,3 +164,20 @@ test('stageFit：点名读数（1280×720 收起 / 全显；900×1000 宽度受�
   assert.ok(Math.abs(b.translateY + 35.15625) <= 1e-9)
   assert.equal(b.width, 900)
 })
+
+// 151（第 2 条）：过渡屏不在屏幕舞台的映射里（它下面挂着按整屏排的游玩画面），要自己跟着工具栏比例换单位与让出的高度；
+// 它在 `App.svelte` 写入比例的同一个 rAF 回调里拿到新值（订阅），不靠自己的逐帧循环去轮询（那会按回调登记先后晚一帧）。
+test('subscribeToolbarShownFraction：比例变了同步通知新值；没变不通知；退订之后不再通知', async () => {
+  const { setToolbarShownFraction, subscribeToolbarShownFraction, toolbarShownFraction } = await import('./screenUnits.ts')
+  setToolbarShownFraction(1)
+  const seen: number[] = []
+  const off = subscribeToolbarShownFraction((f) => seen.push(f))
+  setToolbarShownFraction(0.25)
+  setToolbarShownFraction(0.25)
+  setToolbarShownFraction(2) // 夹到 1
+  assert.deepEqual(seen, [0.25, 1])
+  assert.equal(toolbarShownFraction(), 1)
+  off()
+  setToolbarShownFraction(0)
+  assert.deepEqual(seen, [0.25, 1])
+})

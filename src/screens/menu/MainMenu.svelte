@@ -837,12 +837,20 @@
   // ---- 05e：D319 退场 ----
   // `exiting` 变真时开始：逐帧写 `menuExitAt` 的各个量（整屏 alpha、按钮行位移、按钮宽与 alpha、侧翼、底部元素组），走满 `MENU_EXIT_MS` 后通知 App 卸载。
   // 时钟是可注入的 `handoffNow()`（与共享 logo 同一个），所以端到端能把任意一帧定格。
+  // 151：没注入时钟时用 rAF 的帧时刻、从退场后的第一帧起算（同上面返回进场，135）：退场那几帧选歌页正在挂载，rAF 回调常常在帧里很晚才跑，
+  // 按回调里的 `performance.now()` 算出的进度与画到屏上的那一帧对不上，500 ms 的背景滑出（InOutQuart）逐帧忽前忽后。
   $effect(() => {
     if (!exiting) return
-    exitStartMs = handoffNow()
+    const injected = handoffClockInjected()
+    exitStartMs = injected ? handoffNow() : null
     exitNotified = false
-    const step = (): void => {
-      const t = handoffNow() - (exitStartMs ?? 0)
+    const step = (frameMs?: number): void => {
+      let t = 0
+      if (injected) t = handoffNow() - (exitStartMs ?? 0)
+      else if (frameMs !== undefined) {
+        if (exitStartMs === null) exitStartMs = frameMs
+        t = frameMs - exitStartMs
+      }
       const f = menuExitAt(t)
       exitFrame = f
       stageOpacity = f.screenAlpha
@@ -850,6 +858,7 @@
       sideFlashExit = f.sideFlashAlpha
       bottomScale = f.bottomElementsScale
       bottomAlpha = f.bottomElementsAlpha
+      backgroundX = f.backgroundX // 151：默认背景随挂起滑出（`BackgroundScreen.cs:66-70`）
       if (t >= MENU_EXIT_MS) {
         if (!exitNotified) {
           exitNotified = true
@@ -1117,14 +1126,17 @@
   /* 官方 ButtonAreaBackground：展开态下logo/按钮所在的水平"搁板"。 */
   .mm-band {
     position: absolute;
-    left: 0;
-    right: 0;
+    /* 151：官方 `ButtonAreaBackground` 是 `RelativeSizeAxes = Both`、`Size = (2, 1)`、居中（`ButtonArea.cs:99-106`）：宽是区域的 2 倍，左右各伸出半个区域。
+     * 按钮行（`.mm-area`）返回时从 −800 单位回位（`MainMenu.cs:294`），只有区域宽的搁板右端会露出一截缺口；2 倍宽之后与官方露得一样多。
+     * 官方是一块纯色（`Colour = OsuColour.Gray(50)`），原来两端 15% 的渐隐在 2 倍宽下本来就落在视口外，改成纯色，位移中右端是与官方一样的硬边。 */
+    left: -50%;
+    right: -50%;
     top: 50%;
     /* 官方 `ButtonArea.BUTTON_AREA_HEIGHT = 100`（`ButtonArea.cs:25`），屏幕单位（117 A-01）。 */
     height: calc(var(--u) * 100);
     transform: translateY(-50%) scaleY(0);
     transform-origin: center;
-    background: linear-gradient(90deg, transparent, var(--surface-5) 15%, var(--surface-5) 85%, transparent);
+    background: var(--surface-5);
     border-top: 1px solid var(--border-strong);
     border-bottom: 1px solid var(--border-strong);
     opacity: 0.85;
