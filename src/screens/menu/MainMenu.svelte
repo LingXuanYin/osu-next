@@ -242,9 +242,7 @@
     if (logoSample) uiSounds.play({ sample: logoSample, tag: 'menu-logo' })
     menuState = activateLogo(menuState, now())
     focusedIndex = 1
-    // 187：`preventScroll`——不带它，`focus()` 要把元素滚进视口，得当场算出布局（点击同步路径里多一遍布局，182 的每帧布局判据因此只能取 1.15）。
-    // 主菜单按钮本来就在视口里、页面不滚动，不需要滚动；焦点与键盘激活的语义不变，仍在点击当场落到「开始游玩」上。
-    buttonEls[1]?.focus({ preventScroll: true })
+    buttonEls[1]?.focus()
   }
 
   /** 41：官方 `MainMenu.ReturnToOsuLogo()`（`MainMenu.cs:252`）——首次运行向导弹出前把按钮行收回、只剩 logo（Initial 态）。已经是 Initial 就什么也不做。
