@@ -1,7 +1,7 @@
 // 173：抗锯齿图元的顶点数据（`smoothShapes.ts`）。覆盖率由着色器按局部坐标算，这里核局部坐标、形状参数与角上颜色。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SMOOTH_SHAPE_ARC, SMOOTH_SHAPE_ROUND_BOX, SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch } from './smoothShapes.ts'
+import { SMOOTH_SHAPE_ARC, SMOOTH_SHAPE_DISC_RECT, SMOOTH_SHAPE_HALF_RING, SMOOTH_SHAPE_ROUND_BOX, SMOOTH_SHAPE_VERTEX_FLOATS, SmoothShapeBatch } from './smoothShapes.ts'
 
 const vertex = (b: SmoothShapeBatch, shape: number, corner: number): number[] => {
   const o = (shape * 4 + corner) * SMOOTH_SHAPE_VERTEX_FLOATS
@@ -79,4 +79,22 @@ test('包围盒是图元本身（不含抗锯齿外扩）；一端平切的胶�
   assert.deepEqual(b.records.map((r) => [r.kind, r.radius]), [['arc', 6], ['roundRect', 2]])
   b.clear()
   near([b.minX, b.minY, b.maxX, b.maxY], [0, 0, 0, 0], '清空后全 0')
+})
+
+test('185 平头半环：形状参数 = 中线半径、半宽；半环朝向（中点角）转到局部 +y（右半 = 角 0，左半 = 角 π）', () => {
+  const b = new SmoothShapeBatch().halfRing(0, 0, 10, 4, 0, { color: 0xffffff }).halfRing(0, 0, 10, 4, Math.PI, { color: 0xffffff })
+  near(vertex(b, 0, 0).slice(4, 6), [10, 2], '右半：中线半径、半宽')
+  assert.equal(vertex(b, 0, 0)[8], SMOOTH_SHAPE_HALF_RING)
+  near(localAt(b, 0, 10, 0), [0, 10], '右半：(10, 0) 是半环中点')
+  near(localAt(b, 1, -10, 0), [0, 10], '左半：(−10, 0) 是半环中点')
+  assert.equal(b.records[0]!.kind, 'halfRing')
+  assert.equal(b.records[0]!.radius, 12)
+})
+
+test('185 圆与居中矩形的交：参数 = 圆半径、半宽、半高（夹到圆半径），包围框按夹后的矩形外扩 2', () => {
+  const b = new SmoothShapeBatch().discRect(0, 0, 10, 3, 50, { color: 0 })
+  const tl = vertex(b, 0, 0)
+  near(tl.slice(0, 2), [-5, -12], '左上角位置（半宽 3 + 2、半高夹到 10 + 2）')
+  near(tl.slice(4, 9), [10, 3, 10, 0, SMOOTH_SHAPE_DISC_RECT], '形状参数')
+  assert.deepEqual([b.minX, b.maxX, b.minY, b.maxY], [-3, 3, -10, 10])
 })

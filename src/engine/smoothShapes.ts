@@ -10,9 +10,11 @@
 /** 每个顶点的浮点数：位置 (x, y)、相对图元的局部坐标 (u, v)、形状参数 ×4（圆弧带：中线半径、半宽、sin / cos 半跨度；圆角矩形：半宽、半高、上 / 下半圆角）、形状种类、预乘颜色 rgba。 */
 export const SMOOTH_SHAPE_VERTEX_FLOATS = 13
 
-/** 形状种类（着色器里同名分支）：圆弧带（含整环、实心圆）、圆角矩形。 */
+/** 形状种类（着色器里同名分支）：圆弧带（含整环、实心圆）、圆角矩形、平头半环（185）、圆与矩形的交（185）。 */
 export const SMOOTH_SHAPE_ARC = 0
 export const SMOOTH_SHAPE_ROUND_BOX = 1
+export const SMOOTH_SHAPE_HALF_RING = 2
+export const SMOOTH_SHAPE_DISC_RECT = 3
 
 /** 包围四边形比图元外缘再外扩的量（局部单位）：覆盖率坡度在边缘外侧有半个像素。 */
 const MARGIN = 2
@@ -34,7 +36,7 @@ function premul(color: number, alpha: number, out: Rgba): Rgba {
 
 /** 画过的一个图元（测试与读数用：哪种形状、多大、什么填充）。 */
 export interface SmoothShapeRecord {
-  readonly kind: 'arc' | 'roundRect'
+  readonly kind: 'arc' | 'roundRect' | 'halfRing' | 'discRect'
   /** 圆弧带：中线半径 + 半宽（= 外径）；圆角矩形：上 / 下半的圆角半径里较大的那个。 */
   readonly radius: number
   readonly fill: SmoothFill
@@ -88,6 +90,30 @@ export class SmoothShapeBatch {
     // 局部坐标以矩形中心为原点、轴向不转（+y 朝下）。
     this.quad(x + hw, y + hh, hw + MARGIN, hh + MARGIN, 1, 0, hw, hh, rt, rb, SMOOTH_SHAPE_ROUND_BOX, fill)
     this.records.push({ kind: 'roundRect', radius: Math.max(rt, rb), fill })
+    return this
+  }
+
+  /**
+   * 185：平头半环（中线半径 `radius`、宽 `width`，切线过圆心，两端是平头，不是圆头）。`centreAngle` 是半环中点的角度（0 = 右半，π = 左半），角度约定同 `arc`。
+   * 回放分析层点击标记 / 逐帧标记里的黄色半环（官方 `HalfRing`）就是这个形状。
+   */
+  halfRing(cx: number, cy: number, radius: number, width: number, centreAngle: number, fill: SmoothFill): this {
+    const rb = width / 2
+    const ext = radius + rb + MARGIN
+    const phi = Math.PI / 2 - centreAngle
+    this.quad(cx, cy, ext, ext, Math.cos(phi), Math.sin(phi), radius, rb, 1, 0, SMOOTH_SHAPE_HALF_RING, fill)
+    this.records.push({ kind: 'halfRing', radius: radius + rb, fill })
+    return this
+  }
+
+  /**
+   * 185：圆（圆心 (cx, cy)、半径 `radius`）与以圆心为中心、半宽 `halfWidth`、半高 `halfHeight` 的轴向矩形的交。taiko 鼓面中缝的外圈段（官方 `ArgonInputDrum` 的竖条被圆形容器裁掉）。
+   */
+  discRect(cx: number, cy: number, radius: number, halfWidth: number, halfHeight: number, fill: SmoothFill): this {
+    const hw = Math.min(halfWidth, radius)
+    const hh = Math.min(halfHeight, radius)
+    this.quad(cx, cy, hw + MARGIN, hh + MARGIN, 1, 0, radius, hw, hh, 0, SMOOTH_SHAPE_DISC_RECT, fill)
+    this.records.push({ kind: 'discRect', radius, fill })
     return this
   }
 
