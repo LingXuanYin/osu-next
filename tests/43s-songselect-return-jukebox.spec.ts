@@ -162,9 +162,11 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await expectOnlySounding(page, SET_A, '前置：甲稳定在播')
     const elementsBefore = (await readJukeboxAudioProbe(page)).length
 
-    // 与 38c「窗口里进入游玩」同一套路（`tests/38c-jukebox-next-plays.spec.ts`）：放宽 6 s，「下一首」去加载乙（不在选歌页的
-    // 单份缓存里，被拖住），再点甲那一行的「开始」——甲的归档就在缓存里，`start()` 不读库，游玩在乙的加载窗口里开始。
-    const win = await widenJukeboxLoadWindow(page, 6_000)
+    // 与 38c「窗口里进入游玩」同一套路（`tests/38c-jukebox-next-plays.spec.ts`）：放宽 6 s，「下一首」去加载乙（被拖住），
+    // 再点甲那一行的「开始」——`start()` 读甲的归档不被拖住，游玩在乙的加载窗口里开始。
+    // 147 改写：原值 `widenJukeboxLoadWindow(page, 6_000)`（拦所有集合，靠「甲的归档在单份缓存里，`start()` 不读库」）→ 新值 `{ onlyTitle: SET_B.title }`。
+    //   理由同 38e：124（36b20d87）起试听不再填单份整归档缓存，`start()` 读甲也被拖到窗口结束（远端 15628be4 上 10/10 红）。
+    const win = await widenJukeboxLoadWindow(page, 6_000, { onlyTitle: SET_B.title })
     await jukeboxNext(page, SET_B.title)
     await closeJukeboxPopover(page)
     await clickStart(page, rows, SET_A)
