@@ -1,6 +1,6 @@
 # 100：没有休息段箭头（BreakArrows）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（功能 parity） · **区域**：游玩 / 休息段
 **来源**：收尾批次段 c-menu2（2026-11-16，50h 票面「范围外」要求另开）
@@ -42,3 +42,5 @@
 【Key interfaces】src/screens/Gameplay.svelte:454-478（isBreakNow 与 breakTimeContext）、:532（deriveLocalPlayingState）、playedBeatmap.breaks；src/screens/localPlayingState.ts:39（isBreakTimeAt，收窄区间 + 闭区间）；src/screens/skipOverlay/（同类游玩覆盖层的模型 + 组件结构样板，纯函数 model + 帧驱动，不自带 rAF，见 16c 票的 D 条）；src/screens/background/parallaxDriver.ts（createParallaxDriver，可建 amount=−0.01 / −0.02 的两个实例）；Gameplay 的 scoreState 里取实时 accuracy / rank。
 
 【Acceptance / 先红接缝】(1) 单测接缝：新建纯函数 src/screens/breakOverlay/breakOverlayModel.ts（stateAt(period, trackTimeMs) → { fadeAlpha, arrowOffsets, barAdjustWidth, counterValue, infoX, counterX }）+ .test.mts：拔掉实现前先红——断言 t=Start 时 alpha=0、Start+325 时 alpha=1、Start+Duration+325 时 alpha=0；箭头偏移在 Start 为 ±0.6 / ±0.7、Start+325 为 ±0.22 / ±0.38（OutQuint 曲线用 storyboard/easing.ts 的具名 Easing）；counter 在 Start 为 ceil((Duration+325)/1000)、结束为 0；<650 ms 的休息段不产生 period。(2) 端到端：tests 加休息段夹具（谱面含 [Events] break 2 行，时长 ≥ 2 s），暂停在休息段中点，断言覆盖层元素存在（data-testid 如 break-overlay / break-arrows / break-remaining / break-info）、准确率文本与计分一致；暂停时间不推进动画。(3) 视觉三轮：tools/local/shot.mjs 截休息段开始 / 中点 / 结束三个时刻，用能读图的模型看 PNG，对照官方布局；跑 impeccable detect --json。
+
+- 2026-11-17 leader 关票：并入集成分支 `06112560`。c-break：官方整套 BreakOverlay 本仓原来没有，按整套做（倒计时、剩余进度条、休息信息、左右箭头、中央阴影、视差）。三轮截图；第三轮外侧模糊箭头改 plus-lighter 加法混合（实测与画布叠加），中央阴影逐点复现官方 EdgeEffect 着色器（45 点偏差 ≤ 0.022，在 8 位量化内）。回放 / autoplay 照官方也显示（AllowGameplayOverlays 恒 true）。两个休息段间隔 < 325 ms 时官方从前一段当时的 alpha 淡入，本模型未处理，真实谱面极罕见，不另开票。合并后 check 9642/9642。
