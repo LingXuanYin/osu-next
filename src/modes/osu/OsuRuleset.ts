@@ -795,6 +795,9 @@ export class OsuRuleset implements ModeRuleset {
     this.circles = circles
     this.sliders = sliders
     this.spinners = spinners
+    this.passiveScanCircleFrom = 0
+    this.passiveScanSliderFrom = 0
+    this.maxSliderPreemptMs = sliders.reduce((m, s) => Math.max(m, s.preemptMs), 0)
     this.tickToSpinner = tickToSpinner
     this.beatmapControlPoints = beatmap.controlPoints
     this.beatmapCircleSize = beatmap.difficulty.circleSize
@@ -850,6 +853,7 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptiveSpeedState = null
     this.lastAdvanceTimeMs = null
     this.drainCursorMs = null
+    this.passiveSampledUntilMs = null
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
   }
@@ -909,6 +913,69 @@ export class OsuRuleset implements ModeRuleset {
   private passiveBatch: PassiveJudgementBatch | null = null
   /** 176：本批里进批的滑条头的位置。被它卡住的 tick / 折返 / 尾排在它之后（见 `nestedPassiveSlot`）。每批开始时清空。 */
   private readonly batchHeadSlots = new Map<OsuCircleState, PassiveSlot>()
+  /** 181：被动判定已经采样到的谱面时刻（`samplePassiveBefore` 从它之后的网格点接着采）。`advance` 推到本帧，输入前的扫除推到最后一个采过的网格点；
+   *  null 表示还没有推进过（首帧不补采）。`seekTo` 置回重推起点。 */
+  private passiveSampledUntilMs: number | null = null
+  /** 181：`samplePassiveBefore` 的扫描起点——`circles` / `sliders` 里已判完的前缀长度（惰性推进，seek / 重载归零）。 */
+  private passiveScanCircleFrom = 0
+  private passiveScanSliderFrom = 0
+  /** 181：滑条出现时刻 = 开始 − preempt，扫描按它提前停；同一张谱 preempt 都一样，取最大值只是不依赖这一点。 */
+  private maxSliderPreemptMs = 0
+
+  /**
+   * 181：在 (passiveSampledUntilMs, untilMs) 里每个整毫秒补一次被动判定的采样——圆圈的被动 miss 与滑条的跟踪 / tick / 尾，
+   * 与 `passivePass` 同一套判据，只是不发滑条循环音、不推转盘（转盘的旋转按光标采样逐点积分，本来就不随帧步长变）。
+   *
+   * 官方每次更新都重算 Tracking 并当场判 tick / 尾（`SliderInputManager.cs:72-76,142-177`），更新频率是刷新率的 4 倍、上限 1000 Hz
+   * （osu-framework `GameHost.cs:1314-1325,1338-1378`，默认 `FrameSync.Limit2x`，`FrameworkConfigManager.cs:42`），回放下还停在每一个回放帧上
+   * （`FrameStabilityContainer.cs:216-247`，`FramedReplayInputHandler.cs:139-171`）。本仓一帧只看一次时，尾的宽限窗 (End − 36, End]
+   * 与跟踪的迟滞（`isTrackingAt` 的半径取上一次采样的 Tracking）都只在帧时刻采样，结果随帧步长变（176 步长对拍 overlap 组 15/300 张）。
+   * 这里取官方的上限 1 ms 作固定网格：网格点只由谱面时间决定，所以不管 advance 按多大步长调，采样点都是同一组整毫秒（加上回放帧与
+   * advance 自己的时刻），判定不再随渲染帧率变。网格点上的判定照常进本批，帧末按实际时刻排序入账（176）。
+   */
+  private samplePassiveBefore(untilMs: number): void {
+    const from = this.passiveSampledUntilMs
+    if (from === null || untilMs <= from) return
+    const firstGrid = Math.floor(from) + 1
+    if (firstGrid >= untilMs) return
+    // 只看这一段里可能有被动判定或跟踪变化的物件：未判的圆圈里 meh 窗在 untilMs 之前就过完的；未判完、在 untilMs 之前已出现的滑条。
+    // 两张表都按开始时刻升序（解析器按时间稳定排序，`parser.ts` 的 `stableSortByTime`）：跳过已判完的前缀（游标只在 seek / 重载时归零），
+    // 开始时刻够晚的就停。现场游玩每个指针事件都会经 `sweepPassiveBefore` 进来，不能每次整表扫。
+    const circleList = this.circles
+    while (this.passiveScanCircleFrom < circleList.length && circleList[this.passiveScanCircleFrom]!.judged) this.passiveScanCircleFrom++
+    const circles: OsuCircleState[] = []
+    for (let i = this.passiveScanCircleFrom; i < circleList.length; i++) {
+      const c = circleList[i]!
+      if (c.time >= untilMs) break
+      if (!c.judged && c.time + c.windows.meh < untilMs) circles.push(c)
+    }
+    const sliderList = this.sliders
+    const sliderDone = (s: OsuSliderState): boolean => s.head.judged && s.nested.every((n) => n.judged)
+    while (this.passiveScanSliderFrom < sliderList.length && sliderDone(sliderList[this.passiveScanSliderFrom]!)) this.passiveScanSliderFrom++
+    const sliders: OsuSliderState[] = []
+    for (let i = this.passiveScanSliderFrom; i < sliderList.length; i++) {
+      const s = sliderList[i]!
+      if (s.startTime - this.maxSliderPreemptMs >= untilMs) break
+      if (s.startTime - s.preemptMs >= untilMs || sliderDone(s)) continue
+      sliders.push(s)
+    }
+    if (circles.length === 0 && sliders.length === 0) return
+    let last = from
+    for (let g = firstGrid; g < untilMs; g++) {
+      for (const c of circles) {
+        if (c.judged) continue
+        const timeOffsetMs = g - c.time
+        if (!canBeHit(timeOffsetMs, c.windows)) {
+          this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh)
+        }
+      }
+      for (const s of sliders) {
+        if (g >= s.startTime - s.preemptMs) this.advanceSlider(s, g, false, false)
+      }
+      last = g
+    }
+    this.passiveSampledUntilMs = last
+  }
 
   advance(trackTimeMs: number): void {
     // 26c 号票：投递键先推到不早于这一帧——本帧内触发的被动判定（下面的 circle/slider/spinner
@@ -946,10 +1013,12 @@ export class OsuRuleset implements ModeRuleset {
     this.passiveBatch = batch
     this.batchHeadSlots.clear()
     try {
+      this.samplePassiveBefore(trackTimeMs)
       this.passivePass(trackTimeMs, false)
     } finally {
       this.passiveBatch = null
     }
+    if (this.passiveSampledUntilMs === null || trackTimeMs > this.passiveSampledUntilMs) this.passiveSampledUntilMs = trackTimeMs
     // 掉血游标已经超过本帧（输入先行推进过掉血，见 sweepPassiveBefore）：这段掉血与日志都已覆盖，不再积分、不再记日志（日志须单调）。
     const lagging = trackTimeMs < drainFromMs
     batch.flush(lagging ? null : (from, to) => this.healthProcessor.updateDrain(from, to, false), drainFromMs, trackTimeMs)
@@ -973,6 +1042,7 @@ export class OsuRuleset implements ModeRuleset {
     this.passiveBatch = batch
     this.batchHeadSlots.clear()
     try {
+      this.samplePassiveBefore(timeMs)
       this.passivePass(timeMs, true)
     } finally {
       this.passiveBatch = null
@@ -1144,6 +1214,10 @@ export class OsuRuleset implements ModeRuleset {
     // 正常的一帧处理，而不是"新的第一帧"（`lastAdvanceTimeMs===null` 会把这一步的帧间隔算成 0）。
     this.lastAdvanceTimeMs = drainReferenceTimeMs
     this.drainCursorMs = drainReferenceTimeMs
+    // 181：网格补采样从重推起点接着采（与上面跟踪切换记录的过滤同一个起点）。
+    this.passiveSampledUntilMs = drainReferenceTimeMs
+    this.passiveScanCircleFrom = 0
+    this.passiveScanSliderFrom = 0
     // 26c 号票：投递键同样要在这里归零——不然回退/前跳落点的键会继续背着"跳变之前"的运行时
     // 最大值，让紧接着分步 `advance()` 触发的被动判定（以及此后现场输入）的键被错误地
     // 钳到一个与新落点无关的旧值上。
@@ -1399,6 +1473,9 @@ export class OsuRuleset implements ModeRuleset {
     this.adaptiveRatesForRewinding = new Map()
     this.lastAdvanceTimeMs = null
     this.drainCursorMs = null
+    this.passiveSampledUntilMs = null
+    this.passiveScanCircleFrom = 0
+    this.passiveScanSliderFrom = 0
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
     this.judgementStack.clear()
@@ -1714,7 +1791,8 @@ export class OsuRuleset implements ModeRuleset {
     slider.tracking = tracking
   }
 
-  private advanceSlider(slider: OsuSliderState, trackTimeMs: number, exclusive = false): void {
+  /** `emitLoop`：181 的网格补采样（`samplePassiveBefore`）传 false，循环音只在 advance 自己的时刻重新断言。 */
+  private advanceSlider(slider: OsuSliderState, trackTimeMs: number, exclusive = false, emitLoop = true): void {
     // 迟滞（P1-37）：本次求值（含下面到期的嵌套物件）都以上一次求值的追踪状态选半径，对应官方每帧
     // `updateTracking(IsMouseInFollowArea(Tracking))` 读的是上一帧的 `Tracking`。
     const wasTracking = slider.tracking
@@ -1723,7 +1801,7 @@ export class OsuRuleset implements ModeRuleset {
     // `soundListener` 缺席（未装配/已卸载）时不做无意义的位置计算。
     // 54：开始之前也可能在追踪（见 `isTrackingAt`），循环音另有开始时刻门（`DrawableSlider.cs:245`
     // `Tracking.Value && Time.Current >= HitObject.StartTime`）。
-    if (this.soundListener) {
+    if (emitLoop && this.soundListener) {
       const ball = this.ballPositionAt(slider, trackTimeMs)
       this.soundListener({
         kind: 'loop',
