@@ -180,12 +180,13 @@
 
   function resizeTo(target: number, now: number, toRest: boolean): void {
     if (!buttonEl) return
-    // 先读当前（可能还在 CSS 过渡中途的）宽度，再关掉 CSS 过渡：顺序反了会读到已经被冻结的值。
-    const current = buttonEl.getBoundingClientRect().width
+    // 182：当前宽度不读 DOM（pointerenter / leave 的处理函数里读几何会强制一遍布局，展开中指针停在按钮上时每次悬停起止多一遍）：
+    // JS 正接管着就取它此刻的值（展开 / 收起 / 上一段悬停），否则就在展开态的静止宽（`resizeTo` 只在展开态调用）。
+    const current = widthOwned ? sample(widthChan, now) : initialPx()
     widthTargetIsRest = toRest
     widthOwned = true
-    // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 过渡）：否则宽度会跳到 CSS 的目标值（展开 160、收起 0）。
-    // 悬停门槛是 128，所以悬停可以在展开过渡中途开始，当前宽度远小于 160 也是常见的。
+    // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 的 opacity 过渡）：否则宽度会跳到 CSS 的终态值（展开 160、收起 0）。
+    // 悬停门槛是 128，所以悬停可以在展开中途开始，当前宽度远小于 160 也是常见的。
     buttonEl.style.width = `${current}px`
     buttonEl.classList.add('is-resizing')
     widthChan.base = current
@@ -315,15 +316,18 @@
     else if (!open && hovered) endHover(now)
   }
 
+  /** 上一帧读取段里读到的屏上宽。指针进出的处理函数用它判门槛、不再当场读几何（那会强制一遍布局；每帧的 `frame()` 本来就逐帧再判，最多晚一帧）。 */
+  let lastWidth = 0
+
   function handleEnter(): void {
     pointerInside = true
-    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+    syncHover(performance.now(), lastWidth)
   }
 
   /** 指针离开：记下不在里面，再判一次。已悬停才有悬停结束（`:234-243`）；没开始过的悬停不发 `OnHoverLost`（框架只对收到过 `HoverEvent` 的按钮发）。 */
   function handleLeave(): void {
     pointerInside = false
-    syncHover(performance.now(), buttonEl?.getBoundingClientRect().width ?? 0)
+    syncHover(performance.now(), lastWidth)
   }
 
   /**
@@ -402,6 +406,7 @@
     // `05f` U7 的公式也按屏上宽逐帧对（允许落后一帧）。
     // 悬停放大从 ≥ 128 往上走，复原回 160 的 OutElastic 过冲最低约 132，展开 / 收起的宽过 128 的那一帧晚一帧，判定结果不变。
     const width = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    lastWidth = width
     const rest = initialPx()
     if (labelEl) labelEl.style.opacity = String(clamp01((width / rest - 0.5) / 0.3))
     // 按下的白层只在宽 ≥ 0.8 × 初始宽时出现（官方 `OnMouseDown` 是指针输入，过 `HandlePositionalInput` 的门槛，`:297`）；
