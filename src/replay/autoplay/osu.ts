@@ -14,9 +14,9 @@
 //
 // **`advance()`-先于-`applyInput()` 的顺序陷阱**（`player.ts` 头注释、25 号票报告"最不确定的两处"
 // 之一）：`ReplayPlayer.advanceTo()` 对每一帧先调 `ruleset.advance(frame.timeMs)` 再施加这一帧的
-// 输入，所以如果在某个关键判定时刻 T 恰好放一个采样点，`advance(T)` 会用**上一个**采样点的（略微
-// 滞后的）光标位置去判定这一刻——本文件因此不假设"在 T 有采样就等于判定时读到 T 的精确位置"，而是
-// 依赖"采样足够密"这一更宽松的近似：滑条跟随圈/转盘角速度阈值都留了远超过一步滞后所需的裕量。
+// 输入。172 起 `advanceTo()` 在每次 `advance` 之前把下一帧告诉 ruleset（`setReplayLookahead`），光标位置在相邻两帧之间
+// 线性插值、在下一帧的时刻正好是下一帧的位置（官方 `OsuFramedReplayInputHandler.CollectReplayInputs`），所以判定读到的
+// 位置不再滞后一帧；转盘的旋转积分仍只读已施加的采样（见下面一段）。
 
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
 import { inQuad, outQuad } from '../../design/officialEasing.ts'
@@ -62,8 +62,7 @@ const SPINNER_RADIUS = 50
 // `frame.timeMs === action.timeMs`。
 //
 // 滑条跟踪从来不需要这套错位——`isTrackingAt` 用的是 `positionAt` 插值查询任意时刻的位置，不是
-// 窗口累加，即使查询时刻本身的采样还没落地，插值/夹取到最近已知点的误差在正常滑条速度下也远小于
-// 跟随圈半径，见 `framesForSlider`。
+// 窗口累加；查询时刻在最后一个已施加的采样之后时，172 起朝回放的下一帧插值（`CursorTrack.setLookahead`）。
 
 interface Pt {
   time: number

@@ -339,9 +339,11 @@ test('R1 回放：光标精灵走回放里的坐标、按回放的按下放大�
   for (const s of moving) {
     expect(s.cursor.visible, `t=${s.trackTimeMs.toFixed(0)} 回放里光标总显示`).toBe(true)
     expect(s.cursor.alpha, '回放里光标不淡出').toBeCloseTo(1, 5)
-    // 回放帧每 100 ms 一帧，渲染时刻落在两帧之间时光标停在较早那一帧上；容差 = 一帧的行程（5.6 osu px）加余量。
-    const want = play.toCanvas(posAt(Math.floor(s.trackTimeMs / 100) * 100).x, posAt(Math.floor(s.trackTimeMs / 100) * 100).y)
-    expect(Math.hypot(s.cursor.x - want.x, s.cursor.y - want.y), `t=${s.trackTimeMs.toFixed(0)} 光标位置`).toBeLessThan(8 * play.scale)
+    // 回放帧每 100 ms 一帧；172 起渲染时刻落在两帧之间时光标在前后两帧之间线性插值（官方 `OsuFramedReplayInputHandler.cs:24`
+    // `Interpolation.ValueAt(CurrentTime, StartFrame.Position, EndFrame.Position, …)`），帧在一条直线上匀速，所以插值就是 posAt(t)。
+    // 容差 1.5 osu px：停在较早那一帧上（172 之前）的误差在 0–5.6 px 之间均匀分布，几十个采样里必有超过它的。
+    const want = play.toCanvas(posAt(s.trackTimeMs).x, posAt(s.trackTimeMs).y)
+    expect(Math.hypot(s.cursor.x - want.x, s.cursor.y - want.y), `t=${s.trackTimeMs.toFixed(0)} 光标位置`).toBeLessThan(1.5 * play.scale)
     maxExpand = Math.max(maxExpand, s.cursor.expandScale)
   }
   // 3000 按下、5000 松开：按住期间稳在 1.2（`OsuCursorContainer.cs:129-139`）。
