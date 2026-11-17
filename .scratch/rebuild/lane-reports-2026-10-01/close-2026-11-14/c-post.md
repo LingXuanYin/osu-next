@@ -129,6 +129,9 @@ F-08 本身两边都绿，但去掉延后时，每次在结算页淡出的前 8 
 
 - `npm run check`：退出 0，9781 / 9781（`c-post/197/check-tail.txt`）。本分支没有改 `src/` 与 `tests/`。
 - 远端回归 121 / 129 / 177 / 139（`39d530f9`，与本分支的 `src/`、`tests/` 相同）：4 个 spec 文件 17 passed（`c-post-197-reg`，`c-post/197/reg-121-129-177-139.txt`）。
+- 并入集成分支 `815e8a01` 之后（合并提交 `a4fcfeb3`）：
+  - `npm run check` 退出 0，9794 / 9794（`c-post/197/check-tail-merged.txt`）；
+  - 远端 121 / 129 / 177 / 139 共 17 passed（`c-post-197-reg-merged`）。
 - 没有改用户看得见的东西，所以没有跑 impeccable，也没有截图。
 
 ## 交回 leader
