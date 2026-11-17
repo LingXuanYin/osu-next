@@ -1,6 +1,6 @@
 # 113：46b 之后剩下的三处每帧开销与跟随问题
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：enhancement（性能 / 观感 parity） · **区域**：结算页、游玩光标、主菜单推屏
 **来源**：收尾批次段 c-perf（46b，2026-11-16）实现方回报
@@ -39,3 +39,5 @@
 第 2 条（游玩中 elementFromPoint）needs-repro：只有量出来才能定要不要动。复现与读数：本机 `node tools/local/e2e.mjs <槽位> <端口> --gpu`（先读 tools/local/README.md）起一局任意谱面游玩，页内用 PerformanceObserver(longtask/long-animation-frame) + 在 cursorDisplay 的 host.elementFromPoint 外包 performance.now() 采 600 帧：看 (a) elementFromPoint 单次耗时 p50/p95，(b) 它之前同帧是否已有写入（layout/style 脏）导致强制重算，(c) 占游玩帧预算百分比（60Hz 16.7 ms）。判据：p95 < 0.3 ms 且占比 < 3% 则关闭为 wontfix（官方也是每帧取）；否则做法首选「指针没动且提供者集合没变时复用上一帧结果」（官方走自己的输入树不需要，浏览器里指针静止时命中目标只会因 DOM 变化而变，可在提供者 register/unregister 与 pointermove 时置脏），不要引入节流造成悬停判定滞后。
 
 相关：140 item 4 已有成对重测与诊断位，可把本读数并进去。
+
+- 2026-11-17 leader 关票：并入集成分支 `47371632`。c-repro1：第 2 条 elementFromPoint 成对净代价（同局交替真调用 / stub）每帧在噪声内，约 ±0.25 ms，最多 1.4% 帧预算；单次读数 p95 2.0 ms 是把帧尾样式重算提前，不是多做一遍。leader 接受成对读数为判据（分诊字面判据量的是单次调用，不是净代价），不改产品。第 1、3 条分诊时已 wontfix。

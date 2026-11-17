@@ -143,6 +143,11 @@ export class CursorDisplay {
     return this.hovered === node
   }
 
+  /** 最近一次鼠标输入的页面客户端坐标；从未有鼠标来源（官方 `lastMouseSource == null`）时为空。146：恢复门问「光标中心在不在游玩区内」（`OsuResumeOverlay.cs:69`）。 */
+  pointerPosition(): { readonly x: number; readonly y: number } | null {
+    return this.hasPointer ? { x: this.x, y: this.y } : null
+  }
+
   // ---- 输入事件（时间是调用方的毫秒时基，与 `frame` 的 `now` 同一个） ----
 
   pointerMove(x: number, y: number, buttons: number, nowMs: number): void {

@@ -1,6 +1,6 @@
 // 21e 1b-A2：osu 渲染器的失败掉落与物件层淡出——真实 `OsuPlayfieldRenderer` + 真实 `OsuRuleset`，在 Node 里渲染（不读像素，断言读 Pixi 场景图的真实状态）。
 //
-// 三处桩同 taiko 的渲染器单测（`taikoRendererTestKit.mts`：Image / window / indexedDB / document），另把 `document` 换成带 `fonts` 与 `documentElement` 的版本、补 `getComputedStyle`
+// 三处桩同 taiko 的渲染器单测（`taikoRendererTestKit.mts`：Image / window / document），另把 `document` 换成带 `fonts` 与 `documentElement` 的版本、补 `getComputedStyle`
 // （命中圈数字是 Pixi `Text`，构造时要读字体族）。随机源经渲染器的状态簿注入定值。
 //
 // 期望值全是手算的字面数字，式子写在注释里；画布像素的换算用 `createOsuPlayfieldTransform`（全仓唯一的 osu pixel ↔ 画布像素换算点）。

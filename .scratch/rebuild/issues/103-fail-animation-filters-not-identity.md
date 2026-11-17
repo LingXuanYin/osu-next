@@ -1,6 +1,6 @@
 # 103：失败演出的高低通整局串在音乐通路上，停在非恒等截止
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug · **区域**：游玩音频（失败演出）
 **来源**：收尾批次段 c-audio（63，2026-11-16）实现方回报
@@ -46,3 +46,5 @@
 2. 「载入屏扫频的挂接与放行、duck 第一次建链仍是断开后重接，负载下可能漏一个渲染量子」：这条没有量过，不在本票范围；需要的话另开 needs-repro 票（带负载 burn-ctl 量 ≥310 次，判据同 63 的 E9）。
 
 【Acceptance / 先红】(1) 单测接缝（node --test，不需浏览器）：为 Gameplay 的滤镜装配抽一个纯函数/小模块（如 src/screens/failFilterRest.ts：createFailFilters(ctx) 返回 {lowpass, highpass} 并设好静息值），仿 src/audio/musicBusWiring.test.mts 的 fake AudioContext 写法断言：44.1k 下 lowpass.frequency.value === 22050、highpass === 0；48k 下 24000 / 0；失败扫频曲线首点 === 0.45·sr（19845 / 21600）；reset 之后回到恒等值。先红：现在是 22049 / 1。(2) 远端复核一条：仿 c-audio 的离线逐样本探针，失败演出前的静息链输出与输入逐样本相等（差 < 1e-7），读数入库。(3) 回归：src/screens/gameplayFailSequence 现有单测、21d-1/21d-2、27-2（tests/27-2*）、72 相关的回放扫频用例必须仍绿（它们读的是模型值与 AudioParam 值，夹值后 AudioParam 首点会从 22049 变 19845，若有断言要同步订正并写明理由 = 63 的夹值）。
+
+- 2026-11-17 leader 关票：并入集成分支 `5eb72a15`。c-play4：先红 failFilterRest.test.mts + tests/103-fail-filter-rest.spec.ts；27-2 期望改为 min(cap, 模型值)。

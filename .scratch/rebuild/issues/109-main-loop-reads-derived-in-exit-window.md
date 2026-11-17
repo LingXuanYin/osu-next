@@ -1,6 +1,6 @@
 # 109：游玩屏离场的 inert 窗口里主循环照跑，仍会读其他 `$derived`
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（潜在） · **区域**：游玩屏主循环
 **来源**：收尾批次段 c-play4（48k，2026-11-16）实现方回报
@@ -46,3 +46,5 @@
 1. 先红：这条警告生产构建里没有，Playwright 看不到。红的证据靠一次性 dev 探针（写成 .tmp/109-*/probe.tmp.mjs，不入库）：npm run dev 起服务（端口 42000-42999 之内，槽位 109），无头 Chromium 走 48k 票面的三条流程（暂停→继续、失败→退出、通关→结算，各至少一次离场），收集 console 里包含 'derived_inert' 的 warning 条数与堆栈。改前读数必须 > 0 且堆栈指向这三处（这是先红），改后为 0；两份读数存入证据目录。
 2. 常驻用例：本仓没有 dev 构建的 e2e 通道，不要为这一条另建基建。常驻护栏可选做成源码级单测（node:test 读 Gameplay.svelte，断言 loop 函数体文本里不出现 `showHud`/`visualTargets`/`isWatching` 的 $derived 名，只出现函数形式），是否值得由实现方在报告里给一句判断；做不做都不阻塞关票。
 3. 跑 npm run check 与 tests/48k 相关、gameplay-four-modes 回归。
+
+- 2026-11-17 leader 关票：并入集成分支 `5eb72a15`。c-play4：主循环改读 compute 函数，$derived 只留给模板与 $effect；故事板两项查询按 storyboard 身份缓存。远端 dev 构建五条离场流程改前改后都是 0 条 derived_inert（票面本就写的是潜在问题），leader 裁定保留这一结构性修正；整段回归 0 红。

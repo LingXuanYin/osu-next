@@ -15,7 +15,7 @@ test('has：皮肤给得出 URL 就是有；texture：把 data URI 解成字节�
   })
   assert.equal(source.has('hit300'), true)
   assert.equal(source.has('nope'), false)
-  assert.deepEqual(source.texture('hit300'), { bytes: new Uint8Array([1, 2, 3, 250]), scaleAdjust: 1 })
+  assert.deepEqual(source.texture('hit300'), { bytes: new Uint8Array([1, 2, 3, 250]), mime: 'image/png', scaleAdjust: 1 })
   assert.equal(source.texture('hd')?.scaleAdjust, 2)
   assert.equal(source.texture('nope'), undefined)
 })
@@ -37,4 +37,14 @@ test('不是 base64 data URI 的结果（不该出现，但来自皮肤链内部
   const source = createSkinSpriteSource({ getTextureUrl: () => 'blob:http://x/1' })
   assert.equal(source.has('a'), true)
   assert.equal(source.texture('a'), undefined)
+})
+
+// 108：解码要用 data URI 自带的 MIME，不能让纹理缓存按键名猜（键没有扩展名会猜成 image/png，SVG 字节配 png 类型解码失败）。
+test('texture：mime 取自 data URI（内置默认层给的是 image/svg+xml）；没写 MIME 的退回 image/png', () => {
+  const source = createSkinSpriteSource({
+    getTextureUrl: (name) => (name === 'svg' ? dataUri([60, 115], 'image/svg+xml') : name === 'jpg' ? dataUri([1], 'image/jpeg') : name === 'bare' ? 'data:;base64,AQ==' : null),
+  })
+  assert.equal(source.texture('svg')?.mime, 'image/svg+xml')
+  assert.equal(source.texture('jpg')?.mime, 'image/jpeg')
+  assert.equal(source.texture('bare')?.mime, 'image/png')
 })
