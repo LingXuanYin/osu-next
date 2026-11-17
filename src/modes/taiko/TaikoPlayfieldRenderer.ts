@@ -456,7 +456,7 @@ function worldRect(target: Container): DrumRollPixelRect {
 /**
  * 18g（D245/D246）：把一个字形精灵摆成以原点居中、按官方 `SpriteIcon` 规则适配进 `box` × `box` 方框的样子（`SpriteIcon.cs:154-158`）：
  * 字形的墨迹框（不是 em 格）按 `min(box/墨迹宽, box/墨迹高)` 等比缩放，墨迹中心落在原点；再乘 `scaleX`（官方 `Scale = (0.8, 1)`）。
- * 185：字形是一张正好是墨迹框的白色贴图（`taikoTextures.ts` 的 `TAIKO_GLYPHS`，开 mipmap；官方 `SpriteIcon` 也是贴图），所以显示尺寸 = 墨迹框 × 比例。
+ * 185：字形是一张正好是墨迹框的白色贴图（`taikoTextures.ts` 的 `TAIKO_GLYPHS`，不开 mipmap，见该处注释；官方 `SpriteIcon` 也是贴图），所以显示尺寸 = 墨迹框 × 比例。
  * 返回墨迹的显示高度（钩子的 `iconDiameter` 读它）。
  */
 function fitGlyph(sprite: Sprite, name: TaikoGlyphName, box: number, scaleX: number): number {
@@ -470,15 +470,9 @@ function fitGlyph(sprite: Sprite, name: TaikoGlyphName, box: number, scaleX: num
   return inkH * s
 }
 
-/** 字形贴图：取皮肤层里的内置贴图并开 mipmap（字形缩小显示，不开 mipmap 会闪）。第一次渲染之前设置，之后这张贴图一直带着。 */
+/** 字形贴图：皮肤层里的内置贴图（不开 mipmap，原因见 `TAIKO_GLYPHS`）。 */
 function glyphTexture(name: TaikoGlyphName): Texture {
-  const texture = getSkinTextureSync(name)
-  const source = texture.source
-  if (!source.autoGenerateMipmaps) {
-    source.autoGenerateMipmaps = true
-    source.style.mipmapFilter = 'linear'
-  }
-  return texture
+  return getSkinTextureSync(name)
 }
 
 /**
