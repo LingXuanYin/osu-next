@@ -326,7 +326,7 @@ test('D374：帧数 ≤ 0 的动画不画、不请求任何素材（官方 `Text
 async function skinStage(storyboard: Storyboard, skinTextures: Record<string, { size: [number, number]; scaleAdjust?: number }>) {
   const skin = {
     has: (name: string) => name in skinTextures,
-    texture: (name: string) => (name in skinTextures ? { bytes: new Uint8Array(skinTextures[name].size), scaleAdjust: skinTextures[name].scaleAdjust ?? 1 } : undefined),
+    texture: (name: string) => (name in skinTextures ? { bytes: new Uint8Array(skinTextures[name].size), mime: 'image/png', scaleAdjust: skinTextures[name].scaleAdjust ?? 1 } : undefined),
   }
   const cache = new StoryboardTextureCache({
     resolveAsset: () => new Uint8Array([100, 50]),

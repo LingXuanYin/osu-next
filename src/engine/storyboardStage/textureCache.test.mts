@@ -292,7 +292,7 @@ test('皮肤键：字节取自皮肤、不碰归档；ScaleAdjust 随条目记�
       const texture = makeTexture(32, 16)
       return { texture, dispose: () => texture.destroy(true) }
     },
-    skin: { texture: (name) => (name === 'hd' ? { bytes: bytes(7), scaleAdjust: 2 } : undefined) },
+    skin: { texture: (name) => (name === 'hd' ? { bytes: bytes(7), mime: 'image/png', scaleAdjust: 2 } : undefined) },
   })
   await cache.prefetch(['skin:hd', 'a.png', 'skin:none'])
   assert.equal(cache.status('skin:hd'), 'ready')
@@ -301,5 +301,23 @@ test('皮肤键：字节取自皮肤、不碰归档；ScaleAdjust 随条目记�
   assert.equal(cache.scaleAdjust('a.png'), 1)
   assert.equal(cache.status('skin:none'), 'missing', '皮肤里没有的键不回落到归档（回落是计划帧时就决定了的）')
   assert.ok(!archiveCalls.some((n) => n.startsWith('skin:')), '皮肤键从不拿去问归档')
+  cache.dispose()
+})
+
+// 108：皮肤键的解码 MIME 取皮肤给的（`SkinSpriteTexture.mime`），不按缓存键（`skin:hitcircle`，没有扩展名）猜——猜出来是 image/png，内置层的 SVG 就解码失败、精灵被当缺失。
+test('皮肤键：解码用皮肤给的 MIME（SVG 不被猜成 image/png）；故事板自己的文件仍按文件名猜', async () => {
+  const mimes: string[] = []
+  const cache = new StoryboardTextureCache({
+    resolveAsset: (name) => (name === 'a.jpg' ? bytes(1) : undefined),
+    decode: async (_b, mime) => {
+      mimes.push(mime)
+      const texture = makeTexture(32, 16)
+      return { texture, dispose: () => texture.destroy(true) }
+    },
+    skin: { texture: (name) => (name === 'hitcircle' ? { bytes: bytes(7), mime: 'image/svg+xml', scaleAdjust: 1 } : undefined) },
+  })
+  await cache.prefetch(['skin:hitcircle', 'a'])
+  assert.equal(cache.status('skin:hitcircle'), 'ready')
+  assert.deepEqual(mimes.sort(), ['image/jpeg', 'image/svg+xml'])
   cache.dispose()
 })
