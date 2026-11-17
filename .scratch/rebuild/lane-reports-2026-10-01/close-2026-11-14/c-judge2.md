@@ -1,6 +1,6 @@
 # c-judge2：181 判定采样不随帧步长变；180 被动判定时刻细节
 
-分支 `impl/c-judge2`，基于集成分支 eda14dd4，交付前并入到 d7905405。证据在 `c-judge2/181/`、`c-judge2/180/`。本段只改 `src/modes/osu/OsuRuleset.ts`、`src/modes/osu/cursorTrack.ts` 与单测，另加一个读数 spec `tests/181-judgement-sampling-perf.spec.ts`；不碰 `.svelte` / CSS，无 impeccable 项、无截图项（用户看得见的只有分数 / 连击 / HP 读数）。taiko / mania 核对后一致，没改。
+分支 `impl/c-judge2`，基于集成分支 eda14dd4，交付前并入到 0c7f4e53。证据在 `c-judge2/181/`、`c-judge2/180/`。本段只改 `src/modes/osu/OsuRuleset.ts`、`src/modes/osu/cursorTrack.ts` 与单测，另加一个读数 spec `tests/181-judgement-sampling-perf.spec.ts`；不碰 `.svelte` / CSS，无 impeccable 项、无截图项（用户看得见的只有分数 / 连击 / HP 读数）。taiko / mania 核对后一致，没改。
 
 ## 181：滑条跟踪 / tick / 尾宽限按 1 ms 网格补采样
 
@@ -100,8 +100,10 @@
 | `final-reg-1` | 25d7debc（180 + 并入 46a3bdef） | `remote-list.txt` 30 个 spec | 148 passed |
 | `final-spin-1` | 3a0b376d（`samplesAfterSeq` 起点追补） | 转盘 / 现场输入 8 个 spec（`final-spin-list.txt`） | 46 passed |
 | `final-reg-2` | 55a1fb24（再并入 d7905405） | 同 30 个 | 148 passed |
+| `final-reg-3` | ac582251（再并入 45acb989，173 渲染改动） | 同 30 个 | 148 passed |
+| `final-reg-4` | 64559815（再并入 0c7f4e53，只动 `Results.svelte` / 主菜单 / 工具栏） | 30 个里经过结算页的 9 个（`final-results-list.txt`） | 54 passed |
 
-`npm run check`：并入 d7905405 后（55a1fb24）9757/9757（`c-judge2/check-tail20-merged.txt`）。
+`npm run check`：55a1fb24 9757/9757；ac582251 与 64559815 都是 9774/9774（`c-judge2/check-tail20-merged.txt` 是最后一次）。
 
 ## 受影响面
 
