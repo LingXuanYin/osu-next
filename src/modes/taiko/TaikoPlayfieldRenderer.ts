@@ -368,16 +368,22 @@ function frameIndexOf(frames: readonly LegacyFrame[], sprite: Sprite): number {
 }
 
 /** 48e：皮肤链（谱面层在前、玩家层在后）上逐层问三档旧版爆炸。没有导入皮肤时三档都是 null。 */
-async function loadLegacyExplosions(skin: ComposedSkin): Promise<Record<ExplosionResult, LegacyExplosionTextures | null>> {
+function loadLegacyExplosions(skin: ComposedSkin): Promise<Record<ExplosionResult, LegacyExplosionTextures | null>> {
+  // 179：爆炸的帧归这一套纹理（`skinTexturesFor(skin)`）：同一套里只解一次，随这一套过帧后退役。
+  const textures = skinTexturesFor(skin)
+  return textures.lazy('legacyExplosions', () => decodeLegacyExplosions(textures, skin))
+}
+
+async function decodeLegacyExplosions(textures: TaikoSkinTextures, skin: ComposedSkin): Promise<Record<ExplosionResult, LegacyExplosionTextures | null>> {
   const layers = skin.legacyLayers()
   const load = async (result: ExplosionResult): Promise<LegacyExplosionTextures | null> => {
     const name = LEGACY_HIT_NAME[result]
     for (const layer of layers) {
       // 爆炸贴图不传 `maxSize`（不裁切），帧长不读 `AnimationFramerate`。
-      const normal = await loadLayerAnimation(layer, name, Infinity, Infinity, false)
+      const normal = await loadLayerAnimation(textures, layer, name, Infinity, Infinity, false)
       if (normal === null) continue
       // 强击图只有 Great / Ok 才取（`:181-185`）；Miss 没有强击图。
-      const strong = result === 'miss' ? null : await loadLayerAnimation(layer, `${name}k`, Infinity, Infinity, false)
+      const strong = result === 'miss' ? null : await loadLayerAnimation(textures, layer, `${name}k`, Infinity, Infinity, false)
       return { normal, strong }
     }
     return null
@@ -614,7 +620,7 @@ async function tryLoadOptionalTexture(textures: TaikoSkinTextures, elementName: 
 }
 
 /** 按皮肤链装好的可选贴图、旧版爆炸与摇铃的分数字体（见 `loadTaikoSkinParts`）。 */
-interface TaikoSkinParts {
+export interface TaikoSkinParts {
   readonly optionalTextures: Map<string, Texture | null>
   readonly scoreFont: LegacySwellFont | null
   readonly legacyExplosions: Readonly<Record<ExplosionResult, LegacyExplosionTextures | null>>
@@ -622,8 +628,8 @@ interface TaikoSkinParts {
 
 const NO_LEGACY_EXPLOSIONS: Readonly<Record<ExplosionResult, LegacyExplosionTextures | null>> = { great: null, ok: null, miss: null }
 
-/** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）装好渲染器的皮肤部件。 */
-async function loadTaikoSkinParts(skin: ComposedSkin): Promise<TaikoSkinParts> {
+/** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）装好渲染器的皮肤部件。导出只为单测（179）。 */
+export async function loadTaikoSkinParts(skin: ComposedSkin): Promise<TaikoSkinParts> {
   const textures = skinTexturesFor(skin)
   await Promise.all([textures.get('taiko-don'), textures.get('taiko-kat'), textures.get('taiko-rollbody')])
   // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。

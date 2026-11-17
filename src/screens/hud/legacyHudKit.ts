@@ -8,9 +8,13 @@
 
 import type { SkinSource } from '../../skin/types.ts'
 import { legacyFrameLengthMs } from '../../modes/osu/osuLegacyFeedbackCurves.ts'
+import { Texture } from 'pixi.js'
+import { TextureOwner } from '../../modes/shared/textureSetRetirement.ts'
+import type { LegacyFontKind } from '../../skin/legacyFont.ts'
 import { loadLegacyFontKit, type LegacyFontKit, type LegacyFontSkin } from '../../skin/legacyFontKit.ts'
+import type { LegacyGlyphTexture } from '../../skin/legacyGlyphTexture.ts'
 import { legacyDisplaySize } from '../../skin/legacyTextureSize.ts'
-import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { loadImageSize } from '../../skin/loadImageTexture.ts'
 import type { LegacyHealthStyle, Rgb } from './legacyHealthModel.ts'
 
 export interface LegacyImage {
@@ -51,8 +55,28 @@ export interface LegacyHudKit {
   readonly keys: LegacyKeyKit | null
 }
 
+/**
+ * 179：HUD 的数字字体。HUD 是 DOM（字形用 `url` 铺 `<img>`），字形表里的 `texture` 只在装字形表时用来量尺寸、做裁切，之后没有任何读者：
+ * 量完立刻把这次解出来的纹理全部销毁（`Texture.from(img)` 会把纹理登记进 Pixi 的全局缓存，不销毁就永远留在里面），字形里的 `texture` 换成共用的 `Texture.EMPTY`，不留指向已销毁纹理的引用。
+ */
+async function loadMeasuredFontKit(skin: LegacyFontSkin, kind: LegacyFontKind): Promise<LegacyFontKit | null> {
+  const owner = new TextureOwner()
+  try {
+    const kit = await loadLegacyFontKit(skin, kind, { loadTexture: owner.loadImage })
+    if (kit === null) return null
+    const glyphs = new Map<string, LegacyGlyphTexture | null>()
+    for (const [name, glyph] of kit.glyphs) {
+      if (glyph) owner.trackCrop(glyph.texture)
+      glyphs.set(name, glyph === null ? null : { ...glyph, texture: Texture.EMPTY })
+    }
+    return { ...kit, glyphs }
+  } finally {
+    owner.destroyAll()
+  }
+}
+
 async function loadSized(url: string, scale: number): Promise<LegacyImage> {
-  const size = legacyDisplaySize(await loadImageTexture(url), scale)
+  const size = legacyDisplaySize(await loadImageSize(url), scale)
   return { url, width: size.width, height: size.height }
 }
 
@@ -91,7 +115,7 @@ export async function loadLegacyKeyKit(skin: LegacyFontSkin & Pick<SkinSource, '
     key: await loadNamed(skin, 'inputoverlay-key'),
     background: await loadNamed(skin, 'inputoverlay-background'),
     textColour: colour === undefined ? { r: 0, g: 0, b: 0 } : { r: colour.r, g: colour.g, b: colour.b },
-    digits: await loadLegacyFontKit(skin, 'scoreEntry', { loadTexture: loadImageTexture }),
+    digits: await loadMeasuredFontKit(skin, 'scoreEntry'),
   }
 }
 
@@ -112,11 +136,10 @@ async function safely<T>(job: () => Promise<T | null>): Promise<T | null> {
 }
 
 export async function loadLegacyHudKit(skin: LegacyFontSkin & Pick<SkinSource, 'getConfig'>, request: LegacyHudKitRequest): Promise<LegacyHudKit> {
-  const deps = { loadTexture: loadImageTexture }
   const health = request.health
   return {
-    score: request.score ? await safely(() => loadLegacyFontKit(skin, 'score', deps)) : null,
-    combo: request.combo ? await safely(() => loadLegacyFontKit(skin, 'combo', deps)) : null,
+    score: request.score ? await safely(() => loadMeasuredFontKit(skin, 'score')) : null,
+    combo: request.combo ? await safely(() => loadMeasuredFontKit(skin, 'combo')) : null,
     health: health === null ? null : await safely(() => loadLegacyHealthKit(health)),
     keys: request.keys ? await safely(() => loadLegacyKeyKit(skin)) : null,
   }

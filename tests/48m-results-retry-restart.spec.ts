@@ -19,6 +19,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installRestartSoundProbe, noteUntaggedShortStarts, restartSoundCount } from './helpers/restartSoundProbe'
 import { importMap25e, mapOsz25e } from './helpers/input25e'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { expectToolbarHidden } from './helpers/toolbarHidden'
 import {
   DEFAULT_FIXTURE,
   advanceToAssembled,
@@ -90,7 +91,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     await expect.poll(async () => await seenLoaders(page), { timeout: 15_000, message: '点「重试」：回到过渡屏，按普通重开进入' }).toContain('live/normal')
     expect(await seenLoaders(page), '不是首次进场、也不是快速重开').toEqual(['live/normal'])
     await expect(page.getByTestId('results')).toHaveCount(0)
-    await expect(page.getByTestId('toolbar'), '重开回到过渡屏：工具栏隐藏').toHaveCount(0)
+    await expectToolbarHidden(page, '重开回到过渡屏：工具栏隐藏')
     await expect.poll(() => restartSoundCount(page), { message: '重开音效响一次' }).toBe(soundsBefore + 1)
 
     await waitForGameplayPlaying(page)
@@ -123,7 +124,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     expect(await seenLoaders(page)).toEqual(['replay/normal'])
     await expect(page.getByTestId('results')).toHaveCount(0)
     await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
     await expect.poll(() => restartSoundCount(page), { message: '重开音效响一次' }).toBe(soundsBefore + 1)
     // 手动时钟：重开的过渡屏从 0 起算，推到进场缩放走完、新一局的 `Gameplay` 装配完成。
     await advanceToAssembled(page)
@@ -148,7 +149,7 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     await page.getByTestId('results-retry').click()
     await expect.poll(async () => await seenLoaders(page), { timeout: 15_000, message: 'autoplay 结算页点「重试」：普通重开' }).toContain('live/normal')
     expect(await seenLoaders(page)).toEqual(['live/normal'])
-    await expect(page.getByTestId('toolbar')).toHaveCount(0)
+    await expectToolbarHidden(page)
     await expect.poll(() => restartSoundCount(page), { message: '重开音效响一次' }).toBe(soundsBefore + 1)
     await waitForGameplayPlaying(page)
     await waitForResults(page)

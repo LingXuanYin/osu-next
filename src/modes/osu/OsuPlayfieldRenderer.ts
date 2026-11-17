@@ -32,9 +32,9 @@ import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAbout, applyFailDropAtCe
 import { installFailDropHook, readFailDropContainer, type FailDropContainerReading, type FailDropObjectReading, type FailDropSnapshot } from '../shared/failDropHook.ts'
 import { NO_VISIBILITY, type RendererOptions } from '../shared/visibilityWiring.ts'
 import { OsuFlashlightDimPicker, OsuFlashlightFollower, osuFlashlightCentreCanvas, osuFlashlightElapsedFrameMs, osuFlashlightSliderDim } from './osuFlashlight.ts'
-import { loadLegacyFontKit, type LegacyFontKit } from '../../skin/legacyFontKit.ts'
+import type { LegacyFontKit } from '../../skin/legacyFontKit.ts'
 import { LegacyGlyphRow } from '../../skin/legacyGlyphRow.ts'
-import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { loadOwnedFontKit } from '../shared/ownedFontKit.ts'
 import { installLegacyGlyphHook, type LegacyGlyphReading, type LegacyGlyphSnapshot } from '../../skin/legacyGlyphHook.ts'
 import { osuSliderTickPreemptMs } from './osuHdTick.ts'
 import {
@@ -242,7 +242,7 @@ function requiredTextureNames(): string[] {
 }
 
 /** 按皮肤链装好的旧版部件与可选贴图（见 `loadOsuSkinParts`）。 */
-interface OsuSkinParts {
+export interface OsuSkinParts {
   readonly optionalTextures: Map<string, Texture | null>
   readonly hitCircleFont: LegacyFontKit | null
   readonly legacySpinner: LegacySpinnerAssets | null
@@ -250,8 +250,8 @@ interface OsuSkinParts {
   readonly legacyCursor: LegacyCursorSkins
 }
 
-/** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）把渲染器的皮肤部件全部装好：必需纹理解码、可选贴图、命中圈数字字体、旧版转盘、旧版反馈部件、旧版光标。 */
-async function loadOsuSkinParts(skin: ComposedSkin): Promise<OsuSkinParts> {
+/** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）把渲染器的皮肤部件全部装好：必需纹理解码、可选贴图、命中圈数字字体、旧版转盘、旧版反馈部件、旧版光标。 导出只为单测（179：换皮肤后旧套纹理销毁）。 */
+export async function loadOsuSkinParts(skin: ComposedSkin): Promise<OsuSkinParts> {
   const textures = skinTexturesFor(skin)
   await Promise.all(requiredTextureNames().map((name) => textures.get(name)))
   const optionalNames = ['sliderstartcircle', 'sliderstartcircleoverlay', 'sliderendcircle', 'sliderendcircleoverlay']
@@ -262,7 +262,8 @@ async function loadOsuSkinParts(skin: ComposedSkin): Promise<OsuSkinParts> {
     }),
   )
   // 39e：皮肤带命中圈数字字体（`{HitCirclePrefix}-0` 存在，逐层判断的官方 HasFont）时装字形表；整套缺 `-0` 时为 null，画内置数字（已知偏离，见 `ComposedSkin.providesLegacyFont`）。
-  const hitCircleFont = await loadLegacyFontKit(skin, 'hitCircle', { loadTexture: loadImageTexture })
+  // 179：字形纹理归这一套（`textures`），同一套里只解一次，随它退役。
+  const hitCircleFont = await loadOwnedFontKit(textures, skin, 'hitCircle')
   // 39f：转盘按官方选新式 / 旧式（`OsuLegacySkinTransformer.cs:267-275`，逐层判 `spinner-background` / `spinner-top`）；两张都没有时画内置转盘。
   const spinnerStyle = legacySpinnerKindOfSkin(skin)
   const legacySpinner = spinnerStyle === null ? null : await loadLegacySpinnerAssets(spinnerStyle, skin)
