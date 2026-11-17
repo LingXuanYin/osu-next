@@ -1,11 +1,9 @@
 // 39h 第一阶段：mania 渲染器单测共用件（只给 `ManiaPlayfieldRenderer.skinColumns.test.mts` 用，不是产品代码）。
 // 照 `src/modes/taiko/taikoRendererTestKit.mts` 的桩写一份 mania 的：真实的 `ManiaPlayfieldRenderer`（`create()` →
-// 构造函数、`render()`）在 Node 里跑，四处桩都是为了让产品代码能走到构造与绘制，不改变它的判定：
+// 构造函数、`render()`）在 Node 里跑，三处桩都是为了让产品代码能走到构造与绘制，不改变它的判定：
 //   1. `globalThis.Image` / `HTMLImageElement`：皮肤纹理桥 `decodeImage` 要 `new Image()`；桩按 data URI 读 PNG 的 IHDR 尺寸。
 //   2. `globalThis.window`：`EventTarget`，渲染器的测试钩子 `__owManiaColumns` 装在这里，`dispose()` 里删。
-//   3. `globalThis.indexedDB`：`applyImportedSkin`/`clearImportedSkin` 会写生产 IndexedDB，Node 里没有；一调就失败，
-//      两条路径都只为「刷新后仍生效」持久化，失败可以接受，内存里的皮肤状态已经生效（同 taiko kit 的说明）。
-//   4. `globalThis.document`：Pixi 的 `Graphics.fill` 渐变路径要建 canvas；这里只给到「建得出来」的最小桩。
+//   3. `globalThis.document`：Pixi 的 `Graphics.fill` 渐变路径要建 canvas；这里只给到「建得出来」的最小桩。
 // 没有 WebGL：断言读的是渲染器写进 Pixi 的状态（钩子读数），不读像素；像素由 `tests/39h-mania-legacy-skin-columns.spec.ts` 覆盖。
 //
 // **预期值纪律**：测试里的期望值由官方规则手写（出处写在各自注释里），不 import `columns.ts` / `maniaColumnTextures.ts`
@@ -62,30 +60,21 @@ class FakeImage {
 const canvasContextStub = new Proxy({}, { get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => undefined), set: () => true })
 const fakeDocument = { createElement: () => ({ width: 1, height: 1, getContext: () => canvasContextStub }) }
 
-const failingIndexedDb = {
-  open(): { error: Error; result: undefined; onerror: (() => void) | null; onsuccess: (() => void) | null; onupgradeneeded: (() => void) | null } {
-    const request = { error: new Error('maniaRendererTestKit: indexedDB is stubbed out (node --test)'), result: undefined, onerror: null as (() => void) | null, onsuccess: null as (() => void) | null, onupgradeneeded: null as (() => void) | null }
-    queueMicrotask(() => request.onerror?.())
-    return request
-  },
-}
+type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; document?: unknown }
 
-type StubbedGlobals = { Image?: unknown; HTMLImageElement?: unknown; window?: unknown; indexedDB?: unknown; document?: unknown }
-
-/** 装四处桩，`t.after` 里还原（与 taiko kit 同一套写法）。返回 `onCleanup`：登记的清理在桩还装着时先跑。 */
+/** 装三处桩，`t.after` 里还原（与 taiko kit 同一套写法）。返回 `onCleanup`：登记的清理在桩还装着时先跑。 */
 export function installManiaStubs(t: TestContext): { onCleanup: (fn: () => void) => void } {
   const g = globalThis as StubbedGlobals
-  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, indexedDB: g.indexedDB, document: g.document }
-  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, indexedDB: 'indexedDB' in g, document: 'document' in g }
+  const saved: StubbedGlobals = { Image: g.Image, HTMLImageElement: g.HTMLImageElement, window: g.window, document: g.document }
+  const had = { Image: 'Image' in g, HTMLImageElement: 'HTMLImageElement' in g, window: 'window' in g, document: 'document' in g }
   g.Image = FakeImage
   g.HTMLImageElement = FakeImage
   g.window = new EventTarget()
-  g.indexedDB = failingIndexedDb
   g.document = fakeDocument
   const cleanups: (() => void)[] = []
   t.after(() => {
     for (const fn of cleanups.reverse()) fn()
-    for (const k of ['Image', 'HTMLImageElement', 'window', 'indexedDB', 'document'] as const) {
+    for (const k of ['Image', 'HTMLImageElement', 'window', 'document'] as const) {
       if (had[k]) g[k] = saved[k]
       else delete g[k]
     }

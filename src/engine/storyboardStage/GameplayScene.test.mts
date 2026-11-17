@@ -201,7 +201,7 @@ test('prefetchStoryboard：预载全部帧素材（动画的每一帧都要）�
 test('UseSkinSprites：声明了就走皮肤优先（预载的是皮肤那份，皮肤没有的回落到归档）；没声明时皮肤即使有同名图也不看', async () => {
   const skin = {
     has: (name: string) => name === 'fg' || name === 'an0' || name === 'an1' || name === 'an2',
-    texture: (name: string) => (name === 'fg' ? { bytes: new Uint8Array([7, 7]), scaleAdjust: 1 } : name.startsWith('an') ? { bytes: new Uint8Array([9, 9]), scaleAdjust: 1 } : undefined),
+    texture: (name: string) => (name === 'fg' ? { bytes: new Uint8Array([7, 7]), mime: 'image/png', scaleAdjust: 1 } : name.startsWith('an') ? { bytes: new Uint8Array([9, 9]), mime: 'image/png', scaleAdjust: 1 } : undefined),
   }
   const declared = { ...storyboard(), useSkinSprites: true }
   const resolved: string[] = []
