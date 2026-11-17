@@ -798,6 +798,7 @@ export class OsuRuleset implements ModeRuleset {
     this.spinners = spinners
     this.passiveScanCircleFrom = 0
     this.passiveScanSliderFrom = 0
+    this.resetPassiveLoopScan()
     this.maxSliderPreemptMs = sliders.reduce((m, s) => Math.max(m, s.preemptMs), 0)
     this.tickToSpinner = tickToSpinner
     this.beatmapControlPoints = beatmap.controlPoints
@@ -926,6 +927,12 @@ export class OsuRuleset implements ModeRuleset {
   /** 181：`samplePassiveBefore` 的扫描起点——`circles` / `sliders` 里已判完的前缀长度（惰性推进，seek / 重载归零）。 */
   private passiveScanCircleFrom = 0
   private passiveScanSliderFrom = 0
+  /** 188：`passivePass` 的扫描起点——滑条表里已退役的前缀、转盘表（只给扫除模式）里已判完的前缀长度（惰性推进，seek / 重载归零）。 */
+  private passiveLoopSliderFrom = 0
+  private passiveScanSpinnerFrom = 0
+  /** 188：已退役的滑条——全部判完、结束时刻已过、`tracking` 已落到 false，并且在满足这三条之后经 `advanceSlider`（会发循环音状态）求值过一次，
+   *  所以 `SamplePlayer` 已经收到过「不响」。之后每次再求值只会重复断言同一个状态，`passivePass` 不再碰它。`seekTo` 清空（判定被撤销、跟踪状态重算）。 */
+  private passiveRetiredSliders = new Set<OsuSliderState>()
   /** 181：滑条出现时刻 = 开始 − preempt，扫描按它提前停；同一张谱 preempt 都一样，取最大值只是不依赖这一点。 */
   private maxSliderPreemptMs = 0
 
@@ -1076,7 +1083,15 @@ export class OsuRuleset implements ModeRuleset {
    * 调用本身会推进音效循环与转盘的光标消费，没有判定时不应产生这些副作用。
    */
   private passivePass(trackTimeMs: number, sweep: boolean): void {
-    for (const c of this.circles) {
+    // 188：三张表都按开始时刻升序（解析器稳定排序，`parser.ts` 的 `stableSortByTime`），只扫「游标之后、开始时刻早于本次时刻」的那一段——
+    // 现场游玩每个指针事件都经 `sweepPassiveBefore` 进来，整表扫随物件数线性。游标只越过「不会再有任何判定 / 状态变化」的前缀，
+    // 跳过的物件与原来整表扫时的空操作一一对应，所以判定、入账顺序都与原来相同（`seekTo` / `dispose` / 装载把游标归零）。
+    const circleList = this.circles
+    while (this.passiveScanCircleFrom < circleList.length && circleList[this.passiveScanCircleFrom]!.judged) this.passiveScanCircleFrom++
+    for (let i = this.passiveScanCircleFrom; i < circleList.length; i++) {
+      const c = circleList[i]!
+      // meh 窗不为负，开始时刻不早于本次时刻的圆圈 `canBeHit` 恒真；之后的开始时刻只会更晚。
+      if (c.time >= trackTimeMs) break
       if (c.judged) continue
       const timeOffsetMs = trackTimeMs - c.time
       if (!canBeHit(timeOffsetMs, c.windows)) {
@@ -1085,10 +1100,28 @@ export class OsuRuleset implements ModeRuleset {
         this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh)
       }
     }
-    for (const slider of this.sliders) {
-      if (!sweep || this.sliderPassiveDueAt(slider, trackTimeMs)) this.advanceSlider(slider, trackTimeMs, sweep)
+    // 滑条：游标越过「已退役」的前缀（见 `passiveRetiredSliders`）；出现时刻（开始 − preempt）晚于本次时刻的停（恰等于时就已出现，`isTrackingAt` 的下界是闭的）。
+    // 这两类在原来的整表扫里只会重复断言「循环音不响」（`SamplePlayer.setLoopState` 幂等），状态与判定都不变。
+    const sliderList = this.sliders
+    const retired = this.passiveRetiredSliders
+    while (this.passiveLoopSliderFrom < sliderList.length && retired.has(sliderList[this.passiveLoopSliderFrom]!)) this.passiveLoopSliderFrom++
+    for (let i = this.passiveLoopSliderFrom; i < sliderList.length; i++) {
+      const slider = sliderList[i]!
+      if (slider.startTime - this.maxSliderPreemptMs > trackTimeMs) break
+      if (retired.has(slider)) continue
+      if (sweep) {
+        if (!this.sliderPassiveDueAt(slider, trackTimeMs)) continue
+      } else if (slider.startTime - slider.preemptMs > trackTimeMs && !slider.tracking) continue
+      this.advanceSlider(slider, trackTimeMs, sweep)
+      if (!slider.tracking && trackTimeMs > slider.endTime && slider.head.judged && slider.nested.every((n) => n.judged)) retired.add(slider)
     }
-    for (const spinner of this.spinners) {
+    // 转盘：扫除模式下判完的什么都不做、开始时刻不早于本次时刻的两个分支都不成立，所以用判完的前缀游标并按开始时刻停；
+    // 非扫除模式照旧逐个调（判完之后阻尼 / 循环音仍要每帧推进，数量也少）。
+    const spinnerList = this.spinners
+    if (sweep) while (this.passiveScanSpinnerFrom < spinnerList.length && spinnerList[this.passiveScanSpinnerFrom]!.judged) this.passiveScanSpinnerFrom++
+    for (let i = sweep ? this.passiveScanSpinnerFrom : 0; i < spinnerList.length; i++) {
+      const spinner = spinnerList[i]!
+      if (sweep && spinner.startTime >= trackTimeMs) break
       if (!sweep || this.spinnerPassiveDueAt(spinner, trackTimeMs)) this.advanceSpinner(spinner, trackTimeMs)
       else if (!spinner.judged && !this.spunOut && trackTimeMs > spinner.startTime) {
         // 180：扫除时先把这次输入之前已经到达的光标采样换成旋转量。转满一圈的 tick / bonus 因此与这段时间里的被动判定同批、按实际先后入账
@@ -1098,6 +1131,13 @@ export class OsuRuleset implements ModeRuleset {
         if (samples.length > 0) this.consumeSpinnerSamples(spinner, samples, trackTimeMs)
       }
     }
+  }
+
+  /** 188：`passivePass` 的游标与退役表归零（装载 / seek / 释放）。 */
+  private resetPassiveLoopScan(): void {
+    this.passiveLoopSliderFrom = 0
+    this.passiveScanSpinnerFrom = 0
+    this.passiveRetiredSliders.clear()
   }
 
   /** 滑条在 `trackTimeMs` 严格晚于某个到期时刻时才算"有到期的被动判定"（扫除模式：同一时刻的输入先于被动判定，与 `advanceSlider(…, exclusive)` 一致）。 */
@@ -1243,6 +1283,20 @@ export class OsuRuleset implements ModeRuleset {
     this.passiveSampledUntilMs = drainReferenceTimeMs
     this.passiveScanCircleFrom = 0
     this.passiveScanSliderFrom = 0
+    this.resetPassiveLoopScan()
+    // 188：`passivePass` 只碰窗口内的滑条，窗口外的循环音不再每帧重复断言「不响」。seek 前可能响着的那些，在这里一次性发「不响」
+    // （原来重推的第一次 advance 会对全部滑条发，窗口内的随后被各自的求值覆盖）。
+    if (this.soundListener) {
+      for (const s of this.sliders) {
+        this.soundListener({
+          kind: 'loop',
+          loopId: `slider-${s.index}`,
+          active: false,
+          samples: s.slidingSamples,
+          position: clamp01(this.ballPositionAt(s, targetMs).x / 512),
+        })
+      }
+    }
     // 26c 号票：投递键同样要在这里归零——不然回退/前跳落点的键会继续背着"跳变之前"的运行时
     // 最大值，让紧接着分步 `advance()` 触发的被动判定（以及此后现场输入）的键被错误地
     // 钳到一个与新落点无关的旧值上。
@@ -1501,6 +1555,7 @@ export class OsuRuleset implements ModeRuleset {
     this.passiveSampledUntilMs = null
     this.passiveScanCircleFrom = 0
     this.passiveScanSliderFrom = 0
+    this.resetPassiveLoopScan()
     this.lastDeliveryKeyMs = null
     this.externalGameplayRate = 1
     this.judgementStack.clear()
