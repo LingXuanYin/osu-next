@@ -292,7 +292,7 @@ test('皮肤键：字节取自皮肤、不碰归档；ScaleAdjust 随条目记�
       const texture = makeTexture(32, 16)
       return { texture, dispose: () => texture.destroy(true) }
     },
-    skin: { texture: (name) => (name === 'hd' ? { bytes: bytes(7), scaleAdjust: 2 } : undefined) },
+    skin: { texture: (name) => (name === 'hd' ? { bytes: bytes(7), mime: 'image/png', scaleAdjust: 2 } : undefined) },
   })
   await cache.prefetch(['skin:hd', 'a.png', 'skin:none'])
   assert.equal(cache.status('skin:hd'), 'ready')
