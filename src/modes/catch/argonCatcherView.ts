@@ -10,45 +10,48 @@
 // 官方出处与单位见 `argonCatcher.ts` 头注释；残影 `CatcherTrail.cs:23-29` 是同一个 `SkinnableCatcher`
 // 加法混合，所以残影节点用同一份几何、`blendMode = 'add'`。
 
-import { Container, Graphics, GraphicsContext } from 'pixi.js'
+import { Container, type Geometry } from 'pixi.js'
+import { SmoothShapeMesh, staticSmoothShapeGeometry } from '../../engine/smoothShapesView.ts'
 import { argonCatcherShapes, type ArgonCatcherShape } from './argonCatcher.ts'
 
 /** 几何放大倍数：形状按本地单位 × 4 建，显示时缩放 `pxPerUnit / 4`。 */
 export const ARGON_CATCHER_BUILD_SCALE = 4
 
-/** 五份共享的绘制上下文（板条、左线、左 bumper、右线、右 bumper，顺序 = `argonCatcherShapes` 顺序）。 */
+/** 五份共享的几何（板条、左线、左 bumper、右线、右 bumper，顺序 = `argonCatcherShapes` 顺序）。
+ *  173：画成带抗锯齿的圆角矩形（`engine/smoothShapesView.ts`；官方各块是 `Masking` + `CornerRadius` 的容器，遮罩着色器抹边），不再靠 MSAA。 */
 export class ArgonCatcherGeometry {
   readonly shapes: readonly ArgonCatcherShape[]
-  readonly contexts: readonly GraphicsContext[]
+  readonly geometries: readonly Geometry[]
 
   constructor() {
     this.shapes = argonCatcherShapes()
-    this.contexts = this.shapes.map((s) => {
+    this.geometries = this.shapes.map((s) => {
       const k = ARGON_CATCHER_BUILD_SCALE
-      const context = new GraphicsContext()
-      if (s.radius > 0) context.roundRect(s.x * k, s.y * k, s.width * k, s.height * k, s.radius * k)
-      else context.rect(s.x * k, s.y * k, s.width * k, s.height * k)
       // 全白：颜色（hyperdash 染色、残影色）完全由节点的 tint 给；长线的 0.25 是形状自带的不透明度。
-      context.fill({ color: 0xffffff, alpha: s.alpha })
-      return context
+      return staticSmoothShapeGeometry((b) => b.roundRect(s.x * k, s.y * k, s.width * k, s.height * k, s.radius * k, { color: 0xffffff, alpha: s.alpha }))
     })
   }
 
+  private destroyed = false
+
+  /** 幂等（渲染器的 dispose 可能被调两次）。 */
   destroy(): void {
-    for (const context of this.contexts) context.destroy()
+    if (this.destroyed) return
+    this.destroyed = true
+    for (const geometry of this.geometries) geometry.destroy(true)
   }
 }
 
-/** 一个接盘节点：容器 + 五个共用几何的 `Graphics`。`graphics` 的顺序同 `ArgonCatcherGeometry.shapes`。 */
+/** 一个接盘节点：容器 + 五个共用几何的网格。`graphics` 的顺序同 `ArgonCatcherGeometry.shapes`。 */
 export interface ArgonCatcherNode {
   readonly container: Container
-  readonly graphics: readonly Graphics[]
+  readonly graphics: readonly SmoothShapeMesh[]
 }
 
 export function createArgonCatcherNode(geometry: ArgonCatcherGeometry, additive: boolean): ArgonCatcherNode {
   const container = new Container()
-  const graphics = geometry.contexts.map((context) => {
-    const g = new Graphics(context)
+  const graphics = geometry.geometries.map((shared) => {
+    const g = new SmoothShapeMesh(shared)
     if (additive) g.blendMode = 'add'
     container.addChild(g)
     return g
@@ -70,6 +73,6 @@ export function placeArgonCatcherNode(node: ArgonCatcherNode, x: number, y: numb
 }
 
 export function destroyArgonCatcherNode(node: ArgonCatcherNode): void {
-  // 共享的 context 不归节点所有（`Graphics` 用外部 context 构造时 `destroy()` 不销毁它），这里只销毁节点自己。
+  // 共享的几何不归节点所有（`Mesh.destroy()` 不销毁几何），这里只销毁节点自己。
   node.container.destroy({ children: true })
 }

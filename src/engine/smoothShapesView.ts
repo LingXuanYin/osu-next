@@ -66,8 +66,67 @@ void main(void)
 }
 `
 
-let program: GlProgram | null = null
+let sharedShader: Shader | null = null
 const STRIDE_BYTES = SMOOTH_SHAPE_VERTEX_FLOATS * 4
+
+/** 所有抗锯齿图元共用一个着色器（没有自己的资源；网格管线每次绘制前填它的全局 / 局部 uniform 组）。第一次渲染前才建：`GlProgram.from` 要探测浏览器上下文。 */
+function smoothShapeShader(): Shader {
+  sharedShader ??= new Shader({ glProgram: GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' }), resources: {} })
+  return sharedShader
+}
+
+function shapeGeometry(vertexBuffer: Buffer, indexBuffer: Buffer): Geometry {
+  const attr = (format: 'float32' | 'float32x2' | 'float32x4', offset: number) => ({ buffer: vertexBuffer, format, stride: STRIDE_BYTES, offset })
+  return new Geometry({
+    attributes: {
+      aPosition: attr('float32x2', 0),
+      aLocal: attr('float32x2', 8),
+      aShape: attr('float32x4', 16),
+      aKind: attr('float32', 32),
+      aColor: attr('float32x4', 36),
+    },
+    indexBuffer,
+    topology: 'triangle-list',
+  })
+}
+
+function quadIndices(count: number): Uint32Array<ArrayBuffer> {
+  const indices = new Uint32Array(count * 6)
+  for (let q = 0; q < count; q++) {
+    const v = q * 4
+    const o = q * 6
+    // 角序 TL、TR、BR、BL → 两个三角形。
+    indices[o] = v
+    indices[o + 1] = v + 1
+    indices[o + 2] = v + 2
+    indices[o + 3] = v
+    indices[o + 4] = v + 2
+    indices[o + 5] = v + 3
+  }
+  return indices
+}
+
+/**
+ * 一份不再改动的图元几何（画一次、多个 `SmoothShapeMesh` 共用；Argon 接盘与残影就是这样共用几何，19f / D68 的「持久几何」）。
+ * 用完由持有者 `destroy(true)`。
+ */
+export function staticSmoothShapeGeometry(draw: (batch: SmoothShapeBatch) => void): Geometry {
+  const batch = new SmoothShapeBatch()
+  draw(batch)
+  const vertexBuffer = new Buffer({ data: batch.vertices.slice(0, batch.count * 4 * SMOOTH_SHAPE_VERTEX_FLOATS), usage: BufferUsage.VERTEX, label: 'smooth-shapes-static-vertices' })
+  const indexBuffer = new Buffer({ data: quadIndices(batch.count), usage: BufferUsage.INDEX, label: 'smooth-shapes-static-indices' })
+  return shapeGeometry(vertexBuffer, indexBuffer)
+}
+
+/** 用一份共享几何画的网格（不拥有几何，`destroy()` 不碰它）。`tint` / `alpha` / `blendMode` 照常生效。 */
+export class SmoothShapeMesh extends Mesh<Geometry, Shader> {
+  constructor(geometry: Geometry) {
+    super({ geometry })
+    this.onRender = () => {
+      if (!this.shader) this.shader = smoothShapeShader()
+    }
+  }
+}
 
 /** 一批抗锯齿图元（一个网格、一次绘制）。坐标与 `Graphics` 一样是自己的局部坐标；`tint` / `alpha` / `blendMode` 照常生效。 */
 export class SmoothShapes extends Mesh<Geometry, Shader> {
@@ -80,18 +139,7 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
   constructor() {
     const vertexBuffer = new Buffer({ data: new Float32Array(SMOOTH_SHAPE_VERTEX_FLOATS * 4), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: 'smooth-shapes-vertices' })
     const indexBuffer = new Buffer({ data: new Uint32Array(6), usage: BufferUsage.INDEX | BufferUsage.COPY_DST, label: 'smooth-shapes-indices' })
-    const attr = (format: 'float32' | 'float32x2' | 'float32x4', offset: number) => ({ buffer: vertexBuffer, format, stride: STRIDE_BYTES, offset })
-    const geometry = new Geometry({
-      attributes: {
-        aPosition: attr('float32x2', 0),
-        aLocal: attr('float32x2', 8),
-        aShape: attr('float32x4', 16),
-        aKind: attr('float32', 32),
-        aColor: attr('float32x4', 36),
-      },
-      indexBuffer,
-      topology: 'triangle-list',
-    })
+    const geometry = shapeGeometry(vertexBuffer, indexBuffer)
     // 着色器在第一次渲染前才建（`GlProgram.from` 要探测浏览器上下文；不渲染的 node 单测里不碰它）。
     super({ geometry })
     this.vertexBuffer = vertexBuffer
@@ -99,10 +147,7 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
     this.renderable = false
     // 画完一帧的所有图元之后、渲染之前才上传一次（同一帧里多次 clear / 画不重复上传）。
     this.onRender = () => {
-      if (!this.shader) {
-        program ??= GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' })
-        this.shader = new Shader({ glProgram: program, resources: {} })
-      }
+      if (!this.shader) this.shader = smoothShapeShader()
       this.flush()
     }
   }
@@ -151,28 +196,15 @@ export class SmoothShapes extends Mesh<Geometry, Shader> {
     this.dirty = false
     const n = this.batch.count
     if (n === 0) return
-    if (this.indices.length < n * 6) {
-      this.indices = new Uint32Array(Math.max(n * 6, this.indices.length * 2))
-      for (let q = 0; q < this.indices.length / 6; q++) {
-        const v = q * 4
-        const o = q * 6
-        this.indices[o] = v
-        this.indices[o + 1] = v + 1
-        this.indices[o + 2] = v + 2
-        this.indices[o + 3] = v
-        this.indices[o + 4] = v + 2
-        this.indices[o + 5] = v + 3
-      }
-    }
+    if (this.indices.length < n * 6) this.indices = quadIndices(Math.max(n, this.indices.length / 3))
     this.vertexBuffer.data = this.batch.vertices.subarray(0, n * 4 * SMOOTH_SHAPE_VERTEX_FLOATS)
     this.indexBuffer.data = this.indices.subarray(0, n * 6)
   }
 
+  /** 销毁自己的几何（着色器是共用的，留着）。 */
   override destroy(options?: Parameters<Mesh['destroy']>[0]): void {
     const geometry = this.geometry
-    const shader = this.shader
     super.destroy(options)
     geometry.destroy(true)
-    shader?.destroy(false)
   }
 }
