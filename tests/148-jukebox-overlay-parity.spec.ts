@@ -92,7 +92,7 @@ async function importSets(page: Page, sets: Array<{ setId: number; title: string
 async function openJukeboxOn(page: Page, title: string): Promise<void> {
   // 「导入完成」通知（右上角）会盖在浮层上、吃掉指针事件：等它自己收掉。
   await expect(page.getByTestId('notification-item')).toHaveCount(0, { timeout: 20_000 })
-  await page.getByText(title).first().click()
+  await page.getByTestId('beatmap-set').filter({ hasText: title }).click()
   await page.getByTestId('toolbar-jukebox-toggle').click()
   await expect(page.getByTestId('jukebox-popover')).toBeVisible()
   await expect(page.getByTestId('jukebox-current-title')).toContainText(title)
