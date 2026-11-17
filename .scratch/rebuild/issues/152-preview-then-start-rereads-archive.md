@@ -1,6 +1,6 @@
 # 152：点唱机试听之后点「开始」，要再读一次库、重新解一遍整份归档
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（流畅度） · **区域**：选歌页 / 归档缓存
 **来源**：147（c-basereds，2026-11-17）实现方报告的范围外发现。
@@ -34,3 +34,5 @@
 - [ ] 改前 / 改后成对读数入库：试听后开局的延迟回到与直接开局相当，试听首响不变慢。
 - [ ] 先红后绿：单测断言「试听后开始，不再调用读库，也不重复解已经解过的文件」。
 - [ ] 124、147、38c、43s、49f 的 spec 在远端全绿；`npm run check` 退出 0。
+
+- 2026-11-17 leader 关票：并入集成分支 `4face143`。c-perfx：新增 SetArchiveCache，试听解出的文件与开局共用，开局只补解缺的（exceptNames 选择器），照官方试听与开局共用同一个 WorkingBeatmap。先红 songSelectArchiveCache.test.mts 6 条 + tests/152-preview-start-archive.spec.ts P 档（改前远端 10/10 读库 1 次 → 改后 0 次）。远端成对 ×5：试听后开局 → 过渡屏出现，冷 266→139 ms、暖 247→106 ms；试听首响 500 / 502 ms 不变。

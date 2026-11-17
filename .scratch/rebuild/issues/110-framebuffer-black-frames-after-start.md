@@ -1,6 +1,6 @@
 # 110：起播后帧缓冲偶发读到 1–3 帧全黑
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（待分清产品还是读法） · **区域**：游玩渲染 / 测试仪器
 **来源**：收尾批次段 c-ins7（47d，2026-11-16）实现方回报
@@ -46,3 +46,5 @@ c-ins7 在 47d 里做了逐帧诊断：起播后的 20 次运行里，有 18 次
 - postrender 采样仍有 badFrames → 产品真的漏画。此时开产品票：查起播那 1-3 帧（c-ins7 的第一个运行里黑帧时刻 23838/24522/25222 ms，间隔约 684-700 ms，不像 vsync 噪声，像某个周期性任务）的渲染顺序，对照时钟起播（clock.play，Gameplay.svelte:2867-2870）、装配完成、首次 pixiApp.render() 的先后；并同时看有没有截图通路也读到黑（c-ins7 的 500 次没有，所以大概率画布是对的、只是 readPixels 在 composite 之后被清了）。
 
 【要问所有者的一句话】无。结论出来之后由 leader 判；无产品改动前提下本票不阻塞任何功能票。
+
+- 2026-11-17 leader 关票：并入集成分支 `df73d91e`。c-repro2：c-ins7 的 18/20（约 1% 帧）是 rAF 读法假象（Pixi ticker 关着，渲染只在产品 loop 的 rAF 里），只改 framebuffer36c.ts 注释。postrender 采样残余 1.4e-4 全黑帧（draw call 与常帧相同）不能判漏画也不能排除，连同 19f 漏画一帧开成 159。

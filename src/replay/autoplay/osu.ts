@@ -4,8 +4,8 @@
 // 解析谱面、不重复难度换算，理由同 `mania.ts`/`taiko.ts` 头注释："直接读判定核心自己已经算好的值"
 // 从根上排除了任何 mods/CS 换算分叉的风险。
 //
-// **本文件目标是"打出全连"，不是复刻官方 Autoplay 的运镜观感**（缓动曲线/225BPM 换手
-// 都不在这里——见 25 号票最终报告"已知偏离"一节；转盘转速 67 起、起点 / 转向 / 坐标公式 / 步长 92 起照官方）。circles 直接命中圆心；滑条按固定步长
+// **本文件目标是"打出全连"**：判定一侧的帧（按下 / 抬键 / 滑条采样 / 转盘）只求稳定判满分；物件之间的光标移动（起始帧 (256, 500)、等待点、Out / In 缓动、1000/60 × rate 步长）
+// 153 起照官方 `moveToHitObject`，见 `moveToHitObject`；225BPM 换手不在这里——见 25 号票最终报告"已知偏离"一节；转盘转速 67 起、起点 / 转向 / 坐标公式 / 步长 92 起照官方。circles 直接命中圆心；滑条按固定步长
 // （8ms）沿路径连续采样光标位置，跟随圈半径是命中圈半径的 2.4 倍（`OsuRuleset.ts` 的
 // `FOLLOW_AREA`），8ms 的采样间距在正常滑条速度下产生的路径位移远小于这个容差；转盘按固定角速度
 // 画圆（起点、转向、步长见 `framesForSpinner`）：官方 `OsuAutoGenerator.cs:344-347` 的 0.05 rad/ms（约 477rpm，`SPINNER_RADS_PER_MS`），高于官方 OD10 时的最高 bonus
@@ -19,7 +19,8 @@
 // 依赖"采样足够密"这一更宽松的近似：滑条跟随圈/转盘角速度阈值都留了远超过一步滞后所需的裕量。
 
 import { positionAtProgress } from '../../beatmap/sliderPath.ts'
-import type { OsuRuleset, OsuSliderState, OsuSpinnerState, OsuInputEvent } from '../../modes/osu/OsuRuleset.ts'
+import { inQuad, outQuad } from '../../design/officialEasing.ts'
+import type { OsuRuleset, OsuCircleState, OsuSliderState, OsuSpinnerState, OsuInputEvent } from '../../modes/osu/OsuRuleset.ts'
 import type { ReplayFrame } from '../types.ts'
 
 const SLIDER_SAMPLE_STEP_MS = 8
@@ -147,16 +148,15 @@ function spinnerStartAndDirection(centre: { x: number; y: number }, prev: { x: n
 
 /**
  * 转盘的光标帧，照官方 `OsuAutoGenerator.addHitObjectClickFrames` 的转盘分支（`:343-377`，pinned-b11b274d）：
- *   - 起点与转向：`prev`（前一帧的光标位置）经 `spinnerStartAndDirection`；第一帧（按下）就在这个起点；
+ *   - 起点与转向：由调用方给（前一帧的光标位置经 `spinnerStartAndDirection`）；第一帧（按下）就在这个起点；
  *   - 起始角 = `atan2(起点 - 圆心)`（半径为 0 取 0）；每步 `angle += (float)t · 方向 · 角速度`；位置 = 圆心 + `CirclePosition(angle, 50)` = `(cos, sin) · 50`；
  *   - 步长 `GetFrameDelay(t)` = `1000/60 × rate(t)`（`OsuAutoGeneratorBase.cs:80`，`ModRateAdjust.cs:26` 是乘；即真实时间恒为 60 Hz），帧时刻取整（`(int)nextFrame`），最后一帧落在 `endTime`；
  *   - 角速度按墙钟算：每一步的谱面时间差 ÷ 上一帧时刻的 mod 速率（`ApplyModsToTimeDelta`，`OsuAutoGeneratorBase.cs:58-66`）× 角速度，单精度累加。ruleset 计入时再乘回速率
  *     （47v，`SpinnerRotationTracker.cs:106-107`），所以计入量恒为每谱面 ms `SPINNER_RADS_PER_MS`（0.05 rad/ms），与速率无关。
  * 判定一侧（`OsuRuleset.advanceSpinner`）按相邻采样的有符号角度差累加、折叠到 ±180°，转向不影响计数。
  */
-function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number, prev: { x: number; y: number }): ReplayFrame[] {
+function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number) => number, start: { x: number; y: number }, direction: 1 | -1): ReplayFrame[] {
   const centre = { x: spinner.x, y: spinner.y }
-  const { start, direction } = spinnerStartAndDirection(centre, prev)
   const frames: ReplayFrame[] = [down(start.x, start.y, spinner.startTime)]
 
   const dx = f32(start.x - centre.x)
@@ -189,55 +189,181 @@ function framesForSpinner(spinner: OsuSpinnerState, rateAt: (trackTimeMs: number
   return frames
 }
 
-/**
- * 全部转盘的帧。每个转盘开始时「前一帧的光标位置」是官方 `Frames[^1].Position`（`OsuAutoGenerator.cs:155`）。本仓 autoplay 没有 `moveToHitObject` 的缓动光标帧，帧只落在
- * 按下 / 抬起 / 转盘 / 滑条采样上，所以取谱面顺序里前一个会出帧的物件的末位置：圆是自身位置，滑条是尾位置，转盘是它的末帧位置；第一个物件取官方的起始帧 (256, 500)（`:84`）。
- * `spinsRequired == 0` 的转盘官方直接返回、不出帧（`:151-153`），不算前一个物件，也不出帧。
- */
-function framesForSpinners(ruleset: OsuRuleset, rateAt: (trackTimeMs: number) => number): ReplayFrame[] {
-  type Entry = { order: number; spinner: OsuSpinnerState | null; end: { x: number; y: number } | null }
-  const entries: Entry[] = []
-  for (const c of ruleset.circleStates) if (!c.sliderRef) entries.push({ order: c.beatmapOrder, spinner: null, end: { x: c.x, y: c.y } })
-  for (const s of ruleset.sliderStates) entries.push({ order: s.beatmapOrder, spinner: null, end: ballPositionAt(s, s.endTime) })
-  for (const sp of ruleset.spinnerStates) if (sp.spinsRequired > 0) entries.push({ order: sp.beatmapOrder, spinner: sp, end: null })
-  entries.sort((a, b) => a.order - b.order)
+/** 官方 `AutoGenerator.KEY_UP_DELAY`（`AutoGenerator.cs:17`）：抬键帧比物件结束晚这么久。移动帧的起点（官方 `Frames[^1]`）是这一帧。
+ *  本仓输出里的抬键帧只晚 1 ms（见 `withKeyActions`），所以这一帧只在生成过程里（`SimFrame`）存在，不进输出。 */
+const KEY_UP_DELAY_MS = 50
+/** 官方 `getReactionTime`（`:283`）的基数：`ApplyModsToRate(t, 100)`。 */
+const REACTION_TIME_MS = 100
+/** 官方 `Generate`（`:76`）：起始帧在第一个物件之前 1500 ms，位置 (256, 500)。 */
+const START_FRAME_LEAD_MS = 1500
+const START_POSITION = { x: 256, y: 500 }
 
-  const out: ReplayFrame[] = []
-  let prev = { x: 256, y: 500 }
-  for (const e of entries) {
-    if (e.spinner === null) {
-      prev = e.end!
-      continue
-    }
-    const frames = framesForSpinner(e.spinner, rateAt, prev)
-    out.push(...frames)
-    const last = frames[frames.length - 1]!.action as OsuInputEvent
-    prev = { x: last.x, y: last.y }
+/** 官方 `Frames` 列表里 `moveToHitObject` / `addHitObjectClickFrames` 会读的那部分：时刻、位置、是不是抬键帧。只在生成过程里用，按时间升序，同时刻后来者在后（`FindInsertionIndex`，`OsuAutoGeneratorBase.cs:96-114`）。 */
+interface SimFrame {
+  time: number
+  x: number
+  y: number
+  keyUp: boolean
+}
+
+function insertSim(sim: SimFrame[], frame: SimFrame): void {
+  let lo = 0
+  let hi = sim.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sim[mid]!.time <= frame.time) lo = mid + 1
+    else hi = mid
   }
-  return out
+  sim.splice(lo, 0, frame)
+}
+
+/**
+ * 官方 `Interpolation.ValueAt(time, Vector2, Vector2, startTime, endTime, easing)`（osu-framework `Interpolation.cs:351-361`，`pinned-framework-2026.629.0`）：
+ * `current`、`duration` 先落成 float，`t = (float)easing(current / duration)`（float 除法），`val1 + t * (val2 - val1)` 每步单精度。
+ * `Easing.Out` = `t (2 − t)`、`Easing.In` = `t²`（`DefaultEasingFunction.cs:46-52`）。
+ */
+function easedPosition(time: number, from: { x: number; y: number }, to: { x: number; y: number }, startTime: number, endTime: number, easing: 'out' | 'in'): { x: number; y: number } {
+  const current = f32(time - startTime)
+  const duration = f32(endTime - startTime)
+  if (duration === 0 || current === 0) return { x: f32(from.x), y: f32(from.y) }
+  const p = f32(current / duration)
+  const t = f32(easing === 'out' ? outQuad(p) : inQuad(p))
+  return { x: f32(f32(from.x) + f32(t * f32(f32(to.x) - f32(from.x)))), y: f32(f32(from.y) + f32(t * f32(f32(to.y) - f32(from.y)))) }
+}
+
+/**
+ * 官方 `OsuAutoGenerator.moveToHitObject`（`:232-275`，`pinned-b11b274d`），逐条照抄：
+ *   1. 等到「看得见并反应过来」：`waitTime = StartTime − max(0, TimePreempt − 100 × rate(StartTime − TimePreempt))`，晚于上一帧就在那个时刻补一帧（位置不变）；
+ *   2. 谱面时间差（`ApplyModsToTimeDelta`：÷ 上一帧时刻的速率）非负才移动。上一帧是抬键帧、且没有等待过：先把它的位置挪到
+ *      「以 `Frames[^2]` 的时刻为起点、StartTime 为终点的缓动曲线」在它那一刻的位置，从那里接着缓动；
+ *   3. 从上一帧起每 `GetFrameDelay`（1000/60 × rate）一帧，位置 = 以上一帧时刻为起点的缓动，帧时刻取整，直到 StartTime。
+ * 按键换手的 `buttonIndex`（`:270-274`）本仓在 `withKeyActions` 里按抬键间隔算，不在这里。
+ * 把这些帧追加进 `out`，并同步记进 `sim`。
+ */
+function moveToHitObject(
+  sim: SimFrame[],
+  out: ReplayFrame[],
+  startTime: number,
+  preemptMs: number,
+  target: { x: number; y: number },
+  easing: 'out' | 'in',
+  rateAt: (trackTimeMs: number) => number,
+): void {
+  let lastFrame = sim[sim.length - 1]!
+  const waitTime = startTime - Math.max(0, preemptMs - REACTION_TIME_MS * rateAt(startTime - preemptMs))
+  let hasWaited = false
+  if (waitTime > lastFrame.time) {
+    lastFrame = { time: waitTime, x: lastFrame.x, y: lastFrame.y, keyUp: false }
+    hasWaited = true
+    insertSim(sim, lastFrame)
+    out.push(move(lastFrame.x, lastFrame.y, lastFrame.time))
+  }
+
+  const timeDifference = (startTime - lastFrame.time) / rateAt(lastFrame.time)
+  if (timeDifference < 0) return
+  const lastLastFrame = sim.length >= 2 ? sim[sim.length - 2]! : null
+  if (lastLastFrame !== null && lastFrame.keyUp && !hasWaited) {
+    // 抬键帧在本仓输出里没有对应的帧（输出的抬键帧更早、位置不动），这里把挪过的位置作为一帧 move 输出。
+    const pos = easedPosition(lastFrame.time, lastFrame, target, lastLastFrame.time, startTime, easing)
+    lastFrame.x = pos.x
+    lastFrame.y = pos.y
+    out.push(move(pos.x, pos.y, lastFrame.time))
+  }
+  const lastPosition = { x: lastFrame.x, y: lastFrame.y }
+  const frameDelay = (time: number): number => (1000 / 60) * rateAt(time)
+  for (let time = lastFrame.time + frameDelay(lastFrame.time); time < startTime; time += frameDelay(time)) {
+    const pos = easedPosition(time, lastPosition, target, lastFrame.time, startTime, easing)
+    const frameTime = Math.trunc(time)
+    insertSim(sim, { time: frameTime, x: pos.x, y: pos.y, keyUp: false })
+    out.push(move(pos.x, pos.y, frameTime))
+  }
 }
 
 /**
  * `ruleset` 必须已经 `loadBeatmap()` 过（`circleStates`/`sliderStates`/`spinnerStates` 才有内容）。
  * `rateAt`：谱面时刻上的 mod 速率（官方 `OsuAutoGenerator(beatmap, mods)` 读的 `IApplicableToRate` 连乘），由调用方按这一局的 mods 给；
- * 用户倍速不在里面。只有转盘读它，不传就是 1。
+ * 用户倍速不在里面。移动帧的等待点与步长、转盘的步长与角速度读它，不传就是 1。
+ *
+ * 结构照官方 `OsuAutoGenerator.Generate`（`:69-92`）：起始帧 (256, 500)（第一个物件之前 1500 ms）；然后按谱面顺序，每个物件先 `moveToHitObject`
+ * 缓动过去，再出它自己的按下 / 滑条采样 / 转盘帧 / 抬键帧。`SpinsRequired == 0` 的转盘官方直接返回（`:156-158`），什么都不出，也不算「前一帧」。
+ * 官方每个物件结束后 `Frames[^1]` 是它的抬键帧（物件结束 + 50 ms，转盘再 + 1 ms），位置是物件的末位置——后一个物件的移动从那里起步；
+ * 只有它不比已有的最后一帧更早才追加（`:394`，与它重叠的物件里先结束的那个不追加）。
+ * 官方在重叠物件上「删掉夹在中间的帧、改写按键」（`:321-338`）本仓不做：本仓的按下 / 抬键 / 采样帧各自独立，判定一侧靠 `withKeyActions` 与 ruleset 的合并按住区间。
  */
 export function generateOsuAutoplayFrames(ruleset: OsuRuleset, rateAt: (trackTimeMs: number) => number = () => 1): ReplayFrame[] {
-  const frames: ReplayFrame[] = []
-
+  type Entry =
+    | { order: number; kind: 'circle'; state: OsuCircleState }
+    | { order: number; kind: 'slider'; state: OsuSliderState }
+    | { order: number; kind: 'spinner'; state: OsuSpinnerState }
+  const entries: Entry[] = []
   // `circleStates` 同时包含独立圆圈与滑条头（`sliderRef` 非 null 时是后者）——滑条头的按下帧
   // 由 `framesForSlider` 一并生成（它需要把头按下的时刻当成跟踪区间的起点），这里跳过避免重复。
-  for (const c of ruleset.circleStates) {
-    if (c.sliderRef) continue
-    frames.push(down(c.x, c.y, c.time))
-    frames.push(up(c.x, c.y, c.time + 1))
+  for (const c of ruleset.circleStates) if (!c.sliderRef) entries.push({ order: c.beatmapOrder, kind: 'circle', state: c })
+  for (const s of ruleset.sliderStates) entries.push({ order: s.beatmapOrder, kind: 'slider', state: s })
+  for (const sp of ruleset.spinnerStates) if (sp.spinsRequired > 0) entries.push({ order: sp.beatmapOrder, kind: 'spinner', state: sp })
+  entries.sort((a, b) => a.order - b.order)
+
+  // 官方起始帧的时刻是 `HitObjects[0].StartTime − 1500`，第一个物件即便是不出帧的短转盘也算。
+  let firstStart = Infinity
+  let firstOrder = Infinity
+  const consider = (order: number, startTime: number): void => {
+    if (order < firstOrder) {
+      firstOrder = order
+      firstStart = startTime
+    }
+  }
+  for (const c of ruleset.circleStates) consider(c.beatmapOrder, c.time)
+  for (const s of ruleset.sliderStates) consider(s.beatmapOrder, s.startTime)
+  for (const sp of ruleset.spinnerStates) consider(sp.beatmapOrder, sp.startTime)
+  if (firstOrder === Infinity) return []
+
+  const out: ReplayFrame[] = []
+  const sim: SimFrame[] = []
+  const startTime = firstStart - START_FRAME_LEAD_MS
+  out.push(move(START_POSITION.x, START_POSITION.y, startTime))
+  insertSim(sim, { time: startTime, x: START_POSITION.x, y: START_POSITION.y, keyUp: false })
+
+  /** 官方 `:394-395`：只在没有更晚的帧时追加抬键帧。 */
+  const addKeyUp = (time: number, pos: { x: number; y: number }): void => {
+    if (sim[sim.length - 1]!.time <= time) insertSim(sim, { time, x: pos.x, y: pos.y, keyUp: true })
   }
 
-  for (const s of ruleset.sliderStates) frames.push(...framesForSlider(s))
-  frames.push(...framesForSpinners(ruleset, rateAt))
+  for (const e of entries) {
+    if (e.kind === 'circle') {
+      const c = e.state
+      moveToHitObject(sim, out, c.time, c.preemptMs, c, 'out', rateAt)
+      out.push(down(c.x, c.y, c.time), up(c.x, c.y, c.time + 1))
+      insertSim(sim, { time: c.time, x: c.x, y: c.y, keyUp: false })
+      addKeyUp(c.time + KEY_UP_DELAY_MS, c)
+    } else if (e.kind === 'slider') {
+      const s = e.state
+      moveToHitObject(sim, out, s.startTime, s.preemptMs, s.head, 'out', rateAt)
+      out.push(...framesForSlider(s))
+      const tail = ballPositionAt(s, s.endTime)
+      insertSim(sim, { time: s.startTime, x: s.head.x, y: s.head.y, keyUp: false })
+      insertSim(sim, { time: s.endTime, x: tail.x, y: tail.y, keyUp: false })
+      addKeyUp(s.endTime + KEY_UP_DELAY_MS, tail)
+    } else {
+      const sp = e.state
+      const centre = { x: sp.x, y: sp.y }
+      const last = sim[sim.length - 1]!
+      const { start, direction } = spinnerStartAndDirection(centre, last)
+      // 官方 `:162-168`：从圈外进来用 In（不要缓出，移到位就开始转），否则用 Out。
+      const offsetX = f32(centre.x - last.x)
+      const offsetY = f32(centre.y - last.y)
+      const outside = f32(Math.sqrt(f32(f32(offsetX * offsetX) + f32(offsetY * offsetY)))) > SPINNER_RADIUS
+      moveToHitObject(sim, out, sp.startTime, sp.preemptMs, start, outside ? 'in' : 'out', rateAt)
+      const frames = framesForSpinner(sp, rateAt, start, direction)
+      out.push(...frames)
+      const end = frames[frames.length - 1]!.action as OsuInputEvent
+      insertSim(sim, { time: sp.startTime, x: start.x, y: start.y, keyUp: false })
+      insertSim(sim, { time: sp.endTime, x: end.x, y: end.y, keyUp: false })
+      addKeyUp(sp.endTime + KEY_UP_DELAY_MS + 1, end)
+    }
+  }
 
-  frames.sort((a, b) => a.timeMs - b.timeMs)
-  return withKeyActions(frames)
+  out.sort((a, b) => a.timeMs - b.timeMs)
+  return withKeyActions(out)
 }
 
 /** 官方 `OsuAutoGenerator.MIN_FRAME_SEPARATION_FOR_ALTERNATING`（`:24`）：与上一次抬键的间隔小于它，就逐个换手。 */
