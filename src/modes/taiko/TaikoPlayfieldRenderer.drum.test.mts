@@ -163,7 +163,7 @@ test('18e（D250）：静止底色与绘制顺序——咔底 Gray(51)、咚底 
   assert.deepEqual(fillsOf(splitInner).map((f) => [f.color, f.alpha]), [[48 * 0x010101, 1]], '中缝内盘段应是 Gray(48)')
 })
 
-test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,255；咚 255,227,236 → 255,198,211），铺满圆自己的包围盒；右半鼓的图形整体转 π（接缝落到被裁掉的一侧）、色标反过来，屏上看到的仍是 左 → 右 = 起色 → 止色', async (t) => {
+test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,255；咚 255,227,236 → 255,198,211），铺满圆自己的包围盒；左右两半同一份渐变（185：不再把右半整体转 π，SmoothShapes 的圆没有接缝），屏上 左 → 右 = 起色 → 止色', async (t) => {
   const { stage } = await setup(t)
   const { left, right } = drumTree(stage)
   for (const [half, label] of [
@@ -183,11 +183,9 @@ test('18e（D250）：亮色圆盘是水平渐变（咔 227,248,255 → 198,245,
       assert.ok(grad, `${label}${name}亮色圆盘应是渐变填充`)
       // 水平：两端落在圆自己的左右外缘（官方 ColourInfo.GradientHorizontal 铺在这个 Circle 上；`smoothShapes.test.mts` 核了两端落在外缘）。
       assert.equal(grad.direction, 'x', '水平渐变')
-      // 右半：图形转了 π，局部坐标里的「左 → 右」在屏上是「右 → 左」，所以局部是 止色 → 起色；屏上（世界坐标）左 → 右 = 起色 → 止色。
-      const want = half === right ? [to, from] : [from, to]
-      assert.deepEqual([grad.from, grad.to], want, `${label}${name}渐变两端`)
+      assert.deepEqual([grad.from, grad.to], [from, to], `${label}${name}渐变两端（左 → 右 = 起色 → 止色）`)
       assert.deepEqual([grad.fromAlpha ?? 1, grad.toAlpha ?? 1], [1, 1], `${label}${name}渐变不透明`)
-      assert.ok(near(g.rotation, half === right ? Math.PI : 0, 1e-12), `${label}${name}亮色圆盘的旋转 ${g.rotation}，应为 ${half === right ? 'π（右半，接缝落到被裁掉的一侧）' : '0'}`)
+      assert.ok(near(g.rotation, 0, 1e-12), `${label}${name}亮色圆盘不旋转（${g.rotation}）`)
     }
   }
 })

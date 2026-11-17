@@ -10,7 +10,7 @@
 
 import { Container, Graphics, Sprite, Text, type Texture, type TextOptions } from 'pixi.js'
 import { SmoothPathView } from '../../engine/smoothPathView.ts'
-import { SmoothShapes } from '../../engine/smoothShapesView.ts'
+import { ClippedSprite, SmoothShapes, type WorldCircleClip } from '../../engine/smoothShapesView.ts'
 import type { ArgonSpinnerReading } from './osuArgonSpinnerView.ts'
 import type { LegacySpinnerReading } from './osuLegacySpinnerView.ts'
 import type { ArgonBallReading, ArrowReading } from './osuSliderPartsView.ts'
@@ -50,9 +50,15 @@ export class OsuNodeFactory {
   }
 
   /** 173：带抗锯齿的圆 / 环 / 弧（顶替靠 MSAA 抹边的 `Graphics`，计在 Graphics 名下）。 */
-  smoothShapes(): SmoothShapes {
+  smoothShapes(clip: WorldCircleClip | null = null): SmoothShapes {
     this.counts.Graphics += 1
-    return new SmoothShapes()
+    return new SmoothShapes(clip)
+  }
+
+  /** 185：被圆形裁剪抹边的贴图精灵（计在 Sprite 名下）。 */
+  clippedSprite(texture: Texture, clip: WorldCircleClip): ClippedSprite {
+    this.counts.Sprite += 1
+    return new ClippedSprite(texture, clip)
   }
 
   /** 173：滑条体（官方平滑路径：网格 + 着色趟滤镜 + 路径纹理）。 */

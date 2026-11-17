@@ -47,6 +47,8 @@ export function maxDisplaySizeFor(elementName: string): number {
     case 'taiko-glow':
     case 'taiko-roll-tick':
     case 'taiko-barline':
+    case 'taiko-glyph-chevron':
+    case 'taiko-glyph-asterisk':
       return Infinity
     default:
       return 160
