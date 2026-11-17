@@ -430,7 +430,9 @@
       }
       const top = h ? '0px' : 'var(--toolbar-height)'
       if (lastToolbarHidden === null) setProp(el, 'top', top)
-      else if (lastToolbarHidden !== h) void tweenTo(el, 'top', top, 500, outQuint)
+      // 起点就是上一次的目标（内联样式里写着的值；上一条轨还在跑时动画原语忽略它、读真值）：不读计算样式——工具栏第一次出现那一帧里读它，
+      // 会把整页脏掉的样式重算同步做掉（163：17–20 ms）。
+      else if (lastToolbarHidden !== h) void tweenTo(el, 'top', top, 500, outQuint, 0, lastToolbarHidden ? '0px' : 'var(--toolbar-height)')
       lastToolbarHidden = h
     })
   })

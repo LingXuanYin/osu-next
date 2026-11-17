@@ -128,3 +128,8 @@ export function setProp(el: HTMLElement, prop: MotionProp, value: string): void 
 export function isAnimating(el: Element, prop: MotionProp): boolean {
   return running.get(el)?.has(prop) ?? false
 }
+
+/** 这个属性上正在跑的那条动画本身（没有则 null）。读它不刷样式，`getAnimations()` 会（163：工具栏第一次出现那一帧里按它找位移动画，要付整页脏样式的重算）。 */
+export function runningAnimation(el: Element, prop: MotionProp): Animation | null {
+  return running.get(el)?.get(prop) ?? null
+}
