@@ -25,7 +25,13 @@ import { waitForNextRenderFrame } from './helpers/gameplayReady'
 import { ANCHOR19H, buildFixtureCatch19hAnchorOsz } from './helpers/catch19h-fixtures'
 import { clipAround, getStageBox, importOszAndStart, pauseOnce, readObjects, saveJson, seekPaused, shoot, showOnlyLayers, type Image } from './helpers/catch19f-page'
 import { hideHudForPixels } from './helpers/pauseMenu'
+import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 
+// 114：本文件逐像素比对「同一状态连截两次」「挂遮罩与不挂」的整幅画面，参照里没有背景视差。游玩里背景栈视差把背景缩放追随到 1.002、位置追随光标（`ParallaxContainer.cs:91-94`，
+// 缩放的 OutQuint 时长 1000 ms，墙钟，`src/screens/background/parallax.ts`），暂停后还会再走十几帧到数秒，整幅背景的渐变等高线逐帧挪几个像素：
+// 远端 :261 的对照项连截两次差 6760 像素、:180 的背景帧与背景复拍差 86 像素（探针取证：暂停后 seek，整帧校验和在 seek 之前的约 800 ms 内逐帧变，`__owBackdropState().parallax.scale` 1.00207 → 1.002）。
+// 开机即关菜单视差：背景根节点的变换是单位阵（理由见 `parallaxOffAtBoot`），与 36c / 36b 同一做法（50h）。
+test.use({ storageState: parallaxOffAtBoot })
 test.use({ deviceScaleFactor: 1 })
 
 interface VisibleAreaSnapshot {

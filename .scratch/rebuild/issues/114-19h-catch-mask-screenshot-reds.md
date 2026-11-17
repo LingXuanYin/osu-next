@@ -1,6 +1,6 @@
 # 114：19h catch 遮罩两条用例在远端确定性红（这批改动之前就红）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别建议**：bug（待分清测试还是产品） · **区域**：catch 游玩画面 / 测试仪器
 **来源**：2026-11-16 收尾全量回归（leader）
@@ -39,3 +39,5 @@
 3. 若是某一层按墙钟动：属产品 bug（暂停/seek 定格时它不该动，对照官方定格语义），开专票修；若所有层读数都稳而像素仍不同：是截图读回问题，归入 47d/110/96（用 probeRgb/shotRegion 的 GL 读回印证重拍），只改测试。
 4. :180 同法：aboveOn=3025 在 x=0 外侧，先确认挂遮罩后遮罩矩形读数（readVisibleArea）正确，再逐层隔离，排除 catch-dropped/catch-plateStack 等不在遮罩容器内的层（官方遮罩在 Visible area 容器里，只裁 playfield 子树，需核对本仓哪些层挂在遮罩外）。
 要看的读数：每层 getBounds、tickerLastTime、连截两帧的逐像素 diff 落在哪些行列。
+
+- 2026-11-17 leader 关票：并入集成分支 `df73d91e`。c-repro2：改测试。19h 逐像素比对整幅画面，暂停后背景视差仍走约 800 ms；19h 加 storageState parallaxOffAtBoot（同 36c / 36b）。远端改前 :180 / :261 3/3 红 → 改后整份 ×3 21/21。19h:104 偶发开成 161。
