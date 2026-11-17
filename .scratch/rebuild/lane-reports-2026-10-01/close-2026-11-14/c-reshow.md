@@ -90,7 +90,7 @@
   - 120 B-04：根节点 `pointer-events: none` 并且 `aria-hidden='true'`。
 - **最终回归**（并入 `99b90266` 之后的 `6dca1e65`，远端，25 个 spec 文件，外加 121 F-08 ×10）：见下面「回归」。
 - **本机**：`node tools/local/e2e.mjs c-reshow 42941 --gpu tests/177-songselect-reshow.spec.ts tests/129-songselect-stack.spec.ts`，6 passed（`c-reshow/local-e2e-177-129.txt`）。
-- **`npm run check`**：9774 / 9774，退出 0（`c-reshow/check-tail.txt`）。
+- **`npm run check`**：并入 `99b90266` 后 9774 / 9774，并入 `fc2573b4` 后 9781 / 9781，都退出 0（`c-reshow/check-tail.txt`、`c-reshow/check-tail-merged-8188e322.txt`）；本机 177 + 129 在并入 `fc2573b4` 后再跑一次 6 passed。
 - **impeccable detect**：`SongSelect.svelte`、`BackgroundImageLayer.svelte` 两份文件结果为 `[]`。
 - **视觉三轮**：见下面「截图」。
 
