@@ -18,7 +18,7 @@
 
 **先红**：`81-red-ruleset.txt`（导入失败）、`81-red-renderer.txt`（5 条红，全程命中那条本来就绿）。
 **改后**：mania 单测 666/666（`src/modes/mania/*.test.mts`）。
-**受影响的存量 e2e**：`tests/39k-mania-legacy-stage.spec.ts:152`（48i 高窗口用例）不按键，头判 Miss，3600 时身体暗到底，读到 `169,0,85`（= `255,0,128` × 169/255），期望色随官方改成 `HOLD_BODY_DIMMED`（远端首次回归 `remote-81-reg-first.log` 抓到这一条，其余 4 份 spec 全绿）。改后远端 `remote-all-reg.log`：9 份 spec 60 通过 7 跳过 0 失败（跳过的 7 条是 22l 的 osu / catch 用例，本来就 skip，与本段无关）。
+**受影响的存量 e2e**：`tests/39k-mania-legacy-stage.spec.ts:152`（48i 高窗口用例）不按键，头判 Miss，3600 时身体暗到底，读到 `169,0,85`（= `255,0,128` × 169/255），期望色随官方改成 `HOLD_BODY_DIMMED`（远端首次回归 `remote-81-reg-first.txt` 抓到这一条，其余 4 份 spec 全绿）。改后远端 `remote-all-reg.txt`：9 份 spec 60 通过 7 跳过 0 失败（跳过的 7 条是 22l 的 osu / catch 用例，本来就 skip，与本段无关）。
 
 ## 92
 
@@ -33,7 +33,7 @@
 **夹具复核**（`92-fixture-before.txt` / `92-fixture-after.txt`，沿用 67 的 12 组脚本）：判定、整圈数、bonus 数、总分、rank **逐位不变**（去掉 `deg` 字段 diff 为空）；只有连续的累计旋转度数变了（无 mod 3 s 转盘 8571.45° → 8594.37°，= 150 rad 整；步长从 8 ms 变成 1/60 s，少吃的是起点那一步，HT / DT 同理）。
 **先红**：`92-red.txt`（8 条红 = 7 条新增 + 改过的 67 步长用例）。**拔线**：方向恒改回 +1 → 3 条红（`92-mutation-direction.txt`）；公式改回 `(sin, cos)` → 8 条红（`92-mutation-sincos.txt`）。
 **改过的 67 用例**：步长 0.4 rad / 8 ms 改成 0.8333 rad /（1000/60）ms，坐标读法改 `(cos, sin)`，累计旋转的下界按「最后一步被 ruleset 乘回速率」放宽到一个 DT 步。
-**受影响的存量**：`src/replay/**`、`runSamples`、`OsuRuleset.input` 共 223 条单测全过；远端 `22g-automation-mods`（AT + HT 的 OD 10 转盘）、`27-2-replay-fail` 在 `remote-all-reg.log` 内全绿。
+**受影响的存量**：`src/replay/**`、`runSamples`、`OsuRuleset.input` 共 223 条单测全过；远端 `22g-automation-mods`（AT + HT 的 OD 10 转盘）、`27-2-replay-fail` 在 `remote-all-reg.txt` 内全绿。
 
 ## 视觉验证（81）
 
