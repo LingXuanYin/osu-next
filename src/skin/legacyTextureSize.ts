@@ -26,6 +26,6 @@ export function cropTextureToMaxDisplaySize(texture: Texture, textureScale: numb
 }
 
 /** 纹理的显示尺寸（原生像素 / textureScale，即已经按 @2x 折算过的尺寸）。 */
-export function legacyDisplaySize(texture: Texture, textureScale: number): { width: number; height: number } {
+export function legacyDisplaySize(texture: Pick<Texture, 'width' | 'height'>, textureScale: number): { width: number; height: number } {
   return { width: texture.width / textureScale, height: texture.height / textureScale }
 }

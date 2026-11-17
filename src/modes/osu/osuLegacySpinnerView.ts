@@ -14,9 +14,9 @@ import { Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { skinTexturesFor, type OsuSkinTextures } from './skinTextureBridge.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
-import { loadLegacyFontKit, type LegacyFontKit } from '../../skin/legacyFontKit.ts'
+import type { LegacyFontKit } from '../../skin/legacyFontKit.ts'
 import { LegacyGlyphRow, type LegacyGlyphRowReading } from '../../skin/legacyGlyphRow.ts'
-import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+import { loadOwnedFontKit } from '../shared/ownedFontKit.ts'
 import { argonBonusScore } from './osuArgonSpinner.ts'
 import { spinnerRpmText } from './osuFeedbackCurves.ts'
 import type { OsuNodeFactory } from './osuFeedbackStats.ts'
@@ -84,7 +84,7 @@ export async function loadLegacySpinnerAssets(style: 'new' | 'old', skin: Compos
   const loaded = await Promise.all(names.map(async (name) => [name, await tryLoadPart(textures, name)] as const))
   const parts = new Map<string, LegacySpinnerPart>()
   for (const [name, part] of loaded) if (part) parts.set(name, part)
-  const scoreFont = await loadLegacyFontKit(skin, 'score', { loadTexture: loadImageTexture })
+  const scoreFont = await loadOwnedFontKit(textures, skin, 'score')
   const background = skin.getConfig<{ r: number; g: number; b: number }>('SpinnerBackground')
   const backgroundTint = background ? (background.r << 16) | (background.g << 8) | background.b : OLD_STYLE_DEFAULT_BACKGROUND_TINT
   return { style, parts, scoreFont, backgroundTint, blink: skin.getConfig<boolean>('SpinnerNoBlink') !== true }

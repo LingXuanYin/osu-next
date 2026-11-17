@@ -3,7 +3,7 @@
   // 自动尺寸（`AutoSizeAxes = Both`，`:45-47`）= 图的显示尺寸（原生像素 / ScaleAdjust，`@2x` 命中为 2；单位是官方单位，同 HUD 位图），
   // 位置、旋转、缩放照布局里写的（`placementStyle`）。图是用户皮肤带来的，不进仓库。
   import { legacyDisplaySize } from '../../skin/legacyTextureSize.ts'
-  import { loadImageTexture } from '../../skin/loadImageTexture.ts'
+  import { loadImageSize } from '../../skin/loadImageTexture.ts'
   import { placementStyle, type Placement } from './hudLayout.ts'
 
   interface Props {
@@ -20,9 +20,9 @@
     const source = url
     const textureScale = scale
     let alive = true
-    loadImageTexture(source)
-      .then((texture) => {
-        if (alive) size = legacyDisplaySize(texture, textureScale)
+    loadImageSize(source)
+      .then((native) => {
+        if (alive) size = legacyDisplaySize(native, textureScale)
       })
       .catch((error: unknown) => {
         // 皮肤里的图解不开：这一件不画（官方是 `SpriteNotFound` 占位），页面不受影响。
