@@ -499,7 +499,7 @@ test('108 UseSkinSprites 1 + 内置皮肤：精灵名 hitcircle（内置层的 S
   const texture = (await storyboardState(page))?.underlay?.texture
   expect(texture?.ready, `纹理就绪。现场 ${await diagnose(page)}`).toBeGreaterThanOrEqual(1)
 
-  // 页面上有对应像素：精灵中心附近一排采样点里，至少有一处明显亮于远处的背景（背景被游玩压暗，读数很低：远程读到 9 左右，精灵中心 19 左右，所以比相对差，不比绝对值）。
+  // 页面上有对应像素：精灵中心附近一排采样点里，至少有一处与远处的背景明显不同（内置 hitcircle 是偏暗的无彩色圈，画在被压暗的背景上，读数 9–19，背景 48；缺失时整排都等于背景，所以比相对差、不比绝对亮度）。
   const stage = await stageBox(page)
   const lum = async (dx: number): Promise<number> => {
     const p = sbToPage(stage, at.sbX + dx, at.sbY)
@@ -509,6 +509,6 @@ test('108 UseSkinSprites 1 + 内置皮肤：精灵名 hitcircle（内置层的 S
   const readings: number[] = []
   for (const dx of [-60, -40, -20, 0, 20, 40, 60]) readings.push(await lum(dx))
   const background = await lum(-250)
-  expect(Math.max(...readings) - background, `精灵位置的亮度读数 ${readings.map((v) => v.toFixed(0)).join(',')}，远处背景 ${background.toFixed(0)}：精灵处应明显亮于背景`).toBeGreaterThan(5)
+  expect(Math.max(...readings.map((v) => Math.abs(v - background))), `精灵位置的亮度读数 ${readings.map((v) => v.toFixed(0)).join(',')}，远处背景 ${background.toFixed(0)}：精灵处应与背景明显不同`).toBeGreaterThan(10)
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
