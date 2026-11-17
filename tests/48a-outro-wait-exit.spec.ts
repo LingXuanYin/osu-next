@@ -175,7 +175,7 @@ test('Autoplay 观看等尾声时按 Esc：进结算页，不是退回选歌页'
   expect(await trackTime(page)).toBeLessThan(OUTRO_LATEST_MS - 3500)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 3000 })
-  await expect(page.getByTestId('song-select')).toHaveCount(0)
+  await expect(page.getByTestId('song-select'), '129：选歌页挂起（同一个实例留在栈里，不画、不接输入）').toHaveAttribute('data-suspended', 'true')
   expect(await statesBeforeResults(page), '直接结算，不排 1000 ms 延迟').toEqual(['playing'])
   expect(errors, `有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

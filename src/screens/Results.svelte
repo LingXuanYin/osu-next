@@ -90,6 +90,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     /** 99：这一局谱面的背景图（官方结算页是 `ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`）。`null` / 缺省 = 没有图，画兜底渐变。 */
     background?: BackgroundImage | null
     onBack: () => void
+    /** 129：退场淡出走完（`outroend`）。App 据此让挂起的选歌页露面（`SongSelect` 的 `covered`）。 */
+    onExited?: () => void
   }
   let {
     state,
@@ -110,6 +112,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     judgementCountsStored = false,
     background = null,
     onBack,
+    onExited,
   }: Props = $props()
 
   // 99：背景的模糊与亮度。官方进场时 `BlurAmount = 10`、`FadeColour(Gray(0.5), 250)`（`ResultsScreen.cs:399-402`），背景是从游玩一路连续下来的同一个实例，
@@ -412,7 +415,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     testid="results-background"
   />
 </div>
-<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl} out:resultsExit>
+<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl} out:resultsExit onoutroend={() => onExited?.()}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 

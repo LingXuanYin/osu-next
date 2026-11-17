@@ -310,16 +310,17 @@ test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +15
 
 // ---- B-04 ------------------------------------------------------------------------------------------------------------
 
-test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才卸载（SongSelect.cs:79,691-695 OnSuspending），淡出期间不接收输入', async ({ page }) => {
+test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect.cs:79,691-695 OnSuspending；129 起挂起而不卸载），淡出期间不接收输入', async ({ page }) => {
   // 真实过渡屏时钟：缺省的快进会让 Gameplay 在这 300 ms 里就装配（主线程长帧），量不到选歌页自己的淡出。
   useRealLoaderClock(page)
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
   await dismissNotifications(page)
   await quiet(page)
   // 每帧读：选歌页根节点的累乘不透明度、是否惰性（不接收输入）、它身上不透明度动画的时长与当前时刻（与计算样式同一时刻读，主线程卡顿时也成对）。
+  // 129：淡出走完之后选歌页挂起、不画（`visibility: hidden`），与原先卸载一样记成 null。
   await startSampler(
     page,
-    `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); if (!m) return null; const a = m.getAnimations().find((x) => (x.effect?.getKeyframes() ?? []).some((k) => 'opacity' in k)); return { o: eff(m), inert: m.closest('[inert]') !== null, dur: a ? a.effect.getTiming().duration : null, at: a ? a.currentTime : null } }`,
+    `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); if (!m || getComputedStyle(m).visibility === 'hidden') return null; const a = m.getAnimations().find((x) => (x.effect?.getKeyframes() ?? []).some((k) => 'opacity' in k)); return { o: eff(m), inert: m.closest('[inert]') !== null, dur: a ? a.effect.getTiming().duration : null, at: a ? a.currentTime : null } }`,
     'keydown',
   )
   await page.keyboard.press('Enter')
@@ -338,8 +339,9 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才卸载（SongSelect
   artifact('B04-fit', { err, n: fading.length })
   expect(err, '淡出曲线 vs OutQuint（按动画自己的时刻配对）').toBeLessThan(0.06)
   const gone = s.rec.filter((r) => r.t > mark && r.v === null)
-  expect(gone.length, '最终卸载').toBeGreaterThan(0)
-  expect(gone[0]!.t - mark, '卸载不早于 300 ms').toBeGreaterThan(280)
+  expect(gone.length, '最终不画（挂起）').toBeGreaterThan(0)
+  expect(gone[0]!.t - mark, '不画不早于 300 ms').toBeGreaterThan(280)
+  await expect(page.getByTestId('song-select'), '129：挂起而不卸载').toHaveAttribute('data-suspended', 'true')
   await expect(page.getByTestId('player-loader')).toBeVisible()
 })
 
