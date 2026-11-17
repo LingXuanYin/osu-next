@@ -129,6 +129,7 @@ async function startSliderPlay(page: Page): Promise<{ box: StageBox; toClient: (
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // 滑条体（`ArgonSliderBody`）
 // 拔线：副本里 `OsuPlayfieldRenderer.ts` 的 `updateSliderVisual` 内置分支把内层描边（`innerWidth`）那一笔删掉，或边框宽取 `2 * s.radius * k`（旧的整圈粗线）——剖面里「边框 / 内部」分层与外缘位置整条红。
+// （173 起滑条体按路径纹理着色，对应的拔线是 `argonSliderPathColourAt` 的边框占比或半径写错。）
 // ───────────────────────────────────────────────────────────────────────────────────────────
 test('E1 滑条体：垂直于直滑条读剖面——< 44.14×Scale 是连击色 ÷ 5（不透明度 0.98），44.14–55.17×Scale 是连击色，> 55.17×Scale 没有滑条体', async ({ page }) => {
   const errors = collectPageErrors(page)
@@ -146,6 +147,13 @@ test('E1 滑条体：垂直于直滑条读剖面——< 44.14×Scale 是连击�
   const bg: Rgb = [(bgAbove[0] + bgBelow[0]) / 2, (bgAbove[1] + bgBelow[1]) / 2, (bgAbove[2] + bgBelow[2]) / 2]
   const innerOfficial: Rgb = [0, 1, 2].map((i) => 0.98 * (combo[i]! / 5) + 0.02 * bg[i]!) as unknown as Rgb
 
+  // 路径纹理里边框 / 体心的过渡带（pathD 单位）：中点与半宽。
+  const pathRadius = (OUTER_GRADIENT_SIZE / 2) * SCALE
+  const texW = Math.trunc(Math.max(pathRadius, 1)) * 2
+  const lastBorderTexel = Math.floor(0.2 * (texW - 1))
+  const splitFrom = (OUTER_GRADIENT_SIZE / 2) * (1 - (lastBorderTexel + 1.5) / texW)
+  const splitTo = (OUTER_GRADIENT_SIZE / 2) * (1 - (lastBorderTexel + 0.5) / texW)
+  const innerSplit = { mid: (splitFrom + splitTo) / 2, half: (splitTo - splitFrom) / 2 }
   // 路径半径坐标：d = 距中线（画布像素）/ (Scale × 画布缩放)，官方的 55.17 / 44.14 就在这个单位里。
   let sawInner = 0
   let sawBorder = 0
@@ -156,6 +164,12 @@ test('E1 滑条体：垂直于直滑条读剖面——< 44.14×Scale 是连击�
     const pathD = (d * k) / (SCALE * k) // = d / SCALE
     const nearBoundary = (target: number): boolean => Math.abs(pathD - target) * SCALE * k * DPR < 1.5
     if (nearBoundary(OUTER_GRADIENT_SIZE / 2 - GRADIENT_THICKNESS) || nearBoundary(OUTER_GRADIENT_SIZE / 2)) continue
+    // 173：外缘的抗锯齿带在半径以内（官方路径纹理最外 2% 的 alpha 渐变，`SmoothPath.cs:56-66`；纹理宽 2R 格、线性采样，
+    // 第 2 格中心才完全不透明，约 0.04 R）。这一带不判。
+    if (pathD > (OUTER_GRADIENT_SIZE / 2) * (1 - 0.04) && pathD < OUTER_GRADIENT_SIZE / 2) continue
+    // 173：边框 / 体心的分界也在纹理里——纹理宽 W = 2·trunc(R) 格（R = 路径半径，物件 osu!px），第 i 格是 ColourAt(i / (W − 1))、格心在 u = (i + 0.5) / W；
+    // 线性采样下颜色从最后一格边框（i_b = floor(0.2 (W − 1))）过渡到下一格，过渡带 u ∈ [(i_b + 0.5) / W, (i_b + 1.5) / W]（不正好落在 44.14 上）。这一带两侧 1.5 个设备像素不判。
+    if (Math.abs(pathD - innerSplit.mid) <= innerSplit.half + 1.5 / (SCALE * k * DPR)) continue
     const p = shot.at(c.x, c.y + dy * k)
     if (pathD < OUTER_GRADIENT_SIZE / 2 - GRADIENT_THICKNESS) {
       expect(within(p, innerOfficial, 2), `距中线 ${pathD.toFixed(1)}（< 44.14）：${p} 应 ≈ ${innerOfficial.map((v) => v.toFixed(1))}（连击色 ÷ 5 与背景以 0.98 混合）`).toBe(true)

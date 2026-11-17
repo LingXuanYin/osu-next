@@ -12,6 +12,7 @@
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
 import { tweenValue } from './osuFeedbackCurves.ts'
 import { osuSliderTickPreemptMs } from './osuHdTick.ts'
+import type { SmoothPathColourAt } from '../../engine/smoothPath.ts'
 
 /** `Interpolation.ValueAt(time, start, end, startTime, endTime, easing)`：不夹取（缓动本身对越界输入外推）。 */
 function valueAt(time: number, from: number, to: number, startMs: number, endMs: number, easing: Easing): number {
@@ -230,28 +231,19 @@ export function argonBallAngleDeg(frontX: number, frontY: number, backX: number,
 // 滑条体的配色
 // ---------------------------------------------------------------------------------------------
 
-export interface SliderBodyColours {
-  /** 边框（外层描边）：连击色，不透明。 */
-  readonly border: number
-  /** 内部（内层描边）的修正色，见 `argonSliderBodyColours`。 */
-  readonly inner: number
-  /** 内部描边的透明度（官方整个滑条体的 0.98）。 */
-  readonly innerAlpha: number
-}
-
-const BODY_ALPHA = 0.98
+/** Argon 滑条体的不透明度（`OsuArgonSkinTransformer.cs:57` 的 `BodyAlpha`，非 Pro 皮肤 0.98）。 */
+const ARGON_BODY_ALPHA = 0.98
+/** 边框占比 = `BorderSize × BORDER_PORTION` = `GRADIENT_THICKNESS / path_radius`（`ArgonSliderBody.cs:26-29`）：两常数都按 OBJECT_RADIUS 64 算，结果 0.2。 */
+const ARGON_BORDER_THICKNESS = (64 * 2 * 2) / 58
+const ARGON_BODY_BORDER_PORTION = (ARGON_BORDER_THICKNESS * 2.5) / ((64 * 2 - ARGON_BORDER_THICKNESS * 4) / 2)
 
 /**
- * Argon 滑条体（`ArgonSliderBody`）：边框是连击色，内部是 `Darken(4)`（各色道 ÷ 5），整体不透明度 0.98。
- * 内部描边画在不透明的边框描边上，叠色时边框会透出 2%；用修正色抵掉：`X = D − (0.02 / 0.98) × B`（背景取黑），
- * 让 `0.98 × X + 0.02 × B = 0.98 × D`。取整后与官方色差 ≤ 1。
+ * Argon 滑条体的路径纹理取色（173；`ArgonSliderBody.DrawableSliderPath.ColourAt`，`ArgonSliderBody.cs:39-47`）：
+ * position ≤ 边框占比是 `BorderColour`（连击色，不透明）；之外是 `AccentColour.Darken(4)`（各色道 ÷ 5），不透明度 0.98。
+ * 整条体按这张纹理着色（`engine/smoothPath.ts`），边框与内部不再是两笔叠画。
  */
-export function argonSliderBodyColours(c: { r: number; g: number; b: number }): SliderBodyColours {
-  const k = (1 - BODY_ALPHA) / BODY_ALPHA
-  const comp = (v: number): number => Math.max(0, Math.round(v / 5 - k * v))
-  return {
-    border: (c.r << 16) | (c.g << 8) | c.b,
-    inner: (comp(c.r) << 16) | (comp(c.g) << 8) | comp(c.b),
-    innerAlpha: BODY_ALPHA,
-  }
+export function argonSliderPathColourAt(c: { r: number; g: number; b: number }): SmoothPathColourAt {
+  const border = [c.r / 255, c.g / 255, c.b / 255, 1] as const
+  const inner = [c.r / 255 / 5, c.g / 255 / 5, c.b / 255 / 5, ARGON_BODY_ALPHA] as const
+  return (position) => (position <= ARGON_BODY_BORDER_PORTION ? border : inner)
 }

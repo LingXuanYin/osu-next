@@ -141,7 +141,11 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       height: options.height,
       background: options.background ?? 0x000000,
       backgroundAlpha,
-      antialias: true,
+      // 173：照官方不开 MSAA（主交换链只设 RGB8 / depth 16 / stencil 8，`osu.Framework/Platform/SDL2/SDL2GraphicsSurface.cs:35-40`；
+      // Veldrid 的 swapchain 不设 sample count，`osu.Framework/Graphics/Veldrid/VeldridDevice.cs:106-123`）。
+      // 边缘平滑由各图元自己做：滑条体是官方的路径纹理（`engine/smoothPath.ts`），其余是贴图或带抗锯齿的着色器。
+      // 159：远端无头 ANGLE 下 MSAA 默认帧缓冲偶发整帧黑 / 缺一批绘制，关掉后 0 / 69806（close-2026-11-14/c-frames.md）。
+      antialias: false,
       autoDensity: true,
       resolution: deps.devicePixelRatio(),
       // 36c：背景模糊滤镜只有 WebGL 实现。`preference` 只是偏好（拿不到 WebGL 时 Pixi 会退到 WebGPU / canvas），

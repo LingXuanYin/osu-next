@@ -245,7 +245,7 @@ test('导入皮肤：折返箭头是贴图精灵，朝向同样按官方规则�
   assert.equal(read().sliders.length, 0, '命中后 801 ms 滑条回池')
 })
 
-test('滑条体（内置）：淡入 / 淡出时整体透明度交给滤镜（读数 = bodyAlpha），稳态不挂滤镜；导入皮肤从不挂', async (t) => {
+test('滑条体（内置）：整体透明度乘在平滑路径的着色趟上（读数 = bodyAlpha；173 起着色趟恒在，稳态为 1）', async (t) => {
   const { renderer, ruleset } = await setup(t, MAP_ONE)
   const s = ruleset.sliderStates[0]!
   // 淡入：progress = (t − (StartTime − TimePreempt)) / FadeIn；取一半处。
@@ -256,14 +256,14 @@ test('滑条体（内置）：淡入 / 淡出时整体透明度交给滤镜（�
   near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '滤镜 alpha = bodyAlpha')
   r = sliderAt(renderer, ruleset, s.startTime + 10)
   assert.equal(r.bodyAlpha, 1)
-  assert.equal(r.bodyFadeFilterAlpha, null, '稳态不挂滤镜')
+  assert.equal(r.bodyFadeFilterAlpha, 1, '稳态着色趟 alpha 1')
   // 淡出：结束后线性 240 ms，120 ms 处一半。
   r = sliderAt(renderer, ruleset, s.endTime + 120)
   near(r.bodyAlpha, 0.5, 1e-9, '淡出一半的 bodyAlpha')
   near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '淡出时滤镜 alpha = bodyAlpha')
 })
 
-test('导入皮肤的滑条体：多带描边（阴影 / 边框 / 主体）用替换混合叠画，整体 alpha 走滤镜（39g；官方是一根管、整体乘 alpha，不是每带各自混合）', async (t) => {
+test('导入皮肤的滑条体：整根管按路径纹理着色，整体 alpha 乘在着色趟上（39g / 173；官方是一根管、整体乘 alpha，不是每带各自混合）', async (t) => {
   const skin = {
     'hitcircle.png': pngOfSize(128, 128),
     'hitcircleoverlay.png': pngOfSize(128, 128),
@@ -272,7 +272,7 @@ test('导入皮肤的滑条体：多带描边（阴影 / 边框 / 主体）用�
   const s = ruleset.sliderStates[0]!
   const r = sliderAt(renderer, ruleset, s.startTime - s.preemptMs + s.fadeInMs / 2)
   near(r.bodyAlpha, 0.5, 1e-9, '淡入一半的 bodyAlpha')
-  near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '旧版滑条体恒挂滤镜，滤镜 alpha = bodyAlpha')
+  near(r.bodyFadeFilterAlpha!, 0.5, 1e-9, '着色趟 alpha = bodyAlpha')
 })
 
 test('导入皮肤的折返箭头：贴图精灵，朝向与内置同一条规则', async (t) => {
