@@ -35,13 +35,16 @@ test.describe('169 工具栏常驻挂载、隐藏态切换', () => {
     }
 
     // 顶边一行三个位置（左组、中间、右组按钮在展开时所在的横向位置）真实点击：不会点到按钮。
+    const expanded = (): Promise<string[]> =>
+      page.evaluate(() => ['toolbar-settings', 'toolbar-jukebox-toggle', 'toolbar-notifications'].map((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-expanded') ?? 'absent'))
+    const before = await expanded()
+    expect(before).not.toContain('absent')
     const size = page.viewportSize()!
     for (const x of [30, 120, size.width / 2, size.width - 130, size.width - 30]) {
       await page.mouse.click(x, 20)
     }
-    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByTestId('toolbar-jukebox-toggle')).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByTestId('toolbar-notifications')).toHaveAttribute('aria-expanded', 'false')
+    expect(await expanded(), '点了顶边一行：三个按钮的展开状态都没变（通知托盘缺省是开的，所以只比前后）').toEqual(before)
+    await expect(page.getByTestId('jukebox-popover')).toBeHidden()
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial')
     expect(errors).toEqual([])
   })
