@@ -12,7 +12,8 @@
 //   - 扫频斜坡挂在游戏时钟上（`rampFrequency` → `AudioClock.rampFrequencyByGameTime`）。`AudioClock` 在
 //     暂停、`seek`、`play` 时作废斜坡，所以每次时钟代数变化（播放、恢复、seek）之后，只要越过了 T_fail 且
 //     正在播放，就按此刻的游戏时间重新排一次（`rampFrequency`，`fromRate = 基准 × m(g)`，见 27 票面裁定第 1 条）；
-//   - 低通用墙钟曲线，播放中每帧跟随（`lowpassFollow`），暂停中定格（`lowpassHold`）。
+//   - 低通与音高斜坡同一个锚点一次排好（`startReplaySweep` / `onGameRampReanchor`，`Gameplay.svelte`），不在序列器里排；
+//     序列器在播放中每帧照发 `lowpassFollow`，但执行端只在扫频已走完（乘数 ≤ 0）时把低通落在 300 Hz（72）；暂停时发 `lowpassHold` 定格。
 
 import { failIndicatorStateAt, stepFailSamplePlayback } from './failIndicator.ts'
 
@@ -59,7 +60,10 @@ export type ReplayFailAction =
    * `failTimeMs` 是零点。调用方在真正排斜坡的那一刻（音频时钟的当前时刻）按那一刻的音频源谱面时间重算起点，`fromRate` 只是估计。
    */
   | { readonly kind: 'rampFrequency'; readonly fromRate: number; readonly failTimeMs: number }
-  /** 播放中：按当前游戏时间重排墙钟低通曲线（`failTimeMs` 为零点）。 */
+  /**
+   * 播放中每帧都发（`failTimeMs` 为零点）。72 之后执行端不再逐帧重排曲线：低通与音高斜坡由 `startReplaySweep` 从同一个锚点一次排好，
+   * 这个动作只在扫频已走完（乘数 ≤ 0）时把低通落在 300 Hz，扫频进行中不动它。
+   */
   | { readonly kind: 'lowpassFollow'; readonly failTimeMs: number }
   /** 暂停中：低通定格在当前游戏时间的值（`AudioContext` 仍在走，不定格的话曲线会在无声时继续演）。 */
   | { readonly kind: 'lowpassHold'; readonly failTimeMs: number }
