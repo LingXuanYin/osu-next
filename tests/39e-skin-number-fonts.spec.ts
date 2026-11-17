@@ -510,6 +510,9 @@ test.describe('39e catch 接盘区连击数', () => {
     expect(errors).toEqual([])
   })
 
+  /** 300 ms OutQuint 走到 0.999（或从 1 落到 0.001）的时刻：300 × (1 − 0.001^(1/5)) ≈ 224.6 ms。 */
+  const FADE_TO_THRESHOLD_MS = 300 * (1 - Math.pow(0.001, 1 / 5))
+
   test('跟着 HUD（真实时钟）：游玩中隐藏、间奏里显示——淡入 300ms OutQuint、淡出 300ms OutQuint；连击数一直在更新', async ({ page }, testInfo) => {
     // HUD 设成「游玩中隐藏」：游玩中 HUD 不显示，间奏（[5000, 6675]）里显示（`Gameplay.svelte` showHud = localPlayingState !== 'playing'）。
     // 游玩中 Ctrl+O 被挡，设置只能在进游玩前改好；暂停时 HUD 显示，所以也不能靠暂停读淡入淡出——全程真实时钟。
@@ -552,7 +555,11 @@ test.describe('39e catch 接盘区连击数', () => {
     expect(upEnd, '根 alpha 应该淡到 1').toBeGreaterThan(upStart)
     const upMs = upSamples[upEnd]![0] - upSamples[upStart - 1]![0]
     note(testInfo, { type: 'hud-fade-in', description: `淡入历时 ${upMs.toFixed(1)} ms（前一帧到到 1 的那一帧）；alpha ${upSamples.slice(upStart - 1, upEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
-    expect(Math.abs(upMs - 300)).toBeLessThanOrEqual(tolerance + 20)
+    // 82：「到 1」的判据是 alpha ≥ 0.999，300 ms 的 OutQuint 在 300 × (1 − 0.001^(1/5)) = 224.6 ms 就到 0.999，不是 300 ms（官方 HUD 淡入 300 ms OutQuint，产品时长没偏）。
+    expect(Math.abs(upMs - FADE_TO_THRESHOLD_MS), `淡入从开始到 alpha ≥ 0.999 应约 ${FADE_TO_THRESHOLD_MS.toFixed(1)} ms（300 ms OutQuint 的 0.999 点）`).toBeLessThanOrEqual(tolerance + 20)
+    // 逐点对 OutQuint(300 ms)：由 alpha 反推「已经走了多久」e = 300 × (1 − (1 − a)^(1/5))，样本时刻减 e 应落在同一个起点上（不依赖阈值，时长偏了起点会漂）。
+    const upStarts = upSamples.slice(upStart, upEnd).filter((s) => s[1] < 0.999).map((s) => s[0] - 300 * (1 - Math.pow(1 - s[1], 1 / 5)))
+    expect(Math.max(...upStarts) - Math.min(...upStarts), `淡入逐点对 OutQuint(300 ms)：反推的起点 ${upStarts.map((v) => v.toFixed(0)).join(' ')} 应一致`).toBeLessThanOrEqual(tolerance + 20)
     for (let i = upStart; i <= upEnd; i++) expect(upSamples[i]![1], '淡入单调不减').toBeGreaterThanOrEqual(upSamples[i - 1]![1] - 1e-9)
     // OutQuint：在 150ms 处约 0.97（线性的话是 0.5）——前半程已经上去了一大半
     const upT0 = upSamples[upStart - 1]![0]
@@ -568,7 +575,9 @@ test.describe('39e catch 接盘区连击数', () => {
     expect(downEnd, '根 alpha 应该淡到 0').toBeGreaterThan(downStart)
     const downMs = downSamples[downEnd]![0] - downSamples[downStart - 1]![0]
     note(testInfo, { type: 'hud-fade-out', description: `淡出历时 ${downMs.toFixed(1)} ms（前一帧到落到 0 的那一帧）；alpha ${downSamples.slice(downStart - 1, downEnd + 1).map((s) => s[1].toFixed(3)).join(' ')}` })
-    expect(Math.abs(downMs - 300)).toBeLessThanOrEqual(tolerance + 20)
+    expect(Math.abs(downMs - FADE_TO_THRESHOLD_MS), `淡出从开始到 alpha ≤ 0.001 应约 ${FADE_TO_THRESHOLD_MS.toFixed(1)} ms（300 ms OutQuint 的 0.999 点）`).toBeLessThanOrEqual(tolerance + 20)
+    const downStarts = downSamples.slice(downStart, downEnd).filter((s) => s[1] > 0.001).map((s) => s[0] - 300 * (1 - Math.pow(s[1], 1 / 5)))
+    expect(Math.max(...downStarts) - Math.min(...downStarts), `淡出逐点对 OutQuint(300 ms)：反推的起点 ${downStarts.map((v) => v.toFixed(0)).join(' ')} 应一致`).toBeLessThanOrEqual(tolerance + 20)
     for (let i = downStart; i <= downEnd; i++) expect(downSamples[i]![1], '淡出单调不增').toBeLessThanOrEqual(downSamples[i - 1]![1] + 1e-9)
     // OutQuint：在 150ms 处约 0.03（线性的话是 0.5）——前半程已经下去了一大半
     const downT0 = downSamples[downStart - 1]![0]

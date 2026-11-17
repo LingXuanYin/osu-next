@@ -34,6 +34,8 @@ export async function importOszAndStart(page: Page, osz: Buffer): Promise<void> 
 export async function openSettings(page: Page): Promise<void> {
   await page.getByTestId('toolbar-settings').click()
   await expect(page.getByTestId('settings-screen')).toBeVisible()
+  // 96：`toBeVisible` 在滑入第一帧就成立（抽屉 600 ms OutQuint，`SettingsPanel.cs:175-209`）；再等滑完（播完后回到 `transform: none`，同 17e 的 openSettings），之后按坐标点抽屉内的东西才不会点到滑动中的位置。
+  await expect(page.locator('.settings-overlay'), '设置抽屉滑入停稳').toHaveCSS('transform', 'none')
 }
 
 export async function closeSettings(page: Page): Promise<void> {
