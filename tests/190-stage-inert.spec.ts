@@ -168,13 +168,14 @@ async function expectDrawerLeavingIsolated(page: Page, label: string): Promise<v
   const p = await page.evaluate(() => {
     const d = document.querySelector<HTMLElement>('.settings-overlay')!
     const r = d.getBoundingClientRect()
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-    return { inert: d.inert, ariaHidden: d.getAttribute('aria-hidden'), focusInside: d.contains(document.activeElement), hit: hit?.getAttribute('data-testid') ?? null, visible: getComputedStyle(d).visibility }
+    // 取抽屉此刻右缘内侧一点（OutQuint 滑出，慢机器上探测时抽屉可能已经大半滑出，中心点早就在屏幕外）；右缘不到 8 px 视为已滑出，不判。
+    const hit = r.right > 8 ? document.elementFromPoint(Math.min(r.right - 4, r.x + r.width / 2), r.y + r.height / 2) : null
+    return { inert: d.inert, ariaHidden: d.getAttribute('aria-hidden'), focusInside: d.contains(document.activeElement), hit: hit?.getAttribute('data-testid') ?? null, visible: getComputedStyle(d).visibility, onScreen: r.right > 8 }
   })
   expect.soft(p.inert, `${label} 滑出：抽屉不设 inert`).toBe(false)
   expect.soft(p.ariaHidden, `${label} 滑出：读屏看不到抽屉`).toBe('true')
   expect.soft(p.focusInside, `${label} 滑出：焦点不在抽屉里`).toBe(false)
-  if (p.visible === 'visible') expect.soft(p.hit, `${label} 滑出：抽屉中心的命中是挡板`).toBe('drawer-shield')
+  if (p.visible === 'visible' && p.onScreen) expect.soft(p.hit, `${label} 滑出：抽屉上一点的命中是挡板`).toBe('drawer-shield')
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press('Tab')
     const inside = await page.evaluate(() => document.querySelector('.settings-overlay')!.contains(document.activeElement))
