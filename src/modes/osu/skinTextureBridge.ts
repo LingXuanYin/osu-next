@@ -17,6 +17,7 @@ import { Texture } from 'pixi.js'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
+import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
 
 /** 官方 `WithMaximumSize`/`GetAnimation(maxSize:...)` 的上限，逐元素对齐——**不是一律 256**（39d
  *  修复轮 3 修正的回归：之前误把跟随圈裁到 256、把从不裁切的转盘贴图也裁到 256，外圈裁掉后中心
@@ -53,8 +54,10 @@ function decodeImage(url: string): Promise<HTMLImageElement> {
  * 48u：一套按某一份合成皮肤（`currentSkin`，或游玩中换层时目标开关下的快照 `ComposedSkin.snapshot`）解出来的纹理。
  * 按逻辑名缓存 Promise 与已解完的纹理；模块里同一时刻只有一套「在用」（`live`），换层预载时另起一套，提交时整套换上。
  */
-export class OsuSkinTextures {
+export class OsuSkinTextures implements DisposableTextureSet {
   readonly skin: ComposedSkin
+  /** 175：这一套创建的全部纹理，换掉之后由 `dispose` 销毁。 */
+  readonly #owner = new TextureOwner()
   readonly #cache = new Map<string, Promise<Texture>>()
   /** 已经 resolve 完毕的纹理，供确定"这份纹理一定已经加载好"的调用方同步取值（比如渲染循环里
    *  `acquire()` 新建可视对象——渲染帧本身是同步的，不能在那里 `await`）。 */
@@ -77,7 +80,7 @@ export class OsuSkinTextures {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const rawTexture = Texture.from(img)
+      const rawTexture = this.#owner.track(Texture.from(img))
       // 39d 修复轮 2：裁切只对**真的从导入皮肤解析到**的贴图生效（`getSkinTextureScale` 返回定义值）
       // ——默认皮肤（`DefaultSkin`）的 SVG 贴图按 `RASTER_SCALE=3`（`src/skin/svg/primitives.ts`）
       // 光栅化成比 authored 逻辑尺寸大 3 倍的原生像素，纯粹是内部提高清晰度的实现细节，不是官方
@@ -88,7 +91,9 @@ export class OsuSkinTextures {
       // 是正常圆形，本文件这处改动落地后变成方块，见 `.tmp/39d-fix-r2.md`。
       const scale = this.scale(elementName)
       const texture = scale === undefined ? rawTexture : cropTextureToMaxDisplaySize(rawTexture, scale, maxDisplaySizeFor(elementName))
-      this.#resolved.set(elementName, texture)
+      if (texture !== rawTexture) this.#owner.track(texture, false)
+      // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
+      if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
     })
     this.#cache.set(elementName, promise)
@@ -109,6 +114,12 @@ export class OsuSkinTextures {
     return this.skin.getTextureScale(elementName)
   }
 
+  /** 175：销毁这一套创建的全部纹理（含源图）。只在这一套已被换下、且渲染过帧之后调用（`retireTextureSet`）。 */
+  dispose(): void {
+    this.#owner.destroyAll()
+    this.#resolved.clear()
+  }
+
   /** 这一套请求过的逻辑名（含解析不到的）：换层时新的一套照这张单子预载。 */
   names(): string[] {
     return [...this.#cache.keys()]
@@ -120,8 +131,15 @@ let live = new OsuSkinTextures(currentSkin)
 /** 换层预载中的那一套（按快照；同一时刻至多一轮换层）。 */
 const stagedSets = new Map<ComposedSkin, OsuSkinTextures>()
 
+/** 175：换上新的一套，被换下的旧套在渲染过帧之后销毁（官方旧 `Skin` 也是没人引用之后才释放，`Skin.cs:335-361`）。 */
+function replaceLive(next: OsuSkinTextures): void {
+  const previous = live
+  live = next
+  if (previous !== next) retireTextureSet(previous)
+}
+
 onSkinChanged(() => {
-  live = new OsuSkinTextures(currentSkin)
+  replaceLive(new OsuSkinTextures(currentSkin))
 })
 
 /** 48u：按某一份合成皮肤取纹理的那一套：`currentSkin` 是在用的那一套，换层的快照是预载中的那一套（渲染器按它装新部件）。 */
@@ -135,6 +153,13 @@ export function skinTexturesFor(skin: ComposedSkin): OsuSkinTextures {
   return set
 }
 
+/** 175：作废的预载（没有上屏）：渲染器的预载也可能拿着它的纹理，所以同样过帧再销毁。 */
+function discardStaged(skin: ComposedSkin): void {
+  const set = stagedSets.get(skin)
+  stagedSets.delete(skin)
+  if (set && set !== live) retireTextureSet(set)
+}
+
 // 48u：两段式换层的纹理那一层（先于消费纹理的渲染器提交，`order` 0）：在用的那一套请求过的名字，全部按目标开关预载一遍；提交时整套换上，
 // 所以提交之后的第一帧同步取任何一个此前取过的名字都不抛错，取到的是新开关下的图。
 registerSkinSwapParticipant(
@@ -144,11 +169,12 @@ registerSkinSwapParticipant(
       await Promise.all(live.names().map((name) => set.get(name).then(noop, noop)))
     },
     commit(skin) {
-      live = skinTexturesFor(skin)
+      const set = skinTexturesFor(skin)
       stagedSets.delete(skin)
+      replaceLive(set)
     },
     abort(skin) {
-      stagedSets.delete(skin)
+      discardStaged(skin)
     },
   },
   0,
