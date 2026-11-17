@@ -34,8 +34,8 @@ import type { GameplayPlayState } from './gameplayPlayState.ts'
 
 export type LocalUserPlayingState = 'notPlaying' | 'break' | 'playing'
 
-const MIN_BREAK_DURATION_MS = 650
-const BREAK_FADE_DURATION_MS = MIN_BREAK_DURATION_MS / 2
+export const MIN_BREAK_DURATION_MS = 650
+export const BREAK_FADE_DURATION_MS = MIN_BREAK_DURATION_MS / 2
 
 export interface BreakPeriodLike {
   readonly startTime: number

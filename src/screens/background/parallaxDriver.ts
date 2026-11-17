@@ -175,6 +175,18 @@ export const backgroundParallax: ParallaxDriver = createParallaxDriver({ amount:
 /** 主菜单按钮容器的视差（`MainMenu.cs:145-147`）。 */
 export const menuButtonsParallax: ParallaxDriver = createParallaxDriver({ amount: MENU_BUTTONS_PARALLAX_AMOUNT, alwaysRunning: false })
 
+/** 100：休息段箭头的两层视差（`BreakArrows.cs:37`、`:62`，amount −0.01 与 −0.02，负值＝与光标反向）。只在有挂点（箭头可见）时推进。 */
+export const breakArrowsGlowParallax: ParallaxDriver = createParallaxDriver({ amount: -0.01, alwaysRunning: false })
+export const breakArrowsBlurredParallax: ParallaxDriver = createParallaxDriver({ amount: -0.02, alwaysRunning: false })
+
+/** Svelte action：`use:breakArrowsGlowParallaxContent`、`use:breakArrowsBlurredParallaxContent`。 */
+export function breakArrowsGlowParallaxContent(node: HTMLElement): { destroy(): void } {
+  return { destroy: breakArrowsGlowParallax.attach(node) }
+}
+export function breakArrowsBlurredParallaxContent(node: HTMLElement): { destroy(): void } {
+  return { destroy: breakArrowsBlurredParallax.attach(node) }
+}
+
 /** 壳层按当前屏设背景栈的 amount（官方 `OsuScreenStack.setParallax`，屏幕入栈 / 出栈时调）。第一次调用起背景栈开始逐帧更新。 */
 export function setBackgroundParallaxAmount(amount: number): void {
   backgroundParallax.setAmount(amount)
