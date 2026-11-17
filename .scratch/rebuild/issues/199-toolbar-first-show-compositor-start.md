@@ -1,6 +1,6 @@
 # 199：工具栏首次显示的合成器起步约晚 3 帧
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 / 时序 parity） · **区域**：工具栏
 **来源**：191/193（c-layout，2026-11-18）的范围外发现，见 `close-2026-11-14/c-layout.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红：断言首次显示从调度到动画 currentTime > 0 不超过 2 帧（暖档），改前红。
 - [ ] 131、169、170、182 远端全绿；截图三轮；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `39da5dc4`。c-tbstart 做完，并入 39da5dc4（树与实现方 check 9794/9794 相同）。票面「仅首次慢」不成立：每次出现都因合成器 WAAPI pending 晚 3 帧；出现两条轨加 startNow（创建即定起点，照官方 Update 起步），暖档 3 帧 → 1 帧，先红 ×6 红 5。收起轨与其余合成器轨 → 202。报告 close-2026-11-14/c-tbstart.md。
