@@ -135,7 +135,7 @@ test('100 暂停时覆盖层的动画一起停；恢复之前读数不变', asyn
       const o = document.querySelector('[data-testid="break-overlay"]') as HTMLElement
       const bar = document.querySelector('[data-testid="break-remaining"] .bar') as HTMLElement
       const a = document.querySelector('[data-testid="break-arrows"]') as HTMLElement
-      return [o.dataset.fadeAlpha, o.dataset.counter, a.dataset.glowOffset, a.dataset.blurredOffset, bar.style.getPropertyValue('--fraction')].join('|')
+      return [o.dataset.fadeAlpha, o.dataset.counter, a.dataset.glowOffset, a.dataset.blurredOffset, bar.style.getPropertyValue('--break-fraction')].join('|')
     })
   const first = await read()
   await page.waitForTimeout(700)

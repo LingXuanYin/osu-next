@@ -79,13 +79,13 @@
 >
   <div class="shadow" data-testid="break-glow"></div>
 
-  <div class="bar-adjust" data-testid="break-remaining" data-bar-adjust-width={view.barAdjustWidth.toFixed(4)} style:--adjust={view.barAdjustWidth}>
-    <div class="bar" style:--fraction={barFraction}></div>
+  <div class="bar-adjust" data-testid="break-remaining" data-bar-adjust-width={view.barAdjustWidth.toFixed(4)} style:--break-adjust={view.barAdjustWidth}>
+    <div class="bar" style:--break-fraction={barFraction}></div>
   </div>
 
-  <div class="counter" data-testid="break-counter" style:--slide={view.counterX}>{counterText}</div>
+  <div class="counter" data-testid="break-counter" style:--break-slide={view.counterX}>{counterText}</div>
 
-  <div class="info" data-testid="break-info" style:--slide={view.infoX}>
+  <div class="info" data-testid="break-info" style:--break-slide={view.infoX}>
     <div class="info-title">{t(GameplayStrings.breakCurrentProgress)}</div>
     <div class="info-line">
       <span class="info-name">{t(GameplayStrings.menuAccuracy)}</span>
@@ -101,20 +101,20 @@
     <div class="arrows" data-testid="break-arrows" data-glow-offset={view.arrowOffsets.glow.toFixed(4)} data-blurred-offset={view.arrowOffsets.blurred.toFixed(4)}>
       <!-- 视差容器（`BreakArrows.cs:35-37`）：`use:` 挂在内容元素上，驱动写它的 transform；两层各一个驱动（−0.01、−0.02）。 -->
       <div class="parallax" use:breakArrowsGlowParallaxContent>
-        <div class="icon glow left" style:--offset={-view.arrowOffsets.glow}>
+        <div class="icon glow left" style:--break-offset={-view.arrowOffsets.glow}>
           <span class="halo">{@render chevron()}</span>
           <span class="glyph">{@render chevron()}</span>
         </div>
-        <div class="icon glow right" style:--offset={view.arrowOffsets.glow}>
+        <div class="icon glow right" style:--break-offset={view.arrowOffsets.glow}>
           <span class="halo">{@render chevron()}</span>
           <span class="glyph">{@render chevron()}</span>
         </div>
       </div>
       <div class="parallax" use:breakArrowsBlurredParallaxContent>
-        <div class="icon blurred left" style:--offset={-view.arrowOffsets.blurred}>
+        <div class="icon blurred left" style:--break-offset={-view.arrowOffsets.blurred}>
           <span class="halo">{@render chevron()}</span>
         </div>
-        <div class="icon blurred right" style:--offset={view.arrowOffsets.blurred}>
+        <div class="icon blurred right" style:--break-offset={view.arrowOffsets.blurred}>
           <span class="halo">{@render chevron()}</span>
         </div>
       </div>
@@ -165,32 +165,32 @@
     );
   }
 
-  /* 外框：相对屏宽 `--adjust`（0..0.3），居中；里面的圆条宽 = `--fraction` × 外框宽，高 = min(8, 绘制宽)。 */
+  /* 外框：相对屏宽 `--break-adjust`（0..0.3），居中；里面的圆条宽 = `--break-fraction` × 外框宽，高 = min(8, 绘制宽)。 */
   .bar-adjust {
-    --bar-box: calc(var(--adjust, 0) * 100cqw);
+    --break-bar-box: calc(var(--break-adjust, 0) * 100cqw);
     position: absolute;
     left: 50%;
     top: 50%;
-    width: var(--bar-box);
+    width: var(--break-bar-box);
     transform: translate(-50%, -50%);
     opacity: var(--break-fade, 0);
   }
 
   .bar {
-    --bar-width: calc(var(--fraction, 0) * var(--bar-box));
-    width: var(--bar-width);
-    height: min(calc(8 * var(--break-u)), var(--bar-width));
+    --break-bar-width: calc(var(--break-fraction, 0) * var(--break-bar-box));
+    width: var(--break-bar-width);
+    height: min(calc(8 * var(--break-u)), var(--break-bar-width));
     margin: 0 auto;
     border-radius: 9999px;
     background: #fff;
   }
 
-  /* 倒计时：原点下中、Y = −15；Numeric 33（Venera Bold）。滑入的 X 在 `--slide`（官方单位）。 */
+  /* 倒计时：原点下中、Y = −15；Numeric 33（Venera Bold）。滑入的 X 在 `--break-slide`（官方单位）。 */
   .counter {
     position: absolute;
     left: 50%;
     bottom: calc(50% + 15 * var(--break-u));
-    transform: translateX(calc(-50% + var(--slide, 0) * var(--break-u)));
+    transform: translateX(calc(-50% + var(--break-slide, 0) * var(--break-u)));
     opacity: var(--break-fade, 0);
     font-family: var(--font-family-rank, var(--font-family-base, sans-serif));
     font-weight: var(--font-weight-bold, 700);
@@ -205,7 +205,7 @@
     position: absolute;
     left: 50%;
     top: calc(50% + 15 * var(--break-u));
-    transform: translateX(calc(-50% + var(--slide, 0) * var(--break-u)));
+    transform: translateX(calc(-50% + var(--break-slide, 0) * var(--break-u)));
     opacity: var(--break-fade, 0);
     width: max-content;
   }
@@ -249,19 +249,19 @@
   }
 
   .icon {
-    --size: calc(60 * var(--break-u));
-    --blur: calc(10 * var(--break-u));
+    --break-size: calc(60 * var(--break-u));
+    --break-blur: calc(10 * var(--break-u));
     position: absolute;
     top: 50%;
-    width: var(--size);
-    height: var(--size);
-    margin-top: calc(var(--size) / -2);
-    /* 左：原点 CentreRight（右缘在中线 + X）；右：原点 CentreLeft（左缘在中线 + X）。`--offset` 是带符号的相对屏宽偏移。 */
-    transform: translateX(calc(var(--offset, 0) * 100cqw));
+    width: var(--break-size);
+    height: var(--break-size);
+    margin-top: calc(var(--break-size) / -2);
+    /* 左：原点 CentreRight（右缘在中线 + X）；右：原点 CentreLeft（左缘在中线 + X）。`--break-offset` 是带符号的相对屏宽偏移。 */
+    transform: translateX(calc(var(--break-offset, 0) * 100cqw));
   }
 
   .icon.left {
-    left: calc(50% - var(--size));
+    left: calc(50% - var(--break-size));
   }
 
   .icon.right {
@@ -269,8 +269,8 @@
   }
 
   .icon.blurred {
-    --size: calc(130 * var(--break-u));
-    --blur: calc(20 * var(--break-u));
+    --break-size: calc(130 * var(--break-u));
+    --break-blur: calc(20 * var(--break-u));
   }
 
   .icon :global(svg) {
@@ -299,7 +299,7 @@
   /* 发光：图标本体白色，后面一份同形的 BlueLighter 模糊副本（`GlowingDrawable`，`DrawOriginal = true`）。 */
   .halo {
     color: var(--break-glow);
-    filter: blur(var(--blur));
+    filter: blur(var(--break-blur));
     opacity: var(--break-fade, 0);
   }
 
