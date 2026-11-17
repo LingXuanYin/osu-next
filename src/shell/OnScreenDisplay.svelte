@@ -105,9 +105,9 @@
     left: 50%;
     top: 75%;
     box-sizing: border-box;
-    height: 110px;
-    min-width: 240px;
-    border-radius: var(--radius-lg, 20px);
+    height: calc(var(--s1) * 110);
+    min-width: calc(var(--s1) * 240);
+    border-radius: calc(var(--s1) * 20);
     background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-inset-highlight, none), var(--shadow-lg);
@@ -136,7 +136,7 @@
   .osd-content {
     box-sizing: border-box;
     height: 100%;
-    padding: 10px 24px 15px;
+    padding: calc(var(--s1) * 10) calc(var(--s1) * 24) calc(var(--s1) * 15);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -145,7 +145,7 @@
 
   /* 描述：14 粗体、大写、字距 1（`Toast.cs:62-70`）。 */
   .osd-desc {
-    font-size: var(--font-size-caption1, 0.875rem);
+    font-size: calc(var(--s1) * 14);
     font-weight: var(--font-weight-bold, 700);
     letter-spacing: 0.07em;
     text-transform: uppercase;
@@ -161,10 +161,10 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: calc(var(--s1) * 6);
   }
   .osd-value {
-    font-size: 1.5rem;
+    font-size: calc(var(--s1) * 24);
     font-weight: var(--font-weight-light, 300);
     line-height: 1.2;
     white-space: nowrap;
@@ -172,13 +172,13 @@
 
   .osd-lights {
     display: flex;
-    gap: 5px;
+    gap: calc(var(--s1) * 5);
   }
   /* 灯：25 × 5、圆角 3；不亮白 0.4，亮时白并发光，300 ms OutQuint（`TrackedSettingToast.cs:136-200`）。 */
   .osd-light {
-    width: 25px;
-    height: 5px;
-    border-radius: 3px;
+    width: calc(var(--s1) * 25);
+    height: calc(var(--s1) * 5);
+    border-radius: calc(var(--s1) * 3);
     background: hsl(0 0% 100% / 0.4);
     transition:
       background-color 300ms var(--ease-out-quint, ease-out),
@@ -186,13 +186,13 @@
   }
   .osd-light.lit {
     background: hsl(0 0% 100%);
-    box-shadow: 0 0 8px hsl(var(--accent-h) 80% 70% / 0.4);
+    box-shadow: 0 0 calc(var(--s1) * 8) hsl(var(--accent-h) 80% 70% / 0.4);
   }
 
   /* 快捷键提示：12 粗体、大写、不透明度 0.3（`Toast.cs:80-90`）。没有提示时仍占一行高度，版式不随有无跳动。 */
   .osd-extra {
     min-height: 1em;
-    font-size: var(--font-size-caption2, 0.75rem);
+    font-size: calc(var(--s1) * 12);
     font-weight: var(--font-weight-bold, 700);
     line-height: 1;
     text-transform: uppercase;
