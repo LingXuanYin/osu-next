@@ -15,7 +15,7 @@ import {
   argonBallAlphaAt,
   argonBallAngleDeg,
   argonBallArrowScaleAt,
-  argonSliderBodyColours,
+  argonSliderPathColourAt,
   repeatArrowAngleRad,
   repeatArrowPoseInto,
   sliderEndCircleAppearMs,
@@ -275,15 +275,15 @@ test('滑条球方向：旋转 = −90 − atan2(back.x − front.x, back.y − 
 // 滑条体的配色
 // ---------------------------------------------------------------------------------------------
 
-test('滑条体配色：边框是连击色；内部是 Darken(4)（各色道 ÷ 5），整体不透明度 0.98 叠在不透明边框上时用修正色抵掉边框的 2% 透出', () => {
-  // 连击色 (255, 128, 64)。官方内部色 = ÷ 5 = (51, 25.6, 12.8)，不透明度 0.98，下面是背景而不是边框。
-  // 两笔叠画时内层压在不透明的边框上：结果 = 0.98 × X + 0.02 × B；要让它等于 0.98 × D（背景取黑），X = D − (0.02 / 0.98) × B = (45.796, 22.988, 11.494)。
-  const c = argonSliderBodyColours({ r: 255, g: 128, b: 64 })
-  assert.equal(c.border, 0xff8040)
-  assert.equal(c.inner, (46 << 16) | (23 << 8) | 11)
-  assert.equal(c.innerAlpha, 0.98)
-  // 反过来核：0.98 × 修正色 + 0.02 × 边框色 与 0.98 × (B / 5) 相差不超过 1（取整误差）。
-  const comp = [(c.inner >> 16) & 255, (c.inner >> 8) & 255, c.inner & 255]
-  const border = [255, 128, 64]
-  for (let i = 0; i < 3; i++) assert.ok(Math.abs(0.98 * comp[i]! + 0.02 * border[i]! - 0.98 * (border[i]! / 5)) <= 1, `通道 ${i}`)
+test('滑条体路径取色（`ArgonSliderBody.DrawableSliderPath.ColourAt`）：最外 0.2 是连击色边框、不透明；里面是 Darken(4)（各色道 ÷ 5），不透明度 0.98', () => {
+  // 边框占比 = BorderSize × BORDER_PORTION = GRADIENT_THICKNESS / path_radius（`ArgonSliderBody.cs:26-29`）
+  //   = (128 × 2 / 58 × 2.5) / ((128 − 128 × 2 / 58 × 4) / 2) = 11.0345 / 55.1724 = 0.2。
+  // 内部色：AccentColour（不透明度 BodyAlpha 0.98，`OsuArgonSkinTransformer.cs:57`）.Darken(4) = ÷ 5，alpha 不变。
+  const at = argonSliderPathColourAt({ r: 255, g: 128, b: 64 })
+  const near4 = (actual: readonly number[], want: readonly number[], label: string): void =>
+    want.forEach((w, k) => assert.ok(Math.abs(actual[k]! - w) < 1e-6, `${label} 通道 ${k}：期望 ${w}，实际 ${actual[k]}`))
+  near4(at(0), [1, 128 / 255, 64 / 255, 1], '最外缘')
+  near4(at(0.199), [1, 128 / 255, 64 / 255, 1], '边框内缘')
+  near4(at(0.201), [51 / 255, 25.6 / 255, 12.8 / 255, 0.98], '内部外缘')
+  near4(at(1), [51 / 255, 25.6 / 255, 12.8 / 255, 0.98], '中心线')
 })

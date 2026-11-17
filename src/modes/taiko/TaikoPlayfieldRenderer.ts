@@ -29,7 +29,9 @@
 //      `InputCapture.ts`/`modes/catch/input.ts`/`modes/mania/input.ts` 共用同一份公式，
 //      不再是"用上一帧 `trackTimeMs` 近似"的至多一帧抖动。
 
-import { BufferImageSource, Container, FillGradient, Graphics, GraphicsContext, GraphicsPath, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js'
+import { BufferImageSource, Container, Graphics, GraphicsPath, NineSliceSprite, Sprite, Text, Texture, type Geometry } from 'pixi.js'
+import { SmoothShapeMesh, SmoothShapes, staticSmoothShapeGeometry } from '../../engine/smoothShapesView.ts'
+import type { SmoothFill } from '../../engine/smoothShapes.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { readJudgementTints, WHITE_JUDGEMENT_TINT, type JudgementTint } from '../shared/judgementTints.ts'
 import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitState, type TaikoDrumRollState, type TaikoSwellState } from './TaikoRuleset.ts'
@@ -212,7 +214,7 @@ function bakeGlowTexture(plateau: number): Texture {
 interface DrumQuadrant {
   readonly flash: Container
   readonly glow: Sprite
-  readonly body: Graphics
+  readonly body: SmoothShapes
   /** 最近一次按下的游玩时间、按下那一刻的 alpha（`FadeTo` 的起点）、本次升到的峰值（`min(起点 + 0.5, 1)`）；`active` = 还在时序内。 */
   startMs: number
   fromAlpha: number
@@ -224,8 +226,8 @@ interface DrumQuadrant {
 interface DrumHalf {
   readonly container: Container
   readonly mask: Graphics
-  readonly rimBase: Graphics
-  readonly centreBase: Graphics
+  readonly rimBase: SmoothShapes
+  readonly centreBase: SmoothShapes
 }
 
 /**
@@ -304,7 +306,7 @@ interface HitVisual {
   readonly sprite: Sprite
   readonly overlaySprite: Sprite
   /** 18b：Argon 的白闪层（官方 `ArgonCirclePiece.cs:51-58` 的 `flash`，白色圆、加色混合）：kiai 拍上的逐音符闪与命中白闪共用这一层。旧版皮肤不画（旧版的 kiai 闪归 39j 2d，D342）。 */
-  readonly flash: Graphics
+  readonly flash: SmoothShapes
   /** 39j（D342）：旧版音符圈的 kiai 闪（官方 `LegacyKiaiFlashingDrawable`：底层的一份加色副本，kiai 拍上 FadeTo(0.3) 再淡出）；只有导入皮肤的音符圈才有，内置为 null。 */
   readonly kiaiSprite: Sprite | null
   flashDiameter: number
@@ -313,10 +315,10 @@ interface HitVisual {
 /** 18b：一个命中爆炸（官方 `HitExplosion`，`UI/HitExplosion.cs`）。Argon：外圈（咔 / 咚各一份渐变）+ 发光 + 内圈白盘；旧版：`taiko-hit*` 精灵与可选的强击精灵。 */
 interface ExplosionVisual {
   readonly container: Container
-  readonly outerRim: Graphics
-  readonly outerCentre: Graphics
+  readonly outerRim: SmoothShapes
+  readonly outerCentre: SmoothShapes
   readonly glow: Sprite
-  readonly inner: Graphics
+  readonly inner: SmoothShapes
   readonly legacySprite: Sprite
   readonly legacyStrongSprite: Sprite
   drawnDiameter: number
@@ -330,12 +332,16 @@ interface ExplosionVisual {
   legacyStrongFrames: readonly LegacyFrame[] | null
 }
 
+/** 小节线上下的锚条：竖直渐变，靠轨道的一端白、远端透明（`ArgonBarLine.cs:50,62` `ColourInfo.GradientVertical`）。 */
+const BAR_ANCHOR_TOP_FILL: SmoothFill = { from: 0xffffff, fromAlpha: 0, to: 0xffffff, toAlpha: 1, direction: 'y' }
+const BAR_ANCHOR_BOTTOM_FILL: SmoothFill = { from: 0xffffff, fromAlpha: 1, to: 0xffffff, toAlpha: 0, direction: 'y' }
+
 /** 18b：一条小节线（官方 `DrawableBarLine`，`Objects/Drawables/DrawableBarLine.cs`）：Argon 是主线 + 上下两个加色渐变锚；旧版是 `taiko-barline` 精灵。 */
 interface BarLineVisual {
   readonly container: Container
-  readonly line: Graphics
-  readonly topAnchor: Graphics
-  readonly bottomAnchor: Graphics
+  readonly line: SmoothShapes
+  readonly topAnchor: SmoothShapes
+  readonly bottomAnchor: SmoothShapes
   readonly legacySprite: Sprite
   drawnHeight: number
   drawnWidth: number
@@ -407,7 +413,7 @@ interface DrumRollVisual {
   readonly headKiai: Sprite | null
   readonly headOverlay: Sprite
   /** 48e：内置胶囊的 Argon 闪层（`ArgonElongatedCirclePiece` 继承 `ArgonCirclePiece` 的 `flash`：白色、加色混合、铺满整条胶囊），只有 kiai 拍上的闪；旧版主体不画。 */
-  readonly flash: Graphics
+  readonly flash: SmoothShapes
   /** 闪层上一次画出来的胶囊宽、高（px）；变了才重画。 */
   flashWidth: number
   flashHeight: number
@@ -514,8 +520,8 @@ export function computeLegacyRollTailSize(length: number, height: number, textur
 interface SwellVisual {
   readonly container: Container
   /** 18g（D245）：官方 `DefaultSwell` 的扩张环（底层）与目标环（中层）；本体的中心圆（`centre`）在最上层。 */
-  readonly expandingRing: Graphics
-  readonly targetRing: Graphics
+  readonly expandingRing: SmoothShapes
+  readonly targetRing: SmoothShapes
   /** 扩张环的阻尼状态（官方 `expandingRing.Scale.X` / `Alpha`）：每帧按游玩时间的增量推进，回退时直接到目标。 */
   expandingScale: number
   expandingAlpha: number
@@ -528,11 +534,11 @@ interface SwellVisual {
    * `centreRotationDeg` 是官方 `centreCircle.Rotation` 的度数（阻尼状态，`DefaultSwell.cs:145-146`，回退时直接到目标）。
    */
   readonly centre: Container
-  readonly centreBase: Graphics
-  readonly centreRingOuter: Graphics
-  readonly centreRingInner: Graphics
+  readonly centreBase: SmoothShapes
+  readonly centreRingOuter: SmoothShapes
+  readonly centreRingInner: SmoothShapes
   /** 48e：中心圆的 Argon 闪层（`ArgonSwellCirclePiece` 继承 `ArgonCirclePiece` 的 `flash`：白色、加色混合的圆，在两个环之后、星号之前），只有 kiai 拍上的闪。 */
-  readonly centreFlash: Graphics
+  readonly centreFlash: SmoothShapes
   readonly centreStar: Graphics
   centreRotationDeg: number
   /** 39j：导入皮肤的旧版摇铃（`LegacySwell`，门 `spinner-circle`）；内置皮肤为 null（画 Argon 的扩张环、目标环与中心圆）。有它时容器里只挂它，扩张环 / 目标环 / 中心圆不挂。 */
@@ -541,8 +547,8 @@ interface SwellVisual {
 
 interface FloatingTextVisual {
   readonly text: Text
-  /** 环爆的环（最多 8 个，`ringSpecs` 给个数；池里复用）。 */
-  readonly rings: Graphics[]
+  /** 环爆的环（最多 8 个，`ringSpecs` 给个数；池里复用）。173：共享几何的抗锯齿环。 */
+  readonly rings: SmoothShapeMesh[]
 }
 
 /** 一个在场的判定字：判定后经过的时间从 `spawnedAtMs` 起算（判定时刻，D343）。 */
@@ -668,10 +674,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly bar: Graphics
   /** 18e：判定圈（Argon `ArgonHitTarget` 的本仓对应物）——外圈、内圈、上下两条短条各一个 Graphics，挂在这个容器下（钩子分别读真实包围盒）。 */
   private readonly hitTarget: Container
-  private readonly hitTargetOuter: Graphics
-  private readonly hitTargetInner: Graphics
-  private readonly hitTargetUpper: Graphics
-  private readonly hitTargetLower: Graphics
+  // 173：判定圈的圆与短条画成带抗锯齿的图元（`engine/smoothShapesView.ts`；官方 `Circle` 是 `Masking` 的圆，遮罩着色器抹边），画布不开 MSAA。
+  private readonly hitTargetOuter: SmoothShapes
+  private readonly hitTargetInner: SmoothShapes
+  private readonly hitTargetUpper: SmoothShapes
+  private readonly hitTargetLower: SmoothShapes
   /** 18e（D250）：输入鼓面（Argon `ArgonInputDrum`）= 左右两个半鼓（遮罩裁成半边）+ 中缝；每个半鼓里有咔（外圈）与咚（内盘）的静止底色与各自的亮色闪光层。 */
   private readonly drumBody: Container
   private readonly drumLeft: DrumHalf
@@ -681,20 +688,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly drumQuadrants = {} as Record<TaikoAction, DrumQuadrant>
   private readonly drumQuadrantList: DrumQuadrant[] = []
   /** 亮色渐变（水平，左 → 右）。右半鼓的图形整体转了 π（见 `createDrumHalf`），所以右半用色标反过来的一份，转完之后看到的仍是 左 → 右 = 起色 → 止色。 */
-  private readonly rimHitGradient: FillGradient
-  private readonly centreHitGradient: FillGradient
-  private readonly rimHitGradientRight: FillGradient
-  private readonly centreHitGradientRight: FillGradient
+  private readonly rimHitGradient: SmoothFill
+  private readonly centreHitGradient: SmoothFill
+  private readonly rimHitGradientRight: SmoothFill
+  private readonly centreHitGradientRight: SmoothFill
   /** 18g（D245）：摇铃中心圆的强调色（`ArgonSwellCirclePiece.cs:18-21` 的竖直渐变，顶 → 底）。渲染器共用一份，dispose 时销毁。 */
-  private readonly swellAccentFill: FillGradient
+  private readonly swellAccentFill: SmoothFill
   /** 发光的径向纹理（`drumGlowBake.ts`）：咔、咚各一张（平台比例不同），四个象限里的发光精灵共用。 */
   private readonly rimGlowTexture: Texture
   private readonly centreGlowTexture: Texture
   /** 18b：爆炸内圈的发光纹理（平台比例见 `EXPLOSION_GLOW_PLATEAU`），咔 / 咚共用，精灵 `tint` 给颜色。 */
   private readonly explosionGlowTexture: Texture
   /** 18b：Argon 小节线上下锚的竖直渐变（`ArgonBarLine.cs:47-64`）：上锚透明 → 白、下锚白 → 透明，所有小节线共用。 */
-  private readonly barAnchorTopGradient: FillGradient
-  private readonly barAnchorBottomGradient: FillGradient
 
   private layout: TaikoLayout
   /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
@@ -779,7 +784,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private readonly floatingTextPool: FloatingTextVisual[] = []
   private readonly floatingTextActive: FloatingTextEntry[] = []
   private readonly judgementRingLayer: Container
-  private readonly ringContexts = new Map<number, GraphicsContext>()
+  private readonly ringContexts = new Map<number, Geometry>()
   /** 判定飘字的颜色：`create()` 从 `--judgement-*` 令牌读一次（51 R1 / T2-17，与 osu、mania 同一出处）。 */
   private judgementTint: JudgementTint = WHITE_JUDGEMENT_TINT
   private readonly spawnedFloatingText = new Set<string>()
@@ -852,10 +857,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.bar = new Graphics()
     this.hitTarget = new Container()
     this.hitTarget.label = 'taiko-hit-target'
-    this.hitTargetOuter = new Graphics()
-    this.hitTargetInner = new Graphics()
-    this.hitTargetUpper = new Graphics()
-    this.hitTargetLower = new Graphics()
+    this.hitTargetOuter = new SmoothShapes()
+    this.hitTargetInner = new SmoothShapes()
+    this.hitTargetUpper = new SmoothShapes()
+    this.hitTargetLower = new SmoothShapes()
     // 官方 `ArgonHitTarget`：只有外圈 / 内圈是 `BlendingParameters.Additive` + `Alpha = 0.1`、白色（`:42-44,55-56`）；
     // 两条短条（`Circle`，`:26-35,61-69`）没设 `Blending`（framework 缺省 `Inherit`，父级一路到根是普通混合）、也没设 `Alpha` / `Colour`：不透明白色。
     // 短条保持 Pixi 的默认混合模式 'inherit'（同样继承父级，根是普通混合）。
@@ -865,16 +870,15 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 官方 `ArgonInputDrum.cs:56-99`：左半、右半（各自 `Masking`）→ 中缝（圆形遮罩里的两条竖条）；半鼓里按官方顺序是 咔底（Gray 51）、咔亮、咚底（Gray 64）、咚亮（`:146-189`）。
     this.drumBody = new Container()
     this.drumBody.label = 'taiko-drum'
-    this.rimHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: RIM_HIT_FROM }, { offset: 1, color: RIM_HIT_TO }] })
-    this.centreHitGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: CENTRE_HIT_FROM }, { offset: 1, color: CENTRE_HIT_TO }] })
-    this.rimHitGradientRight = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: RIM_HIT_TO }, { offset: 1, color: RIM_HIT_FROM }] })
-    this.centreHitGradientRight = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: CENTRE_HIT_TO }, { offset: 1, color: CENTRE_HIT_FROM }] })
-    this.swellAccentFill = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: SWELL_ACCENT_TOP }, { offset: 1, color: SWELL_ACCENT_BOTTOM }] })
+    // 173：两色渐变按图元自己的包围盒铺（同 Pixi `FillGradient` 的 local 纹理空间），画成带抗锯齿的图元（`engine/smoothShapes.ts`）。
+    this.rimHitGradient = { from: RIM_HIT_FROM, to: RIM_HIT_TO, direction: 'x' }
+    this.centreHitGradient = { from: CENTRE_HIT_FROM, to: CENTRE_HIT_TO, direction: 'x' }
+    this.rimHitGradientRight = { from: RIM_HIT_TO, to: RIM_HIT_FROM, direction: 'x' }
+    this.centreHitGradientRight = { from: CENTRE_HIT_TO, to: CENTRE_HIT_FROM, direction: 'x' }
+    this.swellAccentFill = { from: SWELL_ACCENT_TOP, to: SWELL_ACCENT_BOTTOM, direction: 'y' }
     this.rimGlowTexture = bakeGlowTexture(DRUM_RIM_RADIUS_UNITS / (DRUM_RIM_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
     this.centreGlowTexture = bakeGlowTexture(DRUM_CENTRE_RADIUS_UNITS / (DRUM_CENTRE_RADIUS_UNITS + DRUM_GLOW_RADIUS_UNITS))
     this.explosionGlowTexture = bakeGlowTexture(EXPLOSION_GLOW_PLATEAU)
-    this.barAnchorTopGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: 'rgba(255,255,255,0)' }, { offset: 1, color: 'rgba(255,255,255,1)' }] })
-    this.barAnchorBottomGradient = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: 'rgba(255,255,255,1)' }, { offset: 1, color: 'rgba(255,255,255,0)' }] })
     this.drumLeft = this.createDrumHalf('rimLeft', 'centreLeft', false)
     this.drumRight = this.createDrumHalf('rimRight', 'centreRight', true)
     this.drumSplitOuter = new Graphics()
@@ -1355,16 +1359,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.legacyHitTarget?.container.destroy({ children: true }) // 精灵不销毁共享纹理（`destroy()` 缺省）
     this.hitTarget.destroy({ children: true })
     this.drumBody.destroy({ children: true })
-    this.rimHitGradient.destroy()
-    this.centreHitGradient.destroy()
-    this.rimHitGradientRight.destroy()
-    this.centreHitGradientRight.destroy()
-    this.swellAccentFill.destroy()
     this.rimGlowTexture.destroy(true)
     this.centreGlowTexture.destroy(true)
     this.explosionGlowTexture.destroy(true)
-    this.barAnchorTopGradient.destroy()
-    this.barAnchorBottomGradient.destroy()
 
     // 22h-2：钩子成对卸载；FL 层先销毁；物件层此时已空（上面逐个销毁的子节点销毁时已从它摘下）。21e 1b-B1：判定文字层同理（飘字池上面已全部销毁）。
     this.removeVisibilityHook()
@@ -1377,7 +1374,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.objectsLayer.destroy({ children: false })
     this.judgementLayer.destroy({ children: false })
     this.judgementRingLayer.destroy({ children: false })
-    for (const c of this.ringContexts.values()) c.destroy()
+    for (const c of this.ringContexts.values()) c.destroy(true)
     this.ringContexts.clear()
     this.explosionLayer.destroy({ children: false })
     this.barLineLayer.destroy({ children: false })
@@ -1640,8 +1637,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const extent = DRUM_HALF_EXTENT_UNITS * unitPx
     for (const [half, side] of [[this.drumLeft, -1], [this.drumRight, 1]] as const) {
       half.mask.clear().rect(side < 0 ? -extent : 0, -extent, extent, extent * 2).fill(0xffffff)
-      half.rimBase.clear().circle(0, 0, rimRadius).fill(DRUM_RIM_GRAY)
-      half.centreBase.clear().circle(0, 0, centreRadius).fill(DRUM_CENTRE_GRAY)
+      half.rimBase.clear().disc(0, 0, rimRadius, { color: DRUM_RIM_GRAY })
+      half.centreBase.clear().disc(0, 0, centreRadius, { color: DRUM_CENTRE_GRAY })
     }
     const glowRadius = DRUM_GLOW_RADIUS_UNITS * unitPx
     this.layoutDrumFlash(this.drumQuadrants.rimLeft, rimRadius, glowRadius, this.rimHitGradient, RIM_HIT_GLOW, RIM_HIT_GLOW_ALPHA)
@@ -1652,8 +1649,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   }
 
   /** 一个象限的亮色圆盘（水平渐变，铺在圆自己的包围盒上，被半鼓遮罩裁成半边）与它下面的发光（见 `DRUM_GLOW_RADIUS_UNITS` 的曲线说明）。 */
-  private layoutDrumFlash(quadrant: DrumQuadrant, radius: number, glowRadius: number, gradient: FillGradient, glowColour: number, glowAlpha: number): void {
-    quadrant.body.clear().circle(0, 0, radius).fill(gradient)
+  private layoutDrumFlash(quadrant: DrumQuadrant, radius: number, glowRadius: number, gradient: SmoothFill, glowColour: number, glowAlpha: number): void {
+    quadrant.body.clear().disc(0, 0, radius, gradient)
     // 发光：一个精灵铺满 `[−(R + G), +(R + G)]`（纹理按 ρ = 距圆心 / (R + G) 烘，平台 = R / (R + G)，见 `drumGlowBake.ts`），颜色 = `tint`，发光不透明度 = `alpha`，加色混合。
     const extent = 2 * (radius + glowRadius)
     quadrant.glow.setSize(extent, extent)
@@ -1686,8 +1683,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   private createDrumHalf(rimAction: TaikoAction, centreAction: TaikoAction, mirrored: boolean): DrumHalf {
     const container = new Container()
     const mask = new Graphics()
-    const rimBase = new Graphics()
-    const centreBase = new Graphics()
+    const rimBase = new SmoothShapes()
+    const centreBase = new SmoothShapes()
     const rim = this.createDrumQuadrant(this.rimGlowTexture)
     const centre = this.createDrumQuadrant(this.centreGlowTexture)
     if (mirrored) for (const g of [rimBase, centreBase, rim.body, centre.body]) g.rotation = Math.PI
@@ -1702,7 +1699,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const flash = new Container()
     const glow = new Sprite(glowTexture)
     glow.anchor.set(0.5)
-    const body = new Graphics()
+    const body = new SmoothShapes()
     glow.blendMode = 'add'
     flash.addChild(glow, body)
     flash.alpha = 0
@@ -1723,9 +1720,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     const outerRadius = (barHeight * TAIKO_DEFAULT_SIZE) / 2
     this.hitTargetOuter.clear()
-    this.hitTargetOuter.circle(hitTargetX, centreY, outerRadius).fill({ color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
+    this.hitTargetOuter.disc(hitTargetX, centreY, outerRadius, { color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
     this.hitTargetInner.clear()
-    this.hitTargetInner.circle(hitTargetX, centreY, outerRadius * HIT_TARGET_INNER_SCALE).fill({ color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
+    this.hitTargetInner.disc(hitTargetX, centreY, outerRadius * HIT_TARGET_INNER_SCALE, { color: 0xffffff, alpha: HIT_TARGET_CIRCLE_ALPHA })
 
     // 短条是 `Circle`（两端全圆角），普通混合、不透明白色（见构造函数里的出处）。上条整根位于 [barTop − 4 单位, barTop − 4 单位 + 条长]，
     // 外层容器 `Masking = true`（`ArgonHitTarget.cs:21`）把 barTop 以上的部分裁掉：上端的圆头完全在 barTop 之上（半径 2 单位 < 偏移 4 单位），
@@ -1735,10 +1732,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const barLength = (1 - TAIKO_DEFAULT_STRONG_SIZE) * barHeight
     const upperEnd = barTop - barWidth + barLength
     this.hitTargetUpper.clear()
-    this.hitTargetUpper.rect(hitTargetX - barRadius, barTop, barWidth, upperEnd - barRadius - barTop).circle(hitTargetX, upperEnd - barRadius, barRadius).fill(0xffffff)
+    this.hitTargetUpper.roundRect(hitTargetX - barRadius, barTop, barWidth, upperEnd - barTop, 0, { color: 0xffffff }, barRadius)
     const lowerStart = barBottom + barWidth - barLength
     this.hitTargetLower.clear()
-    this.hitTargetLower.circle(hitTargetX, lowerStart + barRadius, barRadius).rect(hitTargetX - barRadius, lowerStart + barRadius, barWidth, barBottom - (lowerStart + barRadius)).fill(0xffffff)
+    this.hitTargetLower.roundRect(hitTargetX - barRadius, lowerStart, barWidth, barBottom - lowerStart, barRadius, { color: 0xffffff }, 0)
   }
 
   // --- 音符 ---
@@ -1781,7 +1778,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     // 白闪层：Argon 才有（`ArgonCirclePiece.cs:51-58`）；导入皮肤的音符圈（`LegacyCirclePiece`）没有它（旧版的 kiai 闪归 39j 2d，D342）。
     if (!this.legacyCircles && visual.flashDiameter !== diameter) {
-      visual.flash.clear().circle(0, 0, diameter / 2).fill(0xffffff)
+      visual.flash.clear().disc(0, 0, diameter / 2, { color: 0xffffff })
       visual.flashDiameter = diameter
     }
     visual.flash.visible = !this.legacyCircles
@@ -1950,9 +1947,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const diameter = this.layout.barHeight * TAIKO_DEFAULT_SIZE
     if (visual.drawnDiameter !== diameter) {
       // 外圈：铺满容器的圆（渐变按图形包围盒铺，同鼓面的亮色盘）；内圈：0.85 的白盘；发光：内圈的 `Glow` 边缘效果（半径 45 单位，颜色 × 0.5 不透明度，加色混合），烘成径向纹理。
-      visual.outerRim.clear().circle(0, 0, diameter / 2).fill(this.rimHitGradient)
-      visual.outerCentre.clear().circle(0, 0, diameter / 2).fill(this.centreHitGradient)
-      visual.inner.clear().circle(0, 0, (diameter * ARGON_INNER_SIZE) / 2).fill(0xffffff)
+      visual.outerRim.clear().disc(0, 0, diameter / 2, this.rimHitGradient)
+      visual.outerCentre.clear().disc(0, 0, diameter / 2, this.centreHitGradient)
+      visual.inner.clear().disc(0, 0, (diameter * ARGON_INNER_SIZE) / 2, { color: 0xffffff })
       const glowExtent = 2 * ((diameter * ARGON_INNER_SIZE) / 2 + ARGON_GLOW_RADIUS * unit)
       visual.glow.setSize(glowExtent, glowExtent)
       visual.drawnDiameter = diameter
@@ -2007,9 +2004,11 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const anchorHeight = look.anchorHeightUnits * unit
       // 几何只在尺寸变了时重画（行内常量由当前布局决定）；major 只影响 alpha，不影响几何。
       if (visual.drawnHeight !== this.layout.barHeight || visual.drawnWidth !== width) {
-        visual.line.clear().rect(-width / 2, -this.layout.barHeight / 2, width, this.layout.barHeight).fill(0xffffff)
-        visual.topAnchor.clear().rect(-width / 2, -this.layout.barHeight / 2 - anchorHeight, width, anchorHeight).fill(this.barAnchorTopGradient)
-        visual.bottomAnchor.clear().rect(-width / 2, this.layout.barHeight / 2, width, anchorHeight).fill(this.barAnchorBottomGradient)
+        // 173：官方三个 Box 都设了 `EdgeSmoothness = 0.3`（`ArgonBarLine.cs:30-31`：「Avoid flickering due to no anti-aliasing of boxes by default」）；
+        // 画布不开 MSAA 之后，不到 1 像素宽的线要靠图元自己抹边，否则随位置整列亮 / 灭。
+        visual.line.clear().roundRect(-width / 2, -this.layout.barHeight / 2, width, this.layout.barHeight, 0, { color: 0xffffff })
+        visual.topAnchor.clear().roundRect(-width / 2, -this.layout.barHeight / 2 - anchorHeight, width, anchorHeight, 0, BAR_ANCHOR_TOP_FILL)
+        visual.bottomAnchor.clear().roundRect(-width / 2, this.layout.barHeight / 2, width, anchorHeight, 0, BAR_ANCHOR_BOTTOM_FILL)
         visual.drawnHeight = this.layout.barHeight
         visual.drawnWidth = width
       }
@@ -2111,7 +2110,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       // 48e：Argon 闪层盖住整条胶囊（官方 `flash` 是 `RelativeSizeAxes = Both` 的 `Circle`，圆角 = 半高）。头尾 x 每帧各自减当前时刻，宽度有浮点抖动：差过 1e-3 px 才重画。
       const flash = visual.flash
       if (Math.abs(visual.flashWidth - shape.capsuleWidth) > 1e-3 || Math.abs(visual.flashHeight - height) > 1e-3) {
-        flash.clear().roundRect(-shape.radius, -shape.radius, shape.capsuleWidth, height, shape.radius).fill(0xffffff)
+        flash.clear().roundRect(-shape.radius, -shape.radius, shape.capsuleWidth, height, shape.radius, { color: 0xffffff })
         visual.flashWidth = shape.capsuleWidth
         visual.flashHeight = height
       }
@@ -2316,30 +2315,26 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
     if (visual.drawnRadius !== radius) {
       // 扩张环：官方 `CircularContainer` 铺满本体（`DefaultSwell.cs:56`），内层方块 alpha 0.65（`:64`），颜色 `YellowLight`（`:118`）。
-      visual.expandingRing.clear().circle(0, 0, radius).fill({ color: SWELL_EXPANDING_COLOUR, alpha: SWELL_EXPANDING_INNER_ALPHA })
+      visual.expandingRing.clear().disc(0, 0, radius, { color: SWELL_EXPANDING_COLOUR, alpha: SWELL_EXPANDING_INNER_ALPHA })
       // 目标环：粗边框 1.4（`YellowDark` α0.25，`:23,119`）与细边框 1（白，`:24,93`）。描边画在圆的内侧（官方边框画在 `CircularContainer` 的边缘内）。
       // 1 局部单位 = barHeight / 200 px（playfield 基准高，见 `taikoPreempt.ts`）。
       const unit = this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
       visual.targetRing
         .clear()
-        .circle(0, 0, radius - (SWELL_TARGET_RING_THICK_BORDER * unit) / 2)
-        .stroke({ width: SWELL_TARGET_RING_THICK_BORDER * unit, color: SWELL_TARGET_COLOUR, alpha: SWELL_TARGET_RING_THICK_ALPHA })
-        .circle(0, 0, radius - (SWELL_TARGET_RING_THIN_BORDER * unit) / 2)
-        .stroke({ width: SWELL_TARGET_RING_THIN_BORDER * unit, color: 0xffffff })
+        .ring(0, 0, radius - (SWELL_TARGET_RING_THICK_BORDER * unit) / 2, SWELL_TARGET_RING_THICK_BORDER * unit, { color: SWELL_TARGET_COLOUR, alpha: SWELL_TARGET_RING_THICK_ALPHA })
+        .ring(0, 0, radius - (SWELL_TARGET_RING_THIN_BORDER * unit) / 2, SWELL_TARGET_RING_THIN_BORDER * unit, { color: 0xffffff })
       // 中心圆（`ArgonCirclePiece.cs:51-65` 的层序，`ArgonSwellCirclePiece.cs:18-21` 的强调色）：黑底 α190/255 铺满本体；
       // 外圈厚 20/70、内圈厚 5/70，都是圆环（`RingPiece` 的边框画在圆的边缘内，`RingPiece.cs:37`），外圈颜色 accent × 0.5 alpha（`:38`），内圈 accent。
       const d = radius * 2
-      visual.centreBase.clear().circle(0, 0, radius).fill({ color: 0x000000, alpha: ARGON_CENTRE_BASE_ALPHA })
+      visual.centreBase.clear().disc(0, 0, radius, { color: 0x000000, alpha: ARGON_CENTRE_BASE_ALPHA })
       visual.centreRingOuter
         .clear()
-        .circle(0, 0, radius - (ARGON_RING_OUTER_RELATIVE * d) / 2)
-        .stroke({ width: ARGON_RING_OUTER_RELATIVE * d, fill: this.swellAccentFill, alpha: ARGON_RING_OUTER_ALPHA })
+        .ring(0, 0, radius - (ARGON_RING_OUTER_RELATIVE * d) / 2, ARGON_RING_OUTER_RELATIVE * d, { ...this.swellAccentFill, fromAlpha: ARGON_RING_OUTER_ALPHA, toAlpha: ARGON_RING_OUTER_ALPHA })
       visual.centreRingInner
         .clear()
-        .circle(0, 0, radius - (ARGON_RING_INNER_RELATIVE * d) / 2)
-        .stroke({ width: ARGON_RING_INNER_RELATIVE * d, fill: this.swellAccentFill })
+        .ring(0, 0, radius - (ARGON_RING_INNER_RELATIVE * d) / 2, ARGON_RING_INNER_RELATIVE * d, this.swellAccentFill)
       // 48e：闪层是铺满本体的白圆（加色混合）。
-      visual.centreFlash.clear().circle(0, 0, radius).fill(0xffffff)
+      visual.centreFlash.clear().disc(0, 0, radius, { color: 0xffffff })
       // 星号（`ArgonSwellCirclePiece.cs:23-31`：`SpriteIcon` 大小 `ICON_SIZE`，缩放 (0.8, 1)）。墨迹框按 `SpriteIcon` 的规则等比适配进方框，见 `drawGlyphFitted`。
       drawGlyphFitted(visual.centreStar, ICONS.asterisk.path, d * ARGON_ICON_SIZE, ARGON_ICON_SCALE_X, SWELL_CENTRE_STAR_COLOUR)
       visual.drawnRadius = radius
@@ -2603,7 +2598,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     overlaySprite.anchor.set(0.5)
     overlaySprite.visible = false
     // 18b：Argon 白闪层（加色混合的白圆）夹在底色与 overlay 之间（官方 `ArgonCirclePiece` 的 `flash` 在黑底与两个环之后、图标之前）；几何由 `paintCircle` 按直径画。
-    const flash = new Graphics()
+    const flash = new SmoothShapes()
     flash.blendMode = 'add'
     flash.alpha = 0
     // 39j（D342）：旧版音符圈的 kiai 闪：与底色同贴图同染色的加色副本，夹在底色与 overlay 之间；内置皮肤不建。
@@ -2641,12 +2636,12 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
     const container = new Container()
-    const outerRim = new Graphics()
-    const outerCentre = new Graphics()
+    const outerRim = new SmoothShapes()
+    const outerCentre = new SmoothShapes()
     const glow = new Sprite(this.explosionGlowTexture)
     glow.anchor.set(0.5)
     glow.blendMode = 'add'
-    const inner = new Graphics()
+    const inner = new SmoothShapes()
     const legacySprite = new Sprite(Texture.EMPTY)
     legacySprite.anchor.set(0.5)
     const legacyStrongSprite = new Sprite(Texture.EMPTY)
@@ -2674,9 +2669,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       return pooled
     }
     const container = new Container()
-    const line = new Graphics()
-    const topAnchor = new Graphics()
-    const bottomAnchor = new Graphics()
+    const line = new SmoothShapes()
+    const topAnchor = new SmoothShapes()
+    const bottomAnchor = new SmoothShapes()
     topAnchor.blendMode = 'add'
     bottomAnchor.blendMode = 'add'
     const legacySprite = new Sprite(Texture.EMPTY)
@@ -2732,7 +2727,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     headOverlay.anchor.set(0.5)
     headOverlay.visible = false
     // 48e：内置胶囊的 Argon 闪层（白、加色混合），属于主体（`ArgonElongatedCirclePiece` 的最后一层），在 tick 与头圆之下；几何由 `renderDrumRoll` 按胶囊画。
-    const flash = new Graphics()
+    const flash = new SmoothShapes()
     flash.blendMode = 'add'
     flash.alpha = 0
     flash.visible = !this.legacyRoll
@@ -2759,17 +2754,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const container = new Container()
     // 18g（D245）：官方 `DefaultSwell` 的层序，自下而上：扩张环（`:50-67`）、目标环（`:68-105`）、本体中心圆（`:106`）。两环都是 `Blending = Additive`（`:57,76`）。
-    const expandingRing = new Graphics()
+    const expandingRing = new SmoothShapes()
     expandingRing.blendMode = 'add'
-    const targetRing = new Graphics()
+    const targetRing = new SmoothShapes()
     targetRing.blendMode = 'add'
     // 中心圆（`ArgonSwellCirclePiece`）：`centre` 原点在本体中心；黑底、外圈（accent × 0.5 alpha）、内圈（accent）、星号。
     const centre = new Container()
-    const centreBase = new Graphics()
-    const centreRingOuter = new Graphics()
-    const centreRingInner = new Graphics()
+    const centreBase = new SmoothShapes()
+    const centreRingOuter = new SmoothShapes()
+    const centreRingInner = new SmoothShapes()
     // 48e：闪层（`ArgonCirclePiece.cs:66-74`）在两个环之后；星号是 `ArgonSwellCirclePiece` 之后才 `AddInternal` 的，在闪层之上。
-    const centreFlash = new Graphics()
+    const centreFlash = new SmoothShapes()
     centreFlash.blendMode = 'add'
     centreFlash.alpha = 0
     const centreStar = new Graphics()
@@ -2853,11 +2848,12 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     for (const ring of visual.rings) ring.visible = false
   }
 
-  /** 环（官方 `RingPiece`：圆形、描边厚 4 画在圆内）：同直径的环共用一份几何。 */
-  private ringContext(size: number): GraphicsContext {
+  /** 环（官方 `RingPiece`：圆形、描边厚 4 画在圆内）：同直径的环共用一份几何（173：带抗锯齿的环）。 */
+  private ringContext(size: number): Geometry {
     let c = this.ringContexts.get(size)
     if (!c) {
-      c = new GraphicsContext().circle(0, 0, size / 2).fill(0xffffff).circle(0, 0, Math.max(size / 2 - JUDGEMENT_RING_THICKNESS, 0)).cut()
+      const thickness = Math.min(JUDGEMENT_RING_THICKNESS, size / 2)
+      c = staticSmoothShapeGeometry((b) => b.ring(0, 0, size / 2 - thickness / 2, thickness, { color: 0xffffff }))
       this.ringContexts.set(size, c)
     }
     return c
@@ -2881,7 +2877,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     const specs = ringSpecs(kind, random)
     while (visual.rings.length < specs.length) {
-      const ring = new Graphics(this.ringContext(specs[visual.rings.length]!.size))
+      const ring = new SmoothShapeMesh(this.ringContext(specs[visual.rings.length]!.size))
       ring.blendMode = 'add'
       this.judgementRingLayer.addChild(ring)
       visual.rings.push(ring)
@@ -2891,7 +2887,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const spec = specs[i]
       ring.visible = spec !== undefined
       if (spec) {
-        ring.context = this.ringContext(spec.size)
+        ring.geometry = this.ringContext(spec.size)
         ring.tint = tint
       }
     }

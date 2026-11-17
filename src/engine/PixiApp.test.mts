@@ -192,3 +192,19 @@ test('reset 销毁池里的应用，下一次 acquire 新建', async () => {
   await pool.acquire(h.container(), SIZE)
   assert.equal(h.created.length, 2)
 })
+
+test('173：游玩画布不开 MSAA（照官方主交换链不带多重采样，`SDL2GraphicsSurface.cs:35-40`、`VeldridDevice.cs:106-123`）', async () => {
+  const inits: Array<{ antialias?: boolean }> = []
+  const h = harness()
+  const base = h.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...h.deps,
+    createApplication: (init) => {
+      inits.push(init)
+      return base(init)
+    },
+  })
+  await pool.acquire(h.container(), SIZE)
+  assert.equal(inits.length, 1)
+  assert.equal(inits[0]!.antialias, false, '上下文必须是 antialias:false')
+})
