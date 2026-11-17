@@ -26,6 +26,7 @@ import { selectOption } from './helpers/dropdown'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 import { byTag, clearUiSounds, readUiSounds } from './helpers/uiSounds44'
 import { buildSolidColorPng } from './helpers/skin39c-manage'
+import { eventOnFrameClock, eventPhaseLagMs } from './helpers/framePhase'
 
 const ART = process.env.OW_ARTIFACT_DIR
 
@@ -44,14 +45,27 @@ interface Frame {
 }
 interface Mark {
   type: string
+  /** 事件处理时的 `performance.now()`（造相位时加 `OW_EVENT_PHASE_LAG_MS`）。只用来算相对时刻；划「动作之后的帧」用 `i`，不拿它与帧的 rAF `ts` 比大小（200，见 helpers/framePhase.ts）。 */
   t: number
+  /** 事件到达时 `frames` 已有的条数 = 事件之后第一条采样的下标。 */
+  i: number
   x: number | null
   o: number | null
 }
 
+/** 事件之后的帧（按下标切，见 `Mark.i`）；给了 `until` 就切到那个事件之前。 */
+function framesAfter(frames: readonly Frame[], mark: Mark, until?: Mark): Frame[] {
+  return frames.slice(mark.i, until?.i)
+}
+
+/** 事件时刻换算到帧时钟：事件落在帧中时（这一帧的 `ts` 早于事件、却已采到事件之后的状态），取这一帧的 `ts`。 */
+function markOnFrameClock(frames: readonly Frame[], mark: Mark): number {
+  return eventOnFrameClock(mark.t, frames[mark.i]?.t)
+}
+
 /** 页内采样器：每个 rAF 记抽屉外壳的 x、宽、透明度与内容列滚动量；键盘与点击的捕获阶段各记一条标记（带当时的位置）。 */
 async function startSampler(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate((phaseLag) => {
     const w = window as unknown as { __s123?: { frames: Frame[]; marks: Mark[]; stop: boolean } }
     const frames: Frame[] = []
     const marks: Mark[] = []
@@ -60,7 +74,7 @@ async function startSampler(page: Page): Promise<void> {
     const snapshot = (type: string): void => {
       const d = drawer()
       const r = d?.getBoundingClientRect()
-      marks.push({ type, t: performance.now(), x: r ? r.x : null, o: d ? Number(getComputedStyle(d).opacity) : null })
+      marks.push({ type, t: performance.now() + phaseLag, i: frames.length, x: r ? r.x : null, o: d ? Number(getComputedStyle(d).opacity) : null })
     }
     const loop = (t: number): void => {
       const d = drawer()
@@ -74,7 +88,7 @@ async function startSampler(page: Page): Promise<void> {
     requestAnimationFrame(loop)
     window.addEventListener('keydown', (e) => snapshot(`key:${e.key}`), true)
     document.addEventListener('click', (e) => snapshot(`click:${(e.target as HTMLElement | null)?.closest('[data-testid]')?.getAttribute('data-testid') ?? ''}`), true)
-  })
+  }, eventPhaseLagMs())
 }
 
 async function stopSampler(page: Page): Promise<{ frames: Frame[]; marks: Mark[] }> {
@@ -129,7 +143,7 @@ test.describe('123 设置抽屉', () => {
 
     const reopen = marks.find((m) => m.type === 'click:toolbar-settings')!
     expect(reopen.x, '重开那一刻抽屉还在退场的路上，不在全开位置').toBeLessThan(-1)
-    const after = frames.filter((f) => f.t >= reopen.t)
+    const after = framesAfter(frames, reopen)
     expect(after.length).toBeGreaterThan(2)
     for (const f of after) expect(f.x, '重开之后位置只会往右走，不会跳回完全收起处').toBeGreaterThanOrEqual(reopen.x! - 1)
     expect(after[after.length - 1]!.x).toBeCloseTo(0, 0)
@@ -162,7 +176,7 @@ test.describe('123 设置抽屉', () => {
 
     const esc = marks.find((m) => m.type === 'key:Escape')!
     expect(esc.x, '按 Esc 时抽屉在半路上').toBeLessThan(-5)
-    for (const f of frames.filter((f) => f.t >= esc.t)) {
+    for (const f of framesAfter(frames, esc)) {
       expect(f.x, 'Esc 之后位置只会往左走，不会先跳到 0').toBeLessThanOrEqual(esc.x! + 0.5)
       expect(f.o, 'Esc 之后透明度只会往下走').toBeLessThanOrEqual(esc.o! + 0.01)
     }
@@ -317,7 +331,8 @@ test.describe('123 设置抽屉', () => {
     await page.waitForTimeout(1500)
     const { frames, marks } = await stopSampler(page)
     const click = marks.find((m) => m.type === 'click:settings-nav-input')!
-    const run = frames.filter((f) => f.t >= click.t)
+    const run = framesAfter(frames, click)
+    const clickT = markOnFrameClock(frames, click)
     const s0 = run[0]!.st
     const s1 = run[run.length - 1]!.st
     expect(s1 - s0, '跳了一段距离').toBeGreaterThan(200)
@@ -325,11 +340,11 @@ test.describe('123 设置抽屉', () => {
     let best = { offset: 0, err: 99 }
     for (let offset = -50; offset <= 100; offset += 2) {
       let err = 0
-      for (const f of run) err = Math.max(err, Math.abs((f.st - s0) / (s1 - s0) - (1 - Math.exp(-0.01 * Math.max(0, f.t - click.t - offset)))))
+      for (const f of run) err = Math.max(err, Math.abs((f.st - s0) / (s1 - s0) - (1 - Math.exp(-0.01 * Math.max(0, f.t - clickT - offset)))))
       if (err < best.err) best = { offset, err }
     }
-    const t90 = run.find((f) => (f.st - s0) / (s1 - s0) >= 0.9)!.t - click.t
-    artifact('H-scroll-curve.json', { s0, s1, best, t90, pacing: pacing(run), samples: run.map((f) => [Math.round(f.t - click.t), f.st]) })
+    const t90 = run.find((f) => (f.st - s0) / (s1 - s0) >= 0.9)!.t - clickT
+    artifact('H-scroll-curve.json', { s0, s1, best, t90, pacing: pacing(run), samples: run.map((f) => [Math.round(f.t - clickT), f.st]) })
     expect(best.err, `曲线最大误差（起点偏移 ${best.offset} ms）`).toBeLessThan(0.08)
     expect(t90, '走完 90% 约 230 ms（ln10 / 0.01）').toBeGreaterThan(150)
     expect(t90).toBeLessThan(330)
@@ -382,12 +397,14 @@ test.describe('123 设置抽屉', () => {
       return best
     }
     const w = frames[0]!.w
-    const enter = frames.filter((f) => f.t >= click.t && f.t < esc.t)
-    const exit = frames.filter((f) => f.t >= esc.t)
-    const enterFit = fit(enter, click.t, enter[0]!.x, 0, 0, 1)
-    const exitFit = fit(exit, esc.t, exit[0]!.x, -w, exit[0]!.o, 0)
+    const enter = framesAfter(frames, click, esc)
+    const exit = framesAfter(frames, esc)
+    const clickT = markOnFrameClock(frames, click)
+    const escT = markOnFrameClock(frames, esc)
+    const enterFit = fit(enter, clickT, enter[0]!.x, 0, 0, 1)
+    const exitFit = fit(exit, escT, exit[0]!.x, -w, exit[0]!.o, 0)
     const row = (run: Frame[], t0: number): number[][] => run.map((f) => [Math.round(f.t - t0), Math.round(f.x * 10) / 10, Math.round(f.o * 1000) / 1000])
-    artifact('I-curves.json', { w, enterFit, exitFit, enterPacing: pacing(enter), exitPacing: pacing(exit), enter: row(enter, click.t), exit: row(exit, esc.t) })
+    artifact('I-curves.json', { w, enterFit, exitFit, enterPacing: pacing(enter), exitPacing: pacing(exit), enter: row(enter, clickT), exit: row(exit, escT) })
     expect(enterFit.errX, `入场 x 曲线误差（起点偏移 ${enterFit.offset} ms）`).toBeLessThan(0.05)
     expect(enterFit.errO, '入场透明度曲线误差').toBeLessThan(0.08)
     expect(exitFit.errX, `出场 x 曲线误差（起点偏移 ${exitFit.offset} ms）`).toBeLessThan(0.05)
