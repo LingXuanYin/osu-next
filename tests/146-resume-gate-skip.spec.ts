@@ -28,7 +28,6 @@ async function recordPlayStates(page: Page): Promise<void> {
 
 const playStates = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __146States: string[] }).__146States)
 
-/** 不经 `startPlay17c`（它会把指针停到视口左缘）：点「开始」之后指针一动不动，游玩屏里从来没收到过指针事件。 */
 async function startPlayWithoutMovingPointer(page: Page, setId: number): Promise<void> {
   await installFocusStub(page)
   await gotoSongSelect(page)
@@ -84,18 +83,15 @@ test.describe('146：恢复门的放行', () => {
     expect(errors).toEqual([])
   })
 
-  test('游玩屏里指针从来没动过（光标从未出现）：Esc 暂停再 Esc 继续，不出门，直接回到 playing，时钟继续走', async ({ page }) => {
+  test('游玩屏里指针没再动过、停在选歌页点「开始」的位置（落在游玩区内）：光标是显示着的，照旧出门（官方 lastMouseSource 与光标位置都是全局的，不是游玩屏自己的）', async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await startPlayWithoutMovingPointer(page, 146003)
+    await page.waitForTimeout(600)
     await recordPlayStates(page)
-    const before = (await readCursor(page)).trackTimeMs
     await pauseAndContinueByKeyboard(page)
-    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 3000 })
-    await expect(page.getByTestId('pause-menu')).toHaveCount(0)
-    await expect(page.getByTestId('resume-gate')).toHaveCount(0)
-    expect(await playStates(page), '从暂停直接回到 playing，中间没有 resumeGate').not.toContain('resumeGate')
-    await expect.poll(async () => (await readCursor(page)).trackTimeMs, { timeout: 5000, message: '时钟在走' }).toBeGreaterThan(before)
+    await expect(page.getByTestId('resume-gate')).toBeVisible()
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'resumeGate')
     expect(errors).toEqual([])
   })
 
