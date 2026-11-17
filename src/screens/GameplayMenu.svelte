@@ -21,7 +21,7 @@
   //
   // 焦点圈在对话框里（121，C-11）：本层声明了 `aria-modal`，Tab / Shift+Tab 在对话框内的可聚焦元素之间循环（WAI-ARIA APG 的 Dialog 模式；官方没有 Tab 焦点，没有对应物）。
   import { onMount, untrack, type Snippet } from 'svelte'
-  import { fade } from 'svelte/transition'
+  import { fade, type TransitionConfig } from 'svelte/transition'
   import { quadIn } from 'svelte/easing'
   import type { MenuButtonId, MenuButtonSpec } from './gameplayMenu.ts'
   import Triangles from '../shell/Triangles.svelte'
@@ -78,10 +78,16 @@
   }
 
   let rootEl: HTMLDivElement | undefined = $state()
+  /** 进出各 200 ms（官方 `GameplayMenuOverlay` 的 `FadeIn` / `FadeOut`，`Easing.In`）。 */
+  const MENU_FADE_MS = 200
 
-  /** C-11：Tab 在对话框里循环。淡出期间（`inert`）不拦。 */
+  /** C-11：Tab 在对话框里循环。淡出期间（`leaving`）不拦循环，只把 Tab 吞掉：淡出中的菜单不再是内容，焦点不该被 Tab 带进去（原来靠 `inert`）。 */
   function onWindowKeydown(e: KeyboardEvent): void {
-    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || !rootEl || rootEl.inert) return
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || !rootEl) return
+    if (leaving) {
+      e.preventDefault()
+      return
+    }
     const focusables = Array.from(rootEl.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(
       (el) => el.getClientRects().length > 0,
     )
@@ -124,6 +130,34 @@
     driveLoop()
   }
 
+  // 186：菜单根节点（56 个元素，三角纹按钮里一堆在跑 CSS 动画的 `<i>`）自己不挂 Svelte 的 `out:`，退场挂在旁边一个空的标记元素上。
+  // 原因同结算页（139，`Results.svelte` 的 `resultsExit`）：Svelte 的 outro 一开始就给挂了 `out:` 的元素设 `inert`（`transitions.js` 的 `out()`），
+  // `inert` 变化让整棵子树重算样式，远端实测 2.5–4.9 ms（最大 7 ms；真实退场按键后第一次样式重算 7–9 ms），而 `pointer-events: none` 与透明度动画各只要 0.1–0.4 ms。
+  // 标记元素没有子孙，设 `inert` 几乎不花时间；淡出由这里直接起的 Web Animation 承担，起点与状态切换在同一次刷新里，Svelte 只管计时（`duration` 之后摘掉整块）。
+  // 淡出期间的「不可交互」：`pointer-events: none` 写在动画关键帧里（两帧都是，整段生效），指针穿过菜单落到下面的恢复门上，与原来的 `inert` 一样；
+  // 焦点从按钮上移走，读屏跳过（`aria-hidden`），Tab 在 `onWindowKeydown` 里吞掉。
+  let leaving = false
+  function menuExit(_marker: HTMLElement): TransitionConfig {
+    leaving = true
+    const root = rootEl
+    if (root) {
+      root.setAttribute('aria-hidden', 'true')
+      const active = document.activeElement
+      if (active instanceof HTMLElement && root.contains(active)) active.blur()
+      // 淡入还没走完时（连按两下 Esc）从当前的透明度接着退：只有这种少见的情况才读计算样式。
+      const from = root.getAnimations().length > 0 ? Number.parseFloat(getComputedStyle(root).opacity) : 1
+      // 官方 `Easing.In`（t²）：透明度 = from × (1 − t²)。用 `linear()` 缓动采样，与 Svelte 原来按 60 Hz 采样 css() 生成关键帧的做法等价。
+      const steps = 12
+      const samples = Array.from({ length: steps + 1 }, (_, i) => quadIn(i / steps).toFixed(4)).join(', ')
+      const frame = { pointerEvents: 'none' }
+      const fade = root.animate([{ ...frame, opacity: from }, { ...frame, opacity: 0 }], { duration: MENU_FADE_MS, easing: `linear(${samples})`, fill: 'forwards' })
+      // 起点定在时间线此刻的读数（= 最近一帧的时刻），不等合成器给 pending 动画分配起点（要再晚一帧），同 `Results.svelte`。
+      const now = document.timeline.currentTime
+      if (now !== null) fade.startTime = now
+    }
+    return { duration: MENU_FADE_MS }
+  }
+
   onMount(() => {
     pauseLoop.show(document.hasFocus())
     driveLoop()
@@ -138,8 +172,9 @@
 <svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} onkeydown={onWindowKeydown} />
 <svelte:document onvisibilitychange={onWindowFocusChange} />
 
-<!-- 淡出期间的 inert（点不到、聚焦不到，读屏也跳过）由 Svelte 的过渡运行时设：`out()` 在淡出开始时设 `element.inert = true`，
-     `in()` 复原（`node_modules/svelte/src/internal/client/dom/elements/transitions.js`）。这里不再显式绑定，见 21b 票面「b1 段审查」裁定 1。 -->
+<!-- 淡出期间的不可交互（点不到、聚焦不到，读屏也跳过）：原来靠 Svelte 的过渡运行时给根节点设 `inert`（`out()` 在淡出开始时设 `element.inert = true`，
+     21b 票面「b1 段审查」裁定 1）；186 起根节点不挂 `out:`，改成 `pointer-events: none` + `aria-hidden` + 移走焦点，见脚本里 `menuExit` 的注释。 -->
+<div class="game-menu-exit-marker" aria-hidden="true" out:menuExit|global onoutrostart={onOutroStart}></div>
 <!-- 读屏语义（46c，D317）：对话框、模态，名字取标题。官方没有对应，这是网页无障碍的要求（46a）。暂停层与失败层不会同时挂载，
      所以以 `rootTestId` 起头的 id 在页面上唯一。 -->
 <div
@@ -149,8 +184,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="{rootTestId}-title"
-  transition:fade|global={{ duration: 200, easing: quadIn }}
-  onoutrostart={onOutroStart}
+  in:fade|global={{ duration: MENU_FADE_MS, easing: quadIn }}
 >
   <div class="panel">
     <h2 id="{rootTestId}-title">{title}</h2>
@@ -205,6 +239,15 @@
 <style>
   /* 尺寸单位（46c）：暂停层与失败层在游玩屏里（官方 `Player` 的子节点，屏幕层）。游玩期间工具栏隐藏（`Player.HideOverlaysOnEnter`，
      `Player.cs:71`），屏幕层扣掉的工具栏偏移为 0（`OsuGame.cs:183`、`:1722`），屏幕层单位等于外层单位 s1，所以这里一律 `calc(var(--s1) * 官方单位数)`。 */
+  /* 186：只给 Svelte 的退场计时用，不占位置、没有内容（见脚本里 `menuExit` 的注释）。 */
+  .game-menu-exit-marker {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
   .game-menu {
     position: absolute;
     inset: 0;

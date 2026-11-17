@@ -15,7 +15,7 @@
   import { clamp01 } from '../../scoring/mathUtils.ts'
   import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
   // 117（A-01）：按钮在主菜单屏里，所有长度是官方屏幕单位，脚本里换成 px 时乘它（CSS 里是同一个数的 `--u`）。
-  import { menuUnit } from './menuUnit.ts'
+  import { liveMenuUnit, menuUnit } from './menuUnit.ts'
 
   interface Props {
     role: 'settings' | 'play'
@@ -66,6 +66,14 @@
   /** 此刻的初始宽（px）：`INITIAL_WIDTH` 个屏幕单位。 */
   function initialPx(): number {
     return INITIAL_WIDTH * menuUnit()
+  }
+  /**
+   * 187：此刻舞台（`App.svelte` 的 `.screen-fit`）的缩放：屏上一个主菜单单位 / 布局里一个单位（`liveMenuUnit() / menuUnit()`，工具栏全显时是 1，
+   * Initial 态与工具栏滑动中大约 1.05）。官方 `background.Width`、`initialSize`、悬停宽都在同一个布局空间（`MainMenuButton.cs:229`、`:301-305`、`:297`），
+   * 而 `getBoundingClientRect().width` 读到的是屏上宽——读到之后除以它，才能与 `initialPx()` 比值、也才能当布局 px 写回内联样式。
+   */
+  function stageScale(): number {
+    return liveMenuUnit() / menuUnit()
   }
   /**
    * 指针输入的宽度门槛（官方 `HandlePositionalInput`，`MainMenuButton.cs:297`：`background.Width / initialSize.X >= 0.8f`）。
@@ -182,8 +190,8 @@
 
   function resizeTo(target: number, now: number, toRest: boolean): void {
     if (!buttonEl) return
-    // 当前宽度读 DOM（屏上宽，含舞台缩放）：JS 接管的几段里，模型值（`sample(widthChan, now)`）与 DOM 在时钟被测试冻结 / 回拨时会分叉（05e 退场读数红过一次）。
-    const current = buttonEl.getBoundingClientRect().width
+    // 当前宽度读 DOM（屏上宽除以舞台缩放，换回布局空间；不换的话写回内联样式时会再乘一遍缩放，悬停开始 / 结束时宽度小跳，187）：JS 接管的几段里，模型值（`sample(widthChan, now)`）与 DOM 在时钟被测试冻结 / 回拨时会分叉（05e 退场读数红过一次）。
+    const current = buttonEl.getBoundingClientRect().width / stageScale()
     widthTargetIsRest = toRest
     widthOwned = true
     // 先把当前宽度钉在内联样式上，再加 `is-resizing`（它关掉 CSS 的 opacity 过渡）：否则宽度会跳到 CSS 的终态值（展开 160、收起 0）。
@@ -320,7 +328,7 @@
     else if (!open && hovered) endHover(now)
   }
 
-  /** 上一帧读取段里读到的屏上宽。指针进出的处理函数用它判门槛、不再当场读几何（那会强制一遍布局；每帧的 `frame()` 本来就逐帧再判，最多晚一帧）。 */
+  /** 上一帧读取段里读到的布局宽（187：已除以舞台缩放，与 `initialPx()` 同一空间）。指针进出的处理函数用它判门槛、不再当场读几何（那会强制一遍布局；每帧的 `frame()` 本来就逐帧再判，最多晚一帧）。 */
   let lastWidth = 0
 
   function handleEnter(): void {
@@ -340,7 +348,7 @@
    * 回车、空格合成的点击 `detail` 是 0，照常触发。
    */
   function handleClick(event: MouseEvent): void {
-    const width = buttonEl?.getBoundingClientRect().width ?? initialPx()
+    const width = buttonEl ? buttonEl.getBoundingClientRect().width / stageScale() : initialPx()
     if (event.detail > 0 && width / initialPx() < POSITIONAL_MIN_RATIO) return
     onActivate()
   }
@@ -377,7 +385,7 @@
     const exit = getExit()
     if (exit) {
       if (exitStartWidth === null) {
-        exitStartWidth = buttonEl.getBoundingClientRect().width
+        exitStartWidth = buttonEl.getBoundingClientRect().width / stageScale() // 布局宽（187）
         widthOwned = false
         buttonEl.classList.add('is-resizing')
       }
@@ -413,9 +421,10 @@
     // 46b：布局宽在每帧最先跑的读取段里读（`frameReads`），排在本帧任何写入之前，稳态里不再强制同步重算。
     // 182：展开 / 收起也由 JS 接管之后，读取段读到的是上一帧写完、帧末布局出来的宽。原先 CSS 过渡走的那几段，读取段读到的是本帧的宽（过渡在 rAF 之前就走了一步）；
     // 现在把读到的屏上宽按「本帧写的内联宽 / 读取时的内联宽」推一步，得到本帧写完之后的屏上宽，标签透明度、按下层、悬停门槛与原先同帧。
-    // 不直接用写的值：它是布局空间 `u` 里的 px，屏上宽还含舞台缩放（Initial 态与工具栏滑动中舞台比 `u` 大约 5%），与 `initialPx()` 的比对一直是屏上宽的口径，
-    // `05f` U7 的公式也按屏上宽逐帧对。读取时内联宽为 0（展开延迟期）或没有内联宽（交给 CSS）时不推，用读到的宽。
-    const measured = layoutWidth ? layoutWidth.current() : buttonEl.getBoundingClientRect().width
+    // 187：读到的屏上宽先除以读取时的舞台缩放（Initial 态与工具栏滑动中舞台比 `u` 大约 5%），换回布局空间，与 `initialPx()` 同一空间——官方 `background.Width / initialSize.X`
+    // 两边都在布局空间里（`:301-305`）。`05f` U7 的公式也按布局空间逐帧对。读取时内联宽为 0（展开延迟期）或没有内联宽（交给 CSS）时不推，用读到的宽。
+    const reading = layoutWidth ? layoutWidth.current() : readWidth()
+    const measured = reading.screenWidth / reading.scale
     const width = written !== null && domBefore !== null && domBefore > 1 ? measured * (written / domBefore) : measured
     lastWidth = width
     const rest = initialPx()
@@ -437,12 +446,16 @@
   }
 
   /** 按钮的布局宽，每帧在读取段里读一次（见 `frame()` 里的注释）。 */
-  let layoutWidth: PerFrameReading<number> | null = null
+  let layoutWidth: PerFrameReading<{ screenWidth: number; scale: number }> | null = null
+  /** 屏上宽与同一时刻的舞台缩放，在同一次读取里取（读取段里读到的 DOM 是上一帧写完的状态，`liveMenuUnit()` 此刻也还是上一帧的值：`App.svelte` 的写入在后面的 rAF 里）。 */
+  function readWidth(): { screenWidth: number; scale: number } {
+    return { screenWidth: buttonEl?.getBoundingClientRect().width ?? 0, scale: stageScale() }
+  }
 
   $effect(() => {
     let handle = 0
     if (buttonEl) expandTokens = readExpandTokens(buttonEl)
-    const width = perFrameReading(frameReads, () => buttonEl?.getBoundingClientRect().width ?? 0)
+    const width = perFrameReading(frameReads, readWidth)
     layoutWidth = width
     const tick = (): void => {
       frame(performance.now())
