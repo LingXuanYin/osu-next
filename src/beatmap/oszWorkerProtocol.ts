@@ -82,6 +82,13 @@ function parseBytes(bytes: Uint8Array): Beatmap {
   return parseBeatmap(new TextDecoder('utf-8').decode(bytes))
 }
 
+/** 只解出归档里名为 `name`（比较时规范化，见 `normalizeArchiveName`）的那一个 `.osu` 并解析；找不到返回 null。
+ *  oszWorker 的 `parseEntry` 与星级 Worker 的归档直算（250，`difficulty/archiveDifficulty.ts`）共用。 */
+export function parseArchiveEntry(data: Uint8Array, name: string): Beatmap | null {
+  const entry = Object.values(unzipSelected(data, { kind: 'names', names: [normalizeArchiveName(name)] }))[0]
+  return entry ? parseBytes(entry) : null
+}
+
 /** 一次请求的结果与可以转移（不拷贝）的缓冲区。纯函数：Worker 入口与没有 Worker 时的测试都调它。 */
 export function handleOszWorkerRequest(request: OszWorkerRequest): { response: OszWorkerResponse; transfer: ArrayBuffer[] } {
   try {
@@ -95,9 +102,8 @@ export function handleOszWorkerRequest(request: OszWorkerRequest): { response: O
       case 'parse':
         return { response: { id: request.id, ok: true, result: { kind: 'parsed', parsed: toParsedPayload(parseBytes(request.bytes)) } }, transfer: [] }
       case 'parseEntry': {
-        const entry = Object.values(unzipSelected(request.data, { kind: 'names', names: [request.name] }))[0]
-        const parsed = entry ? toParsedPayload(parseBytes(entry)) : null
-        return { response: { id: request.id, ok: true, result: { kind: 'parsed', parsed } }, transfer: [] }
+        const beatmap = parseArchiveEntry(request.data, request.name)
+        return { response: { id: request.id, ok: true, result: { kind: 'parsed', parsed: beatmap ? toParsedPayload(beatmap) : null } }, transfer: [] }
       }
     }
   } catch (error) {
