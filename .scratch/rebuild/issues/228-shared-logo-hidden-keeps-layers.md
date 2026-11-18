@@ -1,6 +1,6 @@
 # 228：共享 logo 隐藏用 `visibility: hidden`，露面那一帧整组重光栅（官方 Hide 只是 Alpha=0）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / 观感 parity） · **区域**：共享 logo
 **来源**：223（c-logo，2026-11-18）的范围外发现，见 `close-2026-11-14/c-logo.md`。
@@ -17,3 +17,7 @@
 - [ ] 先红用例改前红、改后绿（远端 ×5）。
 - [ ] 204 结算页用例远端 ×40 与「藏掉 logo」变体同一时段成对跑，读数写进报告。
 - [ ] 49w、05e、05d、155、223、204、43j、05b-r11 远端全绿；impeccable detect 对改过的 `.svelte` 处理完；视觉三轮；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `acb06003`。c-logohide 核对，报告并入 acb06003。票面假设不成立：露面帧 logo 子树光栅只有 0.1 ms，改 inert 后 204 ×40 读数不变（3/40 对 3/40），没有产品改动。以 wontfix（假设被证伪）关；204 残余来自共享 logo 但不在光栅，转 231 用 trace 查。报告 close-2026-11-14/c-logohide.md。
