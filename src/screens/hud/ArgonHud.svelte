@@ -27,7 +27,7 @@
   //   · 皮肤的游玩区层（`PlayfieldSkinLayer`）不在 `hideTargets` 里，不随 HUD 隐藏；只有 Cinema 把它 `Hide()`（`ModCinema.cs:40`，没有时长）：`playfieldLayerShown`。
   //     层次照 `HUDOverlay` 的子件顺序（`:118-176`）：主件层在下、游玩区层在上。
   import { onMount, untrack, type Snippet } from 'svelte'
-  import { createOsuPlayfieldTransform } from '../../engine/PlayfieldTransform.ts'
+  import { layoutBoxOf, playfieldFrameStyle } from './playfieldFrame.ts'
   import { resolveManiaSkinConfig } from '../../modes/mania/maniaSkinConfig.ts'
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
@@ -183,30 +183,14 @@
 
   // `Playfield.json` 的外框：playfield 的矩形（官方 `SkinnableComponentScreenSpaceDrawQuad`，`HUDOverlay.cs:252-257`）。
   // osu：playfield 边框那 512 × 384（`OsuPlayfield.cs:51`）；其余玩法用整个游玩舞台（偏离，见规则表）。
+  // 量布局坐标（`playfieldFrame.ts`）：根节点在 `.hud` 的入场 / 失败缩放下、舞台不缩，`getBoundingClientRect` 的比值是错的，ResizeObserver 又不会因变换重量（248）。
   let playfieldFrame = $state('')
   function measurePlayfield(): void {
     const root = rootEl
     const stage = document.querySelector<HTMLElement>('[data-testid="playfield-stage"]')
     if (!root || !stage) return
-    const r = root.getBoundingClientRect()
-    const s = stage.getBoundingClientRect()
-    if (r.width <= 0 || stage.clientWidth <= 0) return
-    // 与根节点的比值换成根节点的百分比，入场动画（缩放）不影响
-    let left = s.left - r.left
-    let top = s.top - r.top
-    let width = s.width
-    let height = s.height
-    if (untrack(() => mode) === 'osu') {
-      const transform = createOsuPlayfieldTransform(stage.clientWidth, stage.clientHeight)
-      const scale = s.width / stage.clientWidth
-      const a = transform.toCanvas(0, 0)
-      const b = transform.toCanvas(512, 384)
-      left += a.x * scale
-      top += a.y * scale
-      width = (b.x - a.x) * scale
-      height = (b.y - a.y) * scale
-    }
-    playfieldFrame = `left:${(left / r.width) * 100}%;top:${(top / r.height) * 100}%;width:${(width / r.width) * 100}%;height:${(height / r.height) * 100}%`
+    const frame = playfieldFrameStyle(layoutBoxOf(root), { ...layoutBoxOf(stage), clientWidth: stage.clientWidth, clientHeight: stage.clientHeight }, untrack(() => mode) === 'osu')
+    if (frame !== null) playfieldFrame = frame
   }
   onMount(() => {
     measurePlayfield()

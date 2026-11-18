@@ -20,19 +20,21 @@ export interface OffsetNode {
   offsetHeight: number
   clientLeft: number
   clientTop: number
-  offsetParent: OffsetNode | null
+  /** DOM 里是 `Element | null`；这里只要求沿链能读到上面那几个字段。 */
+  offsetParent: object | null
 }
 
 /** 沿 `offsetParent` 链累加 `offsetLeft` / `offsetTop`（含各层边框），得到文档里的布局位置。 */
 export function layoutBoxOf(el: OffsetNode): LayoutBox {
   let left = 0
   let top = 0
-  for (let node: OffsetNode | null = el; node; node = node.offsetParent) {
+  for (let node: OffsetNode | null = el; node; node = node.offsetParent as OffsetNode | null) {
     left += node.offsetLeft
     top += node.offsetTop
-    if (node.offsetParent) {
-      left += node.offsetParent.clientLeft
-      top += node.offsetParent.clientTop
+    const parent = node.offsetParent as OffsetNode | null
+    if (parent) {
+      left += parent.clientLeft
+      top += parent.clientTop
     }
   }
   return { left, top, width: el.offsetWidth, height: el.offsetHeight }

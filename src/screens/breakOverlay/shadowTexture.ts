@@ -2,6 +2,8 @@
 // 这里把它按每官方单位 0.5 像素采样成一张 300×262 的灰色（rgb 51 = `Gray(0.2)`）半透明图，缩放铺满 600×524 单位的外接框，由浏览器双线性放大。
 // 渐变（`radial-gradient`）表达不了官方那种「平台 + 圆角矩形等距线」的形状，所以用位图；图是运行期生成的 PNG data URI，不进仓库（素材边界）。
 // 只生成一次。
+// 248：画布用 `willReadFrequently: true`（留在 CPU 的软件画布）。默认的 GPU 画布在 `toDataURL` 时要同步等 GPU 回读，约 51 ms（243 的 CPU profile）；
+// 这张图只写一次、读一次，GPU 没有任何用处。输出的像素不变。
 
 import { SHADOW_COLOUR_ALPHA, SHADOW_HALF_HEIGHT, SHADOW_HALF_WIDTH, shadowAlphaAt } from './breakOverlayModel.ts'
 
@@ -16,7 +18,7 @@ export function breakShadowTextureUrl(): string {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) {
     cached = ''
     return cached
