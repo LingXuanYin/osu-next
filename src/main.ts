@@ -37,8 +37,9 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 
 // 247：游玩用的渲染器在启动期建好（官方渲染器与着色器在启动的 `Loader` 里备好、编完才进片头，`osu.Game/Screens/Loader.cs:117-144`）。
 // 这个浏览器的第一个 WebGL 上下文与扩展清单的初始化要停 GPU 进程主线程约 300 ms（远端），放在过渡屏里就是加载圈与 logo 停住的长帧；
-// 放在这里，页面还没挂上任何东西，没有动画可停。挂载等它落定（片头第一帧不与它抢），最多等 1.5 s；游玩程序在建应用时就发出去链接、只发不问，第一次借出时才收（`shaderPrelink.ts`）。
-const rendererReady = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 1500))])
+// 游玩程序的链接同样放在这里（一个程序 GPU 进程停 100–200 ms，链接期间合成停帧，放在片头 / 主菜单 / 过渡屏里都看得见）。
+// 放在这里，页面还没挂上任何东西，没有动画可停。挂载等两者落定，最多等 4 s（远端冷浏览器约 2 s；浏览器程序缓存热了之后链接只要几毫秒）。
+const rendererReady = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 4000))])
 
 void Promise.all([settingsLoaded, rendererReady])
   .finally(() => {

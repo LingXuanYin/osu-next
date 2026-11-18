@@ -6,8 +6,8 @@
 // 每条管线单独一个任务（中间让出），冷缓存下一个程序远端约 100 ms：全挤在一个任务里，过渡屏的动画会停一大段（C-06 / F-05 的同类问题）。
 
 //
-// 247：同一批程序在建应用时（启动期预建 = 片头之前）就发出去链接（`issueGameplayPrograms`），这一遍之前才收、装进 Pixi 的程序表；
-// 这一遍里 Pixi 不再链接它们，只剩建缓冲、绑定之类的小活。没有 `KHR_parallel_shader_compile` 的浏览器不提前发，这一遍照旧同步编。
+// 247：这一遍之前，同一批程序先异步链接（`prelinkGameplayShaders`，建应用时起步；启动期预建的应用在挂载之前链完），链好直接装进 Pixi 的程序表；
+// 这一遍里 Pixi 不再链接它们，只剩建缓冲、绑定之类的小活。没有 `KHR_parallel_shader_compile` 的浏览器跳过后台那一步，这一遍照旧同步编。
 
 import {
   AlphaFilter,
@@ -29,7 +29,7 @@ import {
   type WebGLRenderer,
 } from 'pixi.js'
 import { officialBlurGlProgram } from './backdrop/blurFilter.ts'
-import { issuePrograms, type ProgramSource } from './shaderPrelink.ts'
+import { prelinkPrograms, type ProgramSource } from './shaderPrelink.ts'
 import { SmoothPathView, smoothPathGlPrograms } from './smoothPathView.ts'
 import { ClippedSprite, SmoothShapes, WorldCircleClip, smoothShapeGlPrograms } from './smoothShapesView.ts'
 
@@ -117,11 +117,8 @@ function adoptInto(table: ProgramTable, gl: WebGL2RenderingContext | WebGLRender
   return true
 }
 
-/**
- * 247：把游玩用到的程序发出去链接（见 `shaderPrelink.ts`），返回「收」：查链接结果、装进 Pixi 的程序表。发的时候不查询任何东西；
- * 收要往 GPU 进程问几次，放到第一次借出时（过渡屏里）做。`alive()` 为假（应用销毁）时不收。都不会抛。
- */
-export function issueGameplayPrograms(renderer: Renderer, alive: () => boolean): () => void {
+/** 247：游玩用到的程序在后台异步链接（见 `shaderPrelink.ts`）。`alive()` 为假时停下。不会 reject。 */
+export async function prelinkGameplayShaders(renderer: Renderer, alive: () => boolean): Promise<void> {
   try {
     const webgl = renderer as WebGLRenderer
     const gl = webgl.gl
@@ -135,24 +132,26 @@ export function issueGameplayPrograms(renderer: Renderer, alive: () => boolean):
         return !!table && current === table && webgl.gl === gl && adoptInto(table, gl, program, webGLProgram)
       },
     }))
-    const pending = issuePrograms(gl, sources)
-    prelinkLog.push({ parallel: pending.parallel, issued: pending.issued, adopted: null, at: Math.round(performance.now()) })
-    return () => {
-      try {
-        const adopted = pending.collect(alive)
-        prelinkLog.push({ parallel: pending.parallel, issued: pending.issued, adopted, at: Math.round(performance.now()) })
-      } catch (error) {
-        console.warn('[shaderWarmup] collecting background-linked programs failed; programs compile on first use instead:', error)
-      }
-    }
+    const result = await prelinkPrograms(gl, sources, {
+      alive,
+      // 下一帧；页面在后台时 rAF 不跑，用定时器兜着往下问（逐条渲染的预热与放行排在它之后，不能停在这里）。
+      nextFrame: () =>
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 50)
+          requestAnimationFrame(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+        }),
+    })
+    prelinkLog.push({ ...result, at: Math.round(performance.now()) })
   } catch (error) {
-    console.warn('[shaderWarmup] background link failed; programs compile on first use instead:', error)
-    return () => undefined
+    console.warn('[shaderWarmup] background prelink failed; programs compile on first use instead:', error)
   }
 }
 
 /** 247：后台预链接的结果（只读诊断；`window.__owShaderPrelink()` 读副本）。 */
-const prelinkLog: Array<{ parallel: boolean; issued: number; adopted: number | null; at: number }> = []
+const prelinkLog: Array<{ parallel: boolean; linked: number; at: number }> = []
 if (typeof window !== 'undefined') {
   ;(window as unknown as { __owShaderPrelink?: () => unknown }).__owShaderPrelink = () => prelinkLog.slice()
 }
