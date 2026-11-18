@@ -1,6 +1,6 @@
 # 222：shell-toolbar-jukebox.spec.ts:796 单独跑必红，依赖前面用例留下的状态
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试隔离） · **区域**：工具栏点唱机 / 通知 / 测试
 **来源**：217（c-canvas，2026-11-18）的范围外发现，见 `close-2026-11-14/c-canvas.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 报告写清依赖的状态与判定依据。
 - [ ] `:796` 单独跑远端 ×5 绿、整份跑 ×3 绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `<pruned>`。c-jbx 做完，并入 <pruned>（check 9814/9814）。票面归因不成立：不是顺序依赖也不是产品缺陷，是用例把 playfield-stage 可见后固定 1 s 当作判定中；改为先等 playing。远端单跑 ×5 与整份 ×3 全绿。同类写法（playfield-stage 后固定 waitForTimeout）还有 122:47、18d:691、22g:207/244、25e:176 五处，交给本波后的远端全量回归单跑核对。报告 close-2026-11-14/c-jbx.md。
