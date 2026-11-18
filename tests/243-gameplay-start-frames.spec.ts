@@ -19,14 +19,15 @@ import { firstRunDismissedStorage } from './helpers/firstRunStorage41'
 const WINDOW_MS = 500
 /**
  * 最长帧的上限（ms）。依据见报告：改前远端 ×N 冷启动的最长帧 166–267 ms，改后 …（见报告「判据」一节）。
- * 与帧率挂钩的下限：至少是加载期帧间隔中位数的 4 倍（本机远程桌面下 rAF 约 31 ms，远端 16.7 ms）。
+ * 与帧率挂钩的下限：至少是开局前选歌页静止时帧间隔中位数的 4 倍（本机远程桌面下 rAF 约 31 ms，远端 16.7 ms）。
+ * 基准不取起播前的加载期：照常加载时起播前那 1 s 正是装配期，帧本来就稀（远端改前中位数 83–133 ms），拿它当基准会把上限抬到 300–500 ms。
  */
 const LIMIT_MS = 100
 
 /** 页内逐帧记 rAF 时刻，并记下 `data-play-state` 变成 `playing` 的时刻。要在导航之前装。 */
 async function installFrameLog(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const d = { raf: [] as number[], playAt: -1, last: '' }
+    const d = { raf: [] as number[], playAt: -1, calmUntil: -1, last: '' }
     ;(window as unknown as { __ow243: typeof d }).__ow243 = d
     const tick = (t: number): void => {
       d.raf.push(t)
@@ -47,13 +48,13 @@ async function installFrameLog(page: Page): Promise<void> {
 interface StartFrames {
   /** 跨过起播后 `WINDOW_MS` 内的各帧间隔（ms）。 */
   readonly gaps: number[]
-  /** 起播前 1 s（加载期）的帧间隔中位数。 */
-  readonly loadingMedianMs: number
+  /** 点「开始」之前 1 s（选歌页静止）的帧间隔中位数。 */
+  readonly calmMedianMs: number
 }
 
 async function readStartFrames(page: Page): Promise<StartFrames> {
   return page.evaluate((windowMs) => {
-    const d = (window as unknown as { __ow243: { raf: number[]; playAt: number } }).__ow243
+    const d = (window as unknown as { __ow243: { raf: number[]; playAt: number; calmUntil: number } }).__ow243
     const p = d.playAt
     const gaps: number[] = []
     for (let i = 1; i < d.raf.length; i++) {
@@ -61,9 +62,10 @@ async function readStartFrames(page: Page): Promise<StartFrames> {
       const b = d.raf[i]!
       if (b > p && a < p + windowMs) gaps.push(Math.round((b - a) * 10) / 10)
     }
-    const before = d.raf.filter((t) => t >= p - 1000 && t < p)
-    const loading = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
-    return { gaps, loadingMedianMs: Math.round((loading[Math.floor(loading.length / 2)] ?? NaN) * 10) / 10 }
+    const c = d.calmUntil
+    const before = d.raf.filter((t) => t >= c - 1000 && t < c)
+    const calm = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
+    return { gaps, calmMedianMs: Math.round((calm[Math.floor(calm.length / 2)] ?? NaN) * 10) / 10 }
   }, WINDOW_MS)
 }
 
@@ -89,6 +91,10 @@ async function measureColdStart(testInfo: import('@playwright/test').TestInfo, d
     const startButton = page.getByTestId('start-difficulty').first()
     await expect(startButton).toBeVisible({ timeout: 20000 })
     await setSlowDecodeMs(page, decodeDelayMs)
+    await page.waitForTimeout(1200)
+    await page.evaluate(() => {
+      ;(window as unknown as { __ow243: { calmUntil: number } }).__ow243.calmUntil = performance.now()
+    })
     await startButton.click()
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30000 })
@@ -103,10 +109,11 @@ async function measureColdStart(testInfo: import('@playwright/test').TestInfo, d
 
 function judge(frames: StartFrames, what: string): void {
   const longest = Math.max(...frames.gaps)
-  const limit = Math.max(LIMIT_MS, 4 * frames.loadingMedianMs)
-  test.info().annotations.push({ type: '243', description: JSON.stringify({ what, longest, limit, loadingMedianMs: frames.loadingMedianMs, gaps: frames.gaps }) })
+  const limit = Math.max(LIMIT_MS, 4 * frames.calmMedianMs)
+  test.info().annotations.push({ type: '243', description: JSON.stringify({ what, longest, limit, calmMedianMs: frames.calmMedianMs, gaps: frames.gaps }) })
+  expect(Number.isFinite(frames.calmMedianMs), `${what}：开局前要读到帧间隔`).toBe(true)
   expect(frames.gaps.length, `${what}：起播后 ${WINDOW_MS} ms 内要有帧`).toBeGreaterThan(0)
-  expect(longest, `${what}：起播后 ${WINDOW_MS} ms 内的最长帧不超过 ${limit} ms（加载期帧间隔中位数 ${frames.loadingMedianMs} ms；各帧 ${frames.gaps.join(' / ')}）`).toBeLessThanOrEqual(limit)
+  expect(longest, `${what}：起播后 ${WINDOW_MS} ms 内的最长帧不超过 ${limit} ms（开局前帧间隔中位数 ${frames.calmMedianMs} ms；各帧 ${frames.gaps.join(' / ')}）`).toBeLessThanOrEqual(limit)
 }
 
 test('243-1：新浏览器第一次起播（过渡屏照常停留），起播后 500 ms 内没有长帧', async ({}, testInfo) => {
