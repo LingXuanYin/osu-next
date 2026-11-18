@@ -56,3 +56,51 @@
 ## 受影响的 spec 面
 
 `tests/121-ux-play-around.spec.ts`、`17c-osu-cursor-layer`、`17e-menu-cursor`、`70-pause-cooldown-break`、`gameplay-pause-fail`、`44d-ui-sounds-play`、`48r-cursor-ripple-particles`、`39c-catch-gameplay`、`21b-1-fail-overlay`：远端结果见 `green/` 与返回。
+
+
+---
+
+# 237 段（本段 c-cursor 第二轮）：暂停「退出」淡出期间光标每帧 `elementFromPoint`
+
+分支 `impl/c-cursor`，基于集成分支 `68d70368`。读数全部来自远端（RTX 4090 D，Linux，DPR 1，1280x720）。证据在 `c-cursor/237/`。
+
+### 核对（票面说法对当前代码）
+
+- `cursorDisplay.ts` 的 `resolveHoveredProvider()`：只要有提供者登记就每帧 `elementFromPoint`，成立（46b 已把「无提供者」的情形去掉）。
+- 游玩屏提供者的登记在 `Gameplay.svelte` 的 `$effect`（只依赖 `stageEl`），点「退出」（`requestQuit`）后到组件卸载的 200 ms 里仍登记着，成立。
+- 票面没说到的一点，先红用例读出来了：淡出的菜单是 `pointer-events: none`，所以退场窗口里命中的是 `playfield-stage`（5/5 次），舞台成了悬停目标，**菜单光标不透明度从 1 掉到 0.0005–0.1**（收起），退场结束才回来。也就是说改前的行为是「退出时菜单光标消失 200 ms」，不是「保持可见」。
+
+### 做法与为什么
+
+选票面的第一条做法：`requestQuit` 里 `exiting = true`，登记提供者的 `$effect` 看到它就不登记（已登记的随清理注销，同时 `setHideOnNonMouseInput(false)`）。`cursorDisplay.ts` 不用改：「没有提供者就不命中检测」是 46b 已有、有单测的行为（`cursorDisplay.test.mts` 46b 一条）。
+
+对光标行为的影响（如实写）：
+- 提供者语义没变：游玩中、暂停中、恢复门、失败层的悬停逻辑一律不动，只在 `requestQuit` 之后才不登记。
+- 退场窗口里菜单光标改成一直可见（改前是被舞台抢走后收起 200 ms、卸载后再弹回）。官方一侧，退出中的 Player 屏幕不再是提供光标的悬停目标（`GlobalCursorDisplay.cs:76-91` 只在悬停链上找 `ProvidingUserCursor`；退出后切到的屏幕自己没有游玩光标），所以菜单光标保持存在与官方一致；这是 leader 在票面里给的第一条做法的原话依据。
+- 帧循环在 `requestQuit` 里已经停了，退场窗口里游玩光标本来就画不动，没有可丢的东西。
+
+### 先红 / 改后
+
+- 先红 `tests/237-cursor-hit-test-during-exit.spec.ts`：窗口 = 菜单根节点被设 `aria-hidden` 到被摘掉；给 `document.elementFromPoint` 套计数；每个 rAF 读菜单光标不透明度。
+- 改前（`3fcea46a`，×3 全红）：窗口 3–5 帧，`elementFromPoint` 调用 5 / 3 / 3 次（每帧一次，命中全是 `playfield-stage`），菜单光标不透明度最低 0.0005 / 0.105 / 0.024。（`c-cursor/237/red-before.txt`，当时自检阈值写得太高，红在帧数断言上；之后改成 ≥2 帧，红的内容是同一批读数。）
+- 改后（`f781bee5`，远端 ×5）：5/5 通过，窗口内 0 次，不透明度恒为 1（`green-after-x5.txt`）。
+- 退场窗口只有 3–5 帧：这就是 236 说的长帧，本票不处理长帧本身。
+
+### 回归（远端）
+
+- 14 份 spec（17e、128、17c、48r、204、224、186、121、16d、47r、213、21b-1、gameplay-pause-fail、36c）一次跑：53 passed、1 skipped、2 failed（`regression-remote.txt`）。
+- 2 个红：`121-ux-play-around.spec.ts:441`（C-04/C-07 光标 4 到 1 缩回的第一帧缩放）与 `16d-restart-loader.spec.ts:556`（按住 250 ms 的黑层不透明度）。都是计时读数，与退出路径无关。
+- 对照：同两条 ×5 在基线 `68d70368` 上也红 3/10（121 红 2、16d 红 1），在 `80d1d7c9` 上 10/10 全绿（`flaky-base.txt`、`flaky-mine.txt`）。结论：这两条在远端本身就时红时绿，不是本票引入。
+- 204 暂停「退出」用例仍是 `test.fixme`（236 的归因），本票不动。
+
+### check
+
+`npm run check` 退出 0（含 tests 的 tsc；spec 首版有一处类型错误，已修，`80d1d7c9`）。末尾 20 行见 `c-cursor/237/check-tail.txt`。
+
+### impeccable
+
+`impeccable detect --json src/screens/Gameplay.svelte`：`[]`。只改了脚本，无样式、版式、文案改动，不需要截图三轮。
+
+### 范围外观察
+
+- `Gameplay.svelte` 的 `finishRun`（通关 / 失败进结算）同样先 `stopFrameLoop()` 再 `onFinish`；游玩屏在结算页淡入期间是否还挂着、提供者是否还在命中检测，没有测。若还挂着，同类成本与「菜单光标被舞台抢走」都会有。没有读数，不改。
