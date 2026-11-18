@@ -17,6 +17,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildOsz, playSliderRound, TITLE, VERSION } from './helpers/results46'
 import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
+import { toolbarSlideDone } from './helpers/jukeboxFlow'
 import { nextFrames } from './helpers/loader16b'
 import { decodePng } from './helpers/pngTools'
 import { ACCURACY_CIRCLE_RADIUS } from '../src/screens/resultsAccuracyTimeline.ts'
@@ -75,6 +76,10 @@ test.describe('205 准确率圈播放期间的重画', () => {
   test('填充窗口里页面每帧不重画：主线程 Paint 与光栅任务都只剩零星几次', async ({ page, browser }) => {
     test.setTimeout(120_000)
     await playToResults(page)
+    // 进结算页的工具栏滑入（500 ms）要先走完才开窗（214）。舞台补间（`App.svelte` 的 `stepToolbarTween`，131）每帧改 `.screen-fit` 的排版盒与变换；
+    // 下面的 `display: none` 拦不住它（补间照样在跑），窗口压上它，舞台的重排与重绘就算进了圈的 Paint（压上时可到 24，阈值 25）。
+    // 等的是舞台恒等（`toolbarSlideDone`：工具栏偏移到位的信号），不用固定延时；阈值不动。
+    await toolbarSlideDone(page)
     // 圈之外的逐帧变化者拿掉或钉成终值，让窗口里只剩圈在变：分数与统计项的淡入（各 100 ms，错开 200 ms 一项）钉成不透明；
     // 工具栏（里面的时钟按真实时间走）与结算页背景层（`.rs-background`，自己的合成层、自己的光栅节奏，不归圈）不参与。
     await page.addStyleTag({
