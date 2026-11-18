@@ -303,20 +303,10 @@ test.describe('253 首次渲染的着色器预编', () => {
     await page.getByTestId('menu-logo').click()
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
     await revealToolbar(page)
-    await page.evaluate(() => {
-      const w = window as unknown as { __raf: number[]; __marks: Record<string, number> }
-      w.__raf = []
-      w.__marks = {}
-      const tick = (t: number): void => {
-        w.__raf.push(t)
-        requestAnimationFrame(tick)
-      }
-      requestAnimationFrame(tick)
-    })
     const mark = (name: string): Promise<void> =>
       page.evaluate((n) => {
-        const w = window as unknown as { __marks: Record<string, number> }
-        w.__marks[n] = performance.now()
+        const w = window as unknown as { __marks?: Record<string, number> }
+        ;(w.__marks ??= {})[n] = performance.now()
         performance.mark(n)
       }, name)
     await mark('ow-idle-start')
@@ -329,7 +319,17 @@ test.describe('253 首次渲染的着色器预编', () => {
         () => true,
         () => false,
       )
-    await page.waitForTimeout(2500) // 没有预编（改前）时也给空闲期留够同样的时间，再读「第一次」
+    await page.waitForTimeout(9000 - 2500) // 分区挂齐后固定留够空闲期（没有预编的改前也一样），再读「第一次」
+    await page.evaluate(() => {
+      const w = window as unknown as { __raf: number[]; __marks: Record<string, number> }
+      w.__raf = []
+      w.__marks = {}
+      const tick = (t: number): void => {
+        w.__raf.push(t)
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
     await mark('ow-user-start')
     await page.keyboard.press('Control+o') // 空闲这么久主菜单会回到 Initial、工具栏收起，用 Ctrl+O 入口
     await expect(page.getByTestId('settings-screen')).toBeVisible()
@@ -389,7 +389,7 @@ test.describe('253 首次渲染的着色器预编', () => {
     const user = compiles.filter((e) => userStart!.ts <= e.ts && markTs.get('ow-end')! > e.ts)
     test.info().annotations.push({ type: 'first-renders', description: JSON.stringify({ warmCompiles: inWarm.length, userCompiles: user.length, perStep }) })
     test.skip(inWarm.length === 0 && user.length === 0, '这个渲染后端没有发 shader_compile 事件，读不到首编（SwiftShader / 已缓存）')
-    expect(user.length, `玩家第一次的整套操作里仍有着色器编译：${JSON.stringify(perStep)}`).toBeLessThanOrEqual(1)
+    expect(user.length, `玩家第一次的整套操作里仍有着色器编译（预编走完=${warmed}）：${JSON.stringify(perStep)}`).toBeLessThanOrEqual(1)
     expect(warmed, '预编走完（标记 data-raster-warm）').toBe(true)
     expect(inWarm.length, '预编阶段读到过着色器编译（探测有效）').toBeGreaterThan(0)
     expect(errors).toEqual([])
