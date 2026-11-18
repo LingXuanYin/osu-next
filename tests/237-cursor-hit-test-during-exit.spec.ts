@@ -6,7 +6,8 @@
 //
 // 读法：给 `document.elementFromPoint` 套一层计数（页面脚本在点「退出」之前装好，只数不改结果），窗口 = 菜单根节点被设 `aria-hidden`（`menuExit`，退场开始）
 // 到菜单根节点被摘掉。同一窗口里每个 rAF 读一次菜单光标的不透明度，证明光标可见性没变。
-// 先红：改前窗口里每帧一次（≥ 8 次，200 ms ≈ 12 帧）；改后 0 次。
+// 先红（远端，改前）：窗口里 3–5 帧，每帧一次 elementFromPoint（命中都是 playfield-stage），菜单光标不透明度从 1 掉到 0.0005–0.1（游玩屏舞台成了悬停目标，菜单光标收起，
+// 退场结束后才回来）；改后 0 次，菜单光标一直可见。
 //
 // 运行：node tools/local/e2e.mjs c-cursor 42850 --gpu tests/237-cursor-hit-test-during-exit.spec.ts
 import { test, expect } from '@playwright/test'
@@ -74,8 +75,8 @@ test('暂停「退出」：菜单淡出的 200 ms 里没有 elementFromPoint 调
   test.info().annotations.push({ type: '237-reading', description: JSON.stringify(d) })
   console.log('237-reading', JSON.stringify(d))
 
-  // 仪器自检：窗口里读到了足够多的帧（否则「0 次」可能只是窗口没开）。
-  expect(d.windowFrames, '退场窗口里的 rAF 帧数').toBeGreaterThanOrEqual(8)
+  // 仪器自检：窗口里读到了帧（否则「0 次」可能只是窗口没开）。退场那 200 ms 里帧很长（改前远端 3–5 帧），所以只要求 ≥ 2。
+  expect(d.windowFrames, '退场窗口里的 rAF 帧数').toBeGreaterThanOrEqual(2)
   expect(d.inWindow, `退场窗口里 elementFromPoint 的调用次数（命中 ${JSON.stringify([...new Set(d.hits)])}）`).toBe(0)
   // 光标可见性：窗口里菜单光标始终是可见的（不透明度 > 0.5），没有因为不再命中检测而收起。
   expect(Math.min(...d.alphas), `窗口里菜单光标的不透明度 ${JSON.stringify(d.alphas)}`).toBeGreaterThan(0.5)
