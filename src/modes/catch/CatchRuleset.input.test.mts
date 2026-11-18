@@ -61,12 +61,17 @@ test('U1 自动游玩：生成的帧经 ReplayPlayer.advanceTo 施加，通知�
   const frames = generateCatchAutoplayFrames(ruleset)
   assert.ok(frames.length > 2, '自动游玩应当有移动与冲刺帧')
 
-  const expected = frames.map((f) => {
+  // 249：位置帧（`position`）不是按键，不发通知；通知只来自动作集合变化的按下 / 松开（官方帧的 `Actions`）。
+  const keyFrames = frames.filter((f) => (f.action as { action: string }).action !== 'position')
+  const expected = keyFrames.map((f) => {
     const input = f.action as CatchInputEvent
     return { type: input.pressed ? 'press' : 'release', action: input.action, timeMs: input.timeMs }
   })
-  assert.equal(expected[0]!.action, 'dash', '全程按住冲刺，第一帧就是冲刺按下')
-  assert.equal(expected[0]!.type, 'press')
+  // 100 → 400 在 500 ms 内（0.6 px/ms，超过走路速度 0.5）需要冲刺：官方分「先冲刺再走」两段，冲刺按下之后必有松开。
+  assert.ok(expected.some((e) => e.action === 'dash' && e.type === 'press'), '需要冲刺的一段应当有冲刺按下')
+  assert.ok(expected.some((e) => e.action === 'dash' && e.type === 'release'), '冲刺按下之后应当松开')
+  assert.ok(expected.some((e) => e.action === 'moveLeft'), '向左走（256 → 100）应当有 moveLeft')
+  assert.ok(expected.some((e) => e.action === 'moveRight'), '向右走（100 → 400）应当有 moveRight')
 
   const patch = attachPlaybackPatch(ruleset)
   const player = new ReplayPlayer(frames, patch.originalApplyInput)
