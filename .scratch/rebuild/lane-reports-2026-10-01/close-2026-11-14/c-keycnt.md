@@ -1,6 +1,6 @@
 # c-keycnt：255（游玩中按键计数器显隐的 100 ms 淡入淡出，复查 D-N3）
 
-分支 `impl/c-keycnt`，起点集成分支 `f1f30101`，并入集成分支 `<pruned>`（249 catch Autoplay，与本票文件无重叠）后的代码提交 `0bd9f2b1`。本报告在其后提交，代码未变。证据在 `c-keycnt/`。
+分支 `impl/c-keycnt`，起点集成分支 `f1f30101`，并入集成分支 `<pruned>`（249 catch Autoplay，与本票文件无重叠）后的代码提交 `0bd9f2b1`。交付前又并入集成分支 `dd6ea9d3`（250 星级 Worker、256 开票）：并入的文件不含 `src/settings/` 与 `tests/255-*`，与本票没有交集。合并提交 `20e3fc6d` 是现行代码。下文没有标「合并后」的结果都是在 `0bd9f2b1` 上跑的。本报告在 `20e3fc6d` 之后提交，代码未变。证据在 `c-keycnt/`。
 
 ## 结论
 
@@ -8,6 +8,7 @@
 - 修前修后的可见差别：修前开局挂上时第一帧不透明度为 1（瞬时出现），修后从 0 线性升到 1。远端先红（`5e8a12f6`）红在这一条断言上。
 - 审计 D-N3 的复现步骤（游玩中暂停，打开设置切换计数器）在本仓当前构建里走不通：设置抽屉与工具栏快捷键在暂停期间也被挡（见「旁支」1）。所以 D-N3 说的「游玩中切换」目前不可达。修复的淡出与中途改向路径由单测覆盖，UI 上可见的只有开局淡入。
 - 回归：远端 reg-2 在 `0bd9f2b1` 上 87 passed、1 failed。红的是 `25e:334`（mania 键位区的采样帧数），与计数器的数值和不透明度无关；同一条复跑 4 次全绿，基线 4 次全绿。判为偶发，未证实，留给 leader 的全量回归看（见「回归」）。
+- 合并后（现行 `20e3fc6d`）：`npm run check` 退出 0，9881 个单测、9 个工具测试全部通过（`check-34a84971.txt`）；本机 e2e 1 passed（`e2e-local-merged-34a84971.txt`）；远端 `c-keycnt-green-3`（e2e ×3，`20e3fc6d`）：3 passed（51.7 s，远端 NVIDIA RTX 4090 D）。
 
 ## 核对
 
@@ -34,8 +35,9 @@
 
 ## 改后
 
-- 远端 `c-keycnt-green-2`（代码 `0bd9f2b1`，e2e ×3，`--repeat-each=3`）：3 passed（51.2 s）（`green-2-remote-summary.txt`、`green-2-remote-chunk.txt`）。拟合读数（`green-2-fit.json`，同名文件每次运行覆盖，这里只有最后一次的读数，其余两次没有保留）：对线性 100 ms 淡入的最大误差 0.004（占 1 的比例，断言上限 0.12）；拟合时长偏差 0 ms。拟合起点比「挂载前最后一帧」晚 80 ms：我判断这是采样的时间基准（采样戳是帧开始时的 rAF 时间，挂载那次在一段长任务里执行，读数晚于戳），动画的起点与挂载同时。这一条是推断，没有用 trace 核实。
-- 本机 e2e：`node tools/local/e2e.mjs c-keycnt 42640 --gpu tests/255-key-counter-fade.spec.ts`。第一次带构建时拿不到浏览器锁（rc=75，`e2e-local-attempt1-lock75.txt`），`--no-build` 复跑 rc=0：1 passed（27.4 s），在 `785d7789` 上（`e2e-local-pass.txt`）。
+- 合并后（代码 `20e3fc6d`）远端 `c-keycnt-green-3`（e2e ×3，`--repeat-each=3`）：3 passed（51.7 s，远端 NVIDIA RTX 4090 D，`PASS-NVIDIA-WEBGL`；环境见 `green-3-remote-env.txt`）。拟合读数（`green-3-fit.json`，同名文件同样只留最后一次运行）：对线性 100 ms 淡入的最大误差 0.004，拟合时长偏差 0 ms；拟合起点比挂载前最后一帧晚 102 ms（green-2 为 80 ms）。两次偏移不同，与上文的推断一致，仍未用 trace 核实（`green-3-remote-summary.txt`、`green-3-remote-chunk.txt`、`green-3-fit.json`）。
+- 合并前（代码 `0bd9f2b1`）远端 `c-keycnt-green-2`（e2e ×3，`--repeat-each=3`）：3 passed（51.2 s）（`green-2-remote-summary.txt`、`green-2-remote-chunk.txt`）。拟合读数（`green-2-fit.json`，同名文件每次运行覆盖，这里只有最后一次的读数，其余两次没有保留）：对线性 100 ms 淡入的最大误差 0.004（占 1 的比例，断言上限 0.12）；拟合时长偏差 0 ms。拟合起点比「挂载前最后一帧」晚 80 ms：我判断这是采样的时间基准（采样戳是帧开始时的 rAF 时间，挂载那次在一段长任务里执行，读数晚于戳），动画的起点与挂载同时。这一条是推断，没有用 trace 核实。
+- 本机 e2e：`node tools/local/e2e.mjs c-keycnt 42640 --gpu tests/255-key-counter-fade.spec.ts`。第一次带构建时拿不到浏览器锁（rc=75，`e2e-local-attempt1-lock75.txt`），`--no-build` 复跑 rc=0：1 passed（27.4 s），在 `785d7789` 上（`e2e-local-pass.txt`）。合并后在 `20e3fc6d` 上带构建重跑：1 passed（18.2 s；前两次拿不到浏览器锁、退出码 75，排队重试，第三次拿到锁跑完，rc=0）（`e2e-local-merged-34a84971.txt`）。
 - 单测：`keyCounterFade.test.mts` 6/6 绿（`unit-keyCounterFade.txt`）。
 - `npm run check` 在 `0bd9f2b1` 上退出 0：9870 个单测、9 个工具测试全部通过（`check-tail.txt`）。
 
@@ -48,6 +50,7 @@
   - 判断：这条断言数的是键位区 60 ms 窗口里的 rAF 采样（`tests/helpers/input25e.ts:187-217`，只读 `__owManiaColumns()` 的逻辑态与计数行的文字），不读计数器的 DOM 不透明度。本票在计数器上新增的只有挂载时 100 ms 的 WAAPI 淡入，T5 的窗口在 2000–4150 ms，早已结束。红的那一次只采到 1 帧，像是远端共享机上的单帧停顿。证据只有 1 次红加 4 次复跑，不能完全排除，我没有再加跑。请 leader 在全量回归里留意这条是否复现；若复现，归因到基线的同一条也要比。
 - 受影响面（`git grep` 找到的用到计数器的 spec）：`07b-hud-argon`、`25e-playback-input-feedback`、`32b-settings-reach-game`（FPS 表与计数器不重叠）、`39i-legacy-hud-skin`（旧版形态，同一 action）、`47u-replay-overlay-layout`、`48l-replay-seek-keycount`、`20c-mania-sliding-samples`、`22d-mania-rate-hit-windows`、`122-ux-hud`（D-01）、`122-ux-hud-shots`、`243-gameplay-start-frames`、`48j-hud-overlay`。票面点名的 122-ux-hud、48j、243 都在回归清单里。
 - 本机没有跑存量 spec（浏览器锁排队长，回归一律走远端）。
+- 合并后（`20e3fc6d`）只重跑了本段 spec（远端 green-3）与 check。存量 spec 没有在合并后的代码上重跑，交 leader 的全量回归。
 
 ## 截图（视觉验证，三轮）
 
