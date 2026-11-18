@@ -4,6 +4,7 @@ import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { expectGameplayCanvasDetached, gameplayCanvas, rememberGameplayCanvas } from './helpers/gameplayCanvas'
 
 // 17 号票验收条件："连续游玩多局后无 GPU 资源泄漏（有回归测试覆盖滑条销毁路径）"——
 // `tests/gameplay-osu-pooling.spec.ts`（16 号票）只覆盖命中圈，这里补滑条/转盘的池化/销毁路径。
@@ -119,12 +120,13 @@ test('滑条/转盘多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用
     const stage = page.getByTestId('playfield-stage')
     await expect(stage).toBeVisible()
     await expect(page.getByTestId('hud-health')).toBeVisible()
-    await expect(page.locator('canvas')).toHaveCount(1)
+    await expect(gameplayCanvas(page)).toHaveCount(1)
+    await rememberGameplayCanvas(page)
 
     // 不点击、全部走自动 miss/IgnoreMiss——本用例只关心滑条/转盘可视对象的池化/销毁生命周期
     // （见文件头注释），静候整局自然结束。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('canvas')).toHaveCount(0)
+    await expectGameplayCanvasDetached(page)
 
     heapSamplesBytes.push(await forceGcAndReadHeapUsedBytes(client))
 

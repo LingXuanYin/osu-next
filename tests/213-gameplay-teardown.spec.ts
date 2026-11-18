@@ -29,6 +29,7 @@ import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { buildPng } from './helpers/pngTools'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { GAMEPLAY_CANVAS, expectGameplayCanvasDetached, rememberGameplayCanvas } from './helpers/gameplayCanvas'
 
 test.setTimeout(240_000)
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
@@ -160,12 +161,12 @@ test('退出后立刻再开一局，上一局的归还还排着：取 Pixi 应�
   })
   await setup(page)
   const probe = (): Promise<{ inits: number; same: boolean; canvases: number }> =>
-    page.evaluate(() => {
+    page.evaluate((sel) => {
       const w = window as unknown as { __inits213: number; __canvas213?: HTMLCanvasElement }
-      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="playfield-stage"] canvas')
+      const canvas = document.querySelector<HTMLCanvasElement>(sel)
       if (canvas && !w.__canvas213) w.__canvas213 = canvas
-      return { inits: w.__inits213, same: canvas !== null && canvas === w.__canvas213, canvases: document.querySelectorAll('canvas').length }
-    })
+      return { inits: w.__inits213, same: canvas !== null && canvas === w.__canvas213, canvases: document.querySelectorAll(sel).length }
+    }, GAMEPLAY_CANVAS)
   for (let round = 0; round < 3; round++) {
     await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await difficultyRow(page, VERSION).getByTestId('start-difficulty').click()
@@ -175,13 +176,14 @@ test('退出后立刻再开一局，上一局的归还还排着：取 Pixi 应�
     expect(during.inits, `第 ${round + 1} 局：Pixi 应用整页只初始化一次`).toBe(1)
     expect(during.same, `第 ${round + 1} 局：用的是第一局那一块 canvas`).toBe(true)
     expect(during.canvases, `第 ${round + 1} 局：游玩中 canvas 恒为 1 个`).toBe(1)
+    await rememberGameplayCanvas(page)
     await page.waitForTimeout(800)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.getByTestId('pause-quit').click()
     await expect(page.getByTestId('song-select')).not.toHaveClass(/is-exiting/, { timeout: 10_000 })
     // 卸载同步做的那一步：canvas 已移出 DOM（归还本身还排着）。
-    await expect(page.locator('canvas')).toHaveCount(0)
+    await expectGameplayCanvasDetached(page)
   }
   expect(errors).toEqual([])
 })

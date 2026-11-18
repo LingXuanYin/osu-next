@@ -1,6 +1,6 @@
 # 217：按页上全部 canvas 计数的用例把 205 的准确率圈 canvas 算进去
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试判据，205 引入的回归） · **区域**：测试
 **来源**：213（c-teardown，2026-11-18）的范围外发现，见 `close-2026-11-14/c-teardown.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 改前在集成分支上远端跑这几份，记录哪几条红；改后远端 ×5 全绿。
 - [ ] 人为让游玩画布不卸载（或多挂一张），改后的计数用例红。`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `4d613e6e`。c-canvas 做完，并入 4d613e6e（树与实现方 check 9813/9813 相同）。gameplayCanvas 辅助函数：游玩中按舞台范围计数、之后按身份判；6 个 spec 与 19e 改用；jukebox 保留全页计数。改前 2 份红、注入缺陷证明身份判必要。canvas 判据远端 25/25 绿；141 纹理源偶发红属 220。辅助函数全页回退 → 221；jukebox:796 顺序依赖 → 222。报告 close-2026-11-14/c-canvas.md（leader 依返回整理）。
