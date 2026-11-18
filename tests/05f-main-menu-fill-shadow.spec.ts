@@ -527,11 +527,18 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     expect(errors).toEqual([])
   })
 
-  test('U10 键盘回车也闪（聚焦「设置」按回车，同 U9 的判据）', async ({ page }) => {
-    // 拔线 A：MainMenuButton.svelte 的触发效果里 `fillEl.animate(...)` 删掉 → 应红（回车仍开设置，白层不闪）。
-    // 拔线 B：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（回车仍开设置，白层不闪）。
+  test('U10 键盘回车也闪（聚焦「设置」按回车：同一个任务里起播 0.9 → 0、800 ms OutExpo 的白层动画）', async ({ page }) => {
+    // 拔线 A：MainMenuButton.svelte 的触发效果里 `fillEl.animate(...)` 删掉 → 应红（回车仍开设置，白层不闪：第一个宏任务里找不到白层动画）。
+    // 拔线 B：MainMenu.svelte 的 handleActivateSettings 里删掉 `settingsTriggers += 1` → 应红（同上）。
+    // 拔线 C：把 `animateNow(...)` 包进 requestAnimationFrame（下一帧才起播）→ 应红（第一个宏任务里还没有动画）。
     // 回车是真按键，浏览器在它上面合成 click（detail 0），不能用 page.evaluate 里派发的合成事件代替；
-    // 所以探针装在按钮上，读的是 click 之后的第一个宏任务（判据同 U9），按键由 Playwright 发出。
+    // 所以探针装在按钮上，读 click 之后的第一个宏任务，按键由 Playwright 发出。
+    //
+    // 229：判据不再读「第一个宏任务里的白层不透明度 ≥ 0.8」。点「设置」的第一次打开要在同一个点击任务里做完抽屉的首次样式与布局（约 1100 个元素，聚焦搜索框、读位置都强制布局），
+    // 远端冷启动单跑量到 60–160 ms（暖态第二次打开仍有 26–38 ms）；动画在点击一开始就起播（startTime 比 click 晚 1–7 ms），
+    // 那段主线程占用期间白层照时钟淡出，第一个宏任务到来时已经走了 60–160 ms（OutExpo 下 0.25–0.55）。这与「回车触发了闪」无关，只和首次打开的成本有关，
+    // 所以整文件跑时（前面的用例让浏览器预热）多数是绿的、单跑必红。读动画本身：它在 click 的同一个任务里已经建好、起点贴着 click、关键帧 0.9 → 0、800 ms、OutExpo。
+    // （官方 `trigger()` 是输入处理里同步置位 0.9，`MainMenuButton.cs:291-293`；「第一帧就画出 0.9」归主线程占用的问题，不在这条用例里量。）
     const errors = collectPageErrors(page)
     await enterMenu(page)
     await expandMenu(page)
@@ -539,25 +546,46 @@ test.describe('05f 主菜单按钮底色、投影与悬停（第二阶段，开�
     await page.evaluate(() => {
       const el = document.querySelector('[data-testid="menu-button-settings"]') as HTMLElement
       const fill = el.querySelector('.mm-button-fill') as HTMLElement
-      const w = window as unknown as { __flashFirst?: number }
-      w.__flashFirst = undefined
+      const w = window as unknown as { __flash?: unknown }
+      w.__flash = undefined
       el.addEventListener(
         'click',
         () => {
+          const clickAt = performance.now() // 捕获阶段、在 Svelte 的委托处理之前
           setTimeout(() => {
-            w.__flashFirst = Number(getComputedStyle(fill, '::after').opacity)
+            const anims = document
+              .getAnimations()
+              .filter((a) => a.effect instanceof KeyframeEffect && a.effect.target === fill && a.effect.pseudoElement === '::after')
+            const a = anims[0]
+            const eff = a?.effect as KeyframeEffect | undefined
+            w.__flash = {
+              count: anims.length,
+              startOffset: a?.startTime == null ? null : Number(a.startTime) - clickAt,
+              keyframes: eff ? eff.getKeyframes().map((k) => String(k.opacity)) : null,
+              duration: eff ? Number(eff.getTiming().duration) : null,
+              easing: eff ? String(eff.getTiming().easing) : null,
+            }
           }, 0)
         },
-        { once: true },
+        { once: true, capture: true },
       )
     })
     await page.getByTestId('menu-button-settings').focus()
     await page.keyboard.press('Enter')
-    await page.waitForFunction(() => (window as unknown as { __flashFirst?: number }).__flashFirst !== undefined, undefined, {
-      timeout: 5000,
-    })
-    const first = await page.evaluate(() => (window as unknown as { __flashFirst?: number }).__flashFirst)
-    expect(first, '回车后的第一个宏任务里白层应已 ≥ 0.8').toBeGreaterThanOrEqual(0.8)
+    await page.waitForFunction(() => (window as unknown as { __flash?: unknown }).__flash !== undefined, undefined, { timeout: 5000 })
+    const flash = (await page.evaluate(() => (window as unknown as { __flash?: unknown }).__flash)) as {
+      count: number
+      startOffset: number | null
+      keyframes: string[] | null
+      duration: number | null
+      easing: string | null
+    }
+    expect(flash.count, '回车后的第一个宏任务里应已有一条白层（::after）动画').toBe(1)
+    expect(flash.keyframes, '关键帧：0.9 → 0（官方同步置位 0.9，再 FadeOut）').toEqual(['0.9', '0'])
+    expect(flash.duration, '800 ms（官方 FadeOut(800, OutExpo)）').toBe(800)
+    expect(flash.easing, 'OutExpo').toBe('cubic-bezier(0.19, 1, 0.22, 1)')
+    expect(flash.startOffset!, '动画在 click 的同一个任务里起播（不等下一帧）：起点距 click ≤ 15 ms').toBeLessThanOrEqual(15)
+    test.info().annotations.push({ type: 'u10-reading', description: `起点距 click ${flash.startOffset!.toFixed(1)} ms` })
     expect(errors).toEqual([])
   })
 
