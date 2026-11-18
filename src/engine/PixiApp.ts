@@ -16,7 +16,7 @@
 import { Application, RendererType, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
-import { flushDisposals } from './deferredDisposal.ts'
+import { flushDisposals, pendingDisposals } from './deferredDisposal.ts'
 import { warmGameplayShaders } from './shaderWarmup.ts'
 
 export interface PixiAppHandle {
@@ -78,12 +78,44 @@ export interface PixiAppPoolDeps {
 
 /** 收到过 `webglcontextlost` 的画布。Pixi 会 `preventDefault` 等上下文恢复，但恢复后的状态不值得赌：丢过就重建。 */
 const lostCanvases = new WeakSet<HTMLCanvasElement>()
+/** 226：收到 `webglcontextlost` 的页内时刻（毫秒），给 `__owPixiPoolLog` 读。 */
+const contextLostAt: number[] = []
+
+/**
+ * 226：池的决策记录（观察仪器，不参与任何决定）。141 的「整页只初始化一次」曾在远端偶发读到 2，原因没有证据：
+ * 取应用时槽里的应用被借着、在建、已销毁、alpha 不符、上下文丢了，每一种都会另建一个。每次 `acquire` 记下当时槽的状态与走了哪条路，
+ * 归还也记一行（同一条时间线上按序）。`tests/141-pixi-app-reuse.spec.ts` 在初始化次数不对时把它连同断言消息一起打出来。
+ * 页内读取走 `window.__owPixiPoolLog()`（只读副本）。
+ */
+export type PoolLogEntry =
+  | {
+      kind: 'acquire'
+      seq: number
+      at: number
+      /** 取之前延后销毁队列里还排着几项（flush 之前；`acquirePixiApp` 传入，直接用池时为 null）。 */
+      pendingBefore: number | null
+      /** 取的那一刻槽里的应用：空 / 空闲 / 被借着。 */
+      slot: 'empty' | 'free' | 'leased'
+      /** 取的那一刻有没有第一个应用正在建。 */
+      creating: boolean
+      /** 槽里有空闲应用时才有：它为什么没被复用（三项都为假才复用）。 */
+      slotDestroyed: boolean | null
+      alphaMismatch: boolean | null
+      contextLost: boolean | null
+      /** reuse：复用槽里的；rebuild：槽里的不能用、销毁后新建；unpooled：槽被借着或在建，另建不入池的；new：槽空，新建入池。 */
+      outcome: 'reuse' | 'rebuild' | 'unpooled' | 'new'
+    }
+  | { kind: 'return'; at: number; pooled: boolean }
+const nowMs = (): number => (typeof performance !== 'undefined' ? Math.round(performance.now() * 10) / 10 : 0)
 
 const defaultDeps: PixiAppPoolDeps = {
   async createApplication(init) {
     const app = new Application()
     await app.init(init)
-    app.canvas.addEventListener('webglcontextlost', () => lostCanvases.add(app.canvas))
+    app.canvas.addEventListener('webglcontextlost', () => {
+      lostCanvases.add(app.canvas)
+      contextLostAt.push(nowMs())
+    })
     return app
   },
   warm: (app, alive) => warmGameplayShaders(app.renderer, alive),
@@ -121,13 +153,17 @@ interface PoolEntry {
 }
 
 export interface PixiAppPool {
-  acquire(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle>
+  acquire(container: HTMLElement, options: CreatePixiAppOptions, observed?: { pendingBefore: number }): Promise<PixiAppHandle>
+  /** 226：决策记录（只读副本），见 `PoolLogEntry`。 */
+  log(): readonly PoolLogEntry[]
   /** 真销毁池里的应用（下一次 acquire 新建）。借出中的不动。 */
   reset(): void
 }
 
 export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): PixiAppPool {
   const deps: PixiAppPoolDeps = { ...defaultDeps, ...overrides }
+  const log: PoolLogEntry[] = []
+  let seq = 0
   let slot: PoolEntry | null = null
   /** 槽空、第一个应用正在建：这期间再来的 acquire 不等它，走不入池的分支。 */
   let creating = false
@@ -193,6 +229,7 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       dispose() {
         if (returned) return
         returned = true
+        log.push({ kind: 'return', at: nowMs(), pooled })
         if (!pooled) {
           destroy(entry)
           return
@@ -206,11 +243,26 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
   }
 
   return {
-    async acquire(container, options) {
+    async acquire(container, options, observed) {
       const backgroundAlpha = options.backgroundAlpha ?? 1
       const current = slot
+      const idle = current && !current.leased ? current : null
+      const record: PoolLogEntry & { kind: 'acquire' } = {
+        kind: 'acquire',
+        seq: ++seq,
+        at: nowMs(),
+        pendingBefore: observed?.pendingBefore ?? null,
+        slot: !current ? 'empty' : current.leased ? 'leased' : 'free',
+        creating,
+        slotDestroyed: idle ? idle.destroyed : null,
+        alphaMismatch: idle ? idle.backgroundAlpha !== backgroundAlpha : null,
+        contextLost: idle && !idle.destroyed ? deps.isContextLost(idle.app) : null,
+        outcome: 'new',
+      }
+      log.push(record)
       if (current && !current.leased) {
         if (!current.destroyed && current.backgroundAlpha === backgroundAlpha && !deps.isContextLost(current.app)) {
+          record.outcome = 'reuse'
           current.leased = true
           const { app } = current
           app.renderer.background.color = options.background ?? 0x000000
@@ -220,11 +272,13 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
           app.renderer.render(app.stage)
           return handle
         }
+        record.outcome = 'rebuild'
         destroy(current)
         slot = null
       }
       if (current?.leased || creating) {
         // 上一局还没归还（重开时上一局的创建还在途等）：另建一个不入池的，归还即销毁。池里的那个不动。
+        record.outcome = 'unpooled'
         return lease(await create(options, backgroundAlpha), container, false)
       }
       // 槽空：建一个放进槽里。
@@ -238,6 +292,7 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       slot = entry
       return lease(entry, container, true)
     },
+    log: () => log.slice(),
     reset() {
       const current = slot
       if (!current || current.leased) return
@@ -249,14 +304,20 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
 
 const pool = createPixiAppPool()
 
+// 226：测试读的池记录与上下文丢失时刻（只读副本）。
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { __owPixiPoolLog?: () => { pool: readonly PoolLogEntry[]; contextLostAt: readonly number[] } }).__owPixiPoolLog = () => ({ pool: pool.log(), contextLostAt: contextLostAt.slice() })
+}
+
 /**
  * 取游玩用的 Pixi 应用（141：跨局复用同一个）。
  * 213：上一局卸载时的销毁与归还排在空闲时段逐项做（`deferredDisposal.ts`）；这里先把排着的做完再取，所以对池来说
  * 「上一局已经归还」这件事照旧发生在这一局取用之前（不会误判成上一局还借着、另建一个不入池的应用）。
  */
 export function acquirePixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
+  const pendingBefore = pendingDisposals()
   flushDisposals()
-  return pool.acquire(container, options)
+  return pool.acquire(container, options, { pendingBefore })
 }
 
 /** 测试用：真销毁池里的应用。 */
