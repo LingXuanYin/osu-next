@@ -69,8 +69,8 @@
 
 - `c-drawer-red-2`（`327530a6`，旧代码，206-drawer-leaving ×3）：3 failed、6 passed，红的是「动画被暂停 / 跳时间之后放行」三次。
 - `c-drawer-final-2`（`6d133c56`；206-drawer-leaving、190、32c、123 各 ×3）：141 passed，0 failed（`gate/c-drawer-final-2.log`，10:10 跑完）。
-- 之后又并入集成分支最新（`eaa75337`），并只改了 `drawerAnimator.ts` 里一处注释的措辞（行为不变）；并入后重跑 `npm run check`，结果见下一行。远端没有为这次并入再跑。
-- 并入后的 `npm run check`：见返回消息与 `c-drawer/check-tail.txt`。
+- 之后又并入集成分支最新（`<pruned>`），并只改了 `drawerAnimator.ts` 里一处注释的措辞（行为不变）；并入后重跑 `npm run check`，结果见下一行。远端没有为这次并入再跑。
+- 并入后（`1db5fc6f`）的 `npm run check`：退出 0，9803/9803（`c-drawer/check-tail.txt`）。
 
 ## 旁支（范围外）
 
