@@ -78,6 +78,8 @@
   }
 
   let rootEl: HTMLDivElement | undefined = $state()
+  /** 224：根节点里的内容盒（标题、按钮、信息、附加内容都在里面），退场时钉住它的排版盒并逐帧补偿舞台的变化，见 `freezeBox`。 */
+  let boxEl: HTMLDivElement | undefined = $state()
   /** 进出各 200 ms（官方 `GameplayMenuOverlay` 的 `FadeIn` / `FadeOut`，`Easing.In`）。 */
   const MENU_FADE_MS = 200
 
@@ -154,8 +156,8 @@
       // 起点定在时间线此刻的读数（= 最近一帧的时刻），不等合成器给 pending 动画分配起点（要再晚一帧），同 `Results.svelte`。
       const now = document.timeline.currentTime
       if (now !== null) fade.startTime = now
-      // 224：淡出期间冻住排版盒。舞台在起步那一帧的 rAF 里第一次改排版盒（`App.svelte` 的 `stepToolbarTween`，在本次刷新里排队）；
-      // 等本次刷新里的 effect 都跑完（微任务）再排自己的 rAF，就排在它后面，读到的是舞台改过之后的盒子，起步那一帧就冻住。
+      // 224：淡出期间冻住排版盒并补偿舞台的变化，见 `freezeBox`。舞台在起步那一帧的 rAF 里逐帧改排版盒与缩放（`App.svelte` 的 `stepToolbarTween`，在本次刷新里排队）；
+      // 等本次刷新里的 effect 都跑完（微任务）再排自己的 rAF，就排在它后面，每帧都在舞台改完之后写。
       queueMicrotask(() => requestAnimationFrame(() => freezeBox(root)))
     }
     return { duration: MENU_FADE_MS }
@@ -164,18 +166,48 @@
   /**
    * 224：暂停「退出」时游玩屏要等菜单淡出（200 ms）走完才卸载，这 200 ms 里工具栏正从收起滑入，屏幕舞台（`App.svelte` 的 `.screen-fit`，131）逐帧改排版盒的宽（远端 1213 → 1280 px）与缩放（约 1.055 → 1）。
    * 菜单铺满舞台，排版盒的宽一变，整层重新排版、重新光栅；缩放一变，光栅比例变，又要重新光栅（标题、三个按钮的三角纹、信息文字）。
-   * 远端 trace 按层数（`tests/224-gameplay-menu-exit-raster.spec.ts`，报告 `close-2026-11-14/c-gmexit.md`）：单冻排版盒、单加 `will-change: transform` 都没有用（这一层 17–28 ms 照旧），两样一起才行（约 9 ms，只剩起步那一次）。
-   * 做法照 204 冻结选歌页排版盒（`SongSelect.svelte` 的 `dormantSize`）：宽高钉成固定 px，加样式里常驻的 `will-change: transform`。
-   * 值写进 Web Animation 的关键帧而不是 style / class：186 起退场期间根节点的属性不被改写（`tests/186-large-subtree-outro.spec.ts`），动画不动属性。淡出的时序与曲线（官方 `GameplayMenuOverlay.cs:176-188`，200 ms `Easing.In`）不变。
-   * 代价（与 204 同）：冻住后宽不再随舞台变，菜单在屏上的横向位置随舞台缩放往左漂，淡出的头 100 ms 里最多约 25 px（原先是排版盒变宽把它拉回居中）；
-   * 盒子在屏上也比舞台窄一截（最多约 5%），所以右边用 `padding-right` 多留 8% 的遮罩，内容仍排在原来的宽度里居中。
+   * 远端 trace 按层数（`tests/224-gameplay-menu-exit-raster.spec.ts`，报告 `close-2026-11-14/c-gmexit.md`）：单冻排版盒、单加 `will-change: transform` 都没有用，要一起上。
+   *
+   * 做法分两半：
+   *  1. 冻住：根节点的盒子与里面的内容盒 `.menu-box` 钉成固定 px，内容盒是独立的合成层（`will-change: transform`，光栅比例钉住），所以舞台再怎么变，内容不重新排版、不重新光栅。
+   *     根节点只剩一块遮罩色，`contain: strict` 让它的范围就是盒子本身。根节点的钉法写进 Web Animation 的关键帧而不是 style / class：186 起退场期间根节点的属性不被改写
+   *     （`tests/186-large-subtree-outro.spec.ts`），动画不动属性。
+   *  2. 补偿：官方淡出只改透明度，菜单跟着所在屏走，不会相对屏幕移动（`GameplayMenuOverlay.cs:176-188`，200 ms `Easing.In`）。原来菜单铺满舞台，舞台的排版盒宽 W(t)、缩放 s(t) 满足 W·s = 屏宽，
+   *     内容在屏上的位置由「排版盒里居中、盒宽 W(t)」决定；冻住后盒宽不再随 W(t) 变，不补偿的话内容会往左漂、按钮行会变窄（最多约 30 px）。
+   *     所以每帧在舞台改完之后（同一帧、同一次合成）给内容盒写一个只走合成器的变换：横向 `scaleX(W(t) / 冻结宽)`（原点左上，盒宽与居中位置与原先一致），
+   *     竖向 `translateY((H(t) − 冻结高) / 2)`（原先居中于 H(t)）。变换只落在内容盒上，不碰根节点（186）；内容盒是 `will-change: transform` 的层，改变换不光栅。
+   *     W(t)、H(t) 读舞台的行内 `width` / `height`（`applyToolbarOffset` 写的值，不读布局）；舞台没有写行内值时（全显或不跟随工具栏）取它此刻的布局盒。
+   * 已知的差：横向的拉伸也作用在字形上（盒子边缘与原先逐帧一致，字形宽度不一致）。内容盒冻结在舞台起步缩放 s0 与终点缩放 1 的中间（冻结宽 = 屏宽 / ((s0 + 1) / 2)），
+   *   字形在屏上的宽度比原先（随 s(t) 从 s0 落到 1）最多差 (s0 − 1) / 2，约 2.7%，按钮文字两端 ≤ 1.5 px；冻在终点（宽 = 屏宽）则起步时最多差 5.5%，冻在起点则收尾时差。
    */
   function freezeBox(root: HTMLElement): void {
-    if (!root.isConnected) return
-    const width = root.offsetWidth
-    const extra = Math.round(width * 0.08)
-    const frame = { boxSizing: 'border-box', width: `${width + extra}px`, paddingRight: `${extra}px`, height: `${root.offsetHeight}px` }
+    const box = boxEl
+    if (!root.isConnected || !box) return
+    const stage = root.closest<HTMLElement>('.screen-fit')
+    const liveSize = (): { w: number; h: number } => {
+      if (!stage) return { w: root.offsetWidth, h: root.offsetHeight }
+      const w = Number.parseFloat(stage.style.width)
+      const h = Number.parseFloat(stage.style.height)
+      return { w: Number.isFinite(w) ? w : stage.offsetWidth, h: Number.isFinite(h) ? h : stage.offsetHeight }
+    }
+    const start = liveSize()
+    const s0 = Math.max(1, stage ? Number.parseFloat(stage.style.scale) || 1 : 1)
+    const screenW = start.w * s0
+    // 遮罩盖满：根节点的盒子取舞台盒子会达到的最大值（宽在缩放回 1 时 = 屏宽，高 = 起步时的高），任何一帧都盖得住，不让游玩画面从边上露出来。
+    const frame = { width: `${screenW}px`, height: `${start.h}px` }
     root.animate([frame, frame], { duration: MENU_FADE_MS, fill: 'forwards' })
+    const frozenW = screenW / ((s0 + 1) / 2)
+    box.style.width = `${frozenW}px`
+    box.style.height = `${start.h}px`
+    const follow = (): void => {
+      if (!root.isConnected) return
+      const live = liveSize()
+      const kx = live.w / frozenW
+      const dy = (live.h - start.h) / 2
+      box.style.transform = kx === 1 && dy === 0 ? '' : `translate(0px, ${dy}px) scale(${kx}, 1)`
+      requestAnimationFrame(follow)
+    }
+    follow()
   }
 
   onMount(() => {
@@ -206,54 +238,56 @@
   aria-labelledby="{rootTestId}-title"
   in:fade|global={{ duration: MENU_FADE_MS, easing: quadIn }}
 >
-  <div class="panel">
-    <h2 id="{rootTestId}-title">{title}</h2>
-    <div class="buttons" bind:clientWidth={rowWidth} bind:clientHeight={rowsHeight}>
-      {#each buttons as button, index (button.id)}
-        <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
-             键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。
-             悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:280`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
-             （`DialogButton.cs:23`、`:59`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
-        <button
-          bind:this={buttonEls[index]}
-          type="button"
-          class="menu-button {button.id}"
-          class:selected={selectedIndex === index}
-          data-testid={button.testid}
-          data-selected={selectedIndex === index ? 'true' : 'false'}
-          onfocus={() => onSelect(index)}
-          onmousedown={(event) => event.preventDefault()}
-          onmousemove={() => {
-            if (selectedIndex !== index) onSelect(index)
-          }}
-          onmouseleave={() => onButtonLeave(index)}
-          use:hoverClickSounds={{ set: 'button', tag: `gameplay-menu:${button.id}` }}
-          onclick={() => onActivate(button.id)}
-          ><span class="tri-block" aria-hidden="true"
-            ><span class="unshear"
-              ><Triangles
-                variant="v1"
-                width={(rowWidth * 0.8) / unitPx}
-                height={BUTTON_HEIGHT_UNITS}
-                unit="var(--s1)"
-                seed={index + 1}
-                triangleScale={4}
-                clampAxes="y"
-                colourDark="rgb(from currentColor calc(r * 0.88) calc(g * 0.88) calc(b * 0.88))"
-                colourLight="currentColor"
-              /></span
-            ></span
-          ><span class="label">{button.label}</span></button
-        >
-      {/each}
+  <div class="menu-box" bind:this={boxEl}>
+    <div class="panel">
+      <h2 id="{rootTestId}-title">{title}</h2>
+      <div class="buttons" bind:clientWidth={rowWidth} bind:clientHeight={rowsHeight}>
+        {#each buttons as button, index (button.id)}
+          <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
+               键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。
+               悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:280`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
+               （`DialogButton.cs:23`、`:59`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
+          <button
+            bind:this={buttonEls[index]}
+            type="button"
+            class="menu-button {button.id}"
+            class:selected={selectedIndex === index}
+            data-testid={button.testid}
+            data-selected={selectedIndex === index ? 'true' : 'false'}
+            onfocus={() => onSelect(index)}
+            onmousedown={(event) => event.preventDefault()}
+            onmousemove={() => {
+              if (selectedIndex !== index) onSelect(index)
+            }}
+            onmouseleave={() => onButtonLeave(index)}
+            use:hoverClickSounds={{ set: 'button', tag: `gameplay-menu:${button.id}` }}
+            onclick={() => onActivate(button.id)}
+            ><span class="tri-block" aria-hidden="true"
+              ><span class="unshear"
+                ><Triangles
+                  variant="v1"
+                  width={(rowWidth * 0.8) / unitPx}
+                  height={BUTTON_HEIGHT_UNITS}
+                  unit="var(--s1)"
+                  seed={index + 1}
+                  triangleScale={4}
+                  clampAxes="y"
+                  colourDark="rgb(from currentColor calc(r * 0.88) calc(g * 0.88) calc(b * 0.88))"
+                  colourLight="currentColor"
+                /></span
+              ></span
+            ><span class="label">{button.label}</span></button
+          >
+        {/each}
+      </div>
+      <div class="info">
+        <p>{t(GameplayStrings.menuRetryCount)} <strong data-testid="{infoTestPrefix}-retry-count">{retryCount}</strong></p>
+        <p>{t(GameplayStrings.menuSongProgress)} <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
+        <p>{t(GameplayStrings.menuAccuracy)} <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
+      </div>
     </div>
-    <div class="info">
-      <p>{t(GameplayStrings.menuRetryCount)} <strong data-testid="{infoTestPrefix}-retry-count">{retryCount}</strong></p>
-      <p>{t(GameplayStrings.menuSongProgress)} <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
-      <p>{t(GameplayStrings.menuAccuracy)} <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
-    </div>
+    {@render footer?.()}
   </div>
-  {@render footer?.()}
 </div>
 
 <style>
@@ -272,13 +306,24 @@
     position: absolute;
     inset: 0;
     z-index: 20; /* 高于 .hud(5) 与 .stage(1)——露出时必须完全盖住游玩画面的交互层 */
-    /* 224：钉住光栅比例，与脚本里 `freezeBox` 冻住的排版盒配合（原因、读数见那边的注释）。常驻而不是只在退场时加：退场起步那一帧才升层会多一次整层光栅。 */
-    will-change: transform;
-    contain: strict; /* 根节点的尺寸只由 inset / 冻住的 px 定，内容不外溢（阴影也在它里面）：层的范围就是盒子本身，不随阴影外溢量变 */
+    /* 224：根节点只剩遮罩色，范围就是盒子本身（内容在 `.menu-box` 里，不外溢）：退场时脚本把盒子钉成固定 px，层的范围不再随舞台变（见 `freezeBox`）。 */
+    contain: strict;
+    background: var(--gameplay-menu-scrim); /* 全屏黑底，不透明度 0.75：官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:40），令牌见 src/app.css */
+  }
+
+  /* 224：内容盒，铺满根节点、内容在里面居中（原先是根节点自己居中）。独立的合成层：退场时钉死排版盒、逐帧只改它的变换来补偿舞台的变化，层的光栅比例也钉住（见 `freezeBox`）。
+     `position: absolute` 同时让失败层的保存横栏（`bottom: 0`）还是贴着菜单盒的底边。 */
+  .menu-box {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--gameplay-menu-scrim); /* 全屏黑底，不透明度 0.75：官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:40），令牌见 src/app.css */
+    transform-origin: 0 0;
+    will-change: transform;
   }
 
   /* 一列居中、横向占满（官方外层 `FillFlowContainer` 的 `RelativeSizeAxes = Axes.X`，GameplayMenuOverlay.cs:99-106），
