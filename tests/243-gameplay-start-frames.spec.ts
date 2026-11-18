@@ -4,7 +4,7 @@
 //   ① 起播第一帧 133–200 ms：游戏循环第一次写 `scoreState`，HUD（`ArgonHud` + 排行榜）、休息段覆盖层、低血红边在这一帧的 Svelte 刷新里才挂载
 //      （挂载、首次排版、休息段阴影位图的生成），全在主线程；
 //   ② 紧接着一帧 216–267 ms：GPU 进程主线程在编 Skia 程序（`driver_link_program`），是第一次光栅刚挂上的 HUD 时用到的绘制程序。
-// 修法是把这两笔挪到加载期（过渡屏还在的时候）：HUD 在装配时挂上，入场之前透明度为 0 时也让它光栅（`will-change: opacity`）。
+// 修法是把这两笔挪到加载期（过渡屏还在的时候）：HUD 在装配时挂上，入场期间 `.hud` 透明度不低于 0.001（不为 0 才会光栅，8 位输出里不可见）。
 //
 // 量法：每条用例自己起一个新浏览器（与 Playwright 的 worker、用例顺序无关，读到的总是「这个浏览器第一次」——冷启动才是玩家第一次开局的样子，
 // 编过的 GPU 程序在同一个浏览器里会复用，暖的读数量不到 ②），页内逐帧记 rAF，起播时刻取 `data-play-state` 变成 `playing` 的那一刻，
@@ -18,7 +18,7 @@ import { firstRunDismissedStorage } from './helpers/firstRunStorage41'
 /** 起播后量多长（ms）。 */
 const WINDOW_MS = 500
 /**
- * 最长帧的上限（ms）。依据见报告：改前远端 ×N 冷启动的最长帧 166–267 ms，改后 …（见报告「判据」一节）。
+ * 最长帧的上限（ms）。依据（远端 RTX 4090 D、60 Hz，各 ×5，报告 `close-2026-11-14/c-start.md` 243 节）：改前两种场景的最长帧 150–250 ms，改后 33–67 ms。
  * 与帧率挂钩的下限：至少是开局前选歌页静止时帧间隔中位数的 4 倍（本机远程桌面下 rAF 约 31 ms，远端 16.7 ms）。
  * 基准不取起播前的加载期：照常加载时起播前那 1 s 正是装配期，帧本来就稀（远端改前中位数 83–133 ms），拿它当基准会把上限抬到 300–500 ms。
  */
@@ -50,6 +50,8 @@ interface StartFrames {
   readonly gaps: number[]
   /** 点「开始」之前 1 s（选歌页静止）的帧间隔中位数。 */
   readonly calmMedianMs: number
+  /** 点「开始」到起播之间（过渡屏）的最长帧（只记不判）。 */
+  readonly loaderMaxMs: number
 }
 
 async function readStartFrames(page: Page): Promise<StartFrames> {
@@ -65,7 +67,10 @@ async function readStartFrames(page: Page): Promise<StartFrames> {
     const c = d.calmUntil
     const before = d.raf.filter((t) => t >= c - 1000 && t < c)
     const calm = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
-    return { gaps, calmMedianMs: Math.round((calm[Math.floor(calm.length / 2)] ?? NaN) * 10) / 10 }
+    // 只记不判：点「开始」到起播之间（过渡屏）的最长帧——243 把成本挪到这一段，报告里对照改前改后。
+    let loaderMaxMs = 0
+    for (let i = 1; i < d.raf.length; i++) if (d.raf[i - 1]! >= c && d.raf[i]! <= p) loaderMaxMs = Math.max(loaderMaxMs, d.raf[i]! - d.raf[i - 1]!)
+    return { gaps, calmMedianMs: Math.round((calm[Math.floor(calm.length / 2)] ?? NaN) * 10) / 10, loaderMaxMs: Math.round(loaderMaxMs * 10) / 10 }
   }, WINDOW_MS)
 }
 
@@ -110,7 +115,7 @@ async function measureColdStart(testInfo: import('@playwright/test').TestInfo, d
 function judge(frames: StartFrames, what: string): void {
   const longest = Math.max(...frames.gaps)
   const limit = Math.max(LIMIT_MS, 4 * frames.calmMedianMs)
-  test.info().annotations.push({ type: '243', description: JSON.stringify({ what, longest, limit, calmMedianMs: frames.calmMedianMs, gaps: frames.gaps }) })
+  test.info().annotations.push({ type: '243', description: JSON.stringify({ what, longest, limit, calmMedianMs: frames.calmMedianMs, loaderMaxMs: frames.loaderMaxMs, gaps: frames.gaps }) })
   expect(Number.isFinite(frames.calmMedianMs), `${what}：开局前要读到帧间隔`).toBe(true)
   expect(frames.gaps.length, `${what}：起播后 ${WINDOW_MS} ms 内要有帧`).toBeGreaterThan(0)
   expect(longest, `${what}：起播后 ${WINDOW_MS} ms 内的最长帧不超过 ${limit} ms（开局前帧间隔中位数 ${frames.calmMedianMs} ms；各帧 ${frames.gaps.join(' / ')}）`).toBeLessThanOrEqual(limit)
