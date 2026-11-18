@@ -2,7 +2,7 @@
 
 分支 `impl/c-pauseexit`（基于集成分支 `6d43f2c7`）。**没有产品代码改动，233 停下等 leader 裁定。**
 - `tests/204-songselect-reveal-frames.spec.ts` 没有改，暂停用例仍是 `test.fixme`（去掉它在当前代码上必红，见 §三）。
-- 诊断在本地临时分支 `tmp/c-pauseexit-diag1`（末提交 `e26ca4fc`），不并入；诊断 spec 的副本在 `c-pauseexit/233/diag/`，逐次读数在 `c-pauseexit/233/runs/`。
+- 诊断在本地临时分支上（末提交 `e26ca4fc`，分支已删，对象还在，`git branch x e26ca4fc` 可取回），不并入；诊断 spec 的副本在 `c-pauseexit/233/diag/`，逐次读数在 `c-pauseexit/233/runs/`。
 - 读数全是远端（RTX 4090 D，Linux，DPR 2，1280×720），暖档 = 同一浏览器里第二、三遍；每个变体 3 个浏览器 × 4 遍（r0 冷，r1 暖并录 trace，r2、r3 暖），基线与 `nofit` 另有第二批。原始 trace 不入库，在 `<gate-dir>/c-pauseexit-d*-art/233d/raw-*.json.gz`。
 - 本票范围内没有改动能让这条用例转绿，下面按「核对 → 做法实测 → 为什么不落 → 建议」写。
 
