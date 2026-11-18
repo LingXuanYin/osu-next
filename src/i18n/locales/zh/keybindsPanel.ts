@@ -22,7 +22,7 @@ export default {
   'settings.keybinds.error_wheel_banned': '游玩动作不能绑定鼠标滚轮',
   'settings.keybinds.error_mouse_buttons': '全局快捷键不能绑定鼠标左右键',
   'settings.keybinds.conflict_title': '按键冲突',
-  'settings.keybinds.conflict_body': '{key} 已经绑定给「{action}」的第 {slot} 槽。',
+  'settings.keybinds.conflict_detected': '你选的按键与已有的绑定冲突。',
   'settings.keybinds.conflict_keep': '保留原绑定',
   'settings.keybinds.conflict_apply': '应用新绑定',
 } satisfies TranslationTable

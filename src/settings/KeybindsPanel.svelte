@@ -42,6 +42,7 @@
   // 32f：每行的「恢复默认」是设置条目同一个按钮组件（官方 `KeyBindingRow` 的 `SettingsRevertToDefaultButton`，`KeyBindingRow.cs:122-128`），整行等于缺省时隐藏；
   // 分类末尾的「全部恢复」照官方 `KeyBindingsSubsection.cs:62-85`。判定与恢复怎么落在 `revertToDefault.ts`。
   import RevertToDefaultButton from './RevertToDefaultButton.svelte'
+  import KeyBindingConflictPopover, { type ConflictPopoverInfo } from './KeyBindingConflictPopover.svelte'
   import Dropdown from '../shell/Dropdown.svelte'
   import { categoryResetEnabled, planRowRestore, slotsAtDefault } from './revertToDefault.ts'
   // 44 段 E：官方 `KeyBindingRow`（`pinned-b11b274d`）——按键槽 `KeyButton` 只悬停（`KeyBindingRow.KeyButton.cs:86`）；抓键时每次按下（非重复）从四个按键样本里随机播一个（`KeyBindingRow.cs:246-248,360-367`，
@@ -126,6 +127,18 @@
   let capturing = $state<{ actionId: string; slotIndex: number } | null>(null)
   // 同上：`newSlot` 会被「应用新绑定」原样塞进槽位数组再写进覆盖表，深代理会以 `#<Object> could not be cloned` 抛在 `setSetting()`。
   let conflictDialog = $state.raw<{ actionId: string; slotIndex: number; newSlot: Slot; conflict: { action: string; slotIndex: number } } | null>(null)
+  // 253 E-N3：冲突提示是锚在出冲突那一行旁的弹层（`KeyBindingConflictPopover.svelte`）。弹出那一刻取快照（动作、键位、新绑定那一槽原来的键位、锚点行）：
+  // 收起动画期间 `conflictDialog` 已经是 null，弹层仍按快照画完；快照不进 `$state` 的深代理（里面有 DOM 元素与槽位对象）。
+  let conflictSnapshot = $state.raw<{ info: ConflictPopoverInfo; anchorEl: HTMLElement | null } | null>(null)
+
+  /** 弹出冲突提示：记下快照再置 `conflictDialog`。「新绑定落的那一槽原来的键位」取弹出时 `bindings` 里的值（恢复默认的路径上，冲突槽位原样没动）。 */
+  function openConflict(next: { actionId: string; slotIndex: number; newSlot: Slot; conflict: { action: string; slotIndex: number } }): void {
+    conflictSnapshot = {
+      info: { actionId: next.actionId, existingAction: next.conflict.action, key: next.newSlot, previousSlot: bindings.get(next.actionId)?.[next.slotIndex] ?? null },
+      anchorEl: panelEl?.querySelector<HTMLElement>(`[data-testid="keybinds-action-row"][data-action="${next.actionId}"]`) ?? null,
+    }
+    conflictDialog = next
+  }
 
   const capture = new ChordCapture()
 
@@ -165,7 +178,7 @@
     const plan = planRowRestore(bindings, actionId, defaults)
     if (slotsAtDefault(plan.slots, defaults)) clearOverride(actionId)
     else writeOverride(actionId, plan.slots)
-    if (plan.conflict) conflictDialog = { actionId, ...plan.conflict }
+    if (plan.conflict) openConflict({ actionId, ...plan.conflict })
   }
 
   /** 分类「全部恢复」（官方 `KeyBindingsSubsection.cs:62-76`）：整类直接按缺省写回，不逐行恢复——逐行会在中途触发冲突（`:67` 的注释）。 */
@@ -210,7 +223,7 @@
     }
     if (outcome.kind === 'unchanged') return
     if (outcome.kind === 'conflict') {
-      conflictDialog = { actionId, slotIndex, newSlot: newChord, conflict: outcome.conflict }
+      openConflict({ actionId, slotIndex, newSlot: newChord, conflict: outcome.conflict })
       return
     }
     const next = withSlotReplaced(bindings, actionId, slotIndex, newChord)
@@ -309,47 +322,12 @@
     writeOverride(actionId, next.get(actionId)!)
   }
 
-  // 46a：冲突对话框的焦点管理（WCAG 2.4.3 Focus Order / 4.1.2；46 号票审计 P2「`KeybindsPanel.svelte:265-278` 的冲突对话框无 `role`、无 Esc、无焦点」）。
-  // 做法对齐同仓 `ConfirmDialog.svelte`：`role="alertdialog"` + `aria-modal`、容器吞掉键盘事件、Esc = 取消。三件事：
-  //   · 初始焦点落在「保留原绑定」——非破坏性的那一颗（`ConfirmDialog` 的初始焦点也在取消键，理由相同：不让一次误按的 Enter 改掉已有绑定）；
-  //   · Tab 只在对话框内的两颗按钮之间转（背后是被遮住的改键面板，焦点跑进去用户看不见）；
-  //   · 关闭后把焦点还给打开它之前持有焦点的那个槽位按钮；它若已不在文档里（切了标签页），退到面板里第一个槽位按钮。
-  // 用 Svelte action 而不是 `$effect` + `bind:this`：action 在元素连同子节点挂上之后才跑，不依赖 `bind:this` 的赋值时机。
+  // 46a：冲突提示的焦点管理（WCAG 2.4.3 Focus Order / 4.1.2），253 起随提示一起搬进 `KeyBindingConflictPopover.svelte`：初始焦点落在「保留原绑定」（非破坏性的那一颗，不让一次误按的 Enter 改掉已有绑定）、
+  // Tab 只在两颗按钮之间转、Esc = 保留原绑定、关闭后焦点还给打开它之前持有焦点的那个槽位按钮。该槽位按钮已不在文档里（切了标签页）时退到面板里第一个槽位按钮：`fallbackFocus`。
   let panelEl: HTMLElement | undefined = $state()
-
-  function conflictDialogFocus(node: HTMLElement): { destroy(): void } {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    node.querySelector<HTMLElement>('[data-testid="keybinds-conflict-keep"]')?.focus()
-    uiSounds.play({ sample: 'error', tag: 'keybind-conflict-pop-in' })
-    return {
-      destroy(): void {
-        uiSounds.play({ sample: 'overlayPopOut', tag: 'keybind-conflict-pop-out' })
-        const target = opener?.isConnected ? opener : (panelEl?.querySelector<HTMLElement>('[data-testid="keybinds-slot"]') ?? null)
-        target?.focus()
-      },
-    }
-  }
-
-  function onConflictKeydown(e: KeyboardEvent): void {
-    e.stopPropagation()
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      resolveConflictKeep()
-      return
-    }
-    if (e.key !== 'Tab') return
-    const buttons = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button')]
-    const first = buttons[0]
-    const last = buttons[buttons.length - 1]
-    if (!first || !last) return
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
-    }
-  }
+  // 弹层必须留在改键子面板的内容区里（官方 `PopoverContainer` 是设置面板的内容区，`SettingsPanel.cs:113`；不含侧栏）。
+  const popoverContainer = (): HTMLElement | null => panelEl?.closest<HTMLElement>('.settings-subpanel-body') ?? panelEl ?? null
+  const fallbackFocus = (): HTMLElement | null => panelEl?.querySelector<HTMLElement>('[data-testid="keybinds-slot"]') ?? null
 </script>
 
 <div class="keybinds-panel" data-testid="keybinds-panel" bind:this={panelEl}>
@@ -426,31 +404,16 @@
     {/if}
   </ul>
 
-  {#if conflictDialog}
-    <div class="conflict-dialog-backdrop" data-testid="keybinds-conflict-dialog">
-      <!-- 46a：`role="alertdialog"` + `aria-modal` + 名称/描述（此前是两层无语义的 `div`，读屏不会把它当对话框）；
-           键盘处理与初始焦点/归还见 script 里的 `conflictDialogFocus` / `onConflictKeydown`。`tabindex="-1"` 同 `ConfirmDialog.svelte`：容器本身可被程序聚焦，不进 Tab 序。
-           名称用 `aria-label` 而不是加一个可见标题：不改版式。 -->
-      <div
-        class="conflict-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={t(K.conflictTitle)}
-        aria-describedby="keybinds-conflict-desc"
-        tabindex="-1"
-        use:conflictDialogFocus
-        onkeydown={onConflictKeydown}
-      >
-        <p id="keybinds-conflict-desc">
-          {t(K.conflictBody, { key: formatSlot(conflictDialog.newSlot), action: actionDescription(conflictDialog.conflict.action), slot: conflictDialog.conflict.slotIndex + 1 })}
-        </p>
-        <div class="conflict-actions">
-          <button type="button" onclick={resolveConflictKeep} data-testid="keybinds-conflict-keep">{t(K.conflictKeep)}</button>
-          <button type="button" onclick={resolveConflictApply} data-testid="keybinds-conflict-apply">{t(K.conflictApply)}</button>
-        </div>
-      </div>
-    </div>
-  {/if}
+  <!-- 253 E-N3：冲突提示是锚在出冲突那一行旁的弹层，不再是压暗全屏的居中模态框（官方 `KeyBindingConflictPopover`，细节与出处见组件头注释）。 -->
+  <KeyBindingConflictPopover
+    open={conflictDialog !== null}
+    info={conflictSnapshot?.info ?? null}
+    anchorEl={conflictSnapshot?.anchorEl ?? null}
+    containerEl={popoverContainer()}
+    onKeep={resolveConflictKeep}
+    onApply={resolveConflictApply}
+    {fallbackFocus}
+  />
 </div>
 
 <style>
@@ -625,45 +588,4 @@
     white-space: nowrap;
   }
 
-  .conflict-dialog-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.6);
-  }
-
-  .conflict-dialog {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--s1) * 16);
-    padding: calc(var(--s1) * 20);
-    min-width: calc(var(--s1) * 260);
-    border-radius: var(--radius-lg, 1rem);
-    background: var(--surface-2);
-  }
-
-  /* 46a：容器只是 `tabindex="-1"` 的焦点后备（`conflictDialogFocus` 把焦点放在「保留原绑定」上），不是控件，不画全局焦点环。 */
-  .conflict-dialog:focus-visible {
-    outline: none;
-  }
-
-  .conflict-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: calc(var(--s1) * 8);
-  }
-
-  .conflict-actions button {
-    padding: calc(var(--s1) * 6.4) calc(var(--s1) * 12.8);
-    font-size: calc(var(--s1) * 13.333);
-    line-height: var(--line-height-normal);
-    border-radius: var(--radius-md, 0.5rem);
-    border: 1px solid var(--surface-4);
-    background: var(--surface-3);
-    color: inherit;
-    cursor: pointer;
-  }
 </style>

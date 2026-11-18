@@ -22,7 +22,7 @@ export default {
   'settings.keybinds.error_wheel_banned': 'ゲームプレイ操作にはマウスホイールを割り当てられません',
   'settings.keybinds.error_mouse_buttons': 'グローバルショートカットにはマウスの左右ボタンを割り当てられません',
   'settings.keybinds.conflict_title': 'キー割り当ての競合',
-  'settings.keybinds.conflict_body': '{key} はすでに「{action}」のスロット {slot} に割り当てられています。',
+  'settings.keybinds.conflict_detected': '選択したキー割り当ては、既存の割り当てと競合しています。',
   'settings.keybinds.conflict_keep': '既存を維持',
   'settings.keybinds.conflict_apply': '新しい割り当てを適用',
 } satisfies TranslationTable
