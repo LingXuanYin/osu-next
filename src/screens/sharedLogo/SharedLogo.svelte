@@ -2,11 +2,20 @@
   // 05e 号票：全站唯一的 logo。官方是游戏里同一个 `OsuLogo` 元素，由当前屏幕通过 `LogoArriving`、`LogoSuspending`、`LogoExiting`
   // 接管（`osu.Game/Screens/OsuScreen.cs:270-314`）；它在 `ScreenContainer` 里、画在屏幕栈之上（`OsuGame.cs:1103-1117`）。
   // 本仓的对应：本组件挂在 `App.svelte` 的 `.screen-stage` 里，排在所有屏幕之后；各屏只用 `claimSharedLogo` 登记占位（位置与尺寸），
-  // 本组件每帧重读占位、按交接计划算出 logo 的圆心、直径、缩放、透明度（`logoLayer.ts`、`logoHandoff.ts`），再写成布局量。
+  // 本组件每帧重读占位、按交接计划算出 logo 的圆心、直径、缩放、透明度（`logoLayer.ts`、`logoHandoff.ts`），再写进 DOM。
   //
   // **层叠约束**：本层与它的祖先不得有 `transform`、`opacity < 1`、`filter`、`isolation`、定位元素上的 `z-index`——频谱环靠
   // `mix-blend-mode: plus-lighter` 对页面做加法，祖先一旦成为层叠上下文，环只能在组内相加（D28 结案的性质，`05b-r11-blend-additive.spec.ts` 守）。
-  // 所以位置与尺寸只用 `left / top / width / height`，不用 `transform`；透明度分别写在球与频谱环自己身上（`MenuLogo.svelte`）。
+  // 透明度分别写在球与频谱环自己身上（`MenuLogo.svelte`）。
+  //
+  // **223：位置与缩放是变换，落在叶子图层自己身上。** 官方交接是同一个 `OsuLogo` 上的 `ScaleTo` 与位置跟踪（`SongSelect.cs:768-793`、
+  // `MainMenu.cs:278-297`），变换不重建纹理。此前这里每帧把圆心、直径写成 `left / top / width / height`，交接的每一帧球、频谱环、冲击环、
+  // 三角纹十几个子层都重排、重画、按新尺寸重光栅（219：结算页回选歌页露面后 50–133 ms 长帧的来源）。现在：
+  //   - `.shared-logo` 的 `left / top / width / height` 是「布局基准」，只在 logo 停稳时（连续 `REST_FRAMES` 帧圆心、直径不变）换成静止值；
+  //   - 基准与这一帧之差写成 `translate() scale()`，由 `MenuLogo.setPlacement()` 写在三个叶子上（球所在的按钮、频谱环的 `<svg>`、ripple 圆盘），
+  //     不写在共同祖先上，所以祖先仍不是层叠上下文，环照旧对页面做加法（混合元素自身带变换不隔离它对父层叠上下文的加法）；
+  //   - 变大时（`scale() > 1` 会把已光栅的纹理放大、发虚）先把基准一次换到这段动画的终点直径（持有者的静止直径），之后只缩不放。
+  // 一段交接因此只有起止各一次重排与重光栅；画出来的几何与逐帧写布局量逐像素等价（所有子层的尺寸都与直径成正比，见 `MenuLogo.svelte`）。
   //
   // 动画不用 CSS transition 或 WAAPI：目标位置每帧在动（页脚隐藏、按钮行左移），要逐帧重算；时钟用可注入的 `handoffNow()`
   // （`window.__owHandoffClock`，缺省 `performance.now()`），端到端能把任意一帧定格。
@@ -33,9 +42,12 @@
   let menuLogo: MenuLogo | undefined = $state()
 
   // 每帧可能变的量。用 `$state` 只为让 Svelte 写进 DOM；更新前先比较，没变就不写。
+  // 223：`left / top / diameter` 是布局基准（层内坐标），只在停稳或变大时换（`place()`）；这一帧的实际位置与直径在 `frameDiameter` 与变换里。
   let left = $state(0)
   let top = $state(0)
   let diameter = $state(200)
+  /** 这一帧 logo 的实际直径（拖动的 px 换算用它）。 */
+  let frameDiameter = 200
   let alpha = $state(0)
   let visualiserAlpha = $state(0.5)
   let shown = $state(false)
@@ -141,7 +153,7 @@
       motion.dragEnd(nowMs)
       return
     }
-    const unitPx = diameter / LOCAL_BALL_UNITS
+    const unitPx = frameDiameter / LOCAL_BALL_UNITS
     if (!(unitPx > 0)) return
     motion.drag(nowMs, dxPx / unitPx, dyPx / unitPx)
   }
@@ -163,12 +175,39 @@
     return Math.abs(a - b) > eps
   }
 
-  function render(f: LogoFrame, origin: DOMRect, slot: LogoSlot | null, nowMs: number): void {
-    const nextLeft = f.cx - origin.left - f.diameter / 2
-    const nextTop = f.cy - origin.top - f.diameter / 2
-    if (changed(left, nextLeft, 0.01)) left = nextLeft
-    if (changed(top, nextTop, 0.01)) top = nextTop
-    if (changed(diameter, f.diameter, 0.01)) diameter = f.diameter
+  /** 223：圆心、直径连续这么多帧不变（容差 0.01 px）才算停稳，把布局基准换成静止值。OutQuint 的尾巴每帧挪不到 0.01 px，停稳后不会来回换。 */
+  const REST_FRAMES = 3
+  /** 上一帧的圆心（层内坐标）与直径；`null` = 还没画过。 */
+  let prevPlace: { x: number; y: number; d: number } | null = null
+  let stillFrames = 0
+
+  function rebase(x: number, y: number, d: number): void {
+    if (changed(left, x - d / 2, 0.01)) left = x - d / 2
+    if (changed(top, y - d / 2, 0.01)) top = y - d / 2
+    if (changed(diameter, d, 0.01)) diameter = d
+  }
+
+  /**
+   * 223：这一帧的圆心 `(x, y)`（层内坐标）与直径 `d` 落到 DOM。基准（`left / top / diameter`）只在三种时候换：第一帧；直径比基准大（不放大已光栅的纹理，
+   * 一次换到 `targetDiameter`，即持有者的静止直径，之后这段动画只缩不放）；停稳 `REST_FRAMES` 帧（换成静止值，变换回到恒等，焦点环与版式读数都是原尺寸）。
+   * 其余时候基准不动，差值写成叶子图层的变换（`MenuLogo.setPlacement()`）。
+   */
+  function place(x: number, y: number, d: number, targetDiameter: number): void {
+    const moved = prevPlace === null || changed(prevPlace.x, x, 0.01) || changed(prevPlace.y, y, 0.01) || changed(prevPlace.d, d, 0.01)
+    stillFrames = moved ? 0 : stillFrames + 1
+    const first = prevPlace === null
+    prevPlace = { x, y, d }
+    frameDiameter = d
+    const offBase = changed(left + diameter / 2, x, 0.01) || changed(top + diameter / 2, y, 0.01) || changed(diameter, d, 0.01)
+    if (first || !(diameter > 0)) rebase(x, y, d)
+    else if (d > diameter + 0.01) rebase(x, y, Math.max(d, targetDiameter))
+    else if (offBase && stillFrames >= REST_FRAMES) rebase(x, y, d)
+    const s = diameter > 0 ? d / diameter : 1
+    menuLogo?.setPlacement(x - (left + diameter / 2), y - (top + diameter / 2), s)
+  }
+
+  function render(f: LogoFrame, origin: DOMRect, slot: LogoSlot | null, nowMs: number, targetDiameter: number): void {
+    place(f.cx - origin.left, f.cy - origin.top, f.diameter, targetDiameter)
     // 透明度不设「变化小于多少就不写」的门槛：OutQuint 的尾巴会停在 1 之下 2.5e-4 处，门槛会把球永远留在 0.99975（环 = 0.5 × 它）。
     // 静止时每帧值相同，`$state` 本身不会重复写 DOM。
     if (alpha !== f.alpha) alpha = f.alpha
@@ -214,6 +253,8 @@
     readonly nowMs: number
     readonly origin: DOMRect
     readonly frame: LogoFrame | null
+    /** 223：持有者此刻的静止直径（变大时基准一次换到它）；没有持有者为 0。 */
+    readonly targetDiameter: number
   }
 
   /**
@@ -229,7 +270,8 @@
     const nowMs = handoffNow()
     const origin = layerEl.getBoundingClientRect()
     const frame = logoLayer.frame(nowMs, { cx: origin.left + origin.width / 2, cy: origin.top + origin.height / 2 })
-    return { slot, nowMs, origin, frame }
+    const targetDiameter = slot?.geometry()?.visualDiameterAtRest ?? 0
+    return { slot, nowMs, origin, frame, targetDiameter }
   }
 
   let frameInput: PerFrameReading<FrameInput | null> | null = null
@@ -240,7 +282,7 @@
     // 读取段之后、本回调之前换了持有者（本帧里认领或释放）：按新持有者当场重读，与原先同帧接手一致。
     if ((input?.slot ?? null) !== logoLayer.current()) input = readFrameInput()
     if (input === null) return
-    const { slot, nowMs, origin, frame } = input
+    const { slot, nowMs, origin, frame, targetDiameter } = input
     if (frame === null) {
       if (shown) shown = false
       idle = true
@@ -262,8 +304,9 @@
     })
     const impactAt = logoLayer.impactStartMs()
     if (impactAt !== null) beat.scheduleImpact(impactAt)
-    render(frame, origin, slot, nowMs)
-    writeMotion(nowMs, frame.diameter)
+    render(frame, origin, slot, nowMs, targetDiameter)
+    // 拖动位移在 `setPlacement()` 的缩放里面，按布局基准的直径换算（`MenuLogo.svelte` 的各层都按基准排版）。
+    writeMotion(nowMs, diameter)
     slot?.onFrame?.(frame, flowScale(nowMs))
 
     // 只悬停的持有者（过渡屏）：悬停每帧量一次，变了才通知（官方 `PlayerLoader.cs:139` 的 `osuLogo.IsHovered`）。
