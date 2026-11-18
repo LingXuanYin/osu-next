@@ -1,6 +1,6 @@
 # 208：直接 element.animate 的合成器轨与 screen-dim 仍 pending 约 3 帧才起步
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 / 时序 parity） · **区域**：外壳与各屏动效
 **来源**：202（c-start，2026-11-18）的范围外发现，见 `close-2026-11-14/c-start.md`。
@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 先红：扩展 `tests/202-compositor-tracks-start.spec.ts`，每类轨断言创建后 2 帧内 `currentTime > 0`，改前红。
 - [ ] 118–121、129、131、132、139、169、170、177、182、186、202 远端全绿；截图三轮；impeccable；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `<pruned>`。c-anim 做完，并入 <pruned>（并入后 check 9803/9803，0 警告）。共用 animateNow（创建即起步 + backwards 填充）覆盖票面清单全部直接 animate 调用点；screen-dim 改 ScreenDim.svelte 经 tweenTo；改前第 3 帧起步、改后 1–2 帧；首版的 ResumeGate 第一帧闪烁已修；131 剩余 33–59 ms 判定为与官方 AddDelayed 同类的帧量化延迟，不修。三轮截图。另三处直接 animate 与 202 首帧取值守卫 → 216。报告 close-2026-11-14/c-anim.md。

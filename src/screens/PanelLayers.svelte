@@ -18,6 +18,7 @@
   // 颜色本站自选（官方 hex 不抄）：悬停层是带 0.1 不透明度的蓝；选中层是面板强调色（没有强调色时白色）的横向渐变，左 0 右 0.5；闪光层是带 0.4 不透明度的白。
   // 102：悬停层与选中层的 alpha 再乘 `--panel-layer-gain`（`app.css`，键盘光标层同样乘它），理由见那个令牌的注释；闪光层是一次性瞬态，保持官方强度。
   import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes, pulseOpacityAt, type PulseRun } from './songSelectPanelLayers.ts'
+  import { animateNow } from '../design/animateNow.ts'
   const KEYBOARD_IN_TOTAL_MS = PANEL_LAYER_TIMING.keyboardInMs + PANEL_LAYER_TIMING.keyboardSettleMs
 
   let {
@@ -63,7 +64,8 @@
     const total = PULSE_RISE_MS + fall
     pulseRun = { box, run: { startMs: nowMs, from, fallMs: fall } }
     box.getAnimations().forEach((a) => a.cancel())
-    box.animate(
+    animateNow(
+      box,
       [
         { opacity: from, offset: 0, easing: EASE_OUT_QUAD },
         { opacity: PULSE_PEAK, offset: PULSE_RISE_MS / total, easing: EASE_OUT_QUAD },
@@ -88,7 +90,8 @@
     const from = Number.parseFloat(getComputedStyle(host, '::after').opacity)
     keyboardAnimation?.cancel()
     keyboardAnimation = on
-      ? host.animate(
+      ? animateNow(
+          host,
           [
             { opacity: from, offset: 0, easing: EASE_OUT_QUAD },
             { opacity: 1, offset: PANEL_LAYER_TIMING.keyboardInMs / KEYBOARD_IN_TOTAL_MS, easing: EASE_OUT_QUINT },
@@ -96,7 +99,7 @@
           ],
           { duration: KEYBOARD_IN_TOTAL_MS, fill: 'forwards', pseudoElement: '::after' },
         )
-      : host.animate([{ opacity: from, easing: EASE_OUT_QUINT }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.keyboardOutMs, fill: 'forwards', pseudoElement: '::after' })
+      : animateNow(host, [{ opacity: from, easing: EASE_OUT_QUINT }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.keyboardOutMs, fill: 'forwards', pseudoElement: '::after' })
   })
 
   // 激活闪光（`Panel.Activated`，`:391-394` `FadeOutFromOne(1000, OutQuint)`）：层的不透明度从 1 起降到 0，颜色自带 0.4，所以有效亮度从 0.4 起。
@@ -106,7 +109,7 @@
     if (!a || !layer || a.key !== itemKey || a.seq === lastActivationSeq) return
     lastActivationSeq = a.seq
     layer.getAnimations().forEach((x) => x.cancel())
-    layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.activationMs, easing: EASE_OUT_QUINT })
+    animateNow(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.activationMs, easing: EASE_OUT_QUINT })
   })
 </script>
 

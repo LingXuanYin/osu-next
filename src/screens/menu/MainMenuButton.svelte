@@ -14,6 +14,7 @@
   import { MENU_BUTTON_HOVER_SAMPLE } from './menuSounds.ts'
   import { clamp01 } from '../../scoring/mathUtils.ts'
   import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
+  import { animateNow } from '../../design/animateNow.ts'
   // 117（A-01）：按钮在主菜单屏里，所有长度是官方屏幕单位，脚本里换成 px 时乘它（CSS 里是同一个数的 `--u`）。
   import { liveMenuUnit, menuUnit } from './menuUnit.ts'
 
@@ -487,7 +488,7 @@
     // 官方 `ClearTransforms()`（`:291`）：正在走的淡出先停掉，再从 0.9 重新开始。
     flashAnim?.cancel()
     const cs = getComputedStyle(fillEl)
-    flashAnim = fillEl.animate([{ opacity: 0.9 }, { opacity: 0 }], {
+    flashAnim = animateNow(fillEl, [{ opacity: 0.9 }, { opacity: 0 }], {
       pseudoElement: '::after',
       duration: cssMs(cs.getPropertyValue('--duration-click-flash')),
       easing: cs.getPropertyValue('--ease-out-expo').trim(),

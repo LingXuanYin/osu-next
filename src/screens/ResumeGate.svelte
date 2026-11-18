@@ -41,6 +41,7 @@
   import { resumeCountdownPitch } from './resumeGateSounds.ts'
   import { Easing, applyEasing } from '../storyboard/easing.ts'
   import { linearEasingCss, outQuint } from '../design/officialEasing.ts'
+  import { animateNow } from '../design/animateNow.ts'
   import {
     RESUME_COUNTDOWN_FONT_SIZE,
     RESUME_COUNTDOWN_INNER_SIZE,
@@ -123,7 +124,7 @@
     if (cursorScaleEl) {
       const current = new DOMMatrixReadOnly(getComputedStyle(cursorScaleEl).transform).a || 1
       appearAnimation?.cancel()
-      cursorScaleEl.animate([{ transform: `scale(${current})` }, { transform: 'scale(2)' }], { duration: TRANSITION_MS, easing: OUT_QUINT_CSS, fill: 'forwards' })
+      animateNow(cursorScaleEl, [{ transform: `scale(${current})` }, { transform: 'scale(2)' }], { duration: TRANSITION_MS, easing: OUT_QUINT_CSS, fill: 'forwards' })
     }
     onResumeConfirmed()
   }
@@ -163,7 +164,7 @@
   onMount(() => {
     if (kind === 'click') {
       // 出现：光标 4 → 1（1000 ms OutQuint）。
-      appearAnimation = cursorScaleEl?.animate([{ transform: 'scale(4)' }, { transform: 'scale(1)' }], { duration: 1000, easing: OUT_QUINT_CSS }) ?? null
+      appearAnimation = cursorScaleEl ? animateNow(cursorScaleEl, [{ transform: 'scale(4)' }, { transform: 'scale(1)' }], { duration: 1000, easing: OUT_QUINT_CSS }) : null
       updateHover()
       return
     }
