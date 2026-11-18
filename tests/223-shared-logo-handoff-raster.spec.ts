@@ -9,7 +9,7 @@
 //
 // 读法（DPR 2、1280×720）：从交接动作那一刻起 1 s（交接 240–400 ms 加余量），
 //   - 布局：`.shared-logo` 与 `.menu-logo-wrap` 的内联样式（`left / top / width / height`）在多少帧里变了；球的布局尺寸变了多少次（`ResizeObserver`）；
-//   - 光栅：trace 的 `RasterTask` 按 cc 层归到共享 logo 子树（层的 `backendNodeId` 经 `LayerTree` 域取得），数有光栅的帧（按 `FireAnimationFrame` 分帧）。
+//   - 光栅：trace 的 `RasterTask` 按 cc 层归到共享 logo 子树（层的 `backendNodeId` 在窗口前后经 `LayerTree` 域取得），数有光栅的帧（按 `FireAnimationFrame` 分帧）。
 //   频谱环冻住（`__owVisualiserFreeze`）：它的振幅本来就逐帧变、逐帧重画（官方也每帧画），与交接无关，冻住后只剩几何带来的重画。
 //   次数与机器快慢无关；帧间隔只记注解。改前每帧都写、都光栅（约 20 帧）；改后只在动画起止各一次（把布局基准换到静止值）。
 import { test, expect, type Page, type Browser, type CDPSession } from '@playwright/test'
@@ -32,7 +32,7 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
 const MAX_LAYOUT_FRAMES = 3
 const MAX_RASTER_FRAMES = 4
 
-const TRACE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing']
+const TRACE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing']
 
 type Ev = { name: string; ph: string; ts: number; dur?: number; cat?: string; pid: number; tid: number; args?: Record<string, unknown> }
 
@@ -127,14 +127,21 @@ async function traceLogoRaster<T>(page: Page, browser: Browser, name: string, wi
   cdp.on('LayerTree.layerTreeDidChange', (e: { layers?: Array<{ layerId: string; backendNodeId?: number }> }) => {
     for (const l of e.layers ?? []) if (l.backendNodeId) layerNode.set(String(l.layerId), l.backendNodeId)
   })
-  await cdp.send('LayerTree.enable')
+  // 层与节点的对应只在窗口前后各取一次：`LayerTree` 开着时每次提交都把整棵层树发给客户端，帧率掉到 10 fps 上下（远端实测），窗口里的读数就不是常态了。
+  // cc 层的 id 跟着元素走，交接前后是同一批层。
+  const snapshotLayers = async (): Promise<void> => {
+    await cdp.send('LayerTree.enable')
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+    await cdp.send('LayerTree.disable').catch(() => {})
+  }
+  await snapshotLayers()
   const dir = test.info().outputPath('trace')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `${name}.json`)
   await browser.startTracing(page, { path: file, categories: TRACE_CATEGORIES })
   const value = await body()
   await browser.stopTracing()
-  await cdp.send('LayerTree.disable').catch(() => {})
+  await snapshotLayers()
   // 交接途中新建的节点（不该有，防万一）也算进来。
   for (const [k, v] of await logoNodes(cdp)) nodes.set(k, v)
   await cdp.detach().catch(() => {})
