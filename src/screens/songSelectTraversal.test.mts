@@ -47,7 +47,7 @@ function mk(spec: ModelSpec): CarouselModel {
     const groupKey = spec.hasGroups ? group.key : null
     if (spec.hasGroups) {
       groupIndexByKey.set(group.key, items.length)
-      push({ kind: 'group', key: `g:${group.key}`, groupKey: group.key, count: group.sets.length })
+      push({ kind: 'group', key: `g:${group.key}`, groupKey: group.key, title: group.key, count: group.sets.length })
     }
     for (const set of group.sets) {
       const setKey = setKeyOf(groupKey, set.id)
