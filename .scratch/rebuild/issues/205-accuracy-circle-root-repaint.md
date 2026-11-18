@@ -1,6 +1,6 @@
 # 205：结算页准确率圈播放期间每帧重画根层
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / 渲染 parity） · **区域**：结算页 / 准确率圈
 **来源**：197（c-post，2026-11-18）的诊断结论与范围外发现，见 `close-2026-11-14/c-post.md` 与 `c-post/197/`。
@@ -17,3 +17,7 @@
 - [ ] 先红：播放期间根层光栅计数断言（trace 或 `tests/helpers/frameLayoutTrace.ts` 同类仪器），改前红。
 - [ ] 改后播放期间根层不再每帧重画；DPR 1 / DPR 2 元件级截图三轮（圈的边缘、端帽、颜色不变）；impeccable。
 - [ ] 121、139 及结算页相关 spec 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `5ac5afdc`。c-ring 做完，并入 5ac5afdc（src/tests 树与实现方 check 9803/9803 相同）。圈改画在 canvas，只在进度变化时重画；62 帧窗口 Paint 119–121 → 2–4；时长缓动照 AccuracyCircle.cs:269 不变；三轮截图 DPR 2 边缘仅约半设备像素位移。结算页背景层 .rs-background 稳态光栅分块多，记入 204 的范围。报告 close-2026-11-14/c-ring.md。
