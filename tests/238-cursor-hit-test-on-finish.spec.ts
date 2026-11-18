@@ -101,6 +101,7 @@ test('通关进结算：游玩屏收场窗口里没有 elementFromPoint 调用�
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: '238-pass.osz', mimeType: 'application/octet-stream', buffer: buildOsz(238001) })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
   await page.getByTestId('start-difficulty').first().click()
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
