@@ -16,6 +16,7 @@
 import { Application, RendererType, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
+import { flushDisposals } from './deferredDisposal.ts'
 import { warmGameplayShaders } from './shaderWarmup.ts'
 
 export interface PixiAppHandle {
@@ -242,12 +243,18 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
 
 const pool = createPixiAppPool()
 
-/** 取游玩用的 Pixi 应用（141：跨局复用同一个）。 */
+/**
+ * 取游玩用的 Pixi 应用（141：跨局复用同一个）。
+ * 213：上一局卸载时的销毁与归还排在空闲时段逐项做（`deferredDisposal.ts`）；这里先把排着的做完再取，所以对池来说
+ * 「上一局已经归还」这件事照旧发生在这一局取用之前（不会误判成上一局还借着、另建一个不入池的应用）。
+ */
 export function acquirePixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
+  flushDisposals()
   return pool.acquire(container, options)
 }
 
 /** 测试用：真销毁池里的应用。 */
 export function resetPixiAppForTests(): void {
+  flushDisposals()
   pool.reset()
 }
