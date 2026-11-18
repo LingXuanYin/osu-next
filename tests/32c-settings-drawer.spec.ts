@@ -7,7 +7,7 @@
 //      注意：`in:`/`out:` 的 css 由 Svelte 转成 CSS 动画；缓动曲线这里不断言（Svelte 把自定义 css 采样成线性关键帧，OutQuint 由 css 函数本身保证，单测 `settingsDrawerMotion.test.mts` 与 App 的 `drawerStyle` 管）。
 //   C. 焦点：Tab 与 Shift+Tab 各连按 30 次，焦点始终在抽屉里；关闭（按钮或 Escape）后焦点回到打开它的「设置」按钮。
 //      拔线：`App.svelte` 的 focusin 守卫整段注释掉 ⇒ 「焦点始终在抽屉里」红；`openSettings` 不记 `settingsOpener` ⇒ 「回到按钮」红。
-//   D. 背景 inert：屏幕区域带 `inert`；「设置」按钮与抽屉不在 inert 之下。拔线：`App.svelte` 的 `inert={settingsOpen}` 删掉 ⇒ 红。
+//   D. 背景隔离：屏幕区域带 `aria-hidden` 与指针挡板（190 起不再设 `inert`，整树样式重算，见 `190-stage-inert.spec.ts`）；「设置」按钮与抽屉不在其下。拔线：`App.svelte` 的 `aria-hidden={stageBlocked ? ...}` 删掉 ⇒ 红。
 //   E. 搜索（故事 315）：搜「打击音」只剩「谱面打击音」一项，所在分区是唯一可见的皮肤分区；无匹配给空状态；清空后全部可见。
 //      拔线：`settingsSearch.ts` 的 `searchSettings` 恒返回全可见 ⇒ 「只剩一项」与空状态两条都红（这是票面要求的拔线）。
 //   F. 互斥（2c 裁定 1，官方 `OsuGame.cs:1259-1260`）：开抽屉不收托盘；开着时切一项被跟踪的设置，提示进托盘；开着时点通知按钮，
@@ -195,16 +195,17 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('toolbar-settings')).toBeFocused()
   })
 
-  test('D 背景屏幕 inert；「设置」按钮不在 inert 之下（再点一次要能关抽屉）', async ({ page }) => {
+  test('D 背景屏幕被隔离（aria-hidden、不设 inert）；「设置」按钮不在隔离之下（再点一次要能关抽屉）', async ({ page }) => {
     await gotoSongSelect(page)
     await openSettingsFromToolbar(page)
-    await expect(page.locator('.screen-stage')).toHaveAttribute('inert', '')
-    const toolbarInert = await page.getByTestId('toolbar-settings').evaluate((el) => el.closest('[inert]') !== null)
+    await expect(page.locator('.screen-stage')).toHaveAttribute('aria-hidden', 'true')
+    await expect(page.locator('.screen-stage')).not.toHaveAttribute('inert', /.*/)
+    const toolbarInert = await page.getByTestId('toolbar-settings').evaluate((el) => el.closest('[inert], [aria-hidden="true"]') !== null)
     expect(toolbarInert).toBe(false)
 
     await page.getByTestId('toolbar-settings').click()
     await expect(page.getByTestId('settings-screen')).toBeHidden()
-    await expect(page.locator('.screen-stage')).not.toHaveAttribute('inert', '')
+    await expect(page.locator('.screen-stage')).not.toHaveAttribute('aria-hidden', /.*/)
   })
 
   test('E 搜索：只在非首分区出现的关键词只剩那一项；没有匹配给空状态；清空后全部可见', async ({ page }) => {
