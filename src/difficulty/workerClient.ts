@@ -19,21 +19,21 @@
 
 import { getDifficultyCalculator } from './registry.ts'
 import { snapshotControlPoints } from './beatmapWorkerSnapshot.ts'
-import type { DifficultyWorkerRequest, DifficultyWorkerResponse } from './worker.ts'
+import { ArchiveBeatmapCache, type ArchiveDifficultyOutcome, type ArchiveDifficultyRequest } from './archiveDifficulty.ts'
+import { createChunkGate } from './chunkYield.ts'
+import type { DifficultyWorkerArchiveRequest, DifficultyWorkerMessage, DifficultyWorkerRequest, DifficultyWorkerResponse } from './worker.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import type { DifficultyAttributes, RulesetId } from './types.ts'
 import type { SelectedModSettings } from '../mods/modSettings.ts'
 
 interface PendingEntry {
-  resolve(attributes: DifficultyAttributes): void
+  /** 收到 worker 的结果（`DifficultyWorkerResponse.attributes`）。 */
+  settle(payload: unknown): void
   reject(error: Error): void
   /** 34b 第二修复轮：worker `error`/`messageerror` 之后，在途请求要能重新走主线程回退路径
-   *  算出正确结果（不是简单 reject）——需要留住原始入参才能重新计算。 */
-  readonly beatmap: Beatmap
-  readonly mode: RulesetId
-  readonly mods: readonly string[]
-  readonly modSettings: SelectedModSettings | undefined
+   *  算出正确结果（不是简单 reject）——闭包里留着原始入参。 */
+  fallback(): void
 }
 
 class DifficultyWorkerClient {
@@ -46,6 +46,8 @@ class DifficultyWorkerClient {
    *  不再尝试构造新 Worker（避免对一个持续 404/被 CSP 拦截的脚本无限重试）。 */
   private workerRebuildCount = 0
   private workerPermanentlyDown = false
+  /** 250：没有 Worker、或 Worker 坏掉之后，归档直算在主线程上用的那一份解析缓存（与 worker 里的那份是同一段代码，各管各的）。 */
+  private inThreadArchive = new ArchiveBeatmapCache()
 
   calculate(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = [], modSettings?: SelectedModSettings): Promise<DifficultyAttributes> {
     return this.dispatch(beatmap, mode, mods, modSettings)
@@ -60,6 +62,27 @@ class DifficultyWorkerClient {
     this.pending.clear()
     this.workerRebuildCount = 0
     this.workerPermanentlyDown = false
+    this.inThreadArchive = new ArchiveBeatmapCache()
+  }
+
+  /** 250：归档直算。主线程只发字节（或只发键），只收属性；谱面对象只在算它的线程里。 */
+  calculateFromArchive(request: ArchiveDifficultyRequest): Promise<ArchiveDifficultyOutcome> {
+    const plain = plainArchiveRequest(request)
+    const inThread = (): Promise<ArchiveDifficultyOutcome> => this.inThreadArchive.calculate(plain, createChunkGate())
+    if (typeof Worker === 'undefined' || this.workerPermanentlyDown) return inThread()
+    const worker = this.ensureWorker()
+    const id = this.nextRequestId++
+    return new Promise<ArchiveDifficultyOutcome>((resolve, reject) => {
+      this.pending.set(id, { settle: (payload) => resolve(payload as ArchiveDifficultyOutcome), reject, fallback: () => void inThread().then(resolve, reject) })
+      // 字节是拷贝过去的（不转移）：worker 坏掉时在途请求要拿同一份字节在主线程上重算。
+      worker.postMessage({ id, kind: 'archive', request: plain } satisfies DifficultyWorkerArchiveRequest)
+    })
+  }
+
+  /** 250：丢掉键以 `prefix` 开头的解析结果（两份缓存都丢）。worker 按消息顺序处理，先发出的请求留下的结果也会被丢掉。 */
+  forgetArchive(prefix: string): void {
+    this.inThreadArchive.forget(prefix)
+    ;(this.worker as InstanceType<typeof Worker> | null)?.postMessage({ kind: 'forget', prefix } satisfies DifficultyWorkerMessage)
   }
 
   private dispatch(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings | undefined): Promise<DifficultyAttributes> {
@@ -86,9 +109,7 @@ class DifficultyWorkerClient {
 
     const entries = [...this.pending.values()]
     this.pending.clear()
-    for (const entry of entries) {
-      DifficultyWorkerClient.fallbackCompute(entry.beatmap, entry.mode, entry.mods, entry.modSettings).then(entry.resolve, entry.reject)
-    }
+    for (const entry of entries) entry.fallback()
 
     if (this.workerRebuildCount >= 1) this.workerPermanentlyDown = true
     else this.workerRebuildCount += 1
@@ -103,7 +124,7 @@ class DifficultyWorkerClient {
         if (!entry) return
         this.pending.delete(event.data.id)
 
-        if (event.data.ok) entry.resolve(event.data.attributes as DifficultyAttributes)
+        if (event.data.ok) entry.settle(event.data.attributes)
         else entry.reject(new Error(event.data.error))
       }
 
@@ -127,7 +148,11 @@ class DifficultyWorkerClient {
     const request = buildWorkerRequest(id, beatmap, mode, mods, modSettings)
 
     return new Promise<DifficultyAttributes>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, beatmap, mode, mods, modSettings })
+      this.pending.set(id, {
+        settle: (payload) => resolve(payload as DifficultyAttributes),
+        reject,
+        fallback: () => void DifficultyWorkerClient.fallbackCompute(beatmap, mode, mods, modSettings).then(resolve, reject),
+      })
       worker.postMessage(request)
     })
   }
@@ -158,11 +183,21 @@ export function buildWorkerRequest(id: number, beatmap: Beatmap, mode: RulesetId
     id,
     mode,
     mods: [...mods],
-    // 22i：逐层展开成原生对象——调用方可能传进 Svelte `$state` 的深代理（`App.svelte` 的 `screen`），Proxy 不能被结构化克隆（同上面 `mods` 的展开）。
-    ...(modSettings === undefined ? {} : { modSettings: Object.fromEntries(Object.entries(modSettings).map(([acronym, values]) => [acronym, { ...values }])) }),
+    ...plainModSettings(modSettings),
     beatmap: { ...beatmap, controlPoints: new ControlPointInfo() },
     controlPointSnapshot: snapshotControlPoints(beatmap),
   }
+}
+
+/** 22i：逐层展开成原生对象——调用方可能传进 Svelte `$state` 的深代理（`App.svelte` 的 `screen`），Proxy 不能被结构化克隆（同 `mods` 的展开）。 */
+function plainModSettings(modSettings: SelectedModSettings | undefined): { modSettings?: SelectedModSettings } {
+  return modSettings === undefined ? {} : { modSettings: Object.fromEntries(Object.entries(modSettings).map(([acronym, values]) => [acronym, { ...values }])) }
+}
+
+/** 250：归档直算的消息体，同 `buildWorkerRequest` 的展开（mods 与设置值可能是代理）。 */
+export function plainArchiveRequest(request: ArchiveDifficultyRequest): ArchiveDifficultyRequest {
+  const { modSettings: _settings, ...rest } = request
+  return { ...rest, mods: [...request.mods], ...plainModSettings(request.modSettings) }
 }
 
 const client = new DifficultyWorkerClient()
@@ -175,6 +210,19 @@ const client = new DifficultyWorkerClient()
  */
 export function calculateDifficulty(beatmap: Beatmap, mode: RulesetId, mods: readonly string[] = [], modSettings?: SelectedModSettings): Promise<DifficultyAttributes> {
   return client.calculate(beatmap, mode, mods, modSettings)
+}
+
+/**
+ * 250：从归档字节直接算一个难度的属性（`archiveDifficulty.ts`）。worker 不可用时在主线程上算，worker 坏掉时在途请求改走主线程，
+ * 同 `calculateDifficulty`。`archive: null` 的请求在这一侧没有解析结果时回 `not-cached`，调用方带上字节再发一次。
+ */
+export function calculateDifficultyFromArchive(request: ArchiveDifficultyRequest): Promise<ArchiveDifficultyOutcome> {
+  return client.calculateFromArchive(request)
+}
+
+/** 250：丢掉键以 `prefix` 开头的解析结果（集合被删除 / 被替换，D162）。 */
+export function forgetArchiveDifficulties(prefix: string): void {
+  client.forgetArchive(prefix)
 }
 
 /** 仅供测试用——见 `DifficultyWorkerClient.resetForTest` 头注释。 */
