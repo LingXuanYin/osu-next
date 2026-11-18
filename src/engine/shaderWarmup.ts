@@ -84,7 +84,15 @@ export async function prelinkGameplayShaders(renderer: Renderer, alive: () => bo
   try {
     const result = await prelinkPrograms((renderer as WebGLRenderer).gl, gameplayProgramSources(renderer), {
       alive,
-      nextFrame: () => new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      // 下一帧；页面在后台时 rAF 不跑，用定时器兜着往下问（逐条渲染的预热与放行排在它之后，不能停在这里）。
+      nextFrame: () =>
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 50)
+          requestAnimationFrame(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+        }),
     })
     prelinkLog.push({ ...result, at: Math.round(performance.now()) })
   } catch (error) {
