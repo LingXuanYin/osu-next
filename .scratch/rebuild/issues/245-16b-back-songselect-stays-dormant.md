@@ -1,6 +1,6 @@
 # 245：过渡屏点返回后选歌页偶发 10 s 一直隐藏（`is-dormant` 不摘）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（偶发，疑似回归） · **区域**：选歌页挂起 / 露面
 **来源**：239（c-2layout，2026-11-19）旁支，见 `close-2026-11-14/c-2layout.md`。
@@ -24,3 +24,7 @@
 **Acceptance criteria:**
 - [ ] 报告给出引入提交与原因。
 - [ ] 16b:84 远端 ×20 全绿；129、177、204、227（47u）、16b 整份远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `07713b7f`。c-dormant 做完，并入 07713b7f。引入提交 177（a93ed7ad）：挂起淡出的 finished 回调在恢复的两帧之间立 dormant 后无人撤；加守卫。16b:84 ×20 改前 5/20 红、改后全绿，确定性先红 tests/245。报告 close-2026-11-14/c-dormant.md。
