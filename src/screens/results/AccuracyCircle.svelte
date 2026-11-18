@@ -3,6 +3,11 @@
   // 以及评级字母的出场动画（D287）。几何与时刻照官方 `AccuracyCircle.cs`，状态全部由
   // `resultsAccuracyTimeline.ts` 的纯函数算出，这里只负责画。
   //
+  // 205：圈（背景环、准确率环、分级环）画在一张 `<canvas>` 上，不再是 SVG `<path>`。进度每帧在变（2.5 s 里每帧一次）：SVG 的 `d` 一改，主线程要重算形状、
+  // 重画所在的绘制层、重新光栅（本机 DPR 1 实测：窗口里 Paint 159 次 / 62 帧、圈所在合成层 82 个光栅任务，见 `tests/205-accuracy-ring-repaint.spec.ts`）；
+  // canvas 自成一层，改它的位图只更新这一层的纹理，页面其余部分不重画。官方的圈是着色器画的 `CircularProgress`（`AccuracyCircle.cs:156`，进度 `:269` 的 `ProgressTo`），
+  // 进度同样只影响圈自己。几何（环的路径串）、填充规则与颜色与原来的 SVG 逐项一致；时长与缓动不动（`resultsAccuracyTimeline.ts`，`:269` ProgressTo 3000 ms OutPow10）。
+  //
   // 几何（S = 230，`ExpandedPanelMiddleContent.cs:106-120` 的容器高度）：`CircularProgress.InnerRadius` 是环的粗细
   // 占外半径的比例（`CircularProgress.cs:61-63`），所以环的内半径 = 外半径 × (1 − InnerRadius)。
   import { untrack } from 'svelte'
@@ -165,17 +170,122 @@
     return `M${ox0} ${oy0}A${rOut} ${rOut} 0 0 1 ${ox1} ${oy1}L${ix1} ${iy1}A${rIn} ${rIn} 0 0 0 ${ix0} ${iy0}Z`
   }
 
-  const bgPath = ringPath(OUTER, BG_INNER, 0, 1)
-  const accPath = $derived(ringPath(OUTER, ACC_INNER, 0, timeline.fill))
-  const gradePaths = $derived(
-    segments.map((seg) => ({
-      rank: seg.rank,
-      start: seg.start,
-      end: seg.end,
-      d: ringPath(GRADE_OUTER, GRADE_INNER, seg.start, seg.start + gradeRevealFraction(seg, timeline.gradeProgress)),
-      colourVar: badgeColourVar(seg.rank),
-    })),
-  )
+  // ---- 画圈（205）----
+
+  /** 绘制用到的颜色：画布不认 `var()`，在画布元素上取一次计算值（挂载与尺寸变化时刷新，不在逐帧的路径上读计算样式，免得每帧强制样式重算）。 */
+  interface RingPalette {
+    readonly background: string
+    readonly accent: string
+    readonly accentSubtle: string
+    readonly rank: Readonly<Record<string, string>>
+  }
+  const RANK_VARS = ['--rank-x', '--rank-xh', '--rank-sh', '--rank-s', '--rank-a', '--rank-b', '--rank-c', '--rank-d']
+
+  function readPalette(el: HTMLElement): RingPalette {
+    const cs = getComputedStyle(el)
+    const get = (name: string): string => cs.getPropertyValue(name).trim() || 'transparent'
+    return {
+      background: get('--gray-800'),
+      accent: get('--hud-accent'),
+      accentSubtle: get('--hud-accent-subtle'),
+      rank: Object.fromEntries(RANK_VARS.map((v) => [v, get(v)])),
+    }
+  }
+
+  /** 环上 f0..f1 一段的纵向范围（SVG `objectBoundingBox` 的渐变按路径的包围盒铺：填充比例变，渐变的两端跟着变）。 */
+  function ringYBounds(rOut: number, rIn: number, f0: number, f1: number): [number, number] {
+    let lo = Number.POSITIVE_INFINITY
+    let hi = Number.NEGATIVE_INFINITY
+    for (const r of [rOut, rIn]) {
+      const stops = [f0, f1]
+      for (let q = Math.floor(f0 * 4) + 1; q / 4 < f1; q++) stops.push(q / 4)
+      for (const f of stops) {
+        const y = point(r, f)[1]
+        lo = Math.min(lo, y)
+        hi = Math.max(hi, y)
+      }
+    }
+    return [lo, hi]
+  }
+
+  const bgPath = new Path2D(ringPath(OUTER, BG_INNER, 0, 1))
+
+  function drawRing(el: HTMLCanvasElement, px: number, colours: RingPalette, fill: number, gradeProgress: number): void {
+    const ctx = el.getContext('2d')
+    if (!ctx) return
+    if (el.width !== px || el.height !== px) {
+      el.width = px
+      el.height = px
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, px, px)
+    const k = px / SIZE
+    ctx.setTransform(k, 0, 0, k, 0, 0)
+    // 背景环：Gray(47) 乘 0.5（`AccuracyCircle.cs:145-155`）。
+    ctx.globalAlpha = 0.5
+    ctx.fillStyle = colours.background
+    ctx.fill(bgPath)
+    ctx.globalAlpha = 1
+    // 准确率环：自上而下的渐变（`:156-164`）。
+    const acc = ringPath(OUTER, ACC_INNER, 0, fill)
+    if (acc) {
+      const [y0, y1] = ringYBounds(OUTER, ACC_INNER, 0, fill)
+      const gradient = ctx.createLinearGradient(0, y0, 0, y1)
+      gradient.addColorStop(0, colours.accent)
+      gradient.addColorStop(1, colours.accentSubtle)
+      ctx.fillStyle = gradient
+      ctx.fill(new Path2D(acc))
+    }
+    // 分级环（`:165-176`）：每段一个颜色。
+    for (const seg of segments) {
+      const d = ringPath(GRADE_OUTER, GRADE_INNER, seg.start, seg.start + gradeRevealFraction(seg, gradeProgress))
+      if (!d) continue
+      ctx.fillStyle = colours.rank[badgeColourVar(seg.rank)] ?? 'transparent'
+      ctx.fill(new Path2D(d))
+    }
+  }
+
+  let ringCanvas = $state<HTMLCanvasElement | undefined>()
+  /** 画布的设备像素边长；由 ResizeObserver 给出（含设备像素比的变化）。0 = 还没量到。 */
+  let ringPixels = $state(0)
+  let palette = $state.raw<RingPalette | null>(null)
+
+  $effect(() => {
+    const el = ringCanvas
+    if (!el) return
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1]
+      if (!entry) return
+      const device = entry.devicePixelContentBoxSize?.[0]
+      const px = device ? device.inlineSize : Math.round(entry.contentBoxSize[0]!.inlineSize * window.devicePixelRatio)
+      ringPixels = Math.max(1, px)
+      palette = readPalette(el)
+    })
+    try {
+      observer.observe(el, { box: 'device-pixel-content-box' })
+    } catch {
+      observer.observe(el)
+    }
+    return () => observer.disconnect()
+  })
+
+  // 进度、分级进度、尺寸与颜色都没变时不重画（时间线 3450 ms 之后准确率不再变，字母那一段的每一帧都不用动圈）。
+  let drawnKey = ''
+  $effect(() => {
+    const el = ringCanvas
+    const px = ringPixels
+    const colours = palette
+    const fill = timeline.fill
+    const gradeProgress = timeline.gradeProgress
+    if (!el || px === 0 || !colours) return
+    const key = `${px}|${fill}|${gradeProgress}|${colours.accent}`
+    if (key === drawnKey) return
+    drawnKey = key
+    drawRing(el, px, colours, fill, gradeProgress)
+  })
+
+  /** 六段分级环的起止（测试读它核对分界；环本身在画布上，没有 DOM 节点）。 */
+  const gradeSegmentsAttr = $derived(JSON.stringify(segments.map((seg) => ({ rank: seg.rank, start: seg.start, end: seg.end }))))
 
   const failed = $derived(timeline.failedS)
   const letterStyle = $derived(
@@ -191,21 +301,10 @@
   data-fill={timeline.fill}
   data-grade-progress={timeline.gradeProgress}
   data-circle-scale={timeline.circleScale}
+  data-grade-segments={gradeSegmentsAttr}
   style:transform={`scale(${timeline.circleScale})`}
 >
-  <svg class="ring" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden="true">
-    <defs>
-      <linearGradient id="results-accuracy-gradient" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="var(--hud-accent)" />
-        <stop offset="1" stop-color="var(--hud-accent-subtle)" />
-      </linearGradient>
-    </defs>
-    <path class="ring-background" d={bgPath} data-testid="results-accuracy-background" />
-    <path class="ring-accuracy" d={accPath} fill="url(#results-accuracy-gradient)" data-testid="results-accuracy-fill" />
-    {#each gradePaths as seg (seg.rank)}
-      <path class="ring-grade" d={seg.d} style:fill={`var(${seg.colourVar})`} data-rank={seg.rank} data-start={seg.start} data-end={seg.end} />
-    {/each}
-  </svg>
+  <canvas class="ring" bind:this={ringCanvas} aria-hidden="true" data-testid="results-accuracy-ring"></canvas>
 
   <!-- 46g 裁定 3：评级小牌整层 aria-hidden。圈心字母与成绩卡的可读名称不变，读屏不再把六个小牌的字母读出来。 -->
   <div class="badge-layer" aria-hidden="true">
@@ -262,21 +361,13 @@
     margin: calc(var(--u) * 40) auto 0;
   }
 
+  /* 画布自成合成层：进度每帧在变，改它的位图只更新这一层的纹理，不让页面其余部分重画（205）。 */
   .ring {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    overflow: visible;
-  }
-
-  .ring-background {
-    fill: var(--gray-800);
-    opacity: 0.5;
-  }
-
-  .ring-accuracy {
-    stroke: none;
+    will-change: transform;
   }
 
   .badge-layer {

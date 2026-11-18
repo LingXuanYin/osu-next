@@ -359,11 +359,8 @@ async function readScene(page: Page): Promise<SceneRaw> {
           appearAt: Number(e.getAttribute('data-appear-at')),
         }
       }),
-      grades: Array.from(circle.querySelectorAll('path.ring-grade')).map((p) => ({
-        rank: Number(p.getAttribute('data-rank')),
-        start: Number(p.getAttribute('data-start')),
-        end: Number(p.getAttribute('data-end')),
-      })),
+      // 205：分级圈画在画布上，没有 DOM 节点，段的起止由圈的 `data-grade-segments` 给出。
+      grades: JSON.parse(circle.getAttribute('data-grade-segments') ?? '[]') as { rank: number; start: number; end: number }[],
       stats: {
         score: opacityOf('[data-testid="results-score"]'),
         accuracy: opacityOf('[data-testid="results-accuracy"]'),
