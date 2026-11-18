@@ -117,3 +117,33 @@ test('Playfield 外框：整个游玩根节点在 0.7 缩放下重量（根与�
   expectSameBox('同缩 0.7 下重量', await layerBox(page), baseline)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
+
+// 阴影位图的画布：同一张 300×262 的图，默认（GPU）画布与 willReadFrequently 画布，各自「写像素 + toDataURL」的耗时。
+// 只记读数（annotations），不设时间断言；两者的 PNG 字节必须相同，这一条是断言。
+test('阴影位图画布：默认画布与 willReadFrequently 画布的像素相同，耗时记入 annotations', async ({ page }) => {
+  await page.goto('/')
+  const result = await page.evaluate(() => {
+    function render(options: CanvasRenderingContext2DSettings | undefined): { ms: number; url: string } {
+      const t0 = performance.now()
+      const canvas = document.createElement('canvas')
+      canvas.width = 300
+      canvas.height = 262
+      const ctx = canvas.getContext('2d', options)!
+      const image = ctx.createImageData(300, 262)
+      for (let i = 0; i < image.data.length; i += 4) {
+        image.data[i] = 51
+        image.data[i + 1] = 51
+        image.data[i + 2] = 51
+        image.data[i + 3] = (i / 4) % 256
+      }
+      ctx.putImageData(image, 0, 0)
+      const url = canvas.toDataURL('image/png')
+      return { ms: performance.now() - t0, url }
+    }
+    const gpu = render(undefined)
+    const cpu = render({ willReadFrequently: true })
+    return { gpuMs: gpu.ms, cpuMs: cpu.ms, same: gpu.url === cpu.url }
+  })
+  test.info().annotations.push({ type: '默认画布 ms（冷，首次）', description: result.gpuMs.toFixed(1) }, { type: 'willReadFrequently 画布 ms', description: result.cpuMs.toFixed(1) })
+  expect(result.same, '两种画布的 PNG data URI 逐字节相同').toBe(true)
+})
