@@ -44,7 +44,7 @@ function baseDeps(overrides: Partial<ArgonAtlasBakeDeps> = {}): ArgonAtlasBakeDe
 type FakeWorkerMode = 'ok' | 'error-response' | 'onerror' | 'messageerror' | 'short-buffer'
 
 /** 一个会真的烘焙并把 `ArrayBuffer` **转移**回来的假 worker（与 `argonAtlasWorker.ts` 同一段逻辑）。 */
-function fakeWorker(mode: FakeWorkerMode) {
+function fakeWorker(mode: FakeWorkerMode, cache?: 'hit' | 'miss' | 'off') {
   const w = {
     onmessage: null as ArgonWorkerLike['onmessage'],
     onerror: null as ArgonWorkerLike['onerror'],
@@ -63,7 +63,7 @@ function fakeWorker(mode: FakeWorkerMode) {
         else {
           const { data } = bakeArgonAtlas(message.tileScale)
           w.transferred = data.buffer as ArrayBuffer
-          response = { ok: true, buffer: data.buffer as ArrayBuffer }
+          response = { ok: true, buffer: data.buffer as ArrayBuffer, ...(cache ? { cache } : {}) }
         }
         w.onmessage?.({ data: response })
       })
@@ -175,4 +175,20 @@ test('一个页面会话只烘一次：重复调用返回同一个 Promise，wor
   assert.notEqual(retry, p1)
   await retry
   resetArgonAtlasBakeSessionForTest()
+})
+
+test('203 缓存状态：worker 回报什么就是什么，没回报 = off；分帧路径 = off', async () => {
+  assert.equal((await bakeArgonAtlasWith(baseDeps({ createWorker: () => fakeWorker('ok') }))).cache, 'off')
+  assert.equal((await bakeArgonAtlasWith(baseDeps({ createWorker: () => fakeWorker('ok', 'hit') }))).cache, 'hit')
+  assert.equal((await bakeArgonAtlasWith(baseDeps({ createWorker: () => fakeWorker('ok', 'miss') }))).cache, 'miss')
+  assert.equal((await bakeArgonAtlasWith(baseDeps({ createWorker: () => null }))).cache, 'off')
+})
+
+test('203 缓存 miss 时主线程不 terminate：worker 还要把数据落盘，落完自己 close（terminate 会把写到一半的事务掐掉）', async () => {
+  const miss = fakeWorker('ok', 'miss')
+  await bakeArgonAtlasWith(baseDeps({ createWorker: () => miss }))
+  assert.equal(miss.terminated, 0)
+  const hit = fakeWorker('ok', 'hit')
+  await bakeArgonAtlasWith(baseDeps({ createWorker: () => hit }))
+  assert.equal(hit.terminated, 1)
 })
