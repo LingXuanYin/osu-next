@@ -15,7 +15,7 @@
 //
 // 读法：页内 rAF 逐帧采样（帧时刻取 rAF 回调参数），「动作之后的帧」按事件到达时已采了几帧划（同 120 的 `markIndex`，195）。
 // 期望值由本文件按官方常数独立写出，不 import 产品的 `src/screens/*`。设了 `OW_ARTIFACT_DIR`（远端门禁）时把采样写进去。
-import { test, expect, type CDPSession, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -150,7 +150,6 @@ async function u(page: Page): Promise<number> {
 async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> {
   const errors = collectPageErrors(page)
   await openLibrary(page)
-  const hitProbe = await openHitProbe(page)
   await startSampler(page, ROOT_PROBE, how === 'escape' ? 'keydown' : 'pointerdown')
   // 起点在动作之前就地记下：窗口捕获阶段的监听收不到这两下——Esc 被选歌页先注册的窗口捕获监听 `stopImmediatePropagation`（`handleFooterHotkey`），
   // 工具栏点击的 pointerdown 远端同样没收到（c-sstrans-red-1、green-2）。起点只会比真实输入早（Playwright 一次点击约 70 ms），「200 ms 内还在」因此更严。
@@ -162,8 +161,8 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   if (how === 'escape') await page.keyboard.press('Escape')
   else await page.getByTestId('toolbar-home').click()
   // 画面上看得到淡出：退场期间标题楔形那一点上最上层的是选歌页，不是随后挂上的主菜单（官方退出的屏走完变换才过期，在恢复的屏之上，osu-framework `ScreenStack.cs:153,318`）。
-  // 退场中的选歌页不接指针，命中测试会跳过它，所以用 CDP 的 `ignorePointerEventsNone` 取绘制上的最上层。
-  const top = await topmostInSelect(page, hitProbe, 200, 95)
+  // 只比这两屏谁在上面（`topmostInSelect`），取主菜单挂上之后的第一刻。
+  const top = await topmostInSelect(page, 200, 95)
   await page.waitForTimeout(900)
   const s = await stopSampler<RootReading | null>(page)
   artifact(`A04-${how}`, { top, mark: s.mark, rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
@@ -183,43 +182,46 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   expect(err, '淡出曲线 vs 1 − OutQuint(t/300)（按动画自己的时刻配对）').toBeLessThan(0.06)
   // 起点早于真实输入，所以只看带着退场淡出的帧（输入落下之后）。
   expect(after.filter((r) => r.v !== null && r.v.dur === 300).every((r) => r.v!.pe === 'none'), '退场期间不接指针').toBe(true)
-  expect(top, '退场期间选歌页画在主菜单之上（否则淡出被主菜单的舞台背景整个盖住，看到的是一帧切换）').toMatchObject({ inside: true })
+  expect(top, `退场期间选歌页画在主菜单之上（否则淡出被主菜单的舞台背景整个盖住，看到的是一帧切换）：${JSON.stringify(top)}`).toMatchObject({ inside: true })
   await expect(page.getByTestId('song-select'), '淡出走完后卸载（回主菜单 = 选歌页退出栈）').toHaveCount(0)
   expect(errors).toEqual([])
 }
 
-/** 已经连好的 CDP 会话（动作之前建好，动作之后立即取，不在淡出的 300 ms 里花时间建连）。 */
-async function openHitProbe(page: Page): Promise<CDPSession> {
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('DOM.getDocument', { depth: 0 })
-  return cdp
-}
+type StackProbe = { inside: boolean; node: string; at: number; menu: boolean }
 
 /**
- * 视口坐标 (x, y) 上绘制的最上层节点（不管 `pointer-events`）在不在选歌页子树里。命中的是文本或伪元素时取它所在的元素。
- * 返回值带上命中元素的描述与取样时刻（距动作起点），写进证据。
+ * 视口坐标 (x, y) 上，选歌页与主菜单两屏谁画在上面。
+ * 退场中的选歌页 `pointer-events: none`，命中测试会跳过它；在同一个同步任务里临时让所有元素可命中、取 `elementsFromPoint`（按绘制顺序从上到下）、
+ * 立即撤掉，中间不出帧。只比这两屏：菜单光标层、OSD 等全局叠层不在比较之内，跳过。
+ * 主菜单还没挂上时重取（最多到选歌页卸载）：要比的是两屏同在的那一刻。返回值带命中元素描述与取样时刻（距动作起点）。
  */
-async function topmostInSelect(page: Page, cdp: CDPSession, x: number, y: number): Promise<{ inside: boolean; node: string; at: number }> {
-  try {
-    const { backendNodeId } = (await cdp.send('DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: false, ignorePointerEventsNone: true })) as { backendNodeId: number }
-    const { node } = (await cdp.send('DOM.describeNode', { backendNodeId })) as { node: { nodeType: number; nodeName: string; parentId?: number; pseudoType?: string } }
-    const { object } = (await cdp.send('DOM.resolveNode', { backendNodeId })) as { object: { objectId?: string } }
-    if (!object.objectId) return { inside: false, node: `${node.nodeName}${node.pseudoType ? '::' + node.pseudoType : ''}（解析不到）`, at: -1 }
-    const r = (await cdp.send('Runtime.callFunctionOn', {
-      objectId: object.objectId,
-      functionDeclaration: `function () {
-        const el = this instanceof Element ? this : this.parentElement
-        const m = document.querySelector('[data-testid="song-select"]')
-        const st = window.__s251
+async function topmostInSelect(page: Page, x: number, y: number): Promise<StackProbe> {
+  const probe = () =>
+    page.evaluate(
+      ([px, py]) => {
+        const sel = document.querySelector('[data-testid="song-select"]')
+        const menu = document.querySelector('[data-testid="main-menu"]')
+        const st = (window as unknown as { __s251?: { mark: number | null } }).__s251
         const at = st && st.mark !== null ? Math.round(performance.now() - st.mark) : -1
-        const desc = el ? el.tagName.toLowerCase() + '.' + String(el.className).split(' ').slice(0, 2).join('.') + ' in ' + (el.closest('[data-testid]')?.getAttribute('data-testid') ?? '-') : String(this.nodeName)
-        return { inside: !!m && !!el && (m === el || m.contains(el)), node: desc + (m ? '' : '（选歌页已不在）'), at }
-      }`,
-      returnByValue: true,
-    })) as { result: { value?: { inside: boolean; node: string; at: number } } }
-    return r.result.value ?? { inside: false, node: '?', at: -1 }
-  } finally {
-    await cdp.detach().catch(() => {})
+        if (!sel) return { inside: false, node: '（选歌页已不在）', at, menu: !!menu, gone: true }
+        const style = document.createElement('style')
+        style.textContent = '*, *::before, *::after { pointer-events: auto !important; }'
+        document.head.append(style)
+        let hits: Element[]
+        try {
+          hits = document.elementsFromPoint(px, py)
+        } finally {
+          style.remove()
+        }
+        const hit = hits.find((el) => sel.contains(el) || (menu !== null && menu.contains(el)))
+        const desc = hit ? hit.tagName.toLowerCase() + '.' + String(hit.className).split(' ').slice(0, 2).join('.') + ' in ' + (hit.closest('[data-testid]')?.getAttribute('data-testid') ?? '-') : '（两屏都没命中）'
+        return { inside: !!hit && sel.contains(hit), node: desc, at, menu: !!menu, gone: false }
+      },
+      [x, y] as const,
+    )
+  for (;;) {
+    const r = await probe()
+    if (r.gone || r.menu) return { inside: r.inside, node: r.node, at: r.at, menu: r.menu }
   }
 }
 
