@@ -39,6 +39,7 @@ interface TraceEvent {
 interface LayerInfo {
   node?: number
   sizes: string[]
+  label?: string
 }
 
 /** 游玩屏子树里所有节点的 backendNodeId（含根；包住它的 `.play-screen-wrapper` 一并算）。 */
@@ -88,7 +89,25 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   await cdp.send('DOM.getDocument', { depth: 0 })
   cdp.on('LayerTree.layerTreeDidChange', (e: { layers?: L[] }) => {
     for (const l of e.layers ?? []) {
-      const cur = seen.get(String(l.layerId)) ?? { node: l.backendNodeId, sizes: [] }
+      const isNew = !seen.has(String(l.layerId))
+      const cur: LayerInfo = seen.get(String(l.layerId)) ?? { node: l.backendNodeId, sizes: [] }
+      if (isNew && l.backendNodeId !== undefined) {
+        // 层的归属节点的样子（只作读数：看清哪些层不在游玩屏子树里）。
+        void cdp
+          .send('DOM.describeNode', { backendNodeId: l.backendNodeId })
+          .then((r) => {
+            const n = (r as { node: { localName?: string; attributes?: string[] } }).node
+            const a = n.attributes ?? []
+            const pick = (k: string): string => (a.indexOf(k) >= 0 ? (a[a.indexOf(k) + 1] ?? '') : '')
+            const cls = pick('class')
+              .split(' ')
+              .filter((c) => c && !c.startsWith('svelte-'))
+              .slice(0, 2)
+              .join('.')
+            cur.label = `${n.localName ?? '?'}${pick('data-testid') ? `[${pick('data-testid')}]` : ''}${cls ? `.${cls}` : ''}`
+          })
+          .catch(() => {})
+      }
       const sz = `${Math.round(l.width)}x${Math.round(l.height)}`
       if (cur.sizes[cur.sizes.length - 1] !== sz) cur.sizes.push(sz)
       seen.set(String(l.layerId), cur)
@@ -142,8 +161,8 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
     }
     return [...m]
       .sort((a, b) => b[1].ms - a[1].ms)
-      .slice(0, 5)
-      .map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).slice(0, 3).join(' ')}] n=${c.n} ${c.ms.toFixed(1)}ms`)
+      .slice(0, 8)
+      .map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).slice(0, 3).join(' ')}] <${seen.get(id)?.label ?? '?'}> n=${c.n} ${c.ms.toFixed(1)}ms`)
   }
   const buckets = new Map<number, number>()
   for (const r of late) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
