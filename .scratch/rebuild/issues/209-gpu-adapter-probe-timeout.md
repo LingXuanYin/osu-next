@@ -1,6 +1,6 @@
 # 209：本机独显探测在子进程关浏览器超时时丢掉已探到的 LUID，首轮用例落到核显
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试工具） · **区域**：tools/local
 **来源**：207（c-burst，2026-11-18）的范围外发现，见 `close-2026-11-14/c-burst.md` 与 `c-burst/207/load10.txt` 第 212、217 行。
@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 单测或可复现脚本：模拟子进程打出 LUID 后被杀，父进程仍返回独显参数并写缓存；改前失败。
 - [ ] 本机清掉缓存后跑一次 `node tools/local/e2e.mjs <槽位> <端口> --gpu tests/137-filter-debounce.spec.ts`，开头一行显示用的是独显；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `1b875b41`。c-gpuprobe 做完，并入 1b875b41（并入后 check 9803/9803）。超时被杀时仍采用已探到的 LUID、关浏览器限 5 s；另修 chrome://gpu 占位行误判；e2e.mjs 打适配器横幅。先红 gpu-adapter.test.mjs。137:169 标题已改。工具单测不在 check、shot.mjs 不复用探测 → 210；Svelte state_referenced_locally 警告 → 211。报告 close-2026-11-14/c-gpuprobe.md（leader 依返回整理）。
