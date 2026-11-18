@@ -152,7 +152,15 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   await openLibrary(page)
   await startSampler(page, ROOT_PROBE, how === 'escape' ? 'keydown' : 'pointerdown')
   if (how === 'escape') await page.keyboard.press('Escape')
-  else await page.getByTestId('toolbar-home').click()
+  else {
+    // 远端读到点工具栏按钮时窗口的捕获监听收不到 pointerdown（c-sstrans-red-1），所以点之前就地记下起点；点击本身在其后几毫秒内到达。
+    await page.evaluate(() => {
+      const st = (window as unknown as { __s251: { rec: unknown[]; mark: number | null; markIndex: number | null } }).__s251
+      st.mark = performance.now()
+      st.markIndex = st.rec.length
+    })
+    await page.getByTestId('toolbar-home').click()
+  }
   await page.waitForTimeout(900)
   const s = await stopSampler<RootReading | null>(page)
   artifact(`A04-${how}`, { mark: s.mark, rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
