@@ -3,8 +3,9 @@
 // Pixi 第一次用到一个程序时同步编译、链接、立刻查询链接结果（`generateProgram`：`linkProgram` 之后紧跟 `getProgramParameter(LINK_STATUS)`），
 // 主线程在这次查询上等 GPU 链完。远端冷启动一个程序 60–510 ms，期间页面停帧（过渡屏的加载圈、logo 停住，247）。
 // `KHR_parallel_shader_compile` 让链接在驱动 / ANGLE 的工作线程上做：链接发出去之后只问 `COMPLETION_STATUS_KHR`（不阻塞），完成了再往下。
-// 这里用 Pixi 之后会用的**同一份源码**先异步链一遍；链完浏览器的程序缓存里就有了它，Pixi 之后同步链接同源程序时命中缓存
-// （远端探针：同一上下文里同源再链 5–10 ms，新源 60–90 ms，`close-2026-11-14/c-loader.md` 247 节）。
+// 这里用 Pixi 之后会用的**同一份源码**先异步链一遍，链完把程序对象交给调用方（`adopt`），由它装进 Pixi 的程序表，Pixi 之后不再自己链。
+// 不交的只删掉、留浏览器程序缓存里那一份：同源再链多半命中（远端探针 5–10 ms），但不保证（10 个里有 2–3 个没命中，仍是 100–235 ms），
+// 所以不靠它（`close-2026-11-14/c-loader.md` 247 节）。
 // 官方在启动时的 `Loader` 里预编译着色器、编完才进片头（`osu.Game/Screens/Loader.cs:117-144`），这里同样在启动期做，只是放在后台、不让片头等。
 //
 // 一次只链一个：探针里 6 个同时发出去时最长帧到 67–217 ms，一个一个来时 17 ms。
@@ -13,6 +14,11 @@
 export interface ProgramSource {
   readonly vertex: string
   readonly fragment: string
+  /**
+   * 链接完成后把程序对象交出去（调用方直接拿它当渲染用的程序，见 `shaderWarmup.ts` 对 Pixi 的接法）。返回真 = 收下了，这里不再删它；
+   * 不给或返回假 = 这里删掉，只留浏览器程序缓存里的那一份（缓存不保证命中：远端探针里 10 个有 2–3 个没命中）。
+   */
+  adopt?(program: WebGLProgram): boolean
 }
 
 export interface PrelinkOptions {
@@ -70,11 +76,15 @@ export async function prelinkPrograms(gl: WebGLRenderingContext | WebGL2Renderin
         await options.nextFrame()
         if (!options.alive() || gl.isContextLost()) break
       }
-      if (done) linked++
+      if (done) {
+        linked++
+        if (source.adopt?.(program!)) program = null
+      }
     } catch (error) {
       console.warn('[shaderPrelink] background link failed; Pixi links this program on first use instead:', error)
     } finally {
       if (!gl.isContextLost()) {
+        // 着色器对象链完就可以删（挂在程序上的会等程序删掉时一起释放；Pixi 自己链完也是这样删的）。
         for (const shader of shaders) gl.deleteShader(shader)
         if (program) gl.deleteProgram(program)
       }

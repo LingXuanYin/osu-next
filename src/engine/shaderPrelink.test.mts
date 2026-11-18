@@ -102,6 +102,37 @@ test('247：逐个链接，上一个完成之前不起下一个；只问完成�
   assert.deepEqual(f.programs[0]!.shaders, ['va', 'fa'], '源码原样交给 GL（与 Pixi 之后链接的源码逐字相同，才能命中程序缓存）')
 })
 
+test('247：链接完成后交给 adopt；收下的（返回真）不删，没收下的照删', async () => {
+  const f = fakeGl({ parallel: true, pollsPerProgram: 1 })
+  const adopted: unknown[] = []
+  const r = await prelinkPrograms(
+    f.gl,
+    [
+      { ...A, adopt: (p) => (adopted.push(p), true) },
+      { ...B, adopt: () => false },
+    ],
+    { alive: () => true, nextFrame: frame },
+  )
+  assert.equal(r.linked, 2)
+  assert.deepEqual(adopted, [f.programs[0]])
+  assert.equal(f.programs[0]!.deleted, false, '收下的程序留着')
+  assert.equal(f.programs[1]!.deleted, true)
+})
+
+test('247：没链完就停下（应用销毁）时不交出去', async () => {
+  const f = fakeGl({ parallel: true, pollsPerProgram: 5 })
+  let adopted = 0
+  let alive = true
+  await prelinkPrograms(f.gl, [{ ...A, adopt: () => (adopted++, true) }], {
+    alive: () => alive,
+    nextFrame: async () => {
+      alive = false
+    },
+  })
+  assert.equal(adopted, 0)
+  assert.equal(f.programs[0]!.deleted, true)
+})
+
 test('247：同一份源码只链一次', async () => {
   const f = fakeGl({ parallel: true, pollsPerProgram: 0 })
   const r = await prelinkPrograms(f.gl, [A, { ...A }, B, A], { alive: () => true, nextFrame: frame })
