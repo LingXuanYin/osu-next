@@ -1,11 +1,12 @@
-// 238：通关 / 失败回放「前往结算」进结算页（`finishRun` → `onFinish`）之后，游玩屏还挂着的那段窗口里，光标层的命中检测次数与菜单光标可见性。
+// 238：通关 / 失败回放「前往结算」进结算页（`finishRun` → `onFinish`）之后，结算页淡入期间光标层的命中检测次数与菜单光标可见性。
 // 票面：`.scratch/rebuild/issues/238-cursor-provider-on-finish.md`；做法照 237（`tests/237-cursor-hit-test-during-exit.spec.ts`）。
 //
-// 窗口 = 游玩屏根节点 `data-play-state` 变成 `finished`（`finishRun` 这一刻，与 `onFinish` 同步）到根节点被摘掉。
-// 窗口里：给 `document.elementFromPoint` 套计数（只数不改结果，命中记 testid），每个 rAF 读一次菜单光标的不透明度与「结算页是否已挂上」。
+// 窗口 = 结算页根节点（`results`）挂上到之后 1.5 s（覆盖结算页淡入）。窗口里：给 `document.elementFromPoint` 套计数（只数不改结果，命中记 testid），
+// 每个 rAF 读一次菜单光标的不透明度、以及游玩屏根节点（`gameplay`）是否还在文档里（`withGameplay`）。
+// 为什么不按「游玩屏还挂着」划窗口：先在远端量过，`finishRun` 与结算页挂上在同一次刷新里，结算页可见时游玩屏根节点已经摘掉，没有「还挂着」的窗口可划。
 // 两条路径：
 //   - 通关：46e 的一圈滑条（`playSliderRound`），打完等结算页；
-//   - 失败：失败层 → 保存 → 观看回放 → 失败指示器 →「前往结算」（21b-2 的路径，`saveFailureWatchAndGoToResults`）。
+//   - 失败：失败层 → 保存 → 观看回放 → 失败指示器 →「前往结算」（21b-2 的路径）。
 //
 // 运行：node tools/local/e2e.mjs c-finishcur 42840 --gpu tests/238-cursor-hit-test-on-finish.spec.ts
 import { test, expect, type Page } from '@playwright/test'
@@ -27,20 +28,21 @@ interface Reading238 {
   inWindow: number
   hits: string[]
   alphas: number[]
-  withResults: number
+  withGameplay: number
   windowFrames: number
-  windowMs: number
-  done: boolean
   started: boolean
+  done: boolean
 }
 interface Window238 {
   __d238: Reading238
 }
 
-/** 装窗口观察器与计数器（整个文档上观察游玩屏根节点的 `data-play-state`）。前置：菜单光标已建。 */
+const WINDOW_MS = 1500
+
+/** 装窗口观察器与计数器（整个文档上观察结算页根节点挂上）。前置：菜单光标已建。 */
 async function installProbe(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withResults: 0, windowFrames: 0, windowMs: 0, done: false, started: false })
+  await page.evaluate((windowMs: number) => {
+    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withGameplay: 0, windowFrames: 0, started: false, done: false })
     let inWindow = false
     const orig = document.elementFromPoint.bind(document)
     document.elementFromPoint = (x: number, y: number): Element | null => {
@@ -53,58 +55,45 @@ async function installProbe(page: Page): Promise<void> {
       return el
     }
     const cursor = document.querySelector('[data-testid="menu-cursor"]') as HTMLElement
-    const begin = (root: Element): void => {
+    const begin = (): void => {
       inWindow = true
       d.started = true
       const t0 = performance.now()
       const tick = (): void => {
-        if (!root.isConnected) {
+        if (performance.now() - t0 > windowMs) {
           inWindow = false
-          d.windowMs = performance.now() - t0
           d.done = true
           return
         }
         d.windowFrames++
-        if (document.querySelector('[data-testid="results"]')) d.withResults++
+        if (document.querySelector('[data-testid="gameplay"]')) d.withGameplay++
         d.alphas.push(Number(getComputedStyle(cursor).opacity))
         requestAnimationFrame(tick)
       }
-      requestAnimationFrame(tick)
+      tick()
     }
-    // 整个文档上观察：游玩屏根节点（`data-testid="gameplay"`）的 `data-play-state` 变成 `finished` 即窗口开始（观看回放时根节点是新一局的实例，不在装探针时就存在）。
-    const mo = new MutationObserver((records) => {
-      for (const r of records) {
-        const t = r.target as Element
-        if (t.getAttribute('data-testid') !== 'gameplay' || t.getAttribute('data-play-state') !== 'finished') continue
-        mo.disconnect()
-        begin(t)
-        return
-      }
+    const mo = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="results"]')) return
+      mo.disconnect()
+      begin()
     })
-    mo.observe(document.body, { attributes: true, attributeFilter: ['data-play-state'], subtree: true })
-  })
+    mo.observe(document.body, { childList: true, subtree: true })
+  }, WINDOW_MS)
 }
 
 async function readAndCheck(page: Page, label: string): Promise<void> {
-  await page.waitForFunction(() => (window as unknown as Window238).__d238.done, undefined, { timeout: 15_000 }).catch(async (e: unknown) => {
-    const now = await page.evaluate(() => ({
-      d: (window as unknown as Window238).__d238,
-      gameplay: Array.from(document.querySelectorAll('[data-testid="gameplay"]')).map((n) => n.getAttribute('data-play-state')),
-      results: document.querySelectorAll('[data-testid="results"]').length,
-    }))
-    console.log(`238-timeout-${label}`, JSON.stringify(now))
-    throw e
-  })
+  await page.waitForFunction(() => (window as unknown as Window238).__d238.done, undefined, { timeout: 15_000 })
   const d = await page.evaluate(() => (window as unknown as Window238).__d238)
   test.info().annotations.push({ type: `238-reading-${label}`, description: JSON.stringify(d) })
   console.log(`238-reading-${label}`, JSON.stringify(d))
-  // 仪器自检：窗口真的开过且读到了帧；窗口里结算页已经挂上（否则读的是别的东西）。
-  expect(d.windowFrames, '游玩屏收场窗口里的 rAF 帧数').toBeGreaterThanOrEqual(1)
-  expect(d.inWindow, `收场窗口里 elementFromPoint 的调用次数（命中 ${JSON.stringify([...new Set(d.hits)])}）`).toBe(0)
-  expect(Math.min(...d.alphas), `收场窗口里菜单光标的不透明度 ${JSON.stringify(d.alphas)}`).toBeGreaterThan(0.5)
+  // 仪器自检：窗口真的开过且读到了帧。
+  expect(d.started, '结算页挂上时窗口开了').toBe(true)
+  expect(d.windowFrames, '结算页淡入窗口里的 rAF 帧数').toBeGreaterThanOrEqual(3)
+  expect(d.inWindow, `结算页淡入窗口里 elementFromPoint 的调用次数（命中 ${JSON.stringify([...new Set(d.hits)])}，游玩屏仍在文档里的帧 ${d.withGameplay}）`).toBe(0)
+  expect(Math.min(...d.alphas), `结算页淡入窗口里菜单光标的不透明度 ${JSON.stringify(d.alphas)}`).toBeGreaterThan(0.5)
 }
 
-test('通关进结算：游玩屏收场窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
+test('通关进结算：结算页淡入窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installFocusStub(page)
   await installTrackTimeCapture(page)
@@ -122,7 +111,7 @@ test('通关进结算：游玩屏收场窗口里没有 elementFromPoint 调用�
   expect(errors).toEqual([])
 })
 
-test('失败回放「前往结算」：游玩屏收场窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
+test('失败回放「前往结算」：结算页淡入窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installFocusStub(page)
   await gotoSongSelect(page)
@@ -139,7 +128,6 @@ test('失败回放「前往结算」：游玩屏收场窗口里没有 elementFro
   await expect(save).toHaveAttribute('data-state', 'saved')
   await save.click()
   await expect(page.getByTestId('watch-banner')).toBeVisible({ timeout: 30_000 })
-  // 观看是新的一局：游玩屏换了实例，探针要装在这一局的根节点上。
   await waitForGameplayPlaying(page)
   await installProbe(page)
   await watchToFailureAndGoToResults(page)
