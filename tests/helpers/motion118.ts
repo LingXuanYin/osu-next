@@ -1,12 +1,13 @@
 // 118：浮层动效的逐帧采样与曲线比对。
 //
-// 页面里一条 rAF 循环每帧读一次各目标元素的计算样式与包围盒（`performance.now()` 时间轴），输入事件在捕获阶段记 `event.timeStamp`（同一时间轴）。
+// 页面里一条 rAF 循环每帧读一次各目标元素的计算样式与包围盒（`performance.now()` 时间轴），输入事件在捕获阶段记处理时的 `performance.now()`（同一时间轴；事件与帧不是同一个相位，换算见 `InputEventRecord.t` 与 `helpers/framePhase.ts`）。
 // Node 侧把采样与官方曲线比：已知「从哪到哪、什么缓动、名义时长」，在名义起点附近搜起点偏移、在名义时长附近搜时长，取最大误差最小的一组，
 // 报告拟合出的起点（相对触发事件）、时长偏差与该组的最大误差（占总变化量的比例）。起点与时长都放开搜，是为了把「一帧的相位差」与「曲线不对」分开：
 // 曲线形状对、只是晚了一帧的，误差很小、起点偏一帧；形状不对（线性、CSS ease、瞬切）的，任何偏移下误差都大。
 import { expect, type Page, type TestInfo } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { eventOnFrameClock, eventPhaseLagMs } from './framePhase'
 
 export interface Sample {
   readonly t: number
@@ -27,7 +28,16 @@ export interface Sample {
 
 export interface InputEventRecord {
   readonly type: string
+  /**
+   * 帧时钟上的事件时刻 = `min(处理时的 performance.now(), 事件之后第一帧的 ts)`（200，`helpers/framePhase.ts`）：
+   * 输入落在「帧开始之后、同一帧的 rAF 回调之前」时，这一帧的 `ts` 比事件早、采到的却已是事件之后的状态，直接拿 `performance.now()` 当原点会让动画起点偏出 −1 帧，
+   * 按 `s.t >= 事件.t` 划帧会丢掉这一帧。拿来当动画原点、做 `s.t >= t` 的筛选都用它；原始时刻在 `rawT`。
+   */
   readonly t: number
+  /** 处理时的 `performance.now()`（造相位时再加 `OW_EVENT_PHASE_LAG_MS`）。 */
+  readonly rawT: number
+  /** 事件到达时采样器已有的帧数 = 事件之后第一条采样的下标；要按「动作之后」切采样，用 `series[name].slice(frameIndex)`。 */
+  readonly frameIndex: number
   readonly key?: string
 }
 
@@ -49,11 +59,13 @@ export interface SamplerOptions {
    * 画完再读，读到的就是这一帧画到屏上的值，WAAPI 驱动的元素读数不变（它按这一帧的时间轴取值）。
    */
   readonly afterFrame?: boolean
+  /** 造「输入落在帧中」的相位：事件时刻记成实际到达 + 这么多毫秒。缺省取 `OW_EVENT_PHASE_LAG_MS`（没设为 0）。见 `helpers/framePhase.ts`。 */
+  readonly eventPhaseLagMs?: number
 }
 
 /** 起一条采样循环：`targets` 是「名字 → 选择器」。同一页面同时只跑一条。 */
 export async function startSampler(page: Page, targets: Record<string, string>, options: SamplerOptions = {}): Promise<void> {
-  await page.evaluate(([targets, afterFrame]) => {
+  await page.evaluate(([targets, afterFrame, phaseLag]) => {
     type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
     const w = window as unknown as W
     if (w.__m118) w.__m118.stop = true
@@ -61,8 +73,10 @@ export async function startSampler(page: Page, targets: Record<string, string>, 
     w.__m118 = state
     for (const name of Object.keys(targets)) state.series[name] = []
     // 记处理时刻的 performance.now()，不用 event.timeStamp：CDP 合成的按键事件在有的 Chromium 构建里时间戳不在同一时间轴上。
+    // 同时记下这一刻已采的帧数（`frameIndex`）：事件落在帧开始之后、同一帧的 rAF 回调之前时，这一帧的 ts 比事件时刻早、采到的却已是事件之后的状态，
+    // Node 侧在 `stopSampler` 里据此把事件时刻换算到帧时钟（200）。`phaseLag` 是造相位的开关（`OW_EVENT_PHASE_LAG_MS`），平时为 0。
     const onEvent = (e: Event): void => {
-      state.events.push({ type: e.type, t: performance.now(), key: e instanceof KeyboardEvent ? e.key : undefined })
+      state.events.push({ type: e.type, rawT: performance.now() + phaseLag, frameIndex: state.frames.length, key: e instanceof KeyboardEvent ? e.key : undefined })
     }
     for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']) window.addEventListener(type, onEvent, true)
     const num = (s: string): number => {
@@ -136,7 +150,7 @@ export async function startSampler(page: Page, targets: Record<string, string>, 
       }
     }
     requestAnimationFrame(frame)
-  }, [targets, options.afterFrame === true] as const)
+  }, [targets, options.afterFrame === true, options.eventPhaseLagMs ?? eventPhaseLagMs()] as const)
 }
 
 /** 最近一次采样的帧间隔中位数（毫秒）。起点的容差按它放宽：本机远程桌面会话下 rAF 是 31 ms 一帧，动画在按键后第二、三帧才开始走。 */
@@ -173,12 +187,18 @@ export function stallMs(frames: readonly number[], from: number, to: number): nu
 }
 
 export async function stopSampler(page: Page): Promise<SamplerResult> {
-  const result = await page.evaluate(() => {
+  const raw = await page.evaluate(() => {
     type W = { __m118?: { stop: boolean; frames: number[]; series: Record<string, unknown[]>; events: unknown[] } }
     const state = (window as unknown as W).__m118!
     state.stop = true
-    return { frames: state.frames, series: state.series, events: state.events } as unknown as SamplerResult
+    return { frames: state.frames, series: state.series, events: state.events } as unknown as {
+      frames: number[]
+      series: Record<string, Sample[]>
+      events: { type: string; rawT: number; frameIndex: number; key?: string }[]
+    }
   })
+  // 事件时刻换算到帧时钟（见 `InputEventRecord.t`）：事件落在帧中时，用事件之后第一帧的 ts。
+  const result: SamplerResult = { frames: raw.frames, series: raw.series, events: raw.events.map((e) => ({ ...e, t: eventOnFrameClock(e.rawT, raw.frames[e.frameIndex]) })) }
   const p50 = frameStats(result.frames).p50
   if (p50 > 0) lastFrameMs = p50
   lastFrames = result.frames
