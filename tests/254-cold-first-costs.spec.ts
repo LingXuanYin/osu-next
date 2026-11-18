@@ -10,6 +10,8 @@
 // 量法：页内把 `AudioContext` 构造包一层，记下构造时页面上有没有应用画面（`#app` 有没有子元素）；另把构造本身拖慢 400 ms（复现本机的成本，
 // 远端那 63 ms 量不出差别），再看主菜单出现后 2 s 内有没有被它撑出来的长帧。
 import { test, expect, type Page } from '@playwright/test'
+import { gotoSongSelect, playFromMainMenu } from './helpers/navigation'
+import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 
 /** 注入的构造耗时（ms）：取本机复查读数（396–447 ms 的长帧，CPU 采样 415 / 452 个样本在 `new AudioContext()`）的量级。 */
 const INJECTED_CTOR_MS = 400
@@ -58,4 +60,56 @@ test('254 F-N2：AudioContext 在应用画面出现之前就建好，主菜单�
   test.info().annotations.push({ type: '254-FN2', description: JSON.stringify({ ctors: d.ctors.map((c) => ({ ...c, t: Math.round(c.t), sinceMenu: Math.round(c.t - d.menuAt) })), menuAt: Math.round(d.menuAt), maxGapAfterMenu: Math.max(0, ...gaps) }) })
   expect(d.ctors.length, '全站只建一个 AudioContext，且到主菜单出现时已经建好').toBe(1)
   expect(d.ctors[0]!.appMounted, `AudioContext 要在应用画面挂上之前建好（实际在主菜单出现后 ${Math.round(d.ctors[0]!.t - d.menuAt)} ms 才建，那一帧被同步构造整块占住）`).toBe(false)
+})
+
+// F-04 残余（复查 F 的 F-04 第（1）条）：新文档第一次进选歌页，库读完的那次 IndexedDB 回调里，Svelte 挂上整个轮播；
+// 挂载途中有代码读了样式 / 排版，浏览器只好在脚本中途把刚挂上的整页先算一遍样式与布局（远端 26–40 ms，trace 栈见报告），
+// 同一帧稍后还要再排一次。判据：这次回调里的强制样式与布局不超过 FORCED_LIMIT_MS。
+/** 上限（ms）。改前远端 22–40 ms（复查 F 与本票诊断）；只剩零星小读数时是 0–2 ms。 */
+const FORCED_LIMIT_MS = 8
+
+function buildOsz(setId: number, title: string): { name: string; mimeType: string; buffer: Buffer } {
+  const osu = buildMenuTestOsu({ setId, version: title, title, previewTimeMs: 1000, lastObjectTimeMs: 15000 })
+  return { name: `${setId}.osz`, mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ [`${title}.osu`]: osu }, toneWav(20)) }
+}
+
+interface LoafScript {
+  inv: string
+  dur: number
+  forced: number
+  src: string
+  pos: number
+}
+
+test('254 F-04：新文档第一次进选歌页，库读完的回调里没有成块的强制样式与布局', async ({ page }) => {
+  test.setTimeout(120_000)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles([buildOsz(2540201, 'c254 Ash'), buildOsz(2540202, 'c254 Birch'), buildOsz(2540203, 'c254 Cedar')])
+  await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 30_000 })
+  await page.waitForTimeout(2500)
+  // 新文档：重新打开站点，走主菜单进选歌页（库要从 IndexedDB 读出来）
+  await page.addInitScript(() => {
+    const d = { loaf: [] as { start: number; dur: number; scripts: LoafScript[] }[] }
+    ;(window as unknown as { __ow254loaf: typeof d }).__ow254loaf = d
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as unknown as Array<{ startTime: number; duration: number; scripts: Array<{ invoker: string; duration: number; forcedStyleAndLayoutDuration: number; sourceURL: string; sourceCharPosition: number }> }>) {
+        d.loaf.push({
+          start: Math.round(e.startTime),
+          dur: Math.round(e.duration),
+          scripts: e.scripts.map((s) => ({ inv: s.invoker, dur: Math.round(s.duration), forced: Math.round(s.forcedStyleAndLayoutDuration), src: s.sourceURL.split('/').pop() ?? '', pos: s.sourceCharPosition })),
+        })
+      }
+    }).observe({ type: 'long-animation-frame', buffered: true })
+  })
+  await page.goto('/')
+  await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 20_000 })
+  await page.waitForTimeout(2000)
+  await playFromMainMenu(page)
+  await expect(page.getByTestId('beatmap-set').or(page.getByTestId('beatmap-row')).first()).toBeVisible({ timeout: 20_000 })
+  await page.waitForTimeout(1500)
+  const loaf = await page.evaluate(() => (window as unknown as { __ow254loaf: { loaf: { start: number; dur: number; scripts: LoafScript[] }[] } }).__ow254loaf.loaf)
+  const idb = loaf.flatMap((l) => l.scripts.filter((s) => s.inv === 'IDBRequest.onsuccess').map((s) => ({ ...s, frame: l.dur })))
+  test.info().annotations.push({ type: '254-F04', description: JSON.stringify({ idb, all: loaf.filter((l) => l.dur >= 50) }) })
+  const forced = Math.max(0, ...idb.map((s) => s.forced))
+  expect(forced, `库读完的回调里强制样式与布局 ${forced} ms（${JSON.stringify(idb)}）`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
 })
