@@ -293,18 +293,30 @@ test('247：prewarm 按给定尺寸（启动时的视口）建，第一局同尺
   assert.deepEqual(h.created[0]!.resizes[0], [SIZE.width, SIZE.height, 1], '预建就是视口尺寸，不是 1×1')
 })
 
-test('247：程序预链接在建应用时就起步；逐条渲染的预热留到第一次借出（启动期不做同步链接）', async () => {
-  const h = harness()
+function recordingPrelinks(h: ReturnType<typeof harness>): { deps: Partial<PixiAppPoolDeps>; prelinks: FakeApp[] } {
   const prelinks: FakeApp[] = []
-  const pool = createPixiAppPool({
-    ...h.deps,
-    prelink(app) {
-      prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
-      return Promise.resolve()
+  return {
+    prelinks,
+    deps: {
+      ...h.deps,
+      prelink(app) {
+        prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
+        return Promise.resolve()
+      },
     },
-  })
+  }
+}
+
+test('247：启动期预建不起程序链接（片头期间 GPU 进程编程序会让片头掉帧），由 prelink() 起；逐条渲染的预热留到第一次借出', async () => {
+  const h = harness()
+  const r = recordingPrelinks(h)
+  const pool = createPixiAppPool(r.deps)
   await pool.prewarm()
-  assert.equal(prelinks.length, 1, 'prewarm 时起预链接')
+  assert.equal(r.prelinks.length, 0, 'prewarm 不起链接')
+  pool.prelink()
+  assert.equal(r.prelinks.length, 1, 'prelink() 起链接')
+  pool.prelink()
+  assert.equal(r.prelinks.length, 1, '只起一次')
   assert.equal(h.warmCalls.length, 0, '没借出之前不做逐条渲染预热')
   const first = await pool.acquire(h.container(), SIZE)
   await first.warmed
@@ -312,7 +324,43 @@ test('247：程序预链接在建应用时就起步；逐条渲染的预热留�
   first.dispose()
   await (await pool.acquire(h.container(), SIZE)).warmed
   assert.equal(h.warmCalls.length, 1, '之后各局不再重做')
-  assert.equal(prelinks.length, 1)
+  assert.equal(r.prelinks.length, 1)
+})
+
+test('247：预建还在途时调 prelink()：建完就起链接', async () => {
+  const h = harness()
+  const r = recordingPrelinks(h)
+  let finish: () => void = () => undefined
+  const base = r.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...r.deps,
+    createApplication: (init) =>
+      new Promise((resolve) => {
+        finish = () => resolve(base(init))
+      }),
+  })
+  const pre = pool.prewarm()
+  pool.prelink()
+  assert.equal(r.prelinks.length, 0)
+  finish()
+  await pre
+  assert.equal(r.prelinks.length, 1)
+})
+
+test('247：没人调 prelink() 就借出了（或游玩屏自己建的应用）：借出时起链接，逐条预热排在它后面', async () => {
+  const h = harness()
+  const r = recordingPrelinks(h)
+  const pool = createPixiAppPool(r.deps)
+  await pool.prewarm()
+  const first = await pool.acquire(h.container(), SIZE)
+  assert.equal(r.prelinks.length, 1)
+  await first.warmed
+  assert.equal(h.warmCalls.length, 1)
+  const h2 = harness()
+  const r2 = recordingPrelinks(h2)
+  const fresh = await createPixiAppPool(r2.deps).acquire(h2.container(), SIZE)
+  assert.equal(r2.prelinks.length, 1, '游玩屏自己建的应用照旧起链接')
+  await fresh.warmed
 })
 
 test('247：逐条渲染的预热等预链接落定之后才做', async () => {
