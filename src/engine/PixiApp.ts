@@ -16,6 +16,7 @@
 import { Application, RendererType, type ApplicationOptions, type WebGLRenderer } from 'pixi.js'
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
+import { flushDisposals } from './deferredDisposal.ts'
 import { warmGameplayShaders } from './shaderWarmup.ts'
 
 export interface PixiAppHandle {
@@ -34,6 +35,9 @@ export interface PixiAppHandle {
    *  否则皮肤纹理这类共享资源的销毁时机会被这里的兜底销毁打乱。归还之后这个句柄的 `render` / `resize` / `dispose` 都是空操作，
    *  不会碰到下一局手里的同一个应用。 */
   dispose(): void
+  /** 213：只把 canvas 移出 DOM，应用仍借着。卸载时同步做这一步（游玩的最后一帧不再留在屏幕上、「局间 canvas 不在 DOM 里」，141），
+   *  真正的归还（`dispose`）可以晚一点、排在空闲时段做。归还之后是空操作；重复调用无害。 */
+  detach(): void
 }
 
 export interface CreatePixiAppOptions {
@@ -183,6 +187,9 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       render() {
         if (!returned) app.renderer.render(app.stage)
       },
+      detach() {
+        if (!returned) app.canvas.remove()
+      },
       dispose() {
         if (returned) return
         returned = true
@@ -242,12 +249,18 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
 
 const pool = createPixiAppPool()
 
-/** 取游玩用的 Pixi 应用（141：跨局复用同一个）。 */
+/**
+ * 取游玩用的 Pixi 应用（141：跨局复用同一个）。
+ * 213：上一局卸载时的销毁与归还排在空闲时段逐项做（`deferredDisposal.ts`）；这里先把排着的做完再取，所以对池来说
+ * 「上一局已经归还」这件事照旧发生在这一局取用之前（不会误判成上一局还借着、另建一个不入池的应用）。
+ */
 export function acquirePixiApp(container: HTMLElement, options: CreatePixiAppOptions): Promise<PixiAppHandle> {
+  flushDisposals()
   return pool.acquire(container, options)
 }
 
 /** 测试用：真销毁池里的应用。 */
 export function resetPixiAppForTests(): void {
+  flushDisposals()
   pool.reset()
 }
