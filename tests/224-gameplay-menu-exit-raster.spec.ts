@@ -10,8 +10,8 @@
 // 认菜单层：LayerTree 里合成器并出来的层没有归属节点（选歌页的层、改后的菜单层都是），不能按节点认，改按层的范围认：
 // 菜单层比舞台宽（改前 1356–1420 px，含阴影外溢；改后 1310 px，冻住的盒子加右边多留的遮罩），窗口里别的层都不超过 1280 px。
 // 同一窗口里选歌页的层、游玩屏另一块整屏的层（1280×720，随舞台宽变）也在光栅，不是菜单，不在这里数，列在 `rows` 里。
-// 改前菜单层每帧都在重新光栅（远端 ×5：4–8 个 16.7 ms 格里有光栅，19–28 个任务，11–23 ms）；改后只有起步那一次（舞台在起步那一帧才第一次改排版盒与缩放，
-// 菜单层总要在新比例上光栅一次：2 个格、10 个任务、约 9 ms）。判据按格数与任务数，不按毫秒：起步那一次落在哪一格取决于那一帧多长。
+// 改前菜单层每帧都在重新光栅（远端 ×10：4–10 个 16.7 ms 格里有光栅，19–28 个任务，12.8–28.8 ms）；改后只有起步那一次（舞台在起步那一帧才第一次改排版盒与缩放，
+// 菜单层总要在新比例上光栅一次：1–4 个格、10–11 个任务、5–10 ms）。判据按任务数：起步那一次落在几个格里取决于那一帧多长，毫秒数受机器影响。
 //
 // 运行：node tools/local/e2e.mjs c-gmexit 42910 --gpu tests/224-gameplay-menu-exit-raster.spec.ts
 import fs from 'node:fs'
@@ -25,9 +25,7 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
 test.setTimeout(180_000)
 
 const CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing', 'toplevel', 'cc', 'gpu', 'viz', 'blink']
-/** 菜单层有光栅任务的 16.7 ms 格数上限（改前 4–8，改后 2）。 */
-const MAX_FRAMES_WITH_RASTER = 3
-/** 菜单层的光栅任务数上限（改前 19–28，改后 10）。 */
+/** 菜单层的光栅任务数上限（改前 19–28，改后 10–11）。 */
 const MAX_TASKS = 14
 
 interface TraceEvent {
@@ -139,7 +137,6 @@ test('暂停「退出」：菜单淡出期间菜单层只在起步那一次光�
   const reading = await pauseAndQuit(page, browser, 0)
   // 仪器自检：窗口里认得出菜单层、它起步那一次确实光栅过，否则「之后没有」可能是没认出层（比如盒子宽改了，不再超过 1300 px）。
   expect(reading.menuTasks, `窗口里菜单层的光栅任务（起步那一次必有）。读数 ${JSON.stringify(reading)}`).toBeGreaterThan(0)
-  expect(reading.frames, `菜单层有光栅任务的 16.7 ms 格数。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(MAX_FRAMES_WITH_RASTER)
   expect(reading.menuTasks, `菜单层的光栅任务数。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(MAX_TASKS)
   expect(errors).toEqual([])
 })
