@@ -29,7 +29,7 @@ import { difficultyRow, selectDifficulty } from './helpers/songSelect43o'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { buildPng } from './helpers/pngTools'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
-import { GAMEPLAY_CANVAS, gameplayCanvas } from './helpers/gameplayCanvas'
+import { GAMEPLAY_CANVAS, expectGameplayCanvasDetached, rememberGameplayCanvas } from './helpers/gameplayCanvas'
 
 test.setTimeout(240_000)
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
@@ -176,13 +176,14 @@ test('退出后立刻再开一局，上一局的归还还排着：取 Pixi 应�
     expect(during.inits, `第 ${round + 1} 局：Pixi 应用整页只初始化一次`).toBe(1)
     expect(during.same, `第 ${round + 1} 局：用的是第一局那一块 canvas`).toBe(true)
     expect(during.canvases, `第 ${round + 1} 局：游玩中 canvas 恒为 1 个`).toBe(1)
+    await rememberGameplayCanvas(page)
     await page.waitForTimeout(800)
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('pause-menu')).toBeVisible()
     await page.getByTestId('pause-quit').click()
     await expect(page.getByTestId('song-select')).not.toHaveClass(/is-exiting/, { timeout: 10_000 })
     // 卸载同步做的那一步：canvas 已移出 DOM（归还本身还排着）。
-    await expect(gameplayCanvas(page)).toHaveCount(0)
+    await expectGameplayCanvasDetached(page)
   }
   expect(errors).toEqual([])
 })
