@@ -14,6 +14,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installFocusStub } from './helpers/loader16b'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { installTrackTimeCapture } from './helpers/trackTime'
 import { buildOsz, playSliderRound } from './helpers/results46'
 import { failerOsz } from './helpers/failFixtures'
 import { clickEmptySpotOnce, watchToFailureAndGoToResults } from './helpers/saveFailed21b'
@@ -35,7 +36,7 @@ interface Window238 {
   __d238: Reading238
 }
 
-/** 在游玩屏根节点上装窗口观察器与计数器。前置：游玩屏已挂上（`gameplay` 根节点存在）、菜单光标已建。 */
+/** 装窗口观察器与计数器（整个文档上观察游玩屏根节点的 `data-play-state`）。前置：菜单光标已建。 */
 async function installProbe(page: Page): Promise<void> {
   await page.evaluate(() => {
     const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withResults: 0, windowFrames: 0, windowMs: 0, done: false })
@@ -50,9 +51,8 @@ async function installProbe(page: Page): Promise<void> {
       }
       return el
     }
-    const root = document.querySelector('[data-testid="gameplay"]') as HTMLElement
     const cursor = document.querySelector('[data-testid="menu-cursor"]') as HTMLElement
-    const begin = (): void => {
+    const begin = (root: Element): void => {
       inWindow = true
       const t0 = performance.now()
       const tick = (): void => {
@@ -69,12 +69,17 @@ async function installProbe(page: Page): Promise<void> {
       }
       requestAnimationFrame(tick)
     }
-    const mo = new MutationObserver(() => {
-      if (root.getAttribute('data-play-state') !== 'finished') return
-      mo.disconnect()
-      begin()
+    // 整个文档上观察：游玩屏根节点（`data-testid="gameplay"`）的 `data-play-state` 变成 `finished` 即窗口开始（观看回放时根节点是新一局的实例，不在装探针时就存在）。
+    const mo = new MutationObserver((records) => {
+      for (const r of records) {
+        const t = r.target as Element
+        if (t.getAttribute('data-testid') !== 'gameplay' || t.getAttribute('data-play-state') !== 'finished') continue
+        mo.disconnect()
+        begin(t)
+        return
+      }
     })
-    mo.observe(root, { attributes: true, attributeFilter: ['data-play-state'] })
+    mo.observe(document.body, { attributes: true, attributeFilter: ['data-play-state'], subtree: true })
   })
 }
 
@@ -92,6 +97,7 @@ async function readAndCheck(page: Page, label: string): Promise<void> {
 test('通关进结算：游玩屏收场窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installFocusStub(page)
+  await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: '238-pass.osz', mimeType: 'application/octet-stream', buffer: buildOsz(238001) })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
