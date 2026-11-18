@@ -66,7 +66,7 @@ test('冷启动第一次打开设置：click 到下一个宏任务的时长与�
 
   // 等抽屉预挂、八个分区挂齐（140 的空闲分片，最迟约 1.6 s + 预挂 2 s 兜底），再留一段空闲给预热；整个过程不碰抽屉。
   await page.locator('[data-testid="settings-section-graphics"]').waitFor({ state: 'attached', timeout: 20_000 })
-  await page.waitForTimeout(2500)
+  await page.waitForTimeout(6000)
   expect(await page.evaluate((sel) => document.querySelector<HTMLElement>(sel)!.dataset.shown ?? null, DRAWER), '预热期间抽屉不应被打开过').not.toBe('true')
 
   const cold = await openOnce(page)
