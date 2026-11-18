@@ -12,6 +12,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { readScroll } from './helpers/maniaScroll20b'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { gameplayCanvas } from './helpers/gameplayCanvas'
 
 test.setTimeout(120_000)
 
@@ -88,7 +89,7 @@ test('mania 多轮游玩不泄漏：canvas 数量恒有界、同屏小节线数�
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible()
     await expect(page.getByTestId('hud-health')).toBeVisible()
-    await expect(page.locator('canvas')).toHaveCount(1)
+    await expect(gameplayCanvas(page)).toHaveCount(1)
 
     // 轮内多点取样（第 2 轮）：稳态每帧零新分配的粗粒度代理；同时在整轮里持续读同屏小节线数。
     for (let i = 0; i < 6; i++) {
@@ -100,7 +101,7 @@ test('mania 多轮游玩不泄漏：canvas 数量恒有界、同屏小节线数�
 
     // 谱面很短，静候整局自然结束（不点击，全部走被动 Miss）。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('canvas')).toHaveCount(0)
+    await expect(gameplayCanvas(page)).toHaveCount(0)
     heapSamplesBytes.push(await forceGcAndReadHeapUsedBytes(client))
 
     await page.getByTestId('results-back').click()

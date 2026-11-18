@@ -6,6 +6,7 @@ import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { POOL_MAP, poolOsz, startPlay17b } from './helpers/osu17b-fixtures'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { gameplayCanvas } from './helpers/gameplayCanvas'
 
 // 16 号票验收条件："稳态每帧零新分配（有一条性能测试断言内存不随轮次单调增长，留足余量）"与
 // "释放后池中闲置对象一并销毁，皮肤纹理未被销毁"。
@@ -99,8 +100,8 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
     await expect(stage).toBeVisible()
     await expect(page.getByTestId('hud-health')).toBeVisible()
 
-    // 游玩期间：canvas 元素本身恒为 1 个（PixiApp 只挂一次，没有每轮重复挂载残留旧 canvas）。
-    await expect(page.locator('canvas')).toHaveCount(1)
+    // 游玩期间：游玩画布恒为 1 个（PixiApp 只挂一次，没有每轮重复挂载残留旧 canvas）。
+    await expect(gameplayCanvas(page)).toHaveCount(1)
 
     // 轮内多点取样（只在第 2 轮做，跳过第 1 轮的一次性初始化分配对趋势的干扰）——
     // 稳态每帧零新分配的粗粒度代理：轮内几个取样点之间堆用量不应表现出持续上升的趋势。
@@ -115,8 +116,8 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
     // 本测试只关心资源生命周期，不关心判定是否命中，因此不点击、全部走自动 miss。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
 
-    // 结算页出现后，游玩屏应该已经完全卸载——canvas 归零，PixiApp/渲染器的 dispose() 已执行。
-    await expect(page.locator('canvas:not([data-testid="results-accuracy-ring"])')).toHaveCount(0)
+    // 结算页出现后，游玩屏应该已经完全卸载——游玩画布归零，PixiApp/渲染器的 dispose() 已执行。
+    await expect(gameplayCanvas(page)).toHaveCount(0)
 
     heapSamplesBytes.push(await forceGcAndReadHeapUsedBytes(client))
 
