@@ -69,6 +69,33 @@ export interface CatchPositionEvent {
   action: 'position'
   x: number
   timeMs: number
+  /** 249：这一帧之后的下一个位置关键帧（官方回放帧自带绝对位置，`CatchFramedReplayInputHandler.CollectReplayInputs` 在相邻两帧之间
+   *  按时间线性插值接盘位置，`CatchFramedReplayInputHandler.cs:24`）。带它时，接盘位置从 (`x`, `timeMs`) 匀速滑向 (`glideTo.x`, `glideTo.timeMs`)，
+   *  到点后停住，直到下一个 `position` 事件接手；`advance()` 在每个分段点（物件时刻、帧时刻）读这条线。不带它（Relax 的鼠标位置、
+   *  旧回放里的位置事件）就是原来的「设一次位置，之后留在原地」。 */
+  glideTo?: { x: number; timeMs: number }
+}
+
+/** 249：`CatchPositionEvent.glideTo` 展开后的一段线性滑动（接盘位置的位置源）。 */
+interface CatchGlide {
+  readonly x0: number
+  readonly t0: number
+  readonly x1: number
+  readonly t1: number
+}
+
+/** 官方 `Interpolation.ValueAt`（`osu-framework/Utils/Interpolation.cs:334-350`，无缓动）：起点相同取起点，时刻不晚于起点取起点，不早于终点取终点，其余线性。 */
+function glideXAt(g: CatchGlide, timeMs: number): number {
+  if (g.x0 === g.x1) return g.x0
+  const current = timeMs - g.t0
+  const duration = g.t1 - g.t0
+  if (current <= 0) return g.x0
+  if (duration <= 0 || current >= duration) return g.x1
+  return g.x0 + (g.x1 - g.x0) * (current / duration)
+}
+
+function glideOf(input: CatchPositionEvent): CatchGlide | null {
+  return input.glideTo ? { x0: input.x, t0: input.timeMs, x1: input.glideTo.x, t1: input.glideTo.timeMs } : null
 }
 
 export interface CatchInputEvent {
@@ -140,6 +167,9 @@ export class CatchRuleset implements ModeRuleset {
   private moveLeftPressed = false
   private moveRightPressed = false
   private dashPressed = false
+  /** 249：当前生效的位置滑动（回放 / autoplay 的相邻两帧之间线性插值，见 `CatchPositionEvent.glideTo`）；`null` = 接盘位置由按键积分或最近一次 `position` 事件决定。
+   *  与 `catcherXState` 同类（连续物理量，不进判定栈），由 `moveInputLog` 里的 `position` 记录在 `resyncCatcherPosition()` 里重放。 */
+  private glide: CatchGlide | null = null
   private hyperDashModifier = 1
   private hyperDashDirection = 0
   private hyperDashTargetPosition = -1
@@ -203,7 +233,7 @@ export class CatchRuleset implements ModeRuleset {
    *  被调用时、下一次 `advance()` 之前的那一刻"——也就是当前的 `lastTrackTimeMs`（从未 `advance()`
    *  过时取 0，等价"游戏刚开始，还没有任何一帧发生过"）。`timeMs` 仍然保留在记录里（没有别的
    *  消费方，纯粹诚实记录"这次按键真实发生在哪一刻"）。 */
-  private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction | 'position'; pressed: boolean; x?: number }> = []
+  private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction | 'position'; pressed: boolean; x?: number; glide?: CatchGlide | null }> = []
   /** 22g：Relax 开着（`CatchModRelax`）——接盘位置由鼠标给（`position` 事件），键盘不再动它（`input.ts` 在这个开关下不派发）。`loadBeatmap` 按 mods 写入。 */
   private relaxMouseControl = false
 
@@ -239,6 +269,7 @@ export class CatchRuleset implements ModeRuleset {
     this.moveLeftPressed = false
     this.moveRightPressed = false
     this.dashPressed = false
+    this.glide = null
     this.hyperDashModifier = 1
     this.hyperDashDirection = 0
     this.hyperDashTargetPosition = -1
@@ -352,8 +383,10 @@ export class CatchRuleset implements ModeRuleset {
   applyInput(input: CatchInputEvent | CatchPositionEvent): void {
     if (input.action === 'position') {
       // 22g：同样记进 `moveInputLog`（`seekTo()` 重放要用），但不是按下 / 松开，不发视觉通知。
+      const glide = glideOf(input)
+      this.glide = glide
       this.setCatcherPosition(input.x)
-      this.moveInputLog.push({ timeMs: input.timeMs, deliveredAtMs: this.lastTrackTimeMs ?? 0, action: 'position', pressed: false, x: input.x })
+      this.moveInputLog.push({ timeMs: input.timeMs, deliveredAtMs: this.lastTrackTimeMs ?? 0, action: 'position', pressed: false, x: input.x, glide })
       return
     }
     if (input.action === 'moveLeft') this.moveLeftPressed = input.pressed
@@ -505,8 +538,10 @@ export class CatchRuleset implements ModeRuleset {
       cur = Math.min(cur + SIXTY_FRAME_TIME_MS, targetMs)
       while (moveIdx < pendingMoves.length && pendingMoves[moveIdx]!.deliveredAtMs <= cur) {
         const entry = pendingMoves[moveIdx]!
-        if (entry.action === 'position') this.setCatcherPosition(entry.x!)
-        else if (entry.action === 'moveLeft') this.moveLeftPressed = entry.pressed
+        if (entry.action === 'position') {
+          this.glide = entry.glide ?? null
+          this.setCatcherPosition(entry.x!)
+        } else if (entry.action === 'moveLeft') this.moveLeftPressed = entry.pressed
         else if (entry.action === 'moveRight') this.moveRightPressed = entry.pressed
         else this.dashPressed = entry.pressed
         moveIdx++
@@ -527,7 +562,8 @@ export class CatchRuleset implements ModeRuleset {
    * EndFrame.Position, ...)`——`git show pinned-b11b274d:osu.Game.Rulesets.Catch/Replays/
    * CatchFramedReplayInputHandler.cs` 已核实），本仓库的回放帧是离散的按键 press/release
    * （`src/modes/catch/input.ts` 头注释"输入自挂",`CatchInputEvent` 形状），不携带位置——这是
-   * 架构差异，不是本票引入的缺口（写进了报告"最不确定的两处"）。本方法用"重放同一套物理模型
+   * 架构差异，不是本票引入的缺口（写进了报告"最不确定的两处"）。249 起 Autoplay 的帧是官方式的位置帧
+   * （`CatchPositionEvent.glideTo`，两帧之间线性插值，`glide` 字段），本方法同样重放它们（`moveSegment` 的 `glide` 分支）。本方法用"重放同一套物理模型
    * （`moveCatcherSegment`）+ 已知的历史判定结果（不重新判定）"做等价替代：对**现场直播**
    * （非回放）产生的按键历史，这个替代是**精确**的（同一套确定性物理，同样的时间切片不影响
    * 线性积分的结果）；对**真实录制的回放**，由于原始录制帧率/网络抖动导致的按键时刻本身就已经
@@ -547,7 +583,7 @@ export class CatchRuleset implements ModeRuleset {
   private resyncCatcherPosition(targetMs: number): void {
     type TimelineEvent =
       | { readonly timeMs: number; readonly kind: 'move'; readonly action: CatchAction; readonly pressed: boolean }
-      | { readonly timeMs: number; readonly kind: 'position'; readonly x: number }
+      | { readonly timeMs: number; readonly kind: 'position'; readonly x: number; readonly glide: CatchGlide | null }
       | { readonly timeMs: number; readonly kind: 'catch'; readonly object: CatchObjectState }
       | { readonly timeMs: number; readonly kind: 'frame' }
 
@@ -556,7 +592,7 @@ export class CatchRuleset implements ModeRuleset {
     // （投递键）而不是 `entry.timeMs`（原始修正时间戳）——两者在没有回溯/乱序输入时恒等，
     // 差异场景见 `moveInputLog` 字段头注释"旁路输入日志与判定栈用的时间键不一致"一条。
     for (const entry of this.moveInputLog) {
-      if (entry.action === 'position') events.push({ timeMs: entry.deliveredAtMs, kind: 'position', x: entry.x! })
+      if (entry.action === 'position') events.push({ timeMs: entry.deliveredAtMs, kind: 'position', x: entry.x!, glide: entry.glide ?? null })
       else events.push({ timeMs: entry.deliveredAtMs, kind: 'move', action: entry.action, pressed: entry.pressed })
     }
     // 19i 段 B：直播每一帧都积分一次接盘（float 每帧舍入），重放的分段点也要包括这些帧边界，否则按住一个键时
@@ -580,6 +616,7 @@ export class CatchRuleset implements ModeRuleset {
     this.moveLeftPressed = false
     this.moveRightPressed = false
     this.dashPressed = false
+    this.glide = null
     let hyperDashModifier = 1
     let hyperDashDirection = 0
     let hyperDashTargetPosition = -1
@@ -625,15 +662,20 @@ export class CatchRuleset implements ModeRuleset {
     // `trackTimeMs` 一致（那是段的终点）。
     const moveSegment = (dtMs: number, endMs: number): void => {
       if (dtMs <= 0) return
-      const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
-      const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
-      const previousCatcherX = this.catcherXState
-      // 19i 段 B：与 `moveCatcher()` 同一条舍入（官方 `CatcherArea.cs:88-91`，见 `moveCatcher` 的注释）。
-      this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
-      // 39c 修复轮 6：与 `moveCatcher()` 同一条规则重放朝向——见 `catcherVisualDirectionState`
-      // 字段头注释。这是重建 `catcherXState` 的同一套物理重放，朝向与它同一类连续物理量，一起重建。
-      if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
-      else if (this.catcherXState < previousCatcherX) this.catcherVisualDirectionState = -1
+      if (this.glide) {
+        // 249：位置由回放帧之间的线性滑动给出，不积分按键（与 `moveCatcher()` 同一条）。
+        this.setCatcherPosition(glideXAt(this.glide, endMs))
+      } else {
+        const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
+        const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * hyperDashModifier
+        const previousCatcherX = this.catcherXState
+        // 19i 段 B：与 `moveCatcher()` 同一条舍入（官方 `CatcherArea.cs:88-91`，见 `moveCatcher` 的注释）。
+        this.catcherXState = Math.fround(clampCatcherX(this.catcherXState + speed * direction * dtMs))
+        // 39c 修复轮 6：与 `moveCatcher()` 同一条规则重放朝向——见 `catcherVisualDirectionState`
+        // 字段头注释。这是重建 `catcherXState` 的同一套物理重放，朝向与它同一类连续物理量，一起重建。
+        if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
+        else if (this.catcherXState < previousCatcherX) this.catcherVisualDirectionState = -1
+      }
       if (
         (hyperDashDirection > 0 && hyperDashTargetPosition < this.catcherXState) ||
         (hyperDashDirection < 0 && hyperDashTargetPosition > this.catcherXState)
@@ -648,6 +690,7 @@ export class CatchRuleset implements ModeRuleset {
       moveSegment(event.timeMs - lastTimeMs, event.timeMs)
       lastTimeMs = event.timeMs
       if (event.kind === 'position') {
+        this.glide = event.glide
         this.setCatcherPosition(event.x)
       } else if (event.kind === 'move') {
         if (event.action === 'moveLeft') this.moveLeftPressed = event.pressed
@@ -803,6 +846,13 @@ export class CatchRuleset implements ModeRuleset {
   }
 
   private moveCatcher(dtMs: number, trackTimeMs: number): void {
+    if (this.glide) {
+      // 249：官方 `CatcherArea.cs:88-91` `replayState?.CatcherX ?? Catcher.X + Speed * dir * dt`——回放给了位置就用它，不积分按键。
+      // 位置照 `SetCatcherPosition` 夹取并更新朝向；下面的超级冲刺越界收位照旧（官方 `Catcher.Update` 在 `CatcherArea.Update` 之后）。
+      this.setCatcherPosition(glideXAt(this.glide, trackTimeMs))
+      this.snapToHyperDashTarget(trackTimeMs)
+      return
+    }
     const direction = (this.moveRightPressed ? 1 : 0) - (this.moveLeftPressed ? 1 : 0)
     const speed = (this.dashPressed ? BASE_DASH_SPEED : BASE_WALK_SPEED) * this.hyperDashModifier
     const previousCatcherX = this.catcherXState
@@ -818,8 +868,12 @@ export class CatchRuleset implements ModeRuleset {
     if (this.catcherXState > previousCatcherX) this.catcherVisualDirectionState = 1
     else if (this.catcherXState < previousCatcherX) this.catcherVisualDirectionState = -1
 
-    // `Catcher.Update()` 的越界收位修正：一旦这一帧的移动跨过了 hyperdash 目标位置，直接吸附到
-    // 目标并结束 hyperdash——不吸附的话，接盘会在到达目标后继续按 hyperdash 速度一路冲出目标。
+    this.snapToHyperDashTarget(trackTimeMs)
+  }
+
+  /** `Catcher.Update()` 的越界收位修正：一旦这一帧的移动跨过了 hyperdash 目标位置，直接吸附到
+   *  目标并结束 hyperdash——不吸附的话，接盘会在到达目标后继续按 hyperdash 速度一路冲出目标。 */
+  private snapToHyperDashTarget(trackTimeMs: number): void {
     if (
       (this.hyperDashDirection > 0 && this.hyperDashTargetPosition < this.catcherXState) ||
       (this.hyperDashDirection < 0 && this.hyperDashTargetPosition > this.catcherXState)
