@@ -55,11 +55,11 @@ test('FOCUSABLE_SELECTOR 含带 href 的链接', () => {
 test('focusableWithin 跳过 hidden 与 inert 子树里的元素', () => {
   const el = (name: string, excluded: boolean): HTMLElement =>
     ({ name, closest: (selector: string) => (excluded && selector === EXCLUDED_ANCESTOR_SELECTOR ? {} : null) }) as unknown as HTMLElement
-  const items = [el('search', false), el('language', false), el('revert-in-inert-slot', true), el('toggle', false)]
+  const items = [el('search', false), el('language-select', false), el('revert-in-inert-slot', true), el('toggle', false)]
   const root = { querySelectorAll: () => items } as unknown as HTMLElement
   assert.deepEqual(
     focusableWithin(root).map((e) => (e as unknown as { name: string }).name),
-    ['search', 'language', 'toggle'],
+    ['search', 'language-select', 'toggle'],
   )
   assert.match(EXCLUDED_ANCESTOR_SELECTOR, /\[inert\]/)
   assert.match(EXCLUDED_ANCESTOR_SELECTOR, /\[hidden\]/)
