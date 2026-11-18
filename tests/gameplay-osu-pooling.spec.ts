@@ -116,7 +116,7 @@ test('多轮游玩不泄漏：canvas 数量恒有界、跨轮堆用量不单调�
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 15_000 })
 
     // 结算页出现后，游玩屏应该已经完全卸载——canvas 归零，PixiApp/渲染器的 dispose() 已执行。
-    await expect(page.locator('canvas')).toHaveCount(0)
+    await expect(page.locator('canvas:not([data-testid="results-accuracy-ring"])')).toHaveCount(0)
 
     heapSamplesBytes.push(await forceGcAndReadHeapUsedBytes(client))
 
