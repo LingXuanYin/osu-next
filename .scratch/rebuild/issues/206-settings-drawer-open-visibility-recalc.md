@@ -1,6 +1,6 @@
 # 206：设置抽屉打开那一帧因根节点 visibility 翻转整树样式重算 11–15 ms
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / 动效起步） · **区域**：外壳 / 设置抽屉
 **来源**：190（c-stage，2026-11-18）的范围外发现，见 `close-2026-11-14/c-stage.md` 与 `c-stage/drawer-toggle-diag.log.txt`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红：扩展 `tests/190-stage-inert.spec.ts`（或新 spec）断言三个舞台下打开帧点击后 150 ms 内最大样式重算 < 3 ms，改前红。
 - [ ] 32c、123、124、190 及设置相关 spec 远端全绿；DPR 1 / DPR 2 截图三轮；impeccable；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `7502c1ef`。c-drawer 做完，并入 7502c1ef（树与实现方 check 9803/9803 相同）。收起态改 content-visibility: hidden + data-leaving，打开帧 11–22 → ~1 ms；时序照官方不变。截图暴露的卡住（暂停并拨到终点后放行，透明度动画的 finished 永不结算）已改为只等位移动画 finish，玩家路径旧代码不卡；先红 206-drawer-leaving spec。远端 141 + 112 + 151 passed。SettingsScreen 子块的 visibility 延迟过渡无开销证据，不开票。报告 close-2026-11-14/c-drawer.md。
