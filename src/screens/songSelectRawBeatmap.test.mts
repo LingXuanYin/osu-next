@@ -102,7 +102,7 @@ function parser(): {
   }
 }
 
-const ref = (contentHash: string, difficultyFilename: string, setId = 'set-1'): ArchiveDifficultyRef => ({ setId, contentHash, difficultyFilename })
+const ref = (contentHash: string, difficultyFilename: string, setId = 'set-1'): ArchiveDifficultyRef => ({ setId, contentHash, difficultyFilename, metadata: { version: difficultyFilename } })
 
 async function expectedStars(text: string, mods: readonly string[]): Promise<number> {
   return (await calculateOsuDifficulty(parseBeatmap(text), mods)).starRating

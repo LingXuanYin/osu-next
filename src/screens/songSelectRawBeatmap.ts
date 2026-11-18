@@ -28,6 +28,9 @@ export interface ArchiveDifficultyRef {
   /** 「重新导入就会变」的内容身份（官方 `DifficultyCacheLookup` 用 `BeatmapInfo` 的身份，等价）。 */
   readonly contentHash: string
   readonly difficultyFilename: string
+  /** 难度名（`[Version]`）。与 `Beatmap.metadata.version` 同形：43i 的测试覆盖钩子（`__ow43iCalculateStarRating`）按难度名认难度，
+   *  导入与过渡屏交给它的是 `Beatmap`、选歌页交的是这个引用，两种来源用同一个读法。 */
+  readonly metadata: { readonly version: string }
 }
 
 export interface RawBeatmapLoaderOptions {
