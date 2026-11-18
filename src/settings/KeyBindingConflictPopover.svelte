@@ -190,6 +190,7 @@
     class:is-leaving={!open}
     data-side={side}
     role="alertdialog"
+    aria-modal="true"
     aria-label={t(K.conflictTitle)}
     aria-describedby="keybinds-conflict-desc"
     tabindex="-1"
