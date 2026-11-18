@@ -180,6 +180,8 @@ export function uiSampleSpec(id: UiSampleId): SoundSpec {
 export interface UiSampleCache {
   samples(id: UiSampleId): Int16Array
   has(id: UiSampleId): boolean
+  /** 235：把别处（预合成的 Worker）算好的采样放进缓存；已经有了就保持原来那段，返回缓存里实际的那段。 */
+  put(id: UiSampleId, samples: Int16Array): Int16Array
 }
 
 export function createUiSampleCache(synthesize: (id: UiSampleId) => Int16Array = (id) => synthSoundSamples(uiSampleSpec(id))): UiSampleCache {
@@ -193,6 +195,12 @@ export function createUiSampleCache(synthesize: (id: UiSampleId) => Int16Array =
       return samples
     },
     has: (id) => cache.has(id),
+    put(id, samples) {
+      const cached = cache.get(id)
+      if (cached) return cached
+      cache.set(id, samples)
+      return samples
+    },
   }
 }
 

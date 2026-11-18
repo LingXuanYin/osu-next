@@ -51,6 +51,16 @@ test('缓存：同一个 id 只合成一次，之后取到的是同一段数据�
   assert.deepEqual(synthesized, ['settingsPopIn'])
 })
 
+test('缓存 put（235）：放进别处算好的采样；已经有了就保持原来那段', () => {
+  const cache = createUiSampleCache(() => new Int16Array(2))
+  const fromWorker = new Int16Array([1, 2, 3])
+  assert.equal(cache.put('settingsPopIn', fromWorker), fromWorker)
+  assert.equal(cache.has('settingsPopIn'), true)
+  assert.equal(cache.samples('settingsPopIn'), fromWorker, 'put 之后取到的是放进去的那段，不再合成')
+  const later = new Int16Array([9])
+  assert.equal(cache.put('settingsPopIn', later), fromWorker, '已经有了：保持原来那段')
+})
+
 test('src/audio/ui/ 下没有二进制音频资源（样本全部由代码合成）', () => {
   const dir = fileURLToPath(new URL('.', import.meta.url))
   const allowed = new Set(['.ts', '.mts', '.svelte'])
