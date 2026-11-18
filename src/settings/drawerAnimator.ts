@@ -78,3 +78,19 @@ export function prewarmDrawerLayout(el: HTMLElement): boolean {
   delete el.dataset.leaving
   return true
 }
+
+/**
+ * 230：整份分区挂齐之后的那一次预热：与 `prewarmDrawerLayout` 一样打上 `data-leaving`，但不在同一个同步段里摘掉，而是撑过一整个渲染帧（两层 rAF：第二层回调在第一帧的样式 / 布局 / 绘制都做完之后）再摘。
+ * 远端 trace 里，同步解锁再锁回的那种预热没有留住布局结果：空闲 2.5 s 之后第一次解锁仍读到 18.8 ms，冷启动点击里也没有 `.drawer-shield` 的「Removed from layout」（它从来没进过布局树）；
+ * 暖态（第一次打开、关闭、再打开）是因为解锁跨过了完整的渲染更新，第二次打开的布局只有 1 ms。抽屉这一帧仍在视口左缘之外、透明，用户看不见；展开 / 滑出（`data-shown` 已写）中途不摘，免得与 `slideDrawer` 抢标记。
+ */
+export function prewarmDrawerFrame(el: HTMLElement): boolean {
+  if (el.dataset.shown !== undefined || el.dataset.leaving !== undefined) return false
+  el.dataset.leaving = 'true'
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (el.dataset.shown === undefined && el.dataset.leaving === 'true') delete el.dataset.leaving
+    }),
+  )
+  return true
+}
