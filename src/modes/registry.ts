@@ -86,6 +86,7 @@ export async function createModeRenderer(mode: RulesetId, playfieldRoot: Contain
  * 目前只有 catch：Argon 图集烘焙（worker 里跑，一个页面会话一次，`startArgonAtlasBake` 返回缓存的同一个 Promise）。
  * 原先烘焙在 `CatchPlayfieldRenderer.create()` 里才发起，那已经是装配链的最后一段；远端 4090 实测烘焙约 1.8–2.0 s，与前面各段串行，
  * 第一局 catch 的装配 ≈ 4.2 s（热页 2.5 s）。提前发起后两段并行。不等它：渲染器 `create()` 照旧 `await` 同一个 Promise。
+ * 203：`App.svelte` 的 `beginPlay` 在点「开始」时就先调一次（比游玩屏挂载早约 0.7–0.9 s），这里的调用拿到的是同一个 Promise；烘焙结果还会落盘，之后的页面会话读盘（`argonAtlasCache.ts`）。
  * 其余模式没有要预热的东西。`bakeDeps` 只给单测注入。
  */
 export function warmModeRenderer(mode: RulesetId, bakeDeps?: ArgonAtlasBakeDeps): void {
