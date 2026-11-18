@@ -7,6 +7,7 @@
   import { untrack } from 'svelte'
   import { t } from '../../i18n/index.ts'
   import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
+  import { animateNow } from '../../design/animateNow.ts'
   import { startRolling } from './counterRolling.ts'
   import { comboTemplate } from './hudGlyphs.ts'
   import { comboPlacement, placementStyle, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
@@ -54,10 +55,11 @@
     const newScale = Math.min(Math.max(currentScale * (wasIncrease ? 1.1 : 0.8), 0.6), 1.4)
     const duration = wasMiss ? 2000 : 500
     popAnimation?.cancel()
-    popAnimation = el.animate([{ transform: `scale(${newScale})` }, { transform: 'scale(1)' }], { duration, easing: OUT_QUINT })
+    // 216：创建即起步（`animateNow`）：官方 `ScaleTo(newScale)` 是瞬时的，`ScaleTo(1, duration, OutQuint)` 在调度那次 `Update` 起步（`ArgonComboCounter.cs:51-56`）。
+    popAnimation = animateNow(el, [{ transform: `scale(${newScale})` }, { transform: 'scale(1)' }], { duration, easing: OUT_QUINT })
     if (wasMiss) {
       flashAnimation?.cancel()
-      flashAnimation = el.animate([{ color: 'rgb(255 0 0)' }, { color: '#fff' }], { duration, easing: OUT_QUINT })
+      flashAnimation = animateNow(el, [{ color: 'rgb(255 0 0)' }, { color: '#fff' }], { duration, easing: OUT_QUINT })
     }
   })
 </script>
