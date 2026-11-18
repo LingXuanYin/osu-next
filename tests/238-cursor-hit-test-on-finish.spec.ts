@@ -31,6 +31,7 @@ interface Reading238 {
   windowFrames: number
   windowMs: number
   done: boolean
+  started: boolean
 }
 interface Window238 {
   __d238: Reading238
@@ -39,7 +40,7 @@ interface Window238 {
 /** 装窗口观察器与计数器（整个文档上观察游玩屏根节点的 `data-play-state`）。前置：菜单光标已建。 */
 async function installProbe(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withResults: 0, windowFrames: 0, windowMs: 0, done: false })
+    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withResults: 0, windowFrames: 0, windowMs: 0, done: false, started: false })
     let inWindow = false
     const orig = document.elementFromPoint.bind(document)
     document.elementFromPoint = (x: number, y: number): Element | null => {
@@ -54,6 +55,7 @@ async function installProbe(page: Page): Promise<void> {
     const cursor = document.querySelector('[data-testid="menu-cursor"]') as HTMLElement
     const begin = (root: Element): void => {
       inWindow = true
+      d.started = true
       const t0 = performance.now()
       const tick = (): void => {
         if (!root.isConnected) {
@@ -84,7 +86,15 @@ async function installProbe(page: Page): Promise<void> {
 }
 
 async function readAndCheck(page: Page, label: string): Promise<void> {
-  await page.waitForFunction(() => (window as unknown as Window238).__d238.done, undefined, { timeout: 15_000 })
+  await page.waitForFunction(() => (window as unknown as Window238).__d238.done, undefined, { timeout: 15_000 }).catch(async (e: unknown) => {
+    const now = await page.evaluate(() => ({
+      d: (window as unknown as Window238).__d238,
+      gameplay: Array.from(document.querySelectorAll('[data-testid="gameplay"]')).map((n) => n.getAttribute('data-play-state')),
+      results: document.querySelectorAll('[data-testid="results"]').length,
+    }))
+    console.log(`238-timeout-${label}`, JSON.stringify(now))
+    throw e
+  })
   const d = await page.evaluate(() => (window as unknown as Window238).__d238)
   test.info().annotations.push({ type: `238-reading-${label}`, description: JSON.stringify(d) })
   console.log(`238-reading-${label}`, JSON.stringify(d))
