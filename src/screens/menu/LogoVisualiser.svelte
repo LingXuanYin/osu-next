@@ -227,6 +227,9 @@
     width: 200%;
     height: 200%;
     transform: translate(-50%, -50%);
+    /* 223：交接的位移与缩放写在本层的 `transform` 上（`MenuLogo.svelte` 的 `setPlacement()`）；自成合成层、光栅比例固定，交接期间只换变换。
+     * 变换在混合元素自己身上（不在祖先上），对页面的加法不受影响。 */
+    will-change: transform;
     pointer-events: none;
     overflow: visible;
     /* 修复轮 4（leader 裁定 2026-09-24 item 5）：官方 `OsuLogo.cs` 把整个 visualiser 挂件本身

@@ -1,6 +1,6 @@
 # 223：共享 logo 交接期间逐帧写 left / top / width / height，十几个子层每帧重光栅
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / 观感 parity） · **区域**：共享 logo（主菜单 ⇄ 选歌页 ⇄ 结算页交接）
 **来源**：219（c-ssraster，2026-11-18）的诊断与范围外发现，见 `close-2026-11-14/c-ssraster.md` 与 `c-ssraster/219/`。
@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 先红：交接期间（主菜单 → 选歌页、结算页 → 选歌页）每帧光栅 / 布局计数断言，改前红。
 - [ ] `05b-r11-blend-additive` 绿；204 结算页用例远端 ×20 全绿；05b 系、129、177、182、187 远端全绿；DPR 1 / DPR 2 交接中途截图三轮（与改前对照）；impeccable；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `71759507`。c-logo 做完，并入 71759507（check 9814/9814）。交接期间写布局量与每帧重光栅已修（结算页→选歌页光栅帧 42–46/55 → 2–3）；204 ×20 由 3/20 红降到 1/20，残余疑为露面帧 visibility 切换整组重画，转 228（leader 裁定：本票主体达标，残余单独开票按官方 Alpha=0 做）。05f:530 单跑必红与本票无关，转 229。报告 close-2026-11-14/c-logo.md。

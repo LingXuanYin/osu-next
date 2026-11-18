@@ -10,6 +10,9 @@
   // 这几层的变换由 SharedLogo 每帧算好（`logoMotion.ts`），经 `setMotion()` 直接写在三处：球与字样与 Impact 所在的 `.menu-logo-visual`、
   // 频谱环的 `<svg>`、ripple。不写在包裹层上：包裹层一旦有 `transform` 就成了隔离组，频谱环的 `plus-lighter` 只能在组内相加
   // （`tests/43j-logo-fade-additive.spec.ts`、`05b-r11-blend-additive.spec.ts` 守这条）；`transform` 写在用 `plus-lighter` 的元素自己身上不影响它对页面相加。
+  // 223：`diameter` 是 SharedLogo 的布局基准，只在停稳时变；交接途中的位移与缩放经 `setPlacement()` 写在按钮、`<svg>`、ripple 圆盘三处自己身上，
+  // 随直径变的量（外发光、字号、Impact 环宽、三角纹缩放、频谱条几何）都与直径成正比，按基准排版再整体缩放，与按实际直径排版相同；
+  // 写死 px 的两处（球的内高光、字样投影）在交接途中跟着缩放，停稳后回到原 px——官方整张 logo 是一张纹理随 `ScaleTo` 缩放，本来就是这样。
   //
   // **Playwright 点击稳定性护栏**（`src/shell/Toolbar.svelte` 已经踩过这个坑）：逐帧在变的缩放绝不能加在可点击元素自身的盒子上——
   // Playwright 要求连续两帧几何稳定才判定「可点」。所以 `<button class="menu-logo">` 只是一块几何恒定（没有交接时）的圆形热区，
@@ -100,6 +103,37 @@
   let lastVisual = ''
   let lastRipple = ''
   let lastVelocity = -1
+  /** 223：交接中的位移与缩放（相对布局基准），恒等时是空串。 */
+  let placement = ''
+
+  /** 频谱环的变换：先居中（盒子是 200%），再放到这一帧的位置与大小，最后是悬停 / 节拍那一串。 */
+  function writeVisualiserTransform(): void {
+    const svg = wrapEl?.querySelector<SVGElement>('.logo-visualiser')
+    if (svg) svg.style.transform = `translate(-50%, -50%) ${placement} ${lastVisual}`
+  }
+
+  /** 写成自定义属性、由圆盘自己的 `transform` 读：外层一旦有 `transform` 就成了隔离组，圆盘的 `plus-lighter` 只能在组内相加。 */
+  function writeRippleTransform(): void {
+    rippleEl?.style.setProperty('--logo-ripple-motion', `${placement} ${lastRipple || 'scale(1)'}`)
+  }
+
+  /**
+   * 223：logo 这一帧相对布局基准的位移（px，圆心之差）与缩放（直径之比），由 SharedLogo 每帧给。写在三个叶子自己身上：按钮（球、字样、Impact、命中区都在里面）、
+   * 频谱环的 `<svg>`、ripple 圆盘——不写在包裹层上，理由同 `setMotion()`。三者的变换原点都是包裹层的中心（按钮与圆盘 `inset: 0`、`<svg>` 居中），
+   * 所以同一串 `translate() scale()` 对三者是同一个几何。没变就不写。
+   */
+  export function setPlacement(dx: number, dy: number, scale: number): void {
+    const x = dx.toFixed(2)
+    const y = dy.toFixed(2)
+    const s = scale.toFixed(5)
+    const next = x === '0.00' && y === '0.00' && s === '1.00000' ? '' : `translate(${x}px, ${y}px) scale(${s})`
+    if (next === placement) return
+    placement = next
+    if (buttonEl) buttonEl.style.transform = placement
+    writeVisualiserTransform()
+    writeRippleTransform()
+  }
+
   /**
    * 117：每帧的容器变换。`visual` 是球、字样、Impact 与频谱环共用的那一串（悬停 × 按下 × 振幅 × 节拍，加拖动位移）；
    * `ripple` 是 ripple 的（只到按下那一层，加拖动位移，缩放另由 `--logo-ripple-scale` 给）。没变就不写。
@@ -109,13 +143,11 @@
     if (visual !== lastVisual) {
       lastVisual = visual
       if (visualEl) visualEl.style.transform = visual
-      const svg = wrapEl?.querySelector<SVGElement>('.logo-visualiser')
-      if (svg) svg.style.transform = `translate(-50%, -50%) ${visual}`
+      writeVisualiserTransform()
     }
     if (ripple !== lastRipple) {
       lastRipple = ripple
-      // 写成自定义属性、由圆盘自己的 `transform` 读：外层一旦有 `transform` 就成了隔离组，圆盘的 `plus-lighter` 只能在组内相加。
-      if (rippleEl) rippleEl.style.setProperty('--logo-ripple-motion', ripple)
+      writeRippleTransform()
     }
     if (Math.abs(trianglesVelocity - lastVelocity) > 1e-3 && trianglesEl) {
       lastVelocity = trianglesVelocity
@@ -263,13 +295,16 @@
     cursor: default;
   }
 
-  /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。 */
+  /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。
+   * 223：`will-change: transform` 让这一层（球、字样、Impact）自成合成层，光栅比例固定：节拍与振幅逐帧改它的缩放、交接逐帧改按钮的位移与缩放（`setPlacement()`），
+   * 合成器只换变换，不重画、不按新比例重光栅（官方是同一张纹理随 `ScaleTo` 缩放）。它在按钮里面、不在频谱环的祖先链上，不影响环对页面的加法。 */
   .menu-logo-visual {
     position: absolute;
     inset: 0;
     display: grid;
     place-items: center;
     pointer-events: none;
+    will-change: transform;
   }
 
   /* 球：官方 logoContainer（CircularContainer，Masking，`OsuLogo.cs:172-213`）。 */
@@ -311,6 +346,8 @@
     mix-blend-mode: plus-lighter;
     opacity: calc(var(--logo-ripple-alpha, 0) * var(--logo-ripple-layer-alpha, 1));
     transform: var(--logo-ripple-motion, scale(1)) scale(var(--logo-ripple-scale, 1));
+    /* 223：同 `.menu-logo-visual`，交接与 ripple 的缩放只换变换、不重光栅；变换在混合元素自己身上，仍对页面做加法。 */
+    will-change: transform;
   }
 
   .menu-logo-face {
