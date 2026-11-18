@@ -83,7 +83,7 @@ test('catch 图集：第一个页面现烘并落盘，同一浏览器的下一�
 })
 
 test('catch 图集烘焙在点「开始」时就发起，不等过渡屏进场与游玩屏挂载', async ({ page }) => {
-  // 真实过渡屏时钟：缺省的快进时钟把进场压成一帧，看不出「点击 → 游玩屏挂载」之间那段（真实时钟下约 0.7–0.9 s）。
+  // 真实过渡屏时钟：缺省的快进时钟把进场压成一帧，看不出「点击 → 游玩屏挂载」之间那段（真实时钟下改前约 0.7–1.4 s）。
   useRealLoaderClock(page)
   const errors = collectPageErrors(page)
   let workerAt: number | null = null
@@ -98,6 +98,6 @@ test('catch 图集烘焙在点「开始」时就发起，不等过渡屏进场�
   expect(workerAt, '创建了图集烘焙 worker').not.toBeNull()
   const afterClick = (workerAt as unknown as number) - clickAt
   test.info().annotations.push({ type: 'worker-created-after-click-ms', description: String(afterClick) })
-  expect(afterClick, `worker 在点击后 ${afterClick} ms 才创建（游玩屏挂载在点击后约 700 ms 以后）`).toBeLessThan(400)
+  expect(afterClick, `worker 在点击后 ${afterClick} ms 才创建（改前游玩屏挂载在点击后约 0.7–1.4 s）`).toBeLessThan(400)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
