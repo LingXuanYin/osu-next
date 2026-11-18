@@ -3,7 +3,8 @@
 // （收起时 `content-visibility: hidden`，约 1100 个元素从没布过局；`handleOpened()` 里聚焦搜索框强制整份布局）。官方 `SettingsOverlay` 常驻且已布局（`SettingsPanel.cs:181-185`）。
 // 修法：抽屉预挂、分区挂齐之后，在空闲期把这一次布局提前付掉（`prewarmDrawerLayout`，`drawerAnimator.ts`）。
 //
-// 判据：同一个页面里，第一次打开（冷）与之后的打开（暖）各量 click 到下一个宏任务的时长，冷的不得比暖的多出一截（冷 ≤ 暖 × 1.5 + 40 ms）。
+// 判据：同一个页面里，第一次打开（冷）与之后的打开（暖）各量 click 到下一个宏任务的时长，冷的不得比暖的多出一截（冷 ≤ 两次暖读数的较大者 × 1.5 + 40 ms）。
+// 暖读数取较大者：暖态单次读数在 15–50 ms 间抖（远端 ×5 里出现过 15.1），取最小值会让阈值被一次低离群值拉到 62 ms 而误红；改前冷读数 144–158 ms，仍远在阈值（≤ 约 108 ms）之上。
 // 用同页的暖读数当基准，是因为绝对毫秒数随机器与负载变；冷 / 暖的差才是「首次布局」这一项。
 // 40 ms 的余量依据：预热之后，冷启动点击任务里的样式 / 布局 / 聚焦已与暖态同量级（trace：冷启动不再有整树 Layout，预解锁读 0.6 ms），
 // 剩下的差在首次绘制与光栅 / GPU 任务（远端 trace：冷 RasterTask 19+10 ms、GPUTask 52 ms，暖态 3–8 ms；见 tools/local/README.md「量长帧先分冷暖」），
@@ -77,7 +78,7 @@ test('冷启动第一次打开设置：click 到下一个宏任务的时长与�
   const warm1 = await openOnce(page)
   await closeAndSettle(page)
   const warm2 = await openOnce(page)
-  const warm = Math.min(warm1, warm2)
+  const warm = Math.max(warm1, warm2)
 
   test.info().annotations.push({ type: 'open-readings', description: `冷 ${cold.toFixed(1)} ms；暖 ${warm1.toFixed(1)} / ${warm2.toFixed(1)} ms` })
   expect(cold, `冷启动第一次打开 ${cold.toFixed(1)} ms，暖态 ${warm.toFixed(1)} ms：冷的不应比暖的多出一截首次样式与布局`).toBeLessThanOrEqual(warm * 1.5 + 40)
