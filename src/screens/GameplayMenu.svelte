@@ -154,8 +154,27 @@
       // 起点定在时间线此刻的读数（= 最近一帧的时刻），不等合成器给 pending 动画分配起点（要再晚一帧），同 `Results.svelte`。
       const now = document.timeline.currentTime
       if (now !== null) fade.startTime = now
+      // 224：淡出期间冻住排版盒。起步那一帧舞台才第一次改排版盒，等它落定的下一帧再读（两个 rAF 之后）。
+      requestAnimationFrame(() => requestAnimationFrame(() => freezeBox(root)))
     }
     return { duration: MENU_FADE_MS }
+  }
+
+  /**
+   * 224：暂停「退出」时游玩屏要等菜单淡出（200 ms）走完才卸载，这 200 ms 里工具栏正从收起滑入，屏幕舞台（`App.svelte` 的 `.screen-fit`，131）逐帧改排版盒的宽（远端 1213 → 1280 px）与缩放（约 1.055 → 1）。
+   * 菜单铺满舞台，排版盒的宽一变，整层重新排版、重新光栅；缩放一变，光栅比例变，又要重新光栅（标题、三个按钮的三角纹、信息文字）。
+   * 远端 trace 按层数（`tests/224-gameplay-menu-exit-raster.spec.ts`，报告 `close-2026-11-14/c-gmexit.md`）：单冻排版盒、单加 `will-change: transform` 都没有用（这一层 17–28 ms 照旧），两样一起才行（约 9 ms，只剩起步那一次）。
+   * 做法照 204 冻结选歌页排版盒（`SongSelect.svelte` 的 `dormantSize`）：宽高钉成固定 px，加样式里常驻的 `will-change: transform`。
+   * 值写进 Web Animation 的关键帧而不是 style / class：186 起退场期间根节点的属性不被改写（`tests/186-large-subtree-outro.spec.ts`），动画不动属性。淡出的时序与曲线（官方 `GameplayMenuOverlay.cs:176-188`，200 ms `Easing.In`）不变。
+   * 代价（与 204 同）：冻住后宽不再随舞台变，菜单在屏上的横向位置随舞台缩放往左漂，淡出的头 100 ms 里最多约 25 px（原先是排版盒变宽把它拉回居中）；
+   * 盒子在屏上也比舞台窄一截（最多约 5%），所以右边用 `padding-right` 多留 8% 的遮罩，内容仍排在原来的宽度里居中。
+   */
+  function freezeBox(root: HTMLElement): void {
+    if (!root.isConnected) return
+    const width = root.offsetWidth
+    const extra = Math.round(width * 0.08)
+    const frame = { boxSizing: 'border-box', width: `${width + extra}px`, paddingRight: `${extra}px`, height: `${root.offsetHeight}px` }
+    root.animate([frame, frame], { duration: MENU_FADE_MS, fill: 'forwards' })
   }
 
   onMount(() => {
@@ -252,12 +271,7 @@
     position: absolute;
     inset: 0;
     z-index: 20; /* 高于 .hud(5) 与 .stage(1)——露出时必须完全盖住游玩画面的交互层 */
-    /* 224：暂停「退出」后菜单要淡出 200 ms，游玩屏等它走完才卸载；这段时间工具栏正从收起滑入，屏幕舞台（`App.svelte` 的 `.screen-fit`，131）逐帧改缩放，
-     * 菜单层的光栅比例跟着每帧变，整层（标题、三个按钮的三角纹、信息文字）每帧重新光栅，加起来每帧约 3 个任务、3–4 ms（远端 / 本机 trace 里按层数，改前 200 ms 内 12–31 个任务）。
-     * `will-change: transform` 让合成器把这一层的光栅比例钉住，舞台缩放只改合成时的变换，不再重新光栅（实测同一窗口 0 个任务）。
-     * 试过但没有用的：冻住根节点排版盒（固定 px 宽高 + `contain`）。排版盒的宽在 200 ms 里只变约 5%，冻住之后光栅个数与毫秒数都没有变化，
-     * 还让菜单随舞台缩放横向漂约 25 px（盒子在屏上不再铺满舞台），所以没有采用。读数与对照见 `close-2026-11-14/c-gmexit.md`。
-     * 常驻而不是只在退场时加：退场起步那一帧才升层会多一次整层光栅。 */
+    /* 224：钉住光栅比例，与脚本里 `freezeBox` 冻住的排版盒配合（原因、读数见那边的注释）。常驻而不是只在退场时加：退场起步那一帧才升层会多一次整层光栅。 */
     will-change: transform;
     display: flex;
     align-items: center;
