@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { HOVER_SETS, UI_SAMPLE_IDS, uiSampleSamples, uiSampleSpec } from './uiSamples.ts'
+import { createUiSampleCache, HOVER_SETS, UI_SAMPLE_IDS, uiSampleSamples, uiSampleSpec, type UiSampleId } from './uiSamples.ts'
 
 test('样本表：七个样本集各有悬停与点击音，加上全部出声点要用的命名样本', () => {
   for (const set of HOVER_SETS) {
@@ -36,6 +36,19 @@ test('循环样本 pauseLoop：平包络，首尾都在过零点附近，首尾�
   assert.equal(uiSampleSpec('pauseLoop').decayRate, 0)
   assert.ok(Math.abs(samples[0]!) < 200)
   assert.ok(Math.abs(samples.at(-1)!) < 600, `末尾 ${samples.at(-1)}`)
+})
+
+test('缓存：同一个 id 只合成一次，之后取到的是同一段数据（合成器只被叫一次）', () => {
+  const synthesized: UiSampleId[] = []
+  const cache = createUiSampleCache((id) => {
+    synthesized.push(id)
+    return new Int16Array(4)
+  })
+  assert.equal(cache.has('settingsPopIn'), false)
+  const first = cache.samples('settingsPopIn')
+  assert.equal(cache.samples('settingsPopIn'), first)
+  assert.equal(cache.has('settingsPopIn'), true)
+  assert.deepEqual(synthesized, ['settingsPopIn'])
 })
 
 test('src/audio/ui/ 下没有二进制音频资源（样本全部由代码合成）', () => {
