@@ -1,6 +1,6 @@
 # 238：通关 / 失败进结算时，游玩屏的光标提供者是否还在登记（待测）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（待核实） · **区域**：光标显示 / 游玩 → 结算
 **来源**：237（c-cursor，2026-11-18）范围外发现，见 `close-2026-11-14/c-cursor.md`。
@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 报告有两条路径的读数。
 - [ ] 若修：新用例远端 ×5 绿；237、结算页相关 spec（49x、129、05e、gameplay-pause-fail）远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `0f0783aa`。c-finishcur 核实无此问题，守卫用例并入 0f0783aa。结算两条路上游玩屏随结算页挂上同刷新卸载，窗口内命中检测 0 次；人为缺陷下守卫全红。报告 close-2026-11-14/c-finishcur.md。
