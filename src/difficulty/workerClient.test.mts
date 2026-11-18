@@ -11,7 +11,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseBeatmap } from '../beatmap/parser.ts'
-import { calculateDifficulty, buildWorkerRequest, __resetDifficultyWorkerClientForTest } from './workerClient.ts'
+import { zipSync } from 'fflate'
+import { calculateDifficulty, calculateDifficultyFromArchive, forgetArchiveDifficulties, buildWorkerRequest, __resetDifficultyWorkerClientForTest } from './workerClient.ts'
+import { ArchiveBeatmapCache } from './archiveDifficulty.ts'
+import { handleArchiveDifficultyRequest, type DifficultyWorkerArchiveRequest } from './worker.ts'
 import { calculateOsuDifficulty } from './osu/calculator.ts'
 import type { RulesetId } from './types.ts'
 
@@ -231,4 +234,101 @@ test('22i：设置值是被 Svelte `$state` 包过的 Proxy（`App.svelte` 的 `
   assert.throws(() => structuredClone(proxied), '前提：Proxy 本身不能被结构化克隆')
   const request = buildWorkerRequest(1, beatmap, 'osu', ['DT'], proxied)
   assert.deepEqual(structuredClone(request).modSettings, plain)
+})
+
+// ---- 250：归档直算——主线程只发字节 / 键、只收属性，谱面对象不过线程边界 ---------------------------------------
+// 假 Worker 在「另一个线程」里跑 `worker.ts` 的同一段处理（`handleArchiveDifficultyRequest` + 自己的 `ArchiveBeatmapCache`），
+// 两个方向都过 `structuredClone`，并记下过边界的每一条消息。改前的链路在这条边界上发的是整份谱面（`buildWorkerRequest` 的 `beatmap`）。
+
+/** 消息里任何一层有没有谱面的形状（`hitObjects` 数组）。 */
+function carriesBeatmap(value: unknown, depth = 0): boolean {
+  if (depth > 6 || value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) return false
+  if ('hitObjects' in value) return true
+  return Object.values(value).some((child) => carriesBeatmap(child, depth + 1))
+}
+
+test('250：calculateDifficultyFromArchive 过 Worker 边界——发出去的只有字节或键，回来的只有属性；数值与直接计算相同；forget 传到 Worker', async () => {
+  const sent: unknown[] = []
+  const received: unknown[] = []
+  class ThreadWorker {
+    static instance: ThreadWorker | null = null
+    readonly cache = new ArchiveBeatmapCache()
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    onmessageerror: (() => void) | null = null
+    constructor() {
+      ThreadWorker.instance = this
+    }
+    postMessage(message: unknown) {
+      const data = structuredClone(message) as { kind?: string; prefix?: string }
+      sent.push(data)
+      if (data.kind === 'forget') {
+        this.cache.forget(data.prefix!)
+        return
+      }
+      void handleArchiveDifficultyRequest(this.cache, data as DifficultyWorkerArchiveRequest).then((response) => {
+        const back = structuredClone(response)
+        received.push(back)
+        this.onmessage?.({ data: back })
+      })
+    }
+    terminate() {}
+  }
+
+  const originalWorker = (globalThis as Record<string, unknown>).Worker
+  ;(globalThis as Record<string, unknown>).Worker = ThreadWorker
+  __resetDifficultyWorkerClientForTest()
+  try {
+    const text = readFileSync(fileURLToPath(new URL('./osu/fixtures/diffcalc-test.osu', import.meta.url)))
+    const archive = zipSync({ 'Diff.osu': new Uint8Array(text) })
+    const key = 'hash-1|Diff.osu'
+    const first = await calculateDifficultyFromArchive({ key, entry: 'diff.osu', archive, retain: true, mode: 'osu', mods: [] })
+    const second = await calculateDifficultyFromArchive({ key, entry: 'diff.osu', archive: null, retain: true, mode: 'osu', mods: ['HR'] })
+
+    const beatmap = loadFixture('diffcalc-test')
+    assert.deepEqual(first, { kind: 'computed', attributes: await calculateOsuDifficulty(beatmap, []) })
+    assert.deepEqual(second, { kind: 'computed', attributes: await calculateOsuDifficulty(beatmap, ['HR']) }, '第二次只发键，Worker 用留着的解析结果')
+    assert.equal(sent.length, 2)
+    assert.ok(sent.every((message) => !carriesBeatmap(message)), '发给 Worker 的消息里不得有谱面')
+    assert.ok(received.every((message) => !carriesBeatmap(message)), 'Worker 回来的消息里不得有谱面')
+    assert.ok(carriesBeatmap(buildWorkerRequest(1, beatmap, 'osu', [])), '前提：判据认得出改前那种消息')
+
+    forgetArchiveDifficulties('hash-1|')
+    assert.equal(ThreadWorker.instance!.cache.size, 0, 'forget 传到 Worker 那一份解析缓存')
+    const third = await calculateDifficultyFromArchive({ key, entry: 'diff.osu', archive: null, retain: true, mode: 'osu', mods: [] })
+    assert.deepEqual(third, { kind: 'not-cached' }, '忘掉之后只发键：Worker 回 not-cached，调用方要带字节再来')
+  } finally {
+    if (originalWorker === undefined) delete (globalThis as Record<string, unknown>).Worker
+    else (globalThis as Record<string, unknown>).Worker = originalWorker
+    __resetDifficultyWorkerClientForTest()
+  }
+})
+
+test('250：Worker 在归档直算在途时崩溃——在途请求改在主线程上算（同一份字节），结果正确；只发键的请求回 not-cached', async () => {
+  class CrashingWorker {
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    onmessageerror: (() => void) | null = null
+    postMessage() {
+      queueMicrotask(() => this.onerror?.())
+    }
+    terminate() {}
+  }
+  const originalWorker = (globalThis as Record<string, unknown>).Worker
+  ;(globalThis as Record<string, unknown>).Worker = CrashingWorker
+  __resetDifficultyWorkerClientForTest()
+  try {
+    const text = readFileSync(fileURLToPath(new URL('./osu/fixtures/nan-slider.osu', import.meta.url)))
+    const archive = zipSync({ 'a.osu': new Uint8Array(text) })
+    const [withBytes, keyOnly] = await Promise.all([
+      calculateDifficultyFromArchive({ key: 'h|a.osu', entry: 'a.osu', archive, retain: false, mode: 'osu', mods: ['DT'] }),
+      calculateDifficultyFromArchive({ key: 'h|b.osu', entry: 'b.osu', archive: null, retain: true, mode: 'osu', mods: [] }),
+    ])
+    assert.deepEqual(withBytes, { kind: 'computed', attributes: await calculateOsuDifficulty(loadFixture('nan-slider'), ['DT']) })
+    assert.deepEqual(keyOnly, { kind: 'not-cached' })
+  } finally {
+    if (originalWorker === undefined) delete (globalThis as Record<string, unknown>).Worker
+    else (globalThis as Record<string, unknown>).Worker = originalWorker
+    __resetDifficultyWorkerClientForTest()
+  }
 })

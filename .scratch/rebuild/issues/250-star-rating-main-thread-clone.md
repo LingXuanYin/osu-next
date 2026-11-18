@@ -1,6 +1,6 @@
 # 250：大难度的谱面在主线程上整份克隆两次（取回解析结果 + 发给星级 Worker），选中集合冻 1.4–1.7 s
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（高，性能） · **区域**：选歌页星级计算 / 谱面解析 Worker
 **来源**：2026-11-19 模块级复查 F N-1，见 `.scratch/rebuild/audit-2026-11-19/F.md`，证据在 `<repo>/.tmp/recheck-2026-11-19/F/`；前情 F-01 / 124。
@@ -33,3 +33,7 @@
 **Acceptance criteria:**
 - [ ] 星级数值不变（单测）。
 - [ ] 先红改前远端红、改后 ×5 绿；124、43 系选歌页 spec、星级相关 spec 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `a5a15a0b`。c-starclone 做完，并入 a5a15a0b（check 9875/9875）。星级改为 Worker 自己从归档字节解析计算，主线程不再持有或克隆大难度谱面；重集最长任务远端 372–806 → 0–55 ms，星级数值逐位不变。测试拖慢补丁随协议静默失效的问题转 256。报告 close-2026-11-14/c-starclone.md。

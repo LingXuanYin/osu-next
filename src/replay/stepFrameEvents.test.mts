@@ -33,3 +33,18 @@ test('27-3b 逐帧：taiko、catch、mania 的每一帧都是按键变化，全�
     { timeMs: 40, important: true },
   ])
 })
+
+test('249 逐帧：catch 的位置帧（Autoplay 的官方帧、Relax 的鼠标位置）不算重要事件，按下与松开算', () => {
+  const frames = [
+    { timeMs: 10, action: { action: 'position', x: 100, timeMs: 10, glideTo: { x: 200, timeMs: 500 } } },
+    { timeMs: 20, action: { action: 'dash', pressed: true, timeMs: 20 } },
+    { timeMs: 30, action: { action: 'position', x: 120, timeMs: 30 } },
+    { timeMs: 40, action: { action: 'dash', pressed: false, timeMs: 40 } },
+  ]
+  assert.deepEqual(stepEventsFromFrames('catch', frames), [
+    { timeMs: 10, important: false },
+    { timeMs: 20, important: true },
+    { timeMs: 30, important: false },
+    { timeMs: 40, important: true },
+  ])
+})
