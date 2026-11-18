@@ -7,6 +7,7 @@
 // 跑在 WAAPI 上（`opacity` / `translate` / `scale` / `rotate` 由合成器推进，不触发布局）；缓动是官方公式取样成的 CSS `linear()`（`officialEasing.ts`，Chromium 113+）。
 // 测试读数：动画进行中 `getComputedStyle` 读到的是当下的动画值，`document.getAnimations()` 能列出每一条轨及其 timing。
 
+import { animateNow } from '../design/animateNow.ts'
 import { linearEasingCss } from '../design/officialEasing.ts'
 
 export type Easing = (t: number) => number
@@ -172,11 +173,11 @@ export function animateProp(el: HTMLElement, prop: MotionProp, segments: readonl
   el.style.setProperty(prop, final)
   const track = buildTrack(current, segments)
   if (track.durationMs <= 0 && delayMs <= 0) return Promise.resolve(true)
-  const animation = el.animate(
+  const animation = animateNow(
+    el,
     track.keyframes.map((k) => ({ [prop]: k.value, offset: k.offset, easing: k.easing })),
     { duration: track.durationMs, delay: delayMs, fill: 'both' },
   )
-  animation.startTime = performance.now()
   map.set(prop, { animation, start: current, segments, delayMs })
   return animation.finished.then(
     () => {

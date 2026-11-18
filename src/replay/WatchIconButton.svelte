@@ -18,6 +18,7 @@
   import { createHoldRepeat } from './holdRepeat.ts'
   import { Easing, applyEasing } from '../storyboard/easing.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { animateNow } from '../design/animateNow.ts'
 
   interface Props {
     icon: IconName
@@ -42,10 +43,7 @@
   let pressed = $state(false)
 
   function flash(): void {
-    layerEl?.animate([{ backgroundColor: 'rgb(255 255 255 / 0.3)' }, { backgroundColor: 'rgb(255 255 255 / 0.1)' }], {
-      duration: 800,
-      easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
-    })
+    if (layerEl) animateNow(layerEl, [{ backgroundColor: 'rgb(255 255 255 / 0.3)' }, { backgroundColor: 'rgb(255 255 255 / 0.1)' }], { duration: 800, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' })
   }
 
   function click(): void {

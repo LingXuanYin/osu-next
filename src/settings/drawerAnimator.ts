@@ -9,6 +9,7 @@
 // 与全站其它处用的 `svelte/easing` 的 `quintOut` 是同一条公式。
 
 import { quintOut } from 'svelte/easing'
+import { animateNow } from '../design/animateNow.ts'
 import { SETTINGS_DRAWER_FADE_MS, SETTINGS_DRAWER_SLIDE_MS } from './settingsDrawerMotion.ts'
 
 const SAMPLES = 64
@@ -48,8 +49,8 @@ export function slideDrawer(el: HTMLElement, shown: boolean): void {
   // 终点位移取基础样式（收起态是 `DRAWER_HIDDEN_TRANSFORM`，显示态是 `none`）。起点读数是像素，终点用同一种写法的 CSS 值。
   const endTransform = shown ? 'translateX(0px)' : DRAWER_HIDDEN_TRANSFORM
   const animations = [
-    el.animate([{ transform: `translateX(${fromX}px)` }, { transform: endTransform }], { duration: SETTINGS_DRAWER_SLIDE_MS, easing }),
-    el.animate([{ opacity: fromOpacity }, { opacity: shown ? 1 : 0 }], { duration: SETTINGS_DRAWER_FADE_MS, easing }),
+    animateNow(el, [{ transform: `translateX(${fromX}px)` }, { transform: endTransform }], { duration: SETTINGS_DRAWER_SLIDE_MS, easing }),
+    animateNow(el, [{ opacity: fromOpacity }, { opacity: shown ? 1 : 0 }], { duration: SETTINGS_DRAWER_FADE_MS, easing }),
   ]
   running.set(el, animations)
   if (!shown) {
