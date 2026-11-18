@@ -161,6 +161,9 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
     })
     await page.getByTestId('toolbar-home').click()
   }
+  // 画面上看得到淡出：退场期间标题楔形那一点上最上层的是选歌页，不是随后挂上的主菜单（官方退出的屏走完变换才过期，在恢复的屏之上，osu-framework `ScreenStack.cs:153,318`）。
+  // 退场中的选歌页不接指针，命中测试会跳过它，所以用 CDP 的 `ignorePointerEventsNone` 取绘制上的最上层。
+  const topIsSelect = await topmostInSelect(page, 200, 95)
   await page.waitForTimeout(900)
   const s = await stopSampler<RootReading | null>(page)
   artifact(`A04-${how}`, { mark: s.mark, rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
@@ -179,8 +182,28 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   artifact(`A04-${how}-fit`, { err, n: fading.length })
   expect(err, '淡出曲线 vs 1 − OutQuint(t/300)（按动画自己的时刻配对）').toBeLessThan(0.06)
   expect(early.filter((r) => r.v !== null).every((r) => r.v!.pe === 'none'), '退场期间不接指针').toBe(true)
+  expect(topIsSelect, '退场期间选歌页画在主菜单之上（否则淡出被主菜单的舞台背景整个盖住，看到的是一帧切换）').toBe(true)
   await expect(page.getByTestId('song-select'), '淡出走完后卸载（回主菜单 = 选歌页退出栈）').toHaveCount(0)
   expect(errors).toEqual([])
+}
+
+/** 视口坐标 (x, y) 上绘制的最上层节点（不管 `pointer-events`）在不在选歌页子树里；那一刻没有选歌页返回 false。 */
+async function topmostInSelect(page: Page, x: number, y: number): Promise<boolean> {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('DOM.getDocument', { depth: 0 })
+    const { backendNodeId } = (await cdp.send('DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: false, ignorePointerEventsNone: true })) as { backendNodeId: number }
+    const { object } = (await cdp.send('DOM.resolveNode', { backendNodeId })) as { object: { objectId?: string } }
+    if (!object.objectId) return false
+    const r = (await cdp.send('Runtime.callFunctionOn', {
+      objectId: object.objectId,
+      functionDeclaration: 'function () { const m = document.querySelector(\'[data-testid="song-select"]\'); return !!m && (m === this || m.contains(this)) }',
+      returnByValue: true,
+    })) as { result: { value?: boolean } }
+    return r.result.value === true
+  } finally {
+    await cdp.detach().catch(() => {})
+  }
 }
 
 test('A-04 选歌页按 Esc 回主菜单：选歌页 300 ms OutQuint 淡出后才卸载（SongSelect.cs:701-703 OnExiting）', async ({ page }) => {
