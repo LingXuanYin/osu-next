@@ -31,18 +31,24 @@ export function calculateStarRatingReal(beatmap: Beatmap, mode: RulesetId, mods:
   return calculateDifficulty(beatmap, mode, mods, settings).then((attributes) => attributes.starRating)
 }
 
-/** 22i：`settings` 是 mod 的设置值（缺的取默认），与 mods 一起进计算器。 */
-type StarCalculator = (beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings?: SelectedModSettings) => Promise<number>
+/** 22i：`settings` 是 mod 的设置值（缺的取默认），与 mods 一起进计算器。`S` 是交给计算器的难度（见 `StarRatingFollowerOptions`）。 */
+export type StarCalculator<S = Beatmap> = (source: S, mode: RulesetId, mods: readonly string[], settings?: SelectedModSettings) => Promise<number>
 
 /**
- * 两屏共用的星级计算入口。43i 的测试覆盖钩子（`globalThis.__ow43iCalculateStarRating`）**每次调用时**读一遍，不是构造时捕获——
- * 端到端用例可以在页面加载之后随时替换 / 恢复；生产环境不挂它时走的完全是真实计算。
+ * 给一个真实计算套上两屏共用的那一层：记诊断日志，并让 43i 的测试覆盖钩子（`globalThis.__ow43iCalculateStarRating`）有机会接管。
+ * 钩子**每次调用时**读一遍，不是构造时捕获——端到端用例可以在页面加载之后随时替换 / 恢复；生产环境不挂它时走的完全是真实计算。
+ * 250：选歌页交给钩子的是归档里的难度引用（`ArchiveDifficultyRef`，没有谱面），导入与过渡屏交的是 `Beatmap`。
  */
-export const calculateStarRatingForDisplay: StarCalculator = (beatmap, mode, mods, settings) => {
-  calculationLog.push(`${mode}|${[...mods].sort().join(',')}`)
-  const override = (globalThis as { __ow43iCalculateStarRating?: StarCalculator }).__ow43iCalculateStarRating
-  return typeof override === 'function' ? override(beatmap, mode, mods, settings) : calculateStarRatingReal(beatmap, mode, mods, settings)
+export function starCalculatorForDisplay<S>(real: StarCalculator<S>): StarCalculator<S> {
+  return (source, mode, mods, settings) => {
+    calculationLog.push(`${mode}|${[...mods].sort().join(',')}`)
+    const override = (globalThis as { __ow43iCalculateStarRating?: StarCalculator<S> }).__ow43iCalculateStarRating
+    return typeof override === 'function' ? override(source, mode, mods, settings) : real(source, mode, mods, settings)
+  }
 }
+
+/** 两屏共用的星级计算入口（手里有整份谱面的那一侧：导入、过渡屏）。 */
+export const calculateStarRatingForDisplay: StarCalculator = starCalculatorForDisplay(calculateStarRatingReal)
 
 /** 供测试读的快照。 */
 export interface StarCacheSnapshot {
