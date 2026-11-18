@@ -20,13 +20,13 @@
 
 ### 先红后绿
 
-- 先红 `470366b3`（只有用例）远端 ×2：新增三条里提示卡与恢复钮各 2/2 红，原因都是「创建后第 3 帧 currentTime 才 > 0」；连击数 2/2 绿（改前已是第 2 帧，见上）；原 6 条存量用例 12/12 绿，说明新的取值对照在改前的写法上、对已经修好的 208 各处没有误报。`readings/red1.log`。
-- 改后 `7417a3f7` 远端 ×3：27 passed。提示卡 1 帧起步，恢复钮 1–2 帧，连击数 1–2 帧；取值偏离 0。`readings/green1.log`、`readings/red-green-summary.txt`。
-- 人为缺陷（临时分支 `tmp/c-anim2-mut`，`de65d1f6`，只去掉 `startNow` 里的向前填充，已不在本分支）远端 ×3：27 条里 18 红，全部是取值偏离曲线（208 的 9 组与 216 的连击数 `transform`、恢复钮出现 / 退出 / 悬停层都红；208 首版 121 才抓到的第一帧闪烁，202 现在自己能抓到），`readings/mutant1.log`。时钟指针 `rotate` 在该缺陷下读到 `Infinity` 帧是另一条无限循环轨的既有记录，同样因为缺陷而红，与本票无关。
+- 先红 `470366b3`（只有用例）远端 ×2：新增三条里提示卡与恢复钮各 2/2 红，原因都是「创建后第 3 帧 currentTime 才 > 0」；连击数 2/2 绿（改前已是第 2 帧，见上）；原 6 条存量用例 12/12 绿，说明新的取值对照在改前的写法上、对已经修好的 208 各处没有误报。`readings/red1.txt`。
+- 改后 `7417a3f7` 远端 ×3：27 passed。提示卡 1 帧起步，恢复钮 1–2 帧，连击数 1–2 帧；取值偏离 0。`readings/green1.txt`、`readings/red-green-summary.txt`。
+- 人为缺陷（临时分支 `tmp/c-anim2-mut`，`de65d1f6`，只去掉 `startNow` 里的向前填充，已不在本分支）远端 ×3：27 条里 18 红，全部是取值偏离曲线（208 的 9 组与 216 的连击数 `transform`、恢复钮出现 / 退出 / 悬停层都红；208 首版 121 才抓到的第一帧闪烁，202 现在自己能抓到），`readings/mutant1.txt`。时钟指针 `rotate` 在该缺陷下读到 `Infinity` 帧是另一条无限循环轨的既有记录，同样因为缺陷而红，与本票无关。
 
 ### 回归（远端）
 
-`7417a3f7` 远端：123 passed（112 + 11），0 failed，`readings/reg1.log`。并入最新集成分支（`44df2617`，213 并入，与本票文件无交集）后本机 `npm run check` 退出 0（`check-tail.txt`）。受影响 spec：05b-menu-tips、07b-hud-argon、117、118、121、32d、32f、39i、46a、46d2b-tip-wrap、50b、33d-i18n）。
+`7417a3f7` 远端：123 passed（112 + 11），0 failed，`readings/reg1.txt`。并入最新集成分支（`44df2617`，213 并入，与本票文件无交集）后本机 `npm run check` 退出 0（`check-tail.txt`）。受影响 spec：05b-menu-tips、07b-hud-argon、117、118、121、32d、32f、39i、46a、46d2b-tip-wrap、50b、33d-i18n）。
 
 ### 视觉（DPR 2，动画暂停后拨到指定时刻，元件级截图，亲眼看了 PNG）
 
