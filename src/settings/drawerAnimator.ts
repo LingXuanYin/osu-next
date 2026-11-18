@@ -94,3 +94,18 @@ export function prewarmDrawerFrame(el: HTMLElement): boolean {
   )
   return true
 }
+
+/**
+ * 230：把「第一次聚焦设置搜索框」的一次性成本摊到空闲期。远端按 API 计时（冷 / 暖同一页）：冷启动点击任务里 `focus()` 18.3 ms，暖态 2.2 ms，其余 API 冷暖无差；
+ * 探针 22 在页面上先聚焦再失焦一个临时输入框，冷 `focus()` 降到 3.4 ms。首次聚焦输入框要付样式（`:focus` / `:focus-visible`）与文本输入客户端的初始化。要在 `data-leaving` 已打上（内容参与渲染）时调。
+ * 只在页面没有任何焦点（`activeElement` 是 body）时做，免得抢走别处正在输入的焦点；聚焦后立刻失焦。
+ */
+export function prewarmDrawerFocus(el: HTMLElement): boolean {
+  const active = document.activeElement
+  if (active !== null && active !== document.body && active !== document.documentElement) return false
+  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+  if (!search) return false
+  search.focus({ preventScroll: true })
+  if (document.activeElement === search) search.blur()
+  return true
+}
