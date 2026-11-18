@@ -16,6 +16,7 @@ import { gotoSongSelect } from './navigation'
 import { installTrackTimeCapture } from './trackTime'
 import { readVisibility, SEEK_TOL_MS, type VisibilitySnapshot, type TaikoVisibilitySnapshot } from './visibility22h'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
+import { GAMEPLAY_CANVAS } from './gameplayCanvas'
 
 export type { VisibilitySnapshot, TaikoVisibilitySnapshot }
 export { readVisibility, SEEK_TOL_MS }
@@ -295,12 +296,14 @@ export async function stageBox(page: Page): Promise<Stage> {
 
 export async function readGlPixels(page: Page, pts: readonly (readonly [number, number])[]): Promise<([number, number, number] | null)[]> {
   return page.evaluate(
-    (points) =>
-      new Promise<([number, number, number] | null)[]>((resolve) => {
+    ({ points, sel }) =>
+      new Promise<([number, number, number] | null)[]>((resolve, reject) => {
         requestAnimationFrame(() => {
-          const c = (document.querySelector('[data-testid="playfield-stage"] canvas') ?? document.querySelector('canvas')) as HTMLCanvasElement | null
-          const gl = (c?.getContext('webgl2') ?? c?.getContext('webgl')) as WebGL2RenderingContext | null
-          if (!c || !gl) return resolve(points.map(() => null))
+          // 游玩画布（`GAMEPLAY_CANVAS`，`gameplayCanvas.ts`）：找不到就报错，不回退到页上别的 canvas（221）。
+          const c = document.querySelector(sel) as HTMLCanvasElement | null
+          if (!c) return reject(new Error(`找不到游玩画布（${sel}）；不回退到页上别的 canvas`))
+          const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGL2RenderingContext | null
+          if (!gl) return resolve(points.map(() => null))
           const rect = c.getBoundingClientRect()
           const W = gl.drawingBufferWidth
           const H = gl.drawingBufferHeight
@@ -317,7 +320,7 @@ export async function readGlPixels(page: Page, pts: readonly (readonly [number, 
           resolve(out)
         })
       }),
-    pts.map((p) => [p[0], p[1]] as [number, number]),
+    { points: pts.map((p) => [p[0], p[1]] as [number, number]), sel: GAMEPLAY_CANVAS },
   )
 }
 

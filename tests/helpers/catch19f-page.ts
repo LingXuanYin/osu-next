@@ -17,6 +17,7 @@ import { DEFAULT_DIM_LEVEL } from '../../src/screens/background/backgroundVisual
 import type { CatchObjectsSnapshot } from '../../src/modes/catch/CatchPlayfieldRenderer.ts'
 import { parkPointerOffLoaderColumn } from './loaderPointer'
 import { syncCanvasFrames } from './frameSync'
+import { GAMEPLAY_CANVAS } from './gameplayCanvas'
 
 export type { CatchObjectsSnapshot, Image }
 export { at }
@@ -191,12 +192,14 @@ export const patchMean = (img: Image, clip: Clip, dpr: number, xCss: number, yCs
 
 async function readbackPoints(page: Page, pts: readonly (readonly [number, number])[]): Promise<(number[] | null)[]> {
   return page.evaluate(
-    (pts) =>
-      new Promise<(number[] | null)[]>((resolve) => {
+    ({ pts, sel }) =>
+      new Promise<(number[] | null)[]>((resolve, reject) => {
         requestAnimationFrame(() => {
-          const c = (document.querySelector('[data-testid="playfield-stage"] canvas') ?? document.querySelector('canvas')) as HTMLCanvasElement | null
-          const gl = (c?.getContext('webgl2') ?? c?.getContext('webgl')) as WebGL2RenderingContext | null
-          if (!c || !gl) return resolve(pts.map(() => null))
+          // 游玩画布（`GAMEPLAY_CANVAS`，`gameplayCanvas.ts`）：找不到就报错，不回退到页上别的 canvas（221）。
+          const c = document.querySelector(sel) as HTMLCanvasElement | null
+          if (!c) return reject(new Error(`找不到游玩画布（${sel}）；不回退到页上别的 canvas`))
+          const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGL2RenderingContext | null
+          if (!gl) return resolve(pts.map(() => null))
           const rect = c.getBoundingClientRect()
           const W = gl.drawingBufferWidth
           const H = gl.drawingBufferHeight
@@ -213,7 +216,7 @@ async function readbackPoints(page: Page, pts: readonly (readonly [number, numbe
           resolve(out)
         })
       }),
-    pts.map((p) => [p[0], p[1]] as [number, number]),
+    { pts: pts.map((p) => [p[0], p[1]] as [number, number]), sel: GAMEPLAY_CANVAS },
   )
 }
 
