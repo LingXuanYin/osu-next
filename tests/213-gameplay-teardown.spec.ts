@@ -15,6 +15,7 @@
 //   1. 同步段 ≤ `SYNC_SPAN_MAX_MS`（改前远端 4.1–12.2 ms，改后 0.6–1.3 ms）；
 //   2. 每个切片任务 ≤ 16.7 ms（改后远端最大 6.4 ms）；
 //   3. 卸载的重活确实做完了：切片数 ≥ 5（渲染器、喷泉、场景、入场层、Pixi 应用）、且最后一个切片在退出后 4 s 内结束。
+// 另一条用例守「取 Pixi 应用之前先结清排着的归还」（`acquirePixiApp` 的 flush），读法见它自己的注释。
 import { test, expect, type Page, type Browser } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -140,6 +141,50 @@ function read(events: readonly Ev[]): Reading {
     lastSliceEndMs: sliceEnd.length === 0 ? -1 : ms(sliceEnd[sliceEnd.length - 1]!.ts - click.ts),
   }
 }
+
+// 归还排在空闲时段之后，下一局取 Pixi 应用之前必须先把它做完（`PixiApp.ts` 的 `acquirePixiApp` 先 `flush`）：
+// 否则池里的应用还算「借着」，下一局会另建一个不入池的（141 的复用被悄悄打破，每局重付 188 ms 的 `app.init`）。
+// 让空闲回调永远不触发，上一局的重活就一直排着，只有 `acquirePixiApp` 的 flush 能把它们做完：退出后立刻再开一局，Pixi 应用仍整页只初始化一次、是同一块 canvas。
+test('退出后立刻再开一局，上一局的归还还排着：取 Pixi 应用之前先结清，应用仍是同一个（141 的复用不被打破）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __inits213: number; __canvas213?: HTMLCanvasElement }
+    w.__inits213 = 0
+    ;(globalThis as unknown as { __PIXI_APP_INIT__?: (app: unknown) => void }).__PIXI_APP_INIT__ = (): void => {
+      w.__inits213++
+    }
+    // 空闲回调永远不触发：队列只能被 flush 清空。
+    window.requestIdleCallback = (): number => 0
+    window.cancelIdleCallback = (): void => {}
+  })
+  await setup(page)
+  const probe = (): Promise<{ inits: number; same: boolean; canvases: number }> =>
+    page.evaluate(() => {
+      const w = window as unknown as { __inits213: number; __canvas213?: HTMLCanvasElement }
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="playfield-stage"] canvas')
+      if (canvas && !w.__canvas213) w.__canvas213 = canvas
+      return { inits: w.__inits213, same: canvas !== null && canvas === w.__canvas213, canvases: document.querySelectorAll('canvas').length }
+    })
+  for (let round = 0; round < 3; round++) {
+    await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
+    await difficultyRow(page, VERSION).getByTestId('start-difficulty').click()
+    await parkPointerOffLoaderColumn(page)
+    await waitForGameplayPlaying(page)
+    const during = await probe()
+    expect(during.inits, `第 ${round + 1} 局：Pixi 应用整页只初始化一次`).toBe(1)
+    expect(during.same, `第 ${round + 1} 局：用的是第一局那一块 canvas`).toBe(true)
+    expect(during.canvases, `第 ${round + 1} 局：游玩中 canvas 恒为 1 个`).toBe(1)
+    await page.waitForTimeout(800)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.getByTestId('pause-quit').click()
+    await expect(page.getByTestId('song-select')).not.toHaveClass(/is-exiting/, { timeout: 10_000 })
+    // 卸载同步做的那一步：canvas 已移出 DOM（归还本身还排着）。
+    await expect(page.locator('canvas')).toHaveCount(0)
+  }
+  expect(errors).toEqual([])
+})
 
 test('暂停菜单「退出」回选歌页：游玩屏卸载的重活不压在退出后的帧里（DPR 2）', async ({ page, browser }) => {
   const errors = collectPageErrors(page)
