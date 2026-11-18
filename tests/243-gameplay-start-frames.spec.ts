@@ -18,11 +18,12 @@ import { firstRunDismissedStorage } from './helpers/firstRunStorage41'
 /** 起播后量多长（ms）。 */
 const WINDOW_MS = 500
 /**
- * 最长帧的上限（ms）。依据（远端 RTX 4090 D、60 Hz，各 ×5，报告 `close-2026-11-14/c-start.md` 243 节）：改前两种场景的最长帧 150–250 ms，改后 33–67 ms。
+ * 最长帧的上限（ms）。依据（远端 RTX 4090 D、60 Hz，两种场景各 ×5 跑两批，报告 `close-2026-11-14/c-start.md` 243 节）：改前最长帧 150–267 ms（20 次全红），
+ * 改后 33–83 ms（20 次）。取 120：两边各留约两帧（16.7 ms）的余量。
  * 与帧率挂钩的下限：至少是开局前选歌页静止时帧间隔中位数的 4 倍（本机远程桌面下 rAF 约 31 ms，远端 16.7 ms）。
  * 基准不取起播前的加载期：照常加载时起播前那 1 s 正是装配期，帧本来就稀（远端改前中位数 83–133 ms），拿它当基准会把上限抬到 300–500 ms。
  */
-const LIMIT_MS = 100
+const LIMIT_MS = 120
 
 /** 页内逐帧记 rAF 时刻，并记下 `data-play-state` 变成 `playing` 的时刻。要在导航之前装。 */
 async function installFrameLog(page: Page): Promise<void> {
