@@ -21,7 +21,7 @@
 // 属性是立即生效的。本产品照做：`MainMenu.svelte` 的 `.menu-stage` 上声明 `--mm-expand-delay: 150ms`，
 // 只有「展开态」那一侧的过渡带它（CSS 过渡取变化后那一侧的样式）；`MainMenuButton.svelte` 的宽度/负边距与
 // 标签不透明度、`MainMenu.svelte` 的 `.mm-band` 与 `.mm-area`（按钮区整块淡入，官方 `ButtonArea.cs:75-86` 的
-// `InternalChild.FadeTo(…, 300)`，线性）都引用它。logo（`MenuLogo.svelte` 的 `.menu-logo-wrap`）不引用。
+// `InternalChild.FadeTo(…, 300)`，线性）都引用它。logo（`MenuLogo.svelte` 的按钮 `menu-logo`）不引用。
 //
 // 按钮区整块淡入（05d 第 7 条）：`.mm-area` 的 `opacity` 在展开方向 0 → 1、时长 300 ms（`--duration-fast`）、前面多 150 ms；
 // 收起方向 1 → 0、300 ms、不延迟（`ButtonArea.cs:83` 的 `FadeTo(…, 300)` 两个方向相同：不延迟不等于瞬间）。线性的判据见下面用例里的
@@ -113,7 +113,8 @@ async function startProbe(page: Page, action: 'click' | 'escape'): Promise<void>
     const read = (): Omit<Sample, 't' | 'pn'> => ({
       play: rect(must('[data-testid="menu-button-play"]')),
       settings: rect(must('[data-testid="menu-button-settings"]')),
-      logo: rect(must('.menu-logo-wrap')),
+      // 223：看得见的 logo 尺寸是按钮带变换的盒子；`.menu-logo-wrap` 在动画途中是布局基准，不跟着变。
+      logo: rect(must('[data-testid="menu-logo"]')),
       band: rect(must('.mm-band')),
       area: Number(getComputedStyle(must('.mm-area')).opacity),
     })
