@@ -171,12 +171,13 @@ test('groupRows(lastPlayed)：今天/昨天/上周/上个月/N 个月前/5 个�
 
   const groups = groupRows(rows, 'lastPlayed', { lastPlayedMap, nowMs: NOW })
   assert.deepEqual(
-    groups.map((g) => g.key),
+    groups.map((g) => g.title),
     ['今天', '昨天', '上周', '上个月', '1 个月前', '4 个月前', '5 个月以前', '从未游玩'],
   )
   assert.deepEqual(groups.map((g) => g.rows.length), [1, 1, 1, 1, 1, 1, 1, 1])
   // "从未游玩" 必须排在最后（对齐官方 `int.MaxValue`），不是随便挤在中间的一个桶。
-  assert.equal(groups.at(-1)!.key, '从未游玩')
+  assert.equal(groups.at(-1)!.key, 'date:never')
+  assert.equal(groups.at(-1)!.title, '从未游玩')
   assert.equal(groups.at(-1)!.rows[0].diff.beatmapMd5, 'never')
 })
 
@@ -187,13 +188,13 @@ test('groupRows(lastPlayed)：同一天玩过的多份谱面落进同一个桶',
     ['b', NOW - 2 * 60 * 60 * 1000],
   ])
   const groups = groupRows(rows, 'lastPlayed', { lastPlayedMap, nowMs: NOW })
-  assert.deepEqual(groups.map((g) => g.key), ['今天'])
+  assert.deepEqual(groups.map((g) => g.title), ['今天'])
   assert.equal(groups[0].rows.length, 2)
 })
 
 test('groupRows(lastPlayed)：不传 lastPlayedMap 时全部落进"从未游玩"，不能悄悄当成"今天"', () => {
   const rows = [row('a'), row('b')]
   const groups = groupRows(rows, 'lastPlayed', { nowMs: NOW })
-  assert.deepEqual(groups.map((g) => g.key), ['从未游玩'])
+  assert.deepEqual(groups.map((g) => g.title), ['从未游玩'])
   assert.equal(groups[0].rows.length, 2)
 })
