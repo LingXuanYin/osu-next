@@ -69,7 +69,7 @@
 - 远端 `c-stage-reg-1`（提交 `<pruned>`）：`32b 32c 32d 32e 32f 41 09b 118 123 124-ux-perf` 132 passed、0 failed。
 - 远端 `c-stage-reg-2b`（提交 `01674697`，最终代码）：`05b-main-menu-overlay-gating 05b-confirm-dialog-stacking 46a-a11y 16e-loader-settings 38f-global-actions 44e-ui-sounds-overlays 43l 49y 47o 16b-loader-flow 169 131 117 shell-toolbar-jukebox 50h-menu-parallax 42-confirm-dialog 16c-skip-intro 16d-restart-loader 34c-drag-drop-import 46i-dropdown` 两块合计 290 passed、0 failed（含 `42-confirm-dialog`，这次没红）。
 - 远端 `c-stage-final-3`（`01674697`，190 本 spec ×5）：30 passed。
-- 远端 `c-stage-final-4`（并入集成分支 `f975e017` 之后的 `3845ef36`；190 ×3、32c ×3、41 ×3）：报告写完时还在排队，结果写进返回消息。
+- 远端 `c-stage-final-4`（并入集成分支 `f975e017` 之后的 `3845ef36`；190 ×3、32c ×3、41 ×3）：159 passed、0 failed。
 - 本机 `--gpu`（`node tools/local/e2e.mjs c-stage 42811 --gpu tests/190-stage-inert.spec.ts`，最终代码）：6 passed。
 
 ## 本机先发现、远端没发现的一处（已修）
