@@ -207,7 +207,11 @@ async function settingsRound(page: Page, browser: Browser, label: string): Promi
   })
   await expectReleased(page, `${label} 关闭`)
   await expectNeverInert(page, label)
-  test.info().annotations.push({ type: `190-recalc-${label}`, description: JSON.stringify({ stageElements: elements, open: recalcAfterClick(openEv), close: recalcAfterClick(closeEv) }) })
+  const openRecalc = recalcAfterClick(openEv)
+  test.info().annotations.push({ type: `190-recalc-${label}`, description: JSON.stringify({ stageElements: elements, open: openRecalc, close: recalcAfterClick(closeEv) }) })
+  // 206：打开那一帧不再翻转抽屉根上的继承属性（原先 `data-shown` 把 `visibility` 从 hidden 翻成 visible，约 1100 个元素整树重算，11–15 ms）。
+  // 点击后 150 ms 内最大单次样式重算 < 3 ms（190 之后关闭一侧已是 0.6–1.1 ms）。软断言：失败时读数照样落注解。
+  expect.soft(openRecalc.maxMs, `${label}：打开那一帧最大样式重算 ${openRecalc.maxMs} ms（元素数 ${openRecalc.maxElements}）应 < 3 ms`).toBeLessThan(3)
   expect(errors).toEqual([])
 }
 
