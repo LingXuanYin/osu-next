@@ -1,6 +1,6 @@
 # 233：暂停「退出」回选歌页的窗口里，选歌页各层随舞台缩放每帧重光栅（204 暂停用例仍 test.fixme）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：选歌页 / 舞台缩放
 **来源**：224（c-gmexit，2026-11-18）范围外发现，见 `close-2026-11-14/c-gmexit.md`（224 合并后）与 `.scratch/rebuild/issues/204-songselect-reveal-raster-stall.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 204 暂停用例去掉 `test.fixme`，远端 ×20 读数写进报告（目标全绿；不全绿则写明剩余长帧的 trace 归因）。
 - [ ] 改前改后逐帧位置对比与截图三轮写进报告；204 整份、129、131、177、16b-s4、183、213、47u 远端全绿；impeccable detect 处理完；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `9a8d6743`。c-pauseexit 诊断完，报告并入 9a8d6743，没有产品改动。leader 裁定：不放宽 204 暂停判据，也不重开 131/212 的舞台写法。露面后第 2 个间隔的 50 ms 与 231 归因的三角纹逐个蒙版（露面时新建 24 个带蒙版层）吻合，先等 234 并入，再在集成分支上重测 204 暂停用例（基线与 nofit 变体各 ×10），按读数定判据或再开票。报告 close-2026-11-14/c-pauseexit.md。
