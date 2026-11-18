@@ -5,9 +5,9 @@
 //  - 第二个页面：cache === 'hit'，不再创建烘焙之外的任何东西，`bakeMs`（读盘 + 展开）明显小于第一页的烘焙。
 // 数据逐字节一致由单测钉（`argonAtlasCache.test.mts`：读回的 RGBA = 同步烘焙），这里读的是真实 IndexedDB 路径与 worker 的接线。
 
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Worker } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { dataUriToBytes } from './helpers/skin39c-catch'
@@ -80,4 +80,24 @@ test('catch 图集：第一个页面现烘并落盘，同一浏览器的下一�
   expect(second.mode).toBe('worker')
   expect([second.width, second.height]).toEqual([first.width, first.height])
   expect(second.bakeMs, `读盘 ${second.bakeMs} ms 应明显快于现烘 ${first.bakeMs} ms`).toBeLessThan(first.bakeMs / 2)
+})
+
+test('catch 图集烘焙在点「开始」时就发起，不等过渡屏进场与游玩屏挂载', async ({ page }) => {
+  // 真实过渡屏时钟：缺省的快进时钟把进场压成一帧，看不出「点击 → 游玩屏挂载」之间那段（真实时钟下约 0.7–0.9 s）。
+  useRealLoaderClock(page)
+  const errors = collectPageErrors(page)
+  let workerAt: number | null = null
+  page.on('worker', (worker: Worker) => {
+    if (/argonAtlas/i.test(worker.url()) && workerAt === null) workerAt = Date.now()
+  })
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-203.osz', mimeType: 'application/octet-stream', buffer: buildCatchOsz() })
+  const clickAt = Date.now()
+  await page.getByTestId('start-difficulty').first().click()
+  await waitForGameplayPlaying(page)
+  expect(workerAt, '创建了图集烘焙 worker').not.toBeNull()
+  const afterClick = (workerAt as unknown as number) - clickAt
+  test.info().annotations.push({ type: 'worker-created-after-click-ms', description: String(afterClick) })
+  expect(afterClick, `worker 在点击后 ${afterClick} ms 才创建（游玩屏挂载在点击后约 700 ms 以后）`).toBeLessThan(400)
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
