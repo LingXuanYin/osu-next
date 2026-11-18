@@ -5,7 +5,8 @@
 // **一帧记的是"动作"，不是物理键**（票面原话）：`action` 原样保存 `ModeRuleset.applyInput()` 的实参
 // ——那个类型本来就是各模式自己的语义动作（osu! 是 `{x,y,timeMs,kind}` 光标坐标；taiko 是
 // `{type,action,timeMs}`，`action` 是 `centreLeft`/`rimLeft` 这类咚咔语义，不是键盘物理键；
-// catch 是 `{action:'moveLeft'|'moveRight'|'dash', pressed, timeMs}`；mania 是
+// catch 是 `{action:'moveLeft'|'moveRight'|'dash', pressed, timeMs}`，或接盘的绝对位置 `{action:'position', x, timeMs, glideTo?}`
+// （Relax 的鼠标位置与 Autoplay 的官方式位置帧，249；`glideTo` 是下一帧，两帧之间线性插值）；mania 是
 // `{column,action:'press'|'release',timeMs}`）。改键（32 号票范围）只改变"哪个物理键映射到哪个
 // 动作"这一层，不改变这里存的动作本身，所以旧回放天然不受改键影响——见 `codec.ts` 头注释的
 // 结构性证明。
