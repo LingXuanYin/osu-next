@@ -5,12 +5,12 @@
 //
 // 本仓 197 的诊断：挂起期间选歌页 `visibility: hidden`，合成器丢掉它的分块；露面时整页的分块一齐变成「画这一帧必需」，
 // GPU 进程主线程一口气光栅 80–170 ms（DPR 2），期间 Viz 出不了帧，露面后第 3–5 帧空档 50–100 ms（暖档）。
-// 读法：DPR 2、1280×720，同一个浏览器里连走三遍（r0 冷，r1 / r2 暖）；露面 = 选歌页根节点摘掉 `is-exiting`，从露面那一帧起取 5 个 rAF 帧间隔
+// 读法：DPR 2、1280×720，同一个浏览器里连走三遍（r0 冷，r1 / r2 暖）；露面 = 选歌页根节点摘掉 `is-exiting`，从露面那一帧起取 5 个 rAF 帧间隔。
 // 帧长（215）：离开动作（Escape / 点「退出」）之前 1 s 的空闲段的帧间隔中位数，与露面前 1 s 的过渡段的帧间隔中位数，取较小的那个。
 //   中位数只会因为慢而变大（rAF 不比显示器刷新间隔更密），取小的那个才不会被过渡段自己的慢帧抬高；旧做法只取过渡段，过渡段慢的那一遍阈值跟着放大，会把红读成绿。
 //   不写死 16.7 ms：本机 `--gpu` 是 RDP 会话的 32 Hz（`tools/local/README.md`，02g 裁定）。冷档只记注解（首次着色器编译，142）。
-// 判据（远端读数见 `close-2026-11-14/c-reveal.md`，215 的重量见 `close-2026-11-14/c-fbase.md`）：两遍暖档的 10 个间隔里，超过 2 帧的至多 1 个，且没有一个超过 5 帧。
-//   改前每次 3–4 个（50–83 ms，每一遍都有）；改后 0–1 个（偶发一个 50 ms，来自选歌页入场期间每帧的 GPU 工作，不是露面的整页光栅，见报告）。
+// 判据（远端读数见 `close-2026-11-14/c-reveal.md`，215 的复核见 `close-2026-11-14/c-fbase.md`）：两遍暖档的 10 个间隔里，超过 2 帧的至多 1 个，且没有一个超过 5 帧。
+//   改前每次 3–4 个（50–83 ms，每一遍都有）；改后 0–1 个（偶发一个 50 ms，来自选歌页入场期间每帧的 GPU 工作，不是露面的整页光栅，见报告）；215 复核远端 ×20 时 18 遍在 0–1 个之内，另 2 遍各 2、3 个（见 `close-2026-11-14/c-fbase.md`）。
 //   票面的「5 帧内没有 > 33 ms」改后约八成的暖档遍次做到；单遍判据会偶发红，所以按两遍合计判。
 import { test, expect, type Page } from '@playwright/test'
 import { unzipSync, zipSync } from 'fflate'
@@ -117,7 +117,7 @@ async function readReveal(page: Page): Promise<Reading> {
     }
     // 露面发生在某一帧的 rAF 回调里（`SongSelect` 的恢复一节），那一帧的时刻早于 mutation 回调里记的 `reveal`。
     const from = d.raf.filter((t) => t >= d.reveal - 17)
-    // 空闲段：离开动作之前 1 s，结算页 / 暂停菜单已经稳定（`startFrames` 在它之前 1.5 s 左右起记）。
+    // 空闲段：离开动作之前 1 s，结算页 / 暂停菜单已经稳定（`startFrames` 在离开动作之前起记：结算页路径 2.5 s，暂停路径 1.5 s）。
     const calm = gapsOf(d.raf.filter((t) => t >= d.leaveAt - 1000 && t < d.leaveAt))
     // 过渡段：露面前 1 s，不早于离开动作（之前的帧已归空闲段）。与旧判据的窗口一致。
     const pre = gapsOf(d.raf.filter((t) => t < d.reveal - 17 && t > Math.max(d.reveal - 1200, d.leaveAt)))
