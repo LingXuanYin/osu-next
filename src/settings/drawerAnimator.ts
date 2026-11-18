@@ -62,3 +62,19 @@ export function slideDrawer(el: HTMLElement, shown: boolean): void {
     })
   }
 }
+
+/**
+ * 230：把抽屉首次展开要付的样式与布局提前到空闲期付掉。收起的抽屉是 `content-visibility: hidden`（206），约 1100 个元素从来没布过局，
+ * 玩家第一次点「设置」时这笔账（含 `handleOpened()` 里聚焦搜索框的强制布局）落在点击任务里：远端冷启动 89-167 ms，暖态 26-39 ms。官方 `SettingsOverlay` 常驻且已布局（`SettingsPanel.cs:181-185`）。
+ *
+ * 做法：同步地把 `data-leaving` 打上（样式表里它让 `content-visibility` 回到 visible），读一次布局，再立刻摘掉。读与摘在同一个同步段里，中间不会插进一帧，
+ * 抽屉本来就在视口左缘之外且透明（收起态的 transform / opacity），所以既不会画出来也不会进焦点 / 命中 / 读屏。重新 hidden 之后子树保留布局结果，下一次展开不必从头布。
+ * 抽屉展开中、滑出中（已有 `data-leaving`）或已被打开过的不管：这些状态下布局本来就是热的或正在被用。返回是否真的预热了。
+ */
+export function prewarmDrawerLayout(el: HTMLElement): boolean {
+  if (el.dataset.shown !== undefined || el.dataset.leaving !== undefined) return false
+  el.dataset.leaving = 'true'
+  void el.offsetHeight
+  delete el.dataset.leaving
+  return true
+}

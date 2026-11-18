@@ -2,7 +2,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { quintOutLinearEasing } from './drawerAnimator.ts'
+import { prewarmDrawerLayout, quintOutLinearEasing } from './drawerAnimator.ts'
 
 function parseStops(expr: string): number[] {
   const match = /^linear\((.*)\)$/.exec(expr)
@@ -25,4 +25,34 @@ test('linear() 采样：端点 0 与 1，单调不减，与官方 OutQuint 1 −
     worst = Math.max(worst, Math.abs(approx - (1 - Math.pow(1 - t, 5))))
   }
   assert.ok(worst < 0.005, `最大偏差 ${worst}`)
+})
+
+// 230：预热在同一个同步段里「打 data-leaving → 读布局 → 摘掉」，没打开过的抽屉才预热。
+function fakeDrawer(dataset: Record<string, string>): { el: HTMLElement; reads: Array<string | undefined> } {
+  const reads: Array<string | undefined> = []
+  const el = {
+    dataset,
+    get offsetHeight(): number {
+      reads.push(dataset.leaving)
+      return 100
+    },
+  } as unknown as HTMLElement
+  return { el, reads }
+}
+
+test('prewarmDrawerLayout：读布局时 data-leaving 已打上，读完立即摘掉', () => {
+  const { el, reads } = fakeDrawer({})
+  assert.equal(prewarmDrawerLayout(el), true)
+  assert.deepEqual(reads, ['true'])
+  assert.equal(el.dataset.leaving, undefined)
+})
+
+test('prewarmDrawerLayout：已经打开过 / 正在滑出的抽屉不动', () => {
+  const cases: Array<Record<string, string>> = [{ shown: 'true' }, { shown: 'false' }, { shown: 'false', leaving: 'true' }]
+  for (const dataset of cases) {
+    const { el, reads } = fakeDrawer({ ...dataset })
+    assert.equal(prewarmDrawerLayout(el), false)
+    assert.deepEqual(reads, [])
+    assert.deepEqual({ ...el.dataset }, dataset)
+  }
 })
