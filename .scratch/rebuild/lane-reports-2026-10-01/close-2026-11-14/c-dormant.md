@@ -38,11 +38,12 @@
 
 - 16b:84 ×20（两个视口共 40 条）：40 passed（`c-dormant-fix-x20`）。改前同一用例 ×10 是 5/20 红。
 - 245 + 129 + 177 + 204 + 47u + 16b 四份（footer-stars / flow / audio / s4-shared-parts）：57 passed、1 skipped（204:179 是 `test.fixme`，原本就不跑）（`c-dormant-fix-set`）。
-- 其余用到 `is-dormant` / `data-suspended` 的 spec：120、43d、43m、43v、48a（`c-dormant-fix-set2`，见下）。
+- 其余用到 `is-dormant` / `data-suspended` 的 spec：120、43d、43m、43v、48a：100 passed（`c-dormant-fix-set2`，提交 `<pruned>`）。
+- 并入集成分支最新（`949f8cf5`，那次并入没有 `src/` 改动）后再跑 245 + 16b-footer-stars 整份：12 passed（`c-dormant-final-1`）。
 
 ## 其他
 
-- `npm run check` 退出 0（末尾 20 行：`check-tail20.txt`）。
+- `npm run check` 并入后退出 0（末尾 20 行：`check-tail20.txt`）。
 - impeccable `detect --json src/screens/SongSelect.svelte`：`[]`，零发现（改动只在脚本里，没动样式与版式）。
 - 没有改动用户可见的样式或动效，只是让该露面的时候露面，所以没有走截图三轮；换成上面的像素无关的断言（可见 + 不带 `is-dormant` + 不透明度回 1）。
 
