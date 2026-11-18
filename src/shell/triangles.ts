@@ -152,30 +152,45 @@ export function layoutTriangles(input: TrianglesLayoutInput): TriangleSpec[] {
   return list
 }
 
-/** 三角形元素盒（宽 100 : 高 86.6）里的百分比点串。 */
-function point(x: number, y: number): string {
-  return `${Number(x.toFixed(3))}% ${Number(y.toFixed(3))}%`
+// 形状（234）：SVG 路径数据，坐标 = 三角形元素盒（宽 100 : 高 86.6）的百分比，配 `viewBox="0 0 100 100"`、`preserveAspectRatio="none"` 用。
+// 43n 起是 `clip-path` 多边形，点与这里逐个相同；234 改成元素自己的内容：带 transform 动画的三角形各自成层，`clip-path` 让每层多一份蒙版
+// 与一个 render pass（231 c-logotrace 的 GPU 进程读数），官方 `TrianglesV2` 也是一次画完、没有逐个蒙版（`OsuLogo.cs:193-202`）。
+
+/** 一条闭合子路径。 */
+function subpath(points: ReadonlyArray<readonly [number, number]>): string {
+  return points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${Number(x.toFixed(3))} ${Number(y.toFixed(3))}`).join('') + 'Z'
 }
 
+const OUTER: ReadonlyArray<readonly [number, number]> = [
+  [50, 0],
+  [100, 100],
+  [0, 100],
+]
+
 /** 填充三角形（v1）：顶点居中、底边铺满。官方 v1 把 `Thickness` 固定为 1（`fill = 1f`），即实心。 */
-export function fillPolygon(): string {
-  return `polygon(${point(50, 0)}, ${point(100, 100)}, ${point(0, 100)})`
+export function fillPath(): string {
+  return subpath(OUTER)
 }
 
 /**
- * 描边三角形（v2）：外三角减去内三角（evenodd）。
+ * 描边三角形（v2）：外三角与内三角两条子路径，配 `fill-rule: evenodd` 掏空。
  * 内三角是外三角以重心（= 内心，等边）为中心缩放 k；环宽（垂直于边）= 内切圆半径 × (1 − k)。
  * 本站把官方 `Thickness` 定义为「环宽 ÷ 三角形高」：内切圆半径恰是高的 1/3，所以 k = 1 − 3 × Thickness，
  * 0.02（官方默认）= 1.7 个单位，0.01（难度面板）= 0.87 个单位，是细线。
  * 依据与不确定：官方着色器 `TriangleBorder` 在 osu-resources（非 MIT，不读不抄），`Thickness` 的度量读不到；
  * 能读到的是 `TrianglesV2.cs:197` 的 `texelSize = 1.5f / triangleQuad.Height`，抗锯齿宽度以三角形的高为 1，这里的环宽取同一个量纲。
  */
-export function ringPolygon(thickness: number): string {
+export function ringPath(thickness: number): string {
   const k = Math.min(1, Math.max(0, 1 - 3 * thickness))
   // 重心在盒高的 2/3 处（百分比）；缩放之后各点：顶 (50, 200/3 × (1 − k))，底边 y = 200/3 + 100/3 × k，x = 50 ± 50k。
   const apexY = (200 / 3) * (1 - k)
   const baseY = 200 / 3 + (100 / 3) * k
-  const outer = [point(50, 0), point(100, 100), point(0, 100), point(50, 0)]
-  const inner = [point(50, apexY), point(50 + 50 * k, baseY), point(50 - 50 * k, baseY), point(50, apexY)]
-  return `polygon(evenodd, ${[...outer, ...inner].join(', ')})`
+  return (
+    subpath(OUTER) +
+    subpath([
+      [50, apexY],
+      [50 + 50 * k, baseY],
+      [50 - 50 * k, baseY],
+    ])
+  )
 }
