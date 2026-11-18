@@ -1,9 +1,9 @@
 /**
- * 247：WebGL 程序在后台异步链接（`KHR_parallel_shader_compile`）。接缝是 `prelinkPrograms(gl, sources, options)`；GL 用假的，只记调用。
+ * 247：WebGL 程序提前发出去链接（`KHR_parallel_shader_compile`），用到之前才收。接缝是 `issuePrograms(gl, sources)` 与它返回的 `collect(alive)`；GL 用假的，只记调用。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { prelinkPrograms } from './shaderPrelink.ts'
+import { issuePrograms } from './shaderPrelink.ts'
 
 const COMPLETION_STATUS_KHR = 0x91b1
 
@@ -11,16 +11,15 @@ interface FakeProgram {
   id: number
   shaders: string[]
   linked: boolean
-  /** 还要问几次完成状态才返回真。 */
-  pendingPolls: number
   deleted: boolean
 }
 
-function fakeGl(opts: { parallel: boolean; pollsPerProgram?: number }) {
+function fakeGl(opts: { parallel: boolean }) {
   const calls: string[] = []
   const programs: FakeProgram[] = []
   const shaderSource = new Map<object, string>()
   let lost = false
+  let deletedShaders = 0
   const gl = {
     VERTEX_SHADER: 0x8b31,
     FRAGMENT_SHADER: 0x8b30,
@@ -31,15 +30,14 @@ function fakeGl(opts: { parallel: boolean; pollsPerProgram?: number }) {
       return name === 'KHR_parallel_shader_compile' && opts.parallel ? { COMPLETION_STATUS_KHR } : null
     },
     createShader(type: number) {
-      const s = { type }
-      return s
+      return { type }
     },
     shaderSource(s: object, src: string) {
       shaderSource.set(s, src)
     },
     compileShader() {},
     createProgram() {
-      const p: FakeProgram = { id: programs.length, shaders: [], linked: false, pendingPolls: opts.pollsPerProgram ?? 2, deleted: false }
+      const p: FakeProgram = { id: programs.length, shaders: [], linked: false, deleted: false }
       programs.push(p)
       calls.push(`createProgram ${p.id}`)
       return p
@@ -51,20 +49,18 @@ function fakeGl(opts: { parallel: boolean; pollsPerProgram?: number }) {
       calls.push(`link ${p.id}`)
       p.linked = true
     },
-    getProgramParameter(p: FakeProgram, pname: number) {
-      if (pname === COMPLETION_STATUS_KHR) {
-        calls.push(`poll ${p.id}`)
-        if (p.pendingPolls > 0) {
-          p.pendingPolls--
-          return false
-        }
-        return true
-      }
-      // 同步查询（会让调用方等链接完成），预链接不应该调
-      calls.push(`SYNC-QUERY ${p.id}`)
+    // 任何查询都要往 GPU 进程跑一趟、等它答（它正忙着编别的程序时主线程就跟着停），发出去的阶段一次也不该有。
+    getProgramParameter(p: FakeProgram) {
+      calls.push(`QUERY ${p.id}`)
       return true
     },
-    deleteShader() {},
+    getShaderParameter() {
+      calls.push('QUERY shader')
+      return true
+    },
+    deleteShader() {
+      deletedShaders++
+    },
     deleteProgram(p: FakeProgram) {
       p.deleted = true
       calls.push(`delete ${p.id}`)
@@ -74,6 +70,7 @@ function fakeGl(opts: { parallel: boolean; pollsPerProgram?: number }) {
     gl: gl as unknown as WebGL2RenderingContext,
     calls,
     programs,
+    deletedShaders: () => deletedShaders,
     loseContext: () => {
       lost = true
     },
@@ -82,88 +79,77 @@ function fakeGl(opts: { parallel: boolean; pollsPerProgram?: number }) {
 
 const A = { vertex: 'va', fragment: 'fa' }
 const B = { vertex: 'vb', fragment: 'fb' }
-const frame = (): Promise<void> => Promise.resolve()
+const alive = (): boolean => true
 
-test('247：没有 KHR_parallel_shader_compile 时什么也不做（不建程序；之后 Pixi 照旧同步链接）', async () => {
+test('247：没有 KHR_parallel_shader_compile 时什么也不发（同步链接留给 Pixi 第一次用到时）', () => {
   const f = fakeGl({ parallel: false })
-  const r = await prelinkPrograms(f.gl, [A, B], { alive: () => true, nextFrame: frame })
-  assert.deepEqual(r, { parallel: false, linked: 0 })
+  const pending = issuePrograms(f.gl, [A, B])
+  assert.equal(pending.parallel, false)
+  assert.equal(pending.issued, 0)
   assert.equal(f.programs.length, 0)
+  assert.equal(pending.collect(alive), 0)
 })
 
-test('247：逐个链接，上一个完成之前不起下一个；只问完成状态，从不做会阻塞的同步查询；完成后删掉自己的程序对象', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 2 })
-  const r = await prelinkPrograms(f.gl, [A, B], { alive: () => true, nextFrame: frame })
-  assert.deepEqual(r, { parallel: true, linked: 2 })
+test('247：发出去的阶段只编译、链接，一次查询也不做；同一份源码只发一次；源码原样交给 GL', () => {
+  const f = fakeGl({ parallel: true })
+  const pending = issuePrograms(f.gl, [A, { ...A }, B, A])
+  assert.equal(pending.issued, 2)
   assert.deepEqual(
     f.calls.filter((c) => !c.startsWith('getExtension')),
-    ['createProgram 0', 'link 0', 'poll 0', 'poll 0', 'poll 0', 'delete 0', 'createProgram 1', 'link 1', 'poll 1', 'poll 1', 'poll 1', 'delete 1'],
+    ['createProgram 0', 'link 0', 'createProgram 1', 'link 1'],
   )
-  assert.deepEqual(f.programs[0]!.shaders, ['va', 'fa'], '源码原样交给 GL（与 Pixi 之后链接的源码逐字相同，才能命中程序缓存）')
+  assert.deepEqual(f.programs[0]!.shaders, ['va', 'fa'], '与 Pixi 之后取用的源码逐字相同')
 })
 
-test('247：链接完成后交给 adopt；收下的（返回真）不删，没收下的照删', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 1 })
+test('247：收的时候逐个交给 adopt；收下的（返回真）留着，没收下的删掉；着色器对象都删；只收一次', () => {
+  const f = fakeGl({ parallel: true })
   const adopted: unknown[] = []
-  const r = await prelinkPrograms(
-    f.gl,
-    [
-      { ...A, adopt: (p) => (adopted.push(p), true) },
-      { ...B, adopt: () => false },
-    ],
-    { alive: () => true, nextFrame: frame },
-  )
-  assert.equal(r.linked, 2)
+  const pending = issuePrograms(f.gl, [
+    { ...A, adopt: (p) => (adopted.push(p), true) },
+    { ...B, adopt: () => false },
+  ])
+  assert.equal(pending.collect(alive), 1)
   assert.deepEqual(adopted, [f.programs[0]])
   assert.equal(f.programs[0]!.deleted, false, '收下的程序留着')
   assert.equal(f.programs[1]!.deleted, true)
+  assert.equal(f.deletedShaders(), 4)
+  assert.equal(pending.collect(alive), 0, '第二次收什么也不做')
+  assert.equal(adopted.length, 1)
 })
 
-test('247：没链完就停下（应用销毁）时不交出去', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 5 })
-  let adopted = 0
-  let alive = true
-  await prelinkPrograms(f.gl, [{ ...A, adopt: () => (adopted++, true) }], {
-    alive: () => alive,
-    nextFrame: async () => {
-      alive = false
+test('247：adopt 抛错时删掉这一个，其余照收', () => {
+  const f = fakeGl({ parallel: true })
+  let second = 0
+  const pending = issuePrograms(f.gl, [
+    {
+      ...A,
+      adopt: () => {
+        throw new Error('boom')
+      },
     },
-  })
+    { ...B, adopt: () => (second++, true) },
+  ])
+  assert.equal(pending.collect(alive), 1)
+  assert.equal(second, 1)
+  assert.equal(f.programs[0]!.deleted, true)
+})
+
+test('247：收的时候应用已销毁：不交给 adopt，程序对象删掉', () => {
+  const f = fakeGl({ parallel: true })
+  let adopted = 0
+  const pending = issuePrograms(f.gl, [{ ...A, adopt: () => (adopted++, true) }])
+  assert.equal(pending.collect(() => false), 0)
   assert.equal(adopted, 0)
   assert.equal(f.programs[0]!.deleted, true)
 })
 
-test('247：同一份源码只链一次', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 0 })
-  const r = await prelinkPrograms(f.gl, [A, { ...A }, B, A], { alive: () => true, nextFrame: frame })
-  assert.equal(r.linked, 2)
-  assert.equal(f.programs.length, 2)
-})
-
-test('247：alive() 变假（应用销毁）就停下，在途的程序对象照样删掉', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 5 })
-  let alive = true
-  let frames = 0
-  const r = await prelinkPrograms(f.gl, [A, B], {
-    alive: () => alive,
-    nextFrame: async () => {
-      if (++frames === 2) alive = false
-    },
-  })
-  assert.equal(r.linked, 0)
-  assert.equal(f.programs.length, 1, '不再起下一个')
-  assert.equal(f.programs[0]!.deleted, true)
-})
-
-test('247：上下文丢了就停下', async () => {
-  const f = fakeGl({ parallel: true, pollsPerProgram: 5 })
-  let frames = 0
-  const r = await prelinkPrograms(f.gl, [A, B], {
-    alive: () => true,
-    nextFrame: async () => {
-      if (++frames === 1) f.loseContext()
-    },
-  })
-  assert.equal(r.linked, 0)
-  assert.equal(f.programs.length, 1)
+test('247：收的时候上下文丢了：不交给 adopt，也不再调 GL', () => {
+  const f = fakeGl({ parallel: true })
+  let adopted = 0
+  const pending = issuePrograms(f.gl, [{ ...A, adopt: () => (adopted++, true) }])
+  f.loseContext()
+  const before = f.calls.length
+  assert.equal(pending.collect(alive), 0)
+  assert.equal(adopted, 0)
+  assert.equal(f.calls.length, before)
 })

@@ -89,7 +89,7 @@ function harness(): {
       warmCalls.push(fakeOf(app))
       return Promise.resolve()
     },
-    prelink: () => Promise.resolve(),
+    prelink: () => () => undefined,
     isContextLost: (app) => lost.has(fakeOf(app)),
     devicePixelRatio: () => dpr.value,
     purgeTextures() {},
@@ -107,8 +107,9 @@ test('① 连续 acquire → 归还 → acquire：只创建一次、拿到同一
   const second = await pool.acquire(h.container(), SIZE)
   assert.equal(h.created.length, 1, '第二局不应再创建 Application')
   assert.equal(second.app, first.app, '两局拿到同一个应用')
+  // 247：预热在借出之后的下一个任务里起（先收后台链好的程序），所以等它落定再数。
+  await Promise.all([first.warmed, second.warmed])
   assert.equal(h.warmCalls.length, 1, '着色器预热只在新建时跑')
-  await second.warmed
   assert.equal(h.created[0]!.destroyed, false)
 })
 
@@ -161,6 +162,7 @@ test('③ 槽里的应用上下文丢了：下一次 acquire 销毁旧的、新�
   assert.equal(h.created.length, 2, '上下文丢失后重建')
   assert.equal(h.created[0]!.destroyed, true, '旧应用被销毁')
   assert.notEqual(second.app, first.app)
+  await Promise.all([first.warmed, second.warmed])
   assert.equal(h.warmCalls.length, 2, '新上下文重新预热')
 })
 
@@ -293,102 +295,47 @@ test('247：prewarm 按给定尺寸（启动时的视口）建，第一局同尺
   assert.deepEqual(h.created[0]!.resizes[0], [SIZE.width, SIZE.height, 1], '预建就是视口尺寸，不是 1×1')
 })
 
-function recordingPrelinks(h: ReturnType<typeof harness>): { deps: Partial<PixiAppPoolDeps>; prelinks: FakeApp[] } {
-  const prelinks: FakeApp[] = []
+function recordingPrelinks(h: ReturnType<typeof harness>): { deps: Partial<PixiAppPoolDeps>; order: string[] } {
+  const order: string[] = []
   return {
-    prelinks,
+    order,
     deps: {
       ...h.deps,
       prelink(app) {
-        prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
+        const id = h.created.indexOf((app as unknown as { __fake: FakeApp }).__fake)
+        order.push(`issue ${id}`)
+        return () => order.push(`collect ${id}`)
+      },
+      warm(app) {
+        order.push(`warm ${h.created.indexOf((app as unknown as { __fake: FakeApp }).__fake)}`)
         return Promise.resolve()
       },
     },
   }
 }
 
-test('247：启动期预建不起程序链接（片头期间 GPU 进程编程序会让片头掉帧），由 prelink() 起；逐条渲染的预热留到第一次借出', async () => {
+test('247：程序在建应用时就发出去链接（启动期预建 = 片头之前），第一次借出时才收，收完才做逐条渲染预热；都只做一次', async () => {
   const h = harness()
   const r = recordingPrelinks(h)
   const pool = createPixiAppPool(r.deps)
   await pool.prewarm()
-  assert.equal(r.prelinks.length, 0, 'prewarm 不起链接')
-  pool.prelink()
-  assert.equal(r.prelinks.length, 1, 'prelink() 起链接')
-  pool.prelink()
-  assert.equal(r.prelinks.length, 1, '只起一次')
-  assert.equal(h.warmCalls.length, 0, '没借出之前不做逐条渲染预热')
+  assert.deepEqual(r.order, ['issue 0'], '预建时发出去，不收、不做逐条预热')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(r.order, ['issue 0'], '没借出之前一直不收（收要往 GPU 进程问结果）')
   const first = await pool.acquire(h.container(), SIZE)
   await first.warmed
-  assert.equal(h.warmCalls.length, 1, '第一次借出时做逐条渲染预热')
+  assert.deepEqual(r.order, ['issue 0', 'collect 0', 'warm 0'])
   first.dispose()
   await (await pool.acquire(h.container(), SIZE)).warmed
-  assert.equal(h.warmCalls.length, 1, '之后各局不再重做')
-  assert.equal(r.prelinks.length, 1)
+  assert.deepEqual(r.order, ['issue 0', 'collect 0', 'warm 0'], '之后各局不再重做')
 })
 
-test('247：预建还在途时调 prelink()：建完就起链接', async () => {
+test('247：游玩屏自己建的应用（没有预建）：建好就发，借出后收，再逐条预热', async () => {
   const h = harness()
   const r = recordingPrelinks(h)
-  let finish: () => void = () => undefined
-  const base = r.deps.createApplication!
-  const pool = createPixiAppPool({
-    ...r.deps,
-    createApplication: (init) =>
-      new Promise((resolve) => {
-        finish = () => resolve(base(init))
-      }),
-  })
-  const pre = pool.prewarm()
-  pool.prelink()
-  assert.equal(r.prelinks.length, 0)
-  finish()
-  await pre
-  assert.equal(r.prelinks.length, 1)
-})
-
-test('247：没人调 prelink() 就借出了（或游玩屏自己建的应用）：借出时起链接，逐条预热排在它后面', async () => {
-  const h = harness()
-  const r = recordingPrelinks(h)
-  const pool = createPixiAppPool(r.deps)
-  await pool.prewarm()
-  const first = await pool.acquire(h.container(), SIZE)
-  assert.equal(r.prelinks.length, 1)
-  await first.warmed
-  assert.equal(h.warmCalls.length, 1)
-  const h2 = harness()
-  const r2 = recordingPrelinks(h2)
-  const fresh = await createPixiAppPool(r2.deps).acquire(h2.container(), SIZE)
-  assert.equal(r2.prelinks.length, 1, '游玩屏自己建的应用照旧起链接')
-  await fresh.warmed
-})
-
-test('247：逐条渲染的预热等预链接落定之后才做', async () => {
-  const h = harness()
-  let release: () => void = () => undefined
-  const order: string[] = []
-  const pool = createPixiAppPool({
-    ...h.deps,
-    prelink() {
-      order.push('prelink:start')
-      return new Promise<void>((resolve) => {
-        release = () => {
-          order.push('prelink:done')
-          resolve()
-        }
-      })
-    },
-    warm() {
-      order.push('warm')
-      return Promise.resolve()
-    },
-  })
-  const handle = await pool.acquire(h.container(), SIZE)
-  await Promise.resolve()
-  assert.deepEqual(order, ['prelink:start'])
-  release()
+  const handle = await createPixiAppPool(r.deps).acquire(h.container(), SIZE)
   await handle.warmed
-  assert.deepEqual(order, ['prelink:start', 'prelink:done', 'warm'])
+  assert.deepEqual(r.order, ['issue 0', 'collect 0', 'warm 0'])
 })
 
 test('247：prewarm 还在建的时候来了 acquire：等它建完再复用，不另建不入池的应用', async () => {
