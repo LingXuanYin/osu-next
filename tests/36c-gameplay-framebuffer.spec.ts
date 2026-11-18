@@ -147,24 +147,30 @@ Sprite,Overlay,Centre,"cyan.png",30,200
 
 // ---------------------------------------------------------------------------
 // 用例 5：Overlay 层画在 playfield 前面（对照）
+//
+// 225：原先只有一个 1500 ms 的命中圈，用例读数的时刻（`waitTrackTime(1300)` 之后再加一次截图往返 300–530 ms）正好落在它 miss 的前后：
+// 圈约 1700 ms 就消失，本局随即 `HasCompleted`，官方 `BreakTracker.IsBreakTime` 为真，`UserDimContainer` 的间奏减弱（`UserDimContainer.cs:22`、`:56-58`）把 dim 从 0.7
+// 在 800 ms 里放到 0.4（青色读到 255 × 0.6 = 153，不是 255 × 0.3 = 77），圈也已不在，用例既不稳也没在比「谁在前面」。
+// 改成一个 1500–599000 ms 的转盘（占住 playfield、本局在读数期间不会完成）加一个 600000 ms 的命中圈（同 `DEFAULT_CIRCLES` 的做法），读数时刻取 2500 ms 之后。
+// 转盘在画面中心，Overlay 精灵若画在它后面，R 通道会读到转盘的颜色（无精灵的对照读数 R = 55），在前面则 R = 0、G = B = 255 × 0.302。
 // ---------------------------------------------------------------------------
-test('用例 5（对照）：Overlay 精灵压在命中圈之上（读到 dim 后的青色，不是命中圈的红橙）', async ({ page }) => {
+test('用例 5（对照）：Overlay 精灵压在 playfield 的转盘之上（读到 dim 后的青色，不是转盘的颜色）', async ({ page }) => {
   const cyan = buildPng(8, 8, () => [0, 255, 255, 255])
   const osz = buildFixtureOsz({
     title: '36c overlay in front of playfield',
     background: grayPng(100),
     files: { 'cyan.png': cyan },
-    hitObjects: ['256,192,1500,5,0,0:0:0:0:'],
+    hitObjects: ['256,192,1500,12,0,599000,0:0:0:0:', '256,192,600000,5,0,0:0:0:0:'],
     events: `Sprite,Overlay,Centre,"cyan.png",320,240
  F,0,0,100000,1,1
  S,0,0,100000,25`,
   })
   await startFixture(page, osz, 'fixture-36c-overlay.osz')
-  await waitTrackTime(page, 1300)
+  await waitTrackTime(page, 2500)
   const stage = await stageBox(page)
   const c = sbToPage(stage, 320, 240)
   const [r, g, b] = await probeRgb(page, c.x, c.y)
-  expectNear(r, 0, 12, 'R（命中圈红橙若盖在上面这里会明显大于 0）')
+  expectNear(r, 0, 12, 'R（转盘若盖在精灵上面这里会明显大于 0）')
   expectNear(g, 255 * G, 8, 'G')
   expectNear(b, 255 * G, 8, 'B')
 })
