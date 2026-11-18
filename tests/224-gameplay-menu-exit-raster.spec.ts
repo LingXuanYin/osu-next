@@ -10,8 +10,8 @@
 // 认菜单层：LayerTree 里合成器并出来的层没有归属节点（选歌页的层、改后的菜单层都是），不能按节点认，改按层的范围认：
 // 菜单层比舞台宽（改前 1356–1420 px，含阴影外溢；改后 1310 px，冻住的盒子加右边多留的遮罩），窗口里别的层都不超过 1280 px。
 // 同一窗口里选歌页的层、游玩屏另一块整屏的层（1280×720，随舞台宽变）也在光栅，不是菜单，不在这里数，列在 `rows` 里。
-// 起步后头 80 ms 不算：舞台在起步那一帧才第一次改排版盒与缩放，菜单层总要在新比例上光栅一次（改后约 9 ms）；
-// 要证明的是之后的帧不再逐帧重新光栅。
+// 改前菜单层每帧都在重新光栅（远端 ×5：4–8 个 16.7 ms 格里有光栅，19–28 个任务，11–23 ms）；改后只有起步那一次（舞台在起步那一帧才第一次改排版盒与缩放，
+// 菜单层总要在新比例上光栅一次：2 个格、10 个任务、约 9 ms）。判据按格数与任务数，不按毫秒：起步那一次落在哪一格取决于那一帧多长。
 //
 // 运行：node tools/local/e2e.mjs c-gmexit 42910 --gpu tests/224-gameplay-menu-exit-raster.spec.ts
 import fs from 'node:fs'
@@ -25,10 +25,10 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
 test.setTimeout(180_000)
 
 const CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing', 'toplevel', 'cc', 'gpu', 'viz', 'blink']
-/** 起步后多少 ms 之内的光栅不算（见文件头）。 */
-const SETTLE_MS = 80
-/** 起步 80 ms 之后菜单层的光栅毫秒上限。 */
-const LATE_RASTER_MAX_MS = 4
+/** 菜单层有光栅任务的 16.7 ms 格数上限（改前 4–8，改后 2）。 */
+const MAX_FRAMES_WITH_RASTER = 3
+/** 菜单层的光栅任务数上限（改前 19–28，改后 10）。 */
+const MAX_TASKS = 14
 
 interface TraceEvent {
   readonly name: string
@@ -45,10 +45,8 @@ interface LayerInfo {
 
 interface Reading {
   readonly menuMs: number
-  readonly allTasks: number
-  readonly lateMs: number
-  readonly lateTasks: number
-  readonly lateFrames: number
+  readonly menuTasks: number
+  readonly frames: number
   readonly perFrame: readonly number[]
   readonly rows: readonly string[]
   readonly boxes: readonly string[]
@@ -102,9 +100,7 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   if (!key) throw new Error('trace 里没有 ow-exit（退场没有开始）')
   const t0 = key.ts
   const all = events.filter((e) => e.name === 'RasterTask' && e.ph === 'X' && e.pid === key.pid && e.ts >= t0 - 17_000 && e.ts <= t0 + 220_000)
-  // 菜单层的认法：它的范围比舞台宽（改前 1356–1420 px，含阴影外溢；改后 1310 px，冻住的盒子加右边多留的遮罩），窗口里别的层都不超过 1280。
-  const raster = all.filter((r) => (seen.get(String(r.args?.tileData?.layerId))?.sizes ?? []).some((s) => Number(s.split('x')[0]) >= 1300))
-  const late = raster.filter((r) => r.ts >= t0 + SETTLE_MS * 1000)
+  const menu = all.filter((r) => (seen.get(String(r.args?.tileData?.layerId))?.sizes ?? []).some((s) => Number(s.split('x')[0]) >= 1300))
   const byLayer = new Map<string, { n: number; ms: number }>()
   for (const r of all) {
     const id = String(r.args?.tileData?.layerId)
@@ -114,13 +110,11 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
     byLayer.set(id, c)
   }
   const buckets = new Map<number, number>()
-  for (const r of late) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
+  for (const r of menu) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
   const out: Reading = {
-    menuMs: ms(raster),
-    allTasks: raster.length,
-    lateMs: ms(late),
-    lateTasks: late.length,
-    lateFrames: buckets.size,
+    menuMs: ms(menu),
+    menuTasks: menu.length,
+    frames: buckets.size,
     perFrame: [...buckets].sort((a, b) => a[0] - b[0]).map(([, n]) => n),
     rows: [...byLayer]
       .sort((a, b) => b[1].ms - a[1].ms)
@@ -137,15 +131,15 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   return out
 }
 
-test('暂停「退出」：菜单淡出期间菜单层起步之后不再逐帧重新光栅', async ({ page, browser }) => {
+test('暂停「退出」：菜单淡出期间菜单层只在起步那一次光栅，不逐帧重新光栅', async ({ page, browser }) => {
   const errors = collectPageErrors(page)
   await installFocusStub(page)
   await startPlay17c(page, mapOsz17c(5, 224001, '224'), 'c224')
   await page.waitForTimeout(2000)
   const reading = await pauseAndQuit(page, browser, 0)
   // 仪器自检：窗口里认得出菜单层、它起步那一次确实光栅过，否则「之后没有」可能是没认出层（比如盒子宽改了，不再超过 1300 px）。
-  expect(reading.menuMs, `窗口里菜单层的光栅毫秒（起步那一次必有）。读数 ${JSON.stringify(reading)}`).toBeGreaterThan(0)
-  // 起步 80 ms 之后：改前每帧都有（远端 ×5 见报告），改后只剩零星任务。
-  expect(reading.lateMs, `起步 ${SETTLE_MS} ms 之后菜单层的光栅毫秒。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(LATE_RASTER_MAX_MS)
+  expect(reading.menuTasks, `窗口里菜单层的光栅任务（起步那一次必有）。读数 ${JSON.stringify(reading)}`).toBeGreaterThan(0)
+  expect(reading.frames, `菜单层有光栅任务的 16.7 ms 格数。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(MAX_FRAMES_WITH_RASTER)
+  expect(reading.menuTasks, `菜单层的光栅任务数。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(MAX_TASKS)
   expect(errors).toEqual([])
 })
