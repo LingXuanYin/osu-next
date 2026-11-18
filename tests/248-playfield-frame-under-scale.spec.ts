@@ -170,6 +170,6 @@ test('阴影位图画布：默认画布与 willReadFrequently 画布出的位图
     { type: 'willReadFrequently 画布 ms', description: result.cpuMs.toFixed(1) },
     { type: '像素对比', description: JSON.stringify(result) },
   )
-  // alpha 通道是这张图的信息，两种画布必须一致；rgb 在低 alpha 处的量化差异只记录。
-  expect(result.maxAlpha, 'alpha 通道逐像素相同').toBe(0)
+  // PNG 字节不同（编码器路径不同，远端读数 19538 / 19446），解码后的像素必须逐通道相同（远端 ×3 读数 differing = 0）。
+  expect(result.differing, '解码后的像素逐通道相同').toBe(0)
 })
