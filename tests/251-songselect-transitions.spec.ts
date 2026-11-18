@@ -151,16 +151,15 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   const errors = collectPageErrors(page)
   await openLibrary(page)
   await startSampler(page, ROOT_PROBE, how === 'escape' ? 'keydown' : 'pointerdown')
+  // 起点在动作之前就地记下：窗口捕获阶段的监听收不到这两下——Esc 被选歌页先注册的窗口捕获监听 `stopImmediatePropagation`（`handleFooterHotkey`），
+  // 工具栏点击的 pointerdown 远端同样没收到（c-sstrans-red-1、green-2）。起点只会比真实输入早（Playwright 一次点击约 70 ms），「200 ms 内还在」因此更严。
+  await page.evaluate(() => {
+    const st = (window as unknown as { __s251: { rec: unknown[]; mark: number | null; markIndex: number | null } }).__s251
+    st.mark = performance.now()
+    st.markIndex = st.rec.length
+  })
   if (how === 'escape') await page.keyboard.press('Escape')
-  else {
-    // 远端读到点工具栏按钮时窗口的捕获监听收不到 pointerdown（c-sstrans-red-1），所以点之前就地记下起点；点击本身在其后几毫秒内到达。
-    await page.evaluate(() => {
-      const st = (window as unknown as { __s251: { rec: unknown[]; mark: number | null; markIndex: number | null } }).__s251
-      st.mark = performance.now()
-      st.markIndex = st.rec.length
-    })
-    await page.getByTestId('toolbar-home').click()
-  }
+  else await page.getByTestId('toolbar-home').click()
   // 画面上看得到淡出：退场期间标题楔形那一点上最上层的是选歌页，不是随后挂上的主菜单（官方退出的屏走完变换才过期，在恢复的屏之上，osu-framework `ScreenStack.cs:153,318`）。
   // 退场中的选歌页不接指针，命中测试会跳过它，所以用 CDP 的 `ignorePointerEventsNone` 取绘制上的最上层。
   const topIsSelect = await topmostInSelect(page, 200, 95)
@@ -181,7 +180,8 @@ async function exitToMenu(page: Page, how: 'escape' | 'toolbar'): Promise<void> 
   const err = Math.max(...fading.map((f) => Math.abs(f.o - (1 - outQuint(f.at! / 300)))))
   artifact(`A04-${how}-fit`, { err, n: fading.length })
   expect(err, '淡出曲线 vs 1 − OutQuint(t/300)（按动画自己的时刻配对）').toBeLessThan(0.06)
-  expect(early.filter((r) => r.v !== null).every((r) => r.v!.pe === 'none'), '退场期间不接指针').toBe(true)
+  // 起点早于真实输入，所以只看带着退场淡出的帧（输入落下之后）。
+  expect(after.filter((r) => r.v !== null && r.v.dur === 300).every((r) => r.v!.pe === 'none'), '退场期间不接指针').toBe(true)
   expect(topIsSelect, '退场期间选歌页画在主菜单之上（否则淡出被主菜单的舞台背景整个盖住，看到的是一帧切换）').toBe(true)
   await expect(page.getByTestId('song-select'), '淡出走完后卸载（回主菜单 = 选歌页退出栈）').toHaveCount(0)
   expect(errors).toEqual([])
@@ -300,6 +300,32 @@ function shifts(rec: Rec<PanelsReading | null>[], base: Record<string, number>, 
     })
 }
 
+/**
+ * 官方 `DampContinuously(current, target, 100, Elapsed)` 的逐帧性质：相邻两帧剩余距离之比 = 2^(−Δt/100)，与起步时刻无关。
+ * 读数与产品的推进在同一帧里谁先跑不定（两个 rAF 回调的登记次序），读到的可能是上一帧推进后的值，所以 Δt 取本帧间隔或上一帧间隔中较吻合的一个。
+ * 只比剩余距离都超过 5% 的相邻帧（末尾的零头被 0.01 单位的收尾吃掉），跳过起步那一对（起点取的是 `performance.now()`，第一步不足一帧）。
+ */
+function halfLifeError(series: Array<{ t: number; r: number }>, target: number): { err: number; pairs: number } {
+  let err = 0
+  let pairs = 0
+  let started = false
+  for (let k = 1; k < series.length; k++) {
+    const a = series[k - 1]!
+    const b = series[k]!
+    if (a.r < 0.05 * target || b.r < 0.05 * target) continue
+    if (Math.abs(b.r - a.r) < 1e-6) continue // 还没起步（挂起那一侧）或已经冻住
+    if (!started) {
+      started = true
+      continue
+    }
+    const ratio = b.r / a.r
+    const dts = [b.t - a.t, k >= 2 ? a.t - series[k - 2]!.t : b.t - a.t]
+    err = Math.max(err, Math.min(...dts.map((dt) => Math.abs(ratio - remain(dt, 100)))))
+    pairs++
+  }
+  return { err: +err.toFixed(4), pairs }
+}
+
 test('B-N1 挂起与恢复：非选中面板以半衰期 100 ms 向右让开 300 单位、回来时从右边滑回，选中面板不动（BeatmapCarousel.cs:753-770，SongSelect.cs:693,717）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openLibrary(page)
@@ -322,16 +348,11 @@ test('B-N1 挂起与恢复：非选中面板以半衰期 100 ms 向右让开 300
   const maxOthers = Math.max(...outShifts.map((r) => r.others))
   expect(maxOthers, `非选中面板向右让开（300 ms 时应约 ${(0.875 * target).toFixed(0)} px）`).toBeGreaterThan(0.6 * target)
   expect(Math.max(...outShifts.map((r) => Math.abs(r.selected ?? 0))), '选中面板不动').toBeLessThan(2)
-  // 曲线：others(t) ≈ 300u × (1 − 2^(−(t − t0)/100))，t0 是起步时刻（按键到第一帧之间，取使误差最小者）。
-  const frame = frameMedian(out.rec)
-  let best = Infinity
-  for (let k = 0; k <= 40; k++) {
-    const t0 = -frame + (k / 40) * 3 * frame
-    const err = Math.max(...moving.map((r) => Math.abs(r.others / target - (1 - remain(r.t - t0, 100)))))
-    best = Math.min(best, err)
-  }
-  artifact('N1-suspend-fit', { err: best, frame })
-  expect(best, '让开的曲线 vs 300 单位 × (1 − 2^(−t/100))').toBeLessThan(0.08)
+  // 曲线：剩余距离 300u − others 每帧按 2^(−Δt/100) 衰减（半衰期 100 ms）。
+  const outFit = halfLifeError(moving.map((r) => ({ t: r.t, r: target - r.others })), target)
+  artifact('N1-suspend-fit', outFit)
+  expect(outFit.pairs, '让开途中可比的相邻帧').toBeGreaterThan(1)
+  expect(outFit.err, '让开：剩余距离逐帧衰减 vs 2^(−Δt/100)').toBeLessThan(0.05)
 
   // 恢复：从过渡屏按 Esc 回来，非选中面板从右边滑回。
   await expect(page.getByTestId('player-loader')).toBeVisible()
@@ -349,22 +370,18 @@ test('B-N1 挂起与恢复：非选中面板以半衰期 100 ms 向右让开 300
   const settled = backShifts.filter((r) => r.t > 900)
   expect(settled.length).toBeGreaterThan(0)
   expect(Math.max(...settled.map((r) => Math.abs(r.others))), '滑回原位').toBeLessThan(2)
-  const sliding = backShifts.filter((r) => r.t > 0 && r.t < 400 && r.others > 0.02 * target)
-  let backErr = Infinity
-  for (let k = 0; k <= 40; k++) {
-    const t0 = -frame + (k / 40) * 3 * frame
-    const start = atReveal.others / remain(atReveal.t - t0, 100)
-    backErr = Math.min(backErr, Math.max(...sliding.map((r) => Math.abs(r.others - start * remain(r.t - t0, 100)) / target)))
-  }
-  artifact('N1-resume-fit', { err: backErr })
-  expect(backErr, '滑回的曲线 vs 指数衰减（半衰期 100 ms）').toBeLessThan(0.08)
+  const backFit = halfLifeError(backShifts.filter((r) => r.t >= 0).map((r) => ({ t: r.t, r: r.others })), target)
+  artifact('N1-resume-fit', backFit)
+  expect(backFit.pairs, '滑回途中可比的相邻帧').toBeGreaterThan(1)
+  expect(backFit.err, '滑回：剩余距离逐帧衰减 vs 2^(−Δt/100)').toBeLessThan(0.05)
   expect(errors).toEqual([])
 })
 
 // ---- B-N2 -------------------------------------------------------------------------------------------------------------
 
 /** 页内：选歌页根节点的累乘不透明度与可见性、过渡屏在不在、过渡屏背景替身与内容的累乘不透明度。 */
-const BACK_PROBE = `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); const l = document.querySelector('[data-testid="player-loader"]'); const b = l?.querySelector('[data-testid="loader-backdrop"]'); return { s: m && getComputedStyle(m).visibility !== 'hidden' ? eff(m) : 0, loader: !!l, backdrop: b ? eff(b) : null } }`
+/** `fin`：根节点上已经有淡入动画（关键帧终点不透明度 1，`OnResuming` 的 `FadeIn`）。 */
+const BACK_PROBE = `() => { const eff = ${EFF}; const m = document.querySelector('[data-testid="song-select"]'); const l = document.querySelector('[data-testid="player-loader"]'); const b = l?.querySelector('[data-testid="loader-backdrop"]'); const fin = !!m && m.getAnimations().some((a) => { const k = a.effect?.getKeyframes?.() ?? []; return k.length > 0 && 'opacity' in k[0] && Number(k[k.length - 1].opacity) === 1 }); return { s: m && getComputedStyle(m).visibility !== 'hidden' ? eff(m) : 0, loader: !!l, backdrop: b ? eff(b) : null, fin } }`
 
 test('B-N2 过渡屏按 Esc 返回：选歌页同时开始淡入，与过渡屏退场交叉，不被过渡屏的背景替身挡住（PlayerLoader.cs:429-438、SongSelect.cs:671-689）', async ({ page }) => {
   const errors = collectPageErrors(page)
@@ -376,7 +393,7 @@ test('B-N2 过渡屏按 Esc 返回：选歌页同时开始淡入，与过渡屏�
   await startSampler(page, BACK_PROBE, 'keydown')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(1000)
-  const s = await stopSampler<{ s: number; loader: boolean; backdrop: number | null }>(page)
+  const s = await stopSampler<{ s: number; loader: boolean; backdrop: number | null; fin: boolean }>(page)
   const frame = frameMedian(s.rec)
   artifact('N2-back', { frame, mark: s.mark, rec: s.rec.map((r) => ({ t: +(r.t - (s.mark ?? 0)).toFixed(1), v: r.v })) })
   expect(s.markIndex, '采到了按键').not.toBeNull()
@@ -387,11 +404,15 @@ test('B-N2 过渡屏按 Esc 返回：选歌页同时开始淡入，与过渡屏�
   expect(firstVisible, '选歌页淡入起来了').toBeGreaterThanOrEqual(0)
   // 起步：醒来与露面各一帧（177），再给一帧余量。
   expect(firstVisible, `选歌页在按键之后几帧内就开始淡入（实测第 ${firstVisible} 帧、${firstVisible >= 0 ? (after[firstVisible]!.t - s.mark!).toFixed(0) : '-'} ms），不等过渡屏退场的 300 ms 走完`).toBeLessThanOrEqual(4)
-  const overlap = after.filter((r) => r.v.loader && r.v.s >= 0.5)
-  expect(overlap.length, '交叉：过渡屏还在退场时选歌页已经淡入过半').toBeGreaterThan(0)
+  // 交叉：选歌页的淡入在过渡屏还挂着（退场中）的那几帧里就已经起了。按帧的先后比，不数「两者都看得见」的帧——中间一个长帧就一帧也采不到（c-sstrans-green-2：92 → 275 ms 一帧）。
+  const fadeInFrame = after.findIndex((r) => r.v.fin)
+  artifact('N2-order', { fadeInFrame, loaderGoneFrame: loaderGone, fadeInMs: fadeInFrame >= 0 ? +(after[fadeInFrame]!.t - s.mark!).toFixed(1) : null })
+  expect(fadeInFrame, '选歌页起了淡入').toBeGreaterThanOrEqual(0)
+  expect(loaderGone, '过渡屏退场走完后撤掉').toBeGreaterThan(0)
+  expect(fadeInFrame, `交叉：选歌页起淡入的那一帧（第 ${fadeInFrame} 帧）早于过渡屏撤掉（第 ${loaderGone} 帧）`).toBeLessThan(loaderGone)
   // 过渡屏盖在选歌页上面；它的背景替身（装配前代替游玩背景的整屏图）要随退场让开，否则交叉的这段选歌页被它挡住、看不见。
-  const covered = overlap.filter((r) => r.v.backdrop !== null && r.v.backdrop > 0.5)
-  expect(covered.map((r) => [+(r.t - s.mark!).toFixed(0), r.v.s.toFixed(2), r.v.backdrop!.toFixed(2)]), '选歌页淡入过半时，过渡屏的背景替身已经淡下去（不透明度 ≤ 0.5）').toEqual([])
+  const covered = after.filter((r, i) => i >= fadeInFrame && r.v.loader && r.v.backdrop !== null && r.v.backdrop > 0.5)
+  expect(covered.map((r) => [+(r.t - s.mark!).toFixed(0), r.v.s.toFixed(2), r.v.backdrop!.toFixed(2)]), '选歌页起淡入之后，过渡屏的背景替身已经淡下去（不透明度 ≤ 0.5）').toEqual([])
   await expect(page.getByTestId('player-loader')).toHaveCount(0)
   expect(errors).toEqual([])
 })
