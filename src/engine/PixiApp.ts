@@ -168,8 +168,10 @@ export interface PixiAppPool {
    * 247：启动期预建（官方渲染器与着色器在启动的 `Loader` 里备好，`osu.Game/Screens/Loader.cs:117-144`）：槽空时建一个应用放进池里，不借出、canvas 不进 DOM，
    * 程序预链接随之在后台起步。这个浏览器的第一个 WebGL 上下文与扩展清单的初始化（远端约 230 + 60–90 ms，GPU 进程主线程同时停住）因此落在启动期，不落在过渡屏。
    * 槽里已有应用或正在建时什么也不做；失败（拿不到 WebGL 之类）不抛，之后游玩屏的 acquire 照常新建、照常报错。
+   * `size` 传启动时的视口：游玩画布铺满视口，第一局同尺寸取用时 `resize` 不重新分配绘制缓冲（1×1 起步的话，第一局的 resize 要分配一整块，
+   * GPU 进程忙时远端读到过这一步在过渡屏上停 100 ms）。
    */
-  prewarm(): Promise<void>
+  prewarm(size?: { width: number; height: number }): Promise<void>
 }
 
 export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): PixiAppPool {
@@ -314,10 +316,10 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       slot = entry
       return lease(entry, container, true)
     },
-    prewarm() {
+    prewarm(size) {
       if (slot || creating || prewarming) return prewarming ?? Promise.resolve()
       creating = true
-      const done = create({ width: 1, height: 1 }, 1)
+      const done = create({ width: Math.max(1, size?.width ?? 1), height: Math.max(1, size?.height ?? 1) }, 1)
         .then(
           (entry) => {
             entry.leased = false
@@ -362,9 +364,9 @@ export function acquirePixiApp(container: HTMLElement, options: CreatePixiAppOpt
   return pool.acquire(container, options, { pendingBefore })
 }
 
-/** 247：启动期预建游玩用的 Pixi 应用（见 `PixiAppPool.prewarm`）。不会 reject。 */
+/** 247：启动期预建游玩用的 Pixi 应用（见 `PixiAppPool.prewarm`），尺寸取当前视口。不会 reject。 */
 export function prewarmPixiApp(): Promise<void> {
-  return pool.prewarm()
+  return pool.prewarm({ width: window.innerWidth, height: window.innerHeight })
 }
 
 /** 测试用：真销毁池里的应用。 */

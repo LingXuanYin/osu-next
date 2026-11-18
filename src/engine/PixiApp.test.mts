@@ -286,6 +286,13 @@ test('247：prewarm 在启动期建好应用并留在池里（不借出、canvas
   await first.warmed
 })
 
+test('247：prewarm 按给定尺寸（启动时的视口）建，第一局同尺寸取用时绘制缓冲不用重新分配', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  await pool.prewarm(SIZE)
+  assert.deepEqual(h.created[0]!.resizes[0], [SIZE.width, SIZE.height, 1], '预建就是视口尺寸，不是 1×1')
+})
+
 test('247：程序预链接在建应用时就起步；逐条渲染的预热留到第一次借出（启动期不做同步链接）', async () => {
   const h = harness()
   const prelinks: FakeApp[] = []
