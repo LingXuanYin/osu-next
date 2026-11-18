@@ -18,6 +18,7 @@
   // 声音（44 段 E，D382）：官方 `SettingsRevertToDefaultButton : OsuClickableContainer`，悬停加点击、缺省样本集（`SettingsRevertToDefaultButton.cs:16`）；player 样式禁用时悬停不响、点击响禁用样本。
   // 设置页的委托 action（`settingSounds.ts`）见 `data-ui-sounds="own"` 就跳过，所以这里自己挂，设置页与右栏两处共用。
   import { onDestroy, untrack } from 'svelte'
+  import { animateNow } from '../design/animateNow.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { t } from '../i18n/index.ts'
   import { SettingsScreenStrings } from '../i18n/strings/settingsScreen.ts'
@@ -77,7 +78,9 @@
     if (!el) return
     animations.get(key)?.cancel()
     const keyframes = sampleFrames(durationMs, frameAt).map(({ offset, frame }) => ({ ...frame, offset }))
-    animations.set(key, el.animate(keyframes, { duration: durationMs, easing: 'linear', fill: 'forwards' }))
+    // 216：创建即起步（`animateNow`，补成向前也填充）：官方变换在调度那次 `Update` 起步；起点之前没有填充时，这几帧露出的是上面先写好的「走完之后的静止值」，
+    // 按钮会先以终态闪一帧再从起点走。
+    animations.set(key, animateNow(el, keyframes, { duration: durationMs, easing: 'linear', fill: 'forwards' }))
   }
 
   // ---- 把模型的读数写进 DOM（先写走完之后的静止值，再起动画；动画被取消时元素停在静止值上） ----

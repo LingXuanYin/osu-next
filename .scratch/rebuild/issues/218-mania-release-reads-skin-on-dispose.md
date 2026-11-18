@@ -1,6 +1,6 @@
 # 218：mania 渲染器销毁时读在用皮肤纹理，迫使谱面皮肤层延后清除
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（资源生命周期） · **区域**：mania 渲染器 / 谱面皮肤层
 **来源**：213（c-teardown，2026-11-18）的范围外发现，见 `close-2026-11-14/c-teardown.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红：退出 mania 游玩后立即（延后队列未跑完时）清谱面层 / 换皮肤，改前抛 `not preloaded`，改后不抛；退出后同一帧 `currentSkin` 已不含谱面层。
 - [ ] 36c、48u、213、141、39c-mania-skin 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `f9216494`。c-maniadispose 做完，并入 f9216494（树与实现方 check 9813/9813 相同）。mania 销毁不再读皮肤，谱面皮肤层清除改回退出时同步做；先红单测与 218 spec。远端相关 spec 全绿（20b-mania-pooling 的 canvas 计数属 217）。报告 close-2026-11-14/c-maniadispose.md。
