@@ -1,6 +1,6 @@
 # 248：`measurePlayfield` 在祖先有缩放时量错；休息段阴影位图用 GPU canvas 同步回读
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（潜在缺陷 + 性能） · **区域**：游玩 HUD / 休息段
 **来源**：243（c-start，2026-11-19）范围外发现，见 `close-2026-11-14/c-start.md` 与 `c-start/243/`。
@@ -19,3 +19,7 @@
 **Acceptance criteria:**
 - [ ] 两项各有先红。
 - [ ] 39i、122-ux-hud、243、21e 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `193870b2`。c-hudfix 做完，并入 193870b2。measurePlayfield 改量布局坐标（祖先缩放下不再偏）；阴影画布留在 CPU，像素不变、远端耗时 108–206 → 2–5 ms。相关 spec 远端全绿。报告 close-2026-11-14/c-hudfix.md。
