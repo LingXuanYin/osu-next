@@ -10,7 +10,7 @@
 // 读法（DPR 2、1280×720）：从交接动作那一刻起 1 s（交接 240–400 ms 加余量），
 //   - 布局：`.shared-logo` 与 `.menu-logo-wrap` 的内联样式（`left / top / width / height`）在多少帧里变了；球的布局尺寸变了多少次（`ResizeObserver`）；
 //   - 光栅：trace 的 `RasterTask` 按 cc 层归到共享 logo 子树（层的 `backendNodeId` 在窗口前后经 `LayerTree` 域取得），数有光栅的帧（按 `FireAnimationFrame` 分帧）。
-//   频谱环冻住（`__owVisualiserFreeze`）：它的振幅本来就逐帧变、逐帧重画（官方也每帧画），与交接无关，冻住后只剩几何带来的重画。
+//   频谱环与球面三角纹冻住（`freezeSelfAnimation`）：它们自己逐帧在动、逐帧重画，与交接无关，冻住后只剩几何带来的重画。
 //   次数与机器快慢无关；帧间隔只记注解。改前每帧都写、都光栅（约 20 帧）；改后只在动画起止各一次（把布局基准换到静止值）。
 import { test, expect, type Page, type Browser, type CDPSession } from '@playwright/test'
 import fs from 'node:fs'
@@ -28,9 +28,14 @@ import { readLogoFrame, waitForLogoSettled } from './helpers/sharedLogo05e'
 test.setTimeout(240_000)
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
 
-/** 判据：交接窗口里允许的「写了布局量的帧」与「logo 子树有光栅的帧」。改后是起止两次换基准（见 `SharedLogo.svelte` 的 223 注释），留一帧余量。 */
+/**
+ * 判据：交接窗口里允许的「写了布局量的帧」与「logo 子树有光栅的帧」。
+ * 布局：改后至多两次换基准（变大时换到终点、停稳时换成静止值，见 `SharedLogo.svelte` 的 223 注释），留一帧余量。
+ * 光栅：改后是按事件、不按帧（本机读数 2–4 帧）：变换开始那一帧（按钮从无变换到有变换，换层叠上下文）、换基准那一帧，以及与几何无关的节拍效果
+ * （ripple 与冲击环的不透明度从 0 起跳时重画一次）。改前是交接期间每帧都有（本机 1 s 窗口 28 帧里 28 帧、32 帧里 24 帧），远端 60 Hz 下更多。
+ */
 const MAX_LAYOUT_FRAMES = 3
-const MAX_RASTER_FRAMES = 4
+const MAX_RASTER_FRAMES = 6
 
 const TRACE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing']
 
@@ -106,8 +111,10 @@ async function readLayoutProbe(page: Page): Promise<LayoutProbe> {
 }
 
 interface RasterReading {
-  /** 有 logo 光栅的帧数（帧按渲染进程的 `FireAnimationFrame` 切）。 */
+  /** 有 logo 光栅（蒙版层除外）的帧数（帧按渲染进程的 `FireAnimationFrame` 切）。 */
   rasterFrames: number
+  /** 三角纹渐变蒙版层的光栅任务数（注解用，见 `isMaskLayer`）。 */
+  maskTasks: number
   rasterTasks: number
   rasterMs: number
   /** 窗口里的帧数。 */
@@ -116,6 +123,10 @@ interface RasterReading {
   byLayer: Record<string, number>
   /** logo 子树里的 `Paint`（注解用）。 */
   paints: number
+  paintsByNode: Record<string, number>
+  paintTimeline: string[]
+  /** 有 logo 光栅的帧：序号、相对动作的毫秒数、层（注解用）。 */
+  timeline: string[]
 }
 
 /** 录 trace 跑 `body`，从 `mark` 起 `windowMs` 内归因 logo 子树的光栅。 */
@@ -160,27 +171,55 @@ async function traceLogoRaster<T>(page: Page, browser: Browser, name: string, wi
     const n = layerNode.get(id)
     return n !== undefined && nodes.has(n)
   }
+  // 三角纹上平面的渐变蒙版（`Triangles.svelte` 的 `.plane.ramp`，`mask-image`）是 cc 的蒙版层：蒙版层的光栅比例总是跟着理想比例走（不吃 `will-change` 的固定比例），
+  // 缩放每变一次就按新比例重画一张渐变（每次 0.0x ms）。它单列在注解里，不进判据；判据管的是有内容的层（球、频谱环、冲击环、ripple）。
+  const isMaskLayer = (id: string): boolean => /\.plane\.ramp$/.test(nodes.get(layerNode.get(id) ?? -1) ?? '')
   const tasks = events.filter((e) => e.name === 'RasterTask' && e.pid === pid && e.ph === 'X' && e.ts >= lo && e.ts <= hi)
   const logoRaster = tasks.filter((r) => isLogoLayer(String((r.args as { tileData?: { layerId?: unknown } } | undefined)?.tileData?.layerId ?? '')))
   const byLayer: Record<string, number> = {}
-  const hit = new Set<number>()
+  const frameOf = (ts: number): number => {
+    let k = 0
+    while (k + 1 < frames.length && frames[k + 1]! <= ts) k++
+    return k
+  }
+  const timeline = new Map<number, Set<string>>()
   for (const r of logoRaster) {
     const id = String((r.args as { tileData?: { layerId?: unknown } }).tileData!.layerId)
     const label = `${id}:${nodes.get(layerNode.get(id)!) ?? '?'}`
     byLayer[label] = (byLayer[label] ?? 0) + 1
-    let k = 0
-    while (k + 1 < frames.length && frames[k + 1]! <= r.ts) k++
-    hit.add(k)
+    const k = frameOf(r.ts)
+    const scale = (r.args as { tileData?: { contentsScale?: number } }).tileData?.contentsScale
+    timeline.set(k, (timeline.get(k) ?? new Set<string>()).add(`${label.replace(/^\d+:/, '')}${scale !== undefined ? `x${Number(scale).toFixed(3)}` : ''}`))
+  }
+  const hit = new Set<number>()
+  let maskTasks = 0
+  for (const r of logoRaster) {
+    const id = String((r.args as { tileData?: { layerId?: unknown } }).tileData!.layerId)
+    if (isMaskLayer(id)) maskTasks += 1
+    else hit.add(frameOf(r.ts))
   }
   const nodeOf = (e: Ev): number => Number((e.args as { data?: { nodeId?: number } } | undefined)?.data?.nodeId ?? 0)
-  const paints = events.filter((e) => e.name === 'Paint' && e.pid === pid && e.ts >= lo && e.ts <= hi && nodes.has(nodeOf(e))).length
+  const logoPaints = events.filter((e) => e.name === 'Paint' && e.pid === pid && e.ts >= lo && e.ts <= hi && nodes.has(nodeOf(e)))
+  const paints = logoPaints.length
+  const paintsByNode: Record<string, number> = {}
+  const paintTimeline = new Map<number, Set<string>>()
+  for (const e of logoPaints) {
+    const label = nodes.get(nodeOf(e)) ?? '?'
+    paintsByNode[label] = (paintsByNode[label] ?? 0) + 1
+    const k = frameOf(e.ts)
+    paintTimeline.set(k, (paintTimeline.get(k) ?? new Set<string>()).add(label))
+  }
   const raster = {
     rasterFrames: hit.size,
+    maskTasks,
     rasterTasks: logoRaster.length,
     rasterMs: Math.round((logoRaster.reduce((s, e) => s + (e.dur ?? 0), 0) / 1000) * 10) / 10,
     frames: frames.length,
     byLayer,
     paints,
+    paintsByNode,
+    paintTimeline: [...paintTimeline].sort((a, b) => a[0] - b[0]).map(([k, ls]) => `${k}@${Math.round((frames[k]! - lo) / 1000)}ms:${[...ls].join(',')}`),
+    timeline: [...timeline].sort((a, b) => a[0] - b[0]).map(([k, ls]) => `${k}@${Math.round((frames[k]! - lo) / 1000)}ms:${[...ls].join(',')}`),
   }
   return { raster, value }
 }
@@ -189,8 +228,33 @@ async function markAction(page: Page): Promise<void> {
   await page.evaluate(() => performance.mark('ow-223-action'))
 }
 
-async function freezeVisualiser(page: Page): Promise<void> {
-  await page.evaluate(() => (window as unknown as { __owVisualiserFreeze?: () => void }).__owVisualiserFreeze?.())
+/**
+ * 冻住 logo 里自己逐帧在动、与交接无关的三样：频谱环（振幅逐帧变、逐帧重画，`__owVisualiserFreeze`）、球面三角纹（24 条 CSS 动画，
+ * 177 的范围外记录，`Triangles.svelte`）、节拍与振幅的缩放（`__owLogoMotionHold`，没有曲目时也按缺省 1000 ms 一拍跳）。冻住之后 logo 子树里剩下的重画、重光栅只来自交接的几何。
+ */
+async function freezeSelfAnimation(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    ;(window as unknown as { __owVisualiserFreeze?: () => void }).__owVisualiserFreeze?.()
+    ;(window as unknown as { __owLogoMotionHold?: (on: boolean) => void }).__owLogoMotionHold?.(true)
+    const tri = document.querySelector('[data-testid="shared-logo"] .menu-logo-triangles')
+    for (const a of tri?.getAnimations({ subtree: true }) ?? []) a.pause()
+  })
+}
+
+/** 停稳之后布局基准已换成静止值：包裹层的布局尺寸就是这一帧的直径，球所在的按钮没有残留的变换（焦点环、版式读数都是原尺寸）。 */
+async function expectRebasedAtRest(page: Page, label: string): Promise<void> {
+  const f = await waitForLogoSettled(page)
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  const dom = await page.evaluate(() => {
+    const logo = document.querySelector<HTMLElement>('[data-testid="shared-logo"]')!
+    const wrap = logo.querySelector<HTMLElement>('.menu-logo-wrap')!
+    const button = logo.querySelector<HTMLElement>('[data-testid="menu-logo"]')!
+    const r = wrap.getBoundingClientRect()
+    return { width: r.width, cx: r.left + r.width / 2, cy: r.top + r.height / 2, transform: button.style.transform }
+  })
+  expect(Math.abs(dom.width - f.diameter), `${label}：停稳后包裹层宽 ${dom.width} = 直径 ${f.diameter}`).toBeLessThanOrEqual(0.5)
+  expect(Math.hypot(dom.cx - f.cx, dom.cy - f.cy), `${label}：停稳后包裹层中心 = logo 圆心`).toBeLessThanOrEqual(0.5)
+  expect(dom.transform, `${label}：停稳后按钮没有交接的变换`).toBe('')
 }
 
 function report(label: string, layout: LayoutProbe, raster: RasterReading): void {
@@ -214,8 +278,9 @@ test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
   await expect.poll(async () => (await readLogoFrame(page)).scale, { timeout: 5_000 }).toBeCloseTo(0.5, 3)
   await page.mouse.move(5, 5)
   await waitForLogoSettled(page)
-  await freezeVisualiser(page)
-  await page.waitForTimeout(500)
+  await freezeSelfAnimation(page)
+  // 点 logo 的闪光（1500 ms OutExpo，`OsuLogo.cs:400-404`）与 Impact 走完再量：闪光逐帧改不透明度，球那一层跟着重画，与交接无关。
+  await page.waitForTimeout(1600)
   const { raster, value: layout } = await traceLogoRaster(page, browser, 'menu-select', WINDOW_MS, async () => {
     await armLayoutProbe(page, WINDOW_MS)
     await markAction(page)
@@ -227,6 +292,7 @@ test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
   })
   expect((await readLogoFrame(page)).scale, '交接走完，logo 停在选歌页的缩放').toBeCloseTo(0.4, 3)
   report('menu-select', layout, raster)
+  await expectRebasedAtRest(page, 'menu-select')
   expect(errors).toEqual([])
 })
 
@@ -271,7 +337,7 @@ test('结算页 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
   await waitForLogoSettled(page)
   await page.waitForTimeout(600)
   await toResults(page)
-  await freezeVisualiser(page)
+  await freezeSelfAnimation(page)
   const { raster, value: layout } = await traceLogoRaster(page, browser, 'results-select', WINDOW_MS, async () => {
     await armLayoutProbe(page, WINDOW_MS)
     await markAction(page)
@@ -283,5 +349,6 @@ test('结算页 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
   })
   expect((await readLogoFrame(page)).scale, '交接走完，logo 停在选歌页的缩放').toBeCloseTo(0.4, 3)
   report('results-select', layout, raster)
+  await expectRebasedAtRest(page, 'results-select')
   expect(errors).toEqual([])
 })
