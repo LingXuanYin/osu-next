@@ -40,6 +40,7 @@ interface LayerInfo {
   node?: number
   sizes: string[]
   label?: string
+  parent?: string
 }
 
 /** 游玩屏子树里所有节点的 backendNodeId（含根；包住它的 `.play-screen-wrapper` 一并算）。 */
@@ -85,12 +86,13 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   const gpIds = await gameplayNodeIds(page)
   const seen = new Map<string, LayerInfo>()
   const cdp = await page.context().newCDPSession(page)
-  type L = { layerId: string; backendNodeId?: number; width: number; height: number }
+  type L = { layerId: string; parentLayerId?: string; backendNodeId?: number; width: number; height: number }
   await cdp.send('DOM.getDocument', { depth: 0 })
   cdp.on('LayerTree.layerTreeDidChange', (e: { layers?: L[] }) => {
     for (const l of e.layers ?? []) {
       const isNew = !seen.has(String(l.layerId))
       const cur: LayerInfo = seen.get(String(l.layerId)) ?? { node: l.backendNodeId, sizes: [] }
+      cur.parent = l.parentLayerId
       if (isNew && l.backendNodeId !== undefined) {
         // 层的归属节点的样子（只作读数：看清哪些层不在游玩屏子树里）。
         void cdp
@@ -143,10 +145,17 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   if (!key) throw new Error('trace 里没有 ow-exit（退场没有开始）')
   const t0 = key.ts
   const raster = events.filter((e) => e.name === 'RasterTask' && e.ph === 'X' && e.pid === key.pid && e.ts >= t0 - 17_000 && e.ts <= t0 + 220_000)
-  const inGameplay = (r: TraceEvent): boolean => {
-    const node = seen.get(String(r.args?.tileData?.layerId))?.node
-    return node !== undefined && gpIds.has(node)
+  // 没有自己归属节点的层（合成器把一段绘制并成的层）顺着父层往上找，第一个有归属节点的层在游玩屏子树里就算。
+  const layerInGameplay = (id: string | undefined): boolean => {
+    for (let cur = id, hops = 0; cur !== undefined && hops < 40; hops++) {
+      const info = seen.get(cur)
+      if (!info) return false
+      if (info.node !== undefined) return gpIds.has(info.node)
+      cur = info.parent
+    }
+    return false
   }
+  const inGameplay = (r: TraceEvent): boolean => layerInGameplay(String(r.args?.tileData?.layerId))
   const mine = raster.filter(inGameplay)
   const late = mine.filter((r) => r.ts >= t0 + SETTLE_MS * 1000)
   const rest = raster.filter((r) => !inGameplay(r))
@@ -162,7 +171,7 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
     return [...m]
       .sort((a, b) => b[1].ms - a[1].ms)
       .slice(0, 8)
-      .map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).slice(0, 3).join(' ')}] <${seen.get(id)?.label ?? '?'}> n=${c.n} ${c.ms.toFixed(1)}ms`)
+      .map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).slice(0, 3).join(' ')}] <${seen.get(id)?.label ?? '?'}> parent=${seen.get(id)?.parent ?? '-'} n=${c.n} ${c.ms.toFixed(1)}ms`)
   }
   const buckets = new Map<number, number>()
   for (const r of late) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
