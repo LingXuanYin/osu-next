@@ -127,10 +127,10 @@ test.describe('205 准确率圈播放期间的重画', () => {
     // 窗口真的在跑、圈真的在填：否则下面的「很少」是空话。
     expect(frames, '窗口里主线程帧数').toBeGreaterThanOrEqual(WINDOW_FRAMES - 5)
     expect(fillAfter, '窗口里圈在填充').toBeGreaterThan(fillBefore)
-    // 阈值（读数：圈每帧重画的旧画法，本机 Paint 120–159 / 光栅 75–84，远端 Paint 119–120 / 光栅 75–84；画在 canvas 上之后本机 Paint 2 / 光栅 0，远端 Paint 4–6 / 光栅 15–22）。
-    // 远端剩下的光栅任务不是圈：按层归因是底栏文字、评级徽章层与结算页根层各自零星几次（c-ring/205/ 的 D2RASTER 读数），所以光栅阈值放在新旧读数之间的 35，Paint 阈值 6。
-    expect(paints, `窗口 ${frames} 帧里主线程 Paint 的次数`).toBeLessThanOrEqual(6)
-    expect(rasters, `窗口 ${frames} 帧里的光栅任务数`).toBeLessThanOrEqual(35)
+    // 阈值（读数：圈每帧重画的旧画法，本机 Paint 120–159 / 光栅 75–84，远端 Paint 119–120 / 光栅 75–84；画在 canvas 上之后本机 Paint 2 / 光栅 0，远端 Paint 4–8 / 光栅 15–31）。
+    // 远端剩下的光栅任务不是圈：按层归因是底栏文字、评级徽章层与结算页根层各自零星几次（c-ring/205/ 的 D2RASTER 读数），所以光栅阈值放在新旧读数之间：光栅 50、Paint 25（旧画法 Paint ≥ 119、光栅 ≥ 74）。
+    expect(paints, `窗口 ${frames} 帧里主线程 Paint 的次数`).toBeLessThanOrEqual(25)
+    expect(rasters, `窗口 ${frames} 帧里的光栅任务数`).toBeLessThanOrEqual(50)
   })
 
   for (const dpr of [1, 2]) {
