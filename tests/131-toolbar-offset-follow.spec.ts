@@ -19,6 +19,9 @@ test.use({ storageState: parallaxOffAtBoot })
 
 const outQuint = (p: number): number => 1 - (1 - p) ** 5
 
+/** 工具栏第一次出现时，位移轨从创建到真正起步多等的时间（毫秒）：拟合起点的搜索半宽在默认预算上加这一段，见主菜单展开用例里的说明。 */
+const TOOLBAR_COMPOSITOR_START_MS = 90
+
 function units(w: number, h: number): { s1: number; u: number; full: number } {
   const s1 = Math.min(w / 1024, h / 768)
   return { s1, u: Math.min(w / 1024, (h - 40 * s1) / 768), full: 40 * s1 }
@@ -133,11 +136,14 @@ test.describe('1280×720 动效', () => {
           const stage = values(r.series.fit!, (s) => stageToolbarPx(s, full))
           const bar = values(r.series.toolbar!, (s) => s.rectTop + s.rectHeight)
           // `ButtonSystem.cs:498`：离开 Initial 时 `logoDelayedAction = Scheduler.AddDelayed(() => toolbar.Show(), 200)`
-          // 起点搜索的半宽（只是拟合时搜多远，不是断言）：默认预算（3 帧 + 15 ms，加上名义起点附近的卡顿）。
-          // 192 时暖档远端 ×10 拟合出的起点比 click + 200 晚 55–72 ms，默认预算 66 ms 压在中位数上，为此曾加 90 ms：晚的来源是位移轨创建后要等合成器第一次提交才起步（约 3 帧）。
-          // 199 / 202 起外壳的合成器轨创建即定起点，这段等待没有了（199 后暖档读到 41 ms：定时器 200 ms 之后到下一帧写入的相位），加的 90 ms 撤掉，回到默认预算。
+          // 起点搜索的半宽（只是拟合时搜多远，不是断言）：默认预算（3 帧 + 15 ms，加上名义起点附近的卡顿）再加一段 `TOOLBAR_COMPOSITOR_START_MS`。
+          // 暖档远端 ×10 拟合出的起点比 click + 200 晚 55–72 ms（无卡顿的 8 次：55 / 56 / 58 / 63 / 66 / 66 / 70 / 72），默认预算 66 ms 正压在中位数上，
+          // 晚 70 ms 的两次被夹在搜索上界，曲线误差读成 0.098 / 0.074（舞台与工具栏两条曲线逐个采样相差不到 0.07 px，形状没有问题，是起点超出了搜索范围）。
+          // 晚的来源：工具栏第一次出现，位移轨创建后要等合成器第一次提交这一层才开始走（trace：创建到 `running` 相隔约 3 帧）。
+          // 202 核对：199 / 202 把外壳合成器轨改成创建即起步之后，远端暖档 ×6 读到的起点是 33–59 ms（33 / 42 / 42 / 57 / 59 / 59），仍压在默认预算 66 ms 附近，
+          // 所以这 90 ms 的搜索半宽不撤（撤掉没有余量）；剩下这 33–59 ms 不属于合成器 pending（那一段已去掉），来源没有再查，记在 202 报告的范围外发现里。
           // 断言不动：曲线误差仍 ≤ 0.05，舞台与工具栏起点仍相差 ≤ 20 ms；绝对起点晚多少记在读数里。
-          const slack = Math.ceil(startLateMs() + stallMs(r.frames, click + 200 - 250, click + 200 + 300))
+          const slack = Math.ceil(startLateMs() + stallMs(r.frames, click + 200 - 250, click + 200 + 300) + TOOLBAR_COMPOSITOR_START_MS)
           const stageFit = fitCurve(stage, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint, startSlackMs: slack })
           const barFit = fitCurve(bar, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint, startSlackMs: slack })
           // 每一帧：舞台的屏上单位 = 由舞台让出的高度算出的官方单位（区域四边与单位是同一个 T 推出的）
