@@ -89,6 +89,7 @@ function harness(): {
       warmCalls.push(fakeOf(app))
       return Promise.resolve()
     },
+    prelink: () => Promise.resolve(),
     isContextLost: (app) => lost.has(fakeOf(app)),
     devicePixelRatio: () => dpr.value,
     purgeTextures() {},
@@ -263,4 +264,122 @@ test('226：池记录每次 acquire 当时槽的状态与走的路（新建 / �
     pool.log().map((e) => (e.kind === 'return' ? `return:${e.pooled}` : e.outcome)),
     ['new', 'unpooled', 'return:false', 'return:true', 'reuse', 'return:true', 'rebuild'],
   )
+})
+
+// ---- 247：启动期预建（官方 `Loader.cs:117-144`：渲染器与着色器在启动时备好，`PlayerLoader` 期间不做） ----
+
+test('247：prewarm 在启动期建好应用并留在池里（不借出、canvas 不进 DOM）；第一局直接复用，不再创建', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  await pool.prewarm()
+  assert.equal(h.created.length, 1, 'prewarm 建一个应用')
+  assert.equal(h.created[0]!.canvas.parent, null, '预建的 canvas 不挂进任何容器')
+  const c = h.container()
+  const first = await pool.acquire(c, SIZE)
+  assert.equal(h.created.length, 1, '第一局复用预建的应用')
+  assert.equal(c.children[0], h.created[0]!.canvas)
+  assert.deepEqual(h.created[0]!.resizes.at(-1), [SIZE.width, SIZE.height, 1], '按这一局的尺寸 resize')
+  assert.deepEqual(
+    pool.log().filter((e) => e.kind === 'acquire').map((e) => e.outcome),
+    ['reuse'],
+  )
+  await first.warmed
+})
+
+test('247：程序预链接在建应用时就起步；逐条渲染的预热留到第一次借出（启动期不做同步链接）', async () => {
+  const h = harness()
+  const prelinks: FakeApp[] = []
+  const pool = createPixiAppPool({
+    ...h.deps,
+    prelink(app) {
+      prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
+      return Promise.resolve()
+    },
+  })
+  await pool.prewarm()
+  assert.equal(prelinks.length, 1, 'prewarm 时起预链接')
+  assert.equal(h.warmCalls.length, 0, '没借出之前不做逐条渲染预热')
+  const first = await pool.acquire(h.container(), SIZE)
+  await first.warmed
+  assert.equal(h.warmCalls.length, 1, '第一次借出时做逐条渲染预热')
+  first.dispose()
+  await (await pool.acquire(h.container(), SIZE)).warmed
+  assert.equal(h.warmCalls.length, 1, '之后各局不再重做')
+  assert.equal(prelinks.length, 1)
+})
+
+test('247：逐条渲染的预热等预链接落定之后才做', async () => {
+  const h = harness()
+  let release: () => void = () => undefined
+  const order: string[] = []
+  const pool = createPixiAppPool({
+    ...h.deps,
+    prelink() {
+      order.push('prelink:start')
+      return new Promise<void>((resolve) => {
+        release = () => {
+          order.push('prelink:done')
+          resolve()
+        }
+      })
+    },
+    warm() {
+      order.push('warm')
+      return Promise.resolve()
+    },
+  })
+  const handle = await pool.acquire(h.container(), SIZE)
+  await Promise.resolve()
+  assert.deepEqual(order, ['prelink:start'])
+  release()
+  await handle.warmed
+  assert.deepEqual(order, ['prelink:start', 'prelink:done', 'warm'])
+})
+
+test('247：prewarm 还在建的时候来了 acquire：等它建完再复用，不另建不入池的应用', async () => {
+  const h = harness()
+  let finish: () => void = () => undefined
+  const base = h.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...h.deps,
+    createApplication: (init) =>
+      new Promise((resolve) => {
+        finish = () => resolve(base(init))
+      }),
+  })
+  const pre = pool.prewarm()
+  const acquiring = pool.acquire(h.container(), SIZE)
+  finish()
+  await pre
+  await acquiring
+  assert.equal(h.created.length, 1, '只建了一个应用')
+  assert.deepEqual(
+    pool.log().filter((e) => e.kind === 'acquire').map((e) => e.outcome),
+    ['reuse'],
+  )
+})
+
+test('247：prewarm 失败（拿不到 WebGL 之类）不抛；之后的 acquire 照常新建，错误留给游玩屏报', async () => {
+  const h = harness()
+  let fail = true
+  const base = h.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...h.deps,
+    createApplication: (init) => (fail ? Promise.reject(new Error('no webgl')) : base(init)),
+  })
+  await pool.prewarm()
+  assert.equal(h.created.length, 0)
+  fail = false
+  await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 1)
+})
+
+test('247：池里已经有应用时 prewarm 什么也不做', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const held = await pool.acquire(h.container(), SIZE)
+  await pool.prewarm()
+  held.dispose()
+  await pool.prewarm()
+  assert.equal(h.created.length, 1)
 })

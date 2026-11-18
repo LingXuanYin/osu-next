@@ -8,6 +8,7 @@ import { setStorageFailureSink, STORAGE_FAILURE_COPY } from './storage/storageFa
 import { pushError } from './shell/notifications.ts'
 import { installScreenUnitWriter } from './design/screenUnits.ts'
 import { frameReads } from './shell/frameReads.ts'
+import { prewarmPixiApp } from './engine/PixiApp.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -30,10 +31,16 @@ setStorageFailureSink((category) => {
 // 若先挂载，组件第一次读到的是编译期默认值，只有订阅了变更的地方才会跟上，一次性读取的地方会
 // 永远停在默认值上。不用顶层 `await`——Vite 默认构建目标不支持；读失败（隐私模式、配额满）时
 // 照样挂载，设置退回默认值，不能因为存储不可用就白屏。读失败的卡片由边界上报（见上面的出口）。
-void bindPersistence(createIdbStore<unknown>('settings', 'kv'))
-  .catch((err: unknown) => {
-    console.warn('Settings persistence is unavailable; this session uses the default settings:', err)
-  })
+const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')).catch((err: unknown) => {
+  console.warn('Settings persistence is unavailable; this session uses the default settings:', err)
+})
+
+// 247：游玩用的渲染器在启动期建好（官方渲染器与着色器在启动的 `Loader` 里备好、编完才进片头，`osu.Game/Screens/Loader.cs:117-144`）。
+// 这个浏览器的第一个 WebGL 上下文与扩展清单的初始化要停 GPU 进程主线程约 300 ms（远端），放在过渡屏里就是加载圈与 logo 停住的长帧；
+// 放在这里，页面还没挂上任何东西，没有动画可停。挂载等它落定（片头第一帧不与它抢），最多等 1.5 s；游玩程序的链接随后在后台异步做，片头不等。
+const rendererReady = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 1500))])
+
+void Promise.all([settingsLoaded, rendererReady])
   .finally(() => {
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
     bindDocumentLanguage(document.documentElement)

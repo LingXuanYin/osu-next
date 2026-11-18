@@ -5,9 +5,15 @@
 // 这里在载入期（过渡屏还在、游玩没开始）把每条管线各画一次到一张 1×1 的离屏纹理上，之后游玩里同一程序直接复用。
 // 每条管线单独一个任务（中间让出），冷缓存下一个程序远端约 100 ms：全挤在一个任务里，过渡屏的动画会停一大段（C-06 / F-05 的同类问题）。
 
-import { AlphaFilter, Container, Graphics, Mesh, MeshGeometry, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
-import { SmoothPathView } from './smoothPathView.ts'
-import { ClippedSprite, SmoothShapes, WorldCircleClip } from './smoothShapesView.ts'
+//
+// 247：这一遍之前，同一批程序先在后台异步链接（`prelinkGameplayShaders`，建应用时起步，启动期就开始）；这一遍里 Pixi 同步链接同源程序时命中浏览器的程序缓存，
+// 每条只剩几毫秒。没有 `KHR_parallel_shader_compile` 的浏览器跳过后台那一步，这一遍照旧同步编。
+
+import { AlphaFilter, Container, DefaultShader, Graphics, Mesh, MeshGeometry, RenderTexture, Sprite, Texture, type GlProgram, type Renderer, type WebGLRenderer } from 'pixi.js'
+import { officialBlurGlProgram } from './backdrop/blurFilter.ts'
+import { prelinkPrograms, type ProgramSource } from './shaderPrelink.ts'
+import { SmoothPathView, smoothPathGlPrograms } from './smoothPathView.ts'
+import { ClippedSprite, SmoothShapes, WorldCircleClip, smoothShapeGlPrograms } from './smoothShapesView.ts'
 
 /** 每条管线的最小样本：合批的 Graphics / Sprite（批处理程序）、不合批的 Graphics（GraphicsPipe 自己的程序）、Mesh、带 AlphaFilter 的容器（滤镜程序与它的离屏回合）、平滑路径与抗锯齿图元（173）。 */
 const SAMPLES: ReadonlyArray<() => Container> = [
@@ -51,6 +57,46 @@ const SAMPLES: ReadonlyArray<() => Container> = [
 ]
 
 const yieldTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+/**
+ * 247：上面这些管线（加上游玩场景的背景模糊）实际用到的 WebGL 程序。合批的 Sprite / Graphics 用批处理器的默认程序，不合批的 Graphics、
+ * 不带自定义着色器的 Mesh 用各自管线适配器的程序（Pixi 内部字段，取不到就跳过：那一条照旧在逐条渲染时同步编），其余是滤镜与本仓自定义图元的程序。
+ */
+function gameplayProgramSources(renderer: Renderer): ProgramSource[] {
+  const gl = renderer as WebGLRenderer
+  const pipes = gl.renderPipes as unknown as { graphics?: { _adaptor?: { shader?: { glProgram?: GlProgram } } }; mesh?: { _adaptor?: { _shader?: { glProgram?: GlProgram } } } }
+  const programs: Array<GlProgram | undefined> = [
+    new DefaultShader(gl.limits.maxBatchableTextures).glProgram,
+    pipes.graphics?._adaptor?.shader?.glProgram,
+    pipes.mesh?._adaptor?._shader?.glProgram,
+    new AlphaFilter().glProgram,
+    ...smoothPathGlPrograms(),
+    ...smoothShapeGlPrograms(),
+    officialBlurGlProgram(),
+  ]
+  const sources: ProgramSource[] = []
+  for (const p of programs) if (p?.vertex && p.fragment) sources.push({ vertex: p.vertex, fragment: p.fragment })
+  return sources
+}
+
+/** 247：游玩用到的程序在后台异步链接（见 `shaderPrelink.ts`）。`alive()` 为假时停下。不会 reject。 */
+export async function prelinkGameplayShaders(renderer: Renderer, alive: () => boolean): Promise<void> {
+  try {
+    const result = await prelinkPrograms((renderer as WebGLRenderer).gl, gameplayProgramSources(renderer), {
+      alive,
+      nextFrame: () => new Promise((resolve) => requestAnimationFrame(() => resolve())),
+    })
+    prelinkLog.push({ ...result, at: Math.round(performance.now()) })
+  } catch (error) {
+    console.warn('[shaderWarmup] background prelink failed; programs compile on first use instead:', error)
+  }
+}
+
+/** 247：后台预链接的结果（只读诊断；`window.__owShaderPrelink()` 读副本）。 */
+const prelinkLog: Array<{ parallel: boolean; linked: number; at: number }> = []
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { __owShaderPrelink?: () => unknown }).__owShaderPrelink = () => prelinkLog.slice()
+}
 
 /**
  * 逐条画一遍。`alive()` 为假（游玩屏已经卸载、Pixi 应用已销毁）时停下。从不抛：预热失败只意味着游玩里第一次用到时再编译。

@@ -126,13 +126,18 @@ class BlurPass extends Filter {
   }
 }
 
+/** 247：背景模糊的程序（启动期后台预链接用，`shaderWarmup.ts`；`GlProgram.from` 按源码缓存，与滤镜里用的是同一个）。只在浏览器里调。 */
+export function officialBlurGlProgram(): GlProgram {
+  return GlProgram.from({ vertex: BLUR_VERTEX_SOURCE, fragment: BLUR_FRAGMENT_SOURCE, name: 'official-background-blur' })
+}
+
 /** 两趟（横、纵）官方模糊。用法：`container.filters = [filter]`，每次 σ 变化先 `setPlan`。 */
 export class OfficialBlurFilter extends Filter {
   readonly #passX: BlurPass
   readonly #passY: BlurPass
 
   constructor() {
-    const program = GlProgram.from({ vertex: BLUR_VERTEX_SOURCE, fragment: BLUR_FRAGMENT_SOURCE, name: 'official-background-blur' })
+    const program = officialBlurGlProgram()
     // 与 Pixi 自带 `BlurFilter` 同一手法：外层滤镜自己不带程序，`apply` 里依次跑两个单趟滤镜。
     super({ compatibleRenderers: RendererType.WEBGL, resources: {}, padding: 0, resolution: 'inherit' })
     this.#passX = new BlurPass(program, true)
