@@ -36,7 +36,7 @@ test('暂停「退出」：菜单淡出的 200 ms 里没有 elementFromPoint 调
   await quit.hover()
   await page.waitForTimeout(500)
   await page.evaluate(() => {
-    const d = ((window as unknown as Window237).__d237 = { calls: 0, inWindow: 0, hits: [] as string[], alphas: [] as number[], windowFrames: 0, done: false })
+    const d: Window237['__d237'] = ((window as unknown as Window237).__d237 = { calls: 0, inWindow: 0, hits: [], alphas: [], windowFrames: 0, done: false })
     let inWindow = false
     const orig = document.elementFromPoint.bind(document)
     document.elementFromPoint = (x: number, y: number): Element | null => {
