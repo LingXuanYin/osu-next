@@ -78,6 +78,28 @@ test('设置抽屉的展开、收起两个（230 原先预合成的）排最前�
   assert.equal(h.synthesized.includes('overlayPopOut'), false, '收起那个已经在缓存里，不重复合成')
 })
 
+test('完成标记：队列走完（全部样本都进了缓存）之后发一次；没走完之前不发', () => {
+  const h = harness()
+  for (let n = 0; n < UI_SAMPLE_IDS.length - 1; n++) h.fire(idle(50))
+  assert.equal(h.marks.includes(PREWARM_MARKS.done), false, '还差最后一个，不发完成标记')
+  h.fire(idle(50))
+  assert.equal(h.marks.filter((m) => m === PREWARM_MARKS.done).length, 1, '全部合完之后发且只发一次')
+  for (const id of UI_SAMPLE_IDS) assert.equal(h.cache.has(id), true, `完成标记发出时 ${id} 还不在缓存里`)
+})
+
+test('一直没有空闲（只有超时叫醒）的页面上，全部合完的最迟时刻不超过 30 s', () => {
+  const h = harness()
+  let elapsedMs = 0
+  let rounds = 0
+  while (h.live().length > 0) {
+    elapsedMs += h.live().at(-1)!.timeoutMs
+    rounds++
+    assert.ok(rounds <= UI_SAMPLE_IDS.length, '超过样本数还没收敛')
+    h.fire(forced)
+  }
+  assert.ok(elapsedMs <= 30_000, `最迟 ${elapsedMs} ms 才合完（${rounds} 个切片，每个等满超时）`)
+})
+
 test('每个切片是一对起止标记（trace 里按名字归因）；没做的切片不留标记', () => {
   const h = harness()
   h.fire(idle(SLICE_BUDGET_MS - 1))

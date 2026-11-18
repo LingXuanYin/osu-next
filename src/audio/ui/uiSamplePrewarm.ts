@@ -7,15 +7,16 @@
 
 import { sharedUiSampleCache, UI_SAMPLE_IDS, type UiSampleCache, type UiSampleId } from './uiSamples.ts'
 
-/** 一个切片需要的空闲时长（毫秒）：空闲时段剩余时间不到它就等下一个空闲时段。稳态下最重的 `pauseLoop`（2 s 循环底噪）在 Node 里约 5 ms，取 4 ms 与 213 的队列同档。 */
+/** 一个切片需要的空闲时长（毫秒）：空闲时段剩余时间不到它就等下一个空闲时段。取 4 ms 与 213 的队列同档；Node 稳态下最重的 `pauseLoop`（2 s 循环底噪）约 5 ms，远端浏览器首次合成它约 23 ms（超出预算，见报告：一个样本只合成一次，之后不再占用）。 */
 export const SLICE_BUDGET_MS = 4
-/** 一直等不到空闲（页面一直有动画）时，排着的下一个样本最迟这么久之后强制做。 */
-export const FORCE_AFTER_MS = 1500
+/** 一直等不到空闲（页面一直有动画）时，排着的下一个样本最迟这么久之后强制做：98 个样本 × 200 ms ≈ 20 s 是最坏情况的上界。远端主菜单上空闲回调大多按空闲报出（98 片约 5 s 合完），超时很少成为瓶颈。 */
+export const FORCE_AFTER_MS = 200
 
-/** trace 里的标记名：一个切片一对，前后各打一个（按名字归因，同 213 的 `TEARDOWN_MARKS`）。 */
+/** trace 里的标记名：一个切片一对，前后各打一个（按名字归因，同 213 的 `TEARDOWN_MARKS`）；队列走完（每个样本都轮到过一次）时打一次 `done`。 */
 export const PREWARM_MARKS = {
   sliceBegin: 'ow:uisamples:slice:begin',
   sliceEnd: 'ow:uisamples:slice:end',
+  done: 'ow:uisamples:prewarm:done',
 } as const
 
 /** 230 在设置抽屉挂载时就预合成的两个（展开、收起）：排在最前，抽屉首次展开的点击不必等整队。 */
@@ -63,6 +64,7 @@ export function startUiSamplePrewarm(overrides: Partial<UiSamplePrewarmDeps> = {
   const order: readonly UiSampleId[] = [...PREWARM_FIRST, ...UI_SAMPLE_IDS]
   let cursor = 0
   let stopped = false
+  let finished = false
   let cancelIdle: (() => void) | null = null
 
   /** 下一个还没进缓存的样本（已经被别处合成过的跳过）。 */
@@ -71,7 +73,14 @@ export function startUiSamplePrewarm(overrides: Partial<UiSamplePrewarmDeps> = {
     return order[cursor]
   }
   const schedule = (): void => {
-    if (stopped || cancelIdle || nextCold() === undefined) return
+    if (stopped || cancelIdle) return
+    if (nextCold() === undefined) {
+      if (!finished) {
+        finished = true
+        deps.mark(PREWARM_MARKS.done)
+      }
+      return
+    }
     cancelIdle = deps.requestIdle((deadline) => {
       cancelIdle = null
       if (stopped) return
