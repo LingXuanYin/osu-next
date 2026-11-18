@@ -28,7 +28,7 @@
   // 结果 = bottom × (1 − m) + top × m，m 从层顶的 1 线性降到层底的 0。`bottom` 不透明（跳过按钮：明色 → 底色）或 `transparent`
   // （难度面板：同色相 0.25 → 0，只剩上平面）时与官方逐点等价；其余带不透明度的 bottom 只是近似。`bottom` 缺省则不做渐变，只画 `top`。
   //
-  // 与官方的有意偏离：见 `triangles.ts` 头注释（槽位循环保持 x 与速度）与 `ringPolygon` 的注释（Thickness 的度量是推定）；
+  // 与官方的有意偏离：见 `triangles.ts` 头注释（槽位循环保持 x 与速度）与 `ringPath` 的注释（Thickness 的度量是推定）；
   // 官方 v1 在父级带不透明度时按 alpha³ 压三角形（`HideAlphaDiscrepancies`），这里不做，父级淡入淡出时三角纹随整体线性淡。
   import { fillPath, layoutTriangles, ringPath, type TriangleSpec } from './triangles.ts'
 
@@ -57,7 +57,7 @@
 
     /** v2：`ScaleAdjust`，缺省 1。 */
     scaleAdjust?: number
-    /** v2：`Thickness`（环宽 ÷ 三角形高，见 `ringPolygon`），缺省 0.02（官方缺省）。 */
+    /** v2：`Thickness`（环宽 ÷ 三角形高，见 `ringPath`），缺省 0.02（官方缺省）。 */
     thickness?: number
     /** v2：竖直渐变的上端色（任意 CSS 颜色，可带不透明度），缺省白（官方缺省 `Colour = White`）。 */
     top?: string
