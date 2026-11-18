@@ -121,7 +121,7 @@ test.describe('253 E-N3 改键冲突提示', () => {
     await openKeybindsSubPanel(page)
     await makeConflict(page)
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-testid="keybinds-conflict-dialog"]')?.getAnimations().length ?? 0), { timeout: 3000 }).toBe(0)
-    const pop = await rectOf(popover(page))
+    const pop = await rectOf(popover(page).locator('.kc-body')) // 可见的主体（外层多出官方 Body.Margin 的 10 单位透明边）
     const edited = await rectOf(rowOf(page, 'leftButton'))
     const existing = await rectOf(rowOf(page, 'rightButton'))
     const subpanel = await rectOf(page.getByTestId('settings-keybinds-subpanel'))
@@ -331,7 +331,7 @@ test.describe('253 首次渲染的着色器预编', () => {
       )
     await page.waitForTimeout(2500) // 没有预编（改前）时也给空闲期留够同样的时间，再读「第一次」
     await mark('ow-user-start')
-    await page.getByTestId('toolbar-settings').click()
+    await page.keyboard.press('Control+o') // 空闲这么久主菜单会回到 Initial、工具栏收起，用 Ctrl+O 入口
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await page.waitForTimeout(1200)
     for (const id of ['audio', 'skin', 'input']) {
