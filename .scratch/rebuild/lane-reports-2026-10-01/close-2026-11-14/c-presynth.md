@@ -1,6 +1,6 @@
 # c-presynth：232（界面音效样本空闲期预合成）
 
-分支 `impl/c-presynth`，基于集成分支 `6d43f2c7`。提交：`2b283229`（缓存可注入 + 预合成模块，单测先红后绿）、`200729e2`（App 接线 + 端到端）、`e60a5c91`（完成标记、超时上限、端到端改判据；远端全绿的版本）、`28182a37`（只改两处注释，末次提交）。
+分支 `impl/c-presynth`，基于集成分支 `6d43f2c7`。提交：`2b283229`（缓存可注入 + 预合成模块，单测先红后绿）、`200729e2`（App 接线 + 端到端）、`e60a5c91`（完成标记、超时上限、端到端改判据）、`28182a37`（只改两处注释）、`b3a2a0f7`（并入集成分支 `b913366a`，无冲突；集成分支上的新增是 224 的 `GameplayMenu.svelte` 与其测试，与本票文件无重叠）。末次提交是 `6821c767`（报告与证据）。
 
 ## 核对
 
@@ -50,6 +50,9 @@
   - 合计 210 passed，0 failed。证据 `c-presynth/final-green-*.txt`（汇总、两块的日志与 JSON）。
 - 232 用例的 annotation（远端，最终版）：98 片（样本表 98 个）；首片开始到完成标记 1816 ms；切片本身合计 272.3 ms，最长 18.80 ms。
 - 注释提交 `28182a37` 只改两处注释（行为与 `e60a5c91` 相同），本机 `npm run check` 在它上面退出 0：单测 9826 pass / 0 fail，`test:tools` 9/9（`c-presynth/check-tail.txt`）。
+- 并入集成分支后（`b3a2a0f7`）：
+  - 本机 `npm run check` 退出 0：单测 9826 pass / 0 fail，`test:tools` 9/9（`c-presynth/check-tail-merged.txt`）；
+  - 远端同一份 20 份 spec 重跑，两块各占一个槽位并行：第 1 块 `rc=0`，124 passed（19.4 min）；第 2 块 `rc=0`，86 passed（13.0 min）。合计 210 passed，0 failed（`c-presynth/merged-green-*.txt`）。
 
 受影响的 spec 面（清单 `c-presynth/rq-list-final.txt`，20 份，全部 `rc=0`）：
 - 本票：`232-ui-samples-presynth`
