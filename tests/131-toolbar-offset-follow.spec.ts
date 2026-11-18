@@ -140,6 +140,8 @@ test.describe('1280×720 动效', () => {
           // 暖档远端 ×10 拟合出的起点比 click + 200 晚 55–72 ms（无卡顿的 8 次：55 / 56 / 58 / 63 / 66 / 66 / 70 / 72），默认预算 66 ms 正压在中位数上，
           // 晚 70 ms 的两次被夹在搜索上界，曲线误差读成 0.098 / 0.074（舞台与工具栏两条曲线逐个采样相差不到 0.07 px，形状没有问题，是起点超出了搜索范围）。
           // 晚的来源：工具栏第一次出现，位移轨创建后要等合成器第一次提交这一层才开始走（trace：创建到 `running` 相隔约 3 帧）。
+          // 202 核对：199 / 202 把外壳合成器轨改成创建即起步之后，远端暖档 ×6 读到的起点是 33–59 ms（33 / 42 / 42 / 57 / 59 / 59），仍压在默认预算 66 ms 附近，
+          // 所以这 90 ms 的搜索半宽不撤（撤掉没有余量）；剩下这 33–59 ms 不属于合成器 pending（那一段已去掉），来源没有再查，记在 202 报告的范围外发现里。
           // 断言不动：曲线误差仍 ≤ 0.05，舞台与工具栏起点仍相差 ≤ 20 ms；绝对起点晚多少记在读数里。
           const slack = Math.ceil(startLateMs() + stallMs(r.frames, click + 200 - 250, click + 200 + 300) + TOOLBAR_COMPOSITOR_START_MS)
           const stageFit = fitCurve(stage, { startAt: click + 200, durationMs: 500, from: 0, to: full, easing: outQuint, startSlackMs: slack })
