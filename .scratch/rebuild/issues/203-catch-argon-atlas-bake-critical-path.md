@@ -1,6 +1,6 @@
 # 203：catch argon 图集烘焙压在每个会话首局的载入关键路径上
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：enhancement（载入性能） · **区域**：catch 渲染器 / argon 图集
 **来源**：198（c-boot，2026-11-18）的范围外发现，见 `close-2026-11-14/c-boot.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 改前 / 改后首局 catch 载入时长（本机 --gpu，各 ≥ 10 次）对照写进报告；烘焙不再是最长的那条，或冷会话之外不再付烘焙。
 - [ ] 19f、19f-b、39c 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `04bbeb8a`。c-atlas 做完，并入 04bbeb8a（并入后 check 9803/9803）。(a)+(b) 都做：图集落盘 IndexedDB（单通道约 12 MiB，内容哈希失效），点「开始」即提前起步；之后的会话首局 catch 载入中位远端 3174 → 2478 ms、本机 3805 → 2496 ms；冷会话持平，烘焙已不是最长那条（下限为装配链约 2.8 s）。构建期预烘（12–48 MiB 静态资源）leader 裁定不做：只省冷会话一次，代价是站点体积。报告 close-2026-11-14/c-atlas.md。

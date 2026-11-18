@@ -36,6 +36,8 @@ export interface ArgonAtlasStats {
   readonly mode: 'worker' | 'sliced'
   readonly bakeMs: number
   readonly workerFallbackReason: string | null
+  /** 203：数据来源，见 `ArgonAtlasBake.cache`。 */
+  readonly cache: 'hit' | 'miss' | 'off'
   /** 首帧上传 + 生成 mip 的耗时（`gl.finish()` 之后）；还没渲染过为 `null`。 */
   uploadMs: number | null
   /** 上传后读回的 `TEXTURE_MAX_LEVEL`；WebGL1 / WebGPU 没有这个参数时为 `null`。 */
@@ -77,6 +79,7 @@ export class ArgonAtlasTextures {
       mode: bake.mode,
       bakeMs: bake.bakeMs,
       workerFallbackReason: bake.workerFallbackReason,
+      cache: bake.cache,
       uploadMs: null,
       glMaxLevel: null,
       mipLevelCount: null,
