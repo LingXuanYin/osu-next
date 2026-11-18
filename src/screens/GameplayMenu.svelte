@@ -154,8 +154,9 @@
       // 起点定在时间线此刻的读数（= 最近一帧的时刻），不等合成器给 pending 动画分配起点（要再晚一帧），同 `Results.svelte`。
       const now = document.timeline.currentTime
       if (now !== null) fade.startTime = now
-      // 224：淡出期间冻住排版盒。起步那一帧舞台才第一次改排版盒，等它落定的下一帧再读（两个 rAF 之后）。
-      requestAnimationFrame(() => requestAnimationFrame(() => freezeBox(root)))
+      // 224：淡出期间冻住排版盒。舞台在起步那一帧的 rAF 里第一次改排版盒（`App.svelte` 的 `stepToolbarTween`，在本次刷新里排队）；
+      // 等本次刷新里的 effect 都跑完（微任务）再排自己的 rAF，就排在它后面，读到的是舞台改过之后的盒子，起步那一帧就冻住。
+      queueMicrotask(() => requestAnimationFrame(() => freezeBox(root)))
     }
     return { duration: MENU_FADE_MS }
   }
@@ -273,6 +274,7 @@
     z-index: 20; /* 高于 .hud(5) 与 .stage(1)——露出时必须完全盖住游玩画面的交互层 */
     /* 224：钉住光栅比例，与脚本里 `freezeBox` 冻住的排版盒配合（原因、读数见那边的注释）。常驻而不是只在退场时加：退场起步那一帧才升层会多一次整层光栅。 */
     will-change: transform;
+    contain: strict; /* 根节点的尺寸只由 inset / 冻住的 px 定，内容不外溢（阴影也在它里面）：层的范围就是盒子本身，不随阴影外溢量变 */
     display: flex;
     align-items: center;
     justify-content: center;
