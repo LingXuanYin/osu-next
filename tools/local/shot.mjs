@@ -18,6 +18,7 @@ import {
   takeFrom,
   waitForHttp,
 } from './lib.mjs'
+import { HANDOFF_ENV, adapterLine, discreteAdapterSync } from './gpu-adapter.mjs'
 
 const [slotArg, portArg, scriptArg, ...argv] = process.argv.slice(2)
 const { fromDir, rest } = takeFrom(argv)
@@ -32,6 +33,15 @@ const outDir = noBuild ? requireBuilt(slot, fromDir) : build(slot, fromDir)
 acquireBrowserLock(slot)
 // 端口在拿到锁之后才查，理由同 e2e.mjs。
 await assertPortFree(port)
+
+// 独显 LUID 与 e2e.mjs 一样：拿到锁之后在这里探测一次，经 HANDOFF_ENV 交给截图脚本。它的 chromium-gpu-args.mjs 直接用这个结果，
+// 不再在子进程里探测（以前探测发生在截图脚本进程里，结果与运行开头的说明行都不在本进程；现在与 e2e.mjs 一致）。
+const gpuEnv = {}
+if (gpu && process.platform === 'win32') {
+  const { luid, source } = discreteAdapterSync()
+  gpuEnv[HANDOFF_ENV] = luid
+  console.log(adapterLine(luid, source))
+}
 
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
 const shotDir = join(REPO_ROOT, '.tmp', `${slot}-shots`, stamp)
@@ -53,7 +63,7 @@ try {
     const child = spawn(process.execPath, [script], {
       cwd: REPO_ROOT,
       stdio: 'inherit',
-      env: { ...process.env, OW_BASE_URL: baseUrl, OW_SHOT_DIR: shotDir, ...(gpu ? { OW_E2E_GPU: '1' } : {}), ...slotTempEnv(slot) },
+      env: { ...process.env, OW_BASE_URL: baseUrl, OW_SHOT_DIR: shotDir, ...(gpu ? { OW_E2E_GPU: '1' } : {}), ...gpuEnv, ...slotTempEnv(slot) },
     })
     child.on('exit', (code) => resolveStatus(code ?? 1))
   })

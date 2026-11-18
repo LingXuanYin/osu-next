@@ -1,7 +1,7 @@
 // tools/local/gpu-adapter.mjs 的单测。不起浏览器：探测子进程用 probeArgv 换成桩，缓存文件与临时目录指进 .tmp 下自己的子目录。
 // 跑法（tools/local/README.md「临时文件不出工作区」）：
 //   TEMP=<仓库>/.tmp/<槽位>-tmp TMP=… TMPDIR=… node --test tools/local/gpu-adapter.test.mjs
-// tools/ 不在 npm run check 的单测范围内（check 只跑 src/**/*.test.mts），这份要手动跑。
+// npm run check 末尾的 test:tools（package.json）跑的就是这一份；单独跑用上面的命令。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
