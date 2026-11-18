@@ -1,6 +1,6 @@
 # 242：43g「立即居中」判据分不开两条路径；43g:425 衰减率读数偶发红
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试判别力 / 偶发） · **区域**：选歌页谱面列表滚动 / tests/43g
 **来源**：240（c-43g，2026-11-19）旁支，见 `close-2026-11-14/c-43g.md`。
@@ -21,3 +21,7 @@
 **Acceptance criteria:**
 - [ ] 变异读数写进报告：去 `:1327` 立即居中红、去 `offsetScrollPosition` 不红（远端各 ×3）。
 - [ ] 43g 整份远端 ×5 全绿，本机 `--gpu` ×3 全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `dba4b1e6`。c-43gk 做完，并入 dba4b1e6。43g 新增两个起点分别对立即居中与 offsetScrollPosition 有判别力（变异各 3/3 红）；:425 改按帧时间读，公差收紧到 0.00022。43g 远端 ×5 绿。报告 close-2026-11-14/c-43gk.md。
