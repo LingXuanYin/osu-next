@@ -7,9 +7,9 @@
 // （只冻、只钉都没有用，见 `close-2026-11-14/c-gmexit.md` 的对照）。
 //
 // 读法：trace（`cc` 类别）里每个 `RasterTask` 带 `tileData.layerId`，窗口 = 退场开始（菜单根节点被设 `aria-hidden`）前一帧到 220 ms 之后。
-// 不按层认归属：LayerTree 里合成器并出来的层没有归属节点（选歌页的层、改后的菜单层都是），按节点认会把改后的菜单层漏掉。
-// 改成把同一窗口里另一个大头藏起来：选歌页（挂起期间子元素仍在画，204）在测试里 `visibility: hidden`，剩下的光栅基本就是菜单层
-// （改前约 20 ms，是这一页上最大的一层，单层 1356–1420 × 720）；报告里的变体对照用的是按层归因的读数。
+// 认菜单层：LayerTree 里合成器并出来的层没有归属节点（选歌页的层、改后的菜单层都是），不能按节点认，改按层的范围认：
+// 菜单层比舞台宽（改前 1356–1420 px，含阴影外溢；改后 1310 px，冻住的盒子加右边多留的遮罩），窗口里别的层都不超过 1280 px。
+// 同一窗口里选歌页的层、游玩屏另一块整屏的层（1280×720，随舞台宽变）也在光栅，不是菜单，不在这里数，列在 `rows` 里。
 // 起步后头 80 ms 不算：舞台在起步那一帧才第一次改排版盒与缩放，菜单层总要在新比例上光栅一次（改后约 9 ms）；
 // 要证明的是之后的帧不再逐帧重新光栅。
 //
@@ -27,7 +27,7 @@ test.setTimeout(180_000)
 const CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing', 'toplevel', 'cc', 'gpu', 'viz', 'blink']
 /** 起步后多少 ms 之内的光栅不算（见文件头）。 */
 const SETTLE_MS = 80
-/** 起步 80 ms 之后窗口里全部光栅的毫秒上限（选歌页已藏起来）。 */
+/** 起步 80 ms 之后菜单层的光栅毫秒上限。 */
 const LATE_RASTER_MAX_MS = 4
 
 interface TraceEvent {
@@ -44,7 +44,7 @@ interface LayerInfo {
 }
 
 interface Reading {
-  readonly allMs: number
+  readonly menuMs: number
   readonly allTasks: number
   readonly lateMs: number
   readonly lateTasks: number
@@ -60,8 +60,6 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await page.waitForTimeout(1500)
-  // 把选歌页藏起来：它在同一窗口里也在重光栅（约 100 ms），会盖住菜单这一层的读数。
-  await page.addStyleTag({ content: '[data-testid="song-select"], [data-testid="song-select"] * { visibility: hidden !important; }' })
   const seen = new Map<string, LayerInfo>()
   const cdp = await page.context().newCDPSession(page)
   type L = { layerId: string; width: number; height: number }
@@ -103,10 +101,12 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   const key = events.find((e) => e.name === 'ow-exit')
   if (!key) throw new Error('trace 里没有 ow-exit（退场没有开始）')
   const t0 = key.ts
-  const raster = events.filter((e) => e.name === 'RasterTask' && e.ph === 'X' && e.pid === key.pid && e.ts >= t0 - 17_000 && e.ts <= t0 + 220_000)
+  const all = events.filter((e) => e.name === 'RasterTask' && e.ph === 'X' && e.pid === key.pid && e.ts >= t0 - 17_000 && e.ts <= t0 + 220_000)
+  // 菜单层的认法：它的范围比舞台宽（改前 1356–1420 px，含阴影外溢；改后 1310 px，冻住的盒子加右边多留的遮罩），窗口里别的层都不超过 1280。
+  const raster = all.filter((r) => (seen.get(String(r.args?.tileData?.layerId))?.sizes ?? []).some((s) => Number(s.split('x')[0]) >= 1300))
   const late = raster.filter((r) => r.ts >= t0 + SETTLE_MS * 1000)
   const byLayer = new Map<string, { n: number; ms: number }>()
-  for (const r of raster) {
+  for (const r of all) {
     const id = String(r.args?.tileData?.layerId)
     const c = byLayer.get(id) ?? { n: 0, ms: 0 }
     c.n++
@@ -116,7 +116,7 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   const buckets = new Map<number, number>()
   for (const r of late) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
   const out: Reading = {
-    allMs: ms(raster),
+    menuMs: ms(raster),
     allTasks: raster.length,
     lateMs: ms(late),
     lateTasks: late.length,
@@ -143,9 +143,9 @@ test('暂停「退出」：菜单淡出期间菜单层起步之后不再逐帧�
   await startPlay17c(page, mapOsz17c(5, 224001, '224'), 'c224')
   await page.waitForTimeout(2000)
   const reading = await pauseAndQuit(page, browser, 0)
-  // 仪器自检：窗口里确实读到了光栅（起步那一次必有），否则「之后没有」可能是没读到。
-  expect(reading.allMs, `窗口里全部光栅的毫秒（起步那一次必有）。读数 ${JSON.stringify(reading)}`).toBeGreaterThan(0)
+  // 仪器自检：窗口里认得出菜单层、它起步那一次确实光栅过，否则「之后没有」可能是没认出层（比如盒子宽改了，不再超过 1300 px）。
+  expect(reading.menuMs, `窗口里菜单层的光栅毫秒（起步那一次必有）。读数 ${JSON.stringify(reading)}`).toBeGreaterThan(0)
   // 起步 80 ms 之后：改前每帧都有（远端 ×5 见报告），改后只剩零星任务。
-  expect(reading.lateMs, `起步 ${SETTLE_MS} ms 之后窗口里全部光栅的毫秒。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(LATE_RASTER_MAX_MS)
+  expect(reading.lateMs, `起步 ${SETTLE_MS} ms 之后菜单层的光栅毫秒。读数 ${JSON.stringify(reading)}`).toBeLessThanOrEqual(LATE_RASTER_MAX_MS)
   expect(errors).toEqual([])
 })
