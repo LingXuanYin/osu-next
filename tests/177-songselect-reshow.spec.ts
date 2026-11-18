@@ -197,16 +197,16 @@ test('过渡屏 Esc 回来：露面那一帧不重算整棵选歌页（样式重
     await difficultyRow(page, fixtures[3]!.version).getByTestId('start-difficulty').click()
     await expect(loaderRoot(page)).toHaveCount(1)
     await page.waitForTimeout(1500) // 选歌页的淡出走完
-    await page.keyboard.press('Escape')
-    await expect(loaderRoot(page)).toHaveCount(1)
+    // 251 / B-N2 起选歌页在按 Esc 之后两帧就露面（与过渡屏的退场交叉，不等它走完），所以按键也录进 trace、露面探针在按键之前装好。
     await armReveal(page)
     const events = await traced(browser, page, `loader-${phase}`, async () => {
-      // 过渡屏时钟是手动的：把退场的 300 ms 一次推完。
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('song-select')).not.toHaveClass(/is-exiting/, { timeout: 10_000 })
+      // 过渡屏时钟是手动的：把它退场的 300 ms 一次推完。
       await page.evaluate(() => {
         ;(window as unknown as { __owLoaderClockState: { t: number } }).__owLoaderClockState.t += 300
       })
       await expect(loaderRoot(page)).toHaveCount(0, { timeout: 10_000 })
-      await expect(page.getByTestId('song-select')).not.toHaveClass(/is-exiting/, { timeout: 10_000 })
       await page.waitForTimeout(600)
     })
     const r = await readReveal(page, events)
