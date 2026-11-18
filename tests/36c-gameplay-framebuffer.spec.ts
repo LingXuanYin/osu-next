@@ -401,13 +401,49 @@ test('用例 8b：产品自己的相位过渡（加载 σ 15 → 起播 σ 0，8
     type: 'phase-transition',
     description: `加载期 σ=15 帧数 ${loading.length}（重绘 ${[...new Set(loading.map((s) => s.redraw))].join(',')}）；过渡帧 ${transition.length}（重绘 ${transition.map((s) => s.redraw).join(',')}）；到位帧 ${settled.length}（重绘 ${[...new Set(settled.map((s) => s.redraw))].join(',')}，缓存显示 ${[...new Set(settled.map((s) => s.cache))].join(',')}）`,
   })
+  {
+    // 诊断（241）：过渡期每个新重画一行（距起播 ms、σ、核半径、重画计数），外加 rAF 样本间隔的最大值与起播后的帧间隔分布，失败时据此分辨「渲染帧稀」与「过渡被跳」。
+    const playAt = samples.find((s) => s.play === 'playing')?.t ?? 0
+    const rows: string[] = []
+    let lastRedraw: number | null = null
+    for (const s of samples) {
+      if (s.play !== 'playing' || s.redraw === lastRedraw) continue
+      lastRedraw = s.redraw
+      rows.push(`${s.t - playAt}ms σ${s.sigma === null ? '?' : s.sigma.toFixed(2)} τ${s.planTexels === null ? '-' : s.planTexels.toFixed(2)} #${s.redraw}`)
+    }
+    const afterPlay = samples.filter((s) => s.play === 'playing')
+    const gaps = afterPlay.slice(1).map((s, i) => s.t - afterPlay[i]!.t)
+    test.info().annotations.push({ type: 'phase-transition-frames', description: `rAF 间隔最大 ${Math.max(0, ...gaps)} ms（起播后 ${afterPlay.length} 个样本）；重画：${rows.slice(0, 40).join(' | ')}` })
+  }
   expect(loading.length, '加载期（σ=15）至少 15 帧').toBeGreaterThanOrEqual(15)
   const loadingTail = loading.slice(-12).map((s) => s.redraw)
   expect(new Set(loadingTail).size, '加载期稳态（σ=15 不变）：重绘计数不变').toBe(1)
   expect(loading[loading.length - 1].cache, '加载期缓存在显示').toBe(true)
   const distinctSigma = new Set(transition.map((s) => s.planTexels)).size
   const distinctRedraw = new Set(transition.map((s) => s.redraw)).size
-  expect(distinctSigma, '过渡期至少 6 个不同的 σ 档（800 ms OutQuint，约 32 fps；采样与渲染帧可能错位，所以数不同值而不是数样本）').toBeGreaterThanOrEqual(6)
+  // 241：原来的「过渡期至少 6 个不同的 σ 档」数的是机器在那 400 ms（核半径 > 0 的那一段）里渲出了几帧，不是产品的性质：起播后头 450 ms 里有两个长帧
+  // （首帧 `Gameplay` 游戏循环 100–140 ms 的脚本，加一帧 220–260 ms 没有脚本归因的帧；本机 123 / 119 ms，远端 150–260 ms），远端 10/10 只剩 4 帧可数。
+  // 产品的性质有两条，都与帧率无关，换成直接量它们：
+  //  ① σ 的时钟走的是 800 ms OutQuint：每个样本的活 σ（`getState(now)` 按当下时刻取值）反推出的「起点」`t − 800·(1 − (σ/15)^(1/5))` 彼此一致（±10 ms；远端 ×10 实测最大偏离 0.8 ms）；
+  //     过渡被一步跳完、提前到位或拖长，反推的起点就散开；样本数至少 4 个（一步跳到 0 时没有过渡样本）；
+  //  ② 每个渲出来的帧都重画：相邻两个过渡样本，后一个的 σ ≥ 1（核半径肯定 > 0）时，重画计数必须涨（样本在游戏循环之前读，计数滞后一帧，两帧之间涨不涨与帧间隔无关）。
+  const curve = samples.filter((s) => s.play === 'playing' && s.sigma !== null && s.sigma > 0.01 && s.sigma < 15 - 0.01)
+  expect(curve.length, '起播后 σ 从 15 逐步下降：过渡样本至少 4 个（一步跳到 0 时一个都没有）').toBeGreaterThanOrEqual(4)
+  const starts = curve.map((s) => s.t - 800 * (1 - (s.sigma! / 15) ** 0.2))
+  const medianStart = [...starts].sort((a, b) => a - b)[Math.floor(starts.length / 2)]!
+  const spread = Math.max(...starts.map((x) => Math.abs(x - medianStart)))
+  expect(spread, `σ 的时钟是 800 ms OutQuint：各样本反推的起点偏离中位数（${medianStart.toFixed(0)} ms）不超过 10 ms（实测各样本 ${starts.map((x) => (x - medianStart).toFixed(0)).join(' / ')}）`).toBeLessThanOrEqual(10)
+  const notRedrawn: string[] = []
+  let framePairs = 0
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1]!
+    const b = samples[i]!
+    if (!curve.includes(a) || !curve.includes(b) || b.sigma! < 1) continue
+    framePairs++
+    if (b.redraw! <= a.redraw!) notRedrawn.push(`${b.t} ms σ${b.sigma!.toFixed(2)} 重画 ${a.redraw}→${b.redraw}`)
+  }
+  test.info().annotations.push({ type: 'phase-transition-clock', description: `过渡样本 ${curve.length} 个，起点中位数 ${medianStart.toFixed(0)} ms，最大偏离 ${spread.toFixed(1)} ms；σ ≥ 1 的相邻样本对 ${framePairs} 对` })
+  expect(notRedrawn, '过渡期里每个渲出来的帧（σ ≥ 1）都重画缓存：没有哪一对相邻样本的重画计数不涨').toEqual([])
   expect(distinctRedraw, '过渡期每出现一个新的 σ 就重画一次缓存').toBe(distinctSigma)
   expect(settled.length, '过渡结束后至少 10 帧').toBeGreaterThanOrEqual(10)
   expect(new Set(settled.map((s) => s.redraw)).size, 'σ 到位（0）后重绘停止').toBe(1)
