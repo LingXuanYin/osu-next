@@ -4,7 +4,7 @@
   // 显示模式四档、点一下循环、存设置（`:104-130`、`:148-168`）；12 / 24 小时制跟 `prefer24HourTime`（`:120`）。规则与格式在 `toolbarClock.ts`。
   // 动效：悬停层 200 ms 淡入淡出（`:132-144`，不带缓动）；点击闪光 `FadeOutFromOne(800, OutQuint)`（`:125`）；指针每秒 320 ms OutElastic 转到位（`AnalogClockDisplay.cs:67-87`）。
   // 色值本仓自选（`docs/SPEC.md` §0）：官方秒针与运行时长是 PinkLight，这里用强调色的浅档。
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
@@ -59,7 +59,8 @@
   /** 收起的淡出时长（`Toolbar.cs:298`）：Alpha 要等它走完才落到 0，定时器多留这么久再停。 */
   const HIDE_FADE_MS = 500
 
-  let lastSecond = now.getSeconds()
+  // 211：有意只取挂载时 `now` 的秒数（与首次落位的指针同一刻）；之后 `tick()` 自己更新它，不随 `now` 重算。
+  let lastSecond = untrack(() => now.getSeconds())
   /** 官方每帧看一次秒数变了没有（`ClockDisplay.cs:21-32`）。这里每 100 ms 看一次：整秒跳变最多晚 100 ms，换来不必每帧唤醒主线程。 */
   function tick(): void {
     const at = new Date()
