@@ -99,15 +99,14 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   if (!key) throw new Error('trace 里没有 ow-exit（退场没有开始）')
   const t0 = key.ts
   const raster = events.filter((e) => e.name === 'RasterTask' && e.ph === 'X' && e.pid === key.pid && e.ts >= t0 - 17_000 && e.ts <= t0 + 220_000)
-  // 菜单子树的层：按层的后端节点认；另外把整屏大小（宽 ≥ 1200、高 ≥ 700）的层也算进来：
-  // 层不变时 LayerTree 不再发事件，晚创建的整屏层可能认不出节点；选歌页的层最高 639 px，游玩屏的画布不光栅。
+  // 菜单子树的层：按层的后端节点认（选歌页自己的层在同一窗口里也在重光栅，不算在这里）。
   const inMenu = (r: TraceEvent): boolean => {
     const layer = seen.get(String(r.args?.tileData?.layerId))
-    if (layer?.node !== undefined && menuIds.has(layer.node)) return true
-    return (layer?.sizes ?? []).some((s) => Number(s.split('x')[0]) >= 1200 && Number(s.split('x')[1]) >= 700)
+    return layer?.node !== undefined && menuIds.has(layer.node)
   }
   const mine = raster.filter(inMenu)
   const rest = raster.filter((r) => !inMenu(r))
+  const unknown = rest.filter((r) => !seen.has(String(r.args?.tileData?.layerId)))
   const restRows = [...new Set(rest.map((r) => String(r.args?.tileData?.layerId)))].map((id) => `${id}[${(seen.get(id)?.sizes ?? []).slice(0, 2).join(" ")}]`).slice(0, 6)
   const buckets = new Map<number, number>()
   for (const r of mine) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
@@ -123,7 +122,7 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   const layerRows = [...byLayer].map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).join(' ')}] n=${c.n} ${c.ms.toFixed(1)}ms`)
   const boxes = await page.evaluate(() => (window as unknown as { __d224: { boxes: string[] } }).__d224.boxes)
   const menuLayerSizes = [...seen.values()].filter((l) => l.node !== undefined && menuIds.has(l.node)).map((l) => l.sizes.join(">"))
-  const out = { framesWithRaster: buckets.size, rasterTasks: mine.length, rasterMs: Math.round(mine.reduce((s, r) => s + (r.dur ?? 0), 0) / 100) / 10, perFrame, layerRows, boxes, menuLayerSizes, otherTasks: rest.length, otherMs: Math.round(rest.reduce((s, r) => s + (r.dur ?? 0), 0) / 100) / 10, restRows }
+  const out = { framesWithRaster: buckets.size, rasterTasks: mine.length, rasterMs: Math.round(mine.reduce((s, r) => s + (r.dur ?? 0), 0) / 100) / 10, perFrame, layerRows, boxes, menuLayerSizes, unknownTasks: unknown.length, unknownMs: Math.round(unknown.reduce((s, r) => s + (r.dur ?? 0), 0) / 100) / 10, otherTasks: rest.length, otherMs: Math.round(rest.reduce((s, r) => s + (r.dur ?? 0), 0) / 100) / 10, restRows }
   test.info().annotations.push({ type: `224-round-${round}`, description: JSON.stringify(out) })
   console.log(`224-round-${round}`, JSON.stringify(out))
   if (process.env.OW_ARTIFACT_DIR) {
