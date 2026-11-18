@@ -75,10 +75,11 @@ test.describe('205 准确率圈播放期间的重画', () => {
   test('填充窗口里页面每帧不重画：主线程 Paint 与光栅任务都只剩零星几次', async ({ page, browser }) => {
     test.setTimeout(120_000)
     await playToResults(page)
-    // 圈之外的逐帧变化者钉成终值：分数与统计项的淡入（各 100 ms，错开 200 ms 一项）。
+    // 圈之外的逐帧变化者拿掉或钉成终值，让窗口里只剩圈在变：分数与统计项的淡入（各 100 ms，错开 200 ms 一项）钉成不透明；
+    // 工具栏（里面的时钟按真实时间走）与结算页背景层（`.rs-background`，自己的合成层、自己的光栅节奏，不归圈）不参与。
     await page.addStyleTag({
       content:
-        '[data-testid="results-score"], [data-testid="results-accuracy"], [data-testid="results-max-combo"], [data-testid^="results-breakdown-count-"] { opacity: 1 !important; }',
+        '[data-testid="results-score"], [data-testid="results-accuracy"], [data-testid="results-max-combo"], [data-testid^="results-breakdown-count-"] { opacity: 1 !important; } [data-testid="toolbar"], .rs-background { display: none !important; }',
     })
     await setResultsClock(page, WINDOW_FROM_MS)
     const fillBefore = Number(await page.getByTestId('results-accuracy-circle').getAttribute('data-fill'))
