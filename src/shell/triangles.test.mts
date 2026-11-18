@@ -1,6 +1,6 @@
 // `src/shell/triangles.ts` 的单测：官方 `Triangles`（v1）与 `TrianglesV2`（v2）的布局与运动参数（pinned-b11b274d
 // `osu.Game/Graphics/Backgrounds/Triangles.cs`、`TrianglesV2.cs`）。seam 只有三个纯函数 `triangleCount`、`layoutTriangles`、
-// `ringPolygon` / `fillPolygon` 的输出。
+// `ringPath` / `fillPath` 的输出。
 //
 // 期望值的来源：
 //   · 数量、尺寸分布、速度公式、最小值：官方源码里的常量与公式，字面值写在这里，不从被测代码里导入。
@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { fillPolygon, layoutTriangles, ringPolygon, triangleCount } from './triangles.ts'
+import { fillPath, layoutTriangles, ringPath, triangleCount } from './triangles.ts'
 
 function near(actual: number, expected: number, what: string, tolerance = 1e-5): void {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}：期望 ${expected}，实际 ${actual}`)
@@ -207,26 +207,23 @@ test('v1 绘制顺序：大的在下、小的在上（Triangles.cs 的 CompareTo
 
 // ── 形状 ───────────────────────────────────────────────────────────────────────────────────
 
+// 形状是 SVG 路径数据，坐标系 = 三角形元素盒的百分比（viewBox 0 0 100 100、preserveAspectRatio none，盒宽 100 : 高 86.6）。
+// 234 起不再用 `clip-path` 多边形（每个三角形一个蒙版 render pass）；点与 43n 的多边形逐个相同。
+
 test('填充三角形：顶点居中、底边铺满（等边，高:宽 = 0.866）', () => {
-  assert.equal(fillPolygon(), 'polygon(50% 0%, 100% 100%, 0% 100%)')
+  assert.equal(fillPath(), 'M50 0L100 100L0 100Z')
 })
 
-test('描边三角形：外三角 + 以重心为中心缩放 k 的内三角，evenodd 掏空；k = 1 − 3 × Thickness（环宽 = Thickness × 三角形高，内切圆半径 = 高 ÷ 3）', () => {
+test('描边三角形：外三角 + 以重心为中心缩放 k 的内三角两条子路径，evenodd 掏空；k = 1 − 3 × Thickness（环宽 = Thickness × 三角形高，内切圆半径 = 高 ÷ 3）', () => {
   // Thickness 0.01 → k = 0.97。内三角（百分比，盒 = 100 × 86.6）：顶 (50, 200/3 × 0.03 = 2)，底边 y = 200/3 + 100/3 × 0.97 = 99，x = 50 ± 48.5。
-  assert.equal(
-    ringPolygon(0.01),
-    'polygon(evenodd, 50% 0%, 100% 100%, 0% 100%, 50% 0%, 50% 2%, 98.5% 99%, 1.5% 99%, 50% 2%)',
-  )
+  assert.equal(ringPath(0.01), 'M50 0L100 100L0 100ZM50 2L98.5 99L1.5 99Z')
   // Thickness 0.02（TrianglesV2 默认）→ k = 0.94：顶 4，底边 98，x = 50 ± 47。
-  assert.equal(
-    ringPolygon(0.02),
-    'polygon(evenodd, 50% 0%, 100% 100%, 0% 100%, 50% 0%, 50% 4%, 97% 98%, 3% 98%, 50% 4%)',
-  )
+  assert.equal(ringPath(0.02), 'M50 0L100 100L0 100ZM50 4L97 98L3 98Z')
 })
 
 // ── 没有二进制资源 ──────────────────────────────────────────────────────────────────────────
 
-test('三角纹不引入二进制资源：src/shell/ 下只有 .ts / .mts / .svelte 文本，且不含空字节（三角形是 CSS 形状，不是位图，也没有 SVG 文件）', () => {
+test('三角纹不引入二进制资源：src/shell/ 下只有 .ts / .mts / .svelte 文本，且不含空字节（三角形是行内 SVG 路径，不是位图，也没有 SVG 文件）', () => {
   const dir = path.dirname(fileURLToPath(import.meta.url))
   const files = readdirSync(dir)
   assert.ok(files.includes('Triangles.svelte') && files.includes('triangles.ts'))
