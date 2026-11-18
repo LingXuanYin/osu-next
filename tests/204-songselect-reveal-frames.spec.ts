@@ -129,9 +129,9 @@ test('结算页 Esc 回选歌页：暖档露面后 5 帧不再等整页光栅停
   expect(errors).toEqual([])
 })
 
-// 暂停「退出」这条另有两笔与露面光栅无关的开销落在同一窗口里（报告「暂停路径」）：工具栏滑入的 500 ms 里屏幕舞台逐帧改排版盒与缩放（131，`App.svelte` `applyToolbarOffset`），
-// 整页逐帧重排、重绘、重新光栅（远端客户端光栅 201 ms，舞台不跟时 19 ms）；以及游玩屏的卸载。两笔都不在 204 的范围里，交回 leader 开票；修好之前这条用例不跑。
-test.fixme('暂停菜单「退出」回选歌页：暖档露面后 5 帧不再等整页光栅停住（DPR 2）', async ({ page }) => {
+// 暂停「退出」：游玩屏隐藏工具栏，回到选歌页时工具栏 500 ms 滑入，屏幕舞台跟着它走（131）。212 之前舞台逐帧改排版盒与缩放（`App.svelte` `applyToolbarOffset`），
+// 整页逐帧重排、重绘、重新光栅（远端客户端光栅约 200 ms，舞台不跟时 19 ms），露面后的帧间隔停住；212 的改法与读数见 `close-2026-11-14/c-fit.md`。
+test('暂停菜单「退出」回选歌页：暖档露面后 5 帧不再等整页光栅停住（DPR 2）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await setup(page)
   const readings: Reading[] = []
