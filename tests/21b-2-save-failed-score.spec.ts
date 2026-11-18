@@ -247,6 +247,7 @@ test.describe('21b-2：失败层的保存成绩', () => {
 
     // 回到选歌页：本地成绩里有这一局，等级 F；点它。票 30 并入之后点成绩卡先进成绩详情页（结算页，等级 F），由底栏「回放」进入这局回放。
     await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await page.getByTestId('ranking-tab').click()
     await expect(page.getByTestId('score-row')).toHaveCount(1, { timeout: 20_000 })
@@ -266,6 +267,7 @@ test.describe('21b-2：失败层的保存成绩', () => {
     await startAndFail(page)
     await expect(page.getByTestId('fail-save-button')).toHaveAttribute('data-state', 'unsaved')
     await page.getByTestId('fail-quit').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     expect(await readRecords(page)).toHaveLength(0)
     expect(errors).toEqual([])
@@ -317,6 +319,7 @@ test.describe('21b-2：失败层的保存成绩', () => {
     await expect(page.getByTestId('fail-save-button')).toHaveCount(0)
     expect(await readRecords(page)).toHaveLength(0)
     await page.getByTestId('pause-quit').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     expect(await readRecords(page)).toHaveLength(0)
     expect(errors).toEqual([])
@@ -497,6 +500,7 @@ test.describe('21b-2：本地成绩里的失败成绩与其它成绩一起排', 
     await page.getByTestId('fail-save-button').click()
     await expect(page.getByTestId('fail-save-button')).toHaveAttribute('data-state', 'saved')
     await page.getByTestId('fail-quit').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await page.getByTestId('ranking-tab').click()
     await expect(page.getByTestId('score-row')).toHaveCount(2, { timeout: 20_000 })

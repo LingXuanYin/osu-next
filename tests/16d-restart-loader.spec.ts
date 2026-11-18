@@ -525,6 +525,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
 
     await page.keyboard.press('Escape')
     await advanceLoaderClock(page, 400) // 过渡屏退场走完
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('toolbar'), '离开游玩屏：工具栏恢复').toBeVisible()
     expect(errors).toEqual([])
@@ -538,6 +539,7 @@ test.describe('16d 按住 quickRetry / quickExit（游玩屏）', () => {
     await startHoldSampler(page)
     await page.keyboard.down('Control')
     await pressBackquote(page)
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 10_000 })
     await releaseBackquote(page)
     await page.keyboard.up('Control')
