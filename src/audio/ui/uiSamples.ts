@@ -176,13 +176,30 @@ export function uiSampleSpec(id: UiSampleId): SoundSpec {
   return staticSpecs[id]!
 }
 
-const samplesCache = new Map<UiSampleId, Int16Array>()
+/** 样本缓存：第一次取某个 id 时合成，之后返回同一段数据。`synthesize` 默认是 `uiSampleSpec` 接 `synthSoundSamples`；单测注入计数的假的。 */
+export interface UiSampleCache {
+  samples(id: UiSampleId): Int16Array
+  has(id: UiSampleId): boolean
+}
+
+export function createUiSampleCache(synthesize: (id: UiSampleId) => Int16Array = (id) => synthSoundSamples(uiSampleSpec(id))): UiSampleCache {
+  const cache = new Map<UiSampleId, Int16Array>()
+  return {
+    samples(id) {
+      const cached = cache.get(id)
+      if (cached) return cached
+      const samples = synthesize(id)
+      cache.set(id, samples)
+      return samples
+    },
+    has: (id) => cache.has(id),
+  }
+}
+
+/** 进程内共享的一份缓存：界面音效播放（`uiSampleSamples`）与空闲期预合成（`uiSamplePrewarm.ts`）用的是同一份。 */
+export const sharedUiSampleCache: UiSampleCache = createUiSampleCache()
 
 /** 合成（第一次用到时才算，之后返回缓存）：16-bit 单声道，采样率 `SYNTH_SAMPLE_RATE`。 */
 export function uiSampleSamples(id: UiSampleId): Int16Array {
-  const cached = samplesCache.get(id)
-  if (cached) return cached
-  const samples = synthSoundSamples(uiSampleSpec(id))
-  samplesCache.set(id, samples)
-  return samples
+  return sharedUiSampleCache.samples(id)
 }
