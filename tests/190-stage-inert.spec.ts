@@ -13,6 +13,7 @@
 // 样式重算的元素数与时长读数用 Chrome trace 记成注解（不作断言：随机器快慢浮动，元素数才与机器无关）。
 //
 //   node tools/local/e2e.mjs c-stage 42810 --gpu tests/190-stage-inert.spec.ts
+// 206 追加：打开帧的样式重算判据（`settingsRound`）。
 import { test, expect, type Browser, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
