@@ -83,6 +83,18 @@ test('context 全局唯一：多次访问只创建一次 AudioContext', () => {
   assert.equal(manager.isInitialized, true)
 })
 
+test('254 F-N2：initialize() 在启动期把 context 建好，之后的访问与再次 initialize() 都不再新建', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  manager.initialize()
+  assert.equal(manager.isInitialized, true)
+  assert.equal(FakeAudioContext.instanceCount, 1)
+  const ctx = manager.context as unknown as FakeAudioContext
+  manager.initialize()
+  assert.equal(manager.context as unknown as FakeAudioContext, ctx)
+  assert.equal(FakeAudioContext.instanceCount, 1, '禁止创建第二个 AudioContext')
+})
+
 test('三总线拓扑：music 经出口接进 master，effect 直接接进 master，master 接到 destination', () => {
   installFakeAudioContext()
   const manager = new AudioManager()
