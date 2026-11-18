@@ -1,0 +1,253 @@
+{
+ "module": "E 设置抽屉、皮肤与导入",
+ "commit": "2c308a56",
+ "recheck": [
+  {
+   "id": "E-01",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-reopen.json"
+   ],
+   "note": "Esc 后 150 ms 重开：点击时 x=-477.3，之后只往右走、不跳回 -534.4；焦点在搜索框，键入进得去，Esc 先清词再关；pop-out / pop-in / pop-out 成对"
+  },
+  {
+   "id": "E-02",
+   "status": "部分",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-drawer.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle1500-0.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle1500-1.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle1500-2.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle0-0.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle0-1.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-idle0-2.json"
+   ],
+   "note": "点击任务已无长任务，首帧位移从约 108 ms 提前到 31–53 ms，暖开 max 16.8 ms；但每页第一次打开滑入途中仍有一帧 83–133 ms（5/5，LoAF 82–131 ms，无脚本，耗在渲染阶段），第一次关闭也有一帧 100–133 ms。票 230 关票里 leader 裁定首次光栅（约 40–60 ms）不做，实测超出该前提"
+  },
+  {
+   "id": "E-03",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-reopen.json"
+   ],
+   "note": "120 / 250 ms 时按 Esc：按下时 x=-93.5 / -16.4，之后单调收回，不跳全开"
+  },
+  {
+   "id": "E-04",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-edges.json"
+   ],
+   "note": "有字时第一下 Esc 清词、抽屉不关，第二下才关"
+  },
+  {
+   "id": "E-05",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-edges.json"
+   ],
+   "note": "点外面暗区就关，点击不漏到主菜单"
+  },
+  {
+   "id": "E-06",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-import.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/import-card-error.png"
+   ],
+   "note": "进场滑入加淡入、FLIP 补位约 180 ms、× 甩出（带重力，约 700 ms 淡出）、左键 100 ms 淡出、到期右移 375 并淡出 600 ms"
+  },
+  {
+   "id": "E-07",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/skin-delete-dialog.png"
+   ],
+   "note": "弹入：缩放 0.7→1 弹性、500 ms 淡入、圆环 13→94；弹出：500 ms 收缩淡出后撤掉"
+  },
+  {
+   "id": "E-08",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-nav.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/1920x1080-full-bottom.png"
+   ],
+   "note": "搜索条吸顶（与内容列顶边相距 0）；在 4229 处打字后是 4149，不再跳回 0"
+  },
+  {
+   "id": "E-09",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-nav.json"
+   ],
+   "note": "aria-current、白字、竖条、悬停背景 0.1、非当前分区暗层 0.8"
+  },
+  {
+   "id": "E-10",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/1280x720-view-audio.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/ctl-checkbox-rest.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-geo-1280x720.json"
+   ],
+   "note": "统一成 Form 卡片，左右边缘对齐；开关样式与官方 SwitchButton 一致"
+  },
+  {
+   "id": "E-11",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/subpanel-global.png"
+   ],
+   "note": "M1/M2、Ctrl-T、Alt-Home、Ctrl-Shift-R、NumpadEnter 等官方可读名"
+  },
+  {
+   "id": "E-12",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-geo-1280x720.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/header-close-hover-1280.png"
+   ],
+   "note": "标题 40·s1、副标题 18·s1，关闭按钮换成站内样式；保留关闭按钮是 123 报告写明的偏离"
+  },
+  {
+   "id": "E-13",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-nav.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-nav-0.json"
+   ],
+   "note": "指数衰减，90% 用 248–303 ms，分区顶落在搜索条下 10% 处；首跳卡顿另记为 E-N2"
+  },
+  {
+   "id": "E-14",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-edges.json"
+   ],
+   "note": "滚动位置 3950→3950 与搜索词都保留"
+  },
+  {
+   "id": "E-15",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r3/R3-tab.json"
+   ],
+   "note": "两个外链都能 Tab 到；之后卡在语言下拉，另记为 E-N1"
+  },
+  {
+   "id": "E-16",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-import.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/import-card-ongoing.png"
+   ],
+   "note": "「正在导入谱面：准备中…」「导入完成：艺术家 - 标题 (谱师)，点击查看」"
+  },
+  {
+   "id": "E-17",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/skin-builtin.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/skin-imported.png"
+   ],
+   "note": "站内按钮加状态行，导入后写出皮肤名"
+  }
+ ],
+ "new_findings": [
+  {
+   "id": "E-N1",
+   "title": "设置抽屉里 Tab 到「语言」下拉框就卡住，往下全够不到；Shift+Tab 卡在侧栏「通用」",
+   "category": "input",
+   "severity": "medium",
+   "where": "src/settings/SettingsScreen.svelte:796-816（onDrawerKeydown 先 preventDefault 再 focus）；src/settings/drawerFocus.ts:30-32（focusableWithin 不排除 inert 子树）；src/settings/RevertToDefaultButton.svelte:205（缺省时槽位 inert）",
+   "official": "官方无对应物（osu-framework 没有通用 Tab 导航，同 E-15）；按本仓焦点循环的设计意图判定（drawerFocus.ts:1-6，32c）",
+   "observed": "远端：从搜索框连按 Tab 20 次，第 4 次落到 settings-language-select，之后 17 次都停在那里；连按 Shift+Tab，到 settings-nav-general 后 11 次不动。读码推断：下一项是 inert 槽位里的恢复默认按钮，focus() 静默无效，而 Tab 的默认行为已被吞掉",
+   "repro": "1280×720，打开设置，焦点在搜索框，连按 Tab 6 次以上 / Shift+Tab 10 次以上",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r3/R3-tab.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r3/shots/r3-after-20-tabs.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json"
+   ],
+   "confidence": "confirmed",
+   "existing_ticket": "none"
+  },
+  {
+   "id": "E-N2",
+   "title": "每次会话第一次从侧栏跳到「音频」「皮肤」，滚动途中卡一帧 67–100 ms",
+   "category": "animation-smoothness",
+   "severity": "medium",
+   "where": "设置侧栏跳转（SettingsScreen.svelte 的 scrollToSection）；长帧在渲染阶段：远处分区第一次滚进视野时才光栅（206 收起后 content-visibility: hidden，230 预热只覆盖首屏）",
+   "official": "osu-framework osu.Framework/Graphics/Containers/ScrollContainer.cs:555（指数衰减平滑滚动）；osu.Game/Overlays/SettingsPanel.cs:181-185（分区只加载一次）",
+   "observed": "远端 4/4：跳音频时 +81~83 ms 一帧 67–100 ms；随后跳皮肤时 +185 ms 一帧 83–100 ms；LoAF 82–96 ms，无脚本。同页跳游玩、输入 max 16.8 ms。123 报告记的是 max 16.8 ms，属之后引入的回退",
+   "repro": "1280×720，新开页面，打开设置，点侧栏「音频」，再点「皮肤」",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-nav-0.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-nav-1.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-nav-2.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-nav.json"
+   ],
+   "confidence": "confirmed",
+   "existing_ticket": "none"
+  },
+  {
+   "id": "E-N3",
+   "title": "改键冲突提示是屏幕中央的模态框，盖住抽屉边缘和冲突行；没有绑定预览，「应用新绑定」不是危险色，出现与消失都是瞬间完成",
+   "category": "ui-detail",
+   "severity": "medium",
+   "where": "src/settings/KeybindsPanel.svelte:429-452（{#if conflictDialog}，无过渡）、:628-650（样式）",
+   "official": "osu.Game/Overlays/Settings/Sections/Input/KeyBindingRow.ConflictResolution.cs:17-30（锚在行上的 popover）；KeyBindingConflictPopover.cs:49-103（宽 250、两条 ConflictingKeyBindingPreview、按钮各 0.48 宽、应用新绑定用 DangerousButtonColour）；osu.Game/Graphics/UserInterfaceV2/OsuPopover.cs:57-71（PopIn：缩放 500 OutElasticHalf + 淡入 250 OutQuint；PopOut：缩放到 0.7 500 OutQuint + 淡出 250）",
+   "observed": "远端：弹框第一帧就是透明度 1、transform none；居中横跨抽屉右缘，盖住 M1 槽；只有一句话和两个同色按钮",
+   "repro": "1280×720：设置 → 输入 → 配置 → osu!，点「右键」第一槽，按 Z",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/subpanel-conflict.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json"
+   ],
+   "confidence": "confirmed",
+   "existing_ticket": "none"
+  },
+  {
+   "id": "E-N4",
+   "title": "设置页底部没有官方页脚（规则集图标、游戏名、版本号）",
+   "category": "ui-detail",
+   "severity": "low",
+   "where": "src/settings/SettingsScreen.svelte：「图形」分区之后直接结束",
+   "official": "osu.Game/Overlays/SettingsOverlay.cs:62-67（CreateFooter）；osu.Game/Overlays/Settings/SettingsFooter.cs:24-60；SettingsPanel.cs:235（页脚 500 ms OutQuint 淡入）",
+   "observed": "三个视口滚到底都只有「FPS 表」一行，下面是空白；仓库里没有对应物，也没有写明的偏离",
+   "repro": "任意视口打开设置，滚到底",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/1920x1080-full-bottom.png",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/shots/1280x720-full-bottom.png"
+   ],
+   "confidence": "confirmed",
+   "existing_ticket": "none"
+  },
+  {
+   "id": "E-N5",
+   "title": "每次会话第一次打开改键子面板，点击任务里有 52–64 ms 长任务，入场 4–7 帧超过 25 ms",
+   "category": "animation-smoothness",
+   "severity": "low",
+   "where": "设置 → 输入 → 配置（SettingsScreen.svelte 的子面板开启 + KeybindsPanel.svelte 首次渲染）",
+   "official": "osu.Game/Overlays/SettingsOverlay.cs:107-118（子面板随 overlay 预载，打开只是变换）",
+   "observed": "远端 ×3：第一次打开 LoAF 55–68 ms（DIV#app.onclick，强制布局 31–32 ms），longtask 52–55 ms；第二次打开没有长任务。原审计时是 0 条",
+   "repro": "1280×720，新开页面，打开设置 → 输入 → 配置",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/E/r2/R2-nav-0.json",
+    "<repo>/.tmp/recheck-2026-11-19/E/r1/R-controls.json"
+   ],
+   "confidence": "confirmed",
+   "existing_ticket": "none"
+  }
+ ],
+ "not_checked": [
+  "「空闲 6 s 再第一次打开」变体（主菜单空闲后回到 Initial，工具栏收起，用例超时，未量）",
+  "本机 165 Hz 流畅度（本机浏览器锁被占；帧数据全部来自远端 60 Hz、多槽位并行）",
+  "偏移向导测量中与出结果后的版式和动效",
+  "文件夹导入、皮肤随机 / 循环快捷键、成绩右键菜单",
+  "ko 语言、Firefox / Safari、prefers-reduced-motion",
+  "impeccable detect（只读审计，未跑）",
+  "通知卡片拖拽甩出 / 拖进托盘（官方 Notification.cs:313-341；读码发现本仓没有，属模块 A，未实测）"
+ ]
+}
