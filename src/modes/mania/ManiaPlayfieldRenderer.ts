@@ -2527,7 +2527,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
       v.tailLight.destroy()
     }
 
-    for (const v of this.assignedBarLines.values()) this.releaseBarLine(v)
+    // 218：在场的小节线不走 `releaseBarLine`——它为复用而还原默认纹理，要同步取「在用的」皮肤纹理；销毁时精灵马上没了，用不着还原，
+    // 而销毁发生在退出之后的空闲时段（213），那时谱面层 / 皮肤可能已经换了、新一套没预载，取就抛 `not preloaded`。销毁路径不读皮肤。
+    for (const v of this.assignedBarLines.values()) v.sprite.destroy({ children: true })
     this.assignedBarLines.clear()
     while (this.barLinePool.length > 0) {
       const v = this.barLinePool.pop()!
