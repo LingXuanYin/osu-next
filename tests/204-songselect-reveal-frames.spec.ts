@@ -130,6 +130,7 @@ test('暂停菜单「退出」回选歌页：暖档露面后 5 帧内没有超�
   await setup(page)
   const readings: Reading[] = []
   for (let round = 0; round < 3; round++) {
+    await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
     await difficultyRow(page, VERSION).getByTestId('start-difficulty').click()
     await parkPointerOffLoaderColumn(page)
     await waitForGameplayPlaying(page)
