@@ -225,6 +225,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     const atSecondFailMenu = await liveFailProbe(page)
 
     await page.getByTestId('fail-quit').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('playfield-stage')).not.toBeVisible()
     expect(await localScoreCount(page)).toBe(scoresBefore)
@@ -241,6 +242,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await page.keyboard.press('ArrowDown')
     await expect(page.getByTestId('fail-quit')).toHaveAttribute('data-selected', 'true')
     await page.keyboard.press('Enter')
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
 
@@ -263,6 +265,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await expect(page.getByTestId('fail-retry')).toHaveAttribute('data-selected', 'true')
     expect((await liveFailProbe(page)).soundStarts).toBe(1)
     await page.keyboard.press('Escape')
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
 
@@ -273,6 +276,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await waitForFailMenu(page)
     await expect(page.getByTestId('results')).toHaveCount(0)
     await page.getByTestId('fail-quit').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     expect(errors).toEqual([])
   })
@@ -421,6 +425,7 @@ test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端
     await page.keyboard.press('ArrowUp') // 无选中时上键落到最后一个（退出）
     await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')
     await page.keyboard.press('Enter')
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   })
 

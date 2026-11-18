@@ -215,6 +215,7 @@ async function quitToSelect(page: Page): Promise<void> {
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await page.getByTestId('pause-quit').click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
 }
 
@@ -355,6 +356,7 @@ test.describe('49f 不命中旧缓存', () => {
     await expect(page.getByTestId('gameplay'), '旧一局卸载了、新一局还没挂').toHaveCount(0, { timeout: 5_000 })
     await page.keyboard.press('Escape')
     await advanceLoaderClock(page, 400) // 过渡屏退场走完
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
 
     await startAndReachPlaying(page)
@@ -384,6 +386,7 @@ test.describe('49f 离开游玩缓存放手', () => {
 
     await page.keyboard.press('Escape')
     await advanceLoaderClock(page, 400) // 过渡屏退场走完
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await expect
       .poll(() => aliveDecodedAfterGc(page), { message: '回到选歌页：缓存放手，解码结果能被回收', timeout: 20_000, intervals: [250, 500, 1_000] })
@@ -509,6 +512,7 @@ test.describe('105 结算页重试复用解码与伸缩结果', () => {
     expect(await readPair(page)).toEqual({ decodes: 1, stretches: 1 })
 
     await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await startAndReachPlaying(page)
     expect(await readPair(page), '离开结算页时释放：新一次游玩重新解码、重新伸缩').toEqual({ decodes: 2, stretches: 2 })
@@ -525,6 +529,7 @@ test.describe('105 结算页重试复用解码与伸缩结果', () => {
     expect(await aliveDecodedAfterGc(page), '结算页上：缓存握着解码结果（重试要用）').toBe(1)
 
     await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
     await expect
       .poll(() => aliveDecodedAfterGc(page), { message: '回到选歌页：缓存放手，解码结果能被回收', timeout: 20_000, intervals: [250, 500, 1_000] })

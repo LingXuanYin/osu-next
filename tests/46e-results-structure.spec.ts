@@ -384,6 +384,7 @@ test('视觉取证：1280×720 与 1920×1080 的结算页截图（全中 SS、�
   await scrollTo('top')
 
   await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
   await resetTrackTimeCapture(page)
   await page.getByTestId('start-difficulty').first().click()
