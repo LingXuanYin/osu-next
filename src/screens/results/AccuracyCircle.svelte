@@ -246,27 +246,32 @@
   }
 
   let ringCanvas = $state<HTMLCanvasElement | undefined>()
-  /** 画布的设备像素边长；由 ResizeObserver 给出（含设备像素比的变化）。0 = 还没量到。 */
+  /** 画布的设备像素边长；见下面的 effect。0 = 还没量到。 */
   let ringPixels = $state(0)
   let palette = $state.raw<RingPalette | null>(null)
 
+  // 画布的设备像素边长 = 布局边长（不受祖先 `scale()` 影响）× 设备像素比。不用 `device-pixel-content-box`：圈在一个带缩放动画的祖先里，
+  // 它在 DPR 2 下报的是 CSS 像素数（实测 204 而不是 409），画出来是糊的。设备像素比变了（换显示器、系统缩放）而 CSS 尺寸没变时 ResizeObserver 不会触发，
+  // 所以另听 `(resolution: Ndppx)` 的变化重新量一次。
   $effect(() => {
     const el = ringCanvas
     if (!el) return
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[entries.length - 1]
-      if (!entry) return
-      const device = entry.devicePixelContentBoxSize?.[0]
-      const px = device ? device.inlineSize : Math.round(entry.contentBoxSize[0]!.inlineSize * window.devicePixelRatio)
-      ringPixels = Math.max(1, px)
+    let cssSize = el.clientWidth
+    const measure = (): void => {
+      ringPixels = Math.max(1, Math.round(cssSize * window.devicePixelRatio))
       palette = readPalette(el)
-    })
-    try {
-      observer.observe(el, { box: 'device-pixel-content-box' })
-    } catch {
-      observer.observe(el)
     }
-    return () => observer.disconnect()
+    const observer = new ResizeObserver((entries) => {
+      cssSize = entries[entries.length - 1]?.contentBoxSize[0]?.inlineSize ?? el.clientWidth
+      measure()
+    })
+    observer.observe(el)
+    const dpr = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+    dpr.addEventListener('change', measure)
+    return () => {
+      observer.disconnect()
+      dpr.removeEventListener('change', measure)
+    }
   })
 
   // 进度、分级进度、尺寸与颜色都没变时不重画（时间线 3450 ms 之后准确率不再变，字母那一段的每一帧都不用动圈）。
