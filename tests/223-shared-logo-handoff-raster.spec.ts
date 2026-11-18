@@ -268,8 +268,35 @@ function report(label: string, layout: LayoutProbe, raster: RasterReading): void
 
 const WINDOW_MS = 1000
 
-test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐帧重光栅（DPR 2）', async ({ page, browser }) => {
+/**
+ * 主菜单 → 选歌页这一条把交接时钟放慢到 1/4（`__owHandoffClock`，产品的交接与主菜单退场都读它）：选歌页挂载那几帧很长（远端 1 s 里只有 10–14 帧），
+ * 实时跑的话交接只占几帧，逐帧光栅与按事件光栅分不开（远端改前 7–8 帧、改后 4–5 帧）。放慢之后交接铺满约 1.6 s、几十帧，改前每帧都光栅，改后仍只有那几次事件。
+ */
+const MENU_SLOW = 0.25
+const MENU_WINDOW_MS = 2500
+
+async function installSlowHandoffClock(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    let anchorClock = performance.now()
+    let anchorReal = performance.now()
+    let rate = 1
+    const w = window as unknown as { __owHandoffClock: { now(): number }; __p223Rate: (r: number) => void }
+    w.__owHandoffClock = { now: () => anchorClock + (performance.now() - anchorReal) * rate }
+    w.__p223Rate = (r: number) => {
+      anchorClock = w.__owHandoffClock.now()
+      anchorReal = performance.now()
+      rate = r
+    }
+  })
+}
+
+async function setHandoffRate(page: Page, rate: number): Promise<void> {
+  await page.evaluate((r) => (window as unknown as { __p223Rate: (r: number) => void }).__p223Rate(r), rate)
+}
+
+test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐帧重光栅（DPR 2，交接时钟 1/4）', async ({ page, browser }) => {
   const errors = collectPageErrors(page)
+  await installSlowHandoffClock(page)
   await page.goto('/')
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
   await page.mouse.move(5, 5)
@@ -281,8 +308,9 @@ test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
   await freezeSelfAnimation(page)
   // 点 logo 的闪光（1500 ms OutExpo，`OsuLogo.cs:400-404`）与 Impact 走完再量：闪光逐帧改不透明度，球那一层跟着重画，与交接无关。
   await page.waitForTimeout(1600)
-  const { raster, value: layout } = await traceLogoRaster(page, browser, 'menu-select', WINDOW_MS, async () => {
-    await armLayoutProbe(page, WINDOW_MS)
+  const { raster, value: layout } = await traceLogoRaster(page, browser, 'menu-select', MENU_WINDOW_MS, async () => {
+    await setHandoffRate(page, MENU_SLOW)
+    await armLayoutProbe(page, MENU_WINDOW_MS)
     await markAction(page)
     await page.getByTestId('menu-button-play').click()
     await expect(page.getByTestId('song-select')).toBeVisible()
@@ -290,6 +318,7 @@ test('主菜单 → 选歌页：交接期间 logo 不逐帧写布局量、不逐
     await page.waitForTimeout(200)
     return probe
   })
+  await setHandoffRate(page, 1)
   expect((await readLogoFrame(page)).scale, '交接走完，logo 停在选歌页的缩放').toBeCloseTo(0.4, 3)
   report('menu-select', layout, raster)
   await expectRebasedAtRest(page, 'menu-select')
