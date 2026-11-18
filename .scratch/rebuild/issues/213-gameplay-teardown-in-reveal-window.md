@@ -1,6 +1,6 @@
 # 213：游玩屏卸载（摘除 + 销毁 17.7–22.9 ms）落在选歌页露面后 60–200 ms 里
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：游玩屏卸载 / 屏幕栈
 **来源**：204（c-reveal，2026-11-18）的范围外发现，见 `close-2026-11-14/c-reveal.md` 与 `c-reveal/204/`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红：露面后 300 ms 内无单个 > 16.7 ms 的长任务来自游玩屏卸载（trace 归因），改前红。
 - [ ] 141、16d、121、129、204 远端全绿；连续三局游玩后内存 / 纹理数不涨（141 的判据）；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-18 leader 关票：并入集成分支 `3fbbdf72`。c-teardown 做完，并入 3fbbdf72（并入后 check 9812/9812）。卸载重活经 deferredDisposal 空闲逐项做，canvas 同步 detach，acquirePixiApp 先 flush（141 语义不变）；同步段 4.1–12.2 → 0.6–1.3 ms；先红 213 spec。顺带修 141 / osu-pooling 自 205 起的 canvas 计数红。其余同类计数用例 → 217；mania 销毁读皮肤迫使谱面层延后清除 → 218。报告 close-2026-11-14/c-teardown.md。

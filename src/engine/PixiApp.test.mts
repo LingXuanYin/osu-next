@@ -127,6 +127,29 @@ test('② 归还后 container 里没有 canvas、舞台被清空；下一局的 
   assert.equal(c2.children[0], h.created[0]!.canvas)
 })
 
+test('213：detach 只把 canvas 移出 DOM，应用仍借着（舞台不动、不进池）；之后 dispose 才真归还，下一局复用同一个', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const c1 = h.container()
+  const first = await pool.acquire(c1, SIZE)
+  h.created[0]!.stageChildren.push({})
+  first.detach()
+  assert.equal(c1.children.length, 0, 'detach 移出 canvas')
+  assert.equal(h.created[0]!.stageChildren.length, 1, 'detach 不碰舞台')
+  first.detach() // 重复调用无害
+  // 还借着：此时再取只能另建一个不入池的（所以上一局的归还要在下一局取用之前做完，见 `acquirePixiApp` 的 flush）。
+  const concurrent = await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 2, '没归还就再取：另建一个')
+  concurrent.dispose()
+  assert.equal(h.created[1]!.destroyed, true)
+  first.dispose()
+  assert.equal(h.created[0]!.stageChildren.length, 0, 'dispose 摘空舞台')
+  const second = await pool.acquire(h.container(), SIZE)
+  assert.equal(second.app, first.app, '归还之后下一局复用同一个')
+  first.detach() // 归还之后是空操作：不会把下一局手里的 canvas 摘掉
+  assert.notEqual((second.canvas as unknown as FakeCanvas).parent, null)
+})
+
 test('③ 槽里的应用上下文丢了：下一次 acquire 销毁旧的、新建一个', async () => {
   const h = harness()
   const pool = createPixiAppPool(h.deps)
