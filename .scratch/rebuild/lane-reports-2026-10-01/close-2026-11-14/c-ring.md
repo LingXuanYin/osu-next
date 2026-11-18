@@ -31,7 +31,7 @@ CDP `LayerTree` + trace 归因（本机 DPR 1，`c-ring/205/trace-attribution-be
 | 新画法，本机 DPR 1 | 2 | 0 |
 | 新画法，远端 `3c301238` ×3（9 passed） | 4 / 2 / 4 | 16 / 27 / 15 |
 
-远端新画法剩的光栅任务（15–22）按层归因（`D2RASTER`，`trace-attribution-after.log` 是本机、远端读数在 `c-ring-205-diag4`）是底栏文字层、评级徽章层、结算页根层各自零星几次，与圈无关，所以光栅阈值放在新旧读数之间。远端 diag 里 canvas 本身只记了 1 次 Paint。
+远端新画法剩的光栅任务（15–22）按层归因（`D2RASTER`，`trace-attribution-after.txt` 是本机、远端读数在 `c-ring-205-diag4`）是底栏文字层、评级徽章层、结算页根层各自零星几次，与圈无关，所以光栅阈值放在新旧读数之间。远端 diag 里 canvas 本身只记了 1 次 Paint。
 
 ## 截图三轮（本机 `--gpu`，`tests/205-visual.spec.ts` 的副本在证据目录，不入 tests/）
 固定时钟下 10 个时刻（100 ms … 终态）× DPR 1 / 2 的圈元件图，旧画法与新画法逐像素比（`shotdiff-*.txt`）。
