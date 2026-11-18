@@ -2,7 +2,7 @@
 // 票面：`.scratch/rebuild/issues/238-cursor-provider-on-finish.md`；做法照 237（`tests/237-cursor-hit-test-during-exit.spec.ts`）。
 //
 // 窗口 = 结算页根节点（`results`）挂上到之后 1.5 s（覆盖结算页淡入）。窗口里：给 `document.elementFromPoint` 套计数（只数不改结果，命中记 testid），
-// 每个 rAF 读一次菜单光标的不透明度、以及游玩屏根节点（`gameplay`）是否还在文档里（`withGameplay`）。
+// 每个 rAF 读一次菜单光标的不透明度、以及游玩屏根节点（`gameplay`）是否还在文档里（`gameplayAtMount` / `withGameplay`，只记读数，不断言：以后若给游玩屏加退场过渡，判据仍是 elementFromPoint 次数为 0）。
 // 为什么不按「游玩屏还挂着」划窗口：先在远端量过，`finishRun` 与结算页挂上在同一次刷新里，结算页可见时游玩屏根节点已经摘掉，没有「还挂着」的窗口可划。
 // 两条路径：
 //   - 通关：46e 的一圈滑条（`playSliderRound`），打完等结算页；
@@ -29,6 +29,7 @@ interface Reading238 {
   hits: string[]
   alphas: number[]
   withGameplay: number
+  gameplayAtMount: boolean
   windowFrames: number
   started: boolean
   done: boolean
@@ -42,7 +43,7 @@ const WINDOW_MS = 1500
 /** 装窗口观察器与计数器（整个文档上观察结算页根节点挂上）。前置：菜单光标已建。 */
 async function installProbe(page: Page): Promise<void> {
   await page.evaluate((windowMs: number) => {
-    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withGameplay: 0, windowFrames: 0, started: false, done: false })
+    const d: Reading238 = ((window as unknown as Window238).__d238 = { calls: 0, inWindow: 0, hits: [], alphas: [], withGameplay: 0, gameplayAtMount: true, windowFrames: 0, started: false, done: false })
     let inWindow = false
     const orig = document.elementFromPoint.bind(document)
     document.elementFromPoint = (x: number, y: number): Element | null => {
@@ -58,6 +59,7 @@ async function installProbe(page: Page): Promise<void> {
     const begin = (): void => {
       inWindow = true
       d.started = true
+      d.gameplayAtMount = document.querySelector('[data-testid="gameplay"]') !== null
       const t0 = performance.now()
       const tick = (): void => {
         if (performance.now() - t0 > windowMs) {
@@ -89,8 +91,11 @@ async function readAndCheck(page: Page, label: string): Promise<void> {
   // 仪器自检：窗口真的开过且读到了帧。
   expect(d.started, '结算页挂上时窗口开了').toBe(true)
   expect(d.windowFrames, '结算页淡入窗口里的 rAF 帧数').toBeGreaterThanOrEqual(3)
-  expect(d.inWindow, `结算页淡入窗口里 elementFromPoint 的调用次数（命中 ${JSON.stringify([...new Set(d.hits)])}，游玩屏仍在文档里的帧 ${d.withGameplay}）`).toBe(0)
-  expect(Math.min(...d.alphas), `结算页淡入窗口里菜单光标的不透明度 ${JSON.stringify(d.alphas)}`).toBeGreaterThan(0.5)
+  expect(d.inWindow, `结算页淡入窗口里 elementFromPoint 的调用次数（命中 ${JSON.stringify([...new Set(d.hits)])}）`).toBe(0)
+  // 菜单光标：游玩中它被舞台的光标收起，进结算页后淡入到 1（官方菜单光标进屏幕时同样淡入），淡入途中不回落，窗口末尾是 1。
+  const falls = d.alphas.filter((a, i) => i > 0 && a < d.alphas[i - 1]! - 1e-6).length
+  expect(falls, `结算页淡入窗口里菜单光标的不透明度出现回落 ${JSON.stringify(d.alphas)}`).toBe(0)
+  expect(d.alphas[d.alphas.length - 1], `窗口末尾菜单光标的不透明度 ${JSON.stringify(d.alphas)}`).toBe(1)
 }
 
 test('通关进结算：结算页淡入窗口里没有 elementFromPoint 调用，菜单光标可见', async ({ page }) => {
