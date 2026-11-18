@@ -5,7 +5,7 @@
 //  - 第二个页面：cache === 'hit'，不再创建烘焙之外的任何东西，`bakeMs`（读盘 + 展开）明显小于第一页的烘焙。
 // 数据逐字节一致由单测钉（`argonAtlasCache.test.mts`：读回的 RGBA = 同步烘焙），这里读的是真实 IndexedDB 路径与 worker 的接线。
 
-import { test, expect, type Page, type Worker } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -86,18 +86,35 @@ test('catch 图集烘焙在点「开始」时就发起，不等过渡屏进场�
   // 真实过渡屏时钟：缺省的快进时钟把进场压成一帧，看不出「点击 → 游玩屏挂载」之间那段（真实时钟下改前约 0.7–1.4 s）。
   useRealLoaderClock(page)
   const errors = collectPageErrors(page)
-  let workerAt: number | null = null
-  page.on('worker', (worker: Worker) => {
-    if (/argonAtlas/i.test(worker.url()) && workerAt === null) workerAt = Date.now()
+  // 两个时刻都在页面里取同一条 performance.now() 时钟：Playwright 的 `click()` 自己要做可点性检查与往返，从节点侧量会把几百毫秒算进「点击之后」。
+  await page.addInitScript(() => {
+    const marks: { click?: number; worker?: number } = {}
+    ;(window as unknown as { __m203: typeof marks }).__m203 = marks
+    const Orig = window.Worker
+    class Spy extends Orig {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (/argonAtlas/i.test(String(url)) && marks.worker === undefined) marks.worker = performance.now()
+      }
+    }
+    window.Worker = Spy as unknown as typeof Worker
+    document.addEventListener(
+      'click',
+      (e) => {
+        if ((e.target as Element | null)?.closest?.('[data-testid="start-difficulty"]') && marks.click === undefined) marks.click = performance.now()
+      },
+      true,
+    )
   })
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-203.osz', mimeType: 'application/octet-stream', buffer: buildCatchOsz() })
-  const clickAt = Date.now()
   await page.getByTestId('start-difficulty').first().click()
   await waitForGameplayPlaying(page)
-  expect(workerAt, '创建了图集烘焙 worker').not.toBeNull()
-  const afterClick = (workerAt as unknown as number) - clickAt
-  test.info().annotations.push({ type: 'worker-created-after-click-ms', description: String(afterClick) })
-  expect(afterClick, `worker 在点击后 ${afterClick} ms 才创建（改前游玩屏挂载在点击后约 0.7–1.4 s）`).toBeLessThan(400)
+  const marks = await page.evaluate(() => (window as unknown as { __m203: { click?: number; worker?: number } }).__m203)
+  expect(marks.worker, '创建了图集烘焙 worker').toBeDefined()
+  expect(marks.click, '捕获到点「开始」').toBeDefined()
+  const afterClick = (marks.worker as number) - (marks.click as number)
+  test.info().annotations.push({ type: 'worker-created-after-click-ms', description: String(Math.round(afterClick)) })
+  expect(afterClick, `worker 在点击后 ${Math.round(afterClick)} ms 才创建（改前游玩屏挂载在点击后约 0.7–1.4 s）`).toBeLessThan(400)
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
