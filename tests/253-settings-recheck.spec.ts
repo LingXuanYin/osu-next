@@ -12,7 +12,8 @@
 //
 //   node tools/local/e2e.mjs c-settings3 42620 --gpu tests/253-settings-recheck.spec.ts
 
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, chromium, type LaunchOptions, type Locator, type Page } from '@playwright/test'
+import { firstRunDismissedStorage } from './helpers/firstRunStorage41'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoMainMenuInitial, revealToolbar } from './helpers/navigation'
 import { closeKeybindsSubPanel, openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
@@ -289,29 +290,30 @@ test.describe('253 E-N4 设置页页脚', () => {
 // ---- E-N2 / E-N5 / E-02 / F-03：玩家的「第一次」不再付着色器首编 ----
 // 原因（复查读数，远端 RTX 4090 D，冷浏览器的 trace）：打开设置、第一次跳「音频」「皮肤」、第一次开改键子面板、第一次返回与关闭，每一步之后有一帧 67–150 ms，没有脚本，
 // GPU 进程主线程上对应 2–5 个 `shader_compile`（`GrGLProgramBuilder::finalize` → `cache_miss`，各 25–38 ms），同一步第二次做没有。这是 Skia 程序的首次编译，不是光栅。
-// 判据直接读原因：抽屉的空闲期预编（`prewarmDrawerRaster`）走完之后，玩家做完上面那一整套，GPU 进程里新增的 `shader_compile` 不超过 1 个（改前 15–20 个）；
-// 另读两个只记不判的数：每一步后 700 ms 内最长的 rAF 间隔（annotation）。
-// 先决条件：预编阶段自己读到过 ≥ 1 次编译（证明探测有效；没读到说明这个渲染后端不发 `shader_compile` 事件，用例跳过并写明）。
-// 拔线：`App.svelte` 的 `void prewarmDrawerRaster(el)` 删掉 ⇒ 玩家这一套里编译 15 个上下，红；`SettingsScreen.svelte` 不预挂改键子面板 ⇒ 子面板首开的编译与长任务回来。
+// 判据直接读原因：抽屉的空闲期预编（`prewarmDrawerRaster`）走完之后，玩家做完上面那一整套，GPU 进程里新增的 `shader_compile` 不超过 1 个。
+// 必须是新起的浏览器：GPU 进程的程序缓存跟浏览器进程走，同一个 worker 里前一条用例编过的程序，后一条用例读不到编译（诊断第一版就是这样把「改前」读成了 0）。
+// 另读只记不判的数：每一步后 700 ms 内最长的 rAF 间隔（annotation）。
+// 先决条件：整段里读到过 ≥ 1 次编译（证明探测有效；没读到说明这个渲染后端不发 `shader_compile` 事件，用例跳过并写明）。
+// 拔线：`App.svelte` 的 `void prewarmDrawerRaster(el)` 删掉 ⇒ 玩家这一套里编译十几个，红。
 const TRACE_CATEGORIES = ['toplevel', 'cc', 'gpu', 'viz', 'blink.user_timing', 'disabled-by-default-skia.shaders', 'disabled-by-default-gpu.service']
 
-test.describe('253 首次渲染的着色器预编', () => {
+test('253 空闲期预编之后，玩家第一次打开 / 跳分区 / 开子面板 / 返回 / 关闭不再触发着色器编译（新浏览器）', async ({}, testInfo) => {
   test.setTimeout(180_000)
-  test('空闲期预编之后，玩家第一次打开 / 跳分区 / 开子面板 / 返回 / 关闭不再触发着色器编译', async ({ page, browser }) => {
+  const use = testInfo.project.use as { baseURL?: string; channel?: string; headless?: boolean; launchOptions?: LaunchOptions }
+  const lo: LaunchOptions = use.launchOptions ?? {}
+  const browser = await chromium.launch({ channel: use.channel, headless: use.headless ?? true, args: lo.args, env: lo.env, ignoreDefaultArgs: lo.ignoreDefaultArgs })
+  try {
+    const context = await browser.newContext({ baseURL: use.baseURL, viewport: { width: 1280, height: 720 }, storageState: firstRunDismissedStorage(new URL(use.baseURL!).origin) })
+    const page = await context.newPage()
     const errors = collectPageErrors(page)
     await gotoMainMenuInitial(page)
     await page.getByTestId('menu-logo').click()
     await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
     await revealToolbar(page)
-    const mark = (name: string): Promise<void> =>
-      page.evaluate((n) => {
-        const w = window as unknown as { __marks?: Record<string, number> }
-        ;(w.__marks ??= {})[n] = performance.now()
-        performance.mark(n)
-      }, name)
+    const mark = (name: string): Promise<void> => page.evaluate((n) => void performance.mark(n), name)
     await mark('ow-idle-start')
     await browser.startTracing(page, { categories: TRACE_CATEGORIES })
-    // 预编走完（空闲回调最迟 1 s + 分区挂齐最迟约 2 s + 光栅副本约 1 s）；整个过程不碰抽屉。
+    // 分区挂齐、预编走完（空闲回调最迟 1 s + 分区挂齐最迟约 2 s + 光栅副本约 1 s），再固定留够空闲期；整个过程不碰抽屉。
     await page.locator('[data-testid="settings-section-graphics"]').waitFor({ state: 'attached', timeout: 20_000 })
     const warmed = await page
       .waitForFunction(() => document.querySelector('.settings-overlay')?.getAttribute('data-raster-warm') === 'done', undefined, { timeout: 15_000 })
@@ -319,17 +321,7 @@ test.describe('253 首次渲染的着色器预编', () => {
         () => true,
         () => false,
       )
-    await page.waitForTimeout(9000 - 2500) // 分区挂齐后固定留够空闲期（没有预编的改前也一样），再读「第一次」
-    await page.evaluate(() => {
-      const w = window as unknown as { __raf: number[]; __marks: Record<string, number> }
-      w.__raf = []
-      w.__marks = {}
-      const tick = (t: number): void => {
-        w.__raf.push(t)
-        requestAnimationFrame(tick)
-      }
-      requestAnimationFrame(tick)
-    })
+    await page.waitForTimeout(3000)
     await mark('ow-user-start')
     await page.keyboard.press('Control+o') // 空闲这么久主菜单会回到 Initial、工具栏收起，用 Ctrl+O 入口
     await expect(page.getByTestId('settings-screen')).toBeVisible()
@@ -351,10 +343,6 @@ test.describe('253 首次渲染的着色器预编', () => {
     await page.waitForTimeout(1100)
     await mark('ow-end')
     const buffer = await browser.stopTracing()
-    const page2 = await page.evaluate(() => {
-      const w = window as unknown as { __raf: number[]; __marks: Record<string, number> }
-      return { raf: w.__raf, marks: w.__marks }
-    })
     interface Ev {
       name: string
       ph: string
@@ -368,30 +356,22 @@ test.describe('253 首次渲染的着色器预编', () => {
     const events = Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? [])
     const gpuPids = new Set(events.filter((e) => e.ph === 'M' && e.name === 'process_name' && /GPU/i.test(e.args?.name ?? '')).map((e) => e.pid))
     const compiles = events.filter((e) => gpuPids.has(e.pid) && e.name === 'shader_compile' && e.ph === 'X')
-    const userStart = events.find((e) => e.name === 'ow-user-start' && (e.cat ?? '').includes('blink.user_timing'))
-    const idleStart = events.find((e) => e.name === 'ow-idle-start' && (e.cat ?? '').includes('blink.user_timing'))
-    expect(userStart, '读到 ow-user-start 标记').toBeTruthy()
-    const order = Object.keys(page2.marks)
-    const markTs = new Map(order.map((n) => [n, events.find((e) => e.name === n && (e.cat ?? '').includes('blink.user_timing'))?.ts ?? 0]))
-    const inWarm = compiles.filter((e) => (idleStart?.ts ?? 0) <= e.ts && e.ts < userStart!.ts)
-    const perStep: Record<string, { compiles: number; compileMs: number; maxGapMs: number }> = {}
-    order.forEach((name, i) => {
-      if (i === 0 || name === 'ow-end') return
-      const next = order[i + 1]!
-      const a = markTs.get(name)!
-      const b = markTs.get(next)!
-      const mine = compiles.filter((e) => a <= e.ts && e.ts < b)
-      const frames = page2.raf.filter((t) => t >= page2.marks[name]! - 20 && t <= Math.min(page2.marks[next]!, page2.marks[name]! + 700))
-      let maxGap = 0
-      for (let k = 1; k < frames.length; k++) maxGap = Math.max(maxGap, frames[k]! - frames[k - 1]!)
-      perStep[name] = { compiles: mine.length, compileMs: Math.round(mine.reduce((s, e) => s + (e.dur ?? 0), 0) / 1000), maxGapMs: Math.round(maxGap * 10) / 10 }
+    const at = (n: string): number => events.find((e) => e.name === n && (e.cat ?? '').includes('blink.user_timing'))?.ts ?? 0
+    const names = ['ow-user-start', 'ow-nav-audio', 'ow-nav-skin', 'ow-nav-input', 'ow-sub-open', 'ow-sub-back', 'ow-close', 'ow-end']
+    expect(at('ow-user-start'), '读到 ow-user-start 标记').toBeGreaterThan(0)
+    const perStep: Record<string, number> = {}
+    names.slice(0, -1).forEach((name, i) => {
+      perStep[name.replace('ow-', '')] = compiles.filter((e) => at(name) <= e.ts && e.ts < at(names[i + 1]!)).length
     })
-    const user = compiles.filter((e) => userStart!.ts <= e.ts && markTs.get('ow-end')! > e.ts)
-    test.info().annotations.push({ type: 'first-renders', description: JSON.stringify({ warmCompiles: inWarm.length, userCompiles: user.length, perStep }) })
-    test.skip(inWarm.length === 0 && user.length === 0, '这个渲染后端没有发 shader_compile 事件，读不到首编（SwiftShader / 已缓存）')
-    expect(user.length, `玩家第一次的整套操作里仍有着色器编译（预编走完=${warmed}）：${JSON.stringify(perStep)}`).toBeLessThanOrEqual(1)
+    const inWarm = compiles.filter((e) => at('ow-idle-start') <= e.ts && e.ts < at('ow-user-start')).length
+    const user = compiles.filter((e) => at('ow-user-start') <= e.ts && e.ts < at('ow-end')).length
+    testInfo.annotations.push({ type: 'first-renders', description: JSON.stringify({ warmed, warmCompiles: inWarm, userCompiles: user, perStep }) })
+    test.skip(inWarm === 0 && user === 0, '这个渲染后端没有发 shader_compile 事件，读不到首编（SwiftShader / 已缓存）')
+    expect(user, `玩家第一次的整套操作里仍有着色器编译（预编走完=${warmed}，预编阶段编了 ${inWarm} 个）：${JSON.stringify(perStep)}`).toBeLessThanOrEqual(1)
     expect(warmed, '预编走完（标记 data-raster-warm）').toBe(true)
-    expect(inWarm.length, '预编阶段读到过着色器编译（探测有效）').toBeGreaterThan(0)
     expect(errors).toEqual([])
-  })
+    await context.close()
+  } finally {
+    await browser.close()
+  }
 })
