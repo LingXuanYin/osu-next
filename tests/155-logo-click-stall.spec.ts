@@ -62,7 +62,8 @@ async function clickAndMeasure(page: Page, menuAt: number): Promise<{ reading: R
     () =>
       new Promise<{ before: number[]; after: { t: number; pn: number }[]; dispatchT: number }>((resolve) => {
         const logo = document.querySelector<HTMLElement>('[data-testid="menu-logo"]')!
-        const wrap = document.querySelector<HTMLElement>('.menu-logo-wrap') ?? logo
+        // 223：logo 的布局盒（`.menu-logo-wrap`）在动画途中是布局基准、不跟着变，看得见的尺寸是按钮带变换的盒子。
+        const wrap = logo
         let stable = 0
         let lastW = -1
         let dispatchT = Number.NaN

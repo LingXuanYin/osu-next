@@ -231,3 +231,36 @@ test('173：游玩画布不开 MSAA（照官方主交换链不带多重采样，
   assert.equal(inits.length, 1)
   assert.equal(inits[0]!.antialias, false, '上下文必须是 antialias:false')
 })
+
+test('226：池记录每次 acquire 当时槽的状态与走的路（新建 / 复用 / 不入池 / 上下文丢失重建），归还各记一行', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const first = await pool.acquire(h.container(), SIZE, { pendingBefore: 3 })
+  // 第一个还借着时再取：不入池。
+  const extra = await pool.acquire(h.container(), SIZE)
+  extra.dispose()
+  first.dispose()
+  const reused = await pool.acquire(h.container(), SIZE)
+  reused.dispose()
+  h.lost.add(h.created[0]!)
+  await pool.acquire(h.container(), SIZE)
+
+  const acquires = pool.log().filter((e) => e.kind === 'acquire')
+  assert.deepEqual(
+    acquires.map((e) => [e.slot, e.outcome]),
+    [
+      ['empty', 'new'],
+      ['leased', 'unpooled'],
+      ['free', 'reuse'],
+      ['free', 'rebuild'],
+    ],
+  )
+  assert.equal(acquires[0]!.pendingBefore, 3)
+  assert.equal(acquires[1]!.pendingBefore, null, '直接用池没有队列读数')
+  assert.equal(acquires[3]!.contextLost, true, '重建的原因记在那一行里')
+  assert.equal(acquires[2]!.contextLost, false)
+  assert.deepEqual(
+    pool.log().map((e) => (e.kind === 'return' ? `return:${e.pooled}` : e.outcome)),
+    ['new', 'unpooled', 'return:false', 'return:true', 'reuse', 'return:true', 'rebuild'],
+  )
+})
