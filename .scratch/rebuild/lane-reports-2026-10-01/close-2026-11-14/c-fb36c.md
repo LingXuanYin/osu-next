@@ -40,3 +40,9 @@
 - `npm run check` 退出 0（`c-fb36c/check-tail.txt`）。
 - 本机、远端读数见返回消息里的末次提交一栏。
 - 范围外发现见返回消息。
+
+## 回归读数（补）
+
+- 远端 36c 整份 ×3，提交 `6f6c433b`（只改测试）：51 passed（`c-fb36c/remote-fix-1.txt`）。
+- 并入最新集成分支（`4d55a276`）后得 `6f61b6c9`：本机 `--gpu` 36c 整份 17 passed（`c-fb36c/local-final-36c-all.txt`）；`npm run check` 退出 0。并入后的远端 ×3 排队没等到槽位，已按自己的 PID 取消；并入的内容与本用例无关，上一条已覆盖。
+- 本机命令：`node tools/local/e2e.mjs c-fb36c 42920 --gpu tests/36c-gameplay-framebuffer.spec.ts`。
