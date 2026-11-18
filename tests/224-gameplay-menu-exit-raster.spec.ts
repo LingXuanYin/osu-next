@@ -107,7 +107,19 @@ async function pauseAndQuit(page: Page, browser: Browser, round: number): Promis
   const mine = raster.filter(inMenu)
   const rest = raster.filter((r) => !inMenu(r))
   const unknown = rest.filter((r) => !seen.has(String(r.args?.tileData?.layerId)))
-  const restRows = [...new Set(rest.map((r) => String(r.args?.tileData?.layerId)))].map((id) => `${id}[${(seen.get(id)?.sizes ?? []).slice(0, 2).join(" ")}]`).slice(0, 6)
+  // 菜单之外的层按光栅毫秒排前 5（同一窗口里选歌页的层也在重光栅，给后续票指方向；不进判据）。
+  const restBy = new Map<string, { n: number; ms: number }>()
+  for (const r of rest) {
+    const id = String(r.args?.tileData?.layerId)
+    const c = restBy.get(id) ?? { n: 0, ms: 0 }
+    c.n++
+    c.ms += (r.dur ?? 0) / 1000
+    restBy.set(id, c)
+  }
+  const restRows = [...restBy]
+    .sort((a, b) => b[1].ms - a[1].ms)
+    .slice(0, 5)
+    .map(([id, c]) => `${id} [${(seen.get(id)?.sizes ?? []).slice(0, 3).join(' ')}] n=${c.n} ${c.ms.toFixed(1)}ms`)
   const buckets = new Map<number, number>()
   for (const r of mine) buckets.set(Math.floor((r.ts - t0) / 16_700), (buckets.get(Math.floor((r.ts - t0) / 16_700)) ?? 0) + 1)
   const perFrame = [...buckets].sort((a, b) => a[0] - b[0]).map(([, n]) => n)
