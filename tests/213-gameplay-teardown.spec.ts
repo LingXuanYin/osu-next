@@ -14,7 +14,7 @@
 // 判据（每一遍都要过；远端读数见 `close-2026-11-14/c-teardown.md`）：
 //   1. 同步段 ≤ `SYNC_SPAN_MAX_MS`（改前远端 4.1–12.2 ms，改后 0.6–1.3 ms）；
 //   2. 每个切片任务 ≤ 16.7 ms（改后远端最大 6.4 ms）；
-//   3. 卸载的重活确实做完了：切片数 ≥ 5（渲染器、喷泉、场景、入场层、Pixi 应用）、且最后一个切片在退出后 4 s 内结束。
+//   3. 卸载的重活确实做完了：切片数 ≥ 6（渲染器、喷泉、场景、入场层、Pixi 应用、清谱面皮肤层）、且最后一个切片在退出后 4 s 内结束。
 // 另一条用例守「取 Pixi 应用之前先结清排着的归还」（`acquirePixiApp` 的 flush），读法见它自己的注释。
 import { test, expect, type Page, type Browser } from '@playwright/test'
 import fs from 'node:fs'
@@ -222,7 +222,7 @@ test('暂停菜单「退出」回选歌页：游玩屏卸载的重活不压在�
   for (const [i, r] of readings.entries()) {
     const label = `第 ${i + 1} 遍 ${JSON.stringify(r)}`
     expect(r.syncSpanMs, `${label}：卸载回调里同步做的那段不超过 ${SYNC_SPAN_MAX_MS} ms`).toBeLessThanOrEqual(SYNC_SPAN_MAX_MS)
-    expect(r.sliceTaskMs.length, `${label}：卸载的重活做完了（切片数）`).toBeGreaterThanOrEqual(5)
+    expect(r.sliceTaskMs.length, `${label}：卸载的重活做完了（切片数）`).toBeGreaterThanOrEqual(6)
     expect(Math.max(...r.sliceTaskMs), `${label}：每个切片任务不超过一帧`).toBeLessThanOrEqual(FRAME_MS)
     expect(r.lastSliceEndMs, `${label}：最后一个切片在退出后 4 s 内结束`).toBeLessThan(4000)
   }
