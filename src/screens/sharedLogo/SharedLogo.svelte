@@ -202,8 +202,10 @@
     if (first || !(diameter > 0)) rebase(x, y, d)
     else if (d > diameter + 0.01) rebase(x, y, Math.max(d, targetDiameter))
     else if (offBase && stillFrames >= REST_FRAMES) rebase(x, y, d)
-    const s = diameter > 0 ? d / diameter : 1
-    menuLogo?.setPlacement(x - (left + diameter / 2), y - (top + diameter / 2), s)
+    // 与基准差不到 0.01 px（换基准的门槛）就当恒等：否则停稳后会留下 `scale(1.00004)` 这样的残量，按钮一直带着变换。
+    const onBase = !(changed(left + diameter / 2, x, 0.01) || changed(top + diameter / 2, y, 0.01) || changed(diameter, d, 0.01))
+    if (onBase || !(diameter > 0)) menuLogo?.setPlacement(0, 0, 1)
+    else menuLogo?.setPlacement(x - (left + diameter / 2), y - (top + diameter / 2), d / diameter)
   }
 
   function render(f: LogoFrame, origin: DOMRect, slot: LogoSlot | null, nowMs: number, targetDiameter: number): void {

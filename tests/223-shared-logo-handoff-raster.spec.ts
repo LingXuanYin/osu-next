@@ -31,11 +31,12 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
 /**
  * 判据：交接窗口里允许的「写了布局量的帧」与「logo 子树有光栅的帧」。
  * 布局：改后至多两次换基准（变大时换到终点、停稳时换成静止值，见 `SharedLogo.svelte` 的 223 注释），留一帧余量。
- * 光栅：改后是按事件、不按帧（本机读数 2–4 帧）：变换开始那一帧（按钮从无变换到有变换，换层叠上下文）、换基准那一帧，以及与几何无关的节拍效果
- * （ripple 与冲击环的不透明度从 0 起跳时重画一次）。改前是交接期间每帧都有（本机 1 s 窗口 28 帧里 28 帧、32 帧里 24 帧），远端 60 Hz 下更多。
+ * 光栅：改后是按事件、不按帧（远端主菜单一条 85–96 帧里 4–6 帧，结算页一条 54–57 帧里 2–3 帧；本机 2–4 帧）：变换开始那一帧（按钮从无变换到有变换，换层叠上下文）、
+ * 换基准那一帧、持有者交换那一帧（按钮的 disabled / tabindex 等属性变了），以及与几何无关的节拍效果（ripple 与冲击环的不透明度从 0 起跳时重画一次）。
+ * 改前是交接期间每帧都有（远端结算页一条 54–55 帧里 42–46 帧；本机 28 帧里 28 帧、32 帧里 24 帧）。
  */
 const MAX_LAYOUT_FRAMES = 3
-const MAX_RASTER_FRAMES = 6
+const MAX_RASTER_FRAMES = 8
 
 const TRACE_CATEGORIES = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing']
 
