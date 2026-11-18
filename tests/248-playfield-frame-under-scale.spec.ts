@@ -118,11 +118,11 @@ test('Playfield 外框：整个游玩根节点在 0.7 缩放下重量（根与�
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-// 阴影位图的画布：同一张 300×262 的图，默认（GPU）画布与 willReadFrequently 画布，各自「写像素 + toDataURL」的耗时。
-// 只记读数（annotations），不设时间断言；两者的 PNG 字节必须相同，这一条是断言。
-test('阴影位图画布：默认画布与 willReadFrequently 画布的像素相同，耗时记入 annotations', async ({ page }) => {
+// 阴影位图的画布：同一张 300×262 的图（rgb 51、alpha 0..255 循环），默认（GPU）画布与 willReadFrequently 画布各自「写像素 + toDataURL」，
+// 把 data URI 解回像素逐通道比，差异与耗时写进 annotations。
+test('阴影位图画布：默认画布与 willReadFrequently 画布出的位图逐像素对比，耗时与差异记入 annotations', async ({ page }) => {
   await page.goto('/')
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
     function render(options: CanvasRenderingContext2DSettings | undefined): { ms: number; url: string } {
       const t0 = performance.now()
       const canvas = document.createElement('canvas')
@@ -140,10 +140,36 @@ test('阴影位图画布：默认画布与 willReadFrequently 画布的像素相
       const url = canvas.toDataURL('image/png')
       return { ms: performance.now() - t0, url }
     }
+    async function decode(url: string): Promise<Uint8ClampedArray> {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      const c = new OffscreenCanvas(300, 262)
+      const ctx = c.getContext('2d', { willReadFrequently: true })!
+      ctx.drawImage(img, 0, 0)
+      return ctx.getImageData(0, 0, 300, 262).data
+    }
     const gpu = render(undefined)
     const cpu = render({ willReadFrequently: true })
-    return { gpuMs: gpu.ms, cpuMs: cpu.ms, same: gpu.url === cpu.url }
+    const a = await decode(gpu.url)
+    const b = await decode(cpu.url)
+    let differing = 0
+    let maxRgb = 0
+    let maxAlpha = 0
+    for (let i = 0; i < a.length; i += 4) {
+      const dRgb = Math.max(Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!))
+      const dA = Math.abs(a[i + 3]! - b[i + 3]!)
+      if (dRgb > 0 || dA > 0) differing++
+      maxRgb = Math.max(maxRgb, dRgb)
+      maxAlpha = Math.max(maxAlpha, dA)
+    }
+    return { gpuMs: gpu.ms, cpuMs: cpu.ms, sameUri: gpu.url === cpu.url, uriLengths: [gpu.url.length, cpu.url.length], differing, maxRgb, maxAlpha }
   })
-  test.info().annotations.push({ type: '默认画布 ms（冷，首次）', description: result.gpuMs.toFixed(1) }, { type: 'willReadFrequently 画布 ms', description: result.cpuMs.toFixed(1) })
-  expect(result.same, '两种画布的 PNG data URI 逐字节相同').toBe(true)
+  test.info().annotations.push(
+    { type: '默认画布 ms（冷，首次）', description: result.gpuMs.toFixed(1) },
+    { type: 'willReadFrequently 画布 ms', description: result.cpuMs.toFixed(1) },
+    { type: '像素对比', description: JSON.stringify(result) },
+  )
+  // alpha 通道是这张图的信息，两种画布必须一致；rgb 在低 alpha 处的量化差异只记录。
+  expect(result.maxAlpha, 'alpha 通道逐像素相同').toBe(0)
 })
