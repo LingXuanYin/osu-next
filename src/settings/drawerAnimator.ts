@@ -40,11 +40,24 @@ export function slideDrawer(el: HTMLElement, shown: boolean): void {
   const fromOpacity = Number(getComputedStyle(el).opacity)
   for (const animation of running.get(el) ?? []) animation.cancel()
   el.dataset.shown = shown ? 'true' : 'false'
+  // 206：收起后才把抽屉「摘出」（`content-visibility: hidden`，样式在 `App.svelte`）。滑出的那段时间 `data-leaving` 让它照常画；展开（或再次收起）立即清掉旧的标记。
+  // 不用 CSS 过渡做这个延迟：`content-visibility` 的离散过渡在 Chromium 里没有让滑出期间保持可见（实测收起 250 ms 时抽屉已整个消失）。
+  if (shown) delete el.dataset.leaving
+  else el.dataset.leaving = 'true'
   const easing = quintOutLinearEasing()
   // 终点位移取基础样式（收起态是 `DRAWER_HIDDEN_TRANSFORM`，显示态是 `none`）。起点读数是像素，终点用同一种写法的 CSS 值。
   const endTransform = shown ? 'translateX(0px)' : DRAWER_HIDDEN_TRANSFORM
-  running.set(el, [
+  const animations = [
     el.animate([{ transform: `translateX(${fromX}px)` }, { transform: endTransform }], { duration: SETTINGS_DRAWER_SLIDE_MS, easing }),
     el.animate([{ opacity: fromOpacity }, { opacity: shown ? 1 : 0 }], { duration: SETTINGS_DRAWER_FADE_MS, easing }),
-  ])
+  ]
+  running.set(el, animations)
+  if (!shown) {
+    // 位移动画（600 ms）比透明度动画（300 ms）长，它播完就是两条都播完；中途被新的 `slideDrawer` 顶掉时旧动画被 cancel，不会触发 `finish`。
+    // 只看位移这一条、用 `finish` 事件，不用 `Promise.all` 等两条的 `finished`：透明度那条若被暂停并拨到终点（开发者工具、测试里定格 `currentTime`），它不再出现在 `getAnimations()` 里，
+    // 逐条 `play()` 放行不到它，它的 Promise 永远不结算，抽屉就卡在 `data-leaving`（实测，见 c-drawer.md）。
+    animations[0].addEventListener('finish', () => {
+      if (running.get(el) === animations && el.dataset.shown === 'false') delete el.dataset.leaving
+    })
+  }
 }
