@@ -54,7 +54,8 @@ export function slideDrawer(el: HTMLElement, shown: boolean): void {
   running.set(el, animations)
   if (!shown) {
     // 位移动画（600 ms）比透明度动画（300 ms）长，它播完就是两条都播完；中途被新的 `slideDrawer` 顶掉时旧动画被 cancel，不会触发 `finish`。
-    // 用 `finish` 事件而不用 `finished` 这个 Promise：动画被暂停 / 跳时间（开发者工具、测试里定格）之后，Promise 在 Chromium 里不会再 resolve（实测抽屉停在 `data-leaving` 上不摘），事件会照常触发。
+    // 只看位移这一条、用 `finish` 事件，不用 `Promise.all` 等两条的 `finished`：透明度那条若被暂停并拨到终点（开发者工具、测试里定格 `currentTime`），它不再出现在 `getAnimations()` 里，
+    // 逐条 `play()` 放行不到它，它的 Promise 永远不结算，抽屉就卡在 `data-leaving`（实测，见 c-drawer.md）。
     animations[0].addEventListener('finish', () => {
       if (running.get(el) === animations && el.dataset.shown === 'false') delete el.dataset.leaving
     })
