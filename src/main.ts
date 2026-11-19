@@ -11,6 +11,8 @@ import { frameReads } from './shell/frameReads.ts'
 import { prewarmPixiApp } from './engine/PixiApp.ts'
 import { audioManager } from './audio/AudioManager.ts'
 import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.ts'
+import { BOOT_PRECOMPILE_RECORD, bootPrecompileNeeded } from './boot/bootPrecompile.ts'
+import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPrecompileInPage.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -37,6 +39,23 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
   console.warn('Settings persistence is unavailable; this session uses the default settings:', err)
 })
 
+// 260：这个浏览器第一次打开本构建时，启动期预编 GPU 程序（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler` 的浏览器等效，leader 2026-11-19 裁定方案 B，
+// 理由与清单见 `boot/bootPrecompile.ts`、`boot/BootPrecompile.svelte`）。记录里是本构建的标识就跳过（与上面设置的读取并行，回访的片头不因此后移）；
+// 不是就等加载圈先交给合成器（编译之间它要能转），再一组一组挂不可见副本，全部光栅完（程序编完）再放下面 247 的链接，挂载照旧等链接。
+// 首访的等待由 265 的加载圈承接。构建标识在模块执行之初读：之后应用和懒加载会往文档里插元素。
+const bootBuildKeyNow = currentBootBuildKey()
+const bootRecordStore = createIdbStore<string>(BOOT_PRECOMPILE_RECORD.db, BOOT_PRECOMPILE_RECORD.store)
+const bootPrecompile = bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow).then((needed) =>
+  needed
+    ? whenBootSpinnerPainted().then(() =>
+        startBootPrecompileInPage(() => {
+          // 写失败的卡片由存储层出；这里只是不让它变成未处理的拒绝（下次启动会再预编一次）。
+          bootRecordStore.set(BOOT_PRECOMPILE_RECORD.key, bootBuildKeyNow).catch(() => undefined)
+        }),
+      )
+    : null,
+)
+
 // 247：游玩用的渲染器在启动期建好（官方渲染器与着色器在启动的 `Loader` 里备好、编完才进片头，`osu.Game/Screens/Loader.cs:117-144`）。
 // 这个浏览器的第一个 WebGL 上下文与扩展清单的初始化要停 GPU 进程主线程约 300 ms（远端），放在过渡屏里就是加载圈与 logo 停住的长帧；
 // 游玩程序的链接同样放在这里（一个程序 GPU 进程停 100–200 ms，链接期间合成停帧，放在片头 / 主菜单 / 过渡屏里都看得见）。
@@ -45,7 +64,8 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 //
 // 265：这里的链接与下面的音频设备都是同步占主线程的活，排在加载圈交给合成器之后；否则脚本到得快时，它们在页面第一次绘制之前就占住主线程，
 // 加载圈从头到尾画不出来（见 `boot/bootSpinner.ts` 的 `whenBootSpinnerPainted`，不经计时器 / rAF）。
-const rendererReady = whenBootSpinnerPainted().then(() => {
+// 260：首访时再排在预编副本光栅完之后（见上）。
+const rendererReady = bootPrecompile.then((p) => p?.painted).then(() => whenBootSpinnerPainted()).then(() => {
   const linked = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 4000))])
   // 254 F-N2：音频设备在启动期建好（官方在游戏启动时初始化音频设备，osu-framework `Audio/AudioManager.cs:182-199`）。
   // `new AudioContext()` 是同步的（本机 Windows 约 400 ms）：放在这里，页面上还没有应用画面，且与已经发出的 IndexedDB 读取同时进行；
@@ -66,6 +86,8 @@ void Promise.all([settingsLoaded, rendererReady])
     // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。
     dismissBootSpinner()
     mount(App, { target: document.getElementById('app')! })
+    // 260：应用挂上之后再过几帧卸掉预编副本，走完才记下本构建（`boot/bootPrecompile.ts`）。
+    void bootPrecompile.then((p) => p?.release())
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
     requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('ow-shader-warmup')?.remove()))
   })
