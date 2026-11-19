@@ -11,7 +11,7 @@
   // 🔴 三条红线（票面）：官方常量/行为一律回参照树核实、不写"合理推断"；不写"怎么错都是绿"的
   // 断言；素材一律自绘。本文件引用的每一个官方数值都能在上面列的纯函数模块里指到源码行号，
   // 这里不重复贴引用。
-  import { onMount, untrack } from 'svelte'
+  import { flushSync, onMount, untrack } from 'svelte'
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
@@ -259,6 +259,13 @@
   // 05f 号票：两个按钮的触发计数（`MainMenuButton` 的 `triggerCount`，每次「触发」+1，按钮据此闪一下）。
   let settingsTriggers = $state(0)
   let playTriggers = $state(0)
+  /** 276：触发计数 +1 之后当场刷新，按钮的白闪（对 `::after` 调 `animate()`）在下一屏挂上之前就建好。
+   *  对伪元素建动画要先把样式算到最新（选歌页里有尺寸容器，样式与布局交错，等于整页排一遍）；不先刷新，它就和下一屏的挂载落在同一次刷新里、排在挂载之后，
+   *  在点「开始游戏」的那个点击任务中途替刚挂上的选歌页付 20–30 ms 的样式与布局。先刷新时页面还是干净的，建动画不花什么；仍在同一个任务里起播（官方 `trigger()` 同步置位，`MainMenuButton.cs:291-293`）。 */
+  function flashButton(bump: () => void): void {
+    bump()
+    flushSync()
+  }
 
   function handleActivateSettings(): void {
     // 修复轮 6 item 4：防御性同款判断——见 `handleActivateLogo()` 头注释。`MainMenuButton` 是
@@ -266,14 +273,14 @@
     // 监听器挡住，这里是双保险，不依赖那一层不出岔子。
     if (overlayOpen || exiting) return
     // 05f 号票：官方 `trigger()`（`MainMenuButton.cs:284-294`）在点击与热键时都会闪一下，所以触发计数在这里 +1。
-    settingsTriggers += 1
+    flashButton(() => (settingsTriggers += 1))
     // 44：官方 `trigger()` 先播触发样本再调 clickAction（`MainMenuButton.cs:286-289`），没有音高随机、没有节流。
     uiSounds.play({ sample: menuButtonTriggerSample('settings'), tag: 'menu-button-settings' })
     onSettings()
   }
   function handleActivatePlay(): void {
     if (overlayOpen || exiting) return
-    playTriggers += 1
+    flashButton(() => (playTriggers += 1))
     uiSounds.play({ sample: menuButtonTriggerSample('play'), tag: 'menu-button-play' })
     onPlay()
   }

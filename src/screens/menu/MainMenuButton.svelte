@@ -233,18 +233,9 @@
    */
   /** 展开的时长与延迟（计算样式里的 `--duration-menu-expand`、`--mm-expand-delay`）。挂载时读一次缓存：点击那一刻读计算样式会强制一遍样式重算（点击帧多一遍布局）。 */
   let expandTokens: { duration: number; delay: number } | null = null
-  /** 触发白闪的时长与缓动（`--duration-click-flash`、`--ease-out-expo`，根上的令牌）。同样挂载时读一次缓存（276）：点「开始游戏」那个点击任务里
-   *  选歌页刚挂上、整页样式是脏的，这时读计算样式要先把新挂上的整页样式算完。 */
-  let flashTokens: { duration: number; easing: string } | null = null
-  function readMotionTokens(el: HTMLElement): { expand: { duration: number; delay: number }; flash: { duration: number; easing: string } } {
-    const cs = getComputedStyle(el)
-    return {
-      expand: { duration: cssMs(cs.getPropertyValue('--duration-menu-expand')), delay: cssMs(cs.getPropertyValue('--mm-expand-delay')) },
-      flash: { duration: cssMs(cs.getPropertyValue('--duration-click-flash')), easing: cs.getPropertyValue('--ease-out-expo').trim() },
-    }
-  }
   function readExpandTokens(el: HTMLElement): { duration: number; delay: number } {
-    return readMotionTokens(el).expand
+    const cs = getComputedStyle(el)
+    return { duration: cssMs(cs.getPropertyValue('--duration-menu-expand')), delay: cssMs(cs.getPropertyValue('--mm-expand-delay')) }
   }
 
   function startExpand(now: number): void {
@@ -464,11 +455,7 @@
 
   $effect(() => {
     let handle = 0
-    if (buttonEl) {
-      const tokens = readMotionTokens(buttonEl)
-      expandTokens = tokens.expand
-      flashTokens = tokens.flash
-    }
+    if (buttonEl) expandTokens = readExpandTokens(buttonEl)
     const width = perFrameReading(frameReads, readWidth)
     layoutWidth = width
     const tick = (): void => {
@@ -500,11 +487,11 @@
     if (!fillEl) return
     // 官方 `ClearTransforms()`（`:291`）：正在走的淡出先停掉，再从 0.9 重新开始。
     flashAnim?.cancel()
-    const tokens = flashTokens ?? readMotionTokens(fillEl).flash
+    const cs = getComputedStyle(fillEl)
     flashAnim = animateNow(fillEl, [{ opacity: 0.9 }, { opacity: 0 }], {
       pseudoElement: '::after',
-      duration: tokens.duration,
-      easing: tokens.easing,
+      duration: cssMs(cs.getPropertyValue('--duration-click-flash')),
+      easing: cs.getPropertyValue('--ease-out-expo').trim(),
     }) // 不写 fill：动画结束后回到 CSS 的值（0，或按住时的 0.1），不压住 `:active`
   })
 </script>
