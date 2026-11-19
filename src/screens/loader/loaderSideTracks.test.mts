@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sideTrackKeyframes, sideTrackSync } from './loaderSideTracks.ts'
+import { metadataTrackKeyframes, sideTrackKeyframes, sideTrackSync } from './loaderSideTracks.ts'
 
 type Frame = { offset: number; transform?: string; opacity: string }
 
@@ -104,4 +104,35 @@ test('同步：真实时钟 → 让动画在文档时间线上自己走（主线
   assert.deepEqual(sideTrackSync({ currentMs: null, paused: false, targetMs: 900, injected: false }), { pause: false, play: false, seekMs: 900 })
   // 之前被测试时钟暂停过：恢复播放并定位。
   assert.deepEqual(sideTrackSync({ currentMs: 900, paused: true, targetMs: 900, injected: false }), { pause: false, play: true, seekMs: 900 })
+})
+
+// 266：元数据块（官方 `MetadataInfo`）的淡入也上合成器，与左右两列同一个时钟。`PlayerLoader.cs:380-382`：`Delay(500).FadeIn(500, OutQuint)`。
+test('266 元数据：首次进场整段 0–1000 ms，500 ms 前全透明，之后 OutQuint 淡入，终点精确为 1', () => {
+  const k = metadataTrackKeyframes({})
+  assert.equal(k.fromMs, 0)
+  assert.equal(k.durationMs, 1000)
+  assert.equal(valueAt(k.frames, 0, opacity), 0)
+  assert.equal(valueAt(k.frames, 0.5, opacity), 0)
+  // 600 ms：x = 0.2 → 1 − 0.8^5 = 0.67232；750 ms：x = 0.5 → 0.96875；起步最陡处（520 ms：0.18463）插值误差 < 0.003。
+  assert.ok(Math.abs(valueAt(k.frames, 0.6, opacity) - 0.67232) < 0.003)
+  assert.ok(Math.abs(valueAt(k.frames, 0.75, opacity) - 0.96875) < 0.003)
+  assert.ok(Math.abs(valueAt(k.frames, 0.52, opacity) - 0.18463) < 0.003)
+  assert.equal(opacity(k.frames[k.frames.length - 1]!), 1)
+  assert.ok(k.frames.every((f) => f.transform === undefined))
+})
+
+test('266 元数据：放行 / Esc 不打断它（官方退场只动内容层，元数据的过渡作用在自己身上）：Esc 在 600 ms 时，元数据仍按进场曲线走到 1', () => {
+  const k = metadataTrackKeyframes({ releaseAtMs: 600 })
+  assert.equal(k.fromMs, 0)
+  assert.equal(k.durationMs, 1000)
+  assert.ok(Math.abs(valueAt(k.frames, 0.75, opacity) - 0.96875) < 0.003)
+  assert.equal(opacity(k.frames[k.frames.length - 1]!), 1)
+})
+
+test('266 元数据：普通与快速重开时它早已显示（`:380-382` 只在 `OnEntering` 排一次），恒为 1', () => {
+  for (const opts of [{ restarted: true }, { restarted: true, quickRestart: true }]) {
+    const k = metadataTrackKeyframes(opts)
+    assert.ok(k.frames.length >= 2)
+    assert.ok(k.frames.every((f) => opacity(f) === 1))
+  }
 })

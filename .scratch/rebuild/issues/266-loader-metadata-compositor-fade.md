@@ -1,6 +1,6 @@
 # 266：过渡屏元数据块淡入走主线程，早段卡顿时与两侧卡片错位（复查 N1 残余）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 parity） · **区域**：过渡屏（PlayerLoader）
 **来源**：247（c-loader，2026-11-19）旁支，见 `close-2026-11-14/c-loader.md`「旁支」一节，证据在 `c-loader/247/`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×5）。
 - [ ] 16b 系、247、141、36c 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `b9f7986b`。报告 close-2026-11-14/c-loader2.md；先红改前 ×5 红、改后 ×5 绿，截图三轮。

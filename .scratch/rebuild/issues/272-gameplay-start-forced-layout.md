@@ -1,6 +1,6 @@
 # 272：游玩起步时每帧强制排版（Gameplay 舞台每帧取矩形、按键计数器首挂读动画）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：游玩起步
 **来源**：261（c-sslayout，2026-11-19）范围外发现，见 `close-2026-11-14/c-sslayout.md`。
@@ -21,3 +21,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×3，或本机 `--gpu` 成对）。
 - [ ] 255、257、恢复门相关 spec（`git grep -l resume tests/`）、243、247、16b 系远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `60df9458`。报告 close-2026-11-14/c-gpstart.md。两处读取已去掉：先红改前远端 ×3 红、改后 ×3 绿，回归 157 passed。起步长帧里强制排版的总耗时没有下降，是因为排版成本落到了后面的读取上：cursorDisplay 每帧 elementFromPoint，另开 274；loader-logo / shared-logo-layer 的读取归 266 / 268。
