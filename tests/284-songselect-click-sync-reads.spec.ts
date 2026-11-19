@@ -7,7 +7,7 @@
 //      强制 236 个元素样式重算 12.6 ms。261 只把入场聚焦挪进了 rAF，这条路径没跟上。
 //
 // 判据：开 CDP tracing（`devtools.timeline` 加 `.stack`），取这一次点击涉及的输入任务（含 pointerdown / pointerup / mouseup / click 的事件分发的 `RunTask`；
-// `click` 之后同一任务里的微任务——Svelte 的刷新与 `tick().then`——都在里面），把任务里**页面脚本强制的** `UpdateLayoutTree`（样式重算）与 `Layout`（布局）的耗时相加，上限 2 ms。
+// `click` 之后同一任务里的微任务——Svelte 的刷新与 `tick().then`——都在里面），把任务里**页面脚本强制的** `UpdateLayoutTree`（样式重算）与 `Layout`（布局）的耗时相加，主判据是元素数 ≤ 40（改前 164 / 642），毫秒数宽上限 6 ms。
 // 「脚本强制」= 事件带 JS 栈且栈里有带 URL 的帧：任务里 Chromium 顺带做的帧渲染更新（没有栈）是帧的账，不算；Playwright 注入脚本的命中检查（栈里没有 URL）也不算。
 // 点击之后的 rAF 与帧末的账不在这些任务里。Playwright 自己的 trace 关掉（`trace: 'off'`，`tools/local/README.md`「量长帧要关 tracing」）。
 // 另核：焦点最终落点不变（点 Options 动作之后落回搜索框）。
@@ -20,7 +20,9 @@ test.use({ trace: 'off' })
 
 const SET_COUNT = 8
 const title = (n: number): string => `284 fixture ${String(n).padStart(2, '0')}`
-const BUDGET_MS = 2
+// 主判据是被强制重算样式的元素数（与机器快慢无关）：改前点面板 164–175 个、Options 642–678 个，改后 ≤ 9 个；毫秒数只做宽上限（冷启动下几个元素也可能 3 ms，一次远端读到 3.46 ms / 9 个元素）。
+const BUDGET_ELEMENTS = 40
+const BUDGET_MS = 6
 
 function fixtures(): Array<{ name: string; mimeType: string; buffer: Buffer }> {
   return Array.from({ length: SET_COUNT }, (_, i) => {
@@ -142,7 +144,7 @@ function describe(r: ClickTaskReading): string {
   return `输入任务 ${r.tasks} 个，共 ${r.taskMs.toFixed(1)} ms；其中样式重算 ${r.styleMs.toFixed(2)} ms（${r.styleElements} 个元素）、布局 ${r.layoutMs.toFixed(2)} ms`
 }
 
-test('284 点面板：点击任务里不读 scrollTop，样式重算加布局 ≤ 2 ms', async ({ page, browser }) => {
+test('284 点面板：点击任务里不读 scrollTop，强制重算样式的元素数 ≤ 40、样式加布局 ≤ 6 ms', async ({ page, browser }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await importLibrary(page)
@@ -152,13 +154,14 @@ test('284 点面板：点击任务里不读 scrollTop，样式重算加布局 �
     test.info().annotations.push({ type: '284-panel', description: `round ${round}: ${describe(r)}` })
     await expect(page.locator(`.ss-row[data-diff-key="${row.key}"]`)).toHaveAttribute('data-keyboard-selected', 'true')
     expect(r.tasks, '点击涉及的输入任务能在 trace 里找到').toBeGreaterThan(0)
+    expect(r.styleElements, `点面板的点击任务里脚本强制重算样式的元素数应 ≤ ${BUDGET_ELEMENTS}（整列面板约 164）：${describe(r)}`).toBeLessThanOrEqual(BUDGET_ELEMENTS)
     expect(r.styleMs + r.layoutMs, `点面板的点击任务里强制样式 + 布局应 ≤ ${BUDGET_MS} ms：${describe(r)}`).toBeLessThanOrEqual(BUDGET_MS)
     await page.waitForTimeout(1200) // 居中动画走完
   }
   expect(errors).toEqual([])
 })
 
-test('284 点 Options 动作：点击任务里不聚焦搜索框，样式重算加布局 ≤ 2 ms；焦点最终落回搜索框', async ({ page, browser }) => {
+test('284 点 Options 动作：点击任务里不聚焦搜索框，强制重算样式的元素数 ≤ 40、样式加布局 ≤ 6 ms；焦点最终落回搜索框', async ({ page, browser }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await importLibrary(page)
@@ -172,6 +175,7 @@ test('284 点 Options 动作：点击任务里不聚焦搜索框，样式重算�
     const r = await traceClick(browser, page, () => played.click())
     test.info().annotations.push({ type: '284-options', description: `round ${round}: ${describe(r)}` })
     expect(r.tasks, '点击涉及的输入任务能在 trace 里找到').toBeGreaterThan(0)
+    expect(r.styleElements, `点 Options 动作的点击任务里脚本强制重算样式的元素数应 ≤ ${BUDGET_ELEMENTS}（整页约 640）：${describe(r)}`).toBeLessThanOrEqual(BUDGET_ELEMENTS)
     expect(r.styleMs + r.layoutMs, `点 Options 动作的点击任务里强制样式 + 布局应 ≤ ${BUDGET_MS} ms：${describe(r)}`).toBeLessThanOrEqual(BUDGET_MS)
     await expect(page.getByTestId('options-panel')).toHaveCount(0)
     await expect(page.getByTestId('search-input'), '收面板之后焦点落回搜索框（鼠标打开 ⇒ 搜索框）').toBeFocused()
