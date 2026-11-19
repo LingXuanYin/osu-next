@@ -476,13 +476,12 @@ test('268：认领不读占位几何（屏幕挂载时不强制同步布局）�
   assert.deepEqual(lazy.frames, run(true).frames)
 })
 
-test('268：第一次认领（没有上一个持有者）也不读几何；第一帧落在静止几何上', () => {
+test('268：第一次认领（没有上一个持有者）当场定：片头认领后同一个任务里主菜单就认领，中间没有帧，主菜单照样拿到片头的静止帧作起点', () => {
   const { layer } = setup()
-  const intro = slot('intro', geo(CENTRE.cx, CENTRE.cy, 1))
-  const counter = countReads(intro)
-  layer.claim(intro)
-  assert.equal(counter.n, 0)
-  const f = layer.frame(1016, CENTRE)!
-  near(f.cx, 640, 'cx')
-  near(f.alpha, 1, 'alpha')
+  layer.claim(slot('intro', geo(CENTRE.cx, CENTRE.cy, 1)))
+  const menu = layer.claim(slot('menu', geo(CENTRE.cx, CENTRE.cy, 1)))
+  assert.ok(menu.handoffFrom)
+  assert.equal(menu.handoffFrom.owner, 'intro')
+  near(menu.handoffFrom.last.cx, 640, 'cx')
+  near(menu.handoffFrom.last.alpha, 1, 'alpha')
 })

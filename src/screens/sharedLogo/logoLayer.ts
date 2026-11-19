@@ -162,6 +162,9 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
       dimStartMs: nowMs,
     }
     detached = null
+    // 第一次认领（没有交接）当场定：片头认领之后同一个任务里主菜单就认领，中间没有帧，主菜单的交接起点只能是这里登记的静止帧。
+    // 这只发生在整个会话的第一次（片头），它的几何是认领时取的快照，不读布局。
+    if (result.handoffFrom === null) resolve(active)
     return {
       owner: result.owner,
       handoffFrom: result.handoffFrom,
