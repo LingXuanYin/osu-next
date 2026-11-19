@@ -578,7 +578,7 @@ export class JukeboxPlayer {
     // 两个属性都只影响 `getFloatFrequencyData()`/`getByteFrequencyData()` 这两个频域方法的输出
     // （前者是跨帧指数平滑，后者是 dB 值到 0..255 的量程钳位），对 `getFloatTimeDomainData()`
     // （本文件读的是这个）完全不生效——修复轮 7 item 2 起 `LogoVisualiser.svelte` 改成读原始
-    // 时域采样自己做 DFT（`logoVisualiser.ts` 的 `dftAmplitudes()`），不再调用任何频域方法，
+    // 时域采样自己做 DFT（`logoVisualiser.ts` 的 `spectrumAmplitudes()`），不再调用任何频域方法，
     // 这两个属性因此变成没有消费者的死配置，连同它们当初解决的问题记录一并移除——保留会让后来的
     // 读者误以为它们还在影响什么。
     this.#analyser = analyser
