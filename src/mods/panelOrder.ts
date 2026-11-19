@@ -1,3 +1,19 @@
+// 49a：Mods 面板每个模式、每个类型栏的卡片次序，照官方该模式的 `GetModsFor(type)`。
+//
+// 为什么要有这张表：目录是两份跨模式的扁平列表（`catalogue.ts` 的 `CORE_MODS`、`challengeCatalogue.ts` 的 `CHALLENGE_MODS`），按模式过滤之后拼接，
+// 同一栏的次序只能取一种，而官方每个模式自己的次序不同——taiko 的 Conversion 是 RD、DA（osu 是 DA、RD），mania 是 RD、MR、DA（osu 是 DA、RD、MR），
+// Fun 栏官方把 Muted 排在 Adaptive Speed 之前、Synesthesia 排在最后。早先记作已知偏离，理由是「不为它加按模式排序的机制」；实际只需要这一张按模式的次序表。
+//
+// 做法：面板的跨类型排布不动（`[...core, ...challenge]` 这条扁平次序里每个类型各占的那些位置不变），只是每个类型占着的位置，改按下表该模式该类型的次序填。
+// 所以表里没列的栏、已经与官方一致的栏，结果与改前逐位相同。选中列表的次序（`toggleModInGroups` 的 `panelOrder`）也由这条次序得来。
+//
+// 出处（`git show pinned-b11b274d:<path>`，`MultiMod` 按官方展开成它的成员、成员次序不变，`ModSelectOverlay.cs:354` 的 `ModUtils.FlattenMod`）：
+//   osu     `osu.Game.Rulesets.Osu/OsuRuleset.cs:160-234`      GetModsFor
+//   taiko   `osu.Game.Rulesets.Taiko/TaikoRuleset.cs:132-190`  GetModsFor
+//   catch   `osu.Game.Rulesets.Catch/CatchRuleset.cs:112-169`  GetModsFor
+//   mania   `osu.Game.Rulesets.Mania/ManiaRuleset.cs:236-307`  GetModsFor
+// 表里**只列本仓有的 mod**：官方有而本仓没有的（TP、CL、ST、BL、TC、DS、SR 与 Fun 栏的一大批、1K–10K 等）不进表。以后新增 mod，在下面对应模式、对应栏里按官方次序补一行——没列的 mod 排在它那一栏的末尾、保持相对次序（`arrangePanelMods`），
+// `panelOrder.test.mts` 的逐栏断言会在这时提醒。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import type { ModType } from './catalogue.ts'
