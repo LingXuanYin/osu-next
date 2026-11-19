@@ -21,23 +21,29 @@
     align?: 'center' | 'start'
     /** 左右内边距（官方单位）。官方 `Padding = Horizontal 15`：只参与「溢出与否」的判断，不裁内容。 */
     paddingUnits?: number
+    /** 一个官方单位的 CSS 长度（缺省 `var(--s1)`）。选歌页的标题楔形按自己的缩放（`var(--ss-u)`）排版，传它。间距、内边距、滚动速度都按这个单位。 */
+    unit?: string
+    /** 官方 `OverflowSpacing`（单位）：滚动时两份内容的间距，缺省 15；选歌页标题楔形 50（`BeatmapTitleWedge.cs:57-59`）。 */
+    overflowSpacing?: number
     /** 内容变了就换一个值（比如文字本身）：内容换了要立刻重新量，不等尺寸观察器下一轮回调，免得换曲那几帧还拿着旧宽度在滚。 */
     contentKey?: string
     /** 内容本身，会渲染两份：主份（参数 false）与滚动时的补位份（参数 true，调用方在补位份里别带 data-testid 之类的标识）。 */
     children: Snippet<[boolean]>
   }
-  let { allowScrolling = true, initialDelayMs = 1000, align = 'center', paddingUnits = 15, contentKey = '', children }: Props = $props()
+  let { allowScrolling = true, initialDelayMs = 1000, align = 'center', paddingUnits = 15, unit = 'var(--s1)', overflowSpacing = MARQUEE_OVERFLOW_SPACING, contentKey = '', children }: Props = $props()
 
   let rootEl: HTMLDivElement | null = $state(null)
   let flowEl: HTMLDivElement | null = $state(null)
   /** 主份里的内联文字壳：量内容的自然宽用它（块级的主份在不滚动时撑满容器，量它的 scrollWidth 会把「刚好放得下」量成溢出）。 */
   let textEl: HTMLSpanElement | null = $state(null)
+  /** 一个官方单位的探针：宽 = `unit`，读它的计算宽得到像素。 */
+  let probeEl: HTMLSpanElement | null = $state(null)
   let contentWidth = $state(0)
   let containerWidth = $state(0)
   let unitPx = $state(1)
   let reducedMotion = $state(false)
 
-  const timeline = $derived(reducedMotion ? null : marqueeTimeline({ contentWidth, containerWidth, allowScrolling, initialDelayMs, unitPx }))
+  const timeline = $derived(reducedMotion ? null : marqueeTimeline({ contentWidth, containerWidth, allowScrolling, initialDelayMs, unitPx, overflowSpacing }))
   const scrolling = $derived(timeline !== null)
 
   function measure(): void {
@@ -46,7 +52,7 @@
     // 用布局宽（offsetWidth / clientWidth），不用 getBoundingClientRect：浮层进场时外层有 scale 0.9 → 1 的动画，包围盒宽会被它缩小，量出来的一圈就短了 10%。
     containerWidth = rootEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
     contentWidth = textEl.offsetWidth
-    unitPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s1')) || 1
+    unitPx = (probeEl ? parseFloat(getComputedStyle(probeEl).width) : 0) || 1
   }
 
   onMount(() => {
@@ -103,11 +109,12 @@
   class:is-scrolling={scrolling}
   class:align-start={align === 'start'}
   bind:this={rootEl}
-  style="padding-inline: calc(var(--s1) * {paddingUnits})"
+  style="padding-inline: calc({unit} * {paddingUnits})"
   data-testid="marquee"
   data-scrolling={scrolling ? 'true' : 'false'}
 >
-  <div class="marquee-flow" bind:this={flowEl} style={scrolling ? `gap: calc(var(--s1) * ${MARQUEE_OVERFLOW_SPACING})` : undefined}>
+  <span class="marquee-probe" bind:this={probeEl} style="width: {unit}" aria-hidden="true"></span>
+  <div class="marquee-flow" bind:this={flowEl} style={scrolling ? `gap: calc(${unit} * ${overflowSpacing})` : undefined}>
     <span class="marquee-main"><span class="marquee-text" bind:this={textEl}>{@render children(false)}</span></span>
     {#if scrolling}<span class="marquee-filler" aria-hidden="true"><span class="marquee-text">{@render children(true)}</span></span>{/if}
   </div>
@@ -118,6 +125,15 @@
     box-sizing: border-box;
     width: 100%;
     text-align: center;
+  }
+  .marquee {
+    position: relative;
+  }
+  .marquee-probe {
+    position: absolute;
+    height: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   .marquee.align-start {
     text-align: left;
