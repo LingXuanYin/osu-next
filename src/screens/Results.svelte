@@ -1,4 +1,28 @@
 <script lang="ts">
+  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、卡下的统计（判定分布、
+  // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
+  //
+  // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
+  //   - 成绩面板写谱面标题、艺术家、谱师、难度名、星级、mods（`Expanded/ExpandedPanelMiddleContent.cs:136-297`）；
+  //   - 判定明细照 `ScoreInfo.GetStatisticsForDisplay`（`resultsBreakdown.ts`）；
+  //   - 底栏常驻：回放与重试（`ResultsScreen.cs:148-166`、`:198`、`:213`），进场淡入（`:405`）；
+  //   - 统计面板在成绩面板旁边的全宽容器里（`Statistics/StatisticsPanel.cs`）。这里统计放在卡之下（46e 票面第 1 条）。
+  //
+  // **成绩详情页（30 号票）是同一个组件**：从排行榜点开一条历史成绩，`App.svelte` 用回放重新模拟出的终局状态喂给它（`replay/resimulate.ts`），
+  // 判定分布 / UR / 命中热力图与刚打完一局的结算页是同一套组件（spec 故事 251）。没有「重试」（不传 `onRetry`）、不播入场时间线（`playTimeline` 假）。
+  // 重新模拟不了时（回放缺失等）传 `statsUnavailable`：靠命中事件算出的统计不显示，在统计区写那句说明。
+  // 48o（所有者 2026-11-14 裁定 C）：记录里存了判定计数时（`judgementCountsStored`，官方 `ScoreInfo.Statistics`），判定计数与「最大连击 / 满数」照常显示（读存档值），
+  // 只有靠命中事件的部分换成说明；旧记录没有存档计数，照旧一并不显示。
+  //
+  // **冻结契约**：结算页文本从第一帧起就是终值，不做总分/准确率从 0 滚动到终值的揭晓动画（spec 2.9）——本文件里唯一允许动的是
+  // 透明度/位移/模糊/缩放（下面 `.enter` 系列纯 CSS animation），所有数字/文本都来自 `$derived` 的同步计算。
+  //
+  // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
+  // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
+  //
+  // 注意：这里不能用 `$state(null)`——本文件的 props 里已经有一个叫 `state` 的变量（`ResultsScoreState`），Svelte 5 编译器一旦在同一个
+  // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
+  // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
   import { writable } from 'svelte/store'

@@ -16,6 +16,9 @@ import { computeSetContentHash } from './setContentHash.ts'
  *  思路照官方 `osu.Game/Database/BackgroundDataStoreProcessor.cs:116-143`：ruleset 记下的难度算法版本低于当前就重算。 */
 export const STORED_META_VERSION = 1
 
+/** 一份难度在存储层的轻量索引条目——`osz.ts` 的 `DifficultyMeta` 加一个持久化专属字段：预先算好
+ *  的官方式谱面身份哈希（beatmapHash.ts）。成绩按它关联（`scores/scoresOfDifficulty.ts`），所以选歌页列成绩、
+ *  清某个难度的成绩都不需要加载/解压任何归档，只读这份轻量镜像。 */
 export interface StoredDifficultyMeta extends DifficultyMeta {
   beatmapMd5: string
   /** 写入时的 `STORED_META_VERSION`。旧记录没有这个字段，对账时按过期处理（见 `isStale`）。 */
@@ -143,6 +146,16 @@ export async function reconcileLibrary(
   return { rebuilt, pruned, failed }
 }
 
+/**
+ * 整份删除一个谱面集——35 号票，spec 故事 197「整份删除谱面集」。硬删除 `raw` + `meta`，
+ * 与 `import.ts` 替换时的既有裁定同构（那里也是硬删除、不留 `DeletePending` 标记，见该文件头
+ * 注释）：本项目没有回收站/撤销基建，官方 `BeatmapManager.cs:392` 的 `Delete()` 是软删除
+ * （标 `DeletePending`，之后可撤销），本项目这里退化成硬删除是刻意的降级，不是 parity 偏差——
+ * 已记进报告的 `uncertainties`。
+ *
+ * ⚠️ 只删谱面库记录，**不删成绩**——成绩按 `beatmapMd5` 关联，删集合后这些成绩留在成绩库里、不再列出
+ * （官方删谱面集只标 `DeletePending`，`Database/ModelManager.cs:205`，`ScoreInfo` 留在库里、榜上不再出现）。
+ */
 export async function deleteBeatmapSet(store: LibraryStore, setId: string): Promise<void> {
   await store.raw.del(setId)
   await store.meta.del(setId)
