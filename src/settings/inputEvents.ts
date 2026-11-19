@@ -38,6 +38,7 @@ const CODE_TO_PHYSICAL: Readonly<Record<string, PhysicalKey>> = {
   ShiftLeft: 'shift',
   ShiftRight: 'shift',
   Home: 'home',
+  // 官方键位表可绑定 End：`InputKey.End`；改键界面的按键捕获靠这张表。
   End: 'end',
   MediaTrackPrevious: 'mediatrackprevious',
   MediaTrackNext: 'mediatracknext',
