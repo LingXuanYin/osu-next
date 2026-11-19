@@ -354,6 +354,46 @@ export function createVisualiserRoundPath(): (amplitudes: readonly number[], dia
   }
 }
 
+/** 画布路径的那两个方法（`Path2D` / `CanvasRenderingContext2D` 都有）。 */
+export interface VisualiserPathSink {
+  moveTo(x: number, y: number): void
+  lineTo(x: number, y: number): void
+}
+
+const traceSin = new Float64Array(BARS_PER_VISUALISER)
+const traceCos = new Float64Array(BARS_PER_VISUALISER)
+for (let i = 0; i < BARS_PER_VISUALISER; i++) {
+  const theta = (i / BARS_PER_VISUALISER) * 2 * Math.PI
+  traceSin[i] = Math.sin(theta)
+  traceCos[i] = Math.cos(theta)
+}
+
+/** 条宽（CSS px）：官方 `LogoVisualisation.cs:220`，`createVisualiserRoundPath` 的 w。画布按这个线宽描中线（`traceVisualiserRound`）。 */
+export function visualiserBarWidth(diameter: number): number {
+  return diameter * LOGO_BAR_WIDTH_FACTOR
+}
+
+/**
+ * 285：一轮 200 根条写进画布路径，每根条是它的**中线**（根部中点 → 尖端中点），画布用线宽 = 条宽（`visualiserBarWidth`）、平头端（`butt`）描边。
+ * 平头描边的轮廓就是 `createVisualiserRoundPath` 的那个矩形（根左、根右、尖右、尖左：中线两侧各让出半个条宽），所以几何与 46b 的 `d` 逐角相同（单测对拍）；
+ * 每根条只写 2 个点，不写 4 个角加闭合（主线程上的画布调用少一半多；本机读数描边比填充四边形省约 60%，`close-2026-11-14/c-tri.md` 285 节）。
+ * 坐标原点在球心、单位 = CSS px；`LogoVisualiser.svelte` 每帧画 5 次，各转 72° × j。
+ * 零长与死区内（官方 `LogoVisualisation.cs:211` 的 `continue`）的条不写进路径，与 `d` 里退化成一条线的条一样不画面积。
+ */
+export function traceVisualiserRound(path: VisualiserPathSink, amplitudes: readonly number[], diameter: number): void {
+  const r = diameter / 2
+  const maxLength = diameter * LOGO_BAR_RATIO
+  for (let i = 0; i < BARS_PER_VISUALISER; i++) {
+    const a = amplitudes[i] ?? 0
+    if (!(a >= AMPLITUDE_DEAD_ZONE)) continue
+    const tip = r + maxLength * a
+    const s = traceSin[i]!
+    const c = traceCos[i]!
+    path.moveTo(r * s, -r * c)
+    path.lineTo(tip * s, -tip * c)
+  }
+}
+
 // -------------------------------------------------------------------------------------------
 // 命令式外壳：把引擎接到一个真实 rAF 循环上（风格比照 `src/shell/beatSync.ts` 的 `attachBeatSync`）。
 // -------------------------------------------------------------------------------------------
