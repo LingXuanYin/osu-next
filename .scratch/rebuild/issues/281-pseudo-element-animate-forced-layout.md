@@ -1,6 +1,6 @@
 # 281：对伪元素建 Web Animation 时会连带强制样式与布局
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **类别**：bug（性能） · **区域**：选歌页面板与页签
 **来源**：276（c-ssmount，2026-11-19）范围外发现，见 `close-2026-11-14/c-ssmount.md`。
@@ -16,3 +16,19 @@
 ## 待定
 
 先查这两处会不会落在挂载、换屏或点击任务里，用 LoAF 加带调用栈的 trace，量的时候关掉 tracing 快照。确实落在里面的，再按 276 的做法改。
+
+## Comments
+
+- 2026-11-19 leader 分诊：转为 ready-for-agent。以下为合同。
+
+## Agent Brief
+
+**Category:** bug
+**Summary:**
+1. 查两处对伪元素调 `animate()` 的地方：`PanelLayers.svelte:125-127`、`SongSelect.svelte:4297-4305`。确认它们会不会落在挂载、换屏、点击这几类任务里（LoAF 加带调用栈的 trace，关掉 tracing 快照）。
+2. 确实落在里面的，按 276 的做法改：在页面干净时提前建好，或改成不经伪元素的写法。外观和时序不变。
+3. 不在里面的，写明读数后不改。
+
+**Acceptance criteria:**
+- [ ] 报告写明每一处的读数。
+- [ ] 改了的有先红，改前红、改后绿（远端 ×3）；43 系、252、261、276 远端全绿；`npm run check` 退出 0。
