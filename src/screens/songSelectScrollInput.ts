@@ -58,6 +58,14 @@ export function gestureGateOpen(gate: GestureGate): boolean {
   return !gate.defaultPrevented && !gate.overlayOpen && !gate.starting
 }
 
+/**
+ * 指针落在哪（`SongSelect.svelte` 按 DOM 与位置算，这里只消费结论）：
+ *   · `left`：左列矩形内（`inLeftSideArea`，只看位置；官方左列容器 `Depth = float.MinValue` 在最前面，所以优先于下面所有区）；
+ *   · `controls`：筛选栏（官方 `FilterControl` 是 `OverlayContainer`，自己吃滚轮与按下）；
+ *   · `list`：列表盒内（原生滚动）；
+ *   · `open`：`.ss-body` 里其余的地方（中列、右列的边距与缝隙，以及左列矩形右侧那 40 单位）——官方里没有东西挡着，轮播收滚轮；
+ *   · `outside`：`.ss-body` 之外（页脚等，官方里页脚 `OverlayContainer` 挡住）。
+ */
 export type PointerRegion = 'list' | 'left' | 'controls' | 'open' | 'outside'
 
 // ---- 左列矩形 --------------------------------------------------------------------------------------------

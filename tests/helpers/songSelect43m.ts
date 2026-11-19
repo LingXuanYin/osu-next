@@ -410,6 +410,11 @@ export async function settle(page: Page): Promise<void> {
   )
 }
 
+/**
+ * 137：排序 / 分组 / 星级与搜索共用 250 ms 防抖（官方 `SongSelect.cs:870-885`），控件改完之后列表要等防抖到点才变。
+ * 改完控件、紧接着要读列表（顺序、分组标题、选中项）而没有别的东西可等时，先调这个：等过防抖窗口再多留 100 ms，然后等列表静止。
+ * 能等到具体结果的（`toHaveCount`、`toHaveText` 这类自动重试断言）不要用它。
+ */
 export async function filterDebounced(page: Page): Promise<void> {
   await page.waitForTimeout(350)
   await settle(page)

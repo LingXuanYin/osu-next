@@ -536,6 +536,11 @@ export async function tapSummaryBetween(page: Page, fromSec: number, toSec: numb
 // 库的持久化状态（E8：进场时筛选就没有结果）
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * 把库里全部难度的 `beatmapMd5` 写进隐藏难度库（`osu-web-library-hidden`，`src/storage/libraryFlags.ts` 的 `hiddenDifficultiesStore`）。
+ * 界面里隐藏不掉一份谱面集的最后一个可见难度（`canHideDifficulty`），所以只能直接写产品自己的持久库：它是「进场时筛选结果就是空」唯一能持久的形状
+ * （搜索与筛选在选歌页重新挂载时回到初值，见 `SongSelect.svelte` 的 `searchQuery`）。返回写入的个数。
+ */
 export async function hideEveryDifficultyInStore(page: Page): Promise<number> {
   return page.evaluate(async () => {
     function openDb(name: string, store: string): Promise<IDBDatabase> {
