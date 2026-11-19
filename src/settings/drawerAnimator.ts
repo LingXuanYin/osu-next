@@ -147,6 +147,27 @@ export const DRAWER_RASTER_QUIET_MS = 2000
 
 const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
 
+/** 283：撤副本时停用设置屏里随子面板开合的过渡（`SettingsScreen.svelte` 按 `data-raster-still` 写 `transition: none`）。每次打标记记一个序号，晚摘时只摘自己打的那一次。 */
+const stillToken = new WeakMap<HTMLElement, number>()
+
+function holdStill(screen: HTMLElement): void {
+  stillToken.set(screen, (stillToken.get(screen) ?? 0) + 1)
+  screen.dataset.rasterStill = 'true'
+}
+
+/**
+ * 283：等一整帧（两层 rAF：第二层回调排在第一帧的样式计算之后）再恢复过渡。撤副本时 `subpanel-open` 刚摘掉，
+ * 这一帧按停用过渡的样式算，子面板直接落到收起态；之后才恢复过渡，玩家再打开子面板时照常滑入。
+ */
+function releaseStillAfterFrame(screen: HTMLElement): void {
+  const token = stillToken.get(screen)
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (stillToken.get(screen) === token) delete screen.dataset.rasterStill
+    }),
+  )
+}
+
 /**
  * 253：把抽屉从头到尾真画一遍，编好玩家第一次用它时才会碰到的 Skia 程序。副本的做法：
  *   · 抽屉挪到视口里（`transform: none`）、透明度 `0.001`、`pointer-events: none`：透明度恰为 0 的层浏览器不光栅，GPU 程序就编不到；0.001 在 8 位输出里舍入为 0，看不见（243 同款，`c-start.md`）；
@@ -228,11 +249,21 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
     await nextFrame()
     await nextFrame()
   }
-  // 子面板：走真实的开合状态（`subpanel-open`：侧栏收窄、主内容左移淡出、子面板滑入），各等它的过渡走完；比单把子面板摆进视口多出侧栏与主内容那几层的首次光栅。
+  // 子面板：走真实的开合状态（`subpanel-open`：侧栏收窄、主内容左移淡出、子面板滑入），各等它的过渡走完；比单把子面板摆进视口多出侧栏与主内容那几层的首次光栅，
+  // 途中半透明、滑动中的帧也要编程序（283 实测：开合一步到位时，玩家第一次开子面板多编 2–3 个、返回多编 1–2 个）。两个标记的样式在 `SettingsScreen.svelte`：
+  //   · `data-raster-ghost`：侧栏收窄的宽度、内边距、字号一步到位（原先约 1.6 s 里每帧重排侧栏与主内容，远端每帧样式 + 布局约 8 ms）；滑动、淡入淡出、压暗照常走过渡；
+  //   · 撤副本（玩家打开设置、离开所在屏、或走完）时先打 `data-raster-still` 停掉过渡，再摘 `subpanel-open`：子面板直接落到收起态。
+  //     原先摘掉之后子面板 600 ms 的滑出留在真实抽屉里播，玩家这时打开设置，看见子面板滑走、侧栏展开、主内容淡回（43m TR20 远端稳定红）。
+  //     `data-raster-still` 晚一帧才摘：摘 `subpanel-open` 与恢复过渡若落进同一次样式计算，过渡照样会起（起点是上一次算出的开态）。
+  // undo 倒序执行，所以登记顺序与执行顺序相反。
   const screen = el.querySelector<HTMLElement>('[data-testid="settings-screen"]')
   if (!aborted() && sub && screen) {
-    screen.classList.add('subpanel-open')
+    screen.dataset.rasterGhost = 'true'
+    undo.push(() => releaseStillAfterFrame(screen))
+    undo.push(() => delete screen.dataset.rasterGhost)
     undo.push(() => screen.classList.remove('subpanel-open'))
+    undo.push(() => holdStill(screen))
+    screen.classList.add('subpanel-open')
     await new Promise<void>((resolve) => setTimeout(resolve, 800))
     await nextFrame()
     if (!aborted()) {
