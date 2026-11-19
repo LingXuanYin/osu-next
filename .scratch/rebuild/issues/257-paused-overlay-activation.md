@@ -1,6 +1,6 @@
 # 257：暂停时设置抽屉与工具栏快捷键被挡（官方暂停时为 UserTriggered）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（功能 / 交互 parity） · **区域**：游玩暂停时的壳层浮层
 **来源**：255（c-keycnt，2026-11-19）旁支，见 `close-2026-11-14/c-keycnt.md`。
@@ -26,3 +26,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×3）。
 - [ ] 16b 系、gameplay-pause-fail、186、224、237、255、123、05f、128 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `9593360f`。报告 close-2026-11-14/c-pauseov.md；先红 4 条改前 3 红、远端 ×3 绿、受影响 89 条通过；合并后 check 9886/9886。放行范围照官方扩到休息期（只有判定中 Disabled）；暂停中偏移向导仍按游玩相位拦，另开 258 定。
