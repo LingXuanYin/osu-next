@@ -64,7 +64,12 @@ test('265：冷启动片头之前，导航 200 ms 以后的画面里右下角有
     const rows = before.map((s) => {
       const px = crop(s.png)
       const mean = px.reduce((a, b) => a + b, 0) / px.length
-      return { ms: Math.round(s.at - t.origin), mean: Math.round(mean), px }
+      // 加载圈的样子：白底 α0.7 的方块（亮）里有一道黑弧（暗）。整页还是白的（样式表还没到）或整页暗，都不算。
+      const lum: number[] = []
+      for (let j = 0; j + 2 < px.length; j += 3) lum.push((px[j]! + px[j + 1]! + px[j + 2]!) / 3)
+      const bright = lum.filter((v) => v > 150).length / Math.max(1, lum.length)
+      const dark = lum.filter((v) => v < 80).length / Math.max(1, lum.length)
+      return { ms: Math.round(s.at - t.origin), mean: Math.round(mean), px, spinner: bright > 0.3 && dark > 0.03 }
     })
     const diffs = rows.slice(1).map((r, i) => {
       let d = 0
@@ -73,14 +78,14 @@ test('265：冷启动片头之前，导航 200 ms 以后的画面里右下角有
     })
     const dir = path.join(process.env.OW_ARTIFACT_DIR ?? '.tmp/c-boot-art', '265')
     fs.mkdirSync(dir, { recursive: true })
-    const shown = rows.filter((r) => r.mean > 120)
+    const shown = rows.filter((r) => r.spinner)
     if (shown.length) fs.writeFileSync(path.join(dir, `spinner-${testInfo.repeatEachIndex}.png`), before[rows.indexOf(shown[Math.floor(shown.length / 2)]!)]!.png)
-    testInfo.annotations.push({ type: '265', description: JSON.stringify({ introMs: Math.round(t.intro), frames: shots.length, before: rows.map((r) => [r.ms, r.mean]), diffs }) })
+    testInfo.annotations.push({ type: '265', description: JSON.stringify({ introMs: Math.round(t.intro), frames: shots.length, before: rows.map((r) => [r.ms, r.mean, r.spinner ? 1 : 0]), diffs }) })
 
     expect(errors).toEqual([])
     expect(t.intro, '片头之前要有一段等待（冷启动）').toBeGreaterThan(600)
-    expect(shown.length, `片头之前 200 ms 以后的帧里，右下角看得到加载圈（亮方块；逐帧均值 ${rows.map((r) => `${r.ms}:${r.mean}`).join(' ')}）`).toBeGreaterThan(0)
-    const moving = diffs.filter((d, i) => d > 2 && rows[i]!.mean > 120 && rows[i + 1]!.mean > 120).length
+    expect(shown.length, `片头之前 200 ms 以后的帧里，右下角看得到加载圈（亮方块里一道暗弧；逐帧均值 ${rows.map((r) => `${r.ms}:${r.mean}${r.spinner ? '*' : ''}`).join(' ')}）`).toBeGreaterThan(0)
+    const moving = diffs.filter((d, i) => d > 2 && rows[i]!.spinner && rows[i + 1]!.spinner).length
     expect(moving, `看得到加载圈的相邻帧之间那块要在变（在转；逐帧差 ${diffs.join(' ')}）`).toBeGreaterThanOrEqual(2)
     await context.close()
   } finally {
