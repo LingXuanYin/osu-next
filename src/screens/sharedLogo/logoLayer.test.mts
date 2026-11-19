@@ -444,3 +444,45 @@ test('最近一帧的值就是下一个持有者的起点：frame() 每次都登
   const mid = layer.frame(2150, CENTRE)!
   assert.ok(mid.cy > 200 && mid.cy < 600, '交接中途的位置在两个占位之间')
 })
+
+/** 包一层 `geometry()`，数它被调了几次。 */
+function countReads(s: FakeSlot): { n: number } {
+  const counter = { n: 0 }
+  const inner = s.geometry
+  s.geometry = () => {
+    counter.n++
+    return inner()
+  }
+  return counter
+}
+
+test('268：认领不读占位几何（屏幕挂载时不强制同步布局），几何留到下一帧读；交接从认领那一刻起算，与当场读的帧逐帧相同', () => {
+  const run = (frameAtClaim: boolean) => {
+    const { layer, clock } = setup()
+    layer.claim(slot('select', geo(1100, 600, 0.4, 432)))
+    layer.frame(1000, CENTRE)
+    clock.t = 2000
+    const loader = slot('loader', geo(640, 200, 0.15, 432), { input: 'hover' })
+    const counter = countReads(loader)
+    layer.claim(loader)
+    const readsAtClaim = counter.n
+    if (frameAtClaim) layer.frame(2000, CENTRE)
+    // 下一帧在 16 ms 之后（认领发生在挂载的任务里，下一次 rAF 才读）。
+    const frames = [2016, 2150, 2400, 3000].map((t) => layer.frame(t, CENTRE)!)
+    return { readsAtClaim, frames }
+  }
+  const lazy = run(false)
+  assert.equal(lazy.readsAtClaim, 0, '认领时不调 geometry()')
+  assert.deepEqual(lazy.frames, run(true).frames)
+})
+
+test('268：第一次认领（没有上一个持有者）也不读几何；第一帧落在静止几何上', () => {
+  const { layer } = setup()
+  const intro = slot('intro', geo(CENTRE.cx, CENTRE.cy, 1))
+  const counter = countReads(intro)
+  layer.claim(intro)
+  assert.equal(counter.n, 0)
+  const f = layer.frame(1016, CENTRE)!
+  near(f.cx, 640, 'cx')
+  near(f.alpha, 1, 'alpha')
+})

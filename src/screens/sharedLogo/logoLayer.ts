@@ -23,6 +23,7 @@ import {
   type LogoFrame,
   type LogoGeometry,
   type LogoOwner,
+  type PriorLogo,
 } from './logoHandoff.ts'
 import { acceptsLogoClick, createLogoRegistry, type LogoClaim, type LogoSlot } from './logoSlot.ts'
 import { impactTriggerAt } from './logoPulse.ts'
@@ -63,7 +64,9 @@ interface Tween {
 interface Active {
   readonly slot: LogoSlot
   readonly claimedAtMs: number
-  readonly outgoing: LogoSlot | null
+  /** 268：认领时记下、还没定计划（见 `resolve`）；定了之后为 null。 */
+  pending: { readonly handoffFrom: PriorLogo | null; readonly prev: LogoSlot | null } | null
+  outgoing: LogoSlot | null
   plan: HandoffPlan | null
   /** 计划走完（或被状态切换取代）之后保持的 alpha。 */
   settledAlpha: number
@@ -109,32 +112,49 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
     return 'enter'
   }
 
+  /**
+   * 268：交接计划要用持有者的几何（是否有占位、静止缩放），而占位的 `geometry()` 读 `getBoundingClientRect`。认领发生在屏幕挂载的那个任务里，
+   * 当场读就把刚挂上的整屏同步布局一遍（过渡屏挂载时 19–24 ms）；所以认领只记下交接起点，计划在下一次 `frame()`（每帧最先的读取段，
+   * 布局本来就要算）或点击判定时才定。计划的时间起点仍是认领那一刻（`claimedAtMs`），帧与当场定的逐帧相同。
+   */
+  function resolve(a: Active): void {
+    const p = a.pending
+    if (p === null) return
+    a.pending = null
+    const geo = a.slot.geometry()
+    if (p.handoffFrom !== null && geo !== null) {
+      const arrival = arrivalOf(a.slot, p.handoffFrom.owner)
+      try {
+        a.plan = planLogoHandoff(
+          p.handoffFrom,
+          a.slot.owner,
+          arrival,
+          a.slot.owner === 'menu' ? { menuRestScale: geo.restScale } : undefined,
+        )
+      } catch {
+        a.plan = planLogoFallback(p.handoffFrom.last, geo.restScale)
+      }
+    }
+    a.outgoing = a.plan !== null && a.plan.releaseMs > 0 ? p.prev : null
+    if (a.plan === null && geo !== null) {
+      // 第一次认领：没有交接，停在静止几何，并登记成下一个持有者的起点。
+      a.settledAlpha = 1
+      last = restFrame(geo, a.settledAlpha)
+      registry.report(last)
+    }
+  }
+
   function claim(slot: LogoSlot): LogoClaim {
     const nowMs = deps.now()
     const prevActive = active
     const result = registry.claim(slot)
-    const geo = slot.geometry()
-    let plan: HandoffPlan | null = null
-    let settledAlpha = 1
-    if (result.handoffFrom !== null && geo !== null) {
-      const arrival = arrivalOf(slot, result.handoffFrom.owner)
-      try {
-        plan = planLogoHandoff(
-          result.handoffFrom,
-          slot.owner,
-          arrival,
-          slot.owner === 'menu' ? { menuRestScale: geo.restScale } : undefined,
-        )
-      } catch {
-        plan = planLogoFallback(result.handoffFrom.last, geo.restScale)
-      }
-    }
     active = {
       slot,
       claimedAtMs: nowMs,
-      outgoing: plan !== null && plan.releaseMs > 0 ? (prevActive?.slot ?? null) : null,
-      plan,
-      settledAlpha,
+      pending: { handoffFrom: result.handoffFrom, prev: prevActive?.slot ?? null },
+      outgoing: null,
+      plan: null,
+      settledAlpha: 1,
       stateKey: slot.stateKey?.(),
       tween: null,
       dimTarget: slot.dimmed?.() === true,
@@ -142,12 +162,6 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
       dimStartMs: nowMs,
     }
     detached = null
-    if (plan === null && geo !== null) {
-      // 第一次认领：没有交接，当场停在静止几何，并登记成下一个持有者的起点。
-      settledAlpha = 1
-      last = restFrame(geo, settledAlpha)
-      registry.report(last)
-    }
     return {
       owner: result.owner,
       handoffFrom: result.handoffFrom,
@@ -183,6 +197,7 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
   }
 
   function activeFrame(a: Active, nowMs: number, centre: ScreenCentre): LogoFrame | null {
+    resolve(a)
     const geo = a.slot.geometry()
     if (geo === null) return last
 
@@ -240,7 +255,9 @@ export function createLogoLayer(deps: { now(): number }): LogoLayer {
 
   function clickTarget(nowMs: number): LogoSlot | null {
     const a = active
-    if (a === null || last === null) return null
+    if (a === null) return null
+    resolve(a)
+    if (last === null) return null
     if (a.plan !== null && nowMs - a.claimedAtMs < a.plan.releaseMs) return null
     return acceptsLogoClick(a.slot, last.alpha) ? a.slot : null
   }
