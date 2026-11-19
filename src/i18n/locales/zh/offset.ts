@@ -23,6 +23,7 @@ export default {
   'settings.offset.wizard_progress': '已记录 {count} / {target} 次',
   'settings.offset.wizard_last_tap': '最近一次 {value}',
   'settings.offset.wizard_last_tap_ignored': '最近一次 {value}（不计入）',
+  'settings.offset.wizard_blocked_while_playing': '偏移向导要在暂停时使用：先暂停这一局，再从这里打开。',
   'settings.offset.wizard_cancel': '取消',
 
   'settings.offset.bias_none': '几乎没有偏差',

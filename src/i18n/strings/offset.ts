@@ -24,6 +24,7 @@ export const OffsetStrings = {
   wizardStep2: msg('settings.offset.wizard_step_2', 'Press "Start" and listen to {count} warm-up beats first.'),
   wizardStep3: msg('settings.offset.wizard_step_3', 'Then press any key (or click the circle) on every beat, {count} taps in total.'),
   wizardNote: msg('settings.offset.wizard_note', 'Measured with the current offset {offset}; the result is written to your settings only after you confirm.'),
+  wizardBlockedWhilePlaying: msg('settings.offset.wizard_blocked_while_playing', 'The offset wizard needs the game paused. Pause the map first, then open it from here.'),
   wizardStart: msg('settings.offset.wizard_start', 'Start'),
 
   // ---- 偏移向导：敲击页 ----
