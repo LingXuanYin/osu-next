@@ -1,3 +1,39 @@
+// 35b 号追加票：谱面库变化（重导入替换）之后，选歌页重新取选中项——官方规则的纯逻辑移植。
+//
+// **缺陷**（`.scratch/DEBTS.md` D14）：`SongSelect.svelte` 的 `refresh()` 只替换 `sets`，从不重新
+// 绑定 `selected`。先选中旧难度、再导入同一谱面集的替换版之后，详情面板仍指向已被删除的旧难度，
+// 旧成绩的 md5 恰好等于这份过期 `selected` 的 md5，于是旧版本的成绩照样列在榜上，「开始」玩的却是新内容。
+//
+// **官方怎么做**（`git show pinned-b11b274d:<path>`，逐行核对过）——重导入在官方是一次 realm 事务：
+// 旧集合标 `DeletePending`、新集合入库（`RealmArchiveModelImporter.cs:398-435`，其中
+// `BeatmapImporter.cs:207-223` 的 `PreImport` 把同 OnlineID 的旧集合标删，`:215`）。
+// `RealmDetachedBeatmapStore.cs:85-111` 把「一删一增且 OnlineID 相同」识别成**替换**
+// （`MoveAndReplace`），于是选歌页收到的是两段逻辑：
+//   ① `BeatmapCarousel.cs:240-290`（Replace 分支）：按旧集合的难度顺序逐个在新集合里找对应难度——
+//      先按 `OnlineID > 0` 相等，再按 `DifficultyName` + `Ruleset` 相等（`:258-260`）；被认领的新难度
+//      从候选池里移除（`:278`）。若旧难度正是当前选中项且找到了对应，就直接选中这份新难度（`:271-275`）。
+//   ② `SongSelect.cs:588-640` `ensureGlobalBeatmapValid`：重新取当前选中项并检查是否仍可选
+//      （`:600-608`；可选判据 `:642-657`：未隐藏、所属集合未标删）。不可选时先在**同一集合**里挑
+//      别的可选难度（`:618-633`，`difficultyRecommender?.GetRecommendedBeatmap(...) ?? validBeatmaps.First()`；
+//      推荐器的映射只由在线成绩统计填充（`DifficultyRecommender.cs:59-85`），本项目无账号，
+//      `:100-118` 恒返回 null ⇒ 取集合内第一个可选难度）；仍没有就
+//      `Beatmap.SetDefault()`（`:635-637`），下一轮 `ensureGlobalBeatmapValid` 见到默认谱面便
+//      `carousel.NextRandom()`（`:610-615`）——**随机**。
+//   注意 ② 的「同一集合」是**重取到的那份难度所在的集合**（`:622` `currentBeatmap.BeatmapSetInfo`）：
+//   ① 没找到对应时，重取到的仍是旧难度，它的集合是已标删的旧集合，里面没有任何可选难度 ⇒ 不会
+//   回落到新版本的别的难度，而是随机。只有 ① 找到了对应、但那份新难度本身不可选（例如被隐藏）时，
+//   ② 才会在新集合里挑第一个可选难度。
+//
+// **本项目的对应物**：「集合」= `StoredBeatmapSetMeta`（`id` 每次导入新生成，替换是硬删除旧集合，见
+// `storage/import.ts`）；替换关系不靠 OnlineID 去猜，直接用导入结果里的 `replaced` 记录
+// （`replacedId → id`）——那正是 `RealmDetachedBeatmapStore` 那条启发式要还原的同一个事实。
+// 「可选」= 未被软隐藏（官方 `Hidden`）；标删在这里表现为整份集合已不在库里。官方的
+// `AllowGameplayWithRuleset` 一项没有对应物（本项目没有全局 ruleset，四模式混装在一个库里）。
+//
+// **刻意不在本模块里的**：选中项为空（没选过任何东西）时官方会随机选一个（`:611`，`Beatmap.IsDefault`），
+// 本项目的选歌页允许「有行但没有选中」这个状态（`tests/library-management.spec.ts` 的 Delete 键
+// 用例依赖它），调用方只在**确有选中项**时才调本模块。删除整份集合后的「按显示顺序就近重选」
+// （`BeatmapCarousel.cs:160-234`，Remove 分支）是另一条路径，不在 35b 范围。
 
 import type { SongSelectRow } from './songSelectFilter.ts'
 import type { CarouselItem } from './songSelectCarousel.ts'
