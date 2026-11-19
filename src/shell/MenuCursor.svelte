@@ -15,6 +15,7 @@
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { getSetting } from '../settings/store.ts'
   import { cursorDisplay } from './menuCursorService.ts'
+  import { startHoverWatch } from './hoverWatch.ts'
 
   /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角。 */
   const BASE_SIZE_PX = 40
@@ -79,9 +80,13 @@
     let writtenAdditive = -1
     let reading: MenuCursorReading = { timeMs: 0, hasPointer: false, x: 0, y: 0, alpha: 0, scale: 0.6, rotation: 0, additiveAlpha: 0, sizePx }
 
+    // 274：命中检测只在指针动了、提供者变了、布局变了时重做；「布局变了」的信号由这个观察者给（`hoverWatch.ts`），每帧在 `frame` 之前取一次动画状态。
+    const hoverWatch = startHoverWatch(cursorDisplay)
+
     let raf = 0
     const frame = (): void => {
       const frameMs = now()
+      hoverWatch.tick()
       const f = cursorDisplay.frame(frameMs)
       sizePx = BASE_SIZE_PX * getSetting(SETTINGS_SCHEMA.menuCursorSize)
       if (sizePx !== writtenSize) {
@@ -113,6 +118,7 @@
 
     return () => {
       cancelAnimationFrame(raf)
+      hoverWatch.dispose()
       window.removeEventListener('dragstart', onDragStart, true)
       window.removeEventListener('mousedown', onMouseDown, true)
       window.removeEventListener('mouseup', onMouseUp, true)
