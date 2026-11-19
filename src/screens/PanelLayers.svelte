@@ -47,6 +47,9 @@
   /** 盒子上一次脉动（起点、起点值、降落时长），换了盒子节点就作废。新一拍的起点值由它算（`pulseOpacityAt`），不读计算样式。 */
   let pulseRun: { box: HTMLSpanElement; run: PulseRun } | null = null
   let lastActivationSeq = 0
+  /** 脉动盒与闪光层上此刻的那一条动画（见下面两处 `cancel()` 的注释）。 */
+  let pulseAnimation: Animation | null = null
+  let flashAnimation: Animation | null = null
 
   // 脉动（`Panel.PulsatingBox.OnNewBeat`，`:181-200`）：节拍序号能被 2^FlashOffset 整除才闪；`FadeTo(0.8, 40, Out).Then().FadeTo(0.4, 拍长, Out)`，
   // 起点是触发那一刻盒子的值。只在选中层可见（`lit`）时触发，不可见的面板不跑动画。
@@ -63,8 +66,10 @@
     const fall = pulseFallMs(b.lengthMs)
     const total = PULSE_RISE_MS + fall
     pulseRun = { box, run: { startMs: nowMs, from, fallMs: fall } }
-    box.getAnimations().forEach((a) => a.cancel())
-    animateNow(
+    // 254 / F-04：取消的是自己记下的上一条脉动，不用 `box.getAnimations()`——它要先把样式算到最新，进选歌页挂载轮播的那次刷新里
+    // 第一个点亮面板就在脚本中途逼浏览器把刚挂上的整页算一遍样式与布局（远端 26–40 ms），之后每拍每个点亮面板也各逼一次样式重算。盒子上只有这一条动画（没有 CSS 动画 / 过渡）。
+    pulseAnimation?.cancel()
+    pulseAnimation = animateNow(
       box,
       [
         { opacity: from, offset: 0, easing: EASE_OUT_QUAD },
@@ -108,8 +113,9 @@
     const layer = flashLayer
     if (!a || !layer || a.key !== itemKey || a.seq === lastActivationSeq) return
     lastActivationSeq = a.seq
-    layer.getAnimations().forEach((x) => x.cancel())
-    animateNow(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.activationMs, easing: EASE_OUT_QUINT })
+    // 同脉动：取消自己记下的那一条，不用 `getAnimations()`（它会逼一次样式重算）。
+    flashAnimation?.cancel()
+    flashAnimation = animateNow(layer, [{ opacity: 1 }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.activationMs, easing: EASE_OUT_QUINT })
   })
 </script>
 

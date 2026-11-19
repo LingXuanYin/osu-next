@@ -166,6 +166,16 @@ export class AudioManager {
     return this.#ensure().effectGain
   }
 
+  /**
+   * 启动期把音频设备建好（254 F-N2）。`new AudioContext()` 是同步的，浏览器要向音频服务取一次输出设备参数：
+   * 本机（Windows）一次约 400 ms，远端 Linux 约 63 ms。惰性建在第一个用到它的地方（主菜单判拍读振幅）时，这笔成本就落在动画中间，
+   * 主菜单出现后整屏停住约 0.4 s。官方在游戏启动时初始化音频设备（osu-framework `Audio/AudioManager.cs:182-199`），
+   * 这里对应的是 `main.ts` 挂应用之前调一次。已经建过就什么都不做。
+   */
+  initialize(): void {
+    this.#ensure()
+  }
+
   /** 当前三档音量的快照（拷贝，外部改不动内部状态）。 */
   get volumes(): AudioVolumes {
     return { ...this.#volumes }
