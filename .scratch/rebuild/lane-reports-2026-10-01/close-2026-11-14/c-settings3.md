@@ -25,7 +25,7 @@
 ## 验收
 
 - `npm run check` exit 0，9883 / 9883（`c-settings3/check-tail.txt`）。
-- 远端（RTX 4090 D）：253 全文件 7 passed（`960a3c99`）；工单点名的 123、124、206、230、239、32c、05f、177 与 32f、33c、44e、32e、50d、32d、46a、170、49y、41、106、38f、39l、43m、48j、50h、33a、140、190、131 共 101 + 75 passed，0 failed（`eb8a9196`，之后只改了 253 spec 的首渲染用例）。清单与日志摘要在 `c-settings3/remote-green-and-regression.txt`。
+- 远端（RTX 4090 D）：253 全文件 7 passed（`960a3c99`）；工单点名的 123、124、206、230、239、32c、05f、177 与 32f、33c、44e、32e、50d、32d、46a、170、49y、41、106、38f、39l、43m、48j、50h、33a、140、190、131 共 101 + 199 passed，0 failed（f3 十个文件 101，f4 十八个文件分两块 75 + 124）（`eb8a9196`，之后只改了 253 spec 的首渲染用例）。清单与日志摘要在 `c-settings3/remote-green-and-regression.txt`。
 - 本机 e2e：只跑了截图（不跑 spec，全走远端）。已知本机红 `42-confirm-dialog` 未碰。
 - 视觉：三轮改—截—看，1280×720（r1、r3）、1920×1080 与 1024×768（r2）；冲突弹层（中性 / 悬停保留 / 悬停应用 / 退场 120 ms）与页脚都读过 PNG（`.tmp/c-settings3-shots/`，被忽略，不入库）。第一轮发现并修的：弹层外层的 10 单位透明边距让位置判据多算，改量 `.kc-body`；其余照官方比例没再动。
 - impeccable `detect --json`：`KeyBindingConflictPopover.svelte`、`KeybindsPanel.svelte`、`App.svelte` 为 `[]`；`SettingsScreen.svelte` 两条 advisory 的 bounce-easing（第 2059、2480 行，`cubic-bezier(0.3,1.6,…)`），是改前就有的抽屉 / 子面板滑入曲线，保留（本票未改这两处，未逐条核对官方曲线）。输出在 `c-settings3/impeccable.json`。
