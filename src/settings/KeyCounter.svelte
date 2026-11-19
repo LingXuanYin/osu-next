@@ -18,7 +18,9 @@
   //   - 按下：整键 160 ms OutQuad 缩到 0.75、键图着色（前两键 #ffde00，其余 #f8009e，`:18-19`、`:67`），松开回白（`LegacyKeyCounter.cs:102-131`）；
   //   - 键名（普通字体）在第一次按下后淡出，换成 `scoreentry` 位图字体的计数，字色取 `InputOverlayText`（缺省黑，`LegacyKeyCounterDisplay.cs:58`）。
 
+  // 255：显隐淡入淡出见 `keyCounterFade.ts`（官方 `KeyCounterDisplay.cs:41`、`:70-80`）：DOM 在可见、或淡出还没走完时挂着，淡出走完由它摘掉。
   import type { KeyCounterStore } from './keyCounterStore.ts'
+  import { keyCounterFade } from './keyCounterFade.ts'
   import { getSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
   import { PLACEMENTS, placementStyle, type Placement } from '../screens/hud/hudLayout.ts'
@@ -47,6 +49,14 @@
 
   let configVisible = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   const visible = $derived(alwaysVisible || configVisible)
+  // 255（官方 `KeyCounterDisplay.cs:70-80`，`AlwaysPresent = visible`）：DOM 在可见时挂上；隐藏后保留到淡出走完，由 `hideFinished` 摘掉。
+  let mounted = $state(false)
+  $effect.pre(() => {
+    if (visible) mounted = true
+  })
+  function hideFinished(): void {
+    mounted = false
+  }
   let counts = $state<ReadonlyMap<string, number>>(new Map())
   let held = $state<ReadonlySet<string>>(new Set())
 
@@ -65,8 +75,8 @@
   })
 </script>
 
-{#if visible && legacy}
-  <div class="legacy-keys" data-testid="key-counter" data-family="legacy" style={`${placementStyle(placement ?? keyCounterPlacement())};width:calc(var(--hud-u) * 47.5);height:0`}>
+{#if mounted && legacy}
+  <div class="legacy-keys" data-testid="key-counter" data-family="legacy" style={`${placementStyle(placement ?? keyCounterPlacement())};width:calc(var(--hud-u) * 47.5);height:0`} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
     {#if legacy.background}
       <LegacySprite
         testid="key-counter-background"
@@ -106,8 +116,8 @@
       {/each}
     </div>
   </div>
-{:else if visible}
-  <div class="key-counter" data-testid="key-counter" style={placementStyle(placement ?? PLACEMENTS.keyCounter)}>
+{:else if mounted}
+  <div class="key-counter" data-testid="key-counter" style={placementStyle(placement ?? PLACEMENTS.keyCounter)} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
     {#each actionIds as actionId, i (actionId)}
       <div class="key" class:pressed={held.has(actionId)} data-testid="key-counter-row" data-action={actionId} data-held={held.has(actionId)}>
         <span class="indicator"></span>
