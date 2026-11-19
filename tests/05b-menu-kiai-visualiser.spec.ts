@@ -260,9 +260,9 @@ test('修复轮 2（item 3）：宽带音频下频谱环各条形长度明显起
   // 修复轮 7 item 2/3（核实第 6 轮 leader 裁定）：下面这段历史记录里提到的 `dbToLinearAmplitude`/
   // `(dB+100)/70`/`smoothingTimeConstant` 都已经被替换——振幅数据源从
   // `AnalyserNode.getFloatFrequencyData()`+dB 换算，改成对 `getFloatTimeDomainData()` 原始
-  // 采样读原生 FFT（`logoVisualiser.ts` `analyserDbToAmplitudes()`，改前是自算 DFT）。**判据本身（多帧轮询
+  // 采样自己做 DFT（`logoVisualiser.ts` `spectrumAmplitudes()`）。**判据本身（多帧轮询
   // `nearMaxCount`/`aboveHalfCount` 都是相对当帧自身最大值的比例，不依赖具体实现）继续适用**，
-  // 不需要跟着改；本轮新增的等效变异见 `.tmp/05b-r7-mut.sh` 的 M10b（在 `analyserDbToAmplitudes()` 的
+  // 不需要跟着改；本轮新增的等效变异见 `.tmp/05b-r7-mut.sh` 的 M10b（在 `spectrumAmplitudes()` 的
   // 归一化后加一层 `Math.sqrt()` 压缩动态范围，模拟同一类"数值上界对但压缩了原本该有的
   // 起伏对比"的缺陷）。
   //
@@ -350,7 +350,7 @@ function measureVisualiserGeometryPx(
 
 // `maxBarLength = diameter(200px) * BAR_RATIO(600/(0.94*460)) ≈ 277.5px`（主菜单大 logo，
 // 修复轮 10 item 4 更正了 BAR_RATIO 的分母，见 LogoVisualiser.svelte 头注释）。`toneWav()`
-// 振幅 0.5，`analyserDbToAmplitudes()` 对振幅线性，理论峰值 bin ≈0.5：
+// 振幅 0.5，`spectrumAmplitudes()` 对振幅线性，理论峰值 bin ≈0.5：
 //   非 kiai（`kiaiMultiplier=0.5`）理论条长 ≈ 277.5 * 0.5 * 0.5 ≈ 69.4px，断言 > 40px。
 //   kiai（`kiaiMultiplier=1`）理论条长 ≈ 277.5 * 0.5 ≈ 138.8px，断言 > 100px。
 // 两条阈值都留了"440Hz 不一定恰好落在某个 bin 中心"的窗函数主瓣扩散损耗余量，同时远高于
@@ -482,8 +482,8 @@ test('修复轮 8 item 2：kiai 段响亮音频下，条形尖端在真实屏幕
 // 渲染路径，并把 amplitude 做成**可精确预知**的量：
 //   1) 纯音频率 13781.25 Hz 在 44.1k 与 48k 两种采样率下都**恰好落在 DFT bin 中心**
 //      （`44100/512 × 160 = 48000/512 × 147`），WAV 按页面 AudioContext 的实际采样率生成（不重采样）。
-//      bin 对齐时窗函数（Blackman，`AnalyserNode` 规范；改前是 Hann）在峰值 bin 上只剩 `W[0]` 一项（`analyserDbToAmplitudes()` 头注释的推导），
-//      `analyserDbToAmplitudes()` 的峰值 bin **恰好等于**时域振幅 A——没有扇贝损耗，与相位无关。
+//      bin 对齐时周期 Hann 窗在峰值 bin 上只剩 `W[0]` 一项（`spectrumAmplitudes()` 头注释的推导），
+//      `spectrumAmplitudes()` 的峰值 bin **恰好等于**时域振幅 A——没有扇贝损耗，与相位无关。
 //   2) 引擎更新帧上 `target = A × kiaiMultiplier`，「只上不下」把恰好轮到峰值 bin 的那根条**精确**
 //      抬到 target（`LogoVisualiserEngine.step()`：先衰减、再抬升）；下一帧才开始衰减。⇒ 在页面里用
 //      rAF **逐帧**记录所有条形的最大高度，全程最大值就是 `maxBarLength × A × 0.5`，且每次更新

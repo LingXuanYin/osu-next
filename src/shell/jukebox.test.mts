@@ -50,7 +50,6 @@ class FakeBiquadNode {
 // 同一个实例"这条契约本身。
 class FakeAnalyserNode {
   fftSize = 2048 // 真实 AnalyserNode 的默认值——用来验证 jukebox.ts 是否显式改写过它。
-  smoothingTimeConstant = 0.8 // 同上，真实默认值。
   connect(): void {}
   disconnect(): void {}
   getByteFrequencyData(): void {}
@@ -763,13 +762,6 @@ test('getAnalyser()：fftSize 显式设成 512（对齐官方 BASS FFT512），�
   const jb = new JukeboxPlayer(makeFakeHost())
   const analyser = jb.getAnalyser() as unknown as FakeAnalyserNode
   assert.equal(analyser.fftSize, 512)
-})
-
-// 267：频谱环改读 `getFloatFrequencyData()`，默认 0.8 的跨读数指数平滑会让读数落后、峰值被抹平；官方 BASS FFT512 每次读都是当下这一窗。
-test('getAnalyser()：smoothingTimeConstant 显式设成 0（频谱读数不跨读平滑），不是默认的 0.8', () => {
-  const jb = new JukeboxPlayer(makeFakeHost())
-  const analyser = jb.getAnalyser() as unknown as FakeAnalyserNode
-  assert.equal(analyser.smoothingTimeConstant, 0)
 })
 
 test('getAnalyser()：即使从未播放过任何曲目也能拿到一个可用的分析器（不要求先有 currentTrack）', () => {

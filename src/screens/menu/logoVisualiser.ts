@@ -25,10 +25,11 @@
 //   2. 官方振幅来自自研的 `ChannelAmplitudes.FrequencyAmplitudes`（`IHasAmplitudes`），经
 //      `addAmplitudesFromSource()`（第 149–160 行）把多个源累加进 `temporalAmplitudes` 且**不做归一化**。
 //      Web Audio 没有等价物，本移植改由调用方通过 `sampleTemporalAmplitudes()` 注入这一瞬间的
-//      原始读数；267 起读 `AnalyserNode.getFloatFrequencyData()`（浏览器原生 FFT，对应官方直接读音轨现成的频谱），
-//      由 `analyserDbToAmplitudes()` 把 dB 换成 0..1 线性幅值（Blackman 窗的相干增益反推，推导见其头注释）。
-//      修复轮 7 item 2 至 267 之前是对 `getFloatTimeDomainData()` 在主线程自算 Hann 窗 DFT，每次 8–18 ms；
-//      更早两轮试过 `getByteFrequencyData()`（`/255` 字节量级错误）与 dB 换算（`maxDecibels` 天花板），都留下过振幅缺陷。
+//      原始读数；修复轮 7 item 2 起改成对 `AnalyserNode.getFloatTimeDomainData()` 的原始时域
+//      采样做 Hann 窗频谱（`spectrumAmplitudes()`，推导见其上方注释；267 起由逐点 DFT 换成基 2 FFT，数值不变，8–18 ms → 几十 µs）——之前两轮分别试过
+//      `getByteFrequencyData()`（`/255` 字节量级错误）与 `getFloatFrequencyData()`+dB 换算
+//      （`maxDecibels` 天花板+浏览器内置 FFT 的窗函数/归一化不受控制），都留下过可见的振幅缺陷，
+//      自己实现（267 起是 FFT）是为了拿到完全确定、可离线单测验证的窗函数与归一化，不再依赖浏览器黑盒。
 //   3. 官方在 `Update()` 末尾顺带 `Invalidate(Invalidation.DrawNode)`（第 143 行）；绘制侧不在本文件。
 
 /** 官方 `bars_per_visualiser`（`LogoVisualisation.cs` 第 41 行）。 */
@@ -164,39 +165,119 @@ export class LogoVisualiserEngine {
 }
 
 /**
- * 267：把 `AnalyserNode.getFloatFrequencyData()` 的 dB 读数换算成引擎要的线性幅值（前 `BARS_PER_VISUALISER` 个 bin）。
+ * 修复轮 7 item 2（核实第 6 轮 leader 裁定，取代修复轮 2/6 的 `dbToLinearAmplitude` 路线）：
+ * 此前两轮都在拿 `AnalyserNode.getFloatFrequencyData()`（浏览器内置 FFT，窗函数/归一化细节
+ * 不受本项目控制）配一个 dB↔线性换算公式，先后暴露了两层问题——`/255` 字节量级错误（修复轮2），
+ * 默认 `maxDecibels=-30` 天花板锁死振幅（修复轮6，`maxDecibels=0` 修复本身成立但视觉验证仍不
+ * 达标，见 `jukebox.ts` 历史记录）。本轮改成完全自己控制的路径：对 `getFloatTimeDomainData()`
+ * 拿到的原始时域采样（长度 = `fftSize`=512，与 BASS `DataFlags.FFT512` 同尺寸）自己做 DFT，
+ * 不再依赖浏览器 FFT 的内部窗函数/dB 归一化黑盒。
  *
- * 官方 `LogoVisualisation.cs:153` 读的是音轨现成的频谱（`ChannelAmplitudes.FrequencyAmplitudes`，BASS `FFT512`，
- * 每个 bin 值域 0–1），不在 UI 线程算 FFT。Web Audio 里对应的现成频谱就是 `AnalyserNode` 的原生 FFT：
- * 此前（修复轮 7 起）改成在主线程对时域采样自己算 DFT，每次 8–18 ms，整条链路的目的只是为了拿到「窗函数与归一化可控」，
- * 而这两样用 Web Audio 规范里写死的定义反推就行，不需要自己算。
+ * **归一化是从 BASS 官方文档的值域描述反推的，不是逐位对照过的官方数值**（BASS 闭源，
+ * `BASS_ChannelGetData` 没有公开内部实现细节，un4seen 文档只说了两句话：「Each value, or "bin",
+ * ranges from 0 to 1」+「A Hann window is applied to the sample data...unless the
+ * BASS_DATA_FFT_NOWINDOW flag is used」）——本移植的选择是：加 Hann 窗，并按"满幅正弦的峰值
+ * bin 归一化到 1.0"来定标，让本移植的值域上限与文档描述的"0 到 1"对齐。这是**本项目从值域描述
+ * 反推出的实现决策**，不是抄自官方源码的常量，如实记在这里，不要在别处引用时说成"官方就是这样"。
  *
- * 规范（Web Audio 1.1 §AnalyserNode，Chromium / Firefox / Safari 同）：对最近 `fftSize` 个样本加 Blackman 窗
- * （alpha = 0.16：`w[n] = 0.42 - 0.5·cos(2πn/N) + 0.08·cos(4πn/N)`），做 FFT，每个 bin 的幅值除以 `fftSize`，
- * `getFloatFrequencyData()` 返回 `20·log10(幅值)`（不钳到 min/maxDecibels，静音是 -Infinity）。
- * `smoothingTimeConstant` 必须为 0，否则幅值会跨读数做指数平滑（`jukebox.ts` 的 `#ensureAnalyser()` 设了）。
+ * 归一化推导：加窗后 `x'[n] = x[n]*w[n]`，标准窗函数增益公式——对一个恰好落在整数个周期（bin
+ * 对齐）的正弦 `x[n]=A*sin(2πk0n/N)`，窗后 DFT 在 `bin k0` 的幅值恰好是 `|X[k0]| = (A/2)*Σw[n]`
+ * （这是 Hann 窗的精确闭式结果，不是近似：周期形式的 Hann 窗 `w[n]=0.5-0.5cos(2πn/N)` 在频域
+ * 只有 3 个非零系数 `W[0]=N/2, W[±1]=-N/4`，与 bin 对齐正弦的原始谱线卷积后在 `k0` 处只剩
+ * `W[0]` 这一项贡献）。所以反推 `A = |X[k0]| * 2/Σw[n]`——`normalization = 2/Σw[n]` 就是这里
+ * 用的系数，代入 Hann 窗 `Σw[n]=N/2` 时等价于 `4/N`。
  *
- * 归一化与旧实现同口径——**满幅 bin 对齐正弦的峰值 bin 读到 1.0**（这是从 BASS 文档「每个 bin 值域 0 到 1」反推的实现决策，
- * 不是逐位对照过的官方常量，见下）：窗后 DFT 在峰值 bin 的幅值是 `(A/2)·Σw[n]`，Blackman 窗 `Σw[n] = 0.42·N`，
- * 除以 `N` 之后分析器读到 `0.21·A`，所以 `A = 线性值 / 0.21`。
- *
- * 与改前（Hann 窗）的数值差别，只在窗函数：bin 对齐的单频峰值逐位一致；Blackman 主瓣更宽（±3 bin，Hann ±2 bin）、旁瓣更低；
- * 宽带噪声每个 bin 的平均读数高约 7.3%（噪声等效带宽之比 √0.3046/0.42 对 √0.375/0.5）。BASS 官方用的是 Hann
- * （un4seen 文档：「A Hann window is applied to the sample data」），所以这是一处刻意接受的小偏差：AnalyserNode 的窗函数不可配置。
- * 想要逐位 Hann 的话只能回到自算 FFT（512 点基 2 FFT 约几十微秒，不需要 DFT 的 O(N·200)）——本票按 brief 走原生分析器。
- *
- * 返回长度恒为 `BARS_PER_VISUALISER`；输入 bin 不够 200 个时超出部分为 0；NaN / -Infinity 读成 0。
+ * 只算前 `BARS_PER_VISUALISER`(200) 个 bin（官方 `(i+indexOffset)%bars_per_visualiser` 配
+ * `bars_per_visualiser=200` 意味着索引 >= 200 的部分永远不会被读到，直接算 200 个、不算全部
+ * 256 个，省掉多余计算）。
  */
-export const ANALYSER_BLACKMAN_COHERENT_GAIN = 0.42
-export function analyserDbToAmplitudes(frequencyDb: ArrayLike<number>): number[] {
-  const out = new Array<number>(BARS_PER_VISUALISER).fill(0)
-  const bins = Math.min(BARS_PER_VISUALISER, frequencyDb.length)
-  const scale = 2 / ANALYSER_BLACKMAN_COHERENT_GAIN // = 1 / 0.21
-  for (let k = 0; k < bins; k++) {
-    const db = frequencyDb[k]!
-    // `db > -Infinity` 同时挡掉 NaN（比较为 false）与 -Infinity。
-    if (db > Number.NEGATIVE_INFINITY) out[k] = Math.pow(10, db / 20) * scale
+/** 267：每个窗长一份的预计算表（Hann 窗、位反转、旋转因子）。`fftSize` 固定 512，只会建一份。 */
+interface FftPlan {
+  readonly n: number
+  readonly window: Float64Array
+  /** `Σ w[n]`（Hann 窗 = n/2）。 */
+  readonly windowSum: number
+  readonly bitReverse: Uint32Array
+  readonly cos: Float64Array
+  readonly sin: Float64Array
+}
+const fftPlans = new Map<number, FftPlan>()
+
+function fftPlan(n: number): FftPlan {
+  const cached = fftPlans.get(n)
+  if (cached) return cached
+  const window = new Float64Array(n)
+  let windowSum = 0
+  for (let i = 0; i < n; i++) {
+    window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)
+    windowSum += window[i]!
   }
+  const bits = Math.log2(n)
+  const bitReverse = new Uint32Array(n)
+  for (let i = 0; i < n; i++) {
+    let r = 0
+    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b)
+    bitReverse[i] = r
+  }
+  // 旋转因子 e^{-2πik/n}，k ∈ [0, n/2)，与旧 DFT 用同一个符号约定。
+  const cos = new Float64Array(n / 2)
+  const sin = new Float64Array(n / 2)
+  for (let k = 0; k < n / 2; k++) {
+    cos[k] = Math.cos((2 * Math.PI * k) / n)
+    sin[k] = -Math.sin((2 * Math.PI * k) / n)
+  }
+  const plan = { n, window, windowSum, bitReverse, cos, sin }
+  fftPlans.set(n, plan)
+  return plan
+}
+
+/**
+ * 267：频谱环的振幅数据——对 `getFloatTimeDomainData()` 的原始时域采样做 Hann 窗 + 基 2 FFT，取前 `BARS_PER_VISUALISER` 个 bin。
+ *
+ * 窗函数、归一化、分箱与改前（修复轮 7 item 2 起）的逐点 DFT **完全相同**（上面推导的 Hann 窗 + `2/Σw`，即官方 BASS 文档说的
+ * 「Hann 窗、每 bin 值域 0 到 1」口径），只是把 O(200×N) 次 sin/cos 的 DFT 换成 O(N·log N) 的 FFT：
+ * N=512 时每次几十微秒，改前 8–18 ms。数值上与逐点 DFT 只差浮点舍入（单测对拍的上限 1e-9，实测 50 帧白噪声最大 2.4e-15；单次约 11 µs）。
+ *
+ * 为什么不读 `AnalyserNode.getFloatFrequencyData()`：它的窗是 Blackman（alpha 0.16，规范写死、不可配置），官方是 Hann；
+ * 白噪声每 bin 平均读数会高约 7.3%，比改前离官方更远，所以窗函数留在这里自己控制。
+ *
+ * 前提：`timeDomainSamples.length` 是 2 的幂（Web Audio 规范要求 `fftSize` 是 32–32768 的 2 的幂；jukebox 设的是 512）。
+ * 长度 0 返回全零；不是 2 的幂抛 `RangeError`。输入不足 200 个 bin 时超出部分为 0。
+ */
+export function spectrumAmplitudes(timeDomainSamples: Float32Array | ArrayLike<number>): number[] {
+  const n = timeDomainSamples.length
+  const out = new Array<number>(BARS_PER_VISUALISER).fill(0)
+  if (n === 0) return out
+  if ((n & (n - 1)) !== 0) throw new RangeError(`spectrumAmplitudes：窗长 ${n} 不是 2 的幂`)
+
+  const plan = fftPlan(n)
+  const re = new Float64Array(n)
+  const im = new Float64Array(n)
+  // 加窗并按位反转顺序放入（就地迭代 FFT 的输入排列）。
+  for (let i = 0; i < n; i++) re[plan.bitReverse[i]!] = (timeDomainSamples[i] ?? 0) * plan.window[i]!
+
+  for (let size = 2; size <= n; size <<= 1) {
+    const half = size >> 1
+    const step = n / size
+    for (let start = 0; start < n; start += size) {
+      for (let j = 0, k = 0; j < half; j++, k += step) {
+        const c = plan.cos[k]!
+        const sn = plan.sin[k]!
+        const p = start + j
+        const q = p + half
+        const tr = re[q]! * c - im[q]! * sn
+        const ti = re[q]! * sn + im[q]! * c
+        re[q] = re[p]! - tr
+        im[q] = im[p]! - ti
+        re[p] = re[p]! + tr
+        im[p] = im[p]! + ti
+      }
+    }
+  }
+
+  const normalization = plan.windowSum > 0 ? 2 / plan.windowSum : 0
+  const bins = Math.min(BARS_PER_VISUALISER, n)
+  for (let k = 0; k < bins; k++) out[k] = Math.sqrt(re[k]! * re[k]! + im[k]! * im[k]!) * normalization
   return out
 }
 
