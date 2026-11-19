@@ -21,7 +21,10 @@
 // 248（外框读数）与 39i 的判据不在这里，它们照旧各自验。
 import { test, expect, type Page } from '@playwright/test'
 import { buildFixtureOsz, grayPng, parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
+
+// 量强制布局要关 tracing：Playwright 每个动作前后拍 DOM 快照，会强制整页排版，混进读数（261 报告、`tools/local/README.md`）。
+test.use({ trace: 'off' })
 
 const FORCED_LIMIT_MS = 8
 
@@ -36,6 +39,7 @@ interface Reading {
   clickAt: number
   calmMedianMs: number
   loaderAt: number
+  selectAt: number
   hudAt: number[]
   scripts: Script[]
   scrollWrites: { at: number; ms: number }[]
@@ -47,6 +51,7 @@ async function install(page: Page): Promise<void> {
       raf: [] as number[],
       clickAt: -1,
       loaderAt: -1,
+      selectAt: -1,
       hudAt: [] as number[],
       scripts: [] as { start: number; dur: number; forced: number; what: string }[],
       scrollWrites: [] as { at: number; ms: number }[],
@@ -77,6 +82,7 @@ async function install(page: Page): Promise<void> {
         for (const n of Array.from(r.addedNodes)) {
           if (!(n instanceof Element)) continue
           if (d.loaderAt < 0 && (n.matches('[data-testid="player-loader"]') || n.querySelector('[data-testid="player-loader"]'))) d.loaderAt = now
+          if (d.selectAt < 0 && (n.matches('[data-testid="song-select"]') || n.querySelector('[data-testid="song-select"]'))) d.selectAt = now
           if (n.matches('.hud-root') || n.querySelector('.hud-root')) d.hudAt.push(now)
         }
       }
@@ -93,13 +99,14 @@ async function install(page: Page): Promise<void> {
 
 async function read(page: Page): Promise<Reading> {
   return page.evaluate(() => {
-    const d = (window as unknown as { __ow268: { raf: number[]; clickAt: number; loaderAt: number; hudAt: number[]; scripts: Script[]; scrollWrites: { at: number; ms: number }[] } }).__ow268
+    const d = (window as unknown as { __ow268: { raf: number[]; clickAt: number; loaderAt: number; selectAt: number; hudAt: number[]; scripts: Script[]; scrollWrites: { at: number; ms: number }[] } }).__ow268
     const before = d.raf.filter((t) => t >= d.clickAt - 1000 && t < d.clickAt)
     const calm = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
     return {
       clickAt: d.clickAt,
       calmMedianMs: calm[Math.floor(calm.length / 2)] ?? NaN,
       loaderAt: d.loaderAt,
+      selectAt: d.selectAt,
       hudAt: d.hudAt,
       scripts: d.scripts.filter((s) => s.start + s.dur >= d.clickAt),
       scrollWrites: d.scrollWrites,
@@ -152,4 +159,32 @@ test('268：点「开始」挂过渡屏、挂 HUD 的那几个任务里没有同
   for (const h of huds) {
     expect.soft(h.forced, `HUD 挂载（点击后 ${h.at} ms，${h.what}，${Math.round(h.dur)} ms）那个任务里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
   }
+})
+
+// 268 追加（leader 2026-11-19，261 报告「范围外的发现」第 4 条）：从主菜单点「开始游戏」进选歌页，选歌页挂载时认领共享 logo，
+// 原先 `geometry()` 在点击回调里同步量页脚 logo facade，强制整页排版（261 本机 28–49 ms）。判据同上：挂上选歌页的那个任务里强制布局 ≤ 8 ms。
+test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没有同步强制布局', async ({ page }) => {
+  test.setTimeout(120_000)
+  await install(page)
+  await gotoMainMenuInitial(page)
+  await page.mouse.move(5, 5)
+  await page.getByTestId('menu-logo').click()
+  const play = page.getByTestId('menu-button-play')
+  await expect(play).toBeVisible()
+  await page.waitForTimeout(1200)
+  await page.evaluate(() => {
+    ;(window as unknown as { __ow268: { clickAt: number } }).__ow268.clickAt = performance.now()
+  })
+  await play.click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 15_000 })
+  await page.waitForTimeout(800)
+  const r = await read(page)
+
+  expect(r.selectAt, '选歌页挂上了').toBeGreaterThan(0)
+  const mount = scriptAt(r, r.selectAt)
+  test.info().annotations.push({
+    type: '268-menu',
+    description: JSON.stringify({ at: Math.round(r.selectAt - r.clickAt), what: mount.what, dur: Math.round(mount.dur), forced: Math.round(mount.forced) }),
+  })
+  expect.soft(mount.forced, `挂选歌页的那个任务（${mount.what}，${Math.round(mount.dur)} ms）里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
 })

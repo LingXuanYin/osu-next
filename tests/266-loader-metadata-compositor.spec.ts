@@ -19,6 +19,9 @@ import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { decodePng } from './helpers/pngTools'
 import { installLoaderClock, setLoaderElapsed } from './helpers/loader16b'
 
+// 截屏流量时序时关 tracing：Playwright 每个动作前后拍 DOM 快照，会强制整页排版、拖长主线程任务（261 报告、`tools/local/README.md`）。
+test.use({ trace: 'off' })
+
 const ART = process.env.OW_ARTIFACT_DIR
 
 function artifact(name: string, data: unknown): void {
