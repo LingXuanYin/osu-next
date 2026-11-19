@@ -24,8 +24,10 @@
   //   · 动效（`OsuPopover.cs:57-71`）：PopIn 缩放 500 ms OutElasticHalf + 淡入 250 ms OutQuint；PopOut 缩放到 0.7 用 500 ms OutQuint + 淡出 250 ms OutQuint。缩放的原点是弹层贴着目标的那条边。
   //     盒子外 10 的边距是 `Body.Margin`，阴影 0 2 5 黑 0.3，圆角 10，内边距 20（`OsuPopover.cs:30-41`）。
   //   · 声音（`:44` 与基类）：弹出播 `UI/generic-error`，收起播缺省的收起样本；响不响由父级用的 `uiSounds` 标签决定，见下面两处 `uiSounds.play`。
-  //   · 关闭（`PopoverContainer.cs:DismissOnMouseDownContainer`）：点弹层之外的任何地方都收起（点击照常落到被点的东西上）；Esc 收起（`Popover.cs:OnKeyDown`）。收起 = 保留原绑定。
-  // 已知偏离：Enter 不是「应用新绑定」——官方 `OnPressed(Select)` 直接应用（`:156-165`），本仓初始焦点落在「保留原绑定」，Enter 按在哪颗按钮上就是哪颗（46a 为防误按 Enter 改掉已有绑定做的裁定，保留）。
+  //   · 关闭（`PopoverContainer.cs:DismissOnMouseDownContainer`）：点弹层之外的任何地方都收起（点击照常落到被点的东西上）；Esc 收起（`Popover.cs:OnKeyDown`、`OsuPopover.cs:73-88` 的 Back）。收起 = 保留原绑定。
+  //   · 键盘（264，推翻 46a 的「初始焦点在保留」）：官方弹层自己持焦点（`Popover.cs:RequestsFocus` / `AcceptsFocus`），按钮不持焦点；`OnPressed(Select)`（`KeyBindingConflictPopover.cs:156-165`）
+  //     在 `!e.Repeat` 时直接 `applyNew()`，Select 绑的是 Enter / 小键盘 Enter / Space（`GlobalActionContainer.cs:92-94`）。所以这里初始焦点落在弹层本身，焦点在弹层上时这三个键 = 应用新绑定，按住重复的不算。
+  //     网页里有官方没有的一个状态：用户 Tab 把焦点移到了某颗按钮上——这时 Enter / Space 走原生按钮激活（按的是哪颗就是哪颗），否则键盘用户 Tab 到「保留原绑定」再按 Enter 会得到相反的结果。
   import { untrack } from 'svelte'
   import { formatSlot } from './keybindEditorLogic.ts'
   import { actionDescription } from './actionDescriptions.ts'
@@ -53,7 +55,6 @@
   type Hovered = 'keep' | 'apply' | null
   let hovered = $state<Hovered>(null)
   let popEl = $state<HTMLElement | null>(null)
-  let keepEl = $state<HTMLButtonElement | null>(null)
 
   // 官方 `updatePreviews`（`:144-154`）：没有悬停 → 两条都是 null（显示新键位、白字）；悬停保留 → 已有 = 选中；悬停应用 → 新 = 选中。
   const existingChosen = $derived(hovered === null ? null : hovered === 'keep')
@@ -85,7 +86,7 @@
         void tweenTo(el, 'scale', '1', 500, outElasticHalf)
         void tweenTo(el, 'opacity', '1', 250, outQuint)
         uiSounds.play({ sample: 'error', tag: 'keybind-conflict-pop-in' })
-        keepEl?.focus({ preventScroll: true })
+        el.focus({ preventScroll: true })
       } else if (!o && poseOpen) {
         poseOpen = false
         hovered = null
@@ -154,7 +155,8 @@
     return () => window.removeEventListener('pointerdown', onPointerDown, true)
   })
 
-  // 键盘：Esc = 保留原绑定；Tab 只在两颗按钮之间转（弹层不是模态，但焦点留在里面才不会落到被遮的表单上）。键盘事件不再往上冒，抽屉的 Esc（关抽屉）与 Tab 循环都不该看到它。
+  // 键盘：Esc = 保留原绑定；焦点在弹层本身时 Enter / 小键盘 Enter / Space = 应用新绑定（官方 `Select`，`!Repeat`；见头注）；Tab 只在两颗按钮之间转（弹层不是模态，
+  // 但焦点留在里面才不会落到被遮的表单上）。键盘事件不再往上冒，抽屉的 Esc（关抽屉）与 Tab 循环都不该看到它。
   function onKeydown(e: KeyboardEvent): void {
     e.stopPropagation()
     if (e.key === 'Escape') {
@@ -162,12 +164,17 @@
       onKeep()
       return
     }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+      e.preventDefault()
+      if (!e.repeat) onApply()
+      return
+    }
     if (e.key !== 'Tab') return
     const buttons = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button')]
     const first = buttons[0]
     const last = buttons[buttons.length - 1]
     if (!first || !last) return
-    if (e.shiftKey && document.activeElement === first) {
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === e.currentTarget)) {
       e.preventDefault()
       last.focus()
     } else if (!e.shiftKey && document.activeElement === last) {
@@ -207,7 +214,6 @@
         <button
           type="button"
           class="kc-button kc-keep"
-          bind:this={keepEl}
           onpointerenter={() => (hovered = 'keep')}
           onpointerleave={() => (hovered = null)}
           onclick={onKeep}
@@ -253,7 +259,7 @@
     pointer-events: none;
   }
 
-  /* 容器本身只是 `tabindex="-1"` 的焦点后备（初始焦点在「保留原绑定」上），不是控件，不画全局焦点环。 */
+  /* 容器本身只是 `tabindex="-1"` 的焦点后备（初始焦点就在它上面，官方弹层自己持焦点），不是控件，不画全局焦点环。 */
   .kc-popover:focus-visible {
     outline: none;
   }
