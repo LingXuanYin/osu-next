@@ -17,6 +17,8 @@
 //   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
 //     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
+import type { GameplayPlayState } from '../screens/gameplayPlayState.ts'
+
 export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
@@ -25,6 +27,17 @@ export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boole
 }
 
 export type LocalPlayingStateLike = 'notPlaying' | 'break' | 'playing'
+
+/**
+ * 258 纯判断：设置里的「偏移向导」此刻能不能开。官方没有这个向导（只有一个没接上的字符串，`AudioSettingsStrings.cs:90`），没有官方开关状态可对；
+ * 官方对应物是同一块里的偏移滑条（`AudioOffsetAdjustControl.cs`），随设置抽屉在暂停 / 休息时可用（257，`Player.cs:547-559`）。
+ * 向导自带节拍轨与时钟、不碰游玩的时钟，但它是整屏模态：游玩的时钟还在走（休息、失败动画、结算延迟）时开着它，歌在放、局在走，背后会掉血丢连击，节拍器也会和歌叠在一起。
+ * 所以只在不在游玩相位、或游玩的时钟停着（暂停、恢复确认门、回放暂停、失败层）时放行；否则按钮置灰并写明原因，不是点了没反应。
+ */
+export function offsetWizardBlockedFor(inGameplay: boolean, playState: GameplayPlayState): boolean {
+  if (!inGameplay) return false
+  return !(playState === 'paused' || playState === 'resumeGate' || playState === 'replayPaused' || playState === 'failed')
+}
 
 /**
  * 257 纯判断：壳层浮层（设置抽屉、工具栏快捷键）此刻是不是 `OverlayActivation.Disabled`。
