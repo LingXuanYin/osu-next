@@ -26,9 +26,9 @@
 
 ## 证据（子目录 `c-conflict/`）
 
-- 先红（远端，提交 d68bb47c，仅测试，`--repeat-each=3`）：12 条里 9 红 3 绿。红的是 Enter / 小键盘 Enter / Space 三条（`toBeFocused` 与键位断言）；绿的 3 条是「重复键不应用 + Esc 保留」，改前改后都绿，作回归护栏。`remote-red.log`、`remote-red-chunk.log`。
-- 改后（远端，提交 f22911ee，×3）：12/12 绿。`remote-green.log`。
-- 回归（远端，f22911ee）：253 全文件、123、206、46a、32c、32e、32f、33c、44e、50d，131 passed。`remote-reg.log`。
+- 先红（远端，提交 d68bb47c，仅测试，`--repeat-each=3`）：12 条里 9 红 3 绿。红的是 Enter / 小键盘 Enter / Space 三条（`toBeFocused` 与键位断言）；绿的 3 条是「重复键不应用 + Esc 保留」，改前改后都绿，作回归护栏。`remote-red.txt`、`remote-red-chunk.txt`。
+- 改后（远端，提交 f22911ee，×3）：12/12 绿。`remote-green.txt`。
+- 回归（远端，f22911ee）：253 全文件、123、206、46a、32c、32e、32f、33c、44e、50d，131 passed。`remote-reg.txt`。
 - impeccable detect：两个 `.svelte` 零发现，`impeccable-264.json`。
 - check：退出 0，末 20 行在 `check-tail.txt`。
 - 本机没跑 e2e（浏览器锁排队长，远端结果作验收依据）。
