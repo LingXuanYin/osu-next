@@ -49,7 +49,15 @@ interface Sample {
 async function installIntroSampler(page: Page, stallMs = 0): Promise<void> {
   await page.addInitScript((stall) => {
     const samples: Sample[] = []
-    const state = { samples, done: false, firstSeenAt: null as number | null }
+    const state = { samples, done: false, firstSeenAt: null as number | null, longTasks: [] as number[][] }
+    // 主线程长任务（开始时刻、时长，页内毫秒）：采样里读到的大间隔要对得上它，才说得清是页面卡住了而不是采样漏了。
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) state.longTasks.push([Math.round(e.startTime), Math.round(e.duration)])
+      }).observe({ type: 'longtask', buffered: true })
+    } catch {
+      /* 不支持 longtask 的浏览器：不记 */
+    }
     ;(window as unknown as { __owIntroSamples: typeof state }).__owIntroSamples = state
     const stalled = new Set<number>()
     const scaleOf = (el: Element | null): number | null => {
@@ -122,11 +130,11 @@ async function installIntroSampler(page: Page, stallMs = 0): Promise<void> {
 }
 
 /** 等采样器采完（`intro-screen` 消失），取回逐帧样本与片头第一帧的页内时刻。 */
-async function collectIntroSamples(page: Page): Promise<{ samples: Sample[]; firstSeenAt: number | null }> {
+async function collectIntroSamples(page: Page): Promise<{ samples: Sample[]; firstSeenAt: number | null; longTasks: number[][] }> {
   await page.waitForFunction(() => (window as unknown as { __owIntroSamples?: { done: boolean } }).__owIntroSamples?.done === true, null, { timeout: 30_000 })
   return page.evaluate(() => {
-    const s = (window as unknown as { __owIntroSamples: { samples: Sample[]; firstSeenAt: number | null } }).__owIntroSamples
-    return { samples: s.samples, firstSeenAt: s.firstSeenAt }
+    const s = (window as unknown as { __owIntroSamples: { samples: Sample[]; firstSeenAt: number | null; longTasks: number[][] } }).__owIntroSamples
+    return { samples: s.samples, firstSeenAt: s.firstSeenAt, longTasks: s.longTasks }
   })
 }
 
@@ -159,11 +167,13 @@ async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
   const gotoDoneAtMs = await page.evaluate(() => performance.now())
   await expect(page.getByTestId('intro-screen')).toBeVisible()
   if (lateStartMs > 0) await page.waitForTimeout(lateStartMs)
-  const { samples, firstSeenAt } = await collectIntroSamples(page)
+  const { samples, firstSeenAt, longTasks } = await collectIntroSamples(page)
   const st = stats(samples)
   // `goto` 返回的页内时刻与片头第一帧的页内时刻：前者晚于后者很多 = 这次远端 `goto` 返回得晚（旧写法从前者才开始采）。
-  const timing = { gotoDoneAtMs, introFirstSeenAtMs: firstSeenAt, gotoLateByMs: firstSeenAt === null ? null : gotoDoneAtMs - firstSeenAt }
+  const timing = { gotoDoneAtMs, introFirstSeenAtMs: firstSeenAt, gotoLateByMs: firstSeenAt === null ? null : gotoDoneAtMs - firstSeenAt, firstSampleEl: samples[0]?.el ?? null, longTasks: longTasks.filter(([at]) => at >= (firstSeenAt ?? 0) - 100 && at <= (firstSeenAt ?? 0) + 3200) }
   fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, timing, samples }, null, 1))
+  // 每次运行另存一份（×N 复跑时上面那份只剩最后一次）：失败的那几次要回头看首帧的时间轴读数与帧间隔。
+  fs.writeFileSync(path.join(OUT_DIR, `119-intro-samples-late${lateStartMs}-r${test.info().repeatEachIndex}.json`), JSON.stringify({ stats: st, timing, samples }))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
   test.info().annotations.push({ type: 'goto-timing', description: JSON.stringify(timing) })
   const frameMs = Math.max(34, st.p95 * 1.5)
