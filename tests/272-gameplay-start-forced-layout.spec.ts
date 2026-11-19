@@ -60,6 +60,8 @@ async function installProbe(page: Page): Promise<void> {
     }
     wrap(Element.prototype, 'getBoundingClientRect', 'rect', label)
     wrap(Element.prototype, 'getAnimations', 'getAnimations', label)
+    // 应用级光标层每帧的命中检测（`cursorDisplay.resolveHoveredProvider`）：也是一次同步布局读取。只记录，看强制排版的账有没有只是换了个付的人。
+    wrap(Document.prototype, 'elementFromPoint', 'elementFromPoint', () => 'document')
     // `getComputedStyle(node).opacity` 的真正代价在属性读取上：包住 CSSStyleDeclaration 的读取，调用者记成 `computed`。
     const desc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'opacity')
     if (desc?.get) {
