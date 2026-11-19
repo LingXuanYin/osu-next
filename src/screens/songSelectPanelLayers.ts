@@ -89,3 +89,72 @@ export function pulseOpacityAt(run: PulseRun | null, nowMs: number): number {
   if (fall >= run.fallMs) return PULSE_FLOOR
   return PULSE_PEAK + (PULSE_FLOOR - PULSE_PEAK) * out(fall / run.fallMs)
 }
+
+// ---- 键盘选中层的淡入淡出（`Panel.cs:225-237`） -------------------------------------------------------------------
+
+/** CSS `cubic-bezier(x1, y1, x2, y2)` 的求值（x → y），与 Web Animations 对同一串 easing 的结果一致到 1e-6 量级：先按 x 解参数 t（牛顿迭代，退化时二分），再求 y。 */
+export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x: number) => number {
+  const cx = 3 * x1
+  const bx = 3 * (x2 - x1) - cx
+  const ax = 1 - cx - bx
+  const cy = 3 * y1
+  const by = 3 * (y2 - y1) - cy
+  const ay = 1 - cy - by
+  const sampleX = (t: number): number => ((ax * t + bx) * t + cx) * t
+  const sampleY = (t: number): number => ((ay * t + by) * t + cy) * t
+  const slopeX = (t: number): number => (3 * ax * t + 2 * bx) * t + cx
+  const solve = (x: number): number => {
+    let t = x
+    for (let i = 0; i < 8; i++) {
+      const err = sampleX(t) - x
+      if (Math.abs(err) < 1e-7) return t
+      const d = slopeX(t)
+      if (Math.abs(d) < 1e-6) break
+      t -= err / d
+    }
+    let lo = 0
+    let hi = 1
+    t = x
+    for (let i = 0; i < 60; i++) {
+      const v = sampleX(t)
+      if (Math.abs(v - x) < 1e-7) return t
+      if (v < x) lo = t
+      else hi = t
+      t = (lo + hi) / 2
+    }
+    return t
+  }
+  return (x) => (x <= 0 ? 0 : x >= 1 ? 1 : sampleY(solve(x)))
+}
+
+/** 与 `EASE_OUT_QUAD` / `EASE_OUT_QUINT` 同一组控制点。 */
+const easeOutQuad = cubicBezier(0.5, 1, 0.89, 1)
+const easeOutQuint = cubicBezier(0.23, 1, 0.32, 1)
+
+/** 一段键盘选中层的淡入（`on`）或淡出：起点时刻（ms，`performance.now()` 时标）与起点值。 */
+export interface KeyboardFadeRun {
+  readonly startMs: number
+  readonly on: boolean
+  readonly from: number
+}
+
+/**
+ * 键盘选中层在 `nowMs` 的不透明度（281）。没起过是样式基础值 0；成为键盘选中项：`FadeIn(80, Out)` 从起点值升到 1，再 `FadeTo(0.5, 2000, OutQuint)`；
+ * 不再是：`FadeOut(1000, OutQuint)` 从起点值降到 0（`Panel.cs:225-237`）。与 `PanelLayers.svelte` 播的关键帧同一套曲线（三次贝塞尔近似）。
+ * 原先下一段的起点用 `getComputedStyle(host, '::after')` 读：点击任务里对伪元素读样式，要把刚改过类的整列面板的样式先算一遍（远端 164 个元素 6.4 ms）。
+ * 层的动画是自己起的，自己算得出来（同 `pulseOpacityAt`）。
+ */
+export function keyboardLayerOpacityAt(run: KeyboardFadeRun | null, nowMs: number): number {
+  if (!run) return 0
+  const t = PANEL_LAYER_TIMING
+  const elapsed = nowMs - run.startMs
+  if (elapsed <= 0) return run.from
+  if (run.on) {
+    if (elapsed < t.keyboardInMs) return run.from + (1 - run.from) * easeOutQuad(elapsed / t.keyboardInMs)
+    const settle = elapsed - t.keyboardInMs
+    if (settle >= t.keyboardSettleMs) return t.keyboardSettleAlpha
+    return 1 + (t.keyboardSettleAlpha - 1) * easeOutQuint(settle / t.keyboardSettleMs)
+  }
+  if (elapsed >= t.keyboardOutMs) return 0
+  return run.from * (1 - easeOutQuint(elapsed / t.keyboardOutMs))
+}

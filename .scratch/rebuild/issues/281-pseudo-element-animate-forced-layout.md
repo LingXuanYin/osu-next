@@ -1,6 +1,6 @@
 # 281：对伪元素建 Web Animation 时会连带强制样式与布局
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：选歌页面板与页签
 **来源**：276（c-ssmount，2026-11-19）范围外发现，见 `close-2026-11-14/c-ssmount.md`。
@@ -32,3 +32,5 @@
 **Acceptance criteria:**
 - [ ] 报告写明每一处的读数。
 - [ ] 改了的有先红，改前红、改后绿（远端 ×3）；43 系、252、261、276 远端全绿；`npm run check` 退出 0。
+
+- 2026-11-19 leader 关票：并入集成分支 `9518b539`。报告 close-2026-11-14/c-perfdiag.md。PanelLayers 已修：先红改前 ×3 红、改后 ×3 绿。Options 按钮那处只落在悬停任务里，1.4 ms，不改。点击任务里余下的样式重算转给了滚动居中，另开 284。
