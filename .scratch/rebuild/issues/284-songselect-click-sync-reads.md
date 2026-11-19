@@ -1,6 +1,6 @@
 # 284：选歌页点击任务里的两处同步读（滚动居中读 scrollTop、关 footer 面板后聚焦搜索框）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：选歌页
 **来源**：277 / 281（c-perfdiag，2026-11-19）范围外发现，见 `close-2026-11-14/c-perfdiag.md`。
@@ -21,3 +21,7 @@
 **Acceptance criteria:**
 - [ ] 两条先红改前红、改后绿（远端 ×3）。
 - [ ] 43 系、252、261、276、281 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `625c27f6`。报告 close-2026-11-14/c-ssclick.md。判据改为强制重算样式元素数 ≤ 40 加 6 ms 宽上限（冷启动下毫秒数不稳，leader 认可）：点面板 170→≤9 个元素，Options 673→5。合并后 leader 远端复跑 43m、43j、43g 与 284 共 84 passed（含 283 修过的 TR17/TR20）；check 9943 passed + 1 skipped。43j:1364 基线偶发红另开 289。
