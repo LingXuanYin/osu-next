@@ -1,6 +1,6 @@
 # 285：logo / 选歌页三角纹每条三角各自跑 CSS 动画，主线程每帧记样式失效
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / 结构 parity） · **区域**：三角纹（Triangles.svelte）
 **来源**：277 / 281（c-perfdiag，2026-11-19）范围外发现，见 `close-2026-11-14/c-perfdiag.md`。
@@ -40,3 +40,5 @@ logo 三角纹有 24 条 `tri-rise` 动画，每帧都在主线程上记样式�
 - [ ] 视觉三轮；impeccable detect 处理完。
 - [ ] 263 守卫远端 ×5 绿（撤或不撤 `::before` 都要绿）。
 - [ ] 05b 系、117、223、267、43 系、252、263 远端全绿；`npm run check` 退出 0。
+
+- 2026-11-20 leader 关票：并入集成分支 `2d353a4a`。报告 close-2026-11-14/c-tri.md 末节。三角纹每实例一画布、频谱环单画布；判据 B 应 leader 要求改为结构性计数（改前 1210、改后 0）；263 ::before 保留；check 0 fail；远端回归 468 passed，唯一红 260:243 为已知偶发（304）。旁支 304、305 已开。
