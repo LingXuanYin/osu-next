@@ -11,7 +11,7 @@
   import {
     attachLogoVisualiser,
     createVisualiserRoundPath,
-    dftAmplitudes,
+    analyserDbToAmplitudes,
     BARS_PER_VISUALISER,
     VISUALISER_ROUNDS,
     LOGO_BAR_RATIO,
@@ -103,26 +103,23 @@
    *  现在每帧只改 5 个 `d`（振幅没变时字符串相同，Svelte 不写 DOM）。几何逐根不变，推导见 `createVisualiserRoundPath`。 */
   const roundPath = createVisualiserRoundPath()
   const d = $derived(roundPath(amplitudes, diameter))
-  // 修复轮 7 item 2（核实第 6 轮 leader 裁定）：改用 `getFloatTimeDomainData()`（原始时域采样，
-  // 长度 = `fftSize`）自己做 DFT（`dftAmplitudes()`），不再依赖浏览器内置 FFT 的
-  // `getFloatFrequencyData()`（窗函数/dB 归一化黑盒，此前两轮分别在这条路径上留下过量级错误，
-  // 见 `logoVisualiser.ts` 头注释）。缓冲区长度是 `analyser.fftSize`，不是
-  // `frequencyBinCount`（后者是 `fftSize/2`，是给频域方法用的，时域方法要的是完整窗长）。
+  // 267：读 `getFloatFrequencyData()`（浏览器原生 FFT，dB），缓冲区长度是 `frequencyBinCount`（= fftSize/2 = 256）；
+  // 换算成线性幅值见 `logoVisualiser.ts` 的 `analyserDbToAmplitudes()`。此前这里在主线程对 `getFloatTimeDomainData()`
+  // 自算 DFT，每 50 ms 一次 8–18 ms。
   let analyserBuffer: Float32Array<ArrayBuffer> | null = null
 
   /** 见下面 `__owVisualiserFreeze` 测试钩子的头注释——`false` 时与修复前逐字等价。 */
   let frozen = $state(false)
 
   /** 每次触发一轮 amplitude 更新时才会被调用（`attachLogoVisualiser`/`LogoVisualiserEngine` 的
-   *  惰性求值契约），读取 `jukebox.getAnalyser()` 的实时时域采样，自己做 DFT 换算成引擎期望的
-   *  线性幅值格式。 */
+   *  惰性求值契约），读取 `jukebox.getAnalyser()` 的实时频谱（dB），换算成引擎期望的线性幅值。 */
   function readTemporalAmplitudes(): readonly number[] {
     const analyser = jukebox.getAnalyser()
-    if (!analyserBuffer || analyserBuffer.length !== analyser.fftSize) {
-      analyserBuffer = new Float32Array(analyser.fftSize)
+    if (!analyserBuffer || analyserBuffer.length !== analyser.frequencyBinCount) {
+      analyserBuffer = new Float32Array(analyser.frequencyBinCount)
     }
-    analyser.getFloatTimeDomainData(analyserBuffer)
-    return dftAmplitudes(analyserBuffer)
+    analyser.getFloatFrequencyData(analyserBuffer)
+    return analyserDbToAmplitudes(analyserBuffer)
   }
 
   $effect(() => {

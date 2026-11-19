@@ -15,7 +15,7 @@ import {
   AMPLITUDE_DEAD_ZONE,
   decayAmplitude,
   LogoVisualiserEngine,
-  dftAmplitudes,
+  analyserDbToAmplitudes,
   attachLogoVisualiser,
   createVisualiserRoundPath,
   type LogoVisualiserSource,
@@ -211,51 +211,98 @@ test('LogoVisualiserEngine：indexOffset 每次更新前进 INDEX_CHANGE，索�
 })
 
 // -------------------------------------------------------------------------------------------
-// 修复轮 7 item 2（核实第 6 轮 leader 裁定，取代修复轮 2/6 的 dB 换算路线）：自己对时域采样做
-// DFT——Hann 窗 + 按"满幅正弦峰值 bin = 1.0"归一化，公式推导见 `logoVisualiser.ts`
-// `dftAmplitudes()` 头注释。
+// 267：频谱从 `AnalyserNode.getFloatFrequencyData()` 取（浏览器原生 FFT），换算见 `logoVisualiser.ts`
+// `analyserDbToAmplitudes()`。此前（修复轮 7 item 2 起）是在主线程对时域采样自己算 DFT（Hann 窗），每次 8–18 ms。
+//
+// 下面两个函数是测试里的「参照物」：
+//   - `hannDftAmplitudes`：改前的实现原样搬来（Hann 窗 + 峰值 bin 归一化到 1.0），当作旧做法的数值基准。
+//   - `webAudioAnalyserDb`：按 Web Audio 规范 `AnalyserNode` 的定义建模——Blackman 窗（alpha=0.16，周期形式）、
+//     幅值除以 fftSize、取 20·log10，不平滑（`smoothingTimeConstant=0`）；静音得 -Infinity。
+//     真实浏览器是否与这个模型一致，由 `tests/267-logo-visualiser-cost.spec.ts` 的标定用例在 Chromium 里核对。
 // -------------------------------------------------------------------------------------------
 
-/** 构造一个 bin 对齐（整数个周期）的正弦时域采样，长度 N，第 `binIndex` 个 DFT bin 应该精确
- *  收到全部能量，不受窗函数主瓣扩散到相邻 bin 的影响干扰"这个 bin 自己"的读数
- *  （见 `dftAmplitudes` 头注释里 Hann 窗频域只有 3 个非零系数的闭式推导）。 */
-function binAlignedSine(amplitude: number, binIndex: number, n = 512): Float32Array {
-  const out = new Float32Array(n)
+function hannDftAmplitudes(samples: ArrayLike<number>): number[] {
+  const n = samples.length
+  const out = new Array<number>(BARS_PER_VISUALISER).fill(0)
+  const windowed = new Array<number>(n)
+  let windowSum = 0
   for (let i = 0; i < n; i++) {
-    out[i] = amplitude * Math.sin((2 * Math.PI * binIndex * i) / n)
+    const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)
+    windowed[i] = (samples[i] ?? 0) * w
+    windowSum += w
+  }
+  for (let k = 0; k < Math.min(BARS_PER_VISUALISER, n); k++) {
+    let re = 0
+    let im = 0
+    for (let i = 0; i < n; i++) {
+      const angle = (-2 * Math.PI * k * i) / n
+      re += windowed[i]! * Math.cos(angle)
+      im += windowed[i]! * Math.sin(angle)
+    }
+    out[k] = (Math.sqrt(re * re + im * im) * 2) / windowSum
   }
   return out
 }
 
-test('dftAmplitudes：静音（全零输入）所有 bin 都是 0', () => {
-  const out = dftAmplitudes(new Float32Array(512))
+function webAudioAnalyserDb(samples: ArrayLike<number>): Float32Array {
+  const n = samples.length
+  const alpha = 0.16
+  const a0 = 0.5 * (1 - alpha)
+  const a1 = 0.5
+  const a2 = 0.5 * alpha
+  const windowed = new Array<number>(n)
+  for (let i = 0; i < n; i++) {
+    const x = i / n
+    windowed[i] = (samples[i] ?? 0) * (a0 - a1 * Math.cos(2 * Math.PI * x) + a2 * Math.cos(4 * Math.PI * x))
+  }
+  const out = new Float32Array(n / 2)
+  for (let k = 0; k < n / 2; k++) {
+    let re = 0
+    let im = 0
+    for (let i = 0; i < n; i++) {
+      const angle = (-2 * Math.PI * k * i) / n
+      re += windowed[i]! * Math.cos(angle)
+      im += windowed[i]! * Math.sin(angle)
+    }
+    out[k] = 20 * Math.log10(Math.sqrt(re * re + im * im) / n)
+  }
+  return out
+}
+
+/** bin 对齐（整数个周期）的正弦，长度 N：第 `binIndex` 个 bin 收到全部能量。 */
+function binAlignedSine(amplitude: number, binIndex: number, n = 512): Float32Array {
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) out[i] = amplitude * Math.sin((2 * Math.PI * binIndex * i) / n)
+  return out
+}
+
+test('analyserDbToAmplitudes：静音（分析器给 -Infinity）所有 bin 都是 0，长度恒为 200', () => {
+  const out = analyserDbToAmplitudes(new Float32Array(256).fill(Number.NEGATIVE_INFINITY))
   assert.equal(out.length, BARS_PER_VISUALISER)
   assert.ok(out.every((v) => v === 0))
 })
 
-test('dftAmplitudes：满幅（振幅 1.0）bin 对齐正弦——峰值 bin 精确读到 1.0（Hann 窗闭式归一化，不是近似）', () => {
-  const samples = binAlignedSine(1.0, 10)
-  const out = dftAmplitudes(samples)
-  assert.ok(Math.abs(out[10] - 1.0) < 1e-6, `峰值 bin 应该精确为 1.0，实际 ${out[10]}`)
+test('analyserDbToAmplitudes：满幅 / 半幅 bin 对齐正弦——峰值 bin 读到 1.0 / 0.5（Blackman 相干增益 0.42 反推，对振幅线性）', () => {
+  const full = analyserDbToAmplitudes(webAudioAnalyserDb(binAlignedSine(1, 10)))
+  assert.ok(Math.abs(full[10]! - 1) < 1e-5, `满幅峰值 bin 应为 1.0，实际 ${full[10]}`)
+  const half = analyserDbToAmplitudes(webAudioAnalyserDb(binAlignedSine(0.5, 10)))
+  assert.ok(Math.abs(half[10]! - 0.5) < 1e-5, `半幅峰值 bin 应为 0.5，实际 ${half[10]}`)
 })
 
-test('dftAmplitudes：半幅（振幅 0.5）bin 对齐正弦——峰值 bin 精确读到 0.5（归一化对振幅线性）', () => {
-  const samples = binAlignedSine(0.5, 10)
-  const out = dftAmplitudes(samples)
-  assert.ok(Math.abs(out[10] - 0.5) < 1e-6, `峰值 bin 应该精确为 0.5，实际 ${out[10]}`)
+test('analyserDbToAmplitudes：与改前的 Hann DFT 在 bin 对齐正弦上峰值逐位一致，远处 bin 都接近 0', () => {
+  for (const bin of [3, 40, 120, 199]) {
+    const samples = binAlignedSine(0.8, bin)
+    const next = analyserDbToAmplitudes(webAudioAnalyserDb(samples))
+    const old = hannDftAmplitudes(samples)
+    assert.ok(Math.abs(next[bin]! - old[bin]!) < 1e-5, `bin ${bin}：新 ${next[bin]} 旧 ${old[bin]}`)
+    // 主瓣宽度不同（Blackman ±3 bin，Hann ±2 bin），主瓣之外两种窗都读不到能量。
+    for (let k = 0; k < BARS_PER_VISUALISER; k++) {
+      if (Math.abs(k - bin) > 4) assert.ok(next[k]! < 0.01 && old[k]! < 0.01, `bin ${k} 离峰值 ${bin} 很远，应接近 0：新 ${next[k]} 旧 ${old[k]}`)
+    }
+  }
 })
 
-test('dftAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
-  const samples = binAlignedSine(1.0, 20)
-  const out = dftAmplitudes(samples)
-  // 闭式推导：相邻 bin 读到峰值的一半（|W[1]|=N/4 是 |W[0]|=N/2 的一半）。
-  assert.ok(Math.abs(out[19] - 0.5) < 1e-6, `bin 19 应该是峰值的一半，实际 ${out[19]}`)
-  assert.ok(Math.abs(out[21] - 0.5) < 1e-6, `bin 21 应该是峰值的一半，实际 ${out[21]}`)
-  // 远处（比如 bin 100）应该接近 0，不是叠成一片同值。
-  assert.ok(out[100] < 0.01, `远处的 bin 应该接近 0，实际 ${out[100]}`)
-})
-
-test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（此前 dB 换算路线的两次缺陷都是这个症状）', () => {
+test('analyserDbToAmplitudes：多频率叠加的宽带信号不会叠成一片同值（此前 dB 换算路线的两次缺陷都是这个症状）', () => {
   const n = 512
   const samples = new Float32Array(n)
   const bins = [5, 15, 30, 60, 120]
@@ -264,23 +311,45 @@ test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（�
     for (const b of bins) v += Math.sin((2 * Math.PI * b * i) / n) / bins.length
     samples[i] = v
   }
-  const out = dftAmplitudes(samples)
-  assert.equal(out.length, BARS_PER_VISUALISER)
-  // 5 个叠加频率对应的 bin 应该都明显高于大部分静默 bin——不是叠成一圈同值实心（此前两次 dB
-  // 换算的缺陷都是"绝大多数 bin 挤在同一个值附近"这个症状，这里反过来断言"有信号的 bin 明显
-  // 突出、没信号的地方明显更低"）。
-  for (const b of bins) assert.ok(out[b] > 0.1, `bin ${b} 应该有明显能量，实际 ${out[b]}`)
-  const quietBinSample = out[75] // 5 个信号频率之外、离主瓣扩散范围也够远的一个 bin。
-  assert.ok(quietBinSample < 0.02, `没有信号的 bin 应该接近 0，实际 ${quietBinSample}`)
-  // 每个频率分摊振幅 1/5，峰值 bin 预期 ≈0.2；只要峰值明显高于静默 bin（差距一个数量级以上）
-  // 就足以证明"没有叠成一片同值"，不需要绝对数值凑一个具体落差门槛。
-  assert.ok(Math.max(...out) > quietBinSample * 5, '应有明显的振幅落差，不是一片同值')
+  const out = analyserDbToAmplitudes(webAudioAnalyserDb(samples))
+  const old = hannDftAmplitudes(samples)
+  for (const b of bins) {
+    assert.ok(out[b]! > 0.1, `bin ${b} 应有明显能量，实际 ${out[b]}`)
+    assert.ok(Math.abs(out[b]! - old[b]!) < 1e-5, `bin ${b}：新 ${out[b]} 旧 ${old[b]}`)
+  }
+  assert.ok(out[75]! < 0.02, `没有信号的 bin 应接近 0，实际 ${out[75]}`)
 })
 
-test('dftAmplitudes：输入长度不足 200 时，超出部分的 bin 保持 0（不越界、不产出 NaN）', () => {
-  const out = dftAmplitudes(new Float32Array(8))
+test('analyserDbToAmplitudes：白噪声的每 bin 平均读数比改前的 Hann DFT 高 5%–10%（窗函数的噪声带宽差，理论 1.073），不是量级差', () => {
+  let seed = 12345
+  const rand = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 0x100000000 - 0.5
+  }
+  let sumNew = 0
+  let sumOld = 0
+  for (let frame = 0; frame < 8; frame++) {
+    const samples = new Float32Array(512)
+    for (let i = 0; i < 512; i++) samples[i] = rand()
+    const next = analyserDbToAmplitudes(webAudioAnalyserDb(samples))
+    const old = hannDftAmplitudes(samples)
+    // 跳过 bin 0–2（直流与窗的低频泄漏）。
+    for (let k = 3; k < BARS_PER_VISUALISER; k++) {
+      sumNew += next[k]!
+      sumOld += old[k]!
+    }
+  }
+  const ratio = sumNew / sumOld
+  assert.ok(ratio > 1.05 && ratio < 1.1, `新/旧 平均幅值比 ${ratio}`)
+})
+
+test('analyserDbToAmplitudes：NaN 与 -Infinity 都读成 0；输入不足 200 个 bin 时超出部分保持 0', () => {
+  const out = analyserDbToAmplitudes([-6, Number.NaN, Number.NEGATIVE_INFINITY, 0])
   assert.equal(out.length, BARS_PER_VISUALISER)
-  assert.ok(out.slice(8).every((v) => v === 0))
+  assert.ok(out[0]! > 0 && out[3]! > 0)
+  assert.equal(out[1], 0)
+  assert.equal(out[2], 0)
+  assert.ok(out.slice(4).every((v) => v === 0))
   assert.ok(out.every((v) => Number.isFinite(v)))
 })
 
