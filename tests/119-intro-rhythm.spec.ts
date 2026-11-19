@@ -38,78 +38,104 @@ interface Sample {
 }
 
 /**
+ * 279：采样器在 `goto` **之前**装进页面（`addInitScript`），页面里一出现 `intro-screen` 就逐帧采，到它消失为止，结果放在 `window.__owIntroSamples`。
+ * 此前是 `goto` 返回、`intro-screen` 可见之后才 `evaluate` 起采：远端 `goto` 偶发在片头已经走了 1 s 多之后才返回（长任务堵着 `load`），
+ * 采样从那一刻才开始，欢迎文字（0–1450 ms）只剩几帧甚至没有（读到首帧 `el` = 1133 / 1333 / 1466 ms，欢迎字距帧数 18 / 7 / 0），判据红，产品没有错。
+ * 现在采样从片头的第一帧起，与 Playwright 的往返无关；判据本身一字不改。
+ *
  * `stallMs` > 0（`OW_FRAME_STALL_MS`，见 helpers/frameStall.ts）：在每个「到点出现」的时刻（1060 / 1450 / 2080 ms）之前最后一帧里占住主线程一次，
  * 让阈值之后的第一帧本身就是长帧——读数比阈值晚 `stallMs`，产品并没有晚出现。
  */
-async function sampleIntro(page: Page, stallMs = 0): Promise<Sample[]> {
-  return page.evaluate(
-    (stall) =>
-      new Promise<Sample[]>((resolve) => {
-        const samples: Sample[] = []
-        const stalled = new Set<number>()
-        const scaleOf = (el: Element | null): number | null => {
-          if (!el) return null
-          const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
-          return m.a
-        }
-        const step = (): void => {
-          const stage = document.querySelector('[data-testid="intro-screen"]')
-          if (!stage) {
-            resolve(samples)
-            return
-          }
-          const welcome = document.querySelector('[data-testid="intro-welcome-text"]')
-          const flow = document.querySelector('[data-testid="intro-rulesets"]')
-          const outer = document.querySelector('[data-testid="intro-rulesets-outer"]')
-          const logo = document.querySelector('[data-testid="intro-lazer-logo"]')
-          const tri = document.querySelector('[data-testid="intro-triangles"]') as HTMLCanvasElement | null
-          let litMax = 0
-          let litCount = 0
-          if (tri && tri.width > 0) {
-            const ctx = tri.getContext('2d', { willReadFrequently: true })
-            const d = ctx!.getImageData(0, 0, tri.width, tri.height).data
-            for (let i = 0; i < d.length; i += 4) {
-              const a = d[i + 3]!
-              if (a > 0) {
-                litCount++
-                const m = Math.max(d[i]!, d[i + 1]!, d[i + 2]!) * (a / 255)
-                if (m > litMax) litMax = m
-              }
-            }
-          }
-          samples.push({
-            t: performance.now(),
-            el: Number(stage.getAttribute('data-elapsed')),
-            welcomeText: welcome ? (welcome.textContent ?? '') : null,
-            spacing: welcome ? parseFloat(getComputedStyle(welcome).letterSpacing) : null,
-            fontSize: welcome ? parseFloat(getComputedStyle(welcome).fontSize) : null,
-            slotWidth: flow?.firstElementChild ? parseFloat(getComputedStyle(flow.firstElementChild).width) : null,
-            gap: flow ? parseFloat(getComputedStyle(flow).columnGap) : null,
-            innerScale: scaleOf(flow),
-            outerScale: scaleOf(outer),
-            logoScale: scaleOf(logo),
-            logoProgress: logo ? Number(logo.getAttribute('data-progress')) : null,
-            trianglesVisible: tri?.getAttribute('data-visible') === 'true',
-            litMax,
-            litCount,
-          })
-          if (stall > 0) {
-            const el = samples[samples.length - 1]!.el
-            for (const at of [1060, 1450, 2080]) {
-              if (stalled.has(at) || el < at - 45 || el >= at) continue
-              stalled.add(at)
-              const end = performance.now() + stall
-              while (performance.now() < end) {
-                /* 占住主线程 */
-              }
-            }
-          }
-          requestAnimationFrame(step)
+async function installIntroSampler(page: Page, stallMs = 0): Promise<void> {
+  await page.addInitScript((stall) => {
+    const samples: Sample[] = []
+    const state = { samples, done: false, firstSeenAt: null as number | null, longTasks: [] as number[][] }
+    // 主线程长任务（开始时刻、时长，页内毫秒）：采样里读到的大间隔要对得上它，才说得清是页面卡住了而不是采样漏了。
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) state.longTasks.push([Math.round(e.startTime), Math.round(e.duration)])
+      }).observe({ type: 'longtask', buffered: true })
+    } catch {
+      /* 不支持 longtask 的浏览器：不记 */
+    }
+    ;(window as unknown as { __owIntroSamples: typeof state }).__owIntroSamples = state
+    const stalled = new Set<number>()
+    const scaleOf = (el: Element | null): number | null => {
+      if (!el) return null
+      const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      return m.a
+    }
+    const step = (): void => {
+      const stage = document.querySelector('[data-testid="intro-screen"]')
+      if (!stage) {
+        // 片头还没挂上就继续等；挂上之后又消失 = 采完。
+        if (state.firstSeenAt !== null) {
+          state.done = true
+          return
         }
         requestAnimationFrame(step)
-      }),
-    stallMs,
-  )
+        return
+      }
+      if (state.firstSeenAt === null) state.firstSeenAt = performance.now()
+      const welcome = document.querySelector('[data-testid="intro-welcome-text"]')
+      const flow = document.querySelector('[data-testid="intro-rulesets"]')
+      const outer = document.querySelector('[data-testid="intro-rulesets-outer"]')
+      const logo = document.querySelector('[data-testid="intro-lazer-logo"]')
+      const tri = document.querySelector('[data-testid="intro-triangles"]') as HTMLCanvasElement | null
+      let litMax = 0
+      let litCount = 0
+      if (tri && tri.width > 0) {
+        const ctx = tri.getContext('2d', { willReadFrequently: true })
+        const d = ctx!.getImageData(0, 0, tri.width, tri.height).data
+        for (let i = 0; i < d.length; i += 4) {
+          const a = d[i + 3]!
+          if (a > 0) {
+            litCount++
+            const m = Math.max(d[i]!, d[i + 1]!, d[i + 2]!) * (a / 255)
+            if (m > litMax) litMax = m
+          }
+        }
+      }
+      samples.push({
+        t: performance.now(),
+        el: Number(stage.getAttribute('data-elapsed')),
+        welcomeText: welcome ? (welcome.textContent ?? '') : null,
+        spacing: welcome ? parseFloat(getComputedStyle(welcome).letterSpacing) : null,
+        fontSize: welcome ? parseFloat(getComputedStyle(welcome).fontSize) : null,
+        slotWidth: flow?.firstElementChild ? parseFloat(getComputedStyle(flow.firstElementChild).width) : null,
+        gap: flow ? parseFloat(getComputedStyle(flow).columnGap) : null,
+        innerScale: scaleOf(flow),
+        outerScale: scaleOf(outer),
+        logoScale: scaleOf(logo),
+        logoProgress: logo ? Number(logo.getAttribute('data-progress')) : null,
+        trianglesVisible: tri?.getAttribute('data-visible') === 'true',
+        litMax,
+        litCount,
+      })
+      if (stall > 0) {
+        const el = samples[samples.length - 1]!.el
+        for (const at of [1060, 1450, 2080]) {
+          if (stalled.has(at) || el < at - 45 || el >= at) continue
+          stalled.add(at)
+          const end = performance.now() + stall
+          while (performance.now() < end) {
+            /* 占住主线程 */
+          }
+        }
+      }
+      requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  }, stallMs)
+}
+
+/** 等采样器采完（`intro-screen` 消失），取回逐帧样本与片头第一帧的页内时刻。 */
+async function collectIntroSamples(page: Page): Promise<{ samples: Sample[]; firstSeenAt: number | null; longTasks: number[][] }> {
+  await page.waitForFunction(() => (window as unknown as { __owIntroSamples?: { done: boolean } }).__owIntroSamples?.done === true, null, { timeout: 30_000 })
+  return page.evaluate(() => {
+    const s = (window as unknown as { __owIntroSamples: { samples: Sample[]; firstSeenAt: number | null; longTasks: number[][] } }).__owIntroSamples
+    return { samples: s.samples, firstSeenAt: s.firstSeenAt, longTasks: s.longTasks }
+  })
 }
 
 function stats(samples: Sample[]) {
@@ -129,15 +155,27 @@ function elapsedBefore(samples: readonly Sample[], appeared: Sample): number {
   return i > 0 ? samples[i - 1]!.el : Number.NEGATIVE_INFINITY
 }
 
-test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
+/**
+ * 真实时钟逐帧采样的全部判据。`lateStartMs` > 0：在 `goto` 与「片头可见」之后再等这么久才去读采样（279：远端 `goto` 偶发在片头已经走了 1 s 多之后才返回，
+ * 采样若从这时才开始，欢迎文字那一段早就没了，红在「欢迎字距帧数 > 10」「字距随时间变大」上；产品的片头并没有错）。读采样的时刻晚不该影响采到什么。
+ */
+async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
+  await installIntroSampler(page, frameStallMs())
   await page.goto('/')
+  const gotoDoneAtMs = await page.evaluate(() => performance.now())
   await expect(page.getByTestId('intro-screen')).toBeVisible()
-  const samples = await sampleIntro(page, frameStallMs())
+  if (lateStartMs > 0) await page.waitForTimeout(lateStartMs)
+  const { samples, firstSeenAt, longTasks } = await collectIntroSamples(page)
   const st = stats(samples)
-  fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
+  // `goto` 返回的页内时刻与片头第一帧的页内时刻：前者晚于后者很多 = 这次远端 `goto` 返回得晚（旧写法从前者才开始采）。
+  const timing = { gotoDoneAtMs, introFirstSeenAtMs: firstSeenAt, gotoLateByMs: firstSeenAt === null ? null : gotoDoneAtMs - firstSeenAt, firstSampleEl: samples[0]?.el ?? null, longTasks: longTasks.filter(([at]) => at >= (firstSeenAt ?? 0) - 100 && at <= (firstSeenAt ?? 0) + 3200) }
+  fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, timing, samples }, null, 1))
+  // 每次运行另存一份（×N 复跑时上面那份只剩最后一次）：失败的那几次要回头看首帧的时间轴读数与帧间隔。
+  fs.writeFileSync(path.join(OUT_DIR, `119-intro-samples-late${lateStartMs}-r${test.info().repeatEachIndex}.json`), JSON.stringify({ stats: st, timing, samples }))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
+  test.info().annotations.push({ type: 'goto-timing', description: JSON.stringify(timing) })
   const frameMs = Math.max(34, st.p95 * 1.5)
   // 125：片头在官方 ScalingContainer 里，长度都是屏幕单位。131：片头期间工具栏收起（toolbarOffset = 0，`OsuGame.cs:1722`），
   // 屏幕层单位等于 s1 = min(W/1024, H/768)，默认视口 1280×720 时 0.9375（此前按工具栏全显的 u）。
@@ -154,13 +192,24 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
 
   // 1) 欢迎字距：每帧等于模型值，且真的在变（起 5，1450 前涨到约 9.95）。
   const welcomeFrames = samples.filter((s) => s.spacing !== null)
-  expect(welcomeFrames.length).toBeGreaterThan(10)
+  // 279：欢迎文字只在片头的 0–1450 ms 里。时间轴（`data-elapsed`）按真实时钟走，片头挂上之后主线程 / 合成器偶发整段不出帧（远端冷启动，读到过首个
+  // 采样之后下一帧的读数直接是 1350 ms：片头 1.3 s 里一帧也没画出来，`close-2026-11-14/c-flakes.md`），那一段欢迎文字没有任何帧可采，产品的时间轴并没有错。
+  // 所以「帧数」「字距涨了多少」两条跟着实际采到的那段时间轴走（同 183 的做法）：帧数要求 = 采到的欢迎段时长 ÷ 本次最大帧间隔，封顶 11（原 > 10）；
+  // 字距涨幅要求 = 模型在采到的第一帧与最后一帧之间的涨幅，不再写死 3u。逐帧对模型的相等判据不变，采到的每一帧都照样要对上。
+  expect(welcomeFrames.length, '欢迎文字至少采到两帧（否则整段欢迎都没出帧，读不出任何东西）').toBeGreaterThanOrEqual(2)
+  const welcomeSpanMs = welcomeFrames[welcomeFrames.length - 1]!.el - welcomeFrames[0]!.el
+  const neededWelcomeFrames = Math.max(2, Math.min(11, Math.floor(welcomeSpanMs / Math.max(st.max, 34))))
+  expect(welcomeFrames.length, `欢迎字距帧数（采到的欢迎段 ${welcomeSpanMs.toFixed(0)} ms，最大帧间隔 ${st.max.toFixed(0)} ms）`).toBeGreaterThanOrEqual(neededWelcomeFrames)
   for (const s of welcomeFrames) {
     expect(Math.abs(s.spacing! - introFrameAt(s.el).welcomeSpacing * u), `el=${s.el} 字距（单位 × u）`).toBeLessThan(0.02)
     expect(Math.abs(s.fontSize! - 42 * u), `el=${s.el} 字号 42 个单位`).toBeLessThan(0.02)
   }
   const spacingRange = Math.max(...welcomeFrames.map((s) => s.spacing!)) - Math.min(...welcomeFrames.map((s) => s.spacing!))
-  expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3 * u)
+  const modelRange = (introFrameAt(welcomeFrames[welcomeFrames.length - 1]!.el).welcomeSpacing - introFrameAt(welcomeFrames[0]!.el).welcomeSpacing) * u
+  expect(modelRange, '模型在采到的欢迎段里字距在涨').toBeGreaterThan(0)
+  expect(Math.abs(spacingRange - modelRange), `欢迎文字字距随时间变大（采到的涨幅 ${spacingRange.toFixed(3)}，模型 ${modelRange.toFixed(3)}）`).toBeLessThan(0.05)
+  // 字距 900 ms 起才涨（`INTRO_TEXT_4_MS`），1450 前涨到约 9.95。采到的欢迎段一直到 1400 之后（帧间隔正常的常态）时涨幅就是原来的 3u：不让上面的相对判据把「字距根本不变」放过去。
+  if (welcomeFrames[welcomeFrames.length - 1]!.el > 1400 && welcomeFrames[0]!.el < 900) expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3 * u)
 
   // 2) 图标行：内层缩放与间距只取 {1,2,4} / {200,30,10}（瞬切，没有中间值）；外层每帧等于模型。
   const rulesetFrames = samples.filter((s) => s.innerScale !== null)
@@ -217,6 +266,15 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   expect(triFrames.filter((s) => s.litCount > 0).length / triFrames.length, '开着时多数帧有三角').toBeGreaterThan(0.8)
   for (const s of samples.filter((x) => !x.trianglesVisible)) expect(s.litCount, `el=${s.el} 关闭后没有残留像素`).toBe(0)
   expect(errors).toEqual([])
+}
+
+test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
+  await introRhythmCase(page, 0)
+})
+
+// 279：人为把「去读采样」的时刻推迟到片头走了约 1.5 s 之后（远端 `goto` 偶发就是这么晚才返回）：采样必须从片头的第一帧起就在采，同一套判据照样成立。
+test('读采样晚于片头开始 1.5 s：采样仍覆盖片头全程（欢迎文字那一段不丢），判据同上', async ({ page }) => {
+  await introRhythmCase(page, 1500)
 })
 
 const VIEWPORTS = [

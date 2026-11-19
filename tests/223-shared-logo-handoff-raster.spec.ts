@@ -34,9 +34,17 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
  * 光栅：改后是按事件、不按帧（远端主菜单一条 85–96 帧里 4–6 帧，结算页一条 54–57 帧里 2–3 帧；本机 2–4 帧）：变换开始那一帧（按钮从无变换到有变换，换层叠上下文）、
  * 换基准那一帧、持有者交换那一帧（按钮的 disabled / tabindex 等属性变了），以及与几何无关的节拍效果（ripple 与冲击环的不透明度从 0 起跳时重画一次）。
  * 改前是交接期间每帧都有（远端结算页一条 54–55 帧里 42–46 帧；本机 28 帧里 28 帧、32 帧里 24 帧）。
+ *
+ * 275：光栅的上限不按帧数、按 100 ms 的时间格数（`RASTER_BUCKET_MS`）。同一批事件落在几个帧里取决于帧率：合成器的光栅任务是异步的，一次变换开始 / 换基准 / 节拍的重画
+ * 常常拖到后面一两帧才在 trace 里露面，帧越密（60 fps）拆得越开。远端 117 次读数里，窗口 ≥ 130 帧（满 60 fps）的 14 次光栅帧数是 7 / 8 / 9 = 2 / 7 / 5 次，
+ * 窗口 50–130 帧（冷启动后第一次，约 40 fps）的 90 次是 4–8、没有 9：「排在 05e、117、134 之后（浏览器已暖，帧率满）读到 9」就是这个分布，不是前序 spec 留下的状态，也不是交接多画了一帧
+ * （同样的事件按时间格数是 5–6 格，与帧率无关）。全部 114 次正常读数最多 7 格，另加逐帧诊断的 3 次读到 7–8 格（光栅帧数 11 / 8 / 11）。改前逐帧光栅的读数（`c-logo-red3b`，窗口 2.5 s）是 17–18 格，限值取 12：高出读到的最大值（8 格）4 格，低于逐帧（17 格）5 格。
+ * 结算页没有这个问题（70 次读数光栅帧数都是 2–4），并且窗口只有 1 s、逐帧光栅也只占约 10 格，格数分不出（人为改回逐帧写布局量的变异版读到 3 格、12 帧），仍按帧数，上限 8 不变。帧数照旧写进注解。三角形层（`MAX_SHAPE_RASTER_FRAMES`）是 234 的裁定，不在这里动。
  */
 const MAX_LAYOUT_FRAMES = 3
-const MAX_RASTER_FRAMES = 8
+const RASTER_BUCKET_MS = 100
+const MAX_RASTER_BUCKETS: Record<string, number> = { 'menu-select': 12 }
+const MAX_RASTER_FRAMES: Record<string, number> = { 'results-select': 8 }
 
 /**
  * 三角纹的三角形层单列（234，leader 裁定 2026-11-18）：234 把每个三角形从「纯色块 + `clip-path` 蒙版」改成行内 SVG（去掉逐个蒙版的 render pass，
@@ -123,6 +131,8 @@ async function readLayoutProbe(page: Page): Promise<LayoutProbe> {
 interface RasterReading {
   /** 有 logo 光栅（蒙版层与三角形层除外）的帧数（帧按渲染进程的 `FireAnimationFrame` 切）。 */
   rasterFrames: number
+  /** 275：同上，按 `RASTER_BUCKET_MS` 的时间格数（判据用它，不用帧数：帧数跟帧率走，见 `MAX_RASTER_BUCKETS`）。 */
+  rasterBuckets: number
   /** 三角纹的三角形层（`Triangles.svelte` 的 `svg.shape`）有光栅的帧数，单列（见 `MAX_SHAPE_RASTER_FRAMES`）。 */
   shapeFrames: number
   /** 三角纹渐变蒙版层的光栅任务数（注解用，见 `isMaskLayer`）。 */
@@ -206,13 +216,17 @@ async function traceLogoRaster<T>(page: Page, browser: Browser, name: string, wi
     timeline.set(k, (timeline.get(k) ?? new Set<string>()).add(`${label.replace(/^\d+:/, '')}${scale !== undefined ? `x${Number(scale).toFixed(3)}` : ''}`))
   }
   const hit = new Set<number>()
+  const hitBuckets = new Set<number>()
   const shapeHit = new Set<number>()
   let maskTasks = 0
   for (const r of logoRaster) {
     const id = String((r.args as { tileData?: { layerId?: unknown } }).tileData!.layerId)
     if (isMaskLayer(id)) maskTasks += 1
     else if (isShapeLayer(id)) shapeHit.add(frameOf(r.ts))
-    else hit.add(frameOf(r.ts))
+    else {
+      hit.add(frameOf(r.ts))
+      hitBuckets.add(Math.floor((r.ts - lo) / 1000 / RASTER_BUCKET_MS))
+    }
   }
   const nodeOf = (e: Ev): number => Number((e.args as { data?: { nodeId?: number } } | undefined)?.data?.nodeId ?? 0)
   const logoPaints = events.filter((e) => e.name === 'Paint' && e.pid === pid && e.ts >= lo && e.ts <= hi && nodes.has(nodeOf(e)))
@@ -227,6 +241,7 @@ async function traceLogoRaster<T>(page: Page, browser: Browser, name: string, wi
   }
   const raster = {
     rasterFrames: hit.size,
+    rasterBuckets: hitBuckets.size,
     shapeFrames: shapeHit.size,
     maskTasks,
     rasterTasks: logoRaster.length,
@@ -280,7 +295,11 @@ function report(label: string, layout: LayoutProbe, raster: RasterReading): void
   expect(raster.frames, `${label}：trace 里窗口的帧数太少`).toBeGreaterThan(10)
   expect(layout.styleFrames, `${label}：交接窗口里写了布局量（left / top / width / height）的帧至多 ${MAX_LAYOUT_FRAMES} 个：${JSON.stringify(layout)}`).toBeLessThanOrEqual(MAX_LAYOUT_FRAMES)
   expect(layout.ballResizes, `${label}：交接窗口里球的布局尺寸至多变 ${MAX_LAYOUT_FRAMES} 次：${JSON.stringify(layout)}`).toBeLessThanOrEqual(MAX_LAYOUT_FRAMES)
-  expect(raster.rasterFrames, `${label}：交接窗口里 logo 子树有光栅的帧至多 ${MAX_RASTER_FRAMES} 个：${JSON.stringify(raster)}`).toBeLessThanOrEqual(MAX_RASTER_FRAMES)
+  const maxBuckets = MAX_RASTER_BUCKETS[label]
+  const maxFrames = MAX_RASTER_FRAMES[label]
+  expect(maxBuckets !== undefined || maxFrames !== undefined, `${label}：没有光栅上限`).toBe(true)
+  if (maxBuckets !== undefined) expect(raster.rasterBuckets, `${label}：交接窗口里 logo 子树有光栅的 ${RASTER_BUCKET_MS} ms 时间格至多 ${maxBuckets} 个（按事件，不按帧；逐帧光栅会占满窗口里的大部分格）：${JSON.stringify(raster)}`).toBeLessThanOrEqual(maxBuckets)
+  if (maxFrames !== undefined) expect(raster.rasterFrames, `${label}：交接窗口里 logo 子树有光栅的帧至多 ${maxFrames} 个：${JSON.stringify(raster)}`).toBeLessThanOrEqual(maxFrames)
   const maxShape = MAX_SHAPE_RASTER_FRAMES[label]!
   expect(maxShape, `${label}：没有三角形层的上限`).toBeDefined()
   expect(raster.shapeFrames, `${label}：交接窗口里三角纹三角形层有光栅的帧至多 ${maxShape} 个（按缩放事件，不逐帧）：${JSON.stringify(raster)}`).toBeLessThanOrEqual(maxShape)
