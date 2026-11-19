@@ -89,7 +89,7 @@ function harness(): {
       warmCalls.push(fakeOf(app))
       return Promise.resolve()
     },
-    prelink: () => Promise.resolve(),
+    prelink: () => undefined,
     isContextLost: (app) => lost.has(fakeOf(app)),
     devicePixelRatio: () => dpr.value,
     purgeTextures() {},
@@ -293,18 +293,17 @@ test('247：prewarm 按给定尺寸（启动时的视口）建，第一局同尺
   assert.deepEqual(h.created[0]!.resizes[0], [SIZE.width, SIZE.height, 1], '预建就是视口尺寸，不是 1×1')
 })
 
-test('247：程序预链接在建应用时就起步；逐条渲染的预热留到第一次借出（启动期不做同步链接）', async () => {
+test('247：prewarm 在建好应用之后、落定之前同步链完程序（启动等它，片头之前链完；官方 `Loader.cs:117-144` 片头等 ShaderPrecompiler）；逐条渲染的预热留到第一次借出', async () => {
   const h = harness()
   const prelinks: FakeApp[] = []
   const pool = createPixiAppPool({
     ...h.deps,
     prelink(app) {
       prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
-      return Promise.resolve()
     },
   })
   await pool.prewarm()
-  assert.equal(prelinks.length, 1, 'prewarm 时起预链接')
+  assert.deepEqual(prelinks, [h.created[0]], 'prewarm 落定时已经链过预建的这个应用')
   assert.equal(h.warmCalls.length, 0, '没借出之前不做逐条渲染预热')
   const first = await pool.acquire(h.container(), SIZE)
   await first.warmed
@@ -312,57 +311,21 @@ test('247：程序预链接在建应用时就起步；逐条渲染的预热留�
   first.dispose()
   await (await pool.acquire(h.container(), SIZE)).warmed
   assert.equal(h.warmCalls.length, 1, '之后各局不再重做')
-  assert.equal(prelinks.length, 1)
+  assert.equal(prelinks.length, 1, '借出时不再链')
 })
 
-test('247：prewarm 等程序预链接落定才算完（启动等它，片头之前链完；官方 `Loader.cs:117-144` 片头等 ShaderPrecompiler）', async () => {
+test('247：游玩屏自己建的应用（没有预建）不预链接（同步链接会停在过渡屏上），逐条渲染的预热照旧', async () => {
   const h = harness()
-  let release: () => void = () => undefined
-  const pool = createPixiAppPool({
-    ...h.deps,
-    prelink: () =>
-      new Promise<void>((resolve) => {
-        release = resolve
-      }),
-  })
-  let done = false
-  const pre = pool.prewarm().then(() => {
-    done = true
-  })
-  await new Promise((resolve) => setTimeout(resolve, 5))
-  assert.equal(h.created.length, 1, '应用已经建好')
-  assert.equal(done, false, '链接没落定之前 prewarm 不完')
-  release()
-  await pre
-  assert.equal(done, true)
-})
-
-test('247：逐条渲染的预热等预链接落定之后才做', async () => {
-  const h = harness()
-  let release: () => void = () => undefined
-  const order: string[] = []
+  let prelinks = 0
   const pool = createPixiAppPool({
     ...h.deps,
     prelink() {
-      order.push('prelink:start')
-      return new Promise<void>((resolve) => {
-        release = () => {
-          order.push('prelink:done')
-          resolve()
-        }
-      })
-    },
-    warm() {
-      order.push('warm')
-      return Promise.resolve()
+      prelinks++
     },
   })
-  const handle = await pool.acquire(h.container(), SIZE)
-  await Promise.resolve()
-  assert.deepEqual(order, ['prelink:start'])
-  release()
-  await handle.warmed
-  assert.deepEqual(order, ['prelink:start', 'prelink:done', 'warm'])
+  await (await pool.acquire(h.container(), SIZE)).warmed
+  assert.equal(prelinks, 0)
+  assert.equal(h.warmCalls.length, 1)
 })
 
 test('247：prewarm 还在建的时候来了 acquire：等它建完再复用，不另建不入池的应用', async () => {

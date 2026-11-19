@@ -17,7 +17,7 @@ import { Application, RendererType, type ApplicationOptions, type WebGLRenderer 
 import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
 import { flushDisposals, pendingDisposals } from './deferredDisposal.ts'
-import { prelinkGameplayShaders, warmGameplayShaders } from './shaderWarmup.ts'
+import { linkGameplayPrograms, warmGameplayShaders } from './shaderWarmup.ts'
 
 export interface PixiAppHandle {
   readonly app: Application
@@ -67,10 +67,10 @@ export class WebGLUnavailableError extends Error {
 export interface PixiAppPoolDeps {
   /** `new Application()` + `init(init)`。 */
   createApplication(init: Partial<ApplicationOptions>): Promise<Application>
-  /** 着色器预热（124）：游玩用到的管线各画一次。`alive()` 为假时停下。247：第一次借出时才做，且排在 `prelink` 落定之后。 */
+  /** 着色器预热（124）：游玩用到的管线各画一次。`alive()` 为假时停下。247：第一次借出时才做。 */
   warm(app: Application, alive: () => boolean): Promise<void>
-  /** 247：游玩用到的 WebGL 程序在后台异步链接（`KHR_parallel_shader_compile`，见 `shaderPrelink.ts`），建应用时就起步。不会 reject。 */
-  prelink(app: Application, alive: () => boolean): Promise<void>
+  /** 247：游玩用到的 WebGL 程序同步链完、装进 Pixi（见 `shaderPrelink.ts`）。只在启动期预建（`prewarm`）里调。不会抛。 */
+  prelink(app: Application): void
   /** 上下文丢了（或丢过）的应用不再复用。 */
   isContextLost(app: Application): boolean
   devicePixelRatio(): number
@@ -121,7 +121,7 @@ const defaultDeps: PixiAppPoolDeps = {
     return app
   },
   warm: (app, alive) => warmGameplayShaders(app.renderer, alive),
-  prelink: (app, alive) => prelinkGameplayShaders(app.renderer, alive),
+  prelink: (app) => linkGameplayPrograms(app.renderer),
   isContextLost: (app) => lostCanvases.has(app.canvas) || (app.renderer as WebGLRenderer).context.isLost,
   devicePixelRatio: () => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
   purgeTextures(app) {
@@ -148,8 +148,6 @@ const defaultDeps: PixiAppPoolDeps = {
 
 interface PoolEntry {
   readonly app: Application
-  /** 247：后台异步链接（建应用时起步）。 */
-  prelinked: Promise<void>
   /** 逐条渲染的预热，第一次借出时才起（见 `warmedOf`）。 */
   warmed: Promise<void> | null
   readonly backgroundAlpha: number
@@ -166,10 +164,12 @@ export interface PixiAppPool {
   reset(): void
   /**
    * 247：启动期预建（官方渲染器与着色器在启动的 `Loader` 里备好，`osu.Game/Screens/Loader.cs:117-144`）：槽空时建一个应用放进池里，不借出、canvas 不进 DOM，
-   * 程序预链接随之起步，**返回的 Promise 等它落定**（官方片头等 `ShaderPrecompiler` 编完，`Loader.cs:117-144`）。这个浏览器的第一个 WebGL 上下文与扩展清单的初始化
-   * （远端约 230 + 60–90 ms，GPU 进程主线程同时停住）与游玩程序的链接因此落在启动期，不落在过渡屏。
-   * 链接要放在什么都还没在动的时候：异步链接（`KHR_parallel_shader_compile`）在远端并不省 GPU 进程的时间，链一个程序合成照样停 100–200 ms，
+   * 建好后**同步**把游玩程序链完（`deps.prelink`）再落定（官方片头等 `ShaderPrecompiler` 编完）。这个浏览器的第一个 WebGL 上下文与扩展清单的初始化
+   * （远端约 230 + 60–90 ms，GPU 进程主线程同时停住）与游玩程序的链接因此落在启动期（挂载之前，屏幕上还什么都没在动），不落在过渡屏。
+   * 为什么不在后台链：异步链接（`KHR_parallel_shader_compile`）在远端并不省 GPU 进程的时间，链一个程序合成照样停 100–200 ms，
    * 放在片头里片头掉帧（126 / 140 C），放在主菜单里主菜单出长任务（140 B），只发不问、借出时再收则全部压到过渡屏里（700–930 ms，见报告）。
+   * 为什么同步：挂载前等计时器或 rAF，装了假时钟的 spec（119 / 125）里永远等不到。
+   * 游玩屏自己建的应用（预建失败、池里的被毁掉之后）不预链接：那时同步链接会停在过渡屏上，留给逐条渲染的预热照旧现编。
    * 槽里已有应用或正在建时什么也不做；失败（拿不到 WebGL 之类）不抛，之后游玩屏的 acquire 照常新建、照常报错。
    * `size` 传启动时的视口：游玩画布铺满视口，第一局同尺寸取用时 `resize` 不重新分配绘制缓冲（1×1 起步的话，第一局的 resize 要分配一整块，
    * GPU 进程忙时远端读到过这一步在过渡屏上停 100 ms）。
@@ -221,16 +221,12 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       throw new WebGLUnavailableError(actual)
     }
     app.ticker.stop()
-    const entry: PoolEntry = { app, backgroundAlpha, leased: true, destroyed: false, prelinked: Promise.resolve(), warmed: null }
-    // 247：游玩会用到的 WebGL 程序在后台异步链接（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler` 在启动时编；
-    // 这里不占主线程、也不让 GPU 进程主线程同步等链接），建应用时就起步。应用活着就链下去，中途归还也不停：程序留在这个上下文里。
-    entry.prelinked = deps.prelink(app, () => !entry.destroyed)
-    return entry
+    return { app, backgroundAlpha, leased: true, destroyed: false, warmed: null }
   }
 
-  /** 124 / D-05：逐条渲染一遍的预热，第一次借出时才做（247：启动期预建的应用不在片头里做同步的活），排在预链接之后（那时链接已在后台完成，这一遍只剩缓存命中）。 */
+  /** 124 / D-05：逐条渲染一遍的预热，第一次借出时才做（247：预建的应用程序已经链好，这一遍只剩建缓冲、绑定之类的小活）。 */
   const warmedOf = (entry: PoolEntry): Promise<void> => {
-    entry.warmed ??= entry.prelinked.then(() => deps.warm(entry.app, () => !entry.destroyed))
+    entry.warmed ??= Promise.resolve().then(() => deps.warm(entry.app, () => !entry.destroyed))
     return entry.warmed
   }
 
@@ -325,11 +321,11 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       const done = create({ width: Math.max(1, size?.width ?? 1), height: Math.max(1, size?.height ?? 1) }, 1)
         .then(
           (entry) => {
+            // 启动（`main.ts`）等它落定，链接落在片头之前、什么都还没在动的时候。
+            deps.prelink(entry.app)
             entry.leased = false
             slot = entry
             creating = false
-            // 等程序预链接落定才算完：启动（`main.ts`）等它，链接落在片头之前、什么都还没在动的时候。
-            return entry.prelinked
           },
           (err: unknown) => {
             console.warn('[PixiApp] Start-up renderer warm-up failed; the first play creates it instead:', err)
