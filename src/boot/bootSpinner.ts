@@ -17,7 +17,14 @@ const OUT_QUINT = 'cubic-bezier(0.23, 1, 0.32, 1)'
  * 页面在后台时不绘制，直接放行；1 s 的上限只防某个浏览器一直不出帧、应用挂不上。
  */
 export function whenBootSpinnerPainted(doc: Document = document): Promise<void> {
-  const el = doc.getElementById('ow-boot-spinner')
+  return whenAnimationsPainted(doc.getElementById('ow-boot-spinner'), doc, 1000)
+}
+
+/**
+ * `el` 子树里的 CSS 动画全部交到合成器之后 resolve（`whenBootSpinnerPainted` 与 260 的预编副本共用）。合成器在待激活的树光栅完之后才激活、报告动画开始，
+ * 所以这也近似「这棵子树已经光栅过一次」——260 用它让副本的程序先于 247 的链接编完。元素不在、没有动画、页面在后台时立即放行；`capMs` 是上限。
+ */
+export function whenAnimationsPainted(el: Element | null, doc: Document, capMs: number): Promise<void> {
   if (!el || doc.visibilityState === 'hidden') return Promise.resolve()
   const anims = el.getAnimations({ subtree: true })
   if (!anims.length) return Promise.resolve()
@@ -28,7 +35,7 @@ export function whenBootSpinnerPainted(doc: Document = document): Promise<void> 
     }
     void Promise.all(anims.map((a) => a.ready)).then(done, done)
     doc.addEventListener('visibilitychange', done)
-    setTimeout(done, 1000)
+    setTimeout(done, capMs)
   })
 }
 
