@@ -1,6 +1,6 @@
 # 271：`logoVisualiser.test.mts:381` 的速度护栏在机器忙时抖红
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试） · **区域**：src/screens/menu/logoVisualiser.test.mts
 **来源**：260（c-boot，2026-11-19）范围外发现，见 `close-2026-11-14/c-boot.md`。
@@ -20,3 +20,7 @@
 **Acceptance criteria:**
 - [ ] 改回逐点 DFT 时，新判据是红的（人为缺陷验证）。
 - [ ] 本机连续 `npm run check` ×5 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `b524a710`。报告 close-2026-11-14/c-vizguard.md；蝶形计数判据，人为缺陷红，check ×5 绿。

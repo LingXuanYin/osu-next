@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×3，或本机 `--gpu` 成对）。
 - [ ] 248、39i、16b 系、247、251 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 追加：261 查到，从主菜单进选歌页时，`claimSharedLogo` 的 `geometry()` 会在点击回调里强制排版，耗时 28–49 ms。和本票是同一个函数，一并处理。量长帧要关 tracing，见 `tools/local/README.md`。

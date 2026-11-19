@@ -1,6 +1,6 @@
 # 261：选歌页首次进入的重复强制布局，以及游玩起步时挂起的选歌页整页重排
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：选歌页 / 游玩起步
 **来源**：254（c-cold，2026-11-19），见 `close-2026-11-14/c-cold.md`，读数与工具在 `c-cold/`。
@@ -27,3 +27,7 @@
 **Acceptance criteria:**
 - [ ] 两条先红改前红、改后绿（远端 ×3，或本机 `--gpu` 成对）。
 - [ ] 43 系选歌页 spec、204、129、177、245、251、252、243、16b 系远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `ec6a3537`。报告 close-2026-11-14/c-sslayout.md。F-04 已修：先红改前 29/23/25 ms，改后 ×3 为 0 ms。D-N2 核对不成立：所谓整页重排来自 Playwright trace 快照，已写进 tools/local/README.md。起播长帧的主体另开 272，帧率计照官方每帧更新另开 273；主菜单进选歌页的 claimSharedLogo 强制布局并入 268。43m-c E14a 用例的改法 leader 已审：判据不变，去掉了隐藏前提。
