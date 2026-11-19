@@ -15,6 +15,7 @@ export default {
   'settings.offset.wizard_step_2': '「開始」を押すと、まず {count} 拍のウォームアップが流れます。',
   'settings.offset.wizard_step_3': 'その後は拍に合わせて任意のキーを押す（または円をクリックする）操作を、合計 {count} 回記録します。',
   'settings.offset.wizard_note': '現在のオフセット {offset} で測定します。結果は確認するまで設定に書き込まれません。',
+  'settings.offset.wizard_blocked_while_playing': 'オフセットウィザードはゲームを一時停止しているときに使えます。先にマップを一時停止してから、ここで開いてください。',
   'settings.offset.wizard_start': '開始',
 
   'settings.offset.wizard_warming_up': 'まず拍を聴いて、慣れたらいつでもタップを始めてください',
