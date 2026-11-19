@@ -18,6 +18,7 @@
   // 颜色本站自选（官方 hex 不抄）：悬停层是带 0.1 不透明度的蓝；选中层是面板强调色（没有强调色时白色）的横向渐变，左 0 右 0.5；闪光层是带 0.4 不透明度的白。
   // 102：悬停层与选中层的 alpha 再乘 `--panel-layer-gain`（`app.css`，键盘光标层同样乘它），理由见那个令牌的注释；闪光层是一次性瞬态，保持官方强度。
   import { EASE_OUT_QUAD, EASE_OUT_QUINT, PANEL_LAYER_TIMING, PULSE_FLOOR, PULSE_PEAK, PULSE_RISE_MS, pulseFallMs, pulseFlashes, pulseOpacityAt, type PulseRun } from './songSelectPanelLayers.ts'
+  import { onDestroy } from 'svelte'
   import { animateNow } from '../design/animateNow.ts'
   const KEYBOARD_IN_TOTAL_MS = PANEL_LAYER_TIMING.keyboardInMs + PANEL_LAYER_TIMING.keyboardSettleMs
 
@@ -85,14 +86,33 @@
   // `fill: forwards` 停在终值（与 CSS 里的稳态值一致：选中 0.5、否则 0）。新挂载且不是键盘选中项的面板没有东西可淡出。
   let keyboardAnimation: Animation | null = null
   let keyboardPrevious: boolean | null = null
+  /** 261 / F-04：新挂载的键盘选中项，淡入挪到下一帧的 rAF 里起（见下）。 */
+  let keyboardStartFrame = 0
   $effect(() => {
     const on = keyboard
     const host = hoverLayer?.parentElement
     if (!host || on === keyboardPrevious) return
     const initial = keyboardPrevious === null
     keyboardPrevious = on
+    cancelAnimationFrame(keyboardStartFrame)
+    keyboardStartFrame = 0
     if (!on && initial) return
-    const from = Number.parseFloat(getComputedStyle(host, '::after').opacity)
+    if (initial) {
+      // 261 / F-04：新挂载的面板，层此刻的不透明度就是样式里的基础值 0（官方 `keyboardSelectionLayer` 的 `Alpha = 0`，`Panel.cs:152-158`），不读计算样式；
+      // 动画放到下一帧的 rAF 里起（那一帧还没画，画面不变）：挂载时同步读 `::after` 的样式或在它上面起动画，都会在挂载轮播的那次脚本中途逼浏览器把整页先排一遍。
+      // 起点回填成挂载那一刻（与原先挂载时就起的时序相同）。
+      const mountedAt = performance.now()
+      keyboardStartFrame = requestAnimationFrame(() => {
+        keyboardStartFrame = 0
+        startKeyboardFade(host, true, 0)
+        if (keyboardAnimation) keyboardAnimation.startTime = mountedAt
+      })
+      return
+    }
+    startKeyboardFade(host, on, Number.parseFloat(getComputedStyle(host, '::after').opacity))
+  })
+  onDestroy(() => cancelAnimationFrame(keyboardStartFrame))
+  function startKeyboardFade(host: HTMLElement, on: boolean, from: number): void {
     keyboardAnimation?.cancel()
     keyboardAnimation = on
       ? animateNow(
@@ -105,7 +125,7 @@
           { duration: KEYBOARD_IN_TOTAL_MS, fill: 'forwards', pseudoElement: '::after' },
         )
       : animateNow(host, [{ opacity: from, easing: EASE_OUT_QUINT }, { opacity: 0 }], { duration: PANEL_LAYER_TIMING.keyboardOutMs, fill: 'forwards', pseudoElement: '::after' })
-  })
+  }
 
   // 激活闪光（`Panel.Activated`，`:391-394` `FadeOutFromOne(1000, OutQuint)`）：层的不透明度从 1 起降到 0，颜色自带 0.4，所以有效亮度从 0.4 起。
   $effect(() => {

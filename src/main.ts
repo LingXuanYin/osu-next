@@ -10,6 +10,7 @@ import { installScreenUnitWriter } from './design/screenUnits.ts'
 import { frameReads } from './shell/frameReads.ts'
 import { prewarmPixiApp } from './engine/PixiApp.ts'
 import { audioManager } from './audio/AudioManager.ts'
+import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -41,23 +42,30 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 // 游玩程序的链接同样放在这里（一个程序 GPU 进程停 100–200 ms，链接期间合成停帧，放在片头 / 主菜单 / 过渡屏里都看得见）。
 // 放在这里，页面还没挂上任何东西，没有动画可停。链接是同步的（挂载前等计时器 / rAF 的话，装了假时钟的 spec 永远等不到）；
 // 4 s 的上限只管建上下文那一段（远端冷浏览器建上下文加链接约 2 s；浏览器程序缓存热了之后链接只要几毫秒）。
-const rendererReady = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 4000))])
+//
+// 265：这里的链接与下面的音频设备都是同步占主线程的活，排在加载圈交给合成器之后；否则脚本到得快时，它们在页面第一次绘制之前就占住主线程，
+// 加载圈从头到尾画不出来（见 `boot/bootSpinner.ts` 的 `whenBootSpinnerPainted`，不经计时器 / rAF）。
+const rendererReady = whenBootSpinnerPainted().then(() => {
+  const linked = Promise.race([prewarmPixiApp(), new Promise<void>((resolve) => setTimeout(resolve, 4000))])
+  // 254 F-N2：音频设备在启动期建好（官方在游戏启动时初始化音频设备，osu-framework `Audio/AudioManager.cs:182-199`）。
+  // `new AudioContext()` 是同步的（本机 Windows 约 400 ms）：放在这里，页面上还没有应用画面，且与已经发出的 IndexedDB 读取同时进行；
+  // 原来惰性建在主菜单第一次判拍读振幅时，主菜单出现后整屏停住约 0.4 s。还没有用户手势时 context 是 suspended，第一次手势时自动 resume（见 `AudioManager`）。
+  // 建不出来（浏览器拒绝）时不能连带挡住挂载：这里只记一条告警，之后第一个用到音频的地方会再建一次、照常报错。
+  try {
+    audioManager.initialize()
+  } catch (err: unknown) {
+    console.warn('Audio device initialisation at startup failed; it will be retried on first use:', err)
+  }
+  return linked
+})
 
 void Promise.all([settingsLoaded, rendererReady])
   .finally(() => {
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
     bindDocumentLanguage(document.documentElement)
+    // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。
+    dismissBootSpinner()
     mount(App, { target: document.getElementById('app')! })
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
     requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('ow-shader-warmup')?.remove()))
   })
-
-// 254 F-N2：音频设备在启动期建好（官方在游戏启动时初始化音频设备，osu-framework `Audio/AudioManager.cs:182-199`）。
-// `new AudioContext()` 是同步的（本机 Windows 约 400 ms）：放在这里，页面上还没有应用画面，且与上面已经发出的 IndexedDB 读取同时进行；
-// 原来惰性建在主菜单第一次判拍读振幅时，主菜单出现后整屏停住约 0.4 s。还没有用户手势时 context 是 suspended，第一次手势时自动 resume（见 `AudioManager`）。
-// 建不出来（浏览器拒绝）时不能连带挡住挂载：这里只记一条告警，之后第一个用到音频的地方会再建一次、照常报错。
-try {
-  audioManager.initialize()
-} catch (err: unknown) {
-  console.warn('Audio device initialisation at startup failed; it will be retried on first use:', err)
-}
