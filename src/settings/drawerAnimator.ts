@@ -96,50 +96,29 @@ export function prewarmDrawerFrame(el: HTMLElement): boolean {
   return true
 }
 
-// ---- 280：预编里的聚焦要让 190 守卫认得 ----
-// `App.svelte` 的 190 守卫在抽屉收起期间遇到抽屉里的 `focusin` 就立刻 `blur()`（官方 `SettingsPanel.cs:190-191`：收起后抽屉里的东西拿不到焦点）。
-// 230 / 253 的预编偏偏要在收起的抽屉里聚焦搜索框：焦点环样式（全站 `:focus-visible` 环，`app.css`）、`:focus` 的样式失效与文本输入客户端的初始化，都要有一次真的聚焦才算得到，
-// 在同一个同步段里被守卫 blur 掉，焦点态的样式从没被算过、画过（远端：`tests/280` 改前，`focusin` 冒泡到 document 时搜索框已不是 `activeElement`）。
-// 做法：预编自己聚焦时把目标登记在这里，守卫只对「登记的那一个元素」放行；别的元素、登记之外的 `focusin` 照旧被 blur。登记只覆盖预编自己的 `focus()` 调用与随后持有焦点的那几帧。
-// 持有期间按键会落进这个看不见的输入框（最长两帧，约 33 ms）：每次聚焦之前都先查页面没有别的焦点；抽屉被打开（`slideDrawer` → `cancelDrawerGhost`）、离开所在屏时立即释放。
-let warmFocusTarget: EventTarget | null = null
+// ---- 280：焦点环的预编不靠真实焦点 ----
+// 搜索框聚焦时的环（全站 `:focus-visible`，`app.css`）是玩家第一次点开设置就会碰到的首次样式与首次光栅。原先 230 / 253 想靠真聚焦搜索框来预编，被 `App.svelte` 的 190 守卫当场 blur
+// （官方 `SettingsPanel.cs:190-191`：收起后抽屉里的东西拿不到焦点），环从没被画过；放行守卫、让副本真持有焦点两帧又会把玩家在主菜单上按的键吞进看不见的输入框（leader 裁定退回）。
+// Skia 程序取决于画出来的东西（outline 的形状、颜色、偏移），与 `:focus-visible` 这个伪类无关：给搜索框套 `.warm-focus-ring`，它与 `:focus-visible` 写在 `app.css` 的同一条规则里
+// （选择器 `:focus-visible, .warm-focus-ring`，改环的样式两边不会漂移），画出来是同一个程序，全程不碰 `document.activeElement`，也不需要 190 守卫为预编开任何口子。
+/** 环类名：只给预编用，样式与 `:focus-visible` 同一条规则（`app.css`）。 */
+export const WARM_FOCUS_RING_CLASS = 'warm-focus-ring'
 
-/** 守卫问：这个 `focusin` 的目标是不是预编此刻登记的那个搜索框。是就放行，不 blur。 */
-export function isDrawerWarmFocus(target: EventTarget | null): boolean {
-  return warmFocusTarget !== null && target === warmFocusTarget
-}
-
-/** 登记并聚焦；没聚上（元素不可聚焦）就撤销登记。返回是否持有焦点。 */
-function focusForWarm(search: HTMLInputElement): boolean {
-  warmFocusTarget = search
-  search.focus({ preventScroll: true })
-  if (document.activeElement === search) return true
-  warmFocusTarget = null
-  return false
+function warmSearchOf(el: HTMLElement): HTMLInputElement | null {
+  return el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
 }
 
 /**
- * 撤销登记并还焦点。只在焦点还在这个搜索框上时 blur。撤副本发生在 `slideDrawer` 写 `data-shown` 之前，抽屉打开后 `handleOpened` 才会聚焦这个框，所以这里不会收走真实焦点。
- */
-function releaseWarmFocus(search: HTMLInputElement): void {
-  if (warmFocusTarget === search) warmFocusTarget = null
-  if (document.activeElement === search) search.blur()
-}
-
-/**
- * 230：把「第一次聚焦设置搜索框」的一次性成本摊到空闲期。远端按 API 计时（冷 / 暖同一页）：冷启动点击任务里 `focus()` 18.3 ms，暖态 2.2 ms，其余 API 冷暖无差；
- * 探针 22 在页面上先聚焦再失焦一个临时输入框，冷 `focus()` 降到 3.4 ms。首次聚焦输入框要付样式（`:focus` / `:focus-visible`）与文本输入客户端的初始化。要在 `data-leaving` 已打上（内容参与渲染）时调。
- * 只在页面没有任何焦点（`activeElement` 是 body）时做，免得抢走别处正在输入的焦点；聚焦后立刻失焦。
+ * 230：把焦点环的首次样式计算摊到空闲期。给搜索框套环类、同步读一次 `outline-style`（强制按带环的样式重算）、摘掉。要在 `data-leaving` 已打上（内容参与渲染）时调。
+ * 不碰焦点：同一个同步段，什么输入都不会落进搜索框。280 之前这里是「聚焦再失焦」，被 190 守卫吞掉、环样式从没算过；
+ * 它顺带摊掉的「文本输入客户端首次初始化」（冷启动点击里 `focus()` 18.3 ms，暖态 2.2 ms，见 230 的读数）不再在这里付：那一项需要真聚焦，与「不能真聚焦」冲突，由 `tests/230` 的冷 / 暖判据盯着。
  */
 export function prewarmDrawerFocus(el: HTMLElement): boolean {
-  const active = document.activeElement
-  if (active !== null && active !== document.body && active !== document.documentElement) return false
-  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+  const search = warmSearchOf(el)
   if (!search) return false
-  // 280：登记之后聚焦，守卫放行；读一次 `outline-style` 把带着 `:focus` / `:focus-visible` 的样式在这里算掉（`focus()` 只标脏，不立刻重算），再失焦。同一个同步段里，没有按键能插进来。
-  if (!focusForWarm(search)) return false
+  search.classList.add(WARM_FOCUS_RING_CLASS)
   void getComputedStyle(search).outlineStyle
-  releaseWarmFocus(search)
+  search.classList.remove(WARM_FOCUS_RING_CLASS)
   return true
 }
 
@@ -234,16 +213,14 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   const aborted = (): boolean => cancelled || stopped() || el.dataset.shown !== undefined
   await nextFrame()
   await nextFrame()
-  // 搜索框聚焦时的样式（焦点环）也是首次光栅：页面没有别的焦点时才做，画两帧再失焦。
-  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
-  const active = document.activeElement
-  // 280：登记之后聚焦（190 守卫认得），持有两帧让焦点环真的被画一遍；中途撤副本（打开抽屉、离开所在屏）时 undo 里释放。
-  if (!aborted() && search && (active === null || active === document.body || active === document.documentElement) && focusForWarm(search)) {
-    undo.push(() => releaseWarmFocus(search))
+  // 280：搜索框的焦点环也是首次光栅。不靠真聚焦（会吞掉玩家在主菜单上按的键），给搜索框套环类（样式与 `:focus-visible` 同一条规则），画两帧再摘；撤副本时 undo 里摘。
+  const search = warmSearchOf(el)
+  if (!aborted() && search) {
+    search.classList.add(WARM_FOCUS_RING_CLASS)
+    undo.push(() => search.classList.remove(WARM_FOCUS_RING_CLASS))
     await nextFrame()
     await nextFrame()
-    // 撤副本（打开抽屉、离开所在屏）时 undo 已经释放过；这里再 blur 会把抽屉刚打开后 `handleOpened` 聚焦到同一个搜索框的真实焦点收走（123 B / I 远端偶发红的原因，`tests/280` 第三条）。
-    if (!aborted()) releaseWarmFocus(search)
+    search.classList.remove(WARM_FOCUS_RING_CLASS)
   }
   for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
     if (aborted()) break
