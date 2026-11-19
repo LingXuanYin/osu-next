@@ -11,7 +11,7 @@
   import {
     attachLogoVisualiser,
     createVisualiserRoundPath,
-    dftAmplitudes,
+    spectrumAmplitudes,
     BARS_PER_VISUALISER,
     VISUALISER_ROUNDS,
     LOGO_BAR_RATIO,
@@ -104,7 +104,7 @@
   const roundPath = createVisualiserRoundPath()
   const d = $derived(roundPath(amplitudes, diameter))
   // 修复轮 7 item 2（核实第 6 轮 leader 裁定）：改用 `getFloatTimeDomainData()`（原始时域采样，
-  // 长度 = `fftSize`）自己做 DFT（`dftAmplitudes()`），不再依赖浏览器内置 FFT 的
+  // 长度 = `fftSize`）自己做 Hann 窗 FFT（`spectrumAmplitudes()`），不再依赖浏览器内置 FFT 的
   // `getFloatFrequencyData()`（窗函数/dB 归一化黑盒，此前两轮分别在这条路径上留下过量级错误，
   // 见 `logoVisualiser.ts` 头注释）。缓冲区长度是 `analyser.fftSize`，不是
   // `frequencyBinCount`（后者是 `fftSize/2`，是给频域方法用的，时域方法要的是完整窗长）。
@@ -122,7 +122,7 @@
       analyserBuffer = new Float32Array(analyser.fftSize)
     }
     analyser.getFloatTimeDomainData(analyserBuffer)
-    return dftAmplitudes(analyserBuffer)
+    return spectrumAmplitudes(analyserBuffer)
   }
 
   $effect(() => {

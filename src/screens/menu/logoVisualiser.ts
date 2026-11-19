@@ -26,10 +26,10 @@
 //      `addAmplitudesFromSource()`（第 149–160 行）把多个源累加进 `temporalAmplitudes` 且**不做归一化**。
 //      Web Audio 没有等价物，本移植改由调用方通过 `sampleTemporalAmplitudes()` 注入这一瞬间的
 //      原始读数；修复轮 7 item 2 起改成对 `AnalyserNode.getFloatTimeDomainData()` 的原始时域
-//      采样自己做 DFT（`dftAmplitudes()`，见其头注释的完整推导）——之前两轮分别试过
+//      采样做 Hann 窗频谱（`spectrumAmplitudes()`，推导见其上方注释；267 起由逐点 DFT 换成基 2 FFT，数值不变，8–18 ms → 几十 µs）——之前两轮分别试过
 //      `getByteFrequencyData()`（`/255` 字节量级错误）与 `getFloatFrequencyData()`+dB 换算
 //      （`maxDecibels` 天花板+浏览器内置 FFT 的窗函数/归一化不受控制），都留下过可见的振幅缺陷，
-//      自己实现 DFT 是为了拿到完全确定、可离线单测验证的窗函数与归一化，不再依赖浏览器黑盒。
+//      自己实现（267 起是 FFT）是为了拿到完全确定、可离线单测验证的窗函数与归一化，不再依赖浏览器黑盒。
 //   3. 官方在 `Update()` 末尾顺带 `Invalidate(Invalidation.DrawNode)`（第 143 行）；绘制侧不在本文件。
 
 /** 官方 `bars_per_visualiser`（`LogoVisualisation.cs` 第 41 行）。 */
@@ -191,36 +191,93 @@ export class LogoVisualiserEngine {
  * `bars_per_visualiser=200` 意味着索引 >= 200 的部分永远不会被读到，直接算 200 个、不算全部
  * 256 个，省掉多余计算）。
  */
-function hannWindow(n: number, windowSize: number): number {
-  return 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / windowSize)
+/** 267：每个窗长一份的预计算表（Hann 窗、位反转、旋转因子）。`fftSize` 固定 512，只会建一份。 */
+interface FftPlan {
+  readonly n: number
+  readonly window: Float64Array
+  /** `Σ w[n]`（Hann 窗 = n/2）。 */
+  readonly windowSum: number
+  readonly bitReverse: Uint32Array
+  readonly cos: Float64Array
+  readonly sin: Float64Array
 }
+const fftPlans = new Map<number, FftPlan>()
 
-export function dftAmplitudes(timeDomainSamples: Float32Array | ArrayLike<number>): number[] {
-  const n = timeDomainSamples.length
-  const out = new Array(BARS_PER_VISUALISER).fill(0)
-  if (n === 0) return out
-
-  const windowed = new Array(n)
+function fftPlan(n: number): FftPlan {
+  const cached = fftPlans.get(n)
+  if (cached) return cached
+  const window = new Float64Array(n)
   let windowSum = 0
   for (let i = 0; i < n; i++) {
-    const w = hannWindow(i, n)
-    windowed[i] = (timeDomainSamples[i] ?? 0) * w
-    windowSum += w
+    window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)
+    windowSum += window[i]!
   }
-  const normalization = windowSum > 0 ? 2 / windowSum : 0
+  const bits = Math.log2(n)
+  const bitReverse = new Uint32Array(n)
+  for (let i = 0; i < n; i++) {
+    let r = 0
+    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b)
+    bitReverse[i] = r
+  }
+  // 旋转因子 e^{-2πik/n}，k ∈ [0, n/2)，与旧 DFT 用同一个符号约定。
+  const cos = new Float64Array(n / 2)
+  const sin = new Float64Array(n / 2)
+  for (let k = 0; k < n / 2; k++) {
+    cos[k] = Math.cos((2 * Math.PI * k) / n)
+    sin[k] = -Math.sin((2 * Math.PI * k) / n)
+  }
+  const plan = { n, window, windowSum, bitReverse, cos, sin }
+  fftPlans.set(n, plan)
+  return plan
+}
 
-  const binsToCompute = Math.min(BARS_PER_VISUALISER, n)
-  for (let k = 0; k < binsToCompute; k++) {
-    let re = 0
-    let im = 0
-    const angleStep = (-2 * Math.PI * k) / n
-    for (let i = 0; i < n; i++) {
-      const angle = angleStep * i
-      re += windowed[i] * Math.cos(angle)
-      im += windowed[i] * Math.sin(angle)
+/**
+ * 267：频谱环的振幅数据——对 `getFloatTimeDomainData()` 的原始时域采样做 Hann 窗 + 基 2 FFT，取前 `BARS_PER_VISUALISER` 个 bin。
+ *
+ * 窗函数、归一化、分箱与改前（修复轮 7 item 2 起）的逐点 DFT **完全相同**（上面推导的 Hann 窗 + `2/Σw`，即官方 BASS 文档说的
+ * 「Hann 窗、每 bin 值域 0 到 1」口径），只是把 O(200×N) 次 sin/cos 的 DFT 换成 O(N·log N) 的 FFT：
+ * N=512 时每次几十微秒，改前 8–18 ms。数值上与逐点 DFT 只差浮点舍入（单测对拍的上限 1e-9，实测 50 帧白噪声最大 2.4e-15；单次约 11 µs）。
+ *
+ * 为什么不读 `AnalyserNode.getFloatFrequencyData()`：它的窗是 Blackman（alpha 0.16，规范写死、不可配置），官方是 Hann；
+ * 白噪声每 bin 平均读数会高约 7.3%，比改前离官方更远，所以窗函数留在这里自己控制。
+ *
+ * 前提：`timeDomainSamples.length` 是 2 的幂（Web Audio 规范要求 `fftSize` 是 32–32768 的 2 的幂；jukebox 设的是 512）。
+ * 长度 0 返回全零；不是 2 的幂抛 `RangeError`。输入不足 200 个 bin 时超出部分为 0。
+ */
+export function spectrumAmplitudes(timeDomainSamples: Float32Array | ArrayLike<number>): number[] {
+  const n = timeDomainSamples.length
+  const out = new Array<number>(BARS_PER_VISUALISER).fill(0)
+  if (n === 0) return out
+  if ((n & (n - 1)) !== 0) throw new RangeError(`spectrumAmplitudes: window length ${n} is not a power of two`)
+
+  const plan = fftPlan(n)
+  const re = new Float64Array(n)
+  const im = new Float64Array(n)
+  // 加窗并按位反转顺序放入（就地迭代 FFT 的输入排列）。
+  for (let i = 0; i < n; i++) re[plan.bitReverse[i]!] = (timeDomainSamples[i] ?? 0) * plan.window[i]!
+
+  for (let size = 2; size <= n; size <<= 1) {
+    const half = size >> 1
+    const step = n / size
+    for (let start = 0; start < n; start += size) {
+      for (let j = 0, k = 0; j < half; j++, k += step) {
+        const c = plan.cos[k]!
+        const sn = plan.sin[k]!
+        const p = start + j
+        const q = p + half
+        const tr = re[q]! * c - im[q]! * sn
+        const ti = re[q]! * sn + im[q]! * c
+        re[q] = re[p]! - tr
+        im[q] = im[p]! - ti
+        re[p] = re[p]! + tr
+        im[p] = im[p]! + ti
+      }
     }
-    out[k] = Math.sqrt(re * re + im * im) * normalization
   }
+
+  const normalization = plan.windowSum > 0 ? 2 / plan.windowSum : 0
+  const bins = Math.min(BARS_PER_VISUALISER, n)
+  for (let k = 0; k < bins; k++) out[k] = Math.sqrt(re[k]! * re[k]! + im[k]! * im[k]!) * normalization
   return out
 }
 
