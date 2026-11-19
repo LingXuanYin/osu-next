@@ -7,8 +7,11 @@
 // 记录的位置要与 `src/main.ts` 的 `createIdbStore('settings', 'kv')` 一致：idb-keyval 的 `createStore` 不带版本号地打开库（= 版本 1），
 // 在 `onupgradeneeded` 里建一个无 keyPath、无自增的 object store，键就是设置键字符串。键名取 `SETTINGS_SCHEMA`，不手写。
 
+import fs from 'node:fs'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
+import { BOOT_PRECOMPILE_RECORD, bootBuildKeyFromHtml } from '../../src/boot/bootPrecompile.ts'
 
 /** `src/main.ts` 里设置库的库名与 store 名（`createIdbStore('settings', 'kv')`）。 */
 const SETTINGS_DB_NAME = 'settings'
@@ -31,11 +34,35 @@ export interface SeededStorageState {
 export const FIRST_VISIT_STORAGE: SeededStorageState = { cookies: [], origins: [] }
 
 /**
+ * 被测构建的构建标识（260）：读构建产物的 `index.html`（isolated 配置的 `OW_E2E_DIST`，主配置服务的是 `dist/`），与页内同一套规则（`bootBuildKeyFromHtml`）。
+ * 读不到产物时给一个对不上的值并告警：记录对不上，产品就照首访预编，慢一些但不会测错。
+ */
+export function servedBuildKey(): string {
+  const file = path.join(process.env.OW_E2E_DIST ?? 'dist', 'index.html')
+  try {
+    return bootBuildKeyFromHtml(fs.readFileSync(file, 'utf8'))
+  } catch {
+    console.warn(`[firstRunStorage41] 读不到 ${file}，预置的预编记录对不上构建，每个浏览器都会走首访预编`)
+    return 'unknown-build'
+  }
+}
+
+export interface SeedOptions {
+  /**
+   * 260：预置「这个浏览器已经为本构建预编过」（默认是）。存量 spec 量的是回访的浏览器，不该每条都付首访预编的约 3 s；
+   * 量首访的 spec（260 自己）传 `false`。
+   */
+  precompiled?: boolean
+}
+
+/**
  * 走完向导之后的浏览器：设置库里 `showFirstRunSetup = false`。`origin` 是被测页面的 origin（`http://localhost:<端口>`）。
  * `extra` 是另外要预置的设置（键取 `SETTINGS_SCHEMA.xxx.key`），与向导那条一起落盘、开机时就生效。
+ * 默认还预置 260 的预编记录（见 `SeedOptions`）。
  */
-export function firstRunDismissedStorage(origin: string, extra: Record<string, unknown> = {}): SeededStorageState {
+export function firstRunDismissedStorage(origin: string, extra: Record<string, unknown> = {}, options: SeedOptions = {}): SeededStorageState {
   const records = [{ key: SETTINGS_SCHEMA.showFirstRunSetup.key, value: false as unknown }, ...Object.entries(extra).map(([key, value]) => ({ key, value }))]
+  const precompiled = options.precompiled ?? true
   return {
     cookies: [],
     origins: [
@@ -48,6 +75,15 @@ export function firstRunDismissedStorage(origin: string, extra: Record<string, u
             version: 1,
             stores: [{ name: SETTINGS_STORE_NAME, autoIncrement: false, records, indexes: [] }],
           },
+          ...(precompiled
+            ? [
+                {
+                  name: BOOT_PRECOMPILE_RECORD.db,
+                  version: 1,
+                  stores: [{ name: BOOT_PRECOMPILE_RECORD.store, autoIncrement: false, records: [{ key: BOOT_PRECOMPILE_RECORD.key, value: servedBuildKey() as unknown }], indexes: [] }],
+                },
+              ]
+            : []),
         ],
       },
     ],

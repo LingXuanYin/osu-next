@@ -1,0 +1,244 @@
+// 260：这个浏览器第一次打开本构建时在启动期预编 GPU 程序（leader 2026-11-19 裁定方案 B），之后靠浏览器的 GPU 程序磁盘缓存。
+//
+// 改前（集成分支已含 247，远端 RTX 4090 D，新浏览器的 trace，`close-2026-11-14/c-boot/readings/260-compiles.txt`）：
+//   - F-N4 主菜单第一次画：29–31 个程序；
+//   - A-N1 第一次点 logo 展开：23–28 个程序。
+// 每个程序是 GPU 进程主线程上一次同步编译（`shader_compile` → `driver_link_program`，每个 15–115 ms），编译期间合成停住、屏上动画全停。
+// 修法照官方 `osu.Game/Screens/Loader.cs:117-144`（`ShaderPrecompiler`）的浏览器等效：第一次打开时启动期用不可见副本把这几处的效果画一遍（`src/boot/`），
+// 记一笔（IndexedDB，值是构建标识）；之后的启动跳过，不再付副本的光栅成本（每次约 1.2 s，c-boot 第一版读数）。
+//
+// 三条：
+//   1. 首访（无痕、没有预编记录）：两处「第一次」各自新编的程序不超过上限；预编跑过并记下了本构建的标识。
+//   2. 回访（存量 spec 的预置：记录是本构建）：不预编。顺带证明预置的标识与页内算的一致——对不上的话，所有存量 spec 都会走首访预编。
+//   3. 普通 profile（`launchPersistentContext`，GPU 程序磁盘缓存跨启动保留）第二次打开：片头时刻不晚于「从来不预编」的浏览器，成对读。
+//
+// 量法（1）：每条用例自己起一个新浏览器（GPU 程序缓存跟浏览器进程走，见 243 / 253），从导航之前录 trace，数 GPU 进程里的 `shader_compile`
+// （`disabled-by-default-skia.shaders`）落在各时间窗里的个数。时间窗的起点是页内 `performance.mark`（主菜单出现由页内 MutationObserver 打点）。
+// 这个渲染后端不发 `shader_compile` 事件（SwiftShader 等）时用例跳过并写明。
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test, expect, chromium, type Browser, type BrowserContext, type LaunchOptions, type Page, type TestInfo } from '@playwright/test'
+import { firstRunDismissedStorage, servedBuildKey } from './helpers/firstRunStorage41'
+import { collectPageErrors } from './helpers/pageErrors'
+import { installFastLoaderClock } from './helpers/navigation'
+import { BOOT_PRECOMPILE_MARKS, BOOT_PRECOMPILE_RECORD } from '../src/boot/bootPrecompile.ts'
+
+/**
+ * 首访时每处「第一次」之后允许的新编程序数。F-N4 取 3（254 推荐的目标：点击后新编 ≤ 3 个；Skia 有少数程序取决于当帧的合批与图集状态，副本无法逐一复现）。
+ * A-N1 取 12：c-boot 第一版副本读到 9–10 个，剩下的椭圆、路径模板程序副本还没复现出来（报告「260」一节）；上限按现状给两个余量，改前 23–28 个。
+ */
+const LIMIT = { 'F-N4': 3, 'A-N1': 12 } as const
+/** 每处动作之后数多长（ms）。改前的编译都落在动作后 1.1 s 之内（254 `AN1-FN3-FN4.txt`）。 */
+const WINDOW_MS = 1500
+/** 普通 profile 第二次打开，片头时刻（中位数）允许比「从来不预编」晚多少（ms）：抖动余量。改前的 v1（每次都预编）晚约 1200 ms。 */
+const PAIRED_TOLERANCE_MS = 150
+const PAIRS = 3
+
+const CATEGORIES = ['blink.user_timing', 'disabled-by-default-skia.shaders']
+
+interface TraceEvent {
+  name: string
+  ph: string
+  ts: number
+  dur?: number
+  pid: number
+  cat?: string
+  args?: { name?: string }
+}
+
+type Use = { baseURL?: string; channel?: string; headless?: boolean; launchOptions?: LaunchOptions; locale?: string }
+
+/** 页内打点：片头、主菜单第一次挂上（MutationObserver，不经 Playwright 轮询）。 */
+async function installMarks(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen = new Set<string>()
+    new MutationObserver(() => {
+      for (const [id, name] of [
+        ['intro-screen', 'ow260-intro'],
+        ['main-menu', 'ow260-menu'],
+      ] as const) {
+        if (!seen.has(id) && document.querySelector(`[data-testid="${id}"]`)) {
+          seen.add(id)
+          performance.mark(name)
+        }
+      }
+    }).observe(document, { subtree: true, childList: true })
+  })
+}
+
+function mark(page: Page, name: string): Promise<void> {
+  return page.evaluate((n) => void performance.mark(n), name)
+}
+
+interface BootReading {
+  intro: number | null
+  menu: number | null
+  precompileStart: number | null
+  precompileDone: string | null
+}
+
+/** 页内时钟（相对导航）：片头、主菜单、预编起点；预编结果取 `done` 标记的 detail。 */
+function readBoot(page: Page): Promise<BootReading> {
+  return page.evaluate((marks) => {
+    const at = (n: string): number | null => {
+      const e = performance.getEntriesByName(n)[0]
+      return e ? Math.round(e.startTime) : null
+    }
+    const done = performance.getEntriesByName(marks.done)[0] as PerformanceMark | undefined
+    return { intro: at('ow260-intro'), menu: at('ow260-menu'), precompileStart: at(marks.start), precompileDone: done ? String(done.detail) : null }
+  }, BOOT_PRECOMPILE_MARKS)
+}
+
+/** 读页内预编记录此刻落盘的值（`undefined` = 没写过）。 */
+function readRecord(page: Page): Promise<unknown> {
+  return page.evaluate(
+    (r) =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open(r.db)
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          if (!db.objectStoreNames.contains(r.store)) {
+            db.close()
+            resolve(undefined)
+            return
+          }
+          const get = db.transaction(r.store, 'readonly').objectStore(r.store).get(r.key)
+          get.onerror = () => reject(get.error)
+          get.onsuccess = () => {
+            db.close()
+            resolve(get.result)
+          }
+        }
+      }),
+    BOOT_PRECOMPILE_RECORD,
+  )
+}
+
+async function withColdBrowser(testInfo: TestInfo, precompiled: boolean, body: (page: Page, browser: Browser, errors: string[]) => Promise<void>): Promise<void> {
+  const use = testInfo.project.use as Use
+  const lo: LaunchOptions = use.launchOptions ?? {}
+  const browser = await chromium.launch({ channel: use.channel, headless: use.headless ?? true, args: lo.args, env: lo.env, ignoreDefaultArgs: lo.ignoreDefaultArgs })
+  try {
+    const context = await browser.newContext({ baseURL: use.baseURL, viewport: { width: 1280, height: 720 }, locale: use.locale, storageState: firstRunDismissedStorage(new URL(use.baseURL!).origin, {}, { precompiled }) })
+    const page = await context.newPage()
+    const errors = collectPageErrors(page)
+    await installMarks(page)
+    await body(page, browser, errors)
+    await context.close()
+  } finally {
+    await browser.close()
+  }
+}
+
+/** 解析 trace：GPU 进程的 `shader_compile`，按 `[起点标记, 起点 + 毫秒)` 或 `[起点标记, 终点标记)` 分窗。 */
+function readCompiles(buffer: Buffer, spans: Record<string, [string, string | number]>): Record<string, Array<[number, number]>> {
+  const parsed = JSON.parse(buffer.toString('utf8')) as { traceEvents?: TraceEvent[] } | TraceEvent[]
+  const events = Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? [])
+  const gpuPids = new Set(events.filter((e) => e.ph === 'M' && e.name === 'process_name' && /GPU/i.test(e.args?.name ?? '')).map((e) => e.pid))
+  const compiles = events.filter((e) => gpuPids.has(e.pid) && e.name === 'shader_compile' && e.ph === 'X')
+  const markTs = new Map<string, number>()
+  for (const e of events) if ((e.cat ?? '').includes('blink.user_timing') && !markTs.has(e.name)) markTs.set(e.name, e.ts)
+  const out: Record<string, Array<[number, number]>> = {}
+  for (const [name, [from, to]] of Object.entries(spans)) {
+    const a = markTs.get(from)
+    const b = typeof to === 'number' ? (a === undefined ? undefined : a + to * 1000) : markTs.get(to)
+    out[name] = a === undefined || b === undefined ? [] : compiles.filter((c) => c.ts >= a && c.ts < b).map((c) => [Math.round((c.ts - a) / 1000), Math.round((c.dur ?? 0) / 100) / 10])
+  }
+  return out
+}
+
+test('260 首访：新浏览器第一次打开本构建，主菜单第一次画（F-N4）与第一次点 logo 展开（A-N1）新编的 Skia 程序不超过上限，预编跑过并记下本构建', async ({}, testInfo) => {
+  test.setTimeout(120_000)
+  await withColdBrowser(testInfo, false, async (page, browser, errors) => {
+    await installFastLoaderClock(page)
+    await page.goto('about:blank')
+    await browser.startTracing(page, { categories: CATEGORIES })
+    await mark(page, 'ow260-nav')
+    await page.goto('/')
+    const menu = page.getByTestId('main-menu')
+    await expect(menu).toHaveAttribute('data-stage', 'initial', { timeout: 30_000 })
+    await page.waitForTimeout(WINDOW_MS + 1500)
+    await mark(page, 'ow260-expand')
+    await page.getByTestId('menu-logo').click()
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+    await page.waitForTimeout(WINDOW_MS + 200)
+    await mark(page, 'ow260-end')
+    const boot = await readBoot(page)
+    const record = await readRecord(page)
+    const buffer = await browser.stopTracing()
+    const windows = readCompiles(buffer, { boot: ['ow260-nav', 'ow260-intro'], intro: ['ow260-intro', 'ow260-menu'], 'F-N4': ['ow260-menu', WINDOW_MS], 'A-N1': ['ow260-expand', WINDOW_MS] })
+    const counts = Object.fromEntries(Object.entries(windows).map(([k, v]) => [k, { n: v.length, ms: Math.round(v.reduce((s, c) => s + c[1], 0)) }]))
+    testInfo.annotations.push({ type: '260-first-visit', description: JSON.stringify({ boot, counts, recordMatches: record === servedBuildKey() }) })
+    const seen = Object.values(windows).reduce((s, w) => s + w.length, 0)
+    test.skip(seen === 0, '这个渲染后端没有发 shader_compile 事件，读不到首编（SwiftShader / 已缓存）')
+    expect(errors).toEqual([])
+    expect(windows['F-N4']!.length, `F-N4 主菜单第一次画之后 ${WINDOW_MS} ms 内新编的程序（${JSON.stringify(windows['F-N4'])}）`).toBeLessThanOrEqual(LIMIT['F-N4'])
+    expect(windows['A-N1']!.length, `A-N1 第一次点 logo 展开之后 ${WINDOW_MS} ms 内新编的程序（${JSON.stringify(windows['A-N1'])}）`).toBeLessThanOrEqual(LIMIT['A-N1'])
+    expect(boot.precompileDone, '首访跑了启动期预编，并且走完（不是超时 / 失败）').toBe('done')
+    expect(record, '记下了本构建的标识（与构建产物 index.html 算出的一致）').toBe(servedBuildKey())
+  })
+})
+
+test('260 回访：浏览器里已有本构建的预编记录（存量 spec 的预置）时不预编', async ({ page }) => {
+  await installMarks(page)
+  const errors = collectPageErrors(page)
+  await page.goto('/')
+  await expect(page.getByTestId('main-menu')).toBeAttached({ timeout: 30_000 })
+  await page.waitForTimeout(500)
+  const boot = await readBoot(page)
+  expect(errors).toEqual([])
+  expect(boot.intro, '片头挂上过').not.toBeNull()
+  expect(boot.precompileStart, '回访不挂预编副本（预置的标识与页内算的一致）').toBeNull()
+})
+
+/** 普通 profile 打开一次：起浏览器、导航、等主菜单与预编收尾、关掉。返回这次的启动读数。 */
+async function openProfile(testInfo: TestInfo, dir: string, seed: 'none' | 'precompiled' | null): Promise<BootReading> {
+  const use = testInfo.project.use as Use
+  const lo: LaunchOptions = use.launchOptions ?? {}
+  const ctx: BrowserContext = await chromium.launchPersistentContext(dir, { channel: use.channel, headless: use.headless ?? true, args: lo.args, env: lo.env, ignoreDefaultArgs: lo.ignoreDefaultArgs, baseURL: use.baseURL, viewport: { width: 1280, height: 720 }, locale: use.locale })
+  try {
+    if (seed) await ctx.setStorageState(firstRunDismissedStorage(new URL(use.baseURL!).origin, {}, { precompiled: seed === 'precompiled' }) as never)
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    await installMarks(page)
+    await page.goto('/')
+    await expect(page.getByTestId('main-menu')).toBeAttached({ timeout: 30_000 })
+    // 预编在应用挂上 4 帧之后收尾、写记录：等它（首访）或确认没有它（回访）。
+    await page.waitForFunction((m) => !performance.getEntriesByName(m.start).length || performance.getEntriesByName(m.done).length > 0, BOOT_PRECOMPILE_MARKS, { timeout: 15_000 })
+    await page.waitForTimeout(1000)
+    return await readBoot(page)
+  } finally {
+    await ctx.close()
+  }
+}
+
+test('260 普通 profile 第二次打开：片头时刻不晚于从来不预编的浏览器（成对读）', async ({}, testInfo) => {
+  test.setTimeout(240_000)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ow260-profiles-'))
+  const rows: Array<{ pre: [BootReading, BootReading]; never: [BootReading, BootReading] }> = []
+  try {
+    for (let i = 0; i < PAIRS; i++) {
+      // 「首访预编」的 profile：第一次打开没有记录（预编、写记录），第二次打开读到记录（跳过）。
+      const a = path.join(root, `pre-${i}`)
+      const pre: [BootReading, BootReading] = [await openProfile(testInfo, a, 'none'), await openProfile(testInfo, a, null)]
+      // 「从来不预编」的 profile：第一次打开之前就预置了本构建的记录。两边第一次打开都把 GPU 程序磁盘缓存灌过一遍（各自看到的画面）。
+      const b = path.join(root, `never-${i}`)
+      const never: [BootReading, BootReading] = [await openProfile(testInfo, b, 'precompiled'), await openProfile(testInfo, b, null)]
+      rows.push({ pre, never })
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+  testInfo.annotations.push({ type: '260-paired', description: JSON.stringify(rows.map((r) => ({ pre: r.pre.map((b) => [b.intro, b.precompileDone]), never: r.never.map((b) => [b.intro, b.precompileDone]) }))) })
+  const median = (xs: number[]): number => [...xs].sort((p, q) => p - q)[Math.floor(xs.length / 2)]!
+  for (const r of rows) {
+    expect(r.pre[0].precompileDone, '「首访预编」的 profile 第一次打开跑了预编').toBe('done')
+    expect(r.pre[1].precompileStart, '同一个 profile 第二次打开跳过预编').toBeNull()
+    expect(r.never[0].precompileStart, '预置了记录的 profile 第一次打开不预编').toBeNull()
+    expect(r.never[1].precompileStart).toBeNull()
+  }
+  const pre = median(rows.map((r) => r.pre[1].intro ?? Infinity))
+  const never = median(rows.map((r) => r.never[1].intro ?? Infinity))
+  expect(pre, `第二次打开的片头时刻中位数：首访预编过的 ${pre} ms，从来不预编的 ${never} ms（每对 ${JSON.stringify(rows.map((r) => [r.pre[1].intro, r.never[1].intro]))}）`).toBeLessThanOrEqual(never + PAIRED_TOLERANCE_MS)
+})
