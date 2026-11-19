@@ -24,6 +24,8 @@ test.setTimeout(120_000)
 /** 静止窗口 2 s 里 `elementFromPoint` 次数的上限。改前每帧一次（60 Hz 下约 120），改后只有零星的布局变化信号（HUD 子树增删、血条状态属性）带来的重算，本机 / 远端读数见 annotations。 */
 const STATIC_CALLS_MAX = 20
 const WINDOW_MS = 2000
+/** 叠层滑出视口的过渡时长。 */
+const TRANSITION_MS = 3000
 
 interface Probe274 {
   calls: number
@@ -98,11 +100,11 @@ test('274：指针不动，叠层挂上 / 摘掉 / 用 CSS 过渡移开，菜单
   await expectMenuAlpha(page, 'hidden', '起点：舞台是提供者')
 
   // 叠层：盖住整个视口、可命中，z-index 低于菜单光标层（光标层本身不接指针事件）。
-  await page.evaluate(() => {
+  await page.evaluate((ms) => {
     const style = document.createElement('style')
-    style.textContent = '.x274 { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1000000; background: transparent } .x274-slide { transition: transform 400ms linear } .x274-slide.away { transform: translateX(-100vw) }'
+    style.textContent = `.x274 { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1000000; background: transparent } .x274-slide { transition: transform ${ms}ms linear } .x274-slide.away { transform: translateX(-100vw) }`
     document.head.appendChild(style)
-  })
+  }, TRANSITION_MS)
   const addOverlay = (cls: string): Promise<void> =>
     page.evaluate((c) => {
       const el = document.createElement('div')
@@ -121,8 +123,16 @@ test('274：指针不动，叠层挂上 / 摘掉 / 用 CSS 过渡移开，菜单
   await addOverlay('x274 x274-slide')
   await expectMenuAlpha(page, 'shown', '过渡叠层盖住指针：菜单光标显示')
   await page.waitForTimeout(100)
-  await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.classList.add('away'))
+  // 叠层 3 s 线性滑出视口，指针在视口正中：约 1.5 s 时叠层的右缘划过指针，舞台露出来。要求菜单光标在过渡结束（3 s）之前就收起，
+  // 只靠 transitionend 的话要到 3 s + 250 ms 淡出才收起。
+  const startedAt = await page.evaluate(() => {
+    document.querySelector('[data-testid="x274-overlay"]')?.classList.add('away')
+    return performance.now()
+  })
   await expectMenuAlpha(page, 'hidden', '叠层用过渡移出视口（没有 DOM 增删）：舞台回到指针下，菜单光标收起')
+  const hiddenAfterMs = (await page.evaluate(() => performance.now())) - startedAt
+  test.info().annotations.push({ type: '274-transition-hidden-after-ms', description: String(Math.round(hiddenAfterMs)) })
+  expect(hiddenAfterMs, '菜单光标在过渡中途（叠层划过指针时）就该收起，不是等过渡结束').toBeLessThan(TRANSITION_MS - 100)
   await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.remove())
 
   // c. 真实的暂停菜单

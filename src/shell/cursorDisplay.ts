@@ -78,6 +78,13 @@ export class CursorDisplay {
   /** 官方 `MenuCursorContainer.visible`：上一次判出的组合可见性。 */
   private visible = false
   private hovered: HoverNode | null = null
+  /**
+   * 274：命中检测的缓存。`hoverDirty` 为真时下一次 `resolveHoveredProvider` 重做命中检测（`elementFromPoint` 加各提供者的 `contains`），
+   * 结果存成 `hoverChain`（指针下元素往上的、登记过且悬停区含指针的提供者，由内到外）；否则每帧只对这条链问 `providing()`。
+   * 置脏：指针位置变了、提供者登记 / 注销、屏幕要不要光标变了、宿主报告布局变了（`invalidateHover`）。
+   */
+  private hoverDirty = true
+  private hoverChain: HoverNode[] = []
   private lastFrameMs: number | null = null
 
   private readonly host: CursorDisplayHost
@@ -117,6 +124,7 @@ export class CursorDisplay {
   // ---- 屏幕与窗口的状态 ----
 
   setShowCursor(show: boolean): void {
+    if (show !== this.showCursor) this.hoverDirty = true
     this.showCursor = show
   }
 
@@ -133,9 +141,31 @@ export class CursorDisplay {
   /** 登记一个提供者，返回注销函数。 */
   registerProvider(node: HoverNode, provider: CursorProvider): () => void {
     this.providers.set(node, provider)
+    this.hoverDirty = true
     return () => {
-      if (this.providers.get(node) === provider) this.providers.delete(node)
+      if (this.providers.get(node) === provider) {
+        this.providers.delete(node)
+        this.hoverDirty = true
+      }
     }
+  }
+
+  /**
+   * 274：宿主报告「指针下的元素可能变了」（DOM 增删、类名 / 属性变化、过渡与动画、窗口尺寸变化；接线在 `menuCursorService.ts`）。
+   * 下一帧重做命中检测。官方每帧都看悬停（`GlobalCursorDisplay.cs:76-91`），在浏览器里那是一次同步布局读取，所以只在指针动了或布局动了的时候做。
+   */
+  invalidateHover(): void {
+    this.hoverDirty = true
+  }
+
+  /** 有没有登记着的提供者（没有时命中检测恒不做，宿主也就不必盯动画）。 */
+  hasProviders(): boolean {
+    return this.providers.size > 0
+  }
+
+  /** 这个节点是不是登记着的提供者（宿主据此决定它的 `style` 变化要不要算布局变化）。 */
+  isProviderNode(node: HoverNode): boolean {
+    return this.providers.has(node)
   }
 
   /** 上一帧判出的悬停提供者是不是它。游玩区用它决定游玩光标显不显示（官方 `currentOverrideProvider.Cursor.Show()` / `Hide()`）。 */
@@ -150,10 +180,16 @@ export class CursorDisplay {
 
   // ---- 输入事件（时间是调用方的毫秒时基，与 `frame` 的 `now` 同一个） ----
 
-  pointerMove(x: number, y: number, buttons: number, nowMs: number): void {
+  /** 记下指针位置；位置变了（或第一次有位置）就要重做命中检测。 */
+  private setPointer(x: number, y: number): void {
+    if (!this.hasPointer || x !== this.x || y !== this.y) this.hoverDirty = true
     this.hasPointer = true
     this.x = x
     this.y = y
+  }
+
+  pointerMove(x: number, y: number, buttons: number, nowMs: number): void {
+    this.setPointer(x, y)
     this.lastInputWasMouse = true
     this.noteInteraction(nowMs)
     // 松开事件有时丢（窗口外松开、浏览器菜单吞掉）：移动事件里已经没有按键就当作松开。
@@ -163,9 +199,7 @@ export class CursorDisplay {
 
   /** `rotateEnabled`：此刻的设置 `CursorRotation`（官方 `MenuCursorContainer.cs:185` 在按下时读它）。 */
   pointerDown(x: number, y: number, nowMs: number, rotateEnabled: boolean): void {
-    this.hasPointer = true
-    this.x = x
-    this.y = y
+    this.setPointer(x, y)
     this.lastInputWasMouse = true
     this.noteInteraction(nowMs)
     this.pressed = true
@@ -174,9 +208,7 @@ export class CursorDisplay {
 
   /** `buttonsRemaining`：松开之后还按着的键（位掩码，0 表示都松了）。 */
   pointerUp(x: number, y: number, buttonsRemaining: number, nowMs: number): void {
-    this.hasPointer = true
-    this.x = x
-    this.y = y
+    this.setPointer(x, y)
     this.noteInteraction(nowMs)
     if (buttonsRemaining === 0) this.pressed = false
     this.motion.mouseUp(buttonsRemaining !== 0, nowMs)
@@ -231,12 +263,22 @@ export class CursorDisplay {
    * 指针下的提供者（官方每帧在 `GlobalCursorDisplay.Update` 里看悬停的 Drawable，`:76-91`）。
    * 46b：命中检测在浏览器里是一次同步布局读取（`elementFromPoint` 会逼浏览器先把这一帧已经写下的样式与布局算完），
    * 一个提供者都没登记时（只有游玩屏登记，主菜单、设置、结算等都没有）结果恒为空，不做这次读取。
+   * 274：登记着提供者时也不每帧做：只在 `hoverDirty`（见字段注释）时重做命中检测与各提供者的 `contains`，其余帧沿用上次的链、只重读 `providing()`
+   * （它是各屏幕自己的状态，不碰布局；回放开关、观看状态翻转要立刻生效）。
    */
   private resolveHoveredProvider(): HoverNode | null {
     if (this.providers.size === 0) return null
-    for (let el = this.host.elementFromPoint(this.x, this.y); el; el = el.parentElement) {
-      const provider = this.providers.get(el)
-      if (provider && provider.providing() && (provider.contains === undefined || provider.contains(this.x, this.y))) return el
+    if (this.hoverDirty) {
+      this.hoverDirty = false
+      const chain: HoverNode[] = []
+      for (let el = this.host.elementFromPoint(this.x, this.y); el; el = el.parentElement) {
+        const provider = this.providers.get(el)
+        if (provider && (provider.contains === undefined || provider.contains(this.x, this.y))) chain.push(el)
+      }
+      this.hoverChain = chain
+    }
+    for (const el of this.hoverChain) {
+      if (this.providers.get(el)?.providing()) return el
     }
     return null
   }
