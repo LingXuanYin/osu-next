@@ -36,6 +36,8 @@ export interface MarqueeInput {
   readonly initialDelayMs: number
   /** 一个官方单位对应多少像素（外层缩放 s1）。间距与速度都按官方单位算，缺省 1。 */
   readonly unitPx?: number
+  /** 官方 `OverflowSpacing`（单位）：两份内容之间的间距，缺省 15（点唱机）；选歌页标题楔形取 50（`BeatmapTitleWedge.cs:57-59`）。 */
+  readonly overflowSpacing?: number
 }
 
 export interface MarqueeTimeline {
@@ -57,7 +59,7 @@ export function marqueeTimeline(input: MarqueeInput): MarqueeTimeline | null {
   if (!input.allowScrolling) return null
   if (!(input.contentWidth - input.containerWidth > 0)) return null
   const unit = input.unitPx ?? 1
-  const travelPx = input.contentWidth + MARQUEE_OVERFLOW_SPACING * unit
+  const travelPx = input.contentWidth + (input.overflowSpacing ?? MARQUEE_OVERFLOW_SPACING) * unit
   const moveMs = (travelPx * 1000) / (MARQUEE_PIXELS_PER_SECOND * unit)
   const delayMs = Math.max(0, input.initialDelayMs)
   return { travelPx, moveMs, delayMs, cycleMs: delayMs + moveMs }

@@ -288,14 +288,17 @@ test.describe('1280x720 选中 + 键盘光标 + 悬停', () => {
           await waitForState(page, state, where)
           expect(await freezeTriangles(page), `${where}：三角纹层要有动画可冻`).toBeGreaterThan(0)
 
-          const titleBox = await page.evaluate(() => {
+          // 252 / B-13：集内面板的标题行改成 flex，难度名与谱师名各自带省略号（难度名最多占行宽 − 60 单位，谱师名至少可见），所以「被省略号截断」的是被测的那个文字元素自己，
+          // 不再是整个标题行；它的右缘就是省略号的位置（难度名行里在标题行右缘左边约 60 单位，谱师名行里 = 标题行右缘）。
+          const titleBox = await page.evaluate((testId) => {
             const title = document.querySelector('.ss-row.active .ss-row-title') as HTMLElement
+            const text = document.querySelector(`.ss-row.active [data-testid="${testId}"]`) as HTMLElement
             const rowEl = document.querySelector('.ss-row.active') as HTMLElement
             const t = title.getBoundingClientRect()
             const r = rowEl.getBoundingClientRect()
-            return { overflow: title.scrollWidth > title.clientWidth + 1, right: t.right, rowLeft: r.left, rowWidth: r.width }
-          })
-          expect(titleBox.overflow, `${row.kind} 行：标题行文字被省略号截断（字形伸到最右能到的位置）`).toBe(true)
+            return { overflow: text.scrollWidth > text.clientWidth + 1 || title.scrollWidth > title.clientWidth + 1, right: text.getBoundingClientRect().right, rowLeft: r.left, rowWidth: r.width, titleRight: t.right }
+          }, row.text)
+          expect(titleBox.overflow, `${row.kind} 行：被测文字被省略号截断（字形伸到最右能到的位置）`).toBe(true)
 
           for (const pulse of PULSES) {
             await pinPulse(page, pulse.value)
