@@ -1,6 +1,6 @@
 # 269：`05b-menu-kiai-visualiser.spec.ts:780` 偶发红（量条宽时 logo 还在交接途中）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试） · **区域**：tests/05b-menu-kiai-visualiser.spec.ts
 **来源**：254（c-cold）与 267（c-logoviz）的远端回归各红过一次，2026-11-19。见 `close-2026-11-14/c-cold.md`、`c-logoviz.md`。
@@ -24,3 +24,5 @@
 **Acceptance criteria:**
 - [ ] 远端按会触发问题的顺序跑（05e、117、134 在前）×10，全绿。
 - [ ] 报告写明原因。
+
+- 2026-11-19 leader 关票：并入集成分支 `21ad6736`。报告 close-2026-11-14/c-flakes.md；只改测试，不是产品缺陷。waitForLogoSettled 补上官方 150 ms 原地停的最短稳定时长。

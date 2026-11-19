@@ -116,12 +116,21 @@
     })
   }
 
+  /**
+   * 282：片头挂上的时刻（`onMount` 里的 `performance.now()`）。时间轴的零点取「第一次回调的 rAF 时间戳」与它中较晚的那个。
+   * rAF 时间戳是这一帧开始的时刻，不是回调真正跑的时刻：挂载前 247 的同步链接占住主线程 0.9–1.4 s（远端冷启动），挂载接在同一个任务里，
+   * 这期间已经开始的那一帧等任务结束才跑回调，时间戳比片头挂上还早那么久。拿它当零点，第二帧的读数就是 900–1500 ms，欢迎文字大半被跳过。
+   * 官方片头时钟在片头加载完、加进来时才 `Start()`（`IntroTriangles.cs:62-89`），零点不早于片头存在。
+   */
+  let mountedAtMs = Number.NEGATIVE_INFINITY
+
   function tick(nowMs: number): void {
-    if (startMs === null) startMs = nowMs
-    elapsedMs = nowMs - startMs
-    const next = introFrameAt(nowMs - startMs)
+    if (startMs === null) startMs = Math.max(nowMs, mountedAtMs)
+    const at = Math.max(0, nowMs - startMs)
+    elapsedMs = at
+    const next = introFrameAt(at)
     frame = next
-    drawGlitch(nowMs - startMs, next.trianglesVisible)
+    drawGlitch(at, next.trianglesVisible)
     if (next.complete) {
       if (!completed) {
         completed = true
@@ -134,6 +143,7 @@
   }
 
   onMount(() => {
+    mountedAtMs = performance.now()
     rafHandle = requestAnimationFrame(tick)
     // 修复轮 2（leader 裁定 2026-09-23 item 5）：给"工具栏首页不重放 Intro"这条断言一个真正能
     // 被拔线抓到的信号——此前的 e2e 只断言"点完之后某个时刻 intro-screen count 为 0"，如果
