@@ -2,7 +2,7 @@
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { drawerMustCloseFor, hotkeysAllowedFor, notificationsProcessingFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
+import { drawerMustCloseFor, hotkeysAllowedFor, keyConsumedByOverlay, markKeyConsumedByOverlay, notificationsProcessingFor, overlayActivationDisabledFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
 
 const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications', 'contextMenu']
 
@@ -41,7 +41,7 @@ test('同一浮层重复打开、重复关闭是幂等的', () => {
 })
 
 // 游玩中抽屉不能开着（App.svelte 的不变量 effect 读它）。真值表：只有「抽屉开着且在游玩中」才要关。
-test('drawerMustCloseFor：只有抽屉开着且在游玩中才为真，四种组合逐一核', () => {
+test('drawerMustCloseFor：只有抽屉开着且壳层浮层被禁用才为真，四种组合逐一核', () => {
   assert.equal(drawerMustCloseFor(true, true), true, '游玩中抽屉开着：必须关')
   assert.equal(drawerMustCloseFor(true, false), false, '选歌页/菜单开着：正常，不关')
   assert.equal(drawerMustCloseFor(false, true), false, '游玩中但抽屉没开：无事')
@@ -63,4 +63,22 @@ test('通知处理门：判定中关，休息、暂停、过渡屏期间开（Pl
   assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: true, playingState: 'notPlaying' }), true)
   // 过渡屏（`phase: 'loader'`）时 `inGameplay` 为假：壳层照常可用（`PlayerLoader.cs:59`）。
   assert.equal(notificationsProcessingFor({ screenName: 'play', inGameplay: false, playingState: 'playing' }), true)
+})
+
+// 257：官方 `Player.cs:547-559`——只有 `playingState == Playing` 才是 `OverlayActivation.Disabled`，暂停 / 休息 / 失败 / 通过 / 看回放都是 `UserTriggered`，设置抽屉与工具栏快捷键可用。
+test('overlayActivationDisabledFor：只有游玩相位里的判定中才禁用', () => {
+  assert.equal(overlayActivationDisabledFor(true, 'playing'), true, '判定中：禁用')
+  assert.equal(overlayActivationDisabledFor(true, 'break'), false, '暂停 / 休息：可用')
+  assert.equal(overlayActivationDisabledFor(true, 'notPlaying'), false, '失败 / 通过 / 回放：可用')
+  assert.equal(overlayActivationDisabledFor(false, 'playing'), false, '过渡屏期间（相位不是游玩）：可用（PlayerLoader.cs:59）')
+  assert.equal(overlayActivationDisabledFor(false, 'break'), false)
+})
+
+test('keyConsumedByOverlay：只认被标记过的那一个事件', () => {
+  const a = new Event('keydown')
+  const b = new Event('keydown')
+  assert.equal(keyConsumedByOverlay(a), false)
+  markKeyConsumedByOverlay(a)
+  assert.equal(keyConsumedByOverlay(a), true)
+  assert.equal(keyConsumedByOverlay(b), false)
 })
