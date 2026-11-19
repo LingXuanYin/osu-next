@@ -16,6 +16,7 @@ import {
   decayAmplitude,
   LogoVisualiserEngine,
   spectrumAmplitudes,
+  fftButterflyCount,
   attachLogoVisualiser,
   createVisualiserRoundPath,
   type LogoVisualiserSource,
@@ -378,17 +379,28 @@ test('267：FFT 不改写输入，连续调用结果相同（复用预计算表�
   assert.deepEqual(first, second)
 })
 
-test('267：512 点 FFT 的单次耗时比逐点 DFT 低两个数量级以上（量级护栏，不是精确基准）', () => {
-  const samples = lcgNoise(512, 5)
-  spectrumAmplitudes(samples)
-  const t0 = performance.now()
-  for (let i = 0; i < 200; i++) spectrumAmplitudes(samples)
-  const fftMs = (performance.now() - t0) / 200
-  const t1 = performance.now()
-  for (let i = 0; i < 5; i++) referenceDftAmplitudes(samples)
-  const dftMs = (performance.now() - t1) / 5
-  assert.ok(fftMs * 50 < dftMs, `FFT ${fftMs.toFixed(3)} ms，DFT ${dftMs.toFixed(3)} ms`)
-  assert.ok(fftMs < 1, `FFT 单次 ${fftMs.toFixed(3)} ms，应远小于 1 ms`)
+test('271：FFT 的运算量是 O(n log n)：每次恰好 (n/2)·log2(n) 个蝶形，且预计算表建好后不再调 Math.sin / Math.cos（确定性判据，不计时）', () => {
+  // 逐点 DFT 是 200 × n 次乘加、每次一对 sin/cos：改回去则蝶形计数不动，且三角函数调用数 > 0，两条都会红。
+  // 真实耗时门槛由 e2e tests/267-logo-visualiser-cost.spec.ts 守，单测里不留墙钟。
+  for (const n of [64, 512, 2048]) {
+    const samples = lcgNoise(n, n + 1)
+    spectrumAmplitudes(samples) // 预热：建好这个窗长的预计算表
+
+    const realSin = Math.sin
+    const realCos = Math.cos
+    let trigCalls = 0
+    Math.sin = (x: number) => (trigCalls++, realSin(x))
+    Math.cos = (x: number) => (trigCalls++, realCos(x))
+    const before = fftButterflyCount()
+    try {
+      spectrumAmplitudes(samples)
+    } finally {
+      Math.sin = realSin
+      Math.cos = realCos
+    }
+    assert.equal(fftButterflyCount() - before, (n / 2) * Math.log2(n), `n=${n}：蝶形次数应为 (n/2)·log2(n)`)
+    assert.equal(trigCalls, 0, `n=${n}：预热后每次调用不应再算三角函数（旋转因子与窗在预计算表里）`)
+  }
 })
 
 // -------------------------------------------------------------------------------------------
