@@ -1,3 +1,9 @@
+// 86 号票：设置页「了解 osu!web」「报告问题」两个外链的构建期开关。
+//
+// 源码仓是私有的，Pages 版只把构建产物发到公开仓（80 号票路线 3），Pages 访客点这两个按钮会得到 GitHub 404，所以 Pages 构建不露出它们。
+// 判据只有一个：`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏，其余一切情形（没设、空、'false'、没有 Vite 环境）两个外链照旧在。
+// Pages 构建（`vite build --mode pages`）靠仓库根的 `.env.pages` 打开它。这里不手写 env 对象来代表 Pages，而是让 Vite 自己的 `loadEnv`
+// 按 mode 去读真正的 `.env*` 文件：`.env.pages` 里的变量名改了、被删了、或被别的文件盖掉，这条用例就红。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'

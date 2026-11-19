@@ -87,6 +87,9 @@ export function slotTempEnv(slot) {
 export function build(slot, fromDir) {
   const outDir = slotDist(slot)
   mkdirSync(dirname(join(REPO_ROOT, outDir)), { recursive: true })
+  // --from：从 .tmp/ 里的变异副本构建（mut-copy.mjs 建的）。配置仍用仓库根的 vite.config.ts；副本里的 src/
+  // 解析 npm 包时逐级往上，用第一个有该包的 node_modules（没有自己 node_modules 的 worktree 里即主仓根的那份）。
+  // outDir 必须给绝对路径，否则会相对副本根解析。
   const args = fromDir
     ? [VITE_CLI, 'build', resolve(REPO_ROOT, fromDir), '--config', join(REPO_ROOT, 'vite.config.ts'), '--outDir', join(REPO_ROOT, outDir), '--emptyOutDir']
     : [VITE_CLI, 'build', '--outDir', outDir, '--emptyOutDir']

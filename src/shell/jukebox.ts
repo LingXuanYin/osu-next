@@ -126,6 +126,14 @@ export interface JukeboxSnapshot {
   readonly currentIndex: number
   /** 官方 `MusicController.IsPlaying`（`:120` `CurrentTrack.IsRunning`）：有元素、且 `play()` 已经兑现。 */
   readonly playing: boolean
+  /** 38e（DEBTS D100）「即将开播」：一次播放请求已经发出、还没真的响起，且没被 `pause()`/换曲/失败取消。
+   *  两段：① 换首/点选之后 `track.load()` 还在飞、加载完成后会 `play()`；② 元素已建好（或 `resume()`
+   *  恢复一个已暂停的元素），`play()` 已发出但还没兑现（含等 `audioManager.resume()` 的那一段）。与
+   *  `playing` 互斥。
+   *
+   *  给只看 `playing` 就会漏掉这两段的消费方用（`OffsetWizard` 的让位、选歌页的「没在播才开播」）：
+   *  只看 `playing` 会在这两段里重复开播或另起声音，加载完成后点唱机照常响起、与之叠音。官方没有对应字段（官方这一段只有
+   *  一帧，`MusicController.cs:448-453`），这是本仓异步取档带来的状态，细节见 `#pendingLoad` 与 `#confirming`。 */
   readonly startPending: boolean
   /** 38g（DEBTS D169）：全局选中被锁——官方 `beatmap.Disabled`（`PlayerLoader.cs:61`、`ResultsScreen.cs:45` 的
    *  `DisallowExternalBeatmapRulesetChanges` 取的租约，`OsuScreenDependencies.cs:32` `BeginLease`）。真 = 上一首、下一首、
