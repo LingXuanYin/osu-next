@@ -36,3 +36,11 @@
 本机 `--gpu` 1280×720，临时 spec（未入库）：`1-paused-drawer.png` 暂停 + Ctrl+O，向导按钮可用；`2-paused-wizard.png` 点击后向导整屏；`3-break-drawer.png` 休息，按钮置灰、下方一行说明，换行不挤、与上面的偏移提示同字号同色。读图后无错位、遮挡，没有需要改的地方，所以只有一轮有效读图，没有「改—再看」的第二、三轮（本票没有第二版）。impeccable `detect --json`（`impeccable.txt`）：App、Gameplay 零发现；SettingsScreen 两条 `bounce-easing`（`:2069`、`:2490`）是未改动的存量行（侧栏指示条等，官方 `OutElasticHalf` 的近似），观感 parity 优先，保留。
 
 ## 回归
+
+- 远端 ×3（提交 e7fec2ce）：258 + 257 + 123 + gameplay-pause-fail 共 75 passed，rc 0（`c-offsetwiz/remote-green.txt`）。
+- 受影响面（用到 `settings-audio-offset-wizard` testid 的 spec）：09b、190、33c-i18n 28 passed，rc 0（`c-offsetwiz/remote-regression.txt`）。
+- 本机：`overlayGate.test.mts` 10 条通过；`npm run check` 退出 0（在 e7fec2ce 的源码上）。本机 e2e 只跑了截图用的临时 spec（2 条，未入库）。
+
+## 旁支
+
+- `src/App.svelte` 的游玩键归属判断（257 报告提过）仍按相位 `inGameplay`，本票没有碰。
