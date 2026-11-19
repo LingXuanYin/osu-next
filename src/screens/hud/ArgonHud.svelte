@@ -176,7 +176,7 @@
     const observer = new ResizeObserver(measureAccuracy)
     observer.observe(root)
     observer.observe(quad)
-    measureAccuracy()
+    // 268：同 `measurePlayfield`，不在挂载的任务里当场量，等 `observe` 之后的第一次通知（本帧布局之后、绘制之前）。
     return () => observer.disconnect()
   })
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))
@@ -192,8 +192,9 @@
     const frame = playfieldFrameStyle(layoutBoxOf(root), { ...layoutBoxOf(stage), clientWidth: stage.clientWidth, clientHeight: stage.clientHeight }, untrack(() => mode) === 'osu')
     if (frame !== null) playfieldFrame = frame
   }
+  // 268：挂载时不当场量。`offsetLeft` 在挂载的任务里读会把刚挂上的 HUD 整页同步布局一遍（预热副本 12–13 ms、真 HUD 18–25 ms）；
+  // `observe` 之后第一次通知在本帧布局算完之后、绘制之前送达，在那里量布局已经是干净的，首帧画出来的外框照样是对的。
   onMount(() => {
-    measurePlayfield()
     const observer = new ResizeObserver(measurePlayfield)
     if (rootEl) observer.observe(rootEl)
     const stage = document.querySelector('[data-testid="playfield-stage"]')
