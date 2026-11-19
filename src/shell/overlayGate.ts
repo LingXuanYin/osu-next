@@ -24,12 +24,24 @@ export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boole
   return openOverlays.size === 0
 }
 
+export type LocalPlayingStateLike = 'notPlaying' | 'break' | 'playing'
+
 /**
- * 纯判断：设置抽屉是否必须被关掉。游玩中（`inGameplay`）抽屉开着就是不变量被破坏——抽屉不渲染，但 `inert` 与压暗还在。
- * `App.svelte` 的 `$effect` 读它，一为真就把 `settingsOpen` 置假。
+ * 257 纯判断：壳层浮层（设置抽屉、工具栏快捷键）此刻是不是 `OverlayActivation.Disabled`。
+ * 官方 `Player.cs:547-559`：只有 `playingState == Playing` 才是 `Disabled`，暂停、休息（含开场前与计分完成后）、失败、通过、看回放都回到 `UserTriggered`，
+ * 用户能主动打开浮层；`Toolbar.cs:303` 与 `OsuFocusedOverlayContainer.cs:131` 也只在 `Disabled` 时拦。
+ * `inGameplay` 是「游玩相位」（过渡屏期间为假，壳层照常可用，`PlayerLoader.cs:59`），`playingState` 是 `Gameplay.svelte` 交出的官方三态。
  */
-export function drawerMustCloseFor(settingsOpen: boolean, inGameplay: boolean): boolean {
-  return settingsOpen && inGameplay
+export function overlayActivationDisabledFor(inGameplay: boolean, playingState: LocalPlayingStateLike): boolean {
+  return inGameplay && playingState === 'playing'
+}
+
+/**
+ * 纯判断：设置抽屉是否必须被关掉。`Disabled`（`overlayActivationDisabledFor`）时抽屉开着就是不变量被破坏——抽屉不渲染，但屏幕隔离与压暗还在。
+ * `App.svelte` 的 `$effect` 读它，一为真就把 `settingsOpen` 置假（官方 `OsuGame.cs:1299-1302`：模式变化即 `CloseAllOverlays()`）。
+ */
+export function drawerMustCloseFor(settingsOpen: boolean, overlaysDisabled: boolean): boolean {
+  return settingsOpen && overlaysDisabled
 }
 
 /**
@@ -42,10 +54,23 @@ export function drawerMustCloseFor(settingsOpen: boolean, inGameplay: boolean): 
 export function notificationsProcessingFor(input: {
   screenName: string
   inGameplay: boolean
-  playingState: 'notPlaying' | 'break' | 'playing'
+  playingState: LocalPlayingStateLike
 }): boolean {
   if (input.screenName === 'intro') return false
-  return !input.inGameplay || input.playingState !== 'playing'
+  return !overlayActivationDisabledFor(input.inGameplay, input.playingState)
+}
+
+// 257：被浮层先吃掉的按键。设置抽屉里的 Esc 在自己的处理函数里 `preventDefault` 并关抽屉，事件随后冒泡到 `window` 上游玩屏的监听；
+// 那时浮层门的登记还没撤（`$effect` 在微任务里翻），但保险起见不靠时序：抽屉把这次事件记在这里，游玩屏看到就不再当返回键处理。
+// 官方对应：焦点浮层挡住它下面的非位置输入（`OsuFocusedOverlayContainer.cs:26`），Back 先被浮层收下（`:109-111`）。
+const keysConsumedByOverlay = new WeakSet<Event>()
+
+export function markKeyConsumedByOverlay(e: Event): void {
+  keysConsumedByOverlay.add(e)
+}
+
+export function keyConsumedByOverlay(e: Event): boolean {
+  return keysConsumedByOverlay.has(e)
 }
 
 const openOverlays = new Set<OverlayKind>()
