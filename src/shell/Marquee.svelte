@@ -62,7 +62,8 @@
       reducedMotion = e.matches
     }
     media.addEventListener('change', onMedia)
-    measure()
+    // 261 / F-04：挂载时不同步量。尺寸观察器开始观察后在这一帧排版之后、绘制之前必回调一次（规范的「初次观察」），第一帧画出来的就是量过的样子；
+    // 同步量会在挂载它的那次脚本中途逼浏览器把刚挂上的整页先排一遍（选歌页新文档首进时 38 ms，排完同一帧还要再排）。
     const observer = new ResizeObserver(measure)
     if (rootEl) observer.observe(rootEl)
     if (textEl) observer.observe(textEl)
@@ -72,9 +73,14 @@
     }
   })
 
-  // 内容换了：在这一帧绘制之前重新量（见 `contentKey`）。
+  // 内容换了：在这一帧绘制之前重新量（见 `contentKey`）。挂载那一次不量（交给尺寸观察器的初次回调，见 `onMount`）。
+  let contentKeySeen = false
   $effect(() => {
     contentKey
+    if (!contentKeySeen) {
+      contentKeySeen = true
+      return
+    }
     measure()
   })
 
