@@ -41,16 +41,18 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 
 // 260：这个浏览器第一次打开本构建时，启动期预编 GPU 程序（官方 `Loader.cs:117-144` 的 `ShaderPrecompiler` 的浏览器等效，leader 2026-11-19 裁定方案 B，
 // 理由与清单见 `boot/bootPrecompile.ts`、`boot/BootPrecompile.svelte`）。记录里是本构建的标识就跳过（与上面设置的读取并行，回访的片头不因此后移）；
-// 不是就挂不可见副本，等它第一次光栅完（程序编完）再放下面 247 的链接，挂载照旧等链接。首访的等待由 265 的加载圈承接。
-// 构建标识在模块执行之初读：之后应用和懒加载会往文档里插元素。
+// 不是就等加载圈先交给合成器（编译之间它要能转），再一组一组挂不可见副本，全部光栅完（程序编完）再放下面 247 的链接，挂载照旧等链接。
+// 首访的等待由 265 的加载圈承接。构建标识在模块执行之初读：之后应用和懒加载会往文档里插元素。
 const bootBuildKeyNow = currentBootBuildKey()
 const bootRecordStore = createIdbStore<string>(BOOT_PRECOMPILE_RECORD.db, BOOT_PRECOMPILE_RECORD.store)
 const bootPrecompile = bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow).then((needed) =>
   needed
-    ? startBootPrecompileInPage(() => {
-        // 写失败的卡片由存储层出；这里只是不让它变成未处理的拒绝（下次启动会再预编一次）。
-        bootRecordStore.set(BOOT_PRECOMPILE_RECORD.key, bootBuildKeyNow).catch(() => undefined)
-      })
+    ? whenBootSpinnerPainted().then(() =>
+        startBootPrecompileInPage(() => {
+          // 写失败的卡片由存储层出；这里只是不让它变成未处理的拒绝（下次启动会再预编一次）。
+          bootRecordStore.set(BOOT_PRECOMPILE_RECORD.key, bootBuildKeyNow).catch(() => undefined)
+        }),
+      )
     : null,
 )
 

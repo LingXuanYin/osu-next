@@ -19,9 +19,20 @@
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
 
+  // 分组挂（官方 `ShaderPrecompiler`：「每个绘制帧只编一个，编译之间尽量画几帧」，`Loader.cs:114-116`）：浏览器里编译粒度管不到单个程序，
+  // 按组来——每组第一次光栅完（`bootPrecompileInPage.ts` 等这组 CSS 动画 ready）再挂下一组，编译之间合成器能出帧，加载圈（265）不会整段停住。
+  // 组号：每种舞台 4 组（背景、主菜单内容、频谱环与 ripple、logo 本体），之后工具栏、全屏闪光、菜单光标。
   const fit = stageFit(window.innerWidth, window.innerHeight, 0)
   /** 两种舞台：工具栏收起（非整数放大）、工具栏全显（恒等）。 */
   const stages = [`translate(0px, ${fit.translateY}px) scale(${fit.scale})`, 'none']
+  const GROUP_COUNT = stages.length * 4 + 3
+  let shown = $state(1)
+  /** 再挂一组；全部挂上之后返回 false。 */
+  export function advance(): boolean {
+    if (shown >= GROUP_COUNT) return false
+    shown += 1
+    return true
+  }
   /** 主菜单球径（px），同 `SharedLogo` 停稳时的直径。 */
   const diameter = MAIN_MENU_LOGO_DIAMETER * liveMenuUnit()
   const ballShadow = `var(--shadow-inset-highlight), 0 0 ${0.2 * diameter}px hsl(0 0% 0% / 0.35), 0 0 ${0.45 * diameter}px hsl(0 0% 0% / 0.35)`
@@ -53,108 +64,122 @@
       <!-- F-N4：主菜单（`MainMenu.svelte`，主题 `main-menu`）。 -->
       <div class="pc-menu" data-theme="main-menu">
         <!-- `.mm-background` / `.mm-background-content` / `.mm-background-screen`（MainMenu.svelte 样式「50h」「135」两段）。 -->
-        <div class="mm-background">
-          <div class="mm-background-content">
-            <div class="mm-background-screen" style:scale={1.08}></div>
-          </div>
-        </div>
-        <div class="mm-content">
-          <!-- `.mm-area` / `.mm-parallax` / `.mm-band` / `.mm-row`（展开态），按钮见 `MainMenuButton.svelte`。 -->
-          <div class="mm-area">
-            <div class="mm-parallax">
-              <div class="mm-band"></div>
-              <div class="mm-row">
-                {#each ['settings', 'play'] as role (role)}
-                  <span class="mm-button" data-role={role}>
-                    <span class="mm-button-fill" class:is-pressed={role === 'play'}></span>
-                    <span class="mm-button-label">
-                      <span class="mm-button-icon">
-                        {#if role === 'play'}
-                          <svg class="mm-play-mark" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" /><circle cx="8" cy="8" r="3.5" /></svg>
-                        {:else}
-                          <Icon name="cog" />
-                        {/if}
-                      </span>
-                      <span class="mm-button-text">{role === 'play' ? 'play' : 'settings'}</span>
-                    </span>
-                  </span>
-                {/each}
-              </div>
+        {#if shown > si * 4}
+          <div class="mm-background">
+            <div class="mm-background-content">
+              <div class="mm-background-screen" style:scale={1.08}></div>
             </div>
           </div>
-          <div class="mm-flash mm-flash-left"></div>
-          <div class="mm-flash mm-flash-right"></div>
-          <!-- `.mm-ticker`（MainMenu.svelte 样式「05d」段）。 -->
-          <div class="mm-ticker">
-            <div class="mm-ticker-title">Title</div>
-            <div class="mm-ticker-artist">Artist</div>
+        {/if}
+        {#if shown > si * 4 + 1}
+          <div class="mm-content">
+            <!-- `.mm-area` / `.mm-parallax` / `.mm-band` / `.mm-row`（展开态），按钮见 `MainMenuButton.svelte`。 -->
+            <div class="mm-area">
+              <div class="mm-parallax">
+                <div class="mm-band"></div>
+                <div class="mm-row">
+                  {#each ['settings', 'play'] as role (role)}
+                    <span class="mm-button" data-role={role}>
+                      <span class="mm-button-fill" class:is-pressed={role === 'play'}></span>
+                      <span class="mm-button-label">
+                        <span class="mm-button-icon">
+                          {#if role === 'play'}
+                            <svg class="mm-play-mark" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" /><circle cx="8" cy="8" r="3.5" /></svg>
+                          {:else}
+                            <Icon name="cog" />
+                          {/if}
+                        </span>
+                        <span class="mm-button-text">{role === 'play' ? 'play' : 'settings'}</span>
+                      </span>
+                    </span>
+                  {/each}
+                </div>
+              </div>
+            </div>
+            <div class="mm-flash mm-flash-left"></div>
+            <div class="mm-flash mm-flash-right"></div>
+            <!-- `.mm-ticker`（MainMenu.svelte 样式「05d」段）。 -->
+            <div class="mm-ticker">
+              <div class="mm-ticker-title">Title</div>
+              <div class="mm-ticker-artist">Artist</div>
+            </div>
+            <!-- 喷泉星（`StarFountain.svelte` 的 `.star-fountain-particle`，星形裁剪见 `fountainTexture.ts`）。 -->
+            <span class="star"></span>
+            <!-- 提示条（`MenuTipDisplay.svelte`）。 -->
+            <div class="mm-tip"><div class="mm-tip-card"><b>Tip</b> - tip text</div></div>
           </div>
-          <!-- 喷泉星（`StarFountain.svelte` 的 `.star-fountain-particle`，星形裁剪见 `fountainTexture.ts`）。 -->
-          <span class="star"></span>
-          <!-- 提示条（`MenuTipDisplay.svelte`）。 -->
-          <div class="mm-tip"><div class="mm-tip-card"><b>Tip</b> - tip text</div></div>
-        </div>
+        {/if}
         <!-- logo（`MenuLogo.svelte` + `LogoVisualiser.svelte`）。 -->
         <div class="logo-wrap" style:width="{diameter}px" style:height="{diameter}px">
-          <span class="logo-ripple"><span class="logo-ripple-disc"></span></span>
-          <svg class="logo-visualiser" viewBox="{-diameter} {-diameter} {2 * diameter} {2 * diameter}">
-            {#each [0, 72, 144] as rot (rot)}
-              <path class="logo-visualiser-round" transform="rotate({rot})" d={visualiserPath} />
-            {/each}
-          </svg>
-          <span class="logo-button">
-            <span class="logo-visual">
-              <span class="logo-ball" style:box-shadow={ballShadow}>
-                <span class="logo-triangles" style:transform="scale({diameter / 460})">
-                  <Triangles variant="v2" width={460} height={460} unit="1px" seed={117} thickness={0.009} scaleAdjust={3} spawnRatio={1.4} top="#ff66ab" bottom="#b6346f" />
+          {#if shown > si * 4 + 2}
+            <span class="logo-ripple"><span class="logo-ripple-disc"></span></span>
+            <svg class="logo-visualiser" viewBox="{-diameter} {-diameter} {2 * diameter} {2 * diameter}">
+              {#each [0, 72, 144] as rot (rot)}
+                <path class="logo-visualiser-round" transform="rotate({rot})" d={visualiserPath} />
+              {/each}
+            </svg>
+          {/if}
+          {#if shown > si * 4 + 3}
+            <span class="logo-button">
+              <span class="logo-visual">
+                <span class="logo-ball" style:box-shadow={ballShadow}>
+                  <span class="logo-triangles" style:transform="scale({diameter / 460})">
+                    <Triangles variant="v2" width={460} height={460} unit="1px" seed={117} thickness={0.009} scaleAdjust={3} spawnRatio={1.4} top="#ff66ab" bottom="#b6346f" />
+                  </span>
+                  <span class="logo-flash"></span>
                 </span>
-                <span class="logo-flash"></span>
+                <span class="logo-face" style:font-size="{diameter * 0.128}px">osu!</span>
+                <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
               </span>
-              <span class="logo-face" style:font-size="{diameter * 0.128}px">osu!</span>
-              <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
             </span>
-          </span>
+          {/if}
         </div>
       </div>
     </div>
   {/each}
 
   <!-- A-N1：工具栏（`Toolbar.svelte`、`ToolbarClock.svelte`），PopIn 滑入中。 -->
-  <div class="toolbar">
-    <div class="toolbar-gradient"></div>
-    <div class="toolbar-inner">
-      {#each [0, 1, 2] as b (b)}
-        <span class="toolbar-btn">
-          <span class="btn-bg">
-            <span class="layer-state" class:on={b === 0}></span>
-            <span class="layer-hover" class:on={b === 1}></span>
-            <span class="layer-flash" class:on={b === 2}></span>
+  {#if shown > 8}
+    <div class="toolbar">
+      <div class="toolbar-gradient"></div>
+      <div class="toolbar-inner">
+        {#each [0, 1, 2] as b (b)}
+          <span class="toolbar-btn">
+            <span class="btn-bg">
+              <span class="layer-state" class:on={b === 0}></span>
+              <span class="layer-hover" class:on={b === 1}></span>
+              <span class="layer-flash" class:on={b === 2}></span>
+            </span>
+            <span class="btn-label">settings</span>
+            {#if b === 2}<span class="volume-display"><span class="volume-fill"></span></span>{/if}
           </span>
-          <span class="btn-label">settings</span>
-          {#if b === 2}<span class="volume-display"><span class="volume-fill"></span></span>{/if}
+        {/each}
+        <span class="clock">
+          <span class="analog">
+            <span class="hand hand-hour"></span>
+            <span class="hand hand-minute"></span>
+            <span class="hand hand-second"></span>
+            <span class="centre"></span>
+          </span>
+          <span class="digital"><span class="real-time">12:34:56</span><span class="runtime">running 0:01</span></span>
         </span>
-      {/each}
-      <span class="clock">
-        <span class="analog">
-          <span class="hand hand-hour"></span>
-          <span class="hand hand-minute"></span>
-          <span class="hand hand-second"></span>
-          <span class="centre"></span>
-        </span>
-        <span class="digital"><span class="real-time">12:34:56</span><span class="runtime">running 0:01</span></span>
-      </span>
-      <span class="badge">3</span>
+        <span class="badge">3</span>
+      </div>
     </div>
-  </div>
+  {/if}
 
   <!-- 全屏闪光（`App.svelte` 的 `.game-wide-flash`，片头交接给主菜单的那一刻）。 -->
-  <div class="game-wide-flash"></div>
+  {#if shown > 9}
+    <div class="game-wide-flash"></div>
+  {/if}
 
   <!-- 菜单光标（`MenuCursor.svelte`）。 -->
-  <div class="menu-cursor">
-    <svg class="arrow-body" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
-    <svg class="additive" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
-  </div>
+  {#if shown > 10}
+    <div class="menu-cursor">
+      <svg class="arrow-body" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
+      <svg class="additive" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
+    </div>
+  {/if}
 </div>
 
 <style>
