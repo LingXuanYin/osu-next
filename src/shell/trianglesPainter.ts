@@ -25,17 +25,20 @@ export type Rgba = readonly [number, number, number, number]
 /**
  * 计算值里的颜色串 → sRGB 0–1。Chromium 的计算值有 `rgb(r, g, b)`、`rgba(r, g, b, a)`（0–255），以及 `color-mix()` / 相对颜色解析出来的
  * `color(srgb r g b / a)`、`color(srgb-linear …)`（0–1）。认不出的返回 null。
+ * 各通道截到 0–1：相对颜色 `rgb(from … calc(r * 1.1) …)` 的计算值会留在色域外（如 `color(srgb 1.05 …)`），官方 `Lighten` / `Multiply`
+ * 在取色时就 `Math.Min(1, …)` 截断（`osu.Framework/Extensions/Color4Extensions/Color4Extensions.cs`，43n 评级小牌），先截再插值。
  */
 export function parseComputedColour(css: string): Rgba | null {
   const nums = css.match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi)?.map(Number)
   if (!nums || nums.length < 3) return null
-  const alpha = nums[3] ?? 1
-  if (css.startsWith('rgb')) return [nums[0]! / 255, nums[1]! / 255, nums[2]! / 255, alpha]
+  const unit = (v: number): number => Math.min(1, Math.max(0, v))
+  const alpha = unit(nums[3] ?? 1)
+  if (css.startsWith('rgb')) return [unit(nums[0]! / 255), unit(nums[1]! / 255), unit(nums[2]! / 255), alpha]
   if (css.startsWith('color(srgb-linear')) {
     const encode = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
-    return [encode(nums[0]!), encode(nums[1]!), encode(nums[2]!), alpha]
+    return [unit(encode(nums[0]!)), unit(encode(nums[1]!)), unit(encode(nums[2]!)), alpha]
   }
-  if (css.startsWith('color(srgb')) return [nums[0]!, nums[1]!, nums[2]!, alpha]
+  if (css.startsWith('color(srgb')) return [unit(nums[0]!), unit(nums[1]!), unit(nums[2]!), alpha]
   return null
 }
 

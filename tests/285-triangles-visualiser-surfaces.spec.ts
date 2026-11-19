@@ -21,8 +21,12 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5, trace
 
 /** A：每个三角纹实例至多一个合成层（改前每个三角形一个变换动画层，见文件头）。 */
 const MAX_LAYERS_PER_TRIANGLES = 1
-/** B：频谱环在主线程上的份额上限（ms / 2 s）。取值见 `c-tri.md` 285 一节：改前读数与改后读数两簇之间。 */
-const MAX_VISUALISER_MAIN_MS_PER_2S = 40
+/**
+ * B：频谱环在主线程上的份额上限（ms / 2 s，含冻住时一并停掉的分析器读数与振幅处理）。取值见 `c-tri.md` 285 一节：
+ * 改前（每帧重建 SVG）远端 ×3 读 337 / 307 / 301；改后（画布描中线）远端 ×3 读 47 / 49 / 28，冻住组自身的中位数在 ±50 上下抖。
+ * 上限取改前最小读数的四成（301 × 0.4 ≈ 120）：离改后最大读数还有 70 的余量（大于抖动），换回每帧重建 SVG 或逐帧填充四边形（中间版本远端 149–190）都会红。
+ */
+const MAX_VISUALISER_MAIN_MS_PER_2S = 120
 
 interface CdpLayer {
   layerId: string
