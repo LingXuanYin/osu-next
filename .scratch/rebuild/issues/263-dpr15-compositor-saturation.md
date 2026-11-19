@@ -1,6 +1,6 @@
 # 263：DPR 1.5 下选歌页合成线程接近饱和（复查 F-06）
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **类别**：bug（性能） · **区域**：选歌页 / 合成层
 **来源**：254（c-cold，2026-11-19），见 `close-2026-11-14/c-cold.md`，读数与工具在 `c-cold/`。
@@ -14,3 +14,22 @@
 分诊时决定是否做层级归因：
 - 读法：layer tree 与各层面积，以及 `will-change` / backdrop-filter 的分布；
 - 读数要成对，同一时段、同一负载。
+
+## Comments
+
+- 2026-11-19 leader 分诊：转为 ready-for-agent，以下为合同。
+
+## Agent Brief
+
+**Category:** bug
+**Summary:**
+1. 在 DPR 1.5 下做层级归因，看哪些层吃满了合成线程。要拿到的读数：layer tree、各层面积，`will-change` / `backdrop-filter` / `filter` 的分布，以及合成线程忙时。
+2. 改前改后成对比较：同一时段、同一负载、真实感的合成重库夹具，不能用真实谱面。
+3. 按原因修：去掉不必要的合成层，或缩小大面积的模糊层，等等。外观要照官方结构不变，截图三轮核对。
+
+先红：DPR 1.5 下 2 s 窗口内合成线程忙时的上限，判据依据改前读数。
+**Acceptance criteria:**
+- [ ] 报告给出层级归因。
+- [ ] 能修的部分，先红改前红、改后绿（远端 ×3，或本机 `--gpu` 成对）。
+- [ ] 视觉三轮；impeccable detect 处理完。
+- [ ] 43 系选歌页 spec、252、261、276 远端全绿；`npm run check` 退出 0。
