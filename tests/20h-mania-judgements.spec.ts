@@ -344,6 +344,12 @@ function expectLegacyHit(j: JudgementReading, g: Geometry, centreX: number, scor
  * 所以 `ageMs` 与目标的差可以是 起点与处理时刻之差（倒带撤销的时刻、deliveryKeyMs 的单调钳位，最多约 1 ms）加 0.1 ms。
  */
 const SETTLE_MS = 0.1
+// 像素容差（逐通道最大差，0–255）。令牌色的文字核心像素与期望的差，47j 在可用构建上逐次读 annotation（`colour`，颜色用例每次写进去的「像素最接近 … 逐通道差 N」）：
+//   · 本机 `--gpu`：ANGLE D3D11，RTX 4060 Laptop（`tools/local/chromium-gpu-args.mjs` 的 Windows 支），×8 次，Good 与 Perfect 每次都是 1（共 16 个读数，没有 0、没有 ≥ 2）；
+//   · 远端 `<remote-runner>`：ANGLE gl-egl，RTX 4090 D，×1 次，Good 与 Perfect 都是 1。
+//   差 1 是 8 位通道的取整（令牌取整成 tint、加色混合与列背景相加后再截断），不是系统性偏低。更早记在这里的「差 1 与 3」和门禁修 20j 转述的「3–6」都没有复现，也没有留下
+//   当时的读数（构建、读数时刻、后端都无记录），来由查不到，这里不做推断；本次所有读数都远低于 6，所以没有需要追查的偏差。
+// 白字或灰字在缺陷构建上实测差 34 与 53（副本 20h-d2 的颜色用例），所以 8 仍能分开它们（40 会把浅紫令牌的白字也当成通过）；容差不动。
 const PIXEL_TOL = 8
 
 async function seekAndRead(page: Page, targetMs: number): Promise<JudgementReading[]> {

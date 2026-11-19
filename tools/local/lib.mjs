@@ -1,3 +1,11 @@
+// tools/local/ 两个脚本（e2e.mjs、shot.mjs）共用的小工具。
+//
+// 2026-10-12 起开发回到本机（CLAUDE.md「执行环境」），这两个脚本走「槽位 + 端口」约定与
+// 统一的截图脚本契约，全部在本机跑。
+// 子进程一律用 node 直接起 vite / playwright 的 JS 入口，不经 npx 与 shell——这样记下的 PID
+// 就是真正的服务进程，收尾时按 PID 连同子进程树一起结束，不按进程名批量结束任何东西。
+// 子进程的临时目录指进 .tmp/<槽位>-tmp（见 slotTempEnv），因为 Playwright 的浏览器 profile 与 transform cache
+// 默认落在系统临时目录，而本仓不往工作区外写文件。
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
