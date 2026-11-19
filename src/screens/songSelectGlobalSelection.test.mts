@@ -665,3 +665,146 @@ test('#28 驱动·提交抛异常（补）：循环停下；下一次入队重�
   assert.deepEqual(feed(src, frames(5 * FRAME, 5), commits), [0, 0, 0, 0, 1])
   assert.deepEqual(commits, ['B'])
 })
+
+// ---- 273：帧率计每帧更新（官方 `FramedClock.ProcessFrame` 每帧都跑，`FramedClock.cs:73-84`） ------------------
+
+/** 帧率计由「常驻帧」喂（`ambient`）：防抖循环不在跑的帧也进帧率计。 */
+function ambientHarness(now = 0, keyHeld = false) {
+  const src = fakeFrameSource(now)
+  const commits: string[] = []
+  const state = { current: null as string | null, keyHeld }
+  const loop = createGlobalSelectionLoop<string>({
+    source: () => src,
+    ambient: src,
+    keyHeld: () => state.keyHeld,
+    current: () => state.current,
+    equals: (a, b) => a === b,
+    commit: (target) => {
+      commits.push(target)
+      state.current = target
+    },
+  })
+  return { src, loop, commits, state }
+}
+
+test('#29 帧率计·防抖开始之前空跑的帧也进帧率计：10 帧 32 Hz 之后（9 个间隔、第 9 次调用满窗口）fps = 32', () => {
+  const h = ambientHarness(0)
+  h.loop.run()
+  assert.equal(h.src.outstanding, 1)
+  assert.equal(h.loop.fps, 0)
+  const fpsAfterEach: number[] = []
+  for (const t of frames(0, 10)) {
+    h.src.fire(t)
+    fpsAfterEach.push(h.loop.fps)
+  }
+  // 第 1 帧没有上一帧，不喂；第 2–9 帧是前 8 个间隔（窗口里 8 帧），第 10 帧是第 9 次调用，结算窗口：ceil(8×1000/250)=32。
+  assert.deepEqual(fpsAfterEach, [0, 0, 0, 0, 0, 0, 0, 0, 0, 32])
+  assert.equal(h.loop.running, false, '没有待决：防抖循环没在跑，常驻帧仍在')
+  assert.equal(h.src.outstanding, 1)
+})
+
+test('#30 帧率计·开始后头几帧的计时与官方一致：空跑 10 帧后入队，首帧晚了 400 ms，只计 31.25（fps=32 截断），第 5 帧才到点', () => {
+  const h = ambientHarness(0)
+  h.loop.run()
+  for (const t of frames(0, 10)) h.src.fire(t)
+  assert.equal(h.loop.fps, 32)
+  const at = 10 * FRAME
+  h.src.setNow(at)
+  h.loop.queue('A')
+  assert.equal(h.src.outstanding, 1, '常驻帧就是防抖的帧：入队不另外请求')
+  assert.equal(h.src.requests, 11)
+  // 截断：400 ms 的一帧只算 1000/32。没有提前喂帧时 fps 仍是 0，这一帧按 400 计，当场提交。
+  h.src.fire(at + 400)
+  assert.deepEqual(h.commits, [])
+  assert.equal(h.loop.pending, 'A')
+  // 之后每帧 31.25：累计 31.25（截断那帧）+ 31.25×3 = 125，第 4 帧不到点，第 5 帧 156.25 到点。
+  let t = at + 400
+  for (let i = 0; i < 3; i++) h.src.fire((t += FRAME))
+  assert.deepEqual(h.commits, [])
+  h.src.fire((t += FRAME))
+  assert.deepEqual(h.commits, ['A'])
+  assert.equal(h.src.outstanding, 1, '提交后防抖停下，常驻帧继续')
+  assert.equal(h.loop.running, false)
+})
+
+test('#31 帧率计·dispose 停常驻帧并取消请求，run 再起；cancel 只清防抖，不停常驻帧', () => {
+  const h = ambientHarness(0)
+  h.loop.run()
+  h.loop.run() // 重复调用幂等，不多请求
+  assert.equal(h.src.requests, 1)
+  for (const t of frames(0, 10)) h.src.fire(t)
+  assert.equal(h.loop.fps, 32)
+  h.loop.queue('A')
+  h.loop.cancel()
+  assert.equal(h.src.outstanding, 1, 'cancel 之后常驻帧还在')
+  assert.deepEqual(h.src.cancelled, [])
+  h.loop.queue('B')
+  h.loop.dispose()
+  assert.equal(h.src.outstanding, 0)
+  assert.equal(h.loop.pending, null)
+  assert.equal(h.loop.running, false)
+  // 停着的空档不进帧率计：再起之后第一帧不喂。
+  h.src.setNow(10_000)
+  h.loop.run()
+  assert.equal(h.src.outstanding, 1)
+  const fpsAfterEach: number[] = []
+  for (const t of frames(10_000, 3)) {
+    h.src.fire(t)
+    fpsAfterEach.push(h.loop.fps)
+  }
+  assert.deepEqual(fpsAfterEach, [32, 32, 32])
+})
+
+test('#32 帧率计·帧源不是常驻帧源（测试注入）：防抖走自己的帧请求、自己的帧率计，常驻帧不被动', () => {
+  const ambient = fakeFrameSource(0)
+  const injected = fakeFrameSource(0)
+  const commits: string[] = []
+  const loop = createGlobalSelectionLoop<string>({
+    source: () => injected,
+    ambient,
+    keyHeld: () => false,
+    current: () => null,
+    equals: (a, b) => a === b,
+    commit: (target) => {
+      commits.push(target)
+    },
+  })
+  loop.run()
+  for (const t of frames(0, 10)) ambient.fire(t)
+  assert.equal(loop.fps, 32)
+  loop.queue('A')
+  assert.equal(ambient.outstanding, 1)
+  assert.equal(injected.outstanding, 1)
+  // 自己的帧率计从 0 起：首帧 400 ms 不截断，当场提交（与 273 之前的行为一致，43m-c 的注入用例依赖它）。
+  injected.fire(400)
+  assert.deepEqual(commits, ['A'])
+  assert.equal(injected.outstanding, 0)
+  assert.equal(ambient.outstanding, 1)
+})
+
+test('#33 帧率计·常驻帧里提交抛异常：防抖停下，常驻帧仍在，下一次入队照常', () => {
+  const src = fakeFrameSource(0)
+  const commits: string[] = []
+  let broken = true
+  const loop = createGlobalSelectionLoop<string>({
+    source: () => src,
+    ambient: src,
+    keyHeld: () => false,
+    current: () => null,
+    equals: (a, b) => a === b,
+    commit: (target) => {
+      if (broken) throw new Error('提交失败')
+      commits.push(target)
+    },
+  })
+  loop.run()
+  loop.queue('A')
+  assert.throws(() => feed(src, frames(0, 5), commits), /提交失败/)
+  assert.equal(loop.running, false)
+  assert.equal(src.outstanding, 1, '常驻帧不因提交失败而断')
+  broken = false
+  src.setNow(5 * FRAME)
+  loop.queue('B')
+  assert.deepEqual(feed(src, frames(5 * FRAME, 5), commits), [0, 0, 0, 0, 1])
+  assert.deepEqual(commits, ['B'])
+})
