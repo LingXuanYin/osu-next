@@ -237,6 +237,57 @@ test.describe('253 E-N3 改键冲突提示', () => {
     await closeKeybindsSubPanel(page)
     expect(errors).toEqual([])
   })
+
+  // 264：键盘默认动作照官方 `KeyBindingConflictPopover.OnPressed`（`KeyBindingConflictPopover.cs:156-165`）：`GlobalAction.Select`（Enter / 小键盘 Enter / Space，
+  // `GlobalActionContainer.cs:92-94`）且不是按键重复 ⇒ `applyNew()`；Esc = `Popover.OnKeyDown`（osu-framework `Popover.cs:30-38`）/ `OsuPopover.OnPressed` 的 Back（`OsuPopover.cs:73-88`）⇒ 收起 = 保留原绑定。
+  // 官方弹层自己持有焦点（`Popover.RequestsFocus`），按钮不持焦点，所以 Enter 落在哪都是「应用新绑定」。
+  //   拔线：初始焦点改回「保留原绑定」或去掉 Enter 处理 ⇒ 前两条红。
+  test('弹出后直接按 Enter = 应用新绑定（不用先移焦点），初始焦点在弹层本身', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await openSettings(page)
+    await openKeybindsSubPanel(page)
+    await makeConflict(page)
+    await expect(popover(page), '初始焦点是弹层本身（官方弹层持焦点），不在任何一颗按钮上').toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(popover(page)).toHaveCount(0)
+    await expect(slotOf(page, 'leftButton')).toHaveText('X')
+    await expect(slotOf(page, 'rightButton')).toHaveText('(空)')
+    expect(errors).toEqual([])
+  })
+
+  for (const key of ['NumpadEnter', 'Space']) {
+    test(`${key} 同样是「选择」动作：应用新绑定`, async ({ page }) => {
+      const errors = collectPageErrors(page)
+      await openSettings(page)
+      await openKeybindsSubPanel(page)
+      await makeConflict(page)
+      await page.keyboard.press(key)
+      await expect(popover(page)).toHaveCount(0)
+      await expect(slotOf(page, 'leftButton')).toHaveText('X')
+      await expect(slotOf(page, 'rightButton')).toHaveText('(空)')
+      expect(errors).toEqual([])
+    })
+  }
+
+  test('按键重复不算（官方 `!e.Repeat`）；Esc = 保留原绑定，两处键位都没变', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await openSettings(page)
+    await openKeybindsSubPanel(page)
+    await makeConflict(page)
+    // 按住 Enter 产生的重复 keydown：不该应用（常见路径：用 Enter 作新绑定，按住略久，弹层出来后还会收到重复事件）。
+    await popover(page).evaluate((el) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true, bubbles: true, cancelable: true }))
+    })
+    await page.waitForTimeout(150)
+    await expect(popover(page)).not.toHaveAttribute('inert', '')
+    await expect(slotOf(page, 'rightButton')).toHaveText('X')
+    await page.keyboard.press('Escape')
+    await expect(popover(page)).toHaveCount(0)
+    await expect(slotOf(page, 'leftButton')).toHaveText('Z')
+    await expect(slotOf(page, 'rightButton')).toHaveText('X')
+    await expect(page.getByTestId('keybinds-panel'), 'Esc 只收弹层，不关子面板').toBeVisible()
+    expect(errors).toEqual([])
+  })
 })
 
 // ---- E-N4 ----
