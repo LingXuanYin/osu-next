@@ -96,6 +96,36 @@ export function prewarmDrawerFrame(el: HTMLElement): boolean {
   return true
 }
 
+// ---- 280：预编里的聚焦要让 190 守卫认得 ----
+// `App.svelte` 的 190 守卫在抽屉收起期间遇到抽屉里的 `focusin` 就立刻 `blur()`（官方 `SettingsPanel.cs:190-191`：收起后抽屉里的东西拿不到焦点）。
+// 230 / 253 的预编偏偏要在收起的抽屉里聚焦搜索框：焦点环样式（全站 `:focus-visible` 环，`app.css`）、`:focus` 的样式失效与文本输入客户端的初始化，都要有一次真的聚焦才算得到，
+// 在同一个同步段里被守卫 blur 掉，焦点态的样式从没被算过、画过（远端：`tests/280` 改前，`focusin` 冒泡到 document 时搜索框已不是 `activeElement`）。
+// 做法：预编自己聚焦时把目标登记在这里，守卫只对「登记的那一个元素」放行；别的元素、登记之外的 `focusin` 照旧被 blur。登记只覆盖预编自己的 `focus()` 调用与随后持有焦点的那几帧。
+// 持有期间按键会落进这个看不见的输入框（最长两帧，约 33 ms）：每次聚焦之前都先查页面没有别的焦点；抽屉被打开（`slideDrawer` → `cancelDrawerGhost`）、离开所在屏时立即释放。
+let warmFocusTarget: EventTarget | null = null
+
+/** 守卫问：这个 `focusin` 的目标是不是预编此刻登记的那个搜索框。是就放行，不 blur。 */
+export function isDrawerWarmFocus(target: EventTarget | null): boolean {
+  return warmFocusTarget !== null && target === warmFocusTarget
+}
+
+/** 登记并聚焦；没聚上（元素不可聚焦）就撤销登记。返回是否持有焦点。 */
+function focusForWarm(search: HTMLInputElement): boolean {
+  warmFocusTarget = search
+  search.focus({ preventScroll: true })
+  if (document.activeElement === search) return true
+  warmFocusTarget = null
+  return false
+}
+
+/**
+ * 撤销登记并还焦点。只在焦点还在这个搜索框上时 blur。撤副本发生在 `slideDrawer` 写 `data-shown` 之前，抽屉打开后 `handleOpened` 才会聚焦这个框，所以这里不会收走真实焦点。
+ */
+function releaseWarmFocus(search: HTMLInputElement): void {
+  if (warmFocusTarget === search) warmFocusTarget = null
+  if (document.activeElement === search) search.blur()
+}
+
 /**
  * 230：把「第一次聚焦设置搜索框」的一次性成本摊到空闲期。远端按 API 计时（冷 / 暖同一页）：冷启动点击任务里 `focus()` 18.3 ms，暖态 2.2 ms，其余 API 冷暖无差；
  * 探针 22 在页面上先聚焦再失焦一个临时输入框，冷 `focus()` 降到 3.4 ms。首次聚焦输入框要付样式（`:focus` / `:focus-visible`）与文本输入客户端的初始化。要在 `data-leaving` 已打上（内容参与渲染）时调。
@@ -106,8 +136,10 @@ export function prewarmDrawerFocus(el: HTMLElement): boolean {
   if (active !== null && active !== document.body && active !== document.documentElement) return false
   const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
   if (!search) return false
-  search.focus({ preventScroll: true })
-  if (document.activeElement === search) search.blur()
+  // 280：登记之后聚焦，守卫放行；读一次 `outline-style` 把带着 `:focus` / `:focus-visible` 的样式在这里算掉（`focus()` 只标脏，不立刻重算），再失焦。同一个同步段里，没有按键能插进来。
+  if (!focusForWarm(search)) return false
+  void getComputedStyle(search).outlineStyle
+  releaseWarmFocus(search)
   return true
 }
 
@@ -146,7 +178,10 @@ const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimation
  * 抽屉在这期间被打开（`slideDrawer` 调 `cancelDrawerGhost`）、或 `data-shown` 已写，立即撤干净。每一步各等两个渲染帧，期间所有指针事件穿透。
  * 只在抽屉从没展开过（`data-shown` 未写）时做；做完一整套就不再做。返回是否做完了整套。
  */
-export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 0): Promise<boolean> {
+export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 0, signal?: AbortSignal): Promise<boolean> {
+  // 280：做完一整套就不再做；离开又回到所在屏时 App 会再调一次，这里直接返回。`signal` 是 App 在离开主菜单 / 选歌页时拉的：每个等待之后都看一眼，副本本身由 `cancelDrawerGhost` 撤。
+  if (rasterWarmed.has(el)) return false
+  const stopped = (): boolean => signal?.aborted === true
   // 278：入口只在分区挂齐那一次被调用，早退就再没有机会，所以「别人占着 `data-leaving`」不能当早退理由：
   // 230 的预热帧（`prewarmDrawerFrame`，两层 rAF）在字体就绪后会再来一次，打上 `data-leaving` 撑两帧，原先的检查恰好落进去的概率接近 1（远端 ×5 每次如此，`tests/278`）。
   // 这里 `shown` 还没写、也不是自己的副本时，`data-leaving` 只可能是预热帧打的，它自己会摘：等它摘掉再往下走。
@@ -155,16 +190,18 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   for (let attempt = 0; attempt < RASTER_ENTRY_ATTEMPTS; attempt++) {
     const quietLeft = quietUntil - performance.now()
     if (quietLeft > 0) await new Promise<void>((resolve) => setTimeout(resolve, quietLeft))
+    if (stopped()) return false
     await nextFrame()
     await nextFrame()
     await nextFrame()
+    if (stopped()) return false
     if (document.fonts && document.fonts.status === 'loading') await document.fonts.ready
     await new Promise<void>((resolve) => {
       const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
       if (idle) idle(() => resolve(), { timeout: 1000 })
       else setTimeout(resolve, 100)
     })
-    if (el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
+    if (stopped() || el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
     if (el.dataset.leaving === undefined) break
     if (attempt === RASTER_ENTRY_ATTEMPTS - 1) return false
   }
@@ -194,17 +231,18 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   undo.push(() => {
     body.scrollTop = scrollBefore
   })
-  const aborted = (): boolean => cancelled || el.dataset.shown !== undefined
+  const aborted = (): boolean => cancelled || stopped() || el.dataset.shown !== undefined
   await nextFrame()
   await nextFrame()
   // 搜索框聚焦时的样式（焦点环）也是首次光栅：页面没有别的焦点时才做，画两帧再失焦。
   const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
   const active = document.activeElement
-  if (search && (active === null || active === document.body || active === document.documentElement)) {
-    search.focus({ preventScroll: true })
+  // 280：登记之后聚焦（190 守卫认得），持有两帧让焦点环真的被画一遍；中途撤副本（打开抽屉、离开所在屏）时 undo 里释放。
+  if (!aborted() && search && (active === null || active === document.body || active === document.documentElement) && focusForWarm(search)) {
+    undo.push(() => releaseWarmFocus(search))
     await nextFrame()
     await nextFrame()
-    if (document.activeElement === search) search.blur()
+    releaseWarmFocus(search)
   }
   for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
     if (aborted()) break
@@ -219,9 +257,11 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
     undo.push(() => screen.classList.remove('subpanel-open'))
     await new Promise<void>((resolve) => setTimeout(resolve, 800))
     await nextFrame()
-    screen.classList.remove('subpanel-open')
-    await new Promise<void>((resolve) => setTimeout(resolve, 800))
-    await nextFrame()
+    if (!aborted()) {
+      screen.classList.remove('subpanel-open')
+      await new Promise<void>((resolve) => setTimeout(resolve, 800))
+      await nextFrame()
+    }
   }
   const complete = !aborted()
   cancel()
