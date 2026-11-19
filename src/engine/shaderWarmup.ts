@@ -5,9 +5,33 @@
 // 这里在载入期（过渡屏还在、游玩没开始）把每条管线各画一次到一张 1×1 的离屏纹理上，之后游玩里同一程序直接复用。
 // 每条管线单独一个任务（中间让出），冷缓存下一个程序远端约 100 ms：全挤在一个任务里，过渡屏的动画会停一大段（C-06 / F-05 的同类问题）。
 
-import { AlphaFilter, Container, Graphics, Mesh, MeshGeometry, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js'
-import { SmoothPathView } from './smoothPathView.ts'
-import { ClippedSprite, SmoothShapes, WorldCircleClip } from './smoothShapesView.ts'
+//
+// 247：启动期预建的应用在挂载之前就把同一批程序链好、装进 Pixi 的程序表（`linkGameplayPrograms`）；
+// 这一遍里 Pixi 不再链接它们，只剩建缓冲、绑定之类的小活。游玩屏自己建的应用（预建失败、池里的被毁掉之后）没有那一步，这一遍照旧同步编。
+
+import {
+  AlphaFilter,
+  Container,
+  DefaultBatcher,
+  GlProgramData,
+  Graphics,
+  Mesh,
+  MeshGeometry,
+  RenderTexture,
+  Sprite,
+  Texture,
+  defaultValue,
+  extractAttributesFromGlProgram,
+  getUboData,
+  getUniformData,
+  type GlProgram,
+  type Renderer,
+  type WebGLRenderer,
+} from 'pixi.js'
+import { officialBlurGlProgram } from './backdrop/blurFilter.ts'
+import { issuePrograms, type ProgramSource } from './shaderPrelink.ts'
+import { SmoothPathView, smoothPathGlPrograms } from './smoothPathView.ts'
+import { ClippedSprite, SmoothShapes, WorldCircleClip, smoothShapeGlPrograms } from './smoothShapesView.ts'
 
 /** 每条管线的最小样本：合批的 Graphics / Sprite（批处理程序）、不合批的 Graphics（GraphicsPipe 自己的程序）、Mesh、带 AlphaFilter 的容器（滤镜程序与它的离屏回合）、平滑路径与抗锯齿图元（173）。 */
 const SAMPLES: ReadonlyArray<() => Container> = [
@@ -51,6 +75,80 @@ const SAMPLES: ReadonlyArray<() => Container> = [
 ]
 
 const yieldTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+/**
+ * 247：上面这些管线（加上游玩场景的背景模糊）实际用到的 WebGL 程序。合批的 Sprite / Graphics 用批处理器的默认程序（Pixi 的 `DefaultBatcher` 在模块里只建一个，
+ * 这里先建一个批处理器，之后渲染用的就是这一个程序对象）；不合批的 Graphics、不带自定义着色器的 Mesh 用各自管线适配器的程序（Pixi 内部字段，取不到就跳过：
+ * 那一条照旧在逐条渲染时同步编）；其余是滤镜与本仓自定义图元的程序。
+ */
+function gameplayPrograms(renderer: WebGLRenderer): GlProgram[] {
+  const pipes = renderer.renderPipes as unknown as { graphics?: { _adaptor?: { shader?: { glProgram?: GlProgram } } }; mesh?: { _adaptor?: { _shader?: { glProgram?: GlProgram } } } }
+  const programs: Array<GlProgram | undefined> = [
+    new DefaultBatcher({ maxTextures: renderer.limits.maxBatchableTextures }).shader.glProgram,
+    pipes.graphics?._adaptor?.shader?.glProgram,
+    pipes.mesh?._adaptor?._shader?.glProgram,
+    new AlphaFilter().glProgram,
+    ...smoothPathGlPrograms(),
+    ...smoothShapeGlPrograms(),
+    officialBlurGlProgram(),
+  ]
+  return programs.filter((p): p is GlProgram => p !== undefined && !!p.vertex && !!p.fragment)
+}
+
+/** Pixi 着色器系统里按 `GlProgram._key` 存链好的程序的表（内部字段；`GlShaderSystem._getProgramData` 先查它，查不到才自己同步链接）。 */
+type ProgramTable = Record<string, GlProgramData | undefined>
+
+/**
+ * 247：把提前链好的程序装进 Pixi 的程序表，Pixi 第一次用到时直接取，不再同步链接。装法与 Pixi 自己的 `generateProgram` 链接之后那几步逐句相同
+ * （`pixi.js` 8.19 `rendering/renderers/gl/shader/program/generateProgram.mjs`：读属性、uniform、uniform 块，取 uniform 位置与默认值）。
+ * 链接失败、表里已经有了（Pixi 抢先链过）、或拿不到表时不收，交回去删掉，Pixi 照旧自己链。
+ */
+function adoptInto(table: ProgramTable, gl: WebGL2RenderingContext | WebGLRenderingContext, program: GlProgram, webGLProgram: WebGLProgram): boolean {
+  if (table[program._key] || !gl.getProgramParameter(webGLProgram, gl.LINK_STATUS)) return false
+  program._attributeData = extractAttributesFromGlProgram(webGLProgram, gl, !/^[ \t]*#[ \t]*version[ \t]+300[ \t]+es[ \t]*$/m.test(program.vertex ?? ''))
+  program._uniformData = getUniformData(webGLProgram, gl)
+  program._uniformBlockData = getUboData(webGLProgram, gl as WebGL2RenderingContext)
+  const uniformData: Record<string, { location: WebGLUniformLocation; value: number | boolean | Float32Array | Int32Array | Uint32Array | boolean[] }> = {}
+  for (const name in program._uniformData) {
+    const data = program._uniformData[name]!
+    uniformData[name] = { location: gl.getUniformLocation(webGLProgram, name)!, value: defaultValue(data.type, data.size) }
+  }
+  table[program._key] = new GlProgramData(webGLProgram, uniformData)
+  return true
+}
+
+/**
+ * 247：游玩用到的程序全部发出去链接，再逐个收进 Pixi 的程序表（见 `shaderPrelink.ts`）。同步：主线程等到链完，只在挂载之前调（`PixiApp.ts` 的启动期预建）。
+ * 不会抛。
+ */
+export function linkGameplayPrograms(renderer: Renderer): void {
+  try {
+    const webgl = renderer as WebGLRenderer
+    const gl = webgl.gl
+    const table = (webgl.shader as unknown as { _programDataHash?: ProgramTable })._programDataHash
+    const sources: ProgramSource[] = gameplayPrograms(webgl).map((program) => ({
+      vertex: program.vertex!,
+      fragment: program.fragment!,
+      // 装之前再确认一次：上下文没换（换了 Pixi 会换一张新表）、表还在。
+      adopt: (webGLProgram) => {
+        const current = (webgl.shader as unknown as { _programDataHash?: ProgramTable })._programDataHash
+        return !!table && current === table && webgl.gl === gl && adoptInto(table, gl, program, webGLProgram)
+      },
+    }))
+    const start = performance.now()
+    const pending = issuePrograms(gl, sources)
+    const adopted = pending.collect(() => true)
+    prelinkLog.push({ parallel: pending.parallel, issued: pending.issued, adopted, ms: Math.round(performance.now() - start), at: Math.round(performance.now()) })
+  } catch (error) {
+    console.warn('[shaderWarmup] prelinking gameplay programs failed; programs compile on first use instead:', error)
+  }
+}
+
+/** 247：预链接的结果（只读诊断；`window.__owShaderPrelink()` 读副本）。 */
+const prelinkLog: Array<{ parallel: boolean; issued: number; adopted: number; ms: number; at: number }> = []
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { __owShaderPrelink?: () => unknown }).__owShaderPrelink = () => prelinkLog.slice()
+}
 
 /**
  * 逐条画一遍。`alive()` 为假（游玩屏已经卸载、Pixi 应用已销毁）时停下。从不抛：预热失败只意味着游玩里第一次用到时再编译。

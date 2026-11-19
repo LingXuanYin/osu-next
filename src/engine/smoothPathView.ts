@@ -124,6 +124,12 @@ const programs = (): { prepass: GlProgram; colour: GlProgram } => {
   return { prepass: prepassProgram, colour: colourProgram }
 }
 
+/** 247：本文件的两个程序（启动期后台预链接用，`shaderWarmup.ts`）。只在浏览器里调。 */
+export function smoothPathGlPrograms(): GlProgram[] {
+  const p = programs()
+  return [p.prepass, p.colour]
+}
+
 const STRIDE_BYTES = SMOOTH_PATH_VERTEX_FLOATS * 4
 
 /** 1 × width 的路径纹理：像素已预乘（`smoothPathTexturePixels`），线性采样、夹边。 */
