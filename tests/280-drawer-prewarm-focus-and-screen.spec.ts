@@ -1,12 +1,16 @@
 // 280：设置抽屉预编副本的两处缺口（278 旁支，`close-2026-11-14/c-drawerwarm.md`）。
 //
-// 1. 焦点预编被 190 守卫吞掉：`drawerAnimator.ts` 里 230 的 `prewarmDrawerFocus` 与 253 副本的 `search.focus()` 都在抽屉收起期间聚焦搜索框，
-//    而 `App.svelte` 的 190 守卫在抽屉收起时遇到抽屉内的 `focusin` 就立刻 `blur()`：焦点环样式（全站 `:focus-visible` 环，`app.css`）从没被算过、画过。官方依据：`SettingsPanel.cs:190-191`。
-//    判据：document 上的冒泡阶段 `focusin` 监听（晚于抽屉自己的守卫）读到搜索框仍是 `activeElement`；副本运行期间有帧是「搜索框持有焦点且焦点环样式已生效」。
+// 1. 焦点环预编没生效：原先 230 的 `prewarmDrawerFocus` 与 253 副本都想靠真聚焦搜索框来预编焦点环，被 `App.svelte` 的 190 守卫当场 blur（官方 `SettingsPanel.cs:190-191`），环从没被画过；
+//    而靠放行守卫、真持有焦点两帧的做法，玩家在主菜单上按的键会被看不见的搜索框吞掉（leader 裁定退回）。
+//    Skia 程序取决于画出来的东西（outline 的形状、颜色、偏移），与 `:focus-visible` 这个伪类无关：现在副本给搜索框套 `.warm-focus-ring`，它与 `:focus-visible` 写在同一条规则里（`app.css`，选择器 `:focus-visible, .warm-focus-ring`），
+//    全程不碰 `document.activeElement`。
+//    判据：副本期间搜索框带着环类、计算样式是焦点环的那一套（solid、2px、偏移 2px、颜色 `--focus-ring`）；样式表里确有一条同时含两个选择器的规则；
+//    抽屉里的元素从未持有焦点（没有 `focusin`，逐帧 `activeElement` 不在抽屉里）；230 的同步预热也套过一次环类；预编期间主菜单收到键盘（Initial 态任意键展开）。
 // 2. 副本不看当前所在屏：片头之后的预编期间玩家若已进了游玩，副本照样把抽屉挪进视口画一遍。
 //    判据：预编副本（行内 `opacity: 0.001`）在游玩过渡屏 / 游玩屏上一帧也不该出现，抽屉的 `data-leaving` 也不该留着；回到选歌页之后预编续上并走完。
+// 3. 撤副本时不收走真实焦点：玩家在副本的环阶段打开设置，设置自己聚焦的搜索框不得被副本的收尾 blur（123 B / I 远端偶发红的原因，见报告）；新做法下副本不持有焦点，这条保留作回归。
 //
-// 拔线：删掉 `App.svelte` 守卫里的 `isDrawerWarmFocus` 放行 → 1 的两条红；删掉预编 effect 里的屏幕判断与 cleanup → 2 红。
+// 拔线：`app.css` 里把 `.warm-focus-ring` 从选择器里拿掉 → 1 红；副本 / 230 预热不套环类 → 1 红；预编 effect 里删屏幕判断与 cleanup → 2 红。
 //
 //   node tools/local/e2e.mjs c-drawerwarm2 42791 --gpu tests/280-drawer-prewarm-focus-and-screen.spec.ts
 import { test, expect, type Page } from '@playwright/test'
@@ -21,34 +25,73 @@ test.use({ viewport: { width: 1280, height: 720 } })
 /** 副本从开始到走完不会超过多久（278：主菜单挂上 2 s 静默 + 约 2.5–5 s 的逐分区与子面板）。 */
 const DEADLINE_MS = 15_000
 
+interface RingStyle {
+  outlineStyle: string
+  outlineWidth: string
+  outlineOffset: string
+  outlineColor: string
+}
+
 interface Probe {
-  /** document 冒泡阶段读到的搜索框 focusin：此刻搜索框是否仍是 activeElement（晚于抽屉上的 190 守卫，守卫若 blur 了这里就是 false）；`ghost` 是副本是否在跑。 */
-  focusins: Array<{ held: boolean; ghost: boolean }>
-  /** 副本在跑的帧数；其中搜索框持有焦点且焦点环样式生效的帧数；游玩过渡屏 / 游玩屏在场的帧数。 */
+  /** 抽屉里的元素收到过几次 focusin（预编期间应为 0：不靠真聚焦）。 */
+  focusinsInDrawer: number
+  /** `activeElement` 在抽屉里的帧数。 */
+  activeInDrawerFrames: number
+  /** 副本在跑的帧数；游玩过渡屏 / 游玩屏在场的帧数。 */
   ghostFrames: number
-  ringFrames: number
   ghostFramesOffScreen: number
+  /** 副本期间搜索框带环类的帧数，以及第一帧读到的计算样式。 */
+  ringClassFrames: number
+  ringStyle: RingStyle | null
+  /** 搜索框的环类被加上又摘掉的次数（`MutationObserver` 看 class 的旧值）：230 的同步预热一次、副本一次。 */
+  ringCycles: number
   /** 副本第一次出现的 `performance.now()`；游玩屏第一次出现的 `performance.now()`。 */
   ghostStartAt: number | null
   playSeenAt: number | null
-  /** 280 第三条：副本持有搜索框焦点的那一帧里，探针从页内点一下工具栏「设置」。`arm` 置位后才点；`opened` 记点过了。 */
+  /** 第三条：副本环阶段里从页内点工具栏「设置」。`arm` 置位后才点；`opened` 记点过了。 */
   arm: boolean
   opened: boolean
+  /** 第四条：副本环阶段里按一个键（落到当前焦点元素上，没有焦点就落到 body，与真实按键一致）。 */
+  armKey: boolean
+  keyed: boolean
 }
 
 async function installProbe(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const probe: Probe = { focusins: [], ghostFrames: 0, ringFrames: 0, ghostFramesOffScreen: 0, ghostStartAt: null, playSeenAt: null, arm: false, opened: false }
+    const probe: Probe = {
+      focusinsInDrawer: 0,
+      activeInDrawerFrames: 0,
+      ghostFrames: 0,
+      ghostFramesOffScreen: 0,
+      ringClassFrames: 0,
+      ringStyle: null,
+      ringCycles: 0,
+      ghostStartAt: null,
+      playSeenAt: null,
+      arm: false,
+      opened: false,
+      armKey: false,
+      keyed: false,
+    }
     ;(window as unknown as { __ow280: Probe }).__ow280 = probe
     const drawerOf = (): HTMLElement | null => document.querySelector<HTMLElement>('.settings-overlay')
     const isGhost = (d: HTMLElement | null): boolean => d !== null && d.style.opacity === '0.001'
-    document.addEventListener('focusin', (e) => {
-      const target = e.target
-      if (!(target instanceof HTMLElement) || target.getAttribute('data-testid') !== 'settings-search') return
-      probe.focusins.push({ held: document.activeElement === target, ghost: isGhost(drawerOf()) })
-    })
+    document.addEventListener(
+      'focusin',
+      (e) => {
+        if (e.target instanceof Node && drawerOf()?.contains(e.target)) probe.focusinsInDrawer++
+      },
+      true,
+    )
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.target instanceof HTMLElement && r.target.getAttribute('data-testid') === 'settings-search' && (r.oldValue ?? '').includes('warm-focus-ring')) probe.ringCycles++
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true })
     const sample = (): void => {
       const drawer = drawerOf()
+      const active = document.activeElement
+      if (drawer && active && drawer.contains(active)) probe.activeInDrawerFrames++
       const onPlay = document.querySelector('[data-testid="player-loader"], [data-testid="gameplay"]') !== null
       if (onPlay && probe.playSeenAt === null) probe.playSeenAt = performance.now()
       if (isGhost(drawer)) {
@@ -56,13 +99,23 @@ async function installProbe(page: Page): Promise<void> {
         probe.ghostFrames++
         if (onPlay) probe.ghostFramesOffScreen++
         const search = drawer!.querySelector<HTMLElement>('[data-testid="settings-search"]')
-        if (search && document.activeElement === search) {
-          const style = getComputedStyle(search)
-          if (style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0) probe.ringFrames++
-          if (probe.arm && !probe.opened) {
-            probe.opened = true
-            document.querySelector<HTMLElement>('[data-testid="toolbar-settings"]')?.click()
+        const ringClass = search !== null && search.classList.contains('warm-focus-ring')
+        if (ringClass) {
+          probe.ringClassFrames++
+          if (probe.ringStyle === null) {
+            const s = getComputedStyle(search)
+            probe.ringStyle = { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, outlineOffset: s.outlineOffset, outlineColor: s.outlineColor }
           }
+        }
+        // 副本的环阶段（新做法是环类在，改前是搜索框真持有焦点）。
+        const inRingStep = ringClass || (search !== null && active === search)
+        if (inRingStep && probe.arm && !probe.opened) {
+          probe.opened = true
+          document.querySelector<HTMLElement>('[data-testid="toolbar-settings"]')?.click()
+        }
+        if (inRingStep && probe.armKey && !probe.keyed) {
+          probe.keyed = true
+          ;(active ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }))
         }
       }
       requestAnimationFrame(sample)
@@ -76,7 +129,7 @@ const readProbe = (page: Page): Promise<Probe> => page.evaluate(() => (window as
 const rasterDone = (page: Page, timeout: number): Promise<void> =>
   page.waitForFunction(() => document.querySelector('.settings-overlay')?.getAttribute('data-raster-warm') === 'done', undefined, { timeout }).then(() => undefined)
 
-test('280 焦点预编：230 的预热与副本的 search.focus() 不被 190 守卫吞掉，焦点环样式真的被算过、画过', async ({ page }) => {
+test('280 焦点环预编：副本与 230 预热套环类（与 :focus-visible 同一条规则），抽屉里没有任何真实焦点', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installProbe(page)
   await gotoMainMenuInitial(page)
@@ -84,15 +137,51 @@ test('280 焦点预编：230 的预热与副本的 search.focus() 不被 190 守
   const probe = await readProbe(page)
   test.info().annotations.push({ type: '280-probe', description: JSON.stringify(probe) })
 
-  const preheat = probe.focusins.filter((f) => !f.ghost)
-  const ghost = probe.focusins.filter((f) => f.ghost)
-  expect(preheat.length, '230 的预热聚焦发生过').toBeGreaterThan(0)
-  expect(preheat.every((f) => f.held), '230 预热聚焦之后搜索框仍持有焦点（没被守卫 blur）').toBe(true)
-  expect(ghost.length, '副本里的聚焦发生过').toBeGreaterThan(0)
-  expect(ghost.every((f) => f.held), '副本聚焦之后搜索框仍持有焦点').toBe(true)
-  expect(probe.ringFrames, '副本运行期间至少有一帧是「搜索框持有焦点且 :focus-visible 环已生效」').toBeGreaterThan(0)
-  // 副本结束后焦点还给页面：不留在抽屉里。
-  expect(await page.evaluate(() => document.activeElement === document.body), '预编走完后页面没有残留焦点').toBe(true)
+  expect(probe.ringClassFrames, '副本运行期间搜索框带环类的帧').toBeGreaterThan(0)
+  expect(probe.ringCycles, '环类加上又摘掉的次数：230 的同步预热一次 + 副本一次').toBeGreaterThanOrEqual(2)
+  // 带环类时的计算样式就是焦点环：solid、2px、偏移 2px、颜色取 --focus-ring（解析成同一个 rgb）。
+  const focusRingColor = await page.evaluate(() => {
+    const probeEl = document.createElement('div')
+    probeEl.style.color = 'var(--focus-ring)'
+    document.body.appendChild(probeEl)
+    const c = getComputedStyle(probeEl).color
+    probeEl.remove()
+    return c
+  })
+  expect(probe.ringStyle, '副本里搜索框带环类时的计算样式').toEqual({ outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '2px', outlineColor: focusRingColor })
+  // 与 :focus-visible 写在同一条规则里：以后改环的样式，两边不会漂移。
+  const shared = await page.evaluate(() => {
+    let found = false
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList
+      try {
+        rules = sheet.cssRules
+      } catch {
+        continue
+      }
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSStyleRule && rule.selectorText.includes(':focus-visible') && rule.selectorText.includes('.warm-focus-ring') && rule.style.getPropertyValue('outline') !== '') found = true
+      }
+    }
+    return found
+  })
+  expect(shared, '样式表里有一条同时含 :focus-visible 与 .warm-focus-ring 选择器的 outline 规则').toBe(true)
+  // 不靠真聚焦：抽屉里的元素没收到过 focusin，逐帧 activeElement 也不在抽屉里。
+  expect(probe.focusinsInDrawer, '预编期间抽屉里没有元素被聚焦').toBe(0)
+  expect(probe.activeInDrawerFrames, 'activeElement 全程不在抽屉里').toBe(0)
+  expect(errors).toEqual([])
+})
+
+test('280 预编期间在主菜单按键：主菜单照常收到（不被看不见的搜索框吞掉）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installProbe(page)
+  await gotoMainMenuInitial(page)
+  await page.evaluate(() => {
+    ;(window as unknown as { __ow280: Probe }).__ow280.armKey = true
+  })
+  await page.waitForFunction(() => (window as unknown as { __ow280: Probe }).__ow280.keyed, undefined, { timeout: DEADLINE_MS, polling: 'raf' })
+  // Initial 态任意键展开（官方 `ButtonSystem.OnKeyDown`，`MainMenu.svelte` 的 `isExpandTriggerKey`）：按键落在 body 上才会展开。
+  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel', { timeout: 5000 })
   expect(errors).toEqual([])
 })
 
@@ -130,7 +219,7 @@ test('280 所在屏：预编期间进入游玩，副本立即撤下；回到选�
   expect(errors).toEqual([])
 })
 
-test('280 持有焦点的两帧里玩家打开设置：副本撤掉后不再把设置搜索框的真实焦点收走，Esc 照常关得掉', async ({ page }) => {
+test('280 环阶段里玩家打开设置：副本撤掉后设置自己聚焦的搜索框不被收走，Esc 照常关得掉', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installProbe(page)
   await gotoMainMenuInitial(page)
@@ -143,9 +232,15 @@ test('280 持有焦点的两帧里玩家打开设置：副本撤掉后不再把�
   const state = await page.evaluate(() => {
     const d = document.querySelector<HTMLElement>('.settings-overlay')!
     const a = document.activeElement
-    return { shown: d.dataset.shown ?? null, focusOnSearch: a instanceof HTMLElement && a.getAttribute('data-testid') === 'settings-search', ghostLeft: d.style.opacity === '0.001' }
+    const search = d.querySelector<HTMLElement>('[data-testid="settings-search"]')
+    return {
+      shown: d.dataset.shown ?? null,
+      focusOnSearch: a instanceof HTMLElement && a.getAttribute('data-testid') === 'settings-search',
+      ghostLeft: d.style.opacity === '0.001',
+      ringClassLeft: search?.classList.contains('warm-focus-ring') ?? null,
+    }
   })
-  expect(state, '抽屉开着、搜索框持有真实焦点、副本已撤').toEqual({ shown: 'true', focusOnSearch: true, ghostLeft: false })
+  expect(state, '抽屉开着、搜索框持有真实焦点、副本与环类已撤').toEqual({ shown: 'true', focusOnSearch: true, ghostLeft: false, ringClassLeft: false })
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('settings-screen')).toBeHidden()
   expect(errors).toEqual([])
