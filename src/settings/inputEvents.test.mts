@@ -17,6 +17,7 @@ test('physicalKeyFromKeyboardEvent：特殊键与命名映射', () => {
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'NumpadEnter' }), 'numpadenter')
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'Space' }), 'space')
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'ArrowLeft' }), 'arrowleft')
+  // Home 是 Alt+Home（回主菜单）要用的；End 是官方键位表可绑定的键（InputKey.End）。
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'Home' }), 'home')
   assert.equal(physicalKeyFromKeyboardEvent({ code: 'End' }), 'end')
 })
