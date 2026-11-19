@@ -322,8 +322,8 @@
     writeOverride(actionId, next.get(actionId)!)
   }
 
-  // 46a：冲突提示的焦点管理（WCAG 2.4.3 Focus Order / 4.1.2），253 起随提示一起搬进 `KeyBindingConflictPopover.svelte`：初始焦点落在「保留原绑定」（非破坏性的那一颗，不让一次误按的 Enter 改掉已有绑定）、
-  // Tab 只在两颗按钮之间转、Esc = 保留原绑定、关闭后焦点还给打开它之前持有焦点的那个槽位按钮。该槽位按钮已不在文档里（切了标签页）时退到面板里第一个槽位按钮：`fallbackFocus`。
+  // 46a：冲突提示的焦点管理（WCAG 2.4.3 Focus Order / 4.1.2），253 起随提示一起搬进 `KeyBindingConflictPopover.svelte`：初始焦点落在弹层本身、Enter / Space 应用新绑定（264 起照官方，
+  // 取代 46a 的「初始焦点在保留」）、Tab 只在两颗按钮之间转、Esc = 保留原绑定、关闭后焦点还给打开它之前持有焦点的那个槽位按钮。该槽位按钮已不在文档里（切了标签页）时退到面板里第一个槽位按钮：`fallbackFocus`。
   let panelEl: HTMLElement | undefined = $state()
   // 弹层必须留在改键子面板的内容区里（官方 `PopoverContainer` 是设置面板的内容区，`SettingsPanel.cs:113`；不含侧栏）。
   const popoverContainer = (): HTMLElement | null => panelEl?.closest<HTMLElement>('.settings-subpanel-body') ?? panelEl ?? null

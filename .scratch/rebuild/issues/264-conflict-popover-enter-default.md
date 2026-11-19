@@ -1,6 +1,6 @@
 # 264：改键冲突弹层的默认焦点与 Enter 行为照官方
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（交互 parity） · **区域**：设置 / 改键冲突弹层
 **来源**：253（c-settings3，2026-11-19）的已知偏差，见 `close-2026-11-14/c-settings3.md`。
@@ -22,3 +22,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×3）。
 - [ ] 253、123、206 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `084a2c03`。报告 close-2026-11-14/c-conflict.md；先红改前 9/12 红、改后 ×3 绿；回归 131 + 35 passed。Tab 到按钮后 Enter 按该按钮，官方没有这一状态，leader 认可保留。
