@@ -681,6 +681,16 @@ ${noteX},192,${MANIA_TAP_TIME_MS},1,0,0:0:0:0:
   return Buffer.from(zipSync({ 'fixture-39d-mania.osu': new TextEncoder().encode(osuText), 'audio.wav': audioBytes }))
 }
 
+/** 39d 修复轮 3（本机续作）：hold note（mania long note）夹具——`buildManiaFixtureOsz` 只有 tap，
+ *  N2/回落链两条守护缺口都需要真实 hold。格式 `x,y,time,type,hitSound,endTime:extras`——`type` 只需
+ *  置位 `HIT_OBJECT_HOLD`（`src/beatmap/parser.ts:55` `1<<7=128`，**不**叠加 circle 位，解析器按
+ *  `if/else if` 链逐位判断，先查 circle/slider/spinner 都不中才落到 hold 分支）；`endTime:extras`
+ *  的 `extras` 字段格式（`sampleSet:additions:customIndex:volume:filename`）与真实社区谱面一致，
+ *  抄自本仓另一处已验证能被解析器接受的夹具行（`448,192,0,128,0,500:0:0:0:0:`，同一 `readCustomSampleBanks` 路径，`parser.ts:751-758`）。
+ *  `headTimeMs`/`tailTimeMs` 都是 `MANIA_TIMING_BEAT_LENGTH_MS`(500) 的整数倍 ⇒ `closestBeatDivisor`
+ *  在两个端点都恒为 1 ⇒ 整条 hold 的时值染色 tint 恒为白（`ManiaPlayfieldRenderer.ts:317`
+ *  按 `objectTime(o)` 只取一次，头尾共用同一个 tint），贴图颜色可以直接读，不需要再叠一层换算——
+ *  与 `buildManiaFixtureOsz` 头注释同一个前提。 */
 export const MANIA_HOLD_HEAD_TIME_MS = 4000 // 8 beats，与 MANIA_TAP_TIME_MS 同一个安全值
 export const MANIA_HOLD_TAIL_TIME_MS = 5000 // 10 beats，头尾间隔 2 拍（1000ms），足够在画面上分开测量
 

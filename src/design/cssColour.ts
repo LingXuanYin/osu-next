@@ -1,3 +1,8 @@
+// 任意 CSS 颜色写法 → Pixi 的 0xRRGGBB（段 4 修复轮 F2，裁定 1 的画布归一化）。
+//
+// 令牌在 `app.css` 里写的是 `hsl(...)`，但生产构建的 CSS 压缩器会把它改写成 `#rrggbb`，`getPropertyValue()` 读到的就是 hex。
+// 只认 `hsl()` 的解析器因此把每个令牌都回落成白色（段 4 第 1 轮的判定字全白）。这里不去认写法，而是把值交给 2D 画布的
+// `fillStyle`：它接受任何 CSS 颜色，读回的字符串是规范形式（不透明时是 `#rrggbb`，有 alpha 时是 `rgba(r, g, b, a)`）。
 
 /** 能接收 `fillStyle` 的对象（2D 画布上下文就是）。不依赖 DOM 类型，单测里可以给桩。 */
 export interface FillStyleTarget {
