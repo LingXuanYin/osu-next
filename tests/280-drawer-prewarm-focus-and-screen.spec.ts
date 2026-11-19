@@ -12,6 +12,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoMainMenuInitial } from './helpers/navigation'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { DEFAULT_FIXTURE, loaderOsz, openLibraryWith, reloadAndSelectFirst, startFromSelect } from './helpers/loader16b'
 
 test.setTimeout(120_000)
@@ -106,7 +107,8 @@ test('280 所在屏：预编期间进入游玩，副本立即撤下；回到选�
     return { opacity: d.style.opacity, transform: d.style.transform, leaving: d.dataset.leaving ?? null, done: d.dataset.rasterWarm ?? null }
   })
   expect(during, '游玩过渡屏上抽屉没有预编副本的痕迹').toEqual({ opacity: '', transform: '', leaving: null, done: null })
-  await page.waitForTimeout(1500)
+  await waitForGameplayPlaying(page) // 过渡屏之后的游玩屏也算：副本在它们上面一帧都不许出现
+  await page.waitForTimeout(500)
   const mid = await readProbe(page)
   expect(mid.ghostFramesOffScreen, '游玩过渡屏 / 游玩屏在场的每一帧里都没有预编副本').toBe(0)
   expect(mid.playSeenAt, '探针确实看到过游玩屏').not.toBeNull()
@@ -115,6 +117,7 @@ test('280 所在屏：预编期间进入游玩，副本立即撤下；回到选�
 
   // 退回选歌页：预编续上并走完。
   await page.keyboard.press('Escape')
+  await page.getByTestId('pause-quit').click()
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
   await rasterDone(page, DEADLINE_MS)
   expect(errors).toEqual([])
