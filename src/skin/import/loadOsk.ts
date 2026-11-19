@@ -1,3 +1,7 @@
+// `.osk` 皮肤包的纯客户端解压 + 解析——与 `src/beatmap/osz.ts` 同构（都是 fflate 本地解压），
+// 不同数据形态（皮肤包没有"难度"这个概念，只有一份 `skin.ini` + 一堆素材文件）。**总函数**：
+// 任何失败（压缩包本身损坏、内部字节不是合法 zip、skin.ini 解析异常）都落进 `{ ok: false }`，
+// 绝不抛出——验收条件"导入损坏的 .osk 不破坏现有外观"要求调用方能安全地无脑调用本函数。
 
 import { unzipSync } from 'fflate'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
