@@ -21,8 +21,8 @@ import { mapOsz17c, readMenuCursor, startPlay17c } from './helpers/osu17c-fixtur
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, trace: 'off' })
 test.setTimeout(120_000)
 
-/** 静止窗口 2 s 里 `elementFromPoint` 次数的上限。改前每帧一次（60 Hz 下约 120），改后只有零星的布局变化信号带来的重算（见 annotations 里的读数）。 */
-const STATIC_CALLS_MAX = 8
+/** 静止窗口 2 s 里 `elementFromPoint` 次数的上限。改前每帧一次（60 Hz 下约 120），改后只有零星的布局变化信号（HUD 子树增删、血条状态属性）带来的重算，本机 / 远端读数见 annotations。 */
+const STATIC_CALLS_MAX = 20
 const WINDOW_MS = 2000
 
 interface Probe274 {
@@ -126,8 +126,11 @@ test('274：指针不动，叠层挂上 / 摘掉 / 用 CSS 过渡移开，菜单
   await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.remove())
 
   // c. 真实的暂停菜单
+  // 按 Escape 算一次键盘输入：游玩屏幕「最近一次输入不是鼠标」时菜单光标隐藏（官方 `Player.HideMenuCursorOnNonMouseInput`），所以接着在原地补一个鼠标移动事件
+  // （位置没变，不触发命中检测重算——要看的正是叠层挂上那一次信号带来的重算）。
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('pause-menu')).toBeVisible()
+  await page.mouse.move(at.x, at.y)
   await expectMenuAlpha(page, 'shown', '暂停菜单盖在静止的指针上：菜单光标显示')
   expect(errors).toEqual([])
 })
