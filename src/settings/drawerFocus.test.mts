@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FOCUSABLE_SELECTOR, nextFocusIndex } from './drawerFocus.ts'
+import { EXCLUDED_ANCESTOR_SELECTOR, FOCUSABLE_SELECTOR, focusableWithin, nextFocusIndex } from './drawerFocus.ts'
 
 test('Tab：从最后一个回到第一个，其余逐个向后', () => {
   assert.equal(nextFocusIndex(3, 0, false), 1)
@@ -49,4 +49,18 @@ test('连按 30 次 Tab 与 30 次 Shift+Tab：下标始终在范围内，且与
 // E-15：快捷操作里的两个外链（带 href 的 a）也要在抽屉的 Tab 循环里：焦点陷阱只轮询 FOCUSABLE_SELECTOR，漏了它们键盘就够不到。
 test('FOCUSABLE_SELECTOR 含带 href 的链接', () => {
   assert.ok(FOCUSABLE_SELECTOR.split(',').map((s) => s.trim()).includes('a[href]'))
+})
+
+// 253 E-N1：inert 子树里的元素（缺省值时的「恢复默认」按钮槽位）不进循环，否则 focus() 静默无效、Tab 卡死。
+test('focusableWithin 跳过 hidden 与 inert 子树里的元素', () => {
+  const el = (name: string, excluded: boolean): HTMLElement =>
+    ({ name, closest: (selector: string) => (excluded && selector === EXCLUDED_ANCESTOR_SELECTOR ? {} : null) }) as unknown as HTMLElement
+  const items = [el('search', false), el('language-select', false), el('revert-in-inert-slot', true), el('toggle', false)]
+  const root = { querySelectorAll: () => items } as unknown as HTMLElement
+  assert.deepEqual(
+    focusableWithin(root).map((e) => (e as unknown as { name: string }).name),
+    ['search', 'language-select', 'toggle'],
+  )
+  assert.match(EXCLUDED_ANCESTOR_SELECTOR, /\[inert\]/)
+  assert.match(EXCLUDED_ANCESTOR_SELECTOR, /\[hidden\]/)
 })

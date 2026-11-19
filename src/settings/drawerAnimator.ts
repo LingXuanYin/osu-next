@@ -37,6 +37,7 @@ function currentTranslateX(el: HTMLElement): number {
  * 然后从读到的起点起两条动画。读与写在同一个同步段里，中间不会插进一帧。
  */
 export function slideDrawer(el: HTMLElement, shown: boolean): void {
+  cancelDrawerGhost(el) // 253：预编副本还在走时，先把它撤干净，免得起点读到副本的位移与透明度
   const fromX = currentTranslateX(el)
   const fromOpacity = Number(getComputedStyle(el).opacity)
   for (const animation of running.get(el) ?? []) animation.cancel()
@@ -108,4 +109,107 @@ export function prewarmDrawerFocus(el: HTMLElement): boolean {
   search.focus({ preventScroll: true })
   if (document.activeElement === search) search.blur()
   return true
+}
+
+// ---- 253：首次渲染的着色器预编（E-N2、E-N5、E-02、F-03） ----
+// 复查读数（远端 RTX 4090 D，冷浏览器，`tests/253-diag.spec.ts` 同款 trace）：打开设置、第一次跳「音频」「皮肤」、第一次开改键子面板、第一次返回与关闭，
+// 每一步的点击之后都有一帧 67–150 ms，没有脚本、耗在渲染阶段。GPU 进程主线程上这一帧对应 2–5 个 `shader_compile`（`GrGLProgramBuilder::finalize` → `cache_miss` → `driver_link_program`，
+// 每个 25–38 ms），同一步第二次做就没有。这是 Skia 程序的首次编译（与 142 / 231 / 243 同类），不是光栅。官方没有这笔账（程序随素材在启动时就编过）。
+// 修法同 243：在空闲期把抽屉以近乎不可见的方式真画一遍，让这些程序在玩家点之前就编好。
+
+/** 正在跑的预编副本：撤销函数（把临时写的行内样式与标记全部还原）。 */
+const ghosts = new WeakMap<HTMLElement, () => void>()
+const rasterWarmed = new WeakSet<HTMLElement>()
+
+/** 撤掉预编副本（没有就什么也不做）。`slideDrawer` 开头调它：打开抽屉的起点必须读到收起态的位移与透明度。 */
+export function cancelDrawerGhost(el: HTMLElement): void {
+  ghosts.get(el)?.()
+}
+
+const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+
+/**
+ * 253：把抽屉从头到尾真画一遍，编好玩家第一次用它时才会碰到的 Skia 程序。副本的做法：
+ *   · 抽屉挪到视口里（`transform: none`）、透明度 `0.001`、`pointer-events: none`：透明度恰为 0 的层浏览器不光栅，GPU 程序就编不到；0.001 在 8 位输出里舍入为 0，看不见（243 同款，`c-start.md`）；
+ *   · `data-leaving` 让 `content-visibility` 回到 visible（同 230 的布局预热）；
+ *   · 逐个分区把滚动位置拨到它的顶边、各等两帧（每个分区首次进入视野才光栅，各有自己的程序：音量滑条的渐变轨、下拉、皮肤分区的描边按钮……）；
+ *   · 改键子面板（`SettingsScreen` 已预挂）同样挪进视口，等几帧；
+ *   · 收尾：把写过的行内样式、标记、滚动位置全部还原。
+ * 抽屉在这期间被打开（`slideDrawer` 调 `cancelDrawerGhost`）、或 `data-shown` 已写，立即撤干净。每一步各等两个渲染帧，期间所有指针事件穿透。
+ * 只在抽屉从没展开过（`data-shown` 未写）时做；做完一整套就不再做。返回是否做完了整套。
+ */
+export async function prewarmDrawerRaster(el: HTMLElement): Promise<boolean> {
+  // 先让 230 的布局预热那一帧（`prewarmDrawerFrame`，两层 rAF）走完，再等字体就绪（字体晚到会把文字的布局与光栅再弄脏一遍），再让出一个空闲回调。
+  await nextFrame()
+  await nextFrame()
+  await nextFrame()
+  if (document.fonts && document.fonts.status === 'loading') await document.fonts.ready
+  await new Promise<void>((resolve) => {
+    const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+    if (idle) idle(() => resolve(), { timeout: 1000 })
+    else setTimeout(resolve, 100)
+  })
+  if (el.dataset.shown !== undefined || el.dataset.leaving !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
+  const body = el.querySelector<HTMLElement>('[data-testid="settings-body"]')
+  const sub = el.querySelector<HTMLElement>('[data-testid="settings-keybinds-subpanel"]')
+  if (!body) return false
+  const undo: Array<() => void> = []
+  const pin = (target: HTMLElement, props: Record<string, string>): void => {
+    for (const [name, value] of Object.entries(props)) {
+      const previous = target.style.getPropertyValue(name)
+      target.style.setProperty(name, value)
+      undo.push(() => (previous === '' ? target.style.removeProperty(name) : target.style.setProperty(name, previous)))
+    }
+  }
+  let cancelled = false
+  const cancel = (): void => {
+    if (ghosts.get(el) !== cancel) return
+    cancelled = true
+    ghosts.delete(el)
+    for (const fn of undo.splice(0).reverse()) fn()
+    delete el.dataset.leaving
+  }
+  ghosts.set(el, cancel)
+  el.dataset.leaving = 'true'
+  pin(el, { transform: 'none', opacity: '0.001', 'pointer-events': 'none' })
+  const scrollBefore = body.scrollTop
+  undo.push(() => {
+    body.scrollTop = scrollBefore
+  })
+  const aborted = (): boolean => cancelled || el.dataset.shown !== undefined
+  await nextFrame()
+  await nextFrame()
+  // 搜索框聚焦时的样式（焦点环）也是首次光栅：页面没有别的焦点时才做，画两帧再失焦。
+  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+  const active = document.activeElement
+  if (search && (active === null || active === document.body || active === document.documentElement)) {
+    search.focus({ preventScroll: true })
+    await nextFrame()
+    await nextFrame()
+    if (document.activeElement === search) search.blur()
+  }
+  for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
+    if (aborted()) break
+    body.scrollTop = section.offsetTop
+    await nextFrame()
+    await nextFrame()
+  }
+  // 子面板：走真实的开合状态（`subpanel-open`：侧栏收窄、主内容左移淡出、子面板滑入），各等它的过渡走完；比单把子面板摆进视口多出侧栏与主内容那几层的首次光栅。
+  const screen = el.querySelector<HTMLElement>('[data-testid="settings-screen"]')
+  if (!aborted() && sub && screen) {
+    screen.classList.add('subpanel-open')
+    undo.push(() => screen.classList.remove('subpanel-open'))
+    await new Promise<void>((resolve) => setTimeout(resolve, 800))
+    await nextFrame()
+    screen.classList.remove('subpanel-open')
+    await new Promise<void>((resolve) => setTimeout(resolve, 800))
+    await nextFrame()
+  }
+  const complete = !aborted()
+  cancel()
+  if (complete) {
+    rasterWarmed.add(el)
+    el.dataset.rasterWarm = 'done' // 253 的 e2e 等这个标记，再开始读「玩家的第一次」
+  }
+  return complete
 }

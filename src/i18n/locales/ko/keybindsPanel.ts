@@ -22,7 +22,7 @@ export default {
   'settings.keybinds.error_wheel_banned': '게임플레이 동작에는 마우스 휠을 지정할 수 없습니다',
   'settings.keybinds.error_mouse_buttons': '전역 단축키에는 마우스 왼쪽/오른쪽 버튼을 지정할 수 없습니다',
   'settings.keybinds.conflict_title': '키 설정 충돌',
-  'settings.keybinds.conflict_body': '{key}은(는) 이미 "{action}"의 슬롯 {slot}에 지정되어 있습니다.',
+  'settings.keybinds.conflict_detected': '선택한 키 설정이 기존 키 설정과 충돌합니다.',
   'settings.keybinds.conflict_keep': '기존 유지',
   'settings.keybinds.conflict_apply': '새로 적용',
 } satisfies TranslationTable
