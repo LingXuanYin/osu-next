@@ -41,6 +41,12 @@
 - 受影响面（用到 `settings-audio-offset-wizard` testid 的 spec）：09b、190、33c-i18n 28 passed，rc 0（`c-offsetwiz/remote-regression.txt`）。
 - 本机：`overlayGate.test.mts` 10 条通过；`npm run check` 退出 0（在 e7fec2ce 的源码上）。本机 e2e 只跑了截图用的临时 spec（2 条，未入库）。
 
+## 并入集成分支 16a1b224 之后（提交 2a390092；App.svelte 与 280 自动合并，无冲突）
+
+- `npm run check` 退出 0（`c-offsetwiz/check-tail.txt`）。
+- 远端 258 + 280 + 257 各 ×3：33 条里 1 条红：`257-paused-overlay-activation.spec.ts:121`（Esc 先关抽屉）在第一轮重复里，第一下 Esc 没把抽屉关掉（`remote-post-merge.txt`）。其余 32 条绿。
+- 是不是我引入的：同一条用例 ×6，集成分支 tip 16a1b224 6/6（`remote-257-base.txt`），我的合并提交 2a390092 6/6（`remote-257-mine.txt`）；改前同一条 ×3 也绿（75 passed）。我的改动不碰 Esc、焦点、抽屉开合，所以按冷启动或混合块里的偶发处理，没有可复现的因果，没有改它。若 leader 的全量里再出现，值得单独查 280 的抽屉预编与 257 Esc 的时序。
+
 ## 旁支
 
 - `src/App.svelte` 的游玩键归属判断（257 报告提过）仍按相位 `inGameplay`，本票没有碰。
