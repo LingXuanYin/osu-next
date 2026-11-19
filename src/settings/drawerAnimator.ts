@@ -242,7 +242,8 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
     undo.push(() => releaseWarmFocus(search))
     await nextFrame()
     await nextFrame()
-    releaseWarmFocus(search)
+    // 撤副本（打开抽屉、离开所在屏）时 undo 已经释放过；这里再 blur 会把抽屉刚打开后 `handleOpened` 聚焦到同一个搜索框的真实焦点收走（123 B / I 远端偶发红的原因，`tests/280` 第三条）。
+    if (!aborted()) releaseWarmFocus(search)
   }
   for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
     if (aborted()) break
