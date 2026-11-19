@@ -510,6 +510,28 @@ test('274：提供者登记 / 注销、providing() 翻转（不需要宿主通�
   assert.equal(d.isProviderHovered(stage), false, '注销之后下一帧就不是')
 })
 
+test('274：提供者「有 / 没有」在 0 与非 0 之间切换时通知宿主（宿主据此只在需要命中检测的屏幕上盯布局）', () => {
+  const d = new CursorDisplay(fakeHost())
+  const seen: boolean[] = []
+  const stop = d.onProvidersPresence((has) => seen.push(has))
+  const a = node('a')
+  const b = node('b')
+  const offA = d.registerProvider(a, { providing: () => true })
+  const offB = d.registerProvider(b, { providing: () => true })
+  assert.deepEqual(seen, [true], '第一个登记才通知；第二个不通知')
+  assert.equal(d.hasProviders(), true)
+  offA()
+  assert.deepEqual(seen, [true], '还剩一个：不通知')
+  offB()
+  assert.deepEqual(seen, [true, false], '最后一个注销：通知')
+  assert.equal(d.hasProviders(), false)
+  offB() // 重复注销无副作用
+  assert.deepEqual(seen, [true, false])
+  stop()
+  d.registerProvider(a, { providing: () => true })
+  assert.deepEqual(seen, [true, false], '取消监听之后不再通知')
+})
+
 test('274：contains（悬停区）也只在重算时问一次；providing 为假的外层提供者让位给更外层的提供者', () => {
   const host = countingHost()
   const d = new CursorDisplay(host)

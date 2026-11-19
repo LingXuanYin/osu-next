@@ -14,7 +14,7 @@
 //      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；
 //   5. 窗口尺寸变化、任何容器滚动。
 // 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后、或上一帧还有动画在跑时才问，稳态游玩里不问；
-// 没有登记任何提供者时（主菜单、选歌页）命中检测恒不做，也不问。
+// 没有登记任何提供者时（主菜单、选歌页）命中检测恒不做：观察者与事件监听都摘掉，登记第一个提供者时再挂上（`onProvidersPresence`）。
 // 已知的缝：对一个现成的元素直接 `element.animate()`、既不动 DOM 也不触发过渡 / 动画事件的 Web Animations，开头没有任何信号，到下一个信号
 // （指针动一下、任何 DOM 变化）才会被看到。本仓这样用的地方（`GameplayMenu`、`Results` 的淡出）动的都是不透明度，不改变命中目标，所以不为它改写 `Element.prototype.animate`。
 
@@ -104,8 +104,10 @@ export interface HoverWatchTarget {
   invalidateHover(): void
   /** 这个节点是不是登记着的光标提供者。 */
   isProviderNode(node: Element): boolean
-  /** 有没有登记着的光标提供者；没有时命中检测恒不做，不必盯动画。 */
+  /** 有没有登记着的光标提供者；没有时命中检测恒不做，不必盯布局与动画。 */
   hasProviders(): boolean
+  /** 提供者「有 / 没有」切换时通知；返回取消函数。 */
+  onProvidersPresence(listener: (has: boolean) => void): () => void
 }
 
 export interface HoverWatch {
@@ -187,14 +189,34 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     }
     if (hit) signal(true)
   })
-  observer.observe(doc.documentElement, { childList: true, attributes: true, attributeOldValue: true, subtree: true })
 
   const onMotionEvent = (): void => signal(true)
   const onResize = (): void => signal(false)
   const motionEvents = ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel'] as const
-  for (const type of motionEvents) doc.addEventListener(type, onMotionEvent, true)
-  win.addEventListener('resize', onResize)
-  doc.addEventListener('scroll', onResize, true)
+
+  // 只在登记着提供者的屏幕（游玩、恢复门）上盯：别的屏幕命中检测恒不做，盯着只会白白让浏览器为每一次属性变化攒记录（选歌页滚动时一帧上千条）。
+  let attached = false
+  const attach = (): void => {
+    if (attached) return
+    attached = true
+    observer.observe(doc.documentElement, { childList: true, attributes: true, attributeOldValue: true, subtree: true })
+    for (const type of motionEvents) doc.addEventListener(type, onMotionEvent, true)
+    win.addEventListener('resize', onResize)
+    doc.addEventListener('scroll', onResize, true)
+  }
+  const detach = (): void => {
+    if (!attached) return
+    attached = false
+    observer.disconnect()
+    for (const type of motionEvents) doc.removeEventListener(type, onMotionEvent, true)
+    win.removeEventListener('resize', onResize)
+    doc.removeEventListener('scroll', onResize, true)
+    needMotionCheck = false
+    motionActive = false
+    churnFrame = -1
+  }
+  const stopPresence = target.onProvidersPresence((has) => (has ? attach() : detach()))
+  if (target.hasProviders()) attach()
 
   return {
     tick(): void {
@@ -215,10 +237,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (motionActive || was) target.invalidateHover()
     },
     dispose(): void {
-      observer.disconnect()
-      for (const type of motionEvents) doc.removeEventListener(type, onMotionEvent, true)
-      win.removeEventListener('resize', onResize)
-      doc.removeEventListener('scroll', onResize, true)
+      stopPresence()
+      detach()
     },
   }
 }

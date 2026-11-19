@@ -140,14 +140,29 @@ export class CursorDisplay {
 
   /** 登记一个提供者，返回注销函数。 */
   registerProvider(node: HoverNode, provider: CursorProvider): () => void {
+    const hadAny = this.providers.size > 0
     this.providers.set(node, provider)
     this.hoverDirty = true
+    if (!hadAny) this.notifyPresence(true)
     return () => {
       if (this.providers.get(node) === provider) {
         this.providers.delete(node)
         this.hoverDirty = true
+        if (this.providers.size === 0) this.notifyPresence(false)
       }
     }
+  }
+
+  private readonly presenceListeners = new Set<(has: boolean) => void>()
+
+  private notifyPresence(has: boolean): void {
+    for (const listener of [...this.presenceListeners]) listener(has)
+  }
+
+  /** 「有没有登记着的提供者」在 0 与非 0 之间切换时通知（宿主据此只在需要命中检测的屏幕上盯布局）；返回取消函数。 */
+  onProvidersPresence(listener: (has: boolean) => void): () => void {
+    this.presenceListeners.add(listener)
+    return () => void this.presenceListeners.delete(listener)
   }
 
   /**
