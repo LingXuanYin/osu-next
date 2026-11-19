@@ -79,27 +79,44 @@ export async function readLogoFrame(page: Page): Promise<LogoFrameReading> {
   return frame
 }
 
-/** 等交接停稳：共享 logo 的圆心、直径连续 `frames` 帧不变（读 `__owLogoFrame`，容差 0.001 px）、透明度连续不变（容差 1e-6）。读尺寸、读像素的用例在导航之后先调它，别在交接中途量。 */
-export async function waitForLogoSettled(page: Page, frames = 8): Promise<LogoFrameReading> {
+/**
+ * 等交接停稳：共享 logo 的圆心、直径连续 `frames` 帧不变（读 `__owLogoFrame`，容差 0.001 px）、透明度连续不变（容差 1e-6），
+ * 并且这段「不变」在交接时钟（`__owHandoffClock`，缺省 `performance.now()`）上持续了至少 `minStableMs`。读尺寸、读像素的用例在导航之后先调它，别在交接中途量。
+ *
+ * 269：只数帧不够。官方补间有原地停留的段：主菜单收起（TopLevel → Initial）时 logo 先等 150 ms 才开始缩放（`ButtonSystem.cs:462-475`，本仓 `MainMenu.svelte`
+ * 的 `LOGO_COLLAPSE_DELAY_MS`），这 150 ms 里 logo 一帧都不变，而 8 帧在 60 Hz 只有 133 ms，Esc 之后紧接着等「停稳」会在 logo 还停在收起前的尺寸时放行
+ * （`05b-menu-kiai-visualiser.spec.ts:780` 在远端偶发读到 2.41 px，期望 6.37 px；2.41 px 正是选歌页 logo 的条宽）。
+ * `minStableMs` 缺省 250 ms：盖过最长的原地停留（150 ms）并留出一帧以上的余量；本机 32 Hz 下 8 帧本来就是 250 ms，只有 60 Hz 以上的机器多等一点。
+ * 用例自己冻结了交接时钟时，时钟不走就不算停稳；要在冻结的时钟上判停稳的传 `minStableMs = 0`。
+ */
+export async function waitForLogoSettled(page: Page, frames = 8, minStableMs = 250): Promise<LogoFrameReading> {
   return page.evaluate(
-    (n) =>
+    ([n, minMs]) =>
       new Promise<LogoFrameReading>((resolve, reject) => {
-        const read = (window as unknown as { __owLogoFrame?: () => LogoFrameReading | null }).__owLogoFrame
+        const w = window as unknown as { __owLogoFrame?: () => LogoFrameReading | null; __owHandoffClock?: { now(): number } }
+        const read = w.__owLogoFrame
+        const handoffNow = (): number => w.__owHandoffClock?.now() ?? performance.now()
         const started = performance.now()
         let last: LogoFrameReading | null = null
         let stable = 0
+        /** 这一段「不变」开始时的交接时钟读数（这一段第一帧的读数）。 */
+        let stableSince = 0
         const tick = (): void => {
           const f = read?.() ?? null
+          const now = handoffNow()
           if (f !== null && last !== null && ['cx', 'cy', 'diameter'].every((k) => Math.abs(f[k as keyof LogoFrameReading] - last![k as keyof LogoFrameReading]) < 0.001) && Math.abs(f.alpha - last.alpha) < 1e-6) stable += 1
-          else stable = 0
+          else {
+            stable = 0
+            stableSince = now
+          }
           last = f
-          if (f !== null && stable >= n) resolve(f)
+          if (f !== null && stable >= n && now - stableSince >= minMs) resolve(f)
           else if (performance.now() - started > 10000) reject(new Error('共享 logo 10 s 内没有停稳'))
           else requestAnimationFrame(tick)
         }
         requestAnimationFrame(tick)
       }),
-    frames,
+    [frames, minStableMs] as const,
   )
 }
 
