@@ -4,7 +4,7 @@
 // `visibility` 延迟 600 ms 才变 hidden）照常在真实抽屉里播；玩家这时打开设置，副本被撤，但过渡还在播——抽屉一滑进来，玩家就看见改键子面板从侧栏后面滑出去、
 // 侧栏从收窄态展开、主内容从左边淡回来。43m 的 `rebind` 读到子面板「可见」，就不去点「配置」，转而点一个正在滑走的页签：not stable → not visible，超时。
 //
-// 判据（玩家看到的样子）：副本走到子面板那一段（开着 / 刚摘掉）时从页内点工具栏「设置」，抽屉展开后的每一帧：
+// 判据（玩家看到的样子）：主菜单上，副本走到子面板那一段（开着 / 刚摘掉）时从页内点工具栏「设置」，抽屉展开后的每一帧：
 //   · 改键子面板不可见（计算样式 `visibility: hidden`）；
 //   · 主内容不透明度 1、侧栏宽度等于展开态（展开 1.5 s 之后读到的宽度）。
 // 之后照 43m `rebind` 的步骤：子面板没开 ⇒ 点「配置」⇒ 子面板可见 ⇒ 点「全局快捷键」页签点得上；1 s 后子面板仍开着。
@@ -12,7 +12,7 @@
 // 拔线：副本开合子面板时不停用过渡（或撤副本时不等一帧再恢复过渡）⇒ 展开后头几帧子面板可见、侧栏宽度在变，红。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial } from './helpers/navigation'
 
 test.setTimeout(90_000)
 test.use({ viewport: { width: 1280, height: 720 } })
@@ -48,8 +48,7 @@ async function installProbe(page: Page, phase: Phase): Promise<void> {
       const drawer = document.querySelector<HTMLElement>('.settings-overlay')
       const screen = drawer?.querySelector<HTMLElement>('[data-testid="settings-screen"]') ?? null
       if (drawer && screen) {
-        // 只在选歌页上点（副本在主菜单上就开始的话，等进了选歌页再算）。
-        const ghost = drawer.style.opacity === '0.001' && document.querySelector('[data-testid="song-select"]') !== null
+        const ghost = drawer.style.opacity === '0.001'
         if (ghost) {
           const open = screen.classList.contains('subpanel-open')
           if (open) subpanelSeen = true
@@ -85,7 +84,8 @@ for (const phase of ['subpanel-in', 'subpanel-out'] as const) {
   test(`283 预编副本开合子面板（${phase}）时打开设置：展开后每帧都是主面板（子面板不可见、主内容不透明、侧栏展开），改键页签点得上`, async ({ page }) => {
     const errors = collectPageErrors(page)
     await installProbe(page, phase) // 探针从页面载入起就布好：副本开合子面板的那几帧（改后各两帧）不能等 Playwright 往返
-    await gotoSongSelect(page)
+    // 停在主菜单（副本在主菜单与选歌页上都跑，43m TR20 碰上的是选歌页；改后子面板那一段只有几帧，冷启动时选歌页常常赶不上，主菜单上每次都赶得上）。
+    await gotoMainMenuInitial(page)
     await page.waitForFunction(() => (window as unknown as { __ow283: Probe }).__ow283.opened, undefined, { timeout: DEADLINE_MS, polling: 'raf' })
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await page.waitForTimeout(1500)
@@ -93,7 +93,8 @@ for (const phase of ['subpanel-in', 'subpanel-out'] as const) {
     const expandedNavWidth = await page.getByTestId('settings-nav').evaluate((nav) => Math.round(parseFloat(getComputedStyle(nav).width) * 100) / 100)
     test.info().annotations.push({ type: '283-frames', description: JSON.stringify({ expandedNavWidth, frames: probe.frames }) })
 
-    expect(probe.frames.length, '抽屉展开后读到了逐帧样本').toBeGreaterThan(5)
+    // 冷浏览器第一次展开时帧间隔可达 400 ms 以上，样本数不定；展开那一帧（t = 0，改前每次都读到子面板可见）一定在。
+    expect(probe.frames.length, '抽屉展开后读到了逐帧样本').toBeGreaterThan(0)
     const wrong = probe.frames.filter((f) => f.subVisibility !== 'hidden' || f.bodyOpacity !== '1' || Math.abs(f.navWidth - expandedNavWidth) > 0.5)
     expect(wrong, `展开后每帧都是主面板：子面板 hidden、主内容不透明度 1、侧栏宽 ${expandedNavWidth}（不符的帧）`).toEqual([])
 
