@@ -58,6 +58,26 @@ async function installProbe(page: Page): Promise<void> {
         return r
       }
     }
+    // 端到端的旁证（只记录）：窗口内 rAF 的最大帧间隔，以及长帧（> 50 ms，Long Animation Frames）里各脚本自报的强制样式 / 排版耗时。
+    const raf: number[] = []
+    const loaf: { start: number; dur: number; forced: number }[] = []
+    ;(window as unknown as { __ow272raf: number[]; __ow272loaf: typeof loaf }).__ow272raf = raf
+    ;(window as unknown as { __ow272raf: number[]; __ow272loaf: typeof loaf }).__ow272loaf = loaf
+    const tick = (t: number): void => {
+      if (probe.on) raf.push(t)
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as Array<PerformanceEntry & { scripts?: Array<{ forcedStyleAndLayoutDuration?: number }> }>) {
+          if (!probe.on) continue
+          loaf.push({ start: e.startTime, dur: e.duration, forced: (e.scripts ?? []).reduce((s, x) => s + (x.forcedStyleAndLayoutDuration ?? 0), 0) })
+        }
+      }).observe({ type: 'long-animation-frame', buffered: false })
+    } catch {
+      // 浏览器不支持 LoAF：不记
+    }
     wrap(Element.prototype, 'getBoundingClientRect', 'rect', label)
     wrap(Element.prototype, 'getAnimations', 'getAnimations', label)
     // 应用级光标层每帧的命中检测（`cursorDisplay.resolveHoveredProvider`）：也是一次同步布局读取。只记录，看强制排版的账有没有只是换了个付的人。
@@ -105,6 +125,19 @@ test('272：起播窗口内强制样式与排版的总耗时有上限；舞台�
     return p.calls
   })
 
+  const side = await page.evaluate(() => {
+    const w = window as unknown as { __ow272raf: number[]; __ow272loaf: { start: number; dur: number; forced: number }[] }
+    const gaps = w.__ow272raf.slice(1).map((t, i) => t - w.__ow272raf[i]!)
+    return { maxGap: Math.max(0, ...gaps), frames: w.__ow272raf.length, loaf: w.__ow272loaf }
+  })
+  test.info().annotations.push({
+    type: '272-frames',
+    description: JSON.stringify({
+      maxGapMs: Math.round(side.maxGap * 10) / 10,
+      frames: side.frames,
+      longFrames: side.loaf.map((l) => ({ dur: Math.round(l.dur), forced: Math.round(l.forced * 10) / 10 })),
+    }),
+  })
   const total = calls.reduce((s, c) => s + c.ms, 0)
   const byKey = new Map<string, { n: number; ms: number }>()
   for (const c of calls) {
