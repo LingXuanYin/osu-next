@@ -89,7 +89,8 @@ test('提供者的子节点也算悬停在提供者上；叠层（兄弟节点�
   host.under = canvas
   moveTo(d, 10, 10, 10)
   assert.equal(d.isProviderHovered(stage), true, '指针下是舞台里的画布')
-  host.under = overlay // 暂停菜单盖住了舞台
+  host.under = overlay // 暂停菜单盖住了舞台（宿主发现布局变了，通知一声：274）
+  d.invalidateHover()
   d.frame(20)
   assert.equal(d.isProviderHovered(stage), false, '指针下是叠层，舞台不是提供者')
   assert.equal(d.frame(20 + SETTLE_MS).pose.alpha, 1, '叠层盖住时菜单光标显示')
@@ -396,14 +397,165 @@ test('46b：没有任何提供者时每帧不做命中检测，菜单光标照�
   const unregister = d.registerProvider(stage, { providing: () => true })
   d.frame(2000)
   d.frame(2020)
-  assert.equal(hitTests, 2, '有提供者：每帧一次')
+  assert.equal(hitTests, 1, '有提供者：登记之后的第一帧做一次，指针没动、布局没变时第二帧复用（274）')
   assert.equal(d.isProviderHovered(stage), true)
 
   unregister()
   d.frame(2040)
   d.frame(2060)
-  assert.equal(hitTests, 2, '注销之后又不做')
+  assert.equal(hitTests, 1, '注销之后又不做')
   assert.equal(d.isProviderHovered(stage), false)
+})
+
+// ---- 274：命中检测只在指针移动、提供者登记变化、布局变化时重算（官方每帧看悬停，浏览器里那是一次同步布局读取） ----
+
+function countingHost(): CursorDisplayHost & { under: FakeNode | null; hitTests: number } {
+  const host = {
+    under: null as FakeNode | null,
+    hitTests: 0,
+    elementFromPoint: (): HoverNode | null => (host.hitTests++, host.under),
+    inputFocused: (): boolean => false,
+  }
+  return host
+}
+
+test('274：指针静止、布局没变：多帧只做一次命中检测，悬停结果每帧照常给出', () => {
+  const host = countingHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  d.registerProvider(stage, { providing: () => true })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  const before = host.hitTests
+  for (let t = 20; t < 20 + 100 * 16; t += 16) {
+    d.frame(t)
+    assert.equal(d.isProviderHovered(stage), true)
+  }
+  assert.equal(host.hitTests, before, '静止的 100 帧里没有新的命中检测')
+})
+
+test('274：指针移动一次，就重算一次（移到别的元素上时提供者随之变）', () => {
+  const host = countingHost()
+  const d = new CursorDisplay(host)
+  const screen = node('screen')
+  const stage = node('stage', screen)
+  const toolbar = node('toolbar', screen)
+  d.registerProvider(stage, { providing: () => true })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true)
+  const n = host.hitTests
+  host.under = toolbar
+  moveTo(d, 900, 10, 20)
+  assert.equal(host.hitTests, n + 1, '一次移动一次命中检测')
+  assert.equal(d.isProviderHovered(stage), false, '移到工具栏上，舞台不再是提供者')
+  d.pointerMove(900, 10, 0, 30) // 位置没变的移动事件（同点重复）不触发
+  d.frame(30)
+  assert.equal(host.hitTests, n + 1)
+})
+
+test('274：元素移到静止的指针下面 / 从指针下移开（宿主通知布局变化）：提供者照样切换，菜单光标随之收起与回来', () => {
+  const host = countingHost()
+  const d = new CursorDisplay(host)
+  const screen = node('screen')
+  const stage = node('stage', screen)
+  const overlay = node('overlay', screen)
+  d.registerProvider(stage, { providing: () => true })
+  host.under = overlay
+  d.frame(0)
+  moveTo(d, 50, 50, 10)
+  assert.equal(d.isProviderHovered(stage), false, '指针下是叠层')
+  assert.equal(d.frame(10 + SETTLE_MS).pose.alpha, 1, '菜单光标显示')
+
+  host.under = stage // 叠层移开，舞台出现在静止的指针下
+  d.invalidateHover()
+  d.frame(2000)
+  assert.equal(d.isProviderHovered(stage), true, '舞台到了指针下')
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 0, '菜单光标收起')
+
+  host.under = overlay // 叠层又盖回来
+  d.invalidateHover()
+  d.frame(4000)
+  assert.equal(d.isProviderHovered(stage), false)
+  assert.equal(d.frame(4000 + SETTLE_MS).pose.alpha, 1, '菜单光标回来')
+})
+
+test('274：提供者登记 / 注销、providing() 翻转（不需要宿主通知）都立即生效', () => {
+  const host = countingHost()
+  const d = new CursorDisplay(host)
+  const stage = node('stage')
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), false, '还没登记')
+
+  let providing = true
+  const unregister = d.registerProvider(stage, { providing: () => providing })
+  d.frame(20)
+  assert.equal(d.isProviderHovered(stage), true, '登记之后下一帧就是提供者')
+  providing = false
+  d.frame(30)
+  assert.equal(d.isProviderHovered(stage), false, 'providing 翻为假（回放）：下一帧就不是')
+  providing = true
+  d.frame(40)
+  assert.equal(d.isProviderHovered(stage), true)
+  const n = host.hitTests
+  d.frame(50)
+  d.frame(60)
+  assert.equal(host.hitTests, n, 'providing 翻转不引起命中检测')
+  unregister()
+  d.frame(70)
+  assert.equal(d.isProviderHovered(stage), false, '注销之后下一帧就不是')
+})
+
+test('274：提供者「有 / 没有」在 0 与非 0 之间切换时通知宿主（宿主据此只在需要命中检测的屏幕上盯布局）', () => {
+  const d = new CursorDisplay(fakeHost())
+  const seen: boolean[] = []
+  const stop = d.onProvidersPresence((has) => seen.push(has))
+  const a = node('a')
+  const b = node('b')
+  const offA = d.registerProvider(a, { providing: () => true })
+  const offB = d.registerProvider(b, { providing: () => true })
+  assert.deepEqual(seen, [true], '第一个登记才通知；第二个不通知')
+  assert.equal(d.hasProviders(), true)
+  offA()
+  assert.deepEqual(seen, [true], '还剩一个：不通知')
+  offB()
+  assert.deepEqual(seen, [true, false], '最后一个注销：通知')
+  assert.equal(d.hasProviders(), false)
+  offB() // 重复注销无副作用
+  assert.deepEqual(seen, [true, false])
+  stop()
+  d.registerProvider(a, { providing: () => true })
+  assert.deepEqual(seen, [true, false], '取消监听之后不再通知')
+})
+
+test('274：contains（悬停区）也只在重算时问一次；providing 为假的外层提供者让位给更外层的提供者', () => {
+  const host = countingHost()
+  const d = new CursorDisplay(host)
+  const root = node('root')
+  const stage = node('stage', root)
+  let containsCalls = 0
+  let innerProviding = true
+  d.registerProvider(stage, { providing: () => innerProviding, contains: () => (containsCalls++, true) })
+  let outerProviding = true
+  d.registerProvider(root, { providing: () => outerProviding })
+  host.under = stage
+  d.frame(0)
+  moveTo(d, 10, 10, 10)
+  assert.equal(d.isProviderHovered(stage), true, '最内层的提供者优先')
+  for (let t = 20; t < 200; t += 16) d.frame(t)
+  assert.equal(containsCalls, 1, '静止时 contains 不重复问')
+  innerProviding = false
+  d.frame(300)
+  assert.equal(d.isProviderHovered(stage), false, '内层不提供了')
+  assert.equal(d.isProviderHovered(root), true, '让位给外层')
+  outerProviding = false
+  d.frame(310)
+  assert.equal(d.isProviderHovered(root), false)
+  assert.equal(containsCalls, 1, 'providing 翻转全程 contains 没有重问')
 })
 
 test('E12 还没有任何鼠标输入：不触发', () => {
