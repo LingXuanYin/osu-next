@@ -89,6 +89,7 @@ function harness(): {
       warmCalls.push(fakeOf(app))
       return Promise.resolve()
     },
+    prelink: () => undefined,
     isContextLost: (app) => lost.has(fakeOf(app)),
     devicePixelRatio: () => dpr.value,
     purgeTextures() {},
@@ -263,4 +264,114 @@ test('226：池记录每次 acquire 当时槽的状态与走的路（新建 / �
     pool.log().map((e) => (e.kind === 'return' ? `return:${e.pooled}` : e.outcome)),
     ['new', 'unpooled', 'return:false', 'return:true', 'reuse', 'return:true', 'rebuild'],
   )
+})
+
+// ---- 247：启动期预建（官方 `Loader.cs:117-144`：渲染器与着色器在启动时备好，`PlayerLoader` 期间不做） ----
+
+test('247：prewarm 在启动期建好应用并留在池里（不借出、canvas 不进 DOM）；第一局直接复用，不再创建', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  await pool.prewarm()
+  assert.equal(h.created.length, 1, 'prewarm 建一个应用')
+  assert.equal(h.created[0]!.canvas.parent, null, '预建的 canvas 不挂进任何容器')
+  const c = h.container()
+  const first = await pool.acquire(c, SIZE)
+  assert.equal(h.created.length, 1, '第一局复用预建的应用')
+  assert.equal(c.children[0], h.created[0]!.canvas)
+  assert.deepEqual(h.created[0]!.resizes.at(-1), [SIZE.width, SIZE.height, 1], '按这一局的尺寸 resize')
+  assert.deepEqual(
+    pool.log().filter((e) => e.kind === 'acquire').map((e) => e.outcome),
+    ['reuse'],
+  )
+  await first.warmed
+})
+
+test('247：prewarm 按给定尺寸（启动时的视口）建，第一局同尺寸取用时绘制缓冲不用重新分配', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  await pool.prewarm(SIZE)
+  assert.deepEqual(h.created[0]!.resizes[0], [SIZE.width, SIZE.height, 1], '预建就是视口尺寸，不是 1×1')
+})
+
+test('247：prewarm 在建好应用之后、落定之前同步链完程序（启动等它，片头之前链完；官方 `Loader.cs:117-144` 片头等 ShaderPrecompiler）；逐条渲染的预热留到第一次借出', async () => {
+  const h = harness()
+  const prelinks: FakeApp[] = []
+  const pool = createPixiAppPool({
+    ...h.deps,
+    prelink(app) {
+      prelinks.push((app as unknown as { __fake: FakeApp }).__fake)
+    },
+  })
+  await pool.prewarm()
+  assert.deepEqual(prelinks, [h.created[0]], 'prewarm 落定时已经链过预建的这个应用')
+  assert.equal(h.warmCalls.length, 0, '没借出之前不做逐条渲染预热')
+  const first = await pool.acquire(h.container(), SIZE)
+  await first.warmed
+  assert.equal(h.warmCalls.length, 1, '第一次借出时做逐条渲染预热')
+  first.dispose()
+  await (await pool.acquire(h.container(), SIZE)).warmed
+  assert.equal(h.warmCalls.length, 1, '之后各局不再重做')
+  assert.equal(prelinks.length, 1, '借出时不再链')
+})
+
+test('247：游玩屏自己建的应用（没有预建）不预链接（同步链接会停在过渡屏上），逐条渲染的预热照旧', async () => {
+  const h = harness()
+  let prelinks = 0
+  const pool = createPixiAppPool({
+    ...h.deps,
+    prelink() {
+      prelinks++
+    },
+  })
+  await (await pool.acquire(h.container(), SIZE)).warmed
+  assert.equal(prelinks, 0)
+  assert.equal(h.warmCalls.length, 1)
+})
+
+test('247：prewarm 还在建的时候来了 acquire：等它建完再复用，不另建不入池的应用', async () => {
+  const h = harness()
+  let finish: () => void = () => undefined
+  const base = h.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...h.deps,
+    createApplication: (init) =>
+      new Promise((resolve) => {
+        finish = () => resolve(base(init))
+      }),
+  })
+  const pre = pool.prewarm()
+  const acquiring = pool.acquire(h.container(), SIZE)
+  finish()
+  await pre
+  await acquiring
+  assert.equal(h.created.length, 1, '只建了一个应用')
+  assert.deepEqual(
+    pool.log().filter((e) => e.kind === 'acquire').map((e) => e.outcome),
+    ['reuse'],
+  )
+})
+
+test('247：prewarm 失败（拿不到 WebGL 之类）不抛；之后的 acquire 照常新建，错误留给游玩屏报', async () => {
+  const h = harness()
+  let fail = true
+  const base = h.deps.createApplication!
+  const pool = createPixiAppPool({
+    ...h.deps,
+    createApplication: (init) => (fail ? Promise.reject(new Error('no webgl')) : base(init)),
+  })
+  await pool.prewarm()
+  assert.equal(h.created.length, 0)
+  fail = false
+  await pool.acquire(h.container(), SIZE)
+  assert.equal(h.created.length, 1)
+})
+
+test('247：池里已经有应用时 prewarm 什么也不做', async () => {
+  const h = harness()
+  const pool = createPixiAppPool(h.deps)
+  const held = await pool.acquire(h.container(), SIZE)
+  await pool.prewarm()
+  held.dispose()
+  await pool.prewarm()
+  assert.equal(h.created.length, 1)
 })
