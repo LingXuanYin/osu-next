@@ -126,6 +126,14 @@ export function cancelDrawerGhost(el: HTMLElement): void {
   ghosts.get(el)?.()
 }
 
+/** 278：预编副本等 230 预热帧让出 `data-leaving` 的最多轮数（每轮至少三帧；预热帧只在分区挂齐与字体就绪各一次，正常一两轮就过）。 */
+const RASTER_ENTRY_ATTEMPTS = 8
+/**
+ * 278：预编副本不早于主菜单挂上之后多久开始（ms）。260 的 F-N4（主菜单第一次画，1.5 s 内新编的程序数）单独记账，副本的编译不该落进去；
+ * 另留 500 ms 余量给挂载与计时的误差。
+ */
+export const DRAWER_RASTER_QUIET_MS = 2000
+
 const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
 
 /**
@@ -138,18 +146,28 @@ const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimation
  * 抽屉在这期间被打开（`slideDrawer` 调 `cancelDrawerGhost`）、或 `data-shown` 已写，立即撤干净。每一步各等两个渲染帧，期间所有指针事件穿透。
  * 只在抽屉从没展开过（`data-shown` 未写）时做；做完一整套就不再做。返回是否做完了整套。
  */
-export async function prewarmDrawerRaster(el: HTMLElement): Promise<boolean> {
-  // 先让 230 的布局预热那一帧（`prewarmDrawerFrame`，两层 rAF）走完，再等字体就绪（字体晚到会把文字的布局与光栅再弄脏一遍），再让出一个空闲回调。
-  await nextFrame()
-  await nextFrame()
-  await nextFrame()
-  if (document.fonts && document.fonts.status === 'loading') await document.fonts.ready
-  await new Promise<void>((resolve) => {
-    const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
-    if (idle) idle(() => resolve(), { timeout: 1000 })
-    else setTimeout(resolve, 100)
-  })
-  if (el.dataset.shown !== undefined || el.dataset.leaving !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
+export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 0): Promise<boolean> {
+  // 278：入口只在分区挂齐那一次被调用，早退就再没有机会，所以「别人占着 `data-leaving`」不能当早退理由：
+  // 230 的预热帧（`prewarmDrawerFrame`，两层 rAF）在字体就绪后会再来一次，打上 `data-leaving` 撑两帧，原先的检查恰好落进去的概率接近 1（远端 ×5 每次如此，`tests/278`）。
+  // 这里 `shown` 还没写、也不是自己的副本时，`data-leaving` 只可能是预热帧打的，它自己会摘：等它摘掉再往下走。
+  // 每一轮：等到静默期过（`quietUntil`，`performance.now()` 时标；App 传主菜单挂上后 `DRAWER_RASTER_QUIET_MS`，避开 260 的 F-N4 读数窗）→ 让预热帧走完（三个 rAF）→ 等字体就绪（字体晚到会把文字的布局与光栅再弄脏一遍）→ 让出一个空闲回调。
+  // 检查落在又一次预热帧里就再来一轮；抽屉已被打开、已有副本、已做完则放弃。
+  for (let attempt = 0; attempt < RASTER_ENTRY_ATTEMPTS; attempt++) {
+    const quietLeft = quietUntil - performance.now()
+    if (quietLeft > 0) await new Promise<void>((resolve) => setTimeout(resolve, quietLeft))
+    await nextFrame()
+    await nextFrame()
+    await nextFrame()
+    if (document.fonts && document.fonts.status === 'loading') await document.fonts.ready
+    await new Promise<void>((resolve) => {
+      const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+      if (idle) idle(() => resolve(), { timeout: 1000 })
+      else setTimeout(resolve, 100)
+    })
+    if (el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
+    if (el.dataset.leaving === undefined) break
+    if (attempt === RASTER_ENTRY_ATTEMPTS - 1) return false
+  }
   const body = el.querySelector<HTMLElement>('[data-testid="settings-body"]')
   const sub = el.querySelector<HTMLElement>('[data-testid="settings-keybinds-subpanel"]')
   if (!body) return false
