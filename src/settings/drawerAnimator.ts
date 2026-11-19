@@ -179,16 +179,30 @@ export async function prewarmDrawerRaster(el: HTMLElement): Promise<boolean> {
   const aborted = (): boolean => cancelled || el.dataset.shown !== undefined
   await nextFrame()
   await nextFrame()
+  // 搜索框聚焦时的样式（焦点环）也是首次光栅：页面没有别的焦点时才做，画两帧再失焦。
+  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+  const active = document.activeElement
+  if (search && (active === null || active === document.body || active === document.documentElement)) {
+    search.focus({ preventScroll: true })
+    await nextFrame()
+    await nextFrame()
+    if (document.activeElement === search) search.blur()
+  }
   for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
     if (aborted()) break
     body.scrollTop = section.offsetTop
     await nextFrame()
     await nextFrame()
   }
-  if (!aborted() && sub) {
-    pin(sub, { transition: 'none', transform: 'none', opacity: '0.001', visibility: 'visible' })
+  // 子面板：走真实的开合状态（`subpanel-open`：侧栏收窄、主内容左移淡出、子面板滑入），各等它的过渡走完；比单把子面板摆进视口多出侧栏与主内容那几层的首次光栅。
+  const screen = el.querySelector<HTMLElement>('[data-testid="settings-screen"]')
+  if (!aborted() && sub && screen) {
+    screen.classList.add('subpanel-open')
+    undo.push(() => screen.classList.remove('subpanel-open'))
+    await new Promise<void>((resolve) => setTimeout(resolve, 800))
     await nextFrame()
-    await nextFrame()
+    screen.classList.remove('subpanel-open')
+    await new Promise<void>((resolve) => setTimeout(resolve, 800))
     await nextFrame()
   }
   const complete = !aborted()
