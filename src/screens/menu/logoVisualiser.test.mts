@@ -20,6 +20,7 @@ import {
   attachLogoVisualiser,
   createVisualiserRoundPath,
   traceVisualiserRound,
+  visualiserBarWidth,
   type LogoVisualiserSource,
   type LogoVisualiserScheduler,
 } from './logoVisualiser.ts'
@@ -80,34 +81,38 @@ test('46b：直径变了，静态部分（根部与条宽）跟着变', () => {
   near(bars[50]!.tipRight, [188.7604, 0.785365], 'D=100 尖右')
 })
 
-/** 记下 `moveTo` / `lineTo` / `closePath` 的路径记录器（画布 `Path2D` 的这三个方法）。 */
-function recorder(): { path: { moveTo(x: number, y: number): void; lineTo(x: number, y: number): void; closePath(): void }; bars: [number, number][][] } {
-  const bars: [number, number][][] = []
+/** 记下 `moveTo` / `lineTo` 的路径记录器（画布 `Path2D` 的这两个方法）：每根条一段 [起点, 终点]。 */
+function recorder(): { path: { moveTo(x: number, y: number): void; lineTo(x: number, y: number): void }; segments: [number, number][][] } {
+  const segments: [number, number][][] = []
   return {
-    bars,
+    segments,
     path: {
-      moveTo: (x, y) => void bars.push([[x, y]]),
-      lineTo: (x, y) => void bars[bars.length - 1]!.push([x, y]),
-      closePath: () => {},
+      moveTo: (x, y) => void segments.push([[x, y]]),
+      lineTo: (x, y) => void segments[segments.length - 1]!.push([x, y]),
     },
   }
 }
 
-test('285：画布逐根画的条与路径 `d` 同一几何（四个角：根左、根右、尖右、尖左）；零长与死区内的条不画', () => {
+test('285：画布逐根描的中线（线宽 = 条宽、平头）与路径 `d` 的矩形同一几何：中线两侧各让半个条宽就是根左 / 根右 / 尖右 / 尖左；零长与死区内的条不画', () => {
   const amps = new Array(BARS_PER_VISUALISER).fill(0)
   amps[50] = 0.5 // 90°：朝右，L = 138.7604
   amps[0] = 0.25 // 0°：朝上，L = 69.3802
   amps[7] = AMPLITUDE_DEAD_ZONE * 0.99 // 死区内：官方 `continue`
-  const { path, bars } = recorder()
+  const { path, segments } = recorder()
   traceVisualiserRound(path, amps, 200)
-  assert.equal(bars.length, 2, '只画两根有长度的条')
-  const [up, right] = bars as [[number, number][], [number, number][]]
-  near(up[0]!, [-1.57073, -100], 'i=0 根左')
-  near(up[1]!, [1.57073, -100], 'i=0 根右')
-  near(up[2]!, [1.57073, -169.3802], 'i=0 尖右')
-  near(up[3]!, [-1.57073, -169.3802], 'i=0 尖左')
-  near(right[0]!, [100, -1.57073], 'i=50 根左')
-  near(right[2]!, [238.7604, 1.57073], 'i=50 尖右')
+  assert.equal(segments.length, 2, '只画两根有长度的条')
+  assert.ok(Math.abs(visualiserBarWidth(200) - 3.14146) < 1e-4, `条宽 ${visualiserBarWidth(200)}`)
+  const [up, right] = segments as [[number, number][], [number, number][]]
+  // 朝上的条：中线 (0, −100) → (0, −169.3802)；让出半个条宽 1.57073 就是 d 里的根左 (−1.57073, −100)、尖右 (1.57073, −169.3802)。
+  near(up[0]!, [0, -100], 'i=0 根部中点')
+  near(up[1]!, [0, -169.3802], 'i=0 尖端中点')
+  near(right[0]!, [100, 0], 'i=50 根部中点')
+  near(right[1]!, [238.7604, 0], 'i=50 尖端中点')
+  // 与 d 对拍：同一组振幅，d 的四个角的中点就是中线的两端。
+  const bars = barsOf(createVisualiserRoundPath()(amps, 200))
+  const mid = (p: [number, number], q: [number, number]): [number, number] => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]
+  near(mid(bars[50]!.rootLeft, bars[50]!.rootRight), right[0]!, 'i=50 根部中点 = d 的根边中点')
+  near(mid(bars[50]!.tipLeft, bars[50]!.tipRight), right[1]!, 'i=50 尖端中点 = d 的尖边中点')
 })
 
 // -------------------------------------------------------------------------------------------

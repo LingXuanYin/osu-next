@@ -18,7 +18,7 @@
   import { stageFit } from '../design/screenUnits.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
-  import { LOGO_BAR_RATIO, traceVisualiserRound } from '../screens/menu/logoVisualiser.ts'
+  import { LOGO_BAR_RATIO, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
 
   // 分组挂（官方 `ShaderPrecompiler`：「每个绘制帧只编一个，编译之间尽量画几帧」，`Loader.cs:114-116`）：浏览器里编译粒度管不到单个程序，
   // 按组来——每组第一次光栅完（`bootPrecompileInPage.ts` 等这组 CSS 动画 ready）再挂下一组，编译之间合成器能出帧，加载圈（265）不会整段停住。
@@ -51,11 +51,13 @@
     traceVisualiserRound(path, amps, diameter)
     const k = px / cssSize
     ctx.globalCompositeOperation = 'lighter'
-    ctx.fillStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.strokeStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.lineWidth = visualiserBarWidth(diameter)
+    ctx.lineCap = 'butt'
     for (const deg of [0, 72, 144]) {
       const rad = (deg * Math.PI) / 180
       ctx.setTransform(Math.cos(rad) * k, Math.sin(rad) * k, -Math.sin(rad) * k, Math.cos(rad) * k, px / 2, px / 2)
-      ctx.fill(path)
+      ctx.stroke(path)
     }
   }
 </script>

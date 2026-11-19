@@ -17,6 +17,7 @@
     attachLogoVisualiser,
     createVisualiserRoundPath,
     traceVisualiserRound,
+    visualiserBarWidth,
     spectrumAmplitudes,
     BARS_PER_VISUALISER,
     VISUALISER_ROUNDS,
@@ -140,7 +141,7 @@
   // 完全重合的复制。每根条已经转到 `i × 1.8°`，外面再套这一层旋转，两角相加，与官方单次相加等价。
   const roundOffsets = Array.from({ length: VISUALISER_ROUNDS }, (_, j) => (j * 360) / VISUALISER_ROUNDS)
 
-  /** 画一帧：清掉，5 轮各转 72° × j，白色不透明度 0.2（官方 `transparent_white`）按 `lighter` 相加。 */
+  /** 画一帧：清掉，5 轮各转 72° × j，白色不透明度 0.2（官方 `transparent_white`）按 `lighter` 相加。每根条描中线（线宽 = 条宽、平头），见 `traceVisualiserRound`。 */
   function draw(): void {
     if (!canvasEl) return
     ctx ??= canvasEl.getContext('2d')
@@ -159,17 +160,20 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, px, px)
     if (!(cssSize > 0)) return
+    // 每根条描它的中线：线宽 = 条宽、平头，轮廓就是那根条的矩形（`traceVisualiserRound`）。
     const path = new Path2D()
     traceVisualiserRound(path, amplitudes, diameter)
     const k = px / cssSize
     ctx.globalCompositeOperation = 'lighter'
-    ctx.fillStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.strokeStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.lineWidth = visualiserBarWidth(diameter)
+    ctx.lineCap = 'butt'
     for (const deg of roundOffsets) {
       const rad = (deg * Math.PI) / 180
       const c = Math.cos(rad) * k
       const s = Math.sin(rad) * k
       ctx.setTransform(c, s, -s, c, px / 2, px / 2)
-      ctx.fill(path)
+      ctx.stroke(path)
     }
   }
 
