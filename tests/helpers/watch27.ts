@@ -333,6 +333,21 @@ export const readScore = (page: Page): Promise<ScoreSnapshot> =>
 export const requestSeekHook = (page: Page, targetMs: number): Promise<void> =>
   page.evaluate((t) => (window as unknown as { __owRequestSeek: (t: number) => void }).__owRequestSeek(t), targetMs)
 
+/**
+ * 把进度条拖到最右：右缘内 1 px 处按下，移到右缘外 40 px（> `WatchProgress.svelte` 的 `CLICK_DRAG_DISTANCE_PX = 10`，一次 move 就进入拖动，
+ * 指针捕获让条外的移动继续收事件），松开。`progressToTimeMs` 把 relX 钳到 1（`watchProgress.ts:38-41`），目标时刻是精确的 `lastHitMs`。
+ * 官方回放里「最大前跳」的入口是进度条（`SongProgressBar.cs`）。
+ */
+export async function dragProgressToEnd(page: Page): Promise<void> {
+  const box = await page.getByTestId('watch-progress').boundingBox()
+  if (!box) throw new Error('进度条不可见')
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width - 1, y)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width + 40, y)
+  await page.mouse.up()
+}
+
 export function playState(page: Page): Promise<string | null> {
   return page.getByTestId('gameplay').getAttribute('data-play-state')
 }
