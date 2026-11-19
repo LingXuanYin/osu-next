@@ -209,3 +209,36 @@ test('同一个可见值重复传入不另起动画', () => {
   fade.update({ visible: true, onHidden: () => {} })
   assert.equal(node.animations.length, 1)
 })
+
+test('272：起点取自己记的不透明度，不读 getAnimations / getComputedStyle（读了会强制样式与排版；官方 FadeTo 从自己的 Alpha 起）', () => {
+  clock = 6000
+  const node = fakeNode()
+  let reads = 0
+  node.getAnimations = () => {
+    reads++
+    return []
+  }
+  const g = globalThis as unknown as { getComputedStyle: unknown }
+  const realComputed = g.getComputedStyle
+  g.getComputedStyle = () => {
+    reads++
+    return { opacity: '1' }
+  }
+  try {
+    const fade = keyCounterFade(node as unknown as HTMLElement, { visible: true, onHidden: () => {} })
+    advance(node, 40) // 淡入到 0.4
+    fade.update({ visible: false, onHidden: () => {} })
+    const out = node.animations[node.animations.length - 1]!
+    assert.ok(near(out.keyframes[0]!.opacity, 0.4), `淡入中途转淡出的起点应是记着的 0.4，实测 ${out.keyframes[0]!.opacity}`)
+    advance(node, 30) // 淡出到 0.4 - 0.4 × 0.3 = 0.28
+    fade.update({ visible: true, onHidden: () => {} })
+    const back = node.animations[node.animations.length - 1]!
+    assert.ok(near(back.keyframes[0]!.opacity, 0.28), `淡出中途转淡入的起点应是记着的 0.28，实测 ${back.keyframes[0]!.opacity}`)
+    advance(node, 500) // 走完：终点 1
+    fade.update({ visible: false, onHidden: () => {} })
+    assert.ok(near(node.animations[node.animations.length - 1]!.keyframes[0]!.opacity, 1), '走完后再改向，起点是终点 1')
+    assert.equal(reads, 0, `不该读 getAnimations / getComputedStyle，实际读了 ${reads} 次`)
+  } finally {
+    g.getComputedStyle = realComputed
+  }
+})

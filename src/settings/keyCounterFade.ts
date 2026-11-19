@@ -28,23 +28,38 @@ interface ActionResult {
   destroy(): void
 }
 
+interface Track {
+  from: number
+  to: number
+  startMs: number
+}
+
+/** 记录的淡入淡出在此刻的不透明度（线性，夹在 [0, 1] 的进度里；走完保持终点，与 `fill: forwards` 一致）。 */
+function alphaNow(t: Track): number {
+  const p = Math.min(1, Math.max(0, (performance.now() - t.startMs) / KEY_COUNTER_FADE_MS))
+  return t.from + (t.to - t.from) * p
+}
+
 export function keyCounterFade(node: HTMLElement, initial: KeyCounterFadeParams): ActionResult {
   let animation: Animation | null = null
   let target: 0 | 1 | null = null
+  /** 最近一条淡入淡出的记录（线性，起点是 `animateNow` 定下的那一刻）。 */
+  let track: Track | null = null
   let onHidden = initial.onHidden
 
   function apply(params: KeyCounterFadeParams): void {
     onHidden = params.onHidden
     const next: 0 | 1 = params.visible ? 1 : 0
     if (next === target) return
-    // 起点：节点上还有动画（淡入、淡出没走完，或 fill 保留着的）时取此刻的计算不透明度；
-    // 节点刚挂上时没有动画：显示从 0 起，隐藏从 1 起。
-    const current = node.getAnimations().length > 0 ? Number.parseFloat(getComputedStyle(node).opacity) : Number.NaN
-    const from = Number.isFinite(current) ? current : next === 1 ? 0 : 1
+    // 起点：取自己记着的此刻不透明度，不读计算样式（官方 `FadeTo` 从 drawable 自己的 Alpha 起，不查渲染结果）。读计算样式会强制样式与排版，
+    // 首挂正好落在起播那几帧里（272，20–44 ms）。淡入淡出都是线性，此刻值由记下的起点、终点、起始时刻直接算出；
+    // 节点刚挂上时没有记录：显示从 0 起，隐藏从 1 起。
+    const from = track ? alphaNow(track) : next === 1 ? 0 : 1
     animation?.cancel()
     target = next
     const fade = animateNow(node, [{ opacity: from }, { opacity: next }], { duration: KEY_COUNTER_FADE_MS, easing: 'linear', fill: 'forwards' })
     animation = fade
+    track = { from, to: next, startMs: performance.now() }
     if (next === 0) {
       fade.onfinish = () => {
         if (animation === fade) onHidden()
