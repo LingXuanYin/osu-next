@@ -9,7 +9,8 @@
 //
 // 读法：合成重库夹具（六个谱面集、23 个难度，每集一张 1920×1080 的照片感背景，不用真实谱面），DPR 1.5、1280×720。导入后静置，
 // 先量 1000 ms 静置窗口的帧数，再把指针移到列表上、每 90 ms 一格滚轮（交替上下，共 6 格），量此后 2000 ms 的帧数。页内 rAF 只记时刻。
-// 判据：滚动窗口里每 1000 ms 的帧数 ≥ 静置窗口的 `MIN_RATIO`。远端改前 0.41–0.68（49–82 / 120），改后 0.96–1.0。Playwright 的 trace 关掉。
+// 判据：滚动窗口里每 1000 ms 的帧数 ≥ 静置窗口的 `MIN_RATIO`。远端（与别的槽位同机并跑）改前 0.41–0.74（诊断与先红共十余次），
+// 改后 19 次 0.836–1.0（多数 ≥ 0.95，偶有一两处 50–117 ms 的间隔）；0.80 取两簇之间。Playwright 的 trace 关掉。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
@@ -18,7 +19,7 @@ import { SETS, heavyLibrary } from './helpers/heavyLibrary263'
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5, trace: 'off' })
 test.setTimeout(150_000)
 
-const MIN_RATIO = 0.85
+const MIN_RATIO = 0.8
 
 /** 页内：从现在起记 `ms` 毫秒的 rAF 时刻，返回帧数（只记时刻，不给帧添活）。 */
 function countFrames(page: Page, ms: number): Promise<{ frames: number; gaps: number[] }> {
@@ -42,7 +43,7 @@ function countFrames(page: Page, ms: number): Promise<{ frames: number; gaps: nu
   )
 }
 
-test('DPR 1.5 滚轮滚动轮播：滚动 2 s 里的帧数不少于静置时的 85%（Carousel.cs:954-973、:1010-1020）', async ({ page }) => {
+test('DPR 1.5 滚轮滚动轮播：滚动 2 s 里的帧数不少于静置时的 80%（Carousel.cs:954-973、:1010-1020）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(heavyLibrary())
