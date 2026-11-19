@@ -32,10 +32,10 @@ const MAX_LAYERS_PER_TRIANGLES = 1
  */
 const MAX_VISUALISER_INVALIDATIONS_PER_2S = 10
 /**
- * B 宽上限：频谱环在主线程上的份额（ms / 2 s，含冻住时一并停掉的分析器读数与振幅处理），只兜底。改前（每帧重建 SVG）远端 ×3 读 337 / 307 / 301，
- * 改后（画布描中线）远端读 28–87；取改前最小读数的约三分之二（301 × 0.66 ≈ 200）。
+ * B 宽上限：频谱环在主线程上的份额（ms / 2 s，含冻住时一并停掉的分析器读数与振幅处理），只兜底。读数与本 spec 同一套 trace 分类（含失效追踪）：
+ * 改前（每帧重建 SVG）远端 ×3 读 440 / 406 / 352，改后（画布描中线）远端读 25–184（两组中位数相减，抖得大）；取改前最小读数的七成（352 × 0.7 ≈ 240）。
  */
-const MAX_VISUALISER_MAIN_MS_PER_2S = 200
+const MAX_VISUALISER_MAIN_MS_PER_2S = 240
 
 interface CdpLayer {
   layerId: string
