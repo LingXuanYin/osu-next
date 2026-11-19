@@ -332,3 +332,57 @@ test('250：Worker 在归档直算在途时崩溃——在途请求改在主线�
     __resetDifficultyWorkerClientForTest()
   }
 })
+
+// 256：测试拖慢点。浏览器测试要把发给难度 Worker 的消息拖慢，原先各自猴补丁 `Worker.prototype.postMessage` 并按消息形状挑，
+// 协议一换（250 加了 `kind: 'archive'`）就静默漏掉。现在客户端自己在每一次 `postMessage` 处问页面全局 `__owWorkerPostHooks.difficulty`，
+// 不看消息形状，所以新增 / 改名消息种类都不会漏；没有注入全局时直接 `postMessage`。
+test('256：注入了 __owWorkerPostHooks.difficulty 时，难度 Worker 的每一种消息（计算、归档直算、forget）都经它发出；不注入时直接发', () => {
+  class RecordingWorker {
+    static instances: RecordingWorker[] = []
+    readonly posted: unknown[] = []
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    onmessageerror: (() => void) | null = null
+    constructor() {
+      RecordingWorker.instances.push(this)
+    }
+    postMessage(message: unknown) {
+      this.posted.push(message)
+    }
+    terminate() {}
+  }
+
+  const globals = globalThis as Record<string, unknown>
+  const originalWorker = globals.Worker
+  globals.Worker = RecordingWorker
+  __resetDifficultyWorkerClientForTest()
+  const hooked: Array<{ message: unknown; send: () => void }> = []
+  globals.__owWorkerPostHooks = { difficulty: (message: unknown, send: () => void) => hooked.push({ message, send }) }
+  try {
+    const archive = zipSync({ 'diff.osu': new Uint8Array(readFileSync(fileURLToPath(new URL('./osu/fixtures/diffcalc-test.osu', import.meta.url)))) })
+    void calculateDifficulty(loadFixture('diffcalc-test'), 'osu', [])
+    void calculateDifficultyFromArchive({ key: 'k|diff.osu', entry: 'diff.osu', archive, retain: true, mode: 'osu', mods: [] })
+    forgetArchiveDifficulties('k|')
+
+    const worker = RecordingWorker.instances[0]!
+    assert.equal(RecordingWorker.instances.length, 1)
+    assert.equal(worker.posted.length, 0, '有拖慢点时，消息在拖慢点放行之前不会到 Worker')
+    assert.equal(hooked.length, 3, '三种消息都经拖慢点')
+    assert.deepEqual(
+      hooked.map((entry) => (entry.message as { kind?: string }).kind ?? 'calculate'),
+      ['calculate', 'archive', 'forget'],
+    )
+    hooked[1]!.send()
+    assert.equal(worker.posted.length, 1)
+    assert.equal(worker.posted[0], hooked[1]!.message, '放行发的就是拖慢点收到的那一条')
+
+    delete globals.__owWorkerPostHooks
+    forgetArchiveDifficulties('k2|')
+    assert.equal(worker.posted.length, 2, '没有注入全局时直接发出，不经任何拖慢点')
+  } finally {
+    delete globals.__owWorkerPostHooks
+    __resetDifficultyWorkerClientForTest()
+    if (originalWorker === undefined) delete globals.Worker
+    else globals.Worker = originalWorker
+  }
+})
