@@ -38,11 +38,15 @@ import { serializeSelectedModSettings, type SelectedModSettings } from '../mods/
 /** 官方 `SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE`（`SongSelect.cs:76`）。 */
 export const DIFFICULTY_CALCULATION_DEBOUNCE_MS = 150
 
-export interface StarRatingFollowerOptions {
-  /** 算一个难度的星级。默认接 `calculateDifficulty`；测试注入一个可控的假实现。 */
-  readonly calculate: (beatmap: Beatmap, mode: RulesetId, mods: readonly string[], settings: SelectedModSettings | undefined) => Promise<number>
-  /** 读一个难度所属的原始谱面。`contentHash` 是"重新导入就会变"的内容身份。 */
-  readonly loadBeatmap: (contentHash: string, difficultyFilename: string) => Promise<Beatmap | null>
+/**
+ * `S` 是「交给 `calculate` 的那个难度」：过渡屏手里已经有整份谱面（`Beatmap`）；选歌页交的是归档里的难度引用
+ * （`songSelectRawBeatmap.ts` 的 `ArchiveDifficultyRef`），谱面只在星级 Worker 里解析（250，官方 `BeatmapDifficultyCache.cs:187-200`）。
+ */
+export interface StarRatingFollowerOptions<S = Beatmap> {
+  /** 算一个难度的星级。测试注入一个可控的假实现。 */
+  readonly calculate: (source: S, mode: RulesetId, mods: readonly string[], settings: SelectedModSettings | undefined) => Promise<number>
+  /** 取一个难度交给 `calculate` 的东西；取不到（集合已不在、归档缺失）返回 null。`contentHash` 是"重新导入就会变"的内容身份。 */
+  readonly loadBeatmap: (contentHash: string, difficultyFilename: string) => Promise<S | null>
   /** 延迟（毫秒）。默认 150；测试用假时钟把它归零，让用例确定性。 */
   readonly debounceMs?: number
   /** 时钟——只需要有界延迟。默认 `setTimeout`/`clearTimeout`。 */
@@ -163,8 +167,8 @@ interface Requester {
   active: boolean
 }
 
-export class StarRatingFollower {
-  private readonly options: Required<Pick<StarRatingFollowerOptions, 'debounceMs'>> & StarRatingFollowerOptions
+export class StarRatingFollower<S = Beatmap> {
+  private readonly options: Required<Pick<StarRatingFollowerOptions<S>, 'debounceMs'>> & StarRatingFollowerOptions<S>
   /** 会话内结果缓存（BDC `:34`）。失败/取消的结果从不写进来。可以与别的跟随器共用（`options.cache`）。 */
   private readonly cache: StarRatingCache
   private readonly requesters = new Map<string, Requester>()
@@ -191,7 +195,7 @@ export class StarRatingFollower {
   readonly startedCount = { value: 0 }
   readonly cacheHitCount = { value: 0 }
 
-  constructor(options: StarRatingFollowerOptions) {
+  constructor(options: StarRatingFollowerOptions<S>) {
     this.options = { debounceMs: DIFFICULTY_CALCULATION_DEBOUNCE_MS, ...options }
     this.cache = options.cache ?? new StarRatingCache()
     this.schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs))
@@ -347,15 +351,15 @@ export class StarRatingFollower {
 
     let value: number
     try {
-      const beatmap = await this.options.loadBeatmap(requester.contentHash, requester.difficultyFilename)
-      if (!beatmap) throw new Error('Missing local archive')
+      const source = await this.options.loadBeatmap(requester.contentHash, requester.difficultyFilename)
+      if (!source) throw new Error('Missing local archive')
       // 读归档是个异步点，期间可能已经被取代——在**发出**计算前再判一次，让被取代的工作根本不进入
       // 计算器（读归档已经花的代价收不回来，但昂贵的计算这一步不再浪费）。
       if (!this.isCurrent(requesterId, generation)) {
         this.emit('superseded', key)
         return
       }
-      value = await this.options.calculate(beatmap, requester.mode, this.currentMods, this.currentSettings)
+      value = await this.options.calculate(source, requester.mode, this.currentMods, this.currentSettings)
     } catch {
       // 失败：保留原值、不写缓存（BDC `:274-275`、`:196`）。消费方看不到异常。
       this.emit('failed', key)

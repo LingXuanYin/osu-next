@@ -14,10 +14,7 @@
 
 import { createChunkGate } from './chunkYield.ts'
 import { rehydrateBeatmapControlPoints } from './beatmapWorkerSnapshot.ts'
-import { calculateOsuDifficulty } from './osu/calculator.ts'
-import { calculateTaikoDifficulty } from './taiko/calculator.ts'
-import { calculateCatchDifficulty } from './catch/calculator.ts'
-import { calculateManiaDifficulty } from './mania/calculator.ts'
+import { ArchiveBeatmapCache, computeDifficulty, type ArchiveDifficultyRequest } from './archiveDifficulty.ts'
 import type { RulesetId } from './types.ts'
 import type { Beatmap } from '../beatmap/types.ts'
 import type { ControlPoint } from '../beatmap/controlPoints.ts'
@@ -32,6 +29,21 @@ export interface DifficultyWorkerRequest {
   readonly beatmap: Beatmap
   readonly controlPointSnapshot: readonly ControlPoint[]
 }
+
+/** 250：从归档字节直接算（`archiveDifficulty.ts`）。回的 `attributes` 是 `ArchiveDifficultyOutcome`。 */
+export interface DifficultyWorkerArchiveRequest {
+  readonly id: number
+  readonly kind: 'archive'
+  readonly request: ArchiveDifficultyRequest
+}
+
+/** 250：丢掉键以 `prefix` 开头的解析结果。不回消息。 */
+export interface DifficultyWorkerForgetMessage {
+  readonly kind: 'forget'
+  readonly prefix: string
+}
+
+export type DifficultyWorkerMessage = DifficultyWorkerRequest | DifficultyWorkerArchiveRequest | DifficultyWorkerForgetMessage
 
 export type DifficultyWorkerResponse =
   | { readonly id: number; readonly ok: true; readonly attributes: unknown }
@@ -52,23 +64,7 @@ export async function handleDifficultyWorkerRequest(request: DifficultyWorkerReq
 
     // 四个模式全部走带闸门的分片路径——12 号票（osu!）与 13 号票（taiko/catch/mania）的计算器
     // 都接受同一个 `ChunkGate` 参数，语义完全一致（见 `chunkYield.ts` 头注释）。
-    const gate = createChunkGate()
-    let attributes: unknown
-    switch (request.mode) {
-      case 'osu':
-        attributes = await calculateOsuDifficulty(beatmap, request.mods, gate, request.modSettings)
-        break
-      case 'taiko':
-        attributes = await calculateTaikoDifficulty(beatmap, request.mods, gate, request.modSettings)
-        break
-      case 'catch':
-        attributes = await calculateCatchDifficulty(beatmap, request.mods, gate, request.modSettings)
-        break
-      case 'mania':
-        attributes = await calculateManiaDifficulty(beatmap, request.mods, gate, request.modSettings)
-        break
-    }
-
+    const attributes = await computeDifficulty(beatmap, request.mode, request.mods, createChunkGate(), request.modSettings)
     return { id: request.id, ok: true, attributes }
   } catch (error) {
     return { id: request.id, ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -80,10 +76,27 @@ export async function handleDifficultyWorkerRequest(request: DifficultyWorkerReq
 // + `any` 而不是 `self` 标识符本身，是为了不与 DOM lib 里已经全局声明的 `self`（类型不同）打架
 // ——这段只在真正的 Worker 环境里才会执行到，运行时形状由 Worker 全局作用域保证，这里不追求
 // 编译期类型精确。
-const workerGlobal = globalThis as unknown as { postMessage?: (message: DifficultyWorkerResponse) => void; onmessage?: (event: { data: DifficultyWorkerRequest }) => void }
+/** 250：归档直算的请求。解析缓存是这个线程自己的（`ArchiveBeatmapCache`）；出错同上面一样回 `{ok:false}`，不留未处理的 rejection。 */
+export async function handleArchiveDifficultyRequest(cache: ArchiveBeatmapCache, message: DifficultyWorkerArchiveRequest): Promise<DifficultyWorkerResponse> {
+  try {
+    // `calculate` 的同步段（查缓存、解析、落缓存）在这次消息处理里就做完，后到的 `forget` 消息一定排在它后面（见 `archiveDifficulty.ts` 文件头）。
+    return { id: message.id, ok: true, attributes: await cache.calculate(message.request, createChunkGate()) }
+  } catch (error) {
+    return { id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+const workerGlobal = globalThis as unknown as { postMessage?: (message: DifficultyWorkerResponse) => void; onmessage?: (event: { data: DifficultyWorkerMessage }) => void }
 
 if (typeof workerGlobal.postMessage === 'function') {
+  const archiveCache = new ArchiveBeatmapCache()
   workerGlobal.onmessage = (event) => {
-    void handleDifficultyWorkerRequest(event.data).then((response) => workerGlobal.postMessage!(response))
+    const message = event.data
+    if ('kind' in message) {
+      if (message.kind === 'forget') archiveCache.forget(message.prefix)
+      else void handleArchiveDifficultyRequest(archiveCache, message).then((response) => workerGlobal.postMessage!(response))
+      return
+    }
+    void handleDifficultyWorkerRequest(message).then((response) => workerGlobal.postMessage!(response))
   }
 }
