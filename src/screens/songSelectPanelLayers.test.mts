@@ -12,6 +12,8 @@ import {
   pulseOpacityAt,
   PANEL_LAYER_TIMING,
   PANEL_EDGE_EFFECT,
+  cubicBezier,
+  keyboardLayerOpacityAt,
 } from './songSelectPanelLayers.ts'
 
 // 43n：选中层随节拍脉动（官方 `Panel.PulsatingBox`，`Panel.cs:171-206`）与面板各层的时长常数（`Panel.cs:136-162,225-237,277-318,338-348,391-394`）。
@@ -94,4 +96,36 @@ test('pulseOpacityAt：没闪过是初始 1；闪过之后 40 ms 二次缓出升
   assert.ok(Math.abs(pulseOpacityAt(p, 1290) - 0.5) < 1e-9)
   assert.equal(pulseOpacityAt(p, 1540), 0.4)
   assert.equal(pulseOpacityAt(p, 99_999), 0.4)
+})
+
+// 281：键盘选中层（面板 `::after`）淡入 / 淡出的起点不再用 `getComputedStyle(host, '::after')` 读（点击任务里强制整列面板的样式重算），改由自己记下的上一段算出此刻的值。
+// 曲线与动画用的关键帧同一套：三次贝塞尔近似（`EASE_OUT_QUAD` / `EASE_OUT_QUINT`）。贝塞尔求值先对一个独立已知值核：CSS `ease` = cubic-bezier(0.25, 0.1, 0.25, 1) 在 x = 0.5 处 ≈ 0.8024。
+test('cubicBezier：CSS ease 在 0.5 处 ≈ 0.8024；端点 0 / 1；(0,0,1,1) 是恒等', () => {
+  const ease = cubicBezier(0.25, 0.1, 0.25, 1)
+  assert.ok(Math.abs(ease(0.5) - 0.8024) < 1e-3, String(ease(0.5)))
+  assert.equal(ease(0), 0)
+  assert.equal(ease(1), 1)
+  const linear = cubicBezier(0, 0, 1, 1)
+  for (const x of [0.1, 0.37, 0.9]) assert.ok(Math.abs(linear(x) - x) < 1e-6)
+})
+
+test('keyboardLayerOpacityAt：没起过是样式基础值 0；成为键盘选中项 80 ms 升到 1、再 2000 ms 降到 0.5；不再是 1000 ms 降到 0；都从起点值起', () => {
+  assert.equal(keyboardLayerOpacityAt(null, 5000), 0)
+  const on = { startMs: 1000, on: true, from: 0.2 }
+  assert.equal(keyboardLayerOpacityAt(on, 1000), 0.2)
+  assert.equal(keyboardLayerOpacityAt(on, 900), 0.2)
+  assert.ok(Math.abs(keyboardLayerOpacityAt(on, 1080) - 1) < 1e-6)
+  assert.ok(Math.abs(keyboardLayerOpacityAt(on, 3080) - 0.5) < 1e-6)
+  assert.equal(keyboardLayerOpacityAt(on, 99_999), 0.5)
+  // 与官方真曲线（Out = 1 − (1 − t)²、OutQuint = 1 − (1 − t)⁵）的差在 43n 的容差 0.05 之内
+  const mid = keyboardLayerOpacityAt(on, 1040)
+  assert.ok(Math.abs(mid - (0.2 + 0.8 * (1 - 0.25))) < 0.05, String(mid))
+  const settle = keyboardLayerOpacityAt(on, 1080 + 500)
+  assert.ok(Math.abs(settle - (1 - 0.5 * (1 - 0.75 ** 5))) < 0.05, String(settle))
+  const off = { startMs: 1000, on: false, from: 0.8 }
+  assert.equal(keyboardLayerOpacityAt(off, 1000), 0.8)
+  const half = keyboardLayerOpacityAt(off, 1100)
+  assert.ok(Math.abs(half - 0.8 * (1 - (1 - 0.9 ** 5))) < 0.05, String(half))
+  assert.ok(Math.abs(keyboardLayerOpacityAt(off, 2000)) < 1e-6)
+  assert.equal(keyboardLayerOpacityAt(off, 99_999), 0)
 })
