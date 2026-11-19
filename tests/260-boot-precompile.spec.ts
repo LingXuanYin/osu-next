@@ -50,7 +50,11 @@ interface TraceEvent {
 
 type Use = { baseURL?: string; channel?: string; headless?: boolean; launchOptions?: LaunchOptions; locale?: string }
 
-/** 页内打点：片头、主菜单第一次挂上（MutationObserver，不经 Playwright 轮询）。 */
+/**
+ * 页内打点：片头、主菜单第一次挂上（MutationObserver，不经 Playwright 轮询）；253 设置抽屉的空闲期光栅预编副本的起止
+ * （`drawerAnimator.ts` 的 `prewarmDrawerRaster`：抽屉挪进视口、行内写 `opacity: 0.001`，走完撤掉）。那段副本是 253 有意摊在主菜单空闲期的编译
+ * （抽屉里的文字图集、开关、圆角框），不属于「主菜单第一次画」「logo 展开」；它落进哪个窗看空闲回调的时机（远端约十分之一落进 F-N4 窗），所以从两个窗里扣掉、单独记数。
+ */
 async function installMarks(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const seen = new Set<string>()
@@ -65,6 +69,18 @@ async function installMarks(page: Page): Promise<void> {
         }
       }
     }).observe(document, { subtree: true, childList: true })
+    let ghost: 'none' | 'on' | 'off' = 'none'
+    new MutationObserver(() => {
+      const drawer = document.querySelector<HTMLElement>('.settings-overlay')
+      const on = !!drawer && drawer.style.opacity === '0.001'
+      if (ghost === 'none' && on) {
+        ghost = 'on'
+        performance.mark('ow260-drawer-ghost-start')
+      } else if (ghost === 'on' && !on) {
+        ghost = 'off'
+        performance.mark('ow260-drawer-ghost-end')
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] })
   })
 }
 
@@ -133,7 +149,10 @@ async function withColdBrowser(testInfo: TestInfo, precompiled: boolean, body: (
   }
 }
 
-/** 解析 trace：GPU 进程的 `shader_compile`，按 `[起点标记, 起点 + 毫秒)` 或 `[起点标记, 终点标记)` 分窗。 */
+/**
+ * 解析 trace：GPU 进程的 `shader_compile`，按 `[起点标记, 起点 + 毫秒)` 或 `[起点标记, 终点标记)` 分窗。
+ * 落在 253 抽屉预编副本期间（`ow260-drawer-ghost-*`，见 `installMarks`；没等到收尾就算到结尾）的编译从各窗扣掉，另记在 `drawerGhost` 窗里。
+ */
 function readCompiles(buffer: Buffer, spans: Record<string, [string, string | number]>): Record<string, Array<[number, number]>> {
   const parsed = JSON.parse(buffer.toString('utf8')) as { traceEvents?: TraceEvent[] } | TraceEvent[]
   const events = Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? [])
@@ -141,12 +160,18 @@ function readCompiles(buffer: Buffer, spans: Record<string, [string, string | nu
   const compiles = events.filter((e) => gpuPids.has(e.pid) && e.name === 'shader_compile' && e.ph === 'X')
   const markTs = new Map<string, number>()
   for (const e of events) if ((e.cat ?? '').includes('blink.user_timing') && !markTs.has(e.name)) markTs.set(e.name, e.ts)
+  const ghostFrom = markTs.get('ow260-drawer-ghost-start') ?? Infinity
+  const ghostTo = markTs.get('ow260-drawer-ghost-end') ?? Infinity
+  const inGhost = (c: TraceEvent): boolean => c.ts >= ghostFrom && c.ts < ghostTo
   const out: Record<string, Array<[number, number]>> = {}
+  const pick = (a: number, b: number, ghost: boolean): Array<[number, number]> =>
+    compiles.filter((c) => c.ts >= a && c.ts < b && inGhost(c) === ghost).map((c) => [Math.round((c.ts - a) / 1000), Math.round((c.dur ?? 0) / 100) / 10])
   for (const [name, [from, to]] of Object.entries(spans)) {
     const a = markTs.get(from)
     const b = typeof to === 'number' ? (a === undefined ? undefined : a + to * 1000) : markTs.get(to)
-    out[name] = a === undefined || b === undefined ? [] : compiles.filter((c) => c.ts >= a && c.ts < b).map((c) => [Math.round((c.ts - a) / 1000), Math.round((c.dur ?? 0) / 100) / 10])
+    out[name] = a === undefined || b === undefined ? [] : pick(a, b, false)
   }
+  out.drawerGhost = Number.isFinite(ghostFrom) ? pick(ghostFrom, ghostTo, true) : []
   return out
 }
 
@@ -171,7 +196,8 @@ test('260 首访：新浏览器第一次打开本构建，主菜单第一次画�
     const buffer = await browser.stopTracing()
     const windows = readCompiles(buffer, { boot: ['ow260-nav', 'ow260-intro'], intro: ['ow260-intro', 'ow260-menu'], 'F-N4': ['ow260-menu', WINDOW_MS], 'A-N1': ['ow260-expand', WINDOW_MS] })
     const counts = Object.fromEntries(Object.entries(windows).map(([k, v]) => [k, { n: v.length, ms: Math.round(v.reduce((s, c) => s + c[1], 0)) }]))
-    testInfo.annotations.push({ type: '260-first-visit', description: JSON.stringify({ boot, counts, recordMatches: record === servedBuildKey() }) })
+    const ghost = await page.evaluate(() => ['ow260-menu', 'ow260-drawer-ghost-start', 'ow260-drawer-ghost-end'].map((n) => Math.round(performance.getEntriesByName(n)[0]?.startTime ?? NaN)))
+    testInfo.annotations.push({ type: '260-first-visit', description: JSON.stringify({ boot, counts, drawerGhostAt: { menu: ghost[0], start: ghost[1], end: ghost[2] }, recordMatches: record === servedBuildKey() }) })
     const seen = Object.values(windows).reduce((s, w) => s + w.length, 0)
     test.skip(seen === 0, '这个渲染后端没有发 shader_compile 事件，读不到首编（SwiftShader / 已缓存）')
     expect(errors).toEqual([])
