@@ -1,6 +1,6 @@
 # 267：主菜单 logo 可视化每帧在主线程自算 DFT（8–18 ms）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能 / parity） · **区域**：主菜单 logo 可视化
 **来源**：247（c-loader，2026-11-19）旁支，见 `close-2026-11-14/c-loader.md`「旁支」一节，证据在 `c-loader/247/`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿。
 - [ ] 05b、117、142 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `4b95a635`。报告 close-2026-11-14/c-logoviz.md；Hann 窗 FFT，与改前 DFT 误差 2.4e-15；先红改前 8.00 ms、改后 0.20 ms；回归 96 passed。

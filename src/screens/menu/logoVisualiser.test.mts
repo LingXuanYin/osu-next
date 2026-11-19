@@ -15,7 +15,7 @@ import {
   AMPLITUDE_DEAD_ZONE,
   decayAmplitude,
   LogoVisualiserEngine,
-  dftAmplitudes,
+  spectrumAmplitudes,
   attachLogoVisualiser,
   createVisualiserRoundPath,
   type LogoVisualiserSource,
@@ -212,13 +212,13 @@ test('LogoVisualiserEngine：indexOffset 每次更新前进 INDEX_CHANGE，索�
 
 // -------------------------------------------------------------------------------------------
 // 修复轮 7 item 2（核实第 6 轮 leader 裁定，取代修复轮 2/6 的 dB 换算路线）：自己对时域采样做
-// DFT——Hann 窗 + 按"满幅正弦峰值 bin = 1.0"归一化，公式推导见 `logoVisualiser.ts`
-// `dftAmplitudes()` 头注释。
+// 频谱（267 起是基 2 FFT，此前逐点 DFT）——Hann 窗 + 按"满幅正弦峰值 bin = 1.0"归一化，公式推导见 `logoVisualiser.ts`
+// `spectrumAmplitudes()` 头注释。
 // -------------------------------------------------------------------------------------------
 
 /** 构造一个 bin 对齐（整数个周期）的正弦时域采样，长度 N，第 `binIndex` 个 DFT bin 应该精确
  *  收到全部能量，不受窗函数主瓣扩散到相邻 bin 的影响干扰"这个 bin 自己"的读数
- *  （见 `dftAmplitudes` 头注释里 Hann 窗频域只有 3 个非零系数的闭式推导）。 */
+ *  （见 `spectrumAmplitudes` 头注释里 Hann 窗频域只有 3 个非零系数的闭式推导）。 */
 function binAlignedSine(amplitude: number, binIndex: number, n = 512): Float32Array {
   const out = new Float32Array(n)
   for (let i = 0; i < n; i++) {
@@ -227,27 +227,27 @@ function binAlignedSine(amplitude: number, binIndex: number, n = 512): Float32Ar
   return out
 }
 
-test('dftAmplitudes：静音（全零输入）所有 bin 都是 0', () => {
-  const out = dftAmplitudes(new Float32Array(512))
+test('spectrumAmplitudes：静音（全零输入）所有 bin 都是 0', () => {
+  const out = spectrumAmplitudes(new Float32Array(512))
   assert.equal(out.length, BARS_PER_VISUALISER)
   assert.ok(out.every((v) => v === 0))
 })
 
-test('dftAmplitudes：满幅（振幅 1.0）bin 对齐正弦——峰值 bin 精确读到 1.0（Hann 窗闭式归一化，不是近似）', () => {
+test('spectrumAmplitudes：满幅（振幅 1.0）bin 对齐正弦——峰值 bin 精确读到 1.0（Hann 窗闭式归一化，不是近似）', () => {
   const samples = binAlignedSine(1.0, 10)
-  const out = dftAmplitudes(samples)
+  const out = spectrumAmplitudes(samples)
   assert.ok(Math.abs(out[10] - 1.0) < 1e-6, `峰值 bin 应该精确为 1.0，实际 ${out[10]}`)
 })
 
-test('dftAmplitudes：半幅（振幅 0.5）bin 对齐正弦——峰值 bin 精确读到 0.5（归一化对振幅线性）', () => {
+test('spectrumAmplitudes：半幅（振幅 0.5）bin 对齐正弦——峰值 bin 精确读到 0.5（归一化对振幅线性）', () => {
   const samples = binAlignedSine(0.5, 10)
-  const out = dftAmplitudes(samples)
+  const out = spectrumAmplitudes(samples)
   assert.ok(Math.abs(out[10] - 0.5) < 1e-6, `峰值 bin 应该精确为 0.5，实际 ${out[10]}`)
 })
 
-test('dftAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
+test('spectrumAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
   const samples = binAlignedSine(1.0, 20)
-  const out = dftAmplitudes(samples)
+  const out = spectrumAmplitudes(samples)
   // 闭式推导：相邻 bin 读到峰值的一半（|W[1]|=N/4 是 |W[0]|=N/2 的一半）。
   assert.ok(Math.abs(out[19] - 0.5) < 1e-6, `bin 19 应该是峰值的一半，实际 ${out[19]}`)
   assert.ok(Math.abs(out[21] - 0.5) < 1e-6, `bin 21 应该是峰值的一半，实际 ${out[21]}`)
@@ -255,7 +255,7 @@ test('dftAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处�
   assert.ok(out[100] < 0.01, `远处的 bin 应该接近 0，实际 ${out[100]}`)
 })
 
-test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（此前 dB 换算路线的两次缺陷都是这个症状）', () => {
+test('spectrumAmplitudes：多频率叠加的宽带信号不会叠成一片同值（此前 dB 换算路线的两次缺陷都是这个症状）', () => {
   const n = 512
   const samples = new Float32Array(n)
   const bins = [5, 15, 30, 60, 120]
@@ -264,7 +264,7 @@ test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（�
     for (const b of bins) v += Math.sin((2 * Math.PI * b * i) / n) / bins.length
     samples[i] = v
   }
-  const out = dftAmplitudes(samples)
+  const out = spectrumAmplitudes(samples)
   assert.equal(out.length, BARS_PER_VISUALISER)
   // 5 个叠加频率对应的 bin 应该都明显高于大部分静默 bin——不是叠成一圈同值实心（此前两次 dB
   // 换算的缺陷都是"绝大多数 bin 挤在同一个值附近"这个症状，这里反过来断言"有信号的 bin 明显
@@ -277,11 +277,118 @@ test('dftAmplitudes：多频率叠加的宽带信号不会叠成一片同值（�
   assert.ok(Math.max(...out) > quietBinSample * 5, '应有明显的振幅落差，不是一片同值')
 })
 
-test('dftAmplitudes：输入长度不足 200 时，超出部分的 bin 保持 0（不越界、不产出 NaN）', () => {
-  const out = dftAmplitudes(new Float32Array(8))
+test('spectrumAmplitudes：输入长度不足 200 时，超出部分的 bin 保持 0（不越界、不产出 NaN）', () => {
+  const out = spectrumAmplitudes(new Float32Array(8))
   assert.equal(out.length, BARS_PER_VISUALISER)
   assert.ok(out.slice(8).every((v) => v === 0))
   assert.ok(out.every((v) => Number.isFinite(v)))
+})
+
+// -------------------------------------------------------------------------------------------
+// 267：逐点 DFT（改前的生产实现，原样搬来当参照物）换成基 2 FFT。两者必须在浮点舍入内一致。
+// 误差上限 `FFT_VS_DFT_TOLERANCE = 1e-9`（绝对误差，输出值域 0–1）：双精度下 512 点 FFT 与逐点 DFT 的差实测 50 帧白噪声最大 2.4e-15，
+// 上限留四个数量级余量，同时比 Float32 时域输入本身的量化（~6e-8）还严一个数量级以上，抓得住窗函数、归一化、bin 错位、符号约定这类真实缺陷。
+// -------------------------------------------------------------------------------------------
+
+const FFT_VS_DFT_TOLERANCE = 1e-9
+
+/** 改前的 `dftAmplitudes()`（Hann 窗 + 逐点 DFT + 2/Σw 归一化），逐行原样。 */
+function referenceDftAmplitudes(timeDomainSamples: Float32Array | ArrayLike<number>): number[] {
+  const n = timeDomainSamples.length
+  const out = new Array(BARS_PER_VISUALISER).fill(0)
+  if (n === 0) return out
+
+  const windowed = new Array(n)
+  let windowSum = 0
+  for (let i = 0; i < n; i++) {
+    const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)
+    windowed[i] = (timeDomainSamples[i] ?? 0) * w
+    windowSum += w
+  }
+  const normalization = windowSum > 0 ? 2 / windowSum : 0
+
+  const binsToCompute = Math.min(BARS_PER_VISUALISER, n)
+  for (let k = 0; k < binsToCompute; k++) {
+    let re = 0
+    let im = 0
+    const angleStep = (-2 * Math.PI * k) / n
+    for (let i = 0; i < n; i++) {
+      const angle = angleStep * i
+      re += windowed[i] * Math.cos(angle)
+      im += windowed[i] * Math.sin(angle)
+    }
+    out[k] = Math.sqrt(re * re + im * im) * normalization
+  }
+  return out
+}
+
+function maxAbsDiff(a: readonly number[], b: readonly number[]): number {
+  assert.equal(a.length, b.length)
+  let m = 0
+  for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i]! - b[i]!))
+  return m
+}
+
+function lcgNoise(n: number, seed: number): Float32Array {
+  const out = new Float32Array(n)
+  let s = seed >>> 0
+  for (let i = 0; i < n; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    out[i] = s / 0x100000000 - 0.5
+  }
+  return out
+}
+
+test('267：FFT 与改前的逐点 DFT 对拍——白噪声（8 组）、单频、多频叠加、非 bin 对齐正弦、直流、冲激，误差 ≤ 1e-9', () => {
+  const signals: [string, Float32Array][] = []
+  for (let seed = 1; seed <= 8; seed++) signals.push([`白噪声 seed=${seed}`, lcgNoise(512, seed * 7919)])
+  signals.push(['bin 对齐 bin 10', binAlignedSine(1, 10)])
+  signals.push(['bin 对齐 bin 199', binAlignedSine(0.7, 199)])
+  signals.push(['非 bin 对齐 440Hz@44.1k', Float32Array.from({ length: 512 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 44100))])
+  signals.push(['非 bin 对齐 1234.5Hz@48k', Float32Array.from({ length: 512 }, (_, i) => 0.9 * Math.sin((2 * Math.PI * 1234.5 * i) / 48000 + 0.3))])
+  signals.push(['多频叠加', Float32Array.from({ length: 512 }, (_, i) => [5, 15, 30, 60, 120].reduce((v, b) => v + Math.sin((2 * Math.PI * b * i) / 512) / 5, 0))])
+  signals.push(['直流', new Float32Array(512).fill(0.25)])
+  signals.push(['冲激', Float32Array.from({ length: 512 }, (_, i) => (i === 100 ? 1 : 0))])
+  signals.push(['满幅方波', Float32Array.from({ length: 512 }, (_, i) => (Math.floor(i / 8) % 2 === 0 ? 1 : -1))])
+  for (const [name, samples] of signals) {
+    const diff = maxAbsDiff(spectrumAmplitudes(samples), referenceDftAmplitudes(samples))
+    assert.ok(diff <= FFT_VS_DFT_TOLERANCE, `${name}：FFT 与 DFT 最大绝对误差 ${diff}`)
+  }
+})
+
+test('267：FFT 与逐点 DFT 对拍——别的窗长（8、64、256、1024、2048）同样一致；长度 0 返回全零', () => {
+  for (const n of [8, 64, 256, 1024, 2048]) {
+    const samples = lcgNoise(n, n)
+    const diff = maxAbsDiff(spectrumAmplitudes(samples), referenceDftAmplitudes(samples))
+    assert.ok(diff <= FFT_VS_DFT_TOLERANCE, `n=${n}：最大绝对误差 ${diff}`)
+  }
+  assert.ok(spectrumAmplitudes(new Float32Array(0)).every((v) => v === 0))
+})
+
+test('267：窗长不是 2 的幂时抛 RangeError（fftSize 恒为 2 的幂，这是前提，不是静默降级）', () => {
+  assert.throws(() => spectrumAmplitudes(new Float32Array(500)), RangeError)
+})
+
+test('267：FFT 不改写输入，连续调用结果相同（复用预计算表不留状态）', () => {
+  const samples = lcgNoise(512, 99)
+  const copy = Float32Array.from(samples)
+  const first = spectrumAmplitudes(samples)
+  const second = spectrumAmplitudes(samples)
+  assert.deepEqual(Array.from(samples), Array.from(copy))
+  assert.deepEqual(first, second)
+})
+
+test('267：512 点 FFT 的单次耗时比逐点 DFT 低两个数量级以上（量级护栏，不是精确基准）', () => {
+  const samples = lcgNoise(512, 5)
+  spectrumAmplitudes(samples)
+  const t0 = performance.now()
+  for (let i = 0; i < 200; i++) spectrumAmplitudes(samples)
+  const fftMs = (performance.now() - t0) / 200
+  const t1 = performance.now()
+  for (let i = 0; i < 5; i++) referenceDftAmplitudes(samples)
+  const dftMs = (performance.now() - t1) / 5
+  assert.ok(fftMs * 50 < dftMs, `FFT ${fftMs.toFixed(3)} ms，DFT ${dftMs.toFixed(3)} ms`)
+  assert.ok(fftMs < 1, `FFT 单次 ${fftMs.toFixed(3)} ms，应远小于 1 ms`)
 })
 
 // -------------------------------------------------------------------------------------------
