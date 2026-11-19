@@ -71,8 +71,9 @@ SliderTickRate:0.5
 
 test('TestStackingEdgeCaseTwo 等价用例：反向扫描在阈值边界（差 1ms）两侧各自独立判定', () => {
   // 官方 TestStackingEdgeCaseTwo 的三行物件数据"extracted from
-  // https://osu.ppy.sh/beatmapsets/365006#osu/801165"——是真实社区谱面的坐标/时间，即便嵌在 MIT
-  // 源码里也不可提交本仓（CLAUDE.md《素材版权边界》同一条原则：照搬内容本身，而不是文件，才是边界）。
+  // https://osu.ppy.sh/beatmapsets/365006#osu/801165"——是真实社区谱面的坐标/时间。本仓的规则
+  // （CLAUDE.md《素材版权边界》）：允许原样使用 ppy 随 MIT 分发的测试夹具，不得加入其他真实谱面；
+  // 本用例没有照搬这段内嵌摘录，是因为它的结果取决于 float32 的 AR（见下），改写成下面的等价场景更能说明问题。
   //
   // 手推官方那 3 个物件（AR=9.3, StackLeniency=0.2, 三个圆圈同位置，时间间隔 111ms 与 112ms）时发现
   // 结果对不上"threshold=111ms"的天真双精度计算：112>111 该断、111>111 不该断，理应是"只有第一对
