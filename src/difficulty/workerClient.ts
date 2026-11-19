@@ -36,6 +36,17 @@ interface PendingEntry {
   fallback(): void
 }
 
+/**
+ * 256：测试拖慢点。页面全局 `__owWorkerPostHooks.difficulty`（只有测试用 `addInitScript` 注入，生产页面上不存在）存在时，发给难度 Worker 的
+ * **每一条**消息都交给它：`hook(message, send)`，由它决定何时调 `send()` 真正发出。不看消息形状——协议加新消息种类或改名，拖慢点照样覆盖，
+ * 不会像原先猴补丁 `Worker.prototype.postMessage` 按形状挑那样静默漏掉。生产路径的代价是一次全局属性读取。
+ */
+function postToDifficultyWorker(worker: InstanceType<typeof Worker>, message: DifficultyWorkerMessage): void {
+  const hook = (globalThis as { __owWorkerPostHooks?: { difficulty?: (message: unknown, send: () => void) => void } }).__owWorkerPostHooks?.difficulty
+  if (hook === undefined) worker.postMessage(message)
+  else hook(message, () => worker.postMessage(message))
+}
+
 class DifficultyWorkerClient {
   private worker: object | null = null
   private nextRequestId = 1
@@ -75,14 +86,14 @@ class DifficultyWorkerClient {
     return new Promise<ArchiveDifficultyOutcome>((resolve, reject) => {
       this.pending.set(id, { settle: (payload) => resolve(payload as ArchiveDifficultyOutcome), reject, fallback: () => void inThread().then(resolve, reject) })
       // 字节是拷贝过去的（不转移）：worker 坏掉时在途请求要拿同一份字节在主线程上重算。
-      worker.postMessage({ id, kind: 'archive', request: plain } satisfies DifficultyWorkerArchiveRequest)
+      postToDifficultyWorker(worker, { id, kind: 'archive', request: plain } satisfies DifficultyWorkerArchiveRequest)
     })
   }
 
   /** 250：丢掉键以 `prefix` 开头的解析结果（两份缓存都丢）。worker 按消息顺序处理，先发出的请求留下的结果也会被丢掉。 */
   forgetArchive(prefix: string): void {
     this.inThreadArchive.forget(prefix)
-    ;(this.worker as InstanceType<typeof Worker> | null)?.postMessage({ kind: 'forget', prefix } satisfies DifficultyWorkerMessage)
+    if (this.worker !== null) postToDifficultyWorker(this.worker as InstanceType<typeof Worker>, { kind: 'forget', prefix } satisfies DifficultyWorkerMessage)
   }
 
   private dispatch(beatmap: Beatmap, mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings | undefined): Promise<DifficultyAttributes> {
@@ -153,7 +164,7 @@ class DifficultyWorkerClient {
         reject,
         fallback: () => void DifficultyWorkerClient.fallbackCompute(beatmap, mode, mods, modSettings).then(resolve, reject),
       })
-      worker.postMessage(request)
+      postToDifficultyWorker(worker, request)
     })
   }
 }

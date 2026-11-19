@@ -61,6 +61,14 @@ test('marqueeTimeline：长度单位乘 `unitPx`（外层缩放 s1 下，间距�
   assert.equal(tl.moveMs, 10000, '位移与速度同乘 2，时长不变')
 })
 
+test('marqueeTimeline：`overflowSpacing` 换间距（252：选歌页标题楔形 OverflowSpacing = 50，`BeatmapTitleWedge.cs:57-59`）；不传仍是 15', () => {
+  const wedge = marqueeTimeline({ contentWidth: 600, containerWidth: 300, allowScrolling: true, initialDelayMs: 1000, overflowSpacing: 50 })!
+  assert.equal(wedge.travelPx, 650)
+  assert.equal(wedge.moveMs, (650 * 1000) / MARQUEE_PIXELS_PER_SECOND)
+  assert.equal(wedge.cycleMs, 1000 + wedge.moveMs)
+  assert.equal(marqueeTimeline({ contentWidth: 600, containerWidth: 300, allowScrolling: true, initialDelayMs: 1000 })!.travelPx, 600 + MARQUEE_OVERFLOW_SPACING)
+})
+
 test('marqueeTimeline：常量与官方一致', () => {
   assert.equal(MARQUEE_PIXELS_PER_SECOND, 50) // `MarqueeContainer.cs:60` pixels_per_second
   assert.equal(MARQUEE_OVERFLOW_SPACING, 15) // `MarqueeContainer.cs:50` OverflowSpacing
