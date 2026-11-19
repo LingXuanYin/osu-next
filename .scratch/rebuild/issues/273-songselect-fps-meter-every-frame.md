@@ -1,6 +1,6 @@
 # 273：选歌页防抖用的帧率计只在防抖循环里喂帧（官方每帧更新）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（行为 parity，低优先） · **区域**：选歌页全局选中防抖
 **来源**：261（c-sslayout，2026-11-19）范围外发现，见 `close-2026-11-14/c-sslayout.md`。
@@ -16,3 +16,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿。
 - [ ] 43m 系、43g、43n、148、252 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `aebe8661`。报告 close-2026-11-14/c-fpsmeter.md；先红改前全红、改后 40/40；回归 121 passed。

@@ -253,15 +253,17 @@ export interface GlobalSelectionLoop<T> {
   readonly pending: T | null
   /** 喂给防抖的帧率（`createFpsMeter` 的结果）。 */
   readonly fps: number
-  /** 循环在跑：持有一个帧请求，或正在处理一帧。 */
+  /** 防抖循环在跑：有待决，并且持有一个帧请求或正搭在常驻帧上、或正在处理一帧。常驻帧不算。 */
   readonly running: boolean
+  /** 启动常驻帧（273）：之后每一帧都进帧率计，不管有没有待决。没有 `ambient` 时什么都不做；重复调用幂等。 */
+  run(): void
   /** 入队：换目标，计时种子设为 `now()`；循环没在跑就启动。 */
   queue(target: T): void
   /** 立即执行待决，然后停。 */
   flush(): void
-  /** 清空待决（不提交），取消已请求的帧，然后停。 */
+  /** 清空待决（不提交），取消已请求的帧，然后停。常驻帧不受影响。 */
   cancel(): void
-  /** 卸载：等同 `cancel()`，**不** flush（裁定第 3 条）。 */
+  /** 卸载 / 挂起：等同 `cancel()`，**不** flush（裁定第 3 条），并停掉常驻帧。 */
   dispose(): void
   /** 强设全局（`SelectAndRun`，`SongSelect.cs:554-559`）：先取消待决；已等于就返回 `false`，否则提交并返回 `true`。 */
   commitNow(target: T): boolean
@@ -273,32 +275,99 @@ export interface GlobalSelectionLoop<T> {
  *     可能早于入队时读到的 `now()`；若退回去，入队之前那一段会被算进来，提交就会提前，违背「从不提前」。
  *   · 与官方的差别（裁定第 9 条）：官方首帧把入队前的那段也算了进去，最多早一帧到点；这里最多晚一帧。
  *   · 帧源在每次启动循环时取一次，用到这一轮停下为止。
- *   · 帧率计只喂同一轮里相邻两帧的间隔。循环启动后的第一帧不喂；停下时清掉上一帧时刻，所以停着的那段空档不进帧率计。
+ *   · 帧率计每帧更新（273，官方 `FramedClock.ProcessFrame` 每帧都跑，`FramedClock.cs:73-84`）。做法：`ambient` 是常驻帧源，`run()` 之后每一帧都喂帧率计；
+ *     防抖启动时若 `source()` 就是 `ambient`，直接搭在常驻帧上（不另请求帧），取用的是已经跑了若干窗口的帧率。此前帧率计只在防抖循环里喂，
+ *     每次防抖的头几帧用的是上一轮剩下的（甚至是 0 的）帧率，截断因此与官方不同。
+ *     `source()` 不是 `ambient`（测试注入帧源，要自己推帧、不许有别的帧请求出现）时，防抖走自己的帧请求与自己的帧率计，与 273 之前一致：
+ *     只喂同一轮里相邻两帧的间隔，循环启动后的第一帧不喂，停下时清掉上一帧时刻，停着的那段空档不进帧率计。
+ *   · 常驻帧停着（`dispose()` 之后、还没 `run()`）的空档同样不进帧率计：停下时清掉上一帧时刻。
  *   · 提交过程中可能重入（`cancel` / `dispose` / `commitNow` / `flush` / `queue`）。每次重入之后都先核对是不是还是同一轮，再决定请求还是停。
- *   · 提交（或 `keyHeld`）抛异常：停下，不留「在跑却没有帧请求」的状态；下一次入队会重新启动。
+ *   · 提交（或 `keyHeld`）抛异常：防抖停下，不留「在跑却没有帧请求」的状态；常驻帧不受影响；下一次入队会重新启动。
  */
 export function createGlobalSelectionLoop<T>(opts: {
   source: () => FrameSource
+  /** 常驻帧源（见上）。不给就没有常驻帧，帧率计只在防抖循环里喂。 */
+  ambient?: FrameSource
   keyHeld: () => boolean
   current: () => T | null
   equals: (a: T, b: T) => boolean
   commit: (target: T) => void
 }): GlobalSelectionLoop<T> {
   const debounce = createSelectionDebounce<T>({ current: opts.current, equals: opts.equals, commit: opts.commit })
-  const meter = createFpsMeter()
+  /** 帧率计与「上一帧时刻」成对：时刻只用来算相邻两帧的间隔，停下时清空。 */
+  interface Feed {
+    readonly meter: FpsMeter
+    last: number | null
+  }
+  const ownFeed: Feed = { meter: createFpsMeter(), last: null } // 防抖自己的帧请求用，跨轮保留
+  const ambientFeed: Feed = { meter: createFpsMeter(), last: null } // 常驻帧用
 
+  // 常驻帧
+  let ambientOn = false
+  let ambientHandle: number | null = null
+  let ambientRun = 0 // 每次 run、dispose 换一个号；过期的回调据此跳过
+
+  // 防抖一轮
   let frame: FrameSource | null = null // 本轮取到的帧源；null 表示循环停着
-  let handle: number | null = null // 已请求、尚未触发的那一帧
-  let lastFrameTime: number | null = null // 本轮里上一帧的时刻；本轮第一帧之前没有
+  let onAmbient = false // 本轮搭在常驻帧上，没有自己的帧请求
+  let feed: Feed = ownFeed // 本轮用的帧率计
+  let handle: number | null = null // 已请求、尚未触发的那一帧（只有自己的帧请求才有）
   let seed = 0 // 计时种子时刻
   let runId = 0 // 每次启动、停下都换一个号；过期的回调据此跳过
+
+  function run(): void {
+    if (opts.ambient === undefined || ambientOn) return
+    ambientOn = true
+    ambientFeed.last = null
+    ambientRun++
+    requestAmbient(opts.ambient, ambientRun)
+  }
+
+  function requestAmbient(src: FrameSource, id: number): void {
+    ambientHandle = src.request((time) => onAmbientFrame(time, id))
+  }
+
+  function sleep(): void {
+    if (opts.ambient !== undefined && ambientHandle !== null) opts.ambient.cancel(ambientHandle)
+    ambientHandle = null
+    ambientOn = false
+    ambientFeed.last = null
+    ambientRun++
+  }
+
+  function onAmbientFrame(time: number, id: number): void {
+    if (id !== ambientRun || !ambientOn || opts.ambient === undefined) return
+    ambientHandle = null
+    const src = opts.ambient
+    try {
+      if (ambientFeed.last !== null) ambientFeed.meter.frame(time - ambientFeed.last)
+      ambientFeed.last = time
+      if (onAmbient && frame !== null) {
+        const rid = runId
+        advanceAt(time)
+        // 提交里若已重入（停过，或开了新的一轮），这一帧到此为止；否则没有待决就停（常驻帧不停）。
+        if (rid === runId && frame !== null && debounce.pending === null) stop()
+      }
+    } finally {
+      // 提交抛异常：防抖已经在 `advanceAt` 里停了，常驻帧照常请求下一帧；同一帧里 dispose 过就不请求。
+      if (id === ambientRun && ambientOn) requestAmbient(src, id)
+    }
+  }
 
   function start(): FrameSource {
     const src = opts.source()
     frame = src
-    lastFrameTime = null
     runId++
-    requestNext(src, runId)
+    if (ambientOn && src === opts.ambient) {
+      onAmbient = true
+      feed = ambientFeed
+      handle = null
+    } else {
+      onAmbient = false
+      feed = ownFeed
+      ownFeed.last = null
+      requestNext(src, runId)
+    }
     return src
   }
 
@@ -310,24 +379,30 @@ export function createGlobalSelectionLoop<T>(opts: {
     if (frame !== null && handle !== null) frame.cancel(handle)
     handle = null
     frame = null
-    lastFrameTime = null
+    onAmbient = false
+    ownFeed.last = null
     runId++
+  }
+
+  /** 一帧的防抖部分（帧率计已经喂过）。抛异常时防抖停下再抛。 */
+  function advanceAt(time: number): void {
+    const dt = Math.max(0, time - seed)
+    seed = Math.max(seed, time)
+    try {
+      debounce.advance({ elapsedMs: dt, fps: feed.meter.fps, keyHeld: opts.keyHeld() })
+    } catch (err) {
+      stop()
+      throw err
+    }
   }
 
   function onFrame(time: number, id: number): void {
     if (id !== runId || frame === null) return
     handle = null
     const src = frame
-    if (lastFrameTime !== null) meter.frame(time - lastFrameTime)
-    lastFrameTime = time
-    const dt = Math.max(0, time - seed)
-    seed = Math.max(seed, time)
-    try {
-      debounce.advance({ elapsedMs: dt, fps: meter.fps, keyHeld: opts.keyHeld() })
-    } catch (err) {
-      stop()
-      throw err
-    }
+    if (ownFeed.last !== null) ownFeed.meter.frame(time - ownFeed.last)
+    ownFeed.last = time
+    advanceAt(time)
     // 提交里若已重入（停过，或开了新的一轮），这一帧到此为止。
     if (id !== runId || frame === null) return
     if (debounce.pending !== null) requestNext(src, id)
@@ -362,20 +437,26 @@ export function createGlobalSelectionLoop<T>(opts: {
     return true
   }
 
+  function dispose(): void {
+    cancel()
+    sleep()
+  }
+
   return {
     get pending() {
       return debounce.pending
     },
     get fps() {
-      return meter.fps
+      return (frame !== null ? feed : ambientOn ? ambientFeed : ownFeed).meter.fps
     },
     get running() {
       return frame !== null
     },
+    run,
     queue,
     flush,
     cancel,
-    dispose: cancel,
+    dispose,
     commitNow,
   }
 }
