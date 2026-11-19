@@ -1,54 +1,50 @@
-# c-logoviz：267 主菜单 logo 可视化改读 AnalyserNode 原生 FFT
+# c-logoviz：267 主菜单 logo 可视化去掉主线程自算 DFT
 
-分支 `impl/c-logoviz`，基于集成分支 `39287935`。证据在 `c-logoviz/267/`。
+分支 `impl/c-logoviz`。证据在 `c-logoviz/267/`。
 
 ## 267
 
 ### 核对
 
-- 票面说法成立：`src/screens/menu/logoVisualiser.ts` 的 `dftAmplitudes()` 对 512 点时域采样算 200 个 bin 的 DFT（O(200×512) 次 sin/cos），每 50 ms 在 rAF 回调里跑一次。官方 `LogoVisualisation.cs:153` 读音轨现成的频谱。
-- 旁证：改前取样回调耗时远端实测中位数 8.00 ms（票面 8–18 ms）。
-- 历史包袱：之前两轮试 `getByteFrequencyData()`（`/255` 量级错）与 dB 换算（`maxDecibels` 天花板）留过缺陷。这次的做法与那两轮不同：Float 版不钳位，窗函数与归一化按 Web Audio 规范推导，再用真实 Chromium 里的现成用例标定（见「标定」）。
+- 票面说法成立：`src/screens/menu/logoVisualiser.ts` 的 `dftAmplitudes()` 对 512 点时域采样算 200 个 bin 的逐点 DFT（O(200×512) 次 sin/cos），每 50 ms 在 rAF 回调里跑一次。改前取样回调耗时远端中位数 8.00 ms（票面 8–18 ms）。
+- 官方 `LogoVisualisation.cs:153` 读音轨现成的频谱（BASS FFT512，Hann 窗，每 bin 值域 0–1）。
 
-### 改动
+### 走过两版，最终版是第二版
 
-- `logoVisualiser.ts`：新增 `analyserDbToAmplitudes(frequencyDb)`（dB → 线性，÷ Blackman 相干增益 0.21，取前 200 个 bin，NaN / -Infinity 读成 0）；删掉 `dftAmplitudes()` 与 Hann 窗函数（生产代码里不再有消费者）。
-- `LogoVisualiser.svelte`：`readTemporalAmplitudes()` 改读 `analyser.getFloatFrequencyData()`，缓冲区长度 `frequencyBinCount`。
-- `jukebox.ts`：`#ensureAnalyser()` 加 `smoothingTimeConstant = 0`（默认 0.8 会跨读数平滑，读数落后、峰值被抹平；官方 BASS FFT512 每次读都是当下一窗）。时域读数不受影响，侧翼闪光读的是另两个分析器，不受影响。
-- 单测 `logoVisualiser.test.mts`：旧的 `dftAmplitudes` 测试换成对拍测试。参照物是测试里的 Hann DFT（改前实现原样）和按 Web Audio 规范建模的分析器 dB。`jukebox.test.mts` 加 `smoothingTimeConstant = 0` 一条。
+1. 第一版（已撤）：按 brief 改读 `AnalyserNode.getFloatFrequencyData()`，由 dB 换算线性幅值。耗时降到 0.20 ms、远端回归 97 passed + 1 偶发红，但 AnalyserNode 的窗是 Blackman（规范写死），官方是 Hann，白噪声每 bin 读数高约 7.3%，比改前离官方更远。leader 裁定退回。
+2. 第二版（最终，提交 `666d4b1b`）：仍读 `getFloatTimeDomainData()` 的时域样本，在主线程做 Hann 窗 + 基 2 FFT。窗、归一化（2/Σw）、分箱都照改前的 DFT，也就是照官方。
 
-### 与改前的数值差异（刻意接受，需要知道）
+### 改动（最终版）
 
-`AnalyserNode` 的窗函数不可配置，用 Blackman（alpha 0.16）；BASS 官方是 Hann。bin 对齐单频的峰值逐位一致（单测 1e-5 内，远端真实 Chromium 里 05b 的 BAR_RATIO 用例容差 2% 通过）。白噪声每 bin 平均读数高约 7.3%（噪声等效带宽之比，单测断言 5%–10%）。Blackman 主瓣更宽（±3 bin，Hann ±2）、旁瓣更低。想要逐位 Hann，只能回到自算 FFT（512 点基 2 FFT 约几十微秒，不需要 DFT 的 O(N·200)）；本票按 brief 走原生分析器，没有那样做。
+- `logoVisualiser.ts`：`dftAmplitudes()` 换成 `spectrumAmplitudes()`。预计算表（Hann 窗、位反转、旋转因子）按窗长缓存，就地迭代 FFT。窗长必须是 2 的幂（Web Audio 要求 `fftSize` 是 2 的幂，jukebox 设 512）；不是则抛 `RangeError`（消息用英文，全仓 CJK 字面量棘轮不让中文进字符串）；长度 0 返回全零。
+- `LogoVisualiser.svelte`：只改函数名与注释。
+- `jukebox.ts` 与 `jukebox.test.mts` 与改前相同（只有一处注释改了函数名）；`smoothingTimeConstant` 那条第一版的改动已撤，时域读数不受它影响。
+- 单测 `logoVisualiser.test.mts`：存量 6 条 `dftAmplitudes` 用例改名保留；新增 5 条：
+  - 对拍：改前的逐点 DFT 原样搬进测试当参照物，FFT 与它对同一组信号对拍，误差上限 `FFT_VS_DFT_TOLERANCE = 1e-9`（绝对误差，输出值域 0–1）。信号：白噪声 8 组、bin 对齐 bin 10 / 199、非 bin 对齐 440 Hz@44.1k 与 1234.5 Hz@48k、多频叠加、直流、冲激、满幅方波；另有窗长 8 / 64 / 256 / 1024 / 2048。
+  - 非 2 的幂抛错。
+  - 不改写输入、连续调用结果一致。
+  - 耗时量级护栏：FFT 比 DFT 低两个数量级以上，且单次小于 1 ms。
+- 误差实测：50 帧白噪声（512 点）FFT 与逐点 DFT 最大绝对误差 2.4e-15；单次 FFT 约 11 µs（探针 `fft-vs-dft-error.probe.mts.txt`）。上限 1e-9 比实测松六个数量级，比 Float32 输入本身的量化（约 6e-8）严一个数量级以上，仍抓得住窗函数、归一化、bin 错位、符号约定这类真实缺陷。
 
 ### 先红
 
-- 用例：`tests/267-logo-visualiser-cost.spec.ts`（提交 `483bcc27`，只含 spec）。
-- 判据与实现无关：包一层 `requestAnimationFrame`，加分析器读方法的探针；凡读过 `fftSize === 512` 分析器的 rAF 回调，记它的墙钟耗时（不管读的是时域还是频域）。收满 30 次，要求中位数 < 2 ms、p90 < 5 ms。
+- 用例 `tests/267-logo-visualiser-cost.spec.ts`（提交 `483bcc27`，判据不变）：包一层 `requestAnimationFrame`，加分析器读方法的探针，凡读过 `fftSize === 512` 分析器的 rAF 回调记墙钟耗时；收满 30 次，要求中位数小于 2 ms、p90 小于 5 ms。
 - 改前（远端 4090 D，`red-remote.txt`）：median 8.00 / p90 8.10 / max 11.10 ms，红。
-- 改后（远端，`green-remote-chunk1.txt`）：median 0.20 / p90 0.30 / max 0.30 ms，绿。
-- 单测的红：先写测试时 `analyserDbToAmplitudes` 未导出，`node --test` 整个文件失败；实现后 117 条全绿。
+- 改后 ×3（远端，`green-x3-remote.txt`，提交 `666d4b1b`）：median 0.20 / 0.20 / 0.20，p90 0.30 / 0.30 / 0.30，max 0.60 / 0.30 / 0.30 ms，3 passed。
+- 计时器精度 0.1 ms，所以读数是 0.2；单测里测到单次 FFT 约 11 µs。
 
-### 标定（真实 Chromium）
+### 回归（远端 RTX 4090 D，提交 `666d4b1b`，已含集成分支最新 `2ff74854`）
 
-`05b-menu-kiai-visualiser.spec.ts` 的「条长比 BAR_RATIO」用例用 bin 对齐纯音（13781.25 Hz，44.1k 与 48k 都落在 bin 中心）、容差 gap/3 ≈ 2.5 px（约 2%），走真实音频到屏幕条长。改后远端通过，说明 Chromium 的 AnalyserNode 归一化（Blackman、幅值 ÷ fftSize）与模型一致，0.21 的系数不需要另调。
-
-### 回归（远端 RTX 4090 D，提交 `58fdda62`）
-
-清单 12 个 spec：267、05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms、05b-main-menu-overlay-gating、117、140、155、223、05e、43j、49w。
-
-- 结果：97 passed、1 failed。
-- 那条红是 `05b-menu-kiai-visualiser.spec.ts:780`（主菜单条宽，读 2.73 px，期望 6.37 px）。该用例不导入音频，只量几何，与本票无关。
-- 判为偶发：集成分支基线 `39287935` 单跑通过；本提交 ×5 全绿（`flake-baseline-39287935.txt`、`flake-rerun-x5.txt`）。
-- 读数疑似 logo 直径还没停稳（见「旁支」）。
+清单 9 个 spec：05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms、05b-main-menu-overlay-gating、05b-main-menu-routing、117-main-menu-ux、05e-shared-logo-handoff、43j-logo-fade-additive、49w-logo-focus-handoff。结果 96 passed，0 failed（`regression-remote.txt`）。含 05b 系与 117；05b 里用 bin 对齐纯音校条长比的用例（BAR_RATIO，容差约 2%）通过，说明窗与归一化与改前一致。
 
 ### 其他
 
-- `npm run check` 退出 0（末尾 20 行 `c-logoviz/267/check-tail.txt`）。
+- `npm run check` 退出 0（末尾 20 行 `c-logoviz/267/check-tail.txt`）。其间被全仓 CJK 字面量棘轮拦过一次，原因是 `RangeError` 消息里的中文，已改英文。
 - impeccable `detect --json src/screens/menu/LogoVisualiser.svelte`：`[]`。
-- 截图：改的是数据来源，没有改标记和样式。主菜单 kiai 下宽带噪声与 440 Hz 纯音各一张（`c-logoviz/267/shots/`），亲眼看过：噪声是起伏的毛刺环，纯音是少数几个 bin 抬起的长条，与改前行为一致；条形几何与观感没动，所以只做了一轮目视，没有做三轮。
-- 本机 e2e：只用 `node tools/local/e2e.mjs c-logoviz 42721 --gpu` 跑了一条临时截图 spec（2 passed，已删除，不入库）；其余回归都在远端。
+- 截图：最终版的输出与改前在浮点误差内相同，标记和样式都没动，所以没有重拍。第一版的两张截图属于已撤的路线，已从证据里删掉。
+- 本机 e2e：只在第一版时跑过一条临时截图 spec（已删除）；最终版的浏览器回归全部在远端。
+- 集成分支 `2ff74854` 已并入（与本票文件无重叠，无冲突）。
 
 ## 旁支
 
-- `tests/05b-menu-kiai-visualiser.spec.ts:780` 偶发红（远端读 2.73 px，期望 6.37 px）：`collapseMainMenu` + `waitForLogoSettled` + `holdLogoMotion` 之后量到的条宽对应 D≈174，不是 Initial 态的 D≈405，像是量的时候 logo 仍在 Intro 交接途中。本票基线与 ×5 都没复现，证据在 `c-logoviz/267/`。不改。
+- `tests/05b-menu-kiai-visualiser.spec.ts:780` 偶发红：第一版回归里红过一次（读 2.73 px，期望 6.37 px），基线单跑与 ×5 都通过，最终版回归里也通过。leader 已说由他开票（269），这里不再展开。
