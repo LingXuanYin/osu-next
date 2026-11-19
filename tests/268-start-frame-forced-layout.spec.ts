@@ -1,0 +1,120 @@
+// 268：点「开始」那一帧与 HUD 挂载那一帧不再同步强制布局。
+//
+// 改前（远端 RTX 4090 D，`c-loader2-268-diag-1`，`close-2026-11-14/c-loader2.md` 268 节）：
+//   - 过渡屏挂载的那个任务（谱面读完的 `IDBTransaction.oncomplete` 里挂 `PlayerLoader`）49–56 ms，其中强制布局 20–25 ms，
+//     全部来自 `claimSharedLogo` → 占位的 `geometry()` → `getBoundingClientRect`（19–24 ms）；
+//   - `ArgonHud` 挂载时 `measurePlayfield` 读 `offsetLeft`（`layoutBoxOf`）强制布局：243 的预热副本那一次 12–13 ms，真 HUD 那一次 18–25 ms。
+// 官方没有对应物：官方的 logo 跟随与 HUD 的 playfield 外框都在 `Update()` 里读已经算好的 DrawInfo（`LogoTrackingContainer.cs:83-119`、`HUDOverlay.cs:252-257`），
+// 不存在「挂载时把整页布局同步算一遍」。
+//
+// 量法：Long Animation Frames（LoAF）的逐脚本条目（`scripts[]`，每条是一个任务里的一次脚本调用，带 `forcedStyleAndLayoutDuration`）。
+// 页内用 MutationObserver 记下过渡屏根节点、每个 `.hud-root`（真 HUD 与 243 的预热副本）出现的时刻，取包住这个时刻的那条脚本条目。
+// 判据：
+//   ① 过渡屏挂载那条：强制布局 ≤ 8 ms（改前 20–25），时长 ≤ max(40, 2.5 × 选歌页静止时帧间隔中位数)（改前 49–56）；
+//   ② 每个 HUD 挂载那条：强制布局 ≤ 8 ms（改前 12–25）。
+// 248（外框读数）与 39i 的判据不在这里，它们照旧各自验。
+import { test, expect, type Page } from '@playwright/test'
+import { buildFixtureOsz, grayPng, parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
+import { gotoSongSelect } from './helpers/navigation'
+
+const FORCED_LIMIT_MS = 8
+const MOUNT_TASK_LIMIT_MS = 40
+
+interface Script {
+  start: number
+  dur: number
+  forced: number
+  what: string
+}
+
+interface Reading {
+  clickAt: number
+  calmMedianMs: number
+  loaderAt: number
+  hudAt: number[]
+  scripts: Script[]
+}
+
+async function install(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const d = { raf: [] as number[], clickAt: -1, loaderAt: -1, hudAt: [] as number[], scripts: [] as { start: number; dur: number; forced: number; what: string }[] }
+    ;(window as unknown as { __ow268: typeof d }).__ow268 = d
+    const tick = (t: number): void => {
+      d.raf.push(t)
+      if (d.raf.length > 5000) d.raf.splice(0, 2500)
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    new MutationObserver((records) => {
+      if (d.clickAt < 0) return
+      const now = performance.now()
+      for (const r of records) {
+        for (const n of Array.from(r.addedNodes)) {
+          if (!(n instanceof Element)) continue
+          if (d.loaderAt < 0 && (n.matches('[data-testid="player-loader"]') || n.querySelector('[data-testid="player-loader"]'))) d.loaderAt = now
+          if (n.matches('.hud-root') || n.querySelector('.hud-root')) d.hudAt.push(now)
+        }
+      }
+    }).observe(document, { subtree: true, childList: true })
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as unknown as { scripts: { startTime: number; duration: number; forcedStyleAndLayoutDuration: number; invoker: string; sourceFunctionName: string }[] }[]) {
+        for (const s of e.scripts) {
+          d.scripts.push({ start: s.startTime, dur: s.duration, forced: s.forcedStyleAndLayoutDuration, what: `${s.invoker}/${s.sourceFunctionName}` })
+        }
+      }
+    }).observe({ type: 'long-animation-frame', buffered: false })
+  })
+}
+
+async function read(page: Page): Promise<Reading> {
+  return page.evaluate(() => {
+    const d = (window as unknown as { __ow268: { raf: number[]; clickAt: number; loaderAt: number; hudAt: number[]; scripts: Script[] } }).__ow268
+    const before = d.raf.filter((t) => t >= d.clickAt - 1000 && t < d.clickAt)
+    const calm = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
+    return { clickAt: d.clickAt, calmMedianMs: calm[Math.floor(calm.length / 2)] ?? NaN, loaderAt: d.loaderAt, hudAt: d.hudAt, scripts: d.scripts.filter((s) => s.start + s.dur >= d.clickAt) }
+  })
+}
+
+/** 包住时刻 `at` 的那条脚本条目（LoAF 只报 ≥ 5 ms 的脚本；没有就是那次挂载本身不到 5 ms，记为 0）。 */
+function scriptAt(r: Reading, at: number): Script {
+  return r.scripts.find((s) => s.start <= at && at <= s.start + s.dur + 0.5) ?? { start: at, dur: 0, forced: 0, what: '(< 5 ms，LoAF 不报)' }
+}
+
+test('268：点「开始」挂过渡屏、挂 HUD 的那几个任务里没有同步强制布局', async ({ page }) => {
+  test.setTimeout(120_000)
+  await install(page)
+  await gotoSongSelect(page)
+  const osz = buildFixtureOsz({ title: '268 start frame', background: grayPng(120), hitObjects: ['256,192,600000,5,0,0:0:0:0:'] })
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'fixture-268.osz', mimeType: 'application/octet-stream', buffer: osz })
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await page.waitForTimeout(1500)
+  await page.evaluate(() => {
+    ;(window as unknown as { __ow268: { clickAt: number } }).__ow268.clickAt = performance.now()
+  })
+  await startButton.click()
+  await parkPointerOffLoaderColumn(page)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30000 })
+  await page.waitForTimeout(500)
+  const r = await read(page)
+
+  expect(r.loaderAt, '过渡屏挂上了').toBeGreaterThan(0)
+  expect(r.hudAt.length, 'HUD 挂上了（真 HUD，可能还有 243 的预热副本）').toBeGreaterThan(0)
+  const mount = scriptAt(r, r.loaderAt)
+  const huds = r.hudAt.map((at) => ({ at: Math.round(at - r.clickAt), ...scriptAt(r, at) }))
+  const limit = Math.max(MOUNT_TASK_LIMIT_MS, 2.5 * r.calmMedianMs)
+  test.info().annotations.push({
+    type: '268',
+    description: JSON.stringify({
+      calmMedianMs: Math.round(r.calmMedianMs * 10) / 10,
+      limit,
+      mount: { at: Math.round(r.loaderAt - r.clickAt), what: mount.what, dur: Math.round(mount.dur), forced: Math.round(mount.forced) },
+      huds: huds.map((h) => ({ at: h.at, what: h.what, dur: Math.round(h.dur), forced: Math.round(h.forced) })),
+    }),
+  })
+  expect.soft(mount.forced, `过渡屏挂载那个任务（${mount.what}，${Math.round(mount.dur)} ms）里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
+  expect.soft(mount.dur, `过渡屏挂载那个任务（${mount.what}）的时长，上限 ${limit} ms`).toBeLessThanOrEqual(limit)
+  for (const h of huds) {
+    expect.soft(h.forced, `HUD 挂载（点击后 ${h.at} ms，${h.what}，${Math.round(h.dur)} ms）那个任务里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
+  }
+})
