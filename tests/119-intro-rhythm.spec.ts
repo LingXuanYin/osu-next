@@ -192,24 +192,18 @@ async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
 
   // 1) 欢迎字距：每帧等于模型值，且真的在变（起 5，1450 前涨到约 9.95）。
   const welcomeFrames = samples.filter((s) => s.spacing !== null)
-  // 279：欢迎文字只在片头的 0–1450 ms 里。时间轴（`data-elapsed`）按真实时钟走，片头挂上之后主线程 / 合成器偶发整段不出帧（远端冷启动，读到过首个
-  // 采样之后下一帧的读数直接是 1350 ms：片头 1.3 s 里一帧也没画出来，`close-2026-11-14/c-flakes.md`），那一段欢迎文字没有任何帧可采，产品的时间轴并没有错。
-  // 所以「帧数」「字距涨了多少」两条跟着实际采到的那段时间轴走（同 183 的做法）：帧数要求 = 采到的欢迎段时长 ÷ 本次最大帧间隔，封顶 11（原 > 10）；
-  // 字距涨幅要求 = 模型在采到的第一帧与最后一帧之间的涨幅，不再写死 3u。逐帧对模型的相等判据不变，采到的每一帧都照样要对上。
-  expect(welcomeFrames.length, '欢迎文字至少采到两帧（否则整段欢迎都没出帧，读不出任何东西）').toBeGreaterThanOrEqual(2)
-  const welcomeSpanMs = welcomeFrames[welcomeFrames.length - 1]!.el - welcomeFrames[0]!.el
-  const neededWelcomeFrames = Math.max(2, Math.min(11, Math.floor(welcomeSpanMs / Math.max(st.max, 34))))
-  expect(welcomeFrames.length, `欢迎字距帧数（采到的欢迎段 ${welcomeSpanMs.toFixed(0)} ms，最大帧间隔 ${st.max.toFixed(0)} ms）`).toBeGreaterThanOrEqual(neededWelcomeFrames)
+  // 279 → 282：279 曾把这两条改成按「采到的欢迎段时长 ÷ 最大帧间隔」与「模型在采到的首末帧之间的涨幅」折算，依据是远端冷启动「片头挂上后 1.0–1.35 s 不出帧」
+  // （读到首个采样之后下一帧的读数直接是 1350 ms，`close-2026-11-14/c-flakes.md`）。282 证伪了这个读法：那几帧墙钟上只隔 93–212 ms，帧一直在出，
+  // 是片头时间轴抢跑——零点取了挂载前那一帧的陈旧 rAF 时间戳（247 的同步链接加挂载占住主线程 0.9–1.4 s），欢迎文字被跳过，是产品缺陷，不是采样问题
+  // （已修：`Intro.svelte` 的 `mountedAtMs`；`tests/282-intro-cold-start.spec.ts` 守着，`close-2026-11-14/c-intro.md`）。所以两条恢复固定阈值（leader 2026-11-19 裁定）：
+  // 欢迎段 1450 ms 里帧数 > 10、字距涨幅 > 3u（900 ms 起才涨，1450 前到约 9.95）。逐帧对模型的相等判据不变。
+  expect(welcomeFrames.length, '欢迎字距帧数').toBeGreaterThan(10)
   for (const s of welcomeFrames) {
     expect(Math.abs(s.spacing! - introFrameAt(s.el).welcomeSpacing * u), `el=${s.el} 字距（单位 × u）`).toBeLessThan(0.02)
     expect(Math.abs(s.fontSize! - 42 * u), `el=${s.el} 字号 42 个单位`).toBeLessThan(0.02)
   }
   const spacingRange = Math.max(...welcomeFrames.map((s) => s.spacing!)) - Math.min(...welcomeFrames.map((s) => s.spacing!))
-  const modelRange = (introFrameAt(welcomeFrames[welcomeFrames.length - 1]!.el).welcomeSpacing - introFrameAt(welcomeFrames[0]!.el).welcomeSpacing) * u
-  expect(modelRange, '模型在采到的欢迎段里字距在涨').toBeGreaterThan(0)
-  expect(Math.abs(spacingRange - modelRange), `欢迎文字字距随时间变大（采到的涨幅 ${spacingRange.toFixed(3)}，模型 ${modelRange.toFixed(3)}）`).toBeLessThan(0.05)
-  // 字距 900 ms 起才涨（`INTRO_TEXT_4_MS`），1450 前涨到约 9.95。采到的欢迎段一直到 1400 之后（帧间隔正常的常态）时涨幅就是原来的 3u：不让上面的相对判据把「字距根本不变」放过去。
-  if (welcomeFrames[welcomeFrames.length - 1]!.el > 1400 && welcomeFrames[0]!.el < 900) expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3 * u)
+  expect(spacingRange, '欢迎文字字距随时间变大').toBeGreaterThan(3 * u)
 
   // 2) 图标行：内层缩放与间距只取 {1,2,4} / {200,30,10}（瞬切，没有中间值）；外层每帧等于模型。
   const rulesetFrames = samples.filter((s) => s.innerScale !== null)
