@@ -31,11 +31,11 @@ export const KeybindsPanelStrings = {
   clear: msg('settings.keybinds.clear', 'Clear binding'),
   resetCategory: msg('settings.keybinds.reset_category', 'Reset all bindings in section'),
 
-  // ---- 错误与冲突对话框（官方 `InputSettingsStrings.KeepExistingBinding` / `ApplyNewBinding`；错误与冲突正文自写，官方的 `KeyBindingConflictDetected` 没有「第几槽」） ----
+  // ---- 错误与冲突提示（官方 `InputSettingsStrings.KeyBindingConflictDetected` / `KeepExistingBinding` / `ApplyNewBinding`，253 起冲突正文照官方；哪个动作、哪个键位由提示里的两条预览说明；错误文字自写） ----
   errorWheelBanned: msg('settings.keybinds.error_wheel_banned', 'Gameplay actions cannot be bound to the mouse wheel'),
   errorMouseButtons: msg('settings.keybinds.error_mouse_buttons', 'Global shortcuts cannot be bound to the left or right mouse button'),
   conflictTitle: msg('settings.keybinds.conflict_title', 'Key binding conflict'),
-  conflictBody: msg('settings.keybinds.conflict_body', '{key} is already bound to "{action}" (slot {slot}).'),
+  conflictDetected: msg('settings.keybinds.conflict_detected', "The binding you've selected conflicts with another existing binding."),
   conflictKeep: msg('settings.keybinds.conflict_keep', 'Keep existing'),
   conflictApply: msg('settings.keybinds.conflict_apply', 'Apply new'),
 }
