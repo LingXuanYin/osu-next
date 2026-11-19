@@ -225,7 +225,9 @@ test('ow-old-stack-v5（格式版本 5）：oracle 里的全部作业，星级�
 })
 
 // ---------------------------------------------------------------------------
-// 真实谱面 801165：动态拉取 + 本地缓存（gitignored，`.tmp/` 已被仓库根 .gitignore 覆盖）+ 无网跳过。
+// 真实谱面 801165：手动开启的联网用例。默认不跑（`npm run check` 不联网，也不下载真实社区谱面——
+// 它是第三方内容，不随仓库分发）；设环境变量 OW_NET_FIXTURES=1 才会从 osu.ppy.sh 拉取，
+// 并缓存在 gitignored 的 `.tmp/beatmap-cache/`。
 // 官方 golden：TestCase(6.3059767387139756d, 2359, "801165")（OsuDifficultyCalculatorTest.cs）。
 // ---------------------------------------------------------------------------
 
@@ -249,7 +251,13 @@ async function fetchRealWorldBeatmapText(id: number): Promise<string> {
   return text
 }
 
-test('真实谱面 801165：动态拉取 + 本地缓存 + 无网跳过', async (t) => {
+const NET_FIXTURES_ENABLED = process.env.OW_NET_FIXTURES === '1'
+
+test('真实谱面 801165：动态拉取 + 本地缓存（需 OW_NET_FIXTURES=1）', async (t) => {
+  if (!NET_FIXTURES_ENABLED) {
+    t.skip('默认跳过：该用例要联网下载真实社区谱面；设置 OW_NET_FIXTURES=1 手动开启')
+    return
+  }
   let text: string
   try {
     text = await fetchRealWorldBeatmapText(REALWORLD_BEATMAP_ID)

@@ -1,4 +1,18 @@
 #!/usr/bin/env node
+// 本机视觉验证循环的截图入口：
+//
+//   node tools/local/shot.mjs <槽位> <端口> <截图脚本.tmp.mjs> [--gpu] [--no-build] [--from <副本目录>]
+//
+// 构建进 .tmp/<槽位>-dist → 在自己的端口起 vite preview（记下 PID）→ 跑你的截图脚本 →
+// 按 PID 结束 preview。每次运行的 PNG 落在新的 .tmp/<槽位>-shots/<时间戳>/，旧的不删。
+//
+// 截图脚本的契约（与云端版相同，脚本可以原样复用）：
+//   - 基址读 process.env.OW_BASE_URL
+//   - PNG 全部写进 process.env.OW_SHOT_DIR（已建好、为空）
+//   - `import { chromium } from 'playwright'`
+//   - 要真 GPU 时，OW_E2E_GPU 为 '1'：从 tools/local/chromium-gpu-args.mjs 取启动参数；Windows 上的独显 LUID 由本脚本拿锁后探测一次，经 OW_GPU_ADAPTER_LUID 交给它（同 e2e.mjs，210）
+//   - 失败时非零退出
+// 截完要用读图模型亲眼看 PNG（CLAUDE.md「视觉验证循环」）。
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'

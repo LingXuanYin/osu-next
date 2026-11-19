@@ -1,4 +1,21 @@
 #!/usr/bin/env node
+// 本机跑自己票的 spec：
+//
+//   node tools/local/e2e.mjs <槽位> <端口> [--gpu] [--no-build] [--from <副本目录>] [spec 与其他 playwright 参数...]
+//
+// 先把产物构建进 .tmp/<槽位>-dist，再用 playwright.isolated.config.ts 在自己的端口上起 preview
+// 跑指定的 spec——不碰 dist/ 与 4173，不会测到别人的构建，也不会把别人的实例顶下线。
+// 全量门禁也用它：leader 用 node tools/local/e2e.mjs gate <端口> --gpu --trace off（tools/local/README.md「常用命令」）。
+// --gpu 等同 OW_E2E_GPU=1：注入 tools/local/chromium-gpu-args.mjs 里的真 GPU 启动参数。Windows 上的独显 LUID 在拿到锁之后
+// 探测一次（tools/local/gpu-adapter.mjs），运行开头打一行说明用的是哪块适配器，结果经 HANDOFF_ENV 交给 playwright 子进程。
+// --no-build 复用上一次的 .tmp/<槽位>-dist（只在确知它是最新时用）。上一次构建的来源（工作树或哪个副本）
+// 与这次不同时拒绝：每次构建在 dist 里写 .ow-build-source.json（2026-10-28 起，见 lib.mjs 的 requireBuilt）。
+// --from <副本目录> 从 tools/local/mut-copy.mjs 建的变异副本构建，跑的仍是工作树里的 tests/——
+// 拔线变异就这样做，工作树源码一个字节都不为变异而改。变异槽位另起名（如 <票号>-m1）：用本道的槽位，
+// 副本的构建会盖掉工作树的那份。
+// 失败现场写进 .tmp/<槽位>-results（不是共用的 test-results/），下一次同槽位开跑时才清空。
+// 整次运行默认 110 分钟封顶（playwright.isolated.config.ts 的 globalTimeout）；前台调用要自己加
+// --global-timeout，给一个低于那次 Bash 超时的值，否则超时被掐断时浏览器与 preview 会留成孤儿。
 
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
