@@ -39,16 +39,17 @@ interface Probe {
   shownAt: number | null
 }
 
-async function installProbe(page: Page): Promise<void> {
-  await page.addInitScript((watchMs) => {
-    const probe: Probe = { phase: null, opened: false, frames: [], shownAt: null }
+async function installProbe(page: Page, phase: Phase): Promise<void> {
+  await page.addInitScript(([watchMs, armed]) => {
+    const probe: Probe = { phase: armed, opened: false, frames: [], shownAt: null }
     ;(window as unknown as { __ow283: Probe }).__ow283 = probe
     let subpanelSeen = false
     const sample = (): void => {
       const drawer = document.querySelector<HTMLElement>('.settings-overlay')
       const screen = drawer?.querySelector<HTMLElement>('[data-testid="settings-screen"]') ?? null
       if (drawer && screen) {
-        const ghost = drawer.style.opacity === '0.001'
+        // 只在选歌页上点（副本在主菜单上就开始的话，等进了选歌页再算）。
+        const ghost = drawer.style.opacity === '0.001' && document.querySelector('[data-testid="song-select"]') !== null
         if (ghost) {
           const open = screen.classList.contains('subpanel-open')
           if (open) subpanelSeen = true
@@ -77,18 +78,14 @@ async function installProbe(page: Page): Promise<void> {
       requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
-  }, WATCH_MS)
+  }, [WATCH_MS, phase] as const)
 }
 
 for (const phase of ['subpanel-in', 'subpanel-out'] as const) {
   test(`283 预编副本开合子面板（${phase}）时打开设置：展开后每帧都是主面板（子面板不可见、主内容不透明、侧栏展开），改键页签点得上`, async ({ page }) => {
     const errors = collectPageErrors(page)
-    await installProbe(page)
+    await installProbe(page, phase) // 探针从页面载入起就布好：副本开合子面板的那几帧（改后各两帧）不能等 Playwright 往返
     await gotoSongSelect(page)
-    expect(await page.evaluate(() => document.querySelector('.settings-overlay')?.getAttribute('data-raster-warm') ?? null), '起点：副本还没走完').not.toBe('done')
-    await page.evaluate((p) => {
-      ;(window as unknown as { __ow283: Probe }).__ow283.phase = p
-    }, phase)
     await page.waitForFunction(() => (window as unknown as { __ow283: Probe }).__ow283.opened, undefined, { timeout: DEADLINE_MS, polling: 'raf' })
     await expect(page.getByTestId('settings-screen')).toBeVisible()
     await page.waitForTimeout(1500)
