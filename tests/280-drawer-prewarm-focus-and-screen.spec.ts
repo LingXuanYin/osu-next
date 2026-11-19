@@ -31,11 +31,14 @@ interface Probe {
   /** 副本第一次出现的 `performance.now()`；游玩屏第一次出现的 `performance.now()`。 */
   ghostStartAt: number | null
   playSeenAt: number | null
+  /** 280 第三条：副本持有搜索框焦点的那一帧里，探针从页内点一下工具栏「设置」。`arm` 置位后才点；`opened` 记点过了。 */
+  arm: boolean
+  opened: boolean
 }
 
 async function installProbe(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const probe: Probe = { focusins: [], ghostFrames: 0, ringFrames: 0, ghostFramesOffScreen: 0, ghostStartAt: null, playSeenAt: null }
+    const probe: Probe = { focusins: [], ghostFrames: 0, ringFrames: 0, ghostFramesOffScreen: 0, ghostStartAt: null, playSeenAt: null, arm: false, opened: false }
     ;(window as unknown as { __ow280: Probe }).__ow280 = probe
     const drawerOf = (): HTMLElement | null => document.querySelector<HTMLElement>('.settings-overlay')
     const isGhost = (d: HTMLElement | null): boolean => d !== null && d.style.opacity === '0.001'
@@ -56,6 +59,10 @@ async function installProbe(page: Page): Promise<void> {
         if (search && document.activeElement === search) {
           const style = getComputedStyle(search)
           if (style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0) probe.ringFrames++
+          if (probe.arm && !probe.opened) {
+            probe.opened = true
+            document.querySelector<HTMLElement>('[data-testid="toolbar-settings"]')?.click()
+          }
         }
       }
       requestAnimationFrame(sample)
@@ -120,5 +127,26 @@ test('280 所在屏：预编期间进入游玩，副本立即撤下；回到选�
   await page.getByTestId('pause-quit').click()
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
   await rasterDone(page, DEADLINE_MS)
+  expect(errors).toEqual([])
+})
+
+test('280 持有焦点的两帧里玩家打开设置：副本撤掉后不再把设置搜索框的真实焦点收走，Esc 照常关得掉', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installProbe(page)
+  await gotoMainMenuInitial(page)
+  await page.evaluate(() => {
+    ;(window as unknown as { __ow280: Probe }).__ow280.arm = true
+  })
+  await page.waitForFunction(() => (window as unknown as { __ow280: Probe }).__ow280.opened, undefined, { timeout: DEADLINE_MS, polling: 'raf' })
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await page.waitForTimeout(1000) // 副本那条异步流程的收尾（它在两帧之后才醒）与抽屉的 handleOpened 聚焦都落定
+  const state = await page.evaluate(() => {
+    const d = document.querySelector<HTMLElement>('.settings-overlay')!
+    const a = document.activeElement
+    return { shown: d.dataset.shown ?? null, focusOnSearch: a instanceof HTMLElement && a.getAttribute('data-testid') === 'settings-search', ghostLeft: d.style.opacity === '0.001' }
+  })
+  expect(state, '抽屉开着、搜索框持有真实焦点、副本已撤').toEqual({ shown: 'true', focusOnSearch: true, ghostLeft: false })
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
   expect(errors).toEqual([])
 })
