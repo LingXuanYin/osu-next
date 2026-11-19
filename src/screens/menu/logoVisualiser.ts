@@ -248,7 +248,7 @@ export function spectrumAmplitudes(timeDomainSamples: Float32Array | ArrayLike<n
   const n = timeDomainSamples.length
   const out = new Array<number>(BARS_PER_VISUALISER).fill(0)
   if (n === 0) return out
-  if ((n & (n - 1)) !== 0) throw new RangeError(`spectrumAmplitudes：窗长 ${n} 不是 2 的幂`)
+  if ((n & (n - 1)) !== 0) throw new RangeError(`spectrumAmplitudes: window length ${n} is not a power of two`)
 
   const plan = fftPlan(n)
   const re = new Float64Array(n)
