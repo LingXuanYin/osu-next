@@ -129,11 +129,16 @@ function elapsedBefore(samples: readonly Sample[], appeared: Sample): number {
   return i > 0 ? samples[i - 1]!.el : Number.NEGATIVE_INFINITY
 }
 
-test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
+/**
+ * 真实时钟逐帧采样的全部判据。`lateStartMs` > 0：在 `goto` 与「片头可见」之后再等这么久才去读采样（279：远端 `goto` 偶发在片头已经走了 1 s 多之后才返回，
+ * 采样若从这时才开始，欢迎文字那一段早就没了，红在「欢迎字距帧数 > 10」「字距随时间变大」上；产品的片头并没有错）。读采样的时刻晚不该影响采到什么。
+ */
+async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
   await page.goto('/')
   await expect(page.getByTestId('intro-screen')).toBeVisible()
+  if (lateStartMs > 0) await page.waitForTimeout(lateStartMs)
   const samples = await sampleIntro(page, frameStallMs())
   const st = stats(samples)
   fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
@@ -217,6 +222,15 @@ test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer
   expect(triFrames.filter((s) => s.litCount > 0).length / triFrames.length, '开着时多数帧有三角').toBeGreaterThan(0.8)
   for (const s of samples.filter((x) => !x.trianglesVisible)) expect(s.litCount, `el=${s.el} 关闭后没有残留像素`).toBe(0)
   expect(errors).toEqual([])
+}
+
+test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
+  await introRhythmCase(page, 0)
+})
+
+// 279：人为把「去读采样」的时刻推迟到片头走了约 1.5 s 之后（远端 `goto` 偶发就是这么晚才返回）：采样必须从片头的第一帧起就在采，同一套判据照样成立。
+test('读采样晚于片头开始 1.5 s：采样仍覆盖片头全程（欢迎文字那一段不丢），判据同上', async ({ page }) => {
+  await introRhythmCase(page, 1500)
 })
 
 const VIEWPORTS = [
