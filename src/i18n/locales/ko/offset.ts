@@ -15,6 +15,7 @@ export default {
   'settings.offset.wizard_step_2': '"시작"을 누르면 먼저 {count}박의 준비 박자가 나옵니다.',
   'settings.offset.wizard_step_3': '그다음 박자마다 아무 키나 누르거나 원을 클릭하세요. 총 {count}번 기록합니다.',
   'settings.offset.wizard_note': '현재 오프셋 {offset}(으)로 측정합니다. 결과는 확인한 뒤에만 설정에 저장됩니다.',
+  'settings.offset.wizard_blocked_while_playing': '오프셋 마법사는 게임을 일시정지한 상태에서 사용할 수 있습니다. 먼저 맵을 일시정지한 뒤 여기서 여세요.',
   'settings.offset.wizard_start': '시작',
 
   'settings.offset.wizard_warming_up': '먼저 박자를 듣고, 익숙해지면 언제든 탭을 시작하세요',

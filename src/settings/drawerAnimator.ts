@@ -96,18 +96,29 @@ export function prewarmDrawerFrame(el: HTMLElement): boolean {
   return true
 }
 
+// ---- 280：焦点环的预编不靠真实焦点 ----
+// 搜索框聚焦时的环（全站 `:focus-visible`，`app.css`）是玩家第一次点开设置就会碰到的首次样式与首次光栅。原先 230 / 253 想靠真聚焦搜索框来预编，被 `App.svelte` 的 190 守卫当场 blur
+// （官方 `SettingsPanel.cs:190-191`：收起后抽屉里的东西拿不到焦点），环从没被画过；放行守卫、让副本真持有焦点两帧又会把玩家在主菜单上按的键吞进看不见的输入框（leader 裁定退回）。
+// Skia 程序取决于画出来的东西（outline 的形状、颜色、偏移），与 `:focus-visible` 这个伪类无关：给搜索框套 `.warm-focus-ring`，它与 `:focus-visible` 写在 `app.css` 的同一条规则里
+// （选择器 `:focus-visible, .warm-focus-ring`，改环的样式两边不会漂移），画出来是同一个程序，全程不碰 `document.activeElement`，也不需要 190 守卫为预编开任何口子。
+/** 环类名：只给预编用，样式与 `:focus-visible` 同一条规则（`app.css`）。 */
+export const WARM_FOCUS_RING_CLASS = 'warm-focus-ring'
+
+function warmSearchOf(el: HTMLElement): HTMLInputElement | null {
+  return el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+}
+
 /**
- * 230：把「第一次聚焦设置搜索框」的一次性成本摊到空闲期。远端按 API 计时（冷 / 暖同一页）：冷启动点击任务里 `focus()` 18.3 ms，暖态 2.2 ms，其余 API 冷暖无差；
- * 探针 22 在页面上先聚焦再失焦一个临时输入框，冷 `focus()` 降到 3.4 ms。首次聚焦输入框要付样式（`:focus` / `:focus-visible`）与文本输入客户端的初始化。要在 `data-leaving` 已打上（内容参与渲染）时调。
- * 只在页面没有任何焦点（`activeElement` 是 body）时做，免得抢走别处正在输入的焦点；聚焦后立刻失焦。
+ * 230：把焦点环的首次样式计算摊到空闲期。给搜索框套环类、同步读一次 `outline-style`（强制按带环的样式重算）、摘掉。要在 `data-leaving` 已打上（内容参与渲染）时调。
+ * 不碰焦点：同一个同步段，什么输入都不会落进搜索框。280 之前这里是「聚焦再失焦」，被 190 守卫吞掉、环样式从没算过；
+ * 它顺带摊掉的「文本输入客户端首次初始化」（冷启动点击里 `focus()` 18.3 ms，暖态 2.2 ms，见 230 的读数）不再在这里付：那一项需要真聚焦，与「不能真聚焦」冲突，由 `tests/230` 的冷 / 暖判据盯着。
  */
 export function prewarmDrawerFocus(el: HTMLElement): boolean {
-  const active = document.activeElement
-  if (active !== null && active !== document.body && active !== document.documentElement) return false
-  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
+  const search = warmSearchOf(el)
   if (!search) return false
-  search.focus({ preventScroll: true })
-  if (document.activeElement === search) search.blur()
+  search.classList.add(WARM_FOCUS_RING_CLASS)
+  void getComputedStyle(search).outlineStyle
+  search.classList.remove(WARM_FOCUS_RING_CLASS)
   return true
 }
 
@@ -146,7 +157,10 @@ const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimation
  * 抽屉在这期间被打开（`slideDrawer` 调 `cancelDrawerGhost`）、或 `data-shown` 已写，立即撤干净。每一步各等两个渲染帧，期间所有指针事件穿透。
  * 只在抽屉从没展开过（`data-shown` 未写）时做；做完一整套就不再做。返回是否做完了整套。
  */
-export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 0): Promise<boolean> {
+export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 0, signal?: AbortSignal): Promise<boolean> {
+  // 280：做完一整套就不再做；离开又回到所在屏时 App 会再调一次，这里直接返回。`signal` 是 App 在离开主菜单 / 选歌页时拉的：每个等待之后都看一眼，副本本身由 `cancelDrawerGhost` 撤。
+  if (rasterWarmed.has(el)) return false
+  const stopped = (): boolean => signal?.aborted === true
   // 278：入口只在分区挂齐那一次被调用，早退就再没有机会，所以「别人占着 `data-leaving`」不能当早退理由：
   // 230 的预热帧（`prewarmDrawerFrame`，两层 rAF）在字体就绪后会再来一次，打上 `data-leaving` 撑两帧，原先的检查恰好落进去的概率接近 1（远端 ×5 每次如此，`tests/278`）。
   // 这里 `shown` 还没写、也不是自己的副本时，`data-leaving` 只可能是预热帧打的，它自己会摘：等它摘掉再往下走。
@@ -155,16 +169,18 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   for (let attempt = 0; attempt < RASTER_ENTRY_ATTEMPTS; attempt++) {
     const quietLeft = quietUntil - performance.now()
     if (quietLeft > 0) await new Promise<void>((resolve) => setTimeout(resolve, quietLeft))
+    if (stopped()) return false
     await nextFrame()
     await nextFrame()
     await nextFrame()
+    if (stopped()) return false
     if (document.fonts && document.fonts.status === 'loading') await document.fonts.ready
     await new Promise<void>((resolve) => {
       const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
       if (idle) idle(() => resolve(), { timeout: 1000 })
       else setTimeout(resolve, 100)
     })
-    if (el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
+    if (stopped() || el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
     if (el.dataset.leaving === undefined) break
     if (attempt === RASTER_ENTRY_ATTEMPTS - 1) return false
   }
@@ -194,17 +210,17 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   undo.push(() => {
     body.scrollTop = scrollBefore
   })
-  const aborted = (): boolean => cancelled || el.dataset.shown !== undefined
+  const aborted = (): boolean => cancelled || stopped() || el.dataset.shown !== undefined
   await nextFrame()
   await nextFrame()
-  // 搜索框聚焦时的样式（焦点环）也是首次光栅：页面没有别的焦点时才做，画两帧再失焦。
-  const search = el.querySelector<HTMLInputElement>('input[data-testid="settings-search"]')
-  const active = document.activeElement
-  if (search && (active === null || active === document.body || active === document.documentElement)) {
-    search.focus({ preventScroll: true })
+  // 280：搜索框的焦点环也是首次光栅。不靠真聚焦（会吞掉玩家在主菜单上按的键），给搜索框套环类（样式与 `:focus-visible` 同一条规则），画两帧再摘；撤副本时 undo 里摘。
+  const search = warmSearchOf(el)
+  if (!aborted() && search) {
+    search.classList.add(WARM_FOCUS_RING_CLASS)
+    undo.push(() => search.classList.remove(WARM_FOCUS_RING_CLASS))
     await nextFrame()
     await nextFrame()
-    if (document.activeElement === search) search.blur()
+    search.classList.remove(WARM_FOCUS_RING_CLASS)
   }
   for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
     if (aborted()) break
@@ -219,9 +235,11 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
     undo.push(() => screen.classList.remove('subpanel-open'))
     await new Promise<void>((resolve) => setTimeout(resolve, 800))
     await nextFrame()
-    screen.classList.remove('subpanel-open')
-    await new Promise<void>((resolve) => setTimeout(resolve, 800))
-    await nextFrame()
+    if (!aborted()) {
+      screen.classList.remove('subpanel-open')
+      await new Promise<void>((resolve) => setTimeout(resolve, 800))
+      await nextFrame()
+    }
   }
   const complete = !aborted()
   cancel()

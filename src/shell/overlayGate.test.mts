@@ -2,7 +2,7 @@
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { drawerMustCloseFor, hotkeysAllowedFor, keyConsumedByOverlay, markKeyConsumedByOverlay, notificationsProcessingFor, overlayActivationDisabledFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
+import { drawerMustCloseFor, hotkeysAllowedFor, keyConsumedByOverlay, markKeyConsumedByOverlay, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
 
 const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications', 'contextMenu']
 
@@ -81,4 +81,11 @@ test('keyConsumedByOverlay：只认被标记过的那一个事件', () => {
   markKeyConsumedByOverlay(a)
   assert.equal(keyConsumedByOverlay(a), true)
   assert.equal(keyConsumedByOverlay(b), false)
+})
+
+// 258：偏移向导的可用性。
+test('offsetWizardBlockedFor：游玩的时钟停着才放行，不在游玩相位照旧可用', () => {
+  for (const s of ['paused', 'resumeGate', 'replayPaused', 'failed'] as const) assert.equal(offsetWizardBlockedFor(true, s), false, s)
+  for (const s of ['playing', 'failing', 'resultsPending', 'finished', 'loading', 'restarting'] as const) assert.equal(offsetWizardBlockedFor(true, s), true, s)
+  for (const s of ['playing', 'paused', 'loading'] as const) assert.equal(offsetWizardBlockedFor(false, s), false, `非游玩相位 ${s}`)
 })
