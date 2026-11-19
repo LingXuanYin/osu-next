@@ -1,36 +1,33 @@
 <script lang="ts">
-  // 三角纹原语（票 43n 第 7 条，D195 / D227 / D297）：官方 `Triangles`（v1，填充）与 `TrianglesV2`（v2，描边）的 DOM 实现，
-  // 供难度面板、跳过按钮、暂停层与失败层的按钮、评级小牌共用。官方出处与常量见 `triangles.ts`；布局是那里的纯函数，这里只负责画。
+  // 三角纹原语（票 43n 第 7 条，D195 / D227 / D297）：官方 `Triangles`（v1，填充）与 `TrianglesV2`（v2，描边）的实现，
+  // 供共享 logo 的球面、难度面板、跳过按钮、暂停层与失败层的按钮、评级小牌共用。官方出处与常量见 `triangles.ts`；布局与逐帧位置是那里的纯函数，这里只负责画。
   //
-  // 一份还是两份：一份，`variant` 区分。两者共用整条链路（纯函数布局 → 每个三角形一个行内 SVG → CSS 关键帧循环上升 → 层裁剪），
-  // 官方两个类的 `Update`、`Reset`、`getClampedQuad` 也是同一份代码复制；差别只在数据：
+  // 一份还是两份：一份，`variant` 区分。官方两个类的 `Update`、`Reset`、`getClampedQuad` 也是同一份代码复制；差别只在数据：
   //   v1 = 实心、每个三角形自己的 scale（尺寸与速度随之变）、颜色在 colourDark / colourLight 之间随机；
   //   v2 = 描边（环宽 `thickness`）、全体同尺寸 `scaleAdjust`、速度乘数随机、颜色由外部竖直渐变 top → bottom 决定。
-  // 拆成两份组件只会复制同一套 DOM 与动画。
   //
-  // 动效：每个三角形一条 `transform: translateY()` 的 CSS 动画（线性、无限循环，百分比取自身高），负 delay 给起始相位，在合成线程上跑，
-  // 没有逐帧脚本。选歌页同时挂着几十个面板，难度面板也用它，所以不能有逐帧的 JS 写 DOM。
-  // 系统「减少动效」偏好不改变这里的动效：所有者裁定（决策地图 Q8 裁定 (3)，`.out-of-scope/reduced-motion.md`、tests/46j-reduced-motion.spec.ts）。
+  // 285：一个实例一个 `<canvas>`，每帧把全部三角形画一遍（官方 `TrianglesDrawNode` 一个 drawable 批量画，`TrianglesV2.cs`、`OsuLogo.cs:193-202`）。
+  // 此前是每个三角形一个行内 SVG、一条 CSS 动画：选歌页难度面板里 37–128 个合成层（263），logo 的 24 条动画每帧在主线程记样式失效（277）。
+  // 画法、时钟、颜色的解析与「只画看得见的」在 `trianglesPainter.ts`：时钟是挂在画布上的一条空关键帧 Web Animation，外面暂停子树动画（选歌页挂起）、
+  // 改 `playbackRate`（logo 的速度）照旧生效。系统「减少动效」偏好不改变这里的动效：所有者裁定（决策地图 Q8 裁定 (3)，`.out-of-scope/reduced-motion.md`、tests/46j-reduced-motion.spec.ts）。
   //
   // 单位与尺寸：官方按「单位」排版（三角形宽 100 单位），`width` / `height` 是**本层的实际尺寸，以单位计**；`unit` 是一个单位的 CSS 长度（缺省 `1px`）。
-  // 调用方保证 层的实际高 = height × unit（循环的起点按它算）；宽度只影响数量，x 用百分比，层宽变了也不错位。
-  // 层铺满父元素（`position: absolute; inset: 0`，父元素要是定位元素），超出层边界的部分被裁掉（官方 `ClampAxes`，缺省 Both）。
-  // 宽度要靠测量的调用方自己测（`bind:clientWidth`），本组件不挂 ResizeObserver。
+  // 调用方保证 层的实际高 = height × unit（一个单位的 px 由画布的实际高 ÷ height 得出）；宽度只影响数量，x 按层宽的比例，层宽变了也不错位。
+  // 层铺满父元素（`position: absolute; inset: 0`，父元素要是定位元素），超出层边界的部分被裁掉（官方 `ClampAxes`，缺省 Both）；
+  // `clampAxes="y"` 时画布左右各宽出半个最宽的三角形，左右的溢出留给父级的遮罩裁（`DialogButton` 用）。
+  // 宽度要靠测量的调用方自己测（`bind:clientWidth`）；画布的像素尺寸由 `trianglesPainter.ts` 的共用 `ResizeObserver` 跟（设备像素，DPR 变了也清晰）。
   //
-  // 素材：没有位图，也没有 SVG 文件。每个三角形是一个行内 `<svg>`（`triangles.ts` 的 `fillPath` / `ringPath`，v2 是外三角与内三角两条子路径、evenodd 掏空），
-  // `fill` 取 CSS 颜色（v2 `--tri-colour`，v1 每个三角形自己的 color-mix），颜色不进 SVG 字面量，被 tint 时照样是 CSS 乘出来的。
-  // 不用 `clip-path`（234）：每个三角形带 transform 动画、各自成合成层，`clip-path` 会让每层多一份蒙版、合成时多一个 render pass，
-  // 共享 logo 露面时 24 份蒙版随长大逐级重光栅，全落在 GPU 进程主线程（231 c-logotrace）。SVG 是层自己的内容，不产生蒙版层。
-  // 官方 `TrianglesV2` 也是一个 drawable 一次画完全部三角形（`OsuLogo.cs:193-202`）。不并成一张 SVG：SVG 内部元素的 transform 动画不走合成器，会逐帧重光栅整张图。
+  // 素材：没有位图，也没有 SVG 文件。三角形是画布路径（v2 外三角与内三角两条子路径、evenodd 掏空，点与 `ringPath` 相同）；颜色取 CSS 颜色（`var()`、`color-mix()`、
+  // `rgb(from currentColor …)` 都行），由两个 `display: none` 的探针元素交给浏览器解析，颜色不进任何字面量，被 tint 时照样是 CSS 算出来的。
   //
   // 竖直渐变（v2 的 `Colour = ColourInfo.GradientVertical(top, bottom)`）：官方按三角形在层里的位置取渐变，三角形动、渐变不动。
-  // 这里用两个平面叠出来：下平面铺满 `bottom` 色，上平面是 `top` 色，并带一个 1 → 0 的竖直蒙版（`mask-image`，作用在整个平面上，三角形在蒙版里穿行）。
-  // 结果 = bottom × (1 − m) + top × m，m 从层顶的 1 线性降到层底的 0。`bottom` 不透明（跳过按钮：明色 → 底色）或 `transparent`
-  // （难度面板：同色相 0.25 → 0，只剩上平面）时与官方逐点等价；其余带不透明度的 bottom 只是近似。`bottom` 缺省则不做渐变，只画 `top`。
+  // 画布的渐变填充本来就在层坐标里：每个三角形按它此刻所在的高度取色。取色 = top 带 m 倍不透明度盖在 bottom 上（m 从层顶的 1 线性降到层底的 0），
+  // 与此前「下平面 bottom + 上平面 top 带 1 → 0 蒙版」逐点相同；`bottom` 不透明（跳过按钮、logo）或 `transparent`（难度面板）时与官方逐点等价。`bottom` 缺省则只画 `top`。
   //
   // 与官方的有意偏离：见 `triangles.ts` 头注释（槽位循环保持 x 与速度）与 `ringPath` 的注释（Thickness 的度量是推定）；
   // 官方 v1 在父级带不透明度时按 alpha³ 压三角形（`HideAlphaDiscrepancies`），这里不做，父级淡入淡出时三角纹随整体线性淡。
-  import { fillPath, layoutTriangles, ringPath, type TriangleSpec } from './triangles.ts'
+  import { layoutTriangles } from './triangles.ts'
+  import { attachTrianglesPainter, type TrianglesPaintConfig, type TrianglesPainter } from './trianglesPainter.ts'
 
   interface Props {
     /** `v1`：官方 `Triangles`（填充）；`v2`：官方 `TrianglesV2`（描边）。 */
@@ -84,33 +81,39 @@
   }: Props = $props()
 
   const specs = $derived(layoutTriangles({ variant, seed, width, height, triangleScale, scaleAdjust, spawnRatio, velocity }))
-  const shape = $derived(variant === 'v1' ? fillPath() : ringPath(thickness))
-  /** 上平面是否带 1 → 0 的蒙版：只有 v2 且给了 `bottom`。 */
+  /** 有竖直渐变：只有 v2 且给了 `bottom`。 */
   const ramp = $derived(variant === 'v2' && bottom !== undefined)
-  /** 下平面（铺满 `bottom` 色）：`bottom` 给了，且不是 `transparent`。 */
-  const underlay = $derived(ramp && bottom !== 'transparent')
+  /** `ClampAxes = Y`：画布左右各宽出半个最宽的三角形（单位）。 */
+  const padUnits = $derived(clampAxes === 'y' ? specs.reduce((m, t) => Math.max(m, t.width / 2), 0) : 0)
+  const config: TrianglesPaintConfig = $derived({ variant, height, specs, thickness, padUnits, ramp })
+  /** 两个探针的颜色：v2 = top、bottom；v1 = ColourDark、ColourLight。 */
+  const probeA = $derived(variant === 'v1' ? colourDark : top)
+  const probeB = $derived(variant === 'v1' ? colourLight : (bottom ?? 'transparent'))
 
-  /** 三角形元素的行内样式。位置、尺寸、动画都是自定义属性，样式表里只有一份规则。 */
-  function shapeStyle(t: TriangleSpec): string {
-    const parts = [
-      `--tri-x:${t.x.toFixed(4)}`,
-      `--tri-w:${t.width.toFixed(3)}`,
-      `--tri-h:${t.height.toFixed(3)}`,
-      // 起点在层的底边（顶边 y = 层高）：自身高的百分比 = 层高 ÷ 三角形高。终点是整个三角形越过顶边：−100%。
-      `--tri-from:${((height / t.height) * 100).toFixed(3)}%`,
-      `--tri-d:${t.period.toFixed(3)}s`,
-      `--tri-p:${(-t.phase).toFixed(3)}s`,
-      `--tri-z:${t.z}`,
-    ]
-    if (variant === 'v1') parts.push(`fill:color-mix(in srgb, var(--tri-light) ${(t.shade * 100).toFixed(2)}%, var(--tri-dark))`)
-    return parts.join(';')
-  }
+  let rootEl: HTMLElement | undefined = $state()
+  let canvasEl: HTMLCanvasElement | undefined = $state()
+  let probeAEl: HTMLElement | undefined = $state()
+  let probeBEl: HTMLElement | undefined = $state()
+
+  $effect(() => {
+    if (!canvasEl || !probeAEl || !probeBEl || !rootEl) return
+    const painter: TrianglesPainter = attachTrianglesPainter(canvasEl, [probeAEl, probeBEl], () => config)
+    // 测试读数（同本仓 `window.__ow*` 的惯例，挂在层元素上、不进 DOM 属性）：画了没有、画的时刻、解析出来的颜色、布局。
+    const host = rootEl as HTMLElement & { __owTriangles?: () => unknown }
+    host.__owTriangles = () => ({ ...painter.debug(), specs: config.specs, height: config.height, variant: config.variant, ramp: config.ramp })
+    return () => {
+      delete host.__owTriangles
+      painter.dispose()
+    }
+  })
 </script>
 
 <span
   class="tri"
   aria-hidden="true"
+  bind:this={rootEl}
   data-triangles={variant}
+  data-surface="canvas"
   data-count={specs.length}
   data-seed={seed}
   data-velocity={velocity}
@@ -120,70 +123,39 @@
   data-scale-adjust={variant === 'v2' ? scaleAdjust : undefined}
   data-thickness={variant === 'v2' ? thickness : undefined}
   style:--tri-u={unit}
-  style:--tri-dark={colourDark}
-  style:--tri-light={colourLight}
+  style:--tri-pad={padUnits}
 >
-  {#if underlay}
-    <span class="plane" data-plane="bottom" style:--tri-colour={bottom}>
-      {#each specs as t (t.index)}
-        <svg class="shape" viewBox="0 0 100 100" preserveAspectRatio="none" style={shapeStyle(t)}><path d={shape} /></svg>
-      {/each}
-    </span>
-  {/if}
-  <span class="plane" class:ramp data-plane="top" style:--tri-colour={top}>
-    {#each specs as t (t.index)}
-      <svg class="shape" viewBox="0 0 100 100" preserveAspectRatio="none" style={shapeStyle(t)}><path d={shape} /></svg>
-    {/each}
-  </span>
+  <canvas class="surface" bind:this={canvasEl}></canvas>
+  <span class="probe" bind:this={probeAEl} style:color={probeA}></span>
+  <span class="probe" bind:this={probeBEl} style:color={probeB}></span>
 </span>
 
 <style>
-  /* 全是 span / 行内 svg（嵌进 `<button>` 也合法）：绝对定位已经让它们成为块级盒。`isolation` 把三角形的 z-index 关在层里，不与宿主的层序相争。 */
+  /* 全是 span / canvas（嵌进 `<button>` 也合法）：绝对定位已经让它们成为块级盒。 */
   .tri {
     position: absolute;
     inset: 0;
     overflow: clip;
-    isolation: isolate;
     pointer-events: none;
   }
 
-  /* 官方 `ClampAxes = Axes.Y`：只在上下裁剪。 */
+  /* 官方 `ClampAxes = Axes.Y`：只在上下裁剪，画布左右宽出 `--tri-pad` 个单位。 */
   .tri[data-clamp='y'] {
     overflow-x: visible;
     overflow-y: clip;
   }
 
-  .plane {
-    position: absolute;
-    inset: 0;
-  }
-
-  /* 竖直渐变的上平面：蒙版不透明度 1 → 0，作用在整个平面上，三角形在蒙版里穿行。 */
-  .plane.ramp {
-    mask-image: linear-gradient(to bottom, #000, transparent);
-  }
-
-  /* 三角形：顶点的 x 在层宽的 `--tri-x` 处，水平居中；从层的底边（`--tri-from`）上升到完全越过顶边（−100%），循环。 */
-  .shape {
+  .surface {
     position: absolute;
     top: 0;
-    left: calc(var(--tri-x) * 100%);
-    width: calc(var(--tri-w) * var(--tri-u));
-    height: calc(var(--tri-h) * var(--tri-u));
-    margin-left: calc(var(--tri-w) * var(--tri-u) / -2);
-    z-index: var(--tri-z);
-    /* 颜色：v2 取平面的 `--tri-colour`；v1 由行内 `fill` 覆盖。evenodd 只对 v2 的两条子路径起作用（v1 只有一条）。 */
-    fill: var(--tri-colour);
-    fill-rule: evenodd;
-    animation: tri-rise var(--tri-d) linear var(--tri-p) infinite;
+    left: calc(var(--tri-pad) * var(--tri-u) * -1);
+    width: calc(100% + 2 * var(--tri-pad) * var(--tri-u));
+    height: 100%;
+    display: block;
   }
 
-  @keyframes tri-rise {
-    from {
-      transform: translateY(var(--tri-from));
-    }
-    to {
-      transform: translateY(-100%);
-    }
+  /* 颜色探针：浏览器替画布解析 CSS 颜色（`var()`、`color-mix()`、`currentColor`），不参与排版与绘制。 */
+  .probe {
+    display: none;
   }
 </style>

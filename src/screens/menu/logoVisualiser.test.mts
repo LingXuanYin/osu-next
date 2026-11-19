@@ -19,6 +19,7 @@ import {
   fftButterflyCount,
   attachLogoVisualiser,
   createVisualiserRoundPath,
+  traceVisualiserRound,
   type LogoVisualiserSource,
   type LogoVisualiserScheduler,
 } from './logoVisualiser.ts'
@@ -77,6 +78,36 @@ test('46b：直径变了，静态部分（根部与条宽）跟着变', () => {
   const bars = barsOf(build(amps, 100)) // D=100：R=50，w=1.57073，L=138.7604
   near(bars[50]!.rootLeft, [50, -0.785365], 'D=100 根左')
   near(bars[50]!.tipRight, [188.7604, 0.785365], 'D=100 尖右')
+})
+
+/** 记下 `moveTo` / `lineTo` / `closePath` 的路径记录器（画布 `Path2D` 的这三个方法）。 */
+function recorder(): { path: { moveTo(x: number, y: number): void; lineTo(x: number, y: number): void; closePath(): void }; bars: [number, number][][] } {
+  const bars: [number, number][][] = []
+  return {
+    bars,
+    path: {
+      moveTo: (x, y) => void bars.push([[x, y]]),
+      lineTo: (x, y) => void bars[bars.length - 1]!.push([x, y]),
+      closePath: () => {},
+    },
+  }
+}
+
+test('285：画布逐根画的条与路径 `d` 同一几何（四个角：根左、根右、尖右、尖左）；零长与死区内的条不画', () => {
+  const amps = new Array(BARS_PER_VISUALISER).fill(0)
+  amps[50] = 0.5 // 90°：朝右，L = 138.7604
+  amps[0] = 0.25 // 0°：朝上，L = 69.3802
+  amps[7] = AMPLITUDE_DEAD_ZONE * 0.99 // 死区内：官方 `continue`
+  const { path, bars } = recorder()
+  traceVisualiserRound(path, amps, 200)
+  assert.equal(bars.length, 2, '只画两根有长度的条')
+  const [up, right] = bars as [[number, number][], [number, number][]]
+  near(up[0]!, [-1.57073, -100], 'i=0 根左')
+  near(up[1]!, [1.57073, -100], 'i=0 根右')
+  near(up[2]!, [1.57073, -169.3802], 'i=0 尖右')
+  near(up[3]!, [-1.57073, -169.3802], 'i=0 尖左')
+  near(right[0]!, [100, -1.57073], 'i=50 根左')
+  near(right[2]!, [238.7604, 1.57073], 'i=50 尖右')
 })
 
 // -------------------------------------------------------------------------------------------

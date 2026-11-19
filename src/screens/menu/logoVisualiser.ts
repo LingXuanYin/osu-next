@@ -354,6 +354,50 @@ export function createVisualiserRoundPath(): (amplitudes: readonly number[], dia
   }
 }
 
+/** 画布路径的那三个方法（`Path2D` / `CanvasRenderingContext2D` 都有）。 */
+export interface VisualiserPathSink {
+  moveTo(x: number, y: number): void
+  lineTo(x: number, y: number): void
+  closePath(): void
+}
+
+const traceSin = new Float64Array(BARS_PER_VISUALISER)
+const traceCos = new Float64Array(BARS_PER_VISUALISER)
+for (let i = 0; i < BARS_PER_VISUALISER; i++) {
+  const theta = (i / BARS_PER_VISUALISER) * 2 * Math.PI
+  traceSin[i] = Math.sin(theta)
+  traceCos[i] = Math.cos(theta)
+}
+
+/**
+ * 285：一轮 200 根条逐根写进画布路径（`LogoVisualiser.svelte` 每帧画 5 次，各转 72° × j）。几何与 `createVisualiserRoundPath` 的 `d` 逐角相同
+ * （根左 → 根右 → 尖右 → 尖左，坐标原点在球心、单位 = CSS px），只是不经字符串：每帧不格式化 400 个数、不解析路径。
+ * 零长与死区内（官方 `LogoVisualisation.cs:211` 的 `continue`）的条不写进路径，与 `d` 里退化成一条线的条一样不画面积。
+ */
+export function traceVisualiserRound(path: VisualiserPathSink, amplitudes: readonly number[], diameter: number): void {
+  const r = diameter / 2
+  const w = diameter * LOGO_BAR_WIDTH_FACTOR
+  const maxLength = diameter * LOGO_BAR_RATIO
+  for (let i = 0; i < BARS_PER_VISUALISER; i++) {
+    const a = amplitudes[i] ?? 0
+    if (!(a >= AMPLITUDE_DEAD_ZONE)) continue
+    const length = maxLength * a
+    const s = traceSin[i]!
+    const c = traceCos[i]!
+    const x0 = r * s - (w / 2) * c
+    const y0 = -r * c - (w / 2) * s
+    const x1 = x0 + w * c
+    const y1 = y0 + w * s
+    const x2 = x1 + length * s
+    const y2 = y1 - length * c
+    path.moveTo(x0, y0)
+    path.lineTo(x1, y1)
+    path.lineTo(x2, y2)
+    path.lineTo(x2 - w * c, y2 - w * s)
+    path.closePath()
+  }
+}
+
 // -------------------------------------------------------------------------------------------
 // 命令式外壳：把引擎接到一个真实 rAF 循环上（风格比照 `src/shell/beatSync.ts` 的 `attachBeatSync`）。
 // -------------------------------------------------------------------------------------------

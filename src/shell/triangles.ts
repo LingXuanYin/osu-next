@@ -2,10 +2,10 @@
 // `osu.Game/Graphics/Backgrounds/Triangles.cs`、`TrianglesV2.cs`，两份常量与随机序列一致处合用一套代码）。
 // 渲染在 `Triangles.svelte`；本文件不碰 DOM，单测在 `triangles.test.mts`。
 //
-// 官方的两个类都是逐帧更新每个三角形的位置；本仓用 CSS 动画替代（见 `Triangles.svelte`），所以这里把「逐帧」折成每个三角形的
-// 一条循环：从底边（y = 高）出发，匀速上升，直到整个三角形越过顶边（官方 `bottomY < 0`），然后回到底边重来。
+// 官方的两个类都是逐帧更新每个三角形的位置；本仓把「逐帧」折成每个三角形的一条循环（`triangleTopAt`）：从底边（y = 高）出发，匀速上升，
+// 直到整个三角形越过顶边（官方 `bottomY < 0`），然后回到底边重来。285 起 `Triangles.svelte` 每帧按它在一个画布上画（此前是每个三角形一条 CSS 动画）。
 // 与官方的有意偏离：官方重生时重新抽 x（v1）或整个换一个新三角形（v2：新的 x 与新的速度乘数），这里每个「槽位」循环里保持自己的 x 与速度。
-// 换来的是逐帧零脚本；差别是同一个三角形每圈走同一条竖线。
+// 换来的是位置是时间的闭式函数（暂停、改速都只是换时钟）；差别是同一个三角形每圈走同一条竖线。
 
 import { DotNetRandom } from '../mods/dotnetRandom.ts'
 
@@ -50,7 +50,7 @@ export interface TrianglesLayoutInput {
 }
 
 export interface TriangleSpec {
-  /** 创建顺序（官方抽随机数的顺序）。DOM 用它做 key，不按 z 重排：重排会让 CSS 动画重启。 */
+  /** 创建顺序（官方抽随机数的顺序）。 */
   index: number
   /** 顶点的 x，层宽的比例（[0, 1)）。 */
   x: number
@@ -67,10 +67,19 @@ export interface TriangleSpec {
   speed: number
   /** 一圈的时长（秒）：(层高 + 三角形高) ÷ 速度。 */
   period: number
-  /** 起点落在一圈里的时刻（秒）：(层高 − y0) ÷ 速度，用作负的 animation-delay。 */
+  /** 起点落在一圈里的时刻（秒）：(层高 − y0) ÷ 速度（`triangleTopAt` 的时钟零点）。 */
   phase: number
   /** 绘制顺序：0 在最下。v1 大的在下、小的在上（官方 `CompareTo` 按 scale 从大到小排，后画的在上）；v2 就是 index。 */
   z: number
+}
+
+/**
+ * 285：时钟走到 `timeSec`（秒，0 = 布局那一刻）时三角形顶边的 y（单位，层顶为 0、向下为正）。
+ * 一圈 = 从顶边在层高处（整个在底边之下）匀速升到顶边在 −三角形高处（整个越过顶边），`phase` 是 t = 0 时已经走过的时长，所以 t = 0 时顶边在 `y0`。
+ */
+export function triangleTopAt(t: TriangleSpec, layerHeight: number, timeSec: number): number {
+  const into = (((timeSec + t.phase) % t.period) + t.period) % t.period
+  return layerHeight - into * t.speed
 }
 
 /** 官方 `Triangles.Reset` / `TrianglesV2.addTriangles` 的数量。每一步按 C# float 运算的顺序舍入。 */
@@ -172,6 +181,11 @@ export function fillPath(): string {
   return subpath(OUTER)
 }
 
+/** 描边三角形的内三角相对外三角的缩放 k（以重心为中心）：k = 1 − 3 × Thickness，夹在 [0, 1]。推导见 `ringPath`。 */
+export function ringInset(thickness: number): number {
+  return Math.min(1, Math.max(0, 1 - 3 * thickness))
+}
+
 /**
  * 描边三角形（v2）：外三角与内三角两条子路径，配 `fill-rule: evenodd` 掏空。
  * 内三角是外三角以重心（= 内心，等边）为中心缩放 k；环宽（垂直于边）= 内切圆半径 × (1 − k)。
@@ -181,7 +195,7 @@ export function fillPath(): string {
  * 能读到的是 `TrianglesV2.cs:197` 的 `texelSize = 1.5f / triangleQuad.Height`，抗锯齿宽度以三角形的高为 1，这里的环宽取同一个量纲。
  */
 export function ringPath(thickness: number): string {
-  const k = Math.min(1, Math.max(0, 1 - 3 * thickness))
+  const k = ringInset(thickness)
   // 重心在盒高的 2/3 处（百分比）；缩放之后各点：顶 (50, 200/3 × (1 − k))，底边 y = 200/3 + 100/3 × k，x = 50 ± 50k。
   const apexY = (200 / 3) * (1 - k)
   const baseY = 200 / 3 + (100 / 3) * k

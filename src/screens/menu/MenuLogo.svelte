@@ -106,10 +106,10 @@
   /** 223：交接中的位移与缩放（相对布局基准），恒等时是空串。 */
   let placement = ''
 
-  /** 频谱环的变换：先居中（盒子是 200%），再放到这一帧的位置与大小，最后是悬停 / 节拍那一串。 */
+  /** 频谱环的变换：先居中（盒心在球心），再放到这一帧的位置与大小，最后是悬停 / 节拍那一串。 */
   function writeVisualiserTransform(): void {
-    const svg = wrapEl?.querySelector<SVGElement>('.logo-visualiser')
-    if (svg) svg.style.transform = `translate(-50%, -50%) ${placement} ${lastVisual}`
+    const ring = wrapEl?.querySelector<HTMLElement>('.logo-visualiser')
+    if (ring) ring.style.transform = `translate(-50%, -50%) ${placement} ${lastVisual}`
   }
 
   /** 写成自定义属性、由圆盘自己的 `transform` 读：外层一旦有 `transform` 就成了隔离组，圆盘的 `plus-lighter` 只能在组内相加。 */
@@ -137,7 +137,7 @@
   /**
    * 117：每帧的容器变换。`visual` 是球、字样、Impact 与频谱环共用的那一串（悬停 × 按下 × 振幅 × 节拍，加拖动位移）；
    * `ripple` 是 ripple 的（只到按下那一层，加拖动位移，缩放另由 `--logo-ripple-scale` 给）。没变就不写。
-   * `trianglesVelocity`：三角纹的速度（1 = 基准），改的是每个三角形 CSS 动画的 `playbackRate`，当前进度不跳。
+   * `trianglesVelocity`：三角纹的速度（1 = 基准），改的是三角纹时钟动画的 `playbackRate`（285 起是画布上的一条空关键帧动画，`trianglesPainter.ts`），当前进度不跳。
    */
   export function setMotion(visual: string, ripple: string, trianglesVelocity: number): void {
     if (visual !== lastVisual) {
@@ -234,8 +234,8 @@
         <!-- A-14：官方 TrianglesV2（`OsuLogo.cs:193-202`）：Thickness 0.009、ScaleAdjust 3、SpawnRatio 1.4、竖向渐变 #ff66ab → #b6346f；
              层是 logoContainer 的本地尺寸（贴图边长 460 × 460 单位），一个单位 = 球径 / 460。速度由 `setMotion()` 改 `playbackRate`。
              三角层固定按 1 单位 = 1px 排（460 × 460 px），再整体 `scale(球径 / 460)`：球径在交接 / 展开 / 收起时逐帧变，若把它传进 `unit`，
-             24 条三角动画的盒子每帧变尺寸、合成器上的动画每帧重算；改成外层缩放，逐帧只动一个 transform。
-             球径相关的值都直接写成本层 / 叶子的普通属性（缩放、阴影、字号），不经继承的自定义属性：祖先上的自定义属性一变，三角形全部重算样式。 -->
+             三角纹的画布每帧换尺寸（重新分配、清空；285 起三角纹是一个画布，`Triangles.svelte`）；改成外层缩放，逐帧只动一个 transform。
+             球径相关的值都直接写成本层 / 叶子的普通属性（缩放、阴影、字号），不经继承的自定义属性：祖先上的自定义属性一变，整棵子树重算样式。 -->
         <span class="menu-logo-triangles" bind:this={trianglesEl} style:transform="scale({diameter / LOGO_LOCAL_SIZE})">
           <Triangles
             variant="v2"

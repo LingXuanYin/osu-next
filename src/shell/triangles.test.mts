@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { fillPath, layoutTriangles, ringPath, triangleCount } from './triangles.ts'
+import { fillPath, layoutTriangles, ringPath, triangleCount, triangleTopAt } from './triangles.ts'
 
 function near(actual: number, expected: number, what: string, tolerance = 1e-5): void {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}：期望 ${expected}，实际 ${actual}`)
@@ -203,6 +203,21 @@ test('v1 绘制顺序：大的在下、小的在上（Triangles.cs 的 CompareTo
     'z 是 0..n-1 的一个排列',
   )
   for (let i = 1; i < byZ.length; i++) assert.ok(byZ[i - 1]!.size >= byZ[i]!.size)
+})
+
+// ── 逐帧位置（285：单个画布逐帧画） ──────────────────────────────────────────────────────────────
+
+test('逐帧位置：t = 0 时顶边在初始 y0；匀速上升；整个三角形越过顶边（顶边 = −高）后回到底边（顶边 = 层高）重来', () => {
+  // 手算的一个三角形：层高 70，三角形高 30，速度 10 单位/秒 → 一圈 (70 + 30) / 10 = 10 s；初始 y0 = 20 → 起点在一圈里的 (70 − 20) / 10 = 5 s。
+  const t = { index: 0, x: 0.5, y0: 20, size: 0.35, width: 34.64, height: 30, shade: 0, speed: 10, period: 10, phase: 5, z: 0 }
+  near(triangleTopAt(t, 70, 0), 20, 't = 0')
+  near(triangleTopAt(t, 70, 1.5), 5, '1.5 s 后上升 15 单位')
+  // 5 s 之后顶边到 20 − 50 = −30（整个越过顶边），此刻从底边 70 重来。
+  near(triangleTopAt(t, 70, 5 - 1e-6), -30, '一圈的末尾', 1e-4)
+  near(triangleTopAt(t, 70, 5), 70, '回到底边')
+  near(triangleTopAt(t, 70, 10), 20, '整一圈后回到 y0')
+  // 负时间（时钟从挂载起算，不会出现，但取模要落在 [0, 一圈)）。
+  near(triangleTopAt(t, 70, -1), 30, '倒退 1 s')
 })
 
 // ── 形状 ───────────────────────────────────────────────────────────────────────────────────

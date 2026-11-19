@@ -133,7 +133,7 @@ interface RasterReading {
   rasterFrames: number
   /** 275：同上，按 `RASTER_BUCKET_MS` 的时间格数（判据用它，不用帧数：帧数跟帧率走，见 `MAX_RASTER_BUCKETS`）。 */
   rasterBuckets: number
-  /** 三角纹的三角形层（`Triangles.svelte` 的 `svg.shape`）有光栅的帧数，单列（见 `MAX_SHAPE_RASTER_FRAMES`）。 */
+  /** 三角纹的三角形层（234 时 `Triangles.svelte` 的 `svg.shape`）有光栅的帧数，单列（见 `MAX_SHAPE_RASTER_FRAMES`）。285 起三角纹是一个画布，没有三角形层，这一列恒为 0。 */
   shapeFrames: number
   /** 三角纹渐变蒙版层的光栅任务数（注解用，见 `isMaskLayer`）。 */
   maskTasks: number
@@ -197,6 +197,7 @@ async function traceLogoRaster<T>(page: Page, browser: Browser, name: string, wi
   // 缩放每变一次就按新比例重画一张渐变（每次 0.0x ms）。它单列在注解里，不进判据；判据管的是有内容的层（球、频谱环、冲击环、ripple）。
   const isMaskLayer = (id: string): boolean => /\.plane\.ramp$/.test(nodes.get(layerNode.get(id) ?? -1) ?? '')
   // 三角纹的三角形（234 起是行内 SVG，每个三角形带自己的 transform 动画、各自成层）：随缩放按事件重光栅，单列计数，见 `MAX_SHAPE_RASTER_FRAMES`。
+  // 285 起三角纹是一个画布（画布层不走分块光栅），这里读不到三角形层；判据照留，换回逐个三角形成层的写法会重新读到。
   const isShapeLayer = (id: string): boolean => /^svg\.shape$/.test(nodes.get(layerNode.get(id) ?? -1) ?? '')
   const tasks = events.filter((e) => e.name === 'RasterTask' && e.pid === pid && e.ph === 'X' && e.ts >= lo && e.ts <= hi)
   const logoRaster = tasks.filter((r) => isLogoLayer(String((r.args as { tileData?: { layerId?: unknown } } | undefined)?.tileData?.layerId ?? '')))
@@ -261,7 +262,7 @@ async function markAction(page: Page): Promise<void> {
 }
 
 /**
- * 冻住 logo 里自己逐帧在动、与交接无关的三样：频谱环（振幅逐帧变、逐帧重画，`__owVisualiserFreeze`）、球面三角纹（24 条 CSS 动画，
+ * 冻住 logo 里自己逐帧在动、与交接无关的三样：频谱环（振幅逐帧变、逐帧重画，`__owVisualiserFreeze`）、球面三角纹（285 起是画布上的一条时钟动画，暂停即停画；此前是 24 条 CSS 动画，
  * 177 的范围外记录，`Triangles.svelte`）、节拍与振幅的缩放（`__owLogoMotionHold`，没有曲目时也按缺省 1000 ms 一拍跳）。冻住之后 logo 子树里剩下的重画、重光栅只来自交接的几何。
  */
 async function freezeSelfAnimation(page: Page): Promise<void> {
