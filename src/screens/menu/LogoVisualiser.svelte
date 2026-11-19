@@ -7,10 +7,17 @@
   // pinned-b11b274d）：`bars_per_visualiser=200`、`visualiser_rounds=5`、`bar_length=600`——
   // 05 号静态稿（`design/screen-main-menu.html`）只画了 5 轮里的 1 轮，本票要求画满 5 轮
   // （`design/screen-main-menu.tone.md` §7 第一条明确点名）。振幅计算的数值核心在
-  // `./logoVisualiser.ts`（已离线单测），本文件只是命令式外壳 + SVG 绘制。
+  // `./logoVisualiser.ts`（已离线单测），本文件只是命令式外壳 + 画布绘制。
+  //
+  // 285：绘制面是一个 `<canvas>`，每帧（振幅变了才）清掉重画 5 轮 × 200 根条（官方 `LogoVisualisation.cs` 是一个 drawable，每帧只更新顶点）。
+  // 此前是 5 条 SVG `<path>`，每帧改写 `d`，浏览器跟着重算样式、重排、重绘整张 SVG：主菜单 2 s 里占主线程约 300 ms（远端，`close-2026-11-14/c-tri.md` 285 节）。
+  // 几何与 46b 的路径逐角相同（`traceVisualiserRound`，单测对拍）；加法照旧两层：5 轮之间在画布里 `lighter`（预乘相加，同 `plus-lighter`），
+  // 画布对页面 `mix-blend-mode: plus-lighter`。
   import {
     attachLogoVisualiser,
     createVisualiserRoundPath,
+    traceVisualiserRound,
+    visualiserBarWidth,
     spectrumAmplitudes,
     BARS_PER_VISUALISER,
     VISUALISER_ROUNDS,
@@ -62,7 +69,10 @@
      *  单位从此等于 CSS 像素。条形根部（半径 `innerRadius`）现在精确落在球的实际边缘；条形
      *  能超出 `viewBox` 标称范围（`innerRadius+maxBarLength` 通常 > `diameter`）继续可见，
      *  靠的是已有的 `overflow: visible`（SVG 默认按 `viewBox` 裁切，`overflow:visible` 关掉
-     *  这层裁切，只是不再改变坐标缩放）。 */
+     *  这层裁切，只是不再改变坐标缩放）。
+     *
+     *  285：画布没有 `overflow: visible`，所以盒子直接取到满振幅条尖：半宽 = 球半径 + 满振幅条长 = `diameter × (0.5 + BAR_RATIO)`（`EXTENT`），
+     *  画布坐标原点在盒心、1 单位 = 1 CSS px，条根照旧落在球边。振幅超过 1（官方不归一化求和，削波的曲目才会）时条尖被画布边裁掉。 */
     diameter: number
     /** 修复轮 5 item 5（核实第 4 轮一·5/五·2）：官方 `visualizer.Alpha` 不是恒定的
      *  `visualizer_default_alpha=0.5`——kiai 拍上会做一次脉冲（`OsuLogo.OnNewBeat()`，见
@@ -97,12 +107,13 @@
   // 修复轮 7 item 1：bar_length 与官方 size（直径）同尺度，不是半径的百分比——用 diameter，
   // 不是 innerRadius（此前的版本在这里用了半径，少算了整整一半，见上面 Props 头注释）。
   const maxBarLength = $derived(diameter * BAR_RATIO)
+  /** 285：画布半宽 ÷ 球径：球半径 + 满振幅条长（见 `diameter` 的头注释）。 */
+  const EXTENT = 0.5 + BAR_RATIO
 
-  let amplitudes = $state<readonly number[]>(new Array(BARS_PER_VISUALISER).fill(0))
-  /** 46b：一轮 200 根条拼成的路径（5 轮共用同一条，各自旋转 72° × j）。原先是 1000 个 `<rect>`、每帧改 2000 个属性；
-   *  现在每帧只改 5 个 `d`（振幅没变时字符串相同，Svelte 不写 DOM）。几何逐根不变，推导见 `createVisualiserRoundPath`。 */
+  /** 此刻的 200 个振幅（引擎每帧给快照；探针直接写）。 */
+  let amplitudes: readonly number[] = new Array(BARS_PER_VISUALISER).fill(0)
+  /** 46b：一轮 200 根条的 SVG 路径串。285 起只给测试读数用（`__owVisualiserRound`），画布用 `traceVisualiserRound` 直接画同一几何。 */
   const roundPath = createVisualiserRoundPath()
-  const d = $derived(roundPath(amplitudes, diameter))
   // 修复轮 7 item 2（核实第 6 轮 leader 裁定）：改用 `getFloatTimeDomainData()`（原始时域采样，
   // 长度 = `fftSize`）自己做 Hann 窗 FFT（`spectrumAmplitudes()`），不再依赖浏览器内置 FFT 的
   // `getFloatFrequencyData()`（窗函数/dB 归一化黑盒，此前两轮分别在这条路径上留下过量级错误，
@@ -111,7 +122,67 @@
   let analyserBuffer: Float32Array<ArrayBuffer> | null = null
 
   /** 见下面 `__owVisualiserFreeze` 测试钩子的头注释——`false` 时与修复前逐字等价。 */
-  let frozen = $state(false)
+  let frozen = false
+
+  let canvasEl: HTMLCanvasElement | undefined = $state()
+  let ctx: CanvasRenderingContext2D | null = null
+  /** 上一次画的振幅、直径、画布像素边长：都没变就不重画（静音衰减到 0 之后不再每帧画）。 */
+  let drawnAmplitudes: readonly number[] | null = null
+  let drawnDiameter = 0
+
+  function sameAmplitudes(a: readonly number[], b: readonly number[] | null): boolean {
+    if (!b || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
+
+  // 官方 `j * 360 / visualiser_rounds`（LogoVisualisation.cs 的 `VisualisationDrawNode.Draw`）：
+  // 5 轮各偏移 72°，与内层每根 bar 自己的角度相加，形成互相错开的"5 臂螺旋"叠加观感，不是 5 份
+  // 完全重合的复制。每根条已经转到 `i × 1.8°`，外面再套这一层旋转，两角相加，与官方单次相加等价。
+  const roundOffsets = Array.from({ length: VISUALISER_ROUNDS }, (_, j) => (j * 360) / VISUALISER_ROUNDS)
+
+  /** 画一帧：清掉，5 轮各转 72° × j，白色不透明度 0.2（官方 `transparent_white`）按 `lighter` 相加。每根条描中线（线宽 = 条宽、平头），见 `traceVisualiserRound`。 */
+  function draw(): void {
+    if (!canvasEl) return
+    ctx ??= canvasEl.getContext('2d')
+    if (!ctx) return
+    const cssSize = 2 * EXTENT * diameter
+    const px = Math.max(1, Math.round(cssSize * (globalThis.devicePixelRatio || 1)))
+    let resized = false
+    if (canvasEl.width !== px || canvasEl.height !== px) {
+      canvasEl.width = px
+      canvasEl.height = px
+      resized = true
+    }
+    if (!resized && diameter === drawnDiameter && sameAmplitudes(amplitudes, drawnAmplitudes)) return
+    drawnAmplitudes = amplitudes
+    drawnDiameter = diameter
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, px, px)
+    if (!(cssSize > 0)) return
+    // 每根条描它的中线：线宽 = 条宽、平头，轮廓就是那根条的矩形（`traceVisualiserRound`）。
+    const path = new Path2D()
+    traceVisualiserRound(path, amplitudes, diameter)
+    const k = px / cssSize
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.strokeStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.lineWidth = visualiserBarWidth(diameter)
+    ctx.lineCap = 'butt'
+    for (const deg of roundOffsets) {
+      const rad = (deg * Math.PI) / 180
+      const c = Math.cos(rad) * k
+      const s = Math.sin(rad) * k
+      ctx.setTransform(c, s, -s, c, px / 2, px / 2)
+      ctx.stroke(path)
+    }
+  }
+
+  // 直径（布局基准，只在 logo 停稳或变大时换，见 `SharedLogo.svelte`）变了：按新尺寸重画。
+  $effect(() => {
+    void diameter
+    void canvasEl
+    draw()
+  })
 
   /** 每次触发一轮 amplitude 更新时才会被调用（`attachLogoVisualiser`/`LogoVisualiserEngine` 的
    *  惰性求值契约），读取 `jukebox.getAnalyser()` 的实时时域采样，自己做 DFT 换算成引擎期望的
@@ -139,34 +210,31 @@
         return { getTemporalAmplitudes: readTemporalAmplitudes, kiai }
       },
       (frame) => {
-        // 冻住时绝不回写——DOM 上现在挂着的是 `__owVisualiserProbeBars` 灌的探测构型。
-        if (!frozen) amplitudes = frame
+        // 冻住时绝不回写——画布上现在是 `__owVisualiserProbeBars` 灌的探测构型。
+        if (frozen) return
+        amplitudes = frame
+        draw()
       },
     )
     return () => handle.detach()
   })
 
-  // 官方 `j * 360 / visualiser_rounds`（LogoVisualisation.cs 的 `VisualisationDrawNode.Draw`）：
-  // 5 轮各偏移 72°，与内层每根 bar 自己的角度相加，形成互相错开的"5 臂螺旋"叠加观感，不是 5 份
-  // 完全重合的复制。路径里每根条已经转到 `i × 1.8°`，外面再套这一层 `rotate()`，两角相加，与官方单次相加等价。
-  const roundOffsets = Array.from({ length: VISUALISER_ROUNDS }, (_, j) => (j * 360) / VISUALISER_ROUNDS)
-
   // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte`/`MainMenu.svelte` 的
   // `window.__ow*`，无条件暴露，不加 env 判断）。
   //
   // 05b 修复轮 11 item 2/3 为什么需要它：频谱条的**对外合成**要靠截图量像素增量来判定，而
-  // 条形几何（46b 起是每轮路径的 `d`，此前是 `<rect>` 的 y/height）每个 rAF 都会被引擎重写成真实音频的振幅——测量方从外部写死几何后，
+  // 条形几何每个 rAF 都会被引擎重写成真实音频的振幅——测量方从外部写死几何后，
   // 不冻住这个每帧重写，下一帧就会被覆盖（修复轮 10 踩过：不读回属性无法区分「修法无效」与
-  // 「根本没生效」）。
+  // 「根本没生效」）。285：`__owVisualiserFreeze(false)` 解冻（量「环在动 / 冻住」两组主线程忙时用）。
   //
-  // `probeBars(lengthsPx)` 走的是**纯数据路径**（不改 DOM、不碰生产渲染）：利用官方的 5 轮几何
+  // `probeBars(lengthsPx)` 走的是**纯数据路径**（不碰生产渲染）：利用官方的 5 轮几何
   // ——轮 j 的第 i 号条形在屏幕角度 `72j + 1.8i`（均为绕原点旋转，角度相加）。取
   // `(j,i) = (0,160), (1,120), (2,80), (3,40), (4,0)` 时五者都落在**同一条径向线**上
   // （`72j + 1.8i ≡ 288 (mod 360)`，逐对核过）。
   //
   // ⚠️ 修复轮 11 更正（leader 2026-10-02，云端全 360° 直方图实测，`.tmp/05b-fix-r11.md`）：
   // 本注释此前把这个 288 当成了**屏幕方向角**，是错的。条形画在 **−y 方向**（`y` 取负，46b 的路径几何与原 `<rect>` 逐根相同），
-  // 而 SVG `rotate(θ)` 的矩阵在 y 轴向下的屏幕坐标系里把 −y 基底映到屏幕角 `270° + θ`，
+  // 而旋转 θ 的矩阵在 y 轴向下的屏幕坐标系里把 −y 基底映到屏幕角 `270° + θ`，
   // 故 θ=288 的真实屏幕方向是 **198°**（`(−0.951, −0.309)`）。实测：198° 处墨量密集、
   // 288° 处为 0（两者点积恰为 0，即原注释的采样方向与条形**垂直**，这解释了早期「恰好 0.00」）。
   //
@@ -178,14 +246,14 @@
   // 只给这 5 个索引赋非零振幅、其余全零 ⇒ 屏幕上沿那 5 条径向线各塔出 5 根不同长度的条形，
   // 每次量**一条线**（例如 198°），条长 40/32/24/16/8px 时在半径 `R+4+i*8` 处正好有
   // `5−i` 根重叠（R = 球半径），于是 k=1..5 的像素增量一次量完。
-  // 这条路径完全复用组件的正常渲染，测的就是真代码（不写 DOM、不动 transform）。
+  // 这条路径完全复用组件的正常渲染，测的就是真代码（不动 transform）。
   $effect(() => {
     const w = window as unknown as {
-      __owVisualiserFreeze?: () => void
+      __owVisualiserFreeze?: (on?: boolean) => void
       __owVisualiserProbeBars?: (lengthsPx: readonly number[]) => void
     }
-    w.__owVisualiserFreeze = () => {
-      frozen = true
+    w.__owVisualiserFreeze = (on = true) => {
+      frozen = on
     }
     w.__owVisualiserProbeBars = (lengthsPx: readonly number[]) => {
       frozen = true
@@ -197,25 +265,34 @@
         if (len > 0) next[indices[j]!] = len / maxBarLength
       }
       amplitudes = next
+      draw()
     }
     return () => {
       delete w.__owVisualiserFreeze
       delete w.__owVisualiserProbeBars
     }
   })
+
+  // 285：几何读数（端到端把每根条换到屏幕上量，`tests/helpers/visualiserBars46b.ts`）：此刻这一轮的路径串（与画布画的同一几何）与轮数，挂在画布元素上。
+  $effect(() => {
+    const el = canvasEl as (HTMLCanvasElement & { __owVisualiserRound?: () => unknown }) | undefined
+    if (!el) return
+    el.__owVisualiserRound = () => ({ d: roundPath(amplitudes, diameter), rounds: roundOffsets, extent: EXTENT * diameter })
+    return () => {
+      delete el.__owVisualiserRound
+    }
+  })
 </script>
 
-<svg
+<canvas
   class="logo-visualiser"
-  viewBox="{-diameter} {-diameter} {2 * diameter} {2 * diameter}"
   aria-hidden="true"
   data-testid="logo-visualiser"
+  bind:this={canvasEl}
+  style:width="{200 * EXTENT}%"
+  style:height="{200 * EXTENT}%"
   style:opacity={alpha}
->
-  {#each roundOffsets as roundOffset, roundIndex (roundIndex)}
-    <path class="logo-visualiser-round" transform="rotate({roundOffset})" {d} />
-  {/each}
-</svg>
+></canvas>
 
 <style>
   /* 纯装饰层，不接收指针事件——绝不能成为 logo 点击热区的一部分（logo 自身的点击处理在
@@ -224,52 +301,29 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 200%;
-    height: 200%;
+    /* 宽高见行内样式：2 × (0.5 + BAR_RATIO) × 球径，盒心在球心（285）。 */
+    display: block;
     transform: translate(-50%, -50%);
     /* 223：交接的位移与缩放写在本层的 `transform` 上（`MenuLogo.svelte` 的 `setPlacement()`）；自成合成层、光栅比例固定，交接期间只换变换。
      * 变换在混合元素自己身上（不在祖先上），对页面的加法不受影响。 */
     will-change: transform;
     pointer-events: none;
-    overflow: visible;
     /* 修复轮 4（leader 裁定 2026-09-24 item 5）：官方 `OsuLogo.cs` 把整个 visualiser 挂件本身
      * 又整体乘了一层 `visualizer_default_alpha = 0.5f`（`v.Alpha = visualizer_default_alpha`，
-     * `OsuLogo.cs:97/164`）——这一层与每轮路径 `.logo-visualiser-round` 自己的 `opacity: 0.2`（对应官方
+     * `OsuLogo.cs:97/164`）——这一层与每轮条形的白色 0.2 不透明度（对应官方
      * 每根 bar 绘制色的 `transparent_white` 不透明度）是两个独立的乘数，缺这一层此前只有单条
      * 不透明度，整环比官方更亮。CSS `opacity` 在父子节点上会连乘，两层叠加即可复现。
      * 修复轮 5 item 5：这个值不再是静态 CSS——kiai 拍上要脉冲，改由 `alpha` prop 经
-     * `style:opacity` 驱动（见上方 `<svg>` 标签），这里不再写死数字，避免两处数字打架。
+     * `style:opacity` 驱动（见上方 `<canvas>` 标签），这里不再写死数字，避免两处数字打架。
      * 修复轮 8 item 3（核实第 6 轮二·3/三·3，🟡 更正）：官方 `LogoVisualisation` 构造函数
      * `Blending = BlendingParameters.Additive` 挂在每一根 bar 各自的绘制上——5 轮（`visualiser_
-     * rounds`）里同一角度槽上叠的多根 bar 彼此之间也是 additive 叠加，不是先在一张画布里按普通
-     * alpha 合成、合成完再整体 additive 叠到背景上。这里要分两层说清楚，缺一层都不对：
-     *   1) 这个 `<svg>` 自己带 `opacity<1` + `transform`——按 CSS Compositing and Blending 规范，
-     *      两者任一都会给它建一个新的层叠上下文，并且默认**隔离**内部的混合模式：子元素的
-     *      `mix-blend-mode` 只在这个隔离组内部彼此之间生效（组内部的"背景"一开始是全透明，
-     *      与组外面的任何东西无关），不会跨过组的边界去跟组外面的东西（logo 球、页面背景）混合。
-     *      这一层解释了为什么每轮路径各自的`mix-blend-mode:plus-lighter`只够让
-     *      同一角度槽上叠的 5 根 bar 彼此之间线性求和（`5×0.2=1.0`，见下面 `.logo-visualiser-round`
-     *      注释），不足以让"已经求和好的那个环"本身再跟球/背景做 additive。
-     *   2) 所以这个父级 `<svg>` 自己也要有 `mix-blend-mode: plus-lighter`——组内线性求和完之后
-     *      （内部premultiplied白色，组自身`opacity`再乘一层官方的0.5），这一层负责让"整个组"当成
-     *      一个整体，再跟组外面的背景（logo 球、页面）做一次 additive 合成。两层缺一不可：只挂在
-     *      条形上（修复轮 8 之前的版本）会让组内 5 层是线性求和了，但求和完的结果对外仍然是普通
-     *      source-over 合成到背景上；只挂在这个父级 `<svg>` 上（更早的版本）则是反过来——组内 5
-     *      层先按默认 source-over 合成（`1-(1-0.2)^5≈0.672`），求和错了，对外混合对了。两层都挂，
-     *      最终结果精确对齐官方"5 层线性叠加"（`5×(0.2×0.5)=0.5`）。 */
-    mix-blend-mode: plus-lighter;
-  }
-
-  /* 46b：每轮一条路径（200 根条，彼此不重叠），原先是每根条一个 `<rect class="logo-visualiser-bar">`。
-   * 透明度与混合原样挂在每轮的路径上：一轮之内条与条不重叠，逐根画与整轮一次画结果相同；5 轮之间照旧按加法求和。 */
-  .logo-visualiser-round {
-    fill: white;
-    /* 官方 `transparent_white = Color4.White.Opacity(0.2f)`（VisualisationDrawNode 字面量）——
-     * 修复轮 8 item 3 更正：此前这里是 0.22，不是官方的 0.2，本身偏亮（不是偏暗）的一处小偏差。 */
-    opacity: 0.2;
-    /* 修复轮 8 item 3：让同一角度槽上叠的 5 根 bar（5 轮，见上面 roundOffsets 的推导）彼此之间
-     * 按 additive 求和，不是默认的 source-over（`1-(1-a)^n` 饱和曲线）——只挂这一层还不够，
-     * 这个隔离组本身对外还要再有一层同名混合，见上面 `.logo-visualiser` 那条完整推导。 */
+     * rounds`）里同一角度槽上叠的多根 bar 彼此之间也是 additive 叠加，不是先按普通 alpha 合成、
+     * 合成完再整体 additive 叠到背景上。两层缺一不可：
+     *   1) 轮与轮之间：285 起在画布里按 `globalCompositeOperation = 'lighter'`（预乘相加，与 `plus-lighter` 同一公式）画 5 轮，
+     *      白色不透明度 0.2（官方 `transparent_white`），同一角度槽叠 5 根 = 1.0（此前是每轮一条路径各挂 `plus-lighter`）；
+     *   2) 环对页面：画布自己带 `opacity` 与 `transform`，自成隔离组，组内求和完之后要靠本层的 `mix-blend-mode: plus-lighter`
+     *      再作为一个整体对球与页面做加法。只做 1) 环对外是普通透明合成；只做 2) 组内是 `1-(1-0.2)^5≈0.672` 的饱和叠加。
+     *      两层都做，结果对齐官方「5 层线性叠加」（`5×(0.2×0.5)=0.5`）。 */
     mix-blend-mode: plus-lighter;
   }
 </style>

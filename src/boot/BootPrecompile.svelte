@@ -18,6 +18,7 @@
   import { stageFit } from '../design/screenUnits.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
+  import { LOGO_BAR_RATIO, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
 
   // 分组挂（官方 `ShaderPrecompiler`：「每个绘制帧只编一个，编译之间尽量画几帧」，`Loader.cs:114-116`）：浏览器里编译粒度管不到单个程序，
   // 按组来——每组第一次光栅完（`bootPrecompileInPage.ts` 等这组 CSS 动画 ready）再挂下一组，编译之间合成器能出帧，加载圈（265）不会整段停住。
@@ -36,26 +37,29 @@
   /** 主菜单球径（px），同 `SharedLogo` 停稳时的直径。 */
   const diameter = MAIN_MENU_LOGO_DIAMETER * liveMenuUnit()
   const ballShadow = `var(--shadow-inset-highlight), 0 0 ${0.2 * diameter}px hsl(0 0% 0% / 0.35), 0 0 ${0.45 * diameter}px hsl(0 0% 0% / 0.35)`
-  /** 频谱环：一轮 200 根条（`logoVisualiser.ts` 的路径形状），条长取中等振幅。 */
-  const visualiserPath = (() => {
-    const r = diameter / 2
-    const parts: string[] = []
-    for (let i = 0; i < 200; i += 2) {
-      const a = (i / 200) * Math.PI * 2
-      const len = diameter * 0.2 * (0.3 + 0.7 * Math.abs(Math.sin(i * 0.37)))
-      const w = diameter * 0.0157
-      const cx = Math.cos(a)
-      const cy = Math.sin(a)
-      const px = -cy * (w / 2)
-      const py = cx * (w / 2)
-      const x0 = cx * r
-      const y0 = cy * r
-      const x1 = cx * (r + len)
-      const y1 = cy * (r + len)
-      parts.push(`M${(x0 + px).toFixed(2)} ${(y0 + py).toFixed(2)}L${(x1 + px).toFixed(2)} ${(y1 + py).toFixed(2)}L${(x1 - px).toFixed(2)} ${(y1 - py).toFixed(2)}L${(x0 - px).toFixed(2)} ${(y0 - py).toFixed(2)}Z`)
+  /** 频谱环（285 起是画布，`LogoVisualiser.svelte`）：同一画法画一帧，3 轮、条长取中等振幅，`lighter` 相加。 */
+  const VISUALISER_EXTENT = 0.5 + LOGO_BAR_RATIO
+  function paintVisualiser(canvas: HTMLCanvasElement): void {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const cssSize = 2 * VISUALISER_EXTENT * diameter
+    const px = Math.max(1, Math.round(cssSize * (window.devicePixelRatio || 1)))
+    canvas.width = px
+    canvas.height = px
+    const amps = Array.from({ length: 200 }, (_, i) => (i % 2 === 0 ? 0.15 * (0.3 + 0.7 * Math.abs(Math.sin(i * 0.37))) : 0))
+    const path = new Path2D()
+    traceVisualiserRound(path, amps, diameter)
+    const k = px / cssSize
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.strokeStyle = 'rgb(255 255 255 / 0.2)'
+    ctx.lineWidth = visualiserBarWidth(diameter)
+    ctx.lineCap = 'butt'
+    for (const deg of [0, 72, 144]) {
+      const rad = (deg * Math.PI) / 180
+      ctx.setTransform(Math.cos(rad) * k, Math.sin(rad) * k, -Math.sin(rad) * k, Math.cos(rad) * k, px / 2, px / 2)
+      ctx.stroke(path)
     }
-    return parts.join('')
-  })()
+  }
 </script>
 
 <div class="pc-root" aria-hidden="true" inert>
@@ -113,11 +117,7 @@
         <div class="logo-wrap" style:width="{diameter}px" style:height="{diameter}px">
           {#if shown > si * 4 + 2}
             <span class="logo-ripple"><span class="logo-ripple-disc"></span></span>
-            <svg class="logo-visualiser" viewBox="{-diameter} {-diameter} {2 * diameter} {2 * diameter}">
-              {#each [0, 72, 144] as rot (rot)}
-                <path class="logo-visualiser-round" transform="rotate({rot})" d={visualiserPath} />
-              {/each}
-            </svg>
+            <canvas class="logo-visualiser" style:width="{200 * VISUALISER_EXTENT}%" style:height="{200 * VISUALISER_EXTENT}%" use:paintVisualiser></canvas>
           {/if}
           {#if shown > si * 4 + 3}
             <span class="logo-button">
@@ -454,18 +454,11 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 200%;
-    height: 200%;
+    display: block;
     transform: translate(-50%, -50%);
     will-change: transform;
-    overflow: visible;
     mix-blend-mode: plus-lighter;
     opacity: 0.5;
-  }
-  .logo-visualiser-round {
-    fill: white;
-    opacity: 0.2;
-    mix-blend-mode: plus-lighter;
   }
   .logo-button {
     position: absolute;

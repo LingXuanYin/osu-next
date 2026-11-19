@@ -19,8 +19,8 @@ import { installVisualiserBarReader, type VisualiserBarWindow } from './helpers/
 import { SIDE_FLASH_BOX_FADE_IN_MS } from '../src/screens/menu/menuKiai.ts'
 import { holdLogoMotion, readInitialScreenUnit } from './helpers/screenUnit117'
 
-// 46b：频谱环每轮一条路径（`.logo-visualiser-round`，5 条 × 200 根条），不再是 1000 个 rect。量条形几何的用例经
-// `installVisualiserBarReader`（`tests/helpers/visualiserBars46b.ts`）把路径拆回每根条，再用路径的 `getScreenCTM()` 换到屏幕——
+// 46b：频谱环每轮一条路径（5 条 × 200 根条），不再是 1000 个 rect；285 起是一个画布（`canvas.logo-visualiser`），产品在画布上挂这一轮的路径读数。
+// 量条形几何的用例经 `installVisualiserBarReader`（`tests/helpers/visualiserBars46b.ts`）把路径拆回每根条，再按画布元素的屏幕盒换到屏幕——
 // 判据与原先读 rect 时一字不改，量的仍是浏览器画出来的几何。
 
 declare global {
@@ -97,18 +97,18 @@ test('logo 频谱环在选歌页与主菜单都渲染满官方 5 轮（1000 根�
   const osuText = buildMenuTestOsu({ setId: 820001, version: 'Baseline', previewTimeMs: 500, lastObjectTimeMs: 6000 })
   await uploadAndSelect(page, osuText, 8)
 
-  // 选歌页挂件：`visualiser_rounds=5` × `bars_per_visualiser=200`（5 条路径，每条 200 根）。
+  // 选歌页挂件：`visualiser_rounds=5` × `bars_per_visualiser=200`（一个画布，5 轮，每轮 200 根）。
   const scope = '[data-testid="shared-logo"]'
   const shape = () => page.evaluate((s) => {
     const bars = window.__owTestVisualiserBars?.(s) ?? []
     return { rounds: new Set(bars.map((b) => b.j)).size, bars: bars.length }
   }, scope)
-  await expect(page.locator(`${scope} .logo-visualiser-round`)).toHaveCount(5)
+  await expect(page.locator(`${scope} canvas.logo-visualiser`)).toHaveCount(1)
   expect(await shape()).toEqual({ rounds: 5, bars: 1000 })
 
   await page.getByTestId('toolbar-home').click()
   await expect(page.getByTestId('main-menu')).toBeVisible()
-  await expect(page.locator(`${scope} .logo-visualiser-round`)).toHaveCount(5)
+  await expect(page.locator(`${scope} canvas.logo-visualiser`)).toHaveCount(1)
   expect(await shape()).toEqual({ rounds: 5, bars: 1000 })
 
   expect(errors).toEqual([])
@@ -763,8 +763,7 @@ test('修复轮 12：条长比 BAR_RATIO 在真实渲染路径上可判别——
 // 讲究，见 item 2 的 `measureVisualiserGeometryPx`）。
 function measureBarWidthPx(page: import('@playwright/test').Page, scopeSelector: string): Promise<number | null> {
   return page.evaluate((scope) => {
-    // 46b：条在路径里（每轮一条 `.logo-visualiser-round`）。取第一轮第一根条的根边（根左 → 根右），经路径的 `getScreenCTM()`
-    // 换到屏幕后量欧氏距离——这一轮的 `rotate()` 只做旋转，保长度，不管这根条转到哪个角度，量出来的都是真实屏幕像素宽度。
+    // 46b / 285：取第一轮第一根条的根边（根左 → 根右），按画布的屏幕盒换到屏幕后量欧氏距离——这一轮的 `rotate()` 只做旋转，保长度，不管这根条转到哪个角度，量出来的都是真实屏幕像素宽度。
     const screen = window.__owTestVisualiserBarScreen?.(scope, 0, 0)
     if (!screen) return null
     return Math.hypot(screen.rootRight.x - screen.rootLeft.x, screen.rootRight.y - screen.rootLeft.y)
@@ -793,7 +792,7 @@ test('修复轮 9：主菜单大 logo（D=200）条形宽度按官方公式随�
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const u = await readInitialScreenUnit(page) // 117（A-01）：主菜单直径按官方屏幕单位；131：Initial 态工具栏收起，单位是 s1
   const expected = MAIN_MENU_LOGO_DIAMETER * u * BAR_WIDTH_FACTOR
-  expect(widthPx, '主菜单 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
+  expect(widthPx, '主菜单 logo 的频谱条（canvas.logo-visualiser 的路径读数）未找到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
     `条形真实屏幕像素宽度=${widthPx}px，官方公式 432.4u(${(MAIN_MENU_LOGO_DIAMETER * u).toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,
@@ -830,7 +829,7 @@ test('修复轮 9：选歌页 logo 条形宽度同样按公式随直径缩放（
   await waitForLogoSettled(page)
   const widthPx = await measureBarWidthPx(page, '[data-testid="shared-logo"]')
   const expected = diameter * BAR_WIDTH_FACTOR
-  expect(widthPx, '选歌页 logo 的频谱条（.logo-visualiser-round）未找到或 getScreenCTM 取不到').not.toBeNull()
+  expect(widthPx, '选歌页 logo 的频谱条（canvas.logo-visualiser 的路径读数）未找到').not.toBeNull()
   expect(
     Math.abs(widthPx! - expected),
     `条形真实屏幕像素宽度=${widthPx}px，官方公式 D(${diameter.toFixed(2)})×${BAR_WIDTH_FACTOR.toFixed(7)}≈${expected.toFixed(3)}px`,

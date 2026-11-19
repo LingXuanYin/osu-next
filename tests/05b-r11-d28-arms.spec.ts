@@ -1014,26 +1014,20 @@ test('D28 七臂 · ⑦★ 拔线对照：把 plus-lighter 强制改回 normal �
   const bd = await tagBackdrop(page, ball)
   expect(bd.opaque, '⑦：采样点向上无任何不透明层 ⇒ 该点没有合成底').toBe(true)
 
-  // 拔线：把**条形自身**与**其父 svg** 的 plus-lighter 都改成 normal。
-  // 两层都要改——只改一层仍是半加法（父级那条仍会把组结果按加法并到承托层上），斜率会被削掉一半。
-  // 46b：条形从每根一个 `<rect class="logo-visualiser-bar">` 改成每轮一条 `<path class="logo-visualiser-round">`，混合写在路径上。
+  // 拔线：把频谱环对页面的 plus-lighter 改成 normal。
+  // 285：频谱环是一个画布，5 轮之间的加法在画布里（`lighter`），CSS 能拔的只剩画布对页面这一层——它正是「环对承托层是不是加法」的那一层：
+  // 改成 normal 后环按普通透明合成盖在承托层上，承托层的贡献被乘 (1 − α)，斜率为负；组内的加法只改变环自身的亮度，不改变对承托层的斜率。
+  // （46b 之前是每根 `<rect>`、46b 起每轮一条 `<path>` 各挂一层 plus-lighter，当时两层一起拔。）
   await page.addStyleTag({
-    content: `.logo-visualiser, .logo-visualiser-round { mix-blend-mode: normal !important; }`,
+    content: `.logo-visualiser { mix-blend-mode: normal !important; }`,
   })
   await page.waitForTimeout(150)
   const applied = await page.evaluate(() => {
     const v = document.querySelector('.logo-visualiser')
-    const b = document.querySelector('.logo-visualiser-round')
-    return {
-      visualiser: v ? getComputedStyle(v).mixBlendMode : '(none)',
-      bar: b ? getComputedStyle(b).mixBlendMode : '(none)',
-    }
+    return { visualiser: v ? getComputedStyle(v).mixBlendMode : '(none)' }
   })
-  console.log(
-    `\n[⑦ 拔线] 运行时混合 = svg:${applied.visualiser}  bar:${applied.bar}（两者都应为 normal）`,
-  )
+  console.log(`\n[⑦ 拔线] 运行时混合 = 画布:${applied.visualiser}（应为 normal）`)
   expect(applied.visualiser, '⑦：`.logo-visualiser` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
-  expect(applied.bar, '⑦：`.logo-visualiser-round` 的 mix-blend-mode 没被改成 normal ⇒ 拔线没落地').toBe('normal')
 
   // 正对照仍然必须成立（注入是活的）——否则下面那个"负斜率"同样可能是坏的。
   await setBackdropBg(page, cssHex(PROBE_BG))
