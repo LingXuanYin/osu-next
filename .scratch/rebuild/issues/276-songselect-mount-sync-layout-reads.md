@@ -1,6 +1,6 @@
 # 276：从主菜单进选歌页时，点击任务里还有 19–33 ms 强制布局（选歌页挂载时同步读布局）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：选歌页挂载
 **来源**：266 / 268（c-loader2，2026-11-19）范围外发现，见 `close-2026-11-14/c-loader2.md`。
@@ -18,3 +18,7 @@
 **Acceptance criteria:**
 - [ ] 先红改前红、改后绿（远端 ×3）。
 - [ ] 43 系选歌页 spec、252、261、268、148、05b-marquee 远端全绿；`npm run check` 退出 0。
+
+## Comments
+
+- 2026-11-19 leader 关票：并入集成分支 `a28aa308`。报告 close-2026-11-14/c-ssmount.md。先红改前 ×3 红（28–38 ms），改后 ×3 为 0；回归 581 + 111 passed。超出原定范围改了 MainMenu.svelte 的白闪建立时机（flushSync），依据是官方同步置位，05f U10 判据不变，leader 认可。对伪元素建动画也会强制布局，另开 281。

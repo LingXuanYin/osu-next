@@ -1,6 +1,6 @@
 # 279：`119-intro-rhythm.spec.ts:132`（真实时钟逐帧采样）在远端时红时绿
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **类别**：bug（测试） · **区域**：片头节奏
 **来源**：260（c-boot，2026-11-19）范围外发现，见 `close-2026-11-14/c-boot.md`。
@@ -15,3 +15,15 @@
 ## 待定
 
 先查红在哪个判据、读数分布如何，再判断是采样时序问题，还是远端负载造成的。
+
+## Comments
+
+- 2026-11-19 leader 分诊：转为 ready-for-agent。以下为合同。
+
+## Agent Brief
+
+**Category:** bug
+**Summary:** 先找出红在哪个判据、读数分布如何（远端 ×20），再按原因修采样时序或修判据，判据的物理含义不变。
+**Acceptance criteria:**
+- [ ] 远端 ×20 全绿。
+- [ ] 报告写明原因。

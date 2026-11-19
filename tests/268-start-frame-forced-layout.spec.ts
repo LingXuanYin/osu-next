@@ -197,7 +197,13 @@ test('268：点「开始」挂过渡屏、挂 HUD 的那几个任务里没有同
 // 原先 `geometry()` 在点击回调里同步量页脚 logo facade，强制整页排版（261 本机 28–49 ms）。
 // 判据不是「挂载任务里强制布局 ≤ 8 ms」：认领不量之后，同一任务里选歌页别的同步读布局（mods 摘要的 `measure()` 读 `clientWidth` 等，
 // 远端诊断 `c-loader2-menudiag-1`）接着付同一笔账，读数 29–41 ms 不变，那几处在选歌页、不在 268 的范围。
-// 所以判据落在认领本身：点击之后，rAF 回调之外没有人量页脚 logo facade（`song-select-logo`）。强制布局只进 annotations。
+// 所以判据落在认领本身：点击之后，rAF 回调之外没有人量页脚 logo facade（`song-select-logo`）。
+// 276：选歌页挂载时其余的同步读布局挪出点击任务之后，这个任务里的强制布局本身也有了上限：≤ 2 ms（改前远端 19–37 ms）。
+// LoAF 只报 ≥ 50 ms 的帧，挂载任务变短之后整帧可能不到 50 ms、一条也不报，判据就成了空过。所以被测那一下点击在 window 捕获阶段
+// 另占 60 ms 主线程（纯忙等，不读不写 DOM），保证这一帧一定被报；产品的 onclick 脚本条目 ≥ 5 ms 就会出现、带着它自己的强制布局。
+// 产品脚本本身不到 5 ms 时 LoAF 不报它，记为 0：漏网的上界是 5 ms。
+const MENU_CLICK_FORCED_LIMIT_MS = 2
+const MENU_CLICK_PAD_MS = 60
 test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没有同步强制布局', async ({ page }) => {
   test.setTimeout(120_000)
   await install(page)
@@ -207,9 +213,19 @@ test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没�
   const play = page.getByTestId('menu-button-play')
   await expect(play).toBeVisible()
   await page.waitForTimeout(1200)
-  await page.evaluate(() => {
+  await page.evaluate((padMs) => {
     ;(window as unknown as { __ow268: { clickAt: number } }).__ow268.clickAt = performance.now()
-  })
+    window.addEventListener(
+      'click',
+      () => {
+        const end = performance.now() + padMs
+        while (performance.now() < end) {
+          /* 占住主线程，让这一帧一定 ≥ 50 ms、被 LoAF 报出来 */
+        }
+      },
+      { capture: true, once: true },
+    )
+  }, MENU_CLICK_PAD_MS)
   await play.click()
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 15_000 })
   await page.waitForTimeout(800)
@@ -231,4 +247,6 @@ test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没�
     r.slotReadsOutsideFrame.filter((x) => x.testid === 'song-select-logo').map((x) => `点击后 ${Math.round(x.at - r.clickAt)} ms，${Math.round(x.ms * 10) / 10} ms`),
     '点击之后在 rAF 回调之外量页脚 logo facade（认领时同步量）',
   ).toEqual([])
+  expect(r.scripts.some((s) => s.dur >= MENU_CLICK_PAD_MS - 1), `占位的 ${MENU_CLICK_PAD_MS} ms 忙等被 LoAF 报出来了（判据不是空过）`).toBe(true)
+  expect(mount.forced, `276：挂选歌页的那个任务（${mount.what}，${Math.round(mount.dur)} ms）里的强制布局`).toBeLessThanOrEqual(MENU_CLICK_FORCED_LIMIT_MS)
 })
