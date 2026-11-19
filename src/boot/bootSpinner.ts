@@ -9,6 +9,29 @@
 export const BOOT_SPINNER_SHOW_DELAY_MS = 200
 const OUT_QUINT = 'cubic-bezier(0.23, 1, 0.32, 1)'
 
+/**
+ * 加载圈的 CSS 动画交到合成器之后 resolve。启动期会同步占住主线程的活（247 的程序链接、254 的音频设备）要排在它后面：
+ * 合成器动画要先被提交过一次才能在主线程堵住时自己转。脚本从本机缓存或局域网到得快时，模块会在页面第一次绘制之前就执行完，
+ * 同步的活一路占到片头，加载圈从头到尾没画出来（本机 `--gpu` 3 次红 2 次，远端脚本到得慢、第一次绘制在前，没暴露）。
+ * `Animation.ready` 在 Chromium 里等合成器报告动画已开始才 resolve，不经计时器和 rAF，装了假时钟的 spec 里照常 resolve。
+ * 页面在后台时不绘制，直接放行；1 s 的上限只防某个浏览器一直不出帧、应用挂不上。
+ */
+export function whenBootSpinnerPainted(doc: Document = document): Promise<void> {
+  const el = doc.getElementById('ow-boot-spinner')
+  if (!el || doc.visibilityState === 'hidden') return Promise.resolve()
+  const anims = el.getAnimations({ subtree: true })
+  if (!anims.length) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      doc.removeEventListener('visibilitychange', done)
+      resolve()
+    }
+    void Promise.all(anims.map((a) => a.ready)).then(done, done)
+    doc.addEventListener('visibilitychange', done)
+    setTimeout(done, 1000)
+  })
+}
+
 /** 应用挂上之前调：没到出现时刻的直接摘掉；已经出现的照官方 `PopOut` 收掉，走完再摘。 */
 export function dismissBootSpinner(doc: Document = document): void {
   const el = doc.getElementById('ow-boot-spinner')

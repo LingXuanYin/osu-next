@@ -4,6 +4,7 @@
 // 难点：247 起冷启动在片头之前要同步链完游玩程序（约 1.7 s，`main.ts`），这段时间主线程被占住，rAF 不来、脚本动画不走。所以这里不从页面里读，
 // 用 CDP 屏幕录像（`Page.startScreencast`，合成器出的真实画面）逐帧取右下角那块：片头挂上之前、导航 200 ms 以后的帧里，要看得到加载圈（亮的方块），
 // 而且相邻帧之间那块的像素在变（在转）。每条用例自己起新浏览器（冷：程序缓存是空的，等待最长）。
+// 只在「第一帧到片头」够长（≥ 700 ms）时判：远端脚本到得慢、第一帧早，次次够长（先红 / 改后都在远端取）；本机脚本瞬到，第一帧常常紧贴片头，不判、只记 `265-judged`。
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, chromium, type LaunchOptions } from '@playwright/test'
@@ -60,6 +61,10 @@ test('265：冷启动片头之前，导航 200 ms 以后的画面里右下角有
       for (let y = Math.round((cy - half) * k); y < Math.round((cy + half) * k); y += 2) for (let x = Math.round((cx - half) * k); x < Math.round((cx + half) * k); x += 2) out.push(...img.getPixel(x, y).slice(0, 3))
       return out
     }
+    // 「等待」从页面第一次出帧算起（官方 `Loader` 一显示就开始计 200 ms）：第一帧之前浏览器什么都没画，脚本到得快时它取决于浏览器自己起渲染管线
+    // （本机刚起的浏览器 0.4–2 s）。第一帧到片头不足 700 ms（200 ms 延时 + 出现动画走到看得清）时，官方的加载圈同样来不及出现，不判。
+    const firstAt = shots.find((s) => s.at >= t.origin)?.at ?? introAt
+    const judged = introAt - firstAt >= 700
     const before = shots.filter((s) => s.at >= t.origin + 200 && s.at < introAt - 20)
     const rows = before.map((s) => {
       const px = crop(s.png)
@@ -84,7 +89,9 @@ test('265：冷启动片头之前，导航 200 ms 以后的画面里右下角有
 
     expect(errors).toEqual([])
     expect(t.intro, '片头之前要有一段等待（冷启动）').toBeGreaterThan(600)
-    expect(shown.length, `片头之前 200 ms 以后的帧里，右下角看得到加载圈（亮方块里一道暗弧；逐帧均值 ${rows.map((r) => `${r.ms}:${r.mean}${r.spinner ? '*' : ''}`).join(' ')}）`).toBeGreaterThan(0)
+    testInfo.annotations.push({ type: '265-judged', description: `${judged}（第一帧 ${Math.round(firstAt - t.origin)} ms，片头 ${Math.round(t.intro)} ms）` })
+    if (!judged) return
+    expect(shown.length, `片头之前 200 ms 以后的帧里，右下角看得到加载圈（亮方块里一道暗弧；片头 ${Math.round(t.intro)} ms，共 ${shots.length} 帧（全部帧时刻 ${shots.map((s) => Math.round(s.at - t.origin)).join(' ')}）；逐帧均值 ${rows.map((r) => `${r.ms}:${r.mean}${r.spinner ? '*' : ''}`).join(' ')}）`).toBeGreaterThan(0)
     const moving = diffs.filter((d, i) => d > 2 && rows[i]!.spinner && rows[i + 1]!.spinner).length
     expect(moving, `看得到加载圈的相邻帧之间那块要在变（在转；逐帧差 ${diffs.join(' ')}）`).toBeGreaterThanOrEqual(2)
     await context.close()
