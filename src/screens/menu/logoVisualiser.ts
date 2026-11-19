@@ -203,6 +203,12 @@ interface FftPlan {
 }
 const fftPlans = new Map<number, FftPlan>()
 
+/** 271：累计做过的蝶形运算次数，只给单测数（判 O(n log n)，不用墙钟）。不参与任何输出。 */
+let fftButterflies = 0
+export function fftButterflyCount(): number {
+  return fftButterflies
+}
+
 function fftPlan(n: number): FftPlan {
   const cached = fftPlans.get(n)
   if (cached) return cached
@@ -260,6 +266,7 @@ export function spectrumAmplitudes(timeDomainSamples: Float32Array | ArrayLike<n
     const half = size >> 1
     const step = n / size
     for (let start = 0; start < n; start += size) {
+      fftButterflies += half
       for (let j = 0, k = 0; j < half; j++, k += step) {
         const c = plan.cos[k]!
         const sn = plan.sin[k]!
