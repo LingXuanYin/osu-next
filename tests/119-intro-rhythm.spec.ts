@@ -38,78 +38,96 @@ interface Sample {
 }
 
 /**
+ * 279：采样器在 `goto` **之前**装进页面（`addInitScript`），页面里一出现 `intro-screen` 就逐帧采，到它消失为止，结果放在 `window.__owIntroSamples`。
+ * 此前是 `goto` 返回、`intro-screen` 可见之后才 `evaluate` 起采：远端 `goto` 偶发在片头已经走了 1 s 多之后才返回（长任务堵着 `load`），
+ * 采样从那一刻才开始，欢迎文字（0–1450 ms）只剩几帧甚至没有（读到首帧 `el` = 1133 / 1333 / 1466 ms，欢迎字距帧数 18 / 7 / 0），判据红，产品没有错。
+ * 现在采样从片头的第一帧起，与 Playwright 的往返无关；判据本身一字不改。
+ *
  * `stallMs` > 0（`OW_FRAME_STALL_MS`，见 helpers/frameStall.ts）：在每个「到点出现」的时刻（1060 / 1450 / 2080 ms）之前最后一帧里占住主线程一次，
  * 让阈值之后的第一帧本身就是长帧——读数比阈值晚 `stallMs`，产品并没有晚出现。
  */
-async function sampleIntro(page: Page, stallMs = 0): Promise<Sample[]> {
-  return page.evaluate(
-    (stall) =>
-      new Promise<Sample[]>((resolve) => {
-        const samples: Sample[] = []
-        const stalled = new Set<number>()
-        const scaleOf = (el: Element | null): number | null => {
-          if (!el) return null
-          const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
-          return m.a
-        }
-        const step = (): void => {
-          const stage = document.querySelector('[data-testid="intro-screen"]')
-          if (!stage) {
-            resolve(samples)
-            return
-          }
-          const welcome = document.querySelector('[data-testid="intro-welcome-text"]')
-          const flow = document.querySelector('[data-testid="intro-rulesets"]')
-          const outer = document.querySelector('[data-testid="intro-rulesets-outer"]')
-          const logo = document.querySelector('[data-testid="intro-lazer-logo"]')
-          const tri = document.querySelector('[data-testid="intro-triangles"]') as HTMLCanvasElement | null
-          let litMax = 0
-          let litCount = 0
-          if (tri && tri.width > 0) {
-            const ctx = tri.getContext('2d', { willReadFrequently: true })
-            const d = ctx!.getImageData(0, 0, tri.width, tri.height).data
-            for (let i = 0; i < d.length; i += 4) {
-              const a = d[i + 3]!
-              if (a > 0) {
-                litCount++
-                const m = Math.max(d[i]!, d[i + 1]!, d[i + 2]!) * (a / 255)
-                if (m > litMax) litMax = m
-              }
-            }
-          }
-          samples.push({
-            t: performance.now(),
-            el: Number(stage.getAttribute('data-elapsed')),
-            welcomeText: welcome ? (welcome.textContent ?? '') : null,
-            spacing: welcome ? parseFloat(getComputedStyle(welcome).letterSpacing) : null,
-            fontSize: welcome ? parseFloat(getComputedStyle(welcome).fontSize) : null,
-            slotWidth: flow?.firstElementChild ? parseFloat(getComputedStyle(flow.firstElementChild).width) : null,
-            gap: flow ? parseFloat(getComputedStyle(flow).columnGap) : null,
-            innerScale: scaleOf(flow),
-            outerScale: scaleOf(outer),
-            logoScale: scaleOf(logo),
-            logoProgress: logo ? Number(logo.getAttribute('data-progress')) : null,
-            trianglesVisible: tri?.getAttribute('data-visible') === 'true',
-            litMax,
-            litCount,
-          })
-          if (stall > 0) {
-            const el = samples[samples.length - 1]!.el
-            for (const at of [1060, 1450, 2080]) {
-              if (stalled.has(at) || el < at - 45 || el >= at) continue
-              stalled.add(at)
-              const end = performance.now() + stall
-              while (performance.now() < end) {
-                /* 占住主线程 */
-              }
-            }
-          }
-          requestAnimationFrame(step)
+async function installIntroSampler(page: Page, stallMs = 0): Promise<void> {
+  await page.addInitScript((stall) => {
+    const samples: Sample[] = []
+    const state = { samples, done: false, firstSeenAt: null as number | null }
+    ;(window as unknown as { __owIntroSamples: typeof state }).__owIntroSamples = state
+    const stalled = new Set<number>()
+    const scaleOf = (el: Element | null): number | null => {
+      if (!el) return null
+      const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      return m.a
+    }
+    const step = (): void => {
+      const stage = document.querySelector('[data-testid="intro-screen"]')
+      if (!stage) {
+        // 片头还没挂上就继续等；挂上之后又消失 = 采完。
+        if (state.firstSeenAt !== null) {
+          state.done = true
+          return
         }
         requestAnimationFrame(step)
-      }),
-    stallMs,
-  )
+        return
+      }
+      if (state.firstSeenAt === null) state.firstSeenAt = performance.now()
+      const welcome = document.querySelector('[data-testid="intro-welcome-text"]')
+      const flow = document.querySelector('[data-testid="intro-rulesets"]')
+      const outer = document.querySelector('[data-testid="intro-rulesets-outer"]')
+      const logo = document.querySelector('[data-testid="intro-lazer-logo"]')
+      const tri = document.querySelector('[data-testid="intro-triangles"]') as HTMLCanvasElement | null
+      let litMax = 0
+      let litCount = 0
+      if (tri && tri.width > 0) {
+        const ctx = tri.getContext('2d', { willReadFrequently: true })
+        const d = ctx!.getImageData(0, 0, tri.width, tri.height).data
+        for (let i = 0; i < d.length; i += 4) {
+          const a = d[i + 3]!
+          if (a > 0) {
+            litCount++
+            const m = Math.max(d[i]!, d[i + 1]!, d[i + 2]!) * (a / 255)
+            if (m > litMax) litMax = m
+          }
+        }
+      }
+      samples.push({
+        t: performance.now(),
+        el: Number(stage.getAttribute('data-elapsed')),
+        welcomeText: welcome ? (welcome.textContent ?? '') : null,
+        spacing: welcome ? parseFloat(getComputedStyle(welcome).letterSpacing) : null,
+        fontSize: welcome ? parseFloat(getComputedStyle(welcome).fontSize) : null,
+        slotWidth: flow?.firstElementChild ? parseFloat(getComputedStyle(flow.firstElementChild).width) : null,
+        gap: flow ? parseFloat(getComputedStyle(flow).columnGap) : null,
+        innerScale: scaleOf(flow),
+        outerScale: scaleOf(outer),
+        logoScale: scaleOf(logo),
+        logoProgress: logo ? Number(logo.getAttribute('data-progress')) : null,
+        trianglesVisible: tri?.getAttribute('data-visible') === 'true',
+        litMax,
+        litCount,
+      })
+      if (stall > 0) {
+        const el = samples[samples.length - 1]!.el
+        for (const at of [1060, 1450, 2080]) {
+          if (stalled.has(at) || el < at - 45 || el >= at) continue
+          stalled.add(at)
+          const end = performance.now() + stall
+          while (performance.now() < end) {
+            /* 占住主线程 */
+          }
+        }
+      }
+      requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  }, stallMs)
+}
+
+/** 等采样器采完（`intro-screen` 消失），取回逐帧样本与片头第一帧的页内时刻。 */
+async function collectIntroSamples(page: Page): Promise<{ samples: Sample[]; firstSeenAt: number | null }> {
+  await page.waitForFunction(() => (window as unknown as { __owIntroSamples?: { done: boolean } }).__owIntroSamples?.done === true, null, { timeout: 30_000 })
+  return page.evaluate(() => {
+    const s = (window as unknown as { __owIntroSamples: { samples: Sample[]; firstSeenAt: number | null } }).__owIntroSamples
+    return { samples: s.samples, firstSeenAt: s.firstSeenAt }
+  })
 }
 
 function stats(samples: Sample[]) {
@@ -136,13 +154,18 @@ function elapsedBefore(samples: readonly Sample[], appeared: Sample): number {
 async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
   test.setTimeout(60_000)
   const errors = collectPageErrors(page)
+  await installIntroSampler(page, frameStallMs())
   await page.goto('/')
+  const gotoDoneAtMs = await page.evaluate(() => performance.now())
   await expect(page.getByTestId('intro-screen')).toBeVisible()
   if (lateStartMs > 0) await page.waitForTimeout(lateStartMs)
-  const samples = await sampleIntro(page, frameStallMs())
+  const { samples, firstSeenAt } = await collectIntroSamples(page)
   const st = stats(samples)
-  fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, samples }, null, 1))
+  // `goto` 返回的页内时刻与片头第一帧的页内时刻：前者晚于后者很多 = 这次远端 `goto` 返回得晚（旧写法从前者才开始采）。
+  const timing = { gotoDoneAtMs, introFirstSeenAtMs: firstSeenAt, gotoLateByMs: firstSeenAt === null ? null : gotoDoneAtMs - firstSeenAt }
+  fs.writeFileSync(path.join(OUT_DIR, '119-intro-samples.json'), JSON.stringify({ stats: st, timing, samples }, null, 1))
   test.info().annotations.push({ type: 'frame-stats', description: JSON.stringify(st) })
+  test.info().annotations.push({ type: 'goto-timing', description: JSON.stringify(timing) })
   const frameMs = Math.max(34, st.p95 * 1.5)
   // 125：片头在官方 ScalingContainer 里，长度都是屏幕单位。131：片头期间工具栏收起（toolbarOffset = 0，`OsuGame.cs:1722`），
   // 屏幕层单位等于 s1 = min(W/1024, H/768)，默认视口 1280×720 时 0.9375（此前按工具栏全显的 u）。
