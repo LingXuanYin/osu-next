@@ -13,9 +13,11 @@
 // 本票范围外的一处：同一个挂载任务里，选歌页「显示项变了 ⇒ 立即居中」（`SongSelect.svelte` 的触发 2）写列表的 `scrollTop`，
 // 写 `scrollTop` 本身就要先把布局算完。claim 不再读之后，这一下就成了第一个付布局账的（诊断 `c-loader2-268-diag-3`：`set scrollTop` 20.5 ms）。
 // 它不在 268 的范围里（选歌页由 261 在改，交回 leader），所以测试侧包住 `scrollTop` 的写入、计时，判据里把这段扣掉；扣掉的毫秒数照样写进 annotations。
+// 261（`966144e3`）之后立即居中改在 rAF 里写 DOM，这一下已不在挂载任务里（远端 `c-loader2-268-green-3`：挂载任务强制布局 0），扣减项留着当保险。
 // 判据：
 //   ① 过渡屏挂载那条：扣掉列表滚动写入后，强制布局 ≤ 8 ms（改前 18–29）；
-//   ② 每个 HUD 挂载那条：强制布局 ≤ 8 ms（改前 10–29）。
+//   ② 每个 HUD 挂载那条：强制布局 ≤ 8 ms（改前 10–29）；
+//   ③ 点击之后，rAF 回调之外没有人量过渡屏 logo 占位（认领时同步量的那一下）。
 // 挂载任务的时长只记读数、不设上限：它的大头是新挂上的过渡屏第一次布局，这笔账总有人付（claim 不付就是列表滚动写入付），
 // 远端同一份代码 ×8 读到 42–81 ms（`c-loader2-ssmeasure-2`），改前改后的分布重叠，当不了判据。
 // 248（外框读数）与 39i 的判据不在这里，它们照旧各自验。
@@ -43,6 +45,7 @@ interface Reading {
   hudAt: number[]
   scripts: Script[]
   scrollWrites: { at: number; ms: number }[]
+  slotReadsOutsideFrame: { at: number; ms: number; testid: string }[]
 }
 
 async function install(page: Page): Promise<void> {
@@ -55,8 +58,31 @@ async function install(page: Page): Promise<void> {
       hudAt: [] as number[],
       scripts: [] as { start: number; dur: number; forced: number; what: string }[],
       scrollWrites: [] as { at: number; ms: number }[],
+      /** 在 rAF 回调之外量共享 logo 占位（选歌页页脚 facade / 过渡屏 logo 占位）的 `getBoundingClientRect`：认领时同步量的那一下。 */
+      slotReadsOutsideFrame: [] as { at: number; ms: number; testid: string }[],
     }
     ;(window as unknown as { __ow268: typeof d }).__ow268 = d
+    // 是不是在 rAF 回调里（共享 logo 层每帧的读取段在 rAF 里读占位，那里布局本来就要算，不算强制）。
+    let rafDepth = 0
+    const nativeRaf = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number =>
+      nativeRaf((t) => {
+        rafDepth++
+        try {
+          cb(t)
+        } finally {
+          rafDepth--
+        }
+      })
+    const SLOT_IDS = ['song-select-logo', 'loader-logo']
+    const nativeRect = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+      const t0 = performance.now()
+      const r = nativeRect.call(this)
+      const testid = this.getAttribute('data-testid') ?? ''
+      if (d.clickAt >= 0 && rafDepth === 0 && SLOT_IDS.includes(testid)) d.slotReadsOutsideFrame.push({ at: t0, ms: performance.now() - t0, testid })
+      return r
+    }
     // 列表滚动写入（范围外，见文件头）：只计时，不改行为。
     const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!
     const set = desc.set!
@@ -99,7 +125,7 @@ async function install(page: Page): Promise<void> {
 
 async function read(page: Page): Promise<Reading> {
   return page.evaluate(() => {
-    const d = (window as unknown as { __ow268: { raf: number[]; clickAt: number; loaderAt: number; selectAt: number; hudAt: number[]; scripts: Script[]; scrollWrites: { at: number; ms: number }[] } }).__ow268
+    const d = (window as unknown as { __ow268: { raf: number[]; clickAt: number; loaderAt: number; selectAt: number; hudAt: number[]; scripts: Script[]; scrollWrites: { at: number; ms: number }[]; slotReadsOutsideFrame: { at: number; ms: number; testid: string }[] } }).__ow268
     const before = d.raf.filter((t) => t >= d.clickAt - 1000 && t < d.clickAt)
     const calm = before.slice(1).map((t, i) => t - before[i]!).sort((x, y) => x - y)
     return {
@@ -110,6 +136,7 @@ async function read(page: Page): Promise<Reading> {
       hudAt: d.hudAt,
       scripts: d.scripts.filter((s) => s.start + s.dur >= d.clickAt),
       scrollWrites: d.scrollWrites,
+      slotReadsOutsideFrame: d.slotReadsOutsideFrame,
     }
   })
 }
@@ -153,16 +180,24 @@ test('268：点「开始」挂过渡屏、挂 HUD 的那几个任务里没有同
       calmMedianMs: Math.round(r.calmMedianMs * 10) / 10,
       mount: { at: Math.round(r.loaderAt - r.clickAt), what: mount.what, dur: Math.round(mount.dur), forced: Math.round(mount.forced), listScrollWriteMs: scrollMs },
       huds: huds.map((h) => ({ at: h.at, what: h.what, dur: Math.round(h.dur), forced: Math.round(h.forced) })),
+      slotReadsOutsideFrame: r.slotReadsOutsideFrame.map((x) => ({ at: Math.round(x.at - r.clickAt), ms: Math.round(x.ms * 10) / 10, testid: x.testid })),
     }),
   })
   expect.soft(mount.forced - scrollMs, `过渡屏挂载那个任务（${mount.what}，${Math.round(mount.dur)} ms）里的强制布局，扣掉列表滚动写入 ${scrollMs} ms`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
   for (const h of huds) {
     expect.soft(h.forced, `HUD 挂载（点击后 ${h.at} ms，${h.what}，${Math.round(h.dur)} ms）那个任务里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
   }
+  expect.soft(
+    r.slotReadsOutsideFrame.filter((x) => x.testid === 'loader-logo').map((x) => `点击后 ${Math.round(x.at - r.clickAt)} ms，${Math.round(x.ms * 10) / 10} ms`),
+    '点击之后在 rAF 回调之外量过渡屏 logo 占位（认领时同步量）',
+  ).toEqual([])
 })
 
 // 268 追加（leader 2026-11-19，261 报告「范围外的发现」第 4 条）：从主菜单点「开始游戏」进选歌页，选歌页挂载时认领共享 logo，
-// 原先 `geometry()` 在点击回调里同步量页脚 logo facade，强制整页排版（261 本机 28–49 ms）。判据同上：挂上选歌页的那个任务里强制布局 ≤ 8 ms。
+// 原先 `geometry()` 在点击回调里同步量页脚 logo facade，强制整页排版（261 本机 28–49 ms）。
+// 判据不是「挂载任务里强制布局 ≤ 8 ms」：认领不量之后，同一任务里选歌页别的同步读布局（mods 摘要的 `measure()` 读 `clientWidth` 等，
+// 远端诊断 `c-loader2-menudiag-1`）接着付同一笔账，读数 29–41 ms 不变，那几处在选歌页、不在 268 的范围。
+// 所以判据落在认领本身：点击之后，rAF 回调之外没有人量页脚 logo facade（`song-select-logo`）。强制布局只进 annotations。
 test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没有同步强制布局', async ({ page }) => {
   test.setTimeout(120_000)
   await install(page)
@@ -184,7 +219,16 @@ test('268 追加：从主菜单进选歌页，挂选歌页的那个任务里没�
   const mount = scriptAt(r, r.selectAt)
   test.info().annotations.push({
     type: '268-menu',
-    description: JSON.stringify({ at: Math.round(r.selectAt - r.clickAt), what: mount.what, dur: Math.round(mount.dur), forced: Math.round(mount.forced) }),
+    description: JSON.stringify({
+      at: Math.round(r.selectAt - r.clickAt),
+      what: mount.what,
+      dur: Math.round(mount.dur),
+      forced: Math.round(mount.forced),
+      slotReadsOutsideFrame: r.slotReadsOutsideFrame.map((x) => ({ at: Math.round(x.at - r.clickAt), ms: Math.round(x.ms * 10) / 10, testid: x.testid })),
+    }),
   })
-  expect.soft(mount.forced, `挂选歌页的那个任务（${mount.what}，${Math.round(mount.dur)} ms）里的强制布局`).toBeLessThanOrEqual(FORCED_LIMIT_MS)
+  expect(
+    r.slotReadsOutsideFrame.filter((x) => x.testid === 'song-select-logo').map((x) => `点击后 ${Math.round(x.at - r.clickAt)} ms，${Math.round(x.ms * 10) / 10} ms`),
+    '点击之后在 rAF 回调之外量页脚 logo facade（认领时同步量）',
+  ).toEqual([])
 })
