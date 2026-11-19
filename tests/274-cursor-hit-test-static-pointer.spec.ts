@@ -1,0 +1,133 @@
+// 274：游玩期间指针不动时，光标层不再每帧做命中检测（`document.elementFromPoint`，同步布局读取）。
+// 票面：`.scratch/rebuild/issues/274-cursor-hit-test-every-frame.md`；来历见 `close-2026-11-14/c-gpstart.md`（272 的范围外发现）。
+//
+// 官方 `GlobalCursorDisplay.Update` 每帧看悬停（`GlobalCursorDisplay.cs:76-91`），浏览器里那是一次「先把脏样式与布局算完」的读取。
+// 现在 `CursorDisplay` 只在指针动了 / 提供者登记变了 / 宿主报告布局变了时重做（`cursorDisplay.ts` 的 `invalidateHover`；信号来源 `hoverWatch.ts`）。
+//
+// 两条：
+//   1. 次数：游玩中指针停在舞台上，2 s 窗口里 `elementFromPoint` 的调用次数有上限（改前每帧一次，≈ 窗口帧数）；舞台仍是提供者（菜单光标收起）。
+//   2. 行为一致：指针不动，元素「移到指针下」与「从指针下移开」时光标照样切换——
+//      a. 叠层 DOM 挂上 / 摘掉（子树增删）；b. 叠层用 CSS 过渡移开（class 切换 + `transition: transform`，过程中没有 DOM 增删）；c. 真实的暂停菜单（Escape）。
+//
+// 读法：给 `document.elementFromPoint` 套一层计数（只数不改结果）；菜单光标读 `window.__owMenuCursor()`（17e：这一帧真正写进节点的不透明度）。
+// 量次数的 spec 关 tracing（`tools/local/README.md`「量长帧要关 tracing」）。
+//
+// 运行：node tools/local/e2e.mjs c-cursorhit 42760 --gpu --trace off tests/274-cursor-hit-test-static-pointer.spec.ts
+import { test, expect, type Page } from '@playwright/test'
+import { collectPageErrors } from './helpers/pageErrors'
+import { installFocusStub } from './helpers/loader16b'
+import { mapOsz17c, readMenuCursor, startPlay17c } from './helpers/osu17c-fixtures'
+
+test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, trace: 'off' })
+test.setTimeout(120_000)
+
+/** 静止窗口 2 s 里 `elementFromPoint` 次数的上限。改前每帧一次（60 Hz 下约 120），改后只有零星的布局变化信号带来的重算（见 annotations 里的读数）。 */
+const STATIC_CALLS_MAX = 8
+const WINDOW_MS = 2000
+
+interface Probe274 {
+  calls: number
+  frames: number
+  on: boolean
+}
+
+async function installCounter(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const probe: Probe274 = ((window as unknown as { __d274: Probe274 }).__d274 = { calls: 0, frames: 0, on: false })
+    const orig = document.elementFromPoint.bind(document)
+    document.elementFromPoint = (x: number, y: number): Element | null => {
+      if (probe.on) probe.calls++
+      return orig(x, y)
+    }
+    const tick = (): void => {
+      if (probe.on) probe.frames++
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+}
+
+async function stageCenter(page: Page): Promise<{ x: number; y: number }> {
+  const box = (await page.getByTestId('playfield-stage').boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+async function expectMenuAlpha(page: Page, target: 'shown' | 'hidden', message: string): Promise<void> {
+  await expect
+    .poll(async () => (await readMenuCursor(page)).alpha, { timeout: 8000, message })
+    [target === 'shown' ? 'toBeGreaterThan' : 'toBeLessThan'](target === 'shown' ? 0.999 : 0.001)
+}
+
+test('274：游玩中指针静止，窗口里 elementFromPoint 次数有上限；舞台仍是光标提供者', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installFocusStub(page)
+  await startPlay17c(page, mapOsz17c(5, 274001, '274a'), 'c274a')
+  await installCounter(page)
+  const at = await stageCenter(page)
+  await page.mouse.move(at.x, at.y)
+  await page.waitForTimeout(600) // 指针移动那一次的重算、以及它带起的淡变先走完
+
+  await page.evaluate(() => {
+    const p = (window as unknown as { __d274: Probe274 }).__d274
+    p.calls = 0
+    p.frames = 0
+    p.on = true
+  })
+  await page.waitForTimeout(WINDOW_MS)
+  const reading = await page.evaluate(() => {
+    const p = (window as unknown as { __d274: Probe274 }).__d274
+    p.on = false
+    return { calls: p.calls, frames: p.frames }
+  })
+  test.info().annotations.push({ type: '274-static-window', description: JSON.stringify(reading) })
+  console.log('274-static-window', JSON.stringify(reading))
+
+  // 仪器自检：窗口里真的走了很多帧（否则「次数少」只是窗口没开）。
+  expect(reading.frames, '静止窗口里的 rAF 帧数').toBeGreaterThanOrEqual(30)
+  expect(reading.calls, `静止窗口里 elementFromPoint 的调用次数（${reading.frames} 帧）`).toBeLessThanOrEqual(STATIC_CALLS_MAX)
+  await expectMenuAlpha(page, 'hidden', '指针停在舞台上：舞台是提供者，菜单光标收起')
+  expect(errors).toEqual([])
+})
+
+test('274：指针不动，叠层挂上 / 摘掉 / 用 CSS 过渡移开，菜单光标照样切换', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installFocusStub(page)
+  await startPlay17c(page, mapOsz17c(5, 274002, '274b'), 'c274b')
+  const at = await stageCenter(page)
+  await page.mouse.move(at.x, at.y)
+  await expectMenuAlpha(page, 'hidden', '起点：舞台是提供者')
+
+  // 叠层：盖住整个视口、可命中，z-index 低于菜单光标层（光标层本身不接指针事件）。
+  await page.evaluate(() => {
+    const style = document.createElement('style')
+    style.textContent = '.x274 { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1000000; background: transparent } .x274-slide { transition: transform 400ms linear } .x274-slide.away { transform: translateX(-100vw) }'
+    document.head.appendChild(style)
+  })
+  const addOverlay = (cls: string): Promise<void> =>
+    page.evaluate((c) => {
+      const el = document.createElement('div')
+      el.className = c
+      el.setAttribute('data-testid', 'x274-overlay')
+      document.body.appendChild(el)
+    }, cls)
+
+  // a. 子树增删
+  await addOverlay('x274')
+  await expectMenuAlpha(page, 'shown', '叠层挂上、盖在静止的指针上：舞台不再是提供者，菜单光标显示')
+  await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.remove())
+  await expectMenuAlpha(page, 'hidden', '叠层摘掉：舞台回到指针下，菜单光标收起')
+
+  // b. CSS 过渡移开（class 切换，过程中没有 DOM 增删）
+  await addOverlay('x274 x274-slide')
+  await expectMenuAlpha(page, 'shown', '过渡叠层盖住指针：菜单光标显示')
+  await page.waitForTimeout(100)
+  await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.classList.add('away'))
+  await expectMenuAlpha(page, 'hidden', '叠层用过渡移出视口（没有 DOM 增删）：舞台回到指针下，菜单光标收起')
+  await page.evaluate(() => document.querySelector('[data-testid="x274-overlay"]')?.remove())
+
+  // c. 真实的暂停菜单
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
+  await expectMenuAlpha(page, 'shown', '暂停菜单盖在静止的指针上：菜单光标显示')
+  expect(errors).toEqual([])
+})
