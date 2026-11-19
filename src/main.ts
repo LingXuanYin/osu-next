@@ -10,6 +10,7 @@ import { installScreenUnitWriter } from './design/screenUnits.ts'
 import { frameReads } from './shell/frameReads.ts'
 import { prewarmPixiApp } from './engine/PixiApp.ts'
 import { audioManager } from './audio/AudioManager.ts'
+import { dismissBootSpinner } from './boot/bootSpinner.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -47,6 +48,8 @@ void Promise.all([settingsLoaded, rendererReady])
   .finally(() => {
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
     bindDocumentLanguage(document.documentElement)
+    // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。
+    dismissBootSpinner()
     mount(App, { target: document.getElementById('app')! })
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
     requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('ow-shader-warmup')?.remove()))
