@@ -324,4 +324,47 @@ test.describe('16b 修复轮 A2：星级胶囊', () => {
       expect(errors).toEqual([])
     })
   }
+
+  // 247 附带（模块复查 B-N4 的过渡屏一侧）：≥ 9 星时字色不再是黑 / 白两档，而是沿文字谱取色（官方 `StarRatingDisplay.cs:162-165` 的
+  // `ForStarDifficultyText`，`OsuColour.cs:67-76`：原值 ≥ 9.0 时在 `STAR_DIFFICULTY_TEXT_SPECTRUM` 上取色，取色前四舍五入到两位小数）。
+  // 谱的位置列 9.0 / 9.9 / 10.6 / 11.5 / 12.4 照官方 `OsuColour.cs:50-57`，颜色是本站 `app.css` 的 `--star-text-0..4`（官方 hex 不抄）。
+  // 期望值在这里独立算：浏览器解析出的令牌 sRGB → 线性 RGB 里按比例混 → 编回 sRGB；再与选歌页楔形胶囊（252 已按同一规则改过）的字色比对。
+  // 拔线：`.loader-stars` 的字色只看 `data-star-band`（改前）→ 10.89★ 读到纯白，红。
+  test('≥ 9 星（10.89★）：字色沿文字谱取色（不是黑 / 白两档），与选歌页楔形胶囊同色', async ({ page }) => {
+    const { fixture, errors } = await setup(page, { objectGapMs: 80, objectCount: 120, cs: 4, od: 9, ar: 9.5 })
+    const expected = await expectedDisplay(fixture, [])
+    expect(expected.stars, '夹具星级（确认夹具没有漂）').toBe('10.89')
+    await expect(page.getByTestId('selected-star')).toHaveText(/10\.89/, { timeout: 20_000 })
+    const wedgeColor = await page.getByTestId('selected-star').evaluate((el) => getComputedStyle(el).color)
+    await startFromSelect(page)
+    await expect(page.getByTestId('loader-stars-value')).toHaveText('10.89', { timeout: 20_000 })
+    const pill = await readStarPill(page)
+
+    // 官方：先四舍五入到两位小数（10.89），落在 10.6 与 11.5 之间，比例 (10.89 − 10.6) / (11.5 − 10.6)。
+    const t = (10.89 - Math.fround(10.6)) / (Math.fround(11.5) - Math.fround(10.6))
+    const [from, to] = await page.evaluate(() =>
+      [2, 3].map((i) => {
+        const probe = document.createElement('span')
+        probe.style.color = `var(--star-text-${i})`
+        document.body.appendChild(probe)
+        const rgb = (getComputedStyle(probe).color.match(/[0-9.]+/g) ?? []).slice(0, 3).map(Number)
+        probe.remove()
+        return rgb
+      }),
+    )
+    const lin = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)
+    const enc = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055) * 255
+    const want = [0, 1, 2].map((i) => enc(lin(from![i]!) * (1 - t) + lin(to![i]!) * t))
+    const toRgb = (css: string): number[] => {
+      const nums = (css.match(/-?[0-9.]+(?:e-?[0-9]+)?/g) ?? []).map(Number)
+      if (css.startsWith('color(srgb-linear')) return nums.slice(0, 3).map((c) => enc(c))
+      if (css.startsWith('color(srgb')) return nums.slice(0, 3).map((c) => c * 255)
+      return nums.slice(0, 3)
+    }
+    expect(pill.color, '不是浅字档的纯白').not.toBe('rgb(255, 255, 255)')
+    expect(pill.color, '不是深字档的纯黑').not.toBe('rgb(0, 0, 0)')
+    expectRgbNear(toRgb(pill.color), want, 2.5, '10.89★ 字色 = 文字谱 --star-text-2 → --star-text-3 的线性混合')
+    expectRgbNear(toRgb(pill.color), toRgb(wedgeColor), 1, '过渡屏胶囊字色 = 选歌页楔形胶囊字色')
+    expect(errors).toEqual([])
+  })
 })

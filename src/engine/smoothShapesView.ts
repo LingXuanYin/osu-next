@@ -101,13 +101,22 @@ const withClip = (source: string): string => source.replace('#version 300 es', '
 
 /** 所有抗锯齿图元共用一个着色器（没有自己的资源；网格管线每次绘制前填它的全局 / 局部 uniform 组）。第一次渲染前才建：`GlProgram.from` 要探测浏览器上下文。 */
 function smoothShapeShader(): Shader {
-  sharedShader ??= new Shader({ glProgram: GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' }), resources: {} })
+  sharedShader ??= new Shader({ glProgram: smoothShapeProgram(), resources: {} })
   return sharedShader
+}
+
+const smoothShapeProgram = (): GlProgram => GlProgram.from({ vertex: VERTEX, fragment: SMOOTH_SHAPE_FRAGMENT, name: 'smooth-shapes' })
+const clippedShapeProgram = (): GlProgram => GlProgram.from({ vertex: withClip(VERTEX), fragment: withClip(SMOOTH_SHAPE_FRAGMENT), name: 'smooth-shapes-clip' })
+const clippedSpriteProgram = (): GlProgram => GlProgram.from({ vertex: SPRITE_VERTEX, fragment: CLIPPED_SPRITE_FRAGMENT, name: 'clipped-sprite' })
+
+/** 247：本文件的三个程序（启动期后台预链接用，`shaderWarmup.ts`）。只在浏览器里调（`GlProgram.from` 要探测上下文）。 */
+export function smoothShapeGlPrograms(): GlProgram[] {
+  return [smoothShapeProgram(), clippedShapeProgram(), clippedSpriteProgram()]
 }
 
 /** 带圆形裁剪的着色器：程序共用，裁剪圆的 uniform 组是各个图元共享的那一个（`WorldCircleClip.uniforms`）。 */
 function clippedShapeShader(clip: WorldCircleClip): Shader {
-  return new Shader({ glProgram: GlProgram.from({ vertex: withClip(VERTEX), fragment: withClip(SMOOTH_SHAPE_FRAGMENT), name: 'smooth-shapes-clip' }), resources: { clipUniforms: clip.uniforms } })
+  return new Shader({ glProgram: clippedShapeProgram(), resources: { clipUniforms: clip.uniforms } })
 }
 
 const ORIGIN = new Point(0, 0)
@@ -214,7 +223,7 @@ export class ClippedSprite extends Mesh<Geometry, Shader> {
     this.onRender = () => {
       if (!this.shader) {
         this.shader = new Shader({
-          glProgram: GlProgram.from({ vertex: SPRITE_VERTEX, fragment: CLIPPED_SPRITE_FRAGMENT, name: 'clipped-sprite' }),
+          glProgram: clippedSpriteProgram(),
           resources: { uTexture: this.skinTexture.source, uSampler: this.skinTexture.source.style, clipUniforms: this.clip.uniforms },
         })
       }
