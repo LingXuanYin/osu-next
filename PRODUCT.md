@@ -39,8 +39,8 @@ web
 
 - **已确认能力**：四模式可玩；谱面由用户本地导入 `.osz`；成绩 / 回放 / 皮肤 / 设置全部落在 IndexedDB。
 - **硬约束——素材版权**：官方 `osu-resources`（默认皮肤图片 / 音效 / 字体）不是 MIT，**永不可抄**。判据是机械的一层：值写在 `osu.Game/*.cs` 里（常数、公式、时长、`OsuColour` 色值）→ 可照用；值是指向 `ppy.osu.Game.Resources` 的字符串名（贴图名 / 着色器名 / 字族名）→ 永不可用。默认皮肤的纹理由运行期生成的 SVG data URI 提供，打击音是手写合成的 PCM WAV。
-- **硬约束——本仓许可证**：PolyForm Strict 1.0.0，source-available，**不是 open source**；禁止再分发、禁止修改、仅限非商业。因此**禁止引入任何 copyleft 依赖**（GPL / LGPL / AGPL / SSPL）。
-- **硬约束——谱面**：真实社区谱面不可提交；夹具全部自造、纯 ASCII。
+- **硬约束——本仓许可证**：MIT，开源项目。为与 MIT 和上游 ppy/osu 的宽松授权保持一致，**禁止引入任何 copyleft 依赖**（GPL / LGPL / AGPL / SSPL）。
+- **硬约束——谱面**：真实社区谱面不可提交（ppy 随 MIT 分发的测试夹具原样使用除外）；其余夹具自造、纯 ASCII。
 - **行为基准**：没导入皮肤时目标皮肤是 **Argon**（不是 Default / Triangles）。
 - **未决**：全站性的无障碍标准（WCAG 目标等级）没有由所有者定过，本记录不替所有者定。
 

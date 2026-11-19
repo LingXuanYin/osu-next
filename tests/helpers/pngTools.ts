@@ -48,6 +48,12 @@ export function buildSolidColorPng(w: number, h: number, rgba: [number, number, 
   return Buffer.concat([sig, ihdr, idat, iend])
 }
 
+/** 修复轮 3：核实方证伪 #1/#2——两条新缺陷都需要「真实合成后的屏幕像素」而不是 DOM/CSS 属性
+ *  当证据（那正是上一轮已经踩过的"假形状"：读 CSS 数值不等于真的看到了画面）。`page.screenshot()`
+ *  是 Chromium 合成器输出的真实 PNG（与 `tools/local/shot.mjs` 视觉验证用的同一条路径），
+ *  这里手写一个最小 PNG 解码器（8-bit、色彩类型 2/6、非隔行——Chromium 截图固定用这个形状）
+ *  在 Node 侧把它解回像素，不引入任何新依赖（测试辅助不新增依赖，见 CLAUDE.md 的依赖规则）。
+ *  逐扫描线反滤镜算法是 PNG 规范标准算法（Sub/Up/Average/Paeth），不是本仓库发明的近似。 */
 export function decodePng(buf: Buffer): { width: number; height: number; getPixel: (x: number, y: number) => [number, number, number, number] } {
   let offset = 8
   let width = 0
