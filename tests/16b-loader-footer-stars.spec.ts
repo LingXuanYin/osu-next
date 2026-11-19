@@ -13,6 +13,7 @@ import {
   advanceToRelease,
   expectedDisplay,
   expectFooterBackAligned,
+  expectDifficultyDelayEngaged,
   installDifficultyDelayHook,
   installFocusStub,
   installLoaderClock,
@@ -293,6 +294,7 @@ test.describe('16b 修复轮 A2：星级胶囊', () => {
     await setDifficultyDelay(page, 4_000)
     await page.getByTestId('osz-file-input').setInputFiles(loaderOsz(fixture))
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
+    await expectDifficultyDelayEngaged(page)
     await startFromSelect(page)
     await expect(page.getByTestId('loader-stars-value')).toHaveText(unmodded.stars, { timeout: 2_000 })
     const pill = await readStarPill(page)
