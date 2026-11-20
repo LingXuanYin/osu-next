@@ -1,3 +1,15 @@
+/**
+ * 35 号票追加的两条「照官方、否则玩家会莫名其妙丢成绩」绝对值断言（`.scratch/rebuild/issues/35-library-management.md`），
+ * 按官方本地榜的口径（`Online/Leaderboards/LeaderboardManager.cs:74-81`：成绩的谱面哈希等于难度现在的哈希）：
+ *
+ *   1. 重导入一个内容完全相同的 `.osz` 是无操作，成绩照旧列出。
+ *   2. 替换导入后，内容没变的难度（md5 相同）成绩照旧列出（官方 `Beatmaps/BeatmapImporter.cs:93-103` 把成绩转到新难度上，
+ *      本仓成绩按 `beatmapMd5` 关联，md5 没变就天然还对得上）；内容变了的难度，旧成绩不再列出（官方旧难度软删除、成绩跟着它走，
+ *      `:117-120`），记录仍在成绩库里，不删。
+ *
+ * 这里把 `storage/import.ts`（写库）、`scores/scoreStore.ts`（成绩记录）与 `scores/scoresOfDifficulty.ts`（列哪些成绩）串起来走一遍：
+ * 「重导入之后这条成绩还列不列」取决于重导入后难度的 md5，这条链路必须真正走一遍 `importOszFiles`。
+ */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { zipSync } from 'fflate'

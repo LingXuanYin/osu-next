@@ -1,3 +1,4 @@
+// 演示谱面的运行时合成。接缝是 `demoOsz` / `demoOsuText` 的输出：确定性、能被导入流程解开、谱面内容固定。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unzipSync } from 'fflate'

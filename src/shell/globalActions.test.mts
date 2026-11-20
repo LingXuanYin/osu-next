@@ -231,6 +231,7 @@ test('屏幕已经处理了的键（选歌页 F1 开 Mods、F3 开 Options）：
   assert.equal(dispatchGlobalKey(press('t', ['control', 't'], { handledLocally: true }), ctxWith(), handlers), true)
   assert.equal(dispatchGlobalKey(press('f7', ['control', 'f7'], { handledLocally: true }), ctxWith(), handlers), true)
   assert.deepEqual(calls, ['toggleToolbar', 'cycleFrameSync'])
+  // 对照：屏幕没处理（Mods 浮层开着时的 F3、壳层浮层开着时的 F1）⇒ 照常落到音乐热键。
   calls.length = 0
   assert.equal(dispatchGlobalKey(press('f1', ['f1']), ctxWith(), handlers), true)
   assert.deepEqual(calls, ['musicPrev'])
