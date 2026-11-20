@@ -2,7 +2,7 @@
 // 版本号来自 `package.json` 的 `version`：`vite.config.ts` 在构建期把 `import.meta.env.VITE_APP_VERSION` 替换成字面量。
 // 不在 Vite 里跑（`node --test`）时没有这个值，退成 `dev`（同 `projectLinks.ts` 对 `import.meta.env` 缺失的处理）。
 
-export const APP_NAME = 'osu!web'
+export const APP_NAME = 'Suwebo'
 
 const viteEnv = (import.meta as unknown as { env?: { VITE_APP_VERSION?: string } }).env
 

@@ -2,7 +2,7 @@ import type { TranslationTable } from '../../core.ts'
 
 export default {
   'firstRun.header.title': '첫 실행 설정',
-  'firstRun.header.description': 'osu!web을 내게 맞게 설정하세요',
+  'firstRun.header.description': 'Suwebo를 내게 맞게 설정하세요',
   'firstRun.header.close': '첫 실행 설정 닫기',
   'firstRun.footer.get_started': '시작하기',
   'firstRun.footer.finish': '완료',
@@ -13,7 +13,7 @@ export default {
   'firstRun.welcome.body': '플레이를 시작하기 전에 정해 둘 것이 두 가지 있습니다. 화면에 표시할 언어와 첫 비트맵입니다. 이 안내가 중요한 선택을 먼저 끝내도록 도와 첫 경험을 더 좋게 만들어 줍니다!',
 
   'firstRun.beatmaps.title': '비트맵 구하기',
-  'firstRun.beatmaps.description': '“비트맵”은 플레이할 수 있는 레벨 묶음을 부르는 말입니다. osu!web에는 비트맵이 미리 들어 있지 않습니다. 이 단계에서는 나만의 비트맵 컬렉션을 만드는 것을 도와드립니다.',
+  'firstRun.beatmaps.description': '“비트맵”은 플레이할 수 있는 레벨 묶음을 부르는 말입니다. Suwebo에는 비트맵이 미리 들어 있지 않습니다. 이 단계에서는 나만의 비트맵 컬렉션을 만드는 것을 도와드립니다.',
   'firstRun.beatmaps.loaded_one': '현재 비트맵 {count}개가 불러와져 있습니다!',
   'firstRun.beatmaps.loaded_many': '현재 비트맵 {count}개가 불러와져 있습니다!',
   'firstRun.beatmaps.import_description': '비트맵은 .osz 파일로 제공됩니다. 내려받은 파일을 선택하거나(여러 개를 한꺼번에 선택해도 됩니다), 비트맵 세트가 들어 있는 폴더를 선택하세요.',

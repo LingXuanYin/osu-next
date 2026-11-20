@@ -1,5 +1,5 @@
 // 41：首次运行向导（`src/shell/FirstRunSetup.svelte`）的文案。
-// 英文原文：官方 `osu.Game/Localisation/FirstRunSetupOverlayStrings.cs`、`FirstRunSetupBeatmapScreenStrings.cs` 有同名元素的照抄（MIT；出处写在条目上，品牌名 `osu!` 换成 `osu!web`），
+// 英文原文：官方 `osu.Game/Localisation/FirstRunSetupOverlayStrings.cs`、`FirstRunSetupBeatmapScreenStrings.cs` 有同名元素的照抄（MIT；出处写在条目上，品牌名 `osu!` 换成 `Suwebo`），
 // 官方没有或事实不同的（第二步改成本地导入）自写。`zh` / `ja` / `ko` 一律自译，官方译文在 osu-resources 的 resx 里，永不可抄。
 // 单复数：见 `strings/scores.ts` 头注释（`…One` / `…Many` 两条 key）。
 
@@ -11,7 +11,7 @@ import zh from '../locales/zh/firstRun.ts'
 export const FirstRunStrings = {
   // ---- 浮层头与底栏（`FirstRunSetupOverlayStrings.FirstRunSetupTitle` / `FirstRunSetupDescription` / `GetStarted`、`CommonStrings.Finish`）----
   title: msg('firstRun.header.title', 'First-run setup'),
-  description: msg('firstRun.header.description', 'Set up osu!web to suit you'),
+  description: msg('firstRun.header.description', 'Set up Suwebo to suit you'),
   /** 头部关闭钮的读屏名（官方是只有图标的 `IconButton`）。 */
   close: msg('firstRun.header.close', 'Close first-run setup'),
   getStarted: msg('firstRun.footer.get_started', 'Get started'),
@@ -31,7 +31,7 @@ export const FirstRunStrings = {
   beatmapsTitle: msg('firstRun.beatmaps.title', 'Obtaining Beatmaps'),
   beatmapsDescription: msg(
     'firstRun.beatmaps.description',
-    '"Beatmaps" are what we call sets of playable levels. osu!web doesn\'t come with any beatmaps pre-loaded. This step will help you get started on your beatmap collection.',
+    '"Beatmaps" are what we call sets of playable levels. Suwebo doesn\'t come with any beatmaps pre-loaded. This step will help you get started on your beatmap collection.',
   ),
   loadedOne: msg('firstRun.beatmaps.loaded_one', 'You currently have {count} beatmap loaded!'),
   loadedMany: msg('firstRun.beatmaps.loaded_many', 'You currently have {count} beatmaps loaded!'),

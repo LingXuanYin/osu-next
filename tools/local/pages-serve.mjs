@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 80 号票：在本机把 `dist-pages/` 当 GitHub Pages 项目站点来服务（子路径、无跨源隔离头、缺文件真 404）。
 //
-//   node tools/local/pages-serve.mjs [目录=dist-pages] [端口=42790] [--prefix /<old-pages-base>/]
-//   → http://127.0.0.1:<端口>/<old-pages-base>/
+//   node tools/local/pages-serve.mjs [目录=dist-pages] [端口=42790] [--prefix /suwebo/]
+//   → http://127.0.0.1:<端口>/suwebo/
 //
 // 不用 `vite preview --mode pages`：它是 SPA 回落（缺文件也回 index.html、状态 200），会把「产物里有一处引用没带前缀」读成没事；
 // Pages 上同一处是 404。这里只服务 `<前缀>/` 之下的文件，别处一律 404；`<前缀>`（缺末尾斜杠）跳转到带斜杠的地址，目录回 index.html，
@@ -28,8 +28,8 @@ const MIME = {
   '.md': 'text/markdown; charset=utf-8',
 }
 
-/** 返回 `{ server, url, close }`。`dir` 是产物目录，`prefix` 形如 `/<old-pages-base>/`。 */
-export function startPagesServer({ dir, port, prefix = '/<old-pages-base>/', host = '127.0.0.1' }) {
+/** 返回 `{ server, url, close }`。`dir` 是产物目录，`prefix` 形如 `/suwebo/`。 */
+export function startPagesServer({ dir, port, prefix = '/suwebo/', host = '127.0.0.1' }) {
   const root = resolve(dir)
   if (!existsSync(join(root, 'index.html'))) throw new Error(`${root} 里没有 index.html（先 npm run build:pages）`)
   const server = createServer((req, res) => {
@@ -60,7 +60,7 @@ export function startPagesServer({ dir, port, prefix = '/<old-pages-base>/', hos
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const args = process.argv.slice(2)
   const p = args.indexOf('--prefix')
-  const prefix = p >= 0 ? args.splice(p, 2)[1] : '/<old-pages-base>/'
+  const prefix = p >= 0 ? args.splice(p, 2)[1] : '/suwebo/'
   const [dir = 'dist-pages', port = '42790'] = args
   const { url } = await startPagesServer({ dir, port: Number(port), prefix })
   console.log(`serving ${resolve(dir)} at ${url}（Ctrl+C 结束）`)

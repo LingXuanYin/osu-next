@@ -3,9 +3,9 @@
 //
 //   node tools/local/pages-shot.mjs <槽位> <端口> <验收脚本.mjs> [--gpu] [--no-build]
 //
-// `npm run build:pages` → 产物 `dist-pages/` → 在本进程里起 `pages-serve.mjs` 的静态服务器（子路径 `/<old-pages-base>/`、无 COOP / COEP、缺文件真 404）
+// `npm run build:pages` → 产物 `dist-pages/` → 在本进程里起 `pages-serve.mjs` 的静态服务器（子路径 `/suwebo/`、无 COOP / COEP、缺文件真 404）
 // → 拿浏览器锁（`tools/local/README.md`「浏览器锁」）→ 跑你的脚本 → 关服务器。
-// 脚本读 `OW_BASE_URL`（= `http://127.0.0.1:<端口>/<old-pages-base>/`，带末尾斜杠）、把 PNG 写进 `OW_SHOT_DIR`、`OW_E2E_GPU=1` 时取真 GPU 参数、失败非零退出。
+// 脚本读 `OW_BASE_URL`（= `http://127.0.0.1:<端口>/suwebo/`，带末尾斜杠）、把 PNG 写进 `OW_SHOT_DIR`、`OW_E2E_GPU=1` 时取真 GPU 参数、失败非零退出。
 // 构建不占锁；锁被占时退出码 75，45 秒后重跑并加 `--no-build`。
 
 import { spawn, spawnSync } from 'node:child_process'
