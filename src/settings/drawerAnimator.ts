@@ -146,6 +146,45 @@ const RASTER_ENTRY_ATTEMPTS = 8
 export const DRAWER_RASTER_QUIET_MS = 2000
 
 const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+// ---- 314：副本给玩家的输入让路 ----
+// 副本在跑时抽屉（约 1900 个布局对象）在布局树里，它每一步都在改抽屉：拨滚动位置（`SettingsScreen` 的分区跟踪随之读分区矩形、导航指示条走过渡）、开合子面板。
+// 这些改动让同一帧里排在后面的几何读取（主菜单的读取段、按钮的悬停判定）先把整份文档的布局算一遍，帧末再算一遍。
+// 278 起副本在主菜单挂上 2 s 后开跑，玩家这时点 logo，展开按钮行的 650 ms 里有一半的帧算两三遍布局（`tests/182` 远端平均每帧 1.6–1.8 遍，`close-2026-11-14/c-mlayout314.md`）。
+// 副本是空闲期的活（官方没有对应物，程序随素材在启动时就编过），所以玩家一有输入就停在原地（抽屉照旧透明、不接指针），输入停下这么久之后再往下走。
+// 1 s 盖住点 logo 之后的按钮行展开（150 + 500 ms）与工具栏滑入（展开后 200 ms 起，500 ms）。
+/** 最近一次输入之后，副本至少等这么久才起步或往下走一步（ms）。 */
+export const DRAWER_RASTER_INPUT_QUIET_MS = 1000
+const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
+let lastInputAt = Number.NEGATIVE_INFINITY
+let inputWatched = false
+function watchInput(): void {
+  if (inputWatched || typeof window === 'undefined') return
+  inputWatched = true
+  const mark = (): void => {
+    lastInputAt = performance.now()
+  }
+  for (const type of INPUT_EVENTS) window.addEventListener(type, mark, { capture: true, passive: true })
+}
+
+/** 等到离最近一次输入满 `DRAWER_RASTER_INPUT_QUIET_MS`。 */
+async function inputQuiet(): Promise<void> {
+  for (;;) {
+    const left = lastInputAt + DRAWER_RASTER_INPUT_QUIET_MS - performance.now()
+    if (left <= 0) return
+    await sleep(left)
+  }
+}
+
+/** 副本的「下一帧」：输入静下来之后的下一帧；等帧的这段里来了输入（事件派发在 rAF 之前），就再等。 */
+async function quietFrame(): Promise<void> {
+  for (;;) {
+    await inputQuiet()
+    await nextFrame()
+    if (performance.now() - lastInputAt >= DRAWER_RASTER_INPUT_QUIET_MS) return
+  }
+}
 
 /** 283：撤副本时停用设置屏里随子面板开合的过渡（`SettingsScreen.svelte` 按 `data-raster-still` 写 `transition: none`）。每次打标记记一个序号，晚摘时只摘自己打的那一次。 */
 const stillToken = new WeakMap<HTMLElement, number>()
@@ -187,6 +226,8 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   // 这里 `shown` 还没写、也不是自己的副本时，`data-leaving` 只可能是预热帧打的，它自己会摘：等它摘掉再往下走。
   // 每一轮：等到静默期过（`quietUntil`，`performance.now()` 时标；App 传主菜单挂上后 `DRAWER_RASTER_QUIET_MS`，避开 260 的 F-N4 读数窗）→ 让预热帧走完（三个 rAF）→ 等字体就绪（字体晚到会把文字的布局与光栅再弄脏一遍）→ 让出一个空闲回调。
   // 检查落在又一次预热帧里就再来一轮；抽屉已被打开、已有副本、已做完则放弃。
+  // 314：玩家最近有输入就先等它静下来（见 `DRAWER_RASTER_INPUT_QUIET_MS`）；起步之后的每一帧同样让路（`quietFrame`）。
+  watchInput()
   for (let attempt = 0; attempt < RASTER_ENTRY_ATTEMPTS; attempt++) {
     const quietLeft = quietUntil - performance.now()
     if (quietLeft > 0) await new Promise<void>((resolve) => setTimeout(resolve, quietLeft))
@@ -201,6 +242,7 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
       if (idle) idle(() => resolve(), { timeout: 1000 })
       else setTimeout(resolve, 100)
     })
+    await inputQuiet()
     if (stopped() || el.dataset.shown !== undefined || ghosts.has(el) || rasterWarmed.has(el)) return false
     if (el.dataset.leaving === undefined) break
     if (attempt === RASTER_ENTRY_ATTEMPTS - 1) return false
@@ -228,26 +270,28 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
   el.dataset.leaving = 'true'
   pin(el, { transform: 'none', opacity: '0.001', 'pointer-events': 'none' })
   const scrollBefore = body.scrollTop
+  // 314：各分区的顶边在这里一次读完（上一行的读取已经把布局算好）。原先在逐帧的 rAF 里读，排在别的回调的写入之后，每拨一次滚动就多算一遍整份文档的布局。
+  const sectionTops = Array.from(el.querySelectorAll<HTMLElement>('section[data-section]'), (section) => section.offsetTop)
   undo.push(() => {
     body.scrollTop = scrollBefore
   })
   const aborted = (): boolean => cancelled || stopped() || el.dataset.shown !== undefined
-  await nextFrame()
-  await nextFrame()
+  await quietFrame()
+  await quietFrame()
   // 280：搜索框的焦点环也是首次光栅。不靠真聚焦（会吞掉玩家在主菜单上按的键），给搜索框套环类（样式与 `:focus-visible` 同一条规则），画两帧再摘；撤副本时 undo 里摘。
   const search = warmSearchOf(el)
   if (!aborted() && search) {
     search.classList.add(WARM_FOCUS_RING_CLASS)
     undo.push(() => search.classList.remove(WARM_FOCUS_RING_CLASS))
-    await nextFrame()
-    await nextFrame()
+    await quietFrame()
+    await quietFrame()
     search.classList.remove(WARM_FOCUS_RING_CLASS)
   }
-  for (const section of el.querySelectorAll<HTMLElement>('section[data-section]')) {
+  for (const top of sectionTops) {
     if (aborted()) break
-    body.scrollTop = section.offsetTop
-    await nextFrame()
-    await nextFrame()
+    body.scrollTop = top
+    await quietFrame()
+    await quietFrame()
   }
   // 子面板：走真实的开合状态（`subpanel-open`：侧栏收窄、主内容左移淡出、子面板滑入），各等它的过渡走完；比单把子面板摆进视口多出侧栏与主内容那几层的首次光栅，
   // 途中半透明、滑动中的帧也要编程序（283 实测：开合一步到位时，玩家第一次开子面板多编 2–3 个、返回多编 1–2 个）。两个标记的样式在 `SettingsScreen.svelte`：
@@ -265,11 +309,11 @@ export async function prewarmDrawerRaster(el: HTMLElement, quietUntil: number = 
     undo.push(() => holdStill(screen))
     screen.classList.add('subpanel-open')
     await new Promise<void>((resolve) => setTimeout(resolve, 800))
-    await nextFrame()
+    await quietFrame()
     if (!aborted()) {
       screen.classList.remove('subpanel-open')
       await new Promise<void>((resolve) => setTimeout(resolve, 800))
-      await nextFrame()
+      await quietFrame()
     }
   }
   const complete = !aborted()
