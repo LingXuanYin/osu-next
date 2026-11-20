@@ -711,6 +711,10 @@
 
     // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte` 的 `window.__ow*`，无条件暴露）。
     ;(window as unknown as { __owMenuStage?: () => 'initial' | 'topLevel' }).__owMenuStage = () => menuState.stage
+    // 修复轮 1（leader 裁定 2026-09-23 item 2）：`SettingsScreen.svelte` 现在有真实的
+    // 「主菜单提示」勾选框了（`data-testid="settings-menu-tips-toggle"`），这个钩子不再是
+    // 唯一入口，保留是因为部分既有 e2e（`05b-menu-tips.spec.ts`）用它跳过导航直接切换状态，
+    // 调用的仍然是与那枚勾选框完全相同的真实 `setSetting()`。
     ;(window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips = (v: boolean) =>
       setSetting(SETTINGS_SCHEMA.menuTips, v)
     // 修复轮 1 item 3 的端到端证据钩子：`sideFlashAlpha` 自带 0.1 的 clamp 下界，全频谱平均值又
