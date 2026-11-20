@@ -53,7 +53,7 @@
     alpha = 1,
     visualiserAlpha,
     disabled = false,
-    ariaLabel = 'osu! logo',
+    ariaLabel = 'Suwebo logo',
     tabbable = true,
     onPress,
     onHoverChange,
