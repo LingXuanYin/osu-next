@@ -385,6 +385,7 @@ test('选歌小节（官方 SongSelectSettings.cs，UserInterfaceSection.cs:28 �
   assert.equal(settingsSubsectionTitle('interface-song-select'), '选歌')
   assert.equal(settingsItemLabel('song-select-background-blur'), '背景模糊')
   assert.equal(SETTINGS_ITEMS.find((it) => it.id === 'song-select-background-blur')?.subsection, 'interface-song-select')
+  // 官方标题 Song Select、Caption Background blur 与中文别名都能找到它；找它时主菜单提示不跟着出来。
   for (const q of ['选歌', '背景模糊', 'blur', 'song select', '模糊']) {
     const r = searchSettings(q)
     assert.equal(r.itemVisible['song-select-background-blur'], true, q)
