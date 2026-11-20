@@ -70,6 +70,19 @@ test('NF：挂在 taiko 上同样不失败（四个模式通用，NF 不分模�
   assert.equal(hp.hasFailed, false)
 })
 
+// ---- CN ----
+
+test('CN：血量归零不失败（ModCinema.cs:52 `PerformFail() => false`，与 NF 同一类否决），与 HD 同开亦然', () => {
+  for (const mods of [['CN'], ['CN', 'HD']]) {
+    const hp = new FixedDropHealthProcessor()
+    attachFailMods(hp, mods, 'osu')
+    hp.applyResult(judge(HitResult.Miss, HitResult.Great, 1000))
+    hp.applyResult(judge(HitResult.Miss, HitResult.Great, 2000))
+    assert.equal(hp.health, 0, mods.join('+'))
+    assert.equal(hp.hasFailed, false, mods.join('+'))
+  }
+})
+
 // ---- SD ----
 
 test('SD：一个 miss 即失败；Great、Ok 不失败（AffectsCombo && !IsHit）', () => {
@@ -348,6 +361,7 @@ test('restartOnFail（22e-2b）：空列表与 NF、EZ、SD、AC 默认假；PF 
   assert.equal(restartOnFail(['SD']), false, 'SD：ModFailCondition.cs:17 Restart 默认 false')
   assert.equal(restartOnFail(['AC']), false, 'AC：继承 ModFailCondition，默认 false')
   assert.equal(restartOnFail(['PF']), true, 'PF：ModPerfect.cs:28 Restart 默认 true')
+  assert.equal(restartOnFail(['CN']), false, 'CN：ModCinema.cs:54 RestartOnFail => false')
 })
 
 test('restartOnFail（22e-2b）：任何一个为真即为真，与顺序无关（Any）', () => {
