@@ -448,6 +448,24 @@ test.describe('123 设置抽屉', () => {
     expect(probe.radius).toBeGreaterThan(1)
   })
 
+  test.describe('K E-12 页头（英文）', () => {
+    test.use({ locale: 'en-US' })
+
+    test('M 英文副标题一行：换成 Suwebo 后页头仍是一行副标题（官方 SettingsHeader.cs:27-36，说明占满页头宽度）', async ({ page }) => {
+      await gotoSongSelect(page)
+      await openFromToolbar(page)
+      await settled(page)
+      const probe = await page.evaluate(() => {
+        const sub = document.querySelector('[data-testid="settings-subtitle"]') as HTMLElement
+        const lineH = parseFloat(getComputedStyle(sub).lineHeight)
+        return { subText: sub.textContent?.trim() ?? '', lines: Math.round(sub.getBoundingClientRect().height / lineH) }
+      })
+      artifact('M-header-en.json', probe)
+      expect(probe.subText.startsWith('change the way'), `不是英文界面：「${probe.subText}」`).toBe(true)
+      expect(probe.lines, `英文副标题「${probe.subText}」排成了 ${probe.lines} 行`).toBe(1)
+    })
+  })
+
   test('L E-15 Tab 循环能到「了解更多」「反馈问题」两个外链', async ({ page }) => {
     await gotoSongSelect(page)
     await openFromToolbar(page)
