@@ -219,6 +219,13 @@ export function dataUriToBytes(dataUri: string): Uint8Array {
   const base64 = dataUri.slice(dataUri.indexOf(',') + 1)
   return Uint8Array.from(Buffer.from(base64, 'base64'))
 }
+// ---------------------------------------------------------------------
+// 43k（D77）→ 43g：开局入口曾被导入通知盖住。
+//
+// 43k 时（43c 之后、43g 之前）轮播首行贴着列表顶，1280×720 上首行 `start-difficulty` 落进右上通知卡的足迹，点击要等 12 s 自动消失，43k 因此在这里先用产品自己的
+// `×` 关掉通知。43g 把列表改成官方轮播几何（首部留白 + 选中行滚到居中线，`src/screens/songSelectLayout.ts`
+// `carouselGeometry`）：选中行停在屏幕中线附近（1280×720：选中行 y ≈ 364–390，通知卡 y 60–183），不再与卡片相交，
+// `tests/43g-songselect-carousel-scroll.spec.ts` 的 D77 用例直接断言这一点。所以这里只等「开始」可见，不再关通知。
 
 /** 等「开始」可见。调用方在 `setInputFiles` 上传 `.osz` 之后、点「开始」之前调用（历史见上面的头注释）。
  *  `page` 参数保留，调用方不用改。 */

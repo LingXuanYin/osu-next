@@ -1,3 +1,20 @@
+// 22b 号票验收条件 4：从真实入口出发——选歌页勾 DT，开始，精确点满全部圆圈，结算页分数与本地
+// 排行榜记录都等于「同谱 nomod 分数 × 官方倍率」。倍率数值取自 `src/scoring/modScoreMultiplier.test.mts`
+// 的 11 号票 golden 表（osu! DT = 1.23，speedChange 默认 1.5），不自己再算一遍。
+//
+// 精确点击手法照抄 `tests/local-scores.spec.ts` 的 `playOnePerfectRound`：用
+// `__owCurrentTrackTimeMs()`（谱面时间）调度点击，DT 只改音频/时钟播放速率、不改谱面时间轴，
+// 因此同一份「按谱面时间调度的点击序列」在 nomod 与 DT 两局都能打出满连击、零失误——分数差异
+// 只可能来自倍率是否真的接进了 `ScoreProcessor`，不会被点击精度的误差污染。
+//
+// 这条在接线被拔掉时必须红：若 `Gameplay.svelte` 不再把 `mods` 传给 `ruleset.loadBeatmap()`，
+// 或某个 ruleset 不再调用 `setScoreMultiplier`，DT 局分数会退化成与 nomod 相同——直接撞上
+// 下面「DT 分数不等于 nomod 分数」与「DT 分数 = nomod × 1.23（四舍五入到偶数取整）」两条断言。
+//
+// 43o 改动（原因码 C2：按导入文件名定位 `beatmap-row`；见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：
+// 默认结构下集内难度面板不显示文件名，库里的谱面先是集合面板。「这份文件导入出来的那一条已经进列表」改成按集合标题等集合面板出现
+// （两份谱面的标题互不相同，见 `buildOsu` 的 Title），开局改成 `selectDifficulty` 选中那个难度之后再开。
+// 防「开错另一份谱面」的目的不变（02c / DEBTS D78）：开的是刚选中的、标题与难度名都唯一的那一行。
 import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
@@ -160,6 +177,9 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   await expect(page.getByTestId('song-select')).toBeVisible()
 
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'dt.osz', mimeType: 'application/octet-stream', buffer: oszDt })
+  // 前置条件是「dt.osz 导入出来的那一行已经进列表」，不是「某个可开局的行可见」：库里已有 nomod 那一行，
+  // 它在导入完成前就可见；导入慢时这一轮的开局会开在 nomod 那一行上——DT 倍率算到 nomod 谱面
+  // 头上，nomod 的排行榜多出一条 1,230,000，DT 谱面没打过（02c / DEBTS D78）。
   await expect(setImportedFrom(page, 'dt.osz')).toHaveCount(1, { timeout: 20000 })
 
   await openSongSelectMods(page)
