@@ -1,3 +1,10 @@
+// 选歌页的收藏、标记已玩、隐藏、删除整集、开始这些动作都走官方的轮播右键菜单（`songSelectPanelMenu.ts`，43v）。
+// 这里是各 spec 共用的入口；菜单本身的条目规则在 `src/screens/songSelectPanelMenu.test.mts`，端到端在 `tests/43v-panel-context-menu.spec.ts` 与 `tests/293-songselect-menu-actions.spec.ts`。
+//
+// 右键一律走 `clickAtRest(page, target, 'right')`：等列表静止后用真实鼠标点元素中心（任何滚动都会让菜单收起，列表在动时点到的行也会换）。
+// 难度行点的是 `.ss-row-title`（文字区，行盒中心可能被右移的面板推出列表的裁剪边）；集合面板点的是 `set-title`。
+// 行与集合面板都可以传难度名 / 集合标题（经 `difficultyRow` / `setPanel` 取第一个匹配），也可以直接传定位器。
+// `{ atRest: false }`：不等列表静止、直接用 Playwright 的右键点。给接管了 `requestAnimationFrame` 的用例（43m-c 的帧源）用：那里没有帧，`quiet` 永远等不到静止。
 import { expect, type Locator, type Page } from '@playwright/test'
 import { difficultyRow, setPanel } from './songSelect43o'
 import { clickAtRest } from './songSelect43v'

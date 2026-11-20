@@ -232,6 +232,14 @@ test('进度通知完成时指针正停在卡片上：完成态的第一个检�
   assert.equal(getAll().length, 0)
 })
 
+// ---- 38b（DEBTS D85 ②③）：点击 -------------------------------------------------------------------
+// 官方 `Notification.OnClick`（`Notification.cs:247-255`）：左键且有 `Activated` 时先执行它，返回 `false`
+// ⇒ 点击被消费、不关；否则（没有 `Activated`、或返回 true）`Close(false)`。`OnMouseDown`（`:235-245`）：
+// 非左键按下直接 `Close(true)`，**不**执行 `Activated`（`:249` 注释）。进度通知构造函数里
+// `Activated = () => false`（`ProgressNotification.cs:231`）⇒ 左键点不关；它的 `Close()` 被覆写
+// （`:266-281`）：进行中 / 排队中的 `Close` 是「请求取消」（`CancelRequested`），已完成 / 已取消才真关。
+// 本项目的进度操作（`.osz` 批量导入）没有取消通道，所以「请求取消」这一档对进行中的
+// 进度卡**不响应**（DEBTS 登记缺的通道），不能谎称取消了——操作其实还在跑。
 
 test('activate（左键）：没有动作的普通卡直接关（官方 Notification.cs:253）', () => {
   resetNotificationsForTest()

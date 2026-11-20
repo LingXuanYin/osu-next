@@ -1,3 +1,15 @@
+// Run a test body in a disk-backed (non-incognito) Chromium profile.
+//
+// Playwright's default `page` fixture lives in an incognito (off-the-record) context. There,
+// IndexedDB is in memory and values over 64 KiB are held as in-memory blobs. A real player's
+// profile is disk-backed: IndexedDB values go to files. Use this helper when a test's claim
+// depends on the disk-backed storage path (10b storage-failure, 41 first-run).
+//
+// Launch options mirror the project's `use` exactly: channel, headless, launchOptions args/env/
+// ignoreDefaultArgs, and baseURL. Under `OW_E2E_GPU=1` that means the real-GPU arguments from
+// playwright.isolated.config.ts. The profile directory is created fresh under `os.tmpdir()`
+// (<remote-runner> points TMPDIR at the slot's own tmp/) and deleted together with the context, so no
+// cache survives between runs.
 
 import { chromium } from '@playwright/test'
 import type { BrowserContext, LaunchOptions, Page, TestInfo } from '@playwright/test'

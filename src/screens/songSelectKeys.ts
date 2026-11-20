@@ -270,6 +270,7 @@ export interface GateContext {
   readonly inScope: boolean
   /** 页脚面板：`null` = 没开。 */
   readonly footerPanel: FooterPanelName
+  /** 独占输入的其他浮层：确认框、壳层浮层（设置页、点唱机）。页脚面板不折进来，它有自己的表。 */
   readonly blockingOverlay: boolean
   /** 开局中（`starting`）：DOM 才有的一段异步间隙，官方 `SelectAndRun` 是同帧推屏。 */
   readonly starting: boolean
@@ -301,6 +302,21 @@ export function isNativeActivationTarget(target: GateTarget | null | undefined):
  *  `absoluteScrollSongList` 也在这里：它是按住的键（`Carousel.ScrollContainer.cs:171-191` 按下开始、松开结束），自动重复不重新开始。 */
 const REPEAT_CONSUMED: ReadonlySet<SongSelectKeyAction> = new Set<SongSelectKeyAction>(['toggleModSelection', 'toggleBeatmapOptions', 'selectNextRandom', 'selectPreviousRandom', 'absoluteScrollSongList'])
 
+/**
+ * 选歌页键盘守卫（leader 裁定 2026-10-18；报告 §2 输入表与 §4.5）。顺序与报告一致：
+ * IME → 作用域 → `defaultPrevented` → 按动作的浮层表 → `starting` → `focusedControlHandlesKey` → 原生激活控件对 Select 让路。
+ *   · IME：一切键都不处理、也不 `preventDefault`，把按键留给输入法（框架 `TextBox.cs:1210-1211`）。
+ *   · Meta 按住：选歌页热键一律不触发（43h 的约定，`SongSelect.svelte:2390`；官方的 Super+Enter 会激活，是已登记的偏离，裁定第 12 条）。
+ *   · Mods 浮层开着：官方 `OverlayContainer.BlockNonPositionalInput` 挡住轮播与遍历键；F1 由浮层自己处理 = 关闭（`ModSelectOverlay.cs:582-598`），
+ *     F3 对应的页脚按钮此时被藏起、`Action` 不执行（`ScreenFooter.cs:256-266`、`ScreenFooterButton.cs:79-83`）。⇒ 只有 F1 通过。
+ *   · Options 弹层开着：不挡键盘（43h 已定），遍历、Select、F1、F3、随机都照常；选中一变面板自己收（`FooterButtonOptions.cs:59-62`）。
+ *   · 其它浮层（确认框、壳层）：独占输入，什么都不做。
+ *   · `starting`：官方没有这段间隙；期间所有键都不处理，免得开局中途又改选中或再开一局。
+ *   · `focusedControlHandlesKey`：搜索框让出方向键 / Home / End / Enter（`SearchTextBox.cs:21-64`、`FilterControl.cs:390,400-411`），
+ *     原生部件处理无修饰键（`textBoxKeys.ts` 的 widget 分支，Q5 之后功能键穿过）。
+ *   · 原生激活控件上的 Enter 让给浏览器（否则一次 Enter 既 `click()` 又走遍历激活，可能开局）；Shift+Enter 是 ToggleCurrentGroup，不让，照常处理并 `preventDefault`（拦下原生 click）。
+ *   · 重复键：见 `REPEAT_CONSUMED`。
+ */
 export function gateSongSelectKey(action: SongSelectKeyAction, event: GateEvent, ctx: GateContext): GateDecision {
   if (isImeKeyEvent(event)) return 'pass'
   if (event.metaKey) return 'pass'

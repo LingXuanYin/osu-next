@@ -48,6 +48,12 @@ export const SCROLLBAR_MIN_SIZE_UNITS = 30
 
 // ---- 手势的总闸 ------------------------------------------------------------------------------------------
 
+/**
+ * 滚轮、右键、`absoluteScrollSongList` 键共用的闸（leader 裁定第 16 条）：
+ *   · `defaultPrevented`：别处已经处理（点唱机浮层的滚轮吞掉、组件自己的 `preventDefault`……）；
+ *   · `overlayOpen`：页脚面板（Mods / Options）、确认框、壳层浮层（设置页、点唱机）任一开着；
+ *   · `starting`：开局中（DOM 才有的一段异步间隙）。
+ */
 export interface GestureGate {
   readonly defaultPrevented: boolean
   readonly overlayOpen: boolean

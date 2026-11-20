@@ -35,6 +35,7 @@ const search = (page: Page): Locator => page.getByTestId('search-input')
 const activePanels = (page: Page): Locator => page.locator('[data-testid="beatmap-sets"] [data-panel-kind].active')
 const setPanelOf = (page: Page, title: string): Locator => page.getByTestId('beatmap-set').filter({ hasText: title })
 
+/** 选中 `set`/`version`、等全局选中落定、点选中那一行的开局钩子进游玩、起拍后 Esc → 退出。返回开局前读到的全局选中键（`<集合 id>|<难度文件名>`）。 */
 async function selectPlayAndQuit(page: Page, set: string, version: string): Promise<string> {
   await selectDifficulty(page, { set, version })
   await globalSettled(page)

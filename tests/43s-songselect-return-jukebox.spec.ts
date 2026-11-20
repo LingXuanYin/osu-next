@@ -1,3 +1,36 @@
+// 43s（DEBTS D166、D168）：回到选歌页时点唱机的续播，和进入选歌页时选中谱面的取法。
+//
+// 官方出处（`pinned-b11b274d`，规则表在 `.scratch/rebuild/issues/43s-songselect-return-stale-jukebox-blip.md` 的「裁定」）：
+//   - 开始游玩只走 `SelectAndRun`（`SongSelect.cs:545-563`）：先把全局选中设成要玩的那份，`MusicController` 的音轨跟着换
+//     （`MusicController.cs:97-100`、`:466`），所以进游玩时音轨就是被玩的那份。
+//   - 从游玩 / 结算回来是 `OnResuming`（`:671-689`）：`ensurePlayingSelected()` 之后无条件 `music.Play(requestedByUser: true)`
+//     ——用户暂停也播，并清掉用户暂停，不重启（`MusicController.cs:174-185`）。从主菜单进来是 `OnEntering`（`:663-669`）：
+//     只做 `ensurePlayingSelected()`，用户暂停保持（`:498`）。
+//   - 全局选中 = 当前音轨：点唱机换曲改的就是全局 `Beatmap.Value`（`MusicController.cs:513-514`），所以进选歌页时选中是点唱机当前那首（D168）。
+//
+// 观测全在测试侧，复用 38e 落地的工具（`tests/helpers/jukeboxLoadWindow.ts`）：元素探针记下每个 blob `<audio>` 的 `play()` 次数，
+// 加载窗口把换首的 `track.load()` 里那次谱面集原始字节读推迟到测试给定的时刻。判据是「某个元素 `play()` 了几次」——
+// 计数器只增不减，元素被释放后仍在，所以回来之后任何一刻的一次读数都能证明「曾经响过没有」，不依赖恰好采到那一瞬
+// （38e 的原断言正是因为轮询落在乙在播的一瞬而时绿时红）。两首的音频时长不同（甲 40 s、乙 50 s），用 `duration` 认身份；
+// 被释放的元素读不到 `duration`，所以身份在它还活着的时候记下来（`knownDuration`）。
+//
+// 用例（红 = 在 125c630 的 `src/` 上必须红）：
+//   ①a 点唱机在乙、从甲进游玩、回来 ⇒ 乙的元素回来之后 0 次 `play()`，出声的只有甲的。无加载窗口。[红]
+//   ①b 同上，乙的加载还拖在窗口里就进了游玩。[红]
+//   ④  点甲那一行的「开始」、游玩屏挂载时，点唱机手里的是甲。[红]
+//   ②  用户暂停过、选中就是点唱机当前曲目：从游玩回来照官方 `OnResuming` 播放（同一个元素、不新建）。[红]
+//   ②b 用户暂停在乙、从甲进游玩：回来之后乙 0 次 `play()`，甲出声。[守卫]
+//   ③  选中就是点唱机当前曲目、没有用户暂停：从暂停处续播同一个元素，不回预览起点。[守卫]
+//   ⑥  用户暂停后经主菜单再进选歌页（`OnEntering`）：照官方从预览点重开，用户暂停也播（新元素、旧元素释放、位置回到预览点附近）。
+//      官方：每次进入都是新的 `SoloSongSelect`（`MainMenu.cs:486`），`lastTrack` 初值为空（`SongSelect.cs:483`）⇒ `isNewTrack` 恒真（`:496`），
+//      音轨停着就 `Play(restart: true)`（`:498-504`）。（原写「保持暂停」，2026-10-15「裁定订正」第 1 条作废。）[红：在 phase 2 的代码上]
+//   ⑧  从结算页回来：用户暂停过、甲打到结算、点「返回选歌」⇒ 照 `OnResuming` 播放同一个元素、从暂停处接着播（不新建、不回预览点）。
+//      变异「结算页返回走 'enter'」打红它。[红-先行不适用：这条路径 phase 2 就已经修好；HEAD 125c630 上的结果见报告]
+//   ⑨  点唱机在播时经主菜单进选歌页：不重开（官方 `:498` 的 `!track.IsRunning` 为假）。[守卫]
+//   ⑦  D168：打完甲、回主菜单、点唱机换到乙、再进选歌页 ⇒ 选中在乙的集合里，乙不被打断，甲的元素 0 次 `play()`。[红]
+// 43o 改动（原因码 C1；见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：「行」改成集合面板（`helpers/jukeboxFlow.ts` 头注释），
+// 进选歌页后的数量断言按 `beatmap-set` 数；⑦ 的「选中是乙」原先读 `.ss-row.active` 的文字（含标题），集内难度面板没有标题，改读乙的集合面板 `aria-expanded`
+// （展开状态由选中派生，官方 R17）。`.ss-row.active` 仍只数难度面板，个数不变。
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'

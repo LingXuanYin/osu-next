@@ -1,3 +1,5 @@
+// 本地榜列哪些成绩——官方 `LeaderboardManager.cs:74-81` 的口径：成绩记的谱面哈希等于这张难度现在的哈希、同一模式。
+// 打在旧版本上的成绩（标题 / 艺术家 / 难度名都一样，只有 md5 不同）不列出，记录本身不动。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

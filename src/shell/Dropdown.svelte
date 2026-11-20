@@ -1,4 +1,23 @@
 <script lang="ts" generics="T extends string | number">
+  // 46i：共用下拉（官方 `OsuDropdown` / `ShearedDropdown` / `FormDropdown`，三种头部形态），替换全站的浏览器原生 `<select>`。
+  // 规则表（逐条 `file:line`）、键盘行为的官方与偏离、搜索条的结论：`.scratch/rebuild/lane-reports-2026-10-01/46i-evidence/official-rules.md`。
+  // 键盘与预选的纯逻辑、菜单落点在 `dropdownLogic.ts`（单测接缝）；本组件只管 DOM、动效与事件。
+  //
+  // 契约：受控组件，形状对齐原生 `<select>` 的用法——宿主给 `value` 与 `options`，选中时调 `onchange(value)`，宿主改了自己的状态再传回来；
+  //   组件自己不改显示的值（设置页的「随机皮肤」要把下拉退回原值，只能这样）。值相同的选择不触发 `onchange`（原生 `change` 同）。
+  //   `value` 不在 `options` 里（例如 `null`）时头部显示 `placeholder`（如「请选择」）。
+  //   `label` 是触发器的可读名称（`aria-label`），`labelledby` 指向外部的标签元素。`unit` 是官方 1 个单位对应多少 CSS 长度（默认 1px；选歌页传 `var(--ss-u)`，设置抽屉传外层单位 `var(--s1)`，49y）。
+  //
+  // 与页面其余部分的关系（照 `ContextMenu.svelte`）：
+  //   · 菜单挂到 `document.body` 下：屏内挂载会被设置抽屉的 `transform` / 面板的 `overflow` 截断（原生弹出层不会），挂在 body 下 `position: fixed` 就不会。
+  //     打开时把触发器最近的 `data-theme` 抄到菜单上（`--ov-*` 随屏幕换色相，菜单在 body 下读不到屏幕的那一层）、把 1 个单位折成 px 写到菜单上。
+  //   · 打开期间登记浮层门（`overlayGate.ts` 的 `'dropdown'`），选歌页等屏幕热键让位；菜单打开期间的键盘在窗口捕获阶段处理并截下（Esc 不会再落到设置抽屉、选歌页上）。
+  //   · 焦点始终留在触发器上（ARIA 的 select-only combobox：`aria-activedescendant` 指向预选项），选项是 `role="option"` 的 `div`，不可聚焦。
+  //   · 关闭条件：Esc（有搜索词时先清词）、Tab、菜单外按下指针、窗口失焦、窗口缩放、触发器的祖先滚动并把触发器带离了菜单排版时的位置（迟到的 scroll 事件不算，见 `triggerMoved`）；选中一项后关闭。关闭都不改值，除了「提交」。
+  //   · 44 段 E：界面音效直接在本组件里接（官方 `OsuDropdown.cs`，`pinned-b11b274d`）：菜单打开 / 关闭各响一次（`:83-84,95,103`；关闭只在打开过之后响，本组件只有打开着才能关）；
+  //     条目悬停 `HoverSounds`（`:244`，缺省样本集）；头部：斜切 / 普通形态是 `HoverClickSounds`（`:404`、`ShearedDropdown.cs:194`），Form 形态的头部只有表单背景的 `HoverSounds`
+  //     （`FormControlBackground.cs:65`），没有点击音。`onevent` 仍保留给宿主（`dropdownLogic.ts` 的 `DropdownEvent`）。
+  //   · 值真的变了时触发器上还会冒一个 `dropdowncommit`（选歌页用它收回搜索框焦点）。
   import { tick } from 'svelte'
   import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
