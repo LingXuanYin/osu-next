@@ -12,7 +12,7 @@ for (const mode of MODES) {
   test(`${mode}：同一模式连续两次 demoOsz，字节完全相同`, () => {
     const a = demoOsz(mode)
     const b = demoOsz(mode)
-    assert.equal(a.name, `osu-web-demo-${mode}.osz`)
+    assert.equal(a.name, `suwebo-demo-${mode}.osz`)
     assert.ok(Buffer.from(a.buffer).equals(b.buffer))
   })
 

@@ -1,9 +1,7 @@
-// 86 号票：设置页「了解 osu!web」「报告问题」两个外链的构建期开关。
-//
-// 源码仓是私有的，Pages 版只把构建产物发到公开仓（80 号票路线 3），Pages 访客点这两个按钮会得到 GitHub 404，所以 Pages 构建不露出它们。
+// 86 号票：设置页「了解 Suwebo」「报告问题」两个外链的构建期开关。
+// 313 号票：源码仓公开后 Pages 构建也不隐藏外链，`.env.pages` 不再设开关；开关本身（`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏）保留。
 // 判据只有一个：`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏，其余一切情形（没设、空、'false'、没有 Vite 环境）两个外链照旧在。
-// Pages 构建（`vite build --mode pages`）靠仓库根的 `.env.pages` 打开它。这里不手写 env 对象来代表 Pages，而是让 Vite 自己的 `loadEnv`
-// 按 mode 去读真正的 `.env*` 文件：`.env.pages` 里的变量名改了、被删了、或被别的文件盖掉，这条用例就红。
+// 各 mode 的断言让 Vite 自己的 `loadEnv` 按 mode 去读真正的 `.env*` 文件：有人把开关又写回 `.env.pages`，这条用例就红。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
@@ -15,12 +13,13 @@ import { resetSettingsStoreForTest, setSetting } from './store.ts'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
-test('Pages mode（.env.pages）下两个项目外链不启用', () => {
-  assert.equal(resolveProjectLinksEnabled(loadEnv('pages', ROOT, 'VITE_')), false)
+test('Pages mode（.env.pages）下两个项目外链也启用：源码仓已公开，.env.pages 不再设隐藏开关', () => {
+  assert.equal(loadEnv('pages', ROOT, 'VITE_').VITE_HIDE_PROJECT_LINKS, undefined)
+  assert.equal(resolveProjectLinksEnabled(loadEnv('pages', ROOT, 'VITE_')), true)
 })
 
-test('production / development / test mode 下两个项目外链启用', () => {
-  for (const mode of ['production', 'development', 'test']) {
+test('pages / production / development / test mode 下两个项目外链启用', () => {
+  for (const mode of ['pages', 'production', 'development', 'test']) {
     assert.equal(resolveProjectLinksEnabled(loadEnv(mode, ROOT, 'VITE_')), true, `mode=${mode}`)
   }
 })
@@ -83,7 +82,7 @@ test('开关关掉时，搜「report」「反馈」「报告」「github」「�
 
 test('没有 Vite 环境时（外链启用），两个按钮的去处还是原来的项目仓库地址，一个字没改', () => {
   assert.equal(projectLinksEnabled, true)
-  assert.equal(PROJECT_URL, '<old-repo>')
+  assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/suwebo')
 })
 
 test('开关关掉时，「运行设置向导」仍在快捷操作里，搜它照旧搜得到', () => {

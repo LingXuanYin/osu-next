@@ -22,7 +22,7 @@ export const GeneralSettingsStrings = {
   /** 重开首次运行向导的按钮（`RunSetupWizard`）；悬停提示是向导自己的描述（`FirstRunSetupOverlayStrings.FirstRunSetupDescription`）。 */
   runSetupWizard: msg('settings.general.run_setup_wizard', 'Run setup wizard'),
   /** 外链（`LearnMoreAboutLazer`，官方指向 wiki）：本站指向本项目仓库。 */
-  learnMore: msg('settings.general.learn_more', 'Learn more about osu!web'),
+  learnMore: msg('settings.general.learn_more', 'Learn more about Suwebo'),
   learnMoreTooltip: msg('settings.general.learn_more_tooltip', 'Visit the project page on GitHub'),
   /** 外链（`ReportIssue`，官方指向论坛）：本站指向本项目仓库。 */
   reportIssue: msg('settings.general.report_issue', 'Report an issue'),
