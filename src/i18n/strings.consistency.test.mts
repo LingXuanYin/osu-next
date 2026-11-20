@@ -64,3 +64,15 @@ test('locales 下每个文件都有同名的 strings 文件', () => {
     assert.deepEqual(orphans, [], `locales/${language}/ 下没有对应 strings/ 文件的译文：${orphans.join(', ')}`)
   }
 })
+
+test('设置页副标题与工具栏设置提示指本产品处用项目名 Suwebo（英文与 zh / ja / ko 译文都不含 osu!）', () => {
+  for (const key of ['settings.screen.subtitle', 'shell.toolbar.settings_tooltip_sub']) {
+    const texts = new Map<string, string | undefined>([['en', registeredMessages().get(key)?.en]])
+    for (const language of LANGUAGES_WITH_TABLES) texts.set(language, registeredTranslations(language).get(key))
+    for (const [language, text] of texts) {
+      assert.ok(text !== undefined, `${language} 缺 ${key}`)
+      assert.ok(text.includes('Suwebo'), `${language} 的 ${key} 没有写项目名 Suwebo：${text}`)
+      assert.ok(!text.includes('osu!'), `${language} 的 ${key} 仍写 osu!（官方的 osu! 指产品，本站换成 Suwebo）：${text}`)
+    }
+  }
+})
