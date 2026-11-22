@@ -18,7 +18,7 @@
 - 代码、单测、截图三轮：完成。
 - 本机门禁：`npm run check` 在代码头 `dcd4609a6` 上退出 0（单测 9603 项，通过 9602，跳过 1，失败 0；tools 测试 9/9）。并入集成分支 `<pruned>` 后的合并头 `<pruned>` 上也退出 0，数字相同。两者的 `src`、`tests`、`tools` 逐字节相同（合并只改了票面）。
 - 本机 e2e（非门禁，本机无 GPU）：修后构建通过；修前构建的副本上尖端判据失败（增量 0.0 至 −2.0，应 ≥ 20），正对照 0.9 通过。这满足票面「改回旧比例，尖端判据变红」的本机版本。
-- 远端门禁：leader 于 22:31 修好上传（`<remote-runner> put` 改为分块）后，本段于 22:49 重投三个：`c-viz305-red-3`、`c-viz305-green-4`、`c-viz305-285-267-260-1`。截至 22:53 三个都还在排队，六个槽位被其他段占着，没有任何一个开始运行。结果回来后补在「远端」一节。
+- 远端门禁：leader 于 22:31 修好上传（`<remote-runner> put` 改为分块），23:15 再修传输（`<remote-runner>` 改用 OpenSSH 10.5）后，本段于 22:49 重投的三个有结果了：`c-viz305-285-267-260-1` 6 / 6 通过；`c-viz305-red-3` 退出 1，305 尖端断言按票面变红，260 普通 profile 在修前源码上也失败；`c-viz305-green-4` 于 23:38 起跑，结果待补。详见「远端」。
 - 260 与 304：304 还没有并入集成头（`<pruned>` 里没有 304）。合并后要重跑 260；这次的 260 结果是 304 并入之前的判据。
 - 上限按 leader 的指示保持 1.3。
 
@@ -105,15 +105,35 @@ e2e 的阶段与视口：e2e 在 `initial` 阶段（菜单刚出现，球大、�
 
 ### 重投（22:49，上传已修之后）
 
-| 标签 | 提交 | 清单 | 状态（22:53） |
+| 标签 | 提交 | 清单 | 状态（23:45） |
 | --- | --- | --- | --- |
-| `c-viz305-red-3` | `558cd5b56`（红的临时提交：源码取 `60e46a99d`，测试取 `dcd4609a6`） | `manifest-red.txt`：305、267、260、285 | 排队，还没有日志 |
-| `c-viz305-green-4` | `dcd4609a6`（代码头） | `manifest-green.txt`：12 个 spec | 排队，还没有日志 |
-| `c-viz305-285-267-260-1` | `dcd4609a6` | `manifest-285-267-260.txt`：285、267、260 | 排队，还没有日志 |
+| `c-viz305-red-3` | `558cd5b56`（红的临时提交：源码取 `60e46a99d`，测试取 `dcd4609a6`） | `manifest-red.txt`：305、267、260、285 | 退出 1，5 通过 / 2 失败 |
+| `c-viz305-green-4` | `dcd4609a6`（代码头） | `manifest-green.txt`：12 个 spec | 23:38 起跑，运行中 |
+| `c-viz305-285-267-260-1` | `dcd4609a6` | `manifest-285-267-260.txt`：285、267、260 | 退出 0，6 / 6 通过 |
 
 - 投递方式：经 ssh 到工作机，在主仓根目录执行 `bash <remote-runner-dir>/<remote-runner> <SHA> <清单> <标签>`，用 `run_in_background`，超时 7200000 ms。
 - 22:53 时六个槽位都有占用者（其他段的标签：perf270、results303、diag289、f6-307）。其中 13:55–14:02 与 17:49 起的几个，进程仍然存在，但时间戳较早，是否卡住要 leader 核对。本段不动锁。
-- 结果回来后补：每个标签的 rc 与通过数、失败用例名；原始日志不入库。
+- 逐个 test 的结果与数值：`c-viz305/remote-results.txt`（手抄，不含原始日志与远端路径）。
+
+#### 结果
+
+- `c-viz305-red-3`（修前源码）：305 的尖端增量断言失败（−88.7，应 ≥ 20）。它之前的几何断言与 0.9 正对照都执行并通过，所以是票面要的红。260 普通 profile 在修前也失败（三对中位数 1336 ms，上限 1192 ms）。267、285 A、285 B、260 首访与回访通过。
+- `c-viz305-285-267-260-1`（代码头 `dcd4609a6`）：6 个 test 全部通过。
+- `c-viz305-green-4`：23:38 起跑，结果待补。
+
+#### 数值，修前与修后并排
+
+| 指标 | 修前（`558cd5b56`） | 修后（`dcd4609a6`） | 上限 |
+| --- | --- | --- | --- |
+| 267 rAF 取样耗时 median / p90 / max（ms，n = 30） | 0.30 / 0.40 / 0.90 | 0.30 / 0.40 / 0.40 | median < 2，p90 < 5 |
+| 260 普通 profile，第二次打开的中位数（ms） | 1336（三对：1349/1229，1116/1042，1336/979） | 1100（三对：1082/1244，1100/1099，1216/1329） | 中位数（预编过）≤ 中位数（从不预编）+ 150，本次为 1192 与 1394 |
+| 285 B 主线程份额（ms / 2 s） | 92.2 | 7.3 | 240 |
+| 285 A 三角纹层 / 实例 | 7 / 7 | 5 / 5 | 层 ≤ 实例 × 1 |
+| 305 尖端增量（修前源码，GPU） | −88.7 | 待补（green-4） | ≥ 20 |
+
+- 267 两边的数值相同，画布面积增大对这个取样没有可见影响。
+- 285 B 的两个读数相差大，但冻住窗口的中位数本身在 476–551 ms 之间波动，单次读数不能直接比较；两边都在上限之内。
+- 260 普通 profile：修前失败、修后通过，两边各只跑了一次，每次三对，离散大（修前三对的差值 +120、+74、+357 ms，修后 −162、+1、−113 ms）。单次不足以判断回归。这条判据属于 c-flaky304 段（它在改 `tests/260` 的判据）；这里只报告，不重跑。合并 304 之后要在合并后的头上重跑 260。
 
 ### 此前的投递（上传阻塞，已修）
 
@@ -148,7 +168,7 @@ bash <remote-runner-dir>/<remote-runner> dcd4609a6 .tmp/c-viz305-tmp/manifest-28
 
 green 清单（12 个 spec）：`tests/305-logo-visualiser-amplitude-clip.spec.ts`、`tests/285-triangles-visualiser-surfaces.spec.ts`、`tests/267-logo-visualiser-cost.spec.ts`、`tests/260-boot-precompile.spec.ts`、`tests/05b-menu-kiai-visualiser.spec.ts`、`tests/05b-r11-blend-additive.spec.ts`、`tests/05b-r11-d28-arms.spec.ts`、`tests/43n-triangles.spec.ts`、`tests/43j-songselect-mods-panel.spec.ts:1261`、`:1309`、`tests/223-shared-logo-handoff-raster.spec.ts`、`tests/43j-logo-fade-additive.spec.ts`。
 
-未测（截至 22:53）：267 的主线程 cost-ms 与 260 的首访数，修前后对照都还没有，要等远端结果。票面这两条验收未证实。260 的结果也没有，304 没有并入集成头。
+票面要的两条数值验收（267 的主线程成本、260 的首访上限）：267 修前后都通过，数值见「远端」的并排表；260 首访与回访两边都通过；260 普通 profile 修前失败、修后通过，只有单次结果，判据归 c-flaky304。304 还没有并入集成头。
 
 ## 先红 / 绿
 
@@ -156,7 +176,7 @@ green 清单（12 个 spec）：`tests/305-logo-visualiser-amplitude-clip.spec.t
 - 修正后的 e2e 在本机的结果（`local-e2e.txt`，非门禁）：
   - 修后构建（`dcd4609a6`）：通过（rc 0，1 passed）。尖端增量 127.0，正对照 0.9 增量 127.0。
   - 修前副本（源码与 `60e46a99d` 逐个文件 cmp 一致，spec 相同）：尖端判据失败，「振幅 1.3 的尖端增量只有 …：画布边把条尖裁掉了」。四次运行的尖端增量为 0.0、−1.0、−2.0、−1.0，应 ≥ 20；正对照 0.9 增量 127.0（通过）；条长、根半径、尖端在视口内三项几何断言都通过。失败只出在尖端判据，这正是票面要的「改回旧比例，尖端变红」。
-- 远端红（`c-viz305-red-3`）排队中，见「远端」。红的判据：只有 305 的尖端增量断言失败、几何与 0.9 对照通过，才算红；退出码 3、4，构建失败或超时都不算。
+- 远端红（`c-viz305-red-3`，修前源码）：退出码 1。305 的尖端增量断言失败（−88.7，应 ≥ 20），它之前的几何断言与 0.9 正对照通过，符合票面的红。判据：只有这种情况才算红；退出码 3、4、构建失败或超时都不算。见「远端」。
 - 单测「画布半宽 = …」是绿提交新加的。把绿提交的单测文件放到修前源码副本上跑：模块链接失败，`SyntaxError: The requested module './logoVisualiser.ts' does not provide an export named 'LOGO_CANVAS_EXTENT'`，整文件红（本机，`unit-summary.txt`）。
 - 红提交的三条谱分析单测（方波、直流满幅、随机 ±1）是对谱分析值域的刻画，修前即成立，不是红测。它们把「振幅可超过 1」钉成记录，对应票面「单测记录满幅方波读数大于 1」。
 - e2e 305 的断言：先做几何校验（条长与 1.3·D·BAR_RATIO 相差不超过 0.5 px，根半径与 D/2 相差不超过 1 px，尖端采样点在视口内），再比较亮度增量：0.9 对照与 1.3 尖端的增量各应 ≥ 20（0–255）；页面无报错。
@@ -164,7 +184,7 @@ green 清单（12 个 spec）：`tests/305-logo-visualiser-amplitude-clip.spec.t
 ## 受影响面
 
 - 新增：`tests/305-logo-visualiser-amplitude-clip.spec.ts`（尖端像素判据）。
-- 存量（远端，排队中，见「远端」）：285、267（主线程成本）、260（首访上限）、05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms（box 与 elementFromPoint）、43n-triangles、43j-songselect-mods-panel:1261 与 :1309（选歌页 box）、223-shared-logo-handoff-raster、43j-logo-fade-additive。
+- 存量（远端，见「远端」；285、267、260 已出结果，其余在 green-4 里）：285、267（主线程成本）、260（首访上限）、05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms（box 与 elementFromPoint）、43n-triangles、43j-songselect-mods-panel:1261 与 :1309（选歌页 box）、223-shared-logo-handoff-raster、43j-logo-fade-additive。
 - 本机门禁：`npm run check` 在 `dcd4609a6` 上退出 0（`check-summary.txt`）。
 - impeccable：对改过的 `LogoVisualiser.svelte` 与 `BootPrecompile.svelte` 跑 `detect --json`，输出 `[]`。
 
@@ -178,8 +198,9 @@ green 清单（12 个 spec）：`tests/305-logo-visualiser-amplitude-clip.spec.t
 6. 本机 e2e 的端口：`tools/local/README.md` 规定实现 agent 自选 42000–42999 中未占用的端口，不需要派活分配。本段用了 42305 与 42306。前一版报告里「没有分到端口」的说法作废。
 7. spec 注释里的两处说法未核实：「与 05b、134 同一做法」（05b 经 `gotoSongSelect` 进入，134 的入口里没有 `main-menu`），以及「球径随视口高度变」（只对 `initial` 阶段成立，topLevel 的球更小）。spec 没有再改：改动会让 `dcd4609a6` 的运行失效。
 8. e2e 只覆盖 `initial` 阶段。topLevel 阶段（截图所在，1280×720 时球径 192 px）的尖端判据没有进 e2e；要进的话，spec 要点击 `menu-logo` 并等 `topLevel`。
+9. `tests/260-boot-precompile.spec.ts:243`（普通 profile 第二次打开的成对读数）：修前源码上失败（中位数 1336 对上限 1192），修后通过（1100 对上限 1394），各跑一次。三对的差值离散大（最大到 +357 ms）。判据属于 c-flaky304 段，交他们定；这里不重跑。
 
 ## 报告与证据
 
 - 票面要求写报告，所以写成了 `.md`。
-- `c-viz305/` 下：`kiai-peaks.json`（测量汇总，只含标签 A–F）、`bounds-and-kiai.txt`（上界与测量的脚本输出）、`check-summary.txt` 与 `unit-summary.txt`（手写的摘要，不含原始输出）、`local-e2e.txt`（本机 e2e 的手写结果，不含原始日志）、`impeccable-detect.json`、三轮截图与各自的 `r*-report.json`、`manifest-red.txt` 与 `manifest-green.txt`（远端清单副本）、`remote-status.txt`（远端投递与上传的手写记录，不含原始日志；远端没有产生日志）。
+- `c-viz305/` 下：`kiai-peaks.json`（测量汇总，只含标签 A–F）、`bounds-and-kiai.txt`（上界与测量的脚本输出）、`check-summary.txt` 与 `unit-summary.txt`（手写的摘要，不含原始输出）、`local-e2e.txt`（本机 e2e 的手写结果，不含原始日志）、`impeccable-detect.json`、三轮截图与各自的 `r*-report.json`、`manifest-red.txt` 与 `manifest-green.txt`（远端清单副本）、`manifest-285-267-260.txt`（第三份清单副本）、`remote-status.txt`（远端投递与上传的手写记录，不含原始日志）、`remote-results.txt`（远端每个 test 的结果与数值，手抄，不含原始日志与远端路径）。
