@@ -10,7 +10,7 @@
 // 三条：
 //   1. 首访（无痕、没有预编记录）：两处「第一次」各自新编的程序不超过上限；预编跑过并记下了本构建的标识。
 //   2. 回访（存量 spec 的预置：记录是本构建）：不预编。顺带证明预置的标识与页内算的一致——对不上的话，所有存量 spec 都会走首访预编。
-//   3. 普通 profile（`launchPersistentContext`，GPU 程序磁盘缓存跨启动保留）第二次打开：片头时刻不晚于「从来不预编」的浏览器，成对读。
+//   3. 普通 profile（`launchPersistentContext`，GPU 程序磁盘缓存跨启动保留）第二次打开：每对（首访预编 − 从来不预编）片头时刻之差的中位数不超过阈值，成对读。
 //
 // 量法（1）：每条用例自己起一个新浏览器（GPU 程序缓存跟浏览器进程走，见 243 / 253），从导航之前录 trace，数 GPU 进程里的 `shader_compile`
 // （`disabled-by-default-skia.shaders`）落在各时间窗里的个数。时间窗的起点是页内 `performance.mark`（主菜单出现由页内 MutationObserver 打点）。
@@ -32,8 +32,14 @@ import { BOOT_PRECOMPILE_MARKS, BOOT_PRECOMPILE_RECORD } from '../src/boot/bootP
 const LIMIT = { 'F-N4': 5, 'A-N1': 14 } as const
 /** 每处动作之后数多长（ms）。改前的编译都落在动作后 1.1 s 之内（254 `AN1-FN3-FN4.txt`）。 */
 const WINDOW_MS = 1500
-/** 普通 profile 第二次打开，片头时刻（中位数）允许比「从来不预编」晚多少（ms）：抖动余量。改前的 v1（每次都预编）晚约 1200 ms。 */
-const PAIRED_TOLERANCE_MS = 150
+/**
+ * 普通 profile 第二次打开：每对（首访预编的 profile − 从来不预编的 profile）片头时刻之差的中位数，允许的上限（ms）。
+ * 依据（远端 RTX 4090 D，2026-11-22 同一时段，证据在 `close-2026-11-14/c-flaky304/`）：
+ * - 噪声：无回归时，每次运行（3 对的中位数）的 σ 约 73 ms（30 对的重采样；10 次运行的样本 sd 约 55 ms），阈值 ≥ 3σ ≈ 220 ms；
+ * - 位移：回归（记录写不下，第二次打开每次都预编）时，每次运行的统计量中位数约 787 ms（10 次，范围 634–900），阈值 ≤ 位移的一半 ≈ 390 ms；
+ * - 取 300 ms：无回归的 10 次运行统计量最大 106 ms，回归的最小 634 ms，两侧都有余量。
+ */
+const PAIRED_TOLERANCE_MS = 300
 const PAIRS = 3
 
 const CATEGORIES = ['blink.user_timing', 'disabled-by-default-skia.shaders']
@@ -265,7 +271,8 @@ test('260 普通 profile 第二次打开：片头时刻不晚于从来不预编�
     expect(r.never[0].precompileStart, '预置了记录的 profile 第一次打开不预编').toBeNull()
     expect(r.never[1].precompileStart).toBeNull()
   }
-  const pre = median(rows.map((r) => r.pre[1].intro ?? Infinity))
-  const never = median(rows.map((r) => r.never[1].intro ?? Infinity))
-  expect(pre, `第二次打开的片头时刻中位数：首访预编过的 ${pre} ms，从来不预编的 ${never} ms（每对 ${JSON.stringify(rows.map((r) => [r.pre[1].intro, r.never[1].intro]))}）`).toBeLessThanOrEqual(never + PAIRED_TOLERANCE_MS)
+  // 计时：每对之差（各取第二次打开的片头时刻，首访预编 − 从来不预编）的中位数，与阈值比。读数缺失的一对记为 +∞，不会被当成 0 放过。
+  const diffs = rows.map((r) => (typeof r.pre[1].intro === 'number' && typeof r.never[1].intro === 'number' ? r.pre[1].intro - r.never[1].intro : Infinity))
+  const shift = median(diffs)
+  expect(shift, `第二次打开的片头时刻：每对之差（首访预编 − 从来不预编）的中位数 ${shift} ms，阈值 ${PAIRED_TOLERANCE_MS} ms（每对 ${diffs.join(', ')}）`).toBeLessThanOrEqual(PAIRED_TOLERANCE_MS)
 })
