@@ -288,18 +288,30 @@ test('底栏「返回」：面板开着时先收面板，结算页还在；再�
 test('入场中点卡：结算页的 main 还在入场缩放（`.enter`）时点卡，卡的左缘仍在 30u（±1u）', async ({ page }) => {
   test.setTimeout(240_000)
   const errors = collectPageErrors(page)
+  // 结算页的 main 一开始入场（`results-enter`）就在页面脚本里停在开头（缩放 0.98），直到下面点完卡才放行。
+  // 不让测试去抢时机：测试等到结算页出现的时间不定，入场可能已经走完，点卡就不在入场中了。
+  await page.addInitScript(() => {
+    document.addEventListener(
+      'animationstart',
+      (e) => {
+        const el = e.target as HTMLElement
+        if (el.getAttribute('data-testid') !== 'results' || !e.animationName.includes('results-enter')) return
+        el.getAnimations().forEach((a) => {
+          a.pause()
+          a.currentTime = 0
+        })
+      },
+      true,
+    )
+  })
   await reachResults(page, 303007)
-  // 把入场动画停在开头（缩放 0.98，`main` 带着缩放）再点卡：用 getBoundingClientRect 量卡的静止位置时，这段缩放会被算进去（`Results.svelte` 的 openStatistics 注释）。
-  // 等它自然走到一半再点，缩放已接近 1，偏差小于 1u，这条就测不出来；所以这里定在开头。入场动画必须还在跑，否则这条测的不是入场中的点卡。
+  // 点卡时 main 应仍带入场缩放：用 getBoundingClientRect 量卡的静止位置时，这段缩放会被算进去（`Results.svelte` 的 openStatistics 注释）。
   const scaleAtClick = await page.evaluate(() => {
     const main = document.querySelector<HTMLElement>('[data-testid="results"]')!
-    const anim = main.getAnimations().find((a) => a.playState === 'running')
-    if (!anim) return null
-    anim.pause()
-    anim.currentTime = 0
-    return new DOMMatrix(getComputedStyle(main).transform).a
+    const anim = main.getAnimations().find((a) => a.playState === 'paused' && a.currentTime === 0)
+    return anim ? new DOMMatrix(getComputedStyle(main).transform).a : null
   })
-  expect(scaleAtClick, '点卡前结算页的入场动画应仍在跑').not.toBeNull()
+  expect(scaleAtClick, '点卡前结算页的入场动画应已停在开头').not.toBeNull()
   expect(scaleAtClick!, '点卡时 main 应仍带入场缩放（小于 1）').toBeLessThan(1)
 
   // 用真实的鼠标点在卡的中央：不用 `locator.click()`，它会等卡稳定，也就等到入场走完了。
