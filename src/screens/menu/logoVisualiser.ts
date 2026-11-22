@@ -47,6 +47,15 @@ export const LOGO_REFERENCE_SIZE = 460
 /** 满振幅条长 ÷ 彩球直径 = `bar_length / (SCALE_ADJUST × logo_size)` ≈ 1.3876（`LogoVisualiser.svelte` 的
  *  `BAR_RATIO` 即此值）。 */
 export const LOGO_BAR_RATIO = BAR_LENGTH / (LOGO_SCALE_ADJUST * LOGO_REFERENCE_SIZE)
+/** 最大绘制振幅（倍率；1.0 = 满振幅条尖正好落在画布边）。画布半宽按它取（`LOGO_CANVAS_EXTENT`），超过它的条尖才被画布边裁成平头。
+ *  **已知偏离**：官方不钳制（`LogoVisualisation.cs:99-120` 各来源相加），可视器也不在 `Masking` 之下（`OsuLogo.cs:155-166`），
+ *  条尖画到振幅之外（305）。取 1.3 的依据（305；单测见 `logoVisualiser.test.mts`，测量记录见仓库内
+ *  `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-viz305/`）：对 |x| ≤ 1 的输入，第 0 根的读数上界是 2，
+ *  第 128 根是 √2，第 64、192 根约 1.307，其余根不超过 1.282；6 首测试谱面（3 首有 kiai）的 21.8k 次 kiai 更新里，
+ *  第 0–2 根最大 1.12，没有一次超过 1.3。 */
+export const LOGO_MAX_DRAW_AMPLITUDE = 1.3
+/** 画布半宽 ÷ 球径 = 球半径 + 最大绘制振幅的条长：`0.5 + LOGO_BAR_RATIO × LOGO_MAX_DRAW_AMPLITUDE`。主菜单与启动预编共用这一个数。 */
+export const LOGO_CANVAS_EXTENT = 0.5 + LOGO_BAR_RATIO * LOGO_MAX_DRAW_AMPLITUDE
 /** 官方 `kiaiMultiplier = beatSyncProvider.CheckIsKiaiTime() ? 1 : 0.5f`（`LogoVisualisation.cs:109`）的两个取值；
  *  官方 `bar_length` 的注释（`:34-35`）：「Will be reduced when kiai is not activated」。 */
 export const KIAI_AMPLITUDE_MULTIPLIER = 1

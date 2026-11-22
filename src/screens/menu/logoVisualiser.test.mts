@@ -17,6 +17,9 @@ import {
   LogoVisualiserEngine,
   spectrumAmplitudes,
   fftButterflyCount,
+  LOGO_BAR_RATIO,
+  LOGO_MAX_DRAW_AMPLITUDE,
+  LOGO_CANVAS_EXTENT,
   attachLogoVisualiser,
   createVisualiserRoundPath,
   traceVisualiserRound,
@@ -311,6 +314,11 @@ test('305：任意 ±1 输入（确定性伪随机，8 组）读数都不超过 
     const max = Math.max(...out)
     assert.ok(max <= 2 + 1e-9, `第 ${g} 组读数最大 ${max}，超过 2`)
   }
+})
+
+test('305：画布半宽 = 球半径 + 最大绘制振幅的条长，且最大绘制振幅不小于满幅方波的基频 4/π', () => {
+  assert.ok(LOGO_MAX_DRAW_AMPLITUDE >= 4 / Math.PI, `最大绘制振幅 ${LOGO_MAX_DRAW_AMPLITUDE} 应不小于 4/π`)
+  assert.equal(LOGO_CANVAS_EXTENT, 0.5 + LOGO_BAR_RATIO * LOGO_MAX_DRAW_AMPLITUDE)
 })
 
 test('spectrumAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
