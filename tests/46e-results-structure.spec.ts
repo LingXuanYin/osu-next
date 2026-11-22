@@ -197,6 +197,10 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByTestId('results-breakdown-row-small-bonus')).toHaveCount(0)
       await expect(page.getByTestId('results-breakdown-row-miss')).toBeVisible()
 
+      // 303：统计面板默认隐藏，先点已展开的成绩卡把它展开（原值：统计标题随结算页出现即可见 → 新值：先点卡，再断言面板可见；理由：官方 `StatisticsPanel.StartHidden`，`StatisticsPanel.cs:45`）。
+      // 放在歌名几何之后：卡展开时整张卡左移，歌名的位置随之变，上面的几何断言读的是卡未展开时的位置。
+      await page.getByTestId('results-card').click()
+      await expect(page.getByTestId('results-statistics')).toBeVisible()
       // 统计项用官方全称做标题（英文取自 MIT 源码的 UnstableRateTitle / AverageHitErrorTitle）。
       await expect(page.getByText('Unstable Rate', { exact: false })).toBeVisible()
       await expect(page.getByText('Average Hit Error', { exact: false })).toBeVisible()
