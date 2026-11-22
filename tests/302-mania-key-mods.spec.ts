@@ -1,4 +1,4 @@
-// 302：mania 的 Dual Stages（DS）与 1K–10K 照官方作为普通可选转换类 mod 进面板（票面 302；spec 故事 118）。
+// 302：mania 的 Dual Stages（DS）与 1K–10K 照官方作为普通可选转换类 mod 进面板（302 号票；spec 故事 118）。
 //
 // 官方依据（`git show pinned-b11b274d:<path>`）：
 //   · 面板次序：`osu.Game.Rulesets.Mania/ManiaRuleset.cs` 的 `GetModsFor(ModType.Conversion)`：RD、DS、MR、DA、（CL 本仓没有）、IN、CS、HO，
@@ -6,12 +6,12 @@
 //   · 转谱：`ManiaKeyMod.ApplyToBeatmapConverter`、`ManiaModDualStages.ApplyToBeatmapConverter` 在 `IsForCurrentRuleset` 时早退，
 //     本仓不做跨模式转谱（决策地图 Q4），所以它们不改原生谱面的列数、物件与判定。
 //   · 倍率：`ManiaScoreMultiplierCalculator.cs` 对 `ManiaModKey1…10` 挂 `keyModMultiplier(Context.Score)`，没有 `IsForCurrentRuleset` 判断；
-//     新分数取 0.9。所以键位在原生谱面上倍率也是 0.9（这里断言官方的 `0.90x`，与票面「倍率不变」的说法不符，报告里写明）。DS 没有倍率（1.0）。
+//     新分数取 0.9。所以键位在原生谱面上倍率也是 0.9（这里断言官方的 `0.90x`）。DS 没有倍率（1.0）。
 //   · Ranked：`ManiaModKey1`、`Key2`、`Key3`、`Key10` 覆写为 false；`Key4`–`Key9` 沿用 `ManiaKeyMod.Ranked => UsesDefaultConfiguration`（键位没有设置，恒真）；
-//     `ManiaModDualStages` 没有覆写（false）。Ranked 由 `src/mods/modRanked.test.mts` 守，本 spec 不重复。
+//     `ManiaModDualStages` 没有覆写（false）。Ranked 全表由 `src/mods/modRanked.test.mts` 守；E4 在面板开着时抽查页脚的 DS、4K、1K、10K。
 //
 // 端到端，从真实入口进：选歌页导入 → 开 mod 面板点芯片 → 开局 / 暂停退出。读数：`__owGameplayRuleset()`（物件表与判定）、
-// 页脚 `footer-mods-summary-multiplier`（倍率）、`selected-star`（星级）、`mod-chip-*` 的 `.active` 与 `data-type`（面板次序）。
+// 页脚 `footer-mods-summary-multiplier`（倍率）、`selected-star`（星级）、`mod-ranking-text` 与 `mod-ranking-status`（Ranked 盒，在面板里）、`footer-unranked-badge`（徽标）、`mod-chip-*` 的 `.active` 与 `data-type`（面板次序）。
 //
 // 夹具全部自造、纯 ASCII：一张原生 7K 谱（CircleSize 7，七列各一个单点），期望值在用例里手算。
 
@@ -110,6 +110,14 @@ async function expectChip(page: Page, acronym: string, selected: boolean): Promi
   await closeSongSelectMods(page)
 }
 
+/** 页脚 Ranked 盒与徽标，三处一起看（同 43j 的 expectState，`tests/43j-songselect-mods-panel.spec.ts:203-207`）。Ranked 盒在浮层里，调用时面板须开着。 */
+async function expectRankingBox(page: Page, text: 'Ranked' | 'Unranked', what: string): Promise<void> {
+  const ranked = text === 'Ranked'
+  await expect(page.getByTestId('mod-ranking-text'), `${what}：Ranked 盒文字`).toHaveText(text)
+  await expect(page.getByTestId('mod-ranking-status'), `${what}：data-ranked`).toHaveAttribute('data-ranked', ranked ? 'true' : 'false')
+  await expect(page.getByTestId('footer-unranked-badge'), `${what}：页脚徽标`).toHaveClass(ranked ? /is-ranked/ : /is-unranked/)
+}
+
 /** 页脚摘要条的 mod 文字（`activeMods.join(' ')`）。 */
 async function summaryMods(page: Page): Promise<string> {
   return (await page.getByTestId('footer-mods-summary-mods').textContent()) ?? ''
@@ -183,7 +191,7 @@ test.describe('302 mania 的 Dual Stages 与 1K–10K（端到端）', () => {
     })
   }
 
-  test('E4 选歌页：DS 的倍率 1.00x；4K 的倍率 0.90x（官方 keyModMultiplier(null)）；星级不因选中而变', async ({ page }) => {
+  test('E4 选歌页：DS 的倍率 1.00x；4K 的倍率 0.90x（官方 keyModMultiplier(null)）；星级不因选中而变；页脚 Ranked 照官方', async ({ page }) => {
     await gotoSongSelect(page)
     const m = sevenKeyMap(-30204)
     await importOnly(page, m.osz, m.name)
@@ -194,6 +202,18 @@ test.describe('302 mania 的 Dual Stages 与 1K–10K（端到端）', () => {
     await pickMod(page, '4K')
     await expect(page.getByTestId('footer-mods-summary-multiplier')).toHaveText('0.90x')
     expect(await star.textContent(), '星级不变').toBe(starBefore)
+
+    // Ranked（官方）：面板开着时看页脚。DS 与 4K 同开 ⇒ Unranked（任一不 Ranked）；取消 DS 只剩 4K ⇒ Ranked；
+    // 1K、10K 覆写为 false，各自单独 ⇒ Unranked（选 1K 时 4K 被顶掉，选 10K 时 1K 被顶掉）。
+    await openSongSelectMods(page)
+    await expectRankingBox(page, 'Unranked', 'DS + 4K')
+    await page.getByTestId('mod-chip-ds').click()
+    await expectRankingBox(page, 'Ranked', '4K 单独')
+    await page.getByTestId('mod-chip-1k').click()
+    await expectRankingBox(page, 'Unranked', '1K 单独')
+    await page.getByTestId('mod-chip-10k').click()
+    await expectRankingBox(page, 'Unranked', '10K 单独')
+    await closeSongSelectMods(page)
   })
 
   test('E5 持久化：选 10K 与 DS → 开局 → 暂停退出 → 回到选歌页，两者仍选中', async ({ page }) => {
