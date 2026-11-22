@@ -16,7 +16,7 @@ import { test, expect, type Locator, type Page, type TestInfo } from '@playwrigh
 import { collectPageErrors } from './helpers/pageErrors'
 import zhShell from '../src/i18n/locales/zh/shell.ts'
 import { gotoSongSelect } from './helpers/navigation'
-import { waitForGameplayPlaying } from './helpers/gameplayReady'
+import { seekToTrackTime, waitForGameplayPlaying, waitForNextRenderFrame } from './helpers/gameplayReady'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { installLoaderClock, loaderRoot } from './helpers/loader16b'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
@@ -411,10 +411,54 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     //       `schema.ts` 的 `gameplayScrollLocksVolume` 默认改回 true → 纯滚轮不调，红。
   })
 
-  test('T16 点唱机 F6（P2-47，官方 ToolbarMusicButton.cs:30 的 Hotkey）：选歌页按 F6 开点唱机弹层、再按 F6 收起；游玩中工具栏收起，F6 不处理', async ({ page }) => {
+  // 判定中（`data-playing-state=playing`）的窗口很短：单物件谱面里首物件判完即计分完成，`isBreakTimeFor` 从那一刻起回到 break（`BreakTracker.cs:66` 的 `HasCompleted`），
+  // 而开场时刻是首物件 − 2000。等真实时间走进窗口再按会和判完抢时间，所以这里用同步 seek 跳到开场时刻之后 500 ms（写法同 P1，见 `seekToTrackTime`），
+  // 状态立即派生；之后等的是状态到 playing，不是耗时。
+  test('T16 点唱机 F6（P2-47，官方 ToolbarMusicButton.cs:30 的 Hotkey）：游玩判定中按 F6 不处理，弹层数为 0，游玩没被打断', async ({ page }) => {
     test.setTimeout(180_000)
     await gotoSongSelect(page)
     const rows = await importSets(page, [SET_X])
+    const popover = page.getByTestId('jukebox-popover')
+    await clickStart(page, rows, SET_X)
+    await waitForGameplayPlaying(page)
+    await seekToTrackTime(page, SET_X.lastObjectMs - 1_500)
+    const gameplay = page.getByTestId('gameplay')
+    await expect(gameplay, '判定中：状态达到 playing').toHaveAttribute('data-playing-state', 'playing')
+    await page.keyboard.press('F6')
+    await waitForNextRenderFrame(page)
+    // 先确认窗口还开着：窗口若关了，要红在这一句上，而不是靠「弹层数为 0」假绿。
+    await expect(gameplay, '按 F6 之后仍在判定中').toHaveAttribute('data-playing-state', 'playing')
+    await expect(popover, '判定中 F6 不处理：Toolbar.cs:45（判定中工具栏不收非位置输入）；Player.cs:559（只有 Playing 才 Disabled）').toHaveCount(0)
+    await expect(gameplay, '游玩没被打断').toHaveAttribute('data-play-state', 'playing')
+    // 拔线：`overlayGate.ts:48` 的 `overlayActivationDisabledFor` 恒为假 → 判定中 F6 开出弹层，本段红（`toHaveCount(0)`）；
+    //       `globalHandlers.ts:107` 的 toggleNowPlaying 去掉 `deps.toolbarShortcutsEnabled() &&` → 同样红。
+  })
+
+  test('T16b 点唱机 F6（break）：开场前的 break（data-playing-state=break）里按 F6 开、再按收起；官方只在 Playing 时禁用（Player.cs:559）', async ({ page }) => {
+    test.setTimeout(180_000)
+    await gotoSongSelect(page)
+    const rows = await importSets(page, [SET_X])
+    const popover = page.getByTestId('jukebox-popover')
+    await clickStart(page, rows, SET_X)
+    await waitForGameplayPlaying(page)
+    const gameplay = page.getByTestId('gameplay')
+    // 开场前是 break（`BreakTracker.cs:66`：time < gameplayStartTime）。开场时刻在 28 s，这一段在它之前做完，状态此刻立即读。
+    await expect(gameplay, '开场前：状态是 break').toHaveAttribute('data-playing-state', 'break')
+    await page.keyboard.press('F6')
+    await expect(popover, 'break 里 F6 打开弹层').toBeVisible()
+    await expect(popover).toHaveAttribute('data-open', 'true')
+    await expect(popover, '弹层在屏幕内，不是被推到屏外').toBeInViewport()
+    await expect(page.getByTestId('toolbar-jukebox-toggle')).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('F6')
+    await expect(popover, 'break 里再按 F6 收起').toBeHidden()
+    await expect(gameplay, '游玩没被打断').toHaveAttribute('data-play-state', 'playing')
+    // 拔线：`overlayGate.ts:48` 的 `overlayActivationDisabledFor` 恒为真 → break 里 F6 不开，本段红（`toBeVisible`）；
+    //       `globalActions.ts:65` 不登记 `toggleNowPlaying` → 同样红。
+  })
+
+  test('T16c 点唱机 F6（选歌页）：按 F6 开点唱机弹层、再按收起（官方 ToolbarMusicButton.cs:30 的 Hotkey）', async ({ page }) => {
+    await gotoSongSelect(page)
+    await importSets(page, [SET_X])
     const popover = page.getByTestId('jukebox-popover')
     await expect(popover).toHaveCount(0)
     await page.keyboard.press('F6')
@@ -422,14 +466,6 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     await expect(page.getByTestId('toolbar-jukebox-toggle')).toHaveAttribute('aria-expanded', 'true')
     await page.keyboard.press('F6')
     await expect(popover, '再按 F6 收起').toBeHidden()
-
-    await clickStart(page, rows, SET_X)
-    await waitForGameplayPlaying(page)
-    await page.keyboard.press('F6')
-    await page.waitForTimeout(500)
-    await expect(popover, '游玩中工具栏收起，F6 不处理（Toolbar.cs:301-303 OverlayActivation.Disabled）').toHaveCount(0)
-    await expect(page.getByTestId('gameplay'), '游玩没被打断').toHaveAttribute('data-playing-state', /playing|break/)
-    // 拔线：`globalActions.ts` 不登记 `toggleNowPlaying`（或 `App.svelte` 不接 `toggleNowPlaying` 依赖）→ F6 不开弹层，第一段红；
-    //       `globalHandlers.ts` 的 `toggleNowPlaying` 去掉 `toolbarShortcutsEnabled()` 判断 → 游玩中 F6 把弹层挂出来，末段红。
+    // 拔线：`globalActions.ts:65` 不登记 `toggleNowPlaying` → F6 不开弹层，红；`overlayGate.ts:48` 恒为真 → 选歌页 F6 也不开（选歌页不在判定中，本来该开），红。
   })
 })
