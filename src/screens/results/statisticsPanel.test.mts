@@ -15,6 +15,7 @@ import {
   CARD_EXPAND_MS,
   EXPANDED_WIDTH_U,
   ITEM_GAP_U,
+  ITEM_OUTER_MARGIN_U,
   ITEM_PADDING_U,
   ITEM_RADIUS_U,
   OUT_QUINT_CSS,
@@ -57,6 +58,7 @@ test('缓动：卡用 OutElasticQuarter（`linear()` 采样值对得上官方公
 
 test('项目：流间距竖向 10（官方 Spacing (30, 10)），外框内距 5、圆角 10；标题内距 左右 10 / 上 5 / 下 20，下划线高 2、距文字 4', () => {
   assert.equal(ITEM_GAP_U, 10)
+  assert.equal(ITEM_OUTER_MARGIN_U, 5, '外框之间实际的距离是 5 + 10 + 5 = 20')
   assert.equal(ITEM_PADDING_U, 5)
   assert.equal(ITEM_RADIUS_U, 10)
   assert.deepEqual(STATISTIC_HEADER, { marginHorizontal: 10, marginTop: 5, marginBottom: 20, underlineHeight: 2, underlineGap: 4 })

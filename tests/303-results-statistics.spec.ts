@@ -122,6 +122,9 @@ test('动画：展开 卡 400 ms OutElasticQuarter、面板 350 ms OutQuint；�
       pa.currentTime = panelMs / 2
       const x = new DOMMatrix(getComputedStyle(card).transform).m41
       const o = parseFloat(getComputedStyle(panelEl).opacity)
+      // 读完就放开：不然暂停的动画永远走不完，后面的等待会卡死。
+      ca.finish()
+      pa.finish()
       return { x, o, from: new DOMMatrix(cardFrom).m41, to: new DOMMatrix(cardTo).m41 }
     },
     { cardFrom: cardOpen!.from.transform as string, cardTo: cardOpen!.to.transform as string, cardMs: 400, panelMs: 350 },
@@ -203,7 +206,6 @@ test('统计项的几何与标题下划线：外框内距 5、圆角 10，项目
         const hcs = getComputedStyle(header)
         const ur = underline.getBoundingClientRect()
         const tr = title.getBoundingClientRect()
-        const hr = header.getBoundingClientRect()
         const cr = content.getBoundingClientRect()
         const ir = item.getBoundingClientRect()
         return {
@@ -215,7 +217,9 @@ test('统计项的几何与标题下划线：外框内距 5、圆角 10，项目
           headerMarginBottom: parseFloat(hcs.marginBottom),
           underlineHeight: ur.height,
           underlineGap: ur.top - tr.bottom,
-          underlineWidthInset: hr.width - ur.width,
+          // 下划线两侧离外框：内距 5 + 标题外边距 10。
+          underlineInsetLeft: ur.left - ir.left,
+          underlineInsetRight: ir.right - ur.right,
           contentGap: cr.top - ur.bottom,
           contentPadTop: parseFloat(getComputedStyle(content).paddingTop),
           itemTop: ir.top,
@@ -236,12 +240,14 @@ test('统计项的几何与标题下划线：外框内距 5、圆角 10，项目
     expect(Math.abs(it.headerMarginBottom - 20 * u), `${tag} 标题下外边距应为 20u`).toBeLessThanOrEqual(1)
     expect(Math.abs(it.underlineHeight - 2 * u), `${tag} 下划线高应为 2u`).toBeLessThanOrEqual(1)
     expect(Math.abs(it.underlineGap - 4 * u), `${tag} 下划线距标题文字应为 4u`).toBeLessThanOrEqual(1)
-    expect(Math.abs(it.underlineWidthInset - 20 * u), `${tag} 下划线两侧各收 10u`).toBeLessThanOrEqual(1)
+    expect(Math.abs(it.underlineInsetLeft - 15 * u), `${tag} 下划线左侧离外框应为 15u（内距 5 + 标题外边距 10）`).toBeLessThanOrEqual(1)
+    expect(Math.abs(it.underlineInsetRight - 15 * u), `${tag} 下划线右侧离外框应为 15u`).toBeLessThanOrEqual(1)
     expect(Math.abs(it.contentGap - 20 * u), `${tag} 内容距下划线应为 20u`).toBeLessThanOrEqual(1)
     expect(Math.abs(it.contentPadTop - 45 * u), `${tag} 内容上内距应为 45u`).toBeLessThanOrEqual(1)
     if (i > 0) {
+      // 外框之间：外框外边距 5 + 流间距 10 + 外框外边距 5（官方 `StatisticsPanel.cs:159` 的 Spacing 与 `StatisticItemContainer.cs:28` 的 Padding）。
       const prev = m.items[i - 1]!
-      expect(Math.abs(it.itemTop - prev.itemBottom - 10 * u), `${tag} 与上一项的间距应为 10u`).toBeLessThanOrEqual(1)
+      expect(Math.abs(it.itemTop - prev.itemBottom - 20 * u), `${tag} 与上一项的外框间距应为 20u（5 + 10 + 5）`).toBeLessThanOrEqual(1)
     }
   })
 })
