@@ -282,6 +282,37 @@ test('spectrumAmplitudes：半幅（振幅 0.5）bin 对齐正弦——峰值 bi
   assert.ok(Math.abs(out[10] - 0.5) < 1e-6, `峰值 bin 应该精确为 0.5，实际 ${out[10]}`)
 })
 
+test('305：满幅方波（bin 对齐）的基频读数是 4/π ≈ 1.273，大于 1——振幅上界不是 1（记录：画布要容纳它）', () => {
+  const n = 512
+  const samples = new Float32Array(n)
+  // 采样点取半格偏移，避免正好落在过零点上（sign(0) 会破坏对称）；相位不影响幅值。
+  for (let i = 0; i < n; i++) samples[i] = Math.sin((2 * Math.PI * 4 * (i + 0.5)) / n) >= 0 ? 1 : -1
+  const out = spectrumAmplitudes(samples)
+  assert.ok(out[4] > 1, `满幅方波的基频 bin 应大于 1，实际 ${out[4]}`)
+  // 有限长采样的方波，高次奇次谐波会模 512 混叠进同一个 bin，读数与 4/π 差约 1e-4（相对），不是精确的 4/π。
+  assert.ok(Math.abs(out[4] - 4 / Math.PI) < 1e-3, `基频 bin 应接近 4/π，实际 ${out[4]}`)
+})
+
+test('305：直流满幅（全 +1）第 0 根读数恰为 2——|x| ≤ 1 时 Hann 窗归一化下的硬上界（记录）', () => {
+  const out = spectrumAmplitudes(new Float32Array(512).fill(1))
+  assert.ok(Math.abs(out[0] - 2) < 1e-9, `bin 0 应为 2，实际 ${out[0]}`)
+})
+
+test('305：任意 ±1 输入（确定性伪随机，8 组）读数都不超过 2', () => {
+  let seed = 305
+  const rand = (): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return seed / 0x7fffffff
+  }
+  for (let g = 0; g < 8; g++) {
+    const samples = new Float32Array(512)
+    for (let i = 0; i < 512; i++) samples[i] = rand() < 0.5 ? -1 : 1
+    const out = spectrumAmplitudes(samples)
+    const max = Math.max(...out)
+    assert.ok(max <= 2 + 1e-9, `第 ${g} 组读数最大 ${max}，超过 2`)
+  }
+})
+
 test('spectrumAmplitudes：Hann 窗主瓣会扩散到相邻 bin（±1），但远处的 bin 基本读不到能量——不是完全平坦的一片', () => {
   const samples = binAlignedSine(1.0, 20)
   const out = spectrumAmplitudes(samples)
