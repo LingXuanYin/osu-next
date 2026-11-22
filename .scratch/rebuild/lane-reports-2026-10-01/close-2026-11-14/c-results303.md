@@ -1,6 +1,6 @@
 # c-results303：结算页统计区改回官方 StatisticsPanel 的版式
 
-分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `476755173`（合并提交 `5f7aff227`，无冲突；此前合并过 `<pruned>`，合并提交 `<pruned>`）。这两次合并带入的是其他票的改动，与本票改动的文件无交集（`git` 核对）。证据在同名子目录 `c-results303/`。
+分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `97db8897e`（合并提交 `a44ead072`，无冲突；此前合并过 `476755173`（合并提交 `5f7aff227`）与 `<pruned>`（合并提交 `<pruned>`））。这些合并带入的是其他票的改动，与本票改动的文件无交集（`git` 核对）。证据在同名子目录 `c-results303/`。
 
 提交：
 
@@ -15,7 +15,10 @@
 - `ffccf6cb0` 303 审查修正：入场中点卡的用例改为先把入场停在开头再点（已被 `c3a343271` 取代，见「先红」）
 - `c3a343271` 303 审查修正：入场中点卡的用例改为在页面脚本里停住入场动画
 - `5f7aff227` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（476755173）
-- 末次：报告与证据的提交，更新到 `5f7aff227` 的检查与远端结果
+- `a6043de25` 303 报告与证据：入场用例三版的红验证与终版绿跑（`5f7aff227`）
+- `d7648fa88` 303 注释：入场中点卡的偏差按实测写（约 4–5 px）
+- `a44ead072` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（`97db8897e`）：测试的 SHA（检查与远端绿跑都在它上面）
+- 之后的提交只改报告与证据
 
 ## 结论
 
@@ -63,7 +66,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 绿提交之后读代码时发现：结算页入场时 `main` 带 `.enter` 的缩放（`translateY(12px) scale(0.98)`，`Results.svelte` 的 `results-enter`）。展开时如果用 `getBoundingClientRect` 量卡的静止位置，这段缩放会被算进去，卡最终偏约 5 px（实测，见下段）。改为布局坐标：静止位置用 `offsetLeft`（相对滚动区内边缘，不含变换），目标仍是 30u，两者同一参照。
 
-本地复现：结算页出现后立刻点卡，入场中 `main` 的变换是 `matrix(0.982, 0, 0, 0.982, 0, 10.58)`；修复后卡左缘距滚动区内距 26.69 px，目标 26.66 px（u = 0.889）；入场走完后再点，结果相同（`c-results303/early-click.txt`）。修复之前（`16eb4dffe`）的代码上，这条偏差已经测出来了：入场中点卡后卡的左缘在 35.58u（31.6 px），目标 30u，偏差 5.6u，约 5 px（远端红验证，见「先红」）。此前按变换推算的「约 10 px」偏大，以实测为准。现在这一条由 303 spec 的「入场中点卡」守着。
+本地复现：结算页出现后立刻点卡，入场中 `main` 的变换是 `matrix(0.982, 0, 0, 0.982, 0, 10.58)`；修复后卡左缘距滚动区内距 26.69 px，目标 26.66 px（u = 0.889）；入场走完后再点，结果相同（`c-results303/early-click.txt`）。修复之前（`16eb4dffe`）的代码上，这条偏差已经测出来了：两次远端红跑里，入场中点卡后卡的左缘分别在 35.58u（31.6 px，`be40888bb`）与 34.63u（30.78 px，`81e068b49`），目标 30u，偏差 5.6u 与 4.6u，约 4–5 px（远端红验证，见「先红」「远端」）。两次都把 `main` 停在缩放 0.98，但偏差的大小还取决于卡的位置，不能只由这一个缩放推出。此前按变换推算的「约 10 px」偏大，以实测为准；`Results.svelte` 里对应的注释也已按实测改为「约 4–5 px」（`d7648fa88`）。现在这一条由 303 spec 的「入场中点卡」守着。
 
 ## 先红
 
@@ -111,19 +114,20 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - 第一轮：四个模式（osu、taiko、catch、mania，1280×720）各一对收起与展开的图（`c-results303/4mode-*.png`）；放大看判定分布的标题与下划线、成绩卡左栏、统计两列与中间的分隔线。没有要改的；720p 下 osu 的面板内容超出，需要滚动。官方也是 `OsuScrollContainer`（`StatisticsPanel.cs:145`），这是预期。
 - 第二轮：量滚动。1280×720：内容 852 px、视口 638 px，超出 214 px；1920×1080：内容 1278 px、视口 957 px，超出 321 px。两者滚到底分别等于 `maxScroll`（`c-results303/measure-panel.txt`）。截图里看不到滚动条：Playwright 无头模式默认带 `--hide-scrollbars`（`playwright-core` 的 `coreBundle.js:42539`），`gutterPx` 为 0。这是截图环境，不是产品缺陷。下划线在 2u 落到半像素时粗细不一，颜色相同，不改。
 - 第三轮：逐帧。卡、面板、压暗层的动画暂停到指定时刻截图：展开 0 / 100 / 200 / 300 / 400 ms，收起 0 / 125 / 250 ms（`c-results303/frames-*.png`）。卡在面板之上，面板随淡入出现，压暗随之变化，动作与叠放正确。这一轮里发现的入场中点卡偏差是读代码时注意到的（见「修正」），先用同样时机复现，再修复、再验证。
-- impeccable `detect --json`：`src/screens/Results.svelte`、`src/screens/results/StatisticItem.svelte`、`src/app.css`、`design/_tokens.css` 均无结果（`[]`）。审查修正后重跑，结果存为证据 `c-results303/impeccable-detect.json`。
+- impeccable `detect --json`：`src/screens/Results.svelte`、`src/screens/results/StatisticItem.svelte`、`src/app.css`、`design/_tokens.css` 均无结果（`[]`）。审查修正后重跑，结果存为证据 `c-results303/impeccable-detect.json`。`d7648fa88` 只改了 `Results.svelte` 的一行注释，之后又重跑一次：退出码 0，stderr 为空，结果仍为 `[]`。对不存在的路径，detect 退出码为 1 并警告 `cannot access`，所以这里的 `[]` 表示读到了文件、没有发现问题。
 
 ## 检查
 
-- `npm run check`（`5f7aff227`，即交付的 SHA）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9602 项，9601 通过、1 项跳过（既有，本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。输出末尾见证据 `c-results303/npm-check-tail.txt`。同一套数字在 `2c958891e`、`ffccf6cb0` 上也跑过。
+- `npm run check`（`a44ead072`，测试的 SHA）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9602 项，9601 通过、1 项跳过（既有，本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。输出末尾见证据 `c-results303/npm-check-tail.txt`。同一套数字在 `5f7aff227`、`ffccf6cb0`、`2c958891e` 上也跑过。
 
 ## 远端（<remote-runner>）
 
 - 红：`c-results303-red-3`，提交 `d7a093a94`（先红提交）。结果：chunk 1 rc=1，5 失败、0 通过，即 303 spec 的五条都按预期失败（见「先红」）。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
 - 绿：`c-results303-green-3`，提交 `<pruned>`（合并集成分支 `<pruned>` 后的那次提交；之后已有新提交），303 spec 与 7 份 spec 加 46e，共 9 个文件。结果：rc=0，56 通过、2 跳过、0 失败（13.6 分钟）。两条跳过是 46e 的「视觉取证」用例，按其既有条件只在设了 `OW_46E_SHOTS` 时跑，不是本票新增。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
 - 范围：`c-results303-scope-4`，提交 `<pruned>`，46h。结果：rc=0，9 通过、0 失败（4.1 分钟）。22:44 投递，远端槽位排了约 44 分钟，23:28 起跑；没有撤到工作机。在 GPU 上跑（同上）。
-- 审查修正（终版的验证，交付的 SHA 为 `5f7aff227`）：
+- 审查修正（终版的验证；绿与检查在 `a44ead072` 上，红在 `81e068b49` 上，两者的 303 spec 相同）：
   - 绿：`c-results303-green-6`，提交 `5f7aff227`，9 个文件（303 spec、local-scores、7 份 spec 加 46e）。rc=0，58 通过、2 跳过、0 失败（14.2 分钟）。303 spec 的七条全部通过（逐条核对了日志）；46e 的 2 条跳过是「视觉取证」用例，同上。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
+  - 绿：`c-results303-green-7`，提交 `a44ead072`（合并集成分支 `97db8897e` 后的测试 SHA，9 个文件）。rc=0，58 通过、2 跳过、0 失败（14.1 分钟）。303 spec 的七条全部通过（逐条核对）；46e 的 2 条跳过同上。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
   - 红：`c-results303-red-6`，提交 `81e068b49`（`16eb4dffe` 加终版 303 spec 的临时提交，分支已删）。rc=1，6 通过、1 失败：失败的是「入场中点卡」，最后的断言「卡的左缘应在 30u」，实测 34.63u（30.78 px），目标 30u（±1u）；此前的入场前置断言都通过。其余六条在修正之前的代码上也通过，与预期相符。GPU 检查同上。
   - 红：`c-results303-red-5`，提交 `be40888bb`（第二版入场用例，同样的临时提交做法）。rc=1，6 通过、1 失败，同一条断言，实测 35.58u（31.6 px）。
   - 红：`c-results303-red-4`，提交 `aa38941b1`（第一版入场用例）。7 通过、0 失败。这一版没有守住修正，不作为红验证。
@@ -141,7 +145,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - `tests/46h-results-statistics.spec.ts`：只在 `:421` 的注释里提到统计区。它的断言读的是卡上的三行数字（`results-stats`，在 `Results.svelte` 的卡内，不在面板里），面板隐藏不影响它。这一条原先是读代码的判断；远端 `c-results303-scope-4`（`<pruned>`）：9 通过、0 失败，已确认。
 - 样式与令牌：`--stat-underline`（`app.css`、`design/_tokens.css`）；`.card` 与 `.results-scroll` 增加了定位。
 - 其余引用统计区文字或 testid 的 spec：对 `Unstable Rate`、`Average Hit Error`、`results-timing`、`results-heatmap`、`results-histogram`、`results-unstable`、`results-average`、`判定分布`、`命中位置热力图`、`results-statistics`、`results-stats-` 做过全仓 `git grep`，只有上面这些文件；另外没有任何 spec 选中被删掉的 `.stats-area` 或结算页的 `.panel`。
-- 集成分支 `476755173` 带入的 15 个提交（含 307 的 F6 代码、选歌页与 i18n 的改动）与本段改动的文件无交集，合并无冲突；它们的测试不在本段的远端清单内，本段对合并后的 `5f7aff227` 只跑了 `npm run check`。
+- 集成分支自 `<pruned>` 之后带入的 24 个提交（`476755173` 之前 15 个，含 307 的 F6 代码、选歌页与 i18n 的改动；之后 9 个，多为 270、288 的诊断与 `.scratch` 票面，另有 `tools/local/README.md` 一处文档）与本段改动的文件无交集，合并无冲突。它们自己的 spec 不在本段的远端清单内，本段没有跑；本段对测试 SHA `a44ead072` 跑了 `npm run check` 与 9 文件远端绿跑。
 
 ## 裁定记录（leader）
 
