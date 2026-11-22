@@ -33,14 +33,14 @@ const LIMIT = { 'F-N4': 5, 'A-N1': 14 } as const
 /** 每处动作之后数多长（ms）。改前的编译都落在动作后 1.1 s 之内（254 `AN1-FN3-FN4.txt`）。 */
 const WINDOW_MS = 1500
 /**
- * 普通 profile 第二次打开：每对（首访预编的 profile − 从来不预编的 profile）片头时刻之差的中位数，允许的上限（ms）。
- * 依据（远端 RTX 4090 D，2026-11-22 同一时段，证据在 `close-2026-11-14/c-flaky304/`）：
- * - 噪声：无回归时，每次运行（3 对的中位数）的 σ 约 73 ms（30 对的重采样；10 次运行的样本 sd 约 55 ms），阈值 ≥ 3σ ≈ 220 ms；
- * - 位移：回归（记录写不下，第二次打开每次都预编）时，每次运行的统计量中位数约 787 ms（10 次，范围 634–900），阈值 ≤ 位移的一半 ≈ 390 ms；
- * - 取 300 ms：无回归的 10 次运行统计量最大 106 ms，回归的最小 634 ms，两侧都有余量。
+ * 普通 profile 第二次打开：每次运行的 PAIRS 对（首访预编的 profile − 从来不预编的 profile）片头时刻之差的中位数，允许的上限（ms）。
+ * 依据（远端 RTX 4090 D；推导与两个时段的数据在 `close-2026-11-14/c-flaky304.md`，原始读数在 `close-2026-11-14/c-flaky304/runs/`）：
+ * - 噪声：无回归时统计量的 σ。PAIRS=5 按两个时段的单对差重采样：安静时段约 53 ms，较吵时段约 89 ms；阈值 ≥ 3σ（较吵 ≈ 267 ms）；
+ * - 位移：回归（记录写不下，第二次打开每次都预编）时统计量的中位数，PAIRS=3 实测约 787 ms；阈值 ≤ 位移的一半（≈ 393 ms）；
+ * - 取 330 ms，在两者之间。
  */
-const PAIRED_TOLERANCE_MS = 300
-const PAIRS = 3
+const PAIRED_TOLERANCE_MS = 330
+const PAIRS = 5
 
 const CATEGORIES = ['blink.user_timing', 'disabled-by-default-skia.shaders']
 
@@ -247,7 +247,7 @@ async function openProfile(testInfo: TestInfo, dir: string, seed: 'none' | 'prec
 }
 
 test('260 普通 profile 第二次打开：片头时刻不晚于从来不预编的浏览器（成对读）', async ({}, testInfo) => {
-  test.setTimeout(240_000)
+  test.setTimeout(360_000)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ow260-profiles-'))
   const rows: Array<{ pre: [BootReading, BootReading]; never: [BootReading, BootReading] }> = []
   try {
