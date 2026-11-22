@@ -1,6 +1,6 @@
 # 288：选歌页按 ← 后约 200 ms 处 164–265 ms 的渲染长帧（轮播滚动触发）
 
-**Status:** ready-for-agent
+**Status:** wontfix
 
 **类别**：bug（性能） · **区域**：选歌页轮播滚动 / 合成层
 **来源**：287（c-e8，2026-11-19）范围外发现，见 `close-2026-11-14/c-e8.md` 与 `c-e8/probe-3-loaf-rel.txt`。
@@ -21,3 +21,5 @@
 ## Comments
 
 - 2026-11-22 leader 分诊：并入 270 一段做，合同见 `270-songselect-reshow-cold-compile.md` 的 Agent Brief。
+
+- 2026-11-22 leader 分诊：2026-11-23 leader：c-perf270 诊断后关闭。冷档按下方向键后约 0.2 s 那一帧 183–260 ms，其中 135–202 ms 是 3–5 次 GPU 程序编译。同一浏览器再按（同页或新页）没有长帧；持久 profile 第三次会话只剩 0–1 次编译。属于首访成本。报告同 270。
