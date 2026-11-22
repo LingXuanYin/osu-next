@@ -259,6 +259,8 @@ test.describe('43s：回到选歌页时的点唱机续播与进入时的选中�
     await clickStart(page, rows, SET_A)
     await waitForGameplayPlaying(page)
 
+    // 游玩期间工具栏与浮层都不可见，点唱机当前曲目只能从它持有的元素读：没被释放（`src` 还在）的元素就是它手里的曲目。
+    // 官方 `SelectAndRun` 先把全局选中设成要玩的那份，所以这里一定是甲。
     await expect
       .poll(async () => (await snapshot(page)).filter((e) => e.src !== null).map((e) => e.whose), {
         message: '游玩屏挂载之后，点唱机手里（未释放的元素）只有甲的',
