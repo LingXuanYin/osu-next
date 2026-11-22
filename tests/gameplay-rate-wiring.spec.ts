@@ -153,6 +153,9 @@ test('DT：hitEvents 逐条记录 1.5，结算页 UR 与按 1.0 算的结果不�
 
   // 只断言结算页显示的数字前缀与按 1.5 算出来的一致（`toFixed(2)`），不断言完整文本格式
   // （`<small>UR</small>` 的空白折叠方式不是本用例要验证的东西）。
+  // 303：统计面板默认隐藏，先点已展开的成绩卡（原值：统计随结算页出现即可见 → 新值：先点卡；理由：官方 `StatisticsPanel.StartHidden`，`:45`）。
+  await page.getByTestId('results-card').click()
+  await expect(page.getByTestId('results-statistics')).toBeVisible()
   await expect(page.getByTestId('results-unstable-rate')).toContainText(urAt1_5.toFixed(2))
 
   expect(errors).toEqual([])

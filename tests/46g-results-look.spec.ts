@@ -237,6 +237,10 @@ async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: 
   })
   await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: GREAT_WINDOW_MS - 15 })
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  // 303：统计面板默认隐藏，先点已展开的成绩卡（原值：统计随结算页出现即可见 → 新值：先点卡；理由：官方 `StatisticsPanel.StartHidden`，`:45`）。
+  // 读数（直方图的柱高等）是计算样式，展开与否不影响读到的值；这里展开，是为了让这些断言读的是用户看得见的那一页。
+  await page.getByTestId('results-card').click()
+  await expect(page.getByTestId('results-statistics')).toBeVisible()
 }
 
 /** 游玩一局（catch）：不接任何果子，等结算页出现。 */
