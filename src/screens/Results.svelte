@@ -1,12 +1,12 @@
 <script lang="ts">
-  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、卡下的统计（判定分布、
+  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、点卡展开的统计面板（判定分布、
   // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
   //
   // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
   //   - 成绩面板写谱面标题、艺术家、谱师、难度名、星级、mods（`Expanded/ExpandedPanelMiddleContent.cs:136-297`）；
   //   - 判定明细照 `ScoreInfo.GetStatisticsForDisplay`（`resultsBreakdown.ts`）；
   //   - 底栏常驻：回放与重试（`ResultsScreen.cs:148-166`、`:198`、`:213`），进场淡入（`:405`）；
-  //   - 统计面板在成绩面板旁边的全宽容器里（`Statistics/StatisticsPanel.cs`）。这里统计放在卡之下（46e 票面第 1 条）。
+  //   - 统计面板（`Statistics/StatisticsPanel.cs`）默认隐藏，点已展开的成绩卡切换：卡移到左侧 30，面板在它右边（303，`ResultsScreen.cs:440-492`）。
   //
   // **成绩详情页（30 号票）是同一个组件**：从排行榜点开一条历史成绩，`App.svelte` 用回放重新模拟出的终局状态喂给它（`replay/resimulate.ts`），
   // 判定分布 / UR / 命中热力图与刚打完一局的结算页是同一套组件（spec 故事 251）。没有「重试」（不传 `onRetry`）、不播入场时间线（`playTimeline` 假）。
@@ -37,6 +37,18 @@
   import { computeRankDisplay } from './resultsRank.ts'
 import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
 import AccuracyCircle from './results/AccuracyCircle.svelte'
+  import StatisticItem from './results/StatisticItem.svelte'
+  import {
+    BACKGROUND_DIM_ALPHA,
+    BACKGROUND_DIM_CLOSE_MS,
+    BACKGROUND_DIM_OPEN_MS,
+    CARD_COLLAPSE_MS,
+    CARD_EASE_CSS,
+    CARD_EXPAND_MS,
+    FADE_EASE_CSS,
+    PANEL_FADE_IN_MS,
+    PANEL_FADE_OUT_MS,
+  } from './results/statisticsPanel.ts'
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
@@ -189,10 +201,108 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   /** 121：退出只发生一次。结算页的退场淡出（100 ms）期间组件还挂着，窗口监听仍在，连按 Esc 不能把 `onBack` 调两次。 */
   let leaving = false
+  /** 303：返回键（Esc、侧键、底栏「返回」）先收统计面板，面板没开才退出（官方 `ResultsScreen.OnBackButton`，`:427-436`；`OsuGame.handleBackButton` 在它返回假时才退出）。 */
   function requestBack(): void {
+    if (statsOpen) {
+      closeStatistics()
+      return
+    }
     if (leaving) return
     leaving = true
     onBack()
+  }
+
+  // 303：统计面板（官方 `StatisticsPanel` 与 `ResultsScreen.cs:440-492`）。默认隐藏；点已展开的成绩卡切换，点面板空白处也收起（官方 `StatisticsPanel.OnClick`）。
+  // 开合全是 Web Animations，读屏与键盘不依赖它们：成绩卡是 `role="button"`，Enter / Space 切换。数值与出处见 `results/statisticsPanel.ts`。
+  let scrollEl: HTMLElement | null = null
+  let cardEl: HTMLElement | null = null
+  let panelEl: HTMLElement | null = null
+  let dimEl: HTMLElement | null = null
+  let statsOpen = false
+  const statsTweens: { card: Animation | null; panel: Animation | null; dim: Animation | null } = { card: null, panel: null, dim: null }
+
+  /** 卡当前的横向位移（px）：正在动画中就取动画里的值，所以中途改向也从当前位置出发（官方 `ResultsScreen.cs:447-455` 的做法）。 */
+  function currentX(el: HTMLElement): number {
+    const transform = getComputedStyle(el).transform
+    return transform === 'none' ? 0 : new DOMMatrix(transform).m41
+  }
+
+  function moveCard(from: number, to: number, duration: number): void {
+    const el = cardEl
+    if (!el) return
+    statsTweens.card?.cancel()
+    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
+      duration,
+      easing: CARD_EASE_CSS,
+      fill: 'forwards',
+    })
+    statsTweens.card = anim
+    anim.onfinish = () => {
+      anim.cancel()
+      el.style.transform = to === 0 ? '' : `translateX(${to}px)`
+      if (statsTweens.card === anim) statsTweens.card = null
+    }
+  }
+
+  function fadeTo(el: HTMLElement, key: 'panel' | 'dim', to: number, duration: number, onDone?: () => void): void {
+    const from = parseFloat(getComputedStyle(el).opacity)
+    statsTweens[key]?.cancel()
+    const anim = el.animate([{ opacity: from }, { opacity: to }], { duration, easing: FADE_EASE_CSS, fill: 'forwards' })
+    statsTweens[key] = anim
+    anim.onfinish = () => {
+      anim.cancel()
+      el.style.opacity = String(to)
+      if (statsTweens[key] === anim) statsTweens[key] = null
+      onDone?.()
+    }
+  }
+
+  function openStatistics(): void {
+    const card = cardEl
+    const panel = panelEl
+    const scroll = scrollEl
+    const dim = dimEl
+    if (statsOpen || !card || !panel || !scroll || !dim) return
+    statsOpen = true
+    card.setAttribute('aria-expanded', 'true')
+    panel.inert = false
+    panel.style.visibility = 'visible'
+    // 目标：卡的左缘在滚动区的左内距（30u，`SIDE_PADDING`）处。静止位置与目标都用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）：
+    // 结算页入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 4–5 px。
+    const fromX = currentX(card)
+    const restLeft = card.offsetLeft
+    const targetLeft = parseFloat(getComputedStyle(scroll).paddingLeft)
+    moveCard(fromX, targetLeft - restLeft, CARD_EXPAND_MS)
+    fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
+    fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
+    uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
+  }
+
+  function closeStatistics(): void {
+    const card = cardEl
+    const panel = panelEl
+    const dim = dimEl
+    if (!statsOpen || !card || !panel || !dim) return
+    statsOpen = false
+    card.setAttribute('aria-expanded', 'false')
+    panel.inert = true
+    moveCard(currentX(card), 0, CARD_COLLAPSE_MS)
+    fadeTo(panel, 'panel', 0, PANEL_FADE_OUT_MS, () => {
+      panel.style.visibility = ''
+    })
+    fadeTo(dim, 'dim', 0, BACKGROUND_DIM_CLOSE_MS)
+    uiSounds.play({ sample: 'resultsStatsPopOut', tag: 'results-statistics-pop-out' })
+  }
+
+  function toggleStatistics(): void {
+    if (statsOpen) closeStatistics()
+    else openStatistics()
+  }
+
+  function onCardKeydown(e: KeyboardEvent): void {
+    if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return
+    e.preventDefault()
+    toggleStatistics()
   }
 
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
@@ -461,7 +571,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.rank-glow'))) },
       )
     }
+    // 303：点统计面板的空白处收起（官方 `StatisticsPanel.OnClick`）。命令式挂在元素上：面板不是交互元素，模板里的 `onclick` 会被 a11y 检查拦下；
+    // 键盘收起走返回键（Esc），在 `requestBack` 里先收面板。
+    const onPanelClick = (): void => closeStatistics()
+    panelEl?.addEventListener('click', onPanelClick)
     return () => {
+      panelEl?.removeEventListener('click', onPanelClick)
       cancelAnimationFrame(backgroundFrame)
       beatHandle?.detach()
       holdDriver?.dispose()
@@ -485,13 +600,26 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     brightness={$backgroundVisual.brightness}
     testid="results-background"
   />
+  <!-- 303：统计面板打开时背景压暗（官方 `FadeColour(Gray(0.5)) → Gray(0.4)`，`ResultsScreen.cs:465`；Gray 0.4 = 0.5 再乘 0.8，即黑色遮罩 0.2）。 -->
+  <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
 <main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
-  <div class="results-scroll" data-testid="results-scroll">
+  <div class="results-scroll" data-testid="results-scroll" bind:this={scrollEl}>
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
-    <article class="card" data-testid="results-card">
+    <!-- 303：成绩卡可点（官方 `ScorePanel.OnClick` → `PostExpandAction` 切换统计面板，`ResultsScreen.cs:136`）。读屏与键盘：`role="button"`、Enter / Space 切换、`aria-expanded`。 -->
+    <div
+      class="card"
+      data-testid="results-card"
+      role="button"
+      tabindex="0"
+      aria-expanded="false"
+      aria-controls="results-statistics-panel"
+      bind:this={cardEl}
+      onclick={toggleStatistics}
+      onkeydown={onCardKeydown}
+    >
       {#if beatmapInfo}
         <header class="card-info">
           <p class="info-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
@@ -586,19 +714,28 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {#if playedOnText !== null}
         <p class="played-on" data-testid="results-played-on">{playedOnText}</p>
       {/if}
-    </article>
+    </div>
 
-    <div class="stats-area">
+    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
+         默认 `visibility: hidden` 且 `inert`（官方 `StartHidden`），开合见脚本里的 `openStatistics` / `closeStatistics`。点面板的空白处收起（官方 `StatisticsPanel.OnClick`）。
+         项目的顺序照官方 osu 的 `CreateStatisticsForScore`：判定分布、命中位置热力图、统计（平均偏差与 UR 两列）。 -->
+    <section
+      class="statistics-panel"
+      id="results-statistics-panel"
+      data-testid="results-statistics"
+      aria-label={t(ResultsStrings.statisticsHeading)}
+      inert
+      bind:this={panelEl}
+    >
+      <div class="stat-items">
       {#if statsUnavailable}
-        <section class="panel" data-testid="results-stats-unavailable">
-          <h2>{t(ResultsStrings.statisticsHeading)}</h2>
+        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-unavailable">
           <p class="empty-note">{statsUnavailable}</p>
-        </section>
+        </StatisticItem>
       {/if}
 
       {#if showTimingStats}
-        <section class="panel" data-testid="results-timing-stats">
-          <h2>{t(ResultsStrings.hitDistributionHeading)}</h2>
+        <StatisticItem title={t(ResultsStrings.hitDistributionHeading)} testid="results-timing-stats">
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
               {#each histogramBars as bar, i (i)}
@@ -621,27 +758,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                 </span>
               {/each}
             </div>
-            <div class="timing-numbers">
-              <div class="timing-item">
-                <span class="timing-title">Unstable Rate <small class="timing-abbr">UR</small></span>
-                <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
-                <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
-              </div>
-              <div class="timing-item">
-                <span class="timing-title">Average Hit Error <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
-                <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
-                <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
-              </div>
-            </div>
           {:else}
             <p class="empty-note" data-testid="results-timing-empty">{t(ResultsStrings.timingEmpty)}</p>
           {/if}
-        </section>
+        </StatisticItem>
       {/if}
 
       {#if showHeatmap && heatmapGrid}
-        <section class="panel" data-testid="results-heatmap-panel">
-          <h2>{t(ResultsStrings.heatmapHeading)}</h2>
+        <StatisticItem title={t(ResultsStrings.heatmapHeading)} testid="results-heatmap-panel">
           {#if heatmapMax > 0}
             <div
               class="heatmap"
@@ -664,16 +788,35 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
           {:else}
             <p class="empty-note" data-testid="results-heatmap-empty">{t(ResultsStrings.heatmapEmpty)}</p>
           {/if}
-        </section>
+        </StatisticItem>
+      {/if}
+
+      {#if showTimingStats && histogramMax > 0}
+        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-statistics-table">
+          <!-- 303：官方 `SimpleStatisticTable(2, [AverageHitError, UnstableRate])`：平均偏差在左列，UR 在右列，中间一条细竖线（`SimpleStatisticTable.cs:97-118`）。 -->
+          <div class="timing-numbers">
+            <div class="timing-item">
+              <span class="timing-title">Average Hit Error <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
+              <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
+              <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
+            </div>
+            <span class="timing-divider" aria-hidden="true"></span>
+            <div class="timing-item">
+              <span class="timing-title">Unstable Rate <small class="timing-abbr">UR</small></span>
+              <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
+              <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
+            </div>
+          </div>
+        </StatisticItem>
       {/if}
 
       {#if showEmptyStatsNotice}
-        <section class="panel" data-testid="results-stats-empty">
-          <h2>{t(ResultsStrings.statisticsHeading)}</h2>
+        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-empty">
           <p class="empty-note">{t(ResultsStrings.catchNoStats)}</p>
-        </section>
+        </StatisticItem>
       {/if}
-    </div>
+      </div>
+    </section>
   </div>
 
   <!-- 底栏按钮的悬停 / 点击音（44 段 D 普查补行）：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`GrayButton` ← `OsuAnimatedButton`，`Button` 样本集，
@@ -729,14 +872,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    *  - `main` 全宽、占满视口高，纵向两行：上行是可滚动的内容，下行是底栏。底栏是 grid 的固定行（官方 `:150-153`、`:177` 的 AutoSize 行），
    *    所以永远在视口底部，不随内容滚走。
    *  - 成绩卡宽 360 = 官方 `ScorePanel.EXPANDED_WIDTH`（`ScorePanel.cs:41`），卡居中（官方 `ScorePanelList` 的 `Anchor.Centre`，`:85-88`）。
-   *  - 卡下的统计区两侧留 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`），统计区不再封顶：删去了票 43 留下的
-   *    `max-width: 640px`（票 46e 第一阶段审查 Q2 裁定：官方结算页没有屏幕级宽度封顶）。
+   *  - 统计面板（303 起照官方 `StatisticsPanel`）默认隐藏，展开时卡移到左侧 30 = `SIDE_PADDING`（`StatisticsPanel.cs:34`），面板的内容从 420 起、右留 30；
+   *    面板不再封顶：删去了票 43 留下的 `max-width: 640px`（票 46e 第一阶段审查 Q2 裁定：官方结算页没有屏幕级宽度封顶）。
    *  ⚠️ `#app` 是 `display: grid; place-items: center`（`src/app.css`）：`main` 的 `width: 100%` 与 `height: 100vh` 是让它真的占满视口的
    *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。
    *
    * 尺寸单位（46c）：结算页在屏幕栈里（屏幕层），进入时工具栏显示（`OsuScreen.HideOverlaysOnEnter` 缺省为假），一个官方单位是全局 `--u`。
    * 本页与它的两个子组件（`AccuracyCircle`、`StatisticDisplay`）里的长度一律 `calc(var(--u) * 单位数)`：有官方常量的写出处；
-   * 没有的（卡下的统计区是本仓补充，官方 `StatisticsPanel` 是另一种版式）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），
+   * 没有的（统计面板里的直方图高、热力图边长等是本仓值，官方的图高是 250）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），
    * 与官方元素同比。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
   /* 99：谱面背景。绝对定位铺满、不占网格格子、不接收指针；`z-index: -1` 落在结算内容之下（`<main>` 不建层叠上下文，见 `SongSelect.svelte` 的 `.ss-background`）。 */
@@ -779,6 +922,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   /* 两侧 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`）；上 12、下 32 是本仓值。 */
   .results-scroll {
+    position: relative;
     min-height: 0;
     overflow-y: auto;
     padding: calc(var(--u) * 12) calc(var(--u) * 30) calc(var(--u) * 32);
@@ -787,15 +931,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
    * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
    * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
-  .results-scroll::-webkit-scrollbar {
+  /* 303：统计面板的滚动条与结算页的同一套（面板项目超出 720 高时在它里面滚）。 */
+  .results-scroll::-webkit-scrollbar,
+  .statistics-panel::-webkit-scrollbar {
     width: calc(var(--u) * 16);
   }
 
-  .results-scroll::-webkit-scrollbar-track {
+  .results-scroll::-webkit-scrollbar-track,
+  .statistics-panel::-webkit-scrollbar-track {
     background: transparent;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb {
+  .results-scroll::-webkit-scrollbar-thumb,
+  .statistics-panel::-webkit-scrollbar-thumb {
     min-height: calc(var(--u) * 30);
     border: calc(var(--u) * 3) solid transparent;
     border-radius: 999px;
@@ -803,23 +951,58 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background-clip: content-box;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb:hover {
+  .results-scroll::-webkit-scrollbar-thumb:hover,
+  .statistics-panel::-webkit-scrollbar-thumb:hover {
     background: var(--gray-50) content-box;
     background-clip: content-box;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb:active {
+  .results-scroll::-webkit-scrollbar-thumb:active,
+  .statistics-panel::-webkit-scrollbar-thumb:active {
     background: var(--hud-accent) content-box;
     background-clip: content-box;
   }
 
+  /* 303：成绩卡在滚动区里居中（原位）。展开统计时脚本用 Web Animations 把它移到左侧 30u（`moveCard`），盖在统计面板之上。 */
   .card {
+    position: relative;
+    z-index: 1;
     width: var(--results-content-width);
     margin: 0 auto calc(var(--u) * 32);
+    cursor: pointer;
   }
 
-  .stats-area {
-    width: 100%;
+  .card:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: calc(var(--u) * 4);
+  }
+
+  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块），内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
+   * 默认隐藏（`visibility`、`opacity`），开合时脚本用 Web Animations 改它们；隐藏时 `inert`，焦点与读屏都碰不到。 */
+  .statistics-panel {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    padding: calc(var(--u) * 53) calc(var(--u) * 30) calc(var(--u) * 15) calc(var(--u) * 420);
+    overflow-y: auto;
+    text-align: left;
+    visibility: hidden;
+    opacity: 0;
+  }
+
+  /* 项目之间：官方 `FillFlowContainer.Spacing = (30, 10)`，竖向 10；每项外框另有 5 的外边距（见 `StatisticItem.svelte`）。 */
+  .stat-items {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 10);
+  }
+
+  /* 背景压暗（官方背景的 `FadeColour`）：黑色遮罩，透明度由脚本的 Web Animations 改。 */
+  .rs-dim {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
   }
 
   /* 冻结契约：文本本身从第一帧起就是终值，这里只用透明度/位移/缩放做入场，不碰任何文字节点。
@@ -956,20 +1139,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     color: var(--text-secondary);
   }
 
-  .panel {
-    text-align: left;
-    margin: 0 auto calc(var(--u) * 24);
-    padding: calc(var(--u) * 16) calc(var(--u) * 20);
-    border: 1px solid var(--border-default);
-    border-radius: calc(var(--u) * 12);
-  }
-
-  .panel h2 {
-    margin: 0 0 calc(var(--u) * 12);
-    font-size: calc(var(--u) * 16);
-    color: var(--text-secondary);
-  }
-
   .histogram {
     display: flex;
     align-items: flex-end;
@@ -994,10 +1163,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），
    * 缩写或中文释义放在全称旁边。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。 */
+  /* 303：两列（官方 `SimpleStatisticTable(2, …)`，列距 30，`SimpleStatisticTable.cs:68`）：平均偏差在左，UR 在右，中间一条细竖线。 */
   .timing-numbers {
-    display: flex;
-    justify-content: space-around;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    column-gap: calc(var(--u) * 30);
     margin-top: calc(var(--u) * 12);
+  }
+
+  /* 官方 `Spacer`：宽 3、圆角 2，整列高（`SimpleStatisticTable.cs:103-116`）。 */
+  .timing-divider {
+    width: calc(var(--u) * 3);
+    border-radius: calc(var(--u) * 2);
+    background: var(--border-default);
   }
 
   .timing-item {

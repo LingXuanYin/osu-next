@@ -148,6 +148,10 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   //
   // ⇒ 断言收敛到**本机真正可信的部分**：UR 是个有限数、且小到与"全 Great"自洽
   //（Great 窗口量级 80ms ⇒ 标准差远小于它）；平均偏差没有系统性偏置。
+  // 303：统计面板默认隐藏，先点已展开的成绩卡把它展开（官方 `ScorePanel.OnClick` → `StatisticsPanel` 切换，`ResultsScreen.cs:136`）。
+  //   原值：统计区随结算页出现即可见（无点击）→ 新值：先点卡，再断言统计面板可见；理由：官方 `StatisticsPanel` 的 `StartHidden`（`:45`）。
+  await page.getByTestId('results-card').click()
+  await expect(page.getByTestId('results-statistics')).toBeVisible()
   await expect(page.getByTestId('results-histogram')).toBeVisible()
 
   const urText = await page.getByTestId('results-unstable-rate').textContent()

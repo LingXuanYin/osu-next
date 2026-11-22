@@ -1,6 +1,7 @@
 // 121（C-01、F-07）：结算页的返回键判定。官方 `GlobalAction.Back`（`GlobalActionContainer.cs:96-97`：Escape、ExtraMouseButton1）→
-// `OsuGame.cs:1379-1386` handleBackButton → `ResultsScreen.OnBackButton()`（`ResultsScreen.cs:427-436`）只在统计面板开着时先收面板；
-// 本仓的统计在卡下同页显示，没有可收起的面板，所以命中就退出结算页。键位读 `keybinds.ts` 的 general 槽 `back`（与暂停层的返回键同一份），修饰键精确相等。
+// `OsuGame.cs:1379-1386` handleBackButton → `ResultsScreen.OnBackButton()`（`ResultsScreen.cs:427-436`）只在统计面板开着时先收面板。
+// 303 起本仓的统计面板可收起，「先收面板、再退出」在 `Results.svelte` 的 `requestBack` 里做；这里只判断这一下按键是不是返回键。
+// 键位读 `keybinds.ts` 的 general 槽 `back`（与暂停层的返回键同一份），修饰键精确相等。
 
 import { resolveGlobalBindings, slotMatchesExactModifiers, type GlobalShortcutOverrides, type PhysicalKey } from '../../settings/keybinds.ts'
 

@@ -301,19 +301,38 @@ export async function globalProbe(page: Page): Promise<{ pending: boolean; diffK
  * 等全局选中落定：先让每帧合并槽里排着的遍历执行（遍历键进槽、下一帧才处理，一进来就看 `pending` 会在动作还没被处理时返回），
  * 再等 `data-global-pending="false"`；给了 `expectedDiffKey` 时还要等 `data-global-diff-key` 等于它（点行的 helper 都传期望值）。
  * 只用在真实 rAF 的页面上；注入了帧源的用例由用例自己推帧（`stepFrames`）。
+ * 289：等不到时不只报「waitForFunction 超时」，把两个探针、期望键与轮播选中（`.ss-row.active` 的键）写进错误消息：
+ * 「待决一直为真」（防抖不到点）、「待决已清但全局不是期望行」（被别的写入口改走）、「轮播选中都不是期望行」（点击没生效）三种红一眼分得开。
  */
 export async function globalSettled(page: Page, expectedDiffKey?: string): Promise<void> {
   await frames(page, 2)
-  await page.waitForFunction(
-    (expected) => {
-      const main = document.querySelector('[data-testid="song-select"]')
-      if (!main) return false
-      if (main.getAttribute('data-global-pending') !== 'false') return false
-      return expected === undefined || main.getAttribute('data-global-diff-key') === expected
-    },
-    expectedDiffKey,
-    { timeout: 15_000 },
-  )
+  try {
+    await page.waitForFunction(
+      (expected) => {
+        const main = document.querySelector('[data-testid="song-select"]')
+        if (!main) return false
+        if (main.getAttribute('data-global-pending') !== 'false') return false
+        return expected === undefined || main.getAttribute('data-global-diff-key') === expected
+      },
+      expectedDiffKey,
+      { timeout: 15_000 },
+    )
+  } catch (err) {
+    const seen = await page
+      .evaluate(() => {
+        const main = document.querySelector('[data-testid="song-select"]')
+        return {
+          pending: main?.getAttribute('data-global-pending') ?? '（没有选歌页）',
+          diffKey: main?.getAttribute('data-global-diff-key') ?? '',
+          active: [...document.querySelectorAll('.ss-row.active')].map((r) => r.getAttribute('data-diff-key') ?? '?'),
+        }
+      })
+      .catch(() => null)
+    const detail = seen
+      ? `data-global-pending=${seen.pending}，data-global-diff-key=${JSON.stringify(seen.diffKey)}，期望=${JSON.stringify(expectedDiffKey ?? '（任意）')}，轮播选中=${JSON.stringify(seen.active)}`
+      : '页面读不到探针'
+    throw new Error(`全局选中 15 s 内没有落定：${detail}`, { cause: err })
+  }
 }
 
 /** 一行的全局键（行上的 `data-diff-key` 探针）。 */

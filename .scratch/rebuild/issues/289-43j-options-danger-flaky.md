@@ -1,6 +1,6 @@
 # 289：`43j-songselect-mods-panel.spec.ts:1364`（OPTIONS-DANGER）远端偶发红，`selectDifficulty` 等 `globalSettled` 超时
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（测试稳定性，或产品回归，待定） · **区域**：选歌页全局选中 / 43j
 **来源**：284（c-ssclick，2026-11-19）回归中发现，见 `close-2026-11-14/c-ssclick.md:36` 与 `c-ssclick/284/43j-*-summary.txt`。
@@ -38,3 +38,7 @@
 - [ ] 43j、43m-c、43m 键盘遍历、43o、43d、43h、284、43g 远端全绿；43j OPTIONS-DANGER ×10 全绿。
 
 **Out of scope:** 防抖常数；选歌页渲染长帧（270 / 288）。
+
+## Comments
+
+- 2026-11-23 leader 关票：并入集成分支 `4228ed4c9`。c-diag289 已合并。原因（C 类）：点集合面板后，轮播滚动居中期间目标行还在移动，点击落点偏移；293 之前偶尔落在行内的收藏钮上，点击被吞掉。改动只在 helper：`selectDifficulty` 点之前等目标行停稳（`rowStill`，有上限）；`clickUnlessSelected` 点完确认这一行已是轮播选中，否则报错并写明点击落点。证据：落点读数和 9 份历史现场；把吞点击的按钮人为加回去，远端 3/3 红在新断言上；最终版本上 OPTIONS-DANGER ×10 全绿，8 份 spec 回归 148 条全过，43d 连点 ×5 全绿。在当前代码上，等行停稳是预防性的。报告：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-diag289.md`。

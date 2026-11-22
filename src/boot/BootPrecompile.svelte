@@ -18,7 +18,7 @@
   import { stageFit } from '../design/screenUnits.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
-  import { LOGO_BAR_RATIO, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
+  import { LOGO_CANVAS_EXTENT, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
 
   // 分组挂（官方 `ShaderPrecompiler`：「每个绘制帧只编一个，编译之间尽量画几帧」，`Loader.cs:114-116`）：浏览器里编译粒度管不到单个程序，
   // 按组来——每组第一次光栅完（`bootPrecompileInPage.ts` 等这组 CSS 动画 ready）再挂下一组，编译之间合成器能出帧，加载圈（265）不会整段停住。
@@ -37,8 +37,9 @@
   /** 主菜单球径（px），同 `SharedLogo` 停稳时的直径。 */
   const diameter = MAIN_MENU_LOGO_DIAMETER * liveMenuUnit()
   const ballShadow = `var(--shadow-inset-highlight), 0 0 ${0.2 * diameter}px hsl(0 0% 0% / 0.35), 0 0 ${0.45 * diameter}px hsl(0 0% 0% / 0.35)`
-  /** 频谱环（285 起是画布，`LogoVisualiser.svelte`）：同一画法画一帧，3 轮、条长取中等振幅，`lighter` 相加。 */
-  const VISUALISER_EXTENT = 0.5 + LOGO_BAR_RATIO
+  /** 频谱环（285 起是画布，`LogoVisualiser.svelte`）：同一画法画一帧，3 轮、条长取中等振幅，`lighter` 相加。
+   *  画布半宽与主菜单共用 `LOGO_CANVAS_EXTENT`（305），两处的画布尺寸因此一致。 */
+  const VISUALISER_EXTENT = LOGO_CANVAS_EXTENT
   function paintVisualiser(canvas: HTMLCanvasElement): void {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
