@@ -52,7 +52,8 @@ export const LOGO_BAR_RATIO = BAR_LENGTH / (LOGO_SCALE_ADJUST * LOGO_REFERENCE_S
  *  条尖画到振幅之外（305）。取 1.3 的依据（305；单测见 `logoVisualiser.test.mts`，测量记录见仓库内
  *  `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-viz305/`）：对 |x| ≤ 1 的输入，第 0 根的读数上界是 2，
  *  第 128 根是 √2，第 64、192 根约 1.307，其余根不超过 1.282；6 首测试谱面（3 首有 kiai）的 21.8k 次 kiai 更新里，
- *  第 0–2 根最大 1.12，没有一次超过 1.3。 */
+ *  第 0–2 根最大 1.12，没有一次超过 1.3。这句话的前提是样本里只有 2 首谱面有实质 kiai（第三首只有 152 次 kiai 更新），
+ *  样本不足，不能外推到其它谱面。 */
 export const LOGO_MAX_DRAW_AMPLITUDE = 1.3
 /** 画布半宽 ÷ 球径 = 球半径 + 最大绘制振幅的条长：`0.5 + LOGO_BAR_RATIO × LOGO_MAX_DRAW_AMPLITUDE`。主菜单与启动预编共用这一个数。 */
 export const LOGO_CANVAS_EXTENT = 0.5 + LOGO_BAR_RATIO * LOGO_MAX_DRAW_AMPLITUDE

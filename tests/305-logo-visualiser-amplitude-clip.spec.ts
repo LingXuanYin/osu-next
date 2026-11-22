@@ -7,7 +7,12 @@
 // 判据是页面截图（`page.screenshot()` 解码），不读画布内部：祖先层的裁切也要能被它抓到。
 //   · 探针把五根条都设成取值上限的长度；五根落在同一条屏幕径向线上（探针注释里那五条线中的一条），叠成一根；
 //   · 沿这根条的径向，尖端往里 2 CSS px、垂直于径向 ±1.5 CSS px 的几个点上，「有条 − 无条」的亮度增量要够大；
-//   · 同一条线上取振幅 0.9 作正对照：它的尖端在改前的画布里也在，证明采样位置与探针都对。
+//   · 同一条线上取振幅 0.9 作正对照：它的尖端在改前的画布里也在，证明采样位置与探针都对；
+//   · 无条底先等稳：连续两张无条图在采样点上的亮度差不超过 `BASELINE_TOLERANCE` 才拿来用；
+//   · 基线复核：无条截图在有条截图之后再拍一张，它与第一张在两个采样位置上的亮度差超过容差，报「基线不稳」，不报「被裁」。
+// 量之前隐去侧翼闪光 `.mm-flash`（`MainMenu.svelte`：左右各约 200u 宽的边条，`--flash-alpha` 每帧随音频变）：它盖住条尖被裁的
+// 那一段（左缘 x 约 72–195），在无条的两张图之间会让采样点亮度变化约 3 级（诊断中实测：隐去后 12 张无条图逐点完全相同）。
+// 隐去只改 e2e 的样式，产品代码不动。
 // 取值与条长系数逐字写死在本文件（与 05b 的 `EXPECTED_BAR_RATIO` 同一做法）：产品常量改了，这里不跟着改。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -26,9 +31,15 @@ const CAP_AMPLITUDE = 1.3
 const BAR_RATIO = 600 / (0.94 * 460)
 /** 「有条 − 无条」的亮度（三通道均值）增量门槛。五根叠加的满曝光约 127，这里取远低于它的 20。 */
 const VISIBLE_DELTA = 20
+/** 无条底的容差（三通道均值的亮度差）：两张无条图在采样点上的差超过它，这张底就不稳，不能拿来量裁切。 */
+const BASELINE_TOLERANCE = 6
+/** 等底稳住最多拍几张截图。 */
+const SETTLE_MAX_FRAMES = 8
 
 const SCOPE = '[data-testid="shared-logo"]'
 const BALL = `${SCOPE} [data-testid="menu-logo"]`
+/** 侧翼闪光（左右两条，`MainMenu.svelte` 的 `.mm-flash`）：亮度随音频每帧变，量尖端时隐去。 */
+const SIDE_FLASH = '.mm-flash'
 /** 探针第 0 轮、第 160 号条：屏幕上那根径向线。 */
 const PROBE_J = 0
 const PROBE_I = 160
@@ -73,23 +84,51 @@ function lum(img: DecodedPng, x: number, y: number): number {
   return (r + g + b) / 3
 }
 
-/** 尖端采样点附近、垂直于径向 ±1.5 CSS px（步长 0.5）的几个点上，「有条 − 无条」亮度增量的最大值。落在截图外的点不计。 */
-function tipDelta(withBar: DecodedPng, withoutBar: DecodedPng, ray: Ray, dpr: number): number {
+/** 尖端采样点附近、垂直于径向 ±1.5 CSS px（步长 0.5）的截图像素坐标。落在截图外的点不计。 */
+function tipPixels(ray: Ray, dpr: number, img: DecodedPng): Pt[] {
   const len = Math.hypot(ray.tip.x - ray.root.x, ray.tip.y - ray.root.y)
   const ux = (ray.tip.x - ray.root.x) / len
   const uy = (ray.tip.y - ray.root.y) / len
   const p = tipSample(ray)
-  let best = Number.NEGATIVE_INFINITY
+  const out: Pt[] = []
   for (const s of [-1.5, -1, -0.5, 0, 0.5, 1, 1.5]) {
     const x = Math.floor((p.x - s * uy) * dpr)
     const y = Math.floor((p.y + s * ux) * dpr)
-    if (x < 0 || y < 0 || x >= withBar.width || y >= withBar.height) continue
-    best = Math.max(best, lum(withBar, x, y) - lum(withoutBar, x, y))
+    if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue
+    out.push({ x, y })
   }
+  return out
+}
+
+/** 尖端采样点上「有条 − 无条」亮度增量的最大值（有符号：只有它大于 0 才说明有条的那一侧更亮）。 */
+function tipDelta(withBar: DecodedPng, withoutBar: DecodedPng, ray: Ray, dpr: number): number {
+  let best = Number.NEGATIVE_INFINITY
+  for (const { x, y } of tipPixels(ray, dpr, withBar)) best = Math.max(best, lum(withBar, x, y) - lum(withoutBar, x, y))
   return best
 }
 
+/** 尖端采样点上两张图亮度差的绝对值的最大值（无符号：基线用，任一方向的漂移都算）。 */
+function tipAbsDiff(a: DecodedPng, b: DecodedPng, ray: Ray, dpr: number): number {
+  let best = 0
+  for (const { x, y } of tipPixels(ray, dpr, a)) best = Math.max(best, Math.abs(lum(a, x, y) - lum(b, x, y)))
+  return best
+}
+
+/** 无条底等稳：连续两张无条图在每个采样位置上都差不超过容差，才算稳。返回用来量的那一张、截图张数与是否稳住。 */
+async function settleBaseline(page: Page, rays: Ray[], dpr: number): Promise<{ img: DecodedPng; frames: number; stable: boolean }> {
+  let prev = decodePng(await page.screenshot())
+  for (let frames = 2; frames <= SETTLE_MAX_FRAMES; frames++) {
+    const next = decodePng(await page.screenshot())
+    const drift = Math.max(...rays.map((r) => tipAbsDiff(prev, next, r, dpr)))
+    if (drift <= BASELINE_TOLERANCE) return { img: next, frames, stable: true }
+    prev = next
+  }
+  return { img: prev, frames: SETTLE_MAX_FRAMES, stable: false }
+}
+
 test('305：主菜单频谱环的画布容纳振幅 1.3 的条尖（尖端在截图里看得见，改前被画布边裁平）', async ({ page }) => {
+  // 每张截图在远端约 1.5 s，无条底等稳最多 8 张，加上有条与复核的几张，默认 30 s 不留余量。
+  test.setTimeout(60_000)
   const errors = collectPageErrors(page)
   await installVisualiserBarReader(page)
   // 实时时钟导航（与 05b、134 同一做法）。假时钟（`gotoMenuFrozen`）里 rAF 与定时器都停着：本机跑出的现象是 toHaveCount
@@ -100,6 +139,8 @@ test('305：主菜单频谱环的画布容纳振幅 1.3 的条尖（尖端在截
   // 动画停在起点、逐帧晃动的 logo 变换停在恒等：有条与无条两张图看的是同一个几何。
   await page.addStyleTag({ content: '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; }' })
   await holdLogoMotion(page)
+  // 侧翼闪光随音频每帧变亮暗、又盖住条尖被裁的那一段（见文件头）：隐去它，无条的两张图才是同一个底。
+  await page.addStyleTag({ content: `${SIDE_FLASH} { visibility: hidden !important; }` })
 
   const ball = await page.locator(BALL).boundingBox()
   expect(ball, '球的几何取不到').not.toBeNull()
@@ -107,10 +148,8 @@ test('305：主菜单频谱环的画布容纳振幅 1.3 的条尖（尖端在截
   const viewport = page.viewportSize()!
   const dpr = await page.evaluate(() => window.devicePixelRatio)
 
-  await setAmplitude(page, 0, diameter)
-  const without = decodePng(await page.screenshot())
-
   // 取值上限：先核对几何（探针换到屏幕上的条长 = 振幅 × D × BAR_RATIO；条根在球边，半径 D/2），再量尖端。
+  // 几何只看探针，与截图无关，所以先取齐两条线的尖端，好用它们选采样点。
   await setAmplitude(page, CAP_AMPLITUDE, diameter)
   const cap = await ringBar(page)
   const capLenPx = Math.hypot(cap.tip.x - cap.root.x, cap.tip.y - cap.root.y) / cap.scale
@@ -125,15 +164,49 @@ test('305：主菜单频谱环的画布容纳振幅 1.3 的条尖（尖端在截
     capSample.x >= 0 && capSample.y >= 0 && capSample.x < viewport.width && capSample.y < viewport.height,
     '取值上限的尖端落在视口之外，判据失效（先挪布局，不改判据）',
   ).toBe(true)
-  const withCap = decodePng(await page.screenshot())
-  const deltaCap = tipDelta(withCap, without, cap, dpr)
-
   // 正对照：同一条线上振幅 0.9 的尖端，改前改后都在画布里，必须看得见。
   await setAmplitude(page, 0.9, diameter)
   const control = await ringBar(page)
-  const withControl = decodePng(await page.screenshot())
-  const deltaControl = tipDelta(withControl, without, control, dpr)
 
+  // 无条底：先等稳（两张相邻无条图在两个采样位置上都不超过容差），再拿来当底。
+  await setAmplitude(page, 0, diameter)
+  const settled = await settleBaseline(page, [cap, control], dpr)
+  const without = settled.img
+
+  await setAmplitude(page, CAP_AMPLITUDE, diameter)
+  const withCap = decodePng(await page.screenshot())
+  await setAmplitude(page, 0.9, diameter)
+  const withControl = decodePng(await page.screenshot())
+
+  // 基线复核：有条截图之后再拍一张无条图，与底比较。两张无条图在两个采样位置上都要稳定，才说明量到的增量来自条本身。
+  await setAmplitude(page, 0, diameter)
+  const without2 = decodePng(await page.screenshot())
+
+  const deltaCap = tipDelta(withCap, without, cap, dpr)
+  const deltaControl = tipDelta(withControl, without, control, dpr)
+  const baselineCap = tipAbsDiff(without, without2, cap, dpr)
+  const baselineControl = tipAbsDiff(without, without2, control, dpr)
+  const baselineDiff = Math.max(baselineCap, baselineControl)
+  // 读数先于任何可能抛出的断言写进 annotations（JSON 报告里看得到），同一行也打到控制台（.log 里看得到）。
+  const reading =
+    `305 读数：deltaCap=${deltaCap.toFixed(1)} deltaControl=${deltaControl.toFixed(1)} baselineDiff=${baselineDiff.toFixed(1)}` +
+    `（cap ${baselineCap.toFixed(1)} / control ${baselineControl.toFixed(1)}）settleFrames=${settled.frames} settled=${settled.stable}`
+  console.log(reading)
+  test.info().annotations.push(
+    { type: 'deltaCap', description: deltaCap.toFixed(1) },
+    { type: 'deltaControl', description: deltaControl.toFixed(1) },
+    { type: 'baselineDiff', description: baselineDiff.toFixed(1) },
+    { type: 'settleFrames', description: String(settled.frames) },
+  )
+
+  expect(
+    settled.stable,
+    `基线不稳：${SETTLE_MAX_FRAMES} 张无条截图没有两张相邻的稳定在容差 ${BASELINE_TOLERANCE} 之内：不是画布裁切，先查底上的漂移来源`,
+  ).toBe(true)
+  expect(
+    baselineDiff,
+    `基线不稳：两张无条截图（中间隔一张有条图）在尖端采样点上的亮度差 ${baselineDiff.toFixed(1)}（应 ≤ ${BASELINE_TOLERANCE}）：不是画布裁切，先查底上的漂移来源`,
+  ).toBeLessThanOrEqual(BASELINE_TOLERANCE)
   expect(
     deltaControl,
     `正对照（振幅 0.9）的尖端增量只有 ${deltaControl.toFixed(1)}，采样位置或探针不对`,
