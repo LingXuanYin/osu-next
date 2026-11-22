@@ -10,7 +10,7 @@
 // 三条：
 //   1. 首访（无痕、没有预编记录）：两处「第一次」各自新编的程序不超过上限；预编跑过并记下了本构建的标识。
 //   2. 回访（存量 spec 的预置：记录是本构建）：不预编。顺带证明预置的标识与页内算的一致——对不上的话，所有存量 spec 都会走首访预编。
-//   3. 普通 profile（`launchPersistentContext`，GPU 程序磁盘缓存跨启动保留）第二次打开：片头时刻不晚于「从来不预编」的浏览器，成对读。
+//   3. 普通 profile（`launchPersistentContext`，GPU 程序磁盘缓存跨启动保留）第二次打开：每对（首访预编 − 从来不预编）片头时刻之差的中位数不超过阈值，成对读。
 //
 // 量法（1）：每条用例自己起一个新浏览器（GPU 程序缓存跟浏览器进程走，见 243 / 253），从导航之前录 trace，数 GPU 进程里的 `shader_compile`
 // （`disabled-by-default-skia.shaders`）落在各时间窗里的个数。时间窗的起点是页内 `performance.mark`（主菜单出现由页内 MutationObserver 打点）。
@@ -32,9 +32,15 @@ import { BOOT_PRECOMPILE_MARKS, BOOT_PRECOMPILE_RECORD } from '../src/boot/bootP
 const LIMIT = { 'F-N4': 5, 'A-N1': 14 } as const
 /** 每处动作之后数多长（ms）。改前的编译都落在动作后 1.1 s 之内（254 `AN1-FN3-FN4.txt`）。 */
 const WINDOW_MS = 1500
-/** 普通 profile 第二次打开，片头时刻（中位数）允许比「从来不预编」晚多少（ms）：抖动余量。改前的 v1（每次都预编）晚约 1200 ms。 */
-const PAIRED_TOLERANCE_MS = 150
-const PAIRS = 3
+/**
+ * 普通 profile 第二次打开：每次运行的 PAIRS 对（首访预编的 profile − 从来不预编的 profile）片头时刻之差的中位数，允许的上限（ms）。
+ * 依据（远端 RTX 4090 D；推导与两个时段的数据在 `close-2026-11-14/c-flaky304.md`，原始读数在 `close-2026-11-14/c-flaky304/runs/`）：
+ * - 噪声：无回归时统计量的 σ。PAIRS=5 实测（同一时段，10 次运行）sd ≈ 98 ms，重采样也是 ≈ 98 ms（重采样时剔除一对片头 18.9 s 的离群读数）；阈值 ≥ 3σ ≈ 294 ms；
+ * - 位移：回归（记录写不下，第二次打开每次都预编）时统计量的中位数 D ≈ 711 ms（10 次，范围 576–836）；阈值 ≤ D/2 ≈ 356 ms；
+ * - 取 330 ms，在两者之间。PAIRS=3 时的两个时段（安静 σ≈73、较吵 σ≈119，D≈787）见报告。
+ */
+const PAIRED_TOLERANCE_MS = 330
+const PAIRS = 5
 
 const CATEGORIES = ['blink.user_timing', 'disabled-by-default-skia.shaders']
 
@@ -241,7 +247,7 @@ async function openProfile(testInfo: TestInfo, dir: string, seed: 'none' | 'prec
 }
 
 test('260 普通 profile 第二次打开：片头时刻不晚于从来不预编的浏览器（成对读）', async ({}, testInfo) => {
-  test.setTimeout(240_000)
+  test.setTimeout(360_000)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ow260-profiles-'))
   const rows: Array<{ pre: [BootReading, BootReading]; never: [BootReading, BootReading] }> = []
   try {
@@ -265,7 +271,8 @@ test('260 普通 profile 第二次打开：片头时刻不晚于从来不预编�
     expect(r.never[0].precompileStart, '预置了记录的 profile 第一次打开不预编').toBeNull()
     expect(r.never[1].precompileStart).toBeNull()
   }
-  const pre = median(rows.map((r) => r.pre[1].intro ?? Infinity))
-  const never = median(rows.map((r) => r.never[1].intro ?? Infinity))
-  expect(pre, `第二次打开的片头时刻中位数：首访预编过的 ${pre} ms，从来不预编的 ${never} ms（每对 ${JSON.stringify(rows.map((r) => [r.pre[1].intro, r.never[1].intro]))}）`).toBeLessThanOrEqual(never + PAIRED_TOLERANCE_MS)
+  // 计时：每对之差（各取第二次打开的片头时刻，首访预编 − 从来不预编）的中位数，与阈值比。读数缺失的一对记为 +∞，不会被当成 0 放过。
+  const diffs = rows.map((r) => (typeof r.pre[1].intro === 'number' && typeof r.never[1].intro === 'number' ? r.pre[1].intro - r.never[1].intro : Infinity))
+  const shift = median(diffs)
+  expect(shift, `第二次打开的片头时刻：每对之差（首访预编 − 从来不预编）的中位数 ${shift} ms，阈值 ${PAIRED_TOLERANCE_MS} ms（每对 ${diffs.join(', ')}）`).toBeLessThanOrEqual(PAIRED_TOLERANCE_MS)
 })
