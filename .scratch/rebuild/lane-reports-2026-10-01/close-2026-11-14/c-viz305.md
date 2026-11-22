@@ -18,7 +18,7 @@
 - 代码、单测、截图三轮：完成。
 - 本机门禁：`npm run check` 在代码头 `dcd4609a6` 上退出 0（单测 9603 项，通过 9602，跳过 1，失败 0；tools 测试 9/9）。并入集成分支 `<pruned>` 后的合并头 `<pruned>` 上也退出 0，数字相同。两者的 `src`、`tests`、`tools` 逐字节相同（合并只改了票面）。
 - 本机 e2e（非门禁，本机无 GPU）：修后构建通过；修前构建的副本上尖端判据失败（增量 0.0 至 −2.0，应 ≥ 20），正对照 0.9 通过。这满足票面「改回旧比例，尖端判据变红」的本机版本。
-- 远端门禁：leader 于 22:31 修好上传（`<remote-runner> put` 改为分块），23:15 再修传输（`<remote-runner>` 改用 OpenSSH 10.5）后，本段于 22:49 重投的结果：`c-viz305-285-267-260-1` 6 / 6 通过；`c-viz305-red-3`（修前）退出 1，305 尖端断言按票面变红；`c-viz305-green-4`（代码头）42 / 42 通过，305 在内。43j-songselect-mods-panel 在 green-4 里没有跑（manifest 的行号选择器没有匹配到 test），已整文件重投 `c-viz305-43j-1`，结果待补。260 普通 profile 修前失败 1 次、修后通过 2 次。详见「远端」。
+- 远端门禁：leader 于 22:31 修好上传（`<remote-runner> put` 改为分块），23:15 再修传输（`<remote-runner>` 改用 OpenSSH 10.5）后，本段于 22:49 重投的结果：`c-viz305-285-267-260-1` 6 / 6 通过；`c-viz305-red-3`（修前）退出 1，305 尖端断言按票面变红；`c-viz305-green-4`（代码头）42 / 42 通过，305 在内。43j-songselect-mods-panel 在 green-4 里没有跑（manifest 的行号选择器没有匹配到 test），已整文件重投 `c-viz305-43j-1`：24 / 24 通过。260 普通 profile 修前失败 1 次、修后通过 2 次。详见「远端」。
 - 260 与 304：304 还没有并入集成头（`<pruned>` 里没有 304）。合并后要重跑 260；这次的 260 结果是 304 并入之前的判据。
 - 上限按 leader 的指示保持 1.3。
 
@@ -110,7 +110,7 @@ e2e 的阶段与视口：e2e 在 `initial` 阶段（菜单刚出现，球大、�
 | `c-viz305-red-3` | `558cd5b56`（红的临时提交：源码取 `60e46a99d`，测试取 `dcd4609a6`） | `manifest-red.txt`：305、267、260、285 | 退出 1，5 通过 / 2 失败 |
 | `c-viz305-green-4` | `dcd4609a6`（代码头） | `manifest-green.txt`：12 行，展开为 42 个 test | 退出 0，42 / 42 通过；43j 行号选择器无匹配，未跑 |
 | `c-viz305-285-267-260-1` | `dcd4609a6` | `manifest-285-267-260.txt`：285、267、260 | 退出 0，6 / 6 通过 |
-| `c-viz305-43j-1` | `dcd4609a6` | `manifest-43j.txt`：整个 `43j-songselect-mods-panel` spec | 23:53 投递，结果待补 |
+| `c-viz305-43j-1` | `dcd4609a6` | `manifest-43j.txt`：整个 `43j-songselect-mods-panel` spec | 退出 0，24 / 24 通过 |
 
 - 投递方式：经 ssh 到工作机，在主仓根目录执行 `bash <remote-runner-dir>/<remote-runner> <SHA> <清单> <标签>`，用 `run_in_background`，超时 7200000 ms。
 - 22:53 时六个槽位都有占用者（其他段的标签：perf270、results303、diag289、f6-307）。其中 13:55–14:02 与 17:49 起的几个，进程仍然存在，但时间戳较早，是否卡住要 leader 核对。本段不动锁。
@@ -120,7 +120,7 @@ e2e 的阶段与视口：e2e 在 `initial` 阶段（菜单刚出现，球大、�
 
 - `c-viz305-red-3`（修前源码）：305 的尖端增量断言失败（−88.7，应 ≥ 20）。它之前的几何断言与 0.9 正对照都执行并通过，所以是票面要的红。260 普通 profile 在修前也失败（三对中位数 1336 ms，上限 1192 ms）。267、285 A、285 B、260 首访与回访通过。
 - `c-viz305-285-267-260-1`（代码头 `dcd4609a6`）：6 个 test 全部通过。
-- `c-viz305-green-4`（代码头 `dcd4609a6`）：退出 0，42 个 test 全部通过（chunk 1：39；chunk 2：3）。305 尖端判据在这次通过（数值未打印）。43j-songselect-mods-panel 的两条选择器（`:1261`、`:1309`）落在 test「LOGO：Mods 浮层打开…」（`:1250`）的函数体内，没有匹配到任何 test，所以这个 spec 在 green-4 里没有跑。已整文件重投 `c-viz305-43j-1`，结果待补。
+- `c-viz305-green-4`（代码头 `dcd4609a6`）：退出 0，42 个 test 全部通过（chunk 1：39；chunk 2：3）。305 尖端判据在这次通过（数值未打印）。43j-songselect-mods-panel 的两条选择器（`:1261`、`:1309`）落在 test「LOGO：Mods 浮层打开…」（`:1250`）的函数体内，没有匹配到任何 test，所以这个 spec 在 green-4 里没有跑。已整文件重投 `c-viz305-43j-1`：退出 0，24 / 24 通过（含 `:1250` 的 LOGO 那条）。
 
 #### 数值，修前与修后并排
 
@@ -186,7 +186,7 @@ green 清单（12 个 spec）：`tests/305-logo-visualiser-amplitude-clip.spec.t
 ## 受影响面
 
 - 新增：`tests/305-logo-visualiser-amplitude-clip.spec.ts`（尖端像素判据）。
-- 存量（远端，见「远端」；285、267、260、05b 三个、43n、223、43j-logo-fade 已在 green-4 出结果；43j-songselect-mods-panel 整文件重投中）：285、267（主线程成本）、260（首访上限）、05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms（box 与 elementFromPoint）、43n-triangles、43j-songselect-mods-panel:1261 与 :1309（选歌页 box）、223-shared-logo-handoff-raster、43j-logo-fade-additive。
+- 存量（远端，见「远端」；285、267、260、05b 三个、43n、223、43j-logo-fade 已在 green-4 出结果；43j-songselect-mods-panel 整文件 24 / 24 通过）：285、267（主线程成本）、260（首访上限）、05b-menu-kiai-visualiser、05b-r11-blend-additive、05b-r11-d28-arms（box 与 elementFromPoint）、43n-triangles、43j-songselect-mods-panel:1261 与 :1309（选歌页 box）、223-shared-logo-handoff-raster、43j-logo-fade-additive。
 - 本机门禁：`npm run check` 在 `dcd4609a6` 上退出 0（`check-summary.txt`）。
 - impeccable：对改过的 `LogoVisualiser.svelte` 与 `BootPrecompile.svelte` 跑 `detect --json`，输出 `[]`。
 
