@@ -45,7 +45,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     CARD_COLLAPSE_MS,
     CARD_EASE_CSS,
     CARD_EXPAND_MS,
-    OUT_QUINT_CSS,
+    FADE_EASE_CSS,
     PANEL_FADE_IN_MS,
     PANEL_FADE_OUT_MS,
   } from './results/statisticsPanel.ts'
@@ -247,7 +247,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   function fadeTo(el: HTMLElement, key: 'panel' | 'dim', to: number, duration: number, onDone?: () => void): void {
     const from = parseFloat(getComputedStyle(el).opacity)
     statsTweens[key]?.cancel()
-    const anim = el.animate([{ opacity: from }, { opacity: to }], { duration, easing: OUT_QUINT_CSS, fill: 'forwards' })
+    const anim = el.animate([{ opacity: from }, { opacity: to }], { duration, easing: FADE_EASE_CSS, fill: 'forwards' })
     statsTweens[key] = anim
     anim.onfinish = () => {
       anim.cancel()
@@ -716,7 +716,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {/if}
     </div>
 
-    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距 420 / 30 / 53 / 15（`STATISTICS_PANEL_PADDING_U`）。
+    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
          默认 `visibility: hidden` 且 `inert`（官方 `StartHidden`），开合见脚本里的 `openStatistics` / `closeStatistics`。点面板的空白处收起（官方 `StatisticsPanel.OnClick`）。
          项目的顺序照官方 osu 的 `CreateStatisticsForScore`：判定分布、命中位置热力图、统计（平均偏差与 UR 两列）。 -->
     <section
@@ -977,7 +977,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     outline-offset: calc(var(--u) * 4);
   }
 
-  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块），内距 420 / 30 / 53 / 15（`STATISTICS_PANEL_PADDING_U`）。
+  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块），内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
    * 默认隐藏（`visibility`、`opacity`），开合时脚本用 Web Animations 改它们；隐藏时 `inert`，焦点与读屏都碰不到。 */
   .statistics-panel {
     position: absolute;

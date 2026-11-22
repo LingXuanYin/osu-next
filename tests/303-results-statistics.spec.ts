@@ -34,6 +34,11 @@ async function settleAnimations(page: Page): Promise<void> {
   })
 }
 
+/** 背景压暗层的当前不透明度（动画走完后就是终值）。 */
+async function dimOpacity(page: Page): Promise<number> {
+  return page.evaluate(() => parseFloat(getComputedStyle(document.querySelector<HTMLElement>('[data-testid="results-background-dim"]')!).opacity))
+}
+
 test('进入结算页统计不可见；点已展开的成绩卡展开面板：卡到左侧 30u，面板内距 420u / 30u / 53u / 15u', async ({ page }) => {
   test.setTimeout(240_000)
   const errors = collectPageErrors(page)
@@ -85,7 +90,7 @@ test('进入结算页统计不可见；点已展开的成绩卡展开面板：�
   expect(errors).toEqual([])
 })
 
-test('动画：展开 卡 400 ms OutElasticQuarter、面板 350 ms OutQuint；收起 卡 250 ms、面板 250 ms；采样值对得上官方公式', async ({ page }) => {
+test('动画：展开 卡 400 ms、面板 350 ms、压暗 400 ms；收起 卡、面板、压暗 250 ms；采样值对得上官方公式，压暗终值 0.2、收起后回到 0', async ({ page }) => {
   test.setTimeout(240_000)
   await reachResults(page, 303002)
   const card = page.getByTestId('results-card')
@@ -95,17 +100,22 @@ test('动画：展开 卡 400 ms OutElasticQuarter、面板 350 ms OutQuint；�
   const opening = await page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('[data-testid="results-card"]')!
     const panelEl = document.querySelector<HTMLElement>('[data-testid="results-statistics"]')!
+    const dimEl = document.querySelector<HTMLElement>('[data-testid="results-background-dim"]')!
     const info = (el: HTMLElement) =>
       el.getAnimations().map((a) => {
         const kf = (a.effect as KeyframeEffect).getKeyframes()
         return { duration: a.effect!.getTiming().duration, from: kf[0], to: kf[kf.length - 1] }
       })
-    return { card: info(card), panel: info(panelEl) }
+    return { card: info(card), panel: info(panelEl), dim: info(dimEl) }
   })
   const cardOpen = opening.card.find((a) => a.duration === 400)
   const panelOpen = opening.panel.find((a) => a.duration === 350)
   expect(cardOpen, '展开时卡应有一条 400 ms 的动画').toBeDefined()
   expect(panelOpen, '展开时面板应有一条 350 ms 的淡入').toBeDefined()
+  expect(
+    opening.dim.find((a) => a.duration === 400),
+    '展开时背景压暗应有一条 400 ms 的动画（官方 ResultsScreen.cs:465）',
+  ).toBeDefined()
 
   // 采样：暂停在 200 ms（t = 0.5），卡的 translateX 应等于 from + (to - from) × OutElasticQuarter(0.5)，面板的不透明度应等于 OutQuint(0.5)。
   const sampled = await page.evaluate(
@@ -135,19 +145,27 @@ test('动画：展开 卡 400 ms OutElasticQuarter、面板 350 ms OutQuint；�
   expect(Math.abs(s.x - wantX), `t=200ms 的卡位置 ${s.x}px 应为 ${wantX}px（OutElasticQuarter）`).toBeLessThanOrEqual(1)
   expect(Math.abs(s.o - outQuint(0.5)), `t=175ms 的面板不透明度 ${s.o} 应为 ${outQuint(0.5)}（OutQuint）`).toBeLessThanOrEqual(0.02)
   await settleAnimations(page)
+  const dimOpened = await dimOpacity(page)
+  expect(Math.abs(dimOpened - 0.2), `展开后背景压暗的终值应为 0.2（Gray 0.5 → 0.4），实际 ${dimOpened}`).toBeLessThanOrEqual(0.005)
 
   await card.click()
   const closing = await page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('[data-testid="results-card"]')!
     const panelEl = document.querySelector<HTMLElement>('[data-testid="results-statistics"]')!
+    const dimEl = document.querySelector<HTMLElement>('[data-testid="results-background-dim"]')!
     return {
       card: card.getAnimations().map((a) => a.effect!.getTiming().duration),
       panel: panelEl.getAnimations().map((a) => a.effect!.getTiming().duration),
+      dim: dimEl.getAnimations().map((a) => a.effect!.getTiming().duration),
     }
   })
   expect(closing.card, '收起时卡应有一条 250 ms 的动画').toContain(250)
   expect(closing.panel, '收起时面板应有一条 250 ms 的淡出').toContain(250)
+  expect(closing.dim, '收起时背景应有一条 250 ms 的恢复（官方 ResultsScreen.cs:489）').toContain(250)
   await expect(panel).toBeHidden()
+  await settleAnimations(page)
+  const dimClosed = await dimOpacity(page)
+  expect(Math.abs(dimClosed), `收起后背景压暗应回到 0，实际 ${dimClosed}`).toBeLessThanOrEqual(0.005)
 })
 
 test('Esc 先收面板，再按才退出结算页', async ({ page }) => {
@@ -250,4 +268,50 @@ test('统计项的几何与标题下划线：外框内距 5、圆角 10，项目
       expect(Math.abs(it.itemTop - prev.itemBottom - 20 * u), `${tag} 与上一项的外框间距应为 20u（5 + 10 + 5）`).toBeLessThanOrEqual(1)
     }
   })
+})
+
+test('底栏「返回」：面板开着时先收面板，结算页还在；再点才退出（与 Esc 同一条规则）', async ({ page }) => {
+  test.setTimeout(240_000)
+  await reachResults(page, 303006)
+  const panel = page.getByTestId('results-statistics')
+  await page.getByTestId('results-card').click()
+  await expect(panel).toBeVisible()
+
+  await page.getByTestId('results-back').click()
+  await expect(panel, '底栏「返回」应先收起统计面板').toBeHidden()
+  await expect(page.getByTestId('results'), '收面板的那一下不退出结算页').toBeVisible()
+
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('song-select'), '第二下「返回」才退出到选歌页').toBeVisible({ timeout: 20_000 })
+})
+
+test('入场中点卡：结算页的 main 还在入场缩放（`.enter`）时点卡，卡的左缘仍在 30u（±1u）', async ({ page }) => {
+  test.setTimeout(240_000)
+  const errors = collectPageErrors(page)
+  await reachResults(page, 303007)
+  // 点卡时入场动画必须还在跑，否则这条测的是入场之后的点卡，守不住 795259e8e 的修正。
+  const entering = await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="results"]')!.getAnimations().some((a) => a.playState === 'running'))
+  expect(entering, '点卡时结算页的入场动画应仍在跑').toBe(true)
+
+  // 用真实的鼠标点在卡的中央：不用 `locator.click()`，它会等卡稳定，也就等到入场走完了。
+  const box = await page.getByTestId('results-card').boundingBox()
+  expect(box, '结算页应有成绩卡').not.toBeNull()
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  await expect(page.getByTestId('results-statistics')).toBeVisible()
+  await settleAnimations(page)
+  await page.evaluate(() =>
+    Promise.all(document.querySelector<HTMLElement>('[data-testid="results"]')!.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  )
+
+  const g = await page.evaluate(() => {
+    const scroll = document.querySelector<HTMLElement>('[data-testid="results-scroll"]')!
+    const card = document.querySelector<HTMLElement>('[data-testid="results-card"]')!
+    return {
+      offset: card.getBoundingClientRect().left - scroll.getBoundingClientRect().left,
+      u: parseFloat(getComputedStyle(scroll).paddingLeft) / 30,
+    }
+  })
+  const offsetU = g.offset / g.u
+  expect(Math.abs(offsetU - 30), `入场中点卡后，卡的左缘应在 30u，实际 ${offsetU}u（${g.offset}px）`).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
 })
