@@ -36,7 +36,7 @@ const OFFICIAL: Readonly<Record<RulesetId, Columns>> = {
   mania: {
     DifficultyReduction: ['EZ', 'NF', 'HT', 'DC', 'NR'],
     DifficultyIncrease: ['HR', 'SD', 'PF', 'DT', 'NC', 'FI', 'HD', 'CO', 'FL', 'AC'],
-    Conversion: ['RD', 'MR', 'DA', 'IN', 'CS', 'HO'],
+    Conversion: ['RD', 'DS', 'MR', 'DA', 'IN', 'CS', 'HO', '1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9K', '10K'],
     Automation: ['AT', 'CN'],
     Fun: ['WU', 'WD', 'MU', 'AS'],
   },
