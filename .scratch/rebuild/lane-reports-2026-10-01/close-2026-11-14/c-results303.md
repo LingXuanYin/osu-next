@@ -50,7 +50,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - `src/screens/results/statisticsPanel.ts`（新）：数值与缓动常量，每条写了官方出处。
 - `src/app.css`、`design/_tokens.css`：新令牌 `--stat-underline`，两处同步（`src/designTokensSync.test.mts` 要求名字一致）。这两个文件不在票面列出的范围里，但改动只有一行令牌，不加就得在组件里写死颜色，所以在这里说明。
 - `src/screens/results/resultsBack.ts`、`resultsBack.test.mts`：注释。
-- 7 份 spec 与 `tests/303-results-statistics.spec.ts`。
+- 8 份 spec（票面 7 份加 leader 裁定纳入的 46e）与 `tests/303-results-statistics.spec.ts`。
 
 ### 修正（`fd357ecaf`）
 
@@ -69,7 +69,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - 更正：红提交里项间距断言写的是 10u。官方结构是 5 + 10 + 5 = 20u，绿提交里把断言改成 20u（`statisticsPanel.test.mts` 与 e2e 第 5 条）。
 - 远端红跑 `c-results303-red-3`（对 `d7a093a94`）：5 失败、0 通过，303 spec 的五条全部按预期红。失败都是统计面板还没接线造成的，不是测试本身的错：(1) 进入结算页时 `results-statistics` 数量为 0；(2) 动画用例对空元素读 `getAnimations`；(3) Esc 用例找不到面板；(4) Enter / Space 用例的成绩卡没有 `role="button"`；(5) 几何用例找不到面板。单测 `statisticsPanel.test.mts` 没有单独跑远端：`d7a093a94` 的树里没有 `statisticsPanel.ts`，导入即失败（读 git 树确认）。
 
-## 7 份 spec 的改动（原值 → 新值 + 理由）
+## 8 份 spec 的改动（票面 7 份加 46e；原值 → 新值 + 理由）
 
 理由统一为：官方 `StatisticsPanel.StartHidden`（`StatisticsPanel.cs:45`），统计默认隐藏，点已展开的成绩卡才出现。每处的注释里也写着「303：」。共加了 14 处「先点卡」，分布在 8 份 spec 里（票面 7 份加 leader 裁定纳入的 46e）。
 
@@ -125,7 +125,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 ## 裁定记录（leader）
 
 1. **46e 纳入本票。** 原来的问题：`tests/46e-results-structure.spec.ts` 入场即断言 `getByText('Unstable Rate')`、`getByText('Average Hit Error')` 可见，与票面第一条冲突。裁定：纳入本票，在 `:202` 先点 `results-card`，`:203` 断言 `results-statistics` 可见，并把 46e 加进远端清单。已改，原值与新值见「7 份 spec 的改动」表。
-2. **直方图与热力图的高度不动。** 官方两项都是 `Height = 250`（`OsuRuleset.cs:341`、`:346`）；本仓直方图 80u、热力图 300u，这两个值是票 43 先定的（`Results.svelte:881` 注释写明是「本仓值」；`43-wide-layout-parity.md:88` 保留了 300）。裁定：本票不改，另开票处理，本报告只注明。按这个裁定，这两项在本票里仍然与官方不同，属于已知偏离，后果是 osu 的面板比官方更长，1280×720 下滚动更多。
+2. **直方图与热力图的高度不动。** 官方两项都是 `Height = 250`（`OsuRuleset.cs:341`、`:346`）；本仓直方图 80u、热力图 300u，这两个值是票 43 先定的（`Results.svelte:881` 注释写明是「本仓值」；`43-wide-layout-parity.md:88` 保留了 300）。裁定：本票不改，另开票处理，本报告只注明。按这个裁定，这两项在本票里仍与官方不同，是留待另一张票处理的差异，后果是 osu 的面板比官方更长，1280×720 下滚动更多。
 
 ## 范围外发现
 
