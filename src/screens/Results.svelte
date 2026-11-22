@@ -267,10 +267,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     card.setAttribute('aria-expanded', 'true')
     panel.inert = false
     panel.style.visibility = 'visible'
-    // 目标：卡的左缘在滚动区的左内距（30u，`SIDE_PADDING`）处。卡在居中的原位时的左缘 = 当前左缘减去当前位移。
+    // 目标：卡的左缘在滚动区的左内距（30u，`SIDE_PADDING`）处。静止位置与目标都用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）：
+    // 结算页入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 10 px。
     const fromX = currentX(card)
-    const restLeft = card.getBoundingClientRect().left - fromX
-    const targetLeft = scroll.getBoundingClientRect().left + parseFloat(getComputedStyle(scroll).paddingLeft)
+    const restLeft = card.offsetLeft
+    const targetLeft = parseFloat(getComputedStyle(scroll).paddingLeft)
     moveCard(fromX, targetLeft - restLeft, CARD_EXPAND_MS)
     fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
     fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
