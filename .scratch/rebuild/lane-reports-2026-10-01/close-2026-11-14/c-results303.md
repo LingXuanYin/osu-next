@@ -1,6 +1,6 @@
 # c-results303：结算页统计区改回官方 StatisticsPanel 的版式
 
-分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `97db8897e`（合并提交 `a44ead072`，无冲突；此前合并过 `476755173`（合并提交 `5f7aff227`）与 `<pruned>`（合并提交 `<pruned>`））。这些合并带入的是其他票的改动，与本票改动的文件无交集（`git` 核对）。证据在同名子目录 `c-results303/`。
+分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `5dd098724`（合并提交 `7f48c2d4d`，无冲突；此前合并过 `97db8897e`（合并提交 `a44ead072`）、`476755173`（合并提交 `5f7aff227`）与 `<pruned>`（合并提交 `<pruned>`））。这些合并带入的是其他票的改动（最近一次含 305 的 logo 频谱代码与 spec），与本票改动的文件无交集（`git` 核对）。证据在同名子目录 `c-results303/`。
 
 提交：
 
@@ -17,7 +17,9 @@
 - `5f7aff227` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（476755173）
 - `a6043de25` 303 报告与证据：入场用例三版的红验证与终版绿跑（`5f7aff227`）
 - `d7648fa88` 303 注释：入场中点卡的偏差按实测写（约 4–5 px）
-- `a44ead072` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（`97db8897e`）：测试的 SHA（检查与远端绿跑都在它上面）
+- `a44ead072` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（`97db8897e`）：之前的测试 SHA
+- `2e2c595ed` 303 报告与证据：合并 97db8897e 后的检查与远端绿跑（a44ead072）
+- `7f48c2d4d` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（`5dd098724`）：测试的 SHA（检查与远端绿跑都在它上面）
 - 之后的提交只改报告与证据
 
 ## 结论
@@ -118,7 +120,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 ## 检查
 
-- `npm run check`（`a44ead072`，测试的 SHA）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9602 项，9601 通过、1 项跳过（既有，本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。输出末尾见证据 `c-results303/npm-check-tail.txt`。同一套数字在 `5f7aff227`、`ffccf6cb0`、`2c958891e` 上也跑过。
+- `npm run check`（`7f48c2d4d`，测试的 SHA）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9606 项，9605 通过、1 项跳过（既有，本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。输出末尾见证据 `c-results303/npm-check-tail.txt`。合并 305 之前（`a44ead072`）的同一套检查为 9602 项、9601 通过，多出的四项来自集成分支带入的 305 测试；`5f7aff227`、`ffccf6cb0`、`2c958891e` 上的检查也是退出 0。
 
 ## 远端（<remote-runner>）
 
@@ -128,6 +130,8 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - 审查修正（终版的验证；绿与检查在 `a44ead072` 上，红在 `81e068b49` 上，两者的 303 spec 相同）：
   - 绿：`c-results303-green-6`，提交 `5f7aff227`，9 个文件（303 spec、local-scores、7 份 spec 加 46e）。rc=0，58 通过、2 跳过、0 失败（14.2 分钟）。303 spec 的七条全部通过（逐条核对了日志）；46e 的 2 条跳过是「视觉取证」用例，同上。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
   - 绿：`c-results303-green-7`，提交 `a44ead072`（合并集成分支 `97db8897e` 后的测试 SHA，9 个文件）。rc=0，58 通过、2 跳过、0 失败（14.1 分钟）。303 spec 的七条全部通过（逐条核对）；46e 的 2 条跳过同上。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
+  - 绿：`c-results303-green-8`，提交 `7f48c2d4d`（合并集成分支 `5dd098724` 后的测试 SHA，9 个文件）。rc=1，57 通过、1 失败、2 跳过（15.8 分钟）。失败的是 46a 的「index.html 的 lang 是 zh-CN」，不在 303 的清单里：它的 `page.goto('/')` 在 30 秒内没等到 `load` 事件，断言没有执行。303 spec 的七条都通过。
+  - 绿：`c-results303-green-9`，提交 `7f48c2d4d`（同一 SHA，新标签重投）。rc=0，58 通过、2 跳过、0 失败（14.1 分钟）。46a 那条与 303 的七条都通过。判定：一次超时，同一 SHA 未复现，根因未查明。推测是远端 CPU 满载时首次加载变慢（green-8 用了 15.8 分钟，比其他几次都长）；这是推测，没有实测。`BootPrecompile.svelte` 在 305 里的改动只是把画布常量换成 `LOGO_CANVAS_EXTENT`，没有增加启动时的工作，不像是原因。见「范围外发现」。
   - 红：`c-results303-red-6`，提交 `81e068b49`（`16eb4dffe` 加终版 303 spec 的临时提交，分支已删）。rc=1，6 通过、1 失败：失败的是「入场中点卡」，最后的断言「卡的左缘应在 30u」，实测 34.63u（30.78 px），目标 30u（±1u）；此前的入场前置断言都通过。其余六条在修正之前的代码上也通过，与预期相符。GPU 检查同上。
   - 红：`c-results303-red-5`，提交 `be40888bb`（第二版入场用例，同样的临时提交做法）。rc=1，6 通过、1 失败，同一条断言，实测 35.58u（31.6 px）。
   - 红：`c-results303-red-4`，提交 `aa38941b1`（第一版入场用例）。7 通过、0 失败。这一版没有守住修正，不作为红验证。
@@ -145,7 +149,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - `tests/46h-results-statistics.spec.ts`：只在 `:421` 的注释里提到统计区。它的断言读的是卡上的三行数字（`results-stats`，在 `Results.svelte` 的卡内，不在面板里），面板隐藏不影响它。这一条原先是读代码的判断；远端 `c-results303-scope-4`（`<pruned>`）：9 通过、0 失败，已确认。
 - 样式与令牌：`--stat-underline`（`app.css`、`design/_tokens.css`）；`.card` 与 `.results-scroll` 增加了定位。
 - 其余引用统计区文字或 testid 的 spec：对 `Unstable Rate`、`Average Hit Error`、`results-timing`、`results-heatmap`、`results-histogram`、`results-unstable`、`results-average`、`判定分布`、`命中位置热力图`、`results-statistics`、`results-stats-` 做过全仓 `git grep`，只有上面这些文件；另外没有任何 spec 选中被删掉的 `.stats-area` 或结算页的 `.panel`。
-- 集成分支自 `<pruned>` 之后带入的 24 个提交（`476755173` 之前 15 个，含 307 的 F6 代码、选歌页与 i18n 的改动；之后 9 个，多为 270、288 的诊断与 `.scratch` 票面，另有 `tools/local/README.md` 一处文档）与本段改动的文件无交集，合并无冲突。它们自己的 spec 不在本段的远端清单内，本段没有跑；本段对测试 SHA `a44ead072` 跑了 `npm run check` 与 9 文件远端绿跑。
+- 集成分支自 `<pruned>` 之后带入的 40 个提交：`<pruned>` 到 `476755173` 之间 15 个（含 307 的 F6 代码、选歌页与 i18n 的改动）；`476755173` 到 `97db8897e` 之间 9 个（多为 270、288 的诊断与 `.scratch` 票面，另有 `tools/local/README.md` 一处文档）；`97db8897e` 到 `5dd098724` 之间 16 个（含 305 的 logo 频谱代码与 spec、`BootPrecompile.svelte` 的一处改动）。它们与本段改动的文件无交集，合并无冲突；它们自己的 spec 不在本段的远端清单内，本段没有跑。本段对测试 SHA `7f48c2d4d` 跑了 `npm run check` 与 9 文件远端绿跑（绿跑两次，第一次的一个 46a 超时同 SHA 重跑通过，见「远端」）。
 
 ## 裁定记录（leader）
 
@@ -157,6 +161,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 - 直方图 80u、热力图 300u 与官方 250：leader 裁定另开票处理（见「裁定记录」）。集成分支上已有票 323 接手（`.scratch/rebuild/issues/323-results-chart-heights-official.md`，状态 needs-triage）。
 - 票面的 `src/screens/resultsBack.ts` 路径不存在，实际在 `src/screens/results/`（见核对）。
 - 工作机上的浏览器锁（`tools/local/shot.mjs` 使用的 `ow-browser.lock`）被另一段的 node 进程持有，自 06:57 起一直存在，本段的截图因此排队约一小时。请 leader 确认那段是否还在用。
+- 46a 的「index.html 的 lang 是 zh-CN」在远端 `c-results303-green-8`（`7f48c2d4d`）里一次超时：`page.goto('/')` 在 30 秒内没等到 `load`，断言没有执行。同一 SHA 的 `green-9` 通过。原因未查明，推测是远端 CPU 满载时的首次加载，不是本票的改动。请 leader 判断是否开票。
 
 ## 旁支
 
