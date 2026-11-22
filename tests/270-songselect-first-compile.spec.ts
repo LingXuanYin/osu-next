@@ -296,7 +296,9 @@ async function page2Wait(page: Page): Promise<void> {
 
 const SESSIONS = 3
 
-test('270 / 288 持久 profile：同一 profile 连开三次，暂停「退出」与按住 ← 的窗里磁盘缓存未命中的编译', async ({}, testInfo) => {
+// 两档：`cache` 多录 GPU 缓存类别，数 `cache_miss`；`light` 只录数编译的两个类别（`gpu` 类别量大，会拖慢帧），读帧时长，未命中按编译耗时认
+// （命中磁盘缓存的 0.4–3 ms，未命中的 10 ms 以上，见 cache 档读数）。
+for (const mode of ['cache', 'light'] as const) test(`270 / 288 持久 profile（${mode}）：同一 profile 连开三次，暂停「退出」与按住 ← 的窗里的编译与长帧`, async ({}, testInfo) => {
   test.setTimeout(420_000)
   const { use, lo } = launchOptions(testInfo)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ow270-profile-'))
@@ -315,7 +317,7 @@ test('270 / 288 持久 profile：同一 profile 连开三次，暂停「退出�
         const events: TraceEvent[] = []
         cdp.on('Tracing.dataCollected', (e) => void events.push(...(e.value as unknown as TraceEvent[])))
         const done = new Promise<void>((resolve) => cdp.once('Tracing.tracingComplete', () => resolve()))
-        await cdp.send('Tracing.start', { traceConfig: { includedCategories: [...CACHE_CATEGORIES] }, transferMode: 'ReportEvents' } as never)
+        await cdp.send('Tracing.start', { traceConfig: { includedCategories: [...(mode === 'cache' ? CACHE_CATEGORIES : COMPILE_CATEGORIES)] }, transferMode: 'ReportEvents' } as never)
         await gotoSongSelect(page)
         // 第一次：可玩的谱面先导入（导入后自动选中它），再导入 43m 的 16 个集合；之后的会话库已经在 IndexedDB 里。
         if (s === 0) await page.getByTestId('osz-file-input').setInputFiles([playOsz(), ...SETS.map((x) => oszOf(x))])
@@ -346,7 +348,7 @@ test('270 / 288 持久 profile：同一 profile 连开三次，暂停「退出�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
-  testInfo.annotations.push({ type: '270-288-persistent', description: JSON.stringify(sessions) })
+  testInfo.annotations.push({ type: '270-288-persistent', description: JSON.stringify({ mode, sessions }) })
   test.skip(sessions.every((x) => (x as { all: { n: number } }).all.n === 0), '这个渲染后端没有发 shader_compile 事件（SwiftShader 等）')
   expect(sessions.length).toBe(SESSIONS)
 })
