@@ -1,6 +1,6 @@
 # 305：logo 频谱环振幅大于 1 时被画布边裁掉
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（观感 parity，待核实） · **区域**：主菜单 logo 频谱环
 **来源**：285（c-tri，2026-11-19）范围外发现，见 `close-2026-11-14/c-tri.md` 末尾的 285 一节。
@@ -40,3 +40,7 @@
 
 **Out of scope:** 归一化口径、`alpha` 脉冲、振幅钳制。
 **文件：** `LogoVisualiser.svelte`、`BootPrecompile.svelte`，视需要 `logoVisualiser.ts`。合并排在 304 之后（回归要跑 260）。
+
+## Comments
+
+- 2026-11-23 leader 关票：并入集成分支 `17c2c21c2`。c-viz305 已合并。主菜单与启动预编两处 logo 频谱的画布边界改为球半径的 1.3 倍（`LOGO_CANVAS_EXTENT`），频谱尖端不再被裁；上限按 leader 裁定保持 1.3。新 spec 测量前先隐去侧翼闪光，并检查两张无条基线是否稳定。远端读数：先红时增量 0.0，要求不低于 20；改后连跑 3 次，增量都是 128，基线差 0。285、267、260 与相关 spec 全过。报告见 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-viz305.md`。
