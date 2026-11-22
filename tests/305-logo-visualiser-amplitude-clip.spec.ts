@@ -11,12 +11,14 @@
 // 取值与条长系数逐字写死在本文件（与 05b 的 `EXPECTED_BAR_RATIO` 同一做法）：产品常量改了，这里不跟着改。
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { gotoMenuFrozen } from './helpers/reducedMotion46j'
 import { holdLogoMotion } from './helpers/screenUnit117'
 import { decodePng } from './helpers/menu05b'
 import { installVisualiserBarReader, type VisualiserBarScreen, type VisualiserBarWindow } from './helpers/visualiserBars46b'
 
-test.use({ deviceScaleFactor: 2 })
+// 视口 1920×720。球径随视口高度变（720 高时约 405 px，1024 高时约 540 px），探针那根条（约 198°，左偏上）的尖端
+// 离球心约 2.30 × 球径：高 720 时约 934 px，只有横向够宽才装得下（1280 宽时尖端在 x ≈ −248，在视口外）。
+// 1920 宽时尖端在 (72, 71) 附近，改前画布的左边在 x ≈ 195，正好把它裁掉；改后画布左边在 x ≈ 26，尖端在里面。
+test.use({ deviceScaleFactor: 2, viewport: { width: 1920, height: 720 } })
 
 /** 取值上限（振幅倍率）。 */
 const CAP_AMPLITUDE = 1.3
@@ -90,7 +92,10 @@ function tipDelta(withBar: DecodedPng, withoutBar: DecodedPng, ray: Ray, dpr: nu
 test('305：主菜单频谱环的画布容纳振幅 1.3 的条尖（尖端在截图里看得见，改前被画布边裁平）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installVisualiserBarReader(page)
-  await gotoMenuFrozen(page)
+  // 实时时钟导航（与 05b、134 同一做法）。假时钟（`gotoMenuFrozen`）里 rAF 与定时器都停着：本机跑出的现象是 toHaveCount
+  // 挂满 30 s（结果是 undefined）；holdLogoMotion 的两次 rAF 在假时钟里也等不到。
+  await page.goto('/')
+  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial', { timeout: 20_000 })
   await expect(page.locator(`${SCOPE} canvas.logo-visualiser`)).toHaveCount(1)
   // 动画停在起点、逐帧晃动的 logo 变换停在恒等：有条与无条两张图看的是同一个几何。
   await page.addStyleTag({ content: '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; }' })
