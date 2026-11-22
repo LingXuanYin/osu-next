@@ -289,19 +289,27 @@ test('入场中点卡：结算页的 main 还在入场缩放（`.enter`）时点
   test.setTimeout(240_000)
   const errors = collectPageErrors(page)
   await reachResults(page, 303007)
-  // 点卡时入场动画必须还在跑，否则这条测的是入场之后的点卡，守不住 795259e8e 的修正。
-  const entering = await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="results"]')!.getAnimations().some((a) => a.playState === 'running'))
-  expect(entering, '点卡时结算页的入场动画应仍在跑').toBe(true)
+  // 把入场动画停在开头（缩放 0.98，`main` 带着缩放）再点卡：用 getBoundingClientRect 量卡的静止位置时，这段缩放会被算进去（`Results.svelte` 的 openStatistics 注释）。
+  // 等它自然走到一半再点，缩放已接近 1，偏差小于 1u，这条就测不出来；所以这里定在开头。入场动画必须还在跑，否则这条测的不是入场中的点卡。
+  const scaleAtClick = await page.evaluate(() => {
+    const main = document.querySelector<HTMLElement>('[data-testid="results"]')!
+    const anim = main.getAnimations().find((a) => a.playState === 'running')
+    if (!anim) return null
+    anim.pause()
+    anim.currentTime = 0
+    return new DOMMatrix(getComputedStyle(main).transform).a
+  })
+  expect(scaleAtClick, '点卡前结算页的入场动画应仍在跑').not.toBeNull()
+  expect(scaleAtClick!, '点卡时 main 应仍带入场缩放（小于 1）').toBeLessThan(1)
 
   // 用真实的鼠标点在卡的中央：不用 `locator.click()`，它会等卡稳定，也就等到入场走完了。
   const box = await page.getByTestId('results-card').boundingBox()
   expect(box, '结算页应有成绩卡').not.toBeNull()
   await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
   await expect(page.getByTestId('results-statistics')).toBeVisible()
+  // 入场走完：把暂停的入场直接放到终点再量。偏差留在卡的最终位置上，量得出来。
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="results"]')!.getAnimations().forEach((a) => a.finish()))
   await settleAnimations(page)
-  await page.evaluate(() =>
-    Promise.all(document.querySelector<HTMLElement>('[data-testid="results"]')!.getAnimations().map((a) => a.finished.catch(() => undefined))),
-  )
 
   const g = await page.evaluate(() => {
     const scroll = document.querySelector<HTMLElement>('[data-testid="results-scroll"]')!
