@@ -22,6 +22,7 @@
     BARS_PER_VISUALISER,
     VISUALISER_ROUNDS,
     LOGO_BAR_RATIO,
+    LOGO_CANVAS_EXTENT,
     type LogoVisualiserHandle,
   } from './logoVisualiser.ts'
   import { jukebox } from '../../shell/jukebox.ts'
@@ -71,8 +72,10 @@
      *  靠的是已有的 `overflow: visible`（SVG 默认按 `viewBox` 裁切，`overflow:visible` 关掉
      *  这层裁切，只是不再改变坐标缩放）。
      *
-     *  285：画布没有 `overflow: visible`，所以盒子直接取到满振幅条尖：半宽 = 球半径 + 满振幅条长 = `diameter × (0.5 + BAR_RATIO)`（`EXTENT`），
-     *  画布坐标原点在盒心、1 单位 = 1 CSS px，条根照旧落在球边。振幅超过 1（官方不归一化求和，削波的曲目才会）时条尖被画布边裁掉。 */
+     *  285：画布没有 `overflow: visible`，所以盒子直接取到条尖：半宽 = 球半径 + 条长 = `diameter × EXTENT`。
+     *  305：条长取「最大绘制振幅」（`LOGO_MAX_DRAW_AMPLITUDE` = 1.3），`EXTENT = LOGO_CANVAS_EXTENT`（见 `logoVisualiser.ts`）：
+     *  官方振幅各来源相加、不钳制，超过 1 的条尖原先被画布边裁平；现在超过 1.3 才裁，这是相对官方的已知偏离。
+     *  画布坐标原点在盒心、1 单位 = 1 CSS px，条根照旧落在球边。 */
     diameter: number
     /** 修复轮 5 item 5（核实第 4 轮一·5/五·2）：官方 `visualizer.Alpha` 不是恒定的
      *  `visualizer_default_alpha=0.5`——kiai 拍上会做一次脉冲（`OsuLogo.OnNewBeat()`，见
@@ -107,8 +110,8 @@
   // 修复轮 7 item 1：bar_length 与官方 size（直径）同尺度，不是半径的百分比——用 diameter，
   // 不是 innerRadius（此前的版本在这里用了半径，少算了整整一半，见上面 Props 头注释）。
   const maxBarLength = $derived(diameter * BAR_RATIO)
-  /** 285：画布半宽 ÷ 球径：球半径 + 满振幅条长（见 `diameter` 的头注释）。 */
-  const EXTENT = 0.5 + BAR_RATIO
+  /** 285 / 305：画布半宽 ÷ 球径 = 球半径 + 最大绘制振幅的条长（见 `diameter` 的头注释与 `logoVisualiser.ts`）。 */
+  const EXTENT = LOGO_CANVAS_EXTENT
 
   /** 此刻的 200 个振幅（引擎每帧给快照；探针直接写）。 */
   let amplitudes: readonly number[] = new Array(BARS_PER_VISUALISER).fill(0)
@@ -301,7 +304,7 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    /* 宽高见行内样式：2 × (0.5 + BAR_RATIO) × 球径，盒心在球心（285）。 */
+    /* 宽高见行内样式：2 × EXTENT × 球径（EXTENT = LOGO_CANVAS_EXTENT，305），盒心在球心（285）。 */
     display: block;
     transform: translate(-50%, -50%);
     /* 223：交接的位移与缩放写在本层的 `transform` 上（`MenuLogo.svelte` 的 `setPlacement()`）；自成合成层、光栅比例固定，交接期间只换变换。

@@ -1,6 +1,6 @@
 # 270：选歌页重新露面时轮播与左栏首次绘制的程序首编（F-N3 的真正来源）
 
-**Status:** ready-for-agent
+**Status:** wontfix
 
 **类别**：bug（性能） · **区域**：选歌页露面
 **来源**：260（c-boot，2026-11-19）范围外发现，见 `close-2026-11-14/c-boot.md`。
@@ -49,3 +49,7 @@
 - [ ] 回归：177、204、129、120、121、260、43m-c-global-selection、43m-songselect-keyboard-traversal、263、284；碰到 `src/boot/` 加 265，动抽屉副本加 253、278、280、283。
 
 **Out of scope:** 抽屉预编副本本身（319 已 wontfix），主菜单首编，过渡屏和 HUD 预热，给选歌页造离屏副本。
+
+## Comments
+
+- 2026-11-22 leader 分诊：2026-11-23 leader：c-perf270 诊断后关闭（合并提交见 git log）。冷档露面时 1.5 s 内新编 8–12 个 GPU 程序；同一浏览器再走一遍只有 0–2 个，持久 profile 的第二、三次会话磁盘缓存未命中 0–2 个。这属于每个浏览器 profile 只付一次的首访成本。brief 列的四项单独关、一起关都不降。剩下那一帧不是编译、每次开浏览器都有，转到 324 处理（工具栏滑入时舞台逐帧重排）。报告：`.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-perf270.md`。
