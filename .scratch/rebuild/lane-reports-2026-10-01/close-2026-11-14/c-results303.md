@@ -1,6 +1,6 @@
 # c-results303：结算页统计区改回官方 StatisticsPanel 的版式
 
-分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `<pruned>`（合并提交 `<pruned>`，只带入 301、302 的票面文件，与本票无交集）。证据在同名子目录 `c-results303/`。
+分支 `impl/c-results303`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `164036d58`；交付前已合并该分支的最新提交 `476755173`（合并提交 `5f7aff227`，无冲突；此前合并过 `<pruned>`，合并提交 `<pruned>`）。这两次合并带入的是其他票的改动，与本票改动的文件无交集（`git` 核对）。证据在同名子目录 `c-results303/`。
 
 提交：
 
@@ -10,7 +10,12 @@
 - `ce2d7b87d` 303 报告与证据：结算页统计区版式
 - `889495899` 303 46e：统计面板默认隐藏，入场后先点卡再断言统计标题
 - `<pruned>` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（<pruned>）
-- 末次：报告的远端结果与检查复跑（在 `<pruned>` 之后）
+- `2c958891e` 303 审查修正：删未用的几何常量，压暗终值断言 0.2，新增入场中点卡与底栏返回两条用例，面板与压暗改 linear() 缓动
+- `<pruned>` 303 证据：审查修正后的 npm run check 末尾与 impeccable detect 结果（在 `2c958891e` 上）
+- `ffccf6cb0` 303 审查修正：入场中点卡的用例改为先把入场停在开头再点（已被 `c3a343271` 取代，见「先红」）
+- `c3a343271` 303 审查修正：入场中点卡的用例改为在页面脚本里停住入场动画
+- `5f7aff227` 303 合并集成分支 rebuild/lanes-2026-10-01 的最新提交（476755173）
+- 末次：报告与证据的提交，更新到 `5f7aff227` 的检查与远端结果
 
 ## 结论
 
@@ -21,6 +26,8 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 1. `tests/46e-results-structure.spec.ts` 入场即断言两个统计标题可见，与票面第一条冲突。裁定：纳入本票，在歌名几何之后、断言之前先点卡（已改）。
 2. 直方图 80u、热力图 300u 与官方的 250 不一致。裁定：这次不动，这两个值是票 43 先定的，另开票处理；本报告只注明。
 
+审查（leader 转述「小改后通过」）要求的六条已改：几何常量删除；压暗断言改为 0.2，并由 e2e 读 `results-background-dim`；入场中点卡的 e2e（红验证见「先红」）；底栏返回收面板的用例；面板与压暗改 `linear()` 缓动；检查与 impeccable 的输出进证据目录。窗口大小改变时卡错位这次不改，见「旁支」。
+
 ## 核对（票面说法、代码、官方）
 
 官方一律指 `pinned-b11b274d`。
@@ -30,7 +37,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 | 默认隐藏 | `StatisticsPanel.cs:45` `StartHidden` | `results-statistics` 默认 `visibility: hidden` + `inert` | 一致 |
 | 内距 | `:69-74` 左 = `EXPANDED_WIDTH + SIDE_PADDING * 2`（360 + 60）、右 30、下 15；上 `EXPANDED_TOP_LAYER_HEIGHT`（票面 53） | `.statistics-panel` 内距 420 / 30 / 53 / 15 u（`Results.svelte` 的 `.statistics-panel`） | 一致 |
 | 项目流间距 | `:159` `Spacing = (30, 10)` | `.stat-items` 竖向 gap 10u；项外框 margin 5u，项间 5 + 10 + 5 = 20u | 一致（竖向） |
-| 面板动效 | `:315` 淡入 350 ms OutQuint；`:323` 淡出 250 ms OutQuint | 同 | 一致 |
+| 面板动效 | `:315` 淡入 350 ms OutQuint；`:323` 淡出 250 ms OutQuint | 同（缓动 `linear()` 采样 OutQuint，与卡的写法一致） | 一致 |
 | 内容淡入 | `:212` `d.FadeIn(250, OutQuint)`：异步加载内容后的淡入（换成绩时用） | 内容同步挂载，展开只做面板淡入 | 不照做，理由：展开时内容已经在屏上，这段淡入不是展开的一部分 |
 | 滚动容器 | `:145` `OsuScrollContainer(Vertical)` | `.statistics-panel` `overflow-y: auto` | 一致 |
 | 项目（osu） | `OsuRuleset.cs:336-356`：Performance Breakdown（本站无 pp，不做）、Timing Distribution（`:341`）、Accuracy Heatmap（`:346`）、Statistics（`:351`，两列 AverageHitError、UnstableRate） | 判定分布、命中位置热力图、统计（两列） | 一致（去掉 pp） |
@@ -47,16 +54,16 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 - `src/screens/Results.svelte`：成绩卡改成 `role="button"`、`tabindex="0"`、`aria-expanded`，Enter / Space 切换；统计面板 `results-statistics`（默认隐藏）；背景压暗层 `results-background-dim`；`openStatistics` / `closeStatistics` / `requestBack`；面板滚动条与结算页同一套样式。
 - `src/screens/results/StatisticItem.svelte`（新）：项的外框、标题、下划线、内容。
-- `src/screens/results/statisticsPanel.ts`（新）：数值与缓动常量，每条写了官方出处。
+- `src/screens/results/statisticsPanel.ts`（新）：动效的时长、压暗终值（0.2）与缓动（`linear()` 采样：卡用 OutElasticQuarter，淡入淡出与压暗用 OutQuint），每条写了官方出处。几何不在这里，写在 `Results.svelte` 的 CSS 里，由 e2e 的等值断言守着。被删的几何常量与 `OUT_QUINT_CSS` 在全仓 `git grep` 里没有残留引用；`OUT_QUINT_CSS` 另有同名的本地常量（`src/screens/ResumeGate.svelte`、`tests/46i-dropdown.spec.ts`、`tests/49k-songselect-fold-corner.spec.ts`），不是这次删的那个。
 - `src/app.css`、`design/_tokens.css`：新令牌 `--stat-underline`，两处同步（`src/designTokensSync.test.mts` 要求名字一致）。这两个文件不在票面列出的范围里，但改动只有一行令牌，不加就得在组件里写死颜色，所以在这里说明。
 - `src/screens/results/resultsBack.ts`、`resultsBack.test.mts`：注释。
-- 8 份 spec（票面 7 份加 leader 裁定纳入的 46e）与 `tests/303-results-statistics.spec.ts`。
+- 8 份 spec（票面 7 份加 leader 裁定纳入的 46e）与 `tests/303-results-statistics.spec.ts`（七条：原来的五条，加「底栏返回先收面板」与「入场中点卡」）。
 
 ### 修正（`fd357ecaf`）
 
-绿提交之后读代码时发现：结算页入场时 `main` 带 `.enter` 的缩放（`translateY(12px) scale(0.98)`，`Results.svelte` 的 `results-enter`）。展开时如果用 `getBoundingClientRect` 量卡的静止位置，这段缩放会被算进去，卡最终偏约 10 px。改为布局坐标：静止位置用 `offsetLeft`（相对滚动区内边缘，不含变换），目标仍是 30u，两者同一参照。
+绿提交之后读代码时发现：结算页入场时 `main` 带 `.enter` 的缩放（`translateY(12px) scale(0.98)`，`Results.svelte` 的 `results-enter`）。展开时如果用 `getBoundingClientRect` 量卡的静止位置，这段缩放会被算进去，卡最终偏约 5 px（实测，见下段）。改为布局坐标：静止位置用 `offsetLeft`（相对滚动区内边缘，不含变换），目标仍是 30u，两者同一参照。
 
-本地复现：结算页出现后立刻点卡，入场中 `main` 的变换是 `matrix(0.982, 0, 0, 0.982, 0, 10.58)`；修复后卡左缘距滚动区内距 26.69 px，目标 26.66 px（u = 0.889）；入场走完后再点，结果相同（`c-results303/early-click.txt`）。修复前没有实测这一偏差，约 10 px 是按变换推算的。修复前的版本没有做红验证。
+本地复现：结算页出现后立刻点卡，入场中 `main` 的变换是 `matrix(0.982, 0, 0, 0.982, 0, 10.58)`；修复后卡左缘距滚动区内距 26.69 px，目标 26.66 px（u = 0.889）；入场走完后再点，结果相同（`c-results303/early-click.txt`）。修复之前（`16eb4dffe`）的代码上，这条偏差已经测出来了：入场中点卡后卡的左缘在 35.58u（31.6 px），目标 30u，偏差 5.6u，约 5 px（远端红验证，见「先红」）。此前按变换推算的「约 10 px」偏大，以实测为准。现在这一条由 303 spec 的「入场中点卡」守着。
 
 ## 先红
 
@@ -68,6 +75,11 @@ leader 对两件事做了裁定（详见「裁定记录」）：
   5. 统计项的几何：外框内距 5、圆角 10；标题左右 10、上 5、下 20；下划线高 2、距文字 4、左右各离外框 15；内容距下划线 20、上内距 45；项间 20
 - 更正：红提交里项间距断言写的是 10u。官方结构是 5 + 10 + 5 = 20u，绿提交里把断言改成 20u（`statisticsPanel.test.mts` 与 e2e 第 5 条）。
 - 远端红跑 `c-results303-red-3`（对 `d7a093a94`）：5 失败、0 通过，303 spec 的五条全部按预期红。失败都是统计面板还没接线造成的，不是测试本身的错：(1) 进入结算页时 `results-statistics` 数量为 0；(2) 动画用例对空元素读 `getAnimations`；(3) Esc 用例找不到面板；(4) Enter / Space 用例的成绩卡没有 `role="button"`；(5) 几何用例找不到面板。单测 `statisticsPanel.test.mts` 没有单独跑远端：`d7a093a94` 的树里没有 `statisticsPanel.ts`，导入即失败（读 git 树确认）。
+- 审查修正（`2c958891e`）新增两条：「底栏返回先收面板」（面板开着时点 `results-back`，面板收起、结算页还在，再点才退出）；「入场中点卡」（点卡时 `main` 仍在 `.enter` 缩放，卡的左缘在 30u，±1u）。它在修正之前的代码（`16eb4dffe`）上要变红，分三版：
+  - 第一版（远端 `c-results303-red-4`，临时提交 `aa38941b1`）：测试等结算页出现后才检查入场还在跑。七条全过，没有测出问题。由通过结果推断（不是实测）：点卡时入场已接近结束，缩放的偏差小于 1u。这一版没有守住修正，已改掉。
+  - 第二版（`ffccf6cb0`；远端 `c-results303-red-5`，临时提交 `be40888bb`）：点卡前把 `main` 的入场动画停在开头（缩放 0.98）。在修正之前的代码上，前六条通过，这一条在最后的「卡的左缘应在 30u」断言失败：实测 35.58u（31.6 px），目标 30u（26.7 px），偏差 5.6u，约 5 px，就是要守住的那个偏差。但它仍靠测试等到的时机，入场可能已经走完；red-5 中没有出现，不保证。
+  - 第三版（`c3a343271`，合并后为 `5f7aff227`；远端 `c-results303-red-6`，临时提交 `81e068b49`）：入场动画由页面脚本在 `animationstart` 时停在开头，不再靠测试抢时机；测试里仍确认它确实停在开头。这是最终版，红验证结果见「远端」。
+  临时提交只在 `16eb4dffe` 上换了 spec；临时分支 `tmp303-entrance-red-5`、`tmp303-entrance-red-6` 已删，不属于本分支。
 
 ## 8 份 spec 的改动（票面 7 份加 46e；原值 → 新值 + 理由）
 
@@ -94,20 +106,28 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 渲染方式：这一节的截图、逐帧与量滚动都在工作机上跑，脚本只给 `chromium.launch` 加了 `--no-proxy-server`，没有指定独显（没有走 `tools/local/gpu-adapter.mjs` 的 LUID）。本段没有核实它是否为 D3D11 独显渲染。这些结果只用于版式、构图与动效采样，不作为帧率或硬件渲染的证据。
 
+这三轮截图与逐帧是在缓动改为 `linear()`（审查修正，见「改动」）之前拍的：旧写法是 `cubic-bezier(0.23, 1, 0.32, 1)`，新写法是对 OutQuint 采样的 `linear()`，两者近似同一条曲线，没有重拍。
+
 - 第一轮：四个模式（osu、taiko、catch、mania，1280×720）各一对收起与展开的图（`c-results303/4mode-*.png`）；放大看判定分布的标题与下划线、成绩卡左栏、统计两列与中间的分隔线。没有要改的；720p 下 osu 的面板内容超出，需要滚动。官方也是 `OsuScrollContainer`（`StatisticsPanel.cs:145`），这是预期。
 - 第二轮：量滚动。1280×720：内容 852 px、视口 638 px，超出 214 px；1920×1080：内容 1278 px、视口 957 px，超出 321 px。两者滚到底分别等于 `maxScroll`（`c-results303/measure-panel.txt`）。截图里看不到滚动条：Playwright 无头模式默认带 `--hide-scrollbars`（`playwright-core` 的 `coreBundle.js:42539`），`gutterPx` 为 0。这是截图环境，不是产品缺陷。下划线在 2u 落到半像素时粗细不一，颜色相同，不改。
 - 第三轮：逐帧。卡、面板、压暗层的动画暂停到指定时刻截图：展开 0 / 100 / 200 / 300 / 400 ms，收起 0 / 125 / 250 ms（`c-results303/frames-*.png`）。卡在面板之上，面板随淡入出现，压暗随之变化，动作与叠放正确。这一轮里发现的入场中点卡偏差是读代码时注意到的（见「修正」），先用同样时机复现，再修复、再验证。
-- impeccable `detect --json`：`src/screens/Results.svelte`、`src/screens/results/StatisticItem.svelte`、`src/app.css`、`design/_tokens.css` 均无结果（`[]`）。
+- impeccable `detect --json`：`src/screens/Results.svelte`、`src/screens/results/StatisticItem.svelte`、`src/app.css`、`design/_tokens.css` 均无结果（`[]`）。审查修正后重跑，结果存为证据 `c-results303/impeccable-detect.json`。
 
 ## 检查
 
-- `npm run check`（工作树为合并后的 `<pruned>`，代码与之一致）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9604 项，9603 通过、1 项跳过（本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。
+- `npm run check`（`5f7aff227`，即交付的 SHA）：退出 0。`svelte-check` 0 errors、0 warnings；单测 9602 项，9601 通过、1 项跳过（既有，本票没有新增 skip 标记）、0 失败；node 测试 9 通过、0 失败。输出末尾见证据 `c-results303/npm-check-tail.txt`。同一套数字在 `2c958891e`、`ffccf6cb0` 上也跑过。
 
 ## 远端（<remote-runner>）
 
 - 红：`c-results303-red-3`，提交 `d7a093a94`（先红提交）。结果：chunk 1 rc=1，5 失败、0 通过，即 303 spec 的五条都按预期失败（见「先红」）。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
-- 绿：`c-results303-green-3`，提交 `<pruned>`（合并集成分支后的最终提交），303 spec 与 7 份 spec 加 46e，共 9 个文件。结果：rc=0，56 通过、2 跳过、0 失败（13.6 分钟）。两条跳过是 46e 的「视觉取证」用例，按其既有条件只在设了 `OW_46E_SHOTS` 时跑，不是本票新增。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
+- 绿：`c-results303-green-3`，提交 `<pruned>`（合并集成分支 `<pruned>` 后的那次提交；之后已有新提交），303 spec 与 7 份 spec 加 46e，共 9 个文件。结果：rc=0，56 通过、2 跳过、0 失败（13.6 分钟）。两条跳过是 46e 的「视觉取证」用例，按其既有条件只在设了 `OW_46E_SHOTS` 时跑，不是本票新增。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
 - 范围：`c-results303-scope-4`，提交 `<pruned>`，46h。结果：rc=0，9 通过、0 失败（4.1 分钟）。22:44 投递，远端槽位排了约 44 分钟，23:28 起跑；没有撤到工作机。在 GPU 上跑（同上）。
+- 审查修正（终版的验证，交付的 SHA 为 `5f7aff227`）：
+  - 绿：`c-results303-green-6`，提交 `5f7aff227`，9 个文件（303 spec、local-scores、7 份 spec 加 46e）。rc=0，58 通过、2 跳过、0 失败（14.2 分钟）。303 spec 的七条全部通过（逐条核对了日志）；46e 的 2 条跳过是「视觉取证」用例，同上。在 GPU 上跑（NVIDIA GeForce RTX 4090 D，WebGL 检查通过）。
+  - 红：`c-results303-red-6`，提交 `81e068b49`（`16eb4dffe` 加终版 303 spec 的临时提交，分支已删）。rc=1，6 通过、1 失败：失败的是「入场中点卡」，最后的断言「卡的左缘应在 30u」，实测 34.63u（30.78 px），目标 30u（±1u）；此前的入场前置断言都通过。其余六条在修正之前的代码上也通过，与预期相符。GPU 检查同上。
+  - 红：`c-results303-red-5`，提交 `be40888bb`（第二版入场用例，同样的临时提交做法）。rc=1，6 通过、1 失败，同一条断言，实测 35.58u（31.6 px）。
+  - 红：`c-results303-red-4`，提交 `aa38941b1`（第一版入场用例）。7 通过、0 失败。这一版没有守住修正，不作为红验证。
+  - 绿（已被取代，不作为最终证据）：`c-results303-green-4`，提交 `2c958891e`，rc=0，58 通过、2 跳过（13.9 分钟）；`c-results303-green-5`，提交 `ffccf6cb0`，rc=0，58 通过、2 跳过（13.9 分钟）。两者之后都有新提交（第二版入场用例、合并），所以只作为中间结果。
 
 本段的 e2e 结果全部来自远端 GPU runner（上面写明的显卡）；工作机上没有跑过 e2e。截图、逐帧与量滚动在工作机上跑，渲染方式写在「视觉验证」一节。
 
@@ -116,11 +136,12 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 ## 受影响的面
 
 - 7 份 spec 与 46e 中共 14 处「先点卡」，见上表；这些测试的标题没有改。
-- `tests/303-results-statistics.spec.ts` 五条与 `src/screens/results/statisticsPanel.test.mts`。
-- `tests/46e-results-structure.spec.ts`：纳入本票（leader 裁定），已改，见上表。改动前（未点卡）的两条统计标题断言在默认隐藏的面板上会失败，这是读代码的判断，没有单独跑过远端红验证；改动后的结果在远端 `c-results303-green-3` 里：46e 的 5 条通过，2 条视觉取证按 `OW_46E_SHOTS` 跳过。
+- `tests/303-results-statistics.spec.ts` 七条（五条原有，加「底栏返回先收面板」与「入场中点卡」）与 `src/screens/results/statisticsPanel.test.mts`（三条：时长、压暗终值 0.2、缓动采样；几何由 303 spec 的等值断言守着，单测不再拿常量对自己的字面量）。
+- `tests/46e-results-structure.spec.ts`：纳入本票（leader 裁定），已改，见上表。改动前（未点卡）的两条统计标题断言在默认隐藏的面板上会失败，这是读代码的判断，没有单独跑过远端红验证；改动后的结果在远端 `c-results303-green-3` 与 `c-results303-green-6` 里：46e 的 5 条通过，2 条视觉取证按 `OW_46E_SHOTS` 跳过。
 - `tests/46h-results-statistics.spec.ts`：只在 `:421` 的注释里提到统计区。它的断言读的是卡上的三行数字（`results-stats`，在 `Results.svelte` 的卡内，不在面板里），面板隐藏不影响它。这一条原先是读代码的判断；远端 `c-results303-scope-4`（`<pruned>`）：9 通过、0 失败，已确认。
 - 样式与令牌：`--stat-underline`（`app.css`、`design/_tokens.css`）；`.card` 与 `.results-scroll` 增加了定位。
 - 其余引用统计区文字或 testid 的 spec：对 `Unstable Rate`、`Average Hit Error`、`results-timing`、`results-heatmap`、`results-histogram`、`results-unstable`、`results-average`、`判定分布`、`命中位置热力图`、`results-statistics`、`results-stats-` 做过全仓 `git grep`，只有上面这些文件；另外没有任何 spec 选中被删掉的 `.stats-area` 或结算页的 `.panel`。
+- 集成分支 `476755173` 带入的 15 个提交（含 307 的 F6 代码、选歌页与 i18n 的改动）与本段改动的文件无交集，合并无冲突；它们的测试不在本段的远端清单内，本段对合并后的 `5f7aff227` 只跑了 `npm run check`。
 
 ## 裁定记录（leader）
 
@@ -129,7 +150,7 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 ## 范围外发现
 
-- 直方图 80u、热力图 300u 与官方 250：leader 裁定另开票处理（见「裁定记录」）。
+- 直方图 80u、热力图 300u 与官方 250：leader 裁定另开票处理（见「裁定记录」）。集成分支上已有票 323 接手（`.scratch/rebuild/issues/323-results-chart-heights-official.md`，状态 needs-triage）。
 - 票面的 `src/screens/resultsBack.ts` 路径不存在，实际在 `src/screens/results/`（见核对）。
 - 工作机上的浏览器锁（`tools/local/shot.mjs` 使用的 `ow-browser.lock`）被另一段的 node 进程持有，自 06:57 起一直存在，本段的截图因此排队约一小时。请 leader 确认那段是否还在用。
 
@@ -137,3 +158,4 @@ leader 对两件事做了裁定（详见「裁定记录」）：
 
 - 官方 `StatisticsPanel.cs:212` 的 250 ms 淡入是异步加载内容后的淡入，本仓不做（见核对）。如果以后有换成绩的入口，这一段才有用。
 - 下划线 2u 在非整数 u 的分辨率下粗细不一（亚像素），颜色没问题，不改。
+- 改窗口大小时卡会错位（审查第 6 条）：展开后改窗口尺寸，卡的位置不随之重算。这次不改，记在这里。
