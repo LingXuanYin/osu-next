@@ -471,6 +471,20 @@ test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、�
   await page.getByTestId('start-difficulty').first().click()
   await waitForGameplayPlaying(page)
   await waitUntilTrackTime(page, 1000)
+  // 暂停那一刻指针放在游玩区外：官方 `OsuResumeOverlay.PopIn`（`OsuResumeOverlay.cs:67-73`）在光标不在游玩区时直接继续、不出恢复门（`gameplayPlayState.ts` 的 `resumeGateSkipped`）。
+  const box = await page.getByTestId('playfield-stage').boundingBox()
+  const view = page.viewportSize()
+  if (box === null || view === null) throw new Error('看不到游玩区或视口')
+  const inStage = (x: number, y: number): boolean => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+  const corners = [
+    { x: 4, y: 4 },
+    { x: view.width - 4, y: 4 },
+    { x: 4, y: view.height - 4 },
+    { x: view.width - 4, y: view.height - 4 },
+  ]
+  const away = corners.find((p) => !inStage(p.x, p.y))
+  if (away === undefined) throw new Error('游玩区盖满视口，指针放不到游玩区外')
+  await page.mouse.move(away.x, away.y)
   await pause(page)
   // 暂停时工具栏是收着的；Ctrl+T 照常（只有判定中工具栏快捷键才禁用，官方 Toolbar.cs:301-303），再从工具栏打开设置。
   await page.keyboard.press('Control+t')
