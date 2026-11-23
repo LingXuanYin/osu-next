@@ -1020,8 +1020,10 @@ export class CatchRuleset implements ModeRuleset {
       }
     }
 
+    // 334 号票：栈键取检测时刻 `trackTimeMs`，不取 `judgedAtMsOf(judgementResult)`（= `o.time + (trackTimeMs - o.time)`，浮点舍入后可能比 T 高 1 ulp；
+    // 同一次 advance 里后判的整数时刻物件键恰为 T，按物件顺序入栈就倒序）。`o.judgedAtMs`（上面那一处）与渲染、回退的读取不改。
     this.judgementStack.push({
-      judgedAtMs: judgedAtMsOf(judgementResult),
+      judgedAtMs: trackTimeMs,
       result: judgementResult,
       undo: () => {
         o.judged = false

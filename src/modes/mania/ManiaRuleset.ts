@@ -617,14 +617,14 @@ export class ManiaRuleset implements ModeRuleset {
     if (o.kind === 'tap') {
       if (o.judged) return
       if (!canBeHitMania(trackTimeMs - o.time, this.windows)) {
-        this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time, this.windows.meh)
+        this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time, this.windows.meh, trackTimeMs)
       }
       return
     }
 
     if (!o.headJudged) {
       if (!canBeHitMania(trackTimeMs - o.headTime, this.windows)) {
-        this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh)
+        this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh, trackTimeMs)
       }
       // 27-2 第二阶段 c（裁定 2）：头还没判（窗口未关）才结束这个物件；头在这次调用里判掉了，接着查尾。
       // 官方头、尾各自每帧查一次（`osu.Game/Rulesets/UI/FrameStabilityContainer.cs:256-277`，帧稳定时每一步至多 1000/60 ms），
@@ -642,7 +642,7 @@ export class ManiaRuleset implements ModeRuleset {
       }
       const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
       if (!canBeHitMania(scaledOffset, this.tailWindows)) {
-        this.finishTailForcefully(o, trackTimeMs - o.tailTime)
+        this.finishTailForcefully(o, trackTimeMs - o.tailTime, trackTimeMs)
       }
     }
   }
@@ -763,7 +763,7 @@ export class ManiaRuleset implements ModeRuleset {
       const endMs = o.kind === 'tap' ? o.time : o.tailTime
       if (endMs >= hitStartMs) break
       if (o.kind === 'tap') {
-        if (!o.judged) this.judgeTap(o, HitResult.Miss, atMs - o.time)
+        if (!o.judged) this.judgeTap(o, HitResult.Miss, atMs - o.time, undefined, atMs)
       } else if (!o.tailJudged) {
         this.forceMissHold(o, atMs)
       }
@@ -777,7 +777,7 @@ export class ManiaRuleset implements ModeRuleset {
    */
   private forceMissHold(hold: ManiaHoldState, atMs: number): void {
     this.applyHoldJudgement(hold, atMs, HitResult.IgnoreMiss)
-    if (!hold.headJudged) this.judgeHead(hold, HitResult.Miss, atMs - hold.headTime)
+    if (!hold.headJudged) this.judgeHead(hold, HitResult.Miss, atMs - hold.headTime, undefined, atMs)
     this.judgeTailForcefully(hold, atMs)
     if (!hold.bodyJudged) this.applyBodyJudgement(hold, atMs, HitResult.ComboBreak)
     this.maybeAdvanceCursor(hold.column)
@@ -820,13 +820,15 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /** 长条尾到期仍未判定——`advance()` 的被动路径，等价官方 `!userTriggered` 分支。 */
-  private finishTailForcefully(hold: ManiaHoldState, rawOffset: number): void {
-    this.judgeTailAndBody(hold, defaultMinResultFor(HitResult.Perfect), rawOffset, this.tailWindows.meh * RELEASE_WINDOW_LENIENCE)
+  private finishTailForcefully(hold: ManiaHoldState, rawOffset: number, detectedAtMs: number): void {
+    this.judgeTailAndBody(hold, defaultMinResultFor(HitResult.Perfect), rawOffset, this.tailWindows.meh * RELEASE_WINDOW_LENIENCE, detectedAtMs)
   }
 
-  private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number, passiveThresholdMs?: number): void {
+  private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(hold.tailTime + rawOffset)
+    // 334 号票：被动到期（传入检测时刻 `detectedAtMs`）时尾、身体、长条本身的记账键都直接取它，不取 `tailTime + rawOffset`（减加舍入，见 `judgeTap`）。
+    const atMs = detectedAtMs ?? hold.tailTime + rawOffset
+    const judgedAtMs = this.deliveryKeyMs(atMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     const headWasHit = hold.headResult !== null && this.isHitResult(hold.headResult)
@@ -867,7 +869,7 @@ export class ManiaRuleset implements ModeRuleset {
       hold.column,
     )
 
-    // 身体与长条本身，与尾判定同一个真实时刻（`atMs` = `hold.tailTime+rawOffset`）。先后照官方
+    // 身体与长条本身，与尾判定同一个真实时刻（`atMs`：被动到期为检测时刻，主动松手为 `hold.tailTime+rawOffset`）。先后照官方
     // `DrawableHoldNote.cs`，两条路径不同：
     //   - 主动松手（`passiveThresholdMs` 未传，即 `handleRelease`，官方 `OnReleased` :338-360）：`Tail.UpdateResult()`
     //     同步判尾，紧接着 `Body.TriggerResult(Tail.IsHit)` 同步判身体；长条本身要等父物件下一次 `CheckForResult`
@@ -880,7 +882,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 不可分，仍照官方排。
     // 被动到期时尾必为 Miss（`finishTailForcefully` 只传 `defaultMinResultFor`），所以那条路径上长条本身恒为
     // IgnoreMiss；身体若已判（早松手时已发过 ComboBreak）则跳过，与官方 `TriggerResult` 的 `AllJudged` 早退一致。
-    const bodyAtMs = hold.tailTime + rawOffset
+    const bodyAtMs = atMs
     const bodyType = capped === HitResult.Miss ? HitResult.ComboBreak : HitResult.IgnoreHit
     const holdType = capped === HitResult.Miss ? HitResult.IgnoreMiss : HitResult.IgnoreHit
     if (passiveThresholdMs === undefined) {
@@ -1013,9 +1015,11 @@ export class ManiaRuleset implements ModeRuleset {
     }
   }
 
-  private judgeTap(tap: ManiaTapState, result: HitResult, offset: number, passiveThresholdMs?: number): void {
+  private judgeTap(tap: ManiaTapState, result: HitResult, offset: number, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(tap.time + offset)
+    // 334 号票：被动漏判与强制 Miss 传入检测时刻 `detectedAtMs`，记账键直接取它，不取 `tap.time + offset`：后者是 `time + (T - time)`，
+    // 浮点舍入后可能比 T 高 1 ulp，同批里键恰为 T 的判定排在它之后就倒序入栈。主动按下不传，照旧。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? tap.time + offset)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     tap.judged = true
@@ -1050,9 +1054,10 @@ export class ManiaRuleset implements ModeRuleset {
     this.maybeAdvanceCursor(tap.column)
   }
 
-  private judgeHead(hold: ManiaHoldState, result: HitResult, offset: number, passiveThresholdMs?: number): void {
+  private judgeHead(hold: ManiaHoldState, result: HitResult, offset: number, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(hold.headTime + offset)
+    // 334 号票：被动漏判与强制 Miss 传入检测时刻 `detectedAtMs`，记账键取它（同 `judgeTap`）。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? hold.headTime + offset)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     hold.headJudged = true
