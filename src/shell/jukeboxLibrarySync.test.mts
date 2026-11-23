@@ -52,3 +52,25 @@ test('先发出的读后回来：过期的结果不覆盖后发出的那次', as
   await settle()
   assert.deepEqual(applied, [['b']])
 })
+
+test('retainPresent 自己抛错：report 接住它（.then(ok).catch(report)），不冒成未处理的拒绝', async () => {
+  let listener: (() => void) | null = null
+  const reported: unknown[] = []
+  const boom = new Error('retainPresent 抛错')
+  syncJukeboxToLibrary({
+    subscribe: (l) => {
+      listener = l
+      return () => {}
+    },
+    readSetIds: async () => new Set(['a']),
+    player: {
+      retainPresent: () => {
+        throw boom
+      },
+    },
+    report: (err) => reported.push(err),
+  })
+  listener!()
+  await settle()
+  assert.deepEqual(reported, [boom])
+})

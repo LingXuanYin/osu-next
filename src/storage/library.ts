@@ -169,8 +169,10 @@ export async function deleteBeatmapSet(store: LibraryStore, setId: string): Prom
  * 返回是否真的删掉了集合（库是空的时为 false，设置页据此给「没有可删」的提示）。
  */
 export async function deleteAllBeatmapSets(store: LibraryStore): Promise<boolean> {
-  const rawIds = await store.raw.keys()
+  // 先读 meta 键、再读 raw 键（同 reconcileLibrary 的次序，49t）：导入是「先写 raw、再写 meta」。
+  // 倒过来读的话，两次读之间的一次导入会让它的 meta 出现在 metaIds、却不在 rawIds 里，finally 就会把它的索引删掉。
   const metaIds = await store.meta.keys()
+  const rawIds = await store.raw.keys()
   const removed = new Set<string>()
   try {
     for (const id of rawIds) {

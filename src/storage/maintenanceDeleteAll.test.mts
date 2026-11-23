@@ -94,6 +94,33 @@ test('删除全部谱面：库是空的时也不报错（什么都不做）', as
   assert.deepEqual(await store.meta.keys(), [])
 })
 
+test('删除全部谱面：两次键集合读取之间有一次导入，导入的集合不会丢索引（先读 meta 键、再读 raw 键，同 reconcileLibrary）', async () => {
+  const raw = memoryStore<StoredBeatmapSet>()
+  const meta = memoryStore<StoredBeatmapSetMeta>()
+  await raw.set('a', rawSet('a'))
+  await meta.set('a', metaSet('a'))
+  // 导入的次序是「先写 raw、再写 meta」。在第一次读键集合返回之后插一次导入，它正好落在两次读之间。
+  let imported = false
+  const importNewSet = async (): Promise<void> => {
+    await raw.set('c', rawSet('c'))
+    await meta.set('c', metaSet('c'))
+  }
+  const withImportAfterFirstRead = <T>(s: KvStore<T>): KvStore<T> => ({
+    ...s,
+    keys: async () => {
+      const keys = await s.keys()
+      if (!imported) {
+        imported = true
+        await importNewSet()
+      }
+      return keys
+    },
+  })
+  await deleteAllBeatmapSets(createLibraryStore(withImportAfterFirstRead(raw), withImportAfterFirstRead(meta)))
+  // 字节还在的集合必须还有索引；只剩索引、没有字节的孤儿留给 reconcileLibrary 清。
+  for (const id of await raw.keys()) assert.ok((await meta.get(id)) !== undefined, `集合 ${id} 还有字节，索引却被删了`)
+})
+
 test('恢复全部隐藏难度：隐藏记录全部删掉（不分集合）', async () => {
   const hidden: HiddenStore = memoryStore<true>()
   await hidden.set('md5-a', true)

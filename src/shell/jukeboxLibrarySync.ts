@@ -25,11 +25,12 @@ export function syncJukeboxToLibrary(options: JukeboxLibrarySyncOptions): () => 
   let latest = 0
   return subscribe(() => {
     const seq = ++latest
-    options.readSetIds().then(
-      (ids) => {
+    // `.catch` 接住读失败，也接住 `retainPresent` 自己抛的错（只写在 `.then` 的第二个参数里，接不到后者）。
+    options
+      .readSetIds()
+      .then((ids) => {
         if (seq === latest) options.player.retainPresent(ids)
-      },
-      report,
-    )
+      })
+      .catch(report)
   })
 }
