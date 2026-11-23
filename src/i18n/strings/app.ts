@@ -16,6 +16,11 @@ export const AppStrings = {
   retryDifficultyMissing: msg('app.errors.retry_difficulty_missing', 'This difficulty is no longer in the beatmap library, so it cannot be retried'),
   retryFailed: msg('app.errors.retry_failed', 'Retry failed: {reason}'),
   noReplayToWatchAgain: msg('app.errors.no_replay_to_watch_again', 'This run has no replay to watch again'),
+  // 335：分包加载失败后的刷新提示（确认框）。
+  staleBundleTitle: msg('app.stale_bundle.title', 'The game has been updated'),
+  staleBundleMessage: msg('app.stale_bundle.message', 'Refresh the page to continue.'),
+  staleBundleRefresh: msg('app.stale_bundle.refresh', 'Refresh'),
+  staleBundleLater: msg('app.stale_bundle.later', 'Later'),
 }
 
 registerTranslations({ zh, ja, ko })

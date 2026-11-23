@@ -10,4 +10,8 @@ export default {
   'app.errors.retry_difficulty_missing': '这份难度已经不在谱面库里，无法重试',
   'app.errors.retry_failed': '重试失败：{reason}',
   'app.errors.no_replay_to_watch_again': '这一局没有可以重看的回放',
+  'app.stale_bundle.title': '游戏已更新',
+  'app.stale_bundle.message': '刷新页面后继续。',
+  'app.stale_bundle.refresh': '刷新',
+  'app.stale_bundle.later': '稍后',
 } satisfies TranslationTable
