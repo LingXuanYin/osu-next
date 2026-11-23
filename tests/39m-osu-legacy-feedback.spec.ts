@@ -545,6 +545,9 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
   }
   // —— S1：按下、tick 脉冲、漏接中断 ——
   const press = r1.transitions.find((t) => t.tracking)!.timeMs
+  // 跟随圈动画的起点：渲染器取 `max(追踪切换时刻, StartTime)`（`OsuPlayfieldRenderer.ts:2629`），与 17b 同一处理（`tests/17b-osu-play-feedback.spec.ts:648`）。
+  // 头的按下帧落在 s1.t 之前几毫秒时 `press` 早于 s1.t，动画仍从 s1.t 起算；曲线按 `pressFx` 比，不按 `press` 比。
+  const pressFx = Math.max(press, s1.t)
   const tickHit = r1.nested.find((n) => n.kind === 'tick' && n.result === HitResult.LargeTickHit)!
   const broke = r1.nested.find((n) => n.result === HitResult.LargeTickMiss)!
   expect(press, '前提：头被按住').toBeLessThan(s1.t + 60)
@@ -559,11 +562,11 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
     const f = followOf(s, 0)
     if (!f) continue
     const t = s.trackTimeMs
-    if (t < press - 1 || t > r1.endTime) continue
+    if (t < pressFx - 1 || t > r1.endTime) continue
     let wantScale: number
     let wantAlpha: number
     if (t < T1) {
-      const dt = t - press
+      const dt = t - pressFx
       wantScale = 1 + outQ(dt / 180) // `LegacyFollowCircle.cs:23-30`：ScaleTo(1) 再 ScaleTo(2, min(180, 剩余), Out)
       wantAlpha = clamp01(dt / 60) // FadeTo(0) 再 FadeTo(1, min(60, 剩余))
       seen[dt < 180 ? 'pressing' : 'holding'] += 1
