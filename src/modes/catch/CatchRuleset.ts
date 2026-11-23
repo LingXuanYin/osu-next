@@ -51,7 +51,7 @@ import { CatchHealthProcessor } from '../../scoring/healthProcessor.ts'
 import { createJudgementResult, judgementProcessedTimeMs, type JudgementDescriptor, type JudgementResult, type JudgementResultInit } from '../../scoring/judgementResult.ts'
 import type { LoadBeatmapOptions, ModeRuleset, ModeRulesetScoreState, RulesetInputListener, RulesetSoundListener } from '../types.ts'
 import { CatchScoreMultiplierCalculator } from '../../scoring/modScoreMultiplier.ts'
-import { JudgementStack, judgedAtMsOf, mergeRevertSteps } from '../judgementStack.ts'
+import { JudgementStack, mergeRevertSteps } from '../judgementStack.ts'
 import { convertBeatmapToCatchObjects, type CatchGameplayObject } from './convert.ts'
 import { catchHardRockOffsetsForMods } from '../../mods/catchHardRockOffset.ts'
 import { mirrorCatchObjects } from './catchMirror.ts'
@@ -114,7 +114,7 @@ export interface CatchObjectState extends CatchGameplayObject {
   judged: boolean
   result: HitResult | null
   /** 26c 号票：这次判定真实发生的谱面时间（=检测到它的那次 `advance()` 的 `trackTimeMs`，
-   *  `judge()` 内部算好的 `judgedAtMsOf(judgementResult)`），`null` 表示尚未判定。`seekTo()` 的判定栈
+   *  与判定栈键同一个值，334 号票起直接取 `trackTimeMs`），`null` 表示尚未判定。`seekTo()` 的判定栈
    *  撤销按它弹出；接盘重建的排序键不用它，用 `catchAtMs`（27-2 第二阶段 c，根因 C）。 */
   judgedAtMs: number | null
   /** 27-2 第二阶段 c（根因 C，裁定 1）：`advance()` 为这次判定把接盘积分推进到的那个时刻（=`max(o.time, 上一个分段点)`），
@@ -472,7 +472,7 @@ export class CatchRuleset implements ModeRuleset {
    * 新结构：`resyncCatcherPosition` 只重放到 `drainReferenceTimeMs`（=F0，见下）——这是"最近一次
    * 真实 `advance()` 调用的时刻"。`resyncCatcherPosition(F0)` 写回的超级冲刺字段（D398，见下）与
    * `popAbove`+`undo()` 恢复的计分/血量/判定结果都对应 F0：判定栈里不存在 `judgedAtMs∈(F0,targetMs]` 的
-   * 已判定物件（每条判定的 `judgedAtMs` 恒等于产生它的那次 `advance()` 调用的 `trackTimeMs`，也恒是 `drainLog`
+   * 已判定物件（每条判定的 `judgedAtMs` 恒等于（334 号票起逐位相等）产生它的那次 `advance()` 调用的 `trackTimeMs`，也恒是 `drainLog`
    * 里的一条记录；`popDrainLogAbove(targetMs)` 弹出的是 `atMs>targetMs` 的记录，剩下的最大 `atMs`（=F0）因此必然
    * >= 任何保留下来的判定的 `judgedAtMs`）。随后从 F0 到 `targetMs` 分步调用 `this.advance()`（真实方法，内部会
    * `moveCatcher(dt)`+`updateDrain()`+`judge()`），让接盘物理、掉血、判定三者按同一份步进序列
@@ -602,7 +602,7 @@ export class CatchRuleset implements ModeRuleset {
     // "接住"发生在这个时刻的接盘位置。原来用 `o.judgedAtMs`（帧末），接盘在帧末之前已经按分段点积分过，
     // 两条路径的超冲转移因此不在同一时刻（seekProperty 种子 4018 第 33 步）。
     // `o.judged` 恒说明 `o.judgedAtMs<=targetMs`（`seekTo()` 已经用 `judgementStack.popAbove` 撤销了 judgedAtMs>targetMs 的条目），
-    // 而 `catchAtMs<=judgedAtMs`（分段点不晚于帧末），所以这里的 `break` 不会漏掉已判定的物件。
+    // 而 `catchAtMs<=judgedAtMs`（分段点不晚于帧末，即 `trackTimeMs`；334 号票起 `judgedAtMs` 就是它），所以这里的 `break` 不会漏掉已判定的物件。
     for (const o of this.objects) {
       if (!o.judged) continue
       // 19i 段 C1b（D398/D399）：每个已判定物件都是直播里的一个分段点（`advance()` 循环对每个到期物件先把接盘积分推进到
@@ -937,7 +937,7 @@ export class CatchRuleset implements ModeRuleset {
       type: result,
       maxResult: o.maxResult,
       // catch 是纯位置判定，没有时间偏移概念供 UnstableRate/误差条消费——`hasHitWindows:false`
-      // 已经让消费方不会读这个字段。**但 `judgedAtMs`（=`endTimeMs+timeOffsetMs`）不能因此恒等于
+      // 已经让消费方不会读这个字段。**`judgedAtMs` 取 `trackTimeMs`（334 号票，与判定栈键同一个值），因此不能恒等于
       // `o.time`**：`judge()` 是 `advance(trackTimeMs)` 里"被动检测到物件到期"触发的（类头注释,
       // 26b 号票"共同根因"——被动判定的真实发生时刻是检测到它的那次 `advance()`，不是物件名义
       // 时刻）。`o.time` 与 `trackTimeMs` 的差距通常只有一帧的量级,但 `seekTo()` 的被动掉血回退
@@ -957,7 +957,8 @@ export class CatchRuleset implements ModeRuleset {
       hasHitWindows: false,
     }
     const judgementResult: JudgementResult = createJudgementResult(init)
-    o.judgedAtMs = judgedAtMsOf(judgementResult)
+    // 334 号票：`o.judgedAtMs` 与判定栈键（下方 push）取同一个检测时刻 `trackTimeMs`，不取 `judgedAtMsOf(judgementResult)`（= `o.time + (trackTimeMs - o.time)`，可能差 1 ulp）。
+    o.judgedAtMs = trackTimeMs
     o.catchAtMs = catchAtMs
     // 固定顺序（对照官方 Player.cs，见 `src/scoring/scoreProcessor.ts` 头注释）：HealthProcessor
     // 先跑，ScoreProcessor 要读它写入的 failedAtJudgement。
@@ -1021,7 +1022,7 @@ export class CatchRuleset implements ModeRuleset {
     }
 
     // 334 号票：栈键取检测时刻 `trackTimeMs`，不取 `judgedAtMsOf(judgementResult)`（= `o.time + (trackTimeMs - o.time)`，浮点舍入后可能比 T 高 1 ulp；
-    // 同一次 advance 里后判的整数时刻物件键恰为 T，按物件顺序入栈就倒序）。`o.judgedAtMs`（上面那一处）与渲染、回退的读取不改。
+    // 同一次 advance 里后判的整数时刻物件键恰为 T，按物件顺序入栈就倒序）。`o.judgedAtMs`（上面那一处）也取 `trackTimeMs`，与栈键逐位相同；渲染与回退的读取跟着它变（1 ulp 量级）。
     this.judgementStack.push({
       judgedAtMs: trackTimeMs,
       result: judgementResult,
