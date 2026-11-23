@@ -124,7 +124,7 @@ test('掉帧柱的判定与时长：没掉帧（间隔不超过 1.5 倍周期）
   assert.equal(rects(frame({ intervalMs: 50 }), null, 0).filter((x) => x.color === COLOR_DROPPED).length, 0)
 })
 
-test('颜色表预先建好：下标与段、红线、GC、掉帧一一对应；图例里没有“超预算”的字样', () => {
+test('颜色表预先建好：下标与段、红线、GC、掉帧一一对应；图例里没有旧的预算用语', () => {
   assert.equal(PALETTE.length, 11)
   assert.equal(PALETTE[segmentColorIndex('judgement', false)], 'rgb(155,212,90)')
   assert.equal(PALETTE[segmentColorIndex('hud', false)], 'rgb(224,100,154)')

@@ -90,8 +90,12 @@ test('脚本注入一帧 20 ms 的忙等：超周期柱与红线出现，分段�
   expect(frame.judgementMs - baselineJudgement, '判定推进应比常态高出约 20 ms').toBeGreaterThanOrEqual(15)
   // 超周期：脚本耗时超过刷新周期，柱顶出现红色短线。
   expect(frame.totalMs, `脚本耗时 ${frame.totalMs.toFixed(2)} ms 应超过刷新周期 ${period.toFixed(2)} ms`).toBeGreaterThan(period)
-  // 脚本注入也会让下一帧晚到：这一帧的时长（它的 rAF 到下一帧）应该超过 1.5 倍周期，记为掉帧。
-  expect(isDroppedFrame(frame.intervalMs, period), `注入帧的时长 ${frame.intervalMs.toFixed(2)} ms 应记为掉帧`).toBe(true)
+  // 这一帧的时长（它的 rAF 到下一帧的 rAF）只记在读数与注解里，不在这里断言：rAF 时间戳对略超一个周期的停顿不敏感。
+  // 本机 20 ms 忙等（约 1.2 个周期）得到的时长是 16.7 ms，没有计为掉帧；超周期柱（红帽）照常画出它。掉帧的断言在渲染注入那一例里（2.5 倍周期）。
+  test.info().annotations.push({
+    type: 'reading',
+    description: `injected interval=${frame.intervalMs.toFixed(2)}ms dropped=${isDroppedFrame(frame.intervalMs, period)}`,
+  })
 
   // 红线与紫色掉帧柱的颜色：画布上数一数。
   const pixels = await page.evaluate(() => {

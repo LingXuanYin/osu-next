@@ -1,5 +1,5 @@
 // 333 号票：Ctrl+F11 帧统计叠层——端到端（真实入口：选歌页 → 游玩）。功能面（三态循环、游玩中可用、关闭后不记帧）；
-// 计时面（注入的忙等的归段与超预算柱、叠层自身成本）在 `333-frame-statistics-timing.spec.ts`，那份只投远端 GPU。
+// 计时面（注入的忙等的归段、超周期柱与掉帧柱、叠层自身成本）在 `333-frame-statistics-timing.spec.ts`，那份只投远端 GPU。
 
 import { test, expect } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'

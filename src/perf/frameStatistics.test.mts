@@ -51,8 +51,8 @@ test('刷新周期：取 rAF 时间戳相邻差的低分位（p10），丢帧的
     t += i % 10 === 9 ? 13.889 : 6.944 // 每 10 帧丢一帧
     est.push(t)
   }
-  assert.equal(est.push(t + 1000), 1000, '返回原始差值，但停顿不进窗口')
-  assert.equal(est.push(t + 1000), 0, '重复的时间戳返回 0，不计')
+  assert.ok(Math.abs(est.push(t + 1000) - 1000) < 1e-9, '返回原始差值，但停顿不进窗口')
+  assert.ok(Math.abs(est.push(t + 1000)) < 1e-9, '重复的时间戳返回 0，不计')
   const p = est.periodMs()
   assert.ok(p !== null && Math.abs(p - 6.944) < 0.01, `周期应为 6.944，实际 ${p}`)
 })
@@ -176,9 +176,10 @@ test('开启时：收尾放在 microtask 里做（排在 Svelte 的 DOM 刷新�
   c.t = 13
   rec.seal()
   assert.equal(rec.ring.length, 0, '收尾前不记帧')
+  c.t = 14
   await Promise.resolve()
   assert.equal(rec.ring.length, 0, '收尾了也还不进环：时长要等下一帧的时间戳')
-  c.t = 14
+  c.t = 15
   rec.begin(1016.7)
   assert.equal(rec.ring.length, 1)
   const f = rec.ring.at(0)

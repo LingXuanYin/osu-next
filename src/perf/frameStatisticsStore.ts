@@ -4,22 +4,25 @@
 // 检查点第一行就返回，不读时钟。
 //
 // 测试钩子（同 `window.__owGameplayRuleset` 的惯例，无条件暴露）：
-//   `window.__owFrameStats({ frames?: number })` → 模式、周期、帧率、窗口统计、浮层自身每帧成本，以及最近 `frames` 帧（旧到新）。
+//   `window.__owFrameStats({ frames?: number })` → 模式、周期、帧率、窗口统计（含掉帧占比与脚本超周期占比）、
+//   叠层自身的脚本侧成本，以及最近 `frames` 帧（旧到新）。
 
 import {
   FrameStatisticsRecorder,
+  WindowSummarizer,
   nextFrameStatisticsMode,
   type FrameRecord,
   type FrameStatisticsClock,
   type FrameStatisticsMode,
   type FrameSummary,
 } from './frameStatistics.ts'
-import { PERCENTILE_WINDOW_MS, windowSummary } from './frameStatisticsChart.ts'
+import { PERCENTILE_WINDOW_MS } from './frameStatisticsChart.ts'
 
 function browserClock(): FrameStatisticsClock {
   return {
     now: () => performance.now(),
     heapBytes: () => {
+      // 每次都重新取：`performance.memory` 的读数会变，不能缓存引用。
       const memory = (performance as Performance & { memory?: { readonly usedJSHeapSize: number } }).memory
       return memory ? memory.usedJSHeapSize : null
     },
@@ -29,11 +32,13 @@ function browserClock(): FrameStatisticsClock {
 /** 全局唯一的记录器：游玩屏的帧循环写它，浮层与测试钩子读它。 */
 export const frameStatistics = new FrameStatisticsRecorder(browserClock())
 
+const summarizer = new WindowSummarizer(1024)
+
 let mode: FrameStatisticsMode = 'off'
 const listeners = new Set<(mode: FrameStatisticsMode) => void>()
 
-/** 浮层的交互状态（官方 `PerformanceOverlay` 的按键：按住左 Ctrl 展开、按住左 Shift 冻结）。由浮层写、测试钩子读。 */
-const overlayFlags = { expanded: false, paused: false, costMs: 0 }
+/** 浮层的交互状态（官方 `PerformanceOverlay` 的按键：按住左 Ctrl 展开、按住左 Shift 冻结）。只在按键时写，不在每帧写。 */
+const overlayFlags = { expanded: false, paused: false }
 
 export function frameStatisticsMode(): FrameStatisticsMode {
   return mode
@@ -58,8 +63,10 @@ export function subscribeFrameStatisticsMode(listener: (mode: FrameStatisticsMod
   }
 }
 
-export function setOverlayFlags(flags: Partial<{ expanded: boolean; paused: boolean; costMs: number }>): void {
-  Object.assign(overlayFlags, flags)
+/** 写浮层的按键状态（只在按键事件里调用，不进每帧路径）。 */
+export function setOverlayFlags(flags: { readonly expanded?: boolean; readonly paused?: boolean }): void {
+  if (flags.expanded !== undefined) overlayFlags.expanded = flags.expanded
+  if (flags.paused !== undefined) overlayFlags.paused = flags.paused
 }
 
 export interface FrameStatisticsSnapshot {
@@ -73,11 +80,10 @@ export interface FrameStatisticsSnapshot {
   readonly window: FrameSummary
   readonly expanded: boolean
   readonly paused: boolean
+  /** 叠层每次回调的脚本侧平均耗时（ms），含记录器各入口与收尾的堆读数；不含合成与光栅化。 */
   readonly overlayCostMs: number
   readonly frames: readonly FrameRecord[]
 }
-
-const snapshotScratch = new Float64Array(1024)
 
 /** 钩子读出的快照。`frames` 是最近 `frames` 帧，旧到新。 */
 export function frameStatisticsSnapshot(options: { readonly frames?: number } = {}): FrameStatisticsSnapshot {
@@ -94,10 +100,10 @@ export function frameStatisticsSnapshot(options: { readonly frames?: number } = 
     jitterMs: frameStatistics.refresh.jitterMs(),
     gcAvailable: frameStatistics.gcAvailable,
     written: ring.written,
-    window: windowSummary(ring, PERCENTILE_WINDOW_MS, period, snapshotScratch),
+    window: summarizer.summarize(ring, PERCENTILE_WINDOW_MS, period),
     expanded: overlayFlags.expanded,
     paused: overlayFlags.paused,
-    overlayCostMs: overlayFlags.costMs,
+    overlayCostMs: frameStatistics.overlayCostMs(),
     frames,
   }
 }
