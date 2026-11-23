@@ -12,7 +12,7 @@
 //   taiko   `osu.Game.Rulesets.Taiko/TaikoRuleset.cs:132-190`  GetModsFor
 //   catch   `osu.Game.Rulesets.Catch/CatchRuleset.cs:112-169`  GetModsFor
 //   mania   `osu.Game.Rulesets.Mania/ManiaRuleset.cs:236-307`  GetModsFor
-// 表里**只列本仓有的 mod**：官方有而本仓没有的（TP、CL、ST、BL、TC、DS、SR 与 Fun 栏的一大批、1K–10K 等）不进表。以后新增 mod，在下面对应模式、对应栏里按官方次序补一行——没列的 mod 排在它那一栏的末尾、保持相对次序（`arrangePanelMods`），
+// 表里**只列本仓有的 mod**：官方有而本仓没有的（TP、CL、ST、BL、TC、SR 与 Fun 栏的一大批等）不进表。302 起 DS 与 1K–10K 进表（mania 的 Conversion 栏，次序照官方 `GetModsFor(Conversion)`：RD、DS、MR、DA、（CL）、IN、CS、HO、1K…10K）。以后新增 mod，在下面对应模式、对应栏里按官方次序补一行——没列的 mod 排在它那一栏的末尾、保持相对次序（`arrangePanelMods`），
 // `panelOrder.test.mts` 的逐栏断言会在这时提醒。
 
 import type { RulesetId } from '../beatmap/types.ts'
@@ -45,7 +45,7 @@ export const OFFICIAL_COLUMN_ORDER: Readonly<Record<RulesetId, Columns>> = {
   mania: {
     DifficultyReduction: ['EZ', 'NF', 'HT', 'DC', 'NR'],
     DifficultyIncrease: ['HR', 'SD', 'PF', 'DT', 'NC', 'FI', 'HD', 'CO', 'FL', 'AC'],
-    Conversion: ['RD', 'MR', 'DA', 'IN', 'CS', 'HO'],
+    Conversion: ['RD', 'DS', 'MR', 'DA', 'IN', 'CS', 'HO', '1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9K', '10K'],
     Automation: ['AT', 'CN'],
     Fun: ['WU', 'WD', 'MU', 'AS'],
   },
