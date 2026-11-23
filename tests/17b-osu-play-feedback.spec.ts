@@ -716,7 +716,9 @@ test('E7 跟随圈：未抓取 alpha 0；按下 300 ms OutQuint 放大到 2.4、
     if (dt < 0 || dt > 300) continue
     ending += 1
     expect(Math.abs(f.scale - (FOLLOW_AREA + (1 - FOLLOW_AREA) * outQuint(dt / 300))), `S2 结束后 dt=${dt.toFixed(0)}：scale 2.4 → 1（OutQuint 300）`).toBeLessThanOrEqual(0.05)
-    expect(Math.abs(f.alpha - (1 - outQuint(dt / 150))), `S2 结束后 dt=${dt.toFixed(0)}：alpha 1 → 0（OutQuint 150）`).toBeLessThanOrEqual(0.04)
+    // 325：跟随圈是滑条的孩子，乘滑条整体的 240 ms 淡出（`ArgonFollowCircle.cs:62-97`；整体 `FadeOut(240)` 在 `DrawableSlider.cs:351-366`）。
+    // 原值只有 1 − OutQuint(dt/150)：dt = 27 时差 0.042，超出容差 0.04（即 0.371 × 27/240，正是整体淡出的那一层）。
+    expect(Math.abs(f.alpha - (1 - outQuint(dt / 150)) * Math.max(0, 1 - dt / 240)), `S2 结束后 dt=${dt.toFixed(0)}：alpha 1 → 0（OutQuint 150），再乘滑条整体 240 ms 淡出`).toBeLessThanOrEqual(0.04)
   }
   expect(ending, '读到过 S2 结束动画的样本').toBeGreaterThanOrEqual(3)
 
