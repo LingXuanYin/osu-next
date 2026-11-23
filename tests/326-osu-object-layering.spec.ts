@@ -14,7 +14,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { waitUntilTrackTime } from './helpers/gameplayReady'
 import { buildOsz17b, pressKeyInPageAt, readRuleset, startPlay17b } from './helpers/osu17b-fixtures'
-import { isHit } from '../src/scoring/hitResult.ts'
+import { HitResult, isHit } from '../src/scoring/hitResult.ts'
 
 // CS 5（半径 32 osu!px）：c1 与 c2 相距约 44 px，两圆重叠；AR 5（preempt 1200 ms）；OD 5。
 const MAP = {
@@ -106,7 +106,8 @@ test('物件层序：两个重叠的圆，先出现的（c1）画在上面；c1 
   for (const dt of [16, 50]) {
     await waitUntilTrackTime(page, judgedAt! + dt)
     const result = (await readRuleset(page)).circles.find((c) => c.time === MAP.c1.t)?.result ?? null
-    expect(result !== null && isHit(result), `命中后 +${dt} ms：c1 应仍是命中（读到 result=${result}）`).toBe(true)
+    // `readRuleset` 的 result 是数字；断言前收窄成判定枚举（运行时不变）。
+    expect(result !== null && isHit(result as HitResult), `命中后 +${dt} ms：c1 应仍是命中（读到 result=${result}）`).toBe(true)
     const snap = await readVisibility(page)
     const top = circleAt(snap, MAP.c1.t)
     const under = circleAt(snap, MAP.c2.t)
