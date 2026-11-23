@@ -96,7 +96,12 @@ function leavesOf(node: Container): Container[] {
   return node.children.flatMap((c) => leavesOf(c as Container))
 }
 
-test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条主体在最底，圆，滑条其余部件，转盘 Argon 根容器与 RPM 读数）', async (t) => {
+/** 物件层里的圆容器（没有 label 的），按谱面顺序（先出现的在前）。326 起物件层按 zIndex 排、先出现的在上，所以倒序取回谱面顺序；不再靠子节点下标找。 */
+function circleContainersOf(layer: Container): Container[] {
+  return (layer.children.filter((c) => !c.label) as Container[]).sort((a, b) => b.zIndex - a.zIndex)
+}
+
+test('层序：物件层展开成叶子的绘制顺序（326：早的在上；转盘最底；approach 在 approach 层）', async (t) => {
   const { renderer, ruleset, layer } = await setup(t, [])
   renderer.render(ruleset, 2500)
 
@@ -119,28 +124,28 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   //   Sprite(glow), Sprite(disc), Sprite(ring)
   //   (6) 173：滑条体从 Graphics 描边换成官方的平滑路径（`engine/smoothPathView.ts`）：身体内层里是挂着着色趟滤镜的容器，叶子是预备趟的网格；
   //       tick 圈与 Argon 转盘的弧、中心环换成带抗锯齿的图元（`engine/smoothShapesView.ts`），盘的遮罩仍是 Graphics。
+  // 326 的改动（只改这里）：物件层按开始时刻排，早的在上（官方 `HitObjectContainer.Compare`，`:184-186`）；转盘照官方 `spinnerProxies` 在最底（`Drawable.CreateProxy` 让原件不再渲染）。
+  //   approach 的圈在 approach 层里画，但它仍是圆的子节点（`RenderLayer.attach` 不改逻辑父子），所以圆的叶子数不变（9 张）。
+  //   2500 ms 时在场的是 A、B、滑条、转盘（C 在 2800 才进场，不在这一条里）。新顺序：转盘 → 滑条身体容器 → 滑条头圈 → 滑条球容器 → B → A。
+  //   旧值（改前，按创建顺序）：滑条身体容器、A、B、滑条头圈、滑条球容器、转盘容器。
+  const CIRCLE_LEAVES = [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite] // 内置圆：[approach, 外填充, 外渐变, 内层, kiai, 数字, 闪光, 边框, 边框渐隐]
+  const SPINNER_LEAVES = [ClippedSprite, ...Array.from({ length: 25 }, () => ClippedSprite), SmoothShapes, SmoothShapes, SmoothShapes, SmoothShapes, Text, Text, Text]
   const want = [
+    ...SPINNER_LEAVES, // 转盘：填充圆（185：被盘的圆边按距离抹边的贴图精灵）、25 根刻度、环弧、进度弧辉光、进度弧、中心环（173：抗锯齿的图元）、bonus 读数、RPM 数字、RPM 标签
     Mesh, // 滑条体（平滑路径的预备趟网格）
     Sprite, // 尾
     Sprite, // 尾 overlay
     Sprite, // 尾 kiai 闪（39m）
     SmoothShapes, // ticks（173：带抗锯齿的环）
     ...[0, 1, 2, 3].flatMap(() => [Sprite, Sprite, Sprite, Sprite]), // 折返箭头槽：胶囊、图标、边饰、导入箭头
-    ...[0, 1, 2].flatMap(() => [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite]), // 圆 A、圆 B、滑条头圈
+    ...CIRCLE_LEAVES, // 滑条头圈
     Sprite, // 导入的球
     Sprite, // Argon 球：填充
     Sprite, // Argon 球：方向箭头
     Sprite, // Argon 球：边框
     Sprite, // 跟随圈
-    ClippedSprite, // Argon 转盘：填充圆（185：被盘的圆边按距离抹边的贴图精灵）
-    ...Array.from({ length: 25 }, () => ClippedSprite), // 25 根刻度
-    SmoothShapes, // 环弧（173）
-    SmoothShapes, // 进度弧辉光
-    SmoothShapes, // 进度弧
-    SmoothShapes, // 中心环
-    Text, // bonus 读数
-    Text, // RPM 数字
-    Text, // RPM 标签
+    ...CIRCLE_LEAVES, // B（3200）
+    ...CIRCLE_LEAVES, // A（3000）
   ]
   const leaves = leavesOf(layer)
   assert.deepEqual(
@@ -149,13 +154,15 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
     '叶子类型序列',
   )
 
-  // 改后的结构：物件层的直接孩子是 [滑条身体容器, 圆 A, 圆 B, 滑条头圈, 滑条球容器, 转盘容器]。
+  // 326 之后的物件层直接孩子（下标小的在下）：转盘容器、滑条身体容器、滑条头圈、滑条球容器、B、A。
   // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake），转盘容器里多了 RPM 的两段文字。
   assert.deepEqual(
     layer.children.map((c) => (c as Container).label || 'circle'),
-    ['osu-slider-body', 'circle', 'circle', 'circle', 'osu-slider-parts', 'osu-spinner'],
+    ['osu-spinner', 'osu-slider-body', 'circle', 'osu-slider-parts', 'circle', 'circle'],
   )
-  const [body, , , , parts, spinner] = layer.children as Container[]
+  const body = layer.children.find((c) => c.label === 'osu-slider-body') as Container
+  const parts = layer.children.find((c) => c.label === 'osu-slider-parts') as Container
+  const spinner = layer.children.find((c) => c.label === 'osu-spinner') as Container
   // 17f：身体容器 = [身体内层, 部件内层]；部件内层 = [尾, 尾 overlay, （39m）尾 kiai 闪, ticks, 4 个折返箭头槽 × （Argon 根容器, 导入精灵）]；部件容器 = [导入球, Argon 球, 跟随圈]。
   assert.equal(body!.children.length, 2)
   const bodyShake = body!.children[0] as Container
@@ -172,7 +179,7 @@ test('层序：物件层展开成叶子的绘制顺序与改前一致（滑条�
   )
   assert.equal(spinner!.children.length, 3) // Argon 根容器、RPM 数字、RPM 标签（39f：不再有导入皮肤那三张图；本用例没有导入皮肤，也就没有旧版转盘的根容器）
   // 失败前所有逐物件容器都是恒等（不在失败里就不碰）。
-  for (const c of [body!, parts!, spinner!, ...layer.children.slice(1, 4)] as Container[]) {
+  for (const c of layer.children as Container[]) {
     assert.equal(c.rotation, 0)
     assert.equal(c.scale.x, 1)
     assert.equal(c.scale.y, 1)
@@ -242,7 +249,7 @@ test('掉落：失败那一刻在场的顶层物件各按自己的 θ 与枢轴�
   for (const [i, theta] of [[0, -90], [1, -45]] as const) {
     const state = circles[i]!
     const centre = transform.toCanvas(state.x, state.y)
-    const container = layer.children[i + 1] as Container
+    const container = circleContainersOf(layer)[i]!
     assertClose(container.position.x, centre.x, `圆 ${i} 的 x`)
     assertClose(container.position.y, centre.y + dropPx * p, `圆 ${i} 的 y`)
     assert.equal(container.pivot.x, 0)
@@ -331,7 +338,7 @@ test('返回键：terminal 之后所有物件（含之后才进场的）进度 1
   const dropPx = 400 * transform.scale
   const circleA = ruleset.circleStates[0]!
   const centre = transform.toCanvas(circleA.x, circleA.y)
-  const container = layer.children[1] as Container
+  const container = circleContainersOf(layer)[0]!
   assertClose(container.position.y, centre.y + dropPx, '圆 A 终点 y')
   assertClose(container.rotation, (-90 * Math.PI) / 180, '圆 A 终点旋转')
   assertClose(container.scale.x, 0.5, '圆 A 终点缩放')
@@ -376,7 +383,7 @@ test('setFailDrop(null)：在场物件的容器当场复原（圆回到圆心）
   assert.deepEqual(hook().objects, [])
   const circleA = ruleset.circleStates[0]!
   const centre = transform.toCanvas(circleA.x, circleA.y)
-  const container = layer.children[1] as Container
+  const container = circleContainersOf(layer)[0]!
   assert.equal(container.rotation, 0)
   assert.equal(container.scale.x, 1)
   assert.equal(container.position.x, centre.x)

@@ -1566,10 +1566,11 @@ SliderTickRate:1
   const { stage, renderer, ruleset } = await setup(t, map, { feedback: { judgement: { readJudgementColours: () => JUDGE_COLOURS, random: () => 0.5 } } })
   const labels = stage.children.map((c) => c.label).filter((l) => l.startsWith('osu-'))
   // 17c：边框在最底（`OsuPlayfield.cs:62-65`），光标层在判定层之上（`Playfield.cs:146`）；其余四层的相对顺序不变。
+  // 326：approach circle 的单独一层（官方 `approachCircles`，`OsuPlayfield.cs:73`，在物件层与判定层之上）插在判定层与光标之间。
   assert.deepEqual(
     labels,
-    ['osu-playfield-border', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-cursor'],
-    '官方 OsuPlayfield.cs:60-74 的层序',
+    ['osu-playfield-border', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-approach', 'osu-cursor'],
+    '官方 OsuPlayfield.cs:60-74 的层序（326 起含 approach 层）',
   )
   const circle = ruleset.circleStates.find((c) => c.sliderRef === null)!
   const slider = ruleset.sliderStates[0]!

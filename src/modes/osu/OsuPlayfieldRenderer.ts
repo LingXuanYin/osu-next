@@ -9,7 +9,7 @@
 // `sprite.destroy()` 用默认参数（不传 `{texture:true}`），绝不销毁 `skinTextureBridge` 缓存的
 // 共享 Texture。
 
-import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { Container, Graphics, RenderLayer, Sprite, Text, Texture } from 'pixi.js'
 import type { SmoothPathView } from '../../engine/smoothPathView.ts'
 import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
@@ -141,6 +141,9 @@ const ARGON_HIT_LIFETIME_MS = 800
 
 /** 17b S2b：圆 miss 的淡出时长（`DrawableHitCircle.cs:220-222`；`missAlphaAt('circle')` 同值），可见窗口要延到这之后。 */
 const CIRCLE_MISS_FADE_MS = 100
+
+/** 326：approach circle 在物件开始时刻起的淡出时长（官方 `DrawableHitCircle.cs:195-201` 的 `ApproachCircle.FadeOut(50)`，在 `UpdateStartTimeStateTransforms` 里）。 */
+const APPROACH_START_FADE_MS = 50
 
 /** 17f：导入皮肤的滑条尾圆片命中后留在场上的时长（`DrawableSliderTail.cs:108-110` 的 `Delay(800).FadeOut()`）。 */
 const SLIDER_TAIL_HIT_LIFETIME_MS = 800
@@ -326,10 +329,10 @@ type CircleVisual = LegacyCircleVisual | ArgonCircleVisual
  *  是"从根上没有这个陷阱"的选择（17 号票正文建议的方向），不需要复刻归档那套"先置空后销毁"的
  *  特殊顺序。 */
 interface SliderVisual {
-  /** 21e 1b-A2：只放主体 `body`，在物件层最底（顶替原来 `addChildAt(body, 0)` 的位置）。逐物件的容器，失败掉落时整条滑条绕滑条头转（`FailAnimationContainer.cs:221-229`）。池化复用，回池不销毁。 */
+  /** 21e 1b-A2：组内最底的容器：主体 `body`，以及尾、tick、折返（在 `bodyShake` / `partsShake` 两个内层里）。逐物件的容器，失败掉落时整条滑条绕滑条头转（`FailAnimationContainer.cs:221-229`）。池化复用，回池不销毁。
+   *  326：`zIndex` 在分配处按滑条的谱面顺序写（`objectLayerZ`），整条滑条按开始时刻排。 */
   readonly bodyContainer: Container
-  /** 21e 1b-A2：放其余部件（ticks、tail、tailOverlay、arrow、missArrow），追加在物件层最上面（顶替原来那一行 `addChild(...)`）。与 `bodyContainer` 同一个枢轴、同一组姿态。
-   *  17b S2b：滑条球与跟随圈也在这个容器里，但在 `partsShake` 外面（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），所以头被挡回时它们不摇。 */
+  /** 21e 1b-A2：组内最上的容器：滑条球与跟随圈，与 `bodyContainer` 同一个枢轴、同一组姿态。在 `partsShake` 外面（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），所以头被挡回时它们不摇。 */
   readonly partsContainer: Container
   /** 17b S2a 摇晃：主体所在的内层容器（只改 `position.x`）。 */
   readonly bodyShake: Container
@@ -454,6 +457,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private judgement: OsuJudgementLayer
   /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
   private readonly objectsLayer: Container
+  /** 326：approach circle 的单独一层（官方 `OsuPlayfield.cs:60-74` 的 `approachCircles` 代理层，在物件层与判定层之上）。
+   *  圆里的 approach 只在这一层画（官方 `Drawable.CreateProxy` 让原件不再渲染，`osu.Framework/Graphics/Drawable.cs:1557-1561`）；
+   *  位置、缩放、摇晃、失败掉落仍经圆的逻辑父链（`RenderLayer` 只改绘制顺序，不改变换）。 */
+  private readonly approachLayer: RenderLayer
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。48u：游玩中换层时整份替换。 */
   private optionalTextures: Map<string, Texture | null>
   /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
@@ -582,10 +589,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.stage.addChild(this.judgementBelow)
     this.objectsLayer = this.nodes.container()
     this.objectsLayer.label = 'osu-objects'
+    this.objectsLayer.sortableChildren = true // 326：物件层按 zIndex 排（见 `objectLayerZ`），早的在上。
     this.stage.addChild(this.objectsLayer)
     this.judgementAbove = this.nodes.container()
     this.judgementAbove.label = 'osu-judgement-above'
     this.stage.addChild(this.judgementAbove)
+    // 326：approach 层不走 `nodes`（只有一个，不计入圈的节点数）；按谱面顺序排，后出现的在上（见渲染处的 zIndex）。
+    this.approachLayer = new RenderLayer({ sortableChildren: true })
+    this.approachLayer.label = 'osu-approach'
+    this.stage.addChild(this.approachLayer)
     // 17b S2b：判定色在这里读一次（读法可注入，见 `OsuJudgementLayerOptions`）。
     this.judgement = new OsuJudgementLayer(this.nodes, this.judgementBelow, this.judgementAbove, { ...feedback?.judgement, legacy })
     // 17c：光标容器在物件与判定之上（官方 `Playfield.cs:146`），在 FL 之下（FL 在 Overlays 里，`DrawableRuleset.cs:184-188`）——FL 层在下面构造时才加进舞台。
@@ -690,6 +702,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquire(argonCircles)
         this.assigned.set(c.index, visual)
+        visual.container.zIndex = objectLayerZ(c.beatmapOrder, 1) // 326：滑条头圈与它的滑条同一个谱面顺序，头圈排在组内中间（1）
+        visual.approach.zIndex = c.beatmapOrder // 326：approach 层按谱面顺序，后出现的在上（官方 `approachCircles` 是按加入顺序的普通容器，后加的在上）。
         const accent = accentOf(c.accent, c)
         const tint = rgbToPixiTint(accent)
         visual.approach.tint = tint
@@ -726,6 +740,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
 
     this.renderSliders(r.sliderStates, trackTimeMs, transform, argonCircles)
     this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
+    // 326：这一帧的分配都做完了，把物件层排一次（Pixi 渲染收集时也会排；这里让场景图的下标与绘制顺序一致，读数钩子与单测照下标读）。
+    this.objectsLayer.sortChildren()
     // 17b S2b：判定文字、环爆、tick miss 圆点（与皮肤无关，导入皮肤下也出 Argon 的）。
     this.judgement.render(r, trackTimeMs, transform)
     // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
@@ -837,6 +853,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSlider()
         this.sliderAssigned.set(s.index, visual)
+        // 326：整条滑条按它的开始时刻排（体与部件同一个谱面顺序，它的头圈在上面的圆分支里取同一个键）。
+        visual.bodyContainer.zIndex = objectLayerZ(s.beatmapOrder, 0)
+        visual.partsContainer.zIndex = objectLayerZ(s.beatmapOrder, 2)
         // 39d 修复轮 3：滑条球/反向箭头不吃连击色（`LegacySliderBall.cs:91-95`、
         // `LegacyReverseArrow.cs:71`，本仓修复轮 2 曾经把"吃连击色"当预期锁进 spec，是错的）。
         // 滑条球只在皮肤声明 `AllowSliderBallTint: 1` 时才吃连击色，否则是皮肤自己的 `[Colours] SliderBall`，没声明为白（`LegacySliderBall.cs:47`，
@@ -1232,10 +1251,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const arrows: ArrowSlot[] = []
     for (let i = 0; i < ARGON_ARROW_SLOTS; i++) arrows.push(new ArrowSlot(this.nodes))
     // 21e 1b-A2：滑条的逐物件容器（只在这里新建一次，回池不销毁）。
-    //   17f 后的层序（官方 `DrawableSlider.cs:100-128`：体 < 尾 < tick < 折返 < 头 < 球，球之上是跟随圈）：
-    //   物件层 [ bodyContainer@0( bodyShake(body), partsShake(tail, tailOverlay, ticks, 折返箭头 × 槽) ), …其它物件（含滑条头的圈）…, partsContainer(ball, ballArgon, follow) ]。
-    //   尾、tick、折返与滑条体同在最底的 `bodyContainer` 里，是为了排在滑条头的圈之下（头的圈是物件层里独立的圆）；球与跟随圈在最上、摇晃内层之外
-    //   （官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），所以头被挡回时它们不摇。
+    //   组内层序（官方 `DrawableSlider.cs:100-128`：体 < 尾 < tick < 折返 < 头 < 球，球之上是跟随圈）：bodyContainer（体、尾、tick、折返）< 头圈（物件层里独立的圆）< partsContainer（球、跟随圈）。
+    //   326：整条滑条按它的开始时刻排在物件层里（`objectLayerZ`），三个容器与它的头圈是同一个谱面顺序，所以是一组；不再靠插入位置压到最底或最上。
+    //   球与跟随圈在摇晃内层之外（官方 `Ball` 在 `shakeContainer` 外，`DrawableSlider.cs:103-122`），所以头被挡回时它们不摇。
     // 容器本身 alpha 1、无滤镜、无混合模式，不改变任何绘制结果。
     const bodyContainer = this.nodes.container()
     const partsContainer = this.nodes.container()
@@ -1244,12 +1262,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const partsShake = this.nodes.container()
     bodyContainer.label = 'osu-slider-body'
     partsContainer.label = 'osu-slider-parts'
-    bodyShake.addChild(body.root) // 主体恒排在最底层（物件层内的最底），不挡命中圈/球
+    bodyShake.addChild(body.root) // 主体在组内最底（bodyContainer 里，它的 zIndex 在分配处写）
     partsShake.addChild(tail, tailOverlay, tailFlash, ticks) // 尾（kiai 闪在 overlay 之上）< tick < 折返
     for (const slot of arrows) partsShake.addChild(slot.root, slot.legacy)
     bodyContainer.addChild(bodyShake, partsShake)
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
-    this.objectsLayer.addChildAt(bodyContainer, 0)
+    this.objectsLayer.addChild(bodyContainer)
     this.objectsLayer.addChild(partsContainer)
     return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, pathCount: 0, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
@@ -1308,6 +1326,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSpinner()
         this.spinnerAssigned.set(s.index, visual)
+        visual.container.zIndex = SPINNER_LAYER_Z // 326：转盘压在物件层最底（见 `SPINNER_LAYER_Z`）。
         visual.argon.reset(appearAt)
       }
 
@@ -1778,7 +1797,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.approach.visible = false
       } else {
         visual.approach.visible = true
-        visual.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs)))
+        visual.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs))) * approachStartFadeAt(trackTimeMs, c.time)
         const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
         visual.approach.width = visual.approach.height = diameterCanvasPx * approachScale
       }
@@ -1878,7 +1897,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         v.approach.visible = false
       } else {
         v.approach.visible = true
-        v.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs)))
+        v.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs))) * approachStartFadeAt(trackTimeMs, c.time)
         const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
         v.approach.width = v.approach.height = diameterCanvasPx * approachScale
       }
@@ -2019,6 +2038,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     shakeBox.addChild(flash)
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
+    this.approachLayer.attach(approach) // 326：同内置那一路。
     return { kind: 'legacy', container, shakeBox, approach, body, overlay, number, glyphRow, flash }
   }
 
@@ -2054,6 +2074,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     shakeBox.addChild(approach, piece)
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
+    this.approachLayer.attach(approach) // 326：approach 只在 approach 层画，见 `approachLayer` 的注释。
     return { kind: 'argon', container, shakeBox, approach, number, glyphRow, piece, outerFill, outerGradient, inner, kiai, flash, border, borderFade, accent: 0xffffff, hitLighting: null }
   }
 
@@ -2284,6 +2305,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.judgementBelow.destroy({ children: false })
     this.objectsLayer.destroy({ children: false })
     this.judgementAbove.destroy({ children: false })
+    this.approachLayer.destroy({ children: false }) // 326：approach 已在 `releaseObjectVisuals` 里逐个销毁（先于这里），层本身最后摘掉。
   }
 
   /** 物件可视对象（圆、滑条、转盘、跟随点）全部收掉：正在显示的先并入池，再排空整个池——排空条件是"池里还有东西"（`pool.length`），
@@ -2600,6 +2622,22 @@ function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0
   return Math.max(0, Math.min(1, v))
 }
+
+/** 326：approach circle 的开始时刻淡出系数。`t < S` 为 1，`t ≥ S` 起 `APPROACH_START_FADE_MS` 内线性到 0；乘在淡入之后的 alpha 上（官方从当前 alpha 淡出）。 */
+function approachStartFadeAt(trackTimeMs: number, startTimeMs: number): number {
+  return 1 - clamp01((trackTimeMs - startTimeMs) / APPROACH_START_FADE_MS)
+}
+
+/** 326：物件层的层序键（`zIndex`，大的在上）。官方 `HitObjectContainer.Compare`（`:184-186`）：开始时刻早的在上，同一时刻按加入顺序（`ChildID`）先加入的在上。
+ *  谱面顺序 `beatmapOrder` 就是加入顺序，解析器已按时间排好（`parser.ts` 的稳定排序），所以只看它就够：越早的越大。
+ *  滑条的头与滑条是同一个物件，同一个 `beatmapOrder`；`sub` 在组内排开：体 0 < 头圈 1 < 部件与球 2（官方 `DrawableSlider.cs:100-128` 的子层序）。
+ *  `-4 × beatmapOrder` 与 `sub ∈ {0,1,2}` 保证相邻两个物件的键不会交错。 */
+function objectLayerZ(beatmapOrder: number, sub: 0 | 1 | 2): number {
+  return -4 * beatmapOrder + sub
+}
+
+/** 326：转盘压在物件层最底（官方转盘的代理画在 `spinnerProxies`，在所有物件之下，`OsuPlayfield.cs:60-74`）。 */
+const SPINNER_LAYER_Z = -1e9
 
 /** 21e 1b-A2：顶层物件在失败掉落状态簿里的键。滑条头圈用所属滑条的键（嵌套物件跟着父物件走）。 */
 function circleFailKey(index: number): string {

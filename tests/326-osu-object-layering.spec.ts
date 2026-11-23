@@ -4,9 +4,8 @@
 // 读数：钩子 `window.__owVisibility()`（渲染器这一帧真正写进 Pixi 的状态）：`drawIndex` 是物件容器在物件层里的下标（大的画在上面），
 // `approachAlpha` 是 approach circle 的透明度；期望值用同一次读数里的 `trackTimeMs` 算，不用名义时刻。
 //
-// 拔线（都必须红）：
-//   - 物件层不排序（去掉 `objectsLayer.sortableChildren` 与各容器的 `zIndex`，回到创建顺序）→ T1 的 `drawIndex` 比较红；
-//   - approach 不乘 50 ms 的开始时刻淡出（去掉 `approachStartFadeAt`）→ T2 在 S+25、S+49、S+50 的断言红。
+// 先红：两条在实现之前的提交（只有测试与 `drawIndex` 读数）上都红——T1 因为物件层还是创建顺序（c1 在下），T2 因为 approach 还不淡出（S+25 读到 0.9）。
+// 证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-layer326/red-e2e-chunk.log`。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -89,7 +88,7 @@ function circleAt(snap: VisibilityRead, time: number): VisibilityObject {
 test('物件层序：两个重叠的圆，先出现的（c1）画在上面；c1 命中后 +16、+50 ms 仍在上面', async ({ page }, info) => {
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, buildOsz17b(mapText(), 'layer326.osu', 15000), 'layer326')
-  // 真实鼠标先挪到 c1 上，再页内到点按 Z（同 hitfx 诊断 spec 的做法）。
+  // 真实鼠标先挪到 c1 上，再页内到点按 Z（`pressKeyInPageAt`）。
   await waitUntilTrackTime(page, MAP.c1.t - 200)
   const p = toClient(MAP.c1.x, MAP.c1.y)
   await page.mouse.move(p.x, p.y)
