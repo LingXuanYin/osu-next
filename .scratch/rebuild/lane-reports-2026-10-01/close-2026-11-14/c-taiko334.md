@@ -1,11 +1,12 @@
 # 334 报告：被动判定的投递键取检测时刻（残留已修；osu、mania、catch 同款一并修）
 
-**分支与提交**：`impl/c-taiko334`。前几轮提交 `97c5de74c`（输入扫除推键）、`5f00c66a5`（注释与报告修正）、`239aaae9d`（合并集成分支）保留。本轮代码提交：`0ddc4648e`（taiko）、`0d806c3f1`（osu、mania、catch）、`e12de658d`（同款补测用例）、`a54b08058`（osu 滑条嵌套 tick 的回归用例）。证据与报告提交：`<pruned>`、`e5f451ce5`，以及末尾列出的本次提交。代码头是 `a54b08058`，应用代码与 `e12de658d` 相同，只多了一个测试文件。集成分支 `rebuild/lanes-2026-10-01` 的 `f351ff71d` 仍是本分支的祖先，没有需要合并的新提交。
+**分支与提交**：`impl/c-taiko334`。前几轮提交 `97c5de74c`（输入扫除推键）、`5f00c66a5`（注释与报告修正）、`239aaae9d`（合并集成分支）保留。本轮代码提交：`0ddc4648e`（taiko）、`0d806c3f1`（osu、mania、catch）、`e12de658d`（同款补测用例）、`a54b08058`（osu 滑条嵌套 tick 的回归用例）。证据与报告提交：`<pruned>`、`e5f451ce5`、`02d908ff5`，以及之后一次只改报告与门禁汇总的文档提交。代码头是 `a54b08058`，应用代码与 `e12de658d` 相同，只多了一个测试文件；远端最终回归与 `npm run check` 都在 `a54b08058` 上跑的。集成分支 `rebuild/lanes-2026-10-01` 的 `f351ff71d` 仍是本分支的祖先，没有需要合并的新提交。
 
 **结论**：
 - 被动判定的投递键改为检测时刻 T，不再取 `time + (T − time)`。改前抛「JudgementStack monotonicity violated」的同款路径，改后全部不抛：taiko 的漏判、强击、鼓卷；osu 的转盘、转盘刻度、滑条嵌套 tick（嵌套 tick 与圆圈同批时抛）；mania 的点、长条头、嵌套尾；catch 的 advance。catch 的输入扫除不可达（`CatchRuleset.ts:383`）。
 - 场景探针 `gt` 构造 94/94 → 0（advance 与输入扫除），`lt` 96 个全部不抛。
 - 判定与计分不变：328 矩阵 60 次快照与基线逐行相同；改前改后都不抛的行，判定结果与计分的 sha1 全部相同。
+- 远端最终回归（`a54b08058`，55 个 spec，含 `39j:214`）全部通过，280 条，0 失败。39m「跟随圈」用例间歇失败：在 334 头与 osu 键还原的对照头上都出现，签名相同，与 osu 键的改动无关，待你裁定处理方式（见「门禁」）。
 - 视觉判定时刻没有逐位不变，需要你裁定。osu 圆圈与嵌套节点的 `judgedAtMs`（渲染读取）在 28 组（夹具, T）中有 18 个字段，从 T+1ulp 变为 T，最大 2.27e-13 ms；mania 的判定栈键被渲染的爆炸窗口检查读取，同样是 1ulp 量级（代码为证，未逐值测）。taiko、catch 的渲染字段不变（代码为证）。详见「视觉时刻」。
 - 票面「偏大 0 次」不成立，测量见「票面数字」。
 
@@ -70,7 +71,7 @@
 
 - 远端 GPU 门禁（`239aaae9d`，taiko 14 个 spec，68 条）：68 通过，其中 `tests/39j-taiko-legacy-playfield.spec.ts:214` 在块 2 通过。
 - 最终门禁（`e12de658d`）：127 通过，0 失败，含 `tests/39j-taiko-legacy-playfield.spec.ts:214`（块 2 通过）。
-- 最终回归（`a54b08058`，55 个 spec）：<待定，见「门禁」>。
+- 最终回归（`a54b08058`，55 个 spec）：`tests/39j-taiko-legacy-playfield.spec.ts` 的 12 条全部通过，`:214` 在块 2 通过。
 - 本机（`--gpu --trace off`）：67 通过，39j:214 失败，播放场带（y 190–402）有 24 个像素与内置外观不同。`.tmp/334-results` 里这条只有 error-context.md（失败断言与源码），没有截图或差异图，所以 24 个像素的位置无法得知。
 - 判断：与本票无关，把握较高。依据：(1) 播放场渲染读取的 taiko 对象字段由 `visualJudgedAtMs` 与 `atTimeMs` 写入，本票没有改这些值（见「视觉时刻」）；(2) taiko 渲染器不读判定栈键（grep 为证）；(3) 同一提交远端 GPU 通过。原因未定位，本机没有复跑（浏览器锁被别的段占用）。
 - 要确认的话：在本机用 `f351ff71d`（本票之前的集成分支）跑一次 `tests/39j-taiko-legacy-playfield.spec.ts:214`。同样失败则是环境问题，与本票无关；通过则是本机偶发，需另查。记入旁支。
@@ -81,8 +82,18 @@
 - 远端 GPU 回归，26 个 spec（`manifest-final.txt`：taiko 14 个，加 osu、mania、catch 中与判定、连击、seek 相关的 12 个）：
   - `0d806c3f1`：125 通过，1 失败。失败的是 `tests/327-seek-catchup-hud.spec.ts:126`（「C. 稳态游玩时悬停检测不每帧扫描动画」）：2 s 内 `getAnimations` 调用 117 次，rAF 120 帧，断言要求不超过 48。这条与判定键无关（它测的是横幅的悬停检测）。之后在 `0d806c3f1` 上把这条用例单独复跑 5 次（`--repeat-each=5`）全部通过，在 pre-334 的 `f351ff71d` 上也复跑 5 次全部通过。判断：偶发，未复现，不是本轮改动引起的确定性失败。记入旁支。
   - `e12de658d`：127 通过，0 失败（块 1 50、块 2 42、块 3 35）；含 39j:214（块 2 通过）与 327 C（块 3 通过）。
-- 另 29 个 spec（osu、mania、catch 的其余 spec，`rest-omc-specs.txt`）在 `e12de658d` 上的远端回归：块 1 56 通过、块 2 40 通过、块 3 <待定>。
-- 最终头 `a54b08058` 的远端回归（上面两份清单合并，55 个 spec）：<待定>。
+- 另 29 个 spec（osu、mania、catch 的其余 spec，`rest-omc-specs.txt`）在 `e12de658d` 上的远端回归：块 1 56 通过、块 2 40 通过、块 3 56 通过、1 失败（`39m-osu-legacy-feedback.spec.ts` 的「跟随圈（旧版）」，见下）。
+- 最终头 `a54b08058` 的远端回归（上面两份清单合并，55 个 spec，六块）：全部通过，280 条，0 失败、0 flaky（块 1 50、块 2 42、块 3 59、块 4 53、块 5 48、块 6 28）。`39j:214` 在块 2 通过。其中 39m 在这次全量里通过。
+- 39m 跟随圈用例（间歇失败，待你裁定）。该用例在 334 头上间歇失败，在 osu 键还原的对照头上也失败过。运行记录（`e2e-remote-summary.txt` 有原始汇总）：
+
+| 提交 | 运行 | 结果 |
+|---|---|---|
+| `f351ff71d`（基线，334 之前） | 单独 ×4 | 通过 4/4 |
+| `f9e0e3aeb`（对照：`a54b08058` 的 osu 规则集还原为基线，其余不变） | 单独 ×5 | 通过 4/5，1 失败（`S1 t=1503`） |
+| `e12de658d` | 分块（rest 第 3 块）×1，单独 ×1 | 0/2 通过（`S1 t=1510`、`S1 t=1502`） |
+| `a54b08058`（最终头） | 单独 ×5，全量（55 spec）×1 | 单独 4/5 通过（1 失败，`S1 t=1511`），全量通过 |
+
+失败签名相同：同一条断言，渲染读到的 alpha 比期望低约 0.05（容差 0.04），等价于渐隐比期望早约 4.6–5.6 ms 开始。期望用的 B 与渲染的锚点是同一个字段（`OsuPlayfieldRenderer.ts:2634` 的 `n.judgedAtMs`，测试的 `broke.judgedAtMs`），所以偏差来自采样时钟与渲染时钟的对齐，不来自判定键。334 对 osu 的改动只有键的表达式（每处至多 1ulp，见「视觉时刻」）。对照头同样失败，所以不归因于 334。统计上：334 头 3/8 次失败，对照 1/5，基线 0/4。样本少，差异不显著，只能说 334 与基线的失败率没有可分辨的差别。建议：按已知间歇失败处理，另开票修这条用例的采样对齐；若你要求在 334 内修，我再查渲染时钟与采样时钟的来源。
 
 ## 测试与证据
 
@@ -97,7 +108,7 @@
   - 同款形状搜索：`inv-search-{post,pre2,mOsS,mOsC}.txt`（(1) 头先于 tick 入批；(2) 圆圈先于 tick；(3) 头、圆圈、tick 同批）。
   - 矩阵：`baseline-matrix.txt`、`post-clamp-matrix.txt`、`matrix-compare.txt`、`fractional-matrix-{pre,post}.txt`。
   - 探针汇总：`stackdump-summary.txt`（taiko 判定栈，19920 次）、`omc-summary.txt`（osu/mania/catch）、`reach-random-*.txt`（随机谱批）、`reach-mania-tapbeforehead-{pre,post}.txt`（mania 点与头的定向构造）。
-  - 单测与检查：`unit-summary.txt`、`check-summary.txt`（末尾追加 `e12de658d` 与 `a54b08058` 段）、`e2e-remote-summary.txt`（末尾追加最终门禁段）、`e2e-local-summary.txt`（39j 本机失败）。
+  - 单测与检查：`unit-summary.txt`、`check-summary.txt`（末尾追加 `e12de658d` 与 `a54b08058` 段）、`e2e-remote-summary.txt`（末尾追加 `e12de658d` 与 `a54b08058` 的远端门禁汇总，以及 39m 的重复运行，由远端产物生成）、`e2e-local-summary.txt`（39j 本机失败）。
   - 探针原文：`probe-*.txt`，存为 `.txt`；改回 `.mts`/`.mjs`/`.sh` 后可跑，导入路径相对探针所在目录的 `../../src/`。本轮新增的有 `probe-accept.tmp.mts.txt`、`probe-visual.tmp.mts.txt`、`probe-cmp-visual.tmp.mjs.txt`、`probe-dir.tmp.mjs.txt`、`probe-inv.tmp.mts.txt`、`probe-inv3.tmp.mts.txt`、`probe-seekdiff2.tmp.mts.txt`。
 
 ## 旁支
@@ -109,6 +120,7 @@
 5. osu、mania、catch 没有单独的回退 seek 用例（只有 taiko 有）；本轮用 `accept` 探针补了逐条对比，结果见「验收」。
 6. `tests/327-seek-catchup-hud.spec.ts:126`（悬停检测不每帧扫描）在 `0d806c3f1` 的一次门禁里失败（117 次 > 48），之后复跑 5 次全过，基线复跑也全过。没有复现，原因未查。若再出现，查这条用例的 `getAnimations` 扫描在什么时序条件下触发。
 7. `CatchPlayfieldRenderer.ts:580–582` 仍需要：渲染器自己从 `judgedAtMsOf(result)` 推导起始时刻（减加），这条修改没有动它，注释描述的舍入仍在。是否改成插入有序，另议。未修改该文件（`git diff` 为证）。
+8. `39m-osu-legacy-feedback.spec.ts` 的「跟随圈（旧版）」间歇失败（见「门禁」）：334 头 3/8、对照头 1/5、基线 0/4，失败签名相同（渲染的渐隐约早 5 ms）。与判定键无关，建议另开票修采样对齐，由你裁定。
 
 ## 合并
 
