@@ -28,6 +28,7 @@ async function recordPlayStates(page: Page): Promise<void> {
 
 const playStates = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __146States: string[] }).__146States)
 
+/** 不经 `startPlay17c`（它会把指针停到视口左缘）：点难度行开局之后指针一动不动，游玩屏里从来没收到过指针事件（指针停在选歌页难度行的位置，那一点落在游玩区内）。 */
 async function startPlayWithoutMovingPointer(page: Page, setId: number): Promise<void> {
   await installFocusStub(page)
   await gotoSongSelect(page)
