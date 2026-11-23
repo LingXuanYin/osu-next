@@ -49,10 +49,12 @@
       hostWidthPx = host.clientWidth
       textWidthPx = text.offsetWidth
     }
+    // border-box：读的 clientWidth / offsetWidth 包含 padding 与 border，内容盒不变而 padding 变了也要重量。
     const observer = new ResizeObserver(measure)
-    observer.observe(parent)
-    observer.observe(host)
-    observer.observe(text)
+    const box = { box: 'border-box' } as const
+    observer.observe(parent, box)
+    observer.observe(host, box)
+    observer.observe(text, box)
     let raf = requestAnimationFrame(function frame(now: number) {
       alpha = bannerFadeInAlpha(now - start)
       if (u > 0) {

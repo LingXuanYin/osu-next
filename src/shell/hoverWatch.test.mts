@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, styleChangeAffectsHit } from './hoverWatch.ts'
+import { animationMovesHitArea, isHitInertLeaf, styleChangeAffectsHit } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -44,4 +44,24 @@ test('327 动画的目标不参与命中（pointer-events:none）：不算在动
   assert.equal(animationMovesHitArea(anim(), live), true, '目标能被点到：照旧算在动')
   assert.equal(animationMovesHitArea(anim({ playState: 'finished' }), live), false, '已经跑完')
   assert.equal(animationMovesHitArea(anim({ iterations: Infinity }), live), false, '无限循环的不算（与原来一样）')
+})
+
+test('327 isHitInertLeaf：只有 pointer-events:none 的叶子算 inert；带子元素的容器不算（子元素可能自己 auto）', () => {
+  const leaf = { childElementCount: 0 }
+  const container = { childElementCount: 3 }
+  assert.equal(isHitInertLeaf(leaf, () => 'none'), true, '判定线：叶子、inert')
+  assert.equal(isHitInertLeaf(leaf, () => 'auto'), false, '叶子但自己 auto：能被点到')
+  assert.equal(isHitInertLeaf(container, () => 'none'), false, 'inert 容器：子元素可能 auto，照旧算在动')
+})
+
+test('327 伪元素的动画不排除（伪元素可以自己设 pointer-events，与宿主不一定相同）', () => {
+  const target = {} as unknown as Element
+  const anim = (pseudoElement: string | null) =>
+    ({
+      playState: 'running',
+      effect: { target, pseudoElement, getComputedTiming: () => ({ iterations: 1, endTime: 5100 }) },
+    }) as unknown as Animation
+  const inert = (): boolean => true
+  assert.equal(animationMovesHitArea(anim(null), inert), false, '宿主 inert 的动画：不算')
+  assert.equal(animationMovesHitArea(anim('::before'), inert), true, '伪元素的动画：照旧算')
 })
