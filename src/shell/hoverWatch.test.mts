@@ -1,8 +1,8 @@
-// 274：`hoverWatch.ts` 的纯函数部分：`style` 属性新旧文本之间，命中相关的声明有没有变。
+// 274：`hoverWatch.ts` 的纯函数部分：`style` 属性新旧文本之间命中相关的声明有没有变；inert 叶子与动画的判断。
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, dataNamesInStyles, isHitInertLeaf, styleChangeAffectsHit } from './hoverWatch.ts'
+import { animationMovesHitArea, isHitInertLeaf, styleChangeAffectsHit } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -30,8 +30,8 @@ test('文本完全相同：不算', () => {
   assert.equal(styleChangeAffectsHit(null, null), false)
 })
 
-// 327：动画的目标在 pointer-events:none 的子树里（判定线、横幅、HUD 整棵树），它怎么动都不改变 elementFromPoint 的结果，不算「命中区域在动」。
-test('327 动画的目标不参与命中（pointer-events:none）：不算在动；能被点到的目标照旧算', () => {
+// 327：动画的目标是 pointer-events:none 的 inert 叶子（判定线）时，它怎么动都不改变 elementFromPoint 的结果，不算「命中区域在动」。
+test('327 动画的目标是 inert 叶子（判定线）：不算在动；能被点到的目标照旧算', () => {
   const target = {} as unknown as Element
   const anim = (over: { playState?: string; iterations?: number; endTime?: number } = {}) =>
     ({
@@ -40,10 +40,10 @@ test('327 动画的目标不参与命中（pointer-events:none）：不算在动
     }) as unknown as Animation
   const inert = (): boolean => true
   const live = (): boolean => false
-  assert.equal(animationMovesHitArea(anim(), inert, live), false, '判定线的动画：目标是 pointer-events:none')
-  assert.equal(animationMovesHitArea(anim(), live, live), true, '目标能被点到：照旧算在动')
-  assert.equal(animationMovesHitArea(anim({ playState: 'finished' }), live, live), false, '已经跑完')
-  assert.equal(animationMovesHitArea(anim({ iterations: Infinity }), live, live), false, '无限循环的不算（与原来一样）')
+  assert.equal(animationMovesHitArea(anim(), inert), false, '判定线的动画：目标是 pointer-events:none')
+  assert.equal(animationMovesHitArea(anim(), live), true, '目标能被点到：照旧算在动')
+  assert.equal(animationMovesHitArea(anim({ playState: 'finished' }), live), false, '已经跑完')
+  assert.equal(animationMovesHitArea(anim({ iterations: Infinity }), live), false, '无限循环的不算（与原来一样）')
 })
 
 test('327 isHitInertLeaf：只有 pointer-events:none 且脱离文档流（absolute / fixed）的叶子算 inert；带子元素的容器不算；文档流里的不算', () => {
@@ -65,31 +65,13 @@ test('327 伪元素的动画不排除（伪元素可以自己设 pointer-events�
       effect: { target, pseudoElement, getComputedTiming: () => ({ iterations: 1, endTime: 5100 }) },
     }) as unknown as Animation
   const inert = (): boolean => true
-  const live = (): boolean => false
-  assert.equal(animationMovesHitArea(anim(null), inert, live), false, '宿主 inert 的动画：不算')
-  assert.equal(animationMovesHitArea(anim('::before'), inert, live), true, '伪元素的动画：照旧算')
-})
-
-// 327：样式表里提到的 data-*：`[data-x]` 选择器与 `attr(data-x)`，嵌套在 @media 里的也算；读不了的样式表不敢说（null）。
-test('327 dataNamesInStyles：样式表提到的 data-* 名；嵌套规则也算；读不了的样式表返回 null', () => {
-  const sheet = (...cssTexts: string[]) => ({ cssRules: cssTexts.map((cssText) => ({ cssText })) }) as unknown as CSSStyleSheet
-  const names = dataNamesInStyles([sheet('.a[data-state="saved"] { display: none }', '.b::before { content: attr(data-label) }')])
-  assert.deepEqual([...names!].sort(), ['data-label', 'data-state'])
-  const nested = dataNamesInStyles([
-    { cssRules: [{ cssText: '@media (min-width: 1px) { .c[data-mode] { opacity: 1 } }', cssRules: [{ cssText: '.c[data-mode] { opacity: 1 }' }] }] } as unknown as CSSStyleSheet,
-  ])
-  assert.deepEqual([...nested!], ['data-mode'])
-  const unreadable = {
-    get cssRules(): never {
-      throw new Error('SecurityError')
-    },
-  } as unknown as CSSStyleSheet
-  assert.equal(dataNamesInStyles([unreadable]), null, '读不了就不敢说')
+  assert.equal(animationMovesHitArea(anim(null), inert), false, '宿主 inert 的动画：不算')
+  assert.equal(animationMovesHitArea(anim('::before'), inert), true, '伪元素的动画：照旧算')
 })
 
 // 327：关键帧对象每一帧都带 offset / easing / composite / computedOffset，这些不是要动的属性（原先 `offset` 被当成运动路径属性，任何关键帧动画都算在动）；
-// 只动变换的动画，子树里没有能被点到的元素时不挪命中区域；动布局的照旧算。
-test('327 动画的属性：关键帧的非属性键不算属性；只动变换且子树都不可点时不算；动布局的照旧算', () => {
+// 只动绘制用的属性（不透明度、颜色）不挪命中区域，动布局与变换的照旧算。
+test('327 动画的属性：关键帧的非属性键不算属性；只动绘制用的属性不算；动布局与变换的照旧算', () => {
   class FakeKeyframeEffect {
     readonly target: Element
     readonly pseudoElement = null
@@ -113,12 +95,10 @@ test('327 动画的属性：关键帧的非属性键不算属性；只动变换�
     const meta = { offset: null, easing: 'linear', composite: 'auto', computedOffset: 0 }
     const anim = (frames: object[]) => ({ playState: 'running', effect: new FakeKeyframeEffect(target, frames) }) as unknown as Animation
     const live = (): boolean => false
-    const treeInert = (): boolean => true
-    assert.equal(animationMovesHitArea(anim([{ opacity: '1', ...meta }, { opacity: '0', ...meta }]), live, live), false, '只动不透明度：不挪命中区域')
-    assert.equal(animationMovesHitArea(anim([{ color: 'red', ...meta }, { color: 'blue', ...meta }]), live, live), false, '只动颜色：绘制用的，不挪命中区域')
-    assert.equal(animationMovesHitArea(anim([{ transform: 'scale(1.1)', ...meta }, { transform: 'scale(1)', ...meta }]), live, live), true, '子树里有能被点到的元素：变换照旧算')
-    assert.equal(animationMovesHitArea(anim([{ transform: 'scale(1.1)', ...meta }, { transform: 'scale(1)', ...meta }]), live, treeInert), false, '只动变换、子树都不可点：不算')
-    assert.equal(animationMovesHitArea(anim([{ width: '10px', ...meta }, { width: '20px', ...meta }]), live, treeInert), true, '动布局的：子树不可点也算（可能挤开兄弟元素）')
+    assert.equal(animationMovesHitArea(anim([{ opacity: '1', ...meta }, { opacity: '0', ...meta }]), live), false, '只动不透明度：不挪命中区域')
+    assert.equal(animationMovesHitArea(anim([{ color: 'red', ...meta }, { color: 'blue', ...meta }]), live), false, '只动颜色：绘制用的，不挪命中区域')
+    assert.equal(animationMovesHitArea(anim([{ transform: 'scale(1.1)', ...meta }, { transform: 'scale(1)', ...meta }]), live), true, '变换照旧算')
+    assert.equal(animationMovesHitArea(anim([{ width: '10px', ...meta }, { width: '20px', ...meta }]), live), true, '动布局的照旧算')
   } finally {
     if (saved === undefined) delete g.KeyframeEffect
     else g.KeyframeEffect = saved
