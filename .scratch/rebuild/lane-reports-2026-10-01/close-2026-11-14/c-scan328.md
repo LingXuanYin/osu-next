@@ -1,8 +1,8 @@
 # 328 taiko、mania 被动判定改用游标扫描
 
 段：c-scan328。票：`.scratch/rebuild/issues/328-taiko-mania-passive-scan-cursor.md`（Status 未改，未新开票文件）。
-分支：`impl/c-scan328`。代码提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（NR 短长条用例）、`cb3775e59`（装载时升序检查）。门禁与 check 都在 `cb3775e59` 上跑。之后的报告与证据提交只动 `.scratch`，check 在最终 HEAD 上再跑一次。未推送。
-集成分支 `rebuild/lanes-2026-10-01` 仍是 `<pruned>`，已是本分支祖先，无需再并。
+分支：`impl/c-scan328`。代码提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（NR 短长条用例）、`cb3775e59`（装载时升序检查）。交付前集成分支已前进到 `3646bc61f`（票 325、329 的提交），已并入，合并提交为 `3c6cdb37f`。门禁与 check 都在 `3c6cdb37f` 上重跑。未推送。
+`cb3775e59` 与 `3c6cdb37f` 之间，`src/modes/taiko`、`src/modes/mania`、夹具与单测没有改动（已核对），所以第 4 至 6 节的红灯、哈希与基准直接适用于 `3c6cdb37f`。之后的报告与证据提交只动 `.scratch`。`tools/check-tracker.mjs` 读的是 `.scratch/rebuild/issues`，报告提交不碰那里，已在 `3c6cdb37f` 上单独重跑一次（退出 0）。
 
 ## 结论
 
@@ -72,12 +72,12 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 
 ## 5. 与改前一致
 
-- `dump.mts` 的 78 个场景（taiko、mania 的各种推进与 mods），完整状态的 sha1 在基线与最终提交（`cb3775e59`）上逐行相同（`c-scan328/dump-compare.txt`）。
+- `dump.mts` 的 78 个场景（taiko、mania 的各种推进与 mods），完整状态的 sha1 在基线与 `cb3775e59` 上逐行相同（`c-scan328/dump-compare.txt`）。taiko、mania 的代码与 `3c6cdb37f` 相同。
 - 其中 1 个场景（mania 种子 1、5 列、大跨度前跳、NR）两边都在第 147 步抛出同一条存量断言，也逐行一致。
 
 ## 6. 性能
 
-同一台机器，Node 24.14.0，每个配置单独进程（`c-scan328/bench-solo-*.jsonl`）。计时只算 `advance`，不算 `applyInput`。末态哈希基线与改后相同。
+同一台机器，Node 24.14.0，每个配置单独进程（`c-scan328/bench-solo-*.jsonl`；改后那棵树是 `cb3775e59`，它的 taiko、mania 代码与 `3c6cdb37f` 相同）。计时只算 `advance`，不算 `applyInput`。末态哈希基线与改后相同。
 
 | 谱 | 物件 | 推进次数 | 改前 µs/次 | 改后 µs/次 | 倍数 | 改前 首/末 180 s（ms） | 改后 首/末 180 s（ms） |
 |---|---|---|---|---|---|---|---|
@@ -92,9 +92,9 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 
 ## 7. 测试与门禁
 
-- `npm run check`（`cb3775e59`）：退出 0。svelte-check 0 错误、0 警告。单测 9665 个，9664 通过，1 个跳过：`src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。`test:tools` 9/9。
-- 聚焦单测：文件名匹配 taiko、mania、replay、resimul、hold、judgement、passive 的 177 个文件，1691 个用例全部通过（`c-scan328/focused-summary.txt`）。
-- 远端 GPU 门禁：标签 `c-scan328-spec-r2`，提交 `cb3775e59`，清单 29 个文件（`c-scan328/manifest-328.txt`），147 个用例，unexpected 0、flaky 0、skipped 0，退出码 0（`c-scan328/gate-summary.txt`）。
+- `npm run check`（`3c6cdb37f`，并入集成分支之后）：退出 0。svelte-check 0 错误、0 警告。单测 9691 个，9690 通过，1 个跳过：`src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。`test:tools` 9/9。更早的 `cb3775e59` 上是 9665 个，同样全过（`c-scan328/check-summary-0fb67a1d3.txt`）。
+- 聚焦单测：文件名匹配 taiko、mania、replay、resimul、hold、judgement、passive 的 177 个文件，1691 个用例全部通过（提交 `cb3775e59`，`c-scan328/focused-summary.txt`；`3c6cdb37f` 的全量单测已包含这些文件）。
+- 远端 GPU 门禁：标签 `c-scan328-spec-r3`，提交 `3c6cdb37f`（并入集成分支之后），清单 29 个文件（`c-scan328/manifest-328.txt`），147 个用例，unexpected 0、flaky 0、skipped 0，退出码 0（`c-scan328/gate-summary.txt`）。同一清单在 `cb3775e59` 上的 r2 也是 147 个全过（`c-scan328/gate-summary-r2-0fb67a1d3.txt`）。
 - 未改 `.svelte` 或 CSS，没有截图与 impeccable 检查。全仓 e2e 由 leader 跑。
 
 ## 8. 范围外发现
@@ -138,8 +138,8 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 | `dump-before.txt`、`dump-final.txt`、`dump-compare.txt` | 78 个场景的哈希对照（第 5 节） |
 | `red-summary.txt`、`mutate.mjs`、`mutate-tick.mjs` | 红灯结果与生成缺陷的脚本（第 4 节） |
 | `new-tests-summary.txt` | 新增单测的通过项 |
-| `check-summary.txt`、`focused-summary.txt`、`focused-files.txt` | `npm run check` 与聚焦单测的汇总（第 7 节） |
-| `gate-summary.txt`、`manifest-328.txt` | 远端门禁的结果与清单（第 7、10 节） |
+| `check-summary.txt`（`3c6cdb37f`）、`check-summary-0fb67a1d3.txt`、`focused-summary.txt`、`focused-files.txt` | `npm run check` 与聚焦单测的汇总（第 7 节） |
+| `gate-summary.txt`（`3c6cdb37f`）、`gate-summary-r2-0fb67a1d3.txt`、`manifest-328.txt` | 远端门禁的结果与清单（第 7、10 节） |
 | `nr-throw-stack.txt` | 第 8 节第 1 条的调用栈 |
 | `not-hot-recompute-holding.txt` | 第 9 节的热点核对 |
 | `applyinput-loops.txt` | 第 8 节第 3 条的循环位置 |
