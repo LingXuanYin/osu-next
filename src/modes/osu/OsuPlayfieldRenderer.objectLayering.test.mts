@@ -45,6 +45,8 @@ SliderTickRate:1
 const MAP_ONE_CIRCLE = `${MAP_HEAD}200,200,3000,1,0\n`
 /** 两个相互重叠的圆：先出现的（谱面顺序 0）开始于 3000，后出现的（谱面顺序 1）开始于 3100。 */
 const MAP_TWO_CIRCLES = `${MAP_HEAD}200,200,3000,1,0\n230,200,3100,1,0\n`
+/** 两个开始于同一时刻 3000 ms 的圆：谱面里先写的（谱面顺序 0，即先加入）应当在上。 */
+const MAP_SAME_TIME = `${MAP_HEAD}200,200,3000,1,0\n230,200,3000,1,0\n`
 /** 八个圆，间隔 100 ms、横向每个错开 40 px，任意时刻都有好几个叠在一起。 */
 const MAP_CHURN = `${MAP_HEAD}${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `${100 + 40 * i},150,${3000 + 100 * i},1,0`).join('\n')}\n`
 /** 一条滑条（开始于 1000 ms，谱面顺序 0，头在 200,200）和一个后出现的圆（开始于 1100 ms，谱面顺序 1，在 300,300）。 */
@@ -149,6 +151,18 @@ test('物件层序：两个重叠的圆，开始时刻早的（谱面顺序 0）
   const earlyNode = visibleCircleAt(layer, transform.toCanvas(early.x, early.y))
   const lateNode = visibleCircleAt(layer, transform.toCanvas(late.x, late.y))
   assert.ok(layer.children.indexOf(earlyNode) > layer.children.indexOf(lateNode), '早的圆应在上（下标更大）')
+})
+
+test('物件层序：同一开始时刻的两个圆，谱面里先写的（谱面顺序 0，先加入）在上（官方 CompareReverseChildID）', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SAME_TIME)
+  renderer.render(ruleset, 2950)
+  const layer = layerNamed(stage, 'osu-objects')
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  const first = ruleset.circleStates.find((c) => c.beatmapOrder === 0)!
+  const second = ruleset.circleStates.find((c) => c.beatmapOrder === 1)!
+  const firstNode = visibleCircleAt(layer, transform.toCanvas(first.x, first.y))
+  const secondNode = visibleCircleAt(layer, transform.toCanvas(second.x, second.y))
+  assert.ok(layer.children.indexOf(firstNode) > layer.children.indexOf(secondNode), '同一时刻：谱面里先写的应在上（下标更大）')
 })
 
 test('物件层序：池化复用、连续取出回收几轮以后，任一帧的可见圆仍按谱面顺序排（先出现的在上）', async (t) => {
