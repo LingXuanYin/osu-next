@@ -8,7 +8,7 @@
 // 谱面、回放都是合成的（`denseFixture`），导入后用 AT（autoplay）mod 开始：这是产品里真实的 autoplay 入口（`mod-chip-at`）。
 //
 // 运行：node tools/local/e2e.mjs c-seek327 <端口> --gpu --trace off tests/327-seek-catchup-hud.spec.ts
-// 注意：计数类（A、B、C、D）与几何类（E）不看时序的绝对值，可以在工作机上跑；帧率与耗时读数只在远端 GPU 机量（见 tests/327-seek-catchup-perf.spec.ts）。
+// 注意：计数类（A、B、C、D）与几何类（E）不看时序的绝对值；帧率与耗时读数要在独显上量，见 tests/327-seek-catchup-perf.spec.ts 的头注释。
 import { test, expect, type Browser, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { switchLanguage } from './helpers/noCjkResidual33'
