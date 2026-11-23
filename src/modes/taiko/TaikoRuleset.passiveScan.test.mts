@@ -266,7 +266,7 @@ test('334：松开（T）之后，时刻更早的按下，投递键不早于 T�
   r.advance(900)
   r.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1020 })
   assert.equal(stackOf(r).length, 0, '前置条件：松开没有判定任何东西')
-  assert.equal(objectsOf(r)[0]!.judged, false, '前置条件：圆圈仍未判定（松开时刻还在它的判定窗内）')
+  assert.equal((objectsOf(r)[0] as { judged: boolean }).judged, false, '前置条件：圆圈仍未判定（松开时刻还在它的判定窗内）')
   r.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1010 })
   const stack = stackOf(r)
   assert.equal(stack.length, 1, '按下命中圆圈，入栈一条')
