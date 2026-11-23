@@ -2,11 +2,12 @@
 //   · 墙钟：从 seek 到追上（playfield 等于音轨）；
 //   · 最长帧：这一段里 rAF 相邻两帧的最大间隔；
 //   · 追帧 CPU：这一段里每次追帧的 `elapsedMs` 之和，以及墙钟 / CPU 的比值（与运行状态无关的读数）；
+//   · 追帧步数与每步微秒：这一段里每次追帧的 `steps`（每步一次 `advance`）之和，以及 CPU 除以步数。追帧慢下来时，要分清是每步变贵了，还是步数变多了；
 //   · 状态探针：一段纯 JS 循环（5e6 次）的耗时，用来标出这一轮是快档还是慢档（`tools/local/README.md`「本机 GPU 与帧率」，诊断报告第 3 节）。
 // 每一轮（`--repeat-each=3`）是新浏览器，先做一次 60 s 的预热前跳，再量 5 → 180 s。
 // 只断言「追上了、分了多帧」，不断言耗时（读数写进 annotation 与 OW_ARTIFACT_DIR 的 JSON）。
 //
-// 运行（只在远端 GPU 机量）：bash <remote-runner-dir>/<remote-runner> <提交> <清单> c-seek327-perf-<标签>，清单首行 --repeat-each=3，第二行 tests/327-seek-catchup-perf.spec.ts
+// 运行（本机，`tools/local`）：`node tools/local/e2e.mjs <槽位> <端口> --gpu --trace off --repeat-each=3 tests/327-seek-catchup-perf.spec.ts`（用法见 `tools/local/README.md`「常用命令」）。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
@@ -92,6 +93,7 @@ test('autoplay 5 分钟密集谱：暂停在 5 s，进度条点到 180 s，量�
   const wallMs = win[win.length - 1]!.t - win[0]!.t
   const catchUps = (await readWatchProbe(page)).catchUps.filter((c) => c.atMs >= win[0]!.t && c.atMs <= win[win.length - 1]!.t)
   const cuMs = catchUps.reduce((sum, c) => sum + c.elapsedMs, 0)
+  const catchUpSteps = catchUps.reduce((sum, c) => sum + c.steps, 0)
   const reading = {
     seek: `${FROM_MS}->${TO_MS}`,
     repeat: testInfo.repeatEachIndex,
@@ -103,6 +105,8 @@ test('autoplay 5 分钟密集谱：暂停在 5 s，进度条点到 180 s，量�
     rafFrames: win.length - 1,
     catchUpFrames: catchUps.length,
     catchUpCpuMs: Math.round(cuMs * 10) / 10,
+    catchUpSteps,
+    usPerStep: catchUpSteps > 0 ? Math.round(((cuMs * 1000) / catchUpSteps) * 10) / 10 : null,
     wallPerCpu: cuMs > 0 ? Math.round((wallMs / cuMs) * 10) / 10 : null,
   }
   testInfo.annotations.push({ type: 'reading', description: JSON.stringify(reading) })
