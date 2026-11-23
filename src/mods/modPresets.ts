@@ -96,6 +96,16 @@ export async function deleteModPreset(store: ModPresetStore, id: string): Promis
   await store.del(id)
 }
 
+/**
+ * 删除全部模组预设（300 设置页「删除全部模组预设」，官方 `ModPresetSettings.cs:36-102` 的 `deleteAllModPresets`）。直接生效，同 `deleteModPreset`。
+ * 返回是否真的删掉了至少一个：一个都没有时界面给「没有可删」的提示（官方 `ModPresetSettings.cs:75`）。
+ */
+export async function deleteAllModPresets(store: ModPresetStore): Promise<boolean> {
+  const ids = await store.keys()
+  for (const id of ids) await store.del(id)
+  return ids.length > 0
+}
+
 // ---- 预设与「当前选中」的关系 ------------------------------------------------------------------
 
 /** 一个 mod 连同设置值的比较键：官方 `Mod.Equals` 比类型加每个设置值（`Mod.cs:242-249`）。设置值先补全默认再序列化，所以「条目是默认值」与「没有条目」同键。 */

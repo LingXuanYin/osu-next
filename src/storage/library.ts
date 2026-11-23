@@ -160,3 +160,29 @@ export async function deleteBeatmapSet(store: LibraryStore, setId: string): Prom
   await store.raw.del(setId)
   await store.meta.del(setId)
 }
+
+/**
+ * 删除全部谱面集（300 设置页「删除全部谱面」，官方 `BeatmapManager.Delete()` 的本仓版本）。
+ * 与 `deleteBeatmapSet` 同一条约定：硬删除，只删谱面库记录，不动成绩、隐藏、已游玩、收藏记录（它们按 md5 存放，重导入后会回来，见 `libraryFlags.ts` 头注释）。
+ * 先删全部原始字节、再删全部索引（同单个删除的顺序：`reconcileLibrary` 以字节为准，只剩索引的会被当孤儿清掉，只剩字节的会被重建回来，所以不能倒过来）。
+ * 中途失败时：字节已经删掉的那些，索引在 `finally` 里跟着删，选歌页不会列出点不开的谱面；字节还在的两样都留着，照常能播、能列。
+ * 返回是否真的删掉了集合（库是空的时为 false，设置页据此给「没有可删」的提示）。
+ */
+export async function deleteAllBeatmapSets(store: LibraryStore): Promise<boolean> {
+  // 先读 meta 键、再读 raw 键（同 reconcileLibrary 的次序，49t）：导入是「先写 raw、再写 meta」。
+  // 倒过来读的话，两次读之间的一次导入会让它的 meta 出现在 metaIds、却不在 rawIds 里，finally 就会把它的索引删掉。
+  const metaIds = await store.meta.keys()
+  const rawIds = await store.raw.keys()
+  const removed = new Set<string>()
+  try {
+    for (const id of rawIds) {
+      await store.raw.del(id)
+      removed.add(id)
+    }
+  } finally {
+    // 只留下字节还在的索引：字节已删的、以及本来就没有字节的孤儿，此刻一并删掉。
+    const stillHasBytes = new Set(rawIds.filter((id) => !removed.has(id)))
+    for (const id of metaIds) if (!stillHasBytes.has(id)) await store.meta.del(id)
+  }
+  return rawIds.length + metaIds.length > 0
+}

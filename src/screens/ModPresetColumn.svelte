@@ -30,6 +30,7 @@
     type PresetMod,
   } from '../mods/modPresets.ts'
   import { generateId, ignoreReportedStorageFailure } from '../storage/kvStore.ts'
+  import { onModPresetsChanged } from '../mods/modPresetsChanged.ts'
   import ModPresetPopover from './ModPresetPopover.svelte'
   import ModPresetRows from './ModPresetRows.svelte'
   import { untrack } from 'svelte'
@@ -70,6 +71,9 @@
     void mode
     reload().catch(ignoreReportedStorageFailure)
   })
+
+  // 300：设置页的「删除全部模组预设」只改预设，不走谱面库的通道：这里只重读预设列，选歌页不整体刷新，轮播不重挂载。
+  $effect(() => onModPresetsChanged(() => reload().catch(ignoreReportedStorageFailure)))
 
   $effect(() => {
     hasPresets = presets.length > 0
@@ -214,7 +218,10 @@
     tipPlacement = { left, top }
   })
 
+  /** 挂到 body 上。`--ov-*` 的色相按元素自己的 `data-theme` 代入：挂出去要把屏幕的 data-theme 带过去，否则落在 :root 的主菜单色相上（见 ModButtonTooltip）。 */
   function toBody(node: HTMLElement): { destroy: () => void } {
+    const theme = node.parentElement?.closest<HTMLElement>('[data-theme]')?.dataset.theme
+    if (theme !== undefined) node.dataset.theme = theme
     document.body.append(node)
     return { destroy: () => node.remove() }
   }
@@ -586,7 +593,7 @@
     gap: calc(var(--mp-u) * 7);
     padding: calc(var(--mp-u) * 10);
     border-radius: calc(var(--mp-u) * 7);
-    background: var(--surface-1);
+    background: var(--ov-background6);
     color: var(--text-primary);
     box-shadow: var(--shadow-md);
     pointer-events: none;
