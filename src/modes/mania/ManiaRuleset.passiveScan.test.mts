@@ -8,21 +8,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { drive, maniaInputs, maniaScene, snapshotMania, type DrivePlan } from '../passiveScanFixture.mts'
-import { ManiaRuleset, passiveScanNeedsFullScan, type ManiaColumnObject } from './ManiaRuleset.ts'
+import { ManiaRuleset, type ManiaColumnObject } from './ManiaRuleset.ts'
 
-type Beatmap = ReturnType<typeof parseBeatmap>
-
-function load(text: string, mods: string[], patch?: (beatmap: Beatmap) => void): ManiaRuleset {
+function load(text: string, mods: string[]): ManiaRuleset {
   const r = new ManiaRuleset()
-  const beatmap = parseBeatmap(text, { onWarning: () => {} })
-  patch?.(beatmap)
-  r.loadBeatmap(beatmap, { mods })
+  r.loadBeatmap(parseBeatmap(text, { onWarning: () => {} }), { mods })
   return r
 }
 
 /** 参考：整表扫（见文件头）。 */
-function fullScanOf(text: string, mods: string[], patch?: (beatmap: Beatmap) => void): ManiaRuleset {
-  const r = load(text, mods, patch)
+function fullScanOf(text: string, mods: string[]): ManiaRuleset {
+  const r = load(text, mods)
   const hooks = r as unknown as {
     objects: ManiaColumnObject[]
     passiveObject(o: ManiaColumnObject, trackTimeMs: number): void
@@ -67,14 +63,6 @@ test('328：mania 游标扫描与整表扫的完整状态逐个检查点相同�
   assert.ok(cursorMoved, '游标确实前进过（否则这些用例没有测到游标）')
 })
 
-test('328：按上界比较的量不升序，或长条尾早于头时，判据要求整表扫', () => {
-  const tap = (time: number) => ({ kind: 'tap', time }) as unknown as ManiaColumnObject
-  const hold = (headTime: number, tailTime: number) => ({ kind: 'hold', headTime, tailTime }) as unknown as ManiaColumnObject
-  assert.equal(passiveScanNeedsFullScan([tap(1), hold(1, 50), tap(60)]), false)
-  assert.equal(passiveScanNeedsFullScan([tap(10), hold(5, 20)]), true)
-  assert.equal(passiveScanNeedsFullScan([hold(1, 0)]), true)
-})
-
 test('328：NR 下短长条（短于 meh 窗）的尾判定与整表扫相同（三个谱面种子，四列与七列，NR 与 HO+NR，五种推进方式）', () => {
   for (const seed of [1, 2, 3]) {
     for (const cols of [4, 7]) {
@@ -94,20 +82,21 @@ test('328：NR 下短长条（短于 meh 窗）的尾判定与整表扫相同（
   }
 })
 
-test('328：长条尾早于头时走整表扫回退（解析器不会给出这样的谱，这里手工改写解析结果后装载），结果不变', () => {
+test('328：同一个实例装第二张谱时游标归零，判定与整表扫参考相同（NR，四列）', () => {
   const durationMs = 40_000
-  const scene = maniaScene(1, durationMs, 4)
-  const inputs = maniaInputs(scene, 1, durationMs)
   const plan: DrivePlan = { step: 1000 / 60 }
-  const breakHold = (beatmap: Beatmap): void => {
-    const hold = beatmap.hitObjects.find((o) => o.kind === 'maniaHold') as { time: number; endTime: number } | undefined
-    assert.ok(hold, '谱里有长条')
-    hold.endTime = hold.time - 100
-  }
-  const fast = load(scene.text, [], breakHold)
-  const fastSnaps = drive(fast, inputs, plan, durationMs, snapshotMania)
-  const refSnaps = drive(fullScanOf(scene.text, [], breakHold), inputs, plan, durationMs, snapshotMania)
-  assert.equal((fast as unknown as { passiveFullScan: boolean }).passiveFullScan, true, '改写后应当走回退')
-  const at = fastSnaps.findIndex((s, i) => s !== refSnaps[i])
-  assert.ok(fastSnaps.length === refSnaps.length && at < 0, `检查点 ${at} 与整表扫不同`)
+  const first = maniaScene(3, durationMs, 4)
+  const second = maniaScene(4, durationMs, 4)
+  const r = load(first.text, ['NR'])
+  drive(r, maniaInputs(first, 3, durationMs), plan, durationMs, snapshotMania)
+  const cursor = r as unknown as { passiveScanFrom: number }
+  assert.ok(cursor.passiveScanFrom > 0, '第一张谱的游标确实前进过（否则这个用例测不到归零）')
+  r.loadBeatmap(parseBeatmap(second.text, { onWarning: () => {} }), { mods: ['NR'] })
+  assert.equal(cursor.passiveScanFrom, 0, '装载后游标归零')
+  const inputs = maniaInputs(second, 4, durationMs)
+  const reused = drive(r, inputs, plan, durationMs, snapshotMania)
+  const refSnaps = drive(fullScanOf(second.text, ['NR']), inputs, plan, durationMs, snapshotMania)
+  assert.equal(reused.length, refSnaps.length, '检查点数量不同')
+  const at = reused.findIndex((s, i) => s !== refSnaps[i])
+  assert.ok(at < 0, `检查点 ${at} 与整表扫不同`)
 })

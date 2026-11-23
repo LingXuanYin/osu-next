@@ -187,19 +187,6 @@ export interface TaikoSwellState {
 
 export type TaikoObjectState = TaikoHitState | TaikoDrumRollState | TaikoSwellState
 
-/**
- * 328：物件表能否用游标扫描。游标与上界都假定 `objects` 按开始时刻升序，且非命中物件（转盘、鼓卷）的结束不早于开始；
- * 不满足时退回整表扫。装载时检查，不依赖谱面来源：本地抽查的 48 次装载（8 个种子 × 6 组 mods）都是升序的。
- */
-export function passiveScanNeedsFullScan(objects: readonly TaikoObjectState[]): boolean {
-  for (let i = 0; i < objects.length; i++) {
-    const o = objects[i]!
-    if (i > 0 && o.time < objects[i - 1]!.time) return true
-    if (o.kind !== 'hit' && o.endTime < o.time) return true
-  }
-  return false
-}
-
 function isFullyResolved(obj: TaikoObjectState): boolean {
   switch (obj.kind) {
     case 'hit':
@@ -375,7 +362,6 @@ export class TaikoRuleset implements ModeRuleset {
     this.objects = objects
     this.passiveScanFrom = 0
     this.tickScanFrom.clear()
-    this.passiveFullScan = passiveScanNeedsFullScan(objects)
     this.barLines = converted.barLines
     this.controlPoints = beatmap.controlPoints
     this.judgementStack = new JudgementStack()
@@ -464,8 +450,6 @@ export class TaikoRuleset implements ModeRuleset {
 
   /** 328：`passivePass` 的扫描游标：`objects` 里已完全判定（`isFullyResolved`）的前缀长度，只往后走；`seekTo`、`loadBeatmap`、`dispose` 归零。 */
   private passiveScanFrom = 0
-  /** 328：谱面里有结束时刻早于开始时刻的转盘或鼓卷时为真，被动扫描退回整表扫（结束时刻可能先于开始时刻到期）。装载时算好。 */
-  private passiveFullScan = false
   /** 328：每条鼓卷「已判定的 tick 前缀」的长度，键是物件下标（`TaikoDrumRollState.index`）。`seekTo`、`loadBeatmap`、`dispose` 清空。 */
   private tickScanFrom = new Map<number, number>()
 
@@ -510,21 +494,17 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   /**
-   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（装载时检查，不升序的表走整表扫），
-   * 所以只有游标之后、开始时刻不晚于 `t + 最大窗口` 的物件才可能动作：
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序，所以只有游标之后、开始时刻不晚于 `t + miss` 的物件才可能动作。
+   * 前提在装载时不再检查，由解析器与转换保证：`objects` 按 `time` 升序（解析器按时间稳定排序，`parser.ts` 的 `stableSortByTime`；转换按 `hitObjects` 的顺序输出）；
+   * 非命中物件（转盘、鼓卷）的 `endTime` 不早于 `time`（转盘的时长在解析器里钳到非负；鼓卷的时长由 `computeDrumRollTiming` 算出，距离、节拍长度与速度都是钳位后的非负值）。
    * - 游标 `passiveScanFrom` 跳过已完全判定（`isFullyResolved`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
    *   会让它们重新未判定，而 seek 会把游标归零。
    * - 上界取最大窗口 `miss` 而不是 `ok`：强击二击的过期时刻 `firstHitTimeMs + 30` 可以早于物件开始时刻（`firstHitTimeMs` 不早于 `开始 - miss`）；
    *   其余判据（点击过期、鼓卷 tick 到期、容器与转盘结束）都要求 `t` 不早于开始时刻。开始时刻晚于 `t + miss` 的物件之后也都不动作。
-   * 扫描顺序与整表扫相同，只跳过空操作，判定与入账顺序不变。有结束时刻早于开始时刻的转盘或鼓卷，或表不升序（`passiveFullScan`，
-   * 装载时由 `passiveScanNeedsFullScan` 算出）时退回整表扫：前者的结束时刻会先于开始时刻到期，后者的上界与 break 不成立。
+   * 扫描顺序与整表扫相同，只跳过空操作，判定与入账顺序不变。
    */
   private passivePass(trackTimeMs: number): void {
     const objects = this.objects
-    if (this.passiveFullScan) {
-      for (const obj of objects) this.passiveObject(obj, trackTimeMs, 0)
-      return
-    }
     while (this.passiveScanFrom < objects.length && isFullyResolved(objects[this.passiveScanFrom]!)) this.passiveScanFrom++
     const reach = trackTimeMs + this.windows.miss
     for (let i = this.passiveScanFrom; i < objects.length; i++) {

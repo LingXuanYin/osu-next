@@ -194,20 +194,6 @@ function passiveSettled(o: ManiaColumnObject): boolean {
   return o.kind === 'tap' ? o.judged : o.headJudged && o.tailJudged
 }
 
-/**
- * 328：物件表能否用游标扫描。游标与上界比较的量是点击的 `time`、长条的 `headTime`，要求它沿表的顺序升序；长条的尾也不得早于头。
- * 不满足时退回整表扫。装载时检查，不依赖谱面来源：本地抽查的 128 次装载（4 个种子 × 4 列数 × 8 组 mods）都是升序的。
- */
-export function passiveScanNeedsFullScan(objects: readonly ManiaColumnObject[]): boolean {
-  const key = (o: ManiaColumnObject): number => (o.kind === 'tap' ? o.time : o.headTime)
-  for (let i = 0; i < objects.length; i++) {
-    const o = objects[i]!
-    if (i > 0 && key(o) < key(objects[i - 1]!)) return true
-    if (o.kind === 'hold' && o.tailTime < o.headTime) return true
-  }
-  return false
-}
-
 export class ManiaRuleset implements ModeRuleset {
   private beatmapRef: Beatmap | null = null
   /** Note（tap）与 HoldNote 头的判定窗：官方每个 `Note` / `HeadNote` 各有一份 `ManiaHitWindows`
@@ -331,7 +317,6 @@ export class ManiaRuleset implements ModeRuleset {
 
     this.objects = objects
     this.passiveScanFrom = 0
-    this.passiveFullScan = passiveScanNeedsFullScan(objects)
     this.columnQueues = columnQueues
     this.columnCursor = new Array(this.totalColumns).fill(0)
     this.firstObjectTimeMs = this.beatmapRef.hitObjects.length > 0 ? this.beatmapRef.hitObjects[0]!.time : 0
@@ -526,8 +511,6 @@ export class ManiaRuleset implements ModeRuleset {
 
   /** 328：`passivePass` 的扫描游标：`objects` 里已全部判定（`passiveSettled`）的前缀长度，只往后走；`seekTo`、`loadBeatmap`、`dispose` 归零。 */
   private passiveScanFrom = 0
-  /** 328：谱面里有结束时刻早于开始时刻的长条时为真，被动扫描退回整表扫。装载时算好。 */
-  private passiveFullScan = false
 
   advance(trackTimeMs: number): void {
     // 帧内被动判定进批，帧末按规范时刻排序应用（根因 B）。mania 当前不调 updateDrain，故 drain 为 null（见 27-2 报告）。
@@ -607,22 +590,18 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /**
-   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（装载时检查，不升序的表走整表扫），
-   * 所以只有游标之后、开始时刻不晚于 `t + 最大窗口` 的物件才可能动作：
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。判定的比较量（点击的 `time`、长条的 `headTime`）沿表升序。
+   * 前提在装载时不再检查，由解析器、转换与 mods 保证：表按比较量升序（解析器按时间稳定排序，`parser.ts` 的 `stableSortByTime`；转换按 `hitObjects` 的顺序输出；
+   * HO、IN 的转换按时间重排，`holdConversionMods.ts`；RD、MR 只改列号）；长条的尾不早于头（解析器的长条结束时刻钳到不早于起点，偏移只会是 0 或 24 ms；IN 生成的长条时长非负）。
+   * 每一种动作都要求比较量不晚于 `t`：点击与长条头要求 `t - 开始 > meh`（`canBeHitMania` 只看晚端）；长条尾在无松手模式下按住时要求 `t >= 结束`，
+   * 其余情况要求 `t - 结束 > 1.5 × 尾窗口的 meh`。所以只有游标之后、比较量不晚于 `t + miss` 的物件才可能动作，超过的这一次都不动作。
    * - 游标 `passiveScanFrom` 跳过已全部判定（`passiveSettled`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
    *   会让它们重新未判定，而 seek 会把游标归零。
-   * - 上界：点击与长条头的动作要求 `t - 开始 > meh`，长条尾的动作要求 `t >= 结束`（无松手模式）或 `t - 结束 > 1.5 × 尾窗口`；
-   *   结束不早于开始（解析器保证），所以开始时刻晚于 `t + 最大窗口` 的物件之后也都不动作。
-   * 结束早于开始的长条，或按上界比较的量不升序的表（`passiveFullScan`，装载时由 `passiveScanNeedsFullScan` 算出）退回整表扫。
    */
   private passivePass(trackTimeMs: number): void {
     const objects = this.objects
-    if (this.passiveFullScan) {
-      for (const o of objects) this.passiveObject(o, trackTimeMs)
-      return
-    }
     while (this.passiveScanFrom < objects.length && passiveSettled(objects[this.passiveScanFrom]!)) this.passiveScanFrom++
-    const reach = trackTimeMs + Math.max(this.windows.miss, this.tailWindows.miss)
+    const reach = trackTimeMs + this.windows.miss
     for (let i = this.passiveScanFrom; i < objects.length; i++) {
       const o = objects[i]!
       if ((o.kind === 'tap' ? o.time : o.headTime) > reach) break
