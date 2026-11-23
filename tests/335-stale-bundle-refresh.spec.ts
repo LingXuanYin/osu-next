@@ -77,6 +77,17 @@ test.describe('335：分包加载失败后提示刷新', () => {
     await expect(page.locator('[data-testid="notification-item"]')).not.toContainText('undefined')
   })
 
+  test('时间伸缩 worker 脚本 HTTP 404（DT 开局）：同样提示刷新，不显示 undefined（服务器明确回 404，不是中断请求）', async ({ page }) => {
+    await page.route('**/assets/timeStretchWorker-*.js', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' }))
+    await gotoSongSelect(page)
+    await startOsuDifficulty(page, ['DT'])
+
+    const dialog = page.locator(OPEN_DIALOG)
+    await expect(dialog).toBeVisible({ timeout: 30_000 })
+    await expect(dialog).toContainText('刷新页面后继续')
+    await expect(page.locator('[data-testid="notification-item"]')).not.toContainText('undefined')
+  })
+
   test('不是分包加载失败的装配错误：仍显示原来的「谱面加载失败」，不出现刷新提示', async ({ page }) => {
     await page.route(BROWSER_ALL, (route) => route.fulfill({ contentType: 'text/javascript', body: 'export const broken = ;' }))
     await gotoSongSelect(page)
