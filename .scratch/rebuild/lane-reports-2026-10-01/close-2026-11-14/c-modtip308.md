@@ -1,6 +1,6 @@
 # c-modtip308：308（mod 卡悬停提示）
 
-分支 `impl/c-modtip308`，基于集成分支的 `9b17b2773`。交付前集成分支前进到 `<pruned>`（310 的 6 个提交），已并入，合并提交 `2126360db`；更早已并入过 `f351ff71d`（`fa1836288`）。代码末次提交 `2126360db`，并入之后代码没有再改；本报告另起一笔，只加文档。证据在同名子目录 `c-modtip308/`（摘要和选出的截图；远端日志全文不入库）。
+分支 `impl/c-modtip308`，基于集成分支的 `9b17b2773`。交付前集成分支前进到 `<pruned>`（310 的 6 个提交），已并入，合并提交 `2126360db`；更早已并入过 `f351ff71d`（`fa1836288`，默认的合并信息，没有票号前缀）。代码末次提交 `2126360db`，并入之后代码没有再改；本报告另起一笔，只加文档。证据在同名子目录 `c-modtip308/`（摘要和选出的截图；远端日志全文不入库）。
 
 ## 结论
 
@@ -15,9 +15,10 @@
 - brief 引用的 `ModButtonTooltip.cs:21-64` 不包含描述赋值。`descriptionText.Text = mod.Description` 在 `osu.Game/Overlays/Mods/ModButtonTooltip.cs:68`，类声明在 `:15`。已按 :68 核对。
 - 英文说明与官方 C# 原文逐字一致（例：`osu.Game.Rulesets.Osu/Mods/OsuModEasy.cs:12`）。单测按 (模式, acronym) 逐条核对。
 - 互斥列表的官方来源是 `IncompatibleMods`。EZ 的官方列表只有 HR、DA（`osu.Game/Rulesets/Mods/ModEasy.cs:17`）。
-- partner 行的官方结构：`osu.Game/Overlays/Mods/IncompatibilityDisplayingTooltip.cs:39`（`new ModDisplay`），列表来自 `:52`（`mod.IncompatibleMods`，全量）。
+- partner 行的官方结构：`osu.Game/Overlays/Mods/IncompatibilityDisplayingTooltip.cs:39`（`new ModDisplay`）。列表来自 `:52-57`：`mod.IncompatibleMods` 与当前 ruleset 的 `AllMods` 相交。
 - 点击后停留与隐藏：官方 `TooltipContainer` 没有按下或抬起的处理，隐藏条件是 `ShallHideTooltip`（`osu.Framework/Graphics/Cursor/TooltipContainer.cs:355`：目标无效，或既没悬停也没拖拽）。我们的组件只监听 `pointerenter` / `pointerleave`，没有按下与抬起的处理；离开即隐藏，对应官方的 `!IsHovered`。没有实现 `IsDragged` 分支，我也没有核对 chip 是否可拖。
 - 提示层设了 `pointer-events: none`（`src/screens/ModButtonTooltip.svelte:142`），不挡卡片的点击与悬停。
+- 切换卡片时的延迟缩短：官方 `osu.Game/Graphics/Cursor/OsuTooltipContainer.cs:27` 把 AppearDelay 乘以 (1 − 当前提示的 alpha)，框架的 `TooltipContainer.cs:306` 又乘一次作为判定窗口。两处都已移植（`src/mods/modButtonTooltip.ts:57`、`:72`），不是待裁定项。
 
 ## 做了什么
 
@@ -49,7 +50,7 @@
 ## 验收
 
 - 单测：20 条通过。check 里的 test:unit 在 `2126360db` 上为 9736 通过、0 失败、1 条跳过（既有的网络用例）。
-- e2e（308 spec）：远端 36/36（`c-modtip308-3`，@`e75c8db2d`，×3）；远端 36/36（`c-modtip308-5`，@`49ccf411a`，×3）；远端 36/36（`c-modtip308-6`，@`2126360db`，×3）；本机 12/12（@`49ccf411a`，软件渲染，只作功能参考）。
+- e2e（308 spec）：远端 36/36（`c-modtip308-3`，@`e75c8db2d`，×3）；远端 36/36（`c-modtip308-5`，@`49ccf411a`，×3）；远端 36/36（`c-modtip308-6`，@`2126360db`，×3）；本机 12/12（@`49ccf411a`，并入之前，软件渲染，只作功能参考）。
 - 回归：远端 43/43（`c-modtip308-4`，@`e75c8db2d`）：43j 24、49a 6、44c 6、22c 1、22j 6。并入之后远端 55/55（`c-modtip308-7`，@`2126360db`），即 308 的 12 条加上面五个回归的 43 条。
 - check：`npm run check` 在 `2126360db` 上 exit 0（check.txt）。
 - impeccable：两个 svelte 文件 `[]`，不加忽略项；对照样本命中 side-tab 与 gradient-text，说明规则在跑（impeccable.txt）。
@@ -57,10 +58,10 @@
 ## 要你定
 
 1. 「20 px」读法。票面写 20 px，我按官方的 20 个单位乘以 `u` 实现（`u` 是 SongSelect 的 `layout.u`），和本页其他几何一致：1920×1080 下约 26.7 CSS px，1024×768 下约 19.0 CSS px。推荐：保持。若要字面的 20 CSS px，要改一个常数和 e2e 里的半径常数。
-2. EZ 的互斥行多一个 AC。官方 EZ 只列 HR、DA（`ModEasy.cs:17`），官方 AC 的列表里有 EZ 的变体（`osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs:33`）。我们的互斥组是双向的，互斥组的定义在 `src/mods/challengeCatalogue.ts:95`（`if (mode !== 'taiko') groups.push(['EZ', 'AC'])`），所以 osu 下 EZ 也显示 AC（`src/mods/modIncompatible.test.mts:15`）。票面要求「含 HR、DA」，满足。推荐：保留，面板里 EZ 和 AC 确实互斥。
+2. EZ 的互斥行多一个 AC。官方 EZ 只列 HR、DA（`ModEasy.cs:17`），官方 AC 的列表里有 EZ 的变体（`osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs:33`）。这是我查到的不对称：我们的互斥组是双向的，定义在 `src/mods/challengeCatalogue.ts:95`（`if (mode !== 'taiko') groups.push(['EZ', 'AC'])`），所以 osu 下 EZ 也显示 AC（`src/mods/modIncompatible.test.mts:15`）。我没有逐个 mod 对照官方 `IncompatibleMods`，单测也只查我们的互斥组。票面要求「含 HR、DA」，满足。推荐：保留，面板里 EZ 和 AC 确实互斥。
 3. 底色。票面点名底是 Background6；官方的 Background6 比浮层更暗（`osu.Game/Overlays/OverlayColourProvider.cs:54`）。我们用的是 `--surface-1` 令牌，这一条不在票面的已知偏离里，是我没有照票面做。推荐：照票面改，新增一个 Background6 令牌（色值要按 `OverlayColourProvider.getColour` 算，我还没算）；改了之后要重截三轮、重读数、重跑 e2e。没有擅自改，等你定。
 4. partner 行。官方是 ModDisplay 图标（`IncompatibilityDisplayingTooltip.cs:39`），我们用缩写徽章。推荐：保留，作为近似；图标资源到位后再换。这一条也不在票面的已知偏离里。
-5. 互斥列表只列当前面板里出现的 mod。官方列出 `mod.IncompatibleMods` 的全部（`IncompatibilityDisplayingTooltip.cs:52`）。推荐：保留，面板里看不到的 mod 列出来没有用；要照官方，去掉面板过滤。这一条也不在票面的已知偏离里。
+5. 互斥列表只看面板里带的 mod。官方的过滤是 `mod.IncompatibleMods` 与当前 ruleset 的 `AllMods` 相交（`IncompatibilityDisplayingTooltip.cs:52-57`）；我们的列表只含面板里出现的 mod，所以面板没带齐 `AllMods` 时会比官方短。我没有核对面板是否带齐。推荐：保留；要完全照官方，改成按 `AllMods` 过滤。这一条也不在票面的已知偏离里。
 
 ## 注意事项
 
@@ -74,8 +75,9 @@
 ## 受影响的 spec 面
 
 - 点击后停留的机制：点击不挪动指针，所以点完一张卡后指针停在卡上，220 ms 后提示会出现在 body 上（`pointer-events: none`，不挡点击）。这与官方一致（见「核对」）。
-- 会受影响的，是在这种状态下做截图比对或按文字定位的 spec：
-  - 79 个非 helper 的 spec 引用 `mod-chip-` 测试 ID。其中 13 个同时有截图比对（`toHaveScreenshot` 或 `screenshot(`）：120-songselect-ux、121-ux-play-around、16b-loader-flow、18d-taiko-drumroll-entry、18e-taiko-drum-flash、22l-synesthesia、37b-background-video、43d-songselect-details、43m-songselect-keyboard-traversal、46a-a11y、46e-results-structure、48w-judgement-lighting、shell-toolbar-jukebox。我没有逐个确认它们截图前指针是否停在卡上，也没有在本段跑它们，留给 leader 的全仓回归确认。
+- 会受影响的，是在这种状态下做截图或按文字定位的 spec：
+  - 79 个非 helper 的 spec 引用 `mod-chip-` 测试 ID。其中 13 个有截图（`toHaveScreenshot`，以及普通的 `screenshot(`；后者未必是比对）：120-songselect-ux、121-ux-play-around、16b-loader-flow、18d-taiko-drumroll-entry、18e-taiko-drum-flash、22l-synesthesia、37b-background-video、43d-songselect-details、43m-songselect-keyboard-traversal、46a-a11y、46e-results-structure、48w-judgement-lighting、shell-toolbar-jukebox。
+  - 判定条件：提示随面板卸载（测试「面板关闭时提示随卡片一起卸载」），所以只有 mods 浮层打开、指针停在卡上时拍的截图才可能被影响。我没有逐个确认这 13 个 spec 里哪些截图是在这种状态下拍的，也没有在本段跑它们，留给 leader 的全仓回归确认。
   - 在这 79 个里没有 acronym 的文字或角色定位（`getByText('XX')`、`getByRole(…, name: 'XX')` 都没有命中）。但 partner 徽章 `span.mt-partner` 的文字就是 acronym（如 `HR`），以后写不带作用域的 acronym 定位会和它重复。
 - 没有 spec 查询卡片的 `title`，也没有查询 `role=tooltip`（已 grep：`[title`、`getByTitle`、`toHaveAttribute('title'`、`role=tooltip`、`getByRole('tooltip'`）。唯一对卡片 title 的断言是 308 自己的「卡片没有 title」。
 - 远端回归跑的是 43j、49a、44c、22c、22j。全仓回归由 leader 跑。
