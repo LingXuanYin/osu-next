@@ -2,7 +2,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isChunkLoadFailure } from './chunkLoadFailure.ts'
+import { ChunkLoadError, isChunkLoadFailure } from './chunkLoadFailure.ts'
 
 const URL_ = 'https://example.test/assets/browserAll-3f9a1c.js'
 
@@ -17,6 +17,12 @@ test('各浏览器的动态 import 网络失败都算分包加载失败', () => 
 
 test('Vite 预载 CSS 失败（vite:preloadError 的载荷）算分包加载失败', () => {
   assert.equal(isChunkLoadFailure(new Error('Unable to preload CSS for /assets/CanvasRenderer-9d2e.css')), true)
+})
+
+test('脚本本身取不到（Worker 脚本 404 等）的 ChunkLoadError 算分包加载失败', () => {
+  const err = new ChunkLoadError('timeStretchWorker')
+  assert.equal(err instanceof Error, true)
+  assert.equal(isChunkLoadFailure(err), true)
 })
 
 test('普通的谱面错误与其他异常不算分包加载失败', () => {

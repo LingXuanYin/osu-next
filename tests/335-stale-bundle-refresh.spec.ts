@@ -10,13 +10,19 @@ import { expect, test, type Page } from '@playwright/test'
 import { demoOszPayload } from './helpers/demoOsz'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
+import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 
 const BROWSER_ALL = '**/assets/browserAll-*.js'
 const OPEN_DIALOG = '[data-testid="confirm-dialog"][data-open="true"]'
 const MARKER = '__owNoAutoReload335'
 
-async function startOsuDifficulty(page: Page): Promise<void> {
+async function startOsuDifficulty(page: Page, mods: readonly string[] = []): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('osu'))
+  if (mods.length > 0) {
+    await openSongSelectMods(page)
+    for (const mod of mods) await page.getByTestId(`mod-chip-${mod.toLowerCase()}`).click()
+    await closeSongSelectMods(page)
+  }
   await page.getByTestId('start-difficulty').first().click()
 }
 
@@ -58,6 +64,17 @@ test.describe('335：分包加载失败后提示刷新', () => {
     await gotoSongSelect(page)
     await startOsuDifficulty(page)
     await waitForGameplayPlaying(page)
+  })
+
+  test('时间伸缩 worker 脚本 404（DT 开局）：同样提示刷新，不显示 undefined', async ({ page }) => {
+    await page.route('**/assets/timeStretchWorker-*.js', (route) => route.abort())
+    await gotoSongSelect(page)
+    await startOsuDifficulty(page, ['DT'])
+
+    const dialog = page.locator(OPEN_DIALOG)
+    await expect(dialog).toBeVisible({ timeout: 30_000 })
+    await expect(dialog).toContainText('刷新页面后继续')
+    await expect(page.locator('[data-testid="notification-item"]')).not.toContainText('undefined')
   })
 
   test('不是分包加载失败的装配错误：仍显示原来的「谱面加载失败」，不出现刷新提示', async ({ page }) => {
