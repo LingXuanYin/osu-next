@@ -30,6 +30,8 @@ import type { OsuFeedbackStatsSnapshot } from './osuFeedbackStats.ts'
 import { getSkinTextureScale, getSkinTextureSync } from './skinTextureBridge.ts'
 import { TEXTURE_CATALOGUE } from '../../skin/svg/catalogue.ts'
 import { followCircleAt } from './osuFeedbackCurves.ts'
+import { positionAtProgress } from '../../beatmap/sliderPath.ts'
+import type { ArrowReading } from './osuSliderPartsView.ts'
 
 const WIDTH = 1280
 const HEIGHT = 720
@@ -2214,4 +2216,104 @@ test('判定色表的默认读法：生产构建把令牌压成 #rrggbb 也读�
   assert.equal(readOsuJudgementColoursFromTokens().great, 0xffffff, '读不出回落白')
   assert.equal(warnings.length, 1, '记一条 warn')
   assert.match(warnings[0]!, /--judgement-great/, 'warn 里写明是哪个令牌')
+})
+
+// 325：折返箭头的位置跟着蛇形两端（`DrawableSliderRepeat.UpdateSnakingPosition`，DrawableSliderRepeat.cs:118-161）：偶数号 `Position = end`（SnakedEnd），
+// 奇数号 `Position = start`（SnakedStart）。命中的 `if (IsHit) return` 停在判定那一刻（:121）；漏接的继续跟着走，直到淡完（线性，`min(300, 一程)`，
+// `repeatArrowPoseInto`）。出现期延后 P / 3 不可见（`osuSliderParts.ts` 的 `delayMs`），所以下面只量收回期。
+const MAP_SLIDER_THREE = MAP_SLIDER_ONE.replace('L|400:200,1,200', 'L|400:200,3,200')
+
+/** 325：`tMs` 时刻滑条的折返箭头（按 repeatIndex）与这一帧的蛇形两端。 */
+function arrowAt(renderer: OsuPlayfieldRenderer, ruleset: OsuRuleset, tMs: number, repeatIndex: number): { arrow: ArrowReading; snakeStart: number; snakeEnd: number } {
+  renderer.render(ruleset, tMs)
+  const sl = feedbackHook().sliders[0]!
+  const arrow = sl.arrows.find((x) => x.repeatIndex === repeatIndex)
+  assert.ok(arrow, `t=${tMs} 折返 ${repeatIndex} 应当在场`)
+  return { arrow, snakeStart: sl.snakeStart, snakeEnd: sl.snakeEnd }
+}
+
+/** 325：路径进度 `p` 处的画布坐标。`positionAtProgress` 给的是相对滑条头的偏移（`calculatedPath[0]` 为 (0, 0)），头 = `pathPoints[0]` 减去它。 */
+function pathCanvasAt(s: OsuRuleset['sliderStates'][number], transform: ReturnType<typeof createOsuPlayfieldTransform>, p: number): { x: number; y: number } {
+  const c0 = s.geometry.calculatedPath[0]!
+  const head = { x: s.pathPoints[0]!.x - c0.x, y: s.pathPoints[0]!.y - c0.y }
+  const o = positionAtProgress(s.geometry, p)
+  return transform.toCanvas(head.x + o.x, head.y + o.y)
+}
+
+test('折返箭头（325）：漏接的偶数号在尾端；最后一程（奇数，往回吃）时跟着 SnakedEnd 走', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_SLIDER_TWO)
+  const s = ruleset.sliderStates[0]!
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  s.head.judged = true
+  s.head.result = HitResult.Great
+  s.head.judgedAtMs = s.startTime
+  const tail = s.nested.find((n) => n.kind === 'repeat')!
+  tail.judged = true
+  tail.result = HitResult.Miss
+  tail.judgedAtMs = tail.time
+  for (const dt of [100, 200]) {
+    const { arrow, snakeEnd } = arrowAt(renderer, ruleset, tail.time + dt, 0)
+    assertClose(snakeEnd, 1 - dt / s.spanDuration, `dt=${dt}：蛇形的终点是球的进度（最后一程从尾往回）`, 1e-6)
+    const want = pathCanvasAt(s, transform, snakeEnd)
+    assertClose(arrow.x, want.x, `dt=${dt}：漏接的偶数号 x 跟着 SnakedEnd`, 1e-6)
+    assertClose(arrow.y, want.y, `dt=${dt}：漏接的偶数号 y 跟着 SnakedEnd`, 1e-6)
+  }
+})
+
+test('折返箭头（325）：命中的偶数号判定后停在尾端；最后一程蛇形往回走时也不动（`if (IsHit) return`，DrawableSliderRepeat.cs:121）', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_SLIDER_TWO)
+  const s = ruleset.sliderStates[0]!
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  s.head.judged = true
+  s.head.result = HitResult.Great
+  s.head.judgedAtMs = s.startTime
+  const tail = s.nested.find((n) => n.kind === 'repeat')!
+  tail.judged = true
+  tail.result = HitResult.LargeTickHit
+  tail.judgedAtMs = tail.time
+  const { arrow, snakeEnd } = arrowAt(renderer, ruleset, tail.time + 100, 0)
+  assert.ok(snakeEnd < 0.9, `前提：蛇形已经往回走了（终点 ${snakeEnd}）`)
+  const want = pathCanvasAt(s, transform, 1)
+  assertClose(arrow.x, want.x, '命中的偶数号 x 停在尾端', 1e-6)
+  assertClose(arrow.y, want.y, '命中的偶数号 y 停在尾端', 1e-6)
+})
+
+test('折返箭头（325）：漏接的奇数号在头端；最后一程（偶数，往前吃）时跟着 SnakedStart 走', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_SLIDER_THREE)
+  const s = ruleset.sliderStates[0]!
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  s.head.judged = true
+  s.head.result = HitResult.Great
+  s.head.judgedAtMs = s.startTime
+  const repeats = s.nested.filter((n) => n.kind === 'repeat')
+  assert.equal(repeats.length, 2, '3 程：两个折返')
+  const head = repeats[1]!
+  head.judged = true
+  head.result = HitResult.Miss
+  head.judgedAtMs = head.time
+  for (const dt of [100, 200]) {
+    const { arrow, snakeStart } = arrowAt(renderer, ruleset, head.time + dt, 1)
+    assertClose(snakeStart, dt / s.spanDuration, `dt=${dt}：蛇形的起点是球的进度（最后一程从头往前）`, 1e-6)
+    const want = pathCanvasAt(s, transform, snakeStart)
+    assertClose(arrow.x, want.x, `dt=${dt}：漏接的奇数号 x 跟着 SnakedStart`, 1e-6)
+    assertClose(arrow.y, want.y, `dt=${dt}：漏接的奇数号 y 跟着 SnakedStart`, 1e-6)
+  }
+})
+
+test('折返箭头（325）：命中的奇数号判定后停在头端；最后一程蛇形往前吃时也不动', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_SLIDER_THREE)
+  const s = ruleset.sliderStates[0]!
+  const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
+  s.head.judged = true
+  s.head.result = HitResult.Great
+  s.head.judgedAtMs = s.startTime
+  const head = s.nested.filter((n) => n.kind === 'repeat')[1]!
+  head.judged = true
+  head.result = HitResult.LargeTickHit
+  head.judgedAtMs = head.time
+  const { arrow, snakeStart } = arrowAt(renderer, ruleset, head.time + 100, 1)
+  assert.ok(snakeStart > 0.1, `前提：蛇形已经往前吃了（起点 ${snakeStart}）`)
+  const want = pathCanvasAt(s, transform, 0)
+  assertClose(arrow.x, want.x, '命中的奇数号 x 停在头端', 1e-6)
+  assertClose(arrow.y, want.y, '命中的奇数号 y 停在头端', 1e-6)
 })
