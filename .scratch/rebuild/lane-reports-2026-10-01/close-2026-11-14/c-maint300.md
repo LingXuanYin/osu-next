@@ -132,7 +132,7 @@
 | `c-maint300-merge-cb358ec` | `00bc73ecf`（并入后，末次代码提交） | 300、32d、117 | 38 通过（300 九条、32d 十九条、117 十条，8.0 分钟） | `remote-m3-r3-cb358ec.txt` |
 | check | `00bc73ecf` | `npm run check` | exit 0；svelte-check 0/0；单元 9797（9796 通过，1 跳过）；tools 9/9 | `check-r3-cb358ec.txt` |
 
-`npm run check` 的偶发段错误：`ec89f436c`（只改报告与证据）上第一次运行 exit 139（`npm` 包装进程段错误，发生在 check-floating-promises 的夹具之后），同一提交重跑 exit 0。集成分支的 16d、20c、22e、32f、09b 也记过同样的偶发段错误（exit 139，重跑通过），原因没人查，这里也没查。
+`npm run check` 的偶发段错误：`ec89f436c`（只改报告与证据）上第一次运行 exit 139（`npm` 包装进程段错误，发生在 check-floating-promises 的夹具之后）。没有在它上面重跑；随后的 `87e10357c`（只改了报告）上 exit 0。集成分支的 16d、20c、22e、32f、09b 也记过同样的偶发段错误（exit 139，重跑通过），原因没人查，这里也没查。
 
 第二轮（`3a52939a7`，并入集成分支之后；远端 GPU，清单的写法见下）：
 
