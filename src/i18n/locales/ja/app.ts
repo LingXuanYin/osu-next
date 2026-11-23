@@ -10,4 +10,9 @@ export default {
   'app.errors.retry_difficulty_missing': 'この難易度は譜面ライブラリにないため、リトライできません',
   'app.errors.retry_failed': 'リトライに失敗しました：{reason}',
   'app.errors.no_replay_to_watch_again': 'このプレイには見直せるリプレイがありません',
+  'app.stale_bundle.title': 'ゲームが更新されました',
+  'app.stale_bundle.message': 'ページを再読み込みすると続けられます。',
+  'app.stale_bundle.refresh': '再読み込み',
+  'app.stale_bundle.later': 'あとで',
+  'app.stale_bundle.importing': 'インポートがまだ完了していません。再読み込みするとインポートが中断されます。',
 } satisfies TranslationTable
