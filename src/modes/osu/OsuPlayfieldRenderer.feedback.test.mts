@@ -240,7 +240,7 @@ function circleContainerAt(layer: Container, target: { x: number; y: number }): 
 /** 转盘容器（label `osu-spinner`）里的两段读数文字：先渲染一帧让它的池化容器建出来，再取引用。 */
 function readoutAfterFirstRender(stage: Container, renderer: OsuPlayfieldRenderer, ruleset: OsuRuleset, tMs: number): { number: Text; label: Text } {
   renderer.render(ruleset, tMs)
-  const container = layerNamed(layerNamed(stage, 'osu-objects'), 'osu-spinner')
+  const container = layerNamed(layerNamed(stage, 'osu-spinner-layer'), 'osu-spinner')
   const texts = container.children.filter((c) => c instanceof Text) as Text[]
   assert.equal(texts.length, 2, '转盘容器里有两段读数文字')
   return { number: texts[0]!, label: texts[1]! }
@@ -1629,10 +1629,11 @@ SliderTickRate:1
   const labels = stage.children.map((c) => c.label).filter((l) => l.startsWith('osu-'))
   // 17c：边框在最底（`OsuPlayfield.cs:62-65`），光标层在判定层之上（`Playfield.cs:146`）；其余四层的相对顺序不变。
   // 326：approach circle 的单独一层（官方 `approachCircles`，`OsuPlayfield.cs:73`，在物件层与判定层之上）插在判定层与光标之间。
+  // 330：转盘层（官方 `spinnerProxies`，`OsuPlayfield.cs:60-74`）在边框之后、跟随点层之前。
   assert.deepEqual(
     labels,
-    ['osu-playfield-border', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-approach', 'osu-cursor'],
-    '官方 OsuPlayfield.cs:60-74 的层序（326 起含 approach 层）',
+    ['osu-playfield-border', 'osu-spinner-layer', 'osu-follow-points', 'osu-judgement-below', 'osu-objects', 'osu-judgement-above', 'osu-approach', 'osu-cursor'],
+    '官方 OsuPlayfield.cs:60-74 的层序（326 起含 approach 层，330 起含转盘层）',
   )
   const circle = ruleset.circleStates.find((c) => c.sliderRef === null)!
   const slider = ruleset.sliderStates[0]!

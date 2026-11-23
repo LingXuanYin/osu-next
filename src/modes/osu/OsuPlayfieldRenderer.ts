@@ -462,6 +462,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly snakeBodyPoints: { x: number; y: number }[] = []
   /** 325：折返箭头在命中时刻的子路径（与 `snakeBodyPoints` 分开，免得互相覆盖）。 */
   private readonly snakeArrowPoints: { x: number; y: number }[] = []
+  /** 330：转盘层，在边框之上、跟随点层之下（官方 `OsuPlayfield.cs:60-74` 的 `spinnerProxies`）。转盘的逐物件容器挂在这一层，不在物件层里；
+   *  失败淡出照物件层走（`render` 与 `setFailDrop(null)` 里同步 alpha）。 */
+  private readonly spinnerLayer: Container
   /** 17b S2a：跟随点层，在物件层之下（官方 `OsuPlayfield.cs:69` 的层序：`FollowPoints` 在 `HitObjectContainer` 前面）。 */
   private readonly followLayer: Container
   /** 17b S2b：判定层的两个容器。官方层序（`OsuPlayfield.cs:60-74`）：`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`；
@@ -469,7 +472,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly judgementBelow: Container
   private readonly judgementAbove: Container
   private judgement: OsuJudgementLayer
-  /** 22h-2：所有池化物件（命中圈、滑条、转盘）挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。 */
+  /** 22h-2：池化的圆与滑条挂在这一层，FL 层是它的兄弟、在其上（裁定第 8 条）。转盘在 `spinnerLayer`（330）。 */
   private readonly objectsLayer: Container
   /** 326：approach circle 的单独一层（官方 `OsuPlayfield.cs:60-74` 的 `approachCircles` 代理层，在物件层与判定层之上）。
    *  圆里的 approach 只在这一层画（官方 `Drawable.CreateProxy` 让原件不再渲染，`osu.Framework/Graphics/Drawable.cs:1557-1561`）；
@@ -599,6 +602,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     // 17c：边框是游玩区的第一个子节点（官方 `OsuPlayfield.cs:62-65`），所以先于所有层加进舞台。
     this.cursorLayer = new OsuCursorLayer(this.nodes, { ...feedback?.cursor, legacy: legacyCursor })
     this.stage.addChild(this.cursorLayer.border)
+    // 330：转盘层在跟随点层之下（官方 `spinnerProxies`，`OsuPlayfield.cs:60-74`；本仓没有 Smoke 层，所以紧跟边框）。
+    // 不走 `nodes`：只有一个，不计入圈的节点数（同 approach 层）。
+    this.spinnerLayer = new Container()
+    this.spinnerLayer.label = 'osu-spinner-layer'
+    this.stage.addChild(this.spinnerLayer)
     this.followLayer = this.nodes.container()
     this.followLayer.label = 'osu-follow-points'
     this.stage.addChild(this.followLayer)
@@ -768,8 +776,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.approachLayer.sortRenderLayerChildren() // 326：approach 层同理（`renderLayerChildren` 的顺序即绘制顺序；Pixi 渲染时也会排）。
     // 17b S2b：判定文字、环爆、tick miss 圆点（与皮肤无关，导入皮肤下也出 Argon 的）。
     this.judgement.render(r, trackTimeMs, transform)
-    // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
+    // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有圆与滑条。
+    // 330：转盘原先在物件层里、随它淡出；现在在转盘层，所以同样乘上物件层的 alpha（与 `setFailDrop(null)` 里的复原成对）。
     if (this.failBook.active) this.objectsLayer.alpha = this.failBook.layerAlpha(trackTimeMs)
+    this.spinnerLayer.alpha = this.objectsLayer.alpha
     // 17c：光标层（边框、光标、拖尾、涟漪）。位置读 `cursorPositionInto`，与 FL、AP、回放同源。
     const cursorSettings = this.cursorSettings
     cursorSettings.trail = getSetting(SETTINGS_SCHEMA.cursorTrailEnabled)
@@ -1368,7 +1378,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       if (!visual) {
         visual = this.acquireSpinner()
         this.spinnerAssigned.set(s.index, visual)
-        visual.container.zIndex = SPINNER_LAYER_Z // 326：转盘压在物件层最底（见 `SPINNER_LAYER_Z`）。
         visual.argon.reset(appearAt)
       }
 
@@ -1486,7 +1495,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     container.addChild(argon.root)
     if (legacy) container.addChild(legacy.root)
     container.addChild(rpmNumber, rpmLabel)
-    this.objectsLayer.addChild(container)
+    this.spinnerLayer.addChild(container)
     return { container, argon, legacy, lastAlpha: 0, rpmNumber, rpmLabel }
   }
 
@@ -2175,6 +2184,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.failBook.set(null)
       this.failPivots.clear()
       this.objectsLayer.alpha = 1
+      this.spinnerLayer.alpha = 1 // 330：同物件层（转盘层乘的是物件层的 alpha）。
       // 在场物件的容器当场复原：圆的 position 还原成本帧圆心（不留一帧停在原点），滑条与转盘的容器回恒等。
       const circles = this.lastRuleset?.circleStates
       for (const [index, visual] of this.assigned) {
@@ -2345,6 +2355,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.replayAnalysis?.dispose()
     this.replayAnalysis = null
     this.cursorLayer.dispose()
+    this.spinnerLayer.destroy({ children: false })
     this.followLayer.destroy({ children: false })
     this.judgementBelow.destroy({ children: false })
     this.objectsLayer.destroy({ children: false })
@@ -2678,9 +2689,6 @@ function approachStartFadeAt(trackTimeMs: number, startTimeMs: number): number {
 function objectLayerZ(beatmapOrder: number, sub: 0 | 1 | 2): number {
   return -4 * beatmapOrder + sub
 }
-
-/** 326：转盘压在物件层最底（官方转盘的代理画在 `spinnerProxies`，在所有物件之下，`OsuPlayfield.cs:60-74`）。 */
-const SPINNER_LAYER_Z = -1e9
 
 /** 21e 1b-A2：顶层物件在失败掉落状态簿里的键。滑条头圈用所属滑条的键（嵌套物件跟着父物件走）。 */
 function circleFailKey(index: number): string {

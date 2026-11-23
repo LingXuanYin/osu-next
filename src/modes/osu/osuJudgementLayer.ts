@@ -1,6 +1,6 @@
 // 17b S2b：osu 判定层（Argon，内置外观；导入皮肤下照样出 Argon 的字，S2 分段裁定 1）：判定文字、命中判定的环爆、滑条 tick miss 的圆点。
 //
-// 官方层序（`OsuPlayfield.cs:60-74`）：`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`。
+// 官方层序（`OsuPlayfield.cs:60-74`）：`spinnerProxies`（转盘，不在本层，330）、`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`。
 // Argon 判定（`ArgonJudgementPiece`）的各部分分在两层：环爆（`RingExplosion`）留在 `judgementLayer`（物件层之下），文字经 `GetAboveHitObjectsProxiedContent`
 // 代理到 `judgementAboveHitObjectLayer`（物件层之上，`OsuPlayfield.cs:204-206`）；tick miss 圆点同样把圆点代理到物件层之上（`ArgonJudgementPieceSliderTickMiss.cs:49`）。
 // 所以渲染器给本层两个容器：`below`（环爆）与 `above`（文字、圆点）。
