@@ -461,6 +461,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
    *  圆里的 approach 只在这一层画（官方 `Drawable.CreateProxy` 让原件不再渲染，`osu.Framework/Graphics/Drawable.cs:1557-1561`）；
    *  位置、缩放、摇晃、失败掉落仍经圆的逻辑父链（`RenderLayer` 只改绘制顺序，不改变换）。 */
   private readonly approachLayer: RenderLayer
+  /** 326：approach 层的排序键（谱面顺序，后出现的在上），`approachLayer` 的 `sortFunction` 读它。
+   *  不用 zIndex：给 approach 设 zIndex 会让它的父容器（圆的 `shakeBox`）变成可排序（Pixi 的 `Container.zIndex` setter 设 `parent.sortableChildren`），
+   *  `shakeBox` 的子节点顺序就被改了（闪光要在最后，`39m` 断言）。 */
+  private readonly approachOrder = new WeakMap<Container, number>()
   /** 39d 修复轮 3：滑条头/尾的可选纹理，`create()` 里预加载一次，渲染帧内同步读，判空。48u：游玩中换层时整份替换。 */
   private optionalTextures: Map<string, Texture | null>
   /** 39e：皮肤自带的命中圈数字字体（`create()` 里装一次）；没有哪一层提供时为 null，画内置数字。 */
@@ -594,8 +598,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.judgementAbove = this.nodes.container()
     this.judgementAbove.label = 'osu-judgement-above'
     this.stage.addChild(this.judgementAbove)
-    // 326：approach 层不走 `nodes`（只有一个，不计入圈的节点数）；按谱面顺序排，后出现的在上（见渲染处的 zIndex）。
-    this.approachLayer = new RenderLayer({ sortableChildren: true })
+    // 326：approach 层不走 `nodes`（只有一个，不计入圈的节点数）；按谱面顺序排，后出现的在上（排序键见 `approachOrder`）。
+    this.approachLayer = new RenderLayer({
+      sortableChildren: true,
+      sortFunction: (a, b) => (this.approachOrder.get(a) ?? 0) - (this.approachOrder.get(b) ?? 0),
+    })
     this.approachLayer.label = 'osu-approach'
     this.stage.addChild(this.approachLayer)
     // 17b S2b：判定色在这里读一次（读法可注入，见 `OsuJudgementLayerOptions`）。
@@ -703,7 +710,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual = this.acquire(argonCircles)
         this.assigned.set(c.index, visual)
         visual.container.zIndex = objectLayerZ(c.beatmapOrder, 1) // 326：滑条头圈与它的滑条同一个谱面顺序，头圈排在组内中间（1）
-        visual.approach.zIndex = c.beatmapOrder // 326：approach 层按谱面顺序，后出现的在上（官方 `approachCircles` 是按加入顺序的普通容器，后加的在上）。
+        // 326：approach 层按谱面顺序，后出现的在上。官方 `approachCircles` 的代理按 `DrawableHitCircle` 池实例首次加载的顺序加入，不是谱面顺序；
+        // 这里取谱面顺序，是确定性的近似。排序键在取出时重设（池里的容器会被反复取用），不用 zIndex，见 `approachOrder`。
+        this.approachOrder.set(visual.approach, c.beatmapOrder)
         const accent = accentOf(c.accent, c)
         const tint = rgbToPixiTint(accent)
         visual.approach.tint = tint
@@ -742,6 +751,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.renderSpinners(r.spinnerStates, trackTimeMs, transform)
     // 326：这一帧的分配都做完了，把物件层排一次（Pixi 渲染收集时也会排；这里让场景图的下标与绘制顺序一致，读数钩子与单测照下标读）。
     this.objectsLayer.sortChildren()
+    this.approachLayer.sortRenderLayerChildren() // 326：approach 层同理（`renderLayerChildren` 的顺序即绘制顺序；Pixi 渲染时也会排）。
     // 17b S2b：判定文字、环爆、tick miss 圆点（与皮肤无关，导入皮肤下也出 Argon 的）。
     this.judgement.render(r, trackTimeMs, transform)
     // 21e 1b-A2：物件层（官方 `HitObjectContainer`）的淡出，游戏时钟 1250 ms 线性（`FailAnimationContainer.cs:133`）；这一层里只有物件（圆、滑条、转盘），没有别的东西。
@@ -2419,7 +2429,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           x: head ? head.container.position.x : 0,
           y: head ? head.container.position.y : 0,
           tickAlphas: [...v.lastTickAlphas],
-          drawIndex: this.objectsLayer.getChildIndex(v.bodyContainer),
         })
       }
       const spinners = r.spinnerStates
@@ -2427,7 +2436,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const s = spinners[index]
         if (!s) continue
         const centre = this.transform.toCanvas(s.x, s.y)
-        objects.push({ kind: 'spinner', index, time: s.startTime, alpha: v.lastAlpha, visible: v.container.visible, x: centre.x, y: centre.y, drawIndex: this.objectsLayer.getChildIndex(v.container) })
+        objects.push({ kind: 'spinner', index, time: s.startTime, alpha: v.lastAlpha, visible: v.container.visible, x: centre.x, y: centre.y })
       }
     }
     return {
