@@ -119,6 +119,15 @@ async function expectSongSelectNodeKept(page: Page): Promise<void> {
   await expect(page.getByTestId('song-select'), '选歌页没有重挂载（根节点上的记号还在）').toHaveAttribute('data-maint300-mark', 'kept')
 }
 
+/** 轮播（选歌页的集合列表 `beatmap-sets`）上的记号：列表节点被换掉（重挂载或整块换成空状态）记号就没了。只用在列表还在的场景。 */
+async function markCarouselNode(page: Page): Promise<void> {
+  await page.getByTestId('beatmap-sets').evaluate((el) => el.setAttribute('data-maint300-carousel', 'kept'))
+}
+
+async function expectCarouselNodeKept(page: Page): Promise<void> {
+  await expect(page.getByTestId('beatmap-sets'), '轮播（集合列表）没有重挂载（节点上的记号还在）').toHaveAttribute('data-maint300-carousel', 'kept')
+}
+
 /** 危险钮：先等确认框的入场动画停稳（按着时按钮会被动移出），再按住 `holdMs` 毫秒。 */
 async function holdConfirm(page: Page, holdMs: number): Promise<void> {
   await waitForConfirmDialogSettled(page)
@@ -178,6 +187,7 @@ test('恢复全部隐藏难度：抽屉开在选歌页上点它，隐藏的难�
   expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(1)
 
   await markSongSelectNode(page)
+  await markCarouselNode(page)
   await openSettings(page)
   await page.getByTestId('settings-maintenance-restore-hidden').click()
   await closeSettings(page)
@@ -185,6 +195,7 @@ test('恢复全部隐藏难度：抽屉开在选歌页上点它，隐藏的难�
   await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(1)
   expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(0)
   await expectSongSelectNodeKept(page)
+  await expectCarouselNodeKept(page)
   expect(errors).toEqual([])
 })
 
@@ -278,6 +289,7 @@ test('删除全部成绩：真实打一局到结算页、回选歌页，然后�
   expect(await idbCount(page, 'osu-web-scores-replays', 'replays')).toBe(1)
 
   await markSongSelectNode(page)
+  await markCarouselNode(page)
   await openSettings(page)
   await page.getByTestId('settings-maintenance-delete-scores').click()
   await holdConfirm(page, 900)
@@ -287,5 +299,6 @@ test('删除全部成绩：真实打一局到结算页、回选歌页，然后�
 
   await closeSettings(page)
   await expectSongSelectNodeKept(page)
+  await expectCarouselNodeKept(page)
   expect(errors).toEqual([])
 })
