@@ -14,7 +14,7 @@
 //   4. 过渡与动画：CSS 过渡 / 动画、Web Animations（Svelte 5 的 `transition:` 与代码里的 `animate()`）在跑、而且动的属性不全是绘制用的（颜色、不透明度、滤镜这类之外）时，
 //      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；目标是 inert 叶子的动画（判定线）不算；
 //   5. 窗口尺寸变化、任何容器滚动。
-// 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后才问；没有登记任何提供者时（主菜单、选歌页）
+// 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后才问；变化只落在脱离文档流、自己与子树都不可点的祖先里面的（判定计数器、连击数字），只作废悬停、不问动画；没有登记任何提供者时（主菜单、选歌页）
 // 命中检测恒不做：观察者与事件监听都摘掉，登记第一个提供者时再挂上（`onProvidersPresence`）。
 // 已知的缝：对一个现成的元素直接 `element.animate()`、既不动 DOM 也不触发过渡 / 动画事件的 Web Animations，开头没有任何信号，到下一个信号
 // （指针动一下、任何 DOM 变化）才会被看到。本仓这样用的地方（`GameplayMenu`、`Results` 的淡出）动的都是不透明度，不改变命中目标，所以不为它改写 `Element.prototype.animate`。
@@ -224,11 +224,32 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     return inert
   }
 
+  /** 327：自己与子树都不能被点到（`pointer-events: none` 一路到底）。 */
+  const isHitInertTree = (el: Element): boolean =>
+    win.getComputedStyle(el).pointerEvents === 'none' && !Array.from(el.querySelectorAll('*')).some((d) => win.getComputedStyle(d).pointerEvents !== 'none')
+  /** 327：`el` 脱离文档流（absolute / fixed），自己与子树都不能被点到。 */
+  const hitInertSubtree = (el: Element): boolean => isOutOfFlowInert(styleOf(el)) && isHitInertTree(el)
+  /**
+   * 327：一次变化（落在 el 上）只在一个脱离文档流、自己与子树都不能被点到的祖先里面（取最近的 absolute / fixed 祖先，含自己）：它挪不动别的元素，
+   * 也起不了能被点到的运动，不必做动画检查，只作废悬停。判定计数器、连击数字都是这样（`.key-counter` 是 absolute、pointer-events:none）。
+   */
+  const confinedToHitInert = (el: Element): boolean => {
+    for (let n: Element | null = el; n !== null; n = n.parentElement) {
+      const { position } = styleOf(n)
+      if (position === 'absolute' || position === 'fixed') return hitInertSubtree(n)
+    }
+    return false
+  }
+
   const observer = new MutationObserver((records) => {
     let hit = false
+    let motion = false
     for (const r of records) {
       if (r.type === 'childList') {
-        if (!childListIsInert(r)) hit = true
+        if (!childListIsInert(r)) {
+          hit = true
+          if (!(r.target instanceof Element && confinedToHitInert(r.target))) motion = true
+        }
         continue
       }
       if (r.type !== 'attributes') continue
@@ -247,9 +268,12 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       }
       if (name === 'style' && !target.isProviderNode(el) && !styleChangeAffectsHit(r.oldValue, el.getAttribute('style'))) continue
       if (isChurning(el, name)) churnFrame = frameIndex
-      else hit = true
+      else {
+        hit = true
+        if (!confinedToHitInert(el)) motion = true
+      }
     }
-    if (hit) signal(true)
+    if (hit) signal(motion)
   })
 
   /** 327：不影响命中的动画与事件不报（判断见 `isHitInertLeaf`）：它的起止不改变谁在指针下面。伪元素的事件照报。 */
