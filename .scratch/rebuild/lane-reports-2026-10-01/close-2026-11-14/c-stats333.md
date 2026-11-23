@@ -13,7 +13,7 @@
 - `0a0a4af15` 并入集成分支 `<pruned>`。
 - 本报告所在的提交是分支上的最后一个。
 
-同一提交的说明：功能与它的单测同在 `e68a109c6`（该提交里两个单测文件各改了 7 行和 2 行，是实现配套的修改）；新增的测试用例单独在 `ba01c1f64` 红。
+同一提交的说明：功能与它的单测在同一提交里落地的有两处：`18bd0db97`（第一版：功能、单测、e2e 同一提交，没有先红）和 `fa0b5de8e`（修正：功能与它改动的单测同一提交）。审查六条的新测试先单独成红提交 `ba01c1f64`（导入时失败，见「红用例」），实现与它改动的既有单测在 `e68a109c6` 同一提交（既有单测只改了 7 行和 2 行）。
 
 证据在同名子目录 `c-stats333/`，清单见末尾。
 
@@ -31,7 +31,7 @@
 
 | 验收 | 结果 |
 | --- | --- |
-| Ctrl+F11 三态循环，游玩中和菜单里都能用，不和现有快捷键冲突 | 通过。单测 `src/shell/globalActions.test.mts`、`src/shell/globalHandlers.test.mts`；e2e `tests/333-frame-statistics.spec.ts`（远端 2/2）：选歌页三态循环；游玩中开启后记录增长，关闭后计数不再变。Ctrl+Shift+F11、Ctrl+Alt+F11 不触发。 |
+| Ctrl+F11 三态循环，游玩中和菜单里都能用，不和现有快捷键冲突 | 通过。单测 `src/shell/globalActions.test.mts`、`src/shell/globalHandlers.test.mts`；e2e `tests/333-frame-statistics.spec.ts`（远端 2/2）：选歌页三态循环、启动时默认关闭；游玩中开启后记录增长，关闭后计数不再变。修饰键组合 Ctrl+Shift+F11、Ctrl+Alt+F11 不命中，由单测 `globalActions.test.mts` 第 188 行钉住。 |
 | 注入 20 ms 忙等，超预算柱出现，分段归到注入的那一段（e2e） | 远端 `0a0a4af15`（`timing-remote-reading.json`）：注入帧总耗时 22.4 ms，判定推进 20.3 ms，渲染 0.8、DOM 1.2、其余 0.1；超过周期 16.6 ms，红帽 2 像素；柱图 26 列中 24 列的亮像素与该帧耗时吻合（阈值 0.9）。这次注入没有计入掉帧，用例 A 只记读数、不断言掉帧（见「掉帧读数的已知限制」）。 |
 | 掉帧读数（审查第 1 条） | 远端渲染注入（`render-injection-remote-reading.json`）：5 次 41.5 ms 忙等，各放在单独的 rAF 回调里，5/5 计入掉帧（间隔 33.3–33.4 ms）；注入帧的脚本总耗时 1.4–2.5 ms，都在周期之内；紫色掉帧柱 6 列。 |
 | 关闭时无采样开销；打开时自身每帧成本 < 0.3 ms（读数） | 关闭：单测断言四个采样入口不读时钟、不读堆、不记帧。打开：远端 0.177 ms（计时注入）、0.184 ms（渲染注入）。口径见审查第 5 条；本机烟雾读数更高（0.191、0.254 ms），见下。 |
@@ -95,7 +95,7 @@
 
 - 掉帧读数基于 rAF 时间戳。浏览器把晚到的帧记在它应有的 vsync 上，所以约 1.2 个周期的脚本停顿可能看不出来：同一个 20 ms 注入，远端读出 16.7 ms（未计入），本机另一次读出 33.4 ms（计入）。约 2.5 个周期的停顿，远端 5/5、本机 5/5 计入。1.5–2.5 个周期之间的灵敏度没有测。停顿仍然在红帽和脚本栈里可见。
 - 掉帧不只来自脚本。它由 rAF 间隔决定，合成和 GPU 的延迟也会把间隔拉长。本机 2 倍放大截图（证据 08）：掉帧 48.3%，脚本超周期 0.0%。这是本机截图时的读数，不作性能证据；它说明两个比例分开叫是对的。
-- 刷新周期 = 窗口内相邻 rAF 间隔的 p10（窗口 120 个间隔，只取 1–250 ms 之间的，至少 8 个样本，`src/perf/frameStatistics.ts` 第 49–56 行）。持续低帧率时 p10 会被拉低，掉帧门槛随之变低，掉帧占比读低（同文件第 84 行的说明）。这时看 fps 行做对照：fps = 1000 / 平均间隔。窗口在关闭和重开时清空，周期随之重新估计。
+- 刷新周期 = 窗口内相邻 rAF 间隔的 p10（窗口 120 个间隔，只取 1–250 ms 之间的，至少 8 个样本，`src/perf/frameStatistics.ts` 第 49–56 行）。持续低帧率时，p10 就是那个低帧率的周期：周期线跟着升高，1.5 倍的掉帧门槛跟着松，掉帧占比会读低（同文件第 84 行的说明）。这时看 fps 行做对照：fps = 1000 / 平均间隔。窗口在关闭和重开时清空，周期随之重新估计。
 - 1.5 倍（`DROP_FACTOR`）是本段的选择。官方没有掉帧的概念（见「官方对照与偏离」）。
 
 ## 官方对照与偏离
@@ -105,11 +105,12 @@
 - Ctrl+F11 绑定：`osu.Framework/Input/FrameworkActionContainer.cs:18`（`CycleFrameStatistics`），与 brief 一致。
 - Minimal 隐藏时间柱：`osu.Framework/Graphics/Performance/FrameStatisticsDisplay.cs:91`（`timeBarsContainer.Hide()`）。偏离：这里按 brief 显示柱和预算线。
 - 展开：`osu.Framework/Graphics/Performance/PerformanceOverlay.cs:101`、`:117`（按住左 Ctrl 设 `Expanded`）。偏离：Full 常驻图例，Ctrl 只把不透明度拉到 1（`src/perf/FrameStatisticsCanvas.svelte` 的 `.frame-statistics.expanded`）。
-- 触摸：Touch1 展开、Touch2 冻结（`PerformanceOverlay.cs:128` 起的 `OnTouchDown`）未实现，双击未实现。本段的 Shift 冻结是加的，官方没有对应的键盘操作：按住左 Shift 时柱图、文字和网格都停止更新，松开后继续。
+- 键盘的左 Shift：官方有对应的操作。`PerformanceOverlay.cs:105` 按下时设 `Running = false`，`:121` 松开时设回 `true`（对应的 `case Key.ShiftLeft` 在 `:104` 和 `:120`）。这里按住时柱图、文字和网格都停止更新，松开后继续；官方冻结的具体范围没有逐条对照。
+- 触摸：Touch1 展开、Touch2 冻结（`PerformanceOverlay.cs:128` 起的 `OnTouchDown`）未实现，双击未实现。
 - 位置：`PerformanceOverlay.cs:179` 的 `Anchor.TopRight`。保持右上角（leader 指示）。它盖住右上角的准确率读数（证据 04、05、09、10）；900 px 宽时图例第一行和准确率读数挤在一起（证据 10）。挪不挪是所有者的口味，由所有者定。
 - 尖峰：官方 `osu.Game/Graphics/UserInterface/FPSCounter.cs:35` 用 `spike_time_ms = 20` 标尖峰。这里的掉帧门槛是 1.5 倍刷新周期，不用固定的 20 ms。
 - fps：官方 `osu.Game/Graphics/UserInterface/FPSCounterTooltip.cs:77–85` 显示的是各线程时钟的帧率（游戏线程）。这里的 fps 取自 rAF 间隔（显示器的刷新节奏），口径不同。
-- 菜单：菜单没有插桩的帧循环（54 个文件用 rAF，没有统一的帧采样点），选歌页的柱图只剩参考线（证据 03）。采样只在游玩屏，与 `FpsMeter` 的 `markRender` 同口径。
+- 菜单：菜单没有插桩的帧循环（`src` 下有 56 个文件用 `requestAnimationFrame`，含本段的画布，没有统一的帧采样点），选歌页的柱图只剩参考线（证据 03）。采样只在游玩屏，与 `FpsMeter` 的 `markRender` 同口径。
 - 分段按浏览器主线程划分，不是官方的 Update / Draw / Audio / Input 线程（brief 的已知偏离）。
 
 ## GC 近似（只在 Chromium）
@@ -160,7 +161,7 @@
 
 ## 证据
 
-`c-stats333/` 下（轮次编号是本段内部的，第七轮为当前构建 `e68a109c6`）：
+`c-stats333/` 下（轮次编号是本段内部的。第七轮的截图与探针在合并后的树 `0a0a4af15` 上构建；`git diff e68a109c6 0a0a4af15` 不含 333 的任何文件，所以 333 的代码两者相同）：
 
 - `01-round1-play-full.png`：第一轮游玩 Full，布局问题。
 - `02-round3-zoom-residual-bars.png`：第三轮 2 倍放大，残留柱。
