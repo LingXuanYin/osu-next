@@ -14,4 +14,5 @@ export default {
   'app.stale_bundle.message': '刷新页面后继续。',
   'app.stale_bundle.refresh': '刷新',
   'app.stale_bundle.later': '稍后',
+  'app.stale_bundle.importing': '还有导入没有完成，刷新会中断它。',
 } satisfies TranslationTable

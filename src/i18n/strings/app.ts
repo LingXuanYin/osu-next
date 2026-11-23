@@ -21,6 +21,7 @@ export const AppStrings = {
   staleBundleMessage: msg('app.stale_bundle.message', 'Refresh the page to continue.'),
   staleBundleRefresh: msg('app.stale_bundle.refresh', 'Refresh'),
   staleBundleLater: msg('app.stale_bundle.later', 'Later'),
+  staleBundleImporting: msg('app.stale_bundle.importing', 'An import is still in progress. Refreshing will interrupt it.'),
 }
 
 registerTranslations({ zh, ja, ko })

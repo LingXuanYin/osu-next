@@ -14,4 +14,5 @@ export default {
   'app.stale_bundle.message': '페이지를 새로고침한 뒤 계속하세요.',
   'app.stale_bundle.refresh': '새로고침',
   'app.stale_bundle.later': '나중에',
+  'app.stale_bundle.importing': '가져오기가 아직 끝나지 않았습니다. 새로고침하면 가져오기가 중단됩니다.',
 } satisfies TranslationTable
