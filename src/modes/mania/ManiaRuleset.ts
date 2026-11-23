@@ -574,11 +574,14 @@ export class ManiaRuleset implements ModeRuleset {
 
   /**
    * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
-   * 同一套判据、同一个批，只是不推进帧级状态（投递键、自适应速度、`lastAdvanceTimeMs`）。回放路径里输入紧跟在它所在帧的
-   * advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
+   * 同一套判据、同一个批，只是不推进帧级状态（自适应速度、`lastAdvanceTimeMs`）。投递键要推到 `timeMs`，与 advanceNow 开头同一做法（331 号票）：
+   * 批内各判定的记账键都取它。否则 NR 尾的键取尾的时刻，比同批 miss 的键早，按规范时刻入栈时就倒序（见 `passiveObject` 的 NR 分支）。
+   * 这次输入自己的键本来就是 `timeMs`（`applyInputNow` 紧接着 `deliveryKeyMs(timeMs)`），不改它之后的任何键。
+   * 回放路径里输入紧跟在它所在帧的 advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
    */
   private sweepPassiveBefore(timeMs: number): void {
     if (this.lastAdvanceTimeMs !== null && timeMs <= this.lastAdvanceTimeMs) return
+    this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? timeMs : Math.max(this.lastDeliveryKeyMs, timeMs)
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
     try {
@@ -631,7 +634,7 @@ export class ManiaRuleset implements ModeRuleset {
     if (!o.tailJudged) {
       // 22k：No Release（`NoReleaseDrawableHoldNoteTail.CheckForResult`，`ManiaModNoRelease.cs:62-72`）：按住且已到尾的时刻，
       // 尾给 Perfect，仍经 `GetCappedResult` 封顶（头没中或身体断过 ⇒ Meh，`judgeTailAndBody` 里的 `capped`）。官方是逐帧查、
-      // 取第一个 `timeOffset >= 0` 的帧，偏移随帧率抖动；这里取 0（尾的时刻本身），结果与帧率无关。规范时刻同取尾的时刻（被动阈值 0）。
+      // 取第一个 `timeOffset >= 0` 的帧，偏移随帧率抖动；这里取 0（尾的时刻本身），结果与帧率无关。规范时刻同取尾的时刻（被动阈值 0）；记账键是投递键，即检测时刻（331，见 `sweepPassiveBefore`）。
       // 没按住或还没到尾，走原来的窗口判定（`base.CheckForResult`）。
       if (this.noRelease && o.isHolding && trackTimeMs >= o.tailTime) {
         this.judgeTailAndBody(o, HitResult.Perfect, 0, 0)

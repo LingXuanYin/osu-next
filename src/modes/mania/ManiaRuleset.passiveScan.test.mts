@@ -16,6 +16,9 @@ function load(text: string, mods: string[]): ManiaRuleset {
   return r
 }
 
+/** 抛错在夹具里记成一行 `THROW@步数: 消息` 并提前结束驱动；两边在同一步抛同样的错也算等价，所以等价比较只覆盖到抛出为止，必须另外断言不抛。 */
+const thrown = (snaps: string[]): boolean => snaps.some((s) => s.startsWith('THROW'))
+
 /** 参考：整表扫（见文件头）。 */
 function fullScanOf(text: string, mods: string[]): ManiaRuleset {
   const r = load(text, mods)
@@ -52,6 +55,7 @@ test('328：mania 游标扫描与整表扫的完整状态逐个检查点相同�
           const fastSnaps = drive(fast, inputs, plan, durationMs, snapshotMania)
           const refSnaps = drive(fullScanOf(scene.text, mods), inputs, plan, durationMs, snapshotMania)
           const label = `${name}（种子 ${seed}，${cols} 列，mods ${mods.join('+') || '无'}）`
+          assert.ok(!thrown(fastSnaps), `${label}：驱动中途抛错，比较被截断（331：输入扫除的入栈不得倒序）`)
           assert.equal(fastSnaps.length, refSnaps.length, `${label}：检查点数量不同`)
           const at = fastSnaps.findIndex((s, i) => s !== refSnaps[i])
           assert.ok(at < 0, `${label}：检查点 ${at} 与整表扫不同`)
@@ -73,6 +77,7 @@ test('328：NR 下短长条（短于 meh 窗）的尾判定与整表扫相同（
           const fastSnaps = drive(load(scene.text, mods), inputs, plan, durationMs, snapshotMania)
           const refSnaps = drive(fullScanOf(scene.text, mods), inputs, plan, durationMs, snapshotMania)
           const label = `${name}（短长条，种子 ${seed}，${cols} 列，mods ${mods.join('+')}）`
+          assert.ok(!thrown(fastSnaps), `${label}：驱动中途抛错，比较被截断`)
           assert.equal(fastSnaps.length, refSnaps.length, `${label}：检查点数量不同`)
           const at = fastSnaps.findIndex((s, i) => s !== refSnaps[i])
           assert.ok(at < 0, `${label}：检查点 ${at} 与整表扫不同`)
@@ -95,8 +100,32 @@ test('328：同一个实例装第二张谱时游标归零，判定与整表扫�
   assert.equal(cursor.passiveScanFrom, 0, '装载后游标归零')
   const inputs = maniaInputs(second, 4, durationMs)
   const reused = drive(r, inputs, plan, durationMs, snapshotMania)
+  assert.ok(!thrown(reused), '装第二张谱后驱动中途抛错，比较被截断')
   const refSnaps = drive(fullScanOf(second.text, ['NR']), inputs, plan, durationMs, snapshotMania)
   assert.equal(reused.length, refSnaps.length, '检查点数量不同')
   const at = reused.findIndex((s, i) => s !== refSnaps[i])
   assert.ok(at < 0, `检查点 ${at} 与整表扫不同`)
+})
+
+// 331：NR 下的随机谱（长条、同一时刻的多列）。输入晚于上次推进的实况路径（大跨度前跳）不抛错；往回 seek 再前进后，终态与不回跳的播放逐位相同。
+// 步长取 10 ms、回跳点 11990 在网格上，回跳之后的推进与不回跳的播放对齐，比较才有意义。
+test('331：随机合成谱（NR、长条、和弦）：实况路径不抛错；往回 seek 再前进后的终态与不回跳的播放相同', () => {
+  const durationMs = 20_000
+  const jumpPlan: DrivePlan = { step: 1000 / 60, jumpEvery: 10, jumpMs: 1500 }
+  for (const seed of [1, 2, 3]) {
+    for (const cols of [4, 7]) {
+      for (const shortHolds of [false, true]) {
+        for (const mods of [['NR'], ['HO', 'NR']]) {
+          const scene = maniaScene(seed, durationMs, cols, shortHolds)
+          const inputs = maniaInputs(scene, seed, durationMs)
+          const label = `种子 ${seed}，${cols} 列，${shortHolds ? '短长条' : '常规长条'}，mods ${mods.join('+')}`
+          assert.ok(!thrown(drive(load(scene.text, mods), inputs, jumpPlan, durationMs, snapshotMania)), `${label}：大跨度前跳时抛错`)
+          const straight = drive(load(scene.text, mods), inputs, { step: 10 }, durationMs, snapshotMania)
+          const seeked = drive(load(scene.text, mods), inputs, { step: 10, seekAt: 12_000, seekTo: 11_990 }, durationMs, snapshotMania)
+          assert.ok(!thrown(straight) && !thrown(seeked), `${label}：抛错`)
+          assert.equal(seeked[seeked.length - 1], straight[straight.length - 1], `${label}：回跳再前进之后的终态与不回跳的播放不同`)
+        }
+      }
+    }
+  }
 })
