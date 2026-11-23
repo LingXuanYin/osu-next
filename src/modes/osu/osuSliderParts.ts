@@ -172,16 +172,17 @@ function almostEquals(a: PathPoint, b: PathPoint): boolean {
 /**
  * 折返箭头在路径上的朝向（弧度，osu!px 坐标系，y 向下，0 = +x）。偶数序号（`RepeatIndex % 2 == 0`）在尾端，奇数在头端；
  * 从折返点出发沿路径找第一个不重合的点，朝向它（`DrawableSliderRepeat.cs:122-170`）。不足两个点时返回 null（官方此时不改朝向）。
+ * `count` 只用前 `count` 个点：325 起蛇形时传的是子路径（官方查的是 `CurrentCurve`，即蛇形当前的折线）。
  * 找不到不重合的点时官方的朝向向量是 `Vector2.Zero`，这里照样。
  */
-export function repeatArrowAngleRad(points: readonly PathPoint[], repeatIndex: number): number | null {
-  if (points.length < 2) return null
+export function repeatArrowAngleRad(points: readonly PathPoint[], repeatIndex: number, count = points.length): number | null {
+  if (count < 2) return null
   const atEnd = repeatIndex % 2 === 0
-  const pos = atEnd ? points[points.length - 1]! : points[0]!
+  const pos = atEnd ? points[count - 1]! : points[0]!
   const direction = atEnd ? -1 : 1
   let aimX = 0
   let aimY = 0
-  for (let i = atEnd ? points.length - 1 : 0; i >= 0 && i < points.length; i += direction) {
+  for (let i = atEnd ? count - 1 : 0; i >= 0 && i < count; i += direction) {
     const p = points[i]!
     if (almostEquals(p, pos)) continue
     aimX = p.x

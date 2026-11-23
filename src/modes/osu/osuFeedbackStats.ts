@@ -174,6 +174,9 @@ export interface OsuSliderReading {
   readonly bodyShakeX: number
   readonly partsShakeX: number
   readonly bodyAlpha: number
+  /** 325：本帧滑条身画的是路径进度 [snakeStart, snakeEnd]（蛇形出现 / 收回，官方 `SnakingSliderBody` 的 SnakedStart / SnakedEnd）。 */
+  readonly snakeStart: number
+  readonly snakeEnd: number
   /** 22l：本帧写进滑条身的强调色（0xRRGGBB，滑条开始时刻的颜色；球与跟随圈同取这个）。 */
   readonly bodyTint: number
   /** 39g：旧版滑条体这一帧用的边框色（0xRRGGBB，`[Colours] SliderBorder`，没声明为白）；内置外观的滑条体没有这个概念，读到的是上一次写进去的值（缺省白）。 */
