@@ -56,23 +56,35 @@ test('删除全部谱面：返回是否真的删掉了集合（库空时 false�
   assert.equal(await deleteAllBeatmapSets(store), true)
 })
 
-test('删除全部谱面：先删索引、后删字节；中途失败时，列表里剩下的每个集合都还有字节（不会出现「列出来、点开没有内容」）', async () => {
+test('删除全部谱面：字节删到一半失败时，列表里剩下的每个集合都还有字节；字节已删的索引跟着删掉（不会出现「列出来、点开没有内容」）', async () => {
   const raw = memoryStore<StoredBeatmapSet>()
   const meta = memoryStore<StoredBeatmapSetMeta>()
   for (const id of ['a', 'b', 'c']) {
     await raw.set(id, rawSet(id))
     await meta.set(id, metaSet(id))
   }
-  let metaDeletes = 0
-  const flakyMeta: KvStore<StoredBeatmapSetMeta> = {
-    ...meta,
+  let rawDeletes = 0
+  const flakyRaw: KvStore<StoredBeatmapSet> = {
+    ...raw,
     del: async (key) => {
-      if (++metaDeletes === 2) throw new Error('存储写失败')
-      await meta.del(key)
+      if (++rawDeletes === 2) throw new Error('存储写失败')
+      await raw.del(key)
     },
   }
-  await assert.rejects(deleteAllBeatmapSets(createLibraryStore(raw, flakyMeta)), /存储写失败/)
+  await assert.rejects(deleteAllBeatmapSets(createLibraryStore(flakyRaw, meta)), /存储写失败/)
+  assert.deepEqual(await meta.keys(), ['b', 'c'], 'a 的字节已经删了，它的索引跟着删掉')
   for (const id of await meta.keys()) assert.ok((await raw.get(id)) !== undefined, `集合 ${id} 还列在库里，字节却已经没了`)
+})
+
+test('删除全部谱面：字节全删完之后，本来没有字节的孤儿索引也删掉（列表里一条都不剩）', async () => {
+  const raw = memoryStore<StoredBeatmapSet>()
+  const meta = memoryStore<StoredBeatmapSetMeta>()
+  await raw.set('a', rawSet('a'))
+  await meta.set('a', metaSet('a'))
+  await meta.set('orphan', metaSet('orphan'))
+  assert.equal(await deleteAllBeatmapSets(createLibraryStore(raw, meta)), true)
+  assert.deepEqual(await meta.keys(), [])
+  assert.deepEqual(await raw.keys(), [])
 })
 
 test('删除全部谱面：库是空的时也不报错（什么都不做）', async () => {
