@@ -17,6 +17,7 @@ export const SettingsSearchStrings = {
   sectionRuleset: msg('settings.search.section.ruleset', 'Rulesets'),
   sectionAudio: msg('settings.search.section.audio', 'Audio'),
   sectionGraphics: msg('settings.search.section.graphics', 'Graphics'),
+  sectionMaintenance: msg('settings.search.section.maintenance', 'Maintenance'),
 
   // ---- 小节标题（通用 > 语言用 `GeneralSettingsStrings.languageHeader`，两个「通用」小节用 `CommonStrings.general`；osu! 三个规则集小节的标题是不翻译的字面量）----
   subsectionInputBinding: msg('settings.search.subsection.input_binding', 'Shortcuts and gameplay bindings'),
@@ -32,6 +33,22 @@ export const SettingsSearchStrings = {
   subsectionAudioVolume: msg('settings.search.subsection.audio_volume', 'Volume'),
   subsectionAudioOffset: msg('settings.search.subsection.audio_offset', 'Offset Adjustment'),
   subsectionGraphicsRenderer: msg('settings.search.subsection.graphics_renderer', 'Renderer'),
+
+  // ---- 300 维护分区：小节标题（官方 `CommonStrings.Beatmaps` / `Skins` / `Scores` / `ModPresets`）与条目标签（`MaintenanceSettingsStrings.cs`）----
+  subsectionMaintenanceBeatmaps: msg('settings.search.subsection.maintenance_beatmaps', 'Beatmaps'),
+  subsectionMaintenanceSkins: msg('settings.search.subsection.maintenance_skins', 'Skins'),
+  subsectionMaintenanceScores: msg('settings.search.subsection.maintenance_scores', 'Scores'),
+  subsectionMaintenanceModPresets: msg('settings.search.subsection.maintenance_mod_presets', 'Mod Presets'),
+  maintenanceRestoreHidden: msg('settings.search.item.maintenance_restore_hidden', 'Restore all hidden difficulties'),
+  maintenanceRestoreHiddenTerms: msg('settings.search.terms.maintenance_restore_hidden', 'restore|hidden|unhide|difficulty'),
+  maintenanceDeleteBeatmaps: msg('settings.search.item.maintenance_delete_beatmaps', 'Delete ALL beatmaps'),
+  maintenanceDeleteBeatmapsTerms: msg('settings.search.terms.maintenance_delete_beatmaps', 'delete|remove|beatmap'),
+  maintenanceDeleteSkins: msg('settings.search.item.maintenance_delete_skins', 'Delete ALL skins'),
+  maintenanceDeleteSkinsTerms: msg('settings.search.terms.maintenance_delete_skins', 'delete|remove|skin'),
+  maintenanceDeleteScores: msg('settings.search.item.maintenance_delete_scores', 'Delete ALL scores'),
+  maintenanceDeleteScoresTerms: msg('settings.search.terms.maintenance_delete_scores', 'delete|remove|score'),
+  maintenanceDeleteModPresets: msg('settings.search.item.maintenance_delete_mod_presets', 'Delete ALL mod presets'),
+  maintenanceDeleteModPresetsTerms: msg('settings.search.terms.maintenance_delete_mod_presets', 'delete|remove|mod preset|preset'),
 
   // ---- 小节的搜索词（只有这两个小节带当前语言的额外词；其余小节只靠标题与英文关键词）----
   subsectionInputBindingTerms: msg('settings.search.subsection_terms.input_binding', 'shortcuts and gameplay bindings|keybindings|controls|keyboard|keys|buttons'),
