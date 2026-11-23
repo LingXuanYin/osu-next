@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import type { KvStore } from './kvStore.ts'
 import { createLibraryStore, deleteAllBeatmapSets, type StoredBeatmapSet, type StoredBeatmapSetMeta } from './library.ts'
 import { restoreAllHiddenDifficulties, type HiddenStore } from './libraryFlags.ts'
-import { notifyLocalLibraryChanged, onLocalLibraryChanged } from './localLibraryChanged.ts'
+import { afterLocalLibraryChange, notifyLocalLibraryChanged, onLocalLibraryChanged } from './localLibraryChanged.ts'
 import { deleteAllModPresets, saveModPreset, listModPresets, type ModPreset } from '../mods/modPresets.ts'
 
 function memoryStore<T>(): KvStore<T> {
@@ -118,4 +118,29 @@ test('本地库已变通知：每个订阅者都收到一次；取消订阅后�
   assert.equal(a, 1)
   assert.equal(b, 2)
   offB()
+})
+
+test('删到一半失败：本地库已变通知照样发出一次（选歌页要照已经变了的库重读），错误原样交给设置页', async () => {
+  const raw = memoryStore<StoredBeatmapSet>()
+  const meta = memoryStore<StoredBeatmapSetMeta>()
+  for (const id of ['a', 'b']) {
+    await raw.set(id, rawSet(id))
+    await meta.set(id, metaSet(id))
+  }
+  let metaDeletes = 0
+  const flakyMeta: KvStore<StoredBeatmapSetMeta> = {
+    ...meta,
+    del: async (key) => {
+      if (++metaDeletes === 2) throw new Error('存储写失败')
+      await meta.del(key)
+    },
+  }
+  let notified = 0
+  const off = onLocalLibraryChanged(() => notified++)
+  try {
+    await assert.rejects(afterLocalLibraryChange(() => deleteAllBeatmapSets(createLibraryStore(raw, flakyMeta))), /存储写失败/)
+    assert.equal(notified, 1)
+  } finally {
+    off()
+  }
 })

@@ -164,9 +164,14 @@ export async function deleteBeatmapSet(store: LibraryStore, setId: string): Prom
 /**
  * 删除全部谱面集（300 设置页「删除全部谱面」，官方 `BeatmapManager.Delete()` 的本仓版本）。
  * 与 `deleteBeatmapSet` 同一条约定：硬删除，只删谱面库记录，不动成绩、隐藏、已游玩、收藏记录（它们按 md5 存放，重导入后会回来，见 `libraryFlags.ts` 头注释）。
- * 先删全部原始字节、再删全部索引（同单个删除的顺序）：中途失败最多留下没有字节的索引，`reconcileLibrary` 会把它当孤儿清掉。
+ * 先删索引、再删字节（与单个删除的顺序相反，这里是有意的）：中途失败时，列表里剩下的每个集合都还有字节，选歌页不会列出点不开的谱面；
+ * 只剩字节、没有索引的那部分列表里看不见。
+ * 返回是否真的删掉了集合（库是空的时为 false，设置页据此给「没有可删」的提示）。
  */
-export async function deleteAllBeatmapSets(store: LibraryStore): Promise<void> {
-  for (const id of await store.raw.keys()) await store.raw.del(id)
-  for (const id of await store.meta.keys()) await store.meta.del(id)
+export async function deleteAllBeatmapSets(store: LibraryStore): Promise<boolean> {
+  const metaIds = await store.meta.keys()
+  const rawIds = await store.raw.keys()
+  for (const id of metaIds) await store.meta.del(id)
+  for (const id of rawIds) await store.raw.del(id)
+  return metaIds.length + rawIds.length > 0
 }

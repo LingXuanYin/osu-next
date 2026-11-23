@@ -1,23 +1,18 @@
-// 300：本地库被设置页的「维护」动作改动之后的通知。涵盖谱面集、隐藏与已游玩记录、成绩、模组预设。
+// 300：谱面库被设置页的「维护」动作改动之后的通知（`changeChannel.ts` 的一条实例）。涵盖谱面集、隐藏与已游玩记录、成绩。
 //
-// 选歌页订阅它：抽屉开在选歌页上时改了库，列表、隐藏与已游玩记录、成绩要照新的读，但轮播不重挂载（`SongSelect.svelte`）。
-// 模组预设列同样订阅它，重读预设。皮肤库不走这里：它有自己的 `onLibraryChanged`（`skin/currentSkin.ts`），两条通道互不串台。
+// 订阅它的有：选歌页（抽屉开在选歌页上时改了库，列表、隐藏与已游玩记录、成绩要照新的读，但轮播不重挂载，`SongSelect.svelte`）；
+// 点唱机（队列里不在库里的曲目拿掉，`shell/jukeboxLibrarySync.ts`）。
+// 模组预设不走这里（预设与谱面库无关，见 `mods/modPresetsChanged.ts`）；皮肤库有自己的 `onLibraryChanged`（`skin/currentSkin.ts`）。
 //
-// 发出的时机由调用方决定（设置页的维护动作在存储写完之后调用）；这里只管登记与分发，不碰存储。
+// 改动的收尾用 `afterLocalLibraryChange`：不论成功失败都通知一次（删到一半失败时，订阅者要照已经变了的库重读）。
 
-type LocalLibraryChangedListener = () => void
+import { createChangeChannel } from './changeChannel.ts'
 
-const listeners = new Set<LocalLibraryChangedListener>()
+const channel = createChangeChannel()
 
 /** 订阅；返回的函数取消订阅。 */
-export function onLocalLibraryChanged(listener: LocalLibraryChangedListener): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-/** 通知所有当前订阅者各一次。遍历的是一份快照：回调里取消订阅不影响这一轮。 */
-export function notifyLocalLibraryChanged(): void {
-  for (const listener of [...listeners]) listener()
-}
+export const onLocalLibraryChanged = channel.subscribe
+/** 通知所有当前订阅者各一次。 */
+export const notifyLocalLibraryChanged = channel.notify
+/** 包住一次谱面库的改动：成功或失败都通知一次，结果（或错误）原样交给调用方。 */
+export const afterLocalLibraryChange = channel.after
