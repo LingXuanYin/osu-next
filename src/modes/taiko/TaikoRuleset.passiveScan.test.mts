@@ -259,6 +259,20 @@ test('334：被动判定的鼓卷容器，记账键是检测时刻 T（不取 en
   assertAllKeysAt(r, T, '鼓卷容器')
 })
 
+test('334：松开（T）之后，时刻更早的按下，投递键不早于 T（sweepPassiveBefore 推键那一行：没有它，按下的键落回 T 之前）', () => {
+  // 圆圈 1000 在松开时刻 T = 1020 仍在判定窗内，松开自己不判定任何东西，只推投递键；随后 1010 的按下命中它。
+  const r = new TaikoRuleset()
+  r.loadBeatmap(sweepBeatmap('256,192,1000,1,0,0:0:0:0:'))
+  r.advance(900)
+  r.applyInput({ type: 'release', action: 'centreLeft', timeMs: 1020 })
+  assert.equal(stackOf(r).length, 0, '前置条件：松开没有判定任何东西')
+  assert.equal(objectsOf(r)[0]!.judged, false, '前置条件：圆圈仍未判定（松开时刻还在它的判定窗内）')
+  r.applyInput({ type: 'press', action: 'centreLeft', timeMs: 1010 })
+  const stack = stackOf(r)
+  assert.equal(stack.length, 1, '按下命中圆圈，入栈一条')
+  assert.ok(stack.at(0)!.judgedAtMs! >= 1020, `按下的投递键 ${stack.at(0)!.judgedAtMs} 不应早于松开时刻 1020`)
+})
+
 test('334：大跳之后回退 seek，再向前逐帧播放，结果与从头逐帧播放到同一时刻一致', () => {
   const T = FRACTIONAL_JUMP_T
   const M = 2000
