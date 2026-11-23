@@ -194,6 +194,20 @@ function passiveSettled(o: ManiaColumnObject): boolean {
   return o.kind === 'tap' ? o.judged : o.headJudged && o.tailJudged
 }
 
+/**
+ * 328：物件表能否用游标扫描。游标与上界比较的量是点击的 `time`、长条的 `headTime`，要求它沿表的顺序升序；长条的尾也不得早于头。
+ * 不满足时退回整表扫。装载时检查，不依赖谱面来源：本地抽查的 128 次装载（4 个种子 × 4 列数 × 8 组 mods）都是升序的。
+ */
+export function passiveScanNeedsFullScan(objects: readonly ManiaColumnObject[]): boolean {
+  const key = (o: ManiaColumnObject): number => (o.kind === 'tap' ? o.time : o.headTime)
+  for (let i = 0; i < objects.length; i++) {
+    const o = objects[i]!
+    if (i > 0 && key(o) < key(objects[i - 1]!)) return true
+    if (o.kind === 'hold' && o.tailTime < o.headTime) return true
+  }
+  return false
+}
+
 export class ManiaRuleset implements ModeRuleset {
   private beatmapRef: Beatmap | null = null
   /** Note（tap）与 HoldNote 头的判定窗：官方每个 `Note` / `HeadNote` 各有一份 `ManiaHitWindows`
@@ -317,7 +331,7 @@ export class ManiaRuleset implements ModeRuleset {
 
     this.objects = objects
     this.passiveScanFrom = 0
-    this.passiveFullScan = objects.some((o) => o.kind === 'hold' && o.tailTime < o.headTime)
+    this.passiveFullScan = passiveScanNeedsFullScan(objects)
     this.columnQueues = columnQueues
     this.columnCursor = new Array(this.totalColumns).fill(0)
     this.firstObjectTimeMs = this.beatmapRef.hitObjects.length > 0 ? this.beatmapRef.hitObjects[0]!.time : 0
@@ -593,13 +607,13 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   /**
-   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（谱面稳定排序；HO、IN 的输出也按开始时刻排序），
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（装载时检查，不升序的表走整表扫），
    * 所以只有游标之后、开始时刻不晚于 `t + 最大窗口` 的物件才可能动作：
    * - 游标 `passiveScanFrom` 跳过已全部判定（`passiveSettled`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
    *   会让它们重新未判定，而 seek 会把游标归零。
    * - 上界：点击与长条头的动作要求 `t - 开始 > meh`，长条尾的动作要求 `t >= 结束`（无松手模式）或 `t - 结束 > 1.5 × 尾窗口`；
    *   结束不早于开始（解析器保证），所以开始时刻晚于 `t + 最大窗口` 的物件之后也都不动作。
-   * 结束早于开始的长条（`passiveFullScan`）退回整表扫。
+   * 结束早于开始的长条，或按上界比较的量不升序的表（`passiveFullScan`，装载时由 `passiveScanNeedsFullScan` 算出）退回整表扫。
    */
   private passivePass(trackTimeMs: number): void {
     const objects = this.objects

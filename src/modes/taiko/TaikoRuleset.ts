@@ -187,6 +187,19 @@ export interface TaikoSwellState {
 
 export type TaikoObjectState = TaikoHitState | TaikoDrumRollState | TaikoSwellState
 
+/**
+ * 328：物件表能否用游标扫描。游标与上界都假定 `objects` 按开始时刻升序，且非命中物件（转盘、鼓卷）的结束不早于开始；
+ * 不满足时退回整表扫。装载时检查，不依赖谱面来源：本地抽查的 48 次装载（8 个种子 × 6 组 mods）都是升序的。
+ */
+export function passiveScanNeedsFullScan(objects: readonly TaikoObjectState[]): boolean {
+  for (let i = 0; i < objects.length; i++) {
+    const o = objects[i]!
+    if (i > 0 && o.time < objects[i - 1]!.time) return true
+    if (o.kind !== 'hit' && o.endTime < o.time) return true
+  }
+  return false
+}
+
 function isFullyResolved(obj: TaikoObjectState): boolean {
   switch (obj.kind) {
     case 'hit':
@@ -362,7 +375,7 @@ export class TaikoRuleset implements ModeRuleset {
     this.objects = objects
     this.passiveScanFrom = 0
     this.tickScanFrom.clear()
-    this.passiveFullScan = objects.some((o) => o.kind !== 'hit' && o.endTime < o.time)
+    this.passiveFullScan = passiveScanNeedsFullScan(objects)
     this.barLines = converted.barLines
     this.controlPoints = beatmap.controlPoints
     this.judgementStack = new JudgementStack()
@@ -497,14 +510,14 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   /**
-   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（谱面稳定排序，转谱与 mods 都保持顺序），
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（装载时检查，不升序的表走整表扫），
    * 所以只有游标之后、开始时刻不晚于 `t + 最大窗口` 的物件才可能动作：
    * - 游标 `passiveScanFrom` 跳过已完全判定（`isFullyResolved`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
    *   会让它们重新未判定，而 seek 会把游标归零。
    * - 上界取最大窗口 `miss` 而不是 `ok`：强击二击的过期时刻 `firstHitTimeMs + 30` 可以早于物件开始时刻（`firstHitTimeMs` 不早于 `开始 - miss`）；
    *   其余判据（点击过期、鼓卷 tick 到期、容器与转盘结束）都要求 `t` 不早于开始时刻。开始时刻晚于 `t + miss` 的物件之后也都不动作。
-   * 扫描顺序与整表扫相同，只跳过空操作，判定与入账顺序不变。谱面里有结束时刻早于开始时刻的转盘或鼓卷（`passiveFullScan`）时，
-   * 结束时刻会先于开始时刻到期，这时退回整表扫。
+   * 扫描顺序与整表扫相同，只跳过空操作，判定与入账顺序不变。有结束时刻早于开始时刻的转盘或鼓卷，或表不升序（`passiveFullScan`，
+   * 装载时由 `passiveScanNeedsFullScan` 算出）时退回整表扫：前者的结束时刻会先于开始时刻到期，后者的上界与 break 不成立。
    */
   private passivePass(trackTimeMs: number): void {
     const objects = this.objects

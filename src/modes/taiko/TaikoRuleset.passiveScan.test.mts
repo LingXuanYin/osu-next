@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { drive, snapshotTaiko, taikoInputs, taikoScene, type DrivePlan } from '../passiveScanFixture.mts'
-import { TaikoRuleset, type TaikoObjectState } from './TaikoRuleset.ts'
+import { TaikoRuleset, passiveScanNeedsFullScan, type TaikoObjectState } from './TaikoRuleset.ts'
 
 type Beatmap = ReturnType<typeof parseBeatmap>
 
@@ -42,6 +42,15 @@ const PLANS: Array<{ name: string; plan: DrivePlan; durationMs: number }> = [
   { name: '大跨度前跳', plan: { step: 1000 / 60, jumpEvery: 10, jumpMs: 1500 }, durationMs: 60_000 },
   { name: '回跳后再前进', plan: { step: 1000 / 60, seekAt: 30_000, seekTo: 12_000 }, durationMs: 60_000 },
 ]
+
+test('328：物件表不升序，或非命中物件结束早于开始时，判据要求整表扫', () => {
+  const hit = (time: number) => ({ kind: 'hit', time }) as unknown as TaikoObjectState
+  const swell = (time: number, endTime: number) => ({ kind: 'swell', time, endTime }) as unknown as TaikoObjectState
+  assert.equal(passiveScanNeedsFullScan([hit(1), hit(1), hit(5), swell(9, 20)]), false)
+  assert.equal(passiveScanNeedsFullScan([]), false)
+  assert.equal(passiveScanNeedsFullScan([hit(5), hit(1)]), true)
+  assert.equal(passiveScanNeedsFullScan([hit(1), swell(9, 5)]), true)
+})
 
 test('328：taiko 游标扫描与整表扫的完整状态逐个检查点相同（五种推进方式，四组 mods，三个谱面种子）', () => {
   let cursorMoved = false

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { drive, maniaInputs, maniaScene, snapshotMania, type DrivePlan } from '../passiveScanFixture.mts'
-import { ManiaRuleset, type ManiaColumnObject } from './ManiaRuleset.ts'
+import { ManiaRuleset, passiveScanNeedsFullScan, type ManiaColumnObject } from './ManiaRuleset.ts'
 
 type Beatmap = ReturnType<typeof parseBeatmap>
 
@@ -65,6 +65,14 @@ test('328：mania 游标扫描与整表扫的完整状态逐个检查点相同�
     }
   }
   assert.ok(cursorMoved, '游标确实前进过（否则这些用例没有测到游标）')
+})
+
+test('328：按上界比较的量不升序，或长条尾早于头时，判据要求整表扫', () => {
+  const tap = (time: number) => ({ kind: 'tap', time }) as unknown as ManiaColumnObject
+  const hold = (headTime: number, tailTime: number) => ({ kind: 'hold', headTime, tailTime }) as unknown as ManiaColumnObject
+  assert.equal(passiveScanNeedsFullScan([tap(1), hold(1, 50), tap(60)]), false)
+  assert.equal(passiveScanNeedsFullScan([tap(10), hold(5, 20)]), true)
+  assert.equal(passiveScanNeedsFullScan([hold(1, 0)]), true)
 })
 
 test('328：NR 下短长条（短于 meh 窗）的尾判定与整表扫相同（三个谱面种子，四列与七列，NR 与 HO+NR，五种推进方式）', () => {
