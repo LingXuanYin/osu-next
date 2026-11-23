@@ -144,6 +144,8 @@ export async function startPlayWithChips(page: Page, osz: Buffer, fileName: stri
   await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture?: () => void }).__owResetTrackTimeCapture?.())
   await closeSongSelectMods(page)
   await page.getByTestId('start-difficulty').first().click()
+  // 16e 之后过渡屏有右栏，约 750 ms 滑进来；指针还停在难度行上时，1280×720 下它落在视觉组里（本机读数：指针 (1169, 377)，视觉组 (1018–1258, 60–396)），
+  // 悬停闸拦住起局（官方 `PlayerLoader.cs:136-145`），`hud-health` 的 5 s 等不到（门禁 22l E3 间歇红）。点完就把指针挪走，同 36c。
   await parkPointerOffLoaderColumn(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
   await expect(page.getByTestId('hud-health')).toBeVisible()
