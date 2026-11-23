@@ -110,6 +110,90 @@ async function idbCount(page: Page, dbName: string, storeName: string): Promise<
   )
 }
 
+/** 维护动作会碰的对象库（库名 / 对象库名），连同它们旁边不该被动的：隐藏、已玩、收藏、旧版皮肤记录。前后各数一遍，证明每个动作只动它该动的库。 */
+const MAINTENANCE_STORES = [
+  ['osu-web-library', 'beatmapsets'],
+  ['osu-web-library-meta', 'meta'],
+  ['osu-web-library-hidden', 'hidden'],
+  ['osu-web-library-lastplayed', 'lastplayed'],
+  ['osu-web-favorites', 'favorites'],
+  ['osu-web-scores', 'records'],
+  ['osu-web-scores-replays', 'replays'],
+  ['osu-web-mod-presets', 'presets'],
+  ['osu-web-skin-library', 'skins'],
+  ['osu-web-skin-library-meta', 'meta'],
+  ['osu-web-skin', 'imported'],
+] as const
+
+type StoreCounts = Record<string, number>
+
+/** 键是 `库名/对象库名`。 */
+async function countStores(page: Page): Promise<StoreCounts> {
+  const counts: StoreCounts = {}
+  for (const [db, store] of MAINTENANCE_STORES) counts[`${db}/${store}`] = await idbCount(page, db, store)
+  return counts
+}
+
+/** 前后两次计数里条数不同的库，按 `MAINTENANCE_STORES` 的顺序。 */
+function changedStores(before: StoreCounts, after: StoreCounts): string[] {
+  return Object.keys(before).filter((key) => before[key] !== after[key])
+}
+
+/** 把一个对象库握在一条读写事务里（`count()` 接力，事务不结束），直到 `releaseStore`。维护动作要读写同一个库，会排在它后面等，
+ *  于是「动作进行中」的状态能停在屏上被看见。只在测试里用。 */
+async function holdStore(page: Page, dbName: string, storeName: string): Promise<void> {
+  await page.evaluate(
+    ({ db, store }: { db: string; store: string }) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open(db)
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const handle = open.result
+          const tx = handle.transaction(store, 'readwrite')
+          const objects = tx.objectStore(store)
+          let released = false
+          const pump = (): void => {
+            if (released) return
+            objects.count().onsuccess = pump
+          }
+          ;(window as Window & { __maint300Release?: () => void }).__maint300Release = () => {
+            released = true
+          }
+          tx.oncomplete = () => handle.close()
+          pump()
+          resolve()
+        }
+      }),
+    { db: dbName, store: storeName },
+  )
+}
+
+async function releaseStore(page: Page): Promise<void> {
+  await page.evaluate(() => (window as Window & { __maint300Release?: () => void }).__maint300Release?.())
+}
+
+/** 直接写一条「已游玩」记录（`lastplayed` 的值是时间戳，键是 md5；idb-keyval 的 `put(value, key)`）。删谱面不该动它。不走游玩流程。 */
+async function seedLastPlayed(page: Page, md5: string): Promise<void> {
+  await page.evaluate(
+    ({ key }: { key: string }) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('osu-web-library-lastplayed')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const handle = open.result
+          const tx = handle.transaction('lastplayed', 'readwrite')
+          tx.objectStore('lastplayed').put(Date.now(), key)
+          tx.oncomplete = () => {
+            handle.close()
+            resolve()
+          }
+          tx.onerror = () => reject(tx.error)
+        }
+      }),
+    { key: md5 },
+  )
+}
+
 /** 选歌页根节点上打一个记号：整屏重挂载时记号会丢，列表照新的读而不重挂载时记号还在。 */
 async function markSongSelectNode(page: Page): Promise<void> {
   await page.getByTestId('song-select').evaluate((el) => el.setAttribute('data-maint300-mark', 'kept'))
@@ -189,24 +273,41 @@ test('恢复全部隐藏难度：抽屉开在选歌页上点它，隐藏的难�
   await markSongSelectNode(page)
   await markCarouselNode(page)
   await openSettings(page)
+  const before = await countStores(page)
   await page.getByTestId('settings-maintenance-restore-hidden').click()
+  await expect.poll(() => idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(0)
+  expect(changedStores(before, await countStores(page)), '恢复全部隐藏只动隐藏记录').toEqual(['osu-web-library-hidden/hidden'])
   await closeSettings(page)
 
   await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(1)
-  expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(0)
   await expectSongSelectNodeKept(page)
   await expectCarouselNodeKept(page)
   expect(errors).toEqual([])
 })
 
-test('删除全部谱面：短按确认钮无效、框还开着；按满才删，列表清空、谱面库与索引库都清空，选歌页不重挂载', async ({ page }) => {
+test('删除全部谱面：短按确认钮无效、框还开着；按满才删，列表清空、谱面库与索引库都清空；隐藏与已玩记录保留，只动谱面库，选歌页不重挂载', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
-  await importSingleSet(page)
+  // 一个集合两个难度：隐藏其中一个，再种一条已玩记录。删谱面之后两者都要留着（票面：删谱面不清隐藏和已玩）。
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'maint300-delete.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildOsz({
+      'a.osu': buildOsu({ version: 'AlphaDiff', setId: 830004 }),
+      'b.osu': buildOsu({ version: 'BetaDiff', setId: 830004, x: 200 }),
+    }),
+  })
+  await expect(page.getByTestId('beatmap-set')).toHaveCount(1)
+  await expandSet(page, SET_TITLE)
+  await hideRowViaMenu(page, 'BetaDiff')
+  await seedLastPlayed(page, 'maint300-played')
   expect(await idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(1)
+  expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(1)
+  expect(await idbCount(page, 'osu-web-library-lastplayed', 'lastplayed')).toBe(1)
 
   await markSongSelectNode(page)
   await openSettings(page)
+  const before = await countStores(page)
   await page.getByTestId('settings-maintenance-delete-beatmaps').click()
   await expect(page.getByTestId('confirm-dialog')).toBeVisible()
 
@@ -215,9 +316,18 @@ test('删除全部谱面：短按确认钮无效、框还开着；按满才删�
   expect(await idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(1)
 
   await holdConfirm(page, 900)
+  await expect(page.getByText('已删除全部谱面！')).toBeVisible()
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
   await expect.poll(() => idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(0)
   expect(await idbCount(page, 'osu-web-library-meta', 'meta')).toBe(0)
+  expect(changedStores(before, await countStores(page)), '删谱面只动谱面库与索引库').toEqual(['osu-web-library/beatmapsets', 'osu-web-library-meta/meta'])
+  expect(await idbCount(page, 'osu-web-library-hidden', 'hidden'), '隐藏记录保留').toBe(1)
+  expect(await idbCount(page, 'osu-web-library-lastplayed', 'lastplayed'), '已玩记录保留').toBe(1)
+
+  // 库已经是空的：再删一次，给「没有可删」的提示。
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('没有可删除的谱面！')).toBeVisible()
 
   await closeSettings(page)
   await expect(page.getByTestId('beatmap-row')).toHaveCount(0)
@@ -226,27 +336,36 @@ test('删除全部谱面：短按确认钮无效、框还开着；按满才删�
   expect(errors).toEqual([])
 })
 
-test('删除全部皮肤：导入一套，删除全部后皮肤库与索引都清空', async ({ page }) => {
+test('删除全部皮肤：导入一套，删除全部后皮肤库与索引都清空，提示「已删除」；再删一次提示「没有可删」；只动皮肤库', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await openSettings(page)
   await importSkinFileInSettingsNoSwitch(page, buildOsk('Maint300 Skin'), 'maint300.osk')
   await expect.poll(() => idbCount(page, 'osu-web-skin-library-meta', 'meta')).toBe(1)
 
+  const before = await countStores(page)
   await page.getByTestId('settings-maintenance-delete-skins').click()
   await holdConfirm(page, 900)
+  await expect(page.getByText('已删除全部皮肤！')).toBeVisible()
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
   await expect.poll(() => idbCount(page, 'osu-web-skin-library-meta', 'meta')).toBe(0)
   expect(await idbCount(page, 'osu-web-skin-library', 'skins')).toBe(0)
+  expect(changedStores(before, await countStores(page)), '删皮肤只动皮肤库').toEqual(['osu-web-skin-library/skins', 'osu-web-skin-library-meta/meta'])
+
+  await page.getByTestId('settings-maintenance-delete-skins').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('没有可删除的皮肤！')).toBeVisible()
 
   await closeSettings(page)
   expect(errors).toEqual([])
 })
 
-test('删除全部模组预设：没有预设时给「没有可删」提示；有预设时删光，提示「已删除」，Mods 浮层里的预设卡同时消失', async ({ page }) => {
+test('删除全部模组预设：没有预设时给「没有可删」提示；有预设时删光，提示「已删除」，Mods 浮层里的预设卡同时消失；选歌页与轮播不重挂载', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importSingleSet(page) // Mods 浮层要有选中的谱面才能打开（与 22j 同一前提）
+  await markSongSelectNode(page)
+  await markCarouselNode(page)
   await openSettings(page)
   await page.getByTestId('settings-maintenance-delete-mod-presets').click()
   await holdConfirm(page, 900)
@@ -265,12 +384,17 @@ test('删除全部模组预设：没有预设时给「没有可删」提示；�
   expect(await idbCount(page, 'osu-web-mod-presets', 'presets')).toBe(1)
 
   await openSettings(page)
+  const before = await countStores(page)
   await page.getByTestId('settings-maintenance-delete-mod-presets').click()
   await holdConfirm(page, 900)
   await expect(page.getByText('已删除全部模组预设！')).toBeVisible()
   await expect.poll(() => idbCount(page, 'osu-web-mod-presets', 'presets')).toBe(0)
+  expect(changedStores(before, await countStores(page)), '删模组预设只动预设库').toEqual(['osu-web-mod-presets/presets'])
   await closeSettings(page)
   await expect(page.getByTestId('mod-preset-card')).toHaveCount(0)
+  // 预设与谱面库无关：选歌页不整体刷新，轮播不重挂载（只通知 ModPresetColumn）。
+  await expectSongSelectNodeKept(page)
+  await expectCarouselNodeKept(page)
   expect(errors).toEqual([])
 })
 
@@ -291,14 +415,39 @@ test('删除全部成绩：真实打一局到结算页、回选歌页，然后�
   await markSongSelectNode(page)
   await markCarouselNode(page)
   await openSettings(page)
+  const before = await countStores(page)
   await page.getByTestId('settings-maintenance-delete-scores').click()
   await holdConfirm(page, 900)
+  await expect(page.getByText('已删除全部成绩！')).toBeVisible()
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
   await expect.poll(() => storedScoreIds(page)).toHaveLength(0)
   expect(await idbCount(page, 'osu-web-scores-replays', 'replays')).toBe(0)
+  expect(changedStores(before, await countStores(page)), '删成绩只动成绩记录与回放').toEqual(['osu-web-scores/records', 'osu-web-scores-replays/replays'])
+
+  await page.getByTestId('settings-maintenance-delete-scores').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('没有可删除的成绩！')).toBeVisible()
 
   await closeSettings(page)
   await expectSongSelectNodeKept(page)
   await expectCarouselNodeKept(page)
+  expect(errors).toEqual([])
+})
+
+test('维护动作进行中：五个按钮全部置灰，动作跑完再恢复（官方 BeatmapSettings.cs:30-34）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSingleSet(page)
+  await openSettings(page)
+  // 删除要读谱面库；把它握在一条读写事务里，动作会停在「读库」这一步，置灰的状态才停得住、看得见。
+  await holdStore(page, 'osu-web-library', 'beatmapsets')
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await holdConfirm(page, 900)
+  const buttons = ['restore-hidden', 'delete-beatmaps', 'delete-skins', 'delete-scores', 'delete-mod-presets'] as const
+  for (const id of buttons) await expect(page.getByTestId(`settings-maintenance-${id}`), `动作进行中「${id}」应当置灰`).toBeDisabled()
+  await releaseStore(page)
+  await expect(page.getByText('已删除全部谱面！')).toBeVisible()
+  for (const id of buttons) await expect(page.getByTestId(`settings-maintenance-${id}`), `动作跑完「${id}」应当恢复`).toBeEnabled()
+  await closeSettings(page)
   expect(errors).toEqual([])
 })
