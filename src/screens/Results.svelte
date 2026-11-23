@@ -1208,7 +1208,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   .heatmap {
     /* 323：官方 osu 的热力图是 `AccuracyHeatmap`，`Height = 250`（`OsuRuleset.cs:349`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：
-     * 边长 = min(内容宽, 250u)。统计面板的内容宽至少 542u（视口宽 ≥ 1024u，减去 420 与 30 的内距，以及最坏情况下两个 16u 的滚动条），所以边长恒为 250u；
+     * 边长 = min(内容宽, 250u)。热力图所在容器的宽度至少 492u（视口宽 ≥ 1024u，减去 420 与 30 的内距、最坏情况下两个 16u 的滚动条，再减去 `StatisticItem` 的内距 5×2 与内容内距 20×2），所以边长恒为 250u；
      * `max-width` 加 `aspect-ratio: 1` 给出同一个边长（`*` 的 `box-sizing: border-box` 让 1 px 的边框算进这 250u 里）。
      * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
     display: grid;
