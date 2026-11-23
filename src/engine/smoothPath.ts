@@ -297,3 +297,74 @@ export class SmoothPathQuads {
     this.quadCount += 1
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// 子路径（173 之后的 325）：蛇形只画路径的一段，`SnakingSliderBody.setRange` 调的是 `SliderPath.GetPathToProgress`。
+// ---------------------------------------------------------------------------------------------
+
+/** 子路径插值的结果（模块内复用，避免每帧分配）。 */
+const interpolated = { x: 0, y: 0 }
+
+/**
+ * 官方 `SliderPath.interpolateVertices`（`SliderPath.cs:500-522`）：第 `i` 个顶点之前、累计弧长 `d` 处的位置，写进 `interpolated`。
+ * `i ≤ 0` 取第一个点，`i ≥ n` 取最后一个点；两点距离近似为 0 时取前一个点。
+ */
+function interpolateInto(points: readonly SmoothPathPoint[], cumulativeLength: readonly number[], n: number, i: number, d: number): void {
+  if (i <= 0) {
+    interpolated.x = points[0]!.x
+    interpolated.y = points[0]!.y
+    return
+  }
+  if (i >= n) {
+    interpolated.x = points[n - 1]!.x
+    interpolated.y = points[n - 1]!.y
+    return
+  }
+  const p0 = points[i - 1]!
+  const p1 = points[i]!
+  const d0 = cumulativeLength[i - 1]!
+  const d1 = cumulativeLength[i]!
+  if (Math.abs(d1 - d0) < 1e-10) {
+    interpolated.x = p0.x
+    interpolated.y = p0.y
+    return
+  }
+  const w = (d - d0) / (d1 - d0)
+  interpolated.x = p0.x + (p1.x - p0.x) * w
+  interpolated.y = p0.y + (p1.y - p0.y) * w
+}
+
+/** 写进 `out[i]`：对象原地改写，`out` 不够长时追加（顺序填，所以 `out.length ≥ i` 恒成立）。 */
+function setPointAt(out: { x: number; y: number }[], i: number, x: number, y: number): void {
+  const o = out[i]
+  if (o === undefined) out.push({ x, y })
+  else {
+    o.x = x
+    o.y = y
+  }
+}
+
+/**
+ * 子路径（官方 `SliderPath.GetPathToProgress`，`SliderPath.cs:177-198`）：路径进度 `[p0, p1]`（0..1，按累计弧长）上的折线，写进 `out`，返回点数。
+ * `points[i]` 到起点的累计弧长是 `cumulativeLength[i]`，全长是 `distance`；进度先夹到 [0, 1]。
+ * 与官方一样：两端各是按弧长插值的点（端点在顶点上时可能与相邻顶点重合，不去重），中间是落在区间内的原顶点。
+ * 调用方只用返回的前 `count` 个点。
+ */
+export function smoothPathSubPath(points: readonly SmoothPathPoint[], cumulativeLength: readonly number[], distance: number, p0: number, p1: number, out: { x: number; y: number }[]): number {
+  const n = Math.min(points.length, cumulativeLength.length)
+  if (n === 0) return 0
+  const d0 = Math.min(1, Math.max(0, p0)) * distance
+  const d1 = Math.min(1, Math.max(0, p1)) * distance
+  let count = 0
+  let i = 0
+  while (i < n && cumulativeLength[i]! < d0) i++
+  interpolateInto(points, cumulativeLength, n, i, d0)
+  setPointAt(out, count++, interpolated.x, interpolated.y)
+  while (i < n && cumulativeLength[i]! <= d1) {
+    setPointAt(out, count++, points[i]!.x, points[i]!.y)
+    i++
+  }
+  interpolateInto(points, cumulativeLength, n, i, d1)
+  setPointAt(out, count++, interpolated.x, interpolated.y)
+  return count
+}
