@@ -105,8 +105,14 @@
     }
   })
 
-  /** 挂到 body 上：面板的滚动容器会裁掉它；卸载时一起拿走。 */
+  /**
+   * 挂到 body 上：面板的滚动容器会裁掉它；卸载时一起拿走。
+   * `--ov-*` 的色相按元素自己的 `data-theme` 代入（app.css 的 `[data-theme]` 规则）：挂出去要把屏幕的 data-theme 带过去，
+   * 否则落在 :root 的主菜单色相（268）上，而不是选歌页的 176（官方的提示取自面板所在屏的 colour provider）。
+   */
   function toBody(node: HTMLElement): { destroy: () => void } {
+    const theme = node.parentElement?.closest<HTMLElement>('[data-theme]')?.dataset.theme
+    if (theme !== undefined) node.dataset.theme = theme
     document.body.append(node)
     return { destroy: () => node.remove() }
   }
