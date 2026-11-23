@@ -189,6 +189,11 @@ export interface ManiaInputEvent {
   timeMs: number
 }
 
+/** 328：mania 物件的被动判定已经不会再动作（之后只有 seek 的撤销会让它重新动作）：点击已判；长条的头与尾都已判。 */
+function passiveSettled(o: ManiaColumnObject): boolean {
+  return o.kind === 'tap' ? o.judged : o.headJudged && o.tailJudged
+}
+
 export class ManiaRuleset implements ModeRuleset {
   private beatmapRef: Beatmap | null = null
   /** Note（tap）与 HoldNote 头的判定窗：官方每个 `Note` / `HeadNote` 各有一份 `ManiaHitWindows`
@@ -311,6 +316,7 @@ export class ManiaRuleset implements ModeRuleset {
     }
 
     this.objects = objects
+    this.passiveScanFrom = 0
     this.columnQueues = columnQueues
     this.columnCursor = new Array(this.totalColumns).fill(0)
     this.firstObjectTimeMs = this.beatmapRef.hitObjects.length > 0 ? this.beatmapRef.hitObjects[0]!.time : 0
@@ -503,6 +509,9 @@ export class ManiaRuleset implements ModeRuleset {
   /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
   private passiveBatch: PassiveJudgementBatch | null = null
 
+  /** 328：`passivePass` 的扫描游标：`objects` 里已全部判定（`passiveSettled`）的前缀长度，只往后走；`seekTo`、`loadBeatmap`、`dispose` 归零。 */
+  private passiveScanFrom = 0
+
   advance(trackTimeMs: number): void {
     // 帧内被动判定进批，帧末按规范时刻排序应用（根因 B）。mania 当前不调 updateDrain，故 drain 为 null（见 27-2 报告）。
     const batch = new PassiveJudgementBatch()
@@ -580,38 +589,57 @@ export class ManiaRuleset implements ModeRuleset {
     batch.flush(null, timeMs, timeMs)
   }
 
+  /**
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。判定的比较量（点击的 `time`、长条的 `headTime`）沿表升序。
+   * 前提在装载时不再检查，由解析器、转换与 mods 保证：表按比较量升序（解析器按时间稳定排序，`parser.ts` 的 `stableSortByTime`；转换按 `hitObjects` 的顺序输出；
+   * HO、IN 的转换按时间重排，`holdConversionMods.ts`；RD、MR 只改列号）；长条的尾不早于头（解析器的长条结束时刻钳到不早于起点，偏移只会是 0 或 24 ms；IN 生成的长条时长非负）。
+   * 每一种动作都要求比较量不晚于 `t`：点击与长条头要求 `t - 开始 > meh`（`canBeHitMania` 只看晚端）；长条尾在无松手模式下按住时要求 `t >= 结束`，
+   * 其余情况要求 `t - 结束 > 1.5 × 尾窗口的 meh`。所以只有游标之后、比较量不晚于 `t + miss` 的物件才可能动作，超过的这一次都不动作。
+   * - 游标 `passiveScanFrom` 跳过已全部判定（`passiveSettled`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
+   *   会让它们重新未判定，而 seek 会把游标归零。
+   */
   private passivePass(trackTimeMs: number): void {
-    for (const o of this.objects) {
-      if (o.kind === 'tap') {
-        if (o.judged) continue
-        if (!canBeHitMania(trackTimeMs - o.time, this.windows)) {
-          this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time, this.windows.meh)
-        }
-        continue
-      }
+    const objects = this.objects
+    while (this.passiveScanFrom < objects.length && passiveSettled(objects[this.passiveScanFrom]!)) this.passiveScanFrom++
+    const reach = trackTimeMs + this.windows.miss
+    for (let i = this.passiveScanFrom; i < objects.length; i++) {
+      const o = objects[i]!
+      if ((o.kind === 'tap' ? o.time : o.headTime) > reach) break
+      this.passiveObject(o, trackTimeMs)
+    }
+  }
 
-      if (!o.headJudged) {
-        if (!canBeHitMania(trackTimeMs - o.headTime, this.windows)) {
-          this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh)
-        }
-        // 27-2 第二阶段 c（裁定 2）：头还没判（窗口未关）才结束这个物件；头在这次调用里判掉了，接着查尾。
-        // 官方头、尾各自每帧查一次（`osu.Game/Rulesets/UI/FrameStabilityContainer.cs:256-277`，帧稳定时每一步至多 1000/60 ms），
-        // 一次前跳要和逐帧的判定序列相同，尾的漏判与断体不能留到下一次 advance。
-        if (!o.headJudged) continue
+  /** 328：一个物件在 `trackTimeMs` 的被动判定（原 `passivePass` 的循环体，判定逻辑不变；原来的 `continue` 改成 `return`）。 */
+  private passiveObject(o: ManiaColumnObject, trackTimeMs: number): void {
+    if (o.kind === 'tap') {
+      if (o.judged) return
+      if (!canBeHitMania(trackTimeMs - o.time, this.windows)) {
+        this.judgeTap(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.time, this.windows.meh)
       }
-      if (!o.tailJudged) {
-        // 22k：No Release（`NoReleaseDrawableHoldNoteTail.CheckForResult`，`ManiaModNoRelease.cs:62-72`）：按住且已到尾的时刻，
-        // 尾给 Perfect，仍经 `GetCappedResult` 封顶（头没中或身体断过 ⇒ Meh，`judgeTailAndBody` 里的 `capped`）。官方是逐帧查、
-        // 取第一个 `timeOffset >= 0` 的帧，偏移随帧率抖动；这里取 0（尾的时刻本身），结果与帧率无关。规范时刻同取尾的时刻（被动阈值 0）。
-        // 没按住或还没到尾，走原来的窗口判定（`base.CheckForResult`）。
-        if (this.noRelease && o.isHolding && trackTimeMs >= o.tailTime) {
-          this.judgeTailAndBody(o, HitResult.Perfect, 0, 0)
-          continue
-        }
-        const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
-        if (!canBeHitMania(scaledOffset, this.tailWindows)) {
-          this.finishTailForcefully(o, trackTimeMs - o.tailTime)
-        }
+      return
+    }
+
+    if (!o.headJudged) {
+      if (!canBeHitMania(trackTimeMs - o.headTime, this.windows)) {
+        this.judgeHead(o, defaultMinResultFor(HitResult.Perfect), trackTimeMs - o.headTime, this.windows.meh)
+      }
+      // 27-2 第二阶段 c（裁定 2）：头还没判（窗口未关）才结束这个物件；头在这次调用里判掉了，接着查尾。
+      // 官方头、尾各自每帧查一次（`osu.Game/Rulesets/UI/FrameStabilityContainer.cs:256-277`，帧稳定时每一步至多 1000/60 ms），
+      // 一次前跳要和逐帧的判定序列相同，尾的漏判与断体不能留到下一次 advance。
+      if (!o.headJudged) return
+    }
+    if (!o.tailJudged) {
+      // 22k：No Release（`NoReleaseDrawableHoldNoteTail.CheckForResult`，`ManiaModNoRelease.cs:62-72`）：按住且已到尾的时刻，
+      // 尾给 Perfect，仍经 `GetCappedResult` 封顶（头没中或身体断过 ⇒ Meh，`judgeTailAndBody` 里的 `capped`）。官方是逐帧查、
+      // 取第一个 `timeOffset >= 0` 的帧，偏移随帧率抖动；这里取 0（尾的时刻本身），结果与帧率无关。规范时刻同取尾的时刻（被动阈值 0）。
+      // 没按住或还没到尾，走原来的窗口判定（`base.CheckForResult`）。
+      if (this.noRelease && o.isHolding && trackTimeMs >= o.tailTime) {
+        this.judgeTailAndBody(o, HitResult.Perfect, 0, 0)
+        return
+      }
+      const scaledOffset = (trackTimeMs - o.tailTime) / RELEASE_WINDOW_LENIENCE
+      if (!canBeHitMania(scaledOffset, this.tailWindows)) {
+        this.finishTailForcefully(o, trackTimeMs - o.tailTime)
       }
     }
   }
@@ -1147,6 +1175,7 @@ export class ManiaRuleset implements ModeRuleset {
     }
     // 26c 号票：截断键改 `deliveredAtMs`（投递键），不再用原始 `timeMs`——修"旁路输入日志与
     // 判定栈用的时间键不一致"一条，见 `holdInputLog` 字段/`recomputeHoldingState` 头注释。
+    this.passiveScanFrom = 0
     this.holdInputLog = this.holdInputLog.filter((entry) => entry.deliveredAtMs <= targetMs)
     this.recomputeHoldingState(targetMs)
     this.recomputeColumnCursor()
@@ -1278,6 +1307,7 @@ export class ManiaRuleset implements ModeRuleset {
   }
 
   dispose(): void {
+    this.passiveScanFrom = 0
     this.beatmapRef = null
     this.objects = []
     this.slidingHoldList = []
