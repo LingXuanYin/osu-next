@@ -84,28 +84,33 @@ function buildOsk(name: string): Buffer {
   return Buffer.from(zipSync({ 'skin.ini': new TextEncoder().encode(ini) }))
 }
 
-/** 读一个 IndexedDB 对象库的条数；库或对象库不存在就是 0。只读。 */
+/** 读一个 IndexedDB 对象库的条数；库或对象库不存在就是 0。只读。
+ *  库不存在时不去 open：`indexedDB.open(name)` 会建出一个没有对象库的空库，应用之后再要建对象库就对不上了。 */
 async function idbCount(page: Page, dbName: string, storeName: string): Promise<number> {
   return page.evaluate(
     ({ db, store }: { db: string; store: string }) =>
-      new Promise<number>((resolve, reject) => {
-        const open = indexedDB.open(db)
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-          const handle = open.result
-          if (!handle.objectStoreNames.contains(store)) {
-            handle.close()
-            resolve(0)
-            return
-          }
-          const req = handle.transaction(store, 'readonly').objectStore(store).count()
-          req.onsuccess = () => {
-            handle.close()
-            resolve(req.result)
-          }
-          req.onerror = () => reject(req.error)
-        }
-      }),
+      indexedDB.databases().then((all) =>
+        all.some((info) => info.name === db)
+          ? new Promise<number>((resolve, reject) => {
+              const open = indexedDB.open(db)
+              open.onerror = () => reject(open.error)
+              open.onsuccess = () => {
+                const handle = open.result
+                if (!handle.objectStoreNames.contains(store)) {
+                  handle.close()
+                  resolve(0)
+                  return
+                }
+                const req = handle.transaction(store, 'readonly').objectStore(store).count()
+                req.onsuccess = () => {
+                  handle.close()
+                  resolve(req.result)
+                }
+                req.onerror = () => reject(req.error)
+              }
+            })
+          : 0,
+      ),
     { db: dbName, store: storeName },
   )
 }
@@ -300,6 +305,7 @@ test('删除全部谱面：短按确认钮无效、框还开着；按满才删�
   await expect(page.getByTestId('beatmap-set')).toHaveCount(1)
   await expandSet(page, SET_TITLE)
   await hideRowViaMenu(page, 'BetaDiff')
+  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(0)
   await seedLastPlayed(page, 'maint300-played')
   expect(await idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(1)
   expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(1)
@@ -364,8 +370,6 @@ test('删除全部模组预设：没有预设时给「没有可删」提示；�
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importSingleSet(page) // Mods 浮层要有选中的谱面才能打开（与 22j 同一前提）
-  await markSongSelectNode(page)
-  await markCarouselNode(page)
   await openSettings(page)
   await page.getByTestId('settings-maintenance-delete-mod-presets').click()
   await holdConfirm(page, 900)
@@ -383,6 +387,9 @@ test('删除全部模组预设：没有预设时给「没有可删」提示；�
   await expect(page.getByTestId('mod-preset-card')).toHaveCount(1)
   expect(await idbCount(page, 'osu-web-mod-presets', 'presets')).toBe(1)
 
+  // 记号只在最后这一次删除前打：预设的建立（Mods 浮层）不算在被测的动作里。
+  await markSongSelectNode(page)
+  await markCarouselNode(page)
   await openSettings(page)
   const before = await countStores(page)
   await page.getByTestId('settings-maintenance-delete-mod-presets').click()
