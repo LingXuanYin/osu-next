@@ -1,6 +1,6 @@
 # 328：taiko、mania 被动判定改用游标扫描（照 osu 188 的做法）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（性能） · **区域**：taiko、mania 判定核心
 **来源**：2026-11-23，快进掉帧诊断的次因（见 327 的来源说明）。
@@ -32,3 +32,7 @@
 - [ ] 先红：用一个人为的游标边界错误（比如少扫一个窗口）证明等价性单测会红。在临时分支上做，不 stash。
 - [ ] 性能读数：在 Node 里跑判定核心，taiko、mania 单步耗时改前改后对比（报告里列出）。
 - [ ] 回归：taiko、mania 的判定、回放、resimulate 相关单测和 e2e（`gameplay-four-modes`、`20*`、`22k`、`27-*` 等）。
+
+## Comments
+
+- 2026-11-23 leader 关票：并入集成分支 `996f79a9a`。审查小改（删整表扫退路、reach 用 windows.miss、补 loadBeatmap 归零单测）已做。check 绿；远端门禁 83883129a 共 29 个 spec 147 项全过；11 个人为缺陷验证了等价性测试。解析器钳制转盘结束时刻（parser.ts:746），删退路后只有解析器不会产生的畸形谱行为不同。NR 断言抛出另开 331。
