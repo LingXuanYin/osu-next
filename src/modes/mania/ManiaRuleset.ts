@@ -826,9 +826,10 @@ export class ManiaRuleset implements ModeRuleset {
 
   private judgeTailAndBody(hold: ManiaHoldState, result: HitResult, rawOffset: number, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    // 334 号票：被动到期（传入检测时刻 `detectedAtMs`）时尾、身体、长条本身的记账键都直接取它，不取 `tailTime + rawOffset`（减加舍入，见 `judgeTap`）。
-    const atMs = detectedAtMs ?? hold.tailTime + rawOffset
-    const judgedAtMs = this.deliveryKeyMs(atMs)
+    // 334 号票：被动到期（传入检测时刻 `detectedAtMs`）时尾、身体、长条本身的记账键都取它，不取 `tailTime + rawOffset`（减加舍入，见 `judgeTap`）。
+    // 计时量（尾的 `tailMissedAtMs`、身体与长条本身的 `timeOffsetMs`、`resultTimeMs`、`bodyBrokenAtMs`）仍用旧式 `tailTime + rawOffset`，与 334 之前逐位相同。
+    const atMs = hold.tailTime + rawOffset
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? atMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     const headWasHit = hold.headResult !== null && this.isHitResult(hold.headResult)
@@ -869,7 +870,7 @@ export class ManiaRuleset implements ModeRuleset {
       hold.column,
     )
 
-    // 身体与长条本身，与尾判定同一个真实时刻（`atMs`：被动到期为检测时刻，主动松手为 `hold.tailTime+rawOffset`）。先后照官方
+    // 身体与长条本身，与尾判定同一个真实时刻（`atMs` = `hold.tailTime+rawOffset`；被动到期时它们的记账键也取检测时刻，计时量仍用这个式子）。先后照官方
     // `DrawableHoldNote.cs`，两条路径不同：
     //   - 主动松手（`passiveThresholdMs` 未传，即 `handleRelease`，官方 `OnReleased` :338-360）：`Tail.UpdateResult()`
     //     同步判尾，紧接着 `Body.TriggerResult(Tail.IsHit)` 同步判身体；长条本身要等父物件下一次 `CheckForResult`
@@ -889,8 +890,8 @@ export class ManiaRuleset implements ModeRuleset {
       if (!hold.bodyJudged) this.applyBodyJudgement(hold, bodyAtMs, bodyType)
       this.applyHoldJudgement(hold, bodyAtMs, holdType)
     } else {
-      this.applyHoldJudgement(hold, bodyAtMs, holdType, passiveThresholdMs)
-      if (!hold.bodyJudged) this.applyBodyJudgement(hold, bodyAtMs, bodyType, passiveThresholdMs)
+      this.applyHoldJudgement(hold, bodyAtMs, holdType, passiveThresholdMs, detectedAtMs)
+      if (!hold.bodyJudged) this.applyBodyJudgement(hold, bodyAtMs, bodyType, passiveThresholdMs, detectedAtMs)
     }
 
     this.maybeAdvanceCursor(hold.column)
@@ -916,9 +917,10 @@ export class ManiaRuleset implements ModeRuleset {
    * `type` 由尾判定的结果定（尾 Miss → ComboBreak，否则 IgnoreHit），或由早松手定（`breakBodyOnce` → ComboBreak）。
    * 撤销（undo）复原身体自己的两个字段；尾判定的撤销不再碰它（`bodyJudged` 不靠尾判定顺带复原）。
    */
-  private applyBodyJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
+  private applyBodyJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    // 334 号票：记账键取 `detectedAtMs`（被动到期时由 `judgeTailAndBody` 传入，与尾同一个键）；缺省为 `atTimeMs`。计时量仍用 `atTimeMs`。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? atTimeMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     hold.bodyJudged = true
@@ -959,9 +961,10 @@ export class ManiaRuleset implements ModeRuleset {
    * `type` 由尾判定结果定（尾命中 → IgnoreHit，否则 IgnoreMiss，见 `judgeTailAndBody`）。它只改 `resultTimeMs`（77，淡出的起点），
    * 撤销清回它并由判定栈调 ScoreProcessor/HealthProcessor 的 revertResult。判定落定时结束按住（`settleHolding`）。
    */
-  private applyHoldJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number): void {
+  private applyHoldJudgement(hold: ManiaHoldState, atTimeMs: number, type: HitResult, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    // 334 号票：记账键取 `detectedAtMs`（同上）；缺省为 `atTimeMs`。计时量（`resultTimeMs`、`timeOffsetMs`）仍用 `atTimeMs`。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? atTimeMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     // 77：长条本身得到结果的时刻 = 官方 `Result.TimeAbsolute`（`JudgementResult.cs:55`），上限同下面的 `maxJudgementOffsetMs`。整条判定之后的淡出从它起算。
