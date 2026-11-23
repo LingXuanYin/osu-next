@@ -57,6 +57,7 @@ function harness(over: Partial<GlobalHandlerDeps> = {}) {
     toggleSettings: () => void calls.push('toggleSettings'),
     toggleNotifications: () => void calls.push('toggleNotifications'),
     goHome: () => void calls.push('home'),
+    cycleFrameStatistics: () => void calls.push('cycleFrameStatistics'),
     toggleNowPlaying: () => {
       calls.push('toggleNowPlaying')
       return true
@@ -126,6 +127,16 @@ test('帧率上限循环：VSync → 2x → 4x → 8x → Unlimited → VSync（
     walked.push(mode)
   }
   assert.deepEqual(walked, ['limit2x', 'limit4x', 'limit8x', 'unlimited', 'vsync', 'limit2x'])
+})
+
+test('cycleFrameStatistics（Ctrl+F11）：交给注入的帧统计循环，处理了返回 true，不动帧率上限设置', () => {
+  resetSettingsStoreForTest()
+  const h = harness()
+  const frameSyncBefore = getSetting(SETTINGS_SCHEMA.frameSync)
+  assert.equal(h.handlers.cycleFrameStatistics!('cycleFrameStatistics'), true)
+  assert.deepEqual(h.calls, ['cycleFrameStatistics'])
+  assert.equal(getSetting(SETTINGS_SCHEMA.frameSync), frameSyncBefore)
+  resetSettingsStoreForTest()
 })
 
 test('cycleFrameSync：把帧率上限设置写成下一档', () => {

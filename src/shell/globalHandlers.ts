@@ -48,6 +48,8 @@ export interface GlobalHandlerDeps {
   readonly goHome: () => void
   /** 点一下工具栏的音乐按钮（开关点唱机弹层）。按钮不在（工具栏被 Ctrl+T 收起、intro 等）时返回 false。 */
   readonly toggleNowPlaying: () => boolean
+  /** Ctrl+F11（框架 CycleFrameStatistics，`Game.cs:423-437`）：帧统计叠层 off → Minimal → Full → off。运行时状态，不进设置。 */
+  readonly cycleFrameStatistics: () => void
   /** 皮肤库的随机与循环（39l，`currentSkin.ts`）。切换后的提示条由 `currentSkinId` 的设置变更提示（osd.ts）出，这里不重复出。 */
   readonly skins: {
     readonly selectRandom: () => void
@@ -97,6 +99,10 @@ export function createGlobalHandlers(deps: GlobalHandlerDeps): Record<string, Gl
     },
     cycleFrameSync() {
       setSetting(SETTINGS_SCHEMA.frameSync, nextFrameSync(getSetting(SETTINGS_SCHEMA.frameSync)))
+      return true
+    },
+    cycleFrameStatistics() {
+      deps.cycleFrameStatistics()
       return true
     },
 
