@@ -360,6 +360,9 @@ export class TaikoRuleset implements ModeRuleset {
     }
 
     this.objects = objects
+    this.passiveScanFrom = 0
+    this.tickScanFrom.clear()
+    this.passiveFullScan = objects.some((o) => o.kind !== 'hit' && o.endTime < o.time)
     this.barLines = converted.barLines
     this.controlPoints = beatmap.controlPoints
     this.judgementStack = new JudgementStack()
@@ -446,6 +449,13 @@ export class TaikoRuleset implements ModeRuleset {
   /** 当前 advance() 帧内收集被动判定的批（根因 B，见 PassiveJudgementBatch）；非 advance 期间为 null，输入判定立即应用。 */
   private passiveBatch: PassiveJudgementBatch | null = null
 
+  /** 328：`passivePass` 的扫描游标：`objects` 里已完全判定（`isFullyResolved`）的前缀长度，只往后走；`seekTo`、`loadBeatmap`、`dispose` 归零。 */
+  private passiveScanFrom = 0
+  /** 328：谱面里有结束时刻早于开始时刻的转盘或鼓卷时为真，被动扫描退回整表扫（结束时刻可能先于开始时刻到期）。装载时算好。 */
+  private passiveFullScan = false
+  /** 328：每条鼓卷「已判定的 tick 前缀」的长度，键是物件下标（`TaikoDrumRollState.index`）。`seekTo`、`loadBeatmap`、`dispose` 清空。 */
+  private tickScanFrom = new Map<number, number>()
+
   advance(trackTimeMs: number): void {
     // 帧内被动判定进批，帧末按规范时刻排序应用（根因 B）。taiko 当前不掉血（AccumulatingHealthProcessor），故 drain 为 null。
     const batch = new PassiveJudgementBatch()
@@ -486,50 +496,87 @@ export class TaikoRuleset implements ModeRuleset {
     batch.flush(null, timeMs, timeMs)
   }
 
+  /**
+   * 328：被动判定的扫描（每次推进与每个输入之前各一次）。`objects` 按开始时刻升序（谱面稳定排序，转谱与 mods 都保持顺序），
+   * 所以只有游标之后、开始时刻不晚于 `t + 最大窗口` 的物件才可能动作：
+   * - 游标 `passiveScanFrom` 跳过已完全判定（`isFullyResolved`）的前缀。那些物件的 `passiveObject` 是空操作；只有 seek 的判定撤销
+   *   会让它们重新未判定，而 seek 会把游标归零。
+   * - 上界取最大窗口 `miss` 而不是 `ok`：强击二击的过期时刻 `firstHitTimeMs + 30` 可以早于物件开始时刻（`firstHitTimeMs` 不早于 `开始 - miss`）；
+   *   其余判据（点击过期、鼓卷 tick 到期、容器与转盘结束）都要求 `t` 不早于开始时刻。开始时刻晚于 `t + miss` 的物件之后也都不动作。
+   * 扫描顺序与整表扫相同，只跳过空操作，判定与入账顺序不变。谱面里有结束时刻早于开始时刻的转盘或鼓卷（`passiveFullScan`）时，
+   * 结束时刻会先于开始时刻到期，这时退回整表扫。
+   */
   private passivePass(trackTimeMs: number): void {
-    for (const obj of this.objects) {
-      if (obj.kind === 'hit') {
-        if (!obj.judged) {
-          const timeOffsetMs = trackTimeMs - obj.time
-          // `HitWindows.CanBeHit`：taiko 的 `LowestSuccessfulHitResult` 是 Ok（Great/Ok/Miss 里
-          // 第一个 IsHit===true 的，按枚举升序找），所以被动过期检查用 ok 窗口而不是 miss 窗口——
-          // 结果恒为 Miss，两个窗口对 taiko（只有 Great/Ok/Miss 三档）殊途同归。
-          if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null, this.windows.ok)
-        } else if (obj.isStrong && !obj.strongJudged && obj.firstHitTimeMs !== null) {
-          if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs, obj.firstHitTimeMs - obj.time + SECOND_HIT_WINDOW_MS)
-        }
-      } else if (obj.kind === 'drumroll') {
-        for (const tick of obj.ticks) {
-          if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false, trackTimeMs, tick.hitWindowMs)
-        }
-        if (!obj.containerJudged && trackTimeMs > obj.endTime && obj.ticks.every((t) => t.judged)) {
-          // 26 号票：`timeOffsetMs` 用"这次 `advance()` 调用的真实时刻 - `obj.endTime`"而不是
-          // 恒 0——鼓卷的 tick 间距是按公式独立算出的（`convert.ts`），可能比 `endTime` 本身还晚
-          // 一点点（tick 间距四舍五入的已知量级偏差，不是本票范围要修的 bug），若恒用 0 偏移，
-          // 这条容器判定的 `judgedAtMs`（=`endTimeMs+timeOffsetMs`）会钉死在 `endTime`,比它依赖的
-          // 最后一个 tick 自己的 `judgedAtMs` 还早——破坏判定栈"入栈顺序≈判定时刻顺序"这条前提
-          // （见 `judgementStack.ts` 头注释"官方同款潜在边界情况"），回退到"最后一个 tick 之后、
-          // 这次 `advance()` 之前"的时刻会因为找不到自己而弹不出这次的容器判定。`IgnoreHit`
-          // 不计分不计准确率，这处修正对已有验收条（真值表/总分）没有可观察影响。
-          const judgedAtMs = this.deliveryKeyMs(obj.endTime + (trackTimeMs - obj.endTime))
-          this.judgementStack.checkMonotonic(judgedAtMs)
-          obj.containerJudged = true
-          obj.containerJudgedAtMs = trackTimeMs
-          this.judge(
-            HitResult.IgnoreHit,
-            HitResult.IgnoreHit,
-            trackTimeMs - obj.endTime,
-            { taikoObjectKind: 'ignore', hasHitWindows: false, endTimeMs: obj.endTime, maxJudgementOffsetMs: 0, passiveThresholdMs: 0 }, // 官方 DrumRoll.cs:95 / Swell.cs:44：HitWindows.Empty，上限 0。
-            judgedAtMs,
-            () => {
-              obj.containerJudged = false
-              obj.containerJudgedAtMs = null
-            },
-          )
-        }
-      } else {
-        if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits, trackTimeMs, 0)
+    const objects = this.objects
+    if (this.passiveFullScan) {
+      for (const obj of objects) this.passiveObject(obj, trackTimeMs, 0)
+      return
+    }
+    while (this.passiveScanFrom < objects.length && isFullyResolved(objects[this.passiveScanFrom]!)) this.passiveScanFrom++
+    const reach = trackTimeMs + this.windows.miss
+    for (let i = this.passiveScanFrom; i < objects.length; i++) {
+      const obj = objects[i]!
+      if (obj.time > reach) break
+      this.passiveObject(obj, trackTimeMs, obj.kind === 'drumroll' ? this.firstUnjudgedTick(obj) : 0)
+    }
+  }
+
+  /** 328：鼓卷里第一个还没判定的 tick 下标。判定的前缀记在 `tickScanFrom`（按物件下标），只往后走；seek、装载、释放时清空。 */
+  private firstUnjudgedTick(obj: TaikoDrumRollState): number {
+    let k = this.tickScanFrom.get(obj.index) ?? 0
+    while (k < obj.ticks.length && obj.ticks[k]!.judged) k++
+    this.tickScanFrom.set(obj.index, k)
+    return k
+  }
+
+  /**
+   * 328：一个物件在 `trackTimeMs` 的被动判定（原 `passivePass` 的循环体，判定逻辑逐字不变）。`tickFrom` 是鼓卷里第一个可能还没判定的 tick 下标。
+   */
+  private passiveObject(obj: TaikoObjectState, trackTimeMs: number, tickFrom: number): void {
+    if (obj.kind === 'hit') {
+      if (!obj.judged) {
+        const timeOffsetMs = trackTimeMs - obj.time
+        // `HitWindows.CanBeHit`：taiko 的 `LowestSuccessfulHitResult` 是 Ok（Great/Ok/Miss 里
+        // 第一个 IsHit===true 的，按枚举升序找），所以被动过期检查用 ok 窗口而不是 miss 窗口——
+        // 结果恒为 Miss，两个窗口对 taiko（只有 Great/Ok/Miss 三档）殊途同归。
+        if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null, this.windows.ok)
+      } else if (obj.isStrong && !obj.strongJudged && obj.firstHitTimeMs !== null) {
+        if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs, obj.firstHitTimeMs - obj.time + SECOND_HIT_WINDOW_MS)
       }
+    } else if (obj.kind === 'drumroll') {
+      for (let j = tickFrom; j < obj.ticks.length; j++) {
+        const tick = obj.ticks[j]!
+        // 到期要求 `t - tick.time > hitWindowMs ≥ 0`，tick 按时间升序，所以 `tick.time >= t` 的这一个和之后的都不会到期。
+        if (tick.time >= trackTimeMs) break
+        if (!tick.judged && trackTimeMs - tick.time > tick.hitWindowMs) this.resolveTick(obj, tick, false, trackTimeMs, tick.hitWindowMs)
+      }
+      if (!obj.containerJudged && trackTimeMs > obj.endTime && obj.ticks.every((t) => t.judged)) {
+        // 26 号票：`timeOffsetMs` 用"这次 `advance()` 调用的真实时刻 - `obj.endTime`"而不是
+        // 恒 0——鼓卷的 tick 间距是按公式独立算出的（`convert.ts`），可能比 `endTime` 本身还晚
+        // 一点点（tick 间距四舍五入的已知量级偏差，不是本票范围要修的 bug），若恒用 0 偏移，
+        // 这条容器判定的 `judgedAtMs`（=`endTimeMs+timeOffsetMs`）会钉死在 `endTime`,比它依赖的
+        // 最后一个 tick 自己的 `judgedAtMs` 还早——破坏判定栈"入栈顺序≈判定时刻顺序"这条前提
+        // （见 `judgementStack.ts` 头注释"官方同款潜在边界情况"），回退到"最后一个 tick 之后、
+        // 这次 `advance()` 之前"的时刻会因为找不到自己而弹不出这次的容器判定。`IgnoreHit`
+        // 不计分不计准确率，这处修正对已有验收条（真值表/总分）没有可观察影响。
+        const judgedAtMs = this.deliveryKeyMs(obj.endTime + (trackTimeMs - obj.endTime))
+        this.judgementStack.checkMonotonic(judgedAtMs)
+        obj.containerJudged = true
+        obj.containerJudgedAtMs = trackTimeMs
+        this.judge(
+          HitResult.IgnoreHit,
+          HitResult.IgnoreHit,
+          trackTimeMs - obj.endTime,
+          { taikoObjectKind: 'ignore', hasHitWindows: false, endTimeMs: obj.endTime, maxJudgementOffsetMs: 0, passiveThresholdMs: 0 }, // 官方 DrumRoll.cs:95 / Swell.cs:44：HitWindows.Empty，上限 0。
+          judgedAtMs,
+          () => {
+            obj.containerJudged = false
+            obj.containerJudgedAtMs = null
+          },
+        )
+      }
+    } else {
+      if (!obj.judged && trackTimeMs >= obj.endTime) this.finalizeSwell(obj, obj.hitsSoFar >= obj.requiredHits, trackTimeMs, 0)
     }
   }
 
@@ -650,6 +697,8 @@ export class TaikoRuleset implements ModeRuleset {
   }
 
   dispose(): void {
+    this.passiveScanFrom = 0
+    this.tickScanFrom.clear()
     this.objects = []
     this.adaptiveSpeedState = null
     this.adaptivePrecedingEndTimes = new Map()
@@ -1026,6 +1075,8 @@ export class TaikoRuleset implements ModeRuleset {
       this.revertAdaptiveSpeed(entry.result.hitObject)
       entry.undo()
     }
+    this.passiveScanFrom = 0
+    this.tickScanFrom.clear()
     for (const obj of this.objects) {
       if (obj.kind === 'swell') {
         obj.pressLog = obj.pressLog.filter((p) => p.deliveredAtMs <= targetMs)
