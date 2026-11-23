@@ -72,18 +72,18 @@ test('327 伪元素的动画不排除（伪元素可以自己设 pointer-events�
 
 // 327：样式表里提到的 data-*：`[data-x]` 选择器与 `attr(data-x)`，嵌套在 @media 里的也算；读不了的样式表不敢说（null）。
 test('327 dataNamesInStyles：样式表提到的 data-* 名；嵌套规则也算；读不了的样式表返回 null', () => {
-  const sheet = (...cssTexts: string[]) => ({ cssRules: cssTexts.map((cssText) => ({ cssText })) }) as unknown as StyleSheetList
+  const sheet = (...cssTexts: string[]) => ({ cssRules: cssTexts.map((cssText) => ({ cssText })) }) as unknown as CSSStyleSheet
   const names = dataNamesInStyles([sheet('.a[data-state="saved"] { display: none }', '.b::before { content: attr(data-label) }')])
   assert.deepEqual([...names!].sort(), ['data-label', 'data-state'])
   const nested = dataNamesInStyles([
-    { cssRules: [{ cssText: '@media (min-width: 1px) { .c[data-mode] { opacity: 1 } }', cssRules: [{ cssText: '.c[data-mode] { opacity: 1 }' }] }] } as unknown as StyleSheetList,
+    { cssRules: [{ cssText: '@media (min-width: 1px) { .c[data-mode] { opacity: 1 } }', cssRules: [{ cssText: '.c[data-mode] { opacity: 1 }' }] }] } as unknown as CSSStyleSheet,
   ])
   assert.deepEqual([...nested!], ['data-mode'])
   const unreadable = {
     get cssRules(): never {
       throw new Error('SecurityError')
     },
-  } as unknown as StyleSheetList
+  } as unknown as CSSStyleSheet
   assert.equal(dataNamesInStyles([unreadable]), null, '读不了就不敢说')
 })
 
