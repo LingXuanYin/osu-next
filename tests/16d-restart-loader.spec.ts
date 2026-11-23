@@ -309,6 +309,28 @@ test.describe('16d 普通重开经过过渡屏', () => {
     expect(errors).toEqual([])
   })
 
+  // 329 先红：普通重开时旧的一局停在 restarting，250 ms 后卸载；新的一局要等手动时钟走到 650 ms（过渡屏内容走完）才挂，这中间屏上没有游玩屏。
+  // 旧的辅助函数把旧节点记成「挂载过」，一卸载就判成「出现过又消失」。要在旧节点还在时就开始等，才会撞上这段空档。
+  test('普通重开：旧的一局还在时就开始等 waitForGameplayPlaying，旧节点卸载、新的一局未挂的空档里不判失败，等到新的一局 playing', async ({ page }) => {
+    await setup(page)
+    await reachPlaying(page)
+
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.getByTestId('pause-restart').click()
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'restarting')
+    const playing = waitForGameplayPlaying(page).then(() => null, (err: unknown) => err)
+
+    await expect(page.getByTestId('gameplay'), '旧的一局已卸载，新的一局还没挂（手动时钟停在 0 ms）').toHaveCount(0, { timeout: 5_000 })
+    await setLoaderElapsed(page, 650)
+    await waitForAssembled(page)
+    await setLoaderElapsed(page, 1149)
+    await expect(loaderRoot(page)).toHaveAttribute('data-loader-phase', 'debouncing')
+    await setLoaderElapsed(page, 1150)
+    expect(await playing, '旧节点卸载的空档不是失败：新的一局 playing 时辅助函数正常返回').toBeNull()
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing')
+  })
+
   // 拔线：同上（`idleCarryMs` 不传给新过渡屏 / `onRelease` 不带最后一次交互时刻）→ 重开后的闲置计时从进场归零：悬停提示卡时不闲置、不就绪，「去抖」那一条红。
   test('闲置计时跨重开沿用：第一次进场之后一直没动过指针，重开后指针停在提示卡上也照样就绪（不是从重开起重新数 1500 ms）', async ({ page }) => {
     const { errors } = await setup(page, { epilepsy: true })
