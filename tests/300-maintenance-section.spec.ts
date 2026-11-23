@@ -30,9 +30,9 @@ Mode: 0
 [Metadata]
 Title:${title}
 TitleUnicode:${title}
-Artist:300-agent
-ArtistUnicode:300-agent
-Creator:300-agent
+Artist:maintenance-test
+ArtistUnicode:maintenance-test
+Creator:maintenance-test
 Version:${opts.version}
 Tags:
 BeatmapID:0
@@ -79,14 +79,14 @@ function buildOsz(entries: Record<string, string>): Buffer {
 
 /** 最小 .osk：只有 skin.ini（名字与作者），导入即可进库。 */
 function buildOsk(name: string): Buffer {
-  const ini = `[General]\nName: ${name}\nAuthor: 300-agent\n\n[Colours]\nCombo1: 1,2,3\n`
+  const ini = `[General]\nName: ${name}\nAuthor: maintenance-test\n\n[Colours]\nCombo1: 1,2,3\n`
   return Buffer.from(zipSync({ 'skin.ini': new TextEncoder().encode(ini) }))
 }
 
 /** 读一个 IndexedDB 对象库的条数；库或对象库不存在就是 0。只读。 */
 async function idbCount(page: Page, dbName: string, storeName: string): Promise<number> {
   return page.evaluate(
-    ([db, store]: [string, string]) =>
+    ({ db, store }: { db: string; store: string }) =>
       new Promise<number>((resolve, reject) => {
         const open = indexedDB.open(db)
         open.onerror = () => reject(open.error)
@@ -105,7 +105,7 @@ async function idbCount(page: Page, dbName: string, storeName: string): Promise<
           req.onerror = () => reject(req.error)
         }
       }),
-    [dbName, storeName],
+    { db: dbName, store: storeName },
   )
 }
 
