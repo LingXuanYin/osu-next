@@ -53,3 +53,34 @@ test('334：同一组夹具，输入扫除（释放第 0 列，先经 sweepPassi
   assert.doesNotThrow(() => r.applyInput({ column: 0, action: 'release', timeMs: T }), '输入扫除不应该抛')
   assertAllKeysAt(r, T)
 })
+
+// 334：外层长条（整数尾 1000）先开始；之后的点或长条头时刻为 1000.4，规范时刻比外层尾的规范时刻早，却在外层尾之后被调用。
+// 它的键 `time + (T - time)` 在 T 上方 1 ulp 时，外层尾（键恰为 T）就倒序。被动的点与头都取检测时刻 T2。
+const T2 = 2024.7
+const TAP_AFTER_HOLD = '64,192,500,128,0,1000:0:0:0:0:\n192,192,1000.4,1,0,0:0:0:0:'
+const HEAD_AFTER_HOLD = '64,192,500,128,0,1000:0:0:0:0:\n192,192,1000.4,128,0,1100:0:0:0:0:'
+
+function loadWith(objects: string): ManiaRuleset {
+  const r = new ManiaRuleset()
+  r.loadBeatmap(parseBeatmap(`${HEAD}${objects}\n`, { onWarning: () => {} }))
+  return r
+}
+
+test('334：mania 外层长条（整数尾）之后、分数时刻的点：一次大跳不抛，所有被动判定的记账键都是检测时刻', () => {
+  assert.notEqual(1000.4 + (T2 - 1000.4), T2, '前置条件：这组数的 `time + (T - time)` 与 T 不等，否则测不到舍入')
+  const r = loadWith(TAP_AFTER_HOLD)
+  assert.doesNotThrow(() => r.advance(T2), '一次大跳不应该抛"JudgementStack 单调性被违反"')
+  assertAllKeysAt(r, T2)
+})
+
+test('334：同一组夹具（点），输入扫除（释放第 3 列，先经 sweepPassiveBefore）不抛，记账键是输入时刻', () => {
+  const r = loadWith(TAP_AFTER_HOLD)
+  assert.doesNotThrow(() => r.applyInput({ column: 3, action: 'release', timeMs: T2 }), '输入扫除不应该抛')
+  assertAllKeysAt(r, T2)
+})
+
+test('334：mania 外层长条（整数尾）之后、分数时刻的长条头：一次大跳不抛，所有被动判定的记账键都是检测时刻', () => {
+  const r = loadWith(HEAD_AFTER_HOLD)
+  assert.doesNotThrow(() => r.advance(T2), '一次大跳不应该抛"JudgementStack 单调性被违反"')
+  assertAllKeysAt(r, T2)
+})

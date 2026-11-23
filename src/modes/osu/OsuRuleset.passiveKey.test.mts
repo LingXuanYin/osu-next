@@ -53,3 +53,25 @@ test('334：同一组夹具，输入扫除（osu 的任何输入先经 sweepPass
   assert.doesNotThrow(() => r.applyInput({ kind: 'move', timeMs: T, x: 256, y: 192 }), '输入扫除不应该抛')
   assertAllKeysAt(r, T)
 })
+
+// 334：随机构造出的转盘刻度抛错（转盘结束于分数时刻 1497.6，同批有圆圈与滑条；在 T = 2020.7 大跳即抛）。
+const TICK_T = 2020.7
+const TICK_OBJECTS = '256,192,807.0,12,0,1497.6,0:0:0:0:\n256,192,958.9,1,0,0:0:0:0:\n448,192,815.3,2,0,L|548:192,1,100,0:0:0:0:'
+
+function loadTick(): OsuRuleset {
+  const r = new OsuRuleset()
+  r.loadBeatmap(parseBeatmap(`${HEAD}${TICK_OBJECTS}\n`, { onWarning: () => {} }))
+  return r
+}
+
+test('334：osu 转盘刻度（随机构造）：一次大跳不抛，所有被动判定的记账键都是检测时刻', () => {
+  const r = loadTick()
+  assert.doesNotThrow(() => r.advance(TICK_T), '一次大跳不应该抛"JudgementStack 单调性被违反"')
+  assertAllKeysAt(r, TICK_T)
+})
+
+test('334：同一组转盘刻度夹具，输入扫除（osu 的任何输入先经 sweepPassiveBefore）不抛，记账键是输入时刻', () => {
+  const r = loadTick()
+  assert.doesNotThrow(() => r.applyInput({ kind: 'move', timeMs: TICK_T, x: 256, y: 192 }), '输入扫除不应该抛')
+  assertAllKeysAt(r, TICK_T)
+})
