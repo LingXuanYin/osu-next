@@ -75,3 +75,26 @@ test('worker 脚本取不到（Worker 脚本 404）：拒绝为 ChunkLoadError�
   assert.ok(error instanceof ChunkLoadError, '应当以 ChunkLoadError 拒绝')
   assert.equal(isChunkLoadFailure(error), true)
 })
+
+/** message 为空串的 ErrorEvent：没有可以显示的原因，和取不到脚本一样交给刷新提示（335 修复轮，判断改成 `!message`）。 */
+class EmptyMessageWorker {
+  onmessage: unknown = null
+  onerror: ((event: { message: string }) => void) | null = null
+  postMessage(): void {
+    queueMicrotask(() => this.onerror?.({ message: '' }))
+  }
+  terminate(): void {}
+}
+
+test('worker 出错但 message 为空串：同样拒绝为 ChunkLoadError，不走带空文字的「worker 出错」文案', async () => {
+  ;(globalThis as { Worker?: unknown }).Worker = EmptyMessageWorker
+  const error = await settleWithin(
+    stretchTrack({} as BaseAudioContext, fakeTrack, 1.5).then(
+      () => null,
+      (reason: unknown) => reason,
+    ),
+    5000,
+  )
+  assert.ok(error instanceof ChunkLoadError, '应当以 ChunkLoadError 拒绝')
+  assert.equal(isChunkLoadFailure(error), true)
+})
