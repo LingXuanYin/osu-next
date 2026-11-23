@@ -47,8 +47,9 @@ const MAP_ONE_CIRCLE = `${MAP_HEAD}200,200,3000,1,0\n`
 const MAP_TWO_CIRCLES = `${MAP_HEAD}200,200,3000,1,0\n230,200,3100,1,0\n`
 /** 两个开始于同一时刻 3000 ms 的圆：谱面里先写的（谱面顺序 0，即先加入）应当在上。 */
 const MAP_SAME_TIME = `${MAP_HEAD}200,200,3000,1,0\n230,200,3000,1,0\n`
-/** 八个圆，间隔 100 ms、横向每个错开 40 px，任意时刻都有好几个叠在一起。 */
-const MAP_CHURN = `${MAP_HEAD}${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `${100 + 40 * i},150,${3000 + 100 * i},1,0`).join('\n')}\n`
+/** 八个圆，间隔 1000 ms、横向每个错开 40 px（相邻两个叠在一起）。每个圆在开始前 1200 ms 出现、开始后 200 ms（`FADE_OUT_MS`）释放回池，
+ *  任一时刻至多两个在场；第 3 个圆（开始于 5000）取到的，就是第 1 个圆（开始于 3000，3200 释放）放回池的那个容器。 */
+const MAP_RECYCLE = `${MAP_HEAD}${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `${100 + 40 * i},150,${3000 + 1000 * i},1,0`).join('\n')}\n`
 /** 一条滑条（开始于 1000 ms，谱面顺序 0，头在 200,200）和一个后出现的圆（开始于 1100 ms，谱面顺序 1，在 300,300）。 */
 const MAP_SLIDER_AND_CIRCLE = `${MAP_HEAD}200,200,1000,2,0,L|400:200,1,200\n300,300,1100,1,0\n`
 
@@ -87,6 +88,13 @@ function layerNamed(stage: Container, label: string): Container {
   const found = stage.children.find((c) => c.label === label)
   assert.ok(found, `舞台上应有 ${label}`)
   return found as Container
+}
+
+/** `osu-approach` 是 RenderLayer（不是 Container）：它的绘制顺序是 `renderLayerChildren`。 */
+function approachLayerOf(stage: Container): RenderLayer {
+  const found = stage.children.find((c) => c.label === 'osu-approach')
+  assert.ok(found, '舞台上应有 osu-approach')
+  return found as unknown as RenderLayer
 }
 
 /** 圆（含滑条头）的物件容器：没有 label、可见、位置恰是 `pos`。 */
@@ -165,28 +173,54 @@ test('物件层序：同一开始时刻的两个圆，谱面里先写的（谱�
   assert.ok(layer.children.indexOf(firstNode) > layer.children.indexOf(secondNode), '同一时刻：谱面里先写的应在上（下标更大）')
 })
 
-test('物件层序：池化复用、连续取出回收几轮以后，任一帧的可见圆仍按谱面顺序排（先出现的在上）', async (t) => {
-  const { stage, renderer, ruleset } = await setup(t, MAP_CHURN)
+test('物件层序：池化复用——第 3 个圆取到的是第 1 个圆释放回池的容器；之后每一帧（含中途往回 render）可见圆与 approach 仍按谱面顺序排', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_RECYCLE)
   const transform = createOsuPlayfieldTransform(WIDTH, HEIGHT)
   const layer = layerNamed(stage, 'osu-objects')
+  const approachLayer = approachLayerOf(stage)
   const orderAt = new Map<string, number>()
   for (const c of ruleset.circleStates) {
     const p = transform.toCanvas(c.x, c.y)
     orderAt.set(`${p.x},${p.y}`, c.beatmapOrder)
   }
-  let frames = 0
-  for (let tMs = 1800; tMs <= 4800; tMs += 37) {
-    renderer.render(ruleset, tMs)
-    // 下标从小到大（从下到上）时，谱面顺序应当从大到小：后出现的在下、早出现的在上。
-    const seq = layer.children
-      .filter((k) => !k.label && k.visible)
-      .map((k) => orderAt.get(`${k.position.x},${k.position.y}`))
-    for (let i = 0; i < seq.length; i++) assert.notEqual(seq[i], undefined, `t=${tMs} 第 ${i} 个可见圆应当能对上谱面顺序`)
-    for (let i = 1; i < seq.length; i++) {
-      assert.ok(seq[i - 1]! >= seq[i]!, `t=${tMs}：可见圆的谱面顺序应当从大到小排（实际 ${seq.join(',')}）`)
-    }
-    if (seq.length > 0) frames++
+  const orderOf = (node: Container): number => {
+    const order = orderAt.get(`${node.position.x},${node.position.y}`)
+    assert.notEqual(order, undefined, `位置 (${node.position.x}, ${node.position.y}) 应当能对上谱面顺序`)
+    return order!
   }
+  // 复用的判据：同一个容器先后属于两个不同的圆。lastOwner 记每个容器最近一次属于哪个圆；
+  // reusedFrom 记每个圆第一次出现时，它取到的容器此前属于哪个圆（谱面顺序 → 谱面顺序）。
+  const lastOwner = new Map<Container, number>()
+  const reusedFrom = new Map<number, number>()
+  const frame = (tMs: number): number => {
+    renderer.render(ruleset, tMs)
+    approachLayer.sortRenderLayerChildren()
+    const shown = layer.children.filter((k) => !k.label && k.visible) as Container[]
+    const orders = shown.map(orderOf)
+    // 下标从小到大（从下到上）时，谱面顺序应当从大到小：后出现的在下、先出现的在上。
+    assert.deepEqual(orders, [...orders].sort((a, b) => b - a), `t=${tMs}：可见圆的谱面顺序应当从大到小排（实际 ${orders.join(',')}）`)
+    shown.forEach((node, i) => {
+      const order = orders[i]!
+      const prev = lastOwner.get(node)
+      if (prev !== undefined && prev !== order && !reusedFrom.has(order)) reusedFrom.set(order, prev)
+      lastOwner.set(node, order)
+    })
+    // approach：绘制顺序（`renderLayerChildren` 从小到大）里，可见的 approach 应当从小到大排（后出现的在上）。每个 approach 的父是 shakeBox，再上一层是圆的容器。
+    const approachOrders = approachLayer.renderLayerChildren
+      .filter((a) => isShown(a as Container))
+      .map((a) => orderOf((a as Container).parent!.parent!))
+    assert.deepEqual(approachOrders, [...approachOrders].sort((a, b) => a - b), `t=${tMs}：可见 approach 应当后出现的在上（实际 ${approachOrders.join(',')}）`)
+    return shown.length
+  }
+
+  let frames = 0
+  for (let tMs = 1800; tMs <= 6000; tMs += 37) if (frame(tMs) > 0) frames++
+  // 先断言池真的复用了同一个容器：第 3 个圆（谱面顺序 2）取到的，此前属于第 1 个圆（谱面顺序 0）。
+  assert.equal(reusedFrom.get(2), 0, `第 3 个圆应取到第 1 个圆释放回池的容器（实际复用记录：${JSON.stringify([...reusedFrom])}）`)
+  assert.ok(lastOwner.size < 8, `八个圆应只用到少于八个容器（实际 ${lastOwner.size} 个）`)
+  // 中途往回 render：回到第 1、2 个圆同在场的时刻（它们的容器已释放、又被重新取用），再走到结束。
+  for (let tMs = 6000; tMs >= 2900; tMs -= 250) frame(tMs)
+  for (let tMs = 2900; tMs <= 11000; tMs += 37) if (frame(tMs) > 0) frames++
   assert.ok(frames > 0, '应当有渲染到圆的帧')
 })
 
