@@ -58,7 +58,7 @@
 - 第 2 轮，1024×768，中文：靠右下角的 SY 卡夹取，完整在视口内。右缘 1019.00 px，离右边 5.00 px，期望 5 px（5·s1，s1 = 1）。
 - 第 3 轮，1920×1080，en-US，mania：1K 卡「Play with one key. / Incompatible with: 2K 3K 4K 5K 6K 7K 8K 9K 10K」；AC 角落卡「Fail if your accuracy drops too low! / Incompatible with: EZ NF PF CN」。两张都未被裁切。
 - 读数（readings.txt）：底色 rgb(23, 28, 28)（选歌页色相 176）；说明文字对底色 17.22:1，互斥标题 14.53:1，partner 文字 18.08:1。三份 readings JSON 与 03c17ee82 的逐字段相同。
-- 字节：11 张里 7 张与 V7 与之前的字节不同（抓帧时刻或动画相位的差异，没有查明原因），这 8 张我逐张 Read 过，文字、位置、夹取与芯片点亮都对。其余 4 张（r1 的 corner-zoom、ez-zoom、mu-zoom，r2 的 corner-zoom）与之前逐字节相同，沿用之前逐张读过的结论。
+- 字节：11 张里 7 张与 V7 与 03c17ee82 那一轮的字节不同（抓帧时刻或动画相位的差异，没有查明原因），这 8 张我逐张 Read 过，文字、位置、夹取与芯片点亮都对。其余 4 张（r1 的 corner-zoom、ez-zoom、mu-zoom，r2 的 corner-zoom）与 03c17ee82 那一轮逐字节相同，沿用那一轮逐张读过的结论。
 - 视觉上没有需要改的地方。边界的问题见「注意事项」。
 
 ## 受影响的 spec 面
