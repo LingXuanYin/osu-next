@@ -39,11 +39,16 @@ export interface GlobalActionRule {
 }
 
 /** 框架热键（`FrameworkActionContainer.DefaultKeyBindings`），不可改键。只登记本仓有对应功能的。 */
-export const FRAMEWORK_BINDINGS: ReadonlyMap<string, readonly Slot[]> = new Map([['cycleFrameSync', [chord('control', 'f7')]]])
+export const FRAMEWORK_BINDINGS: ReadonlyMap<string, readonly Slot[]> = new Map([
+  ['cycleFrameSync', [chord('control', 'f7')]],
+  ['cycleFrameStatistics', [chord('control', 'f11')]],
+])
 
 /** 分发顺序就是这张表的顺序：框架（Prioritised）→ general → audioControl → overlays（GlobalActionContainer.cs:35-45）。 */
 export const GLOBAL_ACTION_RULES: readonly GlobalActionRule[] = [
   { action: 'cycleFrameSync', category: 'framework', allowRepeat: false, needsReady: false },
+  // Ctrl+F11：帧统计叠层 off → Minimal → Full → off（`osu.Framework/Game.cs:423-437`，键在 `FrameworkActionContainer.cs:18`，Exact 匹配）。
+  { action: 'cycleFrameStatistics', category: 'framework', allowRepeat: false, needsReady: false },
   { action: 'toggleToolbar', category: 'general', allowRepeat: true, needsReady: false },
   { action: 'toggleGameplayMouseButtons', category: 'general', allowRepeat: false, needsReady: true },
   { action: 'toggleFpsDisplay', category: 'general', allowRepeat: false, needsReady: true },

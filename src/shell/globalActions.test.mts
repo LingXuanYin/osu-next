@@ -128,6 +128,7 @@ test('默认键：Alt+↑ 调大音量，Alt+Left/Right 切条，Ctrl+F4 静音�
     ['o', ['control', 'o'], 'toggleSettings'],
     ['f10', ['f10'], 'toggleGameplayMouseButtons'],
     ['f7', ['control', 'f7'], 'cycleFrameSync'],
+    ['f11', ['control', 'f11'], 'cycleFrameStatistics'],
     ['n', ['control', 'n'], 'toggleNotifications'],
     ['f1', ['f1'], 'musicPrev'],
     ['f5', ['f5'], 'musicNext'],
@@ -182,6 +183,19 @@ test('未就绪（intro 未完成）：只挡 OsuGame.OnPressed 里 `introScreen
     assert.equal(dispatchGlobalKey(press(physical, pressed), ctxWith({}, false), handlers), false, `${pressed.join('+')} 在 intro 门之后，未就绪不处理`)
   }
   assert.deepEqual(calls, [])
+})
+
+test('Ctrl+F11（框架 CycleFrameStatistics）：键写死、精确匹配，改键表覆盖碰不到它；Ctrl+Shift+F11、Ctrl+Alt+F11 不命中；未就绪（intro）时也处理', () => {
+  const { calls, handlers } = recorder()
+  const overrides = { [globalOverrideKey('general', 'toggleToolbar')]: [chord('control', 'f11')] } as GlobalShortcutOverrides
+  assert.equal(dispatchGlobalKey(press('f11', ['control', 'f11']), ctxWith(overrides), handlers), true)
+  assert.deepEqual(calls, ['cycleFrameStatistics'], '框架动作先于改键表里的动作，处理了就不再往下')
+  calls.length = 0
+  assert.equal(dispatchGlobalKey(press('f11', ['control', 'shift', 'f11']), ctxWith(), handlers), false)
+  assert.equal(dispatchGlobalKey(press('f11', ['control', 'alt', 'f11']), ctxWith(), handlers), false)
+  assert.deepEqual(calls, [])
+  assert.equal(dispatchGlobalKey(press('f11', ['control', 'f11']), ctxWith({}, false), handlers), true, '框架热键不等 intro 门')
+  assert.deepEqual(calls, ['cycleFrameStatistics'])
 })
 
 test('未就绪时：工具栏按钮的热键（含 F6 点唱机）、音乐热键、框架热键不归 OsuGame.OnPressed 的 intro 门管（它们在别的处理器里）', () => {
