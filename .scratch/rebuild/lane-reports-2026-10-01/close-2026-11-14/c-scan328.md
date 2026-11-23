@@ -1,138 +1,146 @@
 # 328 taiko、mania 被动判定改用游标扫描
 
 段：c-scan328。票：`.scratch/rebuild/issues/328-taiko-mania-passive-scan-cursor.md`（Status 未改，未新开票文件）。
-分支：`impl/c-scan328`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `<pruned>`（交付前核对：集成分支仍是 `<pruned>`，已是本分支祖先，无需再并）。
-提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（补 NR 短长条用例，见第 4 节）。未推送。证据目录：`c-scan328/`（同名子目录）。
+分支：`impl/c-scan328`。代码提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（NR 短长条用例）、`cb3775e59`（装载时升序检查）。门禁与 check 都在 `cb3775e59` 上跑。之后的报告与证据提交只动 `.scratch`，check 在最终 HEAD 上再跑一次。未推送。
+集成分支 `rebuild/lanes-2026-10-01` 仍是 `<pruned>`，已是本分支祖先，无需再并。
 
 ## 结论
 
-- taiko 与 mania 的 `passivePass` 不再每次整表扫：前缀游标跳过已完全判定的物件，只扫开始时刻不晚于「当前时刻 + 最大窗口」的物件；鼓卷 tick 从第一个未判定的 tick 起扫。seek、装载、释放时游标归零。
-- 判定与计分不变。等价性单测（参考实现是同一循环体逐个扫全表）全部通过；78 个场景的完整状态哈希，改前改后逐行相同。
-- 性能（Node 直跑 ruleset，同机顺序对照）：15 分钟图每次推进 taiko 253 µs → 2.18 µs，mania 88 µs → 0.59 µs。mania 改后与谱面长度无关。
-- 范围外两条：mania NR 单调性断言崩溃（基线可复现，存量）；taiko `isComplete()` 在 FL 模式下每帧 O(N)。见第 8 节。
+- taiko、mania 的 `passivePass` 改为「前缀游标 + 上界 + 鼓卷 tick 游标」。seek、装载、释放时游标归零。装载时检查物件表是否升序，以及是否有结束早于开始的转盘、鼓卷或长条；不满足则退回整表扫。
+- 判定不变。等价性单测的参考实现是同一循环体逐个扫全表，比较完整状态（计分与 hitEvents、HP、每个物件的判定与各个时刻，mania 另含判定栈），全部通过。78 个场景的状态哈希与基线逐行相同。
+- 被动扫描的工作量与谱长无关：每次推进扫描约 5 个物件，各 180 秒窗口持平。单次推进耗时（每个配置单独进程）：taiko 5 分钟 13.3 → 0.28 µs，15 分钟 247.9 → 0.49 µs；mania 5 分钟 4.5 → 0.15 µs，15 分钟 17.6 → 0.15 µs。
+- 残留不在本票：taiko 按键路径（`applyInput`）有整表循环，每次按键耗时随谱长增长（11.8 → 39.4 µs），列为范围外发现 3。
+- 范围外三条，见第 8 节。
 
 ## 1. 票面核对
 
-- 两处循环位置与票面一致：基线 `src/modes/taiko/TaikoRuleset.ts:489–534`，`src/modes/mania/ManiaRuleset.ts:583–617`。
-- 上界取最大窗口 `miss`，不取 `ok`（taiko）。强击二击的过期时刻 `firstHitTimeMs + 30` 可以早于物件开始时刻，因为 `firstHitTimeMs` 落在 `[开始 − miss, 开始 + miss]` 内；代码注释里写明了这一点。
-- 官方对照（`pinned-b11b274d`，摘录见 `c-scan328/official-excerpts.txt`）：`osu.Game/Rulesets/Scoring/HitWindows.cs:109` 的 `CanBeHit` 是 `timeOffset <= WindowFor(LowestSuccessfulHitResult())`；`ManiaModNoRelease.cs:64–69` 的尾判定是 `IsHolding && timeOffset >= 0` 时给 Perfect，与 mania NR 分支一致。
+- 循环位置与票面一致。基线（`<pruned>`）中 taiko `passivePass` 在 `src/modes/taiko/TaikoRuleset.ts:489–534`，mania 在 `src/modes/mania/ManiaRuleset.ts:583–617`。
+- 上界取最大窗口 `miss`，taiko 不取 `ok`。强击二击的过期时刻 `firstHitTimeMs + 30` 可以早于物件开始时刻，因为 `firstHitTimeMs` 落在 `[开始 − miss, 开始 + miss]` 内。代码注释里写明了这一点。
+- 点击的判定条件是 `t − 开始 > meh`：`canBeHitMania` 用 `windows.meh`（`src/modes/mania/hitWindows.ts:101–102`）。长条尾的判定窗口乘 1.5（`src/modes/mania/ManiaRuleset.ts:79`）。
+- 官方对照（`pinned-b11b274d`，摘录见 `c-scan328/official-excerpts.txt`）：`osu.Game/Rulesets/Scoring/HitWindows.cs:109` 的 `CanBeHit` 为 `timeOffset <= WindowFor(LowestSuccessfulHitResult())`；mania NR 的尾判定为 `ManiaModNoRelease.cs:64–69`。
 
 ## 2. 实现要点
 
 taiko（`src/modes/taiko/TaikoRuleset.ts`）
 - `passiveScanFrom`：`objects` 里 `isFullyResolved` 的前缀长度，只往后走。
 - 上界 `reach = t + windows.miss`，`obj.time > reach` 即 break。
-- 鼓卷 tick：`tickScanFrom`（按物件下标）记已判定前缀，`firstUnjudgedTick` 只往后走；tick 循环在 `tick.time >= t` 时 break（到期要求 `t − tick.time > hitWindowMs ≥ 0`，所以之后的 tick 都不到期）。
-- `passiveFullScan`：任一非 hit 物件 `endTime < time` 时退回整表扫（这种谱里结束可能先于开始到期，前缀与上界的论证不成立）。装载时算好。
+- 鼓卷 tick：`tickScanFrom`（按物件下标）记已判定前缀，`firstUnjudgedTick` 只往后走。tick 循环在 `tick.time >= t` 时 break，因为到期要求 `t − tick.time > hitWindowMs ≥ 0`。
+- `passiveScanNeedsFullScan(objects)`（装载时算出为 `passiveFullScan`）：表不按开始时刻升序，或有非命中物件的结束早于开始，则整表扫。
 - 循环体抽成 `passiveObject(obj, t, tickFrom)`，判定逻辑逐字不变。
 
 mania（`src/modes/mania/ManiaRuleset.ts`）
-- `passiveScanFrom`：`passiveSettled` 的前缀（tap 已判，或 hold 的头和尾都已判）。
+- `passiveScanFrom`：`passiveSettled` 的前缀（点击已判，或长条头和尾都已判）。
 - 上界 `reach = t + max(windows.miss, tailWindows.miss)`，比较量为 `tap ? time : headTime`。
-- `passiveFullScan`：任一 hold 的 `tailTime < headTime` 时整表扫。
+- `passiveScanNeedsFullScan`：比较量不升序，或长条尾早于头，则整表扫。
 - 循环体抽成 `passiveObject(o, t)`，原来的 `continue` 改为 `return`，同义。
 
-归零：`loadBeatmap`、`seekTo`（在它内部的 advance 之前）、`dispose`。
+归零：`loadBeatmap`、`seekTo`（在它内部的 advance 之前）、`dispose`。`objects` 的替换只在 `loadBeatmap` 与 `dispose`，撤销判定只在 `seekTo`（`popAbove` 的调用：taiko 在 `TaikoRuleset.ts:1084`，mania 在 `ManiaRuleset.ts:1190`，行号为 `cb3775e59`）。
+
+升序检查：本地抽查 48 次 taiko 装载（8 个种子 × 6 组 mods）和 128 次 mania 装载（4 个种子 × 4 列数 × 8 组 mods），全部升序（`c-scan328/diag-cover.txt`）。转换目前输出升序，但这一点不靠转换保证，所以装载时检查。检查只会把表交给整表扫（参考实现），不会改变结果。
 
 ## 3. 等价性测试
 
-- 新增：`src/modes/taiko/TaikoRuleset.passiveScan.test.mts`、`src/modes/mania/ManiaRuleset.passiveScan.test.mts`。夹具：`src/modes/passiveScanFixture.mts`（合成谱与玩家输入模型，确定性随机；含鼓卷、转盘、长条、同时多列、重叠）。
-- 参考实现：同一个 ruleset 实例上，把 `passivePass` 换成对全部物件逐个调用 `passiveObject`（不跳前缀、不设上界，tick 从 0 扫）。循环体是同一份，检验的是迭代范围本身。
-- 每个检查点比较完整状态：计分（含 hitEvents）、每个物件的判定与各个 `*AtMs`；mania 另比较列上的物件与判定栈。
+- 新增 `src/modes/taiko/TaikoRuleset.passiveScan.test.mts` 和 `src/modes/mania/ManiaRuleset.passiveScan.test.mts`。夹具 `src/modes/passiveScanFixture.mts`（合成谱与玩家输入模型，确定性随机，含鼓卷、转盘、长条、同时多列与重叠）。
+- 参考实现：同一个 ruleset 实例上，把 `passivePass` 换成对全部物件逐个调用 `passiveObject`，不跳前缀、不设上界，tick 从 0 扫。循环体是同一份，检验的是迭代范围本身。
+- 每个检查点比较完整状态。计分（`getScoreState()`）含 hitEvents、`health`、`hasFailed`、`failTimeMs`，再加每个物件的判定与各个 `*AtMs`；mania 另比较列上的物件与判定栈。
 - 覆盖：
-  - taiko 主用例：3 个种子 × 4 组 mods（无、SW、RX、RD）× 5 种推进（60 fps、7 ms 步长、1 ms 步长、大跨度前跳 1500 ms、回跳后再前进）。
-  - taiko 畸形转盘：手工改写解析结果（转盘结束早于开始），断言走回退且结果相同。
+  - taiko 主用例：3 个种子 × 4 组 mods（无、SW、RX、RD）× 5 种推进（60 fps、7 ms、1 ms、大跨度前跳 1500 ms、回跳后再前进）。
+  - taiko 畸形转盘：手工改写解析结果（结束早于开始），断言走回退且结果相同。
   - mania 主用例：2 个种子 × 4 列与 7 列 × 7 组 mods（无、NR、HO、IN、RD、MR、HO+NR）× 5 种推进。
-  - mania 短长条 NR：3 个种子 × 4/7 列 × NR、HO+NR × 5 种推进；长条短于 meh 窗（OD 8 时 127.5 ms）。
+  - mania 短长条 NR：3 个种子 × 4/7 列 × NR、HO+NR × 5 种推进。长条短于 meh 窗（OD 8 时 127.5 ms）。
   - mania 长条尾早于头：手工改写，断言走回退。
+  - 装载判据的单测：升序与否、转盘或长条结束的早晚（两个文件各一条）。
 - 每个主用例都断言游标确实前进过，否则用例测不到游标。
+- 存量断言的截断：主用例中 mania 有 4/140 次运行以第 8 节第 1 条的存量断言结束（都是 NR + 大跨度前跳），比较只到抛出为止，两边在同一步抛出同样的消息。taiko 主用例 0/60，NR 短长条 0/60。
 
 ## 4. 红灯
 
-人为缺陷，各自在临时分支上提交、跑单测、删除分支；没有 stash，也没有在工作树里改了再还原。
+人为缺陷在临时分支上提交，跑对应单测文件，用后删除分支。没有 stash，也没有在工作树里改了再还原。结果在 `c-scan328/red-summary.txt`，脚本是 `c-scan328/mutate.mjs` 与 `c-scan328/mutate-tick.mjs`。
 
 | 缺陷 | 位置 | 结果 |
 |---|---|---|
 | taiko 上界去掉最大窗口（`reach = t`） | `TaikoRuleset.ts` passivePass | 红：taiko 主用例（1 项） |
-| taiko seek 不归零游标 | `TaikoRuleset.ts` seekTo | 红：taiko 主用例（1 项） |
-| mania seek 不归零游标 | `ManiaRuleset.ts` seekTo | 红：mania 主用例（1 项） |
-| mania 上界收到 `t − meh`（晚端窗口） | `ManiaRuleset.ts` passivePass | 第一版测试 4/4 绿，没抓到；补「NR 短长条」用例后红（1 项） |
+| taiko seek 不归零两个游标 | `TaikoRuleset.ts` seekTo | 红：taiko 主用例（1 项） |
+| taiko seek 只漏掉 tick 游标的归零 | `TaikoRuleset.ts` seekTo | 红：taiko 主用例（1 项） |
+| taiko `firstUnjudgedTick` 游标多跳一格 | `TaikoRuleset.ts` firstUnjudgedTick | 红：taiko 主用例（1 项） |
+| mania seek 不归零游标 | `ManiaRuleset.ts` seekTo | 红：mania 主用例与 NR 短长条用例（2 项） |
+| mania 上界收到 `t − meh`（晚端窗口） | `ManiaRuleset.ts` passivePass | 红：NR 短长条用例（1 项）。第一版测试 4/4 绿，没抓到，补 NR 短长条用例后红 |
 
-第四条说明：第一版用例的长条最短 120 ms，长于 meh 窗，NR 下「头到尾之前就做尾判定」的路径从未触发，所以这个缺陷测不出来。补上 `shortHolds` 选项（默认关，默认生成的谱与哈希不变）和对应用例后，缺陷被抓到。
+第六条的说明：第一版用例的长条最短 120 ms，长于 meh 窗，NR 下「头到尾之前就做尾判定」的路径从未触发，所以这个缺陷测不出来。补上 `shortHolds` 选项（默认关，默认生成的谱与哈希不变）和对应用例后，缺陷被抓到。
 
-基线树（改前的 git 快照）上的 4 项测试也都红，但原因是 harness 调用了 `passiveObject`，基线没有这个钩子，不是行为红。行为红灯以上表为准。
+基线树（`<pruned>` 的快照）上的 4 项测试也都红，但原因是 harness 调用了 `passiveObject`，基线没有这个钩子，不是行为红。行为红灯以上表为准。
 
-## 5. 与改前的一致性
+## 5. 与改前一致
 
-- `dump.mts` 的 78 个场景（taiko、mania 的各种推进与 mods），完整状态 sha1 改前（基线树）与最终提交逐行相同（`c-scan328/dump-compare.txt`）。
-- 其中 1 个场景两边都抛出同一条存量断言（见第 8 节第 1 条），也逐行一致。
+- `dump.mts` 的 78 个场景（taiko、mania 的各种推进与 mods），完整状态的 sha1 在基线与最终提交（`cb3775e59`）上逐行相同（`c-scan328/dump-compare.txt`）。
+- 其中 1 个场景（mania 种子 1、5 列、大跨度前跳、NR）两边都在第 147 步抛出同一条存量断言，也逐行一致。
 
 ## 6. 性能
 
-同一台机器，Node 24.14.0，先基线后改后顺序跑（`bench.mts`，每次推进的中位数与 180 秒累计耗时）。末态哈希四组都相同。
+同一台机器，Node 24.14.0，每个配置单独进程（`c-scan328/bench-solo-*.jsonl`）。计时只算 `advance`，不算 `applyInput`。末态哈希基线与改后相同。
 
-| 谱 | 物件 | 推进次数 | 改前 µs/次 | 改后 µs/次 | 倍数 | 改前 180 秒（首/末，ms） | 改后 180 秒（首/末，ms） |
+| 谱 | 物件 | 推进次数 | 改前 µs/次 | 改后 µs/次 | 倍数 | 改前 首/末 180 s（ms） | 改后 首/末 180 s（ms） |
 |---|---|---|---|---|---|---|---|
-| taiko 5 分钟 | 1539 | 18001 | 13.20 | 0.26 | 51× | 156.3 / 129.9 | 2.9 / 3.0 |
-| taiko 15 分钟 | 4619 | 54001 | 253.22 | 2.18 | 116× | 3043.5 / 2664.4 | 17.7 / 23.8 |
-| mania 5 分钟 | 1527 | 18001 | 22.67 | 0.69 | 33× | 272.5 / 214.8 | 7.3 / 7.5 |
-| mania 15 分钟 | 4536 | 54001 | 88.09 | 0.59 | 149× | 1074.8 / 897.1 | 6.0 / 6.1 |
+| taiko 5 分钟 | 1539 | 18001 | 13.29 | 0.28 | 47× | 159.0 / 128.2 | 3.2 / 2.8 |
+| taiko 15 分钟 | 4619 | 54001 | 247.88 | 0.49 | 506× | 2833 / 2799.2 | 5.2 / 14.6 |
+| mania 5 分钟 | 1527 | 18001 | 4.48 | 0.15 | 30× | 53.2 / 42.9 | 1.6 / 1.5 |
+| mania 15 分钟 | 4536 | 54001 | 17.55 | 0.15 | 117× | 240.6 / 161.2 | 1.7 / 1.5 |
 
-- 改后 taiko 15 分钟仍比 5 分钟高（2.18 对 0.26 µs）。没深挖；我猜是长转盘或鼓卷压住了游标，窗口内的物件数随谱面密度增长。没查。
-- 这是 Node 直跑 ruleset 的计时，不是 Chromium 读数，不涉及工作机浏览器的快慢档。
+- 同一进程里连续跑的 bench（`bench-shared-*.jsonl`，`bench-shared-after` 是装载检查加入之前的 `3586bc3e`）数值更高，两棵树都是。比例相近，主表不用它。
+- taiko 15 分钟的末 180 秒窗口（14.6 ms，首窗 5.2 ms）没查清。单次运行的分窗诊断（`c-scan328/diag-window.txt`）里同一段是 0.30–0.33 µs/次，与前段持平，被动扫描的调用数各窗口约 5 次/次。两种测法的差别我猜来自 bench 在同一配置上连跑三次后的堆或 GC 状态，没有验证。
+- 残留的按键成本见第 8 节第 3 条。
 
 ## 7. 测试与门禁
 
-- `npm run check`（提交 `3586bc3ec`）：退出 0。
-  - 单测 9663 个：9662 通过，1 个跳过。跳过的是 `src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。
-  - `test:tools` 9/9 通过。
-  - svelte-check：0 错误，0 警告。tsc 三份配置通过。
-- 聚焦单测：文件名匹配 taiko、mania、replay、resimul、hold、judgement、passive 的 177 个文件，1689 个用例全部通过（`focused-summary.txt`、`focused-files.txt`）。
-- 远端 GPU 门禁：见第 9 节。
-- 未改 `.svelte` 或 CSS，未做截图与 impeccable 检查。
+- `npm run check`（`cb3775e59`）：退出 0。svelte-check 0 错误、0 警告。单测 9665 个，9664 通过，1 个跳过：`src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。`test:tools` 9/9。
+- 聚焦单测：文件名匹配 taiko、mania、replay、resimul、hold、judgement、passive 的 177 个文件，1691 个用例全部通过（`c-scan328/focused-summary.txt`）。
+- 远端 GPU 门禁：标签 `c-scan328-spec-r2`，提交 `cb3775e59`，清单 29 个文件（`c-scan328/manifest-328.txt`），147 个用例，unexpected 0、flaky 0、skipped 0，退出码 0（`c-scan328/gate-summary.txt`）。
+- 未改 `.svelte` 或 CSS，没有截图与 impeccable 检查。全仓 e2e 由 leader 跑。
 
 ## 8. 范围外发现
 
-1. mania NR 单调性断言崩溃（存量，基线树可复现）。
-   - 抛出：`src/modes/judgementStack.ts:88`；入栈：`src/modes/mania/ManiaRuleset.ts:1098`（基线行号）。
-   - 路径（`c-scan328/nr-throw-stack.txt`）：`applyInput` → `sweepPassiveBefore`（`ManiaRuleset.ts:580`）→ `PassiveJudgementBatch.flush`（`src/scoring/healthProcessor.ts:85`）→ `applyAndTrackNow`。
-   - 复现：mania 种子 1、5 列、大跨度前跳（每 7 步前跳 1234 ms）、NR，在第 147 步抛 `judgedAtMs=27761` 早于栈顶 `27779`。dump 中唯一的一条 THROW。
-   - 入栈时刻：`judgeTailAndBody` 用 `deliveryKeyMs(tailTime + rawOffset)` 作为 `judgedAtMs`（基线 `ManiaRuleset.ts:797`，先校验 `checkMonotonic`）。NR 分支在 `ManiaRuleset.ts:608`（基线）传 rawOffset = 0，也就是名义尾时刻。我猜撞单调性的就是这条路径，即名义尾时刻晚于、或早于栈顶的判定；没有逐条验证栈顶那条是谁入的。
-   - 官方依据：`ManiaModNoRelease.cs:64–69` 的尾判定在逐帧的 `CheckForResult` 里，用当前偏移判 `IsHolding && timeOffset >= 0`，没有时间戳单调性的约束；在官方 `osu.Game`、`osu.Game.Rulesets.Mania`、`osu.Game.Rulesets.Taiko` 下 `git grep -i monotonic` 无命中。
-   - 本票未改动这一行为，基线与改后同样抛出。
-2. taiko `isComplete()` 每次 O(N)。
-   - 实现：`src/modes/taiko/TaikoRuleset.ts:647–649`（`this.objects.every(isFullyResolved)`）。
-   - 每帧调用点：`src/modes/taiko/TaikoPlayfieldRenderer.ts:1338`，在 `updateFlashlight` 里；没有 FL 层时该函数直接返回，所以影响只在 FL 模式。
-   - 官方依据：`osu.Game/Rulesets/Scoring/JudgementProcessor.cs:206–210` 用计数器 `JudgedHits == MaxHits` 在 `Update()` 里更新 `hasCompleted`，是 O(1)。
-   - mania 的 `isComplete()`（`ManiaRuleset.ts:1222`，`judgedCount >= totalCount`）是 O(1)，不属于此条。
+1. mania NR 单调性断言崩溃（存量，基线树可复现，行号为 `<pruned>`）。
+   - 抛出：`src/modes/judgementStack.ts:88`；入栈：`src/modes/mania/ManiaRuleset.ts:1098`。调用路径（`c-scan328/nr-throw-stack.txt`）：`applyInput` → `sweepPassiveBefore`（`ManiaRuleset.ts:580`）→ `PassiveJudgementBatch.flush`（`src/scoring/healthProcessor.ts:85`）→ `applyAndTrackNow`。
+   - 复现：mania 种子 1、5 列、大跨度前跳（每 7 步前跳 1234 ms）、NR，第 147 步抛 `judgedAtMs=27761`，早于栈顶的 `27779`。
+   - 入栈时刻：`judgeTailAndBody` 用 `deliveryKeyMs(tailTime + rawOffset)`（`ManiaRuleset.ts:797`）。NR 分支传 `rawOffset = 0`（`ManiaRuleset.ts:608`），即名义尾时刻。我猜撞单调性的就是这条路径，没有验证栈顶那条是哪个判定入的。
+   - 官方依据：`ManiaModNoRelease.cs:64–69` 的尾判定在逐帧的 `CheckForResult` 里按当前偏移判 `IsHolding && timeOffset >= 0`，没有时间戳单调性的约束。在官方 `osu.Game`、`osu.Game.Rulesets.Mania`、`osu.Game.Rulesets.Taiko` 下 `git grep -i monotonic` 无命中。
+   - 本票未改动这一行为。
+2. taiko `isComplete()` 每次 O(N)，在 FL 模式下每帧调用。
+   - 实现：`src/modes/taiko/TaikoRuleset.ts:707–709`（`cb3775e59`），即 `this.objects.every(isFullyResolved)`。
+   - 每帧调用点：`src/modes/taiko/TaikoPlayfieldRenderer.ts:1338`，在 `updateFlashlight` 里。没有 FL 层时该函数直接返回，所以只在 FL 模式下每帧付这个代价。
+   - 官方依据：`osu.Game/Rulesets/Scoring/JudgementProcessor.cs:206–210`，`hasCompleted` 由计数 `JudgedHits == MaxHits` 更新，是 O(1)。
+   - mania 的 `isComplete()`（`ManiaRuleset.ts:1272`，`judgedCount >= totalCount`）是 O(1)，不属于此条。
    - 本票未改动。
+3. taiko 按键路径的整表循环（不属于被动扫描，本票不改）。
+   - `TaikoRuleset.ts`（`cb3775e59`）`applyInput` 里：`:604`（释放）、`:631`（大音符第二击）、`:641`（摇铃）、`:650`（鼓卷 tick）、`:664`（同一时刻的重复处理检查）、`:668`（普通咚、咔的目标查找）各遍历整表；`:799` 每次鼓击构造 `this.objects.map(...)` 再交给 `getMostValidObjectIndex`（列表见 `c-scan328/applyinput-loops.txt`）。
+   - 测量（`c-scan328/diag-scale.txt`，同一进程，只测按键）：5 分钟 11.75 µs/次，15 分钟 39.39 µs/次，随物件数增长。
+   - 官方依据：按键交给存活的 drawable 处理（`osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs:130` 的 `OnPressed`），判定的容器是 `ScrollingHitObjectContainer`（`osu.Game.Rulesets.Taiko/UI/TaikoPlayfield.cs:39`）。
+   - 修法是按按键时刻做局部查找。这需要另开票，由 leader 定。
 
-## 9. 远端 GPU 门禁
+## 9. ManiaRuleset.ts:1178 是否热
 
-- 清单：29 行，见 `c-scan328/manifest-328.txt`。覆盖 gameplay-four-modes、taiko 18b/18d/18g、mania 20b（两个）、20c、20d、20f、20h、20i、20j、218、22d、22k、24c（三个）、24e（两个）、25d、27-2、27-3（两个）、27-3d、302、39j、48h、48l，共 29 个文件。
-- 标签 `c-scan328-spec-r1`，提交 `3586bc3ec`，结果在工作机 `gate/` 下同名日志。
-- 结果：3 块全部通过，共 147 个用例，unexpected 0、flaky 0、skipped 0，退出码 0（`c-scan328/gate-summary.txt`）。块 1 为 50 个（12.7 分钟），块 2 为 41 个（8.7 分钟），块 3 为 56 个（18.2 分钟）。
+不热。基线行 1178 是 `recomputeHoldingState`（基线 1167）里的 `for (const o of this.objects)` 循环。它唯一的非注释调用点是 `seekTo`（基线 1151）。非测试代码里 `seekTo` 经 `performSeek`（`src/screens/gameplaySeek.ts:127`）从 `Gameplay.svelte` 的 `requestSeek()` 调用，入口是进度条与键盘 seek（`Gameplay.svelte:1791`、`:2288`；没有逐个核对这两处是否都是用户操作）。推进路径（advance、advanceNow、applyInput）不调用它。证据：`c-scan328/not-hot-recompute-holding.txt`。
 
-## 10. `ManiaRuleset.ts:1178` 是否热
+## 10. 受影响面
 
-不热。基线行 1178 是 `recomputeHoldingState`（基线 1167）里的 `for (const o of this.objects)` 循环。它唯一的非注释调用点是 `seekTo`（基线 1151）。非测试代码里 `seekTo` 经 `performSeek`（`src/screens/gameplaySeek.ts:127`）从 `Gameplay.svelte` 的 `requestSeek()` 调用，入口是进度条与键盘 seek（`Gameplay.svelte:1791`、`:2288`；没有逐个核对这两处是不是用户操作）。推进路径（advance、advanceNow、applyInput）不调用它。证据：`c-scan328/not-hot-recompute-holding.txt`。
-
-## 11. 受影响面
-
-- 代码：`TaikoRuleset`（passivePass、passiveObject、firstUnjudgedTick、loadBeatmap、seekTo、dispose）；`ManiaRuleset`（passivePass、passiveObject、loadBeatmap、seekTo、dispose）。`isComplete` 与其它方法未改。
-- 测试：新增两个单测文件与夹具；聚焦单测与 `npm run check` 全仓（见第 7 节）；远端门禁 29 行（见第 9 节）。全仓 e2e 由 leader 跑。
+- 代码：`TaikoRuleset`（passivePass、passiveObject、firstUnjudgedTick、passiveScanNeedsFullScan、loadBeatmap、seekTo、dispose）；`ManiaRuleset`（passivePass、passiveObject、passiveScanNeedsFullScan、loadBeatmap、seekTo、dispose）。`isComplete`、`applyInput` 与其它方法未改。
+- 单测：新增 `src/modes/taiko/TaikoRuleset.passiveScan.test.mts`、`src/modes/mania/ManiaRuleset.passiveScan.test.mts`，夹具 `src/modes/passiveScanFixture.mts`。
+- 聚焦单测 177 个文件，`npm run check` 全仓（见第 7 节）。
+- 门禁 29 个 spec（清单见 `c-scan328/manifest-328.txt`）：gameplay-four-modes；taiko 18b、18d、18g、39j；mania 20b（两个）、20c、20d、20f、20h、20i、20j、218、22d、22k、302、48h；24c（三个）、24e（两个）、25d、27-2、27-3（两个）、27-3d、48l。全仓 e2e 由 leader 跑。
 
 ## 证据目录 `c-scan328/`
 
 | 文件 | 内容 |
 |---|---|
-| `bench-before.jsonl`、`bench-after.jsonl` | 基准原始输出（第 6 节） |
-| `dump-before.txt`、`dump-final.txt`、`dump-compare.txt` | 78 个场景的哈希，基线与最终的对照（第 5 节） |
-| `red-summary.txt`、`mutate.mjs` | 红灯各缺陷的结果，与生成缺陷的脚本（第 4 节） |
-| `new-tests-summary.txt` | 新增用例在实现提交上的通过项 |
-| `check-summary.txt` | `npm run check` 的退出码与汇总（第 7 节） |
-| `focused-summary.txt`、`focused-files.txt` | 聚焦单测的汇总与文件列表 |
-| `manifest-328.txt`、`gate-summary.txt` | 远端门禁的清单与结果 |
+| `bench-solo-base.jsonl`、`bench-solo-final.jsonl` | 主表的基准输出（第 6 节） |
+| `bench-shared-before.jsonl`、`bench-shared-after.jsonl` | 同进程连续跑的基准（第 6 节） |
+| `diag-scale.txt`、`diag-window.txt`、`diag-cover.txt` | 按键成本与被动扫描调用数、分窗、物件种类与升序抽查、THROW 计数 |
+| `dump-before.txt`、`dump-final.txt`、`dump-compare.txt` | 78 个场景的哈希对照（第 5 节） |
+| `red-summary.txt`、`mutate.mjs`、`mutate-tick.mjs` | 红灯结果与生成缺陷的脚本（第 4 节） |
+| `new-tests-summary.txt` | 新增单测的通过项 |
+| `check-summary.txt`、`focused-summary.txt`、`focused-files.txt` | `npm run check` 与聚焦单测的汇总（第 7 节） |
+| `gate-summary.txt`、`manifest-328.txt` | 远端门禁的结果与清单（第 7、10 节） |
 | `nr-throw-stack.txt` | 第 8 节第 1 条的调用栈 |
-| `not-hot-recompute-holding.txt` | 第 10 节的热点核对 |
-| `official-excerpts.txt` | 官方源码摘录（第 1 节与第 8 节） |
+| `not-hot-recompute-holding.txt` | 第 9 节的热点核对 |
+| `applyinput-loops.txt` | 第 8 节第 3 条的循环位置 |
+| `official-excerpts.txt` | 官方源码摘录（第 1、8 节） |
