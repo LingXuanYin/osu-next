@@ -211,3 +211,9 @@ test('mod 列表与选中是否一致（编辑弹层的「使用当前 mods」�
   assert.equal(presetModsMatchSelection('osu', saved, { acronyms: [], settings: {} }), false)
   assert.equal(presetModsMatchSelection('osu', saved, { acronyms: ['HR', 'HD'], settings: {} }), true)
 })
+
+// 302：mania 的 DS 与 1K–10K 进了目录；预设里存的这些 acronym 要出行。进目录之前 `presetRowsOf` 的 `catalogue.find` 找不到，会整行丢掉。
+test('302：mania 的预设保留 DS 与键位：存进去的 acronym 都出行，名字与类型取目录', () => {
+  const preset = newModPreset({ id: 'p302', ruleset: 'mania', name: 'keys', description: '', selection: { acronyms: ['DS', '4K'], settings: {} } })
+  assert.deepEqual(presetRowsOf(preset).map((r) => [r.acronym, r.name, r.type]), [['4K', 'Four Keys', 'Conversion'], ['DS', 'Dual Stages', 'Conversion']])
+})

@@ -6,7 +6,9 @@
 //
 // **22k：难度路径上多了 HO、IN 两个物件变换**（`buildManiaBeatmapModel` 的第二个参数）：官方 `GetPlayableBeatmap` 在转谱之后施加
 // `IApplicableAfterBeatmapConversion`，难度计算读的就是变换后的物件（oracle：HO 的最大连击 242 → 137、IN 242 → 839，星级也变）。
-// NR、CS 不改物件，星级与无 mod 相同（oracle 逐行确认）。
+// NR、CS 不改物件，星级与无 mod 相同（oracle 逐行确认）。DS、1K–10K 在原生 mania 谱上也不改物件、星级与无 mod 相同
+// （官方 `ManiaKeyMod.cs:24-25`、`ManiaModDualStages.cs:30-31` 在 `IsForCurrentRuleset` 时提前返回；oracle 原生谱行逐行一致）。
+// osu! 谱转 mania 的行里它们会改物件、星级多数会变，但本仓难度代码没有转谱路径，这些行不进验收（`src/difficulty/oracle.test.mts` 的 `inAcceptance`）。
 //
 // **22c 号票：mods 的官方顺序在 mania 难度路径上只剩变速一项**（22k 之前；现在还有上面这一项）。调用方传原谱；列数是转谱时读的原谱 CS
 // （`ManiaBeatmapConverter.cs:77-80`，`buildManiaBeatmapModel`），之后的星级计算不读任何难度字段

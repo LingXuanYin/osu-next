@@ -269,3 +269,10 @@ test('nextActiveModsState：换模式时没有设置项、或被丢掉的 mod，
   // taiko 的 HD 没有设置项（`TaikoModHidden.cs` 无 SettingSource），条目不留；DT 原样。
   assert.deepEqual(next.settings, { DT: { speed_change: 1.2, adjust_pitch: false } })
 })
+
+// 302：DS 与 1K–10K 只在 mania 的面板里：换到 osu 时整行丢掉；留在 mania 时原样保留。键位之间互斥（两个以上全部移除），DS 不入组。
+test('302：换模式——mania 的 DS 与键位换到 osu 时丢掉；mania 之内保留；键位互斥时只剔键位，DS 留着', () => {
+  assert.deepEqual(convertModsForRuleset(['4K', 'DS', 'EZ'], 'osu'), ['EZ'])
+  assert.deepEqual(convertModsForRuleset(['4K', 'DS', 'EZ'], 'mania'), ['4K', 'DS', 'EZ'])
+  assert.deepEqual(convertModsForRuleset(['4K', '7K', 'DS'], 'mania'), ['DS'])
+})

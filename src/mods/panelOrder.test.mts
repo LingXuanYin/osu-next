@@ -7,7 +7,7 @@ import { challengeExclusionGroupsForRuleset, panelModsForRuleset, toggleModWithG
 
 // 49a：Mods 面板每个模式的每一栏，卡片次序 = 官方该模式 `GetModsFor(type)` 的次序（只保留本仓有的 mod）。
 // 期望值手写自 pinned-b11b274d 的 `OsuRuleset.cs:160-234`、`TaikoRuleset.cs:132-190`、`CatchRuleset.cs:112-169`、`ManiaRuleset.cs:236-307`
-// （`MultiMod` 按官方展开成它的成员，次序不变）；本仓没有的 mod（TP、CL、DS、SR、Traceable……）不在表里。
+// （`MultiMod` 按官方展开成它的成员，次序不变）；本仓没有的 mod（TP、CL、SR、Traceable……）不在表里。302 起 DS 与 1K–10K 在表里（mania 的 Conversion）。
 
 type Columns = Readonly<Record<Exclude<ModType, 'System'>, readonly string[]>>
 
@@ -36,7 +36,7 @@ const OFFICIAL: Readonly<Record<RulesetId, Columns>> = {
   mania: {
     DifficultyReduction: ['EZ', 'NF', 'HT', 'DC', 'NR'],
     DifficultyIncrease: ['HR', 'SD', 'PF', 'DT', 'NC', 'FI', 'HD', 'CO', 'FL', 'AC'],
-    Conversion: ['RD', 'MR', 'DA', 'IN', 'CS', 'HO'],
+    Conversion: ['RD', 'DS', 'MR', 'DA', 'IN', 'CS', 'HO', '1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9K', '10K'],
     Automation: ['AT', 'CN'],
     Fun: ['WU', 'WD', 'MU', 'AS'],
   },
