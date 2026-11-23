@@ -33,6 +33,20 @@ import { parkPointerOffLoaderColumn } from './loaderPointer'
 // 见该文件「修复轮 2」注释，本文件把它推广成地基级保证）。
 
 /**
+ * 329：屏上看得见的失败文字——错误通知的正文，加上打开着的确认框的内容（335 的刷新提示也走它）。
+ * 文字压成单行，按屏上出现的先后取；没有就是空数组。`waitForGameplayPlaying` 报错时用的也是它。
+ */
+export async function readGameplayNotices(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const oneLine = (el: Element): string => (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const texts = [...document.querySelectorAll('[data-testid="notification-item"][data-kind="error"] .message')].map(oneLine)
+    const dialog = document.querySelector('[data-testid="confirm-dialog"][data-open="true"] [data-testid="confirm-dialog-content"]')
+    if (dialog) texts.push(oneLine(dialog))
+    return texts.filter((text) => text.length > 0)
+  })
+}
+
+/**
  * 等到游玩组件的 `playState` 状态机真正切到 `'playing'`——`Gameplay.svelte` 的 `clock.play()`
  * （同步触发 `AudioBufferSourceNode.start()`）与 `dispatch({type:'ready'})` 前后相邻在同一段
  * 同步代码里执行，Svelte 5 的 `data-play-state={playState}` 属性更新发生在这次 JS 同步执行**之后**
