@@ -212,6 +212,9 @@ export class JukeboxPlayer {
   static readonly RESTART_CUTOFF_MS = 5000
 
   #queue: JukeboxTrack[] = []
+  /** 300：队列里已经不在库里的曲目 id。不变式：至多是当前曲目。它正在播，音源在内存里，就留着照常播；
+   *  离开它（下一首、上一首、点选别的、停止）的那一刻由 `#dropMissing` 从队列里拿掉，所以换曲永远落不到已经没有的谱面上。 */
+  #missing = new Set<string>()
   #order: number[] = []
   /** 官方 `MusicController.Shuffle` 默认 `true`（`git show pinned-b11b274d:osu.Game/Overlays/
    *  MusicController.cs` 附近一行 `public readonly BindableBool Shuffle = new BindableBool(true);`）
@@ -502,7 +505,11 @@ export class JukeboxPlayer {
     // 新表里可能指向完全不同的下标，读出一首错的"当前曲目"（这里曾经先换 order 再读，
     // 结果在缩短/重排队列时把 currentTrack 读错，被下面两条测试当场抓到）。
     const track = this.currentTrack
-    this.#queue = tracks.slice()
+    // 300：正在播的那首已经被库删掉（`retainPresent` 标记过）：留在队列末尾，它照常是当前曲目，播完或切走时再拿掉。
+    // 没有被库删掉、只是不在新列表里的（例如选歌页在筛选），照旧失去 `currentIndex`，见上面的说明。
+    const keep = track !== null && this.#missing.has(track.id) && !tracks.some((t) => t.id === track.id) ? track : null
+    this.#queue = keep ? [...tracks, keep] : tracks.slice()
+    this.#missing = new Set(keep ? [keep.id] : [])
     this.#order = this.#shuffled ? buildShuffleOrder(this.#queue.length, this.#rng) : sequentialOrder(this.#queue.length)
     this.#roundSteps = 0
     this.#currentPos = -1
@@ -511,6 +518,41 @@ export class JukeboxPlayer {
       if (queueIndex >= 0) this.#currentPos = this.#order.indexOf(queueIndex)
     }
     this.#emit()
+  }
+
+  /** 300：库已变（设置页删了谱面）之后，按库里现在的集合 id 收队列（由 `jukeboxLibrarySync.ts` 调用）。
+   *  不在库里的曲目：不是当前的，立刻拿掉；是当前的，留着，照常播完，离开它的那一刻才拿掉。顺序、当前位置与播放状态都不动。 */
+  retainPresent(present: ReadonlySet<string>): void {
+    this.#missing = new Set(this.#queue.filter((t) => !present.has(t.id)).map((t) => t.id))
+    if (this.#dropMissing()) this.#emit()
+  }
+
+  /** 300：拿掉队列里已经不在库里、又不是当前曲目的条目；顺序表与 `#currentPos` 跟着重排（当前曲目本身不会被拿掉）。返回是否动了队列。 */
+  #dropMissing(): boolean {
+    if (this.#missing.size === 0) return false
+    const currentId = this.currentTrack?.id
+    const dropped = new Set<number>()
+    this.#queue.forEach((t, i) => {
+      if (this.#missing.has(t.id) && t.id !== currentId) dropped.add(i)
+    })
+    if (dropped.size === 0) return false
+    // 旧队列下标 → 新队列下标（被拿掉的是 -1）。
+    const remap: number[] = []
+    let kept = 0
+    for (let i = 0; i < this.#queue.length; i++) remap.push(dropped.has(i) ? -1 : kept++)
+    const order: number[] = []
+    let pos = -1
+    this.#order.forEach((queueIndex, p) => {
+      const m = remap[queueIndex] ?? -1
+      if (m < 0) return
+      if (p === this.#currentPos) pos = order.length
+      order.push(m)
+    })
+    for (const i of dropped) this.#missing.delete(this.#queue[i]!.id)
+    this.#queue = this.#queue.filter((_, i) => !dropped.has(i))
+    this.#order = order
+    this.#currentPos = pos
+    return true
   }
 
   toggleShuffle(): void {
@@ -802,6 +844,7 @@ export class JukeboxPlayer {
     // 38g：官方选歌页设全局选中（`SongSelect.cs:545-563` `Beatmap.Value = …`）在租约期间被禁用。`play(id)` 在入口就返回，
     // 走到这里的只有 `ensurePlaying(新 id)`。
     if (this.#selectionLocked) return false
+    if (this.#missing.has(trackId)) return false // 300：已经不在库里，不播
     const queueIndex = this.#queue.findIndex((t) => t.id === trackId)
     if (queueIndex < 0) return false
     const orderPos = this.#order.indexOf(queueIndex)
@@ -809,6 +852,7 @@ export class JukeboxPlayer {
     this.#trackChangeDirection = 'none'
     this.#roundSteps = 0
     const track = this.#queue[queueIndex]!
+    this.#dropMissing() // 300：离开的旧当前曲目若已不在库里，此刻拿掉（`track` 已经取出，下标变了也不影响）
     void this.#startTrack(track).catch(ignoreReportedStorageFailure)
     this.#emit()
     return true
@@ -835,6 +879,7 @@ export class JukeboxPlayer {
   play(trackId: string): void {
     // 38g：必须在清 `#userPauseRequested` **之前**返回——被忽略的点选不是一次生效的「用户显式要播」。
     if (!this.#canChangeTrack()) return
+    if (this.#missing.has(trackId)) return // 300：已经不在库里，不播（也不算一次用户的显式播放请求）
     this.#userPauseRequested = false
     this.#selectAndStart(trackId)
   }
@@ -910,7 +955,8 @@ export class JukeboxPlayer {
         .catch(() => {})
     } else {
       const track = this.currentTrack
-      if (track) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
+      // 300：当前曲目已经不在库里、元素也已经拆掉（没有内存里的音源）：没有东西可以再播，不去加载（加载会静默失败）。
+      if (track && !this.#missing.has(track.id)) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
     }
   }
 
@@ -955,7 +1001,7 @@ export class JukeboxPlayer {
       return
     }
     const track = this.#queue.find((t) => t.id === trackId)
-    if (!track) return
+    if (!track || this.#missing.has(track.id)) return
     const isNewTrack = this.currentTrack?.id !== trackId
     if (this.#playing && !isNewTrack) return // `!track.IsRunning` 不成立——已经在播这首，空操作
     if (this.#userPauseRequested && !isNewTrack) return // 用户自己暂停过、且不是新曲目——保持暂停
@@ -966,6 +1012,8 @@ export class JukeboxPlayer {
   #step(direction: 1 | -1): void {
     if (!this.#canChangeTrack()) return // 38g：官方 `next()` 的 `:348`（`prev()` 的 `:244` 在 `prev()` 入口另挡）
     if (this.#queue.length === 0) return
+    // 300：队列里没有一首还在库里的（只剩已经删掉的当前曲目）：没有可以换去的曲目，原地不动（不建播放元素，不换曲）。
+    if (this.#queue.every((t) => this.#missing.has(t.id))) return
     // 洗牌模式下，走满一轮才重新洗牌——不是数组下标碰到 0/length-1 边界就洗，理由见
     // `stepOrderPosition` 头注释与 `jukebox.test.mts`「toggleShuffle 开启后…覆盖整个队列不重复」
     // 这条用例（曾经按数组边界洗牌，从中间位置开始走一整轮会在洗牌前后两段拼接处产生重复，
@@ -1004,6 +1052,7 @@ export class JukeboxPlayer {
     this.#currentPos = pos
     this.#trackChangeDirection = direction === 1 ? 'next' : 'prev'
     this.#roundSteps++
+    this.#dropMissing() // 300：离开的那首若已不在库里，此刻拿掉（下面按新的位置取曲目）
     const queueIndex = this.#order[this.#currentPos]
     const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
     if (track) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
@@ -1058,6 +1107,7 @@ export class JukeboxPlayer {
     this.#teardownElement()
     this.#playing = false
     this.#currentPos = -1
+    this.#dropMissing() // 300：没有当前曲目了，已经不在库里的那一首也拿掉
     this.#trackChangeDirection = 'none'
     this.#emit()
   }
