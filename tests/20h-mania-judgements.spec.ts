@@ -349,7 +349,7 @@ const SETTLE_MS = 0.1
 function expectedAgeMs(base: Pick<JudgedEntry, 'visibleFromMs' | 'processedMs'>, age: number): number {
   return base.visibleFromMs - base.processedMs + age + SETTLE_MS
 }
-/** 容差：实测残差远小于它（4e-13 ms）；取 0.05 ms，覆盖注释里说的音频采样定格量化（约 0.02 ms）两倍的余量。 */
+/** 容差：实测残差远小于它（4e-13 ms）；取 0.05 ms，覆盖音频采样定格量化（约 0.02 ms），留两倍余量。 */
 const AGE_TOL_MS = 0.05
 // 像素容差（逐通道最大差，0–255）。令牌色的文字核心像素与期望的差，47j 在可用构建上逐次读 annotation（`colour`，颜色用例每次写进去的「像素最接近 … 逐通道差 N」）：
 //   · 本机 `--gpu`：ANGLE D3D11，RTX 4060 Laptop（`tools/local/chromium-gpu-args.mjs` 的 Windows 支），×8 次，Good 与 Perfect 每次都是 1（共 16 个读数，没有 0、没有 ≥ 2）；
