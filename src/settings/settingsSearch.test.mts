@@ -69,7 +69,7 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     // 33 段 A：官方 General 分区排在第一位（`SettingsOverlay.cs:37`），里面是 Language 小节（`GeneralSection.cs:25-26`）。
-    ['general', 'skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics'],
+    ['general', 'skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics', 'maintenance'],
   )
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
@@ -95,6 +95,11 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'audio-volume',
       'audio-offset',
       'graphics-renderer',
+      // 300：官方 `MaintenanceSection.cs:22-33` 的小节顺序（Beatmaps、Skins、Scores、Mod Presets）；General 与 Collections 不做（票面「不做」）。
+      'maintenance-beatmaps',
+      'maintenance-skins',
+      'maintenance-scores',
+      'maintenance-mod-presets',
     ],
   )
 })
@@ -113,7 +118,7 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    59,
+    64,
     '50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1',
   )
 })
@@ -264,9 +269,10 @@ test('标题同时命中的两层：「音频」既是分区名（音频）也�
 
 test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：皮肤分区的条目（当前皮肤、导入）与谱面皮肤条目都留着；皮肤分区没有小节（字面量）', () => {
   const r = searchSettings('皮肤')
-  assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay'])
-  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap'])
-  assert.deepEqual(itemIds(r.itemVisible), ['skin-current', 'skin-import', 'beatmap-skins'])
+  // 300：维护分区的「皮肤」小节（删除全部皮肤）也命中「皮肤」，与游玩的谱面皮肤条目并列。
+  assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay', 'maintenance'])
+  assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap', 'maintenance-skins'])
+  assert.deepEqual(itemIds(r.itemVisible), ['skin-current', 'skin-import', 'beatmap-skins', 'maintenance-delete-skins'])
 })
 
 test('39l：搜「改名」「rename」「删除」命中皮肤分区的「当前皮肤」一项（下拉、改名、删除在同一块里），不命中导入项', () => {
@@ -275,6 +281,15 @@ test('39l：搜「改名」「rename」「删除」命中皮肤分区的「当�
     assert.ok(itemIds(r.itemVisible).includes('skin-current'), q)
     assert.equal(itemIds(r.itemVisible).includes('skin-import'), false, q)
   }
+})
+
+test('300：搜「delete」命中维护分区的四个删除动作（英文原文永远算进 FilterTerms）；搜「restore」命中「恢复全部隐藏难度」；搜「maintenance」命中整个维护分区', () => {
+  const del = itemIds(searchSettings('delete').itemVisible)
+  for (const id of ['maintenance-delete-beatmaps', 'maintenance-delete-skins', 'maintenance-delete-scores', 'maintenance-delete-mod-presets']) {
+    assert.ok(del.includes(id), id)
+  }
+  assert.ok(itemIds(searchSettings('restore').itemVisible).includes('maintenance-restore-hidden'))
+  assert.equal(searchSettings('maintenance').sectionVisible.maintenance, true)
 })
 
 test('空小节整块隐藏：没有任何条目命中时，小节与分区都不可见（「声像」只剩声像强度所在的小节）', () => {
