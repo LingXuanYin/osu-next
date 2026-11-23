@@ -339,11 +339,18 @@ function expectLegacyHit(j: JudgementReading, g: Geometry, centreX: number, scor
 }
 
 /**
- * 暂停态精确定格读一次。时间按音频采样定格（约 0.02 ms）；读数的起点是 `visibleFromMs`（见 `JudgedEntry`），
- * 目标在它之上再加 `SETTLE_MS`（0.1 ms），避开采样造成的边界误差。公式一律用读数自己的 `ageMs`，不用目标算：
- * 所以 `ageMs` 与目标的差可以是 起点与处理时刻之差（倒带撤销的时刻、deliveryKeyMs 的单调钳位，最多约 1 ms）加 0.1 ms。
+ * 暂停态精确定格读一次。读数的起点是 `visibleFromMs`（见 `JudgedEntry`），定格目标在它之上再加 `SETTLE_MS`（0.1 ms）。
+ * 读数的 `ageMs` 是「谱面时刻 − 处理时刻」（`processedMs`）；定格后谱面时刻就是目标加 `SETTLE_MS`，所以
+ * `ageMs − age = (visibleFromMs − processedMs) + SETTLE_MS`，`age` 是相对起点的偏移。实测（20h ×5，185 次带基准的读数）残差
+ * 最大 4e-13 ms；起点与处理时刻之差实测最大 1.1 ms（投递键晚于处理时刻的情形，见 `deliveryKeyMs`）。
  */
 const SETTLE_MS = 0.1
+/** 读数 `ageMs` 的期望（见上）：`base` 是同一次判定的起点与处理时刻。 */
+function expectedAgeMs(base: Pick<JudgedEntry, 'visibleFromMs' | 'processedMs'>, age: number): number {
+  return base.visibleFromMs - base.processedMs + age + SETTLE_MS
+}
+/** 容差：实测残差远小于它（4e-13 ms）；取 0.05 ms，覆盖注释里说的音频采样定格量化（约 0.02 ms）两倍的余量。 */
+const AGE_TOL_MS = 0.05
 // 像素容差（逐通道最大差，0–255）。令牌色的文字核心像素与期望的差，47j 在可用构建上逐次读 annotation（`colour`，颜色用例每次写进去的「像素最接近 … 逐通道差 N」）：
 //   · 本机 `--gpu`：ANGLE D3D11，RTX 4060 Laptop（`tools/local/chromium-gpu-args.mjs` 的 Windows 支），×8 次，Good 与 Perfect 每次都是 1（共 16 个读数，没有 0、没有 ≥ 2）；
 //   · 远端 `<remote-runner>`：ANGLE gl-egl，RTX 4090 D，×1 次，Good 与 Perfect 都是 1。
@@ -358,14 +365,14 @@ async function seekAndRead(page: Page, targetMs: number): Promise<JudgementReadi
 }
 
 /** 开局后在 `note` 派发一次真实按键（Perfect），再暂停；返回 Perfect 的读数起点（见 `JudgedEntry.visibleFromMs`）。 */
-async function pressPerfectThenPause(page: Page, testInfo: TestInfo, note = NOTE_A): Promise<number> {
+async function pressPerfectThenPause(page: Page, testInfo: TestInfo, note = NOTE_A): Promise<JudgedEntry> {
   const targets: PreciseActionTarget[] = [{ kind: 'key', timeMs: note, code: MANIA_KEY_CODES[0]!, key: 'd' }]
   await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: 5 })
   await pauseOnce(page)
   const perfect = (await judgedEntries(page)).find((e) => e.type === HitResult.Perfect)
   expect(perfect, '按键应当判出一条 Perfect').toBeDefined()
   expect(Math.abs(perfect!.processedMs - note), `Perfect 的处理时刻应当贴着音符时刻（偏移 ${perfect!.processedMs - note} ms）`).toBeLessThan(5)
-  return perfect!.visibleFromMs
+  return perfect!
 }
 
 // ---- 颜色 ----
@@ -434,7 +441,8 @@ test('E2E-1 内置皮肤（Argon）：Perfect 与 Miss 的位置、件 alpha、�
   await gotoSongSelect(page)
   await importOszAndStart(page, oszOf('fixture-20h-e1', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_B }]))
   const g = await geometryOf(page)
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfect = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = perfect.visibleFromMs
 
   // Perfect：0、50、150、300、600 ms 读数（件 alpha、文字 scale、位置），+800 不再显示。
   for (const age of AGES) {
@@ -446,7 +454,7 @@ test('E2E-1 内置皮肤（Argon）：Perfect 与 Miss 的位置、件 alpha、�
       throw new Error(`判定后 ${age} ms 应当有 Perfect 读数。perfectBase=${perfectBase} now=${now} readings=${JSON.stringify(list)} entries=${JSON.stringify(entries)}`)
     }
     expect.soft(j.text, `判定后 ${age} ms 的文字`).toBe('PERFECT')
-    expect.soft(Math.abs(j.ageMs - age), `判定后 ${age} ms 的 ageMs（${j.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j.ageMs - expectedAgeMs(perfect, age)), `判定后 ${age} ms 的 ageMs（${j.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectArgonHit(j, g, g.centreX[0]!, 8, `Perfect@${age}`)
   }
   expect(await seekAndRead(page, perfectBase + 800), 'Perfect 寿命 800 ms 到了，不应再有可见的判定').toEqual([])
@@ -462,7 +470,7 @@ test('E2E-1 内置皮肤（Argon）：Perfect 与 Miss 的位置、件 alpha、�
     const j = ofStage(list, 0)
     expect(j, `Miss 后 ${age} ms 应当有读数`).not.toBeNull()
     expect.soft(j!.text, `Miss 后 ${age} ms 的文字`).toBe('MISS')
-    expect.soft(Math.abs(j!.ageMs - age), `Miss 后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j!.ageMs - expectedAgeMs(missed!, age)), `Miss 后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectArgonMiss(j!, g, g.centreX[0]!, `Miss@${age}`)
   }
   expect(await seekAndRead(page, missBase + 800), 'Miss 寿命 800 ms 到了，不应再有可见的判定').toEqual([])
@@ -479,14 +487,15 @@ test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判
   await closeSettings(page)
   await importOszAndStart(page, oszOf('fixture-20h-e2', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_B }]))
   const g = await geometryOf(page, 140, 'up')
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfect = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = perfect.visibleFromMs
 
   for (const age of AGES) {
     const list = await seekAndRead(page, perfectBase + age)
     const j = ofStage(list, 0)
     expect(j, `上行：判定后 ${age} ms 应当有 Perfect 读数`).not.toBeNull()
     expect.soft(j!.text, `判定后 ${age} ms 的文字`).toBe('PERFECT')
-    expect.soft(Math.abs(j!.ageMs - age), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j!.ageMs - expectedAgeMs(perfect, age)), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectArgonHit(j!, g, g.centreX[0]!, 8, `上行 Perfect@${age}`)
   }
   expect(await seekAndRead(page, perfectBase + 800), 'Perfect 寿命 800 ms 到了，不应再有可见的判定').toEqual([])
@@ -501,7 +510,7 @@ test('E2E-2 上行（设置页切到上行）：Perfect 与 Miss 的位置（判
     const j = ofStage(list, 0)
     expect(j, `上行：Miss 后 ${age} ms 应当有读数`).not.toBeNull()
     expect.soft(j!.text, `Miss 后 ${age} ms 的文字`).toBe('MISS')
-    expect.soft(Math.abs(j!.ageMs - age), `Miss 后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j!.ageMs - expectedAgeMs(missed!, age)), `Miss 后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectArgonMiss(j!, g, g.centreX[0]!, `上行 Miss@${age}`)
   }
   // 漂移不翻：+600 ms 时 y 比 +0 ms 时大（往屏幕下方），而不是小（拔线：漂移随方向翻转 → 这里红）。
@@ -530,12 +539,13 @@ test('E2E-3a 导入皮肤（ScorePosition 300、默认名判定贴图）：中�
   // 帧图是异步解码的：第一次判定前要已经在内存里（渲染器在每帧开头催解码，见 `ensureJudgementFrames`）。
   await page.waitForTimeout(1000)
   const g = await geometryOf(page, null)
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfect = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = perfect.visibleFromMs
   for (const age of [0, 10, 60, 100, 200]) {
     const list = await seekAndRead(page, perfectBase + age)
     const j = ofStage(list, 0)
     expect(j, `判定后 ${age} ms 应当有读数`).not.toBeNull()
-    expect.soft(Math.abs(j!.ageMs - age), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j!.ageMs - expectedAgeMs(perfect, age)), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectLegacyHit(j!, g, g.centreX[0]!, 300 * 1.6, 3, `旧版@${age}`)
   }
   expect(errors, `E2E-3a 用例有页面错误:\n${errors.join('\n')}`).toEqual([])
@@ -553,12 +563,13 @@ test('E2E-3b 导入皮肤（ScorePosition 200、skin.ini 的 Hit300g 自定义�
   await importOszAndStart(page, oszOf('fixture-20h-e3b', 4, [{ column: 0, ms: NOTE_A }]))
   await page.waitForTimeout(1000)
   const g = await geometryOf(page, null)
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfect = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = perfect.visibleFromMs
   for (const age of [0, 60, 100, 150]) {
     const list = await seekAndRead(page, perfectBase + age)
     const j = ofStage(list, 0)
     expect(j, `判定后 ${age} ms 应当有读数`).not.toBeNull()
-    expect.soft(Math.abs(j!.ageMs - age), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(1.5)
+    expect.soft(Math.abs(j!.ageMs - expectedAgeMs(perfect, age)), `判定后 ${age} ms 的 ageMs（${j!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
     expectLegacyHit(j!, g, g.centreX[0]!, 200 * 1.6, 2, `自定义名@${age}`)
   }
   expect(errors, `E2E-3b 用例有页面错误:\n${errors.join('\n')}`).toEqual([])
@@ -573,7 +584,7 @@ test('E2E-4 导入皮肤没有判定贴图：回落成本仓自绘文字，位�
   await importOszAndStart(page, oszOf('fixture-20h-e4', 4, [{ column: 0, ms: NOTE_A }]))
   await page.waitForTimeout(1000)
   const g = await geometryOf(page, null)
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = (await pressPerfectThenPause(page, testInfo)).visibleFromMs
   for (const age of [0, 60, 100, 200]) {
     const list = await seekAndRead(page, perfectBase + age)
     const j = ofStage(list, 0)
@@ -596,7 +607,7 @@ test('E2E-5 倒带与快进：seek 到判定之前，读数里没有这条；从
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await importOszAndStart(page, oszOf('fixture-20h-e5', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_B }]))
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = (await pressPerfectThenPause(page, testInfo)).visibleFromMs
   const meh = (await hitWindowsOf(page)).meh
 
   // 1) 判定之后正常读一次（确认 Perfect 在栈里、可见）。
@@ -636,8 +647,8 @@ test('E2E-6 双舞台：2 舞台的谱面，每个舞台各一条，互不清掉
   expect.soft(s1!.text, '舞台 1 的文字').toBe('MISS')
   expect.soft(s0!.visible, '舞台 0 的那条应当可见').toBe(true)
   expect.soft(s1!.visible, '舞台 1 的那条应当可见').toBe(true)
-  expect.soft(Math.abs(s0!.ageMs - (NOTE_A + 200 + meh + 50 - (NOTE_A + meh))), `舞台 0 的 ageMs（${s0!.ageMs}）`).toBeLessThan(1.5)
-  expect.soft(Math.abs(s1!.ageMs - 50), `舞台 1 的 ageMs（${s1!.ageMs}）`).toBeLessThan(1.5)
+  expect.soft(Math.abs(s0!.ageMs - (NOTE_A + 200 + meh + 50 + SETTLE_MS - (NOTE_A + meh))), `舞台 0 的 ageMs（${s0!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
+  expect.soft(Math.abs(s1!.ageMs - (50 + SETTLE_MS)), `舞台 1 的 ageMs（${s1!.ageMs}）`).toBeLessThan(AGE_TOL_MS)
   expectArgonMiss(s0!, g, g.centreX[0]!, '舞台0 Miss')
   expectArgonMiss(s1!, g, g.centreX[1]!, '舞台1 Miss')
   // 舞台 0 寿命到了（800 ms 之后），舞台 1 还在：两个舞台互不清掉，也互不影响寿命。
@@ -653,7 +664,8 @@ test('同一舞台连判两条：读数只剩后一条（官方 Clear(false) 再
   await gotoSongSelect(page)
   // 列 0 的 Perfect（按键）与列 1 的被动 Miss 同在舞台 0，Miss 的判定在 Perfect 寿命之内。
   await importOszAndStart(page, oszOf('fixture-20h-e7', 4, [{ column: 0, ms: NOTE_A }, { column: 1, ms: NOTE_A + 200 }]))
-  const perfectBase = await pressPerfectThenPause(page, testInfo)
+  const perfect = await pressPerfectThenPause(page, testInfo)
+  const perfectBase = perfect.visibleFromMs
   const meh = (await hitWindowsOf(page)).meh
   expect(perfectBase).toBeLessThan(NOTE_A + 200 + meh)
   const list = await seekAndRead(page, NOTE_A + 200 + meh + 10)
