@@ -478,7 +478,9 @@ test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、�
   await page.getByTestId('settings-maintenance-delete-beatmaps').click()
   await holdConfirm(page, 900)
   await expect.poll(() => idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(0)
-  await closeSettings(page)
+  // 暂停中不在选歌页：`closeSettings` 会等选歌页出现，这里只关抽屉，等它收起来。
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
   await resume(page)
   await playSliderRound(page, 'hold')
   await page.getByTestId('results-back').click()
