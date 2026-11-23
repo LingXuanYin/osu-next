@@ -1,6 +1,6 @@
 # 334：taiko 的 `sweepPassiveBefore` 也先推投递键（封住浮点下的判定栈倒序）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：bug（判定，低概率） · **区域**：taiko 判定核心
 **来源**：2026-11-23，331 的审查发现。
@@ -26,3 +26,7 @@
 - [ ] 上面的单测通过；能构造出抛出时要先红。
 - [ ] taiko 判定、回放、resimulate 单测全绿，等价性 dump 与基线逐位一致。
 - [ ] 回归：taiko 相关 e2e。
+
+## Comments
+
+- 2026-11-24 leader 关票：并入集成分支 `f599892ad`。check 绿；远端 fb1f5f7af 上 55 个 spec 280 过、20h x10 90 过、39m x10 110 过。两轮复审：判定、计分、HP 不变，mania 计时量 12621 个运行逐位相同。视觉上只有 1 ulp 量级差异，已接受。
