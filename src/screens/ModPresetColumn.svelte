@@ -30,7 +30,7 @@
     type PresetMod,
   } from '../mods/modPresets.ts'
   import { generateId, ignoreReportedStorageFailure } from '../storage/kvStore.ts'
-  import { onLocalLibraryChanged } from '../storage/localLibraryChanged.ts'
+  import { onModPresetsChanged } from '../mods/modPresetsChanged.ts'
   import ModPresetPopover from './ModPresetPopover.svelte'
   import ModPresetRows from './ModPresetRows.svelte'
   import { untrack } from 'svelte'
@@ -72,8 +72,8 @@
     reload().catch(ignoreReportedStorageFailure)
   })
 
-  // 300：设置页的「删除全部模组预设」改了库之后，抽屉开在选歌页上时列表照新的读（不重挂载面板）。
-  $effect(() => onLocalLibraryChanged(() => reload().catch(ignoreReportedStorageFailure)))
+  // 300：设置页的「删除全部模组预设」只改预设，不走谱面库的通道：这里只重读预设列，选歌页不整体刷新，轮播不重挂载。
+  $effect(() => onModPresetsChanged(() => reload().catch(ignoreReportedStorageFailure)))
 
   $effect(() => {
     hasPresets = presets.length > 0
