@@ -99,3 +99,18 @@ test('位置：靠下边缘时翻到光标上方', () => {
   // 东南点的 y = 797.07 > 800 - 40 - 5 = 755 ⇒ 翻到上方：y = cy - dY - h，dX = d ⇒ dY = d。
   assert.ok(Math.abs(p.y - (790 - d - SIZE.h)) < 1e-9)
 })
+
+test('卸载重置：提示在显示中被卸载（键盘关面板、指针还停在卡上）后，下一次挂载不沿用上一次的内容与透明度', () => {
+  const state = new ModButtonTooltipState()
+  const at = { x: 300, y: 300 }
+  const shownAt = firstShowTime(state, 'EZ', at, 0, 600)
+  assert.ok(shownAt !== null, '前提：先让 EZ 显示出来')
+  assert.equal(state.contentAt(), 'EZ')
+  // 卸载：卡还在指针下，但组件已经没了（官方里 TooltipContainer 随浮层卸载而清空目标）
+  state.reset()
+  // 重新挂载后，指针不在任何卡上：不能再露出 EZ（之前的状态是 alpha ≈ 1，会从 1 淡出）
+  const after = state.frame(shownAt! + FRAME_MS, at, 14)
+  assert.equal(after.displayed, null)
+  assert.equal(after.alpha, 0)
+  assert.equal(state.contentAt(), null)
+})

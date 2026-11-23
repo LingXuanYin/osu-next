@@ -98,7 +98,11 @@
       raf = requestAnimationFrame(loop)
     }
     raf = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(raf)
+    // 卸载（面板关了）：状态是模块级的，不清的话下一次挂载会沿用这次的内容与透明度（键盘关面板时指针可能还停在卡上）。
+    return () => {
+      cancelAnimationFrame(raf)
+      hover.reset()
+    }
   })
 
   /** 挂到 body 上：面板的滚动容器会裁掉它；卸载时一起拿走。 */

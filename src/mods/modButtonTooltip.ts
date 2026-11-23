@@ -37,6 +37,13 @@ export class AppearIntent {
   private lastRecordedAt = Number.NEGATIVE_INFINITY
   private lastCandidate: string | null = null
 
+  /** 卸载时清掉采样与候选（官方 `TooltipContainer` 随浮层一起没了）。 */
+  reset(): void {
+    this.samples = []
+    this.lastRecordedAt = Number.NEGATIVE_INFINITY
+    this.lastCandidate = null
+  }
+
   /** 每帧调用。`alpha` 是提示当前的透明度；返回 true 表示这一帧候选可以显示。 */
   update(now: number, candidate: string | null, pointer: Point, alpha: number, radiusPx: number): boolean {
     // `findTooltipTarget` 里：候选变了（包括变成 null）就清采样（`:260-265`）。
@@ -124,6 +131,17 @@ export class ModButtonTooltipState {
   alphaAt(now: number): number {
     const t = Math.min(1, Math.max(0, (now - this.fadeStart) / FADE_MS))
     return this.fadeFrom + (this.fadeTo - this.fadeFrom) * easeOutQuint(t)
+  }
+
+  /** 卸载时调用：清掉候选、内容、透明度与采样。模块级的状态要是不清，下一次挂载会沿用旧内容、从旧透明度淡出。 */
+  reset(): void {
+    this.hovered = null
+    this.displayed = null
+    this.lastShown = null
+    this.intent.reset()
+    this.fadeFrom = 0
+    this.fadeTo = 0
+    this.fadeStart = 0
   }
 
   /** 淡出之中仍保留上一次的内容，供渲染用。 */
