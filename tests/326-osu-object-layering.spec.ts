@@ -1,7 +1,7 @@
 // 326：osu 物件层序照官方（早的在上），以及 approach circle 到物件时刻起 50 ms 淡出的端到端。
 //
 // 入口与暂停态取数同 `tests/17b-osu-play-feedback.spec.ts`（`startPlay17b`、`pauseOnce`、`seekPaused`）。
-// 读数：钩子 `window.__owVisibility()`（渲染器这一帧真正写进 Pixi 的状态）：`drawIndex` 是物件容器在物件层里的下标（大的画在上面），
+// 读数：钩子 `window.__owVisibility()`（渲染器这一帧真正写进 Pixi 的状态）：`drawIndex` 是圆的容器在物件层里的下标（大的画在上面；只有圆有），
 // `approachAlpha` 是 approach circle 的透明度；期望值用同一次读数里的 `trackTimeMs` 算，不用名义时刻。
 //
 // 先红：两条在实现之前的提交（只有测试与 `drawIndex` 读数）上都红——T1 因为物件层还是创建顺序（c1 在下），T2 因为 approach 还不淡出（S+25 读到 0.9）。
