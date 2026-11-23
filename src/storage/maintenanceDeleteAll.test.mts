@@ -105,17 +105,19 @@ test('删除全部谱面：两次键集合读取之间有一次导入，导入�
     await raw.set('c', rawSet('c'))
     await meta.set('c', metaSet('c'))
   }
-  const withImportAfterFirstRead = <T>(s: KvStore<T>): KvStore<T> => ({
-    ...s,
-    keys: async () => {
-      const keys = await s.keys()
-      if (!imported) {
-        imported = true
-        await importNewSet()
-      }
-      return keys
-    },
-  })
+  function withImportAfterFirstRead<T>(s: KvStore<T>): KvStore<T> {
+    return {
+      ...s,
+      keys: async () => {
+        const keys = await s.keys()
+        if (!imported) {
+          imported = true
+          await importNewSet()
+        }
+        return keys
+      },
+    }
+  }
   await deleteAllBeatmapSets(createLibraryStore(withImportAfterFirstRead(raw), withImportAfterFirstRead(meta)))
   // 字节还在的集合必须还有索引；只剩索引、没有字节的孤儿留给 reconcileLibrary 清。
   for (const id of await raw.keys()) assert.ok((await meta.get(id)) !== undefined, `集合 ${id} 还有字节，索引却被删了`)
