@@ -98,3 +98,15 @@ export async function deleteScore(store: ScoreStore, id: string): Promise<void> 
 export async function deleteScores(store: ScoreStore, ids: readonly string[]): Promise<void> {
   for (const id of ids) await deleteScore(store, id)
 }
+
+/**
+ * 删除全部成绩（300 设置页「删除全部成绩」，官方 `ScoreManager.Delete()`）。顺序同 `deleteScore`：先清全部记录（列表的锚点），再清全部回放；
+ * 中途失败最多留下找不到入口的悬空回放，不会出现「排行榜列出一条成绩、点开读不到回放」。
+ * 返回是否真的删掉了成绩记录（没有成绩时为 false，设置页据此给「没有可删」的提示）。
+ */
+export async function deleteAllScores(store: ScoreStore): Promise<boolean> {
+  const recordIds = await store.records.keys()
+  for (const id of recordIds) await store.records.del(id)
+  for (const id of await store.replays.keys()) await store.replays.del(id)
+  return recordIds.length > 0
+}
