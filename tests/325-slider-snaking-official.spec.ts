@@ -117,11 +117,11 @@ const PRESENT_MIN = 0.5
  */
 const EATEN_MAX = 0.25
 
-type Img = ReturnType<typeof decodePng>
+type ShotPixels = ReturnType<typeof decodePng>
 type ToImg = (xo: number, yo: number) => { x: number; y: number }
 
 /** 在 [xFrom, xTo] × 中线带里，有滑条体的采样点占比（每 osu!px 采一列、每 2 个 osu!px 采一行）。 */
-function bodyFraction(img: Img, ref: Img, toImg: ToImg, xFrom: number, xTo: number, yc: number): number {
+function bodyFraction(img: ShotPixels, ref: ShotPixels, toImg: ToImg, xFrom: number, xTo: number, yc: number): number {
   let hit = 0
   let n = 0
   for (let xo = xFrom; xo <= xTo; xo += 1) {
@@ -137,7 +137,7 @@ function bodyFraction(img: Img, ref: Img, toImg: ToImg, xFrom: number, xTo: numb
 }
 
 /** 从右往左找第一列有滑条体（占比 ≥ 0.5）的 osu 横坐标：就是体的右端（含圆头）。 */
-function rightmostBodyX(img: Img, ref: Img, toImg: ToImg, xFrom: number, xTo: number, yc: number): number {
+function rightmostBodyX(img: ShotPixels, ref: ShotPixels, toImg: ToImg, xFrom: number, xTo: number, yc: number): number {
   for (let xo = xTo; xo >= xFrom; xo -= 1) if (bodyFraction(img, ref, toImg, xo, xo, yc) >= 0.5) return xo
   return Number.NaN
 }
@@ -189,7 +189,23 @@ test('325：滑条体的蛇形出现与收回照官方（回放驱动：每个�
   await page.mouse.move(8, vp.height - 8)
   await page.keyboard.press('Space')
   await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'replayPaused')
-  await page.waitForTimeout(800)
+  // 暂停之后等舞台盒子稳定（连续两次读数相同），再等一帧画完，不靠定时等待。
+  let lastBox = ''
+  await expect
+    .poll(
+      async () => {
+        const now = await page.evaluate(() => {
+          const r = (document.querySelector('[data-testid="playfield-stage"]') as HTMLElement).getBoundingClientRect()
+          return [r.left, r.top, r.width, r.height].join(',')
+        })
+        const stable = now === lastBox
+        lastBox = now
+        return stable
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true)
+  await waitForNextRenderFrame(page)
 
   const box = await page.evaluate(() => {
     const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
@@ -230,7 +246,7 @@ test('325：滑条体的蛇形出现与收回照官方（回放驱动：每个�
     const c = toClient(xo, yo)
     return { x: Math.round(c.x - r.origin.x), y: Math.round(c.y - r.origin.y) }
   }
-  const shot = async (r: Region, name: string): Promise<Img> => {
+  const shot = async (r: Region, name: string): Promise<ShotPixels> => {
     const png = await page.screenshot({ clip: r.clip })
     save(name, png)
     return decodePng(png)
@@ -326,6 +342,12 @@ test('325：滑条体的蛇形出现与收回照官方（回放驱动：每个�
   expect.soft(Math.abs(hitEndReading.bodyAlpha - wantAlpha), `判定后 20 ms 体的 alpha ${hitEndReading.bodyAlpha}，应为 ${wantAlpha.toFixed(4)}`).toBeLessThanOrEqual(1e-3)
   const hitHeadResult = headResultOf(await readRuleset(page), SL.hit.t)
   expect.soft(hitHeadResult !== null && isHit(hitHeadResult as HitResult), '命中的滑条头已判为命中').toBe(true)
+  // 往回 seek 到 50%：段与体的 alpha 照这一刻重算，不沿用判定之后的状态（体的 40 ms、240 ms 淡出只在结束之后）。
+  await seekSettle(halfT)
+  const backReading = await readingOf(1)
+  readings.hit50Back = { t: halfT, trackTimeMs: backReading.trackTimeMs, snakeStart: backReading.snakeStart, snakeEnd: backReading.snakeEnd, bodyAlpha: backReading.bodyAlpha }
+  expect.soft(Math.abs(backReading.snakeStart - 0.5), `往回 seek 到 50%：段的起点 ${backReading.snakeStart}，应为 0.5`).toBeLessThanOrEqual(0.002)
+  expect.soft(backReading.bodyAlpha, `往回 seek 到 50%：体的 alpha ${backReading.bodyAlpha}，应为 1`).toBe(1)
 
   // 4. 折返（2 程）：最后一程（奇数）从尾端往回吃。90% 时球在第 2 程的 80% 处（离头 40 px），段是 [0, 0.2]：尾端一侧的体都吃掉了。
   const revT = SL.rev.t + 0.9 * (endOf(SL.rev) - SL.rev.t)
