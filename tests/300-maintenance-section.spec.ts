@@ -16,6 +16,8 @@ import { importSkinFileInSettingsNoSwitch } from './helpers/skinImport'
 import { buildOsz as buildSliderOsz, playSliderRound } from './helpers/results46'
 import { storedScoreIds } from './helpers/libraryFacts'
 import { installTrackTimeCapture } from './helpers/trackTime'
+import { pause, resume } from './helpers/skin39j'
+import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 
 const SET_TITLE = '300 维护分区 谱面集'
 
@@ -455,6 +457,71 @@ test('维护动作进行中：五个按钮全部置灰，动作跑完再恢复�
   await releaseStore(page)
   await expect(page.getByText('已删除全部谱面！')).toBeVisible()
   for (const id of buttons) await expect(page.getByTestId(`settings-maintenance-${id}`), `动作跑完「${id}」应当恢复`).toBeEnabled()
+  await closeSettings(page)
+  expect(errors).toEqual([])
+})
+
+test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、打完一局，成绩照常写入，结算页与选歌页都正常', async ({ page }) => {
+  // 打一局要读判定视角的音轨时间（`playSliderRound` → `waitUntilTrackTime`），钩子只在导航前装好才有。
+  await installTrackTimeCapture(page)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'maint300-pause.osz', mimeType: 'application/octet-stream', buffer: buildSliderOsz(830005) })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  await page.getByTestId('start-difficulty').first().click()
+  await waitForGameplayPlaying(page)
+  await waitUntilTrackTime(page, 1000)
+  await pause(page)
+  // 暂停时工具栏是收着的；Ctrl+T 照常（只有判定中工具栏快捷键才禁用，官方 Toolbar.cs:301-303），再从工具栏打开设置。
+  await page.keyboard.press('Control+t')
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await holdConfirm(page, 900)
+  await expect.poll(() => idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(0)
+  await closeSettings(page)
+  await resume(page)
+  await playSliderRound(page, 'hold')
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => storedScoreIds(page)).toHaveLength(1)
+  expect(errors).toEqual([])
+})
+
+test('删除全部谱面失败（存储报配额错误）：谱面还在、弹出存储失败提示，五个按钮全部恢复可点；修好以后再点一次能删掉', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSingleSet(page)
+  await openSettings(page)
+  // 只让谱面库的删除失败（配额类错误走正常的存储失败提示）；数一下失败了几次，好知道动作真的跑到了失败那一步。
+  await page.evaluate(() => {
+    const w = window as Window & { __maint300Failures?: number; __maint300RestoreDelete?: () => void }
+    w.__maint300Failures = 0
+    const proto = IDBObjectStore.prototype
+    const original = proto.delete
+    proto.delete = function (this: IDBObjectStore, query: IDBValidKey | IDBKeyRange): IDBRequest<undefined> {
+      if (this.name === 'beatmapsets') {
+        w.__maint300Failures = (w.__maint300Failures ?? 0) + 1
+        throw new DOMException('injected quota failure', 'QuotaExceededError')
+      }
+      return original.call(this, query)
+    }
+    w.__maint300RestoreDelete = () => {
+      proto.delete = original
+    }
+  })
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await holdConfirm(page, 900)
+  await expect.poll(() => page.evaluate(() => (window as Window & { __maint300Failures?: number }).__maint300Failures ?? 0)).toBeGreaterThan(0)
+  await expect(page.getByText('存储空间不足，数据没有保存下来')).toBeVisible()
+  expect(await idbCount(page, 'osu-web-library', 'beatmapsets'), '失败时一条都没删掉').toBe(1)
+  const buttons = ['restore-hidden', 'delete-beatmaps', 'delete-skins', 'delete-scores', 'delete-mod-presets'] as const
+  for (const id of buttons) await expect(page.getByTestId(`settings-maintenance-${id}`), `失败后「${id}」应当恢复可点`).toBeEnabled()
+
+  await page.evaluate(() => (window as Window & { __maint300RestoreDelete?: () => void }).__maint300RestoreDelete?.())
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('已删除全部谱面！')).toBeVisible()
+  await expect.poll(() => idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(0)
   await closeSettings(page)
   expect(errors).toEqual([])
 })
