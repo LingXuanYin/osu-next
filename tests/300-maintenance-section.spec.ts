@@ -15,6 +15,7 @@ import { waitForConfirmDialogSettled } from './helpers/motion118'
 import { importSkinFileInSettingsNoSwitch } from './helpers/skinImport'
 import { buildOsz as buildSliderOsz, playSliderRound } from './helpers/results46'
 import { storedScoreIds } from './helpers/libraryFacts'
+import { installTrackTimeCapture } from './helpers/trackTime'
 
 const SET_TITLE = '300 维护分区 谱面集'
 
@@ -263,6 +264,8 @@ test('删除全部模组预设：没有预设时给「没有可删」提示；�
 })
 
 test('删除全部成绩：真实打一局到结算页、回选歌页，然后删全部成绩：成绩记录与回放都清空，选歌页不重挂载', async ({ page }) => {
+  // 打一局要读判定视角的音轨时间（`playSliderRound` → `waitUntilTrackTime`），钩子只在导航前装好才有。
+  await installTrackTimeCapture(page)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: 'maint300-score.osz', mimeType: 'application/octet-stream', buffer: buildSliderOsz(830003) })
