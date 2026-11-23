@@ -14,6 +14,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { waitUntilTrackTime } from './helpers/gameplayReady'
 import { buildOsz17b, pressKeyInPageAt, readRuleset, startPlay17b } from './helpers/osu17b-fixtures'
+import { isHit } from '../src/scoring/hitResult.ts'
 
 // CS 5（半径 32 osu!px）：c1 与 c2 相距约 44 px，两圆重叠；AR 5（preempt 1200 ms）；OD 5。
 const MAP = {
@@ -93,39 +94,42 @@ test('物件层序：两个重叠的圆，先出现的（c1）画在上面；c1 
   const p = toClient(MAP.c1.x, MAP.c1.y)
   await page.mouse.move(p.x, p.y)
   await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: MAP.c1.t, maxOvershootMs: 25, maxRetries: 10, seekBackMs: 120 })
-  await waitUntilTrackTime(page, MAP.c2.t + 60)
-  await pauseOnce(page)
-  const brief = await readRuleset(page)
-  const c1 = brief.circles.find((c) => c.time === MAP.c1.t)
-  expect(c1, 'c1 应在谱面里').toBeTruthy()
-  expect(c1!.judgedAtMs, 'c1 应已判定（按下命中）').not.toBeNull()
+  // 命中之后的读数全部实时取、不倒带：seek 会按没有这一下的输入重算，命中就丢了（实测：倒带后 c1 变成 miss）。
+  const judgedAt = (await readRuleset(page)).circles.find((c) => c.time === MAP.c1.t)?.judgedAtMs ?? null
+  expect(judgedAt, 'c1 应已判定（按下命中）').not.toBeNull()
+  // 截图（OW_ARTIFACT_DIR 存在时写入）的方框：两圆之间。
+  const centre = toClient(170, 130)
+  const clip = { x: centre.x - 110, y: centre.y - 110, width: 220, height: 220 }
+  const dir = process.env.OW_ARTIFACT_DIR
+  if (dir) fs.mkdirSync(dir, { recursive: true })
 
   for (const dt of [16, 50]) {
-    await seekPaused(page, c1!.judgedAtMs! + dt)
+    await waitUntilTrackTime(page, judgedAt! + dt)
+    const result = (await readRuleset(page)).circles.find((c) => c.time === MAP.c1.t)?.result ?? null
+    expect(result !== null && isHit(result), `命中后 +${dt} ms：c1 应仍是命中（读到 result=${result}）`).toBe(true)
     const snap = await readVisibility(page)
     const top = circleAt(snap, MAP.c1.t)
     const under = circleAt(snap, MAP.c2.t)
     expect(top.drawIndex, `c1 的 drawIndex（命中后 +${dt} ms）`).toBeDefined()
     expect(under.drawIndex, `c2 的 drawIndex（命中后 +${dt} ms）`).toBeDefined()
     expect(top.drawIndex!, `命中后 +${dt} ms：c1（早的）应画在 c2 之上，即下标更大`).toBeGreaterThan(under.drawIndex!)
+    // 实时帧（不暂停、不倒带）：命中后 +16 ms 时 c2 的 approach 圈还压在已命中的 c1 上；文件名带读数里的轨道时刻。
+    if (dir && dt === 16) {
+      fs.writeFileSync(path.join(dir, `c2-approach-over-hit-c1-t${Math.round(snap.trackTimeMs)}.png`), await page.screenshot({ clip }))
+    }
   }
-  // 截图留给人看（OW_ARTIFACT_DIR 存在时写入）：t=1800 时 c2 的 approach 圈应压在 c1 的圈身上；t=2600 时 c2 已释放，不该留残影。
-  const dir = process.env.OW_ARTIFACT_DIR
+  // 倒回 1800 取 c2 命中前的对照帧（放在所有命中状态的读数之后）。
   if (dir) {
-    fs.mkdirSync(dir, { recursive: true })
-    const centre = toClient(170, 130)
-    const clip = { x: centre.x - 110, y: centre.y - 110, width: 220, height: 220 }
+    await pauseOnce(page)
     await seekPaused(page, 1800)
     fs.writeFileSync(path.join(dir, 'c2-approach-over-c1-t1800.png'), await page.screenshot({ clip }))
-    await seekPaused(page, 2600)
-    fs.writeFileSync(path.join(dir, 'after-release-t2600.png'), await page.screenshot({ clip }))
   }
   expect(errors).toEqual([])
 })
 
 test('approach circle：到物件时刻 S 起 50 ms 线性淡到 0（不按的圆，暂停态逐点读）', async ({ page }) => {
   const errors = collectPageErrors(page)
-  await startPlay17b(page, buildOsz17b(mapText(), 'layer326.osu', 15000), 'layer326')
+  const { toClient } = await startPlay17b(page, buildOsz17b(mapText(), 'layer326.osu', 15000), 'layer326')
   await pauseOnce(page)
   for (const dt of [0, 25, 49, 50, 100]) {
     await seekPaused(page, MAP.late.t + dt)
@@ -138,11 +142,15 @@ test('approach circle：到物件时刻 S 起 50 ms 线性淡到 0（不按的�
     expect(o.approachAlpha, `S+${d.toFixed(1)} 时 approach 的 alpha`).toBeCloseTo(want, 6)
   }
   expect(errors).toEqual([])
-  // 截图留给人看（OW_ARTIFACT_DIR 存在时写入）。
+  // 截图留给人看（OW_ARTIFACT_DIR 存在时写入）：S-25、S、S+25、S+50 四帧，裁到 late 圆附近（同一个 140 px 方框）。
   const dir = process.env.OW_ARTIFACT_DIR
   if (dir) {
     fs.mkdirSync(dir, { recursive: true })
-    await seekPaused(page, MAP.late.t + 25)
-    fs.writeFileSync(path.join(dir, 'approach-fade-s25.png'), await page.screenshot())
+    const lateCentre = toClient(MAP.late.x, MAP.late.y)
+    const clip = { x: lateCentre.x - 70, y: lateCentre.y - 70, width: 140, height: 140 }
+    for (const d of [-25, 0, 25, 50]) {
+      await seekPaused(page, MAP.late.t + d)
+      fs.writeFileSync(path.join(dir, `approach-fade-${d >= 0 ? '+' : ''}${d}.png`), await page.screenshot({ clip }))
+    }
   }
 })
