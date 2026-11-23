@@ -3,9 +3,11 @@
 // 期望值来源（独立于产品代码写一遍）：官方 pinned-b11b274d 的
 //   · 延迟 220 ms、半径 20 单位（`TooltipContainer.cs:38`、`:44`）；
 //   · 淡入淡出各 200 ms OutQuint（`ModButtonTooltip.cs:51-52`）；
-//   · 互斥行「Incompatible with:」与「Compatible with all mods」（`IncompatibilityDisplayingTooltip.cs:37`、`:57`）。
+//   · 互斥行「Incompatible with:」与「Compatible with all mods」（`IncompatibilityDisplayingTooltip.cs:37`、`:57`）；
+//   · 右边界留 5 单位（`TooltipContainer.cs` 的 `computeMouseTooltipPosition`，`:106-143`）。
 // 时序用页面里的 rAF 记录器量：pointerover 的 performance.now() 与提示可见的 rAF 时刻在同一时基上，不在 Node 侧轮询。
 // 本 spec 的时序断言要在远端 GPU 机上看；工作机的软件渲染只用来看功能。
+// 语言：缺省跑 zh-CN（playwright.config.ts），英文原文用 `en-US` 的嵌套块单独断言。
 
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
@@ -18,17 +20,24 @@ import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 
 const SET_TITLE = '308 mod tooltip'
 const VERSION = '308-osu'
-// 本 spec 在默认语言（zh）下跑；英文原文由 `modDescriptions.test.mts` 逐条对官方核对。
+// 缺省语言（zh-CN）的断言文字；英文原文由 `modDescriptions.test.mts` 逐条对官方核对，这里再在 en-US 下断言一次。
 const EZ_DESCRIPTION_ZH = '圆圈更大，血量消耗更宽松，所需准确率更低，还有额外的生命！'
 const PARTNERS_LABEL_ZH = '与以下 mod 互斥：'
 const ALL_COMPATIBLE_ZH = '与所有 mod 兼容'
+const EZ_DESCRIPTION_EN = 'Larger circles, more forgiving HP drain, less accuracy required, and extra lives!'
+const PARTNERS_LABEL_EN = 'Incompatible with:'
+const ALL_COMPATIBLE_EN = 'Compatible with all mods'
 
 /** 220 ms 延迟、16 ms 一帧、采样粒度 22 ms：允许的上下沿。 */
 const APPEAR_LOW_MS = 210
 const APPEAR_HIGH_MS = 280
+/** 淡出 200 ms：第一个不可见的采样不早于 190 ms（下界防止淡出被压成瞬时切换），不晚于 260 ms。 */
+const FADE_LOW_MS = 190
 const FADE_HIGH_MS = 260
 /** 官方 `TooltipContainer.AppearRadius`（`TooltipContainer.cs:44`），单位 = 选歌页的 u。 */
 const OFFICIAL_APPEAR_RADIUS_UNITS = 20
+/** 官方右边界留 5 单位（`computeMouseTooltipPosition`）。 */
+const OFFICIAL_EDGE_MARGIN_UNITS = 5
 
 type Sample = { readonly t: number; readonly alpha: number; readonly visible: boolean }
 
@@ -109,6 +118,11 @@ async function centreOf(page: Page, testid: string): Promise<{ x: number; y: num
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, box }
 }
 
+/** 选歌页的单位 u（CSS px）：提示的半径、边距都以它为单位。 */
+async function unitOf(page: Page): Promise<number> {
+  return Number.parseFloat(await page.getByTestId('song-select').evaluate((el) => getComputedStyle(el).getPropertyValue('--ss-u')))
+}
+
 test.describe('308 mod 卡悬停提示', () => {
   test.beforeEach(async ({ page }) => {
     await openModsOnOsu(page)
@@ -148,10 +162,8 @@ test.describe('308 mod 卡悬停提示', () => {
 
   test('停留中光标移出 20 单位半径：计时重置，之后要再停满 220 ms', async ({ page }) => {
     const { x, y, box } = await centreOf(page, 'mod-chip-ez')
-    // 半径按页面的单位算（官方 AppearRadius = 20 单位，`TooltipContainer.cs:44`），移出一步取 1.5 倍半径；
-    // 卡的半宽要够装下这一步（否则光标离开了卡，测的就不是「半径之外重置」）。
-    const u = Number.parseFloat(await page.getByTestId('song-select').evaluate((el) => getComputedStyle(el).getPropertyValue('--ss-u')))
-    const radius = OFFICIAL_APPEAR_RADIUS_UNITS * u
+    // 半径按页面的单位算，移出一步取 1.5 倍半径；卡的半宽要够装下这一步（否则光标离开了卡，测的就不是「半径之外重置」）。
+    const radius = OFFICIAL_APPEAR_RADIUS_UNITS * (await unitOf(page))
     const step = Math.min(radius * 1.5, box.width / 2 - 2)
     expect(step, `卡的半宽 ${box.width / 2} 要大过半径 ${radius.toFixed(1)}`).toBeGreaterThan(radius + 1)
     await resetSamples(page)
@@ -165,7 +177,7 @@ test.describe('308 mod 卡悬停提示', () => {
     expect(shownAt - lastMove, '最后一次移动之后再停满 220 ms 才弹').toBeGreaterThanOrEqual(APPEAR_LOW_MS)
   })
 
-  test('离开卡片：200 ms 内淡出到 0', async ({ page }) => {
+  test('离开卡片：200 ms 内淡出到 0（下界 190 ms，不是瞬时切换）', async ({ page }) => {
     const { x, y } = await centreOf(page, 'mod-chip-ez')
     await page.mouse.move(x, y)
     await expect.poll(async () => (await readSamples(page)).samples.some((s) => s.visible), { timeout: 2_000 }).toBe(true)
@@ -181,11 +193,12 @@ test.describe('308 mod 卡悬停提示', () => {
     const { samples, moves } = await readSamples(page)
     const leftAt = moves[moves.length - 1]!.t
     const hidden = samples.find((s) => !s.visible)!
+    expect(hidden.t - leftAt, '淡出时长').toBeGreaterThanOrEqual(FADE_LOW_MS)
     expect(hidden.t - leftAt, '淡出时长').toBeLessThanOrEqual(FADE_HIGH_MS)
     expect(samples.some((s) => s.alpha > 0 && s.alpha < 1), '淡出中途透明度在 0 与 1 之间（不是硬切）').toBe(true)
   })
 
-  test('EZ 的互斥行列出 HR、DA；说明文字与标题行是当前语言的译文', async ({ page }) => {
+  test('EZ 的互斥行列出 HR、DA；说明文字与标题行是当前语言的译文（zh）', async ({ page }) => {
     const { x, y } = await centreOf(page, 'mod-chip-ez')
     await page.mouse.move(x, y)
     await expect(page.getByTestId('mod-button-tooltip')).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
@@ -195,48 +208,12 @@ test.describe('308 mod 卡悬停提示', () => {
     expect(partners).toEqual(expect.arrayContaining(['HR', 'DA']))
   })
 
-  test('没有互斥对象的 mod（MU）：显示「Compatible with all mods」，不列图标', async ({ page }) => {
+  test('没有互斥对象的 mod（MU）：标题行是「与所有 mod 兼容」（zh），不列徽章', async ({ page }) => {
     const { x, y } = await centreOf(page, 'mod-chip-mu')
     await page.mouse.move(x, y)
     await expect(page.getByTestId('mod-button-tooltip')).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
     await expect(page.getByTestId('mod-button-tooltip-label')).toHaveText(ALL_COMPATIBLE_ZH)
     await expect(page.getByTestId('mod-button-tooltip-partner')).toHaveCount(0)
-  })
-
-  test('靠右下边缘：提示整个落在视口之内（夹取或翻到上方）', async ({ page }) => {
-    const viewport = page.viewportSize()!
-    // 先把卡列滚到底，让右下角的卡露出来；之后不再滚动，选中的卡的坐标才不会过期。
-    // 在视口里、右下角最靠外的一张卡上取点：点取在卡的右下四分之一处，并且 elementFromPoint 命中的确实是这张卡
-    //（卡有圆角，角上最外的像素可能不属于卡；滚动容器的裁切也可能盖住卡的一部分）。
-    await page.getByTestId('mod-chips-scroll').evaluate((el) => {
-      el.scrollTop = el.scrollHeight
-    })
-    const chips = page.locator('[data-testid^="mod-chip-"]')
-    let target: { testid: string; x: number; y: number; score: number } | null = null
-    for (let i = 0; i < (await chips.count()); i++) {
-      const chip = chips.nth(i)
-      const box = await chip.boundingBox()
-      if (box === null) continue
-      const testid = (await chip.getAttribute('data-testid'))!
-      const x = box.x + box.width * 0.75
-      const y = box.y + box.height * 0.75
-      if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) continue
-      const hit = await page.evaluate(
-        ({ x, y, testid }) => document.elementFromPoint(x, y)?.closest('[data-testid^="mod-chip-"]')?.getAttribute('data-testid') === testid,
-        { x, y, testid },
-      )
-      const score = box.x + box.width + box.y + box.height
-      if (hit && (target === null || score > target.score)) target = { testid, x, y, score }
-    }
-    expect(target, '视口里找得到命中的卡').not.toBeNull()
-    await page.mouse.move(target!.x, target!.y)
-    const tip = page.getByTestId('mod-button-tooltip')
-    await expect(tip, `在 ${target!.testid} 上停满之后应出现`).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
-    const box = await tip.boundingBox()
-    expect(box!.x).toBeGreaterThanOrEqual(0)
-    expect(box!.y).toBeGreaterThanOrEqual(0)
-    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 0.5)
-    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 0.5)
   })
 
   test('面板关闭时提示随卡片一起卸载，不留在 body 上', async ({ page }) => {
@@ -246,5 +223,90 @@ test.describe('308 mod 卡悬停提示', () => {
     await page.mouse.move(5, 5)
     await page.getByTestId('footer-mods').click()
     await expect(page.getByTestId('mod-button-tooltip')).toHaveCount(0)
+  })
+
+  test('键盘关面板、指针还停在卡上：重开之后不露出上一次的内容', async ({ page }) => {
+    // 回归守卫。它不证明卸载时的 reset：去掉 reset 的变异下这条仍绿，因为 Chromium 在浮层变 inert 时就派发了 pointerleave，
+    // 旧状态在卸载前已经淡完。reset 的语义由单测（modButtonTooltip.test.mts「卸载重置」）证明。
+    const { x, y } = await centreOf(page, 'mod-chip-ez')
+    await page.mouse.move(x, y)
+    await expect(page.getByTestId('mod-button-tooltip')).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
+    // 用键盘关：聚焦关闭钮再回车，指针不动（还在 EZ 卡上）
+    await page.getByTestId('footer-mods-close').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('mods-overlay')).toHaveCount(0, { timeout: 5_000 })
+    // 指针挪到页脚的开关上再重开：此刻指针不在任何卡上
+    await page.mouse.move(5, 5)
+    await page.getByTestId('footer-mods').click()
+    await expect(page.getByTestId('mods-overlay')).toHaveAttribute('data-motion', 'open', { timeout: 5_000 })
+    await resetSamples(page)
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    const { samples } = await readSamples(page)
+    expect(samples.filter((s) => s.visible), '重开之后 300 ms 内不该有提示露出（旧内容不能从旧透明度淡出）').toHaveLength(0)
+  })
+
+  test.describe('英文（en-US）', () => {
+    test.use({ locale: 'en-US' })
+
+    test('EZ 的说明是官方英文原文，互斥标题是 Incompatible with:，列出 HR、DA', async ({ page }) => {
+      const { x, y } = await centreOf(page, 'mod-chip-ez')
+      await page.mouse.move(x, y)
+      await expect(page.getByTestId('mod-button-tooltip')).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
+      await expect(page.getByTestId('mod-button-tooltip-description')).toHaveText(EZ_DESCRIPTION_EN)
+      await expect(page.getByTestId('mod-button-tooltip-label')).toHaveText(PARTNERS_LABEL_EN)
+      const partners = await page.getByTestId('mod-button-tooltip-partner').allTextContents()
+      expect(partners).toEqual(expect.arrayContaining(['HR', 'DA']))
+    })
+
+    test('MU 没有互斥：Compatible with all mods', async ({ page }) => {
+      const { x, y } = await centreOf(page, 'mod-chip-mu')
+      await page.mouse.move(x, y)
+      await expect(page.getByTestId('mod-button-tooltip')).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
+      await expect(page.getByTestId('mod-button-tooltip-label')).toHaveText(ALL_COMPATIBLE_EN)
+    })
+  })
+
+  test.describe('靠右边缘夹取（1024×768，卡列贴右缘）', () => {
+    test.use({ viewport: { width: 1024, height: 768 } })
+
+    test('右边界夹到视口减 5 单位；前提（光标 + 宽度越过边界）不成立就报错，不静默通过', async ({ page }) => {
+      const viewport = page.viewportSize()!
+      // 先把卡列滚到底，让右下角的卡露出来；之后不再滚动，选中的卡的坐标才不会过期。
+      // 点取在卡的右下四分之一处，且 elementFromPoint 命中的确实是这张卡（卡有圆角，角上最外的像素可能不属于卡）。
+      await page.getByTestId('mod-chips-scroll').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      const chips = page.locator('[data-testid^="mod-chip-"]')
+      let target: { testid: string; x: number; y: number; score: number } | null = null
+      for (let i = 0; i < (await chips.count()); i++) {
+        const chip = chips.nth(i)
+        const box = await chip.boundingBox()
+        if (box === null) continue
+        const testid = (await chip.getAttribute('data-testid'))!
+        const x = box.x + box.width * 0.75
+        const y = box.y + box.height * 0.75
+        if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) continue
+        const hit = await page.evaluate(
+          ({ x, y, testid }) => document.elementFromPoint(x, y)?.closest('[data-testid^="mod-chip-"]')?.getAttribute('data-testid') === testid,
+          { x, y, testid },
+        )
+        const score = box.x + box.width + box.y + box.height
+        if (hit && (target === null || score > target.score)) target = { testid, x, y, score }
+      }
+      expect(target, '视口里找得到命中的卡').not.toBeNull()
+      await page.mouse.move(target!.x, target!.y)
+      const tip = page.getByTestId('mod-button-tooltip')
+      await expect(tip, `在 ${target!.testid} 上停满之后应出现`).toHaveCSS('visibility', 'visible', { timeout: 2_000 })
+      const box = await tip.boundingBox()
+      const margin = OFFICIAL_EDGE_MARGIN_UNITS * (await unitOf(page))
+      // 前提：不夹的话提示会越过右边界。光标 x 加上宽度已经超过 视口宽 − 5u，未夹取的右缘必然越过（夹取只会往左挪）。
+      const precondition = target!.x + box!.width > viewport.width - margin
+      expect(precondition, `前提不成立（光标 ${target!.x.toFixed(1)} + 宽 ${box!.width.toFixed(1)} 没有越过 ${(viewport.width - margin).toFixed(1)}）：这张卡在此布局下测不到夹取，换一张或换视口`).toBe(true)
+      // 结果：夹到右边界恰好留 5 单位（不是只要「在视口里」就算过）
+      expect(Math.abs(box!.x + box!.width - (viewport.width - margin)), `右缘 ${(box!.x + box!.width).toFixed(2)}`).toBeLessThanOrEqual(0.5)
+      expect(box!.x).toBeGreaterThanOrEqual(0)
+      expect(box!.y).toBeGreaterThanOrEqual(0)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 0.5)
+    })
   })
 })
