@@ -218,7 +218,10 @@
     tipPlacement = { left, top }
   })
 
+  /** 挂到 body 上。`--ov-*` 的色相按元素自己的 `data-theme` 代入：挂出去要把屏幕的 data-theme 带过去，否则落在 :root 的主菜单色相上（见 ModButtonTooltip）。 */
   function toBody(node: HTMLElement): { destroy: () => void } {
+    const theme = node.parentElement?.closest<HTMLElement>('[data-theme]')?.dataset.theme
+    if (theme !== undefined) node.dataset.theme = theme
     document.body.append(node)
     return { destroy: () => node.remove() }
   }
@@ -590,7 +593,7 @@
     gap: calc(var(--mp-u) * 7);
     padding: calc(var(--mp-u) * 10);
     border-radius: calc(var(--mp-u) * 7);
-    background: var(--surface-1);
+    background: var(--ov-background6);
     color: var(--text-primary);
     box-shadow: var(--shadow-md);
     pointer-events: none;
