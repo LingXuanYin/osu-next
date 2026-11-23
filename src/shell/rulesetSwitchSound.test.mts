@@ -32,3 +32,12 @@ test('取消订阅后不再发', () => {
   setGlobalRuleset('catch')
   assert.equal(plays, 0)
 })
+
+test('回调拿到的是切到的新模式（压低音乐的时长按它定：mania 750、其余 500）', () => {
+  const seen: string[] = []
+  const unsub = subscribeRulesetSwitchSound((next) => seen.push(next))
+  setGlobalRuleset('mania')
+  setGlobalRuleset('osu')
+  assert.deepEqual(seen, ['mania', 'osu'])
+  unsub()
+})

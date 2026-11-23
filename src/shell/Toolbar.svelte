@@ -30,6 +30,7 @@
   import ToolbarClock from './ToolbarClock.svelte'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
   import { inQuint, linearEase, outElasticQuarter, outQuad, outQuint } from '../design/officialEasing.ts'
+  import { audioManager } from '../audio/AudioManager.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import type { RulesetId } from '../beatmap/types.ts'
   import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
@@ -160,7 +161,11 @@
   })
 
   onMount(() => {
-    const unsubSound = subscribeRulesetSwitchSound(() => uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' }))
+    const unsubSound = subscribeRulesetSwitchSound((next) => {
+      uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' })
+      // 官方 `ToolbarRulesetSelector.cs:137-138`：换模式后压低音乐，mania 的采样更长取 750 ms，其余 500 ms；释放时长为 0（立即回到原音量）。
+      audioManager.duckMusicMomentarily(next === 'mania' ? 750 : 500, { duckDuration: 0 })
+    })
     const handleRulesetHotkey = (e: KeyboardEvent): void => {
       if (!e.ctrlKey || e.repeat || rulesetLocked) return
       const hit = rulesetHotkey(e.code)
