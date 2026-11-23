@@ -83,7 +83,7 @@
     playfieldLayerShown: boolean
     /** 327：playfield 还在追音轨（落后超过 `CATCHING_UP_THRESHOLD_MS`）。追帧中判定只攒着、不建线，追上那一帧一次建成（见下面的 effect）。 */
     catchingUp?: boolean
-    /** 327：每次 seek 加一。变了就清线与攒着的判定（官方 `GameplayClockContainer.OnSeek += Clear`，`HitErrorMeter.cs:45-46`）；平均不动。 */
+    /** 327：观看中的每次 seek 与跳过前奏各加一。变了就清线与攒着的判定（官方 `GameplayClockContainer.OnSeek += Clear`，`HitErrorMeter.cs:45-46`）；平均不动。 */
     seekSerial?: number
     /** 主件层最前面的件（游玩屏的排行榜）。 */
     children?: Snippet
@@ -210,7 +210,7 @@
   const breakColour = maniaSkin?.customColours.ColourBreak
 
   // 误差条的数据流（`HitErrorFeed`，纯函数，见 `hitErrorMeterModel.ts`）。327：追帧中（`catchingUp`）新判定只攒进缓冲、平均逐条累加，
-  // 追上的那一帧缓冲一次建成线；`seekSerial` 变了（任何一次 seek）清线与缓冲，平均不动。`catchingUp` 与 `seekSerial` 都在 effect 里直接读（不进 untrack），
+  // 追上的那一帧缓冲一次建成线；`seekSerial` 变了（观看中的 seek 或跳过前奏）清线与缓冲，平均不动。`catchingUp` 与 `seekSerial` 都在 effect 里直接读（不进 untrack），
   // 所以即使这一帧没有新判定，追上时的翻转也会让 effect 跑一次、把缓冲建成线。
   const feed = new HitErrorFeed(untrack(() => meterWindows))
   let lines = $state<MeterLine[]>([])
