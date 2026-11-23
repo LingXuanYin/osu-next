@@ -1140,7 +1140,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   /* 323：官方 Timing Distribution 的 `Height = 250`（`OsuRuleset.cs:344`、`TaikoRuleset.cs:272`、`ManiaRuleset.cs:417`）。官方的 250 里还含一行 13 的轴标签
-   * （`HitEventTimingDistributionGraph.cs:148-161`，`StatisticItem.cs:18`）；本仓没有轴标签，柱子区占满这 250。轴标签见 `.scratch/rebuild/issues/323-*.md` 的待定。 */
+   * （`HitEventTimingDistributionGraph.cs:148-161`，`StatisticItem.cs:18`）；本仓没有轴标签，柱子区占满这 250；补轴标签另开票。 */
   .histogram {
     display: flex;
     align-items: flex-end;
