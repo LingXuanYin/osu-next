@@ -205,13 +205,16 @@ test.describe('308 mod 卡悬停提示', () => {
 
   test('靠右下边缘：提示整个落在视口之内（夹取或翻到上方）', async ({ page }) => {
     const viewport = page.viewportSize()!
+    // 先把卡列滚到底，让右下角的卡露出来；之后不再滚动，选中的卡的坐标才不会过期。
     // 在视口里、右下角最靠外的一张卡上取点：点取在卡的右下四分之一处，并且 elementFromPoint 命中的确实是这张卡
     //（卡有圆角，角上最外的像素可能不属于卡；滚动容器的裁切也可能盖住卡的一部分）。
+    await page.getByTestId('mod-chips-scroll').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
     const chips = page.locator('[data-testid^="mod-chip-"]')
     let target: { testid: string; x: number; y: number; score: number } | null = null
     for (let i = 0; i < (await chips.count()); i++) {
       const chip = chips.nth(i)
-      await chip.scrollIntoViewIfNeeded()
       const box = await chip.boundingBox()
       if (box === null) continue
       const testid = (await chip.getAttribute('data-testid'))!
