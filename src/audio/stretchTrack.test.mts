@@ -7,6 +7,7 @@ import { stretchTrack } from './stretchTrack.ts'
 import { errorText } from '../i18n/localizedError.ts'
 import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { ChunkLoadError, isChunkLoadFailure } from '../engine/chunkLoadFailure.ts'
 
 const realWorker = (globalThis as { Worker?: unknown }).Worker
 
@@ -41,4 +42,36 @@ test('worker 出错：拒绝原因 message 是英文，界面文案 zh 逐字等
   assert.equal(errorText(error), '时间伸缩的 worker 出错：Uncaught Error: boom')
   setSetting(SETTINGS_SCHEMA.language, 'en')
   assert.equal(errorText(error), 'Time-stretch worker error: Uncaught Error: boom')
+})
+
+/** 脚本取不到（Worker 脚本 404）：`error` 是普通的 Event，没有 message（335，探针在 Chromium 上核对过）。 */
+class MissingScriptWorker {
+  onmessage: unknown = null
+  onerror: ((event: Event) => void) | null = null
+  postMessage(): void {
+    queueMicrotask(() => this.onerror?.(new Event('error')))
+  }
+  terminate(): void {}
+}
+
+/** 等不到结果就以失败结束，而不是挂住：`node --test` 默认没有单测超时，挂起的拒绝会让整个单测进程挂住。 */
+function settleWithin<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${ms} ms 内没有结束（挂起）`)), ms)
+  })
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
+}
+
+test('worker 脚本取不到（Worker 脚本 404）：拒绝为 ChunkLoadError，交给刷新提示，不走 undefined 文案', async () => {
+  ;(globalThis as { Worker?: unknown }).Worker = MissingScriptWorker
+  const error = await settleWithin(
+    stretchTrack({} as BaseAudioContext, fakeTrack, 1.5).then(
+      () => null,
+      (reason: unknown) => reason,
+    ),
+    5000,
+  )
+  assert.ok(error instanceof ChunkLoadError, '应当以 ChunkLoadError 拒绝')
+  assert.equal(isChunkLoadFailure(error), true)
 })
