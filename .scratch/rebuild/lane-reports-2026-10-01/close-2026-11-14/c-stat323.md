@@ -80,7 +80,7 @@ PNG 看过的结论（第 1 轮，逐张）：
 - osu 360×640 顶部（`round1-osu-360x640-top.png`）：没有横向溢出，统计表可见。面板内容比视口矮，所以底部与顶部一样（`round1-osu-360x640-bottom.png`）。字和图整体按 `--u` 缩得很小，见范围外第 6 条。
 - taiko、mania 1280×720（`round1-taiko-1280x720.png`、`round1-mania-1280x720.png`）：直方图 250u，没有热力图。官方 `TaikoRuleset.cs`、`ManiaRuleset.cs` 只有 Timing Distribution，没有 `AccuracyHeatmap`（`git grep` 核对过）。
 
-远端复核（补充，不计轮次）：临时探针 `c-stat323-look-3`（提交 `a71ce9d1`，不入分支）在远端 GPU 上滚到底，几何与本地一致（`look3-edges.txt`，截图 `look3-bottom-osu-1280x720.png`、`look3-bottom-osu-1920x1080.png`）。更早的补充取图 `look1-`、`look2-` 也在证据目录：`look1-` 的 1920 张是切视口后的残留（见范围外第 5 条）；`look1-` 里 taiko、mania 两张因为复用了页面，实际是 osu 结果页，已作废；`look2-` 为每个视口与模式新开页面，有效。
+远端复核（补充，不计轮次）：临时探针 `c-stat323-look-3`（提交 `a71ce9d1`，不入分支）在远端 GPU 上滚到底，几何与本地一致（`look3-edges.txt`，截图 `look3-bottom-osu-1280x720.png`、`look3-bottom-osu-1920x1080.png`）。更早的补充取图 `look1-`、`look2-` 也在证据目录：`look1-` 的 1920 张是切视口后的残留（见范围外第 5 条）；`look1-` 里 taiko、mania 两张因为复用了页面，实际是 osu 结果页，已作废，未入证据；`look2-` 为每个视口与模式新开页面，有效。
 
 运行与锁的时间线（本地时间）：
 
