@@ -586,7 +586,7 @@
     gap: calc(var(--mp-u) * 7);
     padding: calc(var(--mp-u) * 10);
     border-radius: calc(var(--mp-u) * 7);
-    background: var(--surface-1);
+    background: var(--ov-background6);
     color: var(--text-primary);
     box-shadow: var(--shadow-md);
     pointer-events: none;

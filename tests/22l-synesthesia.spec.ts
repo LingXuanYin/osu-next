@@ -168,6 +168,8 @@ test.describe('22l Synesthesia', () => {
     await chip.scrollIntoViewIfNeeded()
     await chip.click()
     await expect(chip).toHaveClass(/active/)
+    // 指针停在 SY 芯片上，mod 卡的悬停提示（308）会挂在 body 上入画；截图前移开（snapshotTo 先等 600 ms，提示淡完）。
+    await page.mouse.move(4, 4)
     await snapshotTo(page, 'v7-mods-panel-osu')
   })
 

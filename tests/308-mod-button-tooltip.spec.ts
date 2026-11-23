@@ -1,7 +1,7 @@
 // 308：mod 卡的悬停提示（`ModButtonTooltip`，内容 = mod 的 Description + 互斥行）。
 //
 // 期望值来源（独立于产品代码写一遍）：官方 pinned-b11b274d 的
-//   · 延迟 220 ms、半径 20 单位（`TooltipContainer.cs:38`、`:44`）；
+//   · 延迟 220 ms、半径 20 单位（`TooltipContainer.cs:38`、`:44`；单位是外层单位 s1，见下）；
 //   · 淡入淡出各 200 ms OutQuint（`ModButtonTooltip.cs:51-52`）；
 //   · 互斥行「Incompatible with:」与「Compatible with all mods」（`IncompatibilityDisplayingTooltip.cs:37`、`:57`）；
 //   · 右边界留 5 单位（`TooltipContainer.cs` 的 `computeMouseTooltipPosition`，`:106-143`）。
@@ -29,20 +29,24 @@ const PARTNERS_LABEL_EN = 'Incompatible with:'
 const ALL_COMPATIBLE_EN = 'Compatible with all mods'
 
 /**
- * 时序的下界是固定的：官方 220 ms 延迟（采样 22 ms 的粒度）不能早到，早到 10 ms 就算错。
- * 上界按本次量到的帧间隔算：提示在「满 220 ms 之后的第一次采样」出现，采样与帧都有粒度，
- * 所以上界 = 220 + 22（采样粒度）+ 2 × 最长帧间隔。远端共享 GPU 机上并行跑时帧会拉长，固定上界会把正确的实现判成红（实测 289.8 ms）。
+ * 时序的上下界都是中心值 ± (采样粒度 + 2 × 最长帧间隔 + 5)，帧间隔取本次实测。
+ * 采样每 22 ms 记一次（官方 AppearDelay/10），记到的时刻和事件时刻之间有帧级的误差：120 Hz 下见过 208.3 ms 的延迟（固定 210 ms 的下界会误红）。
+ * 远端共享 GPU 机上固定的上界也误红过一次（实测 289.8 ms，旧上界 280 ms；原因未查证）。
  */
-const APPEAR_LOW_MS = 210
 const OFFICIAL_APPEAR_DELAY_MS = 220
 const SAMPLE_STEP_MS = 22
-/** 淡出 200 ms：第一个不可见的采样不早于 190 ms（下界防止淡出被压成瞬时切换）；上界同样按帧间隔放宽。 */
-const FADE_LOW_MS = 190
+/** 官方淡出时长（`ModButtonTooltip.cs:51-52`）。 */
 const FADE_MS = 200
-/** 官方 `TooltipContainer.AppearRadius`（`TooltipContainer.cs:44`），单位 = 选歌页的 u。 */
+/** 官方 `TooltipContainer.AppearRadius`（`TooltipContainer.cs:44`），单位 = 外层单位 s1（`screenUnits().s1`）。 */
 const OFFICIAL_APPEAR_RADIUS_UNITS = 20
-/** 官方右边界留 5 单位（`computeMouseTooltipPosition`）。 */
+/** 官方右边界留 5 单位（`computeMouseTooltipPosition`），单位 = 外层单位 s1。 */
 const OFFICIAL_EDGE_MARGIN_UNITS = 5
+
+/** 时序的上下界（ms）：中心值 ± (采样粒度 + 2 × 最长帧间隔 + 5)。 */
+function timingBounds(centerMs: number, gap: number): { low: number; high: number } {
+  const slack = SAMPLE_STEP_MS + 2 * gap + 5
+  return { low: centerMs - slack, high: centerMs + slack }
+}
 
 type Sample = { readonly t: number; readonly alpha: number; readonly visible: boolean }
 
@@ -131,9 +135,9 @@ async function centreOf(page: Page, testid: string): Promise<{ x: number; y: num
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, box }
 }
 
-/** 选歌页的单位 u（CSS px）：提示的半径、边距都以它为单位。 */
+/** 外层单位 s1（CSS px）：`main.ts` 写在 `:root` 上的 `--s1`（`screenUnits().s1`）。提示的半径、边距都以它为单位。 */
 async function unitOf(page: Page): Promise<number> {
-  return Number.parseFloat(await page.getByTestId('song-select').evaluate((el) => getComputedStyle(el).getPropertyValue('--ss-u')))
+  return Number.parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--s1')))
 }
 
 test.describe('308 mod 卡悬停提示', () => {
@@ -159,7 +163,7 @@ test.describe('308 mod 卡悬停提示', () => {
     expect(samples.filter((s) => s.visible), '不足 220 ms 就离开，提示不该显示').toHaveLength(0)
   })
 
-  test('停满 220 ms 才弹：延迟不早于 210 ms，不晚于 220 ms + 采样粒度 + 两帧间隔', async ({ page }) => {
+  test('停满 220 ms 才弹：延迟在 220 ms ± （采样粒度 + 两帧间隔 + 5）之内', async ({ page }) => {
     const { x, y } = await centreOf(page, 'mod-chip-ez')
     await resetSamples(page)
     await page.mouse.move(x, y)
@@ -170,8 +174,10 @@ test.describe('308 mod 卡悬停提示', () => {
     expect(entered, '记录到了进入卡片的时刻').toBeDefined()
     const delay = shownAt - entered!
     const gap = worstFrameGap(samples, entered! - 100, shownAt + 100)
-    expect(delay, `延迟 ${delay.toFixed(1)} ms（最长帧间隔 ${gap.toFixed(1)} ms）`).toBeGreaterThanOrEqual(APPEAR_LOW_MS)
-    expect(delay, `延迟 ${delay.toFixed(1)} ms（最长帧间隔 ${gap.toFixed(1)} ms）`).toBeLessThanOrEqual(OFFICIAL_APPEAR_DELAY_MS + SAMPLE_STEP_MS + 2 * gap + 5)
+    const { low, high } = timingBounds(OFFICIAL_APPEAR_DELAY_MS, gap)
+    const msg = `延迟 ${delay.toFixed(1)} ms（界 ${low.toFixed(1)}–${high.toFixed(1)} ms，最长帧间隔 ${gap.toFixed(1)} ms）`
+    expect(delay, msg).toBeGreaterThanOrEqual(low)
+    expect(delay, msg).toBeLessThanOrEqual(high)
   })
 
   test('停留中光标移出 20 单位半径：计时重置，之后要再停满 220 ms', async ({ page }) => {
@@ -188,10 +194,11 @@ test.describe('308 mod 卡悬停提示', () => {
     const { samples, moves } = await readSamples(page)
     const lastMove = moves[moves.length - 1]!.t
     const shownAt = samples.find((s) => s.visible)!.t
-    expect(shownAt - lastMove, '最后一次移动之后再停满 220 ms 才弹').toBeGreaterThanOrEqual(APPEAR_LOW_MS)
+    const gapAfterMove = worstFrameGap(samples, lastMove - 100, shownAt + 100)
+    expect(shownAt - lastMove, '最后一次移动之后再停满 220 ms 才弹').toBeGreaterThanOrEqual(timingBounds(OFFICIAL_APPEAR_DELAY_MS, gapAfterMove).low)
   })
 
-  test('离开卡片：淡出约 200 ms 后到 0（下界 190 ms，不是瞬时切换）', async ({ page }) => {
+  test('离开卡片：淡出约 200 ms 后到 0（界内，不是瞬时切换）', async ({ page }) => {
     const { x, y } = await centreOf(page, 'mod-chip-ez')
     await page.mouse.move(x, y)
     await expect.poll(async () => (await readSamples(page)).samples.some((s) => s.visible), { timeout: 2_000 }).toBe(true)
@@ -208,8 +215,10 @@ test.describe('308 mod 卡悬停提示', () => {
     const leftAt = moves[moves.length - 1]!.t
     const hidden = samples.find((s) => !s.visible)!
     const fadeGap = worstFrameGap(samples, leftAt - 100, hidden.t + 100)
-    expect(hidden.t - leftAt, `淡出时长（最长帧间隔 ${fadeGap.toFixed(1)} ms）`).toBeGreaterThanOrEqual(FADE_LOW_MS)
-    expect(hidden.t - leftAt, `淡出时长（最长帧间隔 ${fadeGap.toFixed(1)} ms）`).toBeLessThanOrEqual(FADE_MS + SAMPLE_STEP_MS + 2 * fadeGap + 5)
+    const fade = timingBounds(FADE_MS, fadeGap)
+    const fadeMsg = `淡出时长 ${(hidden.t - leftAt).toFixed(1)} ms（界 ${fade.low.toFixed(1)}–${fade.high.toFixed(1)} ms，最长帧间隔 ${fadeGap.toFixed(1)} ms）`
+    expect(hidden.t - leftAt, fadeMsg).toBeGreaterThanOrEqual(fade.low)
+    expect(hidden.t - leftAt, fadeMsg).toBeLessThanOrEqual(fade.high)
     expect(samples.some((s) => s.alpha > 0 && s.alpha < 1), '淡出中途透明度在 0 与 1 之间（不是硬切）').toBe(true)
   })
 

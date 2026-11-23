@@ -1,6 +1,7 @@
-// 308：mod 卡悬停提示的「Incompatible with:」列表（`modIncompatible.ts`）。
+// 308：mod 卡悬停提示里的「Incompatible with:」列表（`modIncompatible.ts`）。
 // 列表与切换 mod 时用的互斥组是同一份数据，所以这里的期望值从 `catalogue.ts` / `challengeCatalogue.ts` 的组手算：
-//   · EZ↔HR↔DA（`EXCLUSION_GROUPS`），EZ↔AC 在非 taiko 的模式（`challengeExclusionGroupsForRuleset`）；
+//   · EZ↔HR↔DA（`EXCLUSION_GROUPS`）；EZ↔AC 在非 taiko 的模式（`challengeExclusionGroupsForRuleset`），官方依据是
+//     `ModEasyWithExtraLives.cs:35`：osu、catch、mania 的 EZ 继承它，taiko 的 EZ（`TaikoModEasy : ModEasy`）不继承；
 //   · DT 等 7 个速率类是一组（`EXPANDED_RATE_EXCLUSION_GROUP`，对应官方 `ModRateAdjust.IncompatibleMods` 的类型继承）；
 //   · osu 的 HR↔MR 只在 osu；mania 的 HO、IN、NR 两两互斥。
 import assert from 'node:assert/strict'
@@ -11,11 +12,11 @@ import { incompatibleModsOf } from './modIncompatible.ts'
 
 const MODES: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
 
-test('EZ 在 osu：列出 HR、DA（两者都在 EZ 的互斥组里）与 AC（非 taiko 的 EZ↔AC）', () => {
+test('EZ 在 osu：列出 HR、DA（EZ 的互斥组）与 AC（官方 ModEasyWithExtraLives.cs:35 继承的 EZ↔AC）', () => {
   assert.deepEqual(new Set(incompatibleModsOf('osu', 'EZ')), new Set(['HR', 'DA', 'AC']))
 })
 
-test('EZ 在 taiko：没有 EZ↔AC，所以不列 AC', () => {
+test('EZ 在 taiko：没有 EZ↔AC（TaikoModEasy 直接继承 ModEasy，不继承 ModEasyWithExtraLives），所以不列 AC', () => {
   assert.deepEqual(new Set(incompatibleModsOf('taiko', 'EZ')), new Set(['HR', 'DA']))
 })
 
