@@ -1,6 +1,6 @@
 # c-modtip308：308（mod 卡悬停提示）
 
-分支 `impl/c-modtip308`，起点是集成分支的 `9b17b2773`。交付前集成分支前进到 `4acdc89e2`（333 段的 13 个提交，默认关闭的帧统计叠层，38 个文件）；已并入一次，合并提交 `15bf144c3` 是本段的代码交付点。之前并入过的集成提交：`f351ff71d`（经 `fa1836288`）、`<pruned>`（经 `2126360db`）。本报告所在的文档提交另起，它的 SHA 见交回 leader 的回报。证据在同名子目录 `c-modtip308/`（摘要与选出的截图；远端日志全文不入库）。
+分支 `impl/c-modtip308`，起点是集成分支的 `9b17b2773`。交付前集成分支前进到 `4acdc89e2`（333 段的 13 个提交，默认关闭的帧统计叠层，38 个文件）；本段并入过两次：`<pruned>` 经合并提交 `2126360db`；`4acdc89e2` 是交付前头又前进后再并入的一次，合并提交 `15bf144c3` 是本段的代码交付点。`f351ff71d` 经 `fa1836288` 进入本分支，`fa1836288` 是默认的合并信息，没有 308 前缀。本报告所在的文档提交另起，它的 SHA 见交回 leader 的回报。证据在同名子目录 `c-modtip308/`（摘要与选出的截图；远端日志全文不入库）。
 
 ## 结论
 
@@ -9,7 +9,7 @@
 验收（15bf144c3）：
 - check：退出码 0（check.txt）。svelte-check 0 错误、0 警告；test:unit 9766 条，9765 通过、0 失败，1 条既有的联网用例跳过；test:tools 9/9。
 - 单测三个文件：20/20（unit.txt）。
-- 远端 e2e：308 ×3 36/36（c-modtip308-14）；308 加 43j、49a、44c、22c、22j 共 55 条，全部通过（-15）；22l、49c、43u、33b、33c 共 81 条，74 通过、7 跳过，跳过的是 22l 的 V1–V7（远端门禁不转发 OW_22L_SHOTS）（-16）。
+- 远端 e2e：308 ×3 36/36（c-modtip308-14）；308 加 43j、49a、44c、22c、22j 共 55 条，全部通过（-15）；22l、49c、43u、33b、33c 共 81 条，74 通过、7 跳过，跳过的是 22l 的 V1–V7（远端门禁不转发 OW_22L_SHOTS）（-16）；44f 5 条全部通过（-17）。
 - 本机：V7 在 15bf144c3 上 1 passed（OW_22L_SHOTS=1）；308 全份本机 12/12 在 49ccf411a 上（软件渲染，只作功能参考）。
 - impeccable：三个改动的 svelte 文件 `[]`（有配置与 --no-config 各一次），没有加忽略项。
 - 截图三轮（15bf144c3）：三轮首次尝试通过，三份页内读数的 problems 均为空。
@@ -60,6 +60,7 @@
 - 读数（readings.txt）：底色 rgb(23, 28, 28)（选歌页色相 176）；说明文字对底色 17.22:1，互斥标题 14.53:1，partner 文字 18.08:1。三份 readings JSON 与 03c17ee82 的逐字段相同。
 - 字节：11 张里 7 张与 V7 与 03c17ee82 那一轮的字节不同（抓帧时刻或动画相位的差异，没有查明原因），这 8 张我逐张 Read 过，文字、位置、夹取与芯片点亮都对。其余 4 张（r1 的 corner-zoom、ez-zoom、mu-zoom，r2 的 corner-zoom）与 03c17ee82 那一轮逐字节相同，沿用那一轮逐张读过的结论。
 - 视觉上没有需要改的地方。边界的问题见「注意事项」。
+- 列上的提示（ModPresetColumn 的 `.mp-tip`，裁定 2 改了它的底色）不在三轮截图里，单独用探针测了一次（本机，22j 悬停「快速」后）：底色 rgb(23, 28, 28)，data-theme 是 song-select（自身与最近的祖先一致）。截图 shots/mp-tip-probe.png 逐张 Read 过：「一句描述」与 DT、HD 两行可读。探针是在工作树里临时改 22j 跑的，跑完用 git checkout 还原，没有入库。
 
 ## 受影响的 spec 面
 
@@ -67,8 +68,9 @@
 - 79 个非 helper 的 spec 引用 `mod-chip-` 测试 ID（已 grep）。其中 13 个有截图调用（`toHaveScreenshot`，或普通的 `screenshot(`，后者未必是比对）：120-songselect-ux、121-ux-play-around、16b-loader-flow、18d-taiko-drumroll-entry、18e-taiko-drum-flash、22l-synesthesia、37b-background-video、43d-songselect-details、43m-songselect-keyboard-traversal、46a-a11y、46e-results-structure、48w-judgement-lighting、shell-toolbar-jukebox。
 - 提示随面板卸载。所以只有 mods 浮层打开、指针停在卡上时拍的截图才可能被影响。这 13 个里哪些截图是在这种状态下拍的，没有逐个确认；全仓回归由 leader 跑。
 - 用 acronym 文字或无障碍名定位卡片的写法（`getByText('XX')`、`getByRole(…, name: 'XX')`，2–3 个大写字母）在 tests 里没有命中（已 grep）。partner 徽章的文字就是 acronym，以后写这样的定位会和它重复，要注意。
-- 引用 mod-preset 测试 ID 的 spec 有 8 个：22j、33b、33c、43j、43u、44c、44f、49c。只有 22j 断言列上的提示（`mod-preset-tooltip`，`tests/22j-mod-presets.spec.ts` 283–285 行只断言可见与文字，没有断言颜色）。44f 只测 ModPresetPopover（它的测试 ID 在弹层里），本段没改它，没有跑。其余 7 个在远端跑过（-15、-16）。
+- 引用 mod-preset 测试 ID 的 spec 有 8 个：22j、33b、33c、43j、43u、44c、44f、49c，都在远端跑过（22j、43j、44c 在 -15；33b、33c、43u、49c 在 -16；44f 在 -17）。只有 22j 断言列上的提示（`mod-preset-tooltip`，283–285 行只断言可见与文字，没有断言颜色）。44f 点的是列上的「+」（`src/screens/ModPresetColumn.svelte:267`，`mod-preset-add`），属于列的相关 spec；我先前误写成只测弹层，已更正。
 - 没有 spec 查询卡片的 `title`，也没有查询 `role=tooltip`（已 grep）。唯一对卡片 title 的断言是 308 自己的「卡片没有 title」（`tests/308-mod-button-tooltip.spec.ts:151`）。
+- `data-theme`：全仓 tests 里没有对 `[data-theme]` 的无作用域查询（已 grep；只有 46c 按 settings、results 取值，不会命中提示）。提示挂到 body 后也带上了 data-theme="song-select"，`Dropdown.svelte`（:200、:430）已经用同样的做法把 data-theme 抄到 body 菜单上，是本仓库的先例。
 - 远端回归跑的是 43j、49a、44c、22c、22j，外加 33b、33c、43u、49c、22l。全仓回归由 leader 跑。
 - 并入的 310 与 333 和本段的文件没有重叠：本段自己的 13 个提交改的 43 个文件（不含并入的集成提交），与并入的 310（73 个文件）和 333（38 个文件）都没有交集。333 的 ticket 文件 `.scratch/rebuild/issues/333-frame-statistics-overlay.md` 经集成分支的历史进入本分支，它只被集成提交改过（`f351ff71d`），不是本段的改动。
 
@@ -90,7 +92,7 @@ leader 的六项裁定（2026-11-23）及处置：
 - 时序对负载敏感。远端 4 次里 1 次超界：c-modtip308-4 的 308「停满 220 ms 才弹」读数 289.8 ms，旧上界 280 ms（remote.txt）。原因没有核实，我的猜测是同一台机器上别的槽位在占用 GPU，没有量到那次的帧间隔。49ccf411a 的提交信息把这个猜测写成了定论，那是猜测，以本报告为准；提交历史没有改写。
 - 时序下界的取舍（70220ebb9 起）：按 120 Hz 的帧间隔 8.3 ms 算，appear 下界约 176 ms，fade 下界约 156 ms；按 60 Hz 的 16.7 ms 算，分别约 160 ms 与 140 ms。下界变松，早出现的判据变弱：一个在 180 ms 出现的实现，在 120 Hz 下会过（之前会红）。单测仍钉死精确的 220 ms 与 200 ms；e2e 的上下界只作功能交叉检查，时序证据以远端读数为准。
 - 本段的远端时序结果是 -14、-15、-16（15bf144c3）；70220ebb9 与 03c17ee82 的结果已被取代，只留作记录。
-- 22l 的 V7 截图：(4,4) 落在工具栏「设置」按钮上，它的提示（「调整 suwebo 的各项行为 CTRL-O」）入画并盖住 Mods 标题（shots/22l-v7-mods-panel-osu.png）。mod 卡的提示没有出现。这是 leader 指定的坐标，没有改。建议换一个确知不落在任何可悬停元素上的点，换之前要先核实，我没有验证具体坐标。
+- 22l 的 V7 截图：(4,4) 落在工具栏「设置」按钮上，它的提示（「调整 suwebo 的各项行为 CTRL-O」）入画并盖住 Mods 标题（shots/22l-v7-mods-panel-osu.png）。mod 卡的提示没有出现。这是 leader 指定的坐标，没有改。候选 (1000, 420) 已在本机用探针验证：截图里没有提示，Mods 标题干净，SY 芯片仍点亮（shots/22l-v7-candidate-1000x420.png）；但那一点落在一个 BUTTON 上（最近的 data-testid 是 song-select 的根），不是空白区，只是没有提示。建议 `page.mouse.move(1000, 420)`，是否改由 leader 定。
 - 没有测试直接钉住 `ModButtonTooltip.svelte` 卸载时的 `hover.reset()` 调用（M2 的结果）。
 - 翻转（上翻）只有单测（`src/mods/modButtonTooltip.test.mts`「位置：靠下边缘时翻到光标上方」），没有 e2e。票面（`.scratch/rebuild/issues/308-mod-button-tooltip.md` 第 30 行）写的是「靠右下边缘时夹取或翻转」，e2e 只覆盖了夹取。
 - 提示的底（rgb(23, 28, 28)）与面板的底很接近，边界主要靠圆角与颜色差分辨。这是官方 Background6 在选歌页色相下的结果。要不要加强边界（描边或别的令牌）另定，我没有擅自改。
@@ -101,4 +103,4 @@ leader 的六项裁定（2026-11-23）及处置：
 
 - 远端门禁不转发 `OW_22L_SHOTS`，22l 的 V1–V7 在远端恒跳过。这是门禁的环境问题，不在本段；要在远端跑它们，需要改共享的门禁脚本。
 - 时序的 e2e 只在失败时打印延迟、界与最长帧间隔，通过时没有读数，所以时序余量没有留痕。若要看余量，spec 需要在通过时也记下延迟。
-- npm run check 的段错误出现过两次：check-5（早先的提交）与 837fd1bab 的第一次运行。两次都是 npm 顶层进程 exit 139，日志停在夹具步骤之后；原因没有查。第二次的运行覆盖了 TEMP/TMP，重跑时没有覆盖，两次重跑都退出 0（check.txt）。TEMP 覆盖是否与崩溃有关没有测：同一覆盖下 15bf144c3 的 check 曾经通过。
+- npm run check 的段错误出现过两次：check-5（早先的提交）与 837fd1bab 的第一次运行。两次都是 npm 顶层进程 exit 139。check-5 的日志停在全量悬空检查打印「总数 0」之后（tsc 与 test:unit 的输出之前）；837fd1bab 的那次停在夹具步骤之后、全量检查输出之前。原因没有查。837fd1bab 的那次运行覆盖了 TEMP/TMP，重跑时没有覆盖，两次重跑都退出 0（check.txt）。TEMP 覆盖是否与崩溃有关没有测：同一覆盖下 15bf144c3 的 check 曾经通过。
