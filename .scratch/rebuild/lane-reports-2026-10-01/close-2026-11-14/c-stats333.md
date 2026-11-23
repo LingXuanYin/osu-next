@@ -54,15 +54,16 @@
 ## GC 近似（只在 Chromium）
 
 - 标记规则：`performance.memory.usedJSHeapSize` 回落 ≥ 256 KiB 的那一帧标 gc，采样间隔 ≥ 100 ms。别的浏览器不显示图例项。
-- 游玩中确有标记：本机游玩环 161 帧中 5 帧带 gc（`timing-local-smoke-reading.json` 的 `gcMarkedFrames`）。
-- 探针没有看到读数变化：空转 356 帧读数只有 1 个值；人为分配约 30 万个小对象前后读数不变；释放引用后 90 帧读数也不变（`gc-probe-round5.json`）。这与上面的游玩标记不一致。我没有查原因，也没有加任何 flag 或头部。探针跑在游玩的 Shift 截图之后，没有单独核对当时的画面状态。
-- 结论：近似标记在游玩里会触发，它的信号来自堆读数的回落；探针里读数完全不动的那段，它给不出信号。
+- 游玩中确有标记：本机游玩环 161 帧中 5 帧带 gc（`timing-local-smoke-reading.json` 的 `gcMarkedFrames`），远端门禁 168 帧中 4 帧（`timing-remote-reading.json`）。
+- 探针（游玩中、截图之后，`gc-probe.json`）：空转 2 秒，121 帧里读数有 35 个不同的值，其中 34 次逐帧变化；人为分配约 30 万个小对象，读数增加约 13.2 MB；释放引用后读数回落约 33 MB，其间有 3 次 ≥ 256 KiB 的回落（最大 31.4 MB）。读数最小的非零跳变约 6.7 KB，没有 100 KB 量级的取整。
+- 上一版探针说「读数不动」，那是探针的错：它把 `performance.memory` 对象存在变量里再读属性，读到的是取得那一刻的快照。改成每次采样重新读之后，读数是动的。之前写的「探针与游玩标记不一致」作废；旧的 `gc-probe-round5.json` 已从证据里删掉。
+- 限制：近似标记只看堆读数的回落，分不清 GC 与别的回落；只在 Chromium 上有效。
 
 ## 旁支（不挡本票）
 
 - 票 333 的「来源」行（第 6 行）仍含「7.43% 的帧占两个刷新周期」。leader 的更正说它是探针假象。按指示只标记，没有改票；代码、测试、注释和本报告里都没有这个数。
 - 游玩起步偶发卡在 `loading`：本段的计时 spec 起步 8 次中 1 次，功能 spec 第一轮也出现过一次。`tests/helpers/gameplayReady.ts:50` 的超时报错没有给出原因，帮助函数也没读到 trackTime 的抛错。没有查根因，靠重跑通过。
-- 327 的 C 用例（稳态游玩时悬停检测不每帧扫描动画）在门禁整段里失败一次：`getAnimations` 在 2 秒内被调 115 次（121 帧，阈值 48）。同一提交之后又跑 12 次（整文件 3 次、C 单独 8 次、13 个回归 spec 整段 1 次），全部通过；基线 `9b17b2773` 用同样方式跑 12 次，也全部通过。没有找到根因。`src` 里没有直接调用 `document.getAnimations` 的代码，本段改动也没有碰悬停或动画的路径，但没有完整排除。它是间歇性的，怎么处理要所有者或 leader 定：当作已知 flake 记下，还是另开票去查。
+- 327 的 C 用例（稳态游玩时悬停检测不每帧扫描动画）在门禁整段里失败一次：`getAnimations` 在 2 秒内被调 115 次（121 帧，阈值 48）。同一提交之后又跑 12 次（整文件 3 次、C 单独 8 次、13 个回归 spec 整段 1 次），全部通过；基线 `9b17b2773` 用同样方式跑 12 次，也全部通过。没有找到根因。唯一调用 `document.getAnimations()` 的是 `src/shell/hoverWatch.ts:328`（`tick()`）：只有 `needMotionCheck` 或 `motionActive` 为真时才扫；`motionActive` 由「会移动命中区域的在跑动画」决定（`animationMovesHitArea`），那时每帧扫是设计如此。失败那次 115 / 121 帧都扫，意味着 2 秒里一直有这样的动画在跑；具体是哪个动画没有查，自动游玩里判定动画的时机因跑次而异，可能是原因之一，未验证。本段没有增加动画，也没有改 hoverWatch。它是间歇性的，怎么处理要所有者或 leader 定：当作已知 flake 记下，还是另开票去查。
 
 ## 回归清单（远端，提交 `fa0b5de8e`）
 
@@ -93,6 +94,6 @@
 - `01-round1-play-full.png`：第一轮游玩 Full，布局问题（文字压在柱上）。
 - `02-round3-zoom-residual-bars.png`：第三轮 2 倍放大，残留柱。
 - `03-round5-select-minimal.png` 至 `07-round5-zoom-dpr2.png`：第五轮，选歌 Minimal、游玩 Full、Ctrl 展开、Shift 冻结、2 倍放大。
-- `gc-probe-round5.json`：GC 探针原始读数。
+- `gc-probe.json`：GC 探针原始读数（游玩中，修正后的版本）。
 - `timing-local-smoke-reading.json`：本机计时烟雾读数（参考）。
 - `timing-remote-reading.json`：远端门禁的计时读数（若拉回）。
