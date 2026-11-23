@@ -25,21 +25,27 @@ for (const { tag, locale } of LOCALES) {
 
       const dialog = page.locator('[data-testid="confirm-dialog"][data-open="true"]')
       await expect(dialog).toBeVisible({ timeout: 20_000 })
+      const outsideFrame = (): Promise<string[]> =>
+        dialog.getByTestId('confirm-dialog-content').evaluate((box) => {
+          const frame = box.getBoundingClientRect()
+          return [...box.querySelectorAll('*')]
+            .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+            .filter(({ rect }) => rect.width > 0 && rect.height > 0)
+            .filter(({ rect }) => rect.left < frame.left - 0.5 || rect.right > frame.right + 0.5 || rect.bottom > frame.bottom + 0.5)
+            .map(({ el }) => `${el.tagName.toLowerCase()}.${String(el.className)}`)
+        })
+      const dir = process.env.OW_ARTIFACT_DIR
+
       // 进场动画（PopIn 750 ms）走完再量、再截
       await page.waitForTimeout(1500)
-
-      const outside = await dialog.getByTestId('confirm-dialog-content').evaluate((box) => {
-        const frame = box.getBoundingClientRect()
-        return [...box.querySelectorAll('*')]
-          .map((el) => ({ el, rect: el.getBoundingClientRect() }))
-          .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-          .filter(({ rect }) => rect.left < frame.left - 0.5 || rect.right > frame.right + 0.5 || rect.bottom > frame.bottom + 0.5)
-          .map(({ el }) => `${el.tagName.toLowerCase()}.${String(el.className)}`)
-      })
-      expect(outside).toEqual([])
-
-      const dir = process.env.OW_ARTIFACT_DIR
+      expect(await outsideFrame()).toEqual([])
       if (dir) await page.screenshot({ path: join(dir, `stale-bundle-${tag}.png`) })
+
+      // 窄视口：文字换行最多的时候，仍然不越出确认框
+      await page.setViewportSize({ width: 960, height: 540 })
+      await page.waitForTimeout(500)
+      expect(await outsideFrame()).toEqual([])
+      if (dir) await page.screenshot({ path: join(dir, `stale-bundle-${tag}-960.png`) })
     })
   })
 }
