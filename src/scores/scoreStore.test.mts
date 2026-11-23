@@ -202,8 +202,8 @@ test('deleteAllScores（300 设置页「删除全部成绩」）：成绩记录�
   assert.equal(await getReplay(store, a.id), undefined)
 })
 
-test('deleteAllScores：没有成绩时什么都不做，不报错', async () => {
+test('deleteAllScores：没有成绩时什么都不做，不报错，返回 false（给「没有可删」提示用）', async () => {
   const store = makeStore()
-  await deleteAllScores(store)
+  assert.equal(await deleteAllScores(store), false)
   assert.deepEqual(await listAllScores(store), [])
 })

@@ -1,0 +1,54 @@
+/**
+ * 点唱机跟着库走（`jukeboxLibrarySync.ts`）：库已变通知到了，就读出现在库里的集合 id，交给点唱机 `retainPresent`。
+ * 读的结果按发出的先后落定：先发出的读后回来时，它的结果已经过期，不覆盖后发出的那次。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { syncJukeboxToLibrary } from './jukeboxLibrarySync.ts'
+
+/** 让 `readSetIds().then(...)` 链上的微任务跑完。 */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i++) await Promise.resolve()
+}
+
+test('库已变：读出库里现在的集合 id，交给点唱机 retainPresent', async () => {
+  let listener: (() => void) | null = null
+  const applied: string[][] = []
+  const off = syncJukeboxToLibrary({
+    subscribe: (l) => {
+      listener = l
+      return () => {
+        listener = null
+      }
+    },
+    readSetIds: async () => new Set(['c', 'a']),
+    player: { retainPresent: (ids) => applied.push([...ids].sort()) },
+    report: () => {},
+  })
+  listener!()
+  await settle()
+  assert.deepEqual(applied, [['a', 'c']])
+  off()
+  assert.equal(listener, null, '取消订阅后不再接收库已变')
+})
+
+test('先发出的读后回来：过期的结果不覆盖后发出的那次', async () => {
+  let listener: (() => void) | null = null
+  const applied: string[][] = []
+  const resolvers: Array<(ids: Set<string>) => void> = []
+  syncJukeboxToLibrary({
+    subscribe: (l) => {
+      listener = l
+      return () => {}
+    },
+    readSetIds: () => new Promise<Set<string>>((resolve) => resolvers.push(resolve)),
+    player: { retainPresent: (ids) => applied.push([...ids].sort()) },
+    report: () => {},
+  })
+  listener!() // 第一次读
+  listener!() // 第二次读（更新）
+  resolvers[1]!(new Set(['b'])) // 后发出的先回来
+  resolvers[0]!(new Set(['a', 'b'])) // 先发出的后回来，已经过期
+  await settle()
+  assert.deepEqual(applied, [['b']])
+})

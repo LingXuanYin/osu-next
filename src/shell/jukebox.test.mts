@@ -747,6 +747,92 @@ test('replaceQueueEntry：不在队列里的 id 是空操作', async () => {
   assert.doesNotThrow(() => jb.replaceQueueEntry(track('nonexistent')))
 })
 
+// ---- 库已变：队列跟着库走（设置页删谱面时选歌页没挂载，点唱机的队列不能还是旧的）----
+
+test('retainPresent：队列里不在库里的集合拿掉；顺序、当前曲目与播放状态不动', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c'), track('d')])
+  jb.toggleShuffle() // 顺序模式，便于断言顺序
+  jb.play('c')
+  await flush()
+
+  jb.retainPresent(new Set(['a', 'c']))
+
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'c'])
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('retainPresent：正在播的那首即使已不在库里也留着、照常播；它离开当前位置之后才被拿掉，下一首落在库里还有的那首上', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle()
+  jb.play('b')
+  await flush()
+
+  jb.retainPresent(new Set(['a', 'c']))
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'b', 'c'], '播着的那首先留着')
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(jb.getSnapshot().playing, true)
+
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'c'], '离开的那首被拿掉')
+})
+
+test('retainPresent：库里一个都没有了、只剩正在播的那首：下一首不去放已经没有的谱面（不建播放元素，不换曲）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.toggleShuffle()
+  jb.play('a')
+  await flush()
+  const elementsBefore = host.elements.length
+
+  jb.retainPresent(new Set())
+  jb.next()
+  await flush()
+
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(host.elements.length, elementsBefore, '没有为任何已删的曲目建播放元素')
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a'])
+})
+
+test('retainPresent：正在播的那首已删时，play() 它的 id 是空操作（不重新加载一首已经没有的谱面）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.toggleShuffle()
+  jb.play('a')
+  await flush()
+  jb.retainPresent(new Set(['b']))
+  const elementsBefore = host.elements.length
+
+  jb.play('a')
+  await flush()
+
+  assert.equal(host.elements.length, elementsBefore)
+  assert.equal(jb.currentTrack?.id, 'a')
+})
+
+test('setQueue（选歌页按库里现在的列表重设）：正在播的那首已删时仍留在队列末尾，它照常是当前曲目', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.toggleShuffle()
+  jb.play('b')
+  await flush()
+  jb.retainPresent(new Set(['a']))
+
+  jb.setQueue([track('a')])
+
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
 // 05b 号票：logo 频谱环的数据源。
 test('getAnalyser()：惰性创建，且跨调用返回同一个实例（不因为反复读取而重新建图）', () => {
   const jb = new JukeboxPlayer(makeFakeHost())
