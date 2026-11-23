@@ -82,9 +82,10 @@ async function setup(t: TestContext, mapText: string, skin: { files: Record<stri
   return { stage, renderer, ruleset }
 }
 
+/** 圈的容器，按谱面顺序（先出现的在前）。326 起物件层按 zIndex 排、先出现的在上，所以倒序 zIndex 就是谱面顺序（不再靠子节点的创建顺序）。 */
 function circleContainers(stage: Container): Container[] {
   const layer = stage.children.find((c) => c.label === 'osu-objects') as Container
-  return layer.children.filter((c) => !c.label) as Container[]
+  return (layer.children.filter((c) => !c.label) as Container[]).sort((a, b) => b.zIndex - a.zIndex)
 }
 
 /**
@@ -205,7 +206,8 @@ test('缺个别字形且没有 -?：那一位被跳过（不占位）；数字 1
   const { stage, renderer, ruleset } = await setup(t, COMBO_MAP, { files: digitFiles('default', [0, 1, 3, 4, 5, 6, 7, 8, 9]) })
   renderer.render(ruleset, 3000)
   const circles = circleContainers(stage)
-  assert.deepEqual(glyphSprites(circles[1]!), [], '数字 2 没有字形也没有回落：整行为空')
+  // 比较宽度（原生数字），不比较 Sprite 对象：失败时 Sprite 的循环引用会让断言的 diff 大到把进程撑爆（326 之前因此 OOM 挂了 200 多秒）。
+  assert.deepEqual(glyphSprites(circles[1]!).map((s) => (s.texture as Texture).width), [], '数字 2 没有字形也没有回落：整行为空')
   assert.deepEqual(glyphSprites(circles[11]!).map((s) => (s.texture as Texture).width), [widthOfDigit(1)], '12 缺 2：只剩 1')
 })
 

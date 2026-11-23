@@ -51,6 +51,10 @@ function viewportCentre(page: Page): { cx: number; cy: number } {
 
 test.setTimeout(150_000)
 
+/**
+ * 点难度行开局之后把指针挪到左侧：难度行在选歌页右侧，指针留在那里会被约 750 ms 后从右滑进来的过渡屏右栏盖住，悬停视觉组就预览用户的压暗与模糊、
+ * 悬停闸还会把放行拖后约 2 s（`PlayerLoader.cs:514-537`、`:136-145`）。做法同 `tests/helpers/framebuffer36c.ts` 的 `parkPointerOffLoaderColumn`（挪到 (8, 360)）。
+ */
 async function parkPointerOffLoaderColumn(page: Page): Promise<void> {
   await page.mouse.move(8, 360)
 }
