@@ -345,7 +345,8 @@
     text-wrap: balance;
     padding: calc(var(--u) * 10);
     border-radius: calc(var(--u) * 10);
-    background: hsl(from var(--surface-2) h s l / 0.75);
+    border: 1px solid var(--border-strong);
+    background: color-mix(in srgb, var(--surface-2) 75%, transparent);
     color: var(--text-secondary);
     font-size: calc(var(--u) * 16);
     line-height: calc(var(--u) * 21.2);
