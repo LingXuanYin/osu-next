@@ -478,11 +478,16 @@ export class TaikoRuleset implements ModeRuleset {
 
   /**
    * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
-   * 同一套判据、同一个批，只是不推进帧级状态（投递键、自适应速度、`lastAdvanceTimeMs`）。回放路径里输入紧跟在它所在帧的
-   * advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
+   * 同一套判据、同一个批，只是不推进帧级状态（自适应速度、`lastAdvanceTimeMs`）。投递键先推到 `timeMs`，与 advanceNow 开头同一做法
+   * （334 号票；mania 同款见 331 号票）：批内各判定的记账键都不低于 `timeMs`。被动判定的键直接取检测时刻 `timeMs`（`resolveHit` 的
+   * `detectedAtMs`），不取 `target.time + (T - target.time)`：后者浮点舍入后可能比 T 高或低 1 ulp，同批按规范时刻入栈就倒序。
+   * 这次输入自己的键本来就是 `timeMs`（`applyInput` 紧接着 `deliveryKeyMs(timeMs)`）。release 输入在 `applyInput` 里于 `deliveryKeyMs`
+   * 之前就返回，所以对 release 这一步是新增的推键，保证之后取到的记账键不早于 `timeMs`。
+   * 回放路径里输入紧跟在它所在帧的 advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
    */
   private sweepPassiveBefore(timeMs: number): void {
     if (this.lastAdvanceTimeMs !== null && timeMs <= this.lastAdvanceTimeMs) return
+    this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? timeMs : Math.max(this.lastDeliveryKeyMs, timeMs)
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
     try {
@@ -532,7 +537,7 @@ export class TaikoRuleset implements ModeRuleset {
         // `HitWindows.CanBeHit`：taiko 的 `LowestSuccessfulHitResult` 是 Ok（Great/Ok/Miss 里
         // 第一个 IsHit===true 的，按枚举升序找），所以被动过期检查用 ok 窗口而不是 miss 窗口——
         // 结果恒为 Miss，两个窗口对 taiko（只有 Great/Ok/Miss 三档）殊途同归。
-        if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null, this.windows.ok)
+        if (timeOffsetMs > this.windows.ok) this.resolveHit(obj, HitResult.Miss, timeOffsetMs, null, this.windows.ok, trackTimeMs)
       } else if (obj.isStrong && !obj.strongJudged && obj.firstHitTimeMs !== null) {
         if (trackTimeMs - obj.firstHitTimeMs > SECOND_HIT_WINDOW_MS) this.resolveStrong(obj, false, trackTimeMs, obj.firstHitTimeMs - obj.time + SECOND_HIT_WINDOW_MS)
       }
@@ -552,7 +557,8 @@ export class TaikoRuleset implements ModeRuleset {
         // （见 `judgementStack.ts` 头注释"官方同款潜在边界情况"），回退到"最后一个 tick 之后、
         // 这次 `advance()` 之前"的时刻会因为找不到自己而弹不出这次的容器判定。`IgnoreHit`
         // 不计分不计准确率，这处修正对已有验收条（真值表/总分）没有可观察影响。
-        const judgedAtMs = this.deliveryKeyMs(obj.endTime + (trackTimeMs - obj.endTime))
+        // 334 号票：记账键直接取检测时刻 T，不取 `endTime + (T - endTime)`——那个减加浮点舍入后可能比 T 高 1 ulp。
+        const judgedAtMs = this.deliveryKeyMs(trackTimeMs)
         this.judgementStack.checkMonotonic(judgedAtMs)
         obj.containerJudged = true
         obj.containerJudgedAtMs = trackTimeMs
@@ -795,9 +801,12 @@ export class TaikoRuleset implements ModeRuleset {
     this.soundListener?.({ kind: 'press', samples: [base, extra], position, channel, flushChannel, randomPanJitter: true })
   }
 
-  private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null, passiveThresholdMs?: number): void {
+  private resolveHit(target: TaikoHitState, result: HitResult, timeOffsetMs: number, action: TaikoAction | null, passiveThresholdMs?: number, detectedAtMs?: number): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    const judgedAtMs = this.deliveryKeyMs(target.time + timeOffsetMs)
+    // 334 号票：被动漏判的记账时刻直接取检测时刻 `detectedAtMs`（即 T），不取 `target.time + timeOffsetMs`：后者是 `time + (T - time)`，
+    // 浮点舍入后可能比 T 高或低 1 ulp；同批里键恰为 T 的判定（swell、鼓卷容器、tick）排在它之后就倒序入栈。主动命中不传，照旧取 `time + timeOffsetMs`。
+    const keyAtMs = detectedAtMs ?? target.time + timeOffsetMs
+    const judgedAtMs = this.deliveryKeyMs(keyAtMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
     // 18b 块 A：视觉用的判定时刻，不是投递键。主动命中的 timeOffsetMs 就是真实按下时刻（applyInput 的 timeMs）；
     // 被动漏判的 timeOffsetMs 是检测到它的那一帧（advance 的 trackTimeMs），再夹到 S + 漏判窗：官方
@@ -842,15 +851,16 @@ export class TaikoRuleset implements ModeRuleset {
       // CheckForResult` 内部同步调用 `ApplyResult`,随后 `OnNewResult` 事件同步派发,没有异步/
       // 队列插队余地），`Time.Current` 与主判定完全相同——即 `target.time + timeOffsetMs`
       // （`resolveHit` 自己的真实判定时刻，见 26b 号票"共同根因"）。
-      this.resolveStrong(target, false, target.time + timeOffsetMs, passiveThresholdMs)
+      this.resolveStrong(target, false, target.time + timeOffsetMs, passiveThresholdMs, keyAtMs)
     }
   }
 
-  private resolveStrong(target: TaikoHitState, success: boolean, atTimeMs: number, passiveThresholdMs?: number): void {
+  private resolveStrong(target: TaikoHitState, success: boolean, atTimeMs: number, passiveThresholdMs?: number, keyAtMs = atTimeMs): void {
     if (target.strongJudged) return
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态。
-    // `endTimeMs+timeOffsetMs` = `target.time + (atTimeMs-target.time)` = `atTimeMs` 本身。
-    const judgedAtMs = this.deliveryKeyMs(atTimeMs)
+    // 记账时刻 `keyAtMs` 缺省为 `atTimeMs`；被动漏判的主音符由 `resolveHit` 传入自己的键（检测时刻 T，334 号票），与主判定同一个键。
+    // `timeOffsetMs`（下面的 `atTimeMs - target.time`）不受影响，仍由真实判定时刻算出。
+    const judgedAtMs = this.deliveryKeyMs(keyAtMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     const previousHeldAction = target.heldAction

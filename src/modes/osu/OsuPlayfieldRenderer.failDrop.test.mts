@@ -101,8 +101,8 @@ function circleContainersOf(layer: Container): Container[] {
   return (layer.children.filter((c) => !c.label) as Container[]).sort((a, b) => b.zIndex - a.zIndex)
 }
 
-test('层序：物件层展开成叶子的绘制顺序（326：早的在上；转盘最底；approach 在 approach 层）', async (t) => {
-  const { renderer, ruleset, layer } = await setup(t, [])
+test('层序：物件层展开成叶子的绘制顺序（326：早的在上；approach 在 approach 层；330：转盘在转盘层）', async (t) => {
+  const { stage, renderer, ruleset, layer } = await setup(t, [])
   renderer.render(ruleset, 2500)
 
   // 17b S2b 结构钉子的改动（只改这里，掉落的断言一条没动）：
@@ -128,10 +128,12 @@ test('层序：物件层展开成叶子的绘制顺序（326：早的在上；�
   //   approach 的圈在 approach 层里画，但它仍是圆的子节点（`RenderLayer.attach` 不改逻辑父子），所以圆的叶子数不变（9 张）。
   //   2500 ms 时在场的是 A、B、滑条、转盘（C 在 2800 才进场，不在这一条里）。新顺序：转盘 → 滑条身体容器 → 滑条头圈 → 滑条球容器 → B → A。
   //   旧值（改前，按创建顺序）：滑条身体容器、A、B、滑条头圈、滑条球容器、转盘容器。
+  // 330 的改动（只改这里）：转盘移到转盘层（`osu-spinner-layer`，在跟随点层之下，官方 `spinnerProxies`）。物件层里不再有转盘的叶子：
+  //   2500 ms 时物件层的顺序是 滑条身体容器 → 滑条头圈 → 滑条球容器 → B → A；转盘的叶子在转盘层里（下面单独断言）。
+  //   330 之前（326 之后）的物件层顺序是 转盘、滑条身体容器、滑条头圈、滑条球容器、B、A（转盘在物件层最底，`SPINNER_LAYER_Z`，已删）。
   const CIRCLE_LEAVES = [Sprite, Sprite, Sprite, Sprite, Sprite, Text, Sprite, Sprite, Sprite] // 内置圆：[approach, 外填充, 外渐变, 内层, kiai, 数字, 闪光, 边框, 边框渐隐]
   const SPINNER_LEAVES = [ClippedSprite, ...Array.from({ length: 25 }, () => ClippedSprite), SmoothShapes, SmoothShapes, SmoothShapes, SmoothShapes, Text, Text, Text]
   const want = [
-    ...SPINNER_LEAVES, // 转盘：填充圆（185：被盘的圆边按距离抹边的贴图精灵）、25 根刻度、环弧、进度弧辉光、进度弧、中心环（173：抗锯齿的图元）、bonus 读数、RPM 数字、RPM 标签
     Mesh, // 滑条体（平滑路径的预备趟网格）
     Sprite, // 尾
     Sprite, // 尾 overlay
@@ -154,15 +156,24 @@ test('层序：物件层展开成叶子的绘制顺序（326：早的在上；�
     '叶子类型序列',
   )
 
-  // 326 之后的物件层直接孩子（下标小的在下）：转盘容器、滑条身体容器、滑条头圈、滑条球容器、B、A。
-  // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake），转盘容器里多了 RPM 的两段文字。
+  // 330 之后的物件层直接孩子（下标小的在下）：滑条身体容器、滑条头圈、滑条球容器、B、A。转盘在转盘层里（下面）。
+  // 17b S2a：每个圆、滑条的两个逐物件容器里多套了一层摇晃用的内层（shakeBox / bodyShake / partsShake）。
   assert.deepEqual(
     layer.children.map((c) => (c as Container).label || 'circle'),
-    ['osu-spinner', 'osu-slider-body', 'circle', 'osu-slider-parts', 'circle', 'circle'],
+    ['osu-slider-body', 'circle', 'osu-slider-parts', 'circle', 'circle'],
   )
   const body = layer.children.find((c) => c.label === 'osu-slider-body') as Container
   const parts = layer.children.find((c) => c.label === 'osu-slider-parts') as Container
-  const spinner = layer.children.find((c) => c.label === 'osu-spinner') as Container
+  // 330：转盘层（在跟随点层之下）的叶子，与原先物件层里转盘的叶子同序；转盘容器只有一个，挂在转盘层里。
+  const spinnerLayer = stage.children.find((c) => c.label === 'osu-spinner-layer') as Container
+  assert.deepEqual(
+    leavesOf(spinnerLayer).map((n) => n.constructor.name),
+    SPINNER_LEAVES.map((c) => c.name),
+    '转盘层的叶子：填充圆（185：被盘的圆边按距离抹边的贴图精灵）、25 根刻度、环弧、进度弧辉光、进度弧、中心环（173：抗锯齿的图元）、bonus 读数、RPM 数字、RPM 标签',
+  )
+  assert.equal(spinnerLayer.children.length, 1, '转盘层里只有一个转盘容器')
+  const spinner = spinnerLayer.children[0] as Container
+  assert.equal(spinner.label, 'osu-spinner')
   // 17f：身体容器 = [身体内层, 部件内层]；部件内层 = [尾, 尾 overlay, （39m）尾 kiai 闪, ticks, 4 个折返箭头槽 × （Argon 根容器, 导入精灵）]；部件容器 = [导入球, Argon 球, 跟随圈]。
   assert.equal(body!.children.length, 2)
   const bodyShake = body!.children[0] as Container
@@ -350,15 +361,18 @@ test('返回键：terminal 之后所有物件（含之后才进场的）进度 1
 })
 
 test('回池复原：物件出窗回池后，圆、滑条、转盘的逐物件容器回恒等（pivot / position / rotation / scale），再取出时不带着失败姿态', async (t) => {
-  const { renderer, ruleset, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625, 0.5])
+  const { stage, renderer, ruleset, layer } = await setup(t, [0, 0.25, 0.875, 0.75, 0.625, 0.5])
   renderer.render(ruleset, 2500)
   renderer.setFailDrop({ failStartTrackMs: 2500, terminal: false })
   renderer.render(ruleset, 3125)
   // 出窗：转盘 8000 + 200、滑条 end 之后 200、圆 C 4000 + 200 之后都该回池。取 9000，全部出窗。
   renderer.render(ruleset, 9000)
+  // 330：转盘的容器在转盘层里（不在物件层），回池不销毁，同样要回恒等。
+  const spinnerLayer = stage.children.find((c) => c.label === 'osu-spinner-layer') as Container
   const containers = layer.children as Container[]
-  assert.equal(containers.length, 7, '池里的容器还在物件层上（回池不销毁）：滑条主体、圆 A、圆 B、滑条头圈、滑条其余部件、转盘，加后来进场的圆 C')
-  for (const c of containers) {
+  assert.equal(containers.length, 6, '池里的容器还在物件层上（回池不销毁）：滑条主体、圆 A、圆 B、滑条头圈、滑条其余部件，加后来进场的圆 C')
+  assert.equal(spinnerLayer.children.length, 1, '池里的转盘容器还在转盘层上（回池不销毁）')
+  for (const c of [...containers, ...(spinnerLayer.children as Container[])]) {
     // 圆的容器回池时被藏起来；滑条与转盘的容器不藏（里面的部件各自藏）。
     assert.equal(c.rotation, 0, `${c.label || 'circle'} 的旋转`)
     assert.equal(c.scale.x, 1, `${c.label || 'circle'} 的缩放`)

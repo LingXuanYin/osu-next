@@ -983,7 +983,7 @@ export class OsuRuleset implements ModeRuleset {
           if (c.judged) continue
           const timeOffsetMs = g - c.time
           if (!canBeHit(timeOffsetMs, c.windows)) {
-            this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh)
+            this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh, g)
           }
         }
         for (const s of sliders) {
@@ -1097,7 +1097,7 @@ export class OsuRuleset implements ModeRuleset {
       if (!canBeHit(timeOffsetMs, c.windows)) {
         // 被动阈值 = meh 窗：DrawableHitCircle.cs:131-137 的 !CanBeHit(timeOffset) 判 Miss；CanBeHit 即 timeOffset <= WindowFor(Meh)（HitWindows.cs:109；OsuHitWindows.cs:25 允许 Meh）。
         // 17d（D301）：被动 miss 也记 `ClosestPressPosition`——官方 `CheckForResult(false)` 的 `ApplyResult` 带 `computeHitPosition()`（DrawableHitCircle.cs:139-145）。
-        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh)
+        this.judgeCircle(c, defaultMinResultFor(HitResult.Great), timeOffsetMs, { press: null, cursorAtHit: this.closestPressOf(c) }, c.windows.meh, trackTimeMs)
       }
     }
     // 滑条：游标越过「已退役」的前缀（见 `passiveRetiredSliders`）；出现时刻（开始 − preempt）晚于本次时刻的停（恰等于时就已出现，`isTrackingAt` 的下界是闭的）。
@@ -1512,7 +1512,7 @@ export class OsuRuleset implements ModeRuleset {
     for (const c of this.circles) {
       if (c.time >= target.time) break
       // 强制 miss 不记位置（17d，D301）：官方 `DrawableOsuHitObject.MissForcefully()` 只调 `ApplyMinResult()`（DrawableOsuHitObject.cs:142），不设 `CursorPositionAtHit`。
-      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, { press: null, cursorAtHit: null }, c.windows.meh)
+      if (!c.judged) this.judgeCircle(c, HitResult.Miss, timeMs - c.time, { press: null, cursorAtHit: null }, c.windows.meh, timeMs)
     }
   }
 
@@ -1669,12 +1669,15 @@ export class OsuRuleset implements ModeRuleset {
     timeOffsetMs: number,
     positions: { press: { x: number; y: number } | null; cursorAtHit: { x: number; y: number } | null },
     passiveThresholdMs?: number,
+    detectedAtMs?: number,
   ): void {
     // 26b-fix 号：原子性——先算好这次判定的记账时刻并校验，通过之前不触碰任何状态（物件字段、
     // health/score）。`judgedAtMsOf` 的定义是 `endTimeMs+timeOffsetMs`,这里内联算成
     // `circle.time+timeOffsetMs` 是同一个值,只是提前到 `createJudgementResult` 之前算出来,
     // 好在校验失败时不需要先构造 `JudgementResult`。
-    const judgedAtMs = this.deliveryKeyMs(circle.time + timeOffsetMs)
+    // 334 号票：被动判定的记账键取检测时刻 `detectedAtMs`（主动按下不传，照旧），不取 `circle.time + timeOffsetMs`：减加浮点舍入后可能比 T 高 1 ulp，
+    // 同批里键恰为 T 的判定（转盘、滑条）排在它之后就倒序入栈（见 taiko `resolveHit`）。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? circle.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     circle.judged = true
@@ -1923,7 +1926,7 @@ export class OsuRuleset implements ModeRuleset {
         const late = n.time <= lateBefore
         const hit = late ? this.trackingAtRelease(slider, trackTimeMs, wasTracking) : this.isTrackingAt(slider, Math.min(n.time, trackTimeMs), wasTracking)
         priorSlot = this.nestedPassiveSlot(slider, n, late ? trackTimeMs : n.time, headSlot, undefined)
-        this.judgeSliderNested(slider, n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0, priorSlot)
+        this.judgeSliderNested(slider, n, hit ? HitResult.LargeTickHit : HitResult.LargeTickMiss, timeOffset, 0, priorSlot, trackTimeMs)
       } else {
         // tail：允许提前 TAIL_LENIENCY_MS 命中，但不提前 miss（见 SliderEventGenerator.TAIL_LENIENCY 注释）。
         const timeOffset = trackTimeMs - n.time
@@ -1937,14 +1940,14 @@ export class OsuRuleset implements ModeRuleset {
           // 180：结束时刻之后才放行的尾，读放行这次的跟踪（结束之后还没判完，Tracking 照常更新，`SliderInputManager.cs:263-266`）。
           const hit = this.trackingAtRelease(slider, trackTimeMs, wasTracking)
           const result = hit ? HitResult.SliderTailHit : defaultMinResultFor(HitResult.SliderTailHit)
-          this.judgeSliderNested(slider, n, result, timeOffset, hit ? TAIL_LENIENCY_MS : 0, this.nestedPassiveSlot(slider, n, trackTimeMs, headSlot, priorSlot))
+          this.judgeSliderNested(slider, n, result, timeOffset, hit ? TAIL_LENIENCY_MS : 0, this.nestedPassiveSlot(slider, n, trackTimeMs, headSlot, priorSlot), trackTimeMs)
         } else if (this.isTrackingAt(slider, evalTime, wasTracking)) {
           // 176：上一次求值时已在跟踪，就按一直跟踪到宽限窗开头算（规范时刻 End − 36）；上一次没在跟踪，进圈发生在两次求值之间，
           // 本仓只在 evalTime 看到它，就记在 evalTime。官方每次更新都看（`SliderInputManager.cs:72-76`），尾在进圈的那次更新判。
           const ownMs = wasTracking ? n.time + TAIL_LENIENCY_MS : evalTime
-          this.judgeSliderNested(slider, n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS, this.nestedPassiveSlot(slider, n, ownMs, headSlot, priorSlot))
+          this.judgeSliderNested(slider, n, HitResult.SliderTailHit, timeOffset, TAIL_LENIENCY_MS, this.nestedPassiveSlot(slider, n, ownMs, headSlot, priorSlot), trackTimeMs)
         } else if (timeOffset >= 0) {
-          this.judgeSliderNested(slider, n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0, this.nestedPassiveSlot(slider, n, n.time, headSlot, priorSlot))
+          this.judgeSliderNested(slider, n, defaultMinResultFor(HitResult.SliderTailHit), timeOffset, 0, this.nestedPassiveSlot(slider, n, n.time, headSlot, priorSlot), trackTimeMs)
         }
         // 否则：仍在宽限窗内且未跟踪——本帧不判，等下一帧再试。
       }
@@ -2052,8 +2055,10 @@ export class OsuRuleset implements ModeRuleset {
     timeOffsetMs: number,
     passiveThresholdMs?: number,
     passiveSlot?: PassiveSlot,
+    detectedAtMs?: number,
   ): void {
-    const judgedAtMs = this.deliveryKeyMs(n.time + timeOffsetMs)
+    // 334 号票：被动判定的记账键取检测时刻 `detectedAtMs`（主动不传，照旧），不取 `n.time + timeOffsetMs`（减加舍入，见 `judgeCircle`）。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? n.time + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     n.judged = true
@@ -2198,7 +2203,7 @@ export class OsuRuleset implements ModeRuleset {
     for (const t of spinner.ticks) {
       if (t.judged) continue
       const maxResult = t.kind === 'bonus' ? HitResult.LargeBonus : HitResult.SmallBonus
-      this.judgeSpinnerTick(t, defaultMinResultFor(maxResult), trackTimeMs - t.nominalTime, spinner.endTime - t.nominalTime)
+      this.judgeSpinnerTick(t, defaultMinResultFor(maxResult), trackTimeMs - t.nominalTime, spinner.endTime - t.nominalTime, undefined, trackTimeMs)
     }
 
     const progress = this.spinnerProgress(spinner)
@@ -2207,7 +2212,7 @@ export class OsuRuleset implements ModeRuleset {
     else if (progress > 0.9) result = HitResult.Ok
     else if (progress > 0.75) result = HitResult.Meh
     else result = defaultMinResultFor(HitResult.Great)
-    this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime, 0)
+    this.judgeSpinner(spinner, result, trackTimeMs - spinner.endTime, 0, trackTimeMs)
   }
 
   /** 手转的光标采样逐个换成旋转量（`advanceSpinner` 与输入前的扫除共用）。 */
@@ -2309,7 +2314,7 @@ export class OsuRuleset implements ModeRuleset {
     if (tick.judged) return
     const maxResult = tick.kind === 'bonus' ? HitResult.LargeBonus : HitResult.SmallBonus
     const slot: PassiveSlot = { atMs: completedAtMs, order: { ...this.spinnerPassiveSlot(spinner, PASSIVE_RANK.spinnerSpin).order } }
-    this.judgeSpinnerTick(tick, maxResult, trackTimeMs - tick.nominalTime, undefined, slot)
+    this.judgeSpinnerTick(tick, maxResult, trackTimeMs - tick.nominalTime, undefined, slot, trackTimeMs)
   }
 
   /** 17b S1 裁定 1g：`SpinnerSpmCalculator.SetRotation` 逐行移植（`osu.Game.Rulesets.Osu/Skinning/Default/SpinnerSpmCalculator.cs:37-57`）。
@@ -2337,8 +2342,9 @@ export class OsuRuleset implements ModeRuleset {
     return clamp01(spinner.totalRotationDeg / 360 / spinner.spinsRequired)
   }
 
-  private judgeSpinnerTick(t: OsuSpinnerTickState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number, spinSlot?: PassiveSlot): void {
-    const judgedAtMs = this.deliveryKeyMs(t.nominalTime + timeOffsetMs)
+  private judgeSpinnerTick(t: OsuSpinnerTickState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number, spinSlot?: PassiveSlot, detectedAtMs?: number): void {
+    // 334 号票：被动判定的记账键取检测时刻 `detectedAtMs`（主动不传，照旧），不取 `t.nominalTime + timeOffsetMs`（减加舍入，见 `judgeCircle`）。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? t.nominalTime + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     t.judged = true
@@ -2390,8 +2396,9 @@ export class OsuRuleset implements ModeRuleset {
     return { atMs: spinner.endTime, order: { deferredUpdates: 0, ownerStartMs: spinner.startTime, ownerOrder: spinner.beatmapOrder, rank } }
   }
 
-  private judgeSpinner(spinner: OsuSpinnerState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number): void {
-    const judgedAtMs = this.deliveryKeyMs(spinner.endTime + timeOffsetMs)
+  private judgeSpinner(spinner: OsuSpinnerState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number, detectedAtMs?: number): void {
+    // 334 号票：被动判定的记账键取检测时刻 `detectedAtMs`（主动不传，照旧），不取 `spinner.endTime + timeOffsetMs`（减加舍入，见 `judgeCircle`）。
+    const judgedAtMs = this.deliveryKeyMs(detectedAtMs ?? spinner.endTime + timeOffsetMs)
     this.judgementStack.checkMonotonic(judgedAtMs)
 
     spinner.judged = true
