@@ -97,5 +97,5 @@ impeccable 的 `detect`：跑过（`impeccable detect --json tests/325-slider-sn
 ## 旁支（范围外，交 leader 开票）
 
 - `src/modes/osu/OsuPlayfieldRenderer.ts:1203` 的 `traceSliderPath` 没有调用者，是死代码。官方滑条体只由 `SnakingSliderBody` 画（`osu.Game.Rulesets.Osu/Skinning/SnakingSliderBody.cs:73-100`），这个函数没有对应的官方路径。
-- impeccable 的 `detect`：跑过，报过一次 `broken-image` 误报（spec 第 249 行，片段 `<Img>`）。这是误报：那一行是 `Promise<Img>` 的类型标注，spec 里没有 img 元素，检测器把泛型当成了标签。之前加的 ignore 理由写的是 `const shot = async …`，那个判断不对，真正触发的是类型名。已把类型 `Img` 改名为 `ShotPixels`，改名后 `detect` 没有结果；没有加忽略。之前为本票加在工作机 `<repo>/.impeccable/config.json`（仓库外、未入库）的 `ignoreValues` 条目已删，现在是空数组，其余字段不变。
+- impeccable 的 `detect`：跑过，报过一次 `broken-image` 误报（spec 第 249 行，片段 `<Img>`）。这是误报：那一行是 `Promise<Img>` 的类型标注，spec 里没有 img 元素，检测器把泛型当成了标签。之前加的 ignore 理由写的是 `const shot = async …`，那个判断不对，真正触发的是类型名。已把类型 `Img` 改名为 `ShotPixels`，改名后 `detect` 没有结果；没有加忽略。之前为本票加在项目根 `.impeccable/config.json`（未入库）的 `ignoreValues` 条目已删，现在是空数组，其余字段不变。
 - 325 spec 启动期超时（`tests/helpers/gameplayReady.ts:50`，spec 第 187 行的 `waitForGameplayPlaying`）：本轮两次运行一次超时、一次通过；本票之前也有过一次启动期偶发。原因没有查出。失败现场 `.tmp/325-results` 清理时删掉了，没有打开。建议开票查原因。
