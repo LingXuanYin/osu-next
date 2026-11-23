@@ -75,3 +75,40 @@ test('334：同一组转盘刻度夹具，输入扫除（osu 的任何输入先�
   assert.doesNotThrow(() => r.applyInput({ kind: 'move', timeMs: TICK_T, x: 256, y: 192 }), '输入扫除不应该抛')
   assertAllKeysAt(r, TICK_T)
 })
+
+// 334：滑条嵌套 tick 的减加舍入后比 T 高 1 ulp。tick 的规范时刻被它前面的滑条头卡住（不早于头），
+// 圆圈晚于头、规范时刻又晚于 tick：tick 先出批，若它的键高于圆圈的键就倒序抛错。
+const NESTED_T = 2001.2
+const NESTED_HEAD = `osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,100.1,4,2,0,70,1,0
+
+[HitObjects]
+`
+const NESTED_OBJECTS = '192,192,500.3,2,0,L|592:192,1,400,0:0:0:0:\n256,192,520.8,1,0,0:0:0:0:'
+
+function loadNested(): OsuRuleset {
+  const r = new OsuRuleset()
+  r.loadBeatmap(parseBeatmap(`${NESTED_HEAD}${NESTED_OBJECTS}\n`, { onWarning: () => {} }))
+  return r
+}
+
+test('334：滑条嵌套 tick 与圆圈同批（tick 被头卡住，规范时刻先于圆圈）：一次大跳不抛，所有被动判定的记账键都是检测时刻', () => {
+  const r = loadNested()
+  const tick = (r as unknown as { sliders: Array<{ nested: Array<{ time: number }> }> }).sliders[0]!.nested[0]!.time
+  assert.notEqual(tick + (NESTED_T - tick), NESTED_T, '前置条件：这个 tick 的 `t + (T - t)` 与 T 不等，否则测不到舍入')
+  assert.doesNotThrow(() => r.advance(NESTED_T), '一次大跳不应该抛"JudgementStack 单调性被违反"')
+  assertAllKeysAt(r, NESTED_T)
+})
