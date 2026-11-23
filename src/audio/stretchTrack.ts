@@ -4,6 +4,7 @@
 
 import { LocalizedError } from '../i18n/localizedError.ts'
 import { GameplayStrings } from '../i18n/strings/gameplay.ts'
+import { ChunkLoadError } from '../engine/chunkLoadFailure.ts'
 
 export interface TimeStretchRequest {
   readonly channels: Float32Array[]
@@ -29,6 +30,12 @@ export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, temp
     }
     worker.onerror = (event) => {
       worker.terminate()
+      // 335：脚本本身取不到（Worker 脚本 404 等）时 `error` 是普通的 Event，没有 message（探针在远端核对过）：这是分包加载失败，
+      // 交给刷新提示（`engine/chunkLoadFailure.ts`）。脚本运行时抛出的异常是 ErrorEvent，带 message，照旧显示。
+      if (!(event instanceof ErrorEvent)) {
+        reject(new ChunkLoadError('timeStretchWorker'))
+        return
+      }
       // 这条拒绝经游玩屏的装配失败错误条到达界面，所以走文案表（`message` 仍是英文）。
       reject(new LocalizedError(GameplayStrings.errorTimeStretchWorker, { detail: event.message }))
     }
