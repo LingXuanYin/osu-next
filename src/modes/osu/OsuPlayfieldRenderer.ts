@@ -2380,6 +2380,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           y: v.container.position.y,
           approachVisible: v.approach.visible,
           approachAlpha: v.approach.alpha,
+          drawIndex: this.objectsLayer.getChildIndex(v.container),
         })
       }
       const sliders = r.sliderStates
@@ -2396,6 +2397,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           x: head ? head.container.position.x : 0,
           y: head ? head.container.position.y : 0,
           tickAlphas: [...v.lastTickAlphas],
+          drawIndex: this.objectsLayer.getChildIndex(v.bodyContainer),
         })
       }
       const spinners = r.spinnerStates
@@ -2403,7 +2405,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const s = spinners[index]
         if (!s) continue
         const centre = this.transform.toCanvas(s.x, s.y)
-        objects.push({ kind: 'spinner', index, time: s.startTime, alpha: v.lastAlpha, visible: v.container.visible, x: centre.x, y: centre.y })
+        objects.push({ kind: 'spinner', index, time: s.startTime, alpha: v.lastAlpha, visible: v.container.visible, x: centre.x, y: centre.y, drawIndex: this.objectsLayer.getChildIndex(v.container) })
       }
     }
     return {

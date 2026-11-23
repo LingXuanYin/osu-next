@@ -150,6 +150,8 @@ export interface VisibilityObjectReading {
   /** 物件在画布上的位置（像素，读自容器 / 精灵的 `position`）。mania 的长条取头部。 */
   readonly x: number
   readonly y: number
+  /** osu!：物件容器在物件层里的下标（绘制顺序：下标大的画在上面；圆、滑条、转盘有）。 */
+  readonly drawIndex?: number
   /** osu! 圆圈与滑条头：approach circle 是否显示及其 alpha。 */
   readonly approachVisible?: boolean
   readonly approachAlpha?: number

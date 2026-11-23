@@ -1,0 +1,149 @@
+// 326：osu 物件层序照官方（早的在上），以及 approach circle 到物件时刻起 50 ms 淡出的端到端。
+//
+// 入口与暂停态取数同 `tests/17b-osu-play-feedback.spec.ts`（`startPlay17b`、`pauseOnce`、`seekPaused`）。
+// 读数：钩子 `window.__owVisibility()`（渲染器这一帧真正写进 Pixi 的状态）：`drawIndex` 是物件容器在物件层里的下标（大的画在上面），
+// `approachAlpha` 是 approach circle 的透明度；期望值用同一次读数里的 `trackTimeMs` 算，不用名义时刻。
+//
+// 拔线（都必须红）：
+//   - 物件层不排序（去掉 `objectsLayer.sortableChildren` 与各容器的 `zIndex`，回到创建顺序）→ T1 的 `drawIndex` 比较红；
+//   - approach 不乘 50 ms 的开始时刻淡出（去掉 `approachStartFadeAt`）→ T2 在 S+25、S+49、S+50 的断言红。
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { test, expect, type Page } from '@playwright/test'
+import { collectPageErrors } from './helpers/pageErrors'
+import { pauseOnce, seekPaused } from './helpers/catch19f-page'
+import { waitUntilTrackTime } from './helpers/gameplayReady'
+import { buildOsz17b, pressKeyInPageAt, readRuleset, startPlay17b } from './helpers/osu17b-fixtures'
+
+// CS 5（半径 32 osu!px）：c1 与 c2 相距约 44 px，两圆重叠；AR 5（preempt 1200 ms）；OD 5。
+const MAP = {
+  c1: { x: 150, y: 120, t: 2000 }, // 按下，准点命中；先出现
+  c2: { x: 190, y: 138, t: 2200 }, // 与 c1 重叠，后出现
+  late: { x: 420, y: 260, t: 3600 }, // 不按：看 approach 在物件时刻之后的淡出
+} as const
+const NO_SAMPLE = '0:0:0:0:'
+
+function mapText(): string {
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+StackLeniency: 0.7
+
+[Metadata]
+Title:layer326
+TitleUnicode:layer326
+Artist:layer326
+ArtistUnicode:layer326
+Creator:layer326
+Version:Layer
+Tags:
+BeatmapID:0
+BeatmapSetID:326000
+
+[Difficulty]
+HPDrainRate:0
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+${MAP.c1.x},${MAP.c1.y},${MAP.c1.t},5,0,${NO_SAMPLE}
+${MAP.c2.x},${MAP.c2.y},${MAP.c2.t},1,0,${NO_SAMPLE}
+${MAP.late.x},${MAP.late.y},${MAP.late.t},5,0,${NO_SAMPLE}
+`
+}
+
+interface VisibilityObject {
+  readonly kind: string
+  readonly time: number
+  readonly visible: boolean
+  readonly drawIndex?: number
+  readonly approachVisible?: boolean
+  readonly approachAlpha?: number
+}
+interface VisibilityRead {
+  readonly trackTimeMs: number
+  readonly objects: readonly VisibilityObject[]
+}
+
+async function readVisibility(page: Page): Promise<VisibilityRead> {
+  const snap = await page.evaluate(() => (window as unknown as { __owVisibility?: () => unknown }).__owVisibility?.() ?? null)
+  expect(snap, '钩子 __owVisibility 应存在（渲染器已构造）').not.toBeNull()
+  return snap as VisibilityRead
+}
+
+function circleAt(snap: VisibilityRead, time: number): VisibilityObject {
+  const o = snap.objects.find((x) => x.kind === 'circle' && x.time === time)
+  expect(o, `t=${snap.trackTimeMs} 时 ${time} 的圆应在场`).toBeTruthy()
+  return o!
+}
+
+test('物件层序：两个重叠的圆，先出现的（c1）画在上面；c1 命中后 +16、+50 ms 仍在上面', async ({ page }, info) => {
+  const errors = collectPageErrors(page)
+  const { toClient } = await startPlay17b(page, buildOsz17b(mapText(), 'layer326.osu', 15000), 'layer326')
+  // 真实鼠标先挪到 c1 上，再页内到点按 Z（同 hitfx 诊断 spec 的做法）。
+  await waitUntilTrackTime(page, MAP.c1.t - 200)
+  const p = toClient(MAP.c1.x, MAP.c1.y)
+  await page.mouse.move(p.x, p.y)
+  await pressKeyInPageAt(page, info, { key: 'z', code: 'KeyZ', targetMs: MAP.c1.t, maxOvershootMs: 25, maxRetries: 10, seekBackMs: 120 })
+  await waitUntilTrackTime(page, MAP.c2.t + 60)
+  await pauseOnce(page)
+  const brief = await readRuleset(page)
+  const c1 = brief.circles.find((c) => c.time === MAP.c1.t)
+  expect(c1, 'c1 应在谱面里').toBeTruthy()
+  expect(c1!.judgedAtMs, 'c1 应已判定（按下命中）').not.toBeNull()
+
+  for (const dt of [16, 50]) {
+    await seekPaused(page, c1!.judgedAtMs! + dt)
+    const snap = await readVisibility(page)
+    const top = circleAt(snap, MAP.c1.t)
+    const under = circleAt(snap, MAP.c2.t)
+    expect(top.drawIndex, `c1 的 drawIndex（命中后 +${dt} ms）`).toBeDefined()
+    expect(under.drawIndex, `c2 的 drawIndex（命中后 +${dt} ms）`).toBeDefined()
+    expect(top.drawIndex!, `命中后 +${dt} ms：c1（早的）应画在 c2 之上，即下标更大`).toBeGreaterThan(under.drawIndex!)
+  }
+  // 截图留给人看（OW_ARTIFACT_DIR 存在时写入）：t=1800 时 c2 的 approach 圈应压在 c1 的圈身上；t=2600 时 c2 已释放，不该留残影。
+  const dir = process.env.OW_ARTIFACT_DIR
+  if (dir) {
+    fs.mkdirSync(dir, { recursive: true })
+    const centre = toClient(170, 130)
+    const clip = { x: centre.x - 110, y: centre.y - 110, width: 220, height: 220 }
+    await seekPaused(page, 1800)
+    fs.writeFileSync(path.join(dir, 'c2-approach-over-c1-t1800.png'), await page.screenshot({ clip }))
+    await seekPaused(page, 2600)
+    fs.writeFileSync(path.join(dir, 'after-release-t2600.png'), await page.screenshot({ clip }))
+  }
+  expect(errors).toEqual([])
+})
+
+test('approach circle：到物件时刻 S 起 50 ms 线性淡到 0（不按的圆，暂停态逐点读）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startPlay17b(page, buildOsz17b(mapText(), 'layer326.osu', 15000), 'layer326')
+  await pauseOnce(page)
+  for (const dt of [0, 25, 49, 50, 100]) {
+    await seekPaused(page, MAP.late.t + dt)
+    const snap = await readVisibility(page)
+    const o = circleAt(snap, MAP.late.t)
+    // 期望 = 淡入已满的 0.9（S 时刻淡入项为 1）× (1 − 读数里的 (t − S) / 50)，夹到 [0, 1]。
+    const d = snap.trackTimeMs - MAP.late.t
+    const want = 0.9 * (1 - Math.min(1, Math.max(0, d / 50)))
+    expect(o.approachVisible, `S+${d.toFixed(1)} 时未判定的圆 approach 应显示`).toBe(true)
+    expect(o.approachAlpha, `S+${d.toFixed(1)} 时 approach 的 alpha`).toBeCloseTo(want, 6)
+  }
+  expect(errors).toEqual([])
+  // 截图留给人看（OW_ARTIFACT_DIR 存在时写入）。
+  const dir = process.env.OW_ARTIFACT_DIR
+  if (dir) {
+    fs.mkdirSync(dir, { recursive: true })
+    await seekPaused(page, MAP.late.t + 25)
+    fs.writeFileSync(path.join(dir, 'approach-fade-s25.png'), await page.screenshot())
+  }
+})
