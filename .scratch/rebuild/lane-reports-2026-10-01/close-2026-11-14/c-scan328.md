@@ -1,8 +1,8 @@
 # 328 taiko、mania 被动判定改用游标扫描
 
 段：c-scan328。票：`.scratch/rebuild/issues/328-taiko-mania-passive-scan-cursor.md`（Status 未改，未新开票文件）。
-分支：`impl/c-scan328`。代码提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（NR 短长条用例）、`cb3775e59`（装载时升序检查）。交付前集成分支已前进到 `3646bc61f`（票 325、329 的提交），已并入，合并提交为 `3c6cdb37f`。门禁与 check 都在 `3c6cdb37f` 上重跑。未推送。
-`cb3775e59` 与 `3c6cdb37f` 之间，`src/modes/taiko`、`src/modes/mania`、夹具与单测没有改动（已核对），所以第 4 至 6 节的红灯、哈希与基准直接适用于 `3c6cdb37f`。之后的报告与证据提交只动 `.scratch`。`tools/check-tracker.mjs` 读的是 `.scratch/rebuild/issues`，报告提交不碰那里，已在 `3c6cdb37f` 上单独重跑一次（退出 0）。
+分支：`impl/c-scan328`。代码提交：`b38c367e0`（实现、夹具、等价性单测）、`3586bc3ec`（NR 短长条用例）、`cb3775e59`（装载时升序检查）、`de434be2f`（taiko 单测补一条不依赖循环体的断言，见第 3、4 节）。交付前集成分支已前进到 `3646bc61f`（票 325、329 的提交），已并入，合并提交为 `3c6cdb37f`。门禁在 `3c6cdb37f` 上跑（r3）；check 在 `de434be2f` 上跑，这是当前 HEAD 的代码提交。未推送。
+`cb3775e59` 与 `3c6cdb37f` 之间，`src/modes/taiko`、`src/modes/mania`、夹具与单测没有改动（已核对），所以第 4 至 6 节的红灯、哈希与基准直接适用于 `3c6cdb37f`。`3c6cdb37f` 之后的代码改动只有 `de434be2f`：taiko 单测文件新增 32 行（一个辅助函数和两处调用），生产代码没有改。门禁的 spec 与生产代码都没有变，所以 r3 的结果仍然适用于当前 HEAD。`tools/check-tracker.mjs` 读的是 `.scratch/rebuild/issues`，报告提交不碰那里，已在 `3c6cdb37f` 上单独重跑一次（退出 0）。之后的报告与证据提交只动 `.scratch`。
 
 ## 结论
 
@@ -24,7 +24,7 @@
 taiko（`src/modes/taiko/TaikoRuleset.ts`）
 - `passiveScanFrom`：`objects` 里 `isFullyResolved` 的前缀长度，只往后走。
 - 上界 `reach = t + windows.miss`，`obj.time > reach` 即 break。
-- 鼓卷 tick：`tickScanFrom`（按物件下标）记已判定前缀，`firstUnjudgedTick` 只往后走。tick 循环在 `tick.time >= t` 时 break，因为到期要求 `t − tick.time > hitWindowMs ≥ 0`。
+- 鼓卷 tick：`tickScanFrom`（按物件下标）记已判定前缀，`firstUnjudgedTick` 只往后走。tick 循环在 `tick.time >= t` 时 break，因为到期要求 `t − tick.time > hitWindowMs ≥ 0`。这个 break 依赖两条前提：tick 按时间升序，且 `hitWindowMs > 0`。两条都由转换保证：`src/modes/taiko/convert.ts:269、272` 逐个 `t += tickSpacing` 生成，只在 `tickSpacing > 0` 时生成，`hitWindowMs = tickSpacing / 2`。非测试代码里生成 tick 的只有这一处（`TaikoRuleset.ts:337` 只是拷贝）。装载时的升序检查只看物件表，不看 tick。整表扫回退也走同一个 break，所以这两条前提对两条路径都要成立。
 - `passiveScanNeedsFullScan(objects)`（装载时算出为 `passiveFullScan`）：表不按开始时刻升序，或有非命中物件的结束早于开始，则整表扫。
 - 循环体抽成 `passiveObject(obj, t, tickFrom)`，判定逻辑逐字不变。
 
@@ -51,11 +51,12 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
   - mania 长条尾早于头：手工改写，断言走回退。
   - 装载判据的单测：升序与否、转盘或长条结束的早晚（两个文件各一条）。
 - 每个主用例都断言游标确实前进过，否则用例测不到游标。
+- 另有一条不依赖循环体的断言（`watchExpiredTicks`，taiko 的主用例和回退用例都用）：每次 `advance(t)` 之后，过了判定窗的鼓卷 tick 都已判定。参考实现与游标共用循环体，只比对两边会漏掉 tick 循环写早的缺陷，这条是为它加的（见第 4 节第 7 条）。
 - 存量断言的截断：主用例中 mania 有 4/140 次运行以第 8 节第 1 条的存量断言结束（都是 NR + 大跨度前跳），比较只到抛出为止，两边在同一步抛出同样的消息。taiko 主用例 0/60，NR 短长条 0/60。
 
 ## 4. 红灯
 
-人为缺陷在临时分支上提交，跑对应单测文件，用后删除分支。没有 stash，也没有在工作树里改了再还原。结果在 `c-scan328/red-summary.txt`，脚本是 `c-scan328/mutate.mjs` 与 `c-scan328/mutate-tick.mjs`。
+人为缺陷在临时分支上提交，跑对应单测文件，用后删除分支。没有 stash，也没有在工作树里改了再还原。结果在 `c-scan328/red-summary.txt`，脚本是 `c-scan328/mutate.mjs` 与 `c-scan328/mutate-tick.mjs`。第 7 条的结果与脚本见下。
 
 | 缺陷 | 位置 | 结果 |
 |---|---|---|
@@ -65,8 +66,11 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 | taiko `firstUnjudgedTick` 游标多跳一格 | `TaikoRuleset.ts` firstUnjudgedTick | 红：taiko 主用例（1 项） |
 | mania seek 不归零游标 | `ManiaRuleset.ts` seekTo | 红：mania 主用例与 NR 短长条用例（2 项） |
 | mania 上界收到 `t − meh`（晚端窗口） | `ManiaRuleset.ts` passivePass | 红：NR 短长条用例（1 项）。第一版测试 4/4 绿，没抓到，补 NR 短长条用例后红 |
+| taiko tick 循环的 break 写早（`tick.time >= t − 500`） | `TaikoRuleset.ts` passiveObject | 红：主用例与回退用例各 1 项，都是 `watchExpiredTicks` 的断言。第一版测试 3/3 绿，没抓到，补断言后红 |
 
 第六条的说明：第一版用例的长条最短 120 ms，长于 meh 窗，NR 下「头到尾之前就做尾判定」的路径从未触发，所以这个缺陷测不出来。补上 `shortHolds` 选项（默认关，默认生成的谱与哈希不变）和对应用例后，缺陷被抓到。
+
+第七条的说明：参考实现和游标共用 tick 循环，循环写早时两边一起错，只比对两边看不出来。补 `watchExpiredTicks`（每次 `advance` 之后，过了判定窗的 tick 都要已判定，这条规则不看循环体）后，主用例在第一个谱（60 fps，种子 1）推进到 1533 ms 时就红，回退用例在 5050 ms 红。缺陷脚本 `c-scan328/mutate-break.mjs`（在 `de434be2f` 上做临时分支，用后删除），结果 `c-scan328/red-tick-break-early.txt`；同一测试文件在 `de434be2f` 上 3/3 绿（`c-scan328/green-tick-oracle.txt`）。
 
 基线树（`<pruned>` 的快照）上的 4 项测试也都红，但原因是 harness 调用了 `passiveObject`，基线没有这个钩子，不是行为红。行为红灯以上表为准。
 
@@ -87,12 +91,14 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 | mania 15 分钟 | 4536 | 54001 | 17.55 | 0.15 | 117× | 240.6 / 161.2 | 1.7 / 1.5 |
 
 - 同一进程里连续跑的 bench（`bench-shared-*.jsonl`，`bench-shared-after` 是装载检查加入之前的 `3586bc3e`）数值更高，两棵树都是。比例相近，主表不用它。
-- taiko 15 分钟的末 180 秒窗口（14.6 ms，首窗 5.2 ms）没查清。单次运行的分窗诊断（`c-scan328/diag-window.txt`）里同一段是 0.30–0.33 µs/次，与前段持平，被动扫描的调用数各窗口约 5 次/次。两种测法的差别我猜来自 bench 在同一配置上连跑三次后的堆或 GC 状态，没有验证。
+- 主表每个配置是同一进程三次计时的中位数。taiko 15 分钟的改后数字（0.49 µs/次，末 180 秒 14.6 ms）因此偏高。三次分开看（`c-scan328/bench-taiko15-runs-p1.txt` 到 `-p3.txt`，三个独立进程，打印每次运行的脚本是 `bench-solo-runs.mts.txt`）：每个进程的第一次运行最快，单次 0.37–0.40 µs/次，首窗 5.4–5.9 ms，末窗 3.3–3.5 ms，与分窗诊断（`diag-window.txt`，同段 0.30–0.33 µs/次）一致。同一进程里第二、三次整段都慢，单次 0.77–0.83 和 1.28–2.17 µs/次，末窗 12.7–23.1 ms。慢在整段里，不只在末窗；三次跑的是同一个推进循环（步长固定，推进 54001 次）。我猜是同一进程里前面的运行留下的堆或 JIT 状态，没有验证。改前的数字也是同样测法，同样可能偏高，所以 47× 到 506× 只读量级，不读精确倍数。
 - 残留的按键成本见第 8 节第 3 条。
 
 ## 7. 测试与门禁
 
-- `npm run check`（`3c6cdb37f`，并入集成分支之后）：退出 0。svelte-check 0 错误、0 警告。单测 9691 个，9690 通过，1 个跳过：`src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。`test:tools` 9/9。更早的 `cb3775e59` 上是 9665 个，同样全过（`c-scan328/check-summary-0fb67a1d3.txt`）。
+- `npm run check`（`de434be2f`，当前 HEAD 的代码提交）：退出 0。svelte-check 0 错误、0 警告。单测 9691 个，9690 通过，1 个跳过：`src/difficulty/osu/calculator.test.mts` 里要联网下载真实谱面的用例，默认跳过，存量。`test:tools` 9/9（`c-scan328/check-summary.txt`）。
+- 同一套检查在 `3c6cdb37f`（并入集成分支之后）上也是退出 0、9691 个用例、9690 通过（`c-scan328/check-summary-cb8f228cf.txt`）；更早的 `cb3775e59` 上是 9665 个，同样全过（`c-scan328/check-summary-0fb67a1d3.txt`）。
+- 集成分支之后又前进到 `055a250c5`：相对 `3646bc61f` 改了 60 个文件，`src/` 下 6 个（`src/modes/osu/OsuPlayfieldRenderer*` 与 `src/modes/shared/visibilityHook.ts`），没有 taiko、mania、判定或谱面文件。本分支只并过一次（`3646bc61f`），没有再并它，所以本分支不含 `055a250c5`。
 - 聚焦单测：文件名匹配 taiko、mania、replay、resimul、hold、judgement、passive 的 177 个文件，1691 个用例全部通过（提交 `cb3775e59`，`c-scan328/focused-summary.txt`；`3c6cdb37f` 的全量单测已包含这些文件）。
 - 远端 GPU 门禁：标签 `c-scan328-spec-r3`，提交 `3c6cdb37f`（并入集成分支之后），清单 29 个文件（`c-scan328/manifest-328.txt`），147 个用例，unexpected 0、flaky 0、skipped 0，退出码 0（`c-scan328/gate-summary.txt`）。同一清单在 `cb3775e59` 上的 r2 也是 147 个全过（`c-scan328/gate-summary-r2-0fb67a1d3.txt`）。
 - 未改 `.svelte` 或 CSS，没有截图与 impeccable 检查。全仓 e2e 由 leader 跑。
@@ -124,7 +130,7 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 ## 10. 受影响面
 
 - 代码：`TaikoRuleset`（passivePass、passiveObject、firstUnjudgedTick、passiveScanNeedsFullScan、loadBeatmap、seekTo、dispose）；`ManiaRuleset`（passivePass、passiveObject、passiveScanNeedsFullScan、loadBeatmap、seekTo、dispose）。`isComplete`、`applyInput` 与其它方法未改。
-- 单测：新增 `src/modes/taiko/TaikoRuleset.passiveScan.test.mts`、`src/modes/mania/ManiaRuleset.passiveScan.test.mts`，夹具 `src/modes/passiveScanFixture.mts`。
+- 单测：新增 `src/modes/taiko/TaikoRuleset.passiveScan.test.mts`（含 `watchExpiredTicks`，`de434be2f` 加入）、`src/modes/mania/ManiaRuleset.passiveScan.test.mts`，夹具 `src/modes/passiveScanFixture.mts`。
 - 聚焦单测 177 个文件，`npm run check` 全仓（见第 7 节）。
 - 门禁 29 个 spec（清单见 `c-scan328/manifest-328.txt`）：gameplay-four-modes；taiko 18b、18d、18g、39j；mania 20b（两个）、20c、20d、20f、20h、20i、20j、218、22d、22k、302、48h；24c（三个）、24e（两个）、25d、27-2、27-3（两个）、27-3d、48l。全仓 e2e 由 leader 跑。
 
@@ -138,7 +144,10 @@ mania（`src/modes/mania/ManiaRuleset.ts`）
 | `dump-before.txt`、`dump-final.txt`、`dump-compare.txt` | 78 个场景的哈希对照（第 5 节） |
 | `red-summary.txt`、`mutate.mjs`、`mutate-tick.mjs` | 红灯结果与生成缺陷的脚本（第 4 节） |
 | `new-tests-summary.txt` | 新增单测的通过项 |
-| `check-summary.txt`（`3c6cdb37f`）、`check-summary-0fb67a1d3.txt`、`focused-summary.txt`、`focused-files.txt` | `npm run check` 与聚焦单测的汇总（第 7 节） |
+| `check-summary.txt`（`de434be2f`）、`check-summary-cb8f228cf.txt`、`check-summary-0fb67a1d3.txt`、`focused-summary.txt`、`focused-files.txt` | `npm run check` 与聚焦单测的汇总（第 7 节） |
+| `red-tick-break-early.txt`、`green-tick-oracle.txt`、`mutate-break.mjs` | 第 4 节第 7 条：tick 循环写早的红灯与绿灯结果，缺陷脚本 |
+| `bench-taiko15-runs-p1.txt`、`bench-taiko15-runs-p2.txt`、`bench-taiko15-runs-p3.txt`、`bench-solo-runs.mts.txt` | 第 6 节：taiko 15 分钟三个独立进程的逐次计时，以及打印每次运行的脚本 |
+| `dump.mts.txt`、`bench.mts.txt`、`bench-solo.mts.txt`、`diag-scale.mts.txt`、`diag-window.mts.txt`、`diag-cover.mts.txt`、`diag-nr.mts.txt`、`diag-crash.mts.txt` | 第 5、6、8 节引用的 harness 副本。后缀改成 `.txt` 以免被检查，运行前改回 `.mts`，用 `OW_SRC`（worktree 的 `src` 绝对路径）和 `OW_FIXTURE`（`passiveScanFixture.mts` 的绝对路径）两个环境变量指定，参数见每个文件头 |
 | `gate-summary.txt`（`3c6cdb37f`）、`gate-summary-r2-0fb67a1d3.txt`、`manifest-328.txt` | 远端门禁的结果与清单（第 7、10 节） |
 | `nr-throw-stack.txt` | 第 8 节第 1 条的调用栈 |
 | `not-hot-recompute-holding.txt` | 第 9 节的热点核对 |
