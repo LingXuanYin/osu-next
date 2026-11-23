@@ -16,7 +16,7 @@ import { importSkinFileInSettingsNoSwitch } from './helpers/skinImport'
 import { buildOsz as buildSliderOsz, playSliderRound } from './helpers/results46'
 import { storedScoreIds } from './helpers/libraryFacts'
 import { installTrackTimeCapture } from './helpers/trackTime'
-import { pause, resume } from './helpers/skin39j'
+import { pause } from './helpers/skin39j'
 import { waitForGameplayPlaying, waitUntilTrackTime } from './helpers/gameplayReady'
 
 const SET_TITLE = '300 维护分区 谱面集'
@@ -223,6 +223,24 @@ async function expectCarouselNodeKept(page: Page): Promise<void> {
 async function holdConfirm(page: Page, holdMs: number): Promise<void> {
   await waitForConfirmDialogSettled(page)
   await page.getByTestId('confirm-dialog-confirm').click({ delay: holdMs })
+}
+
+/**
+ * 暂停后继续。暂停那一刻指针在游玩区里、光标可见时，官方出恢复门（`resumeGateSkipped`，`gameplayPlayState.ts`）：
+ * 门上点橙色光标放行（同 128 道）。门不出时（光标不可见或不在游玩区）Esc 直接继续。
+ */
+async function resumeFromPause(page: Page): Promise<void> {
+  await page.keyboard.press('Escape')
+  await expect.poll(() => page.getByTestId('gameplay').getAttribute('data-play-state'), { timeout: 10000 }).toMatch(/^(playing|resumeGate)$/)
+  if ((await page.getByTestId('gameplay').getAttribute('data-play-state')) === 'resumeGate') {
+    const orange = (await page.getByTestId('resume-cursor').boundingBox())!
+    const target = { x: orange.x + orange.width / 2, y: orange.y + orange.height / 2 }
+    await page.mouse.move(target.x, target.y, { steps: 4 })
+    await expect(page.getByTestId('resume-cursor')).toHaveAttribute('data-hovered', 'true')
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 10000 })
 }
 
 async function importSingleSet(page: Page): Promise<void> {
@@ -471,20 +489,6 @@ test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、�
   await page.getByTestId('start-difficulty').first().click()
   await waitForGameplayPlaying(page)
   await waitUntilTrackTime(page, 1000)
-  // 暂停那一刻指针放在游玩区外：官方 `OsuResumeOverlay.PopIn`（`OsuResumeOverlay.cs:67-73`）在光标不在游玩区时直接继续、不出恢复门（`gameplayPlayState.ts` 的 `resumeGateSkipped`）。
-  const box = await page.getByTestId('playfield-stage').boundingBox()
-  const view = page.viewportSize()
-  if (box === null || view === null) throw new Error('看不到游玩区或视口')
-  const inStage = (x: number, y: number): boolean => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
-  const corners = [
-    { x: 4, y: 4 },
-    { x: view.width - 4, y: 4 },
-    { x: 4, y: view.height - 4 },
-    { x: view.width - 4, y: view.height - 4 },
-  ]
-  const away = corners.find((p) => !inStage(p.x, p.y))
-  if (away === undefined) throw new Error('游玩区盖满视口，指针放不到游玩区外')
-  await page.mouse.move(away.x, away.y)
   await pause(page)
   // 暂停时工具栏是收着的；Ctrl+T 照常（只有判定中工具栏快捷键才禁用，官方 Toolbar.cs:301-303），再从工具栏打开设置。
   await page.keyboard.press('Control+t')
@@ -495,7 +499,7 @@ test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、�
   // 暂停中不在选歌页：`closeSettings` 会等选歌页出现，这里只关抽屉，等它收起来。
   await page.getByTestId('settings-close').click()
   await expect(page.getByTestId('settings-screen')).toBeHidden()
-  await resume(page)
+  await resumeFromPause(page)
   await playSliderRound(page, 'hold')
   await page.getByTestId('results-back').click()
   await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
