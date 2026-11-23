@@ -879,8 +879,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    *
    * 尺寸单位（46c）：结算页在屏幕栈里（屏幕层），进入时工具栏显示（`OsuScreen.HideOverlaysOnEnter` 缺省为假），一个官方单位是全局 `--u`。
    * 本页与它的两个子组件（`AccuracyCircle`、`StatisticDisplay`）里的长度一律 `calc(var(--u) * 单位数)`：有官方常量的写出处；
-   * 没有的（统计面板里的直方图高、热力图边长等是本仓值，官方的图高是 250）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），
-   * 与官方元素同比。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
+   * 没有官方常量的（本仓的间距、描边等）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），与官方元素同比。
+   * 统计图的高（直方图、热力图）是官方的 250（323）。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
   /* 99：谱面背景。绝对定位铺满、不占网格格子、不接收指针；`z-index: -1` 落在结算内容之下（`<main>` 不建层叠上下文，见 `SongSelect.svelte` 的 `.ss-background`）。 */
   /* 139：只给 Svelte 的退场计时用，不占格子、没有内容（见脚本里 `resultsExit` 的注释）。 */
@@ -1139,10 +1139,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     color: var(--text-secondary);
   }
 
+  /* 323：官方 Timing Distribution 的 `Height = 250`（`OsuRuleset.cs:344`、`TaikoRuleset.cs:272`、`ManiaRuleset.cs:417`）。官方的 250 里还含一行 13 的轴标签
+   * （`HitEventTimingDistributionGraph.cs:148-161`，`StatisticItem.cs:18`）；本仓没有轴标签，柱子区占满这 250；补轴标签另开票。 */
   .histogram {
     display: flex;
     align-items: flex-end;
-    height: calc(var(--u) * 80);
+    height: calc(var(--u) * 250);
     gap: 1px;
   }
 
@@ -1205,13 +1207,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   .heatmap {
-    /* 43 号票复核（判「保留」——按「官方无对应容器」）：官方没有"命中位置热力图"这个对象，`Ranking/Statistics/` 下的
-     * `HitEventTimingDistributionGraph` 是直方图、尺寸走 `RelativeSizeAxes`，不存在这个正方形边长。
-     * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 确有 `Width = 300`，但那是 `ReplayDownloadButton` / `RetryButton` 的**按钮**宽，数值撞上纯属巧合，
-     * **不能**当本处出处。`300px` 是这个正方形容器自身的边长限制。 */
+    /* 323：官方 osu 的热力图是 `AccuracyHeatmap`，`Height = 250`（`OsuRuleset.cs:349`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：
+     * 边长 = min(内容宽, 250u)。热力图所在容器的宽度至少 492u（视口宽 ≥ 1024u，减去 420 与 30 的内距、最坏情况下两个 16u 的滚动条，再减去 `StatisticItem` 的内距 5×2 与内容内距 20×2），所以边长恒为 250u；
+     * `max-width` 加 `aspect-ratio: 1` 给出同一个边长（`*` 的 `box-sizing: border-box` 让 1 px 的边框算进这 250u 里）。
+     * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
     display: grid;
     aspect-ratio: 1;
-    max-width: calc(var(--u) * 300);
+    max-width: calc(var(--u) * 250);
     margin: 0 auto;
     border: 1px solid var(--border-default);
   }
