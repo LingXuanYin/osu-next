@@ -30,9 +30,10 @@ export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, temp
     }
     worker.onerror = (event) => {
       worker.terminate()
-      // 335：脚本本身取不到（Worker 脚本 404 等）时 `error` 是普通的 Event，没有 message（探针在远端核对过）：这是分包加载失败，
-      // 交给刷新提示（`engine/chunkLoadFailure.ts`）。脚本运行时抛出的异常是 ErrorEvent，带 message，照旧显示。
-      if (!(event instanceof ErrorEvent)) {
+      // 335：脚本本身取不到（Worker 脚本 404 等）时 `error` 是普通的 Event，没有 message（探针在远端 Chromium 上核对过）：这是分包加载失败，
+      // 交给刷新提示（`engine/chunkLoadFailure.ts`）。脚本运行时抛出的异常是 ErrorEvent，带字符串 message，照旧显示。
+      // 按 message 判断而不是按 `instanceof ErrorEvent`：Node（单测）里没有 ErrorEvent 这个全局，构造器判断会在这里抛 ReferenceError，拒绝永远不发生。
+      if (typeof (event as Partial<ErrorEvent>).message !== 'string') {
         reject(new ChunkLoadError('timeStretchWorker'))
         return
       }
