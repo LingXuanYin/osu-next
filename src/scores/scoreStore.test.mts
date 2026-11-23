@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { KvStore } from '../storage/kvStore.ts'
-import { createScoreStore, saveScore, listAllScores, getReplay, deleteScore, deleteScores, type ScoreStore } from './scoreStore.ts'
+import { createScoreStore, saveScore, listAllScores, getReplay, deleteScore, deleteScores, deleteAllScores, type ScoreStore } from './scoreStore.ts'
 import type { StoredScoreRecord } from './types.ts'
 import type { Replay } from '../replay/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
@@ -164,4 +164,46 @@ test('deleteScores: 批量删除只影响指定 id', async () => {
     remaining.map((s) => s.id),
     [b.id],
   )
+})
+
+test('deleteAllScores（300 设置页「删除全部成绩」）：成绩记录与回放都清空，之后列表为空、按 id 取回放也取不到', async () => {
+  const store = makeStore()
+  const a = await saveScore(store, {
+    beatmapMd5: 'md5-a',
+    mode: 'osu',
+    title: 'A',
+    artist: 'X',
+    version: 'v',
+    totalScore: 1,
+    accuracy: 1,
+    highestCombo: 1,
+    rank: ScoreRank.X,
+    mods: [],
+    replay: REPLAY,
+  })
+  await saveScore(store, {
+    beatmapMd5: 'md5-b',
+    mode: 'osu',
+    title: 'B',
+    artist: 'X',
+    version: 'v',
+    totalScore: 2,
+    accuracy: 1,
+    highestCombo: 1,
+    rank: ScoreRank.X,
+    mods: [],
+    replay: REPLAY,
+  })
+
+  await deleteAllScores(store)
+
+  assert.deepEqual(await listAllScores(store), [])
+  assert.deepEqual(await store.replays.keys(), [])
+  assert.equal(await getReplay(store, a.id), undefined)
+})
+
+test('deleteAllScores：没有成绩时什么都不做，不报错', async () => {
+  const store = makeStore()
+  await deleteAllScores(store)
+  assert.deepEqual(await listAllScores(store), [])
 })

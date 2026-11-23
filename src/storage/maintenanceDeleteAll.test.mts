@@ -1,0 +1,93 @@
+/**
+ * 300：设置页「维护」分区的四组「全部删除 / 全部恢复」在存储层的行为，以及它们之后发出的「本地库已变」通知。
+ *
+ * 全部直接用内存 `KvStore` 搭存储（同 `library.test.mts` / `libraryFlags.test.mts` 的约定），
+ * 不碰 IndexedDB 单例；成绩与皮肤的用例分别写在 `scoreStore.test.mts`、`currentSkin.library.test.mts` 里，那里有现成的回放与 .osk 夹具。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { KvStore } from './kvStore.ts'
+import { createLibraryStore, deleteAllBeatmapSets, type StoredBeatmapSet, type StoredBeatmapSetMeta } from './library.ts'
+import { restoreAllHiddenDifficulties, type HiddenStore } from './libraryFlags.ts'
+import { notifyLocalLibraryChanged, onLocalLibraryChanged } from './localLibraryChanged.ts'
+import { deleteAllModPresets, saveModPreset, listModPresets, type ModPreset } from '../mods/modPresets.ts'
+
+function memoryStore<T>(): KvStore<T> {
+  const map = new Map<string, T>()
+  return {
+    get: async (key) => map.get(key),
+    set: async (key, value) => {
+      map.set(key, value)
+    },
+    del: async (key) => {
+      map.delete(key)
+    },
+    keys: async () => [...map.keys()],
+    values: async () => [...map.values()],
+  }
+}
+
+function rawSet(id: string): StoredBeatmapSet {
+  return { id, addedAt: 1, filename: `${id}.osz`, data: new ArrayBuffer(8) }
+}
+
+function metaSet(id: string): StoredBeatmapSetMeta {
+  return { id, addedAt: 1, filename: `${id}.osz`, contentHash: `hash-${id}`, sets: [] }
+}
+
+test('删除全部谱面：原始字节与索引两个库都清空（同一次调用里两边都删干净）', async () => {
+  const raw = memoryStore<StoredBeatmapSet>()
+  const meta = memoryStore<StoredBeatmapSetMeta>()
+  for (const id of ['a', 'b', 'c']) {
+    await raw.set(id, rawSet(id))
+    await meta.set(id, metaSet(id))
+  }
+  await deleteAllBeatmapSets(createLibraryStore(raw, meta))
+  assert.deepEqual(await raw.keys(), [])
+  assert.deepEqual(await meta.keys(), [])
+})
+
+test('删除全部谱面：库是空的时也不报错（什么都不做）', async () => {
+  const store = createLibraryStore(memoryStore<StoredBeatmapSet>(), memoryStore<StoredBeatmapSetMeta>())
+  await deleteAllBeatmapSets(store)
+  assert.deepEqual(await store.raw.keys(), [])
+  assert.deepEqual(await store.meta.keys(), [])
+})
+
+test('恢复全部隐藏难度：隐藏记录全部删掉（不分集合）', async () => {
+  const hidden: HiddenStore = memoryStore<true>()
+  await hidden.set('md5-a', true)
+  await hidden.set('md5-b', true)
+  await restoreAllHiddenDifficulties(hidden)
+  assert.deepEqual(await hidden.keys(), [])
+})
+
+test('删除全部模组预设：有预设时全部删掉，返回 true（给「已删除」提示用）', async () => {
+  const store = memoryStore<ModPreset>()
+  await saveModPreset(store, { id: 'p1', ruleset: 'osu', name: 'HD', description: '', mods: [] })
+  await saveModPreset(store, { id: 'p2', ruleset: 'taiko', name: 'FL', description: '', mods: [] })
+  assert.equal(await deleteAllModPresets(store), true)
+  assert.deepEqual(await store.keys(), [])
+  assert.deepEqual(await listModPresets(store, 'osu'), [])
+})
+
+test('删除全部模组预设：一个都没有时返回 false（给「没有可删」提示用），库不变', async () => {
+  const store = memoryStore<ModPreset>()
+  assert.equal(await deleteAllModPresets(store), false)
+  assert.deepEqual(await store.keys(), [])
+})
+
+test('本地库已变通知：每个订阅者都收到一次；取消订阅后不再收到', () => {
+  let a = 0
+  let b = 0
+  const offA = onLocalLibraryChanged(() => a++)
+  const offB = onLocalLibraryChanged(() => b++)
+  notifyLocalLibraryChanged()
+  assert.equal(a, 1)
+  assert.equal(b, 1)
+  offA()
+  notifyLocalLibraryChanged()
+  assert.equal(a, 1)
+  assert.equal(b, 2)
+  offB()
+})

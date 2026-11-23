@@ -1,0 +1,288 @@
+// 300：设置页「维护」分区的五个动作，在真实流程里看效果。
+//
+// 数据用真实流程造（选歌页的 .osz 文件输入、隐藏菜单、设置页的皮肤导入、Mods 浮层里新建预设），动作从抽屉里点（抽屉开在选歌页上）。
+// 然后看三样东西：存储是否清空（IndexedDB 里的条数）、选歌页列表是否照新的读（不重挂载：选歌页根节点上的记号还在）、提示是否出现。
+// 危险钮：短按不到 500 ms 什么都不发生、框还开着；按满才执行（`ConfirmDialog` 的 `dangerous`，与皮肤删除、选歌页删除同一个组件）。
+// 「恢复全部隐藏难度」不弹确认、不提示（官方 `BeatmapSettings.cs:69-74`），所以它的用例只看结果。
+import { test, expect, type Page } from '@playwright/test'
+import { zipSync } from 'fflate'
+import { gotoSongSelect } from './helpers/navigation'
+import { collectPageErrors } from './helpers/pageErrors'
+import { closeSettings, openSettings } from './helpers/skin39c-manage'
+import { hideRowViaMenu } from './helpers/panelMenu293'
+import { expandSet } from './helpers/songSelect43o'
+import { waitForConfirmDialogSettled } from './helpers/motion118'
+import { importSkinFileInSettingsNoSwitch } from './helpers/skinImport'
+import { buildOsz as buildSliderOsz, playSliderRound } from './helpers/results46'
+import { storedScoreIds } from './helpers/libraryFacts'
+
+const SET_TITLE = '300 维护分区 谱面集'
+
+function buildOsu(opts: { version: string; setId: number; x?: number; title?: string }): string {
+  const x = opts.x ?? 100
+  const title = opts.title ?? SET_TITLE
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+
+[Metadata]
+Title:${title}
+TitleUnicode:${title}
+Artist:300-agent
+ArtistUnicode:300-agent
+Creator:300-agent
+Version:${opts.version}
+Tags:
+BeatmapID:0
+BeatmapSetID:${opts.setId}
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:0
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+${x},100,300,5,0,0:0:0:0:
+`
+}
+
+/** 最小合成 WAV：44 字节头加静音，够 `loadOszNarrow` 解析出 `audioFilename`。 */
+function silentWav(): Uint8Array {
+  const bytes = new Uint8Array(44 + 100)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(0, 0x46464952, true)
+  view.setUint32(4, bytes.byteLength - 8, true)
+  view.setUint32(8, 0x45564157, true)
+  view.setUint32(12, 0x20746d66, true)
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 44100, true)
+  view.setUint32(28, 44100 * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  view.setUint32(36, 0x61746164, true)
+  view.setUint32(40, 100, true)
+  return bytes
+}
+
+function buildOsz(entries: Record<string, string>): Buffer {
+  const files: Record<string, Uint8Array> = { 'audio.wav': silentWav() }
+  for (const [filename, osuText] of Object.entries(entries)) files[filename] = new TextEncoder().encode(osuText)
+  return Buffer.from(zipSync(files))
+}
+
+/** 最小 .osk：只有 skin.ini（名字与作者），导入即可进库。 */
+function buildOsk(name: string): Buffer {
+  const ini = `[General]\nName: ${name}\nAuthor: 300-agent\n\n[Colours]\nCombo1: 1,2,3\n`
+  return Buffer.from(zipSync({ 'skin.ini': new TextEncoder().encode(ini) }))
+}
+
+/** 读一个 IndexedDB 对象库的条数；库或对象库不存在就是 0。只读。 */
+async function idbCount(page: Page, dbName: string, storeName: string): Promise<number> {
+  return page.evaluate(
+    ([db, store]: [string, string]) =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open(db)
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const handle = open.result
+          if (!handle.objectStoreNames.contains(store)) {
+            handle.close()
+            resolve(0)
+            return
+          }
+          const req = handle.transaction(store, 'readonly').objectStore(store).count()
+          req.onsuccess = () => {
+            handle.close()
+            resolve(req.result)
+          }
+          req.onerror = () => reject(req.error)
+        }
+      }),
+    [dbName, storeName],
+  )
+}
+
+/** 选歌页根节点上打一个记号：整屏重挂载时记号会丢，列表照新的读而不重挂载时记号还在。 */
+async function markSongSelectNode(page: Page): Promise<void> {
+  await page.getByTestId('song-select').evaluate((el) => el.setAttribute('data-maint300-mark', 'kept'))
+}
+
+async function expectSongSelectNodeKept(page: Page): Promise<void> {
+  await expect(page.getByTestId('song-select'), '选歌页没有重挂载（根节点上的记号还在）').toHaveAttribute('data-maint300-mark', 'kept')
+}
+
+/** 危险钮：先等确认框的入场动画停稳（按着时按钮会被动移出），再按住 `holdMs` 毫秒。 */
+async function holdConfirm(page: Page, holdMs: number): Promise<void> {
+  await waitForConfirmDialogSettled(page)
+  await page.getByTestId('confirm-dialog-confirm').click({ delay: holdMs })
+}
+
+async function importSingleSet(page: Page): Promise<void> {
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'maint300-single.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildOsz({ 'only.osu': buildOsu({ version: 'Only', setId: 830001 }) }),
+  })
+  await expect(page.getByTestId('beatmap-row')).toHaveCount(1) // 唯一的集合自动选中并展开
+}
+
+test('维护分区：位于图形之后，四个小节、五个动作都在；搜「delete」命中四个删除动作，搜「restore」命中恢复全部隐藏难度', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+
+  await expect(page.getByTestId('settings-section-maintenance')).toBeVisible()
+  for (const id of ['restore-hidden', 'delete-beatmaps', 'delete-skins', 'delete-scores', 'delete-mod-presets']) {
+    await expect(page.getByTestId(`settings-maintenance-${id}`)).toBeVisible()
+  }
+
+  await page.getByTestId('settings-search').fill('delete')
+  for (const id of ['delete-beatmaps', 'delete-skins', 'delete-scores', 'delete-mod-presets']) {
+    await expect(page.getByTestId(`settings-maintenance-${id}`)).toBeVisible()
+  }
+  await expect(page.getByTestId('settings-maintenance-restore-hidden')).toBeHidden()
+
+  await page.getByTestId('settings-search').fill('restore')
+  await expect(page.getByTestId('settings-maintenance-restore-hidden')).toBeVisible()
+  await expect(page.getByTestId('settings-maintenance-delete-beatmaps')).toBeHidden()
+
+  await page.getByTestId('settings-search').fill('')
+  await closeSettings(page)
+  expect(errors).toEqual([])
+})
+
+test('恢复全部隐藏难度：抽屉开在选歌页上点它，隐藏的难度回到列表，隐藏记录清空，选歌页不重挂载', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'maint300-double.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildOsz({
+      'a.osu': buildOsu({ version: 'AlphaDiff', setId: 830002 }),
+      'b.osu': buildOsu({ version: 'BetaDiff', setId: 830002, x: 200 }),
+    }),
+  })
+  await expect(page.getByTestId('beatmap-set')).toHaveCount(1)
+  await expandSet(page, SET_TITLE)
+  await expect(page.getByTestId('beatmap-row')).toHaveCount(2)
+  await hideRowViaMenu(page, 'BetaDiff')
+  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(0)
+  expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(1)
+
+  await markSongSelectNode(page)
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-restore-hidden').click()
+  await closeSettings(page)
+
+  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(1)
+  expect(await idbCount(page, 'osu-web-library-hidden', 'hidden')).toBe(0)
+  await expectSongSelectNodeKept(page)
+  expect(errors).toEqual([])
+})
+
+test('删除全部谱面：短按确认钮无效、框还开着；按满才删，列表清空、谱面库与索引库都清空，选歌页不重挂载', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSingleSet(page)
+  expect(await idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(1)
+
+  await markSongSelectNode(page)
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-delete-beatmaps').click()
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
+
+  await holdConfirm(page, 120)
+  await expect(page.getByTestId('confirm-dialog'), '短按不执行，框还开着').toBeVisible()
+  expect(await idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(1)
+
+  await holdConfirm(page, 900)
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+  await expect.poll(() => idbCount(page, 'osu-web-library', 'beatmapsets')).toBe(0)
+  expect(await idbCount(page, 'osu-web-library-meta', 'meta')).toBe(0)
+
+  await closeSettings(page)
+  await expect(page.getByTestId('beatmap-row')).toHaveCount(0)
+  await expect(page.getByTestId('empty-library')).toBeVisible()
+  await expectSongSelectNodeKept(page)
+  expect(errors).toEqual([])
+})
+
+test('删除全部皮肤：导入一套，删除全部后皮肤库与索引都清空', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await openSettings(page)
+  await importSkinFileInSettingsNoSwitch(page, buildOsk('Maint300 Skin'), 'maint300.osk')
+  await expect.poll(() => idbCount(page, 'osu-web-skin-library-meta', 'meta')).toBe(1)
+
+  await page.getByTestId('settings-maintenance-delete-skins').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+  await expect.poll(() => idbCount(page, 'osu-web-skin-library-meta', 'meta')).toBe(0)
+  expect(await idbCount(page, 'osu-web-skin-library', 'skins')).toBe(0)
+
+  await closeSettings(page)
+  expect(errors).toEqual([])
+})
+
+test('删除全部模组预设：没有预设时给「没有可删」提示；有预设时删光，提示「已删除」，Mods 浮层里的预设卡同时消失', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSingleSet(page) // Mods 浮层要有选中的谱面才能打开（与 22j 同一前提）
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-delete-mod-presets').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('没有可删除的模组预设！')).toBeVisible()
+  await closeSettings(page)
+
+  // 真实流程建一份预设：Mods 浮层 → 「+」→ 填名字 → 保存。浮层保持打开，之后在它上面开设置页删除。
+  await page.getByTestId('footer-mods').click()
+  await page.getByTestId('mod-chip-hd').click() // 「+」要求当前至少选中一个 mod（`ModPresetColumn.svelte` 的 `addDisabled`）
+  await expect(page.getByTestId('mod-chip-hd')).toHaveClass(/active/)
+  await page.getByTestId('mod-preset-add').click()
+  await expect(page.getByTestId('mod-preset-popover')).toBeVisible()
+  await page.getByTestId('mod-preset-name').fill('Maint300 Preset')
+  await page.getByTestId('mod-preset-submit').click()
+  await expect(page.getByTestId('mod-preset-card')).toHaveCount(1)
+  expect(await idbCount(page, 'osu-web-mod-presets', 'presets')).toBe(1)
+
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-delete-mod-presets').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByText('已删除全部模组预设！')).toBeVisible()
+  await expect.poll(() => idbCount(page, 'osu-web-mod-presets', 'presets')).toBe(0)
+  await closeSettings(page)
+  await expect(page.getByTestId('mod-preset-card')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('删除全部成绩：真实打一局到结算页、回选歌页，然后删全部成绩：成绩记录与回放都清空，选歌页不重挂载', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'maint300-score.osz', mimeType: 'application/octet-stream', buffer: buildSliderOsz(830003) })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20000 })
+  await page.getByTestId('start-difficulty').first().click()
+  await playSliderRound(page, 'hold')
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => storedScoreIds(page)).toHaveLength(1)
+  expect(await idbCount(page, 'osu-web-scores-replays', 'replays')).toBe(1)
+
+  await markSongSelectNode(page)
+  await openSettings(page)
+  await page.getByTestId('settings-maintenance-delete-scores').click()
+  await holdConfirm(page, 900)
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
+  await expect.poll(() => storedScoreIds(page)).toHaveLength(0)
+  expect(await idbCount(page, 'osu-web-scores-replays', 'replays')).toBe(0)
+
+  await closeSettings(page)
+  await expectSongSelectNodeKept(page)
+  expect(errors).toEqual([])
+})
