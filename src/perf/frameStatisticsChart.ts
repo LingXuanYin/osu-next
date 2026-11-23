@@ -26,10 +26,11 @@ export type SegmentName = 'judgement' | 'pixi' | 'rest' | 'hud'
 /** 从底部往上的堆叠顺序，也就是一帧里的时间顺序。 */
 export const SEGMENT_ORDER: readonly SegmentName[] = ['judgement', 'pixi', 'rest', 'hud']
 
+/** 图例文字。调试叠层与官方 `FrameStatisticsDisplay` 一样只用英文，不进 i18n 字串表。 */
 export const SEGMENT_LABEL: Record<SegmentName, string> = {
-  judgement: '判定推进',
-  pixi: 'Pixi 绘制',
-  rest: '帧内其余',
+  judgement: 'Judgement',
+  pixi: 'Pixi draw',
+  rest: 'Rest of frame',
   hud: 'HUD / DOM',
 }
 
@@ -108,10 +109,11 @@ export function columnRects(rec: FrameRecord, periodMs: number | null, x: number
     pushSegment(out, x, top, base, budgetY, seg)
     base = top
   }
+  // GC 方块在顶上，画在超预算红帽之前，免得它盖住红帽。
+  if (rec.gc) out.push({ x: x - 1, y: 0, w: 3, h: 3, color: GC_COLOR })
   if (periodMs !== null && rec.totalMs > periodMs && base < CHART_HEIGHT) {
     out.push({ x, y: base, w: 1, h: 2, color: OVER_BUDGET_COLOR })
   }
-  if (rec.gc) out.push({ x: x - 1, y: 0, w: 3, h: 3, color: GC_COLOR })
   return out
 }
 
@@ -123,8 +125,8 @@ export function formatReadout(r: { readonly fps: number | null; readonly avgMs: 
 
 /** 分位数那一行的文字。 */
 export function formatSummary(s: FrameSummary): string {
-  if (s.count === 0) return '采样中'
-  const over = s.overBudgetRatio === null ? '' : ` · 超预算 ${Math.round(s.overBudgetRatio * 100)}%`
+  if (s.count === 0) return 'sampling…'
+  const over = s.overBudgetRatio === null ? '' : ` · over budget ${Math.round(s.overBudgetRatio * 100)}%`
   return `p50 ${s.p50Ms.toFixed(2)} · p95 ${s.p95Ms.toFixed(2)} · p99 ${s.p99Ms.toFixed(2)} ms${over}`
 }
 

@@ -6,6 +6,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { frameStatsSnapshot, startDemoForFrameStats } from './helpers/frameStats333'
 import { waitForNextRenderFrame } from './helpers/gameplayReady'
+import { installTrackTimeCapture } from './helpers/trackTime'
 
 test('Ctrl+F11 三态循环 off → Minimal → Full → off：选歌页里可用，启动时默认关闭', async ({ page }) => {
   const errors = collectPageErrors(page)
@@ -27,6 +28,7 @@ test('Ctrl+F11 三态循环 off → Minimal → Full → off：选歌页里可�
 
 test('游玩中也能开：帧循环开始写进记录器；关掉之后记录停止（计数不再增长）', async ({ page }) => {
   const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
   await gotoSongSelect(page)
   await startDemoForFrameStats(page)
 
@@ -44,8 +46,7 @@ test('游玩中也能开：帧循环开始写进记录器；关掉之后记录�
   }
   expect(snap.gcAvailable, 'Chromium 应能读到堆读数（performance.memory）').toBe(true)
 
-  await page.keyboard.press('Control+F11')
-  await page.keyboard.press('Control+F11')
+  await page.keyboard.press('Control+F11') // Full → off
   await expect(page.getByTestId('frame-statistics')).toHaveCount(0)
   const off = await frameStatsSnapshot(page)
   expect(off.enabled).toBe(false)

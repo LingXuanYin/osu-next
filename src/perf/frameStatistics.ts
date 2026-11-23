@@ -95,22 +95,30 @@ export class RefreshPeriodEstimator {
     return percentile(this.sortedIntervals(), PERIOD_PERCENTILE)
   }
 
-  /** 窗口内平均间隔换算的帧率（约最近一秒，与官方 FrameTimeDisplay 的 fps 同口径）。 */
-  fps(): number | null {
+  /** 窗口内间隔的平均值（ms），即官方 FrameTimeDisplay 的 `rollingElapsed`（帧与帧之间的耗时）。没有样本时为 null。 */
+  meanIntervalMs(): number | null {
     if (this.size === 0) return null
     let sum = 0
     for (let i = 0; i < this.size; i++) sum += this.buf[i]!
-    return 1000 / (sum / this.size)
+    return sum / this.size
   }
 
-  /** 抖动（ms）：窗口内间隔相对中位数的平均绝对偏差。样本不足时为 null。 */
+  /** 帧率：平均间隔的倒数（与官方 FrameTimeDisplay 的 fps 同口径，约最近 120 帧）。 */
+  fps(): number | null {
+    const mean = this.meanIntervalMs()
+    return mean === null ? null : 1000 / mean
+  }
+
+  /** 抖动（ms）：窗口内间隔的总体标准差，与官方 `FramedClock.Jitter`（sqrt(variance)）同口径。样本不足时为 null。 */
   jitterMs(): number | null {
     if (this.size < MIN_PERIOD_SAMPLES) return null
-    const s = this.sortedIntervals()
-    const median = percentile(s, 50)
-    let dev = 0
-    for (let i = 0; i < s.length; i++) dev += Math.abs(s[i]! - median)
-    return dev / s.length
+    const mean = this.meanIntervalMs()!
+    let variance = 0
+    for (let i = 0; i < this.size; i++) {
+      const d = this.buf[i]! - mean
+      variance += d * d
+    }
+    return Math.sqrt(variance / this.size)
   }
 
   /** 忘掉上一次的时间戳（重新开始采样时用），窗口里已有的间隔保留。 */

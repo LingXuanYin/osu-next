@@ -84,6 +84,6 @@ test('读数与分位数的文字：照官方 FrameTimeDisplay 的格式；没�
   assert.equal(formatReadout({ fps: 143.2, avgMs: 4.56, jitterMs: 0.12 }), '143fps (4.56ms ±0.12ms)')
   assert.equal(formatReadout({ fps: null, avgMs: null, jitterMs: null }), '…')
   const s = summarizeFrames([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5)
-  assert.equal(formatSummary(s), 'p50 5.00 · p95 10.00 · p99 10.00 ms · 超预算 50%')
-  assert.equal(formatSummary(summarizeFrames([], null)), '采样中')
+  assert.equal(formatSummary(s), 'p50 5.00 · p95 10.00 · p99 10.00 ms · over budget 50%')
+  assert.equal(formatSummary(summarizeFrames([], null)), 'sampling…')
 })

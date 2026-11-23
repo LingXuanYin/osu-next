@@ -1,9 +1,10 @@
 <script lang="ts">
-  // 帧统计的画布层（Ctrl+F11，见 `FrameStatisticsOverlay.svelte`）。三张画布叠在一起：
-  //   · 参考线与周期线：只在周期变化时重画；
-  //   · 柱图：每个新采样帧滚动一列（1 px / 帧，与官方 `WIDTH` 同宽），不逐帧重画整张；
-  //   · 文字（Full）：读数、分位数、图例，250 ms 重画一次。
-  // 全部在画布上画，不产生每帧 DOM 变动。循环只在挂载期间跑，卸载时取消。
+  // 帧统计的画布层（Ctrl+F11，见 `FrameStatisticsOverlay.svelte`）。Full 时上面一条文字条，下面一块柱图：
+  //   · 文字条（Full）：第一行图例，第二行读数（官方 FrameTimeDisplay 口径）与最近 5 秒分位数，250 ms 重画一次。
+  //     文字不叠在柱上；
+  //   · 柱图区：参考线与周期线（只在周期变化时重画），叠一层柱图（每个新采样帧滚动一列，1 px / 帧，与官方 `WIDTH` 同宽）；
+  //     量程标签（20ms / 0ms）是静态 DOM，只在 Full 显示。
+  // 画布上的内容不产生每帧 DOM 变动。循环只在挂载期间跑，卸载时取消。
   // 官方按键（`PerformanceOverlay.cs`）：按住左 Ctrl 展开（Full 下不透明度 → 1），按住左 Shift 冻结（`Running = false`）。
   import { onMount } from 'svelte'
   import { frameStatistics, setOverlayFlags } from './frameStatisticsStore.ts'
@@ -42,6 +43,8 @@
 
   const FONT = '11px ui-monospace, Consolas, "Cascadia Mono", monospace'
   const TEXT_COLOR = 'rgba(255,255,255,0.85)'
+  /** 文字条高度（CSS px，与 `CHART_WIDTH` 同宽）：两行字。 */
+  const STRIP_HEIGHT = 32
 
   let chart: CanvasRenderingContext2D | null = null
   let grid: CanvasRenderingContext2D | null = null
@@ -81,7 +84,13 @@
     if (n <= 0) return
     if (n > CHART_WIDTH) n = CHART_WIDTH
     if (n > ring.length) n = ring.length
-    if (n < CHART_WIDTH) c.drawImage(c.canvas, -n, 0)
+    if (n < CHART_WIDTH) {
+      // 用 `copy` 把左移后的像素原样替换到画布上。默认的 `source-over` 会把透明处叠在旧像素上，
+      // 矮柱上方残留的旧柱就留了下来，每一列都成了路过它的最高那根柱。
+      c.globalCompositeOperation = 'copy'
+      c.drawImage(c.canvas, -n, 0)
+      c.globalCompositeOperation = 'source-over'
+    }
     c.clearRect(CHART_WIDTH - n, 0, n, CHART_HEIGHT)
     for (let k = n - 1; k >= 0; k--) {
       const rec = ring.at(k)
@@ -96,57 +105,46 @@
   function drawText(): void {
     const t = text
     if (!t) return
-    t.clearRect(0, 0, CHART_WIDTH, CHART_HEIGHT)
+    t.clearRect(0, 0, CHART_WIDTH, STRIP_HEIGHT)
     t.font = FONT
     t.textBaseline = 'top'
     t.textAlign = 'left'
-    t.fillStyle = TEXT_COLOR
-    t.fillText(`${VISIBLE_MS}ms`, 4, 2)
-    t.textBaseline = 'bottom'
-    t.fillText('0ms', 4, CHART_HEIGHT - 2)
 
-    // 图例：一行，靠右，每项一个色块。
+    // 第一行：图例，左起，每项一个色块。
     const items: Array<{ color: string; label: string }> = SEGMENT_ORDER.map((seg: SegmentName) => ({ color: segmentColors(seg).full, label: SEGMENT_LABEL[seg] }))
-    if (frameStatistics.gcAvailable) items.push({ color: GC_COLOR, label: 'GC（近似：堆回落）' })
-    items.push({ color: OVER_BUDGET_COLOR, label: '超预算' })
-    t.textBaseline = 'top'
-    t.textAlign = 'left'
+    if (frameStatistics.gcAvailable) items.push({ color: GC_COLOR, label: 'GC (approx.: heap drop)' })
+    items.push({ color: OVER_BUDGET_COLOR, label: 'over budget' })
     const gap = 10
     const square = 6
-    const widths = items.map((item) => t.measureText(item.label).width)
-    const total = items.reduce((sum, _item, i) => sum + square + 3 + widths[i]! + gap, -gap)
-    let x = CHART_WIDTH - 6 - total
-    items.forEach((item, i) => {
+    let x = 6
+    for (const item of items) {
       t.fillStyle = item.color
-      t.fillRect(x, 3, square, square)
+      t.fillRect(x, 4, square, square)
       t.fillStyle = TEXT_COLOR
       t.fillText(item.label, x + square + 3, 2)
-      x += square + 3 + widths[i]! + gap
-    })
+      x += square + 3 + t.measureText(item.label).width + gap
+    }
 
-    // 分位数（最近 5 秒）。
+    // 第二行：左边是官方 FrameTimeDisplay 口径的读数（帧率、平均帧间隔、抖动），右边是最近 5 秒的分位数与超预算占比。
+    const readout = formatReadout({ fps: frameStatistics.refresh.fps(), avgMs: frameStatistics.refresh.meanIntervalMs(), jitterMs: frameStatistics.refresh.jitterMs() })
+    t.fillStyle = TEXT_COLOR
+    t.textAlign = 'left'
+    t.fillText(readout, 6, 18)
     const summary = windowSummary(frameStatistics.ring, PERCENTILE_WINDOW_MS, period, scratch)
     t.textAlign = 'right'
-    t.fillStyle = TEXT_COLOR
     t.fillText(formatSummary(summary), CHART_WIDTH - 6, 18)
-
-    // 读数（官方 FrameTimeDisplay 的位置：右下，黑底）。
-    const oneSecond = windowSummary(frameStatistics.ring, 1000, period, scratch)
-    const readout = formatReadout({ fps: frameStatistics.refresh.fps(), avgMs: oneSecond.count > 0 ? oneSecond.averageMs : null, jitterMs: frameStatistics.refresh.jitterMs() })
-    t.font = FONT
-    t.textBaseline = 'bottom'
-    const w = t.measureText(readout).width + 10
-    t.fillStyle = 'rgba(0,0,0,0.75)'
-    t.fillRect(CHART_WIDTH - w - 4, CHART_HEIGHT - 18, w, 14)
-    t.fillStyle = TEXT_COLOR
-    t.textAlign = 'right'
-    t.fillText(readout, CHART_WIDTH - 9, CHART_HEIGHT - 5)
   }
 
   function tick(): void {
     rafHandle = requestAnimationFrame(tick)
     const t0 = performance.now()
     if (!paused) {
+      // 周期还没估出来时每帧问一次（没有样本时这一步几乎不花时间）。否则周期刚知道的头 250 ms 里画进去的柱
+      // 没有预算分段、也没有超预算红帽，而且之后不会重画。
+      if (period === null) {
+        period = frameStatistics.refresh.periodMs()
+        if (period !== null) drawGrid()
+      }
       pullFrames()
       if (t0 - lastTextMs >= TEXT_INTERVAL_MS) {
         lastTextMs = t0
@@ -209,9 +207,15 @@
 </script>
 
 <div class="frame-statistics" class:expanded={expanded && full} class:paused data-testid="frame-statistics" data-mode={full ? 'full' : 'minimal'}>
-  <canvas bind:this={gridCanvas} class="layer" width={CHART_WIDTH} height={CHART_HEIGHT} aria-hidden="true"></canvas>
-  <canvas bind:this={chartCanvas} class="layer chart" width={CHART_WIDTH} height={CHART_HEIGHT} aria-hidden="true" data-testid="frame-statistics-chart"></canvas>
-  <canvas bind:this={textCanvas} class="layer text" class:hidden={!full} width={CHART_WIDTH} height={CHART_HEIGHT} aria-hidden="true" data-testid="frame-statistics-text"></canvas>
+  <canvas bind:this={textCanvas} class="strip" class:hidden={!full} width={CHART_WIDTH} height={STRIP_HEIGHT} aria-hidden="true" data-testid="frame-statistics-text"></canvas>
+  <div class="plot">
+    <canvas bind:this={gridCanvas} class="layer" width={CHART_WIDTH} height={CHART_HEIGHT} aria-hidden="true"></canvas>
+    <canvas bind:this={chartCanvas} class="layer chart" width={CHART_WIDTH} height={CHART_HEIGHT} aria-hidden="true" data-testid="frame-statistics-chart"></canvas>
+    {#if full}
+      <span class="scale top">{VISIBLE_MS}ms</span>
+      <span class="scale bottom">0ms</span>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -223,16 +227,28 @@
     right: calc(var(--s1) * 5);
     z-index: 69;
     width: min(800px, 60vw);
-    aspect-ratio: 8 / 1;
     pointer-events: none;
     opacity: 0.75;
     transition: opacity 100ms;
     background: rgba(0, 0, 0, 0.25);
     border-radius: var(--radius-sm, 0.25rem);
+    overflow: hidden;
   }
 
   .frame-statistics.expanded {
     opacity: 1;
+  }
+
+  .strip {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .plot {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 8 / 1;
   }
 
   .layer {
@@ -246,7 +262,25 @@
     image-rendering: pixelated;
   }
 
-  .layer.hidden {
+  .scale {
+    position: absolute;
+    left: 4px;
+    padding: 0 3px;
+    border-radius: 2px;
+    font: 11px/14px ui-monospace, Consolas, 'Cascadia Mono', monospace;
+    color: rgba(255, 255, 255, 0.85);
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .scale.top {
+    top: 2px;
+  }
+
+  .scale.bottom {
+    bottom: 2px;
+  }
+
+  .hidden {
     display: none;
   }
 </style>

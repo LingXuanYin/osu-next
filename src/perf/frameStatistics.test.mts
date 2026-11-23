@@ -42,6 +42,21 @@ test('刷新周期：取 rAF 时间戳相邻差的低分位（p10），丢帧产
   assert.ok(p !== null && Math.abs(p - 6.944) < 0.01, `周期应为 6.944，实际 ${p}`)
 })
 
+test('平均帧间隔、帧率与抖动：平均间隔是 rAF 相邻差的均值，帧率是它的倒数，抖动是总体标准差（官方 FramedClock.Jitter 同口径）', () => {
+  const est = new RefreshPeriodEstimator()
+  assert.equal(est.meanIntervalMs(), null)
+  assert.equal(est.jitterMs(), null)
+  let t = 0
+  est.push(t)
+  for (let i = 0; i < 20; i++) {
+    t += i % 2 === 0 ? 6 : 10 // 间隔交替 6、10 ms：均值 8，总体标准差 2
+    est.push(t)
+  }
+  assert.ok(Math.abs(est.meanIntervalMs()! - 8) < 1e-9, `平均间隔应为 8，实际 ${est.meanIntervalMs()}`)
+  assert.ok(Math.abs(est.fps()! - 125) < 1e-9, `帧率应为 125，实际 ${est.fps()}`)
+  assert.ok(Math.abs(est.jitterMs()! - 2) < 1e-9, `抖动应为 2，实际 ${est.jitterMs()}`)
+})
+
 test('分位数用最近秩法；超预算占比 = 单帧耗时超过周期的帧数 / 总帧数；没有周期时不给占比', () => {
   const values = Array.from({ length: 100 }, (_, i) => i + 1)
   assert.equal(percentile(values, 50), 50)
