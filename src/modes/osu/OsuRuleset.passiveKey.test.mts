@@ -65,12 +65,14 @@ function loadTick(): OsuRuleset {
 }
 
 test('334：osu 转盘刻度（随机构造）：一次大跳不抛，所有被动判定的记账键都是检测时刻', () => {
+  assert.notEqual(958.9 + (TICK_T - 958.9), TICK_T, '前置条件：圆圈 958.9 的 `t + (T - t)` 与 T 不等（大跳的减加舍入），否则测不到舍入')
   const r = loadTick()
   assert.doesNotThrow(() => r.advance(TICK_T), '一次大跳不应该抛"JudgementStack 单调性被违反"')
   assertAllKeysAt(r, TICK_T)
 })
 
 test('334：同一组转盘刻度夹具，输入扫除（osu 的任何输入先经 sweepPassiveBefore）不抛，记账键是输入时刻', () => {
+  assert.notEqual(958.9 + (TICK_T - 958.9), TICK_T, '前置条件：圆圈 958.9 的 `t + (T - t)` 与 T 不等（大跳的减加舍入），否则测不到舍入')
   const r = loadTick()
   assert.doesNotThrow(() => r.applyInput({ kind: 'move', timeMs: TICK_T, x: 256, y: 192 }), '输入扫除不应该抛')
   assertAllKeysAt(r, TICK_T)
