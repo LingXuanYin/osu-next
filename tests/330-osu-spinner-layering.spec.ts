@@ -15,11 +15,11 @@ import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { waitUntilTrackTime } from './helpers/gameplayReady'
 import { buildOsz17b, pressKeyInPageAt, readRuleset, startPlay17b } from './helpers/osu17b-fixtures'
 
-// 转盘圆心 256,192（1000–4000）。A（2000）与 B（2400）同一连击、B 不开新连击：A → B 的跟随线从盘心穿到盘外。CS 5（半径 32 osu!px）。
+// 转盘圆心 256,192（1000–4000）。A（2000）与 B（2400）同一连击、B 不开新连击：A → B 的跟随线从盘面边缘出去。CS 5（半径 32 osu!px）。
 const MAP = {
   spinner: { x: 256, y: 192, t: 1000, end: 4000 },
-  a: { x: 256, y: 192, t: 2000 }, // 盘心：按下，准点命中；环爆落在盘面上
-  b: { x: 330, y: 230, t: 2400 }, // 不按；盘外
+  a: { x: 286, y: 192, t: 2000 }, // 盘面的白色外环上：按下，准点命中；环爆压在外环上（外环不透明，压下与压上一眼可辨）
+  b: { x: 380, y: 250, t: 2400 }, // 不按；盘外
 } as const
 const NO_SAMPLE = '0:0:0:0:'
 
