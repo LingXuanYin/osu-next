@@ -35,14 +35,13 @@
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
-  import { defaultHealthIncreaseFor, isHit } from '../../scoring/hitResult.ts'
   import ArgonAccuracyCounter from './ArgonAccuracyCounter.svelte'
   import ArgonComboCounter from './ArgonComboCounter.svelte'
   import ArgonHealthDisplay from './ArgonHealthDisplay.svelte'
   import ArgonScoreCounter from './ArgonScoreCounter.svelte'
   import ArgonSongProgress from './ArgonSongProgress.svelte'
   import HitErrorMeter from './HitErrorMeter.svelte'
-  import { HitErrorMeterModel, isMeterJudgement, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
+  import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
   import { WEDGES, type HudMode, type ScrollDirection } from './hudLayout.ts'
   import { planHudSkin, RULESET_SHORT_NAMES, toPlacement } from './hudSkinPlan.ts'
@@ -82,10 +81,14 @@
     shown: boolean
     /** 皮肤的游玩区层显示与否：只有 Cinema 关它（`ModCinema.cs:40`）。 */
     playfieldLayerShown: boolean
+    /** 327：playfield 还在追音轨（落后超过 `CATCHING_UP_THRESHOLD_MS`）。追帧中判定只攒着、不建线，追上那一帧一次建成（见下面的 effect）。 */
+    catchingUp?: boolean
+    /** 327：每次 seek 加一。变了就清线与攒着的判定（官方 `GameplayClockContainer.OnSeek += Clear`，`HitErrorMeter.cs:45-46`）；平均不动。 */
+    seekSerial?: number
     /** 主件层最前面的件（游玩屏的排行榜）。 */
     children?: Snippet
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, children }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children }: Props = $props()
 
   // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
   // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
@@ -206,38 +209,34 @@
   const maniaSkin = untrack(() => (mode === 'mania' ? resolveManiaSkinConfig(keyCounterActionIds.length) : null))
   const breakColour = maniaSkin?.customColours.ColourBreak
 
-  const meter = new HitErrorMeterModel(untrack(() => meterWindows))
+  // 误差条的数据流（`HitErrorFeed`，纯函数，见 `hitErrorMeterModel.ts`）。327：追帧中（`catchingUp`）新判定只攒进缓冲、平均逐条累加，
+  // 追上的那一帧缓冲一次建成线；`seekSerial` 变了（任何一次 seek）清线与缓冲，平均不动。`catchingUp` 与 `seekSerial` 都在 effect 里直接读（不进 untrack），
+  // 所以即使这一帧没有新判定，追上时的翻转也会让 effect 跑一次、把缓冲建成线。
+  const feed = new HitErrorFeed(untrack(() => meterWindows))
   let lines = $state<MeterLine[]>([])
   let average = $state(0)
   let missCount = $state(0)
   let hitCount = $state(0)
-  let seen = 0
+  let seenSeek = untrack(() => seekSerial)
 
   $effect(() => {
     const events = score.hitEvents
+    const behind = catchingUp
+    const seek = seekSerial
     const now = performance.now()
     untrack(() => {
       let changed = false
-      if (events.length < seen) {
-        meter.clear()
-        seen = events.length
+      if (seek !== seenSeek) {
+        feed.clear()
+        seenSeek = seek
         changed = true
       }
-      for (; seen < events.length; seen++) {
-        const e = events[seen]!
-        if (!isHit(e.result) && defaultHealthIncreaseFor(e.result) < 0) missCount++
-        if (isHit(e.result)) hitCount++
-        if (isMeterJudgement(e)) {
-          meter.push(e.timeOffsetMs, e.result, now)
-          changed = true
-        }
-      }
-      const before = meter.lines.length
-      meter.prune(now)
-      if (meter.lines.length !== before) changed = true
+      if (feed.feed(events, now, behind)) changed = true
+      if (missCount !== feed.misses) missCount = feed.misses
+      if (hitCount !== feed.hits) hitCount = feed.hits
       if (changed) {
-        lines = [...meter.lines]
-        average = meter.average
+        lines = [...feed.meter.lines]
+        average = feed.meter.average
       }
     })
   })

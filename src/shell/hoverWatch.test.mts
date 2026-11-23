@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { styleChangeAffectsHit } from './hoverWatch.ts'
+import { animationMovesHitArea, styleChangeAffectsHit } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -28,4 +28,20 @@ test('命中相关的声明没变、只有别的声明变了：不算', () => {
 test('文本完全相同：不算', () => {
   assert.equal(styleChangeAffectsHit('visibility: hidden', 'visibility: hidden'), false)
   assert.equal(styleChangeAffectsHit(null, null), false)
+})
+
+// 327：动画的目标在 pointer-events:none 的子树里（判定线、横幅、HUD 整棵树），它怎么动都不改变 elementFromPoint 的结果，不算「命中区域在动」。
+test('327 动画的目标不参与命中（pointer-events:none）：不算在动；能被点到的目标照旧算', () => {
+  const target = {} as unknown as Element
+  const anim = (over: { playState?: string; iterations?: number; endTime?: number } = {}) =>
+    ({
+      playState: over.playState ?? 'running',
+      effect: { target, getComputedTiming: () => ({ iterations: over.iterations ?? 1, endTime: over.endTime ?? 5100 }) },
+    }) as unknown as Animation
+  const inert = (): boolean => true
+  const live = (): boolean => false
+  assert.equal(animationMovesHitArea(anim(), inert), false, '判定线的动画：目标是 pointer-events:none')
+  assert.equal(animationMovesHitArea(anim(), live), true, '目标能被点到：照旧算在动')
+  assert.equal(animationMovesHitArea(anim({ playState: 'finished' }), live), false, '已经跑完')
+  assert.equal(animationMovesHitArea(anim({ iterations: Infinity }), live), false, '无限循环的不算（与原来一样）')
 })

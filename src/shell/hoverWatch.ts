@@ -84,12 +84,19 @@ function kebab(prop: string): string {
   return prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
 }
 
-function animationMovesHitArea(a: Animation): boolean {
+/**
+ * 这个动画会不会让命中区域跟着动。327：目标是 `pointer-events:none`（自己或祖先）的，怎么动都不改变 `elementFromPoint` 的结果，不算。
+ * 判定线、HUD 整棵树都在 `.hud-root` 底下（`pointer-events: none`），它们的动画每帧都在跑，原先因此每帧都要扫一遍 `getAnimations()`。
+ * `isHitInert` 由调用方给（浏览器里是 `getComputedStyle(el).pointerEvents === 'none'`，它是继承的，覆盖整棵子树）。
+ */
+export function animationMovesHitArea(a: Animation, isHitInert: (el: Element) => boolean): boolean {
   if (a.playState !== 'running') return false // 刚创建、还没起步的动画 playState 也是 running（`pending` 是单独的布尔）
   const effect = a.effect
   if (effect === null) return false
   const timing = effect.getComputedTiming()
   if (timing.iterations === Infinity || timing.endTime === Infinity) return false
+  const target = (effect as { target?: Element | null }).target ?? null
+  if (target !== null && isHitInert(target)) return false
   if (typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) return MOTION_HIT_PROPS.has(a.transitionProperty)
   if (typeof KeyframeEffect !== 'undefined' && effect instanceof KeyframeEffect) {
     for (const frame of effect.getKeyframes()) {
@@ -190,7 +197,12 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     if (hit) signal(true)
   })
 
-  const onMotionEvent = (): void => signal(true)
+  /** 327：目标不参与命中的（`pointer-events:none`）动画事件不报：它的起止不改变谁在指针下面。 */
+  const isHitInert = (el: Element): boolean => win.getComputedStyle(el).pointerEvents === 'none'
+  const onMotionEvent = (e: Event): void => {
+    if (e.target instanceof Element && isHitInert(e.target)) return
+    signal(true)
+  }
   const onResize = (): void => signal(false)
   const motionEvents = ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel'] as const
 
@@ -232,7 +244,7 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
         return
       }
       const was = motionActive
-      motionActive = doc.getAnimations().some(animationMovesHitArea)
+      motionActive = doc.getAnimations().some((a) => animationMovesHitArea(a, isHitInert))
       // 在动：每帧报；刚跑完：再报一次，落在终态上。
       if (motionActive || was) target.invalidateHover()
     },
