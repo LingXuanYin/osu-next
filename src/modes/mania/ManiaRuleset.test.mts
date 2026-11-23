@@ -286,6 +286,79 @@ test('现场输入：mania 和弦（同一时刻、不同列）两次按键的�
   assert.equal(outOfOrder.getScoreState().judgedCount, 2)
 })
 
+// ---------------------------------------------------------------------------------------------
+// 331：NR 长条尾在输入扫除里判定，与同一批的被动 miss 入栈倒序，判定栈的键倒退，于是抛错、丢掉这次输入。
+// 批内按规范时刻入栈；NR 尾的记账键原先取尾的时刻（比检测时刻早），miss 的键取检测时刻，两者不同序。
+// ---------------------------------------------------------------------------------------------
+
+const LONG_THEN_TAP_OD8 = '64,192,1000,128,0,1400:0:0:0:0:\n192,192,1200,1,0,0:0:0:0:' // 列 0：长条 1000–1400；列 1：点击 1200
+
+function scoreOf(r: ManiaRuleset): Record<string, unknown> {
+  const s = r.getScoreState()
+  return {
+    totalScore: s.totalScore,
+    accuracy: s.accuracy,
+    combo: s.combo,
+    highestCombo: s.highestCombo,
+    health: s.health,
+    judgedCount: s.judgedCount,
+    scoreResultCounts: [...s.scoreResultCounts],
+  }
+}
+
+test('331：NR 下长条尾由输入扫除判定，同批的被动 miss 不倒序入栈（最小复现：不抛，判定栈 5 条，hitEvents 5 条）', () => {
+  // 按下列 0 于 1000，advance(1300)，再在 1410 松开列 0。
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap({ circleSize: 4, od: 8, hitObjectLines: LONG_THEN_TAP_OD8 }), { mods: ['NR'] })
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.advance(1300)
+  assert.doesNotThrow(
+    () => ruleset.applyInput({ column: 0, action: 'release', timeMs: 1410 }),
+    '输入扫除判定的尾与同批的 miss 不应该倒序入栈（"JudgementStack 单调性被违反"）',
+  )
+  assert.equal(ruleset.judgementCount, 5, '判定栈：长条头、列 1 的 miss、尾、身体、长条本身')
+  assert.equal(ruleset.getScoreState().hitEvents.length, 5, 'hitEvents 与判定栈一致')
+})
+
+test('331 对照：NR 下在尾时刻 1400 松手，不抛，判定栈 5 条', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap({ circleSize: 4, od: 8, hitObjectLines: LONG_THEN_TAP_OD8 }), { mods: ['NR'] })
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.advance(1300)
+  assert.doesNotThrow(() => ruleset.applyInput({ column: 0, action: 'release', timeMs: 1400 }))
+  assert.equal(ruleset.judgementCount, 5)
+})
+
+test('331 对照：不开 NR，在 1410 松手，不抛，判定栈 5 条', () => {
+  const ruleset = new ManiaRuleset()
+  ruleset.loadBeatmap(maniaBeatmap({ circleSize: 4, od: 8, hitObjectLines: LONG_THEN_TAP_OD8 }))
+  ruleset.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+  ruleset.advance(1300)
+  assert.doesNotThrow(() => ruleset.applyInput({ column: 0, action: 'release', timeMs: 1410 }))
+  assert.equal(ruleset.judgementCount, 5)
+})
+
+test('331：最小复现的播放里往回 seek 到尾前（1395）或尾后（1405），再喂回松手、前进，分数与血量和不回跳的播放一致', () => {
+  const play = (): ManiaRuleset => {
+    const r = new ManiaRuleset()
+    r.loadBeatmap(maniaBeatmap({ circleSize: 4, od: 8, hitObjectLines: LONG_THEN_TAP_OD8 }), { mods: ['NR'] })
+    r.applyInput({ column: 0, action: 'press', timeMs: 1000 })
+    r.advance(1300)
+    r.applyInput({ column: 0, action: 'release', timeMs: 1410 })
+    r.advance(1500)
+    return r
+  }
+  const straight = scoreOf(play())
+  for (const targetMs of [1395, 1405]) {
+    const r = play()
+    r.seekTo(targetMs)
+    // 松手在回跳点之后，要重新喂回（与 `gameplaySeek` 的做法一致）。
+    r.applyInput({ column: 0, action: 'release', timeMs: 1410 })
+    r.advance(1500)
+    assert.deepEqual(scoreOf(r), straight, `回跳到 ${targetMs} 再前进之后，分数与血量应与不回跳的播放一致`)
+  }
+})
+
 // 22b 号票：`loadBeatmap` 第二参把 mods 真正接进判定窗——用一次"同一按键延迟量、只改 mods"的
 // 对照组直接证明：不接线的话这条测试会红（nomod 与 HR 得到相同判定）。
 test('22b：HR 收紧判定窗——迟到 40ms 在 nomod 下仍是 Great，在 HR 下已经掉到 Good', () => {
