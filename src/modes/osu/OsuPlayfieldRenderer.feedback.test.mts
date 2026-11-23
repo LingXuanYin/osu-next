@@ -1338,12 +1338,14 @@ test('跟随圈（内置）：滑条尾命中 → 结束：300 ms 缩回 1，150
   tail.judged = true
   tail.result = HitResult.SliderTailHit
   tail.judgedAtMs = s.endTime - 36 // 尾的判定比滑条结束早一个宽容；结束动画从滑条自己的结束时刻起（FollowCircle.cs:83-88）
-  // 手算：结束前 100 ms：(2.4, 1)；dt 75：scale = 2.4 − 1.4 × OutQuint(0.25) = 2.4 − 1.0677734 = 1.3322266，alpha = 1 − OutQuint(0.5) = 0.03125；
+  // 手算：结束前 100 ms：(2.4, 1)；dt 75：scale = 2.4 − 1.4 × OutQuint(0.25) = 2.4 − 1.0677734 = 1.3322266，
+  //       alpha = (1 − OutQuint(0.5)) × 滑条整体的 240 ms 淡出 (1 − 75/240) = 0.03125 × 0.6875；
   //       dt 150：scale = 2.4 − 1.4 × OutQuint(0.5) = 1.04375，alpha 0。
+  // 325：跟随圈是滑条的孩子，乘滑条整体的淡出（`ArgonFollowCircle.cs:62-97`；整体 `FadeOut(240)` 在 `DrawableSlider.cs:365`）。旧版（325 前）没乘，这里的期望值是新的。
   const cases: Array<[number, number, number]> = [
     [s.endTime - 100, 2.4, 1],
     [s.endTime, 2.4, 1],
-    [s.endTime + 75, 2.4 - 1.4 * 0.7626953125, 1 - 0.96875],
+    [s.endTime + 75, 2.4 - 1.4 * 0.7626953125, (1 - 0.96875) * (1 - 75 / 240)],
     [s.endTime + 150, 2.4 - 1.4 * 0.96875, 0],
   ]
   for (const [tMs, scale, alpha] of cases) {
@@ -1351,6 +1353,64 @@ test('跟随圈（内置）：滑条尾命中 → 结束：300 ms 缩回 1，150
     assertClose(follow.width, D * scale, `t=${tMs} 直径`, 1e-3)
     assertClose(follow.alpha, alpha, `t=${tMs} alpha`, 1e-6)
   }
+})
+
+/** 滑条体在画布上的包围盒宽度（身体内层的第一个孩子是路径本身，`body.root`）。 */
+function sliderBodyWidth(stage: Container): number {
+  const shake = sliderPartsOf(stage).bodyContainer.children[0] as Container
+  return (shake.children[0] as Container).getBounds().width
+}
+
+function sliderBodyWidthAt(stage: Container, renderer: OsuPlayfieldRenderer, ruleset: OsuRuleset, tMs: number): number {
+  renderer.render(ruleset, tMs)
+  return sliderBodyWidth(stage)
+}
+
+test('滑条体（325）：命中后 40 ms 线性淡出，再乘整体 240 ms 淡出（DrawableSlider.cs:359-365）', async (t) => {
+  const { renderer, ruleset } = await setup(t, MAP_SLIDER_ONE)
+  const s = ruleset.sliderStates[0]!
+  s.head.judged = true
+  s.head.result = HitResult.Great
+  s.head.judgedAtMs = s.startTime
+  const bodyAt = (tMs: number): number => {
+    renderer.render(ruleset, tMs)
+    return feedbackHook().sliders.find((x) => x.index === s.index)!.bodyAlpha
+  }
+  assertClose(bodyAt(s.endTime - 1), 1, '结束前不淡出')
+  assertClose(bodyAt(s.endTime + 20), (1 - 20 / 240) * (1 - 20 / 40), '判定后 20 ms：整体 240 ms 的 1 − 20/240 乘上体 40 ms 的 1 − 20/40')
+  assertClose(bodyAt(s.endTime + 40), 0, '判定后 40 ms 体已经没有')
+})
+
+test('滑条体（325）：头没打中时没有那 40 ms 淡出，只有整体 240 ms；整条不收回（DrawableSlider.cs:265-268、351-365）', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_ONE)
+  const s = ruleset.sliderStates[0]!
+  s.head.judged = true
+  s.head.result = HitResult.Miss
+  s.head.judgedAtMs = s.startTime + 150
+  const full = sliderBodyWidthAt(stage, renderer, ruleset, s.startTime + 100)
+  const afterEnd = sliderBodyWidthAt(stage, renderer, ruleset, s.endTime + 100)
+  assert.ok(Math.abs(afterEnd - full) < 1, `头没打中：结束后 100 ms 的体宽 ${afterEnd} 应等于整条 ${full}`)
+  assertClose(feedbackHook().sliders.find((x) => x.index === s.index)!.bodyAlpha, 1 - 100 / 240, '头没打中：只有整体 240 ms 淡出')
+})
+
+/** 滑条体在画布上的右边缘（含圆头）。 */
+function sliderBodyRightAt(stage: Container, renderer: OsuPlayfieldRenderer, ruleset: OsuRuleset, tMs: number): number {
+  renderer.render(ruleset, tMs)
+  const shake = sliderPartsOf(stage).bodyContainer.children[0] as Container
+  const b = (shake.children[0] as Container).getBounds()
+  return b.x + b.width
+}
+
+test('蛇形出现（325）：直线滑条的体按 preempt / 3 从头往尾生长（AR 8：750 / 3 = 250 ms），不是按淡入时长', async (t) => {
+  const { stage, renderer, ruleset } = await setup(t, MAP_SLIDER_ONE.replace('ApproachRate:5', 'ApproachRate:8'))
+  const s = ruleset.sliderStates[0]!
+  assert.equal(s.preemptMs, 750)
+  const scale = createOsuPlayfieldTransform(WIDTH, HEIGHT).scale
+  const full = sliderBodyRightAt(stage, renderer, ruleset, s.startTime + 100)
+  // 蛇形出现 125 ms = preempt / 3 的一半：可见段到路径的中点，右边缘比整条少半条路径（直线，两端的圆头相同，所以差值就是路径差）。
+  // 旧做法按淡入（400 ms）的进度是 125 / 400 ≈ 0.31，差值会是 0.69 条路径，这里就红。
+  const half = sliderBodyRightAt(stage, renderer, ruleset, s.startTime - s.preemptMs + 125)
+  assertClose(full - half, (s.geometry.distance / 2) * scale, '右边缘少了半条路径（画布像素）', 1)
 })
 
 test('跟随圈（导入皮肤，sliderfollowcircle 来自导入）：39m 起画旧版四态——normal 混合，按下 scale 1 → 2（Out）、alpha 0 → 1（60 ms），显示尺寸 × 0.5 × scale', async (t) => {

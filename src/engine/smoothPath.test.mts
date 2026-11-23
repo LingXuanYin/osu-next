@@ -1,7 +1,8 @@
 // 173：官方 `SmoothPath` / `Path` 的纯计算部分（路径纹理、顶点几何）。期望值按 framework 源码手算（`pinned-framework-2026.629.0`）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SmoothPathQuads, smoothPathTexturePixels, smoothPathTextureWidth, SMOOTH_PATH_VERTEX_FLOATS } from './smoothPath.ts'
+import { SmoothPathQuads, smoothPathSubPath, smoothPathTexturePixels, smoothPathTextureWidth, SMOOTH_PATH_VERTEX_FLOATS, type SmoothPathPoint } from './smoothPath.ts'
+import { computeSliderGeometry, parseSliderPath, positionAtProgress } from '../beatmap/sliderPath.ts'
 
 const white = (): [number, number, number, number] => [1, 1, 1, 1]
 
@@ -102,4 +103,77 @@ test('钝角转弯（偏转 > π/24）：中间补一个以拐点为圆心的接
   assert.deepEqual(quads[1]!.end, [10, 0])
   // 外侧：上一段的 BottomRight (10, -2) 接到这一段的 BottomLeft；外顶点在两者延长线的交点附近。
   close([quads[1]!.corners[0]!], [[10, -2]], '接缝从上一段的 BottomRight 起')
+})
+
+// ---------------------------------------------------------------------------------------------
+// 173 · [p0, p1] 子区间：官方 `SliderPath.GetPathToProgress`，`SnakingSliderBody.setRange` 用它切出要画的那一段。
+// 期望值手算：cum 为累计弧长，distance 为总长（官方 `SliderPath.Distance` = `cumulativeLength[^1]`），d = progress × distance。
+// ---------------------------------------------------------------------------------------------
+
+function sub(points: readonly SmoothPathPoint[], cum: readonly number[], p0: number, p1: number): SmoothPathPoint[] {
+  const out: SmoothPathPoint[] = []
+  const n = smoothPathSubPath(points, cum, cum[cum.length - 1]!, p0, p1, out)
+  return out.slice(0, n)
+}
+const pts = (...xy: number[]): SmoothPathPoint[] => {
+  const out: SmoothPathPoint[] = []
+  for (let i = 0; i < xy.length; i += 2) out.push({ x: xy[i]!, y: xy[i + 1]! })
+  return out
+}
+const LINE = pts(0, 0, 10, 0)
+const LINE_CUM = [0, 10]
+const BENT = pts(0, 0, 10, 0, 10, 10)
+const BENT_CUM = [0, 10, 20]
+
+test('子区间（直线）：[0.25, 0.75] 切出两端都在段中间的两点（GetPathToProgress 的 interpolateVertices）', () => {
+  assert.deepEqual(sub(LINE, LINE_CUM, 0.25, 0.75), [{ x: 2.5, y: 0 }, { x: 7.5, y: 0 }])
+})
+
+test('子区间（多段）：端点落在不同的段上，区间内的顶点原样保留', () => {
+  // d0 = 5 落在第一段中点，d1 = 15 落在第二段中点，顶点 (10, 0)（累计 10）在区间内。
+  assert.deepEqual(sub(BENT, BENT_CUM, 0.25, 0.75), [{ x: 5, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }])
+})
+
+test('子区间（多段）：两端都在第二段上时区间内没有顶点', () => {
+  // d0 = 12、d1 = 14，都在 (10,0)→(10,10) 上，离 (10,0) 分别 2 与 4。
+  assert.deepEqual(sub(BENT, BENT_CUM, 0.6, 0.7), [{ x: 10, y: 2 }, { x: 10, y: 4 }])
+})
+
+test('子区间：[0, 1] 是整条路径；首尾的插值点与顶点重合，所以首尾各出现两次（官方同样如此）', () => {
+  assert.deepEqual(sub(BENT, BENT_CUM, 0, 1), [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 10 }])
+})
+
+test('子区间：超出 [0, 1] 的进度夹紧（progressToDistance 的 Math.Clamp）', () => {
+  assert.deepEqual(sub(BENT, BENT_CUM, -0.5, 2), sub(BENT, BENT_CUM, 0, 1))
+})
+
+test('子区间：端点正好落在顶点上时不丢段（插值得到的顶点与区间内的顶点各一个）', () => {
+  // d0 = 10 正好是 (10,0)：插值得到 (10,0)，区间内再保留 (10,0)（cum ≤ d1）。
+  assert.deepEqual(sub(BENT, BENT_CUM, 0.5, 1), [{ x: 10, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 10 }])
+})
+
+test('子区间（贝塞尔）：两端就是 PositionAt(p0)、PositionAt(p1)；区间内的点都是折线原有的顶点', () => {
+  // 头 (0,0)，控制点 (50,80)、(100,0) 的二次贝塞尔；几何同样来自 computeSliderGeometry。
+  const controlPoints = parseSliderPath('B|50:80|100:0', { x: 0, y: 0 }, 128)
+  const geometry = computeSliderGeometry(controlPoints, null)
+  const path: SmoothPathPoint[] = geometry.calculatedPath.map((p) => ({ x: p.x, y: p.y }))
+  assert.ok(path.length > 4, '贝塞尔要折线化成多个顶点')
+  for (const [p0, p1] of [[0.3, 0.8], [0.05, 0.5], [0.61, 0.62]] as const) {
+    const out = sub(path, geometry.cumulativeLength, p0, p1)
+    const a = positionAtProgress(geometry, p0)
+    const b = positionAtProgress(geometry, p1)
+    const first = out[0]!
+    const last = out[out.length - 1]!
+    assert.ok(Math.abs(first.x - a.x) < 1e-4 && Math.abs(first.y - a.y) < 1e-4, `p0=${p0}：起点 (${first.x}, ${first.y}) 应为 PositionAt (${a.x}, ${a.y})`)
+    assert.ok(Math.abs(last.x - b.x) < 1e-4 && Math.abs(last.y - b.y) < 1e-4, `p1=${p1}：终点 (${last.x}, ${last.y}) 应为 PositionAt (${b.x}, ${b.y})`)
+    for (const v of out.slice(1, -1)) assert.ok(path.some((q) => q.x === v.x && q.y === v.y), `区间内的点 (${v.x}, ${v.y}) 应是折线的顶点`)
+  }
+})
+
+test('子路径退化成一点（p0 = p1，两端落在同一个顶点上）：仍画成一个圆头方块，不丢段（零长段取 dir = UnitX，`Path.DrawNode.cs` 的 DrawableSegment）', () => {
+  const q = new SmoothPathQuads()
+  q.build(sub(LINE, LINE_CUM, 1, 1), 2, 2)
+  const quads = quadsOf(q)
+  assert.equal(quads.length, 1)
+  close(quads[0]!.corners, [[8, 2], [12, 2], [12, -2], [8, -2]], '退化段')
 })
