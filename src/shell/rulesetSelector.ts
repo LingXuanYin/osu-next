@@ -1,0 +1,24 @@
+// 301：工具栏模式选择器的纯逻辑（官方 `osu.Game/Overlays/Toolbar/ToolbarRulesetSelector.cs`、`ToolbarRulesetTabButton.cs`）。
+// 按钮的排布、动效与禁用态在 `Toolbar.svelte`；这里只放不依赖 DOM 的部分，便于单测。
+
+import type { RulesetId } from '../beatmap/types.ts'
+import { RULESET_IDS } from '../modes/globalRuleset.ts'
+
+/** 悬停标题：官方 `Ruleset.Description`（`OsuRuleset.cs:255`、`TaikoRuleset.cs:195`、`CatchRuleset.cs:174`、`ManiaRuleset.cs:312`）。品牌名，不翻译。 */
+export const RULESET_DESCRIPTION: Readonly<Record<RulesetId, string>> = {
+  osu: 'osu!',
+  taiko: 'osu!taiko',
+  catch: 'osu!catch',
+  mania: 'osu!mania',
+}
+
+/**
+ * Ctrl+1–9（官方 `ToolbarRulesetSelector.cs:156-168`）：`Digit1`..`Digit9` 取第 n 个模式。
+ * 返回 `null` = 不是这组键，不处理；返回 `{ mode: null }` = 是这组键但没有对应的模式，官方仍然吞掉它（`return true`），调用方同样吞掉。
+ * 用 `code` 而不用 `key`：官方取的是顶排数字键（`Key.Number1`），小键盘不算。
+ */
+export function rulesetHotkey(code: string): { readonly mode: RulesetId | null } | null {
+  const match = /^Digit([1-9])$/.exec(code)
+  if (match === null) return null
+  return { mode: RULESET_IDS[Number(match[1]) - 1] ?? null }
+}

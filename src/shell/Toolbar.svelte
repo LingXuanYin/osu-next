@@ -5,7 +5,7 @@
   // **118（A-03 / A-15 / A-17）照官方改的几处**：
   //   · 显隐是动画，不是挂卸（A-03）：PopIn = `MoveToY(0, 500, OutQuint)` + `FadeIn(125, OutQuint)`，PopOut = `MoveToY(-H, 500, OutQuint)` + `FadeOut(500, InQuint)`（`Toolbar.cs:287-299`）。
   //     169：常驻挂载，收起 = 隐藏态（`visibility: hidden` + `inert`），不再从 DOM 撤掉（见下面「显隐」）；收起期间不接收输入。何时显隐由 `App.svelte` 决定（`toolbarVisibility.ts`）。
-  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），右「音乐、时钟、通知」（`:156-180`；新闻 / 排行等在线按钮与用户按钮本仓没有，模式选择器见下）。
+  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），中「模式选择器」（`:116-141`，301），右「音乐、时钟、通知」（`:156-180`；新闻 / 排行等在线按钮与用户按钮本仓没有）。
   //   · 每个按钮（`ToolbarButton.cs`）：悬停层 `FadeIn(300, OutQuint)` / `FadeOut(200, Out)`（`:181-193`）；点击闪光 `FadeIn(50).Then().FadeOutFromOne(800, OutQuint)`（`:174-179`）；
   //     按下没有形变（`:172` `OnMouseDown => false`）；悬停说明挂在按钮下方 (5, 5) 处，主标题 22 粗体 + 说明 + 热键框（`:124-170`），
   //     悬停 200 ms OutQuint 淡入、离开 100 ms Out 淡出、点击 100 ms 淡出；右侧组的音乐与通知按钮说明右对齐（`TooltipAnchor => TopRight`）。
@@ -15,8 +15,8 @@
   //     滚轮调音量时临时加宽到 6，1 s 后收回（各 500 ms OutQuint，`ToolbarMusicButton.cs:39-65`、`:81`、`:112-135`）。此前这里的节拍脉动依据的是已不存在的「界面不允许彻底静止」，官方没有，删掉。
   //   · 点唱机浮层不再挂在按钮下面，是屏幕右上的独立浮层（A-07，见 `JukeboxPopover.svelte`）；工具栏收起时它照样能开（官方工具栏隐藏时仍收键，`Toolbar.cs:44-45`）。
   //
-  // **全局模式切换入口（官方 `ToolbarRulesetSelector`）不在这里**（38 号票裁定，理由不变）：本仓「当前模式」是选中难度的属性，没有官方那份独立的全局 `Ruleset` 状态；
-  // 加切换器等于新发明一份状态并让选歌页反过来服从它，是跨区域的架构变更。选中其它模式的谱面就等效于切换模式。
+  // **全局模式选择器（301，官方 `ToolbarRulesetSelector`，`Toolbar.cs:116-141`）在左侧设置 / 主菜单之后**：四个模式图标钮，底下一根线滑到当前模式下面；
+  // 全局模式本身是设置单例里的 `globalRuleset`（`src/modes/globalRuleset.ts`），与官方 `OsuGame.cs:420-436` 的 `Ruleset` 一样持久化。38 号票当时的「不做」已被所有者 2026-11-22 裁定推翻。
   //
   // 尺寸单位（46c）：官方工具栏在外层 `ScalingContainer(Everything)` 里（`OsuGame.cs:1183-1191`），整条按外层单位 s1 缩放：高 40·s1，按钮、字号、间距一起缩放。
   // 本仓按钮是文字钮（官方是图标钮，照结构不照像素），文字钮的内边距没有官方常量，取 1024×768（s1 = 1）下原来的 px 数。
@@ -29,7 +29,13 @@
   import JukeboxPopover from './JukeboxPopover.svelte'
   import ToolbarClock from './ToolbarClock.svelte'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
-  import { inQuint, linearEase, outQuad, outQuint } from '../design/officialEasing.ts'
+  import { inQuint, linearEase, outElasticQuarter, outQuad, outQuint } from '../design/officialEasing.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import type { RulesetId } from '../beatmap/types.ts'
+  import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
+  import RulesetIcon from '../screens/RulesetIcon.svelte'
+  import { RULESET_DESCRIPTION, rulesetHotkey } from './rulesetSelector.ts'
+  import { subscribeRulesetSwitchSound } from './rulesetSwitchSound.ts'
   import { getSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { resolveGlobalBindings, type GlobalShortcutOverrides } from '../settings/keybinds.ts'
@@ -51,8 +57,20 @@
     onJukeboxOpenChange?: (open: boolean) => void
     /** 32c 第一阶段：设置抽屉是否开着（「设置」按钮的 `aria-expanded` 与「浮层开着」底色）。 */
     settingsOpen?: boolean
+    /** 301：模式选择器的禁用态（官方 `Ruleset.Disabled`，`OnlinePlaySubScreenStack.cs:62`，由屏幕的 `DisallowExternalBeatmapRulesetChanges` 驱动）。
+     *  本仓没有会锁住模式的屏（官方那几处是编辑器、多人、每日挑战、联机大厅），所以现在恒为 false；禁用的样式与输入拦截已接好。 */
+    rulesetDisabled?: boolean
   }
-  let { hidden = false, blocked = false, onHome, onSettings, onNotifications, onJukeboxOpenChange, settingsOpen = false }: Props = $props()
+  let {
+    hidden = false,
+    blocked = false,
+    onHome,
+    onSettings,
+    onNotifications,
+    onJukeboxOpenChange,
+    settingsOpen = false,
+    rulesetDisabled = false,
+  }: Props = $props()
 
   let pending = $state(pendingCount())
   let trayVisible = $state(isTrayVisible())
@@ -111,6 +129,52 @@
       window.removeEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
       delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
       delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
+    }
+  })
+
+  // ---- 全局模式选择器（301；官方 `ToolbarRulesetSelector.cs`）----------------------------------------------------------------
+  // 线（`ModeButtonLine`，`:54-69`）：首次落位不动，之后每次换模式 500 ms OutElasticQuarter 滑过去（`:106-113`）。
+  // 切换音挂在全局模式的订阅上（`subscribeRulesetSwitchSound`，`:115-139`）：自动切换（导入、选中别的模式的谱面）同样发声。
+  // Ctrl+1–9（`:156-168`）在窗口上处理；游玩判定中（`blocked`）与禁用态（`rulesetDisabled`）不处理。
+  const rulesetLocked = $derived(rulesetDisabled || blocked)
+  let rulesetGroupEl: HTMLElement | null = $state(null)
+  let rulesetLineEl: HTMLElement | null = $state(null)
+  const rulesetBtnEls: (HTMLButtonElement | null)[] = []
+  let rulesetLinePlaced = false
+
+  function moveRulesetLine(mode: RulesetId, animate: boolean): void {
+    const button = rulesetBtnEls[RULESET_IDS.indexOf(mode)]
+    if (!rulesetGroupEl || !rulesetLineEl || !button) return
+    const group = rulesetGroupEl.getBoundingClientRect()
+    const b = button.getBoundingClientRect()
+    const x = b.left - group.left + b.width / 2 - rulesetLineEl.getBoundingClientRect().width / 2
+    const to = `${x}px 0`
+    if (animate && rulesetLinePlaced) void tweenTo(rulesetLineEl, 'translate', to, 500, outElasticQuarter)
+    else setProp(rulesetLineEl, 'translate', to)
+    rulesetLinePlaced = true
+  }
+
+  $effect(() => {
+    const mode = $globalRuleset
+    if (rulesetLineEl) untrack(() => moveRulesetLine(mode, true))
+  })
+
+  onMount(() => {
+    const unsubSound = subscribeRulesetSwitchSound(() => uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' }))
+    const handleRulesetHotkey = (e: KeyboardEvent): void => {
+      if (!e.ctrlKey || e.repeat || rulesetLocked) return
+      const hit = rulesetHotkey(e.code)
+      if (hit === null) return
+      e.preventDefault()
+      if (hit.mode !== null) setGlobalRuleset(hit.mode)
+    }
+    const handleRulesetResize = (): void => moveRulesetLine($globalRuleset, false)
+    window.addEventListener('keydown', handleRulesetHotkey)
+    window.addEventListener('resize', handleRulesetResize)
+    return () => {
+      unsubSound()
+      window.removeEventListener('keydown', handleRulesetHotkey)
+      window.removeEventListener('resize', handleRulesetResize)
     }
   })
 
@@ -480,6 +544,48 @@
       </div>
     </div>
 
+    <!-- 301：全局模式选择器（官方 `Toolbar.cs:116-141`，`ToolbarRulesetSelector` 的四个 `ToolbarRulesetTabButton`）。按钮与设置、主菜单同样走 `toolbar-btn` 的闪光与悬停层；
+         官方模式按钮没有悬停音（`ToolbarRulesetTabButton.cs:43`），换模式的声音由订阅发出。 -->
+    <div
+      class="toolbar-group ruleset-selector"
+      class:is-disabled={rulesetLocked}
+      data-testid="toolbar-rulesets"
+      role="group"
+      aria-label={t(ShellStrings.toolbarRulesetsLabel)}
+      bind:this={rulesetGroupEl}
+    >
+      {#each RULESET_IDS as mode, index (mode)}
+        <div class="toolbar-item">
+          <button
+            type="button"
+            class="toolbar-btn ruleset-btn"
+            class:is-active={$globalRuleset === mode}
+            bind:this={rulesetBtnEls[index]}
+            onclick={(e) => {
+              flash(e.currentTarget)
+              setGlobalRuleset(mode)
+            }}
+            onpointerenter={hoverIn}
+            onpointerleave={hoverOut}
+            aria-pressed={$globalRuleset === mode}
+            aria-describedby="toolbar-tooltip-ruleset-{mode}"
+            disabled={rulesetLocked}
+            data-testid="toolbar-ruleset-{mode}"
+            data-mode={mode}
+            >{@render layers(false, false)}<span class="ruleset-icon-wrap"><RulesetIcon {mode} /></span></button
+          >
+          {@render tooltip(
+            `toolbar-tooltip-ruleset-${mode}`,
+            RULESET_DESCRIPTION[mode],
+            t(ShellStrings.toolbarRulesetPlaySome, { ruleset: RULESET_DESCRIPTION[mode] }),
+            [],
+            false,
+          )}
+        </div>
+      {/each}
+      <span class="ruleset-line" bind:this={rulesetLineEl} aria-hidden="true"></span>
+    </div>
+
     <div class="toolbar-spacer"></div>
 
     <div class="toolbar-group" data-testid="toolbar-right">
@@ -642,6 +748,47 @@
     inset: 0;
     background: var(--accent);
     opacity: 0.45;
+  }
+
+  /* 301：模式选择器（官方 `ToolbarRulesetSelector.cs`）。当前模式的图标用强调色；底下那根 18×3 的线滑到它下面（`:54-69`）。
+     禁用态照官方 `FadeColour(Gray, 300)`（`:99-102`）：整块乘以灰，这里用亮度 0.5 近似，过渡 300 ms。 */
+  .ruleset-selector {
+    position: relative;
+    transition: filter 300ms;
+  }
+
+  .ruleset-selector.is-disabled {
+    filter: brightness(0.5);
+    pointer-events: none;
+  }
+
+  .ruleset-btn {
+    color: var(--text-secondary);
+  }
+
+  .ruleset-btn.is-active {
+    color: var(--accent);
+  }
+
+  .ruleset-icon-wrap {
+    position: relative;
+    display: flex;
+  }
+
+  .ruleset-icon-wrap :global(svg) {
+    width: calc(var(--s1) * 18);
+    height: calc(var(--s1) * 18);
+  }
+
+  .ruleset-line {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: calc(var(--s1) * 18);
+    height: calc(var(--s1) * 3);
+    border-radius: 999px;
+    background: var(--text-primary);
+    pointer-events: none;
   }
 
   .btn-label {
