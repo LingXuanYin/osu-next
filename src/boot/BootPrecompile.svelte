@@ -110,8 +110,8 @@
             </div>
             <!-- 喷泉星（`StarFountain.svelte` 的 `.star-fountain-particle`，星形裁剪见 `fountainTexture.ts`）。 -->
             <span class="star"></span>
-            <!-- 提示条（`MenuTipDisplay.svelte`）。 -->
-            <div class="mm-tip"><div class="mm-tip-card"><b>Tip</b> - tip text</div></div>
+            <!-- 提示条（`MenuTipDisplay.svelte`，结构与样式逐条相同：灯泡、标题行、另起一段的正文；`bootPrecompileTipCard.test.mts` 守着）。 -->
+            <div class="mm-tip"><div class="mm-tip-card" style:corner-shape="superellipse(1.3219)"><div class="mm-tip-title"><Icon name="lightbulb" /> <b>Tip: </b></div><div class="mm-tip-body">tip text</div></div></div>
           </div>
         {/if}
         <!-- logo（`MenuLogo.svelte` + `LogoVisualiser.svelte`）。 -->
@@ -329,28 +329,38 @@
     will-change: transform, opacity;
     animation: pc-spin 600ms linear infinite;
   }
+  /* 与 `MenuTipDisplay.svelte` 的同名规则逐条相同（`bootPrecompileTipCard.test.mts` 守着）；只多一条 `animation`，那是副本为合成层存在。 */
   .mm-tip {
     position: absolute;
     bottom: calc(var(--u) * 24);
     left: 50%;
-    transform: translateX(-50%) scale(1);
-    width: calc(var(--u) * 520);
+    transform: translateX(-50%) scale(var(--mm-bottom-scale, 1));
+    opacity: var(--mm-bottom-alpha, 1);
+    width: calc(var(--u) * 620);
+    max-width: calc(100% - var(--u) * 64);
   }
   .mm-tip-card {
     transform-origin: 50% 0;
     text-align: center;
-    padding: calc(var(--u) * 12) calc(var(--u) * 24);
-    border-radius: calc(var(--u) * 20);
-    background: linear-gradient(165deg, var(--surface-3), var(--surface-1));
+    text-wrap: balance;
+    padding: calc(var(--u) * 10);
+    border-radius: calc(var(--u) * 10);
     border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-inset-highlight), var(--shadow-md), 0 8px 20px hsl(245 20% 75% / 0.14);
+    background: color-mix(in srgb, var(--surface-2) 75%, transparent);
     color: var(--text-secondary);
-    font-size: calc(var(--u) * 14);
+    font-size: calc(var(--u) * 16);
+    line-height: calc(var(--u) * 21.2);
     animation: pc-tip 500ms linear infinite alternate;
   }
-  .mm-tip-card b {
+  .mm-tip-title {
     color: var(--accent-subtle);
+  }
+  .mm-tip-title b {
     font-weight: var(--font-weight-semibold);
+    color: inherit;
+  }
+  .mm-tip-body {
+    margin-top: calc(var(--u) * 10.6);
   }
 
   /* ---- MainMenuButton.svelte（展开态） ---- */
