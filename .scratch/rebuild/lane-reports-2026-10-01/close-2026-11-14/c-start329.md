@@ -53,6 +53,7 @@
 - `tests/335-stale-bundle-locales.spec.ts`（新）：四语言 × 两个视口（1600×900、960×540），断言确认框内没有元素越出框，并截图。
 - `tests/34c-drag-drop-import.spec.ts`：E5 加一条断言，坏的 `.osz` 不出现刷新提示（控制用例，不改行为，无需先红）。
 - `tests/335-probe-stretch-worker.spec.ts`：临时探针，只用来核对，已在 `da0d43ce4` 撤下（历史里仍有 `c9b79d934`）。
+- worker 404 相关的改动分散在四个提交里：`da0d43ce4`（先红用例，并撤下探针）、`446bb2ebf`（`stretchTrack.ts` 的 `ChunkLoadError`，分类器移到 `engine/`）、`0c53c11a3`（单测先红）、`51fc120df`（按 `message` 判断）。它们不是可以整体回滚的一组，要撤只能按改动块分开处理。
 
 没有改动：判定、计分、渲染、Pixi 的初始化参数（范围约束）。
 
@@ -64,7 +65,7 @@
 
 ## 先红与门禁
 
-门禁日志与截图证据在同名子目录 `c-start329/`：`gate-<标签>.txt`（门禁包装日志）与 `gate-<标签>-list.txt`（Playwright 列表输出），`probe-stretch-annotations.txt`（探针注解），`shots/`（截图），`shot-local-*.txt`（本机截图日志）。m-a、m-b 两轮的日志在合并后补进证据目录。
+门禁日志与截图证据在同名子目录 `c-start329/`：`gate-<标签>.txt`（门禁包装日志）与 `gate-<标签>-list.txt`（Playwright 列表输出），`probe-stretch-annotations.txt`（探针注解），`shots/`（截图），`shot-local-*.txt`（本机截图日志）。m-a、m-b 两轮的日志与合并后 check 的尾部也在证据目录里（`gate-c-start329-m-*.txt`、`check-merged-tail.txt`）；单测先红、转绿的输出在 `unit-stretch-red.txt`、`unit-stretch-green.txt`。
 
 远端 GPU 门禁（标签 `c-start329-*`）：
 
@@ -88,8 +89,8 @@
 
 | 标签 | 提交 | 结果 | 说明 |
 | --- | --- | --- | --- |
-| 单测先红 | 0c53c11a3 | 失败 2 / 共 2 | `stretchTrack.test.mts` 单跑，`--test-timeout=20000`：原有 worker 出错用例 20 秒后超时，新用例 5 秒后「挂起」失败；根因 `ReferenceError: ErrorEvent is not defined` |
-| 单测转绿 | 51fc120df | 6 通过 | `stretchTrack.test.mts` 2 条 + `chunkLoadFailure.test.mts` 4 条 |
+| 单测先红 | 0c53c11a3 | 两条都失败 | `stretchTrack.test.mts` 单跑，`--test-timeout=20000`：原有 worker 出错用例 20 秒后超时，新用例 5 秒后「挂起」失败；另有两次未捕获的 `ReferenceError: ErrorEvent is not defined`。输出见 `unit-stretch-red.txt` |
+| 单测转绿 | 51fc120df | 6 通过 | `stretchTrack.test.mts` 2 条 + `chunkLoadFailure.test.mts` 4 条，输出见 `unit-stretch-green.txt` |
 
 ## 检查
 
@@ -100,21 +101,22 @@
 
 ## 截图
 
-- 工单要求用 `tools/local/shot.mjs` 截图三轮。本段用它跑了两轮（1600×900 与 960×540，各含默认与键盘焦点态）。在它们之前还有一轮远端 e2e 产物（1600×900 四语言），因为工作机的浏览器锁被另一段占着。另外，第一次本机截图失败，是截图脚本没跳过首次运行向导，已修。
-- 三轮（含远端一轮）都没有发现需要改的版式问题。
+- 工单要求用 `tools/local/shot.mjs` 截图三轮。本段只用它跑成了两轮（1600×900 与 960×540，各含默认与键盘焦点态）。之前还有两轮远端 e2e 产物（s1loc 1600×900、s2loc 960×540，各四语言），因为工作机的浏览器锁被另一段占着。所以按字面，`shot.mjs` 的三轮没有达到，只有两轮；要不要补第三轮由 leader 定。另外，第一次本机截图失败，是截图脚本没跳过首次运行向导，已修。
+- 四轮（两轮远端、两轮本机）都没有发现需要改的版式问题。
 - 逐张看过（Read）的：本机 1600 默认 en/zh/ja/ko，本机 960 默认 en/zh/ja/ko，本机 1600 与 960 的 en 焦点态。焦点态的 zh/ja/ko 没有逐张看；它们的焦点环由断言确认（`:focus-visible` 为真）。
-- ko：本机（Malgun Gothic）显示正常。远端 GPU 机没有韩文字体，远端那一轮的 ko 显示为方块，是环境问题（见「范围外发现」）。
+- ko：本机渲染的韩文在标题、正文、按钮、工具栏之间字形风格一致，没有方块或错位（具体用的是哪个字体没有核对）。远端 GPU 机渲染为方块，是字体问题（见「范围外发现」）。
 
 ## 受影响的 spec 面
 
 - `tests/helpers/gameplayReady.ts` 被 100 多个 spec 引用（`waitForGameplayPlaying`）。按票面抽样：`gameplay-four-modes`（四模式各一条）、`17d-osu-stacked-press`（osu）、`18b-taiko-hit-effects`（taiko）、`19h-catch-fall-time`（catch）、`22d-mania-rate-hit-windows`（mania）、`16b-loader-flow`（加载）。全仓回归由 leader 跑。
 - 开局与导入错误路径：`33d-error-text`（回放模式不一致、时间伸缩 worker 运行时报错，两种语言的文案）、`34c-drag-drop-import`（导入，含 E5 新断言）。
 - 新增：`329-gameplay-ready-fail-fast`、`335-stale-bundle-refresh`、`335-stale-bundle-locales`，单测 `stretchTrack.test.mts` 与 `chunkLoadFailure.test.mts`。
+- 重开与重试：`16d-restart-loader`（暂停「重试」、失败层「重试」、快速重开，15 条）在 `c-start329-g329a`（`1f9c89747`）中全部通过；那时 `tests/helpers/gameplayReady.ts` 的版本与现在相同（`1f9c89747` 之后没有再改）。`48m-results-retry-restart`、`49f-restart-track-cache`、`22e-fail-mods` 没有跑。
 - `src/audio/stretchTrack.ts` 的改动只碰 worker 的 `error` 分支。`33d` 的 worker 是运行时抛错（`ErrorEvent`），走原来的路径。
 
 ## 范围外发现
 
-1. 韩文字体（`src/app.css:19`、`src/app.css:107`）：`src/app.css` 只声明了 Poppins 与 Noto Sans SC Variable，没有任何覆盖韩文（U+1100、U+3130、U+AC00 段）的 `unicode-range`（grep 计数为 0），韩文靠系统字体兜底。官方依据：`osu.Game/OsuGameBase.cs:492-496`（pinned-b11b274d）注册了 Noto CJK 系列与 `Fonts/Noto/Noto-Hangul`。结果：没有韩文系统字体的机器上，ko 文案显示为方块（远端 GPU 机即是）。建议另开票。
+1. 韩文字体（`src/app.css:107` 起的 Noto Sans SC 切片；兼容字母的声明在 `src/app.css:782`）：`src/app.css` 只声明了 Noto Sans SC Variable（101 片）与 Poppins（8 片）两个字体族。Noto Sans SC 的切片里有 10 处韩文兼容字母（U+3129–U+3186），但没有任何韩文音节（U+AC00–D7A3）或现代谚文（U+1100–11FF）的 `unicode-range`，所以韩文句子靠系统字体兜底。官方依据：`osu.Game/OsuGameBase.cs:496`（pinned-b11b274d）注册了 `Fonts/Noto/Noto-Hangul`，`:492-495` 还有 Noto CJK 系列。结果：没有韩文系统字体的机器（远端 GPU 机即是）上，韩文句子显示为方块。建议另开票。
 2. 单测运行器没有单测超时：`package.json:16`（`test:unit`，`node --test`）默认 `--test-timeout=0`，一个挂住的单测会让整个 `npm run check` 挂着而不失败（本段就遇到了）。官方依据：不适用，这是工具链问题。建议给 `test:unit` 加 `--test-timeout`，另开票。
 
 ## 旁支
