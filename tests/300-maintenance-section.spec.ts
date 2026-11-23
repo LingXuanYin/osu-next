@@ -230,10 +230,6 @@ async function holdConfirm(page: Page, holdMs: number): Promise<void> {
  * 门上点橙色光标放行（同 128 道）。门不出时（光标不可见或不在游玩区）Esc 直接继续。
  */
 async function resumeFromPause(page: Page): Promise<void> {
-  // 指针先挪到游玩区中间：门上的橙色光标落在门出现时的指针位置。之前指针停在设置的关闭钮附近，那一带压着工具栏（z 50，盖在屏之上，App.svelte:2129）的「设置」按钮；点橙色光标时点到了它，设置又被打开（门禁 99939e 的快照里「设置」为 expanded）。
-  const box = await page.getByTestId('playfield-stage').boundingBox()
-  if (box === null) throw new Error('看不到游玩区')
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
   await page.keyboard.press('Escape')
   await expect.poll(() => page.getByTestId('gameplay').getAttribute('data-play-state'), { timeout: 10000 }).toMatch(/^(playing|resumeGate)$/)
   if ((await page.getByTestId('gameplay').getAttribute('data-play-state')) === 'resumeGate') {
@@ -491,6 +487,11 @@ test('暂停中删全部谱面：从工具栏打开设置删谱面；继续、�
   await page.getByTestId('start-difficulty').first().click()
   await waitForGameplayPlaying(page)
   await waitUntilTrackTime(page, 1000)
+  // 门上的橙色光标取的是游玩光标最后记下的位置（`Gameplay.svelte` 的 `showResumeGate` 取 `lastCursorX/Y`，由 `stagePointerMoveHandler` 在游玩区的指针移动里记）。
+  // 暂停之后挪指针，光标没有跟过去：远端 a73834 的单条门禁里，挪到中间后光标仍在工具栏「设置」下面。所以先在游玩中把指针挪到游玩区中间，再暂停。
+  const box = await page.getByTestId('playfield-stage').boundingBox()
+  if (box === null) throw new Error('看不到游玩区')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
   await pause(page)
   // 暂停时工具栏是收着的；Ctrl+T 照常（只有判定中工具栏快捷键才禁用，官方 Toolbar.cs:301-303），再从工具栏打开设置。
   await page.keyboard.press('Control+t')
