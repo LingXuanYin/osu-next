@@ -5,16 +5,17 @@
 // 盯住那些可能让「指针下是谁」变掉的事，只在它们发生时叫醒光标层。**宁可多报，不可漏报；但稳态游玩里不能每帧都报。**
 //
 // 信号：
-//   1. 子树增删（`childList`）：叠层、对话框、恢复门的挂上与摘掉；
+//   1. 子树增删（`childList`）：叠层、对话框、恢复门的挂上与摘掉。不报的：inert 叶子（判定线，见 `isHitInertLeaf`）的增删；
 //   2. 属性变化：`class` / `hidden` / `inert` / `aria-hidden` / `data-*` 等。不报的：`aria-value*`（进度条当前值）、SVG 内部图元与 `<svg>` 上除 `class` / `style` 以外的属性
-//      （HUD 数字字形每帧换 `d`、`data-char`）；同一元素的同一属性连着 3 帧都在变（血条的 `data-health` 之类每帧刷新的 HUD 状态）也先压下，停下 2 帧后补报一次；
+//      （HUD 数字字形每帧换 `d`、`data-char`），以及 inert 叶子自己的属性。同一元素的同一属性连着 3 帧都在变也先压下（血条、数字、进度这类每帧刷新的 HUD 状态，
+//      `data-health` 之类也在内），停下 2 帧后补报一次（落在终态上）；
 //   3. `style` 属性变化只在命中相关的声明变了时报（`pointer-events` / `visibility` / `display` / `position` / `z-index` 等）。HUD 血条、计时条每帧写 `style`
 //      的宽度与变换，那不会改变谁是命中目标；但登记成提供者的元素本身（游玩舞台）的任何 `style` 变化都报，它的尺寸变了悬停区就变了；
-//   4. 过渡与动画：CSS 过渡 / 动画、Web Animations（Svelte 5 的 `transition:` 与代码里的 `animate()`）在跑、而且动的是位置 / 尺寸 / 可见性相关的属性时，
-//      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；
+//   4. 过渡与动画：CSS 过渡 / 动画、Web Animations（Svelte 5 的 `transition:` 与代码里的 `animate()`）在跑、而且动的属性不全是绘制用的（颜色、不透明度、滤镜这类之外）时，
+//      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；目标是 inert 叶子的动画（判定线）不算；
 //   5. 窗口尺寸变化、任何容器滚动。
-// 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后、或上一帧还有动画在跑时才问，稳态游玩里不问；
-// 没有登记任何提供者时（主菜单、选歌页）命中检测恒不做：观察者与事件监听都摘掉，登记第一个提供者时再挂上（`onProvidersPresence`）。
+// 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后才问；变化只落在脱离文档流、自己与子树都不可点的祖先里面的（判定计数器、连击数字），只作废悬停、不问动画；没有登记任何提供者时（主菜单、选歌页）
+// 命中检测恒不做：观察者与事件监听都摘掉，登记第一个提供者时再挂上（`onProvidersPresence`）。
 // 已知的缝：对一个现成的元素直接 `element.animate()`、既不动 DOM 也不触发过渡 / 动画事件的 Web Animations，开头没有任何信号，到下一个信号
 // （指针动一下、任何 DOM 变化）才会被看到。本仓这样用的地方（`GameplayMenu`、`Results` 的淡出）动的都是不透明度，不改变命中目标，所以不为它改写 `Element.prototype.animate`。
 
@@ -22,40 +23,33 @@
 const HIT_STYLE_PROPS: readonly string[] = ['pointer-events', 'visibility', 'display', 'position', 'z-index', 'content-visibility', 'clip-path', 'contain', 'overflow']
 const HIT_STYLE_RE = new RegExp(HIT_STYLE_PROPS.join('|'))
 
-/** 动画 / 过渡里这些属性在动时，元素的命中区域会跟着动（kebab 写法；不透明度、颜色、滤镜之类不动命中区域，不在内）。 */
-const MOTION_HIT_PROPS: ReadonlySet<string> = new Set([
-  ...HIT_STYLE_PROPS,
-  'transform',
-  'translate',
-  'scale',
-  'rotate',
-  'offset',
-  'left',
-  'right',
-  'top',
-  'bottom',
-  'inset',
-  'width',
-  'height',
-  'min-width',
-  'min-height',
-  'max-width',
-  'max-height',
-  'margin',
-  'margin-left',
-  'margin-right',
-  'margin-top',
-  'margin-bottom',
-  'padding',
-  'padding-left',
-  'padding-right',
-  'padding-top',
-  'padding-bottom',
-  'grid-template-columns',
-  'grid-template-rows',
-  'flex-basis',
-  'flex-grow',
-  'flex-shrink',
+/**
+ * 动画 / 过渡动的属性只改绘制（颜色、不透明度、滤镜这类），不挪布局也不改命中区域：这些不算在动。其余一律算在动，宁可多报，不可漏报（kebab 写法）。
+ */
+const PAINT_ONLY_PROPS: ReadonlySet<string> = new Set([
+  'opacity',
+  'color',
+  'background-color',
+  'background-image',
+  'background-position',
+  'background-size',
+  'border-color',
+  'outline-color',
+  'text-decoration-color',
+  'caret-color',
+  'column-rule-color',
+  'accent-color',
+  'fill',
+  'fill-opacity',
+  'stroke',
+  'stroke-opacity',
+  'stop-color',
+  'stop-opacity',
+  'box-shadow',
+  'text-shadow',
+  'filter',
+  'backdrop-filter',
+  'mix-blend-mode',
 ])
 
 function parseStyle(text: string | null): Map<string, string> {
@@ -84,20 +78,52 @@ function kebab(prop: string): string {
   return prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
 }
 
-function animationMovesHitArea(a: Animation): boolean {
+/**
+ * 327：脱离文档流、不参与命中的元素：`pointer-events: none`，且 `position` 是 absolute 或 fixed。
+ * 它的增删、类名与样式变化都不改变 `elementFromPoint` 的结果（命中测试直接穿过它），也不推挤别的元素的布局（脱离文档流）。
+ */
+export function isOutOfFlowInert(style: { readonly pointerEvents: string; readonly position: string }): boolean {
+  return style.pointerEvents === 'none' && (style.position === 'absolute' || style.position === 'fixed')
+}
+
+/**
+ * 327：inert 叶子（`isOutOfFlowInert` 且没有子元素）。判定线就是这样的叶子（`HitErrorMeter.svelte` 的 `<span class="line">`，绝对定位、没有子元素）。
+ * 它们的动画每帧都在跑、增删每个判定都有，原先因此每帧都要扫一遍 `getAnimations()`、都要报一次。
+ * 带子元素的 inert 容器不算：子元素可以自己设 `pointer-events: auto`，容器动起来或增删子元素就会动到它们。
+ */
+export function isHitInertLeaf(el: { readonly childElementCount: number }, styleOf: () => { readonly pointerEvents: string; readonly position: string }): boolean {
+  return el.childElementCount === 0 && isOutOfFlowInert(styleOf())
+}
+
+/** `getKeyframes()` 每一帧都带的非属性键（关键帧偏移、缓动、合成方式）。`offset` 在这里是关键帧偏移，不是 `offset` 简写（运动路径）。 */
+const KEYFRAME_META: ReadonlySet<string> = new Set(['offset', 'computedOffset', 'easing', 'composite'])
+
+/** 动画动的属性（kebab 写法）；拿不准类型的返回 null。 */
+function animatedProps(a: Animation, effect: AnimationEffect): string[] | null {
+  if (typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) return [a.transitionProperty]
+  if (typeof KeyframeEffect !== 'undefined' && effect instanceof KeyframeEffect) {
+    const names = new Set<string>()
+    for (const frame of effect.getKeyframes()) for (const key of Object.keys(frame)) if (!KEYFRAME_META.has(key)) names.add(kebab(key))
+    return [...names]
+  }
+  return null
+}
+
+/**
+ * 这个动画会不会让命中区域跟着动。`isHitInert` 由调用方给，浏览器里是 `startHoverWatch` 里的 `leafNow`（读 `getComputedStyle`）。
+ * 伪元素的动画不排除：伪元素可以自己设 `pointer-events`，不一定与宿主元素相同。
+ */
+export function animationMovesHitArea(a: Animation, isHitInert: (el: Element) => boolean): boolean {
   if (a.playState !== 'running') return false // 刚创建、还没起步的动画 playState 也是 running（`pending` 是单独的布尔）
   const effect = a.effect
   if (effect === null) return false
   const timing = effect.getComputedTiming()
   if (timing.iterations === Infinity || timing.endTime === Infinity) return false
-  if (typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) return MOTION_HIT_PROPS.has(a.transitionProperty)
-  if (typeof KeyframeEffect !== 'undefined' && effect instanceof KeyframeEffect) {
-    for (const frame of effect.getKeyframes()) {
-      for (const key of Object.keys(frame)) if (MOTION_HIT_PROPS.has(kebab(key))) return true
-    }
-    return false
-  }
-  return true
+  const { target = null, pseudoElement = null } = effect as { target?: Element | null; pseudoElement?: string | null }
+  if (target !== null && pseudoElement === null && isHitInert(target)) return false
+  const props = animatedProps(a, effect)
+  if (props === null) return true
+  return !props.every((p) => PAINT_ONLY_PROPS.has(p))
 }
 
 export interface HoverWatchTarget {
@@ -121,7 +147,7 @@ const CHURN_RUN = 3
 /** 持续刷新的属性停下来之后，隔这么多帧补报一次（落在终态上）。 */
 const CHURN_QUIET_FRAMES = 2
 
-/** 不改变布局也不改变命中目标的 ARIA 值属性（进度条、滑杆的当前值）。 */
+/** 不改变布局也不改变命中目标的属性：ARIA 值（进度条、滑杆的当前值）。 */
 function isInertAttribute(name: string | null): boolean {
   return name !== null && name.startsWith('aria-value')
 }
@@ -163,17 +189,77 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     return false
   }
 
+  /** 327：最近一次看到是 inert 叶子的元素（见 `isHitInertLeaf`）。它们的增删与属性变化，只要它还是 inert 叶子，就不改变命中，不报。 */
+  const inertLeaves = new WeakSet<Element>()
+  const styleOf = (el: Element): { pointerEvents: string; position: string } => {
+    const s = win.getComputedStyle(el)
+    return { pointerEvents: s.pointerEvents, position: s.position }
+  }
+  const leafNow = (el: Element): boolean => isHitInertLeaf(el, () => styleOf(el))
+
+  /**
+   * 327：这条 childList 记录是否不影响命中。增删的元素都是 inert 叶子（判定线）；删掉的还须先前就是叶子，且父元素现在仍是脱离文档流的 inert 元素
+   * （它的子元素才不可能被点到）；文字节点只在这样的父元素下才算。其余情况照旧报。
+   */
+  const childListIsInert = (r: MutationRecord): boolean => {
+    const parent = r.target
+    if (parent instanceof Element && inertLeaves.has(parent)) inertLeaves.delete(parent) // 长出子元素的叶子不再是叶子
+    const parentInert = parent instanceof Element && isOutOfFlowInert(styleOf(parent))
+    let inert = true
+    for (const node of r.addedNodes) {
+      if (node instanceof Element) {
+        if (leafNow(node)) inertLeaves.add(node)
+        else {
+          inertLeaves.delete(node)
+          inert = false
+        }
+      } else if (!parentInert) inert = false
+    }
+    for (const node of r.removedNodes) {
+      if (node instanceof Element) {
+        if (!inertLeaves.has(node) || !parentInert) inert = false
+        inertLeaves.delete(node)
+      } else if (!parentInert) inert = false
+    }
+    return inert
+  }
+
+  /** 327：自己与子树都不能被点到（`pointer-events: none` 一路到底）。 */
+  const isHitInertTree = (el: Element): boolean =>
+    win.getComputedStyle(el).pointerEvents === 'none' && !Array.from(el.querySelectorAll('*')).some((d) => win.getComputedStyle(d).pointerEvents !== 'none')
+  /** 327：`el` 脱离文档流（absolute / fixed），自己与子树都不能被点到。 */
+  const hitInertSubtree = (el: Element): boolean => isOutOfFlowInert(styleOf(el)) && isHitInertTree(el)
+  /**
+   * 327：一次变化（落在 el 上）只在一个脱离文档流、自己与子树都不能被点到的祖先里面（取最近的 absolute / fixed 祖先，含自己）：它挪不动别的元素，
+   * 也起不了能被点到的运动，不必做动画检查，只作废悬停。判定计数器、连击数字都是这样（`.key-counter` 是 absolute、pointer-events:none）。
+   */
+  const confinedToHitInert = (el: Element): boolean => {
+    for (let n: Element | null = el; n !== null; n = n.parentElement) {
+      const { position } = styleOf(n)
+      if (position === 'absolute' || position === 'fixed') return hitInertSubtree(n)
+    }
+    return false
+  }
+
   const observer = new MutationObserver((records) => {
     let hit = false
+    let motion = false
     for (const r of records) {
       if (r.type === 'childList') {
-        hit = true
-        break
+        if (!childListIsInert(r)) {
+          hit = true
+          if (!(r.target instanceof Element && confinedToHitInert(r.target))) motion = true
+        }
+        continue
       }
       if (r.type !== 'attributes') continue
       const el = r.target
       const name = r.attributeName
       if (!(el instanceof Element) || name === null) continue
+      if (inertLeaves.has(el)) {
+        if (leafNow(el)) continue // 327：还是 inert 叶子的类名、样式变化不改变命中
+        inertLeaves.delete(el)
+      }
       if (isInertAttribute(name)) continue
       if (el instanceof SVGElement) {
         // SVG 内部图元（`path` 等）不参与光标提供者的命中；最外层的 `<svg>` 只有 `class` / `style` 能改变命中。
@@ -184,13 +270,20 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (isChurning(el, name)) churnFrame = frameIndex
       else {
         hit = true
-        break
+        if (!confinedToHitInert(el)) motion = true
       }
     }
-    if (hit) signal(true)
+    if (hit) signal(motion)
   })
 
-  const onMotionEvent = (): void => signal(true)
+  /** 327：不影响命中的动画与事件不报（判断见 `isHitInertLeaf`）：它的起止不改变谁在指针下面。伪元素的事件照报。 */
+  const onMotionEvent = (e: Event): void => {
+    const pseudo = (e as { pseudoElement?: string }).pseudoElement
+    if (!pseudo && e.target instanceof Element && leafNow(e.target)) return
+    // 327：过渡只动不改命中的属性（颜色、不透明度等）时不报；动画事件拿不到属性名，照报。
+    if (e instanceof TransitionEvent && PAINT_ONLY_PROPS.has(e.propertyName)) return
+    signal(true)
+  }
   const onResize = (): void => signal(false)
   const motionEvents = ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel'] as const
 
@@ -232,7 +325,7 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
         return
       }
       const was = motionActive
-      motionActive = doc.getAnimations().some(animationMovesHitArea)
+      motionActive = doc.getAnimations().some((a) => animationMovesHitArea(a, leafNow))
       // 在动：每帧报；刚跑完：再报一次，落在终态上。
       if (motionActive || was) target.invalidateHover()
     },

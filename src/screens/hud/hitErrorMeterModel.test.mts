@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HitResult } from '../../scoring/hitResult.ts'
-import { colourBarSpecs, HitErrorMeterModel, hitWindowsForMeter, isMeterJudgement, relativePosition } from './hitErrorMeterModel.ts'
+import { colourBarSpecs, FULL_LINE_CAP, HitErrorFeed, HitErrorMeterModel, hitWindowsForMeter, isMeterJudgement, JudgementRing, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, relativePosition } from './hitErrorMeterModel.ts'
 
 test('判定窗：四种模式 OD 5 的各档（独立手算）', () => {
   assert.deepEqual(hitWindowsForMeter('osu', 5), [
@@ -110,4 +110,81 @@ test('模型：清空（seek）去掉所有线，平均不动', () => {
   m.clear()
   assert.equal(m.lines.length, 0)
   assert.equal(m.average, before)
+})
+
+// ---- 327：追帧中不建线（`HitErrorFeed`：`ArgonHud` 里数据流的纯函数版本） ----
+
+const OSU_WINDOWS = hitWindowsForMeter('osu', 5)
+const judgement = (timeOffsetMs: number, result: HitResult = HitResult.Great) => ({ timeOffsetMs, result, hasHitWindows: true })
+
+test('327 缓冲：只留最近 51 条，按加入的顺序取出，取出后为空', () => {
+  assert.equal(FULL_LINE_CAP, 51)
+  const ring = new JudgementRing()
+  for (let i = 0; i < 60; i++) ring.add({ timeOffsetMs: i, result: HitResult.Great })
+  assert.equal(ring.size, 51)
+  const out = ring.drain()
+  assert.equal(out.length, 51)
+  assert.equal(out[0]!.timeOffsetMs, 9)
+  assert.equal(out[50]!.timeOffsetMs, 59)
+  assert.equal(ring.size, 0)
+})
+
+test('327 平均与建线分开：noteAverage 只动平均，push 的平均逐位相同', () => {
+  const a = new HitErrorMeterModel(OSU_WINDOWS)
+  const b = new HitErrorMeterModel(OSU_WINDOWS)
+  for (const off of [12.5, -40, 7, 99]) {
+    a.push(off, HitResult.Great, 0)
+    b.noteAverage(off)
+  }
+  assert.equal(b.average, a.average)
+  assert.equal(b.lines.length, 0)
+  assert.equal(a.lines.length, 4)
+})
+
+test('327 追帧中：屏上没有线，平均逐条累加，判定攒进缓冲', () => {
+  const f = new HitErrorFeed(OSU_WINDOWS)
+  const events = Array.from({ length: 10 }, (_, i) => judgement(i * 3 - 10))
+  assert.equal(f.feed(events, 1000, true), true)
+  assert.equal(f.meter.lines.length, 0)
+  const ref = new HitErrorMeterModel(OSU_WINDOWS)
+  for (const e of events) ref.push(e.timeOffsetMs, e.result, 0)
+  assert.equal(f.meter.average, ref.average)
+})
+
+test('327 追上那一帧：缓冲一次建成线，与判定逐个到来（不追帧）的线和平均一致', () => {
+  const events = Array.from({ length: 120 }, (_, i) => judgement(((i * 37) % 80) - 40))
+  const normal = new HitErrorFeed(OSU_WINDOWS)
+  for (let i = 1; i <= events.length; i++) normal.feed(events.slice(0, i), i * 50, false)
+  const catchUp = new HitErrorFeed(OSU_WINDOWS)
+  for (let i = 25; i <= 100; i += 25) catchUp.feed(events.slice(0, i), i, true)
+  assert.equal(catchUp.meter.lines.length, 0)
+  catchUp.feed(events, 9999, false)
+  // 完整的线（不含快淡中的）：条数、结果档、位置逐项一致；寿命从各自的建线时刻起算，不比较时间。
+  const full = (m: HitErrorMeterModel) => m.lines.filter((l) => l.endMs - l.startMs >= LINE_FADE_IN_MS + LINE_FADE_OUT_MS).map((l) => [l.result, l.y])
+  assert.equal(full(catchUp.meter).length, FULL_LINE_CAP)
+  assert.deepEqual(full(catchUp.meter), full(normal.meter))
+  assert.equal(catchUp.meter.average, normal.meter.average)
+})
+
+test('327 seek（清空）：清线与缓冲，平均不动；之后没有攒下的判定冒出来', () => {
+  const f = new HitErrorFeed(OSU_WINDOWS)
+  f.feed([judgement(10), judgement(-5)], 0, false)
+  f.feed([judgement(10), judgement(-5), judgement(30)], 10, true)
+  const before = f.meter.average
+  f.clear()
+  assert.equal(f.meter.lines.length, 0)
+  assert.equal(f.meter.average, before)
+  f.feed([], 20, false)
+  assert.equal(f.meter.lines.length, 0)
+})
+
+test('327 倒带（判定列表变短）：清线与缓冲，平均不动', () => {
+  const f = new HitErrorFeed(OSU_WINDOWS)
+  const events = [judgement(10), judgement(-5), judgement(30)]
+  f.feed(events, 0, false)
+  assert.equal(f.meter.lines.length, 3)
+  const before = f.meter.average
+  f.feed(events.slice(0, 1), 100, false)
+  assert.equal(f.meter.lines.length, 0)
+  assert.equal(f.meter.average, before)
 })

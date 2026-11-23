@@ -27,31 +27,48 @@
   let screenX = $state(0)
   let alpha = $state(0)
 
-  /** 一个官方单位的屏幕像素（61）：回放浮层铺满游玩屏，单位同 HUD 与回放面板（`hudLayout.ts` 的 `hudUnit`，CSS 里的 `--hud-u` 是同一个量）；
-   *  取法同 `WatchControls.svelte` 的 `unitPx()`：用浮层（本组件的父元素）的宽高。浮层还没布局时是 0。 */
-  function unitPx(): number {
-    const host = hostEl?.parentElement
-    return host ? hudUnit(host.clientWidth, host.clientHeight) : 0
-  }
-
+  // 327：尺寸由 ResizeObserver 缓存，帧循环里不读布局（每帧读 clientWidth / offsetWidth 会强制同步排版，追帧时最贵）。
+  // 量在 RO 的回调里（布局之后、绘制之前），与 `ArgonHud` 的 `measurePlayfield` 同一种做法。
+  // 一个官方单位的屏幕像素（61）：回放浮层铺满游玩屏，单位同 HUD 与回放面板（`hudLayout.ts` 的 `hudUnit`，CSS 里的 `--hud-u` 是同一个量），
+  // 取法同 `WatchControls.svelte`：用浮层（本组件的父元素）的宽高；浮层还没量过时是 0，帧循环等它量好再出生。
   onMount(() => {
+    const host = hostEl
+    const parent = host?.parentElement
+    const text = textEl
+    if (!host || !parent || !text) return
     const start = performance.now()
     let last = start
-    /** 官方单位的 X；还没出生是 null。出生在第一个能换算的帧（浮层已布局、u > 0）：`ScrollingMessage.cs:26` 挂载时复位到 `DrawWidth + 10`。 */
+    /** 官方单位的 X；还没出生是 null。出生在第一个能换算的帧（浮层已量过、u > 0）：`ScrollingMessage.cs:26` 挂载时复位到 `DrawWidth + 10`。 */
     let x: number | null = null
+    /** 缓存的尺寸：一个官方单位的屏幕像素（0 = 还没量过）、横幅宽、文字宽（屏幕像素）。 */
+    let u = 0
+    let hostWidthPx = 0
+    let textWidthPx = 0
+    const measure = (): void => {
+      u = hudUnit(parent.clientWidth, parent.clientHeight)
+      hostWidthPx = host.clientWidth
+      textWidthPx = text.offsetWidth
+    }
+    // border-box：读的 clientWidth / offsetWidth 包含 padding 与 border，内容盒不变而 padding 变了也要重量。
+    const observer = new ResizeObserver(measure)
+    const box = { box: 'border-box' } as const
+    observer.observe(parent, box)
+    observer.observe(host, box)
+    observer.observe(text, box)
     let raf = requestAnimationFrame(function frame(now: number) {
       alpha = bannerFadeInAlpha(now - start)
-      const u = unitPx()
       if (u > 0) {
-        const placed =
-          x === null ? bannerSpawn(hostEl!.clientWidth, u) : bannerFrame(x, now - last, hostEl!.clientWidth, textEl!.offsetWidth, u)
+        const placed = x === null ? bannerSpawn(hostWidthPx, u) : bannerFrame(x, now - last, hostWidthPx, textWidthPx, u)
         x = placed.x
         screenX = placed.screenX
       }
       last = now
       raf = requestAnimationFrame(frame)
     })
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+    }
   })
 </script>
 
