@@ -11,6 +11,8 @@
 
 import { Container, Graphics, RenderLayer, Sprite, Text, Texture } from 'pixi.js'
 import type { SmoothPathView } from '../../engine/smoothPathView.ts'
+import { smoothPathSubPath } from '../../engine/smoothPath.ts'
+import { sliderBodyHitFadeAlpha, sliderSnakeRangeInto, type SliderSnakeRange } from './osuSliderSnake.ts'
 import type { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { canvasFontFamily, loadCanvasTextFonts } from '../../design/canvasText.ts'
 import { OsuRuleset, type OsuCircleState, type OsuInputEvent, type OsuSliderNestedState, type OsuSliderState, type OsuSpinnerState } from './OsuRuleset.ts'
@@ -363,8 +365,12 @@ interface SliderVisual {
   lastBodyTint: number
   /** 39g：本帧写进旧版滑条体的边框色（`SliderBorder`）；内置外观没有，保持缺省白。 */
   lastBodyBorderTint: number
-  /** 173：上一次建的路径几何的键（可见点数、半径，osu!px）；变了才重建。`pathCount` 为 0 表示没有（或要重建）。 */
-  pathCount: number
+  /** 325：本帧滑条身画的路径进度段（读数用；身体不画时是上一次的值）。 */
+  snakeStart: number
+  snakeEnd: number
+  /** 173 / 325：上一次建的路径几何的键（蛇形的可见段 [pathStart, pathEnd]，路径进度；半径，osu!px）；变了才重建。`pathStart` 为 −1 表示没有（或要重建）。 */
+  pathStart: number
+  pathEnd: number
   pathRadius: number
   /** 173：上一次建的路径纹理的键（外观 0 内置 / 1 旧版 / −1 没建、边框色、主体色、半径）；变了才重建。 */
   pathColourKind: number
@@ -448,6 +454,14 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   /** 17c D362：滑条 snaking 开关，`render()` 开头从设置读一次。 */
   private snakeIn = true
   private snakeOut = true
+  /** 325：蛇形的可见段（路径进度），每帧由 `snakeRangeInto` 写入；滑条体用它切子路径。 */
+  private readonly snakeRange: SliderSnakeRange = { start: 0, end: 1 }
+  /** 325：折返箭头在命中时刻的蛇形段（命中之后不再跟着蛇形走，官方 `DrawableSliderRepeat.UpdateSnakingPosition` 的 `IsHit` 分支）。 */
+  private readonly snakeArrowRange: SliderSnakeRange = { start: 0, end: 1 }
+  /** 325：蛇形子路径的复用缓冲：身体的 `setPath` 拷走之后，同一滑条的折返箭头还要读它（端点与朝向）。 */
+  private readonly snakeBodyPoints: { x: number; y: number }[] = []
+  /** 325：折返箭头在命中时刻的子路径（与 `snakeBodyPoints` 分开，免得互相覆盖）。 */
+  private readonly snakeArrowPoints: { x: number; y: number }[] = []
   /** 17b S2a：跟随点层，在物件层之下（官方 `OsuPlayfield.cs:69` 的层序：`FollowPoints` 在 `HitObjectContainer` 前面）。 */
   private readonly followLayer: Container
   /** 17b S2b：判定层的两个容器。官方层序（`OsuPlayfield.cs:60-74`）：`FollowPoints`、`judgementLayer`、`HitObjectContainer`、`judgementAboveHitObjectLayer`、`approachCircles`；
@@ -889,22 +903,29 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.flDim = dimPicker.current
   }
 
+  /** 325：`timeMs` 时刻的蛇形可见段（出现 / 收回的设置照读，时长与程数取滑条自己的）。 */
+  private snakeRangeInto(out: SliderSnakeRange, s: OsuSliderState, timeMs: number, headHit: boolean): void {
+    sliderSnakeRangeInto(out, { timeMs, startTime: s.startTime, endTime: s.endTime, preemptMs: s.preemptMs, spanCount: s.spanCount, headHit, snakingIn: this.snakeIn, snakingOut: this.snakeOut })
+  }
+
   private updateSliderVisual(visual: SliderVisual, s: OsuSliderState, trackTimeMs: number, transform: PlayfieldTransform, argonCircles: boolean): void {
     const k = transform.scale
     /** 物件缩放（`HitObject.Scale`）× 画布比例：Argon 部件的尺寸都按「物件 osu!px」写，乘它得画布像素。 */
     const unitPx = (s.radius / OBJECT_RADIUS) * k
     const fadeInProgress = clamp01((trackTimeMs - (s.startTime - s.preemptMs)) / Math.max(1, s.fadeInMs))
-    const fadeOutProgress = clamp01((trackTimeMs - s.endTime) / SLIDER_FADE_OUT_MS)
     // 22h-2：HD 下滑条本体、tick、尾、repeat 的圆片用官方曲线（`visibility.ts`）；`only_fade_approach_circles` 时它们都不淡出，
     // 走原有路径（`OsuModHidden.cs:87-88` 在 switch 之前 return）。滑条本体保留默认淡入（`:44-46`）。
     const hdSlider = this.visibility.hidden && !this.visibility.onlyFadeApproachCircles
     // 17b S2b：结束后的淡出取 `missAlphaAt('sliderBody')`（线性 240 ms，`DrawableSlider.cs:351-355`；命中、miss 一样，官方两种状态都 `FadeOut(240)`）。
+    // 325：蛇形出现 / 收回照官方（`SnakingSliderBody.UpdateProgress`）：头没打中就不收回，所以头的状态是输入。
+    const headHit = s.head.judged && s.head.result !== null && isHit(s.head.result)
+    this.snakeRangeInto(this.snakeRange, s, trackTimeMs, headHit)
     const bodyAlpha = hdSlider
       ? osuHdSliderBodyAlpha(trackTimeMs, s.startTime, s.preemptMs, s.fadeInMs, s.endTime)
       : trackTimeMs < s.startTime
         ? fadeInProgress
         : trackTimeMs > s.endTime
-          ? missAlphaAt('sliderBody', s.endTime, trackTimeMs)
+          ? missAlphaAt('sliderBody', s.endTime, trackTimeMs) * sliderBodyHitFadeAlpha(trackTimeMs, s.endTime, headHit, this.snakeOut)
           : 1
     visual.lastBodyAlpha = bodyAlpha
 
@@ -915,11 +936,6 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.bodyShake.position.x = sliderShake
     visual.partsShake.position.x = sliderShake
 
-    // snake-in：复用命中圈同款 fadeIn 曲线（没有官方 golden，纯观感近似；开关是设置 `sliderSnakingIn` / `sliderSnakingOut`，17c D362）。
-    // snake-out：命中之后从尾端向头端收缩，而不是整体瞬间消失。
-    const snakeInFraction = this.snakeIn && trackTimeMs < s.startTime ? fadeInProgress : 1
-    const snakeOutFraction = this.snakeOut && trackTimeMs > s.endTime ? 1 - fadeOutProgress : 1
-    const visibleFraction = clamp01(Math.min(snakeInFraction, snakeOutFraction))
 
     // 22l：滑条身、球、跟随圈取滑条自己的强调色（官方 `DrawableSlider.AccentColour`，开 SY 时是开始时刻的时值色，也就是头的）；
     // tick、折返、尾各取自己的（下面分别读 `n.accent`、`tailEvent.accent`）。
@@ -931,17 +947,22 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const bodyTint = legacyBody ? rgbToPixiTint(bodyColour) : comboTint
     visual.lastBodyTint = bodyTint
     if (legacyBody) visual.lastBodyBorderTint = rgbToPixiTint(this.legacy.sliderBorder)
-    const drawsBody = visibleFraction > 0 && bodyAlpha > 0 && s.pathPoints.length >= 2
-    const visiblePointCount = drawsBody ? Math.max(2, Math.round(s.pathPoints.length * visibleFraction)) : 0
+    const drawsBody = bodyAlpha > 0 && s.pathPoints.length >= 2
+    // 325：可见段的子路径（官方 `SliderPath.GetPathToProgress`）。折返箭头的端点与朝向也取自它。
+    const snake = this.snakeRange
+    visual.snakeStart = snake.start
+    visual.snakeEnd = snake.end
+    const bodyCount = s.pathPoints.length >= 2 ? smoothPathSubPath(s.pathPoints, s.geometry.cumulativeLength, s.geometry.distance, snake.start, snake.end, this.snakeBodyPoints) : 0
     // 173：滑条体照官方画成平滑路径（`engine/smoothPathView.ts`）。路径半径（osu!px）：内置 `OUTER_GRADIENT_SIZE / 2 × Scale`（`ArgonSliderBody.cs:19-24`），
     // 旧版 `OBJECT_RADIUS × Scale`（`PlaySliderBody.cs:34`）。取色：内置边框连击色 + `Darken(4)` 内部、0.98（`osuSliderParts.ts`）；旧版阴影 / SliderBorder / 渐变主体（`osuLegacySliderBody.ts`）。
-    // 几何只在可见点数或半径变了时重建，路径纹理只在颜色或半径变了时重建；整体透明度每帧写进着色趟。
+    // 几何只在可见段（蛇形的起止）或半径变了时重建，路径纹理只在颜色或半径变了时重建；整体透明度每帧写进着色趟。
     visual.bodyShake.visible = drawsBody
     if (drawsBody) {
       const pathRadius = legacyBody ? s.radius : (ARGON_OUTER_GRADIENT_SIZE / 2) * (s.radius / OBJECT_RADIUS)
-      if (visual.pathCount !== visiblePointCount || visual.pathRadius !== pathRadius) {
-        visual.body.setPath(s.pathPoints, visiblePointCount, pathRadius)
-        visual.pathCount = visiblePointCount
+      if (visual.pathStart !== snake.start || visual.pathEnd !== snake.end || visual.pathRadius !== pathRadius) {
+        visual.body.setPath(this.snakeBodyPoints, bodyCount, pathRadius)
+        visual.pathStart = snake.start
+        visual.pathEnd = snake.end
         visual.pathRadius = pathRadius
       }
       const colourKind = legacyBody ? 1 : 0
@@ -1005,7 +1026,17 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       arrowTimeline.hit = hit
       repeatArrowPoseInto(arrowPose, trackTimeMs, arrowTimeline)
       if (trackTimeMs < arrowTimeline.appearMs || arrowPose.alpha <= 0) continue
-      const p = transform.toCanvas(n.x, n.y)
+      // 325：折返箭头跟着蛇形的端点走（`DrawableSliderRepeat.UpdateSnakingPosition`）：偶数号在尾端，奇数号在头端。命中之后不再动（官方 `if (IsHit) return`），
+      // 停在判定那一刻的蛇形上。位置与朝向都取自子路径，它的两端正是蛇形的两端。
+      let arrowPts: { x: number; y: number }[] = this.snakeBodyPoints
+      let arrowCount = bodyCount
+      if (hit && judgedAt !== null && judgedAt !== trackTimeMs) {
+        this.snakeRangeInto(this.snakeArrowRange, s, judgedAt, headHit)
+        arrowCount = smoothPathSubPath(s.pathPoints, s.geometry.cumulativeLength, s.geometry.distance, this.snakeArrowRange.start, this.snakeArrowRange.end, this.snakeArrowPoints)
+        arrowPts = this.snakeArrowPoints
+      }
+      const endpoint = arrowCount < 1 ? n : index % 2 === 0 ? arrowPts[arrowCount - 1]! : arrowPts[0]!
+      const p = transform.toCanvas(endpoint.x, endpoint.y)
       // 导入皮肤那一路没有「折返圆片」贴图，旧版画一个白色细环顶替；它与箭头同一条出现 / 淡出时间线（HD 下乘滑条头的曲线）。
       if (!argonCircles) {
         const ringAlpha = (hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1) * arrowPose.alpha
@@ -1013,7 +1044,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const r = TICK_RADIUS_CANVAS_BASE * k * (s.radius / 32)
         visual.ticks.ring(p.x, p.y, r, Math.max(1, r / 4), { color: 0xffffff, alpha: ringAlpha })
       }
-      const angle = repeatArrowAngleRad(s.pathPoints, index) ?? 0
+      const angle = repeatArrowAngleRad(arrowPts, index, arrowCount) ?? 0
       const slot = visual.arrows[index % ARGON_ARROW_SLOTS]!
       if (argonArrow) {
         slot.updateArgon(index, p.x, p.y, angle, unitPx, arrowPose.alpha, arrowPose.scale, arrowPose.mainScale, arrowPose.edgeX, n.accent === null ? iconTint : arrowIconTint(n.accent))
@@ -1168,7 +1199,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           visual.follow.blendMode = 'add' // `ArgonFollowCircle.cs:32` Blending = Additive
           visual.follow.tint = comboTint
           visual.follow.width = visual.follow.height = diameterCanvasPx * fc.scale
-          visual.follow.alpha = fc.alpha
+          // 325：跟随圈是滑条的孩子，乘滑条整体的淡出（`ArgonFollowCircle.cs:62-97`；与旧版分支 `:1162` 同式）。
+          visual.follow.alpha = fc.alpha * (trackTimeMs > s.endTime ? missAlphaAt('sliderBody', s.endTime, trackTimeMs) : 1)
         } else {
           // 事件列表与上次编译的输入逐项比，相同就只读时间线（同 Argon 那一路）。
           const events = legacyFollowEventsOf(visual, s)
@@ -1279,12 +1311,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
     this.objectsLayer.addChild(bodyContainer)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, pathCount: 0, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, snakeStart: 0, snakeEnd: 1, pathStart: -1, pathEnd: -1, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
 
   private releaseSlider(visual: SliderVisual): void {
     visual.bodyShake.visible = false
-    visual.pathCount = 0 // 下次取出时按新滑条重建几何与路径纹理
+    visual.pathStart = -1 // 下次取出时按新滑条重建几何与路径纹理
     visual.pathColourKind = -1
     visual.ticks.clear()
     visual.ball.visible = false
@@ -1679,6 +1711,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           bodyShakeX: v.bodyShake.position.x,
           partsShakeX: v.partsShake.position.x,
           bodyAlpha: v.lastBodyAlpha,
+          snakeStart: v.snakeStart,
+          snakeEnd: v.snakeEnd,
           bodyTint: v.lastBodyTint,
           bodyBorderTint: v.lastBodyBorderTint,
           tailTint: v.tail.tint as number,
