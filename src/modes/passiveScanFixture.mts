@@ -142,7 +142,7 @@ export interface ManiaScene {
 /**
  * 合成 mania 谱：点击与长条（约三成长条），随机列；同一列的物件互不重叠（列内至少隔 40 ms），多列同时出现是常态。
  */
-export function maniaScene(seed: number, durationMs: number, cols: number): ManiaScene {
+export function maniaScene(seed: number, durationMs: number, cols: number, shortHolds = false): ManiaScene {
   const r = rng(seed)
   const lines: string[] = []
   const objects: ManiaSceneObject[] = []
@@ -154,7 +154,8 @@ export function maniaScene(seed: number, durationMs: number, cols: number): Mani
       const column = Math.floor(r() * cols)
       if (t < freeAt[column]!) continue
       const hold = r() < 0.3
-      const endTime = hold ? t + 120 + Math.floor(r() * 700) : t
+      // `shortHolds`：长条短于 meh 窗（OD 8 时约 127.5 ms），只有这样 NR 下"头到尾之前就到了 tail 判定"的路径才会走到。
+      const endTime = hold ? t + (shortHolds ? 20 + Math.floor(r() * 90) : 120 + Math.floor(r() * 700)) : t
       freeAt[column] = endTime + 40
       const x = Math.floor(((column + 0.5) * 512) / cols)
       lines.push(hold ? `${x},192,${t},128,0,${endTime}:0:0:0:0:` : `${x},192,${t},1,0,0:0:0:0:`)

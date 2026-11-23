@@ -67,6 +67,25 @@ test('328：mania 游标扫描与整表扫的完整状态逐个检查点相同�
   assert.ok(cursorMoved, '游标确实前进过（否则这些用例没有测到游标）')
 })
 
+test('328：NR 下短长条（短于 meh 窗）的尾判定与整表扫相同（三个谱面种子，四列与七列，NR 与 HO+NR，五种推进方式）', () => {
+  for (const seed of [1, 2, 3]) {
+    for (const cols of [4, 7]) {
+      for (const mods of [['NR'], ['HO', 'NR']]) {
+        for (const { name, plan, durationMs } of PLANS) {
+          const scene = maniaScene(seed, durationMs, cols, true)
+          const inputs = maniaInputs(scene, seed, durationMs)
+          const fastSnaps = drive(load(scene.text, mods), inputs, plan, durationMs, snapshotMania)
+          const refSnaps = drive(fullScanOf(scene.text, mods), inputs, plan, durationMs, snapshotMania)
+          const label = `${name}（短长条，种子 ${seed}，${cols} 列，mods ${mods.join('+')}）`
+          assert.equal(fastSnaps.length, refSnaps.length, `${label}：检查点数量不同`)
+          const at = fastSnaps.findIndex((s, i) => s !== refSnaps[i])
+          assert.ok(at < 0, `${label}：检查点 ${at} 与整表扫不同`)
+        }
+      }
+    }
+  }
+})
+
 test('328：长条尾早于头时走整表扫回退（解析器不会给出这样的谱，这里手工改写解析结果后装载），结果不变', () => {
   const durationMs = 40_000
   const scene = maniaScene(1, durationMs, 4)
