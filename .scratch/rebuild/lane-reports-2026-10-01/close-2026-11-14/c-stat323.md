@@ -1,6 +1,6 @@
 # c-stat323：结算页统计图高度对齐官方（票 323）
 
-分支 `impl/c-stat323`，基于 `31c98a18a`，之后合并了集成线 `rebuild/lanes-2026-10-01` 的 `acd2daf6b`（只动 `.scratch/rebuild/issues/` 下的文档）。提交：`a15c0134f`（先红：只有新用例）、`484a42ac1`（实现）、`3e0fd4349`（注释）、`81980d11a`（合并）、`2561d8e97`（注释：轴标签的指向）。最终提交 `2561d8e97`；后三个提交只动注释或文档，没有改行为。证据在同名子目录 `c-stat323/`。
+分支 `impl/c-stat323`，基于 `31c98a18a`，之后合并了集成线 `rebuild/lanes-2026-10-01` 的 `acd2daf6b`（只动 `.scratch/rebuild/issues/` 下的文档）。代码的最终提交是 `2561d8e97`；分支尖端是本报告的提交，只加报告与证据，不改代码。提交链：`a15c0134f`（先红：只有新用例）、`484a42ac1`（实现）、`3e0fd4349`（注释）、`81980d11a`（合并）、`2561d8e97`（注释：轴标签的指向）。后三个提交只动注释或文档，没有改行为。证据在同名子目录 `c-stat323/`。
 
 ## 票面核对（brief 与代码、官方对照）
 
@@ -31,9 +31,8 @@
 
 ## 先红
 
-- 提交 `a15c0134f`（只有新用例）→ 远端 GPU 队列 `c-stat323-red-1`：3 failed，三个用例都在直方图高度断言处失败，实测 `71.09 px`，应为 `222.17 px`（`80u` 对 `250u`，`u = 0.88867`）。
-- 热力图断言排在同一用例的直方图断言之后，因此红没有单独观察到；由 `300u` 推得 `266.6 px`，与 `222.17 px` 不符，但这一条未直接看到红。
-- 工作机的浏览器锁被另一个槽位占用，先红改投远端，证据在 `c-stat323/remote-red-1.txt`。
+- 提交 `a15c0134f`（只有新用例）→ 远端 GPU 队列 `c-stat323-red-1`：3 failed，三个用例都在直方图高度断言处失败，实测 `71.09 px`，应为 `222.17 px`（`80u` 对 `250u`，`u = 0.88867`）。证据 `c-stat323/remote-red-1.txt`。
+- 红-2（单独观察热力图断言）：`ef78bd7f4`，即 `a15c0134f` 加上 `.histogram` 的 250u 一行，热力图仍是 300u，其余不动。远端 `c-stat323-red-2`：1 failed、2 passed。失败的是 osu 用例的热力图断言：实际 `267.03 px`，应为 `222.17 px`，差 `44.86 px`（容差 ±0.5）；taiko、mania 通过（它们只查直方图）。说明热力图断言确实在量热力图高度。由 `300u` 推得的 `266.6 px` 与实测差 0.4 px，原因没查。证据 `c-stat323/remote-red-2.txt`。
 
 ## 绿
 
@@ -42,7 +41,7 @@
 - 远端 `c-stat323-green-b`（9 个 spec）：29 passed，0 failed。
 - 证据：`c-stat323/remote-green-a.txt`、`c-stat323/remote-green-b.txt`。
 - 合并集成线后（提交 `81980d11a`）：远端 `c-stat323-green-c`（同上 9 个 spec）：63 passed，2 skipped，0 failed，与 green-a 一致。`npm run check` 在 `81980d11a` 退出 0。
-- 最终提交 `2561d8e97`：只把 `Results.svelte` 的一处注释改了（轴标签的指向），没有行为改动。`npm run check` 退出 0：9822 个单元测试，9821 通过，1 skipped，0 失败；tools 测试 9/9。远端 `c-stat323-green-d`（仅 323 spec）：3 passed。
+- 代码最终提交 `2561d8e97`：只把 `Results.svelte` 的一处注释改了（轴标签的指向），没有行为改动。`npm run check` 退出 0：9822 个单元测试，9821 通过，1 skipped，0 失败；tools 测试 9/9。远端 `c-stat323-green-d`（仅 323 spec）：3 passed。
 - 证据：`c-stat323/remote-green-c.txt`、`c-stat323/remote-green-d.txt`、`c-stat323/check-final.txt`。
 
 ## 受影响的 spec 面
@@ -54,33 +53,48 @@
 ## 静态检查与视觉
 
 - impeccable（4.6.0）：`detect --json src/screens/Results.svelte` 在 `484a42ac1` 上返回 `[]`，无发现，没有加忽略项。此后 `Results.svelte` 只改了 4 行注释（非注释行的 diff 为空，已核对），没有重跑。本版没有 `--cdp`，渲染态扫描未跑。
-- 视觉循环：见下方「视觉轮次」。
+- 视觉：见下方「视觉轮次」。
 
 ## 视觉轮次
 
-正式三轮还没有跑完。`tools/local/shot.mjs` 需要的浏览器锁被槽位 `c-ruleset301`（PID 30360，自 2026-11-23T17:29:43.877Z）占着。从 02:23 到 02:58（本地时间）每次重试都是退出码 75，没有执行。本地端口按 leader 的更正用 42120（42120–42129 之内）；最初工单里的 42323 不在范围内，那次没有执行。锁释放后要跑的命令：
+正式三轮已跑完，都是 `tools/local/shot.mjs 323 42120 .tmp/c-stat323-shot/round.tmp.mjs --gpu` 的运行（端口 42120）。截图脚本在工作机 worktree 的 `.tmp/c-stat323-shot/round.tmp.mjs`（`.tmp/` 被 git 忽略，不入库）。
 
-`ROUND=1 node tools/local/shot.mjs 323 42120 .tmp/c-stat323-shot/round.tmp.mjs --gpu`
+- 第 1 轮（带构建，截图在 `.tmp/323-shots/20261123-191455/`）：退出 0，PNG 逐张看过。
+- 第 2 轮（`--no-build`，`.tmp/323-shots/20261123-191711/`）：退出 0。几何与第 1 轮逐行相同（`c-stat323/round2-geometry.txt`）。osu 1280×720 滚到底、1920×1080 滚到底的两张 PNG 已看，与第 1 轮一致。
+- 第 3 轮（`--no-build`，`.tmp/323-shots/20261123-191906/`）：退出 0。几何与第 1 轮逐行相同（`c-stat323/round3-geometry.txt`）。同上两张 PNG 已看，一致。
 
-源码在上次构建之后改过，不要带 `--no-build`。第 2、3 轮同理（`ROUND=2`、`ROUND=3`）。
+第 1 轮的 PNG 已复制到 `c-stat323/round1-*.png`；第 2、3 轮的 PNG 留在工作机的 git 忽略目录里。
 
-代替的是远端 GPU 队列上的补充取图。它不是正式轮次，不计作第 1 轮：
-- `c-stat323-look-1`：一个页面里切视口。1280×720 的面板正常；切到 1920×1080 后，成绩卡还停在 1280×720 时算出的位移上，压到统计面板上（见范围外第 5 条）。这次的 taiko、mania 两张复用了同一页面，实际仍是 osu 结果页，已作废，不入证据。
-- `c-stat323-look-2`：每个视口、每个模式都新开页面，4 个用例全过。
+几何（第 1 轮，单位 px）：
 
-逐张看过的结果（PNG 在 `c-stat323/`，`look1-`、`look2-` 为前缀）：
-- osu 1280×720（`look1-osu-1280x720.png`；局部 `look1-osu-1280x720-histogram.png`、`look1-osu-1280x720-heatmap.png`）：直方图与热力图都是 250u；热力图是正方形；面板内容、文字、按钮没有重叠。直方图那根满高的柱子是 8 次打击都落在同一偏差档的结果（自动打），属于样本特征。
-- osu 1920×1080（`look2-osu-1920x1080.png`）：成绩卡在左侧 30u，面板从 420u 起，直方图与热力图随 u 放大，没有重叠。
-- osu 360×640（`look2-osu-360x640-top.png`、`look2-osu-360x640-bottom.png`）：没有横向溢出，统计表可见。面板内容比视口矮，所以滚到底与顶部一样。整个界面在这个尺寸下按 `--u` 缩得很小，字也小。这是现有的缩放，本票没有改（`Results.svelte` 对基线的改动只有两处高度与注释）。
-- taiko、mania 1280×720（`look2-taiko-1280x720.png`、`look2-mania-1280x720.png`）：直方图 250u，没有热力图。官方 `TaikoRuleset.cs`、`ManiaRuleset.cs` 只有 Timing Distribution，没有 `AccuracyHeatmap`（`git grep` 核对过）。
+- osu 1280×720（`u = 0.88867`）：直方图 222.16，热力图 222.17（都是 250u）。
+- osu 1920×1080（`u = 1.33301`）：直方图 333.25，热力图 333.55（比 250u 多 0.3 px，在 ±0.5 容差内，原因没查）。
+- osu 360×640（`u = 0.35156`）：直方图 87.89，热力图 88.11。
+- taiko、mania 1280×720：直方图 222.16，没有热力图。
 
-高度的精确值由 spec 的数值断言（±0.5 px）守住，视觉上没有见到问题。但三轮视觉循环没有做完：正式的三轮截图要等锁释放后再跑（命令见上）。
+PNG 看过的结论（第 1 轮，逐张）：
+
+- osu 1280×720 展开（`round1-osu-1280x720.png`；特写 `round1-osu-1280x720-histogram.png`、`round1-osu-1280x720-heatmap.png`）：直方图与热力图都是 250u，热力图是正方形，面板与按钮没有重叠。直方图那根满高的柱子是 8 次打击都落在同一偏差档的结果（自动打），属于样本特征。
+- osu 1280×720 滚到底（`round1-osu-1280x720-bottom.png`）：热力图底边在 y=432，统计表底在 y=657，面板底在 y=676，底部按钮从 y=680 开始。热力图和统计表都在按钮栏之上，没有被挡住。
+- osu 1920×1080 展开（`round1-osu-1920x1080.png`）：成绩卡在左侧 30u，面板从 420u 起，没有重叠。滚到底（`round1-osu-1920x1080-bottom.png`）：热力图底边 648，统计表底 987，按钮从 1020 开始，同样没有被挡住。
+- osu 360×640 顶部（`round1-osu-360x640-top.png`）：没有横向溢出，统计表可见。面板内容比视口矮，所以底部与顶部一样（`round1-osu-360x640-bottom.png`）。字和图整体按 `--u` 缩得很小，见范围外第 6 条。
+- taiko、mania 1280×720（`round1-taiko-1280x720.png`、`round1-mania-1280x720.png`）：直方图 250u，没有热力图。官方 `TaikoRuleset.cs`、`ManiaRuleset.cs` 只有 Timing Distribution，没有 `AccuracyHeatmap`（`git grep` 核对过）。
+
+远端复核（补充，不计轮次）：临时探针 `c-stat323-look-3`（提交 `a71ce9d1`，不入分支）在远端 GPU 上滚到底，几何与本地一致（`look3-edges.txt`，截图 `look3-bottom-osu-1280x720.png`、`look3-bottom-osu-1920x1080.png`）。更早的补充取图 `look1-`、`look2-` 也在证据目录：`look1-` 的 1920 张是切视口后的残留（见范围外第 5 条）；`look1-` 里 taiko、mania 两张因为复用了页面，实际是 osu 结果页，已作废；`look2-` 为每个视口与模式新开页面，有效。
+
+运行与锁的时间线（本地时间）：
+
+- 本地正式运行原先被浏览器锁挡住。`shot.mjs` 在 02:23、02:28、02:37 各试一次，都是退出码 75，锁由槽位 `c-ruleset301`（PID 30360，自 2026-11-23T17:29:43.877Z）持有。02:40、02:58、03:05 只读了锁文件，没有再跑。
+- 03:09:44 之后 `c-ruleset301` 的目录不再变化，PID 30360 已不在进程表里。锁随后记为 `c-start329`（PID 33144，19:10:00Z 起），但该 PID 也查不到进程。
+- 03:10 与 03:11 两次 `shot.mjs` 拿到了锁，但失败在截图脚本本身：第一次缺 `baseURL`，第二次首次运行向导挡住主菜单。脚本已修：每个视口和模式新开上下文，设 `baseURL`，并与 `playwright.config.ts` 一样预置 `firstRunDismissedStorage`。03:14 起三轮都成功，03:11 那次运行结束后锁文件已消失。
+- 本地端口按 leader 的更正用 42120（`tools/local/e2e.mjs` 只接受 42000–42999，改用 42120–42129）。最初工单里的 42323 没有执行。
+- 之后的轮次可以加 `--no-build`（源码未变时）。
 
 ## 范围外（需要 leader 裁定或开票）
 
 1. 直方图轴标签。官方 250 含一行 13u 的轴标签（`HitEventTimingDistributionGraph.cs:148-161`，`StatisticItem.cs:18`），本仓没有，柱子区是 250u 而不是官方的 237u。要不要补轴标签，需要另开票。本票只改了总高度。
-2. 热力图标注。官方热力图有 `Overshoot` / `Undershoot` 文字与 ±45° 辅线（`AccuracyHeatmap.cs:125-165`（文字在 125、136，±45° 辅线在 154、165）），本仓没有。这属于热力图的内容，不是高度，本票未动。
+2. 热力图标注。官方热力图有 `Overshoot` / `Undershoot` 文字与 ±45° 辅线（`AccuracyHeatmap.cs:125-165`：文字在 125、136，辅线在 154、165），本仓没有。这属于热力图的内容，不是高度，本票未动。
 3. 票面 brief 的行号：`:1248` 标为「热力图 300u」，实际是 `.bottom-button` 的按钮宽（官方 `ResultsScreen.cs:201`、`:213`）。建议修正票面。
 4. catch 保留「无统计」提示（303 已知偏离），官方 catch 只有 Performance Breakdown（`CatchRuleset.cs:268`），与本票无关。
 5. 303 的成绩卡位移不随视口变化。展开统计时，卡的位移是按打开那一刻的视口算出的像素值（`moveCard` 里的 `translateX`），之后没有重算，基线里也没有 `resize` 处理。打开后把视口从 1280×720 改到 1920×1080，卡会压到统计面板上（证据 `c-stat323/look1-osu-1920x1080-after-resize.png`）。代码在 `src/screens/Results.svelte:230-245`（`moveCard`）与 `:260-276`（`openStatistics`）；基线 `31c98a18a` 上行号相同，不是这次改动引入的。官方对应：没查（这是网页端自己的卡片位移）。要不要修、怎么修，另开票。
-6. 360×640 下整个结算页按 `--u` 缩得很小，字和图都小（证据 `c-stat323/look2-osu-360x640-top.png`）。这是 `--u` 的现有行为，本票没改。要不要把这个尺寸列为结算页支持的范围，要 leader 定；我的推荐是先不动，定了再说。
+6. 360×640 下整个结算页按 `--u` 缩得很小，字和图都小（证据 `c-stat323/round1-osu-360x640-top.png`）。这是 `--u` 的现有行为，本票没改。要不要把这个尺寸列为结算页支持的范围，要 leader 定；我的推荐是先不动，定了再说。
