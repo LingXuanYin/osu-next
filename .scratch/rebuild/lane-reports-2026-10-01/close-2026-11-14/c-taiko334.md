@@ -1,83 +1,90 @@
-# 334 报告：taiko 输入扫除也先推投递键（向下舍入的判定栈倒序已封住；向上舍入的残留待裁定）
+# 334 报告：被动判定的投递键取检测时刻（残留已修；osu、mania、catch 同款一并修）
 
-**分支与提交**：`impl/c-taiko334`，基于集成分支 `9b17b2773`。代码与单测提交 `97c5de74c`；随后合并集成分支的提交 `239aaae9d`（集成分支多出的 `f351ff71d` 只改了 333 票的票面，没有代码改动；这个合并提交用的是 git 默认信息，不以票号开头，远端门禁与本报告已引用它，保留）。`npm run check` 与远端门禁都跑在 `239aaae9d` 上。之后只改了注释（`TaikoRuleset.ts`）、本报告与证据；分支的最后一个提交是这次修正（`git log` 可查）。
+**分支与提交**：`impl/c-taiko334`。前一轮提交 `97c5de74c`（输入扫除推键）、`5f00c66a5`（注释与报告修正）、`239aaae9d`（合并集成分支）保留。本轮提交：`0ddc4648e`（taiko 键取检测时刻）、`0d806c3f1`（osu、mania、catch 同款）、`e12de658d`（同款补测用例）。之后的提交只改报告与证据，代码与 `e12de658d` 相同。集成分支 `rebuild/lanes-2026-10-01` 的最新 `f351ff71d` 已是本分支的祖先（`239aaae9d` 时已合并），本轮没有新的合并。
 
-**结论**：票面的修法（`sweepPassiveBefore` 推一行投递键）已做，先红后绿。未修前，输入扫除里的构造用例抛出「JudgementStack monotonicity violated」（96 个构造时刻全部抛）；修后全部不抛，328 矩阵 60 次快照与基线逐位相同，`npm run check` 退出 0，taiko 14 个 e2e 在远端 GPU 上 68 条全过。
+**结论**：残留已修。被动判定的投递键改取检测时刻 T，不再取 `time + (T − time)`。taiko 的 advance 与输入扫除、osu、mania、catch 的同款路径，改前抛「JudgementStack monotonicity violated」，改后全部不抛。场景探针 `gt` 构造 94/94 → 0（advance 与输入扫除），`lt` 96 个全部不抛。判定与计分不变：328 矩阵 60 次快照与基线逐行相同；改前改后都不抛的行，结果与计分 sha1 全部相同。`CatchPlayfieldRenderer.ts:580–582` 仍需要（见「旁支」）。票面「偏大 0 次」不成立，测量见「票面数字」。
 
-**未封住的残留，需要你裁定**：键向上舍入（比 T 大 1 ulp）时，同一批的倒序仍会抛。修后输入扫除路径上 94 个构造时刻仍抛；advance 路径未修前就抛同样的 94 个。这超出「一行推键」，见「残留」一节。另，票面「偏小二三十次、偏大 0 次」的数字与我的测量不符，见「核对」。
+## 修法
 
-## 核对（动手前）
+规则：被动判定（漏判、强制 Miss、被动到期）的投递键 = 检测时刻（advance 里是 `trackTimeMs`，输入扫除里是输入时刻）。主动判定不变。`timeOffsetMs`、视觉判定时刻（`visualJudgedAtMs`）、判定结果与计分都不变，只改入栈的键。
 
-- 票面「taiko 的 `sweepPassiveBefore` 不推键」属实：基线 `src/modes/taiko/TaikoRuleset.ts:484–494` 没有这一行；osu 在 `OsuRuleset.ts:1064`、mania 在 `ManiaRuleset.ts:584` 推了。
-- 官方：投递键是本仓的记账量（判定栈单调性），官方 pinned-b11b274d 没有对应概念，本票无官方类可核。舍入条件的依据是 `src/modes/catch/CatchPlayfieldRenderer.ts:580` 那段注释（`o.time ≥ trackTimeMs/2` 时减法精确，Sterbenz）。
-- 解析：谱面里的小数时刻保留（`1000.3` 读出 `time = 1000.3`，不截断）。
-- 浮点：同一公式 `a + (T − a)`，十进制时刻，每百万组：
-  - 整数时刻：零次（与票面一致）；
-  - T < 2a：零次；
-  - T 在 [2a, 4a) 内：偏小 38601 次、偏大 38598 次，两边大致相等。
-  - 所以票面「偏大 0 次」不成立；「偏小 20–30 次」我没能照原样复现（分布或数字来源未知）。
-- 复现（先红）：`A = 1000.1` 的命中（无任何 advance）加 1001–1010 的 swell，`applyInput(release, T)`，T 取 2024.2 起的 96 个值，全部抛。同样输入走 `advance(T)` 不抛（对照）。
+- taiko（`src/modes/taiko/TaikoRuleset.ts`）：`resolveHit` 收 `detectedAtMs`，`resolveStrong` 收 `keyAtMs`，鼓卷容器的键取 `trackTimeMs`。
+- osu（`src/modes/osu/OsuRuleset.ts`）：`judgeCircle`、`judgeSliderNested`、`judgeSpinnerTick`、`judgeSpinner` 收 `detectedAtMs`，被动调用传入。
+- mania（`src/modes/mania/ManiaRuleset.ts`）：`judgeTap`、`judgeHead`、`judgeTailAndBody`（经 `finishTailForcefully`）收 `detectedAtMs`。
+- catch（`src/modes/catch/CatchRuleset.ts`）：advance 里入栈的键取 `trackTimeMs`；`o.judgedAtMs` 不变。
 
-## 方案
+## 同款路径排查
 
-- 选定：`sweepPassiveBefore` 在开批前把 `lastDeliveryKeyMs` 推到 `timeMs`，与 `advanceNow` 开头、osu、mania 同一做法（mania 为 331 号票）。
-- 没选：
-  - 把被动判定的键钳到不超过 T。这要改 `resolveHit`、`finalizeSwell` 等的键计算，超出本票范围（票面第 4 条「不改判定规则」之外的面），`resolveHit` 也在范围外；
-  - 批内按键排序入栈。这改变入栈顺序，要重新论证规范时刻语义。
+排查用两种构造。定向构造：固定的小谱面，在 `advance(T)` 或输入扫除里跑 T 的网格，数改前的抛错次数。随机谱批：seed 4242，每模式 1500 张随机谱，每张 5 个随机 T，advance 与输入扫除各一次（共 7500 次）。站点还原：把该处改回 `time + (T − time)`，看随机批与用例是否变红。还原后的计数不可加（键之间相互影响），只用来判断可达。
 
-## 改动
+| 模式 | 站点 | 改前抛错（定向） | 还原该站点后（随机批，7500 次） | 还原后变红的用例 | 结论 |
+|---|---|---|---|---|---|
+| taiko | 漏判 `resolveHit` | 判定栈探针 992 次（五个夹具合计，改后 0） | 未跑随机批 | tB：2 | 已修 |
+| taiko | 强击 `resolveStrong` | 同上 | 未跑随机批 | tC：1 | 已修 |
+| taiko | 鼓卷容器 | 同上 | 未跑随机批 | tA：3 | 已修 |
+| osu | 转盘 `judgeSpinner` | 474（advance 与扫除各一） | 1 | 2 | 已修 |
+| osu | 转盘刻度 `judgeSpinnerTick` | 定向构造 1 张谱在 T=2020.7 抛 | 6 | 4（含既有转盘用例） | 已修 |
+| osu | 圆圈 `judgeCircle` | 0（定向 1001 个 T；随机 0） | 0 | 无 | 未复现，见下 |
+| osu | 滑条节点 `judgeSliderNested` | 0（定向 1001 个 T；随机 0） | 0 | 无 | 未复现，见下 |
+| mania | 点 `judgeTap` | 94（外层整数尾之后的分数点，advance 与扫除各 1001 个 T） | 20 | 2 | 已修 |
+| mania | 长条头 `judgeHead` | 94（同上，分数长条头） | 12 | 1 | 已修 |
+| mania | 嵌套长条的尾 | 188（内尾为分数时刻，advance 与扫除各一） | 0（随机批很少生成嵌套长条） | 2 | 已修 |
+| catch | advance 入栈 | 94（分数果子 1000.4 先于整数 1001） | 211（与改前一致） | 1 | 已修 |
+| catch | 输入扫除 | 不可达：`applyInput`（`CatchRuleset.ts:383`）只记录位置与按键，不判定，没有 `sweepPassiveBefore` | — | — | 不适用 |
 
-- `src/modes/taiko/TaikoRuleset.ts:479–498`（注释与函数体；推键在第 489 行）：`sweepPassiveBefore` 加一行推键；注释改写（原注释写「不推进投递键」，已不对）。注释里写明：这次输入自己的键本来就是 `timeMs`，release 在 `applyInput` 里于 `deliveryKeyMs` 之前返回，所以对 release 这一步是新增的推键。
-- `src/modes/taiko/TaikoRuleset.passiveScan.test.mts`：
-  - 第 14 行加类型导入（`JudgementStack`）；
-  - 第 84 行，328 主用例补「不抛」断言。夹具把抛错记成 `THROW@` 行并提前截断，两边同样截断时等价比较照样通过，所以单独要求不抛；
-  - 第 144 行起新增 334 用例：`applyInput(release)` 触发扫除，断言不抛、`judgedCount === 2`、判定栈每条记账键 ≥ T。前置条件 `hitAt + (T − hitAt) < T` 写在用例里。
+- osu 圆圈与滑条节点：定向构造与随机批都没有抛错，还原后也不变红，所以这两处没有被证明可达。它们仍然用同一条规则（同一个 `detectedAtMs` 参数，结果中性：改前改后的 sha1 相同）。原因未查清。保留还是撤回（各一行）由你定，推荐保留，保持被动键规则统一。
+- mania 尾的随机批为 0 是因为随机谱很少生成「外层整数尾、内层分数尾」的嵌套长条，定向构造已经能抛。
+- taiko 没有跑随机批，三个站点都由定向构造（判定栈探针、单测）覆盖，还原后各自变红。
 
-## 先红后绿
+## 验收（对照裁定第 3 条）
 
-- 红：基线源码 `9b17b2773` 加新用例（`red-run.txt`）。334 失败，错误为 `JudgementStack monotonicity violated: the new entry's judgedAtMs=2024.1999999999998 is earlier than the top's judgedAtMs=2024.2`；328 两条通过（含「不抛」）。
-- 绿：修后同文件 3/3 通过（`green-run.txt`）。
+- 场景探针：`scenario-probe.txt` 末尾追加「post-clamp」段。`gt` 构造 94 个，改前 advance 与释放各抛 94，改后 0；`lt` 96 个，改后全部不抛。
+- 大跳单测：taiko「分数时刻的一次大跳（T ≥ 2·最早分数时刻）」改前红、改后绿。mania 外层长条后的分数点与长条头（advance 与输入扫除）、osu 转盘刻度（advance 与输入扫除）、catch 果子（advance）各有用例。
+- 328 矩阵：`post-clamp-matrix.txt` 与 `baseline-matrix.txt` 字节相同（60 次快照逐行相同，另有一行汇总）。
+- 判定与计分：osu/mania/catch 探针（23 组 × 1982 个 T）、taiko 判定栈探针（19920 次）、分数时刻矩阵（120 行）。改前改后都不抛的行，结果与计分的 sha1 全部相同，0 处不同。
+- 回退 seek 后再向前播放一致：taiko 单测「大跳之后回退 seek，再向前逐帧播放，结果与从头逐帧播放到同一时刻一致」改前红、改后绿。osu、mania、catch 没有单独的回退用例，这一条只对 taiko 有直接证据。
 
-## 等价性（dump 与基线）
+## 票面数字（票面文件未改）
 
-- 328 矩阵（3 种子 × 4 组 mods × 5 种推进 = 60 次）：修前后每次快照的 sha1 逐条相同（`baseline-matrix.txt`、`post-matrix.txt`、`matrix-compare.txt`）。60 次都没抛（`thrown=0`，与 331 报告的 taiko 计数一致）。
-- 所以「不抛」断言在矩阵上从未变红，它本身没有被证明会抓到抛错。为证明它能抓到：在基线副本里于 `advanceNow` 注入 T > 20000 的抛错，328 主用例按预期因「驱动中途抛错」失败，而等价比较照样通过（两边同样截断），见 `mutation-proof.txt`。
-- 回放与 resimulate：`sweepPassiveBefore` 对回放是 no-op（输入不晚于上次推进），由全量单测覆盖。
+票面「偏小 20–30 次/百万、偏大 0 次」与测量不符。测量：随机十进制 (a, T)，比较 `a + (T − a)` 与 T。T ∈ [2a, 4a) 时偏小 38601 次/百万、偏大 38598 次/百万；T < 2a 时为零。所以「偏大 0 次」不成立，「偏小 20–30 次」无法复现（来源未知）。
 
-## 残留：向上舍入的倒序（需要你裁定）
+## 39j（门禁与本机 24 像素）
 
-- 现象（`scenario-probe.txt`）：镜像构造。整数起点的 swell 1000–1100 先检测（键为精确 T）；`A = 1000.4` 的命中后检测（键为 T + 1 ulp），规范时刻 1079.9 早于 swell 的 1100。T 取 2024.7 起的 94 个值，release 与 advance 两条路径全部抛。
-- 修后：release 路径仍抛 94/94；advance 路径未修前就抛 94/94，未改动。
-- 机制：键在检测时算（`src/modes/taiko/TaikoRuleset.ts:804` 等处的 `deliveryKeyMs`），批内按规范时刻入栈（`TaikoRuleset.ts:1018`，排序在 `src/scoring/healthProcessor.ts:75`）。修后键 ≥ T 且沿检测顺序不减，但入栈顺序是规范时刻顺序。两者不一致时，键为 T + 1 ulp 的判定先入栈、键为 T 的后入栈，倒序，`src/modes/judgementStack.ts:72–74` 的 `push` 抛出。
-- 条件：只在 T ≥ 2a 时出现，即物件时刻 a 不超过推进时刻 T 的一半。普通逐帧游玩里 a 与 T 的距离约 95 ms，只有开头的物件会碰到（推断）。卡顿或大跨度前跳后的一次推进会碰到（推断；没有在真实卡顿下复现）。
-- 同一触发在别处已有记录：`src/modes/catch/CatchPlayfieldRenderer.ts:580–582` 写的正是「一次向前 seek 在同一个 `advance()` 里判定 `o.time < T/2` 的早期物件」时，减法会舍入，同一帧的条目差 1 ulp，且不保证随处理顺序单调；那边的解法是插入维护有序。taiko 的向前 seek 是否也落在单次 `advance()` 里：没查。
-- 备选，由你定：
-  1. 被动判定的键钳到不超过判定时刻 T。向上舍入的那 1 ulp 是假的，真实判定时刻就是 T。改动点在被动路径的键计算（`resolveHit`、`resolveTick`、`finalizeSwell` 等），超出本票。osu、mania 的键语义相同，要一起看（没查它们是否有同样的残留）。
-  2. 照 `CatchPlayfieldRenderer.ts:580` 那段注释的做法：入栈时按键插入有序，`JudgementStack.push` 的契约随之改变。
-  推荐 1，改动面更小；但先确认 osu、mania 的同款批内排序有没有同样的残留。
+- 远端 GPU 门禁（`239aaae9d`，taiko 14 个 spec，68 条）：68 通过，其中 `tests/39j-taiko-legacy-playfield.spec.ts:214` 在块 2 通过。
+- 最终门禁（`e12de658d`）：127 通过，0 失败，含 `tests/39j-taiko-legacy-playfield.spec.ts:214`（块 2 通过）。
+- 本机（`--gpu --trace off`）：67 通过，39j:214 失败，播放场带（y 190–402）有 24 个像素与内置外观不同。`.tmp/334-results` 里这条只有 error-context.md（失败断言与源码），没有截图或差异图，所以 24 个像素的位置无法得知。
+- 判断：与本票无关，把握较高。依据：(1) 本票只改判定栈的入栈键，渲染读的是视觉判定时刻 `target.judgedAtMs`（`src/modes/taiko/TaikoRuleset.ts` `resolveHit` 里的 `visualJudgedAtMs`），它仍由 `timeOffsetMs` 算，没有改；(2) 键的变化只在判定栈里，且不超过 1 ulp；(3) 同一提交远端 GPU 通过。原因未定位，本机没有复跑（浏览器锁被别的段占用）。
+- 要确认的话：在本机用 `f351ff71d`（本票之前的集成分支）跑一次 `tests/39j-taiko-legacy-playfield.spec.ts:214`。同样是 24 像素，则是环境问题，与本票无关；通过，则是本机偶发，需另查。记入旁支。
 
 ## 门禁
 
-- `npm run check`（最终提交 `239aaae9d`）退出 0：单测 9713 条，9712 通过，0 失败，跳过 1（默认跳过的联网用例「真实谱面 801165」，需 `OW_NET_FIXTURES=1`，与本票无关）；工具测试 9/9（`check-summary.txt`）。
-- e2e，taiko 14 个 spec，68 条用例：
-  - 远端 GPU（标签 `c-taiko334-taiko14-1`，NVIDIA RTX 4090 D，同一提交）：68 通过，0 失败（`e2e-remote-summary.txt`）。这是准绳。
-  - 本机（工作机，`--gpu --trace off`；日志的 `[gpu-adapter]` 行显示选用了独显，VENDOR 0x10de、LUID 0,75017，渲染后端未查）：67 通过，1 失败，`tests/39j-taiko-legacy-playfield.spec.ts:214`，24 个像素不同（`e2e-local-summary.txt`）。同提交的远端 GPU 通过，所以以远端为准；本机未复跑（浏览器锁被别的段占用，排队未轮到）；失败原因未查。
-- 没有 UI 改动，不跑 impeccable、不截图。
+- `npm run check`：
+  - `0d806c3f1`：退出 0。svelte-check 0 错误、0 警告；单测 9723 条，9722 通过，0 失败，1 跳过（默认跳过的联网用例，需 `OW_NET_FIXTURES=1`，与本票无关）；工具测试 9/9。
+  - `e12de658d`（最终头）：退出 0。svelte-check 0 错误、0 警告；单测 9728 条，9727 通过，0 失败，1 跳过（同上）；工具测试 9/9。
+- 远端 GPU 回归，26 个 spec：taiko 14 个（全部 taiko 的 e2e），加 osu、mania、catch 中与判定、连击、seek 相关的 12 个（清单见证据目录的 `manifest-final.txt`）：
+  - `0d806c3f1`：125 通过，1 失败。失败的是 `tests/327-seek-catchup-hud.spec.ts:126`（「C. 稳态游玩时悬停检测不每帧扫描动画」）：2 s 内 `getAnimations` 调用 117 次，rAF 120 帧，断言要求不超过 48。这条与判定键无关（它测的是横幅的悬停检测）。之后在 `0d806c3f1` 上把这条用例单独复跑 5 次（`--repeat-each=5`）全部通过，在 pre-334 的 `f351ff71d` 上也复跑 5 次全部通过（另外整个 327 文件在 `f351ff71d` 上通过 1 次）。最终头的完整门禁里这条通过。判断：偶发，未复现，不是本轮改动引起的确定性失败（这条只测悬停检测的每帧扫描，本轮没有碰这段代码）。记入旁支。
+  - `e12de658d`（最终头）：127 通过，0 失败（块 1 50、块 2 42、块 3 35）；含 39j:214（块 2 通过）与 327 C（块 3 通过）。
 
-## 受影响面
+## 测试与证据
 
-- `src/modes/taiko/TaikoRuleset.passiveScan.test.mts`（328、334）。
-- 输入扫除推键的面：每次 `applyInput` 且 `timeMs > lastAdvanceTimeMs`（press 与 release；回放为 no-op）。键只在 `a + (T − a)` 向下舍入时才变（实测限于 T ≥ 2a 的十进制时刻），对计分、物件状态、矩阵快照没有可见影响。
-- 全部 taiko 判定、回放、resimulate 单测（`npm run check` 覆盖）；taiko e2e 14 个 spec。
+- 新增用例：taiko `TaikoRuleset.passiveScan.test.mts` 共 8 条（328 两条，334 六条；本轮新增 5 条，改前红）；`OsuRuleset.passiveKey.test.mts` 4 条；`ManiaRuleset.passiveKey.test.mts` 5 条；`CatchRuleset.passiveKey.test.mts` 1 条。三个 passiveKey 文件合计 10 条，改后全绿，改前全红。
+- 单点还原（一处改回旧写法，只该模式红）：taiko tA、tB、tC；osu mOsP、mOsK；mania mMaT、mMaH、mMaL；catch mCaS。结果见下面的证据。
+- 证据目录（`c-taiko334/`，相对本报告的路径）：
+  - 红绿：`red-green-taiko-{pre,post,tA,tB,tC}.txt`、`red-green-omc-{pre,post,mOs,mMs,mCs}.txt`、`red-green-pk-{post,pre,mOsK,mOsP,mMaT,mMaH,mMaL,mCaS}.txt`。
+  - 场景：`scenario-probe.txt`（改前、`239aaae9d`、末尾追加的 post-clamp 段）。
+  - 矩阵：`baseline-matrix.txt`、`post-clamp-matrix.txt`、`matrix-compare.txt`、`fractional-matrix-{pre,post}.txt`。
+  - 探针汇总：`stackdump-summary.txt`（taiko 判定栈，19920 次）、`omc-summary.txt`（osu/mania/catch）、`reach-random-*.txt`（随机谱批）、`reach-mania-tapbeforehead-{pre,post}.txt`（mania 点与头的定向构造）。
+  - 单测与检查：`unit-summary.txt`、`check-summary.txt`（末尾追加 `e12de658d` 段）、`e2e-remote-summary.txt`（末尾追加最终门禁段）、`e2e-local-summary.txt`（39j 本机失败）。
+  - 探针原文：`probe-*.txt`，存为 `.txt`；改回 `.mts`/`.mjs`/`.sh` 后可跑，导入路径相对探针所在目录的 `../../src/`。
 
 ## 旁支
 
-1. 残留（上节），需要裁定。
-2. osu、mania 的同款批内排序是否有同样的残留：没查。
-3. 39j 在本机失败：未查原因；远端 GPU 通过。
-4. 票面的统计数字（偏小 20–30 次/百万、偏大 0）与测量对不上：只记录，没有改票。
+1. 39j 本机 24 像素的原因未定（见上）。要确认，需要在本机用 `f351ff71d` 复跑该用例。
+2. osu 圆圈与滑条节点站点未复现。保留或撤回由你定（推荐保留）。
+3. osu、mania、catch 没有单独的回退 seek 用例，回退一致性只有 taiko 的直接证据。
+4. `tests/327-seek-catchup-hud.spec.ts:126`（悬停检测不每帧扫描）在 `0d806c3f1` 的一次门禁里失败（117 次 > 48），之后复跑 5 次全过，基线复跑也全过。没有复现，原因未查。若再出现，查这条用例的 `getAnimations` 扫描在什么时序条件下触发。
+5. `CatchPlayfieldRenderer.ts:580–582` 仍需要：渲染器自己从 `judgedAtMsOf(result)` 推导起始时刻（减加），这条修改没有动它，注释描述的舍入仍在。是否改成插入有序，另议。
 
-## 证据的复现
+## 合并
 
-- `probe-scenario.tmp.mts.txt`、`probe-matrix.tmp.mts.txt` 是探针原文，只改了扩展名。改回 `.mts`，放进工作树的 `.tmp/<任一子目录>/`（导入路径 `../../src/` 相对这个位置），再运行：`node probe2.tmp.mts lt` 或 `gt`；矩阵为 `node probe.tmp.mts matrix`。
-- 修前的 `scenario-probe.txt` 段，用 `git archive 9b17b2773 src` 解到 `.tmp/` 下的副本里跑（不 stash、不改工作树）。
+集成分支 `rebuild/lanes-2026-10-01` 的最新 `f351ff71d` 已是本分支的祖先（`239aaae9d` 时合并过），本轮没有新的合并提交。
