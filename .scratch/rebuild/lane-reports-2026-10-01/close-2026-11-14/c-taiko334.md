@@ -1,6 +1,6 @@
 # 334 报告：taiko 输入扫除也先推投递键（向下舍入的判定栈倒序已封住；向上舍入的残留待裁定）
 
-**分支与提交**：`impl/c-taiko334`，基于集成分支 `9b17b2773`。代码与单测提交 `97c5de74c`；随后合并集成分支的提交 `239aaae9d`（集成分支多出的 `f351ff71d` 只改了 333 票的票面，没有代码改动）；本报告提交是分支的最后一个提交（`git log` 可查）。
+**分支与提交**：`impl/c-taiko334`，基于集成分支 `9b17b2773`。代码与单测提交 `97c5de74c`；随后合并集成分支的提交 `239aaae9d`（集成分支多出的 `f351ff71d` 只改了 333 票的票面，没有代码改动；这个合并提交用的是 git 默认信息，不以票号开头，远端门禁与本报告已引用它，保留）。`npm run check` 与远端门禁都跑在 `239aaae9d` 上。之后只改了注释（`TaikoRuleset.ts`）、本报告与证据；分支的最后一个提交是这次修正（`git log` 可查）。
 
 **结论**：票面的修法（`sweepPassiveBefore` 推一行投递键）已做，先红后绿。未修前，输入扫除里的构造用例抛出「JudgementStack monotonicity violated」（96 个构造时刻全部抛）；修后全部不抛，328 矩阵 60 次快照与基线逐位相同，`npm run check` 退出 0，taiko 14 个 e2e 在远端 GPU 上 68 条全过。
 
@@ -41,6 +41,7 @@
 ## 等价性（dump 与基线）
 
 - 328 矩阵（3 种子 × 4 组 mods × 5 种推进 = 60 次）：修前后每次快照的 sha1 逐条相同（`baseline-matrix.txt`、`post-matrix.txt`、`matrix-compare.txt`）。60 次都没抛（`thrown=0`，与 331 报告的 taiko 计数一致）。
+- 所以「不抛」断言在矩阵上从未变红，它本身没有被证明会抓到抛错。为证明它能抓到：在基线副本里于 `advanceNow` 注入 T > 20000 的抛错，328 主用例按预期因「驱动中途抛错」失败，而等价比较照样通过（两边同样截断），见 `mutation-proof.txt`。
 - 回放与 resimulate：`sweepPassiveBefore` 对回放是 no-op（输入不晚于上次推进），由全量单测覆盖。
 
 ## 残留：向上舍入的倒序（需要你裁定）
@@ -49,6 +50,7 @@
 - 修后：release 路径仍抛 94/94；advance 路径未修前就抛 94/94，未改动。
 - 机制：键在检测时算（`src/modes/taiko/TaikoRuleset.ts:804` 等处的 `deliveryKeyMs`），批内按规范时刻入栈（`TaikoRuleset.ts:1018`，排序在 `src/scoring/healthProcessor.ts:75`）。修后键 ≥ T 且沿检测顺序不减，但入栈顺序是规范时刻顺序。两者不一致时，键为 T + 1 ulp 的判定先入栈、键为 T 的后入栈，倒序，`src/modes/judgementStack.ts:72–74` 的 `push` 抛出。
 - 条件：只在 T ≥ 2a 时出现，即物件时刻 a 不超过推进时刻 T 的一半。普通逐帧游玩里 a 与 T 的距离约 95 ms，只有开头的物件会碰到（推断）。卡顿或大跨度前跳后的一次推进会碰到（推断；没有在真实卡顿下复现）。
+- 同一触发在别处已有记录：`src/modes/catch/CatchPlayfieldRenderer.ts:580–582` 写的正是「一次向前 seek 在同一个 `advance()` 里判定 `o.time < T/2` 的早期物件」时，减法会舍入，同一帧的条目差 1 ulp，且不保证随处理顺序单调；那边的解法是插入维护有序。taiko 的向前 seek 是否也落在单次 `advance()` 里：没查。
 - 备选，由你定：
   1. 被动判定的键钳到不超过判定时刻 T。向上舍入的那 1 ulp 是假的，真实判定时刻就是 T。改动点在被动路径的键计算（`resolveHit`、`resolveTick`、`finalizeSwell` 等），超出本票。osu、mania 的键语义相同，要一起看（没查它们是否有同样的残留）。
   2. 照 `CatchPlayfieldRenderer.ts:580` 那段注释的做法：入栈时按键插入有序，`JudgementStack.push` 的契约随之改变。
@@ -56,10 +58,10 @@
 
 ## 门禁
 
-- `npm run check`（最终提交 `239aaae9d`）退出 0：单测 9713 条，9712 通过，0 失败，跳过 1（存量，没查是哪条）；工具测试 9/9（`check-summary.txt`）。
+- `npm run check`（最终提交 `239aaae9d`）退出 0：单测 9713 条，9712 通过，0 失败，跳过 1（默认跳过的联网用例「真实谱面 801165」，需 `OW_NET_FIXTURES=1`，与本票无关）；工具测试 9/9（`check-summary.txt`）。
 - e2e，taiko 14 个 spec，68 条用例：
   - 远端 GPU（标签 `c-taiko334-taiko14-1`，NVIDIA RTX 4090 D，同一提交）：68 通过，0 失败（`e2e-remote-summary.txt`）。这是准绳。
-  - 本机（工作机，`--gpu --trace off`，软件渲染）：67 通过，1 失败，`tests/39j-taiko-legacy-playfield.spec.ts:214`，24 个像素不同（`e2e-local-summary.txt`）。同提交的远端 GPU 通过；本机未复跑（浏览器锁被别的段占用，排队未轮到）；失败原因未查。
+  - 本机（工作机，`--gpu --trace off`；日志的 `[gpu-adapter]` 行显示选用了独显，VENDOR 0x10de、LUID 0,75017，渲染后端未查）：67 通过，1 失败，`tests/39j-taiko-legacy-playfield.spec.ts:214`，24 个像素不同（`e2e-local-summary.txt`）。同提交的远端 GPU 通过，所以以远端为准；本机未复跑（浏览器锁被别的段占用，排队未轮到）；失败原因未查。
 - 没有 UI 改动，不跑 impeccable、不截图。
 
 ## 受影响面
@@ -74,3 +76,8 @@
 2. osu、mania 的同款批内排序是否有同样的残留：没查。
 3. 39j 在本机失败：未查原因；远端 GPU 通过。
 4. 票面的统计数字（偏小 20–30 次/百万、偏大 0）与测量对不上：只记录，没有改票。
+
+## 证据的复现
+
+- `probe-scenario.tmp.mts.txt`、`probe-matrix.tmp.mts.txt` 是探针原文，只改了扩展名。改回 `.mts`，放进工作树的 `.tmp/<任一子目录>/`（导入路径 `../../src/` 相对这个位置），再运行：`node probe2.tmp.mts lt` 或 `gt`；矩阵为 `node probe.tmp.mts matrix`。
+- 修前的 `scenario-probe.txt` 段，用 `git archive 9b17b2773 src` 解到 `.tmp/` 下的副本里跑（不 stash、不改工作树）。
