@@ -5,7 +5,7 @@
 // `approachAlpha` 是 approach circle 的透明度；期望值用同一次读数里的 `trackTimeMs` 算，不用名义时刻。
 //
 // 先红：两条在实现之前的提交（只有测试与 `drawIndex` 读数）上都红——T1 因为物件层还是创建顺序（c1 在下），T2 因为 approach 还不淡出（S+25 读到 0.9）。
-// 证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-layer326/red-e2e-chunk.log`。
+// 证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-layer326/`：`red1-e2e-chunk.txt`（旧版 T1 的红）、`red3-e2e-chunk.txt`（现版 spec 的红）。
 
 import fs from 'node:fs'
 import path from 'node:path'
