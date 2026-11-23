@@ -3,8 +3,9 @@
 // Pixi 环境分包 `browserAll-*.js`（`PixiApp.ts` 的 `app.init` 会动态 import 它）——让开局必然失败，要求辅助函数几秒内失败，并把屏上的通知文字带进报错。
 //
 // 两条用例：
-//   · 点开始之后立刻等：游玩屏挂载后消失（或刚挂载就失败），应当立即失败；
-//   · 失败已经发生、屏上已有通知之后才调用：游玩屏一直不在，应当在宽限期后失败，而不是等满超时。
+//   · 点开始之前就开始等：只有调用之后新出现的通知才算失败；游玩屏挂上又消失，应当立即失败，报错里带上屏上的通知；
+//   · 失败已经发生、屏上已有旧通知之后才调用：旧通知不算这一次的失败，游玩屏也不再出现，应当等到超时，而不是报通知失败。
+// 重开时旧节点还在的误判，见 16d 的用例（那里有手动时钟，能把旧节点卸载与新的一局挂载之间的空档拉出来）。
 
 import { expect, test, type Page } from '@playwright/test'
 import { demoOszPayload } from './helpers/demoOsz'
@@ -18,18 +19,20 @@ async function startWithPackageBlocked(page: Page): Promise<void> {
   await page.route('**/assets/browserAll-*.js', (route) => route.abort())
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('osu'))
-  await page.getByTestId('start-difficulty').first().click()
 }
 
 test.describe('329：开局失败时 waitForGameplayPlaying 快速失败', () => {
-  test('点开始后游玩屏消失：立即失败，报错里带屏上的通知文字', async ({ page }) => {
+  test('点开始之前就开始等：游玩屏挂上又消失，立即失败，报错里带屏上的通知文字', async ({ page }) => {
     await startWithPackageBlocked(page)
 
+    // 只有调用之后新出现的通知才算失败，所以先开始等、再点开始。
     const startedAt = Date.now()
-    const error = await waitForGameplayPlaying(page, 20_000).then(
+    const waiting = waitForGameplayPlaying(page, 20_000).then(
       () => null,
       (err: unknown) => err,
     )
+    await page.getByTestId('start-difficulty').first().click()
+    const error = await waiting
 
     expect(error).toBeInstanceOf(Error)
     expect(Date.now() - startedAt).toBeLessThan(FAIL_FAST_MAX_MS)
@@ -38,19 +41,18 @@ test.describe('329：开局失败时 waitForGameplayPlaying 快速失败', () =>
     expect((error as Error).message).toContain(shown[0] ?? '')
   })
 
-  test('失败已经发生、屏上已有通知之后才调用：宽限期后立即失败，不等满超时', async ({ page }) => {
+  test('失败已经发生、屏上已有旧通知之后才调用：旧通知不算这一次的失败，等到超时', async ({ page }) => {
     await startWithPackageBlocked(page)
+    await page.getByTestId('start-difficulty').first().click()
     await expect.poll(() => readGameplayNotices(page), { timeout: 20_000 }).not.toHaveLength(0)
 
-    const startedAt = Date.now()
-    const error = await waitForGameplayPlaying(page, 20_000).then(
+    const error = await waitForGameplayPlaying(page, 3_000).then(
       () => null,
       (err: unknown) => err,
     )
 
     expect(error).toBeInstanceOf(Error)
-    expect(Date.now() - startedAt).toBeLessThan(FAIL_FAST_MAX_MS)
-    const shown = await readGameplayNotices(page)
-    expect((error as Error).message).toContain(shown[0] ?? '')
+    expect((error as Error).message).toContain('一直没有变成')
+    expect((error as Error).message).not.toContain('新的错误通知')
   })
 })

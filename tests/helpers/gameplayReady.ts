@@ -33,7 +33,7 @@ import { parkPointerOffLoaderColumn } from './loaderPointer'
 // 见该文件「修复轮 2」注释，本文件把它推广成地基级保证）。
 
 /**
- * 329：屏上看得见的失败文字——错误通知的正文，加上打开着的确认框的内容（335 的刷新提示也走它）。
+ * 329：屏上看得见的失败文字——错误通知的正文，加上打开着的 335 刷新提示的内容。
  * 文字压成单行，按屏上出现的先后取；没有就是空数组。`waitForGameplayPlaying` 报错时用的也是它。
  */
 export async function readGameplayNotices(page: Page): Promise<string[]> {
@@ -49,41 +49,53 @@ export async function readGameplayNotices(page: Page): Promise<string[]> {
  * __owCurrentTrackTimeMs()`/`window.__owGameplayRuleset()` 等测试专用钩子读到的也必然是这一局真实
  * 的状态，不是装配未完成时的过渡值。
  *
- * 329：游玩屏挂载过之后消失、或者屏上出现新的错误通知（开局失败：分包加载失败、谱面加载失败），立即失败，报错里带上屏上的通知文字，
- * 不等满超时。挂载之前屏上已有的通知视为旧通知；挂载之前屏上已有通知、游玩屏却一直没出现，宽限 `GAMEPLAY_NOTICE_GRACE_MS` 后失败。
+ * 329：游玩屏挂上过（见过一局新的 `loading`）又消失，立即失败。调用之后新出现的错误通知（开局失败：分包加载失败、谱面加载失败）
+ * 或 335 的刷新提示，游玩屏在 `GAMEPLAY_NOTICE_GRACE_MS` 内仍没挂上，也失败。报错里带上屏上的通知文字，不等满超时。
+ * 调用时屏上已有的通知与确认框不算。重开时旧的一局停在 `restarting` 再卸载，它不算挂载（16d）。
  *
  * 调用时机：在 `start-difficulty` 点击 + `playfield-stage` 可见之后、任何依赖谱面时钟/判定核心
  * 状态的操作（`waitUntilTrackTime`、直接读 `__owCurrentTrackTimeMs()`、读 `__owGameplayRuleset()`
- * 等）之前。
+ * 等）之前。要靠「调用之后新出现的通知」判失败的，应当在点开始之前就调用（见 329 用例）。
  */
 export async function waitForGameplayPlaying(page: Page, timeoutMs = 20000): Promise<void> {
   const startedAt = Date.now()
-  let snap = await readGameplaySnapshot(page)
-  // 329：进入时屏上已有的错误通知可能是更早留下的旧通知，不算这一次的失败；进入之后新出现的才算。
-  const baseline = new Set(snap.notices)
-  const seen = new Set<string>(snap.notices)
+  // 329：只看调用之后新出现的通知。第一次读到的通知与刷新提示是调用时已有的，不算这一次的失败。
+  let baseline: ReadonlySet<string> | null = null
+  const seen = new Set<string>()
+  // 只有见过一局新的游玩屏的 `loading` 才算挂载：新的一局总是先以 `loading` 挂上。重开时旧的一局停在 `restarting` 再卸载，
+  // 它处于什么状态都不算挂载（16d：旧节点停 250 ms 才卸载，中间屏上没有游玩屏是正常的）。
   let mounted = false
+  // 第一次看到新通知的时刻：游玩屏一直没挂上，宽限从这里起算。
+  let newNoticeAt: number | null = null
+  let lastReadError: unknown = null
   for (;;) {
-    if (snap.playState !== null) mounted = true
-    for (const text of snap.notices) seen.add(text)
-    if (snap.playState === 'playing') break
-    const elapsed = Date.now() - startedAt
-    if (snap.notices.some((text) => !baseline.has(text))) {
-      throw gameplayWaitError('屏上出现了新的错误通知，开局失败', seen, snap)
+    let snap: GameplaySnapshot | null = null
+    try {
+      snap = await readGameplaySnapshot(page)
+      lastReadError = null
+    } catch (err) {
+      // 等待期间页面刷新会让 evaluate 抛 context destroyed：和 expect.poll 一样当作这一次没读到，接着轮询；只在超时时报最后一次的错误。
+      lastReadError = err
     }
-    if (mounted && snap.playState === null) {
-      // 329：游玩屏出现过又消失（开局失败时屏会退回选歌页），不再等满超时。挂载之前还不在，不算消失。
-      throw gameplayWaitError('游玩屏出现过之后消失了（页面已回到别的屏），开局失败', seen, snap)
+    if (snap) {
+      const base = (baseline ??= new Set(snap.notices))
+      for (const text of snap.notices) seen.add(text)
+      if (snap.playState === 'playing') break
+      if (snap.playState === 'loading') mounted = true
+      if (newNoticeAt === null && snap.notices.some((text) => !base.has(text))) newNoticeAt = Date.now()
+      if (mounted && snap.playState === null) {
+        // 329：游玩屏挂上过又消失（开局失败时屏会退回选歌页），不再等满超时。
+        throw gameplayWaitError('游玩屏出现过之后消失了（页面已回到别的屏），开局失败', seen, snap)
+      }
+      if (!mounted && newNoticeAt !== null && Date.now() - newNoticeAt >= GAMEPLAY_NOTICE_GRACE_MS) {
+        // 329：失败可能发生在游玩屏挂上之前（屏上只剩通知）；新通知出现之后宽限期内游玩屏仍没挂上，就是开局失败。
+        throw gameplayWaitError('屏上出现了新的错误通知，游玩屏一直没有挂上，开局失败', seen, snap)
+      }
     }
-    if (!mounted && seen.size > 0 && elapsed >= GAMEPLAY_NOTICE_GRACE_MS) {
-      // 329：失败可能在进入之前就已经发生（游玩屏从未被看见），屏上只剩通知；宽限期后仍没挂载，就是开局失败。
-      throw gameplayWaitError('游玩屏一直没有出现，屏上已有错误通知，开局失败', seen, snap)
-    }
-    if (elapsed >= timeoutMs) {
-      throw gameplayWaitError(`data-play-state 一直没有变成 'playing'（等了 ${timeoutMs} ms）`, seen, snap)
+    if (Date.now() - startedAt >= timeoutMs) {
+      throw gameplayWaitError(`data-play-state 一直没有变成 'playing'（等了 ${timeoutMs} ms）`, seen, snap, lastReadError)
     }
     await sleep(GAMEPLAY_POLL_MS)
-    snap = await readGameplaySnapshot(page)
   }
   // leader 收尾轮（02b，2026-09-23）：`playState==='playing'` 只保证 `clock.play()` 已经同步执行过
   // （见上方注释），不保证渲染主循环已经跑过至少一次真正的 `requestAnimationFrame` 回调——32b
@@ -98,14 +110,14 @@ export async function waitForGameplayPlaying(page: Page, timeoutMs = 20000): Pro
   await waitForNextRenderFrame(page)
 }
 
-/** 329：轮询间隔；挂载之前屏上已有错误通知时，等这么久游玩屏仍没出现，就判定开局已经失败。 */
+/** 329：轮询间隔；调用之后屏上出现新的错误通知而游玩屏一直没挂上，等这么久就判定开局已经失败。 */
 const GAMEPLAY_POLL_MS = 100
 const GAMEPLAY_NOTICE_GRACE_MS = 5000
 
 interface GameplaySnapshot {
   /** `data-play-state`；游玩屏不在页面上时为 null。 */
   readonly playState: string | null
-  /** 屏上的错误通知与打开着的确认框（335 的刷新提示）的文字，单行，按出现顺序。 */
+  /** 屏上的错误通知与打开着的 335 刷新提示的文字，单行，按出现顺序。 */
   readonly notices: readonly string[]
   /** `trackTime.ts` 起播捕获抛错时留下的诊断字段。 */
   readonly captureError: string | null
@@ -116,8 +128,9 @@ async function readGameplaySnapshot(page: Page): Promise<GameplaySnapshot> {
   return page.evaluate(() => {
     const oneLine = (el: Element): string => (el.textContent ?? '').replace(/\s+/g, ' ').trim()
     const notices = [...document.querySelectorAll('[data-testid="notification-item"][data-kind="error"] .message')].map(oneLine)
-    const dialog = document.querySelector('[data-testid="confirm-dialog"][data-open="true"] [data-testid="confirm-dialog-content"]')
-    if (dialog) notices.push(oneLine(dialog))
+    // 335 的刷新提示（ConfirmDialog 的 `kind="stale-bundle"`）。其他确认框与开局失败无关，不算。
+    const prompt = document.querySelector('[data-testid="confirm-dialog"][data-open="true"][data-kind="stale-bundle"] [data-testid="confirm-dialog-content"]')
+    if (prompt) notices.push(oneLine(prompt))
     return {
       playState: document.querySelector('[data-testid="gameplay"]')?.getAttribute('data-play-state') ?? null,
       notices: notices.filter((text) => text.length > 0),
@@ -128,12 +141,13 @@ async function readGameplaySnapshot(page: Page): Promise<GameplaySnapshot> {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-function gameplayWaitError(reason: string, seen: ReadonlySet<string>, snap: GameplaySnapshot): Error {
+function gameplayWaitError(reason: string, seen: ReadonlySet<string>, snap: GameplaySnapshot | null, readError?: unknown): Error {
   const parts = [`waitForGameplayPlaying: ${reason}`]
   if (seen.size > 0) parts.push(`屏上的通知文字：${[...seen].map((text) => `「${text}」`).join('、')}`)
   // 第 4 次终态核实（opus，2026-09-23）：trackTime.ts 的起播捕获抛错发生在产品起播的同步代码里，这一局因此根本没能真正起播，
   // 不是渲染慢或装配卡住。读到就拼进报错，读不到（页面已跑飞，或另有原因）就不掩盖原始错误。
-  if (snap.captureError) parts.push(`trackTime.ts 记录了一次起播捕获抛错，很可能是真正的原因：${snap.captureError}`)
+  if (snap?.captureError) parts.push(`trackTime.ts 记录了一次起播捕获抛错，很可能是真正的原因：${snap.captureError}`)
+  if (readError) parts.push(`最后一次读取页面状态失败：${readError instanceof Error ? readError.message : String(readError)}`)
   return new Error(parts.join('；'))
 }
 
