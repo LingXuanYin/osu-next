@@ -539,14 +539,18 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
   const { samples, brief } = await stopSamplerWithBrief(page)
   const [r1, r2] = brief.sliders as [(typeof brief.sliders)[number], (typeof brief.sliders)[number]]
 
-  const followOf = (s: OsuFeedbackSnapshot, index: number): { scale: number; alpha: number; blend: string; frame: number } | null => {
+  const followOf = (s: OsuFeedbackSnapshot, index: number): { scale: number; alpha: number; blend: string; frame: number; visible: boolean } | null => {
     const sl = s.sliders.find((x) => x.index === index)
-    return sl ? { scale: sl.followScale, alpha: sl.followAlpha, blend: sl.followBlend, frame: sl.followFrame } : null
+    return sl ? { scale: sl.followScale, alpha: sl.followAlpha, blend: sl.followBlend, frame: sl.followFrame, visible: sl.followVisible } : null
   }
   // —— S1：按下、tick 脉冲、漏接中断 ——
   const press = r1.transitions.find((t) => t.tracking)!.timeMs
+  // 跟随圈动画的起点：渲染器取 `max(追踪切换时刻, StartTime)`（`OsuPlayfieldRenderer.ts:2629`），与 17b 同一处理（`tests/17b-osu-play-feedback.spec.ts:648`）。
+  // 头的按下帧落在 s1.t 之前几毫秒时 `press` 早于 s1.t，动画仍从 s1.t 起算；曲线按 `pressFx` 比，不按 `press` 比。
+  const pressFx = Math.max(press, s1.t)
   const tickHit = r1.nested.find((n) => n.kind === 'tick' && n.result === HitResult.LargeTickHit)!
   const broke = r1.nested.find((n) => n.result === HitResult.LargeTickMiss)!
+  expect(press, '前提：头被按住、开始追踪').toBeGreaterThan(s1.t - 60)
   expect(press, '前提：头被按住').toBeLessThan(s1.t + 60)
   expect(tickHit, '前提：释放前的 tick 命中').toBeDefined()
   expect(broke, '前提：释放后的 tick 漏接').toBeDefined()
@@ -559,11 +563,21 @@ test('跟随圈（旧版）：按下 1 → 2（180 ms Out）与 alpha 0 → 1（
     const f = followOf(s, 0)
     if (!f) continue
     const t = s.trackTimeMs
-    if (t < press - 1 || t > r1.endTime) continue
+    if (t > r1.endTime) continue
+    if (t < press) continue // 按下之前：不在本用例的断言范围
+    if (t < pressFx - 1) {
+      // 启动前 [press, pressFx-1)：画出来的跟随圈必须是 scale 1、alpha 0。没画出来（followVisible 为假）时 scale / alpha 是陈旧读数
+      //（实测 scale 约 2.67、alpha 1），不断言它们（17b 同款：没画出来的帧不做 alpha 0 断言）。这一段在实测里通常没有样本（采样间隔约 17 ms），不要求 ≥ 1。
+      if (f.visible) {
+        expect(Math.abs(f.scale - 1), `S1 启动前 t=${t.toFixed(0)}：scale ${f.scale}，应为 1`).toBeLessThanOrEqual(0.04)
+        expect(Math.abs(f.alpha), `S1 启动前 t=${t.toFixed(0)}：alpha ${f.alpha}，应为 0`).toBeLessThanOrEqual(0.04)
+      }
+      continue
+    }
     let wantScale: number
     let wantAlpha: number
     if (t < T1) {
-      const dt = t - press
+      const dt = t - pressFx
       wantScale = 1 + outQ(dt / 180) // `LegacyFollowCircle.cs:23-30`：ScaleTo(1) 再 ScaleTo(2, min(180, 剩余), Out)
       wantAlpha = clamp01(dt / 60) // FadeTo(0) 再 FadeTo(1, min(60, 剩余))
       seen[dt < 180 ? 'pressing' : 'holding'] += 1
