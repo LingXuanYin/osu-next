@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { parseBeatmap } from '../../beatmap/parser.ts'
 import { drive, snapshotTaiko, taikoInputs, taikoScene, type DrivePlan } from '../passiveScanFixture.mts'
 import { TaikoRuleset, type TaikoObjectState } from './TaikoRuleset.ts'
+import type { JudgementStack } from '../judgementStack.ts'
 
 function load(text: string, mods: string[]): TaikoRuleset {
   const r = new TaikoRuleset()
@@ -79,6 +80,8 @@ test('328：taiko 游标扫描与整表扫的完整状态逐个检查点相同�
         const fastSnaps = drive(fast, inputs, plan, durationMs, snapshotTaiko)
         const refSnaps = drive(fullScanOf(scene.text, mods), inputs, plan, durationMs, snapshotTaiko)
         const label = `${name}（种子 ${seed}，mods ${mods.join('+') || '无'}）`
+        // 夹具把抛错记成 THROW 行并提前截断驱动；两边在同一步抛出同样的错时，下面的等价比较照样通过，所以这里单独要求不抛。
+        assert.deepEqual([...fastSnaps, ...refSnaps].filter((s) => s.startsWith('THROW@')), [], `${label}：驱动中途抛错`)
         assert.deepEqual(expired.slice(0, 3), [], `${label}：有过了判定窗的鼓卷 tick 没有在 advance 时判定`)
         assert.equal(fastSnaps.length, refSnaps.length, `${label}：检查点数量不同`)
         const at = fastSnaps.findIndex((s, i) => s !== refSnaps[i])
@@ -108,4 +111,50 @@ test('328：同一个实例装第二张谱时物件游标与鼓卷 tick 游标�
   assert.equal(reused.length, refSnaps.length, '检查点数量不同')
   const at = reused.findIndex((s, i) => s !== refSnaps[i])
   assert.ok(at < 0, `检查点 ${at} 与整表扫不同`)
+})
+
+// ---------------------------------------------------------------------------------------------
+// 334：输入扫除（`sweepPassiveBefore`）也先把投递键推到输入时刻，与 `advance`、osu、mania 一致。
+// 被动判定的键是 `target.time + (T - target.time)`。T 大于 2·time 时这个减法会舍入，结果可能比 T 小 1 ulp
+// （Sterbenz 条件之外，见 `CatchPlayfieldRenderer.ts:580`）。批内按规范时刻入栈；小 1 ulp 的判定如果排在
+// 键恰为 T、规范时刻更早的判定之后，栈的键就倒序，`push` 抛错。
+// ---------------------------------------------------------------------------------------------
+
+const SWEEP_OSU_HEAD = `osu file format v14
+
+[General]
+Mode: 1
+StackLeniency: 0.7
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[HitObjects]
+`
+
+function sweepBeatmap(objectsOsu: string): ReturnType<typeof parseBeatmap> {
+  return parseBeatmap(`${SWEEP_OSU_HEAD}${objectsOsu}\n`, { onWarning: () => {} })
+}
+
+test('334：输入扫除里，键被舍入到 T 下方 1 ulp 的命中，不与同批规范时刻更早、键恰为 T 的 swell 倒序入栈（最小复现：不抛，键不早于 T）', () => {
+  // 命中 1000.1 与 swell 1001–1010 都在 T = 2024.2 之前过期；没有任何 advance，只有输入扫除（release 只做扫除）会处理它们。
+  const hitAt = 1000.1
+  const T = 2024.2
+  assert.ok(hitAt + (T - hitAt) < T, '前置条件：这组数的 `hitAt + (T - hitAt)` 比 T 小 1 ulp，否则这个用例测不到舍入')
+  const r = new TaikoRuleset()
+  r.loadBeatmap(sweepBeatmap('256,192,1000.1,1,0,0:0:0:0:\n256,192,1001,12,0,1010,0:0:0:0:'))
+  assert.doesNotThrow(
+    () => r.applyInput({ type: 'release', action: 'centreLeft', timeMs: T }),
+    '输入扫除的两条判定不应该倒序入栈（"JudgementStack 单调性被违反"）',
+  )
+  assert.equal(r.getScoreState().judgedCount, 2, '两个物件都被被动判定')
+  const stack = (r as unknown as { judgementStack: JudgementStack }).judgementStack
+  for (let i = 0; i < stack.length; i++) {
+    assert.ok(stack.at(i)!.judgedAtMs >= T, `判定栈第 ${i} 条的记账键不早于输入时刻 ${T}`)
+  }
 })

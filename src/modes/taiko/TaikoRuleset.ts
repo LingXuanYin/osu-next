@@ -478,11 +478,15 @@ export class TaikoRuleset implements ModeRuleset {
 
   /**
    * 27-2 第二阶段 c（根因 B，裁定 3）：输入在 `timeMs` 生效之前，先判完规范时刻早于它的被动结果。与 advance(timeMs) 的被动部分
-   * 同一套判据、同一个批，只是不推进帧级状态（投递键、自适应速度、`lastAdvanceTimeMs`）。回放路径里输入紧跟在它所在帧的
-   * advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
+   * 同一套判据、同一个批，只是不推进帧级状态（自适应速度、`lastAdvanceTimeMs`）。投递键先推到 `timeMs`，与 advanceNow 开头同一做法
+   * （334 号票，同 osu 与 mania 的 331 号票）：批内各判定的记账键都不低于 `timeMs`。否则键取 `target.time + (T - target.time)`，
+   * 浮点舍入后可能比 T 小 1 ulp，同批按规范时刻入栈就倒序。这次输入自己的键本来就是 `timeMs`（`applyInput` 紧接着 `deliveryKeyMs(timeMs)`）。
+   * release 输入在 `applyInput` 里于 `deliveryKeyMs` 之前就返回，所以对 release 这一步是新增的推键：之后取值低于 `timeMs` 的记账键会被抬到 `timeMs`。这一步只挡向下舍入（键低于 `timeMs`）；向上舍入（键比 `timeMs` 大 1 ulp）的倒序在 advance 路径上也存在，见票 334 报告。
+   * 回放路径里输入紧跟在它所在帧的 advance 之后、时刻不晚于那次 advance，所以这里对回放是 no-op。
    */
   private sweepPassiveBefore(timeMs: number): void {
     if (this.lastAdvanceTimeMs !== null && timeMs <= this.lastAdvanceTimeMs) return
+    this.lastDeliveryKeyMs = this.lastDeliveryKeyMs === null ? timeMs : Math.max(this.lastDeliveryKeyMs, timeMs)
     const batch = new PassiveJudgementBatch()
     this.passiveBatch = batch
     try {
