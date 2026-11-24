@@ -4,7 +4,7 @@
 //   `PanelLocalRankDisplay.cs`
 //     :90         订阅 `BeatmapHash == beatmap.Hash && !DeletePending` 的成绩      ⇒ `beatmapMd5` 相同；删除 = 记录被删，所以「成绩变化时实时更新」靠调用方每次读到新的记录列表重算。
 //     :102        `UserID == localUser.Id || UserID <= 1`（本机用户的成绩）      ⇒ 本站没有账号，全部成绩都是本机的，不过滤。
-//     :103        `ruleset.Value.Equals(s.Ruleset)`      ⇒ 本站没有全局规则集切换（每个难度自带模式、不做转谱，spec Q39），对应的是「成绩的模式 == 这个难度的模式」。
+//     :103        `ruleset.Value.Equals(s.Ruleset)`      ⇒ 301 起有全局模式（选歌页只列它的谱面，不做转谱，spec Q39），成绩的模式与这个难度的模式相等即可（难度总是在全局模式里）。
 //     :104        `MaxBy((TotalScore, -Date.Ticks))`      ⇒ 总分最高者，同分取最早（不是评级最高者）。
 //     :111-112    显示它的 `Rank`；没有成绩时 `Alpha = 0`（整个小牌不显示）。
 //     :59-62      `UpdateableRank(animate: false)`，尺寸 40 × 20，初始隐藏。

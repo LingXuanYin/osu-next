@@ -39,11 +39,18 @@ function heavyManiaOsu(setId: number, lines: number): string {
   return `osu file format v14\n\n[General]\nAudioFilename: audio.wav\nPreviewTime: 1000\nMode: 3\n\n[Metadata]\nTitle:250 Heavy\nTitleUnicode:250 Heavy\nArtist:250\nArtistUnicode:250\nCreator:250\nVersion:Huge\nTags:\nBeatmapID:0\nBeatmapSetID:${setId}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,0,50,1,0\n\n[HitObjects]\n${objects.join('\n')}\n`
 }
 
+/** 301：选歌页只列全局模式的谱面，Huge 是 mania，osu 模式下它不是可见行。夹具的 osu 难度改成 `Mode: 3`，整组都是 mania：
+ *  导入后呈现 mania（`presentImportedRuleset`），两集的难度都可见；Light 仍是折叠着的一集，EZ 开关时 Huge 不在可见行里的前提照旧。 */
+function maniaOf(osu: string): string {
+  if (!osu.includes('Mode: 0')) throw new Error('夹具结构变了，补不上 Mode: 3')
+  return osu.replace('Mode: 0', 'Mode: 3')
+}
+
 function files(): Array<{ name: string; mimeType: string; buffer: Buffer }> {
-  const light = buildMenuTestOsz({ 'light.osu': buildMenuTestOsu({ setId: LIGHT_SET, version: 'Light', previewTimeMs: 1000, lastObjectTimeMs: 15000, title: '250 Light' }) }, toneWav(20))
+  const light = buildMenuTestOsz({ 'light.osu': maniaOf(buildMenuTestOsu({ setId: LIGHT_SET, version: 'Light', previewTimeMs: 1000, lastObjectTimeMs: 15000, title: '250 Light' })) }, toneWav(20))
   const heavy = buildMenuTestOsz(
     {
-      'tiny.osu': buildMenuTestOsu({ setId: HEAVY_SET, version: 'Tiny', previewTimeMs: 1000, lastObjectTimeMs: 15000, title: '250 Heavy' }),
+      'tiny.osu': maniaOf(buildMenuTestOsu({ setId: HEAVY_SET, version: 'Tiny', previewTimeMs: 1000, lastObjectTimeMs: 15000, title: '250 Heavy' })),
       'huge.osu': heavyManiaOsu(HEAVY_SET, 200_000),
     },
     toneWav(120, 44100),
