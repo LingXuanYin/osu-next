@@ -139,7 +139,7 @@ test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) 
       const anims = document.getAnimations()
       const entry = anims.filter((a) => /-(meter-grow|marker-scale)$/.test((a as CSSAnimation).animationName ?? ''))
       const finiteRunning = anims.some((a) => {
-        if (a.playState !== 'running' && a.playState !== 'pending') return false
+        if (a.playState !== 'running') return false // 刚创建还没起步的动画 playState 也是 running（`pending` 是另一个布尔，不是状态值）
         const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity
         return typeof end === 'number' && Number.isFinite(end)
       })
