@@ -13,6 +13,9 @@ export interface HitErrorLineReading {
   readonly y: number
   /** 快淡中的线（被挤掉的、`endMs − startMs` 短于完整寿命的）。 */
   readonly quick: boolean
+  /** 创建与结束的时刻（`performance.now()`，同 `HitErrorFeed` 的 `nowMs`）。 */
+  readonly startMs: number
+  readonly endMs: number
 }
 
 export interface HitErrorMeterReading {

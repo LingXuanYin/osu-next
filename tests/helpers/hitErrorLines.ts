@@ -7,6 +7,9 @@ export interface HitErrorLineRead {
   readonly result: number
   readonly y: number
   readonly quick: boolean
+  /** 创建与结束的时刻（`performance.now()`）。 */
+  readonly startMs: number
+  readonly endMs: number
 }
 
 /** 某一侧（`left` / `right` / `legacy` / `json<n>` / `playfield`）当前模型里的线。 */

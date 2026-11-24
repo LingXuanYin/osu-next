@@ -41,7 +41,9 @@
 
   // 342：测试钩子（只读，读的是模型的线，不读 DOM）；`window.__owHitErrorLines()` 汇总每份误差条的读数。
   $effect(() =>
-    registerHitErrorLinesReader(side, () => lines.map((line) => ({ id: line.id, result: line.result, y: line.y, quick: line.endMs - line.startMs < FULL_MS }))),
+    registerHitErrorLinesReader(side, () =>
+      lines.map((line) => ({ id: line.id, result: line.result, y: line.y, quick: line.endMs - line.startMs < FULL_MS, startMs: line.startMs, endMs: line.endMs })),
+    ),
   )
 </script>
 
