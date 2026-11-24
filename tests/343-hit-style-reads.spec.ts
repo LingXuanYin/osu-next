@@ -7,7 +7,7 @@
 //
 // 读法：
 //   - 主断言：`on` 期间，hud-root 子树里 getComputedStyle 的调用次数为 0。
-//   - 诊断（只记录，不断言）：`on` 期间整个文档里的调用次数；不在 hud-root 里的调用，每 50 次取一个调用栈（压缩构建里只有函数位置）。
+//   - 诊断（只记录，不断言）：`on` 期间整个文档里的调用次数；不在 hud-root 里的前 12 次调用各记一个调用栈（压缩构建里只有函数位置）。
 //   - 命中真的发生了：连击数字的文本变化次数不少于命中数加 1（miss）。
 //   - 不变量（标记本身）：游玩中，每个 `[data-hit-inert]` 根都脱离文档流、pointer-events:none，它的每个后代都 pointer-events:none。
 //     不写死 HUD 里任何件的 DOM 结构（判定线可能换成 canvas），只看标记。
@@ -61,7 +61,7 @@ async function installHit343Recorder(page: Page): Promise<void> {
           rec.calls++
           const bin = String(Math.floor(performance.now() / 250))
           rec.bins[bin] = (rec.bins[bin] ?? 0) + 1
-        } else if (rec.outside.length < 12 && rec.callsAll % 50 === 1) {
+        } else if (rec.outside.length < 12) {
           rec.outside.push(`${el.tagName.toLowerCase()} :: ${(new Error().stack ?? '').split('\n').slice(2, 6).join(' | ')}`)
         }
       }
