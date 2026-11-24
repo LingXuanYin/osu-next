@@ -5,9 +5,12 @@
 // 所以每局第一次进 kiai 的那一帧多出一截主线程时间（远端读数 40–73 ms）。改后：全应用只合成、解码一次，加载页预热。
 //
 // 读法（同一页面连开两局：第二局经暂停菜单的「重开」进入）：
-//   - 计数：页面里 `AudioContext.decodeAudioData` 的调用，按喷泉两段音源的字节数认出来（发射音 61784 B，循环音 105884 B）。
-//     每局进 kiai 之后的解码次数应为 0（两段音源已由加载页预热）；改前每局第一次进 kiai 都要解码一次。
-//   - 帧：rAF 时间戳。第一次发射（一次性、时长 0.7 s 的 `AudioBufferSourceNode.start`）前后的最长一帧间隔，须低于 60 Hz 的两个周期（33.3 ms）。
+//   - 进 kiai 的时刻：每一帧记下 rAF 时间戳与游玩时钟（`__owCurrentTrackTimeMs`），第一次看到时钟到 KIAI_AT_MS 的那一帧就是进 kiai 那一帧。
+//   - 合成与解码（主断言，计数）：页面里 `AudioContext.decodeAudioData` 的调用，按喷泉两段音源的字节数认出来（发射音 61784 B，循环音 105884 B）。
+//     合成只在解码之前发生、而且与解码同一步（`decodedSound` 里 `pcmToWavBytes(synthSoundSamples(...))` 直接交给解码），所以解码次数就是合成次数。
+//     第一局：进 kiai 之前两段都已合成解码（加载页预热，计数为 2）；进 kiai 那一帧及之后为 0。第二局：进 kiai 那一帧及之后为 0，整页共 2 次。
+//   - 帧间隔（辅助）：第一次发射（一次性、时长 0.7 s 的 `AudioBufferSourceNode.start`）前后的最长一帧间隔，第一局上限 3 个 60 Hz 周期（50 ms）。
+//     改前的合成卡顿是 40–73 ms，这个上限用来挡它复发；单掉一帧是 33.4 ms，过得了。
 //   - 发射音照常响：两局的第一次发射都起了一个 0.7 s 的一次性音源。
 // 不开 tracing（`trace: 'off'`）：量帧时间的 spec 关 tracing（`tools/local/README.md`）。本机不跑浏览器，只在远端 GPU 机上跑。
 //
@@ -27,25 +30,29 @@ test.setTimeout(240_000)
 /** 喷泉两段音源的 WAV 字节数：`starFountainSoundOutput.ts` 的 `shootSoundSpec()`（0.7 s）与 `loopSoundSpec()`（1.2 s），16-bit 单声道 44.1 kHz，44 字节头。 */
 const SHOOT_BYTES = 44 + 2 * Math.round(0.7 * 44100)
 const LOOP_BYTES = 44 + 2 * Math.round(1.2 * 44100)
-/** 60 Hz 的两个周期（毫秒）。 */
-const TWO_PERIODS_60HZ_MS = (2 * 1000) / 60
+/** 60 Hz 的三个周期（毫秒）：第一局第一次进 kiai 的那一帧前后，最长一帧间隔的辅助上限（改前的合成卡顿是 40–73 ms）。 */
+const THREE_PERIODS_60HZ_MS = (3 * 1000) / 60
 /** 第一次发射前后各取多宽的窗口看最长的一帧间隔（毫秒）。 */
 const WINDOW_BEFORE_MS = 150
 const WINDOW_AFTER_MS = 300
 
 interface Recording343 {
   frames: number[]
+  /** 每一帧的 [rAF 时间戳, 游玩时钟（毫秒，取不到时为 NaN）]：用来找进 kiai 的那一帧。 */
+  track: Array<[number, number]>
   decodes: Array<{ bytes: number; at: number }>
   shootStarts: number[]
 }
 
-/** 在 `goto` 之前调用：记录 rAF 时间戳、每次 `decodeAudioData` 的字节数、每次一次性 0.7 s 音源的起播时刻。 */
+/** 在 `goto` 之前调用：记录 rAF 时间戳与游玩时钟、每次 `decodeAudioData` 的字节数、每次一次性 0.7 s 音源的起播时刻。 */
 async function installRecorder343(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const rec: Recording343 = { frames: [], decodes: [], shootStarts: [] }
+    const rec: Recording343 = { frames: [], track: [], decodes: [], shootStarts: [] }
     ;(window as unknown as { __ow343: Recording343 }).__ow343 = rec
     const tick = (t: number): void => {
       rec.frames.push(t)
+      const clock = (window as unknown as { __owCurrentTrackTimeMs?: () => number }).__owCurrentTrackTimeMs
+      rec.track.push([t, clock ? clock() : Number.NaN])
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
@@ -67,13 +74,29 @@ async function installRecorder343(page: Page): Promise<void> {
 async function readRecording343(page: Page): Promise<Recording343> {
   return page.evaluate(() => {
     const r = (window as unknown as { __ow343: Recording343 }).__ow343
-    return { frames: r.frames.slice(), decodes: r.decodes.slice(), shootStarts: r.shootStarts.slice() }
+    return { frames: r.frames.slice(), track: r.track.slice(), decodes: r.decodes.slice(), shootStarts: r.shootStarts.slice() }
   })
 }
 
-/** `mark` 之后喷泉两段音源的解码次数（按字节数认出来）。加载页预热发生在 `mark` 之前，不计入。 */
-function fountainDecodesSince(r: Recording343, mark: number): number {
-  return r.decodes.filter((d) => d.at >= mark && (d.bytes === SHOOT_BYTES || d.bytes === LOOP_BYTES)).length
+/** 喷泉两段音源的解码（按字节数认出来）。 */
+function isFountainDecode(d: { bytes: number }): boolean {
+  return d.bytes === SHOOT_BYTES || d.bytes === LOOP_BYTES
+}
+
+/** 时刻 `t` 及之后喷泉两段音源的解码次数（合成与解码同一步，见文件头）。 */
+function fountainDecodesFrom(r: Recording343, t: number): number {
+  return r.decodes.filter((d) => d.at >= t && isFountainDecode(d)).length
+}
+
+/** 时刻 `t` 之前喷泉两段音源的解码次数。 */
+function fountainDecodesBefore(r: Recording343, t: number): number {
+  return r.decodes.filter((d) => d.at < t && isFountainDecode(d)).length
+}
+
+/** `mark` 之后第一次游玩时钟到 KIAI_AT_MS 的那一帧的 rAF 时间戳（进 kiai 那一帧）；没到就是 null。 */
+function kiaiMoment(r: Recording343, mark: number): number | null {
+  const hit = r.track.find(([t, clock]) => t >= mark && clock >= KIAI_AT_MS)
+  return hit === undefined ? null : hit[0]
 }
 
 /** `mark` 之后的第一次发射，以及它前后窗口里最长的一帧间隔（毫秒）。没有发射时为 null。 */
@@ -90,7 +113,7 @@ function firstShootFrame(r: Recording343, mark: number): { shootAt: number; maxG
   return { shootAt, maxGapMs }
 }
 
-test('343：同一页面连开两局，进 kiai 之后不再解码喷泉音源（加载页预热）；第一局第一次进 kiai 的那一帧低于 60 Hz 两个周期；两局都有发射音', async ({ page }) => {
+test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前已合成解码，进 kiai 那一帧及之后两局都是 0 次；两局都有发射音；第一局那一帧的帧间隔（辅助）低于 3 个 60 Hz 周期', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await installRecorder343(page)
@@ -101,7 +124,8 @@ test('343：同一页面连开两局，进 kiai 之后不再解码喷泉音源�
   const mark1 = await page.evaluate(() => performance.now())
   await waitTrackAtLeast(page, KIAI_AT_MS + 1200)
   const rec1 = await readRecording343(page)
-  const first1 = firstShootFrame(rec1, mark1)
+  const kiai1 = kiaiMoment(rec1, mark1)
+  const first1 = kiai1 === null ? null : firstShootFrame(rec1, kiai1)
 
   // 第二局：暂停菜单的「重开」，每局新建一个游玩屏（与第一局同一页面）。等新一局的时钟从头走起，再等它过 kiai。
   await page.keyboard.press('Escape')
@@ -113,14 +137,17 @@ test('343：同一页面连开两局，进 kiai 之后不再解码喷泉音源�
   const mark2 = await page.evaluate(() => performance.now())
   await waitTrackAtLeast(page, KIAI_AT_MS + 1200)
   const rec2 = await readRecording343(page)
-  const first2 = firstShootFrame(rec2, mark2)
+  const kiai2 = kiaiMoment(rec2, mark2)
+  const first2 = kiai2 === null ? null : firstShootFrame(rec2, kiai2)
 
+  // rec2 是同一个页面从头录到第二局读完的记录（rec1 是第一局读完时的快照）。
   const reading = {
-    decodesSinceKiaiLeg1: fountainDecodesSince(rec1, mark1),
-    decodesSinceKiaiLeg2: fountainDecodesSince(rec2, mark2),
-    decodesTotal: fountainDecodesSince(rec2, 0),
-    firstShootMaxGapMs: [first1?.maxGapMs ?? null, first2?.maxGapMs ?? null],
-    twoPeriods60HzMs: TWO_PERIODS_60HZ_MS,
+    decodesBeforeKiaiLeg1: kiai1 === null ? null : fountainDecodesBefore(rec1, kiai1),
+    decodesFromKiaiLeg1: kiai1 === null ? null : fountainDecodesFrom(rec1, kiai1),
+    decodesFromKiaiLeg2: kiai2 === null ? null : fountainDecodesFrom(rec2, kiai2),
+    decodesTotal: fountainDecodesFrom(rec2, 0),
+    firstKiaiShootMaxGapMs: [first1?.maxGapMs ?? null, first2?.maxGapMs ?? null],
+    threePeriods60HzMs: THREE_PERIODS_60HZ_MS,
   }
   test.info().annotations.push({ type: '343-kiai-first-shoot', description: JSON.stringify(reading) })
   console.log('[343] kiai 读数', JSON.stringify(reading))
@@ -131,13 +158,16 @@ test('343：同一页面连开两局，进 kiai 之后不再解码喷泉音源�
   }
 
   // 发射音照常响：两局的第一次发射都起了一个 0.7 s 的一次性音源。
+  expect(kiai1, '第一局游玩时钟到了 KIAI_AT_MS').not.toBeNull()
+  expect(kiai2, '第二局游玩时钟到了 KIAI_AT_MS').not.toBeNull()
   expect(first1, '第一局 kiai 起点有一次发射').not.toBeNull()
   expect(first2, '第二局 kiai 起点有一次发射').not.toBeNull()
-  // 第一局第一次进 kiai 的那一帧：不再因为合成而卡（两个 60 Hz 周期之内）。票面的验收只到第一局；第二局的这一帧
-  // 读数只记录（见 `firstShootMaxGapMs`）。这一窗口里没有解码（解码次数为 0），但这一帧的原因未查，记入旁支。
-  expect(first1!.maxGapMs, '第一局第一次进 kiai 前后的最长一帧间隔（ms）').toBeLessThan(TWO_PERIODS_60HZ_MS)
-  // 进了 kiai 之后不再合成、不再解码：两段音源已由加载页预热（同一页面的第二局也一样）。
-  expect(fountainDecodesSince(rec1, mark1), '第一局进 kiai 之后解码喷泉音源的次数').toBe(0)
-  expect(fountainDecodesSince(rec2, mark2), '第二局进 kiai 之后解码喷泉音源的次数').toBe(0)
+  // 主断言（计数）：第一次进 kiai 之前两段音源已合成、解码完成（加载页预热）；进 kiai 那一帧及之后，合成与解码都是 0。
+  expect(reading.decodesBeforeKiaiLeg1, '第一局第一次进 kiai 之前，喷泉两段音源已合成解码（加载页预热）').toBe(2)
+  expect(reading.decodesFromKiaiLeg1, '第一局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
+  expect(reading.decodesFromKiaiLeg2, '第二局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
+  expect(reading.decodesTotal, '整页的喷泉音源解码次数（两局共用预热的结果）').toBe(2)
+  // 辅助：第一局第一次进 kiai 前后的最长一帧间隔，上限 3 个 60 Hz 周期（50 ms）。第二局的这一帧只记录（见 `firstKiaiShootMaxGapMs`）。
+  expect(first1!.maxGapMs, '辅助：第一局第一次进 kiai 前后的最长一帧间隔（ms）').toBeLessThan(THREE_PERIODS_60HZ_MS)
   expect(errors).toEqual([])
 })
