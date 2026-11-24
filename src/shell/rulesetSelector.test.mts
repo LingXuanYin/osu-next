@@ -3,8 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RULESET_DESCRIPTION, rulesetHotkey } from './rulesetSelector.ts'
-import * as selector from './rulesetSelector.ts'
+import { RULESET_DESCRIPTION, rulesetHotkey, rulesetDisabledFor, rulesetLineLeftPx } from './rulesetSelector.ts'
 
 test('悬停标题与官方 Ruleset.Description 一致（OsuRuleset.cs:255、TaikoRuleset.cs:195、CatchRuleset.cs:174、ManiaRuleset.cs:312）', () => {
   assert.deepEqual(RULESET_DESCRIPTION, { osu: 'osu!', taiko: 'osu!taiko', catch: 'osu!catch', mania: 'osu!mania' })
@@ -33,13 +32,13 @@ test('AltGr（Ctrl+Alt）与输入法组字中的数字键不算快捷键，交�
 })
 
 test('线的左边 = 第 i 个按钮中心减半条线宽（40·i + 11，单位 s1），由 s1 算，不量 DOM', () => {
-  assert.equal(selector.rulesetLineLeftPx(0, 1), 11)
-  assert.equal(selector.rulesetLineLeftPx(3, 2), 2 * (40 * 3 + 11))
-  assert.equal(selector.rulesetLineLeftPx(1, 1.40625), 1.40625 * 51)
+  assert.equal(rulesetLineLeftPx(0, 1), 11)
+  assert.equal(rulesetLineLeftPx(3, 2), 2 * (40 * 3 + 11))
+  assert.equal(rulesetLineLeftPx(1, 1.40625), 1.40625 * 51)
 })
 
 test('禁用的屏是游玩（加载与游玩两个相位）和结算页；选歌、主菜单、Intro 不禁用', () => {
-  assert.equal(selector.rulesetDisabledFor('play'), true)
-  assert.equal(selector.rulesetDisabledFor('results'), true)
-  for (const screen of ['intro', 'menu', 'select']) assert.equal(selector.rulesetDisabledFor(screen), false)
+  assert.equal(rulesetDisabledFor('play'), true)
+  assert.equal(rulesetDisabledFor('results'), true)
+  for (const screen of ['intro', 'menu', 'select']) assert.equal(rulesetDisabledFor(screen), false)
 })
