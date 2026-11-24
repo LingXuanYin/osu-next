@@ -400,6 +400,13 @@ test('TestLegacyDefaultsPreserved: 空文件解析成默认值而不是抛异常
   }
 })
 
+test('341：LetterboxInBreaks 按官方 ParseInt(...) == 1 读：1 为真，0 为假（LegacyBeatmapDecoder.cs:280-281）', () => {
+  for (const [value, expected] of [['1', true], ['0', false]] as const) {
+    const beatmap = parseBeatmap(`osu file format v14\n\n[General]\nLetterboxInBreaks: ${value}\n`, { applyOffsets: false, onWarning: () => {} })
+    assert.equal(beatmap.general.letterboxInBreaks, expected, `LetterboxInBreaks: ${value}`)
+  }
+})
+
 test('TestUndefinedApproachRateInheritsOverallDifficulty', () => {
   const beatmap = parseFixture('undefined-approach-rate.osu', false)
   assert.equal(beatmap.difficulty.approachRate, 1)
