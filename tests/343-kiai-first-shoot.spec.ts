@@ -125,7 +125,8 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
   await waitTrackAtLeast(page, KIAI_AT_MS + 1200)
   const rec1 = await readRecording343(page)
   const kiai1 = kiaiMoment(rec1, mark1)
-  const first1 = kiai1 === null ? null : firstShootFrame(rec1, kiai1)
+  // 发射只在 kiai 里出现：从本局开头找第一次。不从「进 kiai 那一帧」开始找：发射与游玩时钟的采样差几十毫秒，可能落在那一帧之前。
+  const first1 = firstShootFrame(rec1, mark1)
 
   // 第二局：暂停菜单的「重开」，每局新建一个游玩屏（与第一局同一页面）。等新一局的时钟从头走起，再等它过 kiai。
   await page.keyboard.press('Escape')
@@ -138,7 +139,7 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
   await waitTrackAtLeast(page, KIAI_AT_MS + 1200)
   const rec2 = await readRecording343(page)
   const kiai2 = kiaiMoment(rec2, mark2)
-  const first2 = kiai2 === null ? null : firstShootFrame(rec2, kiai2)
+  const first2 = firstShootFrame(rec2, mark2)
 
   // rec2 是同一个页面从头录到第二局读完的记录（rec1 是第一局读完时的快照）。
   const reading = {
@@ -146,7 +147,11 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
     decodesFromKiaiLeg1: kiai1 === null ? null : fountainDecodesFrom(rec1, kiai1),
     decodesFromKiaiLeg2: kiai2 === null ? null : fountainDecodesFrom(rec2, kiai2),
     decodesTotal: fountainDecodesFrom(rec2, 0),
-    firstKiaiShootMaxGapMs: [first1?.maxGapMs ?? null, first2?.maxGapMs ?? null],
+    shootMinusKiaiMs: [
+      first1 !== null && kiai1 !== null ? Math.round(first1.shootAt - kiai1) : null,
+      first2 !== null && kiai2 !== null ? Math.round(first2.shootAt - kiai2) : null,
+    ],
+    firstShootMaxGapMs: [first1?.maxGapMs ?? null, first2?.maxGapMs ?? null],
     threePeriods60HzMs: THREE_PERIODS_60HZ_MS,
   }
   test.info().annotations.push({ type: '343-kiai-first-shoot', description: JSON.stringify(reading) })
@@ -167,7 +172,9 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
   expect(reading.decodesFromKiaiLeg1, '第一局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
   expect(reading.decodesFromKiaiLeg2, '第二局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
   expect(reading.decodesTotal, '整页的喷泉音源解码次数（两局共用预热的结果）').toBe(2)
-  // 辅助：第一局第一次进 kiai 前后的最长一帧间隔，上限 3 个 60 Hz 周期（50 ms）。第二局的这一帧只记录（见 `firstKiaiShootMaxGapMs`）。
+  // 第一次发射确实是进 kiai 时的那一次（前后 500 ms 之内）：读数里的 `shootMinusKiaiMs`。
+  expect(Math.abs(first1!.shootAt - kiai1!), '第一局的第一次发射在进 kiai 那一帧前后 500 ms 之内').toBeLessThan(500)
+  // 辅助：第一局第一次进 kiai 前后的最长一帧间隔，上限 3 个 60 Hz 周期（50 ms）。第二局的这一帧只记录（见 `firstShootMaxGapMs`）。
   expect(first1!.maxGapMs, '辅助：第一局第一次进 kiai 前后的最长一帧间隔（ms）').toBeLessThan(THREE_PERIODS_60HZ_MS)
   expect(errors).toEqual([])
 })
