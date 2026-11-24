@@ -1,4 +1,4 @@
-// 342：判定误差条的成对读数。mania 7K 密集合成谱，不开 tracing，`clean` 档：只在页面里记 rAF 时间戳与 rAF 回调里的 JS 耗时。
+// 342：判定误差条的成对读数。mania 7K 密集合成谱，不开 tracing，`clean` 档：只在页面里记 rAF 时间戳与 rAF 回调里的 JS 耗时；另在同一个测量窗口前后各读一次 CDP `Performance.getMetrics`，相减得到主线程忙碌时间（TaskDuration）。
 // 合成谱在本文件里生成（不用社区谱），分 5 段密度、每段 10 秒，走真实按键路径（keydown / keyup 发到 window，节奏跟谱面时间走），不用 autoplay。
 // 变体：base（正常画面）；nem（整个误差条 `display:none`，即诊断里「隐藏误差线」的上限，每一批里当对照，用来看机器这一刻的负载）。
 // 每轮写一份 JSON 到 OW_ARTIFACT_DIR（`pd-<变体>-r<轮>.json`），控制台打一行摘要。断言只有「页面不报错」，读数不断言。
@@ -263,16 +263,22 @@ async function runOne(page: Page, variant: 'base' | 'nem', round: number): Promi
   })
   // 等到 A 段开头前约 0.5 秒再开始记
   await page.waitForFunction((lead) => ((window as any).__owGameplayTrackTimeMs?.() ?? 0) > lead - 600, LEAD, { timeout: 30000 })
-  await page.evaluate(() => {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Performance.enable')
+  const metricsOf = async (): Promise<Record<string, number>> =>
+    Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
+  const m0 = await metricsOf()
+  const wall0 = await page.evaluate(() => {
     const w = window as any
     w.__pd.on = true
     w.__pd.lastHits = w.__owGameplayRuleset?.()?.scoreProcessor?.hitEvents?.length ?? 0
+    return performance.now()
   })
   await page.waitForFunction((end) => ((window as any).__owGameplayTrackTimeMs?.() ?? 0) > end || !document.querySelector('[data-testid="playfield-stage"]'), LEAD + SECTIONS * SEC_MS + 100, {
     timeout: SECTIONS * SEC_MS + 60000,
     polling: 500,
   })
-  const { frames, errors, score } = await page.evaluate(() => {
+  const { frames, errors, score, wall1 } = await page.evaluate(() => {
     const w = window as any
     w.__pd.on = false
     clearInterval(w.__pdTimer)
@@ -282,8 +288,19 @@ async function runOne(page: Page, variant: 'base' | 'nem', round: number): Promi
       frames: w.__pd.frames as number[][],
       errors: w.__pd.errors as string[],
       score: st ? { judged: st.judgedCount, total: st.totalCount, acc: st.accuracy, combo: st.combo, highest: st.highestCombo } : null,
+      wall1: performance.now(),
     }
   })
+  const m1 = await metricsOf()
+  // 秒 → 毫秒；busy 是这一窗口里主线程任务占墙钟的比例（TaskDuration 含所有主线程任务：脚本、样式、布局、绘制提交等）。
+  const busy = {
+    wallMs: wall1 - wall0,
+    taskMs: (m1.TaskDuration! - m0.TaskDuration!) * 1000,
+    scriptMs: (m1.ScriptDuration! - m0.ScriptDuration!) * 1000,
+    styleMs: (m1.RecalcStyleDuration! - m0.RecalcStyleDuration!) * 1000,
+    layoutMs: (m1.LayoutDuration! - m0.LayoutDuration!) * 1000,
+  }
+  await cdp.detach()
   const t0 = frames.length ? frames[0]![0]! : 0
   const res = {
     scenario: scn.id,
@@ -295,10 +312,24 @@ async function runOne(page: Page, variant: 'base' | 'nem', round: number): Promi
     score,
     errors,
     clean: summarizeClean(frames, scn),
+    busy,
     raw: frames.map((f) => [+(f[0]! - t0).toFixed(2), +f[1]!.toFixed(1), +f[2]!.toFixed(2), f[3]]),
   }
   fs.writeFileSync(path.join(OUT, `pd-${scn.id}-${variant}-r${round}.json`), JSON.stringify(res))
-  console.log('[342-perf]', JSON.stringify({ variant, round, renderer, score, errors: errors.length, period: res.clean.periodMs, sec: res.clean.sections.map((s) => [s.droppedPct, s.rafJsMean]) }))
+  console.log(
+    '[342-perf]',
+    JSON.stringify({
+      variant,
+      round,
+      renderer,
+      score,
+      errors: errors.length,
+      period: res.clean.periodMs,
+      busyPct: +((busy.taskMs / busy.wallMs) * 100).toFixed(2),
+      busy: { scriptPct: +((busy.scriptMs / busy.wallMs) * 100).toFixed(2), stylePct: +((busy.styleMs / busy.wallMs) * 100).toFixed(2), layoutPct: +((busy.layoutMs / busy.wallMs) * 100).toFixed(2) },
+      sec: res.clean.sections.map((s) => [s.droppedPct, s.rafJsMean]),
+    }),
+  )
   expect(errors, '页面不应报错').toEqual([])
 }
 
