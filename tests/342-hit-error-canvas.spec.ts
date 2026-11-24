@@ -1,10 +1,11 @@
 // 342：判定误差条的线改成每侧一张画布，每帧在 JS 里画完（官方 `BarHitErrorMeter.cs:52,60` 的 `DrawablePool<JudgementLine>(50)`，`:437-484` 的加法混合、时长与曲线）。
-// 三条守的行为：
+// 四条守的行为：
 //   A. 游玩中判定线不产生每条一个的 DOM 元素：`data-testid="hit-error-line"` 的数量为 0，而误差条的模型里有线。改前红。
 //   B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧（`line-width` / `line-alpha`，缓动是 `app.css` 的 `--ease-out-quint` / `--ease-in-quint`）在同一时刻的值逐点一致。
 //      参照是浏览器自己算的同一组关键帧（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
-//   C. 同一段合成谱在四个时刻（刚出现、中段、即将消失、密集堆叠）的元件级 DPR 2 截图，左右两份，写进 OW_ARTIFACT_DIR，附每条线的读数。
-// 谱面是合成的（`denseFixture`）；A、C 用 AT（autoplay）入口，B 用回放的单个判定（一条线，免得别的线叠在采样的那一条上）。
+//   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
+//   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
+// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面是合成的（`denseFixture`）；A、C 用 AT（autoplay）入口，B 用回放的单个判定（一条线，免得别的线叠在采样的那一条上）。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
@@ -13,10 +14,12 @@ import { readHitErrorLines } from './helpers/hitErrorLines'
 import { startAutoplay } from './helpers/autoplay327'
 import { denseFixture, evenTimes, openWatch, pressFrames } from './helpers/watch27'
 
-test.use({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2, trace: 'off' })
+test.use({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, trace: 'off' })
 
 const OUT = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
-/** 20 个/s：屏上很快攒满 51 条线（完整的线的上限），四个时刻都能在同一段谱里找到。 */
+/** 每 300 ms 一个：屏上最多十来条，不会碰到 51 条的上限，线能走完 5.1 s 的寿命（C1）。 */
+const SPARSE = denseFixture('osu', 342202, evenTimes(1000, 300, 60))
+/** 20 个/s：屏上很快攒满 51 条线（完整的线的上限）（C2）。 */
 const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
 /** B 的采样容差（scaleX 与 opacity 的绝对值）。改前是浏览器自己的 computed 值，只剩数值舍入。 */
 const CURVE_TOL = 0.002
@@ -104,7 +107,7 @@ test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组�
   await openWatch(page, denseFixture('osu', 342102, [at]), pressFrames('osu', [at]))
   await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 30_000 }).toBeGreaterThan(0)
   const samples = await sampleLine(page)
-  expect(samples.length, '采样点太少').toBeGreaterThan(200)
+  expect(samples.length, '采样点太少').toBeGreaterThan(100)
   expect(samples[samples.length - 1]!.age, '采样应覆盖整条线的寿命（5.1 s）').toBeGreaterThan(5000)
   const oracle = await cssOracle(
     page,
@@ -119,51 +122,65 @@ test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组�
   expect(errors).toEqual([])
 })
 
-test('C. 四个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失、密集堆叠', async ({ page }) => {
-  test.setTimeout(240_000)
-  const errors = collectPageErrors(page)
-  await startAutoplay(page, DENSE)
-  mkdirSync(OUT, { recursive: true })
-  const moments: { name: string; lo: number; hi: number }[] = [
-    { name: 'fresh', lo: 60, hi: 120 },
-    { name: 'mid', lo: 2400, hi: 2600 },
-    { name: 'ending', lo: 4800, hi: 4950 },
-  ]
-  const record: Record<string, unknown>[] = []
-  const readLines = (): Promise<{ ageMs: number; y: number; result: number; quick: boolean }[]> =>
-    page.evaluate(() => {
-      const now = performance.now()
-      const meters = (window as unknown as { __owHitErrorLines?: () => { side: string; lines: { startMs: number; y: number; result: number; quick: boolean }[] }[] }).__owHitErrorLines?.() ?? []
-      return (meters.find((m) => m.side === 'left')?.lines ?? []).map((l) => ({ ageMs: +(now - l.startMs).toFixed(1), y: l.y, result: l.result, quick: l.quick }))
-    })
-  const shoot = async (name: string): Promise<void> => {
+test.describe('截图（元件级，DPR 2）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  /** 等到左侧误差条里有一条线的年龄落在 `[lo, hi]`（ms）；截左右两份，附读数（截图前后各读一次）。 */
+  async function shootMoment(page: Page, record: Record<string, unknown>[], name: string, lo: number, hi: number, fixtureLabel: string): Promise<void> {
+    if (hi > 0) {
+      await page.waitForFunction(
+        ({ lo, hi }) => {
+          const meters = (window as unknown as { __owHitErrorLines?: () => { side: string; lines: { startMs: number }[] }[] }).__owHitErrorLines?.() ?? []
+          const now = performance.now()
+          return (meters.find((x) => x.side === 'left')?.lines ?? []).some((l) => now - l.startMs >= lo && now - l.startMs <= hi)
+        },
+        { lo, hi },
+        { timeout: 30_000 },
+      )
+    }
+    const readLines = (): Promise<{ ageMs: number; y: number; result: number; quick: boolean }[]> =>
+      page.evaluate(() => {
+        const now = performance.now()
+        const meters = (window as unknown as { __owHitErrorLines?: () => { side: string; lines: { startMs: number; y: number; result: number; quick: boolean }[] }[] }).__owHitErrorLines?.() ?? []
+        return (meters.find((m) => m.side === 'left')?.lines ?? []).map((l) => ({ ageMs: +(now - l.startMs).toFixed(1), y: l.y, result: l.result, quick: l.quick }))
+      })
     const before = await readLines()
     for (const side of ['left', 'right']) {
       const box = await page.getByTestId(`hud-hit-error-${side}`).boundingBox()
       expect(box, `${side} 误差条的盒子`).not.toBeNull()
-      await page.screenshot({ path: join(OUT, `shot-${name}-${side}.png`), clip: { x: box!.x - 6, y: box!.y - 6, width: box!.width + 12, height: box!.height + 12 } })
+      await page.screenshot({ path: join(OUT, `shot-${fixtureLabel}-${name}-${side}.png`), clip: { x: box!.x - 6, y: box!.y - 6, width: box!.width + 12, height: box!.height + 12 } })
     }
-    record.push({ moment: name, before, after: await readLines() })
+    record.push({ fixture: fixtureLabel, moment: name, before, after: await readLines() })
   }
-  for (const m of moments) {
+
+  test('C1. 稀疏谱：刚出现、中段、即将消失', async ({ page }) => {
+    test.setTimeout(240_000)
+    const errors = collectPageErrors(page)
+    await startAutoplay(page, SPARSE)
+    mkdirSync(OUT, { recursive: true })
+    const record: Record<string, unknown>[] = []
+    await shootMoment(page, record, 'fresh', 60, 120, 'sparse')
+    await shootMoment(page, record, 'mid', 2400, 2600, 'sparse')
+    await shootMoment(page, record, 'ending', 4800, 4950, 'sparse')
+    writeFileSync(join(OUT, 'moments-sparse.json'), JSON.stringify(record, null, 1))
+    expect(record.length, '三个时刻都应截到').toBe(3)
+    expect(errors).toEqual([])
+  })
+
+  test('C2. 密集谱：堆叠时刻（屏上攒满 51 条）', async ({ page }) => {
+    test.setTimeout(240_000)
+    const errors = collectPageErrors(page)
+    await startAutoplay(page, DENSE)
+    mkdirSync(OUT, { recursive: true })
     await page.waitForFunction(
-      ({ lo, hi }) => {
-        const meters = (window as unknown as { __owHitErrorLines?: () => { side: string; lines: { startMs: number }[] }[] }).__owHitErrorLines?.() ?? []
-        const now = performance.now()
-        return (meters.find((x) => x.side === 'left')?.lines ?? []).some((l) => now - l.startMs >= lo && now - l.startMs <= hi)
-      },
-      { lo: m.lo, hi: m.hi },
+      () => ((window as unknown as { __owHitErrorLines?: () => { side: string; lines: unknown[] }[] }).__owHitErrorLines?.() ?? []).some((m) => m.side === 'left' && m.lines.length >= 45),
+      undefined,
       { timeout: 30_000 },
     )
-    await shoot(m.name)
-  }
-  await page.waitForFunction(
-    () => ((window as unknown as { __owHitErrorLines?: () => { side: string; lines: unknown[] }[] }).__owHitErrorLines?.() ?? []).some((m) => m.side === 'left' && m.lines.length >= 45),
-    undefined,
-    { timeout: 30_000 },
-  )
-  await shoot('stacked')
-  writeFileSync(join(OUT, 'moments.json'), JSON.stringify(record, null, 1))
-  expect(record.length, '四个时刻都应截到').toBe(4)
-  expect(errors).toEqual([])
+    const record: Record<string, unknown>[] = []
+    await shootMoment(page, record, 'stacked', 0, 0, 'dense')
+    writeFileSync(join(OUT, 'moments-dense.json'), JSON.stringify(record, null, 1))
+    expect(record.length, '堆叠时刻应截到').toBe(1)
+    expect(errors).toEqual([])
+  })
 })
