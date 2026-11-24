@@ -130,7 +130,24 @@ test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) 
   const page = await ctx.newPage()
   const errors = collectPageErrors(page)
   await startAutoplay(page, FIXTURE)
-  await pageWait(page, 1500)
+  // 原值：`await pageWait(page, 1500)`，自动游玩开始后固定等 1.5 s 才开窗。
+  // 新值：等误差条的入场动画（`meter-grow`、`marker-scale`，见 `HitErrorMeter.svelte`）都跑完，并且没有还在跑的有限动画，再开窗。
+  // 理由：窗口压在入场动画上时，悬停监测把 transform / scale 当成在动（`hoverWatch.ts` 的 PAINT_ONLY_PROPS 不含它们），每帧调一次 getAnimations，计数超过阈值。
+  // 条件用动画自己的状态，不用固定延时。无限动画（如 triangles 的时钟）不算：悬停监测本来就不把 `iterations === Infinity` 的动画当在动。
+  await page.waitForFunction(
+    () => {
+      const anims = document.getAnimations()
+      const entry = anims.filter((a) => /-(meter-grow|marker-scale)$/.test((a as CSSAnimation).animationName ?? ''))
+      const finiteRunning = anims.some((a) => {
+        if (a.playState !== 'running' && a.playState !== 'pending') return false
+        const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity
+        return typeof end === 'number' && Number.isFinite(end)
+      })
+      return entry.length > 0 && entry.every((a) => a.playState === 'finished') && !finiteRunning
+    },
+    null,
+    { timeout: 30_000, polling: 50 },
+  )
   await page.evaluate(() => {
     const counts = { anim: 0, frames: 0 }
     ;(window as unknown as { __ow327: typeof counts }).__ow327 = counts
