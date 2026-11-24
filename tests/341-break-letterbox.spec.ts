@@ -131,18 +131,33 @@ async function stageShot(page: Page, name: string): Promise<{ png: ReturnType<ty
   return { png: decodePng(buf), height: box!.height }
 }
 
-/** 中线那一列从上、从下连续的近黑像素行数（截图像素）。 */
-function blackBands(png: ReturnType<typeof decodePng>): { top: number; bottom: number } {
+/**
+ * 中线那一列上、下两条黑边的边缘（截图像素）：`topEnd` 是上黑边的下缘，`bottomStart` 是下黑边的上缘。
+ * 上缘从顶部找第一段近黑再往下量，顶部可能压着一两行 DOM 细线，跳过它；下缘从中线往下找第一个近黑行，
+ * 不从底部量——底部的进度条是 DOM，压在下黑边上。没有黑边时 `topEnd` 为 0，`bottomStart` 为图高。
+ */
+function blackBandEdges(png: ReturnType<typeof decodePng>): { topEnd: number; bottomStart: number } {
   const x = Math.floor(png.width / 2)
+  const half = Math.floor(png.height / 2)
   const black = (y: number): boolean => {
     const [r, g, b] = png.getPixel(x, y)
     return r <= BLACK_MAX && g <= BLACK_MAX && b <= BLACK_MAX
   }
-  let top = 0
-  while (top < png.height && black(top)) top++
-  let bottom = 0
-  while (bottom < png.height && black(png.height - 1 - bottom)) bottom++
-  return { top, bottom }
+  let first = 0
+  while (first < half && !black(first)) first++
+  let topEnd = 0
+  if (first < half) {
+    topEnd = first
+    while (topEnd < png.height && black(topEnd)) topEnd++
+  }
+  let bottomStart = png.height
+  for (let y = half; y < png.height; y++) {
+    if (black(y)) {
+      bottomStart = y
+      break
+    }
+  }
+  return { topEnd, bottomStart }
 }
 
 test('341 标志开：休息段中间，游玩区上下各一段 12.5% 高的黑边，黑边节点不透明度为 1', async ({ page }) => {
@@ -158,10 +173,10 @@ test('341 标志开：休息段中间，游玩区上下各一段 12.5% 高的黑
 
   const { png, height } = await stageShot(page, 'A01-break-mid-on.png')
   const scale = png.height / height
-  const band = blackBands(png)
-  const want = png.height * BAR_RATIO
-  expect(Math.abs(band.top - want), `上黑边 ${band.top} px，期望 ${want.toFixed(1)} px`).toBeLessThanOrEqual(2 * scale)
-  expect(Math.abs(band.bottom - want), `下黑边 ${band.bottom} px，期望 ${want.toFixed(1)} px`).toBeLessThanOrEqual(2 * scale)
+  const edges = blackBandEdges(png)
+  const bar = png.height * BAR_RATIO
+  expect(Math.abs(edges.topEnd - bar), `上黑边下缘在 ${edges.topEnd} px，期望 ${bar.toFixed(1)} px`).toBeLessThanOrEqual(2 * scale)
+  expect(Math.abs(png.height - edges.bottomStart - bar), `下黑边上缘在 ${edges.bottomStart} px，期望 ${(png.height - bar).toFixed(1)} px`).toBeLessThanOrEqual(2 * scale)
   expect(errors).toEqual([])
 })
 
@@ -209,6 +224,6 @@ test('341 标志为 0：休息段中间没有黑边节点，游玩区上下带�
 
   expect(await readLetterbox(page), '标志为 0：没有黑边节点').toBeNull()
   const { png } = await stageShot(page, 'A02-break-mid-off.png')
-  expect(blackBands(png)).toEqual({ top: 0, bottom: 0 })
+  expect(blackBandEdges(png), '没有黑边：上缘没有近黑行，下缘在图底').toEqual({ topEnd: 0, bottomStart: png.height })
   expect(errors).toEqual([])
 })
