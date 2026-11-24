@@ -5,6 +5,7 @@ import { gotoSongSelect } from './navigation'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { closeSongSelectMods, openSongSelectMods } from './songSelect43d'
 import { importWatchFixture, playState, readScore, type WatchFixture } from './watch27'
+import { readHitErrorLines } from './hitErrorLines'
 
 /** 导入谱面，勾 AT（`mod-chip-at`，`SongSelect.svelte` 按 mod 的 acronym 生成），开始，等到 playing。 */
 export async function startAutoplay(page: Page, f: WatchFixture): Promise<void> {
@@ -30,18 +31,14 @@ export async function pauseBeforeFirstJudgement(page: Page): Promise<void> {
 export interface HitMeterReading {
   /** 左侧误差条的平均箭头（`data-y`，4 位小数：DOM 里的精度）。 */
   readonly avgY: string | null
-  /** 左侧误差条的线（不含快淡中的线）：`data-result` 与 `data-y`，按 DOM 顺序（即创建顺序）。 */
-  readonly lines: readonly (readonly [string, string])[]
+  /** 左侧误差条的线（不含快淡中的线）：判定与 `y`（4 位小数，同平均箭头的精度），按创建顺序。 */
+  readonly lines: readonly (readonly [number, number])[]
 }
 
 export async function readHitMeter(page: Page): Promise<HitMeterReading> {
-  return page.evaluate(() => {
-    const avg = document.querySelector<HTMLElement>('[data-testid="hud-hit-error-left-average"]')
-    const lines = [...document.querySelectorAll<HTMLElement>('[data-testid="hud-hit-error-left-lines"] [data-testid="hit-error-line"]:not(.quick)')].map(
-      (el) => [el.getAttribute('data-result') ?? '', el.getAttribute('data-y') ?? ''] as const,
-    )
-    return { avgY: avg?.getAttribute('data-y') ?? null, lines }
-  })
+  const lines = (await readHitErrorLines(page, 'left')).filter((l) => !l.quick).map((l) => [l.result, Number(l.y.toFixed(4))] as const)
+  const avgY = await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="hud-hit-error-left-average"]')?.getAttribute('data-y') ?? null)
+  return { avgY, lines }
 }
 
 /** 等 `ms` 毫秒（页内计时，不占 Node 侧）。 */

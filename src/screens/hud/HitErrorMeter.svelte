@@ -13,6 +13,7 @@
   import { HitResult } from '../../scoring/hitResult.ts'
   import { colourBarSpecs, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
+  import { registerHitErrorLinesReader } from './hitErrorLinesHook.ts'
 
   interface Props {
     /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
@@ -37,6 +38,11 @@
   const markerColour = $derived(`var(${judgementColourVar(windows.at(-1)?.result ?? HitResult.Great)})`)
   const averageY = $derived(relativePosition(average, maxWindowMs(windows)))
   const u = (n: number): string => `calc(var(--hud-u) * ${n})`
+
+  // 342：测试钩子（只读，读的是模型的线，不读 DOM）；`window.__owHitErrorLines()` 汇总每份误差条的读数。
+  $effect(() =>
+    registerHitErrorLinesReader(side, () => lines.map((line) => ({ id: line.id, result: line.result, y: line.y, quick: line.endMs - line.startMs < FULL_MS }))),
+  )
 </script>
 
 <div

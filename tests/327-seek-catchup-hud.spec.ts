@@ -1,5 +1,5 @@
 // 327：快进追帧期间压掉每帧的额外开销。守的是票面 Acceptance 的行为，五条：
-//   A. 追帧中误差条不建线（DOM 里没有 `hit-error-line`），追上那一帧才补建。改前红。
+//   A. 追帧中误差条不建线（`__owHitErrorLines` 的读数里没有线），追上那一帧才补建。改前红。
 //   B. 追上后误差条的线（条数、顺序、平均箭头）与一次追完（`__owRequestSeek`）逐项一致，计分与判定计数一致；往回跳到 0 后线清空、计分回到开局。
 //      改前改后都要过（改前就能跑，证明这一条不依赖改动）。
 //   C. 稳态游玩 2 s 内 `document.getAnimations()` 的调用次数远低于每帧一次（悬停检测不再每帧扫判定线的动画）。改前红。
@@ -34,7 +34,7 @@ async function seekByProgress(page: Page, timeMs: number): Promise<void> {
   await page.mouse.click(at.x, at.y)
 }
 
-/** 每个 rAF 记一次：`behind` 是音轨减 playfield（谱面毫秒），`lines` 是 DOM 里误差条线的数量（两侧合计）。 */
+/** 每个 rAF 记一次：`behind` 是音轨减 playfield（谱面毫秒），`lines` 是误差条线的数量（两侧合计，读 `__owHitErrorLines`）。 */
 function sampleCatchUp(page: Page, jumpedPastMs: number, settleFrames: number): Promise<{ behind: number; lines: number }[]> {
   return page.evaluate(
     ({ jumpedPastMs, settleFrames }) =>
@@ -43,7 +43,8 @@ function sampleCatchUp(page: Page, jumpedPastMs: number, settleFrames: number): 
         let settled = 0
         const frame = (): void => {
           const p = (window as unknown as { __owWatchProbe: () => { trackTimeMs: number; playfieldTimeMs: number } }).__owWatchProbe()
-          out.push({ behind: p.trackTimeMs - p.playfieldTimeMs, lines: document.querySelectorAll('[data-testid="hit-error-line"]').length })
+          const meters = (window as unknown as { __owHitErrorLines?: () => { lines: unknown[] }[] }).__owHitErrorLines?.() ?? []
+          out.push({ behind: p.trackTimeMs - p.playfieldTimeMs, lines: meters.reduce((n, m) => n + m.lines.length, 0) })
           if (p.trackTimeMs > jumpedPastMs && p.playfieldTimeMs === p.trackTimeMs) settled++
           if (settled >= settleFrames || out.length > 5000) resolve(out)
           else requestAnimationFrame(frame)
@@ -115,7 +116,7 @@ test('B. 追上后误差条与一次追完一致；计分一致；往回跳到 0
   const split = await runSeekVariant(browser, 'drag', null)
   const oneShot = await runSeekVariant(browser, 'hook', split.targetMs)
   expect(split.hit.lines.length, '追上后屏上的完整线条数（上限 51）').toBe(CAP_LINES)
-  expect(split.hit.lines, '线的顺序与内容（data-result、data-y）').toEqual(oneShot.hit.lines)
+  expect(split.hit.lines, '线的顺序与内容（判定、y）').toEqual(oneShot.hit.lines)
   expect(split.hit.avgY, '平均箭头（data-y，4 位小数）').toBe(oneShot.hit.avgY)
   expect({ ...split.score, health: 0 }).toEqual({ ...oneShot.score, health: 0 })
   expect(split.score.health).toBeCloseTo(oneShot.score.health, 9)
