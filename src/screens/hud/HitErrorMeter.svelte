@@ -60,7 +60,7 @@
     let v = colours.get(name)
     if (v === undefined) {
       v = getComputedStyle(el).getPropertyValue(name).trim()
-      if (v !== '') colours.set(name, v)
+      colours.set(name, v)
     }
     return v
   }
