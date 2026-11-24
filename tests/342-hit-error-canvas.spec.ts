@@ -5,14 +5,14 @@
 //      参照是浏览器自己算的同一组关键帧（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
 //   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
-// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面是合成的（`denseFixture`）；A、C 用 AT（autoplay）入口，B 用回放的单个判定（一条线，免得别的线叠在采样的那一条上）。
+// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面是合成的（`denseFixture`），都走 AT（autoplay）入口；B 的谱里只有一个物件，屏上只有一条线。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readHitErrorLines } from './helpers/hitErrorLines'
 import { startAutoplay } from './helpers/autoplay327'
-import { denseFixture, evenTimes, openWatch, pressFrames } from './helpers/watch27'
+import { denseFixture, evenTimes } from './helpers/watch27'
 
 test.use({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, trace: 'off' })
 
@@ -31,7 +31,7 @@ interface Sample {
   readonly o: number
 }
 
-/** 量一条线（画面上的，左侧误差条的第一条）：rAF 逐帧，直到它结束。`s` 是 `scaleX()` 的 computed 值（`matrix(s, 0, 0, 1, 0, 0)`，恒等时是 `none`）。 */
+/** 量一条线（画面上的，左侧误差条里最早的那条）：rAF 逐帧，直到它的元素被拿掉。`s` 是 `scaleX()` 的 computed 值（`matrix(s, 0, 0, 1, 0, 0)`，恒等时是 `none`）。 */
 function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
     const scale = (m: string): number => {
@@ -40,10 +40,11 @@ function sampleLine(page: Page): Promise<Sample[]> {
       return v ? Number(v[1]) : NaN
     }
     return new Promise<{ age: number; s: number; o: number }[]>((resolve) => {
+      const el = document.querySelector<HTMLElement>('[data-testid="hud-hit-error-left-lines"] [data-testid="hit-error-line"]')
+      if (!el) return resolve([])
       const out: { age: number; s: number; o: number }[] = []
       const frame = (): void => {
-        const el = document.querySelector<HTMLElement>('[data-testid="hud-hit-error-left-lines"] [data-testid="hit-error-line"]')
-        if (!el) return resolve(out)
+        if (!el.isConnected) return resolve(out)
         const anim = el.getAnimations().find((a) => (a as CSSAnimation).animationName?.endsWith('line-width'))
         if (anim) {
           const cs = getComputedStyle(el)
@@ -103,12 +104,12 @@ test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里
 test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧在同一时刻的值一致', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
-  const at = 2000
-  await openWatch(page, denseFixture('osu', 342102, [at]), pressFrames('osu', [at]))
-  await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  // 一个判定（AT 入口，谱里只有这一个物件）：屏上就一条线，采样的不会被别的线叠上。
+  await startAutoplay(page, denseFixture('osu', 342102, [2000]))
+  await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 60_000 }).toBeGreaterThan(0)
   const samples = await sampleLine(page)
-  expect(samples.length, '采样点太少').toBeGreaterThan(100)
-  expect(samples[samples.length - 1]!.age, '采样应覆盖整条线的寿命（5.1 s）').toBeGreaterThan(5000)
+  expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
+  expect(samples[samples.length - 1]!.age, `采样应覆盖整条线的寿命（5.1 s），实际到 ${samples[samples.length - 1]!.age} ms`).toBeGreaterThan(5000)
   const oracle = await cssOracle(
     page,
     samples.map((s) => s.age),
