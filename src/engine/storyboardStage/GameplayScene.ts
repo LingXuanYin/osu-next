@@ -421,7 +421,7 @@ export class GameplayScene {
 
   /**
    * 341：黑边的几何：上下各一块全宽、高 `0.125 × height` 的黑矩形（本地坐标，与 `contentRoot` 同一个坐标系）。
-   * 官方 `Height = letterbox_height` 是相对父级的高（`LetterboxOverlay.cs:33-41`、`:49-57`），所以这里跟着屏高走。
+   * 官方 `Height = letterbox_height` 是相对父级的高（`LetterboxOverlay.cs:32-47`，两个 `Box`），所以这里跟着屏高走。
    */
   #sizeLetterbox(width: number, height: number): void {
     const lb = this.#letterbox
