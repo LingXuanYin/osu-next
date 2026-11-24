@@ -10,6 +10,8 @@ export interface HitErrorLineRead {
   /** 创建与结束的时刻（`performance.now()`）。 */
   readonly startMs: number
   readonly endMs: number
+  /** 线的中心在画布上的纵坐标（CSS 像素，画布顶为 0）：渲染器量的，不是测试自己算的。 */
+  readonly centreYPx: number
 }
 
 /** 某一侧（`left` / `right` / `legacy` / `json<n>` / `playfield`）当前模型里的线。 */

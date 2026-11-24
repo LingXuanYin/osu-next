@@ -3,9 +3,10 @@
 //   A. 游玩中判定线不产生每条一个的 DOM 元素：`data-testid="hit-error-line"` 的数量为 0，而误差条的模型里有线。改前红。
 //   B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧（`line-width` / `line-alpha`，缓动是 `app.css` 的 `--ease-out-quint` / `--ease-in-quint`）在同一时刻的值逐点一致。
 //      参照是浏览器自己算的同一组关键帧（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
+//      画布上量的是像素（DPR 2）：线中心那一行，α 峰值就是透明度，α 积分换成覆盖宽度，再除以列宽就是 `scaleX`；改前（DOM）量的是 computed 值。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
 //   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
-// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面是合成的（`denseFixture`），都走 AT（autoplay）入口；B 的谱里只有一个物件，屏上只有一条线。
+// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面都是合成的：A、C 走 AT（autoplay）入口；B 是普通游玩，谱里有两个物件（2000 ms 的那个被采样，9000 ms 的那个让局面撑到采样结束）。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
@@ -13,6 +14,11 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { readHitErrorLines } from './helpers/hitErrorLines'
 import { startAutoplay } from './helpers/autoplay327'
 import { denseFixture, evenTimes } from './helpers/watch27'
+import { buildOsz17b } from './helpers/osu17b-fixtures'
+import { gotoSongSelect } from './helpers/navigation'
+import { closeSongSelectMods } from './helpers/songSelect43d'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { waitForGameplayPlaying } from './helpers/gameplayReady'
 
 test.use({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, trace: 'off' })
 
@@ -21,37 +27,59 @@ const OUT = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
 const SPARSE = denseFixture('osu', 342202, evenTimes(1000, 300, 60))
 /** 20 个/s：屏上很快攒满 51 条线（完整的线的上限）（C2）。 */
 const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
-/** B 的采样容差（scaleX 与 opacity 的绝对值）。改前是浏览器自己的 computed 值，只剩数值舍入。 */
-const CURVE_TOL = 0.002
+/**
+ * B 的采样容差（scaleX 与 opacity 的绝对值）。画布上量的是像素：α 按 8 位量化（1/255 ≈ 0.004），覆盖宽度按 AA 积分（DPR 2 下端点误差约 0.1%）。
+ * 改前量的是 CSS computed 值（那一次的读数写在报告里）。
+ */
+const CURVE_TOL = 0.01
 
 interface Sample {
-  /** 这条线的年龄（ms）：DOM 时是 `line-width` 动画的 `currentTime`。 */
+  /** 这条线的年龄（ms）：画布时是上次画的那一帧的 `drawnAtMs` 减去线的 `startMs`；DOM 时是 `line-width` 动画的 `currentTime`。 */
   readonly age: number
   readonly s: number
   readonly o: number
 }
 
-/** 量一条线（画面上的，左侧误差条里最早的那条）：rAF 逐帧，直到它的元素被拿掉。`s` 是 `scaleX()` 的 computed 值（`matrix(s, 0, 0, 1, 0, 0)`，恒等时是 `none`）。 */
+/**
+ * 量画面上的一条线（左侧误差条里最早的那条）：先逐帧等它出现，出现后逐帧记，直到它从模型里被拿掉（约 5.1 s）。
+ * 画布上量的是真画出来的像素：线中心那一行，α 峰值就是透明度，α 积分除以峰值（得到设备像素宽）再除以 DPR 与列宽，就是 `scaleX`。
+ * 年龄取画布上次画的那一帧（钩子的 `drawnAtMs`）减去线的 `startMs`；读像素和读这个时刻在同一段同步代码里，两者指的是同一次绘制。
+ */
 function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
-    const scale = (m: string): number => {
-      if (m === 'none') return 1
-      const v = /matrix\(([^,)]+)/.exec(m)
-      return v ? Number(v[1]) : NaN
-    }
+    type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number }[] }
+    const meter = (): Meter | undefined => (window as unknown as { __owHitErrorLines?: () => Meter[] }).__owHitErrorLines?.().find((m) => m.side === 'left')
     return new Promise<{ age: number; s: number; o: number }[]>((resolve) => {
-      const el = document.querySelector<HTMLElement>('[data-testid="hud-hit-error-left-lines"] [data-testid="hit-error-line"]')
-      if (!el) return resolve([])
       const out: { age: number; s: number; o: number }[] = []
+      const started = performance.now()
+      let id: number | undefined
       const frame = (): void => {
-        if (!el.isConnected) return resolve(out)
-        const anim = el.getAnimations().find((a) => (a as CSSAnimation).animationName?.endsWith('line-width'))
-        if (anim) {
-          const cs = getComputedStyle(el)
-          out.push({ age: Number(anim.currentTime), s: scale(cs.transform), o: Number(cs.opacity) })
+        const m = meter()
+        if (id === undefined) {
+          const first = m?.lines[0]
+          if (first) id = first.id
+          else if (performance.now() - started > 60_000) return resolve(out)
+          else return void requestAnimationFrame(frame)
         }
-        if (out.length > 0 && out[out.length - 1]!.age > 5300) return resolve(out)
-        if (out.length > 2000) return resolve(out)
+        const line = m?.lines.find((l) => l.id === id)
+        const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="hud-hit-error-left-canvas"]')
+        const ctx = canvas?.getContext('2d')
+        if (!m || !line || !canvas || !ctx) return resolve(out)
+        const perCssY = canvas.height / m.cssHeight
+        const perCssX = canvas.width / m.cssWidth
+        const row = Math.min(canvas.height - 1, Math.max(0, Math.round(line.centreYPx * perCssY)))
+        const px = ctx.getImageData(0, row, canvas.width, 1).data
+        let peak = 0
+        let sum = 0
+        for (let x = 0; x < canvas.width; x++) {
+          const a = px[x * 4 + 3]! / 255
+          if (a > peak) peak = a
+          sum += a
+        }
+        const widthCss = peak > 0 ? sum / peak / perCssX : 0
+        const age = m.drawnAtMs - line.startMs
+        out.push({ age, s: widthCss / m.cssWidth, o: peak })
+        if (age > 5300 || out.length > 2000) return resolve(out)
         requestAnimationFrame(frame)
       }
       requestAnimationFrame(frame)
@@ -101,26 +129,112 @@ test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里
   expect(errors).toEqual([])
 })
 
-test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧在同一时刻的值一致', async ({ page }) => {
-  test.setTimeout(180_000)
-  const errors = collectPageErrors(page)
-  // 一个判定（AT 入口，谱里只有这一个物件）：屏上就一条线，采样的不会被别的线叠上。
-  await startAutoplay(page, denseFixture('osu', 342102, [2000]))
-  await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 60_000 }).toBeGreaterThan(0)
-  const samples = await sampleLine(page)
-  expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
-  expect(samples[samples.length - 1]!.age, `采样应覆盖整条线的寿命（5.1 s），实际到 ${samples[samples.length - 1]!.age} ms`).toBeGreaterThan(5000)
-  const oracle = await cssOracle(
-    page,
-    samples.map((s) => s.age),
-  )
-  const dS = Math.max(...samples.map((s, i) => Math.abs(s.s - oracle[i]!.s)))
-  const dO = Math.max(...samples.map((s, i) => Math.abs(s.o - oracle[i]!.o)))
-  mkdirSync(OUT, { recursive: true })
-  writeFileSync(join(OUT, 'motion-curve.json'), JSON.stringify({ tol: CURVE_TOL, maxScaleDiff: dS, maxAlphaDiff: dO, samples, oracle }))
-  expect(dS, `宽度（scaleX）与 CSS 关键帧的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
-  expect(dO, `透明度与 CSS 关键帧的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
-  expect(errors).toEqual([])
+/** B 的谱：mania 4K，两个物件都在第 0 列：2000 ms 的被采样；9000 ms 的让局面撑过采样的 7.3 s（否则结束后画面换成结算，线被清掉）。 */
+const SINGLE_NOTE = {
+  id: 'single342',
+  audioMs: 12_000,
+  text: `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 3
+
+[Metadata]
+Title:synthetic single note
+TitleUnicode:synthetic
+Artist:synthetic
+ArtistUnicode:synthetic
+Creator:synthetic
+Version:4K
+Tags:
+BeatmapID:0
+BeatmapSetID:342902
+
+[Difficulty]
+HPDrainRate:0
+CircleSize:4
+OverallDifficulty:8
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,1,100,1,0
+
+[HitObjects]
+64,192,2000,1,0,0:0:0:0:
+64,192,9000,1,0,0:0:0:0:
+`,
+}
+
+/** 按谱面时刻发按键（钩子只在帧上更新，帧间按墙钟外推）；同 `342-hit-error-perf` 的输入。 */
+async function pressKeysAt(page: Page, presses: readonly { t: number; end: number; code: string }[]): Promise<void> {
+  await page.evaluate((list) => {
+    const w = window as unknown as { __owGameplayTrackTimeMs?: () => number }
+    const ev = (type: string, code: string) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
+    let i = 0
+    let lastRaw = NaN
+    let lastRawAt = 0
+    const held: { end: number; code: string }[] = []
+    setInterval(() => {
+      const raw = w.__owGameplayTrackTimeMs?.()
+      if (typeof raw !== 'number') return
+      const nowP = performance.now()
+      if (raw !== lastRaw) {
+        lastRaw = raw
+        lastRawAt = nowP
+      }
+      const T = raw + (nowP - lastRawAt)
+      for (let h = held.length - 1; h >= 0; h--)
+        if (T >= held[h]!.end) {
+          ev('keyup', held[h]!.code)
+          held.splice(h, 1)
+        }
+      while (i < list.length && T >= list[i]!.t - 4) {
+        const p = list[i++]!
+        ev('keydown', p.code)
+        held.push({ end: p.end, code: p.code })
+      }
+    }, 2)
+  }, [...presses])
+}
+
+test.describe('曲线（DPR 2）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧在同一时刻的值一致', async ({ page }) => {
+    test.setTimeout(180_000)
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles({ name: `${SINGLE_NOTE.id}.osz`, mimeType: 'application/octet-stream', buffer: buildOsz17b(SINGLE_NOTE.text, `${SINGLE_NOTE.id}.osu`, SINGLE_NOTE.audioMs) })
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
+    await closeSongSelectMods(page)
+    await page.getByTestId('start-difficulty').first().click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 40_000 })
+    await waitForGameplayPlaying(page)
+    // 先开始逐帧记，再按键：线一出现就在记，年龄从 0 起（淡入的 100 ms 也量到）。
+    const sampling = sampleLine(page)
+    await pressKeysAt(page, [
+      { t: 2000, end: 2040, code: 'KeyD' },
+      { t: 9000, end: 9040, code: 'KeyD' },
+    ])
+    const samples = await sampling
+    expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
+    expect(samples[0]!.age, `第一个采样应在线刚出现时（${samples[0]!.age} ms）`).toBeLessThan(100)
+    expect(samples[samples.length - 1]!.age, `采样应覆盖整条线的寿命（5.1 s），实际到 ${samples[samples.length - 1]!.age} ms`).toBeGreaterThan(5000)
+    const oracle = await cssOracle(
+      page,
+      samples.map((s) => s.age),
+    )
+    const dS = Math.max(...samples.map((s, i) => Math.abs(s.s - oracle[i]!.s)))
+    const dO = Math.max(...samples.map((s, i) => Math.abs(s.o - oracle[i]!.o)))
+    mkdirSync(OUT, { recursive: true })
+    writeFileSync(join(OUT, 'motion-curve.json'), JSON.stringify({ tol: CURVE_TOL, maxScaleDiff: dS, maxAlphaDiff: dO, samples, oracle }))
+    expect(dS, `宽度（scaleX）与 CSS 关键帧的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    expect(dO, `透明度与 CSS 关键帧的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    expect(errors).toEqual([])
+  })
 })
 
 test.describe('截图（元件级，DPR 2）', () => {

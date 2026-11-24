@@ -4,7 +4,7 @@
   // 盒子：外边距 2 + 内层高 200 / 宽 22（箭头列 8 + 色条列 14）= 26 × 204（`hudLayout.ts` 的 `HIT_ERROR`）。
   // 色条：各档判定窗按「窗 ÷ 最大窗」堆叠（先大后小，小的在上），早的一半向上、晚的一半向下，宽 2；第一条（最大窗）末尾 20% 渐隐。出现时高度 0 → 1，800 ms OutQuint（`:183-184`）。
   // 中心标记：圆（8，最高档的颜色）+ 小圆（4，该色变暗 30%），出现 500 ms 淡入 + 1000 ms OutElasticHalf 缩放（`:230-246`、`:283-286`）。
-  // 判定线：宽 14（`:50`）、粗 4（`:31`）、圆头、加法混合（`:449`）；位置 = 相对偏差；0.6 透明度、淡入 100 ms 后淡出 5000 ms，宽度同时 0 → 1 → 0（`:468-484`）。
+  // 判定线：宽 14（`:50`）、粗 4（`:31`）、圆头、加法混合（`:449`）；位置 = 相对偏差；0.6 透明度、淡入 100 ms 后淡出 5000 ms，宽度同时 0 → 1 → 0（`:468-484`）。342：每侧一张画布，每帧在 JS 里画完（曲线见 `hitErrorLineCurves.ts`）。
   // 平均箭头：移到浮动平均所在位置，800 ms OutQuint；出现时延迟 450 ms，250 ms 淡入并由宽 0 展开（`:195-202`、`:431-432`）。
   // 标签：兔（早）在上方 10、龟（晚）在下方 10，14 × 14，不随镜像翻转（`UprightAspectMaintainingContainer`，`:137-150`、`:293-313`）；图标自绘。
   // 镜像：右边那份整体 scale(−1, 1)（由 `placementStyle` 给出），标签与箭头上的翻转在这里抵回。
@@ -14,6 +14,7 @@
   import { colourBarSpecs, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import { registerHitErrorLinesReader } from './hitErrorLinesHook.ts'
+  import { lineLookInto, type LineLook } from './hitErrorLineCurves.ts'
 
   interface Props {
     /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
@@ -39,11 +40,132 @@
   const averageY = $derived(relativePosition(average, maxWindowMs(windows)))
   const u = (n: number): string => `calc(var(--hud-u) * ${n})`
 
-  // 342：测试钩子（只读，读的是模型的线，不读 DOM）；`window.__owHitErrorLines()` 汇总每份误差条的读数。
+  // 342：判定线画在每侧一张画布上（原来是每条线一个 DOM 元素 + CSS 动画）。每帧在 JS 里把所有线一起画完；没有线还没结束时不画。
+  // 几何照原来的盒子：线宽 = 列宽（14 单位）、粗 4 单位、圆头；中心的纵坐标 = (2 + y × 200) 单位，画布比列高每边多 2 单位，列顶、列底的线画得全。
+  // 画布 `mix-blend-mode: plus-lighter` 与原来每条线的 DOM 混合一致；画布内部用 `lighter` 把重叠的线相加。
+  const LINE_WIDTH_U = HIT_ERROR.columnWidth
+  const LINE_THICKNESS_U = 4
+  const EDGE_U = LINE_THICKNESS_U / 2
+  const COLUMN_U = HIT_ERROR.barHeight
+
+  let canvas: HTMLCanvasElement | undefined
+  let cssW = 0
+  let cssH = 0
+  let frameId = 0
+  let drawnAt = 0
+  let hasInk = false
+  const look: LineLook = { scaleX: 0, alpha: 0 }
+  const colours = new Map<string, string>()
+
+  /** 线的中心在画布上的纵坐标（CSS 像素，画布顶为 0）。 */
+  function centreY(y: number, u: number): number {
+    return (EDGE_U + y * COLUMN_U) * u
+  }
+
+  function kick(): void {
+    if (frameId === 0) frameId = requestAnimationFrame(tick)
+  }
+
+  function tick(now: number): void {
+    frameId = 0
+    if (draw(now)) frameId = requestAnimationFrame(tick)
+  }
+
+  /** 画一帧；返回还有没有线没结束（还要接着画）。 */
+  function draw(now: number): boolean {
+    const c = canvas
+    if (!c || cssW <= 0 || cssH <= 0) return false
+    const dpr = window.devicePixelRatio || 1
+    const bw = Math.max(1, Math.round(cssW * dpr))
+    const bh = Math.max(1, Math.round(cssH * dpr))
+    // 尺寸跟随容器、按设备像素比建：设 width / height 会清空画布，所以只在变了的时候设。
+    if (c.width !== bw || c.height !== bh) {
+      c.width = bw
+      c.height = bh
+      hasInk = false
+    }
+    const ctx = c.getContext('2d')
+    if (!ctx) return false
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    if (hasInk) ctx.clearRect(0, 0, bw, bh)
+    hasInk = false
+    drawnAt = now
+    const u = cssW / LINE_WIDTH_U
+    const kx = bw / cssW
+    const ky = bh / cssH
+    const cx = cssW / 2
+    const half = EDGE_U * u
+    const style = getComputedStyle(c)
+    colours.clear()
+    ctx.globalCompositeOperation = 'lighter'
+    let alive = false
+    for (const line of lines) {
+      if (now < line.endMs) alive = true
+      lineLookInto(look, now, line.startMs, line.endMs)
+      if (look.alpha <= 0 || look.scaleX <= 0) continue
+      const name = judgementColourVar(line.result)
+      let colour = colours.get(name)
+      if (colour === undefined) {
+        colour = style.getPropertyValue(name).trim()
+        colours.set(name, colour)
+      }
+      ctx.globalAlpha = look.alpha
+      ctx.fillStyle = colour
+      // 原点在线的中心，宽度乘 scaleX（与 CSS 的 `transform: scaleX` 绕中心一样）；圆角的横向半径也跟着压扁。
+      ctx.setTransform(kx * look.scaleX, 0, 0, ky, kx * cx, ky * centreY(line.y, u))
+      ctx.beginPath()
+      ctx.roundRect(-cssW / 2, -half, cssW, 2 * half, half)
+      ctx.fill()
+      hasInk = true
+    }
+    ctx.globalAlpha = 1
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    return alive
+  }
+
+  // 依赖 lines：ArgonHud 每次换一个新数组，就接着画。
+  $effect(() => {
+    void lines
+    kick()
+  })
+
+  // 尺寸取布局盒（ResizeObserver 的 contentRect，不含变换：legacy 的旋转、列的入场缩放都不影响它）。
+  $effect(() => {
+    const c = canvas
+    if (!c) return
+    const ro = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]!.contentRect
+      cssW = box.width
+      cssH = box.height
+      kick()
+    })
+    ro.observe(c)
+    return () => {
+      ro.disconnect()
+      if (frameId !== 0) cancelAnimationFrame(frameId)
+      frameId = 0
+    }
+  })
+
+  // 342：测试钩子（只读）：读的是模型的线与画布上次画的时刻，不读 DOM；`window.__owHitErrorLines()` 汇总每份误差条的读数。
   $effect(() =>
-    registerHitErrorLinesReader(side, () =>
-      lines.map((line) => ({ id: line.id, result: line.result, y: line.y, quick: line.endMs - line.startMs < FULL_MS, startMs: line.startMs, endMs: line.endMs })),
-    ),
+    registerHitErrorLinesReader(side, () => {
+      const u = cssW / LINE_WIDTH_U
+      return {
+        lines: lines.map((line) => ({
+          id: line.id,
+          result: line.result,
+          y: line.y,
+          quick: line.endMs - line.startMs < FULL_MS,
+          startMs: line.startMs,
+          endMs: line.endMs,
+          centreYPx: centreY(line.y, u),
+        })),
+        drawnAtMs: drawnAt,
+        cssWidth: cssW,
+        cssHeight: cssH,
+      }
+    }),
   )
 </script>
 
@@ -70,17 +192,7 @@
         {/each}
       </div>
       <div class="lines" data-testid={`hud-hit-error-${side}-lines`}>
-        {#each lines as line (line.id)}
-          <span
-            class="line"
-            class:quick={line.endMs - line.startMs < FULL_MS}
-            data-testid="hit-error-line"
-            data-y={line.y.toFixed(4)}
-            data-result={line.result}
-            style:top={`${line.y * 100}%`}
-            style:--hud-meter-colour={`var(${judgementColourVar(line.result)})`}
-          ></span>
-        {/each}
+        <canvas class="judgements" data-testid={`hud-hit-error-${side}-canvas`} aria-hidden="true" bind:this={canvas}></canvas>
       </div>
       <span class="marker behind" style:--hud-meter-colour={markerColour} style:--hud-elastic={ELASTIC_HALF}></span>
       <span class="marker front" style:--hud-meter-colour={markerColour} style:--hud-elastic={ELASTIC_HALF}></span>
@@ -172,62 +284,15 @@
     pointer-events: none;
   }
 
-  /* 判定线：宽 14、粗 4、加法混合；`translate(-50%, -50%)` 对应 Origin Centre。淡入 100 ms 后淡出 5000 ms；宽度 0 → 1（100 ms OutQuint）→ 0（5000 ms InQuint）。 */
-  .line {
+  /* 判定线画在这张画布上（342，`hitErrorLineCurves.ts` 算曲线）：比列高每边多 2 单位，线的中心可以落在列顶、列底。加法混合，同原来每条线的 `plus-lighter`。 */
+  .judgements {
     position: absolute;
-    left: 50%;
+    left: 0;
+    top: calc(var(--hud-u) * -2);
     width: 100%;
-    height: calc(var(--hud-u) * 4);
-    margin-top: calc(var(--hud-u) * -2);
-    margin-left: -50%;
-    border-radius: 999px;
-    background: var(--hud-meter-colour);
+    height: calc(100% + var(--hud-u) * 4);
+    pointer-events: none;
     mix-blend-mode: plus-lighter;
-    opacity: 0;
-    animation:
-      line-width 5100ms linear both,
-      line-alpha 5100ms linear both;
-  }
-
-  .line.quick {
-    animation: line-quick 100ms linear both;
-  }
-
-  @keyframes line-width {
-    0% {
-      transform: scaleX(0);
-      animation-timing-function: var(--ease-out-quint);
-    }
-    1.9608% {
-      transform: scaleX(1);
-      animation-timing-function: var(--ease-in-quint);
-    }
-    100% {
-      transform: scaleX(0);
-    }
-  }
-
-  @keyframes line-alpha {
-    0% {
-      opacity: 0;
-      animation-timing-function: var(--ease-out-quint);
-    }
-    1.9608% {
-      opacity: 0.6;
-      animation-timing-function: linear;
-    }
-    100% {
-      opacity: 0;
-    }
-  }
-
-  @keyframes line-quick {
-    from {
-      opacity: 0.6;
-    }
-    to {
-      opacity: 0;
-    }
   }
 
   .marker {
