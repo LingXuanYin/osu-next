@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { gotoSongSelect } from './helpers/navigation'
 import { frames, globalSettled } from './helpers/songSelect43m'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
-import { outQuint } from '../src/design/officialEasing.ts'
-import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { selectOption } from './helpers/dropdown'
+import { outQuint } from '../src/design/officialEasing.ts'
+import { starColour } from '../src/screens/songSelectStarColour.ts'
+import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { setPanel } from './helpers/songSelect43o'
 import { collectPageErrors } from './helpers/pageErrors'
 
@@ -343,4 +344,47 @@ test('斜切按钮按下回弹：预设弹层的保存按钮（mod-preset-submit
   await expect(page.getByTestId('mod-preset-submit')).toBeEnabled()
   await expectShearedPress(page, '[data-testid="mod-preset-submit"]')
   expect(errors).toEqual([])
+})
+
+// ── 5：按难度分组时组标题用这一档的星级色（官方 osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:152-156：边框 = 星级色，底 = 星级色的 Darken(1f)，即一半亮度）
+
+/** 页内执行：把一个 CSS 颜色规范化成 computed 的 rgb() 串，用来和 getComputedStyle 的结果逐字比较。 */
+function normaliseColourInPage(css: string): string {
+  const probe = document.createElement('div')
+  probe.style.color = css
+  document.body.append(probe)
+  const computed = getComputedStyle(probe).color
+  probe.remove()
+  return computed
+}
+
+test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('按难度分组：组标题的边框与底色用这一档的星级色（底减半），其他分组不动', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '340-polish.osz', mimeType: 'application/octet-stream', buffer: fixture() })
+    await expect(setPanel(page, SET_TITLE).first()).toBeVisible({ timeout: 20_000 })
+    await selectOption(page.getByTestId('group-select'), 'difficulty')
+    const header = page.getByTestId('group-header').first()
+    await expect(header).toBeVisible({ timeout: 20_000 })
+    await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header.png') })
+    // 分组键以档的下界开头（与界面语言无关）；档色取下界的星级色，与官方 ForStarDifficulty(starNumber) 同一个思路。
+    const tier = parseFloat((await header.getAttribute('data-group-key')) ?? '')
+    expect(Number.isFinite(tier)).toBe(true)
+    const expected = await page.evaluate(normaliseColourInPage, starColour(tier))
+    // 底色：`contentBackground.Colour = ratingColour.Darken(1f)`，framework 的 Darken 是 RGB 乘 1/(1+1)，即 sRGB 减半 = `color-mix(in srgb, … 50%, black)`。
+    const expectedSurface = await page.evaluate(normaliseColourInPage, `color-mix(in srgb, ${starColour(tier)} 50%, black)`)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expected)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
+
+    // 其他分组不动：按艺术家分组时，边框与底色都不是星级色。
+    await selectOption(page.getByTestId('group-select'), 'artist')
+    const artistHeader = page.getByTestId('group-header').first()
+    await expect(artistHeader).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).borderBottomColor)).not.toBe(expected)
+    await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(expectedSurface)
+    expect(errors).toEqual([])
+  })
 })
