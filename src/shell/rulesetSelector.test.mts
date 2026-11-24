@@ -32,6 +32,12 @@ test('AltGr（Ctrl+Alt）与输入法组字中的数字键不算快捷键，交�
   assert.deepEqual(rulesetHotkey('Digit2', { altKey: false, altGraph: false, composing: false }), { mode: 'taiko' })
 })
 
+test('线的左边 = 第 i 个按钮中心减半条线宽（40·i + 11，单位 s1），由 s1 算，不量 DOM', () => {
+  assert.equal(selector.rulesetLineLeftPx(0, 1), 11)
+  assert.equal(selector.rulesetLineLeftPx(3, 2), 2 * (40 * 3 + 11))
+  assert.equal(selector.rulesetLineLeftPx(1, 1.40625), 1.40625 * 51)
+})
+
 test('禁用的屏是游玩（加载与游玩两个相位）和结算页；选歌、主菜单、Intro 不禁用', () => {
   assert.equal(selector.rulesetDisabledFor('play'), true)
   assert.equal(selector.rulesetDisabledFor('results'), true)

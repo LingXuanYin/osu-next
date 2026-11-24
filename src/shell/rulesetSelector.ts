@@ -41,3 +41,15 @@ export function rulesetHotkey(code: string, mods: RulesetHotkeyModifiers = {}): 
 export function rulesetDisabledFor(screen: string): boolean {
   return screen === 'play' || screen === 'results'
 }
+
+/** 按钮宽与线宽（单位 s1，与 `Toolbar.svelte` 的 `.ruleset-btn`、`.ruleset-line` 的 CSS 一致）。组里按钮紧挨着，没有间距。 */
+export const RULESET_BUTTON_UNITS = 40
+export const RULESET_LINE_UNITS = 18
+
+/**
+ * 线的左边（px）：第 `index` 个按钮的中心减去半条线宽。`s1` 是此刻的单位（`screenUnits(w, h).s1`，与 CSS 的 `--s1` 同源）。
+ * 不量 DOM：量布局会在片头挂载的同一个任务里强制一次布局，片头的挂载时刻随之往后推（282）。
+ */
+export function rulesetLineLeftPx(index: number, s1: number): number {
+  return s1 * (RULESET_BUTTON_UNITS * index + (RULESET_BUTTON_UNITS - RULESET_LINE_UNITS) / 2)
+}

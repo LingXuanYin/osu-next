@@ -35,7 +35,8 @@
   import type { RulesetId } from '../beatmap/types.ts'
   import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
   import RulesetIcon from '../screens/RulesetIcon.svelte'
-  import { RULESET_DESCRIPTION, rulesetHotkey } from './rulesetSelector.ts'
+  import { RULESET_DESCRIPTION, rulesetHotkey, rulesetLineLeftPx } from './rulesetSelector.ts'
+  import { screenUnits } from '../design/screenUnits.ts'
   import { RULESET_SWITCH_DUCK_MS, subscribeRulesetSwitchSound } from './rulesetSwitchSound.ts'
   import { getSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -139,18 +140,14 @@
   // Ctrl+1–9（`:156-168`）在窗口上处理；游玩判定中（`blocked`）与禁用态（`rulesetDisabled`）不处理。
   // 热键：游玩判定中（`blocked`）与禁用态都不处理。样式与按钮只跟禁用态：Intro 等 `blocked` 的屏不灰（官方灰化只在 `Ruleset.Disabled` 时，`ToolbarRulesetSelector.cs:99-102`）。
   const rulesetHotkeyOff = $derived(rulesetDisabled || blocked)
-  let rulesetGroupEl: HTMLElement | null = $state(null)
   let rulesetLineEl: HTMLElement | null = $state(null)
-  const rulesetBtnEls: (HTMLButtonElement | null)[] = []
   let rulesetLinePlaced = false
 
+  /** 线的位置由 `s1` 算（按钮与线都是 s1 的倍数，组里没有间距），不量 DOM：量布局会在片头挂载的同一个任务里强制一次布局（282）。 */
   function moveRulesetLine(mode: RulesetId, animate: boolean): void {
-    const button = rulesetBtnEls[RULESET_IDS.indexOf(mode)]
-    if (!rulesetGroupEl || !rulesetLineEl || !button) return
-    const group = rulesetGroupEl.getBoundingClientRect()
-    const b = button.getBoundingClientRect()
-    const x = b.left - group.left + b.width / 2 - rulesetLineEl.getBoundingClientRect().width / 2
-    const to = `${x}px 0`
+    if (!rulesetLineEl) return
+    const s1 = screenUnits(window.innerWidth, window.innerHeight).s1
+    const to = `${rulesetLineLeftPx(RULESET_IDS.indexOf(mode), s1)}px 0`
     if (animate && rulesetLinePlaced) void tweenTo(rulesetLineEl, 'translate', to, 500, outElasticQuarter)
     else setProp(rulesetLineEl, 'translate', to)
     rulesetLinePlaced = true
@@ -560,15 +557,13 @@
       data-testid="toolbar-rulesets"
       role="group"
       aria-label={t(ShellStrings.toolbarRulesetsLabel)}
-      bind:this={rulesetGroupEl}
     >
-      {#each RULESET_IDS as mode, index (mode)}
+      {#each RULESET_IDS as mode (mode)}
         <div class="toolbar-item">
           <button
             type="button"
             class="toolbar-btn ruleset-btn"
             class:is-active={$globalRuleset === mode}
-            bind:this={rulesetBtnEls[index]}
             onclick={(e) => {
               flash(e.currentTarget)
               setGlobalRuleset(mode)
