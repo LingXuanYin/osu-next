@@ -14,6 +14,7 @@
 //   4. 过渡与动画：CSS 过渡 / 动画、Web Animations（Svelte 5 的 `transition:` 与代码里的 `animate()`）在跑、而且动的属性不全是绘制用的（颜色、不透明度、滤镜这类之外）时，
 //      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；目标是 inert 叶子的动画（判定线）不算；
 //   5. 窗口尺寸变化、任何容器滚动。
+//   不报的：标了 `data-hit-inert` 的根（组件自己声明：整棵子树都不能被点到、且脱离文档流）里面的增删、属性、动画与过渡（343）。这些变化不读样式，只做 `closest` 查询；根自己的属性照报。
 // 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后才问；变化只落在脱离文档流、自己与子树都不可点的祖先里面的（判定计数器、连击数字），只作废悬停、不问动画；没有登记任何提供者时（主菜单、选歌页）
 // 命中检测恒不做：观察者与事件监听都摘掉，登记第一个提供者时再挂上（`onProvidersPresence`）。
 // 已知的缝：对一个现成的元素直接 `element.animate()`、既不动 DOM 也不触发过渡 / 动画事件的 Web Animations，开头没有任何信号，到下一个信号
@@ -93,6 +94,25 @@ export function isOutOfFlowInert(style: { readonly pointerEvents: string; readon
  */
 export function isHitInertLeaf(el: { readonly childElementCount: number }, styleOf: () => { readonly pointerEvents: string; readonly position: string }): boolean {
   return el.childElementCount === 0 && isOutOfFlowInert(styleOf())
+}
+
+/**
+ * 343：组件自己声明的「整棵子树都不能被点到、且脱离文档流」的根（`data-hit-inert`）。标记的根的后代里的增删、属性、动画与过渡，
+ * 都不改变命中结果，直接不报，也不读样式（327 之前这些变化逐个都要 `getComputedStyle`：增删的节点、父元素、每个祖先）。
+ * 根自己的属性与动画照常判断（它的 `pointer-events` 一变，整棵子树就可能能被点到）。
+ * 标记是组件对自己的静态断言：子树里不得有 `pointer-events: auto`；`tests/343-hit-style-reads.spec.ts` 在游玩中用真实的 computed style 守这一条。
+ */
+export const HIT_INERT_ATTRIBUTE = 'data-hit-inert'
+const HIT_INERT_SELECTOR = `[${HIT_INERT_ATTRIBUTE}]`
+
+/** 这个元素在一个标记的根里（自己是根，或它的后代）。只做 `closest` 查询，不读样式。子节点的增删用这一个。 */
+export function isInMarkedHitInert(el: { closest(selector: string): unknown }): boolean {
+  return el.closest(HIT_INERT_SELECTOR) !== null
+}
+
+/** 这个元素严格在一个标记的根里面（不含根自己）。属性与动画用这一个：根自己的变化照报。只做 `closest` 查询。 */
+export function isInsideMarkedHitInert(el: { readonly parentElement: { closest(selector: string): unknown } | null }): boolean {
+  return el.parentElement !== null && el.parentElement.closest(HIT_INERT_SELECTOR) !== null
 }
 
 /** `getKeyframes()` 每一帧都带的非属性键（关键帧偏移、缓动、合成方式）。`offset` 在这里是关键帧偏移，不是 `offset` 简写（运动路径）。 */
@@ -208,6 +228,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     let inert = true
     for (const node of r.addedNodes) {
       if (node instanceof Element) {
+        // 343：标记的根整棵都不能被点到，它挂上（或摘掉）不改变命中。
+        if (node.hasAttribute(HIT_INERT_ATTRIBUTE)) continue
         if (leafNow(node)) inertLeaves.add(node)
         else {
           inertLeaves.delete(node)
@@ -217,8 +239,9 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     }
     for (const node of r.removedNodes) {
       if (node instanceof Element) {
-        if (!inertLeaves.has(node) || !parentInert) inert = false
-        inertLeaves.delete(node)
+        const wasLeaf = inertLeaves.delete(node)
+        if (node.hasAttribute(HIT_INERT_ATTRIBUTE)) continue
+        if (!wasLeaf || !parentInert) inert = false
       } else if (!parentInert) inert = false
     }
     return inert
@@ -246,6 +269,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     let motion = false
     for (const r of records) {
       if (r.type === 'childList') {
+        // 343：标记的根里面的增删不报、不读样式。
+        if (r.target instanceof Element && isInMarkedHitInert(r.target)) continue
         if (!childListIsInert(r)) {
           hit = true
           if (!(r.target instanceof Element && confinedToHitInert(r.target))) motion = true
@@ -256,6 +281,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       const el = r.target
       const name = r.attributeName
       if (!(el instanceof Element) || name === null) continue
+      // 343：标记的根里面的属性变化不报；根自己的属性、标记属性本身的增删照报（组件撤掉标记，就得重新当成可能命中的区域）。
+      if (name !== HIT_INERT_ATTRIBUTE && isInsideMarkedHitInert(el)) continue
       if (inertLeaves.has(el)) {
         if (leafNow(el)) continue // 327：还是 inert 叶子的类名、样式变化不改变命中
         inertLeaves.delete(el)
@@ -279,6 +306,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
   /** 327：不影响命中的动画与事件不报（判断见 `isHitInertLeaf`）：它的起止不改变谁在指针下面。伪元素的事件照报。 */
   const onMotionEvent = (e: Event): void => {
     const pseudo = (e as { pseudoElement?: string }).pseudoElement
+    // 343：标记的根里面的动画与过渡不起运动（只看 closest，不读样式）。
+    if (e.target instanceof Element && isInsideMarkedHitInert(e.target)) return
     if (!pseudo && e.target instanceof Element && leafNow(e.target)) return
     // 327：过渡只动不改命中的属性（颜色、不透明度等）时不报；动画事件拿不到属性名，照报。
     if (e instanceof TransitionEvent && PAINT_ONLY_PROPS.has(e.propertyName)) return
@@ -325,7 +354,7 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
         return
       }
       const was = motionActive
-      motionActive = doc.getAnimations().some((a) => animationMovesHitArea(a, leafNow))
+      motionActive = doc.getAnimations().some((a) => animationMovesHitArea(a, (el) => isInsideMarkedHitInert(el) || leafNow(el)))
       // 在动：每帧报；刚跑完：再报一次，落在终态上。
       if (motionActive || was) target.invalidateHover()
     },

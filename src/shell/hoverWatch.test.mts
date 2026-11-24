@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, isHitInertLeaf, styleChangeAffectsHit } from './hoverWatch.ts'
+import { animationMovesHitArea, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -103,4 +103,24 @@ test('327 动画的属性：关键帧的非属性键不算属性；只动绘制�
     if (saved === undefined) delete g.KeyframeEffect
     else g.KeyframeEffect = saved
   }
+})
+
+// 343：组件声明的标记根（data-hit-inert）：只做 closest 查询，不读样式。
+test('343：标记的根（自己或后代）算在标记里；标记之外不算。只用 closest 查询，选择器固定为 [data-hit-inert]', () => {
+  const seen: string[] = []
+  const inside = { closest: (sel: string) => (seen.push(sel), {}) }
+  const outside = { closest: (sel: string) => (seen.push(sel), null) }
+  assert.equal(isInMarkedHitInert(inside), true)
+  assert.equal(isInMarkedHitInert(outside), false)
+  assert.deepEqual(seen, [`[${HIT_INERT_ATTRIBUTE}]`, `[${HIT_INERT_ATTRIBUTE}]`])
+  assert.equal(HIT_INERT_ATTRIBUTE, 'data-hit-inert')
+})
+
+test('343：严格在标记的根里面（不含根自己）：根自己的属性与动画照报，它的后代不照报', () => {
+  const root = { parentElement: null }
+  const child = { parentElement: { closest: (sel: string) => (sel === `[${HIT_INERT_ATTRIBUTE}]` ? {} : null) } }
+  const outsideChild = { parentElement: { closest: () => null } }
+  assert.equal(isInsideMarkedHitInert(root), false)
+  assert.equal(isInsideMarkedHitInert(child), true)
+  assert.equal(isInsideMarkedHitInert(outsideChild), false)
 })
