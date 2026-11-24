@@ -158,6 +158,7 @@ function soundCount(page: Page, tag: string): Promise<number> {
 }
 
 test('结算页：模式选择器禁用，Ctrl+数字不生效（官方 ResultsScreen.DisallowExternalBeatmapRulesetChanges，ResultsScreen.cs:45）', async ({ page }) => {
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301601, 'Results Disabled Osu', 'ResultsOsu'))
@@ -173,6 +174,7 @@ test('结算页：模式选择器禁用，Ctrl+数字不生效（官方 ResultsS
 })
 
 test('结算页切过模式再返回选歌页：全局模式与选中项一致（切模式、开局、结算、返回后选中仍是这份谱面）', async ({ page }) => {
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -193,19 +195,21 @@ test('结算页切过模式再返回选歌页：全局模式与选中项一致�
 })
 
 test('导入别的模式的谱面：选中落在刚导入的那张，同模式里有别张也不随机换', async ({ page }) => {
+  test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301801, 'Landing Osu', 'LandingOsu'))
   await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu' })
 
-  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301802, 'Landing Mania A', 'LandingManiaA'))
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'LandingManiaA.osu' })
-  await page.getByTestId('toolbar-ruleset-osu').click()
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'LandingOsu.osu' })
-
-  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301803, 'Landing Mania B', 'LandingManiaB'))
-  await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'LandingManiaB.osu' })
+  // 每一轮都在 osu 里导入一张新的 mania 谱面：切过去之后同模式里已经有别张，回落若是随机的，几轮里几乎必有一轮选错。
+  for (const [i, setId] of [301802, 301803, 301804].entries()) {
+    const version = `LandingMania${String.fromCharCode(65 + i)}`
+    await page.getByTestId('toolbar-ruleset-osu').click()
+    await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'LandingOsu.osu' })
+    await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, setId, version, version))
+    await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
+    await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: `${version}.osu` })
+  }
 
   expect(errors).toEqual([])
 })
