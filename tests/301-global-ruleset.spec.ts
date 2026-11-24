@@ -178,18 +178,19 @@ test('结算页切过模式再返回选歌页：全局模式与选中项一致�
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
-  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301701, 'Back Mania', 'BackMania'))
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+  // 夹具用 osu：mania 夹具不操作时会判失败、停在失败页，到不了结算（与「导入落点」用例的 mania 夹具不同，那里不开局）。
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301701, 'Back Osu', 'BackOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'BackOsu.osu' })
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(1, 301702, 'Back Taiko', 'BackTaiko'))
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
   await page.getByTestId('toolbar-ruleset-osu').click()
-  await expect.poll(() => selectionOf(page)).toBeNull()
-  await page.getByTestId('toolbar-ruleset-mania').click()
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'BackOsu.osu' })
 
-  await playToResults(page, 'BackMania')
+  await playToResults(page, 'BackOsu')
   await page.getByTestId('results-back').click()
-  await expect(difficultyRow(page, 'BackMania')).toBeVisible()
-  await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
-  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+  await expect(difficultyRow(page, 'BackOsu')).toBeVisible()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'BackOsu.osu' })
 
   expect(errors).toEqual([])
 })
