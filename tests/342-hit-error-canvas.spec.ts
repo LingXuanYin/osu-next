@@ -5,8 +5,9 @@
 //      参照是浏览器自己按这组关键帧算的值（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
 //      比的是墨迹：线中心那一行的 α 总和（α × 设备像素）对 α × scaleX × 设备宽；透明度比 α 峰值。画布量的是像素（DPR 2），改前量的是 computed 值换算成同一个墨迹。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
-//   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
-// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面都是合成的：A、C 走 AT（autoplay）入口；B 是普通游玩，谱里有两个物件（2000 ms 的那个被采样，9000 ms 的那个让局面撑到采样结束）。
+//   C2. 密集谱（20/s，两列交替）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
+//   C1、C2 是普通游玩，按键有意偏离音符 ±40 ms：线落在误差条的上下两侧，不被平均标记盖住（AT 的判定永远在 0 ms，线全压在中线上，截图里看不见）。
+// 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面都是合成的：A 走 AT（autoplay）入口；B、C 是普通游玩。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
@@ -23,19 +24,18 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 test.use({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, trace: 'off' })
 
 const OUT = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
-/** 每 300 ms 一个：屏上最多十来条，不会碰到 51 条的上限，线能走完 5.1 s 的寿命（C1）。 */
-const SPARSE = denseFixture('osu', 342202, evenTimes(1000, 300, 60))
-/** 20 个/s：屏上很快攒满 51 条线（完整的线的上限）（C2）。 */
-const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
 /** 透明度（computed opacity / α 峰值）与 scaleX（α ≥ 0.2 的点）的容差。 */
 const CURVE_TOL = 0.01
 /**
- * 墨迹的容差（α × 设备像素）：画布的 α 按 8 位取整，一行约 30 个像素，每个最多差 0.5/255，合计最多 0.06；这里取两倍余量。
- * 之所以不用「宽度 = 墨迹 / α 峰值」去比 scaleX：α 小的时候（末段）峰值只有一两级，换算出来的宽度只能到一个设备像素，那是量具的精度，不是曲线的偏差。
+ * 墨迹的容差（α × 设备像素）。画布的 α 按 8 位取整：一行约 30 个像素，每个最多差 0.5/255，合计约 0.06；
+ * 采样的那一行离线的中心最多差半个设备像素，两端的圆角在那一行少约 0.04；合计约 0.1，取 0.12。
+ * 不用「宽度 = 墨迹 / α 峰值」去比 scaleX：α 小的时候（末段）峰值只有一两级，换算出来的宽度只能到一个设备像素，那是量具的精度，不是曲线的偏差。
  */
 const INK_TOL = 0.12
 /** 参与 scaleX 比较的点：参照的透明度至少这么大（量具精度所限，见 INK_TOL）。 */
 const STRONG_ALPHA = 0.2
+/** 按键的按住时长（ms）：比相邻两次同一个键的间隔短，不叠住。 */
+const HOLD_MS = 15
 
 interface Sample {
   /** 这条线的年龄（ms）：画布时是上次画的那一帧的 `drawnAtMs` 减去线的 `startMs`；DOM 时是 `line-width` 动画的 `currentTime`。 */
@@ -136,32 +136,17 @@ function cssOracle(page: Page, ages: readonly number[]): Promise<{ values: { s: 
   }, [...ages])
 }
 
-test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里照常有', async ({ page }) => {
-  test.setTimeout(180_000)
-  const errors = collectPageErrors(page)
-  await startAutoplay(page, DENSE)
-  await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 30_000 }).toBeGreaterThan(0)
-  const counts = await page.evaluate(() => ({
-    domLines: document.querySelectorAll('[data-testid="hit-error-line"]').length,
-    modelLines: Number(document.querySelector('[data-testid="hud-hit-error-left"]')?.getAttribute('data-line-count') ?? 0),
-  }))
-  expect(counts.modelLines, '误差条的模型里应有线（否则下一条是空真）').toBeGreaterThan(0)
-  expect(counts.domLines, '游玩中判定线不应每条一个 DOM 元素（线画在画布上）').toBe(0)
-  expect(errors).toEqual([])
-})
-
-/** B 的谱：mania 4K，两个物件都在第 0 列：2000 ms 的被采样；9000 ms 的让局面撑过采样的 7.3 s（否则结束后画面换成结算，线被清掉）。 */
-const SINGLE_NOTE = {
-  id: 'single342',
-  audioMs: 12_000,
-  text: `osu file format v14
+/** 合成谱（mania 4K）：`times` 里每个时刻一个音符，`columns` 是对应的列（0 → D 键，1 → F 键）。 */
+function mapOf(id: string, times: readonly number[], columns: readonly number[], audioMs: number): { id: string; audioMs: number; text: string; keys: { t: number; col: number }[] } {
+  const objects = times.map((t, i) => `${64 + 128 * columns[i]!},192,${Math.round(t)},1,0,0:0:0:0:`).join('\n')
+  const text = `osu file format v14
 
 [General]
 AudioFilename: audio.wav
 Mode: 3
 
 [Metadata]
-Title:synthetic single note
+Title:synthetic 342
 TitleUnicode:synthetic
 Artist:synthetic
 ArtistUnicode:synthetic
@@ -169,7 +154,7 @@ Creator:synthetic
 Version:4K
 Tags:
 BeatmapID:0
-BeatmapSetID:342902
+BeatmapSetID:342900
 
 [Difficulty]
 HPDrainRate:0
@@ -183,12 +168,24 @@ SliderTickRate:1
 0,500,4,1,1,100,1,0
 
 [HitObjects]
-64,192,2000,1,0,0:0:0:0:
-64,192,9000,1,0,0:0:0:0:
-`,
+${objects}
+`
+  return { id, audioMs, text, keys: times.map((t, i) => ({ t, col: columns[i]! })) }
 }
 
-/** 按谱面时刻发按键（钩子只在帧上更新，帧间按墙钟外推）；同 `342-hit-error-perf` 的输入。 */
+/** 进普通游玩（同 B 的入口），等到游玩在跑。 */
+async function startNormalPlay(page: Page, map: { id: string; audioMs: number; text: string }): Promise<void> {
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: `${map.id}.osz`, mimeType: 'application/octet-stream', buffer: buildOsz17b(map.text, `${map.id}.osu`, map.audioMs) })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
+  await closeSongSelectMods(page)
+  await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
+  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 40_000 })
+  await waitForGameplayPlaying(page)
+}
+
+/** 按谱面时刻发按键（钩子只在帧上更新，帧间按墙钟外推）：每个音符在 `t + offsets[i]` 按下，按住 `HOLD_MS`。 */
 async function pressKeysAt(page: Page, presses: readonly { t: number; end: number; code: string }[]): Promise<void> {
   await page.evaluate((list) => {
     const w = window as unknown as { __owGameplayTrackTimeMs?: () => number }
@@ -220,26 +217,50 @@ async function pressKeysAt(page: Page, presses: readonly { t: number; end: numbe
   }, [...presses])
 }
 
+/** 把谱面的每个音符变成一次按键：按在 `t + offsets[i % offsets.length]`，按住 `HOLD_MS`；列 0 → D，列 1 → F。 */
+function pressesFor(map: { keys: { t: number; col: number }[] }, offsets: readonly number[]): { t: number; end: number; code: string }[] {
+  return map.keys.map((k, i) => {
+    const t = k.t + offsets[i % offsets.length]!
+    return { t, end: t + HOLD_MS, code: k.col === 0 ? 'KeyD' : 'KeyF' }
+  })
+}
+
+/** B 的谱：两个物件在第 0 列，2000 ms 的被采样；9000 ms 的让局面撑过采样的 7.3 s（否则结束后画面换成结算，线被清掉）。 */
+const SINGLE_NOTE = mapOf('single342', [2000, 9000], [0, 0], 12_000)
+/** C1 的谱：每 300 ms 一个，列 0；按键偏离 ±50 ms（见文件头）。 */
+const SPARSE_MAP = mapOf('sparse342', evenTimes(1000, 300, 60), new Array(60).fill(0), 20_000)
+const SPARSE_OFFSETS = [-50, 35, -25, 50, -35, 25]
+/** C2 的谱：20 个/s，两列交替（同一个键的间隔 100 ms）；按键偏离 −40..+40 ms。 */
+const DENSE_MAP = mapOf('dense342', evenTimes(1000, 50, 200), Array.from({ length: 200 }, (_, i) => i % 2), 14_000)
+const DENSE_OFFSETS = [-40, -20, 0, 20, 40, 20, 0, -20]
+
+/** A 的谱（AT 入口）：同 C 的密度，只为让误差条有线。 */
+const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
+
+test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里照常有', async ({ page }) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await startAutoplay(page, DENSE)
+  await expect.poll(async () => (await readHitErrorLines(page, 'left')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  const counts = await page.evaluate(() => ({
+    domLines: document.querySelectorAll('[data-testid="hit-error-line"]').length,
+    modelLines: Number(document.querySelector('[data-testid="hud-hit-error-left"]')?.getAttribute('data-line-count') ?? 0),
+  }))
+  expect(counts.modelLines, '误差条的模型里应有线（否则下一条是空真）').toBeGreaterThan(0)
+  expect(counts.domLines, '游玩中判定线不应每条一个 DOM 元素（线画在画布上）').toBe(0)
+  expect(errors).toEqual([])
+})
+
 test.describe('曲线（DPR 2）', () => {
   test.use({ deviceScaleFactor: 2 })
 
   test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧在同一时刻的值一致', async ({ page }) => {
     test.setTimeout(180_000)
     const errors = collectPageErrors(page)
-    await gotoSongSelect(page)
-    await page.getByTestId('osz-file-input').setInputFiles({ name: `${SINGLE_NOTE.id}.osz`, mimeType: 'application/octet-stream', buffer: buildOsz17b(SINGLE_NOTE.text, `${SINGLE_NOTE.id}.osu`, SINGLE_NOTE.audioMs) })
-    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
-    await closeSongSelectMods(page)
-    await page.getByTestId('start-difficulty').first().click()
-    await parkPointerOffLoaderColumn(page)
-    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 40_000 })
-    await waitForGameplayPlaying(page)
+    await startNormalPlay(page, SINGLE_NOTE)
     // 先开始逐帧记，再按键：线一出现、画布画过它之后就在记，年龄从 0 起（淡入的 100 ms 也量到）。
     const sampling = sampleLine(page)
-    await pressKeysAt(page, [
-      { t: 2000, end: 2040, code: 'KeyD' },
-      { t: 9000, end: 9040, code: 'KeyD' },
-    ])
+    await pressKeysAt(page, pressesFor(SINGLE_NOTE, [0]))
     const samples = await sampling
     expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
     expect(samples[0]!.age, `第一个采样应在线刚出现时（${samples[0]!.age} ms）`).toBeLessThan(100)
@@ -300,7 +321,8 @@ test.describe('截图（元件级，DPR 2）', () => {
   test('C1. 稀疏谱：刚出现、中段、即将消失', async ({ page }) => {
     test.setTimeout(240_000)
     const errors = collectPageErrors(page)
-    await startAutoplay(page, SPARSE)
+    await startNormalPlay(page, SPARSE_MAP)
+    await pressKeysAt(page, pressesFor(SPARSE_MAP, SPARSE_OFFSETS))
     mkdirSync(OUT, { recursive: true })
     const record: Record<string, unknown>[] = []
     await shootMoment(page, record, 'fresh', 60, 120, 'sparse')
@@ -314,12 +336,13 @@ test.describe('截图（元件级，DPR 2）', () => {
   test('C2. 密集谱：堆叠时刻（屏上攒满 51 条）', async ({ page }) => {
     test.setTimeout(240_000)
     const errors = collectPageErrors(page)
-    await startAutoplay(page, DENSE)
+    await startNormalPlay(page, DENSE_MAP)
+    await pressKeysAt(page, pressesFor(DENSE_MAP, DENSE_OFFSETS))
     mkdirSync(OUT, { recursive: true })
     await page.waitForFunction(
       () => ((window as unknown as { __owHitErrorLines?: () => { side: string; lines: unknown[] }[] }).__owHitErrorLines?.() ?? []).some((m) => m.side === 'left' && m.lines.length >= 45),
       undefined,
-      { timeout: 30_000 },
+      { timeout: 60_000 },
     )
     const record: Record<string, unknown>[] = []
     await shootMoment(page, record, 'stacked', 0, 0, 'dense')
