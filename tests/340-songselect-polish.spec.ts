@@ -1,8 +1,11 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gotoSongSelect } from './helpers/navigation'
-import { globalSettled } from './helpers/songSelect43m'
+import { frames, globalSettled } from './helpers/songSelect43m'
+import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { outQuint } from '../src/design/officialEasing.ts'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { selectOption } from './helpers/dropdown'
 import { setPanel } from './helpers/songSelect43o'
@@ -174,3 +177,90 @@ for (const { language, locale } of LANGUAGE_CASES) {
     })
   })
 }
+
+// ── 3：星级胶囊滚动（官方 StarRatingDisplay.cs:147-153：时长 100 + 80×|Δ| ms、OutQuint；详情楔形 DifficultyDisplay.cs:106 为 animated）
+
+type StarSample = { t: number; target: string | null; value: string | null }
+
+const STAR_FRAME_MS = 17 // 一帧的时间容差（60 Hz 下约 16.7 ms）
+
+function diffcalcOsu(): string {
+  const text = readFileSync(fileURLToPath(new URL('../src/difficulty/osu/fixtures/diffcalc-test.osu', import.meta.url)), 'utf8')
+  return text.replace(/\[General\]\r?\n/, '[General]\nAudioFilename: audio.wav\n')
+}
+
+/** 官方 `FormatUtils.FormatStarRating`：向下取整到两位。 */
+function floor2(value: number): number {
+  return Math.floor(value * 100) / 100
+}
+
+/** 页内执行：每个 rAF 读一次详情楔形的星级目标（data-star-target）与显示文字。函数必须自给自足。 */
+function startStarSampler(): void {
+  const samples: StarSample[] = []
+  const state = { samples, running: true }
+  ;(window as unknown as { __ow340Star?: typeof state }).__ow340Star = state
+  const tick = (): void => {
+    if (!state.running) return
+    const element = document.querySelector('[data-testid="selected-star"]')
+    samples.push({ t: performance.now(), target: element?.getAttribute('data-star-target') ?? null, value: element?.textContent?.trim() ?? null })
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
+function stopStarSampler(): StarSample[] {
+  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; running: boolean } }).__ow340Star
+  if (!state) return []
+  state.running = false
+  return state.samples
+}
+
+async function toggleDt(page: Page): Promise<void> {
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-dt').click()
+  await closeSongSelectMods(page)
+}
+
+test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×|Δ| ms 与 OutQuint', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: '340-dt.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ '340-dt.osu': diffcalcOsu() }, toneWav(4)) })
+  const star = page.getByTestId('selected-star')
+  await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).toMatch(/^\d/)
+  const from = Number(await star.getAttribute('data-star-target'))
+  await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(from))
+
+  await page.evaluate(startStarSampler)
+  await toggleDt(page)
+  await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).not.toBe(String(from))
+  const to = Number(await star.getAttribute('data-star-target'))
+  await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(to))
+  await frames(page, 15)
+  const samples = (await page.evaluate(stopStarSampler)).filter((s) => s.target !== null && s.value !== null)
+
+  // 起点 t0：目标第一次变化的那一帧（防抖与 worker 计算之后才变，这里只看变化之后的采样）。
+  const idx = samples.findIndex((s, i) => i > 0 && s.target !== samples[i - 1]!.target)
+  expect(idx).toBeGreaterThan(0)
+  const t0 = samples[idx]!.t
+  const duration = 100 + 80 * Math.abs(to - from)
+  const predicted = (t: number): number => from + (to - from) * outQuint(Math.min(1, Math.max(0, (t - t0) / duration)))
+  const rolling = samples.slice(idx)
+
+  // 确有中间值：显示既不是旧的也不是新的（不是跳变）。
+  const intermediate = rolling.filter((s) => Number(s.value) > floor2(from) && Number(s.value) < floor2(to))
+  expect(intermediate.length).toBeGreaterThanOrEqual(3)
+  // 每一帧的显示值落在真实曲线的 ±一帧 区间内（容差 0.02 吃掉文字的向下取整）。
+  const off = rolling
+    .map((s) => {
+      const a = predicted(s.t - STAR_FRAME_MS)
+      const b = predicted(s.t + STAR_FRAME_MS)
+      return { t: Math.round(s.t - t0), value: Number(s.value), lo: Math.min(a, b) - 0.02, hi: Math.max(a, b) + 0.02 }
+    })
+    .filter((s) => s.value < s.lo || s.value > s.hi)
+  expect(off).toEqual([])
+  // 滚动结束（再过一帧）之后，显示的就是新目标。
+  const settled = rolling.filter((s) => s.t >= t0 + duration + 2 * STAR_FRAME_MS)
+  expect(settled.length).toBeGreaterThan(0)
+  expect(settled.filter((s) => Number(s.value) !== floor2(to))).toEqual([])
+  expect(errors).toEqual([])
+})
