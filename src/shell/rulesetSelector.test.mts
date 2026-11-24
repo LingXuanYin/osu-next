@@ -1,8 +1,10 @@
-// 301：工具栏模式选择器的纯逻辑。官方 `ToolbarRulesetSelector.cs:156-168`（Ctrl+1–9）、`ToolbarRulesetTabButton.cs:32-33`（悬停标题 = `Ruleset.Description`）。
+// 301：工具栏模式选择器的纯逻辑。官方 `ToolbarRulesetSelector.cs:156-168`（Ctrl+1–9）、`ToolbarRulesetTabButton.cs:32-33`（悬停标题 = `Ruleset.Description`）、
+// `ResultsScreen.cs:45`、`PlayerLoader.cs:61`、`OsuScreen.cs:137`（禁用的来源），`ToolbarRulesetSelector.cs:99-102`（禁用时整块变灰）。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { RULESET_DESCRIPTION, rulesetHotkey } from './rulesetSelector.ts'
+import * as selector from './rulesetSelector.ts'
 
 test('悬停标题与官方 Ruleset.Description 一致（OsuRuleset.cs:255、TaikoRuleset.cs:195、CatchRuleset.cs:174、ManiaRuleset.cs:312）', () => {
   assert.deepEqual(RULESET_DESCRIPTION, { osu: 'osu!', taiko: 'osu!taiko', catch: 'osu!catch', mania: 'osu!mania' })
@@ -21,4 +23,17 @@ test('Ctrl+5..9 也是这组键：按了但没有对应模式，官方仍吞掉�
 
 test('不是顶排数字键的按键不属于这组（小键盘、字母、0 都不算）', () => {
   for (const code of ['Digit0', 'Numpad1', 'KeyA', 'Enter', '', 'digit1']) assert.equal(rulesetHotkey(code), null)
+})
+
+test('AltGr（Ctrl+Alt）与输入法组字中的数字键不算快捷键，交给输入（官方 TextBox.cs:1210-1211 组字时先吞键；1245 其余键照常往上传）', () => {
+  assert.equal(rulesetHotkey('Digit2', { altKey: true }), null)
+  assert.equal(rulesetHotkey('Digit2', { altGraph: true }), null)
+  assert.equal(rulesetHotkey('Digit2', { composing: true }), null)
+  assert.deepEqual(rulesetHotkey('Digit2', { altKey: false, altGraph: false, composing: false }), { mode: 'taiko' })
+})
+
+test('禁用的屏是游玩（加载与游玩两个相位）和结算页；选歌、主菜单、Intro 不禁用', () => {
+  assert.equal(selector.rulesetDisabledFor('play'), true)
+  assert.equal(selector.rulesetDisabledFor('results'), true)
+  for (const screen of ['intro', 'menu', 'select']) assert.equal(selector.rulesetDisabledFor(screen), false)
 })

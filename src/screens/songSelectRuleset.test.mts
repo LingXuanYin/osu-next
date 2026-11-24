@@ -4,6 +4,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { filterRows, matchesCriteria, parseSearchQuery, type SongSelectRow } from './songSelectFilter.ts'
+import * as songSelectFilter from './songSelectFilter.ts'
+
+test('呈现一个集合时选哪一张：当前模式的第一张，没有就集合里的第一张（官方 OsuGame.PresentBeatmap 的回落，OsuGame.cs:738-745）', () => {
+  const osu = row('osu')
+  const mania1 = row('mania')
+  const mania2 = row('mania')
+  assert.equal(songSelectFilter.presentRowFor([osu, mania1, mania2], 'mania'), mania1)
+  assert.equal(songSelectFilter.presentRowFor([osu, mania1], 'taiko'), osu)
+  assert.equal(songSelectFilter.presentRowFor([], 'osu'), undefined)
+})
 
 function row(mode: 'osu' | 'taiko' | 'catch' | 'mania', setId = 'set-a'): SongSelectRow {
   return {

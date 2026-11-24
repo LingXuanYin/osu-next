@@ -1,11 +1,13 @@
 // 301：全局模式（ruleset）与工具栏的模式选择器。官方 `Toolbar.cs:116-141`（选择器在左侧设置、主菜单之后）、`ToolbarRulesetSelector.cs:156-168`（Ctrl+1–9）、
 // `OsuGame.cs:420-436`（模式持久化）、`OsuGame.cs:751-757`（呈现别的模式的谱面时切模式）、`BeatmapCarouselFilterMatching.cs:56`（选歌页只列当前模式）。
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
-import { setPanel } from './helpers/songSelect43o'
+import { clickUnlessSelected, difficultyRow, setPanel } from './helpers/songSelect43o'
 
 const AUDIO = toneWav(1)
 
@@ -136,6 +138,151 @@ test('当前模式没有谱面、库里有别的模式：无结果占位给一�
   await page.getByTestId('no-results-switch-mode').click()
   await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
   await expect(setPanel(page, 'Switch Hint Taiko')).toBeVisible()
+
+  expect(errors).toEqual([])
+})
+
+/** 选中一份难度、按回车开局，等到结算页（夹具两秒、不操作，谱面跑完即结算）。 */
+async function playToResults(page: Page, version: string): Promise<void> {
+  await clickUnlessSelected(difficultyRow(page, version))
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+}
+
+/** 某个 `tag` 的声音事件条数（`window.__owUiSounds`，`uiSounds.ts`）。 */
+function soundCount(page: Page, tag: string): Promise<number> {
+  return page.evaluate(
+    (t) => (window as unknown as { __owUiSounds: () => { events: { tag: string }[] } }).__owUiSounds().events.filter((e) => e.tag === t).length,
+    tag,
+  )
+}
+
+test('结算页：模式选择器禁用，Ctrl+数字不生效（官方 ResultsScreen.DisallowExternalBeatmapRulesetChanges，ResultsScreen.cs:45）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301601, 'Results Disabled Osu', 'ResultsOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu' })
+
+  await playToResults(page, 'ResultsOsu')
+  await expect(page.getByTestId('toolbar-ruleset-taiko')).toBeDisabled()
+  await expect(page.locator('.ruleset-selector')).toHaveClass(/is-disabled/)
+  await page.keyboard.press('Control+Digit2')
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+
+  expect(errors).toEqual([])
+})
+
+test('结算页切过模式再返回选歌页：全局模式与选中项一致（切模式、开局、结算、返回后选中仍是这份谱面）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301701, 'Back Mania', 'BackMania'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+  await page.getByTestId('toolbar-ruleset-osu').click()
+  await expect.poll(() => selectionOf(page)).toBeNull()
+  await page.getByTestId('toolbar-ruleset-mania').click()
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+
+  await playToResults(page, 'BackMania')
+  await page.getByTestId('results-back').click()
+  await expect(difficultyRow(page, 'BackMania')).toBeVisible()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'BackMania.osu' })
+
+  expect(errors).toEqual([])
+})
+
+test('导入别的模式的谱面：选中落在刚导入的那张，同模式里有别张也不随机换', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301801, 'Landing Osu', 'LandingOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu' })
+
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301802, 'Landing Mania A', 'LandingManiaA'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'LandingManiaA.osu' })
+  await page.getByTestId('toolbar-ruleset-osu').click()
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'LandingOsu.osu' })
+
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301803, 'Landing Mania B', 'LandingManiaB'))
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'LandingManiaB.osu' })
+
+  expect(errors).toEqual([])
+})
+
+test('工具栏模式按钮：悬停播悬停音、点击不播点击音（官方 ToolbarRulesetTabButton.cs:43 只挂 HoverSounds；换模式的声音只有切换音）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.evaluate(() => (window as unknown as { __owUiSoundsClear: () => void }).__owUiSoundsClear())
+
+  await page.getByTestId('toolbar-ruleset-taiko').hover()
+  await expect.poll(() => soundCount(page, 'toolbar-ruleset')).toBeGreaterThan(0)
+  const afterHover = await soundCount(page, 'toolbar-ruleset')
+
+  await page.getByTestId('toolbar-ruleset-taiko').click()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
+  expect(await soundCount(page, 'toolbar-ruleset')).toBe(afterHover)
+  expect(await soundCount(page, 'ruleset-switch')).toBe(1)
+
+  expect(errors).toEqual([])
+})
+
+test('点模式按钮后焦点不留在按钮上（否则紧接着的 Enter 激活的是那个按钮，不是开局）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+
+  await page.getByTestId('toolbar-ruleset-taiko').click()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null)
+  expect(focused).not.toBe('toolbar-ruleset-taiko')
+
+  expect(errors).toEqual([])
+})
+
+test('AltGr（Ctrl+Alt）加数字不切模式：这是输入法的字符键，不是快捷键', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+
+  await page.keyboard.press('Control+Alt+Digit2')
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+
+  expect(errors).toEqual([])
+})
+
+test('模式选择器版式照官方：按钮宽 40、图标 20；线 18×3，落在按钮组底边上方 1（Toolbar.HEIGHT=40、ToolbarRulesetTabButton 底内边距 5、线 Y=-1）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+
+  const reading = await page.evaluate(() => {
+    const box = (el: Element | null) => {
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height }
+    }
+    const button = document.querySelector('[data-testid="toolbar-ruleset-taiko"]')
+    return {
+      s1: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s1')),
+      group: box(document.querySelector('[data-testid="toolbar-rulesets"]')),
+      button: box(button),
+      icon: box(button?.querySelector('svg') ?? null),
+      line: box(document.querySelector('.ruleset-line')),
+    }
+  })
+  const s = reading.s1
+  expect(reading.button!.width).toBeCloseTo(40 * s, 0)
+  expect(reading.icon!.width).toBeCloseTo(20 * s, 0)
+  expect(reading.line!.width).toBeCloseTo(18 * s, 0)
+  expect(reading.line!.height).toBeCloseTo(3 * s, 0)
+  expect(reading.group!.bottom - reading.line!.bottom).toBeCloseTo(1 * s, 0)
+
+  const dir = process.env.OW_ARTIFACT_DIR
+  if (dir) {
+    fs.writeFileSync(path.join(dir, 'measure.json'), JSON.stringify(reading, null, 2))
+    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'toolbar-osu.png') })
+    await page.getByTestId('toolbar-ruleset-taiko').click()
+    await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
+    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'toolbar-taiko.png') })
+  }
 
   expect(errors).toEqual([])
 })

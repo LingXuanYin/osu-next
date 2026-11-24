@@ -5,8 +5,17 @@ import assert from 'node:assert/strict'
 import { resetSettingsStoreForTest } from '../settings/store.ts'
 import { setGlobalRuleset } from '../modes/globalRuleset.ts'
 import { subscribeRulesetSwitchSound } from './rulesetSwitchSound.ts'
+import * as switchSound from './rulesetSwitchSound.ts'
+import * as uiSamples from '../audio/ui/uiSamples.ts'
 
 beforeEach(() => resetSettingsStoreForTest())
+
+test('压低音乐的时长 = 切换音样本时长加一点余量，四个模式同一个值（官方 500/750 是各模式采样的时长，本仓只有一个样本，不照抄）', () => {
+  const duck = switchSound.RULESET_SWITCH_DUCK_MS
+  const sample = uiSamples.RULESET_SWITCH_SAMPLE_MS
+  assert.ok(duck > sample, '压低要比样本长，样本放完才回来')
+  assert.ok(duck - sample <= 100, '余量不超过 100 ms')
+})
 
 test('订阅的瞬间不发（首次设值不发）', () => {
   let plays = 0
