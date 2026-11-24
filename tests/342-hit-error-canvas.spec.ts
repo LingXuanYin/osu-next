@@ -99,41 +99,24 @@ function sampleLine(page: Page): Promise<Sample[]> {
 }
 
 /**
- * 浏览器按改前 `HitErrorMeter.svelte` 的 `line-width` / `line-alpha` 关键帧（一字不差，含 `var()` 缓动）算出的值，在给定的年龄上：探针元素暂停，逐个设 `currentTime`。
- * 同时返回关键帧上的缓动（`KeyframeEffect.getKeyframes()` 的 `easing`）和 app.css 的两个缓动 token 的取值，作为证据。
+ * 官方的曲线（`BarHitErrorMeter.cs:472-483`，b11b274），在给定的年龄上（ms，从线出现算起）：
+ * - 淡入 100 ms：透明度 `FadeTo(0.6, 100, OutQuint)`（:479），宽度 `ResizeWidthTo(1, 100, OutQuint)`（:480）：0.6·outQuint(t) 与 outQuint(t)；
+ * - 淡出 5000 ms：透明度 `FadeOut(5000)`（:482）未给缓动，框架默认 `Easing.None`，即线性：0.6·(1 − p)；宽度 `ResizeWidthTo(0, 5000, InQuint)`（:483）：1 − p⁵；
+ * - 寿命 = 100 + 5000 ms（`.Expire()` 在序列之后，:484）。
+ * outQuint(t) = 1 − (1 − t)⁵，inQuint(t) = t⁵（`osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs:81-85`）。
+ * 写在测试里、不从 src/ 引，免得 oracle 和实现用同一份代码。
  */
-function cssOracle(page: Page, ages: readonly number[]): Promise<{ values: { s: number; o: number }[]; easings: Record<string, string[]>; tokens: Record<string, string> }> {
-  return page.evaluate((ages) => {
-    const scale = (m: string): number => {
-      if (m === 'none') return 1
-      const v = /matrix\(([^,)]+)/.exec(m)
-      return v ? Number(v[1]) : NaN
+function officialOracle(ages: readonly number[]): { values: { s: number; o: number }[] } {
+  const at = (age: number): { s: number; o: number } => {
+    if (age <= 0 || age >= 5100) return { s: 0, o: 0 }
+    if (age < 100) {
+      const q = 1 - (1 - age / 100) ** 5
+      return { s: q, o: 0.6 * q }
     }
-    const style = document.createElement('style')
-    style.textContent = `
-      @keyframes oracle-width { 0% { transform: scaleX(0); animation-timing-function: var(--ease-out-quint); } 1.9608% { transform: scaleX(1); animation-timing-function: var(--ease-in-quint); } 100% { transform: scaleX(0); } }
-      @keyframes oracle-alpha { 0% { opacity: 0; animation-timing-function: var(--ease-out-quint); } 1.9608% { opacity: 0.6; animation-timing-function: linear; } 100% { opacity: 0; } }`
-    document.head.append(style)
-    const probe = document.createElement('div')
-    probe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;animation:oracle-width 5100ms linear both,oracle-alpha 5100ms linear both;animation-play-state:paused'
-    document.body.append(probe)
-    const anims = probe.getAnimations()
-    const easings: Record<string, string[]> = {}
-    for (const a of anims) {
-      const name = (a as CSSAnimation).animationName
-      easings[name] = (a.effect as KeyframeEffect).getKeyframes().map((k) => `${k.offset ?? 'null'}:${String(k.easing)}`)
-    }
-    const root = getComputedStyle(document.documentElement)
-    const tokens = { '--ease-out-quint': root.getPropertyValue('--ease-out-quint').trim(), '--ease-in-quint': root.getPropertyValue('--ease-in-quint').trim() }
-    const values = ages.map((age) => {
-      for (const a of anims) a.currentTime = age
-      const cs = getComputedStyle(probe)
-      return { s: scale(cs.transform), o: Number(cs.opacity) }
-    })
-    probe.remove()
-    style.remove()
-    return { values, easings, tokens }
-  }, [...ages])
+    const p = (age - 100) / 5000
+    return { s: 1 - p ** 5, o: 0.6 * (1 - p) }
+  }
+  return { values: ages.map(at) }
 }
 
 /** 合成谱（mania 4K）：`times` 里每个时刻一个音符，`columns` 是对应的列（0 → D 键，1 → F 键）。 */
@@ -254,7 +237,7 @@ test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里
 test.describe('曲线（DPR 2）', () => {
   test.use({ deviceScaleFactor: 2 })
 
-  test('B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧在同一时刻的值一致', async ({ page }) => {
+  test('B. 一条线的宽度与透明度：rAF 逐帧采样，与官方 BarHitErrorMeter.cs:472-483 的曲线一致（淡入 OutQuint、淡出透明度线性、收宽 InQuint）', async ({ page }) => {
     test.setTimeout(180_000)
     const errors = collectPageErrors(page)
     await startNormalPlay(page, SINGLE_NOTE)
@@ -265,10 +248,7 @@ test.describe('曲线（DPR 2）', () => {
     expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
     expect(samples[0]!.age, `第一个采样应在线刚出现时（${samples[0]!.age} ms）`).toBeLessThan(100)
     expect(samples[samples.length - 1]!.age, `采样应覆盖整条线的寿命（5.1 s），实际到 ${samples[samples.length - 1]!.age} ms`).toBeGreaterThan(5000)
-    const oracle = await cssOracle(
-      page,
-      samples.map((s) => s.age),
-    )
+    const oracle = officialOracle(samples.map((s) => s.age))
     const ref = (i: number): { s: number; o: number } => oracle.values[i]!
     const dInk = Math.max(...samples.map((x, i) => Math.abs(x.ink - ref(i).s * ref(i).o * x.wDev)))
     const dO = Math.max(...samples.map((x, i) => Math.abs(x.o - ref(i).o)))
@@ -277,10 +257,10 @@ test.describe('曲线（DPR 2）', () => {
     mkdirSync(OUT, { recursive: true })
     writeFileSync(
       join(OUT, 'motion-curve.json'),
-      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, strongCount: strong.length, samples, oracle: oracle.values, oracleKeyframes: oracle.easings, easeTokens: oracle.tokens }),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
     )
-    expect(dInk, `墨迹（α × scaleX × 设备宽）与 CSS 关键帧的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
-    expect(dO, `透明度与 CSS 关键帧的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    expect(dInk, `墨迹（α × scaleX × 设备宽）与官方曲线的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
+    expect(dO, `透明度与官方曲线的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
     expect(dS, `宽度（scaleX，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(errors).toEqual([])
