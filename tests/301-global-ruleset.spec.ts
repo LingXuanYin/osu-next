@@ -327,7 +327,13 @@ test('通知点开：别的模式的谱面集被呈现时，选中那一张并�
   await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'PresentOsu.osu' })
 
   // 导入一张 mania 谱面集，然后把模式与选中挪回 osu：这样下面只剩「点开通知」这一条路径把它换回来。
+  // 导入的落点（若有）在完成卡出现之后才落下，先等它：选中变了就是落下了，没变（基线没有落点）就等两秒，之后再挪。
+  const beforeImport = JSON.stringify(await selectionOf(page))
   await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301952, 'Present Mania', 'PresentMania'))
+  await expect
+    .poll(async () => JSON.stringify(await selectionOf(page)), { timeout: 2_000 })
+    .not.toBe(beforeImport)
+    .catch(() => undefined)
   await page.getByTestId('toolbar-ruleset-osu').click()
   await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
   await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'PresentOsu.osu' })
