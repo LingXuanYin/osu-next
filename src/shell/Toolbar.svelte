@@ -804,7 +804,7 @@
     width: calc(var(--s1) * 18);
     height: calc(var(--s1) * 3);
     border-radius: 999px;
-    background: var(--text-primary);
+    background: #fff;
     pointer-events: none;
   }
 
