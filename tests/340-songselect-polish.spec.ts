@@ -264,3 +264,83 @@ test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×
   expect(settled.filter((s) => Number(s.value) !== floor2(to))).toEqual([])
   expect(errors).toEqual([])
 })
+
+// ── 4：斜切按钮按下回弹（官方 ShearedButton.cs:161-170：按下 ScaleTo(0.9, 2000, OutQuint)，松开 ScaleTo(1, 1000, OutElastic)）
+
+type ScaleSample = { t: number; scale: number }
+
+/** 页内执行：每个 rAF 读一次元素的 transform 缩放，持续 durationMs。函数必须自给自足。 */
+function sampleScaleInPage(args: { selector: string; durationMs: number }): Promise<ScaleSample[]> {
+  return new Promise<ScaleSample[]>((resolve) => {
+    const samples: ScaleSample[] = []
+    const start = performance.now()
+    const tick = (): void => {
+      const element = document.querySelector(args.selector)
+      const matrix = element ? /matrix\(([^)]+)\)/.exec(getComputedStyle(element).transform) : null
+      samples.push({ t: performance.now() - start, scale: matrix ? Number(matrix[1]!.split(',')[0]) : 1 })
+      if (performance.now() - start < args.durationMs) requestAnimationFrame(tick)
+      else resolve(samples)
+    }
+    requestAnimationFrame(tick)
+  })
+}
+
+async function expectShearedPress(page: Page, selector: string): Promise<void> {
+  const box = await page.locator(selector).boundingBox()
+  expect(box).not.toBeNull()
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  await page.mouse.down()
+  const pressed = await page.evaluate(sampleScaleInPage, { selector, durationMs: 400 })
+  // 按住：2000 ms OutQuint，约 300 ms 时缩到 0.944 左右；既不是一下子到 0.9，也不是还停在 1。
+  const mid = pressed.filter((s) => s.t >= 250 && s.t <= 400).map((s) => s.scale)
+  expect(mid.some((v) => v > 0.9 && v < 0.975), `按住 250–400 ms 的缩放：${mid.map((v) => v.toFixed(3)).join(', ')}`).toBe(true)
+  await expect(page.locator(selector)).toHaveCSS('transition-duration', /2s/)
+  await page.mouse.up()
+  // 松开：1000 ms OutElastic，过冲到 1 以上，最后回到 1。
+  const released = await page.evaluate(sampleScaleInPage, { selector, durationMs: 1300 })
+  expect(Math.max(...released.map((s) => s.scale)), '松开后的过冲').toBeGreaterThan(1.005)
+  expect(released.at(-1)!.scale).toBeCloseTo(1, 2)
+}
+
+async function importSetFixture(page: Page): Promise<void> {
+  await page.getByTestId('osz-file-input').setInputFiles({ name: '340-polish.osz', mimeType: 'application/octet-stream', buffer: fixture() })
+  const set = setPanel(page, SET_TITLE).first()
+  await expect(set).toBeVisible({ timeout: 20_000 })
+  await set.click()
+  await globalSettled(page)
+}
+
+test('斜切按钮按下回弹：取消全选（mod-deselect-all）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSetFixture(page)
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-hr').click()
+  await expect(page.getByTestId('mod-deselect-all')).toBeEnabled()
+  await expectShearedPress(page, '[data-testid="mod-deselect-all"]')
+  expect(errors).toEqual([])
+})
+
+test('斜切按钮按下回弹：已选 mod 过滤开关（selected-mods-filter）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSetFixture(page)
+  await page.getByTestId('ranking-tab').click()
+  await expectShearedPress(page, '[data-testid="selected-mods-filter"]')
+  expect(errors).toEqual([])
+})
+
+test('斜切按钮按下回弹：预设弹层的保存按钮（mod-preset-submit）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSetFixture(page)
+  await openSongSelectMods(page)
+  // 添加预设钮要求选中的 mod 非空（否则禁用），先选一个 mod。
+  await page.getByTestId('mod-chip-hr').click()
+  await page.getByTestId('mod-preset-add').click()
+  await expect(page.getByTestId('mod-preset-popover')).toBeVisible()
+  await page.getByTestId('mod-preset-name').fill('340 preset')
+  await expect(page.getByTestId('mod-preset-submit')).toBeEnabled()
+  await expectShearedPress(page, '[data-testid="mod-preset-submit"]')
+  expect(errors).toEqual([])
+})
