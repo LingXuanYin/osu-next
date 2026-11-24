@@ -10,7 +10,8 @@
 //    └ contentRoot           「内容层」（21e）：官方 `FailAnimationContainer.Content`，失败演出的缩放、旋转、变灰作用在它上面
 //       ├ [黑块]             仅失败演出期间：最底下铺满的黑色矩形（`FailAnimationContainer.cs:140-145`）
 //       ├ under.root         故事板（除 Overlay 外的全部图层）
-//       ├ fountainRoot       游玩内 kiai 星幕喷泉的根（05c；官方 `Player.cs:438-458` 底层组的顺序：故事板、letterbox、`KiaiGameplayFountains`；letterbox 本仓还没有）
+//       ├ [黑边 ×2]          仅休息段黑边开着时（341）：上下各一块全宽、高 0.125 × 屏高的黑矩形，不透明度由 `setLetterboxAlpha` 给（官方 `LetterboxOverlay.cs:24`）
+//       ├ fountainRoot       游玩内 kiai 星幕喷泉的根（05c；官方 `Player.cs:438-458` 底层组的顺序：故事板、letterbox、`KiaiGameplayFountains`）
 //       ├ playfieldRoot      各模式渲染器的根（`createModeRenderer` 收的那个 Container，不再是 `app.stage`）
 //       └ over.root          故事板 Overlay 层（官方 `OverlayLayerContainer.CreateProxy()` 画在玩法之前面）
 //   遮罩：仅失败演出期间，挂在 `contentRoot` 上，跟着它的缩放与旋转一起变（`:138` `Content.Masking = true`）。
@@ -38,6 +39,9 @@ export { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK }
 
 /** 只读钩子：返回 `resourceCounts()` 的快照（场景 / RT / 纹理 / 精灵壳的存活数）。跨卸载常驻，见 `installHooks`。 */
 export const RESOURCE_COUNTS_HOOK = '__owGameplayResourceCounts'
+
+/** 341：休息段黑边的只读钩子（e2e 读活的节点）：返回 `letterboxState()`；标志为 0 时没有黑边，返回 null。随场景摘挂。 */
+export const BREAK_LETTERBOX_STATE_HOOK = '__owBreakLetterboxState'
 
 function readResourceCounts(): ReturnType<typeof resourceCounts> {
   return resourceCounts()
@@ -68,7 +72,15 @@ export interface GameplaySceneOptions {
   storyboardShown?: boolean
   /** 50h：背景的视差（只作用在背景上，故事板与玩法不跟，官方背景栈的 `ParallaxContainer` 只包背景屏幕）；缺省不动。 */
   parallax?: ConstructorParameters<typeof Backdrop>[0]['parallax']
+  /**
+   * 341：谱面开了 `LetterboxInBreaks`（官方 `Player.cs:449-452`）：在故事板与喷泉之间建上下黑边。为假（缺省）时场景树与之前逐字相同。
+   * 不透明度由宿主每帧用 `setLetterboxAlpha` 给（休息段时间表在屏幕层，见 `src/screens/breakOverlay/breakOverlayModel.ts`；场景不 import 屏幕层）。
+   */
+  letterboxInBreaks?: boolean
 }
+
+/** 341：官方 `LetterboxOverlay.cs:24` 的 `letterbox_height`，相对屏高。 */
+const LETTERBOX_HEIGHT = 0.125
 
 /**
  * 失败演出的内容层取值（与 `src/screens/failVisual.ts` 的 `failContentAt` 返回值同形；这里只要形状，不 import 屏幕层）。
@@ -124,6 +136,8 @@ export class GameplayScene {
   /** 失败演出的黑块与遮罩（仅 `beginFail` 之后存在）。 */
   #failBlack: Graphics | null = null
   #failMask: Graphics | null = null
+  /** 341：休息段黑边（仅 `letterboxInBreaks` 为真时存在）。 */
+  #letterbox: Graphics | null = null
 
   constructor(options: GameplaySceneOptions) {
     this.#storyboard = options.storyboard
@@ -175,6 +189,14 @@ export class GameplayScene {
     } else {
       this.textures = null
       this.under = null
+    }
+    if (options.letterboxInBreaks) {
+      // 341：建好时不可见（不透明度 0）；第一帧之前宿主不会给值，不能让它以默认的 1 出现在加载屏上。
+      this.#letterbox = new Graphics({ label: 'break-letterbox' })
+      this.#letterbox.alpha = 0
+      this.#letterbox.visible = false
+      this.#sizeLetterbox(options.width, options.height)
+      this.contentRoot.addChild(this.#letterbox)
     }
     this.contentRoot.addChild(this.fountainRoot)
     this.contentRoot.addChild(this.playfieldRoot)
@@ -302,6 +324,24 @@ export class GameplayScene {
     this.over?.resize(width, height)
     this.#centerContent(width, height)
     this.#sizeFailShapes(width, height)
+    this.#sizeLetterbox(width, height)
+  }
+
+  /**
+   * 341：休息段黑边的不透明度（0..1），宿主每帧给（`Gameplay.svelte`，与休息段覆盖层用同一份时间表）。
+   * 不透明度为 0 时节点不可见；没有黑边（标志为假）或已销毁时是空操作。
+   */
+  setLetterboxAlpha(alpha: number): void {
+    const lb = this.#letterbox
+    if (!lb || this.#disposed) return
+    lb.alpha = alpha
+    lb.visible = alpha > 0
+  }
+
+  /** 341：黑边的读数（只读钩子用）：读的是活的节点；没有黑边时为 null。 */
+  letterboxState(): { alpha: number; visible: boolean } | null {
+    const lb = this.#letterbox
+    return lb ? { alpha: lb.alpha, visible: lb.visible } : null
   }
 
   /**
@@ -350,6 +390,8 @@ export class GameplayScene {
       registerBackdropHooks({ getState: () => this.backdrop.getState(nowMs()), setVisual: (o) => this.setOverride(o, nowMs()) }, host),
       registerStoryboardHook({ underlay: () => this.under?.getState() ?? null, overlay: () => this.over?.getState() ?? null }, host),
     ]
+    // 341：黑边的钩子只在黑边存在（标志开着）时挂；标志为 0 时钩子表与之前逐字相同。
+    if (this.#letterbox) off.push(registerHook(BREAK_LETTERBOX_STATE_HOOK, () => this.letterboxState(), host))
     const offAll = (): void => off.forEach((f) => f())
     this.#unhook.push(offAll)
     return offAll
@@ -370,10 +412,30 @@ export class GameplayScene {
     this.backdrop.dispose()
     this.#releaseBackground()
     this.#dropFailShapes()
+    this.#dropLetterbox()
     this.fountainRoot.destroy()
     this.playfieldRoot.destroy()
     this.contentRoot.destroy()
     trackResource('scenes', -1)
+  }
+
+  /**
+   * 341：黑边的几何：上下各一块全宽、高 `0.125 × height` 的黑矩形（本地坐标，与 `contentRoot` 同一个坐标系）。
+   * 官方 `Height = letterbox_height` 是相对父级的高（`LetterboxOverlay.cs:33-41`、`:49-57`），所以这里跟着屏高走。
+   */
+  #sizeLetterbox(width: number, height: number): void {
+    const lb = this.#letterbox
+    if (!lb) return
+    const bar = height * LETTERBOX_HEIGHT
+    lb.clear().rect(0, 0, width, bar).fill(0x000000).rect(0, height - bar, width, bar).fill(0x000000)
+  }
+
+  /** 摘掉并销毁黑边（先清引用再销毁；没有黑边时是空操作）。 */
+  #dropLetterbox(): void {
+    const lb = this.#letterbox
+    if (!lb) return
+    this.#letterbox = null
+    lb.destroy()
   }
 
   /** 失败演出的几何：黑块与遮罩都铺满当前的宽高（本地坐标 (0, 0, w, h)，`contentRoot` 的 pivot 在中心）。 */
