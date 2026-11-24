@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Container, Sprite } from 'pixi.js'
+import { Container, Graphics, Sprite } from 'pixi.js'
 import { GameplayScene, RESOURCE_COUNTS_HOOK, type GameplaySceneOptions } from './GameplayScene.ts'
 import type { BackdropRenderer, BlurFilterHandle } from '../backdrop/Backdrop.ts'
 import type { ImageTextureHandle } from '../backdrop/imageTexture.ts'
@@ -80,6 +80,7 @@ function makeScene(
     resolveVideo?: GameplaySceneOptions['resolveVideo']
     storyboardShown?: boolean
     skin?: GameplaySceneOptions['skin']
+    letterboxInBreaks?: boolean
   } = {},
 ) {
   const stage = new Container()
@@ -89,6 +90,7 @@ function makeScene(
     skin: options.skin,
     resolveVideo: options.resolveVideo,
     storyboardShown: options.storyboardShown,
+    letterboxInBreaks: options.letterboxInBreaks,
     stage,
     renderer: noopRenderer,
     width: 640,
@@ -116,6 +118,62 @@ test('场景树：背景在舞台上；内容层（contentRoot）里是 underlay
   assert.equal(bare.scene.under, null)
   assert.equal(bare.scene.over, null)
   assert.equal(bare.scene.textures, null)
+})
+
+test('341 黑边：LetterboxInBreaks 开着时，内容层里夹在故事板与喷泉之间（官方 Player.cs:449-452 的底层组：故事板、letterbox、喷泉）；没有故事板时夹在喷泉之前', () => {
+  const { scene, stage } = makeScene({ letterboxInBreaks: true })
+  assert.deepEqual(stage.children, [scene.backdrop.root, scene.contentRoot])
+  assert.equal(scene.contentRoot.children.length, 5)
+  const [under, letterbox, fountain, playfield, over] = scene.contentRoot.children
+  assert.equal(under, scene.under!.root)
+  assert.ok(letterbox instanceof Graphics, '黑边是一个 Graphics')
+  assert.equal(letterbox.label, 'break-letterbox')
+  assert.deepEqual([fountain, playfield, over], [scene.fountainRoot, scene.playfieldRoot, scene.over!.root])
+  const bare = makeScene({ storyboard: null, letterboxInBreaks: true })
+  assert.equal(bare.scene.contentRoot.children.length, 3)
+  assert.equal(bare.scene.contentRoot.children[0].label, 'break-letterbox')
+  assert.deepEqual(bare.scene.contentRoot.children.slice(1), [bare.scene.fountainRoot, bare.scene.playfieldRoot])
+})
+
+test('341 黑边几何：上下各一块全宽、高 0.125 × 屏高的黑矩形（官方 LetterboxOverlay.cs:24 的 letterbox_height）；resize 之后跟着新的屏高改', () => {
+  const { scene } = makeScene({ letterboxInBreaks: true }) // 640 × 480：每块 60 px
+  const lb = scene.contentRoot.getChildByLabel('break-letterbox') as Graphics
+  const hit = (x: number, y: number): boolean => lb.containsPoint({ x, y })
+  assert.deepEqual([0, 59, 60, 239, 420, 479].map((y) => hit(10, y)), [true, true, false, false, true, true])
+  assert.equal(hit(639, 30), true, '右边缘也是满的')
+  scene.resize(640, 400) // 每块 50 px：下块从 350 开始
+  assert.deepEqual([49, 50, 349, 350].map((y) => hit(10, y)), [true, false, false, true])
+})
+
+test('341 黑边不透明度：setLetterboxAlpha 写活的节点，0 时不可见；建好时不可见；没有标志时读数为 null、调用是空操作', () => {
+  const { scene } = makeScene({ letterboxInBreaks: true })
+  assert.deepEqual(scene.letterboxState(), { alpha: 0, visible: false })
+  scene.setLetterboxAlpha(0.5)
+  assert.deepEqual(scene.letterboxState(), { alpha: 0.5, visible: true })
+  scene.setLetterboxAlpha(0)
+  assert.deepEqual(scene.letterboxState(), { alpha: 0, visible: false })
+  // 只读钩子（e2e 读它；键名是接缝的一部分，这里写死）。
+  const host: HookHost = {}
+  const off = scene.installHooks(() => 0, host)
+  scene.setLetterboxAlpha(1)
+  assert.deepEqual((host.__owBreakLetterboxState as () => unknown)(), { alpha: 1, visible: true })
+  off()
+  assert.equal('__owBreakLetterboxState' in host, false, '钩子随摘挂一并摘掉')
+
+  const plain = makeScene()
+  assert.equal(plain.scene.letterboxState(), null)
+  plain.scene.setLetterboxAlpha(1)
+  assert.equal(plain.scene.letterboxState(), null)
+})
+
+test('341 黑边销毁：scene.dispose 之后黑边节点已销毁，钩子也摘掉', () => {
+  const { scene } = makeScene({ letterboxInBreaks: true })
+  const lb = scene.contentRoot.getChildByLabel('break-letterbox') as Graphics
+  const host: HookHost = {}
+  scene.installHooks(() => 0, host)
+  scene.dispose()
+  assert.equal(lb.destroyed, true)
+  assert.equal('__owBreakLetterboxState' in host, false)
 })
 
 test('playfieldRoot 把模式渲染器的 addChildAt(body, 0) 关在自己里面：滑条主体不会沉到背景 / 故事板之下', () => {
