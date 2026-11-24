@@ -211,6 +211,19 @@ test('341 标志开：进出休息段，黑边逐帧淡入淡出（325 ms 线性
   expect(exit.filter((s) => s.a! > 0.02 && s.a! < 0.98).length).toBeGreaterThanOrEqual(5)
   // 短休息段（600 ms < 650）：不画黑边。
   for (const s of short) expect(s.a, `短休息段 t=${s.t}`).toBe(0)
+
+  // 视觉取证：淡入、淡出中途各截一张，给人看半透明的黑边像不像。数值不断言，截图前后的读数写进 JSON。
+  const shots: Array<{ name: string; before: unknown; after: unknown }> = []
+  for (const [name, at] of [
+    ['A03-fade-in-mid.png', 6150],
+    ['A04-fade-out-mid.png', 11840],
+  ] as const) {
+    await seekToTrackTime(page, at)
+    const before = await readLetterbox(page)
+    await stageShot(page, name)
+    shots.push({ name, before, after: await readLetterbox(page) })
+  }
+  writeFileSync(join(ART_DIR, 'fade-shots.json'), JSON.stringify(shots, null, 1))
   expect(errors).toEqual([])
 })
 
