@@ -10,7 +10,8 @@ export const RULESET_SWITCH_DUCK_MARGIN_MS = 40
 
 /**
  * 换模式时压低音乐的时长（ms）：切换音样本的时长加余量，四个模式同一个值。
- * 官方的 500 / 750（`ToolbarRulesetSelector.cs:137-138`）是各模式自己的采样的时长（OnlineID 3 的 mania 采样更长），本仓只有一个样本，不照抄。
+ * 官方（`ToolbarRulesetSelector.cs:136-138`）播完采样后调用 `DuckMomentarily(unduckDelay, DuckDuration = 0)`，`unduckDelay` 是压低后保持的时长：
+ * mania（OnlineID 3）750、其余 500，与采样时长无关。本仓只有一个样本，保持时长取样本时长加余量，不照抄 500 / 750。
  */
 export const RULESET_SWITCH_DUCK_MS = RULESET_SWITCH_SAMPLE_MS + RULESET_SWITCH_DUCK_MARGIN_MS
 

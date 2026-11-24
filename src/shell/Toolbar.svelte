@@ -161,7 +161,7 @@
   onMount(() => {
     const unsubSound = subscribeRulesetSwitchSound(() => {
       uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' })
-      // 压低时长 = 切换音样本时长加余量（`rulesetSwitchSound.ts`，四个模式同一个值；官方 500 / 750 是各模式采样的时长，那里有注释）。
+      // 压低时长 = 切换音样本时长加余量（`rulesetSwitchSound.ts`，四个模式同一个值；官方 500 / 750 是压低后保持的时长（mania 750、其余 500），与采样无关，见那里的注释）。
       // `duckDuration: 0`：压低的过渡为 0，立即压下去；恢复仍是默认的 500 ms In（官方 `MusicController.cs:594-631` 的 `RestoreDuration` / `RestoreEasing`）。
       audioManager.duckMusicMomentarily(RULESET_SWITCH_DUCK_MS, { duckDuration: 0 })
     })
