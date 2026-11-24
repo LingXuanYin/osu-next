@@ -282,11 +282,14 @@ test('模式选择器版式照官方：按钮宽 40、图标 20；线 18×3，�
 
   const dir = process.env.OW_ARTIFACT_DIR
   if (dir) {
+    // 四张画面（远端 e2e 产物）：osu 全屏、osu 工具栏、taiko 全屏、taiko 工具栏。
     fs.writeFileSync(path.join(dir, 'measure.json'), JSON.stringify(reading, null, 2))
-    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'toolbar-osu.png') })
+    await page.screenshot({ path: path.join(dir, 'a-full-osu.png') })
+    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'b-toolbar-osu.png') })
     await page.getByTestId('toolbar-ruleset-taiko').click()
     await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
-    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'toolbar-taiko.png') })
+    await page.screenshot({ path: path.join(dir, 'c-full-taiko.png') })
+    await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'd-toolbar-taiko.png') })
   }
 
   expect(errors).toEqual([])
