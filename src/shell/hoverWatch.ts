@@ -5,14 +5,14 @@
 // 盯住那些可能让「指针下是谁」变掉的事，只在它们发生时叫醒光标层。**宁可多报，不可漏报；但稳态游玩里不能每帧都报。**
 //
 // 信号：
-//   1. 子树增删（`childList`）：叠层、对话框、恢复门的挂上与摘掉。不报的：inert 叶子（判定线，见 `isHitInertLeaf`）的增删；
+//   1. 子树增删（`childList`）：叠层、对话框、恢复门的挂上与摘掉。不报的：inert 叶子（见 `isHitInertLeaf`）的增删；
 //   2. 属性变化：`class` / `hidden` / `inert` / `aria-hidden` / `data-*` 等。不报的：`aria-value*`（进度条当前值）、SVG 内部图元与 `<svg>` 上除 `class` / `style` 以外的属性
 //      （HUD 数字字形每帧换 `d`、`data-char`），以及 inert 叶子自己的属性。同一元素的同一属性连着 3 帧都在变也先压下（血条、数字、进度这类每帧刷新的 HUD 状态，
 //      `data-health` 之类也在内），停下 2 帧后补报一次（落在终态上）；
 //   3. `style` 属性变化只在命中相关的声明变了时报（`pointer-events` / `visibility` / `display` / `position` / `z-index` 等）。HUD 血条、计时条每帧写 `style`
 //      的宽度与变换，那不会改变谁是命中目标；但登记成提供者的元素本身（游玩舞台）的任何 `style` 变化都报，它的尺寸变了悬停区就变了；
 //   4. 过渡与动画：CSS 过渡 / 动画、Web Animations（Svelte 5 的 `transition:` 与代码里的 `animate()`）在跑、而且动的属性不全是绘制用的（颜色、不透明度、滤镜这类之外）时，
-//      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；目标是 inert 叶子的动画（判定线）不算；
+//      每帧报一次，直到它们跑完（跑完那一帧再报一次，落在终态上）。无限循环的动画（背景三角形、闪烁）不算；目标是 inert 叶子的动画不算；
 //   5. 窗口尺寸变化、任何容器滚动。
 //   不报的：标了 `data-hit-inert` 的根（组件自己声明：整棵子树都不能被点到、且脱离文档流）里面的增删、属性、动画与过渡（343）。这些变化不读样式，只做 `closest` 查询；根自己的属性照报。
 // 取「在跑的动画」用 `document.getAnimations()`（只刷新样式、不排版），只在有触发信号（1–3、过渡 / 动画事件）之后才问；变化只落在脱离文档流、自己与子树都不可点的祖先里面的（判定计数器、连击数字），只作废悬停、不问动画；没有登记任何提供者时（主菜单、选歌页）
@@ -88,8 +88,8 @@ export function isOutOfFlowInert(style: { readonly pointerEvents: string; readon
 }
 
 /**
- * 327：inert 叶子（`isOutOfFlowInert` 且没有子元素）。判定线就是这样的叶子（`HitErrorMeter.svelte` 的 `<span class="line">`，绝对定位、没有子元素）。
- * 它们的动画每帧都在跑、增删每个判定都有，原先因此每帧都要扫一遍 `getAnimations()`、都要报一次。
+ * 327：inert 叶子（`isOutOfFlowInert` 且没有子元素）。命中测试直接穿过它，它的增删、样式与动画都不改变命中结果，所以不报。
+ * 判定反馈（误差线）增删频繁、动画每帧都在跑，整棵挂在带 `data-hit-inert` 的根下面（343）：标记根里的记录在这之前就直接跳过，不走上面这个判断，这里只管根外面的 inert 叶子。
  * 带子元素的 inert 容器不算：子元素可以自己设 `pointer-events: auto`，容器动起来或增删子元素就会动到它们。
  */
 export function isHitInertLeaf(el: { readonly childElementCount: number }, styleOf: () => { readonly pointerEvents: string; readonly position: string }): boolean {
