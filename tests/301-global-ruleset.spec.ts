@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
-import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, playFromMainMenu, revealToolbar } from './helpers/navigation'
 import { clickUnlessSelected, difficultyRow, setPanel } from './helpers/songSelect43o'
 
 const AUDIO = toneWav(1)
@@ -291,6 +291,94 @@ test('模式选择器版式照官方：按钮宽 40、图标 20；线 18×3，�
     await page.screenshot({ path: path.join(dir, 'c-full-taiko.png') })
     await page.getByTestId('toolbar').screenshot({ path: path.join(dir, 'd-toolbar-taiko.png') })
   }
+
+  expect(errors).toEqual([])
+})
+
+test('游玩屏：模式选择器禁用，Ctrl+数字不生效（官方 PlayerLoader.cs:61 与 OsuScreen.cs:137：游玩屏同样不许外部换模式）', async ({ page }) => {
+  test.setTimeout(90_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301901, 'Play Disabled Osu', 'PlayDisabledOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu' })
+
+  await clickUnlessSelected(difficultyRow(page, 'PlayDisabledOsu'))
+  await page.keyboard.press('Enter')
+  // 夹具两秒就结算：先暂停把游玩屏留住，下面的断言都是在游玩屏上做的（结算页上同样禁用，不能拿它代替）。
+  const play = page.getByTestId('gameplay')
+  await expect(play).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+  await page.keyboard.press('Escape')
+  await expect(play).toHaveAttribute('data-play-state', 'paused')
+
+  await expect(page.getByTestId('toolbar-ruleset-taiko')).toBeDisabled()
+  await expect(page.locator('.ruleset-selector')).toHaveClass(/is-disabled/)
+  await page.keyboard.press('Control+Digit2')
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+  await expect(play).toHaveAttribute('data-play-state', 'paused')
+
+  expect(errors).toEqual([])
+})
+
+test('通知点开：别的模式的谱面集被呈现时，选中那一张并切到它的模式（官方 OsuGame.PresentBeatmap，OsuGame.cs:751-757）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301951, 'Present Osu', 'PresentOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'PresentOsu.osu' })
+
+  // 导入一张 mania 谱面集，然后把模式与选中挪回 osu：这样下面只剩「点开通知」这一条路径把它换回来。
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(3, 301952, 'Present Mania', 'PresentMania'))
+  await page.getByTestId('toolbar-ruleset-osu').click()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'PresentOsu.osu' })
+
+  // 点开导入完成卡（点正文，不点 ×）。
+  const card = page.getByTestId('notification-item').filter({ hasText: 'Present Mania' })
+  await expect(card).toBeVisible()
+  await card.click({ position: { x: 60, y: 10 } })
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'mania', difficultyFilename: 'PresentMania.osu' })
+
+  expect(errors).toEqual([])
+})
+
+test('初始恢复：保存的选中项在别的模式时，回到选歌页选中项与全局模式一致（恢复时切到选中项的模式；官方 SongSelect.OnEntering/OnResuming 的全局谱面）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 301961, 'Restore Osu', 'RestoreOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'RestoreOsu.osu' })
+  await playToResults(page, 'RestoreOsu')
+  await page.getByTestId('results-back').click()
+  await expect(difficultyRow(page, 'RestoreOsu')).toBeVisible()
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'RestoreOsu.osu' })
+
+  // 在主菜单上把模式切到 taiko（选歌页没挂载，选中项不被挪走，点唱机仍是 RestoreOsu），再进选歌页。
+  await page.getByTestId('toolbar-home').click()
+  await expect(page.getByTestId('main-menu')).toBeVisible()
+  await page.getByTestId('toolbar-ruleset-taiko').click()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
+  await playFromMainMenu(page)
+
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'RestoreOsu.osu' })
+
+  expect(errors).toEqual([])
+})
+
+test('一批导入里先来别的模式的谱面集、后来当前模式的：不切模式，选中照旧（presentImportedSet 看全部新集合，不只第一张）', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles(oszOf(0, 302001, 'Batch Seed', 'BatchSeedOsu'))
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'BatchSeedOsu.osu' })
+
+  // 一批里先来 taiko、后来 osu（导入按文件顺序逐个处理，`importFlow.ts` 的 `for` 循环）。
+  await page.getByTestId('osz-file-input').setInputFiles([oszOf(1, 302002, 'Batch Taiko', 'BatchTaiko'), oszOf(0, 302003, 'Batch Osu', 'BatchOsu')])
+  // 同步点：新的 osu 集合出现在列表里（这一步的决定在刷新之后做）。切到 taiko 的话 osu 集合的面板不可见，这里等超时即红。
+  await expect(setPanel(page, 'Batch Osu')).toBeVisible()
+  await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
+  await expect.poll(() => selectionOf(page)).toMatchObject({ mode: 'osu', difficultyFilename: 'BatchSeedOsu.osu' })
 
   expect(errors).toEqual([])
 })
