@@ -76,8 +76,8 @@
     const c = canvas
     if (!c || cssW <= 0 || cssH <= 0) return false
     const dpr = window.devicePixelRatio || 1
-    const bw = Math.max(1, Math.round(cssW * dpr))
-    const bh = Math.max(1, Math.round(cssH * dpr))
+    const bw = Math.max(1, Math.ceil(cssW * dpr))
+    const bh = Math.max(1, Math.ceil(cssH * dpr))
     // 尺寸跟随容器、按设备像素比建：设 width / height 会清空画布，所以只在变了的时候设。
     if (c.width !== bw || c.height !== bh) {
       c.width = bw
@@ -91,8 +91,9 @@
     hasInk = false
     drawnAt = now
     const u = cssW / LINE_WIDTH_U
-    const kx = bw / cssW
-    const ky = bh / cssH
+    // 一个 CSS 像素对应 dpr 个设备像素（不按取整后的画布尺寸换算：线宽与 DOM 时一样是 cssW × dpr）。
+    const kx = dpr
+    const ky = dpr
     const cx = cssW / 2
     const half = EDGE_U * u
     const style = getComputedStyle(c)

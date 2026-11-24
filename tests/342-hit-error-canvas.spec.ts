@@ -3,7 +3,7 @@
 //   A. 游玩中判定线不产生每条一个的 DOM 元素：`data-testid="hit-error-line"` 的数量为 0，而误差条的模型里有线。改前红。
 //   B. 一条线的宽度与透明度：rAF 逐帧采样，与改前的 CSS 关键帧（`line-width` / `line-alpha` 一字不差，含 `var()` 缓动）在同一时刻的值逐点一致。
 //      参照是浏览器自己按这组关键帧算的值（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
-//      画布上量的是像素（DPR 2）：线中心那一行，α 峰值就是透明度，α 积分换成覆盖宽度，再除以列宽就是 `scaleX`；改前（DOM）量的是 computed 值。
+//      比的是墨迹：线中心那一行的 α 总和（α × 设备像素）对 α × scaleX × 设备宽；透明度比 α 峰值。画布量的是像素（DPR 2），改前量的是 computed 值换算成同一个墨迹。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
 //   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
 // 截图写进 OW_ARTIFACT_DIR，附每条线的读数。谱面都是合成的：A、C 走 AT（autoplay）入口；B 是普通游玩，谱里有两个物件（2000 ms 的那个被采样，9000 ms 的那个让局面撑到采样结束）。
@@ -27,30 +27,38 @@ const OUT = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
 const SPARSE = denseFixture('osu', 342202, evenTimes(1000, 300, 60))
 /** 20 个/s：屏上很快攒满 51 条线（完整的线的上限）（C2）。 */
 const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
-/**
- * B 的采样容差（scaleX 与 opacity 的绝对值）。画布上量的是像素：α 按 8 位量化（1/255 ≈ 0.004），覆盖宽度按 AA 积分（DPR 2 下端点误差远小于 1%）。
- * 改前量的是 CSS computed 值（那一次的读数写在报告里）。
- */
+/** 透明度（computed opacity / α 峰值）与 scaleX（α ≥ 0.2 的点）的容差。 */
 const CURVE_TOL = 0.01
+/**
+ * 墨迹的容差（α × 设备像素）：画布的 α 按 8 位取整，一行约 30 个像素，每个最多差 0.5/255，合计最多 0.06；这里取两倍余量。
+ * 之所以不用「宽度 = 墨迹 / α 峰值」去比 scaleX：α 小的时候（末段）峰值只有一两级，换算出来的宽度只能到一个设备像素，那是量具的精度，不是曲线的偏差。
+ */
+const INK_TOL = 0.12
+/** 参与 scaleX 比较的点：参照的透明度至少这么大（量具精度所限，见 INK_TOL）。 */
+const STRONG_ALPHA = 0.2
 
 interface Sample {
   /** 这条线的年龄（ms）：画布时是上次画的那一帧的 `drawnAtMs` 减去线的 `startMs`；DOM 时是 `line-width` 动画的 `currentTime`。 */
   readonly age: number
-  readonly s: number
+  /** 透明度：画布时是线中心那一行的 α 峰值；DOM 时是 computed opacity。 */
   readonly o: number
+  /** 墨迹：线中心那一行的 α 总和（α × 设备像素）；DOM 时是 scaleX × opacity × 设备宽。 */
+  readonly ink: number
+  /** 线满宽时的设备像素宽（列宽 × DPR）。 */
+  readonly wDev: number
 }
 
 /**
  * 量画面上的一条线（左侧误差条里最早的那条）：先逐帧等它出现，等画布画过它之后逐帧记，直到它从模型里被拿掉（约 5.1 s）。
- * 画布上量的是真画出来的像素：线中心那一行，α 峰值就是透明度，α 积分除以峰值（得到设备像素宽）再除以 DPR 与列宽，就是 `scaleX`。
+ * 读的是画布上真画出来的像素：线中心那一行（设备像素），α 总和就是墨迹，α 峰值就是透明度。
  * 年龄取画布上次画的那一帧（钩子的 `drawnAtMs`）减去线的 `startMs`；读像素和读这个时刻在同一段同步代码里，两者指的是同一次绘制。
  */
 function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
     type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number }[] }
     const meter = (): Meter | undefined => (window as unknown as { __owHitErrorLines?: () => Meter[] }).__owHitErrorLines?.().find((m) => m.side === 'left')
-    return new Promise<{ age: number; s: number; o: number }[]>((resolve) => {
-      const out: { age: number; s: number; o: number }[] = []
+    return new Promise<{ age: number; o: number; ink: number; wDev: number }[]>((resolve) => {
+      const out: { age: number; o: number; ink: number; wDev: number }[] = []
       const started = performance.now()
       let id: number | undefined
       const frame = (): void => {
@@ -70,20 +78,18 @@ function sampleLine(page: Page): Promise<Sample[]> {
           if (performance.now() - started > 60_000) return resolve(out)
           return void requestAnimationFrame(frame)
         }
-        const perCssY = canvas.height / m.cssHeight
-        const perCssX = canvas.width / m.cssWidth
-        const row = Math.min(canvas.height - 1, Math.max(0, Math.round(line.centreYPx * perCssY)))
+        const dpr = window.devicePixelRatio
+        const row = Math.min(canvas.height - 1, Math.max(0, Math.floor(line.centreYPx * dpr)))
         const px = ctx.getImageData(0, row, canvas.width, 1).data
         let peak = 0
-        let sum = 0
+        let ink = 0
         for (let x = 0; x < canvas.width; x++) {
           const a = px[x * 4 + 3]! / 255
           if (a > peak) peak = a
-          sum += a
+          ink += a
         }
-        const widthCss = peak > 0 ? sum / peak / perCssX : 0
         const age = m.drawnAtMs - line.startMs
-        out.push({ age, s: widthCss / m.cssWidth, o: peak })
+        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr })
         if (age > 5300 || out.length > 2000) return resolve(out)
         requestAnimationFrame(frame)
       }
@@ -242,12 +248,20 @@ test.describe('曲线（DPR 2）', () => {
       page,
       samples.map((s) => s.age),
     )
-    const dS = Math.max(...samples.map((s, i) => Math.abs(s.s - oracle.values[i]!.s)))
-    const dO = Math.max(...samples.map((s, i) => Math.abs(s.o - oracle.values[i]!.o)))
+    const ref = (i: number): { s: number; o: number } => oracle.values[i]!
+    const dInk = Math.max(...samples.map((x, i) => Math.abs(x.ink - ref(i).s * ref(i).o * x.wDev)))
+    const dO = Math.max(...samples.map((x, i) => Math.abs(x.o - ref(i).o)))
+    const strong = samples.map((x, i) => ({ x, i })).filter(({ i }) => ref(i).o >= STRONG_ALPHA)
+    const dS = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (ref(i).o * x.wDev) - ref(i).s)))
     mkdirSync(OUT, { recursive: true })
-    writeFileSync(join(OUT, 'motion-curve.json'), JSON.stringify({ tol: CURVE_TOL, maxScaleDiff: dS, maxAlphaDiff: dO, samples, oracle: oracle.values, oracleKeyframes: oracle.easings, easeTokens: oracle.tokens }))
-    expect(dS, `宽度（scaleX）与 CSS 关键帧的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    writeFileSync(
+      join(OUT, 'motion-curve.json'),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, strongCount: strong.length, samples, oracle: oracle.values, oracleKeyframes: oracle.easings, easeTokens: oracle.tokens }),
+    )
+    expect(dInk, `墨迹（α × scaleX × 设备宽）与 CSS 关键帧的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
     expect(dO, `透明度与 CSS 关键帧的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
+    expect(dS, `宽度（scaleX，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(errors).toEqual([])
   })
 })
