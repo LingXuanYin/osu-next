@@ -281,7 +281,7 @@
   {/if}
 {/snippet}
 
-<div class="hud-root" data-testid="hud-root" data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
+<div class="hud-root" data-testid="hud-root" data-hit-inert="" data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
   <div class="hud-main" class:hud-main-hidden={!shown} data-testid="hud-main" data-shown={shown}>
     {@render children?.()}
     {#if showDecor}
