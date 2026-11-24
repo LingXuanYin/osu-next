@@ -96,6 +96,8 @@ export interface MeterLine {
   readonly startMs: number
   /** 这条线结束（移除）的时刻；被挤掉的线会被改成 `现在 + 100`。 */
   endMs: number
+  /** 被挤掉的那一刻（`BarHitErrorMeter.cs:417-418`）；没被挤掉是 undefined。挤掉之后宽度冻结，透明度 100 ms 内线性淡到 0。 */
+  evictedMs?: number
 }
 
 export class HitErrorMeterModel {
@@ -124,7 +126,10 @@ export class HitErrorMeterModel {
     if (this.lines.length > MAX_CONCURRENT) {
       // 「还要活 > 100 × 1.1 ms」的第一条（`:413`）：已经在快淡的不再选。
       const old = this.lines.find((l) => l.endMs > nowMs + QUICK_FADE_MS * 1.1)
-      if (old) old.endMs = nowMs + QUICK_FADE_MS
+      if (old) {
+        old.endMs = nowMs + QUICK_FADE_MS
+        old.evictedMs = nowMs
+      }
     }
     const line: MeterLine = { id: this.nextId++, result, y: relativePosition(offsetMs, this.maxWindow), startMs: nowMs, endMs: nowMs + LINE_FADE_IN_MS + LINE_FADE_OUT_MS }
     this.lines.push(line)

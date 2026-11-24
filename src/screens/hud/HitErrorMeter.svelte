@@ -11,7 +11,7 @@
   import { linearEasingCss, outElasticHalf } from '../../design/officialEasing.ts'
   import { judgementColourVar } from '../resultsBreakdown.ts'
   import { HitResult } from '../../scoring/hitResult.ts'
-  import { colourBarSpecs, LINE_FADE_IN_MS, LINE_FADE_OUT_MS, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
+  import { colourBarSpecs, maxWindowMs, relativePosition, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import { registerHitErrorLinesReader } from './hitErrorLinesHook.ts'
   import { lineLookInto, type LineLook } from './hitErrorLineCurves.ts'
@@ -34,7 +34,6 @@
   const labelRotation = $derived(-(resolved.rotation ?? 0))
 
   const ELASTIC_HALF = linearEasingCss(outElasticHalf, 60)
-  const FULL_MS = LINE_FADE_IN_MS + LINE_FADE_OUT_MS
   const bars = $derived(colourBarSpecs(windows))
   const markerColour = $derived(`var(${judgementColourVar(windows.at(-1)?.result ?? HitResult.Great)})`)
   const averageY = $derived(relativePosition(average, maxWindowMs(windows)))
@@ -55,7 +54,16 @@
   let drawnAt = 0
   let hasInk = false
   const look: LineLook = { scaleX: 0, alpha: 0 }
+  // 判定色是 app.css 的静态令牌（`--judgement-*`，运行中不变）：每个令牌读一次，尺寸变了（ResizeObserver）才清掉重读。不在每帧读，读样式会在帧里触发样式计算。
   const colours = new Map<string, string>()
+  function colourOf(el: Element, name: string): string {
+    let v = colours.get(name)
+    if (v === undefined) {
+      v = getComputedStyle(el).getPropertyValue(name).trim()
+      if (v !== '') colours.set(name, v)
+    }
+    return v
+  }
 
   /** 线的中心在画布上的纵坐标（CSS 像素，画布顶为 0）。 */
   function centreY(y: number, u: number): number {
@@ -96,22 +104,14 @@
     const ky = dpr
     const cx = cssW / 2
     const half = EDGE_U * u
-    const style = getComputedStyle(c)
-    colours.clear()
     ctx.globalCompositeOperation = 'lighter'
     let alive = false
     for (const line of lines) {
       if (now < line.endMs) alive = true
-      lineLookInto(look, now, line.startMs, line.endMs)
+      lineLookInto(look, now, line.startMs, line.evictedMs)
       if (look.alpha <= 0 || look.scaleX <= 0) continue
-      const name = judgementColourVar(line.result)
-      let colour = colours.get(name)
-      if (colour === undefined) {
-        colour = style.getPropertyValue(name).trim()
-        colours.set(name, colour)
-      }
       ctx.globalAlpha = look.alpha
-      ctx.fillStyle = colour
+      ctx.fillStyle = colourOf(c, judgementColourVar(line.result))
       // 原点在线的中心，宽度乘 scaleX（与 CSS 的 `transform: scaleX` 绕中心一样）；圆角的横向半径也跟着压扁。
       ctx.setTransform(kx * look.scaleX, 0, 0, ky, kx * cx, ky * centreY(line.y, u))
       ctx.beginPath()
@@ -138,6 +138,7 @@
       const box = entries[entries.length - 1]!.contentRect
       cssW = box.width
       cssH = box.height
+      colours.clear()
       kick()
     })
     ro.observe(c)
@@ -157,7 +158,7 @@
           id: line.id,
           result: line.result,
           y: line.y,
-          quick: line.endMs - line.startMs < FULL_MS,
+          quick: line.evictedMs !== undefined,
           startMs: line.startMs,
           endMs: line.endMs,
           centreYPx: centreY(line.y, u),
