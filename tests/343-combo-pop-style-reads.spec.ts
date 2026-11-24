@@ -192,7 +192,8 @@ test('343：此刻缩放的公式与原先 getComputedStyle 读到的 transform 
   })
   test.info().annotations.push({ type: '343-pop-equivalence', description: JSON.stringify({ worst: r.worst, points: r.points }) })
   expect(r.points).toBeGreaterThan(0)
-  expect(r.worst, '公式与 transform 读数的最大差').toBeLessThan(1e-6)
+  // 容差取 1e-5：`getComputedStyle` 的矩阵串写到 6 位有效数字（分辨率 1e-5，舍入误差上限 5e-6；远端第一次读到 5.0e-6）。
+  expect(r.worst, '公式与 transform 读数的最大差（矩阵串的 6 位有效数字之内）').toBeLessThan(1e-5)
   // OutQuint 在半程已走到 0.9 以上；线性进度在半程是 0.5。
   expect(Math.min(...r.halfProgress), '半程的进度（缓动之后）').toBeGreaterThan(0.9)
 })
