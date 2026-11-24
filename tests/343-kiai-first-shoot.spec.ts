@@ -1,4 +1,4 @@
-// 343 第 3 处：游玩内 kiai 星幕喷泉的发射音，合成与解码只在全应用做一次，并在加载页预热。
+// 343 kiai 验收：游玩内 kiai 星幕喷泉的发射音，合成与解码只在全应用做一次，并在加载页预热。
 // 票面：`.scratch/rebuild/issues/343-hit-frame-forced-style-reads.md`（Agent Brief 第 3 条）。
 //
 // 改前：每局的喷泉各建一个输出端，两段音源（发射音 0.7 s、循环音 1.2 s）在第一次要用时才在主线程逐样本合成、解码，
@@ -8,7 +8,8 @@
 //   - 进 kiai 的时刻：每一帧记下 rAF 时间戳与游玩时钟（`__owCurrentTrackTimeMs`），第一次看到时钟到 KIAI_AT_MS 的那一帧就是进 kiai 那一帧。
 //   - 合成与解码（主断言，计数）：页面里 `AudioContext.decodeAudioData` 的调用，按喷泉两段音源的字节数认出来（发射音 61784 B，循环音 105884 B）。
 //     合成只在解码之前发生、而且与解码同一步（`decodedSound` 里 `pcmToWavBytes(synthSoundSamples(...))` 直接交给解码），所以解码次数就是合成次数。
-//     第一局：进 kiai 之前两段都已合成解码（加载页预热，计数为 2）；进 kiai 那一帧及之后为 0。第二局：进 kiai 那一帧及之后为 0，整页共 2 次。
+//     第一局：本局开始（游玩已在走之后）之前两段都已合成解码（加载页预热，计数为 2）；本局开始之后（含进 kiai 那一帧）为 0。第二局：本局开始之后为 0，整页共 2 次。
+//     边界用本局开始的时刻，不用进 kiai 那一帧：发射的解码调用早于它的起播，而起播可能早于那一帧。
 //   - 帧间隔（辅助）：第一次发射（一次性、时长 0.7 s 的 `AudioBufferSourceNode.start`）前后的最长一帧间隔，第一局上限 3 个 60 Hz 周期（50 ms）。
 //     改前的合成卡顿是 40–73 ms，这个上限用来挡它复发；单掉一帧是 33.4 ms，过得了。
 //   - 发射音照常响：两局的第一次发射都起了一个 0.7 s 的一次性音源。
@@ -93,6 +94,12 @@ function fountainDecodesBefore(r: Recording343, t: number): number {
   return r.decodes.filter((d) => d.at < t && isFountainDecode(d)).length
 }
 
+/** 时刻 `t` 之前最后一次喷泉两段音源解码的时刻（毫秒）；没有则为 null。 */
+function lastFountainDecodeBefore(r: Recording343, t: number): number | null {
+  const before = r.decodes.filter((d) => d.at < t && isFountainDecode(d)).map((d) => d.at)
+  return before.length === 0 ? null : Math.max(...before)
+}
+
 /** `mark` 之后第一次游玩时钟到 KIAI_AT_MS 的那一帧的 rAF 时间戳（进 kiai 那一帧）；没到就是 null。 */
 function kiaiMoment(r: Recording343, mark: number): number | null {
   const hit = r.track.find(([t, clock]) => t >= mark && clock >= KIAI_AT_MS)
@@ -113,7 +120,7 @@ function firstShootFrame(r: Recording343, mark: number): { shootAt: number; maxG
   return { shootAt, maxGapMs }
 }
 
-test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前已合成解码，进 kiai 那一帧及之后两局都是 0 次；两局都有发射音；第一局那一帧的帧间隔（辅助）低于 3 个 60 Hz 周期', async ({ page }) => {
+test('343：喷泉音源在加载页预热：第一局开始之前已合成解码；第一局开始之后（含进 kiai 那一帧）与第二局开始之后都是 0 次；两局都有发射音；第一局第一次发射前后的帧间隔（辅助）低于 3 个 60 Hz 周期', async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await installRecorder343(page)
@@ -142,11 +149,19 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
   const first2 = firstShootFrame(rec2, mark2)
 
   // rec2 是同一个页面从头录到第二局读完的记录（rec1 是第一局读完时的快照）。
+  // 边界是本局开始的时刻（mark）：`startOszFromSongSelect` 在游玩已在走、再过 1.2 s 之后才返回，加载页的预热解码都在 mark1 之前。
+  // 不用进 kiai 那一帧作边界，理由见文件头。
+  const lastPre1 = lastFountainDecodeBefore(rec1, mark1)
   const reading = {
-    decodesBeforeKiaiLeg1: kiai1 === null ? null : fountainDecodesBefore(rec1, kiai1),
+    decodesBeforeLegStartLeg1: fountainDecodesBefore(rec1, mark1),
+    decodesFromLegStartLeg1: fountainDecodesFrom(rec1, mark1),
     decodesFromKiaiLeg1: kiai1 === null ? null : fountainDecodesFrom(rec1, kiai1),
-    decodesFromKiaiLeg2: kiai2 === null ? null : fountainDecodesFrom(rec2, kiai2),
+    decodesFromLegStartLeg2: fountainDecodesFrom(rec2, mark2),
     decodesTotal: fountainDecodesFrom(rec2, 0),
+    lastPreheatDecodeMs: {
+      beforeLegStartLeg1: lastPre1 === null ? null : Math.round(mark1 - lastPre1),
+      beforeKiaiLeg1: lastPre1 === null || kiai1 === null ? null : Math.round(kiai1 - lastPre1),
+    },
     shootMinusKiaiMs: [
       first1 !== null && kiai1 !== null ? Math.round(first1.shootAt - kiai1) : null,
       first2 !== null && kiai2 !== null ? Math.round(first2.shootAt - kiai2) : null,
@@ -167,10 +182,10 @@ test('343：喷泉音源在加载页预热：第一局第一次进 kiai 之前�
   expect(kiai2, '第二局游玩时钟到了 KIAI_AT_MS').not.toBeNull()
   expect(first1, '第一局 kiai 起点有一次发射').not.toBeNull()
   expect(first2, '第二局 kiai 起点有一次发射').not.toBeNull()
-  // 主断言（计数）：第一次进 kiai 之前两段音源已合成、解码完成（加载页预热）；进 kiai 那一帧及之后，合成与解码都是 0。
-  expect(reading.decodesBeforeKiaiLeg1, '第一局第一次进 kiai 之前，喷泉两段音源已合成解码（加载页预热）').toBe(2)
-  expect(reading.decodesFromKiaiLeg1, '第一局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
-  expect(reading.decodesFromKiaiLeg2, '第二局进 kiai 那一帧及之后，合成与解码的次数').toBe(0)
+  // 主断言（计数）：两段音源在第一局开始之前已合成、解码完成（加载页预热，早于进 kiai）；第一局开始之后（含进 kiai 那一帧及之后）合成与解码都是 0；第二局开始之后也是 0。
+  expect(reading.decodesBeforeLegStartLeg1, '第一局开始之前，喷泉两段音源已合成解码（加载页预热）').toBe(2)
+  expect(reading.decodesFromLegStartLeg1, '第一局开始之后（含进 kiai 那一帧及之后），合成与解码的次数').toBe(0)
+  expect(reading.decodesFromLegStartLeg2, '第二局开始之后，合成与解码的次数').toBe(0)
   expect(reading.decodesTotal, '整页的喷泉音源解码次数（两局共用预热的结果）').toBe(2)
   // 第一次发射确实是进 kiai 时的那一次（前后 500 ms 之内）：读数里的 `shootMinusKiaiMs`。
   expect(Math.abs(first1!.shootAt - kiai1!), '第一局的第一次发射在进 kiai 那一帧前后 500 ms 之内').toBeLessThan(500)
