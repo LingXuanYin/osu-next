@@ -6,7 +6,8 @@
 //   · 单独难度面板：`PanelBeatmapStandalone.SpreadDisplay.cs:150-229` `updateBeatmap`。
 //
 // 本仓与官方的两处不同（有意）：
-//   · 官方先按「当前 ruleset 能否玩」滤一遍（`AllowGameplayWithRuleset`）；本仓没有全局 ruleset，四模式混装，**全部**难度都进色块。
+//   · 官方先按「当前 ruleset 能否玩」滤一遍（`AllowGameplayWithRuleset`）。301 起本仓也有全局模式，调用方（`SongSelect.svelte` 的色块）先按它滤，
+//     `allDiffs` 只剩当前模式的难度；本函数本身不看模式。
 //   · 官方点色块「仅看这一集」（`ScopeToBeatmapSet`）与 `scopedBeatmapSet` 时淡出——归 43v（D194），这里不建模。
 
 import type { RulesetId } from '../beatmap/types.ts'

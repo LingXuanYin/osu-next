@@ -28,7 +28,7 @@
 // `storage/import.ts`）；替换关系不靠 OnlineID 去猜，直接用导入结果里的 `replaced` 记录
 // （`replacedId → id`）——那正是 `RealmDetachedBeatmapStore` 那条启发式要还原的同一个事实。
 // 「可选」= 未被软隐藏（官方 `Hidden`）；标删在这里表现为整份集合已不在库里。官方的
-// `AllowGameplayWithRuleset` 一项没有对应物（本项目没有全局 ruleset，四模式混装在一个库里）。
+// `AllowGameplayWithRuleset` 那一项不在这里判：301 起全局模式存在，调用方把它并进 `isSelectable`（只看模式与隐藏，同 `SongSelect.svelte` 的 `ensureSelectionInRuleset`）。
 //
 // **刻意不在本模块里的**：选中项为空（没选过任何东西）时官方会随机选一个（`:611`，`Beatmap.IsDefault`），
 // 本项目的选歌页允许「有行但没有选中」这个状态（`tests/library-management.spec.ts` 的 Delete 键

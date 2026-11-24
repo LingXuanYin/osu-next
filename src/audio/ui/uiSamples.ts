@@ -20,6 +20,9 @@ const tri = (freqHz: number, weight = 1, sweepToHz?: number): ToneLayer => ({ wa
 const square = (freqHz: number, weight = 1, sweepToHz?: number): ToneLayer => ({ waveform: 'square', freqHz, weight, sweepToHz })
 const noise = (noiseFilter: number, weight = 1): ToneLayer => ({ waveform: 'noise', weight, noiseFilter })
 
+/** 切换音的时长（ms）。压低音乐的时长在 `shell/rulesetSwitchSound.ts` 里按它加余量算。 */
+export const RULESET_SWITCH_SAMPLE_MS = 110
+
 function tone(durationMs: number, volume: number, decayRate: number, layers: ToneLayer[], attackMs?: number): SoundSpec {
   return { durationMs, volume, decayRate, layers, attackMs }
 }
@@ -67,6 +70,8 @@ const STATIC_SPECS = {
   /** 下拉菜单的打开与关闭。 */
   dropdownOpen: tone(90, 0.4, 5, [sine(500, 1, 740)]),
   dropdownClose: tone(90, 0.35, 5, [sine(740, 1, 500)]),
+  /** 工具栏全局模式切换（301）：短促的上扬双层，原创合成；官方 `UI/ruleset-select-*` 是 osu-resources 的样本，不抄。 */
+  rulesetSwitch: tone(RULESET_SWITCH_SAMPLE_MS, 0.42, 6, [sine(440, 1, 660), tri(660, 0.45, 990)]),
   /** 右键菜单：打开（含一个点击感的短音）、子菜单展开、关闭。 */
   contextMenuOpen: tone(80, 0.4, 5, [tri(580, 1, 700)]),
   contextMenuClick: tone(60, 0.45, 7, [sine(1000), tri(1500, 0.35)]),
