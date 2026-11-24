@@ -1,7 +1,10 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { gotoSongSelect } from './helpers/navigation'
 import { globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
+import { selectOption } from './helpers/dropdown'
 import { setPanel } from './helpers/songSelect43o'
 import { collectPageErrors } from './helpers/pageErrors'
 
@@ -92,3 +95,82 @@ test('换难度时详情不闪：连续 7 次键盘换难度，每一帧长度�
   expect(frames.filter((f) => f.statCount === 0)).toEqual([])
   expect(errors).toEqual([])
 })
+
+// ── 2：套内难度面板的「谱师」前缀（官方 `PanelBeatmap.cs:211`，与独立面板的 mapped by 同一句）
+
+const PAIR_TITLE = '340 pair title'
+const PAIR_MAPPER = '340-pair-mapper'
+
+function osuFor(setId: number, title: string, version: string, creator: string, lastObjectTimeMs: number): string {
+  return buildMenuTestOsu({ setId, title, version, previewTimeMs: 0, lastObjectTimeMs })
+    .replace('Creator:05b-agent', `Creator:${creator}`)
+    .replace('Artist:05b-agent', 'Artist:340-artist')
+    .replace('ArtistUnicode:05b-agent', 'ArtistUnicode:340-artist')
+}
+
+function pairFixture(): Buffer {
+  return buildMenuTestOsz(
+    {
+      '340-pair-a.osu': osuFor(340003, PAIR_TITLE, '340 Pair A', PAIR_MAPPER, 1000),
+      '340-pair-b.osu': osuFor(340003, PAIR_TITLE, '340 Pair B', PAIR_MAPPER, 1600),
+    },
+    toneWav(4),
+  )
+}
+
+function artifactDir(info: TestInfo): string {
+  const dir = process.env.OW_ARTIFACT_DIR ? join(process.env.OW_ARTIFACT_DIR, '340') : info.outputPath()
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+async function importOsz(page: Page, name: string, buffer: Buffer): Promise<void> {
+  await page.getByTestId('osz-file-input').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
+}
+
+// 四种界面语言（与 33b 同一组 locale）：前缀的文字各不相同，溢出只能靠四种语言一起看。
+const LANGUAGE_CASES = [
+  { language: 'zh', locale: 'zh-CN' },
+  { language: 'en', locale: 'en-US' },
+  { language: 'ja', locale: 'ja-JP' },
+  { language: 'ko', locale: 'ko-KR' },
+] as const
+
+for (const { language, locale } of LANGUAGE_CASES) {
+  test.describe(`2 套内谱师前缀 ${language}`, () => {
+    test.use({ locale, deviceScaleFactor: 2 })
+
+    test('套内难度面板的谱师前缀与独立面板一致，文字不被截断', async ({ page }, info) => {
+      const errors = collectPageErrors(page)
+      await gotoSongSelect(page)
+      await importOsz(page, '340-pair.osz', pairFixture())
+      await expect(setPanel(page, PAIR_TITLE).first()).toBeVisible({ timeout: 20_000 })
+      // 独立面板：排序按难度时集合不归拢（`setsGroupedTogether` 为假），每个难度单独成行。前缀取自它的谱师文字，不在测试里另写翻译表。
+      await selectOption(page.getByTestId('sort-select'), 'difficulty')
+      const standalone = page.locator('[data-testid="beatmap-row"][data-panel-kind="standalone"]').filter({ hasText: PAIR_TITLE })
+      await expect(standalone.first()).toBeVisible({ timeout: 20_000 })
+      const standaloneMapper = (await standalone.first().getByTestId('row-mapper').textContent()) ?? ''
+      expect(standaloneMapper.endsWith(PAIR_MAPPER)).toBe(true)
+      const prefix = standaloneMapper.slice(0, -PAIR_MAPPER.length).trim()
+      expect(prefix).not.toBe('')
+
+      // 回到默认排序（标题）：集合归拢，难度在集内。
+      await selectOption(page.getByTestId('sort-select'), 'title')
+      const pair = setPanel(page, PAIR_TITLE).first()
+      await expect(pair).toBeVisible({ timeout: 20_000 })
+      await pair.click()
+      const inSet = page.locator('[data-testid="beatmap-row"][data-panel-kind="beatmap"]')
+      await expect(inSet).toHaveCount(2)
+      await inSet.first().screenshot({ path: join(artifactDir(info), `item2-${language}.png`) })
+
+      for (let i = 0; i < 2; i++) {
+        const row = inSet.nth(i)
+        await expect(row.getByTestId('row-mapper')).toHaveText(`${prefix} ${PAIR_MAPPER}`)
+        // 标题行与谱师都是 nowrap + overflow hidden：被省略号截掉时 scrollWidth 大于 clientWidth。
+        const clipped = await row.locator('.ss-row-title, [data-testid="row-mapper"]').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).length)
+        expect(clipped).toBe(0)
+      }
+      expect(errors).toEqual([])
+    })
+  })
+}
