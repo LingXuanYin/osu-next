@@ -1,8 +1,8 @@
 // 342：判定误差条的线改成每侧一张画布，每帧在 JS 里画完（官方 `BarHitErrorMeter.cs:52,60` 的 `DrawablePool<JudgementLine>(50)`，`:437-484` 的加法混合、时长与曲线）。
 // 四条守的行为：
 //   A. 游玩中判定线不产生每条一个的 DOM 元素：`data-testid="hit-error-line"` 的数量为 0，而误差条的模型里有线。改前红。
-//   B. 一条线的宽度与透明度：rAF 逐帧采样，与 CSS 同一组关键帧（`line-width` / `line-alpha`，缓动是 `app.css` 的 `--ease-out-quint` / `--ease-in-quint`）在同一时刻的值逐点一致。
-//      参照是浏览器自己算的同一组关键帧（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
+//   B. 一条线的宽度与透明度：rAF 逐帧采样，与改前的 CSS 关键帧（`line-width` / `line-alpha` 一字不差，含 `var()` 缓动）在同一时刻的值逐点一致。
+//      参照是浏览器自己按这组关键帧算的值（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
 //      画布上量的是像素（DPR 2）：线中心那一行，α 峰值就是透明度，α 积分换成覆盖宽度，再除以列宽就是 `scaleX`；改前（DOM）量的是 computed 值。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
 //   C2. 密集谱（20/s）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
@@ -28,7 +28,7 @@ const SPARSE = denseFixture('osu', 342202, evenTimes(1000, 300, 60))
 /** 20 个/s：屏上很快攒满 51 条线（完整的线的上限）（C2）。 */
 const DENSE = denseFixture('osu', 342201, evenTimes(1000, 50, 1800))
 /**
- * B 的采样容差（scaleX 与 opacity 的绝对值）。画布上量的是像素：α 按 8 位量化（1/255 ≈ 0.004），覆盖宽度按 AA 积分（DPR 2 下端点误差约 0.1%）。
+ * B 的采样容差（scaleX 与 opacity 的绝对值）。画布上量的是像素：α 按 8 位量化（1/255 ≈ 0.004），覆盖宽度按 AA 积分（DPR 2 下端点误差远小于 1%）。
  * 改前量的是 CSS computed 值（那一次的读数写在报告里）。
  */
 const CURVE_TOL = 0.01
@@ -41,7 +41,7 @@ interface Sample {
 }
 
 /**
- * 量画面上的一条线（左侧误差条里最早的那条）：先逐帧等它出现，出现后逐帧记，直到它从模型里被拿掉（约 5.1 s）。
+ * 量画面上的一条线（左侧误差条里最早的那条）：先逐帧等它出现，等画布画过它之后逐帧记，直到它从模型里被拿掉（约 5.1 s）。
  * 画布上量的是真画出来的像素：线中心那一行，α 峰值就是透明度，α 积分除以峰值（得到设备像素宽）再除以 DPR 与列宽，就是 `scaleX`。
  * 年龄取画布上次画的那一帧（钩子的 `drawnAtMs`）减去线的 `startMs`；读像素和读这个时刻在同一段同步代码里，两者指的是同一次绘制。
  */
@@ -65,6 +65,11 @@ function sampleLine(page: Page): Promise<Sample[]> {
         const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="hud-hit-error-left-canvas"]')
         const ctx = canvas?.getContext('2d')
         if (!m || !line || !canvas || !ctx) return resolve(out)
+        // 线刚出现的那一帧，画布还没画过它（`drawnAtMs` 仍早于 `startMs`）：等到画过再记。
+        if (m.drawnAtMs < line.startMs) {
+          if (performance.now() - started > 60_000) return resolve(out)
+          return void requestAnimationFrame(frame)
+        }
         const perCssY = canvas.height / m.cssHeight
         const perCssX = canvas.width / m.cssWidth
         const row = Math.min(canvas.height - 1, Math.max(0, Math.round(line.centreYPx * perCssY)))
@@ -87,8 +92,11 @@ function sampleLine(page: Page): Promise<Sample[]> {
   })
 }
 
-/** 浏览器自己算的同一组关键帧，在给定的年龄上的值（探针元素暂停，逐个设 `currentTime`）。 */
-function cssOracle(page: Page, ages: readonly number[]): Promise<{ s: number; o: number }[]> {
+/**
+ * 浏览器按改前 `HitErrorMeter.svelte` 的 `line-width` / `line-alpha` 关键帧（一字不差，含 `var()` 缓动）算出的值，在给定的年龄上：探针元素暂停，逐个设 `currentTime`。
+ * 同时返回关键帧上的缓动（`KeyframeEffect.getKeyframes()` 的 `easing`）和 app.css 的两个缓动 token 的取值，作为证据。
+ */
+function cssOracle(page: Page, ages: readonly number[]): Promise<{ values: { s: number; o: number }[]; easings: Record<string, string[]>; tokens: Record<string, string> }> {
   return page.evaluate((ages) => {
     const scale = (m: string): number => {
       if (m === 'none') return 1
@@ -97,21 +105,28 @@ function cssOracle(page: Page, ages: readonly number[]): Promise<{ s: number; o:
     }
     const style = document.createElement('style')
     style.textContent = `
-      @keyframes oracle-width { 0% { transform: scaleX(0); animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); } 1.9608% { transform: scaleX(1); animation-timing-function: cubic-bezier(0.755, 0.05, 0.855, 0.06); } 100% { transform: scaleX(0); } }
-      @keyframes oracle-alpha { 0% { opacity: 0; animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); } 1.9608% { opacity: 0.6; animation-timing-function: linear; } 100% { opacity: 0; } }`
+      @keyframes oracle-width { 0% { transform: scaleX(0); animation-timing-function: var(--ease-out-quint); } 1.9608% { transform: scaleX(1); animation-timing-function: var(--ease-in-quint); } 100% { transform: scaleX(0); } }
+      @keyframes oracle-alpha { 0% { opacity: 0; animation-timing-function: var(--ease-out-quint); } 1.9608% { opacity: 0.6; animation-timing-function: linear; } 100% { opacity: 0; } }`
     document.head.append(style)
     const probe = document.createElement('div')
     probe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;animation:oracle-width 5100ms linear both,oracle-alpha 5100ms linear both;animation-play-state:paused'
     document.body.append(probe)
     const anims = probe.getAnimations()
-    const out = ages.map((age) => {
+    const easings: Record<string, string[]> = {}
+    for (const a of anims) {
+      const name = (a as CSSAnimation).animationName
+      easings[name] = (a.effect as KeyframeEffect).getKeyframes().map((k) => `${k.offset ?? 'null'}:${String(k.easing)}`)
+    }
+    const root = getComputedStyle(document.documentElement)
+    const tokens = { '--ease-out-quint': root.getPropertyValue('--ease-out-quint').trim(), '--ease-in-quint': root.getPropertyValue('--ease-in-quint').trim() }
+    const values = ages.map((age) => {
       for (const a of anims) a.currentTime = age
       const cs = getComputedStyle(probe)
       return { s: scale(cs.transform), o: Number(cs.opacity) }
     })
     probe.remove()
     style.remove()
-    return out
+    return { values, easings, tokens }
   }, [...ages])
 }
 
@@ -213,7 +228,7 @@ test.describe('曲线（DPR 2）', () => {
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 40_000 })
     await waitForGameplayPlaying(page)
-    // 先开始逐帧记，再按键：线一出现就在记，年龄从 0 起（淡入的 100 ms 也量到）。
+    // 先开始逐帧记，再按键：线一出现、画布画过它之后就在记，年龄从 0 起（淡入的 100 ms 也量到）。
     const sampling = sampleLine(page)
     await pressKeysAt(page, [
       { t: 2000, end: 2040, code: 'KeyD' },
@@ -227,10 +242,10 @@ test.describe('曲线（DPR 2）', () => {
       page,
       samples.map((s) => s.age),
     )
-    const dS = Math.max(...samples.map((s, i) => Math.abs(s.s - oracle[i]!.s)))
-    const dO = Math.max(...samples.map((s, i) => Math.abs(s.o - oracle[i]!.o)))
+    const dS = Math.max(...samples.map((s, i) => Math.abs(s.s - oracle.values[i]!.s)))
+    const dO = Math.max(...samples.map((s, i) => Math.abs(s.o - oracle.values[i]!.o)))
     mkdirSync(OUT, { recursive: true })
-    writeFileSync(join(OUT, 'motion-curve.json'), JSON.stringify({ tol: CURVE_TOL, maxScaleDiff: dS, maxAlphaDiff: dO, samples, oracle }))
+    writeFileSync(join(OUT, 'motion-curve.json'), JSON.stringify({ tol: CURVE_TOL, maxScaleDiff: dS, maxAlphaDiff: dO, samples, oracle: oracle.values, oracleKeyframes: oracle.easings, easeTokens: oracle.tokens }))
     expect(dS, `宽度（scaleX）与 CSS 关键帧的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(dO, `透明度与 CSS 关键帧的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(errors).toEqual([])
