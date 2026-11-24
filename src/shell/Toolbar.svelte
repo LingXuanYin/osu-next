@@ -25,7 +25,7 @@
   import { subscribe as subscribeNotifications, pendingCount, isTrayVisible, subscribeTrayVisible } from './notifications.ts'
   import { jukebox } from './jukebox.ts'
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
-  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
   import ToolbarClock from './ToolbarClock.svelte'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
@@ -36,7 +36,7 @@
   import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
   import RulesetIcon from '../screens/RulesetIcon.svelte'
   import { RULESET_DESCRIPTION, rulesetHotkey } from './rulesetSelector.ts'
-  import { subscribeRulesetSwitchSound } from './rulesetSwitchSound.ts'
+  import { RULESET_SWITCH_DUCK_MS, subscribeRulesetSwitchSound } from './rulesetSwitchSound.ts'
   import { getSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { resolveGlobalBindings, type GlobalShortcutOverrides } from '../settings/keybinds.ts'
@@ -58,8 +58,8 @@
     onJukeboxOpenChange?: (open: boolean) => void
     /** 32c 第一阶段：设置抽屉是否开着（「设置」按钮的 `aria-expanded` 与「浮层开着」底色）。 */
     settingsOpen?: boolean
-    /** 301：模式选择器的禁用态（官方 `Ruleset.Disabled`，`OnlinePlaySubScreenStack.cs:62`，由屏幕的 `DisallowExternalBeatmapRulesetChanges` 驱动）。
-     *  本仓没有会锁住模式的屏（官方那几处是编辑器、多人、每日挑战、联机大厅），所以现在恒为 false；禁用的样式与输入拦截已接好。 */
+    /** 301：模式选择器禁用（官方 `Ruleset.Disabled`，由屏幕的 `DisallowExternalBeatmapRulesetChanges` 驱动）。`App.svelte` 按屏幕算（`rulesetDisabledFor`）：游玩与结算页。
+     *  禁用时整块变灰、按钮不可点、Ctrl+数字不处理。 */
     rulesetDisabled?: boolean
   }
   let {
@@ -137,7 +137,8 @@
   // 线（`ModeButtonLine`，`:54-69`）：首次落位不动，之后每次换模式 500 ms OutElasticQuarter 滑过去（`:106-113`）。
   // 切换音挂在全局模式的订阅上（`subscribeRulesetSwitchSound`，`:115-139`）：自动切换（导入、选中别的模式的谱面）同样发声。
   // Ctrl+1–9（`:156-168`）在窗口上处理；游玩判定中（`blocked`）与禁用态（`rulesetDisabled`）不处理。
-  const rulesetLocked = $derived(rulesetDisabled || blocked)
+  // 热键：游玩判定中（`blocked`）与禁用态都不处理。样式与按钮只跟禁用态：Intro 等 `blocked` 的屏不灰（官方灰化只在 `Ruleset.Disabled` 时，`ToolbarRulesetSelector.cs:99-102`）。
+  const rulesetHotkeyOff = $derived(rulesetDisabled || blocked)
   let rulesetGroupEl: HTMLElement | null = $state(null)
   let rulesetLineEl: HTMLElement | null = $state(null)
   const rulesetBtnEls: (HTMLButtonElement | null)[] = []
@@ -161,14 +162,15 @@
   })
 
   onMount(() => {
-    const unsubSound = subscribeRulesetSwitchSound((next) => {
+    const unsubSound = subscribeRulesetSwitchSound(() => {
       uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' })
-      // 官方 `ToolbarRulesetSelector.cs:137-138`：换模式后压低音乐，mania 的采样更长取 750 ms，其余 500 ms；释放时长为 0（立即回到原音量）。
-      audioManager.duckMusicMomentarily(next === 'mania' ? 750 : 500, { duckDuration: 0 })
+      // 压低时长 = 切换音样本时长加余量（`rulesetSwitchSound.ts`，四个模式同一个值；官方 500 / 750 是各模式采样的时长，那里有注释）。
+      // `duckDuration: 0`：压低的过渡为 0，立即压下去；恢复仍是默认的 500 ms In（官方 `MusicController.cs:594-631` 的 `RestoreDuration` / `RestoreEasing`）。
+      audioManager.duckMusicMomentarily(RULESET_SWITCH_DUCK_MS, { duckDuration: 0 })
     })
     const handleRulesetHotkey = (e: KeyboardEvent): void => {
-      if (!e.ctrlKey || e.repeat || rulesetLocked) return
-      const hit = rulesetHotkey(e.code)
+      if (!e.ctrlKey || e.repeat || rulesetHotkeyOff) return
+      const hit = rulesetHotkey(e.code, { altKey: e.altKey, altGraph: e.getModifierState('AltGraph'), composing: e.isComposing })
       if (hit === null) return
       e.preventDefault()
       if (hit.mode !== null) setGlobalRuleset(hit.mode)
@@ -550,10 +552,11 @@
     </div>
 
     <!-- 301：全局模式选择器（官方 `Toolbar.cs:116-141`，`ToolbarRulesetSelector` 的四个 `ToolbarRulesetTabButton`）。按钮与设置、主菜单同样走 `toolbar-btn` 的闪光与悬停层；
-         官方模式按钮没有悬停音（`ToolbarRulesetTabButton.cs:43`），换模式的声音由订阅发出。 -->
+         官方模式按钮只有悬停音、没有点击音（`ToolbarRulesetTabButton.cs:43` 的 `CreateHoverSounds` 返回 `HoverSounds`），换模式的声音由订阅发出。
+         焦点不留在按钮上（`onmousedown` 阻止取焦，否则紧接着的 Enter 激活的是按钮而不是开局）；按钮不进 Tab 序（`tabindex="-1"`：官方框架里 Tab 只到 `TabbableContainer`，工具栏没有）。 -->
     <div
       class="toolbar-group ruleset-selector"
-      class:is-disabled={rulesetLocked}
+      class:is-disabled={rulesetDisabled}
       data-testid="toolbar-rulesets"
       role="group"
       aria-label={t(ShellStrings.toolbarRulesetsLabel)}
@@ -570,11 +573,14 @@
               flash(e.currentTarget)
               setGlobalRuleset(mode)
             }}
+            onmousedown={(e) => e.preventDefault()}
             onpointerenter={hoverIn}
             onpointerleave={hoverOut}
+            use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
+            tabindex="-1"
             aria-pressed={$globalRuleset === mode}
             aria-describedby="toolbar-tooltip-ruleset-{mode}"
-            disabled={rulesetLocked}
+            disabled={rulesetDisabled}
             data-testid="toolbar-ruleset-{mode}"
             data-mode={mode}
             >{@render layers(false, false)}<span class="ruleset-icon-wrap"><RulesetIcon {mode} /></span></button
@@ -767,8 +773,18 @@
     pointer-events: none;
   }
 
+  /* 按钮照官方 `ToolbarRulesetTabButton`：宽 40（`ToolbarButton.cs:74`，`Width = Toolbar.HEIGHT`），内边距 3、底部 5，图标 20 居中在内容区里。
+     背景层跟着内容区（上 3、左右 3、下 5）。未激活的图标是白色（官方 `GrayF`）；激活态用本仓强调色（配色原创，SPEC 第 17-18 行）。 */
   .ruleset-btn {
-    color: var(--text-secondary);
+    width: calc(var(--s1) * 40);
+    padding: calc(var(--s1) * 3) calc(var(--s1) * 3) calc(var(--s1) * 5);
+    justify-content: center;
+    box-sizing: border-box;
+    color: var(--text-primary);
+  }
+
+  .ruleset-btn .btn-bg {
+    inset: calc(var(--s1) * 3) calc(var(--s1) * 3) calc(var(--s1) * 5);
   }
 
   .ruleset-btn.is-active {
@@ -781,14 +797,15 @@
   }
 
   .ruleset-icon-wrap :global(svg) {
-    width: calc(var(--s1) * 18);
-    height: calc(var(--s1) * 18);
+    width: calc(var(--s1) * 20);
+    height: calc(var(--s1) * 20);
   }
 
+  /* 线：底边锚在组的底边，Y = -1（官方 `ToolbarRulesetSelector.cs:55-59`）。 */
   .ruleset-line {
     position: absolute;
     left: 0;
-    bottom: 0;
+    bottom: calc(var(--s1) * 1);
     width: calc(var(--s1) * 18);
     height: calc(var(--s1) * 3);
     border-radius: 999px;
