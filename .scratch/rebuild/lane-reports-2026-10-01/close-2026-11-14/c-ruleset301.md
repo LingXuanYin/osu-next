@@ -1,6 +1,6 @@
 # c-ruleset301 段报告：全局模式选择器（票 301）
 
-分支 `impl/c-ruleset301`。第二轮清单（六项）之后的代码提交是 `ab33af6ec`；本报告在其后另起一个提交，只含报告与证据，不改代码。未推送，未改票状态，未建票文件，未派 agent。历史改写后的 SHA 对照见「SHA 映射」。
+分支 `impl/c-ruleset301`。第二轮清单（六项）之后的代码提交是 `ab33af6ec`，文中的「HEAD」都指它。此后的提交只含报告与证据（目录 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/`），不改代码；当前的 HEAD 见返回结果。未推送，未改票状态，未建票文件，未派 agent。历史改写后的 SHA 对照见「SHA 映射」。
 
 ## 结论
 
@@ -105,7 +105,7 @@
 | `301r3-red-x3` | 298、322、351（`--repeat-each=3`），基线红 | `061556ef`（叠加） | 9/9 失败，预期的红（313、345、369 行） | `red-base-81580d649-x3-*` |
 | `301r3-batch-x3` | `43o-songselect-set-panels-group-folding`（18 条）、`250-star-rating-off-main`（1 条），整文件，`--repeat-each=3` | `ab33af6ec` | 57/57，rc 0（11.6 分钟） | `final-30162ad64-301r3-batch-x3-*`、`list-301r3-batch-x3.txt` |
 
-与第 2、3 项相关的规格：`43o-songselect` 与 `250` 一次导入多套集合，已在 `ab33af6ec` 上 ×3（上表）。`35b`、`38h`、`22m`、`43j`、`46a` 与第 3 项的导入落位有关，它们在 `65b2c4c77`（已含第 3 项，`src/` 与 `ab33af6ec` 相同）上 ×3 通过。`141`、`44a`、`43o-d162` 每次只导入一个集合（`141:156`、`44a:145`；`43o-d162` 的 `alphaOsz`、`bravoOsz` 返回单个集合），单集合时「看全部新集合」与「看第一张」判断相同，没有重跑。其他一次导入多套集合的规格（如 `38c-jukebox-next-plays`、`49k-songselect-fold-corner`、`tests/helpers/heavyLibrary263.ts` 的 SETS）没有逐个核对批次的模式顺序，没有在本段跑，见「未完成与旁支」。
+与第 2、3 项相关的规格：`43o-songselect` 与 `250` 一次导入多套集合，已在 `ab33af6ec` 上 ×3（上表）。`35b`、`38h`、`22m`、`43j`、`46a` 与第 3 项的导入落位有关，它们在 `65b2c4c77`（已含第 3 项，`src/` 与 `ab33af6ec` 相同）上 ×3 通过。`141`、`44a`、`43o-d162` 每次只导入一个集合（`141:156`、`44a:145`；`43o-d162` 的 `alphaOsz`、`bravoOsz` 返回单个集合），单集合时「看全部新集合」与「看第一张」判断相同，没有重跑。第 3 项只在批次里含非 osu 集合、且首张不是当前模式、其后有当前模式的集合时改变落位。本段核对了全部非字面单对象的 `setInputFiles`（177 处，按直接导入的 helper 看夹具）：单文件载荷（`demoOszPayload`、`failerOsz`、`skinnedOsz`、`DEMO_OSZ` 等）只有一个集合，不触发；夹具里没有非 osu 的（`43m` 的默认集合、`120` 的 `ASH`、`BIRCH`、`CEDAR`、`jukeboxFlow`、`songSelect43l`、`202` 等）全是 osu，首张就是当前模式，改动前后相同；`124` 的首张是 osu（轻集），`39c` 的批次全是 catch（批里没有当前模式的集合），也相同。含非 osu 集合的多文件批次只在 `43o-songselect`、`250`、`301` 里，三者都已 ×3 跑过。所以没有需要补跑的规格。
 
 作废或被取代的运行（不计入上表）：
 
@@ -200,7 +200,6 @@
 5. `rulesetDisabled` 缝只留了 prop，没有本地驱动。官方的 Disallow 来自编辑器、多人、每日挑战等屏（`OnlinePlaySubScreenStack.cs:61-62` 等），本仓没有对应的屏。
 6. 143 条新候选：按你的说明，由全量回归处理，本段没有补跑。
 7. 169 的超阈读数未归因，按裁定接受（见「282 与 169 的数字」）。
-8. 一次导入多套集合的其他规格（`38c-jukebox-next-plays`、`49k-songselect-fold-corner`、`tests/helpers/heavyLibrary263.ts` 的 SETS 等）没有核对批次的模式顺序，没有在本段跑。第 3 项只在「首张不是当前模式、其后有当前模式」的批次里改变落位；它们交给全量回归，失败清单回来后再定要不要补跑。
 
 ## 证据目录
 
