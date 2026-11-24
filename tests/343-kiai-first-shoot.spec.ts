@@ -11,7 +11,6 @@
 //   - 发射音照常响：两局的第一次发射都起了一个 0.7 s 的一次性音源。
 // 不开 tracing（`trace: 'off'`）：量帧时间的 spec 关 tracing（`tools/local/README.md`）。本机不跑浏览器，只在远端 GPU 机上跑。
 //
-// 运行（远端）：清单里写 `tests/343-kiai-first-shoot.spec.ts`，用 `<remote-runner> <提交> <清单> c-style343-kiai-<序号>`。
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
