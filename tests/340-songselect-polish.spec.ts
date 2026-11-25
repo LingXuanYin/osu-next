@@ -600,8 +600,7 @@ function shortDiffcalcOsu(objects: number): string {
   let section = ''
   let kept = 0
   return diffcalcOsu()
-    .split(/?
-/)
+    .split(/\r?\n/)
     .filter((line) => {
       const trimmed = line.trim()
       if (trimmed.startsWith('[')) {
@@ -612,8 +611,7 @@ function shortDiffcalcOsu(objects: number): string {
       kept += 1
       return kept <= objects
     })
-    .join('
-')
+    .join('\n')
 }
 
 const SHORT_OBJECTS = 6
@@ -636,7 +634,7 @@ async function expectStripCoversChevron(header: Locator): Promise<void> {
 
 /** 色带的颜色：组标题底色的第一层（硬边渐变，见 `.ss-group-header` 的 `background`）的起始色；无色带时这一层是透明的。 */
 function stripColourOf(el: Element): string {
-  return /^linear-gradient(to right, (.+?) [d.]+px, /.exec(getComputedStyle(el).backgroundImage)?.[1] ?? 'none'
+  return /^linear-gradient\(to right, (.+?) [\d.]+px, /.exec(getComputedStyle(el).backgroundImage)?.[1] ?? 'none'
 }
 
 /** 收起与展开各拍一张：点组标题切换展开（组标题点击不选中任何东西），动效 500 ms 落定后再拍。 */
