@@ -29,22 +29,28 @@
 | 整文件回归 r3 | `ecf60887d` | `19b-catch-dash-afterimage`、`39c-catch-gameplay`、`21e-fail-visuals` | 36/36 |
 | 合并后验收 | `c938623a6` | 同控制的两条，×10 | 30/30 绿（`122-ux-hud:273` 10/10，`127-judgement-colour-shots:109` 20/20） |
 | 合并后回归 r4 | `c938623a6` | `46a-a11y`、`27-3-seek-budget`、`27-3d-catch-up` | 24/24 绿 |
+| 合并后回归 r5 | `c938623a6` | `22e-fail-mods`、`39b-imported-skin-gameplay`、`43p-songselect-leaderboard-look`、`49s-star-range-double-click-reset` | 42/42 绿（8、5、26、3 个用例） |
 
 - M2（停用 pagehide 刷写）未跑：M1 已 9/9 红，没有 pagehide 救场的迹象，用不着。
+- 2000 ms 临时证明只覆盖 `openWatch` 路径（122、127，带期望模式守卫）。直接调用 `reloadToSongSelect` 的其他调用方没有守卫，也没在临时证明下跑过。
 - 临时提交（M1：`83d7b03d8`，fix+2000：`1353cbbc1`）只改 `src/settings/store.ts:136` 一行（`?? 100` 改成 `?? 2000`），在临时 detached worktree 里做出来。worktree 已删，它们不再有分支或 worktree 引用，复现按这一行改即可。M2 的两个临时提交（`3b6728f91`、`7ac949b18`）建了，没跑。
 - check：`ecf60887d` rc=0（svelte-check 1615 个文件 0 错误 0 警告；单测 9876 中 9875 过、1 跳过、0 失败；tools 9/9）。`c938623a6`（并入集成头之后）rc=0（svelte-check 1618 个文件 0 错误 0 警告；单测 9888 中 9887 过、1 跳过、0 失败；tools 9/9）。单测范围是 `src/**/*.test.mts`，本段不改 `src/`。
-- 并入的集成头是 `d5ffabaea`。工单写的是 `<pruned>`，派活时本地 ref 是 `6e48f158c`，以合并时的最新为准。合并没有冲突。本段相对集成头的改动只有 `tests/helpers/navigation.ts`（+29）与 `tests/helpers/watch27.ts`（+4/−1）。
+- 并入的集成头是 `d5ffabaea`。工单写的是 `<pruned>`，派活时本地 ref 是 `6e48f158c`，以合并时的最新为准。合并没有冲突。本段相对集成头的改动只有 `tests/helpers/navigation.ts`（+29）与 `tests/helpers/watch27.ts`（+4/−1）。`c938623a6` 之后的提交只动 `.scratch/`，代码与 check 结果不变。
 
 ## 受影响面
 - 改动的入口：`reloadToSongSelect`（`tests/helpers/navigation.ts`，判据在这里）与 `openWatch`（`tests/helpers/watch27.ts`，期望值是夹具的模式）。`reloadAndSelectFirst`（`tests/helpers/loader16b.ts:590`）经 `reloadToSongSelect` 覆盖。
-- 合并树上直接调用这两个名字的文件 67 个（helper 6、spec 61）。判据对它们一律生效，但只在刷新前模式刚切过时才真等；稳态下 DOM 模式与设置库一致，第一次读就为真，不改变它们的结果。
-- 只用裸 `page.reload()`、不经 helper 的 12 个文件（spec 11、helper 1）不受保护。其中切了模式的只有 `tests/301-global-ruleset.spec.ts`（见范围外）。`05b-menu-bootstrap-pick`、`05c-gameplay-kiai-fountains` 导入的是 osu! 谱（夹具 `tests/helpers/menu05b.ts:49` 为 `Mode: 0`），不切模式。其余 9 个文件里没有模式按钮点击、模式设置或导入（grep 确认）。
-- 导入非 osu! 谱（夹具模式为 1/2/3）并经上述入口刷新的 spec 共 11 个（文件级粗判：文件里有非 osu! 夹具，且调用了上述入口；未逐用例核对）：`122-ux-hud`、`122-ux-hud-shots`、`127-judgement-colour-shots`、`20b-mania-scroll-settings`、`21e-fail-visuals`、`25e-playback-input-feedback`、`27-3-watch-controls`、`27-3-seek-budget`、`27-3d-catch-up`、`46a-a11y`、`47x-taiko-leaderboard-position`。其中 8 个在 `ecf60887d` 的 r1–r3 里跑过；`27-3-seek-budget`、`27-3d-catch-up`、`46a-a11y` 在 `c938623a6` 上跑（r4，24/24）。这 11 个的文件清单与三组分类（A 直接调用、B 只用裸 reload、C 非 osu! 夹具且经入口刷新）记在 `c-persist345/affected-surface.txt`。
-- 另外跑过的模式相关调用方：`19b-catch-dash-afterimage`、`39c-catch-gameplay`（r3）。
+- 直接调用这两个名字的文件 67 个（helper 6、spec 61），调用 `openWatch` 的文件 19 个，合计 81 个（清单在 `c-persist345/affected-surface.txt` 的 A、B 两节）。判据对它们一律生效，但只在刷新前模式刚切过时才真等；稳态下 DOM 模式与设置库一致，第一次读就为真，不改变它们的结果。
+- 只用裸 `page.reload()`、不经上述入口的 12 个文件（C 节：spec 11、helper 1）不受保护。逐个用 grep（切模式的词、导入的词、非 osu! 标记）并读用例确认：
+  - 只有 `tests/301-global-ruleset.spec.ts` 切了模式（`:65` 点 `toolbar-ruleset-taiko`，`:69` 裸刷新），见范围外发现 1。
+  - `17e-menu-cursor` 的两处裸刷新（`:408`、`:470`，分别在 R1、Z1）所在用例都不导入任何夹具；它的非 osu! 夹具（P2、P2b、K1）所在的用例都不刷新。
+  - `05b-menu-bootstrap-pick`、`05c-gameplay-kiai-fountains` 导入的是 osu! 谱（`tests/helpers/menu05b.ts:49` 为 `Mode: 0`）；`38f-global-actions`、`41-first-run` 的导入也都是 osu! 谱（没有非 osu! 标记）；`05b-main-menu-routing`、`05b-menu-tips`、`169-toolbar-always-mounted` 没有导入。
+  - `43n-songselect-panel-motion`、`69-hit-lighting` 的非 osu! 标记只是注释或 `.catch(`。
+  - `tests/helpers/skin39c-manage.ts` 的 `page.reload()` 只出现在注释里（`:315`、`:359`）。它的调用方里 `21e` 含非 osu! 夹具（已在 D 节跑过），`38g`、`39c-skin-manage`、`toast38b` 只导入 osu! 谱。
+- 直接受影响的 spec（D 节，17 个）：含非 osu! 夹具（内联，或导入 E 节的 16 个 helper 模块之一），并调用了上述入口。这是文件级上界，没有逐用例核对它是否真在导入之后刷新。D 节 17 个全部跑过：`ecf60887d` 上 10 个（r1：`122-ux-hud`、`122-ux-hud-shots`、`127-judgement-colour-shots`；r2：`20b-mania-scroll-settings`、`25e-playback-input-feedback`、`27-3-watch-controls`、`47x-taiko-leaderboard-position`；r3：`19b-catch-dash-afterimage`、`39c-catch-gameplay`、`21e-fail-visuals`）；`c938623a6` 上 7 个（r4：`46a-a11y`、`27-3-seek-budget`、`27-3d-catch-up`；r5：`22e-fail-mods`、`39b-imported-skin-gameplay`、`43p-songselect-leaderboard-look`、`49s-star-range-double-click-reset`，结果见验证表）。
 - 没有跑、交 leader 全仓回归的：模式相关的其余调用方（`mode-mentioning-reload-callers.txt`，33 个文件，含 5 个 helper，去掉上面已跑的部分）。
 
 ## 范围外发现
-1. **301 的裸刷新**：`tests/301-global-ruleset.spec.ts:60` 点 `toolbar-ruleset-taiko`，`:63-64` 的 `expect.poll(…, { timeout: 2000 })` 等的是线的位置而不是持久化，`:69` 是裸 `page.reload()`。同一类竞态（切模式后马上刷新），但不是导入驱动，也不经 helper，所以票外，没跑。目前大概率是靠时间盖住的（2 秒轮询远长于 100 ms 防抖），没有证据它会失败。官方依据：`osu.Framework/Configuration/ConfigManager.cs:354-362`，`QueueBackgroundSave` 用 `Task.Delay(100)` 防抖，与本仓的 100 ms 一致。建议 leader 决定是否开票，按同法加 `waitRulesetPersisted`。
+1. **301 的裸刷新**：`tests/301-global-ruleset.spec.ts:65` 点 `toolbar-ruleset-taiko`，`:67` 的 `expect.poll(() => lineOffsetFromActive(page), { timeout: 2000 })` 等的是线的位置，`:69` 是裸 `page.reload()`。同一类竞态（切模式后马上刷新），但不是导入驱动，也不经 helper，所以票外，没跑。`expect.poll` 在谓词一成立就返回，2 秒只是上限，不是等写回的时间。能不能撞上，取决于线滑完的耗时（没测）与防抖写回的先后（本仓默认 100 ms，`src/settings/store.ts:136`；官方 `osu.Framework/Configuration/ConfigManager.cs:354-362` 同为 `Task.Delay(100)`），所以不能当作安全。建议 leader 决定是否开票，按同法在 `:69` 前加 `waitRulesetPersisted`。
 2. **注释里的「写回防抖 300 ms」过期**：`src/settings/store.ts:136` 默认 `options.debounceMs ?? 100`；官方 `ConfigManager.cs:358` 也是 100 ms。测试与 helper 的注释还写 300 ms，grep 筛出 14 个文件、约 17 处（逐条措辞未全读）：`tests/05b-menu-tips.spec.ts:34`、`05c-gameplay-kiai-fountains.spec.ts:56,101`、`17e-menu-cursor.spec.ts:24,467`、`20b-mania-scroll-settings.spec.ts:92,481`、`32d-settings-entries.spec.ts:36`、`32f-settings-revert.spec.ts:123`、`33a-i18n.spec.ts:24`、`39b-imported-skin-gameplay.spec.ts:624`、`41-first-run.spec.ts:32`、`43i-songselect-mod-star-rating.spec.ts:664`、`50b-analysis-revert.spec.ts:70`、`69-hit-lighting.spec.ts:70`、`helpers/skinImport.ts:142`、`shell-toolbar-jukebox.spec.ts:612`。这是注释过期，常数没有问题。其中几处用固定延时等写回（如 `69-hit-lighting.spec.ts:70`、`20b-mania-scroll-settings.spec.ts:481`、`32f-settings-revert.spec.ts:123`、`05c-gameplay-kiai-fountains.spec.ts:101`），与票面「不用固定延时」的做法不同，本段没动。
 3. **`src/settings/store.ts:131` 的引用错位**：它引 `tests/39b-imported-skin-gameplay.spec.ts:666`，实际的 pagehide 实测注释在 `:627`（`:666` 是像素断言）。票面 `345-reload-before-ruleset-persist.md:16` 也写了 `:666`。官方依据：`osu.Framework/Configuration/ConfigManager.cs:385-392`，`Dispose` 同步 `Save`，这是退出时的保存；浏览器的 `pagehide` 不保证提交是平台限制，没有官方对应物。
 4. **`gotoSongSelect` 是 `page.goto`，同样不等落盘（全仓没查）**：`tests/helpers/navigation.ts:65`。若有用例切了模式后直接调它、不经 reload，会撞同一竞态。本段没有查全仓这样的调用。官方依据同 3：退出保存在 `ConfigManager.cs:385-392`，浏览器没有这条路径。
