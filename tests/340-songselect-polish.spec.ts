@@ -533,6 +533,10 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     const header = page.getByTestId('group-header').first()
     await expect(header).toBeVisible({ timeout: 20_000 })
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header.png') })
+    // 鼠标移开再拍一张：组标题右半边偏亮的原因还没核实（怀疑是悬停层），静止底色看这一张。
+    await page.mouse.move(0, 0)
+    await frames(page, 30)
+    await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-unhovered.png') })
     // 分组键是组的星数（官方 `(int)stars`，身份与界面语言无关）；配色取值照官方 PanelGroupStarDifficulty.cs:150-159，取值函数 `groupStarPalette` 有单测。
     const starNumber = parseInt((await header.getAttribute('data-group-key')) ?? '', 10)
     expect(Number.isFinite(starNumber)).toBe(true)
@@ -605,6 +609,10 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     // 前提：这张合成谱面的无 mod 星级要到 9 星以上，否则这条用例没有验到灰。
     expect(starNumber, `合成谱面的分组键（星数）：${await header.getAttribute('data-group-key')}`).toBeGreaterThanOrEqual(9)
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus.png') })
+    // 同上：鼠标移开后拍静止底色（10 星是灰，底色应当是 #333 减半）。
+    await page.mouse.move(0, 0)
+    await frames(page, 30)
+    await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus-unhovered.png') })
     const palette = groupStarPalette(starNumber)
     const expected = await page.evaluate(normaliseColourInPage, palette.colour)
     const expectedTitle = await page.evaluate(normaliseColourInPage, palette.title)
