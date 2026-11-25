@@ -529,7 +529,9 @@ const b05ToRanking =
     const movedAt = ranking.find((x) => x.value > 0.001)?.t ?? ranking[0]!.t
     const fit = curveError(ranking.filter((x) => x.t - ranking[0]!.t < 400), 0, 1, 300, outQuint, ranking[0]!.t - frame, frame, movedAt)
     artifact('B05-fit', fit)
-    expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.12)
+    // 阈值 0.12 → 0.05。原值与同文件里其他淡入的阈值相同，抓不到 400 ms 的淡入：审查模拟的 400 ms 淡入（负例）读 0.07–0.116，0.12 放过去了。
+    // 150 次实录的最大误差是 0.007；0.05 落在实录与负例之间。临时提交把排行榜淡入改成 400 ms 跑这两条，它们应当红在这一条上（报告 c-ssdetail340.md）。
+    expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.05)
     expect(after.some((r) => r.v.d && r.v.r), '两者有同时在场的帧（交叉淡化）').toBe(true)
     expect(s.rec[s.rec.length - 1]!.v.d, '详情内容最终卸载').toBeNull()
   }

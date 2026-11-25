@@ -216,7 +216,8 @@ function startStarSampler(): void {
   const samples: StarSample[] = []
   const changes: StarChange[] = []
   type Follower = { startedCount: { value: number }; cacheHitCount: { value: number }; droppedQueuedCount: { value: number }; mods: readonly string[] }
-  const state = { samples, changes, running: true, observers: [] as MutationObserver[] }
+  const rafStamps: number[] = []
+  const state = { samples, changes, rafStamps, running: true, observers: [] as MutationObserver[] }
   ;(window as unknown as { __ow340Star?: typeof state }).__ow340Star = state
   const follower = (window as unknown as { __ow43iStarFollower?: Follower }).__ow43iStarFollower
   const sampleDisplay = (): void => {
@@ -249,15 +250,22 @@ function startStarSampler(): void {
   targetObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-star-target'], attributeOldValue: true })
   displayObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-star-target'] })
   state.observers.push(targetObserver, displayObserver)
+  // rAF 只记每一帧的时刻（`performance.now()`，与 t 同一时钟），不读显示值（读显示值的理由见上）：窗口里有几帧，中间值的下限要用它（见 DT 断言）。
+  const tick = (): void => {
+    if (!state.running) return
+    rafStamps.push(performance.now())
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
   sampleDisplay()
 }
 
-function stopStarSampler(): { samples: StarSample[]; changes: StarChange[] } {
-  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; changes: StarChange[]; running: boolean; observers: MutationObserver[] } }).__ow340Star
-  if (!state) return { samples: [], changes: [] }
+function stopStarSampler(): { samples: StarSample[]; changes: StarChange[]; rafStamps: number[] } {
+  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; changes: StarChange[]; rafStamps: number[]; running: boolean; observers: MutationObserver[] } }).__ow340Star
+  if (!state) return { samples: [], changes: [], rafStamps: [] }
   state.running = false
   for (const observer of state.observers) observer.disconnect()
-  return { samples: state.samples, changes: state.changes }
+  return { samples: state.samples, changes: state.changes, rafStamps: state.rafStamps }
 }
 
 async function toggleDt(page: Page): Promise<void> {
@@ -287,7 +295,7 @@ test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×
 
   // 诊断产物（先于断言写盘，断言失败时也留着）：逐帧采样、目标变化的逐条记录、切换的时刻与起终点。
   const dir = artifactDir(info)
-  writeFileSync(join(dir, 'item3-dt-samples.json'), JSON.stringify({ clickAt, from, to, frameMs: STAR_FRAME_MS, samples: log.samples }, null, 1))
+  writeFileSync(join(dir, 'item3-dt-samples.json'), JSON.stringify({ clickAt, from, to, frameMs: STAR_FRAME_MS, samples: log.samples, rafStamps: log.rafStamps }, null, 1))
   writeFileSync(join(dir, 'item3-dt-changes.json'), JSON.stringify(log.changes, null, 1))
   // 切 DT 只发布一次目标：官方切 mod 时每个难度 bindable 只被赋值一次（`BeatmapDifficultyCache.cs:209-222`、`:260-276`），中间值不发布。
   const targetChanges = log.changes.filter((c) => c.old !== c.cur)
@@ -304,7 +312,12 @@ test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×
 
   // 确有中间值：显示既不是旧的也不是新的（不是跳变）。
   const intermediate = rolling.filter((s) => Number(s.value) > floor2(from) && Number(s.value) < floor2(to))
-  expect(intermediate.length).toBeGreaterThanOrEqual(3)
+  // 中间值下限：原为 `≥ 3`，与页面在窗口里渲染了几帧无关。负载高时窗口内只画了几帧，3 就成了要求不了的数（c6598b7b0 上 3 次跑有 1 次不过）。
+  // 现为 `≥ min(3, 窗口 [t0, t0+duration] 内 rAF 帧数 − 2)`：首帧与末帧一般分别是旧值与终值，中间值最多占另外的 n−2 帧；帧够多时仍是 3。逐帧 ±1 帧的带不动。
+  const windowFrames = log.rafStamps.filter((f) => f >= t0 && f <= t0 + duration).length
+  const required = Math.min(3, windowFrames - 2)
+  writeFileSync(join(dir, 'item3-dt-window.json'), JSON.stringify({ t0, duration, windowFrames, required, intermediate: intermediate.length }, null, 1))
+  expect(intermediate.length).toBeGreaterThanOrEqual(required)
   // 每一帧的显示值落在真实曲线的 ±一帧 区间内（容差 0.02 吃掉文字的向下取整）。
   const off = rolling
     .map((s) => {
@@ -549,9 +562,9 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     await expect.poll(() => header.evaluate(stripColourOf)).toBe(expected)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
-    // 折角：取令牌（`PanelGroupStarDifficulty.cs:158`：≥7 为 Content1，否则 Background5）；色带盖住折角区（见 `.ss-group-header.has-star-strip::before`）。
+    // 折角：取令牌（`PanelGroupStarDifficulty.cs:158`：≥7 为 Content1，否则 Background5）；色带宽等于折角区宽（见 expectStripCoversChevron），色带画在组标题自己的 background 上，不加元素、不用 `::before`。
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe(starNumber >= 7 ? 'var(--ov-content1)' : 'var(--ov-background5)')
-    await expectStripCoversChevron(header)
+    await expectStripCoversChevron(header, artifactDir(info))
     await shotBothStates(page, header, artifactDir(info), 'colour-first')
 
     // 其他分组不动：按艺术家分组时没有色带（宽 0，第一层透明），底色与标题都不是星级色。
@@ -619,17 +632,73 @@ const SHORT_OBJECTS = 6
 /** 压缩系数：0.6 ≈ 1.67 倍速。DT（1.5 倍速）把夹具的星级从 6.52 抬到 9.47，所以更快一点的合成谱面应当能到 9 星以上。 */
 const FAST_FACTOR = 0.6
 
-/** 色带宽（`--ss-strip-w`，注册过的长度）= 左内边距 10 单位 + 折角区宽（收起 5、展开 20）：折角整块压在色带里。折角区动效 500 ms，轮询到落定后再比。 */
-async function expectStripCoversChevron(header: Locator): Promise<void> {
-  await expect
-    .poll(() =>
-      header.evaluate((el) => {
-        const box = el.getBoundingClientRect()
-        const chevron = el.querySelector('.ss-group-chevron')!.getBoundingClientRect()
-        return Math.abs(parseFloat(getComputedStyle(el).getPropertyValue('--ss-strip-w')) - (chevron.right - box.left))
-      }),
-    )
-    .toBeLessThan(1)
+/** 页内执行：色带宽 = `background-image` 第一层的第一个色标（硬边渐变，见 `.ss-group-header` 的 `background`），即画出来的宽，不读自定义属性；无色带时是 0。自给自足。 */
+function stripWidthOf(el: Element): number {
+  return parseFloat(/^linear-gradient\(to right, .+? ([\d.]+)px, /.exec(getComputedStyle(el).backgroundImage)?.[1] ?? '0')
+}
+
+/** 页内执行：折角宽（`.ss-group-chevron` 的布局宽，px）。自给自足。 */
+function chevronWidthOf(el: Element): number {
+  return el.querySelector('.ss-group-chevron')!.getBoundingClientRect().width
+}
+
+type StripSample = { t: number; strip: number; chevron: number }
+
+/** 页内执行：开始逐帧记色带宽与折角宽，两者在同一个 rAF 回调里读。自给自足。 */
+function startStripSampler(el: Element): void {
+  const state = { running: true, samples: [] as StripSample[] }
+  ;(window as unknown as { __ow340Strip?: typeof state }).__ow340Strip = state
+  const tick = (): void => {
+    if (!state.running) return
+    const strip = parseFloat(/^linear-gradient\(to right, .+? ([\d.]+)px, /.exec(getComputedStyle(el).backgroundImage)?.[1] ?? '0')
+    const chevron = el.querySelector('.ss-group-chevron')!.getBoundingClientRect().width
+    state.samples.push({ t: performance.now(), strip, chevron })
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
+/** 页内执行：停止采样，收回记录。 */
+function stopStripSampler(): StripSample[] {
+  const state = (window as unknown as { __ow340Strip?: { running: boolean; samples: StripSample[] } }).__ow340Strip
+  if (!state) return []
+  state.running = false
+  return state.samples
+}
+
+/**
+ * 色带宽与折角宽同为收起 5、展开 20 单位（`PanelGroupStarDifficulty.cs:180` 的 iconContainer，500 ms OutQuint）。单位取自标题的左边距（`calc(var(--ss-u) × 10)`），不取色带或折角。
+ * 收起与展开的稳态各比一次绝对值；展开途中从收起态开始逐帧采样，每帧色带宽与折角宽之差都要 < 1 px（两者同一过渡同一时钟，钉住同步），
+ * 且途中至少有一帧既不是收起也不是展开的宽（否则只是在两端各比了一次）。采样记录写进 `dir`；结束时收回收起态，调用方的截图按当前态切换。
+ */
+async function expectStripCoversChevron(header: Locator, dir: string): Promise<void> {
+  const page = header.page()
+  const unit = await header.getByTestId('group-header-title').evaluate((el) => parseFloat(getComputedStyle(el).marginLeft) / 10)
+  const restPx = (open: boolean): number => (open ? 20 : 5) * unit
+  const isOpen = (): Promise<boolean> => header.evaluate((el) => el.classList.contains('is-expanded'))
+  const settle = async (open: boolean): Promise<void> => {
+    await expect.poll(() => header.evaluate(stripWidthOf)).toBeCloseTo(restPx(open), 0)
+    await expect.poll(() => header.evaluate(chevronWidthOf)).toBeCloseTo(restPx(open), 0)
+  }
+  if (await isOpen()) {
+    await header.click()
+    await expect.poll(isOpen).toBe(false)
+    await frames(page, 45)
+  }
+  await settle(false)
+  await header.evaluate(startStripSampler)
+  await header.click()
+  await frames(page, 45)
+  const samples = await header.evaluate(stopStripSampler)
+  writeFileSync(join(dir, 'item5-strip-open-samples.json'), JSON.stringify({ unit, samples }, null, 1))
+  expect(samples.length, '展开途中采到了帧').toBeGreaterThan(0)
+  expect(Math.max(...samples.map((s) => Math.abs(s.strip - s.chevron))), '展开途中逐帧：色带宽与折角宽之差（px）').toBeLessThan(1)
+  const midway = samples.filter((s) => Math.abs(s.chevron - restPx(false)) > 1 && Math.abs(s.chevron - restPx(true)) > 1)
+  expect(midway.length, '展开途中至少有一帧既不是收起也不是展开').toBeGreaterThanOrEqual(1)
+  await settle(true)
+  await header.click()
+  await expect.poll(isOpen).toBe(false)
+  await settle(false)
   // 色带组标题不再画底边线：底边颜色透明（`.ss-group-header.has-star-strip` 的 `border-bottom-color`）。
   await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe('rgba(0, 0, 0, 0)')
 }
@@ -684,7 +753,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     expect(pulse9, '脉冲是灰 rgb(51 51 51)').toContain('color(srgb 0.2 0.2 0.2')
     // 折角取 Content1（≥7，`PanelGroupStarDifficulty.cs:158`）；色带盖住折角区；收起与展开各拍一张（9 星以上那一档）。
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-content1)')
-    await expectStripCoversChevron(header)
+    await expectStripCoversChevron(header, artifactDir(info))
     await shotBothStates(page, header, artifactDir(info), '9plus')
     expect(errors).toEqual([])
   })
@@ -712,7 +781,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-background5)')
     const expectedStar6 = await page.evaluate(normaliseColourInPage, groupStarPalette(6).colour)
     await expect.poll(() => header.evaluate(stripColourOf)).toBe(expectedStar6)
-    await expectStripCoversChevron(header)
+    await expectStripCoversChevron(header, artifactDir(info))
     await shotBothStates(page, header, artifactDir(info), '6star')
     expect(errors).toEqual([])
   })
@@ -731,7 +800,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await expect.poll(() => header.evaluate(stripColourOf)).toBe(expected)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-background5)')
-    await expectStripCoversChevron(header)
+    await expectStripCoversChevron(header, artifactDir(info))
     await shotBothStates(page, header, artifactDir(info), 'below1')
     expect(errors).toEqual([])
   })
