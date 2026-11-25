@@ -7,7 +7,7 @@
 
 import { audioManager } from './AudioManager.ts'
 import type { AudioBus } from './SamplePlayer.ts'
-import { synthSoundDataUri, type SoundSpec } from '../skin/audio/wavSynth.ts'
+import { pcmToWavBytes, SYNTH_SAMPLE_RATE, synthSoundSamples, type SoundSpec } from '../skin/audio/wavSynth.ts'
 import type { StarFountainSoundOutput } from './starFountainSounds.ts'
 
 /**
@@ -47,16 +47,46 @@ export function loopSoundSpec(): SoundSpec {
   }
 }
 
-function dataUriToArrayBuffer(uri: string): ArrayBuffer {
-  const binary = atob(uri.slice(uri.indexOf(',') + 1))
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes.buffer
+type SoundKind = 'shoot' | 'loop'
+
+/**
+ * 两段音源的解码结果，全应用共用、按 `AudioContext` 区分（343）。原先每局的喷泉各建一个输出端，每个输出端各自合成、解码一次，
+ * 每局第一次进 kiai 都要在主线程上付一次（约 40–73 ms）。现在整个应用只合成、解码一次，加载页先预热（`prewarmStarFountainSounds`）。
+ * 解码失败的条目不留在缓存里：下一次要用时重新解码，否则一次失败就整个会话没有发射音。
+ */
+const decodedByContext = new WeakMap<AudioContext, Map<SoundKind, Promise<AudioBuffer | null>>>()
+
+function decodedSound(ctx: AudioContext, kind: SoundKind): Promise<AudioBuffer | null> {
+  let byKind = decodedByContext.get(ctx)
+  if (byKind === undefined) {
+    byKind = new Map()
+    decodedByContext.set(ctx, byKind)
+  }
+  const table = byKind
+  const cached = table.get(kind)
+  if (cached !== undefined) return cached
+  const spec = kind === 'shoot' ? shootSoundSpec() : loopSoundSpec()
+  // 合成的 WAV 恒可解码；这里只兜浏览器拒绝解码的极端情况（失败时静默没有声音，不抛未处理的拒绝）。
+  // `pcmToWavBytes` 的字节就是一个恰好装下它的 ArrayBuffer。
+  const promise = ctx.decodeAudioData(pcmToWavBytes(synthSoundSamples(spec), SYNTH_SAMPLE_RATE).buffer as ArrayBuffer).catch(() => {
+    if (table.get(kind) === promise) table.delete(kind)
+    return null
+  })
+  table.set(kind, promise)
+  return promise
+}
+
+/**
+ * 加载页预热（343）：把两段音源在全应用的缓存里解码好。之后游玩里第一次发射与第一次循环都不再合成、解码。
+ * 只解码，不起音、不建节点；解码失败时静默（同 `decodedSound`）。
+ */
+export function prewarmStarFountainSounds(audio: AudioBus = audioManager): void {
+  void decodedSound(audio.context, 'shoot')
+  void decodedSound(audio.context, 'loop')
 }
 
 class StarFountainAudioOutput implements StarFountainSoundOutput {
   readonly #audio: AudioBus
-  readonly #decoded = new Map<'shoot' | 'loop', Promise<AudioBuffer | null>>()
   #loopRequested = false
   #paused = false
   #volume = 1
@@ -70,14 +100,8 @@ class StarFountainAudioOutput implements StarFountainSoundOutput {
     this.#audio = audio
   }
 
-  #decode(kind: 'shoot' | 'loop'): Promise<AudioBuffer | null> {
-    const cached = this.#decoded.get(kind)
-    if (cached) return cached
-    const uri = synthSoundDataUri(kind === 'shoot' ? shootSoundSpec() : loopSoundSpec())
-    // 合成的 WAV 恒可解码；这里只兜浏览器拒绝解码的极端情况（失败时静默没有声音，不抛未处理的拒绝）。
-    const promise = this.#audio.context.decodeAudioData(dataUriToArrayBuffer(uri)).catch(() => null)
-    this.#decoded.set(kind, promise)
-    return promise
+  #decode(kind: SoundKind): Promise<AudioBuffer | null> {
+    return decodedSound(this.#audio.context, kind)
   }
 
   playShoot(): void {

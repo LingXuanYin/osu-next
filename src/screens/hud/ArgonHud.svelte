@@ -281,7 +281,8 @@
   {/if}
 {/snippet}
 
-<div class="hud-root" data-testid="hud-root" data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
+<!-- 343：标记声明整棵子树都不能被点到。回放观看时进度条可交互（自己能被点），这时不标，hoverWatch 对这个根退回逐条判断。 -->
+<div class="hud-root" data-testid="hud-root" data-hit-inert={songProgress.interactive ? undefined : ''} data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
   <div class="hud-main" class:hud-main-hidden={!shown} data-testid="hud-main" data-shown={shown}>
     {@render children?.()}
     {#if showDecor}
