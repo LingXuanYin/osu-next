@@ -59,3 +59,5 @@
 - [ ] 不依赖产品钩子的 15 个 spec 在 `--release` 包上通过：`02i-page-errors-third-party`、`125-intro-logo-flash`、`126-intro-cold-frames`、`163-toolbar-first-show-layout`、`169-toolbar-always-mounted`、`170-toolbar-slide-single-layout`、`182-menu-expand-single-layout`、`182-toolbar-clock-idle-when-hidden`、`187-menu-button-layout-space`、`200-event-frame-phase`、`239-closed-drawer-no-top-writes`、`265-boot-loading-spinner`、`282-intro-cold-start`、`46d2b-tip-wrap`、`87-restart-sound-probe`。有失败先分清是 spec 依赖了别的东西，还是去钩子弄坏了产品。
 - [ ] Pages 字节在 `/suwebo/` 下启动到主菜单，没有 pageerror，`window` 上没有 `__ow`。
 - [ ] 不带 `--release` 时，构建命令和产物与 T1 之后一致。
+
+- 2026-11-25 leader：342 新加的测试钩子 `__owHitErrorLines`（`src/screens/hud/hitErrorLinesHook.ts`）在生产构建里注册，收口时一并纳入。
