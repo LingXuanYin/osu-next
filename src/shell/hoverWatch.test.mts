@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit } from './hoverWatch.ts'
+import { animationMovesHitArea, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -123,4 +123,184 @@ test('343：严格在标记的根里面（不含根自己）：根自己的属�
   assert.equal(isInsideMarkedHitInert(root), false)
   assert.equal(isInsideMarkedHitInert(child), true)
   assert.equal(isInsideMarkedHitInert(outsideChild), false)
+})
+
+// ---- 343 / 327 方案 A：tick 路径的判据（`tickHitInert`）。假的元素树，只有 `animationMovesHitArea` 与判据碰到的那几个接口。 ----
+
+/** 假的关键帧效果：`animatedProps` 通过 `instanceof KeyframeEffect` 认它（见 `withKeyframeEffectStub`）。 */
+class StubKeyframeEffect {
+  target: Element | null
+  pseudoElement: string | null
+  readonly frames: readonly object[]
+  constructor(target: Element | null, pseudoElement: string | null, frames: readonly object[]) {
+    this.target = target
+    this.pseudoElement = pseudoElement
+    this.frames = frames
+  }
+  getComputedTiming() {
+    return { iterations: 1, endTime: 500 }
+  }
+  getKeyframes() {
+    return this.frames
+  }
+}
+
+function withKeyframeEffectStub(fn: () => void): void {
+  const g = globalThis as unknown as Record<string, unknown>
+  const saved = g.KeyframeEffect
+  g.KeyframeEffect = StubKeyframeEffect
+  try {
+    fn()
+  } finally {
+    if (saved === undefined) delete g.KeyframeEffect
+    else g.KeyframeEffect = saved
+  }
+}
+
+class FakeNode {
+  readonly name: string
+  pointerEvents: string
+  position: string
+  marked: boolean
+  parentElement: FakeNode | null
+  readonly children: FakeNode[]
+  constructor(name: string, style: { pointerEvents?: string; position?: string; marked?: boolean } = {}) {
+    this.name = name
+    this.pointerEvents = style.pointerEvents ?? 'auto'
+    this.position = style.position ?? 'static'
+    this.marked = style.marked === true
+    this.parentElement = null
+    this.children = []
+  }
+  get childElementCount(): number {
+    return this.children.length
+  }
+  append(child: FakeNode): FakeNode {
+    child.parentElement = this
+    this.children.push(child)
+    return child
+  }
+  hasAttribute(name: string): boolean {
+    return name === HIT_INERT_ATTRIBUTE && this.marked
+  }
+  closest(selector: string): FakeNode | null {
+    for (let n: FakeNode | null = this; n !== null; n = n.parentElement) if (selector === `[${HIT_INERT_ATTRIBUTE}]` && n.marked) return n
+    return null
+  }
+  querySelectorAll(_selector: string): FakeNode[] {
+    const out: FakeNode[] = []
+    const walk = (n: FakeNode): void => {
+      for (const c of n.children) {
+        out.push(c)
+        walk(c)
+      }
+    }
+    walk(this)
+    return out
+  }
+}
+
+/** 数每个假元素被读了几次样式（判据的读样式次数）。 */
+function countingStyleOf(reads: Map<FakeNode, number>): StyleOf {
+  return (el: Element) => {
+    const n = el as unknown as FakeNode
+    reads.set(n, (reads.get(n) ?? 0) + 1)
+    return { pointerEvents: n.pointerEvents, position: n.position }
+  }
+}
+
+/** 一个在 `target` 上跑的 transform（或 width）动画；`pseudo` 给伪元素名时是伪元素的动画。 */
+function fakeAnim(target: FakeNode, opts: { pseudo?: string; prop?: 'transform' | 'width' } = {}): Animation {
+  const frames = opts.prop === 'width' ? [{ width: '10px' }, { width: '20px' }] : [{ transform: 'translateY(0px)' }, { transform: 'translateY(-10px)' }]
+  return { playState: 'running', effect: new StubKeyframeEffect(target as unknown as Element, opts.pseudo ?? null, frames) } as unknown as Animation
+}
+
+test('343 / 327（方案 A）：受限在脱离文档流、整棵不可点的祖先里的 transform 动画（连击计数器那样）：tick 上判为不动', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    counter.append(new FakeNode('digit', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), false, '绝对定位、整棵不可点：动画挪不动任何能被点到的元素')
+  })
+})
+
+test('343 / 327（方案 A）：同一个 pointer-events:none 目标，在流、旁边有可点的元素，做 width 动画：判为在动（只看自己整棵不可点会漏掉它）', () => {
+  withKeyframeEffectStub(() => {
+    const row = new FakeNode('row')
+    const bar = row.append(new FakeNode('bar', { pointerEvents: 'none' }))
+    row.append(new FakeNode('button'))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(bar, { prop: 'width' }), tickHitInert(countingStyleOf(reads))), true, '在流的 width 动画会推着旁边的按钮挪')
+  })
+})
+
+test('327（方案 A）：脱流祖先里还有可点的元素：目标做 transform 动画不算受限，判为在动', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    hud.append(new FakeNode('clickable', { pointerEvents: 'auto' }))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), true, '同一个容器里有能被点到的元素，动画能挪到它')
+  })
+})
+
+test('327（方案 A）：伪元素的动画判为在动（伪元素可以自己设 pointer-events，宿主在受限祖先里也不排除）', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(counter, { pseudo: '::before' }), tickHitInert(countingStyleOf(reads))), true)
+  })
+})
+
+test('343（方案 A）：标记根里面的动画不算在动（只看 closest，不读样式）', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none', marked: true })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), false)
+    assert.equal(reads.get(counter) ?? 0, 0, '标记根里的目标不读样式')
+  })
+})
+
+test('343 / 327（方案 A）：同一次 tick 里，同一个元素只读一次样式（第二个动画不再读）', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    counter.append(new FakeNode('digit', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    const hit = tickHitInert(countingStyleOf(reads))
+    animationMovesHitArea(fakeAnim(counter), hit)
+    const afterFirst = reads.get(counter) ?? 0
+    animationMovesHitArea(fakeAnim(counter), hit)
+    assert.equal(reads.get(counter) ?? 0, afterFirst, '同一个目标的第二个动画，判断已经有了，不再读')
+  })
+})
+
+test('327（方案 A）：同一次 tick 里，同一个脱流祖先的子树只扫一次（两个目标共用一个容器）', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const c1 = hud.append(new FakeNode('c1', { pointerEvents: 'none' }))
+    const c2 = hud.append(new FakeNode('c2', { pointerEvents: 'none' }))
+    const far = c2.append(new FakeNode('far', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    const hit = tickHitInert(countingStyleOf(reads))
+    animationMovesHitArea(fakeAnim(c1), hit)
+    const afterFirst = reads.get(far) ?? 0
+    animationMovesHitArea(fakeAnim(c2), hit)
+    assert.equal(reads.get(far) ?? 0, afterFirst, '容器的子树第二次不再扫')
+  })
+})
+
+test('343（方案 A）：受限的脱流祖先里包着标记根：扫描不进标记根的子树（组件断言它不可点，不读样式）', () => {
+  withKeyframeEffectStub(() => {
+    const hud = new FakeNode('hud', { position: 'absolute', pointerEvents: 'none' })
+    const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
+    const inner = hud.append(new FakeNode('inner', { pointerEvents: 'none', marked: true }))
+    const deep = inner.append(new FakeNode('deep', { pointerEvents: 'none' }))
+    const reads = new Map<FakeNode, number>()
+    assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), false)
+    assert.equal(reads.get(deep) ?? 0, 0, '标记根的子树不读样式')
+  })
 })
