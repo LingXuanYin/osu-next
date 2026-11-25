@@ -209,6 +209,11 @@ function countingStyleOf(reads: Map<FakeNode, number>): StyleOf {
   }
 }
 
+/** 同一次 tick 里每个元素最多读一次样式（`tickHitInert` 按元素 memo）；少一次 memo，这里就红。 */
+function assertReadsAtMostOnce(reads: Map<FakeNode, number>): void {
+  for (const [el, n] of reads) assert.ok(n <= 1, `${el.name} 在一次 tick 里被读了 ${n} 次样式（每个元素每 tick 最多 1 次）`)
+}
+
 /** 一个在 `target` 上跑的 transform（或 width）动画；`pseudo` 给伪元素名时是伪元素的动画。 */
 function fakeAnim(target: FakeNode, opts: { pseudo?: string; prop?: 'transform' | 'width' } = {}): Animation {
   const frames = opts.prop === 'width' ? [{ width: '10px' }, { width: '20px' }] : [{ transform: 'translateY(0px)' }, { transform: 'translateY(-10px)' }]
@@ -222,6 +227,7 @@ test('343 / 327（方案 A）：受限在脱离文档流、整棵不可点的祖
     counter.append(new FakeNode('digit', { pointerEvents: 'none' }))
     const reads = new Map<FakeNode, number>()
     assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), false, '绝对定位、整棵不可点：动画挪不动任何能被点到的元素')
+    assertReadsAtMostOnce(reads)
   })
 })
 
@@ -232,6 +238,7 @@ test('343 / 327（方案 A）：同一个 pointer-events:none 目标，在流、
     row.append(new FakeNode('button'))
     const reads = new Map<FakeNode, number>()
     assert.equal(animationMovesHitArea(fakeAnim(bar, { prop: 'width' }), tickHitInert(countingStyleOf(reads))), true, '在流的 width 动画会推着旁边的按钮挪')
+    assertReadsAtMostOnce(reads)
   })
 })
 
@@ -242,6 +249,7 @@ test('327（方案 A）：脱流祖先里还有可点的元素：目标做 trans
     hud.append(new FakeNode('clickable', { pointerEvents: 'auto' }))
     const reads = new Map<FakeNode, number>()
     assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), true, '同一个容器里有能被点到的元素，动画能挪到它')
+    assertReadsAtMostOnce(reads)
   })
 })
 
@@ -251,6 +259,7 @@ test('327（方案 A）：伪元素的动画判为在动（伪元素可以自己
     const counter = hud.append(new FakeNode('counter', { pointerEvents: 'none' }))
     const reads = new Map<FakeNode, number>()
     assert.equal(animationMovesHitArea(fakeAnim(counter, { pseudo: '::before' }), tickHitInert(countingStyleOf(reads))), true)
+    assertReadsAtMostOnce(reads)
   })
 })
 
@@ -275,6 +284,7 @@ test('343 / 327（方案 A）：同一次 tick 里，同一个元素只读一次
     const afterFirst = reads.get(counter) ?? 0
     animationMovesHitArea(fakeAnim(counter), hit)
     assert.equal(reads.get(counter) ?? 0, afterFirst, '同一个目标的第二个动画，判断已经有了，不再读')
+    assertReadsAtMostOnce(reads)
   })
 })
 
@@ -290,6 +300,7 @@ test('327（方案 A）：同一次 tick 里，同一个脱流祖先的子树只
     const afterFirst = reads.get(far) ?? 0
     animationMovesHitArea(fakeAnim(c2), hit)
     assert.equal(reads.get(far) ?? 0, afterFirst, '容器的子树第二次不再扫')
+    assertReadsAtMostOnce(reads)
   })
 })
 

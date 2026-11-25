@@ -181,10 +181,19 @@ export function animationMovesHitArea(a: Animation, isHitInert: (el: Element) =>
 
 /**
  * 343 / 327：tick 路径上 `animationMovesHitArea` 的 `isHitInert`：目标在标记根里面、是 inert 叶子、或被限在一个脱离文档流、整棵不可点的祖先里
- * （口径与 mutation 路径的 `confinedToHitInert` 一致），都不算在动。每次 tick 新建一个：同一次 tick 里同一个元素的结论、同一个脱流祖先的子树扫描
- * 各只做一次（多个动画共用一个目标或一个容器时不重读样式）。
+ * （口径与 mutation 路径的 `confinedToHitInert` 一致），都不算在动。每次 tick 新建一个。样式在这里按元素 memo（这一处）：同一次 tick 里每个元素的
+ * `getComputedStyle` 只读一次，叶子判断、祖先链上的 position、子树扫描里的 pointer-events 共用这一份（原先 `isHitInertLeaf` 与 `confinedToHitInert`
+ * 各读一次同一个元素，每个目标都重读祖先的 position）。结论与子树扫描也各只做一次。
  */
-export function tickHitInert(styleOf: StyleOf): (el: Element) => boolean {
+export function tickHitInert(readStyle: StyleOf): (el: Element) => boolean {
+  const memo = new Map<Element, ReturnType<StyleOf>>()
+  const styleOf: StyleOf = (el) => {
+    const hit = memo.get(el)
+    if (hit !== undefined) return hit
+    const s = readStyle(el)
+    memo.set(el, s)
+    return s
+  }
   const byElement = new Map<Element, boolean>()
   const bySubtree = new Map<Element, boolean>()
   const subtreeOf = (n: Element): boolean => {
