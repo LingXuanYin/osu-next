@@ -60,4 +60,6 @@
 - [ ] Pages 字节在 `/suwebo/` 下启动到主菜单，没有 pageerror，`window` 上没有 `__ow`。
 - [ ] 不带 `--release` 时，构建命令和产物与 T1 之后一致。
 
+## Comments
+
 - 2026-11-25 leader：342 新加的测试钩子 `__owHitErrorLines`（`src/screens/hud/hitErrorLinesHook.ts`）在生产构建里注册，收口时一并纳入。
