@@ -195,6 +195,9 @@ export async function playFromMainMenu(page: Page): Promise<void> {
  * 判据：持久层里存下的 `globalRuleset`（缺省取 schema 默认）等于工具栏此刻按下的模式。
  * - `expected` 给了（调用方知道导入的是哪个模式）：工具栏还必须已经是它，防止切换还没发生时空等一个相等的旧值。
  * - 页面没挂工具栏（不在选歌页）且没给 `expected`：没有模式可等，直接返回。
+ * - 没给 `expected`，工具栏和库里都是 osu!（默认值）：直接放行。盲区：导入引起的模式切换是异步的，可能还没发生，这时放行就在切换之前刷新，等于没等。要验证切换结果的调用方必须给 `expected`。`reloadToSongSelect` 没有这个参数，它的调用方在切换尚未发生时会落进这条盲区。
+ *
+ * 失败信息是最后一次读数（工具栏按下的模式、库里读到的值、`expected`），由 `expect.poll` 的 Received 行给出。
  */
 export async function waitRulesetPersisted(page: Page, expected?: string): Promise<void> {
   const { key, default: fallback } = SETTINGS_SCHEMA.globalRuleset
@@ -202,13 +205,15 @@ export async function waitRulesetPersisted(page: Page, expected?: string): Promi
     .poll(
       async () => {
         const shown = await page.evaluate(() => document.querySelector('[data-testid^="toolbar-ruleset-"][aria-pressed="true"]')?.getAttribute('data-mode') ?? null)
-        if (shown === null) return expected === undefined
-        if (expected !== undefined && shown !== expected) return false
-        return ((await readStoredSetting(page, key)) ?? fallback) === shown
+        if (shown === null && expected === undefined) return 'ok'
+        const stored = await readStoredSetting(page, key)
+        const reading = `工具栏=${shown ?? '（无按下的按钮）'}，库=${stored === undefined || stored === null ? `未存，取默认 ${String(fallback)}` : String(stored)}，expected=${expected ?? '（未给）'}`
+        if (shown === null || (expected !== undefined && shown !== expected)) return reading
+        return (stored ?? fallback) === shown ? 'ok' : reading
       },
       { message: '全局模式已写回设置库（刷新之后才恢复得出来）', timeout: 15_000 },
     )
-    .toBe(true)
+    .toBe('ok')
 }
 
 /**
