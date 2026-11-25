@@ -1,9 +1,14 @@
 # c-meter342：误差条判定线改成一张画布绘制
 
+## 审查小改（`471406bad`）
+
+- `LineRect` 去掉 `sx` 与组件里的恒等 `setTransform`，单测断言输出键集合为 x、y、w、h、r；设备像素盒观察的注释、spec 的位图尺寸说明、INK_TOL 末条（保留余量）改准。
+- `npm run check` rc=0；远端整份 342 ×2（`c-meter342-r10-342x2`）：8/8。
+
 ## 线形改在单测层守，位图尺寸取设备像素盒（leader 裁定）；一处偏离
 
-- **线形抽成纯函数**：`src/screens/hud/hitErrorLineRect.ts` 的 `lineRect(look, 满宽, 线粗, kx, ky, cx, cy)` 返回设备像素里的 x、y、w、h、圆角半径，另多返回一个 `sx`（绘制时的横向缩放，单测钉为 1；裁定的输出之外多这一项，是为了让「不做横向缩放」在纯函数这一层也能断言）。组件只调它，再 `roundRect`。
-  - 单测 `hitErrorLineRect.test.mts`：宽 = scaleX × 满宽 × kx；sx = 1；半径 = min(w, h)/2；scaleX 0.15 时是竖胶囊（半径 = 宽 / 2）；宽 0 退化。
+- **线形抽成纯函数**：`src/screens/hud/hitErrorLineRect.ts` 的 `lineRect(look, 满宽, 线粗, kx, ky, cx, cy)` 返回设备像素里的 x、y、w、h、圆角半径。组件只调它，再 `roundRect`。（`31f1a4623` 里曾多返回一个 `sx`，单测钉为 1；审查后 `471406bad` 去掉，连同组件里那行等于恒等变换的 `setTransform`，单测改为断言输出的键集合就是 x、y、w、h、r。）
+  - 单测 `hitErrorLineRect.test.mts`：宽 = scaleX × 满宽 × kx；输出没有缩放字段；半径 = min(w, h)/2；scaleX 0.15 时是竖胶囊（半径 = 宽 / 2）；宽 0 退化。
   - 先红：`8cbec42aa` 把 `lineRect` 写成改前的横向缩放写法（按满宽画、sx = scaleX、半径 = 高 / 2），4 条里红 3 条（收窄、竖胶囊、宽 0），满宽那条绿。输出见 `c-meter342/r8-rect/unit-red-12d0532da.txt`。`31f1a4623` 改成官方形状后 4/4。
 - **e2e 撤掉两条断言**：整条线墨迹（INK2_TOL）与形状差分（SHAPE_MIN_GAP，连同年龄 ≤ 40 ms 的前提、采样点数 > 20）。读数照旧逐点写进 `motion-curve-r*.json`，只记录。原因写在 spec 的 SHAPE_MIN_GAP 注释里：抗锯齿随线中心的亚像素相位变，r7 有一次读回面积比官方多 6.6 像素²，面积没有可靠的上界；线形由上面的单测和放大截图守。宽度（0.01）、透明度（0.01）、中心行墨迹（0.25）三条不动。
 - **位图尺寸，照裁定原文做出来是红的**（`31f1a4623`，整份 342 ×5 为 18/20）：B 第 2、5 次的透明度读到 0.0137、0.0109，都在年龄 ≤ 1 ms 的第一个点。
