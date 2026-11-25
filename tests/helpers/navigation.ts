@@ -1,4 +1,6 @@
 import { expect, type Page } from '@playwright/test'
+import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
+import { readStoredSetting } from './firstRunStorage41'
 
 // ---- 16b S3：过渡屏快进时钟 -----------------------------------------------------------------------------------------
 //
@@ -184,6 +186,32 @@ export async function playFromMainMenu(page: Page): Promise<void> {
 }
 
 /**
+ * 345：刷新之前等全局模式写回设置库。
+ *
+ * 导入非 osu! 谱之后，`presentImportedRuleset` 把全局模式切到导入的那个模式，这个值由 `bindPersistence` 按键防抖 100 ms 才写回
+ * IndexedDB（`src/settings/store.ts`）。刷新落在防抖之内时，定时器随页面一起没了，刷新后模式回到 osu!，导入的谱被模式过滤掉，
+ * 选歌页列表「0 个匹配」。做法同 `waitSkinSelectionPersisted`（`tests/helpers/skinImport.ts`）：读持久层里的值，不用固定延时。
+ *
+ * 判据：持久层里存下的 `globalRuleset`（缺省取 schema 默认）等于工具栏此刻按下的模式。
+ * - `expected` 给了（调用方知道导入的是哪个模式）：工具栏还必须已经是它，防止切换还没发生时空等一个相等的旧值。
+ * - 页面没挂工具栏（不在选歌页）且没给 `expected`：没有模式可等，直接返回。
+ */
+export async function waitRulesetPersisted(page: Page, expected?: string): Promise<void> {
+  const { key, default: fallback } = SETTINGS_SCHEMA.globalRuleset
+  await expect
+    .poll(
+      async () => {
+        const shown = await page.evaluate(() => document.querySelector('[data-testid^="toolbar-ruleset-"][aria-pressed="true"]')?.getAttribute('data-mode') ?? null)
+        if (shown === null) return expected === undefined
+        if (expected !== undefined && shown !== expected) return false
+        return ((await readStoredSetting(page, key)) ?? fallback) === shown
+      },
+      { message: '全局模式已写回设置库（刷新之后才恢复得出来）', timeout: 15_000 },
+    )
+    .toBe(true)
+}
+
+/**
  * 修复轮 2（leader 裁定 2026-09-23 item 11）：`page.reload()` 之后回到选歌页的两头兼容 helper。
  *
  * 背景：05b 落地前，既有 spec 里"刷新页面确认状态跨刷新持续"的手法都是裸 `await page.reload()`
@@ -200,6 +228,7 @@ export async function playFromMainMenu(page: Page): Promise<void> {
  */
 export async function reloadToSongSelect(page: Page): Promise<void> {
   await installFastLoaderClock(page) // 16b S3：页面没经过 `gotoSongSelect` 就刷新的用例也要有（已装过则什么也不做）
+  await waitRulesetPersisted(page) // 345：导入非 osu! 谱或点了模式按钮之后，刷新前等模式落盘
   await page.reload()
 
   const anyFirstScreen = page.locator('[data-testid="song-select"], [data-testid="main-menu"], [data-testid="intro-screen"]')
