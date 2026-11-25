@@ -15,7 +15,7 @@
   import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import { registerHitErrorLinesReader } from './hitErrorLinesHook.ts'
   import { lineLookInto, type LineLook } from './hitErrorLineCurves.ts'
-  import { lineRect } from './hitErrorLineRect.ts'
+  import { bitmapSide, lineRect } from './hitErrorLineRect.ts'
 
   interface Props {
     /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
@@ -51,9 +51,9 @@
   let canvas: HTMLCanvasElement | undefined
   let cssW = 0
   let cssH = 0
-  // 位图尺寸：ResizeObserver 的 `devicePixelContentBoxSize`（显示盒实际占的设备像素），位图与屏上设备像素一一对应，浏览器不再重采样。不支持时为 0，退到 round(CSS × dpr)。
-  let devW = 0
-  let devH = 0
+  // ResizeObserver 的 `devicePixelContentBoxSize`（显示盒实际占的设备像素）；不支持时为 undefined。位图尺寸怎么取见 `bitmapSide`。
+  let devW: number | undefined
+  let devH: number | undefined
   let frameId = 0
   let drawnAt = 0
   let hasInk = false
@@ -90,8 +90,8 @@
     const c = canvas
     if (!c || cssW <= 0 || cssH <= 0) return false
     const dpr = window.devicePixelRatio || 1
-    const bw = Math.max(1, devW > 0 ? devW : Math.round(cssW * dpr))
-    const bh = Math.max(1, devH > 0 ? devH : Math.round(cssH * dpr))
+    const bw = bitmapSide(cssW, dpr, devW)
+    const bh = bitmapSide(cssH, dpr, devH)
     // 尺寸跟随容器、按设备像素比建：设 width / height 会清空画布，所以只在变了的时候设。
     if (c.width !== bw || c.height !== bh) {
       c.width = bw
@@ -148,8 +148,8 @@
       cssW = box.width
       cssH = box.height
       const dev = entry.devicePixelContentBoxSize?.[0]
-      devW = dev ? dev.inlineSize : 0
-      devH = dev ? dev.blockSize : 0
+      devW = dev?.inlineSize
+      devH = dev?.blockSize
       colours.clear()
       kick()
     })

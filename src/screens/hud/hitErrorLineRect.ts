@@ -23,3 +23,15 @@ export function lineRect(look: LineLook, fullW: number, thickness: number, kx: n
   const h = thickness * ky
   return { x: cx * kx - w / 2, y: cy * ky - h / 2, w, h, r: Math.min(w, h) / 2, sx: 1 }
 }
+
+/**
+ * 位图一边的像素数：取 ResizeObserver 的 `devicePixelContentBoxSize`（显示盒实际占的设备像素，位图与屏上设备像素一一对应，浏览器不再重采样），
+ * 但只在它与 CSS × dpr 相差不超过 1 像素时采用（取整到设备像素最多差这么多）；不支持（`dev` 为空）或差得更多时退到 round(CSS × dpr)。
+ * 差得更多的实测情形：Chromium 的 deviceScaleFactor 仿真下 dpr 是 2，`devicePixelContentBoxSize` 却按 1 报（19.6875 CSS 像素报 20），
+ * 照它建位图就只有屏上的一半分辨率。
+ */
+export function bitmapSide(css: number, dpr: number, dev: number | undefined): number {
+  const want = css * dpr
+  if (dev !== undefined && dev > 0 && Math.abs(dev - want) <= 1) return dev
+  return Math.max(1, Math.round(want))
+}

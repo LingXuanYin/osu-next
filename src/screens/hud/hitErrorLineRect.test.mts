@@ -3,7 +3,7 @@
 // 所以：宽 = scaleX × 满宽 × kx，没有横向缩放（sx = 1），半径 = min(w, h) / 2；比线粗还窄时是竖着的胶囊（半径 = 宽 / 2）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lineRect } from './hitErrorLineRect.ts'
+import { bitmapSide, lineRect } from './hitErrorLineRect.ts'
 
 // 列宽 19.6875 CSS 像素（14 单位），线粗 4 单位 = 5.625 CSS 像素；位图比例取一组横纵略有不同的值。
 const FULL = 19.6875
@@ -44,4 +44,12 @@ test('宽为 0：退化成宽 0、半径 0', () => {
   const r = lineRect({ scaleX: 0, alpha: 0 }, FULL, THICK, KX, KY, CX, CY)
   close(r.w, 0, '宽')
   close(r.r, 0, '半径')
+})
+
+test('位图尺寸：设备像素盒与 CSS × dpr 相差不到 1 像素时用它，否则（或没有）退到 round(CSS × dpr)', () => {
+  assert.equal(bitmapSide(19.6875, 2, 40), 40, '设备像素盒可信（39.375 取整到 40）')
+  assert.equal(bitmapSide(19.6875, 2, 39), 39, '设备像素盒可信（39.375 取整到 39）')
+  assert.equal(bitmapSide(19.6875, 2, 20), 39, '仿真下设备像素盒按 dpr 1 报：不可信，退到 round(39.375)')
+  assert.equal(bitmapSide(19.6875, 2, undefined), 39, '不支持：round(39.375)')
+  assert.equal(bitmapSide(0.2, 1, undefined), 1, '至少 1')
 })
