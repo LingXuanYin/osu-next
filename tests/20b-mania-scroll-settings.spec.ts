@@ -89,7 +89,7 @@ test('滚动速度：设置页默认 8、标签 1435ms；游玩读数的时间�
   expect(tap, '列 0 的单点应在场').toBeDefined()
   close(tap!.y, g.yOf(logicalYAt('down', 20, NOTE.tapBlue, r.trackTimeMs)), 0.01, '速度 20 的单点 y')
 
-  // 写回的是设置：等持久化防抖（300 ms）走完，刷新后设置页读到 20。
+  // 写回的是设置：等持久化防抖（100 ms）走完，刷新后设置页读到 20。
   await page.waitForTimeout(600)
   await reloadToSongSelect(page)
   await openSettings(page)
@@ -478,7 +478,7 @@ test('持久化：设置页改成 速度 12.5 / 上行 / 时值染色开，刷�
   await setTimingColouring(page, true)
   await expect(page.getByTestId('settings-mania-scroll-speed-value')).toHaveText('918ms（速度 12.5）')
   await closeSettings(page)
-  await page.waitForTimeout(600) // 持久化防抖 300 ms
+  await page.waitForTimeout(600) // 持久化防抖 100 ms
   await reloadToSongSelect(page)
   await openSettings(page)
   await expect(page.getByTestId('settings-mania-scroll-speed')).toHaveValue('12.5')

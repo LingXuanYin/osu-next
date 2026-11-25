@@ -5,7 +5,7 @@
 
 import { expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { gotoSongSelect } from './navigation'
+import { gotoSongSelect, waitRulesetPersisted } from './navigation'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './loader16b'
 
@@ -276,6 +276,8 @@ export async function openWatch(page: Page, f: WatchFixture, frames: readonly Fr
   await gotoSongSelect(page)
   await importWatchFixture(page, f)
   await seedWatchReplay(page, frames, mods)
+  // 345：导入的模式切过去之后，刷新前等它写回设置库。期望值是夹具的模式：工具栏还没切到它时不放行，不会空等一个相等的旧值。
+  await waitRulesetPersisted(page, f.mode)
   await reloadAndSelectFirst(page)
   await startReplayFromRanking(page)
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })

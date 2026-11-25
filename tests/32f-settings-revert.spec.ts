@@ -120,7 +120,7 @@ test.describe('32f 设置页', () => {
     await expectState(button, 'hidden')
     await expect.poll(() => button.evaluate((el) => getComputedStyle(el).opacity)).toBe('0')
 
-    await page.waitForTimeout(600) // bindPersistence 的 300 ms 防抖
+    await page.waitForTimeout(600) // bindPersistence 的 100 ms 防抖
     await reloadToSongSelect(page)
     await openSettings(page)
     await expect(page.getByTestId('settings-volume-master')).toHaveValue('60')

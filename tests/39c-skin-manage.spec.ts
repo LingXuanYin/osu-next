@@ -361,7 +361,7 @@ test('R3 回归 (D4)：三个合成开关随设置持久化，皮肤库恢复慢
   await page.getByTestId('settings-beatmap-colours-toggle').click()
   await expect(page.getByTestId('settings-beatmap-colours-toggle')).not.toBeChecked()
   await closeSettings(page)
-  // 设置单例的写入有 300 ms 去抖再落 IndexedDB——这里等一下只是确保接下来刷新之前这次写入已经落盘，不是在测试里新增什么等待逻辑。
+  // 设置单例的写入有 100 ms 去抖再落 IndexedDB——这里等一下只是确保接下来刷新之前这次写入已经落盘，不是在测试里新增什么等待逻辑。
   await page.waitForTimeout(500)
 
   await armSkinRestoreHold(page)
