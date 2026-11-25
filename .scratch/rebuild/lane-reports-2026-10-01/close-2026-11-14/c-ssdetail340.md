@@ -1,9 +1,9 @@
 # c-ssdetail340：340 第二轮收尾（星级胶囊滚动、分组星级与配色、斜切按钮按下）
 
-分支 `impl/c-ssdetail340`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `<pruned>`。交付时集成分支仍是这个提交，已是本分支的祖先，无需再合并。
+分支 `impl/c-ssdetail340`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `<pruned>`。交付前集成分支已前进到 `96073ca14`（343 段的 31 个提交，与本票改动的文件无交集），本分支已并入它（合并提交 `360ec07c9`，无冲突）。
 
-- 代码末次提交：`<pruned>`（组标题脉冲：先红 `530e15cea`，实现 `<pruned>`）。之前的 `e2a2758f0` 只是把组标题诊断撤掉，代码树与 `<pruned>` 相同。本报告另起一个只改 `.scratch/` 的提交。
-- 远端 e2e：最终回归 `final-c-a` / `final-c-b` 跑在 `<pruned>`（结果见「远端门禁」）；较早的 `final-a` / `final-b` 跑在 `0f5b7c6f2`；340 整文件跑在 `a7b09c463`，`a7b09c463` 到 `<pruned>` 之间 340 文件没有变化。`0f5b7c6f2` 到 `a7b09c463` 之间只改了 `src/designTokenUsage.test.mts`（白名单）和 `tests/340-songselect-polish.spec.ts`（第 5 项的 9 星用例与新增的 6 星用例）；`<pruned>` 只改 `tests/43o-songselect-set-panels-group-folding.spec.ts` 的一处断言（第 2 项的连带，见「远端门禁」）。`530e15cea` 只改 340 spec（组标题脉冲的两条断言，先红），`<pruned>` 只改 `src/screens/SongSelect.svelte` 一行（组标题的 `--pl-accent`）。
+- 代码末次提交：`360ec07c9`（并入集成分支后的合并提交）。合并前的代码末次提交是 `<pruned>`（组标题脉冲：先红 `530e15cea`，实现 `<pruned>`）。之后的提交只改 `.scratch/`。
+- 远端 e2e：最终回归跑在代码末次提交 `360ec07c9` 上（`merge-a`、`merge-b`，结果见「远端门禁」）；合并前的 `final-c-a` / `final-c-b` 跑在 `<pruned>`，结果相同；较早的 `final-a` / `final-b` 跑在 `0f5b7c6f2`；340 整文件跑在 `a7b09c463`，`a7b09c463` 到 `<pruned>` 之间 340 文件没有变化。`0f5b7c6f2` 到 `a7b09c463` 之间只改了 `src/designTokenUsage.test.mts`（白名单）和 `tests/340-songselect-polish.spec.ts`（第 5 项的 9 星用例与新增的 6 星用例）；`<pruned>` 只改 `tests/43o-songselect-set-panels-group-folding.spec.ts` 的一处断言（第 2 项的连带，见「远端门禁」）。`530e15cea` 只改 340 spec（组标题脉冲的两条断言，先红），`<pruned>` 只改 `src/screens/SongSelect.svelte` 一行（组标题的 `--pl-accent`）。
 - 证据在同名子目录 `c-ssdetail340/`。
 
 ## 结论
@@ -12,7 +12,7 @@
 - 第 4 项（斜切按钮按下）：绿，本轮没有产品改动。按住中途的截图已看：整块缩小，斜切角度保留。拍前拍后缩放读数 0.957、0.932。
 - 第 5 项（分组与配色）：绿，附一个未决的可见问题。分组照官方 `(int)stars`；9 星以上的组用灰（字面量断言）；远端合成谱面得到 10 星的组；组标题的选中层脉冲改用组色（官方 `AccentColour = ratingColour`，本轮补的，`<pruned>`）；6 星组的折角对比未决，交 leader 裁定，见下。
 - 第 6 项（对象统计淡入淡出）：不改代码，依据见下。
-- `npm run check`：代码末次提交 `<pruned>` 上退出 0（单测 9865 条，9864 通过，0 失败，1 跳过（既有）；test:tools 9/9）。
+- `npm run check`：代码末次提交 `360ec07c9` 上退出 0（单测 9884 条，9883 通过，0 失败，1 跳过（既有）；test:tools 9/9）。合并前的 `<pruned>` 上也是退出 0（9865 条，9864 通过）。
 
 ## 逐张票
 
@@ -80,7 +80,7 @@
 
 ## 检查
 
-- `npm run check` 在 `e2a2758f0` 上拿锁跑，退出 0：单测 9865 条，9864 通过，0 失败，1 跳过（既有）；test:tools 9/9。`a7b09c463` 上也跑过一次，同样退出 0。
+- `npm run check` 在 `360ec07c9`（并入集成分支后）上拿锁跑，退出 0：单测 9884 条，9883 通过，0 失败，1 跳过（既有）；test:tools 9/9。合并前的 `<pruned>` 上也是退出 0（9865 条，9864 通过）；更早的 `e2a2758f0`、`a7b09c463` 上各跑过一次，同样退出 0。
 - 较早的 check 红在 `designTokenUsage.test.mts`（`--ss-group-glow`、`--ss-group-icon`、`--ss-group-title` 是第 5 项新加的组标题运行期变量，没有进 `LOCAL_VARIABLES` 白名单）。已在 `<pruned>` 补上；此后的 check 全绿。
 - impeccable `detect --json`：`src/screens/SongSelect.svelte`、`src/screens/ModPresetPopover.svelte` 都是 `[]`。这两个文件自 detect 之后没有改动。检测器有效性：同一脚本对一个探针文件（侧边色条、渐变文字、弹跳缓动）报出三条。零发现只说明静态规则没有命中，不等于无障碍或版式通过。未加忽略项。
 
@@ -103,6 +103,8 @@
 | `pulse-red` | `530e15cea`（先红） | 9 星与 6 星两条用例，断言组标题脉冲不是白色 | 2 失败，都是预期的红：实际 `linear-gradient(to right, rgba(0, 0, 0, 0), color(srgb 1 1 1 / 0.35))` |
 | `final-c-a` | `<pruned>` | 340 整文件 + 12 个存量 spec | 75 通过、0 失败，rc 0（chunk 1：70 通过，15.7 分钟；chunk 2：5 通过，1.4 分钟） |
 | `final-c-b` | `<pruned>` | 11 个存量 spec（含 43o 两个、43h、43m-keyboard、43n-motion） | 132 通过、0 失败，rc 0（chunk 1：116 通过，22.2 分钟；chunk 2：16 通过，3.2 分钟） |
+| `merge-a` | `360ec07c9`（并入集成分支后） | 340 整文件 + 12 个存量 spec | 75 通过、0 失败，rc 0（chunk 1：70 通过，15.8 分钟；chunk 2：5 通过，1.4 分钟） |
+| `merge-b` | `360ec07c9` | 11 个存量 spec | 132 通过、0 失败，rc 0（chunk 1：116 通过，22.3 分钟；chunk 2：16 通过，3.2 分钟） |
 | `final-b` | `0f5b7c6f2` | 12 个存量 spec（分两块） | 68 通过（59 + 9），rc 0 |
 | `full-f50` | `a7b09c463` | 340 整文件（字面量 9 星、6 星、冻结中段） | 14 通过，rc 0（2.5 分钟） |
 | `m2b` | 临时提交 `e9ae35834`（`a7b09c463` 上拔掉灰） | 9 星用例：字面量断言应当红 | 红，符合预期：边框期望 `rgb(51, 51, 51)`，实际 `rgb(24, 9, 32)`（即 10 星的分组色） |
@@ -119,6 +121,7 @@
 - 加上 43h（按难度分组，注释改了）。最终回归（`<pruned>`）另加 43m-songselect-keyboard-traversal 与 43n-songselect-panel-motion（两个都引用 `row-mapper`）。
 - 第 2 项（第一轮实现）的连带：难度面板的谱师文字多了「谱师」前缀。`row-mapper` 的全部引用（`git grep -l "row-mapper" -- tests`，8 个文件）逐个看过：340（新断言）、43o N1（精确比对，改为 `/Cr-A$/`，`<pruned>`）、252 与 120（版式与溢出的读数）、43e（颜色对比）、43m-keyboard 与 43n-motion（文字区域的对比度，最终回归里跑）、73（层对比度）。43m-c-global-selection 与 43n-triangles 不引用它。
 - 结果：`final-a`（`0f5b7c6f2`，10 个文件：340 整文件 + 9 个存量）、`final-b`（`0f5b7c6f2`，12 个存量：68 通过）。340 整文件在 `a7b09c463` 上另跑（`full-f50`）。`0f5b7c6f2` 到 `a7b09c463` 之间存量 spec 没有改动，它们的结果按 diff 推断仍然有效，没有在 `a7b09c463` 上重跑。
+- 并入集成分支后（`96073ca14`，343 段的 31 个提交，44 个文件；与本票的 37 个文件无交集，合并无冲突），两份清单在合并提交 `360ec07c9` 上重跑，全部通过（`merge-a`、`merge-b`）。
 
 ## 未做到的 / 未核实
 
