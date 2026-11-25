@@ -564,7 +564,7 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
     // 折角：取令牌（`PanelGroupStarDifficulty.cs:158`：≥7 为 Content1，否则 Background5）；色带宽等于折角区宽（见 expectStripCoversChevron），色带画在组标题自己的 background 上，不加元素、不用 `::before`。
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe(starNumber >= 7 ? 'var(--ov-content1)' : 'var(--ov-background5)')
-    await expectStripCoversChevron(header, artifactDir(info))
+    await expectStripCoversChevron(header, artifactDir(info), 'colour-first')
     await shotBothStates(page, header, artifactDir(info), 'colour-first')
 
     // 其他分组不动：按艺术家分组时没有色带（宽 0，第一层透明），底色与标题都不是星级色。
@@ -669,9 +669,9 @@ function stopStripSampler(): StripSample[] {
 /**
  * 色带宽与折角宽同为收起 5、展开 20 单位（`PanelGroupStarDifficulty.cs:180` 的 iconContainer，500 ms OutQuint）。单位取自标题的左边距（`calc(var(--ss-u) × 10)`），不取色带或折角。
  * 收起与展开的稳态各比一次绝对值；展开途中从收起态开始逐帧采样，每帧色带宽与折角宽之差都要 < 1 px（两者同一过渡同一时钟，钉住同步），
- * 且途中至少有一帧既不是收起也不是展开的宽（否则只是在两端各比了一次）。采样记录写进 `dir`；结束时收回收起态，调用方的截图按当前态切换。
+ * 且途中至少有一帧既不是收起也不是展开的宽（否则只是在两端各比了一次）。采样记录写进 `dir`，文件名带 `tier`（四条用例共用一个 `dir`，不带它会互相覆盖）；结束时收回收起态，调用方的截图按当前态切换。
  */
-async function expectStripCoversChevron(header: Locator, dir: string): Promise<void> {
+async function expectStripCoversChevron(header: Locator, dir: string, tier: string): Promise<void> {
   const page = header.page()
   const unit = await header.getByTestId('group-header-title').evaluate((el) => parseFloat(getComputedStyle(el).marginLeft) / 10)
   const restPx = (open: boolean): number => (open ? 20 : 5) * unit
@@ -690,7 +690,7 @@ async function expectStripCoversChevron(header: Locator, dir: string): Promise<v
   await header.click()
   await frames(page, 45)
   const samples = await header.evaluate(stopStripSampler)
-  writeFileSync(join(dir, 'item5-strip-open-samples.json'), JSON.stringify({ unit, samples }, null, 1))
+  writeFileSync(join(dir, `item5-strip-open-samples-${tier}.json`), JSON.stringify({ unit, samples }, null, 1))
   expect(samples.length, '展开途中采到了帧').toBeGreaterThan(0)
   expect(Math.max(...samples.map((s) => Math.abs(s.strip - s.chevron))), '展开途中逐帧：色带宽与折角宽之差（px）').toBeLessThan(1)
   const midway = samples.filter((s) => Math.abs(s.chevron - restPx(false)) > 1 && Math.abs(s.chevron - restPx(true)) > 1)
@@ -753,7 +753,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     expect(pulse9, '脉冲是灰 rgb(51 51 51)').toContain('color(srgb 0.2 0.2 0.2')
     // 折角取 Content1（≥7，`PanelGroupStarDifficulty.cs:158`）；色带盖住折角区；收起与展开各拍一张（9 星以上那一档）。
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-content1)')
-    await expectStripCoversChevron(header, artifactDir(info))
+    await expectStripCoversChevron(header, artifactDir(info), '9plus')
     await shotBothStates(page, header, artifactDir(info), '9plus')
     expect(errors).toEqual([])
   })
@@ -781,7 +781,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-background5)')
     const expectedStar6 = await page.evaluate(normaliseColourInPage, groupStarPalette(6).colour)
     await expect.poll(() => header.evaluate(stripColourOf)).toBe(expectedStar6)
-    await expectStripCoversChevron(header, artifactDir(info))
+    await expectStripCoversChevron(header, artifactDir(info), '6star')
     await shotBothStates(page, header, artifactDir(info), '6star')
     expect(errors).toEqual([])
   })
@@ -800,7 +800,7 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await expect.poll(() => header.evaluate(stripColourOf)).toBe(expected)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-background5)')
-    await expectStripCoversChevron(header, artifactDir(info))
+    await expectStripCoversChevron(header, artifactDir(info), 'below1')
     await shotBothStates(page, header, artifactDir(info), 'below1')
     expect(errors).toEqual([])
   })
