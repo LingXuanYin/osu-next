@@ -13,12 +13,13 @@
   import { t } from '../i18n/index.ts'
   import { ModsStrings } from '../i18n/strings/mods.ts'
   import { linearEasingCss, outElastic } from '../design/officialEasing.ts'
-  // 340：斜切按钮松开时的 OutElastic 回弹（官方 `ShearedButton.cs:169`，1000 ms）。弹层挂在 `document.body` 下，读不到选歌页的 `--ss-elastic`，要自己给一份。
-  const ELASTIC = linearEasingCss(outElastic, 64)
   import ModPresetRows from './ModPresetRows.svelte'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { textInputSounds } from '../audio/ui/textInputSounds.ts'
+
+  // 340：斜切按钮松开时的 OutElastic 回弹（官方 `ShearedButton.cs:169`，1000 ms）。弹层挂在 `document.body` 下，读不到选歌页的 `--ss-elastic`，要自己给一份。
+  const ELASTIC = linearEasingCss(outElastic, 64)
 
   interface AnchorRect {
     readonly left: number

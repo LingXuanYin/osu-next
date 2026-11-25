@@ -1,4 +1,4 @@
-import { test, expect, type Page, type TestInfo } from '@playwright/test'
+import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -546,15 +546,19 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     const expectedSurface = await page.evaluate(normaliseColourInPage, palette.surface)
     // 标题：`starRatingText.Colour = colourProvider.Content1`（:159），恒为 Content1。
     const expectedTitle = await page.evaluate(normaliseColourInPage, palette.title)
-    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expected)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(expected)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
+    // 折角：取令牌（`PanelGroupStarDifficulty.cs:158`：≥7 为 Content1，否则 Background5）；色带盖住折角区（见 `.ss-group-header.has-star-strip::before`）。
+    await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe(starNumber >= 7 ? 'var(--ov-content1)' : 'var(--ov-background5)')
+    await expectStripCoversChevron(header)
+    await shotBothStates(page, header, artifactDir(info), `tier-${starNumber}`)
 
-    // 其他分组不动：按艺术家分组时，边框与底色都不是星级色。
+    // 其他分组不动：按艺术家分组时，色带与底色都不是星级色（没有色带的伪元素）。
     await selectOption(page.getByTestId('group-select'), 'artist')
     const artistHeader = page.getByTestId('group-header').first()
     await expect(artistHeader).toBeVisible({ timeout: 20_000 })
-    await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).borderBottomColor)).not.toBe(expected)
+    await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('none')
     await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(expectedSurface)
     await expect.poll(() => artistHeader.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).not.toBe(expectedTitle)
     expect(errors).toEqual([])
@@ -594,6 +598,29 @@ function compressedDiffcalcOsu(factor: number): string {
 /** 压缩系数：0.6 ≈ 1.67 倍速。DT（1.5 倍速）把夹具的星级从 6.52 抬到 9.47，所以更快一点的合成谱面应当能到 9 星以上。 */
 const FAST_FACTOR = 0.6
 
+/** 色带（`::before`）宽 = 左内边距 10 单位 + 折角区宽（收起 5、展开 20）。折角区动效 500 ms，轮询到落定后再比。 */
+async function expectStripCoversChevron(header: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      header.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const chevron = el.querySelector('.ss-group-chevron')!.getBoundingClientRect()
+        return Math.abs(parseFloat(getComputedStyle(el, '::before').width) - (chevron.right - box.left))
+      }),
+    )
+    .toBeLessThan(1)
+}
+
+/** 收起与展开各拍一张：点组标题切换展开（组标题点击不选中任何东西），动效 500 ms 落定后再拍。 */
+async function shotBothStates(page: Page, header: Locator, dir: string, tier: string): Promise<void> {
+  const open = await header.evaluate((el) => el.classList.contains('is-expanded'))
+  await header.screenshot({ path: join(dir, `item5-${tier}-${open ? 'expanded' : 'collapsed'}.png`) })
+  await header.click()
+  await expect.poll(() => header.evaluate((el) => el.classList.contains('is-expanded'))).toBe(!open)
+  await frames(page, 45)
+  await header.screenshot({ path: join(dir, `item5-${tier}-${open ? 'collapsed' : 'expanded'}.png`) })
+}
+
 test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面，DPR 2 截图）', () => {
   test.use({ deviceScaleFactor: 2 })
 
@@ -620,13 +647,17 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     const expectedGrey = await page.evaluate(normaliseColourInPage, 'rgb(51 51 51)')
     const expectedSurface = await page.evaluate(normaliseColourInPage, 'color-mix(in srgb, rgb(51 51 51) 50%, black)')
     const expectedTitle = await page.evaluate(normaliseColourInPage, 'var(--ov-content1)')
-    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expectedGrey)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(expectedGrey)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
     // 脉冲（选中层的渐变）用组色：官方 `Panel.cs:277-284` 取 `AccentColour`（没有时白），组标题的 `AccentColour = ratingColour`（`PanelGroupStarDifficulty.cs:154`）。没设时回落到白，右半边泛白。
     const pulse9 = await header.getByTestId('panel-pulse-box').evaluate((el) => getComputedStyle(el).backgroundImage)
     expect(pulse9, '脉冲不是白色（组标题的 --pl-accent 为组色）').not.toContain('color(srgb 1 1 1')
     expect(pulse9, '脉冲是灰 rgb(51 51 51)').toContain('color(srgb 0.2 0.2 0.2')
+    // 折角取 Content1（≥7，`PanelGroupStarDifficulty.cs:158`）；色带盖住折角区；收起与展开各拍一张（9 星以上那一档）。
+    await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-content1)')
+    await expectStripCoversChevron(header)
+    await shotBothStates(page, header, artifactDir(info), `tier-${starNumber}`)
     expect(errors).toEqual([])
   })
 
@@ -649,6 +680,12 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     // 脉冲用组色（官方 `Panel.cs:277-284` 取 `AccentColour`，组标题 = ratingColour，`PanelGroupStarDifficulty.cs:154`）；没设时回落到白。
     const pulse6 = await header.getByTestId('panel-pulse-box').evaluate((el) => getComputedStyle(el).backgroundImage)
     expect(pulse6, '脉冲不是白色（组标题的 --pl-accent 为组色）').not.toContain('color(srgb 1 1 1')
+    // 折角取 Background5（< 7，`PanelGroupStarDifficulty.cs:158`）；色带是 6 星的全幅星级色，宽盖住折角区；收起与展开各拍一张。
+    await expect.poll(() => header.evaluate((el) => el.style.getPropertyValue('--ss-group-icon'))).toBe('var(--ov-background5)')
+    const expectedStar6 = await page.evaluate(normaliseColourInPage, groupStarPalette(6).colour)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(expectedStar6)
+    await expectStripCoversChevron(header)
+    await shotBothStates(page, header, artifactDir(info), 'tier-6')
     expect(errors).toEqual([])
   })
 })
