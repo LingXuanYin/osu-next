@@ -623,6 +623,10 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expectedGrey)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
+    // 脉冲（选中层的渐变）用组色：官方 `Panel.cs:277-284` 取 `AccentColour`（没有时白），组标题的 `AccentColour = ratingColour`（`PanelGroupStarDifficulty.cs:154`）。没设时回落到白，右半边泛白。
+    const pulse9 = await header.getByTestId('panel-pulse-box').evaluate((el) => getComputedStyle(el).backgroundImage)
+    expect(pulse9, '脉冲不是白色（组标题的 --pl-accent 为组色）').not.toContain('color(srgb 1 1 1')
+    expect(pulse9, '脉冲是灰 rgb(51 51 51)').toContain('color(srgb 0.2 0.2 0.2')
     expect(errors).toEqual([])
   })
 
@@ -642,6 +646,9 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
       return { chevron: chevron ? getComputedStyle(chevron).color : null, surface: getComputedStyle(el).backgroundColor, expanded: el.classList.contains('is-expanded') }
     })
     writeFileSync(join(artifactDir(info), 'item5-header-6star.json'), JSON.stringify(styles, null, 1))
+    // 脉冲用组色（官方 `Panel.cs:277-284` 取 `AccentColour`，组标题 = ratingColour，`PanelGroupStarDifficulty.cs:154`）；没设时回落到白。
+    const pulse6 = await header.getByTestId('panel-pulse-box').evaluate((el) => getComputedStyle(el).backgroundImage)
+    expect(pulse6, '脉冲不是白色（组标题的 --pl-accent 为组色）').not.toContain('color(srgb 1 1 1')
     expect(errors).toEqual([])
   })
 })
