@@ -180,9 +180,11 @@ function frameStats(rec: Rec<unknown>[]): { p50: number; p95: number; max: numbe
  * 13 → 63 ms 一个 50 ms 的长帧，约 97 ms 起播；`B05-to-ranking.json`：出现于 4 ms，约 70 ms 起播，都是第三帧之内）。起播之后与闭式曲线逐帧吻合。
  * 起播的帧数是框架与浏览器的调度，曲线形状（缓动、时长）才是官方要对照的；起播延迟另记在返回值里（`startDelay`，毫秒）。
  */
-function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number): { err: number; t0: number; startDelay: number } {
+function curveError(samples: Array<{ t: number; value: number }>, from: number, to: number, duration: number, ease: (t: number) => number, t0Low: number, frame: number, t0Cap?: number): { err: number; t0: number; startDelay: number } {
   const sorted = [...samples].sort((a, b) => a.t - b.t)
-  const t0High = Math.max(t0Low + frame, sorted[Math.min(3, sorted.length - 1)]?.t ?? t0Low + frame)
+  // t0 的上界：默认是第 4 个样本（其余用例的起点都在前三个样本之内）。B-05 传 `t0Cap`（第一个离开起点值的样本）：起播晚两帧就放不下默认上界，
+  // 而起播的延迟不属于曲线的形状；起点不晚于第一个动过的样本。
+  const t0High = Math.max(t0Low + frame, t0Cap ?? sorted[Math.min(3, sorted.length - 1)]?.t ?? t0Low + frame)
   let best = { err: Infinity, t0: t0Low }
   for (let k = 0; k <= 100; k++) {
     const t0 = t0Low + (k / 100) * (t0High - t0Low)
@@ -523,7 +525,9 @@ const b05ToRanking =
     const ranking = after.filter((r) => r.v.r).map((r) => ({ t: r.t, value: r.v.r!.o }))
     expect(ranking.length).toBeGreaterThan(0)
     expect(ranking[0]!.value, '排行榜内容第一帧没满').toBeLessThan(0.9)
-    const fit = curveError(ranking.filter((x) => x.t - ranking[0]!.t < 400), 0, 1, 300, outQuint, ranking[0]!.t - frame, frame)
+    // 起点的上界 = 第一个离开 0 的采样；整段都没动就取第一个采样（起点定在它之前，淡入没发生就红）。
+    const movedAt = ranking.find((x) => x.value > 0.001)?.t ?? ranking[0]!.t
+    const fit = curveError(ranking.filter((x) => x.t - ranking[0]!.t < 400), 0, 1, 300, outQuint, ranking[0]!.t - frame, frame, movedAt)
     artifact('B05-fit', fit)
     expect(fit.err, '排行榜淡入 vs OutQuint 300').toBeLessThan(0.12)
     expect(after.some((r) => r.v.d && r.v.r), '两者有同时在场的帧（交叉淡化）').toBe(true)
