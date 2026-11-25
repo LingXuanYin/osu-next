@@ -48,6 +48,12 @@ interface Sample {
   readonly ink: number
   /** 线满宽时的设备像素宽（列宽 × DPR）。 */
   readonly wDev: number
+  /** 诊断（342 第二轮）：画布的设备像素宽、读的那一行、线中心的设备纵坐标、线在列里的位置（0–1）、那一行每个像素的 α 字节。 */
+  readonly cw: number
+  readonly row: number
+  readonly cyDev: number
+  readonly y: number
+  readonly a: readonly number[]
 }
 
 /**
@@ -57,10 +63,11 @@ interface Sample {
  */
 function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
-    type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number }[] }
+    type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number; y: number }[] }
     const meter = (): Meter | undefined => (window as unknown as { __owHitErrorLines?: () => Meter[] }).__owHitErrorLines?.().find((m) => m.side === 'left')
-    return new Promise<{ age: number; o: number; ink: number; wDev: number }[]>((resolve) => {
-      const out: { age: number; o: number; ink: number; wDev: number }[] = []
+    type Row = { age: number; o: number; ink: number; wDev: number; cw: number; row: number; cyDev: number; y: number; a: number[] }
+    return new Promise<Row[]>((resolve) => {
+      const out: Row[] = []
       const started = performance.now()
       let id: number | undefined
       const frame = (): void => {
@@ -85,13 +92,15 @@ function sampleLine(page: Page): Promise<Sample[]> {
         const px = ctx.getImageData(0, row, canvas.width, 1).data
         let peak = 0
         let ink = 0
+        const bytes: number[] = []
         for (let x = 0; x < canvas.width; x++) {
+          bytes.push(px[x * 4 + 3]!)
           const a = px[x * 4 + 3]! / 255
           if (a > peak) peak = a
           ink += a
         }
         const age = m.drawnAtMs - line.startMs
-        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr })
+        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr, cw: canvas.width, row, cyDev: line.centreYPx * dpr, y: line.y, a: bytes })
         if (age > 5300 || out.length > 2000) return resolve(out)
         requestAnimationFrame(frame)
       }
@@ -239,7 +248,7 @@ test('A. 游玩中判定线不产生每条一个的 DOM 元素，线在模型里
 test.describe('曲线（DPR 2）', () => {
   test.use({ deviceScaleFactor: 2 })
 
-  test('B. 一条线的宽度与透明度：rAF 逐帧采样，与官方 BarHitErrorMeter.cs:472-483 的曲线一致（淡入 OutQuint、淡出透明度线性、收宽 InQuint）', async ({ page }) => {
+  test('B. 一条线的宽度与透明度：rAF 逐帧采样，与官方 BarHitErrorMeter.cs:472-483 的曲线一致（淡入 OutQuint、淡出透明度线性、收宽 InQuint）', async ({ page }, testInfo) => {
     test.setTimeout(180_000)
     const errors = collectPageErrors(page)
     await startNormalPlay(page, SINGLE_NOTE)
@@ -256,11 +265,41 @@ test.describe('曲线（DPR 2）', () => {
     const dO = Math.max(...samples.map((x, i) => Math.abs(x.o - ref(i).o)))
     const strong = samples.map((x, i) => ({ x, i })).filter(({ i }) => ref(i).o >= STRONG_ALPHA)
     const dS = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (ref(i).o * x.wDev) - ref(i).s)))
+    // 诊断（342 第二轮）：逐点写下两种宽度估计。sRef = 墨迹 / (期望 α × 设备宽)（上面断言用的）；sPeak = 墨迹 / (读回的 α 峰值 × 设备宽)。
+    // 恒等式 dSRef = s·(o − ref.o)/ref.o + dSPeak·o/ref.o：前一项是 α 的 8 位取整被 1/ref.o 放大，与宽度无关。
+    const points = samples.map((x, i) => {
+      const r = ref(i)
+      const sRef = r.o > 0 ? x.ink / (r.o * x.wDev) : null
+      const sPeak = x.o > 0 ? x.ink / (x.o * x.wDev) : null
+      return {
+        age: x.age,
+        sRef,
+        sPeak,
+        sExp: r.s,
+        dSRef: sRef === null ? null : sRef - r.s,
+        dSPeak: sPeak === null ? null : sPeak - r.s,
+        o: x.o,
+        oExp: r.o,
+        dO: x.o - r.o,
+        ink: x.ink,
+        inkExp: r.s * r.o * x.wDev,
+        dInk: x.ink - r.s * r.o * x.wDev,
+        strong: r.o >= STRONG_ALPHA,
+        wDev: x.wDev,
+        cw: x.cw,
+        row: x.row,
+        cyDev: x.cyDev,
+        y: x.y,
+        a: x.a,
+      }
+    })
+    const dSPeak = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (x.o * x.wDev) - ref(i).s)))
     mkdirSync(OUT, { recursive: true })
     writeFileSync(
-      join(OUT, 'motion-curve.json'),
-      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
+      join(OUT, `motion-curve-r${testInfo.repeatEachIndex}.json`),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByPeak: dSPeak, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
     )
+    writeFileSync(join(OUT, `motion-points-r${testInfo.repeatEachIndex}.json`), JSON.stringify(points))
     expect(dInk, `墨迹（α × scaleX × 设备宽）与官方曲线的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
     expect(dO, `透明度与官方曲线的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
