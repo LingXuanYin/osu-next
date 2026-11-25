@@ -9,6 +9,8 @@
 //
 // 运行：node tools/local/e2e.mjs c-seek327 <端口> --gpu --trace off tests/327-seek-catchup-hud.spec.ts
 // 注意：计数类（A、B、C、D）与几何类（E）不看时序的绝对值；帧率与耗时读数要在独显上量，见 tests/327-seek-catchup-perf.spec.ts 的头注释。
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect, type Browser, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { switchLanguage } from './helpers/noCjkResidual33'
@@ -124,7 +126,7 @@ test('B. 追上后误差条与一次追完一致；计分一致；往回跳到 0
   expect(split.back!.score.judgedCount, '往回跳到 0 后判定计数没有回到开局').toBe(0)
 })
 
-test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) => {
+test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }, testInfo) => {
   test.setTimeout(180_000)
   const ctx = await browser.newContext(NEW_CONTEXT)
   const page = await ctx.newPage()
@@ -149,12 +151,28 @@ test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) 
     { timeout: 30_000, polling: 50 },
   )
   await page.evaluate(() => {
-    const counts = { anim: 0, frames: 0 }
+    // 记录（342 收尾）：每次调用时还在跑的有限动画，按「目标选择器 | 动画名或属性」计数，红的时候能看出是谁触发了扫描。
+    const counts = { anim: 0, frames: 0, running: {} as Record<string, number> }
     ;(window as unknown as { __ow327: typeof counts }).__ow327 = counts
     const orig = document.getAnimations.bind(document)
+    const describe = (a: Animation): string => {
+      const t = (a.effect as KeyframeEffect | null)?.target
+      const sel = t ? `${t.tagName.toLowerCase()}${t.id ? `#${t.id}` : ''}${t.getAttribute('data-testid') ? `[data-testid=${t.getAttribute('data-testid')}]` : ''}${typeof t.className === 'string' && t.className ? `.${t.className.trim().split(/\s+/).join('.')}` : ''}` : '?'
+      const name = (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? ''
+      const props = (a.effect as KeyframeEffect | null)?.getKeyframes?.().flatMap((k) => Object.keys(k).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x))) ?? []
+      return `${sel} | ${name} | ${[...new Set(props)].join(',')}`
+    }
     document.getAnimations = function () {
       counts.anim++
-      return orig()
+      const list = orig()
+      for (const a of list) {
+        if (a.playState !== 'running') continue
+        const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity
+        if (typeof end !== 'number' || !Number.isFinite(end)) continue
+        const k = describe(a)
+        counts.running[k] = (counts.running[k] ?? 0) + 1
+      }
+      return list
     }
     const tick = (): void => {
       counts.frames++
@@ -163,7 +181,10 @@ test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) 
     requestAnimationFrame(tick)
   })
   await pageWait(page, 2000)
-  const c = await page.evaluate(() => (window as unknown as { __ow327: { anim: number; frames: number } }).__ow327)
+  const c = await page.evaluate(() => (window as unknown as { __ow327: { anim: number; frames: number; running: Record<string, number> } }).__ow327)
+  const out = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, `327c-r${testInfo.repeatEachIndex}.json`), JSON.stringify({ ...c, limit: Math.floor(c.frames * 0.4) }))
   expect(c.frames, '2 s 内 rAF 帧数').toBeGreaterThan(20)
   expect(c.anim, `2 s 内 getAnimations 调用 ${c.anim} 次，rAF ${c.frames} 帧`).toBeLessThanOrEqual(Math.floor(c.frames * 0.4))
   expect(errors).toEqual([])
