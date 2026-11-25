@@ -1,6 +1,6 @@
 # 345：导入非 osu! 谱后马上刷新，全局模式还没落盘，选歌页回到 osu! 把谱过滤掉（taiko 用例偶发红）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：测试稳定性 · **区域**：选歌页 / 设置持久化
 **来源**：2026-11-25，342 段并入 343 后跑受影响面时发现（远端批次 `c-meter342-r5-surface19`）；leader 同日在 301 之前的提交上复跑对照。
@@ -22,3 +22,7 @@
 - 产品行为不改：官方 `ConfigManager` 也是防抖保存加退出时保存，浏览器里关页时 IndexedDB 不保证提交是平台限制，store 头注释已写明。
 - 验收：两条用例在修后的提交上各 ×10 全过；修前（集成头）同一批的红率作对照写进报告。再证明等待确实守住了原因：临时提交把防抖改成 2000 ms，修前 helper 必红、修后 helper 仍绿。
 - 范围：`tests/helpers/` 与受影响的 spec，不动 `src/`。
+
+## Comments
+
+- 2026-11-25 leader 关票：并入集成分支 `82c93f481`。测试侧修：新 helper `waitRulesetPersisted` 读 IndexedDB 里的全局模式，刷新前等它与工具栏一致（`openWatch`、`tests/301-global-ruleset.spec.ts`）。修前集成头 11/30 红，修后 30/30；防抖临时拉到 2000 ms 时修前 9/9 红、修后 9/9 绿；301 ×10 170/170。顺带把 17 个文件 22 处「防抖 300 ms」注释改成 100 ms，过期的 `store.ts` 行号引用去掉。无 expected 的调用路径有盲区（两边都还是 osu! 时直接放行），已写进 helper 注释，leader 接受。sonnet 审查小改后通过。产品未改。
