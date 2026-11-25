@@ -7,6 +7,7 @@ import {
   starColourMix,
   starColourCss,
   starColour,
+  groupStarPalette,
   srgbToLinear,
   linearToSrgb,
   mixSrgbLinear,
@@ -212,4 +213,26 @@ test('starTextBand：三个切换点 3.06 / 3.34 / 7.85，先按两位小数四�
   assert.equal(starTextBand(9.4), 'light')
   assert.equal(starTextBand(12), 'light')
   assert.equal(starTextBand(-1), 'dark')
+})
+
+// 340 第 5 项：按难度分组的组标题配色。官方 `osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:150-159`：
+// `starNumber = (int)stars`；`ratingColour = starNumber >= 9 ? OsuColour.Gray(0.2f) : ForStarDifficulty(starNumber)`（:152）；
+// 底色 `Darken(1f)`（:156，即 sRGB 减半）；图标 `starNumber >= 7 ? Content1 : Background5`（:158）；标题恒为 Content1（:159）。
+test('groupStarPalette：9 星及以上的边框与底色用灰（Gray(0.2f) = #333），低于 9 星照 ForStarDifficulty', () => {
+  assert.equal(groupStarPalette(8).colour, starColour(8))
+  assert.equal(groupStarPalette(9).colour, 'rgb(51 51 51)')
+  assert.equal(groupStarPalette(15).colour, 'rgb(51 51 51)')
+})
+
+test('groupStarPalette：底色是边框色的 Darken(1f)（sRGB 减半）；9 星以下和以上都照这一条', () => {
+  assert.equal(groupStarPalette(3).surface, `color-mix(in srgb, ${starColour(3)} 50%, black)`)
+  assert.equal(groupStarPalette(9).surface, 'color-mix(in srgb, rgb(51 51 51) 50%, black)')
+})
+
+test('groupStarPalette：图标 ≥7 星用 Content1，否则 Background5；标题恒为 Content1', () => {
+  assert.equal(groupStarPalette(6).icon, 'var(--ov-background5)')
+  assert.equal(groupStarPalette(7).icon, 'var(--ov-content1)')
+  assert.equal(groupStarPalette(15).icon, 'var(--ov-content1)')
+  assert.equal(groupStarPalette(0).title, 'var(--ov-content1)')
+  assert.equal(groupStarPalette(12).title, 'var(--ov-content1)')
 })
