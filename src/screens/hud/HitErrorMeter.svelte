@@ -112,10 +112,12 @@
       if (look.alpha <= 0 || look.scaleX <= 0) continue
       ctx.globalAlpha = look.alpha
       ctx.fillStyle = colourOf(c, judgementColourVar(line.result))
-      // 原点在线的中心，宽度乘 scaleX（与 CSS 的 `transform: scaleX` 绕中心一样）；圆角的横向半径也跟着压扁。
-      ctx.setTransform(kx * look.scaleX, 0, 0, ky, kx * cx, ky * centreY(line.y, u))
+      // 原点在线的中心，按这一刻的实际宽度画，不做横向缩放：官方的线是 `Circle`（`BarHitErrorMeter.cs:454-457`），宽度由 `ResizeWidthTo`
+      // 改 DrawSize（`:480`、`:483`），`CircularContainer.cs:17` 每帧取圆角半径 = min(宽, 高) / 2，所以两端始终是半圆；比线粗还窄时是竖着的胶囊。
+      const w = cssW * look.scaleX
+      ctx.setTransform(kx, 0, 0, ky, kx * cx, ky * centreY(line.y, u))
       ctx.beginPath()
-      ctx.roundRect(-cssW / 2, -half, cssW, 2 * half, half)
+      ctx.roundRect(-w / 2, -half, w, 2 * half, Math.min(half, w / 2))
       ctx.fill()
       hasInk = true
     }
