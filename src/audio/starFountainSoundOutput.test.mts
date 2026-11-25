@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioManager } from './AudioManager.ts'
-import { createStarFountainSoundOutput, loopSoundSpec, shootSoundSpec } from './starFountainSoundOutput.ts'
+import { createStarFountainSoundOutput, loopSoundSpec, prewarmStarFountainSounds, shootSoundSpec } from './starFountainSoundOutput.ts'
 import { synthSoundDataUri, decodeWavDataUri } from '../skin/audio/wavSynth.ts'
 
 class FakeParam {
@@ -265,4 +265,43 @@ test('两段音源各只解码一次（缓存）', async () => {
   output.startLoop()
   await settle()
   assert.equal(ctx.decodes.length, 2)
+})
+
+test('343：同一个 AudioContext 上，第二局（每局新建的输出端）不再解码：两段音源全应用只解码一次，两局都照常起音', async () => {
+  const { manager, ctx, output } = setup()
+  output.playShoot()
+  output.startLoop()
+  await settle()
+  const second = createStarFountainSoundOutput(manager)
+  second.playShoot()
+  second.startLoop()
+  await settle()
+  assert.equal(ctx.decodes.length, 2, '第二局不再合成、不再解码')
+  assert.equal(ctx.sources.filter((s) => s.started).length, 4, '两局的发射音与循环音都照常起')
+})
+
+test('343：加载页预热（prewarmStarFountainSounds）：之后第一次发射与第一次循环都不再解码', async () => {
+  const { manager, ctx, output } = setup()
+  prewarmStarFountainSounds(manager)
+  await settle()
+  assert.equal(ctx.decodes.length, 2, '预热解码两段')
+  output.playShoot()
+  output.startLoop()
+  await settle()
+  assert.equal(ctx.decodes.length, 2, '之后的首次发射与首次循环不再解码')
+  assert.equal(ctx.sources.filter((s) => s.started).length, 2, '照常起音')
+})
+
+test('343：解码失败不留在缓存里：下一次要用时重新解码（否则一次失败就整个会话没有发射音）', async () => {
+  const { ctx, output } = setup()
+  const real = ctx.decodeAudioData.bind(ctx)
+  let fail = true
+  ctx.decodeAudioData = (buffer: ArrayBuffer) => (fail ? Promise.reject(new Error('decode failed')) : real(buffer))
+  output.playShoot()
+  await settle()
+  assert.equal(ctx.sources.filter((s) => s.started).length, 0, '第一次解码失败：不起音，也不抛未处理的拒绝')
+  fail = false
+  output.playShoot()
+  await settle()
+  assert.equal(ctx.sources.filter((s) => s.started).length, 1, '失败的条目没有被缓存：第二次重新解码并起音')
 })

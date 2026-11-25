@@ -8,6 +8,7 @@
   import { t } from '../../i18n/index.ts'
   import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
   import { animateNow } from '../../design/animateNow.ts'
+  import { popScaleNow } from './comboPopScale.ts'
   import { startRolling } from './counterRolling.ts'
   import { comboTemplate } from './hudGlyphs.ts'
   import { comboPlacement, placementStyle, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
@@ -42,6 +43,8 @@
   let numberEl: HTMLElement | undefined = $state()
   let previous = untrack(() => value)
   let popAnimation: Animation | null = null
+  /** 这段弹跳的起始缩放（关键帧 `scale(popFrom)` 缓到 1）。下一次弹跳从「此刻的缩放」起步，那个值由 `popScaleNow` 从动画进度算，不读样式（343）。 */
+  let popFrom = 1
   let flashAnimation: Animation | null = null
   $effect(() => {
     const next = value
@@ -51,8 +54,9 @@
     previous = next
     const el = numberEl
     if (!el) return
-    const currentScale = new DOMMatrix(getComputedStyle(el).transform === 'none' ? undefined : getComputedStyle(el).transform).a
+    const currentScale = popScaleNow(popAnimation, popFrom)
     const newScale = Math.min(Math.max(currentScale * (wasIncrease ? 1.1 : 0.8), 0.6), 1.4)
+    popFrom = newScale
     const duration = wasMiss ? 2000 : 500
     popAnimation?.cancel()
     // 216：创建即起步（`animateNow`）：官方 `ScaleTo(newScale)` 是瞬时的，`ScaleTo(1, duration, OutQuint)` 在调度那次 `Update` 起步（`ArgonComboCounter.cs:51-56`）。

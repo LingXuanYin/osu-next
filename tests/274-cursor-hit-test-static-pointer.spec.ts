@@ -4,10 +4,11 @@
 // 官方 `GlobalCursorDisplay.Update` 每帧看悬停（`GlobalCursorDisplay.cs:76-91`），浏览器里那是一次「先把脏样式与布局算完」的读取。
 // 现在 `CursorDisplay` 只在指针动了 / 提供者登记变了 / 宿主报告布局变了时重做（`cursorDisplay.ts` 的 `invalidateHover`；信号来源 `hoverWatch.ts`）。
 //
-// 两条：
+// 三条：
 //   1. 次数：游玩中指针停在舞台上，2 s 窗口里 `elementFromPoint` 的调用次数有上限（改前每帧一次，≈ 窗口帧数）；舞台仍是提供者（菜单光标收起）。
 //   2. 行为一致：指针不动，元素「移到指针下」与「从指针下移开」时光标照样切换——
 //      a. 叠层 DOM 挂上 / 摘掉（子树增删）；b. 叠层用 CSS 过渡移开（class 切换 + `transition: transform`，过程中没有 DOM 增删）；c. 真实的暂停菜单（Escape）。
+//   3. 标记根自己的样式变了（343：`hud-root` 标了 `data-hit-inert`，根的 `pointer-events` 一变），指针不动也要重算，菜单光标几帧之内显示。
 //
 // 读法：给 `document.elementFromPoint` 套一层计数（只数不改结果）；菜单光标读 `window.__owMenuCursor()`（17e：这一帧真正写进节点的不透明度）。
 // 量次数的 spec 关 tracing（`tools/local/README.md`「量长帧要关 tracing」）。
@@ -142,5 +143,29 @@ test('274：指针不动，叠层挂上 / 摘掉 / 用 CSS 过渡移开，菜单
   await expect(page.getByTestId('pause-menu')).toBeVisible()
   await page.mouse.move(at.x, at.y)
   await expectMenuAlpha(page, 'shown', '暂停菜单盖在静止的指针上：菜单光标显示')
+  expect(errors).toEqual([])
+})
+
+test('274：标记根（hud-root，data-hit-inert）自己的样式变了，指针不动也要重算：根的 pointer-events 一变，菜单光标几帧之内就显示', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await installFocusStub(page)
+  await startPlay17c(page, mapOsz17c(5, 274003, '274c'), 'c274c')
+  // 343：游玩里 HUD 根标了 data-hit-inert（子树不可点）。根自己的属性与样式照报，它的子树里的变化不报（见 hoverWatch.ts 文件头）。
+  const hud = page.getByTestId('hud-root')
+  await expect(hud).toHaveAttribute('data-hit-inert', '')
+  const at = await stageCenter(page)
+  await page.mouse.move(at.x, at.y)
+  await expectMenuAlpha(page, 'hidden', '起点：舞台是提供者，菜单光标收起')
+
+  // 指针不动，只改根自己的 pointer-events：整棵 HUD 可以被点到了，指针下的元素不再是提供者，菜单光标要显示。这次变化没有鼠标移动、
+  // 也没有子树变化，只能靠根自己的样式报。等 4 帧（菜单光标淡入 250 ms OutQuint，4 帧时已明显大于 0），不等 8 s 的轮询：
+  // 轮询的窗口里背景上的重算会把没报的变化盖过去。
+  await hud.evaluate(async (el) => {
+    ;(el as HTMLElement).style.pointerEvents = 'auto'
+    for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  })
+  const reading = await readMenuCursor(page)
+  test.info().annotations.push({ type: '274-root-style-alpha', description: String(reading.alpha) })
+  expect(reading.alpha, '标记根自己的 pointer-events 变了，指针没动，菜单光标 4 帧之内开始显示（alpha 应明显大于 0）').toBeGreaterThan(0.05)
   expect(errors).toEqual([])
 })
