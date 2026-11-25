@@ -330,34 +330,45 @@ test.describe('3 星级胶囊滚动中途（DPR 2 截图）', () => {
     await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).toMatch(/^\d/)
     const from = Number(await star.getAttribute('data-star-target'))
     await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(from))
-    // 先把等待挂上再切 DT：滚动总长约 100 + 80×Δ ms，切完再开始轮询可能已经滚过中段。进度 = (显示 − 起点) / (终点 − 起点)，取 0.5–0.95 之间。
+    // 中段的判定放在页面里做：进度 = (显示 − 起点) / (终点 − 起点)，取 0.5–0.95 之间。一检测到，就冻住页面的 performance.now()：
+    // 滚动时钟读的就是它，冻住之后显示停在这一刻，截图与读值才一定是中段。光靠 Node 侧轮询不行：每次往返都远慢于 335 ms 的整段滚动，截到的会是终值。
     await page.evaluate((start) => {
       ;(window as unknown as { __ow340From?: number }).__ow340From = start
     }, from)
     const midRoll = page.waitForFunction(
       () => {
+        const w = window as unknown as { __ow340From?: number; __ow340Now?: () => number }
         const el = document.querySelector('[data-testid="selected-star"]')
-        const start = (window as unknown as { __ow340From?: number }).__ow340From
+        const start = w.__ow340From
         const target = Number(el?.getAttribute('data-star-target'))
         const shown = parseFloat(el?.textContent ?? '')
         if (start === undefined || !Number.isFinite(target) || !Number.isFinite(shown) || target === start) return false
         const progress = (shown - start) / (target - start)
-        return progress > 0.5 && progress < 0.95
+        if (!(progress > 0.5 && progress < 0.95)) return false
+        const real = performance.now.bind(performance)
+        const frozenAt = real()
+        w.__ow340Now = real
+        performance.now = () => frozenAt
+        return true
       },
       undefined,
       { polling: 'raf', timeout: 20_000 },
     )
     await toggleDt(page)
     await midRoll
-    await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).not.toBe(String(from))
     const to = Number(await star.getAttribute('data-star-target'))
-    // 截图本身也要一点时间，前后各读一次显示值作记录（截的是滚动中的状态，记录里能看到）。
+    // 冻结中：显示值就是中段的那一刻。截图前后各读一次，两次应当相同。
     const before = (await star.textContent())?.trim() ?? ''
     await star.screenshot({ path: join(artifactDir(info), 'item3-mid-roll-capsule.png') })
     const after = (await star.textContent())?.trim() ?? ''
+    await page.evaluate(() => {
+      const w = window as unknown as { __ow340Now?: () => number }
+      if (w.__ow340Now) performance.now = w.__ow340Now
+    })
     writeFileSync(join(artifactDir(info), 'item3-mid-roll-capsule.json'), JSON.stringify({ from, to, shownBefore: before, shownAfter: after }, null, 1))
     expect(Number(before)).toBeGreaterThan(floor2(from))
     expect(Number(before)).toBeLessThan(floor2(to))
+    expect(after).toBe(before)
     expect(errors).toEqual([])
   })
 })
