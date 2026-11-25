@@ -1,5 +1,5 @@
 // 327：快进追帧期间压掉每帧的额外开销。守的是票面 Acceptance 的行为，五条：
-//   A. 追帧中误差条不建线（DOM 里没有 `hit-error-line`），追上那一帧才补建。改前红。
+//   A. 追帧中误差条不建线（`__owHitErrorLines` 的读数里没有线），追上那一帧才补建。改前红。
 //   B. 追上后误差条的线（条数、顺序、平均箭头）与一次追完（`__owRequestSeek`）逐项一致，计分与判定计数一致；往回跳到 0 后线清空、计分回到开局。
 //      改前改后都要过（改前就能跑，证明这一条不依赖改动）。
 //   C. 稳态游玩 2 s 内 `document.getAnimations()` 的调用次数远低于每帧一次（悬停检测不再每帧扫判定线的动画）。改前红。
@@ -9,6 +9,8 @@
 //
 // 运行：node tools/local/e2e.mjs c-seek327 <端口> --gpu --trace off tests/327-seek-catchup-hud.spec.ts
 // 注意：计数类（A、B、C、D）与几何类（E）不看时序的绝对值；帧率与耗时读数要在独显上量，见 tests/327-seek-catchup-perf.spec.ts 的头注释。
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect, type Browser, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { switchLanguage } from './helpers/noCjkResidual33'
@@ -34,7 +36,7 @@ async function seekByProgress(page: Page, timeMs: number): Promise<void> {
   await page.mouse.click(at.x, at.y)
 }
 
-/** 每个 rAF 记一次：`behind` 是音轨减 playfield（谱面毫秒），`lines` 是 DOM 里误差条线的数量（两侧合计）。 */
+/** 每个 rAF 记一次：`behind` 是音轨减 playfield（谱面毫秒），`lines` 是误差条线的数量（两侧合计，读 `__owHitErrorLines`）。 */
 function sampleCatchUp(page: Page, jumpedPastMs: number, settleFrames: number): Promise<{ behind: number; lines: number }[]> {
   return page.evaluate(
     ({ jumpedPastMs, settleFrames }) =>
@@ -43,7 +45,8 @@ function sampleCatchUp(page: Page, jumpedPastMs: number, settleFrames: number): 
         let settled = 0
         const frame = (): void => {
           const p = (window as unknown as { __owWatchProbe: () => { trackTimeMs: number; playfieldTimeMs: number } }).__owWatchProbe()
-          out.push({ behind: p.trackTimeMs - p.playfieldTimeMs, lines: document.querySelectorAll('[data-testid="hit-error-line"]').length })
+          const meters = (window as unknown as { __owHitErrorLines?: () => { lines: unknown[] }[] }).__owHitErrorLines?.() ?? []
+          out.push({ behind: p.trackTimeMs - p.playfieldTimeMs, lines: meters.reduce((n, m) => n + m.lines.length, 0) })
           if (p.trackTimeMs > jumpedPastMs && p.playfieldTimeMs === p.trackTimeMs) settled++
           if (settled >= settleFrames || out.length > 5000) resolve(out)
           else requestAnimationFrame(frame)
@@ -115,7 +118,7 @@ test('B. 追上后误差条与一次追完一致；计分一致；往回跳到 0
   const split = await runSeekVariant(browser, 'drag', null)
   const oneShot = await runSeekVariant(browser, 'hook', split.targetMs)
   expect(split.hit.lines.length, '追上后屏上的完整线条数（上限 51）').toBe(CAP_LINES)
-  expect(split.hit.lines, '线的顺序与内容（data-result、data-y）').toEqual(oneShot.hit.lines)
+  expect(split.hit.lines, '线的顺序与内容（判定、y）').toEqual(oneShot.hit.lines)
   expect(split.hit.avgY, '平均箭头（data-y，4 位小数）').toBe(oneShot.hit.avgY)
   expect({ ...split.score, health: 0 }).toEqual({ ...oneShot.score, health: 0 })
   expect(split.score.health).toBeCloseTo(oneShot.score.health, 9)
@@ -123,20 +126,53 @@ test('B. 追上后误差条与一次追完一致；计分一致；往回跳到 0
   expect(split.back!.score.judgedCount, '往回跳到 0 后判定计数没有回到开局').toBe(0)
 })
 
-test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) => {
+test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }, testInfo) => {
   test.setTimeout(180_000)
   const ctx = await browser.newContext(NEW_CONTEXT)
   const page = await ctx.newPage()
   const errors = collectPageErrors(page)
   await startAutoplay(page, FIXTURE)
-  await pageWait(page, 1500)
+  // 原值：`await pageWait(page, 1500)`，自动游玩开始后固定等 1.5 s 才开窗。
+  // 新值：等误差条的入场动画（`meter-grow`、`marker-scale`，见 `HitErrorMeter.svelte`）都跑完，并且没有还在跑的有限动画，再开窗。
+  // 理由：窗口压在入场动画上时，悬停监测把 transform / scale 当成在动（`hoverWatch.ts` 的 PAINT_ONLY_PROPS 不含它们），每帧调一次 getAnimations，计数超过阈值。
+  // 条件用动画自己的状态，不用固定延时。无限动画（如 triangles 的时钟）不算：悬停监测本来就不把 `iterations === Infinity` 的动画当在动。
+  await page.waitForFunction(
+    () => {
+      const anims = document.getAnimations()
+      const entry = anims.filter((a) => /-(meter-grow|marker-scale)$/.test((a as CSSAnimation).animationName ?? ''))
+      const finiteRunning = anims.some((a) => {
+        if (a.playState !== 'running') return false // 刚创建还没起步的动画 playState 也是 running（`pending` 是另一个布尔，不是状态值）
+        const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity
+        return typeof end === 'number' && Number.isFinite(end)
+      })
+      return entry.length > 0 && entry.every((a) => a.playState === 'finished') && !finiteRunning
+    },
+    null,
+    { timeout: 30_000, polling: 50 },
+  )
   await page.evaluate(() => {
-    const counts = { anim: 0, frames: 0 }
+    // 记录（342 收尾）：每次调用时还在跑的有限动画，按「目标选择器 | 动画名或属性」计数，红的时候能看出是谁触发了扫描。
+    const counts = { anim: 0, frames: 0, running: {} as Record<string, number> }
     ;(window as unknown as { __ow327: typeof counts }).__ow327 = counts
     const orig = document.getAnimations.bind(document)
+    const describe = (a: Animation): string => {
+      const t = (a.effect as KeyframeEffect | null)?.target
+      const sel = t ? `${t.tagName.toLowerCase()}${t.id ? `#${t.id}` : ''}${t.getAttribute('data-testid') ? `[data-testid=${t.getAttribute('data-testid')}]` : ''}${typeof t.className === 'string' && t.className ? `.${t.className.trim().split(/\s+/).join('.')}` : ''}` : '?'
+      const name = (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? ''
+      const props = (a.effect as KeyframeEffect | null)?.getKeyframes?.().flatMap((k) => Object.keys(k).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x))) ?? []
+      return `${sel} | ${name} | ${[...new Set(props)].join(',')}`
+    }
     document.getAnimations = function () {
       counts.anim++
-      return orig()
+      const list = orig()
+      for (const a of list) {
+        if (a.playState !== 'running') continue
+        const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity
+        if (typeof end !== 'number' || !Number.isFinite(end)) continue
+        const k = describe(a)
+        counts.running[k] = (counts.running[k] ?? 0) + 1
+      }
+      return list
     }
     const tick = (): void => {
       counts.frames++
@@ -145,7 +181,10 @@ test('C. 稳态游玩时悬停检测不每帧扫描动画', async ({ browser }) 
     requestAnimationFrame(tick)
   })
   await pageWait(page, 2000)
-  const c = await page.evaluate(() => (window as unknown as { __ow327: { anim: number; frames: number } }).__ow327)
+  const c = await page.evaluate(() => (window as unknown as { __ow327: { anim: number; frames: number; running: Record<string, number> } }).__ow327)
+  const out = process.env.OW_ARTIFACT_DIR ?? join('.tmp', 'c-meter342-art')
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, `327c-r${testInfo.repeatEachIndex}.json`), JSON.stringify({ ...c, limit: Math.floor(c.frames * 0.4) }))
   expect(c.frames, '2 s 内 rAF 帧数').toBeGreaterThan(20)
   expect(c.anim, `2 s 内 getAnimations 调用 ${c.anim} 次，rAF ${c.frames} 帧`).toBeLessThanOrEqual(Math.floor(c.frames * 0.4))
   expect(errors).toEqual([])
