@@ -15,6 +15,7 @@
 - `reloadToSongSelect` 在 `page.reload()` 之前调用它；`reloadAndSelectFirst` 经它覆盖。
 - `tests/helpers/watch27.ts` 的 `openWatch` 在播种之后调用 `waitRulesetPersisted(page, f.mode)`。期望值是夹具的模式，所以工具栏还没切过去时不放行，不会因为两边都是 osu! 而空等过去。
 - 范围外 1–3 的跟进（`12b1f08d3`，只动测试与注释，并在 `src/settings/store.ts` 改一行注释）：`tests/301-global-ruleset.spec.ts` 的 `:69` 注释、`:70` `waitRulesetPersisted(page, 'taiko')`，`:71` 仍是裸 `page.reload()`；注释里的 300 ms → 100 ms（17 个文件、22 处，清单见该提交的 diff）；`src/settings/store.ts:131` 的引用改为 `:627`。
+- 最后一批（`73cc5bc54`）：`waitRulesetPersisted` 的探针返回字符串，相等时 `'ok'`，失败时 expect.poll 的 Received 行给出最后一次读数（工具栏按下的模式、库里读到的值、`expected`）；无 `expected` 的盲区（工具栏和库里都是 osu! 时直接放行）写进函数注释。五处注释（17e、32d、33a、41、50b）去掉 `store.ts:113` 行号，「卸载时没有 / 不 flush」改为「页面隐藏时的写出不保证提交」；50b 的「会丢」改为「可能丢」。
 
 ## 验证
 环境：远端 GPU 机（RTX 4090 D，Playwright 1.61.1，Chromium 149）；`npm run check` 在本机跑。通过数取远端 Playwright JSON 报告，按「文件:行 + 标题」汇总。摘要在 `c-persist345/arms-summary.txt`（原始日志与 JSON 含远端路径，不入库）。
@@ -35,6 +36,9 @@
 | 301 修后 spec + 防抖 2000 ms（临时） | `4c71a7fd8` | 同上，×3 | 3/3 绿（49.9 s） |
 | 301 最终 | `12b1f08d3` | 整文件，×10（17 个 spec，170 用例） | 170/170 绿：unexpected 0，flaky 0，skipped 0（23.5 min，远端） |
 | check | `12b1f08d3` | `npm run check`，本机 | rc=0；svelte-check 1618 个文件 0 错误 0 警告；单测 9888 中 9887 过、1 跳过、0 失败；tools 9/9 |
+| 最后一批：helper 字符串探针 + 注释 | `73cc5bc54`（远端跑的是同树 `0a3acd16`） | `npm run check`，本机 | rc=0；svelte-check 1618 个文件 0 错误 0 警告；单测 9888 中 9887 过、1 跳过、0 失败；tools 9/9 |
+| 301 整文件 ×1 | `73cc5bc54` 同树 | 远端，17 个用例 | 17/17 绿（unexpected 0，flaky 0） |
+| 122-ux-hud:273 ×3、127-judgement-colour-shots:109 ×3 | `73cc5bc54` 同树 | 远端，9 次 | 9/9 绿（122:273 3 次；127:109 每次重复跑 before、after 两遍，共 6 次） |
 
 - M2（停用 pagehide 刷写）未跑：M1 已 9/9 红，没有 pagehide 救场的迹象，用不着。
 - 2000 ms 临时证明只覆盖 `openWatch` 路径（122、127，带期望模式守卫）。直接调用 `reloadToSongSelect` 的其他调用方没有守卫，也没在临时证明下跑过。301 的 2000 ms 证明见验证表，它的等待同样带期望模式（`'taiko'`）。
@@ -59,4 +63,4 @@
 2. **注释里的「写回防抖 300 ms」过期**（已修，`12b1f08d3`）：`src/settings/store.ts:136` 默认 `options.debounceMs ?? 100`；官方 `ConfigManager.cs:358` 也是 100 ms。测试与 helper 的注释还写 300 ms，初版 grep 筛出 14 个文件、17 处，漏了 3 个文件、5 处（`tests/39c-catch-gameplay.spec.ts:1091`、`39c-skin-manage.spec.ts:364`、`39l-skin-library.spec.ts:102,227,477`）。全量按 `300 ?ms` 复查后共 17 个文件、22 处，已全部改成 100 ms，只改注释；清单见 `git show 12b1f08d3` 的 diff。逐处读过上下文：注释后面的等待（固定延时或 `expect.poll`）都足以覆盖 100 ms 防抖，措辞里也没有依赖 300 的算术。这是注释过期，常数没有问题。其中几处用固定延时等写回（如 `69-hit-lighting.spec.ts:70`、`20b-mania-scroll-settings.spec.ts:481`、`32f-settings-revert.spec.ts:123`、`05c-gameplay-kiai-fountains.spec.ts:101`），与票面「不用固定延时」的做法不同，本段没动。
 3. **`src/settings/store.ts:131` 的引用错位**（已修，`12b1f08d3` 改为 `:627`）：它引 `tests/39b-imported-skin-gameplay.spec.ts:666`，实际的 pagehide 实测注释在 `:627`（`:666` 是像素断言）。票面 `345-reload-before-ruleset-persist.md:16` 也写了 `:666`。官方依据：`osu.Framework/Configuration/ConfigManager.cs:385-392`，`Dispose` 同步 `Save`，这是退出时的保存；浏览器的 `pagehide` 不保证提交是平台限制，没有官方对应物。
 4. **`gotoSongSelect` 是 `page.goto`，同样不等落盘（全仓没查）**：`tests/helpers/navigation.ts:65`。若有用例切了模式后直接调它、不经 reload，会撞同一竞态。本段没有查全仓这样的调用。官方依据同 3：退出保存在 `ConfigManager.cs:385-392`，浏览器没有这条路径。
-5. **解绑函数的注释行号过期**（未改，超出「只改数字」的授权）：`src/settings/store.ts:113` 现在是 `defaultSubscribePageHide` 里的 `visibilitychange` 处理函数（函数从 `:111` 起），不是解绑。「卸载时不 flush」指 `bindPersistence` 返回的解绑函数（`:168`，正常运行不调用，只给测试清理用），它取消计时器并丢掉待写的值、不写回；这句话本身是对的，但读者可能把「卸载」读成页面卸载，而页面隐藏时的 flush 在 `:164`（订阅）与 `:111-123`（默认订阅）。引用它的有 `tests/17e-menu-cursor.spec.ts:467`、`tests/32d-settings-entries.spec.ts:36`（都带 `:113`），以及 `33a-i18n.spec.ts:24`、`41-first-run.spec.ts:32`、`50b-analysis-revert.spec.ts:70`（不带行号）。建议 leader 决定是否统一改成「解绑时不 flush（`bindPersistence` 返回的函数）」。
+5. **解绑函数的注释行号过期**（已修，`73cc5bc54`，leader 裁定）：`src/settings/store.ts:113` 现在是 `defaultSubscribePageHide` 里的 `visibilitychange` 处理函数（函数从 `:111` 起），不是解绑。「卸载时不 flush」指 `bindPersistence` 返回的解绑函数（`:168`，正常运行不调用，只给测试清理用），它取消计时器并丢掉待写的值、不写回；这句话本身是对的，但读者可能把「卸载」读成页面卸载，而页面隐藏时的 flush 在 `:164`（订阅）与 `:111-123`（默认订阅）。引用它的有 `tests/17e-menu-cursor.spec.ts:467`、`tests/32d-settings-entries.spec.ts:36`（都带 `:113`），以及 `33a-i18n.spec.ts:24`、`41-first-run.spec.ts:32`、`50b-analysis-revert.spec.ts:70`（不带行号）。已改成「页面隐藏时的写出不保证提交（见 `store.ts` `bindPersistence` 头注释）」；05b:36 没有这句，未改。
