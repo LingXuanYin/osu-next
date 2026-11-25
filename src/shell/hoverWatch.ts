@@ -343,12 +343,17 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     if (hit) signal(motion)
   })
 
-  /** 327：不影响命中的动画与事件不报（判断见 `isHitInertLeaf`）：它的起止不改变谁在指针下面。伪元素的事件照报。 */
+  /**
+   * 327：不影响命中的动画与事件不报（判断见 `isHitInertLeaf`）：它的起止不改变谁在指针下面。伪元素的事件照报：伪元素可以自己设 `pointer-events`，
+   * 不一定与宿主相同，所以先判伪元素，再判标记根与 inert 叶子（与 tick 路径、327 的规则一致，tick 路径对伪元素从不排除）。
+   */
   const onMotionEvent = (e: Event): void => {
     const pseudo = (e as { pseudoElement?: string }).pseudoElement
-    // 343：标记的根里面的动画与过渡不起运动（只看 closest，不读样式）。
-    if (e.target instanceof Element && isInsideMarkedHitInert(e.target)) return
-    if (!pseudo && e.target instanceof Element && leafNow(e.target)) return
+    if (!pseudo) {
+      // 343：标记的根里面的动画与过渡不起运动（只看 closest，不读样式）。
+      if (e.target instanceof Element && isInsideMarkedHitInert(e.target)) return
+      if (e.target instanceof Element && leafNow(e.target)) return
+    }
     // 327：过渡只动不改命中的属性（颜色、不透明度等）时不报；动画事件拿不到属性名，照报。
     if (e instanceof TransitionEvent && PAINT_ONLY_PROPS.has(e.propertyName)) return
     signal(true)
