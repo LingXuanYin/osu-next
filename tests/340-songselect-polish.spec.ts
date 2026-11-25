@@ -594,23 +594,6 @@ function compressedDiffcalcOsu(factor: number): string {
 /** 压缩系数：0.6 ≈ 1.67 倍速。DT（1.5 倍速）把夹具的星级从 6.52 抬到 9.47，所以更快一点的合成谱面应当能到 9 星以上。 */
 const FAST_FACTOR = 0.6
 
-/** 页内执行：列出组标题及其子孙（含 ::before / ::after）里所有带渐变底、或混合模式不是 normal 的、且不透明度不为 0 的层，连同它们的不透明度。诊断用，只记录不断言：用来找右半边渐亮是从哪一层来的。函数必须自给自足。 */
-function gradientLayersOf(root: Element): Array<Record<string, string>> {
-  const out: Array<Record<string, string>> = []
-  const seen = (el: Element, pseudo: string | null): void => {
-    const cs = getComputedStyle(el, pseudo)
-    const image = cs.backgroundImage
-    const opacity = Number(cs.opacity)
-    if (!(opacity > 0)) return
-    if (image === 'none' && cs.mixBlendMode === 'normal') return
-    out.push({ tag: el.tagName.toLowerCase(), cls: el.getAttribute('class') ?? '', testid: el.getAttribute('data-testid') ?? '', pseudo: pseudo ?? '', opacity: cs.opacity, blend: cs.mixBlendMode, image: image.slice(0, 200) })
-  }
-  for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
-    for (const pseudo of [null, '::before', '::after']) seen(el, pseudo)
-  }
-  return out
-}
-
 test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面，DPR 2 截图）', () => {
   test.use({ deviceScaleFactor: 2 })
 
@@ -632,7 +615,6 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus-unhovered.png') })
     const layers = await header.evaluate((el) => ({ keyboardSelected: el.getAttribute('data-keyboard-selected'), afterOpacity: getComputedStyle(el, '::after').opacity, surface: getComputedStyle(el).backgroundColor }))
     writeFileSync(join(artifactDir(info), 'item5-header-layers-9plus.json'), JSON.stringify(layers, null, 1))
-    writeFileSync(join(artifactDir(info), 'item5-layers-deep-9plus.json'), JSON.stringify(await header.evaluate(gradientLayersOf), null, 1))
     // 字面量：Gray(0.2f) = #333 = rgb(51 51 51)（官方 PanelGroupStarDifficulty.cs:152）；底色 = Darken(1f)，即减半；标题 = Content1（:159）。
     // 不用产品的 groupStarPalette 算期望值：实现错了，测试会跟着错。
     const expectedGrey = await page.evaluate(normaliseColourInPage, 'rgb(51 51 51)')
@@ -660,7 +642,6 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
       return { chevron: chevron ? getComputedStyle(chevron).color : null, surface: getComputedStyle(el).backgroundColor, expanded: el.classList.contains('is-expanded') }
     })
     writeFileSync(join(artifactDir(info), 'item5-header-6star.json'), JSON.stringify(styles, null, 1))
-    writeFileSync(join(artifactDir(info), 'item5-layers-deep-6star.json'), JSON.stringify(await header.evaluate(gradientLayersOf), null, 1))
     expect(errors).toEqual([])
   })
 })
