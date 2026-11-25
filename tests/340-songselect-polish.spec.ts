@@ -445,6 +445,59 @@ test('斜切按钮按下回弹：预设弹层的保存按钮（mod-preset-submit
   expect(errors).toEqual([])
 })
 
+/** 页内执行：读元素此刻 transform 的缩放（矩阵的 a 项），1 表示没有缩放。函数必须自给自足。 */
+function scaleOf(selector: string): number {
+  const element = document.querySelector(selector)
+  const matrix = element ? /matrix\(([^)]+)\)/.exec(getComputedStyle(element).transform) : null
+  return matrix ? Number(matrix[1]!.split(',')[0]) : 1
+}
+
+test.describe('4 斜切按钮按下中途（DPR 2 截图）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('斜切按钮按下回弹：静止与按住中途各截一张（取消全选），拍前拍后各读一次缩放', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await importSetFixture(page)
+    await openSongSelectMods(page)
+    await page.getByTestId('mod-chip-hr').click()
+    const selector = '[data-testid="mod-deselect-all"]'
+    const button = page.locator(selector)
+    await expect(button).toBeEnabled()
+    await button.hover()
+    const at = await button.boundingBox()
+    expect(at).not.toBeNull()
+    // 固定的页面坐标：静止与按住用同一个区域，图才能直接对照。
+    const clip = { x: at!.x - 12, y: at!.y - 12, width: at!.width + 24, height: at!.height + 24 }
+    const dir = artifactDir(info)
+    const rest = await page.evaluate(scaleOf, selector)
+    await page.screenshot({ path: join(dir, 'item4-rest.png'), clip })
+    await page.mouse.down()
+    // 等缩放过了 0.96（官方 ScaleTo(0.9, 2000, OutQuint) 约在 200 ms 时）再截：截图本身要几十毫秒，前后各读一次缩放作记录。
+    await page.waitForFunction(
+      (sel: string) => {
+        const element = document.querySelector(sel)
+        const matrix = element ? /matrix\(([^)]+)\)/.exec(getComputedStyle(element).transform) : null
+        return matrix !== null && Number(matrix[1]!.split(',')[0]) < 0.96
+      },
+      selector,
+      { polling: 'raf', timeout: 5_000 },
+    )
+    const before = await page.evaluate(scaleOf, selector)
+    await page.screenshot({ path: join(dir, 'item4-mid-press.png'), clip })
+    const after = await page.evaluate(scaleOf, selector)
+    writeFileSync(join(dir, 'item4-press.json'), JSON.stringify({ rest, before, after, clip }, null, 1))
+    expect(before).toBeLessThan(0.96)
+    expect(before).toBeGreaterThan(0.9)
+    // 松开前把鼠标挪出按钮 6 px（同上面的做法），免得松手的 click 落在它上面、把已选的 mod 取消掉。
+    const pressedAt = await button.boundingBox()
+    expect(pressedAt).not.toBeNull()
+    await page.mouse.move(pressedAt!.x - 6, pressedAt!.y + pressedAt!.height / 2)
+    await page.mouse.up()
+    expect(errors).toEqual([])
+  })
+})
+
 // ── 5：按难度分组时组标题用这一档的星级色（官方 osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:152-156：边框 = 星级色，底 = 星级色的 Darken(1f)，即一半亮度）
 
 /** 页内执行：把一个 CSS 颜色规范化成 computed 的 rgb() 串，用来和 getComputedStyle 的结果逐字比较。 */
