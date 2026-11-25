@@ -7,7 +7,7 @@ import { frames, globalSettled } from './helpers/songSelect43m'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { selectOption } from './helpers/dropdown'
 import { outQuint } from '../src/design/officialEasing.ts'
-import { starColour } from '../src/screens/songSelectStarColour.ts'
+import { groupStarPalette } from '../src/screens/songSelectStarColour.ts'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { setPanel } from './helpers/songSelect43o'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -330,18 +330,28 @@ test.describe('3 星级胶囊滚动中途（DPR 2 截图）', () => {
     await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).toMatch(/^\d/)
     const from = Number(await star.getAttribute('data-star-target'))
     await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(from))
+    // 先把等待挂上再切 DT：滚动总长约 100 + 80×Δ ms，切完再开始轮询可能已经滚过中段。进度 = (显示 − 起点) / (终点 − 起点)，取 0.5–0.95 之间。
+    await page.evaluate((start) => {
+      ;(window as unknown as { __ow340From?: number }).__ow340From = start
+    }, from)
+    const midRoll = page.waitForFunction(
+      () => {
+        const el = document.querySelector('[data-testid="selected-star"]')
+        const start = (window as unknown as { __ow340From?: number }).__ow340From
+        const target = Number(el?.getAttribute('data-star-target'))
+        const shown = parseFloat(el?.textContent ?? '')
+        if (start === undefined || !Number.isFinite(target) || !Number.isFinite(shown) || target === start) return false
+        const progress = (shown - start) / (target - start)
+        return progress > 0.5 && progress < 0.95
+      },
+      undefined,
+      { polling: 'raf', timeout: 20_000 },
+    )
     await toggleDt(page)
+    await midRoll
     await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).not.toBe(String(from))
     const to = Number(await star.getAttribute('data-star-target'))
-    // 等显示走到中段再截：滚动总长约 100 + 80×Δ ms，中段只有几十毫秒，截图本身也要一点时间，前后各读一次显示值作记录。
-    await page.waitForFunction(
-      ({ lo, hi }) => {
-        const value = Number(document.querySelector('[data-testid="selected-star"]')?.textContent?.trim())
-        return value > lo && value < hi
-      },
-      { lo: floor2(from) + 0.5, hi: floor2(to) - 0.3 },
-      { polling: 'raf', timeout: 5_000 },
-    )
+    // 截图本身也要一点时间，前后各读一次显示值作记录（截的是滚动中的状态，记录里能看到）。
     const before = (await star.textContent())?.trim() ?? ''
     await star.screenshot({ path: join(artifactDir(info), 'item3-mid-roll-capsule.png') })
     const after = (await star.textContent())?.trim() ?? ''
@@ -459,14 +469,18 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     const header = page.getByTestId('group-header').first()
     await expect(header).toBeVisible({ timeout: 20_000 })
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header.png') })
-    // 分组键以档的下界开头（与界面语言无关）；档色取下界的星级色，与官方 ForStarDifficulty(starNumber) 同一个思路。
-    const tier = parseFloat((await header.getAttribute('data-group-key')) ?? '')
-    expect(Number.isFinite(tier)).toBe(true)
-    const expected = await page.evaluate(normaliseColourInPage, starColour(tier))
+    // 分组键是组的星数（官方 `(int)stars`，身份与界面语言无关）；配色取值照官方 PanelGroupStarDifficulty.cs:150-159，取值函数 `groupStarPalette` 有单测。
+    const starNumber = parseInt((await header.getAttribute('data-group-key')) ?? '', 10)
+    expect(Number.isFinite(starNumber)).toBe(true)
+    const palette = groupStarPalette(starNumber)
+    const expected = await page.evaluate(normaliseColourInPage, palette.colour)
     // 底色：`contentBackground.Colour = ratingColour.Darken(1f)`，framework 的 Darken 是 RGB 乘 1/(1+1)，即 sRGB 减半 = `color-mix(in srgb, … 50%, black)`。
-    const expectedSurface = await page.evaluate(normaliseColourInPage, `color-mix(in srgb, ${starColour(tier)} 50%, black)`)
+    const expectedSurface = await page.evaluate(normaliseColourInPage, palette.surface)
+    // 标题：`starRatingText.Colour = colourProvider.Content1`（:159），恒为 Content1。
+    const expectedTitle = await page.evaluate(normaliseColourInPage, palette.title)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expected)
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
+    await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
 
     // 其他分组不动：按艺术家分组时，边框与底色都不是星级色。
     await selectOption(page.getByTestId('group-select'), 'artist')
@@ -474,6 +488,64 @@ test.describe('5 按难度分组的组标题（DPR 2 截图）', () => {
     await expect(artistHeader).toBeVisible({ timeout: 20_000 })
     await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).borderBottomColor)).not.toBe(expected)
     await expect.poll(() => artistHeader.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(expectedSurface)
+    await expect.poll(() => artistHeader.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).not.toBe(expectedTitle)
+    expect(errors).toEqual([])
+  })
+})
+
+/** 把 diffcalc 夹具的时间按 `factor` 压缩（同一张图提速）：物件时间、定时点时间与拍长、转盘结束时间一起乘 factor；
+ *  继承点（负拍长）是速率倍数，不动。这是合成谱面，用来在无 mod 下造出 9 星以上的星级（分组用无 mod 星级）。 */
+function compressedDiffcalcOsu(factor: number): string {
+  let section = ''
+  return diffcalcOsu()
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('[')) {
+        section = trimmed
+        return line
+      }
+      if (trimmed === '' || trimmed.startsWith('//')) return line
+      if (section === '[TimingPoints]') {
+        const f = trimmed.split(',')
+        f[0] = String(Math.round(Number(f[0]) * factor))
+        if (f[6] === '1' && Number(f[1]) > 0) f[1] = String(Number((Number(f[1]) * factor).toFixed(6)))
+        return f.join(',')
+      }
+      if (section === '[HitObjects]') {
+        const f = trimmed.split(',')
+        f[2] = String(Math.round(Number(f[2]) * factor))
+        if ((Number(f[3]) & 8) !== 0 && f[5] !== undefined) f[5] = String(Math.round(Number(f[5]) * factor))
+        return f.join(',')
+      }
+      return line
+    })
+    .join('\n')
+}
+
+/** 压缩系数：0.6 ≈ 1.67 倍速。DT（1.5 倍速）把夹具的星级从 6.52 抬到 9.47，所以更快一点的合成谱面应当能到 9 星以上。 */
+const FAST_FACTOR = 0.6
+
+test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面，DPR 2 截图）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('按难度分组：星级 ≥9 的组标题边框与底色用灰 Gray(0.2f)，标题恒为 Content1', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '340-fast.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ '340-fast.osu': compressedDiffcalcOsu(FAST_FACTOR) }, toneWav(4)) })
+    await expect(page.getByTestId('selected-star')).toBeVisible({ timeout: 20_000 })
+    await selectOption(page.getByTestId('group-select'), 'difficulty')
+    const header = page.getByTestId('group-header').first()
+    await expect(header).toBeVisible({ timeout: 20_000 })
+    const starNumber = parseInt((await header.getAttribute('data-group-key')) ?? '', 10)
+    // 前提：这张合成谱面的无 mod 星级要到 9 星以上，否则这条用例没有验到灰。
+    expect(starNumber, `合成谱面的分组键（星数）：${await header.getAttribute('data-group-key')}`).toBeGreaterThanOrEqual(9)
+    await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus.png') })
+    const palette = groupStarPalette(starNumber)
+    const expected = await page.evaluate(normaliseColourInPage, palette.colour)
+    const expectedTitle = await page.evaluate(normaliseColourInPage, palette.title)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expected)
+    await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
     expect(errors).toEqual([])
   })
 })
