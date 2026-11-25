@@ -630,6 +630,8 @@ async function expectStripCoversChevron(header: Locator): Promise<void> {
       }),
     )
     .toBeLessThan(1)
+  // 色带组标题不再画底边线：底边颜色透明（`.ss-group-header.has-star-strip` 的 `border-bottom-color`）。
+  await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe('rgba(0, 0, 0, 0)')
 }
 
 /** 色带的颜色：组标题底色的第一层（硬边渐变，见 `.ss-group-header` 的 `background`）的起始色；无色带时这一层是透明的。 */
