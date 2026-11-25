@@ -15,6 +15,7 @@
   import { HIT_ERROR, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
   import { registerHitErrorLinesReader } from './hitErrorLinesHook.ts'
   import { lineLookInto, type LineLook } from './hitErrorLineCurves.ts'
+  import { lineRect } from './hitErrorLineRect.ts'
 
   interface Props {
     /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
@@ -50,6 +51,9 @@
   let canvas: HTMLCanvasElement | undefined
   let cssW = 0
   let cssH = 0
+  // 位图尺寸：ResizeObserver 的 `devicePixelContentBoxSize`（显示盒实际占的设备像素），位图与屏上设备像素一一对应，浏览器不再重采样。不支持时为 0，退到 round(CSS × dpr)。
+  let devW = 0
+  let devH = 0
   let frameId = 0
   let drawnAt = 0
   let hasInk = false
@@ -86,8 +90,8 @@
     const c = canvas
     if (!c || cssW <= 0 || cssH <= 0) return false
     const dpr = window.devicePixelRatio || 1
-    const bw = Math.max(1, Math.ceil(cssW * dpr))
-    const bh = Math.max(1, Math.ceil(cssH * dpr))
+    const bw = Math.max(1, devW > 0 ? devW : Math.round(cssW * dpr))
+    const bh = Math.max(1, devH > 0 ? devH : Math.round(cssH * dpr))
     // 尺寸跟随容器、按设备像素比建：设 width / height 会清空画布，所以只在变了的时候设。
     if (c.width !== bw || c.height !== bh) {
       c.width = bw
@@ -101,8 +105,7 @@
     hasInk = false
     drawnAt = now
     const u = cssW / LINE_WIDTH_U
-    // 位图按 ceil(CSS 尺寸 × dpr) 建，显示时被拉回 CSS 盒：所以按位图与显示盒的实际比例画，屏上的线宽才正好等于 CSS 宽。
-    // （按 dpr 画时，列宽 19.6875 CSS 像素、DPR 2 下位图宽 40，线只画到 39.375 位图像素，显示时缩小约 1.6%。）
+    // 按位图与显示盒的实际比例画，屏上的线宽才正好等于 CSS 宽（原来按 dpr 画、位图却是 ceil(CSS × dpr)，DPR 2 下线在屏上窄约 1.6%）。
     const kx = bw / cssW
     const ky = bh / cssH
     const cx = cssW / 2
@@ -115,12 +118,12 @@
       if (look.alpha <= 0 || look.scaleX <= 0) continue
       ctx.globalAlpha = look.alpha
       ctx.fillStyle = colourOf(c, judgementColourVar(line.result))
-      // 原点在线的中心，按这一刻的实际宽度画，不做横向缩放：官方的线是 `Circle`（`BarHitErrorMeter.cs:454-457`），宽度由 `ResizeWidthTo`
-      // 改 DrawSize（`:480`、`:483`），`CircularContainer.cs:17` 每帧取圆角半径 = min(宽, 高) / 2，所以两端始终是半圆；比线粗还窄时是竖着的胶囊。
-      const w = cssW * look.scaleX
-      ctx.setTransform(kx, 0, 0, ky, kx * cx, ky * centreY(line.y, u))
+      // 形状照官方（两端半圆、按实际宽度画），由 `lineRect` 算出设备像素里的圆角矩形（单测：`hitErrorLineRect.test.mts`）。
+      const rect = lineRect(look, cssW, 2 * half, kx, ky, cx, centreY(line.y, u))
+      const ox = rect.x + rect.w / 2
+      ctx.setTransform(rect.sx, 0, 0, 1, ox * (1 - rect.sx), 0)
       ctx.beginPath()
-      ctx.roundRect(-w / 2, -half, w, 2 * half, Math.min(half, w / 2))
+      ctx.roundRect(rect.x, rect.y, rect.w, rect.h, rect.r)
       ctx.fill()
       hasInk = true
     }
@@ -140,13 +143,22 @@
     const c = canvas
     if (!c) return
     const ro = new ResizeObserver((entries) => {
-      const box = entries[entries.length - 1]!.contentRect
+      const entry = entries[entries.length - 1]!
+      const box = entry.contentRect
       cssW = box.width
       cssH = box.height
+      const dev = entry.devicePixelContentBoxSize?.[0]
+      devW = dev ? dev.inlineSize : 0
+      devH = dev ? dev.blockSize : 0
       colours.clear()
       kick()
     })
-    ro.observe(c)
+    // 观察设备像素盒：只在设备像素尺寸变了（如位置的亚像素变化让取整不同）时也能收到。不支持这个选项的浏览器退回默认的内容盒。
+    try {
+      ro.observe(c, { box: 'device-pixel-content-box' })
+    } catch {
+      ro.observe(c)
+    }
     return () => {
       ro.disconnect()
       if (frameId !== 0) cancelAnimationFrame(frameId)
