@@ -15,3 +15,7 @@
 - 官方组标题（`osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:63-125`）在收起时能横向变亮的只有两层：三角纹理（`TrianglesV2`，本仓没实现）和发光（只在展开时 0.4，左亮右透明，`:184`）。
 - 官方面板的选中层（`osu.Game/Screens/Select/Panel.cs:277-284`）是左 0、右 0.5 的强调色渐变，只在 `Expanded || Selected` 时淡入（`:290` 起）。本仓对应 `src/screens/PanelLayers.svelte:173-191`（`.pl-selection` / `.pl-pulse`）。340 起组标题的 `--pl-accent` 是组色，所以这层亮的时候是彩色的。
 - 待查：收起、未选中的组标题上 `.pl-selection` 是不是 `is-lit`，或者别的层在画这道渐变。
+
+## Comments
+
+- 2026-11-25 leader：340 增量审查顺带发现，无色带的普通组标题（官方 `osu.Game/Screens/Select/PanelGroup.cs:94`）在本仓也多一个 `padding-left: 10` 的偏移，折角离左缘 10 单位（官方 `Panel.cs:113` 的 `X = CORNER_RADIUS` 是面板位置偏移，不是内容边距）。分诊时一起看。
