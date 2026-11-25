@@ -1,5 +1,5 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gotoSongSelect } from './helpers/navigation'
@@ -195,11 +195,43 @@ function floor2(value: number): number {
   return Math.floor(value * 100) / 100
 }
 
-/** 页内执行：每个 rAF 读一次详情楔形的星级目标（data-star-target）与显示文字。函数必须自给自足。 */
+/** 目标变化的一条记录：`old` 是这次变化之前的值，`cur` 是回调时读到的值，`counters` 是变化那一刻跟随器的诊断计数。 */
+interface StarChange {
+  readonly t: number
+  readonly old: string | null
+  readonly cur: string | null
+  readonly text: string | null
+  readonly started: number | null
+  readonly hits: number | null
+  readonly dropped: number | null
+  readonly mods: string | null
+}
+
+/** 页内执行：每个 rAF 读一次详情楔形的星级目标（data-star-target）与显示文字；另用 MutationObserver 逐条记下 data-star-target 的每一次变化（同一帧里的多次也不合并）。函数必须自给自足。 */
 function startStarSampler(): void {
   const samples: StarSample[] = []
-  const state = { samples, running: true }
+  const changes: StarChange[] = []
+  type Follower = { startedCount: { value: number }; cacheHitCount: { value: number }; droppedQueuedCount: { value: number }; mods: readonly string[] }
+  const state = { samples, changes, running: true, observer: null as MutationObserver | null }
   ;(window as unknown as { __ow340Star?: typeof state }).__ow340Star = state
+  const follower = (window as unknown as { __ow43iStarFollower?: Follower }).__ow43iStarFollower
+  state.observer = new MutationObserver((records) => {
+    const now = performance.now()
+    for (const record of records) {
+      if (!(record.target instanceof Element) || !record.target.matches('[data-testid="selected-star"]')) continue
+      changes.push({
+        t: now,
+        old: record.oldValue,
+        cur: record.target.getAttribute('data-star-target'),
+        text: record.target.textContent?.trim() ?? null,
+        started: follower?.startedCount.value ?? null,
+        hits: follower?.cacheHitCount.value ?? null,
+        dropped: follower?.droppedQueuedCount.value ?? null,
+        mods: follower ? follower.mods.join(',') : null,
+      })
+    }
+  })
+  state.observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-star-target'], attributeOldValue: true })
   const tick = (): void => {
     if (!state.running) return
     const element = document.querySelector('[data-testid="selected-star"]')
@@ -209,11 +241,12 @@ function startStarSampler(): void {
   requestAnimationFrame(tick)
 }
 
-function stopStarSampler(): StarSample[] {
-  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; running: boolean } }).__ow340Star
-  if (!state) return []
+function stopStarSampler(): { samples: StarSample[]; changes: StarChange[] } {
+  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; changes: StarChange[]; running: boolean; observer: MutationObserver | null } }).__ow340Star
+  if (!state) return { samples: [], changes: [] }
   state.running = false
-  return state.samples
+  state.observer?.disconnect()
+  return { samples: state.samples, changes: state.changes }
 }
 
 async function toggleDt(page: Page): Promise<void> {
@@ -222,7 +255,7 @@ async function toggleDt(page: Page): Promise<void> {
   await closeSongSelectMods(page)
 }
 
-test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×|Δ| ms 与 OutQuint', async ({ page }) => {
+test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×|Δ| ms 与 OutQuint', async ({ page }, info) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles({ name: '340-dt.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ '340-dt.osu': diffcalcOsu() }, toneWav(4)) })
@@ -232,12 +265,23 @@ test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×
   await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(from))
 
   await page.evaluate(startStarSampler)
+  const clickAt = await page.evaluate(() => performance.now())
   await toggleDt(page)
   await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).not.toBe(String(from))
+  // 等 1.5 秒再读终点：最长的一段滚动（100 + 80×Δ ms）落定之后，才能确定切换到底改了几次目标。
+  await frames(page, 90)
   const to = Number(await star.getAttribute('data-star-target'))
+  const log = await page.evaluate(stopStarSampler)
+  const samples = log.samples.filter((s) => s.target !== null && s.value !== null)
+
+  // 诊断产物（先于断言写盘，断言失败时也留着）：逐帧采样、目标变化的逐条记录、切换的时刻与起终点。
+  const dir = artifactDir(info)
+  writeFileSync(join(dir, 'item3-dt-samples.json'), JSON.stringify({ clickAt, from, to, frameMs: STAR_FRAME_MS, samples: log.samples }, null, 1))
+  writeFileSync(join(dir, 'item3-dt-changes.json'), JSON.stringify(log.changes, null, 1))
+  // 切 DT 只发布一次目标：官方切 mod 时每个难度 bindable 只被赋值一次（`BeatmapDifficultyCache.cs:209-222`、`:260-276`），中间值不发布。
+  const targetChanges = log.changes.filter((c) => c.old !== c.cur)
+  expect(targetChanges.length, `切 DT 期间 data-star-target 的变化：${JSON.stringify(targetChanges)}`).toBe(1)
   await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(to))
-  await frames(page, 15)
-  const samples = (await page.evaluate(stopStarSampler)).filter((s) => s.target !== null && s.value !== null)
 
   // 起点 t0：目标第一次变化的那一帧（防抖与 worker 计算之后才变，这里只看变化之后的采样）。
   const idx = samples.findIndex((s, i) => i > 0 && s.target !== samples[i - 1]!.target)
