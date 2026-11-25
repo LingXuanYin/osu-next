@@ -295,6 +295,10 @@ async function expectShearedPress(page: Page, selector: string): Promise<void> {
   const mid = pressed.filter((s) => s.t >= 250 && s.t <= 400).map((s) => s.scale)
   expect(mid.some((v) => v > 0.9 && v < 0.975), `按住 250–400 ms 的缩放：${mid.map((v) => v.toFixed(3)).join(', ')}`).toBe(true)
   await expect(page.locator(selector)).toHaveCSS('transition-duration', /2s/)
+  // 松开前把鼠标挪到按钮外 6 px（仍在它所在的面板里）：松手的 click 不落在按钮上，保存类按钮不会在采样前关掉弹层、把自己摘掉。
+  const at = await page.locator(selector).boundingBox()
+  expect(at).not.toBeNull()
+  await page.mouse.move(at!.x - 6, at!.y + at!.height / 2)
   await page.mouse.up()
   // 松开：1000 ms OutElastic，过冲到 1 以上，最后回到 1。
   const released = await page.evaluate(sampleScaleInPage, { selector, durationMs: 1300 })
