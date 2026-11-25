@@ -2,17 +2,17 @@
 
 分支 `impl/c-ssdetail340`，基于集成分支 `rebuild/lanes-2026-10-01` 的 `<pruned>`。交付时集成分支仍是这个提交，已是本分支的祖先，无需再合并。
 
-- 代码末次提交：`e2a2758f0`（代码树与 `<pruned>` 完全相同；`e2a2758f0` 只是把组标题诊断撤掉，诊断的结论已写在下面）。本报告另起一个只改 `.scratch/` 的提交。
-- 远端 e2e：`final-a` / `final-b` 跑在 `0f5b7c6f2`；340 整文件跑在 `a7b09c463`，`a7b09c463` 到 `<pruned>` 之间 340 文件没有变化。`0f5b7c6f2` 到 `a7b09c463` 之间只改了 `src/designTokenUsage.test.mts`（白名单）和 `tests/340-songselect-polish.spec.ts`（第 5 项的 9 星用例与新增的 6 星用例）；`<pruned>` 只改 `tests/43o-songselect-set-panels-group-folding.spec.ts` 的一处断言（第 2 项的连带，见「远端门禁」）。
+- 代码末次提交：`<pruned>`（组标题脉冲：先红 `530e15cea`，实现 `<pruned>`）。之前的 `e2a2758f0` 只是把组标题诊断撤掉，代码树与 `<pruned>` 相同。本报告另起一个只改 `.scratch/` 的提交。
+- 远端 e2e：最终回归 `final-c-a` / `final-c-b` 跑在 `<pruned>`（结果见「远端门禁」）；较早的 `final-a` / `final-b` 跑在 `0f5b7c6f2`；340 整文件跑在 `a7b09c463`，`a7b09c463` 到 `<pruned>` 之间 340 文件没有变化。`0f5b7c6f2` 到 `a7b09c463` 之间只改了 `src/designTokenUsage.test.mts`（白名单）和 `tests/340-songselect-polish.spec.ts`（第 5 项的 9 星用例与新增的 6 星用例）；`<pruned>` 只改 `tests/43o-songselect-set-panels-group-folding.spec.ts` 的一处断言（第 2 项的连带，见「远端门禁」）。`530e15cea` 只改 340 spec（组标题脉冲的两条断言，先红），`<pruned>` 只改 `src/screens/SongSelect.svelte` 一行（组标题的 `--pl-accent`）。
 - 证据在同名子目录 `c-ssdetail340/`。
 
 ## 结论
 
 - 第 3 项（星级胶囊滚动）：绿。量到切 DT 时目标只变了一次，不是两次（分叉 A）。滚动时钟读的是 rAF 时间戳，主线程卡住后它停在卡住之前，显示整段落后。改为每帧读 `performance.now()`（`c90bf70d4`）。修后 DT 曲线对模型的最坏偏差 0.03 星，超出取整的理论上界 0.01。中段截图的显示值是 8.61，夹在 6.52 与 9.47 之间。
 - 第 4 项（斜切按钮按下）：绿，本轮没有产品改动。按住中途的截图已看：整块缩小，斜切角度保留。拍前拍后缩放读数 0.957、0.932。
-- 第 5 项（分组与配色）：绿。分组照官方 `(int)stars`；9 星以上的组用灰（字面量断言）；远端合成谱面得到 10 星的组；6 星的组已拍，折角图标的对比见下。
+- 第 5 项（分组与配色）：绿，附一个未决的可见问题。分组照官方 `(int)stars`；9 星以上的组用灰（字面量断言）；远端合成谱面得到 10 星的组；组标题的选中层脉冲改用组色（官方 `AccentColour = ratingColour`，本轮补的，`<pruned>`）；6 星组的折角对比未决，交 leader 裁定，见下。
 - 第 6 项（对象统计淡入淡出）：不改代码，依据见下。
-- `npm run check`：代码末次提交 `e2a2758f0` 上退出 0（单测 9865 条，9864 通过，0 失败，1 跳过（既有）；test:tools 9/9）。
+- `npm run check`：代码末次提交 `<pruned>` 上退出 0（单测 9865 条，9864 通过，0 失败，1 跳过（既有）；test:tools 9/9）。
 
 ## 逐张票
 
@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | 3 星级胶囊滚动 | 修（分叉 A）：时钟改读实时；中段截图改为页内冻结时钟判定 | 曲线：`m3-1` 红（修前）；中段截图：`m3-2` 等待超时 | `r5-1` DT 绿；`r6-1` 中段截图绿 |
 | 4 斜切按钮按下 | 核对，实现在第一轮已完成；本轮补按住中途截图 | 无行为改动 | `r4-1` 绿 |
-| 5 分组与配色 | 做：整数星分组、四语言标题、9 星以上灰、标题 Content1；同步 43h 注释 | 单测 `bb9b730f9`，该提交上单跑为红（见下）；9 星 e2e 用例是实现之后加的，没有先红，补救见「未做到的」 | `r5-1` 配色与 9 星用例绿（旧期望）；`full-f50` 字面量版本与 6 星用例：340 整文件 14 通过 |
+| 5 分组与配色 | 做：整数星分组、四语言标题、9 星以上灰、标题 Content1；同步 43h 注释；本轮补：组标题的选中层脉冲用组色 | 单测 `bb9b730f9`，该提交上单跑为红（见下）；9 星 e2e 用例是实现之后加的，没有先红，补救见「未做到的」；脉冲：`530e15cea` 先红（两条用例都红在脉冲是白色） | `r5-1` 配色与 9 星用例绿（旧期望）；`full-f50` 字面量版本与 6 星用例：340 整文件 14 通过；脉冲实现后 `final-c-a`：340 的 14 条全绿，含 9 星与 6 星两条组标题用例的脉冲断言 |
 | 6 对象统计淡入淡出 | 接受判断，不改代码 | — | — |
 
 ## 第 3 项：星级胶囊滚动
@@ -66,8 +66,9 @@
 - 6 星的组（`a7b09c463` 新增的用例）：未压缩的 diffcalc 夹具，无 mod 星级 6.52，分组键 6。折角是 Background5（< 7 星），压在减半后的底色上，这一档最容易看不清，所以单独拍一张。
 - 视觉（看过的图）：
   - `item5-difficulty-header.png`、`item5-difficulty-header-9plus.png`：`r5-1` 拍的。拍摄时的鼠标位置没有核实，所以它们不能用来判断悬停。右半边偏亮的来源见「未做到的」。
-  - `full-f50` 的静止图（`item5-difficulty-header-9plus-unhovered.png`、`item5-difficulty-header-unhovered.png`）：鼠标移到 (0,0) 后等了 30 帧再拍，右半边仍然渐亮，所以不是悬停层。`item5-header-layers-9plus.json`：`::after` 透明度为 0，`keyboardSelected` 为 null，所以也不是键盘选中层。右半边的来源见「未做到的」。
-  - 6 星（`item5-difficulty-header-6star.png`）：折角可见但弱，见「旁支」。
+  - `full-f50` 的静止图（`item5-difficulty-header-9plus-unhovered-before-pulse.png`、`item5-difficulty-header-unhovered.png`）：鼠标移到 (0,0) 后等了 30 帧再拍，右半边仍然渐亮，所以不是悬停层。`item5-header-layers-9plus.json`：`::after` 透明度为 0，`keyboardSelected` 为 null，所以也不是键盘选中层。右半边的来源见「未做到的」。
+  - 6 星（改后 `item5-difficulty-header-6star.png`，改前 `item5-difficulty-header-6star-before-pulse.png`）：折角可见但弱，见下面的「未决」。
+- 未决（交 leader 裁定，本票没改）：6 星组的折角对比。折角 `rgb(34, 42, 42)` 压在减半后的底色 `color(srgb 0.197 0.347 0.099)` 上（`item5-header-6star.json`），按 WCAG 相对亮度公式算对比度约 1.8:1（计算值，没有读屏）。官方的折角挂在左侧一条上：`Panel.cs:120-125` 的 `iconContainer` 在左，`Panel.cs:353` 把内容的左内边距设成它的宽度；`PanelGroupStarDifficulty.cs:155` 的 `backgroundBorder` 是星级色，`:156` 的 `contentBackground` 才是减半色。所以官方那一条露出的是全幅星级色，折角压在它上面。我们的头部整片是减半色，折角压在减半色上，< 7 星用的 Background5 在这里对比不够。选项：(a) 照现状，接受低对比；(b) < 7 星也用 Content1，偏离官方字面，但可读；(c) 不加元素，用组标题背景的一段渐变把图标宽的左端换成全幅星级色，其余保持减半色，照官方结构，是一处 CSS 改动，需要一轮视觉。推荐 (c)，它对上官方结构，不改颜色取值。
 
 ## 第 6 项：对象统计淡入淡出
 
@@ -93,10 +94,15 @@
 | `r5-1` | `13b3f2648` | 第 3 项 DT、第 5 项配色、9 星 | 3 通过，1 失败（中段截图在冻结之前截到终值 9.46） |
 | `r6-1` | `<pruned>` | 第 3 项中段截图（冻结） | 1 通过（8.61） |
 | `final-a` | `0f5b7c6f2` | 340 整文件 + 9 个存量 spec | 1 失败、78 通过。失败是 43o N1 的谱师文字：第 2 项的「谱师」前缀让它从 `Cr-A` 变成「谱师 Cr-A」，期望已改（`<pruned>`）。340 整文件在这次运行里全绿（含 DT 与中段截图） |
-| `c-f2d` | `<pruned>`（与 `m2b` 同时跑） | 43o N1（`:512`）+ 252 + 120（整文件） | 1 失败、27 通过。失败是 120:535（B-05 的 midFrame 变体，拟合误差 0.248，阈值 0.12）；43o N1、252 全绿。见下面「B-05」 |
-| `120base` | `<pruned>`（集成基线，单跑） | 120 整文件 | rc 0，`:533`、`:535` 都绿 |
+| `c-f2d` | `<pruned>`（同一远端机器上另有两段的运行与它的时间窗重叠） | 43o N1（`:512`）+ 252 + 120（整文件） | 1 失败、27 通过。失败是 120:535（B-05 的 midFrame 变体，拟合误差 0.248，阈值 0.12）；43o N1、252 全绿。见下面「B-05」 |
+| `120base` | `<pruned>`（集成基线） | 120 整文件 | rc 0，`:533`、`:535` 都绿 |
 | `120rep` | `<pruned>` | 120 整文件（重复） | rc 0，21 通过（3.3 分钟），`:535` ✓ |
-| `535a` | `<pruned>` | 120:535 单跑（独占，无并发） | rc 0，1 通过（15.1 秒） |
+| `535a` | `<pruned>` | 120:535 单跑 | rc 0，1 通过（15.1 秒） |
+| `b05-base` | `<pruned>`，交替 5 次（与 `b05-tip` 交替） | 120:535 单跑 | 5 通过（13.1–14.7 秒） |
+| `b05-tip` | `<pruned>`，交替 5 次 | 120:535 单跑 | 5 通过（13.0–14.5 秒） |
+| `pulse-red` | `530e15cea`（先红） | 9 星与 6 星两条用例，断言组标题脉冲不是白色 | 2 失败，都是预期的红：实际 `linear-gradient(to right, rgba(0, 0, 0, 0), color(srgb 1 1 1 / 0.35))` |
+| `final-c-a` | `<pruned>` | 340 整文件 + 12 个存量 spec | 75 通过、0 失败，rc 0（chunk 1：70 通过，15.7 分钟；chunk 2：5 通过，1.4 分钟） |
+| `final-c-b` | `<pruned>` | 11 个存量 spec（含 43o 两个、43h、43m-keyboard、43n-motion） | 132 通过、0 失败，rc 0（chunk 1：116 通过，22.2 分钟；chunk 2：16 通过，3.2 分钟） |
 | `final-b` | `0f5b7c6f2` | 12 个存量 spec（分两块） | 68 通过（59 + 9），rc 0 |
 | `full-f50` | `a7b09c463` | 340 整文件（字面量 9 星、6 星、冻结中段） | 14 通过，rc 0（2.5 分钟） |
 | `m2b` | 临时提交 `e9ae35834`（`a7b09c463` 上拔掉灰） | 9 星用例：字面量断言应当红 | 红，符合预期：边框期望 `rgb(51, 51, 51)`，实际 `rgb(24, 9, 32)`（即 10 星的分组色） |
@@ -104,29 +110,29 @@
 
 `m2b` 的 SHA 只在对象库里，不在分支上。拔灰的本地单测对照：`d66df8b6c`（`<pruned>` 上）单跑 `songSelectStarColour.test.mts` 红，底色 `var(--star-11)` 对 `rgb(51 51 51)`。分组的人为缺陷 M1（`c19dfd520`：`starInt` 固定为 0）本地单跑 `songSelectFilter.test.mts` 红，实际键 `['0']`；远端没有跑它，因为 9 星用例会在前提行 `≥9` 上红，证明不了灰。
 
+`<pruned>` 的提交信息以 `43h` 开头（它是第 5 项连带的注释改动，应当以 340 开头）。没有改写历史：报告和远端日志里引用了这个 SHA。
+
 ## 受影响的 spec 面
 
 - 340（整文件）。
 - 存量：43i、22h4（6 个文件）、250、56、46d2b（5 个）、73、43e、244、43d、43o（2 个）。
-- 加上 43h（按难度分组，注释改了）。
-- 第 2 项（第一轮实现）的连带：难度面板的谱师文字多了「谱师」前缀，`row-mapper` 的精确比对在 43o N1 上红了一次。改为只断言谱师名（`/Cr-A$/`），同一元素的 252（版式、溢出，逐行记录谱师文字）与 120（逐行记录）也进了运行。
+- 加上 43h（按难度分组，注释改了）。最终回归（`<pruned>`）另加 43m-songselect-keyboard-traversal 与 43n-songselect-panel-motion（两个都引用 `row-mapper`）。
+- 第 2 项（第一轮实现）的连带：难度面板的谱师文字多了「谱师」前缀。`row-mapper` 的全部引用（`git grep -l "row-mapper" -- tests`，8 个文件）逐个看过：340（新断言）、43o N1（精确比对，改为 `/Cr-A$/`，`<pruned>`）、252 与 120（版式与溢出的读数）、43e（颜色对比）、43m-keyboard 与 43n-motion（文字区域的对比度，最终回归里跑）、73（层对比度）。43m-c-global-selection 与 43n-triangles 不引用它。
 - 结果：`final-a`（`0f5b7c6f2`，10 个文件：340 整文件 + 9 个存量）、`final-b`（`0f5b7c6f2`，12 个存量：68 通过）。340 整文件在 `a7b09c463` 上另跑（`full-f50`）。`0f5b7c6f2` 到 `a7b09c463` 之间存量 spec 没有改动，它们的结果按 diff 推断仍然有效，没有在 `a7b09c463` 上重跑。
 
 ## 未做到的 / 未核实
 
 - 9 星 e2e 用例没有先红：它是实现之后加的（`13b3f2648`）。补救是人为缺陷 `m2b`（上表，红在它应当红的断言上）。第 527 行的配色用例仍用产品的 `groupStarPalette` 算期望值，只验证接线；取值的判别靠单测 `songSelectStarColour.test.mts`（拿掉灰的本地单跑，`d66df8b6c`，红）。
-- 视觉的截图轮次：第 3、4 项工单各要一张，已满足（`r6-1`、`r4-1`）。第 5 项看了两轮（`r5-1`、`full-f50`），中间没有改动，所以没有第三轮可以对比；工单与仓库规则要求的「三轮」在第 5 项没有达到。是否需要第三轮，由 leader 定。
-- 组标题右半边偏亮：10 星静止时 `::after` 透明度为 0、没有键盘选中，移开鼠标后渐亮仍在（`item5-header-layers-9plus.json`）。来源已定位：展开的组标题被选中层点亮（`isLit = selected || expanded`，`SongSelect.svelte:1087-1090`）。`PanelLayers.svelte:190` 的 `.pl-pulse` 从透明渐变到 `--pl-accent` 的一半，右半边因此变亮；组标题没有设 `--pl-accent`（只有难度面板设，`SongSelect.svelte:7814`），脉冲回落到白色。它的不透明度会变（快照 0.40、0.47）。6 星同样有这一层（`item5-layers-deep-6star.json`）。左半边的光晕是组标题自己的渐变（`.ss-group-header.is-expanded`，灰 0.4 到 50% 透明）。证据：`item5-layers-deep-9plus.json`。
+- 视觉的截图轮次：第 3、4 项工单各要一张，已满足（`r6-1`、`r4-1`）。第 5 项看了三轮：`r5-1`、`full-f50`（两轮之间没有改动），第三轮在脉冲改成组色之后（`final-c-a`）。第三轮看到的：9 星静止图的右半边不再泛白，整条是一致的深灰（`item5-difficulty-header-9plus-unhovered.png`，改前为 `…-before-pulse.png`）；6 星的右半边也回到组色（`item5-difficulty-header-6star.png`，改前为 `…-before-pulse.png`）。6 星折角的对比没有变，见「未决」。
+- 组标题右半边偏亮：10 星静止时 `::after` 透明度为 0、没有键盘选中，移开鼠标后渐亮仍在（`item5-header-layers-9plus.json`）。来源已定位：展开的组标题被选中层点亮（`isLit = selected || expanded`，`SongSelect.svelte:1087-1090`）。`PanelLayers.svelte:190` 的 `.pl-pulse` 从透明渐变到 `--pl-accent` 的一半，右半边因此变亮；组标题没有设 `--pl-accent`（只有难度面板设，`SongSelect.svelte:7814`），脉冲回落到白色。它的不透明度会变（快照 0.40、0.47）。6 星同样有这一层（`item5-layers-deep-6star.json`）。左半边的光晕是组标题自己的渐变（`.ss-group-header.is-expanded`，灰 0.4 到 50% 透明）。已修（`<pruned>`）：组标题的 `--pl-accent` 设为组色，脉冲跟组色走。修前的证据是 `item5-layers-deep-9plus.json`；修后的结果见第 5 项。
 - 第 3 项 m3-1 里 +130–147 ms 的 27 ms 额外卡顿来源未查清。
 - 第 3 项的 DT 与中段截图没有做 `--repeat-each` 的重复跑。修后的运行里 DT 用例共 4 次绿（`m3-2`、`r5-1`、`final-a`、`full-f50`），中段截图（冻结版）共 3 次绿（`r6-1`、`final-a`、`full-f50`）。
-- B-05（120:535，midFrame 变体，`c-f2d`）：在 `<pruned>` 上红一次，拟合误差 0.248，阈值 0.12（产物 `b05-fit-red-under-contention.json`）。那次运行与 `m2b` 在时间上重叠，两个槽位同时在跑。同一提交上另有两次绿：整文件重跑（21 通过）与单跑（1 通过），两次运行期间远端没有其它运行。基线 `<pruned>` 整文件绿。120 spec 文件自基线以来没有改动。结论：没有稳定重现，不能定为本票回归；也没有证明是抖动，那一次红的原因没有查清。若 leader 要定论，在独占槽位上对 `:535` 跑 5 次以上，并和基线对照。
+- B-05（120:535，midFrame 变体）：`<pruned>` 上 8 次运行，红 1 次（`c-f2d`，10:05:42 开始，拟合误差 0.248，阈值 0.12，产物 `b05-fit-red-c-f2d.json`），绿 7 次（整文件重跑 1 次，单跑 6 次）。基线 `<pruned>` 上 6 次全绿（整文件 1 次，单跑 5 次）。那次红的运行与同一远端机器上另外两段的运行时间窗重叠，与 `m2b`（10:06:12 起）不重叠。其余运行也都有别的段的运行与它们重叠，这是共用机器的常态，时间窗在 gate 目录的日志里。120 spec 文件自基线以来没有改动。结论：1/8 与 0/6 的差不足以定性，不能定为本票回归，也不能证明是抖动，那一次红的原因没有查清。若 leader 要定论，在独占的槽位上对 `:535` 各跑 20 次以上（`<pruned>` 与基线各一组），再看差是否存在。
 
 ## 旁支（范围外，未动）
 
 - `src/designTokenUsage.test.mts`（`LOCAL_VARIABLES`）：`--lb-card-gap`、`--ss-filter-chevron-h`、`--ss-filter-chevron-w` 等在当前树里没有任何文件引用它们，单测打印「陈旧条目」（info，不失败）。与 340 无关，是白名单里的历史条目。
 - 三角纹理（`PanelGroupStarDifficulty.cs:164-169`）未画：本仓没有对应元素。要不要加，另开票。
-- 6 星组的折角对比（需要 leader 裁定）：折角 `rgb(34, 42, 42)` 压在 `color(srgb 0.197 0.347 0.099)` 上（`item5-header-6star.json`），按 WCAG 相对亮度公式算对比度约 1.8:1（计算值，没有读屏）。图上可见但弱。官方的折角挂在 `Panel.cs:353` 留出的左侧条上，那一条露出的是完整的星级色（`PanelGroupStarDifficulty.cs:150-159` 的 `backgroundBorder.Colour = ratingColour`）；我们的折角压在减半后的底色上，所以「<7 星用 Background5」这条规则的前提在我们这里不成立。选项：(a) 照现行规则，接受低对比；(b) <7 星也用 Content1，偏离官方字面，但可读，不加元素；(c) 另开票做官方式的左侧色条，要加一个新元素，需要 leader 同意。推荐 (b)。
-- 展开的组标题右半边泛白：选中层脉冲（`PanelLayers.svelte:190`）的颜色是 `--pl-accent`，组标题没设，回落到白。9+ 的灰头最明显（`item5-difficulty-header-9plus-unhovered.png`）。推荐：给组标题设 `--pl-accent` 为组色（`SongSelect.svelte` 组标题的内联样式处加一行），脉冲就跟组色走。这是口味与方向的问题，本票没改，留给 leader 定。
 - 切 DT 之后约 1.9 s 目标才变化（m3-1：点击 8165.9 ms，变化 10023.0 ms）。星级计算在 Worker 里，这是计算时长，不是主线程阻塞。要不要优化，另议。
 
 ## 证据
@@ -135,4 +141,7 @@
 
 - 第 3 项：`item3-dt-changes-before-fix.json`、`item3-dt-changes-after-fix.json`、`item3-dt-samples-after-fix.json`、`item3-mid-roll-capsule.png`、`item3-mid-roll-capsule.json`
 - 第 4 项：`item4-rest.png`、`item4-mid-press.png`、`item4-press.json`
-- 第 5 项：`item5-difficulty-header.png`、`item5-difficulty-header-9plus.png`、`item5-difficulty-header-9plus-unhovered.png`、`item5-header-layers-9plus.json`、`item5-difficulty-header-6star.png`、`item5-header-6star.json`、`item5-layers-deep-9plus.json`、`item5-layers-deep-6star.json`（组标题的层结构，诊断）；120 B-05 那次红的拟合产物：`b05-fit-red-under-contention.json`
+- 第 5 项（脉冲改之前）：`item5-difficulty-header.png`、`item5-difficulty-header-9plus.png`、`item5-difficulty-header-unhovered.png`（`r5-1`、`full-f50`）。
+- 第 5 项（脉冲改之后，`final-c-a`）：`item5-difficulty-header-9plus-unhovered.png`、`item5-difficulty-header-6star.png`；改前的对照：`item5-difficulty-header-9plus-unhovered-before-pulse.png`、`item5-difficulty-header-6star-before-pulse.png`。
+- 第 5 项层结构：`item5-header-layers-9plus.json`、`item5-header-6star.json`、`item5-layers-deep-9plus.json`、`item5-layers-deep-6star.json`（后两个是诊断，`d6507eba1`）。
+- 120 B-05 那次红的拟合产物：`b05-fit-red-c-f2d.json`。
