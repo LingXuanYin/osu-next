@@ -4,7 +4,7 @@
 
 ## 交付状态
 
-- 第二轮（工单 `prompt-c-style343-r2`）：分支 `impl/c-style343`，代码头 `<pruned>`；集成头 `<pruned>` 已是它的祖先，未再并。本报告提交在其后，分支末次提交见交付返回。工作区干净，未推送。第二轮的内容见文末「第二轮」一节。
+- 第二轮（工单 `prompt-c-style343-r2`，leader 复核后的小改在其后）：分支 `impl/c-style343`，代码头 `b186b6fd1`（小改后的代码提交，`tickHitInert` 按元素 memo；小改见文末「第二轮」下的「小改」）；集成头 `<pruned>` 已是它的祖先，未再并。分支头是紧随代码头的本报告提交（报告不能写自己的 SHA，`git rev-parse HEAD` 即是）。工作区干净，未推送。第二轮的内容见文末「第二轮」一节。
 - 第一轮（历史）：头 `af7a539d4`（并入集成头 `<pruned>`，无冲突）。
 - `npm run check`（`af7a539d4`）：rc 0；svelte-check 0 错误、0 警告；单测 9868 项，9867 过、0 失败、1 跳过（既有）。
 
@@ -58,15 +58,15 @@
 
 ### 总览
 
-- `npm run check`（拿 check 锁，代码头 `<pruned>`，之后工作树里代码未改）：rc 0；svelte-check 1615 个文件，0 错误、0 警告；单测 9876 项，9875 过、0 失败、1 跳过（既有，第一轮同一项）；tools 测试 9 过。汇总：`c-style343/r2-check-summary.txt`。
+- `npm run check`（拿 check 锁。第一次在代码头 `<pruned>`，之后工作树里代码未改；小改后在 `b186b6fd1` 又跑一次，见「小改」）：rc 0；svelte-check 1615 个文件，0 错误、0 警告；单测 9876 项，9875 过、0 失败、1 跳过（既有，第一轮同一项）；tools 测试 9 过。汇总：`c-style343/r2-check-summary.txt`。
 - 远端（RTX 4090 D）：kiai 计数在代码头上通过；274 变异红在新用例；247 成对见第 2 项；回归见「回归」。
 
 ### 1. 327 C 偶发：方案 A
 
-- 判据在 `src/shell/hoverWatch.ts` 的 `tickHitInert`（`:187` 起），依次是：标记根（`isInsideMarkedHitInert`，只做 `closest`）、inert 叶子（`isHitInertLeaf`）、受限祖先（`confinedToHitInert`，`:143`）。受限祖先的口径就是 mutation 路径（`:316`、`:340`）用的那个函数：目标限在一个脱离文档流（absolute / fixed）、自己与子树都不可点的祖先里，就不算在动。tick 里每帧新建一个（`:402`）。
+- 判据在 `src/shell/hoverWatch.ts` 的 `tickHitInert`（`:188` 起；本节行号均为代码头 `b186b6fd1` 的），依次是：标记根（`isInsideMarkedHitInert`，只做 `closest`）、inert 叶子（`isHitInertLeaf`）、受限祖先（`confinedToHitInert`，`:143`）。受限祖先的口径就是 mutation 路径（`:325`、`:349`）用的那个函数：目标限在一个脱离文档流（absolute / fixed）、自己与子树都不可点的祖先里，就不算在动。tick 里每帧新建一个（`:411`）。
 - 没有用裸的「整棵不可点」：在流、`pointer-events: none` 的元素做 `width` 动画会推动旁边可点的元素，单测有一条专门守这个。
-- 成本：同一次 tick 里，同一个元素的结论只算一次，同一个脱流祖先的子树扫描只做一次（`tickHitInert` 里两层缓存）；子树扫描遇到标记根不往里读（组件断言它不可点，`descendantsHitInert`，`:125`）。
-- 动完之后 `motionActive` 落回 false。没有动画在动、也没有新的变动（`needMotionCheck`）时，tick 在 `:395` 直接返回，不调 `getAnimations`；终态那一次重报（`was`）没变。
+- 成本：同一次 tick 里，样式按元素 memo（`tickHitInert` 里一处，`:188` 起，小改后），每个元素的 `getComputedStyle` 只读一次；结论与脱流祖先的子树扫描各只做一次；子树扫描遇到标记根不往里读（组件断言它不可点，`descendantsHitInert`，`:125`）。
+- 动完之后 `motionActive` 落回 false。没有动画在动、也没有新的变动（`needMotionCheck`）时，tick 在 `:404` 直接返回，不调 `getAnimations`；终态那一次重报（`was`）没变。
 - 单测（`src/shell/hoverWatch.test.mts`，新增 8 条，文件共 18 条，全过）：
   - 先红（只做提取，tick 上还没接线）：两条红。「343 / 327（方案 A）：受限在脱离文档流、整棵不可点的祖先里的 transform 动画（连击计数器那样）：tick 上判为不动」断言 `true !== false`；「343（方案 A）：受限的脱流祖先里包着标记根：扫描不进标记根的子树」同样红（`c-style343/r2-unit-hoverwatch-stage1-red.txt`）。
   - 接线之后、缓存与标记根跳过还没加：上面那条 transform 转绿，红的是「同一次 tick 里，同一个元素只读一次样式」、「同一次 tick 里，同一个脱流祖先的子树只扫一次」、「扫描不进标记根的子树」三条（`r2-unit-hoverwatch-stage2-red.txt`）。
@@ -111,7 +111,7 @@ leader 前一对的读数（工单末尾，基点 `<pruned>` 对分支 `0457ddf9
 
 ### 4. 审查的低优先级项
 
-- 第 2 项（伪元素口径，`f7c931c88`）：`onMotionEvent`（`:350`）先判伪元素，伪元素的事件照报；宿主元素的事件仍按标记根与 inert 叶子排除。静态查 `src/screens/hud` 下没有 `::before` / `::after`，HUD 里没有伪元素动画，所以现行 HUD 上这一处不改变行为。远端 `343-hit-style-reads`、`343-combo-pop-style-reads` 结果见「回归」。
+- 第 2 项（伪元素口径，`f7c931c88`）：`onMotionEvent`（`:359`）先判伪元素，伪元素的事件照报；宿主元素的事件仍按标记根与 inert 叶子排除。静态查 `src/screens/hud` 下没有 `::before` / `::after`，HUD 里没有伪元素动画，所以现行 HUD 上这一处不改变行为。远端 `343-hit-style-reads`、`343-combo-pop-style-reads` 结果见「回归」。
 - 第 3 项（274 新用例，`ec14ba38f`）：`tests/274-cursor-hit-test-static-pointer.spec.ts:149` 起「标记根自己的样式变了，指针不动也要重算」。先断言 `hud-root` 带 `data-hit-inert`；指针停在舞台上，只改根的 `pointer-events`，4 帧之内菜单光标 alpha 须大于 0.05。变异（临时提交 `55539f112`：属性分支改成跳过根，远端 `c-style343-rd2-274mut`）：红在 `:169`，`Expected > 0.05, Received 0`。代码头上的绿见「回归」。证据：`r2-274-mutation-run.txt`。
 - 第 4 项（主断言只数 hud-root 子树）：不改代码，如实写。`tests/343-hit-style-reads.spec.ts` 的主断言只数 `hud-root` 子树里的 `getComputedStyle`。「hoverWatch 不再读样式」在 HUD 之外仍是推断，只在 HUD 里有证据。
 - 第 5 项（先红靠远端日志）：不改代码，如实写。kiai 计数的红靠远端日志（`r2-kiai-red-base-run.txt`）；274 变异的红靠远端日志（`r2-274-mutation-run.txt`）；hoverWatch 判据的先红靠本机 node 单测输出（`r2-unit-hoverwatch-stage1-red.txt`），不是远端。
@@ -130,6 +130,17 @@ leader 前一对的读数（工单末尾，基点 `<pruned>` 对分支 `0457ddf9
 - 本段跑过：上面 9 个文件（回归，27 个用例）；247-2 的三组成对（工单那一对、反序、同步对 idle）与静止中位数的 A/B，每段各五次；327 C 的诊断两段（各五次）；kiai 计数（代码头上）与改前红；274 变异；`npm run check`（拿锁）。远端日志名按标签 `c-style343-rd2-*` 可查。超出工单的远端运行：反序 247 一对、静止中位数的 A/B 一对、同步对 idle 两段、327 诊断两段、光标相关的六个 spec（结果见「回归」下的补跑）。327 诊断的两个临时提交改了 `tests/327-*`，只在临时提交里，引用已删，没有进分支。
 - 未在本段跑的：按 hoverWatch / cursorDisplay / `data-hit-inert` / 菜单光标 / 预热 / 星幕音源的关键词在 HEAD 上扫出 28 个 spec（不含 helper）；本段跑了其中 6 个（274、247、05c、343 三个）加光标的六个（见「回归」下的补跑）。没跑的有：`05b-menu-kiai-visualiser`、`230-settings-drawer-cold-open`、`253-settings-recheck`、`260-boot-precompile`、`272-gameplay-start-forced-layout`、`278-drawer-raster-prewarm`、`280-drawer-prewarm-focus-and-screen`、`283-drawer-ghost-keybinds`、`39d-osu-legacy-texture-sizes`、`39f-legacy-spinner`、`44a-ui-sounds-shell`、`47o-no-select-no-native-drag`、`49v-fountain-particles-recycled`。关键词是宽的（`prewarm` 也命中抽屉的预热），没有逐个核对是否走 hoverWatch 的判据；全仓回归由 leader 跑。
 - 用户看得见的改动：无（判据、事件排除、预热时机与测试）。没有截图。`src/screens/loader/PlayerLoader.svelte` 的 impeccable `detect --json` 无发现（`r2-impeccable-detect-playerloader.json` 为 `[]`）。
+
+### 小改（leader 复核后，代码头 `b186b6fd1`）
+
+- 改动一（一处 memo）：`tickHitInert`（`src/shell/hoverWatch.ts:188` 起）把 `styleOf` 按元素 memo：同一次 tick 里每个元素的 `getComputedStyle` 只读一次。叶子判断（`isHitInertLeaf`）、祖先链上的 `position`（`confinedToHitInert`）、子树扫描里的 `pointerEvents` 共用这一份。结论与子树扫描的两层缓存保留。mutation 路径与属性路径不经过这里，不变。本节上面第 1 节的行号已按 `b186b6fd1` 更新。
+- 改动二（单测读数收紧）：新增 `assertReadsAtMostOnce`（每个元素每 tick 最多读一次样式），接到六条用例上（`src/shell/hoverWatch.test.mts` 第 223、234、245、256、276、291 行起，行号按代码头 `b186b6fd1`）。文件共 18 条，全过（`c-style343/r3-unit-final-green.txt`）。
+- 变异证明（临时提交挂在代码头上，每个只改 `hoverWatch.ts` 一处，单测从临时提交导出后跑；临时引用已删，没进分支）：
+  - 裸的「整棵不可点」（不要求脱流祖先：`confinedToHitInert` 换成「自己 `pointer-events: none` 且子树不可点」）：红的有「343 / 327（方案 A）：同一个 pointer-events:none 目标，在流、旁边有可点的元素，做 width 动画：判为在动」（要求红的那条），另外红了「脱流祖先里还有可点的元素：目标做 transform 动画不算受限，判为在动」「同一次 tick 里，同一个脱流祖先的子树只扫一次」。输出：`c-style343/r3-mut-bare-red.txt`。
+  - 去掉伪元素豁免（`animationMovesHitArea` 里的 `pseudoElement === null` 去掉，伪元素也按宿主判断）：红的有「327（方案 A）：伪元素的动画判为在动（…宿主在受限祖先里也不排除）」（要求红的那条），另外红了「327 伪元素的动画不排除（…与宿主不一定相同）」。输出：`c-style343/r3-mut-pseudo-red.txt`。
+  - 对照（去掉 memo，`styleOf` 直接用原始读取）：红 5 条（第 223、234、245、276、291 行起的用例），报的是 `bar` 读 2 次、`counter` 读 2 或 3 次、`c1` 读 3 次。说明收紧后的读数断言确实能抓到重复读取。输出：`c-style343/r3-mut-memo-red.txt`。
+- 检查：`npm run check`（拿锁，代码头 `b186b6fd1`）rc 0：svelte-check 1615 个文件，0 错误、0 警告；单测 9876 项，9875 过、0 失败、1 跳过（既有）；tools 测试 9 过。证据：`c-style343/r3-check-summary.txt`。
+- 远端（`c-style343-rd3-s4`，四个 spec 各一次，代码头 `b186b6fd1`）：12 过、0 失败、0 flaky。`274` 三条（含标记根用例）、`327-seek-catchup-hud` 六条（含 C 的 `getAnimations` 断言）、`343-combo-pop-style-reads` 两条、`343-hit-style-reads` 一条。证据：`c-style343/r3-s4-regression-summary.txt`、`c-style343/r3-s4-regression-run.txt`。
 
 ### 未定和旁支
 
