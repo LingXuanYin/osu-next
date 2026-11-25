@@ -1,9 +1,9 @@
 // 342：判定误差条的线改成每侧一张画布，每帧在 JS 里画完（官方 `BarHitErrorMeter.cs:52,60` 的 `DrawablePool<JudgementLine>(50)`，`:437-484` 的加法混合、时长与曲线）。
 // 四条守的行为：
 //   A. 游玩中判定线不产生每条一个的 DOM 元素：`data-testid="hit-error-line"` 的数量为 0，而误差条的模型里有线。改前红。
-//   B. 一条线的宽度与透明度：rAF 逐帧采样，与改前的 CSS 关键帧（`line-width` / `line-alpha` 一字不差，含 `var()` 缓动）在同一时刻的值逐点一致。
-//      参照是浏览器自己按这组关键帧算的值（页面里一个暂停的探针元素，逐个设 `currentTime` 读 computed 值），不是我们自己的公式。
-//      比的是墨迹：线中心那一行的 α 总和（α × 设备像素）对 α × scaleX × 设备宽；透明度比 α 峰值。画布量的是像素（DPR 2），改前量的是 computed 值换算成同一个墨迹。
+//   B. 一条线的宽度、透明度与形状：rAF 逐帧读画布上真画出来的像素（DPR 2），与官方曲线（`BarHitErrorMeter.cs:472-483`，见 officialOracle）
+//      和官方形状（`Circle`，圆角半径 = min(宽, 高) / 2，见 lineArea）逐点比：中心行墨迹、透明度（α 峰值）、宽度（中心行墨迹 / α 峰值）、
+//      整条线墨迹（所有行的 α 总和对官方面积），以及整条线墨迹更接近官方形状而不是横向缩放形状（差分判据，见 SHAPE_MIN_GAP）。
 //   C1. 稀疏谱（每 300 ms 一个）在三个时刻的元件级 DPR 2 截图：刚出现、中段、即将消失。稀疏，线才走得完 5.1 s 的寿命。
 //   C2. 密集谱（20/s，两列交替）的堆叠时刻：屏上攒满 51 条（完整线的上限）。密集时超过上限的线会被提前快淡掉，所以「即将消失」只在 C1 里取。
 //   C1、C2 是普通游玩，按键有意偏离音符 ±40 ms：线落在误差条的上下两侧，不被平均标记盖住（AT 的判定永远在 0 ms，线全压在中线上，截图里看不见）。
@@ -37,7 +37,7 @@ const CURVE_TOL = 0.01
  * 行内像素都等于峰值，除出来正好是整数个像素，没有误差；误差只来自两端那两个部分覆盖的像素，各自按 8 位取整差最多半级，换成宽度是 0.5 / 峰值字节 个像素。
  * α ≥ 0.2 时峰值至少 51 级，两端合计最多约 0.02 个像素，占满宽（39.4 像素）的 0.05%，比宽度容差 0.01 小一个数量级以上。
  * 末段 α 只剩几级（峰值字节是个位数）时，同样的半级是 0.05–0.25 个像素，再叠上两端抗锯齿的级数取整，读回的宽度只准到约一个像素，所以末段不比宽度。
- * 墨迹改成整条线所有行之和（2026-11-25 试过，只记录）的读数见车道报告「墨迹改整条线：停在产品偏差上」一节：当前这里仍断言中心那一行。
+ * 中心行墨迹之外，整条线所有行之和另有断言（INK2_TOL、SHAPE_MIN_GAP）。
  */
 const INK_TOL = 0.2
 /**
@@ -56,6 +56,13 @@ const INK_TOL = 0.2
  *     之后同一个 s = 1 的形状读到 0.189 和 0.196，所以按同一规则重算。官方形状偏差在淡入头两帧读 0.27–0.36，仍在容差之上。
  */
 const INK2_TOL = 0.24
+/**
+ * 形状的差分判据（342 审查后加）：INK2_TOL 只在淡入头一两帧抓得到横向缩放的形状（那里两者差 0.27–0.36，其余时候差不到 0.24）。
+ * 所以另比「更接近哪一个」：每个采样点算整条线墨迹到官方面积的距离 |α 总和 − 峰值 α × 官方面积| / H0 和到横向缩放面积的距离（两端是压扁的半椭圆，
+ * 面积 = s·(W·h − (4 − π)·(h/2)²)），只取两种面积之差（乘峰值 α / H0）≥ 0.05 的点（大于取整项的界 0.049，见 INK2_TOL），断言到官方的距离之和更小。
+ * 两个距离用的是同一组像素，抗锯齿项与取整项相同，相减时消掉，留下的只有形状本身。淡出段 s 在 0.3–0.9 之间时两种面积差约 3–19 位图像素²，这些点都参与。
+ */
+const SHAPE_MIN_GAP = 0.05
 /** 参与 scaleX 比较的点：参照的透明度至少这么大（量具精度所限，见 INK_TOL）。 */
 const STRONG_ALPHA = 0.2
 /*
@@ -69,14 +76,18 @@ const STRONG_ALPHA = 0.2
 const HOLD_MS = 15
 
 interface Sample {
-  /** 这条线的年龄（ms）：画布时是上次画的那一帧的 `drawnAtMs` 减去线的 `startMs`；DOM 时是 `line-width` 动画的 `currentTime`。 */
+  /** 这条线的年龄（ms）：画布上次画的那一帧的 `drawnAtMs` 减去线的 `startMs`。 */
   readonly age: number
-  /** 透明度：画布时是线中心那一行的 α 峰值；DOM 时是 computed opacity。 */
+  /** 透明度：线中心那一行的 α 峰值。 */
   readonly o: number
-  /** 墨迹：线中心那一行的 α 总和（α × 设备像素）；DOM 时是 scaleX × opacity × 设备宽。 */
+  /** 墨迹：线中心那一行的 α 总和（α × 位图像素）。 */
   readonly ink: number
-  /** 线满宽时的设备像素宽（列宽 × DPR）。 */
+  /** 线满宽时的位图像素宽（列的 CSS 宽 × kx，即画布位图宽）。 */
   readonly wDev: number
+  /** 位图像素 / CSS 像素（横、纵：画布位图宽 / CSS 宽、位图高 / CSS 高；位图按 ceil(CSS × dpr) 建）与列的 CSS 宽。 */
+  readonly kx: number
+  readonly ky: number
+  readonly cssW: number
   /** 诊断（342 B 宽度偏差，2026-11-25）：画布的设备像素宽、读的那一行、线中心的设备纵坐标、线在列里的位置（0–1）、那一行每个像素的 α 字节。 */
   readonly cw: number
   readonly row: number
@@ -102,7 +113,7 @@ function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
     type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number; y: number }[] }
     const meter = (): Meter | undefined => (window as unknown as { __owHitErrorLines?: () => Meter[] }).__owHitErrorLines?.().find((m) => m.side === 'left')
-    type Row = { age: number; o: number; ink: number; wDev: number; cw: number; row: number; cyDev: number; y: number; a: number[]; ink2: number; peak2: number; nB: number; nT: number; top: number; rowSums: number[] }
+    type Row = { age: number; o: number; ink: number; wDev: number; kx: number; ky: number; cssW: number; cw: number; row: number; cyDev: number; y: number; a: number[]; ink2: number; peak2: number; nB: number; nT: number; top: number; rowSums: number[] }
     return new Promise<Row[]>((resolve) => {
       const out: Row[] = []
       const started = performance.now()
@@ -124,8 +135,10 @@ function sampleLine(page: Page): Promise<Sample[]> {
           if (performance.now() - started > 60_000) return resolve(out)
           return void requestAnimationFrame(frame)
         }
-        const dpr = window.devicePixelRatio
-        const row = Math.min(canvas.height - 1, Math.max(0, Math.floor(line.centreYPx * dpr)))
+        // 位图像素 / CSS 像素：画布按这个比例画（`HitErrorMeter.svelte` 的 draw），读像素也按它换算。
+        const kx = canvas.width / m.cssWidth
+        const ky = canvas.height / m.cssHeight
+        const row = Math.min(canvas.height - 1, Math.max(0, Math.floor(line.centreYPx * ky)))
         const px = ctx.getImageData(0, row, canvas.width, 1).data
         let peak = 0
         let ink = 0
@@ -137,8 +150,8 @@ function sampleLine(page: Page): Promise<Sample[]> {
           ink += a
         }
         // 整条线：线粗 4 单位（`BarHitErrorMeter.cs:31`），列宽 14 单位（`:50`），所以线粗 = 列宽 × 4 / 14；上下各多读一行。
-        const cy = line.centreYPx * dpr
-        const half = ((m.cssWidth * 4) / 14) * dpr * 0.5
+        const cy = line.centreYPx * ky
+        const half = ((m.cssWidth * 4) / 14) * ky * 0.5
         const top = Math.max(0, Math.floor(cy - half) - 1)
         const bottom = Math.min(canvas.height, Math.ceil(cy + half) + 1)
         const block = ctx.getImageData(0, top, canvas.width, bottom - top).data
@@ -180,17 +193,17 @@ function sampleLine(page: Page): Promise<Sample[]> {
             }
           const q = (ageNow - 100) / 5000
           const sNow = ageNow < 100 ? 1 - (1 - ageNow / 100) ** 5 : 1 - q ** 5
-          const wNow = sNow * m.cssWidth * dpr
-          const rho = Math.min(wNow, 2 * half) / 2
+          const wNow = sNow * m.cssWidth * kx
+          const rhoCss = Math.min(sNow * m.cssWidth, (m.cssWidth * 4) / 14) / 2
           z.strokeStyle = '#ff3030'
           z.lineWidth = 2
           z.beginPath()
-          z.roundRect(((m.cssWidth * dpr) / 2 - wNow / 2) * Z, (cy - half - top) * Z, wNow * Z, 2 * half * Z, rho * Z)
+          z.roundRect(((m.cssWidth * kx) / 2 - wNow / 2) * Z, (cy - half - top) * Z, wNow * Z, 2 * half * Z, { x: rhoCss * kx * Z, y: rhoCss * ky * Z })
           z.stroke()
           zooms[at] = `${ageNow.toFixed(1)}|${peak2}|${zc.toDataURL('image/png')}`
         }
         const age = m.drawnAtMs - line.startMs
-        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr, cw: canvas.width, row, cyDev: cy, y: line.y, a: bytes, ink2, peak2, nB, nT, top, rowSums })
+        out.push({ age, o: peak, ink, wDev: m.cssWidth * kx, kx, ky, cssW: m.cssWidth, cw: canvas.width, row, cyDev: cy, y: line.y, a: bytes, ink2, peak2, nB, nT, top, rowSums })
         if (age > 5300 || out.length > 2000) return resolve(out)
         requestAnimationFrame(frame)
       }
@@ -226,11 +239,14 @@ function officialOracle(ages: readonly number[]): { values: { s: number; o: numb
  * （`osu.Framework/Graphics/Containers/CircularContainer.cs:17`），所以两端始终是半圆：面积 = w·h − (4 − π)·ρ²，ρ = min(w, h) / 2。
  * scaled：整条胶囊横向缩放 s 倍（两端是横向压扁的半椭圆）：面积 = s·(W·h − (4 − π)·(h/2)²)。只记录，用来分开几何与抗锯齿。
  */
-function lineArea(s: number, wDev: number): { h: number; official: number; scaled: number } {
-  const h = (wDev * 4) / 14
-  const w = s * wDev
+function lineArea(s: number, x: { cssW: number; kx: number; ky: number }): { h: number; official: number; scaled: number } {
+  // 先在 CSS 像素里算，再乘 kx × ky 换成位图像素²（位图横纵比例可能略有不同）。
+  const W = x.cssW
+  const h = (W * 4) / 14
+  const w = s * W
   const rho = Math.min(w, h) / 2
-  return { h, official: s <= 0 ? 0 : w * h - (4 - Math.PI) * rho * rho, scaled: s <= 0 ? 0 : s * (wDev * h - (4 - Math.PI) * (h / 2) ** 2) }
+  const k = x.kx * x.ky
+  return { h: h * x.ky, official: s <= 0 ? 0 : (w * h - (4 - Math.PI) * rho * rho) * k, scaled: s <= 0 ? 0 : s * (W * h - (4 - Math.PI) * (h / 2) ** 2) * k }
 }
 
 /** 合成谱（mania 4K）：`times` 里每个时刻一个音符，`columns` 是对应的列（0 → D 键，1 → F 键）。 */
@@ -374,7 +390,7 @@ test.describe('曲线（DPR 2）', () => {
     // 逐点写下两种宽度估计：sRef = 墨迹 / (期望 α × 设备宽)（旧读法）；sPeak = 墨迹 / (读回的 α 峰值 × 设备宽)（断言用的）。
     const points = samples.map((x, i) => {
       const r = ref(i)
-      const g = lineArea(r.s, x.wDev)
+      const g = lineArea(r.s, x)
       const sRef = r.o > 0 ? x.ink / (r.o * x.wDev) : null
       const sPeak = x.o > 0 ? x.ink / (x.o * x.wDev) : null
       return {
@@ -409,11 +425,22 @@ test.describe('曲线（DPR 2）', () => {
         areaMeas: x.peak2 > 0 ? (x.ink2 * 255) / x.peak2 : 0,
       }
     })
-    const h0 = lineArea(1, samples[0]!.wDev).official / samples[0]!.wDev
+    const h0 = lineArea(1, samples[0]!).official / samples[0]!.wDev
     const dInk2 = samples
-      .map((x, i) => ({ age: x.age, v: Math.abs(x.ink2 - (x.peak2 / 255) * lineArea(ref(i).s, x.wDev).official) / h0 }))
+      .map((x, i) => ({ age: x.age, v: Math.abs(x.ink2 - (x.peak2 / 255) * lineArea(ref(i).s, x).official) / h0 }))
       .filter((d) => d.age > 0 && d.age < 5100)
       .reduce((a, d) => (d.v > a.v ? d : a), { age: 0, v: 0 })
+    // 形状的差分判据（见 SHAPE_MIN_GAP）：两种形状的读数在同一组像素上算，抗锯齿与取整项相同，只差形状本身。
+    const shape = samples
+      .map((x, i) => {
+        const g = lineArea(ref(i).s, x)
+        const oq = x.peak2 / 255
+        return { age: x.age, gap: (oq * Math.abs(g.official - g.scaled)) / h0, off: Math.abs(x.ink2 - oq * g.official) / h0, sc: Math.abs(x.ink2 - oq * g.scaled) / h0 }
+      })
+      .filter((d) => d.age > 0 && d.age < 5100 && d.gap >= SHAPE_MIN_GAP)
+    const shapeOff = shape.reduce((a, d) => a + d.off, 0)
+    const shapeScaled = shape.reduce((a, d) => a + d.sc, 0)
+    const earliest = Math.min(...samples.map((x) => x.age))
     mkdirSync(OUT, { recursive: true })
     for (const [at, val] of Object.entries(zooms)) {
       const [ageStr, peakStr, url] = val.split('|')
@@ -421,13 +448,16 @@ test.describe('曲线（DPR 2）', () => {
     }
     writeFileSync(
       join(OUT, `motion-curve-r${testInfo.repeatEachIndex}.json`),
-      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByRefAlpha: dSRefMax, maxInk2Official: dInk2.v, maxInk2OfficialAge: dInk2.age, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByRefAlpha: dSRefMax, maxInk2Official: dInk2.v, maxInk2OfficialAge: dInk2.age, shapeCount: shape.length, shapeSumOfficial: shapeOff, shapeSumScaled: shapeScaled, earliestAge: earliest, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
     )
     writeFileSync(join(OUT, `motion-points-r${testInfo.repeatEachIndex}.json`), JSON.stringify(points))
     expect(dInk, `墨迹（α × scaleX × 设备宽）与官方曲线的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
     expect(dO, `透明度与官方曲线的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
     expect(dS, `宽度（scaleX = 墨迹 / (α 峰值 × 设备宽)，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}；旧读法除以期望 α 为 ${dSRefMax}）`).toBeLessThan(CURVE_TOL)
+    expect(earliest, `前提：要有年龄 ≤ 40 ms 的采样点（淡入头两帧，横向缩放与官方形状的差在这里最大），实际最早 ${earliest} ms`).toBeLessThanOrEqual(40)
+    expect(shape.length, `形状判据的采样点（两种形状差 ≥ ${SHAPE_MIN_GAP}）应有足够多，实际 ${shape.length}`).toBeGreaterThan(20)
+    expect(shapeOff, `整条线墨迹到官方形状的距离之和 ${shapeOff.toFixed(3)} 应小于到横向缩放形状的 ${shapeScaled.toFixed(3)}（${shape.length} 点）`).toBeLessThan(shapeScaled)
     expect(dInk2.v, `整条线墨迹对官方形状（圆角半径 = min(宽, 高) / 2）的最大偏差 ${dInk2.v}（年龄 ${dInk2.age} ms，容差 ${INK2_TOL}）`).toBeLessThan(INK2_TOL)
     expect(errors).toEqual([])
   })

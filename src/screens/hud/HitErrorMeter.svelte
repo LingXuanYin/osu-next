@@ -55,13 +55,15 @@
   let hasInk = false
   const look: LineLook = { scaleX: 0, alpha: 0 }
   // 判定色是 app.css 的静态令牌（`--judgement-*`，运行中不变）：每个令牌读一次，尺寸变了（ResizeObserver）才清掉重读。不在每帧读，读样式会在帧里触发样式计算。
+  // 令牌读不到（空串）时不缓存，回落到固定的白色：`fillStyle = ''` 是无效值，画布会沿用上一条线的颜色。
+  const FALLBACK_COLOUR = '#ffffff'
   const colours = new Map<string, string>()
   function colourOf(el: Element, name: string): string {
-    let v = colours.get(name)
-    if (v === undefined) {
-      v = getComputedStyle(el).getPropertyValue(name).trim()
-      colours.set(name, v)
-    }
+    const cached = colours.get(name)
+    if (cached !== undefined) return cached
+    const v = getComputedStyle(el).getPropertyValue(name).trim()
+    if (v === '') return FALLBACK_COLOUR
+    colours.set(name, v)
     return v
   }
 
@@ -99,9 +101,10 @@
     hasInk = false
     drawnAt = now
     const u = cssW / LINE_WIDTH_U
-    // 一个 CSS 像素对应 dpr 个设备像素（不按取整后的画布尺寸换算：线宽与 DOM 时一样是 cssW × dpr）。
-    const kx = dpr
-    const ky = dpr
+    // 位图按 ceil(CSS 尺寸 × dpr) 建，显示时被拉回 CSS 盒：所以按位图与显示盒的实际比例画，屏上的线宽才正好等于 CSS 宽。
+    // （按 dpr 画时，列宽 19.6875 CSS 像素、DPR 2 下位图宽 40，线只画到 39.375 位图像素，显示时缩小约 1.6%。）
+    const kx = bw / cssW
+    const ky = bh / cssH
     const cx = cssW / 2
     const half = EDGE_U * u
     ctx.globalCompositeOperation = 'lighter'
