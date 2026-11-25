@@ -67,7 +67,7 @@ const readAnalysis = (page: Page): Promise<OsuReplayAnalysisReading | null> =>
 
 /** 刷新回选歌页，重新从排行榜打开同一条回放（导入的谱面、播种的成绩、设置都在 IndexedDB 里）。 */
 async function reopenWatch(page: Page): Promise<void> {
-  // 设置写回 IndexedDB 按键防抖 300 ms，卸载时不冲刷（`src/settings/store.ts` 的 `bindPersistence`，同 `05b-menu-tips.spec.ts:34`）：改完马上刷新，最后一次改动会丢。多等 500 ms。
+  // 设置写回 IndexedDB 按键防抖 100 ms，卸载时不冲刷（`src/settings/store.ts` 的 `bindPersistence`，同 `05b-menu-tips.spec.ts:34`）：改完马上刷新，最后一次改动会丢。多等 500 ms。
   await page.waitForTimeout(500)
   await reloadAndSelectFirst(page)
   await startReplayFromRanking(page)

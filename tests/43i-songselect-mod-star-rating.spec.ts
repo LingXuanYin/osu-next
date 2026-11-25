@@ -661,7 +661,7 @@ test('Selected Mods 开关跨刷新保持（持久化），默认关', async ({ 
   await page.getByTestId('selected-mods-filter').click()
   await expect(page.getByTestId('selected-mods-filter')).toHaveAttribute('aria-checked', 'true')
   // 刷新前先确认**落盘已经完成**：`toggleSelectedModsFilter` 是 `selectedModsFilter = !…`（同步、立刻
-  // 改 DOM）后 `setSetting(...)`（设置单例防抖 300 ms 才异步写 IndexedDB），`page.reload()` 会把整个文档
+  // 改 DOM）后 `setSetting(...)`（设置单例防抖 100 ms 才异步写 IndexedDB），`page.reload()` 会把整个文档
   // 连同未提交的事务一起丢掉，读 DOM 不足以证明写完了。直接读那份 IndexedDB 记录。
   await expect.poll(() => readPersistedSelectedModsFilter(page), { timeout: 5_000 }).toBe(true)
 

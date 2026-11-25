@@ -21,7 +21,7 @@ import { mapOsz25e, startLive25e } from './helpers/input25e'
 import { buildOsz17b } from './helpers/osu17b-fixtures'
 import { mapOsz17c, moveMouseToOsu, readCursor, readMenuCursor, readSystemCursor, startPlay17c, type MenuCursorReading } from './helpers/osu17c-fixtures'
 
-/** 设置写回的 300 ms 防抖之后再留余量（同 `tests/32d-settings-entries.spec.ts`）。 */
+/** 设置写回的 100 ms 防抖之后再留余量（同 `tests/32d-settings-entries.spec.ts`）。 */
 const PERSIST_WAIT_MS = 600
 
 // ---- 官方缓动（DefaultEasingFunction.cs，本文件独立抄写） ----
@@ -464,7 +464,7 @@ test('Z1 菜单光标大小：0.5、1、2 三档显示大小成比例（基准 �
   await expect(page.getByTestId('settings-cursor-rotation-toggle')).toBeHidden()
   await page.getByTestId('settings-search').fill('')
 
-  // 刷新后保持：把大小设成 2。设置写回有 300 ms 防抖、卸载时不 flush（`src/settings/store.ts:113`），刷新前等它落盘。
+  // 刷新后保持：把大小设成 2。设置写回有 100 ms 防抖、卸载时不 flush（`src/settings/store.ts:113`），刷新前等它落盘。
   await slider.fill('2')
   await page.waitForTimeout(PERSIST_WAIT_MS)
   await page.reload()

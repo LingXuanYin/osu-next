@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
-import { gotoMainMenuInitial, gotoSongSelect, playFromMainMenu, revealToolbar } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, playFromMainMenu, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
 import { clickUnlessSelected, difficultyRow, setPanel } from './helpers/songSelect43o'
 
 const AUDIO = toneWav(1)
@@ -66,6 +66,8 @@ test('点击模式按钮即切换，线滑到新按钮下面，刷新之后仍�
   await expect(activeMode(page)).toHaveAttribute('data-mode', 'taiko')
   await expect.poll(() => lineOffsetFromActive(page), { timeout: 2000 }).toBeLessThan(2)
 
+  // 345：刷新前等模式真的落盘（设置写回防抖 100 ms），否则刷新后读回的仍是 osu!
+  await waitRulesetPersisted(page, 'taiko')
   await page.reload()
   await gotoMainMenuInitial(page)
   await revealToolbar(page)

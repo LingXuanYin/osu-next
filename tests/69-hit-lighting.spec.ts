@@ -67,7 +67,7 @@ test('设置：命中光效在 游玩 → 通用 小节、排在星幕喷泉之�
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await closeSettings(page)
-  await page.waitForTimeout(PERSIST_WAIT_MS) // 设置写回有 300 ms 防抖（store.ts bindPersistence）
+  await page.waitForTimeout(PERSIST_WAIT_MS) // 设置写回有 100 ms 防抖（store.ts bindPersistence）
 
   await page.reload()
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })

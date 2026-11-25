@@ -53,7 +53,7 @@ const STAGE_H = 720
 const CIRCLE_RADIUS_OSU_PX_CS0 = 64 * ((1 + 0.7) / 2)
 
 const STAR_TOGGLE = 'settings-star-fountains-toggle'
-/** 设置写回 IndexedDB 的防抖是 300 ms；刷新前要等它落盘。 */
+/** 设置写回 IndexedDB 的防抖是 100 ms；刷新前要等它落盘。 */
 const PERSIST_WAIT_MS = 800
 
 /** 左座喷出的粒子在 kiai 起点后前 0.2 s 一带（x < 240，在播放场左缘 256 之外）；底边留出进度条之类的 HUD。 */
@@ -98,7 +98,7 @@ test('设置：星幕喷泉在 游玩 → 通用 小节、默认开；关掉后�
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await closeSettings(page)
-  await page.waitForTimeout(PERSIST_WAIT_MS) // 设置写回有 300 ms 防抖（store.ts bindPersistence）
+  await page.waitForTimeout(PERSIST_WAIT_MS) // 设置写回有 100 ms 防抖（store.ts bindPersistence）
 
   await page.reload()
   await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
