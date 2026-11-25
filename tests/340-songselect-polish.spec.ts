@@ -287,9 +287,8 @@ function sampleScaleInPage(args: { selector: string; durationMs: number }): Prom
 }
 
 async function expectShearedPress(page: Page, selector: string): Promise<void> {
-  const box = await page.locator(selector).boundingBox()
-  expect(box).not.toBeNull()
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  // 先等按钮稳定再按（弹层开合有过渡，刚打开时位置还在动）：hover 会等到可操作、稳定，鼠标停在它此刻的位置上。
+  await page.locator(selector).hover()
   await page.mouse.down()
   const pressed = await page.evaluate(sampleScaleInPage, { selector, durationMs: 400 })
   // 按住：2000 ms OutQuint，约 300 ms 时缩到 0.944 左右；既不是一下子到 0.9，也不是还停在 1。
