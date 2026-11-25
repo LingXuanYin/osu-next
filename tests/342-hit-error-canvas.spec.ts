@@ -40,6 +40,20 @@ const CURVE_TOL = 0.01
  * 墨迹改成整条线所有行之和（2026-11-25 试过，只记录）的读数见车道报告「墨迹改整条线：停在产品偏差上」一节：当前这里仍断言中心那一行。
  */
 const INK_TOL = 0.2
+/**
+ * 整条线的墨迹（342，2026-11-25 加）：线中心上下各（线粗 / 2 + 1）个设备像素内所有行的 α 总和，对官方形状的面积。
+ * 官方形状：`Circle`（`BarHitErrorMeter.cs:454-457`），宽度由 `ResizeWidthTo`（`:480`、`:483`）改 DrawSize，
+ * `CircularContainer.cs:17` 每帧设圆角半径 = min(宽, 高) / 2：宽 = s × 满宽、高 = 线粗、圆角半径 = min(宽, 高) / 2 的圆角矩形（见 lineArea）。
+ * 读数 = (α 总和 − 读回峰值 α × 官方面积) / H0，H0 = 满宽时的面积 / 设备宽 ≈ 10.56 像素（行等效，和中心行墨迹同单位）。α 本身由 dO 单独比，所以这里按读回峰值归一。
+ * 误差界（产品正确时）：
+ *   - 取整项（从机理推）：行内像素都等于峰值，不带误差；每个边界像素差最多 1/255（自身的半级，加峰值的半级乘覆盖率）。
+ *     边界像素数 ≤ 上下两条部分覆盖的行 2 × (⌈宽⌉ + 1) + 中间各行两端 2 × (⌈线粗⌉ + 1) + 两端圆弧的横向行程 4 × 半径 ≈ 82 + 26 + 22.5 ≈ 131，
+ *     所以 ≤ 131 / 255 / 10.56 ≈ 0.049（实测边界像素最多 97 个）。
+ *   - 抗锯齿项（实测，推不出机理界）：光栅化后的面积与几何面积之差。按修正前产品自己的形状量，s = 1 时少 0.9–2.8 像素²，
+ *     换成读数 0.055–0.146（5 次，含取整项）。修正后的实测见车道报告。
+ *   - 合计 0.049 + 0.146 ≈ 0.2，取 0.2。
+ */
+const INK2_TOL = 0.2
 /** 参与 scaleX 比较的点：参照的透明度至少这么大（量具精度所限，见 INK_TOL）。 */
 const STRONG_ALPHA = 0.2
 /*
@@ -142,6 +156,36 @@ function sampleLine(page: Page): Promise<Sample[]> {
           }
           rowSums.push(sum)
           ink2 += sum / 255
+        }
+        // 放大图（只为人眼看两端的形状）：在几个年龄上把这一块像素按 α / 峰值画成灰度、每像素放大 16 倍，叠上官方形状（红线：宽 = s × 满宽、高 = 线粗、圆角半径 = min(宽, 高) / 2）。
+        const ageNow = m.drawnAtMs - line.startMs
+        const zooms = ((window as unknown as { __c342Zoom?: Record<string, string> }).__c342Zoom ??= {})
+        for (const at of [60, 3000, 4800, 4950]) {
+          if (zooms[at] !== undefined || ageNow < at || peak2 === 0) continue
+          const Z = 16
+          const rowsN = bottom - top
+          const zc = document.createElement('canvas')
+          zc.width = canvas.width * Z
+          zc.height = rowsN * Z
+          const z = zc.getContext('2d')!
+          z.fillStyle = '#000'
+          z.fillRect(0, 0, zc.width, zc.height)
+          for (let r = 0; r < rowsN; r++)
+            for (let x = 0; x < canvas.width; x++) {
+              const g = Math.round((255 * block[(r * canvas.width + x) * 4 + 3]!) / peak2)
+              z.fillStyle = `rgb(${g},${g},${g})`
+              z.fillRect(x * Z, r * Z, Z, Z)
+            }
+          const q = (ageNow - 100) / 5000
+          const sNow = ageNow < 100 ? 1 - (1 - ageNow / 100) ** 5 : 1 - q ** 5
+          const wNow = sNow * m.cssWidth * dpr
+          const rho = Math.min(wNow, 2 * half) / 2
+          z.strokeStyle = '#ff3030'
+          z.lineWidth = 2
+          z.beginPath()
+          z.roundRect(((m.cssWidth * dpr) / 2 - wNow / 2) * Z, (cy - half - top) * Z, wNow * Z, 2 * half * Z, rho * Z)
+          z.stroke()
+          zooms[at] = `${ageNow.toFixed(1)}|${peak2}|${zc.toDataURL('image/png')}`
         }
         const age = m.drawnAtMs - line.startMs
         out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr, cw: canvas.width, row, cyDev: cy, y: line.y, a: bytes, ink2, peak2, nB, nT, top, rowSums })
@@ -313,6 +357,7 @@ test.describe('曲线（DPR 2）', () => {
     const sampling = sampleLine(page)
     await pressKeysAt(page, pressesFor(SINGLE_NOTE, [0]))
     const samples = await sampling
+    const zooms = await page.evaluate(() => (window as unknown as { __c342Zoom?: Record<string, string> }).__c342Zoom ?? {})
     expect(samples.length, `采样点太少（${samples.length}）`).toBeGreaterThan(100)
     expect(samples[0]!.age, `第一个采样应在线刚出现时（${samples[0]!.age} ms）`).toBeLessThan(100)
     expect(samples[samples.length - 1]!.age, `采样应覆盖整条线的寿命（5.1 s），实际到 ${samples[samples.length - 1]!.age} ms`).toBeGreaterThan(5000)
@@ -362,16 +407,26 @@ test.describe('曲线（DPR 2）', () => {
         areaMeas: x.peak2 > 0 ? (x.ink2 * 255) / x.peak2 : 0,
       }
     })
+    const h0 = lineArea(1, samples[0]!.wDev).official / samples[0]!.wDev
+    const dInk2 = samples
+      .map((x, i) => ({ age: x.age, v: Math.abs(x.ink2 - (x.peak2 / 255) * lineArea(ref(i).s, x.wDev).official) / h0 }))
+      .filter((d) => d.age > 0 && d.age < 5100)
+      .reduce((a, d) => (d.v > a.v ? d : a), { age: 0, v: 0 })
     mkdirSync(OUT, { recursive: true })
+    for (const [at, val] of Object.entries(zooms)) {
+      const [ageStr, peakStr, url] = val.split('|')
+      writeFileSync(join(OUT, `zoom-age${at}-r${testInfo.repeatEachIndex}-actual${ageStr}-peak${peakStr}.png`), Buffer.from(url!.split(',')[1]!, 'base64'))
+    }
     writeFileSync(
       join(OUT, `motion-curve-r${testInfo.repeatEachIndex}.json`),
-      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByRefAlpha: dSRefMax, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByRefAlpha: dSRefMax, maxInk2Official: dInk2.v, maxInk2OfficialAge: dInk2.age, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
     )
     writeFileSync(join(OUT, `motion-points-r${testInfo.repeatEachIndex}.json`), JSON.stringify(points))
     expect(dInk, `墨迹（α × scaleX × 设备宽）与官方曲线的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
     expect(dO, `透明度与官方曲线的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
     expect(dS, `宽度（scaleX = 墨迹 / (α 峰值 × 设备宽)，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}；旧读法除以期望 α 为 ${dSRefMax}）`).toBeLessThan(CURVE_TOL)
+    expect(dInk2.v, `整条线墨迹对官方形状（圆角半径 = min(宽, 高) / 2）的最大偏差 ${dInk2.v}（年龄 ${dInk2.age} ms，容差 ${INK2_TOL}）`).toBeLessThan(INK2_TOL)
     expect(errors).toEqual([])
   })
 })
