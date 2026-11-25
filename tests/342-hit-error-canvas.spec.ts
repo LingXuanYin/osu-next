@@ -41,7 +41,7 @@ const CURVE_TOL = 0.01
  *   - 取整项（从机理推）：满宽的那一行最多是位图宽个像素，行内同号取整最多 位图宽 × 0.5/255，40 个像素时约 0.078（位图 39 个像素时约 0.076）。
  *   - 端部抗锯齿项（实测，不是上界）：位图 40 个像素那一版（按位图比例画、横纵不等）中心行墨迹最大读到 0.196，减去取整项约 0.12；位图 39 个像素的这一版 ×5 最大 0.175。
  *   - 合计约 0.2，取 0.25。它与曲线形态的偏差（线性实现读 16.5）仍差 60 倍以上。
- *   - 这是因位图尺寸改动而调，不是红之后放宽。
+ *   - 保留余量：亚像素相位没采满（见上），不是红之后放宽。
  */
 const INK_TOL = 0.25
 /**
@@ -75,7 +75,7 @@ interface Sample {
   readonly ink: number
   /** 线满宽时的位图像素宽（列的 CSS 宽 × kx，即画布位图宽）。 */
   readonly wDev: number
-  /** 位图像素 / CSS 像素（横、纵：画布位图宽 / CSS 宽、位图高 / CSS 高；位图按 ceil(CSS × dpr) 建）与列的 CSS 宽。 */
+  /** 位图像素 / CSS 像素（横、纵：画布位图宽 / CSS 宽、位图高 / CSS 高；位图尺寸取 ResizeObserver 的设备像素盒，Playwright 的 DPR 仿真下它不可信，退到 Math.round(CSS × dpr)，见 `bitmapSide`）与列的 CSS 宽。 */
   readonly kx: number
   readonly ky: number
   readonly cssW: number

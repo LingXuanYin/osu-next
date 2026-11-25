@@ -7,10 +7,8 @@ export interface LineRect {
   y: number
   w: number
   h: number
-  /** 圆角半径（设备像素）。 */
+  /** 圆角半径（设备像素）。没有缩放字段：线按实际宽度画，不做横向缩放。 */
   r: number
-  /** 绘制时绕线中心的横向缩放（1 = 不缩放）。 */
-  sx: number
 }
 
 /**
@@ -21,7 +19,7 @@ export interface LineRect {
 export function lineRect(look: LineLook, fullW: number, thickness: number, kx: number, ky: number, cx: number, cy: number): LineRect {
   const w = Math.max(0, look.scaleX) * fullW * kx
   const h = thickness * ky
-  return { x: cx * kx - w / 2, y: cy * ky - h / 2, w, h, r: Math.min(w, h) / 2, sx: 1 }
+  return { x: cx * kx - w / 2, y: cy * ky - h / 2, w, h, r: Math.min(w, h) / 2 }
 }
 
 /**

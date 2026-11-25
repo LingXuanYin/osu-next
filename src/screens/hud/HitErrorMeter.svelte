@@ -120,8 +120,6 @@
       ctx.fillStyle = colourOf(c, judgementColourVar(line.result))
       // 形状照官方（两端半圆、按实际宽度画），由 `lineRect` 算出设备像素里的圆角矩形（单测：`hitErrorLineRect.test.mts`）。
       const rect = lineRect(look, cssW, 2 * half, kx, ky, cx, centreY(line.y, u))
-      const ox = rect.x + rect.w / 2
-      ctx.setTransform(rect.sx, 0, 0, 1, ox * (1 - rect.sx), 0)
       ctx.beginPath()
       ctx.roundRect(rect.x, rect.y, rect.w, rect.h, rect.r)
       ctx.fill()
@@ -153,7 +151,8 @@
       colours.clear()
       kick()
     })
-    // 观察设备像素盒：只在设备像素尺寸变了（如位置的亚像素变化让取整不同）时也能收到。不支持这个选项的浏览器退回默认的内容盒。
+    // 只观察 `device-pixel-content-box`：回调只在设备像素盒变了时到（含位置的亚像素变化让取整不同）。内容盒变化不足一个设备像素时不会来回调，
+    // cssW / cssH 可能过期，误差小于 1 个设备像素，接受。不支持这个选项的浏览器退回观察默认的内容盒。
     try {
       ro.observe(c, { box: 'device-pixel-content-box' })
     } catch {
