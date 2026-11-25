@@ -609,15 +609,39 @@ test.describe('5 按难度分组：9 星以上的组标题用灰（合成谱面�
     // 前提：这张合成谱面的无 mod 星级要到 9 星以上，否则这条用例没有验到灰。
     expect(starNumber, `合成谱面的分组键（星数）：${await header.getAttribute('data-group-key')}`).toBeGreaterThanOrEqual(9)
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus.png') })
-    // 同上：鼠标移开后拍静止底色（10 星是灰，底色应当是 #333 减半）。
+    // 同上：鼠标移开后拍静止底色，并记下这一刻的层状态（右半边偏亮可能来自 `::after` 的键盘选中层，移开鼠标不会清掉它）。
     await page.mouse.move(0, 0)
     await frames(page, 30)
     await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-9plus-unhovered.png') })
-    const palette = groupStarPalette(starNumber)
-    const expected = await page.evaluate(normaliseColourInPage, palette.colour)
-    const expectedTitle = await page.evaluate(normaliseColourInPage, palette.title)
-    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expected)
+    const layers = await header.evaluate((el) => ({ keyboardSelected: el.getAttribute('data-keyboard-selected'), afterOpacity: getComputedStyle(el, '::after').opacity, surface: getComputedStyle(el).backgroundColor }))
+    writeFileSync(join(artifactDir(info), 'item5-header-layers-9plus.json'), JSON.stringify(layers, null, 1))
+    // 字面量：Gray(0.2f) = #333 = rgb(51 51 51)（官方 PanelGroupStarDifficulty.cs:152）；底色 = Darken(1f)，即减半；标题 = Content1（:159）。
+    // 不用产品的 groupStarPalette 算期望值：实现错了，测试会跟着错。
+    const expectedGrey = await page.evaluate(normaliseColourInPage, 'rgb(51 51 51)')
+    const expectedSurface = await page.evaluate(normaliseColourInPage, 'color-mix(in srgb, rgb(51 51 51) 50%, black)')
+    const expectedTitle = await page.evaluate(normaliseColourInPage, 'var(--ov-content1)')
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(expectedGrey)
+    await expect.poll(() => header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(expectedSurface)
     await expect.poll(() => header.getByTestId('group-header-title').evaluate((el) => getComputedStyle(el).color)).toBe(expectedTitle)
+    expect(errors).toEqual([])
+  })
+
+  test('按难度分组：6 星的组标题（未压缩的 diffcalc 夹具，DPR 2 截图，折角是 Background5）', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '340-six.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ '340-six.osu': diffcalcOsu() }, toneWav(4)) })
+    await expect(page.getByTestId('selected-star')).toBeVisible({ timeout: 20_000 })
+    await selectOption(page.getByTestId('group-select'), 'difficulty')
+    const header = page.getByTestId('group-header').first()
+    await expect(header).toBeVisible({ timeout: 20_000 })
+    // 前提：无 mod 星级 6.52，分组取整为 6（`(int)stars`）。6 星的折角取 Background5（官方 :158，< 7 星），它压在减半后的底色上，这一档最容易看不清。
+    expect(await header.getAttribute('data-group-key')).toBe('6')
+    await header.screenshot({ path: join(artifactDir(info), 'item5-difficulty-header-6star.png') })
+    const styles = await header.evaluate((el) => {
+      const chevron = el.querySelector('.ss-group-chevron')
+      return { chevron: chevron ? getComputedStyle(chevron).color : null, surface: getComputedStyle(el).backgroundColor, expanded: el.classList.contains('is-expanded') }
+    })
+    writeFileSync(join(artifactDir(info), 'item5-header-6star.json'), JSON.stringify(styles, null, 1))
     expect(errors).toEqual([])
   })
 })
