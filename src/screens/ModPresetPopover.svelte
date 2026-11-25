@@ -12,10 +12,14 @@
   import { setOverlayOpen } from '../shell/overlayGate.ts'
   import { t } from '../i18n/index.ts'
   import { ModsStrings } from '../i18n/strings/mods.ts'
+  import { linearEasingCss, outElastic } from '../design/officialEasing.ts'
   import ModPresetRows from './ModPresetRows.svelte'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { textInputSounds } from '../audio/ui/textInputSounds.ts'
+
+  // 340：斜切按钮松开时的 OutElastic 回弹（官方 `ShearedButton.cs:169`，1000 ms）。弹层挂在 `document.body` 下，读不到选歌页的 `--ss-elastic`，要自己给一份。
+  const ELASTIC = linearEasingCss(outElastic, 64)
 
   interface AnchorRect {
     readonly left: number
@@ -127,6 +131,7 @@
   style:left={placement ? `${placement.left}px` : '0'}
   style:top={placement ? `${placement.top}px` : '0'}
   style:--mp-u="{unit}px"
+  style:--mp-elastic={ELASTIC}
   role="dialog"
   tabindex="-1"
   aria-label={t(kind === 'add' ? ModsStrings.addPreset : ModsStrings.editPreset)}
@@ -241,6 +246,7 @@
     font-size: calc(var(--mp-u) * 18);
     font-weight: 600;
     cursor: pointer;
+    transition: transform 1000ms var(--mp-elastic);
   }
 
   .mp-button::before {
@@ -259,6 +265,12 @@
   .mp-button-blue { --mp-colour: var(--accent-text); }
 
   .mp-button:hover:not(:disabled)::before { filter: brightness(1.15); }
+
+  /* 斜切按钮按下回弹（官方 `ShearedButton.cs:161-170`）：按下 ScaleTo(0.9, 2000, OutQuint)；松开走基础规则的 1000 ms OutElastic。 */
+  .mp-button:not(:disabled):active {
+    transform: scale(0.9);
+    transition: transform 2000ms var(--ease-out-quint);
+  }
 
   .mp-button:disabled {
     cursor: not-allowed;

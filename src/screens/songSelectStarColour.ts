@@ -79,6 +79,31 @@ export function starColour(star: number): string {
   return starColourCss(starColourMix(star))
 }
 
+/** 官方 `OsuColour.Gray(0.2f)`（`OsuColour.cs:20`）：0.2 × 255 = 51，即 #333。 */
+const GROUP_STAR_GRAY = 'rgb(51 51 51)'
+
+/** 按难度分组的组标题配色（官方 `osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:150-159`；`starNumber` 是组的星数，即 `(int)stars`）。
+ *  · `colour`：边框、发光、强调色（`:152`、`:154`、`:157`）：9 星及以上用灰，否则 `ForStarDifficulty`（即 `starColour`）；
+ *  · `surface`：底色，`Darken(1f)`（`:156`），framework 的 Darken 是 RGB 减半，即 `color-mix(in srgb, … 50%, black)`；
+ *  · `icon`：折角图标（本仓的 `.ss-group-chevron` 对应官方 `iconContainer`，`:158`）：≥7 星用 Content1，否则 Background5；
+ *  · `title`：标题文字恒为 Content1（`:159`）。 */
+export interface GroupStarPalette {
+  readonly colour: string
+  readonly surface: string
+  readonly icon: string
+  readonly title: string
+}
+
+export function groupStarPalette(starNumber: number): GroupStarPalette {
+  const colour = starNumber >= 9 ? GROUP_STAR_GRAY : starColour(starNumber)
+  return {
+    colour,
+    surface: `color-mix(in srgb, ${colour} 50%, black)`,
+    icon: starNumber >= 7 ? 'var(--ov-content1)' : 'var(--ov-background5)',
+    title: 'var(--ov-content1)',
+  }
+}
+
 // ---- 独立答案（单测与 2b 的浏览器取色核对用）----
 
 export type Rgb = readonly [number, number, number]
