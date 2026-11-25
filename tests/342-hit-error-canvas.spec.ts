@@ -63,6 +63,14 @@ interface Sample {
   readonly cyDev: number
   readonly y: number
   readonly a: readonly number[]
+  /** 整条线：线中心上下各 (线粗 / 2 + 1) 个设备像素内所有行的 α 总和（α × 设备像素²）、这些行里的 α 峰值、行号范围、每行的 α 字节和。 */
+  readonly ink2: number
+  readonly peak2: number
+  /** 这些行里 0 < α < 峰值 的像素数（边界像素）与 α > 0 的像素数。 */
+  readonly nB: number
+  readonly nT: number
+  readonly top: number
+  readonly rowSums: readonly number[]
 }
 
 /**
@@ -74,7 +82,7 @@ function sampleLine(page: Page): Promise<Sample[]> {
   return page.evaluate(() => {
     type Meter = { side: string; drawnAtMs: number; cssWidth: number; cssHeight: number; lines: { id: number; startMs: number; centreYPx: number; y: number }[] }
     const meter = (): Meter | undefined => (window as unknown as { __owHitErrorLines?: () => Meter[] }).__owHitErrorLines?.().find((m) => m.side === 'left')
-    type Row = { age: number; o: number; ink: number; wDev: number; cw: number; row: number; cyDev: number; y: number; a: number[] }
+    type Row = { age: number; o: number; ink: number; wDev: number; cw: number; row: number; cyDev: number; y: number; a: number[]; ink2: number; peak2: number; nB: number; nT: number; top: number; rowSums: number[] }
     return new Promise<Row[]>((resolve) => {
       const out: Row[] = []
       const started = performance.now()
@@ -108,8 +116,31 @@ function sampleLine(page: Page): Promise<Sample[]> {
           if (a > peak) peak = a
           ink += a
         }
+        // 整条线：线粗 4 单位（`BarHitErrorMeter.cs:31`），列宽 14 单位（`:50`），所以线粗 = 列宽 × 4 / 14；上下各多读一行。
+        const cy = line.centreYPx * dpr
+        const half = ((m.cssWidth * 4) / 14) * dpr * 0.5
+        const top = Math.max(0, Math.floor(cy - half) - 1)
+        const bottom = Math.min(canvas.height, Math.ceil(cy + half) + 1)
+        const block = ctx.getImageData(0, top, canvas.width, bottom - top).data
+        let peak2 = 0
+        for (let k = 3; k < block.length; k += 4) if (block[k]! > peak2) peak2 = block[k]!
+        let ink2 = 0
+        let nB = 0
+        let nT = 0
+        const rowSums: number[] = []
+        for (let r = 0; r < bottom - top; r++) {
+          let sum = 0
+          for (let x = 0; x < canvas.width; x++) {
+            const b = block[(r * canvas.width + x) * 4 + 3]!
+            sum += b
+            if (b > 0) nT++
+            if (b > 0 && b < peak2) nB++
+          }
+          rowSums.push(sum)
+          ink2 += sum / 255
+        }
         const age = m.drawnAtMs - line.startMs
-        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr, cw: canvas.width, row, cyDev: line.centreYPx * dpr, y: line.y, a: bytes })
+        out.push({ age, o: peak, ink, wDev: m.cssWidth * dpr, cw: canvas.width, row, cyDev: cy, y: line.y, a: bytes, ink2, peak2, nB, nT, top, rowSums })
         if (age > 5300 || out.length > 2000) return resolve(out)
         requestAnimationFrame(frame)
       }
@@ -137,6 +168,19 @@ function officialOracle(ages: readonly number[]): { values: { s: number; o: numb
     return { s: 1 - p ** 5, o: 0.6 * (1 - p) }
   }
   return { values: ages.map(at) }
+}
+
+/**
+ * 一条线的面积（设备像素²），宽度是满宽的 `s` 倍。线粗 h = 列宽 × 4 / 14（`BarHitErrorMeter.cs:31`、`:50`）。
+ * official：官方的线是 `Circle`（`:454-457`），宽度靠 `ResizeWidthTo` 改 DrawSize，圆角半径 = min(宽, 高) / 2
+ * （`osu.Framework/Graphics/Containers/CircularContainer.cs:17`），所以两端始终是半圆：面积 = w·h − (4 − π)·ρ²，ρ = min(w, h) / 2。
+ * scaled：整条胶囊横向缩放 s 倍（两端是横向压扁的半椭圆）：面积 = s·(W·h − (4 − π)·(h/2)²)。只记录，用来分开几何与抗锯齿。
+ */
+function lineArea(s: number, wDev: number): { h: number; official: number; scaled: number } {
+  const h = (wDev * 4) / 14
+  const w = s * wDev
+  const rho = Math.min(w, h) / 2
+  return { h, official: s <= 0 ? 0 : w * h - (4 - Math.PI) * rho * rho, scaled: s <= 0 ? 0 : s * (wDev * h - (4 - Math.PI) * (h / 2) ** 2) }
 }
 
 /** 合成谱（mania 4K）：`times` 里每个时刻一个音符，`columns` 是对应的列（0 → D 键，1 → F 键）。 */
@@ -279,6 +323,7 @@ test.describe('曲线（DPR 2）', () => {
     // 逐点写下两种宽度估计：sRef = 墨迹 / (期望 α × 设备宽)（旧读法）；sPeak = 墨迹 / (读回的 α 峰值 × 设备宽)（断言用的）。
     const points = samples.map((x, i) => {
       const r = ref(i)
+      const g = lineArea(r.s, x.wDev)
       const sRef = r.o > 0 ? x.ink / (r.o * x.wDev) : null
       const sPeak = x.o > 0 ? x.ink / (x.o * x.wDev) : null
       return {
@@ -301,6 +346,16 @@ test.describe('曲线（DPR 2）', () => {
         cyDev: x.cyDev,
         y: x.y,
         a: x.a,
+        hDev: g.h,
+        areaOff: g.official,
+        areaProd: g.scaled,
+        ink2: x.ink2,
+        peak2: x.peak2,
+        nB: x.nB,
+        nT: x.nT,
+        top: x.top,
+        rowSums: x.rowSums,
+        areaMeas: x.peak2 > 0 ? (x.ink2 * 255) / x.peak2 : 0,
       }
     })
     mkdirSync(OUT, { recursive: true })
