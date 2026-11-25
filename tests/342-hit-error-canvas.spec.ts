@@ -30,12 +30,21 @@ const CURVE_TOL = 0.01
  * 墨迹的容差（α × 设备像素）。采样读的是整行（`getImageData(0, row, canvas.width, 1)`），画布宽是 ceil(设备宽) = 40 个像素（设备宽 39.375 时）。
  * 画布的 α 按 8 位取整，每个像素单侧最多差 1/255，40 个合计最多约 0.157；两端的圆角在那一行合计少约 0.04；合计约 0.2，取 0.2。
  * 实测（s ≈ 1、α > 0.05 的 77 点）：墨迹偏差均值 −0.046，负号 63 点、正号 14 点，最大 −0.12，在界内；α 读回的偏差均值 0，在 ±1/255 之内。
+ * 342 第二轮逐点读回（那一行的 α 字节）：机理与上面的估计不同。行内像素的 α 是同一个取整值，误差同号，合计最多 设备宽 × 0.5/255 ≈ 0.077；
+ * 两端像素的抗锯齿缺口随线中心的亚像素相位变（同一次运行里不变），10 次里在 −0.008 到 0.181 个像素之间，乘 α（≤ 0.6）最多约 0.11；合计上界约 0.19。
  * 这个容差仍能分出线形：线形（改前的线性实现）与官方曲线的墨迹偏差是 16.5，远大于 0.2。
  * 不用「宽度 = 墨迹 / α 峰值」去比 scaleX：α 小的时候（末段）峰值只有一两级，换算出来的宽度只能到一个设备像素，那是量具的精度，不是曲线的偏差。
  */
 const INK_TOL = 0.2
 /** 参与 scaleX 比较的点：参照的透明度至少这么大（量具精度所限，见 INK_TOL）。 */
 const STRONG_ALPHA = 0.2
+/*
+ * 宽度怎么读（342 第二轮诊断后改）：读回宽度 = 墨迹 / (读回的 α 峰值 × 设备宽)，即那一行被覆盖的像素数 / 满宽。
+ * 原来除的是期望 α（官方曲线的 o）。两者的关系是恒等式 dSRef = s·(o − ref.o)/ref.o + dSPeak·o/ref.o：
+ * 前一项是画布 α 的 8 位取整（|o − ref.o| ≤ 0.5/255，读回实测到 0.00196）被 1/ref.o 放大，ref.o 接近 0.2 时可到 s × 0.0098 ≈ 0.0083，与宽度无关；
+ * 它和行内两端的抗锯齿缺口（随线中心的亚像素相位在 −0.002 到 −0.005 之间，见 dSPeak）同号叠加时就超过 0.01。透明度本身仍由 dO 单独比。
+ * 改后的读数只剩端部缺口；注入已知的宽度偏差（scaleX × 0.985）能读回，见本票第二轮报告。
+ */
 /** 按键的按住时长（ms）：比相邻两次同一个键的间隔短，不叠住。 */
 const HOLD_MS = 15
 
@@ -264,9 +273,10 @@ test.describe('曲线（DPR 2）', () => {
     const dInk = Math.max(...samples.map((x, i) => Math.abs(x.ink - ref(i).s * ref(i).o * x.wDev)))
     const dO = Math.max(...samples.map((x, i) => Math.abs(x.o - ref(i).o)))
     const strong = samples.map((x, i) => ({ x, i })).filter(({ i }) => ref(i).o >= STRONG_ALPHA)
-    const dS = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (ref(i).o * x.wDev) - ref(i).s)))
-    // 诊断（342 第二轮）：逐点写下两种宽度估计。sRef = 墨迹 / (期望 α × 设备宽)（上面断言用的）；sPeak = 墨迹 / (读回的 α 峰值 × 设备宽)。
-    // 恒等式 dSRef = s·(o − ref.o)/ref.o + dSPeak·o/ref.o：前一项是 α 的 8 位取整被 1/ref.o 放大，与宽度无关。
+    // 宽度：墨迹除以读回的 α 峰值（见 STRONG_ALPHA 下的说明）；除以期望 α 的旧读法只记录、不断言。
+    const dS = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (x.o * x.wDev) - ref(i).s)))
+    const dSRefMax = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (ref(i).o * x.wDev) - ref(i).s)))
+    // 逐点写下两种宽度估计：sRef = 墨迹 / (期望 α × 设备宽)（旧读法）；sPeak = 墨迹 / (读回的 α 峰值 × 设备宽)（断言用的）。
     const points = samples.map((x, i) => {
       const r = ref(i)
       const sRef = r.o > 0 ? x.ink / (r.o * x.wDev) : null
@@ -293,17 +303,16 @@ test.describe('曲线（DPR 2）', () => {
         a: x.a,
       }
     })
-    const dSPeak = Math.max(...strong.map(({ x, i }) => Math.abs(x.ink / (x.o * x.wDev) - ref(i).s)))
     mkdirSync(OUT, { recursive: true })
     writeFileSync(
       join(OUT, `motion-curve-r${testInfo.repeatEachIndex}.json`),
-      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByPeak: dSPeak, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
+      JSON.stringify({ tol: CURVE_TOL, inkTol: INK_TOL, strongAlpha: STRONG_ALPHA, maxInkDiff: dInk, maxAlphaDiff: dO, maxScaleDiffStrong: dS, maxScaleDiffStrongByRefAlpha: dSRefMax, strongCount: strong.length, samples, oracle: oracle.values, oracleSource: 'BarHitErrorMeter.cs:472-483 (b11b274)' }),
     )
     writeFileSync(join(OUT, `motion-points-r${testInfo.repeatEachIndex}.json`), JSON.stringify(points))
     expect(dInk, `墨迹（α × scaleX × 设备宽）与官方曲线的最大偏差 ${dInk}（容差 ${INK_TOL}，8 位取整）`).toBeLessThan(INK_TOL)
     expect(dO, `透明度与官方曲线的最大偏差 ${dO}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
     expect(strong.length, 'α ≥ 0.2 的点应有足够多').toBeGreaterThan(50)
-    expect(dS, `宽度（scaleX，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}）`).toBeLessThan(CURVE_TOL)
+    expect(dS, `宽度（scaleX = 墨迹 / (α 峰值 × 设备宽)，α ≥ ${STRONG_ALPHA} 的点）的最大偏差 ${dS}（容差 ${CURVE_TOL}；旧读法除以期望 α 为 ${dSRefMax}）`).toBeLessThan(CURVE_TOL)
     expect(errors).toEqual([])
   })
 })
