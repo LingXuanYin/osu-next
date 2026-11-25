@@ -207,15 +207,27 @@ interface StarChange {
   readonly mods: string | null
 }
 
-/** 页内执行：每个 rAF 读一次详情楔形的星级目标（data-star-target）与显示文字；另用 MutationObserver 逐条记下 data-star-target 的每一次变化（同一帧里的多次也不合并）。函数必须自给自足。 */
+/**
+ * 页内执行：星级胶囊的显示值与目标逐条记。显示值用 MutationObserver 在 DOM 更新那一刻记（时刻 = 产品算出这个值的时刻，
+ * 与它的滚动时钟同一参照系）；不用 rAF 逐帧读：rAF 回调的先后让采样总是晚一帧，±1 帧的带会被这一帧吃掉。
+ * 目标（data-star-target）的每一次变化也逐条记（同一帧里的多次也不合并）。函数必须自给自足。
+ */
 function startStarSampler(): void {
   const samples: StarSample[] = []
   const changes: StarChange[] = []
   type Follower = { startedCount: { value: number }; cacheHitCount: { value: number }; droppedQueuedCount: { value: number }; mods: readonly string[] }
-  const state = { samples, changes, running: true, observer: null as MutationObserver | null }
+  const state = { samples, changes, running: true, observers: [] as MutationObserver[] }
   ;(window as unknown as { __ow340Star?: typeof state }).__ow340Star = state
   const follower = (window as unknown as { __ow43iStarFollower?: Follower }).__ow43iStarFollower
-  state.observer = new MutationObserver((records) => {
+  const sampleDisplay = (): void => {
+    const element = document.querySelector('[data-testid="selected-star"]')
+    const target = element?.getAttribute('data-star-target') ?? null
+    const value = element?.textContent?.trim() ?? null
+    const last = samples[samples.length - 1]
+    if (last && last.target === target && last.value === value) return
+    samples.push({ t: performance.now(), target, value })
+  }
+  const targetObserver = new MutationObserver((records) => {
     const now = performance.now()
     for (const record of records) {
       if (!(record.target instanceof Element) || !record.target.matches('[data-testid="selected-star"]')) continue
@@ -231,21 +243,20 @@ function startStarSampler(): void {
       })
     }
   })
-  state.observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-star-target'], attributeOldValue: true })
-  const tick = (): void => {
-    if (!state.running) return
-    const element = document.querySelector('[data-testid="selected-star"]')
-    samples.push({ t: performance.now(), target: element?.getAttribute('data-star-target') ?? null, value: element?.textContent?.trim() ?? null })
-    requestAnimationFrame(tick)
-  }
-  requestAnimationFrame(tick)
+  const displayObserver = new MutationObserver(() => {
+    if (state.running) sampleDisplay()
+  })
+  targetObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-star-target'], attributeOldValue: true })
+  displayObserver.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-star-target'] })
+  state.observers.push(targetObserver, displayObserver)
+  sampleDisplay()
 }
 
 function stopStarSampler(): { samples: StarSample[]; changes: StarChange[] } {
-  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; changes: StarChange[]; running: boolean; observer: MutationObserver | null } }).__ow340Star
+  const state = (window as unknown as { __ow340Star?: { samples: StarSample[]; changes: StarChange[]; running: boolean; observers: MutationObserver[] } }).__ow340Star
   if (!state) return { samples: [], changes: [] }
   state.running = false
-  state.observer?.disconnect()
+  for (const observer of state.observers) observer.disconnect()
   return { samples: state.samples, changes: state.changes }
 }
 
@@ -303,11 +314,42 @@ test('开关 DT：详情楔形的星级逐帧滚动，中间值符合 100 + 80×
     })
     .filter((s) => s.value < s.lo || s.value > s.hi)
   expect(off).toEqual([])
-  // 滚动结束（再过一帧）之后，显示的就是新目标。
-  const settled = rolling.filter((s) => s.t >= t0 + duration + 2 * STAR_FRAME_MS)
-  expect(settled.length).toBeGreaterThan(0)
-  expect(settled.filter((s) => Number(s.value) !== floor2(to))).toEqual([])
+  // 滚动结束之后显示的就是新目标：样本只在显示变化时记，所以最后一条就是终值。
+  expect(Number(samples.at(-1)!.value)).toBe(floor2(to))
   expect(errors).toEqual([])
+})
+
+test.describe('3 星级胶囊滚动中途（DPR 2 截图）', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('开关 DT：滚动到中段时截一张详情楔形的星级胶囊（看中间态）', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '340-dt.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ '340-dt.osu': diffcalcOsu() }, toneWav(4)) })
+    const star = page.getByTestId('selected-star')
+    await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).toMatch(/^\d/)
+    const from = Number(await star.getAttribute('data-star-target'))
+    await expect.poll(async () => parseFloat((await star.textContent()) ?? ''), { timeout: 20_000 }).toBe(floor2(from))
+    await toggleDt(page)
+    await expect.poll(() => star.getAttribute('data-star-target'), { timeout: 20_000 }).not.toBe(String(from))
+    const to = Number(await star.getAttribute('data-star-target'))
+    // 等显示走到中段再截：滚动总长约 100 + 80×Δ ms，中段只有几十毫秒，截图本身也要一点时间，前后各读一次显示值作记录。
+    await page.waitForFunction(
+      ({ lo, hi }) => {
+        const value = Number(document.querySelector('[data-testid="selected-star"]')?.textContent?.trim())
+        return value > lo && value < hi
+      },
+      { lo: floor2(from) + 0.5, hi: floor2(to) - 0.3 },
+      { polling: 'raf', timeout: 5_000 },
+    )
+    const before = (await star.textContent())?.trim() ?? ''
+    await star.screenshot({ path: join(artifactDir(info), 'item3-mid-roll-capsule.png') })
+    const after = (await star.textContent())?.trim() ?? ''
+    writeFileSync(join(artifactDir(info), 'item3-mid-roll-capsule.json'), JSON.stringify({ from, to, shownBefore: before, shownAfter: after }, null, 1))
+    expect(Number(before)).toBeGreaterThan(floor2(from))
+    expect(Number(before)).toBeLessThan(floor2(to))
+    expect(errors).toEqual([])
+  })
 })
 
 // ── 4：斜切按钮按下回弹（官方 ShearedButton.cs:161-170：按下 ScaleTo(0.9, 2000, OutQuint)，松开 ScaleTo(1, 1000, OutElastic)）
