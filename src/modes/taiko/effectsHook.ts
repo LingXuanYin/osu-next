@@ -25,6 +25,8 @@ export interface TaikoEffectsHitReading {
   /** 判定时刻（谱面毫秒）；未判定为 null。 */
   readonly judgedAtMs: number | null
   readonly hitType: 'centre' | 'rim'
+  /** 音符精灵的真实染色（`Sprite.tint`）：导入皮肤的旧贴图是 DON / KAT 的染色；内置 Argon 贴图烘好了颜色，是 0xffffff。 */
+  readonly tint: number
   readonly isStrong: boolean
 }
 

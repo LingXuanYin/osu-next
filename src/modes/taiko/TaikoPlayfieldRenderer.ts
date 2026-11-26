@@ -2433,6 +2433,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       widthPx: worldRect(v.sprite).right - worldRect(v.sprite).left,
       judgedAtMs,
       hitType: v.sprite.tint === KAT_TINT ? 'rim' : 'centre', // 读精灵真实的染色，不读状态里的类型
+      tint: v.sprite.tint,
       isStrong,
     })
     const hits: TaikoEffectsHitReading[] = []
