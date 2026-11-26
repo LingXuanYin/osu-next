@@ -5,7 +5,7 @@
 // 红提交的首访端到端里一次也没观察到它，所以它的字样与字号由静态用例守着（`src/boot/bootPrecompileLogoFace.test.mts`），这里不再观察它。
 //
 // 测量（只记录、不断言）：同一父元素下两种写法各量一次宽度，比值是字号重调的依据。
-// 截图（只写文件、不断言观感）：设了 `OW_ARTIFACT_DIR` 时写进 `347/`。DPR 4 拍主菜单字样与设置页「了解 su!webo」一行；
+// 测量与截图是取证用例，只在设了 `OW_347_SHOTS` 时跑（证据已入库，常规回归不跑）；写进 `OW_ARTIFACT_DIR` 的 `347/`。DPR 4 拍主菜单字样与设置页「了解 su!webo」一行；
 // CSS 像素拍片头前几帧（先是加载圈，之后是球与字样），3.6 s 与 4.8 s 另拍球心 480 CSS px 的 DPR 4 裁切；
 // 另拍 1920×1080、1024×768 的主菜单字样，以及英文界面的设置页一行。
 
@@ -53,6 +53,7 @@ test.describe('347 项目名 su!webo', () => {
   })
 
   test('测量：同一父元素下两种写法的字样宽与球径（只记录，不断言）', async ({ page }, testInfo) => {
+    test.skip(!process.env.OW_347_SHOTS, '取证用例：只在设了 OW_347_SHOTS 时跑')
     await gotoMainMenuInitial(page)
     const m = await page.evaluate(async () => {
       await document.fonts.ready
@@ -94,6 +95,7 @@ test.describe('347 项目名 su!webo', () => {
 })
 
 test.describe('347 截图（只写文件）', () => {
+  test.skip(!process.env.OW_347_SHOTS, '取证用例：只在设了 OW_347_SHOTS 时跑')
   test.use({ deviceScaleFactor: 4 })
 
   test('片头前几帧（CSS 像素）、主菜单字样（DPR 4）、设置页「了解 su!webo」一行（DPR 4）', async ({ page }, testInfo) => {
@@ -115,6 +117,7 @@ test.describe('347 截图（只写文件）', () => {
 })
 
 test.describe('347 截图：视口与英文（只写文件）', () => {
+  test.skip(!process.env.OW_347_SHOTS, '取证用例：只在设了 OW_347_SHOTS 时跑')
   for (const [width, height] of [[1920, 1080], [1024, 768]] as const) {
     test.describe(`视口 ${width}×${height}`, () => {
       test.use({ viewport: { width, height }, deviceScaleFactor: 4 })
