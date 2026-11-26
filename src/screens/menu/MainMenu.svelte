@@ -65,6 +65,7 @@
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
+  import MenuUnofficialNotice from './MenuUnofficialNotice.svelte'
   import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
   // 05e：logo 是全站唯一的共享层（`../sharedLogo/SharedLogo.svelte`），本屏只登记占位（按钮行里的 `LogoFacade`）并接收它每帧的尺寸。
   import { claimSharedLogo, focusSharedLogo } from '../sharedLogo/logoLayerHost.ts'
@@ -397,6 +398,10 @@
     // `App.svelte` 该处头注释）。
     if (overlayOpen) return
     if (isEditableEventTarget(e.target, e)) return
+    // 348：常驻说明里的链接（`MenuUnofficialNotice.svelte`）上的 Enter 归链接：浏览器把它翻译成点击。与按钮同理（见 `shell/screenKeyScope.ts`，
+    // 按钮自己处理的 Enter、空格交给按钮）。不在这里放行的话，Initial 态的展开会先 `preventDefault` 掉它，链接打不开，菜单反而展开。
+    // 只放 Enter：`<a>` 不响应空格，空格照旧走主菜单的热键。
+    if (e.target instanceof HTMLAnchorElement && e.key === 'Enter') return
     if (e.key === 'Escape') {
       // 118：点唱机浮层改为常驻挂载（收起动画要走完），它的 window 监听器注册得比主菜单早，先收到 Esc、关掉浮层并 `preventDefault()`；
       // 到这里 `overlayOpen` 已经是 false。官方 Back 只被浮层吃掉一次（`OsuFocusedOverlayContainer.OnPressed` 返回 true），所以已被处理过的 Esc 不再收菜单。
@@ -1026,6 +1031,8 @@
   </div>
 
   <MenuTipDisplay />
+  <!-- 348：常驻的非官方说明（底边正中、提示卡正下方）。排在按钮行之后，点得到链接；见组件头注释。 -->
+  <MenuUnofficialNotice />
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
        （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
