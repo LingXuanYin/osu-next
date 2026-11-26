@@ -19,14 +19,14 @@
 </p>
 
 <style>
-  /* 位置：左下一角。底部居中是提示卡（下沿在底边以上 24u），右下角是 FPS 计数器（官方也在右下角），左下角默认状态下空着。
-   * 竖直方向把行框压在 6u 到 22u 之间，不压到提示卡的下沿。字号 12u：照本屏的单位换算，与 `--font-size-caption2`（12px）同一档。
-   * 平时半透明（0.5），悬停或键盘聚焦到链接时到不透明。链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。 */
+  /* 位置：左下一角。底部居中是提示卡（宽 620u，居中，左缘在 50% − 310u；下沿在底边以上 24u），右下角是 FPS 计数器（官方也在右下角），
+   * 左下角默认状态下空着。宽度止于提示卡左缘之前 15u（`50% − 340u`），窄的时候说明折行，不伸到提示卡下面。字号 12u：照本屏的单位换算，
+   * 与 `--font-size-caption2`（12px）同一档。平时半透明（0.5），悬停或键盘聚焦到链接时到不透明。链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。 */
   .mm-notice {
     position: absolute;
     left: calc(var(--u) * 15);
-    bottom: calc(var(--u) * 6);
-    max-width: calc(100% - var(--u) * 30);
+    bottom: calc(var(--u) * 10);
+    max-width: calc(50% - var(--u) * 340);
     margin: 0;
     font-size: calc(var(--u) * 12);
     line-height: calc(var(--u) * 16);
@@ -44,5 +44,6 @@
     color: var(--accent-text);
     text-decoration: underline;
     text-underline-offset: 0.15em;
+    white-space: nowrap;
   }
 </style>
