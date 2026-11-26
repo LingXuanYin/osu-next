@@ -137,6 +137,110 @@ test('悬停：平时半透明，悬停到不透明', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('退场：说明跟着菜单淡出，与提示卡逐帧同步（不拖尾）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoMenu(page)
+  await expect(page.getByTestId('menu-tip')).toBeVisible()
+  await page.getByTestId('menu-logo').click()
+  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
+  await page.waitForTimeout(800) // 按钮展开（150 ms 延迟 + 300 ms 淡入）走完，退场前的状态稳定。
+
+  // 说明的有效不透明度 = 外层 × 里层（里层是平时的半透明；没有里层就只看外层）。提示卡的不透明度是退场时整组底部元素的 alpha。
+  const rest = await page.evaluate(() => {
+    const n = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice"]')
+    const b = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice-body"]')
+    const t = document.querySelector<HTMLElement>('.mm-tip')
+    if (!n || !t) return null
+    return [Number(getComputedStyle(n).opacity) * (b ? Number(getComputedStyle(b).opacity) : 1), Number(getComputedStyle(t).opacity)] as const
+  })
+  expect(rest, '退场前说明与提示卡都在').not.toBeNull()
+  if (!rest) return
+  expect(rest[1], '退场前提示卡不透明度为 1').toBeCloseTo(1, 3)
+
+  // 退场期间每帧采样（rAF）。元素脱离文档（主菜单卸载）就停。
+  const sampling = page.evaluate(
+    () =>
+      new Promise<Array<readonly [number, number]>>((resolve) => {
+        const out: Array<readonly [number, number]> = []
+        const t0 = performance.now()
+        const step = (): void => {
+          const n = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice"]')
+          const b = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice-body"]')
+          const t = document.querySelector<HTMLElement>('.mm-tip')
+          if (!n || !t || !n.isConnected || !t.isConnected) return resolve(out)
+          out.push([Number(getComputedStyle(n).opacity) * (b ? Number(getComputedStyle(b).opacity) : 1), Number(getComputedStyle(t).opacity)])
+          if (performance.now() - t0 < 1200) requestAnimationFrame(step)
+          else resolve(out)
+        }
+        requestAnimationFrame(step)
+      }),
+  )
+  await page.getByTestId('menu-button-play').click()
+  const samples = await sampling
+
+  const fading = samples.filter(([, t]) => t < 0.999)
+  expect(fading.length, '采样窗口里提示卡确实在淡出').toBeGreaterThan(5)
+  const worst = Math.max(...samples.map(([n, t]) => Math.abs(n - rest[0] * t)))
+  expect(worst, `每帧说明的有效不透明度 = 平时的 ${rest[0].toFixed(2)} × 提示卡的不透明度（误差 ≤ 0.02）`).toBeLessThanOrEqual(0.02)
+
+  expect(errors).toEqual([])
+})
+
+for (const c of CASES) {
+  test.describe(`四语几何 ${c.locale}`, () => {
+    test.use({ locale: c.locale })
+
+    for (const vp of [
+      { width: 1280, height: 720 },
+      { width: 1920, height: 1080 },
+    ]) {
+      test(`说明一行、在视口内、不压提示卡与 logo（${vp.width}×${vp.height}）`, async ({ page }) => {
+        const errors = collectPageErrors(page)
+        await page.setViewportSize(vp)
+        await gotoMenu(page)
+        await expect(page.getByTestId('menu-tip')).toBeVisible()
+        const notice = page.getByTestId('menu-unofficial-notice')
+        await expect(notice).toBeVisible()
+
+        const box = await notice.boundingBox()
+        expect(box, '说明有几何').not.toBeNull()
+        if (!box) return
+        const lineHeight = Number.parseFloat(await notice.evaluate((el) => getComputedStyle(el).lineHeight))
+        expect(box.x, '整句在视口内（左）').toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, '整句在视口内（右）').toBeLessThanOrEqual(vp.width)
+        expect(box.y + box.height, '整句在视口内（下）').toBeLessThanOrEqual(vp.height)
+        expect(box.height, '一行（行框不超过 1.5 行高）').toBeLessThanOrEqual(lineHeight * 1.5)
+
+        const tip = await boxOf(page, 'menu-tip')
+        const logo = await boxOf(page, 'menu-logo')
+        if (tip) expect(overlaps(box, tip), '说明不压提示卡').toBe(false)
+        if (logo) expect(overlaps(box, logo), '说明不压 logo').toBe(false)
+
+        expect(errors).toEqual([])
+      })
+    }
+  })
+}
+
+test.describe('英文界面的截图', () => {
+  test.use({ locale: 'en-US' })
+
+  test('视觉：英文整句一行（1280×720，初始态与悬停态）', async ({ page }, info) => {
+    const errors = collectPageErrors(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await gotoMenu(page)
+    await expect(page.getByTestId('menu-tip')).toBeVisible()
+    await page.waitForTimeout(1700)
+    const dir = artifactDir(info)
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: join(dir, 'en-US-1280x720-initial.png') })
+    await page.getByTestId('menu-unofficial-notice').hover()
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: join(dir, 'en-US-1280x720-hover.png') })
+    expect(errors).toEqual([])
+  })
+})
+
 for (const vp of [
   { width: 1280, height: 720 },
   { width: 1920, height: 1080 },
