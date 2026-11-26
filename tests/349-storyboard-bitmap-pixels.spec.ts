@@ -73,7 +73,7 @@ test('349 ImageBitmap 路径与旧 <img> 路径的像素逐字节一致；反例
     const jpegBlob = await j.convertToBlob({ type: 'image/jpeg', quality: 0.9 })
     // display-p3 画布导出的 PNG（半透明的饱和色）。
     const p = new OffscreenCanvas(W, H)
-    const pg = p.getContext('2d', { colorSpace: 'display-p3' } as CanvasRenderingContextSettings) as OffscreenCanvasRenderingContext2D
+    const pg = p.getContext('2d', { colorSpace: 'display-p3' } as CanvasRenderingContext2DSettings) as OffscreenCanvasRenderingContext2D
     pg.fillStyle = 'color(display-p3 1 0.1 0.05 / 0.6)'
     pg.fillRect(0, 0, W / 2, H)
     pg.fillStyle = 'color(display-p3 0.1 0.9 0.2 / 0.4)'
