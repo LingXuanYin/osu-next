@@ -58,12 +58,13 @@
   let drawnAt = 0
   let hasInk = false
   const look: LineLook = { scaleX: 0, alpha: 0 }
-  // 判定色是 app.css 的静态令牌（`--judgement-*`，运行中不变）：每个令牌读一次。读样式会在帧里触发样式计算，所以命中帧里不读：尺寸回调（挂载后的第一次回调，以及之后每次尺寸变化）清掉缓存，并在那次回调里把全部令牌预读一遍。
+  // 判定色是 app.css 的静态令牌（`--judgement-*`，运行中不变，与尺寸无关）：每个实例每个令牌读一次。读样式会在帧里触发样式计算，所以命中帧里不读：挂载后的第一次尺寸回调里把全部令牌预读一遍；之后的尺寸变化不清缓存、不重读（重读会在布局变化的那一帧里多一次样式计算）。
   // 令牌读不到（空串）时不缓存，回落到固定的白色：`fillStyle = ''` 是无效值，画布会沿用上一条线的颜色。
   const FALLBACK_COLOUR = '#ffffff'
   const colours = new Map<string, string>()
-  // 判定档映射到的令牌名（去重）：尺寸回调里一次读全，命中帧里就没有缺失的令牌要读。
+  // 判定档映射到的令牌名（去重）：挂载后第一次尺寸回调里一次读全，命中帧里就没有要读的令牌。
   const JUDGEMENT_TOKENS = [...new Set(Object.values(HitResult).map((r) => judgementColourVar(r)))]
+  let warmed = false
   function warmColours(el: Element): void {
     for (const name of JUDGEMENT_TOKENS) colourOf(el, name)
   }
@@ -153,8 +154,10 @@
       const dev = entry.devicePixelContentBoxSize?.[0]
       devW = dev?.inlineSize
       devH = dev?.blockSize
-      colours.clear()
-      warmColours(c)
+      if (!warmed) {
+        warmed = true
+        warmColours(c)
+      }
       kick()
     })
     // 只观察 `device-pixel-content-box`：回调只在设备像素盒变了时到（含位置的亚像素变化让取整不同）。内容盒变化不足一个设备像素时不会来回调，
