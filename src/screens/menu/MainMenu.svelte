@@ -398,6 +398,10 @@
     // `App.svelte` 该处头注释）。
     if (overlayOpen) return
     if (isEditableEventTarget(e.target, e)) return
+    // 348：常驻说明里的链接（`MenuUnofficialNotice.svelte`）上的 Enter 归链接：浏览器把它翻译成点击。与按钮同理（见 `shell/screenKeyScope.ts`，
+    // 按钮自己处理的 Enter、空格交给按钮）。不在这里放行的话，Initial 态的展开会先 `preventDefault` 掉它，链接打不开，菜单反而展开。
+    // 只放 Enter：`<a>` 不响应空格，空格照旧走主菜单的热键。
+    if (e.target instanceof HTMLAnchorElement && e.key === 'Enter') return
     if (e.key === 'Escape') {
       // 118：点唱机浮层改为常驻挂载（收起动画要走完），它的 window 监听器注册得比主菜单早，先收到 Esc、关掉浮层并 `preventDefault()`；
       // 到这里 `overlayOpen` 已经是 false。官方 Back 只被浮层吃掉一次（`OsuFocusedOverlayContainer.OnPressed` 返回 true），所以已被处理过的 Esc 不再收菜单。
