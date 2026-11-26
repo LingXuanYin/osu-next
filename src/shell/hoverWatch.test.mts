@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, confinedToHitInert, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
+import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, confinedToHitInert, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideHiddenContent, isInsideMarkedHitInert, memoStyleOf, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -161,13 +161,15 @@ class FakeNode {
   readonly name: string
   pointerEvents: string
   position: string
+  contentVisibility: string
   marked: boolean
   parentElement: FakeNode | null
   readonly children: FakeNode[]
-  constructor(name: string, style: { pointerEvents?: string; position?: string; marked?: boolean } = {}) {
+  constructor(name: string, style: { pointerEvents?: string; position?: string; contentVisibility?: string; marked?: boolean } = {}) {
     this.name = name
     this.pointerEvents = style.pointerEvents ?? 'auto'
     this.position = style.position ?? 'static'
+    this.contentVisibility = style.contentVisibility ?? 'visible'
     this.marked = style.marked === true
     this.parentElement = null
     this.children = []
@@ -205,7 +207,7 @@ function countingStyleOf(reads: Map<FakeNode, number>): StyleOf {
   return (el: Element) => {
     const n = el as unknown as FakeNode
     reads.set(n, (reads.get(n) ?? 0) + 1)
-    return { pointerEvents: n.pointerEvents, position: n.position }
+    return { pointerEvents: n.pointerEvents, position: n.position, contentVisibility: n.contentVisibility }
   }
 }
 
@@ -405,4 +407,30 @@ test('350：标记根的子树不扫，根自己的样式照读', () => {
 test('350：标记根自己变成可点（pointer-events:auto）：不算受限，照报', () => {
   const hud = new FakeNode('hud-root', { position: 'absolute', pointerEvents: 'auto', marked: true })
   assert.equal(confinedToHitInert(hud as unknown as Element, countingStyleOf(new Map())), false)
+})
+
+// 350：content-visibility: hidden 的里面不渲染（App 设置抽屉收起后用的就是这个，206）：严格的后代算在里面；根自己的框还在，不算（除非 includeSelf）。
+test('350：content-visibility: hidden 的里面不渲染：严格的后代算在里面，根自己不算（includeSelf 时算）', () => {
+  const drawer = new FakeNode('drawer', { position: 'fixed', contentVisibility: 'hidden' })
+  const button = drawer.append(new FakeNode('button'))
+  const label = button.append(new FakeNode('label'))
+  const sty = countingStyleOf(new Map())
+  assert.equal(isInsideHiddenContent(label as unknown as Element, sty), true)
+  assert.equal(isInsideHiddenContent(button as unknown as Element, sty), true)
+  assert.equal(isInsideHiddenContent(drawer as unknown as Element, sty), false, '根自己的框还在：它自己的变化照报')
+  assert.equal(isInsideHiddenContent(drawer as unknown as Element, sty, true), true, '子节点的增删：父元素隐藏时就不渲染')
+  assert.equal(isInsideHiddenContent(new FakeNode('shown') as unknown as Element, sty), false)
+})
+
+// 350：一批记录共用的样式读取：同一个元素在一批里只读一次（同一帧里的变化不重复读同一个祖先）。
+test('350：一批记录共用的样式读取：同一个元素只读一次', () => {
+  const a = new FakeNode('a')
+  const b = a.append(new FakeNode('b'))
+  const reads = new Map<FakeNode, number>()
+  const memo = memoStyleOf(countingStyleOf(reads))
+  memo(a as unknown as Element)
+  memo(a as unknown as Element)
+  memo(b as unknown as Element)
+  assert.equal(reads.get(a), 1)
+  assert.equal(reads.get(b), 1)
 })
