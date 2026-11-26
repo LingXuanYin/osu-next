@@ -451,7 +451,7 @@ test.describe('123 设置抽屉', () => {
   test.describe('K E-12 页头（英文）', () => {
     test.use({ locale: 'en-US' })
 
-    test('M 英文副标题一行：换成 Suwebo 后页头仍是一行副标题（官方 SettingsHeader.cs:27-36，说明占满页头宽度）', async ({ page }) => {
+    test('M 英文副标题一行：换成 su!webo 后页头仍是一行副标题（官方 SettingsHeader.cs:27-36，说明占满页头宽度）', async ({ page }) => {
       await gotoSongSelect(page)
       await openFromToolbar(page)
       await settled(page)
