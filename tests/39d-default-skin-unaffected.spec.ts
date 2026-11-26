@@ -39,29 +39,13 @@ import { buildMapOsz, readVis } from './helpers/skin39j'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
-import { TINT_BASE, hsl, type RgbColour } from '../src/skin/colours.ts'
 import { buildPng } from './helpers/pngTools'
-import { decodePng, scanHorizontalRun, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
+import { decodePng, scanHorizontalSpan,scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 
 // 50h：本文件逐像素读游玩画布（命中圈 / 鼓点的扫描线、taiko 带状区域对照入库基线）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
 // （`OsuScreenStack.cs:66-67`、`Player.cs:69`），基线是在无视差时截的，阶跃边缘会挪。开机即关视差（理由见 `parallaxOffAtBoot`）；不放宽容差。
 test.use({ storageState: parallaxOffAtBoot })
-
-/** 与 `tests/39b-imported-skin-gameplay.spec.ts` 同一套「HSL 字符串 → RGB」/「Pixi tint 相乘」
- *  手写实现，独立复制（那份不在本票文件所有权内）。 */
-function parseHslTriplet(hslString: string): { h: number; s: number; l: number } {
-  const m = hslString.match(/hsl\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)/)
-  if (!m) throw new Error(`无法解析 hsl 字符串：${hslString}`)
-  return { h: Number(m[1]), s: Number(m[2]), l: Number(m[3]) }
-}
-function multiplyTint(base: RgbColour, tint: RgbColour): RgbColour {
-  return {
-    r: Math.round((base.r * tint.r) / 255),
-    g: Math.round((base.g * tint.g) / 255),
-    b: Math.round((base.b * tint.b) / 255),
-  }
-}
 
 async function importOszAndStart(page: Page, osz: Buffer, fixtureName: string): Promise<void> {
   await expect(page.getByTestId('song-select')).toBeVisible()
@@ -184,35 +168,33 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
   const decoded = decodePng(png)
 
   // 18e（D230）改写——原值 `layout.barHeight * 0.5` → 新值 `layout.barHeight * 0.475`。理由：官方 `TaikoHitObject.DEFAULT_SIZE = 0.475f`（`TaikoHitObject.cs:17`）× playfield 高；
-  // 此前的 0.5 比官方大约 5%（D230）。本用例判的性质不变：未导入皮肤时 taiko 走「纯几何」路径、不读贴图自身尺寸（容差 4 px、颜色判据、圆形角点反证原样保留）。
+  // 此前的 0.5 比官方大约 5%（D230）。339 改写颜色判据（见下）；本用例判的性质不变：未导入皮肤时 taiko 走「纯几何」路径、不读贴图自身尺寸（容差 4 px、圆形角点反证原样保留）。
   const expectedDiameter = layout.barHeight * 0.475
 
   // 「与背景不同」这种宽判据会连带扫进左侧静态鼓面控件图（`TaikoPlayfieldRenderer.ts` 的
   // `drumBody`/`drumRim`/`drumCentre`，同样满足"与背景不同"，与鼓点游程连成一片，云端实测过测出
-  // 近两倍的直径，见 `.tmp/39d-fix-r1.md`）——改成跟非默认皮肤那份 taiko spec 同一手法，比对
-  // 默认贴图外圈的精确颜色（`taikoDon()` 用 `TINT_BASE[1]` 填外圈，乘固定染色常量 `DON_TINT`，
-  // 见 `TaikoPlayfieldRenderer.ts:84`；静态鼓面控件图是另一套不吃这个 tint 的中性色，不会误命中）。
-  // `taikoDon()` 是同心两层（外圈 `TINT_BASE[1]`、内圈 `TINT_BASE[3]`，`src/skin/svg/taikoTextures.ts`）
-  // ——横向扫描线会穿过"外圈色-内圈色-外圈色"三段，只认外圈色会被内圈切成两段，两色求并集才是
-  // 连续的完整直径。
-  const donOuterHsl = parseHslTriplet(TINT_BASE[1])
-  const donOuterRgb = multiplyTint(hsl(donOuterHsl.h, donOuterHsl.s, donOuterHsl.l), { r: 0xe0, g: 0x33, b: 0x4d })
-  const donInnerHsl = parseHslTriplet(TINT_BASE[3])
-  const donInnerRgb = multiplyTint(hsl(donInnerHsl.h, donInnerHsl.s, donInnerHsl.l), { r: 0xe0, g: 0x33, b: 0x4d })
-  const isDonColour = (p: [number, number, number, number]) => {
-    const outer = Math.abs(p[0] - donOuterRgb.r) < 12 && Math.abs(p[1] - donOuterRgb.g) < 12 && Math.abs(p[2] - donOuterRgb.b) < 12 && p[3] > 200
-    const inner = Math.abs(p[0] - donInnerRgb.r) < 12 && Math.abs(p[1] - donInnerRgb.g) < 12 && Math.abs(p[2] - donInnerRgb.b) < 12 && p[3] > 200
-    return outer || inner
-  }
+  // 近两倍的直径，见 `.tmp/39d-fix-r1.md`）——所以不用宽判据，只认咚的颜色。
+  // 339 起内置咚是 Argon 贴图（`taikoArgonDon()`）：外环是 accent 竖直渐变 (241,0,0)→(167,0,0)；外圈的半透明带是它 × 0.5 alpha 叠在黑底上；圆心是黑底与白色 V 形。
+  // 旧的「精确颜色」判据（乘 `DON_TINT` 后的两个灰阶色）不再命中，改成「红占主导」：贴图里的红段都满足，黑底、白色 V 形、灰色静态鼓面、轨道条都不满足。
+  // 直径取第一个与最后一个红色像素的外缘，不要求中间连续（圆心是暗的，连续段只到外环为止）。这一局只有一个物件（2000 ms），扫描窗内没有别的红色物件。
+  const isDonColour = (p: [number, number, number, number]) => p[0] - p[1] > 60 && p[0] - p[2] > 60 && p[3] > 200
 
   const centreX = Math.round(box.left + layout.hitTargetX)
   const centreY = Math.round(box.top + layout.barTop + layout.barHeight / 2)
   const scanMargin = Math.max(40, expectedDiameter)
   const xStart = Math.max(0, Math.round(centreX - scanMargin))
   const xEnd = Math.min(decoded.width - 1, Math.round(centreX + scanMargin))
-  const run = scanHorizontalRun(decoded, centreY, xStart, xEnd, isDonColour)
+  let firstX = -1
+  let lastX = -1
+  for (let x = xStart; x <= xEnd; x++) {
+    if (isDonColour(decoded.getPixel(x, centreY))) {
+      if (firstX < 0) firstX = x
+      lastX = x
+    }
+  }
+  const run = firstX < 0 ? null : { start: firstX, end: lastX }
 
-  expect(run, `y=${centreY} 一整行应扫到默认鼓点外圈颜色 ${JSON.stringify(donOuterRgb)} 的连续游程，实际没扫到`).not.toBeNull()
+  expect(run, `y=${centreY} 一整行应扫到红色的咚（Argon 外环），实际没扫到`).not.toBeNull()
   const actualDiameter = run!.end - run!.start + 1
   const tolerancePx = 4
   expect(
@@ -249,6 +231,10 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
  * 185 重截（同一台机器、`--gpu`）：关 MSAA 后剩余的阶梯边也改成自带抗锯齿：鼓卷胶囊（圆角矩形图元）、首 tick 圆（图元）与 V 形 tick、摇铃中心星号（白色字形贴图，带 mipmap）、中缝外圈段（圆与矩形的交图元），鼓面右半不再转 π。
  * 重截前不带 `OW_39D_RECAPTURE` 跑的读数（`--gpu`，T=16 / K=100 不变）：t=1500 为 0 个超出（最大差 6，判定圈与小节线没动）；t=2450 为 263 个、t=4500 为 2896 个、t=7300 为 189 个，
  * 超出点包围盒分别落在鼓卷首 tick 圆 / 胶囊头、鼓卷胶囊上下缘与 V 形 tick、摇铃星号上，目视逐帧对过（基线是阶梯边，新图是抗锯齿边），没有元素位置或颜色的差。
+ *
+ * 339 重截（远端 RTX 4090 的门禁截图；本机不跑浏览器，所以这次没有本机 `--gpu` 的对照读数）：内置咚换成 Argon 贴图（`taikoArgonDon()`）。
+ * t=1500 与 t=2450 的超出点（T=16 下分别 12499 / 12614 个）集中在两个音符的圆盘上（don 与 kat，各约 6.2k 像素；目视两张图，除音符外看不出差别），这两张基线换成远端这次截的图。
+ * t=4500 与 t=7300 的超出分别只有 5 / 8 个像素（K=100），基线未动。
  *
  * T / K 的取值依据（同一份基线，三种环境各跑 5 次的读数；证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins7/78-*`）：
  *  - 本机 `--gpu`：与基线逐字节相同，每个像素差 0；重截出来的 PNG 与入库的逐字节相同。

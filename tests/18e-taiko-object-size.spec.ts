@@ -193,9 +193,24 @@ function scanCol(d: Decoded, stage: Stage, x: number, y0: number, y1: number, is
   const run = scanVerticalRun(d, sx(stage, x), Math.max(0, sy(stage, y0)), Math.min(d.height - 1, sy(stage, y1)), isColour)
   return run ? { start: cy(stage, run.start), end: cy(stage, run.end + 1) } : null
 }
+/** 竖直方向的外缘：第一个与最后一个命中像素之间不要求连续（339 起内置咚的圆心是暗的，连续段只到外环为止）。结束边与 `scanCol` 一样是最后一个像素的下边界。 */
+function scanColOuterEdges(d: Decoded, stage: Stage, x: number, y0: number, y1: number, isColour: (p: Rgba) => boolean): { start: number; end: number } | null {
+  const px = sx(stage, x)
+  const lo = Math.max(0, sy(stage, y0))
+  const hi = Math.min(d.height - 1, sy(stage, y1))
+  let first = -1
+  let last = -1
+  for (let y = lo; y <= hi; y++) {
+    if (isColour(d.getPixel(px, y))) {
+      if (first < 0) first = y
+      last = y
+    }
+  }
+  return first < 0 ? null : { start: cy(stage, first), end: cy(stage, last + 1) }
+}
 
 /**
- * 「咚」色：内置 `taikoDon()` 外圈是灰 hsl(0,0%,88%)、内圈 hsl(0,0%,50%)，渲染器乘 `DON_TINT 0xe0334d`（224,51,77）→ 外圈约 (197,45,67)、内圈约 (112,26,38)。
+ * 「咚」色：内置 Argon 咚（`taikoArgonDon()`，339）的外环是 accent 竖直渐变 (241,0,0)→(167,0,0)，外圈半透明带约 (104,2,3)；导入皮肤的旧咚（`taikoDon()` 乘 `DON_TINT 0xe0334d`）是 (197,45,67) 与 (112,26,38)。
  * 判据只看通道领先（乘 tint 不改变通道之间的先后）：R 领先 G 与 B。轨道条 (19,19,27)、判定圈的白色加色叠层与短条、鼓面（左侧，不在扫描范围）都不满足。
  */
 const isDonColour = (p: Rgba): boolean => p[0] > p[1] + 50 && p[0] > p[2] + 40 && p[3] > 200
@@ -282,16 +297,17 @@ VIEWPORTS.forEach((vp, idx) => {
     expect.soft(Math.abs(cxOf(target.outer) - hitX) + Math.abs(cyOf(target.outer) - centreY), `判定圈圆心 (${cxOf(target.outer)}, ${cyOf(target.outer)})，应为判定线 × 轨道中线 (${hitX}, ${centreY})`).toBeLessThanOrEqual(GEOMETRY_TOL_PX)
     expect.soft(Math.abs(wOf(circle!.base) - wOf(target.outer)), '同帧：打击音符边长 = 判定圈外圈直径（音符正好嵌在圈里）').toBeLessThanOrEqual(GEOMETRY_TOL_PX)
 
-    // ---- 像素：咚的外圈沿竖直中线扫，长度 = 贴图外圈占比 124/128（`taikoDon()` 的圆半径 c − 2）× 边长 ----
+    // ---- 像素：咚的外缘沿竖直中线量，等于边长。339 起内置咚是 Argon 贴图：外环铺满整个边长，没有旧贴图的 124/128 留白（`taikoDon()` 的圆半径 c − 2）。
+    //      圆心是暗的、中间有白色 V 形，所以取第一个与最后一个咚色像素的外缘（`scanColOuterEdges`），不取第一段连续的咚色（那段只到顶部外环为止）。 ----
     const decoded = await shot(page, testInfo, `hit-${vp.width}x${vp.height}`)
     rec.hitPixelSamples = { centre: pxAt(decoded, stage, hitX, centreY) }
-    const column = scanCol(decoded, stage, hitX, centreY - side, centreY + side, isDonColour)
+    const column = scanColOuterEdges(decoded, stage, hitX, centreY - side, centreY + side, isDonColour)
     expect(column, `x=${hitX} 沿竖直中线应扫到咚的颜色`).not.toBeNull()
     rec.hitColumn = column
     const measured = column!.end - column!.start
-    const wantNew = (124 / 128) * side
-    const wantOld = (124 / 128) * bar * 0.5
-    expect(Math.abs(measured - wantNew), `像素：咚的竖直跨度 ${measured}，应为 124/128 × ${side} = ${wantNew}（修前 ${wantOld}）`).toBeLessThanOrEqual(PIXEL_TOL_PX)
+    const wantNew = side
+    const wantOld = (124 / 128) * side
+    expect(Math.abs(measured - wantNew), `像素：咚的竖直外缘跨度 ${measured}，应为边长 ${side}（旧贴图留白的 124/128 × 边长 = ${wantOld}）`).toBeLessThanOrEqual(PIXEL_TOL_PX)
     expect(Math.abs(measured - wantNew), `像素：跨度 ${measured} 应更接近新值 ${wantNew} 而不是旧值 ${wantOld}`).toBeLessThan(Math.abs(measured - wantOld))
 
     // ---- 鼓卷（物件时刻）----
