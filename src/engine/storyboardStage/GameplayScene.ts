@@ -21,8 +21,9 @@
 // 再销毁它们共用的纹理缓存，再销毁背景（含背景图纹理），再销毁失败演出的黑块与遮罩，最后销毁 `contentRoot`
 // （它的子节点此时已经都被销毁或摘掉，`destroy()` 默认不销毁子节点）。
 
-import { Container, Graphics } from 'pixi.js'
+import { Container, Graphics, type TextureSource } from 'pixi.js'
 import { Backdrop, type BackdropRenderer, type BackdropTargets } from '../backdrop/Backdrop.ts'
+import { TextureUploadQueue, type TextureUploadSink } from '../backdrop/textureUploadQueue.ts'
 import { BACKDROP_SET_VISUAL_HOOK, BACKDROP_STATE_HOOK, registerBackdropHooks, registerHook, type BackdropVisualOverride, type HookHost } from '../backdrop/hooks.ts'
 import { decodeImageTexture, guessImageMime, type ImageTextureHandle } from '../backdrop/imageTexture.ts'
 import { resourceCounts, trackResource } from '../backdrop/resourceCounts.ts'
@@ -61,6 +62,11 @@ export interface GameplaySceneOptions {
   skin?: SkinSpriteSource
   /** 字节 → 纹理。默认是浏览器的 `decodeImageTexture`；单测注入假实现。 */
   decode?: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
+  /**
+   * 349：纹理的上传口（Pixi 的纹理系统）。故事板与背景的纹理解码后排进上传队列，由 `pumpUploads()`（每帧）按官方预算上传，
+   * 上传之后才交给渲染。不给时没有上传（单测），解码完即就绪。
+   */
+  uploadSink?: TextureUploadSink
   /** 兜底渐变纹理工厂；默认是浏览器的 canvas 实现。 */
   createFallbackTexture?: ConstructorParameters<typeof Backdrop>[0]['createFallbackTexture']
   /** 注入的模糊滤镜（单测用）。 */
@@ -125,7 +131,10 @@ export class GameplayScene {
   /** 48u：第 1 代起每次换层的皮肤源（第 0 代是构造时的 `options.skin`）；皮肤帧的缓存键带代数（`skinKeyPrefixOf`），纹理缓存按代数找回它。 */
   readonly #skinSources = new Map<number, SkinSpriteSource>()
   #skinGeneration = 0
+  readonly #uploads: TextureUploadQueue
   #backgroundHandle: ImageTextureHandle | null = null
+  /** 349：背景图解码完、还在上传队列里排着的纹理源（换背景时要取消它）。 */
+  #queuedBackground: TextureSource | null = null
   #backgroundToken = 0
   #override: BackdropVisualOverride | null = null
   #product: ProductVisual | null = null
@@ -143,6 +152,7 @@ export class GameplayScene {
     this.#storyboard = options.storyboard
     this.#width = options.width
     this.#height = options.height
+    this.#uploads = new TextureUploadQueue(options.uploadSink ?? null)
     trackResource('scenes', 1)
     this.playfieldRoot = new Container({ label: 'playfield-root' })
     this.fountainRoot = new Container({ label: 'kiai-fountains' })
@@ -173,7 +183,7 @@ export class GameplayScene {
             },
           }
         : undefined
-      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture, skin })
+      this.textures = new StoryboardTextureCache({ resolveAsset: options.resolveAsset, decode: options.decode ?? decodeImageTexture, skin, uploads: this.#uploads })
       this.under = new StoryboardStage({
         storyboard: sb,
         scope: 'underlay',
@@ -223,6 +233,7 @@ export class GameplayScene {
    */
   async setBackground(bytes: Uint8Array | null, filename: string | null, decode: (b: Uint8Array, mime: string) => Promise<ImageTextureHandle> = decodeImageTexture): Promise<void> {
     const token = ++this.#backgroundToken
+    this.#cancelQueuedBackground()
     if (this.#disposed) return
     if (!bytes || !filename) {
       this.backdrop.setImage(null)
@@ -240,6 +251,15 @@ export class GameplayScene {
       handle.dispose()
       return
     }
+    // 349：解码完排进上传队列，上传之后才挂到背景上（渲染拿到的纹理已经在 GPU 上，不会在绘制时同步上传）。
+    const source = handle.texture.source
+    this.#queuedBackground = source
+    const uploaded = await this.#uploads.enqueue(source)
+    if (this.#queuedBackground === source) this.#queuedBackground = null
+    if (!uploaded || this.#disposed || token !== this.#backgroundToken) {
+      handle.dispose()
+      return
+    }
     this.backdrop.setImage(handle.texture)
     const old = this.#backgroundHandle
     this.#backgroundHandle = handle
@@ -248,6 +268,15 @@ export class GameplayScene {
       old.dispose()
       trackResource('imageTextures', -1)
     }
+  }
+
+  /**
+   * 349：上传这一帧排着的纹理（按官方预算，`textureUploadQueue.ts`）。每个 rAF 调用一次：加载期的 rAF 与游玩的主循环都要调，
+   * 懒加载（`request`）与换层预载在游玩中也要有人上传。返回这一帧上传的张数（> 0 时画面可能变了，调用方据此补渲染）。
+   */
+  pumpUploads(): number {
+    if (this.#disposed) return 0
+    return this.#uploads.pump()
   }
 
   /** 预载故事板全部帧素材（按首次出现时间排序，并发有上限）。官方在加载阶段整体完成这一步。 */
@@ -409,6 +438,7 @@ export class GameplayScene {
     this.over?.dispose()
     this.under?.dispose()
     this.textures?.dispose()
+    this.#uploads.clear() // 349：还在排队的上传全部取消（等它们的承诺落定，等待方才能收尾）
     this.backdrop.dispose()
     this.#releaseBackground()
     this.#dropFailShapes()
@@ -468,6 +498,13 @@ export class GameplayScene {
     this.#backgroundHandle.dispose()
     this.#backgroundHandle = null
     trackResource('imageTextures', -1)
+  }
+
+  /** 349：换背景时，还在上传队列里排着的旧背景不再上传（它的 `setBackground` 调用见 token 已过期，自行销毁解码结果）。 */
+  #cancelQueuedBackground(): void {
+    if (!this.#queuedBackground) return
+    this.#uploads.cancel(this.#queuedBackground)
+    this.#queuedBackground = null
   }
 
   #applyVisual(nowMs: number, options: { snap?: boolean; durationMs?: number }): void {

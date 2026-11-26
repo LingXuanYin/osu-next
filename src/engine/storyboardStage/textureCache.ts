@@ -5,6 +5,9 @@
 // `prefetch(paths)` 预载（加载期调用，带并发上限）。`get(path)` 永远同步返回，没就绪就返回 `null`——
 // 渲染循环里绝不 `await`（与 `skinTextureBridge.getSkinTextureSync` 同一原则，只是这里「没就绪」是常态而非编码错误）。
 //
+// 349：解码完成不等于就绪。解码完的纹理排进上传队列（`uploads`），上传（渲染循环每帧的 `pump`，官方预算）之后才算就绪：
+// `get` 只在上传之后给出纹理，渲染绝不在绘制的那一刻同步上传。不给 `uploads` 时（单测）解码完即就绪。
+//
 // 路径解析与旧 `StoryboardView.urlFor` 相同：先原样，再补 `.png` / `.jpg` / `.jpeg`
 // （官方 `Storyboard.GetStoragePathFromStoryboardPath` 对无扩展名路径同样猜扩展名，`Storyboard.cs:112-125`）。
 //
@@ -14,9 +17,10 @@
 // 内存：每个纹理的解码字节数（宽 × 高 × 4）累加进 `decodedBytes`，只统计、不驱逐。
 // 素材很大的谱面会占显存（官方同样整体常驻）；是否需要预算与驱逐由 2b 的性能与显存实测决定。
 
-import type { Texture } from 'pixi.js'
+import type { Texture, TextureSource } from 'pixi.js'
 import { guessImageMime, type ImageTextureHandle } from '../backdrop/imageTexture.ts'
 import { trackResource } from '../backdrop/resourceCounts.ts'
+import { TextureUploadQueue } from '../backdrop/textureUploadQueue.ts'
 import { SKIN_KEY_PREFIX } from '../../storyboard/spriteFrames.ts'
 import type { SkinSpriteTexture } from '../../storyboard/skinSpriteSource.ts'
 
@@ -33,7 +37,12 @@ export interface StoryboardTextureCacheOptions {
   maxConcurrent?: number
   /** 37c：来自皮肤的帧（键以 `SKIN_KEY_PREFIX` 开头）去哪取字节与 ScaleAdjust（`UseSkinSprites`，`spriteFrames.ts`）。不给就没有皮肤键可取（一律缺失）。 */
   skin?: { texture(name: string): SkinSpriteTexture | undefined }
+  /** 349：上传队列。解码完的纹理排进去，上传之后才算就绪（`get` 才给出纹理）。不给时解码完即就绪（单测与无 GPU 环境）。 */
+  uploads?: TextureUploadQueue
 }
+
+/** 不给上传队列时用的直通队列（没有上传口，`enqueue` 立即落定）。 */
+const NO_GPU_UPLOADS = new TextureUploadQueue(null)
 
 interface Entry {
   status: TextureStatus
@@ -43,6 +52,8 @@ interface Entry {
   scaleAdjust: number
   /** 解码中的承诺；`request` 先发起、`prefetch` 后到时靠它等同一次解码，而不是提前返回。 */
   pending: Promise<void> | null
+  /** 349：解码完、还在上传队列里排着的纹理源（`dispose` 时要取消它）。 */
+  queued: TextureSource | null
 }
 
 export interface TextureCacheStats {
@@ -59,6 +70,7 @@ export class StoryboardTextureCache {
   readonly #decode: (bytes: Uint8Array, mime: string) => Promise<ImageTextureHandle>
   readonly #maxConcurrent: number
   readonly #skin: StoryboardTextureCacheOptions['skin']
+  readonly #uploads: TextureUploadQueue
   readonly #entries = new Map<string, Entry>()
   #decodedBytes = 0
   #decodeStarted = 0
@@ -69,6 +81,7 @@ export class StoryboardTextureCache {
     this.#decode = options.decode
     this.#maxConcurrent = Math.max(1, options.maxConcurrent ?? 4)
     this.#skin = options.skin
+    this.#uploads = options.uploads ?? NO_GPU_UPLOADS
   }
 
   /** 已就绪的纹理；没发起、在解码、找不到素材时都是 `null`。 */
@@ -124,6 +137,9 @@ export class StoryboardTextureCache {
   dispose(): void {
     this.#disposed = true // 幂等：条目清空后重复调用什么也不做
     for (const e of this.#entries.values()) {
+      // 排在上传队列里的：取消上传；它的解码结果由 `#run` 收到「未上传」之后当场销毁。
+      if (e.queued) this.#uploads.cancel(e.queued)
+      e.queued = null
       if (e.handle) trackResource('imageTextures', -1)
       e.handle?.dispose()
       e.handle = null
@@ -135,7 +151,7 @@ export class StoryboardTextureCache {
   #load(path: string): Promise<void> {
     const existing = this.#entries.get(path)
     if (existing) return existing.pending ?? Promise.resolve()
-    const entry: Entry = { status: 'loading', handle: null, bytes: 0, scaleAdjust: 1, pending: null }
+    const entry: Entry = { status: 'loading', handle: null, bytes: 0, scaleAdjust: 1, pending: null, queued: null }
     this.#entries.set(path, entry)
     entry.pending = this.#run(path, entry)
     return entry.pending
@@ -167,6 +183,14 @@ export class StoryboardTextureCache {
     try {
       const handle = await this.#decode(found.bytes, found.mime)
       if (this.#disposed) {
+        handle.dispose()
+        return
+      }
+      // 349：解码只是排进上传队列；上传（渲染循环里的 `pump`）之后才就绪。队列被取消或清空（销毁）时，这份解码结果当场销毁。
+      entry.queued = handle.texture.source
+      const uploaded = await this.#uploads.enqueue(handle.texture.source)
+      entry.queued = null
+      if (!uploaded || this.#disposed) {
         handle.dispose()
         return
       }
