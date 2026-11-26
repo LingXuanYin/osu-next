@@ -32,8 +32,7 @@
   })
 </script>
 
-<!-- 350：整层脱离文档流、自己与子件都是 pointer-events:none，标 data-hit-inert：它挂上时命中检测不读样式（343 的标记，见 hoverWatch.ts）。 -->
-<div class="failing" data-testid="hud-failing-layer" data-hit-inert data-shown={shown} data-alpha={alpha.toFixed(3)} style:opacity={shown ? 1 : 0} style:--hud-failing-size={`${FAILING_GRADIENT_SIZE * 100}%`}>
+<div class="failing" data-testid="hud-failing-layer" data-shown={shown} data-alpha={alpha.toFixed(3)} style:opacity={shown ? 1 : 0} style:--hud-failing-size={`${FAILING_GRADIENT_SIZE * 100}%`}>
   <div class="boxes" style:opacity={alpha}>
     <div class="edge left"></div>
     <div class="edge right"></div>
