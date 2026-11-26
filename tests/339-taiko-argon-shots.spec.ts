@@ -2,7 +2,8 @@
 //
 // 截图落在 OW_ARTIFACT_DIR（远端拉回后用 Read 打开看）：
 //   - 339-720p-notes.png：原生 1280×720、DPR 1，整屏（看整体与缩小后的边缘）；
-//   - 339-zoom-notes-dpr3.png：同一画面 DPR 3 的局部放大（看环的边缘、图标的形状）。
+//   - 339-zoom-notes-dpr3.png：同一画面 DPR 3 的局部放大（看环的边缘、图标的形状）；
+//   - 339-zoom-hit-don-dpr3.png / 339-zoom-hit-kat-dpr3.png：don、kat 击中后 40 ms 的局部放大（看闪光叠在音符上的样子）。
 // 时刻：谱面 2200 ms（判定之前），四个音符都还在判定线右侧、没有命中闪。本 spec 不做断言，只保证画面出得来。
 import path from 'node:path'
 import { mkdirSync } from 'node:fs'
@@ -79,6 +80,22 @@ async function startScene(page: Page): Promise<void> {
   )
 }
 
+/** 等到谱面时刻 t（与 18b 同一个精确时钟 `__owCurrentTrackTimeMs`）。 */
+async function waitTrackTime(page: Page, t: number): Promise<void> {
+  await page.evaluate(
+    (at) =>
+      new Promise<void>((resolve) => {
+        const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
+        const poll = (): void => {
+          if (w.__owCurrentTrackTimeMs() >= at) resolve()
+          else setTimeout(poll, 1)
+        }
+        poll()
+      }),
+    t,
+  )
+}
+
 test.describe('339 Argon 音符截图', () => {
   test.describe('原生 720p', () => {
     test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
@@ -98,6 +115,25 @@ test.describe('339 Argon 音符截图', () => {
       await startScene(page)
       // 判定线 x ≈ 240、轨道中线 y ≈ 296（1280×720，`barTop = 135/480 H`、`barHeight = 200/768 H`）。四个音符在 2200 ms 时的中心 x 约 688 / 856 / 1024 / 1192。
       await page.screenshot({ path: path.join(OUT, '339-zoom-notes-dpr3.png'), clip: { x: 640, y: 210, width: 640, height: 170 } })
+    })
+  })
+
+  // 击打后的一帧：don（f）在 3004 ms 击中，截图看闪光；kat（d）在 3304 ms 击中，再截一张。闪光层在贴图之上（见票 339 的图层序偏差）。
+  test.describe('DPR 3 击打后', () => {
+    test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 3 })
+    test('don 与 kat 击中后的闪光', async ({ page }) => {
+      test.setTimeout(240000)
+      mkdirSync(OUT, { recursive: true })
+      await startScene(page)
+      const clip = { x: 130, y: 210, width: 380, height: 170 }
+      await waitTrackTime(page, NOTES[0]!.t + 4)
+      await page.keyboard.press('f')
+      await waitTrackTime(page, NOTES[0]!.t + 40)
+      await page.screenshot({ path: path.join(OUT, '339-zoom-hit-don-dpr3.png'), clip })
+      await waitTrackTime(page, NOTES[1]!.t + 4)
+      await page.keyboard.press('d')
+      await waitTrackTime(page, NOTES[1]!.t + 40)
+      await page.screenshot({ path: path.join(OUT, '339-zoom-hit-kat-dpr3.png'), clip })
     })
   })
 })
