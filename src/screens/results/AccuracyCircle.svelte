@@ -256,8 +256,11 @@
   $effect(() => {
     const el = ringCanvas
     if (!el) return
-    let cssSize = el.clientWidth
+    // 350：挂载那一刻不同步读布局（`clientWidth` 会强制整页排版，结算页挂载时约 30 ms）。尺寸只从 ResizeObserver 来：它的第一次回调在这一帧的布局之后、
+    // 绘制之前，画布在同一帧出来；在它到之前 `cssSize` 是 0，`measure` 不动作（画布的 `ringPixels` 仍是 0，绘制 effect 不画）。
+    let cssSize = 0
     const measure = (): void => {
+      if (cssSize <= 0) return
       ringPixels = Math.max(1, Math.round(cssSize * window.devicePixelRatio))
       palette = readPalette(el)
     }

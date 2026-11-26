@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { argonIsSpecialColumn, argonStageGeometry } from './argonStage.ts'
+import { ARGON_COLUMN_WIDTHS, argonIsSpecialColumn, argonStageGeometry } from './argonStage.ts'
 
 // 期望值一律写字面量，算式写在旁边的注释里；不 import 生产模块的常数来算期望。
 // 官方数值（pinned-b11b274d）：舞台上下各留 30；判定线回落 110；框架高 768；列宽 60，特殊列 ×2；列距左右各 1。
@@ -91,4 +91,16 @@ test('hitPosition 参数化（builtin 不用）：124.8 时 Down 判定线 613.2
   near(down.scrollLength, 583.2, 'down scrollLength') // 708 − 124.8 = 583.2
   const up = argonStageGeometry({ columns: 4, direction: 'up', hitPosition: 124.8 })
   near(up.hitLineY, 154.8, 'up hitLineY') // 30 + 124.8 = 154.8
+})
+
+// 350：烘焙在装配期预先做完内置外观的全部纹理，覆盖的列宽必须包含几何给出的每一种列宽（否则开局之后还会在第一次 render 时补烘）。
+test('350：内置外观的列宽只有两种（普通列 60、特殊列 120），预烘的列宽覆盖任何列数、任何方向下的每一列', () => {
+  assert.deepEqual([...ARGON_COLUMN_WIDTHS], [60, 120])
+  for (const direction of ['down', 'up'] as const) {
+    for (let columns = 1; columns <= 18; columns++) {
+      for (const width of argonStageGeometry({ columns, direction }).columnWidths) {
+        assert.ok(ARGON_COLUMN_WIDTHS.includes(width), `${columns} 列 ${direction}：宽 ${width} 不在预烘的列宽里`)
+      }
+    }
+  }
 })
