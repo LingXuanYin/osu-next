@@ -1,6 +1,6 @@
 # 339：taiko 打击音符照官方 Argon 的样子
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：观感 · **区域**：游玩 / taiko
 **来源**：2026-11-25，细节盘点（对照官方源码 `pinned-b11b274d`，证据截图和逐帧采样留在 leader 暂存目录 `polish-audit/`）。所有者同日原话：「还是有各种细节不够精致，osu官方客户端在很多细节上做的很精致，我们尽可能还原（但是考虑成本，消耗太大就算了）」。
@@ -42,3 +42,7 @@
 - 视觉三轮：远端截图，don、kat、大 don、大 kat，放大看，和官方结构逐项对，自己用 Read 看 PNG。
 - 受影响 spec：`timeout 30 git grep -l "taiko-don\|taiko-kat\|layoutCirclePiece" -- tests src` 列出来全跑。
 - impeccable 不适用（不改 .svelte/CSS 时）；改了就跑。
+
+## Comments
+
+- 2026-11-26 leader 关票：并入集成分支 `57f2a9c77`。内置皮肤 taiko 打击音符照官方 Argon（所有者 11-26「按你的来」，leader 推荐照官方）：`ArgonCirclePiece.cs` 黑底 190/255、外环 20/70 accent×0.5、内环 5/70、`RingPiece.cs` 环贴外缘；don (241,0,0)→(167,0,0)、kat (0,161,241)→(0,111,167) 竖直渐变（`ArgonCentreCirclePiece.cs`/`ArgonRimCirclePiece.cs`）；angle-left 图标 20/70、横向 0.8。烘成 taiko-argon-don / taiko-argon-kat 两张共享贴图，不再 tint；钩子读贴图身份（对调 3/3 红）。先红 `4fea9bcec`，变异（渐变反向、外环 14/70）各红。18e、39d 旧期望按新外观对齐（原意保留）。六对成对性能无可测差异（均值 +0.5%，95% CI [−2%, +3%]）。perfdense 与 shots spec 门控 `OW_339_PERF` / `OW_339_SHOTS`。偏离：闪层在烘焙图标之上（官方图标在闪之上），差别只在图标抗锯齿边。滑条用例偶发：基线 d38b762da ×10 80/80、本票头 ×10 80/80，按偶发记。sonnet 审查小改后通过。
