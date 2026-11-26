@@ -149,6 +149,12 @@ const DON_TINT = 0xe0334d
 const KAT_TINT = 0x2f9fe0
 /** 339：内置皮肤的 Argon 音符贴图烘好了颜色，精灵不 tint（白 = 原样显示）。导入皮肤的旧音符圈仍用 `DON_TINT` / `KAT_TINT`。 */
 const NO_TINT = 0xffffff
+/** 精灵当前拿的是哪张内置 Argon 音符贴图：按贴图对象的身份认（与绘制时 `getSkinTextureSync` 取的是同一份缓存），不读绘制时存下的参数。 */
+function argonTextureNameOf(texture: Texture): TaikoEffectsHitReading['texture'] {
+  if (texture === getSkinTextureSync('taiko-argon-don')) return 'taiko-argon-don'
+  if (texture === getSkinTextureSync('taiko-argon-kat')) return 'taiko-argon-kat'
+  return 'other'
+}
 /** 18b（D240）：鼓卷主体（内置胶囊 / 导入皮肤的主体、尾盖、头圆）的染色：四者同一个出处（官方 `DrawableDrumRoll.cs:199-205`：主体与头圆同一个 `AccentColour`）。
  *  颜色每帧由 `drumRollColourAt`（按 tick 的命中 / 漏判计数在 `#eeaa00` 与 `#cc6600` 之间插值）给出；这里是创建视觉时的初值（`rollingHits = 0`，`DrawableDrumRoll.cs:191-193`）。 */
 const DRUM_ROLL_TINT = DRUM_ROLL_IDLE_COLOUR
@@ -2445,6 +2451,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       judgedAtMs,
       hitType: v.hitType, // 这一帧 `paintCircle` 画的类型（内置贴图不 tint，不能从精灵的染色反推）
       tint: v.sprite.tint,
+      texture: argonTextureNameOf(v.sprite.texture), // 精灵实际拿着的贴图（按身份认）；hitType 是绘制时存下的参数，不等于精灵的真实状态
       isStrong,
     })
     const hits: TaikoEffectsHitReading[] = []

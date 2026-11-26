@@ -40,7 +40,7 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { csToRadius } from '../src/difficulty/difficultyRanges.ts'
 import { computeTaikoLayout } from '../src/modes/taiko/layout.ts'
 import { buildPng } from './helpers/pngTools'
-import { decodePng, scanHorizontalSpan,scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
+import { decodePng, scanHorizontalSpan, scanVerticalRun, buildOsuFixtureOsz, buildTaikoFixtureOsz, buildManiaFixtureOsz, OSU_CIRCLE, TAIKO_HIT, MANIA_TAP_TIME_MS, MANIA_KEYS } from './helpers/skin39d'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 
 // 50h：本文件逐像素读游玩画布（命中圈 / 鼓点的扫描线、taiko 带状区域对照入库基线）；游玩中背景栈视差把背景缩放 1.002、随光标平移约 1 px
@@ -232,13 +232,13 @@ test('默认皮肤（未导入任何 .osk）：taiko 鼓点直径是纯几何公
  * 重截前不带 `OW_39D_RECAPTURE` 跑的读数（`--gpu`，T=16 / K=100 不变）：t=1500 为 0 个超出（最大差 6，判定圈与小节线没动）；t=2450 为 263 个、t=4500 为 2896 个、t=7300 为 189 个，
  * 超出点包围盒分别落在鼓卷首 tick 圆 / 胶囊头、鼓卷胶囊上下缘与 V 形 tick、摇铃星号上，目视逐帧对过（基线是阶梯边，新图是抗锯齿边），没有元素位置或颜色的差。
  *
- * 339 重截（远端 RTX 4090 的门禁截图；本机不跑浏览器，所以这次没有本机 `--gpu` 的对照读数）：内置咚换成 Argon 贴图（`taikoArgonDon()`）。
- * t=1500 与 t=2450 的超出点（T=16 下分别 12499 / 12614 个）集中在两个音符的圆盘上（don 与 kat，各约 6.2k 像素；目视两张图，除音符外看不出差别），这两张基线换成远端这次截的图。
+ * 339 重截（门禁环境截图；这次没有另外的本地对照读数）：内置咚换成 Argon 贴图（`taikoArgonDon()`）。
+ * t=1500 与 t=2450 的超出点（T=16 下分别 12499 / 12614 个）集中在两个音符的圆盘上（don 与 kat，各约 6.2k 像素；目视两张图，除音符外看不出差别），这两张基线换成门禁环境这次截的图。
  * t=4500 与 t=7300 的超出分别只有 5 / 8 个像素（K=100），基线未动。
  *
  * T / K 的取值依据（同一份基线，三种环境各跑 5 次的读数；证据在 `.scratch/rebuild/lane-reports-2026-10-01/close-2026-11-14/c-ins7/78-*`）：
  *  - 本机 `--gpu`：与基线逐字节相同，每个像素差 0；重截出来的 PNG 与入库的逐字节相同。
- *  - 远端（Linux、RTX 4090、ANGLE GL）：t=1500 / 2450 / 4500 各有 170 ～ 220 个零散像素差 1（偶有最大差 6）；t=7300 的摇铃随旋转取样，870 ～ 1050 个像素有差，最大差 8 ～ 9（至多 1 个像素超过 8）。
+ *  - 门禁环境（Linux、RTX 4090、ANGLE GL）：t=1500 / 2450 / 4500 各有 170 ～ 220 个零散像素差 1（偶有最大差 6）；t=7300 的摇铃随旋转取样，870 ～ 1050 个像素有差，最大差 8 ～ 9（至多 1 个像素超过 8）。
  *  - 本机默认（不加 `--gpu`，SwiftShader）：光栅化器不同。差 ≤ 1 的像素占绝大多数，另有一批边缘像素（鼓卷 / 摇铃 / 音符轮廓的抗锯齿，一像素宽）差到 59 ～ 62；
  *    这批差每次运行相同，不是随机噪声。差 > 16 的像素数：t=1500 为 35 ～ 41，2450 为 37 ～ 43，4500 为 78，7300 为 84。
  *  - T = 16：盖住远端读数（≤ 9）并留余量；必须低于最弱变异的最大差——去掉鼓卷 / 摇铃 kiai 拍闪时 t=4500 的最大差只有 25，T ≥ 25 就看不见它。

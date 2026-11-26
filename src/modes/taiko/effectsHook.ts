@@ -27,6 +27,8 @@ export interface TaikoEffectsHitReading {
   readonly hitType: 'centre' | 'rim'
   /** 音符精灵的真实染色（`Sprite.tint`）：导入皮肤的旧贴图是 DON / KAT 的染色；内置 Argon 贴图烘好了颜色，是 0xffffff。 */
   readonly tint: number
+  /** 音符精灵实际拿着的贴图（按贴图对象的身份认，不是绘制时存下的参数）：内置 Argon 的 don / kat 贴图，或 `other`（导入皮肤的旧贴图）。 */
+  readonly texture: 'taiko-argon-don' | 'taiko-argon-kat' | 'other'
   readonly isStrong: boolean
 }
 

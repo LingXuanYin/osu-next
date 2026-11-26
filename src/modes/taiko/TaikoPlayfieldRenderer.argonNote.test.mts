@@ -32,24 +32,28 @@ async function readNote(t: TestContext, overrides: Parameters<typeof hitState>[3
   return hitReading(readEffects(), 0)
 }
 
-test('339 内置 don（centre）：精灵是 Argon 彩色贴图，不 tint（tint = 0xffffff）', async (t) => {
+test('339 内置 don（centre）：精灵是 Argon 彩色贴图，不 tint（tint = 0xffffff），贴图是 taiko-argon-don', async (t) => {
   const r = await readNote(t, { hitType: 'centre' })
   assert.equal(r.hitType, 'centre')
   assert.equal(r.tint, NO_TINT, `内置 don 应不 tint，实际 0x${r.tint.toString(16)}`)
+  assert.equal(r.texture, 'taiko-argon-don', `内置 don 应拿 taiko-argon-don 贴图，实际 ${r.texture}`)
 })
 
-test('339 内置 kat（rim）：精灵是 Argon 彩色贴图，不 tint（tint = 0xffffff）', async (t) => {
+test('339 内置 kat（rim）：精灵是 Argon 彩色贴图，不 tint（tint = 0xffffff），贴图是 taiko-argon-kat', async (t) => {
   const r = await readNote(t, { hitType: 'rim' })
   assert.equal(r.hitType, 'rim')
   assert.equal(r.tint, NO_TINT, `内置 kat 应不 tint，实际 0x${r.tint.toString(16)}`)
+  assert.equal(r.texture, 'taiko-argon-kat', `内置 kat 应拿 taiko-argon-kat 贴图，实际 ${r.texture}`)
 })
 
-test('339 内置大音符（strong）：同一张贴图放大，同样不 tint；don / kat 的类型不变', async (t) => {
+test('339 内置大音符（strong）：同一张贴图放大，同样不 tint；don / kat 的类型与贴图不变', async (t) => {
   const centre = await readNote(t, { hitType: 'centre', isStrong: true })
   assert.equal(centre.isStrong, true)
   assert.equal(centre.hitType, 'centre')
   assert.equal(centre.tint, NO_TINT, `内置大 don 应不 tint，实际 0x${centre.tint.toString(16)}`)
+  assert.equal(centre.texture, 'taiko-argon-don', `内置大 don 应拿 taiko-argon-don 贴图，实际 ${centre.texture}`)
   const rim = await readNote(t, { hitType: 'rim', isStrong: true })
   assert.equal(rim.hitType, 'rim')
   assert.equal(rim.tint, NO_TINT, `内置大 kat 应不 tint，实际 0x${rim.tint.toString(16)}`)
+  assert.equal(rim.texture, 'taiko-argon-kat', `内置大 kat 应拿 taiko-argon-kat 贴图，实际 ${rim.texture}`)
 })

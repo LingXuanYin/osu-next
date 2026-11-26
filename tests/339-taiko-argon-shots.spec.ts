@@ -14,6 +14,8 @@ import { closeSongSelectMods } from './helpers/songSelect43d'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 
+// 视觉取证：只在设了 OW_339_SHOTS 时跑（出图给人看，不进常规门禁）。
+test.skip(!process.env.OW_339_SHOTS, '视觉取证只在 OW_339_SHOTS 设了时跑')
 const OUT = process.env.OW_ARTIFACT_DIR ?? path.resolve('.tmp', '339-art')
 
 /** 四个音符：don（hitSound 0）、kat（whistle = 8）、大 don（finish = 4）、大 kat（whistle + finish = 12）。间隔 300 ms，四个都落在 720p 画面内。 */
