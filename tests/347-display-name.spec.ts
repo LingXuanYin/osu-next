@@ -1,12 +1,13 @@
 // 347：用户看得到的项目名改成 su!webo（票面 `.scratch/rebuild/issues/347-rename-display-su-webo.md`）。
 //
 // 断言：标签页标题（`index.html` 的 `<title>`；headless 截不到标签栏，这里只读 `document.title`）、主菜单字样、设置页「了解 su!webo」一行。
-// 启动期副本的字样（`src/boot/BootPrecompile.svelte`）不可见，而且它的 logo 部分要等预编队列挂到第四组才出现，端到端里不稳定地到不了，
-// 所以它的字样与字号由静态用例守着（`src/boot/bootPrecompileLogoFace.test.mts`），这里不再观察它。
+// 启动期副本的字样（`src/boot/BootPrecompile.svelte`）不可见：它的 logo 部分要等预编队列挂到第四组才出现，应用挂上、放行四帧后就卸掉；
+// 红提交的首访端到端里一次也没观察到它，所以它的字样与字号由静态用例守着（`src/boot/bootPrecompileLogoFace.test.mts`），这里不再观察它。
 //
 // 测量（只记录、不断言）：同一父元素下两种写法各量一次宽度，比值是字号重调的依据。
 // 截图（只写文件、不断言观感）：设了 `OW_ARTIFACT_DIR` 时写进 `347/`。DPR 4 拍主菜单字样与设置页「了解 su!webo」一行；
-// CSS 像素拍片头前几帧（启动期先是加载圈，看有没有字样）。
+// CSS 像素拍片头前几帧（先是加载圈，之后是球与字样），3.6 s 与 4.8 s 另拍球心 480 CSS px 的 DPR 4 裁切；
+// 另拍 1920×1080、1024×768 的主菜单字样，以及英文界面的设置页一行。
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -98,9 +99,10 @@ test.describe('347 截图（只写文件）', () => {
   test('片头前几帧（CSS 像素）、主菜单字样（DPR 4）、设置页「了解 su!webo」一行（DPR 4）', async ({ page }, testInfo) => {
     const dir = artifactDir(testInfo)
     await page.goto('/')
-    for (const ms of [1200, 2400, 3600]) {
+    for (const ms of [1200, 2400, 3600, 4800]) {
       await page.waitForTimeout(1200)
       await page.screenshot({ path: join(dir, `intro-${ms}ms.png`), scale: 'css' })
+      if (ms >= 3600) await page.screenshot({ path: join(dir, `intro-${ms}ms-center-dpr4.png`), clip: { x: 400, y: 120, width: 480, height: 480 } })
     }
     await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('menu-logo')).toBeVisible()
