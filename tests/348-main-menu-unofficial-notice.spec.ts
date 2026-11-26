@@ -149,19 +149,9 @@ test('退场：说明跟着菜单淡出，与提示卡逐帧同步（不拖尾�
   await expect(page.getByTestId('menu-tip')).toBeVisible()
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
-  // 按钮展开（150 ms 延迟 + 300 ms 淡入）走完、退场前的状态稳定：等提示卡不透明度到 1，且说明的有效不透明度连续两次读数相同。
-  await expect.poll(() => page.evaluate(() => Number(getComputedStyle(document.querySelector<HTMLElement>('.mm-tip')!).opacity)), { timeout: 10000 }).toBe(1)
-  let prevRest = -1
-  await expect.poll(async () => {
-    const v = await page.evaluate(() => {
-      const n = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice"]')!
-      const b = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice-body"]')
-      return Number(getComputedStyle(n).opacity) * (b ? Number(getComputedStyle(b).opacity) : 1)
-    })
-    const stable = v === prevRest
-    prevRest = v
-    return stable
-  }, { timeout: 10000, intervals: [100] }).toBe(true)
+  // 按钮展开（150 ms 延迟 + 300 ms 淡入）走完，退场前的状态稳定。固定等待是有意的：提示卡自己有出场包络（`MenuTipDisplay.svelte:49-52`），
+  // 等得更久（轮询到稳定）会让提示卡先淡出，退场采样就看不到淡出段（leader 试过，3/3 红在「提示卡确实在淡出」）。
+  await page.waitForTimeout(800)
 
   // 说明的有效不透明度 = 外层 × 里层（里层是平时的半透明；没有里层就只看外层）。提示卡的不透明度是退场时整组底部元素的 alpha。
   const rest = await page.evaluate(() => {
