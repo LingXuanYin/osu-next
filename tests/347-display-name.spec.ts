@@ -111,3 +111,31 @@ test.describe('347 截图（只写文件）', () => {
     await row.screenshot({ path: join(dir, 'settings-learn-more-dpr4.png') })
   })
 })
+
+test.describe('347 截图：视口与英文（只写文件）', () => {
+  for (const [width, height] of [[1920, 1080], [1024, 768]] as const) {
+    test.describe(`视口 ${width}×${height}`, () => {
+      test.use({ viewport: { width, height }, deviceScaleFactor: 4 })
+
+      test(`主菜单字样（${width}×${height}，DPR 4）`, async ({ page }, testInfo) => {
+        const dir = artifactDir(testInfo)
+        await gotoMainMenuInitial(page)
+        await expect(page.getByTestId('menu-logo').locator('.menu-logo-face')).toHaveText(NAME)
+        await page.getByTestId('menu-logo').screenshot({ path: join(dir, `menu-logo-${width}x${height}-dpr4.png`) })
+      })
+    })
+  }
+
+  test.describe('英文界面', () => {
+    test.use({ locale: 'en-US', deviceScaleFactor: 4 })
+
+    test('设置页「Learn more about su!webo」一行（DPR 4）', async ({ page }, testInfo) => {
+      const dir = artifactDir(testInfo)
+      await gotoMainMenuInitial(page)
+      await openSettings(page)
+      const row = page.getByTestId('settings-link-learn-more')
+      await expect(row).toContainText(NAME)
+      await row.screenshot({ path: join(dir, 'settings-learn-more-en-dpr4.png') })
+    })
+  })
+})
