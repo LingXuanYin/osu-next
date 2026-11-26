@@ -80,19 +80,12 @@ async function startScene(page: Page): Promise<void> {
   )
 }
 
-/** 等到谱面时刻 t（与 18b 同一个精确时钟 `__owCurrentTrackTimeMs`）。 */
+/** 等到谱面时刻 t（与 `startScene` 同一个钩子 `__owGameplayTrackTimeMs`；精度是一帧，击打窗口远大于它）。 */
 async function waitTrackTime(page: Page, t: number): Promise<void> {
-  await page.evaluate(
-    (at) =>
-      new Promise<void>((resolve) => {
-        const w = window as unknown as { __owCurrentTrackTimeMs: () => number }
-        const poll = (): void => {
-          if (w.__owCurrentTrackTimeMs() >= at) resolve()
-          else setTimeout(poll, 1)
-        }
-        poll()
-      }),
+  await page.waitForFunction(
+    (at) => ((window as unknown as { __owGameplayTrackTimeMs?: () => number }).__owGameplayTrackTimeMs?.() ?? 0) >= at,
     t,
+    { timeout: 60000 },
   )
 }
 
