@@ -102,7 +102,10 @@ test('键盘：Tab 到链接，焦点环可见；Enter 打开官方页（新标�
   const menu = page.getByTestId('main-menu')
   // 不依赖界面语言：说明里只有这一个链接。
   const link = page.getByTestId('menu-unofficial-notice').getByRole('link')
+  // 说明的半透明在里层（见组件头注释）：未聚焦时 0.5，聚焦链接时到 1（`:focus-within`）。
+  const noticeBody = page.getByTestId('menu-unofficial-notice-body')
   await expect(menu).toHaveAttribute('data-stage', 'initial')
+  await expect.poll(() => noticeBody.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBeCloseTo(0.5, 1)
 
   // Tab 序里到达链接（有界：最多 12 次，够覆盖 logo 与它之前的可聚焦元素）。
   for (let i = 0; i < 12; i++) {
@@ -111,6 +114,7 @@ test('键盘：Tab 到链接，焦点环可见；Enter 打开官方页（新标�
   }
   await expect(link).toBeFocused()
   expect(await link.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none')
+  await expect.poll(() => noticeBody.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBe(1)
 
   const popupPromise = page.waitForEvent('popup', { timeout: 10_000 })
   await page.keyboard.press('Enter')
@@ -293,6 +297,16 @@ for (const vp of [
     const notice = page.getByTestId('menu-unofficial-notice')
     await notice.hover()
     await page.waitForTimeout(600)
+    // 记录用（不断言）：截图那一刻提示卡的出场阶段。1920 悬停图里卡不在画面上，这里记下它处在 Web Animation 的哪一段。
+    const tipPhase = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="menu-tip"]')
+      if (!el) return null
+      return {
+        cardOpacity: getComputedStyle(el).opacity,
+        animations: el.getAnimations().map((a) => ({ playState: a.playState, currentTime: a.currentTime, endTime: a.effect?.getComputedTiming().endTime ?? null })),
+      }
+    })
+    writeFileSync(join(dir, `${tag}-hover-tip.json`), JSON.stringify(tipPhase, null, 1))
     await page.screenshot({ path: join(dir, `${tag}-hover.png`) })
 
     // 断言放在截图之后：红的基线也要留下图。
