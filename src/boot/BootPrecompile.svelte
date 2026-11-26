@@ -129,7 +129,7 @@
                   </span>
                   <span class="logo-flash"></span>
                 </span>
-                <span class="logo-face" style:font-size="{diameter * 0.072}px">suwebo</span>
+                <span class="logo-face" style:font-size="{diameter * 0.0657}px">su!webo</span>
                 <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
               </span>
             </span>
