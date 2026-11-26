@@ -8,9 +8,10 @@
 //     变换以 `HitStateUpdateTime` 为起点（`DrawableHitObject.cs:482-483`）。
 
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
+import { ARGON_ICON_SIZE } from '../../skin/svg/taikoTextures.ts'
 
-/** `ArgonCirclePiece.cs:20` `ICON_SIZE = 20 / 70f`。 */
-export const ARGON_ICON_SIZE = 20 / 70
+// `ARGON_ICON_SIZE`（`ArgonCirclePiece.cs:20`）的定义在皮肤层（与烘进音符贴图的图标共用一处），这里再导出给鼓卷 tick 用。
+export { ARGON_ICON_SIZE }
 /** `DrawableDrumRollTick.cs:82` 的放大倍率与 `:82-83` 的时长（缓动 OutQuint）。 */
 export const TICK_HIT_SCALE = 1.4
 export const TICK_HIT_DURATION_MS = 200
