@@ -53,7 +53,7 @@
     alpha = 1,
     visualiserAlpha,
     disabled = false,
-    ariaLabel = 'Suwebo logo',
+    ariaLabel = 'su!webo logo',
     tabbable = true,
     onPress,
     onHoverChange,
@@ -252,7 +252,7 @@
         </span>
         <span class="menu-logo-flash" bind:this={flashEl}></span>
       </span>
-      <span class="menu-logo-face" style:font-size="{diameter * 0.072}px">suwebo</span>
+      <span class="menu-logo-face" style:font-size="{diameter * 0.0657}px">su!webo</span>
       <span class="menu-logo-impact" bind:this={impactEl} style:border-width="{10 * localUnit}px"></span>
     </span>
   </button>
@@ -355,7 +355,7 @@
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-black, 900);
-    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放（0.072 × 直径，200px 时是 14.4px；313 起字样是 `suwebo`，字号按字宽重调，字样宽约占球径 28%，与改名前 `osu!` 在 0.128 下相同），写在模板的 `style:font-size`。 */
+    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，写在模板的 `style:font-size`。系数随字样变：`osu!` 时 0.128；313 起 `suwebo` 时 0.072（字样宽约占球径 28%）；347 起 `su!webo` 字宽多约 9.5%（实测 124.2 对 113.4 px），系数改 0.0657 让字样宽与改名前相同。 */
     color: hsl(0 0% 100% / 0.92);
     letter-spacing: -0.02em;
     user-select: none;

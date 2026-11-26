@@ -57,7 +57,7 @@ export const SettingsSearchStrings = {
   // ---- 条目：标签与搜索词 ----
   // 41：通用 > 快捷操作。官方 `QuickActionSettings.cs:30` 给「运行设置向导」的关键词：first run、initial、getting started、import、tutorial、recommended beatmaps。
   runSetupWizardTerms: msg('settings.search.terms.run_setup_wizard', 'run setup wizard|first run|initial|getting started|import|tutorial|recommended beatmaps'),
-  learnMoreTerms: msg('settings.search.terms.learn_more', 'learn more about Suwebo|help|faq|github|project|repository'),
+  learnMoreTerms: msg('settings.search.terms.learn_more', 'learn more about su!webo|suwebo|help|faq|github|project|repository'),
   reportIssueTerms: msg('settings.search.terms.report_issue', 'report an issue|bug|feedback|problem|github'),
   languageSelectTerms: msg('settings.search.terms.language_select', 'display language|locale'),
   preferOriginalMetadataTerms: msg('settings.search.terms.prefer_original_metadata', 'prefer metadata in original language|metadata|original|unicode|romanised|romanized'),
