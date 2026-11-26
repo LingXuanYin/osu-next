@@ -18,6 +18,7 @@ import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
 import { flushDisposals, pendingDisposals } from './deferredDisposal.ts'
 import { linkGameplayPrograms, warmGameplayShaders } from './shaderWarmup.ts'
+import { compareDecodePaths, type ReadbackFixture, type ReadbackResult } from './backdrop/textureReadback.ts'
 
 export interface PixiAppHandle {
   readonly app: Application
@@ -221,6 +222,7 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
       throw new WebGLUnavailableError(actual)
     }
     app.ticker.stop()
+    latestApplication = app
     return { app, backgroundAlpha, leased: true, destroyed: false, warmed: null }
   }
 
@@ -348,11 +350,21 @@ export function createPixiAppPool(overrides: Partial<PixiAppPoolDeps> = {}): Pix
   }
 }
 
+/** 349：最近一次新建的 Pixi 应用（只给 `__owTextureReadback` 用：像素对照要一个真的渲染器）。 */
+let latestApplication: Application | null = null
+
 const pool = createPixiAppPool()
 
 // 226：测试读的池记录与上下文丢失时刻（只读副本）。
 if (typeof window !== 'undefined') {
   ;(window as unknown as { __owPixiPoolLog?: () => { pool: readonly PoolLogEntry[]; contextLostAt: readonly number[] } }).__owPixiPoolLog = () => ({ pool: pool.log(), contextLostAt: contextLostAt.slice() })
+  // 349：故事板 / 背景纹理的像素对照（e2e 用，见 `engine/backdrop/textureReadback.ts`）：两条解码路径画出来的像素逐字节比较。
+  ;(window as unknown as { __owTextureReadback?: (fixtures: ReadbackFixture[]) => Promise<ReadbackResult[]> }).__owTextureReadback = async (fixtures) => {
+    // 启动期的预建应用是异步的：等它出现（最多 15 秒）。
+    for (let i = 0; i < 300 && !latestApplication; i++) await new Promise((resolve) => setTimeout(resolve, 50))
+    if (!latestApplication) throw new Error('no pixi application yet')
+    return compareDecodePaths(latestApplication.renderer, fixtures)
+  }
 }
 
 /**
