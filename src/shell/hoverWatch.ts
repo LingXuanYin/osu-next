@@ -212,62 +212,6 @@ export function tickHitInert(readStyle: StyleOf): (el: Element) => boolean {
   }
 }
 
-/**
- * 350：一条 childList 记录的判定要用到的元素判断、样式读取与叶子集合。浏览器里是 `instanceof`、`getComputedStyle` 与 `WeakSet`，单测里是假的
- * （读样式的次数是单测要守的：每读一次，在一次 DOM 改动之后就是一次强制重算）。
- */
-export interface ChildListCtx<E> {
-  isElement(node: unknown): node is E
-  /** 标记根（`data-hit-inert`）：挂上或摘掉都不改变命中。 */
-  isMarked(el: E): boolean
-  /** inert 叶子（读样式）。 */
-  isLeafInert(el: E): boolean
-  /** 父元素脱离文档流、自己与子树都不可点（读样式）。 */
-  isParentInert(el: E): boolean
-  leaves: { has(el: E): boolean; add(el: E): unknown; delete(el: E): boolean }
-}
-
-/**
- * 327：这条 childList 记录是否不影响命中。增删的元素都是 inert 叶子（判定线）；删掉的还须先前就是叶子，且父元素现在仍是脱离文档流的 inert 元素
- * （它的子元素才不可能被点到）；文字节点只在这样的父元素下才算。其余情况照旧报。
- */
-export function childListRecordIsInert<E>(
-  r: { readonly target: unknown; readonly addedNodes: ArrayLike<unknown>; readonly removedNodes: ArrayLike<unknown> },
-  ctx: ChildListCtx<E>,
-): boolean {
-  const parent = ctx.isElement(r.target) ? r.target : null
-  if (parent !== null && ctx.leaves.has(parent)) ctx.leaves.delete(parent) // 长出子元素的叶子不再是叶子
-  // 350：父元素的样式只在真要用它的时候读，且最多读一次。挂上 / 摘掉标记根、增删 inert 叶子的记录不需要它；
-  // 原先每条记录都先读一次，开局挂上 HUD 时那一读就是整棵新子树的强制样式重算。
-  let parentInert: boolean | null = null
-  const parentIsInert = (): boolean => {
-    if (parentInert === null) parentInert = parent !== null && ctx.isParentInert(parent)
-    return parentInert
-  }
-  let inert = true
-  for (let i = 0; i < r.addedNodes.length; i++) {
-    const node = r.addedNodes[i]
-    if (ctx.isElement(node)) {
-      // 343：标记的根整棵都不能被点到，它挂上（或摘掉）不改变命中。
-      if (ctx.isMarked(node)) continue
-      if (ctx.isLeafInert(node)) ctx.leaves.add(node)
-      else {
-        ctx.leaves.delete(node)
-        inert = false
-      }
-    } else if (!parentIsInert()) inert = false
-  }
-  for (let i = 0; i < r.removedNodes.length; i++) {
-    const node = r.removedNodes[i]
-    if (ctx.isElement(node)) {
-      const wasLeaf = ctx.leaves.delete(node)
-      if (ctx.isMarked(node)) continue
-      if (!wasLeaf || !parentIsInert()) inert = false
-    } else if (!parentIsInert()) inert = false
-  }
-  return inert
-}
-
 export interface HoverWatchTarget {
   invalidateHover(): void
   /** 这个节点是不是登记着的光标提供者。 */
@@ -338,16 +282,36 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     return { pointerEvents: s.pointerEvents, position: s.position }
   }
   const leafNow = (el: Element): boolean => isHitInertLeaf(el, () => styleOf(el))
-  const childListCtx: ChildListCtx<Element> = {
-    isElement: (node): node is Element => node instanceof Element,
-    isMarked: (el) => el.hasAttribute(HIT_INERT_ATTRIBUTE),
-    isLeafInert: leafNow,
-    isParentInert: (el) => isOutOfFlowInert(styleOf(el)),
-    leaves: inertLeaves,
-  }
 
-  /** 327 / 343 / 350：这条 childList 记录是否不影响命中（判定见 `childListRecordIsInert`）。 */
-  const childListIsInert = (r: MutationRecord): boolean => childListRecordIsInert(r, childListCtx)
+  /**
+   * 327：这条 childList 记录是否不影响命中。增删的元素都是 inert 叶子（判定线）；删掉的还须先前就是叶子，且父元素现在仍是脱离文档流的 inert 元素
+   * （它的子元素才不可能被点到）；文字节点只在这样的父元素下才算。其余情况照旧报。
+   */
+  const childListIsInert = (r: MutationRecord): boolean => {
+    const parent = r.target
+    if (parent instanceof Element && inertLeaves.has(parent)) inertLeaves.delete(parent) // 长出子元素的叶子不再是叶子
+    const parentInert = parent instanceof Element && isOutOfFlowInert(styleOf(parent))
+    let inert = true
+    for (const node of r.addedNodes) {
+      if (node instanceof Element) {
+        // 343：标记的根整棵都不能被点到，它挂上（或摘掉）不改变命中。
+        if (node.hasAttribute(HIT_INERT_ATTRIBUTE)) continue
+        if (leafNow(node)) inertLeaves.add(node)
+        else {
+          inertLeaves.delete(node)
+          inert = false
+        }
+      } else if (!parentInert) inert = false
+    }
+    for (const node of r.removedNodes) {
+      if (node instanceof Element) {
+        const wasLeaf = inertLeaves.delete(node)
+        if (node.hasAttribute(HIT_INERT_ATTRIBUTE)) continue
+        if (!wasLeaf || !parentInert) inert = false
+      } else if (!parentInert) inert = false
+    }
+    return inert
+  }
 
   const observer = new MutationObserver((records) => {
     let hit = false
