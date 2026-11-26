@@ -100,4 +100,4 @@ before 臂用 4fea9bcec，它比 d38b762da 只多 hook 的 tint 字段一行，�
 
 ## 证据
 
-`c-argon339/`（清洗后：路径、主机、地址都替换成占位符，清洗脚本扫过禁止词，没有命中）：每个跑的 Playwright 日志与远端执行端摘要、截图（shots-1、2、4，39d 的两张失败帧）、perf 每轮 JSON（对 1–6）、统计输出、`npm run check` 摘要。本轮新增：`unit-red-4a16fc402-*.txt`（先红的两个单测文件）、`swap-*-5324a4b95.txt` 与 `swap-diff-rq-5324a4b95.txt`（贴图身份的变异）、`affected-2-5324a4b95-*`（受影响 spec 的摘要、逐 spec 计数、块日志）、`check-5324a4b95-summary.txt`、`perfforced-b60ff9a30-*`（临时对照提交的摘要、计数、块日志、四份 perf JSON）、`shots-forced-b60ff9a30-*.png`。证据目录没有被 `.gitignore` 忽略。
+`c-argon339/`：每个跑的 Playwright 日志与远端执行端摘要、截图（shots-1、2、4，39d 的两张失败帧）、perf 每轮 JSON（对 1–6）、统计输出、`npm run check` 摘要。本轮新增：`unit-red-4a16fc402-*.txt`（先红的两个单测文件）、`swap-*-5324a4b95.txt` 与 `swap-diff-rq-5324a4b95.txt`（贴图身份的变异）、`affected-2-5324a4b95-*`（受影响 spec 的摘要、逐 spec 计数、块日志）、`check-5324a4b95-summary.txt`、`perfforced-b60ff9a30-*`（临时对照提交的摘要、计数、块日志、四份 perf JSON）、`shots-forced-b60ff9a30-*.png`。证据目录没有被 `.gitignore` 忽略。

@@ -18,7 +18,7 @@
 - 最后一批（`73cc5bc54`）：`waitRulesetPersisted` 的探针返回字符串，相等时 `'ok'`，失败时 expect.poll 的 Received 行给出最后一次读数（工具栏按下的模式、库里读到的值、`expected`）；无 `expected` 的盲区（工具栏和库里都是 osu! 时直接放行）写进函数注释。五处注释（17e、32d、33a、41、50b）去掉 `store.ts:113` 行号，「卸载时没有 / 不 flush」改为「页面隐藏时的写出不保证提交」；50b 的「会丢」改为「可能丢」。
 
 ## 验证
-环境：远端 GPU 机（RTX 4090 D，Playwright 1.61.1，Chromium 149）；`npm run check` 在本机跑。通过数取远端 Playwright JSON 报告，按「文件:行 + 标题」汇总。摘要在 `c-persist345/arms-summary.txt`（原始日志与 JSON 含远端路径，不入库）。
+环境：远端 GPU 机（RTX 4090 D，Playwright 1.61.1，Chromium 149）；`npm run check` 在本机跑。通过数取远端 Playwright JSON 报告，按「文件:行 + 标题」汇总。摘要在 `c-persist345/arms-summary.txt`（原始日志与 JSON 不入库）。
 
 | 臂 | 提交 | 用例 | 结果 |
 | --- | --- | --- | --- |
