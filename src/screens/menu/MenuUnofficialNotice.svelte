@@ -19,20 +19,25 @@
 </p>
 
 <style>
-  /* 位置：左下一角。底部居中是提示卡（宽 620u，居中，左缘在 50% − 310u；下沿在底边以上 24u），右下角是 FPS 计数器（官方也在右下角），
-   * 左下角默认状态下空着。宽度止于提示卡左缘之前 15u（`50% − 340u`），窄的时候说明折行，不伸到提示卡下面。字号 12u：照本屏的单位换算，
-   * 与 `--font-size-caption2`（12px）同一档。平时半透明（0.5），悬停或键盘聚焦到链接时到不透明。链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。 */
+  /* 位置：底边正中，贴在提示卡（宽 620u，居中，下沿在底边以上 24u）的正下方：底边距 4u、行高 14u，与提示卡下沿之间留约 6u。
+   * 一行放得下整句加链接（英文约 520px，1280×720 视口），所以它横向落在提示卡的宽度之内，不与提示卡的左右缘交错；
+   * 左下角与右下角都做过（读数见报告）：整行压到提示卡角下面、或在 CJK 字中间折行，都比居中一行差。窄屏才折行（`text-wrap: balance`）。
+   * 字号 12u：照本屏的单位换算，与 `--font-size-caption2`（12px）同一档。平时半透明（0.5），悬停或键盘聚焦到链接时到不透明。
+   * 链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。 */
   .mm-notice {
     position: absolute;
-    left: calc(var(--u) * 15);
-    bottom: calc(var(--u) * 10);
-    max-width: calc(50% - var(--u) * 340);
+    left: 50%;
+    bottom: calc(var(--u) * 4);
+    width: max-content;
+    max-width: calc(100% - var(--u) * 30);
     margin: 0;
     font-size: calc(var(--u) * 12);
-    line-height: calc(var(--u) * 16);
+    line-height: calc(var(--u) * 14);
+    text-align: center;
+    text-wrap: balance;
     color: var(--text-secondary);
-    transform-origin: left bottom;
-    transform: scale(var(--mm-bottom-scale, 1));
+    transform-origin: 50% 100%;
+    transform: translateX(-50%) scale(var(--mm-bottom-scale, 1));
     opacity: calc(var(--mm-bottom-alpha, 1) * 0.5);
     transition: opacity var(--duration-fast) linear;
   }
