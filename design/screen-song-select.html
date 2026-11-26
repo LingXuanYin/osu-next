@@ -1,0 +1,2037 @@
+<!-- @dsCard group="Screens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>选歌页 · 整屏静态稿</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1360px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      h3 {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        margin: 0 0 var(--space-xs);
+        color: var(--text-secondary);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 92ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .stage-wrap {
+        overflow-x: auto;
+      }
+
+      /* ============================================================
+       * 舞台控制条：延续 05 号票 `.menu-stage-controls` 的样式，本页用来手动触发
+       * "按住空白区域揭示背景"与"叠加 DT 示意"两个非默认态——两者也各自有 auto-loop
+       * 的动效在跑，按钮只是额外提供一个可控端点，不是唯一入口（所有者不点击也能看到它们发生）。
+       * ============================================================ */
+      .ss-stage-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--space-md);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+      }
+      .ss-stage-controls button {
+        font: inherit;
+        color: var(--text-secondary);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-2xs) var(--space-sm);
+        cursor: pointer;
+      }
+      .ss-stage-controls button:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+
+      /* ============================================================
+       * 舞台外壳：data-theme="song-select" 落在根节点上，--ov-hue 取 176（_tokens.css 底部
+       * [data-theme='song-select']）。尺寸走 07 号票 HUD 那种"固定像素画布 + 外层横向滚动兜底"
+       * 的路线，而不是 05 号票的 aspect-ratio 流式舞台——选歌页信息密度高（详情 wedge + 筛选栏 +
+       * 多张谱面集卡片同屏），固定画布让"卡片高度 45/72/50px 各是多少行"这类判断在任意视口下
+       * 都不走样，05 的流式方案对这类密集列表没有优势反而引入更多不确定性。 */
+      .ss-stage {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        width: 1280px;
+        height: 780px;
+        max-width: none;
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-lg), 0 10px 30px hsl(245 20% 75% / 0.14);
+        background:
+          radial-gradient(120% 90% at 30% 0%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
+          linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
+        padding: 26px;
+      }
+      .ss-stage.ss-stage--compact {
+        height: 640px;
+      }
+      .ss-stage.ss-stage--panel {
+        width: 760px;
+        height: 460px;
+      }
+      .ss-stage.ss-stage--small {
+        width: 480px;
+        height: 420px;
+      }
+
+      /* 背景美术层：代表当前选中谱面的封面大图。没有二进制素材，用色相渐变占位（版权边界）。
+       * 常规模糊强度 20（官方"固定模糊单位"）、按住空白揭示为 0——`.motion-bg-reveal-loop`
+       * 让这件事在没有人点击的情况下也能被看见，点击 `.ss-reveal-btn` 则强制定格在揭示态
+       * （`.is-revealed` 优先级更高并顺带暂停循环，避免和自动动画打架）。 */
+      .ss-bgart {
+        position: absolute;
+        inset: 0;
+        /* 卡片本身都是不透明容器，不需要靠这层压暗来保证文字对比度——之前那版偏暗，
+         * 结果是 wedge/轮播下方露出的一截空白区域看着像"没画完"而不是"这是模糊的封面大图"。
+         * 调亮径向高光 + 加一处次级暖色团块，让露出的空白读成"背景美术"，不是空舞台。 */
+        background:
+          radial-gradient(120% 90% at 72% 18%, hsl(var(--ov-hue) 70% 46%), transparent 58%),
+          radial-gradient(90% 70% at 12% 92%, hsl(calc(var(--ov-hue) + 40) 55% 30%), transparent 60%),
+          linear-gradient(200deg, hsl(var(--ov-hue) 42% 26%), hsl(var(--ov-hue) 30% 9%) 72%);
+        animation: ss-bg-reveal 6000ms var(--ease-out-quint) infinite;
+      }
+      .ss-bgart::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, hsl(0 0% 0% / 0.4), hsl(0 0% 0% / 0.08) 55%, hsl(0 0% 0% / 0.35));
+      }
+      @keyframes ss-bg-reveal {
+        0%,
+        68% {
+          filter: blur(20px);
+        }
+        85%,
+        100% {
+          filter: blur(0);
+        }
+      }
+      .ss-stage.is-revealed .ss-bgart {
+        animation-play-state: paused;
+        filter: blur(0) !important;
+      }
+
+      .ss-layout {
+        position: relative;
+        display: flex;
+        gap: 22px;
+        height: 100%;
+      }
+
+      /* ============================================================
+       * 左侧详情 wedge —— 对齐官方 `BeatmapDetailsArea`（Header 35px 高的 Details/Ranking
+       * 双标签 + 下方内容区随标签切换：`BeatmapMetadataWedge` 或 `BeatmapLeaderboardWedge`）。
+       * 官方把整条左列包在一个 `Shear = OsuGame.SHEAR` 的容器里，但那条容器和它内部的
+       * `ShearAligningWrapper` 高度都只跟随内容（AutoSizeAxes），不是撑满整屏高度——本稿的简化：
+       * 只对**卡片/行级**的小元素做斜切（见下方谱面集/难度/成绩行），wedge 外壳本身保持不斜切。
+       * 一整根跨越 700px 高的斜切列在 skewX(0.2 因子) 下顶/底两端会错开 140px，那不是官方真实
+       * 观感（官方是多个各自 AutoSize 的小 wedge 叠起来，不是一整块），硬照搬会在 overflow:hidden
+       * 画布边缘出现不属于设计意图的裁切。这是本票的一处刻意简化，见页尾"最不确定的一处"。
+       * ============================================================ */
+      .ss-wedge {
+        width: 420px;
+        flex: 0 0 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .ss-wedge-card {
+        background: linear-gradient(165deg, var(--ov-dark2), var(--ov-dark4));
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-md), 0 10px 24px hsl(245 20% 75% / 0.12);
+        padding: 16px 16px 14px;
+      }
+      .ss-wedge-head {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      .ss-cover {
+        width: 60px;
+        height: 60px;
+        flex: 0 0 auto;
+        border-radius: var(--radius-md);
+        background: linear-gradient(160deg, var(--ov-colour1), var(--ov-colour4));
+        box-shadow: var(--shadow-inset-highlight);
+      }
+      .ss-wedge-titles {
+        flex: 1;
+        min-width: 0;
+      }
+      .ss-title {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin: 0;
+      }
+      .ss-artist {
+        font-size: var(--font-size-body);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ss-meta-line {
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-semibold);
+        color: var(--ov-content2);
+        margin-top: 2px;
+      }
+
+      .ss-chip-row {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .ss-chip {
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+        color: var(--text-secondary);
+        background: var(--surface-4);
+        border-radius: var(--radius-xs);
+        padding: 2px 7px;
+      }
+
+      /* 星级 pill——对齐官方 `StarRatingDisplay`：圆角胶囊 + ★ 图标 + 两位小数数字，
+       * 背景取 13 档光谱色，文字色按亮度二值切换（见下方"令牌引用"表关于取舍的说明：
+       * 官方按自己的光谱亮度定 ForStarDifficultyText 的阈值，我们的 13 档亮度分布不同，
+       * 阈值按本表重新推：L ≥ 42% 用暗字，以下用亮字——`--star-10/11/12` 三档触发亮字分支，
+       * 本页 D 组合出现的示例都点名标了出来）。13 档之间官方是连续插值，本稿仍是离散取档，
+       * 见页尾不确定项。 */
+      .ss-star-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 10px 3px 8px;
+        border-radius: var(--radius-pill);
+        font-family: var(--font-family-mono);
+        font-weight: var(--font-weight-bold);
+        font-size: var(--font-size-caption1);
+        white-space: nowrap;
+      }
+      .ss-star-pill.ss-star-pill--sm {
+        font-size: 11px;
+        padding: 2px 8px 2px 6px;
+        gap: 3px;
+      }
+      /* 通用文字明暗切换——星级 pill / 本机成绩 grade / 难度行 local rank 三处共用同一套
+       * "按背景亮度二值定文字色"判据（见上方星级 pill 注释），故做成裸类而非只挂在某个
+       * 具体组件的复合选择器上；07 号票在 HUD 上没有这层顾虑，是因为 HUD 判定色只有 5 档
+       * 且亮度分布没有这么大跨度。 */
+      .ss-tx-dark {
+        color: hsl(260 30% 12%);
+      }
+      .ss-tx-light {
+        color: var(--text-primary);
+      }
+      .motion-star-pop-loop {
+        animation: ss-star-pop calc(var(--duration-star-pop) + 1500ms) var(--ease-out-quint) infinite;
+      }
+      /* StarCounter 官方用 OutElasticHalf 弹出，CSS 三次贝塞尔画不出真弹性——手工内插超调关键帧，
+       * 沿用 component-button.html `.motion-press-loop` 的先例（0.4 起跳 → 1.18 冲过头 → 回落收敛）。 */
+      @keyframes ss-star-pop {
+        0%,
+        60% {
+          transform: scale(1);
+        }
+        64% {
+          transform: scale(0.4);
+          opacity: 0.2;
+        }
+        78% {
+          transform: scale(1.18);
+          opacity: 1;
+        }
+        86% {
+          transform: scale(0.93);
+        }
+        94% {
+          transform: scale(1.04);
+        }
+        100% {
+          transform: scale(1);
+        }
+      }
+
+      .ss-tabs {
+        display: flex;
+        gap: 6px;
+        margin-top: 12px;
+      }
+      /* Details/Ranking 双标签，对齐 `BeatmapDetailsArea.Header`（35px 高的 tab 头）。
+       * 官方标签切换本身没有写明过渡时长（`updateDisplay()` 是即时 Hide/Show），本稿用
+       * --duration-fast 做一个轻微交叉淡入淡出，是设计阶段补的默认值而非字面抄某个官方数字。 */
+      .ss-tab {
+        flex: 1;
+        text-align: center;
+        padding: 8px 0;
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-medium);
+        cursor: pointer;
+        user-select: none;
+      }
+      .ss-tab.is-active {
+        background: linear-gradient(165deg, var(--ov-colour3), var(--ov-colour4));
+        border-color: var(--ov-light2);
+        color: var(--text-primary);
+        box-shadow: var(--shadow-inset-highlight);
+      }
+      .ss-tab-panel {
+        margin-top: 12px;
+        animation: ss-tab-fade var(--duration-fast) var(--ease-out-quint);
+      }
+      @keyframes ss-tab-fade {
+        from {
+          opacity: 0;
+          transform: translateY(3px);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      .ss-tab-panel[hidden] {
+        display: none;
+      }
+
+      /* ============================================================
+       * Details 面板——对齐官方 `AdvancedStats.StatisticRow`：左侧标签(name_width=70) +
+       * 中段横条(基准值白色半透明底 + mod 后数值的彩色覆盖条) + 右侧数字。
+       * 覆盖条默认色用 `--ov-colour1`（本屏专属强调色，tone.md 规则 1：屏幕内容色走 --ov-hue
+       * 不走 --accent），mod 使谱面变难/变易时改用 --danger / --accent-subtle 两个语义色
+       * （对齐官方 Red/BlueDark 的"变难/变易"信号，但不是同一个 hex——配色边界仍然生效）。
+       * ============================================================ */
+      .ss-mod-note {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        margin-bottom: 8px;
+      }
+      .ss-mod-note .ss-mod-pill {
+        background: var(--ov-colour4);
+        color: var(--text-primary);
+      }
+      .ss-stat-row {
+        display: grid;
+        grid-template-columns: 30px 1fr 46px;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 0;
+      }
+      .ss-stat-label {
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-secondary);
+      }
+      .ss-stat-track {
+        position: relative;
+        height: 6px;
+        border-radius: 999px;
+        background: hsl(0 0% 100% / 0.1);
+      }
+      .ss-stat-base {
+        position: absolute;
+        inset: 0;
+        width: var(--base, 50%);
+        background: hsl(0 0% 100% / 0.5);
+        border-radius: inherit;
+      }
+      .ss-stat-mod {
+        position: absolute;
+        inset: 0;
+        width: var(--mod, 50%);
+        background: var(--ov-colour1);
+        border-radius: inherit;
+        transition: width var(--duration-hover) var(--ease-out-quint);
+      }
+      .ss-stat-row.is-harder .ss-stat-mod {
+        background: var(--danger);
+      }
+      .ss-stat-row.is-harder .ss-stat-value {
+        color: var(--danger);
+      }
+      .ss-stat-row.is-easier .ss-stat-mod {
+        background: var(--accent-subtle);
+      }
+      .ss-stat-row.is-easier .ss-stat-value {
+        color: var(--accent-subtle);
+      }
+      .ss-stat-value {
+        text-align: right;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-bold);
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+      }
+      .ss-stat-star-pill-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      /* ============================================================
+       * Ranking 面板——对齐官方 `BeatmapLeaderboardWedge` + `BeatmapLeaderboardScore`，
+       * 本地化裁剪：无头像/用户名（单机只有"我"）、无 Local/Global/Country/Friend scope
+       * 下拉、无 personal best 置底栏（全部是自己的成绩，置顶已经是"个人最佳"，重复冗余）。
+       * 排序只 Date/Score 两档（草稿 §5 缺口 2 的起步范围）。
+       * ============================================================ */
+      .ss-sort-row {
+        display: flex;
+        justify-content: flex-end;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .ss-score-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 380px;
+        overflow-y: auto;
+        padding: 2px 4px 2px 0;
+      }
+      /* 单条本机成绩行，逐字对齐官方 `BeatmapLeaderboardScore.HEIGHT = 50`、
+       * `corner_radius = 10`（= --radius-md）与 `Shear = OsuGame.SHEAR` 的斜切外壳；
+       * 头像/用户名整段裁掉，等宽数字取代（本地单机场景下"是谁打的"恒为"我"，不需要占地方）。 */
+      .ss-score-row {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 50px;
+        padding: 0 14px;
+        border-radius: var(--radius-md);
+        background: linear-gradient(90deg, var(--surface-4), var(--surface-3));
+        border: 1px solid var(--border-default);
+        transform: skewX(calc(-1 * var(--shear-angle)));
+        transition: border-color var(--duration-score-row) var(--ease-out-quint);
+      }
+      .ss-score-row > .ss-score-inner {
+        transform: skewX(var(--shear-angle));
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        min-width: 0;
+      }
+      .ss-score-grade {
+        width: 32px;
+        height: 32px;
+        flex: 0 0 auto;
+        border-radius: var(--radius-sm);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 15px;
+        font-weight: var(--font-weight-black);
+      }
+      .ss-score-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .ss-score-score {
+        font-family: var(--font-family-mono);
+        font-weight: var(--font-weight-bold);
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+      }
+      .ss-score-sub {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+      }
+      .ss-mod-pill {
+        font-size: 10px;
+        font-weight: var(--font-weight-bold);
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--surface-5);
+        color: var(--text-secondary);
+      }
+      .ss-score-date {
+        flex: 0 0 auto;
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+      .ss-score-empty {
+        text-align: center;
+        color: var(--text-muted);
+        padding: 48px 16px;
+        display: grid;
+        gap: 6px;
+        justify-items: center;
+      }
+      .ss-score-empty .ss-empty-glyph {
+        font-size: 28px;
+        opacity: 0.5;
+      }
+
+      /* ============================================================
+       * 右列：筛选栏 + 谱面轮播。筛选栏的控件（搜索框/下拉/滑块）直接延续 04 号票
+       * component-textbox / component-dropdown / component-slider 的中性容器配方
+       * （--surface-* 渐变，不走 --ov-hue）——这些是"复用的基础件"，不是"本屏专属内容"，
+       * 按 tone.md 规则 1 的反面：不属于这个屏幕的强调色就不该被拉进 --ov-hue。
+       * ============================================================ */
+      .ss-right {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .ss-filter-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .ss-search {
+        position: relative;
+        height: 44px;
+        border-radius: var(--radius-md);
+        background: linear-gradient(165deg, var(--surface-3), var(--surface-1));
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm);
+        display: flex;
+        align-items: center;
+        padding: 0 14px;
+        gap: 8px;
+      }
+      .ss-search-glyph {
+        color: var(--text-muted);
+        font-size: 15px;
+      }
+      .ss-search-text {
+        flex: 1;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption1);
+        color: var(--text-primary);
+      }
+      .ss-search-text.is-placeholder {
+        color: var(--text-disabled);
+      }
+      .ss-search-caret {
+        display: inline-block;
+        width: 1px;
+        height: 14px;
+        background: var(--text-primary);
+        margin-left: 1px;
+        vertical-align: -3px;
+        animation: ss-caret-blink 1000ms steps(1) infinite;
+      }
+      @keyframes ss-caret-blink {
+        0%,
+        49% {
+          opacity: 1;
+        }
+        50%,
+        100% {
+          opacity: 0;
+        }
+      }
+      .ss-search-status {
+        flex: 0 0 auto;
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+      .ss-controls-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .ss-dropdown-trigger {
+        height: 34px;
+        padding: 0 12px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: var(--font-size-caption1);
+        color: var(--text-secondary);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .ss-dropdown-trigger .chevron {
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+      .ss-range {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: var(--font-size-caption2);
+        font-family: var(--font-family-mono);
+        color: var(--text-muted);
+        height: 34px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+      }
+      .ss-range-track {
+        position: relative;
+        width: 100px;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--surface-6);
+      }
+      .ss-range-fill {
+        position: absolute;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--ov-colour2);
+        left: var(--lo, 0%);
+        right: var(--hi, 0%);
+      }
+      .ss-range-thumb {
+        position: absolute;
+        top: 50%;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: var(--text-primary);
+        border: 2px solid var(--ov-colour2);
+        transform: translate(-50%, -50%);
+        box-shadow: var(--shadow-sm);
+      }
+
+      /* ============================================================
+       * 谱面轮播——对齐官方 `BeatmapCarousel` + `PanelBeatmapSet`/`PanelBeatmap`。
+       * 外层列表本身不斜切（官方右侧 carousel 容器没有整体 Shear），只有每一张卡片/每一行
+       * 各自独立斜切（`Panel`/`BeatmapLeaderboardScore` 都是"自己 Shear 自己"），
+       * 45/72/50px 三档行高直接取官方 `CarouselItem.DEFAULT_HEIGHT`/`PanelBeatmapSet.HEIGHT`/
+       * `BeatmapLeaderboardScore.HEIGHT` 字面量，按 07 号票 HUD 先例不开 token。
+       * ============================================================ */
+      .ss-carousel {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        overflow-y: auto;
+        flex: 1;
+        padding: 4px 6px 4px 0;
+      }
+      .ss-set {
+        border-radius: var(--radius-md);
+        background: linear-gradient(90deg, var(--ov-background3), var(--ov-background4));
+      }
+      .ss-set-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 72px;
+        padding: 0 14px;
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        transform: skewX(calc(-1 * var(--shear-angle)));
+        border: 1px solid transparent;
+        transition:
+          border-color var(--duration-panel-hover-in) var(--ease-out-quint),
+          box-shadow var(--duration-panel-hover-in) var(--ease-out-quint);
+      }
+      .ss-set-header > .ss-set-inner {
+        transform: skewX(var(--shear-angle));
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        min-width: 0;
+      }
+      .ss-set.is-selected .ss-set-header {
+        border-color: var(--ov-light2);
+        box-shadow: var(--shadow-inset-highlight), 0 0 16px hsl(var(--ov-hue) 70% 55% / 0.3);
+      }
+      .ss-set-chevron {
+        width: 14px;
+        text-align: center;
+        color: var(--text-muted);
+        font-size: 12px;
+        transition: transform var(--duration-panel-select) var(--ease-out-quint);
+      }
+      .ss-set.is-expanded .ss-set-chevron {
+        transform: rotate(90deg);
+        color: var(--text-primary);
+      }
+      .ss-set-thumb {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 auto;
+        border-radius: var(--radius-sm);
+        background: linear-gradient(160deg, var(--ov-colour2), var(--ov-colour4));
+        box-shadow: var(--shadow-inset-highlight);
+      }
+      .ss-set-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .ss-set-title {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ss-set-artist {
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* 小色块条——对齐官方 `PanelBeatmapSet.SpreadDisplay`：Height 14, CornerRadius 5，
+       * 内部色块 1px 间距横排；每块颜色取该难度的星级光谱色，用于故事 25
+       * "不用逐个点开就能一览星级高低"。 */
+      .ss-set-spread {
+        display: flex;
+        align-items: center;
+        gap: 1px;
+        height: 14px;
+        padding: 0 5px;
+        border-radius: 5px;
+        background: hsl(0 0% 0% / 0.28);
+        width: fit-content;
+        margin-top: 2px;
+        transition: opacity var(--duration-score-row) var(--ease-out-quint);
+      }
+      .ss-spread-seg {
+        width: 4px;
+        height: 8px;
+        border-radius: 1px;
+      }
+
+      .motion-set-hover-loop .ss-set-header {
+        animation: ss-set-hover-pulse
+          calc(var(--duration-panel-hover-in) + var(--duration-panel-hover-out) + 1200ms) var(--ease-out-quint)
+          infinite;
+      }
+      /* 周期 = hover-in(100) + 停留(1200) + hover-out(1000) = 2300ms，断点换算：
+       * 4.3% 处完成淡入、56.5% 处开始淡出——对齐 `Panel.updateHoverState` 的
+       * hoverLayer FadeIn(100)/FadeOut(1000)，都是 OutQuint。 */
+      @keyframes ss-set-hover-pulse {
+        0%,
+        100% {
+          border-color: transparent;
+          box-shadow: none;
+        }
+        4%,
+        56% {
+          border-color: var(--ov-light3);
+          box-shadow: var(--shadow-inset-highlight), 0 0 14px hsl(var(--ov-hue) 70% 55% / 0.22);
+        }
+      }
+
+      .ss-diff-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 3px 6px 8px 44px;
+        overflow: hidden;
+        transition:
+          max-height var(--duration-panel-select) var(--ease-out-quint),
+          opacity var(--duration-panel-select) var(--ease-out-quint);
+      }
+      .ss-set:not(.is-expanded) .ss-diff-list {
+        max-height: 0;
+        opacity: 0;
+        padding-top: 0;
+        padding-bottom: 0;
+      }
+      .ss-set.is-expanded .ss-diff-list {
+        max-height: 320px;
+        opacity: 1;
+      }
+      .motion-expand-loop .ss-set-chevron {
+        animation: ss-chevron-cycle 4000ms var(--ease-out-quint) infinite;
+      }
+      .motion-expand-loop .ss-diff-list {
+        animation: ss-difflist-cycle 4000ms var(--ease-out-quint) infinite;
+        max-height: 0;
+        opacity: 0;
+      }
+      @keyframes ss-chevron-cycle {
+        0%,
+        10% {
+          transform: rotate(0);
+        }
+        30%,
+        80% {
+          transform: rotate(90deg);
+        }
+        100% {
+          transform: rotate(0);
+        }
+      }
+      @keyframes ss-difflist-cycle {
+        0%,
+        10% {
+          max-height: 0;
+          opacity: 0;
+        }
+        30%,
+        80% {
+          max-height: 210px;
+          opacity: 1;
+        }
+        100% {
+          max-height: 0;
+          opacity: 0;
+        }
+      }
+
+      .ss-diff-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 45px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        background: linear-gradient(90deg, var(--ov-background2), var(--ov-background3));
+        transform: skewX(calc(-1 * var(--shear-angle)));
+      }
+      .ss-diff-row > .ss-diff-inner {
+        transform: skewX(var(--shear-angle));
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+      }
+      .ss-diff-icon {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+      }
+      .ss-diff-rank {
+        width: 22px;
+        height: 22px;
+        flex: 0 0 auto;
+        border-radius: var(--radius-xs);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: var(--font-weight-black);
+      }
+      .ss-diff-name-wrap {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .ss-diff-name {
+        font-size: var(--font-size-body);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ss-diff-author {
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
+
+      /* 空库态 / 无匹配结果——本项目的必然初始态（无导入即无内容），故事 1/28。
+       * 中性虚线拖入框，无版权风险图形，用 CSS 画一个简单的"下载盘"图标占位。 */
+      .ss-empty-panel {
+        flex: 1;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-lg);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        color: var(--text-muted);
+        background: hsl(0 0% 100% / 0.02);
+        text-align: center;
+        padding: 24px;
+      }
+      .ss-empty-glyph {
+        width: 48px;
+        height: 40px;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        position: relative;
+        opacity: 0.7;
+      }
+      .ss-empty-glyph::after {
+        content: '↓';
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        color: var(--text-secondary);
+      }
+      /* 三种空态各配一个语义贴切一点的字形——都复用同一个虚线方块壳，只换 ::after 的字符，
+       * 不新增素材：拖入用 ↓（导入动作），无匹配结果用 ⌕（呼应搜索框图标），无本机成绩用
+       * ○（中性"暂无记录"，不影射任何具体动作）。 */
+      .ss-empty-glyph--search::after {
+        content: '⌕';
+      }
+      .ss-empty-glyph--score::after {
+        content: '○';
+        font-size: 16px;
+      }
+      .ss-empty-title {
+        color: var(--text-secondary);
+        font-weight: var(--font-weight-semibold);
+      }
+      .ss-empty-sub {
+        font-size: var(--font-size-caption1);
+        max-width: 42ch;
+      }
+      .motion-drop-loop .ss-empty-glyph {
+        animation: ss-drop-hint 2200ms var(--ease-out-quint) infinite;
+      }
+      @keyframes ss-drop-hint {
+        0%,
+        100% {
+          transform: translateY(0);
+          border-color: var(--border-strong);
+        }
+        40% {
+          transform: translateY(5px);
+          border-color: var(--ov-light2);
+        }
+        70% {
+          transform: translateY(0);
+        }
+      }
+      .ss-noresults-panel {
+        text-align: center;
+        color: var(--text-muted);
+        padding: 32px 16px;
+        display: grid;
+        gap: 8px;
+        justify-items: center;
+      }
+      .ss-noresults-panel button {
+        font: inherit;
+        font-size: var(--font-size-caption1);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-primary);
+        background: var(--surface-4);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 6px 14px;
+        cursor: pointer;
+      }
+      .ss-panel-caption {
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+        text-align: center;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>选歌页 · 整屏静态稿</h1>
+    <p class="note">
+      06 号票。骨架照官方 <code>SongSelect.cs</code>：左侧详情 wedge（<code>BeatmapDetailsArea</code> 的
+      Details/Ranking 双标签）+ 右侧筛选栏（<code>FilterControl</code>）+ 谱面轮播（<code>BeatmapCarousel</code>）。
+      标题/艺术家/谱师/来源全部虚构，不含任何真实社区谱面信息；封面用色相渐变占位，不含二进制素材。
+      令牌基调延续 05/07 两票定下的规则（<a href="screen-main-menu.tone.md">tone.md</a>）：
+      屏幕专属强调色一律走 <code>--ov-hue</code>（本屏 176），中性容器沿用"渐变 + border-strong +
+      冷灰柔光"配方，彩色/发光元素用同色相柔光而非黑色阴影。
+    </p>
+
+    <!-- ============================================================ A：有图态 · 详情标签 ============================================================ -->
+    <section>
+      <h2>A：整屏演示 · 有图态 · 详情标签（默认展示；标签可点击切换到排行榜）</h2>
+      <p class="note">
+        默认渲染即为此态，不需要点击。左侧 wedge 显示当前选中难度「夜光回廊 [Extra]」的 AR/OD/CS/HP + ★，
+        并叠加一份 DT 示意（可点右侧「切换 DT 示意」按钮关掉，也可以什么都不做——变难的行本身已经是
+        默认展示的一部分）。右侧筛选栏 + 4 张谱面集，其中第 1 张展开显示 4 个难度、带小色块条一览星级
+        （官方 <code>SpreadDisplay</code>）。背景每 6 秒自动经历一次"模糊 → 揭示"（故事 24 的机制演示，
+        不需要真的按住鼠标才能看到）。
+      </p>
+      <div class="ss-stage-controls">
+        <button id="ssRevealBtn" type="button">按住空白揭示背景（点击定格）</button>
+        <button id="ssModBtn" type="button">切换 DT 示意</button>
+        <span id="ssModLabel">当前：AR/OD/★ 显示 DT 后数值（偏难，橙红）</span>
+      </div>
+      <div class="stage-wrap">
+        <div class="ss-stage" data-theme="song-select" id="ssStageA">
+          <div class="ss-bgart"></div>
+          <div class="ss-layout">
+            <!-- 左侧详情 wedge -->
+            <div class="ss-wedge">
+              <div class="ss-wedge-card">
+                <div class="ss-wedge-head">
+                  <div class="ss-cover"></div>
+                  <div class="ss-wedge-titles">
+                    <p class="ss-title">夜光回廊</p>
+                    <p class="ss-artist" style="margin: 2px 0 0">幻听 Kanade</p>
+                    <p class="ss-meta-line">谱师 Nocturne · 来源 幻想曲线合集 Vol.3</p>
+                  </div>
+                </div>
+                <div class="ss-chip-row">
+                  <span class="ss-chip">BPM 176</span>
+                  <span class="ss-chip">2:34</span>
+                  <span class="ss-chip">812 物件</span>
+                </div>
+                <div class="ss-tabs" role="tablist">
+                  <div class="ss-tab is-active" data-tab="details" role="tab">详情</div>
+                  <div class="ss-tab" data-tab="ranking" role="tab">排行榜</div>
+                </div>
+
+                <div class="ss-tab-panel" data-panel="details">
+                  <div class="ss-mod-note">
+                    <span>当前 mod：</span><span class="ss-mod-pill">DT</span>
+                    <span>下列数值已按 DT 重算（示意值，非精确转换公式）</span>
+                  </div>
+                  <div class="ss-stat-row is-harder">
+                    <span class="ss-stat-label">AR</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 83%"></span>
+                      <span class="ss-stat-mod" style="--mod: 96.2%"></span>
+                    </span>
+                    <span class="ss-stat-value">9.62</span>
+                  </div>
+                  <div class="ss-stat-row is-harder">
+                    <span class="ss-stat-label">OD</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 80%"></span>
+                      <span class="ss-stat-mod" style="--mod: 89.8%"></span>
+                    </span>
+                    <span class="ss-stat-value">8.98</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">CS</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 42%"></span>
+                      <span class="ss-stat-mod" style="--mod: 42%"></span>
+                    </span>
+                    <span class="ss-stat-value">4.2</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">HP</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 65%"></span>
+                      <span class="ss-stat-mod" style="--mod: 65%"></span>
+                    </span>
+                    <span class="ss-stat-value">6.5</span>
+                  </div>
+                  <div class="ss-stat-row is-harder">
+                    <span class="ss-stat-label">★</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 48.7%"></span>
+                      <span class="ss-stat-mod" style="--mod: 59.2%"></span>
+                    </span>
+                    <span class="ss-stat-value">5.92</span>
+                  </div>
+                  <div class="ss-stat-star-pill-row">
+                    <span class="ss-star-pill ss-tx-dark motion-star-pop-loop" style="background: var(--star-6)"
+                      >★ 4.87</span
+                    >
+                    <span class="ss-panel-caption" style="margin: 0">基准星级（不随 mod 变化的谱面集卡片同款 pill）</span>
+                  </div>
+                </div>
+                <!-- Details 是本卡默认展示的标签，但标签本身可点击——排行榜内容不能是空壳，
+                     否则真点一下就会看到一块空白，跟 B 组"排行榜默认展示"的内容对不上。
+                     与 B 组同一份数据，两处未抽成模板是本稿是纯静态 HTML、没有组件化机制的代价。 -->
+                <div class="ss-tab-panel" data-panel="ranking" hidden>
+                  <div class="ss-sort-row">
+                    <div class="ss-dropdown-trigger"><span>排序：日期</span><span class="chevron">⌄</span></div>
+                  </div>
+                  <div class="ss-score-list">
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-a)">A</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">985,420</span>
+                          <span class="ss-score-sub"
+                            ><span>96.42%</span><span class="ss-mod-pill">HD</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-09-05</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-a)">A</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">962,110</span>
+                          <span class="ss-score-sub"><span>95.03%</span></span>
+                        </div>
+                        <span class="ss-score-date">2026-08-30</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-b)">B</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">940,880</span>
+                          <span class="ss-score-sub"
+                            ><span>93.77%</span><span class="ss-mod-pill">DT</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-07-14</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-b)">B</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">901,225</span>
+                          <span class="ss-score-sub"
+                            ><span>91.10%</span><span class="ss-mod-pill">HD</span
+                            ><span class="ss-mod-pill">DT</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-06-02</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右侧筛选栏 + 轮播 -->
+            <div class="ss-right">
+              <div class="ss-filter-bar">
+                <div class="ss-search">
+                  <span class="ss-search-glyph">⌕</span>
+                  <span class="ss-search-text is-placeholder">star&gt;3 ar&lt;=9 creator:Nova</span>
+                  <span class="ss-search-status">匹配 48 张谱面</span>
+                </div>
+                <div class="ss-controls-row">
+                  <div class="ss-dropdown-trigger"><span>排序：谱师</span><span class="chevron">⌄</span></div>
+                  <div class="ss-dropdown-trigger"><span>分组：无</span><span class="chevron">⌄</span></div>
+                  <div class="ss-range">
+                    <span>★</span>
+                    <span class="ss-range-track"
+                      ><span class="ss-range-fill" style="--lo: 20%; --hi: 35%"></span
+                      ><span class="ss-range-thumb" style="left: 20%"></span
+                      ><span class="ss-range-thumb" style="left: 65%"></span
+                    ></span>
+                    <span>2.0–6.5（顶格=不筛）</span>
+                  </div>
+                  <div class="ss-range">
+                    <span>BPM</span>
+                    <span class="ss-range-track"
+                      ><span class="ss-range-fill" style="--lo: 0%; --hi: 0%"></span
+                      ><span class="ss-range-thumb" style="left: 0%"></span
+                      ><span class="ss-range-thumb" style="left: 100%"></span
+                    ></span>
+                    <span>60–300（默认不筛）</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ss-carousel">
+                <!-- 谱面集 1：始终展开、不参与动效循环——这是 A 组"默认渲染即可见 4 个难度"的
+                     可靠基准；展开/收起的动效循环放到谱面集 2 上演示，避免所有者截图时刚好撞见
+                     collapse 相位而看不到本该默认展示的详情列表。 -->
+                <div class="ss-set is-expanded is-selected">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">夜光回廊</span>
+                        <span class="ss-set-artist">幻听 Kanade</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-2)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-4)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-5)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-6)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list">
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(20 90% 62%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Normal</span>
+                          <span class="ss-diff-author">by Nocturne</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-2)"
+                          >★ 1.42</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(280 70% 60%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Hard</span>
+                          <span class="ss-diff-author">by Nocturne</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-4)"
+                          >★ 2.68</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(238 65% 62%)"></span>
+                        <span class="ss-diff-rank ss-tx-dark" style="background: var(--rank-s)">S</span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Insane</span>
+                          <span class="ss-diff-author">by Nocturne</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-5)"
+                          >★ 3.95</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row" style="background: linear-gradient(90deg, var(--ov-dark2), var(--ov-dark3))">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(188 75% 55%)"></span>
+                        <span class="ss-diff-rank ss-tx-dark" style="background: var(--rank-a)">A</span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name" style="color: var(--ov-content1)">Extra（当前选中）</span>
+                          <span class="ss-diff-author">by Nocturne</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-6)"
+                          >★ 4.87</span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 谱面集 2：收起为主态，叠加 hover 高光循环 + 展开/收起循环——两者演示的是
+                     不同的官方过渡（Panel hover 高光 vs Panel.DURATION 展开动画），不会冲突。 -->
+                <div class="ss-set motion-set-hover-loop motion-expand-loop">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">机械蝶变</span>
+                        <span class="ss-set-artist">Cirno.mp3</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-3)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-5)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-6)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-7)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-8)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list">
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(340 85% 64%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Normal</span>
+                          <span class="ss-diff-author">by Astra</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-3)"
+                          >★ 2.15</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row" style="background: linear-gradient(90deg, var(--ov-dark2), var(--ov-dark3))">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(170 70% 48%)"></span>
+                        <span class="ss-diff-rank ss-tx-dark" style="background: var(--rank-s)">S</span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Insane</span>
+                          <span class="ss-diff-author">by Astra</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-7)"
+                          >★ 5.28</span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 谱面集 3：收起，含未定级 -->
+                <div class="ss-set">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">初雪独白</span>
+                        <span class="ss-set-artist">白瀬, 和音</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-0)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-1)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-2)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list">
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: var(--star-0)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Easy</span>
+                          <span class="ss-diff-author">by Kite</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-0)"
+                          >★ 0.08</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row" style="background: linear-gradient(90deg, var(--ov-dark2), var(--ov-dark3))">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(35 85% 62%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Normal</span>
+                          <span class="ss-diff-author">by Kite</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-1)"
+                          >★ 0.75</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(20 90% 62%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Hard</span>
+                          <span class="ss-diff-author">by Kite</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-2)"
+                          >★ 1.60</span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 谱面集 4：收起，高星级——含 idx10/idx11 两档亮字文本分支的唯一出现处 -->
+                <div class="ss-set">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">机核心跳</span>
+                        <span class="ss-set-artist">Volt Cascade</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-9)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-10)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-11)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list">
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(63 70% 45%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Insane</span>
+                          <span class="ss-diff-author">by Nova</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-dark" style="background: var(--star-9)"
+                          >★ 6.85</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row" style="background: linear-gradient(90deg, var(--ov-dark2), var(--ov-dark3))">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(62 80% 28%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Extra</span>
+                          <span class="ss-diff-author">by Nova</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-light" style="background: var(--star-10)"
+                          >★ 7.92</span
+                        >
+                      </div>
+                    </div>
+                    <div class="ss-diff-row">
+                      <div class="ss-diff-inner">
+                        <span class="ss-diff-icon" style="background: hsl(280 55% 14%)"></span>
+                        <div class="ss-diff-name-wrap">
+                          <span class="ss-diff-name">Extreme</span>
+                          <span class="ss-diff-author">by Nova</span>
+                        </div>
+                        <span class="ss-star-pill ss-star-pill--sm ss-tx-light" style="background: var(--star-11)"
+                          >★ 9.15</span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ B：有图态 · 排行榜标签 ============================================================ -->
+    <section>
+      <h2>B：整屏演示 · 有图态 · 排行榜标签（默认展示，不需要点击标签）</h2>
+      <p class="note">
+        局部舞台：左 wedge 全高换成 Ranking 内容，右侧只保留 2 张收起的谱面集卡片做上下文（筛选栏在 A
+        已经完整展示过，这里不重复）。4 条本机成绩。
+      </p>
+      <div class="stage-wrap">
+        <div class="ss-stage ss-stage--compact" data-theme="song-select" id="ssStageB">
+          <div class="ss-bgart"></div>
+          <div class="ss-layout">
+            <div class="ss-wedge">
+              <div class="ss-wedge-card">
+                <div class="ss-wedge-head">
+                  <div class="ss-cover"></div>
+                  <div class="ss-wedge-titles">
+                    <p class="ss-title">夜光回廊</p>
+                    <p class="ss-artist" style="margin: 2px 0 0">幻听 Kanade</p>
+                    <p class="ss-meta-line">Extra · ★ 4.87 · 谱师 Nocturne</p>
+                  </div>
+                </div>
+                <div class="ss-tabs" role="tablist">
+                  <div class="ss-tab" data-tab="details" role="tab">详情</div>
+                  <div class="ss-tab is-active" data-tab="ranking" role="tab">排行榜</div>
+                </div>
+
+                <!-- 与 A 组同一个难度的基准值（不接 DT 演示按钮——那颗按钮只接了 #ssStageA，
+                     这里点开只需要证明"标签切换不会给你一块空白"，不需要复刻 mod 联动）。 -->
+                <div class="ss-tab-panel" data-panel="details" hidden>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">AR</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 83%"></span>
+                      <span class="ss-stat-mod" style="--mod: 83%"></span>
+                    </span>
+                    <span class="ss-stat-value">8.3</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">OD</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 80%"></span>
+                      <span class="ss-stat-mod" style="--mod: 80%"></span>
+                    </span>
+                    <span class="ss-stat-value">8.0</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">CS</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 42%"></span>
+                      <span class="ss-stat-mod" style="--mod: 42%"></span>
+                    </span>
+                    <span class="ss-stat-value">4.2</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">HP</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 65%"></span>
+                      <span class="ss-stat-mod" style="--mod: 65%"></span>
+                    </span>
+                    <span class="ss-stat-value">6.5</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">★</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 48.7%"></span>
+                      <span class="ss-stat-mod" style="--mod: 48.7%"></span>
+                    </span>
+                    <span class="ss-stat-value">4.87</span>
+                  </div>
+                </div>
+                <div class="ss-tab-panel" data-panel="ranking">
+                  <div class="ss-sort-row">
+                    <div class="ss-dropdown-trigger"><span>排序：日期</span><span class="chevron">⌄</span></div>
+                  </div>
+                  <div class="ss-score-list">
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-a)">A</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">985,420</span>
+                          <span class="ss-score-sub"
+                            ><span>96.42%</span><span class="ss-mod-pill">HD</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-09-05</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-a)">A</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">962,110</span>
+                          <span class="ss-score-sub"><span>95.03%</span></span>
+                        </div>
+                        <span class="ss-score-date">2026-08-30</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-b)">B</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">940,880</span>
+                          <span class="ss-score-sub"
+                            ><span>93.77%</span><span class="ss-mod-pill">DT</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-07-14</span>
+                      </div>
+                    </div>
+                    <div class="ss-score-row">
+                      <div class="ss-score-inner">
+                        <span class="ss-score-grade ss-tx-dark" style="background: var(--rank-b)">B</span>
+                        <div class="ss-score-main">
+                          <span class="ss-score-score">901,225</span>
+                          <span class="ss-score-sub"
+                            ><span>91.10%</span><span class="ss-mod-pill">HD</span
+                            ><span class="ss-mod-pill">DT</span></span
+                          >
+                        </div>
+                        <span class="ss-score-date">2026-06-02</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ss-right">
+              <p class="ss-panel-caption" style="text-align: left; margin-top: 4px">
+                筛选栏与完整轮播见上方 A 组；此处只留 2 张卡片做"排行榜标签不影响右侧"的上下文对照。
+              </p>
+              <div class="ss-carousel" style="max-height: 240px">
+                <div class="ss-set is-selected">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">夜光回廊</span>
+                        <span class="ss-set-artist">幻听 Kanade</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-2)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-4)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-5)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-6)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list"></div>
+                </div>
+                <div class="ss-set">
+                  <div class="ss-set-header">
+                    <div class="ss-set-inner">
+                      <span class="ss-set-chevron">▸</span>
+                      <div class="ss-set-thumb"></div>
+                      <div class="ss-set-meta">
+                        <span class="ss-set-title">机械蝶变</span>
+                        <span class="ss-set-artist">Cirno.mp3</span>
+                        <span class="ss-set-spread">
+                          <span class="ss-spread-seg" style="background: var(--star-3)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-5)"></span>
+                          <span class="ss-spread-seg" style="background: var(--star-6)"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ss-diff-list"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ C：空库态 ============================================================ -->
+    <section>
+      <h2>C：空库态（本项目的必然初始状态，故事 1）</h2>
+      <p class="note">
+        局部舞台：只取右侧列，筛选栏保留但禁用（灰态），轮播区域换成拖入引导。导入入口就在这一屏——
+        没有单独的"导入页"。
+      </p>
+      <div class="stage-wrap">
+        <div class="ss-stage ss-stage--panel" data-theme="song-select">
+          <div class="ss-bgart" style="animation: none; filter: blur(20px) brightness(0.7)"></div>
+          <div class="ss-layout">
+            <div class="ss-right" style="width: 100%">
+              <div class="ss-filter-bar" style="opacity: 0.4; pointer-events: none">
+                <div class="ss-search">
+                  <span class="ss-search-glyph">⌕</span>
+                  <span class="ss-search-text is-placeholder">库是空的，筛选暂不可用</span>
+                </div>
+                <div class="ss-controls-row">
+                  <div class="ss-dropdown-trigger"><span>排序：谱师</span><span class="chevron">⌄</span></div>
+                  <div class="ss-dropdown-trigger"><span>分组：无</span><span class="chevron">⌄</span></div>
+                </div>
+              </div>
+              <div class="ss-empty-panel motion-drop-loop">
+                <div class="ss-empty-glyph"></div>
+                <div class="ss-empty-title">把 .osz 拖进来开始</div>
+                <div class="ss-empty-sub">
+                  支持一次拖入多个文件、选择整个 stable <code>Songs</code> 文件夹批量导入；
+                  批量中遇到损坏文件会跳过并继续导入其余谱面（故事 2/4/5）。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ D：搜索中 → 无匹配结果 ============================================================ -->
+    <section>
+      <h2>D：搜索中态 → 没有匹配结果（故事 13/28）</h2>
+      <p class="note">
+        两格并排：左边是收窄中的搜索（状态字实时反映匹配数），右边是筛严到 0 条之后的空态提示，
+        不是白屏——明确告诉玩家"是筛选条件的问题"。
+      </p>
+      <div style="display: flex; gap: 18px; flex-wrap: wrap">
+        <div class="stage-wrap">
+          <div class="ss-stage ss-stage--small" data-theme="song-select">
+            <div class="ss-bgart" style="animation: none; filter: blur(20px)"></div>
+            <div class="ss-layout">
+              <div class="ss-right" style="width: 100%">
+                <div class="ss-filter-bar">
+                  <div class="ss-search">
+                    <span class="ss-search-glyph">⌕</span>
+                    <span class="ss-search-text">star&gt;5 bpm&gt;=180<span class="ss-search-caret"></span></span>
+                    <span class="ss-search-status">匹配 2 / 48</span>
+                  </div>
+                </div>
+                <div class="ss-carousel">
+                  <div class="ss-set is-selected">
+                    <div class="ss-set-header">
+                      <div class="ss-set-inner">
+                        <span class="ss-set-chevron">▸</span>
+                        <div class="ss-set-thumb"></div>
+                        <div class="ss-set-meta">
+                          <span class="ss-set-title">机核心跳</span>
+                          <span class="ss-set-artist">Volt Cascade</span>
+                          <span class="ss-set-spread">
+                            <span class="ss-spread-seg" style="background: var(--star-9)"></span>
+                            <span class="ss-spread-seg" style="background: var(--star-10)"></span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="ss-diff-list"></div>
+                  </div>
+                  <div class="ss-set">
+                    <div class="ss-set-header">
+                      <div class="ss-set-inner">
+                        <span class="ss-set-chevron">▸</span>
+                        <div class="ss-set-thumb"></div>
+                        <div class="ss-set-meta">
+                          <span class="ss-set-title">机械蝶变</span>
+                          <span class="ss-set-artist">Cirno.mp3</span>
+                          <span class="ss-set-spread">
+                            <span class="ss-spread-seg" style="background: var(--star-8)"></span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="ss-diff-list"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-wrap">
+          <div class="ss-stage ss-stage--small" data-theme="song-select">
+            <div class="ss-bgart" style="animation: none; filter: blur(20px)"></div>
+            <div class="ss-layout">
+              <div class="ss-right" style="width: 100%">
+                <div class="ss-filter-bar">
+                  <div class="ss-search">
+                    <span class="ss-search-glyph">⌕</span>
+                    <span class="ss-search-text">star&gt;15<span class="ss-search-caret"></span></span>
+                    <span class="ss-search-status">匹配 0 / 48</span>
+                  </div>
+                </div>
+                <div class="ss-noresults-panel">
+                  <span class="ss-empty-glyph ss-empty-glyph--search" style="border-style: solid; opacity: 0.4"></span>
+                  <div class="ss-empty-title">没有匹配结果</div>
+                  <div class="ss-empty-sub">试试放宽 <code>star&gt;15</code> 这个条件</div>
+                  <button type="button">清空筛选</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ E：排行榜空态 ============================================================ -->
+    <section>
+      <h2>E：排行榜空态（刚导入、从未游玩过的难度）</h2>
+      <div class="stage-wrap">
+        <div class="ss-stage ss-stage--small" data-theme="song-select">
+          <div class="ss-bgart" style="animation: none; filter: blur(20px)"></div>
+          <div class="ss-layout">
+            <div class="ss-wedge" style="width: 100%; flex: 1">
+              <div class="ss-wedge-card">
+                <div class="ss-wedge-head">
+                  <div class="ss-cover"></div>
+                  <div class="ss-wedge-titles">
+                    <p class="ss-title">初雪独白</p>
+                    <p class="ss-artist" style="margin: 2px 0 0">白瀬, 和音</p>
+                    <p class="ss-meta-line">Normal · ★ 0.75 · 谱师 Kite</p>
+                  </div>
+                </div>
+                <div class="ss-tabs" role="tablist">
+                  <div class="ss-tab" data-tab="details" role="tab">详情</div>
+                  <div class="ss-tab is-active" data-tab="ranking" role="tab">排行榜</div>
+                </div>
+                <!-- 入门难度的基准值，同样避免"详情"标签点开是一块空白。 -->
+                <div class="ss-tab-panel" data-panel="details" hidden>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">AR</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 30%"></span>
+                      <span class="ss-stat-mod" style="--mod: 30%"></span>
+                    </span>
+                    <span class="ss-stat-value">3.0</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">OD</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 20%"></span>
+                      <span class="ss-stat-mod" style="--mod: 20%"></span>
+                    </span>
+                    <span class="ss-stat-value">2.0</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">CS</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 32%"></span>
+                      <span class="ss-stat-mod" style="--mod: 32%"></span>
+                    </span>
+                    <span class="ss-stat-value">3.2</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">HP</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 25%"></span>
+                      <span class="ss-stat-mod" style="--mod: 25%"></span>
+                    </span>
+                    <span class="ss-stat-value">2.5</span>
+                  </div>
+                  <div class="ss-stat-row">
+                    <span class="ss-stat-label">★</span>
+                    <span class="ss-stat-track">
+                      <span class="ss-stat-base" style="--base: 7.5%"></span>
+                      <span class="ss-stat-mod" style="--mod: 7.5%"></span>
+                    </span>
+                    <span class="ss-stat-value">0.75</span>
+                  </div>
+                </div>
+                <div class="ss-tab-panel" data-panel="ranking">
+                  <div class="ss-score-empty">
+                    <span class="ss-empty-glyph ss-empty-glyph--score" style="border-style: solid"></span>
+                    <div>还没有本机成绩</div>
+                    <div class="ss-panel-caption" style="margin: 0">打完一局后会出现在这里，按日期/分数排序</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ 令牌引用 ============================================================ -->
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>元素</th>
+            <th>令牌</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>舞台背景</td>
+            <td><code>--ov-hue</code>=176（<code>[data-theme='song-select']</code>）驱动的
+              <code>--ov-background4/6</code> 径向+线性渐变，与 05 号票主菜单舞台同一配方</td>
+          </tr>
+          <tr>
+            <td>wedge 卡片 / 中性容器</td>
+            <td><code>--shadow-inset-highlight</code> + <code>--shadow-md/lg</code> +
+              内联 <code>hsl(245 20% 75% / .14)</code> 冷灰柔光（04/05 号票配方，黑影在近黑底色上不可见）</td>
+          </tr>
+          <tr>
+            <td>Details 面板基准条</td>
+            <td><code>--ov-colour1</code>（屏幕内容色，非 <code>--accent</code>）</td>
+          </tr>
+          <tr>
+            <td>Details 面板"变难/变易"</td>
+            <td><code>--danger</code> / <code>--accent-subtle</code>（对齐官方 Red/BlueDark 语义，非同一 hex）</td>
+          </tr>
+          <tr>
+            <td>星级 pill / 谱面集小色块条</td>
+            <td><code>--star-0</code>…<code>--star-12</code>（13 档光谱，03 号票）</td>
+          </tr>
+          <tr>
+            <td>本机成绩 grade / 难度行 local rank</td>
+            <td><code>--rank-f/d/c/b/a/s/sh/x/xh</code>（03 号票 9 档）</td>
+          </tr>
+          <tr>
+            <td>卡片/行斜切</td>
+            <td><code>--shear-angle</code>（=atan(0.2)，官方 <code>OsuGame.SHEAR</code>），逐个卡片/行各自
+              <code>skewX(calc(-1 * var(--shear-angle)))</code> + 内容层反向抵消，不是整列统一斜切</td>
+          </tr>
+          <tr>
+            <td>卡片圆角</td>
+            <td><code>--radius-md</code>（10px，对齐 <code>Panel.CORNER_RADIUS</code> /
+              <code>BeatmapLeaderboardScore.corner_radius</code>）</td>
+          </tr>
+          <tr>
+            <td>标签切换淡入</td>
+            <td><code>--duration-fast</code>（设计阶段默认值，官方 <code>updateDisplay()</code> 无过渡）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>本页新补的令牌</h2>
+      <p class="note">
+        6 个，全部有官方出处，插入位置在 <code>design/_tokens.css</code> 与 <code>src/app.css</code> 的
+        <code>--ease-out-quart</code> 之后、<code>--shear-factor</code> 之前，两处逐字同步
+        （<code>src/designTokensSync.test.mts</code> 已验证）。
+      </p>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>令牌</th>
+            <th>值</th>
+            <th>出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>--duration-panel-select</code></td>
+            <td>400ms</td>
+            <td><code>osu.Game/Screens/Select</code> 下的 <code>Panel.cs</code>：<code>DURATION</code>，OutQuint</td>
+          </tr>
+          <tr>
+            <td><code>--duration-panel-hover-in</code></td>
+            <td>100ms</td>
+            <td>同上 <code>updateHoverState</code>：<code>hoverLayer.FadeIn(100, OutQuint)</code></td>
+          </tr>
+          <tr>
+            <td><code>--duration-panel-hover-out</code></td>
+            <td>1000ms</td>
+            <td>同上 <code>hoverLayer.FadeOut(1000, OutQuint)</code></td>
+          </tr>
+          <tr>
+            <td><code>--duration-panel-activation-flash</code></td>
+            <td>1000ms</td>
+            <td>同上 <code>activationFlash.FadeOutFromOne(1000, OutQuint)</code></td>
+          </tr>
+          <tr>
+            <td><code>--duration-star-pop</code></td>
+            <td>1000ms</td>
+            <td><code>StarCounter.cs</code>：<code>Star.scaling_duration</code>，OutElasticHalf（不给 bezier 假值，
+              消费组件手工内插超调关键帧）</td>
+          </tr>
+          <tr>
+            <td><code>--duration-score-row</code></td>
+            <td>200ms</td>
+            <td><code>BeatmapLeaderboardScore.cs</code>：<code>transition_duration</code>；
+              <code>PanelBeatmapSet.SpreadDisplay.cs</code>：<code>transition_duration</code> 数值巧合相同</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>与 05/07 定下的基调怎么衔接</h2>
+      <p class="note">
+        色相驱动：舞台背景与卡片渐变全部走 <code>--ov-hue</code>（176），没有另开字面量色相——沿用
+        <a href="screen-main-menu.tone.md">tone.md</a> 规则 1。中性容器：wedge 卡片、筛选栏控件、空态框全部是
+        "渐变 + <code>--border-strong</code> + 冷灰柔光"配方（规则 2），没有回退到黑色阴影。彩色/发光：
+        选中卡片的高亮辉光、DT 示意的 danger 高亮都是同色相/语义色柔光，不叠加黑影。关键帧缓动：
+        <code>ss-set-hover-pulse</code>/<code>ss-chevron-cycle</code>/<code>ss-difflist-cycle</code> 三段都在
+        <code>animation</code> 简写里直接引用 <code>var(--ease-out-quint)</code>（整条动画从头到尾只有一种缓动，
+        属于 tone.md 规则 4 明确允许直接用 <code>var()</code> 的那一类，不落入"单帧内切换缓动"的坑）。
+        静息心跳（<code>--duration-idle-heartbeat</code>）本页未消费——选歌页有谱面选中时应使用真实 BPM
+        驱动背景脉动，这一步依赖真实音频分析，静态稿阶段没有数据源，留给 wiring 阶段。
+      </p>
+    </section>
+
+    <section>
+      <h2>最不确定的一处</h2>
+      <p class="note">
+        <b>wedge 不做整列斜切</b>——官方 <code>BeatmapDetailsArea</code> 所在的整条左列确实包在一个
+        <code>Shear = OsuGame.SHEAR</code> 的容器里，但那条容器高度只跟随内容（多个各自 AutoSize 的小 wedge
+        叠起来），不是撑满整屏高度；本稿的 wedge 卡片高度接近固定舞台高度的大半，若照官方整体斜切，
+        在 <code>overflow: hidden</code> 画布边缘会出现明显裁切，与官方真实观感不符，因此改为"只斜切
+        卡片/行级小元素"。这是本票范围内的一处结构性简化，不是照官方结构 1:1 复刻。
+      </p>
+    </section>
+
+    <script>
+      (function () {
+        function qsa(root, sel) {
+          return Array.prototype.slice.call(root.querySelectorAll(sel));
+        }
+        // Details/Ranking 标签切换：每个 wedge 卡片独立处理，点击立即生效，
+        // 不依赖任何自动循环——这是所有者唯一需要主动点一下才能验证的交互
+        // （默认渲染已经把两态分别摆在 A/B 两组里，点击只是"顺手验证联动确实成立"）。
+        qsa(document, '.ss-wedge-card').forEach(function (card) {
+          var tabs = qsa(card, '.ss-tab');
+          tabs.forEach(function (tab) {
+            tab.addEventListener('click', function () {
+              tabs.forEach(function (t) {
+                t.classList.toggle('is-active', t === tab);
+              });
+              qsa(card, '.ss-tab-panel').forEach(function (panel) {
+                panel.hidden = panel.dataset.panel !== tab.dataset.tab;
+              });
+            });
+          });
+        });
+
+        var revealBtn = document.getElementById('ssRevealBtn');
+        var stageA = document.getElementById('ssStageA');
+        if (revealBtn && stageA) {
+          revealBtn.addEventListener('click', function () {
+            stageA.classList.toggle('is-revealed');
+          });
+        }
+
+        // DT 示意开关：只是把 A 组 Details 面板的 is-harder 行与数值文案在"DT 后"/"原始值"
+        // 两组预设文本之间切换，不做真实的难度重算——本票范围是静态稿，不含 DifficultyCalculator。
+        var modBtn = document.getElementById('ssModBtn');
+        var modLabel = document.getElementById('ssModLabel');
+        var baseValues = { AR: '8.3', OD: '8.0', '★': '4.87' };
+        var dtValues = { AR: '9.62', OD: '8.98', '★': '5.92' };
+        var dtOn = true;
+        if (modBtn && stageA) {
+          modBtn.addEventListener('click', function () {
+            dtOn = !dtOn;
+            var values = dtOn ? dtValues : baseValues;
+            qsa(stageA, '.ss-stat-row').forEach(function (row) {
+              var label = row.querySelector('.ss-stat-label').textContent;
+              if (!(label in values)) return;
+              row.classList.toggle('is-harder', dtOn);
+              var mod = row.querySelector('.ss-stat-mod');
+              var value = row.querySelector('.ss-stat-value');
+              value.textContent = values[label];
+              if (label === 'AR') mod.style.setProperty('--mod', dtOn ? '96.2%' : '83%');
+              if (label === 'OD') mod.style.setProperty('--mod', dtOn ? '89.8%' : '80%');
+              if (label === '★') mod.style.setProperty('--mod', dtOn ? '59.2%' : '48.7%');
+            });
+            modLabel.textContent = dtOn
+              ? '当前：AR/OD/★ 显示 DT 后数值（偏难，橙红）'
+              : '当前：AR/OD/★ 显示原始值（CS/HP 恒不受 DT 影响）';
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

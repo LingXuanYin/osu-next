@@ -1,0 +1,253 @@
+=== F-SET-001 三条独立音量总线（主音量/音效音量/音乐音量） ===
+whatItDoes: 玩家可分别调节整体音量、打击音等音效音量、背景/游玩音乐音量，三者互相独立；均为 0-1 线性振幅，无独立 SetDefault（直接绑定 AudioManager 的三个音量 Bindable，默认满音量 1.0）
+officialEvidence: Overlays/Settings/Sections/Audio/VolumeSettings.cs（MasterVolume/EffectVolume/MusicVolume 三个 FormSliderBar，绑定 AudioManager.Volume/VolumeSample/VolumeTrack，步进 0.01）
+archiveReference: src/ui/settingsKeys.ts 的 VOLUME_MASTER_KEY/VOLUME_MUSIC_KEY/VOLUME_EFFECT_KEY + src/ui/Settings.svelte 「音量」分区（约 1201-1238 行）+ src/audio/AudioManager.ts 三条总线单例，完整实现
+defaultDecision: 默认保留
+
+=== F-SET-002 全局音频延迟偏移滑块 + 校准入口 ===
+whatItDoes: 玩家可以手动微调一个全局毫秒级偏移，用来抵消设备输出延迟；官方默认值 0，取值范围 -500..500ms，步进 1ms（OsuSetting.AudioOffset）
+officialEvidence: Overlays/Settings/Sections/Audio/OffsetSettings.cs + AudioOffsetAdjustControl.cs + OsuConfigManager.cs:109 `SetDefault(OsuSetting.AudioOffset, 0, -500.0, 500.0, 1)`
+archiveReference: src/ui/settingsKeys.ts AUDIO_OFFSET_KEY + src/ui/Settings.svelte 「音频偏移」分区（约 1241-1377 行），含滑块（同样 -500..500 范围）、精确数值输入、±5ms 微调、设备预设，且额外做了一个官方没有的显式 16 次敲击校准向导（OffsetWizard）替代官方的被动统计式建议——见 reverseFindings
+defaultDecision: 默认保留
+
+=== F-SET-003 全屏切换 ===
+whatItDoes: 玩家可以把游戏画面切换为全屏显示，退出时恢复窗口/标签页正常显示
+officialEvidence: Overlays/Settings/Sections/Graphics/LayoutSettings.cs 的 WindowMode 下拉（含 Fullscreen 选项，属于 FrameworkSetting.WindowMode 而非 OsuSetting）
+archiveReference: `git grep requestFullscreen bd291d0 -- src/` 0 命中，完全未实现
+defaultDecision: 默认保留
+
+=== F-SET-004 按键重绑——各模式游玩键位 ===
+whatItDoes: 玩家可以为 osu!/taiko/catch 的按键动作、以及 mania 按键数分组的每一套键位自定义按键，冲突时自动互换，可单项恢复默认
+officialEvidence: Overlays/Settings/Sections/Input/KeyBindingPanel.cs + KeyBindingRow.cs（冲突互换逻辑）+ RulesetBindingsSection.cs / VariantBindingsSubsection.cs（mania 按键数变体分组）
+archiveReference: src/ui/Settings.svelte 「按键绑定」分区（约 1379-1456 行），四个模式的键位重绑齐全，mania 额外做了 1K-10K 键数标签切换，逻辑与官方一致
+defaultDecision: 默认保留
+
+=== F-SET-005 帧率上限 + 实时 FPS 读数 ===
+whatItDoes: 玩家可以选择限制渲染帧率的档位（含'不限制'），并可选打开一个显示当前帧率/帧时间/1% low 的实时读数；官方 ShowFpsDisplay 默认关闭（false）
+officialEvidence: Overlays/Settings/Sections/Graphics/RendererSettings.cs 的 FrameSync 下拉 + ShowFPS 开关，OsuConfigManager.cs:126 `SetDefault(OsuSetting.ShowFpsDisplay, false)`
+archiveReference: src/ui/settingsKeys.ts FRAME_LIMIT_KEY/FPS_METER_KEY + src/ui/Settings.svelte 「帧率上限」分区（约 1458-1570 行），FPS 读数同样默认关闭，比官方更详细（额外做了跳帧命中刷新率整除关系的诚实提示、rAF 实测频率读数）
+defaultDecision: 默认保留
+
+=== F-SET-006 游玩背景暗化/模糊 + 休息段自动减弱暗化 ===
+whatItDoes: 玩家可以调节游玩时背景图的暗化与模糊程度，并可选让休息段（Break）自动减弱暗化以看清背景；DimLevel 默认 0.7（范围 0-1，步进 0.01），BlurLevel 默认 0（范围 0-1，步进 0.01），LightenDuringBreaks 默认开启
+officialEvidence: Overlays/Settings/Sections/Gameplay/BackgroundSettings.cs + OsuConfigManager.cs:142-144
+archiveReference: src/ui/settingsKeys.ts BACKGROUND_DIM_KEY/BACKGROUND_BLUR_KEY/LIGHTEN_DURING_BREAKS_KEY + src/ui/Settings.svelte 「背景暗化 / 模糊」分区（约 1574-1672 行），三项齐全，默认值与官方逐一对齐
+defaultDecision: 默认保留
+
+=== F-SET-007 皮肤选择 / 导入 / 移除（含一键清空全部皮肤） ===
+whatItDoes: 玩家可以在内置默认皮肤与自己导入的皮肤包之间切换，导入 .osk 文件，删除单个或一键清空全部皮肤；官方默认皮肤为 Argon（本项目默认皮肤是自绘 SVG/WAV，见项目版权边界约束，非官方 Argon 资源）
+officialEvidence: Overlays/Settings/Sections/SkinSection.cs + Maintenance/SkinSettings.cs（'删除全部皮肤'危险按钮）+ OsuConfigManager.cs:42 `SetDefault(OsuSetting.Skin, SkinInfo.ARGON_SKIN...)`
+archiveReference: src/ui/settingsKeys.ts SKIN_KEY + src/ui/Settings.svelte 「皮肤」分区（约 1674-1767 行），选择/导入/单个移除齐全；'一键清空全部皮肤'的批量危险按钮未见对应 UI
+defaultDecision: 默认保留
+
+=== F-SET-008 mania 滚动速度与滚动方向 ===
+whatItDoes: mania 玩家可以调节音符下落速度与滚动方向；ScrollSpeed 默认 8.0（范围 1.0-40.0，步进 0.1），ScrollDirection 默认 Down（下落）
+officialEvidence: osu.Game.Rulesets.Mania/Configuration/ManiaRulesetConfigManager.cs 的 `SetDefault(ScrollSpeed, 8.0, 1.0, 40.0, 0.1)` / `SetDefault(ScrollDirection, Down)` + ManiaSettingsSubsection.cs
+archiveReference: src/ui/settingsKeys.ts MANIA_SCROLL_SPEED_KEY/MANIA_SCROLL_DIRECTION_KEY + src/ui/Settings.svelte 「Mania 滚动」分区（约 1769-1866 行），含官方 ComputeScrollTime 换算公式，默认值与范围完全一致
+defaultDecision: 默认保留
+
+=== F-SET-009 osu! 专属渲染设置（滑条淡入淡出/光标拖尾/光标涟漪/游玩区边框样式） ===
+whatItDoes: osu!标准玩家可以关闭滑条出现/消失的动画（SnakingIn/Out 均默认开）、开关鼠标光标拖尾（默认开）与点击涟漪特效（默认关）、选择游玩区边框样式（PlayfieldBorderStyle 默认 None，另有 Corners/Full）
+officialEvidence: osu.Game.Rulesets.Osu/Configuration/OsuRulesetConfigManager.cs（SnakingInSliders=true/SnakingOutSliders=true/ShowCursorTrail=true/ShowCursorRipples=false/PlayfieldBorderStyle=None）+ UI/OsuSettingsSubsection.cs
+archiveReference: src/ui/settingsKeys.ts OSU_SNAKING_IN_KEY 等五个键 + src/ui/Settings.svelte 「osu! 特效」分区（约 1913-1953 行），五项全部实现，默认值一致
+defaultDecision: 默认保留
+
+=== F-SET-010 游玩光标大小 + 按谱面 CS 自动缩放光标 ===
+whatItDoes: 玩家可以调节游玩光标大小倍率（GameplayCursorSize 默认 1.0，官方范围 0.1-2.0），或让光标随谱面 Circle Size 自动缩放（AutoCursorSize 默认关）
+officialEvidence: Overlays/Settings/Sections/Gameplay/InputSettings.cs（GameplayCursorSize/AutoCursorSize）+ OsuConfigManager.cs:115/117
+archiveReference: src/ui/settingsKeys.ts GAMEPLAY_CURSOR_SIZE_KEY/AUTO_CURSOR_SIZE_KEY + src/ui/Settings.svelte 「光标」分区（约 1868-1911 行），两项均实现，但滑块范围写的是 0.5-2.0，比官方的 0.1-2.0 更窄——数值边界的这个小差异值得核对但不构成设计分歧
+defaultDecision: 默认保留
+
+=== F-SET-011 HUD 可见性模式 + 始终显示按键覆盖层 ===
+whatItDoes: 玩家可以设置 HUD 整体的显示时机（HUDVisibilityMode 默认 Always，另有 HideDuringGameplay/Never），以及是否始终显示按键按下的覆盖层（KeyOverlay 默认关）
+officialEvidence: Overlays/Settings/Sections/Gameplay/HUDSettings.cs + OsuConfigManager.cs:149/152
+archiveReference: src/ui/settingsKeys.ts HUD_VISIBILITY_MODE_KEY/ALWAYS_SHOW_KEY_OVERLAY_KEY + src/ui/Settings.svelte 「HUD」分区（约 1955-1979 行），两项均实现，默认值一致
+defaultDecision: 默认保留
+
+=== F-SET-012 taiko 判定动画随播放倍速调整（RateAdjustedHitAnimation） ===
+whatItDoes: 开启 DT/HT 等变速 mod 时，taiko 打击动画的播放速度会跟着调整，而不是固定时长播放；默认开启
+officialEvidence: osu.Game.Rulesets.Taiko/Configuration/TaikoRulesetConfigManager.cs 的 `SetDefault(RateAdjustedHitAnimation, true)`
+archiveReference: 未在 src/modes/taiko 或 src/ui/Settings.svelte 中找到对应设置项或倍速联动逻辑
+defaultDecision: 默认保留
+
+=== F-SET-013 谱面库维护（批量删除全部谱面/仅删除谱面视频/重置全部音频偏移/恢复隐藏难度/恢复最近删除的谱面） ===
+whatItDoes: 玩家可以在一处一键清空整个本地谱面库、批量删除所有谱面自带视频以省空间、把所有谱面各自的每谱面偏移重置为 0、恢复此前被隐藏的难度、或撤销最近的删除操作（均为无参数的一次性维护动作，附二次确认对话框）
+officialEvidence: Overlays/Settings/Sections/Maintenance/BeatmapSettings.cs（五个按钮，含二次确认对话框 MassDeleteConfirmationDialog）
+archiveReference: 未在 src/ui/Settings.svelte 中找到对应的谱面库批量维护入口（谱面导入/浏览在 SongSelect.svelte，但没有'全部删除/软删除撤销'这套维护面板）
+defaultDecision: 默认保留
+
+=== F-SET-014 成绩批量删除 ===
+whatItDoes: 玩家可以一键清空本地保存的全部游玩成绩记录（无参数的一次性维护动作，附二次确认对话框）
+officialEvidence: Overlays/Settings/Sections/Maintenance/ScoreSettings.cs
+archiveReference: 未找到对应设置入口
+defaultDecision: 默认保留
+
+=== F-SET-015 打击反馈与呈现类杂项开关合集（立体声定位打击音、首次连击中断音效强制播放、打击光效、血量过低时画面渐隐提醒、不会失败时仍显示血条、始终显示'长按返回菜单'按钮、始终要求长按才能暂停、回放设置浮层显示开关、回放播放控制条默认展开、HD 提高首个物件可见度） ===
+whatItDoes: 一组互相独立的小型呈现/反馈开关，均为纯布尔值：PositionalHitsoundsLevel 默认 0.2（范围 0-1，控制立体声定位强度而非开关，步进 0.01）；AlwaysPlayFirstComboBreak 默认开；HitLighting 默认开；FadePlayfieldWhenHealthLow 默认开；ShowHealthDisplayWhenCantFail 默认开；AlwaysShowHoldForMenuButton 默认关；AlwaysRequireHoldingForPause 默认关（即官方默认也不强制长按暂停，只在特定 mod 下才强制）；ReplaySettingsOverlay 默认开；ReplayPlaybackControlsExpanded 默认开；IncreaseFirstObjectVisibility 默认开
+officialEvidence: Overlays/Settings/Sections/Gameplay/AudioSettings.cs、GeneralSettings.cs（HitLighting）、BackgroundSettings.cs（FadePlayfieldWhenHealthLow）、HUDSettings.cs（ShowHealthDisplayWhenCantFail/AlwaysShowHoldForMenuButton/AlwaysRequireHoldingForPause/ReplaySettingsOverlay）、ModsSettings.cs（IncreaseFirstObjectVisibility）+ OsuConfigManager.cs:141/150-156/162/227-228
+archiveReference: 均未在 src/ui/settingsKeys.ts 或 src/ui/Settings.svelte 中找到对应键或 UI
+defaultDecision: 默认保留
+
+=== F-SET-016 主菜单与光标细节合集（光标旋转跟随移动方向、菜单光标大小、视差效果、长按确认操作的持续时长、主菜单背景来源选择） ===
+whatItDoes: CursorRotation 默认开；MenuCursorSize 默认 1.0（范围 0.5-2.0，步进 0.01）；MenuParallax 默认开；UIHoldActivationDelay 默认 200ms（范围 0-500ms，步进 50ms）；MenuTips 默认开；MenuBackgroundSource 默认 Skin（取皮肤自带背景，另有其他来源可选）
+officialEvidence: Overlays/Settings/Sections/UserInterface/GeneralSettings.cs（CursorRotation/MenuCursorSize/Parallax/HoldToConfirmActivationTime）+ MainMenuSettings.cs（ShowMenuTips/BackgroundSource）+ OsuConfigManager.cs:107/114/133/135/191/195
+archiveReference: 均未找到对应键或 UI
+defaultDecision: 默认保留
+
+=== F-SET-017 音频输出设备选择 ===
+whatItDoes: 玩家可以从下拉列表中选择声音要从哪个音频输出设备（哪个扬声器/耳机）播放，默认是系统默认设备（空字符串代表'Default'）
+officialEvidence: Overlays/Settings/Sections/Audio/AudioDevicesSettings.cs（枚举系统音频设备列表并绑定 AudioManager.AudioDevice）
+archiveReference: 未找到对应 UI；全站唯一 AudioContext 由 src/audio/AudioManager.ts 持有，未见调用任何输出设备选择 API
+defaultDecision: 需要拍板
+question: 是否要用浏览器较新的输出设备切换能力（如部分浏览器支持的媒体元素 setSinkId）做一个'选择播放设备'的下拉框，即便该能力不是所有浏览器都支持；还是干脆不做，让用户始终使用系统默认输出设备？
+
+=== F-SET-018 音量之外的交互式音量控制（窗口/标签页失焦时的独立音量、鼠标滚轮悬停调节音量） ===
+whatItDoes: 两个都建立在'设置页滑块之外还有别的方式影响音量'这个前提上：一是窗口/标签页失焦时自动切到一个单独的（通常更低的）音量再切回来（VolumeInactive 默认 0.25，范围 0-1，步进 0.01）；二是把鼠标悬停在游戏画面上滚动滚轮可以直接调音量，MouseDisableWheel 这个开关（默认关，即默认允许滚轮调音量）用来关掉它
+officialEvidence: Overlays/Settings/Sections/Audio/VolumeSettings.cs 的 MasterVolumeInactive + OsuConfigManager.cs:103 `SetDefault(VolumeInactive, 0.25, 0, 1, 0.01)`；Overlays/Settings/Sections/Input/MouseSettings.cs 的 DisableMouseWheelVolumeAdjust + OsuConfigManager.cs:120 `SetDefault(MouseDisableWheel, false)`
+archiveReference: 均未找到对应键或前置交互（未见'标签页失焦自动降低音量'的逻辑，也未见'滚轮悬停调音量'这一交互本身）
+defaultDecision: 需要拍板
+question: 是否要实现'标签页切到后台自动降低音量、切回来恢复'与'鼠标滚轮悬停在游戏画面上直接调节音量'这两种设置面板之外的音量交互；还是音量只能通过设置页里的滑块调节？
+
+=== F-SET-019 音频延迟校准的补充路径合集（游玩内被动统计打击误差历史给出建议偏移、按谱面自动微调偏移、麦克风回环延迟认证向导） ===
+whatItDoes: 三种都是在已有的全局手动偏移（见另一条'全局音频延迟偏移滑块'）之外的补充校准手段：①游玩时后台持续统计平均打击误差、画出走势并可一键应用建议偏移；②在全局偏移之上，按每张谱面再自动做进一步小幅微调（AutomaticallyAdjustBeatmapOffset 默认关）；③一个需要请求麦克风权限、通过播放声音+录音测量扬声器到麦克风物理往返延迟的专门认证流程
+officialEvidence: Overlays/Settings/Sections/Audio/AudioOffsetAdjustControl.cs（SessionAverageHitErrorTracker + 建议偏移）+ OffsetSettings.cs 的 AutomaticallyAdjustBeatmapOffset（OsuConfigManager.cs:111 默认 false）+ Maintenance/GeneralSettings.cs 的'Run Latency Certifier'按钮 → LatencyCertifierScreen
+archiveReference: src/ui/Settings.svelte 走的是完全不同的路径：一个显式的 16 次敲击校准向导（OffsetWizard），三者均未实现
+defaultDecision: 需要拍板
+question: 在现有的显式敲击校准向导之外，是否还要补充这三种校准路径中的某一种或几种（被动统计建议偏移 / 按谱面自动微调 / 麦克风回环延迟认证），还是认为现有向导已经足够、不需要再投入更多校准手段？
+
+=== F-SET-020 谱面自带素材覆盖开关合集（谱面自带皮肤/连击色/打击音覆盖开关、故事版与视频显示开关、连击色饱和度归一化） ===
+whatItDoes: 一组控制'谱面自带的个性化素材是否优先于当前皮肤'的开关：BeatmapSkins/BeatmapColours/BeatmapHitsounds 均默认开；ShowStoryboard 默认开；ComboColourNormalisationAmount 默认 0.2（范围 0-1，步进 0.01，把过亮/过暗的连击色统一拉回某个亮度区间的滑块）
+officialEvidence: Overlays/Settings/Sections/Gameplay/BeatmapSettings.cs + OsuConfigManager.cs:128-131/218
+archiveReference: 均未找到对应键；且 CLAUDE.md 明确记录'谱面自带打击音（SamplePlayer.setBeatmapFiles）在 src/ 里没有调用点，实际运行中永远解析不到、静默回落到皮肤'——这条依赖的底层能力目前是断开的。故事版渲染本身（src/storyboard/）已完整实现，只是缺一个'是否显示'的设置开关
+defaultDecision: 需要拍板
+question: 是否要把'谱面自带皮肤/连击色/打击音是否覆盖当前皮肤'这一整套开关做完整（包括把目前断开的谱面自带打击音解析路径接上），还是只做故事版显示开关这类不依赖该底层能力的部分，其余维持'皮肤系统说了算，谱面不能覆盖'的现状？
+
+=== F-SET-021 计分显示模式（标准化分数 / Classic 分数） ===
+whatItDoes: 玩家可以在'标准化分数'（不同 mod 组合下分数量级一致，便于跨 mod 比较）与'Classic 分数'（沿用老版本的分数计算，数值可能因 mod 差异很大）之间切换显示；官方默认 Standardised
+officialEvidence: Overlays/Settings/Sections/Gameplay/GeneralSettings.cs 的 ScoreDisplayMode + OsuConfigManager.cs:160 `SetDefault(ScoreDisplayMode, ScoringMode.Standardised)`
+archiveReference: 未找到对应键；结算页与 HUD 目前只按一套固定公式显示分数
+defaultDecision: 需要拍板
+question: 是否要实现官方的双模式计分显示（标准化/Classic 可切换），还是只保留一套固定的计分公式（标准化）作为唯一显示方式？
+
+=== F-SET-022 锦上添花的视觉效果合集（连击星尘特效、主菜单开场动画多风格可切换） ===
+whatItDoes: 两者都是不影响判定/核心体验的纯视觉庆祝效果：达到连击里程碑时屏幕喷出星星粒子（StarFountains，官方默认开）；程序启动时可选择不同风格的开场动画（IntroSequence 默认 Triangles，另有其他风格）
+officialEvidence: Overlays/Settings/Sections/Gameplay/GeneralSettings.cs 的 StarFountains（OsuConfigManager.cs:147 默认 true）+ Overlays/Settings/Sections/UserInterface/MainMenuSettings.cs 的 IntroSequence（OsuConfigManager.cs:193 默认 Triangles）
+archiveReference: 均未找到对应实现
+defaultDecision: 需要拍板
+question: 是否要投入这类纯锦上添花的视觉效果（连击星尘特效、开场动画支持多种可切换风格），还是先各自用一种简化的固定实现（如无喷泉特效、只有一种固定开场动画）替代？
+
+=== F-SET-023 本地形态依赖的维护类设置（始终显示游玩内排行榜、收藏夹批量删除） ===
+whatItDoes: 两者都只有在对应的本地功能本身存在时才有意义：①游玩过程中屏幕一侧常驻显示一个排行榜（官方默认开，联机时对比在线玩家，本项目若做只能对比本机历史成绩）；②一键清空本地保存的全部谱面收藏夹分组
+officialEvidence: Overlays/Settings/Sections/Gameplay/HUDSettings.cs 的 GameplayLeaderboard（OsuConfigManager.cs:155 默认 true）+ Overlays/Settings/Sections/Maintenance/CollectionsSettings.cs
+archiveReference: 均未找到对应实现（本地排行榜、收藏夹功能本身在归档中均未见）
+defaultDecision: 需要拍板
+question: 这两项设置是否要做，完全取决于它们各自所属的本地功能（本地历史成绩排行榜、本地收藏夹）本身是否要做——这两个更大的功能点由另一张专门裁定'哪些联机功能有本地替代形态'的票决定；这里只需确认：一旦对应本地功能成立，是否要连带做出这里列的这两个维护/显示开关？
+
+=== F-SET-024 全局快捷键重绑面板（非游玩类，如切歌/静音/截图/切换总览等） ===
+whatItDoes: 除了游玩内的按键动作之外，玩家还可以自定义一整套'全局'快捷键——比如切换到下一首预览曲目、静音、截图、打开设置页等——而不只是固定死的快捷键
+officialEvidence: Input/Bindings/GlobalActionContainer.cs（约 50+ 个 GlobalAction 枚举值）+ Overlays/Settings/Sections/Input/GlobalKeyBindingsSection.cs / GlobalKeyBindingsSubsection.cs
+archiveReference: 未找到对应的可重绑面板；仓库里现有的一些固定快捷键（如帧率读数的 Ctrl+Shift+F/G）是写死的，不可由用户重新绑定
+defaultDecision: 需要拍板
+question: 是否要为非游玩类的全局快捷键（切歌/静音/截图等）也做一套完整的可重绑面板，还是维持现状——这类快捷键都是代码里写死、不可由用户自定义的固定按键？
+
+=== F-SET-025 非键鼠输入设备支持合集（手柄/Gamepad 及其死区、触控笔/Pen 独立灵敏度与压感点击） ===
+whatItDoes: 两者都是'键鼠/触屏之外，是否再支持一种输入设备'的问题：①用游戏手柄的按键/摇杆代替键盘鼠标进行游玩或菜单导航，并可调节摇杆死区大小（DeadzoneThreshold）；②数位板/触控笔可单独设置灵敏度倍率，并可以用笔尖压力（而不是按下笔按钮）触发点击（TipPressureForClick）
+officialEvidence: Overlays/Settings/Sections/Input/JoystickSettings.cs（DeadzoneThreshold）+ Input/PenSettings.cs（PenSensitivity/TipPressureForClick）
+archiveReference: 均未找到对应实现；未在 src/engine/InputManager.ts 或任何模式的输入处理里找到 Gamepad API 或笔压力相关调用
+defaultDecision: 需要拍板
+question: 浏览器原生支持 Gamepad API 与 Pointer Events 的笔压力读数，是否要为四个模式额外接入手柄输入和/或笔尖压感点击，还是维持现状——只支持键盘/鼠标/触屏这三种常规输入？
+
+=== F-SET-026 触屏/移动端综合输入支持（taiko 双键位方案 KDDK/DDKK、mania 竖版布局与浮层控制、游玩中禁止误触点击、触屏时是否显示光标） ===
+whatItDoes: 一组只在触屏设备上才有意义的设置：taiko 触屏时用哪种四键排列方案（TouchControlScheme 默认 KDDK）；mania 在竖屏手机上用什么布局（MobileLayout 默认 Portrait）、是否叠加一层浮动控制条（TouchOverlay 默认关）；游玩过程中是否要屏蔽触屏的误触点击（TouchDisableGameplayTaps 默认关）；触屏操作时是否仍显示一个跟随手指的鼠标光标（GameplayCursorDuringTouch 默认关）
+officialEvidence: osu.Game.Rulesets.Taiko/Configuration/TaikoRulesetConfigManager.cs 的 TouchControlScheme、osu.Game.Rulesets.Mania/Configuration/ManiaRulesetConfigManager.cs 的 MobileLayout/TouchOverlay、Overlays/Settings/Sections/Input/TouchSettings.cs 的 DisableTapsDuringGameplay、Overlays/Settings/Sections/Gameplay/InputSettings.cs 的 GameplayCursorDuringTouch
+archiveReference: 均未找到对应键或触屏专属输入处理逻辑（仓库的输入路径是键盘 InputManager 与 PixiJS 指针事件，未见按'触屏设备'分支的特殊布局或方案）
+defaultDecision: 需要拍板
+question: 本项目是否要支持手机/平板等触屏设备作为一等游玩终端？如果要支持，这一整组触屏专属设置（taiko 键位方案、mania 竖版布局、误触屏蔽、触屏光标显示）都需要配套做；如果定位仍是桌面浏览器为主，这组设置可以整体搁置。
+
+=== F-SET-027 UI 缩放与画面整体缩放偏移（Screen Scaling / Overscan 式微调） ===
+whatItDoes: 玩家可以整体缩放界面大小（UIScale 默认 1.0，范围约 0.8-1.6），或者对渲染画面做整体的水平/垂直位置与缩放微调（ScalingMode 默认 Off；开启后 ScalingSizeX/Y 默认 0.8，范围 0.2-1；ScalingPositionX/Y 默认 0.5，范围 0-1；ScalingBackgroundDim 默认 0.9）
+officialEvidence: Overlays/Settings/Sections/Graphics/LayoutSettings.cs 的 UIScaling + ScalingMode 等 + OsuConfigManager.cs:176-189
+archiveReference: 未找到对应实现；现有的画布定位由 src/engine/PixiApp.ts 的 letterboxTransform 唯一负责，且明确写明 12% 内缩不得放回 CSS，暗示画布定位已被视为不应由用户任意微调
+defaultDecision: 需要拍板
+question: 是否要给玩家一个可以自行微调画面在浏览器窗口内的整体缩放/位置偏移的设置（类似老式电视的过扫描调节），还是认为浏览器窗口本身没有这个问题、完全依赖现有的自适应 letterbox 即可？
+
+=== F-SET-028 本地诊断类工具合集（截图导出、导出运行日志） ===
+whatItDoes: 两者都是给玩家/排障用的本地导出能力：①一键截取当前游戏画面保存为图片（ScreenshotFormat 默认 Jpg，另有 ScreenshotCaptureMenuCursor 默认关，即截图默认不含光标）；②把本地运行日志打包导出，方便排查问题
+officialEvidence: Overlays/Settings/Sections/Graphics/ScreenshotSettings.cs（OsuConfigManager.cs:173-174）+ Overlays/Settings/Sections/General/QuickActionSettings.cs 的 ExportLogs 按钮
+archiveReference: 均未找到对应实现
+defaultDecision: 需要拍板
+question: 是否要做'一键截图当前画面并下载'（可用 canvas 导出实现）与'导出浏览器运行日志/错误历史打包下载'这两个本地诊断工具，还是认为用户自行用系统截图和浏览器开发者工具已经足够，不需要项目内置这两个入口？
+
+=== F-SET-029 Mod 预设（保存常用 mod 组合、批量删除、恢复最近删除） ===
+whatItDoes: 玩家可以把自己常用的一组 mod 组合（如 HD+HR+DT）保存成一个预设，下次一键应用，也可以批量删除、撤销删除这些预设
+officialEvidence: Overlays/Settings/Sections/Maintenance/ModPresetSettings.cs
+archiveReference: 未找到对应实现；现有的 mod 选择是每局手动勾选，没有保存组合的机制
+defaultDecision: 需要拍板
+question: 是否要实现'保存常用 mod 组合为预设、一键应用'这一便利功能，还是保持现状——每局都从头手动勾选 mod？
+
+=== F-SET-030 首次运行设置向导 + 官方外链的本地替代（了解更多/反馈问题） ===
+whatItDoes: ①玩家第一次打开程序时，引导式地走一遍关键设置（如选择皮肤、调节音量），而不是直接扔进主菜单让玩家自己找设置页；②设置页里跳转到'了解更多/反馈问题'的外部链接目前指向官方 osu!lazer 页面，对本项目没有意义，需要替换成本项目自己的等价入口（如项目仓库地址）或直接去掉
+officialEvidence: Overlays/Settings/Sections/General/QuickActionSettings.cs（'Run Setup Wizard' → FirstRunSetupOverlay；LearnMoreAboutLazer/ReportIssue 外链）
+archiveReference: 均未找到对应实现
+defaultDecision: 需要拍板
+question: 是否要为新玩家做一个首次进入时的引导式设置向导；官方的'了解更多/反馈问题'外链是否要替换成指向本项目自己仓库/反馈渠道的链接，还是干脆去掉这两个入口？
+
+=== F-SET-031 语言与本地化（界面语言切换、优先显示谱面原始语言元数据、24 小时制时间显示） ===
+whatItDoes: 玩家可以切换界面显示语言；可以选择谱面标题/作者等元数据优先显示原始语言（如日文）还是转写后的通用名；可以选择时间显示是否用 24 小时制（Prefer24HourTime 默认值取决于系统区域设置）
+officialEvidence: Overlays/Settings/Sections/General/LanguageSettings.cs（Language 下拉、PreferOriginalMetadataLanguage、Prefer24HourTimeDisplay）+ OsuConfigManager.cs:138
+archiveReference: 未找到对应实现；界面目前只有中文，未见 i18n 框架
+defaultDecision: 需要拍板
+question: 本项目界面是否需要支持多语言切换（目前是纯中文界面），如果需要，谱面元数据的原始语言/转写语言显示偏好是否也要一并做？如果不需要多语言，这一整组设置可以直接不做。
+
+=== F-SET-032 选歌页浏览体验设置合集（是否显示跨模式转换谱面、随机选歌算法选择、mod 面板呼出快捷键风格、mod 搜索框默认展开、选歌页专属背景模糊） ===
+whatItDoes: 一组只影响选歌页浏览体验的设置：ShowConvertedBeatmaps 默认开；RandomSelectAlgorithm 默认 RandomPermutation（不重复直到轮完一圈，另有纯随机等选项）；ModSelectHotkeyStyle 默认 Sequential（另有 Classic 按键习惯）；ModSelectTextSearchStartsActive 默认开；SongSelectBackgroundBlur 默认关
+officialEvidence: Overlays/Settings/Sections/UserInterface/SongSelectSettings.cs + OsuConfigManager.cs:48/55-57/68
+archiveReference: 未找到对应键或 UI
+defaultDecision: 需要拍板
+question: 这组选歌页体验细节里，'是否显示跨模式转换谱面'这一项依赖各模式是否实现谱面转换功能（例如把非 mania 谱面转成可用 mania 键位游玩）——若都不做转换，这一项可直接跳过；其余几项（随机算法、mod 面板快捷键风格、搜索框默认展开、选歌页背景模糊）是否要做成可配置项，还是各自固定一种默认行为？
+
+=== F-SET-033 osu! 回放分析叠加层（点击标记、帧标记、光标轨迹、光标隐藏、分析显示时长） ===
+whatItDoes: 观看 osu!标准回放时，可以叠加显示玩家历史点击位置的标记点、每一帧光标位置的标记、连成一条线的光标移动轨迹，或者反过来把光标本身隐藏只看标记/轨迹；五项均默认关闭，ReplayAnalysisDisplayLength 默认 800ms（标记显示的时间跨度）
+officialEvidence: osu.Game.Rulesets.Osu/Configuration/OsuRulesetConfigManager.cs（ReplayClickMarkersEnabled=false/ReplayFrameMarkersEnabled=false/ReplayCursorPathEnabled=false/ReplayCursorHideEnabled=false/ReplayAnalysisDisplayLength=800）
+archiveReference: 未找到对应实现；回放系统（ReplayPlayer/autoplay）已存在，但没有这类分析叠加层可视化
+defaultDecision: 需要拍板
+question: 是否要为回放观战实现这套点击/轨迹分析叠加层（常用于研究打法、找规律），还是认为基础的回放播放功能已经够用，不需要这层分析可视化？
+
+=== F-SET-034 taiko 关闭打击动画开关（HitAnimations） ===
+whatItDoes: 关闭后，taiko 命中/落空时不再播放常规的打击动画（改用更快的简单淡出），常用于追求极致视觉简洁或性能；默认开启
+officialEvidence: osu.Game.Rulesets.Taiko/Configuration/TaikoRulesetConfigManager.cs 的 HitAnimations（默认 true，仅存在于 fetched-fc819e0，即比当前钉的参照提交晚 5 天引入；`git diff pinned-b11b274d fetched-fc819e0 -- osu.Game.Rulesets.Taiko` 可见完整改动，含 DrawableHit.cs 的动画分支与 TaikoPlayfield.cs 的联动）
+archiveReference: 未找到对应实现
+defaultDecision: 需要拍板
+question: 是否要补上这个只存在于稍晚参照提交里的 taiko 打击动画开关，还是维持钉在 b11b274d 的现状、不追这条 5 天后的改动？
+
+=== F-SET-035 mania 按时值上色音符（Timing-based Note Colouring） ===
+whatItDoes: mania 音符可以按其所在的节拍分数（1/4、1/8 等）着不同颜色，帮助玩家读谱；默认关闭
+officialEvidence: osu.Game.Rulesets.Mania/Configuration/ManiaRulesetConfigManager.cs 的 TimingBasedNoteColouring（默认 false）
+archiveReference: 未找到对应键或配色逻辑
+defaultDecision: 需要拍板
+question: 是否要新增'按节拍分数给 mania 音符上色'这个可选读谱辅助设置？这是官方真实存在的功能，但需要新的配色方案与判定逻辑之外的额外视觉分类。
+
+=== F-SET-036 桌面原生环境管理类设置整体不做（安装目录管理、更新检查与发行频道、分辨率/显示器选择与窗口/无边框模式细分、失焦最小化、收缩到安全区域、渲染后端与多线程模式选择、视频硬件解码加速、Legacy/WASAPI 独占低延迟音频后端、从 osu!stable 批量导入谱面/皮肤/收藏夹/成绩、禁用 Windows 键、调试者工具面板） ===
+whatItDoes: 官方作为桌面应用需要的一整批系统级设置：管理本地安装文件夹、检查并下载客户端更新（ReleaseStream 默认 Lazer）、切换窗口/无边框/分辨率/显示器（全屏切换本身已单独拆出，见对应条目）、失焦时最小化窗口、为异形屏收缩安全区域、选择图形渲染后端与线程模型、为视频播放开关硬件解码、Windows 平台专属的低延迟音频后端、从本机已安装的 osu!stable 客户端批量导入数据、屏蔽 Windows 键（默认开）、以及给开发者用的日志浮层/GC 模式/数据库维护等调试面板
+officialEvidence: Overlays/Settings/Sections/General/InstallationSettings.cs + UpdateSettings.cs、Graphics/LayoutSettings.cs（分辨率/显示器/失焦最小化/安全区域）、Graphics/RendererSettings.cs（Renderer/ThreadingMode）、Graphics/VideoSettings.cs（硬件加速）、Audio/AudioDevicesSettings.cs 的 LegacyAudioCheckbox、Maintenance/DebugSettings/BatchImportSettings.cs、Gameplay/InputSettings.cs 的 DisableWinKey（OsuConfigManager.cs:163 默认 true）、DebugSection.cs 全部三个子文件
+archiveReference: 均未实现，且逻辑上不适用（无独立进程、无本机文件系统安装目录概念）
+defaultDecision: 默认不做
+
+=== F-SET-037 鼠标高精度模式（Raw Input）/ 限制光标模式（Confine Mouse Mode）/ 鼠标灵敏度倍率 ===
+whatItDoes: 官方可以绕开操作系统的鼠标加速曲线直接读取硬件原始位移、可以把鼠标光标锁定在游戏窗口内不许移出（ConfineMouseMode 默认 DuringGameplay）、并可设置一个灵敏度倍率放大或缩小鼠标移动量——这些都建立在'鼠标移动量映射到光标相对位移'这套相对定位输入模型上
+officialEvidence: Overlays/Settings/Sections/Input/MouseSettings.cs（HighPrecisionMouse/ConfineMouseMode/CursorSensitivity）+ OsuConfigManager.cs:121
+archiveReference: 未实现；当前光标输入是把鼠标事件的绝对屏幕坐标映射到画布坐标（见 CursorInput.ts 对 PixiJS 指针事件的处理），不是相对位移累加模型
+defaultDecision: 默认不做
+
+=== F-SET-038 数位板（Tablet）区域映射、旋转、宽高比锁定、坐标偏移 ===
+whatItDoes: 把物理数位板的一块矩形有效区域映射到屏幕上，并可以旋转、锁定宽高比、微调水平/垂直偏移，让手写笔在数位板上的绝对位置精确对应屏幕上的光标位置
+officialEvidence: Overlays/Settings/Sections/Input/TabletSettings.cs（XOffset/YOffset/Rotation/AspectRatio/LockAspectRatio/Width/Height）
+archiveReference: 未找到对应实现
+defaultDecision: 默认不做
+
+=== F-SET-039 主菜单版权受限氛围素材（主菜单专属背景音乐、界面语音播报、节日限定背景） ===
+whatItDoes: 主菜单播放官方特制的一段背景音乐（'osu! music theme'，MenuMusic 默认开）、界面操作时播放语音播报音效（MenuVoice 默认开）、以及在圣诞节/万圣节等节日自动切换限定主题背景（SeasonalBackgroundMode 默认 Sometimes）
+officialEvidence: Overlays/Settings/Sections/UserInterface/MainMenuSettings.cs（OsuMusicTheme/InterfaceVoices/SeasonalBackgroundMode）+ OsuConfigManager.cs:105-106/196
+archiveReference: 未找到对应实现
+defaultDecision: 默认不做
+

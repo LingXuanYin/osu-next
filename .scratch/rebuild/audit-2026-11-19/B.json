@@ -1,0 +1,234 @@
+{
+ "module": "B 选歌页（复查 @ 2c308a56）",
+ "recheck": [
+  {
+   "id": "B-01",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/11-set-collapsed.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B01-shade.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/02-set-with-bg.png"
+   ],
+   "note": "遮罩矩阵 c = −0.800，左下角亮三角消失；三档视口与带背景图的面板都看过。"
+  },
+  {
+   "id": "B-02",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M3-click-other-set.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M2-click-set.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B02-fadein-fit.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B02-fadeout-fit.json"
+   ],
+   "note": "新行 400 ms OutQuint 淡入（误差 0.002），旧行淡出加右移（误差 0.005），起播约 50 ms。"
+  },
+  {
+   "id": "B-03",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M1-enter.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B03-fit.json"
+   ],
+   "note": "左侧楔形 / 筛选栏 ±150 单位 600 ms OutQuint、页脚 75 单位 500 ms 滑入，误差 0.015；途中 228 ms 一帧是冷着色器首编（142 已接受）。"
+  },
+  {
+   "id": "B-04",
+   "status": "部分",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/perf/P8-start.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M13-start.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/motion/M13-start.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B04-fit.json"
+   ],
+   "note": "退场已是 300 ms OutQuint 淡出（误差 0.003）；但按 Enter 后 105–130 ms 无任何画面变化、淡出 100–170 ms 才起步（官方同帧，SoloSongSelect.cs:127 + SongSelect.cs:691-697）：start() 先 await loadArchive / handle.load()（SongSelect.svelte:4804,4815），其间一个 65–87 ms 的 LoAF（IDBTransaction.oncomplete 47–70 ms）。过渡屏里的长帧归 247。"
+  },
+  {
+   "id": "B-05",
+   "status": "部分",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M9-to-ranking.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M9-to-details.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B05-fit.json"
+   ],
+   "note": "详情 → 排行榜已照官方（详情淡出 + 左移 88.8 px、排行榜同时淡入，误差 0.007）；排行榜 → 详情时详情只淡入、x 不动，缺官方 PopIn 的 MoveToX(0, 300, OutQuint)（BeatmapMetadataWedge.cs:261-266，从 −100 滑回），SongSelect.svelte:5303 只有 in:fade。"
+  },
+  {
+   "id": "B-06",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/01-title-wedge.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1024/01-title-wedge.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1920/01-title-wedge.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B06-title-wedge-hard.png"
+   ],
+   "note": "星级着色胶囊、难度子楔形与内底条、长度 / BPM 图标都在；≥9 星胶囊字色另见 N4。"
+  },
+  {
+   "id": "B-07",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static2-1280/50-bleed-full.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static2-1280/51-bleed-top.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static2-1280/52-bleed-bottom.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/geometry.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B07-dpr2-1280x720.png"
+   ],
+   "note": "无描边圆角；面板滑到筛选栏楔形底与页脚之下；右侧黑 0 → 0.5 渐变。"
+  },
+  {
+   "id": "B-08",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/perf/P4-type.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B08-debounce.json"
+   ],
+   "note": "150 集库连续键入只换一次列表；帧 p95 59.5 → 25.9 ms，最长 185.9 → 53.1 ms。"
+  },
+  {
+   "id": "B-09",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/45-no-results-full.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/46-no-results.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static2-1280/state.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M15-no-results-in.json"
+   ],
+   "note": "居中占位：图标 50 单位、标题 28.4 px、说明句、可点「清除」；600 ms OutQuint 淡入、0.9 → 1 回弹、图标 4 s 浮动。回弹时机另见 N6。"
+  },
+  {
+   "id": "B-10",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M12-hover-in.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M12-hover-out.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B10-hover.json"
+   ],
+   "note": "只剩 .pl-hover 一层（100 进 / 1000 出 OutQuint）。"
+  },
+  {
+   "id": "B-11",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/static-1280/state-after-mods.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/82-after-close-with-mods.png"
+   ],
+   "note": "选了 mod 后按钮文字仍是「Mods」。"
+  },
+  {
+   "id": "B-12",
+   "status": "已修",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/logic/L6-context-menu.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote2/120/B12-menu.json"
+   ],
+   "note": "滚动后菜单仍在，与面板同步移动 −120 px。"
+  }
+ ],
+ "new_findings": [
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N1",
+   "title": "选歌页挂起和恢复时，非选中面板不向右让开、也不从右边回来（VisuallyFocusSelected 未实现）",
+   "category": "animation-timing",
+   "severity": "medium",
+   "where": "src/screens/songSelectLayout.ts:30-31（注释「开局时选歌页直接卸载……恒为 0，不实现」，129 起前提已失效）",
+   "official": "osu.Game/Screens/Select/BeatmapCarousel.cs:753-770（selectionFocusOffset 以半衰期 100 ms 向 300 逼近，非选中面板 X 加上它）；SongSelect.cs:693（OnSuspending 置真）、:717（onArrivingAtScreen 置假）",
+   "observed": "远端 M13：按 Enter 后 0–520 ms 前 6 个面板 x 恒为 708/720/788/790/806/816 px，只有根节点淡出；官方 300 ms 内其余面板右移约 262 单位，回来时从右滑回。",
+   "repro": "1280×720，选中难度按 Enter，逐帧读 [data-panel-kind] 的 rect.x；再从过渡屏点返回读一遍。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M13-start.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M14-back-from-loader.json"
+   ]
+  },
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N2",
+   "title": "从过渡屏点返回，选歌页要等过渡屏 300 ms 退场走完才露面淡入，官方两者交叉同时进行",
+   "category": "animation-timing",
+   "severity": "medium",
+   "where": "src/App.svelte:1433-1439（handleLoaderExited 等 PlayerLoader 的 onExited 才 handleBackToSelect）；src/screens/loader/PlayerLoader.svelte:139-142,324（onExited 在 CONTENT_OUT_MS 之后）",
+   "official": "osu.Game/Screens/Play/PlayerLoader.cs:55,429-438（OnExiting：ContentOut()，延后 CONTENT_OUT_DURATION 才过期）；osu.Game/Screens/Select/SongSelect.cs:671-689（同一帧 OnResuming → FadeIn(300, OutQuint)）",
+   "observed": "本机：点击 ≤62 ms，过渡屏 370 ms 卸载，选歌页 393 ms 才 visible、约 460 ms 起淡入；远端：477 ms 卸载、约 540 ms 起淡入。画面先淡到只剩背景，再淡入选歌页。SongSelect.svelte:3529 登记的偏差只覆盖结算页路径（100 ms）。",
+   "repro": "1280×720，选中难度按 Enter，在过渡屏点「返回」，逐帧读 song-select 的累乘 opacity / visibility 与 player-loader 是否在场。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/motion/M14-back-from-loader.json",
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M14-back-from-loader.json"
+   ]
+  },
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N3",
+   "title": "单独成行的难度面板（按难度排序 / 分组）是一串调试式文字，含 .osz 文件名，没有官方的标题 / 艺术家 / 难度三行",
+   "category": "layout",
+   "severity": "medium",
+   "where": "src/screens/SongSelect.svelte:5745-5751（首行「艺术家 — 标题」，次行 `{row.set.filename} · 难度 · 谱师 · 模式 ·` + 星级胶囊）",
+   "official": "osu.Game/Screens/Select/PanelBeatmapStandalone.cs:126-176,229-239（标题；艺术家；星级胶囊 + [键数] 难度名 + mapped by 作者）",
+   "observed": "真实谱面按星级排序（1280 宽）：次行显示「2425501 UNDEAD CORPORA…」「2478873 Imperial Circus De…」（.osz 文件名），难度名与谱师被截断看不到。43o Q3「单独难度面板的内容不动」是范围划分，不是写明理由的不修裁定；原审计列在「没查到」。",
+   "repro": "导入几份谱面，排序选「按星级」，看轮播面板。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/30-standalone.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/31-standalone-active.png"
+   ]
+  },
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N4",
+   "title": "标题楔形的星级胶囊在 ≥9 星时是白字，同一难度在轮播里的胶囊是金色字",
+   "category": "ui-detail",
+   "severity": "low",
+   "where": "src/screens/SongSelect.svelte:5214（--ss-diff-text 只取 starTextBand 黑 / 白两档，没用 starTextCss；轮播行在 :5660 用了）；过渡屏 src/screens/loader/PlayerLoader.svelte:229 同样写法",
+   "official": "osu.Game/Beatmaps/Drawables/StarRatingDisplay.cs:162-165；osu.Game/Graphics/OsuColour.cs:67-76（≥9.0 走 STAR_DIFFICULTY_TEXT_SPECTRUM）；本仓 43n / D198 让 ≥9 星走文字谱",
+   "observed": "Mothtek「Destiny」9.94★：楔形胶囊深紫底白字，轮播行胶囊金色字。",
+   "repro": "选中一份 ≥9 星的谱面，对比左上楔形胶囊与轮播行胶囊。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/03-title-wedge.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/04-carousel.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/01-mothtek-full.png"
+   ]
+  },
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N5",
+   "title": "标题楔形的长标题 / 艺术家被省略号截断，官方是跑马灯滚动",
+   "category": "ui-detail",
+   "severity": "low",
+   "where": "src/screens/SongSelect.svelte .ss-title / .ss-artist（单行截断）",
+   "official": "osu.Game/Screens/Select/BeatmapTitleWedge.cs:57-59,125,141（MarqueeContainer）；osu.Game/Overlays/MarqueeContainer.cs:35,62,125-138（停 1000 ms 后 50 px/s 左移、循环）",
+   "observed": "1024×768：「Yuuaku no Inori - Anima immo…」静止截断。",
+   "repro": "1024×768，选中一份长标题谱面，看左上楔形。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/90-1024-full.png",
+    "<repo>/.tmp/recheck-2026-11-19/B/local/real-1280/91-1024-title-wedge.png"
+   ]
+  },
+  {
+   "confidence": "confirmed",
+   "existing_ticket": "none",
+   "id": "B-N6",
+   "title": "无结果占位的缩放回弹在每次按键时立刻触发，官方在 250 ms 防抖后的筛选完成时才弹一次",
+   "category": "animation-timing",
+   "severity": "low",
+   "where": "src/screens/SongSelect.svelte:5880（{#key scopeFilterSignature}，:2671 读的是实时 searchQuery）",
+   "official": "osu.Game/Screens/Select/SongSelect.cs:908-936（newItemsPresented → updateNoResultsPlaceholder → :930 Filter = carousel.Criteria）；NoResultsPlaceholder.cs:42-52,128-134",
+   "observed": "远端 M15：占位已显示时再敲一个字，28 ms 后整块缩回 0.9 重弹，早于 250 ms 防抖；连续打字每键弹一次。",
+   "repro": "搜索框输入 zzzzzzzz 等占位出现，再连续键入，逐帧读 [data-testid=no-results-body] 的 transform。",
+   "evidence": [
+    "<repo>/.tmp/recheck-2026-11-19/B/remote1/motion/M15-no-results-refilter.json"
+   ]
+  }
+ ],
+ "not_checked": [
+  "右键菜单在列表滚动动画进行中是否跟随面板：M16 的点击没有触发滚动（scrollTop 恒为 208），仍未测到。",
+  "DT DA 下楔形与轮播星级 800 ms 后仍是 2.82（BPM / 长度已 ×1.5），可能是长谱面星级重算未完成，没有追，归 43i；见 local/real-1280/82-after-close-with-mods.png。",
+  "B-04 残余（按 Enter 后的 IDB 读取）没有做本机改前 / 改后成对测量。",
+  "星级条拖动手感、下拉框键盘操作、触屏、IME、皮肤布局层、音效时序；未跑 impeccable（只审计不改代码）。",
+  "筛选栏上缘与工具栏之间约 5 px 缝里滚动中隐约可见面板（local/static2-1280/51-bleed-top.png），官方相对工具栏的布局未逐像素核对，未计入。",
+  "流畅度对比的两次远端运行不在同一时段（6 个槽位均有负载），只对差距大的项下结论。",
+  "真实谱面截图（local/real-1280/）来自本机 test_map，不可入库。"
+ ]
+}

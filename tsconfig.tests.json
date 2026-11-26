@@ -1,0 +1,42 @@
+{
+  // 测试地基（DEBTS D87 / ticket 02d）：类型检查 tests/**/*.ts。它们 import 的 src/、tools/ 模块由 import 图带入，
+  // 不需要在 include 里列出。npm run check 在 tsc -p tsconfig.node.json 之后跑它。
+  "compilerOptions": {
+    // 与 tsconfig.node.json、tsconfig.app.json 一致。
+    "target": "es2023",
+    // page.evaluate(() => document…) 这类回调在浏览器里执行，类型来自 DOM 库；DOM.Iterable 给 NodeList 迭代用。
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // 测试进程是 Node（Playwright 的 runner），要 node:fs、process 等类型；不带 vite/client 与 svelte（那是 app 的）。
+    "types": ["node"],
+    // tests/ 里大量相对 import 不带扩展名，由 Playwright 的加载器按 bundler 规则解析；nodenext 要求扩展名，会全部报错。
+    // bundler 与 tsconfig.app.json（经 @tsconfig/svelte 继承）一致。
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    // tests 直接 import '../src/x.ts' 这种带扩展名的路径（tsconfig.node.json、tsconfig.app.json 同样开着）。
+    "allowImportingTsExtensions": true,
+    // allowImportingTsExtensions 的前提；这一步只做类型检查，不产出文件。
+    "noEmit": true,
+    // 与 @tsconfig/svelte（tsconfig.app.json 的基座）一致。TS7016（缺模块声明）、TS2683（this 隐式 any）
+    // 只在 noImplicitAny / noImplicitThis 下出现，关掉它们就是放宽检查，所以整组 strict 保持开着。
+    "strict": true,
+    // tests/ 里大量默认导入（如 node:assert/strict、node:path），需要它；与 @tsconfig/svelte 一致。
+    "esModuleInterop": true,
+    // 与 tsconfig.app.json 一致：类型导入必须写 import type，Playwright 的转译靠这一点分清类型与值。
+    "verbatimModuleSyntax": true,
+    // 与 tsconfig.node.json 一致：每个文件都按模块对待，spec 的顶层名互不串。
+    "moduleDetection": "force",
+    // 与 tsconfig.node.json 一致：tests/ 与 src/ 现在都不用 enum、namespace、参数属性，开着防止以后引入。
+    "erasableSyntaxOnly": true,
+    // 与 tsconfig.node.json 一致：switch 里非空分支穿透到下一个分支即报错。
+    "noFallthroughCasesInSwitch": true,
+    // 与 tsconfig.node.json、@tsconfig/svelte 一致：不做 .d.ts 的语义检查（含 node_modules 里的）。
+    // 代价：本项目手写的 .d.mts 声明不由它检查，正确性靠使用处的类型检查兜底。
+    "skipLibCheck": true,
+    // 不把 .mjs 当 TS 源码检查；无类型的 .mjs 用同名 .d.mts 声明（先例：tests/helpers/textContrast.d.mts）。
+    "allowJs": false
+  },
+  "include": ["tests/**/*.ts"],
+  // 一次性副本（`*.tmp.spec.ts`、`*.tmp.ts`，.gitignore 已忽略）不进检查：02c 的负载工具与各票的诊断副本都放在
+  // tests/ 里，它们不在仓库里，带着类型错误也不该让所有人的 npm run check 变红（leader 复核 02d 时补）。
+  "exclude": ["tests/**/*.tmp.*"]
+}

@@ -1,0 +1,252 @@
+=== F-SHELL-001: 主菜单 Logo 点击展开导航 ===
+what: 初始只显示一个居中 logo，点击/回车后展开出『开始游玩』等目的地按钮
+official: osu.Game/Screens/Menu/ButtonSystem.cs（Initial -> TopLevel 状态迁移）、OsuLogo.cs
+archive: src/ui/MainMenu.svelte 的 stage: 'idle'|'expanded' 状态、expandMenu()、onRailKeydown()（约120-150行），含 Esc 收起、方向键在展开后的按钮间横向导航
+status: 归档有可参考实现
+default: 默认保留
+rationale: 主菜单能否工作的核心交互，官方与港口结构一致，无分歧。
+group: G-MENU-CORE
+
+=== F-SHELL-002: 启动播放开机动画（Intro Sequence） ===
+what: 客户端每次启动先播放一段几秒钟的品牌动画/欢迎语音（三种变体之一），再进入主菜单，而不是直接落在主菜单
+official: osu.Game/Screens/Menu/IntroScreen.cs 基类 + IntroCircles.cs / IntroTriangles.cs / IntroWelcome.cs / IntroSequence.cs 四个具体演出
+archive: 无——git grep 'intro' bd291d0 -- src/ 未命中任何开机动画相关代码，App.svelte 加载完直接渲染 MainMenu
+status: 归档无
+default: 需要拍板
+rationale: 官方真实存在且是很多玩家第一眼记住的东西，但纯粹是装饰性演出、不影响任何功能，且需要先有设计稿才能做，是否值得投入是一个真实取舍。
+group: G-MENU-INTRO
+
+=== F-SHELL-003: 主菜单闲置自动收起 ===
+what: 展开状态下长时间不操作，菜单会自动收回到只剩 logo 的初始状态
+official: osu.Game/Screens/Menu/ButtonSystem.cs 的 isIdle 判断（State != Exit 时收回 Initial）
+archive: 无——MainMenu.svelte 的 stage 只在用户主动点击/Esc 时切换，未见任何计时器把 stage 收回 idle
+status: 归档无
+default: 需要拍板
+rationale: 官方有此行为，但纯粹是氛围细节，不影响任何人能否用到功能，跟开场动画同属'值不值得为氛围投入'的取舍，合并考虑。
+group: G-MENU-INTRO
+
+=== F-SHELL-004: 主菜单背景强调动效（星幕喷泉/边缘闪光/曲名跑马灯） ===
+what: 副歌/高潮段落（kiai）时屏幕边缘闪光、粒子星幕从底部喷发；标题栏有一条滚动显示当前播放曲目名的跑马灯
+official: osu.Game/Screens/Menu/MenuSideFlashes.cs、StarFountain.cs+StarFountainSounds.cs、KiaiMenuFountains.cs、SongTicker.cs
+archive: 无——MainMenu.svelte 已有自己一套背景装饰（斜切碎片 SHARDS + 节拍脉冲 + 频谱天际线），但没有边缘闪光、粒子喷泉或曲名跑马灯这几个具体效果
+status: 归档无
+default: 需要拍板
+rationale: 观感 parity 的口径是结构不是像素，港口已有一套自己的节拍响应背景，这几个官方具体效果算不算'结构上该有但没有'需要产品判断，不是显然必做也不是显然可省。
+group: G-MENU-DECOR
+
+=== F-SHELL-005: Logo 音频频谱可视化环 ===
+what: 主菜单大 logo 周围有一圈随实时音频频谱起伏变形的可视化环，而不只是随节拍整体缩放
+official: osu.Game/Screens/Menu/LogoVisualisation.cs、MenuLogoVisualisation.cs
+archive: 无对应——src/ui/MainMenu.svelte 的 logo 只接了 beatSync 的节拍脉冲做整体缩放/光晕呼吸，未见任何逐频段的频谱环；真正接了 AnalyserNode 逐频段可视化的是 src/ui/MusicVisualizer.svelte，但它只用在 GameplayTransition 与 SongSelect 的频谱条上，没有接到 MainMenu 的 logo 上
+status: 归档有部分实现
+default: 需要拍板
+rationale: 官方 logo 的频谱环不只出现在主菜单——OsuLogo 这个组件本身带着它，选歌确认过场（PlayerLoader）里出现的 logo 同样带这圈频谱环，是跨屏幕复用的辨识度细节。本项目已有可复用的频谱分析能力（MusicVisualizer 用的 AnalyserNode），只是没有接到 logo 这个位置，去留取决于是否值得为此专门做视觉设计。
+group: G-MENU-DECOR
+
+=== F-SHELL-007: 点唱机基础播放控制（播放/暂停/上一首/下一首/随机/队列） ===
+what: 浏览谱面库或在主菜单时能听到预览音乐，并能手动切歌、开随机播放
+official: osu.Game/Overlays/MusicController.cs、NowPlayingOverlay.cs
+archive: src/audio/previewPlayer.svelte.ts：play/pause/resume/next/prev/setQueue 及 shuffle 相关的 #shuffleOrder/shuffledIndicesFor，在 MainMenu.svelte 与 SongSelect.svelte 两处分别接了 UI
+status: 归档有可参考实现
+default: 默认保留
+rationale: 播放控制的核心能力已完整实现，功能上无分歧，只是可达范围的问题（见另一条）。
+group: G-JUKEBOX-CORE
+
+=== F-SHELL-008: 点唱机全局可达（从任意屏幕打开/操控） ===
+what: 官方在设置页、结算页、甚至游玩前的任何屏幕都能通过工具栏按钮唤出正在播放的音乐面板并操控它；港口的播放面板只嵌在主菜单和选歌页各自的布局里
+official: osu.Game/Overlays/Toolbar/ToolbarMusicButton.cs 唤出全局 NowPlayingOverlay，任意屏幕可用
+archive: git grep previewPlayer bd291d0 -- src/ui/*.svelte 命中 GameplayScreen/GameplayTransition/MainMenu/Results/SongSelect 五处，但只有 MainMenu 与 SongSelect 两处有可视化播放面板/UI，Settings.svelte 完全不接触 previewPlayer——设置页看不到也控制不了正在播放的音乐
+status: 归档有部分实现
+default: 需要拍板
+rationale: 播放本身没问题，缺的是'从哪里都能够到'这层可达性，是一个关于导航结构的真实取舍，且需要先定是否要有全局工具栏（见另一条）才好回答。
+group: G-JUKEBOX-GLOBAL
+
+=== F-SHELL-009: 全局持久工具栏（首页/设置/通知/音乐/模式切换等常驻入口） ===
+what: 官方在几乎每个屏幕顶部都有一条常驻工具栏，里面是快速跳转首页、打开设置、查看通知、控制音乐、切换 osu!/taiko/catch/mania 当前模式等按钮，跨屏幕位置固定不变；港口每个屏幕（主菜单/结算/设置）各自实现了一条自己的 topbar，按钮种类和布局并不统一
+official: osu.Game/Overlays/Toolbar/Toolbar.cs 及其 19 个子按钮，其中 ToolbarRulesetSelector 是切换全局当前模式的入口
+archive: src/ui/MainMenu.svelte、Results.svelte、Settings.svelte 各自有 class="topbar" 的独立实现（各文件约 30-60 行的 <header>），彼此不是同一个共享组件，按钮种类因屏幕而异；模式切换目前是选歌页自己的地盘，不在任何常驻工具栏上
+status: 归档有部分实现
+default: 需要拍板
+rationale: 这决定了后续通知、全局音乐控制器等条目该挂在哪里、以什么形态出现，是一个会影响其他几条盘点结果落地方式的结构性选择，但本身不阻塞任何单一功能能不能用。
+group: G-JUKEBOX-GLOBAL
+
+=== F-SHELL-010: 通知中心（历史列表 + 未读角标） ===
+what: 点击工具栏铃铛图标弹出一个可滚动的通知历史列表，未处理的通知会在图标上显示角标计数
+official: osu.Game/Overlays/NotificationOverlay.cs、NotificationOverlayToastTray.cs
+archive: 无——全仓 git grep 'notification' bd291d0 -- src/ 无命中
+status: 归档无
+default: 需要拍板
+rationale: 官方是一整套系统（历史、角标、分类），但本项目所有触发点都是纯本地事件（导入完成/失败），是否值得为此建一整套持久化通知系统而不是继续用内联提示，是一个真实的范围取舍。
+group: G-NOTIFICATIONS
+
+=== F-SHELL-011: 批量导入进度通知（Progress Notification） ===
+what: 拖入多个谱面/皮肤压缩包批量导入时，弹出一条带进度条的提示（'正在导入 3/12...'），导入过程中可以离开当前页面而不丢失反馈
+official: osu.Game/Overlays/Notifications/ProgressNotification.cs、ProgressCompletionNotification.cs
+archive: src/ui/SongSelect.svelte 的 importError（约217/622/643/660行）只有内联的单行错误文案，没有进度展示；未见任何批量导入的整体进度反馈
+status: 归档无
+default: 需要拍板
+rationale: 导入体验会被玩家直接感知（拖进一堆 .osz 却看不出进度），但这是通知系统整体去留的子问题，取决于上面那条通知中心的裁定。
+group: G-NOTIFICATIONS
+
+=== F-SHELL-012: 删除前的确认对话框 ===
+what: 从谱面库移除一张谱面、或删除一个已导入的皮肤前，弹出'确定要删除吗'的二次确认，防止误触丢失数据
+official: osu.Game/Overlays/DialogOverlay.cs 及 Dialog/ 下的确认对话框，是官方所有删除类操作的统一前置步骤
+archive: src/ui/SongSelect.svelte removeEntry()（约917-922行）由 button.remove 的 onclick 直接触发，中间没有任何确认步骤，点击即刻永久删除
+status: 归档无
+default: 需要拍板
+rationale: 这是一个真实的误触风险点（本地数据一旦删除没有回收站/撤销），但也有'一步到位更快'的另一派观点，两种做法都常见于同类应用，需要产品拍板。
+group: G-CONFIRM-DIALOGS
+
+=== F-SHELL-013: 暂停菜单（继续/重试/退出） ===
+what: 游玩中按 Esc 暂停，弹出卡片提供继续/重试/退出三个选项
+official: osu.Game/Screens/Play/PauseOverlay.cs
+archive: src/ui/GameplayScreen.svelte 的 .pause-card（约1791-1809行）：继续(togglePause)/重试(restartPlay)/退出(handleExit) 三按钮齐全，另带长按`快速重试与拖动进度条跳转的提示文案
+status: 归档有可参考实现
+default: 默认保留
+rationale: 已完整实现且结构对齐官方，属于游玩能否正常中断/恢复的核心功能。
+group: G-PAUSE-FAIL
+
+=== F-SHELL-014: 失败结算卡片（重试/查看成绩/退出） ===
+what: 血量清零判定失败后，播放失败动画，结束后弹出卡片提供重试/查看成绩/退出
+official: osu.Game/Screens/Play/FailOverlay.cs、FailAnimationContainer.cs、SaveFailedScoreButton.cs
+archive: src/ui/GameplayScreen.svelte 的 .fail-card（约1811-1830行），三按钮齐全；头注释自陈一处差异：官方 SaveFailedScoreButton 是'点击后再问一次是否保存'，港口这里是'点击查看成绩即视为保存'，少一步确认
+status: 归档有部分实现
+default: 默认保留
+rationale: 核心三个出口（重试/查看成绩/退出）都在，功能上能正常走完失败流程；'保存前是否再确认一次'这个具体交互差异影响很小，不构成需要拍板的分歧（'失败成绩是否默认写入本地成绩记录'是本地成绩/结算范围的问题，不在本条讨论）。
+group: G-PAUSE-FAIL
+
+=== F-SHELL-015: 选歌确认到进游玩的过场演出（PlayerLoader 等价物） ===
+what: 点击开始游玩后不是瞬间切画面，而是先展示谱面信息（标题/难度/星级）与一段可跳过的短暂演出，再真正进入游玩
+official: osu.Game/Screens/Play/PlayerLoader.cs
+archive: src/ui/GameplayTransition.svelte 全文：三段式演出（入场/稳定展示/出场）、内嵌 MusicVisualizer、最短停留 3300ms、可点击/Enter/Space/Esc 跳过，与官方节奏结构一一对应（头注释逐条写明对照关系）
+status: 归档有可参考实现
+default: 默认保留
+rationale: 已完整实现，结构对齐官方且自认版权边界（不照搬贴图/字体）。
+group: G-LOADING-TRANSITION
+
+=== F-SHELL-016: 屏幕切换时的通用加载态 ===
+what: 切换到某些需要异步加载代码/资源的屏幕时，短暂显示一个统一风格的加载指示，而不是空白闪烁
+official: osu.Game/Graphics/UserInterface/LoadingSpinner.cs 与 LoadingLayer（本条不对应单一某个屏幕，而是所有异步加载点的共同兜底样式）
+archive: src/ui/LoadingScreen.svelte 全文：作为 App.svelte 里所有 {#await import(...)} 的共享 fallback，复刻官方 LoadingSpinner 的 circle-notch 缺口环、3150ms 慢转速、分段旋转盒等具体动效细节
+status: 归档有可参考实现
+default: 默认保留
+rationale: 已完整实现且专门做过视觉细节对照。
+group: G-LOADING-TRANSITION
+
+=== F-SHELL-017: 按键绑定重设面板（游玩按键） ===
+what: 可以在设置里为 osu!/taiko/catch/mania 各自的游玩按键逐项重新绑定，并能一键恢复默认
+official: osu.Game/Overlays/Settings/Sections/Input/KeyBindingPanel.cs、KeyBindingRow.cs（本票范围文字明确点名的'快捷键覆盖层'）
+archive: src/ui/Settings.svelte 的 applyRebind()/applyManiaRebind()/resetBindingToDefault()（约504-705行），mania 额外按键数分表存储，四模式均覆盖
+status: 归档有可参考实现
+default: 默认保留
+rationale: 已完整实现，覆盖四个模式的按键重绑定与恢复默认；设置面板其余分区的具体设置项由另一张盘点票逐项覆盖，此处只保留这一个被本票范围文字明确点名的子项。
+group: G-SETTINGS-CARVEOUT
+
+=== F-SHELL-018: 全局功能快捷键的可重绑定性 ===
+what: 官方除游玩按键外，还有一整套可自定义的全局快捷键（截图、切换全屏、打开设置/聊天/铃铛等），这些也能在设置里重新绑定；港口目前只有游玩按键可重绑定，像选歌页 F1 开关 Mods 面板这类快捷键是写死在各屏幕代码里的
+official: osu.Game/Overlays/Settings/Sections/Input/GlobalKeyBindingsSection.cs（对应 GlobalAction 枚举）
+archive: src/ui/SongSelect.svelte 约787行 F1/F2 等快捷键直接在组件内 if (e.key === 'F1') 判断，不经过任何可配置的绑定表；Settings.svelte 的按键绑定面板只列了游玩按键，没有全局动作分区
+status: 归档无
+default: 需要拍板
+rationale: 官方有这层可配置性，但本项目全局快捷键数量少、场景固定，是否值得为此建一整套全局绑定表是范围取舍，不是显然必做（官方对应类 GlobalKeyBindingsSection 与本票'快捷键覆盖层'那条同属 Settings/Sections/Input/ 目录，若设置盘点票也收了这条，两边需要去重）。
+group: G-GLOBAL-SHORTCUTS
+
+=== F-SHELL-019: 滚轮/快捷键快速调节音量 + 屏幕内音量提示条 ===
+what: 在任意屏幕直接滚动鼠标滚轮（或按快捷键）即可调整总音量，同时屏幕上短暂弹出一条音量条提示当前音量，不需要专门打开设置页
+official: osu.Game/Overlays/VolumeOverlay.cs、Volume/GlobalScrollAdjustsVolume.cs、Volume/MasterVolumeMeter.cs
+archive: 无——git grep 'GlobalScrollAdjustsVolume|wheel.*volume' bd291d0 -- src/ 无命中，音量调节目前只能通过设置面板里的滑块操作
+status: 归档无
+default: 需要拍板
+rationale: 官方是常用的效率功能，玩家可能会本能地去滚轮试音量，但纯粹是便利性增量，不影响音量本身能不能调，是一个典型的'有没有会被注意到、但不是显然必须'的点。
+group: G-VOLUME-OSD
+
+=== F-SHELL-020: 设置变更的屏幕内提示条（On-Screen Display） ===
+what: 用快捷键切换某些设置（如全屏、显示 FPS）时，屏幕上短暂弹出一条'XX：开/关'的提示条确认生效
+official: osu.Game/Overlays/OnScreenDisplay.cs、OSD/TrackedSettingToast.cs、SpeedChangeToast.cs
+archive: 无——git grep 'toast' bd291d0 -- src/ 只在 SongSelect.svelte 的一处 CSS 注释里提到'不是 toast/card'，没有任何实际的设置变更提示条实现；快捷键触发的设置改动（如有）目前只能通过设置页里的开关状态间接确认
+status: 归档无
+default: 需要拍板
+rationale: 这条的必要性直接取决于是否引入更多全局快捷键——快捷键越多，缺反馈就越容易让人怀疑'到底生效没有'，两者建议一并考虑但各自是独立的实现范围。
+group: G-VOLUME-OSD
+
+=== F-SHELL-021: 首次启动引导向导 ===
+what: 全新用户第一次打开应用时，走一遍欢迎/行为偏好/界面缩放/导入谱面这几步的引导流程，而不是直接落地到一个空谱面库的主菜单
+official: osu.Game/Overlays/FirstRunSetupOverlay.cs + FirstRunSetup/ 下 ScreenWelcome.cs、ScreenBehaviour.cs、ScreenUIScale.cs、ScreenBeatmaps.cs（ScreenImportFromStable.cs 是'从旧版客户端导入'，纯官方安装迁移场景，不适用于本项目）
+archive: 无——App.svelte 没有任何首次启动检测或引导流程，直接进 MainMenu
+status: 归档无
+default: 需要拍板
+rationale: 官方确实有完整的首次启动引导，新用户'一进来空空如也不知道该干什么'是一个真实的可感知问题，但这类引导也可能被部分用户视为多余的强制步骤，是否值得做需要产品判断。
+group: G-FIRST-RUN
+
+=== F-SHELL-022: 本地存储异常的恢复提示 ===
+what: 当浏览器本地存储（谱面库/设置/回放所在的 IndexedDB）读写失败或配额耗尽时，给出明确的错误提示而不是静默失败
+official: osu.Game/Screens/Menu/StorageErrorDialog.cs（官方场景是 Realm 数据库损坏后的恢复对话框）
+archive: 无——src/storage/db.ts 未见任何针对 IndexedDB 写入失败/配额超限的错误处理或用户提示路径
+status: 归档无
+default: 需要拍板
+rationale: 这类故障目前完全没有反馈路径，一旦发生用户会摸不着头脑（谱面明明导入了却'不见了'），但触发条件（配额耗尽/存储损坏）在实际使用中出现频率未知，是否值得专门做一套提示是范围取舍。
+group: G-STORAGE-ERROR
+
+=== F-SHELL-023: 应用级别的长按/二次确认退出手势 ===
+what: 在主菜单（以及桌面客户端整体）按返回键会触发一个长按 0.7 秒才真正生效的退出应用确认动画；关闭窗口/进程前也会弹出'确定要退出吗'的对话框
+official: osu.Game/Screens/Menu/HoldToExitGameOverlay.cs（继承 HoldToConfirmOverlay）、ConfirmExitDialog.cs
+archive: 无——浏览器标签页的关闭/离开由浏览器自身机制处理，网页没有可供拦截的'退出应用进程'事件
+status: 归档无
+default: 默认不做
+rationale: 两者都对应桌面客户端'退出整个应用进程'这个动作，纯静态网页不存在这个概念，构造性排除。（游玩画面 HUD 上另一个长按退出按钮 HoldForMenuButton 挂在 Screens/Play/HUD 下，不属于本票 Screens/Menu 的范围，不在此列。）
+group: G-EXIT-CONFIRM
+
+=== F-SHELL-024: 多人游戏入口（大厅/创建房间/每日挑战） ===
+what: 从主菜单进入多人游戏大厅、创建/加入房间、参与每日挑战
+official: osu.Game/Screens/Menu/MainMenu.cs 的 Multi 按钮状态、DailyChallengeButton.cs
+archive: 无——需要 ppy 服务器
+status: 归档无
+default: 默认不做
+rationale: 需要 ppy 服务器的联机功能，构造性排除，不属于本地形态的例外范围。
+group: G-ONLINE-MENU
+
+=== F-SHELL-025: 谱面编辑器入口按钮 ===
+what: 主菜单展开后有一个进入谱面编辑器的按钮
+official: osu.Game/Screens/Menu/MainMenu.cs 的 Edit 按钮状态（buttonsTopLevel 的 Edit 项）
+archive: 无——编辑器整体已在地图层面判定为本次重建的终点之外，不盘点
+status: 归档无
+default: 默认不做
+rationale: 谱面编辑器整体 out of scope（地图 Notes 明确），其入口按钮随之排除。
+group: G-EDITOR-ADJACENT
+
+=== F-SHELL-026: 在线相关的主菜单点缀（支持者展示/在线横幅） ===
+what: 已登录且是'支持者'账号时主菜单显示专属徽标动画；主菜单顶部显示官方在线活动横幅
+official: osu.Game/Screens/Menu/SupporterDisplay.cs、OnlineMenuBanner.cs
+archive: 无——需要账号系统与在线内容分发
+status: 归档无
+default: 默认不做
+rationale: 均依赖账号/在线内容分发，构造性排除。
+group: G-ONLINE-MENU
+
+=== F-SHELL-027: 成就/奖章解锁弹窗 ===
+what: 达成某个官方奖章条件时全屏弹出一个奖章展示动画
+official: osu.Game/Overlays/MedalOverlay.cs、MedalSplash/MedalAnimation.cs
+archive: 无
+status: 归档无
+default: 默认不做
+rationale: 官方奖章体系与在线账号成就数据绑定，本项目没有对应的账号/成就服务器，构造性排除。
+group: G-ONLINE-MENU
+
+=== F-SHELL-028: 需要服务器内容的浏览类 Overlay（聊天/个人主页/排行榜/维基/资讯/更新日志/登录注册/谱面商店） ===
+what: 聊天室、查看他人个人主页、全球排行榜、维基百科、新闻、版本更新日志、登录/注册账号、在线谱面商店浏览与下载
+official: osu.Game/Overlays/ChatOverlay.cs、UserProfileOverlay.cs、RankingsOverlay.cs、WikiOverlay.cs、NewsOverlay.cs、ChangelogOverlay.cs、LoginOverlay.cs、AccountCreationOverlay.cs、BeatmapListingOverlay.cs、BeatmapSetOverlay.cs
+archive: 无
+status: 归档无
+default: 默认不做
+rationale: 票据范围已明确排除聊天/社交/beatmap listing 等需要服务器的 overlay，其余几个（排行榜/维基/资讯/更新日志/账号）同样依赖 ppy 服务器内容，一并构造性排除。
+group: G-SERVER-OVERLAYS
+
+=== F-SHELL-029: 皮肤编辑器 Overlay ===
+what: 在游玩画面上直接拖拽调整 HUD 元素位置/大小的可视化编辑覆盖层
+official: osu.Game/Overlays/SkinEditor/*
+archive: 无
+status: 归档无
+default: 默认不做
+rationale: 皮肤编辑器与谱面编辑器同属'可视化编辑工具'性质，且官方实现上与 Screens/Edit 深度耦合，随编辑器一并排除在本次重建范围外。
+group: G-EDITOR-ADJACENT
+

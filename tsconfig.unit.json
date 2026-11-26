@@ -1,0 +1,40 @@
+{
+  // 单测类型检查（DEBTS D222 / ticket 02j）。覆盖 src/**/*.mts：全部单测（*.test.mts）及它们 import 的模块。
+  // 原因：TypeScript 的 `*.ts` 通配不匹配 `.mts`，tsconfig.app.json（svelte-check）、tsconfig.node.json、
+  // tsconfig.tests.json 都碰不到 src 下的 .mts；`node --test` 跑的是类型擦除后的代码，不做类型检查。
+  // npm run check 在 tsc -p tsconfig.tests.json 之后、npm run test:unit 之前跑它。
+  "compilerOptions": {
+    // 与 tsconfig.app.json（经 @tsconfig/svelte 继承）一致。
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    // lib 不写，取 target 的默认值（含 DOM），与 tsconfig.app.json 一致：被测模块是浏览器代码，
+    // pixi、Worker、AudioContext 等的类型来自 DOM 库。
+    // 只加 node：单测跑在 Node 里（node --test），要 node:test、node:assert、node:fs 等的类型。
+    // 不加 svelte、vite/client：闭包里没有 .svelte 导入，也没有 import.meta.env、?url 之类的依赖（2026-10-18 核过）。
+    // node 类型只放在这里，不进 tsconfig.app.json：产品代码是浏览器代码，不该看得见 Node 的全局。
+    "types": ["node"],
+    // 与 tsconfig.app.json 一致：源码里的相对 import 带 .ts / .mts 扩展名，node --test 直接跑原生 TypeScript，
+    // ESM 不做扩展名推断。
+    "allowImportingTsExtensions": true,
+    // 与 tsconfig.app.json 一致：只做类型检查，不产出文件。
+    "noEmit": true,
+    // 与 tsconfig.app.json 一致：JS 也过类型检查。闭包里目前没有被 import 的 .js 文件。
+    "allowJs": true,
+    "checkJs": true,
+    // 与 @tsconfig/svelte 一致：整组 strict 保持开着，关掉任一项都是放宽检查。
+    "strict": true,
+    // 与 @tsconfig/svelte 一致：测试里大量默认导入（node:assert/strict 等）需要它。
+    "esModuleInterop": true,
+    // 与 tsconfig.app.json 一致：类型导入必须写 import type（或 type 修饰符）。Node 的类型擦除靠这一点分清类型与值。
+    "verbatimModuleSyntax": true,
+    // 与 tsconfig.app.json 一致：每个文件都按模块对待，测试文件的顶层名互不串。
+    "moduleDetection": "force",
+    // node --test 直接跑 .mts，Node 的类型擦除不支持 enum、非 declare 的 namespace、参数属性。
+    // 这一项在类型层提前拦住它们，运行时才不会炸。tsconfig.app.json 没有这一项：产品代码经 Vite/Svelte 编译，不受此限。
+    "erasableSyntaxOnly": true,
+    // 与 @tsconfig/svelte 一致：不做 .d.ts 的语义检查（含 node_modules 里的）。
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.mts"]
+}

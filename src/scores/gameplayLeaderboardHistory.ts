@@ -1,0 +1,30 @@
+// 40：游玩排行榜的历史成绩来源。官方 `SoloGameplayLeaderboardProvider` 取的是 `LeaderboardManager.Scores`——也就是选歌页当前那份排行榜
+// （`SoloGameplayLeaderboardProvider.cs`，`pinned-b11b274d`）。本项目选歌页那份由 `scoresOfDifficulty`（同 md5、同模式，照官方
+// `LeaderboardManager.cs:74-81`）加 `filterScoresBySelectedMods`（Selected Mods 开关）得出，这里从开局入口（集合、难度文件名、本局 mods）
+// 用同一批函数再算一遍，清单与选歌页给出的一致；每次开局现读，所以打完一局点「重试」时，刚存下的那一条已经在里面。
+
+import type { KvStore } from '../storage/kvStore.ts'
+import type { StoredBeatmapSetMeta } from '../storage/library.ts'
+import { listAllScores, type ScoreStore } from './scoreStore.ts'
+import { scoresOfDifficulty } from './scoresOfDifficulty.ts'
+import { filterScoresBySelectedMods } from './scoreModFilter.ts'
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { getSetting } from '../settings/store.ts'
+import type { StoredScoreRecord } from './types.ts'
+
+export interface LeaderboardHistoryDeps {
+  scores: ScoreStore
+  library: KvStore<StoredBeatmapSetMeta>
+}
+
+export async function loadLeaderboardHistory(
+  deps: LeaderboardHistoryDeps,
+  input: { setId: string; difficultyFilename: string; mods: readonly string[] },
+): Promise<StoredScoreRecord[]> {
+  const [meta, allScores] = await Promise.all([deps.library.get(input.setId), listAllScores(deps.scores)])
+  const filterBySelectedMods = getSetting(SETTINGS_SCHEMA.selectedModsFilter)
+  const diff = meta?.sets.find((d) => d.difficultyFilename === input.difficultyFilename)
+  if (!diff) return []
+  const listed = scoresOfDifficulty(allScores, diff)
+  return filterBySelectedMods ? filterScoresBySelectedMods(listed, input.mods) : listed
+}

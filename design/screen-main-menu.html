@@ -1,0 +1,1075 @@
+<!-- @dsCard group="Screens" -->
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>主菜单 · 整屏静态稿</title>
+    <link rel="stylesheet" href="_tokens.css" />
+    <style>
+      body {
+        padding: var(--space-xl);
+        display: grid;
+        gap: var(--space-2xl);
+        max-width: 1320px;
+      }
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-title);
+        margin: 0 0 var(--space-xs);
+      }
+      h2 {
+        font-size: var(--font-size-heading1);
+        font-weight: var(--font-weight-heading1);
+        margin: 0 0 var(--space-sm);
+      }
+      h3 {
+        font-size: var(--font-size-heading2);
+        font-weight: var(--font-weight-heading2);
+        margin: 0 0 var(--space-xs);
+        color: var(--text-secondary);
+      }
+      p.note {
+        color: var(--text-muted);
+        font-size: var(--font-size-caption1);
+        max-width: 86ch;
+        margin: 0 0 var(--space-md);
+      }
+      section {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: var(--space-lg);
+        display: grid;
+        gap: var(--space-lg);
+      }
+      table.token-ref {
+        border-collapse: collapse;
+        width: 100%;
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+      }
+      table.token-ref th,
+      table.token-ref td {
+        text-align: left;
+        padding: var(--space-2xs) var(--space-sm);
+        border-bottom: 1px solid var(--border-subtle);
+        vertical-align: top;
+      }
+      table.token-ref th {
+        color: var(--text-muted);
+        font-weight: var(--font-weight-medium);
+      }
+      table.token-ref td:first-child {
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      table.token-ref code {
+        color: var(--accent-subtle);
+      }
+      .na-callout {
+        border: 1px dashed var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-md);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+        display: grid;
+        gap: var(--space-2xs);
+      }
+      .na-callout b {
+        color: var(--text-primary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      /* ============================================================
+       * 整屏舞台
+       * ============================================================
+       * data-theme="main-menu" 落在舞台根节点上，让 --ov-hue 系（268，见 _tokens.css 底部
+       * [data-theme='main-menu']）在这个子树内生效——这是本票"校准整套令牌基调"的字面落点：
+       * 06/07 号票沿用的不是这一屏挑的某个具体色值，而是"用 --ov-hue + --accent-h 同一色相
+       * 驱动整屏"这个做法本身。 */
+      .menu-stage-wrap {
+        display: grid;
+        gap: var(--space-sm);
+      }
+      .menu-stage {
+        --mm-logo-d: 200px; /* 我们为这份整屏静态稿选定的 logo 直径，非官方常量——官方
+          OsuLogo 随窗口分辨率缩放，没有一个固定像素值可抄；下面频谱环的比例计算以它为基准。 */
+        --mm-bar-ratio: 1.3043; /* = 600 / 460，见下方"频谱环"节的推导与不确定性说明 */
+        --mm-kiai: 0; /* 0=非 kiai（振幅倍数 0.5），1=kiai（振幅倍数 1），见 LogoVisualisation
+          kiaiMultiplier；由 .is-kiai 类整体覆盖，供频谱环/侧闪光/logo 泛光统一读取 */
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        min-height: 560px;
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-lg), 0 10px 30px hsl(245 20% 75% / 0.14);
+        background:
+          radial-gradient(120% 90% at 50% 38%, hsl(var(--ov-hue) 22% 16%), transparent 60%),
+          linear-gradient(175deg, var(--ov-background4), var(--ov-background6) 70%);
+      }
+      .menu-stage.is-kiai {
+        --mm-kiai: 1;
+      }
+      .menu-stage-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--space-md);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-muted);
+      }
+      .menu-stage-controls button {
+        font: inherit;
+        color: var(--text-secondary);
+        background: var(--surface-3);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-sm);
+        padding: var(--space-2xs) var(--space-sm);
+        cursor: pointer;
+      }
+      .menu-stage-controls button:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+      #stageStateLabel b {
+        color: var(--accent-subtle);
+      }
+
+      /* ============ 全局淡入淡出层（beatSync 静息呼吸——CLAUDE.md「界面不允许彻底静止」） ============
+         没有真实音频分析源时，本页全程用固定 60 BPM（--duration-idle-heartbeat=1000ms，出处见
+         _tokens.css）驱动 logo 脉动/侧闪光/频谱环衰减节奏，而不是一个和"音乐"无关的任意周期。 */
+
+      /* ============================================================
+       * ButtonAreaBackground 等价物：展开态下logo/按钮所在的水平"搁板"
+       * ============================================================
+       * 官方 Size=(2,1) 相对宽度、Scale 在 Normal(400 OutQuint) 与 Flat(300 InSine) 间切换，
+       * 颜色 OsuColour.Gray(50) 是字面量可抄，但本项目的配色约定一律不复制官方已知灰阶色值
+       * （04 号票起对所有容器统一升级成 --surface- 系 / --ov-background- 系这两套自定灰阶），
+       * 这里改用 --surface-5，量级对齐（低饱和暗灰）而不逐字比对 hex——具体取哪一档、
+       * 为什么不是 --ov-background3，见下面 .mm-band 规则里的对比度修订注释。 */
+      .mm-band {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 100px; /* = 官方 ButtonArea.BUTTON_AREA_HEIGHT，逐字 */
+        transform: translateY(-50%) scaleY(0);
+        transform-origin: center;
+        /* 首轮截图核对发现：--ov-background3 相对舞台底色（--ov-background4/6 混合）只差
+           不到 10% 明度，0.5 不透明度叠加下去在截图里基本读不出这条"搁板"的存在——与
+           04 号票"黑影在近黑底色上不可见"是同一类问题的变体（这次是"暗灰在近黑底色上
+           对比不够"，不是纯黑）。改用更亮的中性 --surface-5（比舞台底色亮得多的中性灰）
+           + 提高不透明度，并加一条 --border-strong 的上下边线给出清晰的"搁板边缘"，
+           而不是只靠一片朦胧色块——这与官方 ButtonAreaBackground 用 Box 实色平涂
+           （不透明度恒 1）的做法更接近。 */
+        background: linear-gradient(90deg, transparent, var(--surface-5) 15%, var(--surface-5) 85%, transparent);
+        border-top: 1px solid var(--border-strong);
+        border-bottom: 1px solid var(--border-strong);
+        opacity: 0.85;
+        transition: transform var(--duration-band-flatten, 300ms) var(--ease-in-sine);
+      }
+      .menu-stage.is-expanded .mm-band {
+        transform: translateY(-50%) scaleY(1);
+        transition: transform var(--duration-band-grow) var(--ease-out-quint);
+      }
+
+      /* ============================================================
+       * 主菜单行：Settings wedge — Logo — Play wedge，同一个水平 flex 行
+       * ============================================================
+       * 结构对应官方 FlowContainerWithOrigin：LogoFacade 是 flow 的一个普通子项，
+       * CentreTarget 指向它自己，flow 按"加入顺序"横向排布——Settings 的 Padding.Right
+       * 与目的地按钮（本项目仅剩 Play）的 Padding.Left 都是 WEDGE_WIDTH，逐字对应"Settings
+       * 在 logo 左侧、目的地按钮在 logo 右侧"这个左右分布，不是猜的。用 flex 行内联三项，
+       * 让浏览器自己处理"logo 变窄/变宽时按钮跟着挪位"，不手算绝对像素。 */
+      .mm-row {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mm-logo-wrap {
+        position: relative;
+        width: var(--mm-logo-d);
+        height: var(--mm-logo-d);
+        flex: none;
+        z-index: 2;
+        transition: transform var(--duration-logo-track) var(--ease-out-expo);
+      }
+      .menu-stage.is-expanded .mm-logo-wrap {
+        transform: scale(0.5); /* 官方 logo.ScaleTo(0.5f, 200, Easing.In) */
+        transition: transform var(--duration-logo-shrink) var(--ease-in-quad);
+      }
+
+      /* ---- 频谱环（LogoVisualisation / MenuLogoVisualisation） ----
+         官方常量逐字：bars_per_visualiser=200、visualiser_rounds=5、bar_length=600、
+         time_between_updates=50、decay_per_millisecond=0.0024f，kiai 振幅倍数 0.5→1。
+         本页两处已知偏离，写在这里而不是藏起来：
+         1) 只画 1 轮（200 根），不画官方的 5 轮重叠——官方注释原文是"How many times we
+            should stretch around the circumference (overlapping ourselves)"，读作抗锯齿/
+            密度修饰而非结构本体，1 轮已经是"围绕 logo 一整圈的辐射条状可视化"这个核心结构，
+            5 轮重叠留给实现阶段按性能预算决定要不要叠。
+         2) bar_length=600 在官方代码里是相对 LogoVisualisation 自身 DrawSize.X（即 logo 当前
+            渲染直径，随各种 ScaleTo 动态变化）算的，不是一个独立于 logo 尺寸的绝对像素数。
+            我们没有找到 OsuLogo 在主菜单里的确切原生直径字面量；用同一版本库里量级最接近的
+            兄弟常量 IntroSequence.cs 的 `logo_size = 460`（本身带官方注释"todo: this should
+            probably be 480"）作代理，得到比例 600/460 ≈ 1.3043，即 --mm-bar-ratio。这是一处
+            记录在案的推算而非核实到的精确比例，见汇报"最不确定的两处"。 */
+      .mm-visualizer {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 760px;
+        height: 760px;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        mix-blend-mode: plus-lighter; /* = 官方 Blending.Additive（LogoVisualisation 构造函数） */
+        overflow: visible;
+      }
+      .mm-bar {
+        fill: white;
+        opacity: 0.22; /* ≈ 官方 transparent_white = Color4.White.Opacity(0.2f) */
+        transform-box: fill-box;
+        transform-origin: center bottom; /* bottom = 靠近圆心的一端，scaleY 从这里往外长 */
+      }
+      @keyframes mm-bar-decay {
+        0% {
+          transform: scaleY(calc(var(--peak, 0.5) * (0.5 + 0.5 * var(--mm-kiai))));
+        }
+        100% {
+          transform: scaleY(0.02);
+        }
+      }
+      /* 每根 bar 的 animation-delay/animation-duration 由脚本按 index 派生的伪随机数生成
+         （见文末 <script>），不是手工枚举 200 条——这是 tokens-overlay-hues.html 已有的
+         "预览卡内联 script 生成重复结构"先例的延伸，不是本页首创的技巧。 */
+
+      /* ---- Logo 本体 ---- 结构照官方 CircularContainer + 内层渐变/纹理占位 + ripple + flash + impact 四层叠加，
+         颜色不抄官方字面 hex（ff66ab/cc5289 是 osu.Game/Screens/Menu/OsuLogo.cs 的字面量，逐字符合
+         "值写在 .cs 里可抄"这条机械判据，但延续本项目"配色一律自定、逐条与官方 hex 不同"这条设计惯例——
+         直接复用 --accent-h=268，也恰好是本屏 --ov-hue 的取值，呼应"品牌色=主菜单主题色"的既有裁定）。 */
+      .mm-logo {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        cursor: pointer;
+        overflow: hidden;
+        background: radial-gradient(
+          70% 70% at 35% 30%,
+          hsl(var(--accent-h) 80% 68%),
+          hsl(var(--accent-h) 68% 48%) 55%,
+          hsl(var(--accent-h) 45% 26%)
+        );
+        box-shadow:
+          var(--shadow-inset-highlight),
+          0 0 40px hsl(var(--accent-h) 70% 55% / 0.35),
+          0 0 90px hsl(var(--accent-h) 70% 50% / 0.22);
+        display: grid;
+        place-items: center;
+        animation: mm-logo-beat var(--duration-idle-heartbeat, 1000ms) linear infinite;
+        /* 2 拍一个周期，对应官方 logoBeatContainer 的
+           ScaleTo(1-0.02*amp, 60ms, Out) → Then → ScaleTo(1, beatLength*2, OutQuint)：
+           先快速下压（Easing.Out = --ease-out-quad），再用两拍的时间用 OutQuint 弹回。
+           周期因此不是 1 拍而是约 3 拍，这里用 animation 简化成"2 个心跳时长"一个周期，
+           已知偏离（官方回弹段是 beatLength*2 ≈ 本页 2 个心跳，加上前面 60ms 下压，
+           更精确应是 (2*1000+60)ms，此处用 2000ms 取整，偏差 3%，不影响观感判读）。 */
+      }
+      @keyframes mm-logo-beat {
+        0% {
+          transform: scale(1);
+        }
+        3% {
+          transform: scale(0.98);
+          /* 3%≈60ms/2000ms，这一帧是"下压"段的终点，从这帧开始进入回弹段——回弹段用
+             OutQuint，与下压段的 Out(=Quad) 不同，必须写字面 cubic-bezier（Chromium 对
+             @keyframes 内 animation-timing-function 的 var() 不解析，component-toast.html
+             已核实过这条坑，这里同样规避）。 */
+          animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); /* = --ease-out-quint */
+        }
+        100% {
+          transform: scale(1);
+        }
+      }
+      .mm-logo-face {
+        position: relative;
+        z-index: 1;
+        font-family: var(--font-family-base);
+        font-weight: var(--font-weight-black);
+        font-size: 2.75rem;
+        color: hsl(0 0% 100% / 0.92);
+        letter-spacing: -0.02em;
+        user-select: none;
+        text-shadow: 0 2px 6px hsl(var(--accent-h) 70% 20% / 0.6);
+      }
+      /* 纹理预留层，写法/理由同 component-button.html 的 .btn::before：是否叠官方
+         Triangles/TrianglesV2 纹理留给所有者裁定，这里只占位。 */
+      .mm-logo::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      /* ripple：每拍从 logo 边缘向外扩张并淡出，对应 OsuLogo 的 ripple Sprite。 */
+      .mm-logo-ripple {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 2px solid hsl(0 0% 100% / 0.5);
+        mix-blend-mode: plus-lighter;
+        animation: mm-logo-ripple var(--duration-idle-heartbeat, 1000ms) var(--ease-out-quint) infinite;
+      }
+      @keyframes mm-logo-ripple {
+        0% {
+          transform: scale(1);
+          opacity: 0;
+        }
+        8% {
+          opacity: calc(0.28 * (0.5 + 0.5 * var(--mm-kiai)));
+        }
+        100% {
+          transform: scale(1.05);
+          opacity: 0;
+        }
+      }
+      /* impact 环：状态切到展开时打一次的白色描边闪光，对应 OsuLogo.Impact()。用 JS 在
+         状态切换的瞬间给 .mm-logo-impact 补挂 .is-firing（见文末脚本），播完自动摘除类名，
+         不用无限循环——这本来就是"只在切状态那一刻发生一次"的语义，循环播放反而失真。 */
+      .mm-logo-impact {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 10px solid white; /* 官方 BorderThickness = 10，逐字 */
+        opacity: 0;
+        pointer-events: none;
+      }
+      .mm-logo-impact.is-firing {
+        animation: mm-logo-impact var(--duration-logo-impact) linear both;
+      }
+      @keyframes mm-logo-impact {
+        0% {
+          transform: scale(0.94); /* = OsuLogo.SCALE_ADJUST */
+          opacity: 1;
+        }
+        100% {
+          transform: scale(1.12);
+          opacity: 0;
+        }
+      }
+      /* 点击闪光：对应 OsuLogo.OnClick() 的 flashLayer，同样用一次性类名触发。 */
+      .mm-logo-flash {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: white;
+        mix-blend-mode: plus-lighter;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .mm-logo-flash.is-firing {
+        animation: mm-logo-flash var(--duration-logo-flash) var(--ease-out-expo) both;
+      }
+      @keyframes mm-logo-flash {
+        0% {
+          opacity: 0.4;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+
+      /* ---- 主菜单按钮（MainMenuButton 等价物）：斜切楔形，闲置态宽度收到 0 ---- */
+      .mm-button {
+        flex: none;
+        position: relative;
+        isolation: isolate; /* 给 ::before 的负 z-index 建一个不外溢的层叠上下文，
+          写法/理由同 component-button.html 的 .btn::before 那条注释，同一个坑不重复踩 */
+        overflow: hidden;
+        height: 100px; /* = 官方 ButtonArea.BUTTON_AREA_HEIGHT，逐字 */
+        width: 0;
+        z-index: 1;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        transition:
+          width var(--duration-menu-expand) var(--ease-out-expo),
+          margin var(--duration-menu-expand) var(--ease-out-expo);
+      }
+      .menu-stage.is-expanded .mm-button {
+        width: 140px; /* = 官方 ButtonSystem.BUTTON_WIDTH，逐字 */
+      }
+      /* WEDGE_WIDTH=20 的负向重叠：官方 Flow.Spacing=(-WEDGE_WIDTH,0)，让相邻楔形互相咬合。
+         CSS `gap` 不接受负值，改用 margin 在展开态时把 settings 拉向 logo、play 拉向 logo。 */
+      .menu-stage.is-expanded .mm-button[data-role='settings'] {
+        margin-right: -20px;
+      }
+      .menu-stage.is-expanded .mm-button[data-role='play'] {
+        margin-left: -20px;
+      }
+      .mm-button-fill {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        transform: skewX(calc(var(--shear-angle) * -1)); /* 官方 background.Shear =
+          (WEDGE_WIDTH/height, 0)，换算成角度就是 --shear-angle，方向取负号让楔形往同一
+          侧倾斜，与官方左右两侧按钮"尖端相对"的咬合外观一致 */
+        transform-origin: center;
+      }
+      .mm-button[data-role='play'] .mm-button-fill {
+        background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
+        box-shadow: var(--shadow-inset-highlight), 0 8px 24px hsl(var(--accent-h) 70% 50% / 0.28);
+      }
+      .mm-button[data-role='settings'] .mm-button-fill {
+        background: linear-gradient(180deg, var(--surface-5), var(--surface-3) 55%, var(--surface-2));
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), 0 8px 24px hsl(245 20% 75% / 0.16);
+      }
+      .mm-button:hover .mm-button-fill {
+        filter: brightness(1.12);
+      }
+      .mm-button:active .mm-button-fill {
+        filter: brightness(0.92);
+      }
+      .mm-button-label {
+        position: relative;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-3xs);
+        white-space: nowrap;
+        opacity: 0;
+        transition: opacity calc(var(--duration-menu-expand) * 0.6) linear;
+      }
+      .menu-stage.is-expanded .mm-button-label {
+        opacity: 1;
+        transition-delay: calc(var(--duration-menu-expand) * 0.3);
+        /* 近似官方 content.Alpha = clamp((width/initial-0.5)/0.3, 0, 1)（宽度过半才开始显字），
+           用"延迟 30% + 60% 时长淡入"模拟同样的"先撑开、后现字"次序，非逐帧复刻同一公式。 */
+      }
+      .mm-button-icon {
+        font-size: 1.5rem;
+        line-height: 1;
+      }
+      .mm-button-text {
+        font-size: var(--font-size-body);
+        font-weight: var(--font-weight-semibold);
+        color: var(--surface-1);
+      }
+      .mm-button[data-role='settings'] .mm-button-text {
+        color: var(--text-primary);
+      }
+
+      /* ============================================================
+       * 侧翼闪光（MenuSideFlashes）
+       * ============================================================
+       * box_width=200、box_fade_in_time=65ms 逐字；宽度乘 Intensity（默认 2）得
+       * 400px；渐变从边缘往内淡出，Blending.Additive → mix-blend-mode:plus-lighter。 */
+      .mm-flash {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 400px; /* = box_width(200) * Intensity(2) 官方默认值，逐字 */
+        mix-blend-mode: plus-lighter;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .mm-flash-left {
+        left: -200px;
+        background: linear-gradient(90deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
+      }
+      .mm-flash-right {
+        right: -200px;
+        background: linear-gradient(270deg, hsl(var(--accent-h) 85% 68% / 0.55), transparent);
+      }
+      .menu-stage.is-kiai .mm-flash-left {
+        animation: mm-flash-pulse var(--duration-idle-heartbeat, 1000ms) linear 2;
+        animation-direction: alternate;
+      }
+      .menu-stage.is-kiai .mm-flash-right {
+        animation: mm-flash-pulse var(--duration-idle-heartbeat, 1000ms) linear 2;
+        animation-delay: calc(var(--duration-idle-heartbeat, 1000ms) / 2);
+      }
+      @keyframes mm-flash-pulse {
+        0% {
+          opacity: 0;
+        }
+        6.5% {
+          /* 6.5% ≈ 65ms / 1000ms = --duration-flash-attack 相对 --duration-idle-heartbeat
+             的比例——攻击段无缓动（官方未指定 easing 参数），从这一帧起进入衰减段，
+             衰减用 Easing.In（= --ease-in-quad），两段缓动不同，必须写字面值。 */
+          opacity: 0.9;
+          animation-timing-function: cubic-bezier(0.11, 0, 0.5, 0); /* = --ease-in-quad */
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+
+      /* ============================================================
+       * 星幕喷泉（StarFountain / KiaiMenuFountains）
+       * ============================================================
+       * 官方两台喷泉分别锚在 BottomLeft(X=250)/BottomRight(X=-250)；粒子
+       * particle_duration_min=300/max=1000、ParticleGravity=800、ShootDuration=800，
+       * 逐字。真实弹道 apex 时间 = 1400/800 = 1.75s，比粒子最长存活的 1000ms 还长——
+       * 粒子淡出时还在上升，从未画出抛物线的下落段，本页只做"上升+侧向漂移+缩放淡出"
+       * 一段式，不做"上升再下落"。星形用 clip-path 五角星（通用 CSS 技巧，非官方素材，
+       * 替代版权资源 Menu/fountain-star）。 */
+      .mm-fountain {
+        position: absolute;
+        bottom: 0;
+        width: 4px;
+        height: 4px;
+        pointer-events: none;
+        mix-blend-mode: plus-lighter;
+      }
+      .mm-fountain-left {
+        left: 250px;
+      }
+      .mm-fountain-right {
+        right: 250px;
+      }
+      .mm-star {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 14px;
+        height: 14px;
+        background: hsl(var(--accent-h) 85% 72%);
+        clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+        animation: mm-star-rise var(--dur, 700ms) cubic-bezier(0.25, 0.7, 0.4, 1) forwards;
+      }
+      @keyframes mm-star-rise {
+        0% {
+          transform: translate(0, 0) scale(0.3);
+          opacity: 1;
+        }
+        100% {
+          transform: translate(var(--dx, 0px), var(--dy, -260px)) scale(var(--end-scale, 1.6));
+          opacity: 0;
+        }
+      }
+
+      /* ============================================================
+       * 点唱机跑马灯（SongTicker）与菜单提示（MenuTipDisplay）——次要装饰，
+       * 中性容器统一走"渐变 + --border-strong 描边 + 冷灰柔光"这套立体感配方
+       * （component-panel.html 已验证过，见其 .panel 注释），不重新发明。
+       * ============================================================ */
+      .mm-ticker {
+        position: absolute;
+        top: var(--space-md);
+        right: var(--space-md);
+        max-width: 280px;
+        text-align: right;
+        padding: var(--space-xs) var(--space-md);
+        border-radius: var(--radius-md);
+        background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-sm), 0 8px 20px hsl(245 20% 75% / 0.14);
+        opacity: 0;
+        animation: mm-ticker-cycle 5200ms linear infinite;
+        /* 5200ms = 官方 fade_duration/2(400) 淡入 + 停留 4000 + fade_duration(800) 淡出，逐字相加 */
+      }
+      @keyframes mm-ticker-cycle {
+        0% {
+          opacity: 0;
+        }
+        7.7% {
+          opacity: 1;
+        } /* 400/5200 */
+        84.6% {
+          opacity: 1;
+        } /* (400+4000)/5200 */
+        100% {
+          opacity: 0;
+        }
+      }
+      .mm-ticker .title {
+        font-size: 1.1rem;
+        font-weight: var(--font-weight-light);
+        font-style: italic;
+        color: var(--text-primary);
+      }
+      .mm-ticker .artist {
+        font-size: var(--font-size-caption1);
+        color: var(--text-secondary);
+      }
+
+      .mm-tip {
+        position: absolute;
+        bottom: var(--space-lg);
+        left: 50%;
+        transform: translateX(-50%);
+        width: 520px;
+        max-width: calc(100% - var(--space-xl) * 2);
+        text-align: center;
+        padding: var(--space-sm) var(--space-lg);
+        border-radius: var(--radius-lg); /* 官方 CornerExponent=2.5/CornerRadius=10 的 squircle
+          近似用 border-radius，理由/先例同 _tokens.css 圆角刻度节的既有偏离说明 */
+        background: linear-gradient(165deg, var(--surface-3), var(--surface-1));
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-inset-highlight), var(--shadow-md), 0 8px 20px hsl(245 20% 75% / 0.14);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption1);
+      }
+      .mm-tip b {
+        color: var(--accent-subtle);
+        font-weight: var(--font-weight-semibold);
+      }
+
+      /* ============ 静态子状态展示（idle / expanded / kiai 各截一屏，供不跑脚本时也能读） ============ */
+      .state-strip {
+        display: flex;
+        gap: var(--space-lg);
+        flex-wrap: wrap;
+      }
+      .state-strip figure {
+        margin: 0;
+        display: grid;
+        gap: var(--space-xs);
+      }
+      .state-strip figcaption {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption2);
+        color: var(--text-secondary);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>主菜单 Main Menu · 整屏静态稿</h1>
+    <p class="note">
+      结构对照 <code>osu.Game/Screens/Menu/{ButtonSystem,MainMenuButton,ButtonArea,OsuLogo,LogoVisualisation,
+      MenuSideFlashes,StarFountain,KiaiMenuFountains,SongTicker}.cs</code>。<b style="color: var(--text-secondary)"
+        >关于票面"圆形按钮扇形菜单"的措辞</b
+      >：读完官方源码后确认这里没有真正的圆形按钮阵列——<code>圆形</code>指 <code>OsuLogo</code>
+      本身（一个可点击的 <code>CircularContainer</code>），<code>扇形</code>指点击它之后从其左右两侧
+      "喷"出的斜切楔形按钮行（<code>FlowContainerWithOrigin</code>，<code>CentreTarget</code> 钉在 logo
+      本身，按钮按加入顺序左右排开，负向 spacing 让相邻楔形咬合，形似展开的折扇）。本页按这个更准确的读法实现
+      ——即"结构照官方"里的"官方"，不是票面转述时的简化说法。这处理解已经反馈给 leader，票面文字是否需要
+      改写留给 leader 判断，不影响本页的验收依据（源码本身）。
+    </p>
+    <p class="note">
+      <b style="color: var(--text-secondary)">按钮数量：只有 2 个，不是官方的 5 个。</b>
+      官方 TopLevel 态可见 Settings / Play / Edit / Browse / Exit 共 5 个按钮，但 <code>spec.md</code> Out of
+      Scope 明确排除谱面编辑器（无 Edit）、一切需要 ppy 服务器的功能（无 Multi，因此 Play 也不再需要先进
+      Play 子菜单，直接跳转选歌）、在线谱面列表（无 Browse）；退出（Exit，官方 <code>host.CanExit</code>
+      门控）在纯网页语境下没有对应的"退出程序"操作，未实现。<code>.scratch/rebuild/drafts/
+      12-shell-navigation.md</code> §2.2 已经把状态机从官方的 Initial/TopLevel/Play/Multi/Edit/
+      EnteringMode 六态裁到只剩 Initial/TopLevel 两态，与这里"只剩两个目的地按钮"互相印证。 Flow
+      的挂载顺序按 flex 行实现（Settings 在 logo 左侧、目的地按钮在 logo 右侧），第三个按钮如果未来要加，
+      直接插进同一个 flex 行即可，不需要改布局机制——这是"最不确定的两处"之一，见文末汇报。
+    </p>
+
+    <section>
+      <h2>整屏演示（自动循环：闲置 → 展开 → 停留 → kiai → 收起 → 循环）</h2>
+      <p class="note">
+        下面是<b style="color: var(--text-secondary)">真实渲染的 HTML/CSS/JS</b
+        >，默认自动循环播放全部三态，不需要悬停/点击——所有者只看不点也能看完一整轮。也可以真的用鼠标点 logo
+        手动展开/收起（会暂停自动演示，点"恢复自动演示"重新开始）。三态分别对应 <code>.is-expanded</code> /
+        <code>.is-kiai</code> 两个可独立开关的类名（挂在 <code>.menu-stage</code> 根节点上），供截图脚本直接
+        置位，不依赖等 JS 计时器走到某一帧。
+      </p>
+      <div class="menu-stage-wrap">
+        <div class="menu-stage" id="stage" data-theme="main-menu">
+          <div class="mm-band"></div>
+
+          <div class="mm-flash mm-flash-left"></div>
+          <div class="mm-flash mm-flash-right"></div>
+
+          <div class="mm-fountain mm-fountain-left" id="fountainLeft"></div>
+          <div class="mm-fountain mm-fountain-right" id="fountainRight"></div>
+
+          <div class="mm-row">
+            <button class="mm-button" data-role="settings" aria-label="设置">
+              <span class="mm-button-fill"></span>
+              <span class="mm-button-label">
+                <span class="mm-button-icon">&#9881;</span>
+                <span class="mm-button-text">设置</span>
+              </span>
+            </button>
+
+            <div class="mm-logo-wrap" id="logoWrap">
+              <svg class="mm-visualizer" id="visualizer" viewBox="-380 -380 760 760" aria-hidden="true"></svg>
+              <div class="mm-logo" id="logo" role="button" tabindex="0" aria-label="osu! logo，点击展开/收起菜单">
+                <div class="mm-logo-ripple"></div>
+                <div class="mm-logo-flash" id="logoFlash"></div>
+                <div class="mm-logo-face">osu!</div>
+                <div class="mm-logo-impact" id="logoImpact"></div>
+              </div>
+            </div>
+
+            <button class="mm-button" data-role="play" aria-label="开始游玩">
+              <span class="mm-button-fill"></span>
+              <span class="mm-button-label">
+                <span class="mm-button-icon">&#9654;</span>
+                <span class="mm-button-text">开始游玩</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="mm-ticker">
+            <div class="title">FREEDOM DIVE</div>
+            <div class="artist">xi</div>
+          </div>
+
+          <div class="mm-tip"><b>提示</b>：所有设置都是动态的，改动会立即生效。试试在观看自动游玩时更换皮肤！</div>
+        </div>
+        <div class="menu-stage-controls">
+          <button id="toggleAuto" type="button">暂停自动演示</button>
+          <button id="triggerKiai" type="button">立即触发一次 kiai</button>
+          <span id="stageStateLabel">当前态：<b id="stageStateText">idle</b></span>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>频谱环细节（放大核对辐射条结构）</h2>
+      <p class="note">
+        与上方整屏舞台共享同一份 <code>#visualizer</code> 生成逻辑，这里单独放大一份静态截图对照用——
+        200 根条形围成一圈，长度由每根条各自的衰减周期驱动，kiai 时（<code>--mm-kiai:1</code>）整体振幅
+        上探到非 kiai 的 2 倍（0.5→1，逐字对应官方 kiaiMultiplier）。
+      </p>
+      <div class="state-strip">
+        <figure>
+          <div
+            style="
+              width: 320px;
+              height: 320px;
+              display: grid;
+              place-items: center;
+              background: var(--ov-background6);
+              border-radius: var(--radius-lg);
+              border: 1px solid var(--border-strong);
+              overflow: hidden;
+              position: relative;
+            "
+          >
+            <svg
+              id="visualizerDetail"
+              viewBox="-380 -380 760 760"
+              style="width: 100%; height: 100%; mix-blend-mode: plus-lighter"
+              aria-hidden="true"
+            ></svg>
+            <div
+              style="
+                position: absolute;
+                width: 60px;
+                height: 60px;
+                border-radius: 50%;
+                background: hsl(var(--accent-h) 70% 55%);
+              "
+            ></div>
+          </div>
+          <figcaption>200 根 / 1 轮（官方 5 轮重叠未实现，见上方"频谱环"CSS 注释）</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>令牌引用</h2>
+      <table class="token-ref">
+        <thead>
+          <tr>
+            <th>元素</th>
+            <th>取值</th>
+            <th>令牌 / 出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>按钮展开/收起</td>
+            <td>140×100px，500ms OutExpo</td>
+            <td>
+              <code>--duration-menu-expand</code> + <code>--ease-out-expo</code>（宽度=官方
+              <code>ButtonSystem.BUTTON_WIDTH</code>，高度=<code>ButtonArea.BUTTON_AREA_HEIGHT</code>，逐字）
+            </td>
+          </tr>
+          <tr>
+            <td>楔形重叠</td>
+            <td>-20px</td>
+            <td><code>WEDGE_WIDTH</code> 字面量，同时驱动 <code>--shear-angle</code> 的斜切角</td>
+          </tr>
+          <tr>
+            <td>logo 展开收缩</td>
+            <td>scale(0.5)，200ms In</td>
+            <td><code>--duration-logo-shrink</code> + <code>--ease-in-quad</code></td>
+          </tr>
+          <tr>
+            <td>logo 归位</td>
+            <td>800ms OutExpo</td>
+            <td><code>--duration-logo-track</code> + <code>--ease-out-expo</code></td>
+          </tr>
+          <tr>
+            <td>閒置自动收起</td>
+            <td>6000ms 无操作后</td>
+            <td><code>--duration-idle-collapse</code>（= 官方 <code>GameIdleTracker(6000)</code>，逐字）</td>
+          </tr>
+          <tr>
+            <td>搁板长出/收平</td>
+            <td>400ms OutQuint / 300ms InSine</td>
+            <td><code>--duration-band-grow</code> + <code>--ease-out-quint</code> / <code>--duration-fast</code>（数值巧合等于官方 300 InSine 的时长，未新开档）+ <code>--ease-in-sine</code></td>
+          </tr>
+          <tr>
+            <td>频谱环常量</td>
+            <td>200 条 / 1 轮，长度比例 ×1.3043</td>
+            <td>官方 <code>bars_per_visualiser</code>/<code>bar_length</code> 字面量；比例推导见上方"频谱环"CSS 注释，标记为未核实的近似</td>
+          </tr>
+          <tr>
+            <td>频谱环衰减</td>
+            <td>50ms 采样，0.0024/ms 衰减</td>
+            <td>官方 <code>time_between_updates</code>/<code>decay_per_millisecond</code> 字面量，本页用单条 @keyframes 近似整体衰减曲线，非逐帧复刻</td>
+          </tr>
+          <tr>
+            <td>kiai 振幅倍数</td>
+            <td>0.5 → 1</td>
+            <td><code>--mm-kiai</code>（本页局部自定 CSS 变量，非全局 token，供频谱环/侧闪光/logo 泛光统一读取）</td>
+          </tr>
+          <tr>
+            <td>侧翼闪光</td>
+            <td>宽 400px，攻击 65ms，衰减跟随心跳</td>
+            <td><code>--duration-flash-attack</code> + <code>--ease-in-quad</code>；宽度=官方 <code>box_width×Intensity</code>，逐字</td>
+          </tr>
+          <tr>
+            <td>星幕喷泉</td>
+            <td>存活 300–1000ms，只升不落</td>
+            <td>官方 <code>particle_duration_min/max</code> 字面量；不落体的理由见上方"星幕喷泉"CSS 注释</td>
+          </tr>
+          <tr>
+            <td>logo 点击闪光</td>
+            <td>1500ms OutExpo</td>
+            <td><code>--duration-logo-flash</code>（与 <code>--duration-toast-exit</code> 数值巧合相同但语义独立，未复用，理由见 <code>_tokens.css</code> 里该 token 的注释）</td>
+          </tr>
+          <tr>
+            <td>logo impact 环</td>
+            <td>边框 10px，250ms</td>
+            <td><code>--duration-logo-impact</code>，边框宽度=官方 <code>BorderThickness</code>，逐字</td>
+          </tr>
+          <tr>
+            <td>静息心跳</td>
+            <td>60 BPM = 1000ms/拍</td>
+            <td><code>--duration-idle-heartbeat</code>（= 官方 <code>TimingControlPoint.DEFAULT</code>，CLAUDE.md 既有不变量）</td>
+          </tr>
+          <tr>
+            <td>点唱机跑马灯周期</td>
+            <td>5200ms（400 淡入+4000 停留+800 淡出）</td>
+            <td>官方 <code>SongTicker.fade_duration</code>=800 与硬编码的 4000ms 停留相加，逐字</td>
+          </tr>
+          <tr>
+            <td>舞台底色/边框/柔光</td>
+            <td>渐变 + --border-strong + 冷灰柔光 .14</td>
+            <td>04 号票立体感修订确立的中性容器配方，直接复用（component-panel.html 已验证），不重新发明</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>本页新补的令牌</h2>
+      <p class="note">
+        全部加在 <code>design/_tokens.css</code> 与 <code>src/app.css</code> 的 <code>--duration-toast-exit</code>
+        之后、<code>--shear-factor</code> 之前，两处逐字同步（已用 <code>diff</code> 核对过 header 注释之外的正文
+        完全一致）：<code>--ease-out-expo</code>、<code>--ease-out-quad</code>、<code>--ease-in-quad</code>、
+        <code>--ease-in-sine</code>、<code>--duration-idle-collapse</code>、<code>--duration-menu-expand</code>、
+        <code>--duration-band-grow</code>、<code>--duration-logo-track</code>、<code>--duration-logo-shrink</code>、
+        <code>--duration-logo-impact</code>、<code>--duration-logo-flash</code>、<code>--duration-flash-attack</code>、
+        <code>--duration-idle-heartbeat</code>。补的理由和出处都在各自的 token 注释里，不在这里重复。之所以补
+        这么多缓动/时长而不是复用既有档位：03/04 号票覆盖的是按钮/面板/对话框/下拉/滑块/输入框/提示条这类
+        "小体量交互组件"的动效词汇表，几乎全部落在 <code>OutQuint</code>/<code>InQuint</code>/线性上；主菜单是
+        第一个消费官方 <code>Easing.OutExpo</code>、裸值 <code>Easing.In</code>/<code>Easing.Out</code>、
+        <code>InSine</code> 的场景，这些缓动此前在词汇表里完全没有，不是"不小心漏掉去复用"。
+      </p>
+    </section>
+
+    <section>
+      <h2 id="tone">这一屏定下的令牌基调</h2>
+      <p class="note">
+        完整版写在 <a href="./screen-main-menu.tone.md"><code>design/screen-main-menu.tone.md</code></a
+        >（纯文本，供 06/07 号票的 agent 直接读，不是渲染页面）。这里放摘要：色相驱动统一走
+        <code>--ov-hue</code>/<code>--accent-h</code>（本屏=268，data-theme="main-menu"）；中性容器统一走
+        04 号票的"渐变 + --border-strong + 冷灰柔光"配方；彩色/发光元素统一走"同色相柔光 + plus-lighter
+        混合模拟 Additive"；任何跨帧改变缓动的循环动画，缓动值必须写字面 <code>cubic-bezier()</code> 而不是
+        <code>var()</code>（Chromium 限制，04 号票已踩过、本页再次确认）；新令牌命名延续
+        <code>--duration-&lt;语义&gt;</code>/<code>--ease-&lt;方向&gt;-&lt;曲线&gt;</code> 这套规则。
+      </p>
+    </section>
+
+    <section>
+      <h2>hover / disabled：本页级别不适用</h2>
+      <div class="na-callout">
+        <div>
+          <b>整屏级 hover/disabled 不适用</b> — 这是一屏静态稿而非单个组件，hover/active/disabled 这些态属于页面内
+          具体元素（按钮/logo）各自的责任，已经在上方 CSS 里体现（<code>.mm-button:hover</code>
+          /<code>:active</code>），不在整屏层面重复定义一份。
+        </div>
+      </div>
+    </section>
+
+    <script type="module">
+      const stage = document.getElementById('stage');
+      const stageStateText = document.getElementById('stageStateText');
+      const toggleAutoBtn = document.getElementById('toggleAuto');
+      const triggerKiaiBtn = document.getElementById('triggerKiai');
+      const logo = document.getElementById('logo');
+      const logoImpact = document.getElementById('logoImpact');
+      const logoFlash = document.getElementById('logoFlash');
+      const fountainLeft = document.getElementById('fountainLeft');
+      const fountainRight = document.getElementById('fountainRight');
+
+      // ============================================================
+      // 频谱环生成：200 条辐射状 bar，围成一圈。每条 bar 用一个 <g transform="rotate(deg)">
+      // 包一个 <rect>，rect 的"近圆心"边（局部坐标里 y 更接近 0 的一端）设成
+      // transform-origin: center bottom，配合 CSS 里的 scaleY 关键帧，实现"从圆心边缘往外长"。
+      // ============================================================
+      const BARS_PER_VISUALISER = 200; // 官方字面量，逐字
+      const INNER_RADIUS = 100; // = var(--mm-logo-d)/2，硬编码是因为 SVG viewBox 不能读 CSS var
+      const MAX_BAR_LENGTH = 100 * 1.3043; // = INNER_RADIUS * --mm-bar-ratio，见 CSS 注释的推导
+
+      function buildVisualiser(svg) {
+        svg.innerHTML = '';
+        for (let i = 0; i < BARS_PER_VISUALISER; i++) {
+          const angle = (i / BARS_PER_VISUALISER) * 360;
+          const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+          g.setAttribute('transform', `rotate(${angle})`);
+
+          const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          const barWidth = 5;
+          rect.setAttribute('class', 'mm-bar');
+          rect.setAttribute('x', String(-barWidth / 2));
+          rect.setAttribute('y', String(-(INNER_RADIUS + MAX_BAR_LENGTH)));
+          rect.setAttribute('width', String(barWidth));
+          rect.setAttribute('height', String(MAX_BAR_LENGTH));
+
+          // 伪随机但确定性的相位/时长/峰值——用 index 生成而不是 Math.random()，
+          // 这样每次刷新页面画面构图一致，方便截图前后对比是否真的改动了逻辑而非随机抖动。
+          const seed = Math.sin(i * 12.9898) * 43758.5453;
+          const frac = seed - Math.floor(seed);
+          const peak = 0.15 + frac * 0.75;
+          const duration = 700 + frac * 900; // 700-1600ms，衰减周期本身也做伪随机化，避免全体bar同步"齐刷刷"
+          const delay = -frac * duration; // 负延迟=让动画从周期中段开始播，desync 相位
+
+          rect.style.setProperty('--peak', peak.toFixed(3));
+          rect.style.animation = `mm-bar-decay ${duration.toFixed(0)}ms ${delay.toFixed(0)}ms infinite`;
+          rect.style.animationTimingFunction = 'cubic-bezier(0.33, 1, 0.68, 1)'; // 近似 decay_per_millisecond
+          // 的"先快后慢"衰减手感，非逐帧复刻官方 `freq -= decayFactor*(freq+0.03)` 的微分方程
+
+          g.appendChild(rect);
+          svg.appendChild(g);
+        }
+      }
+
+      buildVisualiser(document.getElementById('visualizer'));
+      buildVisualiser(document.getElementById('visualizerDetail'));
+
+      // ============================================================
+      // 星幕喷泉：kiai 触发时在左右两台各喷若干颗星，持续 ShootDuration=800ms 的喷发窗口，
+      // 每颗星寿命随机落在 particle_duration_min(300)/max(1000) 之间，只升不落（见 CSS 注释）。
+      // ============================================================
+      const SHOOT_DURATION = 800; // 官方字面量
+      const PARTICLE_COUNT = 18; // 简化：官方 240/秒 × 0.8s ≈ 192 颗，静态稿降密度但保留"连续喷发"的观感
+
+      function shootFountain(container, direction) {
+        for (let n = 0; n < PARTICLE_COUNT; n++) {
+          const spawnDelay = (n / PARTICLE_COUNT) * SHOOT_DURATION;
+          setTimeout(() => {
+            const star = document.createElement('div');
+            star.className = 'mm-star';
+            const dur = 300 + Math.random() * 700; // particle_duration_min..max
+            const dx = direction * (140 + Math.random() * 220); // 官方 x 速度随喷发窗口衰减，
+            // 这里简化成"喷发早期横向散得更开、晚期更收拢"的一次性取值，非逐帧复刻公式
+            const dy = -(180 + Math.random() * 160); // 只升不落
+            star.style.setProperty('--dur', `${dur.toFixed(0)}ms`);
+            star.style.setProperty('--dx', `${dx.toFixed(0)}px`);
+            star.style.setProperty('--dy', `${dy.toFixed(0)}px`);
+            star.style.setProperty('--end-scale', (2.2 + (Math.random() * 0.4 - 0.2)).toFixed(2)); // = 官方 EndScale
+            container.appendChild(star);
+            star.addEventListener('animationend', () => star.remove());
+          }, spawnDelay);
+        }
+      }
+
+      function fireKiaiBurst() {
+        stage.classList.add('is-kiai');
+        // direction ∈ {-1,0,1}，逐字对应官方 KiaiMenuFountains.Shoot() 的 RNG.Next(-1,2) 三分支
+        const direction = Math.floor(Math.random() * 3) - 1;
+        if (direction <= 0) shootFountain(fountainLeft, direction === -1 ? 1 : 0);
+        if (direction >= 0) shootFountain(fountainRight, direction === 1 ? -1 : 0);
+        setTimeout(() => stage.classList.remove('is-kiai'), 1600);
+      }
+
+      // ============================================================
+      // 状态机：idle ⇄ expanded，kiai 是叠加在 expanded 之上的瞬时事件（也可能在 idle 下单独触发，
+      // 官方 kiai 侧闪光/喷泉不依赖 ButtonSystem 状态，两者是独立正交的）。
+      // ============================================================
+      let autoRunning = true;
+      let autoTimer = null;
+
+      function setState(expanded) {
+        stage.classList.toggle('is-expanded', expanded);
+        stageStateText.textContent = expanded ? 'expanded' : 'idle';
+        if (expanded) {
+          logoImpact.classList.remove('is-firing');
+          void logoImpact.offsetWidth; // 强制 reflow，让重复触发的一次性动画能重新播放
+          logoImpact.classList.add('is-firing');
+        }
+      }
+
+      function scheduleAutoCycle() {
+        clearTimeout(autoTimer);
+        if (!autoRunning) return;
+        // 以下时长是"演示节奏"，不是 --duration-idle-collapse(6000ms) 的字面重播——
+        // 真实实现里 6000ms 是"用户没有任何操作"这个前提下的等待阈值，用在一个自动播放的
+        // 循环 demo 上会让所有者等太久，两者语义不同，不应该混用同一个数字，见上方"新补的令牌"节。
+        setState(true);
+        autoTimer = setTimeout(() => {
+          fireKiaiBurst();
+          autoTimer = setTimeout(() => {
+            setState(false);
+            autoTimer = setTimeout(scheduleAutoCycle, 2600);
+          }, 2000);
+        }, 1800);
+      }
+
+      function pauseAuto(manual) {
+        autoRunning = false;
+        clearTimeout(autoTimer);
+        toggleAutoBtn.textContent = '恢复自动演示';
+        if (manual) stageStateText.textContent += '（手动）';
+      }
+
+      toggleAutoBtn.addEventListener('click', () => {
+        if (autoRunning) {
+          pauseAuto(false);
+        } else {
+          autoRunning = true;
+          toggleAutoBtn.textContent = '暂停自动演示';
+          scheduleAutoCycle();
+        }
+      });
+
+      triggerKiaiBtn.addEventListener('click', fireKiaiBurst);
+
+      function onLogoActivate() {
+        pauseAuto(true);
+        const expanded = !stage.classList.contains('is-expanded');
+        setState(expanded);
+        logoFlash.classList.remove('is-firing');
+        void logoFlash.offsetWidth;
+        logoFlash.classList.add('is-firing');
+      }
+      logo.addEventListener('click', onLogoActivate);
+      logo.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onLogoActivate();
+        }
+      });
+
+      scheduleAutoCycle();
+    </script>
+  </body>
+</html>

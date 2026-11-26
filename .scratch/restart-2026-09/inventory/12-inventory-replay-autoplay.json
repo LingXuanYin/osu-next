@@ -1,0 +1,250 @@
+{
+  "areaId": "REPLAY",
+  "area": "回放 / autoplay / 观战回放",
+  "coverageNote": "官方源码通读范围：osu.Game/Rulesets/Replays/{AutoGenerator,FramedReplayInputHandler,ReplayFrame}.cs 与 Types/IConvertibleReplayFrame.cs（基类，全读）；四模式 AutoGenerator 全读（OsuAutoGeneratorBase.cs + OsuAutoGenerator.cs 408 行全文、TaikoAutoGenerator.cs 128 行全文、CatchAutoGenerator.cs 118 行全文、ManiaAutoGenerator.cs 120 行全文）；osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs 全文（含版本历史注释）+ LegacyScoreDecoder.cs 关键段（RNG seed 处的 TODO、HP 曲线字段）；osu.Game/Screens/Play/{ReplayPlayer.cs,ReplayFailIndicator.cs,PlayerSettings/PlaybackSettings.cs,PlayerSettings/VisualSettings.cs,HUD/ReplaySettingsOverlay.cs} 关键段；osu.Game.Rulesets.Osu/UI/ReplayAnalysisOverlay.cs 关键段；osu.Game/Rulesets/Mods/ModAutoplay.cs + OsuModAutoplay.cs（确认 Cinema/Autopilot/Relax 与 Autoplay 互斥，两者不在本票范围）。归档 bd291d0 侧逐一用 git show 读取 src/replay/{types,player,recorder,autoplay,codec}.ts、src/modes/{osu,taiko,catch,mania}/*AutoGenerator.ts 全文或关键段，以及 src/ui/GameplayScreen.svelte、src/App.svelte 里回放相关的全部调用点（grep 定位后逐段读取上下文）。刻意排除：Autopilot/Relax/Cinema 三个 mod 本身的行为（复用 AutoGenerator 但语义判断属于 mods 盘点票范围，本票只确认它们与 Autoplay 互斥这一事实）；本地成绩库/回放的浏览与保留策略（地图 Notes 与 04 号票已明确那是独立的拍板项，本票只在需要处提及边界，不重复裁定）。在线观战单列为一条默认不做的条目而非直接排除，理由见该条目本身。未覆盖：LegacyScoreDecoder.cs 对 stable 各历史版本（<20140721 等）的分支细节，只确认了'需要历史格式自动转换'这一结论层面，未逐版本核对字段；ReplayAnalysisOverlay 子目录下 ClickMarkerContainer/FrameMarkerContainer/CursorPathContainer 三个类的具体绘制算法未读，只读了外层开关；FramedReplayInputHandler 的'重要片段不可跳帧'（inImportantSection）反锯齿逻辑细节未展开为独立条目，因为归档的 ReplayPlayer.advanceTo 采用逐帧全量派发、不存在'跳帧'场景，两者达成同一效果的方式不同但不构成玩家可感知的功能差异。边界说明：'保存的回放能不能被浏览、要不要无界写入、要不要提供删除入口'属于地图 Notes 与 04 号票（本地在线功能形态）已经点名的独立拍板项，本票不重复裁定，只在 F-REPLAY-010 的 rationale 里提示了这条边界；Autopilot/Relax/Cinema 三个 mod 复用了本票范围内的 AutoGenerator 基础设施（如 OsuAutoGeneratorBase 的 DelayedMovements 分支专为 Autopilot 存在），但这三个 mod 本身的语义与是否要做，按地图约定属于 mods 盘点票的范围，本票不单列条目。",
+  "features": [
+    {
+      "id": "F-REPLAY-001",
+      "name": "osu! autoplay 核心点击轨迹与缓动移动",
+      "whatItDoes": "AT 模式下准心按缓动曲线提前移动到下一个圆圈/滑条/转盘位置并精确按下，滑条跟随轨迹、转盘按官方转速旋转，全程 100% 命中",
+      "officialEvidence": "osu.Game.Rulesets.Osu/Replays/OsuAutoGenerator.cs（moveToHitObject/addHitObjectClickFrames/calcSpinnerStartPosAndDirection）+ OsuAutoGeneratorBase.cs",
+      "archiveReference": "src/modes/osu/OsuAutoGenerator.ts 全文（FrameBuilder 类 + easeOutFraction，逐函数对应官方 moveToHitObject/addHitObjectClickFrames）；该文件自己的注释标注了一处简化：官方在两个物件真正几何重叠、强制换手时会追溯改写已生成帧的按键状态（OsuAutoGenerator.cs 第300-339行），归档未复现这段追溯改写，自称只影响'物件真正重叠'的谱面（未独立验证该说法）",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "AT 是官方核心功能且是本项目'自动演示/验证谱面'的主要途径之一，归档已有逐函数对应的移植，标注的简化范围很窄（仅物件几何重叠场景），不构成需要拍板的分歧。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-002",
+      "name": "osu! autoplay 高速节奏下的自动左右键交替",
+      "whatItDoes": "遇到密集连打（间隔小于约 266ms，相当于 225BPM 以上）时 AT 会在左右键之间自动切换，而不是一直用同一个键连点",
+      "officialEvidence": "OsuAutoGenerator.cs 的 MIN_FRAME_SEPARATION_FOR_ALTERNATING 常量与 buttonIndex 交替逻辑",
+      "archiveReference": "src/modes/osu/OsuAutoGenerator.ts（MIN_FRAME_SEPARATION_FOR_ALTERNATING_MS 常量 + press/release 逻辑）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "细节但玩家能直接看出来——不换手的 AT 在高密度连打谱面上观感明显不对，归档已实现主干逻辑。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-003",
+      "name": "taiko autoplay 核心（左右手交替敲击 / 鼓卷逐 tick / 快速太鼓达人）",
+      "whatItDoes": "AT 在普通音符上左右手交替敲击，鼓卷（drumroll）逐个 tick 交替敲击通过，气球/太鼓达人（swell）以固定速率快速连敲直到满足次数",
+      "officialEvidence": "osu.Game.Rulesets.Taiko/Replays/TaikoAutoGenerator.cs（swell_hit_speed 常量 + 三个 case 分支）",
+      "archiveReference": "src/modes/taiko/TaikoAutoGenerator.ts 全文；文件头注释自陈简化了释放脉冲时机，并自称该简化'不影响判定'（因为 TaikoRuleset.applyInput 只响应 down:true，此说法未在本票独立复核）",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "四模式全部要 AT 是既定取向；核心敲击/鼓卷/swell 逻辑已完整移植，唯一标注的简化点范围很窄（仅释放时机的精确值），不构成需要拍板的分歧。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-004",
+      "name": "catch autoplay 基于步行/冲刺速度模型的接盘移动",
+      "whatItDoes": "AT 的接盘器按官方的步行速度/冲刺速度/超级冲刺（HyperDash）模型平滑移动去接每个果实，而不是瞬间贴合到目标位置",
+      "officialEvidence": "osu.Game.Rulesets.Catch/Replays/CatchAutoGenerator.cs 的 moveToNext()（impossibleJump / HyperDash / dashRequired / 普通滑行四分支）",
+      "archiveReference": "src/modes/catch/CatchAutoGenerator.ts（四分支移植，文件头注释自陈：由于走 setExternalCursorPosition 直接覆盖位置而非驱动物理引擎，HyperDash 的速度爬升/矫正细节未复现，只复现帧生成的形状；该注释同时自称每一帧仍落在物件正确位置，此说法未在本票独立复核）",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "核心'像真人一样移动而非瞬移'的观感已还原，标注的简化范围局限在 HyperDash 的中间过程表现，不构成需要拍板的分歧。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-005",
+      "name": "mania autoplay 核心（按列精确按下/长按/松开）",
+      "whatItDoes": "AT 对每一列按官方时序精确按下音符、长条精确长按到底再松开、短促长条走特例处理，多列同时触发时合并成同一帧",
+      "officialEvidence": "osu.Game.Rulesets.Mania/Replays/ManiaAutoGenerator.cs（generateActionPoints/calculateReleaseTime，RELEASE_DELAY=20ms）",
+      "archiveReference": "src/modes/mania/ManiaAutoGenerator.ts 全文，逐分支对应官方（真实长条精确到 endTime、零长度长条与普通音符走 releaseDelay 分支、按时间戳分组成同一帧）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "已逐函数精确移植，无争议。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-006",
+      "name": "Autoplay 与真人回放观看共用同一套观看/判定/seek 通路",
+      "whatItDoes": "AT 不是一套独立的'演示模式'代码，而是生成一份回放数据后交给和'查看某局真人回放'完全相同的界面和逻辑播放——玩家在 AT 里能做的事（进度条拖动、失败重现等）在观看回放里同样能做，反之亦然",
+      "officialEvidence": "osu.Game/Rulesets/Mods/ModAutoplay.cs 的 ICreateReplayData（CreateReplayData 生成 Replay 交给普通回放播放管线，官方架构本身如此，不是本项目选择的类比）",
+      "archiveReference": "src/replay/autoplay.ts（generateAutoplayReplay 生成 ReplayData 后交给与 startReplayWatch 相同的 GameplayScreen replayData 通路，App.svelte 两个入口结构一致）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "这是官方真实架构决策，归档已照做，减少了一整套重复实现的必要，无理由改。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-007",
+      "name": "回放/AT 观看的任意时刻跳转（seek）",
+      "whatItDoes": "观看回放或 AT 时可以拖动进度条（或用键盘方向键）跳到任意时间点，画面、分数、连击、血量都会正确地重新计算成那个时刻应有的样子",
+      "officialEvidence": "osu.Game/Screens/Play/ReplayPlayer.cs 的 SeekInDirection/StepFrame 概念（跳转后重建播放状态是回放系统的基本能力）",
+      "archiveReference": "src/ui/GameplayScreen.svelte 的 canSeek（:577）+ seekReplayTo()（:1130 起，拖动进度条 onSeekPointerUp + 键盘 onSeekKeydown 两个入口，均走同一条'从零重建再分块重放'的路径）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "观看回放/AT 却不能跳转是明显的体验缺陷，官方有、归档也已实现且有配套的静音/ticker 停摆处理，属于核心能力。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-009",
+      "name": "观看回放/AT 时重现原局的失败特效",
+      "whatItDoes": "如果被观看的这一局原本在某个时刻失败了，观看时画面会在原始的那个时刻同样变灰、音调下滑，并提示可以前往结算页，而不是让回放'诡异地'表现得像从未失败过",
+      "officialEvidence": "osu.Game/Screens/Play/ReplayFailIndicator.cs（按 GameplayClockContainer 的时间轴触发，RemoveCompletedTransforms=false 特意保证跳转/倒带后仍能正确复现）",
+      "archiveReference": "src/ui/GameplayScreen.svelte:898 的失败触发条件（`phase === 'playing' && s.hasFailed && !mods.includes('NF')`）不区分真人游玩/回放/AT，是同一套通用逻辑，观看态下同样会触发。官方另有专门的 ReplayFailIndicator，特意把 RemoveCompletedTransforms 设为 false 来保证'跳转/倒带后仍能正确复现失败特效'——归档的 seek 走的是'从零重建再分块重放'的完全不同模型，两条路径在跳转场景下是否达成同等效果，本票未做验证，留给实现阶段核实。",
+      "status": "归档有部分实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "基础效果（跳到失败发生的原始时刻会重现变灰/降调）已经通过通用而非回放专属的失败逻辑达成，官方与归档的实现路径不同但目标一致，不构成需要拍板的分歧。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-010",
+      "name": ".osr 二进制编解码框架（本地内部往返）",
+      "whatItDoes": "游玩一局后能把这局的完整过程（每个操作的时间点）保存下来，之后可以用同一份数据完整重放；存储用的是官方 .osr 格式的字节结构（含 LZMA 压缩帧数据）",
+      "officialEvidence": "osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs 全文（头字段顺序、逐帧字符串格式、LZMA 压缩打包方式）",
+      "archiveReference": "src/replay/codec.ts 全文（ByteWriter/ByteReader + encodeReplay/decodeReplay，注释自陈这是'内部序列化往返'而非互通格式）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "'游玩一局→之后能重放'是回放系统存在的全部意义，官方格式的字节结构已经照抄，内部往返已经工作，属于无需讨论的地基能力（是否要用它来支撑本地成绩浏览是 04 号票的拍板范围，这里只谈编解码本身）。",
+      "group": "autogen-core"
+    },
+    {
+      "id": "F-REPLAY-011",
+      "name": "独立于 DT/HT 的回放观看倍速滑块",
+      "whatItDoes": "观看回放/AT 时可以用一个 0.05x–2x 的滑块随意调快或调慢观看速度，这个速度只影响'看起来多快'，不影响判定/得分（跟原局是否开了 DT/HT 是两回事）",
+      "officialEvidence": "osu.Game/Screens/Play/PlayerSettings/PlaybackSettings.cs 的 UserPlaybackRate（BindableDouble，0.05–2.0，Precision 0.01）",
+      "archiveReference": "无——git grep 'playbackRate' 命中的只是 AudioClock 驱动判定用的技术性播放速率（DT/HT/NC/DC 那套），src/ 内没有任何'仅用于观看、不影响判定'的独立速度控件",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为回放/AT 观看新增一个独立于 DT/HT 的 0.05x–2x 观看倍速滑块？",
+      "decisionRationale": "官方确实提供这项精细控制，但缺失不影响回放能不能看这一核心诉求，是否投入是取舍而非默认项。",
+      "group": "watch-controls"
+    },
+    {
+      "id": "F-REPLAY-012",
+      "name": "逐帧步进前进/后退按钮",
+      "whatItDoes": "观看回放/AT 时可以点一个按钮让画面精确前进或后退恰好一帧，用于逐帧核对某个瞬间发生了什么",
+      "officialEvidence": "osu.Game/Screens/Play/PlayerSettings/PlaybackSettings.cs 的 StepFrame(±1) 按钮 + osu.Game/Screens/Play/ReplayPlayer.cs 的 StepFrame 实现",
+      "archiveReference": "无——src/ 内没有任何逐帧步进控件，只有拖动进度条与键盘 ±5秒 两种跳转方式",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为回放/AT 观看新增逐帧步进前进/后退按钮？",
+      "decisionRationale": "面向精细复盘场景的官方功能，缺失不影响回放的基本可用性，是否投入是取舍而非默认项。",
+      "group": "watch-controls"
+    },
+    {
+      "id": "F-REPLAY-013",
+      "name": "固定步长快进快退按钮（±1秒/±10秒）",
+      "whatItDoes": "观看回放/AT 时除了拖动进度条，还能点按钮做'后退10秒'这类固定步长的粗调，且按住不放会连续触发",
+      "officialEvidence": "osu.Game/Screens/Play/PlayerSettings/PlaybackSettings.cs 的四个 SeekButton（±1×BASE_SEEK_AMOUNT/±10×BASE_SEEK_AMOUNT）+ RepeatingButtonBehaviour（按住连续触发）",
+      "archiveReference": "无——归档只有拖动进度条与键盘 ArrowLeft/ArrowRight（固定 ±5秒），没有可点击的固定步长快进快退按钮，也没有'按住连续触发'的行为",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为回放/AT 观看新增可点击的固定步长（±1秒/±10秒）快进快退按钮？",
+      "decisionRationale": "现有的拖动进度条/键盘跳转已经覆盖'跳到某个位置'的核心诉求，这组按钮是官方提供的另一种输入方式而非唯一能做到的能力，是否值得再建一套是取舍而非默认项。",
+      "group": "watch-controls"
+    },
+    {
+      "id": "F-REPLAY-014",
+      "name": "观看回放/AT 时的独立暂停/继续按钮",
+      "whatItDoes": "观看回放/AT 时可以直接点一个按钮暂停/继续播放，不需要先打开退出确认菜单",
+      "officialEvidence": "osu.Game/Screens/Play/PlayerSettings/PlaybackSettings.cs 的 pausePlay IconButton（直接调用 gameplayClock.Stop()/Start()）",
+      "archiveReference": "无——归档能暂停的唯一入口是 Esc 打开的退出确认菜单（继续/重开/退出三选一），没有独立于该菜单的单键暂停/继续开关",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为回放/AT 观看新增独立于退出确认菜单的暂停/继续按钮？",
+      "decisionRationale": "现有 Esc 菜单已经能达成'暂停'的效果，只是多一步确认框，是体验精细度而非能力缺失，是否值得单独做一条路径需要取舍。",
+      "group": "watch-controls"
+    },
+    {
+      "id": "F-REPLAY-015",
+      "name": "'正在观看 X 演奏 Y' 信息横幅",
+      "whatItDoes": "观看回放时屏幕上方会滚动显示一条'正在观看 某某 演奏 某谱面 于 某日期'的信息横幅，帮玩家确认自己在看谁的哪一局",
+      "officialEvidence": "osu.Game/Screens/Play/ReplayPlayer.cs 的 ScrollingMessage 组装（'Watching {username} play {beatmap} on {date}'）",
+      "archiveReference": "无——归档没有滚动信息横幅，也没有展示日期",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要在回放/AT 观看界面新增'正在观看谁的演奏、录制于何时'的信息横幅？",
+      "decisionRationale": "横幅是信息量更丰富的锦上添花，是否值得做是取舍而非默认项，且与本组其它播放控制项同属一次'建观看态 UI 增强'的工作，合并成一问。",
+      "group": "watch-controls"
+    },
+    {
+      "id": "F-REPLAY-016",
+      "name": "osu! 专属回放分析：点击标记叠层",
+      "whatItDoes": "观看 osu! 回放时可以打开一个叠加层，用图标标出玩家实际点击发生的位置和该次点击的判定结果（Great/OK/Miss 等），帮助复盘'这一下到底点在哪'",
+      "officialEvidence": "osu.Game.Rulesets.Osu/UI/ReplayAnalysisOverlay.cs 的 ClickMarkerContainer + OsuRulesetSetting.ReplayClickMarkersEnabled 开关",
+      "archiveReference": "无——git grep 'clickMarker'/'ClickMarker' 在 src/ 下零命中",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为 osu! 模式实现回放点击标记叠层（在回放画面上标出每次点击的实际坐标与判定结果），这是官方真实存在、常被高阶玩家用于复盘的功能，但目前完全没有？",
+      "decisionRationale": "官方存在且是玩家会主动询问的复盘工具，但不影响'回放能不能看'这个核心诉求，是否值得为此新建一套渲染叠层需要产品判断。",
+      "group": "watch-analysis"
+    },
+    {
+      "id": "F-REPLAY-017",
+      "name": "osu! 专属回放分析：光标轨迹描线（含逐帧采样点开关）",
+      "whatItDoes": "观看 osu! 回放时可以打开一条随时间推移逐渐淡出的光标运动轨迹线（可调显示多长时间窗口），另有一个更细粒度的'逐帧采样点'开关，用于观察准心移动路径是否顺滑",
+      "officialEvidence": "osu.Game.Rulesets.Osu/UI/ReplayAnalysisOverlay.cs 的 CursorPathContainer/FrameMarkerContainer + ReplayCursorPathEnabled/ReplayFrameMarkersEnabled/ReplayAnalysisDisplayLength 三个配置",
+      "archiveReference": "无——git grep 'cursorPath'/'CursorPath' 在 src/ 下零命中",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要为 osu! 模式实现回放光标轨迹描线（含可调时间窗口的逐帧采样点显示），用于复盘准心运动路径？",
+      "decisionRationale": "与点击标记同类：官方真实存在、面向复盘场景，但缺失不影响回放的基本可用性，是否值得投入是取舍而非默认项，且与点击标记同属'回放分析叠层'这一个功能簇，适合合并成一问一起拍板。",
+      "group": "watch-analysis"
+    },
+    {
+      "id": "F-REPLAY-018",
+      "name": "回放真正携带并重放原局实际使用的 mods",
+      "whatItDoes": "如果玩家开着 DT（加速）、HR（翻转/加大难度）或 HD 等模组打完一局并保存了回放，之后重新观看这局回放时，画面应该重新表现出这些模组的效果（更快的速度、翻转的谱面等）——而不是变成一局'看起来跟没开 mod 一样'的普通回放",
+      "officialEvidence": "osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs 的 ConvertToLegacyMods(score.ScoreInfo.Mods) 头字段 + 官方回放回看时会用录制时记录的 mods 重建游玩环境",
+      "archiveReference": "src/App.svelte:409-414 的显式注释与代码：'录制时就恒记 mods:0'，且 startReplayWatch 无条件把 mods 设为 []、速率恒为 1（'watch mode is always nomod / rate 1'）；src/ui/GameplayScreen.svelte:771 与 :1252 两处录制调用同样硬编码 mods:0",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要让回放真正记录并在观看时重新应用原局所用的 mods（含改变谱面速率的 DT/HT/NC/DC 与改变谱面几何的 HR/EZ/HD 等），还是接受现状——所有保存下来的回放，观看时一律表现为 nomod、原速？",
+      "decisionRationale": "这不是锦上添花：现状下'保存的回放'其实丢失了原局最重要的一部分上下文（用了什么 mod），观看体验和原局实际观感可能完全不同，是一个真实的功能缺口而非细枝末节，但修复涉及回放数据结构与会话构造两处改动，是否值得投入需要产品判断。",
+      "group": "mod-fidelity"
+    },
+    {
+      "id": "F-REPLAY-019",
+      "name": "真正可与官方客户端/第三方工具互通的 .osr 导出",
+      "whatItDoes": "把本地某一局的回放导出成一个 .osr 文件保存到磁盘，这个文件能被官方 osu! 客户端或社区分析工具（如回放查看器、作弊检测工具）正确打开，而不只是本项目自己内部读写的私有格式",
+      "officialEvidence": "osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs 整体（该类存在的唯一目的就是产出与官方生态互通的字节流）",
+      "archiveReference": "无——CLAUDE.md 明确记录'全仓没有任何 .osr 导入或导出 UI'，src/replay/codec.ts 的编解码器本身字节结构接近官方但未经过真实互通验证，且 mods 头恒为 0（见相邻条目）会让导出的文件即使能被外部工具打开，读到的 mods 信息也是错的",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要提供'导出为真正可分享的 .osr 文件'这个入口（供导入其他 osu! 客户端或第三方分析工具），还是保持现状——回放只在本项目内部使用，从不落地成可分享文件？",
+      "decisionRationale": "这是'纯本地工具'与'能和更大的 osu! 生态互通'之间的取舍，官方生态里分享/分析 .osr 是常见诉求，但对一个不联网、不比较他人成绩的静态站而言未必是刚需，是需要产品判断的真实分歧点。",
+      "group": "osr-interop"
+    },
+    {
+      "id": "F-REPLAY-020",
+      "name": "导入外部 .osr 文件观看",
+      "whatItDoes": "玩家可以把从别处拿到的一个 .osr 文件（自己在官方客户端录的、朋友给的、网上下载的）导入进来观看，包括正确处理官方旧版 stable 格式与当前 lazer 格式之间的历史差异",
+      "officialEvidence": "osu.Game/Scoring/Legacy/LegacyScoreDecoder.cs 整体（含对历史版本字段差异的兼容分支）",
+      "archiveReference": "无——同上，全仓没有任何 .osr 导入 UI，src/replay/codec.ts 的 decodeReplay 只被本项目自己产出的文件在内部往返测试中调用",
+      "status": "归档无",
+      "defaultDecision": "需要拍板",
+      "questionForOwner": "是否要提供'导入外部 .osr 文件并观看'这个入口（含兼容官方历史 stable 格式），还是保持现状——只能观看本项目自己录制的回放？",
+      "decisionRationale": "与导出是同一枚硬币的两面（互通 vs 纯本地闭环），是否要接纳外部世界产出的回放文件是一个真实的范围取舍，且历史格式兼容本身就是一块独立的解析工作量，需要产品判断是否值得投入。",
+      "group": "osr-interop"
+    },
+    {
+      "id": "F-REPLAY-021",
+      "name": "在线观战（观看他人正在进行的实时游玩）",
+      "whatItDoes": "在官方客户端里可以选择一个正在游玩的其他玩家，实时观看对方的操作与实时分数变化，而不是等对方打完之后再看录像",
+      "officialEvidence": "osu.Game/Rulesets/Replays/FramedReplayInputHandler.cs 的 WaitingForFrame/HasReceivedAllFrames（专为'帧还在陆续从服务器送达'这一实时场景设计）+ ReplayFrame.cs 的 Header/FrameHeader（逐帧快照连击/准确率/血量，供观战端重建 HUD）+ osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs 头注释里提到的 SpectatorClient（'spectator server 才是服务端存储回放内容的权威'）",
+      "archiveReference": "无——纯静态站不存在能实时转发另一玩家操作帧的服务器",
+      "status": "归档无",
+      "defaultDecision": "默认不做",
+      "decisionRationale": "需要 ppy 服务器（或等价的实时信令服务）在两个客户端之间转发操作帧，属于地图 Notes 明确排除的'观战他人'一类，纯静态站的构造性约束决定了不可能实现，不需要拍板。",
+      "group": "server-dependent"
+    }
+  ],
+  "reverseFindings": [
+    {
+      "id": "R-REPLAY-001",
+      "name": "键盘方向键连续跳转（±5秒）",
+      "whatItDoes": "归档的回放/AT 观看支持用键盘 ArrowLeft/ArrowRight 各跳 5 秒；官方另有独立设置面板里的一组固定步长图标按钮（±1秒/±10秒/±1帧）",
+      "officialEvidence": "osu.Game/Screens/Play/ReplayPlayer.cs:182-187（GlobalAction.SeekReplayBackward / SeekReplayForward → SeekInDirection(∓5 × 倍速)）；osu.Game/Screens/Play/PlayerSettings/PlaybackSettings.cs 的 SeekButton 与 StepFrame",
+      "archiveReference": "src/ui/GameplayScreen.svelte 的 onSeekKeydown()（ArrowRight/ArrowLeft ±5000ms）",
+      "status": "归档有可参考实现",
+      "defaultDecision": "默认保留",
+      "decisionRationale": "是对官方那套按钮控制之外、面向键盘用户的可访问性补充，不影响判定，成本低、多数玩家会视为改进而非问题。",
+      "group": "watch-controls"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+# `npm run build:pages` 的产物（GitHub Pages 构建），不入库
+dist-pages
+dist-ssr
+*.local
+
+# 本地环境变量（`.env.pages` 是随仓库的 Pages 构建配置，保留）
+.env
+.env.*
+!.env.pages
+
+# 覆盖率输出
+coverage/
+
+# Playwright smoke test output (tests/smoke.spec.ts, `npm run test:smoke`)
+test-results
+playwright-report
+blob-report
+playwright/.cache
+
+# Scratch: throwaway temp files (bundles, one-off node scripts, temp tsconfigs, diagnostics)
+# live here, inside the workspace. Also covers the *.tmp.* one-off script convention.
+.tmp/
+*.tmp.ts
+*.tmp.mjs
+*.tmp.js
+# 一次性脚本的另一种命名（`_tmp_foo.mjs`），上面的模式盖不住。
+_tmp_*
+*_tmp.mjs
+# Playwright 的一次性捕获脚本（后缀是 .spec.ts，上面的 `*.tmp.ts` 匹配不到）。
+*.tmp.spec.ts
+
+# Real community .osz files used for manual import/seek checks — copyrighted, never to be
+# committed (see docs/SPEC.md §0 asset boundary).
+test_map/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 本地临时预览目录
+tools/_tmp-preview/
+
+# Python 字节码缓存
+__pycache__/
+
+# 截图是工作产物不是交付物：已跟踪的顶层 shots/*.png 保留，新的截图写到 .tmp/<槽位>-shots/；
+# 万一写到 shots/ 下的子目录，这里挡掉。
+shots/*/
+
+# Impeccable 的本机产物（live-server 运行目录、本地配置与 hook 缓存）。
+# 评审快照 .impeccable/critique/ 要入库，不在这里忽略。
+.impeccable/live/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+
+# Claude Code 的本机设置与 worktree 目录（共享的 .claude/settings.json 与 skills 入库）
+.claude/settings.local.json
+.claude/worktrees/

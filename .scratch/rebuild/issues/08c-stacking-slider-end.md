@@ -32,7 +32,7 @@
 ## 审查与关票（2026-10-30，leader）
 
 **代码**：
-- 08c 开工时，leader 先从 `lane/22f`（`428093a6`）取来两个文件：夹具 `ow-rd-stack.osu` 与 oracle 产出 `playable-osu.json`（`7825fffa`）。
+- 08c 开工时，leader 先从 `lane/22f`（`b055da32`）取来两个文件：夹具 `ow-rd-stack.osu` 与 oracle 产出 `playable-osu.json`（`7825fffa`）。
 - 实现方的改动由 leader 按路径提交在 `lane/08c`（`c233631c`），并进集成分支 `7b397b8c`：
   - `src/beatmap/stacking.ts:44-49`：滑条末端补上滑条头的位置，注释写了官方出处（`Slider.cs:41`、`IHasPathWithRepeats.cs` 的 `ProgressAt`）；
   - 新增 `src/beatmap/stackingOracle22f.test.mts`：`computeStacking` 对 oracle 的四个作业，不带 mod 三个、带 HR 一个；

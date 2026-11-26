@@ -1,0 +1,425 @@
+{
+ "areaId": "MANIA",
+ "area": "osu!mania",
+ "coverageNote": "通读了 osu.Game.Rulesets.Mania 全部 180 个 .cs 中的 Objects/、Objects/Drawables/、Judgements/、Scoring/、Configuration/、Mods/(全部 34 个 ManiaMod*.cs)、Beatmaps/(ManiaBeatmapConverter + Patterns/Legacy/*)、Skinning/Legacy/(LegacyColumnBackground、ManiaSkinConfigurationLookup)、UI/ManiaTouchInputArea、Difficulty/。逐条与 <repo>/src/modes/mania/ManiaRuleset.ts(2178 行，通读)、columns.ts、health.ts、scoring.ts、hitWindows.ts、scrollSegments.ts、keymap.ts、ManiaAutoGenerator.ts、difficulty/mania/calculator.ts、difficulty/modCatalogue.ts、difficulty/applyMods.ts、skin/parser.ts、skin/LoadedSkin.ts、ui/GameplayScreen.svelte 的 Flashlight 分支做了逐符号核对（非仅读注释，对每条状态都用 grep 找到实际调用点或确认调用点不存在）。Edit/ 目录按任务要求排除。未覆盖：ManiaFilterCriteria.cs 具体字段级细节（只确认了搜索框无按键数过滤这一结论）、LegacySortHelper.cs（纯排序算法细节，无玩家可见语义）、DrawableManiaJudgement 具体像素动画曲线（已确认存在，未逐帧比对缓动函数）、ManiaMobileLayout 的 landscape/portrait 布局细节（本项目无移动端专属布局，笼统归入触屏点击区一条）。",
+ "features": [
+  {
+   "id": "F-MANIA-001",
+   "name": "普通音符（Tap Note）判定",
+   "whatItDoes": "落在判定线附近按对应列键即可获得 Perfect/Great/Good/Ok/Meh/Miss 六档判定之一",
+   "officialEvidence": "Objects/Note.cs, Objects/Drawables/DrawableNote.cs, Judgements/ManiaJudgement.cs",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts resolveTap()/handleKeyDown()（约1930-1946行）+ hitWindows.ts judgeOffset()：六档判定、combo/miss 语义均已实现并有回放/HUD 消费。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整存在，效果与官方一致，无需拍板。"
+  },
+  {
+   "id": "F-MANIA-002",
+   "name": "长条音符（Hold Note）基础判定",
+   "whatItDoes": "长条分 Head/Body/Tail 三段：按下判 Head，持续按住覆盖 Body，松开时机判 Tail",
+   "officialEvidence": "Objects/HoldNote.cs, HeadNote.cs, TailNote.cs, HoldNoteBody.cs, Objects/Drawables/DrawableHoldNote*.cs",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts resolveHoldHead()/resolveHoldTail()/handleKeyUp()（1917-1995行）：head/tail 判定、tail 松开宽容倍率(TAIL_RELEASE_LENIENCE)、头未中或中途松开时 tail 结果封顶到 Meh，均已实现，细节见 F-MANIA-003 的连击时机分歧。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "核心建模完整，唯一有实质分歧的点已拆成独立条目。"
+  },
+  {
+   "id": "F-MANIA-003",
+   "name": "长条提前松开的连击惩罚时机",
+   "whatItDoes": "玩家在长条结束前松开按键时，连击（combo）是立即清零，还是要等到长条结束才受影响",
+   "officialEvidence": "Judgements/HoldNoteBodyJudgement.cs（MinResult = HitResult.ComboBreak，AffectsCombo()==true）+ Objects/Drawables/DrawableHoldNote.cs OnReleased()：松手瞬间同步调用 Body.TriggerResult(false)，ComboBreak 立即把 combo 清零，不等 Tail 判定。",
+   "status": "部分",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts handleKeyUp()（1953-1966行）只设置 note.holdBroken=true，不调用任何计分函数；combo 计数器完全不受影响，直到该长条 Tail 最终被判定（此时最多封顶到 Meh，registerJudgement 里 Meh 仍会把 combo+1，见 scoring.ts registerJudgement）。也就是说港口里提前松手当前**完全不断连击**，官方是松手瞬间断连击。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "长条提前松开时，是否要像官方一样在松手瞬间立即把连击清零（更硬核、更接近官方观感），还是保留当前『只降低这一个音符的最终评分、不打断连击』的宽松处理（更适合休闲向）？",
+   "decisionRationale": "这是任务明确点名的既有分歧点，直接影响连击数值和文字信息（结算页/回放），玩家会立即察觉，两种做法都有理有据，需要产品拍板。"
+  },
+  {
+   "id": "F-MANIA-004",
+   "name": "长条尾判定宽容倍率",
+   "whatItDoes": "长条尾（松开时机）的判定窗口比普通音符更宽松，允许稍早或稍晚松手仍算命中",
+   "officialEvidence": "Objects/TailNote.cs RELEASE_WINDOW_LENIENCE, Objects/Drawables/DrawableHoldNoteTail.cs CheckForResult()",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts 使用 TAIL_RELEASE_LENIENCE 常量对松开偏移做除法缩放后再查表，与官方公式一致（1953行附近）。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已按官方公式实现。"
+  },
+  {
+   "id": "F-MANIA-005",
+   "name": "lazer 默认判定窗曲线（按 OD 六档 DifficultyRange）",
+   "whatItDoes": "OD 越高，六档判定窗口越窄，曲线随 OD 非线性变化",
+   "officialEvidence": "Scoring/ManiaHitWindows.cs 的 PERFECT_WINDOW_RANGE/great_window_range/... 六组 DifficultyRange",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/hitWindows.ts LAZER_RANGES 表与 difficultyRange() 逐字段对齐官方数值。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "数值已对齐官方，功能完整。"
+  },
+  {
+   "id": "F-MANIA-006",
+   "name": "Stable/Classic 线性判定窗与 Classic 模组",
+   "whatItDoes": "开启 Classic 模组后判定窗改用旧版 stable 的线性公式（且原生谱面与转谱公式不同）",
+   "officialEvidence": "Scoring/ManiaHitWindows.cs 的 ClassicModActive/IsConvert 分支 + Mods/ManiaModClassic.cs",
+   "status": "部分",
+   "statusDetail": "src/modes/mania/hitWindows.ts 已实现 classicRawWindows() 分支，ManiaRuleset.ts:928 也读了 this.options.classicHitWindows，但 grep `difficulty/modCatalogue.ts` 未找到任何 'CL' 模组条目——没有任何 UI 路径能把这个内部开关设为 true，且未区分转谱(IsConvert)的独立公式。功能代码已写好但完全不可达。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要在 mod 面板补一个 Classic（CL）模组把已写好但打不开的 classicHitWindows 开关暴露出来，还是干脆删掉这段死代码？",
+   "decisionRationale": "属于『代码已存在、只差最后一步接线』的典型情形，成本极低但目前完全不可达，值得明确决定去留。"
+  },
+  {
+   "id": "F-MANIA-007",
+   "name": "HP 处理（无被动掉血、逐音符增减）",
+   "whatItDoes": "mania 没有随时间被动掉血，血量只在音符判定瞬间变化，且长条头/尾 miss 的扣血只有普通音符 miss 的一半",
+   "officialEvidence": "Scoring/ManiaHealthProcessor.cs ComputeDrainRate()恒0、GetHealthIncreaseFor()区分 HeadNote/TailNote",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/health.ts computeDrainRate()恒0、healthDelta()按 headOrTail/note 分支，数值与官方表一致；文件头注释自陈一个已知简化：官方 HpMultiplierNormal 来自逐谱面几何拟合搜索，此处固定取 1（未拟合）。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "核心行为（是否掉血、扣血比例）已对齐；HpMultiplierNormal 拟合是极深的数值校准细节，多数场景差异不大，且已在代码中如实标注为简化，不构成需要产品拍板的分歧。"
+  },
+  {
+   "id": "F-MANIA-008",
+   "name": "标准化计分公式（comboProgress/accuracyProgress）",
+   "whatItDoes": "分数由『连击进度』『准确度进度』两部分线性混合再套 accuracy 指数曲线得出，Perfect 在准确度表里记 305、在连击权重表里记 300",
+   "officialEvidence": "Scoring/ManiaScoreProcessor.cs ComputeTotalScore()/GetComboScoreChange()/GetBaseScoreForResult()",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/scoring.ts ACCURACY_BASE_SCORE/COMBO_BASE_SCORE 双表、comboLogWeight()、totalScore() 的两次独立取整，均与官方逐行对应。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整、精确复刻。"
+  },
+  {
+   "id": "F-MANIA-009",
+   "name": "X（SS）评级的『全 Great 以上』升级规则",
+   "whatItDoes": "只要没有任何 Good/Ok/Meh/Miss（哪怕不是每一下都是 Perfect），S 就会升级成 X",
+   "officialEvidence": "Scoring/ManiaScoreProcessor.cs RankFromScore() 的 anyImperfect 判断",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/scoring.ts computeManiaRank() 逻辑一致。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-010",
+   "name": "滚动速度设置（Scroll Speed）",
+   "whatItDoes": "1.0–40.0 可调的音符下落速度，持久化到设置里",
+   "officialEvidence": "Configuration/ManiaRulesetConfigManager.cs SetDefault(ScrollSpeed, 8.0, 1.0, 40.0, 0.1)",
+   "status": "完整",
+   "statusDetail": "src/ui/Settings.svelte 的 maniaScrollSpeed 一整套 UI + src/modes/mania/ManiaRuleset.ts:974-992 ComputeScrollTime 换算，范围/默认值均对齐。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整。"
+  },
+  {
+   "id": "F-MANIA-011",
+   "name": "滚动方向设置（上/下）",
+   "whatItDoes": "音符可以选择从上往下落，或反过来从下往上升",
+   "officialEvidence": "Configuration/ManiaRulesetConfigManager.cs ScrollDirection, UI/ManiaScrollingDirection.cs",
+   "status": "完整",
+   "statusDetail": "src/ui/Settings.svelte maniaScrollDirection + ManiaRuleset.ts:968-969 judgementLineY 的上下切换，含判定线、爆炸方向、贴图翻转均已联动。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整。"
+  },
+  {
+   "id": "F-MANIA-012",
+   "name": "依时值上色音符（Timing-based Note Colouring）",
+   "whatItDoes": "音符按其所在节拍分数（1/4、1/8……）着不同颜色，帮助玩家读谱",
+   "officialEvidence": "Configuration/ManiaRulesetConfigManager.cs TimingBasedNoteColouring 开关",
+   "status": "无",
+   "statusDetail": "grep 'TimingBasedNoteColouring\\|beatSnapColour\\|snapColo' src/modes/mania/*.ts src/ui/Settings.svelte -> 无命中。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要新增『按节拍分数给音符上色』这个可选设置？这是官方真实存在且常用的读谱辅助功能，但需要新的配色方案与设置项。",
+   "decisionRationale": "缺失且可实现，是玩家能直接感知、会主动询问的官方功能，且与本区已经讨论的『列配色是否走皮肤系统』(F-MANIA-032)是相邻但独立的决定。"
+  },
+  {
+   "id": "F-MANIA-013",
+   "name": "跨模式谱面转换到 mania（ManiaBeatmapConverter）",
+   "whatItDoes": "把一张 osu!std/taiko/catch 谱面自动转换成可用 mania 键位打的谱面（含列数启发式、Legacy Pattern Generator 随机生成节奏型）",
+   "officialEvidence": "Beatmaps/ManiaBeatmapConverter.cs + Beatmaps/Patterns/Legacy/*.cs（HitCircle/Slider/Spinner/PassThrough 四种生成器）",
+   "status": "无",
+   "statusDetail": "find src/modes/mania -iname '*convert*' -> 无命中（对比 src/modes/catch/convert.ts、src/modes/taiko/convert.ts 均存在）。ManiaRuleset.ts 只用 csToColumnCount(beatmap.difficulty.circleSize) 处理『原生 mania 谱面』，没有任何路径能把非 mania 谱面塞进 mania 模式游玩。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要实现『任意 std/taiko/catch 谱面都能用 mania 键位游玩』这一官方跨模式转换能力？这是一套独立的、带随机数生成器和多种节奏型的转换算法，工作量明显大于其余多数条目，而本项目谱面库以用户自导入的原生谱面为主，若谱面库里 mania 谱面本就是原生 .osu 也可以完全不做。",
+   "decisionRationale": "官方存在、玩家可能主动尝试『用其他模式谱面打 mania』但目前完全没有对应入口；是否值得为此实现一整套 Pattern Generator 是一个真实的范围/成本取舍，不该默认排除也不该默认必做。"
+  },
+  {
+   "id": "F-MANIA-014",
+   "name": "超过 10 键自动拆成双组（Dual Stage 自动分组）",
+   "whatItDoes": "11K 及以上的原生 mania 谱面会被官方自动拆成两组独立的键盘区域（而不是硬塞进一条越来越挤的单条）",
+   "officialEvidence": "Beatmaps/ManiaBeatmapConverter.cs（TargetColumns/=2; Dual=true 分支）+ DualStageVariantGenerator.cs",
+   "status": "无",
+   "statusDetail": "src/modes/mania/columns.ts 24-29 行注释自陈：『11..18 列继续用本文件自己的单组外扩键位，这不是对该区间的一致性声明』——即高键位谱面目前始终渲染成一条越来越窄挤的单条 stage，没有双组切分。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "11K 以上的谱面是否要实现官方的『自动拆双组』？这类谱面本身就很少见，如果决定不做，现状（单组挤压显示）是否可以接受作为长期行为？",
+   "decisionRationale": "官方有明确规则且相关（>10K）谱面确实存在，但影响面很窄（罕见键位数），是否值得投入需要产品判断而非默认处理。"
+  },
+  {
+   "id": "F-MANIA-015",
+   "name": "Dual Stages 模组（DS）",
+   "whatItDoes": "把单组谱面复制成左右两组镜像键位，两组同时打",
+   "officialEvidence": "Mods/ManiaModDualStages.cs",
+   "status": "部分",
+   "statusDetail": "src/difficulty/modCatalogue.ts:210 已注册 'DS' 可选模组，但 src/difficulty/applyMods.ts:92 注释明确：『mania DualStages/Invert/HoldOff (DS/IN/HO) are still selectable-only — no beatmap/ruleset transform exists for them yet』。玩家在 mod 面板能勾选 DS，但游玩时谱面和玩法完全没有变化。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "DS 模组当前『可勾选但零效果』，是实现它的实际变换逻辑，还是先把它从可选列表里移除以免误导玩家？",
+   "decisionRationale": "选得中但打不出效果，是明确的可感知缺陷型缺口，必须二选一而非放任现状。"
+  },
+  {
+   "id": "F-MANIA-016",
+   "name": "Invert 模组（IN）",
+   "whatItDoes": "把普通音符和长条互换：原来打点的地方要按住，原来长条的地方变成打点",
+   "officialEvidence": "Mods/ManiaModInvert.cs",
+   "status": "部分",
+   "statusDetail": "src/difficulty/modCatalogue.ts:213 已注册 'IN'，但同上 applyMods.ts:92 确认无变换实现——勾选后谱面不变。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "同 DS：是实现 Invert 的谱面变换（含其对 breaks 清空、beatLength 重算等细节），还是从模组列表移除？",
+   "decisionRationale": "同 F-MANIA-015，可感知的『选了没用』缺口。"
+  },
+  {
+   "id": "F-MANIA-017",
+   "name": "Hold Off 模组（HO）",
+   "whatItDoes": "把所有长条替换成普通音符（长条变简单）",
+   "officialEvidence": "Mods/ManiaModHoldOff.cs",
+   "status": "部分",
+   "statusDetail": "src/difficulty/modCatalogue.ts:214 已注册 'HO'，applyMods.ts:92 同样确认无变换实现。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "同 DS/IN：实现还是移除？三个模组（DS/IN/HO）互斥关系已经在 modCatalogue 里正确建模，只差变换逻辑本身，可以一并决策。",
+   "decisionRationale": "同 F-MANIA-015/016，且实现难度是三者中最低的（只是把 HoldNote 换成 Note），可作为『先做哪个』讨论的参照点。"
+  },
+  {
+   "id": "F-MANIA-018",
+   "name": "No Release 模组（NR）",
+   "whatItDoes": "降低难度：长条只要按下就算过，不需要掐时机松手",
+   "officialEvidence": "Mods/ManiaModNoRelease.cs（把 Tail 的判定直接钉成 Perfect，只要还在按）",
+   "status": "无",
+   "statusDetail": "grep \"'NR'\\|No Release\" src/difficulty/modCatalogue.ts -> 无命中，模组列表里完全没有这一项。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要新增 No Release 这个降难度模组？实现成本很低（长条尾判定直接给 Perfect，前提头已命中）。",
+   "decisionRationale": "官方真实存在的降难度模组，缺失且实现代价小，值得明确决定是否补齐。"
+  },
+  {
+   "id": "F-MANIA-019",
+   "name": "Random 模组（RD）",
+   "whatItDoes": "打乱各列的音符顺序（列位置整体重排）",
+   "officialEvidence": "Mods/ManiaModRandom.cs",
+   "status": "完整",
+   "statusDetail": "src/difficulty/applyMods.ts randomizeManiaColumns()（约474行）+ modCatalogue.ts 'RD' 已启用且已实际接线（对比 DS/IN/HO）。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现并生效。"
+  },
+  {
+   "id": "F-MANIA-020",
+   "name": "Mirror 模组（MR）",
+   "whatItDoes": "把所有列左右镜像翻转",
+   "officialEvidence": "Mods/ManiaModMirror.cs",
+   "status": "完整",
+   "statusDetail": "src/difficulty/applyMods.ts:258 附近的 mania 分支（column -> columnCount-1-column）已实现且生效。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现并生效。"
+  },
+  {
+   "id": "F-MANIA-021",
+   "name": "1K–10K 强制键位模组",
+   "whatItDoes": "无视谱面本身列数，强制用指定的键数（1~10 键）游玩，并重新映射音符列",
+   "officialEvidence": "Mods/ManiaModKey1.cs .. ManiaModKey10.cs, ManiaKeyMod.cs",
+   "status": "完整",
+   "statusDetail": "src/difficulty/modCatalogue.ts maniaKeyMods() 生成全部十个互斥模组，applyMods.ts needsKeyModRemap 分支实际重映射列号，已生效。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-022",
+   "name": "mania 专属 Constant Speed 模组",
+   "whatItDoes": "关闭绿线（SV）造成的滚动速度变化，全程恒速下落",
+   "officialEvidence": "Mods/ManiaModConstantSpeed.cs（Acronym 同样是 \"CS\"）",
+   "status": "无",
+   "statusDetail": "src/difficulty/modCatalogue.ts:220-222 明确写着『故意不加：mania 自己的 ManiaModConstantSpeed.cs，其缩写同样是 \"CS\"，与上面 taiko 的 TaikoModConstantSpeed 撞字符串（本数组假设全局唯一）』——因命名冲突被搁置，而非遗漏。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "mania 和 taiko 的 Constant Speed 官方缩写都是 \"CS\"，本项目的模组目录假设缩写全局唯一。是否要给 mania 这个模组换一个自造的内部 key（UI 仍显示同名 \"CS\"/\"Constant Speed\"）来解除冲突并补上？",
+   "decisionRationale": "不是功能本身有争议，而是工程上的命名空间设计决策（是否放宽/改造 modCatalogue 的全局唯一性假设），值得单独拍板而非归入默认。"
+  },
+  {
+   "id": "F-MANIA-023",
+   "name": "Muted 模组",
+   "whatItDoes": "打击音效随准确度/连击逐渐静音，打得越差音乐越安静",
+   "officialEvidence": "Mods/ManiaModMuted.cs（继承共享的 ModMuted<T>）",
+   "status": "无",
+   "statusDetail": "grep \"'MU'\\|Muted\" src/difficulty/modCatalogue.ts -> 无命中；本项目所有模式的目录里都没有这个模组（非 mania 独有缺口）。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要跨模式（含 mania）补齐 Muted 模组？它是纯音频层面的效果，不涉及服务器/资源版权限制。",
+   "decisionRationale": "官方真实存在、可纯本地实现，但目前全仓库任何模式都没有——这更像是一个跨区域的共享决定，此处仅代表 mania 视角提出。"
+  },
+  {
+   "id": "F-MANIA-024",
+   "name": "Hidden 模组（随连击扩大遮盖区）",
+   "whatItDoes": "音符接近判定线前逐渐淡出消失，且淡出范围随连击数增加而扩大",
+   "officialEvidence": "Mods/ManiaModHidden.cs（Coverage bindable + coverage_increase_per_combo）",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts hiddenEnabled(972行)/hiddenCoveragePx()(1858-1866行)/hiddenFade(1847-1855行) 已完整实现覆盖范围随连击线性增长、按 combo 封顶等官方逻辑。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-025",
+   "name": "Flashlight 模组",
+   "whatItDoes": "限制可视范围，只有判定线附近一小片区域可见，随连击缩小",
+   "officialEvidence": "Mods/ManiaModFlashlight.cs：固定在判定区域的『矩形光带』(RectangularFlashlight 着色器)，宽度铺满全场、高度=DefaultFlashlightSize(50px)，ComboBasedSize 关闭时高度恒定不随连击变化",
+   "status": "部分",
+   "statusDetail": "src/ui/GameplayScreen.svelte:664-677：mania 与 taiko 共用『圆形光斑，固定在playfield中心，半径随连击(100/200)分级缩小』的 osu 系 Flashlight 实现（flFollowsCursor 为 false 时圆心不跟随光标，但依然是圆形而非矩形光带，且缩放曲线用的是 osu 系三档缩放，不是 mania 自己的 ComboBasedSize 开关）。视觉形状和缩放规则均与官方 mania 版本不同。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "mania 的 Flashlight 是否要换成官方的『固定高度矩形光带』形状，还是保留当前跨模式共享的『圆形光斑』实现（复用成本更低，但视觉/难度曲线与官方不符）？",
+   "decisionRationale": "模组存在且能选中，但呈现形状实质性偏离官方，属于『有但做法不同』的真实分歧，而非单纯缺失。"
+  },
+  {
+   "id": "F-MANIA-026",
+   "name": "Cover 模组（CO）",
+   "whatItDoes": "缩小可视判定区域（类似反向 Hidden，从判定线对侧或本侧遮盖一部分场地）",
+   "officialEvidence": "Mods/ManiaModCover.cs（Coverage 0.2-0.8 可调 + Direction 方向可调）",
+   "status": "部分",
+   "statusDetail": "src/difficulty/modCatalogue.ts:217 已注册 'CO' 且与 HD/FI 声明了正确的互斥关系，但 grep \"'CO'\\|Cover\\b\" src/modes/mania/ManiaRuleset.ts src/ui/GameplayScreen.svelte -> 均无命中：勾选后没有任何渲染效果。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要实现 Cover 的实际遮盖渲染（可复用 Hidden 已有的 hiddenCoveragePx 机制，改为固定比例而非随连击变化，并加方向可调）？",
+   "decisionRationale": "同 DS/IN/HO 一类『选中无效果』的缺口，且实现代价较低（可复用 Hidden 现成的遮盖渲染管线）。"
+  },
+  {
+   "id": "F-MANIA-027",
+   "name": "Fade In 模组（FI）",
+   "whatItDoes": "音符从判定线附近凭空浮现，越往上（越远离判定线）越淡，是 Hidden 的反向版本",
+   "officialEvidence": "Mods/ManiaModFadeIn.cs（继承 ManiaModHidden，ExpandDirection = AlongScroll）",
+   "status": "部分",
+   "statusDetail": "src/difficulty/modCatalogue.ts:218 已注册 'FI'，但 grep 同上确认 ManiaRuleset.ts 无任何 'FI'/FadeIn 分支——勾选后无效果。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要实现 Fade In（可复用 Hidden 现有的 hiddenFade 计算，只需把方向从『靠近判定线消失』反转为『远离判定线消失』）？",
+   "decisionRationale": "同 F-MANIA-026，复用现有 Hidden 管线成本很低的『选中无效果』缺口。"
+  },
+  {
+   "id": "F-MANIA-028",
+   "name": "Cinema 模组（CN）",
+   "whatItDoes": "强制自动播放且专为录屏/观赏优化（隐藏部分 HUD）",
+   "officialEvidence": "Mods/ManiaModCinema.cs（继承 ModCinema<T>，复用 ManiaAutoGenerator）",
+   "status": "无",
+   "statusDetail": "grep \"'CN'\\|Cinema\" src/difficulty/modCatalogue.ts -> 无命中。",
+   "defaultDecision": "默认不做",
+   "decisionRationale": "机制上与已有的 Autoplay 完全相同（同样调用 ManiaAutoGenerator），唯一区别是面向录屏场景隐藏游玩区与 HUD；本项目没有回放分享/录屏发布场景，价值很低，不构成真实取舍。"
+  },
+  {
+   "id": "F-MANIA-029",
+   "name": "Autoplay / 观战自动生成",
+   "whatItDoes": "电脑自动完美打完整张谱面，供观战/预览使用",
+   "officialEvidence": "Mods/ManiaModAutoplay.cs, Replays/ManiaAutoGenerator.cs",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/ManiaAutoGenerator.ts（118行）generateManiaAutoplayFrames() 已实现，走统一的观战回放通路。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-030",
+   "name": "星级计算（Strain Skill）",
+   "whatItDoes": "综合打点密度、同时长条数、单列连打（jack）难度算出星级",
+   "officialEvidence": "Difficulty/Skills/Strain.cs, Difficulty/Evaluators/IndividualStrainEvaluator.cs, OverallStrainEvaluator.cs",
+   "status": "完整",
+   "statusDetail": "src/difficulty/mania/calculator.ts 实现了双累加器（INDIVIDUAL_DECAY_BASE 单列 + OVERALL_DECAY_BASE 整体）、长条重叠奖励、release 冲突 logistic 项，逐常数对应文档 §5.4。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-031",
+   "name": "PP 计算",
+   "whatItDoes": "根据星级与准确度算出这一局的 Performance Points",
+   "officialEvidence": "Difficulty/ManiaPerformanceCalculator.cs",
+   "status": "完整",
+   "statusDetail": "src/difficulty/mania/calculator.ts ManiaPerformanceCalculator 类（334-371行），classic/current 双版本均已注册。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现。"
+  },
+  {
+   "id": "F-MANIA-032",
+   "name": "按键数分别重新绑定按键（1K–10K 各自独立键位）",
+   "whatItDoes": "不同键数的谱面可以各自设置一套按键绑定，互不影响",
+   "officialEvidence": "ManiaInputManager.cs + VariantMappingGenerator.cs（variant = 键数）",
+   "status": "完整",
+   "statusDetail": "src/modes/mania/keymap.ts mergeManiaKeymap()/buildManiaKeymap() 完整实现默认键位表（含官方 10K 的 V/N 内扩特例）与逐键数独立重绑定持久化。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "已完整实现，且键位默认表经文档验证与官方逐键数比对一致。"
+  },
+  {
+   "id": "F-MANIA-033",
+   "name": "每列皮肤配色（LegacyManiaSkinConfiguration Colour-N/ColourLight-N）",
+   "whatItDoes": "导入的皮肤可以给每一列单独指定颜色（而不是程序按规则自动配色）",
+   "officialEvidence": "Skinning/Legacy/LegacyColumnBackground.cs（ColumnLightColour 查询）, ManiaSkinConfigurationLookup.cs",
+   "status": "无",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts:957-958 明确注释『不走 skin.getComboColour()……列颜色是它自己的概念』，columnColours 完全由内建函数 maniaColumnColour() 生成；src/skin/parser.ts 虽解析了 [Mania] 块（含 Colour-N 字段，parser.ts:295 附近），但没有任何消费者读取该字段用于列配色（grep 确认零调用点）。导入皮肤后，列配色依旧是本项目自己的两色方案，不随皮肤变化。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要让导入皮肤的 [Mania] Colour-N/ColourLight-N 真正驱动列配色（替代或叠加当前项目自研的两色方案）？这是任务已知的既有争议点：项目在第四到第七轮重设计中主动放弃了逐字复刻 Argon 配色，换成基于 app.css token 的自研方案。",
+   "decisionRationale": "官方明确把列配色开放给皮肤系统，而本项目当前是硬编码方案且皮肤数据被解析后直接丢弃；是否要接回皮肤驱动、多大程度接回（全部列 vs 仅色相）是一个真实的视觉方向决策，不应默认二选一。"
+  },
+  {
+   "id": "F-MANIA-034",
+   "name": "每列专属音符/按键贴图（含 scratch 特殊列）",
+   "whatItDoes": "皮肤可以给每一列甚至奇数键位中间的『scratch』特殊列提供完全不同的音符/按键图案，不只是换色",
+   "officialEvidence": "Skinning/Legacy/LegacyNotePiece.cs, LegacyKeyArea.cs（按 ManiaSkinConfigurationLookup 的 ColumnIndex 逐列取图），Beatmaps/StageDefinition.cs IsSpecialColumn",
+   "status": "部分",
+   "statusDetail": "src/modes/mania/ManiaRuleset.ts loadStageTextures()（约1370-1390行）说明性注释自陈：为省一次请求，无论实际列号是多少，永远只请求 'mania-note1'/'mania-key1' 这一组贴图，再用 .tint 统一染色；LoadedSkin.ts 虽有 maniaNoteElementName(column,...)/isSpecialColumn 的命名规则（含 'S' 特殊列），但 ManiaRuleset.ts 从未按实际列号或 isSpecialColumn 结果构造过第二个不同的贴图名。若用户导入的真实皮肤给不同列提供了截然不同的图案（而不只是配色不同），这些差异会被完全忽略。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要让每列/scratch 列真正按各自列号请求皮肤贴图（而非全部复用列1贴图+统一染色）？这与 F-MANIA-033 是同一皮肤系统缺口的两个不同层面（一个管颜色，一个管形状/图案）。",
+   "decisionRationale": "与 F-MANIA-033 密切相关但技术上独立（换贴图请求逻辑，而非配色来源），拆开呈现方便分别决策优先级。"
+  },
+  {
+   "id": "F-MANIA-035",
+   "name": "skin.ini [Mania] 布局块（列宽/间距/判定线位置/灯光位置等）",
+   "whatItDoes": "皮肤可以自定义每列宽度、列间距、判定线高度、灯光条位置等整套版面参数",
+   "officialEvidence": "Skinning/ManiaSkinConfigurationLookup.cs + LegacyManiaSkinConfigurationLookups 枚举（ColumnWidth/ColumnSpacing/ColumnLineColour/HitPosition/LightPosition/JudgementLine 等）",
+   "status": "部分",
+   "statusDetail": "src/skin/parser.ts parseManiaBlock()（303行起）完整解析 [Mania] 块的全部字段进 SkinManiaConfig/maniaRaw，但 grep 'SkinManiaConfig\\|maniaBlocks\\|\\.mania\\[' 在 src/skin 与 src/modes/mania 下除 parser.ts 自身外零命中——解析结果没有任何消费者，是彻头彻尾的死代码，列宽/判定线位置等完全由 columns.ts/ManiaRuleset.ts 内部常量决定，不受导入皮肤影响。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "已经花成本解析的 [Mania] 布局字段，是要真正接入渲染（列宽/判定线位置可皮肤自定义），还是承认这条路线不打算走、直接删掉这段解析代码以免误导？",
+   "decisionRationale": "『解析了但零消费』是明确的技术债信号，继续放着还是投入接线还是删除，是一个需要说清楚的范围决定，不能被默认忽略。"
+  },
+  {
+   "id": "F-MANIA-036",
+   "name": "小节分隔线（Bar Line）渲染",
+   "whatItDoes": "场地上按小节/measure周期画出横向分隔线，帮助玩家用视觉对齐节奏",
+   "officialEvidence": "Objects/BarLine.cs, Objects/Drawables/DrawableBarLine.cs",
+   "status": "无",
+   "statusDetail": "grep -in 'measure|bar.?line' src/modes/mania/ManiaRuleset.ts -> 无命中（唯一命中都是无关的『measured』英文单词）。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要补上小节分隔线？这是官方 mania 界面里常驻的读谱辅助线，缺失后长条/密集段落更难对齐拍子，但实现只需按 timing point 周期画横线，成本不高。",
+   "decisionRationale": "官方常驻可见元素，缺失明显，且实现成本相对较低，是一个值得明确排期而非默认忽略的项。"
+  },
+  {
+   "id": "F-MANIA-037",
+   "name": "触屏点击区（ManiaTouchInputArea）",
+   "whatItDoes": "在触屏设备上，场地下方出现可点击的虚拟按键区域，代替物理键盘",
+   "officialEvidence": "UI/ManiaTouchInputArea.cs（每列一个可点击 receptor，含间距/透明度可调设置）",
+   "status": "无",
+   "statusDetail": "grep 'touch|Touch|pointerdown|pointerup' src/modes/mania/*.ts -> 无命中。对比 osu! 模式（CursorInput.ts 等）通过通用 Pointer Events 天然兼容触屏拖拽/点击，mania 完全依赖物理键盘按键（keymap.ts 全部基于 KeyboardEvent.code），在纯触屏设备（手机/平板浏览器）上当前无法游玩。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "本项目是否需要支持纯触屏设备玩 mania？如果需要，则要新增一套虚拟按键覆盖层；如果本项目定位以桌面浏览器为主，可以明确不做。",
+   "decisionRationale": "直接决定『触屏用户能不能玩 mania』这一有无问题，且答案高度依赖产品对移动端的定位，不该被默认排除也不该被默认必做。"
+  },
+  {
+   "id": "F-MANIA-038",
+   "name": "谱面库按键数筛选（keys=N 搜索）",
+   "whatItDoes": "在选歌界面搜索框里输入类似 keys=4 就能只看 4K 谱面",
+   "officialEvidence": "ManiaFilterCriteria.cs",
+   "status": "无",
+   "statusDetail": "grep -i 'keycount|keys=|maniaFilter' src/ui/SongSelect.svelte -> 无命中；SongSelect 目前的搜索只匹配普通文本元数据。",
+   "defaultDecision": "需要拍板",
+   "questionForOwner": "是否要给谱面搜索加一个 mania 专属的按键数过滤语法（如 keys=4）？这是一个低成本的选歌体验优化项，非核心玩法。",
+   "decisionRationale": "官方有此功能且实现代价很小，但属于锦上添花的检索体验，值得纳入清单但不应干扰核心玩法条目的优先级讨论。"
+  }
+ ],
+ "reverseFindings": [
+  {
+   "id": "R-MANIA-001",
+   "name": "判定线随节拍/Kiai 呼吸的常驻光效脉冲",
+   "whatItDoes": "判定线在整局游玩期间始终按谱面节拍（timing point 的 BPM）持续做明暗呼吸动画，进入 Kiai 段落时脉冲幅度更大——即使玩家完全不操作，场地也在跟着音乐『呼吸』",
+   "osuwebEvidence": "src/modes/mania/ManiaRuleset.ts maniaBeatPulse()(548-553行)、maniaBeatStateAt()(1602-1611行)：读当前 red-line 的 beatLength 与 kiai 标记，套 Math.exp(-4.2*phase) 衰减曲线驱动判定线辉光宽度/强度，逐帧计算、无缓存状态。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "这是本项目全局『界面不允许彻底静止』设计原则（CLAUDE.md 明确记录的跨屏幕规则，MainMenu/SongSelect/Settings/Results 等五处同样有节拍呼吸动画）在 mania 游玩内的延伸，官方 mania 判定线是静态的。纯粹的锦上添花视觉效果，不影响判定/计分，也不与任何官方行为冲突，没有理由要求拍板决定去留。"
+  },
+  {
+   "id": "R-MANIA-002",
+   "name": "长条按住时的呼吸式高光脉冲（正弦波）",
+   "whatItDoes": "长条被按住的整段时间里，其视觉持续用正弦波在两种亮度之间来回过渡，作为『你正按住它』的唯一持续反馈",
+   "osuwebEvidence": "src/modes/mania/ManiaRuleset.ts HOLD_PULSE_PERIOD_MS/HOLD_PULSE_MIN_ALPHA 相关代码（1826-1834行附近）：note.holding 时用 Math.sin(timeMs/HOLD_PULSE_PERIOD_MS*2π) 连续调制透明度。",
+   "defaultDecision": "默认保留",
+   "decisionRationale": "官方 Argon 皮肤确有 ArgonHoldNoteHittingLayer 提供按住时的高光层，但那是『命中即冲入再回落』的一次性/离散强度反馈,不是持续正弦呼吸；本项目这个连续动画是自己的设计选择，同样服务于『不允许彻底静止』的视觉方针，且是纯视觉、不影响判定，不构成需要产品决策的分歧点。"
+  }
+ ]
+}

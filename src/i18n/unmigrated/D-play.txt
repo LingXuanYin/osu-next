@@ -1,0 +1,2 @@
+# 33 号票未迁移名单：游玩链与其余（screens/ 其余、replay/、storage/、modes/、skin/、engine/、audio/、beatmap/、scoring/、storyboard/ 等）。
+# 每行一个仓库相对路径；迁完一个文件就删它的行（扫描单测 src/i18n/hardcodedStrings.test.mts 两头都查）。关票时本文件不剩一行路径。
