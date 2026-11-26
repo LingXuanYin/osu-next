@@ -34,7 +34,7 @@ import type { LegacyHitKey, LegacyManiaSkinConfig } from '../../skin/ini/legacyM
 import type { LegacyColour } from '../../skin/ini/legacyIniShared.ts'
 import { createScrollPositioner, type ScrollPositioner } from './scrollAlgorithm.ts'
 import { hitLineYFor, legacyVerticalScaleSign, type LegacyFlipPart, type ScrollDirection, type StageBand } from './scrollDirection.ts'
-import { ARGON_HIT_POSITION, ARGON_NOTE_ACCENT_RATIO, ARGON_NOTE_HEIGHT, ARGON_STAGE_PADDING, argonStageGeometry } from './argonStage.ts'
+import { ARGON_COLUMN_WIDTHS, ARGON_HIT_POSITION, ARGON_NOTE_ACCENT_RATIO, ARGON_NOTE_HEIGHT, ARGON_STAGE_PADDING, argonStageGeometry } from './argonStage.ts'
 import { argonColumnSlot } from './argonPalette.ts'
 import { argonDarken, argonLighten, argonMultiplyTint } from './argonColour.ts'
 import { ArgonTextures, DEFAULT_ARGON_PALETTE, ManiaArgonStage, readArgonPalette, type ArgonPalette, type ArgonStageFrame, type ArgonStageReading } from './ManiaArgonStage.ts'
@@ -999,6 +999,9 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // 20j：Argon 的列色槽位同样在 create() 里从令牌读一次。
     renderer.argonPalette = readArgonPalette()
     renderer.argonStage.setPalette(renderer.argonPalette)
+    // 350：内置外观的纹理在装配期烘完（放行之前），开局第一帧不再现烘（原先约 16 ms）。导入皮肤时这批纹理不会被用到，
+    // 但代价只是装配链上的一次主线程计算，不在帧里；这里不去判断皮肤（皮肤要等谱面的键数才能解析，`create()` 时还没有）。
+    renderer.argonTextures.prewarm(ARGON_COLUMN_WIDTHS)
     return renderer
   }
 

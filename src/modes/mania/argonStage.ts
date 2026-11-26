@@ -23,6 +23,11 @@ export const ARGON_HIT_POSITION = 110
 export const ARGON_COLUMN_WIDTH = 60
 /** 特殊列宽的倍数（同行 `isSpecialColumn ? 2 : 1`）。 */
 export const ARGON_SPECIAL_COLUMN_FACTOR = 2
+/**
+ * 内置外观用到的全部列宽（普通列、特殊列）：`argonStageGeometry` 只会给出这两种宽。350：列纹理在装配期按它们预先烘好，
+ * 开局第一帧不再现烘（`ManiaPlayfieldRenderer.create` → `ArgonTextures.prewarm`）。
+ */
+export const ARGON_COLUMN_WIDTHS: readonly number[] = [ARGON_COLUMN_WIDTH, ARGON_COLUMN_WIDTH * ARGON_SPECIAL_COLUMN_FACTOR]
 /** 列距，左右各一份（ManiaArgonSkinTransformer.cs:142-144）。 */
 export const ARGON_COLUMN_SPACING = 1
 /** 框架高（ManiaPlayfieldAdjustmentContainer.cs:59）。 */

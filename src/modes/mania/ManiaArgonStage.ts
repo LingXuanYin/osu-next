@@ -247,6 +247,19 @@ export class ArgonTextures {
 
   private barAnchorTexture: Texture | null = null
 
+  /**
+   * 350：装配期一次把内置外观要用的纹理全部烘完（共享部件、小节线锚条，以及每个列宽的列纹理与音符纹理）。原先都在第一次 `render` 时才烘，
+   * 开局第一帧约 16 ms。烘焙是同步的主线程计算，所以放在 `create()`（装配链上、放行之前），不放进 `render`。
+   */
+  prewarm(columnWidths: readonly number[]): void {
+    this.shared()
+    this.barAnchor()
+    for (const width of columnWidths) {
+      this.column(width)
+      this.note(width)
+    }
+  }
+
   dispose(): void {
     for (const texture of this.all) texture.destroy(true)
     this.all.length = 0
