@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, confinedToHitInert, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
+import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -389,15 +389,4 @@ test('327：文字节点的增删只在父元素脱流 inert 时才不影响命�
   const { ctx, reads } = childListCtxFor()
   assert.equal(childListRecordIsInert({ target: main, addedNodes: [{ text: 'x' }], removedNodes: [] }, ctx), false)
   assert.deepEqual(reads, { parent: 1, leaf: 0 })
-})
-
-// 350：标记根自己就是组件的静态断言（脱离文档流、整棵不可点，见上文 343）：判断它是不是受限，不读它的样式、不扫它的子树。
-// 原先每次它的属性变化都要读它的 position 与整棵子树的 pointer-events；游玩过渡屏退场时那是一整棵过渡屏的读取。
-test('350：标记根自己算作受限：不读它的样式，也不扫它的子树', () => {
-  const hud = new FakeNode('hud-root', { position: 'absolute', pointerEvents: 'none', marked: true })
-  const child = hud.append(new FakeNode('child', { pointerEvents: 'none' }))
-  const reads = new Map<FakeNode, number>()
-  assert.equal(confinedToHitInert(hud as unknown as Element, countingStyleOf(reads)), true)
-  assert.equal(reads.get(hud) ?? 0, 0, '标记根自己的样式不读')
-  assert.equal(reads.get(child) ?? 0, 0, '标记根的子树不扫')
 })

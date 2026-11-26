@@ -141,8 +141,6 @@ export function hitInertSubtree(el: Element, styleOf: StyleOf): boolean {
  * 也起不了能被点到的运动，不必做动画检查，只作废悬停。判定计数器、连击数字都是这样（`.key-counter` 是 absolute、pointer-events:none）。
  */
 export function confinedToHitInert(el: Element, styleOf: StyleOf, subtreeOf: (n: Element) => boolean = (n) => hitInertSubtree(n, styleOf)): boolean {
-  // 350：标记根自己是组件的静态断言（脱离文档流、整棵不可点，343）：判它受限不读它的样式，也不扫它的子树。
-  if (el.hasAttribute(HIT_INERT_ATTRIBUTE)) return true
   for (let n: Element | null = el; n !== null; n = n.parentElement) {
     const { position } = styleOf(n)
     if (position === 'absolute' || position === 'fixed') return subtreeOf(n)
