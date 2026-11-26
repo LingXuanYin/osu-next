@@ -1,10 +1,9 @@
 // 350：开局与结算挂载时，不该为了命中检测去读样式 / 布局的地方（红→绿）。票面：`.scratch/rebuild/issues/350-gameplay-start-results-forced-layout.md`。
 //
-// 1) 游玩中，整棵子树脱离文档流且不可点的层标 `data-hit-inert`（343 的标记）：失败层、休息段覆盖层（两个根）。挂上它们时 MutationObserver 回调不读样式。
-// 2) 过渡屏放行后（`data-loader-phase="released"`，退场动画走 300 ms）：过渡屏根标 `data-hit-inert`，它的子树此刻都是 `pointer-events:none !important`。
-// 3) 结算页挂载：准确率圈的画布不同步读 `clientWidth`（尺寸由 ResizeObserver 给），画布照常画出来。
+// 结算页挂载：准确率圈的画布不同步读 `clientWidth`（尺寸由 ResizeObserver 给），画布照常画出来。
+// （第一轮的 `data-hit-inert` 标记与过渡屏退场层两条用例随第二轮回退撤掉，见 lane 报告 c-hitch350「第二轮」。）
 //
-// 读数是确定性的（计数），不比毫秒。帧时长的证据在 `tests/350-hitch-first-frame.spec.ts`。
+// 读数是确定性的（计数），不比毫秒；帧时长的成对读数在 lane 报告的证据目录里。
 import { test, expect, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'

@@ -15,7 +15,7 @@
 | `bcc86ce10`、`636e9c371`、`33830d729`、`eea875f66`、`0b29cffb6` | 5 个 `git revert`，回退 hoverWatch 链（`2161201cc`、`0cacd0f62`、`2fbbf6b78`、`b7bb93ee3`、`e2aff3c65`）。`src/shell/hoverWatch.ts` 与 `hoverWatch.test.mts` 与 `e541a7225` 一致（diff 为空）。 |
 | `0389d1709` | 撤掉 `17ace1137` 的三处 `data-hit-inert` 标记（BreakOverlay、FailingLayer、PlayerLoader），删掉只测这些标记的用例（原 `tests/350-hitch-reads.spec.ts:77`）。 |
 | `96f8afa0c` | 343 的修法（第一轮报告推荐的做法）：HitErrorMeter 在每次尺寸回调里预读 8 个判定令牌。 |
-| `8f841e0b0` | 修 `96f8afa0c` 引入的 44d 回归（见下）：预读只在挂载后的第一次尺寸回调做；之后的尺寸变化不清缓存、不重读。 |
+| `8f841e0b0` | 修 44d 的红（疑似与 `96f8afa0c` 的预读有关，未证实；见下）：预读只在挂载后的第一次尺寸回调做；之后的尺寸变化不清缓存、不重读。 |
 
 保留的三项：`ebbb26a87`（结算圈挂载不读 clientWidth；用例现在在 `tests/350-hitch-reads.spec.ts:77`，原来的 `:118`，前面的用例删掉后前移）、`1f8db2e37`（mania Argon 纹理装配期烘焙）、`<pruned>`（右栏指针不在容器上不量布局）。
 
@@ -223,3 +223,9 @@
 - `affected-summary.txt`：两次受影响 spec 运行的逐文件计数。
 
 复现：把探针拷到 `tests/350-hitch-first-frame.spec.ts`，把 `vite.config.ts` 的 build 那一行改为 `sourcemap: true`，在远端门禁里跑 `tests/350-hitch-first-frame.spec.ts` 与 `tests/350-hitch-reads.spec.ts`。恢复：删掉探针，改回那一行。
+
+## leader 收尾注记（2026-11-27）
+
+- 44d：`96f8afa0c` 与 44d C14 红的因果只是相关（父子提交各跑一次：16/0、15/1、16/0），机制未查到；44d C14 在仓库里本有偶发记录。按「疑似，未证实」记。
+- osu 开局首帧 fsl 29.0 → 37.6：四对差值 −1.4、+4.1、+13.1、+2.2，基线自身范围 22–44 ms，n=4 分不出噪声；样式读取 +10 落在设置抽屉节点（`hoverWatch.ts` 与基线逐字节相同）。合并条件「四模式不劣于基线」对 osu 未被证明，leader 记为偏离，开源后在 GitHub 跟（可疑来源：HitErrorMeter 第一次尺寸回调里的 8 次 `getComputedStyle` 可能落在首帧）。
+- 远端其他负载的 GPU 时段（核对后的实际时间，UTC+8）：11-26 20:21:52–20:28:00、20:30:52–20:38:33、22:14–22:47；11-27 00:55:01–00:55:31、00:57:44–00:58:15、01:00:21–01:01:13、01:04:46–01:08:01、01:18:22–01:19:10。成对第 4、6 对已作废；第 5 对（约 01:07–01:13）开头可能与 01:04:46–01:08:01 重叠，两臂同时跑，影响对称。
