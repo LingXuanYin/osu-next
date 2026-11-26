@@ -1,6 +1,6 @@
 # 350：开局第一帧与结算页出现时各卡一下（强制样式重算 / 布局）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **类别**：性能 · **区域**：游玩开局 / 结算页
 **来源**：同 349，所有者 2026-11-26：「不带故事板的好像也有类似的问题但我不确定是在哪里触发的」。诊断 `<leader-scratch>/hitch-diag.md` 的 B1、B3。
@@ -27,3 +27,7 @@
   - 四个模式各开局一次。诊断只跑过 mania，其余模式开局那一帧要补测。
   - 受影响 spec 全跑：hoverWatch、HUD、结算、mania Argon 相关的，用 `git grep -l` 机械列出。
 - **不在本票**：B2（开局后 0.1–0.4 s 的整页 Layout，疑似过渡屏退场的自定义属性）、B4、B5、B6、B7，留到开源后在 GitHub 上跟。
+
+## Comments
+
+- 2026-11-27 leader 关票：并入集成分支 `7faef2112`。第二轮收窄后交付：mania `argonBake` 挪到装配期（开局首帧烘焙 19.2 → 0 ms）；结算准确率圈不在挂载时同步读 `clientWidth`（读取 1 → 0，尺寸由 ResizeObserver 给）；loader 右栏只在指针在上面时量布局（几何读取四模式降 43–62%）；HitErrorMeter 判定色在挂载后第一次尺寸回调预读，命中帧不再读样式，修好 343 的基线红（`Expected 0 / Received 2` → 绿，断言未改）。第一轮的 hoverWatch 链与三处 `data-hit-inert` 标记带来退化（catch 样式读取 +26%、taiko 最长 rAF 上升），按 leader 第二轮回退（`hoverWatch.ts` 与 `e541a7225` 逐字节相同）。成对（有效 4 对，基线 `e541a7225`）：最长 rAF 中位数 mania 125 → 91.7，osu/taiko/catch 持平；LoAF fsl mania 46 → 34、catch 42 → 33、taiko 持平。**偏离**：票面目标 fsl < 5 ms 未达成（剩余来源见报告）；osu fsl 29.0 → 37.6 在 n=4 下分不出噪声，「不劣于基线」对 osu 未证明，开源后跟进；44d C14 的一次红与预读只是相关、未证实。受影响 41 spec 在 `8f841e0b0` 上 370 过 0 失败。sonnet 审查小改后通过。合并后 `npm run check` 0 失败。
