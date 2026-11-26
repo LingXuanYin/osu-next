@@ -96,7 +96,7 @@ import { TAIKO_PLAYFIELD_BASE_HEIGHT, taikoEntryMarginPx, taikoObjectAppearLeadM
 import { TAIKO_BASE_SCROLL_PX_PER_MS } from './convert.ts'
 import { advanceSwellExpanding, swellBodyJudgementFade, swellExpandingAlphaTarget, swellExpandingTargetScale, swellHitAlphaBump, swellTargetRingScale, SWELL_EXPANDING_INNER_ALPHA, SWELL_TARGET_RING_THICK_ALPHA, SWELL_TARGET_RING_THICK_BORDER, SWELL_TARGET_RING_THIN_BORDER } from './swellRings.ts'
 import { argonTickPieceDiameter, ARGON_ICON_SIZE, TICK_HIT_DURATION_MS, tickHitTransform } from './drumRollTick.ts'
-import { TAIKO_GLYPHS, type TaikoGlyphName } from '../../skin/svg/taikoTextures.ts'
+import { ARGON_CENTRE_BASE_ALPHA, ARGON_ICON_SCALE_X, ARGON_RING_INNER_RELATIVE, ARGON_RING_OUTER_ALPHA, ARGON_RING_OUTER_RELATIVE, TAIKO_GLYPHS, type TaikoGlyphName } from '../../skin/svg/taikoTextures.ts'
 import { advanceSwellCentreRotation, swellCentreRotationTargetDeg } from './swellRings.ts'
 // 21e 1b-B1：失败掉落（官方 `FailAnimationContainer.cs`）与它的测试钩子；公共部分见 `shared/failDrop.ts`、`shared/failDropHook.ts`。
 import { FAIL_DROP_OFFSET_Y, FailDropBook, applyFailDropAtCentre, failDropPose, resetFailDropTarget } from '../shared/failDrop.ts'
@@ -147,6 +147,8 @@ const CIRCLE_PIECE_BASE = 128
 
 const DON_TINT = 0xe0334d
 const KAT_TINT = 0x2f9fe0
+/** 339：内置皮肤的 Argon 音符贴图烘好了颜色，精灵不 tint（白 = 原样显示）。导入皮肤的旧音符圈仍用 `DON_TINT` / `KAT_TINT`。 */
+const NO_TINT = 0xffffff
 /** 18b（D240）：鼓卷主体（内置胶囊 / 导入皮肤的主体、尾盖、头圆）的染色：四者同一个出处（官方 `DrawableDrumRoll.cs:199-205`：主体与头圆同一个 `AccentColour`）。
  *  颜色每帧由 `drumRollColourAt`（按 tick 的命中 / 漏判计数在 `#eeaa00` 与 `#cc6600` 之间插值）给出；这里是创建视觉时的初值（`rollingHits = 0`，`DrawableDrumRoll.cs:191-193`）。 */
 const DRUM_ROLL_TINT = DRUM_ROLL_IDLE_COLOUR
@@ -249,13 +251,8 @@ const SWELL_CENTRE_STAR_COLOUR = 0xffffff
 /** 18g（D245）：中心圆强调色的竖直渐变（`ArgonSwellCirclePiece.cs:18-21`）：顶 (240,201,0)、底 (167,139,0)。 */
 const SWELL_ACCENT_TOP = 0xf0c900
 const SWELL_ACCENT_BOTTOM = 0xa78b00
-/** `ArgonCirclePiece.cs:62` 黑底 `Color4(0, 0, 0, 190)`；`:64-65` 外圈 20/70、内圈 5/70（圆环的边框厚度 = 相对值 × DrawSize.Y，`RingPiece.cs:37`）；`:38` 外圈颜色为 accent × 0.5 alpha。 */
-const ARGON_CENTRE_BASE_ALPHA = 190 / 255
-const ARGON_RING_OUTER_RELATIVE = 20 / 70
-const ARGON_RING_INNER_RELATIVE = 5 / 70
-const ARGON_RING_OUTER_ALPHA = 0.5
-/** `ArgonSwellCirclePiece.cs:30` 星号 `Scale = (0.8, 1)`（横向压窄，和 tick 的 `ArgonTickPiece.cs:62` 同一个比例）。 */
-const ARGON_ICON_SCALE_X = 0.8
+// 339：`ARGON_CENTRE_BASE_ALPHA`（黑底）、`ARGON_RING_OUTER_*` / `ARGON_RING_INNER_RELATIVE`（两个环）、`ARGON_ICON_SCALE_X`（图标）的出处在 `taikoTextures.ts`，
+// 与烘进音符贴图的几何共用一处；摇铃中心圆（下面）与之同值。
 /** 18g（D245）：扩张环的颜色（`OsuColour.cs:330` `YellowLight`，`DefaultSwell.cs:118`）与目标环粗边框的颜色（`OsuColour.cs:332` `YellowDark`，`DefaultSwell.cs:119`）。 */
 const SWELL_EXPANDING_COLOUR = 0xffdd55
 const SWELL_TARGET_COLOUR = 0xeeaa00
@@ -310,6 +307,8 @@ interface HitVisual {
   /** 39j（D342）：旧版音符圈的 kiai 闪（官方 `LegacyKiaiFlashingDrawable`：底层的一份加色副本，kiai 拍上 FadeTo(0.3) 再淡出）；只有导入皮肤的音符圈才有，内置为 null。 */
   readonly kiaiSprite: Sprite | null
   flashDiameter: number
+  /** 339：这一帧画的是咚还是咔（钩子读数用；内置贴图不 tint，不能再从精灵的染色反推）。 */
+  hitType: TaikoHitType
 }
 
 /** 18b：一个命中爆炸（官方 `HitExplosion`，`UI/HitExplosion.cs`）。Argon：外圈（咔 / 咚各一份渐变）+ 发光 + 内圈白盘；旧版：`taiko-hit*` 精灵与可选的强击精灵。 */
@@ -445,6 +444,8 @@ interface CirclePieceLayout {
   baseHeight: number
   overlayWidth: number
   overlayHeight: number
+  /** 339：基础贴图是烘好颜色的内置 Argon 贴图（不 tint）。导入皮肤的贴图为 false，仍按 DON / KAT 染色。 */
+  baseBaked: boolean
 }
 
 /** 任一 Pixi 显示对象的世界包围盒（钩子读数：真实 Pixi 状态，不是公式副本）。 */
@@ -640,7 +641,7 @@ const NO_LEGACY_EXPLOSIONS: Readonly<Record<ExplosionResult, LegacyExplosionText
 /** 按一份合成皮肤（开局是 `currentSkin`；48u 游玩中换层是目标开关下的快照）装好渲染器的皮肤部件。导出只为单测（179）。 */
 export async function loadTaikoSkinParts(skin: ComposedSkin): Promise<TaikoSkinParts> {
   const textures = skinTexturesFor(skin)
-  await Promise.all([textures.get('taiko-don'), textures.get('taiko-kat'), textures.get('taiko-rollbody'), textures.get('taiko-glyph-chevron'), textures.get('taiko-glyph-asterisk')])
+  await Promise.all([textures.get('taiko-don'), textures.get('taiko-kat'), textures.get('taiko-argon-don'), textures.get('taiko-argon-kat'), textures.get('taiko-rollbody'), textures.get('taiko-glyph-chevron'), textures.get('taiko-glyph-asterisk')])
   // `taiko-roll-end`：导入皮肤的鼓卷尾盖（`LegacyDrumRoll.cs:54`），内置皮肤没有这张图——解析不到就是 `null`。
   // 18b（D334）：小节线的旧版图（内置皮肤没有，解析不到就是 `null`）。各档命中爆炸（48e：可以是帧序列）另由 `loadLegacyExplosions` 逐层取。
   // 39j：旧版组件的贴图（判定圈、鼓面、轨道条、鼓卷 tick、摇铃的 `spinner-*` 一组），同样是可选的：门不满足就解析不到。
@@ -733,7 +734,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    *  本仓没有官方的分层皮肤回落（导入皮肤缺 `taikohitcircle` 时 `taiko-don` 会解析到内置贴图），那种情形不画头圆，免得在导入皮肤的主体上拼一个内置圆。 */
   private legacyHead = false
   /** 打击音符与鼓卷头圆共用的排版结果（`layoutCirclePiece` 每次覆写，稳态零新分配）。 */
-  private readonly circleLayout: CirclePieceLayout = { baseTexture: Texture.EMPTY, overlayTexture: null, baseWidth: 0, baseHeight: 0, overlayWidth: 0, overlayHeight: 0 }
+  private readonly circleLayout: CirclePieceLayout = { baseTexture: Texture.EMPTY, overlayTexture: null, baseWidth: 0, baseHeight: 0, overlayWidth: 0, overlayHeight: 0, baseBaked: false }
   /** 尾盖贴图（`taiko-roll-end`）；只在 `legacyRoll` 为真且皮肤带这张图时非空。缺图时官方的 `tailCircle` 是空纹理，什么也不画。 */
   private rollEndTexture: Texture | null = null
   /** 18b：爆炸、小节线、飞出小音符的池与分配表；`stillVisible*` 是每帧复用的「本帧仍可见」集合（同 D208）。飞出小音符的键 = `鼓卷序号 × 1e6 + tick 序号`。 */
@@ -1749,9 +1750,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   /** 一个打击音符形（打击音符与鼓卷飞出的小音符共用）的贴图、染色、尺寸与白闪层几何；位置与变换由调用方写。 */
   private paintCircle(visual: HitVisual, hitType: TaikoHitType, isStrong: boolean, diameter: number): void {
-    const circle = this.layoutCirclePiece(hitType === 'centre' ? 'taiko-don' : 'taiko-kat', isStrong, diameter)
+    // 339：内置皮肤画烘好颜色的 Argon 贴图（不 tint）；导入皮肤（39j）仍是旧的无彩色贴图，按 DON / KAT 染色。
+    const centre = hitType === 'centre'
+    const circle = this.layoutCirclePiece(
+      this.legacyCircles ? (centre ? 'taiko-don' : 'taiko-kat') : centre ? 'taiko-argon-don' : 'taiko-argon-kat',
+      isStrong,
+      diameter,
+      !this.legacyCircles,
+    )
+    visual.hitType = hitType
     visual.sprite.texture = circle.baseTexture
-    visual.sprite.tint = hitType === 'centre' ? DON_TINT : KAT_TINT
+    visual.sprite.tint = circle.baseBaked ? NO_TINT : centre ? DON_TINT : KAT_TINT
     visual.sprite.width = circle.baseWidth
     visual.sprite.height = circle.baseHeight
     // 39j（D342）：kiai 闪的加色副本与底色同贴图、同染色、同尺寸（官方 `LegacyKiaiFlashingDrawable` 用同一个创建函数造两份，`Colour` 设在容器上两份都染）。
@@ -2022,7 +2031,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
    * 39d 修复轮 3：官方 `c.Scale = DrawHeight/128`（`:106-107`）是同一个缩放系数统一乘到每一层，但缩放前的基准尺寸是这一层贴图自己的宽/高
    * （可以不相等），不是强制正方形。内置皮肤（`getSkinTextureScale` 为 `undefined`）整层就是 `diameter` 的正方形。
    */
-  private layoutCirclePiece(normalBaseName: string, isStrong: boolean, diameter: number): CirclePieceLayout {
+  private layoutCirclePiece(normalBaseName: string, isStrong: boolean, diameter: number, baked = false): CirclePieceLayout {
     const out = this.circleLayout
     const bigBaseTexture = isStrong ? this.optionalTextures.get('taiko-big') ?? null : null
     const baseElementName = bigBaseTexture ? 'taiko-big' : normalBaseName
@@ -2048,6 +2057,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     out.baseTexture = baseTexture
+    // 339：烘好颜色的内置贴图只在「底色就是内置贴图」时成立；导入皮肤的大音符贴图（`taiko-big`）仍按染色画。
+    out.baseBaked = baked && bigBaseTexture === null
     out.overlayTexture = overlayTexture
     out.baseWidth = baseWidth
     out.baseHeight = baseHeight
@@ -2432,7 +2443,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       legacyKiaiAlpha: v.kiaiSprite ? v.kiaiSprite.alpha : null,
       widthPx: worldRect(v.sprite).right - worldRect(v.sprite).left,
       judgedAtMs,
-      hitType: v.sprite.tint === KAT_TINT ? 'rim' : 'centre', // 读精灵真实的染色，不读状态里的类型
+      hitType: v.hitType, // 这一帧 `paintCircle` 画的类型（内置贴图不 tint，不能从精灵的染色反推）
       tint: v.sprite.tint,
       isStrong,
     })
@@ -2609,7 +2620,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
     container.addChild(sprite, ...(kiaiSprite ? [kiaiSprite] : []), flash, overlaySprite) // overlay 加在后面，画在底色之上
     this.objectsLayer.addChild(container)
-    return { container, sprite, overlaySprite, flash, kiaiSprite, flashDiameter: -1 }
+    return { container, sprite, overlaySprite, flash, kiaiSprite, flashDiameter: -1, hitType: 'centre' }
   }
 
   private releaseHit(visual: HitVisual): void {

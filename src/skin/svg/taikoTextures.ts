@@ -1,7 +1,6 @@
-// taiko 音符纹理。"咚"(don) 与"咔"(kat) 官方靠**颜色**（红/蓝）区分，但这里额外让形状也不同
-// （实心圆 vs 环形）——两张纹理都画成无彩色底，实际红/蓝由 ruleset 的 `.tint` 在渲染时乘上去
-// （CLAUDE.md：会被 tint 的元素必须画成无彩色）；形状差异保证色觉障碍或黑白截图场景下也能分辨，
-// 这是本皮肤自己的设计选择，不是抄自官方哪个具体贴图。
+// taiko 音符纹理。内置皮肤的打击音符是官方 Argon 的样子：`taikoArgonDon` / `taikoArgonKat`（339）把颜色、环、图标全部烘进贴图，
+// 精灵不再被 ruleset 的 `.tint` 相乘。`taikoDon` / `taikoKat` 是旧的无彩色底（CLAUDE.md：会被 tint 的元素必须画成无彩色），
+// 实际红 / 蓝由 `.tint` 乘上去；导入皮肤缺 `taikohitcircle` 时 `taiko-don` 会回落到它们，所以保留。
 
 import { circle, donut, roundedRect, svgDataUri } from './primitives.ts'
 import { TINT_BASE } from '../colours.ts'
@@ -56,6 +55,61 @@ export function taikoKat(): string {
   const c = NOTE_SIZE / 2
   const body = donut(c, c, c - 2, c * 0.42, { fill: TINT_BASE[1] })
   return svgDataUri(NOTE_SIZE, NOTE_SIZE, body)
+}
+
+// --- 339：内置皮肤的 Argon 打击音符（颜色烘在贴图里，不 tint）-------------------------------------------------------------------
+// 官方 `ArgonCentreCirclePiece` / `ArgonRimCirclePiece` 都继承 `ArgonCirclePiece`（构造 `:51-76`，accent 的设置 `:36-39`）。
+// 自下而上：黑底 `Color4(0, 0, 0, 190)`（`:62`）铺满直径；外环 `RingPiece(20 / 70)`（`:64`）颜色 accent × 0.5 alpha（`:38`）；
+// 内环 `RingPiece(5 / 70)`（`:65`）颜色 accent（`:39`）。边框厚 = 相对值 × 直径（`RingPiece.cs:37`），边框画在圆的边缘之内，
+// 所以两个环都从外缘向内画。accent 是竖直渐变：顶 → 底，跨整个直径（`ArgonCentreCirclePiece.cs:18-21`、`ArgonRimCirclePiece.cs:18-21`）。
+// 图标：angle-left，`Size = ICON_SIZE`（`:20`，相对直径）、`Scale = (0.8, 1)`（`ArgonCentreCirclePiece.cs:23-31`）、颜色缺省白。
+// 闪层（白，加色）不在贴图里：它随 kiai 与命中变化，渲染器照常画在贴图之上（见 `TaikoPlayfieldRenderer.ts` 的 `flash`）。
+
+/** `ArgonCirclePiece.cs:20` `ICON_SIZE = 20 / 70f`：图标方框的边长，相对直径。 */
+export const ARGON_ICON_SIZE = 20 / 70
+/** `ArgonCirclePiece.cs:62` 黑底 `Color4(0, 0, 0, 190)`。 */
+export const ARGON_CENTRE_BASE_ALPHA = 190 / 255
+/** `ArgonCirclePiece.cs:64` 外环 `RingPiece(20 / 70)`；`:38` 外环颜色为 accent × 0.5 alpha。 */
+export const ARGON_RING_OUTER_RELATIVE = 20 / 70
+export const ARGON_RING_OUTER_ALPHA = 0.5
+/** `ArgonCirclePiece.cs:65` 内环 `RingPiece(5 / 70)`；`:39` 内环颜色为 accent。 */
+export const ARGON_RING_INNER_RELATIVE = 5 / 70
+/** `ArgonCentreCirclePiece.cs:30` 图标 `Scale = (0.8, 1)`（横向压窄；摇铃星号 `ArgonSwellCirclePiece.cs:30` 同一个比例）。 */
+export const ARGON_ICON_SCALE_X = 0.8
+
+/** Argon 音符贴图的逻辑尺寸（viewBox）。栅格是它的 3 倍（`svgDataUri`）：192 px，约等于 720p 下普通音符直径（89 px）的 2 倍，
+ *  与上面 `TAIKO_GLYPHS` 同一条「不开 mipmap、按显示尺寸的两倍烘」的规则。 */
+const ARGON_NOTE_SIZE = 64
+
+type Rgb = readonly [number, number, number]
+
+function argonNoteSvg(top: Rgb, bottom: Rgb): string {
+  const size = ARGON_NOTE_SIZE
+  const c = size / 2
+  const hex = (rgb: Rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+  // 竖直渐变（objectBoundingBox：跨整个直径，y = 0 顶、y = 1 底）。两个环共用它。
+  const defs = `<defs><linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hex(top)}"/><stop offset="1" stop-color="${hex(bottom)}"/></linearGradient></defs>`
+  const base = circle(c, c, c, { fill: '#000000', fillOpacity: ARGON_CENTRE_BASE_ALPHA })
+  const outerRing = donut(c, c, c, c - ARGON_RING_OUTER_RELATIVE * size, { fill: 'url(#accent)', fillOpacity: ARGON_RING_OUTER_ALPHA })
+  const innerRing = donut(c, c, c, c - ARGON_RING_INNER_RELATIVE * size, { fill: 'url(#accent)' })
+  // 图标：与 `fitGlyph` 同一条规则——墨迹框等比适配进 ICON_SIZE × 直径的方框，墨迹中心落在圆心，再横向 × 0.8。
+  const glyph = TAIKO_GLYPHS['taiko-glyph-chevron']
+  const inkW = glyph.maxX - glyph.minX
+  const inkH = glyph.maxY - glyph.minY
+  const box = ARGON_ICON_SIZE * size
+  const s = Math.min(box / inkW, box / inkH)
+  const icon = `<g transform="translate(${c} ${c}) scale(${s * ARGON_ICON_SCALE_X} ${s}) translate(${-(glyph.minX + glyph.maxX) / 2} ${-(glyph.minY + glyph.maxY) / 2})"><path d="${ICONS[glyph.icon].path}" fill="#ffffff"/></g>`
+  return svgDataUri(size, size, defs + base + outerRing + innerRing + icon)
+}
+
+/** 339：Argon 的 "咚"（`ArgonCentreCirclePiece`，accent 顶 (241,0,0) → 底 (167,0,0)）。 */
+export function taikoArgonDon(): string {
+  return argonNoteSvg([241, 0, 0], [167, 0, 0])
+}
+
+/** 339：Argon 的 "咔"（`ArgonRimCirclePiece`，accent 顶 (0,161,241) → 底 (0,111,167)）。 */
+export function taikoArgonKat(): string {
+  return argonNoteSvg([0, 161, 241], [0, 111, 167])
 }
 
 /**

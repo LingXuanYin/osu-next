@@ -44,7 +44,7 @@ import {
   spinnerRing,
 } from './osuTextures.ts'
 import { argonCursorDot, argonCursorGlow, argonCursorInnerRing, argonCursorRing, argonCursorRipple, cursor, cursorTrail } from './cursorTextures.ts'
-import { taikoDon, taikoGlyphAsterisk, taikoGlyphChevron, taikoKat, taikoRollBody, taikoSwell } from './taikoTextures.ts'
+import { taikoArgonDon, taikoArgonKat, taikoDon, taikoGlyphAsterisk, taikoGlyphChevron, taikoKat, taikoRollBody, taikoSwell } from './taikoTextures.ts'
 import { catchBanana, catchCatcher, catchDroplet, catchFruitApple, catchFruitGrape, catchFruitOrange, catchFruitPear } from './catchTextures.ts'
 import {
   maniaKey,
@@ -127,6 +127,9 @@ export const TEXTURE_CATALOGUE: Readonly<Record<string, TextureCatalogueEntry>> 
   // taiko
   'taiko-don': { tintable: true, build: taikoDon },
   'taiko-kat': { tintable: true, build: taikoKat },
+  // 339：内置皮肤的 Argon 打击音符。颜色（渐变、环）烘在贴图里，精灵不 tint，所以不是无彩色（见 `taikoTextures.ts`）。
+  'taiko-argon-don': { tintable: false, build: taikoArgonDon },
+  'taiko-argon-kat': { tintable: false, build: taikoArgonKat },
   'taiko-rollbody': { tintable: true, build: taikoRollBody },
   'taiko-swell': { tintable: true, build: taikoSwell },
   // 185：Argon 鼓卷 tick 的 V 形与摇铃星号的字形贴图（白色，墨迹框大小，见 `taikoTextures.ts`）。
