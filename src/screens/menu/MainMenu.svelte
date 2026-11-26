@@ -65,6 +65,7 @@
   import MainMenuButton from './MainMenuButton.svelte'
   import StarFountain from './StarFountain.svelte'
   import MenuTipDisplay from './MenuTipDisplay.svelte'
+  import MenuUnofficialNotice from './MenuUnofficialNotice.svelte'
   import { ignoreReportedStorageFailure } from '../../storage/kvStore.ts'
   // 05e：logo 是全站唯一的共享层（`../sharedLogo/SharedLogo.svelte`），本屏只登记占位（按钮行里的 `LogoFacade`）并接收它每帧的尺寸。
   import { claimSharedLogo, focusSharedLogo } from '../sharedLogo/logoLayerHost.ts'
@@ -1026,6 +1027,8 @@
   </div>
 
   <MenuTipDisplay />
+  <!-- 348：常驻的非官方说明（左下一角）。排在按钮行之后，点得到链接；见组件头注释。 -->
+  <MenuUnofficialNotice />
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
        （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
