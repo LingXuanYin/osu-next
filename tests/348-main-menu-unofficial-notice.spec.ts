@@ -100,7 +100,8 @@ test('键盘：Tab 到链接，焦点环可见；Enter 打开官方页（新标�
   await gotoMenu(page)
 
   const menu = page.getByTestId('main-menu')
-  const link = page.getByTestId('menu-unofficial-notice').getByRole('link', { name: 'Play the official osu! →' })
+  // 不依赖界面语言：说明里只有这一个链接。
+  const link = page.getByTestId('menu-unofficial-notice').getByRole('link')
   await expect(menu).toHaveAttribute('data-stage', 'initial')
 
   // Tab 序里到达链接（有界：最多 12 次，够覆盖 logo 与它之前的可聚焦元素）。
