@@ -119,15 +119,24 @@ export function isInsideMarkedHitInert(el: { readonly parentElement: { closest(s
 export type StyleOf = (el: Element) => { readonly pointerEvents: string; readonly position: string; readonly contentVisibility?: string }
 
 /**
- * 350：`content-visibility: hidden` 的元素不渲染（App 设置抽屉收起后用的就是这个，206）：它的内容不布局、不命中、不进焦点。
- * 它的后代的变化既不改变布局，也不改变命中，直接不报。`includeSelf` 用于子节点的增删（目标是父元素，父元素自己隐藏时它的子节点也不渲染）；
- * 属性与动画用严格的祖先：根自己的框还在，它自己的变化照报。
+ * 一次变化落在 el 上，它碰得到命中吗：`unrendered`（祖先里有 `content-visibility: hidden`，内容不渲染，不布局、不命中、不进焦点，
+ * App 设置抽屉收起后用的就是这个，206）、`confined`（最近的脱离文档流祖先整棵不可点，327 / 343）、`open`（都不是）。
+ * 祖先只走一趟：隐藏与脱离文档流在同一趟里判完，所以多判一个隐藏不多读样式。`includeSelf` 用于子节点的增删（目标是父元素，
+ * 父元素自己隐藏时它的子节点也不渲染）；属性与动画不含 el 自己（它自己的框还在，它的变化照报）。
  */
-export function isInsideHiddenContent(el: Element, styleOf: StyleOf, includeSelf = false): boolean {
-  for (let n: Element | null = includeSelf ? el : el.parentElement; n !== null; n = n.parentElement) {
-    if (styleOf(n).contentVisibility === 'hidden') return true
+export type HitReach = 'unrendered' | 'confined' | 'open'
+export function hitReachOf(el: Element, styleOf: StyleOf, subtreeOf: (n: Element) => boolean = (n) => hitInertSubtree(n, styleOf), includeSelf = false): HitReach {
+  let outOfFlow = false
+  for (let n: Element | null = el; n !== null; n = n.parentElement) {
+    const s = styleOf(n)
+    if ((n !== el || includeSelf) && s.contentVisibility === 'hidden') return 'unrendered'
+    if (!outOfFlow && (s.position === 'absolute' || s.position === 'fixed')) {
+      if (subtreeOf(n)) return 'confined'
+      // 脱离文档流但子树能被点到：这一层不挡，但它外面可能还有一个收起的根（抽屉），继续往上找。
+      outOfFlow = true
+    }
   }
-  return false
+  return 'open'
 }
 
 /**
@@ -171,11 +180,7 @@ export function hitInertSubtree(el: Element, styleOf: StyleOf): boolean {
  * 也起不了能被点到的运动，不必做动画检查，只作废悬停。判定计数器、连击数字都是这样（`.key-counter` 是 absolute、pointer-events:none）。
  */
 export function confinedToHitInert(el: Element, styleOf: StyleOf, subtreeOf: (n: Element) => boolean = (n) => hitInertSubtree(n, styleOf)): boolean {
-  for (let n: Element | null = el; n !== null; n = n.parentElement) {
-    const { position } = styleOf(n)
-    if (position === 'absolute' || position === 'fixed') return subtreeOf(n)
-  }
-  return false
+  return hitReachOf(el, styleOf, subtreeOf) !== 'open'
 }
 
 /** `getKeyframes()` 每一帧都带的非属性键（关键帧偏移、缓动、合成方式）。`offset` 在这里是关键帧偏移，不是 `offset` 简写（运动路径）。 */
@@ -236,7 +241,7 @@ export function tickHitInert(readStyle: StyleOf): (el: Element) => boolean {
   return (el) => {
     const known = byElement.get(el)
     if (known !== undefined) return known
-    const v = isInsideMarkedHitInert(el) || isInsideHiddenContent(el, styleOf) || isHitInertLeaf(el, () => styleOf(el)) || confinedToHitInert(el, styleOf, subtreeOf)
+    const v = isInsideMarkedHitInert(el) || isHitInertLeaf(el, () => styleOf(el)) || confinedToHitInert(el, styleOf, subtreeOf)
     byElement.set(el, v)
     return v
   }
@@ -383,12 +388,14 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
     let motion = false
     for (const r of records) {
       if (r.type === 'childList') {
-        // 343：标记的根里面的增删不报、不读样式。350：内容不渲染（content-visibility: hidden）的里面也不报。
-        if (r.target instanceof Element && (isInMarkedHitInert(r.target) || isInsideHiddenContent(r.target, style, true))) continue
-        if (!childListRecordIsInert(r, childListCtx)) {
-          hit = true
-          if (!(r.target instanceof Element && confinedToHitInert(r.target, style))) motion = true
-        }
+        // 343：标记的根里面的增删不报、不读样式。
+        if (r.target instanceof Element && isInMarkedHitInert(r.target)) continue
+        if (childListRecordIsInert(r, childListCtx)) continue
+        // 350：父元素自己或它外面的祖先 content-visibility: hidden：增删的节点都不渲染，不报（也不读它们的样式）。
+        const reach = r.target instanceof Element ? hitReachOf(r.target, style, undefined, true) : 'open'
+        if (reach === 'unrendered') continue
+        hit = true
+        if (reach === 'open') motion = true
         continue
       }
       if (r.type !== 'attributes') continue
@@ -397,8 +404,6 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (!(el instanceof Element) || name === null) continue
       // 343：标记的根里面的属性变化不报；根自己的属性、标记属性本身的增删照报（组件撤掉标记，就得重新当成可能命中的区域）。
       if (name !== HIT_INERT_ATTRIBUTE && isInsideMarkedHitInert(el)) continue
-      // 350：严格在一个 content-visibility: hidden 的里面：不渲染，改了也碰不到命中。根自己的框还在，照报。
-      if (name !== HIT_INERT_ATTRIBUTE && isInsideHiddenContent(el, style)) continue
       if (inertLeaves.has(el)) {
         if (isHitInertLeaf(el, () => style(el))) continue // 327：还是 inert 叶子的类名、样式变化不改变命中
         inertLeaves.delete(el)
@@ -412,8 +417,11 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (name === 'style' && !target.isProviderNode(el) && !styleChangeAffectsHit(r.oldValue, el.getAttribute('style'))) continue
       if (isChurning(el, name)) churnFrame = frameIndex
       else {
+        // 350：严格在 content-visibility: hidden 的里面（不渲染）：改了也碰不到命中，不报；根自己的框还在，照报。标记属性本身的增删照报。
+        const reach = hitReachOf(el, style)
+        if (reach === 'unrendered' && name !== HIT_INERT_ATTRIBUTE) continue
         hit = true
-        if (!confinedToHitInert(el, style)) motion = true
+        if (reach === 'open') motion = true
       }
     }
     if (hit) signal(motion)
