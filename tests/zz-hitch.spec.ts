@@ -22,9 +22,13 @@ import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 
 const req = createRequire(import.meta.url)
-const { SourceMapConsumer } = req('source-map-js') as { SourceMapConsumer: new (m: unknown) => { originalPositionFor(p: { line: number; column: number }): { source: string | null; line: number | null; name: string | null } } }
+type SourceMapConsumerCtor = new (m: unknown) => { originalPositionFor(p: { line: number; column: number }): { source: string | null; line: number | null; name: string | null } }
+// 只在 trace 归因时用到；懒加载（source-map-js 不是直接依赖）。
+const sourceMapConsumer = (): SourceMapConsumerCtor => (req('source-map-js') as { SourceMapConsumer: SourceMapConsumerCtor }).SourceMapConsumer
 const OUT = process.env.OW_ARTIFACT_DIR ?? path.resolve('.tmp', 'd-hitch-art')
 test.use({ trace: 'off', video: 'off', screenshot: 'off', viewport: { width: 1920, height: 1080 } })
+// 诊断探针（349 / 350 的成对测量），每条最长 8 分钟：常规回归不跑，设 OW_HITCH_PROBE=1 才跑。
+test.skip(process.env.OW_HITCH_PROBE !== '1', '诊断探针：设 OW_HITCH_PROBE=1 才跑')
 
 // ---------- 合成图片（在页面里画） ----------
 type ImgSpec = { name: string; w: number; h: number; type: 'png' | 'jpeg'; seed: number }
@@ -465,7 +469,7 @@ async function mapProfile(page: Page, profile: any): Promise<any> {
     const r = await page.request.get(`${url}.map`).catch(() => null)
     // 349：预览服务器对不存在的 .map 回的是 index.html（不是 JSON）：这时跳过映射，不挡住 trace 的过滤（验收只用 trace 的标记与上传，不用 CPU 映射）。
     const json = r && r.ok() ? await r.json().catch(() => null) : null
-    maps.set(url, json ? new SourceMapConsumer(json) : null)
+    maps.set(url, json ? new (sourceMapConsumer())(json) : null)
   }
   const short = (s: string | null) => (s ? s.replace(/\\/g, '/').replace(/^.*?node_modules\//, 'nm/').replace(/^.*?\bsrc\//, 'src/') : null)
   const nodes = profile.nodes.map((n: any) => {
