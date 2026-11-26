@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
+import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideMarkedHitInert, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -314,4 +314,79 @@ test('343（方案 A）：受限的脱流祖先里包着标记根：扫描不进
     assert.equal(animationMovesHitArea(fakeAnim(counter), tickHitInert(countingStyleOf(reads))), false)
     assert.equal(reads.get(deep) ?? 0, 0, '标记根的子树不读样式')
   })
+})
+
+// 350：childList 记录的判定。挂上 / 摘掉标记根（HUD、失败层、休息段覆盖层、过渡屏退场层）不读父元素的样式：
+// 读样式是强制重算的来源（一次 DOM 改动之后的第一次读），所以读的次数本身就是要守的。
+class ChildFakeEl {
+  readonly name: string
+  readonly marked: boolean
+  constructor(name: string, marked = false) {
+    this.name = name
+    this.marked = marked
+  }
+}
+
+function childListCtxFor(o: { inertLeaves?: readonly ChildFakeEl[]; inertParents?: readonly ChildFakeEl[] } = {}) {
+  const reads = { parent: 0, leaf: 0 }
+  const leaves = new Set<ChildFakeEl>()
+  const ctx: ChildListCtx<ChildFakeEl> = {
+    isElement: (node): node is ChildFakeEl => node instanceof ChildFakeEl,
+    isMarked: (el) => el.marked,
+    isLeafInert: (el) => {
+      reads.leaf++
+      return (o.inertLeaves ?? []).includes(el)
+    },
+    isParentInert: (el) => {
+      reads.parent++
+      return (o.inertParents ?? []).includes(el)
+    },
+    leaves: {
+      has: (el) => leaves.has(el),
+      add: (el) => leaves.add(el),
+      delete: (el) => leaves.delete(el),
+    },
+  }
+  return { ctx, reads, leaves }
+}
+
+test('350：挂上一个标记根：不读父元素的样式，也不读它自己（标记根整棵不可点，挂上不改变命中）', () => {
+  const { ctx, reads } = childListCtxFor()
+  const main = new ChildFakeEl('main')
+  const hud = new ChildFakeEl('hud-root', true)
+  assert.equal(childListRecordIsInert({ target: main, addedNodes: [hud], removedNodes: [] }, ctx), true)
+  assert.deepEqual(reads, { parent: 0, leaf: 0 })
+})
+
+test('350：摘掉一个标记根：同样不读父元素的样式', () => {
+  const main = new ChildFakeEl('main')
+  const hud = new ChildFakeEl('hud-root', true)
+  const { ctx, reads } = childListCtxFor({ inertParents: [main] })
+  assert.equal(childListRecordIsInert({ target: main, addedNodes: [], removedNodes: [hud] }, ctx), true)
+  assert.deepEqual(reads, { parent: 0, leaf: 0 })
+})
+
+test('350：挂上一个未标记的 inert 叶子：只读它自己，不读父元素', () => {
+  const main = new ChildFakeEl('main')
+  const pin = new ChildFakeEl('pin')
+  const { ctx, reads, leaves } = childListCtxFor({ inertLeaves: [pin] })
+  assert.equal(childListRecordIsInert({ target: main, addedNodes: [pin], removedNodes: [] }, ctx), true)
+  assert.deepEqual(reads, { parent: 0, leaf: 1 })
+  assert.equal(leaves.has(pin), true, '登记成叶子，之后的属性变化照旧不报')
+})
+
+test('327 / 350：删掉先前是 inert 叶子的元素：不影响命中的前提是父元素仍是 inert，所以要读父元素', () => {
+  const main = new ChildFakeEl('main')
+  const pin = new ChildFakeEl('pin')
+  const { ctx, reads, leaves } = childListCtxFor({ inertParents: [main] })
+  leaves.add(pin)
+  assert.equal(childListRecordIsInert({ target: main, addedNodes: [], removedNodes: [pin] }, ctx), true)
+  assert.deepEqual(reads, { parent: 1, leaf: 0 })
+})
+
+test('327：文字节点的增删只在父元素脱流 inert 时才不影响命中（读父元素）', () => {
+  const main = new ChildFakeEl('main')
+  const { ctx, reads } = childListCtxFor()
+  assert.equal(childListRecordIsInert({ target: main, addedNodes: [{ text: 'x' }], removedNodes: [] }, ctx), false)
+  assert.deepEqual(reads, { parent: 1, leaf: 0 })
 })
