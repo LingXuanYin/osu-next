@@ -6,11 +6,55 @@
 //
 // 读数是确定性的（计数），不比毫秒。帧时长的证据在 `tests/350-hitch-first-frame.spec.ts`。
 import { test, expect, type Page } from '@playwright/test'
+import { zipSync } from 'fflate'
+import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { buildFountainOsz, startOszFromSongSelect } from './helpers/fountain05c'
 
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, trace: 'off' })
+
+/** 一张短的 osu! 图：一个音符放在 8 s（谱面 9 s），中途不判定、不掉血，结算在谱面结束时出现。 */
+function shortOsuOsz(title: string, setId: number): Buffer {
+  const osu = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'AudioFilename: audio.wav',
+    'Mode: 0',
+    '',
+    '[Metadata]',
+    `Title:${title}`,
+    `TitleUnicode:${title}`,
+    'Artist:probe',
+    'ArtistUnicode:probe',
+    'Creator:probe',
+    `Version:${title}`,
+    'Tags:',
+    'BeatmapID:0',
+    `BeatmapSetID:${setId}`,
+    '',
+    '[Difficulty]',
+    'HPDrainRate:0',
+    'CircleSize:4',
+    'OverallDifficulty:5',
+    'ApproachRate:5',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[Events]',
+    '',
+    '[TimingPoints]',
+    '0,500,4,1,1,100,1,0',
+    '',
+    '[HitObjects]',
+    '256,192,8000,1,0,0:0:0:0:',
+    '',
+  ].join('\n')
+  const uri = synthSoundDataUri({ durationMs: 9000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wav = Uint8Array.from(Buffer.from(uri.slice('data:audio/wav;base64,'.length), 'base64'))
+  return Buffer.from(zipSync({ [`${title}.osu`]: new TextEncoder().encode(osu), 'audio.wav': wav }, { level: 0 }))
+}
 
 /** 在应用代码之前装上：数结算圈画布上的 `clientWidth` 读取。 */
 async function installRingReadCounter(page: Page): Promise<void> {
@@ -76,7 +120,7 @@ test('350：结算页准确率圈挂载时不同步读 clientWidth，画布照�
   const errors = collectPageErrors(page)
   await installRingReadCounter(page)
   await gotoSongSelect(page)
-  await startOszFromSongSelect(page, buildFountainOsz({ title: '350-ring', circles: { x: 256, y: 192, times: [2000] } }), '350-ring.osz')
+  await startOszFromSongSelect(page, shortOsuOsz('350-ring', 350901), '350-ring.osz')
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 120000 })
   await expect(page.getByTestId('results-accuracy-ring')).toBeVisible()
   await page.waitForFunction(
