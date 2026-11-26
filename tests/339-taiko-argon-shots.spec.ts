@@ -15,12 +15,12 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 
 const OUT = process.env.OW_ARTIFACT_DIR ?? path.resolve('.tmp', '339-art')
 
-/** 四个音符：don（hitSound 0）、kat（whistle = 8）、大 don（finish = 4）、大 kat（whistle + finish = 12）。间隔 600 ms。 */
+/** 四个音符：don（hitSound 0）、kat（whistle = 8）、大 don（finish = 4）、大 kat（whistle + finish = 12）。间隔 300 ms，四个都落在 720p 画面内。 */
 const NOTES = [
   { t: 3000, kat: false, big: false },
-  { t: 3600, kat: true, big: false },
-  { t: 4200, kat: false, big: true },
-  { t: 4800, kat: true, big: true },
+  { t: 3300, kat: true, big: false },
+  { t: 3600, kat: false, big: true },
+  { t: 3900, kat: true, big: true },
 ]
 const SHOT_AT_MS = 2200
 
@@ -96,8 +96,8 @@ test.describe('339 Argon 音符截图', () => {
       test.setTimeout(240000)
       mkdirSync(OUT, { recursive: true })
       await startScene(page)
-      // 判定线 x ≈ 240、轨道中线 y ≈ 296（1280×720，`barTop = 135/480 H`、`barHeight = 200/768 H`）；音符在判定线右侧 ≈ 0.21 px/ms 滚来。
-      await page.screenshot({ path: path.join(OUT, '339-zoom-notes-dpr3.png'), clip: { x: 360, y: 215, width: 540, height: 160 } })
+      // 判定线 x ≈ 240、轨道中线 y ≈ 296（1280×720，`barTop = 135/480 H`、`barHeight = 200/768 H`）。四个音符在 2200 ms 时的中心 x 约 688 / 856 / 1024 / 1192。
+      await page.screenshot({ path: path.join(OUT, '339-zoom-notes-dpr3.png'), clip: { x: 640, y: 210, width: 640, height: 170 } })
     })
   })
 })
