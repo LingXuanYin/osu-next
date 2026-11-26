@@ -127,12 +127,14 @@ test('悬停：平时半透明，悬停到不透明', async ({ page }) => {
   await gotoMenu(page)
 
   const notice = page.getByTestId('menu-unofficial-notice')
+  // 半透明在里层（外层跟退场的 alpha 走，见组件头注释）。
+  const body = page.getByTestId('menu-unofficial-notice-body')
   await expect(notice).toBeVisible()
   await page.mouse.move(5, 5)
-  await expect.poll(() => notice.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBeCloseTo(0.5, 1)
+  await expect.poll(() => body.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBeCloseTo(0.5, 1)
 
   await notice.hover()
-  await expect.poll(() => notice.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBe(1)
+  await expect.poll(() => body.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 5_000 }).toBe(1)
 
   expect(errors).toEqual([])
 })
