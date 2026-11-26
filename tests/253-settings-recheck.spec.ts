@@ -303,7 +303,7 @@ test.describe('253 E-N4 设置页页脚', () => {
     await expect(footer).toBeVisible()
     await expect(footer.getByTestId('ruleset-icon')).toHaveCount(4)
     expect(await footer.locator('[data-testid="ruleset-icon"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mode')))).toEqual(['osu', 'taiko', 'catch', 'mania'])
-    await expect(footer.getByTestId('settings-footer-name')).toHaveText('Suwebo')
+    await expect(footer.getByTestId('settings-footer-name')).toHaveText('su!webo')
     await expect(footer.getByTestId('settings-footer-version')).toHaveText(/\S/)
     const geo = await page.evaluate(() => {
       const body = document.querySelector<HTMLElement>('[data-testid="settings-body"]')!

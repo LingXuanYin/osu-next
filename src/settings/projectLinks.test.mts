@@ -1,4 +1,4 @@
-// 86 号票：设置页「了解 Suwebo」「报告问题」两个外链的构建期开关。
+// 86 号票：设置页「了解 su!webo」「报告问题」两个外链的构建期开关。
 // 313 号票：源码仓公开后 Pages 构建也不隐藏外链，`.env.pages` 不再设开关；开关本身（`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏）保留。
 // 判据只有一个：`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏，其余一切情形（没设、空、'false'、没有 Vite 环境）两个外链照旧在。
 // 各 mode 的断言让 Vite 自己的 `loadEnv` 按 mode 去读真正的 `.env*` 文件：有人把开关又写回 `.env.pages`，这条用例就红。

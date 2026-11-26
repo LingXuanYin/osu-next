@@ -129,7 +129,8 @@
                   </span>
                   <span class="logo-flash"></span>
                 </span>
-                <span class="logo-face" style:font-size="{diameter * 0.072}px">suwebo</span>
+                <!-- 字号系数同 `MenuLogo.svelte`（来由见那里的样式注释），两处一致由 `bootPrecompileLogoFace.test.mts` 守着。 -->
+                <span class="logo-face" style:font-size="{diameter * 0.0657}px">su!webo</span>
                 <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
               </span>
             </span>
