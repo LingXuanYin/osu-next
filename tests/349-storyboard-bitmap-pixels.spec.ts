@@ -115,4 +115,7 @@ test('349 ImageBitmap 路径与旧 <img> 路径的像素逐字节一致；反例
   expect(svg.bitmapDecodes, 'createImageBitmap 不接受 SVG（所以 SVG 留在 <img> 路径）').toBe(false)
   expect(svg.productionResource, 'SVG 走 <img> 路径').toBe('HTMLImageElement')
   expect(svg.productionVsElement, 'SVG：与旧路径一致').toMatchObject({ mismatch: 0 })
+  // p3.png 带 iCCP：色彩转换的反例（不做色彩转换）必须与旧路径分得出来，否则色彩空间这一项没有被验证。
+  expect(made.hasIccp, 'p3.png 的 PNG 带 iCCP 色彩配置（否则色彩转换的反例测不出东西）').toBe(true)
+  expect(byName.get('p3.png')!.controlColorSpaceNone?.mismatch ?? 0, '反例（colorSpaceConversion none）在 p3.png 上必须与旧路径不一致').toBeGreaterThan(0)
 })
