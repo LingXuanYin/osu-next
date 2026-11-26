@@ -115,36 +115,8 @@ export function isInsideMarkedHitInert(el: { readonly parentElement: { closest(s
   return el.parentElement !== null && el.parentElement.closest(HIT_INERT_SELECTOR) !== null
 }
 
-/** 读样式的办法：浏览器里是 `getComputedStyle`（只取 `pointer-events`、`position` 与 `content-visibility`），测试里是假的。 */
-export type StyleOf = (el: Element) => { readonly pointerEvents: string; readonly position: string; readonly contentVisibility?: string }
-
-/**
- * 350：`content-visibility: hidden` 的元素不渲染（App 设置抽屉收起后用的就是这个，206）：它的内容不布局、不命中、不进焦点。
- * 它的后代的变化既不改变布局，也不改变命中，直接不报。`includeSelf` 用于子节点的增删（目标是父元素，父元素自己隐藏时它的子节点也不渲染）；
- * 属性与动画用严格的祖先：根自己的框还在，它自己的变化照报。
- */
-export function isInsideHiddenContent(el: Element, styleOf: StyleOf, includeSelf = false): boolean {
-  for (let n: Element | null = includeSelf ? el : el.parentElement; n !== null; n = n.parentElement) {
-    if (styleOf(n).contentVisibility === 'hidden') return true
-  }
-  return false
-}
-
-/**
- * 350：同一批 MutationObserver 记录（同一帧里的变化）共用的样式读取：同一个元素在一批里只读一次。
- * 只在一批回调里用，批与批之间不共享（样式会变）。
- */
-export function memoStyleOf(read: StyleOf): StyleOf {
-  const seen = new Map<Element, ReturnType<StyleOf>>()
-  return (el) => {
-    let s = seen.get(el)
-    if (s === undefined) {
-      s = read(el)
-      seen.set(el, s)
-    }
-    return s
-  }
-}
+/** 读样式的办法：浏览器里是 `getComputedStyle`（只取 `pointer-events` 与 `position`），测试里是假的。 */
+export type StyleOf = (el: Element) => { readonly pointerEvents: string; readonly position: string }
 
 /**
  * 327：`el` 的后代都不能被点到（逐个读 `pointer-events`，它是继承的，显式写 auto 的后代才会露出来）。
@@ -236,7 +208,7 @@ export function tickHitInert(readStyle: StyleOf): (el: Element) => boolean {
   return (el) => {
     const known = byElement.get(el)
     if (known !== undefined) return known
-    const v = isInsideMarkedHitInert(el) || isInsideHiddenContent(el, styleOf) || isHitInertLeaf(el, () => styleOf(el)) || confinedToHitInert(el, styleOf, subtreeOf)
+    const v = isInsideMarkedHitInert(el) || isHitInertLeaf(el, () => styleOf(el)) || confinedToHitInert(el, styleOf, subtreeOf)
     byElement.set(el, v)
     return v
   }
@@ -363,31 +335,32 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
 
   /** 327：最近一次看到是 inert 叶子的元素（见 `isHitInertLeaf`）。它们的增删与属性变化，只要它还是 inert 叶子，就不改变命中，不报。 */
   const inertLeaves = new WeakSet<Element>()
-  const styleOf = (el: Element): { pointerEvents: string; position: string; contentVisibility: string } => {
+  const styleOf = (el: Element): { pointerEvents: string; position: string } => {
     const s = win.getComputedStyle(el)
-    return { pointerEvents: s.pointerEvents, position: s.position, contentVisibility: s.contentVisibility }
+    return { pointerEvents: s.pointerEvents, position: s.position }
   }
   const leafNow = (el: Element): boolean => isHitInertLeaf(el, () => styleOf(el))
+  const childListCtx: ChildListCtx<Element> = {
+    isElement: (node): node is Element => node instanceof Element,
+    isMarked: (el) => el.hasAttribute(HIT_INERT_ATTRIBUTE),
+    isLeafInert: leafNow,
+    isParentInert: (el) => isOutOfFlowInert(styleOf(el)),
+    leaves: inertLeaves,
+  }
+
+  /** 327 / 343 / 350：这条 childList 记录是否不影响命中（判定见 `childListRecordIsInert`）。 */
+  const childListIsInert = (r: MutationRecord): boolean => childListRecordIsInert(r, childListCtx)
 
   const observer = new MutationObserver((records) => {
-    // 350：这一批记录共用一份样式读取：同一个元素在一批里只读一次（设置抽屉收起时一批里几十条记录都碰到它的祖先）。
-    const style = memoStyleOf(styleOf)
-    const childListCtx: ChildListCtx<Element> = {
-      isElement: (node): node is Element => node instanceof Element,
-      isMarked: (el) => el.hasAttribute(HIT_INERT_ATTRIBUTE),
-      isLeafInert: (el) => isHitInertLeaf(el, () => style(el)),
-      isParentInert: (el) => isOutOfFlowInert(style(el)),
-      leaves: inertLeaves,
-    }
     let hit = false
     let motion = false
     for (const r of records) {
       if (r.type === 'childList') {
-        // 343：标记的根里面的增删不报、不读样式。350：内容不渲染（content-visibility: hidden）的里面也不报。
-        if (r.target instanceof Element && (isInMarkedHitInert(r.target) || isInsideHiddenContent(r.target, style, true))) continue
-        if (!childListRecordIsInert(r, childListCtx)) {
+        // 343：标记的根里面的增删不报、不读样式。
+        if (r.target instanceof Element && isInMarkedHitInert(r.target)) continue
+        if (!childListIsInert(r)) {
           hit = true
-          if (!(r.target instanceof Element && confinedToHitInert(r.target, style))) motion = true
+          if (!(r.target instanceof Element && confinedToHitInert(r.target, styleOf))) motion = true
         }
         continue
       }
@@ -397,10 +370,8 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (!(el instanceof Element) || name === null) continue
       // 343：标记的根里面的属性变化不报；根自己的属性、标记属性本身的增删照报（组件撤掉标记，就得重新当成可能命中的区域）。
       if (name !== HIT_INERT_ATTRIBUTE && isInsideMarkedHitInert(el)) continue
-      // 350：严格在一个 content-visibility: hidden 的里面：不渲染，改了也碰不到命中。根自己的框还在，照报。
-      if (name !== HIT_INERT_ATTRIBUTE && isInsideHiddenContent(el, style)) continue
       if (inertLeaves.has(el)) {
-        if (isHitInertLeaf(el, () => style(el))) continue // 327：还是 inert 叶子的类名、样式变化不改变命中
+        if (leafNow(el)) continue // 327：还是 inert 叶子的类名、样式变化不改变命中
         inertLeaves.delete(el)
       }
       if (isInertAttribute(name)) continue
@@ -413,7 +384,7 @@ export function startHoverWatch(target: HoverWatchTarget, doc: Document = docume
       if (isChurning(el, name)) churnFrame = frameIndex
       else {
         hit = true
-        if (!confinedToHitInert(el, style)) motion = true
+        if (!confinedToHitInert(el, styleOf)) motion = true
       }
     }
     if (hit) signal(motion)
