@@ -463,7 +463,9 @@ async function mapProfile(page: Page, profile: any): Promise<any> {
     const url = n.callFrame.url
     if (!/\/assets\/.*\.js$/.test(url) || maps.has(url)) continue
     const r = await page.request.get(`${url}.map`).catch(() => null)
-    maps.set(url, r && r.ok() ? new SourceMapConsumer(await r.json()) : null)
+    // 349：预览服务器对不存在的 .map 回的是 index.html（不是 JSON）：这时跳过映射，不挡住 trace 的过滤（验收只用 trace 的标记与上传，不用 CPU 映射）。
+    const json = r && r.ok() ? await r.json().catch(() => null) : null
+    maps.set(url, json ? new SourceMapConsumer(json) : null)
   }
   const short = (s: string | null) => (s ? s.replace(/\\/g, '/').replace(/^.*?node_modules\//, 'nm/').replace(/^.*?\bsrc\//, 'src/') : null)
   const nodes = profile.nodes.map((n: any) => {
