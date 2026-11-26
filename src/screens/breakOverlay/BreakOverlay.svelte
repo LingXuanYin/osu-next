@@ -71,10 +71,12 @@
   <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="M30 8 L72 50 L30 92" /></svg>
 {/snippet}
 
+<!-- 350：整层脱离文档流、自己与子件都是 pointer-events:none，标 data-hit-inert（343 的标记）：它的子树里增删与动画不读样式。 -->
 <div
   class="break-overlay"
   class:hidden={!visible}
   data-testid="break-overlay"
+  data-hit-inert
   data-visible={visible}
   data-fade-alpha={view.fadeAlpha.toFixed(4)}
   data-counter={view.counterValue}
@@ -125,6 +127,7 @@
   class="break-additive"
   class:hidden={!visible}
   data-testid="break-arrows-additive"
+  data-hit-inert
   style:--break-fade={view.fadeAlpha}
   aria-hidden="true"
 >
