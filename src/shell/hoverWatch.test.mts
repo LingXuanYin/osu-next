@@ -391,18 +391,13 @@ test('327：文字节点的增删只在父元素脱流 inert 时才不影响命�
   assert.deepEqual(reads, { parent: 1, leaf: 0 })
 })
 
-// 350：标记根的子树是组件自己的断言（343），不扫；根自己的样式照读（343：根自己的变化照报）。
-// 原先每次它的属性变化都要扫一遍直接子元素的 pointer-events；游玩过渡屏退场时那是整张过渡屏的读取。
-test('350：标记根的子树不扫，根自己的样式照读', () => {
+// 350：标记根自己就是组件的静态断言（脱离文档流、整棵不可点，见上文 343）：判断它是不是受限，不读它的样式、不扫它的子树。
+// 原先每次它的属性变化都要读它的 position 与整棵子树的 pointer-events；游玩过渡屏退场时那是一整棵过渡屏的读取。
+test('350：标记根自己算作受限：不读它的样式，也不扫它的子树', () => {
   const hud = new FakeNode('hud-root', { position: 'absolute', pointerEvents: 'none', marked: true })
   const child = hud.append(new FakeNode('child', { pointerEvents: 'none' }))
   const reads = new Map<FakeNode, number>()
   assert.equal(confinedToHitInert(hud as unknown as Element, countingStyleOf(reads)), true)
-  assert.ok((reads.get(hud) ?? 0) >= 1, '标记根自己的样式照读')
+  assert.equal(reads.get(hud) ?? 0, 0, '标记根自己的样式不读')
   assert.equal(reads.get(child) ?? 0, 0, '标记根的子树不扫')
-})
-
-test('350：标记根自己变成可点（pointer-events:auto）：不算受限，照报', () => {
-  const hud = new FakeNode('hud-root', { position: 'absolute', pointerEvents: 'auto', marked: true })
-  assert.equal(confinedToHitInert(hud as unknown as Element, countingStyleOf(new Map())), false)
 })
