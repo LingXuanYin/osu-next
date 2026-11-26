@@ -1031,7 +1031,7 @@
   </div>
 
   <MenuTipDisplay />
-  <!-- 348：常驻的非官方说明（左下一角）。排在按钮行之后，点得到链接；见组件头注释。 -->
+  <!-- 348：常驻的非官方说明（底边正中、提示卡正下方）。排在按钮行之后，点得到链接；见组件头注释。 -->
   <MenuUnofficialNotice />
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层

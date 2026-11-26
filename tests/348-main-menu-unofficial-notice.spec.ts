@@ -149,7 +149,19 @@ test('退场：说明跟着菜单淡出，与提示卡逐帧同步（不拖尾�
   await expect(page.getByTestId('menu-tip')).toBeVisible()
   await page.getByTestId('menu-logo').click()
   await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
-  await page.waitForTimeout(800) // 按钮展开（150 ms 延迟 + 300 ms 淡入）走完，退场前的状态稳定。
+  // 按钮展开（150 ms 延迟 + 300 ms 淡入）走完、退场前的状态稳定：等提示卡不透明度到 1，且说明的有效不透明度连续两次读数相同。
+  await expect.poll(() => page.evaluate(() => Number(getComputedStyle(document.querySelector<HTMLElement>('.mm-tip')!).opacity)), { timeout: 10000 }).toBe(1)
+  let prevRest = -1
+  await expect.poll(async () => {
+    const v = await page.evaluate(() => {
+      const n = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice"]')!
+      const b = document.querySelector<HTMLElement>('[data-testid="menu-unofficial-notice-body"]')
+      return Number(getComputedStyle(n).opacity) * (b ? Number(getComputedStyle(b).opacity) : 1)
+    })
+    const stable = v === prevRest
+    prevRest = v
+    return stable
+  }, { timeout: 10000, intervals: [100] }).toBe(true)
 
   // 说明的有效不透明度 = 外层 × 里层（里层是平时的半透明；没有里层就只看外层）。提示卡的不透明度是退场时整组底部元素的 alpha。
   const rest = await page.evaluate(() => {
@@ -219,8 +231,10 @@ for (const c of CASES) {
 
         const tip = await boxOf(page, 'menu-tip')
         const logo = await boxOf(page, 'menu-logo')
-        if (tip) expect(overlaps(box, tip), '说明不压提示卡').toBe(false)
-        if (logo) expect(overlaps(box, logo), '说明不压 logo').toBe(false)
+        expect(tip, '提示卡在').not.toBeNull()
+        expect(logo, 'logo 在').not.toBeNull()
+        expect(overlaps(box, tip!), '说明不压提示卡').toBe(false)
+        expect(overlaps(box, logo!), '说明不压 logo').toBe(false)
 
         expect(errors).toEqual([])
       })
