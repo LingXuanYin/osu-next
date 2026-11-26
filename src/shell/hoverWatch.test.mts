@@ -2,7 +2,7 @@
 // （MutationObserver / getAnimations 的接线只有浏览器里才有，由 `tests/274-cursor-hit-test-static-pointer.spec.ts` 守。）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, confinedToHitInert, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, hitReachOf, isInsideMarkedHitInert, memoStyleOf, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
+import { animationMovesHitArea, childListRecordIsInert, type ChildListCtx, confinedToHitInert, HIT_INERT_ATTRIBUTE, isHitInertLeaf, isInMarkedHitInert, isInsideHiddenContent, isInsideMarkedHitInert, memoStyleOf, styleChangeAffectsHit, tickHitInert, type StyleOf } from './hoverWatch.ts'
 
 test('每帧都在写的几何声明（血条宽度、变换、自定义属性）不算命中相关', () => {
   assert.equal(styleChangeAffectsHit('width: 40%', 'width: 41%'), false)
@@ -410,23 +410,16 @@ test('350：标记根自己变成可点（pointer-events:auto）：不算受限�
 })
 
 // 350：content-visibility: hidden 的里面不渲染（App 设置抽屉收起后用的就是这个，206）：严格的后代算在里面；根自己的框还在，不算（除非 includeSelf）。
-test('350：content-visibility: hidden 的里面不渲染：严格的后代 unrendered；根自己不算（includeSelf 时算）', () => {
-  const drawer = new FakeNode('drawer', { position: 'fixed', pointerEvents: 'auto', contentVisibility: 'hidden' })
+test('350：content-visibility: hidden 的里面不渲染：严格的后代算在里面，根自己不算（includeSelf 时算）', () => {
+  const drawer = new FakeNode('drawer', { position: 'fixed', contentVisibility: 'hidden' })
   const button = drawer.append(new FakeNode('button'))
   const label = button.append(new FakeNode('label'))
   const sty = countingStyleOf(new Map())
-  assert.equal(hitReachOf(label as unknown as Element, sty), 'unrendered')
-  assert.equal(hitReachOf(button as unknown as Element, sty), 'unrendered')
-  assert.equal(hitReachOf(drawer as unknown as Element, sty), 'open', '根自己的框还在：它自己的变化照报')
-  assert.equal(hitReachOf(drawer as unknown as Element, sty, undefined, true), 'unrendered', '子节点的增删：父元素隐藏时就不渲染')
-  assert.equal(hitReachOf(new FakeNode('shown') as unknown as Element, sty), 'open')
-})
-
-test('350：收起的根里面有一层脱离文档流但能被点到的，这一层不挡，它外面的收起根照样算不渲染', () => {
-  const drawer = new FakeNode('drawer', { position: 'fixed', pointerEvents: 'auto', contentVisibility: 'hidden' })
-  const popup = drawer.append(new FakeNode('popup', { position: 'absolute', pointerEvents: 'auto' }))
-  const item = popup.append(new FakeNode('item'))
-  assert.equal(hitReachOf(item as unknown as Element, countingStyleOf(new Map())), 'unrendered')
+  assert.equal(isInsideHiddenContent(label as unknown as Element, sty), true)
+  assert.equal(isInsideHiddenContent(button as unknown as Element, sty), true)
+  assert.equal(isInsideHiddenContent(drawer as unknown as Element, sty), false, '根自己的框还在：它自己的变化照报')
+  assert.equal(isInsideHiddenContent(drawer as unknown as Element, sty, true), true, '子节点的增删：父元素隐藏时就不渲染')
+  assert.equal(isInsideHiddenContent(new FakeNode('shown') as unknown as Element, sty), false)
 })
 
 // 350：一批记录共用的样式读取：同一个元素在一批里只读一次（同一帧里的变化不重复读同一个祖先）。
