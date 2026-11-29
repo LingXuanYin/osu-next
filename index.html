@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/suwebo/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>su!webo</title>
+    <style>
+      /* 265：启动等待期的加载圈（官方 `osu.Game/Screens/Loader.cs:75-84`：`LoadingSpinner(withBox: true, inverted: true)`，右下角、`Margin = 40`，
+       * 等待超过 200 ms 才出现，`Scheduler.AddDelayed(spinner.Show, 200)`）。外观照 `LoadingSpinner.cs`（值写在 .cs 里，可抄）：边长 60（`:53`），
+       * 白底 α0.7（inverted，`:68-73`），圆角 = 边长 / 4（`:164`），黑色的圈缩 0.6（`:86-94`），圈 3150 ms 一圈顺时针（`:41`、`:151`）；
+       * 整块每拍转 90°，InOutQuart，没有音轨时拍长 1000 ms（`:198-236`，同 `src/shell/LoadingSpinner.svelte`）。圈的字形与共享加载指示同一份自绘弧线。
+       * 出现：缩放 0.6 → 1 500 ms OutQuint，透明度 50 ms 到 0.01、再 500 ms OutQuint 到 1（`:174-190`）。消失由 `src/boot/bootSpinner.ts` 起。
+       * 长度是屏幕单位：脚本还没跑、`--s1` 还没写，这里按同一个公式 min(宽 / 1024, 高 / 768)（`design/screenUnits.ts`）直接算。
+       * 全部是 `opacity` / `scale` / `rotate` 的 CSS 动画，由合成器驱动：247 起片头之前主线程要同步链完游玩程序，脚本动画在这段里不走。
+       * 盒内的三角纹（`:74-83`）不画，同共享加载指示（43p 裁定 R9）。 */
+      #ow-boot-spinner {
+        --ow-bs-u: min(calc(100vw / 1024), calc(100vh / 768));
+        position: fixed;
+        right: calc(var(--ow-bs-u) * 40);
+        bottom: calc(var(--ow-bs-u) * 40);
+        z-index: 101;
+        width: calc(var(--ow-bs-u) * 60);
+        height: calc(var(--ow-bs-u) * 60);
+        pointer-events: none;
+        opacity: 0;
+        animation: ow-bs-fade 550ms linear 200ms both;
+      }
+      #ow-boot-spinner .ow-bs-box {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+        border-radius: 25%;
+        background: rgb(255 255 255 / 0.7);
+        scale: 0.6;
+        animation:
+          ow-bs-pop 500ms cubic-bezier(0.23, 1, 0.32, 1) 200ms both,
+          ow-bs-step 4000ms linear 200ms infinite;
+      }
+      #ow-boot-spinner svg {
+        width: 60%;
+        height: 60%;
+        fill: none;
+        stroke: #000;
+        stroke-width: 3;
+        stroke-linecap: round;
+        animation: ow-bs-spin 3150ms linear infinite;
+      }
+      @keyframes ow-bs-fade {
+        0% {
+          opacity: 0;
+        }
+        9.0909% {
+          opacity: 0.01;
+          animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+      @keyframes ow-bs-pop {
+        from {
+          scale: 0.6;
+        }
+        to {
+          scale: 1;
+        }
+      }
+      @keyframes ow-bs-step {
+        0% {
+          rotate: 0deg;
+          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+        }
+        25% {
+          rotate: 90deg;
+          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+        }
+        50% {
+          rotate: 180deg;
+          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+        }
+        75% {
+          rotate: 270deg;
+          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+        }
+        100% {
+          rotate: 360deg;
+        }
+      }
+      @keyframes ow-bs-spin {
+        to {
+          rotate: 360deg;
+        }
+      }
+    </style>
+    <script type="module" crossorigin src="/suwebo/assets/index-BpBTbB9w.js"></script>
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/Geometry-DVsJOWVy.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/canvasUtils-Is1eZkvl.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/init-DlKrJd1T.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/imageTexture-D6i1pkgD.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/RenderTargetSystem-COMKPe-J.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/getTextureBatchBindGroup-L7lQFLC0.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/CanvasRenderer-BTW85ec0.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/CanvasPool-KHHk5z_l.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/defaultFilter.vert-BXe3j1GM.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/BufferResource-CmekXvUI.js">
+    <link rel="modulepreload" crossorigin href="/suwebo/assets/WebGLRenderer-COVArWFq.js">
+    <link rel="stylesheet" crossorigin href="/suwebo/assets/index-Cjs4vk1w.css">
+  </head>
+  <body>
+    <!-- 140（126 交回）：片头 lazer logo 的环用 stroke-dasharray 画，浏览器 GPU 进程第一次画它要现编着色器（远端冷启动约 95 ms）。
+         这里在应用脚本加载之前就画一个同结构的环（同样的虚线与描边，240 px，描边色 = 页面底色，看不见），让那次编译落在加载阶段，
+         片头开场不再卡一帧。`main.ts` 在应用挂上、画过两帧之后摘掉它。 -->
+    <svg id="ow-shader-warmup" viewBox="0 0 960 960" aria-hidden="true" style="position: fixed; left: 0; top: 0; z-index: -1; width: 240px; height: 240px; pointer-events: none">
+      <g transform="rotate(-90 480 480)" fill="none" style="stroke: var(--surface-1, transparent)">
+        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="22" />
+        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="16" />
+      </g>
+    </svg>
+    <!-- 265：启动等待期的加载圈（样式与官方出处见 head 里的 `#ow-boot-spinner`）。应用挂上时由 `src/boot/bootSpinner.ts` 收掉。 -->
+    <div id="ow-boot-spinner" role="status" aria-label="Loading">
+      <div class="ow-bs-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /></svg></div>
+    </div>
+    <div id="app"></div>
+  </body>
+</html>
