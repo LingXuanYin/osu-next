@@ -81,30 +81,30 @@ const cases: readonly Case[] = [
   { t: 800, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to' } },
   { t: 899, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to' } },
 
-  // ---- [900, 1060)：官方第 208 行 "welcome to osu!"，三角层尚未出现 ----
-  { t: 900, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!' } },
-  { t: 1000, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!' } },
-  { t: 1059, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!' } },
+  // ---- [900, 1060)：官方第 208 行 "welcome to su!webo"，三角层尚未出现 ----
+  { t: 900, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo' } },
+  { t: 1000, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo' } },
+  { t: 1059, expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo' } },
 
   // ---- [1060, 1450)：官方第 213 行 triangles.FadeIn() ----
   {
     t: 1060,
-    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!', trianglesVisible: true },
+    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo', trianglesVisible: true },
   },
   {
     t: 1200,
-    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!', trianglesVisible: true },
+    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo', trianglesVisible: true },
   },
   {
     t: 1449,
-    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to osu!', trianglesVisible: true },
+    expected: { ...BEFORE_TEXT, welcomeText: 'welcome to su!webo', trianglesVisible: true },
   },
 
   // ---- [1450, 1650)：官方第 219/220 行欢迎文字与三角层淡出，第 218 行模式图标行淡入并缩到 0.8 ----
   {
     t: 1450,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -116,7 +116,7 @@ const cases: readonly Case[] = [
   {
     t: 1500,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -128,7 +128,7 @@ const cases: readonly Case[] = [
   {
     t: 1649,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -142,7 +142,7 @@ const cases: readonly Case[] = [
   {
     t: 1650,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -154,7 +154,7 @@ const cases: readonly Case[] = [
   {
     t: 1750,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -166,7 +166,7 @@ const cases: readonly Case[] = [
   {
     t: 1849,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -180,7 +180,7 @@ const cases: readonly Case[] = [
   {
     t: 1850,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -192,7 +192,7 @@ const cases: readonly Case[] = [
   {
     t: 2000,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -204,7 +204,7 @@ const cases: readonly Case[] = [
   {
     t: 2079,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: true,
@@ -218,7 +218,7 @@ const cases: readonly Case[] = [
   {
     t: 2080,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: false,
@@ -230,7 +230,7 @@ const cases: readonly Case[] = [
   {
     t: 2500,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: false,
@@ -242,7 +242,7 @@ const cases: readonly Case[] = [
   {
     t: 2999,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: false,
@@ -256,7 +256,7 @@ const cases: readonly Case[] = [
   {
     t: 3000,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: false,
@@ -268,7 +268,7 @@ const cases: readonly Case[] = [
   {
     t: 3500,
     expected: {
-      welcomeText: 'welcome to osu!',
+      welcomeText: 'welcome to su!webo',
       welcomeTextVisible: false,
       trianglesVisible: false,
       rulesetsVisible: false,

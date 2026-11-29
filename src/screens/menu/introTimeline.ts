@@ -48,7 +48,7 @@ export const INTRO_TOTAL_MS = INTRO_LOGO_2_MS
  * 欢迎文字的四段赋值（官方第 198/201/204/208 行的 `welcomeText.Text` 字面量），
  * 以及第 219 行 `welcomeText.FadeOut()` 之后「不再显示」的空态。
  */
-export type IntroWelcomeText = '' | 'wel' | 'welcome' | 'welcome to' | 'welcome to osu!'
+export type IntroWelcomeText = '' | 'wel' | 'welcome' | 'welcome to' | 'welcome to su!webo'
 
 export interface IntroFrame {
   /** 欢迎文字当前应显示的完整字符串（逐字对应官方 welcomeText.Text 在四个时间点的赋值）。 */
@@ -109,7 +109,8 @@ export function introFrameAt(elapsedMs: number): IntroFrame {
   else if (t < INTRO_TEXT_2_MS) welcomeText = 'wel'
   else if (t < INTRO_TEXT_3_MS) welcomeText = 'welcome'
   else if (t < INTRO_TEXT_4_MS) welcomeText = 'welcome to'
-  else welcomeText = 'welcome to osu!'
+  // 官方第 208 行是 "welcome to osu!"；本仓显示名是 su!webo（347），这里换成本仓的名字，其余时序照官方。
+  else welcomeText = 'welcome to su!webo'
 
   // 官方第 234 行 logo_1 的 `rulesets.FadeOut()`：模式图标行三级放大后，在 logo_1 时归零（已淡出）。
   let rulesetsScale: IntroFrame['rulesetsScale']
