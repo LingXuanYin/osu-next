@@ -1,53 +1,198 @@
-# su!webo
+<div align="center">
 
-在浏览器里运行的 osu!lazer 逻辑移植：把 [ppy/osu](https://github.com/ppy/osu)（MIT）的代码逻辑与算法
-搬到纯前端，四个模式（osu!standard / taiko / catch / mania）全部覆盖。
+<img src="docs/assets/hero-banner.svg" alt="su!webo — Unofficial osu!lazer browser port" width="100%" />
 
-- 纯前端静态站：`vite build` 的产物可以直接放到任何静态托管上，**没有后端、没有账号、没有联机**。
-- 谱面由你在本地导入 `.osz`；成绩、回放、皮肤、设置全部存在浏览器的 IndexedDB 里，不上传。
-- 判定窗口、难度计算、掉血、计分等数值照官方实现移植，并用 ppy 自己的测试向量核对；界面照官方的版式、
-  时序与缓动曲线重做，具体图形与素材自绘（官方 `osu-resources` 不是 MIT，本项目不使用）。
-- 技术栈：Svelte 5（runes）+ TypeScript + Vite，PixiJS 8（WebGL），Web Audio。
+<br />
+<br />
 
-> **非官方项目。** 本项目与 ppy Pty Ltd 无关，也没有得到它的认可。「osu!」是 ppy Pty Ltd 的商标。
+**English** · [简体中文](README.zh-CN.md)
 
-## 运行
+[![CI](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-ff66ab.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/Play%20Online-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
+[![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
-需要 Node.js（建议 24）。
+<br />
 
-```
+### **[▶ Play Online (suwebo.anti-entropy.link)](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/suwebo/)**
+
+*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) (`ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend.*
+
+</div>
+
+---
+
+> **Unofficial Project Disclaimer**
+> **su!webo** is an independent, unofficial project. It is **not** affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd. No official `osu-resources` assets (skins, sounds, or proprietary fonts) are used in this repository.
+
+## Overview
+
+**su!webo** ports the core game logic, rulesets, difficulty calculators, scoring, mods, replays, storyboards, and Argon-style UI mechanics of [osu!lazer](https://github.com/ppy/osu) to the modern web platform.
+
+- **100% Static Front-End:** `vite build` produces a self-contained static bundle deployable to any static host. **No backend, no user accounts, no multiplayer, and no telemetry.**
+- **Local-First & Private:** Import your own `.osz` beatmaps, `.osk` skins, and `.osr` replays directly in the browser. Everything stays locally in IndexedDB and is never uploaded.
+- **Three-Layer Parity:**
+  - **Numerical parity:** Hit windows, difficulty/star calculation, HP drain, scoring, and seeded RNG are ported from `ppy/osu` and verified against upstream test vectors.
+  - **Functional parity:** Full coverage of osu!standard, osu!taiko, osu!catch, and osu!mania, plus 35+ mods, custom mod settings, replays, storyboards, and background video.
+  - **Structural & motion parity:** UI layout, proportions, hierarchy, timing, and easing curves mirror osu!lazer, paired with 100% original procedural SVG textures, synthesized PCM hit sounds, and custom color palettes.
+
+---
+
+## Showcase
+
+<div align="center">
+  <img src="docs/assets/screenshots/song-select.png" alt="Song Select screen in su!webo" width="96%" />
+  <br />
+  <sub><em>Song Select — live star spectrum filtering, beatmap details, mod summary, and local ranking</em></sub>
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/gameplay-osu.png" alt="osu!standard gameplay" width="100%" /><br />
+      <sub><strong>osu!standard</strong> — circles, sliders, spinners &amp; Argon HUD</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/gameplay-taiko.png" alt="osu!taiko gameplay" width="100%" /><br />
+      <sub><strong>osu!taiko</strong> — don/kat notes, drum rolls &amp; swells</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/gameplay-catch.png" alt="osu!catch gameplay" width="100%" /><br />
+      <sub><strong>osu!catch</strong> — fruits, juice streams, hyperdashes &amp; catcher</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/gameplay-mania.png" alt="osu!mania gameplay" width="100%" /><br />
+      <sub><strong>osu!mania</strong> — 1K–10K columns, hold notes &amp; Argon lanes</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/mod-select.png" alt="Mod Select overlay" width="100%" /><br />
+      <sub><strong>Mod Select</strong> — 35+ mods, live star/BPM preview &amp; presets</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/main-menu.png" alt="Main Menu screen" width="100%" /><br />
+      <sub><strong>Main Menu</strong> — beat-synced interactive logo &amp; toolbar</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Features
+
+| Category | Highlights |
+| --- | --- |
+| **4 Rulesets** | Full gameplay & beatmap conversion for **osu!standard**, **osu!taiko**, **osu!catch**, and **osu!mania** (including `1K`–`10K` key conversion) |
+| **35+ Mods & Presets** | `EZ`, `NF`, `HT`, `DC`, `NR`, `HR`, `SD`, `PF`, `DT`, `NC`, `FI`, `HD`, `CO`, `FL`, `AC`, `DA`, `RD`, `MR`, `AL`, `SG`, `SW`, `DS`, `IN`, `CS`, `HO`, `1K–10K`, `AT`, `CN`, `RX`, `AP`, `SO`, `WU`, `WD`, `MU`, `AS`, `SY` — with customizable mod parameters, personal presets, and pitch-preserving time stretch |
+| **Upstream-Verified Engine** | Off-thread star rating & difficulty calculation, `PathApproximator` Bezier/Catmull/Circular-arc curves, beatmap stacking, exact `.NET` `System.Random` port for seeded mods, and unstable rate / hit-error meters |
+| **Skins, Storyboards & Replays** | Import `.osk` skins (or use the original procedural Argon-inspired default skin), full `.osb` & embedded storyboards, background video playback, local leaderboards, and `.osr` replay recording, playback, import, and export |
+| **Audio Engine** | Web Audio API sample/track mixer with audio offset, hitsound layering, rate adjustment, pitch-preserving Web Worker time stretch, and low-pass / ducking filters |
+| **Internationalization** | Built-in UI localization for **English**, **简体中文**, **日本語**, and **한국어** |
+
+---
+
+## Quick Start (Players)
+
+1. Open **[suwebo.anti-entropy.link](https://suwebo.anti-entropy.link)** (or the [GitHub Pages mirror](https://lingxuanyin.github.io/suwebo/)).
+2. Drag and drop any `.osz` beatmap archive (or `.osk` skin / `.osr` replay) into the window — or use the import dialog in Song Select / Settings.
+3. Pick a ruleset from the top toolbar, configure mods if desired, and click a difficulty to play.
+
+> **Tip:** All imported beatmaps, skins, scores, replays, and settings are stored locally in your browser's IndexedDB. Clearing site data in your browser will erase your local library.
+
+---
+
+## Local Development & Self-Hosting
+
+### Requirements
+
+- **Node.js 24+** (recommended)
+- Modern Chromium / WebGL-capable browser
+
+### Commands
+
+```bash
+# 1. Clone and install dependencies
+git clone https://github.com/LingXuanYin/suwebo.git
+cd suwebo
 npm ci
-npm run dev        # 开发服务器 http://localhost:5173
-npm run build      # 产物在 dist/
-npm run check      # 检查链：风格、类型、单元测试
+
+# 2. Start local dev server (http://localhost:5173)
+npm run dev
+
+# 3. Run full verification chain (style, types, floating promises, unit & tool tests)
+npm run check
+
+# 4. Build static production bundle (output in dist/)
+npm run build
+
+# 5. Build & verify subpath static bundle (output in dist-pages/)
+npm run build:pages
+node tools/check-pages-dist.mjs
 ```
 
-浏览器端到端测试与截图的入口在 [`tools/local/README.md`](tools/local/README.md)（每个会话用自己的槽位与端口，
-浏览器整机同一时刻只跑一个）。`npm run check` 不联网；要跑需要联网的用例，设置 `OW_NET_FIXTURES=1`。
+The `dist/` directory is a pure static site that can be hosted on Cloudflare Pages / Workers, GitHub Pages, Vercel, Netlify, or any static file server.
 
-## 授权
+### End-to-End Testing
 
-本项目的代码以 [MIT](LICENSE) 发布。移植自 ppy/osu、ppy/osu-framework、dotnet/runtime 的部分，
-以及打包进产物的依赖、字体、图标，各自的版权与授权文本见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+`npm run check` runs completely offline across **760+ unit test suites** (`src/**/*.test.mts`), TypeScript checks (`svelte-check`, `tsc`), and static invariants. To run optional network fixture tests, set `OW_NET_FIXTURES=1`.
 
-## 开发流程
+For the **390+ Playwright browser E2E specs** (`tests/`) and isolated screenshot tooling, see [`tools/local/README.md`](tools/local/README.md).
 
-范围、设计与任务拆分放在 `.scratch/rebuild/`：`spec.md` 是功能范围，`issues/NN-*.md` 是逐票的任务与验收。
-协作约定、参照实现的读法、素材版权边界与常用命令以 [`CLAUDE.md`](CLAUDE.md) 为准，动手前先读它。
+---
 
-## English summary
+## Tech Stack & Project Layout
 
-su!webo is a browser port of the osu!lazer game logic and algorithms (all four rulesets: standard, taiko,
-catch, mania). It is a static front-end only: no backend, no accounts, no multiplayer. You import `.osz`
-beatmaps locally; scores, replays, skins and settings live in IndexedDB and are never uploaded. Timing windows,
-difficulty calculation, health drain and scoring are ported from ppy/osu and checked against ppy's own test
-vectors; the UI follows the official layout, timing and easing, with original artwork (the official
-`osu-resources` assets are not MIT and are not used).
+- **UI Framework:** [Svelte 5](https://svelte.dev/) (runes) + TypeScript + [Vite](https://vite.dev/)
+- **2D / WebGL Rendering:** [PixiJS 8](https://pixijs.com/)
+- **Audio & Storage:** Web Audio API, Web Workers, IndexedDB (`idb-keyval`), `fflate` (ZIP), `lzma-js-simple-v2` (`.osr` replay codec)
 
-This is an unofficial project: it is not affiliated with or endorsed by ppy Pty Ltd, and "osu!" is a trademark of
-ppy Pty Ltd.
+```text
+src/
+├── audio/        # Web Audio engine, hitsounds, pitch-preserving time stretch, filters
+├── beatmap/      # .osu/.osz parser, slider path approximation, stacking, control points
+├── difficulty/   # 4-mode difficulty & star rating calculators + Web Worker + oracle tests
+├── engine/       # Audio clock, PixiJS lifecycle, backdrop & storyboard stage
+├── i18n/         # Localization (en, zh, ja, ko)
+├── modes/        # Ruleset logic & WebGL renderers (osu, taiko, catch, mania)
+├── mods/         # Mod catalogue, custom settings, presets, seeded RNG
+├── replay/       # .osr codec, replay recorder/player, Autoplay generators
+├── scores/       # Local score persistence & leaderboards
+├── scoring/      # ScoreProcessor, HP drain, ranks, unstable rate
+├── screens/      # Intro, Main Menu, Song Select, PlayerLoader, Gameplay, Results
+├── settings/     # Settings schema, persistence, and Settings overlay
+├── shell/        # Toolbar, notifications, jukebox, overlays, icons
+├── skin/         # .osk loader + original procedural SVG & synthesized PCM default skin
+├── storage/      # IndexedDB library & import flows
+└── storyboard/   # .osb / embedded storyboard parser & evaluator
+```
 
-Run it with `npm ci`, `npm run dev` (dev server on port 5173), `npm run check`. End-to-end test tooling is described
-in [`tools/local/README.md`](tools/local/README.md). Code is MIT-licensed ([LICENSE](LICENSE)); third-party notices
-are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Development is organised around
-tickets and a spec under `.scratch/rebuild/`; `CLAUDE.md` is the source of truth for project conventions.
+Additional technical references:
+- [`docs/ALGORITHMS.md`](docs/ALGORITHMS.md) — Ruleset, difficulty, scoring, and timing algorithm notes
+- [`docs/FORMATS.md`](docs/FORMATS.md) — `.osu`, `.osz`, `.osb`, `.osr`, and `.osk` format notes
+- [`CLAUDE.md`](CLAUDE.md) — Project conventions, reference-tree workflow, and engineering invariants
+
+---
+
+## Contributing
+
+Contributions, bug reports, and parity discrepancy reports are welcome! Please read:
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, parity workflow, and hard asset/license boundaries
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Community standards
+- [`SECURITY.md`](SECURITY.md) — Security model and vulnerability reporting
+
+---
+
+## License & Attribution
+
+This project's source code is licensed under the **[MIT License](LICENSE)**.
+
+- Portions of the game logic and algorithms are ported from [ppy/osu](https://github.com/ppy/osu) (MIT), [ppy/osu-framework](https://github.com/ppy/osu-framework) (MIT), and [dotnet/runtime](https://github.com/dotnet/runtime) (MIT).
+- Full upstream notices, bundled runtime dependency licenses, bundled font licenses (SIL OFL 1.1), and icon attributions (CC BY 4.0) are documented in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- **Asset boundary:** Official `osu-resources` assets are **not** MIT-licensed and are **never** included. Default skin textures are procedurally generated pure-ASCII SVG data URIs and default hit sounds are synthesized PCM WAV.

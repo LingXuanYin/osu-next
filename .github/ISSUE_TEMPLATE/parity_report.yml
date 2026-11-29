@@ -1,0 +1,49 @@
+name: Parity Discrepancy
+description: Report a gameplay, numerical, mod, timing, or UI/motion difference compared to osu!lazer (ppy/osu).
+title: "[Parity]: "
+labels: ["parity", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        su!webo targets functional, numerical, and structural/motion parity with upstream [ppy/osu](https://github.com/ppy/osu) (while keeping original textures, hit sounds, and color palettes).
+  - type: dropdown
+    id: category
+    attributes:
+      label: Parity category
+      options:
+        - Timing / Hit windows / Judgement
+        - Difficulty / Star rating calculation
+        - Scoring / HP drain / Ranking
+        - Mods / Conversion / Custom settings
+        - UI layout / Motion / Easing
+        - Audio / Skins / Replays / Storyboard
+    validations:
+      required: true
+  - type: dropdown
+    id: ruleset
+    attributes:
+      label: Ruleset
+      options:
+        - All / Shared
+        - osu!standard
+        - osu!taiko
+        - osu!catch
+        - osu!mania
+    validations:
+      required: true
+  - type: textarea
+    id: official
+    attributes:
+      label: Official osu!lazer (ppy/osu) behavior
+      description: Describe how osu!lazer behaves. If known, cite the exact file and line in ppy/osu or ppy/osu-framework.
+      placeholder: "e.g., osu.Game.Rulesets.Osu/Difficulty/Skills/Aim.cs:123"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Current su!webo behavior
+      description: Describe how su!webo differs (include values, screenshots, or minimal synthetic test cases if possible).
+    validations:
+      required: true

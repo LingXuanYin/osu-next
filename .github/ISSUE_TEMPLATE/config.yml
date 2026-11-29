@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Play su!webo Online
+    url: https://suwebo.anti-entropy.link
+    about: Try the latest deployed build directly in your browser (GitHub Pages mirror at lingxuanyin.github.io/suwebo).
+  - name: Discussions & Questions
+    url: https://github.com/LingXuanYin/suwebo/discussions
+    about: Ask questions, share feedback, or discuss ideas with the community.
+  - name: Security Vulnerability Report
+    url: https://github.com/LingXuanYin/suwebo/security/advisories/new
+    about: Privately report a security vulnerability instead of opening a public issue.

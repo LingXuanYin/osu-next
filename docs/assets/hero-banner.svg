@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="su!webo — Browser-native osu!lazer port">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#13101c" />
+      <stop offset="52%" stop-color="#1b152a" />
+      <stop offset="100%" stop-color="#111722" />
+    </linearGradient>
+    <radialGradient id="glow-pink" cx="22%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#ff66ab" stop-opacity="0.28" />
+      <stop offset="60%" stop-color="#cc5289" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#13101c" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow-teal" cx="85%" cy="22%" r="38%">
+      <stop offset="0%" stop-color="#36cbe2" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#111722" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="emblem-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff66ab" />
+      <stop offset="100%" stop-color="#cc5289" />
+    </linearGradient>
+    <linearGradient id="accent-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff66ab" />
+      <stop offset="35%" stop-color="#b152e0" />
+      <stop offset="70%" stop-color="#36cbe2" />
+      <stop offset="100%" stop-color="#25d0b4" />
+    </linearGradient>
+    <clipPath id="card-clip">
+      <rect width="1200" height="320" rx="20" />
+    </clipPath>
+    <clipPath id="emblem-clip">
+      <circle cx="206" cy="160" r="76" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <!-- Base dark canvas -->
+    <rect width="1200" height="320" fill="url(#bg)" />
+    <rect width="1200" height="320" fill="url(#glow-pink)" />
+    <rect width="1200" height="320" fill="url(#glow-teal)" />
+
+    <!-- Subtle Argon geometric triangle field -->
+    <g fill="#ffffff" fill-opacity="0.032">
+      <polygon points="40,320 130,150 220,320" />
+      <polygon points="150,320 215,198 280,320" />
+      <polygon points="620,320 710,156 800,320" />
+      <polygon points="780,320 845,204 910,320" />
+      <polygon points="940,320 1055,112 1170,320" />
+      <polygon points="1035,320 1110,182 1185,320" />
+    </g>
+    <g fill="#ff66ab" fill-opacity="0.045">
+      <polygon points="860,320 935,180 1010,320" />
+      <polygon points="260,320 318,214 376,320" />
+    </g>
+    <g fill="#36cbe2" fill-opacity="0.04">
+      <polygon points="1070,130 1125,28 1180,130" />
+      <polygon points="480,320 532,226 584,320" />
+    </g>
+
+    <!-- Subtle top accent bar -->
+    <rect x="0" y="0" width="1200" height="3.5" fill="url(#accent-bar)" opacity="0.9" />
+
+    <!-- Subtle rhythm visualizer rings around emblem -->
+    <circle cx="206" cy="160" r="112" fill="none" stroke="#ff66ab" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="10 8" />
+    <circle cx="206" cy="160" r="94" fill="none" stroke="#ffffff" stroke-opacity="0.11" stroke-width="1.5" />
+
+    <!-- Emblem (echoing public/favicon.svg) -->
+    <circle cx="206" cy="160" r="76" fill="url(#emblem-fill)" />
+    <g clip-path="url(#emblem-clip)" fill="#ffffff" fill-opacity="0.22">
+      <polygon points="146,195 176,136 206,195" />
+      <polygon points="196,219 226,160 256,219" />
+      <polygon points="220,146 240,106 260,146" />
+    </g>
+    <circle cx="206" cy="160" r="75" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" />
+    <circle cx="206" cy="160" r="31.5" fill="none" stroke="#ffffff" stroke-width="19" />
+
+    <!-- Title & Tagline -->
+    <text x="348" y="138" fill="#ffffff" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="70" font-weight="700" letter-spacing="-1.5">
+      su<tspan fill="#ff7ab8">!</tspan>webo
+    </text>
+
+    <text x="351" y="182" fill="#d3cce2" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="400" letter-spacing="0.1">
+      Unofficial osu!lazer browser port — pure static front-end, zero backend
+    </text>
+
+    <!-- 4 Ruleset Pills -->
+    <g transform="translate(351, 212)" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="600">
+      <!-- osu!standard -->
+      <rect x="0" y="0" width="144" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ff66ab" stroke-opacity="0.45" stroke-width="1" />
+      <circle cx="20" cy="17" r="5" fill="none" stroke="#ff66ab" stroke-width="2.5" />
+      <text x="34" y="22" fill="#f7eef3">osu!standard</text>
+
+      <!-- osu!taiko -->
+      <rect x="156" y="0" width="118" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#f58147" stroke-opacity="0.45" stroke-width="1" />
+      <circle cx="176" cy="17" r="5" fill="#f58147" />
+      <text x="190" y="22" fill="#f7eef3">osu!taiko</text>
+
+      <!-- osu!catch -->
+      <rect x="286" y="0" width="120" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#25d0b4" stroke-opacity="0.45" stroke-width="1" />
+      <circle cx="306" cy="17" r="5" fill="#25d0b4" />
+      <text x="320" y="22" fill="#f7eef3">osu!catch</text>
+
+      <!-- osu!mania -->
+      <rect x="418" y="0" width="124" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#b152e0" stroke-opacity="0.45" stroke-width="1" />
+      <rect x="434" y="11" width="4" height="12" rx="1.5" fill="#b152e0" />
+      <rect x="440" y="14" width="4" height="9" rx="1.5" fill="#36cbe2" />
+      <text x="454" y="22" fill="#f7eef3">osu!mania</text>
+    </g>
+
+    <!-- Right-side minimal tech metadata -->
+    <g transform="translate(1152, 274)" text-anchor="end" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#9a91b0">
+      <text x="0" y="0">Svelte 5 · TypeScript · PixiJS 8 · Web Audio · MIT</text>
+    </g>
+  </g>
+
+  <!-- Crisp outer border -->
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="19.5" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5" />
+</svg>

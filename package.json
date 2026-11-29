@@ -2,7 +2,31 @@
   "name": "suwebo",
   "private": true,
   "version": "0.0.0",
+  "description": "Unofficial browser port of osu!lazer (ppy/osu, MIT) covering all four rulesets as a static front-end.",
   "license": "MIT",
+  "homepage": "https://suwebo.anti-entropy.link",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LingXuanYin/suwebo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LingXuanYin/suwebo/issues"
+  },
+  "keywords": [
+    "osu",
+    "osu-lazer",
+    "rhythm-game",
+    "svelte",
+    "typescript",
+    "pixijs",
+    "webgl",
+    "web-audio",
+    "static-site",
+    "browser-game"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

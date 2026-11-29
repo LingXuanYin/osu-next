@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an osu!lazer feature or enhancement within su!webo's static front-end scope.
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please note that **su!webo is intentionally static-only** (no backend, no accounts, no multiplayer, and no copyrighted community beatmap hosting). Requests aligned with osu!lazer single-player client features are welcome!
+  - type: textarea
+    id: problem
+    attributes:
+      label: Feature description
+      description: What capability or improvement would you like to see?
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference in osu!lazer (optional)
+      description: Does osu!lazer have this feature? Link or describe the upstream behavior if applicable.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add mockups, use cases, or implementation ideas.
