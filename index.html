@@ -1,10 +1,72 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>su!webo</title>
+    <meta name="application-name" content="su!webo" />
+    <meta
+      name="description"
+      content="su!webo is an unofficial, pure client-side browser port of osu!lazer (MIT) — all 4 rulesets (standard, taiko, catch, mania), 35+ mods, .osz/.osk/.osr import, and zero backend."
+    />
+    <meta
+      name="keywords"
+      content="su!webo, suwebo, osu, osu!lazer, osu web, browser rhythm game, osu!standard, osu!taiko, osu!catch, osu!mania, open source rhythm game"
+    />
+    <meta name="theme-color" content="#ff66ab" />
+    <link rel="canonical" href="https://suwebo.anti-entropy.link/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="su!webo" />
+    <meta property="og:title" content="su!webo — Unofficial osu!lazer in Your Browser" />
+    <meta
+      property="og:description"
+      content="Play an unofficial, pure client-side browser port of osu!lazer — all 4 rulesets, 35+ mods, drag-and-drop .osz/.osk/.osr, zero backend. MIT open source."
+    />
+    <meta property="og:url" content="https://suwebo.anti-entropy.link/" />
+    <meta property="og:image" content="https://suwebo.anti-entropy.link/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="su!webo — Unofficial osu!lazer browser port with all 4 rulesets, 35+ mods, and zero backend" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="su!webo — Unofficial osu!lazer in Your Browser" />
+    <meta
+      name="twitter:description"
+      content="Unofficial, pure client-side browser port of osu!lazer (MIT). All 4 rulesets, 35+ mods, .osz/.osk/.osr import, zero backend. Desktop browsers."
+    />
+    <meta name="twitter:image" content="https://suwebo.anti-entropy.link/og-image.png" />
+    <meta name="twitter:image:alt" content="su!webo — Unofficial osu!lazer browser port preview" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": ["VideoGame", "WebApplication"],
+        "name": "su!webo",
+        "alternateName": "suwebo",
+        "description": "An unofficial, pure client-side browser port of osu!lazer supporting all 4 rulesets (osu!standard, osu!taiko, osu!catch, osu!mania), 35+ mods, and local .osz/.osk/.osr import with zero backend.",
+        "url": "https://suwebo.anti-entropy.link/",
+        "image": "https://suwebo.anti-entropy.link/og-image.png",
+        "applicationCategory": "GameApplication",
+        "genre": "Rhythm game",
+        "playMode": "SinglePlayer",
+        "operatingSystem": "Any (Desktop Web Browser)",
+        "browserRequirements": "Requires WebGL and Web Audio API",
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/licenses/MIT",
+        "codeRepository": "https://github.com/LingXuanYin/suwebo",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
     <style>
       /* 265：启动等待期的加载圈（官方 `osu.Game/Screens/Loader.cs:75-84`：`LoadingSpinner(withBox: true, inverted: true)`，右下角、`Margin = 40`，
        * 等待超过 200 ms 才出现，`Scheduler.AddDelayed(spinner.Show, 200)`）。外观照 `LoadingSpinner.cs`（值写在 .cs 里，可抄）：边长 60（`:53`），
