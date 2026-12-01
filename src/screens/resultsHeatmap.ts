@@ -146,3 +146,60 @@ export function extractHeatmapSourcePoints(hitEvents: readonly HitEvent[]): Heat
   }
   return points
 }
+
+// ---------------------------------------------------------------------------------------------
+// 底盘的几何：深色内圆 + 白描边、±45° 辅线、箭头、Overshoot / Undershoot 文字。
+// 逐项取自官方 `AccuracyHeatmap.cs:65-171`（`load()` 里的第一个 Container）；图的边长取官方 `Height = 250`（`OsuRuleset.cs:349`）。
+// 画在一个 `viewBox` 为 `0 0 250 250` 的 SVG 里，由 `Results.svelte` 渲染；下面只给数，不画。
+// ---------------------------------------------------------------------------------------------
+
+/** 官方图高（`OsuRuleset.cs:349` 的 `Height = 250`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）。 */
+export const HEATMAP_BOX = 250
+/** 官方 `line_thickness`（`:47`）：内圆描边与辅线、箭头的粗细。 */
+export const HEATMAP_LINE_THICKNESS = 2
+/** 官方 `line_extension`（`:63`）：辅线比内圆长出的部分（占图边长的比例）。 */
+const LINE_EXTENSION = 0.2
+/** 内圆深色（`:90` 的 `#202624`，写在 `.cs` 里的常量，可抄）。 */
+export const HEATMAP_DISC_FILL = '#202624'
+/** 官方斜线容器的内边距（`:96` 的 `MarginPadding(1)`）。 */
+const ROTATED_PADDING = 1
+/** 官方箭头臂的长度（`:153`、`:164` 的 `Height = 10`）。 */
+const ARROW_ARM_LENGTH = 10
+/** 官方文字字号（`:126`、`:137` 的 `OsuFont.GetFont(size: 12)`）与文字的内边距（`:129`、`:141`）。 */
+export const HEATMAP_LABEL_FONT_SIZE = 12
+export const HEATMAP_LABEL_PADDING = 2
+
+export interface HeatmapGuideGeometry {
+  /** 图的中心（SVG 用户单位，原点在左上）。 */
+  readonly centre: number
+  /** 内圆半径：`size × inner_portion / 2`（`:83`）。 */
+  readonly discRadius: number
+  /** 辅线的半长：内边距 1 之后的容器边长 × `(0.8 + 0.2)`，再取一半（`:110`、`:121`）。 */
+  readonly lineHalfLength: number
+  /** 旋转容器的转角（度，顺时针为正）：`rotation = 45`（`:39`）；一条线再转 `-90`（`:112`），所以两条线是 `/` 与 `\`。 */
+  readonly rotationDeg: number
+  /** 箭头尖在旋转坐标系里的 y（负值朝上）：`-(0.8 + 0.2) / 2 × 容器边长`（`:150`、`:161`）；它在屏幕上落在右上。 */
+  readonly arrowTipY: number
+  readonly arrowArmLength: number
+  /** 两个文字在屏幕上的锚点（`Overshoot` 在右上、`Undershoot` 在左下，文字不旋转：`-rotation` 抵消容器的转角）。 */
+  readonly overshootAnchor: Point2D
+  readonly undershootAnchor: Point2D
+}
+
+export function heatmapGuideGeometry(size: number = HEATMAP_BOX): HeatmapGuideGeometry {
+  const centre = size / 2
+  const container = size - ROTATED_PADDING * 2
+  const half = (container * (INNER_PORTION + LINE_EXTENSION)) / 2
+  const diagonal = Math.SQRT1_2
+  return {
+    centre,
+    discRadius: (size * INNER_PORTION) / 2,
+    lineHalfLength: half,
+    rotationDeg: ROTATION_DEG,
+    arrowTipY: -half,
+    arrowArmLength: ARROW_ARM_LENGTH,
+    // 旋转坐标系里的 (0, ∓half) 经顺时针 45° 转到屏幕：(± half·sin45, ∓ half·cos45)。
+    overshootAnchor: { x: centre + half * diagonal, y: centre - half * diagonal },
+    undershootAnchor: { x: centre - half * diagonal, y: centre + half * diagonal },
+  }
+}

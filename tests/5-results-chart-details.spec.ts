@@ -1,0 +1,494 @@
+// 5 号票（原仓内工单 336）：结算页统计图补齐官方的细节。三处，每处的官方出处（pinned-b11b274d）：
+//   · 直方图轴行：`HitEventTimingDistributionGraph.cs:140-156`（轴行高 `StatisticItem.FONT_SIZE` = 13，`StatisticItem.cs:18`）、`:162-204`（标签）；
+//     所以 250u 的图里柱子区是 237u。
+//   · 热力图底盘：`osu.Game.Rulesets.Osu/Statistics/AccuracyHeatmap.cs:65-171`（深色内圆 + 白描边、±45° 辅线、Overshoot / Undershoot）。
+//   · 统计项目的分层：`StatisticItemContainer.cs:28`、`:50-62`（外 Padding 5、内 Padding 5，标题与内容同层，内容 `Top = 45`）。
+// 单位是结算页所在的屏幕层 `--u`。谱面沿用 323 的自造短谱，靠选歌页 Ctrl+Enter 的 autoplay 打满；
+// 真实演奏的偏差分布与 × 脱靶点由视觉循环看（`tests/helpers` 里没有能稳定造出脱靶区命中的夹具：圈内点击最大归一化距离恰为 1，落不到 0.8 的内圆之外）。
+import { test, expect, type Page } from '@playwright/test'
+import { gotoSongSelect } from './helpers/navigation'
+import { collectPageErrors } from './helpers/pageErrors'
+import { installTrackTimeCapture } from './helpers/trackTime'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
+import { decodePng } from './helpers/pngTools'
+import { playCirclesPreciselyUntilTimedIn, type PreciseActionTarget } from './helpers/gameplayReady'
+import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
+import { HEATMAP_GRID_SIZE, isHeatmapCellInHitZone } from '../src/screens/resultsHeatmap.ts'
+
+type Mode = 'osu' | 'mania'
+
+const MODE_CODE: Record<Mode, number> = { osu: 0, mania: 3 }
+const NOTE_TIMES_MS = [3000, 3400, 3800, 4200, 4600, 5000, 5400, 5800] as const
+
+function noteLine(mode: Mode, i: number, t: number): string {
+  if (mode === 'mania') return `${64 + 128 * (i % 4)},192,${t},1,0,0:0:0:0:`
+  return `${i % 2 === 0 ? 120 : 392},${i % 3 === 0 ? 120 : 264},${t},1,0,0:0:0:0:`
+}
+
+function mapOsz(mode: Mode, setId: number): Buffer {
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'AudioFilename: audio.wav',
+    `Mode: ${MODE_CODE[mode]}`,
+    'StackLeniency: 0',
+    '',
+    '[Metadata]',
+    `Title:5 ${mode}`,
+    `TitleUnicode:5 ${mode}`,
+    'Artist:5',
+    'ArtistUnicode:5',
+    'Creator:5',
+    'Version:Fixture',
+    'Tags:',
+    'BeatmapID:0',
+    `BeatmapSetID:${setId}`,
+    '',
+    '[Difficulty]',
+    'HPDrainRate:0',
+    'CircleSize:4',
+    'OverallDifficulty:5',
+    'ApproachRate:9',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,1,0,100,1,0',
+    '',
+    '[HitObjects]',
+    ...NOTE_TIMES_MS.map((t, i) => noteLine(mode, i, t)),
+    '',
+  ].join('\n')
+  return buildOsz22h4(`5-${mode}`, text, 7000)
+}
+
+async function autoplayToResults(page: Page, mode: Mode, setId: number): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: `5-${mode}.osz`, mimeType: 'application/octet-stream', buffer: mapOsz(mode, setId) })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await page.keyboard.press('Control+Enter')
+  await parkPointerOffLoaderColumn(page)
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 120_000 })
+}
+
+async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+}
+
+async function openStatistics(page: Page): Promise<void> {
+  await page.getByTestId('results-card').click()
+  await expect(page.getByTestId('results-statistics')).toBeVisible()
+  await page.evaluate(async () => {
+    const els = [document.querySelector('main'), document.querySelector('[data-testid="results-card"]'), document.querySelector('[data-testid="results-statistics"]')]
+    const done = Promise.all(els.flatMap((el) => (el instanceof HTMLElement ? el.getAnimations().map((a) => a.finished.catch(() => undefined)) : [])))
+    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 3000))])
+  })
+  await nextFrames(page)
+}
+
+interface AxisReading {
+  u: number
+  axisHeight: number
+  axisLeft: number
+  axisWidth: number
+  barsHeight: number
+  histogramHeight: number
+  histogramPaddingLeft: number
+  histogramLeft: number
+  labels: { text: string; centreX: number; opacity: number }[]
+}
+
+async function readAxis(page: Page): Promise<AxisReading> {
+  return page.evaluate((): AxisReading => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    const hist = document.querySelector<HTMLElement>('[data-testid="results-histogram"]')!
+    const axis = document.querySelector<HTMLElement>('[data-testid="results-histogram-axis"]')!
+    const bars = hist.querySelector<HTMLElement>('.histogram-bars')!
+    const a = axis.getBoundingClientRect()
+    return {
+      u,
+      axisHeight: a.height,
+      axisLeft: a.left,
+      axisWidth: a.width,
+      barsHeight: bars.getBoundingClientRect().height,
+      histogramHeight: hist.getBoundingClientRect().height,
+      histogramPaddingLeft: parseFloat(getComputedStyle(hist).paddingLeft),
+      histogramLeft: hist.getBoundingClientRect().left,
+      labels: Array.from(axis.querySelectorAll<HTMLElement>('.histogram-axis-label')).map((el) => {
+        const r = el.getBoundingClientRect()
+        return { text: el.textContent ?? '', centreX: r.left + r.width / 2, opacity: parseFloat(getComputedStyle(el).opacity) }
+      }),
+    }
+  })
+}
+
+async function expectAxis(page: Page, mode: Mode): Promise<void> {
+  const g = await readAxis(page)
+  const u = g.u
+  // 轴行高 13u（`:153`），柱子区 = 250 − 13 = 237u，整个图仍是 250u（323）。
+  expect(Math.abs(g.axisHeight - 13 * u), `${mode}：轴行应为 13u = ${(13 * u).toFixed(2)}px，实际 ${g.axisHeight}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.barsHeight - 237 * u), `${mode}：柱子区应为 237u = ${(237 * u).toFixed(2)}px，实际 ${g.barsHeight}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.histogramHeight - 250 * u), `${mode}：整个图应为 250u，实际 ${g.histogramHeight}px`).toBeLessThanOrEqual(0.5)
+  // 左右各 5 的内边距（`:133`）。
+  expect(Math.abs(g.histogramPaddingLeft - 5 * u)).toBeLessThanOrEqual(0.5)
+
+  // 自造短谱的最大偏差远小于 50 ms，binSize = 1 → 标签是 ±10…±50（`:164-166`、`:189`、`:200`）。
+  expect(g.labels.map((l) => l.text)).toEqual(['0', '-10', '+10', '-20', '+20', '-30', '+30', '-40', '+40', '-50', '+50'])
+  // 每个标签以自己的正中为锚点，落在轴宽的 0.5 ± 位置 / 2 处（`:187`、`:198`），alpha = 1 − 位置 × 0.8（`:180`）。
+  for (let i = 1; i <= 5; i++) {
+    const position = i / 5
+    const minus = g.labels[2 * i - 1]!
+    const plus = g.labels[2 * i]!
+    expect(Math.abs(minus.centreX - (g.axisLeft + g.axisWidth * (0.5 - position / 2))), minus.text).toBeLessThanOrEqual(1)
+    expect(Math.abs(plus.centreX - (g.axisLeft + g.axisWidth * (0.5 + position / 2))), plus.text).toBeLessThanOrEqual(1)
+    expect(Math.abs(minus.opacity - (1 - position * 0.8)), minus.text).toBeLessThanOrEqual(0.01)
+    expect(Math.abs(plus.opacity - (1 - position * 0.8)), plus.text).toBeLessThanOrEqual(0.01)
+  }
+  expect(Math.abs(g.labels[0]!.centreX - (g.axisLeft + g.axisWidth / 2))).toBeLessThanOrEqual(1)
+}
+
+async function expectItemLayering(page: Page): Promise<void> {
+  const g = await page.evaluate(() => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    return {
+      u,
+      items: Array.from(document.querySelectorAll<HTMLElement>('.stat-item')).map((el) => {
+        const content = el.querySelector<HTMLElement>('.stat-item-content')!
+        const header = el.querySelector<HTMLElement>('.stat-item-header')!
+        const title = el.querySelector<HTMLElement>('.stat-item-title')!
+        const box = el.getBoundingClientRect()
+        // 图表项（直方图、热力图）量图本身；其余项（数值表、提示）量内容层顶加它的上内距。
+        const chart = el.querySelector<HTMLElement>('[data-testid="results-histogram"], [data-testid="results-heatmap"]')
+        const contentTop = content.getBoundingClientRect().top + parseFloat(getComputedStyle(content).paddingTop)
+        return {
+          testid: el.dataset.testid ?? '',
+          graphTop: (chart ? chart.getBoundingClientRect().top : contentTop) - box.top,
+          headerTop: header.getBoundingClientRect().top - box.top,
+          headerWidth: header.getBoundingClientRect().width,
+          titleWidth: title.getBoundingClientRect().width,
+          boxWidth: box.width,
+        }
+      }),
+    }
+  })
+  expect(g.items.length).toBeGreaterThan(0)
+  for (const it of g.items) {
+    // 内层 Padding 5 + 内容 Top 45 = 50u（`StatisticItemContainer.cs:50`、`:60`）；官方外层 Padding 5 在本仓是 `.stat-item` 的 margin，
+    // 所以从项目外沿算是 55u。标题与内容同层，不把内容往下推（旧版 101u）。
+    expect(Math.abs(it.graphTop - 50 * g.u), `${it.testid}：内容顶应离项目框顶 50u = ${(50 * g.u).toFixed(2)}px，实际 ${it.graphTop}px`).toBeLessThanOrEqual(0.5)
+    // 标题在内层 Padding 5 + Margin Top 5 = 10u 处（`StatisticItemHeader.cs:46`）。
+    expect(Math.abs(it.headerTop - 10 * g.u), `${it.testid}：标题块顶应离项目框顶 10u`).toBeLessThanOrEqual(0.5)
+    // 下划线宽 = 标题文字宽（`:58`，`RelativeSizeAxes = X` 在 `AutoSizeAxes = Both` 的容器里），不铺满项目。
+    expect(Math.abs(it.headerWidth - it.titleWidth), `${it.testid}：标题块宽应等于文字宽`).toBeLessThanOrEqual(0.5)
+    expect(it.headerWidth).toBeLessThan(it.boxWidth / 2)
+  }
+}
+
+interface HeatmapReading {
+  u: number
+  box: { left: number; top: number; width: number; height: number }
+  cellsGridBox: { left: number; top: number; width: number; height: number }
+  discOutline: { left: number; top: number; width: number; height: number }
+  over: { text: string; left: number; bottom: number }
+  under: { text: string; right: number; top: number }
+  overFont: number
+}
+
+async function readHeatmap(page: Page): Promise<HeatmapReading> {
+  return page.evaluate((): HeatmapReading => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    const rect = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, width: r.width, height: r.height }
+    }
+    const heat = document.querySelector<HTMLElement>('[data-testid="results-heatmap"]')!
+    const texts = Array.from(heat.querySelectorAll<SVGTextElement>('text'))
+    const over = texts.find((t) => t.textContent === 'Overshoot')!
+    const under = texts.find((t) => t.textContent === 'Undershoot')!
+    const ob = over.getBoundingClientRect()
+    const ub = under.getBoundingClientRect()
+    return {
+      u,
+      box: rect(heat),
+      cellsGridBox: rect(heat.querySelector('.heatmap-grid')!),
+      discOutline: rect(heat.querySelector('[data-testid="results-heatmap-disc-outline"]')!),
+      over: { text: over.textContent ?? '', left: ob.left, bottom: ob.bottom },
+      under: { text: under.textContent ?? '', right: ub.right, top: ub.top },
+      overFont: parseFloat(getComputedStyle(over).fontSize),
+    }
+  })
+}
+
+type Rgb = [number, number, number]
+
+/** 截热力图所在区域，返回按「官方 250 单位」取点的函数：点周围 3×3 像素里每个通道的最大值与正中像素。 */
+async function heatmapPixels(page: Page, box: HeatmapReading['box']): Promise<(ux: number, uy: number) => { centre: Rgb; max: Rgb }> {
+  const x0 = Math.floor(box.left) - 40
+  const y0 = Math.floor(box.top) - 40
+  const png = decodePng(await page.screenshot({ clip: { x: x0, y: y0, width: Math.ceil(box.width) + 80, height: Math.ceil(box.height) + 80 } }))
+  const s = box.width / 250
+  return (ux, uy) => {
+    const px = Math.round(box.left - x0 + ux * s)
+    const py = Math.round(box.top - y0 + uy * s)
+    const centre = png.getPixel(px, py).slice(0, 3) as Rgb
+    const max: Rgb = [0, 0, 0]
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const p = png.getPixel(px + dx, py + dy)
+        for (let c = 0; c < 3; c++) max[c] = Math.max(max[c]!, p[c]!)
+      }
+    }
+    return { centre, max }
+  }
+}
+
+function expectNear(actual: Rgb, want: Rgb, tol: number, what: string): void {
+  for (let c = 0; c < 3; c++) expect(Math.abs(actual[c]! - want[c]!), `${what}：通道 ${c} 应约为 ${want[c]}，实际 ${actual.join(',')}`).toBeLessThanOrEqual(tol)
+}
+
+async function expectHeatmapBase(page: Page): Promise<void> {
+  // 统计面板自己滚动：先把热力图滚到视口正中，像素读数要整张图（连同四周）都在视口里。
+  await page.getByTestId('results-heatmap').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await nextFrames(page)
+  const g = await readHeatmap(page)
+  const s = g.box.width / 250 // 屏幕像素 / 官方 250 边长的一个单位
+  expect(Math.abs(g.box.width - 250 * g.u), `热力图边长应为 250u，实际 ${g.box.width}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.box.height - g.box.width)).toBeLessThanOrEqual(0.5)
+  // 点阵铺满同一个正方形（`:172-180`）。
+  expect(Math.abs(g.cellsGridBox.width - g.box.width)).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.cellsGridBox.height - g.box.height)).toBeLessThanOrEqual(0.5)
+  // 内圆（渲染后的外框）：描边圆画在内圆里面，直径 = 0.8 × 250 − 描边 2 = 198u，圆心在正方形正中（`:83-86`）。
+  expect(Math.abs(g.discOutline.width - 198 * s), `描边圆外框宽应为 198u = ${(198 * s).toFixed(2)}px，实际 ${g.discOutline.width}px`).toBeLessThanOrEqual(1)
+  expect(Math.abs(g.discOutline.left + g.discOutline.width / 2 - (g.box.left + g.box.width / 2))).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.discOutline.top + g.discOutline.height / 2 - (g.box.top + g.box.height / 2))).toBeLessThanOrEqual(0.5)
+
+  // 按渲染出来的像素读：内圆填色 #202624（`:90`）、白描边（`:86`）、辅线（斜线 alpha 1、反斜线 alpha 0.6，`:113`）、箭头（`:145-166`）。
+  // 自动打的全部命中都落在正中格，圆盘其余部分没有点、没有 ×，读到的就是底盘本身。
+  const at = await heatmapPixels(page, g.box)
+  const DISC: Rgb = [0x20, 0x26, 0x24]
+  for (const [ux, uy] of [
+    [125, 65],
+    [125, 185],
+    [65, 125],
+    [185, 125],
+  ] as const) {
+    expectNear(at(ux, uy).centre, DISC, 3, `内圆填色 (${ux}, ${uy})`)
+  }
+  // 圆外不是内圆的颜色（蓝通道差 ≥ 6）。
+  expect(Math.abs(at(125, 125 - 100 - 8).centre[2] - DISC[2]), '圆外不应是内圆填色').toBeGreaterThanOrEqual(6)
+  // 白描边：圆盘最上缘（r = 99）是白的，往里 7u 又回到填色（描边只有 2u 粗）。
+  expect(Math.min(...at(125, 125 - 99).max), '描边应是白色').toBeGreaterThanOrEqual(215)
+  expectNear(at(125, 125 - 92).centre, DISC, 3, '描边内侧')
+  // 斜线（右上—左下）：白，且伸出圆外（局部坐标 (0, -118) 即屏幕离圆心 118 > 100）。
+  const d = Math.SQRT1_2
+  expect(Math.min(...at(125 + 60 * d, 125 - 60 * d).max), '斜线').toBeGreaterThanOrEqual(215)
+  expect(Math.min(...at(125 + 118 * d, 125 - 118 * d).max), '斜线伸出圆外').toBeGreaterThanOrEqual(215)
+  // 反斜线（左上—右下）：alpha 0.6 的白压在 #202624 上 ≈ (166, 168, 167)；不是 1（255）也不是 0（32）。
+  const back = at(125 - 60 * d, 125 - 60 * d).max
+  for (let c = 0; c < 3; c++) expect(back[c]!, `反斜线通道 ${c}：${back.join(',')}`).toBeGreaterThanOrEqual(150)
+  for (let c = 0; c < 3; c++) expect(back[c]!, `反斜线通道 ${c}：${back.join(',')}`).toBeLessThanOrEqual(190)
+  // 箭头在斜线的右上端（局部尖 (0, -124)，屏幕 (125 + 87.7, 125 - 87.7)），两臂各长 10、互相垂直：
+  // 一臂从尖向左（水平），一臂从尖向下（竖直）。取两臂的中点（离尖 5）；斜线的左下端没有箭头。
+  const tipX = 125 + 124 * d
+  const tipY = 125 - 124 * d
+  expect(Math.min(...at(tipX - 5, tipY).max), '箭头横臂').toBeGreaterThanOrEqual(215)
+  expect(Math.min(...at(tipX, tipY + 5).max), '箭头竖臂').toBeGreaterThanOrEqual(215)
+  expect(Math.max(...at(125 - 124 * d + 5, 125 + 124 * d).centre), '左下端不应有横臂').toBeLessThan(100)
+  expect(Math.max(...at(125 - 124 * d, 125 + 124 * d - 5).centre), '左下端不应有竖臂').toBeLessThan(100)
+
+  // 文字 12（`:126`）、水平（`-rotation` 抵消容器转角）：Overshoot 的左下角在 (125 + 124·sin45 + 2, 125 − 124·cos45 − 2)，
+  // Undershoot 的右上角在 (125 − 124·sin45 − 2, 125 + 124·cos45 + 2)（`:128-143`）。
+  // 容差 0.9u 小于内边距 2u 的一半：没有内边距（偏 2u）会超差。
+  expect(g.overFont).toBe(12)
+  expect(g.over.text).toBe('Overshoot')
+  expect(g.under.text).toBe('Undershoot')
+  const dd = 124 * Math.SQRT1_2
+  const tol = 0.9 * g.u
+  console.log(
+    `RESID(u) over.left ${(g.over.left - (g.box.left + (125 + dd + 2) * s)) / g.u} over.bottom ${(g.over.bottom - (g.box.top + (125 - dd - 2) * s)) / g.u} under.right ${(g.under.right - (g.box.left + (125 - dd - 2) * s)) / g.u} under.top ${(g.under.top - (g.box.top + (125 + dd + 2) * s)) / g.u}`,
+  )
+  expect(Math.abs(g.over.left - (g.box.left + (125 + dd + 2) * s)), 'Overshoot 左缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.over.bottom - (g.box.top + (125 - dd - 2) * s)), 'Overshoot 下缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.under.right - (g.box.left + (125 - dd - 2) * s)), 'Undershoot 右缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.under.top - (g.box.top + (125 + dd + 2) * s)), 'Undershoot 上缘').toBeLessThanOrEqual(tol)
+}
+
+test('osu（自动打）：直方图有轴行、热力图有官方底盘、项目内容顶在 50u（1280×720 与 1920×1080）', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await autoplayToResults(page, 'osu', 5001)
+  await openStatistics(page)
+  await expectAxis(page, 'osu')
+  await expectHeatmapBase(page)
+  await expectItemLayering(page)
+
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await nextFrames(page)
+  await expectAxis(page, 'osu')
+  await expectHeatmapBase(page)
+  await expectItemLayering(page)
+  expect(errors).toEqual([])
+})
+
+test('mania（自动打）：直方图有轴行，项目内容顶在 50u（1280×720 与 1920×1080）', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await autoplayToResults(page, 'mania', 5002)
+  await openStatistics(page)
+  await expectAxis(page, 'mania')
+  await expectItemLayering(page)
+
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await nextFrames(page)
+  await expectAxis(page, 'mania')
+  await expectItemLayering(page)
+  expect(errors).toEqual([])
+})
+
+// ---- 脱靶点 ×（`AccuracyHeatmap.cs:318-336` 的 `MissPoint`：× 图标、alpha 0.8，有计数才出现） ----
+// 自动打的命中都落在正中格，出不了脱靶区的点；这里手动打一局：落点与时刻都有确定的偏差，
+// 热力图记的是判定时刻光标所在的位置（`OsuRuleset.ts` 的 `cursorAtHit`），光标在两次点击之间的移动让个别点落在内圆之外。
+// 夹具与偏差全是确定的（同样的输入每次得到同样的点），不靠随机。
+const MANUAL_N = 44
+const MANUAL_START = 1500
+const MANUAL_GAP = 260
+
+function manualCircle(i: number): { x: number; y: number } {
+  const a = i * 0.9
+  return { x: Math.round(256 + 190 * Math.cos(a)), y: Math.round(192 + 130 * Math.sin(a * 1.3)) }
+}
+
+function manualWobble(i: number, k: number): number {
+  return Math.sin(i * 12.9898 + k * 78.233) * 0.5 + Math.cos(i * 3.1 + k) * 0.5
+}
+
+function manualOsz(): Buffer {
+  const lines = Array.from({ length: MANUAL_N }, (_, i) => {
+    const c = manualCircle(i)
+    return `${c.x},${c.y},${MANUAL_START + i * MANUAL_GAP},1,0,0:0:0:0:`
+  })
+  const text = [
+    'osu file format v14',
+    '',
+    '[General]',
+    'AudioFilename: audio.wav',
+    'Mode: 0',
+    'StackLeniency: 0',
+    '',
+    '[Metadata]',
+    'Title:5 manual',
+    'TitleUnicode:5 manual',
+    'Artist:5',
+    'ArtistUnicode:5',
+    'Creator:5',
+    'Version:V',
+    'Tags:',
+    'BeatmapID:0',
+    'BeatmapSetID:5003',
+    '',
+    '[Difficulty]',
+    'HPDrainRate:0',
+    'CircleSize:4',
+    'OverallDifficulty:0',
+    'ApproachRate:9',
+    'SliderMultiplier:1.4',
+    'SliderTickRate:1',
+    '',
+    '[TimingPoints]',
+    '0,500,4,1,0,100,1,0',
+    '',
+    '[HitObjects]',
+    ...lines,
+    '',
+  ].join('\n')
+  return buildOsz22h4('5-manual', text, 14000)
+}
+
+test('osu（手动局）：脱靶区有计数的格子画 ×，× 在对应格子里、在内圆之外', async ({ page }, testInfo) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: '5-manual.osz', mimeType: 'application/octet-stream', buffer: manualOsz() })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
+  await expect(page.getByTestId('playfield-stage')).toBeVisible()
+  await expect(page.getByTestId('hud-health')).toBeVisible()
+  const stage = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
+    const r = el.getBoundingClientRect()
+    return { w: el.clientWidth, h: el.clientHeight, left: r.left, top: r.top }
+  })
+  const transform = createOsuPlayfieldTransform(stage.w, stage.h)
+  const targets: PreciseActionTarget[] = Array.from({ length: MANUAL_N }, (_, i) => {
+    const c = manualCircle(i)
+    const p = transform.toCanvas(c.x + manualWobble(i, 1) * 36, c.y + manualWobble(i, 2) * 36)
+    const dt = Math.round(manualWobble(i, 3) * 70 + (i % 5 === 0 ? 30 : -6))
+    return { kind: 'click', clientX: stage.left + p.x, clientY: stage.top + p.y, timeMs: MANUAL_START + i * MANUAL_GAP + dt }
+  })
+  await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: 60 })
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await openStatistics(page)
+  await page.getByTestId('results-heatmap').scrollIntoViewIfNeeded()
+  await nextFrames(page)
+
+  const reading = await page.evaluate(() => {
+    const heat = document.querySelector<HTMLElement>('[data-testid="results-heatmap"]')!
+    const hb = heat.getBoundingClientRect()
+    const cells = Array.from(heat.querySelectorAll<HTMLElement>('.heatmap-cell'))
+    const marks = Array.from(heat.querySelectorAll<SVGElement>('.heatmap-miss-mark')).map((m) => {
+      const cell = m.closest<HTMLElement>('.heatmap-cell')!
+      const mr = m.getBoundingClientRect()
+      const cr = cell.getBoundingClientRect()
+      return {
+        row: Number(cell.dataset.row),
+        col: Number(cell.dataset.col),
+        count: Number(cell.dataset.count),
+        hitZoneClass: cell.classList.contains('heatmap-cell-hit-zone'),
+        opacity: parseFloat(getComputedStyle(m).opacity),
+        stroke: getComputedStyle(m.querySelector('path')!).stroke,
+        centre: { x: mr.left + mr.width / 2, y: mr.top + mr.height / 2 },
+        cellCentre: { x: cr.left + cr.width / 2, y: cr.top + cr.height / 2 },
+        size: mr.width,
+      }
+    })
+    const outOfZoneWithCount = cells.filter((c) => !c.classList.contains('heatmap-cell-hit-zone') && Number(c.dataset.count) > 0).length
+    return { box: { left: hb.left, top: hb.top, width: hb.width, height: hb.height }, marks, outOfZoneWithCount }
+  })
+  expect(reading.marks.length, '手动局应当至少有一个落在内圆之外的点，× 要画出来').toBeGreaterThanOrEqual(1)
+  // 一个有计数的脱靶区格子一个 ×，没有计数的不画；命中区的格子不画 ×。
+  expect(reading.marks.length).toBe(reading.outOfZoneWithCount)
+  const cellPx = reading.box.width / HEATMAP_GRID_SIZE
+  const unitPx = reading.box.width / 250
+  const at = await heatmapPixels(page, reading.box)
+  for (const m of reading.marks) {
+    const where = `格 [${m.row}][${m.col}]`
+    expect(m.hitZoneClass, `${where} 是命中区，不该有 ×`).toBe(false)
+    expect(isHeatmapCellInHitZone(m.row, m.col), `${where} 应当在内圆之外`).toBe(false)
+    expect(m.count, where).toBeGreaterThan(0)
+    // 固定 alpha 0.8（`:333`），有笔画色。
+    expect(m.opacity).toBeCloseTo(0.8, 2)
+    expect(m.stroke).not.toBe('none')
+    // × 在自己的格子里（正中偏差不到 1px），不比格子大。
+    expect(Math.abs(m.centre.x - m.cellCentre.x), `${where} 横向`).toBeLessThanOrEqual(1)
+    expect(Math.abs(m.centre.y - m.cellCentre.y), `${where} 纵向`).toBeLessThanOrEqual(1)
+    expect(m.size).toBeLessThanOrEqual(cellPx + 0.5)
+    // 方位：格子正中到热力图正中的距离在内圆之外（官方 `isHit` 的 `Distance(c + 0.5, 33 / 2) <= 33 / 2 × 0.8`，`:195`），且在正方形之内。
+    const dist = Math.hypot(m.cellCentre.x - (reading.box.left + reading.box.width / 2), m.cellCentre.y - (reading.box.top + reading.box.height / 2))
+    expect(dist, `${where} 离中心`).toBeGreaterThan(13.2 * cellPx - 1)
+    expect(dist).toBeLessThan((reading.box.width / 2) * Math.SQRT2)
+    // 渲染出来确实是橙红色笔画（脱靶令牌色），不是背景：× 的两笔在格子正中相交。
+    // 取正中那一个像素（不取邻域最大值：× 常压在白描边上，邻域里的白会盖过它）。
+    const px = at((m.centre.x - reading.box.left) / unitPx, (m.centre.y - reading.box.top) / unitPx).centre
+    expect(px[0], `${where} 像素 ${px.join(',')}`).toBeGreaterThanOrEqual(150)
+    expect(px[2], `${where} 像素 ${px.join(',')}`).toBeLessThanOrEqual(130)
+  }
+  expect(errors).toEqual([])
+})

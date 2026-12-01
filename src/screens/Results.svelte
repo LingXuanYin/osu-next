@@ -55,7 +55,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
   import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
-  import { computeHistogramBins, histogramGrowthAt, histogramPeak, histogramSegments, HISTOGRAM_CENTRE_BIN_INDEX } from './resultsHistogram.ts'
+  import {
+    computeHistogramBins,
+    histogramAxisLabels,
+    histogramBinSizeMs,
+    histogramGrowthAt,
+    histogramPeak,
+    histogramSegments,
+    HISTOGRAM_CENTRE_BIN_INDEX,
+  } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsNow } from './results/resultsClock.ts'
   import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
@@ -65,6 +73,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     buildHeatmapGrid,
     heatmapPeak,
     extractHeatmapSourcePoints,
+    heatmapGuideGeometry,
+    HEATMAP_BOX,
+    HEATMAP_DISC_FILL,
+    HEATMAP_LABEL_FONT_SIZE,
+    HEATMAP_LABEL_PADDING,
+    HEATMAP_LINE_THICKNESS,
   } from './resultsHeatmap.ts'
   import { computeUnstableRate, calculateAverageHitError } from '../scoring/unstableRate.ts'
   import { formatAccuracy } from '../scoring/formatUtils.ts'
@@ -396,6 +410,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const hitEvents = $derived(state.hitEvents ?? [])
   const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
   const histogramMax = $derived(histogramPeak(histogramBins))
+  /** 轴标签（官方 `HitEventTimingDistributionGraph.cs:162-204`）：值随本局的 binSize 变。 */
+  const histogramAxis = $derived(histogramAxisLabels(histogramBinSizeMs(hitEvents)))
   const histogramBars = $derived(
     histogramBins.map((bin, i) => ({
       total: bin.total,
@@ -439,6 +455,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     return buildHeatmapGrid(points, radius)
   })
   const heatmapMax = $derived(heatmapGrid ? heatmapPeak(heatmapGrid) : 0)
+  /** 底盘（内圆、辅线、箭头、文字）的几何，官方 `AccuracyHeatmap.cs:65-171`。 */
+  const heatmapGuide = heatmapGuideGeometry()
+  const guideArm = heatmapGuide.arrowArmLength
 
   interface HeatmapCellView {
     readonly key: number
@@ -497,7 +516,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       if (peak === null || cell.count > peak.count) peak = cell
     }
     if (peak === null || total === 0) return t(ResultsStrings.heatmapLabelEmpty)
-    // 方向按屏幕上看到的格子（行向下增、列向右增）说，不引官方的 Overshoot / Undershoot 斜轴：本页没有画那两个标注。
+    // 方向按屏幕上看到的格子（行向下增、列向右增）说；官方的 Overshoot / Undershoot 斜轴画在图上，但读屏要的是上下左右，不是沿运动方向的说法。
     const mid = (HEATMAP_GRID_SIZE - 1) / 2
     const dRow = peak.row - mid
     const dCol = peak.col - mid
@@ -738,25 +757,33 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         <StatisticItem title={t(ResultsStrings.hitDistributionHeading)} testid="results-timing-stats">
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
-              {#each histogramBars as bar, i (i)}
-                <span
-                  class="histogram-bar"
-                  class:histogram-bar-empty={bar.total === 0}
-                  class:histogram-bar-centre={bar.centre}
-                  data-count={bar.total}
-                >
-                  {#each bar.segments as seg, j (j)}
-                    <span
-                      class="histogram-seg"
-                      data-result={seg.result}
-                      data-seg-count={seg.count}
-                      style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
-                      style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
-                      style:background={`var(${seg.colourVar})`}
-                    ></span>
-                  {/each}
-                </span>
-              {/each}
+              <div class="histogram-bars">
+                {#each histogramBars as bar, i (i)}
+                  <span
+                    class="histogram-bar"
+                    class:histogram-bar-empty={bar.total === 0}
+                    class:histogram-bar-centre={bar.centre}
+                    data-count={bar.total}
+                  >
+                    {#each bar.segments as seg, j (j)}
+                      <span
+                        class="histogram-seg"
+                        data-result={seg.result}
+                        data-seg-count={seg.count}
+                        style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
+                        style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
+                        style:background={`var(${seg.colourVar})`}
+                      ></span>
+                    {/each}
+                  </span>
+                {/each}
+              </div>
+              <!-- 轴行：官方 `HitEventTimingDistributionGraph.cs:140-156`、`:162-204`；标签是装饰（数值已在 aria-label 的摘要里）。 -->
+              <div class="histogram-axis" aria-hidden="true" data-testid="results-histogram-axis">
+                {#each histogramAxis as label, i (i)}
+                  <span class="histogram-axis-label" style:left={`${(0.5 + label.offsetFraction) * 100}%`} style:opacity={label.alpha}>{label.text}</span>
+                {/each}
+              </div>
             </div>
           {:else}
             <p class="empty-note" data-testid="results-timing-empty">{t(ResultsStrings.timingEmpty)}</p>
@@ -767,23 +794,88 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {#if showHeatmap && heatmapGrid}
         <StatisticItem title={t(ResultsStrings.heatmapHeading)} testid="results-heatmap-panel">
           {#if heatmapMax > 0}
-            <div
-              class="heatmap"
-              role="img"
-              aria-label={heatmapLabel}
-              data-testid="results-heatmap"
-              style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}
-            >
-              {#each heatmapCells as cell (cell.key)}
-                <span
-                  class="heatmap-cell"
-                  class:heatmap-cell-hit-zone={cell.isHitZone}
-                  style:opacity={cell.opacity}
-                  data-row={cell.row}
-                  data-col={cell.col}
-                  data-count={cell.count}
-                ></span>
-              {/each}
+            <div class="heatmap" role="img" aria-label={heatmapLabel} data-testid="results-heatmap">
+              <!-- 底盘：官方 `AccuracyHeatmap.cs:65-171`。深色内圆 + 白描边、两条 ±45 度辅线（反斜线那条 alpha 0.6）、右上的箭头、Overshoot / Undershoot 文字；
+                   坐标取官方的 250 边长（`viewBox`），图随容器等比缩放。 -->
+              <svg class="heatmap-base" viewBox={`0 0 ${HEATMAP_BOX} ${HEATMAP_BOX}`} aria-hidden="true" data-testid="results-heatmap-base">
+                <circle cx={heatmapGuide.centre} cy={heatmapGuide.centre} r={heatmapGuide.discRadius} fill={HEATMAP_DISC_FILL} />
+                <circle
+                  cx={heatmapGuide.centre}
+                  cy={heatmapGuide.centre}
+                  r={heatmapGuide.discRadius - HEATMAP_LINE_THICKNESS / 2}
+                  fill="none"
+                  stroke="#fff"
+                  stroke-width={HEATMAP_LINE_THICKNESS}
+                  data-testid="results-heatmap-disc-outline"
+                />
+                <g transform={`translate(${heatmapGuide.centre} ${heatmapGuide.centre}) rotate(${heatmapGuide.rotationDeg})`}>
+                  <g stroke="#fff" stroke-width={HEATMAP_LINE_THICKNESS} stroke-linecap="round" fill="none">
+                    <line x1="0" y1={-(heatmapGuide.lineHalfLength - 1)} x2="0" y2={heatmapGuide.lineHalfLength - 1} data-testid="results-heatmap-guide-slash" />
+                    <line
+                      x1="0"
+                      y1={-(heatmapGuide.lineHalfLength - 1)}
+                      x2="0"
+                      y2={heatmapGuide.lineHalfLength - 1}
+                      transform="rotate(-90)"
+                      opacity="0.6"
+                      data-testid="results-heatmap-guide-backslash"
+                    />
+                    <line
+                      x1="0"
+                      y1={heatmapGuide.arrowTipY + 1}
+                      x2="0"
+                      y2={heatmapGuide.arrowTipY + guideArm - 1}
+                      transform={`rotate(45 0 ${heatmapGuide.arrowTipY})`}
+                    />
+                    <line
+                      x1="0"
+                      y1={heatmapGuide.arrowTipY + 1}
+                      x2="0"
+                      y2={heatmapGuide.arrowTipY + guideArm - 1}
+                      transform={`rotate(-45 0 ${heatmapGuide.arrowTipY})`}
+                    />
+                  </g>
+                  <!-- 文字：`-rotation` 抵消容器的转角，所以水平；内边距 2，Overshoot 的左下角、Undershoot 的右上角落在辅线端点。 -->
+                  <g transform={`translate(0 ${-heatmapGuide.lineHalfLength}) rotate(-${heatmapGuide.rotationDeg})`}>
+                    <text
+                      x={HEATMAP_LABEL_PADDING}
+                      y={-HEATMAP_LABEL_PADDING}
+                      font-size={HEATMAP_LABEL_FONT_SIZE}
+                      dominant-baseline="text-after-edge"
+                      fill="#fff">Overshoot</text
+                    >
+                  </g>
+                  <g transform={`translate(0 ${heatmapGuide.lineHalfLength}) rotate(-${heatmapGuide.rotationDeg})`}>
+                    <text
+                      x={-HEATMAP_LABEL_PADDING}
+                      y={HEATMAP_LABEL_PADDING}
+                      font-size={HEATMAP_LABEL_FONT_SIZE}
+                      text-anchor="end"
+                      dominant-baseline="text-before-edge"
+                      fill="#fff">Undershoot</text
+                    >
+                  </g>
+                </g>
+              </svg>
+              <div class="heatmap-grid" style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}>
+                {#each heatmapCells as cell (cell.key)}
+                  <span
+                    class="heatmap-cell"
+                    class:heatmap-cell-hit-zone={cell.isHitZone}
+                    style:opacity={cell.isHitZone ? cell.opacity : undefined}
+                    data-row={cell.row}
+                    data-col={cell.col}
+                    data-count={cell.count}
+                  >
+                    {#if !cell.isHitZone && cell.count > 0}
+                      <!-- 脱靶点：官方画 × 图标（`MissPoint`，`:318-336`），固定 alpha 0.8，有计数才出现。图标是本仓自绘的两笔。 -->
+                      <svg class="heatmap-miss-mark" viewBox="0 0 10 10" aria-hidden="true" data-testid="results-heatmap-miss-mark">
+                        <path d="M1 1 9 9M9 1 1 9" />
+                      </svg>
+                    {/if}
+                  </span>
+                {/each}
+              </div>
             </div>
           {:else}
             <p class="empty-note" data-testid="results-heatmap-empty">{t(ResultsStrings.heatmapEmpty)}</p>
@@ -1139,13 +1231,38 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     color: var(--text-secondary);
   }
 
-  /* 323：官方 Timing Distribution 的 `Height = 250`（`OsuRuleset.cs:344`、`TaikoRuleset.cs:272`、`ManiaRuleset.cs:417`）。官方的 250 里还含一行 13 的轴标签
-   * （`HitEventTimingDistributionGraph.cs:148-161`，`StatisticItem.cs:18`）；本仓没有轴标签，柱子区占满这 250；补轴标签另开票。 */
+  /* 323：官方 Timing Distribution 的 `Height = 250`（`OsuRuleset.cs:344`、`TaikoRuleset.cs:272`、`ManiaRuleset.cs:417`），这 250 里含底部一行 13 的轴标签
+   * （`HitEventTimingDistributionGraph.cs:140-156`，`Height = StatisticItem.FONT_SIZE`，`StatisticItem.cs:18`），所以柱子区是 237；左右各 5 的内边距（`:133`）。 */
   .histogram {
     display: flex;
-    align-items: flex-end;
+    flex-direction: column;
     height: calc(var(--u) * 250);
-    gap: 1px;
+    padding: 0 calc(var(--u) * 5);
+  }
+
+  /* 51 根柱子等分整行，没有间隙（官方 `GridContainer` 的 `Content = new[] { barDrawables }`，`:142-145`，不设 `ColumnDimensions` 与间距）。 */
+  .histogram-bars {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    align-items: flex-end;
+  }
+
+  /* 轴：每个标签以自己的正中为锚点，落在轴宽的 (0.5 ± 位置 / 2) 处（`:186-201`）；13 号半粗（`:160`），alpha 由脚本给。 */
+  .histogram-axis {
+    position: relative;
+    flex: none;
+    height: calc(var(--u) * 13);
+    font-size: calc(var(--u) * 13);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .histogram-axis-label {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
   }
 
   /* 46g（D286、D295）：每根柱子是一列（图高），里面按判定结果分段堆叠（官方 `Bar`，`HitEventTimingDistributionGraph.cs:206-335`）。
@@ -1209,23 +1326,50 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .heatmap {
     /* 323：官方 osu 的热力图是 `AccuracyHeatmap`，`Height = 250`（`OsuRuleset.cs:349`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：
      * 边长 = min(内容宽, 250u)。热力图所在容器的宽度至少 492u（视口宽 ≥ 1024u，减去 420 与 30 的内距、最坏情况下两个 16u 的滚动条，再减去 `StatisticItem` 的内距 5×2 与内容内距 20×2），所以边长恒为 250u；
-     * `max-width` 加 `aspect-ratio: 1` 给出同一个边长（`*` 的 `box-sizing: border-box` 让 1 px 的边框算进这 250u 里）。
+     * `max-width` 加 `aspect-ratio: 1` 给出同一个边长。官方没有外框：看得见的边是底盘的白描边内圆。
      * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
-    display: grid;
+    position: relative;
     aspect-ratio: 1;
     max-width: calc(var(--u) * 250);
     margin: 0 auto;
-    border: 1px solid var(--border-default);
+  }
+
+  /* 底盘铺满正方形；Overshoot / Undershoot 的文字会伸出正方形（官方也不裁，`:65-171` 的容器没有 `Masking`），所以不裁。 */
+  .heatmap-base {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  /* 点阵在底盘上面（官方 `bufferedGrid` 排在底盘容器后面，`:172-180`）。 */
+  .heatmap-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
   }
 
   .heatmap-cell {
     aspect-ratio: 1;
-    /* 46a：两色进令牌（`app.css` 的「统计图色」段）。红绿色盲看不出原值的对比，换成蓝—橙这条轴（WCAG 1.4.1）。 */
+  }
+
+  /* 命中点：官方是一个铺满格子的 `Circle`（`:348`）。46a：两色进令牌（`app.css` 的「统计图色」段）。红绿色盲看不出原值的对比，换成蓝—橙这条轴（WCAG 1.4.1）。 */
+  .heatmap-cell-hit-zone {
+    border-radius: 50%;
     background: var(--heatmap-hit);
   }
 
-  .heatmap-cell:not(.heatmap-cell-hit-zone) {
-    background: var(--heatmap-miss);
+  /* 脱靶点：×，固定 alpha 0.8（官方 `MissPoint.Update`，`:331-335`），颜色是脱靶令牌。 */
+  .heatmap-miss-mark {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: var(--heatmap-miss);
+    stroke-width: 2;
+    stroke-linecap: round;
+    opacity: 0.8;
   }
 
   .empty-note {
