@@ -97,6 +97,13 @@ export const SETTINGS_SCHEMA = {
   mouseButtonsEnabledInGameplay: def('mouseButtonsEnabledInGameplay', true, 'screen-local', true, 'gameplay'),
   hudVisibilityMode: def('hudVisibilityMode', 'always' as HudVisibilityMode, 'screen-local', true, 'gameplay'),
   gameplayLeaderboardEnabled: def('gameplayLeaderboardEnabled', true, 'screen-local', true, 'gameplay'),
+  /** 「必须按住键才暂停」（官方 `OsuSetting.AlwaysRequireHoldingForPause`，默认关，`OsuConfigManager.cs:228`；设置页 `HUDSettings.cs:49-53`，字串 `GameplaySettingsStrings.cs:100`）。
+   *  开着时返回键与 `pauseGameplay` 在游玩里要按住满 `uiHoldActivationDelay` 才暂停 / 退出（`HoldForMenuButton.cs:277-285`、`:300-308`）。
+   *  不在 `CreateTrackedSettings()` 白名单里（已核对 `OsuConfigManager.cs:254` 起的列表），`tracked: false`。消费者：`Gameplay.svelte`。 */
+  alwaysRequireHoldingForPause: def('alwaysRequireHoldingForPause', false, 'screen-local', false, 'gameplay'),
+  /** 「始终显示按住以暂停按钮」（官方 `OsuSetting.AlwaysShowHoldForMenuButton`，默认关，`OsuConfigManager.cs:227`；设置页 `HUDSettings.cs:54-58`，字串 `GameplaySettingsStrings.cs:95`）。
+   *  开着时按钮在鼠标靠近时淡入、能用鼠标按住；关着时按钮不接指针（`HoldForMenuButton.cs:30`）。不在白名单里，`tracked: false`。消费者：`Gameplay.svelte`。 */
+  alwaysShowHoldForMenuButton: def('alwaysShowHoldForMenuButton', false, 'screen-local', false, 'gameplay'),
   /** 首个物件增强可见（32d 2a；官方 `OsuSetting.IncreaseFirstObjectVisibility`，默认 true，`OsuConfigManager.cs:162`，
    *  不在 `CreateTrackedSettings()` 白名单里，`tracked:false`）。消费者：`Gameplay.svelte` 调 `visibilityConfigFor`
    *  时作为第四个参数传入（`src/mods/visibility.ts` 的 `VisibilitySettings`）。游玩开始时读一次，`screen-local`。 */

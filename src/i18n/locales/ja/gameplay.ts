@@ -15,6 +15,9 @@ export default {
   'gameplay.save.watch_replay': 'リプレイを見る',
   'gameplay.save.unavailable': 'リプレイは利用できません',
 
+  'gameplay.hold_for_menu.hold': '長押しでメニュー',
+  'gameplay.hold_for_menu.press': '押してメニュー',
+
   'gameplay.resume.message': 'オレンジ色のカーソルをクリックして再開',
   'gameplay.resume.cursor_label': 'クリックしてプレイを再開',
 

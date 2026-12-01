@@ -290,6 +290,9 @@ const ALL_SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('key-counter', { subsection: 'gameplay-hud' }, S.keyCounter, S.keyCounterTerms),
   // 40：`:45-48` AlwaysShowGameplayLeaderboard（`OsuSetting.GameplayLeaderboard`，默认开）。
   item('gameplay-leaderboard', { subsection: 'gameplay-hud' }, S.gameplayLeaderboard, S.gameplayLeaderboardTerms),
+  // 13hm：`:49-58` AlwaysRequireHoldForMenu（`OsuSetting.AlwaysRequireHoldingForPause`）、AlwaysShowHoldForMenuButton（`OsuSetting.AlwaysShowHoldForMenuButton`），都默认关。
+  item('require-hold-for-pause', { subsection: 'gameplay-hud' }, S.alwaysRequireHoldForPause, S.alwaysRequireHoldForPauseTerms),
+  item('show-hold-for-menu-button', { subsection: 'gameplay-hud' }, S.alwaysShowHoldForMenu, S.alwaysShowHoldForMenuTerms),
   // 游玩 > 输入（官方 `Gameplay/InputSettings.cs:24-42`，17c；字串 `SkinSettingsStrings.cs:35、:40、:45`；触屏那一行另带官方的 `Keywords = "touchscreen"`，`:41`）。
   item('gameplay-cursor-size', { subsection: 'gameplay-input' }, S.gameplayCursorSize, S.gameplayCursorSizeTerms),
   item('auto-cursor-size', { subsection: 'gameplay-input' }, S.autoCursorSize, S.autoCursorSizeTerms),
