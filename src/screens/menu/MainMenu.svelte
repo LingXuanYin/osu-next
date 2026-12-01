@@ -15,7 +15,7 @@
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
-  import { screenHotkeysEnabled } from '../../shell/overlayGate.ts'
+  import { isOverlayOpen, screenHotkeysEnabled } from '../../shell/overlayGate.ts'
   // 32c 第二阶段 H3：工具栏按钮上的方向键与打字归主菜单（规则在 `screenKeyScope.ts`，见 `isKeyInMenuScope`）。
   import { keyInScreenScope, keyTargetPlaceOf } from '../../shell/screenKeyScope.ts'
   import { setSetting } from '../../settings/store.ts'
@@ -541,6 +541,9 @@
    *  处理"已经有曲目、只是暂停中"这一种情况（两者互不重叠：`currentTrack` 非空时前者直接
    *  提前返回）。 */
   async function attemptAutoplay(): Promise<void> {
+    // 偏移向导开着时点唱机是它让出去的（`OffsetWizard.svelte` 挂载时 `jukebox.pause()`，关闭时恢复）：向导里的每一次点击与敲击（window 级的 pointerdown / keydown）
+    // 都会走到下面的 `ensurePlaying()`，那是非用户的暂停，`ensurePlaying()` 会把它当成「该续播」叫回来，音乐就压在节拍器上。向导关闭时由它自己恢复。
+    if (isOverlayOpen('offsetWizard')) return
     await bootstrapJukeboxFromLibrary()
     jukebox.ensurePlaying()
   }
