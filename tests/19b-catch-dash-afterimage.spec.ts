@@ -684,7 +684,7 @@ async function checkHyperTrailColours(
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 }
 
-test('catch hyperdash：接住带 hyperDashTarget 的水果后自动触发一枚 afterimage + 周期性 hyperdashing 残影，无导入皮肤时颜色跟随官方默认红', async ({ page }) => {
+test('catch hyperdash：接住带 hyperDashTarget 的水果后自动触发一枚 afterimage + 周期性 hyperdashing 残影，无导入皮肤时颜色跟随官方默认红', { tag: '@gpu' }, async ({ page }) => {
   await checkHyperTrailColours(page, { caseName: 'hyper-default', importSkin: false, oszId: -19002, afterimageChannel: 0, hyperdashChannel: 0 })
 })
 
@@ -845,7 +845,7 @@ async function runDashingAlphaPrecisionCheck(page: Page, direction: 'right' | 'l
   expect(worst, `逐条 α 与 0.4*(1-e/800)^5 的最大偏差应该 <=0.03：\n${rows.join('\n')}`).toBeLessThanOrEqual(0.03)
 }
 
-test('19b 修复轮 3：dashing 残影像素级精确 α（向右移动，direction=1 不镜像：左红右蓝）', async ({ page }) => {
+test('19b 修复轮 3：dashing 残影像素级精确 α（向右移动，direction=1 不镜像：左红右蓝）', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

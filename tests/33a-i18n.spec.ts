@@ -28,7 +28,7 @@ async function openSettings(page: Page): Promise<void> {
 test.describe('A1 语言切换', () => {
   test.use({ locale: 'zh-CN' })
 
-  test('下拉里切语言：工具栏文字与 html lang 当场变，刷新后保持', async ({ page }) => {
+  test('下拉里切语言：工具栏文字与 html lang 当场变，刷新后保持', { tag: '@core' }, async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)

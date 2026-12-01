@@ -123,7 +123,7 @@ function judge(frames: StartFrames, what: string): void {
   expect(longest, `${what}：起播后 ${WINDOW_MS} ms 内的最长帧不超过 ${limit} ms（开局前帧间隔中位数 ${frames.calmMedianMs} ms；各帧 ${frames.gaps.join(' / ')}）`).toBeLessThanOrEqual(limit)
 }
 
-test('243-1：新浏览器第一次起播（过渡屏照常停留），起播后 500 ms 内没有长帧', async ({}, testInfo) => {
+test('243-1：新浏览器第一次起播（过渡屏照常停留），起播后 500 ms 内没有长帧', { tag: '@gpu' }, async ({}, testInfo) => {
   test.setTimeout(120_000)
   judge(await measureColdStart(testInfo, 0), '照常加载')
 })

@@ -208,7 +208,7 @@ function expectClose(actual: number, expected: number, tol: number, what: string
 // T1 内置外观：鼓卷与摇铃的 kiai 闪
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-test('48e T1：内置外观——未判定的鼓卷与摇铃在 kiai 拍上闪（拍前 80 ms 起 0.15，0.75 拍 OutSine 淡到 0），非 kiai 拍与判定之后恒为 0，没有 0.9 的命中白闪', async ({ page }) => {
+test('48e T1：内置外观——未判定的鼓卷与摇铃在 kiai 拍上闪（拍前 80 ms 起 0.15，0.75 拍 OutSine 淡到 0），非 kiai 拍与判定之后恒为 0，没有 0.9 的命中白闪', { tag: '@gpu' }, async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -280,7 +280,7 @@ test('48e T1：内置外观——未判定的鼓卷与摇铃在 kiai 拍上闪�
 // T2 只带帧序列的旧版爆炸
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-test('48e T2：皮肤只带 taiko-hit300-0..2（没有单张）——Great 爆炸用旧版图，帧序号 floor(τ / (1000/60)) 走到 2 停住、每帧尺寸随这一帧、没有缩放动画；判定文字照常显示', async ({ page }) => {
+test('48e T2：皮肤只带 taiko-hit300-0..2（没有单张）——Great 爆炸用旧版图，帧序号 floor(τ / (1000/60)) 走到 2 停住、每帧尺寸随这一帧、没有缩放动画；判定文字照常显示', { tag: '@gpu' }, async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)

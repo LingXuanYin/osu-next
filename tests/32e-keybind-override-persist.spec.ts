@@ -92,7 +92,7 @@ async function rebindSlot(page: Page, action: string, key: string, shownAs: stri
   await expect(slot).toHaveText(shownAs)
 }
 
-test('全局快捷键：连续改两个键，两次都落盘，刷新后都在，全程无页面错误', async ({ page }) => {
+test('全局快捷键：连续改两个键，两次都落盘，刷新后都在，全程无页面错误', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await openKeybinds(page, 'global')

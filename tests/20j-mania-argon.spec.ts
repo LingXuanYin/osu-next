@@ -60,7 +60,7 @@ function maxDiff(a: Awaited<ReturnType<typeof shootStage>>, b: Awaited<ReturnTyp
 // ---- 几何、遮罩、层序 ----
 
 for (const direction of ['down'] as ('down' | 'up')[]) {
-  test(`内置外观 Argon（方向 ${direction}）：判定线、舞台内容框、列宽与列间隔、裁切 [30, 738]、层序；没有页面错误`, async ({ page }) => {
+  test(`内置外观 Argon（方向 ${direction}）：判定线、舞台内容框、列宽与列间隔、裁切 [30, 738]、层序；没有页面错误`, { tag: '@gpu' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await installTrackTimeCapture(page)
     await gotoSongSelect(page)
@@ -124,7 +124,7 @@ const MANIA_20J_KEY_NOTE_MS = 9000 // 夹具里唯一的物件（第 3 列）
 /** 默认滚动速度下判定线到舞台内容框上沿（滚动长度 598）的时间跨度，手算同 `:150`：11485 / 8 × 658 / 643.2。 */
 const MANIA_20J_SCROLL_SPAN_MS = 1468.6586
 
-test('键区与列背景叠层：真实按键每次按下都亮（70 ms 起、松开 800 ms 淡回），键区像素变了、远处的列不变；松开后读数回到静止', async ({ page }) => {
+test('键区与列背景叠层：真实按键每次按下都亮（70 ms 起、松开 800 ms 淡回），键区像素变了、远处的列不变；松开后读数回到静止', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await startLive25e(page, {
     osz: mapOsz25e({ mode: 3, setId: -20201, objects: [`448,192,${MANIA_20J_KEY_NOTE_MS},1,0,0:0:0:0:`], audioMs: 12_000, beatLengthMs: MANIA_20J_KEY_BEAT_MS }),

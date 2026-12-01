@@ -115,7 +115,7 @@ function expectSingleLayout(s: FrameTraceSummary): void {
 }
 
 test.describe('170 工具栏滑动：每帧布局一遍', () => {
-  test('Ctrl+T 收起的 500 ms：每帧一遍', async ({ page, browser }) => {
+  test('Ctrl+T 收起的 500 ms：每帧一遍', { tag: '@gpu' }, async ({ page, browser }) => {
     test.setTimeout(60_000)
     await warmUp(browser)
     const errors = collectPageErrors(page)
@@ -128,7 +128,7 @@ test.describe('170 工具栏滑动：每帧布局一遍', () => {
     expect(errors).toEqual([])
   })
 
-  test('Ctrl+T 再出现的 500 ms：每帧一遍', async ({ page, browser }) => {
+  test('Ctrl+T 再出现的 500 ms：每帧一遍', { tag: '@gpu' }, async ({ page, browser }) => {
     test.setTimeout(60_000)
     await warmUp(browser)
     const errors = collectPageErrors(page)
@@ -144,7 +144,7 @@ test.describe('170 工具栏滑动：每帧布局一遍', () => {
     expect(errors).toEqual([])
   })
 
-  test('点 logo 展开（暖）：只记录，主菜单按钮行自己的动画叠在前 400 ms 里', async ({ browser }) => {
+  test('点 logo 展开（暖）：只记录，主菜单按钮行自己的动画叠在前 400 ms 里', { tag: '@gpu' }, async ({ browser }) => {
     const first = await freshPage(browser, test.info())
     await toInitial(first)
     await first.getByTestId('menu-logo').click()
@@ -159,7 +159,7 @@ test.describe('170 工具栏滑动：每帧布局一遍', () => {
     await page.context().close()
   })
 
-  test('点 logo 展开（冷）：只记录', async ({ page, browser }) => {
+  test('点 logo 展开（冷）：只记录', { tag: '@gpu' }, async ({ page, browser }) => {
     const errors = collectPageErrors(page)
     record('click-cold', await clickSlideIn(page, browser))
     expect(errors).toEqual([])

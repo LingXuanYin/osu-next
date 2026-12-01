@@ -154,7 +154,7 @@ async function clickAt(page: import('@playwright/test').Page, clientX: number, c
   )
 }
 
-test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点必须逐一响过（绝对计数）', async ({ page }, testInfo) => {
+test('osu MU：beatLength=500 时，两个真实观测点之间跨越的拍点必须逐一响过（绝对计数）', { tag: '@gpu' }, async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await installMetronomeStartCapture(page) // 24f：逐拍普查要读每一次节拍器 start(when) 的记录

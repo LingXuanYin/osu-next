@@ -43,7 +43,7 @@ function countFrames(page: Page, ms: number): Promise<{ frames: number; gaps: nu
   )
 }
 
-test('DPR 1.5 滚轮滚动轮播：滚动 2 s 里的帧数不少于静置时的 80%（Carousel.cs:954-973、:1010-1020）', async ({ page }) => {
+test('DPR 1.5 滚轮滚动轮播：滚动 2 s 里的帧数不少于静置时的 80%（Carousel.cs:954-973、:1010-1020）', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await page.getByTestId('osz-file-input').setInputFiles(heavyLibrary())

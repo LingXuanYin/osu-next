@@ -231,7 +231,7 @@ SliderTickRate:1
 `
 }
 
-test('改键生效：把 osu! leftButton 改绑到 Q，旧键 Z 不再触发、新键 Q 能打中', async ({ page }) => {
+test('改键生效：把 osu! leftButton 改绑到 Q，旧键 Z 不再触发、新键 Q 能打中', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
