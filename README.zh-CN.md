@@ -19,6 +19,8 @@
 
 *在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。*
 
+<sub>发布前预览站（待发布的改动，可能不稳定）：[suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link)。正常游玩请用上面的正式站。</sub>
+
 </div>
 
 ---
