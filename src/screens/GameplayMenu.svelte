@@ -1,23 +1,28 @@
 <script lang="ts">
-  // 21b-1 号票：暂停层与失败层共用的游戏内菜单壳（官方 `GameplayMenuOverlay`，pinned-b11b274d）。
+  // 21b-1 号票：暂停层与失败层共用的游戏内菜单壳（官方 `GameplayMenuOverlay`）。#10 A1 起按官方 `latest-20261126` 的重设计（ppy/osu a39553d、945c002），
+  // 下面标 `:行号` 的出处都是该 tag 下的行号；没写文件名的 `DialogButton.cs`、`GameplayMenuOverlay.cs`、`FailOverlay.cs` 同。
   // 只负责画：标题、按钮组、信息文字、遮罩，以及进出各 200 ms 的淡入淡出（缓动 `Easing.In`，即 t²，与 svelte/easing 的 `quadIn`
   // 相同；官方 `DefaultEasingFunction.cs:46-49`）。选中、键盘与返回键在 `Gameplay.svelte` 的 `onGlobalKeydown`，判定在 `gameplayMenu.ts`；
   // 这里不挂任何键盘监听，免得同一个键被两处各处理一次。
   //
-  // 按钮外观（16f 范围追加，D239）照官方 `DialogButton`（pinned-b11b274d `osu.Game/Graphics/UserInterface/DialogButton.cs`）：
-  // 整行灰底、中间斜切色块、白色粗体字、悬停时两侧渐变光。三个角色色的令牌在 `src/app.css`，取值与官方 hex 写在那边。
+  // 按钮外观（16f 范围追加，D239；#10 A1 更新）照官方 `DialogButton`（`osu.Game/Graphics/UserInterface/DialogButton.cs`）：
+  // 没有整行灰底，只有中间的斜切色块（圆角 5，`:137`）、白色粗体字、悬停时的斜切渐变光（比色块宽 8%，`:274`）。三个角色色的令牌在 `src/app.css`，取值与官方 hex 写在那边。
   // 对比度的判据与取值见 `src/app.css` 的按钮令牌注释。
   //
-  // 三角纹（43n，D297；官方 `DialogButton.cs:147-153`）：斜切色块里铺一层 `Triangles`（v1）：`TriangleScale = 4`、`ColourDark = Gray(0.88)`、`ColourLight` 缺省白，
-  // 整层乘按钮色（官方的 `ColourContainer.Colour`），所以三角形是按钮色的 0.88–1.0 倍；`Shear = -SHEAR` 抵消色块的斜切，三角形保持直立。
-  // 色块本身是 `::after`（伪元素装不下子元素，46j 的用例也在读它的计算样式），所以三角纹放在一个与它同几何的真元素 `.tri-block` 里，宽度规则一并镜像。
+  // 三角纹（43n，D297；#10 A1 由 v1 换成 v2，官方 `DialogButton.cs:165-173`）：斜切色块里铺一层 `TrianglesV2`（描边）：`Alpha = 0.1`、`Velocity = 0.7`、`Blending = Additive`、`ClampAxes = Y`，
+  // 整层乘按钮色（官方的 `ColourContainer.Colour`，`:149`），所以三角形是按钮色的描边，以 0.1 的不透明度加到色块上；`Shear = -SHEAR` 抵消色块的斜切，三角形保持直立。
+  // 色块本身是 `::after`（伪元素装不下子元素，46j 的用例也在读它的计算样式），所以三角纹放在一个与它同几何的真元素 `.tri-block` 里，宽度规则一并镜像；
+  // 加色与 0.1 不透明度写在 `.tri-block` 自己身上（它是层叠上下文，里面的混合模式没有底可混），与色块 `::after` 混合。
   //
   // 焦点（裁定 g）：按钮可以 Tab 聚焦，焦点环用全局 `:focus-visible`（46a 的约定，`app.css`）。选中与焦点只有一个值：
   // 方向键、鼠标移动改了选中，焦点跟过去（`$effect`）；Tab 进入某个按钮，选中改成它（`onfocus`）；选中清空时焦点也离开按钮。
   //
-  // 选中与悬停（121，C-05）照官方：按钮的 `OnHover` 不改选中（`GameplayMenuOverlay.cs:283-284`），`OnMouseMove` 才选中（`:286-290`），
-  // 鼠标离开该按钮时它取消选中（`DialogButton.cs:268-272` 的 `OnHoverLost` → `NotSelected`，容器随之 `Deselect`，`SelectionCycleFillFlowContainer.cs:78-84`）。
-  // 高亮只跟选中走，不跟 `:hover` 走（`DialogButton.cs:276-290` 的 `selectionChanged`），所以同一时刻只有一项亮。
+  // 选中与悬停（121，C-05）照官方：按钮的 `OnHover` 不改选中（`GameplayMenuOverlay.cs:299`），`OnMouseMove` 才选中（`:301-305`），
+  // 鼠标离开该按钮时它取消选中（`DialogButton.cs:258-262` 的 `OnHoverLost` → `NotSelected`，容器随之 `Deselect`，`SelectionCycleFillFlowContainer.cs:78-84`）。
+  // 高亮只跟选中走，不跟 `:hover` 走（`DialogButton.cs:264-286` 的 `selectionChanged`），所以同一时刻只有一项亮。
+  //
+  // 版式（#10 A1，`GameplayMenuOverlay.cs:99-157`）：4 行 Grid——标题（弹性行，居中）、按钮组（自适应高）、信息文字（弹性行，居中）、页脚（自适应高，失败层的保存成绩横栏进这里，`FailOverlay.cs:29`）。
+  // 两条弹性行平分剩下的高度，所以标题到按钮的距离不再是常数，高 UI 缩放下菜单不会挤在一起。
   //
   // 焦点圈在对话框里（121，C-11）：本层声明了 `aria-modal`，Tab / Shift+Tab 在对话框内的可聚焦元素之间循环（WAI-ARIA APG 的 Dialog 模式；官方没有 Tab 焦点，没有对应物）。
   import { onMount, untrack, type Snippet } from 'svelte'
@@ -43,20 +48,28 @@
     /** 选中某一项；`null` = 取消选中（鼠标离开选中的那一项）。 */
     onSelect: (index: number | null) => void
     onActivate: (id: MenuButtonId) => void
-    /** 盖在遮罩上、贴着视口底部的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-56` 往基类里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
+    /** 网格最后一行（页脚，贴着菜单盒底边）的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-60` 往基类的 `FooterContent` 里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
     footer?: Snippet
   }
 
   let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, footer }: Props =
     $props()
 
-  /** 按钮行的宽（`bind:clientWidth`，只在尺寸变时更新）：三角纹的数量按色块的面积算，色块闲置时宽 = 行宽的 0.8。 */
+  /** 按钮组的宽（`bind:clientWidth`，只在尺寸变时更新，含左右内边距）：三角纹的数量按色块的面积算，色块闲置时宽 = 按钮宽的 0.8，按钮宽 = 组宽 − 两侧内边距。 */
   let rowWidth = $state(0)
-  /** 按钮组的高（`bind:clientHeight`）：一个外层单位的像素数 = 组高 ÷ (70 × 按钮数)。三角纹的宽要以单位计（`Triangles` 的约定）。 */
+  /** 按钮组的高（`bind:clientHeight`）：一个外层单位的像素数 = 组高 ÷ (80 × 按钮数 + 2 × 间隙数)。三角纹的宽要以单位计（`Triangles` 的约定）。 */
   let rowsHeight = $state(0)
-  /** 官方 `button_height = 70`（GameplayMenuOverlay.cs:39），外层单位。 */
-  const BUTTON_HEIGHT_UNITS = 70
-  const unitPx = $derived(rowsHeight > 0 && buttons.length > 0 ? rowsHeight / (BUTTON_HEIGHT_UNITS * buttons.length) : 1)
+  /** 官方 `button_height = 80`（GameplayMenuOverlay.cs:37），外层单位。 */
+  const BUTTON_HEIGHT_UNITS = 80
+  /** 官方按钮组两侧的内边距 `Horizontal = 50`（GameplayMenuOverlay.cs:130），外层单位。 */
+  const BUTTONS_PADDING_UNITS = 50
+  /** 官方按钮之间的间隙 `Spacing = (2)`（GameplayMenuOverlay.cs:133），外层单位。 */
+  const BUTTONS_GAP_UNITS = 2
+  const unitPx = $derived(
+    rowsHeight > 0 && buttons.length > 0 ? rowsHeight / (BUTTON_HEIGHT_UNITS * buttons.length + BUTTONS_GAP_UNITS * (buttons.length - 1)) : 1,
+  )
+  /** 色块（闲置）的宽，单位：按钮宽的 0.8（`DialogButton.cs:25`）。 */
+  const blockWidthUnits = $derived(Math.max(0, (rowWidth / unitPx - 2 * BUTTONS_PADDING_UNITS) * 0.8))
 
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
@@ -265,15 +278,14 @@
             ><span class="tri-block" aria-hidden="true"
               ><span class="unshear"
                 ><Triangles
-                  variant="v1"
-                  width={(rowWidth * 0.8) / unitPx}
+                  variant="v2"
+                  width={blockWidthUnits}
                   height={BUTTON_HEIGHT_UNITS}
                   unit="var(--s1)"
                   seed={index + 1}
-                  triangleScale={4}
+                  velocity={0.7}
                   clampAxes="y"
-                  colourDark="rgb(from currentColor calc(r * 0.88) calc(g * 0.88) calc(b * 0.88))"
-                  colourLight="currentColor"
+                  top="currentColor"
                 /></span
               ></span
             ><span class="label">{button.label}</span></button
@@ -285,8 +297,8 @@
         <p>{t(GameplayStrings.menuSongProgress)} <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
         <p>{t(GameplayStrings.menuAccuracy)} <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
       </div>
+      {@render footer?.()}
     </div>
-    {@render footer?.()}
   </div>
 </div>
 
@@ -308,52 +320,53 @@
     z-index: 20; /* 高于 .hud(5) 与 .stage(1)——露出时必须完全盖住游玩画面的交互层 */
     /* 224：根节点只剩遮罩色，范围就是盒子本身（内容在 `.menu-box` 里，不外溢）：退场时脚本把盒子钉成固定 px，层的范围不再随舞台变（见 `freezeBox`）。 */
     contain: strict;
-    background: var(--gameplay-menu-scrim); /* 全屏黑底，不透明度 0.75：官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:40），令牌见 src/app.css */
+    background: var(--gameplay-menu-scrim); /* 全屏黑底，不透明度 0.75：官方 `background_alpha = 0.75f`（GameplayMenuOverlay.cs:38），令牌见 src/app.css */
   }
 
-  /* 224：内容盒，铺满根节点、内容在里面居中（原先是根节点自己居中）。独立的合成层：退场时钉死排版盒、逐帧只改它的变换来补偿舞台的变化，层的光栅比例也钉住（见 `freezeBox`）。
-     `position: absolute` 同时让失败层的保存横栏（`bottom: 0`）还是贴着菜单盒的底边。 */
+  /* 224：内容盒，铺满根节点、内容在里面（原先是根节点自己居中）。独立的合成层：退场时钉死排版盒、逐帧只改它的变换来补偿舞台的变化，层的光栅比例也钉住（见 `freezeBox`）。
+     `position: absolute` 让根节点里的盒子范围固定；#10 A1 起内容由 `.panel` 这张 4 行网格铺满它，失败层的保存横栏是网格的最后一行（在流里，贴着盒子底边）。 */
   .menu-box {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
     height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     transform-origin: 0 0;
     will-change: transform;
   }
 
-  /* 一列居中、横向占满（官方外层 `FillFlowContainer` 的 `RelativeSizeAxes = Axes.X`，GameplayMenuOverlay.cs:99-106），
-     三块（标题、按钮组、信息文字）之间间距 50（`Spacing = new Vector2(0, 50)`，GameplayMenuOverlay.cs:104）。没有卡片：不要底色、圆角、阴影，官方没有这些。 */
+  /* 4 行网格（GameplayMenuOverlay.cs:99-157）：标题（`Dimension()`，弹性）、按钮组（自适应）、信息文字（弹性）、页脚（自适应）。
+     两条弹性行平分按钮组与页脚之外剩下的高度，标题与信息文字各自在自己那行里居中（`Anchor = Origin = Centre`，`:117-119`、`:141-142`）。没有卡片：不要底色、圆角、阴影。 */
   .panel {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--s1) * 50);
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr) auto;
     width: 100%;
+    height: 100%;
     text-align: center;
   }
 
-  /* 标题：官方 `OsuFont.GetFont(size: 48)`，字重取默认（常规），颜色 `colours.Yellow`（GameplayMenuOverlay.cs:109-116）。
-     字族用仓库的 `--font-family-base`（Poppins，OFL，46d 选定）：官方字族指向 ppy 资源，永不可抄。 */
+  /* 标题：官方 `OsuFont.GetFont(typeface: Typeface.TorusAlternate, size: 48, weight: FontWeight.SemiBold)`、`Spacing = (5)`，颜色 `colours.Yellow`（GameplayMenuOverlay.cs:116-120）。
+     字族用仓库的 `--font-family-base`（Poppins，OFL，46d 选定）：官方字族指向 ppy 资源，永不可抄；字重取官方的半粗（600），字距 5 单位。 */
   h2 {
+    align-self: center;
     margin: 0;
     color: var(--gameplay-menu-title);
-    font: 400 calc(var(--s1) * 48) / 1.1 var(--font-family-base, sans-serif);
+    font: var(--font-weight-semibold, 600) calc(var(--s1) * 48) / 1.1 var(--font-family-base, sans-serif);
+    letter-spacing: calc(var(--s1) * 5);
   }
 
-  /* 按钮组：`Masking` 与黑 0.6、半径 50 的阴影（GameplayMenuOverlay.cs:117-131）。不加 `overflow: hidden`：按钮不超出行，
-     而裁切会把键盘焦点环的 2 px 切掉（46a 的焦点环要求）。 */
+  /* 按钮组：左右内边距 50、间隙 2（GameplayMenuOverlay.cs:130、:133）。官方还有 `Masking`（`:134`）；这里不加 `overflow: hidden`：按钮不超出行，
+     而裁切会把键盘焦点环的 2 px 切掉（46a 的焦点环要求）。组本身没有阴影了（原来黑 0.6、半径 50）。 */
   .buttons {
+    align-self: center;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 0; /* 官方 `InternalButtons` 没有 Spacing（GameplayMenuOverlay.cs:117-131），按钮行首尾相接 */
-    box-shadow: 0 0 calc(var(--s1) * 50) rgba(0, 0, 0, 0.6);
+    gap: calc(var(--s1) * 2);
+    padding: 0 calc(var(--s1) * 50);
   }
 
-  /* 按钮 = 官方 `DialogButton`：整行灰底，高 70（GameplayMenuOverlay.cs:39 的 `button_height`）。
+  /* 按钮 = 官方 `DialogButton`：没有行底，高 80（GameplayMenuOverlay.cs:37 的 `button_height`）。
      颜色由 class 决定（continue / retry / quit）；伪元素用 currentColor 取色，所以颜色只在这里写一次。 */
   .menu-button {
     position: relative;
@@ -362,43 +375,52 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    height: calc(var(--s1) * 70); /* 官方 `button_height = 70`（GameplayMenuOverlay.cs:39） */
+    height: calc(var(--s1) * 80); /* 官方 `button_height = 80`（GameplayMenuOverlay.cs:37、:214） */
     margin: 0;
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--dialog-button-row); /* 整行灰底：`OsuColour.Gray(34)`（DialogButton.cs:191） */
+    background: none;
     font: inherit;
     cursor: pointer;
   }
 
   .menu-button.continue {
-    color: var(--dialog-button-continue); /* 继续：`OsuColour.Green`（GameplayMenuOverlay.cs:146） */
+    color: var(--dialog-button-continue); /* 继续：`OsuColour.Green`（GameplayMenuOverlay.cs:160） */
   }
 
   .menu-button.retry {
-    color: var(--dialog-button-retry); /* 重试：`OsuColour.YellowDark`（GameplayMenuOverlay.cs:148） */
+    color: var(--dialog-button-retry); /* 重试：`OsuColour.YellowDark`（GameplayMenuOverlay.cs:163） */
   }
 
   .menu-button.quit {
-    color: var(--dialog-button-quit); /* 退出：`Color4(170, 27, 39)`（GameplayMenuOverlay.cs:150） */
+    color: var(--dialog-button-quit); /* 退出：`Color4(170, 27, 39)`（GameplayMenuOverlay.cs:166） */
   }
 
-  /* 两侧渐变光 + 中间实色：官方 glowContainer 是左 12.5%、中 75%、右 12.5% 三块（DialogButton.cs:79-106），
-     合成一条渐变。悬停、选中时淡入（DialogButton.cs:285）。 */
+  /* 动效时长（DialogButton.cs:28、:264-286）：`hover_duration = 400`，OutQuint。选中时一律 400 ms；取消选中时色块、字距与字的缩放用一半（200 ms），
+     光晕淡出也是一半，但光晕的宽仍用整的 400 ms（`:280`）。每个元素的基础规则写取消选中的时长，`.selected` 里写选中的时长。 */
+
+  /* 斜切渐变光：官方 glowContainer 居中、`Shear = SHEAR`、宽 = 按钮宽 × 0.8（闲置，之后回落到 × 0.8 × 1.08），左 12.5%、中 75%、右 12.5% 三块，
+     合成一条渐变（DialogButton.cs:94-126）。悬停、选中时宽到 0.9 × 1.08 = 97.2% 并淡入（`:274-275`）。 */
   .menu-button::before {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 86.4%;
     background: linear-gradient(to right, transparent 0%, currentColor 12.5%, currentColor 87.5%, transparent 100%);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform: translateX(-50%) skewX(-11.31deg);
+    transition:
+      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 400ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  /* 斜切色块：官方 ColourContainer 宽 0.8（idle），悬停 0.9，`Shear = OsuGame.SHEAR = (0.2, 0)`（DialogButton.cs:120-132）。
+  /* 斜切色块：官方 ColourContainer 宽 0.8（idle），悬停 0.9，`Shear = OsuGame.SHEAR = (0.2, 0)`，圆角 5（DialogButton.cs:135-150）。
      `skewX(-11.31deg)` 即 atan(0.2)，顶边朝右倾（"/"）；倾斜方向由 b 段截图核对。
-     阴影照官方：黑色 0.2、半径 5、无偏移（DialogButton.cs:124-131）。 */
+     阴影照官方：黑色 0.05、半径 6、无偏移（DialogButton.cs:143-148）。 */
   .menu-button::after {
     content: '';
     position: absolute;
@@ -406,15 +428,17 @@
     bottom: 0;
     left: 50%;
     width: 80%;
+    border-radius: calc(var(--s1) * 5);
     background: currentColor;
-    box-shadow: 0 0 calc(var(--s1) * 5) rgba(0, 0, 0, 0.2);
+    box-shadow: 0 0 calc(var(--s1) * 6) rgba(0, 0, 0, 0.05);
     transform: translateX(-50%) skewX(-11.31deg);
     pointer-events: none;
-    transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  /* 三角纹的载体：与上面的 `::after` 同一块几何（左 50%、宽 0.8、斜切），盖在它上面（`z-index: 1`，高于 `::after` 的自动层；
-     `.label` 也是 1 且在 DOM 里靠后，所以字仍在最上）。`overflow: hidden` 沿斜切后的平行四边形裁剪（官方两层 Masking，DialogButton.cs:112-146）。 */
+  /* 三角纹的载体：与上面的 `::after` 同一块几何（左 50%、宽 0.8、斜切、圆角 5），盖在它上面（`z-index: 1`，高于 `::after` 的自动层；
+     `.label` 也是 1 且在 DOM 里靠后，所以字仍在最上）。`overflow: hidden` 沿斜切后的圆角平行四边形裁剪（官方两层 Masking，DialogButton.cs:127-175）。
+     加色（`Blending = Additive`）与 0.1 的不透明度（`:168-170`）写在这一层上：它带 `transform`，是层叠上下文，混合要在它这一层与下面的 `::after` 之间发生。 */
   .tri-block {
     position: absolute;
     top: 0;
@@ -423,9 +447,12 @@
     width: 80%;
     overflow: hidden;
     z-index: 1;
+    border-radius: calc(var(--s1) * 5);
+    opacity: 0.1;
+    mix-blend-mode: plus-lighter;
     transform: translateX(-50%) skewX(-11.31deg);
     pointer-events: none;
-    transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* 官方 `Shear = -OsuGame.SHEAR`：与色块的斜切方向相反、同一个角度，三角形回到直立。 */
@@ -435,32 +462,39 @@
     transform: skewX(11.31deg);
   }
 
-  /* 焦点环：全局 `:focus-visible` 的环向外画 2 px（`outline-offset: 2px`，app.css）。按钮挨着排、行与行之间没有间距，
-     中间按钮的下沿环会落进下一个按钮的盒子里，被它盖住（b2 视觉循环第 1 轮，键盘选中「重试」时底边看不见）。
-     改成内嵌（`outline-offset: -2px`，同 SongSelect 的 `.ss-options-action:focus-visible`），环整圈画在本按钮里。颜色、粗细不变。 */
+  /* 焦点环（46a）：全局 `:focus-visible` 的环画在按钮的整个盒子上。官方 `DialogButton` 去掉整行底以后，盒子里只有一块斜切色块，
+     一个方框套着斜切色块不像样（#10 A1 视觉循环第 2 轮），所以环改画在色块 `::after` 上：跟着它斜切、圆角、随选中变宽。
+     颜色、粗细、环到色块的距离（2 px）不变，仍是 WCAG 1.4.11 要的非文字对比环；按钮之间有 2 单位的间隙，向外的环不会被下一个按钮盖住。 */
   .menu-button:focus-visible {
-    outline-offset: -2px;
+    outline: none;
   }
 
-  /* 高亮只跟选中走（121，C-05：官方 `selectionChanged` 只看 `State`，`DialogButton.cs:276-290`；悬停本身不改选中，鼠标移动才选中）。
-     官方 hover_duration = 300，OutQuint；离开用一半时长（DialogButton.cs:28、:283-291）。 */
+  .menu-button:focus-visible::after {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* 高亮只跟选中走（121，C-05：官方 `selectionChanged` 只看 `State`，`DialogButton.cs:264-286`；悬停本身不改选中，鼠标移动才选中）。
+     选中：400 ms OutQuint，色块宽 0.9，光晕宽 0.9 × 1.08 并淡入，字距 1.4、字放大到 1.02（DialogButton.cs:269-275）。 */
   .menu-button.selected::before {
+    width: 97.2%;
     opacity: 1;
-    transition-duration: 300ms;
+    transition-duration: 400ms;
   }
 
   .menu-button.selected::after,
   .menu-button.selected .tri-block {
     width: 90%;
-    transition-duration: 300ms;
+    transition-duration: 400ms;
   }
 
   .menu-button.selected .label {
-    letter-spacing: calc(var(--s1) * 1.4); /* 官方 hoverSpacing = (1.4, 0)（DialogButton.cs:57、:283） */
-    transition-duration: 300ms;
+    letter-spacing: calc(var(--s1) * 1.4); /* 官方 hoverSpacing = (1.4, 0)（DialogButton.cs:85、:271） */
+    transform: scale(1.02); /* `spriteText.ScaleTo(1.02f, …)`（DialogButton.cs:272） */
+    transition-duration: 400ms;
   }
 
-  /* 按下：官方 hover_width × 0.98，OutQuad，800 ms（DialogButton.cs:251）。放在悬停规则之后，同特异性下覆盖它。 */
+  /* 按下：官方 hover_width × 0.98，OutQuad，800 ms（DialogButton.cs:239）。放在悬停规则之后，同特异性下覆盖它。 */
   .menu-button:active::after,
   .menu-button:active .tri-block {
     width: 88.2%;
@@ -470,17 +504,20 @@
   .label {
     position: relative; /* 盖在色块与渐变光之上 */
     z-index: 1;
-    color: #fff; /* 白色粗体字（DialogButton.cs:163-169，`Color4.White`） */
-    font: 700 calc(var(--s1) * 28) / 1 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 28, weight: Bold)`（DialogButton.cs:161-169） */
+    color: #fff; /* 白色粗体字（DialogButton.cs:185-188，`Color4.White`） */
+    font: 700 calc(var(--s1) * 28) / 1 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 28, weight: Bold)`（DialogButton.cs:185） */
     letter-spacing: 0;
     /* 官方 `ShadowColour = (0, 0, 0, 0.1)`；偏移与模糊在官方源码里没有常量（46c 设计 G8），这条近似阴影保持 px，不进缩放。 */
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-    transition: letter-spacing 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      letter-spacing 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .info {
-    color: #fff; /* 官方信息文字是白字（DefaultColour 即 `Color4.White`），数字加粗（GameplayMenuOverlay.cs:243-263） */
-    font: 400 calc(var(--s1) * 18) / 1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:132 */
+    align-self: center;
+    color: #fff; /* 官方信息文字是白字（DefaultColour 即 `Color4.White`），数字加粗（GameplayMenuOverlay.cs:259-279） */
+    font: 400 calc(var(--s1) * 18) / 1.5 var(--font-family-base, sans-serif); /* 官方 `OsuFont.GetFont(size: 18)`，GameplayMenuOverlay.cs:139 */
   }
 
   .info p {

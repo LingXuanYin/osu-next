@@ -1,7 +1,7 @@
 <script lang="ts">
   // 21b-1 号票：失败层是 `GameplayMenu` 的失败配置：重试 / 退出，外加信息文字（官方 `FailOverlay`，`GameplayMenuOverlay` 的子类，
-  // pinned-b11b274d `FailOverlay.cs:19`）。
-  // 21b-2 号票：底部的保存成绩横栏（官方 `FailOverlay.cs:29-56`）与那颗按钮（`SaveFailedScoreButton.cs`）。
+  // `FailOverlay.cs:19`）。
+  // 21b-2 号票：底部的保存成绩横栏（官方 `FailOverlay.cs:29-60`；#10 A1 起放进基类的页脚行 `FooterContent`，不再是盖在遮罩上的绝对定位层）与那颗按钮（`SaveFailedScoreButton.cs`）。
   // 与 `PauseMenu.svelte` 一样是 `Gameplay.svelte` 的兄弟节点（理由见那边的注释）。
   //
   // 横栏与按钮（值都写在 `osu.Game/*.cs` 里，可抄）：
@@ -76,13 +76,9 @@
 </GameplayMenu>
 
 <style>
-  /* 横栏：贴着遮罩的底边，全宽，高 50，`#333`（令牌 `--fail-save-bar`）。内边距 10 把按钮挤到 30 高；按钮宽 300，水平居中。
+  /* 横栏：菜单网格的最后一行（`FooterContent`，#10 A1），在流里贴着遮罩的底边，全宽，高 50，`#333`（令牌 `--fail-save-bar`）。内边距 10 把按钮挤到 30 高；按钮宽 300，水平居中。
      尺寸单位（46c）：失败层在游玩屏的屏幕层里，游玩期间工具栏隐藏，屏幕层单位等于外层单位 s1（理由见 `GameplayMenu.svelte` 样式头注释），一律 `calc(var(--s1) * 官方单位数)`。 */
   .save-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
     height: calc(var(--s1) * 50);
     box-sizing: border-box;
     padding: calc(var(--s1) * 10);
