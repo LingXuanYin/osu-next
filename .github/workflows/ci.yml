@@ -40,3 +40,9 @@ jobs:
         run: |
           npm run build:pages
           node tools/check-pages-dist.mjs
+
+  e2e-core:
+    name: E2E core
+    uses: ./.github/workflows/e2e.yml
+    with:
+      tier: core
