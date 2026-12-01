@@ -117,11 +117,11 @@ the shipped bundle.
 
 ## Bundled fonts (SIL Open Font License 1.1)
 
-The two typefaces below are bundled into the build as **unmodified** font files,
+The three typefaces below are bundled into the build as **unmodified** font files,
 taken from the npm packages named here (`dist/assets/*.woff2`). This project does not
 change any glyph. Each package declares `OFL-1.1` in its `license` field and ships the
 SIL Open Font License 1.1 text in its `LICENSE` file; the full text is also at
-<https://openfontlicense.org/>. Neither package's `LICENSE` contains a Reserved Font
+<https://openfontlicense.org/>. None of the packages' `LICENSE` files contains a Reserved Font
 Name clause, so no font name is reserved here. The first copyright line of each section
 is copied from the package's own `LICENSE` file; the Poppins section's second line is
 quoted from the upstream `OFL.txt` named there, because the upstream file carries it.
@@ -144,6 +144,15 @@ Used: weights 300, 400, 600 and 700, the `latin` and `latin-ext` subsets, WOFF2 
 Used: the variable font (weight 100–900) in its 101 `unicode-range` slices, WOFF2 only.
 The upstream licence at <https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE>
 does not carry a copyright line of its own; the line above is the one the package gives.
+
+### Noto Sans KR Variable (`@fontsource-variable/noto-sans-kr@5.3.1`)
+
+> Google Inc.
+
+Used: the variable font (weight 100–900), only the 86 `unicode-range` slices that contain Hangul glyphs
+(11172 syllables and 94 compatibility jamo), WOFF2 only; the files are unmodified, and only the
+`unicode-range` of each slice is narrowed to Hangul in `src/app.css`. The upstream licence is the
+same Noto CJK licence as above, and the line above is the one the package gives.
 
 ## Bundled icon paths (Font Awesome Free 5.15.4)
 
