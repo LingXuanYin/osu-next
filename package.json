@@ -31,11 +31,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:pages": "vite build --mode pages",
+    "build:e2e": "vite build --mode e2e",
+    "build:pages": "vite build --mode pages && node tools/check-pages-dist.mjs",
     "preview": "vite preview",
     "check": "node tools/check-style-blocks.mjs && svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && node tools/check-floating-promises.mjs --fixtures && node tools/check-floating-promises.mjs && tsc -p tsconfig.node.json && tsc -p tsconfig.tests.json && tsc -p tsconfig.unit.json && npm run test:unit && npm run test:tools",
     "check:style": "node tools/check-style-blocks.mjs",
-    "test:smoke": "vite build && playwright test",
+    "test:smoke": "npm run build:e2e && playwright test",
     "test:tools": "node --test tools/local/gpu-adapter.test.mjs",
     "test:unit": "node --import ./src/i18n/unitTestLocale.mts --test \"src/**/*.test.mts\""
   },

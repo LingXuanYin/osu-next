@@ -36,5 +36,5 @@
     // 与 @tsconfig/svelte 一致：不做 .d.ts 的语义检查（含 node_modules 里的）。
     "skipLibCheck": true
   },
-  "include": ["src/**/*.mts"]
+  "include": ["src/**/*.mts", "src/testHooks.d.ts"]
 }

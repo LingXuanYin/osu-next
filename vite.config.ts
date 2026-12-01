@@ -31,9 +31,17 @@ function pagesExtrasPlugin(): Plugin {
 // 253 E-N4：设置页页脚的版本号（官方 `SettingsFooter` 的 `BuildDisplay(game.Version)`）。取 `package.json` 的 `version`，构建期替换成字面量，见 `src/settings/buildInfo.ts`。
 const APP_VERSION = (JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as { version?: string }).version ?? ''
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   plugins: [svelte(), ...(mode === 'pages' ? [pagesExtrasPlugin()] : [])],
-  define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(APP_VERSION) },
+  define: {
+    'import.meta.env.VITE_APP_VERSION': JSON.stringify(APP_VERSION),
+    // issue #4：测试钩子（`window.__ow*`）的编译期开关。dev 与 `--mode e2e` 为 true；默认构建与 `--mode pages` 为 false。
+    // 构建时它是字面量，false 分支整段剥掉，产物里不剩 `__ow*` 名字。源码里每个钩子都必须写在 `if (__OW_TEST_HOOKS__)` 之内。
+    __OW_TEST_HOOKS__: String(command === 'serve' || mode === 'e2e'),
+    // e2e 构建的 `import.meta.env.MODE` 钉成 'production'：这个对象会被内联进产物（projectLinks.ts、buildInfo.ts 读它），
+    // 不钉的话 e2e 产物与默认构建差几个字节，就不再是同一份代码。
+    ...(mode === 'e2e' ? { 'import.meta.env.MODE': JSON.stringify('production') } : {}),
+  },
   ...(mode === 'pages' ? { base: PAGES_BASE, build: { outDir: PAGES_OUT_DIR, sourcemap: false } } : {}),
   server: {
     watch: {
