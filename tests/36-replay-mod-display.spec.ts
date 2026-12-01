@@ -1,0 +1,133 @@
+// 36：回放 / 观看时右上角的 mod 显示，与回放设置齿轮的竖向位置。
+//
+// 官方（`pinned-b11b274d`）：`HUDOverlay.cs:137-152` 右上元素组（`TopRightElements`，Margin 10）里放 `ModDisplay`（图标 80 × 0.6 = 48 单位）；
+// `:262-273` 这一组摆在最低的右上元素（准确率）的底边下面；`ReplaySettingsOverlay.cs:111` 齿轮的 Y = 这一组的绘制底边，按钮自己的外边距 5（`:70-77`）在绘制矩形之外。
+// 所以：没有 mod 时 齿轮顶 = 准确率底 + 10 + 5；有 mod 时 = 准确率底 + 10 + 48 + 5（单位 = `--hud-u`）。
+// 回放里 mod 显示一直在（`HUDOverlay.cs:226-231`，`FadeIn` 从 Alpha 1 起是空动作）；图标启动后 1200 ms 内展开（间距 5），之后收起（间距 −25，`ModDisplay.cs:131-143`）。
+//
+// 设 `OW_36_SHOT_DIR` 时把每个场景的整页截图写进去（视觉验证循环用）。
+import { test, expect, type Page } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
+import { gotoSongSelect } from './helpers/navigation'
+import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { collectPageErrors } from './helpers/pageErrors'
+
+const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+const FRAMES = pressFrames('osu', FIXTURE.objectTimes)
+
+interface Geometry {
+  u: number
+  accuracyBottom: number
+  modTop: number | null
+  modBottom: number | null
+  modRight: number | null
+  iconLefts: number[]
+  cogTop: number
+  bannerTop: number
+  bannerBottom: number
+  screenWidth: number
+}
+
+async function readGeometry(page: Page): Promise<Geometry> {
+  return page.evaluate(() => {
+    const rect = (testId: string): DOMRect | null => document.querySelector(`[data-testid="${testId}"]`)?.getBoundingClientRect() ?? null
+    const root = document.querySelector('[data-testid="hud-root"]')!.getBoundingClientRect()
+    const u = Math.min(root.width / 1024, root.height / 768)
+    const mod = rect('mod-display')
+    const icons = [...document.querySelectorAll('[data-testid="mod-display"] .icon')].map((el) => el.getBoundingClientRect().left)
+    const cog = rect('watch-cog')!
+    const banner = rect('watch-banner')!
+    return {
+      u,
+      accuracyBottom: rect('hud-accuracy-box')!.bottom,
+      modTop: mod?.top ?? null,
+      modBottom: mod?.bottom ?? null,
+      modRight: mod?.right ?? null,
+      iconLefts: icons,
+      cogTop: cog.top,
+      bannerTop: banner.top,
+      bannerBottom: banner.bottom,
+      screenWidth: root.width,
+    }
+  })
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  const dir = process.env.OW_36_SHOT_DIR
+  if (!dir) return
+  mkdirSync(dir, { recursive: true })
+  await page.screenshot({ path: join(dir, `${name}.png`) })
+}
+
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+]) {
+  test.describe(`${size.width}x${size.height}`, () => {
+    test.use({ viewport: size })
+
+    test('有 mod：右上显示 HD HR，齿轮贴在这一组的底边下面', async ({ page }) => {
+      const errors = collectPageErrors(page)
+      await openWatch(page, FIXTURE, FRAMES, ['HR', 'HD'])
+      const display = page.getByTestId('mod-display')
+      await expect(display).toBeVisible()
+      await expect(display).toHaveAttribute('data-mods', 'HD,HR')
+      await shot(page, `mods-${size.width}-expanded`)
+      // 启动 1200 ms 之后收起、500 ms 过渡走完。
+      await expect(display).toHaveAttribute('data-expanded', 'false', { timeout: 5000 })
+      await page.waitForTimeout(700)
+      await shot(page, `mods-${size.width}-contracted`)
+      const g = await readGeometry(page)
+      const tol = Math.max(1.5, g.u * 0.2)
+      expect(Math.abs(g.modTop! - (g.accuracyBottom + 10 * g.u))).toBeLessThan(tol)
+      expect(Math.abs(g.modBottom! - g.modTop! - 48 * g.u)).toBeLessThan(tol)
+      expect(Math.abs(g.screenWidth - g.modRight! - 10 * g.u)).toBeLessThan(tol)
+      expect(Math.abs(g.cogTop - (g.accuracyBottom + (10 + 48 + 5) * g.u))).toBeLessThan(tol)
+      // 收起后相邻图标左缘相距 48 − 25 = 23 单位。
+      expect(g.iconLefts).toHaveLength(2)
+      expect(Math.abs(g.iconLefts[1]! - g.iconLefts[0]! - 23 * g.u)).toBeLessThan(tol)
+      expect(errors).toEqual([])
+    })
+
+    test('没有 mod：不画显示，齿轮顶 = 准确率底 + 外边距 10 + 按钮外边距 5', async ({ page }) => {
+      const errors = collectPageErrors(page)
+      await openWatch(page, FIXTURE, FRAMES, [])
+      await expect(page.getByTestId('watch-cog')).toBeVisible()
+      await expect(page.getByTestId('mod-display')).toHaveCount(0)
+      await page.waitForTimeout(400)
+      await shot(page, `nomods-${size.width}`)
+      const g = await readGeometry(page)
+      const tol = Math.max(1.5, g.u * 0.2)
+      expect(Math.abs(g.cogTop - (g.accuracyBottom + 15 * g.u))).toBeLessThan(tol)
+      expect(errors).toEqual([])
+    })
+  })
+}
+
+// 实况：官方 `ModDisplay.Delay(2000).FadeOut(200)`（`HUDOverlay.cs:235`）——开局露 2 s 就淡掉；HUD 根在实况里不接指针，显示不挡游玩区。
+test('实况：开局露出所选的 mod，约 2 s 后淡出，不接指针', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importWatchFixture(page, FIXTURE)
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-hd').click()
+  await closeSongSelectMods(page)
+  await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
+  const display = page.getByTestId('mod-display')
+  await expect(display).toBeVisible({ timeout: 30_000 })
+  await expect(display).toHaveAttribute('data-mods', 'HD')
+  const read = (): Promise<{ opacity: string; pointerEvents: string }> =>
+    display.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return { opacity: style.opacity, pointerEvents: style.pointerEvents }
+    })
+  await shot(page, 'live-start')
+  expect((await read()).pointerEvents).toBe('none')
+  await expect.poll(async () => (await read()).opacity, { timeout: 8000 }).toBe('0')
+  await shot(page, 'live-faded')
+  expect(errors).toEqual([])
+})

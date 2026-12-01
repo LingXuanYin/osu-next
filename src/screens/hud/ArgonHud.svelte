@@ -50,6 +50,8 @@
   import LegacyHealthDisplay from './legacy/LegacyHealthDisplay.svelte'
   import LegacyScoreCounter from './legacy/LegacyScoreCounter.svelte'
   import LegacySongProgress from './legacy/LegacySongProgress.svelte'
+  import ModDisplay from './ModDisplay.svelte'
+  import { TOP_RIGHT_MARGIN, topRightGroupBottom, topRightGroupHeight, topRightGroupY, type DisplayMod } from './modDisplayModel.ts'
   import { legacySongProgressPlacement } from './legacyHudGeometry.ts'
   import { createHudSkinSwap, loadHudKitFor, NO_HUD_KIT, planNeedsLegacyKit } from './hudSkinSwap.ts'
   import type { LegacyHudKit } from './legacyHudKit.ts'
@@ -87,8 +89,14 @@
     seekSerial?: number
     /** 主件层最前面的件（游玩屏的排行榜）。 */
     children?: Snippet
+    /** 36：右上角 mod 显示要画的图标（已按官方 `AsOrdered` 排好）；空 = 不画。 */
+    mods?: readonly DisplayMod[]
+    /** 36：HUD 对玩家可见了（过了入场）：mod 显示的计时（强制展开 1200 ms、实况淡出 2000 ms）从这一刻起。预热副本传 false。 */
+    revealed?: boolean
+    /** 36：右上元素组（官方 `TopRightElements`）的绘制底边，官方单位、距 HUD 顶；回放设置的齿轮贴着它（`ReplaySettingsOverlay.cs:111`）。每次变化通知；预热副本不传。 */
+    onTopRightBottom?: (units: number) => void
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom }: Props = $props()
 
   // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
   // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
@@ -182,6 +190,38 @@
     // 268：同 `measurePlayfield`，不在挂载的任务里当场量，等 `observe` 之后的第一次通知（本帧布局之后、绘制之前）。
     return () => observer.disconnect()
   })
+  // 36：右上元素组（官方 `TopRightElements`，`HUDOverlay.cs:262-273`）。官方把它摆在「最低的右上元素」的底边下面：主 HUD 里右上锚点的件只有准确率
+  // （分数 / 血条在左上，歌曲进度在下边，误差条在中线，按键计数器在右下；旧版血条被排除，`:304-306`）。量渲染出来的准确率盒的 AABB 底边（含缩放），
+  // 与上面的 `measureAccuracy` 同一个办法：量与根节点的比值，入场缩放不影响。皮肤的游玩区层（`Playfield.json`）不参与（官方只扫 `mainComponents` 与 `rulesetComponents`，`:262-267`）。
+  let topRightLowest = $state<number | null>(null)
+  let hudHeightUnits = $state(768)
+  function measureTopRight(): void {
+    const root = rootEl
+    if (!root) return
+    const r = root.getBoundingClientRect()
+    const u = Math.min(r.width / 1024, r.height / 768)
+    if (u <= 0) return
+    hudHeightUnits = r.height / u
+    const quad = root.querySelector<HTMLElement>('[data-hud-quad="accuracy"]')
+    topRightLowest = quad ? (quad.getBoundingClientRect().bottom - r.top) / u : null
+  }
+  $effect(() => {
+    void accuracyFamily
+    void loaded
+    const root = rootEl
+    if (!root) return
+    const observer = new ResizeObserver(measureTopRight)
+    observer.observe(root)
+    const quad = root.querySelector('[data-hud-quad="accuracy"]')
+    if (quad) observer.observe(quad)
+    return () => observer.disconnect()
+  })
+  const topRightGroupYUnits = $derived(topRightGroupY(topRightLowest, hudHeightUnits, topRightGroupHeight(mods.length)))
+  const topRightBottomUnits = $derived(topRightGroupBottom(topRightGroupYUnits, mods.length))
+  $effect(() => {
+    onTopRightBottom?.(topRightBottomUnits)
+  })
+
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))
 
   // `Playfield.json` 的外框：playfield 的矩形（官方 `SkinnableComponentScreenSpaceDrawQuad`，`HUDOverlay.cs:252-257`）。
@@ -352,6 +392,8 @@
     {#if legacyHealth}
       <LegacyHealthDisplay health={score.health} kit={legacyHealth} {hitCount} placement={plan.health.placement} />
     {/if}
+    <!-- 36：右上元素组里的 mod 显示（官方 `TopRightElements` ⊃ `ModDisplay`，`HUDOverlay.cs:137-152`），随主件层一起显隐（`hideTargets`，`:178`）。 -->
+    <ModDisplay {mods} top={topRightGroupYUnits + TOP_RIGHT_MARGIN} {replayLoaded} {revealed} />
   </div>
   <div class="hud-playfield-layer" class:hud-playfield-layer-hidden={!playfieldLayerShown} data-testid="hud-playfield-layer" data-shown={playfieldLayerShown}>
     <SkinLayoutLayer container="Playfield" ruleset={RULESET_SHORT_NAMES[mode]} frame={playfieldFrame} role={playfieldRole} />

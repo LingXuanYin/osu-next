@@ -8,12 +8,9 @@
 // 其余 mod 两边是否一致，没有逐个核对。
 
 import type { RulesetId } from '../beatmap/types.ts'
-import { EXCLUSION_GROUPS, type ModType } from './catalogue.ts'
+import { EXCLUSION_GROUPS, MOD_TYPE_ENUM_ORDER, type ModType } from './catalogue.ts'
 import { challengeExclusionGroupsForRuleset, panelModsForRuleset } from './challengeCatalogue.ts'
 import { OFFICIAL_COLUMN_ORDER } from './panelOrder.ts'
-
-/** 官方 `ModType` 的枚举次序（`osu.Game/Rulesets/Mods/ModType.cs`）。 */
-const MOD_TYPE_ENUM_ORDER: readonly ModType[] = ['DifficultyReduction', 'DifficultyIncrease', 'Conversion', 'Automation', 'Fun', 'System']
 
 /** 与 `Ruleset.AllMods` 同序的排序键：类型次序 × 1000 + 该类型在官方 `GetModsFor` 里的位置。 */
 function officialRank(mode: RulesetId, acronym: string, type: ModType): number {

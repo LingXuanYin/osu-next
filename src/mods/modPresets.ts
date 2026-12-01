@@ -8,7 +8,7 @@ import { ModsStrings } from '../i18n/strings/mods.ts'
 import type { ContextMenuEntry } from '../shell/contextMenuLayout.ts'
 import { createIdbStore, type KvStore } from '../storage/kvStore.ts'
 import { activeModsStore, setActiveMods } from './activeMods.ts'
-import { coreModsForRuleset, type ModType } from './catalogue.ts'
+import { coreModsForRuleset, MOD_TYPE_ENUM_ORDER, type ModType } from './catalogue.ts'
 import { challengeModsForRuleset } from './challengeCatalogue.ts'
 import { enumOptionLabel } from './modCustomisation.ts'
 import type { SettingRule } from './modSettingRules.ts'
@@ -197,9 +197,6 @@ export function isPresetNameValid(name: string): boolean {
   return name.trim() !== ''
 }
 
-/** 官方 `ModType` 的枚举序（`ModType.cs:8-13`）：`AsOrdered` 按它排，注意 Conversion 在 Automation 之前，与面板的列序（`MOD_COLUMN_ORDER`）不同。 */
-const MOD_TYPE_ORDER: readonly ModType[] = ['DifficultyReduction', 'DifficultyIncrease', 'Conversion', 'Automation', 'Fun', 'System']
-
 export interface PresetRowSetting {
   readonly label: string
   readonly value: string
@@ -243,7 +240,7 @@ export function presetRowsOf(preset: ModPreset): PresetRow[] {
     if (def === undefined) continue
     rows.push({ acronym: def.acronym, name: def.name, type: def.type, settings: settingDescription(preset.ruleset, def.acronym, settingsOfSelected(preset.ruleset, settings, def.acronym)) })
   }
-  return rows.sort((a, b) => MOD_TYPE_ORDER.indexOf(a.type) - MOD_TYPE_ORDER.indexOf(b.type) || (a.acronym < b.acronym ? -1 : a.acronym > b.acronym ? 1 : 0))
+  return rows.sort((a, b) => MOD_TYPE_ENUM_ORDER.indexOf(a.type) - MOD_TYPE_ENUM_ORDER.indexOf(b.type) || (a.acronym < b.acronym ? -1 : a.acronym > b.acronym ? 1 : 0))
 }
 
 /**
