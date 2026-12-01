@@ -256,6 +256,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     ],
   },
   {
+    declaredIn: 'src/screens/hud/ModDisplay.svelte',
+    how: '36：HUD 右上角 mod 显示的图标：`--mod-icon`（图标盒边长 = 官方单位 × 48，模板的内联 `style:--mod-icon` 指令）、`--mod-colour`（按 `data-type` 在组件自己的规则里写，取值是选歌页 mod 卡同一套类型强调色）',
+    names: ['--mod-colour', '--mod-icon'],
+  },
+  {
     declaredIn: 'src/settings/SettingsScreen.svelte',
     how: '32d 2b：改键子面板的动效常数（数值与官方出处在 `keybindSubPanel.ts`，单测逐条核对），组件把它们拼成 `--sp-*: 值` 的内联 `style` 串写在 `.settings-screen` 根节点上',
     names: [

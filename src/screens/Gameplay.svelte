@@ -36,6 +36,7 @@
   import { SETTINGS_SCHEMA, type HudVisibilityMode } from '../settings/schema.ts'
   // 07b：官方 Argon HUD 整套挂在 `ArgonHud` 里（血条、分数、准确率、连击、判定误差条、歌曲进度、按键计数器），这里只做挂载与接线。
   import ArgonHud from './hud/ArgonHud.svelte'
+  import { displayModsOf } from './hud/modDisplayModel.ts'
   import FailingLayer from './hud/FailingLayer.svelte'
   import { hitWindowsForMeter } from './hud/hitErrorMeterModel.ts'
   import { graphObjectsOf } from './hud/songProgressModel.ts'
@@ -700,6 +701,10 @@
   let entryStartMs: number | null = null
   /** HUD（DOM）的入场量：非 null 期间写到 `.hud` 的 `opacity` / `transform`；走完置回 null，不留层叠上下文之外的残余样式。 */
   let entryHud = $state<{ scale: number; alpha: number } | null>(null)
+  // 36：右上角 mod 显示的图标（官方 `HUDOverlay.ModDisplay.Current = mods`，`HUDOverlay.cs:194`；回放读它自带的 mods）与右上元素组的绘制底边（HUD 单位；回放设置的齿轮贴着它，
+  // `ReplaySettingsOverlay.cs:111`）。底边由 `ArgonHud` 量出来告诉这里；还没量到之前（HUD 未挂）为 null。
+  const hudDisplayMods = $derived(displayModsOf(beatmap.general.mode, effectiveMods))
+  let hudTopRightBottom = $state<number | null>(null)
   /**
    * 243：加载期的 HUD 预热副本（初值分数；非 null 期间模板里挂一份）。
    *
@@ -3378,7 +3383,7 @@
   {/if}
 
   <!-- 243：HUD 的内容（真 HUD 与加载期的预热副本共用，见 `hudPrewarmScore`）。 -->
-  {#snippet hudContent(score: ModeRulesetScoreState)}
+  {#snippet hudContent(score: ModeRulesetScoreState, primary: boolean)}
     <!-- 07b：官方 Argon HUD 整套（血条、分数、准确率、连击、判定误差条、歌曲进度、按键计数器）。进度条是 27-3b 的 `WatchProgress`：观看时可交互（`SongProgress.cs:84-89`），实况只读（第一阶段审查裁定 6）。
          43p（N6）：准确率文字走 `FormatUtils.FormatAccuracy`（向下取整、永不进位），在 `ArgonAccuracyCounter` 里。 -->
     <ArgonHud
@@ -3389,6 +3394,9 @@
       {keyCounterStore}
       keyCounterActionIds={keyCounterActionIdsList}
       replayLoaded={isWatching}
+      mods={hudDisplayMods}
+      revealed={primary && (entryHud === null || entryHud.alpha > 0)}
+      onTopRightBottom={primary ? (units) => (hudTopRightBottom = units) : undefined}
       songProgress={{
         interactive: isWatching,
         progress: watchProgressValue,
@@ -3429,14 +3437,14 @@
     style:filter={hudStyle.filter}
   >
     {#if scoreState}
-      {@render hudContent(scoreState)}
+      {@render hudContent(scoreState, true)}
     {/if}
   </div>
 
   <!-- 243：加载期的 HUD 预热副本（见 `hudPrewarmScore`）：盖在过渡屏下面，透明度 0.001，几帧后在放行之前卸掉。 -->
   {#if hudPrewarmScore}
     <div class="hud" aria-hidden="true" inert use:stripTestIds style:opacity={HUD_PREWARM_ALPHA}>
-      {@render hudContent(hudPrewarmScore)}
+      {@render hudContent(hudPrewarmScore, false)}
     </div>
   {/if}
 
@@ -3497,7 +3505,7 @@
       {/if}
       <WatchControls
         active={watchOverlayShown}
-        cogTop="calc(8% + 1.75rem)"
+        cogTop={hudTopRightBottom === null ? '0px' : `calc(var(--hud-u) * ${hudTopRightBottom})`}
         analysis={beatmap.general.mode === 'osu'}
         paused={playState === 'replayPaused'}
         {userRate}

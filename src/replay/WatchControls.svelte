@@ -364,10 +364,12 @@
     pointer-events: auto;
   }
 
-  /* 齿轮挂在面板左缘外侧：原点在右上、锚在左上，外边距 5（`:70-77`）。 */
+  /* 齿轮挂在面板左缘外侧：原点在右上、锚在左上，外边距 5（`:70-77`）。`top` 是 HUD 右上元素组的绘制底边（`:111`，由 `cogTop` 给），按钮的外边距在绘制矩形之外，
+   * 所以再往下 5（36）。 */
   .cog {
     position: absolute;
     right: calc(100% + var(--hud-u) * 5);
+    margin-top: calc(var(--hud-u) * 5);
     display: flex;
   }
 

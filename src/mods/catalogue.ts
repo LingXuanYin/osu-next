@@ -38,6 +38,9 @@ import { WIND_UP_DEF, WIND_DOWN_DEF, ADAPTIVE_SPEED_DEF, EXPANDED_RATE_EXCLUSION
 
 export type ModType = 'DifficultyReduction' | 'DifficultyIncrease' | 'Automation' | 'Conversion' | 'Fun' | 'System'
 
+/** 官方 `ModType` 的枚举次序（`osu.Game/Rulesets/Mods/ModType.cs:8-13`）：`AsOrdered` 与 `Ruleset.AllMods` 都按它排；注意 Conversion 在 Automation 之前，与面板的列序不同。 */
+export const MOD_TYPE_ENUM_ORDER: readonly ModType[] = ['DifficultyReduction', 'DifficultyIncrease', 'Conversion', 'Automation', 'Fun', 'System']
+
 export interface CoreModDef {
   readonly acronym: string
   readonly name: string

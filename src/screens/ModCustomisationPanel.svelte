@@ -554,11 +554,12 @@
     line-height: 1.2;
   }
 
-  .ss-customise-switch[data-type='DifficultyReduction'] { --ss-cz-type: var(--success); }
-  .ss-customise-switch[data-type='DifficultyIncrease'] { --ss-cz-type: var(--danger); }
-  .ss-customise-switch[data-type='Automation'] { --ss-cz-type: var(--accent); }
-  .ss-customise-switch[data-type='Conversion'] { --ss-cz-type: var(--warning); }
-  .ss-customise-switch[data-type='Fun'] { --ss-cz-type: hsl(310 55% 62%); }
+  .ss-customise-switch[data-type='DifficultyReduction'] { --ss-cz-type: var(--mod-type-reduction); }
+  .ss-customise-switch[data-type='DifficultyIncrease'] { --ss-cz-type: var(--mod-type-increase); }
+  .ss-customise-switch[data-type='Automation'] { --ss-cz-type: var(--mod-type-automation); }
+  .ss-customise-switch[data-type='Conversion'] { --ss-cz-type: var(--mod-type-conversion); }
+  .ss-customise-switch[data-type='Fun'] { --ss-cz-type: var(--mod-type-fun); }
+  .ss-customise-switch[data-type='System'] { --ss-cz-type: var(--mod-type-system); }
 
   .ss-customise-item {
     display: flex;
