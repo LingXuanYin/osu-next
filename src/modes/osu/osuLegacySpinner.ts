@@ -263,10 +263,23 @@ export function clearSpriteAt(t: number, opts: { completedMs: number; hitStateMs
   return { alpha, scale }
 }
 
-/** 转盘音轨的播放频率。`DrawableSpinner.cs:282-283`：皮肤开关为真 ⇒ 0.5 + Progress（完成度，不是转速）；
- *  为假 ⇒ 不设频率，停在初值 1.0（:47 spinning_sample_initial_frequency）。 */
-export function spinningSampleFrequency(progress: number, modulate: boolean): number {
-  return modulate ? 0.5 + progress : 1
+/** 转盘转动循环音的频率起点（`DrawableSpinner.cs:48`，latest-20261126；起播初值同样取它，`:117`、`:149`）。 */
+export const SPINNING_SAMPLE_BASE_FREQUENCY = 20_000 / 44_100
+/** 每满一圈量（完成度 1.0）增加的频率（`DrawableSpinner.cs:49`）。 */
+export const SPINNING_SAMPLE_MODULATION_RATIO = 40_000 / 44_100
+/** 频率上限（`DrawableSpinner.cs:50`）。 */
+export const SPINNING_SAMPLE_MAX_FREQUENCY = 100_000 / 44_100
+
+/** 转盘音轨的播放频率。`DrawableSpinner.cs:286-288`（latest-20261126）：皮肤开关为真 ⇒
+ *  `min(100000/44100, 20000/44100 + progressUnclamped × 40000/44100)`；为假 ⇒ 恒为 1。
+ *  `progressUnclamped` 是**不夹**的完成度（`:262-272`：转角 / 360 / 需要圈数；`SpinsRequired == 0` 时为 1），
+ *  所以转够之后继续转仍会升调，直到封顶（≈ 2.268）；夹到 0..1 的 `Progress`（`:256`）不能传进来。 */
+export function spinningSampleFrequency(progressUnclamped: number, modulate: boolean): number {
+  if (!modulate) return 1
+  return Math.min(
+    SPINNING_SAMPLE_MAX_FREQUENCY,
+    SPINNING_SAMPLE_BASE_FREQUENCY + progressUnclamped * SPINNING_SAMPLE_MODULATION_RATIO,
+  )
 }
 
 /** 官方 640×480 窗口坐标 → 游玩区（512×384）坐标：平移，不缩放（两边的单位相同，见 PLAYFIELD_ORIGIN_IN_WINDOW）。

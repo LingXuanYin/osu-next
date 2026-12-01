@@ -548,7 +548,7 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   /** 39f 段 A：转盘音的皮肤开关（ruleset 选项）。官方 `DrawableSpinner.cs:226` `skin.GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`，
-   *  缺省 true。为真：转盘音频率 = 0.5 + 完成度（`:282-283`）；为假：不设频率，停在 1.0。段 C 从皮肤读它之后设置（本段不接皮肤）。 */
+   *  缺省 true。为真：转盘音频率 = min(100000/44100, 20000/44100 + 未夹完成度 × 40000/44100)（`:286-288`，latest-20261126）；为假：恒为 1。段 C 从皮肤读它之后设置（本段不接皮肤）。 */
   get spinnerFrequencyModulate(): boolean {
     return this.spinnerFrequencyModulateOption
   }
@@ -2180,9 +2180,9 @@ export class OsuRuleset implements ModeRuleset {
     // 28b-fix 号：循环音状态在 `judged` 早退之前无条件 emit——一旦 `judged` 提前 return,
     // `SamplePlayer.setLoopState` 就再也收不到这个 id 的"停"信号,循环音会永久卡在播放状态
     // （见 `setLoopState` 头注释"幂等"设计,依赖调用方每帧持续 emit 才能在状态变化时停下来）。
-    // 28c-A 号补：`frequencyRatio`/`fadeInMs`/`fadeOutMs`——`DrawableSpinner.cs:283`
-    // `Frequency.Value = spinning_sample_modulated_base_frequency + Progress`（39f 段 A：仅当
-    // `spinnerFrequencyModulate` 选项为真才设，否则频率停在 1.0，`:282`）与
+    // 28c-A 号补：`frequencyRatio`/`fadeInMs`/`fadeOutMs`——`DrawableSpinner.cs:286-288`（latest-20261126）
+    // `Frequency.Value = min(max, base + progressUnclamped × ratio)`（`spinnerFrequencyModulate` 为假时恒为 1；
+    // 用不夹的进度，超额转继续升调；起播初值 20000/44100 即完成度 0 时的值）与
     // `updateSpinningSample`（:152-165）的 300ms/240ms 音量包络。选项的皮肤接线在 39f 段 C。
     if (this.soundListener && spinner.spinningSample) {
       this.soundListener({
@@ -2191,7 +2191,7 @@ export class OsuRuleset implements ModeRuleset {
         active: spinning,
         samples: [spinner.spinningSample],
         position: 0.5,
-        frequencyRatio: spinningSampleFrequency(this.spinnerProgress(spinner), this.spinnerFrequencyModulate),
+        frequencyRatio: spinningSampleFrequency(this.spinnerProgressUnclamped(spinner), this.spinnerFrequencyModulate),
         fadeInMs: SPINNER_VOLUME_FADE_IN_MS,
         fadeOutMs: SPINNER_VOLUME_FADE_OUT_MS,
       })
@@ -2337,9 +2337,15 @@ export class OsuRuleset implements ModeRuleset {
     return spinner.rpm
   }
 
+  /** 官方 `Progress`（`DrawableSpinner.cs:256`，夹到 0..1）：判定、完成时刻、HUD 都用它。 */
   private spinnerProgress(spinner: OsuSpinnerState): number {
+    return clamp01(this.spinnerProgressUnclamped(spinner))
+  }
+
+  /** 官方 `progressUnclamped`（`DrawableSpinner.cs:258-272`）：不夹，只给转盘循环音的变调用（超额转继续升调）。 */
+  private spinnerProgressUnclamped(spinner: OsuSpinnerState): number {
     if (spinner.spinsRequired === 0) return 1
-    return clamp01(spinner.totalRotationDeg / 360 / spinner.spinsRequired)
+    return spinner.totalRotationDeg / 360 / spinner.spinsRequired
   }
 
   private judgeSpinnerTick(t: OsuSpinnerTickState, result: HitResult, timeOffsetMs: number, passiveThresholdMs?: number, spinSlot?: PassiveSlot, detectedAtMs?: number): void {

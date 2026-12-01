@@ -1,6 +1,6 @@
 // 39f 段 C：皮肤的 `SpinnerFrequencyModulate` 接到 osu ruleset 的转盘音变调开关（`OsuRuleset.spinnerFrequencyModulate`）。
 // 官方 `DrawableSpinner.ApplySkin`（`DrawableSpinner.cs:223-227`）：`skin.GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`——没声明就开。
-// 频率本身（0.5 + 完成度 / 关时 1）由 `OsuRuleset.sound.test.mts` 读 ruleset 发出的循环音事件验证。
+// 频率本身（新公式 / 关时 1）由 `OsuRuleset.sound.test.mts` 读 ruleset 发出的循环音事件验证。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
