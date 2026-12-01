@@ -84,6 +84,8 @@
     sortDirectionLabel,
     effectiveDescending,
     groupRows,
+    groupModeForRuleset,
+    isGroupModeAvailable,
     favoriteKey,
     setMetadataOf,
     isSortMode,
@@ -139,6 +141,7 @@
   } from './songSelectCarousel.ts'
   // 43o：难度色块（集合面板的 SpreadDisplay、单独难度面板的前后色块）与星级取色（颜色只在 app.css 的 --star-*，这里只算两端下标与比例）。
   import { setSpread, standaloneSpread } from './songSelectSpread.ts'
+  import { groupRankPalette, rankFromGroupKey, type GroupRankPalette } from './songSelectGroupRank.ts'
   import { groupStarPalette, starColour, starColourCss, starTextBand, starTextCss, type GroupStarPalette } from './songSelectStarColour.ts'
   import RulesetIcon, { RULESET_LABEL } from './RulesetIcon.svelte'
   import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
@@ -654,6 +657,13 @@
         return t(SongSelectStrings.groupLastPlayed)
       },
     },
+    // #13：官方枚举里 RankAchieved 排在 Source 之前（`GroupMode.cs`）。
+    {
+      value: 'rankAchieved',
+      get label() {
+        return t(SongSelectStrings.groupRankAchieved)
+      },
+    },
     {
       value: 'source',
       get label() {
@@ -666,7 +676,15 @@
         return t(SongSelectStrings.groupDateAdded)
       },
     },
+    // #13：官方 `GroupMode.Variant` 排在枚举最后；下拉里只有 mania 有这一项（`FilterControl.cs:459-469`），文字是 ruleset 的 `VariantDescription`（mania：「Keys」）。
+    {
+      value: 'keyCount',
+      get label() {
+        return t(SongSelectStrings.groupKeyCount)
+      },
+    },
   ]
+  const groupOptions = $derived(GROUP_OPTIONS.filter((option) => isGroupModeAvailable(option.value, $globalRuleset)))
   const SCORE_SORT_OPTIONS: readonly { value: ScoreSortMode; readonly label: string }[] = [
     {
       value: 'date',
@@ -723,6 +741,8 @@
   /** 是否把官方排序顺序整体反过来（按钮文案由 `sortDirectionLabel` 按键派生）。本仓自己的开关（43o 裁定 6），不进设置。 */
   let sortReversed = $state(restored.sortReversed)
   let groupMode = $state<GroupMode>(restoredGroupMode())
+  /** 下拉里选中的那一项：设置里存着「按键数」而当前模式没有它时显示「不分组」，设置本身不动（`FilterControl.cs:480-505`），切回 mania 就恢复。 */
+  const shownGroupMode = $derived(groupModeForRuleset(groupMode, $globalRuleset))
   /** 星级滑块当前的两端（拖动时立刻跟手）。 */
   const restoredStarRange = normaliseStarRange(getSetting(SETTINGS_SCHEMA.songSelectStarMin), getSetting(SETTINGS_SCHEMA.songSelectStarMax))
   let starRange = $state.raw<StarRange>(restoredStarRange)
@@ -741,7 +761,13 @@
   const appliedSearchQuery = $derived(appliedFilters.searchQuery)
   const appliedSortMode = $derived(appliedFilters.sortMode)
   const appliedSortReversed = $derived(appliedFilters.sortReversed)
-  const appliedGroupMode = $derived(appliedFilters.groupMode)
+  // #13：按键数只有 mania 有；其它模式下按「不分组」处理（模式切换不走防抖，所以这里现取 `$globalRuleset`）。
+  // 43p（DEBTS D80）：第一次读完本机成绩之前，排行榜面板走官方 `LeaderboardState.Retrieving`
+  // （`BeatmapLeaderboardWedge.cs:238,419-437`），不把「还没读完」显示成「没有成绩」。#13：「按获得评级」分组同样要等它，见 `appliedGroupMode`。
+  let scoresLoaded = $state(false)
+  const rulesetGroupMode = $derived(groupModeForRuleset(appliedFilters.groupMode, $globalRuleset))
+  // 第一次读成绩之前先不按评级分组：否则全部难度先落进「未游玩」、读完再重排，会闪一下。之后（含从游玩回来、成绩重读期间）沿用手上的成绩表，读完再原地重排。
+  const appliedGroupMode = $derived(rulesetGroupMode === 'rankAchieved' && !scoresLoaded ? 'none' : rulesetGroupMode)
   const appliedStarRange = $derived(appliedFilters.starRange)
   /** 252 / B-N6：无结果占位回弹的键。官方 `SongSelect.cs:908-936` 的 `updateNoResultsPlaceholder` 由 `newItemsPresented`（防抖之后的筛选完成）调用，
    *  `NoResultsPlaceholder.cs:42-52,128-134` 只在 `Filter` 变化时才 `ScaleTo(0.9) → 1, 1000 OutQuint`；所以键取**已生效**的筛选条件，不取实时值
@@ -754,6 +780,11 @@
   })
   onDestroy(() => filterDebounce.dispose())
   let favoriteKeys = $state<Set<string>>(new Set())
+  /** 本机全部成绩（`loadScores()` 读，排行榜与难度面板共用）。放在分组管线之前声明：「按获得评级」分组要读它。 */
+  let allScores = $state<StoredScoreRecord[]>([])
+  /** 43v：难度面板上的本地成绩等级（官方 `PanelLocalRankDisplay`）：每个难度总分最高者的评级。随 `allScores` 变（新打、清空、删除之后 `loadScores()` 重读）；取数规则见 `scores/localRank.ts`。
+   *  #13：「按获得评级」分组用同一份（官方 `GetBeatmapInfoGuidToTopRankMapping` 与小牌都是「总分最高的那局」）。 */
+  const localRanks = $derived(localRankIndex(allScores))
 
   /** 未经"软隐藏"过滤的全量行——只给隐藏 / 恢复的判定用（集合菜单「恢复所有隐藏」是否列出、隐藏后的选中回落），浏览/搜索/排序/分组/点唱机队列
    *  一律走下面过滤过的 `allRows`（验收面 1："隐藏的难度不出现在选歌列表"）。 */
@@ -787,7 +818,8 @@
     return map
   })
   const sortedRows = $derived(sortRows(filteredRows, appliedSortMode, appliedSortReversed, { lastPlayedMap, setsTogether, nonHiddenRowsBySet }))
-  const groups = $derived(groupRows(sortedRows, appliedGroupMode, { favoriteKeys, lastPlayedMap }))
+  // 只有「按获得评级」才读成绩表，别的分组方式不因成绩变动重算。
+  const groups = $derived(groupRows(sortedRows, appliedGroupMode, { favoriteKeys, lastPlayedMap, localRanks: appliedGroupMode === 'rankAchieved' ? localRanks : undefined }))
   /** 43o：官方 `GetCarouselItems()`——全部项（含当前不可见的）的扁平列表。只在行、排序、分组变化时重算；展开状态不改它。 */
   const carouselModel = $derived(buildCarouselModel({ groups, hasGroups: appliedGroupMode !== 'none', setsTogether }))
   /** 43f：搜索框底部状态行的文案（官方 `SongSelect.cs:896` `FilterControl.StatusText = SongSelectStrings.MatchesCount(
@@ -1976,7 +2008,12 @@
   }
   /** 340 票面 5：按难度分组时组标题的配色照官方 `osu.Game/Screens/Select/PanelGroupStarDifficulty.cs:150-159`（取值见 `groupStarPalette`）。
    *  分组键是组的星数（`songSelectFilter.ts` 的 `difficultyGroup`，`(int)stars`）；其他分组方式返回 null，标题保持原样。 */
-  function groupStarColours(groupKey: string): GroupStarPalette | null {
+  function groupStarColours(groupKey: string): GroupStarPalette | GroupRankPalette | null {
+    if (appliedGroupMode === 'rankAchieved') {
+      // #13：按获得评级时组标题是官方的 `PanelGroupRankDisplay`（`:142-192`）：评级色边框 / 发光；「Unplayed」组是普通组标题。
+      const rank = rankFromGroupKey(groupKey)
+      return rank === null ? null : groupRankPalette(rank)
+    }
     if (appliedGroupMode !== 'difficulty') return null
     const starNumber = Number.parseInt(groupKey, 10)
     if (!Number.isFinite(starNumber)) return null
@@ -2594,10 +2631,6 @@
   let tabStripMeasured = $state(false)
   let tabStripLeft = $state(0)
   let tabStripWidth = $state(0)
-  let allScores = $state<StoredScoreRecord[]>([])
-  // 43p（DEBTS D80）：第一次读完本机成绩之前，排行榜面板走官方 `LeaderboardState.Retrieving`
-  // （`BeatmapLeaderboardWedge.cs:238,419-437`），不把「还没读完」显示成「没有成绩」。
-  let scoresLoaded = $state(false)
   let watchError = $state<string | null>(null)
   // 43p（N5）：选中难度的满连击，供成绩卡点亮「满连击」的 COMBO（官方 GetMaximumAchievableCombo()）。
   // 读原始谱面；osu! / taiko / catch 取难度属性的 maxCombo，mania 按判定数数（长条头尾各一次）——两条路都是官方
@@ -2680,9 +2713,6 @@
       cancelled = true
     }
   })
-
-  /** 43v：难度面板上的本地成绩等级（官方 `PanelLocalRankDisplay`）：每个难度总分最高者的评级。随 `allScores` 变（新打、清空、删除之后 `loadScores()` 重读）；取数规则见 `scores/localRank.ts`。 */
-  const localRanks = $derived(localRankIndex(allScores))
 
   /** 排行榜列出的成绩：同 md5、同模式（官方 `LeaderboardManager.cs:74-81`；打在旧版本上的成绩不列出，记录不删）。 */
   const listedScores = $derived.by(() => {
@@ -5451,7 +5481,7 @@
           </button>
 
           <div class="ss-filter-select">
-            <Dropdown variant="sheared" testid="group-select" label={t(SongSelectStrings.groupAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={groupMode} options={GROUP_OPTIONS} onchange={chooseGroupMode} />
+            <Dropdown variant="sheared" testid="group-select" label={t(SongSelectStrings.groupAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={shownGroupMode} options={groupOptions} onchange={chooseGroupMode} />
           </div>
         </div>
 

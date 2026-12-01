@@ -26,7 +26,7 @@
 import type { RandomCandidate } from './songSelectRandom.ts'
 import type { GroupMode, SongSelectGroup, SongSelectRow, SortMode } from './songSelectFilter.ts'
 import type { PanelKind } from './songSelectLayout.ts'
-import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
+import { maniaKeyCount } from '../modes/mania/columns.ts'
 
 // ---- 1. R1 ---------------------------------------------------------------------------------------------
 
@@ -39,11 +39,13 @@ import { effectiveTotalColumnsFromCircleSize } from '../modes/mania/columns.ts'
  *   length→Length、lastPlayed→LastPlayed；
  *   分组 none→None、artist→Artist、creator→Author、bpm→BPM、difficulty→Difficulty、length→Length、
  *   title→Title、favourites→Favourites、lastPlayed→LastPlayed。
- * 官方的第三条 `GroupMode.RankAchieved`（`:162`）本仓没有对应分组。
+ * 第三条 `GroupMode.RankAchieved`（`:162-163`）→ rankAchieved：每个难度各有各的评级，所以单独成行。
+ * 按键数（`GroupMode.Variant`）不在表里：它不改变集合成组。
  */
 export function setsGroupedTogether(sort: SortMode, group: GroupMode): boolean {
   if (sort === 'difficulty' || group === 'difficulty') return false
   if (sort === 'lastPlayed' && group === 'lastPlayed') return false
+  if (group === 'rankAchieved') return false
   return true
 }
 
@@ -503,10 +505,9 @@ export function jukeboxRepresentatives(rows: readonly SongSelectRow[]): SongSele
  * 文字是 `[{GetVariantName(GetKeyCount)}] `。`GetKeyCount` = `ManiaBeatmapConverter.TotalColumns`（`ManiaRuleset.cs:519-523`）：
  * 源谱面本就是 mania ⇒ `(int)Math.Max(1, Math.Round(CS))`，超过 10 列拆双舞台后取每舞台列数 × 2（奇数损失一列，`ManiaBeatmapConverter.cs:68-73`）；
  * 总数恒小于 1000（`PlayfieldType.Dual`），所以名字就是 `{n}K`（`ManiaRuleset.cs:359-372` 的 default 分支）。
- * 面板里没有键位 mod，不看 mods。非 mania ⇒ null（不显示）。
+ * 键位 mod 对原生 mania 谱面早退（`ManiaKeyMod.cs:19-28`），所以与选中的 mods 无关（`maniaKeyCount` 同一处算）。非 mania ⇒ null（不显示）。
  */
 export function difficultyVariantLabel(row: SongSelectRow): string | null {
   if (row.diff.mode !== 'mania') return null
-  const total = effectiveTotalColumnsFromCircleSize(row.diff.cs)
-  return `[${total}K]`
+  return `[${maniaKeyCount(row.diff.cs)}K]`
 }

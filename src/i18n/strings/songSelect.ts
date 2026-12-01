@@ -40,6 +40,9 @@ export const SongSelectStrings = {
   groupLastPlayed: msg('songSelect.filter.group_last_played', 'Last Played'),
   groupSource: msg('songSelect.filter.group_source', 'Source'),
   groupDateAdded: msg('songSelect.filter.group_date_added', 'Date Added'),
+  // 官方 `SongSelectStrings.RankAchieved`（"Rank Achieved"）；「Keys」是 mania 的 `VariantDescription`（`ManiaRuleset.cs:332`），官方就是不翻译的字面量。
+  groupRankAchieved: msg('songSelect.filter.group_rank_achieved', 'Rank Achieved'),
+  groupKeyCount: msg('songSelect.filter.group_key_count', 'Keys'),
   sortAscending: msg('songSelect.filter.sort_ascending', 'Ascending'),
   sortDescending: msg('songSelect.filter.sort_descending', 'Descending'),
 
@@ -57,6 +60,10 @@ export const SongSelectStrings = {
   groupOtherSymbols: msg('songSelect.group.other_symbols', 'Other'),
   groupUnsourced: msg('songSelect.group.unsourced', 'Unsourced'), // 官方 `BeatmapCarouselFilterGroupingStrings.Unsourced`
   groupFavourited: msg('songSelect.group.favourited', 'Favourites'),
+  groupUnplayed: msg('songSelect.group.unplayed', 'Unplayed'), // 官方 `BeatmapCarouselFilterGroupingStrings.Unplayed`
+  // 评级组标题（官方 `RankDisplayGroupDefinition` 标题 = 评级的本地化描述，`BeatmapCarousel.cs:1208`）：字母（SS / S / A…）取 `rankLetter`，不翻译；银色两档的前缀是本仓自写的措辞。
+  groupRankSilverSs: msg('songSelect.group.rank_silver_ss', 'Silver SS'),
+  groupRankSilverS: msg('songSelect.group.rank_silver_s', 'Silver S'),
 
   // ---- 筛选栏 ----
   searchLoading: msg('songSelect.filter.search_loading', 'Loading…'),

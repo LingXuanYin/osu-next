@@ -32,6 +32,8 @@ export default {
   'songSelect.filter.group_last_played': '최근 플레이별',
   'songSelect.filter.group_source': '출처별',
   'songSelect.filter.group_date_added': '추가한 날짜별',
+  'songSelect.filter.group_rank_achieved': '달성 랭크별',
+  'songSelect.filter.group_key_count': '키 수별',
   'songSelect.filter.sort_ascending': '오름차순',
   'songSelect.filter.sort_descending': '내림차순',
 
@@ -48,6 +50,9 @@ export default {
   'songSelect.group.other_symbols': '기타 기호',
   'songSelect.group.unsourced': '출처 없음',
   'songSelect.group.favourited': '즐겨찾기',
+  'songSelect.group.unplayed': '미플레이',
+  'songSelect.group.rank_silver_ss': '실버 SS',
+  'songSelect.group.rank_silver_s': '실버 S',
 
   'songSelect.filter.search_loading': '불러오는 중…',
   'songSelect.filter.search_empty_library': '라이브러리가 비어 있어 필터를 쓸 수 없습니다',

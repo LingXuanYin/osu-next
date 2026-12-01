@@ -19,8 +19,11 @@
 import type { RulesetId } from '../beatmap/types.ts'
 import { t } from '../i18n/index.ts'
 import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
+import { maniaKeyCount } from '../modes/mania/columns.ts'
+import { localRankKey, type LocalRankShown } from '../scores/localRank.ts'
 import { floorToDecimalDigits } from '../scoring/formatUtils.ts'
 import type { StoredBeatmapSetMeta, StoredDifficultyMeta } from '../storage/library.ts'
+import { RANK_UNPLAYED_KEY, RANK_UNPLAYED_ORDER, rankGroupKey, rankGroupOrder, rankGroupTitle } from './songSelectGroupRank.ts'
 
 /** 筛选/排序/分组操作的最小单位——一个"难度行"，带着它所属的谱面集，因为筛选是按难度算的
  *  （官方 `CheckCriteriaMatch` 的入参是 `BeatmapInfo`，即单个难度），但选歌页 UI 需要知道
@@ -724,6 +727,9 @@ export interface FilterContext {
   /** 301：全局模式（官方 `FilterCriteria.Ruleset`，`FilterControl.cs:306`）。设了就只列这个模式的谱面（无转谱，模式相等）；不设 = 不按模式筛。
    *  不放进 `FilterCriteria`：全局模式不走 250 ms 的搜索防抖（切换后列表即时更新），由调用方每次现取。 */
   ruleset?: RulesetId
+  /** #13：`rankAchieved` 分组的数据：`localRankIndex`（`scores/localRank.ts`）的结果，键是 `localRankKey`（难度 md5 + 模式）。取的是总分最高那一局的评级，
+   *  与难度面板上的小牌同一份（官方 `GetBeatmapInfoGuidToTopRankMapping`，`BeatmapCarousel.cs:833-852`）。没传 = 没有任何成绩。 */
+  localRanks?: ReadonlyMap<string, LocalRankShown>
   /** 34b 第三修复轮：`lastPlayed` 分组的"现在"时刻——按官方 `defineGroupByDate` 用
    *  `DateTimeOffset.Now` 现取，本项目同样默认 `Date.now()`；注入点只为单测能钉死一个固定
    *  的"现在"，不改变生产路径的语义。 */
@@ -1069,8 +1075,22 @@ export function sortRows(rows: readonly SongSelectRow[], mode: SortMode, reverse
 /** 本地可用的分组键子集——对齐官方 `GroupMode` 里"本地可判定"的那部分（`None`/`Artist`/`Author`/`BPM`/`Difficulty`/`Length`/`Title`
  *  + `Favourites`/`LastPlayed`/`Source`/`DateAdded`（后两个 51 R2 P2-46 补上，只用本地数据）。`Favourites` 对应官方
  *  `BeatmapCarouselFilterGrouping.cs:232-235`（`defineGroupByFavourites` `:477-482`），官方数据源是在线收藏，本站取本地收藏库（293，所有者 2026-11-19）。
- *  `Collections`（命名分组）按票面「延后」不实现；`RankAchieved`/`RankedStatus`/`MyMaps`/`DateRanked` 同上一段理由不实现。 */
-export type GroupMode = 'none' | 'artist' | 'creator' | 'bpm' | 'difficulty' | 'length' | 'title' | 'favourites' | 'lastPlayed' | 'source' | 'dateAdded'
+ *  `RankAchieved`（`:226-230`、`:469-475`，数据是本地成绩，#13）→ `rankAchieved`；`Variant`（`:238-246`、`:485-490`，只有变体数 > 1 的 ruleset 才有，即 mania）→ `keyCount`（#13）。
+ *  `Collections`（命名分组）按票面「延后」不实现；`RankedStatus`/`MyMaps`/`DateRanked` 依赖在线数据，同上一段理由不实现。 */
+export type GroupMode =
+  | 'none'
+  | 'artist'
+  | 'creator'
+  | 'bpm'
+  | 'difficulty'
+  | 'length'
+  | 'title'
+  | 'favourites'
+  | 'lastPlayed'
+  | 'source'
+  | 'dateAdded'
+  | 'rankAchieved'
+  | 'keyCount'
 
 const GROUP_MODE_TABLE: Readonly<Record<GroupMode, true>> = {
   none: true,
@@ -1084,6 +1104,8 @@ const GROUP_MODE_TABLE: Readonly<Record<GroupMode, true>> = {
   lastPlayed: true,
   source: true,
   dateAdded: true,
+  rankAchieved: true,
+  keyCount: true,
 }
 
 /** 全部分组方式（表里漏一个编译就报错）。设置里存的字符串先过 `isGroupMode` 再用。 */
@@ -1091,6 +1113,20 @@ export const GROUP_MODES = Object.keys(GROUP_MODE_TABLE) as GroupMode[]
 
 export function isGroupMode(value: unknown): value is GroupMode {
   return typeof value === 'string' && Object.hasOwn(GROUP_MODE_TABLE, value)
+}
+
+/** 这个分组方式在当前模式的下拉里有没有。官方只有变体数 > 1 的 ruleset 才列 Variant（`FilterControl.cs:459-469`，`AvailableVariants.Count() <= 1` 就跳过），本仓只有 mania 有变体。 */
+export function isGroupModeAvailable(mode: GroupMode, ruleset: RulesetId): boolean {
+  return mode !== 'keyCount' || ruleset === 'mania'
+}
+
+/**
+ * 设置里存的分组方式在当前模式下**实际生效**的那个：不可用的（osu! / taiko / catch 下的「按键数」）按「不分组」（`FilterControl.cs:480-487` 缺项时选 None；
+ * `BeatmapCarouselFilterGrouping.cs:242-243` Variant 回落 None）。只用于显示与分组，**不写回设置**：官方在这种回落里也不写配置（`FilterControl.cs:494-505`），
+ * 切回 mania 时「按键数」自动恢复。
+ */
+export function groupModeForRuleset(mode: GroupMode, ruleset: RulesetId): GroupMode {
+  return isGroupModeAvailable(mode, ruleset) ? mode : 'none'
 }
 
 function bpmBucket(bpm: number): string {
@@ -1208,6 +1244,7 @@ export interface SongSelectGroup {
  *  分组顺序：先 `Order`、再标题字符串（`Grouping.cs:268-271`）；艺术家 / 谱师 / 标题三种有明确的 order（D192），
  *  星级（`difficultyGroup`，order = 星数）同样有明确的 order；BPM 与时长沿用标题字符串序（它们的标题本身就是有序的区间名）。 */
 export function groupRows(rows: readonly SongSelectRow[], mode: GroupMode, ctx: FilterContext = {}): SongSelectGroup[] {
+  // 调用方传的是当前模式下实际生效的分组方式（`groupModeForRuleset`：没有变体的 ruleset 上的「按键数」已回落成 none，官方 `BeatmapCarouselFilterGrouping.cs:242-243`），这里不再回落一遍。
   if (mode === 'none') return [{ key: '', title: '', rows: [...rows] }]
 
   if (mode === 'favourites') {
@@ -1248,6 +1285,20 @@ export function groupRows(rows: readonly SongSelectRow[], mode: GroupMode, ctx: 
       const { order, label } = defineGroupAlphabetically(nameOf(row))
       // 「其他符号」的标题随语言，身份固定为 'other'；`0-9` 与字母本身不随语言，直接当身份。
       add(row, order, order === INT_MAX ? 'other' : label, label)
+    }
+  } else if (mode === 'rankAchieved') {
+    // 官方 `defineGroupByRankAchieved`（`:469-475`）：有本地成绩的难度进它最佳成绩评级的组，没有的进「Unplayed」。
+    for (const row of rows) {
+      const shown = ctx.localRanks?.get(localRankKey({ beatmapMd5: row.diff.beatmapMd5, mode: row.diff.mode }))
+      if (shown) add(row, rankGroupOrder(shown.rank), rankGroupKey(shown.rank), rankGroupTitle(shown.rank))
+      else add(row, RANK_UNPLAYED_ORDER, RANK_UNPLAYED_KEY, t(SongSelectStrings.groupUnplayed))
+    }
+  } else if (mode === 'keyCount') {
+    // 官方 `defineGroupByVariant`（`:485-490`）：order = 变体值（键数），名字 `{n}K`（`ManiaRuleset.GetVariantName`）；身份用数字，不随语言。
+    // 键位 mod 对原生 mania 谱面不起作用（`maniaKeyCount` 注释），所以这里不看选中的 mods。
+    for (const row of rows) {
+      const keys = maniaKeyCount(row.diff.cs)
+      add(row, keys, `keys:${keys}`, `${keys}K`)
     }
   } else if (mode === 'difficulty') {
     // 官方 `defineGroupByStars`：按整数星分组，身份是星数（`difficultyGroup`），标题随语言。
