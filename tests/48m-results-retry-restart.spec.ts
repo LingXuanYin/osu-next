@@ -57,7 +57,7 @@ async function waitForResults(page: Page): Promise<void> {
 }
 
 test.describe('48m 结算页底栏「重试」走普通重开', () => {
-  test('实况局：过渡屏是 live/normal，工具栏隐藏、重开音效响一次、重试次数比上一局多 1；之后新一局照常起播', async ({ page }) => {
+  test('实况局：过渡屏是 live/normal，工具栏隐藏、重开音效响一次、重试次数比上一局多 1；之后新一局照常起播', { tag: '@gpu' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await installRestartSoundProbe(page)
     await gotoSongSelect(page)

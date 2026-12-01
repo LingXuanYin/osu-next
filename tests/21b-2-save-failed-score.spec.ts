@@ -76,7 +76,7 @@ async function expectWatching(page: Page): Promise<void> {
 test.describe('21b-2：失败层的保存成绩', () => {
   test.setTimeout(150_000)
 
-  test('F1 与按钮同效：保存；再按 F1 是观看，库里仍是一条', async ({ page }) => {
+  test('F1 与按钮同效：保存；再按 F1 是观看，库里仍是一条', { tag: '@core' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await startAndFail(page)
     const button = page.getByTestId('fail-save-button')

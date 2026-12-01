@@ -32,7 +32,7 @@ async function importAndStart(page: import('@playwright/test').Page, mode: DemoM
   await expect(page.getByTestId('hud-health')).toBeVisible()
 }
 
-test('osu!：Esc 暂停 → 暂停菜单可见 → 继续先经过橙色光标确认门才真正恢复', { tag: '@core' }, async ({ page }) => {
+test('osu!：Esc 暂停 → 暂停菜单可见 → 继续先经过橙色光标确认门才真正恢复', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await importAndStart(page, 'osu')
 
@@ -53,7 +53,7 @@ test('osu!：Esc 暂停 → 暂停菜单可见 → 继续先经过橙色光标�
   expect(errors, `osu! 暂停/恢复流程有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('taiko：暂停后点「继续」经过 2 秒倒计时门自动恢复（官方 DelayedResumeOverlay）', async ({ page }) => {
+test('taiko：暂停后点「继续」经过 2 秒倒计时门自动恢复（官方 DelayedResumeOverlay）', { tag: '@gpu' }, async ({ page }) => {
   // ⚠️ 本条原先断言的是「taiko 不经过确认门」，依据是「官方 taiko 没有 ResumeOverlay」——**依据是假的**。
   // 参照树里四个 ruleset 全部覆写了 `DrawableRuleset.CreateResumeOverlay()`：
   //   DrawableOsuRuleset   → OsuResumeOverlay     （点中橙色光标才放行）
@@ -89,7 +89,7 @@ test('taiko：暂停后点「继续」经过 2 秒倒计时门自动恢复（官
   expect(errors, `taiko 暂停/恢复流程有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('osu!：暂停后「重开」把进度清零、判定时钟从 0 重新起播', { tag: '@core' }, async ({ page }) => {
+test('osu!：暂停后「重开」把进度清零、判定时钟从 0 重新起播', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await importAndStart(page, 'osu')
 

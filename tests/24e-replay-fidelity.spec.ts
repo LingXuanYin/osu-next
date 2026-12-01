@@ -172,7 +172,7 @@ function actionFrameCounts(replays: Array<[string, unknown]>): { downWithAction:
   return { downWithAction, actionUp }
 }
 
-test('打头键规则：同一局现场与回放逐 tick 结果相同，且现场 tick 在打头键松开、另一键从未松开过时判 miss', async ({ page }) => {
+test('打头键规则：同一局现场与回放逐 tick 结果相同，且现场 tick 在打头键松开、另一键从未松开过时判 miss', { tag: '@gpu' }, async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)

@@ -76,7 +76,7 @@ const hitSoundLogLength = (page: Page): Promise<number> =>
 
 // ---- 用例 4：点击跳过 ---------------------------------------------------------------------------------------------
 
-test('4 点击跳过：点带子中央 → 计数 1，时钟落到 gst−1000 = 6000，闪白与放大走过，没有打击音', async ({ page }) => {
+test('4 点击跳过：点带子中央 → 计数 1，时钟落到 gst−1000 = 6000，闪白与放大走过，没有打击音', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await startSkipGameplay(page, FIX_A)
   await waitButtonReady(page)

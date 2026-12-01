@@ -227,7 +227,7 @@ const playOsz = (title: string, setId: number, extra: Partial<OszSpec> = {}) =>
 
 // 拔线：`Gameplay.svelte` 不给场景传 `resolveVideo`（或 `resolveStoryboardVideo` 恒返回 null）→ `videos` 恒为空，红；
 // `StoryboardStage.update` 不驱动视频 → `started` 恒为假，红；放完后不淡出（`videoAlpha` 恒 1）→ 末尾 alpha 与像素两条红。
-test('视频：出现、在播、与音轨同步（±0.3 s）、不重播；放完淡出，露出压暗的静态背景', async ({ page }) => {
+test('视频：出现、在播、与音轨同步（±0.3 s）、不重播；放完淡出，露出压暗的静态背景', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await begin(page, playOsz('37b 视频播放', 370001))
   await expect.poll(async () => (await videos(page))[0]?.started ?? false, { timeout: 25_000, message: '视频应该被建出来并起播' }).toBe(true)

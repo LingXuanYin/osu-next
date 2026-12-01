@@ -202,7 +202,7 @@ async function driveCircleClicksAndSnapshotLog(page: Page, targets: { clientX: n
 
 const DRIVEN_OBJECT_COUNT = 8
 
-test('osu!：真实指针点击命中圆圈 ⇒ 真的启动了 AudioBufferSourceNode（不只是日志），命中的那些带 hitnormal', async ({ page }) => {
+test('osu!：真实指针点击命中圆圈 ⇒ 真的启动了 AudioBufferSourceNode（不只是日志），命中的那些带 hitnormal', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installAudioSourceStartCapture(page)
   await installTrackTimeCapture(page)

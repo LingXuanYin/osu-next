@@ -469,7 +469,7 @@ async function clickCircleUntilHit(
 // 测试
 // ---------------------------------------------------------------------
 
-test('导入的皮肤真正应用到游玩：命中圈纹理+连击色确为夹具皮肤，打击音确为夹具采样', { tag: '@core' }, async ({ page }) => {
+test('导入的皮肤真正应用到游玩：命中圈纹理+连击色确为夹具皮肤，打击音确为夹具采样', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installAudioSourceStartCapture(page)
   await installTrackTimeCapture(page)
