@@ -81,6 +81,7 @@ npm run e2e:gpu        # 要真 GPU、60 Hz 才稳的用例（@gpu）：发布�
 - 不经 `tools/local/` 直接跑 node 或 npm（单测、`npm run check`、一次性脚本）时，在同一条命令开头把 `TEMP`、`TMP`、`TMPDIR` 指进 `.tmp/<槽位>-tmp`。
 - 端测分三层（issue #38）：新用例默认进 full，不打 tag；只有主链路上每个点的代表用例打 `{ tag: '@core' }`，要真 GPU、60 Hz 才稳的用例打 `{ tag: '@gpu' }`：帧时序、像素，以及游玩中的实时行为（真实按键判定、暂停后继续、故事板与视频同步、回放逐 tick 对比），这些在 GitHub Actions 的软件渲染 runner 上不稳。core 与 full 在 Actions 上跑，gpu 层发布前在有显卡的机器上跑。纯逻辑断言写成 `src/**/*.test.mts` 单测，不写 e2e。
 - 跑门禁一律 `set -o pipefail`，或把命令与截断分开跑：`cmd | tail` 的退出码是 `tail` 的，本仓已因此两次把失败读成成功。
+- 新 spec 的 `test` 一律从 `tests/helpers/seededTest.ts` 导入，不直接从 `@playwright/test` 导入（`expect`、`Page` 等照旧）：它的 `page` 夹具在用例开始前核对 `storageState` 预置的 IndexedDB 设置记录读得到，读不到就报「种子丢了」，免得首次运行向导因种子丢失压在点击上（issue #44）。`npm run check` 里的 `tools/check-spec-test-import.mjs` 会拦直接导入。
 - 测试钩子（`window.__ow*`）必须写在 `if (__OW_TEST_HOOKS__) { … }` 之内（issue #4）：默认构建与 Pages 构建里这个开关是 false，钩子整段剥掉，`node tools/check-pages-dist.mjs` 查产物里的 `__ow`；要跑 e2e 的构建一律用 `--mode e2e`（即 `npm run build:e2e`）。
 
 ## 视觉验证与界面
