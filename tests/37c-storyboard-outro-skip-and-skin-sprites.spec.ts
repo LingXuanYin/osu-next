@@ -168,7 +168,7 @@ async function clickOutroButton(page: Page): Promise<void> {
   await page.mouse.click(x, y)
 }
 
-test('尾声 1：物件判完、故事板还在放时出现跳过按钮；点它立即进结算页，不经过 1000 ms 延迟', async ({ page }) => {
+test('尾声 1：物件判完、故事板还在放时出现跳过按钮；点它立即进结算页，不经过 1000 ms 延迟', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await startOsz(page, outroOsz('37c Outro Click'), 'fixture-37c-outro-click.osz')
   await logPlayStates(page)

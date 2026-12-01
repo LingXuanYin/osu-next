@@ -139,7 +139,7 @@ async function readHitResults(page: import('@playwright/test').Page): Promise<nu
 // 的光标坐标覆盖玩家的点击坐标，圆圈应该判中（非 Miss）。拔掉 AP 的坐标覆盖后，点击坐标就是玩家
 // 点的"很远的地方"，圆圈会因为点击落在判定半径外而判 Miss——这条会变红。
 // -------------------------------------------------------------------------------------------
-test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判中（非 Miss）', async ({ page }) => {
+test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判中（非 Miss）', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -254,7 +254,7 @@ test('osu AP: 真实点击故意点偏，AP 覆盖光标坐标后圆圈仍然判
 // 点击循环跟不上导致谱面先结束，`hud-combo`/`__owGameplayClockVolume` 两个读点同时消失、2/9 次假红,
 // 见 verify-24b 报告 2.4）——不靠 retry/放宽超时去掉 flake，靠给夹具留够余量。
 // -------------------------------------------------------------------------------------------
-test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - combo/100', async ({ page }) => {
+test('osu MU: 连击上升后音乐增益读数等于官方公式绝对值 1 - combo/100', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

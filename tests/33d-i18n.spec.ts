@@ -194,7 +194,7 @@ for (const lang of LANGS) {
   test.describe(`33d ${lang}`, () => {
     test.use({ locale: LOCALE[lang] })
 
-    test('过渡屏、游玩屏、暂停层、恢复门、结算页', async ({ page }) => {
+    test('过渡屏、游玩屏、暂停层、恢复门、结算页', { tag: '@gpu' }, async ({ page }) => {
       test.setTimeout(240_000)
       const errors = collectPageErrors(page)
       await installLoaderClock(page)

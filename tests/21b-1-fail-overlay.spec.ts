@@ -97,7 +97,7 @@ function tokenColour(page: Page, token: string): Promise<string> {
 test.describe('21b-1 第二阶段 a 段：失败层与暂停层（b 段端到端）', () => {
   test.setTimeout(120_000)
 
-  test('血量归零：不按，失败层出现、结算页不出现；失败音效不晚于演出；点重试回到游玩、重试次数为 1；点退出回到选歌页、本地成绩库没有新记录', async ({ page }) => {
+  test('血量归零：不按，失败层出现、结算页不出现；失败音效不晚于演出；点重试回到游玩、重试次数为 1；点退出回到选歌页、本地成绩库没有新记录', { tag: '@gpu' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await startFromSongSelect(page, failerOsz())
     const scoresBefore = await localScoreCount(page)

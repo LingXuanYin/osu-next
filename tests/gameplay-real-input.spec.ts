@@ -68,7 +68,7 @@ async function waitUntilTrackTime(page: import('@playwright/test').Page, targetM
 }
 
 for (const mode of ['taiko', 'mania'] as const) {
-  test(`${mode}: 真按键盘（page.keyboard）驱动判定，hud-score 从 0 变为正数`, async ({ page }) => {
+  test(`${mode}: 真按键盘（page.keyboard）驱动判定，hud-score 从 0 变为正数`, { tag: '@gpu' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await installTrackTimeCapture(page)
     await gotoSongSelect(page)
@@ -129,7 +129,7 @@ for (const mode of ['taiko', 'mania'] as const) {
 // 验收条件 1（catch）+ 6（暂停时手里按着方向键，恢复后接盘不会自己滑走）
 // -------------------------------------------------------------------------------------------
 
-test('catch: 真按 ArrowLeft 移动接盘（catcherX 绝对位移），暂停期间持有的动作不会在恢复后继续生效', async ({ page }) => {
+test('catch: 真按 ArrowLeft 移动接盘（catcherX 绝对位移），暂停期间持有的动作不会在恢复后继续生效', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
 
@@ -231,7 +231,7 @@ SliderTickRate:1
 `
 }
 
-test('改键生效：把 osu! leftButton 改绑到 Q，旧键 Z 不再触发、新键 Q 能打中', { tag: '@core' }, async ({ page }) => {
+test('改键生效：把 osu! leftButton 改绑到 Q，旧键 Z 不再触发、新键 Q 能打中', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

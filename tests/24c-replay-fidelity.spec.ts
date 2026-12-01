@@ -160,7 +160,7 @@ const SCENARIOS = [
 ]
 
 for (const sc of SCENARIOS) {
-  test(`R1 ${sc.acr}：同一局现场与回放逐 tick 结果相同，且现场 tick2 在被拦键按住期间命中`, async ({ page }) => {
+  test(`R1 ${sc.acr}：同一局现场与回放逐 tick 结果相同，且现场 tick2 在被拦键按住期间命中`, { tag: '@gpu' }, async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await installTrackTimeCapture(page)

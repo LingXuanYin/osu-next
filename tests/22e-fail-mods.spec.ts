@@ -31,7 +31,7 @@ const hitMap = (setId: number, title: string) => osuMap({ setId, title, hp: 5, o
 test.describe('22e-3 失败条件类 mod（端到端）', () => {
   test.setTimeout(120_000)
 
-  test('E2 SD（Restart 关）：打出一个 miss 立即失败，失败音效与失败演出照常', async ({ page }) => {
+  test('E2 SD（Restart 关）：打出一个 miss 立即失败，失败音效与失败演出照常', { tag: '@gpu' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     const m = hitMap(-22502, '22e E2 SD')
     await beginPlay(page, m.osz, m.name, ['sd'], false)

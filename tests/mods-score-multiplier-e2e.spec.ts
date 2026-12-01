@@ -155,7 +155,7 @@ function parseScoreText(text: string): number {
   return Number(text.replace(/[^0-9]/g, ''))
 }
 
-test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），且写进本地排行榜', async ({ page }) => {
+test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），且写进本地排行榜', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

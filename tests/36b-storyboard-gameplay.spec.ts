@@ -150,7 +150,7 @@ async function importAndStart(page: import('@playwright/test').Page): Promise<vo
   await importOsz(page, buildStoryboardOsz(), 'fixture-36b-storyboard.osz')
 }
 
-test('导入带故事板的谱面并开始游玩：故事板精灵真的画进了游玩帧缓冲，且随谱面时钟真实推进', { tag: '@core' }, async ({ page }) => {
+test('导入带故事板的谱面并开始游玩：故事板精灵真的画进了游玩帧缓冲，且随谱面时钟真实推进', { tag: '@gpu' }, async ({ page }) => {
   await importAndStart(page)
   // 36c：故事板（含 Overlay 层）不再是 DOM 节点，而是 `GameplayScene` 里两个 `StoryboardStage` 的 Pixi 精灵，与背景、玩法画进同一个
   // 不透明帧缓冲。结构读 `__owStoryboardState`（`{ underlay, overlay }`，只列**可见层**里的在场精灵），像素读 `page.screenshot()`。
