@@ -1,6 +1,6 @@
 <script lang="ts">
   // 21 号票 → 21b-1：暂停菜单是 `GameplayMenu` 的暂停配置：继续 / 重试 / 退出，外加信息文字（官方 `PauseOverlay`，
-  // 与失败层共用 `GameplayMenuOverlay`，pinned-b11b274d）。按钮的键盘与返回键在 `Gameplay.svelte`，见 `gameplayMenu.ts`。
+  // 与失败层共用 `GameplayMenuOverlay`，latest-20261126）。按钮的键盘与返回键在 `Gameplay.svelte`，见 `gameplayMenu.ts`。
   //
   // 本组件是 `Gameplay.svelte` 的**兄弟节点**，不是 `.stage` 的子节点——这是刻意的 DOM 结构：
   // `InputCapture` 只在 `stageEl`（`.stage` 内部）这一棵子树上挂了捕获阶段的 pointerdown 监听，

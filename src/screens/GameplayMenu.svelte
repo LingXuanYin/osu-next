@@ -74,6 +74,11 @@
   /** 各按钮的 DOM 节点，下标与 `buttons` 相同。焦点跟随选中时用。 */
   const buttonEls: (HTMLButtonElement | undefined)[] = []
 
+  /** 选中是不是由鼠标移动引起的（`onmousemove` 置真，任何按键置假）：鼠标选中不把焦点交给按钮，键盘选中（方向键、Tab）才交，焦点环只在键盘选中时出现。普通变量：只在 effect 里读，不触发它。 */
+  let pointerSelect = false
+  /** 哪些按钮被选中过：官方光晕的宽初值是 `idle_width`（0.8），第一次取消选中以后才回到 `idle_width × 1.08`（`DialogButton.cs:100`、`:280`）。 */
+  let seen: boolean[] = $state([])
+
   $effect(() => {
     if (selectedIndex === null) {
       // 取消选中时焦点离开菜单按钮，焦点环不再留在没被选中的那一项上（C-05）。焦点在别处（如失败层的保存钮）时不动。
@@ -81,7 +86,15 @@
       if (active instanceof HTMLElement && buttonEls.includes(active as HTMLButtonElement)) active.blur()
       return
     }
+    seen[selectedIndex] = true
     const el = buttonEls[selectedIndex]
+    if (pointerSelect) {
+      // 鼠标选中不抢焦点：官方没有焦点环，键盘选中也只是切换选中态（`GameplayMenuOverlay.cs:229-235`）；
+      // 上一次输入是键盘时（Esc 暂停），程序聚焦会被判成 `:focus-visible`，鼠标一悬停就冒出环（#10 A1 审查）。
+      const active = document.activeElement
+      if (active instanceof HTMLElement && buttonEls.includes(active as HTMLButtonElement)) active.blur()
+      return
+    }
     if (el && document.activeElement !== el) el.focus({ preventScroll: true })
   })
 
@@ -95,6 +108,11 @@
   let boxEl: HTMLDivElement | undefined = $state()
   /** 进出各 200 ms（官方 `GameplayMenuOverlay` 的 `FadeIn` / `FadeOut`，`Easing.In`）。 */
   const MENU_FADE_MS = 200
+
+  /** 任何按键都先把选中交还键盘。要在捕获阶段做：`Gameplay.svelte` 的窗口监听（冒泡阶段）改了选中以后，浏览器在两个监听之间就会清微任务，选中的 effect 马上跑，那时旗标必须已经落下。 */
+  function onWindowKeydownCapture(): void {
+    pointerSelect = false
+  }
 
   /** C-11：Tab 在对话框里循环。淡出期间（`leaving`）不拦循环，只把 Tab 吞掉：淡出中的菜单不再是内容，焦点不该被 Tab 带进去（原来靠 `inert`）。 */
   function onWindowKeydown(e: KeyboardEvent): void {
@@ -185,7 +203,7 @@
    *  1. 冻住：根节点的盒子与里面的内容盒 `.menu-box` 钉成固定 px，内容盒是独立的合成层（`will-change: transform`，光栅比例钉住），所以舞台再怎么变，内容不重新排版、不重新光栅。
    *     根节点只剩一块遮罩色，`contain: strict` 让它的范围就是盒子本身。根节点的钉法写进 Web Animation 的关键帧而不是 style / class：186 起退场期间根节点的属性不被改写
    *     （`tests/186-large-subtree-outro.spec.ts`），动画不动属性。
-   *  2. 补偿：官方淡出只改透明度，菜单跟着所在屏走，不会相对屏幕移动（`GameplayMenuOverlay.cs:176-188`，200 ms `Easing.In`）。原来菜单铺满舞台，舞台的排版盒宽 W(t)、缩放 s(t) 满足 W·s = 屏宽，
+   *  2. 补偿：官方淡出只改透明度，菜单跟着所在屏走，不会相对屏幕移动（`GameplayMenuOverlay.cs:192-204`，200 ms `Easing.In`）。原来菜单铺满舞台，舞台的排版盒宽 W(t)、缩放 s(t) 满足 W·s = 屏宽，
    *     内容在屏上的位置由「排版盒里居中、盒宽 W(t)」决定；冻住后盒宽不再随 W(t) 变，不补偿的话内容会往左漂、按钮行会变窄（最多约 30 px）。
    *     所以每帧在舞台改完之后（同一帧、同一次合成）给内容盒写一个只走合成器的变换：横向 `scaleX(W(t) / 冻结宽)`（原点左上，盒宽与居中位置与原先一致），
    *     竖向 `translateY((H(t) − 冻结高) / 2)`（原先居中于 H(t)）。变换只落在内容盒上，不碰根节点（186）；内容盒是 `will-change: transform` 的层，改变换不光栅。
@@ -234,7 +252,7 @@
   })
 </script>
 
-<svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} onkeydown={onWindowKeydown} />
+<svelte:window onfocus={onWindowFocusChange} onblur={onWindowFocusChange} onkeydown={onWindowKeydown} onkeydowncapture={onWindowKeydownCapture} />
 <svelte:document onvisibilitychange={onWindowFocusChange} />
 
 <!-- 淡出期间的不可交互（点不到、聚焦不到，读屏也跳过）：原来靠 Svelte 的过渡运行时给根节点设 `inert`（`out()` 在淡出开始时设 `element.inert = true`，
@@ -258,18 +276,20 @@
         {#each buttons as button, index (button.id)}
           <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
                键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。
-               悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:280`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
-               （`DialogButton.cs:23`、`:59`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
+               悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:208`、`:296`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
+               （`DialogButton.cs:23`、`:88`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
           <button
             bind:this={buttonEls[index]}
             type="button"
             class="menu-button {button.id}"
             class:selected={selectedIndex === index}
+            class:seen={seen[index]}
             data-testid={button.testid}
             data-selected={selectedIndex === index ? 'true' : 'false'}
             onfocus={() => onSelect(index)}
             onmousedown={(event) => event.preventDefault()}
             onmousemove={() => {
+              pointerSelect = true
               if (selectedIndex !== index) onSelect(index)
             }}
             onmouseleave={() => onButtonLeave(index)}
@@ -304,7 +324,7 @@
 
 <style>
   /* 尺寸单位（46c）：暂停层与失败层在游玩屏里（官方 `Player` 的子节点，屏幕层）。游玩期间工具栏隐藏（`Player.HideOverlaysOnEnter`，
-     `Player.cs:71`），屏幕层扣掉的工具栏偏移为 0（`OsuGame.cs:183`、`:1722`），屏幕层单位等于外层单位 s1，所以这里一律 `calc(var(--s1) * 官方单位数)`。 */
+     `Player.cs:71`），屏幕层扣掉的工具栏偏移为 0（`OsuGame.cs:190`、`:1755`），屏幕层单位等于外层单位 s1，所以这里一律 `calc(var(--s1) * 官方单位数)`。 */
   /* 186：只给 Svelte 的退场计时用，不占位置、没有内容（见脚本里 `menuExit` 的注释）。 */
   .game-menu-exit-marker {
     position: absolute;
@@ -400,15 +420,15 @@
   /* 动效时长（DialogButton.cs:28、:264-286）：`hover_duration = 400`，OutQuint。选中时一律 400 ms；取消选中时色块、字距与字的缩放用一半（200 ms），
      光晕淡出也是一半，但光晕的宽仍用整的 400 ms（`:280`）。每个元素的基础规则写取消选中的时长，`.selected` 里写选中的时长。 */
 
-  /* 斜切渐变光：官方 glowContainer 居中、`Shear = SHEAR`、宽 = 按钮宽 × 0.8（闲置，之后回落到 × 0.8 × 1.08），左 12.5%、中 75%、右 12.5% 三块，
-     合成一条渐变（DialogButton.cs:94-126）。悬停、选中时宽到 0.9 × 1.08 = 97.2% 并淡入（`:274-275`）。 */
+  /* 斜切渐变光：官方 glowContainer 居中、`Shear = SHEAR`、宽 = 按钮宽 × 0.8（初值），左 12.5%、中 75%、右 12.5% 三块，
+     合成一条渐变（DialogButton.cs:94-126）。悬停、选中时宽到 0.9 × 1.08 = 97.2% 并淡入（`:274-275`）；闲置宽的初值与回落值见下面的 `.seen`。 */
   .menu-button::before {
     content: '';
     position: absolute;
     top: 0;
     bottom: 0;
     left: 50%;
-    width: 86.4%;
+    width: 80%;
     background: linear-gradient(to right, transparent 0%, currentColor 12.5%, currentColor 87.5%, transparent 100%);
     opacity: 0;
     pointer-events: none;
@@ -416,6 +436,11 @@
     transition:
       opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
       width 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* 光晕的闲置宽：初值 0.8，选中过一次之后取消选中回落到 0.8 × 1.08（DialogButton.cs:100、:280）。 */
+  .menu-button.seen::before {
+    width: 86.4%;
   }
 
   /* 斜切色块：官方 ColourContainer 宽 0.8（idle），悬停 0.9，`Shear = OsuGame.SHEAR = (0.2, 0)`，圆角 5（DialogButton.cs:135-150）。

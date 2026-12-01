@@ -5,8 +5,8 @@
   // 与 `PauseMenu.svelte` 一样是 `Gameplay.svelte` 的兄弟节点（理由见那边的注释）。
   //
   // 横栏与按钮（值都写在 `osu.Game/*.cs` 里，可抄）：
-  //   - 横栏全宽贴底，高 50（`TwoLayerButton.SIZE_EXTENDED.Y`），`#333`（`FailOverlay.cs:32-45`）；
-  //   - 正中一个水平流，间距 5、内边距 10，里面只有保存钮，宽 300（`:46-61`），所以按钮高 30；
+  //   - 横栏全宽贴底，高 50（`TwoLayerButton.SIZE_EXTENDED.Y`），`#333`（`FailOverlay.cs:31-41`，高 `:34`，色 `:40`）；
+  //   - 正中一个水平流，间距 5、内边距 10，里面只有保存钮，宽 300（`:42-58`，间距 `:48`、内边距 `:49`、按钮宽 `:55`），所以按钮高 30；
   //   - 按钮是 `DownloadButton`（`GrayButton` ← `OsuAnimatedButton`）：圆角 10、阴影黑 0.04 半径 5，悬停叠一层白 0.1 的加法光（500 ms OutQuint），
   //     点击闪一下白 0.3（800 ms），按下缩到 0.75（2000 ms OutQuint），禁用时整体乘 `#999`（200 ms）；
   //   - 状态色（`DownloadButton.cs:46-70`，500 ms InOutExpo 渐变）：未保存 `Gray4` #444，导入中 `Yellow` #ffcc22，已保存 `Green` #88b300；

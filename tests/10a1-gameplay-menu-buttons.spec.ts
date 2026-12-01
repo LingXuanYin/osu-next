@@ -42,10 +42,10 @@ async function rectOf(locator: Locator): Promise<Rect> {
 /** 按钮的伪元素 / 子元素的计算样式快照。 */
 interface ButtonStyle {
   background: string
-  block: { width: number; radius: number; shadow: string; transitionDuration: string }
-  glow: { width: number; opacity: number; transitionDuration: string; transitionProperty: string }
+  block: { width: number; radius: number; shadow: string; transitionDuration: string; transitionTimingFunction: string }
+  glow: { width: number; opacity: number; transitionDuration: string; transitionProperty: string; transitionTimingFunction: string }
   tri: { opacity: string; blend: string; width: number; transitionDuration: string }
-  label: { letterSpacing: string; transform: string; transitionDuration: string; transitionProperty: string }
+  label: { letterSpacing: string; transform: string; transitionDuration: string; transitionProperty: string; transitionTimingFunction: string }
 }
 
 function styleOf(button: Locator): Promise<ButtonStyle> {
@@ -57,10 +57,10 @@ function styleOf(button: Locator): Promise<ButtonStyle> {
     const label = getComputedStyle(el.querySelector('.label')!)
     return {
       background: getComputedStyle(el).backgroundColor,
-      block: { width: px(after.width), radius: px(after.borderTopLeftRadius), shadow: after.boxShadow, transitionDuration: after.transitionDuration },
-      glow: { width: px(before.width), opacity: px(before.opacity), transitionDuration: before.transitionDuration, transitionProperty: before.transitionProperty },
+      block: { width: px(after.width), radius: px(after.borderTopLeftRadius), shadow: after.boxShadow, transitionDuration: after.transitionDuration, transitionTimingFunction: after.transitionTimingFunction },
+      glow: { width: px(before.width), opacity: px(before.opacity), transitionDuration: before.transitionDuration, transitionProperty: before.transitionProperty, transitionTimingFunction: before.transitionTimingFunction },
       tri: { opacity: tri.opacity, blend: tri.mixBlendMode, width: px(tri.width), transitionDuration: tri.transitionDuration },
-      label: { letterSpacing: label.letterSpacing, transform: label.transform, transitionDuration: label.transitionDuration, transitionProperty: label.transitionProperty },
+      label: { letterSpacing: label.letterSpacing, transform: label.transform, transitionDuration: label.transitionDuration, transitionProperty: label.transitionProperty, transitionTimingFunction: label.transitionTimingFunction },
     }
   })
 }
@@ -111,11 +111,17 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     expect(st.tri.opacity, '三角纹 Alpha 0.1（:168）').toBe('0.1')
     expect(st.tri.blend, '三角纹 Additive（:170）').toBe('plus-lighter')
 
-    // 三角纹是 v2（描边）、速度 0.7（:165-173）。
-    const tri = page.getByTestId('pause-restart').locator('[data-triangles]')
-    await expect(tri).toHaveAttribute('data-triangles', 'v2')
-    await expect(tri).toHaveAttribute('data-velocity', '0.7')
-    await expect(tri).toHaveAttribute('data-clamp', 'y')
+    // 三角纹是 v2（描边，:165-173）：画布真的画了东西，而且只画描边（环的中心是空的，色块底色透出来），不是实心三角。
+    const paint = await page.getByTestId('pause-restart').locator('[data-triangles] canvas').evaluate(async (canvas: HTMLCanvasElement) => {
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+      const ctx = canvas.getContext('2d')!
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      let painted = 0
+      for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) painted++
+      return { painted, total: canvas.width * canvas.height }
+    })
+    expect(paint.painted, '画布上有三角形的像素').toBeGreaterThan(0)
+    expect(paint.painted / paint.total, '只有描边：覆盖率远小于实心三角').toBeLessThan(0.2)
 
     // 标题：半粗、字距 5（:116-117）；没有按钮组阴影（官方去掉了 EdgeEffect）。
     const title = await page.locator('#pause-menu-title').evaluate((el) => {
@@ -131,7 +137,7 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     const infoRect = await rectOf(page.locator('[data-testid="pause-menu"] .info'))
     const btnTop = rects[0]!.y
     const btnBottom = rects[2]!.y + rects[2]!.h
-    expect(Math.abs(titleRect.y + titleRect.h / 2 - (menu.y + btnTop) / 2 - 0), '标题在上弹性行正中').toBeLessThanOrEqual(1.5)
+    expect(Math.abs(titleRect.y + titleRect.h / 2 - (menu.y + btnTop) / 2), '标题在上弹性行正中').toBeLessThanOrEqual(1.5)
     expect(Math.abs(infoRect.y + infoRect.h / 2 - (btnBottom + menu.y + menu.h) / 2), '信息文字在下弹性行正中').toBeLessThanOrEqual(1.5)
   })
 
@@ -147,7 +153,8 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     const rest = await styleOf(button)
     expect(ms(rest.block.transitionDuration, 1), '色块离开 / 闲置：hover_duration / 2').toEqual([200])
     expect(rest.glow.opacity).toBe(0)
-    expect(Math.abs(rest.glow.width - 0.864 * width), '闲置光晕宽 0.8 × 1.08（:280）').toBeLessThanOrEqual(TOL)
+    expect(Math.abs(rest.glow.width - 0.8 * width), '从没选中过：光晕宽 = 初值 idle_width 0.8（DialogButton.cs:100）').toBeLessThanOrEqual(TOL)
+    expect(rest.block.transitionTimingFunction, '缓动 OutQuint').toBe('cubic-bezier(0.22, 1, 0.36, 1)')
 
     await hoverByMouseMove(page, button)
     const during = await styleOf(button)
@@ -155,16 +162,23 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     expect(ms(during.tri.transitionDuration, 1)).toEqual([400])
     expect(ms(during.label.transitionDuration, 2)).toEqual([400, 400])
     expect(ms(during.glow.transitionDuration, 2), '光晕：淡入 400、宽 400').toEqual([400, 400])
+    for (const f of [during.block.transitionTimingFunction, during.glow.transitionTimingFunction, during.label.transitionTimingFunction]) {
+      // 多个属性时是逗号分隔的列表；每一项都得是 OutQuint（DialogButton.cs:271-275）。
+      const rest = f.split('cubic-bezier(0.22, 1, 0.36, 1)').join('').split(',').join('').trim()
+      expect(f, '选中的缓动 OutQuint').toContain('cubic-bezier(0.22, 1, 0.36, 1)')
+      expect(rest, '没有别的缓动曲线').toBe('')
+    }
 
     // 走完 400 ms 之后读终值。
     await expect.poll(async () => (await styleOf(button)).block.width, { timeout: 3000 }).toBeCloseTo(0.9 * width, 0)
     await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 3000 }).toBeCloseTo(0.9 * 1.08 * width, 0)
-    const settled = await styleOf(button)
-    expect(settled.glow.opacity).toBe(1)
-    expect(settled.tri.width).toBeCloseTo(0.9 * width, 0)
-    expect(settled.label.transform, '字 ×1.02（:272）').toMatch(/^matrix\(1\.02, 0, 0, 1\.02,/)
+    await expect.poll(async () => (await styleOf(button)).glow.opacity, { timeout: 3000 }).toBe(1)
+    await expect.poll(async () => (await styleOf(button)).tri.width, { timeout: 3000 }).toBeCloseTo(0.9 * width, 0)
+    await expect.poll(async () => (await styleOf(button)).label.transform, { timeout: 3000, message: '字 ×1.02（:272）' }).toMatch(/^matrix\(1\.02, 0, 0, 1\.02,/)
     const s1 = await s1Of(page)
-    expect(Math.abs(parseFloat(settled.label.letterSpacing) - 1.4 * s1), '字距 1.4（:85）').toBeLessThanOrEqual(0.1)
+    await expect
+      .poll(async () => Math.abs(parseFloat((await styleOf(button)).label.letterSpacing) - 1.4 * s1), { timeout: 3000, message: '字距 1.4（:85）' })
+      .toBeLessThanOrEqual(0.1)
 
     // 离开：取消选中。
     await page.mouse.move(8, 8)
@@ -174,6 +188,36 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     expect(ms(leaving.label.transitionDuration, 2)).toEqual([200, 200])
     expect(ms(leaving.glow.transitionDuration, 2), '光晕淡出 200（:284），宽仍 400（:280）').toEqual([200, 400])
     expect(leaving.glow.transitionProperty).toBe('opacity, width')
+    // 选中过一次之后，光晕的闲置宽回到 idle_width × 1.08（:280）。
+    await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 3000 }).toBeCloseTo(0.864 * width, 0)
+  })
+
+  test('Esc 暂停后鼠标悬停：按钮与色块上没有焦点环（官方没有环）；方向键选中时才有可见的环，鼠标再动就收掉', async ({ page }) => {
+    await startGame(page, demoOszPayload('osu'))
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Escape') // 上一次输入是键盘：Chromium 会把程序聚焦判成 :focus-visible
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await page.mouse.move(8, 8)
+
+    const ringOf = (testid: string) =>
+      page.getByTestId(testid).evaluate((el) => ({
+        button: getComputedStyle(el).outlineStyle,
+        block: getComputedStyle(el, '::after').outlineStyle,
+        focused: document.activeElement === el,
+      }))
+
+    await hoverByMouseMove(page, page.getByTestId('pause-restart'))
+    await page.waitForTimeout(500)
+    expect(await ringOf('pause-restart'), '鼠标选中：没有环').toEqual({ button: 'none', block: 'none', focused: false })
+
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('pause-quit')).toHaveAttribute('data-selected', 'true')
+    expect(await ringOf('pause-quit'), '键盘选中：色块上有环，选中态可见').toEqual({ button: 'none', block: 'solid', focused: true })
+
+    await hoverByMouseMove(page, page.getByTestId('pause-resume'))
+    await page.waitForTimeout(500)
+    expect(await ringOf('pause-resume'), '鼠标再选别的：新的没有环').toEqual({ button: 'none', block: 'none', focused: false })
+    expect(await ringOf('pause-quit'), '键盘选中的旧环收掉').toEqual({ button: 'none', block: 'none', focused: false })
   })
 
   test('失败菜单：保存成绩横栏是网格最后一行（在流里、贴底、高 50），标题与信息文字各占一条等高的弹性行', async ({ page }) => {
