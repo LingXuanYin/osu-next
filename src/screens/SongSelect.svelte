@@ -7402,7 +7402,7 @@
     position: relative;
     display: flex;
     align-items: center;
-    padding: 0 calc(var(--ss-u) * (30 + var(--ss-panel-reserve, 0))) 0 calc(var(--ss-u) * 10);
+    padding: 0 calc(var(--ss-u) * (30 + var(--ss-panel-reserve, 0))) 0 0;
     font-size: calc(var(--ss-u) * 18);
     font-weight: var(--font-weight-semibold, 600);
     color: var(--text-muted);
@@ -7417,14 +7417,14 @@
    * 展开时的发光用星级色（官方 `glow` 的 `ratingColour`，`:157`），折角图标与标题文字各自取 Content1 / Background5（`:158-159`）；其他分组不设这些变量，保持原样。 */
   .ss-group-header {
     background:
-      linear-gradient(to right, var(--ss-group-colour, transparent) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
+      linear-gradient(to right, var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
       var(--ss-group-surface, var(--ov-background5));
   }
 
   .ss-group-header.is-expanded {
     color: var(--text-primary);
     background:
-      linear-gradient(to right, var(--ss-group-colour, transparent) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
+      linear-gradient(to right, var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
       linear-gradient(to right, color-mix(in srgb, var(--ss-group-glow, var(--ov-highlight1)) 40%, transparent), transparent 50%),
       var(--ss-group-surface, var(--ov-background5));
   }
@@ -7440,19 +7440,18 @@
     initial-value: 0px;
   }
 
-  .ss-group-header.has-star-strip {
+  /* 普通组标题同样有这条色带（官方 `PanelGroup.cs:61-65`：`Background` 是全幅 Highlight1，内容区被图标区宽度挤到右边；宽度 = 图标区宽，收起 5、展开 20，`:133` `ResizeWidthTo(…, 500, OutQuint)`），
+   * 颜色取本仓的 `--ov-highlight1`（即 `--ss-group-colour` 没设时的缺省）；星级组标题改写 `--ss-group-colour`，其余不变。 */
+  .ss-group-header {
     --ss-strip-w: calc(var(--ss-u) * 5);
-    padding-left: 0;
-    border-bottom-color: transparent;
   }
 
-  .ss-group-header.has-star-strip.is-expanded {
+  .ss-group-header.is-expanded {
     --ss-strip-w: calc(var(--ss-u) * 20);
   }
 
-  /* 官方标题文字的左边距是 10（`PanelGroupStarDifficulty.cs:96`，`Margin.Left = 10`），文字在图标区右侧：离色带右缘 10 单位，折角宽度变化时一起移。 */
-  .ss-group-header.has-star-strip .ss-group-title {
-    margin-left: calc(var(--ss-u) * 10);
+  .ss-group-header.has-star-strip {
+    border-bottom-color: transparent;
   }
 
   /* 46a：三种面板（`role="button"`、`tabindex="0"`）的键盘焦点环——**内嵌**。它们住在 `.ss-list`（`overflow-x: hidden; overflow-y: auto`）里，
@@ -7544,7 +7543,8 @@
 
   .ss-group-chevron {
     flex: none;
-    color: var(--ss-group-icon, inherit);
+    /* 折角图标色：普通组标题是 Background3（`PanelGroup.cs:57`），星级组标题由 `--ss-group-icon` 给（`PanelGroupStarDifficulty.cs:158`）。 */
+    color: var(--ss-group-icon, var(--ov-background3));
     width: calc(var(--ss-u) * 5);
     height: calc(var(--ss-u) * 20);
     display: grid;
@@ -7577,7 +7577,11 @@
     height: calc(var(--ss-u) * 12);
   }
 
+  /* 官方标题文字在图标区右侧 10 单位处：星级组标题是 `Margin.Left = 10`（`PanelGroupStarDifficulty.cs:96`），普通组标题是 `X = 10`（`PanelGroup.cs:94`）。
+   * 两者的图标区都从 TopLevelContent 的左缘起（`Panel.cs:113-125`，`iconContainer` 在内容区之前），所以折角贴着面板左缘，标题离图标区右缘 10 单位，折角宽度变化时一起移；
+   * 以前普通组标题用 10 单位的左内边距顶出这 10，折角因此离左缘 10。现在两种组标题同一条规则，标题位置不变（收起 15、展开 30）。 */
   .ss-group-title {
+    margin-left: calc(var(--ss-u) * 10);
     color: var(--ss-group-title, inherit);
     flex: 1 1 auto;
     min-width: 0;
