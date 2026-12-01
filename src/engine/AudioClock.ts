@@ -455,7 +455,9 @@ export class AudioClock {
    * `playbackRate` 还原音轨时间，伸缩音轨上要乘回 `tempo` 才是判定读的那个参照系。
    */
   useTimeStretchedTrack(stretched: AudioBuffer, tempo: number): void {
-    ;(stretched as AudioBuffer & { __owTimeStretchTempo?: number }).__owTimeStretchTempo = tempo
+    if (__OW_TEST_HOOKS__) {
+      ;(stretched as AudioBuffer & { __owTimeStretchTempo?: number }).__owTimeStretchTempo = tempo
+    }
     this.playBuffer = stretched
     this.tempo = tempo
   }

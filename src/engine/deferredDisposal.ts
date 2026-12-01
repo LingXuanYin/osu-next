@@ -148,7 +148,7 @@ export function pendingDisposals(): number {
 
 // 220：只读的「队列已空」信号给测试（`tests/141-pixi-app-reuse.spec.ts` 读 GPU 纹理源之前等它为 0，不用固定延时）。
 // 游玩屏卸载把销毁排进空闲队列（213），结算页刚露面时队列里常还有 4–5 项，此刻读到的纹理源是「销毁做到一半」的数。
-if (typeof window !== 'undefined') (window as unknown as { __owPendingDisposals?: () => number }).__owPendingDisposals = pendingDisposals
+if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') (window as unknown as { __owPendingDisposals?: () => number }).__owPendingDisposals = pendingDisposals
 
 /** 卸载里同步做的那一段的起止标记（切片的标记由队列自己打）。 */
 export function markTeardown(name: typeof TEARDOWN_MARKS.syncBegin | typeof TEARDOWN_MARKS.syncEnd): void {

@@ -117,8 +117,10 @@ type UiSoundsWindow = { __owUiSounds?: () => UiSoundsReading; __owUiSoundsClear?
 
 if (typeof window !== 'undefined') {
   const w = window as unknown as UiSoundsWindow
-  w.__owUiSounds = () => ({ events: [...uiSounds.events()], startedCount: uiSounds.startedCount(), hoverStampMs: uiSounds.hoverStamp.last })
-  w.__owUiSoundsClear = () => uiSounds.clearEvents()
+  if (__OW_TEST_HOOKS__) {
+    w.__owUiSounds = () => ({ events: [...uiSounds.events()], startedCount: uiSounds.startedCount(), hoverStampMs: uiSounds.hoverStamp.last })
+    w.__owUiSoundsClear = () => uiSounds.clearEvents()
+  }
 
   // 第一次手势拉起音频上下文（之后摘掉监听）。捕获阶段，不吞事件。
   const unlock = (): void => {

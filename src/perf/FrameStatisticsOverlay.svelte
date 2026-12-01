@@ -9,7 +9,7 @@
   let mode = $state<FrameStatisticsMode>(frameStatisticsMode())
 
   $effect(() => subscribeFrameStatisticsMode((next) => (mode = next)))
-  $effect(() => installFrameStatisticsHook())
+  $effect(() => (__OW_TEST_HOOKS__ ? installFrameStatisticsHook() : undefined))
 </script>
 
 {#if mode !== 'off'}

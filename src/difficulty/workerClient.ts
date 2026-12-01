@@ -42,7 +42,7 @@ interface PendingEntry {
  * 不会像原先猴补丁 `Worker.prototype.postMessage` 按形状挑那样静默漏掉。生产路径的代价是一次全局属性读取。
  */
 function postToDifficultyWorker(worker: InstanceType<typeof Worker>, message: DifficultyWorkerMessage): void {
-  const hook = (globalThis as { __owWorkerPostHooks?: { difficulty?: (message: unknown, send: () => void) => void } }).__owWorkerPostHooks?.difficulty
+  const hook = __OW_TEST_HOOKS__ ? (globalThis as { __owWorkerPostHooks?: { difficulty?: (message: unknown, send: () => void) => void } }).__owWorkerPostHooks?.difficulty : undefined
   if (hook === undefined) worker.postMessage(message)
   else hook(message, () => worker.postMessage(message))
 }

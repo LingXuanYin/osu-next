@@ -323,7 +323,9 @@ export class AudioManager {
     musicBusOut.connect(duck.input)
     duck.output.connect(masterGain)
     this.#duck = duck
-    installDuckHook(duck, context)
+    if (__OW_TEST_HOOKS__) {
+      installDuckHook(duck, context)
+    }
     return duck
   }
 
