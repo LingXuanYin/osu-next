@@ -32,6 +32,8 @@ export default {
   'songSelect.filter.group_last_played': '最終プレイ別',
   'songSelect.filter.group_source': '出典別',
   'songSelect.filter.group_date_added': '追加日時別',
+  'songSelect.filter.group_rank_achieved': '獲得ランク別',
+  'songSelect.filter.group_key_count': 'キー数別',
   'songSelect.filter.sort_ascending': '昇順',
   'songSelect.filter.sort_descending': '降順',
 
@@ -48,6 +50,9 @@ export default {
   'songSelect.group.other_symbols': 'その他の記号',
   'songSelect.group.unsourced': '出典なし',
   'songSelect.group.favourited': 'お気に入り',
+  'songSelect.group.unplayed': '未プレイ',
+  'songSelect.group.rank_silver_ss': 'シルバー SS',
+  'songSelect.group.rank_silver_s': 'シルバー S',
 
   'songSelect.filter.search_loading': '読み込み中…',
   'songSelect.filter.search_empty_library': 'ライブラリが空のため、絞り込みは使えません',

@@ -33,6 +33,8 @@ export default {
   'songSelect.filter.group_last_played': '按最近游玩分组',
   'songSelect.filter.group_source': '按来源分组',
   'songSelect.filter.group_date_added': '按导入时间分组',
+  'songSelect.filter.group_rank_achieved': '按获得评级分组',
+  'songSelect.filter.group_key_count': '按键数分组',
   'songSelect.filter.sort_ascending': '升序',
   'songSelect.filter.sort_descending': '降序',
 
@@ -49,6 +51,9 @@ export default {
   'songSelect.group.other_symbols': '其他符号',
   'songSelect.group.unsourced': '无来源',
   'songSelect.group.favourited': '收藏',
+  'songSelect.group.unplayed': '未游玩',
+  'songSelect.group.rank_silver_ss': '银色 SS',
+  'songSelect.group.rank_silver_s': '银色 S',
 
   'songSelect.filter.search_loading': '加载中…',
   'songSelect.filter.search_empty_library': '库是空的，筛选暂不可用',
