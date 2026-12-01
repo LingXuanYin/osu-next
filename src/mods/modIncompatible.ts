@@ -37,11 +37,14 @@ export function incompatibleModsOf(mode: RulesetId, acronym: string): readonly s
 }
 
 /**
- * 322：这张卡要不要变灰。官方 `IncompatibilityDisplayingModPanel.cs:50-56`：已选集合非空、已选里没有这张卡自己的 mod、
- * 且「已选 + 这个 mod」不是兼容集。本仓的「不兼容」就是上面 `incompatibleModsOf` 的互斥组（与切换时顶掉对方的是同一份数据）。
+ * 322：这张卡要不要变灰。官方 `IncompatibilityDisplayingModPanel.cs:45-47`：已选集合非空、已选里没有这张卡自己的 mod、
+ * 且「已选 + 这个 mod」不是兼容集。本仓的「不兼容」就是切换时顶掉对方的那些互斥组（与 `incompatibleModsOf` 同一份数据），
+ * 但这里直接看「是否同属一个互斥组」，不经过 `incompatibleModsOf`：它只保留本模式面板上有的搭档，而没选难度时面板是平铺的（显示所有模式的 mod），
+ * 已选的 mod 可能不在当前 ruleset 的面板上（osu 下选了 HO，NR 的卡也要灰）。
  */
 export function isModDimmedBySelection(mode: RulesetId, acronym: string, selected: readonly string[]): boolean {
   if (selected.length === 0 || selected.includes(acronym)) return false
-  const partners = incompatibleModsOf(mode, acronym)
-  return selected.some((other) => partners.includes(other))
+  return [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(mode)].some(
+    (group) => group.includes(acronym) && selected.some((other) => group.includes(other)),
+  )
 }

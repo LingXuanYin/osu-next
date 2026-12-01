@@ -8915,9 +8915,9 @@
     outline-offset: 2px;
   }
 
-  /* 322：与已选的 mod 互斥的卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:46-47`：背景 `Background6`、前景 `Background5`；本卡片的底色用 `--surface-*`，所以取比待机（`surface-3` / `surface-2`）更深的两档；
-     `:54-55` 开关区 `FadeColour(Gray)` = 各通道乘 0.5，用 `filter: brightness(0.5)` 表达，同样 150 ms OutQuint）。仍可点击（点了会顶掉对方）。
-     已选的卡不会同时是 `.is-incompatible`（`isModDimmedBySelection` 排除已选）。 */
+  /* 322：与已选的 mod 互斥的卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:50-51`：背景 `Background6`、前景 `Background5`；本卡片的底色用 `--surface-*`，所以取比待机（`surface-3` / `surface-2`）更深的两档；
+     `:56` 开关区 `FadeColour(Gray)` = 各通道乘 0.5，用 `filter: brightness(0.5)` 表达，同样 150 ms OutQuint）。仍可点击（点了会顶掉对方）。
+     变灰条件见 `:45-47`；已选的卡不会同时是 `.is-incompatible`（`isModDimmedBySelection` 排除已选）。 */
   .ss-mod-chip.is-incompatible {
     --ss-mod-bg0: var(--surface-0);
     --ss-mod-fg0: var(--surface-1);

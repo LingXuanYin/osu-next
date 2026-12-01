@@ -51,7 +51,7 @@ test('列表只含本模式面板上有的 mod，且列出的每一条都能反�
   }
 })
 
-// 322：选中的 mod 与某张卡互斥时那张卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:50-56`）：
+// 322：选中的 mod 与某张卡互斥时那张卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:45-47`）：
 // 已选集合非空、已选里没有这张卡自己的 mod（同一个 mod 的卡不灰）、且加上它之后集合不兼容。
 test('322 变灰：选了 HR，EZ 与 DA 的卡灰；HR 自己、与 HR 兼容的卡不灰', () => {
   assert.equal(isModDimmedBySelection('osu', 'EZ', ['HR']), true)
@@ -72,4 +72,16 @@ test('322 变灰：选了 DT，速率类整组的卡都灰（HT、NC、DC…）�
 test('322 变灰：互斥只在本模式生效：osu 选 HR 时 MR 灰，taiko 选 HR 时 EZ 灰', () => {
   assert.equal(isModDimmedBySelection('osu', 'MR', ['HR']), true)
   assert.equal(isModDimmedBySelection('taiko', 'EZ', ['HR']), true)
+})
+
+// 没选难度时面板是平铺的（显示所有模式的 mod，`SongSelect.svelte` 的 `panelRuleset` 回落到全局 ruleset）：
+// 已选的 mod 不在当前 ruleset 的面板上，也要让同组的卡变灰（点击时切换用的就是原始分组）。
+test('322 变灰：平铺面板里，osu ruleset 下选了 HO，NR 的卡也灰（HO、NR 只在 mania 注册）', () => {
+  assert.equal(isModDimmedBySelection('osu', 'NR', ['HO']), true)
+  assert.equal(isModDimmedBySelection('osu', 'IN', ['HO']), true)
+})
+
+test('322 变灰：平铺面板里，osu ruleset 下选了 1K，2K 到 10K 的卡都灰，1K 自己不灰', () => {
+  for (const other of ['2K', '3K', '5K', '10K']) assert.equal(isModDimmedBySelection('osu', other, ['1K']), true, other)
+  assert.equal(isModDimmedBySelection('osu', '1K', ['1K']), false)
 })
