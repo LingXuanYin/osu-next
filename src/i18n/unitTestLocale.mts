@@ -13,3 +13,6 @@ Object.defineProperties(globalThis.navigator, {
   languages: { value: Object.freeze(['zh-CN']), configurable: true },
   language: { value: 'zh-CN', configurable: true },
 })
+
+// issue #4：单测进程里没有 Vite 的 define，测试钩子的编译期开关在这里打开（类型声明见 src/testHooks.d.ts）。
+globalThis.__OW_TEST_HOOKS__ = true
