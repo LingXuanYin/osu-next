@@ -228,7 +228,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   // 303：统计面板（官方 `StatisticsPanel` 与 `ResultsScreen.cs:440-492`）。默认隐藏；点已展开的成绩卡切换，点面板空白处也收起（官方 `StatisticsPanel.OnClick`）。
   // 开合全是 Web Animations，读屏与键盘不依赖它们：成绩卡是 `role="button"`，Enter / Space 切换。数值与出处见 `results/statisticsPanel.ts`。
-  let scrollEl: HTMLElement | null = null
   let cardEl: HTMLElement | null = null
   let panelEl: HTMLElement | null = null
   let dimEl: HTMLElement | null = null
@@ -241,11 +240,23 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     return transform === 'none' ? 0 : new DOMMatrix(transform).m41
   }
 
-  function moveCard(from: number, to: number, duration: number): void {
+  /**
+   * 49：展开 / 收起成绩卡。卡的两个静止位置都由布局决定（收起：`margin: 0 auto` 居中；展开：`.card[aria-expanded='true']` 贴滚动区左内距 30u = `SIDE_PADDING`），
+   * 动画只是「从切换前眼睛看到的位置」滑到「新的布局位置」，所以终点的 transform 永远是 0，窗口尺寸变了卡也跟着布局走
+   * （官方卡的位置相对容器，`ResultsScreen.cs:440-492`；原先把像素位移存进 transform，放大窗口后卡停在旧的像素处）。
+   * 起点用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）加当前位移：入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 4–5 px；
+   * 动画进行中改向也从当前位置出发（官方 `ResultsScreen.cs:447-455` 的做法）。
+   */
+  function moveCard(expanded: boolean, duration: number): void {
     const el = cardEl
     if (!el) return
+    const visualLeft = el.offsetLeft + currentX(el)
     statsTweens.card?.cancel()
-    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
+    statsTweens.card = null
+    el.style.transform = ''
+    el.setAttribute('aria-expanded', String(expanded))
+    const from = visualLeft - el.offsetLeft
+    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0px)' }], {
       duration,
       easing: CARD_EASE_CSS,
       fill: 'forwards',
@@ -253,7 +264,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     statsTweens.card = anim
     anim.onfinish = () => {
       anim.cancel()
-      el.style.transform = to === 0 ? '' : `translateX(${to}px)`
       if (statsTweens.card === anim) statsTweens.card = null
     }
   }
@@ -274,19 +284,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   function openStatistics(): void {
     const card = cardEl
     const panel = panelEl
-    const scroll = scrollEl
     const dim = dimEl
-    if (statsOpen || !card || !panel || !scroll || !dim) return
+    if (statsOpen || !card || !panel || !dim) return
     statsOpen = true
-    card.setAttribute('aria-expanded', 'true')
     panel.inert = false
     panel.style.visibility = 'visible'
-    // 目标：卡的左缘在滚动区的左内距（30u，`SIDE_PADDING`）处。静止位置与目标都用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）：
-    // 结算页入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 4–5 px。
-    const fromX = currentX(card)
-    const restLeft = card.offsetLeft
-    const targetLeft = parseFloat(getComputedStyle(scroll).paddingLeft)
-    moveCard(fromX, targetLeft - restLeft, CARD_EXPAND_MS)
+    moveCard(true, CARD_EXPAND_MS)
     fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
     fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
     uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
@@ -298,9 +301,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     const dim = dimEl
     if (!statsOpen || !card || !panel || !dim) return
     statsOpen = false
-    card.setAttribute('aria-expanded', 'false')
     panel.inert = true
-    moveCard(currentX(card), 0, CARD_COLLAPSE_MS)
+    moveCard(false, CARD_COLLAPSE_MS)
     fadeTo(panel, 'panel', 0, PANEL_FADE_OUT_MS, () => {
       panel.style.visibility = ''
     })
@@ -624,7 +626,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
 <main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
-  <div class="results-scroll" data-testid="results-scroll" bind:this={scrollEl}>
+  <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
     <!-- 303：成绩卡可点（官方 `ScorePanel.OnClick` → `PostExpandAction` 切换统计面板，`ResultsScreen.cs:136`）。读屏与键盘：`role="button"`、Enter / Space 切换、`aria-expanded`。 -->
@@ -1055,13 +1057,19 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background-clip: content-box;
   }
 
-  /* 303：成绩卡在滚动区里居中（原位）。展开统计时脚本用 Web Animations 把它移到左侧 30u（`moveCard`），盖在统计面板之上。 */
+  /* 303：成绩卡在滚动区里居中（原位）。展开统计时贴到滚动区的左内距（30u，官方 `SIDE_PADDING`），盖在统计面板之上。
+   * 49：两个位置都由布局决定（`margin-left: 0` 把居中的 auto 外边距让给右边），位移动画只负责从切换前的位置滑过来（`moveCard`）。 */
   .card {
     position: relative;
     z-index: 1;
     width: var(--results-content-width);
     margin: 0 auto calc(var(--u) * 32);
     cursor: pointer;
+  }
+
+  /* `aria-expanded` 由脚本命令式地改（模板里只有静态的 "false"），Svelte 会把写在模板之外才出现的属性值判成永不匹配而剪掉规则，所以属性部分用 :global。 */
+  .card:global([aria-expanded='true']) {
+    margin-left: 0;
   }
 
   .card:focus-visible {
