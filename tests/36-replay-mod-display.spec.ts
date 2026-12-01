@@ -1,9 +1,9 @@
 // 36：回放 / 观看时右上角的 mod 显示，与回放设置齿轮的竖向位置。
 //
 // 官方（`pinned-b11b274d`）：`HUDOverlay.cs:137-152` 右上元素组（`TopRightElements`，Margin 10）里放 `ModDisplay`（图标 80 × 0.6 = 48 单位）；
-// `:262-273` 这一组摆在最低的右上元素（准确率）的底边下面；`ReplaySettingsOverlay.cs:111` 齿轮的 Y = 这一组的绘制底边，按钮自己的外边距 5（`:70-77`）在绘制矩形之外。
+// `:260-273` 这一组摆在最低的右上元素（准确率）的底边下面；`ReplaySettingsOverlay.cs:111` 齿轮的 Y = 这一组的绘制底边，按钮自己的外边距 5（`:70-77`）在绘制矩形之外。
 // 所以：没有 mod 时 齿轮顶 = 准确率底 + 10 + 5；有 mod 时 = 准确率底 + 10 + 48 + 5（单位 = `--hud-u`）。
-// 回放里 mod 显示一直在（`HUDOverlay.cs:226-231`，`FadeIn` 从 Alpha 1 起是空动作）；图标启动后 1200 ms 内展开（间距 5），之后收起（间距 −25，`ModDisplay.cs:131-143`）。
+// 回放里 mod 显示一直在（`HUDOverlay.cs:226-231`，`FadeIn` 从 Alpha 1 起是空动作）；图标启动后 1200 ms 内展开（间距 5），之后收起（间距 −25，`ModDisplay.cs:128-138`）。
 //
 // 设 `OW_36_SHOT_DIR` 时把每个场景的整页截图写进去（视觉验证循环用）。
 import { test, expect, type Page } from '@playwright/test'
@@ -90,7 +90,7 @@ for (const size of [
       // 收起后相邻图标左缘相距 48 − 25 = 23 单位。
       expect(g.iconLefts).toHaveLength(2)
       expect(Math.abs(g.iconLefts[1]! - g.iconLefts[0]! - 23 * g.u)).toBeLessThan(tol)
-      // 回放里悬停展开（`ModDisplay.cs:145-155`）：间距回到 5，离开再收起。
+      // 回放里悬停展开（`ModDisplay.cs:140-149`）：间距回到 5，离开再收起。
       await display.hover()
       await expect(display).toHaveAttribute('data-expanded', 'true')
       await shot(page, `mods-${size.width}-hover`)
@@ -143,6 +143,7 @@ test('实况：开局露出所选的 mod（不透明），约 2 s 后淡出，�
   await expect.poll(async () => (await read()).hudAlpha, { timeout: 20_000 }).toBe(1)
   const atReveal = await read()
   console.log('[36 读数] 实况 HUD 入场完', JSON.stringify(atReveal))
+  expect(atReveal.opacity).toBe(1)
   expect(atReveal.pointerEvents).toBe('none')
   await shot(page, 'live-start')
   await expect.poll(async () => (await read()).opacity, { timeout: 8000 }).toBe(0)
@@ -168,5 +169,32 @@ test('autoplay（Ctrl+Enter）：右上显示 HD 与 AT', async ({ page }) => {
   expect(Number(await display.evaluate((el) => getComputedStyle(el).opacity))).toBe(1)
   await expect(page.getByTestId('watch-cog')).toBeVisible()
   await shot(page, 'autoplay')
+  expect(errors).toEqual([])
+})
+
+// mod 类型色照官方 `OsuColour.ForModType`（`OsuColour.cs:192-217`）：选歌页 mod 卡与 HUD 的图标用同一份 `--mod-type-*`。
+test('选歌页 mod 卡的类型色是官方的（降难度绿、增难度红、转换紫、自动化蓝）', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importWatchFixture(page, FIXTURE)
+  await openSongSelectMods(page)
+  // 构建会把 `#ff6666` 压成 `#f66`：把变量值交给一个探针元素，读它算出来的 rgb。
+  const accent = (acronym: string): Promise<string> =>
+    page.getByTestId(`mod-chip-${acronym}`).evaluate((el) => {
+      const probe = document.createElement('i')
+      probe.style.color = getComputedStyle(el).getPropertyValue('--ss-mod-accent').trim()
+      document.body.append(probe)
+      const rgb = getComputedStyle(probe).color
+      probe.remove()
+      return rgb
+    })
+  expect(await accent('ez')).toBe('rgb(178, 255, 102)')
+  expect(await accent('hr')).toBe('rgb(255, 102, 102)')
+  expect(await accent('at')).toBe('rgb(102, 204, 255)')
+  // 选中各类型一张，看得见底色（未选中的卡是中性色）。
+  for (const acronym of ['ez', 'dt', 'mr', 'wu', 'at']) await page.getByTestId(`mod-chip-${acronym}`).click()
+  await page.mouse.move(640, 700)
+  await page.waitForTimeout(900)
+  await shot(page, 'songselect-mod-chips')
   expect(errors).toEqual([])
 })

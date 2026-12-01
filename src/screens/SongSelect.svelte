@@ -8872,11 +8872,12 @@
   }
 
   /* 类型强调色（官方 `colours.ForModType`，`ModPanel.cs:53`；色值本仓自选，SPEC §0）。 */
-  .ss-mod-chip[data-type='DifficultyReduction'] { --ss-mod-accent: var(--success); }
-  .ss-mod-chip[data-type='DifficultyIncrease'] { --ss-mod-accent: var(--danger); }
-  .ss-mod-chip[data-type='Automation'] { --ss-mod-accent: var(--accent); }
-  .ss-mod-chip[data-type='Conversion'] { --ss-mod-accent: var(--warning); }
-  .ss-mod-chip[data-type='Fun'] { --ss-mod-accent: hsl(310 55% 62%); }
+  .ss-mod-chip[data-type='DifficultyReduction'] { --ss-mod-accent: var(--mod-type-reduction); }
+  .ss-mod-chip[data-type='DifficultyIncrease'] { --ss-mod-accent: var(--mod-type-increase); }
+  .ss-mod-chip[data-type='Automation'] { --ss-mod-accent: var(--mod-type-automation); }
+  .ss-mod-chip[data-type='Conversion'] { --ss-mod-accent: var(--mod-type-conversion); }
+  .ss-mod-chip[data-type='Fun'] { --ss-mod-accent: var(--mod-type-fun); }
+  .ss-mod-chip[data-type='System'] { --ss-mod-accent: var(--mod-type-system); }
 
   .ss-mod-chip::before {
     content: '';

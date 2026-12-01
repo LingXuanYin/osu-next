@@ -2,10 +2,10 @@
 //
 // 官方（`pinned-b11b274d`）：
 //   · `HUDOverlay.cs:137-152`：`TopRightElements` 是 TopRight / TopRight 的垂直 `FillFlowContainer`，Margin 10、Spacing 10，自动尺寸；里面放 `ModDisplay`（TopRight / TopRight）。
-//   · `HUDOverlay.cs:262-273`：每帧把它的 Y 摆到「最低的右上元素」的底边下面，夹在 [0, DrawHeight − 组高]；没有这样的元素、或夹不动（`DrawHeight − 组高 ≤ 0`）时为 0。
+//   · `HUDOverlay.cs:260-273`：每帧把它的 Y 摆到「最低的右上元素」的底边下面，夹在 [0, DrawHeight − 组高]；没有这样的元素、或夹不动（`DrawHeight − 组高 ≤ 0`）时为 0。
 //   · `ReplaySettingsOverlay.cs:111`：回放设置的齿轮 Y = 这一组的屏幕绘制矩形的底边（Margin 在绘制矩形之外：`Drawable.cs:885-892`，所以底边 = Y + 外边距上沿 10 + 组高）。
-//   · `ModDisplay.cs:19,95-98`：每个 `ModIcon`（80 × 80，`ModIcon.cs:35,95-96`）缩放 0.6 ⇒ 48 × 48；按 `AsOrdered`（类型枚举序、再按缩写，`ModExtensions.cs:35-37`）排。
-//   · `ModDisplay.cs:131-143`：展开时间距 (5, −10)、收起时 (−25, −25)，500 ms OutQuint；水平排布只有 X 分量起作用。
+//   · `ModDisplay.cs:25,103-104`：每个 `ModIcon`（80 × 80，`ModIcon.cs:35,100-101`）缩放 0.6 ⇒ 48 × 48；按 `AsOrdered`（类型枚举序、再按缩写，`ModExtensions.cs:35-37`）排。
+//   · `ModDisplay.cs:128-138`：展开时间距 (5, −10)、收起时 (−25, −25)，500 ms OutQuint；水平排布只有 X 分量起作用。
 //   · `HUDOverlay.cs:226-243`：回放（`replayLoaded`）时 `FadeIn(1000)`——`ModDisplay` 的 Alpha 本来就是 1，所以是空动作，回放里它就一直在；实况里 `Delay(2000).FadeOut(200)`；
 //     另外启动后 1200 ms 内强制展开（`AlwaysExpanded`），之后才是悬停展开。整组跟着 `ShowHud` 淡入淡出（`hideTargets`，`:178`、`:220`）。
 
@@ -13,17 +13,17 @@ import type { RulesetId } from '../../beatmap/types.ts'
 import { MOD_TYPE_ENUM_ORDER, type ModType } from '../../mods/catalogue.ts'
 import { panelModsForRuleset } from '../../mods/challengeCatalogue.ts'
 
-/** `ModIcon.MOD_ICON_SIZE`（`ModIcon.cs:35`）× `ModDisplay.MOD_ICON_SCALE`（`ModDisplay.cs:19`）。 */
+/** `ModIcon.MOD_ICON_SIZE`（`ModIcon.cs:35`）× `ModDisplay.MOD_ICON_SCALE`（`ModDisplay.cs:25`）。 */
 export const MOD_ICON_DISPLAY_SIZE = 80 * 0.6
 
 /** `TopRightElements.Margin`（`HUDOverlay.cs:142`）。 */
 export const TOP_RIGHT_MARGIN = 10
 
-/** `ModDisplay` 的图标间距（X 分量）：展开 / 收起（`ModDisplay.cs:131-143`）。 */
+/** `ModDisplay` 的图标间距（X 分量）：展开 / 收起（`ModDisplay.cs:128-138`）。 */
 export const MOD_ICON_SPACING_EXPANDED = 5
 export const MOD_ICON_SPACING_CONTRACTED = -25
 
-/** 启动后强制展开的时长（`HUDOverlay.cs:243`）、展开 / 收起的过渡时长（`ModDisplay.cs:101,131`，默认 500）。 */
+/** 启动后强制展开的时长（`HUDOverlay.cs:243`）、展开 / 收起的过渡时长（`ModDisplay.cs:107,128,134`，默认 500）。 */
 export const MOD_DISPLAY_FORCED_EXPAND_MS = 1200
 export const MOD_DISPLAY_EXPANSION_MS = 500
 /** 实况里 `ModDisplay.Delay(2000).FadeOut(200)`（`HUDOverlay.cs:235`）。 */

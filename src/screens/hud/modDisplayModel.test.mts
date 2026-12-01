@@ -1,6 +1,6 @@
 // 36：右上角 mod 显示与回放齿轮的竖向位置。期望值照官方手写，不从实现推：
 //   `HUDOverlay.cs:137-148`（TopRightElements：Margin 10、Spacing 10、垂直 FillFlow，里面是 ModDisplay）、`:270-273`（Y = 最低的右上元素的底边，夹在 [0, DrawHeight − 组高]）、
-//   `ModDisplay.cs:19,95-98`（图标缩放 0.6、`AsOrdered`）、`ModIcon.cs:35`（图标 80 × 80）、`ReplaySettingsOverlay.cs:111`（齿轮 Y = 组的绘制底边）。
+//   `ModDisplay.cs:25,103-104`（图标缩放 0.6、`AsOrdered`）、`ModIcon.cs:35`（图标 80 × 80）、`ReplaySettingsOverlay.cs:111`（齿轮 Y = 组的绘制底边）。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,7 +39,7 @@ test('组的底边 = Y + 外边距 10 + 组高；没有 mod 时只有外边距',
   assert.equal(topRightGroupBottom(57.6, 2), 57.6 + 10 + 48)
 })
 
-test('图标间距：展开 5、收起 −25（ModDisplay.cs:131-143），相邻图标的左缘相距 48 + 间距', () => {
+test('图标间距：展开 5、收起 −25（ModDisplay.cs:128-138），相邻图标的左缘相距 48 + 间距', () => {
   assert.equal(modDisplayPitch(true), 53)
   assert.equal(modDisplayPitch(false), 23)
 })

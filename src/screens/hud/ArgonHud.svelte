@@ -190,9 +190,9 @@
     // 268：同 `measurePlayfield`，不在挂载的任务里当场量，等 `observe` 之后的第一次通知（本帧布局之后、绘制之前）。
     return () => observer.disconnect()
   })
-  // 36：右上元素组（官方 `TopRightElements`，`HUDOverlay.cs:262-273`）。官方把它摆在「最低的右上元素」的底边下面：主 HUD 里右上锚点的件只有准确率
-  // （分数 / 血条在左上，歌曲进度在下边，误差条在中线，按键计数器在右下；旧版血条被排除，`:304-306`）。量渲染出来的准确率盒的 AABB 底边（含缩放），
-  // 与上面的 `measureAccuracy` 同一个办法：量与根节点的比值，入场缩放不影响。皮肤的游玩区层（`Playfield.json`）不参与（官方只扫 `mainComponents` 与 `rulesetComponents`，`:262-267`）。
+  // 36：右上元素组（官方 `TopRightElements`，`HUDOverlay.cs:260-273`）。官方把它摆在「最低的右上元素」的底边下面：主 HUD 里本站有的右上锚点的件只有准确率（已知差距：官方默认 Argon 在准确率下方还有 `ArgonPerformancePointsCounter`，`ArgonSkin.cs:203-208`、`:271`，本站没有 PP 计数器，所以这一组的 Y 比官方高，跟踪见 #55）
+  // （分数 / 血条在左上，歌曲进度在下边，误差条在中线，按键计数器在右下；旧版血条被排除，`:302-303`）。量渲染出来的准确率盒的 AABB 底边（含缩放），
+  // 与上面的 `measureAccuracy` 同一个办法：量与根节点的比值，入场缩放不影响。皮肤的游玩区层（`Playfield.json`）不参与（官方只扫 `mainComponents` 与 `rulesetComponents`，`:265-268`）。
   let topRightLowest = $state<number | null>(null)
   let hudHeightUnits = $state(768)
   function measureTopRight(): void {
@@ -203,7 +203,7 @@
     if (u <= 0) return
     hudHeightUnits = r.height / u
     const quad = root.querySelector<HTMLElement>('[data-hud-quad="accuracy"]')
-    // 官方只数 `Anchor` 含上边、且（右上锚点或横向相对尺寸）的件（`HUDOverlay.cs:284-297`）：默认的 Argon / 旧版位置都是右上；皮肤布局把它挪到别的锚点时不数，Y 回 0。
+    // 官方只数 `Anchor` 含上边、且（右上锚点或横向相对尺寸）的件（`HUDOverlay.cs:299-318`）：默认的 Argon / 旧版位置都是右上；皮肤布局把它挪到别的锚点时不数，Y 回 0。
     const placement = plan.accuracy.placement
     const topRight = placement === null || (placement.anchor.y === 0 && placement.anchor.x === 1)
     topRightLowest = quad && topRight ? (quad.getBoundingClientRect().bottom - r.top) / u : null
