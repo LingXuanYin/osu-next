@@ -926,7 +926,7 @@
     // 读数为 0"需要一个可观测手段（票面验收第 1 条），与既有的 `__owGameplayClockVolume` 等钩子
     // 同一惯例（无条件暴露）。
     if (__OW_TEST_HOOKS__) {
-      ;(window as unknown as { __owAudioBusVolumes?: () => { master: number; music: number; effect: number } }).__owAudioBusVolumes =
+      ;(window as unknown as { __owAudioBusVolumes?: () => { master: number; music: number; effect: number; hitsound: number } }).__owAudioBusVolumes =
         () => audioManager.volumes
     }
     // 测试专用钩子——与既有的 `window.__owGameplayRuleset`/`__owCurrentTrackTimeMs`/

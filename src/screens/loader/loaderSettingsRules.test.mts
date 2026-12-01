@@ -110,7 +110,7 @@ test('三个组的顺序与条目（`PlayerLoader.cs:271-276`，`VisualSettings.
     LOADER_SETTINGS_GROUPS.map((g) => [g.id, g.items.map((i) => i.id)]),
     [
       ['visual', ['background-dim', 'background-blur', 'storyboard-video', 'beatmap-skins', 'beatmap-colours', 'combo-colour-normalisation']],
-      ['audio', ['beatmap-hitsounds']],
+      ['audio', ['beatmap-hitsounds', 'hitsound-volume']],
       ['input', ['mouse-buttons-disabled']],
     ],
   )
@@ -132,6 +132,10 @@ test('条目的控件类型、范围与读写的键：与设置页同一份（`O
   assert.deepEqual(skins.kind === 'toggle' && skins.binding, { type: 'skinSwitch', field: 'beatmapSkins' })
   assert.deepEqual(colours.kind === 'toggle' && colours.binding, { type: 'skinSwitch', field: 'beatmapColours' })
   assert.deepEqual(audio.items[0].kind === 'toggle' && audio.items[0].binding, { type: 'skinSwitch', field: 'beatmapHitsounds' })
+  // 官方 latest `PlayerSettings/AudioSettings.cs:36-42`：谱面打击音开关之后一条「打击音音量」滑条，绑 `HitsoundVolume`（0..1、步长 0.01）。
+  const hitsound = audio.items[1]
+  assert.equal(hitsound.kind, 'slider')
+  if (hitsound.kind === 'slider') assert.deepEqual([hitsound.min, hitsound.max, hitsound.step, hitsound.def], [0, 1, 0.01, SETTINGS_SCHEMA.volumeHitsound])
   // 勾上 = 禁用（官方 `MouseDisableButtons`），本仓存的是反义的「允许」，所以取反（`InputSettings.cs:24-28`）。
   assert.deepEqual(input.items[0].kind === 'toggle' && input.items[0].binding, { type: 'setting', def: SETTINGS_SCHEMA.mouseButtonsEnabledInGameplay, invert: true })
 })
@@ -141,7 +145,7 @@ test('条目与组的文案', () => {
     LOADER_SETTINGS_GROUPS.map((g) => [g.title, g.items.map((i) => i.label)]),
     [
       ['视觉设置', ['背景压暗', '背景模糊', '故事板与视频', '谱面皮肤（谱面自带素材覆盖玩家皮肤）', '谱面连击色', '连击色归一化']],
-      ['音频设置', ['谱面打击音']],
+      ['音频设置', ['谱面打击音', '打击音音量']],
       ['输入设置', ['游玩中禁用鼠标按键']],
     ],
   )

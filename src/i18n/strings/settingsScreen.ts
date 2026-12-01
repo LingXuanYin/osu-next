@@ -82,6 +82,7 @@ export const SettingsScreenStrings = {
   osdMasterVolume: msg('settings.osd.master_volume', 'Master volume'),
   osdMusicVolume: msg('settings.osd.music_volume', 'Music volume'),
   osdEffectVolume: msg('settings.osd.effect_volume', 'Effect volume'),
+  osdHitsoundVolume: msg('settings.osd.hitsound_volume', 'Hitsound volume'),
   osdInactiveVolume: msg('settings.osd.inactive_volume', 'Master volume (window inactive)'),
   osdFps: msg('settings.osd.fps', 'Toggle FPS counter'),
   osdMouseButtons: msg('settings.osd.mouse_buttons', 'Toggle gameplay mouse buttons'),

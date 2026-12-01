@@ -63,6 +63,7 @@ export default {
   'settings.osd.master_volume': '主音量',
   'settings.osd.music_volume': '音乐音量',
   'settings.osd.effect_volume': '音效音量',
+  'settings.osd.hitsound_volume': '打击音音量',
   'settings.osd.inactive_volume': '失焦音量',
   'settings.osd.fps': 'FPS 表',
   'settings.osd.mouse_buttons': '游玩中鼠标按键',

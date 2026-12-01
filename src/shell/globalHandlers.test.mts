@@ -12,7 +12,7 @@ import { getSetting, resetSettingsStoreForTest, setSetting } from '../settings/s
 import { chord, globalOverrideKey } from '../settings/keybinds.ts'
 import type { JukeboxSnapshot } from './jukebox.ts'
 
-function fakeBus(initial: Record<VolumeMeterId, number> = { effect: 0.6, master: 0.6, music: 0.6 }) {
+function fakeBus(initial: Record<VolumeMeterId, number> = { effect: 0.6, master: 0.6, music: 0.6, hitsound: 0.6 }) {
   const values = { ...initial }
   const port: VolumeBusPort = { read: (m) => values[m], write: (m, v) => void (values[m] = v) }
   return { values, port }

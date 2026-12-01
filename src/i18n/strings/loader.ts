@@ -18,6 +18,8 @@ export const LoaderStrings = {
   inputSettings: msg('loader.settings.input', 'Input Settings'),
   /** 官方 `InputSettings.cs:24-28` 的「禁用鼠标按键」条目。 */
   mouseButtonsDisabled: msg('loader.settings.mouse_buttons_disabled', 'Disable mouse buttons during gameplay'),
+  /** 官方 latest `PlayerSettings/AudioSettings.cs:38`（`SkinSettingsStrings.HitsoundVolume`）；与设置页的「Hitsound」不是同一个字串，所以不借用设置页的标签。 */
+  hitsoundVolume: msg('loader.settings.hitsound_volume', 'Hitsound volume'),
   groupCollapse: msg('loader.settings.group_collapse', 'Collapse {title}'),
   groupExpand: msg('loader.settings.group_expand', 'Expand {title}'),
 

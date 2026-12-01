@@ -112,11 +112,60 @@ test('三总线拓扑：music 经出口接进 master，effect 直接接进 maste
   assert.deepEqual(effect.connectedTo, [master])
 })
 
-test('默认音量在 [0,1] 范围内，三档一致', () => {
+// 官方 `DrawableRuleset.cs:201-202`（latest-20261126）把 `gameplayMixer.Volume` 绑到 HitsoundVolume；物件打击音（`HitSampleInfo.IsHitsound` 恒为 true）取自
+// `applyGlobalAdjustments: false` 的样本库（`Skin.cs:181`、`:94`），osu-framework `AudioManager.cs:323-330` 只给 true 的库挂 `VolumeSample`：
+// 打击音有效响度 = hitsound × master，Effect 不参与。所以 hitsound 与 effect 并列、都直接接 master。
+test('打击音总线：hitsoundGain 与 effectGain 并列、各自直接接 master（打击音不乘 effect）', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+
+  const master = manager.masterGain as unknown as FakeGainNode
+  const effect = manager.effectGain as unknown as FakeGainNode
+  const hitsound = manager.hitsoundGain as unknown as FakeGainNode
+
+  const mixerEffect = manager.mixerEffectGain as unknown as FakeGainNode
+
+  assert.deepEqual(hitsound.connectedTo, [master])
+  assert.deepEqual(effect.connectedTo, [master])
+  assert.deepEqual(mixerEffect.connectedTo, [], 'mixerEffectGain 的出边由 SamplePlayer 接线，AudioManager 自己不接')
+})
+
+test('mixerEffectGain 的值跟 Effect 音量（mixer 里非打击音样本的 effect 乘数）', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const mixerEffect = manager.mixerEffectGain as unknown as FakeGainNode
+  assert.equal(mixerEffect.gain.value, 0.6)
+  manager.setVolumes({ effect: 0.3 })
+  assert.equal(mixerEffect.gain.value, 0.3)
+  manager.setVolumes({ hitsound: 0.9 })
+  assert.equal(mixerEffect.gain.value, 0.3, '改打击音音量不动它')
+})
+
+test('打击音音量：出厂默认 0.6（官方 OsuConfigManager.cs:106），setVolumes 作用到 hitsoundGain 而不是 effectGain', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  assert.equal(manager.volumes.hitsound, 0.6)
+
+  const hitsound = manager.hitsoundGain as unknown as FakeGainNode
+  const effect = manager.effectGain as unknown as FakeGainNode
+  assert.equal(effect.gain.value, 0.6)
+
+  manager.setVolumes({ hitsound: 0.25 })
+  assert.equal(manager.volumes.hitsound, 0.25)
+  assert.equal(hitsound.gain.calls.at(-1)?.args[0], 0.25)
+  assert.equal(effect.gain.value, 0.6, '改打击音音量不动 effect 总线')
+  assert.equal(manager.volumes.effect, 0.6)
+
+  manager.setVolumes({ hitsound: 0 })
+  assert.equal(hitsound.gain.calls.at(-1)?.method, 'setValueAtTime', '精确静音必须是瞬时赋值')
+  assert.equal(manager.volumes.hitsound, 0)
+})
+
+test('默认音量在 [0,1] 范围内，四档一致', () => {
   installFakeAudioContext()
   const manager = new AudioManager()
   const v = manager.volumes
-  for (const key of ['master', 'music', 'effect'] as const) {
+  for (const key of ['master', 'music', 'effect', 'hitsound'] as const) {
     assert.ok(v[key] >= 0 && v[key] <= 1, `${key} 音量必须落在 0..1`)
   }
 })

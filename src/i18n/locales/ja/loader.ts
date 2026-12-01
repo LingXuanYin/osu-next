@@ -8,6 +8,7 @@ export default {
   'loader.settings.audio': '音声設定',
   'loader.settings.input': '入力設定',
   'loader.settings.mouse_buttons_disabled': 'プレイ中はマウスボタンを無効にする',
+  'loader.settings.hitsound_volume': 'ヒットサウンドの音量',
   'loader.settings.group_collapse': '{title}を折りたたむ',
   'loader.settings.group_expand': '{title}を展開',
 

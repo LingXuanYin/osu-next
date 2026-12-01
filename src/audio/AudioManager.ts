@@ -13,8 +13,20 @@
 //            │     └ [载入屏扫频链]  → musicBusOut   （loaderSweep.ts 挂接）
 //            │   musicBusOut    ← 单位增益，音乐总线的稳定出口
 //            │     └ [duck：入口 → 低通 → 音量]  → masterGain   （首次 duckMusic 时挂上，见 #ensureDuck）
-//            └── effectGain     ← Effect 音量 → 打击音 / UI 音效 / 校准节拍器
+//            ├── effectGain     ← Effect 音量 → UI 音效 / 断连、失败、重开音 / Muted 的节拍器 / 故事板 / 校准节拍器
+//            ├── hitsoundGain   ← Hitsound 音量 → 游玩层（`gameplayMixer` 之内）的打击音、转盘 / 滑条循环音（与 Effect 并列，见下）
+//            │     └ [mixerEffectGain：Effect 音量，只有 `SampleInfo`（非打击音）的样本从这里进] → hitsoundGain 的上游，由 SamplePlayer 接线
 //       masterGain 之后：[holdDim] → destination   （按住确认压低音量，首次 setHoldDim 时才串上，见 `setHoldDim`）
+//
+// `gameplayMixer` 只包 Playfield 与 Overlays（`DrawableRuleset.cs:183-189`）；Muted 的节拍器在 `FrameStableComponents`（`ModMuted.cs:72-73`）、断连 / 失败音在 `Player` 的
+// `FrameStableComponents` 与演出层里，都在它之外，不受打击音音量管。
+//
+// 打击音音量与 Effect 并列、不嵌套：官方 `DrawableRuleset.cs:201-202`（latest-20261126）把 `gameplayMixer.Volume` 绑到 `HitsoundVolume`，
+// 而物件打击音（`HitSampleInfo.IsHitsound` 恒为 true，`HitSampleInfo.cs:33`）取自 `GetSampleStore(..., applyGlobalAdjustments: false)` 的样本库
+// （`Skin.cs:181`、`:94`；`LegacySkin.cs:709`、`ArgonSkin.cs:87-89`、`TrianglesSkin.cs:51` 按 `IsHitsound` 分流），osu-framework `AudioManager.cs:323-330`
+// （latest-20261126）只给 `applyGlobalAdjustments` 为 true 的库挂 `VolumeSample`——所以打击音的有效响度是 hitsound × master，Effect 调到 0 照样响。
+// 例外是 `IsHitsound` 为 false 的 `SampleInfo`（`SampleInfo.cs:17`）且又在 mixer 里的样本（目前只有 taiko `LegacySwell.cs:109` 的 `spinner-osu`）：
+// 走带 `VolumeSample` 的库，再乘 mixer 的 hitsound，即 effect × hitsound × master——`mixerEffectGain`（值 = Effect 音量）就是这一段额外的 effect 乘数。
 //
 // 扫频链与 duck 都以 `musicBusOut` 为稳定端点（扫频链接它的上游、duck 接它的下游），
 // 两者挂上、摘下都只动各自的边，互不影响（见 `musicBusWiring.test.mts`）。
@@ -28,14 +40,16 @@
 
 import { createMusicDuck, type DuckHandle, type DuckParameters, type MusicDuck } from './musicDuck.ts'
 
-/** 三个物理音量通道，对应官方 `AudioManager` 的 `Volume` / `VolumeTrack` / `VolumeSample`。 */
+/** 四个音量通道：官方 `AudioManager` 的 `Volume` / `VolumeTrack` / `VolumeSample`，加 latest 新增的 `OsuSetting.HitsoundVolume`（`OsuConfigManager.cs:106`）。 */
 export interface AudioVolumes {
   /** 总音量，乘在所有声音上。 */
   master: number
   /** 音乐总线：`AudioClock` 的游玩曲目 + 浏览时的预览点唱机。 */
   music: number
-  /** 音效总线：打击音、UI 音效、校准节拍器。 */
+  /** 音效总线：UI 音效、断连 / 失败 / 重开音、Muted 的节拍器、故事板采样、校准节拍器。 */
   effect: number
+  /** 打击音总线（游玩层，与 effect 并列）：物件打击音、转盘 / 滑条循环音。官方默认 0.6（`OsuConfigManager.cs:106`）。 */
+  hitsound: number
 }
 
 /**
@@ -54,6 +68,7 @@ export const DEFAULT_VOLUMES: Readonly<AudioVolumes> = Object.freeze({
   master: 0.6,
   music: 0.6,
   effect: 0.6,
+  hitsound: 0.6,
 })
 
 function clamp01(v: number): number {
@@ -106,6 +121,8 @@ export class AudioManager {
   #masterGain: GainNode | null = null
   #musicGain: GainNode | null = null
   #effectGain: GainNode | null = null
+  #hitsoundGain: GainNode | null = null
+  #mixerEffectGain: GainNode | null = null
   /** 音乐总线出口（单位增益），见 `musicBusOut`。 */
   #musicBusOut: GainNode | null = null
   /** 音乐总线上的 duck：首次 `duckMusic` / `duckMusicMomentarily` 时才创建并挂上（见 `#ensureDuck`）。 */
@@ -161,9 +178,20 @@ export class AudioManager {
     return this.#ensure().musicBusOut
   }
 
-  /** 音效总线：打击音与校准节拍器的目标节点。 */
+  /** 音效总线：UI 音效、断连 / 失败 / 重开音、Muted 的节拍器、故事板采样与校准节拍器的目标节点。游玩层的打击音接 `hitsoundGain`。 */
   get effectGain(): GainNode {
     return this.#ensure().effectGain
+  }
+
+  /** 打击音总线：与 `effectGain` 并列、直接接 `masterGain`，游玩层的打击音与循环音的目标节点（有效响度 hitsound × master，不乘 effect）。 */
+  get hitsoundGain(): GainNode {
+    return this.#ensure().hitsoundGain
+  }
+
+  /** 值 = Effect 音量、没有出边的增益节点：mixer 之内但 `IsHitsound` 为 false 的样本（taiko 旧版摇铃的 `spinner-osu`）经它再进 hitsound 总线，
+   *  得到 effect × hitsound × master。出边由 `SamplePlayer` 接到它自己的 MU 压低总线（压低要作用在这类样本上）。 */
+  get mixerEffectGain(): GainNode {
+    return this.#ensure().mixerEffectGain
   }
 
   /**
@@ -176,7 +204,7 @@ export class AudioManager {
     this.#ensure()
   }
 
-  /** 当前三档音量的快照（拷贝，外部改不动内部状态）。 */
+  /** 当前四档音量的快照（拷贝，外部改不动内部状态）。 */
   get volumes(): AudioVolumes {
     return { ...this.#volumes }
   }
@@ -197,7 +225,7 @@ export class AudioManager {
    */
   setVolumes(patch: Partial<AudioVolumes>): void {
     let changed = false
-    for (const key of ['master', 'music', 'effect'] as const) {
+    for (const key of ['master', 'music', 'effect', 'hitsound'] as const) {
       const raw = patch[key]
       if (raw === undefined) continue
       const next = clamp01(raw)
@@ -269,15 +297,17 @@ export class AudioManager {
     }
   }
 
-  #ensure(): { context: AudioContext; masterGain: GainNode; musicGain: GainNode; musicBusOut: GainNode; effectGain: GainNode } {
+  #ensure(): { context: AudioContext; masterGain: GainNode; musicGain: GainNode; musicBusOut: GainNode; effectGain: GainNode; hitsoundGain: GainNode; mixerEffectGain: GainNode } {
     const existing = this.#context
-    if (existing && this.#masterGain && this.#musicGain && this.#musicBusOut && this.#effectGain) {
+    if (existing && this.#masterGain && this.#musicGain && this.#musicBusOut && this.#effectGain && this.#hitsoundGain && this.#mixerEffectGain) {
       return {
         context: existing,
         masterGain: this.#masterGain,
         musicGain: this.#musicGain,
         musicBusOut: this.#musicBusOut,
         effectGain: this.#effectGain,
+        hitsoundGain: this.#hitsoundGain,
+        mixerEffectGain: this.#mixerEffectGain,
       }
     }
 
@@ -292,16 +322,21 @@ export class AudioManager {
     musicGain.connect(musicBusOut)
     const effectGain = context.createGain()
     effectGain.connect(masterGain)
+    const hitsoundGain = context.createGain()
+    hitsoundGain.connect(masterGain)
+    const mixerEffectGain = context.createGain()
 
     this.#context = context
     this.#masterGain = masterGain
     this.#musicGain = musicGain
     this.#musicBusOut = musicBusOut
     this.#effectGain = effectGain
+    this.#hitsoundGain = hitsoundGain
+    this.#mixerEffectGain = mixerEffectGain
     this.#applyVolumes()
 
     if (context.state !== 'running') this.#hookGesture()
-    return { context, masterGain, musicGain, musicBusOut, effectGain }
+    return { context, masterGain, musicGain, musicBusOut, effectGain, hitsoundGain, mixerEffectGain }
   }
 
   /**
@@ -365,6 +400,8 @@ export class AudioManager {
       [this.#masterGain, this.#volumes.master],
       [this.#musicGain, this.#volumes.music],
       [this.#effectGain, this.#volumes.effect],
+      [this.#hitsoundGain, this.#volumes.hitsound],
+      [this.#mixerEffectGain, this.#volumes.effect],
     ]
     for (const [node, value] of pairs) {
       if (!node) continue

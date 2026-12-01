@@ -200,6 +200,10 @@ function metronomeClickUrl(): string {
 export interface AudioBus {
   readonly context: AudioContext
   readonly effectGain: GainNode
+  /** 打击音总线（与 `effectGain` 并列、直接接 master）：`gameplayMixer` 之内的声音（物件打击音、循环音）接这里；断连 / 失败 / 重开 / 连发音与 Muted 的节拍器直接接 `effectGain`。 */
+  readonly hitsoundGain: GainNode
+  /** 值 = Effect 音量的增益节点：mixer 之内的非打击音 `SampleInfo`（`HitSamplePlayback.isHitsound === false`）先过它再进打击音总线。 */
+  readonly mixerEffectGain: GainNode
 }
 
 export interface SamplePlayerDeps {
@@ -315,8 +319,10 @@ export class SamplePlayer {
   #loopHandlesById = new Map<string, LoopHandle[]>()
 
   /** 24b 号票：Muted（MU）`AffectsHitSounds` 用——一次性/轮转打击音源都改接到这个节点、
-   *  这个节点再接到 `#audio.effectGain`。惰性创建——没有开 MU 的整局游戏不需要这个节点。 */
+   *  这个节点再接到 `#audio.hitsoundGain`（打击音总线，与 effectGain 并列、直接到 masterGain；官方 `DrawableRuleset.cs:201-202`）。惰性创建——没有开 MU 的整局游戏不需要这个节点。 */
   #hitSoundDimGain: GainNode | null = null
+  /** `#audio.mixerEffectGain` 的出边是否已经接到本播放器的 dim 总线（只接一次）。 */
+  #mixerEffectWired = false
   /** 24b 号票：节拍器点击音专用总线——`metronomeVolumeAdjust`（`dimFactor`）只作用在这一路，
    *  与 `#hitSoundDimGain`（`mainVolumeAdjust`）完全独立，逐字对应官方两个 `BindableDouble`
    *  各自只 `AddAdjustment` 到各自的组件（`ModMuted.cs:61-79`）。 */
@@ -436,7 +442,7 @@ export class SamplePlayer {
     if (!this.#hitSoundDimGain) {
       this.#hitSoundDimGain = this.#audio.context.createGain()
       this.#hitSoundDimGain.gain.value = 1
-      this.#hitSoundDimGain.connect(this.#audio.effectGain)
+      this.#hitSoundDimGain.connect(this.#audio.hitsoundGain)
     }
     return this.#hitSoundDimGain
   }
@@ -444,8 +450,17 @@ export class SamplePlayer {
   /** 24bc 修复轮：一次性/轮转/循环打击音源接进 MU 打击音压低总线的**唯一**入口——所有播放路径
    *  必须经这里连接，不许直接 `.connect(this.#getHitSoundDimGain())`，否则 `#hitSoundBusConnectCount`
    *  这个真实路由证据就会被绕过而不自知。 */
-  #connectHitSoundDimBus(node: AudioNode): void {
-    node.connect(this.#getHitSoundDimGain())
+  #connectHitSoundDimBus(node: AudioNode, nonHitsound = false): void {
+    if (nonHitsound) {
+      // `IsHitsound` 为 false 的 `SampleInfo`（目前只有 taiko 旧版摇铃的 `spinner-osu`）：先过 Effect 音量，再进 dim 总线与 hitsound 总线（effect × hitsound × master）。
+      if (!this.#mixerEffectWired) {
+        this.#audio.mixerEffectGain.connect(this.#getHitSoundDimGain())
+        this.#mixerEffectWired = true
+      }
+      node.connect(this.#audio.mixerEffectGain)
+    } else {
+      node.connect(this.#getHitSoundDimGain())
+    }
     this.#hitSoundBusConnectCount++
   }
 
@@ -455,6 +470,9 @@ export class SamplePlayer {
     return this.#hitSoundBusConnectCount
   }
 
+  /** 节拍器总线接 `effectGain`，**不经** `hitsoundGain`：官方 `ModMuted.cs:72-73`（latest-20261126 与 pinned 同）把 `MetronomeBeat` 加进 `FrameStableComponents`，
+   *  它与 `gameplayMixer` 是兄弟节点（`DrawableRuleset.cs:184-189`），代码注释写明放这里是为了不被 mod 自己对 `drawableRuleset.Audio` 的音量调整静音；
+   *  所以打击音音量管不到它。（官方提交说明 4418cfd 写「includes things like the metronome from muted mod」，与代码不符，以代码为准。） */
   #getMetronomeGain(): GainNode {
     if (!this.#metronomeGain) {
       this.#metronomeGain = this.#audio.context.createGain()
@@ -838,7 +856,7 @@ export class SamplePlayer {
       if (this.#isSilencedLayered(sample)) continue
       const resolved = this.#resolve(sample)
       if (!resolved) continue
-      this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan, sample.playbackRate ?? 1)
+      this.#playOneShot(resolved, effectiveSampleVolume(sample.volume), pan, sample.playbackRate ?? 1, sample.isHitsound === false)
     }
   }
 
@@ -959,7 +977,8 @@ export class SamplePlayer {
     })
   }
 
-  /** 断连音的起播：直连音效总线 `effectGain`，**不经** `#connectHitSoundDimBus`。
+  /** 断连音的起播：直连音效总线 `effectGain`，**不经** `#connectHitSoundDimBus`，也不经打击音总线 `hitsoundGain`
+   *  （latest-20261126 里 `gameplayMixer` 只包 Playfield 与 Overlays，`DrawableRuleset.cs:183-189`，断连音在它之外，不受打击音音量管）。
    *
    *  依据（结构读法，未运行验证）：官方断连音挂在 `FrameStableComponents`（`Player.cs:465-472`），它与 `audioContainer`
    *  是兄弟节点（`DrawableRuleset.cs:182-183`）；MU 的「影响打击音」只给 `drawableRuleset.Audio`（即 `audioContainer`，
@@ -1247,16 +1266,16 @@ export class SamplePlayer {
   // 播放 + 并发限流
   // ---------------------------------------------------------------------
 
-  #playOneShot(resolved: Resolved, volume: number, pan: number, rate = 1): void {
+  #playOneShot(resolved: Resolved, volume: number, pan: number, rate = 1, nonHitsound = false): void {
     void resolved.decode().then((buffer) => {
       if (!buffer || this.#suppressed) return
-      this.#startOneShotSource(buffer, volume, pan, resolved.key, rate)
+      this.#startOneShotSource(buffer, volume, pan, resolved.key, rate, nonHitsound)
     })
   }
 
   /** `rate`：`AudioBufferSourceNode.playbackRate`，省略按 1（不变调）处理——28b-fix 号补齐,
    *  banana `0.77 + BananaIndex*0.006`（`DrawableBanana.cs:78-82`）需要它。 */
-  #startOneShotSource(buffer: AudioBuffer, volume: number, pan: number, key?: string, rate = 1): void {
+  #startOneShotSource(buffer: AudioBuffer, volume: number, pan: number, key?: string, rate = 1, nonHitsound = false): void {
     const ctx = this.#audio.context
     const source = ctx.createBufferSource()
     source.buffer = buffer
@@ -1267,7 +1286,7 @@ export class SamplePlayer {
     panner.pan.value = pan
     source.connect(gain)
     gain.connect(panner)
-    this.#connectHitSoundDimBus(panner)
+    this.#connectHitSoundDimBus(panner, nonHitsound)
 
     const entry: ActiveSource = { source, startedAt: ctx.currentTime }
 

@@ -56,6 +56,21 @@ test('music/effect 设置变更即时转发给 audioManager', () => {
   setSetting(SETTINGS_SCHEMA.volumeEffect, SETTINGS_SCHEMA.volumeEffect.default)
 })
 
+test('打击音音量：起桥时取设置里的值，之后的变更即时转发给 audioManager（只动 hitsound，不动 effect）', () => {
+  setSetting(SETTINGS_SCHEMA.volumeHitsound, 0.35)
+  const effectSetting = getSetting(SETTINGS_SCHEMA.volumeEffect)
+  const handle = startAudioSettingsBridge()
+  assert.equal(audioManager.volumes.hitsound, 0.35, '起桥时读设置里的存值')
+  setSetting(SETTINGS_SCHEMA.volumeHitsound, 0.8)
+  assert.equal(audioManager.volumes.hitsound, 0.8)
+  assert.equal(audioManager.volumes.effect, effectSetting, '打击音的变更不带动 effect')
+  handle.detach()
+  setSetting(SETTINGS_SCHEMA.volumeHitsound, 0.2)
+  assert.equal(audioManager.volumes.hitsound, 0.8, 'detach 之后不再响应')
+  setSetting(SETTINGS_SCHEMA.volumeHitsound, SETTINGS_SCHEMA.volumeHitsound.default)
+  audioManager.setVolumes({ hitsound: SETTINGS_SCHEMA.volumeHitsound.default })
+})
+
 // 修复轮 3（F1）：官方 `updateActiveState`（`osu.Game/OsuGame.cs`，逐行核对见 `audioSettingsBridge.ts`
 // 头注释）失焦 4000ms、回焦 400ms，且都是 `Easing.OutQuint`——此前实现用 `setTargetAtTime(v, now, 0.01)`
 // 完全没有体现这两条，本组测试对着这三点直接断言。

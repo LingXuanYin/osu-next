@@ -8,6 +8,7 @@ export default {
   'loader.settings.audio': '오디오 설정',
   'loader.settings.input': '입력 설정',
   'loader.settings.mouse_buttons_disabled': '플레이 중 마우스 버튼 비활성화',
+  'loader.settings.hitsound_volume': '히트음 음량',
   'loader.settings.group_collapse': '{title} 접기',
   'loader.settings.group_expand': '{title} 펼치기',
 

@@ -318,6 +318,8 @@ const ALL_SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('volume-inactive', { subsection: 'audio-volume' }, S.volumeInactive, S.volumeInactiveTerms),
   item('volume-effect', { subsection: 'audio-volume' }, S.volumeEffect, S.volumeEffectTerms),
   item('volume-music', { subsection: 'audio-volume' }, S.volumeMusic, S.volumeMusicTerms),
+  // latest-20261126 新增（`VolumeSettings.cs:54-60`，`AudioSettingsStrings.HitsoundVolume`）：第 5 条（最后一条）。
+  item('volume-hitsound', { subsection: 'audio-volume' }, S.volumeHitsound, S.volumeHitsoundTerms),
   // 音频 > 偏移调整（09b；官方 `AudioOffsetAdjustControl.cs:59-67` 的滑条「Audio offset」、`:90-101` 的「Apply suggested offset」；`AudioSettingsStrings.cs:65`、`:85`）。
   // 「偏移向导」：官方只有一个没接上的字符串 `AudioSettingsStrings.OffsetWizard`（`:90`）与 `OffsetSettings.cs:19` 的搜索词 wizard，没有实现；本仓按 spec 故事 341、369、520 做成从这里进入的独立屏。
   // 官方这一节的第二个控件「自动调整谱面偏移」（`OffsetSettings.cs:31-36`）是谱面级且会自动生效，Q9 排除，不建。

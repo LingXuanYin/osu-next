@@ -21,6 +21,9 @@ const MASTER = 'bus:g0'
 const BUS_OUT = 'bus:g1'
 const MUSIC = 'bus:g2'
 const EFFECT = 'bus:g3'
+/** 打击音总线（`hitsoundGain → masterGain`，与 effect 并列，创建顺序在 effect 之后）。与音乐总线的 duck / 扫频链无关，只是拓扑里多的一条固定边。
+ *  再后一个节点 `bus:g5` 是 `mixerEffectGain`（没有出边，不出现在边集里）。 */
+const HITSOUND = 'bus:g4'
 const SWEEP_LOW = 'sweep:b0'
 const SWEEP_HIGH = 'sweep:b1'
 const DUCK_IN = 'duck:g0'
@@ -204,7 +207,7 @@ function expected(...edges: string[]): string[] {
 }
 
 /** 只有总线本身（没有扫频链、没有 duck）时的边。 */
-const BUS_ONLY = [`${MUSIC}>${BUS_OUT}`, `${BUS_OUT}>${MASTER}`, `${EFFECT}>${MASTER}`, `${MASTER}>${DEST}`]
+const BUS_ONLY = [`${MUSIC}>${BUS_OUT}`, `${BUS_OUT}>${MASTER}`, `${EFFECT}>${MASTER}`, `${HITSOUND}>${MASTER}`, `${MASTER}>${DEST}`]
 const SWEEP_EDGES = [`${MUSIC}>${SWEEP_LOW}`, `${SWEEP_LOW}>${SWEEP_HIGH}`, `${SWEEP_HIGH}>${BUS_OUT}`]
 /** duck 挂上：入口 → 低通 → 出口。低通常驻（63 号票），生效与否只看截止，这几条边不变。 */
 const DUCK_EDGES = [`${BUS_OUT}>${DUCK_IN}`, `${DUCK_IN}>${DUCK_LOW}`, `${DUCK_LOW}>${DUCK_OUT}`, `${DUCK_OUT}>${MASTER}`]
@@ -213,7 +216,7 @@ const IDENTITY_HZ = 22_050
 const SWEEP_CAP_HZ = 19_845
 /** 两段都不在链上时，musicGain 直接接出口；其余边与 BUS_ONLY 相同。 */
 const MUSIC_TO_OUT = `${MUSIC}>${BUS_OUT}`
-const REST = [`${EFFECT}>${MASTER}`, `${MASTER}>${DEST}`]
+const REST = [`${EFFECT}>${MASTER}`, `${HITSOUND}>${MASTER}`, `${MASTER}>${DEST}`]
 
 function sweepAttach(ctx: FakeAudioContext, manager: AudioManager) {
   const chain = createFilterChain()
@@ -350,7 +353,7 @@ test('样本音量为 0 时 duck 整段不做：不建节点、不排计时器�
   manager.setVolumes({ effect: 0 })
   duckAttach(ctx, manager).dispose()
   manager.duckMusicMomentarily(0, SONG_SELECT_ARRIVAL_DUCK)
-  assert.equal(ctx.gains.length, 4, '只有 AudioManager 自己的四个节点')
+  assert.equal(ctx.gains.length, 6, '只有 AudioManager 自己的六个节点（master、音乐出口、音乐、效果、打击音、mixer 内的 effect 乘数）')
   assert.equal(ctx.biquads.length, 0)
   assert.equal(timers.armed.length, 0)
   assert.deepEqual(edgesOf(ctx), expected(...BUS_ONLY))

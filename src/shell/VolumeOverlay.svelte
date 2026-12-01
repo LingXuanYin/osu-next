@@ -1,12 +1,12 @@
 <script lang="ts">
   // 38f：音量浮层（官方 `osu.Game/Overlays/VolumeOverlay.cs` + `Volume/VolumeMeter.cs` + `Volume/MasterVolumeMeter.cs`，
-  // `$OW_REF_ROOT/osu` @ `pinned-b11b274d`）。逻辑（显示、选中、自动收起、加速、静音）全在 `volumeControl.ts` 的控制器里，
+  // `$OW_REF_ROOT/osu` @ `pinned-b11b274d`；条的顺序、数量与尺寸取 `latest-20261126`，见下）。逻辑（显示、选中、自动收起、加速、静音）全在 `volumeControl.ts` 的控制器里，
   // 本组件只画它的状态、把鼠标交互交回控制器。结构照官方，像素自绘：
   //   · 左侧竖排、垂直居中（`VolumeOverlay.cs:44-67`）：整条高度的横向渐变底（左黑 0.75 → 右透明，宽 300，:38-43），
-  //     三条音量条自上而下 Effect → Master → Music（:70-83），条间距 10、左边距 10（:53-58）。
+  //     四条音量条自上而下 Master → Music → Effect → Hitsound（latest `VolumeOverlay.cs:77-80`；pinned 是 Effect → Master → Music，:70-83），条间距 10、左边距 10（:53-58）。
   //   · 一条音量条（`VolumeMeter.cs:79-241`）：圆环式——圆盘 + 270° 的进度弧（`progress_start_radius = 0.75`，弧从正下方起顺时针到正右方，
   //     `volumeCircle.Rotation = 180`、`Progress = volume × 0.75`，:129-158、:278-279），圆心是数值（字号 = 0.16 × 圆盘直径，:226；
-  //     ≥ 0.995 显示 "MAX"，:267-269）；圆盘右侧 10 处是名字标签（高 20、圆角 10、最小宽 120，:196-224）。圆盘直径：Effect / Music 125，Master 150（:70-83）。
+  //     ≥ 0.995 显示 "MAX"，:267-269）；圆盘右侧 10 处是名字标签（高 20、圆角 10、最小宽 120，:196-224）。圆盘直径：Master 140，其余三条 100（latest `:77-80`；pinned 是 Master 150、其余 125）。
   //   · 选中态（:408-425）：放大 1.04、发光，500 ms OutExpo；悬停到哪条就选中哪条（:394-404）。
   //   · Master 条的静音按钮（`MasterVolumeMeter.cs:40-48`，`MuteButton.cs:85-86`）：圆盘中心水平居中、垂直偏下 0.23 × 直径；静音时 12、否则 16 的图标。
   //   · 数值与进度弧的变化 400 ms OutQuint（`VolumeMeter.cs:246`）。
@@ -20,7 +20,7 @@
   //
   // 声音（44 段 E，规则与官方出处在 `volumeSounds.ts`）：刻度音在补间每帧显示整数变化时试响（30 ms 严格节流、音高随音量、0 与 100 再降 0.5）；
   // 悬停音在条变成选中时播（button 集的悬停样本）。
-  // 输入的穿透：根元素 `pointer-events: none`，只有三条音量条接收鼠标——官方浮层的渐变底不处理点击（只有 `OnHover` 返回 true 吃掉悬停），
+  // 输入的穿透：根元素 `pointer-events: none`，只有四条音量条接收鼠标——官方浮层的渐变底不处理点击（只有 `OnHover` 返回 true 吃掉悬停），
   // 本仓让渐变底完全穿透，不挡住下面的屏幕。
   import { onMount } from 'svelte'
   import { quintOut } from 'svelte/easing'
@@ -37,9 +37,10 @@
 
   /** `name` 是文案条目、不是已翻译的字符串：模块加载时语言可能还没定，渲染时再 `t()`。`size` 是圆盘直径，单位是外层单位（`calc(var(--s1) * size)`，不是 px）。 */
   const METERS: Readonly<Record<VolumeMeterId, { name: Message; size: number }>> = {
-    effect: { name: ShellStrings.volumeEffect, size: 125 },
-    master: { name: ShellStrings.volumeMaster, size: 150 },
-    music: { name: ShellStrings.volumeMusic, size: 125 },
+    master: { name: ShellStrings.volumeMaster, size: 140 },
+    music: { name: ShellStrings.volumeMusic, size: 100 },
+    effect: { name: ShellStrings.volumeEffect, size: 100 },
+    hitsound: { name: ShellStrings.volumeHitsound, size: 100 },
   }
 
   /** 进度弧占整圈的比例（`progress_start_radius = 0.75`：`Progress = volume × 0.75`）。 */
@@ -55,7 +56,12 @@
     return {
       overlay: controller.overlay(),
       muted: controller.muted(),
-      volume: { effect: controller.volumeOf('effect'), master: controller.volumeOf('master'), music: controller.volumeOf('music') } as Record<VolumeMeterId, number>,
+      volume: {
+        master: controller.volumeOf('master'),
+        music: controller.volumeOf('music'),
+        effect: controller.volumeOf('effect'),
+        hitsound: controller.volumeOf('hitsound'),
+      } as Record<VolumeMeterId, number>,
     }
   }
 
@@ -68,9 +74,10 @@
 
   // 44 段 E：每条各自的刻度音状态（官方每个 `VolumeMeter` 各有自己的时间戳）；上一次被选中的条（`null` = 还没有条被选中过，官方初始全是未选中）。
   const meterSounds: Record<VolumeMeterId, VolumeMeterSounds> = {
-    effect: new VolumeMeterSounds(uiSounds, shown.effect),
     master: new VolumeMeterSounds(uiSounds, shown.master),
     music: new VolumeMeterSounds(uiSounds, shown.music),
+    effect: new VolumeMeterSounds(uiSounds, shown.effect),
+    hitsound: new VolumeMeterSounds(uiSounds, shown.hitsound),
   }
   let lastSelected: VolumeMeterId | null = null
 
@@ -291,7 +298,7 @@
   /* 一条音量条。圆盘在左，名字标签在右（圆盘右侧 10，垂直居中，`VolumeMeter.cs:196-224`）。 */
   .vm {
     --vm-colour: var(--volume-meter-colour);
-    --vm-size: calc(var(--s1) * 125);
+    --vm-size: calc(var(--s1) * 100);
     position: relative;
     display: flex;
     align-items: center;

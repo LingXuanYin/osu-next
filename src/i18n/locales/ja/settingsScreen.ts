@@ -63,6 +63,7 @@ export default {
   'settings.osd.master_volume': 'マスター音量',
   'settings.osd.music_volume': '音楽の音量',
   'settings.osd.effect_volume': '効果音の音量',
+  'settings.osd.hitsound_volume': 'ヒットサウンドの音量',
   'settings.osd.inactive_volume': 'マスター音量（非アクティブ時）',
   'settings.osd.fps': 'FPS カウンターの切り替え',
   'settings.osd.mouse_buttons': 'プレイ中のマウスボタンの切り替え',

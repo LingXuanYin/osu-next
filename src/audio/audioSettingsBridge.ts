@@ -129,7 +129,11 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   }
 
   applyMasterImmediate()
-  audioManager.setVolumes({ music: getSetting(SETTINGS_SCHEMA.volumeMusic), effect: getSetting(SETTINGS_SCHEMA.volumeEffect) })
+  audioManager.setVolumes({
+    music: getSetting(SETTINGS_SCHEMA.volumeMusic),
+    effect: getSetting(SETTINGS_SCHEMA.volumeEffect),
+    hitsound: getSetting(SETTINGS_SCHEMA.volumeHitsound),
+  })
 
   const unsubMaster = subscribeSetting(SETTINGS_SCHEMA.volumeMaster, (v) => {
     masterSetting = v
@@ -137,6 +141,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
   })
   const unsubMusic = subscribeSetting(SETTINGS_SCHEMA.volumeMusic, (v) => audioManager.setVolumes({ music: v }))
   const unsubEffect = subscribeSetting(SETTINGS_SCHEMA.volumeEffect, (v) => audioManager.setVolumes({ effect: v }))
+  const unsubHitsound = subscribeSetting(SETTINGS_SCHEMA.volumeHitsound, (v) => audioManager.setVolumes({ hitsound: v }))
   const unsubInactive = subscribeSetting(SETTINGS_SCHEMA.volumeInactive, (v) => {
     inactiveFactor = v
     applyMasterImmediate()
@@ -164,6 +169,7 @@ export function startAudioSettingsBridge(): AudioSettingsBridgeHandle {
       unsubMaster()
       unsubMusic()
       unsubEffect()
+      unsubHitsound()
       unsubInactive()
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', onFocusChange)

@@ -145,6 +145,8 @@ export default {
   'settings.search.terms.volume_inactive': '음량|볼륨|비활성|백그라운드',
   'settings.search.item.volume_effect': '효과음 음량',
   'settings.search.terms.volume_effect': '음량|볼륨|효과음|이펙트',
+  'settings.search.item.volume_hitsound': '히트음 음량',
+  'settings.search.terms.volume_hitsound': '음량|볼륨|히트음',
   'settings.search.item.volume_music': '음악 음량',
   'settings.search.terms.volume_music': '음량|볼륨|음악|뮤직',
   'settings.search.item.audio_offset': '오디오 오프셋',
