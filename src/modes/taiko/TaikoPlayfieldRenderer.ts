@@ -927,9 +927,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     this.layoutStatic()
-    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
-    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
-    this.removeEffectsHook = installTaikoEffectsHook(() => this.effectsSnapshot())
+    this.removeVisibilityHook = __OW_TEST_HOOKS__ ? installVisibilityHook(() => this.visibilitySnapshot()) : () => undefined
+    this.removeFailDropHook = __OW_TEST_HOOKS__ ? installFailDropHook(() => this.failDropSnapshot()) : () => undefined
+    this.removeEffectsHook = __OW_TEST_HOOKS__ ? installTaikoEffectsHook(() => this.effectsSnapshot()) : () => undefined
   }
 
   static async create(stage: Container, initialWidth: number, initialHeight: number, options?: RendererOptions): Promise<TaikoPlayfieldRenderer> {

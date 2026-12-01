@@ -179,7 +179,7 @@ export class OsuReplayAnalysisLayer {
     // 次序：轨迹 → 点击标记 → 逐帧标记（`ReplayAnalysisOverlay.cs:88-91`，后加的在上）。
     this.root.addChild(this.pathView.root, this.clickDots, this.clickRings, this.frameGraphics)
     for (const g of [this.pathView.root, this.clickDots, this.clickRings, this.frameGraphics]) g.visible = false
-    this.removeHook = installOsuReplayAnalysisHook(() => this.readings())
+    this.removeHook = __OW_TEST_HOOKS__ ? installOsuReplayAnalysisHook(() => this.readings()) : () => undefined
   }
 
   /** 每帧一次。`trackTimeMs` 是游玩时间（与光标层同一个）。 */

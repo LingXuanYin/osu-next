@@ -590,7 +590,7 @@ export class OsuCursorLayer {
     for (let i = 0; i < TRAIL_SPRITES_INITIAL; i++) this.trailSprite(i).visible = false
     for (let i = 0; i < RIPPLE_POOL_INITIAL; i++) this.rippleFree.push(this.newRippleSprite())
 
-    this.removeHook = installOsuCursorHook(() => this.readings())
+    this.removeHook = __OW_TEST_HOOKS__ ? installOsuCursorHook(() => this.readings()) : () => undefined
   }
 
   /** 叠层盖住游玩区时传 false，移开传 true（官方 `Hide()` / `Show()`，`GlobalCursorDisplay.cs:88-89`）。渲染器每帧传一次，只在变了的那一帧开始动画。 */

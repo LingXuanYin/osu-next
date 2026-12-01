@@ -639,11 +639,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       this.flField = null
       this.flDriver = null
     }
-    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
-    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
-    this.removeFeedbackStatsHook = installOsuFeedbackStatsHook(() => this.feedbackStatsSnapshot())
-    this.removeFeedbackHook = installOsuFeedbackHook(() => this.feedbackSnapshot())
-    this.removeLegacyGlyphHook = installLegacyGlyphHook(() => this.legacyGlyphSnapshot())
+    this.removeVisibilityHook = __OW_TEST_HOOKS__ ? installVisibilityHook(() => this.visibilitySnapshot()) : () => undefined
+    this.removeFailDropHook = __OW_TEST_HOOKS__ ? installFailDropHook(() => this.failDropSnapshot()) : () => undefined
+    this.removeFeedbackStatsHook = __OW_TEST_HOOKS__ ? installOsuFeedbackStatsHook(() => this.feedbackStatsSnapshot()) : () => undefined
+    this.removeFeedbackHook = __OW_TEST_HOOKS__ ? installOsuFeedbackHook(() => this.feedbackSnapshot()) : () => undefined
+    this.removeLegacyGlyphHook = __OW_TEST_HOOKS__ ? installLegacyGlyphHook(() => this.legacyGlyphSnapshot()) : () => undefined
   }
 
   /** 预加载全部会用到的皮肤纹理，全部就绪后才返回可用的渲染器实例——渲染循环开始之前必须

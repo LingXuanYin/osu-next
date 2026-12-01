@@ -946,28 +946,28 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
         this.timingColouring = value
       }),
     )
-    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
+    this.removeVisibilityHook = __OW_TEST_HOOKS__ ? installVisibilityHook(() => this.visibilitySnapshot()) : () => undefined
     // 21e 1b-B2：失败掉落的测试钩子 `window.__owFailObjects()`，成对的卸载在 `dispose()` 里。
-    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
+    this.removeFailDropHook = __OW_TEST_HOOKS__ ? installFailDropHook(() => this.failDropSnapshot()) : () => undefined
     // 39h 第一阶段：mania 专用的只读测试钩子，写法照 `CatchPlayfieldRenderer.ts` 的 `__owCatchTrails`：构造时挂，`dispose()` 里删。
     // 返回的是每次调用时现拼的快照（每列的矩形、背景色、贴图名），调用方改它不影响渲染。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaColumns?: () => readonly ManiaColumnReading[] }).__owManiaColumns = () => this.readColumns()
     }
     // 20b：滚动速度、方向、时值染色与长条高光的测试钩子 `window.__owManiaScroll`，写法同上：构造时挂，`dispose()` 里删，每次调用现拼快照。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaScroll?: () => ManiaScrollReading }).__owManiaScroll = () => this.readScroll()
     }
     // 20j：内置外观（Argon）的测试钩子 `window.__owManiaArgon`，写法同上。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaArgon?: () => ManiaArgonReading }).__owManiaArgon = () => this.readArgon()
     }
     // 39k：旧版舞台组件的测试钩子 `window.__owManiaLegacy`，写法同上。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaLegacy?: () => ManiaLegacyReading }).__owManiaLegacy = () => this.readLegacy()
     }
     // 20h 段 3：判定字的测试钩子 `window.__owManiaJudgements`，写法照 `__owManiaColumns`：构造时挂，`dispose()` 里删。每次调用现拼快照。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owManiaJudgements?: () => readonly ManiaJudgementReading[] }).__owManiaJudgements = () => this.readJudgements()
     }
     this.layout = createLayout(initialWidth, initialHeight, 4, 1, null, this.scrollDirection, false, true)
@@ -2574,7 +2574,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     this.paintDrawn = new Float64Array(0)
     this.columnReadings.length = 0
     this.activeColumns = 0
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       delete (window as unknown as { __owManiaColumns?: unknown }).__owManiaColumns
       delete (window as unknown as { __owManiaScroll?: unknown }).__owManiaScroll
       delete (window as unknown as { __owManiaJudgements?: unknown }).__owManiaJudgements
