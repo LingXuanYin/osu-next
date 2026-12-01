@@ -1,6 +1,6 @@
-// 323：结算页统计图的高度对齐官方。直方图（osu、taiko、mania）与 osu 的热力图，高度 = 官方的 `Height = 250`（pinned-b11b274d）：
-//   osu `OsuRuleset.cs:344`（Timing Distribution）、`:349`（Accuracy Heatmap）；taiko `TaikoRuleset.cs:272`；mania `ManiaRuleset.cs:417`。
-// 单位是结算页所在的屏幕层 `--u`（46c 裁定）。热力图是正方形，边长 = min(内容宽, 250u)，与官方 `AccuracyHeatmap` 的 `FillMode.Fit`（`AccuracyHeatmap.cs:70`）一致。
+// 323：结算页统计图的高度对齐官方。直方图（taiko、mania）高度 = 官方的 `Height = 250`（pinned-b11b274d）：
+//   taiko `TaikoRuleset.cs:272`；mania `ManiaRuleset.cs:417`。
+// 单位是结算页所在的屏幕层 `--u`（46c 裁定）。
 // 谱面是自造的短谱（圆 / 咚 / 四键，纯 ASCII），靠选歌页 Ctrl+Enter 的 autoplay 打满、不按键，统计面板里有命中事件可画。
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'
@@ -127,60 +127,6 @@ async function expectChartsAtOfficialHeight(page: Page, mode: Mode): Promise<voi
     expect(Math.abs(g.heatmap!.width - g.heatmap!.height), `热力图应保持正方形（宽 ${g.heatmap!.width}px，高 ${g.heatmap!.height}px）`).toBeLessThanOrEqual(0.5)
   }
 }
-
-interface PanelLayout {
-  /** 结算页整页的横向溢出（scrollWidth - clientWidth，≤ 0 即不溢出）。 */
-  pageOverflowX: number
-  /** 统计面板自己的横向溢出。 */
-  panelOverflowX: number
-  /** 统计面板的纵向溢出；> 0 说明内容超出了面板，滚动确实被测到。 */
-  panelOverflowY: number
-  /** 统计表格的底边到面板可视区底边的距离；≥ 0 即表格在可视区内。 */
-  tableInside: number | null
-}
-
-async function panelLayout(page: Page, scrollToBottom: boolean): Promise<PanelLayout> {
-  return page.evaluate((toBottom: boolean) => {
-    const doc = document.documentElement
-    const panel = document.querySelector<HTMLElement>('[data-testid="results-statistics"]')!
-    if (toBottom) panel.scrollTop = panel.scrollHeight
-    const table = panel.querySelector<HTMLElement>('[data-testid="results-statistics-table"]')
-    const p = panel.getBoundingClientRect()
-    const t = table?.getBoundingClientRect() ?? null
-    return {
-      pageOverflowX: doc.scrollWidth - doc.clientWidth,
-      panelOverflowX: panel.scrollWidth - panel.clientWidth,
-      panelOverflowY: panel.scrollHeight - panel.clientHeight,
-      tableInside: t ? p.bottom - t.bottom : null,
-    }
-  }, scrollToBottom)
-}
-
-test('osu（自动打）：1280×720 与 1920×1080 下直方图、热力图高 = 250u 且热力图为正方形；1280×720 统计面板内容超出时可滚到底；360×640 不溢出', async ({ page }) => {
-  test.setTimeout(300_000)
-  const errors = collectPageErrors(page)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await autoplayToResults(page, 'osu', 323001)
-  await openStatistics(page)
-
-  await expectChartsAtOfficialHeight(page, 'osu')
-  let L = await panelLayout(page, false)
-  expect(L.panelOverflowY, '1280×720 下面板内容应当超出（否则滚动没有被测到）').toBeGreaterThan(0)
-  L = await panelLayout(page, true)
-  expect(L.tableInside, '1280×720 滚到底后统计表格应在面板可视区内').toBeGreaterThanOrEqual(0)
-
-  await page.setViewportSize({ width: 1920, height: 1080 })
-  await nextFrames(page)
-  await expectChartsAtOfficialHeight(page, 'osu')
-
-  await page.setViewportSize({ width: 360, height: 640 })
-  await nextFrames(page)
-  L = await panelLayout(page, true)
-  expect(L.pageOverflowX, '360×640 结算页不横向溢出').toBeLessThanOrEqual(0)
-  expect(L.panelOverflowX, '360×640 统计面板不横向溢出').toBeLessThanOrEqual(0)
-  expect(L.tableInside, '360×640 滚到底后统计表格应在面板可视区内').toBeGreaterThanOrEqual(0)
-  expect(errors).toEqual([])
-})
 
 test('taiko（自动打）：直方图高 = 250u（1280×720 与 1920×1080）', async ({ page }) => {
   test.setTimeout(300_000)

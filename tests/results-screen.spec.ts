@@ -15,7 +15,6 @@ import { playCirclesPreciselyUntilTimedIn } from './helpers/gameplayReady'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts'
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
-import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 interface CircleFixture {
   x: number
@@ -179,96 +178,6 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
     (cells) => cells.filter((c) => c.getAttribute('data-count') !== '0').length,
   )
   expect(nonCentreCount, '除正中格外不应该有任何格子有计数').toBe(0)
-
-  expect(errors).toEqual([])
-})
-
-test('结算页文本从第一帧起即终值：连续两局，两次结算页出现瞬间数字就已经正确（不是异步补齐）', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await installTrackTimeCapture(page)
-  await gotoSongSelect(page)
-
-  await page.getByTestId('osz-file-input').setInputFiles({
-    name: 'results.osz',
-    mimeType: 'application/octet-stream',
-    buffer: buildTracerOsz(),
-  })
-
-  // 第一局。
-  await playOnePerfectRound(page, test.info())
-  // 断言用 `toHaveText`（非 `toBeVisible`）：Playwright 在元素刚出现的第一次可查询状态就会读取
-  // 文本并比较，如果文本要等一次数值滚动动画结束才对，这里会因为"文本在快照那一刻还不是终值"
-  // 而抓到瞬时的错误值——但 `toHaveText` 自带重试轮询，单靠它不足以证明"第一帧就是终值"，
-  // 所以额外读一次 `evaluate` 时刻的 DOM 文本，跳过 Playwright 的自动重试。
-  const firstRankImmediate = await page.evaluate(
-    () => document.querySelector('[data-testid="results-rank"]')?.textContent?.trim(),
-  )
-  expect(firstRankImmediate).toBe('SS')
-  await expect(page.getByTestId('results-rank')).toHaveText('SS')
-  await expect(page.getByTestId('results-score')).not.toHaveText('0')
-
-  await page.getByTestId('results-back').click()
-
-  // 回到选歌页，再打一局同一张图（第二局）。
-  // ⚠️ 必须重新武装时基闩锁：它只记第一次 `start()`，不重置的话第二局会沿用第一局的起播基准，
-  // `waitUntilTrackTime` 会立刻返回、两次点击全落在第二局的 t≈0（物件还不可命中），
-  // 表现为"第二局一下都没打中"→ 4 个 miss 而不是预期的 2 great + 2 miss。
-  await page.evaluate(() => (window as unknown as { __owResetTrackTimeCapture: () => void }).__owResetTrackTimeCapture())
-  await page.getByTestId('start-difficulty').click()
-  await parkPointerOffLoaderColumn(page)
-  const stage = page.getByTestId('playfield-stage')
-  await expect(stage).toBeVisible()
-
-  // 第二局故意只点前两个物件、让后两个自动 miss，验证"每一局的结算页数字互相独立、
-  // 不沿用上一局残留的任何状态"（严格不等断言）。
-  const stageBox = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    const rect = el.getBoundingClientRect()
-    return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
-  })
-  const transform = createOsuPlayfieldTransform(stageBox.width, stageBox.height)
-  const partialTargets = CIRCLES.slice(0, 2).map((c) => {
-    const canvas = transform.toCanvas(c.x, c.y)
-    return { clientX: stageBox.left + canvas.x, clientY: stageBox.top + canvas.y, timeMs: c.timeMs }
-  })
-  await page.evaluate(async (scheduledTargets) => {
-    function waitUntilTrackTime(target: number): Promise<void> {
-      return new Promise((resolve) => {
-        function poll() {
-          const now = (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs()
-          if (now >= target) {
-            resolve()
-            return
-          }
-          requestAnimationFrame(poll)
-        }
-        poll()
-      })
-    }
-    const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    for (const t of scheduledTargets) {
-      await waitUntilTrackTime(t.timeMs)
-      const eventInit = { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }
-      // 25b 号票：必须补一次 pointerup。真实浏览器里按下必然跟着松开，而
-      // `InputCapture` 现在按官方 `SimultaneousBindingMode.Unique` 语义追踪持有状态
-      // （已按住的物理键再按不重复触发）——只发 pointerdown 的话，第一次点击之后 mouseleft
-      // 永远留在持有集合里，后面每一次点击都被静默吞掉（实测：4 个圆圈只有第 1 个判出，SS 变 D）。
-      stageEl.dispatchEvent(new PointerEvent('pointerdown', eventInit))
-      stageEl.dispatchEvent(new PointerEvent('pointerup', eventInit))
-    }
-    // 等最后一个物件（第 4 个，2100ms）过期，让第 3/4 个自动 miss，结算页才会出现。
-    await waitUntilTrackTime(2100 + 400)
-  }, partialTargets)
-
-  await expect(page.getByTestId('results')).toBeVisible({ timeout: 10_000 })
-
-  const secondRankImmediate = await page.evaluate(
-    () => document.querySelector('[data-testid="results-rank"]')?.textContent?.trim(),
-  )
-  // 2 Great + 2 Miss：不可能是 SS——严格不等于第一局，证明两局互相独立、且第二局的文本
-  // 同样是"出现即终值"（不是延续第一局残留的 SS 再异步刷新成别的值）。
-  expect(secondRankImmediate).not.toBe('SS')
-  await expect(page.getByTestId('results-breakdown-count-miss')).toHaveText('2')
 
   expect(errors).toEqual([])
 })

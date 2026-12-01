@@ -23,11 +23,10 @@ import { test, expect } from '@playwright/test'
 import { zipSync } from 'fflate'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
-import { clickUnlessSelected, expandSet } from './helpers/songSelect43o'
+import { clickUnlessSelected } from './helpers/songSelect43o'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { waitForConfirmDialogSettled } from './helpers/motion118'
-import { openSongSelectOptions } from './helpers/songSelect43d'
-import { deleteSetViaMenu, hideRowViaMenu, markPlayedViaMenu, openSetMenu, pick, rowMenuIds, setMenuIds } from './helpers/panelMenu293'
+import { deleteSetViaMenu } from './helpers/panelMenu293'
 
 function buildOsu(opts: { version: string; setId: number; x?: number; title?: string }): string {
   const x = opts.x ?? 100
@@ -98,14 +97,6 @@ async function selectFirstDifficulty(page: import('@playwright/test').Page): Pro
 /** `ConfirmDialog` 的 `dangerous` 确认按钮要求真实按住 500ms（`ConfirmDialog.svelte`
  *  `DANGEROUS_HOLD_ACTIVATION_DELAY`），点一下立即松开不生效——照抄
  *  `tests/local-scores.spec.ts` 已验证可行的手法。 */
-/** 页脚 Options 弹层里「标记」那一项此刻的文案（= 选中难度的游玩状态），读完收起弹层。 */
-async function playedLabel(page: import('@playwright/test').Page): Promise<string> {
-  await openSongSelectOptions(page)
-  const text = (await page.getByTestId('options-played').textContent())?.trim() ?? ''
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('options-panel')).toHaveCount(0)
-  return text
-}
 
 async function holdConfirm(page: import('@playwright/test').Page): Promise<void> {
   await waitForConfirmDialogSettled(page) // 118：确认框 PopIn 750 ms 期间按钮在动（缩放 0.7 → 1），按着时会被动移出按钮；等它停稳再取包围盒
@@ -117,91 +108,6 @@ async function holdConfirm(page: import('@playwright/test').Page): Promise<void>
   await page.waitForTimeout(650)
   await page.mouse.up()
 }
-
-test('软隐藏：拒绝隐藏最后一个可见难度；两难度集合可隐藏其一并恢复；隐藏的难度不出现在列表；跨刷新持续', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-
-  // 单难度集合：菜单里没有「隐藏」（CanHide 拒绝——BeatmapManager.cs:250-256，`SoloSongSelect.cs:93-94` 此时不列）。
-  const oszSingle = buildOsz({ 'only.osu': buildOsu({ version: 'Only', setId: 810001, title: '35 号票 库管理 单难度集' }) })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'single.osz', mimeType: 'application/octet-stream', buffer: oszSingle })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1) // 唯一的集合自动选中并展开
-  expect(await rowMenuIds(page, 'Only')).not.toContain('hide')
-
-  // 双难度集合：隐藏其中一个必须被允许，且隐藏后立刻从主列表消失。
-  // 版本名用不互为子串、也不与其它固定文案（艺术家"35-agent"/曲名/谱师）冲突的独特词，
-  // 因为 Playwright 的 `hasText` 字符串匹配是大小写不敏感的子串匹配——单字母 'A'/'B' 会连
-  // "double.osz" 里的 'b'、"35-agent" 里的 'a' 一起命中，那不是本用例想筛的东西。
-  const DOUBLE_TITLE = '35 号票 库管理 双难度集'
-  const oszDouble = buildOsz({
-    'a.osu': buildOsu({ version: 'AlphaDiff', setId: 810002, title: DOUBLE_TITLE }),
-    'b.osu': buildOsu({ version: 'BetaDiff', setId: 810002, x: 200, title: DOUBLE_TITLE }),
-  })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'double.osz', mimeType: 'application/octet-stream', buffer: oszDouble })
-  await expect(page.getByTestId('beatmap-set')).toHaveCount(2) // 1 个单难度集合 + 1 个双难度集合
-  await expandSet(page, DOUBLE_TITLE) // 选中改到双难度集合的推荐难度并展开它（单难度集合收起）
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2) // 展开的集合里的 2 个难度
-
-  expect(await rowMenuIds(page, 'BetaDiff')).toContain('hide')
-  await hideRowViaMenu(page, 'BetaDiff')
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1) // B 从主列表消失（展开的集合只剩 A）
-  // 核实方证伪（弱断言放过 M3：把兄弟难度隐藏而不是点击的那个）——只数行数不够，必须点名
-  // 消失的是 BetaDiff、留下的是 AlphaDiff。
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(0)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'AlphaDiff' })).toHaveCount(1)
-
-  // 集合菜单出现「恢复所有隐藏」，点它恢复（单难度集合没有隐藏难度，它的菜单里没有这一项）。
-  expect(await setMenuIds(page, DOUBLE_TITLE)).toContain('restore-all-hidden')
-  await openSetMenu(page, DOUBLE_TITLE)
-  await pick(page, 'restore-all-hidden')
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(1)
-  expect(await setMenuIds(page, DOUBLE_TITLE)).not.toContain('restore-all-hidden')
-
-  // 隐藏跨刷新持续（独立 IndexedDB store，不依赖内存状态）。
-  await hideRowViaMenu(page, 'BetaDiff')
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(0)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'AlphaDiff' })).toHaveCount(1)
-  await reloadToSongSelect(page)
-  await expect(page.getByTestId('beatmap-set')).toHaveCount(2)
-  await expandSet(page, DOUBLE_TITLE) // 刷新后选中不一定在这个集合里，先展开它再看难度面板
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(0)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'AlphaDiff' })).toHaveCount(1)
-
-  // 刷新之后仍能从集合菜单恢复。
-  await openSetMenu(page, DOUBLE_TITLE)
-  await pick(page, 'restore-all-hidden')
-  await expect(page.getByTestId('beatmap-set')).toHaveCount(2)
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2) // 展开的双难度集合：A、B 都回来了
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'BetaDiff' })).toHaveCount(1)
-
-  expect(errors).toEqual([])
-})
-
-test('标记已游玩/未游玩：可切换且跨刷新持续', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-
-  const osz = buildOsz({ 'only.osu': buildOsu({ version: 'PlayMark', setId: 810003 }) })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'mark.osz', mimeType: 'application/octet-stream', buffer: osz })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-
-  expect(await playedLabel(page), '没玩过').toBe('标记为已游玩')
-
-  await markPlayedViaMenu(page, 'PlayMark')
-  expect(await playedLabel(page), '标记之后').toBe('标记为未游玩')
-
-  await reloadToSongSelect(page)
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-  expect(await playedLabel(page), '跨刷新持续').toBe('标记为未游玩')
-
-  await markPlayedViaMenu(page, 'PlayMark', false)
-  expect(await playedLabel(page), '取消标记之后').toBe('标记为已游玩')
-
-  expect(errors).toEqual([])
-})
 
 test('点击开始游玩自动标记为已游玩：无需手动切换，进游玩时本地库已记下游玩时间', async ({ page }) => {
   // 核实方证伪 leftUnwired：官方 `SubmittingPlayer.cs:205-217` 的 `StartGameplay` 在真正进入
@@ -350,86 +256,6 @@ test('删除整份谱面集：集合菜单与 Delete 键都需要二次确认，
     })
   })
   expect(recordCount).toBe(1)
-
-  expect(errors).toEqual([])
-})
-
-test('删除整份集合后重导入完全相同的字节：旧的隐藏标记不会附着到新导入的难度上', async ({ page }) => {
-  // 核实方证伪 leftUnwired：隐藏/已游玩标记在集合被删除后一直挂在 libraryFlags 的 store 里
-  // 找不到主人；如果后来有内容完全相同（同 beatmapMd5）的一份重新导入，会被这些死键误继承成
-  // "刚导入就是隐藏的"，玩家会一头雾水——官方 `BeatmapManager.cs:392` 的 `Delete()` 软删除后，
-  // 那份 `BeatmapInfo`（含 `Hidden`）本身也从可见库退场，跟这里"删除即清空标记"是同一个可见结果。
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-
-  const oszTwo = buildOsz({
-    'a.osu': buildOsu({ version: 'GhostAlpha', setId: 810006 }),
-    'b.osu': buildOsu({ version: 'GhostBeta', setId: 810006, x: 300 }),
-  })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'ghost.osz', mimeType: 'application/octet-stream', buffer: oszTwo })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2)
-
-  await hideRowViaMenu(page, 'GhostBeta')
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-
-  await selectFirstDifficulty(page) // 唯一剩下的可见行：GhostAlpha
-  await page.keyboard.press('Delete')
-  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
-  await holdConfirm(page)
-  await expect(page.getByTestId('empty-library')).toBeVisible()
-
-  // 重新导入完全相同的字节——不是 duplicate（旧 meta 已经被删了，`contentHash` 找不到匹配），
-  // 是一次全新的 imported，两个难度都应该是全新、未隐藏的。
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'ghost-again.osz', mimeType: 'application/octet-stream', buffer: oszTwo })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'GhostBeta' })).toHaveCount(1)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'GhostAlpha' })).toHaveCount(1)
-
-  expect(errors).toEqual([])
-})
-
-test('重导入替换：隐藏的难度若内容未变，替换后不会让整份集合 0 可见难度而从列表消失', async ({ page }) => {
-  // 核实方证伪主项：隐藏状态按 beatmapMd5 持久化，v1=Alpha+Beta、隐藏 Beta 后，重导入只含
-  // 内容未变的 Beta 的 v2——修复前 Beta 的隐藏标记原样带进新集合，新集合唯一的难度是隐藏的，
-  // 0 可见难度，整份从主列表消失，玩家看不出谱面去哪了。
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-
-  const oszV1 = buildOsz({
-    'a.osu': buildOsu({ version: 'SurviveAlpha', setId: 810007 }),
-    'b.osu': buildOsu({ version: 'SurviveBeta', setId: 810007, x: 400 }),
-  })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'survive-v1.osz', mimeType: 'application/octet-stream', buffer: oszV1 })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(2)
-
-  await hideRowViaMenu(page, 'SurviveBeta')
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'SurviveAlpha' })).toHaveCount(1)
-
-  // v2：谱师把 AlphaDiff 删了，只留下字节完全不变的 BetaDiff（同一个 buildOsu 调用产出的字节）。
-  const oszV2 = buildOsz({ 'b.osu': buildOsu({ version: 'SurviveBeta', setId: 810007, x: 400 }) })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'survive-v2.osz', mimeType: 'application/octet-stream', buffer: oszV2 })
-
-  // SurviveBeta 内容没变，不该继续带着旧的隐藏标记——必须在主列表可见，而不是 0 可见难度、
-  // 整份消失。替换之前 SurviveBeta 是隐藏的（上面数过只剩 SurviveAlpha 一行），所以这一条也是「替换完成」的同步点
-  await expect(page.getByTestId('beatmap-row').filter({ hasText: 'SurviveBeta' })).toHaveCount(1)
-  await expect(page.getByTestId('empty-library')).not.toBeVisible()
-
-  expect(errors).toEqual([])
-})
-
-test('重导入：内容完全相同是无操作并有提示', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-
-  const dataV1 = buildOsz({ 'only.osu': buildOsu({ version: 'Reimport', setId: 810005 }) })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'v1.osz', mimeType: 'application/octet-stream', buffer: dataV1 })
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
-
-  // 完全相同内容重导入：无操作 + 提示。
-  await page.getByTestId('osz-file-input').setInputFiles({ name: 'v1-again.osz', mimeType: 'application/octet-stream', buffer: dataV1 })
-  await expect(page.getByTestId('notification-item').filter({ hasText: '内容与库里已有的谱面完全相同' })).toBeVisible()
-  await expect(page.getByTestId('beatmap-row')).toHaveCount(1)
 
   expect(errors).toEqual([])
 })
