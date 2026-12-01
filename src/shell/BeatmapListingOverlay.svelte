@@ -18,6 +18,7 @@
 
   import { onMount, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
+  import Dropdown from './Dropdown.svelte'
   import RulesetIcon, { RULESET_LABEL } from '../screens/RulesetIcon.svelte'
   import { t, metadataText } from '../i18n/index.ts'
   import { ListingStrings } from '../i18n/strings/listing.ts'
@@ -80,7 +81,8 @@
   let online = $state(typeof navigator === 'undefined' ? true : navigator.onLine)
 
   async function search(reset: boolean): Promise<void> {
-    if (!reset && (searching || loadingMore || !hasMore || failureText !== null)) return
+    // 防抖计时器还在等：text / 筛选已经改了、列表还是旧查询的，这时的偏移接不上，不翻页（等计时器到点，重新从头搜）。
+    if (!reset && (searching || loadingMore || !hasMore || failureText !== null || debounceTimer !== null)) return
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer)
       debounceTimer = null
@@ -145,7 +147,7 @@
 
   function onScroll(): void {
     const el = scrollEl
-    if (!el || searching || loadingMore || !hasMore || failureText !== null) return
+    if (!el || searching || loadingMore || !hasMore || failureText !== null || debounceTimer !== null) return
     if (performance.now() - lastDisplayedAt < TIME_BETWEEN_FETCHES_MS) return
     // 官方的条件含 `ScrollableExtent > 0`（`BeatmapListingOverlay.cs:373`）：内容不足一屏、没有滚动条时不翻页。
     if (el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < PAGINATION_SCROLL_DISTANCE) void search(false)
@@ -154,6 +156,8 @@
   // ---- 设置：镜像与「无视频」 -----------------------------------------------------------------------------------------
   let mirrorSetting = $state<MirrorSetting>(currentMirrorSetting())
   let noVideo = $state(getSetting(SETTINGS_SCHEMA.listingNoVideo))
+  /** 下载会用哪些镜像：锁定时只有那一个；自动时在 Mino 与 osu.direct 之间分配（`policy.ts` 的 `planDownload`）。 */
+  const noticeDownloads = $derived(mirrorSetting === 'auto' ? `${mirrorName('mino')} / ${mirrorName('osudirect')}` : mirrorName(mirrorSetting))
   onMount(() => {
     const offMirror = subscribeSetting(SETTINGS_SCHEMA.listingMirror, (v) => (mirrorSetting = sanitizeMirrorSetting(v)))
     const offVideo = subscribeSetting(SETTINGS_SCHEMA.listingNoVideo, (v) => (noVideo = v))
@@ -173,10 +177,15 @@
     }
   })
 
-  function onMirrorChange(e: Event): void {
-    setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting((e.currentTarget as HTMLSelectElement).value))
+  function onMirrorChange(next: MirrorSetting): void {
+    setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting(next))
     scheduleSearch(FILTER_DEBOUNCE_MS)
   }
+  const MIRROR_OPTIONS = $derived([
+    { value: 'auto' as MirrorSetting, label: t(ListingStrings.mirrorAuto) },
+    { value: 'mino' as MirrorSetting, label: t(ListingStrings.mirrorMino) },
+    { value: 'osudirect' as MirrorSetting, label: t(ListingStrings.mirrorOsuDirect) },
+  ])
 
   // ---- 库里已有、下载状态、试听 ---------------------------------------------------------------------------------------------
   let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
@@ -302,7 +311,12 @@
         // 第一次打开、上次被关闭打断、或上次失败了：重新搜。
         if (!hasSearched || failureText !== null || (cards.length === 0 && !searching)) void search(true)
       } else {
-        // 关着时不再发请求；搜到一半被关掉的，下次打开重来。
+        // 关着时不再发请求：防抖计时器里排着的搜索也撤掉；搜到一半被关掉、或还没发出的，下次打开重来。
+        if (debounceTimer !== null) {
+          clearTimeout(debounceTimer)
+          debounceTimer = null
+          hasSearched = false
+        }
         if (searching || loadingMore) hasSearched = false
         controller?.abort()
         seq++
@@ -396,7 +410,7 @@
       <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
       <div class="listing-notice" data-testid="listing-notice" role="note">
         <span class="notice-icon"><Icon name="info-circle" /></span>
-        <span class="notice-text">{t(ListingStrings.notice, { mirror: noticeMirror })}</span>
+        <span class="notice-text">{t(ListingStrings.notice, { mirror: noticeMirror, downloads: noticeDownloads })}</span>
       </div>
 
       <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} data-testid="listing-scroll">
@@ -447,13 +461,11 @@
             </div>
             <!-- 本项目自己加的两项偏好（官方的「偏好无视频」在设置里，`BeatmapCard.cs:40`）。 -->
             <div class="filter-row prefs-row">
-              <label class="filter-label" for="listing-mirror-select">{t(ListingStrings.mirrorLabel)}</label>
+              <span class="filter-label" id="listing-mirror-label">{t(ListingStrings.mirrorLabel)}</span>
               <div class="filter-items">
-                <select id="listing-mirror-select" class="mirror-select" value={mirrorSetting} onchange={onMirrorChange} data-testid="listing-mirror-select">
-                  <option value="auto">{t(ListingStrings.mirrorAuto)}</option>
-                  <option value="mino">{t(ListingStrings.mirrorMino)}</option>
-                  <option value="osudirect">{t(ListingStrings.mirrorOsuDirect)}</option>
-                </select>
+                <div class="mirror-dropdown">
+                  <Dropdown variant="osu" testid="listing-mirror-select" labelledby="listing-mirror-label" unit="var(--s1)" value={mirrorSetting} options={MIRROR_OPTIONS} onchange={onMirrorChange} />
+                </div>
                 <label class="no-video">
                   <input type="checkbox" checked={noVideo} onchange={(e) => setSetting(SETTINGS_SCHEMA.listingNoVideo, e.currentTarget.checked)} data-testid="listing-no-video" />
                   <span>{t(ListingStrings.noVideo)}</span>
@@ -508,7 +520,7 @@
                       class="preview-btn"
                       class:is-playing={preview.playing === card.setId}
                       onclick={() => void previews.toggle(card.setId, card.previewUrl)}
-                      aria-label={preview.playing === card.setId ? t(ListingStrings.previewStop) : preview.failed === card.setId ? t(ListingStrings.previewFailed) : t(ListingStrings.previewPlay)}
+                      aria-label={t(ListingStrings.previewLabel)}
                       aria-pressed={preview.playing === card.setId}
                       title={preview.failed === card.setId ? t(ListingStrings.previewFailed) : preview.playing === card.setId ? t(ListingStrings.previewStop) : t(ListingStrings.previewPlay)}
                       data-testid="listing-preview"
@@ -529,8 +541,9 @@
                     </div>
                     <div class="bottom">
                       {#if state === 'downloading' || state === 'importing'}
-                        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view?.progress === null || view === null ? undefined : Math.round(view.progress * 100)} aria-label={downloadTitle(card, state)} data-testid="listing-progress" data-phase={state}>
-                          <div class="progress-fill" class:is-importing={state === 'importing'} style="width: {Math.round((state === 'importing' ? 1 : (view?.progress ?? 0)) * 100)}%"></div>
+                        {@const indeterminate = state === 'downloading' && (view?.progress ?? null) === null}
+                        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={indeterminate || view === null ? undefined : Math.round((view.progress ?? 0) * 100)} aria-label={downloadTitle(card, state)} data-testid="listing-progress" data-phase={state} data-indeterminate={indeterminate}>
+                          <div class="progress-fill" class:is-importing={state === 'importing'} class:is-indeterminate={indeterminate} style:width={indeterminate ? undefined : `${Math.round((state === 'importing' ? 1 : (view?.progress ?? 0)) * 100)}%`}></div>
                         </div>
                       {:else}
                         <div class="meta-row">
@@ -741,7 +754,6 @@
     box-shadow: inset 0 -2px 0 var(--accent);
   }
   .filter-item:focus-visible,
-  .mirror-select:focus-visible,
   .close-btn:focus-visible,
   .retry-btn:focus-visible,
   .download-btn:focus-visible,
@@ -760,14 +772,8 @@
     vertical-align: middle;
   }
 
-  .mirror-select {
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-xs);
-    background: var(--surface-0);
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: calc(var(--s1) * 13);
-    padding: calc(var(--s1) * 3) calc(var(--s1) * 8);
+  .mirror-dropdown {
+    width: calc(var(--s1) * 200);
   }
   .no-video {
     display: inline-flex;
@@ -1005,6 +1011,26 @@
   }
   .progress-fill.is-importing {
     background: var(--gameplay-menu-title);
+  }
+  /* 没有 Content-Length（排队中、或镜像不给大小）：进度未知，一段窄条来回滑，不停在 0%。 */
+  .progress-fill.is-indeterminate {
+    width: 30%;
+    animation: listing-indeterminate 1200ms ease-in-out infinite alternate;
+  }
+  @keyframes listing-indeterminate {
+    from {
+      translate: 0 0;
+    }
+    to {
+      translate: 233% 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .progress-fill.is-indeterminate {
+      width: 100%;
+      animation: none;
+      opacity: 0.5;
+    }
   }
   .card-message {
     color: var(--warning);

@@ -8,7 +8,7 @@ export default {
   'listing.title': '譜面リスト',
   'listing.description': '新しい譜面を探す',
   'listing.close': '閉じる',
-  'listing.notice': '非公式のサードパーティ製譜面ミラーです。osu! や ppy は運営していません。現在の検索は {mirror} 経由です。ブラウザがミラーに直接接続するため、検索語と IP アドレスが相手に見えます。',
+  'listing.notice': '非公式のサードパーティ製譜面ミラーです。osu! や ppy は運営していません。現在の検索は {mirror} 経由、ダウンロードは {downloads} を使います。ブラウザがミラーに直接接続するため、検索語と IP アドレスが相手に見えます。',
   'listing.notice_undecided': 'Mino（catboy.best）または osu.direct',
 
   'listing.search_placeholder': 'キーワードを入力……',
@@ -52,6 +52,7 @@ export default {
   'listing.card.downloading': 'ダウンロード中……',
   'listing.card.importing': 'インポート中……',
   'listing.card.in_library': 'すでにライブラリにあります',
+  'listing.card.preview_label': 'プレビュー',
   'listing.card.preview_play': 'プレビュー再生',
   'listing.card.preview_stop': 'プレビュー停止',
   'listing.card.preview_failed': 'プレビューを再生できません',

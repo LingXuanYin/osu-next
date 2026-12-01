@@ -8,7 +8,8 @@ import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror } from './helpers/fakeMirror31'
+import { selectOption } from './helpers/dropdown'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
 
@@ -23,6 +24,17 @@ async function openListing(page: Page): Promise<void> {
   await page.getByTestId('toolbar-listing-toggle').click()
   await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
 }
+
+/** 搜索请求地址里的状态参数（Mino 是重复参数，osu.direct 是逗号分隔）。 */
+function statusesOf(url: string): number[] {
+  const p = new URL(url).searchParams
+  return p
+    .getAll('status')
+    .flatMap((v) => v.split(','))
+    .map(Number)
+}
+const offsetOf = (url: string): number => Number(new URL(url).searchParams.get('offset') ?? 0)
+const isSearch = (url: string): boolean => /\/api\/v2\/search/.test(url)
 
 const card = (page: Page, setId: number) => page.locator(`[data-testid="listing-card"][data-set-id="${setId}"]`)
 
@@ -46,6 +58,9 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900002)).toContainText('Listing Fixture Bravo')
     await expect(card(page, 900003)).toHaveCount(0)
     await expect(page.getByTestId('listing-status-leaderboard')).toHaveAttribute('aria-checked', 'true')
+    // 第一次搜索的请求里，状态参数就是官方 Leaderboard 对应的 ranked / approved / qualified / loved（1、2、3、4）。
+    const firstSearch = fake.mirrorRequests.find((r) => isSearch(r.url))!
+    expect(statusesOf(firstSearch.url)).toEqual([1, 2, 3, 4])
 
     // 提示条常驻，点名搜索实际用的镜像。
     const first = fake.hostsOf('search')[0]!
@@ -214,7 +229,7 @@ test.describe('谱面列表（#31）', () => {
     const fake = await setup(page, baseURL)
     await openListing(page)
     await expect(card(page, 900002)).toBeVisible()
-    await page.getByTestId('listing-mirror-select').selectOption('osudirect')
+    await selectOption(page.getByTestId('listing-mirror-select'), 'osudirect')
     await expect(page.getByTestId('listing-locked-note')).toBeVisible()
     await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('osu.direct')
     await expect(page.getByTestId('listing-notice')).toContainText('osu.direct')
@@ -249,18 +264,53 @@ test.describe('谱面列表（#31）', () => {
     expect(await page.locator('meta[name="referrer" i]').count()).toBe(0)
   })
 
-  test('试听：点一下播放，再点停止；同一时刻只响一个', async ({ page, baseURL }) => {
-    await setup(page, baseURL)
+  test('试听：点一下播放（点唱机让位），再点停止；同一时刻只响一个；关掉浮层试听停止', async ({ page, baseURL }) => {
+    // 记下页面里所有被 play() 过的 audio 元素，直接读它们的 src 与 paused。
+    await page.addInitScript(() => {
+      const seen = new Set<HTMLMediaElement>()
+      ;(window as unknown as { __audios: Set<HTMLMediaElement> }).__audios = seen
+      const play = HTMLMediaElement.prototype.play
+      HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+        seen.add(this)
+        return play.call(this)
+      }
+    })
+    const fake = await setup(page, baseURL)
+    // 先让点唱机响起来：下载一个谱面入库，选歌页会放它的预览。
     await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    const audios = () => page.evaluate(() => [...(window as unknown as { __audios: Set<HTMLMediaElement> }).__audios].map((a) => ({ src: a.src, paused: a.paused })))
+    const previewsPlaying = async () => (await audios()).filter((x) => x.src.startsWith('https://b.ppy.sh/') && !x.paused).map((x) => x.src)
+    const jukeboxPlaying = async () => (await audios()).some((x) => !x.src.startsWith('https://b.ppy.sh/') && !x.paused)
+    await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
+
     const a = card(page, 900001).getByTestId('listing-preview')
     const b = card(page, 900002).getByTestId('listing-preview')
     await a.click()
     await expect(a).toHaveAttribute('aria-pressed', 'true')
+    // 点唱机已让位，试听的地址是官方的预览地址。
+    expect(await jukeboxPlaying()).toBe(false)
+    expect(await previewsPlaying()).toEqual(['https://b.ppy.sh/preview/900001.mp3'])
+    // 名称固定，播放状态只由 aria-pressed 表达。
+    await expect(a).toHaveAttribute('aria-label', '试听')
+
     await b.click()
     await expect(b).toHaveAttribute('aria-pressed', 'true')
     await expect(a).toHaveAttribute('aria-pressed', 'false')
+    expect(await previewsPlaying()).toEqual(['https://b.ppy.sh/preview/900002.mp3'])
     await b.click()
     await expect(b).toHaveAttribute('aria-pressed', 'false')
+    expect(await previewsPlaying()).toEqual([])
+
+    // 再播一个，然后关掉浮层：试听停止。
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await page.getByTestId('listing-close').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    expect(await previewsPlaying()).toEqual([])
+    expect(fake.ppyRequests).toContain('https://b.ppy.sh/preview/900002.mp3')
   })
 
   test('Esc 与关闭按钮收起浮层，焦点回到工具栏按钮', async ({ page, baseURL }) => {
@@ -269,5 +319,94 @@ test.describe('谱面列表（#31）', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
     await expect(page.getByTestId('toolbar-listing-toggle')).toBeFocused()
+  })
+  test('关掉「无视频」之后，有视频的集合下载的是带视频的完整版', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900002)).toBeVisible()
+    const noVideo = page.getByTestId('listing-no-video')
+    await expect(noVideo).toBeChecked()
+    await noVideo.uncheck()
+    await expect(noVideo).not.toBeChecked()
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    const downloads = fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url))
+    expect(downloads).toHaveLength(1)
+    // 随机落在 Mino 或 osu.direct，但都是完整包：Mino 的地址没有末尾的 n。
+    expect(['https://catboy.best/d/900002', 'https://osu.direct/api/d/900002']).toContain(downloads[0]!.url)
+  })
+
+  test('输入之后 500 ms 内关掉浮层，排着的搜索被撤掉，不会在浮层关着时发请求', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    const before = fake.hostsOf('search').length
+    await page.getByTestId('listing-search').fill('bravo')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await page.waitForTimeout(1200) // 超过 500 ms 防抖
+    expect(fake.hostsOf('search').length).toBe(before)
+    expect(fake.mirrorRequests.filter((r) => isSearch(r.url) && r.url.includes('bravo'))).toEqual([])
+    // 再打开：按输入框里保留的词重新搜。
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(1)
+    await expect(card(page, 900002)).toBeVisible()
+  })
+
+  test('防抖还在等的时候滚到底不翻页：新查询不会接在旧列表后面', async ({ page, baseURL }) => {
+    const many: FakeSet[] = Array.from({ length: 45 }, (_, i) => ({
+      id: 910000 + i,
+      title: `Page Fixture ${String(i).padStart(2, '0')}`,
+      artist: 'Page Artist',
+      creator: 'pager',
+      ranked: 1,
+      video: false,
+      difficulties: [{ version: 'Hard', mode: 0, stars: 3 }],
+    }))
+    const fake = await installFakeMirror(page, many, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(30)
+    await page.waitForTimeout(700) // 离上次显示结果超过 500 ms，翻页才不被时间间隔挡住
+
+    // 输入后（防抖计时器在等）立刻滚到底。
+    await page.getByTestId('listing-search').fill('page')
+    await page.getByTestId('listing-scroll').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await page.waitForTimeout(250)
+    expect(fake.mirrorRequests.filter((r) => isSearch(r.url) && offsetOf(r.url) > 0)).toEqual([])
+
+    // 计时器到点：新查询从头搜（偏移 0），不是接在旧列表后面。
+    await expect.poll(() => fake.mirrorRequests.filter((r) => isSearch(r.url) && /[?&](q|query)=page/.test(r.url)).length).toBeGreaterThan(0)
+    expect(fake.mirrorRequests.filter((r) => isSearch(r.url) && /[?&](q|query)=page/.test(r.url)).every((r) => offsetOf(r.url) === 0)).toBe(true)
+    await expect(page.getByTestId('listing-card')).toHaveCount(30)
+
+    // 稳定之后照常翻页，翻的是新查询的下一页。
+    await page.waitForTimeout(700)
+    await page.getByTestId('listing-scroll').evaluate((el) => {
+      el.scrollTop = 0 // 先离开底部：已经在底部时再写 scrollTop 不会触发滚动事件
+    })
+    await page.waitForTimeout(100)
+    await page.getByTestId('listing-scroll').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await expect(page.getByTestId('listing-card')).toHaveCount(45)
+    expect(fake.mirrorRequests.some((r) => isSearch(r.url) && offsetOf(r.url) === 30 && /[?&](q|query)=page/.test(r.url))).toBe(true)
+  })
+
+  test('没有 Content-Length 时进度条是不定进度，不停在 0%', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    fake.withoutContentLength(true)
+    const hold = fake.holdDownloads()
+    await card(page, 900001).getByTestId('listing-download').click()
+    const bar = card(page, 900001).getByTestId('listing-progress')
+    await expect(bar).toHaveAttribute('data-indeterminate', 'true')
+    expect(await bar.getAttribute('aria-valuenow')).toBeNull()
+    expect(await bar.locator('.progress-fill').evaluate((el) => (el as HTMLElement).style.width)).toBe('')
+    hold.release()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
   })
 })

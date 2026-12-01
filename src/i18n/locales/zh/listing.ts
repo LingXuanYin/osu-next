@@ -8,7 +8,7 @@ export default {
   'listing.title': '谱面列表',
   'listing.description': '浏览并下载新谱面',
   'listing.close': '关闭',
-  'listing.notice': '非官方的第三方谱面镜像站，不由 osu! 或 ppy 运营。当前搜索走 {mirror}。你的浏览器直接连接镜像站，对方能看到你的搜索词和 IP 地址。',
+  'listing.notice': '非官方的第三方谱面镜像站，不由 osu! 或 ppy 运营。当前搜索走 {mirror}；下载用 {downloads}。你的浏览器直接连接镜像站，对方能看到你的搜索词和 IP 地址。',
   'listing.notice_undecided': 'Mino（catboy.best）或 osu.direct',
 
   'listing.search_placeholder': '输入关键词……',
@@ -52,6 +52,7 @@ export default {
   'listing.card.downloading': '下载中……',
   'listing.card.importing': '导入中……',
   'listing.card.in_library': '已在你的谱面库里',
+  'listing.card.preview_label': '试听',
   'listing.card.preview_play': '试听',
   'listing.card.preview_stop': '停止试听',
   'listing.card.preview_failed': '无法播放试听',

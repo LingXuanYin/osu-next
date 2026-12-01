@@ -97,3 +97,29 @@ test('设置值：不认识的存储值回到 auto', () => {
   assert.equal(sanitizeMirrorSetting('sayobot'), 'auto')
   assert.equal(sanitizeMirrorSetting(42), 'auto')
 })
+
+
+test('下载：锁定且集合没有视频（hasVideo=false），无视频开着也不要无视频版，也不提无视频', () => {
+  assert.deepEqual(planDownload({ setting: 'mino', hasVideo: false, noVideo: true, random: seq(0.5) }), [{ mirror: 'mino', noVideo: false, notes: [] }])
+  assert.deepEqual(planDownload({ setting: 'osudirect', hasVideo: false, noVideo: true, random: seq(0.5) }), [{ mirror: 'osudirect', noVideo: false, notes: [] }])
+})
+
+test('下载：锁定且「无视频」关着，锁 Mino 要完整包，锁 osu.direct 不提无视频', () => {
+  assert.deepEqual(planDownload({ setting: 'mino', hasVideo: true, noVideo: false, random: seq(0.5) }), [{ mirror: 'mino', noVideo: false, notes: [] }])
+  assert.deepEqual(planDownload({ setting: 'osudirect', hasVideo: true, noVideo: false, random: seq(0.5) }), [{ mirror: 'osudirect', noVideo: false, notes: [] }])
+})
+
+test('下载：锁定且镜像没给视频标记（hasVideo=null）按「可能有视频」：Mino 请求无视频版，osu.direct 明说没有', () => {
+  assert.deepEqual(planDownload({ setting: 'mino', hasVideo: null, noVideo: true, random: seq(0.5) }), [{ mirror: 'mino', noVideo: true, notes: [] }])
+  assert.deepEqual(planDownload({ setting: 'osudirect', hasVideo: null, noVideo: true, random: seq(0.5) }), [{ mirror: 'osudirect', noVideo: false, notes: ['noVideoUnavailable'] }])
+})
+
+test('随机值的边界：正好 0.5 归 osu.direct（判据是 < 0.5），下载与会话首选一致', () => {
+  const plan = planDownload({ setting: 'auto', hasVideo: false, noVideo: false, random: seq(0.5) })
+  assert.deepEqual(
+    plan.map((x) => x.mirror),
+    ['osudirect', 'mino'],
+  )
+  assert.equal(createSessionPick(seq(0.5)).current(), 'osudirect')
+  assert.equal(createSessionPick(seq(0.4999)).current(), 'mino')
+})

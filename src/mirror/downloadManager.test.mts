@@ -66,6 +66,51 @@ test('下载成功：进度 → 导入 → 刷新库 → 回到空闲；下载�
   assert.equal(manager.viewOf(1), null)
 })
 
+test('导入已经成功、只是刷新曲库失败：不算下载失败，记录错误，卡片回到空闲', async () => {
+  const log: string[] = []
+  const views: (DownloadView | null)[] = []
+  const errors: unknown[][] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => void errors.push(args)
+  try {
+    const manager = createDownloadManager({
+      download: async (c) => outcome(`${c.setId}.osz`),
+      importFile: async (file) => void log.push(`import:${file.name}`),
+      afterImport: async () => {
+        throw new Error('library refresh failed')
+      },
+      getPrefs: () => ({ setting: 'auto', noVideo: true }),
+      notify: {
+        progress: () => undefined,
+        dismiss: () => undefined,
+        cancelled: () => undefined,
+        error: (message) => log.push(`error:${message}`),
+      },
+    })
+    manager.subscribe((_, view) => views.push(view))
+    await manager.request(card(7))
+  } finally {
+    console.error = original
+  }
+  assert.deepEqual(log, ['import:7.osz'])
+  assert.ok(!views.some((v) => v?.phase === 'failed'))
+  assert.equal(views.at(-1), null)
+  assert.ok(errors.some((args) => String(args[0]).includes('refreshing the library')))
+})
+
+test('进度：没收到数据、或镜像没给大小时是 null（不定进度），知道大小之后才是 0..1', async () => {
+  const { manager, views } = harness(async (c, o) => {
+    o.onProgress?.(10, null)
+    o.onProgress?.(10, 100)
+    return outcome(`${c.setId}.osz`)
+  })
+  await manager.request(card(3))
+  assert.deepEqual(
+    views[3]!.map((v) => (v === null ? 'idle' : v.progress)),
+    [null, null, null, 0.1, 1, 'idle'],
+  )
+})
+
 test('一次只下一个：第二个排队，第一个结束才开始', async () => {
   const order: string[] = []
   let release!: () => void

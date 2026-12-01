@@ -126,7 +126,8 @@ export function createMirrorClient(deps: MirrorClientDeps): MirrorClient {
           throw new MirrorError(mirror, 'parse', `${mirror}: response is not JSON`)
         }
         const cards = adapter.parseSearch(body)
-        pick.succeeded(mirror)
+        // 锁定时不记：否则解除锁定后的「随机」其实是上次锁定的那个镜像。
+        if (options.setting === 'auto') pick.succeeded(mirror)
         return { cards, mirror, failures }
       } catch (error) {
         failures.push(classify(mirror, error, options.signal, scope.isTimedOut()))

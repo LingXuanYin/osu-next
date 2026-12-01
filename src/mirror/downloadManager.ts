@@ -101,12 +101,13 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     const name = displayName(card)
     let extra: string | null = null
     let summary: string | null = null
-    let fraction: number | null = 0
+    // 进度未知（还没收到响应头、或镜像没给 Content-Length）时是 null，界面画成不定进度，不停在 0%。
+    let fraction: number | null = null
     const pushCard = (): void => {
       const base = t(ListingStrings.notifyDownloading, { name })
       deps.notify.progress(id, extra === null ? base : `${base}. ${extra}`, { current: Math.round((fraction ?? 0) * 100), total: 100 }, () => manager.cancel(card.setId))
     }
-    setView(card.setId, { phase: 'downloading', progress: 0, message: null, summary: null })
+    setView(card.setId, { phase: 'downloading', progress: null, message: null, summary: null })
     pushCard()
     let outcome: DownloadOutcome
     try {
@@ -117,8 +118,8 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
         onAttempt: (event) => {
           extra = attemptMessage(event)
           summary = attemptSummary(event)
-          fraction = 0
-          setView(card.setId, { phase: 'downloading', progress: 0, message: extra, summary })
+          fraction = null
+          setView(card.setId, { phase: 'downloading', progress: null, message: extra, summary })
           pushCard()
         },
         onProgress: (received, total) => {
@@ -145,13 +146,18 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     setView(card.setId, { phase: 'importing', progress: 1, message: null, summary: null })
     try {
       await deps.importFile(outcome.file)
-      await deps.afterImport()
     } catch (error) {
       console.error('[mirror] import after download failed', error)
       const message = error instanceof Error ? error.message : String(error)
       setView(card.setId, { phase: 'failed', progress: null, message, summary: message })
       deps.notify.error(message)
       return
+    }
+    // 导入已经成功：刷新曲库失败只记录，卡片照常回到「已导入」（之后的刷新会让它变成「已在库里」）。
+    try {
+      await deps.afterImport()
+    } catch (error) {
+      console.error('[mirror] refreshing the library after import failed', error)
     }
     setView(card.setId, null)
   }

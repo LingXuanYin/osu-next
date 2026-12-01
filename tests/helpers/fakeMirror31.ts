@@ -50,6 +50,10 @@ export interface FakeMirror {
   failFirstContacted(how: Failure | null): void
   /** 暂停下载响应，直到调用返回的 `release()`（用来在「下载中」状态停一下）。 */
   holdDownloads(): { release: () => void }
+  /** 下载响应不带 `Content-Length`（进度未知）。 */
+  withoutContentLength(on: boolean): void
+  /** 发往官方封面 / 试听域名的请求地址（按顺序）。 */
+  readonly ppyRequests: string[]
   /** 当前挂起的下载请求数。 */
   pendingDownloads(): number
   /** 某个主机收到过的搜索 / 下载请求。 */
@@ -98,6 +102,8 @@ function matches(set: FakeSet, text: string, statuses: readonly number[], mode: 
 export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pageOrigin: string): Promise<FakeMirror> {
   const mirrorRequests: FakeRequestRecord[] = []
   const strayRequests: string[] = []
+  const ppyRequests: string[] = []
+  let noLength = false
   const failing = new Map<string, Failure>()
   const failOnceHosts = new Map<string, Failure>()
   let failFirst: Failure | null = null
@@ -175,7 +181,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
       pending--
     }
     const body = fakeOsz(set)
-    await route.fulfill({ status: 200, headers: { ...CORS, 'content-length': String(body.length) }, contentType: 'application/octet-stream', body })
+    await route.fulfill({ status: 200, headers: noLength ? { ...CORS } : { ...CORS, 'content-length': String(body.length) }, contentType: 'application/octet-stream', body })
   }
 
   await page.route('https://catboy.best/**', async (route) => {
@@ -219,6 +225,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
   for (const host of COVER_HOSTS) {
     await page.route(`https://${host}/**`, async (route) => {
       const url = new URL(route.request().url())
+      ppyRequests.push(url.toString())
       if (host === 'b.ppy.sh') {
         await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(2)) })
         return
@@ -231,6 +238,8 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
   return {
     mirrorRequests,
     strayRequests,
+    ppyRequests,
+    withoutContentLength: (on) => void (noLength = on),
     fail: (host, how) => {
       if (how === null) failing.delete(host)
       else failing.set(host, how)

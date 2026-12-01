@@ -89,6 +89,17 @@ test('搜索：锁定一个镜像时失败不换', async () => {
   assert.equal(calls.length, 1)
 })
 
+test('搜索：锁定时搜索成功不改会话首选，解除锁定后的「随机」仍按抽到的结果走', async () => {
+  const { f, calls } = fakeFetch({ 'catboy.best': () => json([v2(1)]), 'osu.direct': () => json([v2(2)]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom }) // 抽到 Mino
+  await client.search(query, { setting: 'osudirect' })
+  await client.search(query, { setting: 'auto' })
+  assert.deepEqual(
+    calls.map((c) => new URL(c.url).host),
+    ['osu.direct', 'catboy.best'],
+  )
+})
+
 test('搜索：超时算 timeout，换下一个；用户取消不换，抛 AbortError', async () => {
   const hang = (_u: URL, init: RequestInit | undefined) =>
     new Promise<Response>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(init.signal!.reason ?? new DOMException('aborted', 'AbortError'))))

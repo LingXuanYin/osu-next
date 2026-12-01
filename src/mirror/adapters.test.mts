@@ -188,3 +188,33 @@ test('下载文件名：集合号 + 艺术家 - 标题，去掉路径与保留�
   assert.ok(oszFileName(long).endsWith('.osz'))
   assert.equal(oszFileName({ ...card, title: '', artist: '' }), '9001.osz')
 })
+
+test('封面与试听地址：只接受 assets.ppy.sh / b.ppy.sh 的 https 地址，其余一律改用按集合号拼的官方地址', () => {
+  const make = (covers: unknown, preview: unknown) => ADAPTERS.mino.parseSearch([{ id: 8, title: 'T', artist: 'A', creator: 'C', ranked: 1, video: false, beatmaps: [], covers, preview_url: preview }])[0]!
+  const officialCover = 'https://assets.ppy.sh/beatmaps/8/covers/card.jpg'
+  const officialPreview = 'https://b.ppy.sh/preview/8.mp3'
+  // 官方域名：原样保留（含查询串）。
+  const ok = make({ card: 'https://assets.ppy.sh/beatmaps/8/covers/card.jpg?99' }, 'https://b.ppy.sh/preview/8.mp3')
+  assert.equal(ok.coverUrl, 'https://assets.ppy.sh/beatmaps/8/covers/card.jpg?99')
+  assert.equal(ok.previewUrl, 'https://b.ppy.sh/preview/8.mp3')
+  const bad = [
+    'http://assets.ppy.sh/beatmaps/8/covers/card.jpg', // 不是 https
+    'https://evil.example/beatmaps/8/covers/card.jpg', // 别的域名
+    'https://assets.ppy.sh.evil.example/x.jpg', // 前缀骗局
+    'https://user:pw@assets.ppy.sh/x.jpg', // 带账号密码
+    'https://assets.ppy.sh:8443/x.jpg', // 带端口
+    'javascript:alert(1)',
+    'data:text/html;base64,AAAA',
+    '//assets.ppy.sh/x.jpg', // 相对协议（解析不了）
+    '',
+    42,
+    null,
+  ]
+  for (const url of bad) {
+    assert.equal(make({ card: url }, undefined).coverUrl, officialCover, String(url))
+    assert.equal(make({}, url).previewUrl, officialPreview, String(url))
+  }
+  // 封面地址放在试听字段（或反过来）也不行：各认各的域名。
+  assert.equal(make({ card: 'https://b.ppy.sh/preview/8.mp3' }, 'https://assets.ppy.sh/x.jpg').coverUrl, officialCover)
+  assert.equal(make({ card: 'https://b.ppy.sh/preview/8.mp3' }, 'https://assets.ppy.sh/x.jpg').previewUrl, officialPreview)
+})

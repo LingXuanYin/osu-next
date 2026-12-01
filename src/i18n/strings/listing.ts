@@ -17,7 +17,7 @@ export const ListingStrings = {
   description: msg('listing.description', 'browse for new beatmaps'),
   close: msg('listing.close', 'Close'),
   /** 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个。 */
-  notice: msg('listing.notice', 'Unofficial third-party beatmap mirrors, not run by osu! or ppy. Searching via {mirror}. Your browser contacts the mirrors directly, so they can see your search text and IP address.'),
+  notice: msg('listing.notice', 'Unofficial third-party beatmap mirrors, not run by osu! or ppy. Searching via {mirror}; downloads use {downloads}. Your browser contacts the mirrors directly, so they can see your search text and IP address.'),
   /** 还没发出第一次搜索时提示条里「正在用的镜像」的写法。 */
   noticeUndecided: msg('listing.notice_undecided', 'Mino (catboy.best) or osu.direct'),
 
@@ -71,6 +71,8 @@ export const ListingStrings = {
   downloading: msg('listing.card.downloading', 'Downloading…'),
   importing: msg('listing.card.importing', 'Importing…'),
   inLibrary: msg('listing.card.in_library', 'Already in your library'),
+  /** 试听按钮的固定名称（播放状态由 aria-pressed 表达）。 */
+  previewLabel: msg('listing.card.preview_label', 'Preview'),
   previewPlay: msg('listing.card.preview_play', 'Play preview'),
   previewStop: msg('listing.card.preview_stop', 'Stop preview'),
   previewFailed: msg('listing.card.preview_failed', 'The preview could not be played'),

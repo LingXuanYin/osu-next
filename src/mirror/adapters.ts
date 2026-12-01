@@ -73,9 +73,20 @@ const STATUS_BY_NAME: Readonly<Record<string, ListingStatus>> = {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
-/** 封面与试听来自官方域名（`<img>`、`<audio>` 不受 CORS 限制）；镜像没给地址时按集合号拼。 */
+/** 封面与试听来自官方域名（`<img>`、`<audio>` 不受 CORS 限制）；镜像没给地址、或给的不是官方域名时按集合号拼。 */
 const officialCoverUrl = (setId: number): string => `https://assets.ppy.sh/beatmaps/${setId}/covers/card.jpg`
 const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/preview/${setId}.mp3`
+
+/** 镜像返回的地址会直接进 `<img>` / `<audio>`：只认官方两个域名的 https 地址（不带账号密码、不带端口），其余一律用我们按 id 拼出来的。 */
+export function trustedMediaUrl(raw: unknown, host: 'assets.ppy.sh' | 'b.ppy.sh', fallback: string): string {
+  if (typeof raw !== 'string' || raw === '') return fallback
+  try {
+    const url = new URL(raw)
+    return url.protocol === 'https:' && url.hostname === host && url.port === '' && url.username === '' && url.password === '' ? url.toString() : fallback
+  } catch {
+    return fallback
+  }
+}
 
 function statusOf(numeric: unknown, name: unknown): ListingStatus {
   if (typeof numeric === 'number' && STATUS_BY_INT[numeric] !== undefined) return STATUS_BY_INT[numeric]!
@@ -107,8 +118,8 @@ function parseV2Set(raw: unknown): ListingCard | null {
     status: statusOf(raw.ranked, raw.status),
     hasVideo: typeof raw.video === 'boolean' ? raw.video : null,
     difficulties,
-    coverUrl: str(covers.card) || officialCoverUrl(setId),
-    previewUrl: str(raw.preview_url) || officialPreviewUrl(setId),
+    coverUrl: trustedMediaUrl(covers.card, 'assets.ppy.sh', officialCoverUrl(setId)),
+    previewUrl: trustedMediaUrl(raw.preview_url, 'b.ppy.sh', officialPreviewUrl(setId)),
   }
 }
 
