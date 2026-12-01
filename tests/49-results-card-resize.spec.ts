@@ -1,8 +1,8 @@
 // 49：结算页统计面板展开时改窗口大小，成绩卡要跟着布局走（官方 `ResultsScreen.cs:440-492`：卡移到容器里的绝对位置 `MoveToX(SIDE_PADDING, 400)`，
 // 位置相对容器，容器变大卡跟着；本仓原先在展开那一刻把像素位移存进 transform，之后不再重算，窗口放大后卡停在旧的像素处、盖住统计）。
 //
-// 期望值：展开后卡的左缘 = `StatisticsPanel.SIDE_PADDING`（30，`StatisticsPanel.cs:34`）个官方单位 × 当前 `--u`（1280×720 时 30 px，1920×1080 时 40 px）；
-// 收起后卡在滚动区里居中；两种状态下卡的右缘都不压进统计内容（面板内距左 420u，`StatisticsPanel.cs:69-74`）。
+// 期望值：展开后卡的左缘 = `StatisticsPanel.SIDE_PADDING`（20，`latest-20261126` `StatisticsPanel.cs:35`；10a2 前是 pinned 的 30）个官方单位 × 当前 `--u`；
+// 收起后卡在滚动区里居中；两种状态下卡的右缘都不压进统计内容（面板内距左 400u，`latest-20261126` `StatisticsPanel.cs:69-74`；原 420u）。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
@@ -11,8 +11,11 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
 
-/** 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`），官方单位。 */
-const SIDE_PADDING_U = 30
+/**
+ * 官方 `StatisticsPanel.SIDE_PADDING`，官方单位。10a2：20 是官方 `latest-20261126` 的值（`StatisticsPanel.cs:35`，commit 49ebb6e，ppy/osu PR 38643），
+ * 展开时卡停在 `MoveToX(SIDE_PADDING)`（`ResultsScreen.cs:455`）；原 pinned-b11b274d 是 30（`StatisticsPanel.cs:34`）。不是回归。
+ */
+const SIDE_PADDING_U = 20
 
 const NOTE_TIMES_MS = [3000, 3400, 3800, 4200] as const
 
@@ -121,7 +124,7 @@ function expectCentred(r: CardReading, label: string): void {
   expect(Math.abs(r.left + r.width / 2 - r.scrollCentre), `${label}：卡中线 ${r.left + r.width / 2} 应在滚动区中线 ${r.scrollCentre}`).toBeLessThanOrEqual(1)
 }
 
-test('结算页：统计展开后放大窗口，成绩卡左缘仍是 30u 且不压统计；缩小回去、收起后再改尺寸同理', async ({ page }) => {
+test('结算页：统计展开后放大窗口，成绩卡左缘仍是 20u 且不压统计；缩小回去、收起后再改尺寸同理', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -147,7 +150,7 @@ test('结算页：统计展开后放大窗口，成绩卡左缘仍是 30u 且不
   await resize(page, 1920, 1080)
   expectCentred(await readCard(page), '收起后放大到 1920×1080')
 
-  // 收起状态放大后再展开：目标仍是 30u。
+  // 收起状态放大后再展开：目标仍是 20u。
   await page.getByTestId('results-card').click()
   await settle(page)
   expectDocked(await readCard(page), '1920×1080 再展开')

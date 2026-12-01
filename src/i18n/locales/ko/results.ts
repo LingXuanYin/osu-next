@@ -11,6 +11,8 @@ export default {
 
   'results.stats.heading': '통계',
   'results.stats.hit_distribution': '히트 분포',
+  'results.stats.average_hit_error_title': '평균 히트 오차',
+  'results.stats.unstable_rate_title': '불안정도',
   'results.stats.ur_gloss': '히트 타이밍 오차의 표준편차 ×10, 작을수록 안정적',
   'results.stats.average_error_abbr': '평균 오차',
   'results.stats.average_error_gloss': '히트 오차의 평균: 음수는 빠름, 양수는 늦음',

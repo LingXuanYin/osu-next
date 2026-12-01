@@ -126,30 +126,38 @@ test('抽取：序列第一个事件（lastHitObject 为 null）不收录', () =
   assert.equal(extractHeatmapSourcePoints(events).length, 0)
 })
 
-// 底盘几何（AccuracyHeatmap.cs:65-171，图边长取官方 Height = 250，OsuRuleset.cs:349）。
-test('底盘：内圆半径 100（250 × 0.8 / 2，:83）、描边 2（:85）、深色 #202624（:90）', () => {
+// 底盘几何（AccuracyHeatmap.cs:65-171）。图边长 HEATMAP_BOX = 150 + 15 + 13 × 2 = 191：官方 `latest-20261126`（commit 49ebb6e，OsuRuleset.cs:382）；
+// 旧钉点是 250（OsuRuleset.cs:349）。下面的数是 191 的读数，改动后的新值，不是回归。
+const SIZE = 191
+
+test('图边长：150 + 15 + 13 × 2 = 191（官方 latest-20261126 OsuRuleset.cs:382，commit 49ebb6e）', () => {
+  assert.equal(HEATMAP_BOX, SIZE)
+  assert.equal(heatmapGuideGeometry().centre, SIZE / 2)
+})
+
+test('底盘：内圆半径 76.4（191 × 0.8 / 2，:83）、描边 2（:85）、深色 #202624（:90）', () => {
   const g = heatmapGuideGeometry()
-  assert.equal(HEATMAP_BOX, 250)
-  assert.equal(g.centre, 125)
-  assert.equal(g.discRadius, 100)
+  assert.equal(g.centre, 95.5)
+  assert.ok(Math.abs(g.discRadius - 76.4) < 1e-9)
   assert.equal(HEATMAP_LINE_THICKNESS, 2)
   assert.equal(HEATMAP_DISC_FILL, '#202624')
 })
 
-test('底盘：辅线半长 124（(250 − 2) × 1.0 / 2，:96、:110）、箭头尖在 −124、臂长 10（:150、:153）、转角 45（:39、:99）', () => {
+test('底盘：辅线半长 94.5（(191 − 2) × 1.0 / 2，:96、:110）、箭头尖在 −94.5、臂长 10（:150、:153）、转角 45（:39、:99）', () => {
   const g = heatmapGuideGeometry()
-  assert.equal(g.lineHalfLength, 124)
-  assert.equal(g.arrowTipY, -124)
+  assert.equal(g.lineHalfLength, 94.5)
+  assert.equal(g.arrowTipY, -94.5)
   assert.equal(g.arrowArmLength, 10)
   assert.equal(g.rotationDeg, 45)
 })
 
-test('底盘：Overshoot 锚点在右上、Undershoot 在左下，到中心的距离都是 124（:132、:143）', () => {
+test('底盘：Overshoot 锚点在右上、Undershoot 在左下，到中心的距离都是 94.5（:132、:143）', () => {
   const g = heatmapGuideGeometry()
-  const d = 124 * Math.SQRT1_2
-  assert.ok(Math.abs(g.overshootAnchor.x - (125 + d)) < 1e-9 && Math.abs(g.overshootAnchor.y - (125 - d)) < 1e-9)
-  assert.ok(Math.abs(g.undershootAnchor.x - (125 - d)) < 1e-9 && Math.abs(g.undershootAnchor.y - (125 + d)) < 1e-9)
-  assert.ok(Math.abs(Math.hypot(g.overshootAnchor.x - 125, g.overshootAnchor.y - 125) - 124) < 1e-9)
+  const c = SIZE / 2
+  const d = 94.5 * Math.SQRT1_2
+  assert.ok(Math.abs(g.overshootAnchor.x - (c + d)) < 1e-9 && Math.abs(g.overshootAnchor.y - (c - d)) < 1e-9)
+  assert.ok(Math.abs(g.undershootAnchor.x - (c - d)) < 1e-9 && Math.abs(g.undershootAnchor.y - (c + d)) < 1e-9)
+  assert.ok(Math.abs(Math.hypot(g.overshootAnchor.x - c, g.overshootAnchor.y - c) - 94.5) < 1e-9)
 })
 
 test('底盘：几何随图边长等比（size = 125 时内圆半径 50）', () => {

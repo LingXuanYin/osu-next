@@ -11,6 +11,8 @@ export default {
 
   'results.stats.heading': '統計',
   'results.stats.hit_distribution': 'ヒット分布',
+  'results.stats.average_hit_error_title': '平均ヒットエラー',
+  'results.stats.unstable_rate_title': '不安定レート',
   'results.stats.ur_gloss': 'ヒット時刻のずれの標準偏差 ×10。小さいほど安定',
   'results.stats.average_error_abbr': '平均誤差',
   'results.stats.average_error_gloss': 'ヒット誤差の平均値。負は早め、正は遅め',

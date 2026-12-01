@@ -1,8 +1,12 @@
 // 5 号票（原仓内工单 336）：结算页统计图补齐官方的细节。三处，每处的官方出处（pinned-b11b274d）：
 //   · 直方图轴行：`HitEventTimingDistributionGraph.cs:140-156`（轴行高 `StatisticItem.FONT_SIZE` = 13，`StatisticItem.cs:18`）、`:162-204`（标签）；
-//     所以 250u 的图里柱子区是 237u。
 //   · 热力图底盘：`osu.Game.Rulesets.Osu/Statistics/AccuracyHeatmap.cs:65-171`（深色内圆 + 白描边、±45° 辅线、Overshoot / Undershoot）。
-//   · 统计项目的分层：`StatisticItemContainer.cs:28`、`:50-62`（外 Padding 5、内 Padding 5，标题与内容同层，内容 `Top = 45`）。
+//   · 统计项目的分层：`StatisticItemContainer.cs`（外 Padding 5、内 Padding 2，标题与内容同层）。
+// 10a2：尺寸与分层的数值跟官方 `latest-20261126`（commit 49ebb6e，ppy/osu PR 38643）改成新的，**不是回归**，原 pinned-b11b274d 的旧值在括号里：
+//   · 直方图高 150u（原 250），柱子区 137u（原 237）、轴行仍是 13u（`OsuRuleset.cs:370`、`HitEventTimingDistributionGraph.cs:154`）；
+//   · 热力图边长 191u = 150 + 15 + 13 × 2（原 250，`OsuRuleset.cs:382`），底盘里的线宽 2、文字 12、箭头臂 10 是官方的绝对数，所以以下读数的坐标按 191 边长算；
+//   · 项目分层：内层 Padding 2、内容 Padding 15 / 上 40，所以内容顶离卡片顶 42u（原 50u）；标题是卡片的直接子项，Margin Top 8 / Horizontal 12，所以标题块顶离卡片顶 8u（原 10u）
+//     （`StatisticItemContainer.cs:54`、`:61`、`:95-103`）。
 // 单位是结算页所在的屏幕层 `--u`。谱面沿用 323 的自造短谱，靠选歌页 Ctrl+Enter 的 autoplay 打满；
 // 真实演奏的偏差分布与 × 脱靶点由视觉循环看（`tests/helpers` 里没有能稳定造出脱靶区命中的夹具：圈内点击最大归一化距离恰为 1，落不到 0.8 的内圆之外）。
 import { expect, type Page } from '@playwright/test'
@@ -99,7 +103,7 @@ interface AxisReading {
   histogramHeight: number
   histogramPaddingLeft: number
   histogramLeft: number
-  labels: { text: string; centreX: number; opacity: number }[]
+  labels: { text: string; centreX: number; opacity: number; colour: string }[]
 }
 
 async function readAxis(page: Page): Promise<AxisReading> {
@@ -120,7 +124,7 @@ async function readAxis(page: Page): Promise<AxisReading> {
       histogramLeft: hist.getBoundingClientRect().left,
       labels: Array.from(axis.querySelectorAll<HTMLElement>('.histogram-axis-label')).map((el) => {
         const r = el.getBoundingClientRect()
-        return { text: el.textContent ?? '', centreX: r.left + r.width / 2, opacity: parseFloat(getComputedStyle(el).opacity) }
+        return { text: el.textContent ?? '', centreX: r.left + r.width / 2, opacity: parseFloat(getComputedStyle(el).opacity), colour: getComputedStyle(el).color }
       }),
     }
   })
@@ -129,10 +133,10 @@ async function readAxis(page: Page): Promise<AxisReading> {
 async function expectAxis(page: Page, mode: Mode): Promise<void> {
   const g = await readAxis(page)
   const u = g.u
-  // 轴行高 13u（`:153`），柱子区 = 250 − 13 = 237u，整个图仍是 250u（323）。
+  // 轴行高 13u（`:154`），柱子区 = 150 − 13 = 137u，整个图是 150u（323；10a2 起，旧钉点 237 / 250）。
   expect(Math.abs(g.axisHeight - 13 * u), `${mode}：轴行应为 13u = ${(13 * u).toFixed(2)}px，实际 ${g.axisHeight}px`).toBeLessThanOrEqual(0.5)
-  expect(Math.abs(g.barsHeight - 237 * u), `${mode}：柱子区应为 237u = ${(237 * u).toFixed(2)}px，实际 ${g.barsHeight}px`).toBeLessThanOrEqual(0.5)
-  expect(Math.abs(g.histogramHeight - 250 * u), `${mode}：整个图应为 250u，实际 ${g.histogramHeight}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.barsHeight - 137 * u), `${mode}：柱子区应为 137u = ${(137 * u).toFixed(2)}px，实际 ${g.barsHeight}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.histogramHeight - 150 * u), `${mode}：整个图应为 150u，实际 ${g.histogramHeight}px`).toBeLessThanOrEqual(0.5)
   // 左右各 5 的内边距（`:133`）。
   expect(Math.abs(g.histogramPaddingLeft - 5 * u)).toBeLessThanOrEqual(0.5)
 
@@ -149,6 +153,44 @@ async function expectAxis(page: Page, mode: Mode): Promise<void> {
     expect(Math.abs(plus.opacity - (1 - position * 0.8)), plus.text).toBeLessThanOrEqual(0.01)
   }
   expect(Math.abs(g.labels[0]!.centreX - (g.axisLeft + g.axisWidth / 2))).toBeLessThanOrEqual(1)
+  // b94ee4d（ppy/osu PR 39073，`HitEventTimingDistributionGraph.cs:174`）：正中的「0」是粉色（`Color4.Pink` = 255, 192, 203），其余标签不是。
+  expect(g.labels[0]!.colour, `${mode}：「0」标签应为 Pink`).toBe('rgb(255, 192, 203)')
+  for (const l of g.labels.slice(1)) expect(l.colour, `${mode}：${l.text} 不该染粉`).not.toBe('rgb(255, 192, 203)')
+}
+
+/** b94ee4d（`HitEventTimingDistributionGraph.cs:275-298`）：正中那根柱子上下各一个粉色小圆头，高 4u，宽 = 柱宽；上一个底边在柱列顶上 1u，下一个从柱列底往下。 */
+async function expectCentreMarks(page: Page, mode: Mode): Promise<void> {
+  const g = await page.evaluate(() => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    const bars = document.querySelector<HTMLElement>('[data-testid="results-histogram"] .histogram-bars')!
+    const all = Array.from(bars.querySelectorAll<HTMLElement>('.histogram-bar'))
+    const centre = bars.querySelector<HTMLElement>('.histogram-bar-centre')!
+    const b = centre.getBoundingClientRect()
+    const mark = (pseudo: string) => {
+      const cs = getComputedStyle(centre, pseudo)
+      return { height: parseFloat(cs.height), width: parseFloat(cs.width), background: cs.backgroundColor, content: cs.content, top: parseFloat(cs.top), bottom: parseFloat(cs.bottom) }
+    }
+    return {
+      u,
+      centreIndex: all.indexOf(centre),
+      centreBox: { top: b.top, bottom: b.bottom, width: b.width },
+      before: mark('::before'),
+      after: mark('::after'),
+      centreCount: bars.querySelectorAll('.histogram-bar-centre').length,
+    }
+  })
+  expect(g.centreCount, `${mode}：只有一根正中柱`).toBe(1)
+  expect(g.centreIndex, `${mode}：正中柱是第 51 根（下标 50）`).toBe(50)
+  for (const [name, m] of [['上', g.before], ['下', g.after]] as const) {
+    expect(m.content, `${mode}：${name}圆头应存在`).not.toBe('none')
+    expect(m.background, `${mode}：${name}圆头应为 Pink`).toBe('rgb(255, 192, 203)')
+    expect(Math.abs(m.height - 4 * g.u), `${mode}：${name}圆头高应为 4u`).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(m.width - g.centreBox.width), `${mode}：${name}圆头宽应等于柱宽`).toBeLessThanOrEqual(0.5)
+  }
+  // 上圆头的底边在柱列顶之上 1u：`bottom` 取到的是离包含块底的距离 = 柱高 + 1u。
+  expect(Math.abs(g.before.bottom - (g.centreBox.bottom - g.centreBox.top + 1 * g.u)), `${mode}：上圆头底边应在柱列顶上 1u`).toBeLessThanOrEqual(0.5)
+  // 下圆头从柱列底起：`top` = 柱高。
+  expect(Math.abs(g.after.top - (g.centreBox.bottom - g.centreBox.top)), `${mode}：下圆头应从柱列底起`).toBeLessThanOrEqual(0.5)
 }
 
 async function expectItemLayering(page: Page): Promise<void> {
@@ -160,7 +202,8 @@ async function expectItemLayering(page: Page): Promise<void> {
         const content = el.querySelector<HTMLElement>('.stat-item-content')!
         const header = el.querySelector<HTMLElement>('.stat-item-header')!
         const title = el.querySelector<HTMLElement>('.stat-item-title')!
-        const box = el.getBoundingClientRect()
+        const card = el.querySelector<HTMLElement>('.stat-card')!
+        const box = card.getBoundingClientRect()
         // 图表项（直方图、热力图）量图本身；其余项（数值表、提示）量内容层顶加它的上内距。
         const chart = el.querySelector<HTMLElement>('[data-testid="results-histogram"], [data-testid="results-heatmap"]')
         const contentTop = content.getBoundingClientRect().top + parseFloat(getComputedStyle(content).paddingTop)
@@ -168,6 +211,7 @@ async function expectItemLayering(page: Page): Promise<void> {
           testid: el.dataset.testid ?? '',
           graphTop: (chart ? chart.getBoundingClientRect().top : contentTop) - box.top,
           headerTop: header.getBoundingClientRect().top - box.top,
+          headerLeft: header.getBoundingClientRect().left - box.left,
           headerWidth: header.getBoundingClientRect().width,
           titleWidth: title.getBoundingClientRect().width,
           boxWidth: box.width,
@@ -177,15 +221,83 @@ async function expectItemLayering(page: Page): Promise<void> {
   })
   expect(g.items.length).toBeGreaterThan(0)
   for (const it of g.items) {
-    // 内层 Padding 5 + 内容 Top 45 = 50u（`StatisticItemContainer.cs:50`、`:60`）；官方外层 Padding 5 在本仓是 `.stat-item` 的 margin，
-    // 所以从项目外沿算是 55u。标题与内容同层，不把内容往下推（旧版 101u）。
-    expect(Math.abs(it.graphTop - 50 * g.u), `${it.testid}：内容顶应离项目框顶 50u = ${(50 * g.u).toFixed(2)}px，实际 ${it.graphTop}px`).toBeLessThanOrEqual(0.5)
-    // 标题在内层 Padding 5 + Margin Top 5 = 10u 处（`StatisticItemHeader.cs:46`）。
-    expect(Math.abs(it.headerTop - 10 * g.u), `${it.testid}：标题块顶应离项目框顶 10u`).toBeLessThanOrEqual(0.5)
+    // 10a2（官方 `latest-20261126`，commit 49ebb6e，不是回归）：内层 Padding 2 + 内容 Top 40 = 42u（`StatisticItemContainer.cs:54`、`:61`；旧钉点 5 + 45 = 50u）。
+    // 官方外层 Padding 5 在本仓也是 `.stat-item` 的内距，这里量它里面的 `.stat-card`。标题与内容同层，不把内容往下推（旧版 101u）。
+    expect(Math.abs(it.graphTop - 42 * g.u), `${it.testid}：内容顶应离卡片顶 42u = ${(42 * g.u).toFixed(2)}px，实际 ${it.graphTop}px`).toBeLessThanOrEqual(0.5)
+    // 标题是卡片的直接子项，Margin Top 8、Horizontal 12（`StatisticItemContainer.cs:95-103`；旧钉点内层 Padding 5 + Margin Top 5 = 10u）。
+    expect(Math.abs(it.headerTop - 8 * g.u), `${it.testid}：标题块顶应离卡片顶 8u`).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(it.headerLeft - 12 * g.u), `${it.testid}：标题块左缘应离卡片左缘 12u`).toBeLessThanOrEqual(0.5)
     // 下划线宽 = 标题文字宽（`:58`，`RelativeSizeAxes = X` 在 `AutoSizeAxes = Both` 的容器里），不铺满项目。
     expect(Math.abs(it.headerWidth - it.titleWidth), `${it.testid}：标题块宽应等于文字宽`).toBeLessThanOrEqual(0.5)
     expect(it.headerWidth).toBeLessThan(it.boxWidth / 2)
   }
+}
+
+/**
+ * 10a2（官方 `latest-20261126`，commit 49ebb6e，不是回归）：面板内距、单列表的几何、卡片圆角。没照官方值时这些读数会变，用例变红。
+ *  · 面板内距：左 `EXPANDED_WIDTH + SIDE_PADDING × 2` = 400、右 `SIDE_PADDING` = 20、上下没有（`StatisticsPanel.cs:69-74`）；
+ *  · 单列表：直方图下面间隔 15（`OsuRuleset.cs:364`）、名字与读数 13（`SimpleStatisticItem.cs:56-67`）、名字左对齐、读数右对齐、两行上下排（`SimpleStatisticTable(1, ...)`）；
+ *  · 卡片圆角 20、指数 2.5（`StatisticItemContainer.cs:38-39`）：浏览器支持 `corner-shape` 时是半径 20 的超椭圆，否则是对角线等效的 16.5 的圆弧（见 `StatisticItem.svelte`）。
+ */
+async function expectPanelGeometry(page: Page, mode: Mode): Promise<void> {
+  const g = await page.evaluate(() => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    const panel = document.querySelector<HTMLElement>('[data-testid="results-statistics"]')!
+    const pcs = getComputedStyle(panel)
+    const hist = document.querySelector<HTMLElement>('[data-testid="results-histogram"]')!
+    const table = document.querySelector<HTMLElement>('.timing-numbers')!
+    const items = Array.from(table.querySelectorAll<HTMLElement>('.timing-item'))
+    const rows = items.map((it) => {
+      const r = it.getBoundingClientRect()
+      const title = it.querySelector<HTMLElement>('.timing-title')!
+      const value = it.querySelector<HTMLElement>('.timing-value')!
+      return {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        titleLeft: title.getBoundingClientRect().left,
+        valueRight: value.getBoundingClientRect().right,
+        titleFont: parseFloat(getComputedStyle(title).fontSize),
+        valueFont: parseFloat(getComputedStyle(value).fontSize),
+        valueWeight: getComputedStyle(value).fontWeight,
+        valueTop: value.getBoundingClientRect().top,
+        titleTop: title.getBoundingClientRect().top,
+      }
+    })
+    const card = document.querySelector<HTMLElement>('[data-testid="results-timing-stats"] .stat-card')!
+    const ccs = getComputedStyle(card)
+    return {
+      u,
+      pad: { left: parseFloat(pcs.paddingLeft), right: parseFloat(pcs.paddingRight), top: parseFloat(pcs.paddingTop), bottom: parseFloat(pcs.paddingBottom) },
+      overflowY: pcs.overflowY,
+      gapAboveTable: table.getBoundingClientRect().top - hist.getBoundingClientRect().bottom,
+      rows,
+      radius: parseFloat(ccs.borderTopLeftRadius),
+      cornerShape: ccs.getPropertyValue('corner-shape'),
+      cornerSupported: CSS.supports('corner-shape', 'superellipse(1.32)'),
+    }
+  })
+  const u = g.u
+  expect(Math.abs(g.pad.left - 400 * u), `${mode}：面板左内距应为 400u = ${(400 * u).toFixed(2)}px，实际 ${g.pad.left}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.pad.right - 20 * u), `${mode}：面板右内距应为 20u，实际 ${g.pad.right}px`).toBeLessThanOrEqual(0.5)
+  expect(g.pad.top, `${mode}：面板没有上内距`).toBe(0)
+  expect(g.pad.bottom, `${mode}：面板没有下内距`).toBe(0)
+  expect(g.overflowY, `${mode}：面板没有自己的滚动容器`).toBe('visible')
+
+  expect(Math.abs(g.gapAboveTable - 15 * u), `${mode}：直方图与表之间应隔 15u = ${(15 * u).toFixed(2)}px，实际 ${g.gapAboveTable}px`).toBeLessThanOrEqual(0.5)
+  expect(g.rows.length, `${mode}：单列表两行（平均偏差、UR）`).toBe(2)
+  expect(g.rows[1]!.top, `${mode}：两行上下排`).toBeGreaterThan(g.rows[0]!.top + 13 * u)
+  for (const r of g.rows) {
+    expect(r.titleFont, `${mode}：名字字号 13u`).toBeCloseTo(13 * u, 1)
+    expect(r.valueFont, `${mode}：读数字号 13u`).toBeCloseTo(13 * u, 1)
+    expect(Number(r.valueWeight), `${mode}：读数粗体`).toBeGreaterThanOrEqual(700)
+    expect(Math.abs(r.titleLeft - r.left), `${mode}：名字左对齐`).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(r.valueRight - r.right), `${mode}：读数右对齐`).toBeLessThanOrEqual(0.5)
+  }
+
+  const wantRadius = g.cornerSupported ? 20 : 16.5
+  expect(Math.abs(g.radius - wantRadius * u), `${mode}：卡片圆角应为 ${wantRadius}u = ${(wantRadius * u).toFixed(2)}px，实际 ${g.radius}px`).toBeLessThanOrEqual(0.5)
+  if (g.cornerSupported) expect(g.cornerShape, `${mode}：支持 corner-shape 时应画超椭圆`).toContain('superellipse')
 }
 
 interface HeatmapReading {
@@ -225,12 +337,23 @@ async function readHeatmap(page: Page): Promise<HeatmapReading> {
 
 type Rgb = [number, number, number]
 
-/** 截热力图所在区域，返回按「官方 250 单位」取点的函数：点周围 3×3 像素里每个通道的最大值与正中像素。 */
+/**
+ * 10a2：热力图边长 = 官方 `150 + 15 + FONT_SIZE × 2` = 191（`latest-20261126` `OsuRuleset.cs:382`，commit 49ebb6e；原 pinned-b11b274d 是 250）。
+ * 底盘的几何按边长等比（内圆 0.8 倍、辅线 1.0 倍边长），线宽 2、文字 12、箭头臂 10 是绝对数；下面的读数点都用 BOX 推出，不写死 250 时的数。
+ */
+const BOX = 150 + 15 + 13 * 2
+const CENTRE = BOX / 2
+/** 内圆半径 = 边长 × 0.8 / 2（`AccuracyHeatmap.cs:83`）。 */
+const DISC_R = (BOX * 0.8) / 2
+/** 辅线半长 = (边长 − 内边距 1 × 2) × 1.0 / 2（`:96`、`:110`）。 */
+const HALF = (BOX - 2) / 2
+
+/** 截热力图所在区域，返回按「官方 191 单位」取点的函数：点周围 3×3 像素里每个通道的最大值与正中像素。 */
 async function heatmapPixels(page: Page, box: HeatmapReading['box']): Promise<(ux: number, uy: number) => { centre: Rgb; max: Rgb }> {
   const x0 = Math.floor(box.left) - 40
   const y0 = Math.floor(box.top) - 40
   const png = decodePng(await page.screenshot({ clip: { x: x0, y: y0, width: Math.ceil(box.width) + 80, height: Math.ceil(box.height) + 80 } }))
-  const s = box.width / 250
+  const s = box.width / BOX
   return (ux, uy) => {
     const px = Math.round(box.left - x0 + ux * s)
     const py = Math.round(box.top - y0 + uy * s)
@@ -251,18 +374,19 @@ function expectNear(actual: Rgb, want: Rgb, tol: number, what: string): void {
 }
 
 async function expectHeatmapBase(page: Page): Promise<void> {
-  // 统计面板自己滚动：先把热力图滚到视口正中，像素读数要整张图（连同四周）都在视口里。
+  // 10a2：统计面板不再自己滚动（官方去掉了 `OsuScrollContainer`），但项目超出时结算页的滚动区会滚：先把热力图滚到视口正中，像素读数要整张图（连同四周）都在视口里。
   await page.getByTestId('results-heatmap').evaluate((el) => el.scrollIntoView({ block: 'center' }))
   await nextFrames(page)
   const g = await readHeatmap(page)
-  const s = g.box.width / 250 // 屏幕像素 / 官方 250 边长的一个单位
-  expect(Math.abs(g.box.width - 250 * g.u), `热力图边长应为 250u，实际 ${g.box.width}px`).toBeLessThanOrEqual(0.5)
+  const s = g.box.width / BOX // 屏幕像素 / 官方 191 边长的一个单位
+  expect(Math.abs(g.box.width - BOX * g.u), `热力图边长应为 ${BOX}u，实际 ${g.box.width}px`).toBeLessThanOrEqual(0.5)
   expect(Math.abs(g.box.height - g.box.width)).toBeLessThanOrEqual(0.5)
   // 点阵铺满同一个正方形（`:172-180`）。
   expect(Math.abs(g.cellsGridBox.width - g.box.width)).toBeLessThanOrEqual(0.5)
   expect(Math.abs(g.cellsGridBox.height - g.box.height)).toBeLessThanOrEqual(0.5)
-  // 内圆（渲染后的外框）：描边圆画在内圆里面，直径 = 0.8 × 250 − 描边 2 = 198u，圆心在正方形正中（`:83-86`）。
-  expect(Math.abs(g.discOutline.width - 198 * s), `描边圆外框宽应为 198u = ${(198 * s).toFixed(2)}px，实际 ${g.discOutline.width}px`).toBeLessThanOrEqual(1)
+  // 内圆（渲染后的外框）：描边圆画在内圆里面，直径 = 0.8 × 191 − 描边 2 = 150.8u，圆心在正方形正中（`:83-86`）。
+  const outlineW = 2 * DISC_R - 2
+  expect(Math.abs(g.discOutline.width - outlineW * s), `描边圆外框宽应为 ${outlineW}u = ${(outlineW * s).toFixed(2)}px，实际 ${g.discOutline.width}px`).toBeLessThanOrEqual(1)
   expect(Math.abs(g.discOutline.left + g.discOutline.width / 2 - (g.box.left + g.box.width / 2))).toBeLessThanOrEqual(0.5)
   expect(Math.abs(g.discOutline.top + g.discOutline.height / 2 - (g.box.top + g.box.height / 2))).toBeLessThanOrEqual(0.5)
 
@@ -271,82 +395,91 @@ async function expectHeatmapBase(page: Page): Promise<void> {
   const at = await heatmapPixels(page, g.box)
   const DISC: Rgb = [0x20, 0x26, 0x24]
   for (const [ux, uy] of [
-    [125, 65],
-    [125, 185],
-    [65, 125],
-    [185, 125],
+    [CENTRE, CENTRE - 0.6 * DISC_R],
+    [CENTRE, CENTRE + 0.6 * DISC_R],
+    [CENTRE - 0.6 * DISC_R, CENTRE],
+    [CENTRE + 0.6 * DISC_R, CENTRE],
   ] as const) {
     expectNear(at(ux, uy).centre, DISC, 3, `内圆填色 (${ux}, ${uy})`)
   }
   // 圆外不是内圆的颜色（蓝通道差 ≥ 6）。
-  expect(Math.abs(at(125, 125 - 100 - 8).centre[2] - DISC[2]), '圆外不应是内圆填色').toBeGreaterThanOrEqual(6)
-  // 白描边：圆盘最上缘（r = 99）是白的，往里 7u 又回到填色（描边只有 2u 粗）。
-  expect(Math.min(...at(125, 125 - 99).max), '描边应是白色').toBeGreaterThanOrEqual(215)
-  expectNear(at(125, 125 - 92).centre, DISC, 3, '描边内侧')
-  // 斜线（右上—左下）：白，且伸出圆外（局部坐标 (0, -118) 即屏幕离圆心 118 > 100）。
+  expect(Math.abs(at(CENTRE, CENTRE - DISC_R - 8).centre[2] - DISC[2]), '圆外不应是内圆填色').toBeGreaterThanOrEqual(6)
+  // 白描边：圆盘最上缘（r = R − 1）是白的，往里 7u 又回到填色（描边只有 2u 粗）。
+  expect(Math.min(...at(CENTRE, CENTRE - (DISC_R - 1)).max), '描边应是白色').toBeGreaterThanOrEqual(215)
+  expectNear(at(CENTRE, CENTRE - (DISC_R - 8)).centre, DISC, 3, '描边内侧')
+  // 斜线（右上—左下）：白，且伸出圆外（局部坐标 (0, −(HALF − 6)) 即屏幕离圆心 HALF − 6 > R）。
   const d = Math.SQRT1_2
-  expect(Math.min(...at(125 + 60 * d, 125 - 60 * d).max), '斜线').toBeGreaterThanOrEqual(215)
-  expect(Math.min(...at(125 + 118 * d, 125 - 118 * d).max), '斜线伸出圆外').toBeGreaterThanOrEqual(215)
+  const along = 0.6 * DISC_R
+  expect(Math.min(...at(CENTRE + along * d, CENTRE - along * d).max), '斜线').toBeGreaterThanOrEqual(215)
+  expect(Math.min(...at(CENTRE + (HALF - 6) * d, CENTRE - (HALF - 6) * d).max), '斜线伸出圆外').toBeGreaterThanOrEqual(215)
   // 反斜线（左上—右下）：alpha 0.6 的白压在 #202624 上 ≈ (166, 168, 167)；不是 1（255）也不是 0（32）。
-  const back = at(125 - 60 * d, 125 - 60 * d).max
+  const back = at(CENTRE - along * d, CENTRE - along * d).max
   for (let c = 0; c < 3; c++) expect(back[c]!, `反斜线通道 ${c}：${back.join(',')}`).toBeGreaterThanOrEqual(150)
   for (let c = 0; c < 3; c++) expect(back[c]!, `反斜线通道 ${c}：${back.join(',')}`).toBeLessThanOrEqual(190)
-  // 箭头在斜线的右上端（局部尖 (0, -124)，屏幕 (125 + 87.7, 125 - 87.7)），两臂各长 10、互相垂直：
+  // 箭头在斜线的右上端（局部尖 (0, −HALF)，屏幕 (C + HALF·sin45, C − HALF·cos45)），两臂各长 10、互相垂直：
   // 一臂从尖向左（水平），一臂从尖向下（竖直）。取两臂的中点（离尖 5）；斜线的左下端没有箭头。
-  const tipX = 125 + 124 * d
-  const tipY = 125 - 124 * d
+  const tipX = CENTRE + HALF * d
+  const tipY = CENTRE - HALF * d
   expect(Math.min(...at(tipX - 5, tipY).max), '箭头横臂').toBeGreaterThanOrEqual(215)
   expect(Math.min(...at(tipX, tipY + 5).max), '箭头竖臂').toBeGreaterThanOrEqual(215)
-  expect(Math.max(...at(125 - 124 * d + 5, 125 + 124 * d).centre), '左下端不应有横臂').toBeLessThan(100)
-  expect(Math.max(...at(125 - 124 * d, 125 + 124 * d - 5).centre), '左下端不应有竖臂').toBeLessThan(100)
+  expect(Math.max(...at(CENTRE - HALF * d + 5, CENTRE + HALF * d).centre), '左下端不应有横臂').toBeLessThan(100)
+  expect(Math.max(...at(CENTRE - HALF * d, CENTRE + HALF * d - 5).centre), '左下端不应有竖臂').toBeLessThan(100)
 
-  // 文字 12（`:126`）、水平（`-rotation` 抵消容器转角）：Overshoot 的左下角在 (125 + 124·sin45 + 2, 125 − 124·cos45 − 2)，
-  // Undershoot 的右上角在 (125 − 124·sin45 − 2, 125 + 124·cos45 + 2)（`:128-143`）。
+  // 文字 12（`:126`）、水平（`-rotation` 抵消容器转角）：Overshoot 的左下角在 (C + HALF·sin45 + 2, C − HALF·cos45 − 2)，
+  // Undershoot 的右上角在 (C − HALF·sin45 − 2, C + HALF·cos45 + 2)（`:128-143`）。
   // 容差 0.9u 小于内边距 2u 的一半：没有内边距（偏 2u）会超差。
   expect(g.overFont).toBe(12)
   expect(g.over.text).toBe('Overshoot')
   expect(g.under.text).toBe('Undershoot')
-  const dd = 124 * Math.SQRT1_2
+  const dd = HALF * Math.SQRT1_2
   const tol = 0.9 * g.u
   console.log(
-    `RESID(u) over.left ${(g.over.left - (g.box.left + (125 + dd + 2) * s)) / g.u} over.bottom ${(g.over.bottom - (g.box.top + (125 - dd - 2) * s)) / g.u} under.right ${(g.under.right - (g.box.left + (125 - dd - 2) * s)) / g.u} under.top ${(g.under.top - (g.box.top + (125 + dd + 2) * s)) / g.u}`,
+    `RESID(u) over.left ${(g.over.left - (g.box.left + (CENTRE + dd + 2) * s)) / g.u} over.bottom ${(g.over.bottom - (g.box.top + (CENTRE - dd - 2) * s)) / g.u} under.right ${(g.under.right - (g.box.left + (CENTRE - dd - 2) * s)) / g.u} under.top ${(g.under.top - (g.box.top + (CENTRE + dd + 2) * s)) / g.u}`,
   )
-  expect(Math.abs(g.over.left - (g.box.left + (125 + dd + 2) * s)), 'Overshoot 左缘').toBeLessThanOrEqual(tol)
-  expect(Math.abs(g.over.bottom - (g.box.top + (125 - dd - 2) * s)), 'Overshoot 下缘').toBeLessThanOrEqual(tol)
-  expect(Math.abs(g.under.right - (g.box.left + (125 - dd - 2) * s)), 'Undershoot 右缘').toBeLessThanOrEqual(tol)
-  expect(Math.abs(g.under.top - (g.box.top + (125 + dd + 2) * s)), 'Undershoot 上缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.over.left - (g.box.left + (CENTRE + dd + 2) * s)), 'Overshoot 左缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.over.bottom - (g.box.top + (CENTRE - dd - 2) * s)), 'Overshoot 下缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.under.right - (g.box.left + (CENTRE - dd - 2) * s)), 'Undershoot 右缘').toBeLessThanOrEqual(tol)
+  expect(Math.abs(g.under.top - (g.box.top + (CENTRE + dd + 2) * s)), 'Undershoot 上缘').toBeLessThanOrEqual(tol)
 }
 
-test('osu（自动打）：直方图有轴行、热力图有官方底盘、项目内容顶在 50u（1280×720 与 1920×1080）', async ({ page }) => {
+test('osu（自动打）：直方图有轴行与粉色中线、热力图有官方底盘、项目内容顶在 42u（1280×720 与 1920×1080）', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await autoplayToResults(page, 'osu', 5001)
   await openStatistics(page)
   await expectAxis(page, 'osu')
+  await expectCentreMarks(page, 'osu')
+  await expectPanelGeometry(page, 'osu')
   await expectHeatmapBase(page)
   await expectItemLayering(page)
 
   await page.setViewportSize({ width: 1920, height: 1080 })
   await nextFrames(page)
   await expectAxis(page, 'osu')
+  await expectCentreMarks(page, 'osu')
+  await expectPanelGeometry(page, 'osu')
   await expectHeatmapBase(page)
   await expectItemLayering(page)
   expect(errors).toEqual([])
 })
 
-test('mania（自动打）：直方图有轴行，项目内容顶在 50u（1280×720 与 1920×1080）', async ({ page }) => {
+test('mania（自动打）：直方图有轴行与粉色中线，项目内容顶在 42u（1280×720 与 1920×1080）', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await autoplayToResults(page, 'mania', 5002)
   await openStatistics(page)
   await expectAxis(page, 'mania')
+  await expectCentreMarks(page, 'mania')
+  await expectPanelGeometry(page, 'mania')
   await expectItemLayering(page)
 
   await page.setViewportSize({ width: 1920, height: 1080 })
   await nextFrames(page)
   await expectAxis(page, 'mania')
+  await expectCentreMarks(page, 'mania')
+  await expectPanelGeometry(page, 'mania')
   await expectItemLayering(page)
   expect(errors).toEqual([])
 })
@@ -467,7 +600,7 @@ test('osu（手动局）：脱靶区有计数的格子画 ×，× 在对应格�
   // 一个有计数的脱靶区格子一个 ×，没有计数的不画；命中区的格子不画 ×。
   expect(reading.marks.length).toBe(reading.outOfZoneWithCount)
   const cellPx = reading.box.width / HEATMAP_GRID_SIZE
-  const unitPx = reading.box.width / 250
+  const unitPx = reading.box.width / BOX
   const at = await heatmapPixels(page, reading.box)
   for (const m of reading.marks) {
     const where = `格 [${m.row}][${m.col}]`

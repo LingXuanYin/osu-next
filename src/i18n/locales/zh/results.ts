@@ -11,6 +11,8 @@ export default {
 
   'results.stats.heading': '统计',
   'results.stats.hit_distribution': '判定分布',
+  'results.stats.average_hit_error_title': '平均命中误差',
+  'results.stats.unstable_rate_title': '不稳定率',
   'results.stats.ur_gloss': '判定时间偏差的标准差 ×10，越小越稳',
   'results.stats.average_error_abbr': '平均偏差',
   'results.stats.average_error_gloss': '判定偏差的平均值：负为偏早，正为偏晚',

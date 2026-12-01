@@ -241,7 +241,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   /**
-   * 49：展开 / 收起成绩卡。卡的两个静止位置都由布局决定（收起：`margin: 0 auto` 居中；展开：`.card[aria-expanded='true']` 贴滚动区左内距 30u = `SIDE_PADDING`），
+   * 49：展开 / 收起成绩卡。卡的两个静止位置都由布局决定（收起：`margin: 0 auto` 居中；展开：`.card[aria-expanded='true']` 贴滚动区左内距 20u = `SIDE_PADDING`，10a2 起，原 30u），
    * 动画只是「从切换前眼睛看到的位置」滑到「新的布局位置」，所以终点的 transform 永远是 0，窗口尺寸变了卡也跟着布局走
    * （官方卡的位置相对容器，`ResultsScreen.cs:440-492`；原先把像素位移存进 transform，放大窗口后卡停在旧的像素处）。
    * 起点用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）加当前位移：入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 4–5 px；
@@ -737,9 +737,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {/if}
     </div>
 
-    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
+    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距左 400 / 右 20，上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`）。
          默认 `visibility: hidden` 且 `inert`（官方 `StartHidden`），开合见脚本里的 `openStatistics` / `closeStatistics`。点面板的空白处收起（官方 `StatisticsPanel.OnClick`）。
-         项目的顺序照官方 osu 的 `CreateStatisticsForScore`：判定分布、命中位置热力图、统计（平均偏差与 UR 两列）。 -->
+         10a2：项目的顺序与宽度照官方 osu 的 `CreateStatisticsForScore`（`OsuRuleset.cs:360-383`，commit 49ebb6e）：判定分布（半宽，内含 150 高的直方图与单列的平均偏差 / UR 表）、
+         命中位置热力图（半宽）；taiko 与 mania 只有判定分布，整宽（`TaikoRuleset.cs:287`、`ManiaRuleset.cs:429`）。 -->
     <section
       class="statistics-panel"
       id="results-statistics-panel"
@@ -756,7 +757,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {/if}
 
       {#if showTimingStats}
-        <StatisticItem title={t(ResultsStrings.hitDistributionHeading)} testid="results-timing-stats">
+        <StatisticItem title={t(ResultsStrings.hitDistributionHeading)} testid="results-timing-stats" fullWidth={mode !== 'osu'}>
           {#if histogramMax > 0}
             <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
               <div class="histogram-bars">
@@ -783,8 +784,28 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
               <!-- 轴行：官方 `HitEventTimingDistributionGraph.cs:140-156`、`:162-204`；标签是装饰（数值已在 aria-label 的摘要里）。 -->
               <div class="histogram-axis" aria-hidden="true" data-testid="results-histogram-axis">
                 {#each histogramAxis as label, i (i)}
-                  <span class="histogram-axis-label" style:left={`${(0.5 + label.offsetFraction) * 100}%`} style:opacity={label.alpha}>{label.text}</span>
+                  <!-- b94ee4d：正中的「0」染粉（`HitEventTimingDistributionGraph.cs:174-175`，`Color4.Pink`、下移 2）。 -->
+                  <span
+                    class="histogram-axis-label"
+                    class:histogram-axis-zero={label.text === '0'}
+                    style:left={`${(0.5 + label.offsetFraction) * 100}%`}
+                    style:opacity={label.alpha}>{label.text}</span
+                  >
                 {/each}
+              </div>
+            </div>
+            <!-- 10a2：官方 `SimpleStatisticTable(1, [AverageHitError, UnstableRate])`（`OsuRuleset.cs:372-377`）：直方图下面间隔 15（`FillFlowContainer.Spacing = 15`，`:364`），
+                 单列，平均偏差与 UR 上下排，每行名字在左、粗体读数在右（`SimpleStatisticItem.cs:56-67`），字号 13。缩写与释义是本仓的补充（官方没有），放在名字行下面，可见。 -->
+            <div class="timing-numbers">
+              <div class="timing-item">
+                <span class="timing-title">{t(ResultsStrings.averageHitErrorTitle)} <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
+                <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
+                <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
+              </div>
+              <div class="timing-item">
+                <span class="timing-title">{t(ResultsStrings.unstableRateTitle)} <small class="timing-abbr">UR</small></span>
+                <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
+                <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
               </div>
             </div>
           {:else}
@@ -794,11 +815,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       {/if}
 
       {#if showHeatmap && heatmapGrid}
-        <StatisticItem title={t(ResultsStrings.heatmapHeading)} testid="results-heatmap-panel">
+        <StatisticItem title={t(ResultsStrings.heatmapHeading)} testid="results-heatmap-panel" fullWidth={false}>
           {#if heatmapMax > 0}
             <div class="heatmap" role="img" aria-label={heatmapLabel} data-testid="results-heatmap">
               <!-- 底盘：官方 `AccuracyHeatmap.cs:65-171`。深色内圆 + 白描边、两条 ±45 度辅线（反斜线那条 alpha 0.6）、右上的箭头、Overshoot / Undershoot 文字；
-                   坐标取官方的 250 边长（`viewBox`），图随容器等比缩放。 -->
+                   坐标取官方的 191 边长（`viewBox`，`HEATMAP_BOX`），线宽、文字等绝对数与官方同单位。 -->
               <svg class="heatmap-base" viewBox={`0 0 ${HEATMAP_BOX} ${HEATMAP_BOX}`} aria-hidden="true" data-testid="results-heatmap-base">
                 <circle cx={heatmapGuide.centre} cy={heatmapGuide.centre} r={heatmapGuide.discRadius} fill={HEATMAP_DISC_FILL} />
                 <circle
@@ -885,25 +906,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         </StatisticItem>
       {/if}
 
-      {#if showTimingStats && histogramMax > 0}
-        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-statistics-table">
-          <!-- 303：官方 `SimpleStatisticTable(2, [AverageHitError, UnstableRate])`：平均偏差在左列，UR 在右列，中间一条细竖线（`SimpleStatisticTable.cs:97-118`）。 -->
-          <div class="timing-numbers">
-            <div class="timing-item">
-              <span class="timing-title">Average Hit Error <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
-              <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
-              <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
-            </div>
-            <span class="timing-divider" aria-hidden="true"></span>
-            <div class="timing-item">
-              <span class="timing-title">Unstable Rate <small class="timing-abbr">UR</small></span>
-              <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
-              <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
-            </div>
-          </div>
-        </StatisticItem>
-      {/if}
-
       {#if showEmptyStatsNotice}
         <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-empty">
           <p class="empty-note">{t(ResultsStrings.catchNoStats)}</p>
@@ -966,7 +968,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    *  - `main` 全宽、占满视口高，纵向两行：上行是可滚动的内容，下行是底栏。底栏是 grid 的固定行（官方 `:150-153`、`:177` 的 AutoSize 行），
    *    所以永远在视口底部，不随内容滚走。
    *  - 成绩卡宽 360 = 官方 `ScorePanel.EXPANDED_WIDTH`（`ScorePanel.cs:41`），卡居中（官方 `ScorePanelList` 的 `Anchor.Centre`，`:85-88`）。
-   *  - 统计面板（303 起照官方 `StatisticsPanel`）默认隐藏，展开时卡移到左侧 30 = `SIDE_PADDING`（`StatisticsPanel.cs:34`），面板的内容从 420 起、右留 30；
+   *  - 统计面板（303 起照官方 `StatisticsPanel`）默认隐藏，展开时卡移到左侧 20 = `SIDE_PADDING`（`StatisticsPanel.cs:35`，`latest-20261126`；旧钉点是 30），面板的内容从 400 起、右留 20；
    *    面板不再封顶：删去了票 43 留下的 `max-width: 640px`（票 46e 第一阶段审查 Q2 裁定：官方结算页没有屏幕级宽度封顶）。
    *  ⚠️ `#app` 是 `display: grid; place-items: center`（`src/app.css`）：`main` 的 `width: 100%` 与 `height: 100vh` 是让它真的占满视口的
    *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。
@@ -974,7 +976,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    * 尺寸单位（46c）：结算页在屏幕栈里（屏幕层），进入时工具栏显示（`OsuScreen.HideOverlaysOnEnter` 缺省为假），一个官方单位是全局 `--u`。
    * 本页与它的两个子组件（`AccuracyCircle`、`StatisticDisplay`）里的长度一律 `calc(var(--u) * 单位数)`：有官方常量的写出处；
    * 没有官方常量的（本仓的间距、描边等）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），与官方元素同比。
-   * 统计图的高（直方图、热力图）是官方的 250（323）。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
+   * 统计图的高（直方图 150、热力图 191）是官方 `latest-20261126` 的值（323、10a2；旧钉点是 250）。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
   /* 99：谱面背景。绝对定位铺满、不占网格格子、不接收指针；`z-index: -1` 落在结算内容之下（`<main>` 不建层叠上下文，见 `SongSelect.svelte` 的 `.ss-background`）。 */
   /* 139：只给 Svelte 的退场计时用，不占格子、没有内容（见脚本里 `resultsExit` 的注释）。 */
@@ -1014,30 +1016,28 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     --rank-glow: calc(var(--u) * 3);
   }
 
-  /* 两侧 30 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:34`）；上 12、下 32 是本仓值。 */
+  /* 两侧 20 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:35`，`latest-20261126`；10a2 起，旧钉点是 30）；上 12、下 32 是本仓值。
+   * 展开统计时成绩卡贴这条左内距（官方 `ResultsScreen.cs:455` 的 `MoveToX(StatisticsPanel.SIDE_PADDING)`），所以卡的停靠位置随它变成 20u。 */
   .results-scroll {
     position: relative;
     min-height: 0;
     overflow-y: auto;
-    padding: calc(var(--u) * 12) calc(var(--u) * 30) calc(var(--u) * 32);
+    padding: calc(var(--u) * 12) calc(var(--u) * 20) calc(var(--u) * 32);
   }
 
   /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
    * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
    * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
-  /* 303：统计面板的滚动条与结算页的同一套（面板项目超出 720 高时在它里面滚）。 */
-  .results-scroll::-webkit-scrollbar,
-  .statistics-panel::-webkit-scrollbar {
+  /* 10a2：统计面板不再有自己的滚动容器（官方 `StatisticsPanel.cs:147-151`，commit 49ebb6e 去掉了 `OsuScrollContainer`），项目超出时随结算页的滚动区滚。 */
+  .results-scroll::-webkit-scrollbar {
     width: calc(var(--u) * 16);
   }
 
-  .results-scroll::-webkit-scrollbar-track,
-  .statistics-panel::-webkit-scrollbar-track {
+  .results-scroll::-webkit-scrollbar-track {
     background: transparent;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb,
-  .statistics-panel::-webkit-scrollbar-thumb {
+  .results-scroll::-webkit-scrollbar-thumb {
     min-height: calc(var(--u) * 30);
     border: calc(var(--u) * 3) solid transparent;
     border-radius: 999px;
@@ -1045,19 +1045,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background-clip: content-box;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb:hover,
-  .statistics-panel::-webkit-scrollbar-thumb:hover {
+  .results-scroll::-webkit-scrollbar-thumb:hover {
     background: var(--gray-50) content-box;
     background-clip: content-box;
   }
 
-  .results-scroll::-webkit-scrollbar-thumb:active,
-  .statistics-panel::-webkit-scrollbar-thumb:active {
+  .results-scroll::-webkit-scrollbar-thumb:active {
     background: var(--hud-accent) content-box;
     background-clip: content-box;
   }
 
-  /* 303：成绩卡在滚动区里居中（原位）。展开统计时贴到滚动区的左内距（30u，官方 `SIDE_PADDING`），盖在统计面板之上。
+  /* 303：成绩卡在滚动区里居中（原位）。展开统计时贴到滚动区的左内距（20u，官方 `SIDE_PADDING`），盖在统计面板之上。
    * 49：两个位置都由布局决定（`margin-left: 0` 把居中的 auto 外边距让给右边），位移动画只负责从切换前的位置滑过来（`moveCard`）。 */
   .card {
     position: relative;
@@ -1077,24 +1075,30 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     outline-offset: calc(var(--u) * 4);
   }
 
-  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块），内距 420 / 30 / 53 / 15（官方 `StatisticsPanel.cs:69-74`）。
+  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块）。10a2：内距左 400 = `EXPANDED_WIDTH + SIDE_PADDING × 2`（360 + 40）、右 20，
+   * 上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`，commit 49ebb6e 删掉了原先的上 53、下 15）；没有自己的滚动容器（见上）。
    * 默认隐藏（`visibility`、`opacity`），开合时脚本用 Web Animations 改它们；隐藏时 `inert`，焦点与读屏都碰不到。 */
   .statistics-panel {
     position: absolute;
     inset: 0;
     box-sizing: border-box;
-    padding: calc(var(--u) * 53) calc(var(--u) * 30) calc(var(--u) * 15) calc(var(--u) * 420);
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 0 calc(var(--u) * 20) 0 calc(var(--u) * 400);
     text-align: left;
     visibility: hidden;
     opacity: 0;
   }
 
-  /* 项目之间：官方 `FillFlowContainer.Spacing = (30, 10)`，竖向 10；每项外框另有 5 的外边距（见 `StatisticItem.svelte`）。 */
+  /* 项目流：官方 `FillFlowContainer`，`Direction = Full`、没有 `Spacing`、`Anchor.Centre`（`StatisticsPanel.cs:145-151`）：项目按行排，满一行换下一行，
+   * 项目自己 `Anchor = TopCentre`，所以不满一行时居中、行内顶对齐；整个流在面板里竖向居中（`margin-block: auto`：放得下就居中，放不下从顶部起、不把顶裁掉）。
+   * 项目间距只有每项自己的 5 内距（见 `StatisticItem.svelte`）。 */
   .stat-items {
     display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 10);
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: center;
+    margin-block: auto;
   }
 
   /* 背景压暗（官方背景的 `FadeColour`）：黑色遮罩，透明度由脚本的 Web Animations 改。 */
@@ -1239,12 +1243,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     color: var(--text-secondary);
   }
 
-  /* 323：官方 Timing Distribution 的 `Height = 250`（`OsuRuleset.cs:344`、`TaikoRuleset.cs:272`、`ManiaRuleset.cs:417`），这 250 里含底部一行 13 的轴标签
-   * （`HitEventTimingDistributionGraph.cs:140-156`，`Height = StatisticItem.FONT_SIZE`，`StatisticItem.cs:18`），所以柱子区是 237；左右各 5 的内边距（`:133`）。 */
+  /* 323：官方 Timing Distribution 的直方图高。10a2：`Height = 150`（`OsuRuleset.cs:370`、`TaikoRuleset.cs:297`、`ManiaRuleset.cs:439`，`latest-20261126`，commit 49ebb6e；
+   * 旧钉点 `OsuRuleset.cs:344` 等是 250）。这 150 里含底部一行 13 的轴标签（`HitEventTimingDistributionGraph.cs:154`，`Height = StatisticItem.FONT_SIZE`，
+   * `StatisticItem.cs:18`），所以柱子区是 137；左右各 5 的内边距（`:134`）。 */
   .histogram {
     display: flex;
     flex-direction: column;
-    height: calc(var(--u) * 250);
+    height: calc(var(--u) * 150);
     padding: 0 calc(var(--u) * 5);
   }
 
@@ -1273,6 +1278,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     transform: translate(-50%, -50%);
   }
 
+  /* b94ee4d（ppy/osu PR 39073）：正中的「0」是粉色（`Color4.Pink`）、下移 2（`HitEventTimingDistributionGraph.cs:174-175`）。 */
+  .histogram-axis-zero {
+    top: calc(50% + var(--u) * 2);
+    color: pink;
+  }
+
   /* 46g（D286、D295）：每根柱子是一列（图高），里面按判定结果分段堆叠（官方 `Bar`，`HitEventTimingDistributionGraph.cs:206-335`）。
      段是圆角的 `Circle`（`:245-251`）；高与上移量、颜色由脚本里的 histogramSegments 给出。 */
   .histogram-bar {
@@ -1288,57 +1299,82 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     border-radius: 999px;
   }
 
-  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），
-   * 缩写或中文释义放在全称旁边。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。 */
-  /* 303：两列（官方 `SimpleStatisticTable(2, …)`，列距 30，`SimpleStatisticTable.cs:68`）：平均偏差在左，UR 在右，中间一条细竖线。 */
-  .timing-numbers {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    column-gap: calc(var(--u) * 30);
-    margin-top: calc(var(--u) * 12);
+  /* b94ee4d：正中那根柱子上下各一个粉色的小圆头（`Circle`，`Color4.Pink`、高 4、宽 = 柱宽、`Depth = float.MinValue` 即压在最上面，`:275-298`）：
+   * 上一个在柱列顶之上（底边在顶上 1，`:285`），下一个从柱列底往下 4（压进轴行，所以「0」下移 2）。这就是「明显的中线」：柱子被白色填满时也看得出零点在哪。
+   * 官方同时去掉了柱子的 `Masking`（b94ee4d 的 diff），这里的柱子本来就不裁。 */
+  .histogram-bar-centre::before,
+  .histogram-bar-centre::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    height: calc(var(--u) * 4);
+    border-radius: 999px;
+    background: pink;
+    pointer-events: none;
   }
 
-  /* 官方 `Spacer`：宽 3、圆角 2，整列高（`SimpleStatisticTable.cs:103-116`）。 */
-  .timing-divider {
-    width: calc(var(--u) * 3);
-    border-radius: calc(var(--u) * 2);
-    background: var(--border-default);
+  .histogram-bar-centre::before {
+    bottom: calc(100% + var(--u) * 1);
+  }
+
+  .histogram-bar-centre::after {
+    top: 100%;
+  }
+
+  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，`:15`、`:20`，本仓走 `msg()` 本地化），
+   * 缩写与中文释义是本仓的补充，可见（触屏与键盘用户没有悬停）：缩写在标题旁，释义在这一行下面。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。
+   * 10a2：官方 `SimpleStatisticTable(1, …)`（`OsuRuleset.cs:372-377`）：单列，两行上下排，直方图下面间隔 15（`:364`）；每行 `SimpleStatisticItem`：
+   * 名字在左（13）、读数在右（13、粗体），行高自动（`SimpleStatisticItem.cs:56-67`）。释义行是 12、次要色，占的是名字行之下的额外高度，所以热力图（官方 191，按两行 13 算）比判定分布卡矮一截。 */
+  .timing-numbers {
+    margin-top: calc(var(--u) * 15);
   }
 
   .timing-item {
     display: grid;
-    justify-items: center;
-    gap: calc(var(--u) * 4);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: calc(var(--u) * 12);
+    font-size: calc(var(--u) * 13);
+    line-height: 1.25;
   }
 
-  /* 字号取字阶：标题、缩写、释义 Caption2（12），读数 Heading2（18）。 */
+  .timing-item + .timing-item {
+    margin-top: calc(var(--u) * 6);
+  }
+
   .timing-title {
-    font-size: calc(var(--u) * 12);
-    color: var(--text-secondary);
+    text-align: left;
   }
 
   .timing-abbr {
     margin-left: calc(var(--u) * 6);
     font-size: calc(var(--u) * 12);
-  }
-
-  .timing-gloss {
-    font-size: calc(var(--u) * 12);
     color: var(--text-secondary);
   }
 
   .timing-value {
-    font-size: calc(var(--u) * 18);
+    justify-self: end;
+    font-weight: 700;
+    text-align: right;
+  }
+
+  .timing-gloss {
+    grid-column: 1 / -1;
+    font-size: calc(var(--u) * 12);
+    color: var(--text-secondary);
   }
 
   .heatmap {
-    /* 323：官方 osu 的热力图是 `AccuracyHeatmap`，`Height = 250`（`OsuRuleset.cs:349`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：
-     * 边长 = min(内容宽, 250u)。热力图所在容器的宽度至少 492u（视口宽 ≥ 1024u，减去 420 与 30 的内距、最坏情况下两个 16u 的滚动条，再减去 `StatisticItem` 的内距 5×2 与内容内距 20×2），所以边长恒为 250u；
-     * `max-width` 加 `aspect-ratio: 1` 给出同一个边长。官方没有外框：看得见的边是底盘的白描边内圆。
+    /* 323：官方 osu 的热力图是 `AccuracyHeatmap`。10a2：`Height = 150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；
+     * 旧钉点 `OsuRuleset.cs:349` 是 250），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：边长 = min(内容宽, 191u)。
+     * 热力图所在容器的宽度至少 258u（视口宽 ≥ 1024u：面板宽 1024 − 400 − 20 = 604，半宽卡 302，再减去 `StatisticItem` 的内距 5×2、内层内距 2×2 与内容内距 15×2；
+     * 最坏情况再减去 16u 的滚动条），所以边长恒为 191u；`max-width` 加 `aspect-ratio: 1` 给出同一个边长。官方没有外框：看得见的边是底盘的白描边内圆。
      * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
     position: relative;
     aspect-ratio: 1;
-    max-width: calc(var(--u) * 250);
+    max-width: calc(var(--u) * 191);
     margin: 0 auto;
   }
 

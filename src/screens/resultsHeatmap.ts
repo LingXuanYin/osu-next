@@ -149,12 +149,16 @@ export function extractHeatmapSourcePoints(hitEvents: readonly HitEvent[]): Heat
 
 // ---------------------------------------------------------------------------------------------
 // 底盘的几何：深色内圆 + 白描边、±45° 辅线、箭头、Overshoot / Undershoot 文字。
-// 逐项取自官方 `AccuracyHeatmap.cs:65-171`（`load()` 里的第一个 Container）；图的边长取官方 `Height = 250`（`OsuRuleset.cs:349`）。
-// 画在一个 `viewBox` 为 `0 0 250 250` 的 SVG 里，由 `Results.svelte` 渲染；下面只给数，不画。
+// 逐项取自官方 `AccuracyHeatmap.cs:65-171`（`load()` 里的第一个 Container）；图的边长取官方 `Height = 150 + 15 + StatisticItem.FONT_SIZE * 2`
+// （`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；旧钉点是 250）。画在一个 `viewBox` 为 `0 0 191 191` 的 SVG 里，由 `Results.svelte` 渲染；
+// 下面只给数，不画。线宽 2、文字 12、箭头臂 10 是官方的绝对数，所以 viewBox 的边长要等于图的边长（一个 viewBox 单位 = 一个官方单位），不能画 250 再缩放。
 // ---------------------------------------------------------------------------------------------
 
-/** 官方图高（`OsuRuleset.cs:349` 的 `Height = 250`），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）。 */
-export const HEATMAP_BOX = 250
+/**
+ * 官方图高：`150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；旧钉点 `OsuRuleset.cs:349` 是 `Height = 250`）。
+ * 官方按「150 的直方图 + 间距 15 + 两行 13 的表」算出，使它与同一行的 Timing Distribution 卡等高（本仓的表另有可见的释义行，所以实际略矮一截）。图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）。
+ */
+export const HEATMAP_BOX = 150 + 15 + 13 * 2
 /** 官方 `line_thickness`（`:47`）：内圆描边与辅线、箭头的粗细。 */
 export const HEATMAP_LINE_THICKNESS = 2
 /** 官方 `line_extension`（`:63`）：辅线比内圆长出的部分（占图边长的比例）。 */
