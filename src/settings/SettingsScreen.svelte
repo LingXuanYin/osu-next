@@ -137,7 +137,7 @@
   let keyCounterEnabled = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   // 40：「始终显示游玩排行榜」（官方 `HUDSettings.cs:45-48`，`OsuSetting.GameplayLeaderboard`，默认开）；游玩里按 Tab 切的是同一个设置。
   let gameplayLeaderboardEnabled = $state(getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))
-  // 13hm：「必须按住键才暂停」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
+  // 13hm：「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
   let alwaysRequireHoldingForPause = $state(getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause))
   let alwaysShowHoldForMenuButton = $state(getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton))
   // 27：「显示回放设置浮层」（官方 `HUDSettings.cs:30-36`，`OsuSetting.ReplaySettingsOverlay`）；观看时 Ctrl+H 切的是同一个设置。

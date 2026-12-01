@@ -1,16 +1,16 @@
 <script lang="ts">
   // 13hm：游玩画面右下的「按住以暂停」圆形按钮（官方 `HoldForMenuButton`，`osu.Game/Screens/Play/HUD/HoldForMenuButton.cs`，`pinned-b11b274d`；逻辑与出处在 `holdForMenuModel.ts` 头注释）。
   //
-  // 版式（`:36-66`）：文字在左、按钮在右，水平排、间距 20、四周外边距 10；整组挂在右下元素组里（外边距 10，`HUDOverlay.cs:154-168`）。按钮直径 60：底盘 `Gray1` 半透明（0.5）、
+  // 版式（`:50-85`）：文字在左、按钮在右，水平排、间距 20、四周外边距 10；整组挂在右下元素组里（外边距 10，`HUDOverlay.cs:154-168`）。按钮直径 60：底盘 `Gray1` 半透明（0.5）、
   // 白色扇形进度环（`InnerRadius = 1`，实心扇形）、盖在上面的 0.9 倍深色圆、中间一个 15 的「×」（按住时放大到 1.2 倍）。`Gray1` = `#111`（`OsuColour.cs:384`）。
   // 「×」自绘（官方是 FontAwesome 字形，字体属 `ppy.osu.Game.Resources`，不可抄）。
   //
-  // 垂直位置：官方 `HUDOverlay.Update` 把右下元素组抬到「主件层里最靠上的、锚在底部的皮肤件」的上沿之上（`HUDOverlay.cs:279-282`、`:317-322`），Argon 默认布局里是按键计数器
+  // 垂直位置：官方 `HUDOverlay.Update` 把右下元素组抬到「主件层里最靠上的、锚在底部的皮肤件」的上沿之上（`HUDOverlay.cs:280-283`，挑件的循环 `:323-329`），Argon 默认布局里是按键计数器
   // （`ArgonSkin.cs:239-241`：锚右下、Y = −66，每键高 45，`KeyCounter.svelte` 头注释）。抬高量 `bottomLiftUnits` 由 `Gameplay.svelte` 按当前布局给。
   //
-  // 不随 HUD 显隐：官方右下元素组不在 `hideTargets` 里（`HUDOverlay.cs:178`），`ShowHud` 为假时它仍是唯一接输入的子件（`HUDOverlay.cs:44-52`）。所以这个组件挂在 HUD 内容之外、同一个根里。
+  // 不随 HUD 显隐：官方右下元素组不在 `hideTargets` 里（`HUDOverlay.cs:178`），`ShowHud` 为假时它仍是唯一接输入的子件（`HUDOverlay.cs:41-50`）。所以这个组件挂在 HUD 内容之外、同一个根里。
   //
-  // 接指针的条件（`:30`）：设置「始终显示」或触屏；两者都不成立时整个按钮不接指针（没有悬停、点不了），只在键盘按住（进度 > 0 → 透明度 1）时露出。
+  // 接指针的条件（`:34`）：设置「始终显示」或触屏；两者都不成立时整个按钮不接指针（没有悬停、点不了），只在键盘按住（进度 > 0 → 透明度 1）时露出。
   import { onDestroy, onMount } from 'svelte'
   import { Easing, applyEasing } from '../../storyboard/easing.ts'
   import { t } from '../../i18n/index.ts'
@@ -50,7 +50,7 @@
   let ringAlpha = $state(1)
 
   let buttonEl: HTMLDivElement | undefined = $state()
-  /** 指针到按钮中心的距离，官方单位。官方初值 `positionalAdjust = 1`（`:102`）即 100 单位：没收到过指针移动时不靠近。 */
+  /** 指针到按钮中心的距离，官方单位。官方初值 `positionalAdjust = 1`（`:119`）即 100 单位：没收到过指针移动时不靠近。 */
   let distanceUnits = 100
 
   let textTween = { from: 0, to: 0, start: 0 }
@@ -115,7 +115,7 @@
 
   function onWindowPointerMove(e: PointerEvent): void {
     const wasTouch = touchActive
-    // 官方 `TouchInputInterceptor`：任何触屏事件置真，来自非触屏的鼠标事件置假（`Input/TouchInputInterceptor.cs:34-55`）。
+    // 官方 `TouchInputInterceptor`：任何触屏事件置真，来自非触屏的鼠标事件置假（`Input/TouchInputInterceptor.cs:34-54`）。
     touchActive = e.pointerType === 'touch'
     if (!alwaysShow || !buttonEl) {
       if (wasTouch !== touchActive) wake()
@@ -177,7 +177,7 @@
     clearTimeout(hideTextTimer)
   })
 
-  // 触屏一开始就处于激活（`:78-85`）：文字淡入 500 ms、停 1500 ms、再淡出 500 ms。
+  // 触屏一开始就处于激活（`:103-109`）：文字淡入 500 ms、停 1500 ms、再淡出 500 ms。
   $effect(() => {
     if (!touchActive) return
     const now = performance.now()

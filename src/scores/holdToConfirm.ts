@@ -41,7 +41,7 @@ export interface HoldToConfirmOptions {
    */
   activationDelayMs?: number | (() => number)
   /**
-   * 官方 `AllowMultipleFires`（`HoldToConfirmContainer.cs:53-56`，默认 false）。为真时触发之后不停在 1：随即按「松开」处理（`HoldForMenuButton.cs:236` 的 `Confirm` 里立刻 `AbortConfirm()`，
+   * 官方 `AllowMultipleFires`（`HoldToConfirmContainer.cs:58-61`，默认 false）。为真时触发之后不停在 1：随即按「松开」处理（`HoldForMenuButton.cs:273` 的 `Confirm` 里立刻 `AbortConfirm()`，
    * 先停 200 ms 再 InSine 回 0），`begin` 可以再次触发。回落从补间走满的那一刻起算，不从轮询到它的那一刻起算。
    */
   allowMultipleFires?: boolean

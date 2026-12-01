@@ -719,7 +719,12 @@
   let alwaysShowHoldForMenu = $state(getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton))
   let holdForMenuDelayMs = $state(getSetting(SETTINGS_SCHEMA.uiHoldActivationDelay))
   let hudBottomRightLift = $state(0)
-  $effect(() => subscribeSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton, (v) => (alwaysShowHoldForMenu = v)))
+  $effect(() =>
+    subscribeSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton, (v) => {
+      alwaysShowHoldForMenu = v
+      holdForMenuRef?.wake() // 组件空闲时不跑帧；开关一变就叫醒它，让透明度立刻按新设置重算
+    }),
+  )
   $effect(() => subscribeSetting(SETTINGS_SCHEMA.uiHoldActivationDelay, (v) => (holdForMenuDelayMs = v)))
   /**
    * 243：加载期的 HUD 预热副本（初值分数；非 null 期间模板里挂一份）。
@@ -1673,8 +1678,8 @@
     else activateMenuButton(backButtonIndex(kind, menuButtonsFor(kind).length))
   }
 
-  /** 13hm：没有菜单露出时，返回键与 `pauseGameplay` 都交给右下的「按住以暂停」按钮（官方 `HoldButton.OnPressed`，`HoldForMenuButton.cs:270-309`）：
-   *  设置「必须按住键才暂停」开着时按住满激活时长才触发，关着时立即触发；松开键中止（`onGlobalKeyup` / `onGlobalPointerup` 里的 `holdForMenu.keyUp`）。
+  /** 13hm：没有菜单露出时，返回键与 `pauseGameplay` 都交给右下的「按住以暂停」按钮（官方 `HoldButton.OnPressed`，`HoldForMenuButton.cs:302-336`）：
+   *  设置「必须按住键才能暂停游玩」开着时按住满激活时长才触发，关着时立即触发；松开键中止（`onGlobalKeyup` / `onGlobalPointerup` 里的 `holdForMenu.keyUp`）。
    *  菜单露出时返回键归菜单（官方暂停层 / 失败层在 HUD 之上先收到按键，`GameplayMenuOverlay.cs:221-223`），不经这里。加载中游玩屏还没轮到按键。 */
   function pressHoldForMenu(key: PhysicalKey): void {
     if (playState === 'loading') return
@@ -1762,7 +1767,7 @@
 
   function onGlobalPointerup(e: PointerEvent): void {
     if (e.button === 1) {
-      // 13hm：中键（缺省 `pauseGameplay`）松开中止按住（`HoldForMenuButton.cs:318-323`）。
+      // 13hm：中键（缺省 `pauseGameplay`）松开中止按住（`HoldForMenuButton.cs:346-350`，`OnReleased` 里 `Back` 与 `PauseGameplay` 任何一个松开都 `AbortConfirm`）。
       const middle = physicalKeyFromMouseButton(e.button)
       if (middle) releaseHoldForMenu(middle)
       return

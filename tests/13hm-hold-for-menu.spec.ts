@@ -1,10 +1,10 @@
 // 13hm（issue #13、#11 的「按住以暂停」缺口）：游玩画面右下的 `HoldForMenuButton` 与两项设置。
 //
 // 官方（`pinned-b11b274d`）：
-//   · `HUD/HoldForMenuButton.cs`：按钮 60 单位、四周外边距 10；`:30` 只有「始终显示」或触屏时才接指针；`:119-147` 淡入淡出（悬停 / 按住进度 > 0 → 1，常显时随鼠标靠近）；
-//     `:270-309` 返回键与 `pauseGameplay`：设置「必须按住」开着要按住满激活时长，关着立即触发；`:329-338` 鼠标按下无条件按住、松开中止。
-//   · `HUDOverlay.cs:154-168`、`:317-322` 右下元素组外边距 10，被抬到主件层里最靠上的右下件的上沿之上：Argon 默认布局是按键计数器，位置 Y −66（`ArgonSkin.cs:239-241`），
-//     隐藏时自动尺寸为 0（`KeyCounterDisplay.cs:30-34`、`:70-80`）所以实况默认抬 66，显示时高 45（`ArgonKeyCounter.cs:88-89`）抬 111。
+//   · `HUD/HoldForMenuButton.cs`：按钮 60 单位、四周外边距 10；`:34` 只有「始终显示」或触屏时才接指针；`:127-148` 淡入淡出（悬停 / 按住进度 > 0 → 1，常显时随鼠标靠近）；
+//     `:302-336` 返回键与 `pauseGameplay`：设置「必须按住」开着要按住满激活时长，关着立即触发；`:354-365` 鼠标按下无条件按住、松开中止；`:338-351` 松开 Back 或 PauseGameplay 任何一个都中止。
+//   · `HUDOverlay.cs:154-168`、`:280-283`、`:323-329` 右下元素组外边距 10，被抬到主件层里最靠上的右下件的上沿之上：Argon 默认布局是按键计数器，位置 Y −66（`ArgonSkin.cs:239-241`），
+//     隐藏时自动尺寸为 0（`KeyCounterDisplay.cs:32-36`、`:70-80`）所以实况默认抬 66，显示时高 45（`ArgonKeyCounter.cs:88-89`）抬 111。
 //   · `HUDSettings.cs:49-58` 两项设置，都默认关；`OsuConfigManager.cs:191` 激活时长缺省 200，这里用 500 留出余量（短按 150 ms 与满按 800 ms 都离它够远）。
 // 几何的期望值是官方常量乘一个官方单位的屏幕像素（HUD 参考画布 1024 × 768 取短边）手算出来的，不 import 被测模块里的常量。
 //
@@ -88,9 +88,8 @@ async function buttonCentre(page: Page): Promise<{ x: number; y: number }> {
 }
 
 /**
- * 页内记按住时长：keydown / pointerdown 与之后的 keyup / pointerup 用页面自己的时钟（performance.now）。「短按」用例据此确认这一下确实短：
- * Playwright 往返加上软件渲染的主线程，一次点击可以拖到几百毫秒（本机开着 trace 时读到过按住 150 ms 的间隔里进度已走满），那样的样本不是产品的问题，
- * 要在断言消息里点明，而不是白白判成「短按也暂停」。
+ * 页内记按住时长与进度：keydown / pointerdown 与之后的 keyup / pointerup 用页面自己的时钟（performance.now）；进度与透明度是帧循环写进 data 属性的，
+ * 按钮在帧之间的瞬时值读不到，用 MutationObserver 记下出现过的最大值。只有 `@gpu` 的用例拿按住时长当前提（本机软件渲染下一帧可以长到几百毫秒）。
  */
 async function installHoldTimer(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -106,7 +105,6 @@ async function installHoldTimer(page: Page): Promise<void> {
     window.addEventListener('pointerdown', down, true)
     window.addEventListener('keyup', up, true)
     window.addEventListener('pointerup', up, true)
-    // 进度与透明度是帧循环写进 data 属性的；按钮在帧之间的瞬时值读不到，记下出现过的最大值。
     const el = document.querySelector('[data-testid="hold-for-menu"]')!
     new MutationObserver(() => {
       w.__hfmHold.maxProgress = Math.max(w.__hfmHold.maxProgress, Number((el as HTMLElement).dataset.progress))
@@ -126,13 +124,22 @@ const seenMax = (page: Page): Promise<{ maxProgress: number; maxAlpha: number }>
 const heldMs = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __hfmHold: { heldMs: number } }).__hfmHold.heldMs)
 
 /**
- * 这一下在页内按住的时长比激活时长（500）短得足够多，样本才有效；否则整条用例标成跳过（环境延迟：1920 × 1080 软件渲染下一帧可以长到几百毫秒，
- * 这样的「短按」其实按满了，暂停是对的，不是产品问题）。必须在松开之后、读结果之前调。
+ * 「短按」：在页内同一个任务里连发 keydown 与 keyup（或中键的 pointerdown 与 pointerup），按住时长是 0 ms，与 Playwright 往返和软件渲染的帧长无关，
+ * 所以「短按不暂停」不依赖任何时钟，也不会因为环境慢而被判成按满。产品监听的是 window 上的事件，读 `code` / `button`，合成事件走的是同一条路。
+ * （鼠标在按钮上的短按要真指针捕获，合成不了，那条用例标 `@gpu`。）
  */
-async function skipIfTapNotShort(page: Page): Promise<void> {
-  const held = await heldMs(page)
-  expect(held, '页内量到了一次按下与松开').toBeGreaterThan(0)
-  test.skip(held >= 380, `这一下在页内按住了 ${held.toFixed(0)} ms，不够短（环境延迟，样本无效）`)
+async function tapInPage(page: Page, which: 'escape' | 'middle'): Promise<void> {
+  await page.evaluate((w) => {
+    if (w === 'escape') {
+      const init = { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }
+      window.dispatchEvent(new KeyboardEvent('keydown', init))
+      window.dispatchEvent(new KeyboardEvent('keyup', init))
+    } else {
+      const init = { button: 1, pointerType: 'mouse', pointerId: 1, bubbles: true, cancelable: true }
+      window.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 4 }))
+      window.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }))
+    }
+  }, which)
 }
 
 const playState = (page: Page): Promise<string | null> => page.getByTestId('gameplay').getAttribute('data-play-state')
@@ -160,7 +167,7 @@ for (const size of [
 
       const read = await readHold(page)
       expect(read.label).toBe('hold')
-      expect(read.interactive, '默认设置下按钮不接指针（HoldForMenuButton.cs:30）').toBe(false)
+      expect(read.interactive, '默认设置下按钮不接指针（HoldForMenuButton.cs:34）').toBe(false)
       expect(read.alpha).toBe(0)
       const centre = await buttonCentre(page)
       const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="hold-for-menu-button"]') !== null, centre)
@@ -226,45 +233,61 @@ for (const size of [
       expect(errors, errors.join('\n')).toEqual([])
     })
 
-    test('鼠标按住按钮满激活时长暂停；短按不暂停', async ({ page }) => {
+    test('鼠标按住按钮满激活时长才暂停：按住时进度画出来过', async ({ page }) => {
       const errors = collectPageErrors(page)
       await startLive(page)
       const c = await buttonCentre(page)
       await page.mouse.move(c.x, c.y, { steps: 5 })
       await expect.poll(async () => (await readHold(page)).alpha).toBeGreaterThan(0.98)
-
-      // 短按：按住约 80 ms 就松（激活时长 500），Playwright 内部连续发 down / up，中间不夹别的往返。
-      // 进度在松开后还会停 200 ms 才回落（HoldToConfirmContainer.cs:112），帧循环一定能画到一次。
       await installHoldTimer(page)
-      await page.mouse.click(c.x, c.y, { delay: 80 })
-      await skipIfTapNotShort(page)
-      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
-      await page.waitForTimeout(900)
-      expect(await playState(page), '短按不暂停').toBe('playing')
-      await expect.poll(async () => (await readHold(page)).progress, { message: '松开后进度回落到 0' }).toBe(0)
-
-      // 满按：按住 900 ms。
       await page.mouse.down()
       await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 3000 })
       await page.mouse.up()
       expect(await playState(page)).toBe('paused')
+      expect((await seenMax(page)).maxProgress, '按住时进度被画出来过').toBeGreaterThan(0)
       expect(errors, errors.join('\n')).toEqual([])
+    })
+
+    test('鼠标在按钮上短按不暂停，进度画出来过、松开后回落', { tag: '@gpu' }, async ({ page }) => {
+      // 真指针捕获合成不了，这一下的时长取决于 Playwright 往返：只在帧长可靠的 GPU 机器上跑，量到的按住时长太长就如实失败，不跳过。
+      const errors = collectPageErrors(page)
+      await startLive(page)
+      const c = await buttonCentre(page)
+      await page.mouse.move(c.x, c.y, { steps: 5 })
+      await expect.poll(async () => (await readHold(page)).alpha).toBeGreaterThan(0.98)
+      await installHoldTimer(page)
+      await page.mouse.click(c.x, c.y, { delay: 80 })
+      expect(await heldMs(page), '这一下在页内按住的时长要远短于激活时长 500').toBeLessThan(380)
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
+      await page.waitForTimeout(900)
+      expect(await playState(page), '短按不暂停').toBe('playing')
+      await expect.poll(async () => (await readHold(page)).progress, { message: '松开后进度回落到 0' }).toBe(0)
+      expect(errors, errors.join('\n')).toEqual([])
+    })
+
+    test('暂停层盖住按钮：按钮中心的命中测试落在暂停层上，不在按钮上', async ({ page }) => {
+      await startLive(page)
+      await page.keyboard.press('Escape') // 不要求按住：立即暂停
+      await expect(page.getByTestId('pause-menu')).toBeVisible()
+      const c = await buttonCentre(page)
+      const hit = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y)
+        return { inMenu: el?.closest('[data-testid="pause-menu"]') != null, inButton: el?.closest('[data-testid="hold-for-menu-button"]') != null }
+      }, c)
+      expect(hit, '「始终显示」开着时按钮可交互，但暂停层在它上面（官方暂停层整屏吃指针，GameplayMenuOverlay.cs:44）').toEqual({ inMenu: true, inButton: false })
     })
   })
 
   test.describe(`必须按住 ${size.width}x${size.height}`, () => {
     test.use({ viewport: size, storageState: seeded({ requireHold: true }) })
 
-    test('Esc 短按不暂停（按钮露出显示进度），按满激活时长才暂停', async ({ page }) => {
+    test('Esc 短按不暂停，按满激活时长才暂停；按住时按钮露出、进度画出来过', async ({ page }) => {
       const errors = collectPageErrors(page)
       await startLive(page)
       expect((await readHold(page)).alpha).toBe(0)
 
       await installHoldTimer(page)
-      await page.keyboard.press('Escape', { delay: 80 })
-      await skipIfTapNotShort(page)
-      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
-      expect((await seenMax(page)).maxAlpha, '进度 > 0 时按钮恒为 1（HoldForMenuButton.cs:124），不要求「始终显示」').toBe(1)
+      await tapInPage(page, 'escape')
       await page.waitForTimeout(900)
       expect(await playState(page), '短按不暂停').toBe('playing')
       await expect.poll(async () => (await readHold(page)).alpha, { timeout: 4000 }).toBe(0)
@@ -273,16 +296,30 @@ for (const size of [
       await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 3000 })
       await page.keyboard.up('Escape')
       expect(await playState(page)).toBe('paused')
+      const seen = await seenMax(page)
+      expect(seen.maxProgress, '按住时进度被画出来过').toBeGreaterThan(0)
+      expect(seen.maxAlpha, '进度 > 0 时按钮恒为 1（HoldForMenuButton.cs:132-133），不要求「始终显示」').toBe(1)
       expect(errors, errors.join('\n')).toEqual([])
+    })
+
+    test('Esc 按住一半就松开：进度升起、按钮露出，松开后回落到 0，不暂停', { tag: '@gpu' }, async ({ page }) => {
+      // 「按到一半」要等到帧循环画出进度才松，时长取决于帧长：只在 GPU 机器上跑，量到的按住时长太长就如实失败，不跳过。
+      await startLive(page)
+      await installHoldTimer(page)
+      await page.keyboard.down('Escape')
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '按住时进度升起' }).toBeGreaterThan(0.05)
+      await page.keyboard.up('Escape')
+      expect(await heldMs(page), '这一下在页内按住的时长要短于激活时长 500').toBeLessThan(450)
+      expect((await seenMax(page)).maxAlpha).toBe(1)
+      await page.waitForTimeout(900)
+      expect(await playState(page), '半途松开不暂停').toBe('playing')
+      await expect.poll(async () => (await readHold(page)).progress, { message: '松开后进度回落到 0' }).toBe(0)
     })
 
     test('中键（缺省 pauseGameplay）同样要按住', async ({ page }) => {
       await startLive(page)
       await page.mouse.move(size.width / 2, size.height / 2)
-      await installHoldTimer(page)
-      await page.mouse.click(size.width / 2, size.height / 2, { button: 'middle', delay: 80 })
-      await skipIfTapNotShort(page)
-      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
+      await tapInPage(page, 'middle')
       await page.waitForTimeout(900)
       expect(await playState(page), '短按中键不暂停').toBe('playing')
 
@@ -321,7 +358,7 @@ test.describe('回放里 Esc', () => {
       expect((geo.h - geo.bottom) / geo.u).toBeCloseTo(20 + 111, 0)
     })
 
-    test('Esc 立即退出（回放不能暂停，Player.cs:1054-1060；按键立即触发，HoldForMenuButton.cs:277-285）', async ({ page }) => {
+    test('Esc 立即退出（回放不能暂停，Player.cs:1054-1060；按键立即触发，HoldForMenuButton.cs:309-316）', async ({ page }) => {
       await openWatch(page, FIXTURE, FRAMES)
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('gameplay')).toHaveCount(0, { timeout: 5000 })
@@ -332,10 +369,7 @@ test.describe('回放里 Esc', () => {
     test.use({ storageState: seeded({ requireHold: true }) })
     test('Esc 短按不退出，按满才退出', async ({ page }) => {
       await openWatch(page, FIXTURE, FRAMES)
-      await installHoldTimer(page)
-      await page.keyboard.press('Escape', { delay: 80 })
-      await skipIfTapNotShort(page)
-      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
+      await tapInPage(page, 'escape')
       await page.waitForTimeout(900)
       await expect(page.getByTestId('gameplay')).toHaveCount(1)
       await page.keyboard.down('Escape')
@@ -343,7 +377,7 @@ test.describe('回放里 Esc', () => {
       await page.keyboard.up('Escape')
     })
 
-    test('回放里中键归回放播放器：不碰按钮（HoldForMenuButton.cs:300-301）', async ({ page }) => {
+    test('回放里中键归回放播放器：不碰按钮（HoldForMenuButton.cs:320-322）', async ({ page }) => {
       await openWatch(page, FIXTURE, FRAMES)
       await page.mouse.move(400, 300)
       await page.mouse.down({ button: 'middle' })
@@ -390,12 +424,57 @@ test.describe('设置页', () => {
     await waitForGameplayPlaying(page)
     await page.waitForTimeout(500)
     expect((await readHold(page)).interactive, '「始终显示」生效').toBe(true)
-    await installHoldTimer(page)
-    await page.keyboard.press('Escape', { delay: 80 })
-    await skipIfTapNotShort(page)
-    await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '「必须按住」生效：进度被画出来过' }).toBeGreaterThan(0)
+    await tapInPage(page, 'escape') // 不要求按住的话这一下就暂停了
     await page.waitForTimeout(900)
-    expect(await playState(page)).toBe('playing')
+    expect(await playState(page), '「必须按住」生效：短按不暂停').toBe('playing')
+  })
+})
+
+test.describe('按住途中的外部事件', () => {
+  test.use({ viewport: { width: 1280, height: 720 }, storageState: seeded({ requireHold: true }) })
+
+  test('窗口失焦中止按住：暂停来自失焦，按住不会走满，也不会再触发一次', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await startLive(page)
+    await installHoldTimer(page)
+    // 同一个任务里：Esc 按下（开始按住）与窗口失焦。失焦是官方「框架失焦时释放全部按键」，按住随之中止；游玩屏另外因失焦暂停（requestPause('focus')）。
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }))
+      window.dispatchEvent(new Event('blur'))
+    })
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    expect(await playState(page)).toBe('paused')
+    // 激活时长 500：Esc 其实还「按着」（没发 keyup）。按住没被中止的话，进度会在接下来的帧里升起、走满。
+    await page.waitForTimeout(1500)
+    expect((await seenMax(page)).maxProgress, '失焦之后进度没有再升起（keydown 与 blur 之间的毫厘不算；没中止的话 1.5 s 里会走满）').toBeLessThan(0.05)
+    expect((await readHold(page)).progress).toBe(0)
+    expect(await playState(page)).toBe('paused')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    expect(errors, errors.join('\n')).toEqual([])
+  })
+
+  test('按住途中暂停层出现（文档隐藏造成的暂停不中止按住）：按住走满也不触发第二次暂停或退出', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await startLive(page)
+    await installHoldTimer(page)
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }))
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    expect(await playState(page)).toBe('paused')
+    // 激活时长 500 + 确认动画 700：等过这两段，按住早已走满、触发过了。
+    await page.waitForTimeout(1800)
+    expect((await seenMax(page)).maxProgress, '暂停层出现之后按住仍在走（否则这条用例没测到东西）').toBeGreaterThan(0)
+    expect(await playState(page), '暂停层之下的触发什么也不做').toBe('paused')
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    await expect(page.getByTestId('gameplay')).toHaveCount(1)
+    await page.evaluate(() => {
+      delete (document as unknown as { hidden?: boolean }).hidden
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(errors, errors.join('\n')).toEqual([])
   })
 })
 

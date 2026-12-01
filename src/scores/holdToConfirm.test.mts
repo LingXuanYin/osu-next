@@ -210,7 +210,7 @@ test('覆盖层跟着按住的进度走：按住 250 ms（Easing.Out 下 0.75）
   assertClose(holdVolumeMultiplier(p), 0.25, '音量乘数')
 })
 
-// 13hm：右下「按住以暂停」按钮的 `HoldButton`（`HoldForMenuButton.cs:55`）`AllowMultipleFires => true`，且 `Confirm` 里立刻 `AbortConfirm()`（`:236`）。
+// 13hm：右下「按住以暂停」按钮的 `HoldButton`（`HoldForMenuButton.cs:160`）`AllowMultipleFires => true`，且 `Confirm` 里立刻 `AbortConfirm()`（`:273`）。
 test('allowMultipleFires：进度到 1 触发一次，随即按松开处理（停 200 ms 再 InSine 回 0），不停在 1，能再按再触发（HoldToConfirmContainer.cs:93、:105）', () => {
   const hold = createHoldToConfirm({ activationDelayMs: 200, allowMultipleFires: true })
   hold.begin(0)
