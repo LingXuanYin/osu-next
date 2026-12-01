@@ -126,10 +126,15 @@ test('抽取：序列第一个事件（lastHitObject 为 null）不收录', () =
   assert.equal(extractHeatmapSourcePoints(events).length, 0)
 })
 
-// 底盘几何（AccuracyHeatmap.cs:65-171，图边长取官方 Height = 250，OsuRuleset.cs:349）。
+// 底盘几何（AccuracyHeatmap.cs:65-171）。图边长 HEATMAP_BOX = 150 + 15 + 13 × 2 = 191：官方 `latest-20261126`（commit 49ebb6e，OsuRuleset.cs:382）；
+// 旧钉点是 250（OsuRuleset.cs:349）。下面几何的数字是 size = 250 的读数（几何随边长等比，同一组公式），不是回归。
+test('图边长：150 + 15 + 13 × 2 = 191（官方 latest-20261126 OsuRuleset.cs:382，commit 49ebb6e）', () => {
+  assert.equal(HEATMAP_BOX, 191)
+  assert.equal(heatmapGuideGeometry().centre, 95.5)
+})
+
 test('底盘：内圆半径 100（250 × 0.8 / 2，:83）、描边 2（:85）、深色 #202624（:90）', () => {
-  const g = heatmapGuideGeometry()
-  assert.equal(HEATMAP_BOX, 250)
+  const g = heatmapGuideGeometry(250)
   assert.equal(g.centre, 125)
   assert.equal(g.discRadius, 100)
   assert.equal(HEATMAP_LINE_THICKNESS, 2)
@@ -137,7 +142,7 @@ test('底盘：内圆半径 100（250 × 0.8 / 2，:83）、描边 2（:85）、
 })
 
 test('底盘：辅线半长 124（(250 − 2) × 1.0 / 2，:96、:110）、箭头尖在 −124、臂长 10（:150、:153）、转角 45（:39、:99）', () => {
-  const g = heatmapGuideGeometry()
+  const g = heatmapGuideGeometry(250)
   assert.equal(g.lineHalfLength, 124)
   assert.equal(g.arrowTipY, -124)
   assert.equal(g.arrowArmLength, 10)
@@ -145,7 +150,7 @@ test('底盘：辅线半长 124（(250 − 2) × 1.0 / 2，:96、:110）、箭�
 })
 
 test('底盘：Overshoot 锚点在右上、Undershoot 在左下，到中心的距离都是 124（:132、:143）', () => {
-  const g = heatmapGuideGeometry()
+  const g = heatmapGuideGeometry(250)
   const d = 124 * Math.SQRT1_2
   assert.ok(Math.abs(g.overshootAnchor.x - (125 + d)) < 1e-9 && Math.abs(g.overshootAnchor.y - (125 - d)) < 1e-9)
   assert.ok(Math.abs(g.undershootAnchor.x - (125 - d)) < 1e-9 && Math.abs(g.undershootAnchor.y - (125 + d)) < 1e-9)
