@@ -6,7 +6,8 @@
 //
 // 只靠 DOM（testid）驱动界面。不用 `gotoSongSelect`（它装 `__owLoaderClock`）、`installFocusStub`（它写 `__owSetForcedFocus`）、
 // `waitForGameplayPlaying`（它读 `__owCurrentTrackTimeMs`）这类辅助函数：它们在发布构建里本来就取不到钩子，不是这里要查的东西。
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { firstRunDismissedStorage } from './helpers/firstRunStorage41'
 import { DEFAULT_FIXTURE, loaderOsz, type LoaderFixture } from './helpers/loader16b'

@@ -2,7 +2,8 @@
 //
 // 读的是真实的音频状态：点唱机的 `<audio>` 元素（`tests/helpers/jukeboxLoadWindow.ts` 的探针，页面里包 `window.Audio` 与 `HTMLMediaElement.prototype.play`）的 `paused` 与 `play()` 次数，
 // 不读 DOM 文字、不读点唱机的内部状态。入口：主菜单上的设置、选歌页上的设置、游玩暂停中的设置。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { clickStart, importSets, openJukeboxPopover, closeJukeboxPopover, rowOf, type TestSet } from './helpers/jukeboxFlow'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'

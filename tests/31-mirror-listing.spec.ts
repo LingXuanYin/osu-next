@@ -4,7 +4,8 @@
 // 每条用例末尾断言它为空。夹具谱面是现造的合成 `.osz`。
 // 覆盖：搜索出卡片、下载进库（含「下载中」状态）、库里已有、搜索与下载的镜像回退、所有镜像都失败、SayoBot 最小搜索兜底、锁定镜像、请求头与 Referer 的守卫、
 // 启动期零外部请求。选镜像的策略与响应映射的细节在 `src/mirror/*.test.mts`。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'

@@ -5,7 +5,8 @@
 //   · 统计项目的分层：`StatisticItemContainer.cs:28`、`:50-62`（外 Padding 5、内 Padding 5，标题与内容同层，内容 `Top = 45`）。
 // 单位是结算页所在的屏幕层 `--u`。谱面沿用 323 的自造短谱，靠选歌页 Ctrl+Enter 的 autoplay 打满；
 // 真实演奏的偏差分布与 × 脱靶点由视觉循环看（`tests/helpers` 里没有能稳定造出脱靶区命中的夹具：圈内点击最大归一化距离恰为 1，落不到 0.8 的内圆之外）。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'

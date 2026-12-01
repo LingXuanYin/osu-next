@@ -4,7 +4,8 @@
 // 动效一律用页内 rAF 逐帧采样（rAF 帧时刻 + 计算样式），「动作之后的帧」按事件到达时已采了几帧（`markIndex`，195）来划，不拿 `timeStamp` 与帧时刻比大小；归一化后与官方缓动的闭式比；
 // 不靠挂钟、不靠全屏截图。帧间隔取本次运行实测（本机 RDP 约 31 ms、远端约 16.7 ms，见 `tools/local/README.md`）。
 // 设了 `OW_ARTIFACT_DIR`（远端门禁）时，把每条动效的采样与元件级截图写进去，供报告引用。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openLibrary, oszOf, setByKey } from './helpers/songSelect43m'

@@ -8,7 +8,8 @@
 //
 // 拔线：先红后绿（CLAUDE.md「计划与流程」），用例在接线之前就写好，接线之前整份是红的（没有保存横栏）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'

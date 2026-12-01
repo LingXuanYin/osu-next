@@ -10,7 +10,8 @@
 // 先红后绿：纯逻辑部分（计数时机、完成通知照发）的先红证据在单测接缝上
 // （`src/storage/import.test.mts`、`importSummary.test.mts`、`src/shell/notifications.test.mts`、`presentBeatmap.test.mts`）；
 // 本文件守的是接线：真实的 `handleFiles` 组合、托盘的 DOM、App 的屏幕路由。拔线对照记在每条用例的末尾注释里，由单测接缝上的拔线与本机构建副本核过，见交付报告。
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import {

@@ -6,7 +6,8 @@
 // 回放里 mod 显示一直在（`HUDOverlay.cs:226-231`，`FadeIn` 从 Alpha 1 起是空动作）；图标启动后 1200 ms 内展开（间距 5），之后收起（间距 −25，`ModDisplay.cs:128-138`）。
 //
 // 设 `OW_36_SHOT_DIR` 时把每个场景的整页截图写进去（视觉验证循环用）。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'

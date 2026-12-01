@@ -6,7 +6,8 @@
 // 官方的延迟动作与变换起点同样按卡顿之后的时钟算；远端主菜单展开、刚进选歌页有 150–280 ms 的长帧，改前同样有）；
 // 名义时长下的最大误差 ≤ 5%（缓动取样成 48 段 `linear()` 的折线误差 < 1%）。时长另外放开拟合一次，只写进读数（Out 系缓动尾部太平，时长不可辨，不断言）。
 // 每条用例把读数（拟合结果、帧间隔统计）写进 `OW_ARTIFACT_DIR/118/`（远端门禁拉回）与 testInfo 附件。
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { songSelectWithLibrary } from './helpers/songSelect43l'

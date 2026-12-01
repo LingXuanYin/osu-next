@@ -11,7 +11,8 @@
 //
 // 先红后绿：分类、通知文案的先红证据在单测接缝上（`src/storage/importFlow.test.mts`、`importSources.test.mts`、
 // `importGate.test.mts`、`src/shell/fileDrag.test.mts`）；本文件守接线：`window` 的监听、覆盖层、选歌页的两个文件输入。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { zipSync } from 'fflate'

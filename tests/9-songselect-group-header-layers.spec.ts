@@ -7,7 +7,8 @@
 //                图标区宽收起 5、展开 20（`PanelGroup.cs:121`、`PanelGroupStarDifficulty.cs:180`）。
 //
 // 期望值独立写出：单位 u 读 `--ss-u` 的计算值，不 import 产品的 `src/screens/songSelect*.ts`。
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { selectOption } from './helpers/dropdown'
 import { openLibrary } from './helpers/songSelect43m'

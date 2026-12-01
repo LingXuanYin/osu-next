@@ -11,7 +11,8 @@
 //
 // 每条用例末尾的「拔线」注释写明：改掉哪一处，哪一句断言会红。
 
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { importSets, type TestSet } from './helpers/jukeboxFlow'
 

@@ -11,7 +11,8 @@
 // 一句「有 canvas 且无报错」是不够的：我第一次就是用那种弱断言，让一张
 // **taiko 渲染成 osu! 命中圈**的截图通过了检查（当时的真实原因是我把四次导入放进同一个
 // test，IndexedDB 累积、`start-difficulty.first()` 每次都选中最先导入的那张图）。
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { demoOszPayload, type DemoMode } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'

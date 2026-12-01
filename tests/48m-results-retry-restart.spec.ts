@@ -12,7 +12,8 @@
 //
 // 拔线：`retryFromResults` 不带 `'normal'` → 过渡屏按首次进场处理，`live/none`（或 `replay/none`），红。
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

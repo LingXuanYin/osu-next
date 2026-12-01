@@ -13,7 +13,8 @@
 //
 // `readLandingMs`：从主音轨最近一次 `start(when, offset)` 的捕获还原（不经过产品里任何落点变量），容差见 `LANDING_TOLERANCE_MS`。读数写进 annotations（`skip-landing`）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import {
   LANDING_TOLERANCE_MS,

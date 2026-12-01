@@ -4,7 +4,8 @@
 //   OutElastic / Out / OutQuint 见下面的闭式（framework `DefaultEasingFunction.cs`）。
 // 动效的逐帧采样（rAF，performance.now）与帧间隔写进 `OW_ARTIFACT_DIR`（远端 队列 拉回）或本用例的输出目录。
 // 时钟：共享 logo 与主菜单的进场 / 退场读可冻结的 `__owHandoffClock`（`tests/helpers/sharedLogo05e.ts`）。
-import { test, expect, type Page, type TestInfo } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { collectPageErrors } from './helpers/pageErrors'

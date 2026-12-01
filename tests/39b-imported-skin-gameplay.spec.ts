@@ -16,7 +16,8 @@
 // 的时长与夹具采样吻合，不只读 `__owHitSoundLog` 的采样名（那只证明"事件产生过"，见
 // `gameplay-hitsounds.spec.ts` 头注释同一条纪律）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { deflateSync, inflateSync } from 'node:zlib'

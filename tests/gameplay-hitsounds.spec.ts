@@ -26,7 +26,8 @@
 //      变成 `undefined`，`currentTrackTime` 停在 11609ms）。改用与 `gameplay-osu-tracer.spec.ts`
 //      同款的现造合成谱面（几个物件 + 几秒静音正弦波音频），读取动作在歌曲结束前完成。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'

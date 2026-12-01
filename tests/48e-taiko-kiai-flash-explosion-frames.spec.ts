@@ -14,7 +14,8 @@
 //   T1：kiai 2000–4400（拍 2000、2500、3000、3500、4000 是 kiai 拍），鼓卷 2100–3100（不按），摇铃 3300–3700（不按，3700 判漏），垫场咚 5500。
 //   T2：无 kiai，咚 3000（按在 +4 ms → Great），垫场咚 5500；皮肤只带 `taiko-hit300-0/1/2`（红 128 / 绿 100 / 蓝 80 px 见方），没有单张 `taiko-hit300`。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'

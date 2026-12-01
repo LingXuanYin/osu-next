@@ -26,7 +26,8 @@
 //   - 「canvas 空白处必须透明」→ 取反：canvas 必须不透明（上下文 alpha:false），背景层探针与空白处的像素都由画布自己画出。
 //   新的像素契约（加法混合、dim 同乘、模糊、资源释放……）在 `tests/36c-gameplay-framebuffer.spec.ts`。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'

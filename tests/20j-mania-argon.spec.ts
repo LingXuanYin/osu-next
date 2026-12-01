@@ -10,7 +10,8 @@
 //   层序（`Stage.cs`、`Column.cs`）：列背景 → 小节线 → 判定条 → 音符 → 判定字 → 键区 → 爆点；
 //   键区与列背景叠层：按下曲线 70 ms、松开 800 ms（墙钟，回放也一样，`ArgonKeyArea.cs`、`ArgonColumnBackground.cs`）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import type { ManiaArgonReading } from '../src/modes/mania/ManiaPlayfieldRenderer.ts'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'

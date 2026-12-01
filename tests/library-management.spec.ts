@@ -19,7 +19,8 @@
 //
 // ⚠️ 本文件按 35 号票所有权约束只写、由本票自己在云 GPU 服务器上跑（CLAUDE.md 硬约束：
 // 本机不启动任何浏览器）。
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

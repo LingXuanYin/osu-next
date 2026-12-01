@@ -9,7 +9,8 @@
 // 每条用例末尾的「拔线」注释写明：去掉哪一处接线，哪条断言会红。这是按代码推出的预期，没有另建变异副本实跑
 // （CLAUDE.md「计划与流程」：拔线即红由 /tdd 的先红后绿满足）；本 spec 写在 22e-2a、2b 的实现之后，第一次整份跑就是全绿，没有观察到先红。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { HitResult } from '../src/scoring/hitResult.ts'
 import { collectPageErrors } from './helpers/pageErrors'
 import { beginPlay, clickAt, installRunSampler, liveFailProbe, osuMap, playState, readRuleset, readRunSamples, stopRunSampler } from './helpers/failMods22e'

@@ -2,7 +2,8 @@
 // 裁定见 `.scratch/rebuild/issues/42-safety-prompts.md`「裁定（2026-10-22）」与「第一段审查」的「第二段要改的」。
 // 每条用例的标题里点名它守的是哪条裁定。拔线（M1–M9）在 `.tmp/42-m*-mut/` 的副本里做，工作树源码不为变异而改。
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { clickUnlessSelected } from './helpers/songSelect43o'
 import { songSelectWithLibrary } from './helpers/songSelect43l'

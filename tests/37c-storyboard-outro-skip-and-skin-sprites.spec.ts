@@ -5,7 +5,8 @@
 // 夹具全是脚本生成的（谱面文本、纯色 PNG、静音 / 合成 WAV、`.osk`），不含任何第三方素材，可提交。
 //   - 尾声：一个 300 ms 的圆圈不点（OD0，到 ≈700 ms 判 miss，计分完成）；故事板最晚事件 7000 ms，所以「物件判完、故事板还在放」有 6 秒多的窗口。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { installTrackTimeCapture } from './helpers/trackTime'

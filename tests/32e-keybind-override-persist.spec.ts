@@ -18,7 +18,8 @@
 // `noBareStringKeys.test.mts` 会机械核对。落盘检查因此只看 `kv` 仓里的值，递归收集其中出现过的物理键。
 
 import { selectOption } from './helpers/dropdown'
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'

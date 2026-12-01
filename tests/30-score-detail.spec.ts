@@ -10,7 +10,8 @@
 // 种子直接写 IndexedDB（与生产相同的 idb-keyval 无 keyPath 约定，`src/storage/kvStore.ts`），同 `tests/local-scores.spec.ts` 的排序用例：
 // 这样回放的内容是手写的，期望值才独立于「打一局」的计时抖动。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
