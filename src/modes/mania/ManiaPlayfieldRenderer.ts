@@ -2215,7 +2215,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
 
   /**
    * 内置外观（Argon）的长条（`ArgonHoldNoteHeadPiece.cs`、`ArgonHoldBodyPiece.cs`、`ArgonHoldNoteTailPiece.cs`；几何见笔记 01b 第 12.3 节，从代码推出）：
-   * 头与尾都是高 42、底边（上行是顶边）在各自时刻位置上的音符件；身体从头件的中线一直铺到尾件的外沿，被头、尾盖住两端。
+   * 头与尾都是高 42、底边（上行是顶边）在各自时刻位置上的音符件；身体从头件的中线一直铺到尾件的中线（`DrawableHoldNote.cs:252-253`），被头、尾盖住两端。
    * 头件和单点同一套（身 + 帽，帽上的图标是圆头横条）；尾件是另一张图（阴影 + 暗底 + 渐变，全部烘在一张图里）；身体是一块纯色矩形（槽位色 `Darken(0.6)`），不乘节拍色（官方身体没有时值着色，`ArgonHoldBodyPiece.cs`）。
    * 按住高光画在身体上与尾件里（同相位）。头、尾各自按自己的时刻查节拍色。
    * `relativeHead` / `relativeTail` 是这一帧要画的位置（`holdNoteSpan` 已处理头钉在判定线与松手后放开，48h），这里不再钳位。
@@ -2281,8 +2281,10 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     tailLight.height = noteH * ARGON_NOTE_ACCENT_RATIO
     tailLight.scale.y = Math.abs(tailLight.scale.y) * sign
 
-    const bodyTop = up ? headPos.y + noteH / 2 : tailPos.y - noteH
-    const bodyBottom = up ? tailPos.y + noteH : headPos.y - noteH / 2
+    // 身体两端都收在件的中线：官方 bodyPiece 的高 = 长条高 − Head.Height / 2 + Tail.Height / 2、贴着头的中线起（`DrawableHoldNote.cs:252-253`），
+    // 所以远端落在尾件的中线上；尾件远端那 7.56（阴影区，几乎透明）露出的是列背景，不是身体。
+    const bodyTop = up ? headPos.y + noteH / 2 : tailPos.y - noteH / 2
+    const bodyBottom = up ? tailPos.y + noteH / 2 : headPos.y - noteH / 2
     const bodyHeight = Math.max(0, bodyBottom - bodyTop)
     const body = visual.body
     body.texture = Texture.WHITE
