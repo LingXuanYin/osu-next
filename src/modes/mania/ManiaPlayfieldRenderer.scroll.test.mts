@@ -195,13 +195,13 @@ test('方向：音符、长条、小节线的纵向位置按方向换算（Up：
     const hold = r.holds.find((x) => x.index === 2)!
     assert.ok(close(hold.headY, yOf(1250 / TR), 1e-4), `${direction} 长条头 y=${hold.headY}`)
     assert.ok(close(hold.tailY, yOf(1625 / TR), 1e-4), `${direction} 长条尾 y=${hold.tailY}`)
-    // 内置外观的长条身（笔记 01b 第 12.3 节）：Down 从尾件的上沿（尾底边 − 42）铺到头件的中线（头底边 − 21），Up 从头件的中线（头顶边 + 21）铺到尾件的下沿（尾顶边 + 42）。
+    // 内置外观的长条身（笔记 01b 第 12.3 节）：Down 从尾件的中线（尾底边 − 21）铺到头件的中线（头底边 − 21），Up 从头件的中线（头顶边 + 21）铺到尾件的中线（尾顶边 + 21）（`DrawableHoldNote.cs:252-253`）。
     if (direction === 'down') {
-      assert.ok(close(hold.bodyTopY, hold.tailY - py(42), 1e-6))
-      assert.ok(close(hold.bodyHeight, hold.headY - py(21) - (hold.tailY - py(42)), 1e-6))
+      assert.ok(close(hold.bodyTopY, hold.tailY - py(21), 1e-6))
+      assert.ok(close(hold.bodyHeight, hold.headY - py(21) - (hold.tailY - py(21)), 1e-6))
     } else {
       assert.ok(close(hold.bodyTopY, hold.headY + py(21), 1e-6))
-      assert.ok(close(hold.bodyHeight, hold.tailY + py(42) - (hold.headY + py(21)), 1e-6))
+      assert.ok(close(hold.bodyHeight, hold.tailY + py(21) - (hold.headY + py(21)), 1e-6))
     }
     // 小节线：每 2000 ms 一条大节线（4/4、500 ms 一拍），1000 ms 时 2000 的那条距 1000 ms。
     const bar = r.barLines.find((x) => x.line === 1)

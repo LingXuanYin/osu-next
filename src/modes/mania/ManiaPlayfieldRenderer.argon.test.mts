@@ -242,7 +242,7 @@ test('时值着色（L8）：开着时节拍色乘在整个音符上（帽 = 节
   assert.equal(off.get(0)!.tint, 0xffffff)
 })
 
-test('长条（Down）：头、尾都是高 42 的音符件（底边在各自时刻上），身体从头的中线铺到尾的上沿；身体 = 槽位色 Darken(0.6)，头 = 槽位色 Lighten(0.1)，尾 = 槽位色', async (t) => {
+test('长条（Down）：头、尾都是高 42 的音符件（底边在各自时刻上），身体从头的中线铺到尾的中线（`DrawableHoldNote.cs:252-253`）；身体 = 槽位色 Darken(0.6)，头 = 槽位色 Lighten(0.1)，尾 = 槽位色', async (t) => {
   const { renderer } = await setup(t)
   const ruleset = rulesetOf('192,192,2250,128,0,2625:0:0:0:0:')
   renderer.render(ruleset, 1500)
@@ -255,8 +255,8 @@ test('长条（Down）：头、尾都是高 42 的音符件（底边在各自时
   const tailY = downY(1125)
   near(h.headY, headY, '头的底边', 1e-2)
   near(h.tailY, tailY, '尾的底边', 1e-2)
-  near(h.bodyTopY, tailY - 42, '身体上沿 = 尾的上沿', 1e-2)
-  near(h.bodyHeight, headY - 21 - (tailY - 42), '身体下沿 = 头的中线', 1e-2)
+  near(h.bodyTopY, tailY - 21, '身体上沿 = 尾的中线（官方 bodyPiece 顶 = 长条顶 − Tail.Height / 2）', 1e-2)
+  near(h.bodyHeight, headY - 21 - (tailY - 21), '身体下沿 = 头的中线', 1e-2)
   // 橙 0xef7f34：头 × 1.1 = 0xff8c39（239 × 1.1 夹到 255、127 × 1.1 = 139.7 → 140、52 × 1.1 = 57.2 → 57），尾原色，身体 × 0.625 = 0x954f21（149.4 → 149、79.4 → 79、32.5 → 33）。
   assert.equal(h.headBodyTint, 0xff8c39)
   assert.equal(h.tailBodyTint, 0xef7f34)
@@ -265,7 +265,7 @@ test('长条（Down）：头、尾都是高 42 的音符件（底边在各自时
   assert.equal(h.tailTint, 0xffffff)
 })
 
-test('长条（Up）：整体上下翻，头、尾的顶边在各自时刻上，身体从头的中线铺到尾的下沿', async (t) => {
+test('长条（Up）：整体上下翻，头、尾的顶边在各自时刻上，身体从头的中线铺到尾的中线', async (t) => {
   const { renderer } = await setup(t)
   setSetting(SETTINGS_SCHEMA.maniaScrollDirection, 'up')
   const ruleset = rulesetOf('192,192,2250,128,0,2625:0:0:0:0:')
@@ -278,7 +278,7 @@ test('长条（Up）：整体上下翻，头、尾的顶边在各自时刻上，
   assert.equal(h.headScaleSign, -1)
   assert.equal(h.tailScaleSign, -1)
   near(h.bodyTopY, headY + 21, '身体上沿 = 头的中线', 1e-2)
-  near(h.bodyHeight, tailY + 42 - (headY + 21), '身体下沿 = 尾的下沿', 1e-2)
+  near(h.bodyHeight, tailY + 21 - (headY + 21), '身体下沿 = 尾的中线（官方 bodyPiece 底 = 长条底 + Tail.Height / 2）', 1e-2)
 })
 
 test('长条按住：头钉在判定线上（628），高光颜色 = 槽位色 Lighten(0.2)（239 × 1.2 夹到 255、127 × 1.2 = 152.4 → 152、52 × 1.2 = 62.4 → 62）', async (t) => {
