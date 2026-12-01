@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RulesetId } from '../beatmap/types.ts'
 import { panelModsForRuleset } from './challengeCatalogue.ts'
-import { incompatibleModsOf } from './modIncompatible.ts'
+import { incompatibleModsOf, isModDimmedBySelection } from './modIncompatible.ts'
 
 const MODES: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
 
@@ -49,4 +49,27 @@ test('列表只含本模式面板上有的 mod，且列出的每一条都能反�
       }
     }
   }
+})
+
+// 322：选中的 mod 与某张卡互斥时那张卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:50-56`）：
+// 已选集合非空、已选里没有这张卡自己的 mod（同一个 mod 的卡不灰）、且加上它之后集合不兼容。
+test('322 变灰：选了 HR，EZ 与 DA 的卡灰；HR 自己、与 HR 兼容的卡不灰', () => {
+  assert.equal(isModDimmedBySelection('osu', 'EZ', ['HR']), true)
+  assert.equal(isModDimmedBySelection('osu', 'DA', ['HR']), true)
+  assert.equal(isModDimmedBySelection('osu', 'HR', ['HR']), false)
+  assert.equal(isModDimmedBySelection('osu', 'HD', ['HR']), false)
+})
+
+test('322 变灰：什么都没选时没有卡灰（官方 selectedMods.Count > 0）', () => {
+  for (const mod of panelModsForRuleset('osu')) assert.equal(isModDimmedBySelection('osu', mod.acronym, []), false)
+})
+
+test('322 变灰：选了 DT，速率类整组的卡都灰（HT、NC、DC…），已选的 DT 本身不灰', () => {
+  for (const other of ['HT', 'NC', 'DC', 'WU', 'WD', 'AS']) assert.equal(isModDimmedBySelection('osu', other, ['DT']), true, other)
+  assert.equal(isModDimmedBySelection('osu', 'DT', ['DT']), false)
+})
+
+test('322 变灰：互斥只在本模式生效：osu 选 HR 时 MR 灰，taiko 选 HR 时 EZ 灰', () => {
+  assert.equal(isModDimmedBySelection('osu', 'MR', ['HR']), true)
+  assert.equal(isModDimmedBySelection('taiko', 'EZ', ['HR']), true)
 })

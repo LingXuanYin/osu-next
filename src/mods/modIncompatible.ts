@@ -35,3 +35,13 @@ export function incompatibleModsOf(mode: RulesetId, acronym: string): readonly s
     .sort((a, b) => officialRank(mode, a.acronym, a.type) - officialRank(mode, b.acronym, b.type))
     .map((mod) => mod.acronym)
 }
+
+/**
+ * 322：这张卡要不要变灰。官方 `IncompatibilityDisplayingModPanel.cs:50-56`：已选集合非空、已选里没有这张卡自己的 mod、
+ * 且「已选 + 这个 mod」不是兼容集。本仓的「不兼容」就是上面 `incompatibleModsOf` 的互斥组（与切换时顶掉对方的是同一份数据）。
+ */
+export function isModDimmedBySelection(mode: RulesetId, acronym: string, selected: readonly string[]): boolean {
+  if (selected.length === 0 || selected.includes(acronym)) return false
+  const partners = incompatibleModsOf(mode, acronym)
+  return selected.some((other) => partners.includes(other))
+}

@@ -315,6 +315,8 @@
   // 见票面第 5 条 A 节，两个既有 `toggleCoreMod` 调用点都要换成 `toggleModWithGroups`。
   import { CHALLENGE_MODS, panelModsForRuleset, challengeExclusionGroupsForRuleset, toggleModWithGroups, withAutoplayMod } from '../mods/challengeCatalogue.ts'
   import { hasAutoplayMod } from '../mods/automationMods.ts'
+  import { modDescriptionMessage } from '../mods/modDescriptions.ts'
+  import { isModDimmedBySelection } from '../mods/modIncompatible.ts'
   // 308：mod 卡的悬停提示（官方 `ModButtonTooltip` 的说明 + 互斥行），挂在 body 上，卡片卸载时一起拿走。
   import ModButtonTooltip, { modButtonTooltipTarget } from './ModButtonTooltip.svelte'
   import { activeModsStore, setActiveMods, setActiveModSetting, syncActiveModsToRuleset } from '../mods/activeMods.ts'
@@ -3264,6 +3266,12 @@
     return idx >= 0 ? (keys[idx] ?? null) : null
   }
 
+  /** 322：mod 卡的说明行（官方 `ModPanel.cs:33`）；与悬停提示共用 `modDescriptionMessage`，查不到就空行。 */
+  function modDescriptionText(mode: RulesetId, acronym: string): string {
+    const message = modDescriptionMessage(mode, acronym)
+    return message === null ? '' : t(message)
+  }
+
   function hotkeyLabelFor(mod: CoreModDef): string | null {
     return modHotkeyStyle === 'classic' ? mod.classicHotkey : sequentialHotkeyFor(mod, availableMods)
   }
@@ -5127,6 +5135,7 @@
               type="button"
               class="ss-mod-chip"
               class:active={activeMods.includes(mod.acronym)}
+              class:is-incompatible={isModDimmedBySelection(panelRuleset, mod.acronym, activeMods)}
               class:is-preselected={modPreselected === mod.acronym}
               data-preselected={modPreselected === mod.acronym ? 'true' : undefined}
               style:--ss-col-delay="{modColumnPlan.get(mod.type)?.delayMs ?? 0}ms"
@@ -5139,7 +5148,11 @@
               use:modButtonTooltipTarget={mod.acronym}
             >
               <span class="ss-mod-chip-switch"><span class="ss-mod-chip-acronym">{mod.acronym}</span></span>
-              <span class="ss-mod-chip-text"><span class="ss-mod-chip-name">{mod.name}</span></span>
+              <span class="ss-mod-chip-text">
+                <span class="ss-mod-chip-name">{mod.name}</span>
+                <!-- 322：官方 `ModPanel.cs:33` 的 `Description = Mod.Description`，12 号、截断（`ModSelectPanel.cs:137-143`）；文字表与悬停提示同一份（`modDescriptionMessage`）。 -->
+                <span class="ss-mod-chip-desc" data-testid={`mod-chip-desc-${mod.acronym.toLowerCase()}`}>{modDescriptionText(panelRuleset, mod.acronym)}</span>
+              </span>
               {#if hotkeyLabelFor(mod)}
                 <span class="ss-mod-chip-hotkey">{hotkeyLabelFor(mod)}</span>
               {/if}
@@ -8902,12 +8915,22 @@
     outline-offset: 2px;
   }
 
+  /* 322：与已选的 mod 互斥的卡变灰（官方 `IncompatibilityDisplayingModPanel.cs:46-47`：背景 `Background6`、前景 `Background5`；本卡片的底色用 `--surface-*`，所以取比待机（`surface-3` / `surface-2`）更深的两档；
+     `:54-55` 开关区 `FadeColour(Gray)` = 各通道乘 0.5，用 `filter: brightness(0.5)` 表达，同样 150 ms OutQuint）。仍可点击（点了会顶掉对方）。
+     已选的卡不会同时是 `.is-incompatible`（`isModDimmedBySelection` 排除已选）。 */
+  .ss-mod-chip.is-incompatible {
+    --ss-mod-bg0: var(--surface-0);
+    --ss-mod-fg0: var(--surface-1);
+  }
+
+  .ss-mod-chip.is-incompatible .ss-mod-chip-switch { filter: brightness(0.5); }
+
   .ss-mod-chip-switch {
     flex: none;
     display: grid;
     place-items: center;
     width: var(--ss-mod-switch-w);
-    transition: width 150ms var(--ease-out-quint, ease-out);
+    transition: width 150ms var(--ease-out-quint, ease-out), filter 150ms var(--ease-out-quint, ease-out);
     font-size: var(--ss-mod-title-size);
     font-weight: 700;
     line-height: 1;
@@ -8949,8 +8972,21 @@
     white-space: nowrap;
     font-size: var(--ss-mod-title-size);
     font-weight: 600;
-    line-height: 1.25;
+    /* 322：卡高固定 42（`ModSelectPanel.cs:47`），内边距 4 + 4、边框 2 + 2，剩 30 = 标题 18 + 说明 12，所以两行都取 line-height 1。 */
+    line-height: 1;
   }
+
+  /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`OsuFont.Default` 12 号、`TruncatingSpriteText`（单行截断）、紧跟标题下面；颜色继承文字区。
+     有热键提示时右边让出它的位置，免得文字压在上面。 */
+  .ss-mod-chip-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ss-mod-desc-size);
+    line-height: 1;
+  }
+
+  .ss-mod-chip:has(.ss-mod-chip-hotkey) .ss-mod-chip-desc { padding-right: calc(var(--ss-mod-u) * 20); }
 
   .ss-mod-chip-hotkey {
     position: absolute;
