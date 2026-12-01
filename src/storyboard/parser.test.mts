@@ -148,6 +148,21 @@ test('parser: variables ($name) are substituted before parsing, .osb [Variables]
   assert.equal((el as { path: string }).path, 'sb/star.png')
 })
 
+test('parser: a self-referential variable ($self=x$self) does not hang; the rest still decodes (ppy/osu 535df55, variable-with-self-reference.osb)', () => {
+  const osb = [
+    '[Variables]',
+    '$self=x$self',
+    '',
+    '[Events]',
+    'Sprite,Foreground,TopCentre,"selfref.jpg",$self,240',
+    'Sprite,Background,TopCentre,"normal.jpg",320,240',
+  ].join('\n')
+  const sb = parseStoryboard(osuWithEvents(''), osb)
+  const bg = sb.layers.find((l) => l.name === 'Background')!.elements
+  assert.equal(bg.length, 1)
+  assert.equal((bg[0] as { initialPosition: { x: number } }).initialPosition.x, 320)
+})
+
 test('parser: layer depth ordering matches official Storyboard() construction (Video back-most, Foreground front-most)', () => {
   const sb = parseStoryboard(osuWithEvents(''), null)
   const byName = new Map(sb.layers.map((l) => [l.name, l.depth]))

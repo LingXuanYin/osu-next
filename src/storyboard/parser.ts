@@ -217,15 +217,12 @@ function extractSections(text: string): RawSections {
   return { eventLines, variables }
 }
 
-/** 对齐官方 `decodeVariables`：反复替换直到没有 `$` 或者一轮替换毫无变化（避免变量互相引用时死循环）。 */
+/** 对齐官方 `decodeVariables`（ppy/osu 535df55，`LegacyStoryboardDecoder.cs:396-415`，与 stable 一致）：
+ *  每个变量按定义顺序只替换一次，不反复重扫。重扫遇到自引用定义（`$a=x$a`）永不收敛，会卡死页面（#15）。 */
 function decodeVariables(line: string, variables: ReadonlyMap<string, string>): string {
+  if (!line.includes('$')) return line
   let current = line
-  while (current.includes('$')) {
-    let replaced = current
-    for (const [key, value] of variables) replaced = replaced.split(key).join(value)
-    if (replaced === current) break
-    current = replaced
-  }
+  for (const [key, value] of variables) current = current.split(key).join(value)
   return current
 }
 
