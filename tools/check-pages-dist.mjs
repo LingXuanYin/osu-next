@@ -3,7 +3,7 @@
 //
 //   node tools/check-pages-dist.mjs [目录=dist-pages] [前缀=/suwebo/]
 //
-// 检查：没有 .map 文件、JS / CSS 里没有 sourceMappingURL 注释；根目录有 LICENSE、THIRD-PARTY-NOTICES.md、空的 .nojekyll；
+// 检查：没有 .map 文件、JS / CSS 里没有 sourceMappingURL 注释、JS / CSS / HTML 里没有 `__ow*` 测试钩子（issue #4）；根目录有 LICENSE、THIRD-PARTY-NOTICES.md、空的 .nojekyll；
 // index.html 与 CSS 里每一处站内资源路径都带前缀；JS 里没有以 `/assets/` 开头（漏了前缀）的字符串。
 // 最后打印总大小与最大的 10 个文件。有任何一条不满足就非零退出。
 
@@ -32,6 +32,14 @@ const fail = (msg) => problems.push(msg)
 
 const maps = files.filter((f) => f.path.endsWith('.map'))
 if (maps.length) fail(`有 source map 文件 ${maps.length} 个：${maps.slice(0, 5).map((f) => f.path).join('、')}`)
+
+// issue #4：测试钩子（`window.__ow*`）不得进发布产物。它们由 vite.config.ts 的 __OW_TEST_HOOKS__ 在默认构建与 Pages 构建里整段剥掉；
+// 这里按名字查 JS、CSS、HTML，任何一处出现都不通过。
+for (const f of files) {
+  if (!['.js', '.mjs', '.css', '.html'].includes(extname(f.path))) continue
+  const hooks = readFileSync(join(dir, f.path), 'utf8').match(/__ow[A-Za-z0-9_]*/g)
+  if (hooks) fail(`${f.path} 里有 ${hooks.length} 处测试钩子 ${[...new Set(hooks)].slice(0, 3).join('、')} …（发布产物不得含 __ow*，见 vite.config.ts）`)
+}
 
 for (const f of files) {
   const ext = extname(f.path)
