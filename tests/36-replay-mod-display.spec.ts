@@ -172,8 +172,8 @@ test('autoplay（Ctrl+Enter）：右上显示 HD 与 AT', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-// mod 类型色照官方 `OsuColour.ForModType`（`OsuColour.cs:192-217`）：选歌页 mod 卡与 HUD 的图标用同一份 `--mod-type-*`。
-test('选歌页 mod 卡的类型色是官方的（降难度绿、增难度红、转换紫、自动化蓝）', async ({ page }) => {
+// mod 类型色照官方 `OsuColour.ForModType`（`OsuColour.cs:192-217`），Automation 除外（SPEC §0 不抄官方蓝，取原创 `#5aaaf0`）：选歌页 mod 卡与 HUD 的图标用同一份 `--mod-type-*`。
+test('选歌页 mod 卡的类型色是官方的（降难度绿、增难度红、转换紫、自动化原创蓝）', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importWatchFixture(page, FIXTURE)
@@ -190,7 +190,7 @@ test('选歌页 mod 卡的类型色是官方的（降难度绿、增难度红、
     })
   expect(await accent('ez')).toBe('rgb(178, 255, 102)')
   expect(await accent('hr')).toBe('rgb(255, 102, 102)')
-  expect(await accent('at')).toBe('rgb(102, 204, 255)')
+  expect(await accent('at')).toBe('rgb(90, 170, 240)')
   // 选中各类型一张，看得见底色（未选中的卡是中性色）。
   for (const acronym of ['ez', 'dt', 'mr', 'wu', 'at']) await page.getByTestId(`mod-chip-${acronym}`).click()
   await page.mouse.move(640, 700)

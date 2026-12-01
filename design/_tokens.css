@@ -1318,12 +1318,12 @@
   --success-strong: hsl(168 62% 26%);
 
   /* 36：mod 类型的强调色，照官方 `OsuColour.ForModType`（`osu.Game/Graphics/OsuColour.cs:192-217`）与各色值（`:331` Yellow、`:410` Pink1、`:416` Purple1、`:422` Blue1、
-   * `:434` Lime1、`:452` Red1）：色值写在 `.cs` 里，可抄（与上面三色的「原创选取」设计规则不同，leader 裁定 mod 类型色照官方）。
+   * `:434` Lime1、`:452` Red1）：色值写在 `.cs` 里，可抄（与上面三色的「原创选取」设计规则不同，leader 裁定 mod 类型色照官方）；唯独 Automation 不抄官方 Blue1 `#66ccff`：SPEC §0「不精确复制官方任何已知蓝色系 hex」仍然有效，这里取原创的 `#5aaaf0`（肉眼接近天蓝，不等于任何官方蓝）。
    * 消费点：HUD 右上的 mod 显示（`ModDisplay.svelte`）、选歌页 mod 卡（`SongSelect.svelte`）、mod 定制面板的开关（`ModCustomisationPanel.svelte`）。 */
   --mod-type-reduction: #b2ff66;
   --mod-type-increase: #ff6666;
   --mod-type-conversion: #8c66ff;
-  --mod-type-automation: #66ccff;
+  --mod-type-automation: #5aaaf0;
   --mod-type-fun: #ff66ab;
   --mod-type-system: #ffcc22;
 
