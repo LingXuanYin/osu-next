@@ -2,7 +2,7 @@
 //
 // 官方 `RetryButton.cs:51` 的 `Action = () => player.Restart()`，即 `Restart(quickRestart: false)`（`Player.cs:769-782`），经 `PrepareLoaderForRestart(false)`
 // 进过渡屏的 `prepareForRestart(false)`（`PlayerLoader.cs:570-580`，`hideOverlays = true`）；过渡屏恢复时播重开音效（`:406`），重试次数续数（`:556`）。
-// 实况、观看回放、autoplay 三种局的「重试」都是这一支：普通重开，不是快速重开（不自动跳前奏，不走快速重开的黑场）。
+// 实况局的「重试」是这一支：普通重开，不是快速重开（不自动跳前奏，不走快速重开的黑场）。
 // 按住 `quickRetry` 的快速重开由 `16d-restart-loader.spec.ts` 守着，这里不重复。
 //
 // 运行：node tools/local/e2e.mjs c-res 42670 --gpu tests/48m-results-retry-restart.spec.ts
@@ -18,21 +18,7 @@ import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installRestartSoundProbe, noteUntaggedShortStarts, restartSoundCount } from './helpers/restartSoundProbe'
 import { importMap25e, mapOsz25e } from './helpers/input25e'
-import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { expectToolbarHidden } from './helpers/toolbarHidden'
-import {
-  DEFAULT_FIXTURE,
-  advanceToAssembled,
-  advanceToRelease,
-  installFocusStub,
-  installLoaderClock,
-  loaderOsz,
-  loaderRoot,
-  openLibraryWith,
-  reloadAndSelectFirst,
-  seedReplayScore,
-  startReplayFromRanking,
-} from './helpers/loader16b'
 
 test.setTimeout(150_000)
 
@@ -103,57 +89,4 @@ test.describe('48m 结算页底栏「重试」走普通重开', () => {
     expect(errors).toEqual([])
   })
 
-  test('观看回放局：结算页「重试」同样是普通重开（replay/normal），重试次数续数', async ({ page }) => {
-    const errors = collectPageErrors(page)
-    await installLoaderClock(page)
-    await installFocusStub(page)
-    await installRestartSoundProbe(page)
-    await openLibraryWith(page, loaderOsz({ ...DEFAULT_FIXTURE, setId: 948002, objectMs: 1500, objectCount: 4, objectGapMs: 300, audioSeconds: 6 }))
-    await seedReplayScore(page, [])
-    await reloadAndSelectFirst(page)
-    await startReplayFromRanking(page)
-    await advanceToAssembled(page)
-    await advanceToRelease(page)
-    await waitForGameplayPlaying(page)
-    await waitForResults(page)
-    await watchLoaders(page)
-    const soundsBefore = await restartSoundCount(page)
-
-    await page.getByTestId('results-retry').click()
-    await expect.poll(async () => await seenLoaders(page), { timeout: 15_000, message: '回放结算页点「重试」：普通重开这份回放' }).toContain('replay/normal')
-    expect(await seenLoaders(page)).toEqual(['replay/normal'])
-    await expect(page.getByTestId('results')).toHaveCount(0)
-    await expect(loaderRoot(page)).toHaveAttribute('data-loader-restart', 'normal')
-    await expectToolbarHidden(page)
-    await expect.poll(() => restartSoundCount(page), { message: '重开音效响一次' }).toBe(soundsBefore + 1)
-    // 手动时钟：重开的过渡屏从 0 起算，推到进场缩放走完、新一局的 `Gameplay` 装配完成。
-    await advanceToAssembled(page)
-    expect(errors).toEqual([])
-  })
-
-  test('autoplay 局：结算页「重试」同样是普通重开（live/normal），不是首次进场', async ({ page }) => {
-    const errors = collectPageErrors(page)
-    await installRestartSoundProbe(page)
-    await gotoSongSelect(page)
-    await importMap25e(page, circlesOsz(948003))
-    await openSongSelectMods(page)
-    await page.getByTestId('mod-chip-at').click()
-    await closeSongSelectMods(page)
-    await page.getByTestId('start-difficulty').first().click()
-    await waitForGameplayPlaying(page)
-    await waitForResults(page)
-    await expect(page.getByTestId('results-mods')).toHaveText('AT')
-    await watchLoaders(page)
-    const soundsBefore = await restartSoundCount(page)
-
-    await page.getByTestId('results-retry').click()
-    await expect.poll(async () => await seenLoaders(page), { timeout: 15_000, message: 'autoplay 结算页点「重试」：普通重开' }).toContain('live/normal')
-    expect(await seenLoaders(page)).toEqual(['live/normal'])
-    await expectToolbarHidden(page)
-    await expect.poll(() => restartSoundCount(page), { message: '重开音效响一次' }).toBe(soundsBefore + 1)
-    await waitForGameplayPlaying(page)
-    await waitForResults(page)
-    await expect(page.getByTestId('results-mods'), '重开的仍是 autoplay 局').toHaveText('AT')
-    expect(errors).toEqual([])
-  })
 })

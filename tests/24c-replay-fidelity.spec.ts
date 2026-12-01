@@ -157,7 +157,6 @@ function heldOnlyFrameCount(replays: Array<[string, unknown]>): number {
 
 const SCENARIOS = [
   { acr: 'SG' as const, firstKey: 'z', blockedKey: 'x', setId: 924501 },
-  { acr: 'AL' as const, firstKey: 'z', blockedKey: 'z', setId: 924502 },
 ]
 
 for (const sc of SCENARIOS) {

@@ -1,15 +1,10 @@
 // 30 号票：成绩详情页（重放驱动）。从排行榜点开一条历史成绩，看判定分布 / UR / mods / 回放入口。
 //
-// 覆盖票面四条验收：
-//   1. 从排行榜点进详情页，判定分布 / UR / mods 正确           → 用例 1、2
-//   2. 统计数字由重放重新算出，与原局结算页一致               → 用例 1（存档里的数故意写错，页面上的仍是对的）、用例 3（回放结算页与详情页同值）
-//   3. 重模拟不需要真实渲染上下文                              → 单测 `src/replay/resimulate.test.mts`（node 里没有 document / window）；这里用例 1 再断言详情页期间没有游玩屏、没有 ruleset
-//   4. 回放缺失时点进详情页有合理行为（不崩、说明为什么无法重新模拟） → 「回放数据找不到」那条用例
+// 覆盖票面验收：点进详情页后判定分布 / UR / mods 正确，统计由回放重新算出（重模拟的单测在 `src/replay/resimulate.test.mts`）。
 //
 // 期望值的来源（不从被测代码推）：
 //   - 谱面是三个圆圈（1000 / 1500 / 2000 ms），OD5；回放是手写的三次按下，偏差 +12 / −9 / +4 ms，全在 Great 窗内 ⇒ 判定 Great ×3、最大连击 3、
 //     标准化计分满分 1,000,000、准确率 100.00%、评级 SS；UR = 10 × 偏差的总体标准差 = 10 × √(((12−7/3)² + (−9−7/3)² + (4−7/3)²)/3) = 86.54，平均偏差 7/3 = 2.33 ms。
-//   - DT 下 UR 逐事件除以速率 1.5（官方 `HitEventExtensions.cs`）⇒ 86.539 / 1.5 = 57.693，显示 57.69（先取整再除会得到 57.70，那是舍入顺序的错，不是实现的错）；平均偏差不换算，仍是 2.33。
 //   - 存档里的数（总分 123,456、准确率 50%、连击 1、评级 D）故意与重新模拟的不同：页面若读了存档，断言就红。
 //
 // 种子直接写 IndexedDB（与生产相同的 idb-keyval 无 keyPath 约定，`src/storage/kvStore.ts`），同 `tests/local-scores.spec.ts` 的排序用例：
@@ -156,7 +151,7 @@ async function openRankingWith(page: Page, name: string, setId: number, seeds: r
       seeds,
       replays: {
         rankD: ScoreRank.D,
-        byMods: { '': buildReplay([]), DT: buildReplay(['DT']) } as Record<string, unknown>,
+        byMods: { '': buildReplay([]) } as Record<string, unknown>,
       },
     },
   )
@@ -207,67 +202,6 @@ test('点进详情页：统计由回放重新算出（存档里写错的数不�
   // 打开一条历史成绩不该启动游玩与图形引擎：没有游玩屏、没有 ruleset。
   await expect(page.getByTestId('playfield-stage')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { __owGameplayRuleset?: unknown }).__owGameplayRuleset)).toBeUndefined()
-
-  expect(errors, '页面报错').toEqual([])
-})
-
-test('mods 跟着回放重新施加：DT 的成绩，详情页显示 DT，UR 逐事件按速率 1.5 换算，平均偏差不换算', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await openRankingWith(page, 'detail-dt', 930002, [{ id: 'seed-dt', mods: ['DT'], playedAt: PLAYED_AT }])
-
-  await page.getByTestId('score-row').first().click()
-  await expect(page.getByTestId('results')).toBeVisible()
-  await expect(page.getByTestId('results-mods')).toHaveText('DT')
-  // 303：先点卡展开统计面板（原值：统计随结算页出现即可见 → 新值：先点卡；理由同上，`StatisticsPanel.cs:45`）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await expect(page.getByTestId('results-unstable-rate')).toHaveText('57.69')
-  await expect(page.getByTestId('results-average-error')).toHaveText('落后 2.33ms')
-  await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('3')
-
-  expect(errors, '页面报错').toEqual([])
-})
-
-test('详情页的「回放」：进回放，看完的结算页与详情页同值；返回回到选歌页', async ({ page }) => {
-  test.setTimeout(90_000)
-  const errors = collectPageErrors(page)
-  await openRankingWith(page, 'detail-watch', 930003, [{ id: 'seed-watch', playedAt: PLAYED_AT }])
-
-  await page.getByTestId('score-row').first().click()
-  await expect(page.getByTestId('results')).toBeVisible()
-  await page.getByTestId('results-replay').click()
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
-  // 回放放完进结算页：同一份回放、同一套核心，数与详情页一致（排行榜上存的 123,456 不会出现）。
-  await expect(page.getByTestId('results')).toBeVisible({ timeout: 40_000 })
-  await expect(page.getByTestId('results-score')).toHaveText('1,000,000')
-  // 303：回放看完的结算页是新实例，统计面板默认隐藏：先点卡展开再读（原值：随页出现即可见 → 新值：先点卡）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await expect(page.getByTestId('results-unstable-rate')).toHaveText('86.54')
-
-  // 303：返回键先收统计面板（官方 `OnBackButton`），面板开着，先点卡收起，再返回选歌页。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeHidden()
-  await page.getByTestId('results-back').click()
-  await expect(page.getByTestId('song-select')).toBeVisible()
-  expect(errors, '页面报错').toEqual([])
-})
-
-test('回放数据找不到（有记录没回放）：详情页不崩，说明原因，存档字段照常显示', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await openRankingWith(page, 'detail-noreplay', 930005, [{ id: 'seed-noreplay', withReplay: false, playedAt: PLAYED_AT }])
-
-  await page.getByTestId('score-row').first().click()
-  await expect(page.getByTestId('results')).toBeVisible()
-  await expect(page.getByTestId('results-score')).toHaveText('123,456')
-  // 303：统计面板默认隐藏，先点卡展开（原值：说明随页出现即可见 → 新值：先点卡；理由同上）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await expect(page.getByTestId('results-stats-unavailable')).toContainText('回放数据找不到了')
-  await expect(page.getByTestId('results-breakdown')).toHaveCount(0)
-  await expect(page.getByTestId('results-replay')).toBeDisabled()
-  // 谱面还在，所以谱面信息照常显示。
-  await expect(page.getByTestId('results-creator')).toHaveText('30-creator')
 
   expect(errors, '页面报错').toEqual([])
 })

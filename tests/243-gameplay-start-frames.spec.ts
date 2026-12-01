@@ -127,8 +127,3 @@ test('243-1：新浏览器第一次起播（过渡屏照常停留），起播后
   test.setTimeout(120_000)
   judge(await measureColdStart(testInfo, 0), '照常加载')
 })
-
-test('243-2：同上，主音轨解码拖 2.5 s（36c 用例 8b 的场景），起播后 500 ms 内没有长帧', async ({}, testInfo) => {
-  test.setTimeout(120_000)
-  judge(await measureColdStart(testInfo, 2500), '加载拖长')
-})

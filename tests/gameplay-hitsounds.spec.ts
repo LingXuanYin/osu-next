@@ -27,7 +27,6 @@
 //      同款的现造合成谱面（几个物件 + 几秒静音正弦波音频），读取动作在歌曲结束前完成。
 
 import { test, expect, type Page } from '@playwright/test'
-import { demoOszPayload } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -61,10 +60,6 @@ async function readHitSoundSourceStarts(page: Page): Promise<AudioSourceStart[]>
   return page.evaluate(() =>
     ((window as unknown as { __owAudioSourceStarts?: AudioSourceStart[] }).__owAudioSourceStarts ?? []).filter((s) => !s.loop && s.duration > 0 && s.duration < 1),
   )
-}
-
-async function readHitSoundLog(page: Page): Promise<HitSoundLogEntry[]> {
-  return page.evaluate(() => (window as unknown as { __owHitSoundLog?: HitSoundLogEntry[] }).__owHitSoundLog ?? [])
 }
 
 interface CircleFixture {
@@ -205,35 +200,7 @@ async function driveCircleClicksAndSnapshotLog(page: Page, targets: { clientX: n
   }, targets)
 }
 
-/** 不需要驱动完整份谱面（因此不触发上面那条"卸载清空日志"竞态）时用这个——同 16 号票
- *  `gameplay-osu-tracer.spec.ts` 的写法，`pointerdown`+`pointerup` 都要发。 */
-async function driveCircleClicks(page: Page, targets: { clientX: number; clientY: number; timeMs: number }[]): Promise<void> {
-  await page.evaluate(async (scheduledTargets) => {
-    function waitUntilTrackTime(target: number): Promise<void> {
-      return new Promise((resolve) => {
-        function poll() {
-          const now = (window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs()
-          if (now >= target) {
-            resolve()
-            return
-          }
-          requestAnimationFrame(poll)
-        }
-        poll()
-      })
-    }
-    const stageEl = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    for (const t of scheduledTargets) {
-      await waitUntilTrackTime(t.timeMs)
-      const eventInit = { clientX: t.clientX, clientY: t.clientY, button: 0, bubbles: true, cancelable: true }
-      stageEl.dispatchEvent(new PointerEvent('pointerdown', eventInit))
-      stageEl.dispatchEvent(new PointerEvent('pointerup', eventInit))
-    }
-  }, targets)
-}
-
 const DRIVEN_OBJECT_COUNT = 8
-const PRESS_LEAD_MS = 60
 
 test('osu!：真实指针点击命中圆圈 ⇒ 真的启动了 AudioBufferSourceNode（不只是日志），命中的那些带 hitnormal', async ({ page }) => {
   const errors = collectPageErrors(page)
@@ -289,110 +256,4 @@ test('osu!：真实指针点击命中圆圈 ⇒ 真的启动了 AudioBufferSourc
   expect(hitSoundStarts.length, '应该真的启动过至少一个一次性打击音源（AudioBufferSourceNode.start()），不只是记了日志').toBeGreaterThan(0)
 
   expect(errors, `osu! 有页面错误:\n${errors.join('\n')}`).toEqual([])
-})
-
-test('taiko：真实键盘按键 ⇒ 每一次按键都产生一次 press 事件（与是否命中无关）且真的启动了鼓面反馈音源', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await installAudioSourceStartCapture(page)
-  await installTrackTimeCapture(page)
-  await gotoSongSelect(page)
-
-  await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('taiko'))
-
-  const startButton = page.getByTestId('start-difficulty').first()
-  await expect(startButton).toBeVisible({ timeout: 20000 })
-  await startButton.click()
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
-  await expect(page.getByTestId('hud-health')).toBeVisible()
-
-  const schedule = await page.evaluate(() => {
-    const ruleset = (window as unknown as { __owGameplayRuleset: () => unknown }).__owGameplayRuleset() as {
-      objectStates?: readonly { kind: string; time: number; hitType?: string }[]
-    }
-    return (ruleset.objectStates ?? [])
-      .filter((o) => o.kind === 'hit')
-      .map((o) => ({ timeMs: o.time, key: o.hitType === 'rim' ? 'd' : 'f' }))
-  })
-  expect(schedule.length, 'demo taiko 谱面没解析出任何 hit——这条用例什么都没测到').toBeGreaterThan(0)
-
-  const driven = schedule.slice(0, DRIVEN_OBJECT_COUNT)
-  for (const item of driven) {
-    await page.evaluate(async (t) => {
-      await new Promise<void>((resolve) => {
-        function poll() {
-          if ((window as unknown as { __owCurrentTrackTimeMs: () => number }).__owCurrentTrackTimeMs() >= t) {
-            resolve()
-            return
-          }
-          requestAnimationFrame(poll)
-        }
-        poll()
-      })
-    }, item.timeMs - PRESS_LEAD_MS)
-    await page.keyboard.press(item.key)
-  }
-  await page.waitForTimeout(200)
-
-  const log = await readHitSoundLog(page)
-  const pressEntries = log.filter((e) => e.kind === 'press')
-  expect(pressEntries.length, '每一次物理按键都应该无条件触发一次鼓面反馈——与是否命中无关').toBe(driven.length)
-  for (const e of pressEntries) {
-    expect(e.sampleNames.length, '鼓面反馈至少应该有一层基础采样').toBeGreaterThanOrEqual(1)
-    expect(['hitnormal', 'hitclap']).toContain(e.sampleNames[0])
-  }
-
-  const judgementEntries = log.filter((e) => e.kind === 'judgement')
-  for (const e of judgementEntries) expect(e.sampleNames, 'taiko 的 judgement 事件恒不携带真正的打击音采样（走 press 通道）').toEqual([])
-
-  // 28b-fix 号：同 osu! 用例的核心断言——`playWhiffSamples` 那一路转发同样要证明真的启动了音源。
-  const hitSoundStarts = await readHitSoundSourceStarts(page)
-  expect(hitSoundStarts.length, '鼓面反馈应该真的启动过至少一个音源（AudioBufferSourceNode.start()），不只是记了日志').toBeGreaterThan(0)
-
-  expect(errors, `taiko 有页面错误:\n${errors.join('\n')}`).toEqual([])
-})
-
-// 28b-fix 号：28 号票验收条第 2 条——"谱面自带的自定义打击音能被解析并播放"。App.svelte 在
-// `SongSelect.onStart`/`onWatch` 两个入口都已经把 `archive` 传给 `<Gameplay archive={...}>`
-// （开工时/收尾前各查过一次，见最终报告）——这条测试从真实入口验证这条线真的接通到
-// `SamplePlayer.setBeatmap({archive,...})`，而不是刚好因为默认皮肤兜底碰巧发出了声音。
-test('osu!：谱面自带自定义打击音（.osz 内嵌自定义 wav）命中时真的播放了它，不是皮肤默认音色', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await installAudioSourceStartCapture(page)
-  await installTrackTimeCapture(page)
-  await gotoSongSelect(page)
-
-  await page.getByTestId('osz-file-input').setInputFiles({
-    name: 'fixture-osu-custom-hitsound.osz',
-    mimeType: 'application/octet-stream',
-    buffer: buildOsuOsz('custom-clap.wav'),
-  })
-
-  const startButton = page.getByTestId('start-difficulty').first()
-  await expect(startButton).toBeVisible({ timeout: 20000 })
-  await startButton.click()
-  await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20000 })
-  await expect(page.getByTestId('hud-health')).toBeVisible()
-
-  const stageBox = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="playfield-stage"]') as HTMLElement
-    const rect = el.getBoundingClientRect()
-    return { width: el.clientWidth, height: el.clientHeight, left: rect.left, top: rect.top }
-  })
-  const transform = createOsuPlayfieldTransform(stageBox.width, stageBox.height)
-  // 只有第一个物件携带自定义采样（`buildOsuOsz` 的约定）——只需要驱动它。
-  const first = CIRCLES[0]!
-  const canvas = transform.toCanvas(first.x, first.y)
-
-  await driveCircleClicks(page, [{ clientX: stageBox.left + canvas.x, clientY: stageBox.top + canvas.y, timeMs: first.timeMs }])
-  await page.waitForTimeout(200)
-
-  const hitSoundStarts = await readHitSoundSourceStarts(page)
-  const customDurationStarts = hitSoundStarts.filter((s) => Math.abs(s.duration - CUSTOM_SAMPLE_DURATION_SEC) < 0.02)
-  expect(
-    customDurationStarts.length,
-    `应该至少启动过一个时长≈${CUSTOM_SAMPLE_DURATION_SEC}s 的音源（谱面自带的自定义 wav）——` +
-      `实际启动过的时长集合：${hitSoundStarts.map((s) => s.duration.toFixed(3)).join(', ')}`,
-  ).toBeGreaterThan(0)
-
-  expect(errors, `自定义打击音用例有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

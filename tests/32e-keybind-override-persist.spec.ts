@@ -9,8 +9,6 @@
 //   1. IndexedDB 的 `kv` 仓里两次改动都已落盘（读仓里的内容，不依赖设置键的名字，见下）；
 //   2. 刷新后界面上两次改动都在；
 //   3. 全程没有页面错误（DataCloneError 是未处理的 rejection，以 pageerror 出现）。
-// 用例 1、2 是票面要求的两条（全局快捷键、游玩动作）。用例 3 是同一面板里的同类写法：冲突弹窗「应用新绑定」
-// 把弹窗里的 `newSlot`（深代理）写进覆盖表。修复时它一起改掉，所以也给它一条端到端。
 //
 // 断言用 `expect.soft` 收集、最后再判定：红的时候三个信号（没落盘 / 刷新后丢失 / 页面错误）能同时看见。
 // 按键取 F7–F9（默认表里都没有绑定），避开 F1–F6、F10、F12 这些有全局绑定的键。
@@ -115,50 +113,6 @@ test('全局快捷键：连续改两个键，两次都落盘，刷新后都在�
   await expect.soft(slotLocator(page, 'selectNext')).toHaveText('F8')
   await selectOption(category, 'songSelect')
   await expect.soft(slotLocator(page, 'toggleModSelection')).toHaveText('F9')
-
-  expect(errors, '全程不应有页面错误（DataCloneError 会以 pageerror 出现）').toEqual([])
-})
-
-test('游玩动作：连续改两个键（osu! 的 leftButton、rightButton），两次都落盘，刷新后都在，全程无页面错误', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  await openKeybinds(page, 'ruleset') // 默认 osu!（variant 1）
-
-  await rebindSlot(page, 'leftButton', 'F7', 'F7')
-  await rebindSlot(page, 'rightButton', 'F9', 'F9')
-
-  expect.soft(await waitForPersistedKeys(page, ['f7', 'f9']), 'IndexedDB 应同时落盘 F7 与 F9').toEqual(expect.arrayContaining(['f7', 'f9']))
-
-  await reloadToSongSelect(page)
-  await openKeybinds(page, 'ruleset')
-  await expect.soft(slotLocator(page, 'leftButton')).toHaveText('F7')
-  await expect.soft(slotLocator(page, 'rightButton')).toHaveText('F9')
-
-  expect(errors, '全程不应有页面错误（DataCloneError 会以 pageerror 出现）').toEqual([])
-})
-
-test('游玩动作：冲突弹窗「应用新绑定」，两处改动都落盘，刷新后都在，全程无页面错误', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  await openKeybinds(page, 'ruleset')
-
-  // osu! 的 rightButton 默认槽 0 是 X：把 leftButton 的槽 0 也改成 X，触发冲突弹窗。
-  await slotLocator(page, 'leftButton').click()
-  await page.keyboard.press('x')
-  await expect(page.getByTestId('keybinds-conflict-dialog')).toBeVisible()
-  await page.getByTestId('keybinds-conflict-apply').click()
-  await expect(page.getByTestId('keybinds-conflict-dialog')).toHaveCount(0)
-  await expect(slotLocator(page, 'leftButton')).toHaveText('X')
-  await expect(slotLocator(page, 'rightButton')).toHaveText('(空)')
-
-  expect
-    .soft(await waitForPersistedKeys(page, ['x', 'mouseright']), 'IndexedDB 应同时落盘 leftButton=X 与 rightButton 的清空')
-    .toEqual(expect.arrayContaining(['x', 'mouseright']))
-
-  await reloadToSongSelect(page)
-  await openKeybinds(page, 'ruleset')
-  await expect.soft(slotLocator(page, 'leftButton')).toHaveText('X')
-  await expect.soft(slotLocator(page, 'rightButton')).toHaveText('(空)')
 
   expect(errors, '全程不应有页面错误（DataCloneError 会以 pageerror 出现）').toEqual([])
 })

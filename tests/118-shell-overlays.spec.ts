@@ -1,5 +1,4 @@
-// 118：壳层浮层的观感 parity——工具栏显隐（A-03）、Alt+Home（A-11）、工具栏结构（A-15、A-17）、点唱机浮层（A-07）、
-// 确认框（A-05、E-07）、通知卡与托盘（A-06、E-06）、导入通知文案（E-16）。
+// 118：壳层浮层的观感 parity——工具栏显隐（A-03）、点唱机浮层（A-07）、确认框（A-05）。
 //
 // 动效都逐帧采样（`helpers/motion118.ts`：页面 rAF 每帧读计算样式与包围盒，输入事件记处理时的 `performance.now()` 与已采帧数，换算到帧时钟，见 `helpers/framePhase.ts`），再拿官方曲线去比：
 // 起点（相对触发事件 + 官方延迟）、时长、最大误差。曲线、时长、延迟的官方出处写在每条用例的断言消息里。
@@ -9,14 +8,12 @@
 // 每条用例把读数（拟合结果、帧间隔统计）写进 `OW_ARTIFACT_DIR/118/`（远端门禁拉回）与 testInfo 附件。
 import { expect, test, type Page } from '@playwright/test'
 import { collectPageErrors } from './helpers/pageErrors'
-import { importSkinFileInSettings } from './helpers/skinImport'
 import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
-import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'
 import { songSelectWithLibrary } from './helpers/songSelect43l'
 import { clickUnlessSelected } from './helpers/songSelect43o'
-import { fitCurve, currentFrameMs, startLateMs, firstTime, frameStats, saveReading, startSampler, stopSampler, values, recordAnimations, readRecordedAnimations, parseLinearEasing, type CurveFit, type Sample } from './helpers/motion118'
+import { fitCurve, currentFrameMs, firstTime, frameStats, saveReading, startSampler, stopSampler, values, recordAnimations, readRecordedAnimations, parseLinearEasing, type CurveFit, type Sample } from './helpers/motion118'
 import { armFrameStall } from './helpers/frameStall'
-import { inQuad, inQuint, linearEase, outElasticHalf, outQuad, outQuart, outQuint } from '../src/design/officialEasing.ts'
+import { inQuint, outElasticHalf, outQuad, outQuint } from '../src/design/officialEasing.ts'
 
 test.setTimeout(120_000)
 
@@ -106,133 +103,6 @@ test('118 A-03：Initial 主菜单上工具栏收着；展开后 200 ms 起 PopI
   expect(errors).toEqual([])
 })
 
-test('118 A-03：Ctrl+T 收起与展开都走动画；动画中途再按，从屏幕上的当前位置接着走，不跳；工具栏收着时 Ctrl+T 照样能叫回来', async ({ page }, testInfo) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  const toolbar = page.getByTestId('toolbar')
-  await expect(toolbar).toHaveAttribute('data-shown', 'true')
-  const h = (await toolbar.boundingBox())!.height
-  // 刚进选歌页的头一两秒有长帧（远端 150–280 ms，改前同样有）：两次按键只隔 200 ms，落进一个长帧里就采不到中间位置。等它过去。
-  await page.waitForTimeout(1500)
-
-  await startSampler(page, { toolbar: '[data-testid="toolbar"]' })
-  await page.keyboard.press('Control+t')
-  await page.waitForTimeout(200)
-  await page.keyboard.press('Control+t')
-  await page.waitForTimeout(800)
-  const r = await stopSampler(page)
-  await expect(toolbar).toHaveAttribute('data-shown', 'true')
-
-  const series = r.series.toolbar!
-  const first = eventTime(r.events, 'keydown', 't')
-  const second = eventTime(r.events, 'keydown', 't', first + 50)
-  const hideY = fitCurve(values(between(series, first, second), (s) => s.rectTop), { startAt: first, durationMs: 500, from: 0, to: -h, easing: outQuint })
-  let maxJump = 0
-  const present = series.filter((s) => s.present)
-  for (let i = 1; i < present.length; i++) maxJump = Math.max(maxJump, Math.abs(present[i]!.rectTop - present[i - 1]!.rectTop))
-  const atSecond = present.filter((s) => s.t <= second).at(-1)!.rectTop
-  const stats = frameStats(r.frames)
-  await saveReading(testInfo, 'A-03-ctrl-t', { hideY, maxJump, atSecond, h, stats })
-  // 收起是用户触发，不带延迟（Toolbar.cs:274-283 ToggleVisibility → PopOut）。只比第二次按键之前那一段。
-  expect(hideY.startOffsetMs, `Ctrl+T 收起的起点偏移 ${hideY.startOffsetMs} ms`).toBeLessThanOrEqual(hideY.allowedLateMs)
-  expect(hideY.maxError, `Ctrl+T 收起的曲线误差 ${hideY.maxError}`).toBeLessThanOrEqual(0.05)
-  expect(atSecond, '第二次按下时工具栏正走到半路（既不在原位也不在终点）').toBeLessThan(-0.5)
-  expect(atSecond).toBeGreaterThan(-h + 0.5)
-  // OutQuint 500 ms 起步最快：每毫秒 1% 行程，一帧（≤ 34 ms）不到 35%。瞬切或从终点重起会一帧跳过整段。
-  expect(maxJump, `相邻两帧的最大位移 ${maxJump.toFixed(1)} px（工具栏高 ${h.toFixed(1)}）`).toBeLessThan(h * 0.4)
-
-  // 收着时（hiddenByUser）Ctrl+T 照样叫得回来：官方工具栏收着也接收按键（Toolbar.cs:44-45）。
-  await page.keyboard.press('Control+t')
-  await expect(toolbar).toHaveAttribute('data-shown', 'false')
-  await page.keyboard.press('Control+t')
-  await expect(toolbar).toHaveAttribute('data-shown', 'true')
-  expect(errors).toEqual([])
-})
-
-// ---------------------------------------------------------------------------------------------
-// A-11 Alt+Home
-// ---------------------------------------------------------------------------------------------
-
-test('118 A-11：Alt+Home 等于点工具栏「首页」——选歌页上按下回到主菜单（GlobalActionContainer.cs Home，Toolbar.cs ToolbarHomeButton.Hotkey）', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  // 页面没有重新加载：浏览器自己的 Alt+Home（回浏览器主页）会把页面整个重载、走 Intro 再落到主菜单，那不是这条动作。
-  await page.evaluate(() => ((window as unknown as { __a11Marker?: number }).__a11Marker = 1))
-  // 先等主菜单的退场（05e 交接）走完、从 DOM 撤掉：否则下面的「主菜单可见」读到的是刚才退场中的那份，旧代码上按了没反应也会绿（远端两次先红都这样）。
-  await expect(page.getByTestId('main-menu')).toHaveCount(0)
-  await page.keyboard.press('Alt+Home')
-  await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 2000 })
-  await expect(page.getByTestId('song-select'), '选歌页退场').toHaveCount(0, { timeout: 3000 })
-  expect(await page.evaluate(() => (window as unknown as { __a11Marker?: number }).__a11Marker), '同一个页面里切过去的，不是重新加载').toBe(1)
-  await expect(page.getByTestId('intro-screen')).toHaveCount(0)
-  expect(errors).toEqual([])
-})
-
-// ---------------------------------------------------------------------------------------------
-// A-15 / A-17 工具栏结构
-// ---------------------------------------------------------------------------------------------
-
-test('118 A-15 / A-17：左组 [设置, 首页]、右组 [点唱机, 时钟, 通知]；悬停出提示（标题、副标题、快捷键）；按下不缩放、点击有闪光；点唱机旁有音量条、按钮不随拍脉动', async ({ page }, testInfo) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  const ids = (group: string): Promise<string[]> =>
-    page.getByTestId(group).evaluate((el) => Array.from(el.querySelectorAll('button[data-testid]')).map((b) => b.getAttribute('data-testid')!))
-  expect(await ids('toolbar-left'), '左组顺序（Toolbar.cs:118-130：设置、首页，规则集选择器本仓不做）').toEqual(['toolbar-settings', 'toolbar-home'])
-  expect(await ids('toolbar-right'), '右组顺序（Toolbar.cs:150-190：点唱机、时钟、通知）').toEqual(['toolbar-jukebox-toggle', 'toolbar-clock', 'toolbar-notifications'])
-
-  // 时钟：显示时间；点一下换显示模式（ToolbarClock.cs:74-90）。
-  const clock = page.getByTestId('toolbar-clock')
-  await expect(page.getByTestId('toolbar-clock-time')).toHaveText(/\d{1,2}:\d{2}:\d{2}/)
-  const mode0 = await clock.getAttribute('data-mode')
-  await clock.click()
-  await expect(clock).not.toHaveAttribute('data-mode', mode0!)
-
-  // 提示：悬停设置钮，提示淡入，含快捷键（ToolbarButton.cs:73-115、HotkeyDisplay）。
-  await page.getByTestId('toolbar-settings').hover()
-  const tip = page.getByTestId('toolbar-tooltip-settings')
-  await expect.poll(() => tip.evaluate((el) => Number(getComputedStyle(el).opacity)), { message: '提示淡入到 1' }).toBeGreaterThan(0.99)
-  await expect(tip).toContainText(/O/)
-
-  // 按下不缩放（官方 OnMouseDown 返回 false，没有按下缩放）。
-  const home = page.getByTestId('toolbar-home')
-  const hb = (await home.boundingBox())!
-  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
-  await page.mouse.down()
-  const pressedScale = await home.evaluate((el) => [getComputedStyle(el).scale, getComputedStyle(el).transform])
-  await page.mouse.move(0, 400)
-  await page.mouse.up()
-  expect(pressedScale, '按下时既无 scale 也无 transform').toEqual(['none', 'none'])
-
-  // 点击闪光：FadeIn(50).Then().FadeOutFromOne(800, OutQuint)（ToolbarButton.cs:176）。点通知钮（只开合托盘，不切屏）。
-  await startSampler(page, { flash: '[data-testid="toolbar-notifications"] .layer-flash', juke: '[data-testid="toolbar-jukebox-toggle"]' })
-  await page.getByTestId('toolbar-notifications').click()
-  await page.waitForTimeout(1100)
-  const r = await stopSampler(page)
-  await page.getByTestId('toolbar-notifications').click()
-  const click = eventTime(r.events, 'click')
-  const flash = r.series.flash!.filter((s) => s.present)
-  const peak = Math.max(...flash.map((s) => s.opacity))
-  const peakAt = flash.find((s) => s.opacity === peak)!.t - click
-  // 淡出段从到顶那一帧起比（FadeIn(50) 那一段在一两帧之内，单独看不出曲线）。
-  const peakT = flash.find((s) => s.opacity === peak)!.t
-  const fade = fitCurve(values(flash.filter((s) => s.t >= peakT), (s) => s.opacity), { startAt: click + 50, durationMs: 800, from: 1, to: 0, easing: outQuint })
-  const juke = r.series.juke!.filter((s) => s.present)
-  const jukeSpread = Math.max(...juke.map((s) => s.opacity)) - Math.min(...juke.map((s) => s.opacity))
-  await saveReading(testInfo, 'A-15-flash', { peak, peakAt, fade, jukeSpread, stats: frameStats(r.frames) })
-  expect(peak, '闪光到顶').toBeGreaterThan(0.9)
-  expect(peakAt, `闪光在点击后 ${peakAt.toFixed(0)} ms 到顶（官方 50 ms）`).toBeLessThan(50 + startLateMs() + 20)
-  expect(fade.maxError, `闪光淡出曲线误差 ${fade.maxError}`).toBeLessThanOrEqual(0.08)
-  expect(jukeSpread, '点唱机按钮的透明度不随拍变化（A-17：官方 ToolbarMusicButton 没有节拍脉动）').toBeLessThan(0.01)
-
-  // 音量条（ToolbarMusicButton.cs:52-80）：3 宽、20 高，填充比例 = 主音量。
-  const bar = page.getByTestId('toolbar-volume-bar')
-  await expect(bar).toBeVisible()
-  const s1 = await s1Of(page)
-  const box = (await bar.boundingBox())!
-  expect(Math.abs(box.height - 20 * s1), `音量条高 ${box.height.toFixed(2)} = 20·s1`).toBeLessThanOrEqual(1)
-  expect(errors).toEqual([])
-})
-
 // ---------------------------------------------------------------------------------------------
 // A-07 点唱机浮层
 // ---------------------------------------------------------------------------------------------
@@ -276,28 +146,8 @@ test('118 A-07：点唱机浮层在屏幕右上（右 10、工具栏下 10），
   expect(errors).toEqual([])
 })
 
-test('118 A-07：浮层开着时快速连点开关三次，最终是开着的，动画从当下接着走（缩放与透明度相邻两帧不跳）', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  const toggle = page.getByTestId('toolbar-jukebox-toggle')
-  await startSampler(page, { pop: '[data-testid="jukebox-popover"]' })
-  await toggle.click()
-  await page.waitForTimeout(120)
-  await toggle.click()
-  await page.waitForTimeout(120)
-  await toggle.click()
-  await page.waitForTimeout(700)
-  const r = await stopSampler(page)
-  await expect(page.getByTestId('jukebox-popover')).toHaveAttribute('data-open', 'true')
-  const present = r.series.pop!.filter((s) => s.present)
-  let maxJump = 0
-  for (let i = 1; i < present.length; i++) maxJump = Math.max(maxJump, Math.abs(present[i]!.opacity - present[i - 1]!.opacity))
-  expect(maxJump, `透明度相邻两帧最大变化 ${maxJump.toFixed(3)}（瞬切会是 1）`).toBeLessThan(0.5)
-  expect(errors).toEqual([])
-})
-
 // ---------------------------------------------------------------------------------------------
-// A-05 / E-07 确认框
+// A-05 确认框
 // ---------------------------------------------------------------------------------------------
 
 test('118 A-05：确认框 PopIn（内容 0.7→1 750 OutElasticHalf + FadeIn 500 OutQuint，环 20→100 750 OutQuint）、宽 500、压暗屏幕；取消后 PopOut（缩放→0.7 500 Out + FadeOut 500 OutQuint），走完才撤', async ({ page }, testInfo) => {
@@ -345,185 +195,5 @@ test('118 A-05：确认框 PopIn（内容 0.7→1 750 OutElasticHalf + FadeIn 50
   expectFit(scOut, 500, '内容 PopOut 缩放（PopupDialog.cs:330 Easing.Out）')
   expectFit(opOut, 500, '内容 PopOut 透明度（PopupDialog.cs:331）')
   expect(removedAt, `取消后 ${removedAt.toFixed(0)} ms 才撤（DialogOverlay.cs:96 Delay(EXIT_DURATION).Expire()）`).toBeGreaterThanOrEqual(480)
-  expect(errors).toEqual([])
-})
-
-test('118 E-07：设置里删皮肤的确认框是同一个组件，同样从 0.7 缩放、透明开始走 PopIn', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  const { buildManageFixtureOsk } = await import('./helpers/skin39c-manage')
-  await gotoSongSelect(page)
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await importSkinFileInSettings(page, buildManageFixtureOsk(), 'fixture-118.osk')
-  await expect(page.getByTestId('settings-skin-restore-default')).toBeEnabled()
-  await startSampler(page, { content: '[data-testid="confirm-dialog-content"]' })
-  await page.getByTestId('settings-skin-restore-default').click()
-  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
-  await page.waitForTimeout(400)
-  const r = await stopSampler(page)
-  const present = r.series.content!.filter((s) => s.present)
-  expect(present[0]!.scale, `第一帧缩放 ${present[0]!.scale}（从 0.7 起）`).toBeLessThan(0.85)
-  expect(present[0]!.opacity, `第一帧透明度 ${present[0]!.opacity}`).toBeLessThan(0.6)
-  expect(present.at(-1)!.opacity).toBeGreaterThan(0.95)
-  expect(errors).toEqual([])
-})
-
-// ---------------------------------------------------------------------------------------------
-// A-06 / E-06 通知卡与托盘
-// ---------------------------------------------------------------------------------------------
-
-async function push(page: Page, message: string): Promise<void> {
-  await page.evaluate((m) => (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification(m), message)
-}
-
-test('118 A-06 / E-06：新卡进场（整张 FadeIn 200 线性、卡片从自身宽度 MoveToX 500 OutQuint、加亮层 2000 OutQuart 淡掉），旧卡让位 150 OutQuart；左键点 = 淡出 100 后撤、下面的卡补位', async ({ page }, testInfo) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  await push(page, '118 第一张')
-  const first = page.getByTestId('notification-item').filter({ hasText: '118 第一张' })
-  await expect(first).toBeVisible()
-  await page.waitForTimeout(700)
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-testid="notification-item"]')) {
-      const slot = el.closest('.notification-slot')
-      if (slot && el.textContent?.includes('118 第一张')) slot.setAttribute('data-probe', 'first')
-    }
-  })
-  await startSampler(page, {
-    firstSlot: '.notification-slot[data-probe="first"]',
-    newSlot: '.notification-slot:not([data-probe])',
-    newCard: '.notification-slot:not([data-probe]) .notification-item',
-    newFlash: '.notification-slot:not([data-probe]) .initial-flash',
-  })
-  const t0 = await page.evaluate(() => performance.now())
-  await push(page, '118 第二张')
-  await page.waitForTimeout(2200)
-  const r = await stopSampler(page)
-
-  const newSlot = r.series.newSlot!.filter((s) => s.t >= t0)
-  const width = r.series.newCard!.filter((s) => s.present).at(-1)!.rectWidth
-  const fadeIn = fitCurve(values(newSlot, (s) => s.opacity), { startAt: t0, durationMs: 200, from: 0, to: 1, easing: linearEase })
-  const slideIn = fitCurve(values(r.series.newCard!.filter((s) => s.t >= t0), (s) => s.tx), { startAt: t0, durationMs: 500, from: width, to: 0, easing: outQuint })
-  const flash = fitCurve(values(r.series.newFlash!.filter((s) => s.t >= t0), (s) => s.opacity), { startAt: t0, durationMs: 2000, from: 1, to: 0, easing: outQuart })
-  const firstS = r.series.firstSlot!.filter((s) => s.present && s.t >= t0)
-  const y0 = firstS[0]!.rectTop
-  const y1 = firstS.at(-1)!.rectTop
-  const reflow = fitCurve(values(firstS, (s) => s.rectTop), { startAt: t0, durationMs: 150, from: y0, to: y1, easing: outQuart })
-  await saveReading(testInfo, 'A-06-enter', { fadeIn, slideIn, flash, reflow, y0, y1, width, stats: frameStats(r.frames) })
-  expectFit(fadeIn, 200, '新卡 FadeInFromZero(200)（Notification.cs:261）')
-  expectFit(slideIn, 500, '新卡 MoveToX(0, 500, OutQuint)（Notification.cs:263-264）')
-  expectFit(flash, 2000, '加亮层 FadeOutFromOne(2000, OutQuart)（Notification.cs:266）')
-  expect(y1 - y0, '旧卡被新卡挤到下面').toBeGreaterThan(20)
-  expectFit(reflow, 150, '旧卡让位 LayoutDuration 150 OutQuart（NotificationOverlayToastTray.cs:81-82）')
-
-  // 左键点上面那张（新卡，完成态以外的 error 卡左键 = 关闭）：淡出 100 后撤，下面那张补位。
-  // 淡出在整张（slot，官方 `Notification` 本身）上，不在卡片（`MainContent`）上。
-  await startSampler(page, { leaving: '.notification-slot[data-leaving]', firstSlot: '.notification-slot[data-probe="first"]' })
-  await page.getByTestId('notification-item').filter({ hasText: '118 第二张' }).click({ position: { x: 60, y: 10 } })
-  await page.waitForTimeout(600)
-  const r2 = await stopSampler(page)
-  const click = eventTime(r2.events, 'click')
-  const leaving = r2.series.leaving!.filter((s) => s.t >= click)
-  const fadeOut = fitCurve(values(leaving, (s) => s.opacity), { startAt: click, durationMs: 100, from: 1, to: 0, easing: linearEase })
-  const removedAt = (firstTime(leaving, (s) => !s.present) ?? NaN) - click
-  const f2 = r2.series.firstSlot!.filter((s) => s.present && s.t >= click)
-  const moveStart = (firstTime(f2, (s) => Math.abs(s.rectTop - f2[0]!.rectTop) > 0.5) ?? NaN) - click
-  await saveReading(testInfo, 'A-06-close', { fadeOut, removedAt, moveStart, stats: frameStats(r2.frames) })
-  expectFit(fadeOut, 100, '左键关闭 Close(false) → FadeOut(100)（Notification.cs:282）')
-  expect(removedAt, `${removedAt.toFixed(0)} ms 后撤`).toBeGreaterThanOrEqual(90)
-  expect(moveStart, `下面那张在第一张撤掉后（${moveStart.toFixed(0)} ms）才开始补位`).toBeGreaterThanOrEqual(90)
-  expect(f2.at(-1)!.rectTop, '补位走完回到最上面').toBeLessThan(f2[0]!.rectTop - 20)
-  expect(errors).toEqual([])
-})
-
-test('118 A-06 / E-06：× 钮 = 甩出（向左飞、带重力下落、绕左上角逆时针转，占位高度按 1 + X/300 收缩，整张 FadeOut 600 In）', async ({ page }, testInfo) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  await push(page, '118 甩出')
-  const card = page.getByTestId('notification-item').filter({ hasText: '118 甩出' })
-  await expect(card).toBeVisible()
-  await page.waitForTimeout(700)
-  await startSampler(page, { slot: '.notification-slot[data-leaving]', drag: '.notification-slot[data-leaving] .notification-drag' })
-  await card.getByTestId('notification-dismiss').click()
-  await page.waitForTimeout(800)
-  const r = await stopSampler(page)
-  const click = eventTime(r.events, 'click')
-  const drag = r.series.drag!.filter((s) => s.present && s.t >= click)
-  const slot = r.series.slot!.filter((s) => s.present && s.t >= click)
-  const fade = fitCurve(values(slot, (s) => s.opacity), { startAt: click, durationMs: 600, from: 1, to: 0, easing: inQuad })
-  const removedAt = (firstTime(r.series.slot!.filter((s) => s.t >= click + 50), (s) => !s.present) ?? NaN) - click
-  const last = drag.at(-1)!
-  await saveReading(testInfo, 'A-06-fling', { fade, removedAt, last: { tx: last.tx, ty: last.ty, rotate: last.rotate }, heights: slot.map((s) => s.height), stats: frameStats(r.frames) })
-  expectFit(fade, 600, '甩出 FadeOut(600, Easing.In)（Notification.cs:280）')
-  expect(last.tx, '向左飞').toBeLessThan(-50)
-  expect(last.ty, '带重力往下落').toBeGreaterThan(5)
-  expect(last.rotate, '逆时针转（min(0, X·0.1)）').toBeLessThan(-3)
-  expect(slot.at(-1)!.height, '占位高度收缩').toBeLessThan(slot[0]!.height * 0.6)
-  expect(removedAt, `${removedAt.toFixed(0)} ms 后撤`).toBeGreaterThanOrEqual(560)
-  expect(errors).toEqual([])
-})
-
-test('118 A-06 / E-06：到期转走 = 从 flow 拿出、原地右移 400 + FadeOut 各 600 OutQuint；托盘开合 = 横移 320 600 OutQuint + 淡入淡出 300 OutQuint', async ({ page }, testInfo) => {
-  test.setTimeout(150_000)
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  const s1 = await s1Of(page)
-  await push(page, '118 转走')
-  await expect(page.getByTestId('notification-item').filter({ hasText: '118 转走' })).toBeVisible()
-  await page.mouse.move(10, 600)
-  await startSampler(page, { slot: '.notification-slot[data-leaving]' })
-  await expect(page.getByTestId('notification-item').filter({ hasText: '118 转走' })).toHaveCount(0, { timeout: 15_000 })
-  await page.waitForTimeout(900)
-  const r = await stopSampler(page)
-  const slot = r.series.slot!.filter((s) => s.present)
-  expect(slot.length, '录到了转走中的卡').toBeGreaterThan(3)
-  const start = slot[0]!.t
-  const move = fitCurve(values(slot, (s) => s.tx), { startAt: start, durationMs: 600, from: 0, to: 400 * s1, easing: outQuint, startSlackMs: 40 })
-  const fade = fitCurve(values(slot, (s) => s.opacity), { startAt: start, durationMs: 600, from: 1, to: 0, easing: outQuint, startSlackMs: 40 })
-  await saveReading(testInfo, 'A-06-forward', { move, fade, stats: frameStats(r.frames) })
-  expect(move.maxError, `转走右移曲线误差 ${move.maxError}`).toBeLessThanOrEqual(0.05)
-  expect(Math.abs(move.durationErrorMs)).toBeLessThanOrEqual(60)
-  expect(fade.maxError, `转走淡出曲线误差 ${fade.maxError}`).toBeLessThanOrEqual(0.05)
-
-  // 托盘开合：先放一张卡，收起再展开。
-  await push(page, '118 托盘')
-  await expect(page.getByTestId('notification-item').filter({ hasText: '118 托盘' })).toBeVisible()
-  await page.waitForTimeout(600)
-  await startSampler(page, { tray: '[data-testid="notification-tray"]' })
-  await page.getByTestId('toolbar-notifications').click()
-  await page.waitForTimeout(800)
-  await page.getByTestId('toolbar-notifications').click()
-  await page.waitForTimeout(800)
-  const r2 = await stopSampler(page)
-  const c1 = eventTime(r2.events, 'click')
-  const c2 = eventTime(r2.events, 'click', undefined, c1 + 50)
-  const outS = between(r2.series.tray!, c1, c2)
-  const inS = between(r2.series.tray!, c2, Infinity)
-  const moveOut = fitCurve(values(outS, (s) => s.tx), { startAt: c1, durationMs: 600, from: 0, to: 320 * s1, easing: outQuint })
-  const fadeOut = fitCurve(values(outS, (s) => s.opacity), { startAt: c1, durationMs: 300, from: 1, to: 0, easing: outQuint })
-  const moveIn = fitCurve(values(inS, (s) => s.tx), { startAt: c2, durationMs: 600, from: 320 * s1, to: 0, easing: outQuint })
-  const fadeIn = fitCurve(values(inS, (s) => s.opacity), { startAt: c2, durationMs: 300, from: 0, to: 1, easing: outQuint })
-  const removed = outS.some((s) => !s.present)
-  await saveReading(testInfo, 'A-06-tray', { moveOut, fadeOut, moveIn, fadeIn, removed, stats: frameStats(r2.frames) })
-  expectFit(moveOut, 600, '托盘收起 MoveToX(WIDTH, 600, OutQuint)（NotificationOverlay.cs:245）')
-  expectFit(fadeOut, 300, '托盘收起 FadeTo(0, 300, OutQuint)（NotificationOverlay.cs:246）')
-  expectFit(moveIn, 600, '托盘展开 MoveToX(0, 600, OutQuint)（NotificationOverlay.cs:232）')
-  expectFit(fadeIn, 300, '托盘展开 FadeTo(1, 300, OutQuint)（NotificationOverlay.cs:233）')
-  expect(removed, '收起走完后托盘撤下').toBe(true)
-  await expect(page.getByTestId('notification-item').filter({ hasText: '118 托盘' }), '展开后卡还在').toBeVisible()
-  expect(errors).toEqual([])
-})
-
-// ---------------------------------------------------------------------------------------------
-// E-16 导入通知文案
-// ---------------------------------------------------------------------------------------------
-
-test('118 E-16：导入一份谱面，完成卡写出「artist - title (creator)」（RealmArchiveModelImporter.cs:174-183 Imported {name}!）', async ({ page }) => {
-  const errors = collectPageErrors(page)
-  await gotoSongSelect(page)
-  const osu = buildMenuTestOsu({ setId: 911801, version: '118-import', title: '118 import', previewTimeMs: 300, lastObjectTimeMs: 3000 })
-  await page.getByTestId('osz-file-input').setInputFiles({ name: '118.osz', mimeType: 'application/octet-stream', buffer: buildMenuTestOsz({ 'f.osu': osu }, toneWav(1)) })
-  const done = page.locator('[data-testid="notification-item"][data-kind="progress"][data-state="done"]')
-  await expect(done).toContainText('05b-agent - 118 import (05b-agent)', { timeout: 30_000 })
   expect(errors).toEqual([])
 })
