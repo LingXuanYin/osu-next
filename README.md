@@ -19,6 +19,8 @@
 
 *An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) (`ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend.*
 
+<sub>Pre-release preview (changes waiting to be published, may be unstable): [suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link). For normal play use the main site above.</sub>
+
 </div>
 
 ---
