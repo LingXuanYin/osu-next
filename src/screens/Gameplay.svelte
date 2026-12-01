@@ -2535,10 +2535,10 @@
     const installHook = (name: string, fn: unknown): void => {
       offHooks.push(registerHook(name, fn))
     }
-    // 25b 号票测试专用只读钩子：转盘累计旋转量/滑条各嵌套物件判定结果/接盘 X 坐标都没有对应的
+    // 25b 号票测试专用钩子：转盘累计旋转量/滑条各嵌套物件判定结果/接盘 X 坐标都没有对应的
     // HUD 元素（也不应该为了测试新增一个），Playwright 端到端需要一个绝对断言点来验证"真实指针/
     // 键盘输入真的驱动了判定"，而不是只能看 `hud-score` 这种会被自动 miss 污染的间接信号
-    // （见 `tests/gameplay-real-input.spec.ts` 头注释）。只读函数，不接受任何写入。
+    // （见 `tests/gameplay-real-input.spec.ts` 头注释）。它不是只读的：`__owGameplayRuleset()` 返回的是游玩中这份 `ruleset` 本身（活对象，不是快照），调用方能调它的方法、改它的状态。
     if (__OW_TEST_HOOKS__) {
       installHook('__owGameplayRuleset', () => ruleset)
       // 24b 号票测试专用只读钩子：MU（Muted）压低的音乐增益没有对应的 HUD 读数——`clock.volume`
