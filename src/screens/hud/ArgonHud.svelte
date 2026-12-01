@@ -203,11 +203,15 @@
     if (u <= 0) return
     hudHeightUnits = r.height / u
     const quad = root.querySelector<HTMLElement>('[data-hud-quad="accuracy"]')
-    topRightLowest = quad ? (quad.getBoundingClientRect().bottom - r.top) / u : null
+    // 官方只数 `Anchor` 含上边、且（右上锚点或横向相对尺寸）的件（`HUDOverlay.cs:284-297`）：默认的 Argon / 旧版位置都是右上；皮肤布局把它挪到别的锚点时不数，Y 回 0。
+    const placement = plan.accuracy.placement
+    const topRight = placement === null || (placement.anchor.y === 0 && placement.anchor.x === 1)
+    topRightLowest = quad && topRight ? (quad.getBoundingClientRect().bottom - r.top) / u : null
   }
   $effect(() => {
     void accuracyFamily
     void loaded
+    void plan
     const root = rootEl
     if (!root) return
     const observer = new ResizeObserver(measureTopRight)

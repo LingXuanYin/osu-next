@@ -10,7 +10,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -81,6 +81,7 @@ for (const size of [
       await page.waitForTimeout(700)
       await shot(page, `mods-${size.width}-contracted`)
       const g = await readGeometry(page)
+      console.log(`[36 读数] ${size.width}x${size.height} 有 mod`, JSON.stringify(g))
       const tol = Math.max(1.5, g.u * 0.2)
       expect(Math.abs(g.modTop! - (g.accuracyBottom + 10 * g.u))).toBeLessThan(tol)
       expect(Math.abs(g.modBottom! - g.modTop! - 48 * g.u)).toBeLessThan(tol)
@@ -89,6 +90,12 @@ for (const size of [
       // 收起后相邻图标左缘相距 48 − 25 = 23 单位。
       expect(g.iconLefts).toHaveLength(2)
       expect(Math.abs(g.iconLefts[1]! - g.iconLefts[0]! - 23 * g.u)).toBeLessThan(tol)
+      // 回放里悬停展开（`ModDisplay.cs:145-155`）：间距回到 5，离开再收起。
+      await display.hover()
+      await expect(display).toHaveAttribute('data-expanded', 'true')
+      await shot(page, `mods-${size.width}-hover`)
+      await page.mouse.move(size.width / 2, size.height / 2)
+      await expect(display).toHaveAttribute('data-expanded', 'false')
       expect(errors).toEqual([])
     })
 
@@ -100,6 +107,7 @@ for (const size of [
       await page.waitForTimeout(400)
       await shot(page, `nomods-${size.width}`)
       const g = await readGeometry(page)
+      console.log(`[36 读数] ${size.width}x${size.height} 无 mod`, JSON.stringify(g))
       const tol = Math.max(1.5, g.u * 0.2)
       expect(Math.abs(g.cogTop - (g.accuracyBottom + 15 * g.u))).toBeLessThan(tol)
       expect(errors).toEqual([])
@@ -108,26 +116,57 @@ for (const size of [
 }
 
 // 实况：官方 `ModDisplay.Delay(2000).FadeOut(200)`（`HUDOverlay.cs:235`）——开局露 2 s 就淡掉；HUD 根在实况里不接指针，显示不挡游玩区。
-test('实况：开局露出所选的 mod，约 2 s 后淡出，不接指针', async ({ page }) => {
+// 用真实的过渡屏时钟（缺省的快进时钟会把过渡与入场压成一帧，分不出「HUD 可见后 2 s」和「计时在过渡期间走完」）。
+test('实况：开局露出所选的 mod（不透明），约 2 s 后淡出，不接指针', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  useRealLoaderClock(page)
+  await gotoSongSelect(page)
+  await importWatchFixture(page, FIXTURE)
+  await openSongSelectMods(page)
+  await page.getByTestId('mod-chip-hd').click()
+  await closeSongSelectMods(page)
+  // 导入完成的通知会盖住右上角：先点掉再开局。
+  await page.getByTestId('notification-dismiss').first().click()
+  await page.getByTestId('start-difficulty').first().click()
+  await parkPointerOffLoaderColumn(page)
+  const display = page.getByTestId('mod-display')
+  await expect(display).toBeAttached({ timeout: 40_000 })
+  await expect(display).toHaveAttribute('data-mods', 'HD')
+  const read = (): Promise<{ opacity: number; pointerEvents: string; hudAlpha: number }> =>
+    display.evaluate((el) => {
+      const style = getComputedStyle(el)
+      const hud = document.querySelector('[data-testid="hud"]') as HTMLElement
+      return { opacity: Number(style.opacity), pointerEvents: style.pointerEvents, hudAlpha: Number(getComputedStyle(hud).opacity) }
+    })
+  // HUD 入场走完（`.hud` 不透明）之后，显示还没淡：计时从 HUD 可见起算。
+  await expect.poll(async () => (await read()).hudAlpha, { timeout: 20_000 }).toBe(1)
+  const atReveal = await read()
+  console.log('[36 读数] 实况 HUD 入场完', JSON.stringify(atReveal))
+  expect(atReveal.pointerEvents).toBe('none')
+  await shot(page, 'live-start')
+  await expect.poll(async () => (await read()).opacity, { timeout: 8000 }).toBe(0)
+  await shot(page, 'live-faded')
+  expect(errors).toEqual([])
+})
+
+// Ctrl+Enter 的 autoplay（issue 的参照场景）：开局 mods 里带 AT（官方 `SoloSongSelect.cs:104-122`），右上也画它。
+test('autoplay（Ctrl+Enter）：右上显示 HD 与 AT', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importWatchFixture(page, FIXTURE)
   await openSongSelectMods(page)
   await page.getByTestId('mod-chip-hd').click()
   await closeSongSelectMods(page)
-  await page.getByTestId('start-difficulty').first().click()
+  await page.keyboard.press('Control+Enter')
   await parkPointerOffLoaderColumn(page)
   const display = page.getByTestId('mod-display')
-  await expect(display).toBeVisible({ timeout: 30_000 })
-  await expect(display).toHaveAttribute('data-mods', 'HD')
-  const read = (): Promise<{ opacity: string; pointerEvents: string }> =>
-    display.evaluate((el) => {
-      const style = getComputedStyle(el)
-      return { opacity: style.opacity, pointerEvents: style.pointerEvents }
-    })
-  await shot(page, 'live-start')
-  expect((await read()).pointerEvents).toBe('none')
-  await expect.poll(async () => (await read()).opacity, { timeout: 8000 }).toBe('0')
-  await shot(page, 'live-faded')
+  await expect(display).toBeAttached({ timeout: 40_000 })
+  await expect(display).toHaveAttribute('data-mods', /AT/)
+  await expect(display).toHaveAttribute('data-mods', /HD/)
+  await page.waitForTimeout(3000)
+  expect(Number(await display.evaluate((el) => getComputedStyle(el).opacity))).toBe(1)
+  await expect(page.getByTestId('watch-cog')).toBeVisible()
+  await shot(page, 'autoplay')
   expect(errors).toEqual([])
 })

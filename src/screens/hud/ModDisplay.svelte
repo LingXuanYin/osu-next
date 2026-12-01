@@ -4,7 +4,7 @@
   // 画法：每个 mod 一个 48 × 48 单位的图标盒（官方 80 × 80 缩放 0.6），六边形底 + 缩写。官方 `ModIcon` 的六边形底图与字形图标属 `ppy.osu.Game.Resources`（不可抄），
   // 这里六边形自绘（SVG 路径，纯 ASCII），图标位一律用缩写文字——官方没有字形图标的 mod 也是这样画的（`ModIcon.cs:228-239`）。
   // 底色取 mod 类型的强调色（官方 `OsuColour.ForModType`，`ModIcon.cs:249`）；缩写字取该色的 10%（`ModIcon.cs:263`，`Interpolation.ValueAt(0.1, Black, 背景色)`）。
-  // 没做：扩展信息（`ExtendedIconInformation`，变速 mod 的「1.50x」小标）、设置被改过的小齿轮角标、悬停提示。
+  // 没做：扩展信息（`ExtendedIconInformation`，变速 mod 的「1.50x」小标）、设置被改过的小齿轮角标、官方的悬停提示卡（只留原生 `title` 写 mod 名）。
   //
   // 排布：水平 FillFlow、右上锚点；`ReverseChildIDFillFlowContainer` 让先加的图标排在左边、画在上面（`ReverseChildIDFillFlowContainer.cs`、`FlowContainer.cs:160`）。
   // 间距：展开 5、收起 −25；启动后 1200 ms 内强制展开，之后悬停才展开，500 ms OutQuint。
