@@ -21,7 +21,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目定位
 
-纯前端静态站：把 osu!lazer（ppy/osu，MIT）的**代码逻辑与算法**移植到浏览器，`vite build` 产物可直接静态托管，**无后端、无账号、无联机**。四模式（osu!standard / taiko / catch / mania）全覆盖；谱面由用户本地导入 `.osz`，成绩 / 回放 / 皮肤 / 设置全部落在 IndexedDB，不上传、不分发。
+纯前端静态站：把 osu!lazer（ppy/osu，MIT）的**代码逻辑与算法**移植到浏览器，`vite build` 产物可直接静态托管，**无后端、无账号、无联机对战**；唯一的网络例外是玩家主动打开的谱面列表（#31，`src/mirror/`）：浏览器直接向第三方镜像站（Mino、osu.direct，兜底 SayoBot）搜索、下载谱面，不带自定义请求头、页面不得设 `no-referrer`，其余新增网络请求须先开 issue；启动、选歌、游玩不发任何请求。四模式（osu!standard / taiko / catch / mania）全覆盖；谱面由用户本地导入 `.osz`，成绩 / 回放 / 皮肤 / 设置全部落在 IndexedDB，不上传、不分发。
 技术栈：Svelte 5（runes）+ TypeScript + Vite / PixiJS 8（WebGL）/ Web Audio / fflate / idb-keyval。
 
 **三层 parity 全部算数，且是三件独立的事**：功能 parity（官方有的我们有没有）、数值 parity（判定窗 / 难度 / 掉血 / 计分的常数是否一致，**由 ppy 自己的测试向量验证**）、观感 parity（**照结构不照像素**：版式、比例、间距、动效时序、层次、缓动曲线照官方，具体像素与素材自绘；玩家自备 `.osk` 作为原味出口）。

@@ -24,6 +24,7 @@ import { browserLanguages, detectLanguage } from '../i18n/languages.ts'
 import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
 import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
 import type { GroupMode, SortMode } from '../screens/songSelectFilter.ts'
+import type { MirrorSetting } from '../mirror/types.ts'
 import type { ToolbarClockMode } from '../shell/toolbarClock.ts'
 import type { GlobalShortcutOverrides, RulesetKeyBindingOverrides } from './keybinds.ts'
 
@@ -306,6 +307,11 @@ export const SETTINGS_SCHEMA = {
   /** 118 A-15：工具栏时钟的显示模式（官方 `OsuSetting.ToolbarClockDisplayMode`，缺省 Full，`OsuConfigManager.cs:66`；点时钟循环，`ToolbarClock.cs:148-168`）。
    *  设置页里没有这一项（官方也没有），不在 `CreateTrackedSettings()` 白名单里。读写方 `src/shell/ToolbarClock.svelte`。 */
   toolbarClockDisplayMode: def('toolbarClockDisplayMode', 'full' as ToolbarClockMode, 'singleton', false, 'shell'),
+  // --- 谱面列表（#31，本项目自己加的功能，官方没有对应的设置）---
+  /** 谱面列表用哪个镜像：自动（随机分摊）或锁定 Mino / osu.direct 之一（`src/mirror/policy.ts`）。读写方 `BeatmapListingOverlay.svelte` 与 `src/mirror/appMirror.ts`。 */
+  listingMirror: def('listingMirror', 'auto' as MirrorSetting, 'singleton', false, 'shell'),
+  /** 下载默认不带视频（官方 `OsuSetting.PreferNoVideo` 缺省关，`BeatmapCard.cs:40`；本项目缺省开：视频包常有 10–20 MB，存进浏览器配额很贵，所有者 2026-12-01 裁定）。 */
+  listingNoVideo: def('listingNoVideo', true, 'singleton', false, 'shell'),
 } as const
 
 export type SettingsSchema = typeof SETTINGS_SCHEMA

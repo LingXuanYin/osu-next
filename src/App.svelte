@@ -586,6 +586,8 @@
   // （`NowPlayingOverlay.cs:30`），开着时挡住所有非位置输入（`OsuFocusedOverlayContainer.cs:26` 的 `BlockNonPositionalInput => true`），
   // 背后的屏幕收不到键。主菜单、选歌页各自的 `overlayOpen` 属性不动。
   $effect(() => setOverlayOpen('jukebox', jukeboxOpen))
+  // #31：谱面列表浮层（官方 `BeatmapListingOverlay` 同为焦点浮层，开着时背后的屏幕收不到键）。
+  $effect(() => setOverlayOpen('listing', listingOpen))
 
   // 焦点留在抽屉里（D109、D236）：抽屉开着时，焦点落到抽屉外就拉回抽屉的第一个可聚焦元素。
   // 工具栏的「设置」按钮例外——它自己的点击要能关抽屉（票面「要建什么」5）。背景屏幕被 `stageBlocked` 隔离，本身拿不到焦点。
@@ -695,10 +697,12 @@
   // 折叠——它们渲染在 `.menu-stage` 之外，`MainMenu.svelte` 的 `isWithinMenuStage()` 这一层几何
   // 判断本来就会放行，不用再叠一层 `overlayOpen`。
   let jukeboxOpen = $state(false)
+  /** #31：谱面列表浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onListingOpenChange` 镜像到这里）。 */
+  let listingOpen = $state(false)
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || offsetWizardOpen || firstRunState.open)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -2054,7 +2058,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || settingsOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
@@ -2103,6 +2107,7 @@
   onNotifications={handleToolbarNotifications}
   settingsOpen={settingsOpen}
   onJukeboxOpenChange={(open) => (jukeboxOpen = open)}
+  onListingOpenChange={(open) => (listingOpen = open)}
 />
 {#if notificationsEnabled}
   <!-- 第四修复轮第 5 条：托盘垂直偏移跟着工具栏的位置走（官方 `OsuGame.cs:183`）；170：托盘自己订阅 `toolbarShownFraction`（`toolbarFollow.ts`），不再传显隐属性。 -->

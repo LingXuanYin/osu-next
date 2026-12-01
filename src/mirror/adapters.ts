@@ -1,0 +1,222 @@
+// #31 三个镜像的适配器：把一次查询翻成各家的请求地址，把响应翻成与镜像无关的 `ListingCard`。不碰网络、不碰 DOM。
+//
+// 端点（2026-12-01 在真 Chromium 里实测，见 issue 正文）：
+//   · Mino（catboy.best）：搜索 `GET /api/v2/search?q&limit&offset&status*&mode*`（status、mode 用重复参数）；下载 `/d/<id>`，`/d/<id>n` 是无视频版。
+//   · osu.direct：搜索 `GET /api/v2/search?query&amount&offset&mode&status`（status 是逗号分隔的并集，重复参数只有最后一个生效）；下载 `/api/d/<id>`，没有无视频版。
+//   · SayoBot：搜索 `GET api.sayobot.cn/beatmaplist?0=<limit>&1=<offset>&2=<类型>&3=<关键字>&5=<模式掩码>&6=<状态掩码>`，响应没有难度、星级、视频标记；
+//     下载 `dl.sayobot.cn/beatmaps/download/{full|novideo}/<id>`（很慢，只做兜底）。
+// Mino 与 osu.direct 的搜索响应都是 osu! API v2 谱面集的形状，共用一个解析。
+//
+// 请求不带任何自定义头：自定义头会触发 CORS 预检，而两家的错误响应都没有 CORS 头（见 `mirrorClient.ts`）。
+
+import type { RulesetId } from '../beatmap/types.ts'
+import type { ListingCard, ListingCategory, ListingDifficulty, ListingQuery, ListingStatus, MirrorId } from './types.ts'
+import { MirrorError } from './types.ts'
+
+export interface MirrorCapabilities {
+  /** 有专门的无视频下载地址。 */
+  readonly noVideoVariant: boolean
+  /** 搜索结果自带难度与星级、视频标记。 */
+  readonly searchDifficulties: boolean
+}
+
+export interface MirrorAdapter {
+  readonly id: MirrorId
+  /** 给人看的名字与域名（提示条里用）。 */
+  readonly label: string
+  readonly host: string
+  readonly capabilities: MirrorCapabilities
+  searchUrl(query: ListingQuery): string
+  /** 响应 JSON → 卡片。形状不对抛 `MirrorError('parse')`。 */
+  parseSearch(json: unknown): ListingCard[]
+  downloadUrl(setId: number, noVideo: boolean): string
+}
+
+/** 官方 `SearchCategory` → 谱面状态数字（osu! API 的 `ranked`：-2 graveyard、-1 wip、0 pending、1 ranked、2 approved、3 qualified、4 loved）。
+ *  官方 Leaderboard = Ranked + Approved + Qualified + Loved（网页的 "Has Leaderboard"）；Ranked 在网页上包含 approved。 */
+export function categoryStatuses(category: ListingCategory): number[] {
+  switch (category) {
+    case 'any':
+      return []
+    case 'leaderboard':
+      return [1, 2, 3, 4]
+    case 'ranked':
+      return [1, 2]
+    case 'qualified':
+      return [3]
+    case 'loved':
+      return [4]
+    case 'pending':
+      return [0]
+    case 'wip':
+      return [-1]
+    case 'graveyard':
+      return [-2]
+  }
+}
+
+const MODE_INT: Readonly<Record<RulesetId, number>> = { osu: 0, taiko: 1, catch: 2, mania: 3 }
+const MODE_BY_INT: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
+const MODE_BY_NAME: Readonly<Record<string, RulesetId>> = { osu: 'osu', taiko: 'taiko', fruits: 'catch', catch: 'catch', mania: 'mania' }
+
+const STATUS_BY_INT: Readonly<Record<number, ListingStatus>> = { [-2]: 'graveyard', [-1]: 'wip', 0: 'pending', 1: 'ranked', 2: 'approved', 3: 'qualified', 4: 'loved' }
+const STATUS_BY_NAME: Readonly<Record<string, ListingStatus>> = {
+  graveyard: 'graveyard',
+  wip: 'wip',
+  pending: 'pending',
+  ranked: 'ranked',
+  approved: 'approved',
+  qualified: 'qualified',
+  loved: 'loved',
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/** 封面与试听来自官方域名（`<img>`、`<audio>` 不受 CORS 限制）；镜像没给地址时按集合号拼。 */
+const officialCoverUrl = (setId: number): string => `https://assets.ppy.sh/beatmaps/${setId}/covers/card.jpg`
+const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/preview/${setId}.mp3`
+
+function statusOf(numeric: unknown, name: unknown): ListingStatus {
+  if (typeof numeric === 'number' && STATUS_BY_INT[numeric] !== undefined) return STATUS_BY_INT[numeric]!
+  return STATUS_BY_NAME[str(name)] ?? 'pending'
+}
+
+function parseDifficulty(raw: unknown): ListingDifficulty | null {
+  if (!isRecord(raw)) return null
+  const mode = typeof raw.mode_int === 'number' ? MODE_BY_INT[raw.mode_int] : MODE_BY_NAME[str(raw.mode)]
+  if (mode === undefined) return null
+  const stars = typeof raw.difficulty_rating === 'number' && Number.isFinite(raw.difficulty_rating) && raw.difficulty_rating >= 0 ? raw.difficulty_rating : 0
+  return { mode, version: str(raw.version), stars }
+}
+
+function parseV2Set(raw: unknown): ListingCard | null {
+  if (!isRecord(raw) || typeof raw.id !== 'number' || !Number.isFinite(raw.id)) return null
+  const setId = raw.id
+  const title = str(raw.title)
+  const artist = str(raw.artist)
+  const covers = isRecord(raw.covers) ? raw.covers : {}
+  const difficulties = Array.isArray(raw.beatmaps) ? raw.beatmaps.map(parseDifficulty).filter((d): d is ListingDifficulty => d !== null) : []
+  return {
+    setId,
+    title,
+    titleUnicode: str(raw.title_unicode) || title,
+    artist,
+    artistUnicode: str(raw.artist_unicode) || artist,
+    creator: str(raw.creator),
+    status: statusOf(raw.ranked, raw.status),
+    hasVideo: typeof raw.video === 'boolean' ? raw.video : null,
+    difficulties,
+    coverUrl: str(covers.card) || officialCoverUrl(setId),
+    previewUrl: str(raw.preview_url) || officialPreviewUrl(setId),
+  }
+}
+
+function parseV2Search(mirror: MirrorId, json: unknown): ListingCard[] {
+  if (!Array.isArray(json)) throw new MirrorError(mirror, 'parse', `${mirror}: search response is not an array`)
+  return json.map(parseV2Set).filter((c): c is ListingCard => c !== null)
+}
+
+const minoSearchUrl = (q: ListingQuery): string => {
+  const url = new URL('https://catboy.best/api/v2/search')
+  url.searchParams.set('q', q.text)
+  url.searchParams.set('limit', String(q.limit))
+  url.searchParams.set('offset', String(q.offset))
+  for (const s of categoryStatuses(q.category)) url.searchParams.append('status', String(s))
+  if (q.ruleset !== 'any') url.searchParams.append('mode', String(MODE_INT[q.ruleset]))
+  return url.toString()
+}
+
+const osuDirectSearchUrl = (q: ListingQuery): string => {
+  const url = new URL('https://osu.direct/api/v2/search')
+  url.searchParams.set('query', q.text)
+  url.searchParams.set('amount', String(q.limit))
+  url.searchParams.set('offset', String(q.offset))
+  const statuses = categoryStatuses(q.category)
+  if (statuses.length > 0) url.searchParams.set('status', statuses.join(','))
+  if (q.ruleset !== 'any') url.searchParams.set('mode', String(MODE_INT[q.ruleset]))
+  return url.toString()
+}
+
+/** SayoBot 的状态位掩码：1 Ranked&Approved、2 Qualified、4 Loved、8 Pending&WIP、16 Graveyard。 */
+const SAYO_CLASS: Readonly<Record<Exclude<ListingCategory, 'any'>, number>> = { leaderboard: 7, ranked: 1, qualified: 2, loved: 4, pending: 8, wip: 8, graveyard: 16 }
+/** SayoBot 的模式位掩码：1 std、2 taiko、4 ctb、8 mania。 */
+const SAYO_MODE: Readonly<Record<RulesetId, number>> = { osu: 1, taiko: 2, catch: 4, mania: 8 }
+
+const sayobotSearchUrl = (q: ListingQuery): string => {
+  const url = new URL('https://api.sayobot.cn/beatmaplist')
+  const text = q.text.trim()
+  url.searchParams.set('0', String(q.limit))
+  url.searchParams.set('1', String(q.offset))
+  url.searchParams.set('2', text === '' ? '2' : '4') // 2 = 最新，4 = 搜索
+  if (text !== '') url.searchParams.set('3', text)
+  if (q.ruleset !== 'any') url.searchParams.set('5', String(SAYO_MODE[q.ruleset]))
+  if (q.category !== 'any') url.searchParams.set('6', String(SAYO_CLASS[q.category]))
+  return url.toString()
+}
+
+function parseSayobotSearch(json: unknown): ListingCard[] {
+  // HTTP 状态是 200，成败看 body 里的 `status`（0 成功，失败是 -1）。
+  if (!isRecord(json) || json.status !== 0 || !Array.isArray(json.data)) throw new MirrorError('sayobot', 'parse', 'sayobot: search response is not a successful list')
+  const cards: ListingCard[] = []
+  for (const raw of json.data) {
+    if (!isRecord(raw) || typeof raw.sid !== 'number' || !Number.isFinite(raw.sid)) continue
+    const title = str(raw.title)
+    const artist = str(raw.artist)
+    cards.push({
+      setId: raw.sid,
+      title,
+      titleUnicode: str(raw.titleU) || title,
+      artist,
+      artistUnicode: str(raw.artistU) || artist,
+      creator: str(raw.creator),
+      status: statusOf(raw.approved, undefined),
+      hasVideo: null,
+      difficulties: null,
+      coverUrl: officialCoverUrl(raw.sid),
+      previewUrl: officialPreviewUrl(raw.sid),
+    })
+  }
+  return cards
+}
+
+export const ADAPTERS: Readonly<Record<MirrorId, MirrorAdapter>> = {
+  mino: {
+    id: 'mino',
+    label: 'Mino',
+    host: 'catboy.best',
+    capabilities: { noVideoVariant: true, searchDifficulties: true },
+    searchUrl: minoSearchUrl,
+    parseSearch: (json) => parseV2Search('mino', json),
+    downloadUrl: (setId, noVideo) => `https://catboy.best/d/${setId}${noVideo ? 'n' : ''}`,
+  },
+  osudirect: {
+    id: 'osudirect',
+    label: 'osu.direct',
+    host: 'osu.direct',
+    capabilities: { noVideoVariant: false, searchDifficulties: true },
+    searchUrl: osuDirectSearchUrl,
+    parseSearch: (json) => parseV2Search('osudirect', json),
+    downloadUrl: (setId) => `https://osu.direct/api/d/${setId}`,
+  },
+  sayobot: {
+    id: 'sayobot',
+    label: 'SayoBot',
+    host: 'sayobot.cn',
+    capabilities: { noVideoVariant: true, searchDifficulties: false },
+    searchUrl: sayobotSearchUrl,
+    parseSearch: parseSayobotSearch,
+    downloadUrl: (setId, noVideo) => `https://dl.sayobot.cn/beatmaps/download/${noVideo ? 'novideo' : 'full'}/${setId}`,
+  },
+}
+
+/** 导入用的文件名：`<集合号> <艺术家> - <标题>.osz`（官方下载也是这个形状），去掉路径与保留字符、限长。 */
+export function oszFileName(card: Pick<ListingCard, 'setId' | 'artist' | 'title'>): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim()
+  const artist = clean(card.artist)
+  const title = clean(card.title)
+  const name = artist !== '' && title !== '' ? `${artist} - ${title}` : artist || title
+  const stem = name === '' ? String(card.setId) : `${card.setId} ${name}`
+  return `${stem.slice(0, 110)}.osz`
+}

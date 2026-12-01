@@ -1,0 +1,176 @@
+// 下载管理：一次只下一个、排队，进度与换镜像的说明，下载完进导入，库里已有的集合号。全部注入假的依赖。
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createDownloadManager, localSetIds, type DownloadView } from './downloadManager.ts'
+import type { DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
+import { AllMirrorsFailedError, MirrorError, type ListingCard } from './types.ts'
+import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+
+// 断言的是英文文案（单测进程默认钉 zh-CN）。
+setSetting(SETTINGS_SCHEMA.language, 'en')
+after(() => resetSettingsStoreForTest())
+
+const card = (setId: number): ListingCard => ({
+  setId,
+  title: `T${setId}`,
+  titleUnicode: `T${setId}`,
+  artist: 'A',
+  artistUnicode: 'A',
+  creator: 'C',
+  status: 'ranked',
+  hasVideo: false,
+  difficulties: [],
+  coverUrl: '',
+  previewUrl: '',
+})
+
+function harness(downloadImpl: (c: ListingCard, o: DownloadOptions) => Promise<DownloadOutcome>) {
+  const log: string[] = []
+  const views: Record<number, (DownloadView | null)[]> = {}
+  const manager = createDownloadManager({
+    download: downloadImpl,
+    importFile: async (file) => {
+      log.push(`import:${file.name}`)
+    },
+    afterImport: async () => {
+      log.push('refresh')
+    },
+    getPrefs: () => ({ setting: 'auto', noVideo: true }),
+    notify: {
+      progress: (id, message, progress) => log.push(`progress:${id}:${message}:${progress?.current ?? '-'}/${progress?.total ?? '-'}`),
+      dismiss: (id) => log.push(`dismiss:${id}`),
+      cancelled: (id) => log.push(`cancelled:${id}`),
+      error: (message) => log.push(`error:${message}`),
+    },
+  })
+  manager.subscribe((setId, view) => (views[setId] ??= []).push(view))
+  return { manager, log, views }
+}
+
+const outcome = (name: string, mirror: DownloadOutcome['mirror'] = 'mino'): DownloadOutcome => ({ file: new File([new Uint8Array([0x50, 0x4b])], name), mirror, notes: [], failures: [] })
+
+test('下载成功：进度 → 导入 → 刷新库 → 回到空闲；下载进度卡在导入前收掉', async () => {
+  const { manager, log, views } = harness(async (c, o) => {
+    o.onProgress?.(50, 100)
+    return outcome(`${c.setId}.osz`)
+  })
+  await manager.request(card(1))
+  assert.deepEqual(
+    views[1]!.map((v) => v?.phase ?? 'idle'),
+    ['queued', 'downloading', 'downloading', 'importing', 'idle'],
+  )
+  assert.equal(views[1]![2]!.progress, 0.5)
+  assert.ok(log.indexOf('dismiss:download-1') < log.indexOf('import:1.osz'))
+  assert.ok(log.indexOf('import:1.osz') < log.indexOf('refresh'))
+  assert.equal(manager.viewOf(1), null)
+})
+
+test('一次只下一个：第二个排队，第一个结束才开始', async () => {
+  const order: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, views } = harness(async (c) => {
+    order.push(`start:${c.setId}`)
+    if (c.setId === 1) await gate
+    order.push(`end:${c.setId}`)
+    return outcome(`${c.setId}.osz`)
+  })
+  const a = manager.request(card(1))
+  const b = manager.request(card(2))
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(order, ['start:1'])
+  assert.equal(manager.viewOf(2)!.phase, 'queued')
+  release()
+  await Promise.all([a, b])
+  assert.deepEqual(order, ['start:1', 'end:1', 'start:2', 'end:2'])
+  assert.equal(views[2]!.at(-1), null)
+})
+
+test('同一个集合重复点击不会重复下载', async () => {
+  let calls = 0
+  const { manager } = harness(async (c) => {
+    calls++
+    await new Promise((r) => setTimeout(r, 5))
+    return outcome(`${c.setId}.osz`)
+  })
+  await Promise.all([manager.request(card(1)), manager.request(card(1))])
+  assert.equal(calls, 1)
+})
+
+test('换镜像时在卡片与通知上说明（谁失败了、接着试谁、含视频更大 / 很慢）', async () => {
+  const { manager, log, views } = harness(async (_c, o) => {
+    o.onAttempt?.({ mirror: 'mino', failures: [], notes: [] })
+    o.onAttempt?.({ mirror: 'osudirect', failures: [new MirrorError('mino', 'network', 'x')], notes: ['includesVideo'] })
+    o.onAttempt?.({ mirror: 'sayobot', failures: [new MirrorError('mino', 'network', 'x'), new MirrorError('osudirect', 'http', 'y', 404)], notes: ['verySlow'] })
+    return outcome('3.osz', 'sayobot')
+  })
+  await manager.request(card(3))
+  const messages = views[3]!.map((v) => v?.message ?? null)
+  assert.ok(messages.some((m) => m !== null && /Mino/.test(m) && /osu\.direct/.test(m) && /larger/.test(m)), `messages: ${JSON.stringify(messages)}`)
+  assert.ok(messages.some((m) => m !== null && /SayoBot/.test(m) && /slow/i.test(m)))
+  assert.ok(log.some((l) => l.startsWith('progress:download-3:') && /osu\.direct/.test(l)))
+})
+
+test('全部失败：卡片留下失败说明（点一下可重试），弹错误通知，下载进度卡收掉', async () => {
+  const { manager, log } = harness(async () => {
+    throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x'), new MirrorError('osudirect', 'http', 'y', 500)])
+  })
+  await manager.request(card(4))
+  const view = manager.viewOf(4)!
+  assert.equal(view.phase, 'failed')
+  assert.match(view.message ?? '', /Mino/)
+  assert.match(view.message ?? '', /osu\.direct/)
+  assert.ok(log.some((l) => l.startsWith('error:')))
+  assert.ok(log.includes('dismiss:download-4'))
+  assert.ok(!log.some((l) => l.startsWith('import:')))
+  // 失败态可以重新请求
+  await manager.request(card(4))
+  assert.equal(log.filter((l) => l.startsWith('error:')).length, 2)
+})
+
+test('取消（通知卡上的取消）：回到空闲，不导入，不弹错误', async () => {
+  const { manager, log } = harness(async (_c, o) => {
+    await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
+    return outcome('x')
+  })
+  const p = manager.request(card(5))
+  await new Promise((r) => setTimeout(r, 5))
+  manager.cancel(5)
+  await p
+  assert.equal(manager.viewOf(5), null)
+  assert.ok(log.includes('cancelled:download-5'))
+  assert.ok(!log.some((l) => l.startsWith('error:') || l.startsWith('import:')))
+})
+
+test('下载用的偏好每次请求时现读（无视频、镜像选择）', async () => {
+  const seen: unknown[] = []
+  let noVideo = true
+  const manager = createDownloadManager({
+    download: async (c, o) => {
+      seen.push([o.noVideo, o.setting])
+      return outcome(`${c.setId}.osz`)
+    },
+    importFile: async () => undefined,
+    afterImport: async () => undefined,
+    getPrefs: () => ({ setting: 'mino', noVideo }),
+    notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+  })
+  await manager.request(card(1))
+  noVideo = false
+  await manager.request(card(2))
+  assert.deepEqual(seen, [
+    [true, 'mino'],
+    [false, 'mino'],
+  ])
+})
+
+test('库里已有的集合号：取所有难度的 beatmapSetId，默认值（≤0）不算', () => {
+  const ids = localSetIds([
+    { sets: [{ beatmapSetId: 10 }, { beatmapSetId: 10 }] },
+    { sets: [{ beatmapSetId: -1 }, { beatmapSetId: 0 }] },
+    { sets: [{ beatmapSetId: 11 }, { beatmapSetId: 12 }] },
+    { sets: [] },
+  ])
+  assert.deepEqual([...ids].sort(), [10, 11, 12])
+})

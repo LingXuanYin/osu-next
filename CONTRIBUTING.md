@@ -8,7 +8,7 @@ Thank you for your interest in contributing to **su!webo**! This guide covers pr
 
 **su!webo** is an unofficial, static-only browser port of [osu!lazer](https://github.com/ppy/osu) (`ppy/osu`, MIT). Every contribution should align with three core pillars:
 
-1. **Static-only architecture** — The production output of `vite build` must remain a purely static site. No backend, no user accounts, no multiplayer servers, and no external data uploads.
+1. **Static-only architecture** — The production output of `vite build` must remain a purely static site. No backend, no user accounts, no multiplayer servers, and no uploads of user data. The only network access beyond the site itself is the beatmap listing, which the player opens and which talks to third-party beatmap mirrors straight from the browser (`src/mirror/`). Any other new network request needs an issue first.
 2. **Three-layer parity with `ppy/osu`**
    - **Functional parity:** Rulesets, mods, scoring, replays, storyboards, skins, and UX flows match osu!lazer.
    - **Numerical parity:** Timing windows, difficulty/star calculation, HP drain, scoring, and RNG (`System.Random`) match upstream `ppy/osu` and are verified against upstream test vectors.
@@ -86,7 +86,7 @@ Code comments often cite numbers like `332`, `46b` or `D28`. These are tickets a
 
 - **Bugs:** Use the **Bug Report** issue template and include your browser, OS, ruleset, and minimal reproduction steps.
 - **Parity discrepancies:** Use the **Parity Discrepancy** template and cite the upstream `ppy/osu` file/line or observable difference.
-- **Feature requests:** Use the **Feature Request** template. Please keep in mind that online features (accounts, cloud leaderboards, multiplayer) are intentionally out of scope.
+- **Feature requests:** Use the **Feature Request** template. Please keep in mind that online features (accounts, cloud leaderboards, multiplayer) are intentionally out of scope. The mirror-backed beatmap listing is in scope; osu! account login and OAuth are not (tracked separately).
 - **Security vulnerabilities:** Do **not** open a public issue; see [`SECURITY.md`](SECURITY.md).
 
 ---

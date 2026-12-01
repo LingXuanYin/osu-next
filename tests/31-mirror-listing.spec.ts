@@ -1,0 +1,273 @@
+// #31 谱面列表：从第三方镜像站浏览、搜索、下载谱面，下载的 `.osz` 直接进现有导入。
+//
+// 全部走 `tests/helpers/fakeMirror31.ts` 的假镜像（`page.route`），**没有任何真实网络**：兜底路由会中止并记下一切不属于本站、也不属于假镜像的外部请求，
+// 每条用例末尾断言它为空。夹具谱面是现造的合成 `.osz`。
+// 覆盖：搜索出卡片、下载进库（含「下载中」状态）、库里已有、搜索与下载的镜像回退、所有镜像都失败、SayoBot 最小搜索兜底、锁定镜像、请求头与 Referer 的守卫、
+// 启动期零外部请求。选镜像的策略与响应映射的细节在 `src/mirror/*.test.mts`。
+import { test, expect, type Page } from '@playwright/test'
+import { gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { collectPageErrors } from './helpers/pageErrors'
+import { readLibrary } from './helpers/dragDrop34c'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror } from './helpers/fakeMirror31'
+
+const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
+
+async function setup(page: Page, baseURL: string | undefined): Promise<FakeMirror> {
+  const fake = await installFakeMirror(page, DEFAULT_FAKE_SETS, new URL(baseURL!).origin)
+  await gotoSongSelect(page)
+  return fake
+}
+
+async function openListing(page: Page): Promise<void> {
+  await revealToolbar(page)
+  await page.getByTestId('toolbar-listing-toggle').click()
+  await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+}
+
+const card = (page: Page, setId: number) => page.locator(`[data-testid="listing-card"][data-set-id="${setId}"]`)
+
+test.describe('谱面列表（#31）', () => {
+  test('启动、选歌页上没有任何外部请求（联网只发生在打开列表之后）', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await page.waitForTimeout(1500)
+    expect(fake.mirrorRequests).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+  })
+
+  test('搜索出卡片：缺省是 Leaderboard，筛选与输入各自重新搜索，提示条点名正在用的镜像', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+
+    // 默认状态筛选 = Has Leaderboard：ranked 与 loved 在，graveyard 不在。
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    await expect(card(page, 900001)).toContainText('Listing Fixture Alpha')
+    await expect(card(page, 900001).getByTestId('listing-status')).toBeVisible()
+    await expect(card(page, 900002)).toContainText('Listing Fixture Bravo')
+    await expect(card(page, 900003)).toHaveCount(0)
+    await expect(page.getByTestId('listing-status-leaderboard')).toHaveAttribute('aria-checked', 'true')
+
+    // 提示条常驻，点名搜索实际用的镜像。
+    const first = fake.hostsOf('search')[0]!
+    await expect(page.getByTestId('listing-notice')).toContainText(LABEL[first]!)
+
+    // 难度谱：Alpha 有 osu 与 mania 两个模式。
+    await expect(card(page, 900001).locator('.mode-count')).toHaveCount(2)
+
+    // 换状态：Graveyard 里只有 Charlie。
+    await page.getByTestId('listing-status-graveyard').click()
+    await expect(page.getByTestId('listing-card')).toHaveCount(1)
+    await expect(card(page, 900003)).toBeVisible()
+
+    // 换回 Any + 输入关键词（500 ms 防抖后搜索）。
+    await page.getByTestId('listing-status-any').click()
+    await expect(page.getByTestId('listing-card')).toHaveCount(3)
+    await page.getByTestId('listing-search').fill('bravo')
+    await expect(page.getByTestId('listing-card')).toHaveCount(1)
+    await expect(card(page, 900002)).toBeVisible()
+
+    // 模式筛选：catch 里只有 Charlie（Any 状态下），关键词清掉。
+    await page.getByTestId('listing-search').fill('')
+    await page.getByTestId('listing-mode-catch').click()
+    await expect(page.getByTestId('listing-card')).toHaveCount(1)
+    await expect(card(page, 900003)).toBeVisible()
+
+    // 没有结果。
+    await page.getByTestId('listing-search').fill('zzz-no-such-beatmap')
+    await expect(page.getByTestId('listing-empty')).toBeVisible()
+
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('下载：下载中状态 → 导入 → 库里已有；文件进了谱面库，选歌页显示它', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    expect(await readLibrary(page)).toEqual([])
+
+    const hold = fake.holdDownloads()
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'downloading')
+    await expect(card(page, 900001).getByTestId('listing-progress')).toBeVisible()
+    await expect(card(page, 900001).getByTestId('listing-download')).toBeDisabled()
+    hold.release()
+
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    await expect(card(page, 900001).getByTestId('listing-in-library')).toBeVisible()
+    await expect(card(page, 900001).getByTestId('listing-download')).toHaveCount(0)
+    expect((await readLibrary(page)).map((e) => e.filename)).toEqual(['900001 Fixture Artist - Listing Fixture Alpha.osz'])
+    // 其它卡片不受影响。
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'idle')
+
+    // 关掉浮层，选歌页上能看到它。
+    await page.getByTestId('listing-close').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect(page.getByTestId('song-select').getByText('Listing Fixture Alpha').first()).toBeVisible()
+    expect(fake.strayRequests).toEqual([])
+  })
+
+  test('有视频的集合默认下无视频版：Mino 的 /d/<id>n；Mino 失败后换 osu.direct 并在卡片上说明含视频', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900002)).toBeVisible()
+
+    fake.fail('catboy.best', 'http500')
+    const hold = fake.holdDownloads()
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002).getByTestId('listing-card-message')).toContainText('osu.direct')
+    hold.release()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+
+    const downloads = fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url))
+    expect(downloads.map((r) => r.url)).toEqual(['https://catboy.best/d/900002n', 'https://osu.direct/api/d/900002'])
+  })
+
+  test('库里已有的集合：卡片直接是「已在库里」，没有下载按钮', async ({ page, baseURL }) => {
+    await setup(page, baseURL)
+    await page.getByTestId('osz-file-input').first().setInputFiles({ name: 'alpha.osz', mimeType: 'application/octet-stream', buffer: fakeOsz(DEFAULT_FAKE_SETS[0]!) })
+    await expect.poll(async () => (await readLibrary(page)).length).toBe(1)
+    await openListing(page)
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    await expect(card(page, 900001).getByTestId('listing-download')).toHaveCount(0)
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'idle')
+  })
+
+  for (const how of ['http500', 'abort'] as const) {
+    test(`搜索失败自动换另一个镜像并明说（${how === 'http500' ? 'HTTP 500' : '连接中止'}）`, async ({ page, baseURL }) => {
+      const fake = await setup(page, baseURL)
+      fake.failFirstContacted(how)
+      await openListing(page)
+      await expect(page.getByTestId('listing-card')).toHaveCount(2)
+      const [failed, used] = fake.hostsOf('search')
+      expect([failed, used].sort()).toEqual(['catboy.best', 'osu.direct'])
+      const switched = page.getByTestId('listing-switched')
+      await expect(switched).toBeVisible()
+      await expect(switched).toContainText(LABEL[failed!]!)
+      await expect(switched).toContainText(LABEL[used!]!)
+      // 提示条点名的是实际给出结果的那个；之后的搜索直接问它，不再先试失败的那家。
+      await expect(page.getByTestId('listing-notice')).toContainText(LABEL[used!]!)
+      await page.getByTestId('listing-status-any').click()
+      await expect(page.getByTestId('listing-card')).toHaveCount(3)
+      expect(fake.hostsOf('search').slice(2)).toEqual([used])
+      expect(fake.strayRequests).toEqual([])
+    })
+  }
+
+  test('两个镜像都失败退到 SayoBot 的最小搜索：能下，没有难度谱，并明说', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    fake.fail('catboy.best', 'http500')
+    fake.fail('osu.direct', 'abort')
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    await expect(page.getByTestId('listing-minimal')).toBeVisible()
+    await expect(page.getByTestId('listing-notice')).toContainText('SayoBot')
+    await expect(card(page, 900001).locator('.mode-count')).toHaveCount(0)
+    expect(fake.hostsOf('search').filter((h) => h === 'api.sayobot.cn').length).toBe(1)
+  })
+
+  test('所有镜像都不可用：说明哪些没响应、本地游玩不受影响，修好之后点重试', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    for (const host of ['catboy.best', 'osu.direct', 'api.sayobot.cn']) fake.fail(host, 'http500')
+    await openListing(page)
+    const failure = page.getByTestId('listing-failure')
+    await expect(failure).toBeVisible()
+    await expect(failure).toContainText('Mino')
+    await expect(failure).toContainText('SayoBot')
+    await expect(page.getByTestId('listing-card')).toHaveCount(0)
+    for (const host of ['catboy.best', 'osu.direct', 'api.sayobot.cn']) fake.fail(host, null)
+    await page.getByTestId('listing-retry').click()
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    await expect(failure).toHaveCount(0)
+  })
+
+  test('下载失败换另一个镜像；两个都失败时卡片留下说明，可以重试', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+
+    fake.failFirstContacted('http500')
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    const hosts = fake.hostsOf('download')
+    expect(hosts.length).toBe(2)
+    expect(new Set(hosts)).toEqual(new Set(['catboy.best', 'osu.direct']))
+
+    // 有视频的集合 + 无视频：Mino → osu.direct → SayoBot 三家都失败。
+    fake.failFirstContacted(null)
+    fake.fail('catboy.best', 'http500')
+    fake.fail('osu.direct', 'abort')
+    fake.fail('dl.sayobot.cn', 'http500')
+    await card(page, 900002).getByTestId('listing-download').click()
+    const message = card(page, 900002).getByTestId('listing-card-message')
+    await expect(message).toBeVisible()
+    await expect(message).toContainText('Mino')
+    await expect(message).toContainText('osu.direct')
+    await expect(message).toContainText('SayoBot')
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'idle')
+    fake.fail('catboy.best', null)
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+  })
+
+  test('锁定镜像：只问它，不换；锁 osu.direct 又要无视频时说明它没有无视频版', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900002)).toBeVisible()
+    await page.getByTestId('listing-mirror-select').selectOption('osudirect')
+    await expect(page.getByTestId('listing-locked-note')).toBeVisible()
+    await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('osu.direct')
+    await expect(page.getByTestId('listing-notice')).toContainText('osu.direct')
+
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    expect(fake.hostsOf('download')).toEqual(['osu.direct'])
+
+    // 锁定的镜像失败：不去别处，直接说失败。
+    fake.fail('osu.direct', 'http500')
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001).getByTestId('listing-card-message')).toBeVisible()
+    expect(fake.hostsOf('download')).toEqual(['osu.direct', 'osu.direct'])
+  })
+
+  test('请求不带任何自定义头，Referer 是默认的（页面没有设 no-referrer）', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+
+    expect(fake.mirrorRequests.length).toBeGreaterThanOrEqual(2) // 至少一次搜索、一次下载
+    const origin = new URL(baseURL!).origin
+    for (const r of fake.mirrorRequests) {
+      const custom = r.headerNames.filter((h) => !BROWSER_DEFAULT_HEADERS.has(h))
+      expect(custom, `${r.url} 带了自定义头`).toEqual([])
+      expect(r.method).toBe('GET')
+      // 镜像站（Mino 的下载）靠 Referer 认出站点；`strict-origin-when-cross-origin` 跨源时只发源。
+      expect(r.referer, `${r.url} 没有 Referer`).toBe(`${origin}/`)
+    }
+    expect(await page.locator('meta[name="referrer" i]').count()).toBe(0)
+  })
+
+  test('试听：点一下播放，再点停止；同一时刻只响一个', async ({ page, baseURL }) => {
+    await setup(page, baseURL)
+    await openListing(page)
+    const a = card(page, 900001).getByTestId('listing-preview')
+    const b = card(page, 900002).getByTestId('listing-preview')
+    await a.click()
+    await expect(a).toHaveAttribute('aria-pressed', 'true')
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await expect(a).toHaveAttribute('aria-pressed', 'false')
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('Esc 与关闭按钮收起浮层，焦点回到工具栏按钮', async ({ page, baseURL }) => {
+    await setup(page, baseURL)
+    await openListing(page)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect(page.getByTestId('toolbar-listing-toggle')).toBeFocused()
+  })
+})

@@ -5,7 +5,7 @@
   // **118（A-03 / A-15 / A-17）照官方改的几处**：
   //   · 显隐是动画，不是挂卸（A-03）：PopIn = `MoveToY(0, 500, OutQuint)` + `FadeIn(125, OutQuint)`，PopOut = `MoveToY(-H, 500, OutQuint)` + `FadeOut(500, InQuint)`（`Toolbar.cs:287-299`）。
   //     169：常驻挂载，收起 = 隐藏态（`visibility: hidden` + `inert`），不再从 DOM 撤掉（见下面「显隐」）；收起期间不接收输入。何时显隐由 `App.svelte` 决定（`toolbarVisibility.ts`）。
-  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），中「模式选择器」（`:116-141`，301），右「音乐、时钟、通知」（`:156-180`；新闻 / 排行等在线按钮与用户按钮本仓没有）。
+  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），中「模式选择器」（`:116-141`，301），右「谱面列表、音乐、时钟、通知」（`:156-180`；谱面列表是 #31 加的，官方顺序里它在聊天与音乐之前，`:165-179`；新闻 / 排行等在线按钮与用户按钮本仓没有）。
   //   · 每个按钮（`ToolbarButton.cs`）：悬停层 `FadeIn(300, OutQuint)` / `FadeOut(200, Out)`（`:181-193`）；点击闪光 `FadeIn(50).Then().FadeOutFromOne(800, OutQuint)`（`:174-179`）；
   //     按下没有形变（`:172` `OnMouseDown => false`）；悬停说明挂在按钮下方 (5, 5) 处，主标题 22 粗体 + 说明 + 热键框（`:124-170`），
   //     悬停 200 ms OutQuint 淡入、离开 100 ms Out 淡出、点击 100 ms 淡出；右侧组的音乐与通知按钮说明右对齐（`TooltipAnchor => TopRight`）。
@@ -27,6 +27,7 @@
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
+  import BeatmapListingOverlay from './BeatmapListingOverlay.svelte'
   import ToolbarClock from './ToolbarClock.svelte'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
   import { inQuint, linearEase, outElasticQuarter, outQuad, outQuint } from '../design/officialEasing.ts'
@@ -44,6 +45,7 @@
   import { formatSlot } from '../settings/keybindEditorLogic.ts'
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
+  import { ListingStrings } from '../i18n/strings/listing.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -57,6 +59,8 @@
     onNotifications: (anchor: HTMLElement) => void
     /** 05b 修复轮 4：点唱机浮层开关时报给调用方（`App.svelte` 把它折进主菜单的 `overlayOpen` 与屏幕压暗）。 */
     onJukeboxOpenChange?: (open: boolean) => void
+    /** #31：谱面列表浮层开关时报给调用方（`App.svelte` 把它折进屏幕压暗、主菜单的 `overlayOpen` 与浮层门）。 */
+    onListingOpenChange?: (open: boolean) => void
     /** 32c 第一阶段：设置抽屉是否开着（「设置」按钮的 `aria-expanded` 与「浮层开着」底色）。 */
     settingsOpen?: boolean
     /** 301：模式选择器禁用（官方 `Ruleset.Disabled`，由屏幕的 `DisallowExternalBeatmapRulesetChanges` 驱动）。`App.svelte` 按屏幕算（`rulesetDisabledFor`）：游玩与结算页。
@@ -70,6 +74,7 @@
     onSettings,
     onNotifications,
     onJukeboxOpenChange,
+    onListingOpenChange,
     settingsOpen = false,
     rulesetDisabled = false,
   }: Props = $props()
@@ -77,6 +82,7 @@
   let pending = $state(pendingCount())
   let trayVisible = $state(isTrayVisible())
   let jukeboxOpen = $state(false)
+  let listingOpen = $state(false)
   let jukeboxButtonEl: HTMLButtonElement | null = $state(null)
   let popoverEl: HTMLDivElement | null = $state(null)
   let overrides = $state<GlobalShortcutOverrides>(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
@@ -327,8 +333,19 @@
   // ---- 动作 ---------------------------------------------------------------------------------------------------------
   function setJukeboxOpen(open: boolean): void {
     if (jukeboxOpen === open) return
+    if (open) setListingOpen(false) // 全屏浮层互斥（官方 `OverlayManager`：开一个收别的）
     jukeboxOpen = open
     onJukeboxOpenChange?.(open)
+  }
+  /** #31：谱面列表浮层（官方 `ToolbarBeatmapListingButton`，`ToolbarBeatmapListingButton.cs:14-23`）。 */
+  function setListingOpen(open: boolean): void {
+    if (listingOpen === open) return
+    if (open) setJukeboxOpen(false)
+    listingOpen = open
+    onListingOpenChange?.(open)
+  }
+  function toggleListing(): void {
+    setListingOpen(!listingOpen)
   }
   function toggleJukebox(): void {
     setJukeboxOpen(!jukeboxOpen)
@@ -368,6 +385,7 @@
    *  只是工具栏看不见（Initial、Ctrl+T）不关。 */
   $effect(() => {
     if (blocked && jukeboxOpen) untrack(closeJukebox)
+    if (blocked && listingOpen) untrack(() => setListingOpen(false))
   })
 
   /** 点唱机按钮与浮层都算「里面」（点触发按钮本身不能被判成点了外面）。 */
@@ -602,6 +620,26 @@
       <div class="toolbar-item">
         <button
           type="button"
+          class="toolbar-btn"
+          onclick={(e) => {
+            flash(e.currentTarget)
+            toggleListing()
+          }}
+          onpointerenter={hoverIn}
+          onpointerleave={hoverOut}
+          aria-expanded={listingOpen}
+          aria-haspopup="dialog"
+          aria-describedby="toolbar-tooltip-listing"
+          data-testid="toolbar-listing-toggle"
+          use:hoverClickSounds={{ tag: 'toolbar-listing' }}
+          >{@render layers(true, listingOpen)}<span class="btn-label">{t(ListingStrings.toolbarListing)}</span></button
+        >
+        {@render tooltip('toolbar-tooltip-listing', t(ListingStrings.toolbarListingTooltip), t(ListingStrings.toolbarListingTooltipSub), [], true)}
+      </div>
+
+      <div class="toolbar-item">
+        <button
+          type="button"
           class="toolbar-btn jukebox-btn"
           bind:this={jukeboxButtonEl}
           onclick={(e) => {
@@ -656,6 +694,7 @@
 </div>
 
 <JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
+<BeatmapListingOverlay open={listingOpen} onClose={() => setListingOpen(false)} />
 
 <style>
   .toolbar {

@@ -1,0 +1,311 @@
+// #31 谱面列表的假镜像：用 `page.route` 在浏览器层面拦下所有对第三方镜像站与官方封面 / 试听域名的请求，返回自造的合成数据。
+// 测试里没有任何真实网络请求；夹具里的谱面、封面、试听都是现造的（`.osz` 由 `menu05b.ts` 的构造器生成，封面是一块纯色 SVG，试听是一段正弦波）。
+//
+// 三家的形状照 `src/mirror/adapters.ts` 头注释的端点：
+//   · Mino        `https://catboy.best/api/v2/search?q&limit&offset&status*&mode*`、`/d/<id>` 与 `/d/<id>n`；
+//   · osu.direct  `https://osu.direct/api/v2/search?query&amount&offset&mode&status`、`/api/d/<id>`；
+//   · SayoBot     `https://api.sayobot.cn/beatmaplist?...`（200 + `status`）、`https://dl.sayobot.cn/beatmaps/download/{full|novideo}/<id>`。
+// 失败模式照真实镜像：错误响应**没有** CORS 头，浏览器里表现为 `TypeError: Failed to fetch`；成功响应带 `access-control-allow-origin: *`。
+//
+// 兜底路由：任何不是本站、也不是上面几家的外部请求一律中止并记下，测试断言它为空（「没有真实网络」）。
+import type { Page, Request, Route } from '@playwright/test'
+import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './menu05b'
+
+export interface FakeSet {
+  readonly id: number
+  readonly title: string
+  readonly artist: string
+  readonly creator: string
+  /** osu! API 的 `ranked`：-2 graveyard … 1 ranked … 4 loved。 */
+  readonly ranked: number
+  readonly video: boolean
+  /** 每个难度：`mode_int` 与星级。 */
+  readonly difficulties: readonly { readonly version: string; readonly mode: number; readonly stars: number }[]
+}
+
+export const FAKE_HOSTS = ['catboy.best', 'osu.direct', 'api.sayobot.cn', 'dl.sayobot.cn'] as const
+const COVER_HOSTS = ['assets.ppy.sh', 'b.ppy.sh'] as const
+
+export type Failure = 'http500' | 'abort'
+
+export interface FakeRequestRecord {
+  readonly url: string
+  readonly host: string
+  readonly method: string
+  /** 浏览器实际发出的请求头名（小写）。 */
+  readonly headerNames: readonly string[]
+  readonly referer: string | null
+}
+
+export interface FakeMirror {
+  /** 全部发往镜像站的请求（按顺序）。 */
+  readonly mirrorRequests: FakeRequestRecord[]
+  /** 被兜底路由拦下的、不属于本站也不属于假镜像的外部请求。 */
+  readonly strayRequests: string[]
+  /** 让某个主机的所有响应失败；`'http500'` 是没有 CORS 头的 500，`'abort'` 是连接被中止。传 `null` 恢复。 */
+  fail(host: string, how: Failure | null): void
+  /** 只让这个主机失败一次，然后恢复。 */
+  failOnce(host: string, how: Failure): void
+  /** 「第一个被联系的镜像失败」：对搜索与下载，第一个收到请求的主机（Mino / osu.direct）按 `how` 失败，之后它保持失败，另一个正常。 */
+  failFirstContacted(how: Failure | null): void
+  /** 暂停下载响应，直到调用返回的 `release()`（用来在「下载中」状态停一下）。 */
+  holdDownloads(): { release: () => void }
+  /** 当前挂起的下载请求数。 */
+  pendingDownloads(): number
+  /** 某个主机收到过的搜索 / 下载请求。 */
+  hostsOf(kind: 'search' | 'download'): string[]
+}
+
+const CORS = { 'access-control-allow-origin': '*' }
+
+/** 一块纯色封面（SVG，纯 ASCII）。 */
+function coverSvg(id: number): string {
+  const hue = (id * 47) % 360
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><rect width="160" height="160" fill="hsl(${hue} 55% 38%)"/><circle cx="80" cy="80" r="42" fill="hsl(${hue} 70% 62%)"/></svg>`
+}
+
+/** 一份合成 `.osz`：一个难度，`BeatmapSetID` = 集合号，标题写进谱面里（入库后选歌页显示的就是它）。 */
+export function fakeOsz(set: FakeSet): Buffer {
+  const osu = buildMenuTestOsu({ setId: set.id, version: 'Fixture', title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500 })
+  return buildMenuTestOsz({ [`${set.id}.osu`]: osu }, toneWav(2))
+}
+
+function v2Set(set: FakeSet): Record<string, unknown> {
+  return {
+    id: set.id,
+    title: set.title,
+    title_unicode: set.title,
+    artist: set.artist,
+    artist_unicode: set.artist,
+    creator: set.creator,
+    status: ['graveyard', 'wip', 'pending', 'ranked', 'approved', 'qualified', 'loved'][set.ranked + 2] ?? 'pending',
+    ranked: set.ranked,
+    video: set.video,
+    covers: { card: `https://assets.ppy.sh/beatmaps/${set.id}/covers/card.jpg` },
+    preview_url: `https://b.ppy.sh/preview/${set.id}.mp3`,
+    beatmaps: set.difficulties.map((d, i) => ({ id: set.id * 10 + i, version: d.version, mode_int: d.mode, difficulty_rating: d.stars })),
+  }
+}
+
+function matches(set: FakeSet, text: string, statuses: readonly number[], mode: number | null): boolean {
+  const hay = `${set.title} ${set.artist} ${set.creator}`.toLowerCase()
+  if (text !== '' && !hay.includes(text.toLowerCase())) return false
+  if (statuses.length > 0 && !statuses.includes(set.ranked)) return false
+  if (mode !== null && !set.difficulties.some((d) => d.mode === mode)) return false
+  return true
+}
+
+export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pageOrigin: string): Promise<FakeMirror> {
+  const mirrorRequests: FakeRequestRecord[] = []
+  const strayRequests: string[] = []
+  const failing = new Map<string, Failure>()
+  const failOnceHosts = new Map<string, Failure>()
+  let failFirst: Failure | null = null
+  const firstContactFailed = new Set<string>()
+  const kinds: { host: string; kind: 'search' | 'download' }[] = []
+  let hold: Promise<void> | null = null
+  let pending = 0
+
+  // 兜底：先登记（后登记的路由先匹配），本站、data:、blob: 之外的请求都落到这里。
+  await page.route(
+    (url) => url.origin !== pageOrigin && url.protocol !== 'data:' && url.protocol !== 'blob:',
+    async (route) => {
+      strayRequests.push(route.request().url())
+      await route.abort()
+    },
+  )
+
+  const record = async (request: Request): Promise<FakeRequestRecord> => {
+    const headers = await request.allHeaders()
+    const rec = { url: request.url(), host: new URL(request.url()).host, method: request.method(), headerNames: Object.keys(headers).sort(), referer: headers['referer'] ?? null }
+    mirrorRequests.push(rec)
+    return rec
+  }
+
+  const failureFor = (host: string): Failure | null => {
+    const once = failOnceHosts.get(host)
+    if (once) {
+      failOnceHosts.delete(host)
+      return once
+    }
+    const set = failing.get(host)
+    if (set) return set
+    if (failFirst !== null && (host === 'catboy.best' || host === 'osu.direct')) {
+      if (firstContactFailed.size === 0) firstContactFailed.add(host)
+      if (firstContactFailed.has(host)) return failFirst
+    }
+    return null
+  }
+
+  const respondFailure = async (route: Route, how: Failure): Promise<void> => {
+    // 真实镜像的错误响应没有 CORS 头：浏览器侧看到的是 `TypeError`，分不出原因。
+    if (how === 'abort') await route.abort('connectionreset')
+    else await route.fulfill({ status: 500, contentType: 'text/plain', body: 'error' })
+  }
+
+  const handleSearch = async (route: Route, host: string, text: string, statuses: number[], mode: number | null, offset: number, limit: number, sayo: boolean): Promise<void> => {
+    await record(route.request())
+    kinds.push({ host, kind: 'search' })
+    const failure = failureFor(host)
+    if (failure) return respondFailure(route, failure)
+    const found = sets.filter((s) => matches(s, text, statuses, mode)).slice(offset, offset + limit)
+    if (sayo) {
+      await route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'text/html; charset=utf-8',
+        body: JSON.stringify({ status: 0, endid: offset + found.length, data: found.map((s) => ({ sid: s.id, title: s.title, titleU: '', artist: s.artist, artistU: '', creator: s.creator, approved: s.ranked })) }),
+      })
+      return
+    }
+    await route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(found.map(v2Set)) })
+  }
+
+  const handleDownload = async (route: Route, host: string, setId: number): Promise<void> => {
+    await record(route.request())
+    kinds.push({ host, kind: 'download' })
+    const failure = failureFor(host)
+    if (failure) return respondFailure(route, failure)
+    const set = sets.find((s) => s.id === setId)
+    if (!set) return respondFailure(route, 'http500')
+    pending++
+    try {
+      if (hold) await hold
+    } finally {
+      pending--
+    }
+    const body = fakeOsz(set)
+    await route.fulfill({ status: 200, headers: { ...CORS, 'content-length': String(body.length) }, contentType: 'application/octet-stream', body })
+  }
+
+  await page.route('https://catboy.best/**', async (route) => {
+    const url = new URL(route.request().url())
+    const dl = /^\/d\/(\d+)n?$/.exec(url.pathname)
+    if (dl) return handleDownload(route, url.host, Number(dl[1]))
+    if (url.pathname === '/api/v2/search') {
+      const p = url.searchParams
+      const mode = p.getAll('mode')[0]
+      return handleSearch(route, url.host, p.get('q') ?? '', p.getAll('status').map(Number), mode === undefined ? null : Number(mode), Number(p.get('offset') ?? 0), Number(p.get('limit') ?? 30), false)
+    }
+    await route.fulfill({ status: 404, body: 'not found' })
+  })
+  await page.route('https://osu.direct/**', async (route) => {
+    const url = new URL(route.request().url())
+    const dl = /^\/api\/d\/(\d+)$/.exec(url.pathname)
+    if (dl) return handleDownload(route, url.host, Number(dl[1]))
+    if (url.pathname === '/api/v2/search') {
+      const p = url.searchParams
+      const status = p.get('status')
+      const mode = p.get('mode')
+      return handleSearch(route, url.host, p.get('query') ?? '', status ? status.split(',').map(Number) : [], mode === null ? null : Number(mode), Number(p.get('offset') ?? 0), Number(p.get('amount') ?? 30), false)
+    }
+    await route.fulfill({ status: 404, body: 'not found' })
+  })
+  await page.route('https://api.sayobot.cn/**', async (route) => {
+    const url = new URL(route.request().url())
+    const p = url.searchParams
+    const classMask = Number(p.get('6') ?? 0)
+    const statuses = [...(classMask & 1 ? [1, 2] : []), ...(classMask & 2 ? [3] : []), ...(classMask & 4 ? [4] : []), ...(classMask & 8 ? [0, -1] : []), ...(classMask & 16 ? [-2] : [])]
+    const modeMask = Number(p.get('5') ?? 0)
+    const mode = modeMask === 0 ? null : Math.log2(modeMask)
+    return handleSearch(route, url.host, p.get('3') ?? '', statuses, mode, Number(p.get('1') ?? 0), Number(p.get('0') ?? 30), true)
+  })
+  await page.route('https://dl.sayobot.cn/**', async (route) => {
+    const url = new URL(route.request().url())
+    const dl = /^\/beatmaps\/download\/(?:full|novideo)\/(\d+)$/.exec(url.pathname)
+    if (dl) return handleDownload(route, url.host, Number(dl[1]))
+    await route.fulfill({ status: 404, body: 'not found' })
+  })
+  for (const host of COVER_HOSTS) {
+    await page.route(`https://${host}/**`, async (route) => {
+      const url = new URL(route.request().url())
+      if (host === 'b.ppy.sh') {
+        await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(2)) })
+        return
+      }
+      const id = Number(/\/beatmaps\/(\d+)\//.exec(url.pathname)?.[1] ?? 0)
+      await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: coverSvg(id) })
+    })
+  }
+
+  return {
+    mirrorRequests,
+    strayRequests,
+    fail: (host, how) => {
+      if (how === null) failing.delete(host)
+      else failing.set(host, how)
+    },
+    failOnce: (host, how) => void failOnceHosts.set(host, how),
+    failFirstContacted: (how) => {
+      failFirst = how
+      firstContactFailed.clear()
+    },
+    holdDownloads: () => {
+      let release!: () => void
+      hold = new Promise<void>((resolve) => (release = resolve))
+      return {
+        release: () => {
+          release()
+          hold = null
+        },
+      }
+    },
+    pendingDownloads: () => pending,
+    hostsOf: (kind) => kinds.filter((k) => k.kind === kind).map((k) => k.host),
+  }
+}
+
+/** 浏览器自己会发的请求头（跨域 GET，页面带默认 `strict-origin-when-cross-origin`）。这之外的头名都算「自定义头」：它们会触发 CORS 预检。 */
+export const BROWSER_DEFAULT_HEADERS: ReadonlySet<string> = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'cache-control',
+  'connection',
+  'host',
+  'origin',
+  'pragma',
+  'priority',
+  'referer',
+  'sec-ch-ua',
+  'sec-ch-ua-mobile',
+  'sec-ch-ua-platform',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'user-agent',
+])
+
+export const DEFAULT_FAKE_SETS: readonly FakeSet[] = [
+  {
+    id: 900001,
+    title: 'Listing Fixture Alpha',
+    artist: 'Fixture Artist',
+    creator: 'fixture_mapper',
+    ranked: 1,
+    video: false,
+    difficulties: [
+      { version: 'Easy', mode: 0, stars: 1.6 },
+      { version: 'Hard', mode: 0, stars: 4.1 },
+      { version: '4K', mode: 3, stars: 3.3 },
+    ],
+  },
+  {
+    id: 900002,
+    title: 'Listing Fixture Bravo',
+    artist: 'Fixture Artist',
+    creator: 'fixture_mapper',
+    ranked: 4,
+    video: true,
+    difficulties: [{ version: 'Normal', mode: 1, stars: 2.4 }],
+  },
+  {
+    id: 900003,
+    title: 'Listing Fixture Charlie',
+    artist: 'Other Artist',
+    creator: 'someone_else',
+    ranked: -2,
+    video: false,
+    difficulties: [{ version: 'Insane', mode: 2, stars: 5.2 }],
+  },
+]

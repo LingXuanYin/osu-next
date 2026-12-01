@@ -6,6 +6,7 @@
 // 已登记的浮层：
 //   · 'settings'  设置抽屉（`App.svelte` 的 `settingsOpen`）；
 //   · 'jukebox'   点唱机浮层（`Toolbar.svelte` 的 `jukeboxOpen`，经 `onJukeboxOpenChange` 镜像到 `App.svelte`）；
+//   · 'listing'   谱面列表浮层（#31，`Toolbar.svelte` 的 `listingOpen`，经 `onListingOpenChange` 镜像到 `App.svelte`）：官方 `BeatmapListingOverlay` 是焦点浮层（`OsuFocusedOverlayContainer`），开着时背后的屏幕收不到键；
 //   · 'notifications' 通知面板——**本仓没有会抢焦点的通知面板**：`notifications.ts` 的 `trayVisible` 默认 true，
 //     是托盘「是否展开」，不是「有没有浮层盖在上面」（`App.svelte` 里的注释已写明，`mainMenuOverlayOpen` 就是因为误把它折进来才
 //     彻底停摆）。若把它计入，开局就会屏蔽全部屏幕热键。所以 `App.svelte` 不设这一项；它在这里保留，给将来真有抢焦点面板时用。
@@ -19,7 +20,7 @@
 
 import type { GameplayPlayState } from '../screens/gameplayPlayState.ts'
 
-export type OverlayKind = 'settings' | 'jukebox' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
+export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {

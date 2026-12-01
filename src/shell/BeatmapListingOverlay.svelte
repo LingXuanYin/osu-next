@@ -1,0 +1,1046 @@
+<script lang="ts">
+  // #31 谱面列表浮层：官方 `BeatmapListingOverlay`（`osu.Game/Overlays/BeatmapListingOverlay.cs`，`pinned-b11b274d`）的最小子集。
+  // 数据来自第三方镜像站（Mino、osu.direct、SayoBot，`src/mirror/`），不是 osu! 官方 API；这是本项目自己加的功能（偏离登记见 `PRODUCT.md`）。
+  //
+  // 照官方的地方（`file:line`）：
+  //   · 浮层是 `FullscreenOverlay`：宽 0.85、顶部对齐、在工具栏下面（`FullscreenOverlay.cs:36-40`）；内容从下方滑入 `MoveToY(0, 800, OutQuint)`、
+  //     滑出 `MoveToY(2, 500, In)`（`WaveContainer.cs:15-16,109-125`），浮层本身 `FadeIn(100, OutQuint)`、`FadeOut(500, InQuint)`（`WaveOverlayContainer.cs:37-47`）。
+  //     四条斜波浪（`WaveContainer.cs:78-107`）是装饰，第一版不画。
+  //   · 搜索区：背景深色、上下内边距 20、左右 50（`WaveOverlayContainer.HORIZONTAL_PADDING`）、文本框与筛选行间距 20、行间距 5、行左右内边距 10
+  //     （`BeatmapListingSearchControl.cs:104-143`）；状态行缺省 Leaderboard（`:149`）；输入 500 ms 防抖，其余筛选改变 100 ms（`BeatmapListingFilterControl.cs:211-224`）。
+  //   · 结果区：左右内边距 20；卡片间距 10、顶部外边距 15（`BeatmapListingOverlay.cs:80-97,209-218`）；滚到距底 500 以内、且距上次显示超过 500 ms 才取下一页
+  //     （`:362-378`）；开始新搜索时停掉试听（`:134`）；没有结果显示 not-found 文案（`:260-293`）。
+  //   · 卡片 Normal：345×80、圆角 8、左边 80×80 封面、标题 18 / 艺术家 14 / 谱师 11，底部是状态药丸 + 难度谱，下载时换成 5 高的进度条（`BeatmapCardNormal.cs:30,57-58,71-90`、
+  //     `BeatmapCard.cs:24-27`）；下载按钮四态（`DownloadButton.cs:47-90`）；进度条下载是高亮色、导入是黄色（`BeatmapCardDownloadProgressBar.cs:62-77`）。
+  //
+  // 偏离官方的地方：官方这个浮层要登录才能用（`OnlineOverlay.cs:27-31`、`BeatmapListingFilterControl.cs:217-218`），我们没有账号，门槛去掉；
+  // 没有排序条（两家镜像都没有排序参数）、没有展开卡片 / 其它尺寸、没有 Genre / Language / Extra 等筛选行；常驻提示条、镜像与「无视频」两项偏好是本项目自己加的。
+
+  import { onMount, tick, untrack } from 'svelte'
+  import Icon from './Icon.svelte'
+  import RulesetIcon, { RULESET_LABEL } from '../screens/RulesetIcon.svelte'
+  import { t, metadataText } from '../i18n/index.ts'
+  import { ListingStrings } from '../i18n/strings/listing.ts'
+  import { uiSounds } from '../audio/ui/uiSounds.ts'
+  import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  import { markKeyConsumedByOverlay } from './overlayGate.ts'
+  import { followToolbarTop } from './toolbarFollow.ts'
+  import { tweenTo } from './overlayMotion.ts'
+  import { inQuad, inQuint, outQuint } from '../design/officialEasing.ts'
+  import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
+  import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+  import { RULESET_IDS } from '../modes/globalRuleset.ts'
+  import type { RulesetId } from '../beatmap/types.ts'
+  import { ADAPTERS } from '../mirror/adapters.ts'
+  import { currentLocalSetIds, currentMirrorSetting, downloads, mirrorClient, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
+  import type { DownloadView } from '../mirror/downloadManager.ts'
+  import { sanitizeMirrorSetting } from '../mirror/policy.ts'
+  import { AllMirrorsFailedError, type ListingCard, type ListingCategory, type ListingStatus, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
+
+  interface Props {
+    /** 开着（官方 `State.Value == Visible`）。关掉之后收起动画走完才从 DOM 撤掉，收起期间 `inert`。 */
+    open: boolean
+    onClose: () => void
+  }
+  let { open, onClose }: Props = $props()
+
+  const PAGE_SIZE = 30
+  /** 官方：滚到距底 500 以内才取下一页，且距上次显示结果超过 500 ms（`BeatmapListingOverlay.cs:362-378`）。 */
+  const PAGINATION_SCROLL_DISTANCE = 500
+  const TIME_BETWEEN_FETCHES_MS = 500
+  const TYPING_DEBOUNCE_MS = 500
+  const FILTER_DEBOUNCE_MS = 100
+
+  // ---- 查询与结果 ----------------------------------------------------------------------------------------------------
+  let text = $state('')
+  let ruleset = $state<RulesetId | 'any'>('any')
+  let category = $state<ListingCategory>('leaderboard')
+  let cards = $state<ListingCard[]>([])
+  /** 已向镜像要到的条数（按条数翻页；与去重后的卡片数可能不同）。 */
+  let fetched = 0
+  let hasMore = $state(false)
+  let searching = $state(false)
+  let loadingMore = $state(false)
+  let searchMirror = $state<MirrorId | null>(null)
+  let switchedNote = $state<string | null>(null)
+  let minimalNote = $state(false)
+  let failureText = $state<string | null>(null)
+  let controller: AbortController | null = null
+  let seq = 0
+  let hasSearched = $state(false)
+  let lastDisplayedAt = 0
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null
+
+  const mirrorName = (id: MirrorId): string => {
+    const a = ADAPTERS[id]
+    return a.label === a.host ? a.label : `${a.label} (${a.host})`
+  }
+  const noticeMirror = $derived(searchMirror === null ? t(ListingStrings.noticeUndecided) : mirrorName(searchMirror))
+
+  let online = $state(typeof navigator === 'undefined' ? true : navigator.onLine)
+
+  async function search(reset: boolean): Promise<void> {
+    if (!reset && (searching || loadingMore || !hasMore || failureText !== null)) return
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+    }
+    controller?.abort()
+    const mine = ++seq
+    const ctl = (controller = new AbortController())
+    hasSearched = true
+    if (reset) {
+      previews.stop() // 官方：开始新搜索时停掉试听（`BeatmapListingOverlay.cs:134`）
+      searching = true
+      loadingMore = false
+      failureText = null
+      switchedNote = null
+      minimalNote = false
+    } else {
+      loadingMore = true
+    }
+    try {
+      const outcome = await mirrorClient.search(
+        { text: text.trim(), ruleset, category, offset: reset ? 0 : fetched, limit: PAGE_SIZE },
+        {
+          setting: mirrorSetting,
+          signal: ctl.signal,
+          onAttempt: (event) => {
+            if (mine === seq) searchMirror = event.mirror
+          },
+        },
+      )
+      if (mine !== seq) return
+      searchMirror = outcome.mirror
+      const last = outcome.failures.at(-1)
+      switchedNote = last ? t(ListingStrings.searchSwitched, { failed: [...new Set(outcome.failures.map((f) => ADAPTERS[f.mirror].label))].join(', '), next: ADAPTERS[outcome.mirror].label }) : null
+      minimalNote = outcome.mirror === 'sayobot'
+      fetched = (reset ? 0 : fetched) + outcome.cards.length
+      // 新结果里可能有上一页出现过的谱面，镜像也这样（官方同样去重，`BeatmapListingOverlay.cs:129-131`）。
+      const known = new Set(reset ? [] : cards.map((c) => c.setId))
+      const fresh = outcome.cards.filter((c) => !known.has(c.setId))
+      cards = reset ? fresh : [...cards, ...fresh]
+      hasMore = outcome.cards.length >= PAGE_SIZE
+      lastDisplayedAt = performance.now()
+    } catch (error) {
+      if (mine !== seq || ctl.signal.aborted) return
+      console.error('[listing] search failed', error)
+      const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => ADAPTERS[f.mirror].label))].join(', ') : ''
+      failureText = t(ListingStrings.searchFailed, { mirrors })
+    } finally {
+      if (mine === seq) {
+        searching = false
+        loadingMore = false
+      }
+    }
+  }
+
+  function scheduleSearch(delayMs: number): void {
+    if (debounceTimer !== null) clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null
+      void search(true)
+    }, delayMs)
+  }
+
+  function onScroll(): void {
+    const el = scrollEl
+    if (!el || searching || loadingMore || !hasMore || failureText !== null) return
+    if (performance.now() - lastDisplayedAt < TIME_BETWEEN_FETCHES_MS) return
+    // 官方的条件含 `ScrollableExtent > 0`（`BeatmapListingOverlay.cs:373`）：内容不足一屏、没有滚动条时不翻页。
+    if (el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < PAGINATION_SCROLL_DISTANCE) void search(false)
+  }
+
+  // ---- 设置：镜像与「无视频」 -----------------------------------------------------------------------------------------
+  let mirrorSetting = $state<MirrorSetting>(currentMirrorSetting())
+  let noVideo = $state(getSetting(SETTINGS_SCHEMA.listingNoVideo))
+  onMount(() => {
+    const offMirror = subscribeSetting(SETTINGS_SCHEMA.listingMirror, (v) => (mirrorSetting = sanitizeMirrorSetting(v)))
+    const offVideo = subscribeSetting(SETTINGS_SCHEMA.listingNoVideo, (v) => (noVideo = v))
+    const setOnline = (): void => {
+      online = navigator.onLine
+    }
+    window.addEventListener('online', setOnline)
+    window.addEventListener('offline', setOnline)
+    return () => {
+      offMirror()
+      offVideo()
+      window.removeEventListener('online', setOnline)
+      window.removeEventListener('offline', setOnline)
+      if (debounceTimer !== null) clearTimeout(debounceTimer)
+      controller?.abort()
+      previews.stop()
+    }
+  })
+
+  function onMirrorChange(e: Event): void {
+    setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting((e.currentTarget as HTMLSelectElement).value))
+    scheduleSearch(FILTER_DEBOUNCE_MS)
+  }
+
+  // ---- 库里已有、下载状态、试听 ---------------------------------------------------------------------------------------------
+  let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
+  let views = $state<Record<number, DownloadView | null>>({})
+  let preview = $state(previews.state())
+  onMount(() => {
+    const offDownloads = downloads.subscribe((setId, view) => {
+      views = { ...views, [setId]: view }
+    })
+    const offPreview = previews.subscribe((s) => (preview = s))
+    return () => {
+      offDownloads()
+      offPreview()
+    }
+  })
+  $effect(() => {
+    if (!open) return
+    return subscribeLocalSetIds((ids) => (localIds = ids))
+  })
+
+  type CardState = 'idle' | 'downloading' | 'importing' | 'local'
+  function cardState(card: ListingCard): CardState {
+    const view = views[card.setId] ?? downloads.viewOf(card.setId)
+    if (view?.phase === 'queued' || view?.phase === 'downloading') return 'downloading'
+    if (view?.phase === 'importing') return 'importing'
+    return localIds.has(card.setId) ? 'local' : 'idle'
+  }
+  const viewOf = (card: ListingCard): DownloadView | null => views[card.setId] ?? downloads.viewOf(card.setId)
+
+  function downloadTitle(card: ListingCard, state: CardState): string {
+    if (state === 'local') return t(ListingStrings.inLibrary)
+    if (state === 'importing') return t(ListingStrings.importing)
+    if (state === 'downloading') return viewOf(card)?.phase === 'queued' ? t(ListingStrings.queued) : t(ListingStrings.downloading)
+    // 官方 `DownloadButton.cs:79-83`：没有视频写 download，有视频按偏好写「不带视频 / 带视频」。
+    if (card.hasVideo === false) return t(ListingStrings.download)
+    return noVideo ? t(ListingStrings.downloadNoVideo) : t(ListingStrings.downloadVideo)
+  }
+
+  const STATUS_LABEL = (s: ListingStatus): string => {
+    switch (s) {
+      case 'ranked':
+        return t(ListingStrings.statusRanked)
+      case 'approved':
+        return t(ListingStrings.pillApproved)
+      case 'qualified':
+        return t(ListingStrings.statusQualified)
+      case 'loved':
+        return t(ListingStrings.statusLoved)
+      case 'pending':
+        return t(ListingStrings.statusPending)
+      case 'wip':
+        return t(ListingStrings.statusWip)
+      case 'graveyard':
+        return t(ListingStrings.statusGraveyard)
+    }
+  }
+
+  /** 难度谱：每个模式一个图标加个数（官方是按星级上色的小圆点串，`DifficultySpectrumDisplay`；镜像不给时（SayoBot 搜索）整块不画）。 */
+  function modeCounts(card: ListingCard): { mode: RulesetId; count: number }[] {
+    if (card.difficulties === null) return []
+    return RULESET_IDS.map((mode) => ({ mode, count: card.difficulties!.filter((d) => d.mode === mode).length })).filter((m) => m.count > 0)
+  }
+
+  const CATEGORIES: readonly { id: ListingCategory; label: () => string }[] = [
+    { id: 'any', label: () => t(ListingStrings.filterAny) },
+    { id: 'leaderboard', label: () => t(ListingStrings.statusLeaderboard) },
+    { id: 'ranked', label: () => t(ListingStrings.statusRanked) },
+    { id: 'qualified', label: () => t(ListingStrings.statusQualified) },
+    { id: 'loved', label: () => t(ListingStrings.statusLoved) },
+    { id: 'pending', label: () => t(ListingStrings.statusPending) },
+    { id: 'wip', label: () => t(ListingStrings.statusWip) },
+    { id: 'graveyard', label: () => t(ListingStrings.statusGraveyard) },
+  ]
+
+  // ---- 进出场（`WaveContainer.cs` / `WaveOverlayContainer.cs`）与焦点 ----------------------------------------------------------
+  let present = $state(false)
+  let rootEl: HTMLDivElement | null = $state(null)
+  let panelEl: HTMLDivElement | null = $state(null)
+  let scrollEl: HTMLDivElement | null = $state(null)
+  let searchInputEl: HTMLInputElement | null = $state(null)
+  let poseOpen = false
+  let opener: HTMLElement | null = null
+
+  $effect(() => {
+    const o = open
+    const root = rootEl
+    const panel = panelEl
+    untrack(() => {
+      if (o && !present) {
+        opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        present = true
+        return
+      }
+      if (!root || !panel) return
+      if (o && !poseOpen) {
+        poseOpen = true
+        void tweenTo(root, 'opacity', '1', 100, outQuint)
+        void tweenTo(panel, 'translate', '0 0', 800, outQuint)
+        void tick().then(() => searchInputEl?.focus({ preventScroll: true })) // 官方 `OnFocus` → `TakeFocus`（`BeatmapListingOverlay.cs:117-122`）
+      } else if (!o && poseOpen) {
+        poseOpen = false
+        void Promise.all([tweenTo(root, 'opacity', '0', 500, inQuint), tweenTo(panel, 'translate', '0 100%', 500, inQuad)]).then((done) => {
+          if (done.every(Boolean) && !open) {
+            present = false
+            rootEl = null
+            panelEl = null
+            scrollEl = null
+            searchInputEl = null
+          }
+        })
+      }
+    })
+  })
+
+  let wasOpen = false
+  $effect(() => {
+    const o = open
+    untrack(() => {
+      if (o === wasOpen) return
+      wasOpen = o
+      uiSounds.play(o ? { sample: 'overlayPopIn', tag: 'listing-pop-in' } : { sample: 'overlayPopOut', tag: 'listing-pop-out' })
+      if (o) {
+        // 第一次打开、上次被关闭打断、或上次失败了：重新搜。
+        if (!hasSearched || failureText !== null || (cards.length === 0 && !searching)) void search(true)
+      } else {
+        // 关着时不再发请求；搜到一半被关掉的，下次打开重来。
+        if (searching || loadingMore) hasSearched = false
+        controller?.abort()
+        seq++
+        searching = false
+        loadingMore = false
+        previews.stop()
+        const back = opener
+        opener = null
+        if (back?.isConnected) back.focus({ preventScroll: true })
+      }
+    })
+  })
+
+  // 顶边跟着工具栏让位（同点唱机浮层，`toolbarFollow.ts`）。
+  $effect(() => {
+    const root = rootEl
+    if (!root) return
+    return followToolbarTop(root)
+  })
+
+  /** 官方 `OsuFocusedOverlayContainer`：Back 键收起浮层（`OsuFocusedOverlayContainer.cs:109-111`）。 */
+  function handleWindowKeydown(e: KeyboardEvent): void {
+    if (!open || e.key !== 'Escape') return
+    e.preventDefault()
+    markKeyConsumedByOverlay(e)
+    onClose()
+  }
+
+  /** 官方全屏浮层：点浮层以外（两侧的空白）收起。 */
+  function onRootClick(e: MouseEvent): void {
+    if (e.target === rootEl) onClose()
+  }
+
+  /** Tab 圈在浮层里。 */
+  function handleTab(e: KeyboardEvent): void {
+    if (e.key !== 'Tab' || !panelEl) return
+    const selector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    const focusable = Array.from(panelEl.querySelectorAll<HTMLElement>(selector)).filter((el) => el.offsetParent !== null || el === document.activeElement)
+    if (focusable.length === 0) return
+    const first = focusable[0]!
+    const last = focusable[focusable.length - 1]!
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || !panelEl.contains(active)) {
+      e.preventDefault()
+      first.focus()
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
+  function onSearchKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      scheduleSearch(0)
+    }
+  }
+
+  function pickRuleset(next: RulesetId | 'any'): void {
+    if (ruleset === next) return
+    ruleset = next
+    scheduleSearch(FILTER_DEBOUNCE_MS)
+  }
+  function pickCategory(next: ListingCategory): void {
+    if (category === next) return
+    category = next
+    scheduleSearch(FILTER_DEBOUNCE_MS)
+  }
+
+  const lockedNoVideoNote = $derived(mirrorSetting === 'osudirect' && noVideo)
+</script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
+
+{#if present}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div
+    class="listing-root"
+    bind:this={rootEl}
+    data-testid="beatmap-listing"
+    data-open={open}
+    inert={!open}
+    style="opacity: 0"
+    onclick={onRootClick}
+    onkeydown={handleTab}
+  >
+    <div class="listing-panel" bind:this={panelEl} role="dialog" aria-modal="true" aria-label={t(ListingStrings.title)} style="translate: 0 100%">
+      <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
+      <div class="listing-notice" data-testid="listing-notice" role="note">
+        <span class="notice-icon"><Icon name="info-circle" /></span>
+        <span class="notice-text">{t(ListingStrings.notice, { mirror: noticeMirror })}</span>
+      </div>
+
+      <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} data-testid="listing-scroll">
+        <header class="listing-header">
+          <div class="header-titles">
+            <h2 class="header-title">{t(ListingStrings.title)}</h2>
+            <p class="header-description">{t(ListingStrings.description)}</p>
+          </div>
+          <button type="button" class="close-btn" onclick={onClose} aria-label={t(ListingStrings.close)} title={t(ListingStrings.close)} data-testid="listing-close" use:hoverClickSounds={{ tag: 'listing-close' }}>
+            <Icon name="times" />
+          </button>
+        </header>
+
+        <section class="search-control">
+          <input
+            class="search-box"
+            type="search"
+            bind:this={searchInputEl}
+            bind:value={text}
+            oninput={() => scheduleSearch(TYPING_DEBOUNCE_MS)}
+            onkeydown={onSearchKeydown}
+            placeholder={t(ListingStrings.searchPlaceholder)}
+            aria-label={t(ListingStrings.searchPlaceholder)}
+            autocomplete="off"
+            spellcheck="false"
+            data-testid="listing-search"
+          />
+
+          <div class="filter-rows">
+            <div class="filter-row" role="radiogroup" aria-label={t(ListingStrings.filterMode)} data-testid="listing-filter-mode">
+              <span class="filter-label">{t(ListingStrings.filterMode)}</span>
+              <div class="filter-items">
+                <button type="button" role="radio" aria-checked={ruleset === 'any'} class="filter-item" class:is-active={ruleset === 'any'} onclick={() => pickRuleset('any')} data-testid="listing-mode-any">{t(ListingStrings.filterAny)}</button>
+                {#each RULESET_IDS as mode (mode)}
+                  <button type="button" role="radio" aria-checked={ruleset === mode} class="filter-item mode-item" class:is-active={ruleset === mode} onclick={() => pickRuleset(mode)} aria-label={RULESET_LABEL[mode]} title={RULESET_LABEL[mode]} data-testid="listing-mode-{mode}">
+                    <span class="mode-icon"><RulesetIcon {mode} /></span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <div class="filter-row" role="radiogroup" aria-label={t(ListingStrings.filterStatus)} data-testid="listing-filter-status">
+              <span class="filter-label">{t(ListingStrings.filterStatus)}</span>
+              <div class="filter-items">
+                {#each CATEGORIES as c (c.id)}
+                  <button type="button" role="radio" aria-checked={category === c.id} class="filter-item" class:is-active={category === c.id} onclick={() => pickCategory(c.id)} data-testid="listing-status-{c.id}">{c.label()}</button>
+                {/each}
+              </div>
+            </div>
+            <!-- 本项目自己加的两项偏好（官方的「偏好无视频」在设置里，`BeatmapCard.cs:40`）。 -->
+            <div class="filter-row prefs-row">
+              <label class="filter-label" for="listing-mirror-select">{t(ListingStrings.mirrorLabel)}</label>
+              <div class="filter-items">
+                <select id="listing-mirror-select" class="mirror-select" value={mirrorSetting} onchange={onMirrorChange} data-testid="listing-mirror-select">
+                  <option value="auto">{t(ListingStrings.mirrorAuto)}</option>
+                  <option value="mino">{t(ListingStrings.mirrorMino)}</option>
+                  <option value="osudirect">{t(ListingStrings.mirrorOsuDirect)}</option>
+                </select>
+                <label class="no-video">
+                  <input type="checkbox" checked={noVideo} onchange={(e) => setSetting(SETTINGS_SCHEMA.listingNoVideo, e.currentTarget.checked)} data-testid="listing-no-video" />
+                  <span>{t(ListingStrings.noVideo)}</span>
+                </label>
+              </div>
+            </div>
+            {#if lockedNoVideoNote}
+              <p class="pref-note" data-testid="listing-locked-note">{t(ListingStrings.lockedNoVideoUnavailable)}</p>
+            {/if}
+          </div>
+        </section>
+
+        <section class="results" aria-live="polite" data-testid="listing-results" aria-busy={searching || loadingMore}>
+          {#if switchedNote !== null}
+            <p class="status-line" data-testid="listing-switched">{switchedNote}</p>
+          {/if}
+          {#if minimalNote}
+            <p class="status-line" data-testid="listing-minimal">{t(ListingStrings.searchMinimal)}</p>
+          {/if}
+          {#if !online}
+            <p class="status-line is-warning" data-testid="listing-offline">{t(ListingStrings.offline)}</p>
+          {/if}
+          {#if failureText !== null}
+            <div class="failure" data-testid="listing-failure">
+              <p class="status-line is-warning">{failureText}</p>
+              <button type="button" class="retry-btn" onclick={() => void search(cards.length === 0)} data-testid="listing-retry">{t(ListingStrings.retry)}</button>
+            </div>
+          {/if}
+
+          {#if searching && cards.length === 0}
+            <p class="searching" data-testid="listing-searching">{t(ListingStrings.searching)}</p>
+          {:else if cards.length === 0 && failureText === null && hasSearched && !searching}
+            <p class="not-found" data-testid="listing-empty">{t(ListingStrings.noResults)}</p>
+          {/if}
+
+          {#if cards.length > 0}
+            <ul class="card-grid" class:is-loading={searching} data-testid="listing-cards">
+              {#each cards as card (card.setId)}
+                {@const state = cardState(card)}
+                {@const view = viewOf(card)}
+                {@const modes = modeCounts(card)}
+                {@const title = metadataText(card.title, card.titleUnicode)}
+                <li class="card" data-testid="listing-card" data-set-id={card.setId} data-state={state}>
+                  <div class="thumb">
+                    <img src={card.coverUrl} alt="" loading="lazy" decoding="async" draggable="false" />
+                    <div class="thumb-shade"></div>
+                    {#if card.hasVideo}
+                      <span class="video-pill">{t(ListingStrings.video)}</span>
+                    {/if}
+                    <button
+                      type="button"
+                      class="preview-btn"
+                      class:is-playing={preview.playing === card.setId}
+                      onclick={() => void previews.toggle(card.setId, card.previewUrl)}
+                      aria-label={preview.playing === card.setId ? t(ListingStrings.previewStop) : preview.failed === card.setId ? t(ListingStrings.previewFailed) : t(ListingStrings.previewPlay)}
+                      aria-pressed={preview.playing === card.setId}
+                      title={preview.failed === card.setId ? t(ListingStrings.previewFailed) : preview.playing === card.setId ? t(ListingStrings.previewStop) : t(ListingStrings.previewPlay)}
+                      data-testid="listing-preview"
+                    >
+                      <Icon name={preview.playing === card.setId ? 'pause-circle' : 'play-circle'} />
+                    </button>
+                  </div>
+                  <div class="body">
+                    <div class="text">
+                      <div class="card-title" title={title}>{title}</div>
+                      <div class="card-artist">{t(ListingStrings.byArtist, { artist: metadataText(card.artist, card.artistUnicode) })}</div>
+                      {#if view?.message}
+                        <!-- 换了镜像、含视频更大、很慢、失败原因：占谱师那一行（卡片高度固定 80，放不下第四行），全文在悬停说明与通知卡里。 -->
+                        <div class="card-mapper card-message" class:is-failed={view.phase === 'failed'} data-testid="listing-card-message" title={view.message}>{view.summary ?? view.message}</div>
+                      {:else}
+                        <div class="card-mapper">{t(ListingStrings.mappedBy, { creator: card.creator })}</div>
+                      {/if}
+                    </div>
+                    <div class="bottom">
+                      {#if state === 'downloading' || state === 'importing'}
+                        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view?.progress === null || view === null ? undefined : Math.round(view.progress * 100)} aria-label={downloadTitle(card, state)} data-testid="listing-progress" data-phase={state}>
+                          <div class="progress-fill" class:is-importing={state === 'importing'} style="width: {Math.round((state === 'importing' ? 1 : (view?.progress ?? 0)) * 100)}%"></div>
+                        </div>
+                      {:else}
+                        <div class="meta-row">
+                          <span class="status-pill status-{card.status}" data-testid="listing-status">{STATUS_LABEL(card.status)}</span>
+                          {#each modes as m (m.mode)}
+                            <span class="mode-count" title="{RULESET_LABEL[m.mode]} × {m.count}"><span class="mode-icon"><RulesetIcon mode={m.mode} /></span>{m.count}</span>
+                          {/each}
+                        </div>
+                      {/if}
+                    </div>
+                  </div>
+                  <div class="actions">
+                    {#if state === 'local'}
+                      <span class="local-badge" role="img" aria-label={t(ListingStrings.inLibrary)} title={t(ListingStrings.inLibrary)} data-testid="listing-in-library"><Icon name="check" /></span>
+                    {:else}
+                      <button
+                        type="button"
+                        class="download-btn"
+                        class:is-busy={state !== 'idle'}
+                        disabled={state !== 'idle'}
+                        onclick={() => void downloads.request(card)}
+                        aria-label={downloadTitle(card, state)}
+                        title={downloadTitle(card, state)}
+                        data-testid="listing-download"
+                        use:hoverClickSounds={{ enabled: state === 'idle', tag: 'listing-download' }}
+                      >
+                        <Icon name="download" />
+                      </button>
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if loadingMore}
+            <p class="searching" data-testid="listing-loading-more">{t(ListingStrings.loadingMore)}</p>
+          {/if}
+        </section>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* 全屏浮层的外壳：顶边由脚本跟着工具栏写（`followToolbarTop`），其余三边贴屏幕。点两侧空白收起。 */
+  .listing-root {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: var(--toolbar-height);
+    z-index: 48;
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-family: var(--font-family-base);
+  }
+  .listing-root[inert] {
+    pointer-events: none;
+  }
+
+  /* 官方 `FullscreenOverlay`：宽 0.85、居中、顶部对齐（`FullscreenOverlay.cs:36-40`）。 */
+  .listing-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 85%;
+    height: 100%;
+    background: var(--surface-1);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+  }
+
+  .listing-notice {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: calc(var(--s1) * 8);
+    padding: calc(var(--s1) * 8) calc(var(--s1) * 20);
+    background: var(--warning-subtle);
+    color: hsl(34 70% 14%);
+    font-size: calc(var(--s1) * 12);
+    line-height: 1.4;
+  }
+  .notice-icon {
+    flex: 0 0 auto;
+    padding-top: 0.1em;
+  }
+
+  .listing-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    background: var(--surface-1);
+  }
+
+  .listing-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(var(--s1) * 16) calc(var(--s1) * 50);
+    background: var(--surface-3);
+    border-bottom: 1px solid var(--border-default);
+  }
+  .header-title {
+    margin: 0;
+    font-size: calc(var(--s1) * 24);
+    font-weight: var(--font-weight-bold);
+    line-height: 1.1;
+  }
+  .header-description {
+    margin: calc(var(--s1) * 2) 0 0;
+    font-size: calc(var(--s1) * 14);
+    color: var(--text-muted);
+  }
+  .close-btn {
+    appearance: none;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: calc(var(--s1) * 20);
+    padding: calc(var(--s1) * 8) calc(var(--s1) * 12);
+    cursor: pointer;
+  }
+  .close-btn:hover {
+    background: var(--surface-4);
+    color: var(--text-primary);
+  }
+
+  /* `BeatmapListingSearchControl.cs:104-143`：上下 20、左右 50，文本框与行间距 20、行间距 5、行左右 10。 */
+  .search-control {
+    padding: calc(var(--s1) * 20) calc(var(--s1) * 50);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--s1) * 20);
+  }
+  .search-box {
+    box-sizing: border-box;
+    width: 100%;
+    height: calc(var(--s1) * 40);
+    padding: 0 calc(var(--s1) * 14);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: calc(var(--s1) * 16);
+  }
+  .search-box::placeholder {
+    color: var(--text-placeholder);
+  }
+  .search-box:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  .filter-rows {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--s1) * 5);
+    padding: 0 calc(var(--s1) * 10);
+  }
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--s1) * 12);
+    min-height: calc(var(--s1) * 28);
+  }
+  .filter-label {
+    flex: 0 0 calc(var(--s1) * 80);
+    font-size: calc(var(--s1) * 13);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .filter-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--s1) * 4) calc(var(--s1) * 10);
+  }
+  .filter-item {
+    appearance: none;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: calc(var(--s1) * 13);
+    font-weight: var(--font-weight-semibold);
+    padding: calc(var(--s1) * 3) calc(var(--s1) * 8);
+    cursor: pointer;
+  }
+  .filter-item:hover {
+    color: var(--text-primary);
+    background: var(--surface-3);
+  }
+  .filter-item.is-active {
+    color: var(--accent-text);
+    background: var(--surface-3);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .filter-item:focus-visible,
+  .mirror-select:focus-visible,
+  .close-btn:focus-visible,
+  .retry-btn:focus-visible,
+  .download-btn:focus-visible,
+  .preview-btn:focus-visible,
+  .no-video input:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  .mode-item {
+    padding: calc(var(--s1) * 4) calc(var(--s1) * 8);
+  }
+  .mode-icon {
+    display: inline-block;
+    width: calc(var(--s1) * 14);
+    height: calc(var(--s1) * 14);
+    vertical-align: middle;
+  }
+
+  .mirror-select {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-xs);
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: calc(var(--s1) * 13);
+    padding: calc(var(--s1) * 3) calc(var(--s1) * 8);
+  }
+  .no-video {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--s1) * 6);
+    font-size: calc(var(--s1) * 13);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .pref-note {
+    margin: 0 0 0 calc(var(--s1) * 92);
+    font-size: calc(var(--s1) * 12);
+    color: var(--warning);
+  }
+
+  /* 结果区：左右内边距 20（`BeatmapListingOverlay.cs:60-66`），卡片间距 10、顶部外边距 15（`:209-218`）。 */
+  .results {
+    padding: 0 calc(var(--s1) * 20) calc(var(--s1) * 40);
+    background: var(--surface-1);
+    min-height: calc(var(--s1) * 250);
+  }
+  .status-line {
+    margin: calc(var(--s1) * 12) 0 0;
+    font-size: calc(var(--s1) * 13);
+    color: var(--text-secondary);
+    text-align: center;
+  }
+  .status-line.is-warning {
+    color: var(--warning);
+  }
+  .failure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--s1) * 8);
+  }
+  .retry-btn {
+    appearance: none;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-3);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: calc(var(--s1) * 13);
+    padding: calc(var(--s1) * 5) calc(var(--s1) * 14);
+    cursor: pointer;
+  }
+  .retry-btn:hover {
+    background: var(--surface-4);
+  }
+  .searching,
+  .not-found {
+    margin: calc(var(--s1) * 60) 0;
+    text-align: center;
+    font-size: calc(var(--s1) * 16);
+    color: var(--text-muted);
+  }
+
+  .card-grid {
+    list-style: none;
+    margin: calc(var(--s1) * 15) 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, calc(var(--s1) * 345));
+    justify-content: center;
+    gap: calc(var(--s1) * 10);
+    transition: opacity 200ms var(--ease-out-quint);
+  }
+  .card-grid.is-loading {
+    opacity: 0.5;
+  }
+
+  /* 官方 `BeatmapCardNormal`：345 × 80、圆角 8（`BeatmapCard.cs:24-27`、`BeatmapCardNormal.cs:30`）。 */
+  .card {
+    position: relative;
+    display: flex;
+    width: calc(var(--s1) * 345);
+    height: calc(var(--s1) * 80);
+    border-radius: calc(var(--s1) * 8);
+    overflow: hidden;
+    background: var(--surface-3);
+    box-shadow: var(--shadow-sm);
+  }
+  .thumb {
+    position: relative;
+    flex: 0 0 calc(var(--s1) * 80);
+    height: 100%;
+    background: var(--surface-4);
+    overflow: hidden;
+  }
+  .thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .thumb-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, hsl(0 0% 0% / 0), hsl(0 0% 0% / 0.35));
+    pointer-events: none;
+  }
+  .video-pill {
+    position: absolute;
+    left: calc(var(--s1) * 4);
+    top: calc(var(--s1) * 4);
+    padding: 0 calc(var(--s1) * 5);
+    border-radius: calc(var(--s1) * 6);
+    background: hsl(0 0% 0% / 0.6);
+    font-size: calc(var(--s1) * 10);
+    font-weight: var(--font-weight-semibold);
+  }
+  .preview-btn {
+    appearance: none;
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: calc(var(--s1) * 36);
+    height: calc(var(--s1) * 36);
+    border: 0;
+    border-radius: 50%;
+    background: hsl(0 0% 0% / 0.45);
+    color: var(--text-primary);
+    font-size: calc(var(--s1) * 24);
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    opacity: 0.85;
+  }
+  .preview-btn:hover,
+  .preview-btn.is-playing {
+    opacity: 1;
+    background: hsl(0 0% 0% / 0.65);
+  }
+
+  .body {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: calc(var(--s1) * 6) calc(var(--s1) * 4) calc(var(--s1) * 7) calc(var(--s1) * 8);
+  }
+  .text {
+    min-width: 0;
+  }
+  .card-title {
+    font-size: calc(var(--s1) * 18);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-artist {
+    font-size: calc(var(--s1) * 14);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-mapper {
+    margin-top: calc(var(--s1) * 1);
+    font-size: calc(var(--s1) * 11);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bottom {
+    min-height: calc(var(--s1) * 16);
+  }
+  .meta-row {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--s1) * 6);
+    height: calc(var(--s1) * 16);
+    overflow: hidden;
+  }
+  .status-pill {
+    flex: 0 0 auto;
+    padding: 0 calc(var(--s1) * 7);
+    border-radius: calc(var(--s1) * 8);
+    font-size: calc(var(--s1) * 11);
+    font-weight: var(--font-weight-bold);
+    line-height: calc(var(--s1) * 16);
+    text-transform: uppercase;
+    background: var(--surface-5);
+    color: var(--text-primary);
+  }
+  .status-ranked,
+  .status-approved {
+    background: var(--success-strong);
+  }
+  .status-qualified {
+    background: var(--accent-strong);
+  }
+  .status-loved {
+    background: hsl(335 65% 42%);
+  }
+  .status-pending,
+  .status-wip {
+    background: var(--warning-strong);
+  }
+  .status-graveyard {
+    background: var(--gray-600);
+  }
+  .mode-count {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--s1) * 3);
+    font-size: calc(var(--s1) * 11);
+    color: var(--text-secondary);
+  }
+
+  /* 进度条：高 5、胶囊形（`BeatmapCardNormal.cs:174`、`BeatmapCardDownloadProgressBar.cs:35-49`）；下载是高亮色，导入渐变到黄色，宽度 360 ms OutQuint（`BeatmapCard.cs:24`、`:62-77`）。 */
+  .progress {
+    height: calc(var(--s1) * 5);
+    margin: calc(var(--s1) * 5) 0;
+    border-radius: 999px;
+    background: var(--surface-1);
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    transition:
+      width 360ms var(--ease-out-quint),
+      background-color 360ms var(--ease-out-quint);
+  }
+  .progress-fill.is-importing {
+    background: var(--gameplay-menu-title);
+  }
+  .card-message {
+    color: var(--warning);
+  }
+  .card-message.is-failed {
+    color: var(--danger-text);
+  }
+
+  .actions {
+    flex: 0 0 calc(var(--s1) * 36);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .download-btn {
+    appearance: none;
+    width: calc(var(--s1) * 30);
+    height: calc(var(--s1) * 30);
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface-4);
+    color: var(--text-primary);
+    font-size: calc(var(--s1) * 14);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .download-btn:hover:not(:disabled) {
+    background: var(--accent-strong);
+  }
+  .download-btn.is-busy {
+    cursor: progress;
+    opacity: 0.55;
+  }
+  .local-badge {
+    color: var(--success);
+    font-size: calc(var(--s1) * 16);
+  }
+</style>
