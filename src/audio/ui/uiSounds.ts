@@ -9,7 +9,7 @@
 // 自动播放策略：音频上下文没在运行时界面音效不播（否则悬停音会在第一次手势之后成串地补响）。上下文本身由第一次手势的捕获监听拉起
 // （`audioManager.resume()` 会创建并恢复），所以第一下点击之后的界面音效就有声。
 //
-// 端到端的只读钩子（同 `window.__owGameplayRuleset` / `__owMenuCursor` 的惯例，无条件暴露）：
+// 端到端的测试钩子（同 `window.__owGameplayRuleset` / `__owMenuCursor` 的惯例，只在 `__OW_TEST_HOOKS__` 为真的构建里暴露，见 issue #4）：
 //   `window.__owUiSounds()`       → `{ events, startedCount, hoverStampMs }`，触发日志见 `UiSoundEvent`；
 //   `window.__owUiSoundsClear()`  → 清空日志与 started 计数。
 // 读它的 helper 在 `tests/helpers/uiSounds44.ts`。

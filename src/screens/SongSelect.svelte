@@ -2000,7 +2000,7 @@
     },
   })
 
-  // 43i 测试专用只读钩子（与 `Gameplay.svelte` 的 `__owGameplayRuleset` 同一做法）：端到端用例
+  // 43i 测试专用钩子（与 `Gameplay.svelte` 的 `__owGameplayRuleset` 同一做法，只在 `__OW_TEST_HOOKS__` 为真的构建里暴露）：端到端用例
   // 读跟随器的真实诊断计数来验证"取消的是还没开始的工作、缓存命中的不重算"，而不是靠猜 UI。
   // `__ow43iRealCalculate` 是**真实计算**的同一个入口——用例可把它包一层慢/乱序的实现挂到
   // `__ow43iCalculateStarRating` 上，用来确定性地验证"旧结果不覆盖新选中"。
