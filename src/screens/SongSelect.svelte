@@ -762,7 +762,12 @@
   const appliedSortMode = $derived(appliedFilters.sortMode)
   const appliedSortReversed = $derived(appliedFilters.sortReversed)
   // #13：按键数只有 mania 有；其它模式下按「不分组」处理（模式切换不走防抖，所以这里现取 `$globalRuleset`）。
-  const appliedGroupMode = $derived(groupModeForRuleset(appliedFilters.groupMode, $globalRuleset))
+  // 43p（DEBTS D80）：第一次读完本机成绩之前，排行榜面板走官方 `LeaderboardState.Retrieving`
+  // （`BeatmapLeaderboardWedge.cs:238,419-437`），不把「还没读完」显示成「没有成绩」。#13：「按获得评级」分组同样要等它，见 `appliedGroupMode`。
+  let scoresLoaded = $state(false)
+  const rulesetGroupMode = $derived(groupModeForRuleset(appliedFilters.groupMode, $globalRuleset))
+  // 第一次读成绩之前先不按评级分组：否则全部难度先落进「未游玩」、读完再重排，会闪一下。之后（含从游玩回来、成绩重读期间）沿用手上的成绩表，读完再原地重排。
+  const appliedGroupMode = $derived(rulesetGroupMode === 'rankAchieved' && !scoresLoaded ? 'none' : rulesetGroupMode)
   const appliedStarRange = $derived(appliedFilters.starRange)
   /** 252 / B-N6：无结果占位回弹的键。官方 `SongSelect.cs:908-936` 的 `updateNoResultsPlaceholder` 由 `newItemsPresented`（防抖之后的筛选完成）调用，
    *  `NoResultsPlaceholder.cs:42-52,128-134` 只在 `Filter` 变化时才 `ScaleTo(0.9) → 1, 1000 OutQuint`；所以键取**已生效**的筛选条件，不取实时值
@@ -814,7 +819,7 @@
   })
   const sortedRows = $derived(sortRows(filteredRows, appliedSortMode, appliedSortReversed, { lastPlayedMap, setsTogether, nonHiddenRowsBySet }))
   // 只有「按获得评级」才读成绩表，别的分组方式不因成绩变动重算。
-  const groups = $derived(groupRows(sortedRows, appliedGroupMode, { favoriteKeys, lastPlayedMap, ruleset: $globalRuleset, localRanks: appliedGroupMode === 'rankAchieved' ? localRanks : undefined }))
+  const groups = $derived(groupRows(sortedRows, appliedGroupMode, { favoriteKeys, lastPlayedMap, localRanks: appliedGroupMode === 'rankAchieved' ? localRanks : undefined }))
   /** 43o：官方 `GetCarouselItems()`——全部项（含当前不可见的）的扁平列表。只在行、排序、分组变化时重算；展开状态不改它。 */
   const carouselModel = $derived(buildCarouselModel({ groups, hasGroups: appliedGroupMode !== 'none', setsTogether }))
   /** 43f：搜索框底部状态行的文案（官方 `SongSelect.cs:896` `FilterControl.StatusText = SongSelectStrings.MatchesCount(
@@ -2626,9 +2631,6 @@
   let tabStripMeasured = $state(false)
   let tabStripLeft = $state(0)
   let tabStripWidth = $state(0)
-  // 43p（DEBTS D80）：第一次读完本机成绩之前，排行榜面板走官方 `LeaderboardState.Retrieving`
-  // （`BeatmapLeaderboardWedge.cs:238,419-437`），不把「还没读完」显示成「没有成绩」。
-  let scoresLoaded = $state(false)
   let watchError = $state<string | null>(null)
   // 43p（N5）：选中难度的满连击，供成绩卡点亮「满连击」的 COMBO（官方 GetMaximumAchievableCombo()）。
   // 读原始谱面；osu! / taiko / catch 取难度属性的 maxCombo，mania 按判定数数（长条头尾各一次）——两条路都是官方

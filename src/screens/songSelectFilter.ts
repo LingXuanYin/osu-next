@@ -1243,9 +1243,8 @@ export interface SongSelectGroup {
  *  `none` 返回单一桶，key 是空字符串（调用方据 `groupMode === 'none'` 决定不画分组标题，不看 key 是否为空）。
  *  分组顺序：先 `Order`、再标题字符串（`Grouping.cs:268-271`）；艺术家 / 谱师 / 标题三种有明确的 order（D192），
  *  星级（`difficultyGroup`，order = 星数）同样有明确的 order；BPM 与时长沿用标题字符串序（它们的标题本身就是有序的区间名）。 */
-export function groupRows(rows: readonly SongSelectRow[], requested: GroupMode, ctx: FilterContext = {}): SongSelectGroup[] {
-  // 没有变体的 ruleset 上的「按键数」回落成不分组（官方 `BeatmapCarouselFilterGrouping.cs:242-243`）。没传模式就看行自己的（选歌页只列当前模式的谱面）。
-  const mode = groupModeForRuleset(requested, ctx.ruleset ?? rows[0]?.diff.mode ?? 'osu')
+export function groupRows(rows: readonly SongSelectRow[], mode: GroupMode, ctx: FilterContext = {}): SongSelectGroup[] {
+  // 调用方传的是当前模式下实际生效的分组方式（`groupModeForRuleset`：没有变体的 ruleset 上的「按键数」已回落成 none，官方 `BeatmapCarouselFilterGrouping.cs:242-243`），这里不再回落一遍。
   if (mode === 'none') return [{ key: '', title: '', rows: [...rows] }]
 
   if (mode === 'favourites') {

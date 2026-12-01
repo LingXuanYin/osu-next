@@ -50,12 +50,12 @@ export function effectiveTotalColumnsFromCircleSize(circleSize: number): number 
 
 /**
  * 选歌页的「键数」（官方 `ManiaRuleset.GetKeyCount(beatmapInfo, mods)`，`ManiaRuleset.cs:519-520`；选歌页的变体分组 `GetVariantForBeatmap` 与难度面板的 `[nK]` 都取它）：
- * = `ManiaBeatmapConverter.GetColumnCount(difficulty, mods)`（`ManiaBeatmapConverter.cs:104-115`）——先按谱面本身算（`effectiveTotalColumnsFromCircleSize`），再让每个
- * `IApplicableToBeatmapConverter` 的 mod 改 `TargetColumns` / `Dual`。官方的键位 mod（1K–10K，`ManiaKeyMod.cs:19-28`）与 Dual Stages（`ManiaModDualStages.cs:23-34`）
- * 都先判 `IsForCurrentRuleset`，对「本来就是 mania 的谱面」直接返回；本仓不做转谱（决策地图 Q4，选歌页只列当前模式的谱面），所以 mods 对结果没有影响。
- * 参数照样收下，调用方不用知道这一点，将来真有转谱时只改这一处。
+ * = `ManiaBeatmapConverter.GetColumnCount(difficulty, mods)`（`ManiaBeatmapConverter.cs:104-115`）——先按谱面本身算（`effectiveTotalColumnsFromCircleSize`，CS 取整是 C# 的银行家舍入，4.5 → 4），
+ * 再让每个 `IApplicableToBeatmapConverter` 的 mod 改 `TargetColumns` / `Dual`。官方的键位 mod（1K–10K，`ManiaKeyMod.cs:19-28`）与 Dual Stages（`ManiaModDualStages.cs:23-34`）
+ * 都先判 `IsForCurrentRuleset`，对「本来就是 mania 的谱面」直接返回；本仓不做转谱（决策地图 Q4，选歌页只列当前模式的谱面），所以选中的 mods 对结果没有影响，这里也就不收 mods 参数。
+ * 将来真有转谱时再加。
  */
-export function maniaKeyCount(circleSize: number, _mods: readonly string[] = []): number {
+export function maniaKeyCount(circleSize: number): number {
   return effectiveTotalColumnsFromCircleSize(circleSize)
 }
 

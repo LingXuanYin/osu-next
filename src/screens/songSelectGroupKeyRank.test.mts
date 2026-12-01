@@ -6,7 +6,7 @@
 //   · `:162-163` RankAchieved 时 `ShouldGroupBeatmapsTogether` 为假（每个难度单独成行）；
 //   · `osu.Game/Screens/Select/FilterControl.cs:459-469` 下拉里只有变体数 > 1 的 ruleset 才有 Variant 一项；
 //   · `osu.Game.Rulesets.Mania/ManiaRuleset.cs:519-523` `GetKeyCount` = `ManiaBeatmapConverter.GetColumnCount(…, mods)`；
-//     `ManiaKeyMod.cs:19-28`、`ManiaModDualStages.cs:23-34` 对「本就是 mania 的谱面」早退，所以键位 mod 不改原生谱面的键数。
+//     `ManiaKeyMod.cs:19-28`、`ManiaModDualStages.cs:23-34` 对「本就是 mania 的谱面」早退，所以键位 mod 不改原生谱面的键数（`maniaKeyCount` 因此不收 mods）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groupModeForRuleset, groupRows, isGroupModeAvailable, GROUP_MODES, type SongSelectRow } from './songSelectFilter.ts'
@@ -80,7 +80,7 @@ function score(row: SongSelectRow, patch: Partial<StoredScoreRecord>): StoredSco
 
 // ---- 键数：maniaKeyCount ----
 
-test('maniaKeyCount：原生 mania 谱面的键数 = round(CS)，至少 1，超过 10 拆双舞台后取每舞台列数 × 2（奇数损失一列）', () => {
+test('maniaKeyCount：原生 mania 谱面的键数 = Round(CS)，至少 1，超过 10 拆双舞台后取每舞台列数 × 2（奇数损失一列）', () => {
   assert.equal(maniaKeyCount(4), 4)
   assert.equal(maniaKeyCount(7), 7)
   assert.equal(maniaKeyCount(10), 10)
@@ -91,13 +91,16 @@ test('maniaKeyCount：原生 mania 谱面的键数 = round(CS)，至少 1，超�
   assert.equal(maniaKeyCount(4.6), 5)
 })
 
-test('maniaKeyCount：键位 mod 与 DS 对原生 mania 谱面早退，不改键数（`ManiaKeyMod.cs:19-28`、`ManiaModDualStages.cs:23-34`）', () => {
-  assert.equal(maniaKeyCount(4, ['7K']), 4)
-  assert.equal(maniaKeyCount(7, ['4K']), 7)
-  assert.equal(maniaKeyCount(7, ['1K']), 7)
-  assert.equal(maniaKeyCount(4, ['DS']), 4)
-  assert.equal(maniaKeyCount(4, ['DS', '9K', 'HD']), 4)
-  assert.equal(maniaKeyCount(7, ['HD', 'DT']), 7)
+// 官方 `ManiaBeatmapConverter.getColumnCount`（`:77-85`）用的是 C# `Math.Round(double)`，默认银行家舍入（舍到偶数），不是 JS `Math.round` 的「.5 恒进位」。
+test('maniaKeyCount：CS 恰好落在 .5 时按银行家舍入：3.5 → 4、4.5 → 4、5.5 → 6、6.5 → 6', () => {
+  assert.equal(maniaKeyCount(3.5), 4)
+  assert.equal(maniaKeyCount(4.5), 4)
+  assert.equal(maniaKeyCount(5.5), 6)
+  assert.equal(maniaKeyCount(6.5), 6)
+  assert.equal(maniaKeyCount(7.5), 8)
+  // 分组也走同一个数：CS 4.5 的难度和 CS 4 的难度同在 4K 组。
+  const groups = groupRows([row('a', 'half', { cs: 4.5 }), row('b', 'four', { cs: 4 })], 'keyCount', { ruleset: 'mania' })
+  assert.deepEqual(groups.map((g) => [g.key, g.rows.length]), [['keys:4', 2]])
 })
 
 // ---- 键数：分组 ----
@@ -126,16 +129,6 @@ test('groupRows(keyCount)：同一个集合里 4K 与 7K 两个难度，分别�
       ['keys:7', ['seven']],
     ],
   )
-})
-
-test('groupRows(keyCount)：非 mania 的 ruleset 没有这个分组方式，回落成不分组（`Grouping.cs:242-243` goto case None）', () => {
-  const rows = [row('a', 'a', { mode: 'osu', cs: 4 }), row('b', 'b', { mode: 'osu', cs: 5 })]
-  for (const ruleset of ['osu', 'taiko', 'catch'] as const) {
-    const groups = groupRows(rows, 'keyCount', { ruleset })
-    assert.equal(groups.length, 1, ruleset)
-    assert.equal(groups[0]!.key, '', ruleset)
-    assert.equal(groups[0]!.rows.length, 2, ruleset)
-  }
 })
 
 test('groupModeForRuleset / isGroupModeAvailable：只有 mania 提供「按键数」，其余分组方式与模式无关；设置里存着的值不因此被改写', () => {
@@ -283,7 +276,7 @@ test('rankFromGroupKey：只认评级组的身份键', () => {
   assert.equal(rankFromGroupKey(''), null)
 })
 
-test('groupRankPalette：边框 / 发光取评级色，底色是它减半（Darken 1），SS / S 与银色的标题字用字母色，F 的折角用 Content1（`PanelGroupRankDisplay.cs:142-181`）', () => {
+test('groupRankPalette：边框 / 发光取本仓的评级令牌（`--rank-*`，与结算页、排行榜同一份），底色是它减半（Darken 1），SS / S 与银色的标题字用字母令牌（单色），F 的折角用 Content1（结构照 `PanelGroupRankDisplay.cs:142-181`）', () => {
   const x = groupRankPalette(ScoreRank.X)
   assert.equal(x.colour, 'var(--rank-x)')
   assert.equal(x.surface, 'color-mix(in srgb, var(--rank-x) 50%, black)')

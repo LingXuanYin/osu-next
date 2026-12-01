@@ -4,10 +4,11 @@
 //   · `osu.Game/Screens/Select/BeatmapCarousel.cs:1208` `RankDisplayGroupDefinition(rank) : GroupDefinition(-(int)rank, rank.GetLocalisableDescription())`：
 //     order = 评级枚举值取负（XH 最前，D 为 0，F = -1 取负后为 +1，排在 D 后面）；
 //   · `BeatmapCarouselFilterGrouping.cs:469-475` 没有成绩的难度进 `GroupDefinition(int.MaxValue, Unplayed)`，垫底；
-//   · `PanelGroupRankDisplay.cs:142-192` 组标题是专用面板：边框与发光取评级色（`OsuColour.ForRank`），底色 = 评级色 Darken(1f)；标题字 SH / XH / X / S / F 取评级的字母色
+//   · `PanelGroupRankDisplay.cs:142-192` 组标题是专用面板：边框与发光取该评级的颜色，底色 = 它 Darken(1f)；标题字 SH / XH / X / S / F 取评级的字母色
 //     （`DrawableRank.GetRankLetterColour`），其余白色；折角图标 F 用 Content1，其余 Background5。
-// 本仓的对应：评级色取 `app.css` 的 `--rank-*`，字母色取 `--rank-letter-*`（与评级小牌同一份令牌，`rankBadgeStyle.ts`），写进组标题已有的 `--ss-group-*` 变量
-// （按难度分组的星级配色走同一条路，`songSelectStarColour.ts` 的 `groupStarPalette`）。
+// 本仓的对应：**结构照官方，颜色不照官方**。评级色取 `app.css` 的 `--rank-*`（本仓自选的色值，与结算页、排行榜、评级小牌同一份，全站一致；不引入官方的 hex，版权规则见 CLAUDE.md），
+// 字母色取 `--rank-letter-*`（`rankBadgeStyle.ts`）。官方 SH / XH 与 X / S 的标题字是纵向渐变（银、金），这里取渐变的上端令牌，单色。
+// 写进组标题已有的 `--ss-group-*` 变量（按难度分组的星级配色走同一条路，`songSelectStarColour.ts` 的 `groupStarPalette`）。
 
 import { t } from '../i18n/index.ts'
 import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
