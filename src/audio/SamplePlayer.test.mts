@@ -1020,7 +1020,7 @@ test('setLoopState：一个 id 下多条采样（sliderslide+sliderwhistle）各
 })
 
 // ---------------------------------------------------------------------
-// 28c-A 号：转盘 spinnerspin 的频率调制（`DrawableSpinner.cs:283`）与音量淡入淡出
+// 28c-A 号：转盘 spinnerspin 的频率调制（`DrawableSpinner.cs:286-288`，latest-20261126）与音量淡入淡出
 // （`:152-165`）——`setLoopState` 新增的 `frequencyRatio`/`fadeInMs`/`fadeOutMs`。
 // ---------------------------------------------------------------------
 
@@ -1054,6 +1054,10 @@ test('setLoopState：fadeInMs>0 时新起播的循环音源从 0 音量线性淡
   assert.ok(gains[0]!.gain.scheduledRamps[0]!.value > 0, '淡入的目标音量应该 > 0')
 })
 
+// 新公式的两端：起播初值 20000/44100、封顶 100000/44100（`DrawableSpinner.cs:48-50`、`:117`）。
+const SPIN_START = 20000 / 44100
+const SPIN_MAX = 100000 / 44100
+
 test('setLoopState：frequencyRatio 在起播时设置初始播放速率，同一 id 后续调用可以更新它（幂等路径也生效）', async () => {
   const audio = makeAudioBus()
   const skin = new FakeSkin({ spinnerspin: tinyWavDataUri(1) })
@@ -1070,15 +1074,15 @@ test('setLoopState：frequencyRatio 在起播时设置初始播放速率，同�
   }
 
   const sample = { name: 'spinnerspin', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinnerspin'], skinOnly: true }
-  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: 0.5 })
+  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: SPIN_START })
   await flushMicrotasks()
-  assert.equal(sources[0]!.playbackRate.value, 0.5, '首次起播应该按 frequencyRatio 设置初始播放速率')
+  assert.equal(sources[0]!.playbackRate.value, SPIN_START, '首次起播应该按 frequencyRatio 设置初始播放速率')
 
   // 幂等路径（同一 id 继续 active:true）：不重新创建音源,但应该照样更新播放速率——
-  // `DrawableSpinner.cs:283` 每帧都重设 `Frequency.Value`,不是只在起播那一刻设一次。
-  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: 1.2 })
+  // `DrawableSpinner.cs:286-288` 每帧都重设 `Frequency.Value`,不是只在起播那一刻设一次。
+  player.setLoopState('spinner-0', { active: true, samples: [sample], frequencyRatio: SPIN_MAX })
   assert.equal(sources.length, 1, '幂等：不应该重新创建 AudioBufferSourceNode')
-  assert.equal(sources[0]!.playbackRate.value, 1.2, '幂等路径也应该更新播放速率')
+  assert.equal(sources[0]!.playbackRate.value, SPIN_MAX, '幂等路径也应该更新播放速率')
 })
 
 test('setLoopState：fadeOutMs>0 时"自然收尾"（active:false）先淡出音量、延迟真正 stop()，而不是瞬时 stop()', async () => {

@@ -97,8 +97,8 @@ export interface RulesetSoundEvent {
   /** 仅 `kind:'loop'` 有意义：本帧这条循环音是否应该在响。 */
   active?: boolean
   /** 28c-A 号新增，仅 `kind:'loop'` 有意义：这条循环音本帧的播放速率倍数（1=不变调）——
-   *  `DrawableSpinner.cs:283` `Frequency.Value = spinning_sample_modulated_base_frequency +
-   *  Progress`。省略按 1 处理。 */
+   *  `DrawableSpinner.cs:286-288`（latest-20261126）`Frequency.Value =
+   *  min(100000/44100, 20000/44100 + progressUnclamped × 40000/44100)`。省略按 1 处理。 */
   frequencyRatio?: number
   /** 28c-A 号新增，仅 `kind:'loop'` 有意义：这条循环音从"不响"变"响"时的音量淡入时长（ms）——
    *  `DrawableSpinner.cs:159` `spinningSample.VolumeTo(1, 300)`。省略/0 表示瞬时到位（sliderslide/

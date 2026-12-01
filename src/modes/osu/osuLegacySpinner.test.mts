@@ -243,11 +243,22 @@ test('clear 文字：结束−400 早于完成时，起点取结束−400（Lega
   near(clearSpriteAt(20300, opts).alpha, 0)
 })
 
-test('spinner 音轨频率：开 ⇒ 0.5 + 完成度；关 ⇒ 1.0（DrawableSpinner.cs:47-48、:226、:282-283）', () => {
-  near(spinningSampleFrequency(0.4, true), 0.9)
-  near(spinningSampleFrequency(0, true), 0.5)
-  near(spinningSampleFrequency(1, true), 1.5)
-  near(spinningSampleFrequency(0.4, false), 1)
+test('spinner 音轨频率（latest-20261126）：min(100000/44100, 20000/44100 + 未夹进度 × 40000/44100)，0 / 0.5 / 1 / 2 / 3 倍与封顶', () => {
+  const base = 20000 / 44100
+  const slope = 40000 / 44100
+  near(spinningSampleFrequency(0, true), base) // ≈ 0.4535，起点不再是 0.5
+  near(spinningSampleFrequency(0.5, true), base + 0.5 * slope) // ≈ 0.907
+  near(spinningSampleFrequency(1, true), base + slope) // 60000/44100 ≈ 1.3605
+  // 超额转不夹进度：2 倍时 = 100000/44100 恰好到封顶，3 倍仍封在 ≈ 2.268
+  near(spinningSampleFrequency(2, true), 100000 / 44100)
+  near(spinningSampleFrequency(3, true), 100000 / 44100)
+  near(spinningSampleFrequency(1.5, true), base + 1.5 * slope) // 封顶之前继续升调
+  assert.ok(spinningSampleFrequency(1.5, true) > spinningSampleFrequency(1, true), '过 1 圈量之后仍然升调')
+  near(spinningSampleFrequency(0, true), 20000 / 44100, '起播初值 20000/44100，不是 1.0')
+})
+
+test('spinner 音轨频率：皮肤关闭调制 ⇒ 恒为 1，与进度无关（DrawableSpinner.cs:286-287 的 `: 1`）', () => {
+  for (const p of [0, 0.4, 1, 3]) near(spinningSampleFrequency(p, false), 1)
 })
 
 test('坐标：官方 640×480 窗口坐标 → 游玩区 512×384（盘心 (320,248) ⇒ (256,192)；框左上 ⇒ (−64,−56)）', () => {

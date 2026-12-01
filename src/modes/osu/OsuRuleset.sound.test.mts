@@ -388,33 +388,88 @@ test('（记录用）miss 断言依赖 isHit 过滤——见最终报告的变�
 })
 
 // ---- 39f 段 A：转盘音的皮肤开关（ruleset 选项 `spinnerFrequencyModulate`，缺省 true）----
-// 官方 `DrawableSpinner.cs:226` 缺省 `?? true`；`:282-283` 为真时 `Frequency = 0.5 + Progress`（完成度，不是转速）；
-// 为假时不设频率，停在初值 1.0（`:47` spinning_sample_initial_frequency）。
+// 官方 `DrawableSpinner.cs:226`（latest-20261126）缺省 `?? true`；`:286-287` 为真时
+// `Frequency = min(100000/44100, 20000/44100 + progressUnclamped × 40000/44100)`（完成度，不夹，不是转速）；
+// 为假时恒为 1。起播初值 `:117`、`:149` 为 20000/44100。
 
 function spinnerLoopEvents(events: RulesetSoundEvent[]): RulesetSoundEvent[] {
   return events.filter((e) => e.kind === 'loop' && e.loopId === 'spinner-0')
 }
 
-test('转盘频率调制（缺省开）：选项缺省为真；loop 事件的 frequencyRatio = 0.5 + 完成度（DrawableSpinner.cs:226、:282-283）', () => {
+const SPIN_BASE = 20000 / 44100
+const SPIN_SLOPE = 40000 / 44100
+const SPIN_MAX = 100000 / 44100
+
+test('转盘频率调制（缺省开）：选项缺省为真；loop 事件的 frequencyRatio = 20000/44100 + 未夹完成度 × 40000/44100（DrawableSpinner.cs:226、:286-287）', () => {
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
   assert.equal(ruleset.spinnerFrequencyModulate, true, '缺省 true（:226 的 ?? true）')
   const events = recordSounds(ruleset)
   spinAround(ruleset, 256, 192, 1000, 1.5)
   const spinner = ruleset.spinnerStates[0]!
-  // OD5 的转盘需要 5 圈：转 1.5 圈 ⇒ 完成度 = 540/360/5 = 0.3，期望 frequencyRatio = 0.8
-  const progress = Math.min(1, spinner.totalRotationDeg / 360 / spinner.spinsRequired)
-  assert.ok(progress > 0, '前提：转过一部分')
+  // OD5 的转盘需要 5 圈：转 1.5 圈 ⇒ 完成度 = 540/360/5 = 0.3
+  const progress = spinner.totalRotationDeg / 360 / spinner.spinsRequired
+  assert.ok(progress > 0 && progress < 1, '前提：转过一部分、没转够')
   const loops = spinnerLoopEvents(events)
   assert.ok(loops.length > 0, '前提：转盘音的 loop 事件存在')
   const last = loops[loops.length - 1]!
-  assert.ok(
-    Math.abs((last.frequencyRatio ?? Number.NaN) - (0.5 + progress)) < 1e-9,
-    `frequencyRatio=${last.frequencyRatio} 期望 0.5+完成度=${0.5 + progress}`,
-  )
+  const expected = SPIN_BASE + progress * SPIN_SLOPE
+  assert.ok(Math.abs((last.frequencyRatio ?? Number.NaN) - expected) < 1e-9, `frequencyRatio=${last.frequencyRatio} 期望 ${expected}`)
 })
 
-test('转盘频率调制（皮肤声明为假）：frequencyRatio 恒为 1，不随完成度变（DrawableSpinner.cs:282 不设频率，初值 1.0 见 :47）', () => {
+test('转盘频率调制：超额转不夹进度，继续升调，直到 100000/44100 封顶（DrawableSpinner.cs:286-287 用 progressUnclamped）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
+  const events = recordSounds(ruleset)
+  // 需要 5 圈：先转 6 圈（完成度 1.2，已转够），频率应仍在封顶之下且高于「刚转够」的值
+  spinAround(ruleset, 256, 192, 1000, 6)
+  const spinner = ruleset.spinnerStates[0]!
+  const progress = spinner.totalRotationDeg / 360 / spinner.spinsRequired
+  assert.ok(progress > 1.05 && progress < 1.5, `前提：转够后仍在超额转（完成度 ${progress}）`)
+  const last = spinnerLoopEvents(events).at(-1)!
+  const expected = SPIN_BASE + progress * SPIN_SLOPE
+  assert.ok(expected < SPIN_MAX && expected > SPIN_BASE + SPIN_SLOPE, '前提：期望值在「刚转够」与封顶之间')
+  assert.ok(Math.abs((last.frequencyRatio ?? Number.NaN) - expected) < 1e-9, `frequencyRatio=${last.frequencyRatio} 期望 ${expected}`)
+})
+
+test('转盘频率调制：起播初值（完成度 0）是 20000/44100，不是 1.0（DrawableSpinner.cs:117、:149、:286）', () => {
+  const ruleset = new OsuRuleset()
+  ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
+  const events = recordSounds(ruleset)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
+  ruleset.advance(1100)
+  const loops = spinnerLoopEvents(events)
+  assert.ok(loops.length > 0, '前提：转盘音的 loop 事件存在')
+  for (const e of loops) assert.ok(Math.abs((e.frequencyRatio ?? Number.NaN) - SPIN_BASE) < 1e-9, `frequencyRatio=${e.frequencyRatio}`)
+})
+
+test('转盘频率调制：需要圈数为 0 的短转盘，转与不转进度都取 1（夹过 1，不夹也 1），频率恒为 20000/44100 + 40000/44100（DrawableSpinner.cs:262-266）', () => {
+  for (const spun of [false, true]) {
+    const ruleset = new OsuRuleset()
+    ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,1100,0:0:0:0:'))
+    const spinner = ruleset.spinnerStates[0]!
+    assert.equal(spinner.spinsRequired, 0, '前提：100 ms 的转盘需要圈数为 0')
+    const events = recordSounds(ruleset)
+    if (spun) {
+      spinAround(ruleset, 256, 192, 1000, 3, 8)
+      assert.ok(spinner.totalRotationDeg > 0, '前提：确实转过')
+    } else {
+      ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 1000 })
+      ruleset.advance(1050)
+      assert.equal(spinner.totalRotationDeg, 0, '前提：没转')
+    }
+    const internal = ruleset as unknown as { spinnerProgress(s: unknown): number; spinnerProgressUnclamped(s: unknown): number }
+    assert.equal(internal.spinnerProgress(spinner), 1, `夹过的进度（spun=${spun}）：官方取 1，不是 NaN / Infinity`)
+    assert.equal(internal.spinnerProgressUnclamped(spinner), 1, `不夹的进度（spun=${spun}）：官方取 1`)
+    const loops = spinnerLoopEvents(events)
+    assert.ok(loops.length > 0, '前提：转盘音的 loop 事件存在')
+    for (const e of loops) {
+      assert.ok(Math.abs((e.frequencyRatio ?? Number.NaN) - (SPIN_BASE + SPIN_SLOPE)) < 1e-9, `spun=${spun} frequencyRatio=${e.frequencyRatio}，官方 ≈ 1.3605，不是封顶的 2.268 或 NaN`)
+    }
+  }
+})
+
+test('转盘频率调制（皮肤声明为假）：frequencyRatio 恒为 1，不随完成度变（DrawableSpinner.cs:286-287 的 `: 1`）', () => {
   const ruleset = new OsuRuleset()
   ruleset.loadBeatmap(beatmapWith('256,192,1000,12,0,3000,0:0:0:0:'))
   ruleset.spinnerFrequencyModulate = false
