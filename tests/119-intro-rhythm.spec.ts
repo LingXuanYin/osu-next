@@ -262,7 +262,7 @@ async function introRhythmCase(page: Page, lateStartMs: number): Promise<void> {
   expect(errors).toEqual([])
 }
 
-test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', async ({ page }) => {
+test('真实时钟逐帧采样：欢迎字距、图标行瞬切与缩放、lazer logo 缩放与描画、故障三角层都对上官方时间轴', { tag: '@gpu' }, async ({ page }) => {
   await introRhythmCase(page, 0)
 })
 
@@ -274,7 +274,7 @@ for (const vp of VIEWPORTS) {
   test.describe(`元件级截图 ${vp.w}x${vp.h}`, () => {
     test.use({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 2 })
 
-    test('假时钟逐帧推进，固定时刻截图；图标行不出界，收尾 logo 环外径对上主菜单球径', async ({ page }) => {
+    test('假时钟逐帧推进，固定时刻截图；图标行不出界，收尾 logo 环外径对上主菜单球径', { tag: '@gpu' }, async ({ page }) => {
       test.setTimeout(120_000)
       const errors = collectPageErrors(page)
       const start = Date.UTC(2026, 10, 10)

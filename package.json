@@ -37,6 +37,9 @@
     "check": "node tools/check-style-blocks.mjs && svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && node tools/check-floating-promises.mjs --fixtures && node tools/check-floating-promises.mjs && tsc -p tsconfig.node.json && tsc -p tsconfig.tests.json && tsc -p tsconfig.unit.json && npm run test:unit && npm run test:tools",
     "check:style": "node tools/check-style-blocks.mjs",
     "test:smoke": "npm run build:e2e && playwright test",
+    "e2e:core": "npm run build:e2e && playwright test --grep @core",
+    "e2e:full": "npm run build:e2e && playwright test --grep-invert @gpu",
+    "e2e:gpu": "npm run build:e2e && playwright test --grep @gpu",
     "test:tools": "node --test tools/local/gpu-adapter.test.mjs",
     "test:unit": "node --import ./src/i18n/unitTestLocale.mts --test \"src/**/*.test.mts\""
   },

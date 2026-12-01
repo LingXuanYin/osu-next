@@ -195,7 +195,7 @@ async function u(page: Page): Promise<number> {
 
 // ---- B-03 ------------------------------------------------------------------------------------------------------------
 
-test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +150 单位 600 ms OutQuint 滑入并 200 ms In 淡入（BeatmapTitleWedge.cs:207-211、BeatmapDetailsArea.cs:57-61、FilterControl.cs:365-369）；页脚 500 ms OutQuint 上移 75 单位（ScreenFooter.cs:169-175）', async ({ page }) => {
+test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +150 单位 600 ms OutQuint 滑入并 200 ms In 淡入（BeatmapTitleWedge.cs:207-211、BeatmapDetailsArea.cs:57-61、FilterControl.cs:365-369）；页脚 500 ms OutQuint 上移 75 单位（ScreenFooter.cs:169-175）', { tag: '@gpu' }, async ({ page }) => {
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)
   await dismissNotifications(page)
   await quiet(page)
@@ -258,7 +258,7 @@ test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +15
 
 // ---- B-04 ------------------------------------------------------------------------------------------------------------
 
-test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect.cs:79,691-695 OnSuspending；129 起挂起而不卸载），淡出期间不接收输入', async ({ page }) => {
+test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect.cs:79,691-695 OnSuspending；129 起挂起而不卸载），淡出期间不接收输入', { tag: '@gpu' }, async ({ page }) => {
   // 真实过渡屏时钟：缺省的快进会让 Gameplay 在这 300 ms 里就装配（主线程长帧），量不到选歌页自己的淡出。
   useRealLoaderClock(page)
   await openLibrary(page, [oszOf(ASH), oszOf(BIRCH), oszOf(CEDAR)], 6)

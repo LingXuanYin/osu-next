@@ -14,7 +14,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 // 的自然结果，不是回归：01 号票 App.svelte 的头注释本就写着"下一步不是往这里加功能，而是按
 // issues/ 的票依次建"。
 
-test('the app builds, serves, and opens clean on the song select screen', async ({ page }) => {
+test('the app builds, serves, and opens clean on the song select screen', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
 
   await gotoSongSelect(page)

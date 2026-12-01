@@ -1,0 +1,57 @@
+name: E2E
+
+# Manual for now (issue #38): measure wall time and stability over a few runs
+# before making the core tier a required PR check.
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "core (@core cases) or full (everything except @gpu)"
+        type: choice
+        default: core
+        options: [core, full]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E ${{ inputs.tier }} (Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # The release build is the one the site ships: no window.__ow* test hooks.
+      - name: Release build without test hooks
+        run: |
+          npm run build
+          npm run build:pages
+          OW_E2E_RELEASE=1 npx playwright test tests/release-no-hooks.spec.ts
+
+      - name: E2E build (test hooks on)
+        run: npm run build:e2e
+
+      - name: Run ${{ inputs.tier }} tier
+        run: npx playwright test ${{ inputs.tier == 'core' && '--grep @core' || '--grep-invert @gpu' }}
+
+      - name: Upload traces of failed cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ inputs.tier }}-test-results
+          path: test-results/
+          retention-days: 7

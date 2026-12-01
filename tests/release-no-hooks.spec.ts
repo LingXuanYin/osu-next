@@ -26,7 +26,7 @@ async function expectNoTestHooks(page: Page, screen: string): Promise<void> {
 test.describe('发布构建：没有测试钩子，主流程照常走完', () => {
   test.skip(!RELEASE, '只在发布构建下运行（e2e.mjs --release，OW_E2E_RELEASE=1）')
 
-  test('主菜单 → 导入短谱面 → 选歌 → 自动游玩 → 结算：每屏都没有 __ow*，全程没有 pageerror', async ({ page }) => {
+  test('主菜单 → 导入短谱面 → 选歌 → 自动游玩 → 结算：每屏都没有 __ow*，全程没有 pageerror', { tag: '@core' }, async ({ page }) => {
     const errors = collectPageErrors(page)
     await page.goto('/')
     await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 60_000 })
@@ -56,7 +56,7 @@ test.describe('发布构建：没有测试钩子，主流程照常走完', () =>
 test.describe('发布构建：Pages 站点（/suwebo/ 前缀）', () => {
   test.skip(!RELEASE, '只在发布构建下运行（e2e.mjs --release，OW_E2E_RELEASE=1）；需要先 npm run build:pages')
 
-  test('dist-pages 在 /suwebo/ 下启动到主菜单：没有 __ow*，没有 pageerror', async ({ browser }) => {
+  test('dist-pages 在 /suwebo/ 下启动到主菜单：没有 __ow*，没有 pageerror', { tag: '@core' }, async ({ browser }) => {
     // 随机端口；存储按这个源单独生成（localStorage 与 IndexedDB 都按源隔离，不能沿用 e2e 端口的那份）。
     const { url, close } = await startPagesServer({ dir: 'dist-pages', port: 0, prefix: '/suwebo/' })
     const context = await browser.newContext({ locale: 'zh-CN', storageState: firstRunDismissedStorage(new URL(url).origin) })

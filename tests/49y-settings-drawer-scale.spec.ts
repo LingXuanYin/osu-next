@@ -124,7 +124,7 @@ function expectProportional(actual: Record<string, number>, base: Record<string,
 }
 
 // 先红：49y 之前抽屉里的字号、控件、间距是 rem / px，1280×720 下分区标题仍是 24 px（期望 22.5），1920×1080 下仍是 24 px（期望 33.75）。
-test('等比：主面板与改键子面板的锚点 = 1024×768 的读数 × s1（±1 px）', async ({ page }) => {
+test('等比：主面板与改键子面板的锚点 = 1024×768 的读数 × s1（±1 px）', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await page.setViewportSize(BASE)
   await gotoSongSelect(page)

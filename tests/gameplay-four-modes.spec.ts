@@ -27,7 +27,7 @@ const EXPECTED_TOTAL: Record<string, number> = {
 for (const mode of Object.keys(EXPECTED_TOTAL) as DemoMode[]) {
   // 每个模式**独立一个 test**：Playwright 按 test 隔离存储上下文。放在同一个 test 里循环导入，
   // IndexedDB 会累积，选中的永远是第一次导入的那张图。
-  test(`${mode}: demo .osz 导入后进入游玩，跑的是该模式自己的转换链`, async ({ page }) => {
+  test(`${mode}: demo .osz 导入后进入游玩，跑的是该模式自己的转换链`, { tag: '@core' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => {

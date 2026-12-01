@@ -37,7 +37,7 @@ import {
 // E3 kiai
 // 拔线：副本里 `OsuPlayfieldRenderer.ts` 的 `frameKiaiAlpha` 恒为 0（或 `kiaiFlashAlphaAt` 峰值改成 0.5），整条红。
 // ───────────────────────────────────────────────────────────────────────────────────────────
-test('E3 kiai：拍前 80 ms 淡入到 0.25、拍点到峰值、之后 OutSine 淡出 max(80, 拍长 − 80)；非 kiai 段为 0；暂停时冻结', async ({ page }) => {
+test('E3 kiai：拍前 80 ms 淡入到 0.25、拍点到峰值、之后 OutSine 淡出 max(80, 拍长 − 80)；非 kiai 段为 0；暂停时冻结', { tag: '@gpu' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await startPlay17b(page, kiaiOsz(), '17b-kiai', { breakLighten: false })
   await pauseOnce(page)
@@ -108,7 +108,7 @@ async function playJudgeRun(
   await waitUntilTrackTime(page, untilMs)
 }
 
-test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小、屏上边宽保持 BORDER_THICKNESS × 缩放（±2.5%）、边框颜色从白过渡、整圈 800 ms 淡出', async ({ page }, info) => {
+test('E8 内置命中圈：命中后边框外径照官方 OutElasticHalf 缩小、屏上边宽保持 BORDER_THICKNESS × 缩放（±2.5%）、边框颜色从白过渡、整圈 800 ms 淡出', { tag: '@gpu' }, async ({ page }, info) => {
   const errors = collectPageErrors(page)
   const { toClient } = await startPlay17b(page, judgeOsz(), '17b-judge')
   await startSampler(page)

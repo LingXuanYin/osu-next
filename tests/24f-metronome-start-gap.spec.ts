@@ -430,6 +430,6 @@ async function runStartBeatCase(context: BrowserContext, firstPage: Page, slowDe
   }
 }
 
-test('开局：第 1 拍落在第 1、2 次主循环调用之间的长停顿里——必须在停顿开始之前就准点排进 Web Audio', async ({ context, page }) => {
+test('开局：第 1 拍落在第 1、2 次主循环调用之间的长停顿里——必须在停顿开始之前就准点排进 Web Audio', { tag: '@gpu' }, async ({ context, page }) => {
   await runStartBeatCase(context, page)
 })

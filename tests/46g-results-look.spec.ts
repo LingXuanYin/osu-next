@@ -466,7 +466,7 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
 
 const X_INPUT: AccuracyTimelineInput = { rank: ScoreRank.X, accuracy: accuracyOf(PLAN_X), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
 
-test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、分级圈、填充、徽章与字母，对照官方曲线；终态的填充与徽章的个数与位置', async ({ page }, testInfo) => {
+test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、分级圈、填充、徽章与字母，对照官方曲线；终态的填充与徽章的个数与位置', { tag: '@gpu' }, async ({ page }, testInfo) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await playOsuRound(page, testInfo, OSZ_X, PLAN_X)

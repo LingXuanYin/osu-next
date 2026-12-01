@@ -44,7 +44,7 @@ async function s1Of(page: Page): Promise<number> {
 // A-03 工具栏显隐
 // ---------------------------------------------------------------------------------------------
 
-test('118 A-03：Initial 主菜单上工具栏收着；展开后 200 ms 起 PopIn（MoveToY 500 OutQuint + FadeIn 125 OutQuint）；回 Initial 后 150 ms 起 PopOut（MoveToY 500 OutQuint + FadeOut 500 InQuint）', async ({ page }, testInfo) => {
+test('118 A-03：Initial 主菜单上工具栏收着；展开后 200 ms 起 PopIn（MoveToY 500 OutQuint + FadeIn 125 OutQuint）；回 Initial 后 150 ms 起 PopOut（MoveToY 500 OutQuint + FadeOut 500 InQuint）', { tag: '@gpu' }, async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await gotoMainMenuInitial(page)
   // Initial 态工具栏收着（ButtonSystem.cs:462-475）：冷启动时从没显示过，DOM 上没有，或者在、但处于收起态。
@@ -107,7 +107,7 @@ test('118 A-03：Initial 主菜单上工具栏收着；展开后 200 ms 起 PopI
 // A-07 点唱机浮层
 // ---------------------------------------------------------------------------------------------
 
-test('118 A-07：点唱机浮层在屏幕右上（右 10、工具栏下 10），宽 400、播放器高 130；PopIn FadeIn 500 OutQuint + 缩放 0.9→1 500 OutElasticHalf；Esc 后 FadeOut 500 OutQuint + 缩放→0.9 500 OutQuint，走完才撤', async ({ page }, testInfo) => {
+test('118 A-07：点唱机浮层在屏幕右上（右 10、工具栏下 10），宽 400、播放器高 130；PopIn FadeIn 500 OutQuint + 缩放 0.9→1 500 OutElasticHalf；Esc 后 FadeOut 500 OutQuint + 缩放→0.9 500 OutQuint，走完才撤', { tag: '@gpu' }, async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   const s1 = await s1Of(page)
@@ -150,7 +150,7 @@ test('118 A-07：点唱机浮层在屏幕右上（右 10、工具栏下 10），
 // A-05 确认框
 // ---------------------------------------------------------------------------------------------
 
-test('118 A-05：确认框 PopIn（内容 0.7→1 750 OutElasticHalf + FadeIn 500 OutQuint，环 20→100 750 OutQuint）、宽 500、压暗屏幕；取消后 PopOut（缩放→0.7 500 Out + FadeOut 500 OutQuint），走完才撤', async ({ page }, testInfo) => {
+test('118 A-05：确认框 PopIn（内容 0.7→1 750 OutElasticHalf + FadeIn 500 OutQuint，环 20→100 750 OutQuint）、宽 500、压暗屏幕；取消后 PopOut（缩放→0.7 500 Out + FadeOut 500 OutQuint），走完才撤', { tag: '@gpu' }, async ({ page }, testInfo) => {
   const errors = collectPageErrors(page)
   await songSelectWithLibrary(page)
   await clickUnlessSelected(page.getByTestId('beatmap-row').first())

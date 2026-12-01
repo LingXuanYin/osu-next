@@ -72,7 +72,7 @@ async function sampleMotion(page: Page, ms: number): Promise<{ t: number; m: Mot
   )
 }
 
-test('A-02：悬停 500 ms OutElastic 放大到 1.1；按住 1000 ms Out 缩到 0.9；拖动按 len^0.6 跟手，松开 800 ms OutElastic 回原处', async ({ page }, info) => {
+test('A-02：悬停 500 ms OutElastic 放大到 1.1；按住 1000 ms Out 缩到 0.9；拖动按 len^0.6 跟手，松开 800 ms OutElastic 回原处', { tag: '@gpu' }, async ({ page }, info) => {
   const errors = collectPageErrors(page)
   await gotoMenuInitial(page)
   const ball = (await page.getByTestId('menu-logo').boundingBox())!
@@ -125,7 +125,7 @@ test('A-02：悬停 500 ms OutElastic 放大到 1.1；按住 1000 ms Out 缩到 
   expect(errors).toEqual([])
 })
 
-test('A-09 / A-14：球随节拍「快压慢弹」（60 ms 压到 1 − 0.02·adj，再两拍 OutQuint 回弹）；球面有 12 个 TrianglesV2 三角，拍上提速', async ({ page }, info) => {
+test('A-09 / A-14：球随节拍「快压慢弹」（60 ms 压到 1 − 0.02·adj，再两拍 OutQuint 回弹）；球面有 12 个 TrianglesV2 三角，拍上提速', { tag: '@gpu' }, async ({ page }, info) => {
   const errors = collectPageErrors(page)
   await gotoMenuInitial(page)
   // 静息：没有曲目，60 BPM 默认拍（`BeatSyncedContainer` 的 idle 拍），amp = 0.4 ⇒ 最低 0.992。

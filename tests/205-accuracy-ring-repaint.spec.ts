@@ -65,7 +65,7 @@ async function setResultsClock(page: Page, ms: number): Promise<void> {
 }
 
 test.describe('205 准确率圈播放期间的重画', () => {
-  test('填充窗口里页面每帧不重画：主线程 Paint 与光栅任务都只剩零星几次', async ({ page, browser }) => {
+  test('填充窗口里页面每帧不重画：主线程 Paint 与光栅任务都只剩零星几次', { tag: '@gpu' }, async ({ page, browser }) => {
     test.setTimeout(120_000)
     await playToResults(page)
     // 进结算页的工具栏滑入（500 ms）要先走完才开窗（214）。舞台补间（`App.svelte` 的 `stepToolbarTween`，131）每帧改 `.screen-fit` 的排版盒与变换；

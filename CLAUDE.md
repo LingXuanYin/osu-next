@@ -70,12 +70,16 @@ npm run build:e2e      # → dist/（带测试钩子，--mode e2e）；e2e 与 t
 npm run build:pages    # GitHub Pages 构建（base /suwebo/），再跑 node tools/check-pages-dist.mjs
 npm run check          # 检查链，组成见 package.json 的 check 脚本
 node tools/local/e2e.mjs <槽位> <端口> [--gpu] tests/<spec>   # 只跑相关的 spec；端口 42000-42999
+npm run e2e:core       # 主链路门禁：只跑打了 @core 的用例
+npm run e2e:full       # 全量端测：除 @gpu 以外全部
+npm run e2e:gpu        # 只在真 GPU、60 Hz 下有意义的帧时序与像素用例（@gpu）
 ```
 
 **跑浏览器测试、截图、全量门禁，或引用本机帧率之前，先读 `tools/local/README.md`。**
 
 - `playwright.config.ts` 的 `workers: 1` 与 `--host 0.0.0.0` 保持原样：前者防计时敏感用例在多个 headless Chromium 抢 CPU 时假失败，后者防测试把局域网验收实例挤下线。
 - 不经 `tools/local/` 直接跑 node 或 npm（单测、`npm run check`、一次性脚本）时，在同一条命令开头把 `TEMP`、`TMP`、`TMPDIR` 指进 `.tmp/<槽位>-tmp`。
+- 端测分三层（issue #38）：新用例默认进 full，不打 tag；只有主链路上每个点的代表用例打 `{ tag: '@core' }`，只在真 GPU 下才有意义的帧时序、像素断言打 `{ tag: '@gpu' }`。纯逻辑断言写成 `src/**/*.test.mts` 单测，不写 e2e。
 - 跑门禁一律 `set -o pipefail`，或把命令与截断分开跑：`cmd | tail` 的退出码是 `tail` 的，本仓已因此两次把失败读成成功。
 - 测试钩子（`window.__ow*`）必须写在 `if (__OW_TEST_HOOKS__) { … }` 之内（issue #4）：默认构建与 Pages 构建里这个开关是 false，钩子整段剥掉，`node tools/check-pages-dist.mjs` 查产物里的 `__ow`；要跑 e2e 的构建一律用 `--mode e2e`（即 `npm run build:e2e`）。
 

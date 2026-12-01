@@ -32,7 +32,7 @@ async function importAndStart(page: import('@playwright/test').Page, mode: DemoM
   await expect(page.getByTestId('hud-health')).toBeVisible()
 }
 
-test('osu!：Esc 暂停 → 暂停菜单可见 → 继续先经过橙色光标确认门才真正恢复', async ({ page }) => {
+test('osu!：Esc 暂停 → 暂停菜单可见 → 继续先经过橙色光标确认门才真正恢复', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await importAndStart(page, 'osu')
 
@@ -89,7 +89,7 @@ test('taiko：暂停后点「继续」经过 2 秒倒计时门自动恢复（官
   expect(errors, `taiko 暂停/恢复流程有页面错误:\n${errors.join('\n')}`).toEqual([])
 })
 
-test('osu!：暂停后「重开」把进度清零、判定时钟从 0 重新起播', async ({ page }) => {
+test('osu!：暂停后「重开」把进度清零、判定时钟从 0 重新起播', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await importAndStart(page, 'osu')
 
@@ -115,7 +115,7 @@ test('osu!：暂停后「重开」把进度清零、判定时钟从 0 重新起�
   expect(errors, 'osu! 重开流程有页面错误:\n' + errors.join('\n')).toEqual([])
 })
 
-test('osu!：暂停后「退出」离开游玩屏（需要 leader 接线 App.svelte 的 onQuit，见文件头注释）', async ({ page }) => {
+test('osu!：暂停后「退出」离开游玩屏（需要 leader 接线 App.svelte 的 onQuit，见文件头注释）', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await importAndStart(page, 'osu')
   await page.waitForTimeout(500)

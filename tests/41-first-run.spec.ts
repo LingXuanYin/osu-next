@@ -43,7 +43,7 @@ async function openFirstVisit(page: Page): Promise<void> {
 test.describe('B 首次打开', () => {
   test.use({ storageState: FIRST_VISIT_STORAGE, locale: 'en-US' })
 
-  test('B1 先放 Intro、落到主菜单 Initial 态，再弹出向导的第一步（官方 Show() 先 PerformFromScreen(MainMenu)、ReturnToOsuLogo）', async ({ page }) => {
+  test('B1 先放 Intro、落到主菜单 Initial 态，再弹出向导的第一步（官方 Show() 先 PerformFromScreen(MainMenu)、ReturnToOsuLogo）', { tag: '@core' }, async ({ page }) => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await page.goto('/')
@@ -63,7 +63,7 @@ test.describe('B 首次打开', () => {
     expect(errors).toEqual([])
   })
 
-  test('B2 走完两步：关闭、设置落盘为 false、刷新后不再弹', async ({ page }) => {
+  test('B2 走完两步：关闭、设置落盘为 false、刷新后不再弹', { tag: '@core' }, async ({ page }) => {
     test.setTimeout(60_000)
     const errors = collectPageErrors(page)
     await openFirstVisit(page)

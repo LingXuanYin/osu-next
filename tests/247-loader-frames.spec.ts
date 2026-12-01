@@ -122,12 +122,12 @@ function judge(frames: LoaderFrames, what: string): void {
   expect.soft(frames.gaps.filter((g) => g >= 200).length, `${what}：过渡屏期间 ≥ 200 ms 的帧不超过 ${MAX_FRAMES_OVER_200} 个（≥ 50 ms 的帧 ${long.join(' / ')}）`).toBeLessThanOrEqual(MAX_FRAMES_OVER_200)
 }
 
-test('247-1：新浏览器第一次进过渡屏（照常加载），过渡屏期间没有长帧', async ({}, testInfo) => {
+test('247-1：新浏览器第一次进过渡屏（照常加载），过渡屏期间没有长帧', { tag: '@gpu' }, async ({}, testInfo) => {
   test.setTimeout(120_000)
   judge(await measureColdLoader(testInfo, 0), '照常加载')
 })
 
-test('247-2：同上，主音轨解码拖 2.5 s（过渡屏停得更久），过渡屏期间没有长帧', async ({}, testInfo) => {
+test('247-2：同上，主音轨解码拖 2.5 s（过渡屏停得更久），过渡屏期间没有长帧', { tag: '@gpu' }, async ({}, testInfo) => {
   test.setTimeout(120_000)
   judge(await measureColdLoader(testInfo, 2500), '加载拖长')
 })

@@ -114,7 +114,7 @@ async function playOnePerfectRound(page: import('@playwright/test').Page, testIn
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 10_000 })
 }
 
-test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与真实数据一致的内容', async ({ page }) => {
+test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与真实数据一致的内容', { tag: '@core' }, async ({ page }) => {
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

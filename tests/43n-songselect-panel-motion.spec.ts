@@ -203,7 +203,7 @@ for (const viewport of [{ width: 1024, height: 768 }] as const) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport })
 
-    test('整块横移（默认结构：集合面板 + 集内难度面板）：每块面板的 x = 弧形偏移 + 官方状态位移；选中且键盘选中的难度面板比同种类未选中的多突出 75u；整块平移、按钮随动', async ({ page }) => {
+    test('整块横移（默认结构：集合面板 + 集内难度面板）：每块面板的 x = 弧形偏移 + 官方状态位移；选中且键盘选中的难度面板比同种类未选中的多突出 75u；整块平移、按钮随动', { tag: '@gpu' }, async ({ page }) => {
       test.setTimeout(150_000)
       const { o, errors } = await openGrouped(page, viewport)
       const c = await centreLineOf(page, o)
@@ -331,7 +331,7 @@ async function clickPick(page: Page, pick: Pick): Promise<void> {
 test.describe('1280x720 间距、阻尼、过渡与各层', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
 
-  test('位置阻尼：布局变化后面板不跳变，剩余距离每 50 ms 减半（与帧率无关）；静止后不再有写入', async ({ page }) => {
+  test('位置阻尼：布局变化后面板不跳变，剩余距离每 50 ms 减半（与帧率无关）；静止后不再有写入', { tag: '@gpu' }, async ({ page }) => {
     test.setTimeout(150_000)
     const errors = await flatLibrary(page)
     // 探针 = 当前选中的面板：点它旁边的面板之后，选中项两侧的官方间距（+6u）挪到新选中项两侧，原选中项与新选中项各移 9u，其余面板不动（`BeatmapCarousel.cs:66-93`）。

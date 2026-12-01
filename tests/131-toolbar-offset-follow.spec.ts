@@ -51,7 +51,7 @@ async function rectOf(page: Page, selector: string): Promise<{ top: number; righ
 test.describe('1280×720 动效', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
 
-  test('主菜单展开：工具栏 200 ms 后滑入，舞台让出的高度与单位逐帧跟着它（OutQuint 500 ms），停下后是恒等（暖档约束曲线，冷档只记读数）', async ({}, testInfo) => {
+  test('主菜单展开：工具栏 200 ms 后滑入，舞台让出的高度与单位逐帧跟着它（OutQuint 500 ms），停下后是恒等（暖档约束曲线，冷档只记读数）', { tag: '@gpu' }, async ({}, testInfo) => {
     // 192：冷暖分档（142，`tools/local/README.md`「量长帧先分冷暖」；做法同 164 / 140 B）。同一个新浏览器里连走两遍：
     // 第 0 遍是冷档——浏览器第一次用到这些层的 GPU 程序，编译落在工具栏滑入的头 200 ms 里（远端 ×8 每次都有 100–300 ms 的长帧，整个滑动只采到 1 个中途样本：
     // 基线 fa52fc18 的 `mid` = 1 ×8），采样稀疏时曲线与起点读数都没有意义，只记读数；第 1 遍是暖档（同一浏览器、新上下文），曲线、起点、中途样本数都在这一档断言，阈值没有放宽。
@@ -120,7 +120,7 @@ test.describe('1280×720 动效', () => {
     }
   })
 
-  test('选歌页开着设置时 Ctrl+T：设置抽屉顶边与舞台都跟着工具栏收起（OutQuint 500 ms），收好后舞台单位是 s1', async ({ page }, testInfo) => {
+  test('选歌页开着设置时 Ctrl+T：设置抽屉顶边与舞台都跟着工具栏收起（OutQuint 500 ms），收好后舞台单位是 s1', { tag: '@gpu' }, async ({ page }, testInfo) => {
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
     await page.waitForTimeout(1500)
