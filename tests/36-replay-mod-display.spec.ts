@@ -117,9 +117,7 @@ for (const size of [
 
 // 实况：官方 `ModDisplay.Delay(2000).FadeOut(200)`（`HUDOverlay.cs:235`）——开局露 2 s 就淡掉；HUD 根在实况里不接指针，显示不挡游玩区。
 // 用真实的过渡屏时钟（缺省的快进时钟会把过渡与入场压成一帧，分不出「HUD 可见后 2 s」和「计时在过渡期间走完」）。
-test('实况：开局露出所选的 mod（不透明），约 2 s 后淡出，不接指针', async ({ page }) => {
-  test.setTimeout(120_000)
-  const errors = collectPageErrors(page)
+async function startLiveWithHd(page: Page): Promise<void> {
   useRealLoaderClock(page)
   await gotoSongSelect(page)
   await importWatchFixture(page, FIXTURE)
@@ -130,24 +128,46 @@ test('实况：开局露出所选的 mod（不透明），约 2 s 后淡出，�
   await page.getByTestId('notification-dismiss').first().click()
   await page.getByTestId('start-difficulty').first().click()
   await parkPointerOffLoaderColumn(page)
+}
+
+const readLive = (page: Page): Promise<{ opacity: number; pointerEvents: string; hudAlpha: number }> =>
+  page.getByTestId('mod-display').evaluate((el) => {
+    const style = getComputedStyle(el)
+    const hud = document.querySelector('[data-testid="hud"]') as HTMLElement
+    return { opacity: Number(style.opacity), pointerEvents: style.pointerEvents, hudAlpha: Number(getComputedStyle(hud).opacity) }
+  })
+
+test.beforeEach(async ({}, testInfo) => {
+  // Actions 的软件渲染 runner 上每一步 Playwright 往返要 2 s 以上（1920 下整条用例超过 30 s 的缺省上限）。
+  testInfo.setTimeout(120_000)
+})
+
+test('实况：开局露出所选的 mod，不接指针，最后淡出', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startLiveWithHd(page)
   const display = page.getByTestId('mod-display')
   await expect(display).toBeAttached({ timeout: 40_000 })
   await expect(display).toHaveAttribute('data-mods', 'HD')
-  const read = (): Promise<{ opacity: number; pointerEvents: string; hudAlpha: number }> =>
-    display.evaluate((el) => {
-      const style = getComputedStyle(el)
-      const hud = document.querySelector('[data-testid="hud"]') as HTMLElement
-      return { opacity: Number(style.opacity), pointerEvents: style.pointerEvents, hudAlpha: Number(getComputedStyle(hud).opacity) }
-    })
+  expect((await readLive(page)).pointerEvents).toBe('none')
+  await shot(page, 'live-start')
+  await expect.poll(async () => (await readLive(page)).opacity, { timeout: 30_000 }).toBe(0)
+  await shot(page, 'live-faded')
+  expect(errors).toEqual([])
+})
+
+// 「HUD 入场走完时显示还没淡」是帧时序断言：软件渲染的 CI runner 上每次读数之间隔 2 s 以上，读到 HUD 不透明时 2 s 的墙钟计时早已走完（2026-12-01 的 full 层读到 0，
+// trace 里两次轮询相隔约 2.4 s），所以打 `@gpu`（`CLAUDE.md` 端测分层：游玩中的实时行为）。拔线：把计时改成从应用启动起算，这条红（Expected 1, Received 0）。
+test('实况：HUD 入场走完时 mod 显示还是不透明（计时从 HUD 可见起算）', { tag: '@gpu' }, async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startLiveWithHd(page)
+  const display = page.getByTestId('mod-display')
+  await expect(display).toBeAttached({ timeout: 40_000 })
+  await expect(display).toHaveAttribute('data-mods', 'HD')
   // HUD 入场走完（`.hud` 不透明）之后，显示还没淡：计时从 HUD 可见起算。
-  await expect.poll(async () => (await read()).hudAlpha, { timeout: 20_000 }).toBe(1)
-  const atReveal = await read()
+  await expect.poll(async () => (await readLive(page)).hudAlpha, { timeout: 20_000 }).toBe(1)
+  const atReveal = await readLive(page)
   console.log('[36 读数] 实况 HUD 入场完', JSON.stringify(atReveal))
   expect(atReveal.opacity).toBe(1)
-  expect(atReveal.pointerEvents).toBe('none')
-  await shot(page, 'live-start')
-  await expect.poll(async () => (await read()).opacity, { timeout: 8000 }).toBe(0)
-  await shot(page, 'live-faded')
   expect(errors).toEqual([])
 })
 
