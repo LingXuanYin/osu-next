@@ -358,7 +358,7 @@ let latestApplication: Application | null = null
 const pool = createPixiAppPool()
 
 // 226：测试读的池记录与上下文丢失时刻（只读副本）。
-if (typeof window !== 'undefined') {
+if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
   ;(window as unknown as { __owPixiPoolLog?: () => { pool: readonly PoolLogEntry[]; contextLostAt: readonly number[] } }).__owPixiPoolLog = () => ({ pool: pool.log(), contextLostAt: contextLostAt.slice() })
   // 349：故事板 / 背景纹理的像素对照（e2e 用，见 `engine/backdrop/textureReadback.ts`）：两条解码路径画出来的像素逐字节比较。
   ;(window as unknown as { __owTextureReadback?: (fixtures: ReadbackFixture[]) => Promise<ReadbackResult[]> }).__owTextureReadback = async (fixtures) => {

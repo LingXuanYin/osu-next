@@ -7,10 +7,10 @@
 
 ```
 npm run dev            # vite dev server :5173（HMR）
-npm run build          # → dist/，preview 与 Playwright 唯一服务的目录
+npm run build:e2e      # → dist/（带测试钩子，--mode e2e），preview 与 Playwright 唯一服务的目录
 npm run preview -- --host 0.0.0.0        # 局域网内其它设备访问（Playwright 也用这个监听地址）
 npm run check          # 检查链，组成见 package.json 的 check 脚本
-npm run test:smoke     # = vite build && playwright test（唯一会先重建的脚本）
+npm run test:smoke     # = npm run build:e2e && playwright test（唯一会先重建的脚本）
 node tools/local/e2e.mjs gate 42040 --gpu --trace off <spec…>   # 全量门禁（leader；分段跑，见下）
 
 npx playwright test tests/smoke.spec.ts --reporter=line   # 单文件
@@ -48,11 +48,14 @@ node tools/check-style-blocks.mjs src/App.svelte          # 传真实路径；�
   - **全量门禁分 A / B 两段串行**，每段都要在 2 小时内跑完。各段的口径、结果与定性见 [`.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md)。
   - **浏览器锁**（2026-11-10）：`e2e.mjs`、`shot.mjs` 构建完、起浏览器之前拿一把锁（`<git 公共目录>/ow-browser.lock`，所有 worktree 共用）。拿不到时立即退出，退出码 75，消息里写着占用的槽位和你前面还排着谁；45 秒后重跑，源码自上次构建没改就加 `--no-build`，不要自己写循环排队。排队按首次尝试的先后（`ow-browser-queue/`），10 分钟没再来的登记作废；持锁的 PID 已不在时下一次运行自动接管。构建不占锁，可以并行。
   - **在 worktree 里同样可用**（2026-10-20）：`.claude/worktrees/<名>/` 下照常跑；`tools/local/` 和 `vite.config.ts` 按 Node 的查找顺序逐级向上找 node_modules，worktree 没有自己的 node_modules 时用主仓的那份。
+- **发布构建（issue #4）**：`node tools/local/e2e.mjs <槽位> <端口> --release <spec…>` 用默认模式构建（`vite build`，测试钩子整段剥掉）。
+  `tests/release-no-hooks.spec.ts` 只在这个模式下真跑，别的构建里直接跳过；其它 spec 照常跑。Pages 段读 `dist-pages/`，先 `npm run build:pages`。
+  `--no-build` 只复用同为发布构建的产物（来源记录里有 `mode`）。
 - **视觉验证循环的截图用 `node tools/local/shot.mjs <槽位> <端口> <脚本.tmp.mjs> [--gpu]`**：截图脚本读
   `OW_BASE_URL`、把 PNG 写进 `OW_SHOT_DIR`（每次运行一个新的 `.tmp/<槽位>-shots/<时间戳>/`），preview 按 PID 收掉。`--gpu` 时与 e2e.mjs 一样，拿锁后探测一次独显 LUID，经 `OW_GPU_ADAPTER_LUID` 交给截图脚本（210）。
 - **`npx playwright test` 不重建**，且 `reuseExistingServer` 复用的是 4173 **端口**而非监听地址——
   裸跑既可能测的是过期 `dist/`，也可能顶掉正在验收的实例。除非确知 `dist/` 是新的，
-  一律以 `npm run build &&` 开头。
+  一律以 `npm run build:e2e &&` 开头。
 - `playwright.config.ts` 的 **`workers: 1` 与 `--host 0.0.0.0` 不得改**：前者因为 timing 敏感用例
   在多个 headless Chromium 抢 CPU 时会假失败；后者因为默认只绑 `::1`，每跑一次测试就会把局域网
   验收实例挤下线。`vite.config.ts` 的 `preview.allowedHosts` 是这条路径的另一半。

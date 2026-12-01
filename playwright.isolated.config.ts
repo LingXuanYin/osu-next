@@ -13,7 +13,7 @@ import {
 // 也会测到别人刚构建的 dist/。这里改成每个 agent 自己的构建目录与端口，主配置一个字都不动。
 //
 // 用法（端口与目录必须是派活时分到你名下的，不许用 4173）：
-//   npx vite build --outDir .tmp/<票号>-dist
+//   npx vite build --mode e2e --outDir .tmp/<票号>-dist
 //   OW_E2E_PORT=<端口> OW_E2E_DIST=.tmp/<票号>-dist npx playwright test -c playwright.isolated.config.ts tests/<你的>.spec.ts
 //
 // 全量门禁也走这份配置：leader 用 `node tools/local/e2e.mjs gate <端口> --gpu --trace off`（tools/local/README.md「常用命令」）。

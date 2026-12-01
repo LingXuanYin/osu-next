@@ -19,10 +19,12 @@ export interface LogoClaimRecord {
 export function claimSharedLogo(slot: LogoSlot): LogoClaim {
   const claim = logoLayer.claim(slot)
   const hook = window as unknown as { __owLogoClaims?: LogoClaimRecord[] }
-  ;(hook.__owLogoClaims ??= []).push({
-    owner: claim.owner,
-    from: claim.handoffFrom === null ? null : { owner: claim.handoffFrom.owner, last: claim.handoffFrom.last },
-  })
+  if (__OW_TEST_HOOKS__) {
+    ;(hook.__owLogoClaims ??= []).push({
+      owner: claim.owner,
+      from: claim.handoffFrom === null ? null : { owner: claim.handoffFrom.owner, last: claim.handoffFrom.last },
+    })
+  }
   return claim
 }
 

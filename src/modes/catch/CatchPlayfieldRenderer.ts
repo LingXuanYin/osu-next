@@ -1444,9 +1444,9 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
       this.flField = null
       this.flDriver = null
     }
-    this.removeVisibilityHook = installVisibilityHook(() => this.visibilitySnapshot())
-    this.removeFailDropHook = installFailDropHook(() => this.failDropSnapshot())
-    this.removeLegacyGlyphHook = installLegacyGlyphHook(() => this.legacyGlyphSnapshot())
+    this.removeVisibilityHook = __OW_TEST_HOOKS__ ? installVisibilityHook(() => this.visibilitySnapshot()) : () => undefined
+    this.removeFailDropHook = __OW_TEST_HOOKS__ ? installFailDropHook(() => this.failDropSnapshot()) : () => undefined
+    this.removeLegacyGlyphHook = __OW_TEST_HOOKS__ ? installLegacyGlyphHook(() => this.legacyGlyphSnapshot()) : () => undefined
     this.argonGeometry = new ArgonCatcherGeometry()
     this.catcherArgon = createArgonCatcherNode(this.argonGeometry, false)
     this.catcherSprite = new Sprite()
@@ -1461,7 +1461,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     // `this.trailEntries` 的引用（只读快照，调用方不应该修改），镜像 `CatchRuleset.currentTrackTimeMs`
     // 同一条"零产品调用点、只读、不新增任何写入路径"的纪律——`grep -rn __owCatchTrails src/` 只应该
     // 命中这两处（这里的赋值 + `dispose()` 里的删除）。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owCatchTrails?: () => readonly CatcherTrailEntry[] }).__owCatchTrails = () => this.trailEntries
     }
     // 19d 号票：镜像上面 `__owCatchTrails` 同一条纪律的测试专用只读钩子——盘上堆叠 / 掉落炸开 /
@@ -1470,7 +1470,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     // `page.evaluate()` 跨 Playwright 边界序列化，`CatchObjectState` 里的 `samples`/嵌套结构没有
     // 必要也没必要冒序列化失败的风险。零产品调用点、只读、不新增任何写入路径——
     // `grep -rn __owCatchPlate src/` 只应该命中这里与 `dispose()` 里的删除。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(
         window as unknown as {
           __owCatchPlate?: () => {
@@ -1526,7 +1526,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     // 那六层（按 label 认），顺序即绘制顺序；`CatchPlayfieldRenderer` 从任意 stage 构造（`create()`
     // 收的是 `GameplayScene.playfieldRoot`（36c 起；此前是 `pixiApp.app.stage`，同一个舞台上还有背景层、故事板等别的子节点），因此只报自己那六层、并且
     // 以 `filter` 保留真实先后，不能假设它们一定是 stage 的第 0..5 个。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       ;(window as unknown as { __owCatchLayers?: () => readonly string[] }).__owCatchLayers = () =>
         this.visibleArea.children.map((c) => c.label).filter((l) => l.startsWith('catch-'))
     }
@@ -1536,7 +1536,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     //    D65 的「命中判定瞬间消失、漏接 250 ms 线性淡出不旋转」只能用它直接读：圆形看不出旋转，消失也读不出「不在列表里」。
     //  - `__owCatchLayerVisible(label, visible)`：**写入型**。切换六层之一的 `visible`（按 `catch-*` 标签），用于测量时把其余层隐掉、
     //    只留被测层，或取「同一时刻、少一层」的基线帧。只改 `visible`，不改任何游戏状态；`label` 不是六层之一时返回 false。
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       const w = window as unknown as {
         __owCatchObjects?: () => CatchObjectsSnapshot
         __owCatchLayerVisible?: (label: string, visible: boolean) => boolean
@@ -2906,7 +2906,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     this.hitLightingTextures.tall.destroy(true)
     this.hitLightingTextures.faint.destroy(true)
 
-    if (typeof window !== 'undefined') {
+    if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
       delete (window as unknown as { __owCatchTrails?: unknown }).__owCatchTrails
       // 19d 号票：与 `__owCatchTrails` 同一条纪律——构造函数里赋的两个测试钩子必须在这里一起拆。
       // 2026-09-30 订正 2（核实方 §4.3）：上一轮只删了 `__owCatchTrails`，`__owCatchPlate` 漏删，

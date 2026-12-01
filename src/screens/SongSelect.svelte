@@ -1867,7 +1867,7 @@
     now: () => performance.now(),
   })
   function selectionFrameSource(): FrameSource {
-    const injected = (globalThis as { __ow43mcFrameSource?: FrameSource }).__ow43mcFrameSource
+    const injected = __OW_TEST_HOOKS__ ? (globalThis as { __ow43mcFrameSource?: FrameSource }).__ow43mcFrameSource : undefined
     return injected ? wrapFrameSource(injected) : realFrameSource
   }
 
@@ -2005,8 +2005,10 @@
   // `__ow43iRealCalculate` 是**真实计算**的同一个入口——用例可把它包一层慢/乱序的实现挂到
   // `__ow43iCalculateStarRating` 上，用来确定性地验证"旧结果不覆盖新选中"。
   const starHooks = globalThis as { __ow43iStarFollower?: unknown; __ow43iRealCalculate?: unknown }
-  starHooks.__ow43iStarFollower = starFollower
-  starHooks.__ow43iRealCalculate = calculateArchiveStarRating
+  if (__OW_TEST_HOOKS__) {
+    starHooks.__ow43iStarFollower = starFollower
+    starHooks.__ow43iRealCalculate = calculateArchiveStarRating
+  }
 
   // D162 测试专用只读钩子（与 `__ow43iStarFollower` 同一做法）：端到端用例要证明「删除 / 替换之后
   // `RawBeatmapLoader.forget` 真的被调用过、旧内容身份的缓存条目归零」，而缓存内容本身（谱面对象）不该
@@ -2021,7 +2023,9 @@
     cachedCount: (contentHash: string) => rawBeatmapLoader.cachedCount(contentHash),
     cachedContentHashes: () => rawBeatmapLoader.cachedContentHashes(),
   }
-  loaderHooks.__ow43oRawBeatmapCache = rawBeatmapCacheHook
+  if (__OW_TEST_HOOKS__) {
+    loaderHooks.__ow43oRawBeatmapCache = rawBeatmapCacheHook
+  }
 
   // 301 测试专用只读钩子（同上的惯例）：端到端用例要看全局选中落在哪个模式、哪一个难度上（模式切换之后的回落，导入后的自动切换）。
   // 返回 `null` = 没有全局选中。构造与卸载成对，卸载时只删掉自己挂的那一份。
@@ -2032,9 +2036,11 @@
     globalSelected === null
       ? null
       : { mode: globalSelected.diff.mode, difficultyFilename: globalSelected.diff.difficultyFilename, setId: globalSelected.set.id }
-  ruleset301Hooks.__ow301GlobalSelection = ruleset301Hook
+  if (__OW_TEST_HOOKS__) {
+    ruleset301Hooks.__ow301GlobalSelection = ruleset301Hook
+  }
   onDestroy(() => {
-    if (ruleset301Hooks.__ow301GlobalSelection === ruleset301Hook) delete ruleset301Hooks.__ow301GlobalSelection
+    if (__OW_TEST_HOOKS__ && ruleset301Hooks.__ow301GlobalSelection === ruleset301Hook) delete ruleset301Hooks.__ow301GlobalSelection
   })
 
   function rowStarKey(row: SongSelectRow): string {
@@ -2301,7 +2307,7 @@
    *  偏置——之所以不直接替换 `Math.random`（35b 那段 e2e 的做法），是因为同页还有别的随机消费者
    *  （点唱机洗牌 `buildShuffleOrder`、主菜单起播），一起钉死会顺带改变与用例无关的行为。 */
   function randomSource(): number {
-    const override = (globalThis as { __ow35cRandom?: () => number }).__ow35cRandom
+    const override = __OW_TEST_HOOKS__ ? (globalThis as { __ow35cRandom?: () => number }).__ow35cRandom : undefined
     return typeof override === 'function' ? override() : Math.random()
   }
 
@@ -3426,9 +3432,11 @@
     const offBlurSetting = subscribeSetting(SETTINGS_SCHEMA.songSelectBackgroundBlur, (enabled) => {
       backgroundBlurEnabled = enabled
     })
-    const offBlurTestHook = registerHook('__owSetSongSelectBackgroundBlur', (enabled: boolean) => {
-      setSetting(SETTINGS_SCHEMA.songSelectBackgroundBlur, enabled)
-    })
+    const offBlurTestHook = __OW_TEST_HOOKS__
+      ? registerHook('__owSetSongSelectBackgroundBlur', (enabled: boolean) => {
+          setSetting(SETTINGS_SCHEMA.songSelectBackgroundBlur, enabled)
+        })
+      : () => undefined
     const offModHotkeyStyle = subscribeSetting(SETTINGS_SCHEMA.modSelectHotkeyStyle, (style) => {
       modHotkeyStyle = style
     })
@@ -3553,7 +3561,7 @@
     if (rollFrame !== 0) cancelAnimationFrame(rollFrame)
     rollFrame = 0
     // D162 的测试钩子与本组件的 loader 同生命周期：卸载时撤掉，且只撤自己挂的那一份。
-    if (loaderHooks.__ow43oRawBeatmapCache === rawBeatmapCacheHook) delete loaderHooks.__ow43oRawBeatmapCache
+    if (__OW_TEST_HOOKS__ && loaderHooks.__ow43oRawBeatmapCache === rawBeatmapCacheHook) delete loaderHooks.__ow43oRawBeatmapCache
   })
 
   // 120 / B-04、129：挂起与恢复的淡出淡入（官方 `SongSelect.cs:691-695` `OnSuspending` → `this.FadeOut(fade_duration = 300, OutQuint)`（`:79`）；
@@ -5035,7 +5043,7 @@
       brightness={1 - backgroundVisual.dimOpacity}
       transitionMs={BACKGROUND_FADE_DURATION_MS}
       parallax={!dormant}
-      hookName="__owSongSelectBackground"
+      hookName={__OW_TEST_HOOKS__ ? '__owSongSelectBackground' : undefined}
       testid="song-select-background"
     />
   </div>

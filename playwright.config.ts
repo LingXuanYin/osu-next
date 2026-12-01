@@ -1,6 +1,10 @@
 import { defineConfig } from '@playwright/test'
 import { firstRunDismissedStorage } from './tests/helpers/firstRunStorage41'
 
+// issue #4：Node 侧（Playwright 的 runner 与 worker 进程）没有 Vite 的 define，测试钩子的编译期开关在这里打开。
+// 配置文件先于测试文件载入；worker 进程里是否同样先载入，在 e2e 运行时验证（见 tools/local/README.md）。
+globalThis.__OW_TEST_HOOKS__ = true
+
 // Headless-browser smoke test config (SPEC.md 阶段9 集成验收的自动化替代手段). Runs against a
 // production build served by `vite preview` — the same static output `vite build` would ship —
 // rather than the dev server, so this also catches build-only breakage (e.g. missing dynamic

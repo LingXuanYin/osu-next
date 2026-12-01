@@ -153,7 +153,9 @@
     // 计数就会变成 2，routing spec 断言它全程恒为 1。无条件暴露，同本仓一贯的 `window.__ow*`
     // 测试钩子惯例（不加 env 判断）。 */
     const w = window as unknown as { __owIntroMountCount?: number }
-    w.__owIntroMountCount = (w.__owIntroMountCount ?? 0) + 1
+    if (__OW_TEST_HOOKS__) {
+      w.__owIntroMountCount = (w.__owIntroMountCount ?? 0) + 1
+    }
   })
   onDestroy(() => {
     if (rafHandle !== null) cancelAnimationFrame(rafHandle)

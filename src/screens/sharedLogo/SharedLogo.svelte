@@ -334,11 +334,13 @@
   let lastFrame: LogoFrame | null = null
   onMount(() => {
     registerSharedLogoFocus(() => menuLogo?.focus())
-    ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
-    // 117：几层容器此刻的变换（悬停、按下、拖动、振幅、节拍、三角纹速度），端到端逐帧采样它对照官方曲线（同 `__owLogoFrame` 的惯例）。
-    ;(window as unknown as { __owLogoMotion?: () => unknown }).__owLogoMotion = () => motion.values(handoffNow())
-    ;(window as unknown as { __owLogoMotionHold?: (on: boolean) => void }).__owLogoMotionHold = (on) => {
-      motionHeld = on
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owLogoFrame?: () => LogoFrame | null }).__owLogoFrame = () => lastFrame
+      // 117：几层容器此刻的变换（悬停、按下、拖动、振幅、节拍、三角纹速度），端到端逐帧采样它对照官方曲线（同 `__owLogoFrame` 的惯例）。
+      ;(window as unknown as { __owLogoMotion?: () => unknown }).__owLogoMotion = () => motion.values(handoffNow())
+      ;(window as unknown as { __owLogoMotionHold?: (on: boolean) => void }).__owLogoMotionHold = (on) => {
+        motionHeld = on
+      }
     }
     frameInput = perFrameReading(frameReads, readFrameInput)
     raf = requestAnimationFrame(tick)
@@ -347,9 +349,11 @@
       frameInput?.dispose()
       frameInput = null
       registerSharedLogoFocus(null)
-      delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
-      delete (window as unknown as { __owLogoMotion?: unknown }).__owLogoMotion
-      delete (window as unknown as { __owLogoMotionHold?: unknown }).__owLogoMotionHold
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owLogoFrame?: unknown }).__owLogoFrame
+        delete (window as unknown as { __owLogoMotion?: unknown }).__owLogoMotion
+        delete (window as unknown as { __owLogoMotionHold?: unknown }).__owLogoMotionHold
+      }
     }
   })
 </script>

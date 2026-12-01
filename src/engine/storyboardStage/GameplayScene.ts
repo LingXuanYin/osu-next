@@ -412,6 +412,7 @@ export class GameplayScene {
 
   /** 挂上全部测试钩子；返回摘除函数（`dispose` 也会调用）。 */
   installHooks(nowMs: () => number, host?: HookHost): () => void {
+    if (!__OW_TEST_HOOKS__) return () => undefined
     // 资源计数钩子只读模块级计数器，不属于哪一个场景：**不随场景摘除**，卸载之后仍能读到（泄漏检查要读「销毁之后」的值）。
     // 同一个函数对象反复挂上同一个键是幂等的。
     registerHook(RESOURCE_COUNTS_HOOK, readResourceCounts, host)

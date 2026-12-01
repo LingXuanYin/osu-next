@@ -715,29 +715,31 @@
     })
 
     // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte` 的 `window.__ow*`，无条件暴露）。
-    ;(window as unknown as { __owMenuStage?: () => 'initial' | 'topLevel' }).__owMenuStage = () => menuState.stage
-    // 修复轮 1（leader 裁定 2026-09-23 item 2）：`SettingsScreen.svelte` 现在有真实的
-    // 「主菜单提示」勾选框了（`data-testid="settings-menu-tips-toggle"`），这个钩子不再是
-    // 唯一入口，保留是因为部分既有 e2e（`05b-menu-tips.spec.ts`）用它跳过导航直接切换状态，
-    // 调用的仍然是与那枚勾选框完全相同的真实 `setSetting()`。
-    ;(window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips = (v: boolean) =>
-      setSetting(SETTINGS_SCHEMA.menuTips, v)
-    // 修复轮 1 item 3 的端到端证据钩子：`sideFlashAlpha` 自带 0.1 的 clamp 下界，全频谱平均值又
-    // 天然被"绝大多数 bin 静音"拖得很低——两侧钳到同一个下界时，读 CSS 自定义属性看不出"左右
-    // 声道确实各自独立"这件事本身（clamp 之后的输出可能恰好相等，即使 clamp 之前的原始振幅
-    // 明显不同）。这个钩子暴露 clamp 之前的原始读数，供 e2e 直接断言两条独立声道的振幅确实不同——
-    // 这比看 clamp 后的最终 alpha 更精确地命中"接线对不对"这件事本身。
-    ;(window as unknown as { __owMenuChannelAmplitudes?: () => { left: number; right: number } }).__owMenuChannelAmplitudes =
-      () => ({ left: readLeftAmplitude(), right: readRightAmplitude() })
-    // 修复轮 3 item 3 的端到端证据钩子：让 e2e 能精确对齐"点唱机播到了第几毫秒"与"此刻侧翼闪光
-    // 的 --flash-alpha"，不必靠猜测挂钟等待时长去撞一个具体拍点——`null` 代表当前没有可用的
-    // beatSyncSource（没有曲目/已停止）。
-    ;(window as unknown as { __owMenuTrackTimeMs?: () => number | null }).__owMenuTrackTimeMs = () =>
-      jukebox.beatSyncSource()?.trackTimeMs ?? null
-    // 同上一行钩子——仅供 e2e 用，见 `jukebox.ts` 的 `seekToMs()` 头注释（缩短 kiai 边界类用例
-    // 需要真实等待的时长，避免长真实等待窗口在云端并发负载下被 rAF 停顿撞上小概率错过）。
-    ;(window as unknown as { __owMenuSeekTrackMs?: (ms: number) => void }).__owMenuSeekTrackMs = (ms: number) =>
-      jukebox.seekToMs(ms)
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owMenuStage?: () => 'initial' | 'topLevel' }).__owMenuStage = () => menuState.stage
+      // 修复轮 1（leader 裁定 2026-09-23 item 2）：`SettingsScreen.svelte` 现在有真实的
+      // 「主菜单提示」勾选框了（`data-testid="settings-menu-tips-toggle"`），这个钩子不再是
+      // 唯一入口，保留是因为部分既有 e2e（`05b-menu-tips.spec.ts`）用它跳过导航直接切换状态，
+      // 调用的仍然是与那枚勾选框完全相同的真实 `setSetting()`。
+      ;(window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips = (v: boolean) =>
+        setSetting(SETTINGS_SCHEMA.menuTips, v)
+      // 修复轮 1 item 3 的端到端证据钩子：`sideFlashAlpha` 自带 0.1 的 clamp 下界，全频谱平均值又
+      // 天然被"绝大多数 bin 静音"拖得很低——两侧钳到同一个下界时，读 CSS 自定义属性看不出"左右
+      // 声道确实各自独立"这件事本身（clamp 之后的输出可能恰好相等，即使 clamp 之前的原始振幅
+      // 明显不同）。这个钩子暴露 clamp 之前的原始读数，供 e2e 直接断言两条独立声道的振幅确实不同——
+      // 这比看 clamp 后的最终 alpha 更精确地命中"接线对不对"这件事本身。
+      ;(window as unknown as { __owMenuChannelAmplitudes?: () => { left: number; right: number } }).__owMenuChannelAmplitudes =
+        () => ({ left: readLeftAmplitude(), right: readRightAmplitude() })
+      // 修复轮 3 item 3 的端到端证据钩子：让 e2e 能精确对齐"点唱机播到了第几毫秒"与"此刻侧翼闪光
+      // 的 --flash-alpha"，不必靠猜测挂钟等待时长去撞一个具体拍点——`null` 代表当前没有可用的
+      // beatSyncSource（没有曲目/已停止）。
+      ;(window as unknown as { __owMenuTrackTimeMs?: () => number | null }).__owMenuTrackTimeMs = () =>
+        jukebox.beatSyncSource()?.trackTimeMs ?? null
+      // 同上一行钩子——仅供 e2e 用，见 `jukebox.ts` 的 `seekToMs()` 头注释（缩短 kiai 边界类用例
+      // 需要真实等待的时长，避免长真实等待窗口在云端并发负载下被 rAF 停顿撞上小概率错过）。
+      ;(window as unknown as { __owMenuSeekTrackMs?: (ms: number) => void }).__owMenuSeekTrackMs = (ms: number) =>
+        jukebox.seekToMs(ms)
+    }
 
     return () => {
       window.removeEventListener('pointermove', onActivity)
@@ -749,11 +751,13 @@
       if (tickerTimer) clearTimeout(tickerTimer)
       unsubscribeJukebox()
       unsubscribeSkinChanged()
-      delete (window as unknown as { __owMenuStage?: () => string }).__owMenuStage
-      delete (window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips
-      delete (window as unknown as { __owMenuChannelAmplitudes?: unknown }).__owMenuChannelAmplitudes
-      delete (window as unknown as { __owMenuTrackTimeMs?: unknown }).__owMenuTrackTimeMs
-      delete (window as unknown as { __owMenuSeekTrackMs?: unknown }).__owMenuSeekTrackMs
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owMenuStage?: () => string }).__owMenuStage
+        delete (window as unknown as { __owSetMenuTips?: (v: boolean) => void }).__owSetMenuTips
+        delete (window as unknown as { __owMenuChannelAmplitudes?: unknown }).__owMenuChannelAmplitudes
+        delete (window as unknown as { __owMenuTrackTimeMs?: unknown }).__owMenuTrackTimeMs
+        delete (window as unknown as { __owMenuSeekTrackMs?: unknown }).__owMenuSeekTrackMs
+      }
     }
   })
 

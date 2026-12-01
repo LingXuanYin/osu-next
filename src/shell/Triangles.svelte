@@ -100,9 +100,13 @@
     const painter: TrianglesPainter = attachTrianglesPainter(canvasEl, [probeAEl, probeBEl], () => config)
     // 测试读数（同本仓 `window.__ow*` 的惯例，挂在层元素上、不进 DOM 属性）：画了没有、画的时刻、解析出来的颜色、布局。
     const host = rootEl as HTMLElement & { __owTriangles?: () => unknown }
-    host.__owTriangles = () => ({ ...painter.debug(), specs: config.specs, height: config.height, variant: config.variant, ramp: config.ramp })
+    if (__OW_TEST_HOOKS__) {
+      host.__owTriangles = () => ({ ...painter.debug(), specs: config.specs, height: config.height, variant: config.variant, ramp: config.ramp })
+    }
     return () => {
-      delete host.__owTriangles
+      if (__OW_TEST_HOOKS__) {
+        delete host.__owTriangles
+      }
       painter.dispose()
     }
   })

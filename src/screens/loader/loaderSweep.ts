@@ -56,7 +56,9 @@ export function beginLoaderSweep(): void {
   next.scheduleEntry(context.currentTime)
   chain = next
   hookChain = next
-  ensureHook()
+  if (__OW_TEST_HOOKS__) {
+    ensureHook()
+  }
 }
 
 /** 每帧（或每 100 ms）调一次：摘掉已经走完、已经直通的滤镜。没有链时什么也不做。 */

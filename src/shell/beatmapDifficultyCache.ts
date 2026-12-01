@@ -42,7 +42,7 @@ export type StarCalculator<S = Beatmap> = (source: S, mode: RulesetId, mods: rea
 export function starCalculatorForDisplay<S>(real: StarCalculator<S>): StarCalculator<S> {
   return (source, mode, mods, settings) => {
     calculationLog.push(`${mode}|${[...mods].sort().join(',')}`)
-    const override = (globalThis as { __ow43iCalculateStarRating?: StarCalculator<S> }).__ow43iCalculateStarRating
+    const override = __OW_TEST_HOOKS__ ? (globalThis as { __ow43iCalculateStarRating?: StarCalculator<S> }).__ow43iCalculateStarRating : undefined
     return typeof override === 'function' ? override(source, mode, mods, settings) : real(source, mode, mods, settings)
   }
 }
@@ -72,4 +72,6 @@ export function starCacheSnapshot(): StarCacheSnapshot {
 }
 
 // 只读钩子：`snapshot()` 返回上面那份快照的拷贝，没有写入口（要制造状态只能走真实操作：选 mods、开局）。
-;(globalThis as { __ow16bStarCache?: { snapshot: () => StarCacheSnapshot } }).__ow16bStarCache = { snapshot: starCacheSnapshot }
+if (__OW_TEST_HOOKS__) {
+  ;(globalThis as { __ow16bStarCache?: { snapshot: () => StarCacheSnapshot } }).__ow16bStarCache = { snapshot: starCacheSnapshot }
+}

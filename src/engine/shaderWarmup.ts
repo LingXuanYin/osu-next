@@ -146,7 +146,7 @@ export function linkGameplayPrograms(renderer: Renderer): void {
 
 /** 247：预链接的结果（只读诊断；`window.__owShaderPrelink()` 读副本）。 */
 const prelinkLog: Array<{ parallel: boolean; issued: number; adopted: number; ms: number; at: number }> = []
-if (typeof window !== 'undefined') {
+if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
   ;(window as unknown as { __owShaderPrelink?: () => unknown }).__owShaderPrelink = () => prelinkLog.slice()
 }
 

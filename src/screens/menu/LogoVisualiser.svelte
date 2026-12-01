@@ -251,6 +251,7 @@
   // `5−i` 根重叠（R = 球半径），于是 k=1..5 的像素增量一次量完。
   // 这条路径完全复用组件的正常渲染，测的就是真代码（不动 transform）。
   $effect(() => {
+    if (!__OW_TEST_HOOKS__) return
     const w = window as unknown as {
       __owVisualiserFreeze?: (on?: boolean) => void
       __owVisualiserProbeBars?: (lengthsPx: readonly number[]) => void
@@ -278,6 +279,7 @@
 
   // 285：几何读数（端到端把每根条换到屏幕上量，`tests/helpers/visualiserBars46b.ts`）：此刻这一轮的路径串（与画布画的同一几何）与轮数，挂在画布元素上。
   $effect(() => {
+    if (!__OW_TEST_HOOKS__) return
     const el = canvasEl as (HTMLCanvasElement & { __owVisualiserRound?: () => unknown }) | undefined
     if (!el) return
     el.__owVisualiserRound = () => ({ d: roundPath(amplitudes, diameter), rounds: roundOffsets, extent: EXTENT * diameter })

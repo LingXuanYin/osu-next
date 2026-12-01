@@ -176,7 +176,7 @@
 
   // 342：测试钩子（只读）：读的是模型的线与画布上次画的时刻，不读 DOM；`window.__owHitErrorLines()` 汇总每份误差条的读数。
   $effect(() =>
-    registerHitErrorLinesReader(side, () => {
+    __OW_TEST_HOOKS__ ? registerHitErrorLinesReader(side, () => {
       const u = cssW / LINE_WIDTH_U
       return {
         lines: lines.map((line) => ({
@@ -192,7 +192,7 @@
         cssWidth: cssW,
         cssHeight: cssH,
       }
-    }),
+    }) : undefined,
   )
 </script>
 

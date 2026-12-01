@@ -881,15 +881,19 @@
     // `__owSkinRestored` 测试专用只读钩子（惯例同 `__owPushTestNotification`）：e2e 在异步恢复
     // 完成前进入游玩会撞上纹理缓存失效竞态（见 `currentSkin.ts` `restoreCurrentSkin` 头注释），
     // 用这个钩子等它先跑完。无条件暴露，不加 env 判断，与本仓其它测试钩子同一惯例。
-    ;(window as unknown as { __owSkinRestored?: () => boolean }).__owSkinRestored = isSkinRestored
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owSkinRestored?: () => boolean }).__owSkinRestored = isSkinRestored
+    }
     // `__owSkinProbe` 测试专用只读钩子（惯例同上）：读的是游玩画面真正取皮肤的那个对象（`currentSkin`：渲染器取连击色、纹理桥取层都读它），
     // 不是设置页的状态。39l 的端到端用它证明「切换之后游玩用的皮肤真的换了」，以及游玩中按皮肤键时画面挂起到离开游玩。
-    ;(window as unknown as { __owSkinProbe?: () => unknown }).__owSkinProbe = () => ({
-      selectedId: getSelectedSkinId(),
-      appliedName: getImportedSkinName(),
-      comboColour0: currentSkin.getComboColour(0),
-      list: getSkinList().map((e) => e.name),
-    })
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owSkinProbe?: () => unknown }).__owSkinProbe = () => ({
+        selectedId: getSelectedSkinId(),
+        appliedName: getImportedSkinName(),
+        comboColour0: currentSkin.getComboColour(0),
+        list: getSkinList().map((e) => e.name),
+      })
+    }
     // 39c-manage 修复轮 1（leader 裁定 2026-09-23 item 1）：此前这里是纯 fire-and-forget——用户
     // 什么都没做、只是在恢复完成前就点开始进了游玩时，`explicitActionSeq` 守卫不起作用（它只挡
     // "等待期间有显式导入/清空"这个子情形，见 `currentSkin.ts` 该字段头注释），晚到的
@@ -917,8 +921,10 @@
     // 测试专用只读钩子：`audioManager` 内部增益不可听，e2e 断言"拖动音乐音量滑块到 0 → 音乐增益
     // 读数为 0"需要一个可观测手段（票面验收第 1 条），与既有的 `__owGameplayClockVolume` 等钩子
     // 同一惯例（无条件暴露）。
-    ;(window as unknown as { __owAudioBusVolumes?: () => { master: number; music: number; effect: number } }).__owAudioBusVolumes =
-      () => audioManager.volumes
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owAudioBusVolumes?: () => { master: number; music: number; effect: number } }).__owAudioBusVolumes =
+        () => audioManager.volumes
+    }
     // 测试专用钩子——与既有的 `window.__owGameplayRuleset`/`__owCurrentTrackTimeMs`/
     // `__owSetKeyBindingOverrides`（`Gameplay.svelte`）同一惯例：不加 env 判断（本仓从未给这类
     // 钩子加过，都是无条件暴露，见该文件），供 e2e 在真正处于游玩中时注入一条通知，验证"游玩中
@@ -928,9 +934,11 @@
     // 固定传 `null` 等于测试自己关掉了倒计时，`notifications.ts` 的处理门缺陷因此永远不会让
     // 这条 e2e 变红（核实方 probe P3 的原话）。改用默认时长（12000ms），e2e 断言"判定中发出 →
     // 超过 12 秒后暂停 → 仍能看到"这条时间线。
-    ;(window as unknown as { __owPushTestNotification?: (message: string) => string }).__owPushTestNotification = (
-      message: string,
-    ) => pushError(message)
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owPushTestNotification?: (message: string) => string }).__owPushTestNotification = (
+        message: string,
+      ) => pushError(message)
+    }
     return () => {
       cancelAnimationFrame(pushFrame)
       window.removeEventListener('keydown', handleGlobalKeydown)
@@ -938,10 +946,12 @@
       window.removeEventListener('blur', clearHeldKeys)
       window.removeEventListener('wheel', handleGlobalWheel)
       stopVolumeObserve()
-      delete (window as unknown as { __owPushTestNotification?: (message: string) => string }).__owPushTestNotification
-      delete (window as unknown as { __owSkinRestored?: () => boolean }).__owSkinRestored
-      delete (window as unknown as { __owSkinProbe?: () => unknown }).__owSkinProbe
-      delete (window as unknown as { __owAudioBusVolumes?: () => unknown }).__owAudioBusVolumes
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owPushTestNotification?: (message: string) => string }).__owPushTestNotification
+        delete (window as unknown as { __owSkinRestored?: () => boolean }).__owSkinRestored
+        delete (window as unknown as { __owSkinProbe?: () => unknown }).__owSkinProbe
+        delete (window as unknown as { __owAudioBusVolumes?: () => unknown }).__owAudioBusVolumes
+      }
       audioBridge.detach()
       osdHandle.detach()
       if (gameWideFlashTimer) clearTimeout(gameWideFlashTimer)
