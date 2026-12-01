@@ -110,6 +110,8 @@
   import { initialSaveButtonState, saveButtonClickAction, saveButtonHotkeyAction, saveReplayKeyHit, type SaveButtonAction, type SaveButtonState } from './saveReplay.ts'
   import { backButtonIndex, menuButtonsFor, menuCommandFor, menuSelectOutcome, nextMenuSelection, songProgressPercent, type MenuBindings, type MenuButtonId } from './gameplayMenu.ts'
   import { pauseGameplayAction, pauseGameplayKeyHit } from './pauseGameplay.ts'
+  import HoldForMenuButton from './hud/HoldForMenuButton.svelte'
+  import { createHoldForMenu } from './hud/holdForMenuModel.ts'
   import ResumeGate from './ResumeGate.svelte'
   // 16c S4b：跳过前奏——组件与模型在 `skipOverlay/`，落点规则 `skipIntroTargetMs`（官方 `MasterGameplayClockContainer.Skip`）；
   // 按键匹配与选歌页共用 `keybinds.ts` 的 `slotMatchesExactModifiers`（修饰键精确相等）。接线见 `performIntroSkip` 与键盘入口 `onGlobalKeydown`。
@@ -705,6 +707,25 @@
   // `ReplaySettingsOverlay.cs:111`）。底边由 `ArgonHud` 量出来告诉这里；还没量到之前（HUD 未挂）为 null。
   const hudDisplayMods = $derived(displayModsOf(beatmap.general.mode, effectiveMods))
   let hudTopRightBottom = $state<number | null>(null)
+  // 13hm：右下的「按住以暂停」按钮（官方 `HoldForMenuButton`）。控制器管按住进度与「触发」；触发等于官方 `HoldToQuit.Action` = `PerformExitWithConfirmation`（`Player.cs:488`），
+  // 在本仓就是 `requestPause('key')`（状态机里已按有无暂停层、回放、失败演出、结算等待分了落点，见 `gameplayPlayState.ts` 头注释）。
+  // `holdForMenuRef.wake()`：控制器被键盘驱动时叫醒组件的帧循环（组件空闲时不跑帧）。
+  const holdForMenu = createHoldForMenu({
+    activationDelayMs: () => getSetting(SETTINGS_SCHEMA.uiHoldActivationDelay),
+    alwaysRequireHold: () => getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause),
+    onConfirm: () => requestPause('key'),
+  })
+  let holdForMenuRef = $state<{ wake(): void } | undefined>()
+  let alwaysShowHoldForMenu = $state(getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton))
+  let holdForMenuDelayMs = $state(getSetting(SETTINGS_SCHEMA.uiHoldActivationDelay))
+  let hudBottomRightLift = $state(0)
+  $effect(() =>
+    subscribeSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton, (v) => {
+      alwaysShowHoldForMenu = v
+      holdForMenuRef?.wake() // 组件空闲时不跑帧；开关一变就叫醒它，让透明度立刻按新设置重算
+    }),
+  )
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.uiHoldActivationDelay, (v) => (holdForMenuDelayMs = v)))
   /**
    * 243：加载期的 HUD 预热副本（初值分数；非 null 期间模板里挂一份）。
    *
@@ -1578,7 +1599,7 @@
     const command = menuCommandFor(key, pressedKeysOf(heldKeys, key, e), currentMenuBindings())
     if (command === 'back') {
       e.preventDefault()
-      if (!e.repeat) handleBackCommand()
+      if (!e.repeat) handleBackCommand(key)
       return true
     }
     if (kind === null || command === null || e.metaKey) return false
@@ -1651,10 +1672,23 @@
   }
 
   /** 21b-1：返回键的动作，键盘与侧键共用（裁定 f）：露出菜单时触发它的返回按钮；没有菜单时请求暂停。 */
-  function handleBackCommand(): void {
+  function handleBackCommand(key: PhysicalKey): void {
     const kind = menuKindFor(playState)
-    if (kind === null) requestPause('key')
+    if (kind === null) pressHoldForMenu(key)
     else activateMenuButton(backButtonIndex(kind, menuButtonsFor(kind).length))
+  }
+
+  /** 13hm：没有菜单露出时，返回键与 `pauseGameplay` 都交给右下的「按住以暂停」按钮（官方 `HoldButton.OnPressed`，`HoldForMenuButton.cs:302-336`）：
+   *  设置「必须按住键才能暂停游玩」开着时按住满激活时长才触发，关着时立即触发；松开键中止（`onGlobalKeyup` / `onGlobalPointerup` 里的 `holdForMenu.keyUp`）。
+   *  菜单露出时返回键归菜单（官方暂停层 / 失败层在 HUD 之上先收到按键，`GameplayMenuOverlay.cs:221-223`），不经这里。加载中游玩屏还没轮到按键。 */
+  function pressHoldForMenu(key: PhysicalKey): void {
+    if (playState === 'loading') return
+    holdForMenu.keyDown(key, performance.now())
+    holdForMenuRef?.wake()
+  }
+
+  function releaseHoldForMenu(key: PhysicalKey): void {
+    if (holdForMenu.keyUp(key, performance.now())) holdForMenuRef?.wake()
   }
 
   /** 51 R2 / P2-47：`pauseGameplay`（缺省鼠标中键，改键面板可改成键盘键）。命中并执行了返回 true（调用方吞掉这次按下）；
@@ -1662,7 +1696,7 @@
   function handlePauseGameplay(key: PhysicalKey, pressed: ReadonlySet<PhysicalKey>, repeat: boolean): boolean {
     if (!pauseGameplayKeyHit(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return false
     const action = pauseGameplayAction({ menuKind: menuKindFor(playState), watching: isWatching, repeat })
-    if (action === 'pause') requestPause('key')
+    if (action === 'pause') pressHoldForMenu(key)
     else if (action === 'continue') activateMenuButton(backButtonIndex('pause', menuButtonsFor('pause').length))
     return action !== null
   }
@@ -1671,6 +1705,7 @@
     const key = physicalKeyFromKeyboardEvent(e)
     if (key) heldKeys.delete(key)
     if (key) holdDriver?.keyup(key)
+    if (key) releaseHoldForMenu(key)
     if (key && holdingForHud && releasesHoldForHud(key, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) holdingForHud = false
     // 27-3：松开快进键恢复按下前的倍速（`ReplayPlayer.cs:230-238`）。按的是哪个键由改键表决定，这里按同一张表认松开。
     if (key && isWatching && watchActionFor(key, new Set([key]), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)) === 'fastForwardReplay') releaseFastForward()
@@ -1721,7 +1756,7 @@
     if (menuCommandFor(key, pressed, currentMenuBindings()) === 'back') {
       suppressedMouseButtons.add(e.button)
       e.preventDefault()
-      handleBackCommand()
+      handleBackCommand(key)
       return
     }
     if (!skipBindingHit(key, pressed)) return
@@ -1731,9 +1766,16 @@
   }
 
   function onGlobalPointerup(e: PointerEvent): void {
+    if (e.button === 1) {
+      // 13hm：中键（缺省 `pauseGameplay`）松开中止按住（`HoldForMenuButton.cs:346-350`，`OnReleased` 里 `Back` 与 `PauseGameplay` 任何一个松开都 `AbortConfirm`）。
+      const middle = physicalKeyFromMouseButton(e.button)
+      if (middle) releaseHoldForMenu(middle)
+      return
+    }
     if (e.button !== 3 && e.button !== 4) return
     const key = physicalKeyFromMouseButton(e.button)
     if (key) heldKeys.delete(key)
+    if (key) releaseHoldForMenu(key)
     if (suppressedMouseButtons.has(e.button)) e.preventDefault()
   }
 
@@ -1748,6 +1790,7 @@
     holdingForHud = false
     suppressedMouseButtons.clear()
     holdDriver?.releaseAll() // 16d：失焦时按着的键都算松开（框架失焦时释放全部按键）
+    holdForMenu.releaseAll(performance.now()) // 13hm：同上，按钮的按住也中止
 
     // 27-3：失焦时按着的键都算松开（框架失焦时释放全部按键），快进随之恢复。
     if (isWatching) releaseFastForward()
@@ -3397,6 +3440,7 @@
       mods={hudDisplayMods}
       revealed={primary && (entryHud === null || entryHud.alpha > 0)}
       onTopRightBottom={primary ? (units) => (hudTopRightBottom = units) : undefined}
+      onBottomRightLift={primary ? (units) => (hudBottomRightLift = units) : undefined}
       songProgress={{
         interactive: isWatching,
         progress: watchProgressValue,
@@ -3438,6 +3482,8 @@
   >
     {#if scoreState}
       {@render hudContent(scoreState, true)}
+      <!-- 13hm：不在 `hudContent` 里（它要渲染两份）、不随 `showHud` 显隐（官方右下元素组不在 `hideTargets`，`HUDOverlay.cs:178`）。 -->
+      <HoldForMenuButton bind:this={holdForMenuRef} controller={holdForMenu} alwaysShow={alwaysShowHoldForMenu} activationDelayMs={holdForMenuDelayMs} bottomLiftUnits={hudBottomRightLift} />
     {/if}
   </div>
 

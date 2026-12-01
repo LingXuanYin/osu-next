@@ -15,6 +15,9 @@ export default {
   'gameplay.save.watch_replay': '리플레이 보기',
   'gameplay.save.unavailable': '리플레이를 사용할 수 없음',
 
+  'gameplay.hold_for_menu.hold': '길게 눌러 메뉴',
+  'gameplay.hold_for_menu.press': '눌러서 메뉴',
+
   'gameplay.resume.message': '주황색 커서를 클릭해 계속하세요',
   'gameplay.resume.cursor_label': '클릭하여 플레이 재개',
 

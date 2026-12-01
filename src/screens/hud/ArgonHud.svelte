@@ -32,6 +32,8 @@
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
+  import { getSetting, subscribeSetting } from '../../settings/store.ts'
+  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
@@ -40,6 +42,7 @@
   import ArgonHealthDisplay from './ArgonHealthDisplay.svelte'
   import ArgonScoreCounter from './ArgonScoreCounter.svelte'
   import ArgonSongProgress from './ArgonSongProgress.svelte'
+  import { bottomRightLiftUnits } from './holdForMenuModel.ts'
   import HitErrorMeter from './HitErrorMeter.svelte'
   import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
@@ -95,8 +98,10 @@
     revealed?: boolean
     /** 36：右上元素组（官方 `TopRightElements`）的绘制底边，官方单位、距 HUD 顶；回放设置的齿轮贴着它（`ReplaySettingsOverlay.cs:111`）。每次变化通知；预热副本不传。 */
     onTopRightBottom?: (units: number) => void
+    /** 13hm：右下元素组（按住以暂停按钮）被抬高的官方单位（`holdForMenuModel.ts` 的 `bottomRightLiftUnits`）。 */
+    onBottomRightLift?: (units: number) => void
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom, onBottomRightLift }: Props = $props()
 
   // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
   // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
@@ -224,6 +229,13 @@
   const topRightBottomUnits = $derived(topRightGroupBottom(topRightGroupYUnits, mods.length))
   $effect(() => {
     onTopRightBottom?.(topRightBottomUnits)
+  })
+  // 按键计数器此刻显不显示（官方 `KeyCounterDisplay.UpdateVisibility`：回放或设置「始终显示按键计数器」，`KeyCounterDisplay.cs:70-80`；与 `KeyCounter.svelte` 同一个判据）。
+  let keyCounterConfigShown = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (keyCounterConfigShown = v)))
+  const bottomRightLift = $derived(bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }))
+  $effect(() => {
+    onBottomRightLift?.(bottomRightLift)
   })
 
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))

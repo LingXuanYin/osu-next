@@ -40,6 +40,11 @@ export interface HoldToConfirmOptions {
    * `BeginConfirm` 在按下时读它（`:91-97`），所以函数在每次 `begin` 补间建立时取一次。
    */
   activationDelayMs?: number | (() => number)
+  /**
+   * 官方 `AllowMultipleFires`（`HoldToConfirmContainer.cs:58-61`，默认 false）。为真时触发之后不停在 1：随即按「松开」处理（`HoldForMenuButton.cs:273` 的 `Confirm` 里立刻 `AbortConfirm()`，
+   * 先停 200 ms 再 InSine 回 0），`begin` 可以再次触发。回落从补间走满的那一刻起算，不从轮询到它的那一刻起算。
+   */
+  allowMultipleFires?: boolean
 }
 
 export interface HoldToConfirm {
@@ -74,6 +79,7 @@ const IDLE: Tween = { from: 0, to: 0, start: 0, hold: 0, duration: 0, easing: Ea
 
 export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToConfirm {
   const activationDelay = options.activationDelayMs ?? DANGEROUS_HOLD_ACTIVATION_DELAY
+  const allowMultipleFires = options.allowMultipleFires === true
   const activationDelayMs = (): number => (typeof activationDelay === 'function' ? activationDelay() : activationDelay)
   let tween: Tween = IDLE
   let fired = false
@@ -113,6 +119,10 @@ export function createHoldToConfirm(options: HoldToConfirmOptions = {}): HoldToC
       settle(now)
       if (!firePending) return false
       firePending = false
+      if (allowMultipleFires) {
+        tween = { from: 1, to: 0, start: tween.start + tween.hold + tween.duration, hold: HOLD_RELEASE_PAUSE_MS, duration: HOLD_FADEOUT_DELAY, easing: Easing.InSine }
+        return true
+      }
       fired = true
       return true
     },

@@ -137,6 +137,9 @@
   let keyCounterEnabled = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   // 40：「始终显示游玩排行榜」（官方 `HUDSettings.cs:45-48`，`OsuSetting.GameplayLeaderboard`，默认开）；游玩里按 Tab 切的是同一个设置。
   let gameplayLeaderboardEnabled = $state(getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))
+  // 13hm：「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
+  let alwaysRequireHoldingForPause = $state(getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause))
+  let alwaysShowHoldForMenuButton = $state(getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton))
   // 27：「显示回放设置浮层」（官方 `HUDSettings.cs:30-36`，`OsuSetting.ReplaySettingsOverlay`）；观看时 Ctrl+H 切的是同一个设置。
   let replaySettingsOverlayEnabled = $state(getSetting(SETTINGS_SCHEMA.replaySettingsOverlay))
   // 05b 号票主菜单屏修复轮 1：新增「主菜单提示」开关，对应官方
@@ -220,6 +223,8 @@
     fpsMeterEnabled = getSetting(SETTINGS_SCHEMA.fpsMeterEnabled)
     keyCounterEnabled = getSetting(SETTINGS_SCHEMA.keyCounterEnabled)
     gameplayLeaderboardEnabled = getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled)
+    alwaysRequireHoldingForPause = getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause)
+    alwaysShowHoldForMenuButton = getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton)
     replaySettingsOverlayEnabled = getSetting(SETTINGS_SCHEMA.replaySettingsOverlay)
     menuTipsEnabled = getSetting(SETTINGS_SCHEMA.menuTips)
     songSelectBackgroundBlurEnabled = getSetting(SETTINGS_SCHEMA.songSelectBackgroundBlur)
@@ -580,6 +585,16 @@
   function toggleGameplayLeaderboard(): void {
     gameplayLeaderboardEnabled = !gameplayLeaderboardEnabled
     setSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled, gameplayLeaderboardEnabled)
+  }
+
+  function toggleAlwaysRequireHoldingForPause(): void {
+    alwaysRequireHoldingForPause = !alwaysRequireHoldingForPause
+    setSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause, alwaysRequireHoldingForPause)
+  }
+
+  function toggleAlwaysShowHoldForMenuButton(): void {
+    alwaysShowHoldForMenuButton = !alwaysShowHoldForMenuButton
+    setSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton, alwaysShowHoldForMenuButton)
   }
 
   function toggleMenuTips(): void {
@@ -1619,6 +1634,18 @@
         <label class="toggle-row" hidden={!search.itemVisible['gameplay-leaderboard']}>
           <input type="checkbox" checked={gameplayLeaderboardEnabled} onchange={toggleGameplayLeaderboard} data-testid="settings-gameplay-leaderboard-toggle" />
           {settingsItemLabel('gameplay-leaderboard')}
+        </label>
+        </SettingItem>
+        <SettingItem id="require-hold-for-pause" hidden={!search.itemVisible['require-hold-for-pause']} atDefault={atDefaultOf(alwaysRequireHoldingForPause, SETTINGS_SCHEMA.alwaysRequireHoldingForPause)} onRevert={() => (alwaysRequireHoldingForPause = revertSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause))}>
+        <label class="toggle-row" hidden={!search.itemVisible['require-hold-for-pause']}>
+          <input type="checkbox" checked={alwaysRequireHoldingForPause} onchange={toggleAlwaysRequireHoldingForPause} data-testid="settings-require-hold-for-pause-toggle" />
+          {settingsItemLabel('require-hold-for-pause')}
+        </label>
+        </SettingItem>
+        <SettingItem id="show-hold-for-menu-button" hidden={!search.itemVisible['show-hold-for-menu-button']} atDefault={atDefaultOf(alwaysShowHoldForMenuButton, SETTINGS_SCHEMA.alwaysShowHoldForMenuButton)} onRevert={() => (alwaysShowHoldForMenuButton = revertSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton))}>
+        <label class="toggle-row" hidden={!search.itemVisible['show-hold-for-menu-button']}>
+          <input type="checkbox" checked={alwaysShowHoldForMenuButton} onchange={toggleAlwaysShowHoldForMenuButton} data-testid="settings-show-hold-for-menu-button-toggle" />
+          {settingsItemLabel('show-hold-for-menu-button')}
         </label>
         </SettingItem>
       </div>

@@ -209,3 +209,25 @@ test('覆盖层跟着按住的进度走：按住 250 ms（Easing.Out 下 0.75）
   assertClose(holdOverlayAlpha(p), 0.75, '覆盖层不透明度')
   assertClose(holdVolumeMultiplier(p), 0.25, '音量乘数')
 })
+
+// 13hm：右下「按住以暂停」按钮的 `HoldButton`（`HoldForMenuButton.cs:160`）`AllowMultipleFires => true`，且 `Confirm` 里立刻 `AbortConfirm()`（`:273`）。
+test('allowMultipleFires：进度到 1 触发一次，随即按松开处理（停 200 ms 再 InSine 回 0），不停在 1，能再按再触发（HoldToConfirmContainer.cs:93、:105）', () => {
+  const hold = createHoldToConfirm({ activationDelayMs: 200, allowMultipleFires: true })
+  hold.begin(0)
+  assert.equal(hold.takeFire(199), false)
+  assert.equal(hold.takeFire(260), true, '轮询晚了 60 ms 也只触发一次')
+  assert.equal(hold.takeFire(261), false)
+  // 回落从补间走满的那一刻（200 ms，不是轮询的 260 ms）起算：停住 200 ms，再 InSine 200 ms。
+  assertClose(hold.progressAt(399), 1, '停住期内保持 1')
+  assertClose(hold.progressAt(500), Math.cos(Math.PI / 4), '停住之后 100 ms（t = 0.5）')
+  assert.equal(hold.progressAt(600), 0)
+  hold.begin(1000)
+  assert.equal(hold.takeFire(1200), true, '第二次按住再触发')
+})
+
+test('allowMultipleFires：没触发就松开的路径与默认相同；松开后不再触发', () => {
+  const hold = createHoldToConfirm({ activationDelayMs: 200, allowMultipleFires: true })
+  hold.begin(0)
+  hold.abort(100)
+  assert.equal(hold.takeFire(5000), false)
+})
