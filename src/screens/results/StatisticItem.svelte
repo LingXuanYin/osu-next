@@ -24,8 +24,11 @@
 </section>
 
 <style>
-  /* 外框：官方外层 `Padding = 5`（流间距 10 之外，两侧各 5）、内层 `Padding = 5`、圆角 10、纵向渐变（`StatisticItemContainer.cs:38-43`）。 */
+  /* 外框：官方外层 `Padding = 5`（流间距 10 之外，两侧各 5）、内层 `Padding = 5`、圆角 10、纵向渐变（`StatisticItemContainer.cs:28`、`:38-43`、`:50`）。
+   * 标题与内容是同一层的两个子项（`:51-62` 的 `Children` 并排放在同一个 `Container` 里），所以这里用单格网格叠放：
+   * 内容从内层顶下 45 起（`:60` 的 `Top = 45`），不在标题下面再排一遍；图顶离项目顶 = 5 + 5 + 45 = 55。 */
   .stat-item {
+    display: grid;
     box-sizing: border-box;
     margin: calc(var(--u) * 5) 0;
     padding: calc(var(--u) * 5);
@@ -37,8 +40,12 @@
     text-align: left;
   }
 
-  /* 标题：粗体 16，左右外边距 10、上 5、下 20（`StatisticItemHeader.cs:43-48`）。 */
+  /* 标题：粗体 16，左右外边距 10、上 5、下 20（`StatisticItemHeader.cs:43-48`）。同层叠放（见上），宽度取文字宽：下划线是 `RelativeSizeAxes = X`
+   * 放在 `AutoSizeAxes = Both` 的容器里（`:36-38`、`:58`），只和标题一样宽。 */
   .stat-item-header {
+    grid-area: 1 / 1;
+    align-self: start;
+    justify-self: start;
     margin: calc(var(--u) * 5) calc(var(--u) * 10) calc(var(--u) * 20);
   }
 
@@ -57,8 +64,10 @@
     background: var(--stat-underline);
   }
 
-  /* 内容：上内距 45、两侧与下 20（`StatisticItemContainer.cs:60`）。 */
+  /* 内容：上内距 45、两侧与下 20（`StatisticItemContainer.cs:60`）；与标题同一格，后画，盖在标题上面（官方 `Children` 的顺序）。 */
   .stat-item-content {
+    grid-area: 1 / 1;
+    min-width: 0;
     padding: calc(var(--u) * 45) calc(var(--u) * 20) calc(var(--u) * 20);
   }
 </style>

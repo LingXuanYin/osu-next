@@ -1,6 +1,8 @@
 // 323：结算页统计图的高度对齐官方。直方图（taiko、mania）高度 = 官方的 `Height = 250`（pinned-b11b274d）：
 //   taiko `TaikoRuleset.cs:272`；mania `ManiaRuleset.cs:417`。
 // 单位是结算页所在的屏幕层 `--u`（46c 裁定）。
+// 5 号票：官方这 250 里含底部一行 13 的轴标签（`HitEventTimingDistributionGraph.cs:153`），`results-histogram` 量的是含轴行的整体，仍是 250u；
+// 柱子区 237u 与轴行 13u 在 `5-results-chart-details.spec.ts` 里量。
 // 谱面是自造的短谱（圆 / 咚 / 四键，纯 ASCII），靠选歌页 Ctrl+Enter 的 autoplay 打满、不按键，统计面板里有命中事件可画。
 import { test, expect, type Page } from '@playwright/test'
 import { gotoSongSelect } from './helpers/navigation'

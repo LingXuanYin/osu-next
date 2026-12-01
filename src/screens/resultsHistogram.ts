@@ -41,6 +41,43 @@ export function computeBinSizeMs(filteredEvents: readonly HitEvent[]): number {
   return Math.max(1, Math.ceil(maxAbs / HISTOGRAM_BINS_PER_SIDE))
 }
 
+/** 与分箱同一个 binSize（毫秒），给轴标签用；只看会进直方图的事件。 */
+export function histogramBinSizeMs(events: readonly HitEvent[]): number {
+  return computeBinSizeMs(relevantEvents(events))
+}
+
+/** 官方轴行高 `StatisticItem.FONT_SIZE`（`StatisticItem.cs:18`），`HitEventTimingDistributionGraph.cs:153` 的 `Height`。 */
+export const HISTOGRAM_AXIS_HEIGHT = 13
+/** 官方 `axis_points`：轴上正中一个、两侧各这么多个。 */
+const HISTOGRAM_AXIS_POINTS = 5
+
+export interface HistogramAxisLabel {
+  /** 文字：正中 "0"，两侧 `-N` / `+N`（`axisValue.ToString("-0")` / `("+0")`，`:189`、`:200`）。 */
+  readonly text: string
+  /** 相对轴宽的水平偏移（文字以自己的正中为锚点，`RelativePositionAxes = X`、`X = ±position / 2`）。 */
+  readonly offsetFraction: number
+  /** `1 - position * 0.8`（`:180`）。 */
+  readonly alpha: number
+}
+
+/**
+ * 直方图下面的轴标签（官方 `createBarDrawables`，`HitEventTimingDistributionGraph.cs:162-204`）：
+ * 一个正中的 "0"，加上两侧各 5 个点，点 i 的值是 `i × 50 × binSize / 5`。
+ */
+export function histogramAxisLabels(binSizeMs: number): HistogramAxisLabel[] {
+  const maxValue = HISTOGRAM_BINS_PER_SIDE * binSizeMs
+  const step = maxValue / HISTOGRAM_AXIS_POINTS
+  const labels: HistogramAxisLabel[] = [{ text: '0', offsetFraction: 0, alpha: 1 }]
+  for (let i = 1; i <= HISTOGRAM_AXIS_POINTS; i++) {
+    const value = i * step
+    const position = maxValue === 0 ? 0 : value / maxValue
+    const alpha = 1 - position * 0.8
+    const text = String(Math.round(value))
+    labels.push({ text: `-${text}`, offsetFraction: -position / 2, alpha }, { text: `+${text}`, offsetFraction: position / 2, alpha })
+  }
+  return labels
+}
+
 /** 已经不在 .5 边界上的取整：远离零方向（官方 `MidpointRounding.AwayFromZero`）。 */
 function roundAwayFromZero(value: number): number {
   return value >= 0 ? Math.floor(value + 0.5) : Math.ceil(value - 0.5)

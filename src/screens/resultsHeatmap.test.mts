@@ -4,6 +4,10 @@ import { HitResult } from '../scoring/hitResult.ts'
 import { createHitEvent, type HitEvent } from '../scoring/hitEvent.ts'
 import {
   HEATMAP_GRID_SIZE,
+  HEATMAP_BOX,
+  HEATMAP_DISC_FILL,
+  HEATMAP_LINE_THICKNESS,
+  heatmapGuideGeometry,
   isHeatmapCellInHitZone,
   findRelativeHitPosition,
   heatmapCellForRelativePosition,
@@ -120,4 +124,34 @@ test('抽取：滑条尾（无 sliderRef 字段的嵌套物件形状）不收录
 test('抽取：序列第一个事件（lastHitObject 为 null）不收录', () => {
   const events = [he({ position: { x: 10, y: 20 }, hitObject: fakeCircle(100, 100), lastHitObject: null })]
   assert.equal(extractHeatmapSourcePoints(events).length, 0)
+})
+
+// 底盘几何（AccuracyHeatmap.cs:65-171，图边长取官方 Height = 250，OsuRuleset.cs:349）。
+test('底盘：内圆半径 100（250 × 0.8 / 2，:83）、描边 2（:85）、深色 #202624（:90）', () => {
+  const g = heatmapGuideGeometry()
+  assert.equal(HEATMAP_BOX, 250)
+  assert.equal(g.centre, 125)
+  assert.equal(g.discRadius, 100)
+  assert.equal(HEATMAP_LINE_THICKNESS, 2)
+  assert.equal(HEATMAP_DISC_FILL, '#202624')
+})
+
+test('底盘：辅线半长 124（(250 − 2) × 1.0 / 2，:96、:110）、箭头尖在 −124、臂长 10（:150、:153）、转角 45（:39、:99）', () => {
+  const g = heatmapGuideGeometry()
+  assert.equal(g.lineHalfLength, 124)
+  assert.equal(g.arrowTipY, -124)
+  assert.equal(g.arrowArmLength, 10)
+  assert.equal(g.rotationDeg, 45)
+})
+
+test('底盘：Overshoot 锚点在右上、Undershoot 在左下，到中心的距离都是 124（:132、:143）', () => {
+  const g = heatmapGuideGeometry()
+  const d = 124 * Math.SQRT1_2
+  assert.ok(Math.abs(g.overshootAnchor.x - (125 + d)) < 1e-9 && Math.abs(g.overshootAnchor.y - (125 - d)) < 1e-9)
+  assert.ok(Math.abs(g.undershootAnchor.x - (125 - d)) < 1e-9 && Math.abs(g.undershootAnchor.y - (125 + d)) < 1e-9)
+  assert.ok(Math.abs(Math.hypot(g.overshootAnchor.x - 125, g.overshootAnchor.y - 125) - 124) < 1e-9)
+})
+
+test('底盘：几何随图边长等比（size = 125 时内圆半径 50）', () => {
+  assert.equal(heatmapGuideGeometry(125).discRadius, 50)
 })
