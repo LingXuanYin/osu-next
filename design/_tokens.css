@@ -2093,8 +2093,7 @@
    * 全站 `:focus-visible` 的默认环（见文件末尾）与选歌页、通知托盘里已有的自定义环共用它。 */
   --focus-ring: var(--accent-text);
 
-  /* 游戏内菜单的按钮（21b-1 第二阶段，16f 范围追加 D239）：照官方 `DialogButton`（pinned-b11b274d）；继续、重试两色偏离官方，理由见各条。
-   * · --dialog-button-row：整行灰底 `OsuColour.Gray(34)` = #222222（DialogButton.cs:191；字节重载，34/255）。
+  /* 游戏内菜单的按钮（21b-1 第二阶段，16f 范围追加 D239）：照官方 `DialogButton`；继续、重试两色偏离官方（#10 A1 起整行灰底已被官方去掉，`--dialog-button-row` 令牌随之删除），理由见各条。
    * · --dialog-button-continue：官方 `OsuColour.Green` = #88b300（OsuColour.cs:337；GameplayMenuOverlay.cs:146）。
    *   偏离为 #759900：只降 HSL 明度，饱和度不变，色相偏移 0.3°（hex 取整所致）。理由：白字压官方色只有 2.47:1，连大字的 3:1 都不到
    *   （21b 票面「21b-1 第二阶段 a 段审查」裁定 2）。白字压 #759900 为 3.33:1（3.3265）。
@@ -2103,7 +2102,6 @@
    * · --dialog-button-quit：退出 `Color4(170, 27, 39)` = #aa1b27（GameplayMenuOverlay.cs:150），不偏离，白字 7.25:1。
    * 判据：白字 ≥ 3:1（WCAG 1.4.3 大字，按钮字 28 号粗体），目标 3.3:1。
    * 同名令牌必须同步写进 `design/_tokens.css`（`designTokensSync.test.mts`）。 */
-  --dialog-button-row: #222222;
   --dialog-button-continue: #759900;
   --dialog-button-retry: #b98400;
   --dialog-button-quit: #aa1b27;
