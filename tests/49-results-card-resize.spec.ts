@@ -3,7 +3,8 @@
 //
 // 期望值：展开后卡的左缘 = `StatisticsPanel.SIDE_PADDING`（30，`StatisticsPanel.cs:34`）个官方单位 × 当前 `--u`（1280×720 时 30 px，1920×1080 时 40 px）；
 // 收起后卡在滚动区里居中；两种状态下卡的右缘都不压进统计内容（面板内距左 420u，`StatisticsPanel.cs:69-74`）。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
