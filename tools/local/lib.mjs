@@ -84,19 +84,24 @@ export function slotTempEnv(slot) {
   return { TEMP: dir, TMP: dir, TMPDIR: dir }
 }
 
-export function build(slot, fromDir) {
+/**
+ * 构建进 .tmp/<槽位>-dist。默认是 e2e 构建（`--mode e2e`，测试钩子打开）；`release` 为真时是发布构建（默认模式，钩子整段剥掉），
+ * 给 `e2e.mjs --release` 用。两种构建在来源记录里的 `mode` 不同，`--no-build` 不会拿一种冒充另一种。
+ */
+export function build(slot, fromDir, release = false) {
   const outDir = slotDist(slot)
   mkdirSync(dirname(join(REPO_ROOT, outDir)), { recursive: true })
   // --from：从 .tmp/ 里的变异副本构建（mut-copy.mjs 建的）。配置仍用仓库根的 vite.config.ts；副本里的 src/
   // 解析 npm 包时逐级往上，用第一个有该包的 node_modules（没有自己 node_modules 的 worktree 里即主仓根的那份）。
   // outDir 必须给绝对路径，否则会相对副本根解析。
+  const modeArgs = release ? [] : ['--mode', 'e2e']
   const args = fromDir
-    ? [VITE_CLI, 'build', '--mode', 'e2e', resolve(REPO_ROOT, fromDir), '--config', join(REPO_ROOT, 'vite.config.ts'), '--outDir', join(REPO_ROOT, outDir), '--emptyOutDir']
-    : [VITE_CLI, 'build', '--mode', 'e2e', '--outDir', outDir, '--emptyOutDir']
-  console.log(`[local ${slot}] vite build${fromDir ? `（副本 ${fromDir}）` : ''} → ${outDir}`)
+    ? [VITE_CLI, 'build', ...modeArgs, resolve(REPO_ROOT, fromDir), '--config', join(REPO_ROOT, 'vite.config.ts'), '--outDir', join(REPO_ROOT, outDir), '--emptyOutDir']
+    : [VITE_CLI, 'build', ...modeArgs, '--outDir', outDir, '--emptyOutDir']
+  console.log(`[local ${slot}] vite build${release ? '（发布构建：默认模式，无测试钩子）' : ''}${fromDir ? `（副本 ${fromDir}）` : ''} → ${outDir}`)
   const r = spawnSync(process.execPath, args, { cwd: REPO_ROOT, stdio: 'inherit', env: { ...process.env, ...slotTempEnv(slot) } })
   if (r.status !== 0) die(`[local ${slot}] 构建失败（exit ${r.status}）`, r.status ?? 1)
-  writeFileSync(join(REPO_ROOT, outDir, BUILD_SOURCE_FILE), JSON.stringify({ from: buildSourceOf(fromDir), builtAt: new Date().toISOString() }) + '\n')
+  writeFileSync(join(REPO_ROOT, outDir, BUILD_SOURCE_FILE), JSON.stringify({ from: buildSourceOf(fromDir), mode: release ? 'release' : 'e2e', builtAt: new Date().toISOString() }) + '\n')
   return outDir
 }
 
@@ -110,15 +115,20 @@ export function takeFrom(args) {
 }
 
 /** `--no-build`：复用 `.tmp/<槽位>-dist`，但只在上一次构建的来源与这次相同时（都是工作树，或是同一个 `--from` 副本）。 */
-export function requireBuilt(slot, fromDir) {
+export function requireBuilt(slot, fromDir, release = false) {
   const outDir = slotDist(slot)
   if (!existsSync(join(REPO_ROOT, outDir, 'index.html'))) die(`没有 ${outDir}/index.html，去掉 --no-build 先构建一次`)
   const stampPath = join(REPO_ROOT, outDir, BUILD_SOURCE_FILE)
   if (!existsSync(stampPath)) die(`${outDir} 没有构建来源记录（${BUILD_SOURCE_FILE}，旧版工具建的），去掉 --no-build 重建一次`)
-  const built = JSON.parse(readFileSync(stampPath, 'utf8')).from ?? null
+  const stamp = JSON.parse(readFileSync(stampPath, 'utf8'))
+  const built = stamp.from ?? null
   const want = buildSourceOf(fromDir)
-  if (built !== want) {
-    die(`${outDir} 上一次构建的是${built ? `副本 ${built}` : '工作树'}，这次要的是${want ? `副本 ${want}` : '工作树'}：--no-build 会测到别的代码。去掉 --no-build 重建；副本用独立槽位（<票号>-m1 一类）`)
+  // 旧版来源记录没有 mode，那时候的构建都是 e2e 构建。
+  const builtMode = stamp.mode ?? 'e2e'
+  const wantMode = release ? 'release' : 'e2e'
+  if (built !== want || builtMode !== wantMode) {
+    const describe = (from, mode) => `${mode === 'release' ? '发布构建' : 'e2e 构建'}（${from ? `副本 ${from}` : '工作树'}）`
+    die(`${outDir} 上一次构建的是${describe(built, builtMode)}，这次要的是${describe(want, wantMode)}：--no-build 会测到别的代码或别的构建。去掉 --no-build 重建；副本与发布构建各用独立槽位（<票号>-m1 一类）`)
   }
   return outDir
 }

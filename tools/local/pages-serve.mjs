@@ -53,7 +53,12 @@ export function startPagesServer({ dir, port, prefix = '/suwebo/', host = '127.0
   })
   return new Promise((resolveStart, rejectStart) => {
     server.once('error', rejectStart)
-    server.listen(port, host, () => resolveStart({ server, url: `http://${host}:${port}${prefix}`, close: () => new Promise((r) => server.close(() => r())) }))
+    // 端口传 0 时由系统分配；地址要按实际绑定的端口写。
+  server.listen(port, host, () => {
+    const addr = server.address()
+    const bound = addr && typeof addr === 'object' ? addr.port : port
+    resolveStart({ server, url: `http://${host}:${bound}${prefix}`, close: () => new Promise((r) => server.close(() => r())) })
+  })
   })
 }
 
