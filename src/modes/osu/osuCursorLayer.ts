@@ -504,6 +504,7 @@ export class OsuCursorLayer {
     this.innerRing = nodes.sprite(getSkinTextureSync('argon-cursor-innerring'))
     this.glow = nodes.sprite(getSkinTextureSync('argon-cursor-glow'))
     this.glow.tint = colours.glow
+    this.glow.blendMode = 'add' // 官方 `EdgeEffectType.Glow` 用加色混合（`CompositeDrawable.DrawNode.cs:142`，`ArgonCursor.cs:70-75`）
     this.dot = nodes.sprite(getSkinTextureSync('argon-cursor-dot'))
     const sizes: ReadonlyArray<readonly [Sprite, number]> = [
       [this.ring, CURSOR_RING_SIZE_OSU],

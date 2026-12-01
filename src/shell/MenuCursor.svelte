@@ -5,9 +5,10 @@
   // 由本组件画的光标代替。显不显示、按下与拖动旋转怎么动，逻辑都在 `cursorDisplay.ts` / `menuCursorMotion.ts`（纯函数，有单测）；
   // 本组件只把 DOM 事件翻译成那边的输入、每帧取姿态写进节点。
   //
-  // 外观：本体（白色箭头，深色描边）加一层加色叠层（主题色，按下时淡入）；素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于
-  // `ppy.osu.Game.Resources`，不可抄）。箭头尖在节点左上角 (0, 0)：缩放与旋转都绕它转，和官方一样绕光标原点（`Cursor` 没有设 Origin，默认左上）。
-  // 箭头的轴线（尖到尾的中线）在静止时朝下偏右约 24°，所以旋转角里要加官方的固定偏移 24.3°（`MenuCursorContainer.cs:160`）——拖动时箭头的轴线指向拖动方向。
+  // 外观：本体（白色圆角箭头，柔和的深色投影）加一层加色叠层（粉色、模糊，按下时淡入）；素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于
+  // `ppy.osu.Game.Resources`，不可抄）。官方菜单光标是一张贴图箭头，不是 Argon 的圆环（圆环 `ArgonCursor` 只在 osu! 游玩区里，见 `osuCursorLayer.ts`）。
+  // 箭头尖在节点左上角 (0, 0)：缩放与旋转都绕它转，和官方一样绕光标原点（`Cursor` 没有设 Origin，默认左上）。
+  // 箭头的几何在 `menuCursorShape.ts`：静止时左缘竖直、轴线（尖到尾的中线）朝下偏右 24.3°，所以旋转角里要加官方的固定偏移 24.3°（`MenuCursorContainer.cs:160`）——拖动时箭头的轴线指向拖动方向。
   // 大小 = 基准尺寸 × 设置 `menuCursorSize`（官方是贴图 × 0.15 × 设置值，`:254`、`:275`；贴图不可抄，基准尺寸自选）。
   //
   // 事件监听在 window 的捕获阶段：页面里的组件常对事件 `stopPropagation`，捕获阶段挡不住，才不会漏掉按下与松开。
@@ -16,6 +17,13 @@
   import { getSetting } from '../settings/store.ts'
   import { cursorDisplay } from './menuCursorService.ts'
   import { startHoverWatch } from './hoverWatch.ts'
+  import { MENU_CURSOR_BOX, MENU_CURSOR_JOIN_RADIUS, menuCursorPath } from './menuCursorShape.ts'
+
+  const ARROW_PATH = menuCursorPath()
+  /** 圆头描边的线宽（= 2 × 圆角半径）：同色描边把每个拐角磨圆。 */
+  const ARROW_JOIN_WIDTH = MENU_CURSOR_JOIN_RADIUS * 2
+  /** 深色描边比白色箭头多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 40 px 盒子里的 1 px。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
+  const ARROW_EDGE_WIDTH = ARROW_JOIN_WIDTH + 5
 
   /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角。 */
   const BASE_SIZE_PX = 40
@@ -92,6 +100,8 @@
       if (sizePx !== writtenSize) {
         bodyEl.style.width = `${sizePx}px`
         bodyEl.style.height = `${sizePx}px`
+        // 阴影与模糊的尺寸（CSS 长度）跟着光标大小走：`--mc-k` = 当前边长 / 基准边长（设置 `menuCursorSize`，0.5–2）。
+        bodyEl.style.setProperty('--mc-k', String(sizePx / BASE_SIZE_PX))
         writtenSize = sizePx
       }
       const alpha = f.hasPointer ? f.pose.alpha : 0
@@ -143,13 +153,14 @@
   <div class="menu-cursor" data-testid="menu-cursor" bind:this={cursorEl}>
     <div class="menu-cursor-body" data-testid="menu-cursor-body" bind:this={bodyEl}>
       <!-- 同一个箭头画两遍：下面是本体，上面是加色叠层（官方 `menu-cursor` 与 `menu-cursor-additive`，`MenuCursorContainer.cs:268-278`）。
-           坐标单位是盒子边长的 1/100；箭头尖在 (0, 0)，高 88、宽 51，仿常见指针箭头的比例（轴线偏右约 24°）。 -->
-      <svg class="arrow-body" viewBox="0 0 100 100" aria-hidden="true">
-        <path d="M0 0 L0 74 L18 55 L32 88 L42 83 L28 51 L51 51 Z" />
+           坐标单位是盒子边长的 1/100；几何见 `menuCursorShape.ts`。 -->
+      <svg class="arrow-body" viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
+        <path class="arrow-edge" d={ARROW_PATH} stroke-width={ARROW_EDGE_WIDTH} />
+        <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
       </svg>
       <div class="additive" data-testid="menu-cursor-additive" bind:this={additiveEl}>
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          <path d="M0 0 L0 74 L18 55 L32 88 L42 83 L28 51 L51 51 Z" />
+        <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
+          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 6} />
         </svg>
       </div>
     </div>
@@ -178,6 +189,7 @@
 
   .menu-cursor-body {
     position: relative;
+    --mc-k: 1;
     width: 40px;
     height: 40px;
   }
@@ -192,28 +204,36 @@
     display: block;
   }
 
-  /* 本体：浅色箭头，深色描边（深浅背景上都看得清），圆角连接。 */
-  .arrow-body path {
-    fill: var(--text-primary);
-    stroke: var(--surface-0);
-    stroke-width: 6;
-    stroke-linejoin: round;
-    paint-order: stroke;
+  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 1 px、rgba(0,0,0,.6) 的深色边，浅色背景（白面板、浅色 toast、选歌卡片的白边）上也分得出；
+     再加柔和的投影。投影的尺寸乘 `--mc-k`（光标大小设置的倍数），深色边画在 SVG 里自己会缩放。 */
+  .arrow-body {
+    filter: drop-shadow(0 calc(1.5px * var(--mc-k)) calc(2.5px * var(--mc-k)) rgba(0, 0, 0, 0.35));
   }
 
-  /* 加色叠层：官方叠层精灵的颜色（`OsuColour.Pink`，令牌 `--menu-cursor-additive`），按下时从 0 淡入到 1；加法混合，叠在本体上提亮，描边外一圈柔和的光。 */
+  .arrow-edge {
+    fill: rgba(0, 0, 0, 0.6);
+    stroke: rgba(0, 0, 0, 0.6);
+    stroke-linejoin: round;
+  }
+
+  .arrow-fill {
+    fill: #fff;
+    stroke: #fff;
+    stroke-linejoin: round;
+  }
+
+  /* 加色叠层：官方叠层精灵的颜色（`OsuColour.Pink`，令牌 `--menu-cursor-additive`），按下时从 0 淡入到 1；加法混合，模糊成箭头外一圈柔和的粉光。 */
   .additive {
     position: absolute;
     inset: 0;
     opacity: 0;
     mix-blend-mode: plus-lighter;
+    filter: blur(calc(2.2px * var(--mc-k)));
   }
 
   .additive path {
     fill: var(--menu-cursor-additive);
     stroke: var(--menu-cursor-additive);
-    stroke-width: 8;
     stroke-linejoin: round;
-    filter: drop-shadow(0 0 4px var(--menu-cursor-additive));
   }
 </style>
