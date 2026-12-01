@@ -35,15 +35,21 @@ export const HOLD_FOR_MENU_CONFIRM_ANIMATION_MS = 700
 const ARGON_KEY_COUNTER_HEIGHT = 45
 
 /**
- * 右下元素组被抬高的官方单位（`HUDOverlay.Update`，`HUDOverlay.cs:279-282`、`:317-322`）：官方把组抬到「主件层里锚在右下（或锚在底边且宽度相对）的皮肤件」里最靠上那一件的上沿之上，
- * 不看它此刻显不显示（`processDrawable` 不读透明度）。Argon 默认布局里这样的件是按键计数器（锚右下，`ArgonSkin.cs:239-241`）与歌曲进度（锚底中、宽度相对，`ArgonSkin.cs:233-235`）；
- * 进度条的上沿（Y −10，高不超过 46）总在按键计数器（−66 − 45 = 111）之下，所以只算按键计数器。旧版布局的件都不在右下，不抬（偏离：旧版布局里官方会按那些件的位置抬，本仓没有对应的右下件）。
+ * 右下元素组被抬高的官方单位（`HUDOverlay.Update`，`HUDOverlay.cs:279-282`、`:317-322`）：官方把组抬到「主件层里锚在右下（或锚在底边且宽度相对）的皮肤件」里最靠上那一件的上沿之上
+ * （`processDrawable` 取 `ScreenSpaceDrawQuad.AABBFloat.TopLeft`，不读透明度）。Argon 默认布局里这样的件是按键计数器（锚右下，`ArgonSkin.cs:239-241`，位置 Y −66）与歌曲进度
+ * （锚底中、宽度相对，`ArgonSkin.cs:233-235`；Y −10，高不超过 46，上沿总在 −66 之下，所以只算按键计数器）。
+ *
+ * 按键计数器的高取决于它此刻显不显示：`KeyCounterDisplay` 把内容放进 `Content`（`Alpha = 0`、`AutoSizeAxes = Both`，`KeyCounterDisplay.cs:30-34`），隐藏时 `AlwaysPresent = false`
+ * （`:70-80`），自动尺寸不计不在场的子件，整个计数器是 0 × 0，上沿就是锚点处的 −66；显示时高 45（`ArgonKeyCounter.cs:88-89`，`Height = 30 × 1.5`），上沿在 −66 − 45。
+ * 所以实况默认（计数器隐藏）抬 66，回放或开了「始终显示按键计数器」抬 111。
+ * 旧版布局的件都不在右下，不抬（偏离：旧版布局里官方会按那些件的位置抬，本仓没有对应的右下件）。
  */
-export function bottomRightLiftUnits(keyCounter: { readonly family: HudFamily; readonly visible: boolean; readonly placement: Placement | null }): number {
+export function bottomRightLiftUnits(keyCounter: { readonly family: HudFamily; readonly visible: boolean; readonly placement: Placement | null; readonly shown: boolean }): number {
   if (!keyCounter.visible || keyCounter.family !== 'builtin') return 0
   const placement = keyCounter.placement ?? PLACEMENTS.keyCounter
   if (placement.anchor.x !== 1 || placement.anchor.y !== 1) return 0
-  return Math.max(0, -placement.position.y + ARGON_KEY_COUNTER_HEIGHT * Math.abs(placement.scale.y) * placement.origin.y)
+  const height = keyCounter.shown ? ARGON_KEY_COUNTER_HEIGHT * Math.abs(placement.scale.y) * placement.origin.y : 0
+  return Math.max(0, -placement.position.y + height)
 }
 
 export type HoldForMenuLabel = 'hold' | 'press'
@@ -145,7 +151,8 @@ export interface HoldForMenuOptions {
 export interface HoldForMenu {
   /** `Back` / `PauseGameplay` 按下（非重复）。`source` 标明是哪个键，同一个键松开才中止。返回 true 表示这次按下被按钮收下（官方恒返回 true，包括被 `pendingAnimation` 吞掉的）。 */
   keyDown(source: string, now: number): boolean
-  keyUp(source: string, now: number): void
+  /** 松开；返回这个键是不是正在按住按钮（不是的话什么也没发生，调用方不必叫醒帧循环）。 */
+  keyUp(source: string, now: number): boolean
   /** 鼠标在按钮上按下；`buttonsDown` 是此刻按着的鼠标键数（含这一下）。 */
   pointerDown(buttonsDown: number, now: number): void
   /** 鼠标松开；`anyStillPressed` 是松开之后还有没有鼠标键按着。 */
@@ -196,9 +203,10 @@ export function createHoldForMenu(options: HoldForMenuOptions): HoldForMenu {
       return true
     },
     keyUp(source, now) {
-      if (source !== keySource) return
+      if (source !== keySource) return false
       keySource = null
       hold.abort(now)
+      return true
     },
     pointerDown(buttonsDown, now) {
       if (pendingAt(now) || buttonsDown !== 1) return

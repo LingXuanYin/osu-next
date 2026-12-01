@@ -32,6 +32,8 @@
   import type { ModeRulesetScoreState } from '../../modes/types.ts'
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
+  import { getSetting, subscribeSetting } from '../../settings/store.ts'
+  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
@@ -228,7 +230,10 @@
   $effect(() => {
     onTopRightBottom?.(topRightBottomUnits)
   })
-  const bottomRightLift = $derived(bottomRightLiftUnits(plan.keyCounter))
+  // 按键计数器此刻显不显示（官方 `KeyCounterDisplay.UpdateVisibility`：回放或设置「始终显示按键计数器」，`KeyCounterDisplay.cs:70-80`；与 `KeyCounter.svelte` 同一个判据）。
+  let keyCounterConfigShown = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (keyCounterConfigShown = v)))
+  const bottomRightLift = $derived(bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }))
   $effect(() => {
     onBottomRightLift?.(bottomRightLift)
   })

@@ -3,7 +3,8 @@
 // 官方（`pinned-b11b274d`）：
 //   · `HUD/HoldForMenuButton.cs`：按钮 60 单位、四周外边距 10；`:30` 只有「始终显示」或触屏时才接指针；`:119-147` 淡入淡出（悬停 / 按住进度 > 0 → 1，常显时随鼠标靠近）；
 //     `:270-309` 返回键与 `pauseGameplay`：设置「必须按住」开着要按住满激活时长，关着立即触发；`:329-338` 鼠标按下无条件按住、松开中止。
-//   · `HUDOverlay.cs:154-168`、`:317-322` 右下元素组外边距 10，被抬到按键计数器之上（Argon 默认布局抬 66 + 45 = 111 单位）。
+//   · `HUDOverlay.cs:154-168`、`:317-322` 右下元素组外边距 10，被抬到主件层里最靠上的右下件的上沿之上：Argon 默认布局是按键计数器，位置 Y −66（`ArgonSkin.cs:239-241`），
+//     隐藏时自动尺寸为 0（`KeyCounterDisplay.cs:30-34`、`:70-80`）所以实况默认抬 66，显示时高 45（`ArgonKeyCounter.cs:88-89`）抬 111。
 //   · `HUDSettings.cs:49-58` 两项设置，都默认关；`OsuConfigManager.cs:191` 激活时长缺省 200，这里用 500 留出余量（短按 150 ms 与满按 800 ms 都离它够远）。
 // 几何的期望值是官方常量乘一个官方单位的屏幕像素（HUD 参考画布 1024 × 768 取短边）手算出来的，不 import 被测模块里的常量。
 //
@@ -23,7 +24,7 @@ import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
 
 /** 开机时就带着设置的浏览器：用法 `test.use({ storageState: seeded({ ... }) })`。激活时长固定 500 ms。 */
-function seeded(extra: { requireHold?: boolean; alwaysShow?: boolean }): ({ baseURL }: { baseURL: string | undefined }, use: (state: SeededStorageState) => Promise<void>) => Promise<void> {
+function seeded(extra: { requireHold?: boolean; alwaysShow?: boolean; keyCounter?: boolean }): ({ baseURL }: { baseURL: string | undefined }, use: (state: SeededStorageState) => Promise<void>) => Promise<void> {
   return async ({ baseURL }, use) => {
     if (!baseURL) throw new Error('需要配置里的 use.baseURL')
     await use(
@@ -31,6 +32,7 @@ function seeded(extra: { requireHold?: boolean; alwaysShow?: boolean }): ({ base
         [SETTINGS_SCHEMA.uiHoldActivationDelay.key]: 500,
         [SETTINGS_SCHEMA.alwaysRequireHoldingForPause.key]: extra.requireHold === true,
         [SETTINGS_SCHEMA.alwaysShowHoldForMenuButton.key]: extra.alwaysShow === true,
+        [SETTINGS_SCHEMA.keyCounterEnabled.key]: extra.keyCounter === true,
       }),
     )
   }
@@ -92,8 +94,8 @@ async function buttonCentre(page: Page): Promise<{ x: number; y: number }> {
  */
 async function installHoldTimer(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const w = window as unknown as { __hfmHold: { downAt: number; heldMs: number } }
-    w.__hfmHold = { downAt: 0, heldMs: -1 }
+    const w = window as unknown as { __hfmHold: { downAt: number; heldMs: number; maxProgress: number; maxAlpha: number } }
+    w.__hfmHold = { downAt: 0, heldMs: -1, maxProgress: 0, maxAlpha: 0 }
     const down = (): void => {
       if (w.__hfmHold.downAt === 0) w.__hfmHold.downAt = performance.now()
     }
@@ -104,13 +106,21 @@ async function installHoldTimer(page: Page): Promise<void> {
     window.addEventListener('pointerdown', down, true)
     window.addEventListener('keyup', up, true)
     window.addEventListener('pointerup', up, true)
+    // 进度与透明度是帧循环写进 data 属性的；按钮在帧之间的瞬时值读不到，记下出现过的最大值。
+    const el = document.querySelector('[data-testid="hold-for-menu"]')!
+    new MutationObserver(() => {
+      w.__hfmHold.maxProgress = Math.max(w.__hfmHold.maxProgress, Number((el as HTMLElement).dataset.progress))
+      w.__hfmHold.maxAlpha = Math.max(w.__hfmHold.maxAlpha, Number((el as HTMLElement).dataset.alpha))
+    }).observe(el, { attributes: true, attributeFilter: ['data-progress', 'data-alpha'] })
   })
 }
 
-/** 按着的时候等进度被帧循环写出来（软件渲染下 1920 × 1080 一帧可以长到百来毫秒，固定等 100 ms 再读一次会读到上一帧的 0）。 */
-async function expectProgressShown(page: Page): Promise<void> {
-  await expect.poll(async () => (await readHold(page)).progress, { timeout: 300, intervals: [20], message: '按住中进度被画出来' }).toBeGreaterThan(0)
-}
+/** 页内记下的按住期间出现过的最大进度与透明度。 */
+const seenMax = (page: Page): Promise<{ maxProgress: number; maxAlpha: number }> =>
+  page.evaluate(() => {
+    const h = (window as unknown as { __hfmHold: { maxProgress: number; maxAlpha: number } }).__hfmHold
+    return { maxProgress: h.maxProgress, maxAlpha: h.maxAlpha }
+  })
 
 /** 上一次按住在页内量到的时长（毫秒）；还没松开为 -1。 */
 const heldMs = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __hfmHold: { heldMs: number } }).__hfmHold.heldMs)
@@ -134,7 +144,7 @@ for (const size of [
   test.describe(`默认设置 ${size.width}x${size.height}`, () => {
     test.use({ viewport: size, storageState: seeded({}) })
 
-    test('按钮在右下、按 Argon 默认布局抬到按键计数器之上；平时看不见、不接指针；Esc 立即暂停', async ({ page }) => {
+    test('按钮在右下、实况默认抬 66（按键计数器隐藏、0 高）；平时看不见、不接指针；Esc 立即暂停', async ({ page }) => {
       const errors = collectPageErrors(page)
       await startLive(page)
       const geo = await page.evaluate(() => {
@@ -144,9 +154,9 @@ for (const size of [
       })
       expect(geo.width / geo.u).toBeCloseTo(60, 0)
       expect(geo.height / geo.u).toBeCloseTo(60, 0)
-      // 右边缘 = 屏宽 − 组外边距 10 − 按钮外边距 10；下边缘 = 屏高 − 20 − 抬高 111。
+      // 右边缘 = 屏宽 − 组外边距 10 − 按钮外边距 10；下边缘 = 屏高 − 20 − 抬高 66。
       expect((geo.w - geo.right) / geo.u).toBeCloseTo(20, 0)
-      expect((geo.h - geo.bottom) / geo.u).toBeCloseTo(20 + 111, 0)
+      expect((geo.h - geo.bottom) / geo.u).toBeCloseTo(20 + 66, 0)
 
       const read = await readHold(page)
       expect(read.label).toBe('hold')
@@ -161,6 +171,24 @@ for (const size of [
       await expect(page.getByTestId('pause-menu')).toBeVisible()
       expect(await playState(page)).toBe('paused')
       expect(errors, errors.join('\n')).toEqual([])
+    })
+  })
+
+  test.describe(`按键计数器显示 ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size, storageState: seeded({ keyCounter: true }) })
+
+    test('计数器显示时它有 45 单位高，按钮抬到它的上沿之上：按钮底边与计数器顶边相距 20 单位', async ({ page }) => {
+      await startLive(page)
+      const geo = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="hud-root"]')!.getBoundingClientRect()
+        const b = document.querySelector('[data-testid="hold-for-menu-button"]')!.getBoundingClientRect()
+        const k = document.querySelector('[data-testid="key-counter"]')!.getBoundingClientRect()
+        return { u: Math.min(root.width / 1024, root.height / 768), h: window.innerHeight, buttonBottom: b.bottom, counterTop: k.top, counterHeight: k.height }
+      })
+      expect(geo.counterHeight / geo.u).toBeCloseTo(45, 0)
+      expect((geo.h - geo.buttonBottom) / geo.u).toBeCloseTo(20 + 111, 0)
+      expect((geo.counterTop - geo.buttonBottom) / geo.u).toBeCloseTo(20, 0)
+      await shot(page, `counter-${size.width}`)
     })
   })
 
@@ -205,12 +233,12 @@ for (const size of [
       await page.mouse.move(c.x, c.y, { steps: 5 })
       await expect.poll(async () => (await readHold(page)).alpha).toBeGreaterThan(0.98)
 
-      // 短按：按住约 100 ms 就松（激活时长 500）。先看到进度 > 0，松开后过了激活时长仍在 playing。
+      // 短按：按住约 80 ms 就松（激活时长 500），Playwright 内部连续发 down / up，中间不夹别的往返。
+      // 进度在松开后还会停 200 ms 才回落（HoldToConfirmContainer.cs:112），帧循环一定能画到一次。
       await installHoldTimer(page)
-      await page.mouse.down()
-      await expectProgressShown(page)
-      await page.mouse.up()
+      await page.mouse.click(c.x, c.y, { delay: 80 })
       await skipIfTapNotShort(page)
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
       await page.waitForTimeout(900)
       expect(await playState(page), '短按不暂停').toBe('playing')
       await expect.poll(async () => (await readHold(page)).progress, { message: '松开后进度回落到 0' }).toBe(0)
@@ -233,12 +261,10 @@ for (const size of [
       expect((await readHold(page)).alpha).toBe(0)
 
       await installHoldTimer(page)
-      await page.keyboard.down('Escape')
-      await expectProgressShown(page)
-      const mid = await readHold(page)
-      await page.keyboard.up('Escape')
+      await page.keyboard.press('Escape', { delay: 80 })
       await skipIfTapNotShort(page)
-      expect(mid.alpha, '进度 > 0 时按钮恒为 1（HoldForMenuButton.cs:124），不要求「始终显示」').toBe(1)
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
+      expect((await seenMax(page)).maxAlpha, '进度 > 0 时按钮恒为 1（HoldForMenuButton.cs:124），不要求「始终显示」').toBe(1)
       await page.waitForTimeout(900)
       expect(await playState(page), '短按不暂停').toBe('playing')
       await expect.poll(async () => (await readHold(page)).alpha, { timeout: 4000 }).toBe(0)
@@ -254,10 +280,9 @@ for (const size of [
       await startLive(page)
       await page.mouse.move(size.width / 2, size.height / 2)
       await installHoldTimer(page)
-      await page.mouse.down({ button: 'middle' })
-      await expectProgressShown(page)
-      await page.mouse.up({ button: 'middle' })
+      await page.mouse.click(size.width / 2, size.height / 2, { button: 'middle', delay: 80 })
       await skipIfTapNotShort(page)
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
       await page.waitForTimeout(900)
       expect(await playState(page), '短按中键不暂停').toBe('playing')
 
@@ -286,6 +311,16 @@ test.describe('回放里 Esc', () => {
 
   test.describe('默认', () => {
     test.use({ storageState: seeded({}) })
+    test('回放里按键计数器恒显示（KeyCounterDisplay.AlwaysVisible = HasReplayLoaded），按钮抬 111', async ({ page }) => {
+      await openWatch(page, FIXTURE, FRAMES)
+      const geo = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="hud-root"]')!.getBoundingClientRect()
+        const b = document.querySelector('[data-testid="hold-for-menu-button"]')!.getBoundingClientRect()
+        return { u: Math.min(root.width / 1024, root.height / 768), h: window.innerHeight, bottom: b.bottom }
+      })
+      expect((geo.h - geo.bottom) / geo.u).toBeCloseTo(20 + 111, 0)
+    })
+
     test('Esc 立即退出（回放不能暂停，Player.cs:1054-1060；按键立即触发，HoldForMenuButton.cs:277-285）', async ({ page }) => {
       await openWatch(page, FIXTURE, FRAMES)
       await page.keyboard.press('Escape')
@@ -298,10 +333,9 @@ test.describe('回放里 Esc', () => {
     test('Esc 短按不退出，按满才退出', async ({ page }) => {
       await openWatch(page, FIXTURE, FRAMES)
       await installHoldTimer(page)
-      await page.keyboard.down('Escape')
-      await expectProgressShown(page)
-      await page.keyboard.up('Escape')
+      await page.keyboard.press('Escape', { delay: 80 })
       await skipIfTapNotShort(page)
+      await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '短按时进度被画出来过' }).toBeGreaterThan(0)
       await page.waitForTimeout(900)
       await expect(page.getByTestId('gameplay')).toHaveCount(1)
       await page.keyboard.down('Escape')
@@ -357,10 +391,9 @@ test.describe('设置页', () => {
     await page.waitForTimeout(500)
     expect((await readHold(page)).interactive, '「始终显示」生效').toBe(true)
     await installHoldTimer(page)
-    await page.keyboard.down('Escape')
-    await expectProgressShown(page)
-    await page.keyboard.up('Escape')
+    await page.keyboard.press('Escape', { delay: 80 })
     await skipIfTapNotShort(page)
+    await expect.poll(async () => (await seenMax(page)).maxProgress, { message: '「必须按住」生效：进度被画出来过' }).toBeGreaterThan(0)
     await page.waitForTimeout(900)
     expect(await playState(page)).toBe('playing')
   })

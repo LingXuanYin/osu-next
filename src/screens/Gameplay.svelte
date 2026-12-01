@@ -1683,8 +1683,7 @@
   }
 
   function releaseHoldForMenu(key: PhysicalKey): void {
-    holdForMenu.keyUp(key, performance.now())
-    holdForMenuRef?.wake()
+    if (holdForMenu.keyUp(key, performance.now())) holdForMenuRef?.wake()
   }
 
   /** 51 R2 / P2-47：`pauseGameplay`（缺省鼠标中键，改键面板可改成键盘键）。命中并执行了返回 true（调用方吞掉这次按下）；

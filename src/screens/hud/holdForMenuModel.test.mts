@@ -84,14 +84,18 @@ test('确认动画（HoldForMenuButton.cs:209-224）：圆盖 100 ms 缩到 0，
   assert.equal(at(700).iconScale, 1)
 })
 
-test('右下元素组的抬高：Argon 默认布局被按键计数器的上沿（−66 − 45）抬 111 个单位（ArgonSkin.cs:239-241、ArgonKeyCounter.cs:88-89）；旧版 / 不显示的件不抬', () => {
-  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null }), 111)
-  assert.equal(bottomRightLiftUnits({ family: 'legacy', visible: true, placement: null }), 0)
-  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: false, placement: null }), 0)
+test('右下元素组的抬高：按键计数器显示时被它的上沿（−66 − 45）抬 111，隐藏时它自动尺寸为 0，只抬 66（ArgonSkin.cs:239-241、ArgonKeyCounter.cs:88-89、KeyCounterDisplay.cs:30-34、:70-80）', () => {
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: true }), 111)
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: false }), 66, '实况默认：计数器隐藏')
+})
+
+test('右下元素组的抬高：旧版布局、不在场的计数器不抬；皮肤 JSON 摆的位置与缩放也算；不在右下的件不参与', () => {
+  assert.equal(bottomRightLiftUnits({ family: 'legacy', visible: true, placement: null, shown: true }), 0)
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: false, placement: null, shown: true }), 0)
   const custom = { anchor: { x: 1 as const, y: 1 as const }, origin: { x: 1 as const, y: 1 as const }, position: { x: -10, y: -20 }, scale: { x: 1, y: 2 } }
-  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: custom }), 20 + 90, '皮肤 JSON 摆的位置、缩放也算')
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: custom, shown: true }), 20 + 90)
   const topLeft = { ...custom, anchor: { x: 0 as const, y: 0 as const } }
-  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: topLeft }), 0, '不在右下的件不参与')
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: topLeft, shown: true }), 0)
 })
 
 // ---- 控制器 ----
@@ -234,4 +238,13 @@ test('控制器：触发之后进度走「停 200 ms 再回落」，busy 到动�
   assert.equal(r.hold.busy(300), true)
   assert.equal(r.hold.view(1000).progress, 0)
   assert.equal(r.hold.busy(1000), false)
+})
+
+test('控制器：keyUp 只在松开的正是按着按钮的那个键时返回 true（调用方据此决定要不要叫醒帧循环）', () => {
+  const r = rig()
+  r.settings.requireHold = true
+  r.hold.keyDown('escape', 0)
+  assert.equal(r.hold.keyUp('keyz', 10), false, '别的键的松开不相干')
+  assert.equal(r.hold.keyUp('escape', 20), true)
+  assert.equal(r.hold.keyUp('escape', 30), false, '同一个键第二次松开不再匹配')
 })
