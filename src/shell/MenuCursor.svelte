@@ -114,7 +114,9 @@
     raf = requestAnimationFrame(frame)
 
     const read = (): MenuCursorReading => reading
-    ;(window as unknown as HookWindow).__owMenuCursor = read
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as HookWindow).__owMenuCursor = read
+    }
 
     return () => {
       cancelAnimationFrame(raf)
@@ -131,7 +133,7 @@
       window.removeEventListener('blur', onWindowBlur)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       const w = window as unknown as HookWindow
-      if (w.__owMenuCursor === read) delete w.__owMenuCursor
+      if (__OW_TEST_HOOKS__ && w.__owMenuCursor === read) delete w.__owMenuCursor
     }
   })
 </script>

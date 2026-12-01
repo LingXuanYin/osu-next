@@ -3,7 +3,7 @@
 import { injectableClock, injectableClockInjected } from '../injectableClock.ts'
 
 /** 交接与退场动画读取的当前时刻（ms）。注入的时钟优先，缺省 `performance.now()`。 */
-export const handoffNow: () => number = injectableClock('__owHandoffClock')
+export const handoffNow: () => number = __OW_TEST_HOOKS__ ? injectableClock('__owHandoffClock') : () => performance.now()
 
 /** 此刻有没有注入交接时钟（没有时，逐帧动画可以改用 rAF 的帧时刻，与绘制同一条时间轴）。 */
-export const handoffClockInjected = (): boolean => injectableClockInjected('__owHandoffClock')
+export const handoffClockInjected = (): boolean => __OW_TEST_HOOKS__ && injectableClockInjected('__owHandoffClock')

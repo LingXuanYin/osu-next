@@ -10,7 +10,7 @@
 import { injectableClock, injectableClockInjected } from '../injectableClock.ts'
 
 /** 此刻的毫秒数：注入了时钟就读它，否则读 `performance.now()`。 */
-export const loaderNow: () => number = injectableClock('__owLoaderClock')
+export const loaderNow: () => number = __OW_TEST_HOOKS__ ? injectableClock('__owLoaderClock') : () => performance.now()
 
 /** 测试注入了过渡屏时钟（手动 / 快进）。产品里恒为 false。 */
-export const loaderClockInjected: () => boolean = () => injectableClockInjected('__owLoaderClock')
+export const loaderClockInjected: () => boolean = () => __OW_TEST_HOOKS__ && injectableClockInjected('__owLoaderClock')

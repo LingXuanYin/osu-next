@@ -97,18 +97,20 @@
     const unsubVolume = volumeController.subscribe(() => (masterVolume = volumeController.volumeOf('master')))
     const unsubMaster = subscribeSetting(SETTINGS_SCHEMA.volumeMaster, () => (masterVolume = volumeController.volumeOf('master')))
     // 测试专用钩子（与 `__owPushTestNotification` 同一惯例：无条件暴露）。
-    ;(window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs = () => jukebox.currentStartMs()
-    ;(window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue = (n: number) => {
-      jukebox.setQueue(
-        Array.from({ length: n }, (_, i) => ({
-          id: `test-queue-${i}`,
-          title: t(ShellStrings.toolbarTestQueueTrack, { index: i }),
-          previewTime: 0,
-          lengthMs: 1000,
-          diffKey: `test-${i}.osu`,
-          load: () => Promise.reject(new Error('Entries made by __owJukeboxFillTestQueue cannot be played')),
-        })),
-      )
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs = () => jukebox.currentStartMs()
+      ;(window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue = (n: number) => {
+        jukebox.setQueue(
+          Array.from({ length: n }, (_, i) => ({
+            id: `test-queue-${i}`,
+            title: t(ShellStrings.toolbarTestQueueTrack, { index: i }),
+            previewTime: 0,
+            lengthMs: 1000,
+            diffKey: `test-${i}.osu`,
+            load: () => Promise.reject(new Error('Entries made by __owJukeboxFillTestQueue cannot be played')),
+          })),
+        )
+      }
     }
     // 38d：一次性吞掉右键关闭手势还欠的那次 `contextmenu`；两个监听器都在捕获阶段、组件销毁时才摘（浮层关掉之后它们仍要活着）。
     function handleOwedContextMenu(e: MouseEvent): void {
@@ -129,8 +131,10 @@
       unsubMaster()
       window.removeEventListener('contextmenu', handleOwedContextMenu, true)
       window.removeEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
-      delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
-      delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
+        delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
+      }
     }
   })
 

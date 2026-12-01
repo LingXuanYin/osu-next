@@ -1148,16 +1148,18 @@
         // 覆盖，不会累积成内存泄漏。只存跨浏览器上下文序列化安全的原始字段（`hitObject`/
         // `lastHitObject` 是 ruleset 内部状态的不透明循环引用，不需要也不应该带出这个钩子）。
         if (scoreState) {
-          ;(
-            window as unknown as {
-              __owLastHitEvents?: readonly { timeOffsetMs: number; gameplayRate: number; hasHitWindows: boolean; result: HitEvent['result'] }[]
-            }
-          ).__owLastHitEvents = scoreState.hitEvents.map((e) => ({
-            timeOffsetMs: e.timeOffsetMs,
-            gameplayRate: e.gameplayRate,
-            hasHitWindows: e.hasHitWindows,
-            result: e.result,
-          }))
+          if (__OW_TEST_HOOKS__) {
+            ;(
+              window as unknown as {
+                __owLastHitEvents?: readonly { timeOffsetMs: number; gameplayRate: number; hasHitWindows: boolean; result: HitEvent['result'] }[]
+              }
+            ).__owLastHitEvents = scoreState.hitEvents.map((e) => ({
+              timeOffsetMs: e.timeOffsetMs,
+              gameplayRate: e.gameplayRate,
+              hasHitWindows: e.hasHitWindows,
+              result: e.result,
+            }))
+          }
         }
         // 27-2：回放失败的「前往结算」也走这里；先停掉失败音效，离开游玩屏时不留声。
         stopReplayFailSound()
@@ -1394,8 +1396,10 @@
           // 门拦下了第二次按下，没有直接证据。这里记一次计数——只有真的走到这条早退分支（门真的
           // 生效并带 heldOnly 调用 `applyInput()`）才会自增，供 `__owInputBlockingGateBlockedCount`
           // 只读钩子读。
-          ;(window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount =
-            ((window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount ?? 0) + 1
+          if (__OW_TEST_HOOKS__) {
+            ;(window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount =
+              ((window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount ?? 0) + 1
+          }
           // 24c 号票：门拦的是"参与判定的按下"，不是按住状态本身（见上方大段注释的官方出处）——
           // AP 同时生效时用它当前驱动到的坐标，与下方 `if (autopilotState)` 分支同一理由
           // （"看起来对、一点就错"，见该分支注释）。
@@ -1429,8 +1433,10 @@
           // 挡玩家移动光标，此前没有任何端到端断言"拔掉它会红"。这里记一条日志：只要玩家的真实
           // `'move'` 事件走到了这一行（意味着上面那道早退没生效），就会在日志里留下 `'move'`；
           // 正常代码路径下 `press.kind` 到这里恒不为 `'move'`，日志里永远不会出现它。
-          ;(window as unknown as { __owApAppliedInputKinds?: string[] }).__owApAppliedInputKinds ??= []
-          ;(window as unknown as { __owApAppliedInputKinds: string[] }).__owApAppliedInputKinds.push((modelInput as OsuInputEvent).kind ?? press.kind)
+          if (__OW_TEST_HOOKS__) {
+            ;(window as unknown as { __owApAppliedInputKinds?: string[] }).__owApAppliedInputKinds ??= []
+            ;(window as unknown as { __owApAppliedInputKinds: string[] }).__owApAppliedInputKinds.push((modelInput as OsuInputEvent).kind ?? press.kind)
+          }
           ruleset!.applyInput(modelInput)
           return
         }
@@ -1807,7 +1813,9 @@
    *  首次起播与重开都会调用；没有写入口，产品代码不读它；卸载时由 `onMount` 的清理函数 `delete`，与其他 `__ow*` 钩子成对。
    *  `clock.play()` 之前没有这个属性（装配期读到 `undefined`），e2e 轮询到它是数字即可。 */
   function publishStartTimeMs(startTimeMs: number): void {
-    ;(window as unknown as { __owGameplayStartTimeMs?: number }).__owGameplayStartTimeMs = startTimeMs
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owGameplayStartTimeMs?: number }).__owGameplayStartTimeMs = startTimeMs
+    }
   }
 
   /** 这一局 mod 速率随谱面时刻的取值，即官方 `IApplicableToRate.ApplyToRate(time)` 的连乘：恒定与 WU / WD 按时刻取；AS 取初值
@@ -1891,12 +1899,14 @@
     // 本来就只有 `__owHitSoundLog` 存在时（下方 `onMount` 只在测试专用钩子已经预置好的情况下才
     // 初始化——见该处注释）才会被写,但上限本身与"是不是在测试"无关,防的是"测试自己忘记清空、
     // 跑很长的谱面把内存吃穿"这类问题。
-    const log = (
-      window as unknown as {
-        __owHitSoundLog?: Array<{ kind: 'judgement' | 'press' | 'oneshot'; sampleNames: string[]; position: number }>
-      }
-    ).__owHitSoundLog
-    if (log) {
+    const log = __OW_TEST_HOOKS__
+      ? (
+          window as unknown as {
+            __owHitSoundLog?: Array<{ kind: 'judgement' | 'press' | 'oneshot'; sampleNames: string[]; position: number }>
+          }
+        ).__owHitSoundLog
+      : undefined
+    if (__OW_TEST_HOOKS__ && log) {
       log.push({ kind: event.kind, sampleNames: event.samples.map((s) => s.name), position: event.position })
       if (log.length > HIT_SOUND_LOG_MAX_ENTRIES) log.splice(0, log.length - HIT_SOUND_LOG_MAX_ENTRIES)
     }
@@ -2529,209 +2539,211 @@
     // HUD 元素（也不应该为了测试新增一个），Playwright 端到端需要一个绝对断言点来验证"真实指针/
     // 键盘输入真的驱动了判定"，而不是只能看 `hud-score` 这种会被自动 miss 污染的间接信号
     // （见 `tests/gameplay-real-input.spec.ts` 头注释）。只读函数，不接受任何写入。
-    installHook('__owGameplayRuleset', () => ruleset)
-    // 24b 号票测试专用只读钩子：MU（Muted）压低的音乐增益没有对应的 HUD 读数——`clock.volume`
-    // 是 `AudioClock` 的私有增益状态，端到端要证明"音乐增益真的随连击变化"，只能从这里读，
-    // 不能从任何可听的信号推断（Playwright 不能听声音）。
-    installHook('__owGameplayClockVolume', () => clock?.volume ?? 1)
-    // 32d 2a 测试专用只读钩子（E3 连击色归一化）：返回 `currentSkin.getComboColour(index)`，只传一个序号（内置层与谱面层同号）。
-    // 渲染器取色走的也是 `getComboColour`，但经 `osuAccent.ts` 的 `accentOf` 传两个序号：`comboIndex` 给内置层、`comboIndexWithOffsets` 给谱面层（48g），
-    // 所以这里读到的是单序号的色，不是 Pixi 的 `tint` 字段本身。
-    // 没有写入口；卸载时由 `onMount` 的清理函数 `delete`，与其他 `__ow*` 钩子成对。
-    installHook('__owComboColourAt', (index: number) =>
-      currentSkin.getComboColour(index))
-    // 16e 测试专用只读钩子：加载页压暗层（背景之上那块黑，不透明度 = 1 − 亮度）此刻的不透明度；没有入场层（不经过渡屏）时为 null。端到端用它核对悬停预览撤掉了 0.8 的压暗。
-    installHook('__owEntryDimAlpha', () => entryLayers?.dimAlpha ?? null)
-    // 21b-1 测试专用只读钩子：实况失败音效的起播调用次数、停掉的次数，以及起播调用与失败演出开始的时刻（performance.now，毫秒）。
-    // 两个时刻在同一批效果里先后写入（`playFailSound` 先于 `startFailSequence`），端到端用它断言「音效不晚于频率补间」。
-    // 21b-1 b2（e3 补断言）：`lowpassHz` 是低通的终态读数，演出中按返回键时 `finishFailAudioNow` 瞬时落到 300。`clockPlaying` 是时钟是否还在播：
-    // 失败层露出时 `pauseClock` 停钟、停源，源节点事后读不到速率（`playbackRate` 为 null），所以不读速率。`clock.currentRate` 是基准速率、斜坡不改它，判不了终态。
-    // 卸载时**不摘**（所以不走 `installHook`）：21b-1 要在这一局卸载之后读它，证明「退出 / 重试时失败音被停掉」（计数闭包在旧一局上，下一局挂载时被新的覆盖）。
-    registerHook('__owLiveFailProbe', () => ({
-      soundStarts: liveFailSoundStarts,
-      soundStops: liveFailSoundStops,
-      soundCalledAtMs: liveFailSoundCalledAtMs,
-      sequenceStartedAtMs: liveFailSequenceStartedAtMs,
-      clockPlaying: clock ? (clock.isPlaying ? 1 : 0) : null,
-      lowpassHz: failLowpass?.frequency.value ?? null,
-    }))
-    // 27-2 测试专用只读钩子：回放失败指示器的视觉与音频状态（每帧 `syncReplayFail` 写入的那一份，不另算）。
-    installHook('__owReplayFailState', () => ({
-      visible: replayFailView?.visible ?? false,
-      textAlpha: replayFailView?.textAlpha ?? null,
-      scale: replayFailView?.scale ?? null,
-      trackFrequencyMultiplier: replayFailView?.trackFrequencyMultiplier ?? null,
-      lowpassHz: failLowpass?.frequency.value ?? null,
-      highpassHz: failHighpass?.frequency.value ?? null,
-      volume: clock?.volume ?? null,
-      soundInitiated: replayFailTrack.soundInitiated,
-      soundStarts: replayFailSoundStarts,
-      engagedFailTimeMs: replayFailTrack.engagedFailTimeMs,
-      failTimeMs: scoreState?.failTimeMs ?? null,
-    }))
-    // 47s 测试专用只读钩子：玩法根会不会被画（它与全部祖先都 `visible && renderable` 且 alpha > 0），以及它底下有多少子节点（CN 只是不画，物件与光标都还在）。没有场景时为 null。
-    installHook('__owPlayfieldRoot', () => {
-      if (!scene) return null
-      let drawn = true
-      for (let node: Container | null = scene.playfieldRoot; node; node = node.parent) {
-        if (!node.visible || !node.renderable || node.alpha <= 0) {
-          drawn = false
-          break
-        }
-      }
-      return { drawn, childCount: scene.playfieldRoot.children.length }
-    })
-    // 21e 测试专用只读钩子（画面一层）：读的是真实对象，不是公式的副本。`content` 读 Pixi 的 `contentRoot`（缩放、旋转（换成度）、tint、
-    // 遮罩、黑块、pivot、position、玩法根是否在内容层下面（`playfieldInContent`）；`backdropTint` 读 `backdrop.root.tint`；`hud` 与 `redFlash` 读 DOM 的计算样式。
-    // `startedAtMs` 与 `nowMs` 是同一个 `performance.now()` 时钟，断言用 `nowMs − startedAtMs` 得到 `e`。
-    installHook('__owFailStage', () => {
-      const c = scene?.contentRoot ?? null
-      // 玩法根是否挂在内容层底下（沿父节点走到头）：入场层只挂 `contentRoot` 时为 true；入场层改回分别挂三个子节点（拔线）时为 false。
-      let playfieldInContent = false
-      if (scene && c) {
-        for (let p = scene.playfieldRoot.parent; p; p = p.parent) {
-          if (p === c) {
-            playfieldInContent = true
+    if (__OW_TEST_HOOKS__) {
+      installHook('__owGameplayRuleset', () => ruleset)
+      // 24b 号票测试专用只读钩子：MU（Muted）压低的音乐增益没有对应的 HUD 读数——`clock.volume`
+      // 是 `AudioClock` 的私有增益状态，端到端要证明"音乐增益真的随连击变化"，只能从这里读，
+      // 不能从任何可听的信号推断（Playwright 不能听声音）。
+      installHook('__owGameplayClockVolume', () => clock?.volume ?? 1)
+      // 32d 2a 测试专用只读钩子（E3 连击色归一化）：返回 `currentSkin.getComboColour(index)`，只传一个序号（内置层与谱面层同号）。
+      // 渲染器取色走的也是 `getComboColour`，但经 `osuAccent.ts` 的 `accentOf` 传两个序号：`comboIndex` 给内置层、`comboIndexWithOffsets` 给谱面层（48g），
+      // 所以这里读到的是单序号的色，不是 Pixi 的 `tint` 字段本身。
+      // 没有写入口；卸载时由 `onMount` 的清理函数 `delete`，与其他 `__ow*` 钩子成对。
+      installHook('__owComboColourAt', (index: number) =>
+        currentSkin.getComboColour(index))
+      // 16e 测试专用只读钩子：加载页压暗层（背景之上那块黑，不透明度 = 1 − 亮度）此刻的不透明度；没有入场层（不经过渡屏）时为 null。端到端用它核对悬停预览撤掉了 0.8 的压暗。
+      installHook('__owEntryDimAlpha', () => entryLayers?.dimAlpha ?? null)
+      // 21b-1 测试专用只读钩子：实况失败音效的起播调用次数、停掉的次数，以及起播调用与失败演出开始的时刻（performance.now，毫秒）。
+      // 两个时刻在同一批效果里先后写入（`playFailSound` 先于 `startFailSequence`），端到端用它断言「音效不晚于频率补间」。
+      // 21b-1 b2（e3 补断言）：`lowpassHz` 是低通的终态读数，演出中按返回键时 `finishFailAudioNow` 瞬时落到 300。`clockPlaying` 是时钟是否还在播：
+      // 失败层露出时 `pauseClock` 停钟、停源，源节点事后读不到速率（`playbackRate` 为 null），所以不读速率。`clock.currentRate` 是基准速率、斜坡不改它，判不了终态。
+      // 卸载时**不摘**（所以不走 `installHook`）：21b-1 要在这一局卸载之后读它，证明「退出 / 重试时失败音被停掉」（计数闭包在旧一局上，下一局挂载时被新的覆盖）。
+      registerHook('__owLiveFailProbe', () => ({
+        soundStarts: liveFailSoundStarts,
+        soundStops: liveFailSoundStops,
+        soundCalledAtMs: liveFailSoundCalledAtMs,
+        sequenceStartedAtMs: liveFailSequenceStartedAtMs,
+        clockPlaying: clock ? (clock.isPlaying ? 1 : 0) : null,
+        lowpassHz: failLowpass?.frequency.value ?? null,
+      }))
+      // 27-2 测试专用只读钩子：回放失败指示器的视觉与音频状态（每帧 `syncReplayFail` 写入的那一份，不另算）。
+      installHook('__owReplayFailState', () => ({
+        visible: replayFailView?.visible ?? false,
+        textAlpha: replayFailView?.textAlpha ?? null,
+        scale: replayFailView?.scale ?? null,
+        trackFrequencyMultiplier: replayFailView?.trackFrequencyMultiplier ?? null,
+        lowpassHz: failLowpass?.frequency.value ?? null,
+        highpassHz: failHighpass?.frequency.value ?? null,
+        volume: clock?.volume ?? null,
+        soundInitiated: replayFailTrack.soundInitiated,
+        soundStarts: replayFailSoundStarts,
+        engagedFailTimeMs: replayFailTrack.engagedFailTimeMs,
+        failTimeMs: scoreState?.failTimeMs ?? null,
+      }))
+      // 47s 测试专用只读钩子：玩法根会不会被画（它与全部祖先都 `visible && renderable` 且 alpha > 0），以及它底下有多少子节点（CN 只是不画，物件与光标都还在）。没有场景时为 null。
+      installHook('__owPlayfieldRoot', () => {
+        if (!scene) return null
+        let drawn = true
+        for (let node: Container | null = scene.playfieldRoot; node; node = node.parent) {
+          if (!node.visible || !node.renderable || node.alpha <= 0) {
+            drawn = false
             break
           }
         }
-      }
-      const hudEl = document.querySelector<HTMLElement>('[data-testid="hud"]')
-      const flashEl = document.querySelector<HTMLElement>('[data-testid="fail-red-flash"]')
-      const hudCs = hudEl ? getComputedStyle(hudEl) : null
-      const flashCs = flashEl ? getComputedStyle(flashEl) : null
-      return {
-        startedAtMs: failVisualStartMs,
-        finished: failVisualTerminal,
-        nowMs: performance.now(),
-        content: c
-          ? {
-              scaleX: c.scale.x,
-              scaleY: c.scale.y,
-              rotationDeg: (c.rotation * 180) / Math.PI,
-              tint: c.tint,
-              hasMask: c.mask != null,
-              hasBlack: c.children.some((ch) => ch.label === 'fail-black'),
-              pivot: { x: c.pivot.x, y: c.pivot.y },
-              position: { x: c.position.x, y: c.position.y },
-              playfieldInContent,
+        return { drawn, childCount: scene.playfieldRoot.children.length }
+      })
+      // 21e 测试专用只读钩子（画面一层）：读的是真实对象，不是公式的副本。`content` 读 Pixi 的 `contentRoot`（缩放、旋转（换成度）、tint、
+      // 遮罩、黑块、pivot、position、玩法根是否在内容层下面（`playfieldInContent`）；`backdropTint` 读 `backdrop.root.tint`；`hud` 与 `redFlash` 读 DOM 的计算样式。
+      // `startedAtMs` 与 `nowMs` 是同一个 `performance.now()` 时钟，断言用 `nowMs − startedAtMs` 得到 `e`。
+      installHook('__owFailStage', () => {
+        const c = scene?.contentRoot ?? null
+        // 玩法根是否挂在内容层底下（沿父节点走到头）：入场层只挂 `contentRoot` 时为 true；入场层改回分别挂三个子节点（拔线）时为 false。
+        let playfieldInContent = false
+        if (scene && c) {
+          for (let p = scene.playfieldRoot.parent; p; p = p.parent) {
+            if (p === c) {
+              playfieldInContent = true
+              break
             }
-          : null,
-        backdropTint: scene?.backdrop.root.tint ?? null,
-        hud: hudCs ? { transform: hudCs.transform, filter: hudCs.filter } : null,
-        redFlash: flashEl && flashCs ? { present: true, opacity: flashCs.opacity, mixBlendMode: flashCs.mixBlendMode, backgroundColor: flashCs.backgroundColor } : { present: false },
-      }
-    })
-    // 21d-2 测试专用只读钩子：游戏时钟的谱面时刻，读的是渲染循环每帧写入的 `trackTimeMs`（不另调
-    // `clock.getCurrentTimeMs()`：那个调用有插值副作用）。失败演出的减速用它来断言。
-    installHook('__owGameplayTrackTimeMs', () => trackTimeMs)
-    // 27-2 测试专用只读钩子（低通 / 音轨频率的读数）：两个 AudioParam 在同一次调用里读，对应同一个渲染量子；时间基是 AudioContext 时刻。
-    installHook('__owReplayFailAudioProbe', () => ({
-      ctxTimeSec: audioManager.context.currentTime,
-      lowpassHz: failLowpass?.frequency.value ?? null,
-      highpassHz: failHighpass?.frequency.value ?? null,
-      playbackRate: (clock as unknown as { source?: { playbackRate: { value: number } } | null } | null)?.source?.playbackRate.value ?? null,
-      baseRate: clock?.currentRate ?? null,
-      lowpassStartHz: maxLowpassHz,
-    }))
-    // 27-2 测试专用：AudioContext（读 sampleRate，用于换算一个渲染量子）。
-    installHook('__owReplayFailAudioCtx', () => audioManager.context)
-    // 21d-2 / 27-2 测试专用只读钩子：当前谱面的掉血率（`HealthProcessor.drainRate`）。
-    installHook('__owGameplayDrainRate', () => {
-      const hp = (ruleset as unknown as { healthProcessor?: { drainRate?: number } } | null)?.healthProcessor
-      return typeof hp?.drainRate === 'number' ? hp.drainRate : null
-    })
-    // 24f 测试专用只读钩子：`advanceMutedMetronome` 用的是 `clock.outputLatencyMs`（构造/`play()`/确认过的 statechange 时
-    // 锁存的那份），不是 `AudioContext.outputLatency` 的实时读数（浏览器里实时读数会在 40~72ms 之间跳）。
-    // 停顿探针必须按产品真正用的这一份算「旧窗口接不住、新窗口接得住」的距离。
-    installHook('__owGameplayClockOutputLatencyMs', () => clock?.outputLatencyMs ?? null)
-    // 09b 测试专用只读钩子：这一局的 `AudioClock` 实际在用的偏移（真实时钟的状态，不是设置页的值）。`userOffsetMs` 是时钟的符号（= −设置值），
-    // `totalOffsetMs` 是读数里实际减去的真实毫秒（输出延迟 + 用户偏移）。没有写入口。
-    installHook('__owGameplayClockOffsets', () =>
-      clock ? { userOffsetMs: clock.userOffsetMs, outputLatencyMs: clock.outputLatencyMs, totalOffsetMs: clock.totalOffsetMs } : null)
-    // 24b 收尾票测试专用只读钩子：MU 的另外两条总线——`__owGameplayClockVolume` 只读了音乐轨，
-    // 打击音总线（`#hitSoundDimGain`）与节拍器总线（`#metronomeGain`）没有对应的 HUD 读数，
-    // 同一个理由（Playwright 不能听声音）：`getHitSoundDimGainTarget()`/`getMetronomeGainTarget()`
-    // 读的是 `SamplePlayer` 内部夹紧后的目标增益（真正调度进 `AudioParam` 之前的那份值）；
-    // `getMetronomeClickCount()` 读节拍器真正 `source.start()` 过的累计次数——三者都只在真实入口
-    // （`applyMutedVolumesForCombo()`/`advanceMutedMetronome()`）调用过对应方法之后才会变化。
-    installHook('__owHitSoundDimGainTarget', () => samplePlayer.getHitSoundDimGainTarget())
-    installHook('__owMetronomeGainTarget', () => samplePlayer.getMetronomeGainTarget())
-    installHook('__owMetronomeClickCount', () => samplePlayer.getMetronomeClickCount())
-    // 24bc 修复轮（核实方 m2）：`getHitSoundDimGainTarget`/`getMetronomeGainTarget` 只证明"算对了
-    // 目标值"，绕开总线直连 `effectGain` 也不会让它们变化——这两个钩子读真正把音源接上对应总线的
-    // 累计次数（`SamplePlayer.#connectHitSoundDimBus`/`#connectMetronomeBus` 是唯一入口），见该文件
-    // 头注释。
-    installHook('__owHitSoundBusConnectCount', () => samplePlayer.getHitSoundBusConnectCount())
-    installHook('__owMetronomeBusConnectCount', () => samplePlayer.getMetronomeBusConnectCount())
-    // 修复轮测试专用只读钩子：见 `storyboard/audio.ts` 里 `StoryboardSamplePlayer#triggeredCount`
-    // 头注释——核实方证伪 #2，e2e 此前没有任何断言碰过故事板采样真正送进播放器这条链路。
-    installHook('__owStoryboardSampleTriggerCount', () =>
-      storyboardSamplePlayer?.getTriggeredCount() ?? 0)
-    // 修复轮 2 测试专用只读钩子：见 `storyboard/audio.ts` 里 `#connectedCount` 头注释——核实方
-    // 证伪 #5，`__owStoryboardSampleTriggerCount` 只数"trigger() 被调用过几次"，跟解码是否成功、
-    // 是否真的 `connect()` 到 `audioManager.effectGain` 完全无关，`setArchive(null)` 接线拔线时
-    // 前者照样增长。这个钩子只在真的接上总线之后才动。
-    installHook('__owStoryboardSampleConnectCount', () =>
-      storyboardSamplePlayer?.getConnectedCount() ?? 0)
-    // 16c S4b 测试专用只读钩子：跳过前奏时「正在响的一次性故事板采样被停」要能量到——`getPlayingCount()` 是此刻 `source.start()` 之后、还没结束的采样数，
-    // `getStoppedCount()` 是累计被 `stopAll()` 真的停掉的个数（见 `storyboard/audio.ts`）。只有「跳过时有采样正在响」且被停，后者才增长；采样自己放完不算。
-    installHook('__owStoryboardSamplePlayingCount', () => storyboardSamplePlayer?.getPlayingCount() ?? 0)
-    installHook('__owStoryboardSampleStoppedCount', () => storyboardSamplePlayer?.getStoppedCount() ?? 0)
-    // 16c S4b 测试专用只读钩子：跳过按钮的读数（形状见 `SkipOverlay` 的 `snapshot()`，另加 `kind`、`clockTimeMs`（时钟此刻的读数，暂停中也是定格值）与 `playState`）。
-    // 没有跳过按钮实例（加载中、重开途中）时为 null；无写入口，要制造状态只能走真实事件（键盘、指针、Esc、`__owRequestSeek`）。
-    // `__owSkipCount` 是数值（不是函数），等价于 `snapshot().skipCount`，零 IO；没有实例时为 0。
-    installHook('__owSkipOverlay', () =>
-      skipOverlayRef ? { ...skipOverlayRef.snapshot(), kind: 'intro', clockTimeMs: clock?.getCurrentTimeMs() ?? null, playState } : null)
-    Object.defineProperty(window, '__owSkipCount', { configurable: true, enumerable: true, get: () => skipOverlayRef?.snapshot().skipCount ?? 0 })
-    // 37c 测试专用只读钩子：尾声跳过按钮的读数（形状同 `__owSkipOverlay`，`kind` 为 `'outro'`；没有挂出时为 null）。
-    installHook('__owSkipOutroOverlay', () =>
-      outroOverlayRef ? { ...outroOverlayRef.snapshot(), kind: 'outro', clockTimeMs: clock?.getCurrentTimeMs() ?? null, playState } : null)
-    // 修复轮 2 测试专用可调用钩子：直接触发真实的 `requestSeek()`，不经过任何界面与状态判断（实况局里也能用），
-    // 与 `__owSetKeyBindingOverrides` 同一先例（可调用而非只读）。界面上的 seek 入口只在观看时有（27 号票的 `requestWatchSeek`）；
-    // 实况局的 e2e 要跳到谱面某一刻，只能靠它。27-3d：挂着回放前跳时，钩子在返回前把 playfield 一次追完（预算 `Infinity`），
-    // 调用方照旧在返回后立即读到目标时刻的判定与失败状态；界面上的 seek 入口走帧循环的摊帧。
-    installHook('__owRequestSeek', (targetMs: number) => {
-      requestSeek(targetMs)
-      catchUpPlayfield(trackTimeMs, Number.POSITIVE_INFINITY)
-      if (ruleset) scoreState = ruleset.getScoreState()
-    })
-    // 27-3 测试专用只读钩子：观看控制面的状态。`clockRate` 是音轨速率的基准（mod × 用户倍速，`AudioClock.currentRate`），
-    // `modRate` 是判定口径（`ruleset.getGameplayRate()`）。`commands` 是最近执行过的命令与时刻（按住连发的间隔从这里量）。
-    // 27-3d：`trackTimeMs` / `playfieldTimeMs` 是音轨与 playfield 的谱面时刻，`catchUps` 是追帧中每一帧的读数（见 `catchUpLog`）。
-    installHook('__owWatchProbe', () => ({
-      userRate,
-      clockRate: clock?.currentRate ?? null,
-      modRate: ruleset?.getGameplayRate() ?? null,
-      stepFrameCount: stepFrameTimes.length,
-      overlayVisible: replayOverlayVisible,
-      commands: watchCommandLog.map((c) => ({ ...c })),
-      trackTimeMs,
-      playfieldTimeMs,
-      catchUps: catchUpLog.map((c) => ({ ...c })),
-    }))
-    // 36c 测试专用可调用钩子：触发与暂停菜单「退出」同一条 `onQuit` 路径。加载期（`playState === 'loading'`）界面上没有任何
-    // 退出入口（暂停菜单只在暂停态出现，Esc 在加载态是 no-op），但卸载发生在 `onMount` 的异步装配途中是真实存在的取消路径
-    // （`cancelled` 检查点），「加载中途离开不泄漏、不留纯黑帧」只能靠这个钩子在 e2e 里触发。与 `__owRequestSeek` 同一先例。
-    installHook('__owGameplayQuit', () => requestQuit())
-    // 24b 收尾票测试专用只读钩子：「孤儿 up 不被吞」这条行为的可观测效果——osu! 专用，读
-    // `OsuRuleset.isCursorDownAt(timeMs)`（`this.cursor.isDownAt` 的公开镜像）。不传 `timeMs` 时
-    // 用当前谱面时间。其他模式（`ruleset` 不是 `OsuRuleset`）调用会抛错，测试只在 osu! 谱面下用它。
-    installHook('__owOsuCursorIsDownAt', (timeMs?: number) =>
-      (ruleset as unknown as { isCursorDownAt: (t: number) => boolean }).isCursorDownAt(timeMs ?? clock?.getCurrentTimeMs() ?? 0))
-    // 28b 号票测试专用只读钩子：打击音真正播放靠 `AudioContext.decodeAudioData`/`AudioBufferSourceNode`
-    // ——真实浏览器里能听到声音，但 Playwright 断言不了"是否真的响了",只能断言"是否真的被触发"。
-    // `handleRulesetSound` 是唯一的转发点（见该函数文档），这里在真正转发给 `samplePlayer` 之前
-    // 顺手记一份日志,供端到端读（`tests/gameplay-hitsounds.spec.ts`）。只追加、不清空——同一局内
-    // 累积,`requestRestart()`/卸载时不清（同 `__owLastHitEvents` 先例：调用方自己按需要清）。
-    installHook('__owHitSoundLog', [])
-    // 25b 号票测试专用只读钩子的写入版本：验收条件 4（"改键生效"）需要在不依赖应用启动壳层
-    // 是否已经调用 `bindPersistence()`（那是"设置持久化桥接是否接进 App.svelte 启动流程"，
-    // 不是本票所有权，见最终报告）的前提下，验证 `InputCapture`/`attachModeSpecificInput`
-    // 是否真的**订阅并跟随** `rulesetKeyBindingOverrides` 的运行期变化——直接调用官方存取入口
-    // `setSetting()`（不是绕过它去写内部状态），与真实的"设置 UI 改一次绑定"效果完全等价。
-    installHook('__owSetKeyBindingOverrides', (overrides: RulesetKeyBindingOverrides) =>
-      setSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, overrides))
+          }
+        }
+        const hudEl = document.querySelector<HTMLElement>('[data-testid="hud"]')
+        const flashEl = document.querySelector<HTMLElement>('[data-testid="fail-red-flash"]')
+        const hudCs = hudEl ? getComputedStyle(hudEl) : null
+        const flashCs = flashEl ? getComputedStyle(flashEl) : null
+        return {
+          startedAtMs: failVisualStartMs,
+          finished: failVisualTerminal,
+          nowMs: performance.now(),
+          content: c
+            ? {
+                scaleX: c.scale.x,
+                scaleY: c.scale.y,
+                rotationDeg: (c.rotation * 180) / Math.PI,
+                tint: c.tint,
+                hasMask: c.mask != null,
+                hasBlack: c.children.some((ch) => ch.label === 'fail-black'),
+                pivot: { x: c.pivot.x, y: c.pivot.y },
+                position: { x: c.position.x, y: c.position.y },
+                playfieldInContent,
+              }
+            : null,
+          backdropTint: scene?.backdrop.root.tint ?? null,
+          hud: hudCs ? { transform: hudCs.transform, filter: hudCs.filter } : null,
+          redFlash: flashEl && flashCs ? { present: true, opacity: flashCs.opacity, mixBlendMode: flashCs.mixBlendMode, backgroundColor: flashCs.backgroundColor } : { present: false },
+        }
+      })
+      // 21d-2 测试专用只读钩子：游戏时钟的谱面时刻，读的是渲染循环每帧写入的 `trackTimeMs`（不另调
+      // `clock.getCurrentTimeMs()`：那个调用有插值副作用）。失败演出的减速用它来断言。
+      installHook('__owGameplayTrackTimeMs', () => trackTimeMs)
+      // 27-2 测试专用只读钩子（低通 / 音轨频率的读数）：两个 AudioParam 在同一次调用里读，对应同一个渲染量子；时间基是 AudioContext 时刻。
+      installHook('__owReplayFailAudioProbe', () => ({
+        ctxTimeSec: audioManager.context.currentTime,
+        lowpassHz: failLowpass?.frequency.value ?? null,
+        highpassHz: failHighpass?.frequency.value ?? null,
+        playbackRate: (clock as unknown as { source?: { playbackRate: { value: number } } | null } | null)?.source?.playbackRate.value ?? null,
+        baseRate: clock?.currentRate ?? null,
+        lowpassStartHz: maxLowpassHz,
+      }))
+      // 27-2 测试专用：AudioContext（读 sampleRate，用于换算一个渲染量子）。
+      installHook('__owReplayFailAudioCtx', () => audioManager.context)
+      // 21d-2 / 27-2 测试专用只读钩子：当前谱面的掉血率（`HealthProcessor.drainRate`）。
+      installHook('__owGameplayDrainRate', () => {
+        const hp = (ruleset as unknown as { healthProcessor?: { drainRate?: number } } | null)?.healthProcessor
+        return typeof hp?.drainRate === 'number' ? hp.drainRate : null
+      })
+      // 24f 测试专用只读钩子：`advanceMutedMetronome` 用的是 `clock.outputLatencyMs`（构造/`play()`/确认过的 statechange 时
+      // 锁存的那份），不是 `AudioContext.outputLatency` 的实时读数（浏览器里实时读数会在 40~72ms 之间跳）。
+      // 停顿探针必须按产品真正用的这一份算「旧窗口接不住、新窗口接得住」的距离。
+      installHook('__owGameplayClockOutputLatencyMs', () => clock?.outputLatencyMs ?? null)
+      // 09b 测试专用只读钩子：这一局的 `AudioClock` 实际在用的偏移（真实时钟的状态，不是设置页的值）。`userOffsetMs` 是时钟的符号（= −设置值），
+      // `totalOffsetMs` 是读数里实际减去的真实毫秒（输出延迟 + 用户偏移）。没有写入口。
+      installHook('__owGameplayClockOffsets', () =>
+        clock ? { userOffsetMs: clock.userOffsetMs, outputLatencyMs: clock.outputLatencyMs, totalOffsetMs: clock.totalOffsetMs } : null)
+      // 24b 收尾票测试专用只读钩子：MU 的另外两条总线——`__owGameplayClockVolume` 只读了音乐轨，
+      // 打击音总线（`#hitSoundDimGain`）与节拍器总线（`#metronomeGain`）没有对应的 HUD 读数，
+      // 同一个理由（Playwright 不能听声音）：`getHitSoundDimGainTarget()`/`getMetronomeGainTarget()`
+      // 读的是 `SamplePlayer` 内部夹紧后的目标增益（真正调度进 `AudioParam` 之前的那份值）；
+      // `getMetronomeClickCount()` 读节拍器真正 `source.start()` 过的累计次数——三者都只在真实入口
+      // （`applyMutedVolumesForCombo()`/`advanceMutedMetronome()`）调用过对应方法之后才会变化。
+      installHook('__owHitSoundDimGainTarget', () => samplePlayer.getHitSoundDimGainTarget())
+      installHook('__owMetronomeGainTarget', () => samplePlayer.getMetronomeGainTarget())
+      installHook('__owMetronomeClickCount', () => samplePlayer.getMetronomeClickCount())
+      // 24bc 修复轮（核实方 m2）：`getHitSoundDimGainTarget`/`getMetronomeGainTarget` 只证明"算对了
+      // 目标值"，绕开总线直连 `effectGain` 也不会让它们变化——这两个钩子读真正把音源接上对应总线的
+      // 累计次数（`SamplePlayer.#connectHitSoundDimBus`/`#connectMetronomeBus` 是唯一入口），见该文件
+      // 头注释。
+      installHook('__owHitSoundBusConnectCount', () => samplePlayer.getHitSoundBusConnectCount())
+      installHook('__owMetronomeBusConnectCount', () => samplePlayer.getMetronomeBusConnectCount())
+      // 修复轮测试专用只读钩子：见 `storyboard/audio.ts` 里 `StoryboardSamplePlayer#triggeredCount`
+      // 头注释——核实方证伪 #2，e2e 此前没有任何断言碰过故事板采样真正送进播放器这条链路。
+      installHook('__owStoryboardSampleTriggerCount', () =>
+        storyboardSamplePlayer?.getTriggeredCount() ?? 0)
+      // 修复轮 2 测试专用只读钩子：见 `storyboard/audio.ts` 里 `#connectedCount` 头注释——核实方
+      // 证伪 #5，`__owStoryboardSampleTriggerCount` 只数"trigger() 被调用过几次"，跟解码是否成功、
+      // 是否真的 `connect()` 到 `audioManager.effectGain` 完全无关，`setArchive(null)` 接线拔线时
+      // 前者照样增长。这个钩子只在真的接上总线之后才动。
+      installHook('__owStoryboardSampleConnectCount', () =>
+        storyboardSamplePlayer?.getConnectedCount() ?? 0)
+      // 16c S4b 测试专用只读钩子：跳过前奏时「正在响的一次性故事板采样被停」要能量到——`getPlayingCount()` 是此刻 `source.start()` 之后、还没结束的采样数，
+      // `getStoppedCount()` 是累计被 `stopAll()` 真的停掉的个数（见 `storyboard/audio.ts`）。只有「跳过时有采样正在响」且被停，后者才增长；采样自己放完不算。
+      installHook('__owStoryboardSamplePlayingCount', () => storyboardSamplePlayer?.getPlayingCount() ?? 0)
+      installHook('__owStoryboardSampleStoppedCount', () => storyboardSamplePlayer?.getStoppedCount() ?? 0)
+      // 16c S4b 测试专用只读钩子：跳过按钮的读数（形状见 `SkipOverlay` 的 `snapshot()`，另加 `kind`、`clockTimeMs`（时钟此刻的读数，暂停中也是定格值）与 `playState`）。
+      // 没有跳过按钮实例（加载中、重开途中）时为 null；无写入口，要制造状态只能走真实事件（键盘、指针、Esc、`__owRequestSeek`）。
+      // `__owSkipCount` 是数值（不是函数），等价于 `snapshot().skipCount`，零 IO；没有实例时为 0。
+      installHook('__owSkipOverlay', () =>
+        skipOverlayRef ? { ...skipOverlayRef.snapshot(), kind: 'intro', clockTimeMs: clock?.getCurrentTimeMs() ?? null, playState } : null)
+      Object.defineProperty(window, '__owSkipCount', { configurable: true, enumerable: true, get: () => skipOverlayRef?.snapshot().skipCount ?? 0 })
+      // 37c 测试专用只读钩子：尾声跳过按钮的读数（形状同 `__owSkipOverlay`，`kind` 为 `'outro'`；没有挂出时为 null）。
+      installHook('__owSkipOutroOverlay', () =>
+        outroOverlayRef ? { ...outroOverlayRef.snapshot(), kind: 'outro', clockTimeMs: clock?.getCurrentTimeMs() ?? null, playState } : null)
+      // 修复轮 2 测试专用可调用钩子：直接触发真实的 `requestSeek()`，不经过任何界面与状态判断（实况局里也能用），
+      // 与 `__owSetKeyBindingOverrides` 同一先例（可调用而非只读）。界面上的 seek 入口只在观看时有（27 号票的 `requestWatchSeek`）；
+      // 实况局的 e2e 要跳到谱面某一刻，只能靠它。27-3d：挂着回放前跳时，钩子在返回前把 playfield 一次追完（预算 `Infinity`），
+      // 调用方照旧在返回后立即读到目标时刻的判定与失败状态；界面上的 seek 入口走帧循环的摊帧。
+      installHook('__owRequestSeek', (targetMs: number) => {
+        requestSeek(targetMs)
+        catchUpPlayfield(trackTimeMs, Number.POSITIVE_INFINITY)
+        if (ruleset) scoreState = ruleset.getScoreState()
+      })
+      // 27-3 测试专用只读钩子：观看控制面的状态。`clockRate` 是音轨速率的基准（mod × 用户倍速，`AudioClock.currentRate`），
+      // `modRate` 是判定口径（`ruleset.getGameplayRate()`）。`commands` 是最近执行过的命令与时刻（按住连发的间隔从这里量）。
+      // 27-3d：`trackTimeMs` / `playfieldTimeMs` 是音轨与 playfield 的谱面时刻，`catchUps` 是追帧中每一帧的读数（见 `catchUpLog`）。
+      installHook('__owWatchProbe', () => ({
+        userRate,
+        clockRate: clock?.currentRate ?? null,
+        modRate: ruleset?.getGameplayRate() ?? null,
+        stepFrameCount: stepFrameTimes.length,
+        overlayVisible: replayOverlayVisible,
+        commands: watchCommandLog.map((c) => ({ ...c })),
+        trackTimeMs,
+        playfieldTimeMs,
+        catchUps: catchUpLog.map((c) => ({ ...c })),
+      }))
+      // 36c 测试专用可调用钩子：触发与暂停菜单「退出」同一条 `onQuit` 路径。加载期（`playState === 'loading'`）界面上没有任何
+      // 退出入口（暂停菜单只在暂停态出现，Esc 在加载态是 no-op），但卸载发生在 `onMount` 的异步装配途中是真实存在的取消路径
+      // （`cancelled` 检查点），「加载中途离开不泄漏、不留纯黑帧」只能靠这个钩子在 e2e 里触发。与 `__owRequestSeek` 同一先例。
+      installHook('__owGameplayQuit', () => requestQuit())
+      // 24b 收尾票测试专用只读钩子：「孤儿 up 不被吞」这条行为的可观测效果——osu! 专用，读
+      // `OsuRuleset.isCursorDownAt(timeMs)`（`this.cursor.isDownAt` 的公开镜像）。不传 `timeMs` 时
+      // 用当前谱面时间。其他模式（`ruleset` 不是 `OsuRuleset`）调用会抛错，测试只在 osu! 谱面下用它。
+      installHook('__owOsuCursorIsDownAt', (timeMs?: number) =>
+        (ruleset as unknown as { isCursorDownAt: (t: number) => boolean }).isCursorDownAt(timeMs ?? clock?.getCurrentTimeMs() ?? 0))
+      // 28b 号票测试专用只读钩子：打击音真正播放靠 `AudioContext.decodeAudioData`/`AudioBufferSourceNode`
+      // ——真实浏览器里能听到声音，但 Playwright 断言不了"是否真的响了",只能断言"是否真的被触发"。
+      // `handleRulesetSound` 是唯一的转发点（见该函数文档），这里在真正转发给 `samplePlayer` 之前
+      // 顺手记一份日志,供端到端读（`tests/gameplay-hitsounds.spec.ts`）。只追加、不清空——同一局内
+      // 累积,`requestRestart()`/卸载时不清（同 `__owLastHitEvents` 先例：调用方自己按需要清）。
+      installHook('__owHitSoundLog', [])
+      // 25b 号票测试专用只读钩子的写入版本：验收条件 4（"改键生效"）需要在不依赖应用启动壳层
+      // 是否已经调用 `bindPersistence()`（那是"设置持久化桥接是否接进 App.svelte 启动流程"，
+      // 不是本票所有权，见最终报告）的前提下，验证 `InputCapture`/`attachModeSpecificInput`
+      // 是否真的**订阅并跟随** `rulesetKeyBindingOverrides` 的运行期变化——直接调用官方存取入口
+      // `setSetting()`（不是绕过它去写内部状态），与真实的"设置 UI 改一次绑定"效果完全等价。
+      installHook('__owSetKeyBindingOverrides', (overrides: RulesetKeyBindingOverrides) =>
+        setSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, overrides))
+    }
 
     // 48u：游玩屏挂着时（含过渡屏阶段）改「谱面皮肤」「谱面颜色」即时作用于本局（官方 `BeatmapSkinProvidingContainer.cs:44-46` 一变就 `TriggerSourceChanged`，皮肤化元素重新取图取色）。
     // 这是两段式换层（`currentSkin.ts` 的 `SkinSwapParticipant`）里游玩屏这一方，排在纹理桥之后提交：
@@ -2830,7 +2842,9 @@
           entryLayers = new PlayerEntryLayers(app.app.stage, sceneNow, initialWidth, initialHeight, brightnessAt(loaderBrightness, loaderNow()))
           entryHud = { scale: 0.7, alpha: 0 }
         }
-        sceneNow.installHooks(() => performance.now())
+        if (__OW_TEST_HOOKS__) {
+          sceneNow.installHooks(() => performance.now())
+        }
         sceneNow.setProductVisual(computeVisualTargets(), performance.now(), { snap: true })
         // 349：背景图解码后排进上传队列，上传之后才挂上去；起播前等它落定（下面的 `Promise.all`）。
         // 背景失败不挡起播：记一条错误，装配照常进行，画面留渐变兜底。
@@ -3072,7 +3086,9 @@
         clock.play(startTimeMs, primeGameplayRate(startTimeMs))
         playfieldTimeMs = startTimeMs
         clockGeneration += 1
-        publishStartTimeMs(startTimeMs)
+        if (__OW_TEST_HOOKS__) {
+          publishStartTimeMs(startTimeMs)
+        }
         startStoryboardAudioCursor(storyboardAudioCursor, startTimeMs)
         beginSkipRun(startTimeMs)
         // 16d：快速重开自动跳过前奏（官方 `Player.StartGameplay` 里的 `SkipWhenReady()`，`Player.cs:1176-1177`）：排队，第一次尝试在 200 ms 后。
@@ -3270,9 +3286,11 @@
       unsubscribeHitSoundSettings()
       for (const off of offHooks) off()
       offHooks.length = 0
-      delete (window as unknown as { __owSkipCount?: number }).__owSkipCount
-      delete (window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount
-      delete (window as unknown as { __owGameplayStartTimeMs?: number }).__owGameplayStartTimeMs
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owSkipCount?: number }).__owSkipCount
+        delete (window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount
+        delete (window as unknown as { __owGameplayStartTimeMs?: number }).__owGameplayStartTimeMs
+      }
       clockIsPlaying = false
       stopReplayFailSound()
       stopLiveFailSound()

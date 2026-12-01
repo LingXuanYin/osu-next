@@ -7,4 +7,4 @@
 import { injectableClock } from '../injectableClock.ts'
 
 /** 此刻的毫秒数：注入了时钟就读它，否则读 `performance.now()`。 */
-export const resultsNow: () => number = injectableClock('__owResultsClock')
+export const resultsNow: () => number = __OW_TEST_HOOKS__ ? injectableClock('__owResultsClock') : () => performance.now()

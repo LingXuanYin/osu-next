@@ -166,7 +166,7 @@
   }
 
   onMount(() => {
-    if (!hookName) return
+    if (!__OW_TEST_HOOKS__ || !hookName) return
     return registerHook(hookName, snapshot)
   })
 

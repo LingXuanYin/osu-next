@@ -55,22 +55,26 @@
     if (jukeboxWasPlaying) jukebox.pause()
     // 测试专用只读钩子：向导此刻的状态（阶段、已计入次数、时钟读数与时钟的用户偏移、拍表、敲击读数、开始时的偏移、给出的结果）。没有写入口；
     // 敲击要走真实的键盘或指针事件。
-    ;(window as unknown as { __owOffsetWizard?: () => unknown }).__owOffsetWizard = () => ({
-      phase,
-      startOffsetMs,
-      validTapCount: run.validTapCount,
-      readingMs: clock ? clock.getCurrentTimeMs() : null,
-      clockUserOffsetMs: clock ? clock.userOffsetMs : null,
-      beatTimesMs: track?.beatTimesMs ?? null,
-      tapTimesMs: [...tapTimesMs],
-      result: run.phase === 'done' ? { suggestedOffsetMs: run.suggestedOffsetMs, medianErrorMs: run.medianErrorMs, errorsMs: [...run.errorsMs] } : null,
-    })
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owOffsetWizard?: () => unknown }).__owOffsetWizard = () => ({
+        phase,
+        startOffsetMs,
+        validTapCount: run.validTapCount,
+        readingMs: clock ? clock.getCurrentTimeMs() : null,
+        clockUserOffsetMs: clock ? clock.userOffsetMs : null,
+        beatTimesMs: track?.beatTimesMs ?? null,
+        tapTimesMs: [...tapTimesMs],
+        result: run.phase === 'done' ? { suggestedOffsetMs: run.suggestedOffsetMs, medianErrorMs: run.medianErrorMs, errorsMs: [...run.errorsMs] } : null,
+      })
+    }
     window.addEventListener('keydown', onKeydown, true)
     return () => {
       window.removeEventListener('keydown', onKeydown, true)
       cancelAnimationFrame(rafHandle)
       stopClock()
-      delete (window as unknown as { __owOffsetWizard?: () => unknown }).__owOffsetWizard
+      if (__OW_TEST_HOOKS__) {
+        delete (window as unknown as { __owOffsetWizard?: () => unknown }).__owOffsetWizard
+      }
       if (jukeboxWasPlaying) jukebox.resume()
     }
   })
