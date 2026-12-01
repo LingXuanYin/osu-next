@@ -198,7 +198,7 @@ test('Argon 光标内环：同一 56 单位画布，白环边宽 2 px = 4 单位
   assert.match(svg, /<circle cx="28" cy="28" r="26" fill="none" stroke="hsl\(0, 0%, 100%\)" stroke-width="4" stroke-opacity="0\.8"\/>/)
 })
 
-test('Argon 光标中心点与光晕：中心点直径 28 × 0.2 = 5.6 px（4 单位/px：r = 11.2），白、不 tint；光晕 46 px 画布（半径 = 2.8 + 20 = 22.8 取整 23）径向渐变，无彩色、可 tint', () => {
+test('Argon 光标中心点与光晕：中心点直径 28 × 0.2 = 5.6 px（4 单位/px：r = 11.2），白、不 tint；光晕 14 px 画布（4 单位/px = 56 单位；半径 = 2.8 + 20 × 0.2 = 6.8，直径 13.6 取整 14）径向渐变，无彩色、可 tint', () => {
   const dot = TEXTURE_CATALOGUE['argon-cursor-dot']
   assert.ok(dot, '总表里应有 argon-cursor-dot')
   assert.equal(dot.tintable, false)
@@ -207,12 +207,16 @@ test('Argon 光标中心点与光晕：中心点直径 28 × 0.2 = 5.6 px（4 �
   assert.ok(glow, '总表里应有 argon-cursor-glow')
   assert.equal(glow.tintable, true)
   const svg = decode('argon-cursor-glow')
-  assert.match(svg, /viewBox="0 0 46 46"/)
+  assert.match(svg, /viewBox="0 0 56 56"/)
   assert.match(svg, /<radialGradient /)
-  // 官方光晕色 (171, 255, 255, 100)：alpha = 100/255 = 0.39；半径 20 以外为 0。最里一档 alpha 0.39，最外一档 0。
-  const opacities = [...svg.matchAll(/stop-opacity="([\d.]+)"/g)].map((m) => Number(m[1]))
-  assert.ok(Math.abs(opacities[0]! - 0.39) < 0.005, `光晕最内档 alpha ${opacities[0]}`)
-  assert.equal(opacities[opacities.length - 1], 0)
+  // 官方光晕色 (171, 255, 255, 100)：alpha = 100/255 = 0.39。`EdgeEffect.Radius = 20` 是局部单位，光点 `Scale = 0.2`（`ArgonCursor.cs:68-75`），
+  // 屏幕上只伸出 20 × 0.2 = 4 px：光点半径 2.8 以内保持 0.39（渐变偏移 2.8 × 4 / 28 = 0.4），到 (2.8 + 4) × 4 / 28 = 0.9714 处衰减到 0。手算，不从实现反推。
+  const stops = [...svg.matchAll(/<stop offset="([\d.]+)"[^>]*stop-opacity="([\d.]+)"/g)].map((m) => ({ offset: Number(m[1]), opacity: Number(m[2]) }))
+  assert.ok(Math.abs(stops[0]!.opacity - 0.39) < 0.005, `光晕最内档 alpha ${stops[0]!.opacity}`)
+  const atDotEdge = stops.find((st) => Math.abs(st.offset - 0.4) < 1e-4)
+  assert.ok(atDotEdge && Math.abs(atDotEdge.opacity - 0.39) < 0.005, '光点边缘（偏移 0.4）仍是 0.39')
+  const reach = stops.find((st) => Math.abs(st.offset - 0.9714) < 1e-4)
+  assert.ok(reach && reach.opacity === 0, '光晕伸到 0.9714（6.8 px）处衰减到 0')
 })
 
 test('Argon 光标涟漪的环：RingPiece(3)，直径 128（OBJECT_DIMENSIONS）、边宽 3、白（CursorRippleVisualiser.cs:102-105）；拖尾图在总表里', () => {

@@ -22,6 +22,8 @@
   const ARROW_PATH = menuCursorPath()
   /** 圆头描边的线宽（= 2 × 圆角半径）：同色描边把每个拐角磨圆。 */
   const ARROW_JOIN_WIDTH = MENU_CURSOR_JOIN_RADIUS * 2
+  /** 深色描边比白色箭头多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 40 px 盒子里的 1 px。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
+  const ARROW_EDGE_WIDTH = ARROW_JOIN_WIDTH + 5
 
   /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角。 */
   const BASE_SIZE_PX = 40
@@ -98,6 +100,8 @@
       if (sizePx !== writtenSize) {
         bodyEl.style.width = `${sizePx}px`
         bodyEl.style.height = `${sizePx}px`
+        // 阴影与模糊的尺寸（CSS 长度）跟着光标大小走：`--mc-k` = 当前边长 / 基准边长（设置 `menuCursorSize`，0.5–2）。
+        bodyEl.style.setProperty('--mc-k', String(sizePx / BASE_SIZE_PX))
         writtenSize = sizePx
       }
       const alpha = f.hasPointer ? f.pose.alpha : 0
@@ -151,7 +155,8 @@
       <!-- 同一个箭头画两遍：下面是本体，上面是加色叠层（官方 `menu-cursor` 与 `menu-cursor-additive`，`MenuCursorContainer.cs:268-278`）。
            坐标单位是盒子边长的 1/100；几何见 `menuCursorShape.ts`。 -->
       <svg class="arrow-body" viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
-        <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
+        <path class="arrow-edge" d={ARROW_PATH} stroke-width={ARROW_EDGE_WIDTH} />
+        <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
       </svg>
       <div class="additive" data-testid="menu-cursor-additive" bind:this={additiveEl}>
         <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
@@ -184,6 +189,7 @@
 
   .menu-cursor-body {
     position: relative;
+    --mc-k: 1;
     width: 40px;
     height: 40px;
   }
@@ -198,12 +204,19 @@
     display: block;
   }
 
-  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。没有硬描边：深浅背景上靠一圈很淡的深色边加柔和投影分得开。 */
+  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 1 px、rgba(0,0,0,.6) 的深色边，浅色背景（白面板、浅色 toast、选歌卡片的白边）上也分得出；
+     再加柔和的投影。投影的尺寸乘 `--mc-k`（光标大小设置的倍数），深色边画在 SVG 里自己会缩放。 */
   .arrow-body {
-    filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.55)) drop-shadow(0 1.5px 2.5px rgba(0, 0, 0, 0.35));
+    filter: drop-shadow(0 calc(1.5px * var(--mc-k)) calc(2.5px * var(--mc-k)) rgba(0, 0, 0, 0.35));
   }
 
-  .arrow-body path {
+  .arrow-edge {
+    fill: rgba(0, 0, 0, 0.6);
+    stroke: rgba(0, 0, 0, 0.6);
+    stroke-linejoin: round;
+  }
+
+  .arrow-fill {
     fill: #fff;
     stroke: #fff;
     stroke-linejoin: round;
@@ -215,7 +228,7 @@
     inset: 0;
     opacity: 0;
     mix-blend-mode: plus-lighter;
-    filter: blur(2.2px);
+    filter: blur(calc(2.2px * var(--mc-k)));
   }
 
   .additive path {

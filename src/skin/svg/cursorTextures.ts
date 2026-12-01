@@ -14,8 +14,8 @@ import { NEUTRAL_WHITE } from '../colours.ts'
 export const CURSOR_RING_SIZE_OSU = 28
 /** 中心点的显示尺寸（osu px）：直径 28 × 0.2 = 5.6（`ArgonCursor.cs:68`），画布留 0.2 px 的边，取 6。 */
 export const CURSOR_DOT_SIZE_OSU = 6
-/** 光晕的显示尺寸（osu px）：中心点半径 2.8 + 光晕半径 20（`ArgonCursor.cs:70-75`）= 22.8，取整 23，直径 46。 */
-export const CURSOR_GLOW_SIZE_OSU = 46
+/** 光晕的显示尺寸（osu px）：中心点半径 2.8 + 光晕在屏幕上伸出的 20 × 0.2 = 4（见 `argonCursorGlow`）= 6.8，直径 13.6，取整 14。 */
+export const CURSOR_GLOW_SIZE_OSU = 14
 /** 拖尾图的显示宽度（官方 `Texture.DisplayWidth`，`CursorTrail.cs:201`；本仓取 SVG 的逻辑尺寸 48）。拖尾的间距与片宽都以它为基准。 */
 export const CURSOR_TRAIL_DISPLAY_WIDTH = 48
 /** 涟漪环的显示尺寸（osu px）：`OsuHitObject.OBJECT_DIMENSIONS` = 128（`CursorRippleVisualiser.cs:104`）。 */
@@ -54,13 +54,17 @@ export function argonCursorDot(): string {
   return svgDataUri(size, size, circle(c, c, 2.8 * 4, { fill: NEUTRAL_WHITE }))
 }
 
-/** 光晕（`ArgonCursor.cs:70-75`：`EdgeEffectType.Glow`，半径 20，颜色 (171,255,255,100)，alpha 100/255 = 0.39）。中心点半径 2.8 以内保持 0.39，往外 20 px 平方衰减到 0；
- *  官方的青白色取本站主题色，这里画无彩色，渲染层乘 `--accent-text`。1 单位/px。 */
+/** 光晕（`ArgonCursor.cs:70-75`：`EdgeEffectType.Glow`，`Radius = 20`，颜色 (171,255,255,100)，alpha 100/255 = 0.39）。
+ *  半径 20 是**局部**单位：光点是 `Scale = 0.2` 的 `Circle`（`:68`），边缘效果在它自己的遮罩空间里算 —— `effectRect = MaskingRect.Inflate(Radius)`，再乘 `DrawInfo.Matrix` 画到屏幕
+ *  （`CompositeDrawable.DrawNode.cs:123-125`，边缘效果的 `BlendRange` 也取 `Radius`，`:134`）。DrawInfo 里带着 0.2 的缩放，所以光晕在屏幕上只伸出 20 × 0.2 = 4 px，
+ *  整个光点连光晕半径 2.8 + 4 = 6.8、直径 13.6。（旧版把 20 当成屏幕单位，画成 46 px 的大光斑，大了约 3.4 倍。）
+ *  形状：中心点半径 2.8 以内保持 0.39，往外 4 px 平方衰减到 0（`AlphaExponent = 2`，`:135`）。官方的青白色取本站主题色，这里画无彩色，渲染层乘 `--accent-text`。4 单位/px。 */
 export function argonCursorGlow(): string {
-  const size = CURSOR_GLOW_SIZE_OSU
+  const unitsPerPx = 4
+  const size = CURSOR_GLOW_SIZE_OSU * unitsPerPx
   const c = size / 2
-  const innerR = 2.8
-  const glowR = 20
+  const innerR = 2.8 * unitsPerPx
+  const glowR = 20 * 0.2 * unitsPerPx
   const peak = 100 / 255
   const stops: Array<{ offset: number; colour: string; opacity: number }> = [{ offset: 0, colour: NEUTRAL_WHITE, opacity: Number(peak.toFixed(2)) }]
   for (let i = 0; i <= 8; i++) {

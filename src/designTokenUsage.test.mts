@@ -293,6 +293,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     how: '22j：弹层按钮自己的 CSS 规则（`--mp-colour` 是按钮的底色）',
     names: ['--mp-colour'],
   },
+  {
+    declaredIn: 'src/shell/MenuCursor.svelte',
+    how: 'i24：菜单光标的阴影与模糊尺寸要跟着「菜单光标大小」设置（0.5–2）缩放；`--mc-k` = 当前盒子边长 / 基准边长，缺省值写在 `.menu-cursor-body` 的 CSS 规则里，帧循环里用 `setProperty` 随尺寸写出',
+    names: ['--mc-k'],
+  },
 ]
 
 // ---------------------------------------------------------------------------------------------
