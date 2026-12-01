@@ -1240,12 +1240,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     padding: 0 calc(var(--u) * 5);
   }
 
+  /* 51 根柱子等分整行，没有间隙（官方 `GridContainer` 的 `Content = new[] { barDrawables }`，`:142-145`，不设 `ColumnDimensions` 与间距）。 */
   .histogram-bars {
     display: flex;
     flex: 1;
     min-height: 0;
     align-items: flex-end;
-    gap: 1px;
   }
 
   /* 轴：每个标签以自己的正中为锚点，落在轴宽的 (0.5 ± 位置 / 2) 处（`:186-201`）；13 号半粗（`:160`），alpha 由脚本给。 */
