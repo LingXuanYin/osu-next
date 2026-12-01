@@ -50,7 +50,7 @@ npm run dev        # Start Vite dev server at http://localhost:5173
 Run the full check chain before submitting any pull request:
 
 ```bash
-npm run check      # Style blocks, tracker, svelte-check, floating promises, tsc (node/tests/unit), unit tests & tool tests
+npm run check      # Style blocks, svelte-check, floating promises, tsc (node/tests/unit), unit tests & tool tests
 npm run build      # Standard production build → dist/
 npm run build:pages && node tools/check-pages-dist.mjs   # Verify GitHub Pages static bundle
 ```
@@ -60,6 +60,25 @@ For browser end-to-end tests (Playwright) and isolated screenshot runs, see [`to
 ### Optional: Reference Trees
 
 If you are working on parity fixes against upstream `ppy/osu`, you can fetch the pinned read-only reference trees (`ppy/osu` and `ppy/osu-framework`, both MIT) using `tools/ref/fetch-ref-trees.sh`. When citing upstream behavior in issues, comments, or PRs, please reference the exact file and line (e.g., `osu.Game/Screens/Select/SongSelect.cs:768-793`).
+
+---
+
+## Branches
+
+The repository has three kinds of long-lived branch and one kind of short-lived branch:
+
+| Branch | Purpose | Who writes to it |
+| --- | --- | --- |
+| `master` | The only development line. Always buildable and releasable. | Squash-merged pull requests only; never force-pushed. |
+| `gh-pages` | Built static site for GitHub Pages. Build output only, no sources. | The release process, when a release is made. |
+| `archive/pre-cleanup-2026-12` | Read-only (locked) archive of the project's history documents before 2026-12-01: the old local tickets, spec, design drafts, lane reports, audits and hand-offs under `.scratch/`, and the old `docs/SPEC.md`. | Nobody. |
+| `fix/…`, `feat/…`, `perf/…`, `docs/…`, `test/…` | One piece of work, named `<type>/<issue>-<short-name>` (e.g. `fix/30-watch-banner-clip`). Branch from the latest `master`. | You. Deleted after merge. |
+
+Releases of the live site are not tied to merges: the site is rebuilt from `master` only when the maintainer decides to publish.
+
+### Historical ticket numbers
+
+Code comments often cite numbers like `332`, `46b` or `D28`. These are tickets and debt entries from before the move to GitHub Issues; their text is on the archive branch under [`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/suwebo/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues). New work references GitHub issues (`#30`).
 
 ---
 
@@ -74,11 +93,11 @@ If you are working on parity fixes against upstream `ppy/osu`, you can fetch the
 
 ## Pull Request Guidelines
 
-1. Fork the repository and create a focused branch from `master`.
+1. Fork the repository and create a focused branch from `master`, named as in [Branches](#branches).
 2. Keep changes scoped to a single bug fix, parity improvement, or feature.
 3. Add or update unit tests (`src/**/*.test.mts`) for logic, parsing, scoring, difficulty, or mod changes.
 4. Run `npm run check` and `npm run build` locally and confirm everything passes with zero warnings.
-5. Fill out the pull request template checklist, including license and asset compliance checks.
+5. Fill out the pull request template checklist, including license and asset compliance checks, and link the issue (`Fixes #<n>`).
 6. Be respectful and constructive in reviews — all participants follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
@@ -87,5 +106,7 @@ If you are working on parity fixes against upstream `ppy/osu`, you can fetch the
 
 - [`docs/ALGORITHMS.md`](docs/ALGORITHMS.md) — Ruleset, difficulty, scoring, and timing algorithm notes
 - [`docs/FORMATS.md`](docs/FORMATS.md) — `.osu`, `.osz`, `.osb`, `.osr`, and `.osk` format reference
+- [`docs/asset-rules.md`](docs/asset-rules.md) — Asset, colour and visual-verification rules (Chinese)
+- [`PRODUCT.md`](PRODUCT.md) — Product positioning and principles (Chinese)
 - [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — Upstream attributions and bundled dependency licenses
 - [`CLAUDE.md`](CLAUDE.md) — Detailed engineering conventions and project architecture notes

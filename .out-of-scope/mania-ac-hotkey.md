@@ -10,4 +10,4 @@ mania 模式的 Mods 浮层里，Accuracy Challenge（AC）没有键盘热键。
 
 ## Prior requests
 
-- `.scratch/rebuild/issues/49j-mania-ac-hotkey.md`（2026-11-14 分诊拒绝）
+- [`.scratch/rebuild/issues/49j-mania-ac-hotkey.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/issues/49j-mania-ac-hotkey.md)（2026-11-14 分诊拒绝）

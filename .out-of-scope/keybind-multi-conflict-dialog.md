@@ -10,4 +10,4 @@
 
 ## Prior requests
 
-- `.scratch/rebuild/issues/50c-keybind-multislot-conflict.md`（2026-11-14 分诊拒绝）
+- [`.scratch/rebuild/issues/50c-keybind-multislot-conflict.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/issues/50c-keybind-multislot-conflict.md)（2026-11-14 分诊拒绝）

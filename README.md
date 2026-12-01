@@ -183,7 +183,7 @@ Additional technical references:
 
 Contributions, bug reports, and parity discrepancy reports are welcome! Please read:
 
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, parity workflow, and hard asset/license boundaries
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, parity workflow, hard asset/license boundaries, and the [branch model](CONTRIBUTING.md#branches)
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Community standards
 - [`SECURITY.md`](SECURITY.md) — Security model and vulnerability reporting
 

@@ -41,7 +41,7 @@ _tmp_*
 *.tmp.spec.ts
 
 # Real community .osz files used for manual import/seek checks — copyrighted, never to be
-# committed (see docs/SPEC.md §0 asset boundary).
+# committed (see docs/asset-rules.md).
 test_map/
 
 # Editor directories and files
@@ -74,3 +74,6 @@ shots/*/
 # Claude Code 的本机设置与 worktree 目录（共享的 .claude/settings.json 与 skills 入库）
 .claude/settings.local.json
 .claude/worktrees/
+
+# 2026-12-01 起工单只用 GitHub Issues；历史 .scratch/ 在只读分支 archive/pre-cleanup-2026-12，不在这里重建。
+.scratch/

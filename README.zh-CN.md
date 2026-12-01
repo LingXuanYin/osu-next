@@ -183,7 +183,7 @@ src/
 
 欢迎提交 Issue、Parity 差异报告与 Pull Request！动手前请阅读：
 
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) —— 开发环境、Parity 协作流程与硬性版权/许可证边界
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) —— 开发环境、Parity 协作流程、硬性版权/许可证边界与[分支约定](CONTRIBUTING.md#branches)
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) —— 社区行为准则
 - [`SECURITY.md`](SECURITY.md) —— 安全模型与漏洞私密报告方式
 

@@ -33,7 +33,7 @@
     "build": "vite build",
     "build:pages": "vite build --mode pages",
     "preview": "vite preview",
-    "check": "node tools/check-style-blocks.mjs && node tools/check-tracker.mjs && svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && node tools/check-floating-promises.mjs --fixtures && node tools/check-floating-promises.mjs && tsc -p tsconfig.node.json && tsc -p tsconfig.tests.json && tsc -p tsconfig.unit.json && npm run test:unit && npm run test:tools",
+    "check": "node tools/check-style-blocks.mjs && svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && node tools/check-floating-promises.mjs --fixtures && node tools/check-floating-promises.mjs && tsc -p tsconfig.node.json && tsc -p tsconfig.tests.json && tsc -p tsconfig.unit.json && npm run test:unit && npm run test:tools",
     "check:style": "node tools/check-style-blocks.mjs",
     "test:smoke": "vite build && playwright test",
     "test:tools": "node --test tools/local/gpu-adapter.test.mjs",

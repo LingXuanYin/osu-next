@@ -16,7 +16,7 @@ web
 
 把 osu!lazer（ppy/osu，MIT）的代码逻辑与算法移植到浏览器，做成一个可直接静态托管的纯前端站点；四个模式（osu!standard / taiko / catch / mania）全覆盖。成功 = 三层 parity 都成立，产物是可以直接静态托管的静态站。
 
-来源：`CLAUDE.md`「项目定位」；`docs/SPEC.md` §0（按 `CLAUDE.md`「文档的时效」，§0 只有素材边界与色值那两条仍有效）。
+来源：`CLAUDE.md`「项目定位」；`docs/asset-rules.md`（旧 `docs/SPEC.md` §0 里仍然有效的规则）。
 
 ## Positioning
 
@@ -29,11 +29,11 @@ web
 ## Operating Context
 
 - **交付形态**：`vite build` 的静态产物，可直接静态托管；无后端、无账号、无联机。
-- **验证环境**：本机 Windows 11 + RTX 4060 Laptop，headless Chromium 走 D3D11 硬件渲染；UI/动效改动必须走「改 → 截图 → 亲眼看 PNG → 再改」，最少三轮。
+- **验证环境**：在本地跑单测、构建与 Playwright（headless Chromium）；UI/动效改动必须走「改 → 截图 → 亲眼看 PNG → 再改」，最少三轮。
 - **对照方法**：任何一处观感或行为与官方的差异，都以官方 `file:line` 为依据讨论，不用「感觉更像」。
-- **工单体系**：票在 `.scratch/rebuild/`（索引 `README.md`），欠账在 `.scratch/DEBTS.md`。
+- **工单体系**：GitHub Issues（`docs/agents/issue-tracker.md`）。2026-12-01 之前的工单、spec 与欠账表在只读分支 `archive/pre-cleanup-2026-12`。
 
-来源：`tools/local/README.md`「本机 GPU 与帧率」；`CLAUDE.md`「视觉验证与界面」「文档的时效」；`.scratch/rebuild/README.md`。
+来源：`tools/local/README.md`；`CLAUDE.md`「视觉验证与界面」「工单：GitHub Issues」。
 
 ## Capabilities and Constraints
 
@@ -44,21 +44,20 @@ web
 - **行为基准**：没导入皮肤时目标皮肤是 **Argon**（不是 Default / Triangles）。
 - **未决**：全站性的无障碍标准（WCAG 目标等级）没有由所有者定过，本记录不替所有者定。
 
-来源：`CLAUDE.md`「素材版权边界」「本项目自己的许可证」；`docs/SPEC.md` §0；Argon 一条见 `.scratch/rebuild/spec.md` 故事 309、473。
+来源：`CLAUDE.md`「素材版权边界」「本项目自己的许可证」；`docs/asset-rules.md`；Argon 一条见归档 spec 故事 309、473（[`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)）。
 
 ## Brand Commitments
 
-- **颜色**：具体色值原创选取，不精确复制官方任何已知蓝色系 hex（`docs/SPEC.md` §0，`CLAUDE.md` 确认仍有效）。这条是设计规则，不是版权规则。
+- **颜色**：具体色值原创选取，不精确复制官方任何已知蓝色系 hex（`docs/asset-rules.md`「色值」）。这条是设计规则，不是版权规则。
 - **声音与图像**：官方素材不用；默认皮肤与打击音自绘 / 合成。
 
-来源：`docs/SPEC.md` §0；`CLAUDE.md`「素材版权边界」。
+来源：`docs/asset-rules.md`；`CLAUDE.md`「素材版权边界」。
 
 ## Evidence on Hand
 
 - 官方参照树：`../ppy-osu-ref/osu`（`pinned-b11b274d`）、`../ppy-osu-ref/osu-framework`（`pinned-framework-2026.629.0`），只读。
-- 功能范围：`.scratch/rebuild/spec.md`（541 条用户故事）。
-- 票与欠账：`.scratch/rebuild/README.md`（票表与状态）、`.scratch/DEBTS.md`。
-- 门禁基线：`.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md`。
+- 进行中的工作：GitHub Issues。
+- 历史功能范围与工单（只作背景）：归档分支的 [`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)（528 条用户故事）、[`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/suwebo/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues)。
 - 设计令牌：`design/_tokens.css` 与 `src/app.css`（两份要同步，见 `designTokensSync` 单测）。
 - **不存在的**：没有用户研究、没有真实用户测试记录、没有社区谱面、没有任何官方素材。未来工作不得虚构这几样。
 
@@ -69,6 +68,6 @@ web
 1. **官方是设计权威。** 已经照官方做过的部分（版式、层次、动效时序、缓动、键位、流程）不因「更好看」而改；要改先拿出官方源码里的依据。
 2. **结构优先于像素。** 问「官方这里是几个元素、什么层次、什么比例、什么时候动」，而不是「颜色像不像」。像素与素材是我们自己的。
 3. **自绘是硬边界，不是偏好。** 纹理、声音、色值、字族名，凡是官方的资源一律重做；能在源码里读到数值的，照数值。
-4. **每一处偏离都要能被指出来。** 判「保留」的偏离写进代码注释并指向票号与官方 `file:line`；不写等于没做。
+4. **每一处偏离都要能被指出来。** 判「保留」的偏离写进代码注释并指向 issue 号与官方 `file:line`；不写等于没做。
 5. **验证靠眼睛与读数。** 界面改动的完成定义是「截图看过、读数对过」，不是「代码写完了」。
-6. **这是游戏的界面，动态很重要。** 所有者原话「这是游戏uiux，动态很重要」（2026-07-21，记在 `docs/SPEC.md` §0）。重建期里，动效的时序与缓动照官方；不要把界面往「静止、安静」的方向优化。
+6. **这是游戏的界面，动态很重要。** 所有者原话「这是游戏uiux，动态很重要」（2026-07-21，见 `docs/asset-rules.md`「视觉验证」）。动效的时序与缓动照官方；不要把界面往「静止、安静」的方向优化。

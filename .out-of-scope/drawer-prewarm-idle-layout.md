@@ -12,4 +12,4 @@
 
 ## Prior requests
 
-- `.scratch/rebuild/issues/319-drawer-prewarm-idle-double-layout.md`（2026-11-22 分诊拒绝）
+- [`.scratch/rebuild/issues/319-drawer-prewarm-idle-double-layout.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/issues/319-drawer-prewarm-idle-double-layout.md)（2026-11-22 分诊拒绝）

@@ -4,7 +4,7 @@
 的真值来源是这两半的合体：本目录是可提交、可 diff、可回滚的源；远端项目是所有者
 **在一个面板里一次看完所有组件**的那块玻璃。
 
-由 [设置 Claude Design 设计系统项目](../.scratch/restart-2026-09/issues/03-claude-design-project.md)
+由 [设置 Claude Design 设计系统项目](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/restart-2026-09/issues/03-claude-design-project.md)
 确立。
 
 ## 远端项目
@@ -114,7 +114,7 @@ approved the plan」，而那次往返是在 bypass permissions 会话里跑的�
 
 本目录**当前只有承载方式，没有内容**。色板 / 间距 / 字阶 / 圆角 / 动效曲线 / 组件清单
 以及目录结构（按组件分目录还是按分组分目录）全部未定，见地图的 Not yet specified。
-[设置 Claude Design 设计系统项目](../.scratch/restart-2026-09/issues/03-claude-design-project.md)
+[设置 Claude Design 设计系统项目](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/restart-2026-09/issues/03-claude-design-project.md)
 只负责把管道接通。
 
 ## 推送节奏：一批一次点头
