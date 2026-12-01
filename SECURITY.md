@@ -2,12 +2,13 @@
 
 ## Architecture & Security Model
 
-**su!webo** is a 100% static client-side web application with **no backend, no user accounts, no telemetry, and no network uploads**. All imported beatmaps (`.osz`), skins (`.osk`), replays (`.osr`), local scores, and settings remain strictly inside your browser's local IndexedDB storage.
+**su!webo** is a 100% static client-side web application with **no backend, no user accounts, no telemetry, and no uploads of user data**. The only network access beyond the site itself is the beatmap listing the player opens: it sends search text and downloads beatmaps directly from third-party mirrors (Mino, osu.direct, SayoBot) and loads covers and previews from `assets.ppy.sh` / `b.ppy.sh`, so the mirrors see the player's IP address and search text, and the ppy hosts see the IP address. Every one of these requests carries the browser's default `Referer` naming this site (mirrors such as Mino reject downloads without it, so the page never sets `no-referrer`), no custom headers, and no credentials. All imported beatmaps (`.osz`), skins (`.osk`), replays (`.osr`), local scores, and settings remain strictly inside your browser's local IndexedDB storage.
 
 Because the application parses untrusted local archives and files inside the browser, the primary security boundaries of interest are:
 
 - **XSS / HTML / SVG injection** via crafted beatmap metadata, `.osu` / `.osb` storyboards, `.osk` skins, or `.osr` replay files
 - **Client-side DoS / memory exhaustion** via malformed archives (zip bombs, unbounded curves, oversized allocations)
+- **Downloaded archives:** `.osz` files from the mirrors are untrusted input and go through the same import path as local files
 - **Dependency supply-chain vulnerabilities** in bundled runtime packages
 
 ## Supported Versions

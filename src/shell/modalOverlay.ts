@@ -1,4 +1,4 @@
-// 133：外壳的「当前有模态浮层」状态——对话框、设置抽屉、点唱机浮层任一开着为真；处在关闭动画里的不算。
+// 133：外壳的「当前有模态浮层」状态——对话框、设置抽屉、点唱机浮层、谱面列表浮层（#31）任一开着为真；处在关闭动画里的不算。
 //
 // 此前选歌页靠 DOM 里有没有 `[role="alertdialog"]` / 设置抽屉 / 点唱机节点来判断（`SongSelect.svelte` 四处）：118 让对话框在收起的 500 ms 里仍挂在 DOM 上、
 // 123 让设置抽屉常驻挂载，探节点的判断各被打破过一次。这里读的是登记的状态，不看节点：
@@ -11,7 +11,7 @@ import { anyBlockingOverlay, subscribeBlockingOverlays } from './blockingOverlay
 import { isOverlayOpen, subscribeOverlayGate } from './overlayGate.ts'
 
 export function modalOverlayOpen(): boolean {
-  return anyBlockingOverlay() || isOverlayOpen('settings') || isOverlayOpen('jukebox')
+  return anyBlockingOverlay() || isOverlayOpen('settings') || isOverlayOpen('jukebox') || isOverlayOpen('listing')
 }
 
 /** 订阅「有无模态浮层」的变化（只在有无翻转时通知）。返回退订函数。 */

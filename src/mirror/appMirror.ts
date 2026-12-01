@@ -1,0 +1,76 @@
+// #31 全站共用的镜像客户端、下载管理、库内集合号与试听播放器（把 `src/mirror/` 的纯逻辑接上真实的 fetch、通知、导入流程、谱面库、点唱机）。
+// 单例写法同 `appImportFlow.ts`。**这是本站除自己以外唯一的联网出口**：只有用户打开谱面列表、搜索或点下载时才会调到这里的 `fetch`
+// （启动、选歌、游玩、回放都不碰；`tests/31-mirror-listing.spec.ts` 守着）。
+
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { getSetting } from '../settings/store.ts'
+import { endCancelledProgress, dismiss, pushError, pushProgress } from '../shell/notifications.ts'
+import { jukebox } from '../shell/jukebox.ts'
+import { volumeController } from '../shell/volumeShell.ts'
+import { appImportFlow } from '../storage/appImportFlow.ts'
+import { library } from '../storage/library.ts'
+import { onLocalLibraryChanged } from '../storage/localLibraryChanged.ts'
+import { createDownloadManager, localSetIds } from './downloadManager.ts'
+import { createMirrorClient } from './mirrorClient.ts'
+import { sanitizeMirrorSetting } from './policy.ts'
+import { createPreviewPlayer } from './previewPlayer.ts'
+
+// `fetch` 包一层：直接传 `window.fetch` 会在某些环境丢 `this`；随机数同理，调用时才取（模块加载时不碰 `Math.random`）。
+export const mirrorClient = createMirrorClient({
+  fetch: (url, init) => globalThis.fetch(url, init),
+  random: () => Math.random(),
+})
+
+/** 设置里存的镜像选择（不认识的值回到自动）。 */
+export const currentMirrorSetting = () => sanitizeMirrorSetting(getSetting(SETTINGS_SCHEMA.listingMirror))
+
+// ---- 库里已有的集合号 --------------------------------------------------------------------------------------------------
+let localIds: ReadonlySet<number> = new Set()
+const localListeners = new Set<(ids: ReadonlySet<number>) => void>()
+
+/** 重读谱面库的 meta，算出已有的集合号并通知订阅者。读失败时保留旧值（存储失败由存储边界另出卡片）。 */
+export async function refreshLocalSetIds(): Promise<void> {
+  try {
+    localIds = localSetIds(await library.meta.values())
+  } catch (error) {
+    console.error('[mirror] could not read the library to mark sets already downloaded', error)
+    return
+  }
+  for (const l of [...localListeners]) l(localIds)
+}
+
+export const currentLocalSetIds = (): ReadonlySet<number> => localIds
+
+/** 订阅库内集合号的变化；挂上时先读一次库。谱面库被改（导入、删除、维护动作）都会触发。返回退订函数。 */
+export function subscribeLocalSetIds(listener: (ids: ReadonlySet<number>) => void): () => void {
+  localListeners.add(listener)
+  void refreshLocalSetIds()
+  const offLibrary = onLocalLibraryChanged(() => void refreshLocalSetIds())
+  const offImports = appImportFlow.subscribe(() => refreshLocalSetIds())
+  return () => {
+    localListeners.delete(listener)
+    offLibrary()
+    offImports()
+  }
+}
+
+// ---- 下载 ----------------------------------------------------------------------------------------------------------------
+export const downloads = createDownloadManager({
+  download: (card, options) => mirrorClient.download(card, options),
+  importFile: (file) => appImportFlow.importPickedFiles([file]),
+  afterImport: refreshLocalSetIds,
+  getPrefs: () => ({ setting: currentMirrorSetting(), noVideo: getSetting(SETTINGS_SCHEMA.listingNoVideo) }),
+  notify: {
+    progress: (id, message, progress, onCancel) => pushProgress(id, message, progress, onCancel),
+    dismiss: (id) => dismiss(id),
+    cancelled: (id) => endCancelledProgress(id),
+    error: (message) => void pushError(message),
+  },
+})
+
+// ---- 试听 ----------------------------------------------------------------------------------------------------------------
+export const previews = createPreviewPlayer({
+  create: (url) => new Audio(url),
+  beforePlay: () => jukebox.pause(), // 点唱机让位（非用户暂停）
+  volume: () => volumeController.volumeOf('master') * volumeController.volumeOf('music'),
+})

@@ -1,0 +1,205 @@
+// #31 下载管理：一次只下一个（SayoBot 的文档要求单图不要多线程，多图也别并行；Mino 一次下载扣 20 点配额），其余排队；
+// 下载完把 `File` 交给现有的导入入口（`appImportFlow.importPickedFiles`，由外面注入），导入完刷新「库里已有」。
+//
+// 卡片上的状态（官方 `DownloadState`：NotDownloaded → Downloading → Importing → LocallyAvailable，`DownloadButton.cs:47-90`）：
+// 这里只管前三段里的 queued / downloading / importing / failed，「库里已有」由调用方按 `localSetIds` 算。
+
+import { t } from '../i18n/index.ts'
+import { ListingStrings } from '../i18n/strings/listing.ts'
+import { ADAPTERS } from './adapters.ts'
+import type { AttemptEvent, DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
+import type { DownloadNote } from './policy.ts'
+import { AllMirrorsFailedError, type ListingCard, type MirrorId, type MirrorSetting } from './types.ts'
+
+export type DownloadPhase = 'queued' | 'downloading' | 'importing' | 'failed'
+
+export interface DownloadView {
+  readonly phase: DownloadPhase
+  /** 0..1；不知道总大小时为 `null`。 */
+  readonly progress: number | null
+  /** 完整的说明：换了镜像、含视频更大、很慢、失败原因（悬停说明与通知卡用）。 */
+  readonly message: string | null
+  /** 卡片上那一行小字放得下的短版（卡片高度固定，只有一行）：换镜像时「X 失败，正在试 Y」，否则第一条说明，失败时「X、Y 都没有响应」。 */
+  readonly summary: string | null
+}
+
+/** 通知通道的最小接口（实现接 `shell/notifications.ts`）。进度卡的 id 是 `download-<集合号>`。 */
+export interface DownloadNotifier {
+  progress(id: string, message: string, progress: { current: number; total: number }, onCancel: () => void): void
+  /** 下载结束、导入接手：把下载进度卡收掉（导入自己会出一张卡）。 */
+  dismiss(id: string): void
+  cancelled(id: string): void
+  error(message: string): void
+}
+
+export interface DownloadManagerDeps {
+  download(card: ListingCard, options: DownloadOptions): Promise<DownloadOutcome>
+  importFile(file: File): Promise<void>
+  /** 导入结束后调用（刷新「库里已有」）；它先于「回到空闲」，卡片不会在两个状态之间闪回「下载」。 */
+  afterImport(): Promise<void>
+  /** 每次请求时现读。 */
+  getPrefs(): { setting: MirrorSetting; noVideo: boolean }
+  notify: DownloadNotifier
+}
+
+export interface DownloadManager {
+  /** 请求下载一个集合；同一集合已在排队 / 下载 / 导入时返回那一次的 promise。返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。 */
+  request(card: ListingCard): Promise<void>
+  cancel(setId: number): void
+  viewOf(setId: number): DownloadView | null
+  subscribe(listener: (setId: number, view: DownloadView | null) => void): () => void
+}
+
+const cardId = (setId: number): string => `download-${setId}`
+const label = (mirror: MirrorId): string => ADAPTERS[mirror].label
+
+function noteText(mirror: MirrorId, note: DownloadNote): string {
+  switch (note) {
+    case 'includesVideo':
+      return t(ListingStrings.noteIncludesVideo, { mirror: label(mirror) })
+    case 'verySlow':
+      return t(ListingStrings.noteVerySlow, { mirror: label(mirror) })
+    case 'noVideoUnavailable':
+      return t(ListingStrings.noteNoVideoUnavailable, { mirror: label(mirror) })
+  }
+}
+
+/** 一次尝试开始前要告诉用户的话：上一个失败了、现在试下一个，加上这个镜像的说明。没有可说的返回 `null`。 */
+export function attemptMessage(event: AttemptEvent): string | null {
+  const parts: string[] = []
+  const last = event.failures.at(-1)
+  if (last) parts.push(t(ListingStrings.switching, { failed: label(last.mirror), next: label(event.mirror) }))
+  for (const note of event.notes) parts.push(noteText(event.mirror, note))
+  return parts.length > 0 ? parts.join(' ') : null
+}
+
+/** 卡片上那一行的短版。 */
+export function attemptSummary(event: AttemptEvent): string | null {
+  const last = event.failures.at(-1)
+  if (last) return t(ListingStrings.switching, { failed: label(last.mirror), next: label(event.mirror) })
+  const first = event.notes[0]
+  return first === undefined ? null : noteText(event.mirror, first)
+}
+
+const displayName = (card: ListingCard): string => `${card.artist} - ${card.title}`
+
+export function createDownloadManager(deps: DownloadManagerDeps): DownloadManager {
+  const views = new Map<number, DownloadView>()
+  const running = new Map<number, { promise: Promise<void>; controller: AbortController }>()
+  const listeners = new Set<(setId: number, view: DownloadView | null) => void>()
+  let tail: Promise<void> = Promise.resolve()
+
+  function setView(setId: number, view: DownloadView | null): void {
+    if (view === null) views.delete(setId)
+    else views.set(setId, view)
+    for (const l of [...listeners]) l(setId, view)
+  }
+
+  async function run(card: ListingCard, controller: AbortController): Promise<void> {
+    const id = cardId(card.setId)
+    const prefs = deps.getPrefs()
+    const name = displayName(card)
+    let extra: string | null = null
+    let summary: string | null = null
+    // 进度未知（还没收到响应头、或镜像没给 Content-Length）时是 null，界面画成不定进度，不停在 0%。
+    let fraction: number | null = null
+    const pushCard = (): void => {
+      const base = t(ListingStrings.notifyDownloading, { name })
+      deps.notify.progress(id, extra === null ? base : `${base}. ${extra}`, { current: Math.round((fraction ?? 0) * 100), total: 100 }, () => manager.cancel(card.setId))
+    }
+    setView(card.setId, { phase: 'downloading', progress: null, message: null, summary: null })
+    pushCard()
+    let outcome: DownloadOutcome
+    try {
+      outcome = await deps.download(card, {
+        setting: prefs.setting,
+        noVideo: prefs.noVideo,
+        signal: controller.signal,
+        onAttempt: (event) => {
+          extra = attemptMessage(event)
+          summary = attemptSummary(event)
+          fraction = null
+          setView(card.setId, { phase: 'downloading', progress: null, message: extra, summary })
+          pushCard()
+        },
+        onProgress: (received, total) => {
+          fraction = total !== null ? Math.min(1, received / total) : null
+          setView(card.setId, { phase: 'downloading', progress: fraction, message: extra, summary })
+          pushCard()
+        },
+      })
+    } catch (error) {
+      if (controller.signal.aborted) {
+        setView(card.setId, null)
+        deps.notify.cancelled(id)
+        return
+      }
+      const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => label(f.mirror)))].join(', ') : ''
+      const message = t(ListingStrings.downloadFailed, { name, mirrors })
+      setView(card.setId, { phase: 'failed', progress: null, message, summary: t(ListingStrings.downloadFailedShort, { mirrors }) })
+      deps.notify.dismiss(id)
+      deps.notify.error(message)
+      return
+    }
+    // 导入接手：下载卡收掉，导入流程自己出「正在导入」卡（点完成通知会跳到选歌页）。
+    deps.notify.dismiss(id)
+    setView(card.setId, { phase: 'importing', progress: 1, message: null, summary: null })
+    try {
+      await deps.importFile(outcome.file)
+    } catch (error) {
+      console.error('[mirror] import after download failed', error)
+      const message = error instanceof Error ? error.message : String(error)
+      setView(card.setId, { phase: 'failed', progress: null, message, summary: message })
+      deps.notify.error(message)
+      return
+    }
+    // 导入已经成功：刷新曲库失败只记录，卡片照常回到「已导入」（之后的刷新会让它变成「已在库里」）。
+    try {
+      await deps.afterImport()
+    } catch (error) {
+      console.error('[mirror] refreshing the library after import failed', error)
+    }
+    setView(card.setId, null)
+  }
+
+  const manager: DownloadManager = {
+    request(card) {
+      const existing = running.get(card.setId)
+      if (existing) return existing.promise
+      const controller = new AbortController()
+      setView(card.setId, { phase: 'queued', progress: null, message: null, summary: null })
+      const promise = tail.then(async () => {
+        if (controller.signal.aborted) {
+          setView(card.setId, null)
+          return
+        }
+        try {
+          await run(card, controller)
+        } finally {
+          running.delete(card.setId)
+        }
+      })
+      tail = promise.catch(() => undefined)
+      running.set(card.setId, { promise, controller })
+      return promise
+    },
+    cancel(setId) {
+      running.get(setId)?.controller.abort()
+      // 还在排队的：立刻回到空闲，不等轮到它。
+      if (views.get(setId)?.phase === 'queued') setView(setId, null)
+    },
+    viewOf: (setId) => views.get(setId) ?? null,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return manager
+}
+
+/** 库里已有的谱面集号：所有难度的 `beatmapSetId`（官方按在线 ID 判断本地是否已有，`import.ts` 的去重 / 替换用的也是它）；默认值（≤ 0，自制谱面）不算。 */
+export function localSetIds(metas: readonly { readonly sets: readonly { readonly beatmapSetId: number }[] }[]): Set<number> {
+  const ids = new Set<number>()
+  for (const meta of metas) for (const d of meta.sets) if (d.beatmapSetId > 0) ids.add(d.beatmapSetId)
+  return ids
+}
