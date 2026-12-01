@@ -66,6 +66,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```
 npm run dev            # vite dev server :5173（HMR）
 npm run build          # → dist/
+npm run build:e2e      # → dist/（带测试钩子，--mode e2e）；e2e 与 test:smoke 用它
 npm run build:pages    # GitHub Pages 构建（base /suwebo/），再跑 node tools/check-pages-dist.mjs
 npm run check          # 检查链，组成见 package.json 的 check 脚本
 node tools/local/e2e.mjs <槽位> <端口> [--gpu] tests/<spec>   # 只跑相关的 spec；端口 42000-42999
@@ -76,6 +77,7 @@ node tools/local/e2e.mjs <槽位> <端口> [--gpu] tests/<spec>   # 只跑相关
 - `playwright.config.ts` 的 `workers: 1` 与 `--host 0.0.0.0` 保持原样：前者防计时敏感用例在多个 headless Chromium 抢 CPU 时假失败，后者防测试把局域网验收实例挤下线。
 - 不经 `tools/local/` 直接跑 node 或 npm（单测、`npm run check`、一次性脚本）时，在同一条命令开头把 `TEMP`、`TMP`、`TMPDIR` 指进 `.tmp/<槽位>-tmp`。
 - 跑门禁一律 `set -o pipefail`，或把命令与截断分开跑：`cmd | tail` 的退出码是 `tail` 的，本仓已因此两次把失败读成成功。
+- 测试钩子（`window.__ow*`）必须写在 `if (__OW_TEST_HOOKS__) { … }` 之内（issue #4）：默认构建与 Pages 构建里这个开关是 false，钩子整段剥掉，`node tools/check-pages-dist.mjs` 查产物里的 `__ow`；要跑 e2e 的构建一律用 `--mode e2e`（即 `npm run build:e2e`）。
 
 ## 视觉验证与界面
 
