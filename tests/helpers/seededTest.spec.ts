@@ -1,8 +1,8 @@
-// 44：`seededTest` 的闸本身——种子在就放行，种子丢了就抛出写明「种子丢了」的错误，不静默通过。
+// 44：`seededTest` 的闸本身——种子在就放行；种子丢了就补写、告警，补写后读得到才放行。
 // 用不着起应用：探针页的请求被拦成空白页，只读这个 origin 下的 IndexedDB。
 import { expect } from '@playwright/test'
 import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
-import { FIRST_VISIT_STORAGE, firstRunDismissedStorage } from './firstRunStorage41'
+import { FIRST_VISIT_STORAGE, firstRunDismissedStorage, readStoredSetting } from './firstRunStorage41'
 import { assertSeedReadable, expectedSettingSeeds, test } from './seededTest'
 
 const ORIGIN = 'http://localhost:4173'
@@ -45,8 +45,19 @@ test.describe('新访客的上下文', () => {
 
 test.describe('种子丢了的上下文', () => {
   test.use({ storageState: FIRST_VISIT_STORAGE })
-  test('期望里有种子、库里却是空的：抛错写明种子丢了', async ({ page }) => {
-    await expect(assertSeedReadable(page.context(), SEEDED, 300)).rejects.toThrow(/种子丢了.*showFirstRunSetup.*应为 false.*读到 空/s)
+  test('期望里有种子、库里却是空的：补写并告警，之后读得到 showFirstRunSetup = false', async ({ page }) => {
+    const warnings: string[] = []
+    const orig = console.warn
+    console.warn = (...args: unknown[]) => void warnings.push(args.join(' '))
+    try {
+      await assertSeedReadable(page.context(), SEEDED, 300)
+    } finally {
+      console.warn = orig
+    }
+    expect(warnings.join('\n')).toMatch(/种子丢了.*已补写.*showFirstRunSetup.*应为 false.*读到 空/s)
     expect(page.context().pages()).toHaveLength(1) // 探针页已收掉
+    await page.route('**/*', (route) => route.fulfill({ body: '<html></html>', contentType: 'text/html' }))
+    await page.goto(ORIGIN + '/')
+    expect(await readStoredSetting(page, SETTINGS_SCHEMA.showFirstRunSetup.key)).toBe(false)
   })
 })
