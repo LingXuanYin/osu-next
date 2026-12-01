@@ -23,7 +23,10 @@ export const ResultsStrings = {
   // ---- 统计区 ----
   statisticsHeading: msg('results.stats.heading', 'Statistics'),
   hitDistributionHeading: msg('results.stats.hit_distribution', 'Hit distribution'),
-  /** 官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle` 的英文标题保持原样不译（页面上就是官方的英文标题），这里只有旁注与说明。 */
+  /** 官方 `RankingStatisticsStrings.AverageHitErrorTitle` / `UnstableRateTitle`（`RankingStatisticsStrings.cs:15`、`:20`，`latest-20261126`）：官方是本地化字符串，英文原文是缺省，各语言补译文。 */
+  averageHitErrorTitle: msg('results.stats.average_hit_error_title', 'Average Hit Error'),
+  unstableRateTitle: msg('results.stats.unstable_rate_title', 'Unstable Rate'),
+  /** 标题旁的缩写与下面一行说明是本仓的补充（官方没有），可见，不放进悬停提示。 */
   urGloss: msg('results.stats.ur_gloss', 'Standard deviation of hit timing errors x10; lower is steadier'),
   averageErrorAbbr: msg('results.stats.average_error_abbr', 'Mean error'),
   averageErrorGloss: msg('results.stats.average_error_gloss', 'Mean of the hit errors: negative is early, positive is late'),

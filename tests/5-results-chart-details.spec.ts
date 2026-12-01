@@ -233,6 +233,73 @@ async function expectItemLayering(page: Page): Promise<void> {
   }
 }
 
+/**
+ * 10a2（官方 `latest-20261126`，commit 49ebb6e，不是回归）：面板内距、单列表的几何、卡片圆角。没照官方值时这些读数会变，用例变红。
+ *  · 面板内距：左 `EXPANDED_WIDTH + SIDE_PADDING × 2` = 400、右 `SIDE_PADDING` = 20、上下没有（`StatisticsPanel.cs:69-74`）；
+ *  · 单列表：直方图下面间隔 15（`OsuRuleset.cs:364`）、名字与读数 13（`SimpleStatisticItem.cs:56-67`）、名字左对齐、读数右对齐、两行上下排（`SimpleStatisticTable(1, ...)`）；
+ *  · 卡片圆角 20、指数 2.5（`StatisticItemContainer.cs:38-39`）：浏览器支持 `corner-shape` 时是半径 20 的超椭圆，否则是对角线等效的 16.5 的圆弧（见 `StatisticItem.svelte`）。
+ */
+async function expectPanelGeometry(page: Page, mode: Mode): Promise<void> {
+  const g = await page.evaluate(() => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    const panel = document.querySelector<HTMLElement>('[data-testid="results-statistics"]')!
+    const pcs = getComputedStyle(panel)
+    const hist = document.querySelector<HTMLElement>('[data-testid="results-histogram"]')!
+    const table = document.querySelector<HTMLElement>('.timing-numbers')!
+    const items = Array.from(table.querySelectorAll<HTMLElement>('.timing-item'))
+    const rows = items.map((it) => {
+      const r = it.getBoundingClientRect()
+      const title = it.querySelector<HTMLElement>('.timing-title')!
+      const value = it.querySelector<HTMLElement>('.timing-value')!
+      return {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        titleLeft: title.getBoundingClientRect().left,
+        valueRight: value.getBoundingClientRect().right,
+        titleFont: parseFloat(getComputedStyle(title).fontSize),
+        valueFont: parseFloat(getComputedStyle(value).fontSize),
+        valueWeight: getComputedStyle(value).fontWeight,
+        valueTop: value.getBoundingClientRect().top,
+        titleTop: title.getBoundingClientRect().top,
+      }
+    })
+    const card = document.querySelector<HTMLElement>('[data-testid="results-timing-stats"] .stat-card')!
+    const ccs = getComputedStyle(card)
+    return {
+      u,
+      pad: { left: parseFloat(pcs.paddingLeft), right: parseFloat(pcs.paddingRight), top: parseFloat(pcs.paddingTop), bottom: parseFloat(pcs.paddingBottom) },
+      overflowY: pcs.overflowY,
+      gapAboveTable: table.getBoundingClientRect().top - hist.getBoundingClientRect().bottom,
+      rows,
+      radius: parseFloat(ccs.borderTopLeftRadius),
+      cornerShape: ccs.getPropertyValue('corner-shape'),
+      cornerSupported: CSS.supports('corner-shape', 'superellipse(1.32)'),
+    }
+  })
+  const u = g.u
+  expect(Math.abs(g.pad.left - 400 * u), `${mode}：面板左内距应为 400u = ${(400 * u).toFixed(2)}px，实际 ${g.pad.left}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.pad.right - 20 * u), `${mode}：面板右内距应为 20u，实际 ${g.pad.right}px`).toBeLessThanOrEqual(0.5)
+  expect(g.pad.top, `${mode}：面板没有上内距`).toBe(0)
+  expect(g.pad.bottom, `${mode}：面板没有下内距`).toBe(0)
+  expect(g.overflowY, `${mode}：面板没有自己的滚动容器`).toBe('visible')
+
+  expect(Math.abs(g.gapAboveTable - 15 * u), `${mode}：直方图与表之间应隔 15u = ${(15 * u).toFixed(2)}px，实际 ${g.gapAboveTable}px`).toBeLessThanOrEqual(0.5)
+  expect(g.rows.length, `${mode}：单列表两行（平均偏差、UR）`).toBe(2)
+  expect(g.rows[1]!.top, `${mode}：两行上下排`).toBeGreaterThan(g.rows[0]!.top + 13 * u)
+  for (const r of g.rows) {
+    expect(r.titleFont, `${mode}：名字字号 13u`).toBeCloseTo(13 * u, 1)
+    expect(r.valueFont, `${mode}：读数字号 13u`).toBeCloseTo(13 * u, 1)
+    expect(Number(r.valueWeight), `${mode}：读数粗体`).toBeGreaterThanOrEqual(700)
+    expect(Math.abs(r.titleLeft - r.left), `${mode}：名字左对齐`).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(r.valueRight - r.right), `${mode}：读数右对齐`).toBeLessThanOrEqual(0.5)
+  }
+
+  const wantRadius = g.cornerSupported ? 20 : 16.5
+  expect(Math.abs(g.radius - wantRadius * u), `${mode}：卡片圆角应为 ${wantRadius}u = ${(wantRadius * u).toFixed(2)}px，实际 ${g.radius}px`).toBeLessThanOrEqual(0.5)
+  if (g.cornerSupported) expect(g.cornerShape, `${mode}：支持 corner-shape 时应画超椭圆`).toContain('superellipse')
+}
+
 interface HeatmapReading {
   u: number
   box: { left: number; top: number; width: number; height: number }
@@ -383,6 +450,7 @@ test('osu（自动打）：直方图有轴行与粉色中线、热力图有官�
   await openStatistics(page)
   await expectAxis(page, 'osu')
   await expectCentreMarks(page, 'osu')
+  await expectPanelGeometry(page, 'osu')
   await expectHeatmapBase(page)
   await expectItemLayering(page)
 
@@ -390,6 +458,7 @@ test('osu（自动打）：直方图有轴行与粉色中线、热力图有官�
   await nextFrames(page)
   await expectAxis(page, 'osu')
   await expectCentreMarks(page, 'osu')
+  await expectPanelGeometry(page, 'osu')
   await expectHeatmapBase(page)
   await expectItemLayering(page)
   expect(errors).toEqual([])
@@ -403,12 +472,14 @@ test('mania（自动打）：直方图有轴行与粉色中线，项目内容顶
   await openStatistics(page)
   await expectAxis(page, 'mania')
   await expectCentreMarks(page, 'mania')
+  await expectPanelGeometry(page, 'mania')
   await expectItemLayering(page)
 
   await page.setViewportSize({ width: 1920, height: 1080 })
   await nextFrames(page)
   await expectAxis(page, 'mania')
   await expectCentreMarks(page, 'mania')
+  await expectPanelGeometry(page, 'mania')
   await expectItemLayering(page)
   expect(errors).toEqual([])
 })

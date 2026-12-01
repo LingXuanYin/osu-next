@@ -156,7 +156,7 @@ export function extractHeatmapSourcePoints(hitEvents: readonly HitEvent[]): Heat
 
 /**
  * 官方图高：`150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；旧钉点 `OsuRuleset.cs:349` 是 `Height = 250`）。
- * 这个高与同一行的 Timing Distribution 卡等高：150 的直方图 + 间距 15 + 两行 13 的表。图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）。
+ * 官方按「150 的直方图 + 间距 15 + 两行 13 的表」算出，使它与同一行的 Timing Distribution 卡等高（本仓的表另有可见的释义行，所以实际略矮一截）。图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）。
  */
 export const HEATMAP_BOX = 150 + 15 + 13 * 2
 /** 官方 `line_thickness`（`:47`）：内圆描边与辅线、箭头的粗细。 */

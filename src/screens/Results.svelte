@@ -795,15 +795,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
               </div>
             </div>
             <!-- 10a2：官方 `SimpleStatisticTable(1, [AverageHitError, UnstableRate])`（`OsuRuleset.cs:372-377`）：直方图下面间隔 15（`FillFlowContainer.Spacing = 15`，`:364`），
-                 单列，平均偏差与 UR 上下排，每行名字在左、粗体读数在右（`SimpleStatisticItem.cs:56-67`），字号 13。 -->
+                 单列，平均偏差与 UR 上下排，每行名字在左、粗体读数在右（`SimpleStatisticItem.cs:56-67`），字号 13。缩写与释义是本仓的补充（官方没有），放在名字行下面，可见。 -->
             <div class="timing-numbers">
-              <div class="timing-item" title={`${t(ResultsStrings.averageErrorAbbr)}: ${t(ResultsStrings.averageErrorGloss)}`}>
-                <span class="timing-title">Average Hit Error</span>
+              <div class="timing-item">
+                <span class="timing-title">{t(ResultsStrings.averageHitErrorTitle)} <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
                 <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
+                <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
               </div>
-              <div class="timing-item" title={`UR: ${t(ResultsStrings.urGloss)}`}>
-                <span class="timing-title">Unstable Rate</span>
+              <div class="timing-item">
+                <span class="timing-title">{t(ResultsStrings.unstableRateTitle)} <small class="timing-abbr">UR</small></span>
                 <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
+                <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
               </div>
             </div>
           {:else}
@@ -1321,25 +1323,47 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     top: 100%;
   }
 
-  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，英文取自 MIT 源码），
-   * 读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。缩写与中文释义放在行的 `title`（悬停提示）里。
+  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，`:15`、`:20`，本仓走 `msg()` 本地化），
+   * 缩写与中文释义是本仓的补充，可见（触屏与键盘用户没有悬停）：缩写在标题旁，释义在这一行下面。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。
    * 10a2：官方 `SimpleStatisticTable(1, …)`（`OsuRuleset.cs:372-377`）：单列，两行上下排，直方图下面间隔 15（`:364`）；每行 `SimpleStatisticItem`：
-   * 名字在左（13）、读数在右（13、粗体），行高随字号（`SimpleStatisticItem.cs:56-67`）。两行 13 + 13 = 26，所以热力图的 `150 + 15 + 13 × 2`（`OsuRuleset.cs:382`）与它等高。 */
+   * 名字在左（13）、读数在右（13、粗体），行高自动（`SimpleStatisticItem.cs:56-67`）。释义行是 12、次要色，占的是名字行之下的额外高度，所以热力图（官方 191，按两行 13 算）比判定分布卡矮一截。 */
   .timing-numbers {
     margin-top: calc(var(--u) * 15);
   }
 
   .timing-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: calc(var(--u) * 12);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: calc(var(--u) * 12);
     font-size: calc(var(--u) * 13);
-    line-height: 1;
+    line-height: 1.25;
+  }
+
+  .timing-item + .timing-item {
+    margin-top: calc(var(--u) * 6);
+  }
+
+  .timing-title {
+    text-align: left;
+  }
+
+  .timing-abbr {
+    margin-left: calc(var(--u) * 6);
+    font-size: calc(var(--u) * 12);
+    color: var(--text-secondary);
   }
 
   .timing-value {
+    justify-self: end;
     font-weight: 700;
+    text-align: right;
+  }
+
+  .timing-gloss {
+    grid-column: 1 / -1;
+    font-size: calc(var(--u) * 12);
+    color: var(--text-secondary);
   }
 
   .heatmap {
