@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 

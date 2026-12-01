@@ -18,7 +18,8 @@
 //     M3 `syncActiveModsToRuleset` 只记模式不转换 → 红 1 条。
 //   端到端（第二阶段）的拔线记录见 `.tmp/22m/evidence/seg2/`。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { playCirclesPreciselyUntilTimedIn, type PreciseActionTarget } from './helpers/gameplayReady'

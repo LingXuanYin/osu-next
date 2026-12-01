@@ -5,7 +5,8 @@
 //
 // 夹具全部自造、纯 ASCII：一张原生 7K 谱（CircleSize 7，七列各一个单点），期望值在用例里手算。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'

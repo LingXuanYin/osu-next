@@ -7,7 +7,8 @@
 //
 // 43o 改动（原因码 C1、C2、C3，见 `.scratch/rebuild/lane-reports-2026-10-01/43o-evidence/phase1-design.md` §5.3）：轮播改成「集合面板 + 展开集合的难度面板」后，
 //   - 导入文件名只显示在单独成行的难度面板上（集内难度面板不带，R37），`importFixture` 改成等集合面板（标题）出现再点它（选推荐难度，单集合本已自动选中展开）。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { globalSettled } from './helpers/songSelect43m'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'

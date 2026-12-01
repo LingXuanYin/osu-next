@@ -7,7 +7,8 @@
 // `ReplayPlayerLoader.cs:21`（回放入口不要求窗口激活）、`SoloSongSelect.cs:99`（已在进场中不再响应开局）。
 // 每条用例头注释写「拔线」：在 `.tmp/16b2-m*-mut/` 的副本里拔掉哪一根线，这条用例必须变红。
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { DEFAULT_FIXTURE, expectedDisplay, installFocusStub, installLoaderClock, installTrackProbe, loaderOsz, loaderRoot, openLibraryWith, setLoaderElapsed, startFromSelect, type LoaderFixture } from './helpers/loader16b'
 import { collectPageErrors } from './helpers/pageErrors'
 

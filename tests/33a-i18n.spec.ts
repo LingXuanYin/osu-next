@@ -8,7 +8,8 @@
 // 拔线（先红后绿满足）：
 //   · `src/main.ts` 的 `bindDocumentLanguage` 删掉 ⇒ A1 的 `<html lang>` 断言红。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { dropdownValue, selectOption } from './helpers/dropdown'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

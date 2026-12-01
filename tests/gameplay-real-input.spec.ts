@@ -11,7 +11,8 @@
 // ⚠️ 本文件按 25b 号票正文硬约束**没有跑过**（"不要跑 npx playwright test/npm run preview"）——
 // leader 统一跑 e2e 时请把这批也纳入，并把结果如实写回票面。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { demoOszPayload } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'

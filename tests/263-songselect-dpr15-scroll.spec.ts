@@ -11,7 +11,8 @@
 // 先量 1000 ms 静置窗口的帧数，再把指针移到列表上、每 90 ms 一格滚轮（交替上下，共 6 格），量此后 2000 ms 的帧数。页内 rAF 只记时刻。
 // 判据：滚动窗口里每 1000 ms 的帧数 ≥ 静置窗口的 `MIN_RATIO`。远端（与别的槽位同机并跑）改前 0.41–0.74（诊断与先红共十余次），
 // 改后 19 次 0.836–1.0（多数 ≥ 0.95，偶有一两处 50–117 ms 的间隔）；0.80 取两簇之间。Playwright 的 trace 关掉。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { gotoSongSelect } from './helpers/navigation'
 import { SETS, heavyLibrary } from './helpers/heavyLibrary263'

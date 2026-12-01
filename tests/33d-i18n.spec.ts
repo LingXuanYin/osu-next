@@ -9,7 +9,8 @@
 //   · `Results.svelte` 的底栏「返回选歌」改回写死中文 ⇒ 结算页那一步红；
 //   · `LoaderSettingsGroup.svelte` 的折叠钮 aria-label 改回写死中文 ⇒ 过渡屏那一步红。
 
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { silentWav } from './helpers/failFixtures'
 import { advanceLoaderClock, advanceToAssembled, advanceToRelease, installFocusStub, installLoaderClock, loaderRoot, openLibraryWith, startFromSelect } from './helpers/loader16b'

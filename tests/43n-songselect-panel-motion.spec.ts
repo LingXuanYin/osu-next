@@ -10,7 +10,8 @@
 //
 // 拔线对照：每组断言的量法写成一个返回「违规列表」的函数；正常页面要求列表为空，注入「拔线」CSS 之后的页面要求列表非空（量法本身有判别力）。
 // 过渡与动画的读数一律取 Web Animations 的 `currentTime`（与同一时刻读到的计算样式配对），不靠挂钟；按帧采样，帧间隔取本次运行实测（本机 `--gpu` 下 rAF 约 31 ms，见 `tools/local/README.md`）。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './helpers/menu05b'

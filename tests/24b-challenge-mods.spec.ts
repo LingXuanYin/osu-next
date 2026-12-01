@@ -12,7 +12,8 @@
 //
 // 每条用例都要在接线被拔掉时变红——具体拔线点见报告。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

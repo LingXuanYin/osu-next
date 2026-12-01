@@ -1,7 +1,8 @@
 // 322：mod 卡的说明行（官方 `ModPanel.cs:33`、`ModSelectPanel.cs:137-143`）与互斥变灰（`IncompatibilityDisplayingModPanel.cs:45-47`）。
 // 说明文字与悬停提示共用 `modDescriptionMessage`；卡高仍是 42 单位（加了一行字不撑高）；选了 HR 后 EZ 的卡变灰，取消后恢复。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { openSongSelectMods } from './helpers/songSelect43d'

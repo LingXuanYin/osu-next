@@ -17,7 +17,8 @@
 // "失败语义在正确的判定时机触发"已经由 `src/screens/gameplayFailSemantics.test.mts`（osu!/catch/
 // mania）与既有的 `src/modes/taiko/TaikoRuleset.test.mts` 在 `ModeRuleset` 接缝上用精确数值验证过；
 // 这里只覆盖"暂停/恢复/重开/退出四个 UI 动作本身可用"这条纯交互面。
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { demoOszPayload, type DemoMode } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

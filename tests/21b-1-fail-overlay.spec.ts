@@ -3,7 +3,8 @@
 // 覆盖：失败层（血量归零后的失败层、重试与退出）。
 // 「需核对」的老 spec（满血条 5、全部不按、等结算页的那几个）不在这里，见 21b-1 第二阶段 a 段报告的 b 段清单。
 
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { openSongSelectMods, closeSongSelectMods } from './helpers/songSelect43d'
 import { collectPageErrors } from './helpers/pageErrors'

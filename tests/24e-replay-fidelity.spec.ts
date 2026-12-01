@@ -35,7 +35,8 @@
 
 
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'

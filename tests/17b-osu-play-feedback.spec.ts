@@ -8,7 +8,8 @@
 //
 // 拔线：每条用例的拔线写在用例前的注释里（在 `tools/local/mut-copy.mjs` 建的副本里改产品代码，用 `--from` 跑本 spec），都必须红。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 import { waitUntilTrackTime } from './helpers/gameplayReady'

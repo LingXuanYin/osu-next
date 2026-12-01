@@ -7,7 +7,8 @@
 //     单位 = min(W/1024, (H − T)/768)，T 在外层单位里是 0（收起）到 40（全显），乘 s1 = min(W/1024, H/768) 是 px。
 //   - 工具栏滑动是 `MoveToY(0 / −H, 500, OutQuint)`（`Toolbar.cs:287-298`），所以 T、单位、区域中心都跟着它连续变。
 // 期望值都从上面的公式独立算，不 import 产品代码。逐帧读数写进 `OW_ARTIFACT_DIR`。
-import { test, expect, chromium, type Page } from '@playwright/test'
+import { expect, chromium, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'

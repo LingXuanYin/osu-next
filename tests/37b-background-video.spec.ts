@@ -10,7 +10,8 @@
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { gotoSongSelect } from './helpers/navigation'

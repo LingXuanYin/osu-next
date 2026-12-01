@@ -9,7 +9,8 @@
 // 采样 JSON 与截图写进环境变量 OW_ARTIFACT_DIR（缺省 `.tmp/c-ux-intro-art`），远端 队列 跑完会拉回。
 import fs from 'node:fs'
 import path from 'node:path'
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { introFrameAt } from '../src/screens/menu/introTimeline.ts'
 import { initialScreenUnitFor } from './helpers/screenUnit117'

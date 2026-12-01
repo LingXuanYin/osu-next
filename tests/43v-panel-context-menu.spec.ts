@@ -8,7 +8,8 @@
 // 拔线对照（每条都写明拔哪一处、哪条断言红；本文件的断言是 DOM 接线的端到端检查，没有先红）：
 //   · 触发：去掉 `.ss-set` / `.ss-row` 的 `oncontextmenu` ⇒ 所有 `openSetMenu` / `openRowMenu` 等不到 `context-menu`，红。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { difficultyRow, setPanel } from './helpers/songSelect43o'
 import { openRowMenu, openSetMenu, pick } from './helpers/panelMenu293'

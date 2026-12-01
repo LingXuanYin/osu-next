@@ -12,7 +12,8 @@
 // 量法与 243 相同：每条用例自己起一个新浏览器（读到的总是「这个浏览器第一次」，冷启动才是玩家第一次开局的样子），页内逐帧记 rAF，
 // 过渡屏期间 = 点「开始」那一刻到 `data-play-state` 变成 `playing`。判据两条：这段里帧间隔的最大值，与 ≥ 200 ms 的帧数
 // （后一条防的是把一个长任务切成几段同样长的就算达标，模块 C 复查 N2 的建议）。
-import { test, expect, chromium, type LaunchOptions, type Page } from '@playwright/test'
+import { expect, chromium, type LaunchOptions, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { buildFixtureOsz, grayPng, installSlowTrackDecode, setSlowDecodeMs, parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { gotoSongSelect } from './helpers/navigation'

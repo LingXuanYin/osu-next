@@ -4,7 +4,8 @@
 // 5 号票：官方这 250 里含底部一行 13 的轴标签（`HitEventTimingDistributionGraph.cs:153`），`results-histogram` 量的是含轴行的整体，仍是 250u；
 // 柱子区 237u 与轴行 13u 在 `5-results-chart-details.spec.ts` 里量。
 // 谱面是自造的短谱（圆 / 咚 / 四键，纯 ASCII），靠选歌页 Ctrl+Enter 的 autoplay 打满、不按键，统计面板里有命中事件可画。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'

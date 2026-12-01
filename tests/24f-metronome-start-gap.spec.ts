@@ -65,7 +65,8 @@
 //
 // 数值与公式同一出处：`lookaheadFloorMs` 从 `src/mods/metronome.ts` 导入，不在这里再抄一份数字。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

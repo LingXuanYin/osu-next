@@ -15,7 +15,8 @@
 // 默认结构下集内难度面板不显示文件名，库里的谱面先是集合面板。「这份文件导入出来的那一条已经进列表」改成按集合标题等集合面板出现
 // （两份谱面的标题互不相同，见 `buildOsu` 的 Title），开局改成 `selectDifficulty` 选中那个难度之后再开。
 // 防「开错另一份谱面」的目的不变（02c / DEBTS D78）：开的是刚选中的、标题与难度名都唯一的那一行。
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

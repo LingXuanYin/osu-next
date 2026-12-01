@@ -10,7 +10,8 @@
 //
 // 入口说明：工具栏「设置」按钮（A–K、S、I8）与 Ctrl+O（O1–O3，第一阶段补上）。主菜单的设置入口由 `MainMenu.svelte` 的 `onSettings` 触发，没有稳定的 testid，这里不覆盖。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */

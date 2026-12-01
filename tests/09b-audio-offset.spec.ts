@@ -5,7 +5,8 @@
 // 读的都是真实状态：`window.__owGameplayClockOffsets`（游玩屏里那个真 `AudioClock` 的 userOffsetMs 与 totalOffsetMs）、
 // `window.__owOffsetWizard`（向导此刻的阶段与结果）、设置页的滑条值与提示文字。击键走真实的 KeyboardEvent，经向导的 keydown 监听器。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 

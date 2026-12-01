@@ -23,7 +23,8 @@
 // 按下一个会被门拦下的键并一直按住，覆盖 tick2 与尾；约 8150ms 松开。全程走真实经过的时间
 // （不 seek）——录制/结算/重看这条链路依赖真实的 IndexedDB 写入时机，不能用确定性跳字表达。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'

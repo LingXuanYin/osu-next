@@ -52,7 +52,8 @@
 // 拔线点：`src/engine/AudioClock.ts` 的帧间插值（把 `getCurrentTimeMs()` 换回「直接返回
 // `rawSourceTimeMs()`」）必须让这条用例精确变红——证据见 `.tmp/24d-report.md`。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

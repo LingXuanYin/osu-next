@@ -5,7 +5,8 @@
 // `getCurrentTimeMs()` 返回「未修正的 buffer 位置 - totalOffsetMs」（totalOffsetMs =
 // baseLatencyMs + userOffsetMs）。替身不模拟真时钟的其它任何行为（暂停/恢复、速率等），
 // 只用来证明 trackTimeMsFromCapture 这条还原式算出的数，等于时钟对外会读到的数。
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './seededTest'
 import { collectPageErrors } from './pageErrors'
 import { installTrackTimeCapture, trackTimeMsFromCapture, type TrackTimeCapture } from './trackTime'
 

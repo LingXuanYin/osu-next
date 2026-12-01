@@ -14,7 +14,8 @@
 //   · `App.svelte` 里 `firstRun.startup()` 不调 ⇒ B1 的向导根本不出现，红；
 //   · `firstRunSetup.ts` 的 `next()` 走完不调 `markDone` ⇒ B2 刷新后向导又弹出来，红。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
 import { FIRST_VISIT_STORAGE, readStoredSetting } from './helpers/firstRunStorage41'
 import { collectPageErrors } from './helpers/pageErrors'

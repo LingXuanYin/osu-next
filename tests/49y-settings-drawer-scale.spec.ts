@@ -6,7 +6,8 @@
 //
 // 等比：主面板与改键子面板各取一组锚点（字号、nub、下拉、恢复钮……），1280×720、1920×1080、2560×1440 下 = 1024×768 的读数 × s1（±1 px）。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { openKeybindsSubPanel } from './helpers/keybindsSubPanel32d'

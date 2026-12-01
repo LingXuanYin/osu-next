@@ -12,7 +12,8 @@
 //   M10 ignoreReportedStorageFailure 什么都吞（只在单测上红：kvStoreBoundary.test.mts 里「没经过边界」「非对象」「cause 包装」几条；E2E 里的错都已上报，看不出来）
 //   M11 guarded 不记「已上报」（去掉 storageFailure.ts 的 reportStorageFailure 里的 markStorageErrorReported；E-D1、E-H1、E-H2 在 pageErrors 上红；同一份登记也供导入分流，E-Q1、E-Q3 同时红：卡片列表为空，未查明原因）
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { demoOszPayload } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { addStorageFault, armStorageFault } from './helpers/storageFault10b'

@@ -17,7 +17,8 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { test, expect, type Browser, type Page } from '@playwright/test'
+import { expect, type Browser, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { parallaxOffAtBoot } from './helpers/firstRunStorage41'
 import { freshPage } from './helpers/toolbarShowProbe'

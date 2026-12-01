@@ -12,7 +12,8 @@
 // **拔线**（副本里做，见 .tmp/20b-b-evidence/）：写死时间跨度 → 速度用例红；方向写死 Down → 方向用例红；
 // 高光 alpha 恒 1 / 栅格改 100 → 高光用例红；染色恒开或恒关 → 染色用例红；F3/F4 去掉写回 → 刷新后读回默认，红。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { gotoSongSelect } from './helpers/navigation'

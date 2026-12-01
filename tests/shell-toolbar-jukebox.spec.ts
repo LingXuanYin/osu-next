@@ -5,7 +5,8 @@
 // npx playwright test -c playwright.isolated.config.ts tests/shell-toolbar-jukebox.spec.ts`），
 // 具体运行记录、拔线变红证据见本轮报告，不再声称"手动跑过等价脚本"这种间接证据。
 
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'

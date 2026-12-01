@@ -9,7 +9,8 @@
 // 评级字母 1950 ms 才出现）——除了分数 / 统计项的淡入，它们各 100 ms、错开 200 ms 一项，用 `!important` 把它们的不透明度钉成终值，让圈成为窗口里唯一的逐帧变化者。
 // trace 里数窗口内主线程的 `Paint` 次数与 `RasterTask` 个数（两者都按页面文档、窗口内算）。
 // 窗口的帧数是固定的 60（不随 rAF 帧率变），所以计数的比较不受 32 Hz / 60 Hz 影响。
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'

@@ -10,7 +10,8 @@
 // 量法：每条用例自己起一个新浏览器（与 Playwright 的 worker、用例顺序无关，读到的总是「这个浏览器第一次」——冷启动才是玩家第一次开局的样子，
 // 编过的 GPU 程序在同一个浏览器里会复用，暖的读数量不到 ②），页内逐帧记 rAF，起播时刻取 `data-play-state` 变成 `playing` 的那一刻，
 // 判据是跨过起播后 500 ms 内的帧间隔的最大值。
-import { test, expect, chromium, type LaunchOptions, type Page } from '@playwright/test'
+import { expect, chromium, type LaunchOptions, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { buildFixtureOsz, grayPng, installSlowTrackDecode, setSlowDecodeMs, parkPointerOffLoaderColumn } from './helpers/framebuffer36c'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { gotoSongSelect } from './helpers/navigation'

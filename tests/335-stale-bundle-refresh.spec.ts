@@ -5,7 +5,8 @@
 //   · 不自动刷新：提示出现之后页面状态保持（标记还在），直到玩家点按钮；
 //   · 解除拦截、点刷新之后页面重新加载，之后能正常开局。
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { demoOszPayload } from './helpers/demoOsz'
 import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { gotoSongSelect } from './helpers/navigation'

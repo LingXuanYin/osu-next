@@ -25,7 +25,8 @@
 // 旧写法拿画面角落 (5,5) 当背景，而兜底渐变背景（`src/engine/backdrop/fallbackTexture.ts`，径向、圆心在 (0.5W, 0.4H)）在接盘线那一行比角落亮 3–4 LSB，
 // 这就是逐条 α 的常数偏置（dashing +0.0146、hyperdashing +0.0226）的来源，定量推导见 `screenshotWithAndWithoutTrails` 的头注释。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect, reloadToSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'

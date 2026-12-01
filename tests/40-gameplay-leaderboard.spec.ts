@@ -8,7 +8,8 @@
 //
 // 拔线照 CLAUDE.md「计划与流程」由先红后绿满足，不另建变异副本，见文件末尾。
 
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { seekToTrackTime, waitForGameplayPlaying } from './helpers/gameplayReady'

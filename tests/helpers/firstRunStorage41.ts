@@ -14,8 +14,8 @@ import { SETTINGS_SCHEMA } from '../../src/settings/schema.ts'
 import { BOOT_PRECOMPILE_RECORD, bootBuildKeyFromHtml } from '../../src/boot/bootPrecompile.ts'
 
 /** `src/main.ts` 里设置库的库名与 store 名（`createIdbStore('settings', 'kv')`）。 */
-const SETTINGS_DB_NAME = 'settings'
-const SETTINGS_STORE_NAME = 'kv'
+export const SETTINGS_DB_NAME = 'settings'
+export const SETTINGS_STORE_NAME = 'kv'
 
 export interface SeededStorageState {
   cookies: never[]
