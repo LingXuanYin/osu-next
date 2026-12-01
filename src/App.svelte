@@ -1043,6 +1043,8 @@
   const stageFollowsToolbar = $derived(screen.name !== 'play' && screen.name !== 'intro')
   let toolbarTween: { from: number; to: number; startMs: number; anim: Animation | null } = { from: 0, to: 0, startMs: 0, anim: null }
   let toolbarTweenRaf = 0
+  /** issue #3：工具栏位移动画此刻在走（`stepToolbarTween` 写），舞台在这段时间里自带合成层，见 `applyToolbarOffset`。 */
+  let toolbarSliding = false
   let viewportW = typeof window === 'undefined' ? 1024 : window.innerWidth
   let viewportH = typeof window === 'undefined' ? 768 : window.innerHeight
   const TOOLBAR_SLIDE_MS = 500
@@ -1056,12 +1058,19 @@
         el.style.removeProperty('height')
         el.style.removeProperty('translate')
         el.style.removeProperty('scale')
+        el.style.removeProperty('will-change')
       } else {
         const fit = stageFit(viewportW, viewportH, f * OFFICIAL_TOOLBAR_UNITS * screenUnits(viewportW, viewportH).s1)
         el.style.setProperty('width', `${fit.width}px`)
         el.style.setProperty('height', `${fit.height}px`)
         el.style.setProperty('translate', `0px ${fit.translateY}px`)
         el.style.setProperty('scale', `${fit.scale}`)
+        // issue #3：滑动期间舞台单独成一个合成层。排版盒、位移、缩放照旧逐帧写（与官方 `OsuGame.cs:1722` 逐帧改 `Padding.Top` 一样逐帧重排，几何不变）；
+        // 合成层让浏览器不必为每帧的小数缩放把整页按新比例重新光栅（滑动中只重光栅随舞台宽真正变了的内容），代价是滑动中的字形由合成器按至多约 5% 的比例重采样。
+        // 走完（收起后停在非恒等缩放上）那一帧撤掉，内容按终点的比例光栅一次，静止画面与改前逐像素同一条路径。
+        // 212 否决的「滑动中冻住排版盒、只写变换」与这里不同：那会让按舞台宽 50% 排的列错位（1280×720 起步那一帧右缘差约 70 px），见 issue #3 的 PR 说明。
+        if (toolbarSliding) el.style.setProperty('will-change', 'transform')
+        else el.style.removeProperty('will-change')
       }
     }
     // 抽屉的顶边 = 工具栏此刻占的高度（`overlayOffsetContainer.Padding.Top`，`OsuGame.cs:1723`）。全显时交还给样式表的 `var(--toolbar-height)`。
@@ -1101,6 +1110,7 @@
     } else p = (frameMs - toolbarTween.startMs) / TOOLBAR_SLIDE_MS
     p = Math.min(1, Math.max(0, p))
     setToolbarShownFraction(toolbarTween.from + (toolbarTween.to - toolbarTween.from) * outQuint(p))
+    toolbarSliding = p < 1
     applyToolbarOffset()
     if (p < 1) toolbarTweenRaf = requestAnimationFrame(stepToolbarTween)
   }
