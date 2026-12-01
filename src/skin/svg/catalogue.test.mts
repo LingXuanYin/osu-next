@@ -189,13 +189,13 @@ test('Argon 光标外环：56 单位画布 = 28 osu px（2 单位/px）；边框
   assert.match(svg, /fill="hsl\(0, 0%, 62\.5%\)" fill-opacity="0\.4"/)
 })
 
-test('Argon 光标内环：同一 56 单位画布，白环边宽 2 px = 4 单位、不透明度 0.8，贴在外环边框内缘（半径 16 → 12 单位）；不 tint', () => {
+test('Argon 光标内环：同一 56 单位画布，白环边宽 2 px = 4 单位、不透明度 0.8，贴在外环的最外缘（官方遮罩边框画在容器最外圈、叠在外环渐变边框之上；圆心线半径 28 − 4/2 = 26）；不 tint', () => {
   const entry = TEXTURE_CATALOGUE['argon-cursor-innerring']
   assert.ok(entry, '总表里应有 argon-cursor-innerring')
   assert.equal(entry.tintable, false, '内环是白的，不随主题色')
   const svg = decode('argon-cursor-innerring')
   assert.match(svg, /viewBox="0 0 56 56"/)
-  assert.match(svg, /<circle cx="28" cy="28" r="14" fill="none" stroke="hsl\(0, 0%, 100%\)" stroke-width="4" stroke-opacity="0\.8"\/>/)
+  assert.match(svg, /<circle cx="28" cy="28" r="26" fill="none" stroke="hsl\(0, 0%, 100%\)" stroke-width="4" stroke-opacity="0\.8"\/>/)
 })
 
 test('Argon 光标中心点与光晕：中心点直径 28 × 0.2 = 5.6 px（4 单位/px：r = 11.2），白、不 tint；光晕 46 px 画布（半径 = 2.8 + 20 = 22.8 取整 23）径向渐变，无彩色、可 tint', () => {

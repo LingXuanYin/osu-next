@@ -38,11 +38,13 @@ export function argonCursorRing(): string {
   return svgDataUri(size, size, body)
 }
 
-/** 内环（`ArgonCursor.cs:43-60`）：白、边宽 2 px、不透明度 0.8。官方它与外环同尺寸、边框被外环的粗边盖住；这里画在外环边框内缘（半径 8 → 6 px）让它看得见。2 单位/px。 */
+/** 内环（`ArgonCursor.cs:43-60`）：白、边宽 2 px、不透明度 0.8。官方它是外环的子节点、与外环同尺寸；`CircularContainer` 的边框由遮罩着色器画在遮罩矩形的最外圈
+ *  （`CompositeDrawable.DrawNode.cs:90-108` 的 `maskingInfo`），内环在外环自己的 6 px 渐变边之后画，所以这条 2 px 白边以 0.8 不透明度叠在渐变环的**最外缘**：
+ *  外缘一圈细白边，往里是 4 px 渐变环。旧版画在渐变环内缘（半径 8 → 6 px），与官方相反。2 单位/px。 */
 export function argonCursorInnerRing(): string {
   const size = CURSOR_RING_SIZE_OSU * 2
   const c = size / 2
-  return svgDataUri(size, size, ring(c, c, c - 6 * 2 - 2, NEUTRAL_WHITE, 2 * 2, 0.8))
+  return svgDataUri(size, size, ring(c, c, c - 2, NEUTRAL_WHITE, 2 * 2, 0.8))
 }
 
 /** 中心点（`ArgonCursor.cs:63-69`）：白色实心圆，直径 5.6 px。4 单位/px：画布 24，半径 11.2。 */
