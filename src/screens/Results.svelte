@@ -89,10 +89,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
   import { resultsBackHit } from './results/resultsBack.ts'
+  import { resultsKeyAction, resultsSelectYieldsTo } from './results/resultsKeys.ts'
   import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
   const RESULTS_EXIT_FADE_MS = 100
-  import { pressedKeysOf } from './songSelectKeys.ts'
+  import { pressedKeysOf, type GateTarget } from './songSelectKeys.ts'
   import { getSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
@@ -192,6 +193,18 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       e.preventDefault()
       return
     }
+    // 13rk：`QuickExit`（缺省 Ctrl+`）按一下直接退出、`Select`（缺省 Space / Enter）在任何位置切换统计面板，都走改键表（官方 `ResultsScreen.cs:493-514`，`resultsKeys.ts`）。
+    const action = resultsKeyAction(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)
+    if (action === 'quickExit') {
+      e.preventDefault()
+      exitNow()
+      return
+    }
+    if (action === 'select' && !resultsSelectYieldsTo(gateTargetOf(e.target), e.target === cardEl)) {
+      e.preventDefault()
+      toggleStatistics()
+      return
+    }
     // 121（C-01、F-07）：返回键（缺省 Esc）退出结算页（`resultsBack.ts`）。
     if (resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)) {
       e.preventDefault()
@@ -221,13 +234,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       closeStatistics()
       return
     }
+    exitNow()
+  }
+  /** 13rk：`QuickExit` 不先收统计面板，直接退出（官方 `ResultsScreen.OnPressed(QuickExit)` → `this.Exit()`，`:502-508`；只有 Back 才先收，`:427-436`）。 */
+  function exitNow(): void {
     if (leaving) return
     leaving = true
     onBack()
   }
 
   // 303：统计面板（官方 `StatisticsPanel` 与 `ResultsScreen.cs:440-492`）。默认隐藏；点已展开的成绩卡切换，点面板空白处也收起（官方 `StatisticsPanel.OnClick`）。
-  // 开合全是 Web Animations，读屏与键盘不依赖它们：成绩卡是 `role="button"`，Enter / Space 切换。数值与出处见 `results/statisticsPanel.ts`。
+  // 开合全是 Web Animations，读屏与键盘不依赖它们：成绩卡是 `role="button"`，Enter / Space 由窗口级的 `Select`（`resultsKeys.ts`，走改键表）切换。数值与出处见 `results/statisticsPanel.ts`。
   let cardEl: HTMLElement | null = null
   let panelEl: HTMLElement | null = null
   let dimEl: HTMLElement | null = null
@@ -315,10 +332,17 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     else openStatistics()
   }
 
-  function onCardKeydown(e: KeyboardEvent): void {
-    if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return
-    e.preventDefault()
-    toggleStatistics()
+  /** 事件目标的判别字段（文本框 / 原生部件 / 按钮），喂给 `resultsSelectYieldsTo`。 */
+  function gateTargetOf(target: EventTarget | null): GateTarget | null {
+    if (!(target instanceof HTMLElement)) return null
+    return {
+      tagName: target.tagName,
+      type: (target as HTMLInputElement).type,
+      isContentEditable: target.isContentEditable,
+      dataset: target.dataset,
+      role: target.getAttribute('role'),
+      href: target.getAttribute('href'),
+    }
   }
 
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
@@ -629,7 +653,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
-    <!-- 303：成绩卡可点（官方 `ScorePanel.OnClick` → `PostExpandAction` 切换统计面板，`ResultsScreen.cs:136`）。读屏与键盘：`role="button"`、Enter / Space 切换、`aria-expanded`。 -->
+    <!-- 303：成绩卡可点（官方 `ScorePanel.OnClick` → `PostExpandAction` 切换统计面板，`ResultsScreen.cs:136`）。读屏与键盘：`role="button"`、Enter / Space（`Select`，改键表）切换、`aria-expanded`。 -->
+    <!-- 13rk：键盘由窗口级 keydown 处理（`Select` 走改键表，不挂在卡上，卡没有焦点也生效），所以这里没有卡自己的键盘处理器。 -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="card"
       data-testid="results-card"
@@ -639,7 +665,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       aria-controls="results-statistics-panel"
       bind:this={cardEl}
       onclick={toggleStatistics}
-      onkeydown={onCardKeydown}
     >
       {#if beatmapInfo}
         <header class="card-info">
