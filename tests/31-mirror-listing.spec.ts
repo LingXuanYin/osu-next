@@ -75,7 +75,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('listing-notice')).toContainText(LABEL[first]!)
 
     // 难度谱：Alpha 有 osu 与 mania 两个模式。
-    await expect(card(page, 900001).locator('.mode-count')).toHaveCount(2)
+    await expect(card(page, 900001).locator('.spectrum-group')).toHaveCount(2)
 
     // 换状态：Graveyard 里只有 Charlie。
     await page.getByTestId('listing-status-graveyard').click()
@@ -216,7 +216,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('listing-card')).toHaveCount(2)
     await expect(page.getByTestId('listing-minimal')).toBeVisible()
     await expect(page.getByTestId('listing-notice')).toContainText('SayoBot')
-    await expect(card(page, 900001).locator('.mode-count')).toHaveCount(0)
+    await expect(card(page, 900001).locator('.spectrum-group')).toHaveCount(0)
     expect(fake.hostsOf('search').filter((h) => h === 'api.sayobot.cn').length).toBe(1)
   })
 
@@ -544,6 +544,68 @@ test.describe('谱面列表（#31）', () => {
     })
     await expect(page.getByTestId('listing-card')).toHaveCount(45)
     expect(fake.mirrorRequests.some((r) => isSearch(r.url) && offsetOf(r.url) === 30 && /[?&](q|query)=page/.test(r.url))).toBe(true)
+  })
+
+  test('卡片照官方难度谱（#73c）：按星级上色的点、悬停展开难度列表带星级；下完的卡片明说「已入库」', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    const alpha = card(page, 900001)
+    await expect(alpha).toBeVisible()
+
+    // 官方 `DifficultySpectrumDisplay`：每个难度一个点，颜色是 `ForStarDifficulty(星级)`；1.6 星与 4.1 星的点颜色不同。
+    const dots = alpha.getByTestId('listing-spectrum').locator('[data-stars]')
+    await expect(dots).toHaveCount(3)
+    const colours = await dots.evaluateAll((els) => els.map((el) => ({ stars: el.getAttribute('data-stars'), colour: getComputedStyle(el).backgroundColor })))
+    expect(new Set(colours.map((c) => c.colour)).size).toBe(3)
+    expect(colours.every((c) => c.colour !== 'rgba(0, 0, 0, 0)')).toBe(true)
+
+    // 官方 `BeatmapCardExtraInfoRow.OnHover → ExpandAfterDelay`：悬停在底行上，延迟后展开难度列表（`BeatmapCardDifficultyList`）：一个游玩模式一组、组内星级升序，带星级胶囊。
+    await expect(alpha.getByTestId('listing-difficulty-list')).toBeHidden()
+    await alpha.getByTestId('listing-spectrum').hover()
+    const list = alpha.getByTestId('listing-difficulty-list')
+    await expect(list).toBeVisible()
+    await expect(list.getByTestId('listing-difficulty-row')).toHaveText([/Easy/, /Hard/, /4K/])
+    await expect(list.getByTestId('listing-difficulty-stars')).toHaveText(['1.60', '4.09', '3.30']) // 官方 `FormatStarRating` 向下取整到两位：4.1 在双精度里是 4.0999…，显示 4.09（`songSelectStarRating.ts` 同）
+    await page.getByTestId('listing-search').hover()
+    await expect(list).toBeHidden()
+
+    // 下载完成之后：卡片明说「已入库」，并有去谱面的按钮。
+    await alpha.getByTestId('listing-download').click()
+    await reopenListing(page)
+    await expect(alpha).toHaveAttribute('data-state', 'local')
+    await expect(alpha.getByTestId('listing-in-library-label')).toBeVisible()
+    await expect(alpha.getByTestId('listing-in-library')).toBeVisible()
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('列表往下滚时，头部与关闭钮仍在浮层顶上（#73c）', async ({ page, baseURL }) => {
+    const many: FakeSet[] = Array.from({ length: 45 }, (_, i) => ({
+      id: 910000 + i,
+      title: `Page Fixture ${String(i).padStart(2, '0')}`,
+      artist: 'Page Artist',
+      creator: 'pager',
+      ranked: 1,
+      video: false,
+      difficulties: [{ version: 'Hard', mode: 0, stars: 3 }],
+    }))
+    await installFakeMirror(page, many, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(30)
+    const scroll = page.getByTestId('listing-scroll')
+    await scroll.evaluate((el) => {
+      el.scrollTop = 400
+    })
+    await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(300)
+    const box = (await scroll.boundingBox())!
+    const close = (await page.getByTestId('listing-close').boundingBox())!
+    expect(close.y).toBeGreaterThanOrEqual(box.y - 1)
+    expect(close.y + close.height).toBeLessThanOrEqual(box.y + 120)
+    // 点得到：关闭钮上方没有别的东西压着。
+    await page.getByTestId('listing-close').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
   })
 
   test('没有 Content-Length 时进度条是不定进度，不停在 0%', async ({ page, baseURL }) => {
