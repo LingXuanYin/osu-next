@@ -2245,6 +2245,7 @@
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
+  --font-weight-extrabold: 800; /* Manrope 可变轴的最高档（200–800）；--font-weight-black 的 900 在它上面落到 800，字标等要黑体的地方直接取真实的 800 */
   --font-weight-black: 900;
 
   /* Title/Subtitle 用 regular，Heading1 用 bold，Heading2 用 semibold，

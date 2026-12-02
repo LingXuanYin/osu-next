@@ -17,6 +17,7 @@
   import Icon from '../shell/Icon.svelte'
   import { stageFit } from '../design/screenUnits.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
+  import { RIPPLE_INSET_PERCENT, rimGeometry } from '../screens/menu/logoRim.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
   import { LOGO_CANVAS_EXTENT, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
 
@@ -117,7 +118,7 @@
         <!-- logo（`MenuLogo.svelte` + `LogoVisualiser.svelte`）。 -->
         <div class="logo-wrap" style:width="{diameter}px" style:height="{diameter}px">
           {#if shown > si * 4 + 2}
-            <span class="logo-ripple"><span class="logo-ripple-disc"></span></span>
+            <span class="logo-ripple"><span class="logo-ripple-disc" style:inset="{RIPPLE_INSET_PERCENT}%"></span></span>
             <canvas class="logo-visualiser" style:width="{200 * VISUALISER_EXTENT}%" style:height="{200 * VISUALISER_EXTENT}%" use:paintVisualiser></canvas>
           {/if}
           {#if shown > si * 4 + 3}
@@ -130,7 +131,8 @@
                   <span class="logo-flash"></span>
                 </span>
                 <!-- 字号系数同 `MenuLogo.svelte`（来由见那里的样式注释），两处一致由 `bootPrecompileLogoFace.test.mts` 守着。 -->
-                <span class="logo-face" style:font-size="{diameter * 0.0657}px">su!webo</span>
+                <span class="logo-rim" style:inset="{rimGeometry(diameter).insetPercent}%" style:border-width="{rimGeometry(diameter).borderWidthPx}px"></span>
+                <span class="logo-face" style:font-size="{diameter * 0.112}px">su!webo</span>
                 <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
               </span>
             </span>
@@ -380,13 +382,24 @@
     z-index: -1;
     transform: skewX(calc(var(--shear-angle) * -1));
     transform-origin: center;
+    border-radius: var(--radius-xs);
+    overflow: hidden;
+    background: var(--surface-2);
     box-shadow: 0 0 calc(var(--u) * 8) hsl(0 0% 0% / 0.2);
   }
-  .mm-button[data-role='play'] .mm-button-fill {
-    background: hsl(var(--accent-h) 70% 56%);
+  .mm-button-fill::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--u) * 5);
+    background: var(--text-tertiary);
   }
-  .mm-button[data-role='settings'] .mm-button-fill {
-    background: var(--menu-button-neutral);
+  .mm-button[data-role='play'] .mm-button-fill::before {
+    left: auto;
+    right: 0;
+    background: var(--accent);
   }
   .mm-button-fill::after {
     content: '';
@@ -418,6 +431,7 @@
     font-size: calc(var(--u) * 32);
     line-height: 1;
     margin-top: calc(var(--u) * -4);
+    color: var(--text-primary);
     transform-origin: calc(var(--u) * 16) calc(var(--u) * 18);
     filter: drop-shadow(0 calc(var(--u) * 2) 0 hsl(0 0% 0% / 0.2));
     rotate: 7deg;
@@ -434,10 +448,7 @@
     justify-self: center;
     margin: 0 0 calc(var(--u) * 7) calc(var(--u) * -3);
     font-size: calc(var(--u) * 16);
-    font-weight: var(--font-weight-regular);
-    color: hsl(0 0% 100%);
-  }
-  .mm-button[data-role='settings'] .mm-button-text {
+    font-weight: var(--font-weight-medium);
     color: var(--text-primary);
   }
 
@@ -508,14 +519,21 @@
     mix-blend-mode: plus-lighter;
     animation: pc-flash 350ms linear infinite alternate;
   }
+  .logo-rim {
+    position: absolute;
+    border-radius: 50%;
+    border-style: solid;
+    border-color: var(--text-primary);
+  }
   .logo-face {
     position: relative;
     z-index: 1;
     font-family: var(--font-family-base);
-    font-weight: var(--font-weight-black, 900);
+    font-weight: var(--font-weight-extrabold);
+    line-height: 1;
     color: hsl(0 0% 100% / 0.92);
-    letter-spacing: -0.02em;
-    text-shadow: 0 2px 6px hsl(340 60% 22% / 0.55);
+    letter-spacing: -0.035em;
+    text-shadow: 0 0.04em 0.12em hsl(340 60% 22% / 0.5);
   }
   .logo-impact {
     position: absolute;
