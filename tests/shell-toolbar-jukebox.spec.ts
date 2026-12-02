@@ -242,6 +242,12 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     await expect(inPanel).toHaveCount(2)
     await expect(inPanel.first()).toContainText('76 second error') // 最新的在最前
     await expect(page.getByTestId('notification-section-count-notifications')).toHaveText('2')
+    await expect(inPanel.first(), '面板里的错误卡是 group，不是 alert（一批旧卡同时挂上，不能被读屏一口气念完）').toHaveAttribute('role', 'group')
+
+    // 面板是模态：开着时在选歌页打字不能漏进搜索框（`modalOverlayOpen()` 含通知面板；不含时选歌页会把点面板空白处掉下来的焦点收回搜索框）。
+    await page.getByTestId('notification-section-notifications').locator('h2').click()
+    await page.keyboard.type('zq')
+    await expect(page.getByTestId('search-input')).toHaveValue('')
 
     await page.getByTestId('notification-clear-all-notifications').click()
     await expect(inPanel).toHaveCount(0)
@@ -249,6 +255,7 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     await page.keyboard.press('Escape')
     await expect(button).toHaveAttribute('aria-expanded', 'false')
     await expect(panel).toHaveCount(0, { timeout: 5000 })
+    await expect(button, '收起后焦点回到工具栏的通知按钮').toBeFocused()
     await page.waitForTimeout(500)
     await expect(page.getByTestId('song-select'), 'Esc 只收面板（官方 `OsuFocusedOverlayContainer` 先收下 Back），选歌页不当返回键').toBeVisible()
     await expect(page.getByTestId('toolbar-notification-badge'), '收起时全部已读').toHaveCount(0)

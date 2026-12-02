@@ -836,7 +836,9 @@
     cycleFrameStatistics: () => cycleFrameStatisticsMode(),
     // Ctrl+N 等于点一下工具栏的通知按钮（官方 `ToolbarNotificationButton.cs:27` 的 Hotkey）：同一条路 `handleToolbarNotifications`。
     // 工具栏被 Ctrl+T 收起时按钮不在 DOM 里，焦点落点退到 body。
+    // 首次运行向导、偏移向导开着时不处理：面板会被上面的 `$effect` 立刻收回，只留一次开合音与一闪而过的面板。
     toggleNotifications: () => {
+      if (firstRunState.open || offsetWizardOpen) return
       toolbarRef?.flashButton('notifications')
       handleToolbarNotifications(document.querySelector<HTMLElement>('[data-testid="toolbar-notifications"]') ?? document.body)
     },

@@ -7,7 +7,7 @@
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { msg, registerTranslations } from './core.ts'
-import { collectFontSample, loadLanguageFonts, preloadCurrentLanguageFonts, switchLanguage, type FontLoadDeps } from './languageSwitch.ts'
+import { cancelPendingLanguageSwitch, collectFontSample, loadLanguageFonts, preloadCurrentLanguageFonts, switchLanguage, type FontLoadDeps } from './languageSwitch.ts'
 import { currentLanguage } from './index.ts'
 import { getSetting, resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -120,4 +120,46 @@ test('preloadCurrentLanguageFonts：启动时语言已是韩文就等字体；�
   calls[0]!.settle()
   await pending
   assert.equal(resolved, true)
+})
+
+/** 把 `console.warn` 收进数组，跑完还原。 */
+async function captureWarnings<T>(run: () => Promise<T>): Promise<{ result: T; warnings: string[] }> {
+  const warnings: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '))
+  try {
+    return { result: await run(), warnings }
+  } finally {
+    console.warn = original
+  }
+}
+
+test('preloadCurrentLanguageFonts：字体一直不到，等满上限就放行挂载（带一条警告）', async () => {
+  const { deps, calls } = manualLoader()
+  setSetting(SETTINGS_SCHEMA.language, 'ko')
+  const { warnings } = await captureWarnings(() => preloadCurrentLanguageFonts(deps, 20))
+  assert.equal(calls.length, 1, '请求发出了，只是一直没完成')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0]!, /not ready after 20 ms/)
+})
+
+test('switchLanguage：字体一直不到，等满上限后照样切过去（字体随后到），不卡死', async () => {
+  const { deps, calls } = manualLoader()
+  setSetting(SETTINGS_SCHEMA.language, 'en')
+  const { warnings } = await captureWarnings(() => switchLanguage('ko', deps, 20))
+  assert.equal(getSetting(SETTINGS_SCHEMA.language), 'ko')
+  assert.equal(warnings.length, 1)
+  calls[0]!.settle()
+})
+
+test('cancelPendingLanguageSwitch：设置页「撤销」直接写语言前调它，晚到的韩文不会盖掉这次写入', async () => {
+  const { deps, calls } = manualLoader()
+  setSetting(SETTINGS_SCHEMA.language, 'en')
+  const pending = switchLanguage('ko', deps)
+  await flush()
+  cancelPendingLanguageSwitch()
+  setSetting(SETTINGS_SCHEMA.language, 'zh')
+  calls[0]!.settle()
+  await pending
+  assert.equal(getSetting(SETTINGS_SCHEMA.language), 'zh')
 })

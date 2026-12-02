@@ -2865,14 +2865,17 @@ body {
  * 按文节断。33 段 A / E 当初只在语言小节、过渡屏上各写了局部规则，别处（通知、设置条目说明、选歌页、对话框）仍按字断，现在收成这一条。
  * 写在根上：`word-break` 继承，所有没有自己声明的后代都得到它；选择器用 `:root:lang(ja)` 而不是 `:lang(ja)`，免得每个元素各自匹配、把组件里的局部声明压掉。
  * `<html lang>` 由 `src/i18n/index.ts` 的 `bindDocumentLanguage` 跟着界面语言写。中文的断行规则不在这里。
- * #76：韩文有空格词界，同样写在根上：`keep-all` 只在空格处断，「사용자 인터페이스」这类词不会被拆到两行。各组件里已有的 `:lang(ko)` 局部规则（设置导航、语言小节、过渡屏卡片）照旧，它们是更具体的选择器。
+ * #76：韩文有空格词界，`keep-all` 只在空格处断，「사용자 인터페이스」这类词不会被拆到两行。**不写在根上**：谱面标题、艺术家这类用户数据里中日文没有空格，`keep-all` 下整串不换行会溢出；
+ * 只给界面文案的容器加（设置、首次运行向导、工具栏、通知与通知面板、确认框），外加 `overflow-wrap: break-word` 兜底（只在整行放不下时才断，不影响最小宽度计算）。
+ * 各组件里已有的 `:lang(ko)` 局部规则（设置导航、语言小节、过渡屏卡片）照旧，它们是更具体的选择器。
  * 断行属于浏览器载体的排版，不是 parity 的对照对象。 */
 :root:lang(ja) {
   word-break: auto-phrase;
 }
 
-:root:lang(ko) {
+:root:lang(ko) :is(.settings-screen, .frs, .toolbar, .notification-item, .notification-panel, .cd-overlay) {
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 /* 文本框照常可选、可编辑：文本类 `input`、`textarea`、可编辑区域。 */

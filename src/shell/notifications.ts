@@ -172,7 +172,30 @@ function forwardToPanel(forwarded: readonly NotificationItem[]): void {
     hoveredIds.delete(item.id)
     panelOrder.unshift(item.id)
   }
-  if (moved) emit()
+  if (moved) {
+    trimPanel()
+    emit()
+  }
+}
+
+/**
+ * 面板里的条目上限。**有意偏离官方**：官方 `NotificationOverlay` 的分区不设上限，一个长会话里面板可以一直长；本仓的面板只在内存里、随会话存在，
+ * 设个上限免得导入大量谱面、反复报错时无限增长。超出时先丢最早的、已经结束的（进行中的进度卡不丢：丢了它，任务就没处显示、也取消不了）。
+ */
+export const PANEL_ITEM_LIMIT = 100
+
+function trimPanel(): void {
+  let at = panelOrder.length - 1
+  while (panelOrder.length > PANEL_ITEM_LIMIT && at >= 0) {
+    const id = panelOrder[at]!
+    const item = items.get(id)
+    if (!item || isOngoingProgress(item)) { // 还没登记进 `items` 的（刚 `placeNew`、调用方随后才写入）也不动
+      at--
+      continue
+    }
+    dismiss(id) // 从 panelOrder 里摘掉这一项，`at` 指向的下一个（更新的）位置不变
+    at = Math.min(at, panelOrder.length) - 1
+  }
 }
 
 /**
@@ -186,6 +209,7 @@ function placeNew(id: string): void {
   if (panelOpen) {
     toastIds.delete(id)
     panelOrder.unshift(id)
+    trimPanel()
   } else {
     toastIds.add(id)
   }

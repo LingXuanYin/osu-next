@@ -13,6 +13,7 @@ import {
   getLive,
   getPanelItems,
   isPanelOpen,
+  PANEL_ITEM_LIMIT,
   pushError,
   pushInfo,
   pushProgress,
@@ -246,4 +247,22 @@ test('subscribeLive：托盘、面板、已读的任何变化都通知；取消�
   const frozen = calls
   pushInfo('二', { autoDismissMs: null })
   assert.equal(calls, frozen)
+})
+
+test('面板条目上限 100（有意偏离官方：官方不设上限）：超出先丢最早的、已结束的；进行中的进度卡不丢', () => {
+  setPanelOpen(true)
+  pushProgress('running-1', '导入中', { current: 0, total: 3 })
+  const first = pushInfo('最早的提示')
+  for (let i = 0; i < PANEL_ITEM_LIMIT; i++) pushInfo(`提示 ${i}`)
+  const panel = getPanelItems()
+  assert.equal(panel.length, PANEL_ITEM_LIMIT)
+  assert.ok(!ids(panel).includes(first), '最早的已结束条目先丢')
+  assert.ok(ids(panel).includes('running-1'), '进行中的进度卡留着')
+  assert.equal(panel[0]!.message, `提示 ${PANEL_ITEM_LIMIT - 1}`, '最新的在最前')
+})
+
+test('面板条目上限：从托盘转进来的也受限', () => {
+  for (let i = 0; i < PANEL_ITEM_LIMIT + 5; i++) pushInfo(`提示 ${i}`)
+  setPanelOpen(true)
+  assert.equal(getPanelItems().length, PANEL_ITEM_LIMIT)
 })

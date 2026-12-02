@@ -102,7 +102,8 @@
   //   - 托盘不再给自己开滚动：滚动容器会把甩出、转走的卡裁在自己的边框里（官方不裁）。只有卡片总高超过视口剩余高度时才打开纵向滚动（`.is-overflowing`），见样式。
   import { onMount, untrack } from 'svelte'
   import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, takeRemovalReason, isPanelOpen, setPanelOpen, subscribePanelOpen, subscribeLive, getPanelItems, clearSection, sectionOf, type NotificationItem, type NotificationSectionId, type RemovalReason } from './notifications.ts'
-  import { markKeyConsumedByOverlay } from './overlayGate.ts'
+  import { isOverlayOpen, markKeyConsumedByOverlay } from './overlayGate.ts'
+  import { anyBlockingOverlay } from './blockingOverlays.ts'
   import { setProp, tweenTo } from './overlayMotion.ts'
   import { followToolbarTop } from './toolbarFollow.ts'
   import { inQuad, linearEase, outQuart, outQuint } from '../design/officialEasing.ts'
@@ -412,6 +413,11 @@
         // 官方是焦点浮层（`OsuFocusedOverlayContainer`）：打开就拿到焦点，Esc 才有处可去。
         el.focus({ preventScroll: true })
       } else {
+        // 收起时焦点还在面板里（或已因 `inert` 掉到 body）就还给工具栏的通知按钮；焦点已在别处（点了别的控件、设置抽屉接手）不抢。
+        const active = document.activeElement
+        if (active === null || active === document.body || el.contains(active)) {
+          document.querySelector<HTMLElement>('[data-testid="toolbar-notifications"]')?.focus({ preventScroll: true })
+        }
         void tweenTo(el, 'opacity', '0', 300, outQuint)
         void tweenTo(el, 'translate', `${width}px 0px`, 600, outQuint).then((done) => {
           if (!done || panelOpen) return
@@ -436,6 +442,8 @@
   /** 面板开着时 Esc 收起它（官方 `OsuFocusedOverlayContainer.OnPressed` 的 `Back` → `Hide()`，`:109-111`）；事件标记为浮层已消费，屏幕不再把它当返回键（`overlayGate.ts`）。 */
   function handlePanelKeydown(event: KeyboardEvent): void {
     if (!panelOpen || event.key !== 'Escape' || event.defaultPrevented) return
+    // 面板上面还压着确认框、下拉、右键菜单、弹层：Esc 先归最上面那一层（它们自己在冒泡阶段收），这里不抢。
+    if (anyBlockingOverlay() || isOverlayOpen('dropdown') || isOverlayOpen('contextMenu') || isOverlayOpen('popover')) return
     event.preventDefault()
     markKeyConsumedByOverlay(event)
     setPanelOpen(false)
@@ -561,7 +569,8 @@
   {@const actionable = !ongoing && !cancelled && !leaving}
   <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
        附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
-       46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
+       46a：托盘里的错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
+       #76：面板里是历史，不是刚发生的事：打开面板时一批旧错误卡同时挂上，都是 `alert` 会被读屏一口气全念一遍，所以面板里一律 `group`。
        `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
   <div
@@ -572,7 +581,7 @@
     class:is-ongoing={ongoing}
     class:is-cancelled={cancelled}
     class:is-actionable={actionable}
-    role={item.kind === 'error' ? 'alert' : 'group'}
+    role={item.kind === 'error' && where === 'tray' ? 'alert' : 'group'}
     aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
     tabindex={actionable ? 0 : undefined}
     data-testid={where === 'panel' ? 'panel-notification-item' : leaving ? 'notification-item-leaving' : 'notification-item'}

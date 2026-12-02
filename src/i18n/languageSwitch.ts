@@ -55,33 +55,18 @@ export async function loadLanguageFonts(language: Language, deps: FontLoadDeps =
   }
 }
 
-let latestSwitch = 0
+/** 等字体的上限：字体请求卡死时界面不能一直不出来（启动：带着回落字体挂载；手动切换：照样切过去，字体随后到）。 */
+const FONT_WAIT_MS = 5000
 
 /**
- * 切换界面语言：先载字体，再写设置（写了，`<html lang>` 与全部文案才一起变）。
- * 连续切换以最后一次为准：先点的韩文迟到时不能盖掉后点的语言。
+ * 载字体，最多等 `maxWaitMs`：正常情况下字体一到就返回（不靠计时器，计时器被假时钟冻住的 spec 照样走得通），上限只是兜底。
+ * 启动与手动切换共用这一条。
  */
-export async function switchLanguage(language: Language, deps: FontLoadDeps = browserDeps): Promise<void> {
-  const ticket = ++latestSwitch
-  await loadLanguageFonts(language, deps)
-  if (ticket !== latestSwitch) return
-  setSetting(SETTINGS_SCHEMA.language, language)
-}
-
-/** 启动等字体的上限：字体请求卡死时界面不能一直不出来（超过它就带着回落字体挂载）。 */
-const STARTUP_FONT_WAIT_MS = 5000
-
-/**
- * 启动：语言已是韩文（存的值，或按浏览器语言探测出来的）就在挂载之前等谚文字面，免得第一屏是空白文字。
- * 上限是兜底；正常情况下字体一到就返回（不靠计时器，计时器被假时钟冻住的 spec 照样走得通）。
- */
-export async function preloadCurrentLanguageFonts(deps: FontLoadDeps = browserDeps, maxWaitMs: number = STARTUP_FONT_WAIT_MS): Promise<void> {
-  const language = resolveLanguage(getSetting(SETTINGS_SCHEMA.language), browserLanguages())
-  if (!needsFontPreload(language)) return
+async function loadLanguageFontsWithin(language: Language, deps: FontLoadDeps, maxWaitMs: number, what: string): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const giveUp = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
-      console.warn(`Hangul font faces were not ready after ${maxWaitMs} ms; mounting with fallback fonts.`)
+      console.warn(`Hangul font faces were not ready after ${maxWaitMs} ms; ${what} with fallback fonts.`)
       resolve()
     }, maxWaitMs)
   })
@@ -90,4 +75,32 @@ export async function preloadCurrentLanguageFonts(deps: FontLoadDeps = browserDe
   } finally {
     clearTimeout(timer)
   }
+}
+
+let latestSwitch = 0
+
+/**
+ * 切换界面语言：先载字体（最多等 5 s），再写设置（写了，`<html lang>` 与全部文案才一起变）。
+ * 连续切换以最后一次为准：先点的韩文迟到时不能盖掉后点的语言。
+ */
+export async function switchLanguage(language: Language, deps: FontLoadDeps = browserDeps, maxWaitMs: number = FONT_WAIT_MS): Promise<void> {
+  const ticket = ++latestSwitch
+  await loadLanguageFontsWithin(language, deps, maxWaitMs, 'switching')
+  if (ticket !== latestSwitch) return
+  setSetting(SETTINGS_SCHEMA.language, language)
+}
+
+/** 不经 `switchLanguage` 直接写语言设置的入口（设置页「撤销」）在写之前调它：还在等字体的切换作废，晚到的韩文不会盖掉这次写入。 */
+export function cancelPendingLanguageSwitch(): void {
+  latestSwitch++
+}
+
+/**
+ * 启动：语言已是韩文（存的值，或按浏览器语言探测出来的）就在挂载之前等谚文字面，免得第一屏是空白文字。
+ * 上限是兜底；正常情况下字体一到就返回（不靠计时器，计时器被假时钟冻住的 spec 照样走得通）。
+ */
+export async function preloadCurrentLanguageFonts(deps: FontLoadDeps = browserDeps, maxWaitMs: number = FONT_WAIT_MS): Promise<void> {
+  const language = resolveLanguage(getSetting(SETTINGS_SCHEMA.language), browserLanguages())
+  if (!needsFontPreload(language)) return
+  await loadLanguageFontsWithin(language, deps, maxWaitMs, 'mounting')
 }
