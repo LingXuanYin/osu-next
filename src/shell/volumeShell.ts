@@ -35,8 +35,10 @@ export function applyVolumeWheel(
 
 /**
  * 目标到根之间有没有「自己真的能滚」的元素（`overflow-y: auto|scroll` 且内容比盒子高）。官方 `OsuScrollContainer.OnScroll`（`OsuScrollContainer.cs:60-66`）：
- * 非 Alt 时自己先收滚轮（框架的 `ScrollContainer.OnScroll` 到了边界也返回真），所以结算页上的成绩面板这类容器在指针下时，滚轮归它、不调音量；Alt 放行给音量。
- * 只在 DOM 里有意义，没有单测；端到端用结算页的滚轮用例覆盖。
+ * 非 Alt 时自己先收滚轮（框架的 `ScrollContainer.OnScroll` 有内容就收、到了边界也返回真），Alt 放行给音量。
+ * 75 起结算页不再走这里：官方 `ResultsScreen.OnScroll`（`:524-531`）整屏收下非 Alt 滚轮，`decideWheelVolume` 的结算页分支直接只认 Alt（此前这里要求「真的能滚」，
+ * 统计面板展开时内容没溢出，滚轮就落到音量上）。仍走这里的是 intro / 菜单 / 过渡屏：那里「有内容就收」与「真的能滚」在本仓只差没溢出的容器，暂未对齐。
+ * 只在 DOM 里有意义，没有单测。
  */
 export function hasScrollableAncestor(target: EventTarget | null): boolean {
   for (let el: Element | null = target instanceof Element ? target : null; el && el !== document.body; el = el.parentElement) {

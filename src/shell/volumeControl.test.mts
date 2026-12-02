@@ -497,15 +497,19 @@ test('滚轮：ScrollDelta 为 0 不处理；隐藏时第一格只出浮层；�
   assert.equal(bus.values.master, 0.59)
 })
 
-test('decideWheelVolume：选歌页纯滚轮不调、Alt+滚轮调（OsuScrollContainer.cs:60-67）', () => {
+// 75：结算页与选歌页同一条规则。官方 `ResultsScreen.OnScroll`（pinned `:524-531`）：非 Alt 的滚轮一律收下（`return true`，注释写明「照 stable，只有 Alt+滚轮调音量，同选歌页」）；
+// 结算页里的 `ScorePanelList`（横向 `OsuScrollContainer`，有成绩面板就收滚轮）与 `VerticalScrollContainer.OnScroll`（`:540`）也都先于音量收下。
+test('decideWheelVolume：选歌页、结算页纯滚轮不调、Alt+滚轮调（OsuScrollContainer.cs:60-67、ResultsScreen.cs:524-531）', () => {
   const base = { altKey: false, isPaused: false, locksVolume: true, scrollDeltaY: 1, isPrecise: false } as const
-  assert.deepEqual(decideWheelVolume({ ...base, screen: 'select' }), { adjust: false })
-  assert.deepEqual(decideWheelVolume({ ...base, screen: 'select', altKey: true }), { adjust: true, delta: 1, isPrecise: false })
+  for (const screen of ['select', 'results'] as const) {
+    assert.deepEqual(decideWheelVolume({ ...base, screen }), { adjust: false }, screen)
+    assert.deepEqual(decideWheelVolume({ ...base, screen, altKey: true }), { adjust: true, delta: 1, isPrecise: false }, screen)
+  }
 })
 
 test('decideWheelVolume：挂载了全局滚轮的屏都调；ScrollDelta 为 0 不调', () => {
   const base = { altKey: false, isPaused: false, locksVolume: true, scrollDeltaY: -2, isPrecise: true } as const
-  for (const screen of ['intro', 'menu', 'loader', 'results'] as const) {
+  for (const screen of ['intro', 'menu', 'loader'] as const) {
     assert.deepEqual(decideWheelVolume({ ...base, screen }), { adjust: true, delta: -2, isPrecise: true }, screen)
   }
   assert.deepEqual(decideWheelVolume({ ...base, screen: 'menu', scrollDeltaY: 0 }), { adjust: false })

@@ -884,7 +884,7 @@
     if (settingsOpen && !e.altKey) return
     // 被别处先处理的（preventDefault）不重复；选歌页的 Alt+滚轮是 43m-b 留给本处理器的，不在此列。
     if (e.defaultPrevented && kind !== 'select') return
-    // 官方 `OsuScrollContainer.OnScroll`：Alt 时放行给音量，否则自己能滚的容器先收（结算页的成绩面板等）。
+    // 官方 `OsuScrollContainer.OnScroll`：Alt 时放行给音量，否则自己能滚的容器先收（结算页不走这里：`decideWheelVolume` 对它只认 Alt，75）。
     if (!e.altKey && hasScrollableAncestor(e.target)) return
     applyVolumeWheel(volumeController, e, kind, { isPaused: false, locksVolume: false }, performance.now())
   }
