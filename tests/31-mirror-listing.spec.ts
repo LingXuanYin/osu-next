@@ -386,6 +386,7 @@ test.describe('谱面列表（#31）', () => {
     await setup(page, baseURL)
     await openListing(page)
     await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
     await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
     const a = card(page, 900001).getByTestId('listing-preview')
