@@ -5590,6 +5590,7 @@
                   <span class="ss-group-title" data-testid="group-header-title">{item.title}</span>
                   <span class="ss-group-count" data-testid="group-header-count">{item.count.toLocaleString('en-US')}</span>
                   <PanelLayers itemKey={item.key} lit={isLit(item)} keyboard={isKeyboardSelected(item)} depth={panelDepthLayer('group')} {beat} {activation} />
+                  <span class="ss-focus-ring" aria-hidden="true"></span>
                 </div>
               {:else if item.kind === 'set'}
                 {@const open = expansion.setKey === item.key}
@@ -5678,6 +5679,7 @@
                   </div>
                   <PanelLayers itemKey={item.key} lit={isLit(item)} keyboard={isKeyboardSelected(item)} depth={panelDepthLayer('set')} {beat} {activation} />
                   <span class="ss-edge-bar" aria-hidden="true"></span>
+                  <span class="ss-focus-ring" aria-hidden="true"></span>
                 </div>
                 <!-- 49p：色块条可点时的键盘 / 读屏入口。面板（`role="button"`）的兄弟，不是后代：Tab 在面板之后紧接着到它，Enter / Space 与鼠标点色块条是同一个动作（`scopeToSet`），
                      可读名称与原来色块条按钮的一样。视觉上不占位（1×1、剪空、回收 1px 的外边距），键盘焦点环画在上面的色块条上（`.ss-set:has(+ .ss-spread-key:focus-visible)`）。
@@ -5819,6 +5821,7 @@
                   {/if}
                   <PanelLayers itemKey={item.key} lit={isLit(item)} keyboard={isKeyboardSelected(item)} depth={panelDepthLayer(item.kind)} {beat} {activation} />
                   <span class="ss-edge-bar" aria-hidden="true"></span>
+                  <span class="ss-focus-ring" aria-hidden="true"></span>
                 </div>
               {/if}
             {/each}
@@ -7502,7 +7505,28 @@
   .ss-group-header:focus-visible,
   .ss-set:focus-visible,
   .ss-row:focus-visible {
-    outline-offset: -2px;
+    outline: none;
+  }
+
+  /* 斜切之后 clip-path 把 outline 的左缘切掉了（斜角处看不见），所以焦点环改成一个叠层：同一个平行四边形外框，减去内缩 2px 的内框（反向绕行的多边形挖洞），涂 `--focus-ring`。
+   * 内框的左缘与外框平行：顶边内缩 sh - 0.4px + 2.04px（斜缘上移 2px 少内缩 2 × 0.2，水平内缩 2 / cos 11.31deg），底边 2.44px。`P0` 重复一次让两条桥边重合，不留面积。
+   * 画在所有内容之上、不接指针；只在键盘焦点（`:focus-visible`）时显示，颜色与粗细与全局焦点环一致。 */
+  .ss-focus-ring {
+    position: absolute;
+    inset: 0;
+    background: var(--focus-ring);
+    clip-path: polygon(
+      var(--ss-sh) 0, 100% 0, 100% 100%, 0 100%, var(--ss-sh) 0,
+      calc(var(--ss-sh) + 1.6px) 2px, 2.44px calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 2px, calc(var(--ss-sh) + 1.6px) 2px
+    );
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ss-group-header:focus-visible > .ss-focus-ring,
+  .ss-set:focus-visible > .ss-focus-ring,
+  .ss-row:focus-visible > .ss-focus-ring {
+    opacity: 1;
   }
 
   /* 43m：键盘光标的稳态高亮（官方 `Panel.keyboardSelectionLayer`，`Panel.cs:152-158`）：横向渐变 Highlight1 0.1 → 0.4、加色混合、铺满面板，放在内容之上（官方它排在 contentPaddingContainer 之后）；
@@ -8827,6 +8851,8 @@
     padding: 4px calc(var(--ss-mod-u) * 10) 5px calc(var(--ss-mod-u) * 14);
     overflow-x: hidden;
     overflow-y: auto;
+    /* 下沿 28px 是渐隐区（下面）：Tab 聚焦到的卡片滚动到可见时不能落进去。 */
+    scroll-padding-bottom: 28px;
     scrollbar-width: thin;
     scrollbar-color: var(--surface-6) transparent;
   }

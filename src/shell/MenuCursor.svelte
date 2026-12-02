@@ -27,8 +27,8 @@
 
   /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角；箭头本身约 17 x 26 px（原先 40 太大）。 */
   const BASE_SIZE_PX = 28
-  /** 按下时粉色叠层的最大不透明度：官方叠层是 1（`MenuCursorContainer.cs:268-278` 的加色精灵），这里压到一半，只留箭头外一圈淡淡的粉，不做霓虹光晕（design-system「反 AI 味」）。读数钩子里的 `additiveAlpha` 仍是模型值。 */
-  const ADDITIVE_GAIN = 0.5
+  /** 按下时粉色叠层的最大不透明度：官方叠层是 1（`MenuCursorContainer.cs:268-278` 的加色精灵），这里压到 0.85，箭头外留一圈约 1.5 px 的粉边（4 倍放大下看得清），不做霓虹光晕（design-system「反 AI 味」）。读数钩子里的 `additiveAlpha` 仍是模型值。 */
+  const ADDITIVE_GAIN = 0.85
 
   let cursorEl: HTMLDivElement
   let bodyEl: HTMLDivElement
@@ -162,7 +162,7 @@
       </svg>
       <div class="additive" data-testid="menu-cursor-additive" bind:this={additiveEl}>
         <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
-          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 4} />
+          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 9} />
         </svg>
       </div>
     </div>
@@ -230,7 +230,7 @@
     inset: 0;
     opacity: 0;
     mix-blend-mode: plus-lighter;
-    filter: blur(calc(1px * var(--mc-k)));
+    filter: blur(calc(0.8px * var(--mc-k)));
   }
 
   .additive path {

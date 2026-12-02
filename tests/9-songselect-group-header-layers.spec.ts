@@ -29,6 +29,8 @@ interface HeaderReading {
   stripWidth: number
   stripPaint: string
   stripStopU: number
+  /** 渐变角（度）：斜切后应是 90 + atan(0.2)。 */
+  stripAngleDeg: number
   highlight1: string
 }
 
@@ -56,6 +58,7 @@ async function readHeaders(page: Page): Promise<HeaderReading[]> {
       return {
         stripWidth: Number.parseFloat(getComputedStyle(h).getPropertyValue('--ss-strip-w')) / u,
         stripPaint: firstLayer?.[3] ?? '（没有色带层）',
+        stripAngleDeg: slanted ? Number(firstLayer![2]) : 90,
         stripStopU: firstLayer ? Number(firstLayer[4]) / cosShear / u - shearInsetU : -1,
         highlight1,
         title: h.querySelector('[data-testid="group-header-title"]')!.textContent!.trim(),
@@ -177,6 +180,7 @@ test.describe('#9 组标题的层与折角位置', () => {
           for (const r of readings) {
             const width = r.expanded ? 20 : 5
             if (!near(r.stripWidth, width)) violations.push(`「${r.title}」色带宽 ${r.stripWidth.toFixed(2)}u，期望 ${width}`)
+            if (Math.abs(r.stripAngleDeg - (90 + (Math.atan(0.2) * 180) / Math.PI)) > 0.05) violations.push(`「${r.title}」色带渐变角 ${r.stripAngleDeg}deg，期望 90 + atan(0.2) ≈ 101.31deg`)
             if (!near(r.stripStopU, width)) violations.push(`「${r.title}」色带画到 ${r.stripStopU.toFixed(2)}u，期望 ${width}`)
             if (r.stripPaint !== r.highlight1) violations.push(`「${r.title}」色带颜色 ${r.stripPaint}，期望 Highlight1 ${r.highlight1}`)
           }

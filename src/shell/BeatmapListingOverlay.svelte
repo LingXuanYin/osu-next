@@ -970,6 +970,7 @@
   /* 下拉要放得下最长的选项文字（英文「Automatic (random)」在 200 里被截成「Automatic (rando…」）：宽 260，窄屏封顶到可用宽。 */
   .mirror-dropdown {
     width: calc(var(--s1) * 260);
+    max-width: 100%;
   }
   .no-video {
     display: inline-flex;
