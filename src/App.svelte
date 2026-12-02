@@ -95,7 +95,7 @@
   import { SETTINGS_SCHEMA } from './settings/schema.ts'
   import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, subscribePresentRequests } from './shell/presentBeatmap.ts'
-  import { setPresentScreenName, startPresentAfterDownload } from './mirror/appPresent.ts'
+  import { setPresentListingOpen, setPresentScreenName, startPresentAfterDownload } from './mirror/appPresent.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
@@ -1924,6 +1924,7 @@
   $effect(() => subscribePresentRequests(routePresentRequest))
   // 73a（#73 第 3 条）：谱面列表下载导入完成、队列空、且不在游玩屏上时，走同一个信箱跳到选歌页并选中新谱面（`mirror/presentAfterDownload.ts`）。
   $effect(() => setPresentScreenName(screen.name))
+  $effect(() => setPresentListingOpen(listingOpen))
   $effect(() => startPresentAfterDownload())
 
   // 50h：背景栈视差的 amount = 0.02 × 当前屏的系数（`OsuScreenStack.cs:66-67`，屏幕入栈 / 出栈时改）：游玩 0.1、过渡屏快速重开 0、其余 1（表在 `screenBackgroundParallax`）。

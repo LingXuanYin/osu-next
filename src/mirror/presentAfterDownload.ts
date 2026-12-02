@@ -4,14 +4,15 @@
 // 并先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`）。谱面卡片的「去谱面」按钮同样是 `PresentBeatmap`（`GoToBeatmapButton.cs`）。
 // 本仓走同一个信箱（`shell/presentBeatmap.ts`：`App.svelte` 切屏、关浮层，`SongSelect.svelte` 选中）。
 //
-// 自动跳转（下完自己跳）的两个条件：
+// 自动跳转（下完自己跳）的三个条件：
 //   · 队列空——连下几个时只在最后一个导入完才跳，不在中途把用户拽走；
+//   · 下完那一刻谱面列表还开着——用户已经关掉列表、在主菜单或结算页上看别的东西，就不把人拽走，只留「导入完成，点击查看」通知；
 //   · 不在游玩屏上——信箱的路由在游玩屏上会退出这一局（`App.svelte` 的 `routePresentRequest`），自动跳转绝不能打断游玩，此时什么也不写（信箱留存请求，之后会被误消费）。
 // 卡片点击是用户的明确动作，不受游玩限制（与点通知同一条路径）。
 
-/** 自动跳转允许的屏幕：主菜单、选歌页、结算页。游玩（含载入、暂停）与开场不允许。 */
-export function autoPresentAllowedFor(screenName: string): boolean {
-  return screenName === 'menu' || screenName === 'select' || screenName === 'results'
+/** 自动跳转的两道门：谱面列表开着，且屏幕是主菜单、选歌页或结算页（游玩含载入、暂停，与开场都不行）。 */
+export function autoPresentAllowedFor(screenName: string, listingOpen: boolean): boolean {
+  return listingOpen && (screenName === 'menu' || screenName === 'select' || screenName === 'results')
 }
 
 export interface PresentDeps {

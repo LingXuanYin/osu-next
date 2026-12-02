@@ -18,8 +18,12 @@ function setup(opts: { allowed?: () => boolean; lib?: Record<number, string> } =
 }
 
 test('自动跳转只允许主菜单、选歌页、结算页；游玩（载入、游玩中、暂停都是 play 屏）与开场不行', () => {
-  for (const name of ['menu', 'select', 'results']) assert.equal(autoPresentAllowedFor(name), true, name)
-  for (const name of ['play', 'intro', 'anything-else']) assert.equal(autoPresentAllowedFor(name), false, name)
+  for (const name of ['menu', 'select', 'results']) assert.equal(autoPresentAllowedFor(name, true), true, name)
+  for (const name of ['play', 'intro', 'anything-else']) assert.equal(autoPresentAllowedFor(name, true), false, name)
+})
+
+test('列表已关闭就不跳：任何屏幕都是 false（只留「导入完成，点击查看」通知，不把看结算页的人拽走）', () => {
+  for (const name of ['menu', 'select', 'results', 'play', 'intro']) assert.equal(autoPresentAllowedFor(name, false), false, name)
 })
 
 test('队列空且不在游玩：下完后写信箱请求（库里的集合 id，不是在线号）', async () => {

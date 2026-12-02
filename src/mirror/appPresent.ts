@@ -12,8 +12,14 @@ export function setPresentScreenName(name: string): void {
   screenName = name
 }
 
+let listingOpen = false
+/** 谱面列表浮层开着没有（`App.svelte` 从 `Toolbar` 的开关回报里同步）。 */
+export function setPresentListingOpen(open: boolean): void {
+  listingOpen = open
+}
+
 const presenter = createPresenter({
-  canAutoPresent: () => autoPresentAllowedFor(screenName),
+  canAutoPresent: () => autoPresentAllowedFor(screenName, listingOpen),
   findLibrarySetId: async (onlineSetId) => librarySetIdOf(await library.meta.values(), onlineSetId),
   present: requestPresentBeatmapSet,
 })
