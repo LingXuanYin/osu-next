@@ -79,6 +79,12 @@
 
 选歌右列的面板与官方 `Panel.cs` 不同：官方 V2 面板是圆角矩形（`CORNER_RADIUS = 10`），斜切是本站的视觉语言，不是官方移植；官方的折角白条、色块条、背景条带、三角纹、悬停与选中层都保留。
 
+## 主菜单
+
+- **logo 外圈**：球外有一条自绘的实心环（`MenuLogo.svelte` 的 `.menu-logo-rim`，几何见 `src/screens/menu/logoRim.ts`），内缘压进球里、外缘在球半径的 1.045 倍，盖住频谱条根部那一带的短条。官方由 logo 贴图（贴图本身不可抄、不在参照树里）盖住它；本仓没有贴图，条根一带的短条裸在球边外，是一圈锯齿状灰边。条的几何、死区一概不动。
+- **字标**：`su!webo` 取 Manrope 可变轴最高的 800（`--font-weight-extrabold`），字号 = 球径 × 0.112（字宽约占球径一半），`line-height: 1`，投影用 `em`（随球缩放）。`BootPrecompile.svelte` 里的副本与它逐条相同（`bootPrecompileLogoFace.test.mts`）。
+- **按钮**：官方的结构、宽度、悬停与时序不动，只换观感：斜切的深石墨底（`--surface-2`，悬停 `--surface-4`）、`--radius-xs` 圆角、5 个屏幕单位宽的实色色条（设置取灰、开始游玩取 `--accent`）。官方的「设置」在 logo 左、「开始游玩」在右，开始游玩的左缘整段压在 logo 底下，色条放在朝外的那条边上（设置在左缘、开始游玩在右缘）。
+
 ## 反 AI 味硬禁令
 
 - 不用紫粉、紫蓝霓虹渐变，不用大面积外发光（`drop-shadow`、`box-shadow` 的霓虹光晕）。阴影只用 `--shadow-sm/md/lg` 的黑色柔影。

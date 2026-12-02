@@ -604,8 +604,35 @@
      * 官方的填充本身是直角（容器没有圆角），阴影形状由 `CompositeDrawable.DrawNode.cs:118-138` 决定：
      * 外扩 `Radius`（8）、圆角 = 容器圆角 0 + `Radius` + `Roundness` = 13、透明度在这 8 px 里衰减（`BlendRange = Radius`）。
      * CSS 的 `box-shadow` 模糊 8px 也是「向外 8 px、边缘渐隐」，结构一致；这里不追圆角 13 的像素形状（票面 R2）。
-     * 填充去掉了 `border-radius`，所以填充角是直的。 */
+     * 填充去掉了 `border-radius`，所以填充角是直的。
+     * 观感（本站设计系统，`docs/design-system.md`）：底换成深石墨、圆角取阶梯的 `--radius-xs`（斜切之后四角是平行四边形的圆角），左侧一条同斜度的实色色条（`::before`）；
+     * 斜切的结构、尺寸、阴影与白色加法层（`::after`）都不动。`overflow: hidden` 让色条与白层跟着圆角裁，不裁自己的 `box-shadow`。 */
+    border-radius: var(--radius-xs);
+    overflow: hidden;
+    background: var(--surface-2);
+    transition: background-color var(--duration-fast) var(--ease-out-quint);
     box-shadow: 0 0 calc(var(--u) * 8) hsl(0 0% 0% / 0.2);
+  }
+  /* 色条：与填充同斜（它在斜切的填充里面），宽 5 个屏幕单位，放在按钮朝外的那条边上。设置在左缘；开始游玩的左缘整段压在 logo 底下
+   * （按钮行以 logo 占位为原点，`ButtonSystem.cs:134`、`:137`；展开态 logo 缩到 0.5，仍盖住按钮左侧约 60 个单位），色条放在那里看不见，所以改放右缘。这是相对「左侧色条」的偏离。 */
+  .mm-button-fill::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--u) * 5);
+    background: var(--text-tertiary);
+    pointer-events: none;
+  }
+  .mm-button[data-role='play'] .mm-button-fill::before {
+    left: auto;
+    right: 0;
+    background: var(--accent);
+  }
+  /* 悬停提亮一档（纯 CSS，不碰官方的放大与图标节拍）；按下与触发的白层仍是 `::after`。 */
+  .mm-button:hover .mm-button-fill {
+    background: var(--surface-4);
   }
   /* 117（A-20）：键盘焦点环画在斜切的填充上（跟着斜边走），向里收 3 个单位、不伸出搁板；只在按钮宽到能接收指针（`is-pressable`，
    * 宽 ≥ 0.8 × 初始宽，`frame()` 里按宽度加减）时才画——展开的头 150 ms 按钮宽还是 0，不在 logo 旁画空框。官方没有键盘焦点环（无对应物）。
@@ -614,17 +641,9 @@
     outline: max(2px, calc(var(--u) * 2)) solid var(--focus-ring);
     outline-offset: calc(var(--u) * -3);
   }
-  /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`），没有渐变、没有彩色投影。
-   * 05e（D403）：文字改白色之后，`--accent`（`hsl(268 70% 62%)`）压白字只有 4.25:1（WCAG 相对亮度手算），不到正文线 4.5:1；
-   * 同色相、同饱和度把明度降到 56%，白字压上去 5.4:1。官方这一格是 `Color4(102, 68, 204)`（`ButtonSystem.cs:152`，白字 6.4:1），
-   * 本仓不照抄它的色值（本仓色值是原创选取，色相沿用主菜单的 `--accent-h`）。 */
-  .mm-button[data-role='play'] .mm-button-fill {
-    background: hsl(var(--accent-h) 70% 56%);
-  }
-  /* 设置：官方 `ButtonSystem.cs:112` 的 `Color4(85, 85, 85)`（#555555），令牌 `--menu-button-neutral`（见 app.css）。 */
-  .mm-button[data-role='settings'] .mm-button-fill {
-    background: var(--menu-button-neutral);
-  }
+  /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`，设置 `ButtonSystem.cs:112` 的 (85, 85, 85)、开始游玩 `:152` 的 (102, 68, 204)），没有渐变、没有彩色投影。
+   * 本站把两格都收到深石墨底（上面 `.mm-button-fill`），官方的按钮色退成左侧色条的颜色（设置取灰、开始游玩取主色 `--accent`）；官方色值不抄。
+   * 对比度：文字 `--text-primary` 压在 `--surface-2` 上 17:1，悬停的 `--surface-4` 上 13:1。 */
 
   /* 白色加法层（官方 `boxHoverLayer`，`MainMenuButton.cs:121-129`：白、`Blending = Additive`、平时 `Alpha = 0`）。
    * `mix-blend-mode: plus-lighter` 即加法混合（与 `MenuLogo.svelte` 的白色闪光同款写法）。 */
@@ -686,6 +705,7 @@
     font-size: calc(var(--u) * 32);
     line-height: 1;
     margin-top: calc(var(--u) * -4);
+    color: var(--text-primary);
     transform-origin: calc(var(--u) * 16) calc(var(--u) * 18);
     filter: drop-shadow(0 calc(var(--u) * 2) 0 hsl(0 0% 0% / 0.2));
   }
@@ -706,11 +726,8 @@
     justify-self: center;
     margin: 0 0 calc(var(--u) * 7) calc(var(--u) * -3);
     font-size: calc(var(--u) * 16);
-    font-weight: var(--font-weight-regular);
-    /* D403：官方没给文字设颜色（`MainMenuButton.cs:139-151`），`OsuSpriteText` 默认白色。 */
-    color: hsl(0 0% 100%);
-  }
-  .mm-button[data-role='settings'] .mm-button-text {
+    font-weight: var(--font-weight-medium);
+    /* D403：官方没给文字设颜色（`MainMenuButton.cs:139-151`），`OsuSpriteText` 默认白色；石墨底上取 `--text-primary`，字保持直立（斜的只有底）。 */
     color: var(--text-primary);
   }
 </style>

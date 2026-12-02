@@ -20,6 +20,7 @@
   // 134：命中区与官方一致，是被缩放、被拖动的那个圆（`OsuLogo.cs:89`）：按钮不接收指针，命中区 `.menu-logo-hit` 在变换层里，按钮盒子仍恒定。
   import LogoVisualiser from './LogoVisualiser.svelte'
   import Triangles from '../../shell/Triangles.svelte'
+  import { rimGeometry } from './logoRim.ts'
 
   /** 官方 logo 贴图的边长（本地单位），本仓沿用的代用值（`logoVisualiser.ts` 的 `LOGO_REFERENCE_SIZE` 同一个数，来历见那里）。球径 = 它 × 0.94。 */
   const LOGO_LOCAL_SIZE = 460
@@ -72,6 +73,8 @@
 
   /** 一个 logo 本地单位的 px（贴图边长 460 单位 ↔ 球径 / 0.94）。Impact 环宽 10（`OsuLogo.cs:228`）按它换算。 */
   const localUnit = $derived(diameter / (LOGO_LOCAL_SIZE * SCALE_ADJUST))
+  /** 外圈（`.menu-logo-rim`）的几何，见 `logoRim.ts`。 */
+  const rim = $derived(rimGeometry(diameter))
   /** 05b 关票修复轮 item 1b：外发光半径按直径等比（40/200 = 0.2D、90/200 = 0.45D）。官方 logo 的阴影烘在贴图里（`OsuLogo.cs:39-41`），
    * 贴图阴影随 logo 一起缩放，所以等比才是与官方同构的行为。05f 号票：黑色、透明度 0.35（无官方数值）。 */
   // 134：写成直径的比例（0.2D、0.45D），不再除以 `MAIN_MENU_LOGO_DIAMETER`：那个基准从 200 改成 432.4 之后，同一直径下的发光不能跟着变。
@@ -252,7 +255,11 @@
         </span>
         <span class="menu-logo-flash" bind:this={flashEl}></span>
       </span>
-      <span class="menu-logo-face" style:font-size="{diameter * 0.0657}px">su!webo</span>
+      <!-- 外圈：自绘的实心环，盖住频谱条的根部。官方的 `logo` Sprite（`OsuLogo.cs:214`，贴图属 osu-resources、不在参照树里、不可抄）与盒子同大，球是它的 0.94（`:42`、`:177`），
+           条根落在 0.47 倍盒边上（`:165` 的 `visualizer.Size`），官方把条根最里面那一圈放在贴图之下（贴图那一圈是否不透明无从核对）。本仓没有那张贴图，条根一带的几十根短条
+           （官方死区 `LogoVisualisation.cs:211` 只滤掉短于 1 个单位的）裸在球边外，是一圈锯齿状的灰边：这条环就是替它们收边，条的几何与死区一概不动。 -->
+      <span class="menu-logo-rim" data-testid="menu-logo-rim" style:inset="{rim.insetPercent}%" style:border-width="{rim.borderWidthPx}px"></span>
+      <span class="menu-logo-face" style:font-size="{diameter * 0.112}px">su!webo</span>
       <span class="menu-logo-impact" bind:this={impactEl} style:border-width="{10 * localUnit}px"></span>
     </span>
   </button>
@@ -350,17 +357,26 @@
     will-change: transform;
   }
 
+  .menu-logo-rim {
+    position: absolute;
+    border-radius: 50%;
+    border-style: solid;
+    border-color: var(--text-primary);
+    pointer-events: none;
+  }
+
   .menu-logo-face {
     position: relative;
     z-index: 1;
     font-family: var(--font-family-base);
-    font-weight: var(--font-weight-black, 900);
+    font-weight: var(--font-weight-extrabold);
+    line-height: 1;
     /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，写在模板的 `style:font-size`。系数随字样变：`osu!` 时 0.128；313 起 `suwebo` 时 0.072（字样宽约占球径 28%）；347 起 `su!webo` 字宽多约 9.5%（实测 124.2 对 113.4 px），系数改 0.0657 让字样宽与改名前相同。 */
     color: hsl(0 0% 100% / 0.92);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.035em;
     user-select: none;
     pointer-events: none;
-    text-shadow: 0 2px 6px hsl(340 60% 22% / 0.55);
+    text-shadow: 0 0.04em 0.12em hsl(340 60% 22% / 0.5);
   }
 
   /* 官方 `OsuLogo` 的 flashLayer：白色加法层，在球的遮罩里。点击（同帧置 0.4，再 1500 ms OutExpo）与 kiai 拍（0.2·amp）共用，逐帧 alpha 由 SharedLogo 写进来。 */
