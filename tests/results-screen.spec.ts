@@ -346,7 +346,7 @@ test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现�
     footerDuration: getComputedStyle(document.querySelector('[data-testid="results-bottom-bar"]') as Element).animationDuration,
   }))
   expect(animationNames.main, '结算页根节点没有整页入场动画（官方没有整页淡入）').toBe('none')
-  expect(animationNames.footer, '底栏自己淡入').toBe('results-footer-in')
+  expect(animationNames.footer, '底栏自己淡入（Svelte 会给关键帧名加作用域前缀）').toMatch(/results-footer-in$/)
   expect(animationNames.footerDuration, '底栏淡入 250 ms（官方 `ResultsScreen.cs:403`）').toBe('0.25s')
 
   const events = (await readUiSoundEvents(page)).filter((e) => e.kind === 'play')

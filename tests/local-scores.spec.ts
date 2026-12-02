@@ -110,6 +110,8 @@ async function selectFirstDifficulty(page: import('@playwright/test').Page): Pro
 }
 
 test('打完一局后排行榜标签能看到这条成绩，点击可重放且判定结果与原局一致', { tag: '@gpu' }, async ({ page }) => {
+  // #17 PR-1：结算页数字要滚 3 s 多才到终值，每次等滚完（`waitForResultsSettled`）都加这一段；原来的 30 s 总时限不够。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)

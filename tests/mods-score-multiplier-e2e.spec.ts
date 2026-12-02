@@ -158,6 +158,8 @@ function parseScoreText(text: string): number {
 }
 
 test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），且写进本地排行榜', { tag: '@gpu' }, async ({ page }) => {
+  // #17 PR-1：结算页数字要滚 3 s 多才到终值，每次等滚完（`waitForResultsSettled`）都加这一段；原来的 30 s 总时限不够。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
