@@ -572,8 +572,8 @@
                         type="button"
                         class="local-badge"
                         onclick={() => void presentLocalSet(card.setId)}
-                        aria-label={t(ListingStrings.goToBeatmap)}
-                        title="{t(ListingStrings.inLibrary)} · {t(ListingStrings.goToBeatmap)}"
+                        aria-label={t(ListingStrings.inLibraryGoTo)}
+                        title={t(ListingStrings.inLibraryGoTo)}
                         data-testid="listing-in-library"
                         use:hoverClickSounds={{ tag: 'listing-go-to-beatmap' }}
                       >

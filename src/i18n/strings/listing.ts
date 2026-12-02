@@ -8,7 +8,6 @@ import zh from '../locales/zh/listing.ts'
 
 export const ListingStrings = {
   // ---- 工具栏按钮与悬停说明（官方 `ToolbarBeatmapListingButton`：标题 beatmap listing，说明 `NamedOverlayComponentStrings.cs:13`）----
-  toolbarListing: msg('listing.toolbar.listing', 'Beatmaps'),
   toolbarListingTooltip: msg('listing.toolbar.tooltip', 'beatmap listing'),
   toolbarListingTooltipSub: msg('listing.toolbar.tooltip_sub', 'browse for new beatmaps'),
 
@@ -71,8 +70,8 @@ export const ListingStrings = {
   downloading: msg('listing.card.downloading', 'Downloading…'),
   importing: msg('listing.card.importing', 'Importing…'),
   inLibrary: msg('listing.card.in_library', 'Already in your library'),
-  /** 官方 `CommonStrings.GoToBeatmap`（`CommonStrings.cs:225`）。 */
-  goToBeatmap: msg('listing.card.go_to_beatmap', 'Go to beatmap'),
+  /** 库里已有卡片上那个按钮的名字：既说明状态，也说明点了去哪（官方 `CommonStrings.GoToBeatmap`，`CommonStrings.cs:225`）。 */
+  inLibraryGoTo: msg('listing.card.in_library_go_to', 'Already in your library, go to beatmap'),
   /** 试听按钮的固定名称（播放状态由 aria-pressed 表达）。 */
   previewLabel: msg('listing.card.preview_label', 'Preview'),
   previewPlay: msg('listing.card.preview_play', 'Play preview'),

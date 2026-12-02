@@ -48,8 +48,8 @@ export interface DownloadManager {
   cancel(setId: number): void
   viewOf(setId: number): DownloadView | null
   subscribe(listener: (setId: number, view: DownloadView | null) => void): () => void
-  /** 73a：一次下载导入成功之后（库已刷新、卡片已回到空闲）通知。`queueEmpty`：此刻没有别的集合在排队 / 下载 / 导入（连续下几个时只有最后一个为真）。失败、取消、导入抛错都不通知。 */
-  subscribeImported(listener: (setId: number, info: { queueEmpty: boolean }) => void): () => void
+  /** 73a：一批下载全部结束（队列空：最后一个无论成功、失败还是取消）时通知一次，参数是这一批里最后导入成功的集合号；这一批一个都没成功就不通知。 */
+  subscribeBatchImported(listener: (lastImportedSetId: number) => void): () => void
 }
 
 const cardId = (setId: number): string => `download-${setId}`
@@ -89,7 +89,9 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   const views = new Map<number, DownloadView>()
   const running = new Map<number, { promise: Promise<void>; controller: AbortController }>()
   const listeners = new Set<(setId: number, view: DownloadView | null) => void>()
-  const importedListeners = new Set<(setId: number, info: { queueEmpty: boolean }) => void>()
+  const batchListeners = new Set<(lastImportedSetId: number) => void>()
+  /** 当前这一批（从队列非空到变空）里最后导入成功的集合号。 */
+  let batchLastImported: number | null = null
   let tail: Promise<void> = Promise.resolve()
 
   function setView(setId: number, view: DownloadView | null): void {
@@ -174,18 +176,19 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       const controller = new AbortController()
       setView(card.setId, { phase: 'queued', progress: null, message: null, summary: null })
       const promise = tail.then(async () => {
-        if (controller.signal.aborted) {
-          setView(card.setId, null)
-          return
-        }
-        let imported = false
+        // 排队中被取消的也要走 finally 出队，否则它永远留在 `running` 里、队列再也不会「空」。
         try {
-          imported = await run(card, controller)
+          if (controller.signal.aborted) setView(card.setId, null)
+          else if (await run(card, controller)) batchLastImported = card.setId
         } finally {
           running.delete(card.setId)
         }
-        // 先出队再通知：此刻 `running` 里剩下的就是还排着的。
-        if (imported) for (const l of [...importedListeners]) l(card.setId, { queueEmpty: running.size === 0 })
+        // 先出队再看：此刻 `running` 里剩下的就是还排着的。队列空 = 这一批结束，有成功的就通知最后那个。
+        if (running.size === 0 && batchLastImported !== null) {
+          const last = batchLastImported
+          batchLastImported = null
+          for (const l of [...batchListeners]) l(last)
+        }
       })
       tail = promise.catch(() => undefined)
       running.set(card.setId, { promise, controller })
@@ -201,9 +204,9 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    subscribeImported(listener) {
-      importedListeners.add(listener)
-      return () => importedListeners.delete(listener)
+    subscribeBatchImported(listener) {
+      batchListeners.add(listener)
+      return () => batchListeners.delete(listener)
     },
   }
   return manager

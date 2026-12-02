@@ -650,7 +650,7 @@
           type="button"
           class="toolbar-btn icon-btn"
           style:width="calc(var(--s1) * {toolbarButtonWidth('listing')})"
-          aria-label={t(ListingStrings.toolbarListing)}
+          aria-label={t(ListingStrings.toolbarListingTooltip)}
           onclick={(e) => {
             flash(e.currentTarget)
             toggleListing()
@@ -886,7 +886,6 @@
   /* 73a：图标钮。内容区宽 = 40 × 比例（设置、主菜单 ×1.4，`ToolbarSettingsButton.cs:13`、`ToolbarHomeButton.cs:15`），图标 20×20 居中（`ToolbarButton.cs:74,117`）。 */
   .icon-btn {
     box-sizing: border-box;
-    width: calc(var(--s1) * 40);
     padding: 0;
     justify-content: center;
   }

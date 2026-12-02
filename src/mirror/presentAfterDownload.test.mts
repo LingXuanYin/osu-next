@@ -26,22 +26,15 @@ test('列表已关闭就不跳：任何屏幕都是 false（只留「导入完�
   for (const name of ['menu', 'select', 'results', 'play', 'intro']) assert.equal(autoPresentAllowedFor(name, false), false, name)
 })
 
-test('队列空且不在游玩：下完后写信箱请求（库里的集合 id，不是在线号）', async () => {
+test('一批下完、列表开着、不在游玩：写信箱请求（库里的集合 id，不是在线号）', async () => {
   const { presenter, presented } = setup({ lib: { 900001: 'lib-1' } })
-  await presenter.onImported(900001, { queueEmpty: true })
+  await presenter.onBatchImported(900001)
   assert.deepEqual(presented, ['lib-1'])
 })
 
-test('队列没空：不跳，也不查库', async () => {
-  const { presenter, presented, lookups } = setup({ lib: { 1: 'lib-1' } })
-  await presenter.onImported(1, { queueEmpty: false })
-  assert.deepEqual(presented, [])
-  assert.deepEqual(lookups, [])
-})
-
-test('在游玩屏上：什么都不写（信箱不能留着请求）', async () => {
+test('不允许自动跳转（在游玩屏上，或列表已关）：什么都不写（信箱不能留着请求）', async () => {
   const { presenter, presented, lookups } = setup({ allowed: () => false, lib: { 1: 'lib-1' } })
-  await presenter.onImported(1, { queueEmpty: true })
+  await presenter.onBatchImported(1)
   assert.deepEqual(presented, [])
   assert.deepEqual(lookups, [])
 })
@@ -57,13 +50,13 @@ test('查库期间用户开了局：最后一刻再看一次，不写', async ()
     },
     present: (id) => void presented.push(id),
   })
-  await presenter.onImported(1, { queueEmpty: true })
+  await presenter.onBatchImported(1)
   assert.deepEqual(presented, [])
 })
 
 test('导入其实没成（库里找不到）：不跳', async () => {
   const { presenter, presented } = setup()
-  await presenter.onImported(1, { queueEmpty: true })
+  await presenter.onBatchImported(1)
   assert.deepEqual(presented, [])
 })
 

@@ -3,11 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { ICONS } from './icons.ts'
-import { TOOLBAR_BUTTONS, TOOLBAR_ICON_SIZE, toolbarButtonWidth, type ToolbarButtonId } from './toolbarButtons.ts'
+import { TOOLBAR_BUTTONS, TOOLBAR_ICON_SIZE, toolbarButtonWidth, type FixedWidthButtonId } from './toolbarButtons.ts'
 
-test('按钮内容区宽：设置与主菜单 56（40×1.4），其余 40；图标 20（官方 ToolbarButton.cs:74,117、Toolbar{Settings,Home}Button.cs）', () => {
-  const widths: Record<ToolbarButtonId, number> = { settings: 56, home: 56, listing: 40, jukebox: 40, notifications: 40 }
-  for (const id of Object.keys(widths) as ToolbarButtonId[]) assert.equal(toolbarButtonWidth(id), widths[id], id)
+test('按钮内容区宽：设置与主菜单 56（40×1.4），谱面列表与通知 40（音乐钮随内容，不在表里）；图标 20（官方 ToolbarButton.cs:74,117、Toolbar{Settings,Home}Button.cs）', () => {
+  const widths: Record<FixedWidthButtonId, number> = { settings: 56, home: 56, listing: 40, notifications: 40 }
+  for (const id of Object.keys(widths) as FixedWidthButtonId[]) assert.equal(toolbarButtonWidth(id), widths[id], id)
   assert.equal(TOOLBAR_ICON_SIZE, 20)
 })
 

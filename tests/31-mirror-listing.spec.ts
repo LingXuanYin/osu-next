@@ -150,10 +150,10 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Bravo')
     expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe('toolbar-listing-toggle')
 
-    // 库里已有的卡片：点卡片本体，回到 Alpha。
+    // 库里已有的卡片：点它的「去谱面」按钮（键盘也能到的那个入口），回到 Alpha。
     await openListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
-    await card(page, 900001).locator('.card-title').click()
+    await card(page, 900001).getByRole('button', { name: '前往谱面' }).click()
     await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
     expect(errors).toEqual([])

@@ -1,7 +1,6 @@
 import type { TranslationTable } from '../../core.ts'
 
 export default {
-  'listing.toolbar.listing': '谱面列表',
   'listing.toolbar.tooltip': '谱面列表',
   'listing.toolbar.tooltip_sub': '浏览并下载新谱面',
 
@@ -52,7 +51,7 @@ export default {
   'listing.card.downloading': '下载中……',
   'listing.card.importing': '导入中……',
   'listing.card.in_library': '已在你的谱面库里',
-  'listing.card.go_to_beatmap': '前往谱面',
+  'listing.card.in_library_go_to': '已在你的谱面库里，前往谱面',
   'listing.card.preview_label': '试听',
   'listing.card.preview_play': '试听',
   'listing.card.preview_stop': '停止试听',

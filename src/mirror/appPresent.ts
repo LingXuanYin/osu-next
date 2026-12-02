@@ -7,27 +7,38 @@ import { downloads } from './appMirror.ts'
 import { librarySetIdOf } from './downloadManager.ts'
 import { autoPresentAllowedFor, createPresenter } from './presentAfterDownload.ts'
 
-let screenName = 'intro'
-export function setPresentScreenName(name: string): void {
-  screenName = name
+/** `App.svelte` 交进来的两个读数（现读，不存副本）。 */
+export interface PresentState {
+  screenName(): string
+  listingOpen(): boolean
 }
-
-let listingOpen = false
-/** 谱面列表浮层开着没有（`App.svelte` 从 `Toolbar` 的开关回报里同步）。 */
-export function setPresentListingOpen(open: boolean): void {
-  listingOpen = open
-}
+let state: PresentState = { screenName: () => 'intro', listingOpen: () => false }
 
 const presenter = createPresenter({
-  canAutoPresent: () => autoPresentAllowedFor(screenName, listingOpen),
-  findLibrarySetId: async (onlineSetId) => librarySetIdOf(await library.meta.values(), onlineSetId),
+  canAutoPresent: () => autoPresentAllowedFor(state.screenName(), state.listingOpen()),
+  findLibrarySetId: async (onlineSetId) => {
+    const id = librarySetIdOf(await library.meta.values(), onlineSetId)
+    if (id === null) console.error(`[present] set ${onlineSetId} is not in the library; nothing to present`)
+    return id
+  },
   present: requestPresentBeatmapSet,
 })
 
-/** 下载导入完成且队列空时跳到选歌页并选中。返回退订函数。 */
-export function startPresentAfterDownload(): () => void {
-  return downloads.subscribeImported((setId, info) => void presenter.onImported(setId, info))
+/** 一批下载全部结束、列表还开着、不在游玩屏上时，跳到选歌页并选中这一批里最后导入成功的那个。返回退订函数。 */
+export function startPresentAfterDownload(readState: PresentState): () => void {
+  state = readState
+  const off = downloads.subscribeBatchImported(
+    (setId) => void presenter.onBatchImported(setId).catch((error) => console.error(`[present] jumping to set ${setId} after the download failed`, error)),
+  )
+  return () => {
+    off()
+    state = { screenName: () => 'intro', listingOpen: () => false }
+  }
 }
 
 /** 点谱面列表里库里已有的卡片：跳到选歌页并选中那一集。 */
-export const presentLocalSet = (onlineSetId: number): Promise<boolean> => presenter.presentLocal(onlineSetId)
+export const presentLocalSet = (onlineSetId: number): Promise<boolean> =>
+  presenter.presentLocal(onlineSetId).catch((error) => {
+    console.error(`[present] jumping to set ${onlineSetId} from its card failed`, error)
+    return false
+  })

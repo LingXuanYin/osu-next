@@ -12,13 +12,18 @@ export const TOOLBAR_BUTTON_BASE_WIDTH = 40
 /** 官方 `ConstrainedIconContainer` 的边长（`ToolbarButton.cs:117`）。 */
 export const TOOLBAR_ICON_SIZE = 20
 
-export const TOOLBAR_BUTTONS: Readonly<Record<ToolbarButtonId, { readonly icon: IconName; readonly widthScale: number }>> = {
-  settings: { icon: 'cog', widthScale: 1.4 },
-  home: { icon: 'home', widthScale: 1.4 },
-  listing: { icon: 'layer-group', widthScale: 1 },
-  jukebox: { icon: 'music', widthScale: 1 },
-  notifications: { icon: 'bell', widthScale: 1 },
+/** 宽度由本表定的按钮；音乐钮宽度随内容（图标 + 音量条 + 左右内边距 10，`ToolbarMusicButton.cs:31-36,39-65`），不在这里。 */
+export type FixedWidthButtonId = Exclude<ToolbarButtonId, 'jukebox'>
+
+export const TOOLBAR_BUTTONS: Readonly<Record<ToolbarButtonId, { readonly icon: IconName }>> = {
+  settings: { icon: 'cog' },
+  home: { icon: 'home' },
+  listing: { icon: 'layer-group' },
+  jukebox: { icon: 'music' },
+  notifications: { icon: 'bell' },
 }
 
-/** 按钮内容区的宽（工具栏单位，乘 `--s1` 才是 CSS 像素）。 */
-export const toolbarButtonWidth = (id: ToolbarButtonId): number => TOOLBAR_BUTTON_BASE_WIDTH * TOOLBAR_BUTTONS[id].widthScale
+const WIDTH_SCALE: Readonly<Record<FixedWidthButtonId, number>> = { settings: 1.4, home: 1.4, listing: 1, notifications: 1 }
+
+/** 固定宽度按钮的内容区宽（工具栏单位，乘 `--s1` 才是 CSS 像素）。 */
+export const toolbarButtonWidth = (id: FixedWidthButtonId): number => TOOLBAR_BUTTON_BASE_WIDTH * WIDTH_SCALE[id]

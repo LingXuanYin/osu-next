@@ -220,45 +220,56 @@ test('库里已有的集合号：取所有难度的 beatmapSetId，默认值（�
   assert.deepEqual([...ids].sort(), [10, 11, 12])
 })
 
-// ---- 73a：导入完成事件（谱面列表「下完跳到选歌页」的触发点）-----------------------------------------------------------------
+// ---- 73a：一批下载结束的事件（谱面列表「下完跳到选歌页」的触发点）-----------------------------------------------------------------
 
-test('73a 导入完成事件：单个下载成功，带集合号，队列已空', async () => {
-  const { manager } = harness(async (c) => outcome(`${c.setId}.osz`))
-  const events: [number, boolean][] = []
-  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
-  await manager.request(card(1))
-  assert.deepEqual(events, [[1, true]])
-})
-
-test('73a 导入完成事件：两个排队的下载，只有最后一个报「队列已空」', async () => {
-  const { manager } = harness(async (c) => outcome(`${c.setId}.osz`))
-  const events: [number, boolean][] = []
-  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
-  await Promise.all([manager.request(card(1)), manager.request(card(2))])
-  assert.deepEqual(events, [
-    [1, false],
-    [2, true],
-  ])
-})
-
-test('73a 导入完成事件：失败、取消、导入抛错都不触发', async () => {
-  const failing = harness(async () => {
-    throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x')])
-  })
+function batchHarness(downloadImpl: (c: ListingCard, o: DownloadOptions) => Promise<DownloadOutcome>) {
+  const h = harness(downloadImpl)
   const events: number[] = []
-  failing.manager.subscribeImported((setId) => events.push(setId))
-  await failing.manager.request(card(7))
+  h.manager.subscribeBatchImported((setId) => events.push(setId))
+  return { ...h, events }
+}
+const failing = (c: ListingCard): never => {
+  throw new AllMirrorsFailedError([new MirrorError('mino', 'network', `x${c.setId}`)])
+}
 
-  const cancelling = harness(async (_c, o) => {
+test('73a 批事件：单个下载成功，带它的集合号', async () => {
+  const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
+  await manager.request(card(1))
+  assert.deepEqual(events, [1])
+})
+
+test('73a 批事件：两个排队的都成功，队列空时只通知一次，是最后导入成功的那个', async () => {
+  const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
+  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  assert.deepEqual(events, [2])
+})
+
+test('73a 批事件：成功之后最后一个失败，仍在队列空时通知，是这一批里最后成功的那个', async () => {
+  const { manager, events } = batchHarness(async (c) => (c.setId === 2 ? failing(c) : outcome(`${c.setId}.osz`)))
+  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  assert.deepEqual(events, [1])
+})
+
+test('73a 批事件：前一个失败、后一个成功，通知后一个', async () => {
+  const { manager, events } = batchHarness(async (c) => (c.setId === 1 ? failing(c) : outcome(`${c.setId}.osz`)))
+  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  assert.deepEqual(events, [2])
+})
+
+test('73a 批事件：一个都没成功（失败、取消、导入抛错）不通知', async () => {
+  const bad = batchHarness(async (c) => failing(c))
+  await bad.manager.request(card(7))
+
+  const cancelling = batchHarness(async (_c, o) => {
     await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
     return outcome('x')
   })
-  cancelling.manager.subscribeImported((setId) => events.push(setId))
   const p = cancelling.manager.request(card(8))
   await new Promise((r) => setTimeout(r, 5))
   cancelling.manager.cancel(8)
   await p
 
+  const events: number[] = []
   const original = console.error
   console.error = () => undefined
   try {
@@ -271,23 +282,48 @@ test('73a 导入完成事件：失败、取消、导入抛错都不触发', asyn
       getPrefs: () => ({ setting: 'auto', noVideo: true }),
       notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
     })
-    importing.subscribeImported((setId) => events.push(setId))
+    importing.subscribeBatchImported((setId) => events.push(setId))
     await importing.request(card(9))
   } finally {
     console.error = original
   }
-  assert.deepEqual(events, [])
+  assert.deepEqual([...bad.events, ...cancelling.events, ...events], [])
 })
 
-test('73a 导入完成事件：前一个失败、后一个成功，后一个就是队列里最后一个', async () => {
-  const { manager } = harness(async (c) => {
-    if (c.setId === 1) throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x')])
+test('73a 批事件：排队中被取消的集合会出队——取消之后下一个下载完成，队列仍然算空（回归：它曾永远留在队列里）', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, events } = batchHarness(async (c) => {
+    if (c.setId === 1) await gate
     return outcome(`${c.setId}.osz`)
   })
-  const events: [number, boolean][] = []
-  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
-  await Promise.all([manager.request(card(1)), manager.request(card(2))])
-  assert.deepEqual(events, [[2, true]])
+  const first = manager.request(card(1))
+  const second = manager.request(card(2))
+  await new Promise((r) => setTimeout(r, 5))
+  manager.cancel(2) // 2 还在排队
+  release()
+  await Promise.all([first, second])
+  assert.deepEqual(events, [1], '取消的 2 不拖住队列，1 一结束就是队列空')
+  // 之后再下一个：依然能通知，没有残留的「队列里还有 2」。
+  await manager.request(card(3))
+  assert.deepEqual(events, [1, 3])
+})
+
+test('73a 批事件：队列里最后一个排着的被取消，这一批在前一个结束时结束', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, events } = batchHarness(async (c) => {
+    if (c.setId === 1) await gate
+    return outcome(`${c.setId}.osz`)
+  })
+  const first = manager.request(card(1))
+  const second = manager.request(card(2))
+  const third = manager.request(card(3))
+  await new Promise((r) => setTimeout(r, 5))
+  manager.cancel(3)
+  release()
+  await Promise.all([first, second, third])
+  assert.deepEqual(events, [2])
 })
 
 test('73a 库里集合的 id：按在线集合号找谱面库里的那一份；找不到、默认值（≤0）都是 null', () => {
