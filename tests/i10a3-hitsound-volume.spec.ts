@@ -28,6 +28,12 @@ async function openAudioSettings(page: Page): Promise<void> {
   await page.getByTestId('settings-volume-hitsound').scrollIntoViewIfNeeded()
 }
 
+test.beforeEach(async ({}, testInfo) => {
+  // Actions 的软件渲染 runner 上每一步 Playwright 往返要 2 s 以上，回放面板那条在轮询存储值的途中就超过了 30 s 的缺省上限
+  // （2026-12-02 full 层 run 46788440780，trace 里设置值之前的各步都通过，只是慢）。和 `36-replay-mod-display.spec.ts` 同样处理。
+  testInfo.setTimeout(120_000)
+})
+
 test.describe('A3：打击音音量', () => {
   test('设置页音量区的打击音滑条：默认 60%，拖动只改打击音总线，刷新后保留', async ({ page }) => {
     await gotoSongSelect(page)
