@@ -36,7 +36,7 @@ test.describe('A1 语言切换', () => {
 
     // 浏览器语言 zh-CN ⇒ 缺省 zh（`zh-*` 一律取 zh），html lang 写 zh-CN。
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
-    await expect(page.getByTestId('toolbar-settings')).toHaveText('设置')
+    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-label', '设置')
 
     await openSettings(page)
     const trigger = page.getByTestId('settings-language-select')
@@ -48,23 +48,23 @@ test.describe('A1 语言切换', () => {
     expect(order).toEqual(['settings-language-select', 'settings-show-unicode-toggle', 'settings-prefer-24-hour-toggle'])
 
     await selectOption(trigger, 'en')
-    await expect(page.getByTestId('toolbar-settings')).toHaveText('Settings')
+    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-label', 'Settings')
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(subsection.locator('h3')).toHaveText('Language')
     await expect(page.getByTestId('settings-nav-general')).toHaveText('General')
 
     await selectOption(trigger, 'ja')
-    await expect(page.getByTestId('toolbar-settings')).toHaveText('設定')
+    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-label', '設定')
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
 
     await selectOption(trigger, 'ko')
-    await expect(page.getByTestId('toolbar-settings')).toHaveText('설정')
+    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-label', '설정')
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko')
 
     await page.waitForTimeout(PERSIST_WAIT_MS)
     await reloadToSongSelect(page)
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko')
-    await expect(page.getByTestId('toolbar-settings')).toHaveText('설정')
+    await expect(page.getByTestId('toolbar-settings')).toHaveAttribute('aria-label', '설정')
     await openSettings(page)
     expect(await dropdownValue(page.getByTestId('settings-language-select'))).toBe('ko')
 

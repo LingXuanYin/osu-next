@@ -27,6 +27,12 @@ async function openListing(page: Page): Promise<void> {
   await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
 }
 
+/** 73a：下载导入完成、队列空、不在游玩时，浮层自己收起并跳去选歌页；要看卡片状态就再打开一次（列表保留着上次的搜索结果）。 */
+async function reopenListing(page: Page): Promise<void> {
+  await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+  await openListing(page)
+}
+
 /** 搜索请求地址里的状态参数（Mino 是重复参数，osu.direct 是逗号分隔）。 */
 function statusesOf(url: string): number[] {
   const p = new URL(url).searchParams
@@ -110,6 +116,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900001).getByTestId('listing-download')).toBeDisabled()
     hold.release()
 
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
     await expect(card(page, 900001).getByTestId('listing-in-library')).toBeVisible()
     await expect(card(page, 900001).getByTestId('listing-download')).toHaveCount(0)
@@ -124,6 +131,35 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.strayRequests).toEqual([])
   })
 
+  test('下完自动跳转（#73）：队列空、不在游玩时收起浮层，选歌页选中新下的那一集；库里已有的卡片点一下同样跳过去', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const fake = await setup(page, baseURL)
+    // 库里先放一张 Alpha 并选中它，这样「选中了新下的 Bravo」不会是空库回落的巧合。
+    await page.getByTestId('osz-file-input').first().setInputFiles({ name: 'alpha.osz', mimeType: 'application/octet-stream', buffer: fakeOsz(DEFAULT_FAKE_SETS[0]!) })
+    await expect.poll(async () => (await readLibrary(page)).length).toBe(1)
+    await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
+
+    await openListing(page)
+    await expect(card(page, 900002)).toBeVisible()
+    const hold = fake.holdDownloads()
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'downloading')
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true') // 下载中不动
+    hold.release()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Bravo')
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe('toolbar-listing-toggle')
+
+    // 库里已有的卡片：点它的「去谱面」按钮（键盘也能到的那个入口），回到 Alpha。
+    await openListing(page)
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    await card(page, 900001).getByRole('button', { name: '前往谱面' }).click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
+    expect(errors).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+  })
+
   test('有视频的集合默认下无视频版：Mino 的 /d/<id>n；Mino 失败后换 osu.direct 并在卡片上说明含视频', async ({ page, baseURL }) => {
     const fake = await setup(page, baseURL)
     await openListing(page)
@@ -134,6 +170,7 @@ test.describe('谱面列表（#31）', () => {
     await card(page, 900002).getByTestId('listing-download').click()
     await expect(card(page, 900002).getByTestId('listing-card-message')).toContainText('osu.direct')
     hold.release()
+    await reopenListing(page)
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
 
     const downloads = fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url))
@@ -205,6 +242,7 @@ test.describe('谱面列表（#31）', () => {
 
     fake.failFirstContacted('http500')
     await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
     const hosts = fake.hostsOf('download')
     expect(hosts.length).toBe(2)
@@ -224,6 +262,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'idle')
     fake.fail('catboy.best', null)
     await card(page, 900002).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
   })
 
@@ -237,6 +276,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('listing-notice')).toContainText('osu.direct')
 
     await card(page, 900002).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
     expect(fake.hostsOf('download')).toEqual(['osu.direct'])
 
@@ -252,6 +292,7 @@ test.describe('谱面列表（#31）', () => {
     await openListing(page)
     await expect(card(page, 900001)).toBeVisible()
     await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
 
     expect(fake.mirrorRequests.length).toBeGreaterThanOrEqual(2) // 至少一次搜索、一次下载
@@ -303,6 +344,7 @@ test.describe('谱面列表（#31）', () => {
     await openListing(page)
     await expect(card(page, 900001)).toBeVisible()
     await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
     await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
 
@@ -344,6 +386,7 @@ test.describe('谱面列表（#31）', () => {
     await setup(page, baseURL)
     await openListing(page)
     await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
     await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
     const a = card(page, 900001).getByTestId('listing-preview')
@@ -436,6 +479,7 @@ test.describe('谱面列表（#31）', () => {
     await noVideo.uncheck()
     await expect(noVideo).not.toBeChecked()
     await card(page, 900002).getByTestId('listing-download').click()
+    await reopenListing(page)
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
     const downloads = fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url))
     expect(downloads).toHaveLength(1)
@@ -514,6 +558,7 @@ test.describe('谱面列表（#31）', () => {
     expect(await bar.getAttribute('aria-valuenow')).toBeNull()
     expect(await bar.locator('.progress-fill').evaluate((el) => (el as HTMLElement).style.width)).toBe('')
     hold.release()
+    await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
   })
 })
