@@ -50,12 +50,21 @@
     const pill = pillEl
     const text = textEl
     if (!pill || !text) return
+    // 小牌里文字两侧各留 `HEADER_PADDING_UNITS` 个单位（`.stat-header` 的 `padding-inline`），不让字贴着圆头。读数与量宽同一口径（`getBoundingClientRect`，带缩放），
+    // 内边距按布局宽的占比折算，所以入场动画的缩放不影响结果。
+    const usableWidth = (el: HTMLElement): number => {
+      const rect = el.getBoundingClientRect().width
+      const style = getComputedStyle(el)
+      const pad = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
+      const layout = el.offsetWidth
+      return layout > 0 && Number.isFinite(pad) ? (rect * (layout - pad)) / layout : rect
+    }
     const fit = (): void => {
       text.style.fontSize = '' // 回到样式表里的 12，再量
       const units = fitHeaderFontUnits({
         measuredWidth: text.getBoundingClientRect().width,
         measuredUnits: HEADER_BASE_UNITS,
-        availableWidth: pill.getBoundingClientRect().width,
+        availableWidth: usableWidth(pill),
       })
       if (units < HEADER_BASE_UNITS) text.style.fontSize = `calc(var(--u) * ${units})`
     }
@@ -100,6 +109,7 @@
     align-items: center;
     justify-content: center;
     height: calc(var(--u) * 12);
+    padding-inline: calc(var(--u) * 3); /* 17q：文字不贴圆头；缩字号时这部分宽度不算可用，见脚本里的 `usableWidth` */
     border-radius: 999px;
     background: var(--stat-title-bg);
     color: var(--text-primary);

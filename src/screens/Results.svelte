@@ -316,6 +316,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
   }
 
+  /**
+   * 17q：「收起」按钮的点击。收起时面板置 `inert`，按钮正好是焦点，浏览器会把焦点丢到 `body`；这里把焦点交回成绩卡（它是 `tabindex=0` 的 `role="button"`，
+   * 也是展开 / 收起的另一个入口），键盘用户接着从卡上操作。只在点按钮时转移：Esc、点卡片、点面板空白收起时焦点本来就不在面板里的按钮上。
+   */
+  function collapseFromButton(): void {
+    closeStatistics()
+    cardEl?.focus()
+  }
+
   function closeStatistics(): void {
     const card = cardEl
     const panel = panelEl
@@ -779,8 +788,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       bind:this={panelEl}
     >
       <!-- 17q（Refs #17，方案 1.8）：右上角的「收起」按钮，本仓补的入口（官方没有，只能点卡片 / 面板空白或按返回键，`ResultsScreen.cs:425-434`）。
-           点它与点面板空白一样收起（冒泡到面板的点击处理，`closeStatistics` 重复调用无副作用）；面板隐藏时整块 `inert`，它也不可聚焦。 -->
-      <button type="button" class="stats-collapse" data-testid="results-statistics-collapse" title={t(ResultsStrings.collapseStatisticsTitle)} use:hoverClickSounds={{ tag: 'results-statistics-collapse' }} onclick={closeStatistics}
+           点它与点面板空白一样收起（冒泡到面板的点击处理，`closeStatistics` 重复调用无副作用），并把焦点交回成绩卡（`collapseFromButton`）；面板隐藏时整块 `inert`，它也不可聚焦。 -->
+      <button type="button" class="stats-collapse" data-testid="results-statistics-collapse" title={t(ResultsStrings.collapseStatisticsTitle)} use:hoverClickSounds={{ tag: 'results-statistics-collapse' }} onclick={collapseFromButton}
         ><Icon name="times" /><span>{t(ResultsStrings.collapseStatistics)}</span></button
       >
       <div class="stat-items">
