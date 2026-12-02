@@ -182,3 +182,65 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
 
   expect(errors).toEqual([])
 })
+
+/** 17q（Refs #17，方案 1.6–1.8）的两条用例共用：导入合成谱面、完美演奏一局，停在结算页。 */
+async function openResultsAfterPerfectRound(page: import('@playwright/test').Page): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'results.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildTracerOsz(),
+  })
+  await playOnePerfectRound(page, test.info())
+}
+
+test('17q 底栏：回放与重试底色不同、各有图标，蓝色不是官方蓝', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await openResultsAfterPerfectRound(page)
+
+  const faceColour = (testId: string): Promise<string> =>
+    page.getByTestId(testId).locator('.bb-face').evaluate((el) => getComputedStyle(el).backgroundColor)
+  const replay = await faceColour('results-replay')
+  const retry = await faceColour('results-retry')
+  expect(replay, '回放与重试不能是同一个底色（方案 1.7）').not.toBe(retry)
+  // 官方 Blue3 #3399cc、Blue1 #66ccff：蓝色系不精确复制（docs/asset-rules.md「色值」）。
+  for (const official of ['rgb(51, 153, 204)', 'rgb(102, 204, 255)']) {
+    expect(retry).not.toBe(official)
+    expect(replay).not.toBe(official)
+  }
+  await expect(page.getByTestId('results-replay-icon')).toBeVisible()
+  await expect(page.getByTestId('results-retry-icon')).toBeVisible()
+
+  expect(errors).toEqual([])
+})
+
+test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统计；右上「收起」按钮收统计', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await openResultsAfterPerfectRound(page)
+  const card = page.getByTestId('results-card')
+  const collapse = page.getByTestId('results-statistics-collapse')
+
+  // Esc：官方行为不变，先收统计、结算页还在（`ResultsScreen.cs:425-434`）。
+  await card.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  await expect(collapse).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('results')).toBeVisible()
+
+  // 「收起」按钮：只收统计，结算页还在。
+  await card.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  await collapse.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('results')).toBeVisible()
+
+  // 底栏「返回选歌」：统计开着也只点一下就退出（方案 1.8）。
+  await card.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+
+  expect(errors).toEqual([])
+})

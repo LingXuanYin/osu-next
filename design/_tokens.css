@@ -2188,6 +2188,12 @@
   --mod-type-fun: #ff66ab;
   --mod-type-system: #ffcc22;
 
+  /* 17q（Refs #17，方案 1.7）：结算页底栏「回放」「重试」的底色，两个按钮分开配色（官方 V2 页脚 `ArgonResultsFooter.cs:103`、`:112`：回放 Lime、再来一次 Blue；V1 两个都是 Green，`RetryButton.cs:44`）。
+   * 色值本仓自选：Lime 与选歌页页脚 Mods 钮同一色族（`SongSelect.svelte` 的 `--ss-footer-accent`，hsl 86 一带）、Blue 与 Random 钮同一族（hsl 204 一带），都压暗到白字 >= 4.5:1
+   * （#567f10 4.73:1、#2566a7 5.94:1，按 WCAG 相对亮度手算）；不取官方 Lime / Blue 的 hex，蓝色系不精确复制（`docs/asset-rules.md`「色值」）。 */
+  --results-button-replay: hsl(82 78% 28%);
+  --results-button-retry: hsl(210 64% 40%);
+
   --warning-subtle: hsl(34 90% 88%);
   --warning: hsl(34 88% 56%);
   --warning-strong: hsl(34 85% 40%);

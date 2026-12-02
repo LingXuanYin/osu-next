@@ -10,6 +10,8 @@ export default {
   'results.card.max_combo': '最大コンボ',
 
   'results.stats.heading': '統計',
+  'results.stats.collapse': 'たたむ',
+  'results.stats.collapse_title': '統計パネルをたたんで成績カードに戻る',
   'results.stats.hit_distribution': 'ヒット分布',
   'results.stats.average_hit_error_title': '平均ヒットエラー',
   'results.stats.unstable_rate_title': '不安定レート',
