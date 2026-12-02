@@ -137,6 +137,7 @@
   import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
   // 23c：变速不变调——DT / HT 不勾 Adjust pitch 时，音轨换成时间伸缩过的那份（worker 里算）。
   import { playTrackCache } from '../audio/playTrackCache.ts'
+  import { resultsTrack } from './results/resultsTrack.ts'
   import { createReplayRecorder } from '../replay/recorder.ts'
   import { attachRecordingPatch, attachPlaybackPatch, type RulesetInputPatch } from '../replay/patch.ts'
   import { ReplayPlayer } from '../replay/player.ts'
@@ -1199,6 +1200,7 @@
             const backdrop = scene.backdrop.getState(performance.now())
             publishResultsBackgroundHandoff({ brightness: 1 - backdrop.dim, blurPx: backdrop.blurSigma }, performance.now())
           }
+          handOffTrackToResults(scoreState.hasFailed)
           onFinish(scoreState, finishedReplay)
         }
         break
@@ -1225,6 +1227,30 @@
         void _exhaustive
       }
     }
+  }
+
+  /**
+   * #17 PR-1（方案 1.5）：通关进结算页时，游玩音轨不停，连同它后面的滤波器链一起交给结算页继续放（`results/resultsTrack.ts`，官方出处在那里）。
+   * 同一个 `AudioClock`、同一条音频图，不重建音源、不改路由，所以交接没有缺口也没有咔哒声。只交非失败的一局（失败的、退出的照旧：卸载时销毁）；
+   * 放完（交接前音轨已经结束）也不交。交出去之后本组件把引用置空，卸载时不再碰它们（见卸载清理里的 `clock?.dispose()`、`failLowpass?.disconnect()`）。
+   * 音量回到 1（MU 压低的曲线到此为止）；观看回放时的倍速回到 1（结算页不再是回放的速度）；mod 速率（DT / HT）不动：音轨照原速放完，交接处不跳音高。
+   */
+  function handOffTrackToResults(hasFailed: boolean): void {
+    const handing = clock
+    const lowpass = failLowpass
+    const highpass = failHighpass
+    if (hasFailed || !handing || !lowpass || !highpass || !handing.isPlaying) return
+    handing.setVolume(1)
+    if (isWatching) handing.setUserRate(1)
+    handing.onGameRampReanchor = null
+    const handed = resultsTrack.adopt(handing, () => {
+      lowpass.disconnect()
+      highpass.disconnect()
+    })
+    if (!handed) return
+    clock = null
+    failLowpass = null
+    failHighpass = null
   }
 
   function requestPause(source: 'key' | 'focus'): void {
