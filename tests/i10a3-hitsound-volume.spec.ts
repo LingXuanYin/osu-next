@@ -115,7 +115,7 @@ test.describe('A3：打击音音量', () => {
 
   test('回放设置面板（scope="replay"）的音频组也有「打击音音量」滑条，与设置页同一个值', async ({ page }) => {
     // 官方 `ReplaySettingsOverlay` 与过渡屏右栏共用 `PlayerSettings/AudioSettings.cs`；本仓同一个 `LoaderSettingsGroups` 组件。
-    const fixture: WatchFixture = { mode: 'osu', setId: 10301, label: 'a3-replay', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+    const fixture: WatchFixture = { mode: 'osu', setId: 10301, label: 'a3-replay', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
     await openWatch(page, fixture, pressFrames('osu', fixture.objectTimes))
 
     await page.getByTestId('watch-cog').click()

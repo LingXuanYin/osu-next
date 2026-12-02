@@ -16,7 +16,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { collectPageErrors } from './helpers/pageErrors'
 
-const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
 const FRAMES = pressFrames('osu', FIXTURE.objectTimes)
 
 interface Geometry {
@@ -58,7 +58,7 @@ async function readGeometry(page: Page): Promise<Geometry> {
 
 /**
  * 回放一起播就按空格停住（官方回放的暂停键，状态机的 `replayTogglePause`，只停走时钟、不弹暂停菜单）。
- * 夹具 43 s 就播完，播完会离开游玩屏；软件渲染的 CI runner 上每步 Playwright 往返要 2–3.5 s，整条用例的读数与悬停还在做的时候回放已经结束
+ * 夹具原先 43 s 就播完（现拉长到约 203 s），播完会离开游玩屏；软件渲染的 CI runner 上每步 Playwright 往返要 2–3.5 s，整条用例的读数与悬停还在做的时候回放已经结束
  * （2026-12-02 的 full 层：悬停之后画面已是结算页，`mod-display` 找不到）。停住以后用例的结果就和 runner 速度无关。
  * mod 显示的「启动后 1200 ms 展开」是墙钟计时器（`ModDisplay.svelte`），不随游玩时钟，所以不受暂停影响；几何与悬停的断言原样保留。
  */
