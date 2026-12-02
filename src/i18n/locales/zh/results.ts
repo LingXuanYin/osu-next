@@ -5,6 +5,7 @@ export default {
 
   'results.card.no_mods': '无 Mod',
   'results.card.mapped_by': '谱师',
+  'results.card.local_score': '本地成绩',
   'results.card.played_on': '游玩于 {date}',
   'results.card.accuracy': '准确率',
   'results.card.max_combo': '最大连击',

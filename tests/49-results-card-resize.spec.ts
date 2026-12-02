@@ -2,7 +2,9 @@
 // 位置相对容器，容器变大卡跟着；本仓原先在展开那一刻把像素位移存进 transform，之后不再重算，窗口放大后卡停在旧的像素处、盖住统计）。
 //
 // 期望值：展开后卡的左缘 = `StatisticsPanel.SIDE_PADDING`（20，`latest-20261126` `StatisticsPanel.cs:35`；10a2 前是 pinned 的 30）个官方单位 × 当前 `--u`；
-// 收起后卡在滚动区里居中；两种状态下卡的右缘都不压进统计内容（面板内距左 400u，`latest-20261126` `StatisticsPanel.cs:69-74`；原 420u）。
+// 两种状态下卡的右缘都不压进统计内容。
+// #17 PR-2：版式换成官方 V2（`Skinning/ArgonSkin.cs:288-311`）：成绩卡就是左列的统计格（左 20、宽 600），收起时也贴在 20u，不再居中；
+// 统计面板的内距左 700u（让过左列最宽的总分面板）。收起时改读右侧的评级盘：贴滚动区右缘（`ArgonScoreRankDisplay.cs:75`，`Anchor.CentreRight`），且不压左列。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
@@ -86,6 +88,12 @@ interface CardReading {
   scrollCentre: number
   statisticsLeft: number
   expanded: string | null
+  /** 滚动区内容区的右缘，与评级盘的左右缘。 */
+  scrollRight: number
+  discLeft: number
+  discRight: number
+  /** 左列最右的那块（总分面板）的右缘。 */
+  columnRight: number
 }
 
 async function readCard(page: Page): Promise<CardReading> {
@@ -96,6 +104,8 @@ async function readCard(page: Page): Promise<CardReading> {
     const stats = document.querySelector<HTMLElement>('[data-testid="results-statistics"] .stat-items')!
     const c = card.getBoundingClientRect()
     const s = scroll.getBoundingClientRect()
+    const disc = document.querySelector<HTMLElement>('[data-testid="results-accuracy-circle"]')!.getBoundingClientRect()
+    const score = document.querySelector<HTMLElement>('[data-testid="results-score"]')!.getBoundingClientRect()
     return {
       u,
       left: c.left,
@@ -104,6 +114,10 @@ async function readCard(page: Page): Promise<CardReading> {
       scrollCentre: s.left + scroll.clientWidth / 2,
       statisticsLeft: stats.getBoundingClientRect().left,
       expanded: card.getAttribute('aria-expanded'),
+      scrollRight: s.left + scroll.clientWidth,
+      discLeft: disc.left,
+      discRight: disc.right,
+      columnRight: score.right,
     }
   })
 }
@@ -119,12 +133,14 @@ function expectDocked(r: CardReading, label: string): void {
   expect(r.right, `${label}：卡右缘 ${r.right} 不得压进统计内容（左 ${r.statisticsLeft}）`).toBeLessThanOrEqual(r.statisticsLeft + 0.5)
 }
 
-function expectCentred(r: CardReading, label: string): void {
+function expectAtRest(r: CardReading, label: string): void {
   expect(r.expanded, `${label}：卡应是收起的状态`).toBe('false')
-  expect(Math.abs(r.left + r.width / 2 - r.scrollCentre), `${label}：卡中线 ${r.left + r.width / 2} 应在滚动区中线 ${r.scrollCentre}`).toBeLessThanOrEqual(1)
+  expect(Math.abs(r.left - SIDE_PADDING_U * r.u), `${label}：卡左缘 ${r.left} 应为 ${SIDE_PADDING_U}u = ${SIDE_PADDING_U * r.u}`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(r.discRight - r.scrollRight), `${label}：评级盘右缘 ${r.discRight} 应贴滚动区右缘 ${r.scrollRight}`).toBeLessThanOrEqual(1)
+  expect(r.discLeft, `${label}：评级盘左缘 ${r.discLeft} 不得压进左列（总分右缘 ${r.columnRight}）`).toBeGreaterThanOrEqual(r.columnRight)
 }
 
-test('结算页：统计展开后放大窗口，成绩卡左缘仍是 20u 且不压统计；缩小回去、收起后再改尺寸同理', async ({ page }) => {
+test('结算页：统计展开后放大窗口，成绩卡左缘仍是 20u 且不压统计；缩小回去、收起后再改尺寸，卡在 20u、评级盘贴右缘', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -143,12 +159,12 @@ test('结算页：统计展开后放大窗口，成绩卡左缘仍是 20u 且不
   await resize(page, 1280, 720)
   expectDocked(await readCard(page), '展开后缩回 1280×720')
 
-  // 收起：回到居中；在收起状态下改尺寸仍居中。
+  // 收起：卡仍在 20u，评级盘回到右缘；在收起状态下改尺寸同样。
   await page.getByTestId('results-card').click()
   await settle(page)
-  expectCentred(await readCard(page), '1280×720 收起')
+  expectAtRest(await readCard(page), '1280×720 收起')
   await resize(page, 1920, 1080)
-  expectCentred(await readCard(page), '收起后放大到 1920×1080')
+  expectAtRest(await readCard(page), '收起后放大到 1920×1080')
 
   // 收起状态放大后再展开：目标仍是 20u。
   await page.getByTestId('results-card').click()

@@ -207,8 +207,18 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
   },
   {
     declaredIn: 'src/screens/Results.svelte',
-    how: '结算页自己的 CSS 里声明（`--results-content-width` 在 `main` 上；`--rank-glow` 在 `.rank-glow` 上，D282 起是光晕的模糊半径）',
-    names: ['--rank-glow', '--results-content-width'],
+    how: '#17 PR-2：结算页自己写出来的局部变量：`--disc`（评级盘边长，`.results-scroll` 的规则，`AccuracyCircle.svelte` 读）、`--score-scale`（总分按位数缩小，`style:--score-scale` 指令）、`--mood-rank`（氛围层的评级色，`style:--mood-rank` 指令）',
+    names: ['--disc', '--mood-rank', '--score-scale'],
+  },
+  {
+    declaredIn: 'src/screens/results/StatisticDisplay.svelte',
+    how: '#17 PR-2：统计格的 `style:--cell-size` / `style:--cell-accent` 指令（格子的基准字号、强调色）',
+    names: ['--cell-accent', '--cell-size'],
+  },
+  {
+    declaredIn: 'src/screens/results/AccuracyCircle.svelte',
+    how: '#17 PR-2：评级盘根节点的 `style:--disc-rank` 指令（本局评级色）',
+    names: ['--disc-rank'],
   },
   {
     declaredIn: 'src/screens/hud/ArgonHealthDisplay.svelte',

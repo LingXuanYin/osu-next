@@ -28,23 +28,23 @@ export async function watchToFailureAndGoToResults(page: Page): Promise<void> {
 }
 
 /**
- * 结算页的评级字母要等圆环动画（JS 按时间推进，不是 CSS 动画）走到它才露出：字母外层 `.letter` 透明度到 1、`.letter-text` 的缩放回到 1。
- * 没等就截图或量色，看到的是空圆环、量到的是背景色（46e 的 F 取证图曾经就是这样，字母还没出来）。
+ * 结算页的评级字形要等时间线走到揭晓时刻才露出（JS 按时间推进，不是 CSS 动画）：#17 PR-2 起是评级盘里的字形图（`.glyph`，第一张是本色那张）不透明度到 1、
+ * 加色副本（`.glyph-additive`）淡完（`results/rankDisc.ts`；C 及以下没有副本，恒为 0）。
+ * 没等就截图或量色，看到的是空的分级环、量到的是背景色（46e 的 F 取证图曾经就是这样，字母还没出来）。
  */
 export async function waitForRankLetterRevealed(page: Page): Promise<void> {
   await expect
     .poll(
       () =>
         page.getByTestId('results-rank').evaluate((el) => {
-          const letter = el.closest('.letter') as HTMLElement
-          const text = el.closest('.letter-text') as HTMLElement
-          const transform = getComputedStyle(text).transform
-          return `${getComputedStyle(letter).opacity},${transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)'}`
+          const glyph = el.querySelector('.glyph:not(.glyph-additive)') as HTMLElement | null
+          const additive = el.querySelector('.glyph-additive') as HTMLElement | null
+          if (!glyph || !additive) return 'no-glyph'
+          return `${getComputedStyle(glyph).opacity},${getComputedStyle(additive).opacity}`
         }),
-      { timeout: 30_000, message: '评级字母没有露出（透明度到 1、缩放回到 1）' },
+      { timeout: 30_000, message: '评级字形没有露出（不透明度到 1、加色副本淡完）' },
     )
-    .toBe('1,true')
-  await page.waitForTimeout(600) // 露出时的闪光（`.flash`、`.super-flash`）走完
+    .toBe('1,0')
 }
 
 /**

@@ -25,6 +25,27 @@
  *   不让首屏先用回落字体排版、字体到了再换，免得版面跳动。
  * `src` 不带 `../node_modules/` 前缀：读者是 vite 构建，它按包名经 exports 解析，不依赖 node_modules 位于哪一级。 */
 
+/* #17 PR-2（#21）：结算页的数字与标题字族 Saira（@fontsource/saira@5.3.0，OFL-1.1，见 THIRD-PARTY-NOTICES.md）。
+ * 只声明 latin 子集的 300（总分）与 600（统计值、标题）两档 woff2，共约 27 KB；子集外的字符（中文、带附加符号的拉丁）落回基础字族。
+ * 选它而不是 Outfit、Exo 2（同一局 mania 4K 的终态并排看过）：方角的数字和斜切面板是同一种语气，大字号的总分最有分量；Outfit 与正文的 Poppins 太像，Exo 2 细、在 36 单位的统计值上发虚。 */
+@font-face {
+  font-family: 'Saira';
+  font-style: normal;
+  font-display: block;
+  font-weight: 300;
+  src: url(@fontsource/saira/files/saira-latin-300-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+@font-face {
+  font-family: 'Saira';
+  font-style: normal;
+  font-display: block;
+  font-weight: 600;
+  src: url(@fontsource/saira/files/saira-latin-600-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 /* poppins-latin-300-normal */
 @font-face {
   font-family: 'Poppins';
@@ -2181,6 +2202,10 @@
    * （静息 / 悬停：#44640c 6.83:1 / #5e7e26 4.71:1、#205992 7.23:1 / #3a73ac 5.00:1，按 WCAG 相对亮度手算）；不取官方 Lime / Blue 的 hex，蓝色系不精确复制（`docs/asset-rules.md`「色值」）。 */
   --results-button-replay: hsl(82 78% 22%);
   --results-button-retry: hsl(210 64% 35%);
+  /* #17 PR-2：结算页总分（与统计格无强调色时的数值）的竖直渐变两端（官方 V2 `ArgonTotalScorePanel.cs:384-390` 的 `TEXT_GRADIENT`：白 → 一档浅蓝）。
+   * 浅蓝本仓自选（hue 212、比官方那档更饱和、更深一点），不取官方的 hex（`docs/asset-rules.md`「色值」：蓝色系不精确复制）。 */
+  --results-score-top: hsl(0 0% 100%);
+  --results-score-bottom: hsl(212 88% 76%);
 
   --warning-subtle: hsl(34 90% 88%);
   --warning: hsl(34 88% 56%);
@@ -2264,6 +2289,12 @@
   --font-family-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* 评级字母（结算圈心、评级小牌）的字族：基础字族（46g 修复轮 C 裁定 4，官方同用 `OsuFont.Numeric`）；字重用 --font-weight-bold（打包的 Poppins 最粗是 700）。 */
   --font-family-rank: var(--font-family-base);
+  /* #17 PR-2（#21）：结算页标题与数字的字族。显示字族用于标题、mods，数字字族用于总分与统计格的数值；字重各一档。 */
+  --font-family-display: 'Saira', var(--font-family-base);
+  --font-family-numeric: 'Saira', var(--font-family-base);
+  --font-weight-display: var(--font-weight-semibold);
+  --font-weight-numeric: var(--font-weight-semibold);
+  --font-weight-score: var(--font-weight-light);
   /* 统计项的标题小牌底色（46h）：官方 `StatisticDisplay.cs:58` 的 `#222`。取本仓中性阶（hue 245、低饱和）近似，不抄色值。 */
   --stat-title-bg: hsl(245 9% 13%);
   /* PERFECT 标记的竖直渐变两端（46h）：官方 `ComboStatistic.cs:65` 为 #66FFCC → #FF9AD7。本仓取同一条「青绿 → 粉」的色相走向，不抄色值。 */
