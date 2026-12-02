@@ -200,16 +200,13 @@ test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面�
   await page.getByTestId('mod-chip-hd').click()
   await page.getByTestId('mod-chip-dt').click()
   await closeSongSelectMods(page)
-  // 导入完成的通知会盖住右上角（齿轮在它下面）：先点掉再开局。
-  await page.getByTestId('notification-dismiss').first().click()
-  // 选歌页选中难度之后再按：太早按的 Ctrl+Enter 会被吞掉，页面停在选歌（本机偶发）。
-  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
-  await page.mouse.move(640, 400)
-  await page.waitForTimeout(500)
   await page.keyboard.press('Control+Enter')
   await parkPointerOffLoaderColumn(page)
   const display = page.getByTestId('mod-display')
   await expect(display).toBeAttached({ timeout: 40_000 })
+  // 导入完成的通知会盖住右上角（齿轮在它下面）：点掉它再点齿轮。（开局之前点它，Ctrl+Enter 本机偶发被吞、页面停在选歌。）
+  const dismiss = page.getByTestId('notification-dismiss')
+  if ((await dismiss.count()) > 0) await dismiss.first().click()
   await expect(display).toHaveAttribute('data-mods', 'DT,HD,AT')
   await expect(display).toHaveAttribute('data-expanded', 'false', { timeout: 8000 })
   await page.waitForTimeout(700)
@@ -239,6 +236,7 @@ test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面�
   await expect(controls).toHaveAttribute('data-expanded', 'true')
   await expect.poll(async () => (await controls.boundingBox())?.width ?? 0).toBeCloseTo(290 * g.u, 0)
   await expect(page.getByTestId('watch-rate-slider')).toBeVisible()
+  await shot(page, 'autoplay-gear-open')
   expect(errors).toEqual([])
 })
 

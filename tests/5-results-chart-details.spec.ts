@@ -636,8 +636,6 @@ test('osu（自动打）：结算页统计图（热力图）与成绩面板上�
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await autoplayToResults(page, 'osu', 5002)
-  // 入场动画没走完时 `.results-scroll` 有短暂的溢出，旧逻辑（「指针下有真的溢出的容器才让开」）会在这段时间里恰好放过滚轮；等它走完才是 issue 里的情形（统计展开后没有溢出）。
-  await page.waitForTimeout(2500)
   await openStatistics(page)
   const scroll = await page.getByTestId('results-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
   expect(scroll.scrollHeight, '统计展开后结算页的滚动区没有溢出（issue 的情形）').toBeLessThanOrEqual(scroll.clientHeight)

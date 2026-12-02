@@ -80,6 +80,7 @@
   /** 拖的是视觉、音频、分析设置三组里的滑条：面板同样保持展开（`ExpandingContainer` 不分是哪个组的滑块），但不影响「播放」组的折叠。 */
   let groupsDragging = $state(false)
   let lastPointerX: number | null = null
+  let lastPointerType = 'mouse'
 
   const groupOpen = $derived(groupExpanded || groupHovered || sliderDragging)
   const rateRange = (USER_RATE_MAX - USER_RATE_MIN)
@@ -125,10 +126,10 @@
     expanded = expandedByPointerX(lastPointerX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), sliderDragging || groupsDragging)
   }
 
-  /** 75：点齿轮（鼠标 / 触屏）按指针规则定，键盘才切换，理由见 `expandedAfterCogActivation`。 */
+  /** 75：点齿轮，鼠标 / 笔（会悬停）按指针规则定；触屏（没有悬停、也没有移动事件）和键盘才切换。理由见 `expandedAfterCogActivation`。 */
   function onCogAction(): void {
     if (!rootEl) return
-    const pointerX = lastInputWasPointer ? lastPointerX : null
+    const pointerX = lastInputWasPointer && lastPointerType !== 'touch' ? lastPointerX : null
     expanded = expandedAfterCogActivation(expanded, pointerX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), sliderDragging || groupsDragging)
   }
 
@@ -136,6 +137,13 @@
     if (!active) return
     lastPointerX = e.clientX
     if (expanded || e.clientX > cogLeftX()) checkExpanded()
+  }
+
+  /** 75：触屏点按不产生 `pointermove`，面板展开后点齿轮左边收不起来（官方触屏是先补一个鼠标移动，`:100-104`）：按下时补做一次展开判定。鼠标仍只看移动。 */
+  function onWindowPointerDown(e: PointerEvent): void {
+    if (!active || e.pointerType !== 'touch') return
+    lastPointerX = e.clientX
+    if (expanded) checkExpanded()
   }
 
   function onWindowPointerUp(): void {
@@ -166,10 +174,12 @@
 
   onMount(() => {
     window.addEventListener('pointermove', onWindowPointerMove)
+    window.addEventListener('pointerdown', onWindowPointerDown)
     window.addEventListener('pointerup', onWindowPointerUp)
     window.addEventListener('pointercancel', onWindowPointerUp)
     return () => {
       window.removeEventListener('pointermove', onWindowPointerMove)
+      window.removeEventListener('pointerdown', onWindowPointerDown)
       window.removeEventListener('pointerup', onWindowPointerUp)
       window.removeEventListener('pointercancel', onWindowPointerUp)
     }
@@ -186,6 +196,7 @@
   style:transition={`width ${EXPAND_DURATION_MS}ms var(--ease-out-quint)`}
   onpointerdowncapture={(e) => {
     lastInputWasPointer = true
+    lastPointerType = e.pointerType
     lastPointerX = e.clientX
   }}
   onkeydowncapture={() => (lastInputWasPointer = false)}

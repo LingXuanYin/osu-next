@@ -25,8 +25,8 @@ export function expandedByPointerX(pointerX: number, cogLeftX: number, expandedR
 /**
  * 点齿轮之后面板是否展开（75）。官方齿轮的 `Action` 是 `Expanded.Toggle()`（`ReplaySettingsOverlay.cs:76`），而鼠标一落到齿轮右边（含齿轮）面板就已按指针规则展开（`:100-104`）；
  * 点击再切一次就把它切回收起，之后要等下一次鼠标移动才会重新展开。真鼠标总有微动，看上去是闪一下；合成点击（先移动、再点击）和不产生移动的触屏点按则停在收起——「点了没反应」。
- * 本仓偏离这一行的字面：有指针时（鼠标 / 触屏，`pointerX` 是点击位置）按指针规则定，指针就在齿轮上，所以点击后是展开；要收起把指针移到齿轮左边（`:113-117`）。
- * 键盘触发（Tab 到齿轮后 Enter / Space，没有指针，`pointerX` 为 null）仍是切换。
+ * 本仓偏离这一行的字面：有悬停的指针（鼠标 / 笔，`pointerX` 是点击位置）按指针规则定，指针就在齿轮上，所以点击后是展开；要收起把指针移到齿轮左边（`:113-117`）。
+ * 触屏（没有悬停，点按前没有移动）与键盘（Tab 到齿轮后 Enter / Space）传 `pointerX = null`，仍是切换；触屏点齿轮左边收起走 `WatchControls` 的按下判定。
  */
 export function expandedAfterCogActivation(wasExpanded: boolean, pointerX: number | null, cogLeftX: number, expandedRightX: number, dragging: boolean): boolean {
   if (pointerX === null) return !wasExpanded
