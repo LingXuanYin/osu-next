@@ -5,7 +5,7 @@
   // 由本组件画的光标代替。显不显示、按下与拖动旋转怎么动，逻辑都在 `cursorDisplay.ts` / `menuCursorMotion.ts`（纯函数，有单测）；
   // 本组件只把 DOM 事件翻译成那边的输入、每帧取姿态写进节点。
   //
-  // 外观：本体（白色圆角箭头，柔和的深色投影）加一层加色叠层（粉色、模糊，按下时淡入）；素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于
+  // 外观：本体（白色圆角箭头，一圈 0.7 px 的浅石墨细边，很轻的投影）加一层加色叠层（粉色、模糊，按下时淡入，很淡）；素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于
   // `ppy.osu.Game.Resources`，不可抄）。官方菜单光标是一张贴图箭头，不是 Argon 的圆环（圆环 `ArgonCursor` 只在 osu! 游玩区里，见 `osuCursorLayer.ts`）。
   // 箭头尖在节点左上角 (0, 0)：缩放与旋转都绕它转，和官方一样绕光标原点（`Cursor` 没有设 Origin，默认左上）。
   // 箭头的几何在 `menuCursorShape.ts`：静止时左缘竖直、轴线（尖到尾的中线）朝下偏右 24.3°，所以旋转角里要加官方的固定偏移 24.3°（`MenuCursorContainer.cs:160`）——拖动时箭头的轴线指向拖动方向。
@@ -22,11 +22,13 @@
   const ARROW_PATH = menuCursorPath()
   /** 圆头描边的线宽（= 2 × 圆角半径）：同色描边把每个拐角磨圆。 */
   const ARROW_JOIN_WIDTH = MENU_CURSOR_JOIN_RADIUS * 2
-  /** 深色描边比白色箭头多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 40 px 盒子里的 1 px。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
+  /** 描边比白色箭头多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 28 px 盒子里的 0.7 px，是一圈细线不是贴纸边。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
   const ARROW_EDGE_WIDTH = ARROW_JOIN_WIDTH + 5
 
-  /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角。 */
-  const BASE_SIZE_PX = 40
+  /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角；箭头本身约 17 x 26 px（原先 40 太大）。 */
+  const BASE_SIZE_PX = 28
+  /** 按下时粉色叠层的最大不透明度：官方叠层是 1（`MenuCursorContainer.cs:268-278` 的加色精灵），这里压到 0.85，箭头外留一圈约 1.5 px 的粉边（4 倍放大下看得清），不做霓虹光晕（design-system「反 AI 味」）。读数钩子里的 `additiveAlpha` 仍是模型值。 */
+  const ADDITIVE_GAIN = 0.85
 
   let cursorEl: HTMLDivElement
   let bodyEl: HTMLDivElement
@@ -115,7 +117,7 @@
         writtenOpacity = alpha
       }
       if (f.pose.additiveAlpha !== writtenAdditive) {
-        additiveEl.style.opacity = String(f.pose.additiveAlpha)
+        additiveEl.style.opacity = String(f.pose.additiveAlpha * ADDITIVE_GAIN)
         writtenAdditive = f.pose.additiveAlpha
       }
       reading = { timeMs: frameMs, hasPointer: f.hasPointer, x: f.x, y: f.y, alpha, scale: f.pose.scale, rotation: f.pose.rotation, additiveAlpha: f.pose.additiveAlpha, sizePx }
@@ -160,7 +162,7 @@
       </svg>
       <div class="additive" data-testid="menu-cursor-additive" bind:this={additiveEl}>
         <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
-          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 6} />
+          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 9} />
         </svg>
       </div>
     </div>
@@ -190,8 +192,8 @@
   .menu-cursor-body {
     position: relative;
     --mc-k: 1;
-    width: 40px;
-    height: 40px;
+    width: 28px;
+    height: 28px;
   }
 
   .menu-cursor-body svg {
@@ -204,15 +206,15 @@
     display: block;
   }
 
-  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 1 px、rgba(0,0,0,.6) 的深色边，浅色背景（白面板、浅色 toast、选歌卡片的白边）上也分得出；
-     再加柔和的投影。投影的尺寸乘 `--mc-k`（光标大小设置的倍数），深色边画在 SVG 里自己会缩放。 */
+  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 0.7 px 的浅石墨细边（--gray-950 的 45%），浅色背景（白面板、选歌卡片的白条）上也分得出，又不是黑框贴纸；
+     投影只留一点点下沉。投影的尺寸乘 `--mc-k`（光标大小设置的倍数），细边画在 SVG 里自己会缩放。 */
   .arrow-body {
-    filter: drop-shadow(0 calc(1.5px * var(--mc-k)) calc(2.5px * var(--mc-k)) rgba(0, 0, 0, 0.35));
+    filter: drop-shadow(0 calc(1px * var(--mc-k)) calc(1.5px * var(--mc-k)) rgba(0, 0, 0, 0.28));
   }
 
   .arrow-edge {
-    fill: rgba(0, 0, 0, 0.6);
-    stroke: rgba(0, 0, 0, 0.6);
+    fill: rgb(13 14 19 / 0.38);
+    stroke: rgb(13 14 19 / 0.38);
     stroke-linejoin: round;
   }
 
@@ -228,7 +230,7 @@
     inset: 0;
     opacity: 0;
     mix-blend-mode: plus-lighter;
-    filter: blur(calc(2.2px * var(--mc-k)));
+    filter: blur(calc(0.8px * var(--mc-k)));
   }
 
   .additive path {

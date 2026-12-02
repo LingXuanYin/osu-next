@@ -344,6 +344,9 @@
     min-height: calc(var(--ss-mod-u) * 200);
     display: flex;
     flex-direction: column;
+    /* 一个整体的圆角容器（头与身不再各带半边圆角，避免直角头拼圆角底）。 */
+    border-radius: var(--ss-mod-radius);
+    overflow: hidden;
     transform: translateY(calc(var(--ss-mod-u) * -700));
     opacity: 0;
     transition: width 200ms var(--ease-out-quint), filter 400ms var(--ease-out-quint), transform 500ms var(--ease-out-quint), opacity 500ms var(--ease-out-quint);
@@ -370,7 +373,6 @@
     align-items: center;
     height: calc(var(--ss-mod-u) * 42);
     padding: 0 calc(var(--ss-mod-u) * 17);
-    border-radius: var(--ss-mod-radius) var(--ss-mod-radius) 0 0;
     background: linear-gradient(to bottom, color-mix(in srgb, var(--warning) 80%, white), var(--warning));
     color: var(--surface-0);
   }
@@ -391,7 +393,6 @@
     box-sizing: border-box;
     border: calc(var(--ss-mod-u) * 3) solid var(--surface-3);
     border-top-width: 0;
-    border-radius: 0 0 var(--ss-mod-radius) var(--ss-mod-radius);
     background: var(--surface-1);
     overflow: hidden;
   }
