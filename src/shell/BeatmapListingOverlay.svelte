@@ -92,7 +92,7 @@
     const ctl = (controller = new AbortController())
     hasSearched = true
     if (reset) {
-      previews.stop() // 官方：开始新搜索时停掉试听（`BeatmapListingOverlay.cs:134`）
+      previews.stop() // 官方：开始新搜索时停掉试听（`BeatmapListingOverlay.cs:149`）
       searching = true
       loadingMore = false
       failureText = null

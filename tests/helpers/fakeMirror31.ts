@@ -227,7 +227,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
       const url = new URL(route.request().url())
       ppyRequests.push(url.toString())
       if (host === 'b.ppy.sh') {
-        await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(2)) })
+        await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(30)) }) // 官方预览是 30 s；够长，测试里试听不会自己放完
         return
       }
       const id = Number(/\/beatmaps\/(\d+)\//.exec(url.pathname)?.[1] ?? 0)

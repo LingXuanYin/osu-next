@@ -22,6 +22,8 @@ interface FakeJukebox {
   selectionLocked: boolean
   trackControlAllowed: boolean
   playing: boolean
+  /** #73：试听占着音频且放回时会接着播。 */
+  resumesAfterPreview: boolean
   queueLength: number
   currentIndex: number
   timeMs: number
@@ -29,9 +31,9 @@ interface FakeJukebox {
 }
 
 function fakeJukebox(over: Partial<FakeJukebox> = {}): FakeJukebox & GlobalHandlerDeps['jukebox'] {
-  const state: FakeJukebox = { selectionLocked: false, trackControlAllowed: true, playing: true, queueLength: 3, currentIndex: 1, timeMs: 1000, calls: [], ...over }
+  const state: FakeJukebox = { selectionLocked: false, trackControlAllowed: true, playing: true, resumesAfterPreview: false, queueLength: 3, currentIndex: 1, timeMs: 1000, calls: [], ...over }
   return Object.assign(state, {
-    getSnapshot: () => ({ queue: new Array(state.queueLength).fill(null), playing: state.playing, currentIndex: state.currentIndex }) as unknown as JukeboxSnapshot,
+    getSnapshot: () => ({ queue: new Array(state.queueLength).fill(null), playing: state.playing, resumesAfterPreview: state.resumesAfterPreview, currentIndex: state.currentIndex }) as unknown as JukeboxSnapshot,
     currentTimeMs: () => state.timeMs,
     togglePlayPause: () => void state.calls.push('togglePlayPause'),
     next: () => void state.calls.push('next'),
@@ -246,4 +248,16 @@ test('皮肤三键：随机、上一个、下一个各调皮肤库的对应入�
   assert.equal(h.handlers.previousSkin!('previousSkin'), true)
   assert.deepEqual(h.calls, ['skin:random', 'skin:cycle:1', 'skin:cycle:-1'])
   assert.equal(h.osd.latest(), null)
+})
+
+test('#73 试听占着音频时按播放 / 暂停键：提示按放回意图说（意图是接着播，按下去就是暂停）', () => {
+  const held = harness()
+  held.jukebox.playing = false
+  held.jukebox.resumesAfterPreview = true
+  assert.equal(held.handlers.musicPlay!('musicPlay'), true)
+  assert.equal(held.osd.latest()?.toast.value, '暂停')
+  const heldNoIntent = harness()
+  heldNoIntent.jukebox.playing = false
+  assert.equal(heldNoIntent.handlers.musicPlay!('musicPlay'), true)
+  assert.equal(heldNoIntent.osd.latest()?.toast.value, '播放')
 })

@@ -66,7 +66,7 @@ export function createGlobalHandlers(deps: GlobalHandlerDeps): Record<string, Gl
       action,
       false,
       { selectionLocked: deps.jukebox.selectionLocked, trackControlAllowed: deps.jukebox.trackControlAllowed },
-      { playing: snapshot.playing, queueLength: snapshot.queue.length, currentIndex: snapshot.currentIndex, currentTimeMs: deps.jukebox.currentTimeMs() },
+      { playing: snapshot.playing || snapshot.resumesAfterPreview, queueLength: snapshot.queue.length, currentIndex: snapshot.currentIndex, currentTimeMs: deps.jukebox.currentTimeMs() },
     )
     if (!outcome.handled) return false
     if (action === 'musicPlay') deps.jukebox.togglePlayPause()
