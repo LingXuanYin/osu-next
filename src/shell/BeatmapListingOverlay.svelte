@@ -1180,8 +1180,10 @@
   .status-wip {
     background: var(--warning-strong);
   }
+  /* 压在 `--surface-3` 的卡片底上：`--gray-500` 压暗 8%，对卡片底 3.3:1、`--text-primary` 的字压在它上面 5.0:1（直接用 `--gray-500` 字只有 4.4:1）；
+   * 旧的 `--gray-600` 与卡片底只差 1.3:1（`graySeparation.test.mts` 钉住）。 */
   .status-graveyard {
-    background: var(--gray-600);
+    background: color-mix(in srgb, var(--gray-500), black 8%);
   }
   /* 难度谱（官方 `DifficultySpectrumDisplay.cs:43-48,125-149,180-210`）：组间空 10，组内图标 14 + 5x10 的圆点、间距 1；个数是 Caption1。按钮只为了键盘可达，外观不带按钮样。 */
   .spectrum {

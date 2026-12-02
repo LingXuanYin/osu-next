@@ -1,7 +1,7 @@
 // 17q（Refs #17，方案 1.6）：统计网格判定标题小牌的字号收缩。
 //
 // 官方：标题 12 号、SemiBold、全大写、居中，不截断（`StatisticDisplay.cs:60-65`，官方 Torus 字形窄，`SPINNER BONUS` 这类名字放得下）。
-// 有意偏离：本仓不能用 Torus（素材版权，见 `docs/asset-rules.md`），Poppins 更宽，`SPINNER BONUS` 要 84 放进 80 的小牌而被裁。
+// 有意偏离：本仓不能用 Torus（素材版权，见 `docs/asset-rules.md`），Manrope 比 Torus 宽，`SPINNER BONUS` 要 84 放进 80 的小牌而被裁。
 // 做法：先收紧字距（`HEADER_LETTER_SPACING_EM`），仍放不下就把字号按比例缩小，最小 `HEADER_MIN_UNITS`；到了下限也不截断、不换行。
 // 量宽与 `FixedWidthText` 同一口径：不查字形表，直接取浏览器排出来的前进宽（`FixedWidthText.svelte` 头注释），这里取标题文字元素的实际宽；
 // 字号和字距都按 em 算，所以宽度与字号成正比，可以从任意字号下的读数折回 12 号。

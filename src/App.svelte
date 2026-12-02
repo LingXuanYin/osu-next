@@ -550,7 +550,7 @@
   })
 
   // 230：抽屉首次展开的样式与布局提前到空闲期付掉（`prewarmDrawerLayout`，`drawerAnimator.ts`）。`SettingsScreen` 在外壳与每个分区挂上之后各调一次。
-  // 抽屉里用到的 Poppins 字重是 `font-display: block` 的网络字体，布局时才开始加载；加载完成会把用到它的文字的布局再弄脏一遍（远端实测：预热之后空闲 2.5 s，
+  // 抽屉里用到的 Manrope 字重是 `font-display: block` 的网络字体，布局时才开始加载；加载完成会把用到它的文字的布局再弄脏一遍（远端实测：预热之后空闲 2.5 s，
   // 第一次展开仍要重算约 1300 个元素的样式，解锁一次读 17 ms，之后再解锁 0.3 ms）。所以字体还在加载时，等它们全部就绪再预热一遍，把第二笔账也摊在空闲期。
   let drawerFontsRewarm = false
   function warmDrawerLayout(complete: boolean): void {

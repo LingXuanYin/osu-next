@@ -269,7 +269,7 @@ test('17q 底栏：回放与重试底色不同、各有图标', async ({ page })
   expect(errors).toEqual([])
 })
 
-test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判定格描判定色的边；总分与统计值用 Saira 且字体已加载；评级盘贴右缘、不压左列', async ({ page }) => {
+test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判定格描判定色的边；总分与统计值用 Manrope Variable 且字体已加载；评级盘贴右缘、不压左列', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -294,7 +294,7 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
       perfect,
       judgements,
       scoreFont: getComputedStyle(score).fontFamily,
-      sairaLoaded: document.fonts.check('300 120px Saira') && document.fonts.check('600 36px Saira'),
+      manropeLoaded: document.fonts.check('300 120px "Manrope Variable"') && document.fonts.check('600 36px "Manrope Variable"'),
       discLeft: disc.left,
       discRight: disc.right,
       scrollRight: scroll.getBoundingClientRect().left + scroll.clientWidth,
@@ -309,8 +309,8 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
     expect(Math.abs(j.border - 2 * r.u), '判定格的边宽 2u（取整到设备像素）').toBeLessThan(1)
     expect(j.borderColour, '判定格的边色与标题同一个判定色').toBe(j.textColour)
   }
-  expect(r.scoreFont, '总分的字族是 Saira').toMatch(/^"?Saira"?,/)
-  expect(r.sairaLoaded, 'Saira 的 300 与 600 两档都已加载（不是回落字体）').toBe(true)
+  expect(r.scoreFont, '总分的字族是 Manrope Variable').toMatch(/^"?Manrope Variable"?,/)
+  expect(r.manropeLoaded, 'Manrope Variable 的 300 与 600 两档都已加载（不是回落字体）').toBe(true)
   expect(Math.abs(r.discRight - r.scrollRight), '评级盘贴滚动区右缘（`ArgonScoreRankDisplay.cs:75`）').toBeLessThanOrEqual(1)
   expect(r.discLeft, '评级盘不压左列（总分的右缘）').toBeGreaterThanOrEqual(r.scoreRight)
 

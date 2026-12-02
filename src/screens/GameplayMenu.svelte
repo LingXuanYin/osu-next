@@ -366,7 +366,7 @@
   }
 
   /* 标题：官方 `OsuFont.GetFont(typeface: Typeface.TorusAlternate, size: 48, weight: FontWeight.SemiBold)`、`Spacing = (5)`，颜色 `colours.Yellow`（GameplayMenuOverlay.cs:116-120）。
-     字族用仓库的 `--font-family-base`（Poppins，OFL，46d 选定）：官方字族指向 ppy 资源，永不可抄；字重取官方的半粗（600），字距 5 单位。 */
+     字族用仓库的 `--font-family-base`（Manrope，OFL）：官方字族指向 ppy 资源，永不可抄；字重取官方的半粗（600），字距 5 单位。 */
   h2 {
     align-self: center;
     margin: 0;

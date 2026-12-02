@@ -10,7 +10,7 @@
   //     更正：`fixedWidth.ts` 早先把官方格宽写成「参考字符的前进宽」，本文件也曾写「Argon 字形的前进宽就是纹理宽」，两处都是错的。
   //     `getConstantWidth()` 取的是参考字形的纹理宽；Argon 的前进宽与纹理宽的关系没有查证，那句已删去。
   //   - 缺省参考字符：官方是 `m`（`SpriteText.cs:542`），本仓改用 `0`（`DEFAULT_FIXED_WIDTH_REFERENCE`），这是有意偏离。
-  //     Poppins（400 字重）的 `m` 前进 1.030em、墨迹约 0.90em；`0` 前进 0.628em、墨迹约 0.52em（墨迹取 canvas measureText，精度 0.01em）。
+  //     当初按 Poppins（400 字重）量得：`m` 前进 1.030em、墨迹约 0.90em；`0` 前进 0.628em、墨迹约 0.52em（墨迹取 canvas measureText，精度 0.01em）。
   //     照字面用 `m`，格宽是 `0` 的 1.64 倍，结算、排行榜、星级、FPS 的数字都会被拉散。
   //     Torus 的 `m` 墨迹 0.57em 对 `0` 前进 0.53em（约 1.08 倍），官方的效果是「一格约等于一个数字宽」，`0` 复现的是这个比例。
   //   - Argon 计数器（HUD）的参考字符仍是 `5`（`ArgonCounterTextComponent.cs:141`），与官方一致。

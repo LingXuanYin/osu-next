@@ -69,9 +69,9 @@ test('hslToRgb8：几个已知换算（CSS Color 4 §7.2）', () => {
 test('兜底渐变的两个端点颜色与 src/app.css 的 --gray-800 / --gray-950 令牌一致（令牌改了这里要红）', () => {
   const css = readFileSync(fileURLToPath(new URL('../../app.css', import.meta.url)), 'utf8')
   const token = (name: string): [number, number, number] => {
-    const m = css.match(new RegExp(`${name}:\\s*hsl\\(\\s*(\\d+(?:\\.\\d+)?)\\s+(\\d+(?:\\.\\d+)?)%\\s+(\\d+(?:\\.\\d+)?)%\\s*\\)`))
-    assert.ok(m, `app.css 里找不到 ${name}`)
-    return hslToRgb8(Number(m[1]), Number(m[2]), Number(m[3]))
+    const hex = css.match(new RegExp(`${name}:\\s*#([0-9a-f]{6})\\b`, 'i'))
+    assert.ok(hex, `app.css 里找不到 ${name}（期望 #rrggbb）`)
+    return [0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16)) as [number, number, number]
   }
   assert.deepEqual([...FALLBACK_INNER_RGB], token('--gray-800'))
   assert.deepEqual([...FALLBACK_OUTER_RGB], token('--gray-950'))

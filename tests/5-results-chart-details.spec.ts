@@ -402,8 +402,9 @@ async function expectHeatmapBase(page: Page): Promise<void> {
   ] as const) {
     expectNear(at(ux, uy).centre, DISC, 3, `内圆填色 (${ux}, ${uy})`)
   }
-  // 圆外不是内圆的颜色（蓝通道差 ≥ 6）。
-  expect(Math.abs(at(CENTRE, CENTRE - DISC_R - 8).centre[2] - DISC[2]), '圆外不应是内圆填色').toBeGreaterThanOrEqual(6)
+  // 圆外不是内圆的颜色（三通道绝对差之和 ≥ 6）。原先只比蓝通道（≥ 6）：旧底带紫、蓝通道比填色高得多；换成深石墨底之后蓝通道只差 3 左右，单通道读不出区别，改比三个通道。
+  const outside = at(CENTRE, CENTRE - DISC_R - 8).centre
+  expect(Math.abs(outside[0] - DISC[0]) + Math.abs(outside[1] - DISC[1]) + Math.abs(outside[2] - DISC[2]), '圆外不应是内圆填色').toBeGreaterThanOrEqual(6)
   // 白描边：圆盘最上缘（r = R − 1）是白的，往里 7u 又回到填色（描边只有 2u 粗）。
   expect(Math.min(...at(CENTRE, CENTRE - (DISC_R - 1)).max), '描边应是白色').toBeGreaterThanOrEqual(215)
   expectNear(at(CENTRE, CENTRE - (DISC_R - 8)).centre, DISC, 3, '描边内侧')

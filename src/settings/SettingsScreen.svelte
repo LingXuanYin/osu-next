@@ -2860,7 +2860,7 @@
     outline-offset: 2px;
   }
 
-  /* 数值改用定宽原语 `FixedWidthText`（D273：Poppins 没有 `tnum`，`font-variant-numeric` 不起作用）。
+  /* 数值改用定宽原语 `FixedWidthText`（D273 当时的 Poppins 没有 `tnum`；现在的 Manrope 有，全站已开 `tabular-nums`，定宽原语仍保留：它按参考字符量格宽，HUD、结算、设置共用同一口径）。
    * 只选直接子元素：`FixedWidthText` 自己的内层 span 不能被这条规则拉上 min-width。数值在标题下一行（左半第二行）。 */
   .slider-row > span:not(.slider-label) {
     grid-column: 1;

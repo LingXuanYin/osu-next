@@ -65,6 +65,8 @@ function colourToken(name: string): Rgb {
   const raw = token(name)
   const alias = /^var\(--([\w-]+)\)$/.exec(raw)
   if (alias) return colourToken(alias[1]!)
+  const hex = /^#([0-9a-f]{6})$/i.exec(raw)
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16) / 255) as unknown as Rgb
   return parseHsl(raw.replace(/var\(--accent-h\)/, token('accent-h')))
 }
 
@@ -227,10 +229,14 @@ function lowest(text: Rgb, state: State): { star: number; ratio: number } {
   return worst
 }
 
+/** 行内谱师名 / 副行文字实际用的色（104 起，`SongSelect.svelte` 的 `.ss-row-mapper`）：官方 `Content2`。
+ *  这里原先量的是 `--text-secondary`；深石墨令牌换了之后它是 `#a5acc0`（比旧 gray-200 暗），悬停最浓处 4.35:1，而行内早已不用它（104 改了），所以改量真正的消费色。 */
+const ROW_SECONDARY_TEXT = colour('var(--ov-content2)').rgb
+
 for (const state of STATES) {
   for (const [name, colour] of [
     ['标题（--text-primary）', TEXT_PRIMARY],
-    ['谱师名 / 副行文字（--text-secondary）', TEXT_SECONDARY],
+    ['谱师名 / 副行文字（--ov-content2）', ROW_SECONDARY_TEXT],
   ] as const) {
     test(`难度面板文字对比度：${state} · ${name} 在星级 0–10 每一档上都 ≥ 4.5:1（渐变最浓处，t = 0）`, (t) => {
       const worst = lowest(colour, state)

@@ -38,10 +38,9 @@ export function fallbackGradientGeometry(width: number, height: number): RadialG
   return { cx, cy, radius: Math.hypot(dx, dy) }
 }
 
-/** `src/app.css:25,27` 的 `--gray-950: hsl(245 10% 6%)` / `--gray-800: hsl(245 9% 16%)`（旧兜底渐变两端）
- *  换算成 sRGB 8 位整数。单测会读 app.css 核对，令牌改了这里会红。 */
-export const FALLBACK_INNER_RGB: readonly [number, number, number] = hslToRgb8(245, 9, 16)
-export const FALLBACK_OUTER_RGB: readonly [number, number, number] = hslToRgb8(245, 10, 6)
+/** `src/app.css` 的 `--gray-800: #161820` / `--gray-950: #0d0e13`（兜底渐变两端）的 sRGB 8 位整数。单测会读 app.css 核对，令牌改了这里会红。 */
+export const FALLBACK_INNER_RGB: readonly [number, number, number] = [0x16, 0x18, 0x20]
+export const FALLBACK_OUTER_RGB: readonly [number, number, number] = [0x0d, 0x0e, 0x13]
 
 /** CSS Color 4 §7.2 的 HSL → sRGB，四舍五入到 0..255。 */
 export function hslToRgb8(hDeg: number, sPct: number, lPct: number): [number, number, number] {
