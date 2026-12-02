@@ -42,6 +42,8 @@ export const FirstRunStrings = {
   importFiles: msg('firstRun.beatmaps.import_files', 'Import beatmap files (.osz)'),
   importFolder: msg('firstRun.beatmaps.import_folder', 'Import a beatmap folder'),
   importingInBackground: msg('firstRun.beatmaps.importing_in_background', 'Beatmaps will be imported in the background. You can continue with setup while this happens!'),
+  browseDescription: msg('firstRun.beatmaps.browse_description', 'Or find new beatmaps online: the beatmap listing searches a public mirror and downloads straight into your library.'),
+  browseListing: msg('firstRun.beatmaps.browse_listing', 'Browse the beatmap listing'),
   obtainMore: msg('firstRun.beatmaps.obtain_more', 'You can also import more beatmaps at any time by dropping files onto the page, or from “{options}” in the song select footer.'),
 }
 

@@ -410,6 +410,15 @@
   // 向导只在主菜单（不含它退场中的那一段）上弹；启动屏期间只记下请求，到了主菜单再弹。
   $effect(() => firstRun.setLocation(screen.name === 'intro' ? 'startup' : screen.name === 'menu' && !menuLeaving ? 'menu' : 'elsewhere'))
 
+  /**
+   * #76 第二步的「浏览谱面列表」：向导收起（没走完，照官方发「点击继续」通知），等工具栏解除 `blocked` 之后打开谱面列表。
+   * 顺序不能反：向导开着时工具栏是 `blocked`，列表一开就会被它当场关掉（`Toolbar.svelte` 的 `blocked` effect）。
+   */
+  function browseListingFromWizard(): void {
+    firstRun.hide()
+    void tick().then(() => toolbarRef?.openListing())
+  }
+
   // 设置页「运行设置向导」：官方 `firstRunSetupOverlay?.Show()`（`QuickActionSettings.cs:44`），设置面板随即让位。
   function runSetupWizard(): void {
     void closeSettings()
@@ -2157,7 +2166,7 @@
 />
 
 <!-- 41：首次运行向导（官方 `FirstRunSetupOverlay`）。组件自己管进出场动画，所以始终挂着、由 `state.open` 决定画不画。 -->
-<FirstRunSetup wizard={firstRunState} onNext={firstRun.next} onBack={firstRun.back} onHide={firstRun.hide} />
+<FirstRunSetup wizard={firstRunState} onNext={firstRun.next} onBack={firstRun.back} onHide={firstRun.hide} onBrowseListing={browseListingFromWizard} />
 
 <!-- 34c：窗口级拖放导入 + 拖入时的覆盖层（`FileDropOverlay.svelte`），在所有屏幕与浮层之上、菜单光标之下。 -->
 <FileDropOverlay />

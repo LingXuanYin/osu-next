@@ -20,5 +20,7 @@ export default {
   'firstRun.beatmaps.import_files': '비트맵 파일 가져오기 (.osz)',
   'firstRun.beatmaps.import_folder': '비트맵 폴더 가져오기',
   'firstRun.beatmaps.importing_in_background': '비트맵은 백그라운드에서 가져옵니다. 그동안 설정을 계속할 수 있습니다!',
+  'firstRun.beatmaps.browse_description': '온라인에서 새 비트맵을 찾을 수도 있습니다. 비트맵 목록은 공개 미러를 검색하고 라이브러리에 바로 내려받습니다.',
+  'firstRun.beatmaps.browse_listing': '비트맵 목록 둘러보기',
   'firstRun.beatmaps.obtain_more': '비트맵은 언제든 더 가져올 수 있습니다. 페이지에 파일을 끌어다 놓거나, 곡 선택 화면 하단의 “{options}”를 이용하세요.',
 } satisfies TranslationTable

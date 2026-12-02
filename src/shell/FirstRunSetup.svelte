@@ -24,6 +24,7 @@
   import ScreenBackButton from './ScreenBackButton.svelte'
   import { t, preferOriginalMetadata, currentLanguage } from '../i18n/index.ts'
   import { LANGUAGES, htmlLangOf, languageNativeName, type Language } from '../i18n/languages.ts'
+  import { switchLanguage } from '../i18n/languageSwitch.ts'
   import { FirstRunStrings } from '../i18n/strings/firstRun.ts'
   import { GeneralSettingsStrings } from '../i18n/strings/generalSettings.ts'
   import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
@@ -48,8 +49,10 @@
     onBack: () => void
     /** 头部 ×、点浮层之外：关闭（没走完会发「点击继续」通知）。 */
     onHide: () => void
+    /** #76 第二步的「浏览谱面列表」：收起向导并打开谱面列表。 */
+    onBrowseListing: () => void
   }
-  let { wizard, onNext, onBack, onHide }: Props = $props()
+  let { wizard, onNext, onBack, onHide, onBrowseListing }: Props = $props()
 
   const stepIndex = $derived(wizard.stepIndex ?? 0)
   const step = $derived(FIRST_RUN_STEPS[stepIndex])
@@ -60,7 +63,8 @@
 
   /** 官方 `LanguageButton.Action = () => language.Value = l`（`ScreenWelcome.cs:70-74`）：点了就是当场换，界面语言随设置即时更新。 */
   function chooseLanguage(language: Language): void {
-    setSetting(SETTINGS_SCHEMA.language, language)
+    // #76：韩文的字面要先载好再生效（`languageSwitch.ts`）。
+    void switchLanguage(language)
   }
 
   /** 官方 `SettingsCheckbox`，绑 `FrameworkSetting.ShowUnicode`（`ScreenWelcome.cs:46-50`）；本仓的同一个设置是 `showUnicode`，设置页里也有。 */
@@ -282,6 +286,10 @@
                   </button>
                   <button type="button" class="frs-import frs-import-folder" data-enter-native data-testid="first-run-import-folder" onclick={() => folderInput?.click()}>
                     {t(FirstRunStrings.importFolder)}
+                  </button>
+                  <p class="frs-text">{t(FirstRunStrings.browseDescription)}</p>
+                  <button type="button" class="frs-import frs-import-listing" data-enter-native data-testid="first-run-browse-listing" onclick={onBrowseListing}>
+                    {t(FirstRunStrings.browseListing)}
                   </button>
                   {#if importStarted}
                     <p class="frs-background" data-testid="first-run-import-background" in:fade={{ duration: 200 }}>{t(FirstRunStrings.importingInBackground)}</p>
@@ -589,6 +597,11 @@
   }
 
   .frs-import-folder {
+    background: var(--first-run-import-folder);
+  }
+
+  /* #76：官方第二步没有这个按钮（只有一句「主菜单的 browse 按钮」，`ScreenBeatmaps.cs:115-121`）；底色同文件夹钮的令牌，两个本地导入钮之外的第三个入口。 */
+  .frs-import-listing {
     background: var(--first-run-import-folder);
   }
 

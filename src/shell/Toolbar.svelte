@@ -363,6 +363,11 @@
     return true
   }
 
+  /** #76：从外面打开谱面列表（首次运行向导第二步的入口），走与工具栏按钮同一个 `setListingOpen`。 */
+  export function openListing(): void {
+    setListingOpen(true)
+  }
+
   /** Alt+Home（A-11）：等于点一下「主菜单」（`ToolbarHomeButton.cs:16`）。 */
   export function triggerHome(): void {
     flash(buttonByTestId('toolbar-home'))
