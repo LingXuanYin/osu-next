@@ -17,7 +17,7 @@
   import Icon from '../shell/Icon.svelte'
   import { stageFit } from '../design/screenUnits.ts'
   import { MAIN_MENU_LOGO_DIAMETER } from '../screens/menu/menuLogoLayout.ts'
-  import { rimGeometry } from '../screens/menu/logoRim.ts'
+  import { RIPPLE_INSET_PERCENT, rimGeometry } from '../screens/menu/logoRim.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
   import { LOGO_CANVAS_EXTENT, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
 
@@ -118,7 +118,7 @@
         <!-- logo（`MenuLogo.svelte` + `LogoVisualiser.svelte`）。 -->
         <div class="logo-wrap" style:width="{diameter}px" style:height="{diameter}px">
           {#if shown > si * 4 + 2}
-            <span class="logo-ripple"><span class="logo-ripple-disc"></span></span>
+            <span class="logo-ripple"><span class="logo-ripple-disc" style:inset="{RIPPLE_INSET_PERCENT}%"></span></span>
             <canvas class="logo-visualiser" style:width="{200 * VISUALISER_EXTENT}%" style:height="{200 * VISUALISER_EXTENT}%" use:paintVisualiser></canvas>
           {/if}
           {#if shown > si * 4 + 3}

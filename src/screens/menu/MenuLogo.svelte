@@ -20,7 +20,7 @@
   // 134：命中区与官方一致，是被缩放、被拖动的那个圆（`OsuLogo.cs:89`）：按钮不接收指针，命中区 `.menu-logo-hit` 在变换层里，按钮盒子仍恒定。
   import LogoVisualiser from './LogoVisualiser.svelte'
   import Triangles from '../../shell/Triangles.svelte'
-  import { rimGeometry } from './logoRim.ts'
+  import { RIPPLE_INSET_PERCENT, rimExtentPx, rimGeometry } from './logoRim.ts'
 
   /** 官方 logo 贴图的边长（本地单位），本仓沿用的代用值（`logoVisualiser.ts` 的 `LOGO_REFERENCE_SIZE` 同一个数，来历见那里）。球径 = 它 × 0.94。 */
   const LOGO_LOCAL_SIZE = 460
@@ -208,7 +208,7 @@
 >
   <!-- ripple：官方是整张 logo 贴图的一份加法拷贝，在振幅层之下、遮罩之外（`OsuLogo.cs:133-148`、`:325-329`），露出来的是球边外的一圈。 -->
   <span class="menu-logo-ripple" bind:this={rippleEl} aria-hidden="true" style:--logo-ripple-layer-alpha={alpha}>
-    <span class="menu-logo-ripple-disc"></span>
+    <span class="menu-logo-ripple-disc" style:inset="{RIPPLE_INSET_PERCENT}%"></span>
   </span>
 
   <LogoVisualiser {diameter} alpha={visualiserAlpha} />
@@ -226,6 +226,7 @@
     {disabled}
     tabindex={tabbable ? 0 : -1}
     style:opacity={alpha}
+    style:outline-offset="{rimExtentPx(diameter) + 2}px"
     data-testid="menu-logo"
   >
     <span class="menu-logo-visual" bind:this={visualEl} data-testid="menu-logo-visual" aria-hidden="true">
@@ -256,7 +257,7 @@
         <span class="menu-logo-flash" bind:this={flashEl}></span>
       </span>
       <!-- 外圈：自绘的实心环，盖住频谱条的根部。官方的 `logo` Sprite（`OsuLogo.cs:214`，贴图属 osu-resources、不在参照树里、不可抄）与盒子同大，球是它的 0.94（`:42`、`:177`），
-           条根落在 0.47 倍盒边上（`:165` 的 `visualizer.Size`），官方把条根最里面那一圈放在贴图之下（贴图那一圈是否不透明无从核对）。本仓没有那张贴图，条根一带的几十根短条
+           条根落在 0.47 倍盒边上（`:165` 的 `visualizer.Size`），推测官方是靠贴图那一圈把条根最里面一带盖住（贴图那一圈是否不透明无从核对，没有核实）。本仓没有那张贴图，条根一带的几十根短条
            （官方死区 `LogoVisualisation.cs:211` 只滤掉短于 1 个单位的）裸在球边外，是一圈锯齿状的灰边：这条环就是替它们收边，条的几何与死区一概不动。 -->
       <span class="menu-logo-rim" data-testid="menu-logo-rim" style:inset="{rim.insetPercent}%" style:border-width="{rim.borderWidthPx}px"></span>
       <span class="menu-logo-face" style:font-size="{diameter * 0.112}px">su!webo</span>
@@ -302,6 +303,10 @@
     cursor: default;
   }
 
+  /* 键盘焦点环（全站 `:focus-visible` 的 2px、偏移 2px，`app.css`）画在外圈外面：按钮盒子是球径，环若贴着球边会被外圈盖住，键盘焦点就看不见了。
+   * 偏移写在模板的 `style:outline-offset`（外圈伸出球边的宽 + 2）；不用继承的自定义属性：按钮里的球面三角纹每个都有一条动画，祖先上多一个自定义属性，
+   * 本地实测 `tests/117-main-menu-ux.spec.ts` 的 A-09（拍上三角提速）就红了。 */
+
   /* 悬停、按下、振幅、节拍、拖动的合成变换写在这一层（`setMotion()`），支点是球心。
    * 223：`will-change: transform` 让这一层（球、字样、Impact）自成合成层，光栅比例固定：节拍与振幅逐帧改它的缩放、交接逐帧改按钮的位移与缩放（`setPlacement()`），
    * 合成器只换变换，不重画、不按新比例重光栅（官方是同一张纹理随 `ScaleTo` 缩放）。它在按钮里面、不在频谱环的祖先链上，不影响环对页面的加法。 */
@@ -345,9 +350,10 @@
     inset: 0;
     pointer-events: none;
   }
+  /* 盒子是贴图大小（球的 1 / 0.94，`OsuLogo.cs:133-148`），`inset` 写在模板的 `style:inset`（`logoRim.ts` 的 `RIPPLE_INSET_PERCENT`）：
+   * 球大小的圆盘一拍最多放大到 1.04 倍，整条压在外圈底下看不见。 */
   .menu-logo-ripple-disc {
     position: absolute;
-    inset: 0;
     border-radius: 50%;
     background: linear-gradient(180deg, #ff66ab, #cc5289);
     mix-blend-mode: plus-lighter;

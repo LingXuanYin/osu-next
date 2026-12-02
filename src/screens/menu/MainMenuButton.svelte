@@ -643,7 +643,7 @@
   }
   /* 底色：官方 `MainMenuButton.cs:167-175` 是一块纯色 Box（`Colour = accentColour`，设置 `ButtonSystem.cs:112` 的 (85, 85, 85)、开始游玩 `:152` 的 (102, 68, 204)），没有渐变、没有彩色投影。
    * 本站把两格都收到深石墨底（上面 `.mm-button-fill`），官方的按钮色退成左侧色条的颜色（设置取灰、开始游玩取主色 `--accent`）；官方色值不抄。
-   * 对比度：文字 `--text-primary` 压在 `--surface-2` 上 17:1，悬停的 `--surface-4` 上 13:1。 */
+   * 对比度：文字 `--text-primary` 压在 `--surface-2` 上 17:1，悬停的 `--surface-4` 上 14.8:1。 */
 
   /* 白色加法层（官方 `boxHoverLayer`，`MainMenuButton.cs:121-129`：白、`Blending = Additive`、平时 `Alpha = 0`）。
    * `mix-blend-mode: plus-lighter` 即加法混合（与 `MenuLogo.svelte` 的白色闪光同款写法）。 */
