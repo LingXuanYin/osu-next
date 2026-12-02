@@ -3,6 +3,7 @@ import './app.css'
 import App from './App.svelte'
 import { bindPersistence } from './settings/store.ts'
 import { bindDocumentLanguage } from './i18n/index.ts'
+import { preloadCurrentLanguageFonts } from './i18n/languageSwitch.ts'
 import { createIdbStore } from './storage/kvStore.ts'
 import { setStorageFailureSink, STORAGE_FAILURE_COPY } from './storage/storageFailure.ts'
 import { pushError } from './shell/notifications.ts'
@@ -80,7 +81,9 @@ const rendererReady = bootPrecompile.then((p) => p?.painted).then(() => whenBoot
 })
 
 void Promise.all([settingsLoaded, rendererReady])
-  .finally(() => {
+  .finally(async () => {
+    // #76：语言已是韩文时先等谚文字面（字体是 `font-display: block`，不等的话第一屏文字空白）；有上限，不会卡死启动。
+    await preloadCurrentLanguageFonts()
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。
     bindDocumentLanguage(document.documentElement)
     // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。

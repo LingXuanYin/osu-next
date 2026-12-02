@@ -86,13 +86,14 @@
   import FrameStatisticsOverlay from './perf/FrameStatisticsOverlay.svelte'
   import { cycleFrameStatisticsMode } from './perf/frameStatisticsStore.ts'
   import { jukebox } from './shell/jukebox.ts'
+  import { previews } from './mirror/appMirror.ts'
   import { syncJukeboxToLibrary } from './shell/jukeboxLibrarySync.ts'
   import { registerBeatFrameProperties } from './shell/beatSync.ts'
   import { physicalKeyFromKeyboardEvent } from './settings/inputEvents.ts'
   import { MODIFIER_KEYS, type PhysicalKey } from './settings/keybinds.ts'
   import { getSetting, setSetting } from './settings/store.ts'
   import { SETTINGS_SCHEMA } from './settings/schema.ts'
-  import { getAll, isTrayVisible, pushError, pushInfo, setNotificationsProcessing, subscribe as subscribeNotifications, toggleTrayVisible } from './shell/notifications.ts'
+  import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { setPresentScreenName, startPresentAfterDownload } from './mirror/appPresent.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
@@ -249,6 +250,15 @@
   let introPlayed = false
   let screen = $state<Screen>(introPlayed ? { name: 'menu' } : { name: 'intro' })
 
+  // #73：换屏（去选歌页、进游玩、回首页…）时谱面列表的卡片试听整条停掉，点唱机按先前状态还原（官方 `PreviewTrackManager.StopAnyPlaying` 的收起时机，
+  // `OsuFocusedOverlayContainer.cs:163`；换屏本身官方没有对应——浮层挂在屏幕栈之外——这是票面 #73 的要求）。没有试听时是空操作。
+  // 按 `$derived` 的名字触发：同名屏幕重新赋值（主菜单上再点「首页」）不算换屏，不误停试听。
+  const screenName = $derived(screen.name)
+  $effect(() => {
+    void screenName
+    untrack(() => previews.stop())
+  })
+
   function handleIntroComplete(): void {
     introPlayed = true
     screen = { name: 'menu' }
@@ -378,7 +388,10 @@
   //   开着期间焦点又进舞台（Tab 走进来、脚本聚焦）就送到浮层里。设置抽屉自己的守卫（下面「焦点留在抽屉里」）已经覆盖抽屉，这里补偏移向导与首次运行向导。
   // 官方没有对应物（官方浮层的 `BlockNonPositionalInput` 只挡输入，没有可访问性树）。
   let stageEl: HTMLElement | null = $state(null)
-  const stageBlocked = $derived(settingsOpen || offsetWizardOpen || firstRunState.open)
+  // #76：通知面板是焦点浮层（官方 `NotificationOverlay`，`OsuFocusedOverlayContainer`：开着时挡住屏幕的非位置输入，`BlockScreenWideMouse` 压暗并挡指针），开着时同样隔离背景屏幕。
+  let notificationPanelOpen = $state(isPanelOpen())
+  $effect(() => subscribePanelOpen((open) => (notificationPanelOpen = open)))
+  const stageBlocked = $derived(settingsOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
   $effect(() => {
     if (!stageBlocked) return
     const active = document.activeElement
@@ -400,6 +413,15 @@
   })
   // 向导只在主菜单（不含它退场中的那一段）上弹；启动屏期间只记下请求，到了主菜单再弹。
   $effect(() => firstRun.setLocation(screen.name === 'intro' ? 'startup' : screen.name === 'menu' && !menuLeaving ? 'menu' : 'elsewhere'))
+
+  /**
+   * #76 第二步的「浏览谱面列表」：向导收起（没走完，照官方发「点击继续」通知），等工具栏解除 `blocked` 之后打开谱面列表。
+   * 顺序不能反：向导开着时工具栏是 `blocked`，列表一开就会被它当场关掉（`Toolbar.svelte` 的 `blocked` effect）。
+   */
+  function browseListingFromWizard(): void {
+    firstRun.hide()
+    void tick().then(() => toolbarRef?.openListing())
+  }
 
   // 设置页「运行设置向导」：官方 `firstRunSetupOverlay?.Show()`（`QuickActionSettings.cs:44`），设置面板随即让位。
   function runSetupWizard(): void {
@@ -687,7 +709,9 @@
   // 主菜单（`MainMenu.svelte` 的 `overlayOpen` prop）完全停摆键盘/闲置收起。`jukeboxOpen` 是
   // `Toolbar.svelte` 自己的局部 `$state`，靠新增的 `onJukeboxOpenChange` 回调镜像到这里。
   //
-  // **不含通知面板**（本轮实测踩坑记录）：`notifications.ts` 的 `trayVisible`/`isTrayVisible()`
+  // **通知面板的登记**（#76）：面板**开着**才登记进浮层门（`notifications.ts` 的 `setPanelOpen`），所以它进 `mainMenuOverlayOpen`（下面）是对的。
+  // 下面这段是旧注释，记的是 #76 之前的踩坑：当时没有面板，只有 toast 托盘的「是否展开」。
+  // **不含通知托盘**（本轮实测踩坑记录）：`notifications.ts` 当时的 `trayVisible`/`isTrayVisible()`
   // 语义是"通知托盘这一整叠 toast 是否显示"，默认值是 `true`（默认展开态，用户按工具栏「通知」
   // 按钮才会收起）——不是"有没有一个抢占式的聚焦浮层打开"。`.notification-tray` 容器本身
   // `pointer-events: none`（只有卡片 `.notification-item` 才 `pointer-events: auto`，见
@@ -703,7 +727,7 @@
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -772,6 +796,13 @@
   $effect(() => {
     setNotificationsProcessing(notificationsEnabled)
   })
+  // #76：面板开不起来、或被别的浮层顶掉时收起它。
+  //   · 门关着（启动屏、判定中）：官方 `OsuFocusedOverlayContainer` 在 `OverlayActivation.Disabled` 时把 `State` 强制回 Hidden，也不接受 Show（`:58-62,131-136`）；
+  //   · 官方「侧边浮层互相取消」：设置、通知、首次运行向导同时只开一个（`OsuGame.cs:1259-1270`，`singleDisplaySideOverlays`）；偏移向导是整屏模态，同理。
+  // 反方向（开面板收设置）在 `handleToolbarNotifications`。
+  $effect(() => {
+    if (!notificationsEnabled || settingsOpen || firstRunState.open || offsetWizardOpen) setPanelOpen(false)
+  })
 
   // 34c：导入闸门的状态源（官方 `OsuGame.cs:448-453`：本地游玩状态不是 NotPlaying，三个导入器都暂停，break 也算）。离开游玩屏后 `Gameplay` 卸载、不再回报，
   // 它最后一次交出的值可能还是 `break`（暂停菜单里退出），所以只在游玩屏上取它，其余屏一律「不在游玩」。
@@ -806,7 +837,9 @@
     cycleFrameStatistics: () => cycleFrameStatisticsMode(),
     // Ctrl+N 等于点一下工具栏的通知按钮（官方 `ToolbarNotificationButton.cs:27` 的 Hotkey）：同一条路 `handleToolbarNotifications`。
     // 工具栏被 Ctrl+T 收起时按钮不在 DOM 里，焦点落点退到 body。
+    // 首次运行向导、偏移向导开着时不处理：面板会被上面的 `$effect` 立刻收回，只留一次开合音与一闪而过的面板。
     toggleNotifications: () => {
+      if (firstRunState.open || offsetWizardOpen) return
       toolbarRef?.flashButton('notifications')
       handleToolbarNotifications(document.querySelector<HTMLElement>('[data-testid="toolbar-notifications"]') ?? document.body)
     },
@@ -875,7 +908,10 @@
     if (settingsOpen && !e.altKey) return
     // 被别处先处理的（preventDefault）不重复；选歌页的 Alt+滚轮是 43m-b 留给本处理器的，不在此列。
     if (e.defaultPrevented && kind !== 'select') return
-    // 官方 `OsuScrollContainer.OnScroll`：Alt 时放行给音量，否则自己能滚的容器先收（结算页的成绩面板等）。
+    // 各屏的规则（`decideWheelVolume`）：
+    //   · 选歌页、结算页：纯滚轮不调音量、Alt+滚轮调，与指针下有没有滚动容器无关（官方 `OsuScrollContainer.cs:60-67`、结算页 `latest-20261126` 的 `ResultsScreen.cs:528` 与 `OsuGame.cs:1165`）。
+    //   · intro、菜单、过渡屏：纯滚轮也调，但指针下有「自己真的能滚」的容器（`hasScrollableAncestor`）时先归它——对官方「有内容的 ScrollContainer 就收」的近似，没溢出的容器没对齐。
+    //   · 游玩屏不经这里（`Gameplay.svelte` 自己收）。Alt 一律放行给音量。
     if (!e.altKey && hasScrollableAncestor(e.target)) return
     applyVolumeWheel(volumeController, e, kind, { isPaused: false, locksVolume: false }, performance.now())
   }
@@ -982,6 +1018,9 @@
   // 观看回放走同一段区间（`ReplayPlayerLoader` 继承 `PlayerLoader`）。不从 `screen.name` 用 `$effect` 派生：释放时机会依赖 flush 顺序，
   // 也覆盖不了上面那 3 s 的预游玩窗口。
   function enterPlayLease(): void {
+    // #73：进入游玩（含重看）：谱面列表的卡片试听整条停掉，点唱机按先前状态还原——还原先于下面的锁与随后过渡屏放行时的 `jukebox.pause()`（`handleLoaderRelease`），
+    // 所以过渡屏期间音乐照常响（官方 `PlayerLoader` 此时点唱机仍在播），放行时再让位。
+    previews.stop()
     jukebox.setSelectionLocked(true)
     jukebox.setTrackControlAllowed(false)
   }
@@ -1537,8 +1576,9 @@
   /** 335：分包加载失败后的刷新提示是否打开着（模板里的 `ConfirmDialog`）。 */
   let staleBundleOpen = $state(false)
   /** 335：还有导入没有完成时，刷新提示里要说一句（刷新会中断导入）。跟着通知队列走，提示开着的时候导入开始或结束都会更新。 */
-  let importInProgress = $state(hasOngoingImportCard(getAll()))
-  $effect(() => subscribeNotifications((items) => (importInProgress = hasOngoingImportCard(items))))
+  // #76：进度卡转进面板之后就不在托盘里了，所以看「全部活着的通知」（`getLive`），不是只看托盘。
+  let importInProgress = $state(hasOngoingImportCard(getLive()))
+  $effect(() => subscribeLive(() => (importInProgress = hasOngoingImportCard(getLive()))))
 
   /**
    * `Gameplay` 装配失败：官方 `PlayerLoader.cs:726-729` `Exit()`，回选歌页并发通知。
@@ -1894,16 +1934,18 @@
     toggleSettings()
   }
 
-  // 工具栏的通知按钮（2c 裁定 1，照官方「通知打开 ⇒ 设置关闭」，`OsuGame.cs:1259-1260`）。抽屉关着：照旧切换托盘展开、收起。
-  // 抽屉开着：关抽屉，托盘处于展开（已展开就保持，收起着就展开）。焦点留在刚点的按钮上（`anchor`），不还给「设置」。
+  // 工具栏的通知按钮（2c 裁定 1，照官方「通知打开 ⇒ 设置关闭」，`OsuGame.cs:1259-1260`）。#76：它打开的是通知面板（官方 `NotificationOverlay`），不再是「收起 / 展开 toast 托盘」。
+  // 抽屉关着：切换面板。抽屉开着：关抽屉，面板打开（已开着就保持）。焦点留在刚点的按钮上（`anchor`），不还给「设置」。
+  // 门关着（启动屏、判定中）面板打不开（官方：`OsuFocusedOverlayContainer.cs:131-136`）。
   function handleToolbarNotifications(anchor: HTMLElement): void {
+    if (!notificationsEnabled) return
     if (!settingsOpen) {
-      toggleTrayVisible()
+      togglePanel()
       return
     }
     settingsOpener = null
     settingsOpen = false
-    if (!isTrayVisible()) toggleTrayVisible()
+    setPanelOpen(true)
     void tick().then(() => anchor.focus())
   }
 </script>
@@ -2063,7 +2105,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
@@ -2149,7 +2191,7 @@
 />
 
 <!-- 41：首次运行向导（官方 `FirstRunSetupOverlay`）。组件自己管进出场动画，所以始终挂着、由 `state.open` 决定画不画。 -->
-<FirstRunSetup wizard={firstRunState} onNext={firstRun.next} onBack={firstRun.back} onHide={firstRun.hide} />
+<FirstRunSetup wizard={firstRunState} onNext={firstRun.next} onBack={firstRun.back} onHide={firstRun.hide} onBrowseListing={browseListingFromWizard} />
 
 <!-- 34c：窗口级拖放导入 + 拖入时的覆盖层（`FileDropOverlay.svelte`），在所有屏幕与浮层之上、菜单光标之下。 -->
 <FileDropOverlay />

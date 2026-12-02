@@ -70,4 +70,27 @@ test.describe('A1 语言切换', () => {
 
     expect(errors).toEqual([])
   })
+
+  // #76：字体是 `font-display: block`，谚文字面按切片按需下载。语言一变文案同帧换成谚文；字体没到就是空白。
+  // 本机回环下载瞬间完成，看不出来：把谚文字体的响应拖慢 1.5 s，读「`lang` 变成 ko 的那一刻」字体到没到。
+  test('切到韩文：<html lang> 变成 ko 的那一刻，界面要用的谚文字面已经载好（不是切完才下，空白 0.5–1 s）', async ({ page }) => {
+    test.setTimeout(120_000)
+    await page.route(/noto-sans-kr[^/]*\.woff2/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await route.continue()
+    })
+    await gotoSongSelect(page)
+    await openSettings(page)
+    await page.evaluate(() => {
+      const w = window as unknown as { __koFontReadyAtSwitch?: boolean }
+      new MutationObserver(() => {
+        if (document.documentElement.lang === 'ko' && w.__koFontReadyAtSwitch === undefined) {
+          w.__koFontReadyAtSwitch = document.fonts.check('16px "Noto Sans KR Variable"', '설정 새로고침 사용자')
+        }
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    })
+    await selectOption(page.getByTestId('settings-language-select'), 'ko')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko', { timeout: 15_000 })
+    expect(await page.evaluate(() => (window as unknown as { __koFontReadyAtSwitch?: boolean }).__koFontReadyAtSwitch)).toBe(true)
+  })
 })

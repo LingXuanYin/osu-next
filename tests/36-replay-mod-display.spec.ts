@@ -16,7 +16,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { collectPageErrors } from './helpers/pageErrors'
 
-const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
 const FRAMES = pressFrames('osu', FIXTURE.objectTimes)
 
 interface Geometry {
@@ -56,6 +56,17 @@ async function readGeometry(page: Page): Promise<Geometry> {
   })
 }
 
+/**
+ * 回放一起播就按空格停住（官方回放的暂停键，状态机的 `replayTogglePause`，只停走时钟、不弹暂停菜单）。
+ * 夹具原先 43 s 就播完（现拉长到约 203 s），播完会离开游玩屏；软件渲染的 CI runner 上每步 Playwright 往返要 2–3.5 s，整条用例的读数与悬停还在做的时候回放已经结束
+ * （2026-12-02 的 full 层：悬停之后画面已是结算页，`mod-display` 找不到）。停住以后用例的结果就和 runner 速度无关。
+ * mod 显示的「启动后 1200 ms 展开」是墙钟计时器（`ModDisplay.svelte`），不随游玩时钟，所以不受暂停影响；几何与悬停的断言原样保留。
+ */
+async function pauseReplay(page: Page): Promise<void> {
+  await page.keyboard.press('Space')
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'replayPaused')
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.OW_36_SHOT_DIR
   if (!dir) return
@@ -73,6 +84,7 @@ for (const size of [
     test('有 mod：右上显示 HD HR，齿轮贴在这一组的底边下面', async ({ page }) => {
       const errors = collectPageErrors(page)
       await openWatch(page, FIXTURE, FRAMES, ['HR', 'HD'])
+      await pauseReplay(page)
       const display = page.getByTestId('mod-display')
       await expect(display).toBeVisible()
       await expect(display).toHaveAttribute('data-mods', 'HD,HR')
@@ -103,6 +115,7 @@ for (const size of [
     test('没有 mod：不画显示，齿轮顶 = 准确率底 + 外边距 10 + 按钮外边距 5', async ({ page }) => {
       const errors = collectPageErrors(page)
       await openWatch(page, FIXTURE, FRAMES, [])
+      await pauseReplay(page)
       await expect(page.getByTestId('watch-cog')).toBeVisible()
       await expect(page.getByTestId('mod-display')).toHaveCount(0)
       await page.waitForTimeout(400)
@@ -173,23 +186,68 @@ test('实况：HUD 入场走完时 mod 显示还是不透明（计时从 HUD 可
 })
 
 // Ctrl+Enter 的 autoplay（issue 的参照场景）：开局 mods 里带 AT（官方 `SoloSongSelect.cs:104-122`），右上也画它。
-test('autoplay（Ctrl+Enter）：右上显示 HD 与 AT', async ({ page }) => {
+// 75：同一条用例里钉三件事（都在 autoplay 里读，AT + HD + DT 三个 mod，与 issue #75 的截图同一组）。夹具用长谱：回放不会在用例中途放完。
+//   · 层叠：官方 `ReverseChildIDFillFlowContainer`（`ReverseChildIDFillFlowContainer.cs`、`CompositeDrawable.cs:412-420`）让先加的图标画在上面，排在最左；收起时相邻图标左缘相距 48 − 25 = 23 单位，
+//     重叠处读到的是左边那个（所以三个图标读起来是「DT、半个 HD、半个 AT」，这是官方的收起样子，不是错位：`ModDisplay.cs:134-138`）。
+//   · 齿轮：悬停展开与点击钉住是两个独立状态（`watchOverlay.ts` 的 `CogState`）。官方 `ReplaySettingsOverlay.cs:76` 的 `Expanded.Toggle()` 与悬停展开会打架（指针在齿轮上，面板已因悬停展开，点击反而收起）。
+//     悬停后点击，面板仍展开；移开不收；再点一下取消钉住并收起；标签与 `aria-expanded` 跟钉住走。拔线：点击改回 `expanded = !expanded`，点击之后读到 `data-expanded="false"`，红。
+const FIXTURE_LONG: WatchFixture = { mode: 'osu', setId: 36002, label: 'mod-display-long', objectTimes: evenTimes(3000, 1000, 400), audioMs: 420_000 }
+test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面、收起时间距 23；点齿轮展开回放设置并保持', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
-  await importWatchFixture(page, FIXTURE)
+  await importWatchFixture(page, FIXTURE_LONG)
   await openSongSelectMods(page)
   await page.getByTestId('mod-chip-hd').click()
+  await page.getByTestId('mod-chip-dt').click()
   await closeSongSelectMods(page)
   await page.keyboard.press('Control+Enter')
   await parkPointerOffLoaderColumn(page)
   const display = page.getByTestId('mod-display')
   await expect(display).toBeAttached({ timeout: 40_000 })
-  await expect(display).toHaveAttribute('data-mods', /AT/)
-  await expect(display).toHaveAttribute('data-mods', /HD/)
-  await page.waitForTimeout(3000)
+  // 导入完成的通知会盖住右上角（齿轮在它下面）：点掉它再点齿轮。（开局之前点它，Ctrl+Enter 本机偶发被吞、页面停在选歌。）
+  const dismiss = page.getByTestId('notification-dismiss')
+  if ((await dismiss.count()) > 0) await dismiss.first().click()
+  // 几何与齿轮步骤之前先停住回放（与上面两条用例同一做法）：读数不再取决于 runner 的速度。
+  await pauseReplay(page)
+  await expect(display).toHaveAttribute('data-mods', 'DT,HD,AT')
+  await expect(display).toHaveAttribute('data-expanded', 'false', { timeout: 8000 })
+  await page.waitForTimeout(700)
   expect(Number(await display.evaluate((el) => getComputedStyle(el).opacity))).toBe(1)
-  await expect(page.getByTestId('watch-cog')).toBeVisible()
   await shot(page, 'autoplay')
+
+  const g = await readGeometry(page)
+  const tol = Math.max(1.5, g.u * 0.2)
+  expect(g.iconLefts).toHaveLength(3)
+  expect(Math.abs(g.iconLefts[1]! - g.iconLefts[0]! - 23 * g.u)).toBeLessThan(tol)
+  expect(Math.abs(g.iconLefts[2]! - g.iconLefts[1]! - 23 * g.u)).toBeLessThan(tol)
+  // 重叠处（后一个图标的左缘往里 3 px、竖向正中）最上面的是前一个图标。
+  const topIconAt = (x: number, y: number): Promise<string | null> =>
+    page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('[data-testid^="mod-display-icon-"]')?.getAttribute('data-testid') ?? null, [x, y])
+  const midY = (g.modTop! + g.modBottom!) / 2
+  expect(await topIconAt(g.iconLefts[1]! + 3, midY)).toBe('mod-display-icon-dt')
+  expect(await topIconAt(g.iconLefts[2]! + 3, midY)).toBe('mod-display-icon-hd')
+
+  const cog = page.getByTestId('watch-cog')
+  const controls = page.getByTestId('watch-controls')
+  await expect(cog).toBeVisible()
+  await cog.hover()
+  await expect(controls).toHaveAttribute('data-expanded', 'true')
+  await expect(cog).toHaveAttribute('aria-expanded', 'false')
+  await cog.click()
+  // 点击之后仍展开，且停得住（面板的宽度动画 500 ms 走完，不会被切回收起）。
+  await page.waitForTimeout(900)
+  await expect(controls).toHaveAttribute('data-expanded', 'true')
+  await expect(cog).toHaveAttribute('aria-expanded', 'true')
+  await expect.poll(async () => (await controls.boundingBox())?.width ?? 0).toBeCloseTo(290 * g.u, 0)
+  await expect(page.getByTestId('watch-rate-slider')).toBeVisible()
+  await shot(page, 'autoplay-gear-open')
+  // 钉住：指针移开也不收；再点一下取消钉住并收起（指针还在齿轮上也收），标签随之变回「展开」。
+  await page.mouse.move(320, 400)
+  await page.waitForTimeout(700)
+  await expect(controls).toHaveAttribute('data-expanded', 'true')
+  await cog.click()
+  await expect(cog).toHaveAttribute('aria-expanded', 'false')
+  await expect(controls).toHaveAttribute('data-expanded', 'false')
   expect(errors).toEqual([])
 })
 

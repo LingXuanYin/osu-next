@@ -71,6 +71,8 @@ export const downloads = createDownloadManager({
 // ---- 试听 ----------------------------------------------------------------------------------------------------------------
 export const previews = createPreviewPlayer({
   create: (url) => new Audio(url),
-  beforePlay: () => jukebox.pause(), // 点唱机让位（非用户暂停）
+  // 试听占用 / 放回音频：点唱机的让位与还原由它自己的 hold 状态机管（官方 `PreviewTrackManager.cs:47-63`；`jukebox.ts` `holdForPreview`），这里不手动暂停。
+  acquire: () => jukebox.holdForPreview(),
+  release: () => jukebox.releaseFromPreview(),
   volume: () => volumeController.volumeOf('master') * volumeController.volumeOf('music'),
 })

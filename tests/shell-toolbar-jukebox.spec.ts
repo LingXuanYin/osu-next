@@ -8,7 +8,7 @@
 import { expect } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
-import { gotoSongSelect } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -213,6 +213,68 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     const errorItem = page.locator('[data-testid="notification-item"][data-kind="error"]')
     await expect(errorItem).toBeVisible()
 
+    expect(errors).toEqual([])
+  })
+
+  // #76：工具栏的通知按钮打开的是通知面板（官方 `NotificationOverlay`，`ToolbarNotificationButton.cs:42`），不是「收起 toast 托盘」。
+  // 以前 `aria-expanded` 开局就是 true、点了什么也不打开（托盘空着时看不出变化）。
+  test('通知按钮打开面板：aria-expanded 开局为 false；打开时托盘里的 toast 转进面板；「全部清除」清空通知分区；Esc 收起', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    const button = page.getByTestId('toolbar-notifications')
+    const panel = page.getByTestId('notification-panel')
+    await expect(button).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0)
+
+    await page.evaluate(() => {
+      const push = (window as unknown as { __owPushTestNotification: (m: string) => string }).__owPushTestNotification
+      push('76 first error')
+      push('76 second error')
+    })
+    await expect(page.locator('[data-testid="notification-item"]')).toHaveCount(2)
+    await expect(page.getByTestId('toolbar-notification-badge')).toHaveText('2')
+
+    await button.click()
+    await expect(button).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel).toHaveAttribute('data-open', 'true')
+    await expect(page.locator('[data-testid="notification-item"]'), '托盘里的卡转进了面板').toHaveCount(0, { timeout: 5000 })
+    const inPanel = page.getByTestId('panel-notification-item')
+    await expect(inPanel).toHaveCount(2)
+    await expect(inPanel.first()).toContainText('76 second error') // 最新的在最前
+    await expect(page.getByTestId('notification-section-count-notifications')).toHaveText('2')
+    await expect(inPanel.first(), '面板里的错误卡是 group，不是 alert（一批旧卡同时挂上，不能被读屏一口气念完）').toHaveAttribute('role', 'group')
+
+    // 面板是模态：开着时在选歌页打字不能漏进搜索框（`modalOverlayOpen()` 含通知面板；不含时选歌页会把点面板空白处掉下来的焦点收回搜索框）。
+    await page.getByTestId('notification-section-notifications').locator('h2').click()
+    await page.keyboard.type('zq')
+    await expect(page.getByTestId('search-input')).toHaveValue('')
+
+    await page.getByTestId('notification-clear-all-notifications').click()
+    await expect(inPanel).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await expect(button).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0, { timeout: 5000 })
+    await expect(button, '收起后焦点回到工具栏的通知按钮').toBeFocused()
+    await page.waitForTimeout(500)
+    await expect(page.getByTestId('song-select'), 'Esc 只收面板（官方 `OsuFocusedOverlayContainer` 先收下 Back），选歌页不当返回键').toBeVisible()
+    await expect(page.getByTestId('toolbar-notification-badge'), '收起时全部已读').toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  // 同一件事在主菜单上：Esc 在 TopLevel 是「回到 Initial」（`ButtonSystem.goBack`），面板开着时这一下归面板（官方焦点浮层先收下 Back）。
+  test('通知面板开着时在主菜单按 Esc：只收面板，主菜单留在 TopLevel', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoMainMenuInitial(page)
+    const menu = page.getByTestId('main-menu')
+    await page.getByTestId('menu-logo').click()
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+    await page.keyboard.press('Control+n')
+    await expect(page.getByTestId('notification-panel')).toHaveAttribute('data-open', 'true')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('notification-panel')).toHaveCount(0, { timeout: 5000 })
+    await page.waitForTimeout(600)
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
     expect(errors).toEqual([])
   })
 

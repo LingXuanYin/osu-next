@@ -4,9 +4,8 @@
   // 面板（`ReplaySettingsOverlay.cs`、`ExpandingContainer.cs`）：
   // - 贴右缘、占满高；收起宽 0，展开宽 290（270 + 2 × 10），宽度动画 500 ms OutQuint（`watchOverlay.ts` 的常量）。内容边距 10、组间距 20（`:56-63`）。
   // - 底是从左到右的黑色渐变，透明度 0 → 0.8（`:79-87`）。
-  // - 齿轮：30 px 的图标按钮，挂在面板左缘外侧、外边距 5（`:70-77`），竖向贴 HUD 右上那组元素的底边（`:110-111`，由 `cogTop` 给）。点它切换展开。
-  // - 展开与否不看悬停，只看指针的横坐标：落在 [齿轮左缘, 面板右缘 + 290] 内就展开，拖着滑块时保持展开（`:100-128`，纯函数 `expandedByPointerX`）。
-  //   指针在齿轮左边时只有已展开才复查（`:97-98`、`:113-117`）。
+  // - 齿轮：30 px 的图标按钮，挂在面板左缘外侧、外边距 5（`:70-77`），竖向贴 HUD 右上那组元素的底边（`:110-111`，由 `cogTop` 给）。点它「钉住」：钉住后指针移开也不收，再点一下取消钉住并收起（75，与悬停展开是两个独立状态，见 `watchOverlay.ts` 的 `CogState`）。
+  // - 悬停展开：指针的横坐标落在 [齿轮左缘, 面板右缘 + 290] 内就展开，离开就收起，拖着滑块时保持展开（`:100-128`，纯函数 `expandedByPointerX`）。
   //
   // 「播放」一组（`PlaybackSettings.cs`、`SettingsToolboxGroup.cs`）：
   // - 组宽 270、标题栏高 30、圆角 5（`SettingsToolboxGroup.cs:26-30`）；标题粗体 17、大写（`:116-120`）。
@@ -23,7 +22,7 @@
   import { onMount } from 'svelte'
   import WatchIconButton from './WatchIconButton.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { EXPANDED_WIDTH_PX, EXPAND_DURATION_MS, expandedByPointerX } from './watchOverlay.ts'
+  import { COG_INITIAL, EXPANDED_WIDTH_PX, EXPAND_DURATION_MS, cogClick, cogExpanded, cogHover, expandedByPointerX } from './watchOverlay.ts'
   import { USER_RATE_MAX, USER_RATE_MIN, USER_RATE_PRECISION } from './playbackRate.ts'
   import { sliderTrackFill } from '../settings/sliderTrack.ts'
   import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
@@ -74,13 +73,14 @@
 
   let rootEl: HTMLDivElement | undefined = $state()
   let cogWrapEl: HTMLDivElement | undefined = $state()
-  let expanded = $state(false)
+  /** 75：悬停与钉住是两个独立的状态（`watchOverlay.ts` 的 `CogState`）；齿轮的标签与 `aria-expanded` 只跟钉住走，面板的展开 = 钉住或悬停或拖滑块。 */
+  let cog = $state(COG_INITIAL)
   let groupHovered = $state(false)
   let sliderDragging = $state(false)
   /** 拖的是视觉、音频、分析设置三组里的滑条：面板同样保持展开（`ExpandingContainer` 不分是哪个组的滑块），但不影响「播放」组的折叠。 */
   let groupsDragging = $state(false)
-  let lastPointerX: number | null = null
 
+  const expanded = $derived(cogExpanded(cog, sliderDragging || groupsDragging))
   const groupOpen = $derived(groupExpanded || groupHovered || sliderDragging)
   const rateRange = (USER_RATE_MAX - USER_RATE_MIN)
 
@@ -120,23 +120,29 @@
     return cogWrapEl!.getBoundingClientRect().left
   }
 
-  function checkExpanded(): void {
-    if (lastPointerX === null || !rootEl) return
-    expanded = expandedByPointerX(lastPointerX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), sliderDragging || groupsDragging)
+  /** 指针（用这次事件自带的横坐标）在不在面板区里：只在指针事件里算，点击路径不用坐标。 */
+  function pointerInPanelRegion(clientX: number): boolean {
+    if (!rootEl) return false
+    return expandedByPointerX(clientX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), false)
   }
 
   function onWindowPointerMove(e: PointerEvent): void {
+    // 只在面板区附近才算（面板收起时在齿轮左边的绝大多数移动不必量布局）。
     if (!active) return
-    lastPointerX = e.clientX
-    if (expanded || e.clientX > cogLeftX()) checkExpanded()
+    if (!cog.hovered && e.clientX <= cogLeftX()) return
+    cog = cogHover(cog, pointerInPanelRegion(e.clientX))
   }
 
-  function onWindowPointerUp(): void {
+  function onWindowPointerUp(e: PointerEvent): void {
     if (!sliderDragging && !groupsDragging) return
     sliderDragging = false
     groupsDragging = false
-    if (expanded) checkExpanded()
+    cog = cogHover(cog, pointerInPanelRegion(e.clientX))
   }
+
+  $effect(() => {
+    if (!active) cog = cogHover(cog, false)
+  })
 
   function onRateInput(e: Event): void {
     onUserRateInput(Number((e.currentTarget as HTMLInputElement).value))
@@ -182,7 +188,7 @@
   onchange={releasePointerFocus}
 >
   <div class="cog" style:top={cogTop} bind:this={cogWrapEl}>
-    <WatchIconButton icon="cog" label={expanded ? t(ReplayStrings.panelCollapse) : t(ReplayStrings.panelExpand)} testid="watch-cog" onAction={() => (expanded = !expanded)} />
+    <WatchIconButton icon="cog" label={cog.pinned ? t(ReplayStrings.panelCollapse) : t(ReplayStrings.panelExpand)} testid="watch-cog" expanded={cog.pinned} onAction={() => (cog = cogClick(cog))} />
   </div>
   <div class="scroll">
     <div class="content">

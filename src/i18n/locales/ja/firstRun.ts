@@ -20,5 +20,7 @@ export default {
   'firstRun.beatmaps.import_files': 'ビートマップファイルを取り込む (.osz)',
   'firstRun.beatmaps.import_folder': 'ビートマップフォルダを取り込む',
   'firstRun.beatmaps.importing_in_background': 'ビートマップはバックグラウンドで取り込まれます。その間もセットアップを続けられます！',
+  'firstRun.beatmaps.browse_description': 'ビートマップリストで、オンラインから新しいビートマップを探すこともできます。',
+  'firstRun.beatmaps.browse_listing': 'ビートマップリストを開く',
   'firstRun.beatmaps.obtain_more': 'ビートマップはいつでも追加できます。ページにファイルをドロップするか、選曲画面のフッターにある「{options}」から取り込めます。',
 } satisfies TranslationTable

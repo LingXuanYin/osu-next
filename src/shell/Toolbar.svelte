@@ -23,7 +23,7 @@
   // 官方图标是 `OsuIcon.*`（osu-resources 的字体，不可抄），这里用 Font Awesome 5.15.4 的同义字形（`icons.ts`）。
 
   import { onMount, tick, untrack } from 'svelte'
-  import { subscribe as subscribeNotifications, pendingCount, isTrayVisible, subscribeTrayVisible } from './notifications.ts'
+  import { subscribeLive, unreadCount, isPanelOpen, subscribePanelOpen } from './notifications.ts'
   import { jukebox } from './jukebox.ts'
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
@@ -82,8 +82,9 @@
     rulesetDisabled = false,
   }: Props = $props()
 
-  let pending = $state(pendingCount())
-  let trayVisible = $state(isTrayVisible())
+  // #76：角标是没读的数、`aria-expanded` 是面板开没开（官方 `ToolbarNotificationButton` 绑 `NotificationOverlay`：`UnreadCount`、`StateContainer`，`:42-44`）。
+  let pending = $state(unreadCount())
+  let panelOpen = $state(isPanelOpen())
   let jukeboxOpen = $state(false)
   let listingOpen = $state(false)
   let jukeboxButtonEl: HTMLButtonElement | null = $state(null)
@@ -96,11 +97,11 @@
   let contextMenuOwed = false
 
   onMount(() => {
-    const unsub = subscribeNotifications(() => {
-      pending = pendingCount()
+    const unsub = subscribeLive(() => {
+      pending = unreadCount()
     })
-    const unsubTray = subscribeTrayVisible((v) => {
-      trayVisible = v
+    const unsubTray = subscribePanelOpen((v) => {
+      panelOpen = v
     })
     const unsubOverrides = subscribeSetting(SETTINGS_SCHEMA.globalShortcutOverrides, (v) => (overrides = v))
     const unsubVolume = volumeController.subscribe(() => (masterVolume = volumeController.volumeOf('master')))
@@ -374,6 +375,11 @@
     flash(jukeboxButtonEl)
     toggleJukebox()
     return true
+  }
+
+  /** #76：从外面打开谱面列表（首次运行向导第二步的入口），走与工具栏按钮同一个 `setListingOpen`。 */
+  export function openListing(): void {
+    setListingOpen(true)
   }
 
   /** Alt+Home（A-11）：等于点一下「主菜单」（`ToolbarHomeButton.cs:16`）。 */
@@ -696,7 +702,7 @@
           type="button"
           class="toolbar-btn icon-btn notification-indicator"
           style:width="calc(var(--s1) * {toolbarButtonWidth('notifications')})"
-          aria-expanded={trayVisible}
+          aria-expanded={panelOpen}
           aria-label={t(ShellStrings.toolbarNotifications)}
           aria-describedby="toolbar-tooltip-notifications"
           onclick={(e) => {
@@ -708,7 +714,7 @@
           data-testid="toolbar-notifications"
           use:hoverClickSounds={{ tag: 'toolbar-notifications' }}
         >
-          {@render layers(false, false)}{@render icon('notifications')}
+          {@render layers(true, panelOpen)}{@render icon('notifications')}
           {#if pending > 0}
             <span class="badge" data-testid="toolbar-notification-badge">{pending}</span>
           {/if}

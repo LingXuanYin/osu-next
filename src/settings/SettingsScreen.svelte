@@ -59,7 +59,8 @@
   } from './settingsSearch.ts'
   // 41：快捷操作里两个外链的去处——官方指向 wiki 与论坛，本站一律指向本项目仓库。
   // 86：两个外链的开关与地址都在 `projectLinks.ts`，构建时可整体隐藏。
-  import { PROJECT_URL, projectLinksEnabled } from './projectLinks.ts'
+  import { ISSUES_URL, PROJECT_URL, projectLinksEnabled } from './projectLinks.ts'
+  import { cancelPendingLanguageSwitch, switchLanguage } from '../i18n/languageSwitch.ts'
   import { focusableWithin, nextFocusIndex } from './drawerFocus.ts'
   // 123（E-09、E-13）：侧栏当前分区与点击跳转的滚动曲线（官方 `SectionsContainer.cs` / `ScrollContainer.cs`），纯函数在 `settingsNav.ts`。
   import { currentSectionId, scrollTargetForSection, stepScrollToward } from './settingsNav.ts'
@@ -612,7 +613,8 @@
   const LANGUAGE_OPTIONS: readonly { value: Language; label: string }[] = LANGUAGES.map((value) => ({ value, label: languageNativeName(value) }))
   function onLanguageChange(value: Language): void {
     language = value
-    setSetting(SETTINGS_SCHEMA.language, language)
+    // #76：韩文的字面要先载好再生效（`languageSwitch.ts`），否则切换后文字空白一两秒。
+    void switchLanguage(value)
   }
 
   function toggleShowUnicode(): void {
@@ -1199,7 +1201,7 @@
           </a>
           <a
             class="quick-action-button quick-action-yellow-darker"
-            href={PROJECT_URL}
+            href={ISSUES_URL}
             target="_blank"
             rel="noopener noreferrer"
             hidden={!search.itemVisible['report-issue']}
@@ -1213,7 +1215,10 @@
       <div class="settings-subsection settings-subsection-language" data-testid="settings-subsection-general-language" hidden={!search.subsectionVisible['general-language']}>
         <h3>{settingsSubsectionTitle('general-language')}</h3>
         <!-- 官方三项都是 `SettingsItemV2`（`LanguageSettings.cs:24-40`），各带恢复默认；缺省值：语言按浏览器探测、元数据开关 false、24 小时制按系统区域推断（schema.ts）。 -->
-        <SettingItem id="language-select" hidden={!search.itemVisible['language-select']} atDefault={atDefaultOf(language, SETTINGS_SCHEMA.language)} onRevert={() => (language = revertSetting(SETTINGS_SCHEMA.language))}>
+        <SettingItem id="language-select" hidden={!search.itemVisible['language-select']} atDefault={atDefaultOf(language, SETTINGS_SCHEMA.language)} onRevert={() => {
+          cancelPendingLanguageSwitch()
+          language = revertSetting(SETTINGS_SCHEMA.language)
+        }}>
         <div class="select-row" hidden={!search.itemVisible['language-select']}>
           <span id="settings-language-label">{settingsItemLabel('language-select')}</span>
           <span class="select-field">

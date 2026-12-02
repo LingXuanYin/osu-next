@@ -12,6 +12,7 @@
   import { correctedTrackTimeMs } from '../engine/InputCapture.ts'
   import { audioManager } from '../audio/AudioManager.ts'
   import { jukebox } from '../shell/jukebox.ts'
+  import { previews } from '../mirror/appMirror.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import { t } from '../i18n/index.ts'
@@ -50,6 +51,9 @@
   let jukeboxWasPlaying = false
 
   onMount(() => {
+    // #73：谱面列表的试听还占着音频时，点唱机是被它让位的，快照里既不在播也没有即将开播——向导读快照之前先把试听停掉（放回会让点唱机接着播，快照随即是「即将开播」），
+    // 再走下面原有的暂停与恢复；否则试听结束时的放回绕过主菜单 `attemptAutoplay` 的向导闸，音乐压在节拍器上。
+    previews.stop()
     const snapshot = jukebox.getSnapshot()
     jukeboxWasPlaying = snapshot.playing || snapshot.startPending
     if (jukeboxWasPlaying) jukebox.pause()

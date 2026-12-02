@@ -78,6 +78,9 @@
   //   - 取消态的进度条保留、转灰（`ProgressNotification.cs:154`，`Active = false` 淡到 `Gray(0.5)`）；官方 ban 淡入 200 ms OutQuint（`:150`）。
   //   - 左键：进行中与取消态不响应（`Activated = () => false`，`:231`）；完成态才执行完成动作（`completeProgress` 的 `onActivate`）再关。
   //
+  // **#76：本组件也是通知面板（官方 `NotificationOverlay` 的主体）**：工具栏「通知」打开的是面板，不再是「收起 / 展开托盘」。托盘里的卡到期（12 s / 悬停延期）、
+  // 面板打开、处理门关闸时转进面板（数据在 `notifications.ts`，规则与官方出处在它的「面板」一节）。托盘与面板共用同一个卡片 snippet（`card`）与同一份样式。
+  //
   // 挂载点：本组件是常驻壳层的一部分（不是"屏幕"），固定在视口角落，跨屏幕共享同一份
   // `notifications.ts` 单例状态——不需要由父组件传入任何数据，`onMount` 自己订阅。
   //
@@ -94,11 +97,13 @@
   //         旋转 = min(0, X·0.1) 度、绕左上角（`:352`），这张卡在 flow 里占的高度按 max(0, 1 + X/300) 收缩（`BoundingBox`，`:300-311`），下面的卡跟着补位；整张 `FadeOut(600, In)`，走完撤掉；
   //       · `forwarded`（到期、关闸收走，`NotificationOverlayToastTray.cs:136-161`）：先从 flow 里拿出来（其余卡立刻补位），原地 `MoveToOffset(400, 0)` + `FadeOut`，各 600 ms OutQuint（`NotificationOverlay.TRANSITION_LENGTH = 600`）。
   //     退场中的卡不接收输入、不进读屏（`inert` + `aria-hidden`），`data-testid` 换成 `notification-item-leaving`：它已经不是一条通知了（官方 `WasClosed`）。
-  //   - 托盘开合（工具栏「通知」，`NotificationOverlay.cs:230-248`）：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`；收起时 600 ms 走完才撤掉。
+  //   - 开合（工具栏「通知」，`NotificationOverlay.cs:230-248`）：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`；收起时 600 ms 走完才撤掉。#76 起这是**面板**的开合（见下面「面板」一节），toast 托盘本身不再收起。
   //   - 托盘顶边跟着工具栏走（`OsuGame.cs:1720-1723` 每帧按 `Toolbar.Position.Y + DrawHeight` 写 `overlayOffsetContainer` 的上内边距）：工具栏 `MoveToY` 500 ms OutQuint，托盘的 `top` 同样 500 ms OutQuint（170：由 `App.svelte` 每帧按工具栏位移动画的进度写，不是托盘自己的补间）。
   //   - 托盘不再给自己开滚动：滚动容器会把甩出、转走的卡裁在自己的边框里（官方不裁）。只有卡片总高超过视口剩余高度时才打开纵向滚动（`.is-overflowing`），见样式。
   import { onMount, untrack } from 'svelte'
-  import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, subscribeTrayVisible, isTrayVisible, takeRemovalReason, type NotificationItem, type RemovalReason } from './notifications.ts'
+  import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, takeRemovalReason, isPanelOpen, setPanelOpen, subscribePanelOpen, subscribeLive, getPanelItems, clearSection, sectionOf, type NotificationItem, type NotificationSectionId, type RemovalReason } from './notifications.ts'
+  import { isOverlayOpen, markKeyConsumedByOverlay } from './overlayGate.ts'
+  import { anyBlockingOverlay } from './blockingOverlays.ts'
   import { setProp, tweenTo } from './overlayMotion.ts'
   import { followToolbarTop } from './toolbarFollow.ts'
   import { inQuad, linearEase, outQuart, outQuint } from '../design/officialEasing.ts'
@@ -129,11 +134,7 @@
   let rendered = $state.raw<readonly Entry[]>(initialItems.map((item) => ({ id: item.id, item, leaving: null })))
   /** 见过的卡：挂载时已经在的、以及进过场的。只有不在这里的新卡才走进场动画。 */
   const seen = new Set<string>(initialItems.map((item) => item.id))
-  // 核实方证伪 #8：工具栏通知入口现在是真正可交互的收起/展开开关（见 `notifications.ts`
-  // `toggleTrayVisible` 头注释）——本组件只是它的一个渲染视图，不持有这份状态本身。
-  let visible = $state(isTrayVisible())
-  /** 托盘在不在 DOM 上：比 `visible` 晚落下，收起动画走完才撤。 */
-  let trayPresent = $state(isTrayVisible())
+  // #76：toast 托盘不再有「收起 / 展开」：工具栏的通知按钮打开的是面板（下面 `panel*`，状态在 `notifications.ts`），托盘永远在，里面只有刚发出、还没转进面板的卡。
 
   let trayEl = $state<HTMLDivElement | null>(null)
   let flowEl = $state<HTMLDivElement | null>(null)
@@ -177,15 +178,11 @@
       } else if (entry.leaving !== null) {
         out.push(entry)
       } else {
-        const reason = takeRemovalReason(entry.id)
-        // 托盘收着时没有东西可看，直接撤掉。
-        if (trayPresent) out.push({ ...entry, leaving: reason })
+        out.push({ ...entry, leaving: takeRemovalReason(entry.id) })
       }
     }
     for (const item of next) {
       if (known.has(item.id)) continue
-      // 托盘收着时来的卡不进场：展开时它们随托盘一起滑进来。
-      if (!trayPresent) seen.add(item.id)
       out.push({ id: item.id, item, leaving: null })
     }
     rendered = out
@@ -363,53 +360,68 @@
     }
   }
 
-  // ---- 托盘开合（600 ms OutQuint 横移 + 300 ms OutQuint 淡入淡出） ----
-  /** 托盘元素当前摆在哪一头（null = 刚挂上、还没摆）。 */
-  let trayPose: boolean | null = null
+  // ---- 面板（#76；官方 `NotificationOverlay`，`osu.Game/Overlays/NotificationOverlay.cs`） ----
+  // 开合：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`（`PopIn`/`PopOut`，`:230-248`）；收起时 600 ms 走完才撤出 DOM。
+  // 结构：「通知」（兜底）与「运行中的任务」两个分区（`:119-120`），每区一个标题、一个数、一个「全部清除」（`NotificationSection.cs:70-117`）。
+  let panelOpen = $state(isPanelOpen())
+  /** 面板在不在 DOM 上：比 `panelOpen` 晚落下，收起动画走完才撤。 */
+  let panelPresent = $state(isPanelOpen())
+  let panelEl = $state<HTMLDivElement | null>(null)
+  let panelItems = $state.raw<readonly NotificationItem[]>(getPanelItems())
+  const SECTIONS = [
+    { id: 'notifications', title: ShellStrings.notificationSectionNotifications },
+    { id: 'running', title: ShellStrings.notificationSectionRunning },
+  ] as const satisfies readonly { readonly id: NotificationSectionId; readonly title: unknown }[]
+  const itemsOf = (section: NotificationSectionId): readonly NotificationItem[] => panelItems.filter((item) => sectionOf(item) === section)
+
+  /** 面板元素当前摆在哪一头（null = 刚挂上、还没摆）。 */
+  let panelPose: boolean | null = null
   /** 这次挂上是「收起后再展开」：要从收起位走进来；组件初次挂载时已经展开的直接落位。 */
-  let trayEnterPending = false
+  let panelEnterPending = false
   $effect(() => {
-    const v = visible
-    const el = trayEl
+    const v = panelOpen
+    const el = panelEl
     untrack(() => {
-      if (v && !trayPresent) {
-        trayPresent = true
-        trayEnterPending = true
+      if (v && !panelPresent) {
+        panelPresent = true
+        panelEnterPending = true
         return
       }
       if (!el) {
-        trayPose = null
+        panelPose = null
         return
       }
       const width = 320 * s1()
-      if (trayPose === null) {
-        if (v && trayEnterPending) {
+      if (panelPose === null) {
+        if (v && panelEnterPending) {
           setProp(el, 'translate', `${width}px 0px`)
           setProp(el, 'opacity', '0')
-          trayPose = false
+          panelPose = false
         } else {
-          trayPose = v
+          panelPose = v
           setProp(el, 'translate', v ? '0px 0px' : `${width}px 0px`)
           setProp(el, 'opacity', v ? '1' : '0')
           return
         }
       }
-      trayEnterPending = false
-      if (v === trayPose) return
-      trayPose = v
+      panelEnterPending = false
+      if (v === panelPose) return
+      panelPose = v
       if (v) {
         void tweenTo(el, 'translate', '0px 0px', 600, outQuint)
         void tweenTo(el, 'opacity', '1', 300, outQuint)
+        // 官方是焦点浮层（`OsuFocusedOverlayContainer`）：打开就拿到焦点，Esc 才有处可去。
+        el.focus({ preventScroll: true })
       } else {
+        // 收起时焦点还在面板里（或已因 `inert` 掉到 body）就还给工具栏的通知按钮；焦点已在别处（点了别的控件、设置抽屉接手）不抢。
+        const active = document.activeElement
+        if (active === null || active === document.body || el.contains(active)) {
+          document.querySelector<HTMLElement>('[data-testid="toolbar-notifications"]')?.focus({ preventScroll: true })
+        }
         void tweenTo(el, 'opacity', '0', 300, outQuint)
         void tweenTo(el, 'translate', `${width}px 0px`, 600, outQuint).then((done) => {
-          if (!done || visible) return
-          trayPresent = false
-          // 收着的时候没有退场动画可看：退场中的卡直接撤掉。
-          exiting.clear()
-          detached.clear()
-          flinging.clear()
-          rendered = rendered.filter((entry) => entry.leaving === null)
+          if (!done || panelOpen) return
+          panelPresent = false
         })
       }
     })
@@ -421,6 +433,39 @@
     if (!el) return
     return followToolbarTop(el)
   })
+  $effect(() => {
+    const el = panelEl
+    if (!el) return
+    return followToolbarTop(el)
+  })
+
+  /** 面板开着时 Esc 收起它（官方 `OsuFocusedOverlayContainer.OnPressed` 的 `Back` → `Hide()`，`:109-111`）；事件标记为浮层已消费，屏幕不再把它当返回键（`overlayGate.ts`）。 */
+  function handlePanelKeydown(event: KeyboardEvent): void {
+    if (!panelOpen || event.key !== 'Escape' || event.defaultPrevented) return
+    // 面板上面还压着确认框、下拉、右键菜单、弹层：Esc 先归最上面那一层（它们自己在冒泡阶段收），这里不抢。
+    if (anyBlockingOverlay() || isOverlayOpen('dropdown') || isOverlayOpen('contextMenu') || isOverlayOpen('popover')) return
+    event.preventDefault()
+    markKeyConsumedByOverlay(event)
+    setPanelOpen(false)
+  }
+
+  /**
+   * 点面板外面收起面板（官方 `OsuFocusedOverlayContainer.cs:73-91`：按下与抬起都落在范围之外才 `Hide()`）。「外面」不含工具栏（点「通知」按钮由按钮自己切换，
+   * 不能先被收起、再被点开）、托盘里的卡、挂到 body 下的下拉菜单与确认框。
+   */
+  function isOutsidePanel(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return true
+    if (panelEl?.contains(target)) return false
+    return target.closest('[data-testid="toolbar"], .notification-item, .dd-menu, .cd-overlay') === null
+  }
+  let closeOnPanelUp = false
+  function handleDocumentPointerDown(event: PointerEvent): void {
+    closeOnPanelUp = panelOpen && event.button === 0 && isOutsidePanel(event.target)
+  }
+  function handleDocumentPointerUp(event: PointerEvent): void {
+    if (closeOnPanelUp && panelOpen && event.button === 0 && isOutsidePanel(event.target)) setPanelOpen(false)
+    closeOnPanelUp = false
+  }
 
   /** 「这次手势还欠一次 `contextmenu` 要吞」的一次性标记——与 `Toolbar.svelte` 的 `contextMenuOwed`
    *  （38d / D89）同一机制：非左键按下关掉卡片后，浏览器随后发的 `contextmenu` 落在已被拆掉的卡片
@@ -431,9 +476,15 @@
     const unsub = subscribe((next) => {
       reconcile(next)
     })
-    const unsubVisible = subscribeTrayVisible((next) => {
-      visible = next
+    const unsubPanelOpen = subscribePanelOpen((next) => {
+      panelOpen = next
     })
+    const unsubLive = subscribeLive(() => {
+      panelItems = getPanelItems()
+    })
+    document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+    document.addEventListener('pointerup', handleDocumentPointerUp, true)
+    window.addEventListener('keydown', handlePanelKeydown, true)
     // 捕获阶段挂在 window 上：先于任何冒泡阶段的观察者；组件销毁时一并摘掉。`pointerdown` 那条无条件
     // 清标记——下一次手势的 `pointerdown` 必然先于它自己的 `contextmenu`（Linux 顺序下 `contextmenu`
     // 排在 `pointerup` 之前，标记可能没等到配对的那次），任由标记活过一次手势会误吞下一次。它在捕获
@@ -451,7 +502,11 @@
     window.addEventListener('resize', updateOverflow)
     return () => {
       unsub()
-      unsubVisible()
+      unsubPanelOpen()
+      unsubLive()
+      document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
+      document.removeEventListener('pointerup', handleDocumentPointerUp, true)
+      window.removeEventListener('keydown', handlePanelKeydown, true)
       if (flingFrame !== null) cancelAnimationFrame(flingFrame)
       window.removeEventListener('contextmenu', handleOwedContextMenu, true)
       window.removeEventListener('pointerdown', clearOwedContextMenu, true)
@@ -505,6 +560,75 @@
   }
 </script>
 
+<!-- 一张通知卡（托盘与面板共用；`where` 只决定 `data-testid`）。进度卡三种状态（38h）：`ongoing`（进行中）、`cancelled`（取消态：请求取消被接受后，或以取消态外观结束——零成功的取消、全部失败）、`done`（完成）。
+     非进度卡没有这个属性。左键点得动的只有「不在进行中、也不是取消态」的卡（官方进度卡的 `Activated = () => false`，进行中与取消态点了不关）。 -->
+{#snippet card(item: NotificationItem, leaving: boolean, where: 'tray' | 'panel')}
+  {@const ongoing = isOngoingProgress(item)}
+  {@const cancelled = item.kind === 'progress' && item.cancelled === true}
+  {@const progressState = item.kind !== 'progress' ? undefined : ongoing ? 'ongoing' : cancelled ? 'cancelled' : 'done'}
+  {@const actionable = !ongoing && !cancelled && !leaving}
+  <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
+       附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
+       46a：托盘里的错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
+       #76：面板里是历史，不是刚发生的事：打开面板时一批旧错误卡同时挂上，都是 `alert` 会被读屏一口气全念一遍，所以面板里一律 `group`。
+       `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+  <div
+    class="notification-item"
+    class:is-error={item.kind === 'error'}
+    class:is-progress={item.kind === 'progress'}
+    class:is-info={item.kind === 'info'}
+    class:is-ongoing={ongoing}
+    class:is-cancelled={cancelled}
+    class:is-actionable={actionable}
+    role={item.kind === 'error' && where === 'tray' ? 'alert' : 'group'}
+    aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
+    tabindex={actionable ? 0 : undefined}
+    data-testid={where === 'panel' ? 'panel-notification-item' : leaving ? 'notification-item-leaving' : 'notification-item'}
+    data-kind={item.kind}
+    data-state={progressState}
+    use:trackHover={item.id}
+    onclick={() => activate(item.id)}
+    onpointerdown={(event) => handlePointerDown(event, item.id)}
+    onkeydown={(event) => handleKeydown(event, item.id)}
+  >
+    <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
+         info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
+    <span class="state-cell" data-testid="notification-state" aria-hidden="true">
+      {#if item.kind !== 'progress'}
+        <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
+      {:else if ongoing}
+        <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
+      {:else}
+        <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
+      {/if}
+    </span>
+    <p class="message">{item.message}</p>
+    {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
+      {@const pct = progressPercent(item)}
+      <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+        {#if pct !== null}
+          <div class="progress-fill" style:width="{pct}%"></div>
+        {/if}
+      </div>
+    {/if}
+    <!-- 关闭钮每张卡都有（官方 `Notification.cs:192-197`，进度卡也有）。图标按官方分状态：进度卡进行中与取消态用 times（`ProgressNotification.cs:78`），
+         其余（完成的进度卡、error、info）用 check（`Notification.cs:89`）。点它走 `requestClose`：进行中的进度卡 = 请求取消，其余 = 移出（46f 交接、38h）。 -->
+    <button
+      type="button"
+      class="dismiss"
+      use:hoverClickSounds={{ set: 'default', tag: 'notification-dismiss' }}
+      onclick={(event) => {
+        event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
+        requestClose(item.id)
+      }}
+      data-testid="notification-dismiss"
+      aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
+    <!-- 118：进场的白色加亮层（官方 `initialFlash`：白 0.8、加色混合，`Notification.cs:201-206`），盖在卡片最上面，2000 ms OutQuart 淡掉。不接收输入。 -->
+    <span class="initial-flash" aria-hidden="true"></span>
+  </div>
+{/snippet}
+
 <!-- 46a：live region **常驻挂载**，内容后到（WCAG 4.1.3 Status Messages；46 号票审计 P2「`aria-live` 区域是条件挂载的」）。
      原来 `aria-live="polite"` 就写在 `{#if visible}` 里面那个托盘容器上：用户在工具栏收起、再展开托盘时，区域与卡片同时新建，多数读屏不会播报
      「区域创建时已有的内容」。现在 live region 是外面这一层，只要本组件挂着它就在；`visible` 只控制里面的托盘（卡片）出不出现。
@@ -512,87 +636,61 @@
      这一层必须是 `position: fixed`（见样式）：`#app` 是 `display: grid`，一个在流内的零高度 div 会成为额外的隐式网格行，把主屏内容挤偏。
      游玩判定中 `App.svelte` 卸载本组件；官方的 `FlushAllToasts()`（关闸即收走正在显示的 toast）由 `notifications.ts` 的 `setNotificationsProcessing(false)` 做（38h，D251），不靠这里的卸载，所以重新挂载时不会冒出进判定之前显示过的卡。 -->
 <div class="notification-live" aria-live="polite" data-testid="notification-live-region">
-{#if trayPresent}
-  <div class="notification-tray" class:is-overflowing={overflowing} data-testid="notification-tray" data-open={visible} inert={!visible} bind:this={trayEl}>
+  <div class="notification-tray" class:is-overflowing={overflowing} data-testid="notification-tray" bind:this={trayEl}>
     <div class="toast-flow" bind:this={flowEl}>
     {#each rendered as entry (entry.id)}
-      {@const item = entry.item}
       {@const leaving = entry.leaving !== null}
-      {@const ongoing = isOngoingProgress(item)}
-      {@const cancelled = item.kind === 'progress' && item.cancelled === true}
-      <!-- 进度卡三种状态（38h）：`ongoing`（进行中）、`cancelled`（取消态：请求取消被接受后，或以取消态外观结束——零成功的取消、全部失败）、`done`（完成）。
-           非进度卡没有这个属性。左键点得动的只有「不在进行中、也不是取消态」的卡（官方进度卡的 `Activated = () => false`，进行中与取消态点了不关）。 -->
-      {@const progressState = item.kind !== 'progress' ? undefined : ongoing ? 'ongoing' : cancelled ? 'cancelled' : 'done'}
-      {@const actionable = !ongoing && !cancelled && !leaving}
       <!-- 118：三层（见 script 头注释）：slot = `Notification`，drag = `DragContainer`，item = `MainContent`。退场中的卡 `inert`、不进读屏。 -->
       <div class="notification-slot" data-leaving={entry.leaving ?? undefined} inert={leaving} aria-hidden={leaving ? 'true' : undefined} use:registerSlot={entry.id}>
         <div class="notification-drag">
-          <!-- 卡片整体可点（官方 `Notification.OnClick`）：`role="group"` 是它作为「通知」的语义，点击与键盘是
-               附加的快捷关闭；进行中与取消态的进度卡左键点不关，所以不可聚焦、不是 `is-actionable`。
-               46a：错误卡改用 `role="alert"`（隐含 assertive + atomic）——「导入失败」这类消息要立刻、完整地念出来，不能排在 polite 队尾（WCAG 4.1.3）。
-               `aria-label` 保留；点击/键盘行为不变。取消态的卡 `aria-label` 写明已取消：它的文字原样不改（官方取消不改文案），读屏用户只能从这里知道。 -->
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-          <div
-            class="notification-item"
-            class:is-error={item.kind === 'error'}
-            class:is-progress={item.kind === 'progress'}
-            class:is-info={item.kind === 'info'}
-            class:is-ongoing={ongoing}
-            class:is-cancelled={cancelled}
-            class:is-actionable={actionable}
-            role={item.kind === 'error' ? 'alert' : 'group'}
-            aria-label={t(item.kind === 'error' ? ShellStrings.notificationError : item.kind === 'progress' ? (cancelled ? ShellStrings.notificationProgressCancelled : ShellStrings.notificationProgress) : ShellStrings.notificationInfo)}
-            tabindex={actionable ? 0 : undefined}
-            data-testid={leaving ? 'notification-item-leaving' : 'notification-item'}
-            data-kind={item.kind}
-            data-state={progressState}
-            use:trackHover={item.id}
-            onclick={() => activate(item.id)}
-            onpointerdown={(event) => handlePointerDown(event, item.id)}
-            onkeydown={(event) => handleKeydown(event, item.id)}
-          >
-            <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
-                 info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
-            <span class="state-cell" data-testid="notification-state" aria-hidden="true">
-              {#if item.kind !== 'progress'}
-                <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
-              {:else if ongoing}
-                <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
-              {:else}
-                <span class="state-icon"><Icon name={cancelled ? 'ban' : 'check'} /></span>
-              {/if}
-            </span>
-            <p class="message">{item.message}</p>
-            {#if item.kind === 'progress' && item.progress && (!item.done || cancelled)}
-              {@const pct = progressPercent(item)}
-              <div class="progress-track" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
-                {#if pct !== null}
-                  <div class="progress-fill" style:width="{pct}%"></div>
-                {/if}
-              </div>
-            {/if}
-            <!-- 关闭钮每张卡都有（官方 `Notification.cs:192-197`，进度卡也有）。图标按官方分状态：进度卡进行中与取消态用 times（`ProgressNotification.cs:78`），
-                 其余（完成的进度卡、error、info）用 check（`Notification.cs:89`）。点它走 `requestClose`：进行中的进度卡 = 请求取消，其余 = 移出（46f 交接、38h）。 -->
-            <button
-              type="button"
-              class="dismiss"
-              use:hoverClickSounds={{ set: 'default', tag: 'notification-dismiss' }}
-              onclick={(event) => {
-                event.stopPropagation() // 这一下点击归按钮，不再冒泡成卡片自己的 `activate`
-                requestClose(item.id)
-              }}
-              data-testid="notification-dismiss"
-              aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
-            <!-- 118：进场的白色加亮层（官方 `initialFlash`：白 0.8、加色混合，`Notification.cs:201-206`），盖在卡片最上面，2000 ms OutQuart 淡掉。不接收输入。 -->
-            <span class="initial-flash" aria-hidden="true"></span>
-          </div>
+          {@render card(entry.item, leaving, 'tray')}
         </div>
       </div>
     {/each}
     </div>
   </div>
-{/if}
 </div>
+
+<!-- #76：通知面板（官方 `NotificationOverlay`）。不放进上面的 live region：里面是历史，不是「刚发生的事」，读屏不该把它每次变动都念一遍。 -->
+{#if panelPresent}
+  <div
+    class="notification-panel"
+    data-testid="notification-panel"
+    data-open={panelOpen}
+    role="dialog"
+    aria-label={t(ShellStrings.notificationPanelTitle)}
+    tabindex="-1"
+    inert={!panelOpen}
+    bind:this={panelEl}
+  >
+    {#each SECTIONS as section (section.id)}
+      {@const sectionItems = itemsOf(section.id)}
+      <section class="panel-section" data-testid="notification-section-{section.id}" aria-labelledby="notification-section-title-{section.id}">
+        <div class="panel-section-header">
+          <!-- 官方：标题与数字同一行，数字黄色（`NotificationSection.cs:85-107`）；「全部清除」靠右（`:78-84`）。标题与按钮文字官方都转大写（`ToUpper()`），这里用 CSS。 -->
+          <h2 class="panel-section-title" id="notification-section-title-{section.id}">
+            <span>{t(section.title)}</span>
+            <span class="panel-section-count" data-testid="notification-section-count-{section.id}">{sectionItems.length}</span>
+          </h2>
+          <button
+            type="button"
+            class="panel-clear-all"
+            use:hoverClickSounds={{ set: 'default', tag: 'notification-clear-all' }}
+            onclick={() => clearSection(section.id)}
+            data-testid="notification-clear-all-{section.id}">{t(ShellStrings.notificationClearAll)}</button
+          >
+        </div>
+        <div class="panel-flow">
+          {#each sectionItems as item (item.id)}
+            <div class="notification-drag">
+              {@render card(item, false, 'panel')}
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/each}
+  </div>
+{/if}
 
 <style>
   /* 46a：常驻的 live region 外壳。零尺寸、固定定位——不占版面、不进 `#app` 的网格流；`z-index` 必须与托盘原来的 60 相同：
@@ -817,5 +915,75 @@
     mix-blend-mode: plus-lighter;
     opacity: 0;
     pointer-events: none;
+  }
+
+  /* #76：通知面板（官方 `NotificationOverlay`，`NotificationOverlay.cs:38-127`）。宽 320、整块贴视口右边缘、顶边跟着工具栏（同托盘，`followToolbarTop`）、一路到底；
+   * 底色 `Background4`（`:103`，本仓令牌 `--ov-background4`），边缘一圈半径 10 的阴影（`:91-97`）。位移与透明度由脚本写（`PopIn` / `PopOut`），这里是静止值。
+   * 面板自己的滚动：官方是一个 `OsuScrollContainer`（`:105-110`）。 */
+  .notification-panel {
+    position: fixed;
+    top: var(--toolbar-height, 2.5rem);
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    box-sizing: border-box;
+    width: calc(var(--s1) * 320);
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--ov-background4);
+    color: var(--text-primary);
+    box-shadow: 0 0 calc(var(--s1) * 10) rgb(0 0 0 / 0.4);
+  }
+
+  /* 面板是脚本里拿焦点的容器（Esc 的落点），不是一个控件：不画焦点环。 */
+  .notification-panel:focus {
+    outline: none;
+  }
+
+  /* 官方分区内边距：上 10、下 5、左右各 20（`NotificationSection.cs:62-68`）。 */
+  .panel-section {
+    padding: calc(var(--s1) * 10) calc(var(--s1) * 20) calc(var(--s1) * 5);
+  }
+
+  .panel-section-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: calc(var(--s1) * 5);
+  }
+
+  /* 标题与数字同一行，间距 5，粗体、转大写；数字取黄（官方 `colours.Yellow`，`NotificationSection.cs:85-107`）。 */
+  .panel-section-title {
+    display: flex;
+    gap: calc(var(--s1) * 5);
+    margin: 0;
+    font-size: calc(var(--s1) * 16);
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .panel-section-count {
+    color: var(--warning);
+  }
+
+  /* 「全部清除」：官方是一个只有文字的可点容器（`ClearAllButton`，`:146-165`），靠右、转大写。 */
+  .panel-clear-all {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: calc(var(--s1) * 16);
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .panel-clear-all:hover {
+    color: var(--text-primary);
+  }
+
+  .panel-flow {
+    display: flex;
+    flex-direction: column;
   }
 </style>

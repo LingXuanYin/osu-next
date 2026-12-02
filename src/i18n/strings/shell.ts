@@ -54,6 +54,12 @@ export const ShellStrings = {
   notificationImporting: msg('shell.notifications.importing', 'Importing'),
   notificationCancelImport: msg('shell.notifications.cancel_import', 'Cancel import'),
   notificationDismiss: msg('shell.notifications.dismiss', 'Dismiss notification'),
+  // 通知面板（#76；官方 `NotificationOverlay`）。「Running Tasks」「Clear All」取自官方 `NotificationsStrings.RunningTasks` / `ClearAll`；
+  // 「Notifications」官方在 Web 资源里（`AccountsStrings.NotificationsTitle`，不在 `osu.Game/Localisation/*.cs`），这里自写。
+  notificationPanelTitle: msg('shell.notifications.panel_title', 'Notifications'),
+  notificationSectionNotifications: msg('shell.notifications.section_notifications', 'Notifications'),
+  notificationSectionRunning: msg('shell.notifications.section_running', 'Running Tasks'),
+  notificationClearAll: msg('shell.notifications.clear_all', 'Clear All'),
 
   // ---- 音量浮层（`VolumeOverlay.svelte`；官方 `AudioSettingsStrings.VolumeHeader` / `EffectVolume` / `MasterVolume` / `MusicVolume`、`GlobalActionKeyBindingStrings.ToggleMute`）----
   volumeTitle: msg('shell.volume.title', 'Volume'),

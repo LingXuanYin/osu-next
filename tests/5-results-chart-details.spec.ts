@@ -626,3 +626,51 @@ test('osu（手动局）：脱靶区有计数的格子画 ×，× 在对应格�
   }
   expect(errors).toEqual([])
 })
+
+// 75：结算页上纯滚轮不调音量，Alt+滚轮调。官方 `ResultsScreen.OnScroll`（`ResultsScreen.cs:524-531`，pinned-b11b274d）非 Alt 一律收下（「照 stable，只有 Alt+滚轮调音量」）；
+// 统计面板展开时成绩面板列表不收输入（`ResultsScreen.cs:462`），滚轮由统计面板里的滚动容器收（pinned 的 `StatisticsPanel.cs:145`；latest-20261126 里由 `VerticalScrollContainer` 收，`:528`）。
+// 此前本仓只在「指针下有真的溢出的滚动容器」时才让开，统计面板展开后 `.results-scroll` 没有溢出（scrollHeight = clientHeight），滚轮落到音量上（实测 1280×720）。
+// 拔线：`decideWheelVolume` 的结算页分支改回「都调」→ 第一处断言红（浮层出现）。
+test('osu（自动打）：结算页统计图（热力图）与成绩面板上的纯滚轮不调音量，Alt+滚轮调', async ({ page }) => {
+  test.setTimeout(300_000)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await autoplayToResults(page, 'osu', 5002)
+  await openStatistics(page)
+  const scroll = await page.getByTestId('results-scroll').evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+  expect(scroll.scrollHeight, '统计展开后结算页的滚动区没有溢出（issue 的情形）').toBeLessThanOrEqual(scroll.clientHeight)
+  const overlay = page.getByTestId('volume-overlay')
+  await expect(overlay).toHaveAttribute('data-visible', 'false')
+  const centreOf = async (testId: string): Promise<{ x: number; y: number }> => {
+    const box = await page.getByTestId(testId).boundingBox()
+    if (!box) throw new Error(`${testId} 不可见`)
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+
+  // 音量总线的读数（`__owAudioBusVolumes`，读 `audioManager.volumes`；与 `38f-global-actions.spec.ts` 同一个钩子）。浮层「隐藏时第一格只出浮层、第二格起才改音量」，所以每处滚两格，
+  // 浮层没出现、各条总线的值都没变才算数。
+  const readBuses = (): Promise<unknown> => page.evaluate(() => (window as unknown as { __owAudioBusVolumes: () => unknown }).__owAudioBusVolumes())
+  const busesBefore = JSON.stringify(await readBuses())
+
+  // 展开的统计面板（热力图正中）与成绩面板：纯滚轮，浮层不出现、音量不变（等过浮层的 100 ms 淡入再读）。
+  for (const testId of ['results-heatmap', 'results-card']) {
+    const at = await centreOf(testId)
+    await page.mouse.move(at.x, at.y)
+    for (const notch of [1, 2]) {
+      await page.mouse.wheel(0, 100)
+      await page.waitForTimeout(400)
+      // 读一次，不用会重试的断言：浮层出现后约 1 s 自己收起，重试会等到它收起而放过这一格。
+      expect(await overlay.getAttribute('data-visible'), `${testId} 上第 ${notch} 格纯滚轮：浮层`).toBe('false')
+      expect(JSON.stringify(await readBuses()), `${testId} 上第 ${notch} 格纯滚轮：音量`).toBe(busesBefore)
+    }
+  }
+
+  // Alt+滚轮放行给音量（官方 `ResultsScreen.OnScroll` 在 Alt 时 `base.OnScroll`；latest 的全局 Alt+滚轮，`OsuGame.cs:1165`）。
+  const at = await centreOf('results-heatmap')
+  await page.mouse.move(at.x, at.y)
+  await page.keyboard.down('Alt')
+  await page.mouse.wheel(0, 100)
+  await page.keyboard.up('Alt')
+  await expect(overlay, 'Alt+滚轮').toHaveAttribute('data-visible', 'true')
+  expect(errors).toEqual([])
+})

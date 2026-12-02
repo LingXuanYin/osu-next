@@ -36,6 +36,10 @@ export default {
   'shell.notifications.importing': '正在导入',
   'shell.notifications.cancel_import': '取消导入',
   'shell.notifications.dismiss': '关闭通知',
+  'shell.notifications.panel_title': '通知',
+  'shell.notifications.section_notifications': '通知',
+  'shell.notifications.section_running': '运行中的任务',
+  'shell.notifications.clear_all': '全部清除',
 
   'shell.volume.title': '音量',
   'shell.volume.effect': '音效',
