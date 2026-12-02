@@ -31,12 +31,8 @@ import {
   accuracyFillTarget,
   accuracyTimelineAt,
   badgeStates,
-  circleScaleAt,
-  failedSAt,
-  gradeRevealFraction,
-  gradeSegments,
   inverseEasing,
-  rankTextAt,
+  isFailedSDueToMisses,
   scoreOpacityAt,
   statOpacityAt,
 } from './resultsAccuracyTimeline.ts'
@@ -118,39 +114,6 @@ test('inverseEasing 反解 OutPow10（AccuracyCircle.cs:409-426）', () => {
   assert.equal(inverseEasing(35, Number.NaN), 0)
 })
 
-test('分级段：六段、两侧各半个缝、SS 段宽 1%（GradedCircles.cs:38-61、GradedCircle 构造 :78-79）', () => {
-  const segs = gradeSegments(OSU)
-  assert.deepEqual(
-    segs.map((s) => s.rank),
-    [ScoreRank.D, ScoreRank.C, ScoreRank.B, ScoreRank.A, ScoreRank.S, ScoreRank.X],
-  )
-  assert.ok(Math.abs(segs[0]!.start - HALF_GRADE) < 1e-12)
-  assert.ok(Math.abs(segs[5]!.end - (1 - HALF_GRADE)) < 1e-12)
-  const ss = segs[5]!
-  assert.ok(Math.abs(ss.start - (1 - VIRTUAL_SS_PERCENTAGE + HALF_GRADE)) < 1e-12)
-  // 展开进度：全局 1 时每段都展开到自己的终点；0 时都是 0。
-  for (const s of segs) {
-    assert.equal(gradeRevealFraction(s, 0), 0)
-    assert.ok(Math.abs(gradeRevealFraction(s, 1) - (s.end - s.start)) < 1e-12)
-  }
-})
-
-test('catch 局的分级段：边界取 catch 的截断，每段两侧各半个缝（GradedCircles.cs:38-61）', () => {
-  const segs = gradeSegments(CATCH)
-  const byRank = new Map(segs.map((s) => [s.rank, s]))
-  const d = byRank.get(ScoreRank.D)!
-  const a = byRank.get(ScoreRank.A)!
-  const s = byRank.get(ScoreRank.S)!
-  const x = byRank.get(ScoreRank.X)!
-  assert.ok(Math.abs(d.start - HALF_GRADE) < 1e-12)
-  assert.ok(Math.abs(d.end - (CATCH.c - HALF_GRADE)) < 1e-12)
-  assert.ok(Math.abs(a.start - (CATCH.a + HALF_GRADE)) < 1e-12)
-  assert.ok(Math.abs(a.end - (CATCH.s - HALF_GRADE)) < 1e-12)
-  assert.ok(Math.abs(s.start - (CATCH.s + HALF_GRADE)) < 1e-12)
-  assert.ok(Math.abs(s.end - (1 - VIRTUAL_SS_PERCENTAGE - HALF_GRADE)) < 1e-12)
-  assert.ok(Math.abs(x.end - (1 - HALF_GRADE)) < 1e-12)
-})
-
 test('徽章位置参数（AccuracyCircle.cs:184-190）：D 位于 lerp(0, 0.7, 0.5)，X 位于 1', () => {
   const badges = accuracyBadges(false, OSU)
   assert.equal(badges.length, 6)
@@ -207,77 +170,13 @@ test('catch 局的 A 徽章出现时刻：按 catch 的截断 0.94 与 catch 的
   assert.ok(Math.abs(got.appearAt - baseAt) > 1, '两种截断的出现时刻应当不同')
 })
 
-test('圈的缩放：0 → 1，200 ms，OutQuint（AccuracyCircle.cs:216）', () => {
-  assert.equal(circleScaleAt(0), 0)
-  assert.equal(circleScaleAt(200), 1)
-  assert.equal(circleScaleAt(10_000), 1)
-})
-
-test('评级字母：A 及以上立即显示（无淡入），S 及以上从 1.05 缩回 1（RankText.cs:121-124）', () => {
-  const at = TEXT_APPEAR_AT
-  const a = rankTextAt(ScoreRank.A, at)
-  assert.equal(a.alpha, 1)
-  assert.equal(a.scale, 1)
-  assert.equal(a.flashAlpha, 1)
-  assert.equal(rankTextAt(ScoreRank.A, at - 1).alpha, 0)
-  assert.equal(rankTextAt(ScoreRank.S, at).scale, 1.05)
-  assert.equal(rankTextAt(ScoreRank.S, at + 3000).scale, 1)
-  // A：闪光层 1200 ms OutQuint 淡出（RankText.cs:133）。
-  assert.equal(rankTextAt(ScoreRank.A, at + 1200).flashAlpha, 0)
-})
-
-test('评级字母：X 及以上闪光层 3000 ms 线性淡出，白色光晕 800 ms（RankText.cs:126-129）', () => {
-  const x = rankTextAt(ScoreRank.X, TEXT_APPEAR_AT + 1500)
-  assert.ok(Math.abs(x.flashAlpha - 0.5) < 1e-12)
-  assert.equal(rankTextAt(ScoreRank.X, TEXT_APPEAR_AT).superFlashAlpha, 1)
-  assert.equal(rankTextAt(ScoreRank.X, TEXT_APPEAR_AT + 800).superFlashAlpha, 0)
-  // XH 同 X。
-  assert.ok(Math.abs(rankTextAt(ScoreRank.XH, TEXT_APPEAR_AT + 1500).flashAlpha - 0.5) < 1e-12)
-})
-
-test('评级字母：A 以下从上方 20 落下、200 ms 淡入；D 及以下 700 ms 后歪 5°、下移 3（RankText.cs:104-117）', () => {
-  const at = TEXT_APPEAR_AT
-  const d0 = rankTextAt(ScoreRank.D, at)
-  assert.equal(d0.offsetY, -20)
-  assert.equal(d0.alpha, 0)
-  const d200 = rankTextAt(ScoreRank.D, at + 200)
-  assert.equal(d200.alpha, 1)
-  assert.ok(Math.abs(d200.offsetY) < 1e-9)
-  assert.equal(d200.rotation, 0)
-  // D 在 700 ms 后歪：850 ms 处完成（150 ms In）。
-  assert.equal(rankTextAt(ScoreRank.D, at + RANK_TEXT_TILT_DELAY).rotation, 0)
-  const d850 = rankTextAt(ScoreRank.D, at + RANK_TEXT_TILT_DELAY + 150)
-  assert.equal(d850.rotation, 5)
-  assert.ok(Math.abs(d850.offsetY - 3) < 1e-9)
-  // C 不歪。
-  const c = rankTextAt(ScoreRank.C, at + RANK_TEXT_TILT_DELAY + 150)
-  assert.equal(c.rotation, 0)
-  assert.ok(Math.abs(c.offsetY) < 1e-9)
-})
-
-test('失败的 S 层：1750 ms 淡入，1950 ms 起变红、旋转、下落、淡出（AccuracyCircle.cs:337-357）', () => {
-  const s = (t: number) => accuracyTimelineAt({ rank: ScoreRank.A, accuracy: 0.96, silver: false, cutoffs: OSU }, t).failedS!
-  assert.equal(s(1700).alpha, 0)
-  assert.ok(Math.abs(s(1850).alpha - 0.5) < 1e-12) // (1850 - 1750) / 200
-  assert.equal(s(1950).alpha, 1)
-  assert.equal(s(2750).alpha, 0)
-  assert.equal(s(1950).red, 0)
-  assert.equal(s(2750).red, 1)
-  assert.equal(s(2950).rotation, 10)
-  assert.equal(s(2950).offsetY, 100)
-  // 圈在 1950 ms 起拉回到 S 线下方，70 ms 内完成（AccuracyCircle.cs:353-354）。
-  const pulled = accuracyTimelineAt({ rank: ScoreRank.A, accuracy: 0.96, silver: false, cutoffs: OSU }, 2020).fill
-  assert.ok(Math.abs(pulled - (0.95 - HALF_GRADE - 0.001)) < 1e-12)
-  // 不是「准确率够 S 却只拿到 A」的局，没有这一层。
-  assert.equal(accuracyTimelineAt({ rank: ScoreRank.A, accuracy: 0.8, silver: false, cutoffs: OSU }, 2000).failedS, null)
-  assert.equal(accuracyTimelineAt({ rank: ScoreRank.S, accuracy: 0.96, silver: false, cutoffs: OSU }, 2000).failedS, null)
-})
-
-test('失败的 S 的阈值按局的模式：catch 的 0.96 没到 S 线（0.98），不出这一层；0.985 才出', () => {
-  const at = (acc: number) =>
-    accuracyTimelineAt({ rank: ScoreRank.A, accuracy: acc, silver: false, cutoffs: CATCH }, 2000).failedS
-  assert.equal(at(0.96), null)
-  assert.notEqual(at(CATCH.s + 0.005), null)
+test('够 S 只因 miss 得 A（`isFailedSDueToMisses`）：只认 A；阈值按模式的 S 线（catch 0.98）', () => {
+  assert.equal(isFailedSDueToMisses(ScoreRank.A, 0.96, OSU), true)
+  assert.equal(isFailedSDueToMisses(ScoreRank.A, 0.94, OSU), false)
+  assert.equal(isFailedSDueToMisses(ScoreRank.S, 0.99, OSU), false)
+  assert.equal(isFailedSDueToMisses(ScoreRank.F, 0.99, OSU), false)
+  assert.equal(isFailedSDueToMisses(ScoreRank.A, 0.96, CATCH), false)
+  assert.equal(isFailedSDueToMisses(ScoreRank.A, 0.985, CATCH), true)
 })
 
 test('数值淡入（46g 裁定 5）：分数 450 ms 直接显示；统计项从 450 起每隔 200 ms 一项，每项 100 ms', () => {
@@ -305,17 +204,10 @@ test('数值淡入：不播（elapsed = Infinity）时全部是终态', () => {
   assert.equal(scoreOpacityAt(0), 0)
 })
 
-test('不播时间线（elapsed = Infinity）= 终态：D 以下歪斜保留，徽章全显示（ExpandedPanelMiddleContent.cs:262-263）', () => {
+test('不播时间线（elapsed = Infinity）= 终态：分级环展开完、环填到目标值（ExpandedPanelMiddleContent.cs:262-263）', () => {
   const done = accuracyTimelineAt({ rank: ScoreRank.D, accuracy: 0.5, silver: false, cutoffs: OSU }, Number.POSITIVE_INFINITY)
-  assert.equal(done.circleScale, 1)
   assert.equal(done.gradeProgress, 1)
-  assert.equal(done.rankText.alpha, 1)
-  assert.equal(done.rankText.rotation, 5)
-  assert.equal(done.rankText.offsetY, 3)
-  const shown = done.badges.filter((b) => b.alpha > 0).map((b) => b.rank)
-  assert.deepEqual(shown, [ScoreRank.D])
-  assert.equal(done.badges[0]!.overlayAlpha, 0)
-  assert.equal(done.failedS, null)
+  assert.equal(done.fill, accuracyFillTarget(0.5, ScoreRank.D, OSU))
 })
 
 test('TIMELINE_END 之后与终态完全一致（所有变换已结束）', () => {
@@ -325,6 +217,6 @@ test('TIMELINE_END 之后与终态完全一致（所有变换已结束）', () =
 
 test('F 不出徽章；分级圈照常展开（AccuracyCircle.cs:292）', () => {
   const f = accuracyTimelineAt({ rank: ScoreRank.F, accuracy: 0.2, silver: false, cutoffs: OSU }, 10_000)
-  assert.ok(f.badges.every((b) => b.alpha === 0))
+  assert.ok(badgeStates(ScoreRank.F, 0.2, false, 10_000, OSU).every((b) => b.alpha === 0))
   assert.equal(f.gradeProgress, 1)
 })

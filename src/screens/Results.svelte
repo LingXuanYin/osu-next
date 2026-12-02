@@ -23,8 +23,9 @@
   // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
   // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
   // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
-  // 本页的逐帧循环有两个，都是原有的、本票没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、直方图读它），和 `AccuracyCircle` 里画圈与触发声音的那一个；
-  // 两者起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
+  // 本页的逐帧循环有四个，#17 PR-2 没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场、直方图读它）、背景过渡的 `stepBackground`、
+  // `AccuracyCircle` 里画环与触发声音的那一个，和 `attachBeatSync` 写节拍的那一个（`shell/beatSync.ts`）。
+  // `$clock` 与 `AccuracyCircle` 的起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
   // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
@@ -44,16 +45,16 @@
   import { htmlLangOf } from '../i18n/languages.ts'
   import { ResultsStrings } from '../i18n/strings/results.ts'
   import { computeRankDisplay } from './resultsRank.ts'
-import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
-import AccuracyCircle from './results/AccuracyCircle.svelte'
+  import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+  import AccuracyCircle from './results/AccuracyCircle.svelte'
   import StatisticItem from './results/StatisticItem.svelte'
   import RulesetIcon from './RulesetIcon.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
   import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
-  import { starColour } from './songSelectStarColour.ts'
+  import { starColour, starTextBand, starTextCss } from './songSelectStarColour.ts'
   import { cellEntryAt, panelEntryAt, type EntryState } from './results/resultsEntry.ts'
-  import { rankDiscAt, resultsMood } from './results/rankDisc.ts'
+  import { GLOW_REST_ALPHA, rankDiscAt, resultsMood } from './results/rankDisc.ts'
   import {
     BACKGROUND_DIM_ALPHA,
     BACKGROUND_DIM_CLOSE_MS,
@@ -80,7 +81,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     histogramSegments,
     HISTOGRAM_CENTRE_BIN_INDEX,
   } from './resultsHistogram.ts'
-  import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { isFailedSDueToMisses, scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsEntryCues } from './results/resultsSounds.ts'
   import { resultsTrack } from './results/resultsTrack.ts'
   import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
@@ -559,8 +560,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const scoreScale = $derived(7 / Math.max(7, String(scoreTotal).length))
   /** 星级的颜色（官方 `StarRatingDisplay`，副条上的模式图标与星级胶囊同色，`ArgonBeatmapInfoPanel.cs:249-253`）。 */
   const starAccent = $derived(starRating === null ? 'var(--ov-background2)' : starColour(starRating))
+  /** 星级胶囊上的字色、模式图标的颜色：与选歌页、加载屏同一条规则（`songSelectStarColour.ts` 的 `starTextCss` / `starTextBand`；官方 `ForegroundTextColour`，`ArgonBeatmapInfoPanel.cs:251-253`）。 */
+  const starTextColour = $derived(
+    starRating === null
+      ? 'var(--ov-content1)'
+      : (starTextCss(starRating) ?? (starTextBand(starRating) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)')),
+  )
   /** 低分与高分的氛围（本仓补的，`rankDisc.ts` 的 `resultsMood`）：评级色的整屏光随揭晓闪一下；低评级压暗、去饱和。 */
-  const failedS = $derived(state.rank === ScoreRank.A && state.accuracy >= cutoffs.s && !state.hasFailed)
+  const failedS = $derived(isFailedSDueToMisses(state.rank, state.accuracy, cutoffs))
   const mood = $derived(resultsMood(displayRank))
   const moodGlow = $derived(rankDiscAt(displayRank, failedS, statElapsed).glowAlpha)
 
@@ -751,7 +758,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   </div>
   <!-- #17 PR-2：氛围层（本仓补的）：低评级压暗一层；评级色的光从评级盘一侧铺开，揭晓时随盘上的光一起闪（只改 opacity）。 -->
   <div class="rs-shade" aria-hidden="true" style:opacity={mood.shade}></div>
-  <div class="rs-mood" data-testid="results-mood" aria-hidden="true" style:--mood-rank={`var(${rankDisplay.cssVar})`} style:opacity={(mood.wash * moodGlow) / 0.3}></div>
+  <div class="rs-mood" data-testid="results-mood" aria-hidden="true" style:--mood-rank={`var(${rankDisplay.cssVar})`} style:opacity={(mood.wash * moodGlow) / GLOW_REST_ALPHA}></div>
   <!-- 303：统计面板打开时背景压暗（官方 `FadeColour(Gray(0.5)) → Gray(0.4)`，`ResultsScreen.cs:465`；Gray 0.4 = 0.5 再乘 0.8，即黑色遮罩 0.2）。 -->
   <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
@@ -785,9 +792,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
           <div class="wedge-sub">
             <div class="wedge-sub-bg" aria-hidden="true"></div>
             {#if mode !== undefined}
-              <span class="sub-ruleset" style:color={starAccent}><RulesetIcon {mode} /></span>
+              <span class="sub-ruleset" style:background={starAccent} style:color={starTextColour}><RulesetIcon {mode} /></span>
             {/if}
-            <span class="info-stars" data-testid="results-stars" style:background={starAccent}><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
+            <span class="info-stars" data-testid="results-stars" style:background={starAccent} style:color={starTextColour}><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
             <span class="sub-difficulty"><span class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</span>{#if beatmapInfo.creator}<span class="info-creator"> {t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></span>{/if}</span>
           </div>
         </section>
@@ -1164,6 +1171,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .rs-push {
     position: absolute;
     inset: 0;
+    /* 自成一层，推近只走合成。模糊（`BackgroundImageLayer` 的 `.bg-stage` 上的 filter）画进它里面那个 `will-change: transform` 的视差层，
+     * 视差层的光栅不随祖先缩放重做，所以推近不会每帧重算模糊。 */
+    will-change: transform;
     animation: results-push-in 20s cubic-bezier(0.61, 1, 0.88, 1) both;
   }
 
@@ -1186,8 +1196,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .rs-mood {
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse 60% 80% at 100% 50%, color-mix(in srgb, var(--mood-rank) 45%, transparent), transparent 70%);
+    background: radial-gradient(ellipse 60% 80% at 100% 50%, color-mix(in srgb, var(--mood-rank) 60%, transparent), transparent 70%);
     mix-blend-mode: plus-lighter;
+    will-change: opacity;
   }
 
   main {
@@ -1292,11 +1303,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    /* #17 PR-2：左内距 700 = 左列最宽处（总分面板右缘 674）再留一点；V1 是 400（`EXPANDED_WIDTH + SIDE_PADDING × 2`）。 */
-    padding: 0 calc(var(--u) * 20) 0 calc(var(--u) * 700);
+    /* #17 PR-2：左内距让过左列。宽屏（16:9 及更宽，视口 ≥ 1440 单位）是 700：总分面板斜切后顶边右端在 697；V1 是 400（`EXPANDED_WIDTH + SIDE_PADDING × 2`）。
+     * 窄屏按视口缩小（视口宽 − 740），最小 640 = 统计格右缘 620 再留 20（总分面板顶边右端那一小角会压在统计面板左上）。 */
+    padding: 0 calc(var(--u) * 20) 0 clamp(calc(var(--u) * 640), calc(100vw - var(--u) * 740), calc(var(--u) * 700));
     text-align: left;
     visibility: hidden;
     opacity: 0;
+  }
+
+  /* 窄屏（比 3:2 窄）时左内距小于 697，总分面板顶边右端那一角会伸进统计面板：让统计面板盖在左列上面（面板本身透明，左边照样看得见左列；
+   * 点面板任何地方都是收起统计，与点成绩卡同效，见 `onPanelClick`）。 */
+  @media (max-aspect-ratio: 3/2) {
+    .statistics-panel {
+      z-index: 2;
+    }
   }
 
   /* 17q（方案 1.8）：统计面板右上角的「收起」钮（官方没有，本仓补的入口）。绝对定位在面板右上（面板是包含块，右内距 20u 之内、顶边 10u），
@@ -1381,6 +1401,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .wedge {
     position: absolute;
     box-sizing: border-box;
+    /* 入场时逐帧改不透明度与位移：自成一层，只走合成。 */
+    will-change: opacity, transform;
     color: var(--ov-content1);
     text-align: left;
   }
@@ -1461,10 +1483,14 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background: var(--ov-background5);
   }
 
+  /* 模式图标：照官方用星级字色（`:251-252`）；本仓的星级字色是按星级色底算的黑 / 白档（`starTextBand`），所以图标垫一块星级色的小牌，免得黑字落在深色副条上看不见（偏离）。 */
   .sub-ruleset {
     flex: none;
-    width: calc(var(--u) * 22);
-    height: calc(var(--u) * 22);
+    box-sizing: border-box;
+    width: calc(var(--u) * 28);
+    height: calc(var(--u) * 24);
+    padding: calc(var(--u) * 3) calc(var(--u) * 5);
+    border-radius: 999px;
   }
 
   /* 星级胶囊（官方 `StarRatingDisplay`，`Scale 1.2`，`:165-171`）：底色是星级色，字深色。 */
@@ -1477,7 +1503,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     font-size: calc(var(--u) * 15);
     font-weight: var(--font-weight-bold);
     line-height: 1.2;
-    color: rgb(0 0 0 / 0.78);
   }
 
   .info-stars-icon {
@@ -1617,6 +1642,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .mods-cell {
     position: relative;
     z-index: 0;
+    will-change: opacity, transform;
     flex: 1 1 0;
     box-sizing: border-box;
     display: flex;
@@ -1782,8 +1808,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .heatmap {
     /* 323：官方 osu 的热力图是 `AccuracyHeatmap`。10a2：`Height = 150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；
      * 旧钉点 `OsuRuleset.cs:349` 是 250），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：边长 = min(内容宽, 191u)。
-     * 热力图所在容器的宽度至少 258u（视口宽 ≥ 1024u：面板宽 1024 − 400 − 20 = 604，半宽卡 302，再减去 `StatisticItem` 的内距 5×2、内层内距 2×2 与内容内距 15×2；
-     * 最坏情况再减去 16u 的滚动条），所以边长恒为 191u；`max-width` 加 `aspect-ratio: 1` 给出同一个边长。官方没有外框：看得见的边是底盘的白描边内圆。
+     * #17 PR-2 起统计面板左内距 640–700（见 `.statistics-panel`）：16:9 及更宽（视口 ≥ 1440u）时面板宽 ≥ 1440 − 700 − 20 = 720，半宽卡 360，减去 `StatisticItem` 的内距 5×2、
+     * 内层内距 2×2 与内容内距 15×2 还有 316u，边长是 191u；更窄时（4:3 约 1080u：面板 420、半宽卡 210，内容约 166u）按容器宽缩小，`max-width` 加 `aspect-ratio: 1` 给出这个边长。
+     * 官方没有外框：看得见的边是底盘的白描边内圆。
      * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
     position: relative;
     aspect-ratio: 1;

@@ -26,7 +26,7 @@
   import { scoreRankName } from '../resultsRank.ts'
   import type { AccuracyCutoffs } from '../../scoring/scoreProcessor.ts'
   import { svgDataUri } from '../../skin/svg/primitives.ts'
-  import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt } from '../resultsAccuracyTimeline.ts'
+  import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, isFailedSDueToMisses } from '../resultsAccuracyTimeline.ts'
   import { resultsNow } from './resultsClock.ts'
   import { cuesDue, nextScoreTick, resultsSoundCues } from './resultsSounds.ts'
   import { gradedRingSegments, rankDiscAt, ringSegmentRevealEnd } from './rankDisc.ts'
@@ -110,7 +110,7 @@
   const timeline = $derived(accuracyTimelineAt({ rank, accuracy, silver, cutoffs }, elapsed))
   const segments = $derived(gradedRingSegments(cutoffs))
   /** 够 S、只因 miss 拿到 A（官方 `isFailedSDueToMisses`，`ArgonScoreRankDisplay.cs:181`）。 */
-  const failedS = $derived(rank === ScoreRank.A && accuracy >= cutoffs.s)
+  const failedS = $derived(isFailedSDueToMisses(rank, accuracy, cutoffs))
   const disc = $derived(rankDiscAt(rank, failedS, elapsed))
   const entry = $derived(panelEntryAt(0, elapsed))
 
@@ -139,8 +139,8 @@
 
   // ---- 读一次颜色（画布与 data URI 不认 `var()`）----
   const RANK_VARS = ['--rank-x', '--rank-s', '--rank-a', '--rank-b', '--rank-c', '--rank-d']
-  /** 红闪用的字形（官方 `Colour4.Red`，本仓取危险色族里的一档 hsl，不是精确红）。 */
-  const RED = 'hsl(0 85% 58%)'
+  /** 红闪的颜色（官方 `Colour4.Red`，`ArgonScoreRankDisplay.cs:343`）：本仓的危险色令牌。 */
+  const RED_VAR = '--danger'
 
   let discEl = $state<HTMLElement | undefined>()
   let colours = $state.raw<Readonly<Record<string, string>> | null>(null)
@@ -149,15 +149,15 @@
     if (!el) return
     const cs = getComputedStyle(el)
     const read = (name: string): string => cs.getPropertyValue(name).trim() || 'rgb(128, 128, 128)'
-    colours = Object.fromEntries([...RANK_VARS, cssVar].map((v) => [v, read(v)]))
+    colours = Object.fromEntries([...RANK_VARS, RED_VAR, cssVar].map((v) => [v, read(v)]))
   })
 
   function glyphUri(colour: string): string {
     const g = rankGlyphSvg(rank, glyphPalette(colour))
     return svgDataUri(g.width, g.height, g.body)
   }
-  const glyphSrc = $derived(colours ? glyphUri(colours[cssVar] ?? RED) : null)
-  const redGlyphSrc = $derived(colours && failedS ? glyphUri(RED) : null)
+  const glyphSrc = $derived(colours ? glyphUri(colours[cssVar] ?? 'rgb(128, 128, 128)') : null)
+  const redGlyphSrc = $derived(colours && failedS ? glyphUri(colours[RED_VAR] ?? 'rgb(128, 128, 128)') : null)
 
   // ---- 画环 ----
   function drawRing(el: HTMLCanvasElement, px: number, palette: Readonly<Record<string, string>>, fill: number, trackProgress: number): void {
@@ -290,6 +290,8 @@
     height: var(--disc);
     overflow: hidden;
     pointer-events: none;
+    /* 入场时逐帧改不透明度与位移（`panelEntryAt`）：自成一层，只走合成。 */
+    will-change: opacity, transform;
   }
 
   /* 底板：两倍宽、圆角取短边一半，右半被框裁掉（`:82-96`）。阴影同官方 `CreateShadowEdgeEffect`（半径 4、黑 0.2）。 */
@@ -334,6 +336,7 @@
 
   .glyph-additive {
     mix-blend-mode: plus-lighter;
+    will-change: opacity, transform;
   }
 
   /* 右半边的评级色光（`:129-136`）：横向渐变 透明 → 评级色，加色混合；峰值不透明度由脚本给（0.3 静止，揭晓时 0.7）。 */
@@ -345,10 +348,11 @@
     height: 100%;
     background: linear-gradient(to right, transparent, var(--disc-rank));
     mix-blend-mode: plus-lighter;
+    will-change: opacity;
   }
 
   .disc-glow-red {
-    background: linear-gradient(to right, transparent, hsl(0 85% 58%));
+    background: linear-gradient(to right, transparent, var(--danger));
   }
 
   /* 节拍呼吸：评级后面一层预先画好的径向光，只改 opacity（不再逐帧改 `filter: blur`）。`--beat-pulse` 由 `attachBeatSync` 逐帧写在这一层上。 */

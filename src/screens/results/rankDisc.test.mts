@@ -107,4 +107,6 @@ test('氛围：评级越高光越亮、压暗越轻；C 及以下明显压暗（
   }
   assert.ok(resultsMood(ScoreRank.C).shade >= 0.2)
   assert.equal(resultsMood(ScoreRank.X).shade, 0)
+  // 揭晓时整屏光的峰值（wash × 0.7 / 0.3）不超过 1。
+  for (const rank of order) assert.ok((resultsMood(rank).wash * GLOW_FLASH_ALPHA) / GLOW_REST_ALPHA <= 1, `评级 ${rank} 的闪光峰值超过 1`)
 })

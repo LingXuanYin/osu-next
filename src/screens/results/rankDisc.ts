@@ -107,12 +107,13 @@ export interface ResultsMood {
 /**
  * 低分与高分的氛围（本仓补的，官方没有；#17 PR-2）：评级越高，评级色的光越亮、背景越不压；C 及以下背景再压暗一层。
  * 只给两个不透明度，层本身是静态的渐变，组件只改 `opacity`。
+ * 整屏光的不透明度 = `wash × glowAlpha / GLOW_REST_ALPHA`，揭晓时 `glowAlpha` 到 `GLOW_FLASH_ALPHA`，所以 `wash` 不超过 0.3 / 0.7，峰值不超过 1（超过会被截断）。
  */
 export function resultsMood(rank: ScoreRank): ResultsMood {
-  if (rank >= ScoreRank.X) return { wash: 0.5, shade: 0 }
-  if (rank >= ScoreRank.S) return { wash: 0.45, shade: 0 }
-  if (rank === ScoreRank.A) return { wash: 0.36, shade: 0.04 }
-  if (rank === ScoreRank.B) return { wash: 0.3, shade: 0.1 }
+  if (rank >= ScoreRank.X) return { wash: 0.42, shade: 0 }
+  if (rank >= ScoreRank.S) return { wash: 0.38, shade: 0 }
+  if (rank === ScoreRank.A) return { wash: 0.32, shade: 0.04 }
+  if (rank === ScoreRank.B) return { wash: 0.27, shade: 0.1 }
   if (rank === ScoreRank.C) return { wash: 0.2, shade: 0.35 }
   if (rank === ScoreRank.D) return { wash: 0.15, shade: 0.5 }
   return { wash: 0.1, shade: 0.6 }

@@ -167,6 +167,8 @@
     padding: calc(var(--u) * 5) calc(var(--u) * 7) calc(var(--u) * 5) calc(var(--u) * 12);
     text-align: left;
     color: var(--ov-content1);
+    /* 逐格入场时逐帧改不透明度与位移：自成一层，只走合成。 */
+    will-change: opacity, transform;
   }
 
   /* 斜切的底（`:346-358`）：只斜背景层，从底边起斜（顶边向右 0.2 × 高），圆角 7，Background5，阴影同官方 `CreateShadowEdgeEffect`（半径 4、黑 0.2）。 */

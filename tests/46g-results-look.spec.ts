@@ -41,7 +41,7 @@ import { BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS } from '../src/scoring/sc
 import { computeRankDisplay } from '../src/screens/resultsRank.ts'
 import { formatAccuracy } from '../src/scoring/formatUtils.ts'
 import { accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from '../src/screens/results/resultsRolling.ts'
-import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
+import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, isFailedSDueToMisses, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
 import { gradedRingSegments, rankDiscAt } from '../src/screens/results/rankDisc.ts'
 import { panelEntryAt } from '../src/screens/results/resultsEntry.ts'
 
@@ -416,7 +416,7 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
   const entry = panelEntryAt(0, s.panelElapsed === 'Infinity' ? Number.POSITIVE_INFINITY : t)
   nearly(s.disc.opacity, entry.opacity, TOL_OPACITY, `${at}：评级盘的入场不透明度`)
   nearly(s.disc.offsetX, -entry.offsetX * ctx.u, TOL_PX, `${at}：评级盘的入场位移（从右侧进）`)
-  const failedS = input.rank === ScoreRank.A && input.accuracy >= input.cutoffs.s
+  const failedS = isFailedSDueToMisses(input.rank, input.accuracy, input.cutoffs)
   const disc = rankDiscAt(input.rank, failedS, discT)
   nearly(s.disc.glyph, disc.glyphAlpha, TOL_OPACITY, `${at}：评级字形的不透明度`)
   nearly(s.disc.additive, disc.additiveAlpha, TOL_OPACITY, `${at}：加色副本的不透明度`)
