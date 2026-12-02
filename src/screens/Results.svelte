@@ -14,8 +14,12 @@
   // 48o（所有者 2026-11-14 裁定 C）：记录里存了判定计数时（`judgementCountsStored`，官方 `ScoreInfo.Statistics`），判定计数与「最大连击 / 满数」照常显示（读存档值），
   // 只有靠命中事件的部分换成说明；旧记录没有存档计数，照旧一并不显示。
   //
-  // **冻结契约**：结算页文本从第一帧起就是终值，不做总分/准确率从 0 滚动到终值的揭晓动画（spec 2.9）——本文件里唯一允许动的是
-  // 透明度/位移/模糊/缩放（下面 `.enter` 系列纯 CSS animation），所有数字/文本都来自 `$derived` 的同步计算。
+  // **揭晓契约**（#17 PR-1，推翻 Q31「总分滚动揭晓动画不做」）：播入场时间线（`playTimeline`）时，总分、准确率、最大连击、判定计数照官方从 0 滚到终值——
+  // 总分与计数 3000 ms OutPow10、准确率 1500 ms OutQuad，分数 450 ms 起、第 i 项统计 450 + 200 i 起（`results/resultsRolling.ts`，官方出处在那里）。
+  // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
+  // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
+  // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
+  // 时钟只有 `$clock` 这一个（下面 `$effect.pre` 的 rAF），数字、圈、直方图都读它或同源的 `resultsNow()`，没有新增逐帧循环。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
   // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
@@ -23,7 +27,7 @@
   // 注意：这里不能用 `$state(null)`——本文件的 props 里已经有一个叫 `state` 的变量（`ResultsScoreState`），Svelte 5 编译器一旦在同一个
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
   import { writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
@@ -65,6 +69,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     HISTOGRAM_CENTRE_BIN_INDEX,
   } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { resultsEntryCues } from './results/resultsSounds.ts'
+  import { resultsTrack } from './results/resultsTrack.ts'
+  import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
   import { resultsNow } from './results/resultsClock.ts'
   import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
   import {
@@ -265,7 +272,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
    * 49：展开 / 收起成绩卡。卡的两个静止位置都由布局决定（收起：`margin: 0 auto` 居中；展开：`.card[aria-expanded='true']` 贴滚动区左内距 20u = `SIDE_PADDING`，10a2 起，原 30u），
    * 动画只是「从切换前眼睛看到的位置」滑到「新的布局位置」，所以终点的 transform 永远是 0，窗口尺寸变了卡也跟着布局走
    * （官方卡的位置相对容器，`ResultsScreen.cs:440-492`；原先把像素位移存进 transform，放大窗口后卡停在旧的像素处）。
-   * 起点用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）加当前位移：入场时 `main` 带 `.enter` 的缩放（0.98），用 getBoundingClientRect 会把它算进去，入场中途点卡就会偏约 4–5 px；
+   * 起点用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）加当前位移：`getBoundingClientRect` 会把祖先的缩放 / 位移动画算进去（历史上整页入场动画带过缩放），所以用不含变换的布局坐标；
    * 动画进行中改向也从当前位置出发（官方 `ResultsScreen.cs:447-455` 的做法）。
    */
   function moveCard(expanded: boolean, duration: number): void {
@@ -467,10 +474,12 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   $effect.pre(() => {
     clock.set(0)
     const startMs = resultsNow()
+    // 走到圈的时间线与最后一项统计滚完两者中较晚的那个（判定行多时统计滚完晚于 4950 ms）；统计项数在挂载时定下，期间不变。
+    const endMs = Math.max(TIMELINE_END, untrack(() => rollingEndMs(STAT_SLOTS_BEFORE_BREAKDOWN + statistics.length)))
     let frame = 0
     const tick = (): void => {
       const elapsed = resultsNow() - startMs
-      if (elapsed < TIMELINE_END) {
+      if (elapsed < endMs) {
         clock.set(elapsed)
         frame = requestAnimationFrame(tick)
       } else {
@@ -481,6 +490,22 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     return () => cancelAnimationFrame(frame)
   })
   const statElapsed = $derived(playTimeline ? $clock : Number.POSITIVE_INFINITY)
+
+  // 滚动揭晓（#17 PR-1）：每个数字的「终值文本」与「此刻显示的文本」。终值文本给 `aria-label` 与占宽（`reserve`）；显示文本 = 同一个格式化函数套在滚动中的值上，
+  // 滚完（含 `Infinity`）后恰好等于终值文本，所以不播时间线的入口一律直接是终值。
+  const numberLocale = $derived(htmlLangOf(currentLanguage()))
+  const scoreTotal = $derived(Math.round(state.totalScore))
+  const formatScore = (n: number): string => n.toLocaleString(numberLocale)
+  const scoreFinalText = $derived(formatScore(scoreTotal))
+  const scoreShownText = $derived(formatScore(rollingCountAt(statElapsed, scoreRoll(scoreTotal))))
+  const accuracyFinalText = $derived(formatAccuracy(state.accuracy))
+  const accuracyShownText = $derived(formatAccuracy(rollingValueAt(statElapsed, accuracyRoll(state.accuracy))))
+  const comboFinalText = $derived(String(state.highestCombo))
+  const comboShownText = $derived(String(rollingCountAt(statElapsed, statCountRoll(1, state.highestCombo))))
+  /** 判定明细第 `index` 行此刻显示的计数（统计序号 `3 + index`）。 */
+  function countShown(index: number, count: number): string {
+    return String(rollingCountAt(statElapsed, statCountRoll(STAT_SLOTS_BEFORE_BREAKDOWN + index, count)))
+  }
   const histogramGrowth = $derived(histogramGrowthAt($clock))
   /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
   const cutoffs = $derived(accuracyCutoffsForMode(mode))
@@ -570,10 +595,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   })
 
   // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
-  // prop（"刚打完的这份谱面"）；没有传时回退到 `jukebox.beatSyncSource()`，保持向后兼容。
-  //
-  // 相位需要一个"此刻播放到谱面的第几毫秒"——结算页没有真的在放这份谱面的音频（游玩已经结束），这里用一个从组件挂载时刻起算的合成时钟
-  // （`performance.now() - mountedAtMs`），配合 `controlPoints` 的真实 timing points 算出节拍相位。这里没有播放任何音频，不产生第二路音轨。
+  // prop（"刚打完的这份谱面"）。#17 PR-1：时间读结算页正在继续放的那条游玩音轨（`results/resultsTrack.ts`），所以光晕的呼吸对得上听到的节拍；
+  // 音轨放完、或这一页根本没有接手音轨（成绩详情页、失败的局、点唱机 / 试听让位之后）时，退回 `jukebox.beatSyncSource()`：点唱机在放就跟着它，否则是静息心跳。
+  // 原先这里是「挂载时刻起算的合成时钟」（`performance.now() - mountedAtMs`），与任何听得见的声音无关，已经删掉。
   let rootEl: HTMLElement | null = null
   let beatHandle: BeatSyncHandle | null = null
   /** 16d：按住 `quickRetry` 的驱动与黑层。 */
@@ -600,6 +624,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     // E18：结算页入场播一声（官方 `ResultsScreen.OnEntering` 里 `popInSample.Play()`，`ResultsScreen.cs:407`）。不看 `playTimeline`：
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
+    // #17 PR-1：成绩卡出现的两声（panel-focus 音高随机，top-appear；出处与偏离见 `resultsEntryCues`）。同样不看 `playTimeline`：官方 `playAppearanceSound = firstLoad`，与有没有 flair 无关。
+    for (const cue of resultsEntryCues(Math.random)) {
+      uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: cue.sample === 'resultsPanelFocus' ? 'results-panel-focus' : 'results-top-appear' })
+    }
     holdDriver = createHoldDriver({
       overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
       actions: ['quickRetry'],
@@ -613,7 +641,6 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         onQuickRetry?.()
       },
     })
-    const mountedAtMs = performance.now()
     if (rootEl) {
       // 46b：类名写在 `<main>`（`AccuracyCircle.svelte` 的 `main.beat-live .rank-glow` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级光晕上——
       // 写在 `<main>` 上会让整页每帧重算样式（c-meas 实测每帧 6.3 → 1.9 ms）；逐帧属性已登记为不继承（`beatSync.ts` 的 `registerBeatFrameProperties`）。
@@ -622,7 +649,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       beatHandle = attachBeatSync(
         root,
         () => {
-          if (controlPoints) return { controlPoints, trackTimeMs: performance.now() - mountedAtMs }
+          const trackTimeMs = resultsTrack.trackTimeMs()
+          if (controlPoints && trackTimeMs !== null) return { controlPoints, trackTimeMs }
           return jukebox.beatSyncSource()
         },
         undefined,
@@ -647,7 +675,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
 <!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
 <!-- 99：谱面背景（官方 `ResultsScreen : ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`；模糊 10、颜色乘 Gray(0.5)，`:399-402`）。放在 `<main>` 的**外面**：
-     `<main>` 的入场动画带 `transform`（`.enter`，缩放 0.98 + 上移 12），背景在它里面会跟着缩、露出边；背景自己是定位元素、不占网格格子（`#app` 是网格）。
+     背景自己是定位元素、不占网格格子（`#app` 是网格），放在 `<main>` 外面不随内容的入场 / 退场动画一起缩放或位移（#17 PR-1 起 `<main>` 已没有整页入场动画，位置不变）。
      `z-index: -1`：画在 `<main>` 的所有内容之下（同 `SongSelect.svelte` 的 `.ss-background`）。退场与 `<main>` 同一个淡出（官方 `FadeOut(100)`，`ResultsScreen.cs:421`）。 -->
 <div class="rs-background" aria-hidden="true" out:backgroundExit>
   <BackgroundImageLayer
@@ -662,7 +690,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
-<main data-testid="results" data-theme="results" class="enter" data-elapsed={$clock} bind:this={rootEl}>
+<main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -698,7 +726,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
         {cutoffs}
       />
 
-      <p class="total-score" data-testid="results-score" style:opacity={scoreOpacityAt(statElapsed)}><FixedWidthText text={Math.round(state.totalScore).toLocaleString(htmlLangOf(currentLanguage()))} /></p>
+      <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)}><span aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
 
       {#if beatmapInfo}
         <div class="card-meta">
@@ -721,14 +749,16 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
            数值只淡入，文本从第一帧起就是终值（46g 裁定 5）。 -->
       <div class="stat-grid" data-testid="results-stats">
         <div class="stat-row">
-          <StatisticDisplay header={t(ResultsStrings.accuracy)} value={formatAccuracy(state.accuracy)} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" />
+          <StatisticDisplay header={t(ResultsStrings.accuracy)} value={accuracyShownText} finalValue={accuracyFinalText} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" statIndex={0} />
           <StatisticDisplay
             header={t(ResultsStrings.maxCombo)}
-            value={String(state.highestCombo)}
+            value={comboShownText}
+            finalValue={comboFinalText}
             max={comboMaxText}
             opacity={statOpacityAt(1, statElapsed)}
             perfectOpacity={comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined}
             valueTestId="results-max-combo"
+            statIndex={1}
             dataCount={state.highestCombo}
             dataMax={comboMax}
           />
@@ -741,13 +771,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                 <StatisticDisplay
                   header={item.label}
                   headerColour={item.colour}
-                  value={item.value}
+                  value={countShown(item.index, item.row.count)}
+                  finalValue={item.value}
                   max={item.max}
                   opacity={statOpacityAt(3 + item.index, statElapsed)}
                   valueTestId={`results-breakdown-count-${item.slug}`}
                   rowTestId={`results-breakdown-row-${item.slug}`}
                   dataCount={item.row.count}
                   dataMax={item.row.maxCount ?? undefined}
+                  statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
                 />
               {/each}
             </div>
@@ -756,13 +788,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
                 <StatisticDisplay
                   header={item.label}
                   headerColour={item.colour}
-                  value={item.value}
+                  value={countShown(item.index, item.row.count)}
+                  finalValue={item.value}
                   max={item.max}
                   opacity={statOpacityAt(3 + item.index, statElapsed)}
                   valueTestId={`results-breakdown-count-${item.slug}`}
                   rowTestId={`results-breakdown-row-${item.slug}`}
                   dataCount={item.row.count}
                   dataMax={item.row.maxCount ?? undefined}
+                  statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
                 />
               {/each}
             </div>
@@ -1187,20 +1221,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     opacity: 0;
   }
 
-  /* 冻结契约：文本本身从第一帧起就是终值，这里只用透明度/位移/缩放做入场，不碰任何文字节点。
-     `--duration-panel`/`--ease-out-quint` 复用已有令牌，不新开档。 */
-  .enter {
-    animation: results-enter var(--duration-panel, 600ms) var(--ease-out-quint, cubic-bezier(0.23, 1, 0.32, 1));
-  }
-
-  @keyframes results-enter {
+  /* 底栏自己淡入（官方 `ResultsScreen.cs:403` 的 `bottomPanel.FadeTo(1, 250)`，缓动缺省 None = 线性）。#17 PR-1 去掉了原先整页（含成绩卡）一起淡入 + 缩放 + 上移的 600 ms 入场动画：
+   * 官方没有整页淡入，成绩卡从 40×40 长到全尺寸、内容分层出现（`ScorePanel.cs:137`、`:277-289`，那是下一个 PR 的版式工作）；这里的卡与内容从第一帧起就在场。
+   * 只动 `opacity`。 */
+  @keyframes results-footer-in {
     from {
       opacity: 0;
-      transform: translateY(12px) scale(0.98);
     }
     to {
       opacity: 1;
-      transform: translateY(0) scale(1);
     }
   }
 
@@ -1509,6 +1538,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     gap: calc(var(--u) * 5);
     height: calc(var(--u) * 50);
     background: #333;
+    animation: results-footer-in 250ms linear backwards; /* 淡入 250 ms，见上面 `@keyframes results-footer-in` */
   }
 
   /* 121（C-08）：按钮本身只是命中区（透明、无边框）；看得见的是 `.bb-face`（官方 `OsuAnimatedButton.content`：圆角 10、黑 0.04 半径 5 的阴影，`:56-66`）。 */

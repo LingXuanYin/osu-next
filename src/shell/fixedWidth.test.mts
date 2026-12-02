@@ -6,7 +6,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_FIXED_WIDTH_REFERENCE, DEFAULT_NEVER_FIXED_WIDTH, NEVER_FIXED_WIDTH_X_SUFFIX, fixedWidthSegments, type FixedWidthSegment } from './fixedWidth.ts'
+import { DEFAULT_FIXED_WIDTH_REFERENCE, DEFAULT_NEVER_FIXED_WIDTH, NEVER_FIXED_WIDTH_X_SUFFIX, fixedWidthSegments, reservedSegments, type FixedWidthSegment } from './fixedWidth.ts'
 
 const SPACE = String.fromCharCode(0x20)
 const NBSP = String.fromCharCode(0xa0)
@@ -77,4 +77,28 @@ test('拼回全部段得到输入逐字相同（切分不丢字、不加字）',
       .join('')
     assert.equal(back, s)
   }
+})
+
+test('reservedSegments（#17 PR-1，滚动数字用）：不足的前导位补成空白格，格数与「终值」相同，文本从右对齐；补的格不带字符', () => {
+  assert.deepEqual(reservedSegments('0', '1,000,000'), [
+    { kind: 'blankCell' },
+    { kind: 'blankText', text: ',' },
+    { kind: 'blankCell' },
+    { kind: 'blankCell' },
+    { kind: 'blankCell' },
+    { kind: 'blankText', text: ',' },
+    { kind: 'blankCell' },
+    { kind: 'blankCell' },
+    cell('0'),
+  ])
+  assert.deepEqual(reservedSegments('12,345', '1,000,000').slice(0, 3), [{ kind: 'blankCell' }, { kind: 'blankText', text: ',' }, { kind: 'blankCell' }])
+  // 长度相同或更长：不补
+  assert.deepEqual(reservedSegments('1,000,000', '1,000,000'), fixedWidthSegments('1,000,000'))
+  assert.deepEqual(reservedSegments('12', '5'), fixedWidthSegments('12'))
+  // 没有终值：原样
+  assert.deepEqual(reservedSegments('12'), fixedWidthSegments('12'))
+  // 准确率：小数点算自然宽的文本段
+  const acc = reservedSegments('5.00%', '100.00%')
+  assert.equal(acc.length, fixedWidthSegments('100.00%').length)
+  assert.deepEqual(acc.slice(0, 2), [{ kind: 'blankCell' }, { kind: 'blankCell' }])
 })

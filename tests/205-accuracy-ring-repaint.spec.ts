@@ -73,11 +73,11 @@ test.describe('205 准确率圈播放期间的重画', () => {
     // 下面的 `display: none` 拦不住它（补间照样在跑），窗口压上它，舞台的重排与重绘就算进了圈的 Paint（压上时可到 24，阈值 25）。
     // 等的是舞台恒等（`toolbarSlideDone`：工具栏偏移到位的信号），不用固定延时；阈值不动。
     await toolbarSlideDone(page)
-    // 圈之外的逐帧变化者拿掉或钉成终值，让窗口里只剩圈在变：分数与统计项的淡入（各 100 ms，错开 200 ms 一项）钉成不透明；
+    // 圈之外的逐帧变化者拿掉或钉成终值，让窗口里只剩圈在变：分数与统计项的数字（#17 PR-1 起从 0 滚到终值，每帧换文字；原先只是各 100 ms 淡入，钉成不透明就够）整块不显示；
     // 工具栏（里面的时钟按真实时间走）与结算页背景层（`.rs-background`，自己的合成层、自己的光栅节奏，不归圈）不参与。
     await page.addStyleTag({
       content:
-        '[data-testid="results-score"], [data-testid="results-accuracy"], [data-testid="results-max-combo"], [data-testid^="results-breakdown-count-"] { opacity: 1 !important; } [data-testid="toolbar"], .rs-background { display: none !important; }',
+        '[data-testid="results-score"], [data-testid="results-stats"] { display: none !important; } [data-testid="toolbar"], .rs-background { display: none !important; }',
     })
     await setResultsClock(page, WINDOW_FROM_MS)
     const fillBefore = Number(await page.getByTestId('results-accuracy-circle').getAttribute('data-fill'))

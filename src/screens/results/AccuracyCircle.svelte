@@ -22,12 +22,13 @@
     ACCURACY_CIRCLE_RADIUS,
     RANK_CIRCLE_RADIUS,
     TIMELINE_END,
+    accuracyFillTarget,
     accuracyTimelineAt,
     gradeRevealFraction,
     gradeSegments,
   } from '../resultsAccuracyTimeline.ts'
   import { resultsNow } from './resultsClock.ts'
-  import { cuesDue, resultsSoundCues } from './resultsSounds.ts'
+  import { cuesDue, nextScoreTick, resultsSoundCues } from './resultsSounds.ts'
 
   interface Props {
     /** 本局评级（已经过银色升级；失败为 `ScoreRank.F`）。 */
@@ -90,6 +91,9 @@
     elapsed = 0
     const startMs = resultsNow()
     const cues = untrack(() => resultsSoundCues({ rank, accuracy, silver, cutoffs }))
+    // 填环打点音（#17 PR-1，`AccuracyCircle.cs:271-288`、`:360-366`）：每帧问一次 `nextScoreTick`（去抖在那里），音高随填充目标；评级落下时它自己不再返回声音。
+    const fillTarget = untrack(() => accuracyFillTarget(accuracy, rank, cutoffs))
+    let lastTickMs = Number.NEGATIVE_INFINITY
     let fired = 0
     let frame = 0
     const tick = (): void => {
@@ -101,6 +105,11 @@
         for (const cue of next.due) {
           const voice = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
           if (cue.kind === 'applause') applause = voice
+        }
+        const tick = nextScoreTick(elapsed, lastTickMs, fillTarget)
+        if (tick !== null) {
+          lastTickMs = tick.atMs
+          uiSounds.play({ sample: 'resultsScoreTick', pitch: tick.pitch, volume: tick.volume, tag: 'results-score-tick' })
         }
       }
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)
