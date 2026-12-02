@@ -233,6 +233,8 @@
         playTimeline: boolean
         /** 46h（裁定 5）：游玩时间（epoch 毫秒），成绩面板底部显示「游玩于 …」。实况局是进结算页时取的那一刻，与落库的 `playedAt` 是同一个值；看回放（排行榜点开、结算页「回放」）是那条成绩记下的日期；autoplay 不传，不显示（见 `handleFinish`）。 */
         playedAt?: number
+        /** #17 PR-3：这一局难度的身份哈希（同 `beatmapMd5` 落库用的那个），结算页据此取同谱面的其他本地成绩与判断个人最佳。没有哈希的局不传。 */
+        beatmapMd5?: string
         /** 99：这一局谱面的背景图（官方结算页继承 `ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`）。 */
         background?: BackgroundImage | null
         /** 30 号票：这是从排行榜点开的成绩详情页（不是刚打完的结算页）——没有「重试」。 */
@@ -1417,6 +1419,7 @@
       background: beatmap && archive && beatmap.backgroundFile ? resultsBackgroundOf(beatmap, getArchiveFile(archive, beatmap.backgroundFile)) : null,
       playTimeline: false,
       playedAt: record.playedAt,
+      beatmapMd5: record.beatmapMd5,
       detail: true,
       statsUnavailable:
         detail.kind === 'unavailable' ? (detail.judgementCounts === 'stored' ? statsUnavailableMessageCountsStored(detail.reason) : statsUnavailableMessage(detail.reason)) : undefined,
@@ -1455,6 +1458,8 @@
     archive?: BeatmapArchive | null
     /** 46h 修复轮 B（裁定 5）：那条成绩的游玩时间（`SongSelect` 的 `onWatch` 带来；结算页「回放」再看时，传的是 `lastPlay` 记的那个）。 */
     playedAt?: number
+    /** #17 PR-3：这张难度的身份哈希（从结算页、失败层再看回放时带上），看完回放回到的结算页据此取同谱面的其他成绩。重看不落库（`handleFinish` 只存录下回放的真人局），带着它不产生新记录。 */
+    beatmapMd5?: string
   }, replacingPlay = false, restart: 'normal' | 'quick' | null = null): Promise<void> {
     // mods 取回放自带的（`ReplayPlayerLoader.cs:24-31`）；22i：设置值也取回放携带的（格式 1 的回放没有，全取默认）。
     await beginPlay({
@@ -1468,6 +1473,7 @@
       difficultyFilename: payload.difficultyFilename,
       setId: payload.setId,
       playedAt: payload.playedAt,
+      beatmapMd5: payload.beatmapMd5,
     }, replacingPlay, restart)
   }
 
@@ -1506,7 +1512,7 @@
         return false
       }
       await handleWatch(
-        { ...materials, replay, playedAt, setId: play.setId, difficultyFilename: play.difficultyFilename, archive: play.archive },
+        { ...materials, replay, playedAt, beatmapMd5: play.beatmapMd5, setId: play.setId, difficultyFilename: play.difficultyFilename, archive: play.archive },
         true,
       )
       return true
@@ -1649,6 +1655,7 @@
       mods: modList,
       starRating,
       canWatchReplay: replayAvailable,
+      beatmapMd5,
       background: resultsBackgroundOf(beatmap, backgroundBytes),
       playTimeline: lastPlay !== null && lastPlay.kind !== 'autoplay',
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
@@ -1797,6 +1804,7 @@
           ...materials,
           replay: play.replay,
           playedAt: play.playedAt,
+          beatmapMd5: play.beatmapMd5,
           setId: play.setId,
           difficultyFilename: play.difficultyFilename,
           archive: play.archive,
@@ -2076,6 +2084,7 @@
     playedAt={screen.playedAt}
     statsUnavailable={screen.statsUnavailable}
     judgementCountsStored={screen.judgementCountsStored}
+    beatmapMd5={screen.beatmapMd5}
     background={screen.background ?? null}
     onWatchReplay={() => handleResultsWatchReplay().catch(ignoreReportedStorageFailure)}
     onRetry={screen.detail ? undefined : retryFromResults}

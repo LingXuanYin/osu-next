@@ -186,6 +186,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--hud-cell-w'],
   },
   {
+    declaredIn: 'src/screens/results/ScoreContext.svelte',
+    how: 'Svelte 的 `style:--step-colour={…}` / `style:--row-colour={…}` 指令（评级阶梯每一格、历史成绩每一行的评级色，值是 `var(--rank-*)`）',
+    names: ['--row-colour', '--step-colour'],
+  },
+  {
     declaredIn: 'src/screens/hud/HitErrorMeter.svelte',
     how: 'Svelte 的 `style:--hud-meter-colour={…}` / `style:--hud-elastic={…}` 指令（每条色条 / 判定线 / 中心标记的判定色；中心标记弹性缩放的缓动曲线）；`--hud-label-rotate` 写在根节点内联样式里（39i：旧版布局里误差条整体旋转 −90°，标签反向转回，保持可读）',
     names: ['--hud-elastic', '--hud-label-rotate', '--hud-meter-colour'],

@@ -48,6 +48,12 @@
   import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
   import AccuracyCircle from './results/AccuracyCircle.svelte'
   import StatisticItem from './results/StatisticItem.svelte'
+  import { hasAutoplayMod } from '../mods/automationMods.ts'
+  import ScoreContextPanel from './results/ScoreContext.svelte'
+  import CatchPositionChart from './results/CatchPositionChart.svelte'
+  import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
+  import { catchPositionBins, catchPositionSummary } from './results/catchPosition.ts'
+  import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
   import RulesetIcon from './RulesetIcon.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
@@ -159,6 +165,8 @@
     /** 48o（所有者 2026-11-14 裁定 C）：这条成绩的记录里存了判定计数（官方 `ScoreInfo.Statistics`）。`statsUnavailable` 有值时，判定计数、满数与「最大连击 / 满数」照常显示（读存档值），
      *  只有靠命中事件的统计（分布、UR、平均偏差、命中位置）换成那句说明。缺省 = 没有存档计数，`statsUnavailable` 有值时判定计数也不显示（旧记录照旧）。 */
     judgementCountsStored?: boolean
+    /** #17 PR-3：这一局谱面（难度）的身份哈希，用来取同谱面的其他本地成绩与判断个人最佳（`results/resultsContext.ts`）。缺省 = 取不到（没有哈希的局），上下文一块不显示。 */
+    beatmapMd5?: string
     /** 99：这一局谱面的背景图（官方结算页是 `ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`）。`null` / 缺省 = 没有图，画兜底渐变。 */
     background?: BackgroundImage | null
     onBack: () => void
@@ -182,6 +190,7 @@
     playedAt,
     statsUnavailable,
     judgementCountsStored = false,
+    beatmapMd5,
     background = null,
     onBack,
     onExited,
@@ -490,7 +499,8 @@
   // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；热力图只有 osu! 有。
   const showTimingStats = $derived(!statsUnavailable && (mode === 'osu' || mode === 'taiko' || mode === 'mania'))
   const showHeatmap = $derived(!statsUnavailable && mode === 'osu')
-  const showEmptyStatsNotice = $derived(!statsUnavailable && mode === 'catch')
+  /** #17 PR-3：catch 的接盘位置分布（`results/catchPosition.ts`）；官方 catch 的统计面板只有 pp 构成图，这一项是本仓补的。 */
+  const showCatchChart = $derived(!statsUnavailable && mode === 'catch')
 
   const hitEvents = $derived(state.hitEvents ?? [])
   const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
@@ -546,8 +556,39 @@
     return String(rollingCountAt(statElapsed, statCountRoll(STAT_SLOTS_BEFORE_BREAKDOWN + index, count)))
   }
   const histogramGrowth = $derived(histogramGrowthAt($clock))
+  const CATCH_BIN_COUNT = 32
+  const catchBins = $derived(showCatchChart ? catchPositionBins(hitEvents, CATCH_BIN_COUNT) : null)
+  const catchLabel = $derived.by((): string => {
+    if (catchBins === null) return ''
+    const summary = catchPositionSummary(catchBins.bins)
+    const side = summary.worstThird === 'left' ? t(ResultsStrings.directionLeft) : summary.worstThird === 'right' ? t(ResultsStrings.directionRight) : t(ResultsStrings.catchAxisCentre)
+    const worst = summary.worstThird === null ? '' : t(ResultsStrings.catchWorst, { side })
+    return t(ResultsStrings.catchLabel, { caught: summary.caught, total: summary.total, worst })
+  })
   /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
   const cutoffs = $derived(accuracyCutoffsForMode(mode))
+
+  // #17 PR-3：同谱面的本地成绩与个人最佳。挂载时读一次本地成绩库（实况局的落库与结算页同时进行，读到的里面可能有、也可能还没有本局，`buildScoreContext` 两种情形结果相同）。
+  // 本文件的 prop 叫 `state`，不能写 `$state`，这里与 `clock` 一样用 `writable`。
+  const scoreContext = writable<ScoreContext | null>(null)
+  const scoreContextFailed = writable(false)
+  /** 评级阶梯：失败的局一级都不亮（`rankLadder` 认 F）。 */
+  const ladder = $derived(rankLadder(displayRank, state.accuracy, cutoffs))
+  /** 相对时间的「现在」：挂载时取一次。 */
+  const contextNow = Date.now()
+  /** 上下文这一块在总分之后入场（本仓值，错开 400 ms）。 */
+  const contextEntry = $derived(panelEntryAt(2, Number.isFinite(statElapsed) ? statElapsed - 400 : statElapsed))
+  function loadScoreContext(): void {
+    const md5 = beatmapMd5
+    const playMode = mode
+    if (md5 === undefined || playMode === undefined) return
+    listAllScores(scoreStore)
+      .then((all) => scoreContext.set(buildScoreContext(all, { beatmapMd5: md5, mode: playMode }, { totalScore: state.totalScore, playedAt, hasFailed: state.hasFailed })))
+      .catch((err: unknown) => {
+        console.error('Failed to build the local score context for the results screen (history and personal best are left out)', err)
+        scoreContextFailed.set(true)
+      })
+  }
 
   // #17 PR-2：分组入场（`results/resultsEntry.ts`）：组 0 谱面信息、组 1 玩家信息、组 2 总分（评级盘随组 0 从右侧进，在 `AccuracyCircle.svelte`）。
   const beatmapEntry = $derived(panelEntryAt(0, statElapsed))
@@ -677,6 +718,7 @@
   }
 
   onMount(() => {
+    loadScoreContext()
     // 154：背景的进场过渡逐帧推进。第一次回调的时刻记作起点（第一帧画的就是游玩最后一帧的状态），走完（亮度 250 ms、模糊 800 ms）停。
     let backgroundStartMs: number | null = null
     let backgroundFrame = 0
@@ -816,6 +858,10 @@
            七位以上按 7 / 位数缩小（`:179-181`）。滚动沿用 PR-1（450 起 3000 ms OutPow10），定宽格占终值的宽度。 -->
       <section class="wedge wedge-score" style={wedgeStyle(scoreEntry)}>
         <div class="wedge-bg" aria-hidden="true"></div>
+        {#if $scoreContext?.personalBest}
+          <!-- 个人最佳角标（官方 V2 `ArgonTotalScorePanel.cs:136-141`）：斜切金色竖直渐变（`#FFE7A8` → `#FFB800`，同本仓 `--rank-letter-gold-*`），挂在面板顶边、横向 95% 处，字取 Background5、字距 1.5；落定时白光闪一下（只改 opacity）。 -->
+          <span class="pb-badge" data-testid="results-personal-best"><span class="pb-bg" aria-hidden="true"></span><span class="pb-text">{t(ResultsStrings.personalBest).toUpperCase()}</span><span class="pb-flash" aria-hidden="true"></span></span>
+        {/if}
         <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)} style:--score-scale={scoreScale}><span class="total-score-ink" aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
       </section>
 
@@ -890,6 +936,11 @@
         {/if}
       </div>
     </div>
+
+    <!-- #17 PR-3：评级阶梯与同谱面的其他本地成绩，排在成绩卡下面（不在 `.card` 里：卡是 `role="button"`，点它切换统计面板）。 -->
+    {#if beatmapMd5 !== undefined}
+      <ScoreContextPanel ladder={ladder} context={$scoreContext} loadFailed={$scoreContextFailed} showHistory={!hasAutoplayMod(mods)} entry={contextEntry} locale={numberLocale} now={contextNow} />
+    {/if}
 
     <!-- #17 PR-2：右侧 D 形评级盘（`ArgonScoreRankDisplay.cs`，见 `results/AccuracyCircle.svelte`）。统计面板打开时让位（淡出、右移）。 -->
     <div class="disc-wrap" bind:this={discWrapEl}>
@@ -1079,9 +1130,13 @@
         </StatisticItem>
       {/if}
 
-      {#if showEmptyStatsNotice}
-        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-empty">
-          <p class="empty-note">{t(ResultsStrings.catchNoStats)}</p>
+      {#if showCatchChart && catchBins}
+        <StatisticItem title={t(ResultsStrings.catchHeading)} testid="results-catch-positions">
+          {#if catchBins.peak > 0}
+            <CatchPositionChart data={catchBins} label={catchLabel} growth={histogramGrowth} />
+          {:else}
+            <p class="empty-note" data-testid="results-catch-empty">{t(ResultsStrings.catchEmpty)}</p>
+          {/if}
         </StatisticItem>
       {/if}
       </div>
@@ -1588,6 +1643,72 @@
 
   .wedge-score .wedge-bg {
     background: color-mix(in srgb, var(--ov-background5) 98%, transparent);
+  }
+
+  /* 个人最佳角标（`ArgonTotalScorePanel.cs:136-141`、`:152-188`）：自身中心落在面板顶边、横向 95% 处；圆角 7，同面板的斜切（只斜背景）；字 Bold、字距 1.5、内距横 12 竖 6。
+   * 白光（`personalBestFlash`，加色）落定时闪一下：只动 opacity，减弱动效偏好下不闪。 */
+  .pb-badge {
+    position: absolute;
+    top: 0;
+    left: 95%;
+    z-index: 1;
+    transform: translate(-50%, -50%);
+    width: max-content;
+    padding: calc(var(--u) * 6) calc(var(--u) * 12);
+    white-space: nowrap;
+    isolation: isolate;
+  }
+
+  .pb-bg,
+  .pb-flash {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: calc(var(--u) * 7);
+    transform: skewX(-11.3099deg);
+    transform-origin: 0 100%;
+  }
+
+  .pb-bg {
+    background: linear-gradient(to bottom, var(--rank-letter-gold-top), var(--rank-letter-gold-bottom));
+    box-shadow: 0 0 calc(var(--u) * 4) rgb(0 0 0 / 0.2);
+  }
+
+  .pb-flash {
+    z-index: 1;
+    background: white;
+    mix-blend-mode: plus-lighter;
+    opacity: 0;
+    will-change: opacity;
+    animation: pb-flash 900ms 650ms ease-out both;
+  }
+
+  @keyframes pb-flash {
+    0% {
+      opacity: 0;
+    }
+    18% {
+      opacity: 0.8;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pb-flash {
+      animation: none;
+    }
+  }
+
+  .pb-text {
+    position: relative;
+    font-family: var(--font-family-display);
+    font-size: calc(var(--u) * 16);
+    font-weight: var(--font-weight-bold);
+    letter-spacing: calc(var(--u) * 1.5);
+    line-height: 1;
+    color: var(--ov-background5);
   }
 
   /* 总分：字号 120、细体、定宽、字距 −5（`:384-390`）；七位以上按 7 / 位数缩小（`--score-scale`）。竖直渐变：白 → 本仓的蓝（令牌 `--results-score-*`）。 */
