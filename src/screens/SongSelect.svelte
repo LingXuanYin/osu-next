@@ -7456,14 +7456,14 @@
    * 展开时的发光用星级色（官方 `glow` 的 `ratingColour`，`:157`），折角图标与标题文字各自取 Content1 / Background5（`:158-159`）；其他分组不设这些变量，保持原样。 */
   .ss-group-header {
     background:
-      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent var(--ss-strip-edge)),
+      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent calc(var(--ss-strip-edge) + 1px)),
       var(--ss-group-surface, var(--surface-4));
   }
 
   .ss-group-header.is-expanded {
     color: var(--text-primary);
     background:
-      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent var(--ss-strip-edge)),
+      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent calc(var(--ss-strip-edge) + 1px)),
       linear-gradient(to right, color-mix(in srgb, var(--ss-group-glow, var(--ov-highlight1)) 40%, transparent), transparent 50%),
       var(--ss-group-surface, var(--surface-4));
   }
@@ -7539,7 +7539,7 @@
     /* 全站斜切（design-system「斜切」，`--shear-factor` = 官方 `OsuGame.SHEAR` 0.2）：面板是左缘 /-形倾斜的平行四边形，用 clip-path 只裁底，文字不转。
      * `--ss-sh` = 面板高 × 斜切因子（高见 `PANEL_UNITS`）：顶边内缩这么多，底边贴着左缘。box-shadow 与 outline 被同一个裁剪切掉左缘斜角，选中与悬停由 PanelLayers 的层和色条表达。
      * 官方 V2 的面板是圆角矩形（`Panel.cs:109-110`），斜切是本站的视觉语言（所有者裁定），不是官方移植。 */
-    border-radius: var(--radius-xs);
+    border-radius: 0; /* 形状由 clip-path 给：平行四边形的四个角都是锐角，圆角会在左下角留一个小钩 */
     clip-path: polygon(var(--ss-sh) 0, 100% 0, 100% 100%, 0 100%);
     overflow: hidden;
     translate: calc(var(--ss-u) * var(--ss-panel-x, 0)) 0;
@@ -7582,10 +7582,16 @@
     left: 0;
     width: calc(var(--ss-sh) + var(--ss-bar-w));
     clip-path: polygon(var(--ss-sh) 0, 100% 0, var(--ss-bar-w) 100%, 0 100%);
-    /* 最高档星级的色是近黑紫（--star-11/12），贴在石墨面上看不见：色条的明度抬到至少 0.62。 */
-    background: oklch(from var(--ss-bar-colour, var(--ss-diff-colour, var(--accent))) max(l, 0.62) c h);
+    background: var(--ss-bar-colour, var(--ss-diff-colour, var(--accent)));
     pointer-events: none;
     transition: background-color 200ms var(--ease-out-quint);
+  }
+
+  /* 最高档星级的色是近黑紫（--star-11/12），贴在石墨面上看不见：色条的明度抬到至少 0.62。相对颜色语法带 var()，不认识时要到计算时才失效、不会回退，所以放进 @supports；不支持的浏览器保持原色。 */
+  @supports (color: oklch(from red max(l, 0.62) c h)) {
+    .ss-edge-bar {
+      background: oklch(from var(--ss-bar-colour, var(--ss-diff-colour, var(--accent))) max(l, 0.62) c h);
+    }
   }
 
   .ss-row.active .ss-edge-bar {
@@ -7992,7 +7998,7 @@
     align-self: stretch;
     width: calc(var(--ss-u) * 13);
     /* 左缘色条是 `.ss-edge-bar`（星级色），图标坐在它右边的石墨面上，不再自带一整块星级色底；起点 = 色条在中线高度处的右缘再留 3 单位。 */
-    margin-left: calc(var(--ss-sh) * 0.5 + var(--ss-bar-w) + var(--ss-u) * 3);
+    margin-left: calc(var(--ss-sh) * 0.5 + 5px + var(--ss-u) * 3);
     display: grid;
     place-items: center;
     color: var(--text-secondary);
@@ -9077,10 +9083,14 @@
     pointer-events: none;
   }
 
+  /* 行高 1 比字体内容区矮，`overflow: hidden`（省略号要它）把 g / p / y 的下伸笔画截掉（选中卡的说明行「Everything just got a bit harder…」的 y、g 只剩半截）：
+     往下多留 0.25em 的裁剪区，等量负外边距把版面还原（`ModPresetColumn.svelte` 的 `.mp-name` / `.mp-desc` 同一做法）。 */
   .ss-mod-chip-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding-bottom: 0.25em;
+    margin-bottom: -0.25em;
     font-size: var(--ss-mod-title-size);
     font-weight: 600;
     /* 322：卡高固定 42（`ModSelectPanel.cs:47`），内边距 4 + 4、边框 2 + 2，剩 30 = 标题 18 + 说明 12，所以两行都取 line-height 1。 */
@@ -9093,6 +9103,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding-bottom: 0.25em;
+    margin-bottom: -0.25em;
     font-size: var(--ss-mod-desc-size);
     line-height: 1;
   }

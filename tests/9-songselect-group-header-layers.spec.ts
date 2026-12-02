@@ -42,8 +42,12 @@ async function readHeaders(page: Page): Promise<HeaderReading[]> {
       const chevron = h.querySelector<HTMLElement>('.ss-group-chevron')!.getBoundingClientRect()
       const title = h.querySelector<HTMLElement>('.ss-group-title')!.getBoundingClientRect()
       const opacity = (el: Element, pseudo?: string) => Number(getComputedStyle(el, pseudo).opacity)
-      // 画出来的第一层背景是「色带 → 透明」的渐变：`linear-gradient(to right, <色> <结束处>px, rgba(0, 0, 0, 0) <结束处>px)`。
-      const firstLayer = /^linear-gradient\(to right, (.+?) ([\d.]+)px, rgba\(0, 0, 0, 0\) [\d.]+px\)/.exec(getComputedStyle(h).backgroundImage)
+      // 画出来的第一层背景是「色带 → 透明」的渐变：`linear-gradient(<角度>, <色> <结束处>px, rgba(0, 0, 0, 0) <结束处>px)`。
+      // 斜切之后角度是 101.31deg（垂直于 / 形左缘），结束处 = (面板顶边内缩 54u × 0.2 + 色带宽) × cos 11.31deg；这里还原成色带宽再与期望比。没有斜切时是 `to right`，结束处就是色带宽。
+      const firstLayer = /^linear-gradient\((to right|([\d.]+)deg), (.+?) ([\d.]+)px, rgba\(0, 0, 0, 0\) [\d.]+px\)/.exec(getComputedStyle(h).backgroundImage)
+      const slanted = firstLayer?.[2] !== undefined
+      const cosShear = slanted ? Math.cos(((Number(firstLayer![2]) - 90) * Math.PI) / 180) : 1
+      const shearInsetU = slanted ? 54 * 0.2 : 0
       const swatch = document.createElement('span')
       swatch.style.color = 'var(--ov-highlight1)'
       h.append(swatch)
@@ -51,8 +55,8 @@ async function readHeaders(page: Page): Promise<HeaderReading[]> {
       swatch.remove()
       return {
         stripWidth: Number.parseFloat(getComputedStyle(h).getPropertyValue('--ss-strip-w')) / u,
-        stripPaint: firstLayer?.[1] ?? '（没有色带层）',
-        stripStopU: firstLayer ? Number(firstLayer[2]) / u : -1,
+        stripPaint: firstLayer?.[3] ?? '（没有色带层）',
+        stripStopU: firstLayer ? Number(firstLayer[4]) / cosShear / u - shearInsetU : -1,
         highlight1,
         title: h.querySelector('[data-testid="group-header-title"]')!.textContent!.trim(),
         expanded: h.getAttribute('aria-expanded') === 'true',

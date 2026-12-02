@@ -213,8 +213,8 @@
   }
 
   .arrow-edge {
-    fill: rgb(13 14 19 / 0.45);
-    stroke: rgb(13 14 19 / 0.45);
+    fill: rgb(13 14 19 / 0.38);
+    stroke: rgb(13 14 19 / 0.38);
     stroke-linejoin: round;
   }
 
