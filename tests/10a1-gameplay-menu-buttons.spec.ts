@@ -169,15 +169,16 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
       expect(rest, '没有别的缓动曲线').toBe('')
     }
 
-    // 走完 400 ms 之后读终值。
-    await expect.poll(async () => (await styleOf(button)).block.width, { timeout: 3000 }).toBeCloseTo(0.9 * width, 0)
-    await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 3000 }).toBeCloseTo(0.9 * 1.08 * width, 0)
-    await expect.poll(async () => (await styleOf(button)).glow.opacity, { timeout: 3000 }).toBe(1)
-    await expect.poll(async () => (await styleOf(button)).tri.width, { timeout: 3000 }).toBeCloseTo(0.9 * width, 0)
-    await expect.poll(async () => (await styleOf(button)).label.transform, { timeout: 3000, message: '字 ×1.02（:272）' }).toMatch(/^matrix\(1\.02, 0, 0, 1\.02,/)
+    // 走完 400 ms 之后读终值。软件渲染的 CI runner 上单次 `styleOf`（含伪元素的计算样式）的往返就要 3–4.5 s（2026-12-02 run 46791904250 的 trace），
+    // 3 s 的轮询一次读数都等不到；超时放到与用例时限相称（过渡本身 400 ms，读到终值就立刻通过，不会变慢）。
+    await expect.poll(async () => (await styleOf(button)).block.width, { timeout: 20_000 }).toBeCloseTo(0.9 * width, 0)
+    await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 20_000 }).toBeCloseTo(0.9 * 1.08 * width, 0)
+    await expect.poll(async () => (await styleOf(button)).glow.opacity, { timeout: 20_000 }).toBe(1)
+    await expect.poll(async () => (await styleOf(button)).tri.width, { timeout: 20_000 }).toBeCloseTo(0.9 * width, 0)
+    await expect.poll(async () => (await styleOf(button)).label.transform, { timeout: 20_000, message: '字 ×1.02（:272）' }).toMatch(/^matrix\(1\.02, 0, 0, 1\.02,/)
     const s1 = await s1Of(page)
     await expect
-      .poll(async () => Math.abs(parseFloat((await styleOf(button)).label.letterSpacing) - 1.4 * s1), { timeout: 3000, message: '字距 1.4（:85）' })
+      .poll(async () => Math.abs(parseFloat((await styleOf(button)).label.letterSpacing) - 1.4 * s1), { timeout: 20_000, message: '字距 1.4（:85）' })
       .toBeLessThanOrEqual(0.1)
 
     // 离开：取消选中。
@@ -189,7 +190,7 @@ test.describe('#10 A1：暂停 / 失败菜单按钮（官方 latest-20261126）'
     expect(ms(leaving.glow.transitionDuration, 2), '光晕淡出 200（:284），宽仍 400（:280）').toEqual([200, 400])
     expect(leaving.glow.transitionProperty).toBe('opacity, width')
     // 选中过一次之后，光晕的闲置宽回到 idle_width × 1.08（:280）。
-    await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 3000 }).toBeCloseTo(0.864 * width, 0)
+    await expect.poll(async () => (await styleOf(button)).glow.width, { timeout: 20_000 }).toBeCloseTo(0.864 * width, 0)
   })
 
   test('Esc 暂停后鼠标悬停：按钮与色块上没有焦点环（官方没有环）；方向键选中时才有可见的环，鼠标再动就收掉', async ({ page }) => {

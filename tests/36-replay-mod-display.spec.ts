@@ -16,7 +16,7 @@ import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { collectPageErrors } from './helpers/pageErrors'
 
-const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+const FIXTURE: WatchFixture = { mode: 'osu', setId: 36001, label: 'mod-display', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
 const FRAMES = pressFrames('osu', FIXTURE.objectTimes)
 
 interface Geometry {
@@ -56,6 +56,17 @@ async function readGeometry(page: Page): Promise<Geometry> {
   })
 }
 
+/**
+ * 回放一起播就按空格停住（官方回放的暂停键，状态机的 `replayTogglePause`，只停走时钟、不弹暂停菜单）。
+ * 夹具原先 43 s 就播完（现拉长到约 203 s），播完会离开游玩屏；软件渲染的 CI runner 上每步 Playwright 往返要 2–3.5 s，整条用例的读数与悬停还在做的时候回放已经结束
+ * （2026-12-02 的 full 层：悬停之后画面已是结算页，`mod-display` 找不到）。停住以后用例的结果就和 runner 速度无关。
+ * mod 显示的「启动后 1200 ms 展开」是墙钟计时器（`ModDisplay.svelte`），不随游玩时钟，所以不受暂停影响；几何与悬停的断言原样保留。
+ */
+async function pauseReplay(page: Page): Promise<void> {
+  await page.keyboard.press('Space')
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'replayPaused')
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.OW_36_SHOT_DIR
   if (!dir) return
@@ -73,6 +84,7 @@ for (const size of [
     test('有 mod：右上显示 HD HR，齿轮贴在这一组的底边下面', async ({ page }) => {
       const errors = collectPageErrors(page)
       await openWatch(page, FIXTURE, FRAMES, ['HR', 'HD'])
+      await pauseReplay(page)
       const display = page.getByTestId('mod-display')
       await expect(display).toBeVisible()
       await expect(display).toHaveAttribute('data-mods', 'HD,HR')
@@ -103,6 +115,7 @@ for (const size of [
     test('没有 mod：不画显示，齿轮顶 = 准确率底 + 外边距 10 + 按钮外边距 5', async ({ page }) => {
       const errors = collectPageErrors(page)
       await openWatch(page, FIXTURE, FRAMES, [])
+      await pauseReplay(page)
       await expect(page.getByTestId('watch-cog')).toBeVisible()
       await expect(page.getByTestId('mod-display')).toHaveCount(0)
       await page.waitForTimeout(400)

@@ -51,8 +51,12 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(dir, `${name}.png`) })
 }
 
-/** 第一个物件在 60 s：整个用例期间没有输入也不会 miss、不会失败（失败演出会让 HUD 缩放旋转，按钮的位置随之变）。 */
-const LIVE_FIXTURE: WatchFixture = { mode: 'osu', setId: 13002, label: 'hold-for-menu-live', objectTimes: evenTimes(60_000, 1000, 8), audioMs: 120_000 }
+/**
+ * 第一个物件在 300 s：整个用例期间没有输入也不会 miss、不会失败、谱面也不会播完离开游玩屏（失败演出会让 HUD 缩放旋转，按钮的位置随之变）。
+ * 软件渲染的 CI runner 上每步 Playwright 往返 2–3.5 s，1920 的「始终显示」用例要走 80 s 以上；原先的 60 s 在 run 46791904250 里被走完，
+ * 画面成了结算页（`hold-for-menu` 找不到）。用例时限 120 s，300 s 留足余量。
+ */
+const LIVE_FIXTURE: WatchFixture = { mode: 'osu', setId: 13002, label: 'hold-for-menu-live', objectTimes: evenTimes(300_000, 1000, 8), audioMs: 360_000 }
 
 async function startLive(page: Page): Promise<void> {
   await gotoSongSelect(page)
@@ -349,7 +353,8 @@ test.describe('不要求按住时中键立即暂停', () => {
 })
 
 test.describe('回放里 Esc', () => {
-  const FIXTURE: WatchFixture = { mode: 'osu', setId: 13001, label: 'hold-for-menu', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+  // 回放夹具拉长到约 203 s：慢 runner 上每步往返 2–3.5 s，原先 43 s 的谱面有播完离开游玩屏的风险（同 `36-replay-mod-display.spec.ts`）。
+  const FIXTURE: WatchFixture = { mode: 'osu', setId: 13001, label: 'hold-for-menu', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
   const FRAMES = pressFrames('osu', FIXTURE.objectTimes)
 
   test.describe('默认', () => {
@@ -540,7 +545,7 @@ for (const size of [
     })
 
     test('回放里：按钮与回放浮层同屏', async ({ page }) => {
-      const replay: WatchFixture = { mode: 'osu', setId: 13003, label: 'hold-for-menu-replay', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+      const replay: WatchFixture = { mode: 'osu', setId: 13003, label: 'hold-for-menu-replay', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
       await openWatch(page, replay, pressFrames('osu', replay.objectTimes), ['HR'])
       const c = await buttonCentre(page)
       await page.mouse.move(c.x - 30, c.y - 30, { steps: 5 })

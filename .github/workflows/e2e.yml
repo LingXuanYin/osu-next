@@ -2,6 +2,8 @@ name: E2E
 
 # Tiers (issue #38): core runs on every PR (called from ci.yml), full runs nightly
 # and on demand. The @gpu tier needs a real GPU at 60 Hz and does not run here.
+# The full tier is split into 3 Playwright shards that run as parallel jobs, so its
+# wall clock stays well under the job timeout as the suite grows.
 on:
   workflow_dispatch:
     inputs:
@@ -23,9 +25,15 @@ permissions:
 
 jobs:
   e2e:
-    name: E2E ${{ inputs.tier || 'full' }} (Node 24)
+    name: E2E ${{ inputs.tier || 'full' }}${{ (inputs.tier || 'full') == 'full' && format(' {0}/3', matrix.shard) || '' }} (Node 24)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON((inputs.tier || 'full') == 'full' && '[1,2,3]' || '[1]') }}
+    env:
+      SHARD_ARG: ${{ (inputs.tier || 'full') == 'full' && format('--shard={0}/3', matrix.shard) || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +51,9 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # The release build is the one the site ships: no window.__ow* test hooks.
+      # Runs once per tier run (in the first shard).
       - name: Release build without test hooks
+        if: matrix.shard == 1
         run: |
           npm run build
           npm run build:pages
@@ -53,12 +63,12 @@ jobs:
         run: npm run build:e2e
 
       - name: Run ${{ inputs.tier || 'full' }} tier
-        run: npx playwright test ${{ inputs.tier == 'core' && '--grep @core' || '--grep-invert @gpu' }}
+        run: npx playwright test ${{ inputs.tier == 'core' && '--grep @core' || '--grep-invert @gpu' }} $SHARD_ARG
 
       - name: Upload traces of failed cases
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-${{ inputs.tier || 'full' }}-test-results
+          name: e2e-${{ inputs.tier || 'full' }}-${{ matrix.shard }}-test-results
           path: test-results/
           retention-days: 7

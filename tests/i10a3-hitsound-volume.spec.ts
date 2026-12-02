@@ -28,6 +28,12 @@ async function openAudioSettings(page: Page): Promise<void> {
   await page.getByTestId('settings-volume-hitsound').scrollIntoViewIfNeeded()
 }
 
+test.beforeEach(async ({}, testInfo) => {
+  // Actions 的软件渲染 runner 上每一步 Playwright 往返要 2 s 以上，回放面板那条在轮询存储值的途中就超过了 30 s 的缺省上限
+  // （2026-12-02 full 层 run 46788440780，trace 里设置值之前的各步都通过，只是慢）。和 `36-replay-mod-display.spec.ts` 同样处理。
+  testInfo.setTimeout(120_000)
+})
+
 test.describe('A3：打击音音量', () => {
   test('设置页音量区的打击音滑条：默认 60%，拖动只改打击音总线，刷新后保留', async ({ page }) => {
     await gotoSongSelect(page)
@@ -109,7 +115,7 @@ test.describe('A3：打击音音量', () => {
 
   test('回放设置面板（scope="replay"）的音频组也有「打击音音量」滑条，与设置页同一个值', async ({ page }) => {
     // 官方 `ReplaySettingsOverlay` 与过渡屏右栏共用 `PlayerSettings/AudioSettings.cs`；本仓同一个 `LoaderSettingsGroups` 组件。
-    const fixture: WatchFixture = { mode: 'osu', setId: 10301, label: 'a3-replay', objectTimes: evenTimes(3000, 1000, 40), audioMs: 60_000 }
+    const fixture: WatchFixture = { mode: 'osu', setId: 10301, label: 'a3-replay', objectTimes: evenTimes(3000, 1000, 200), audioMs: 240_000 }
     await openWatch(page, fixture, pressFrames('osu', fixture.objectTimes))
 
     await page.getByTestId('watch-cog').click()
