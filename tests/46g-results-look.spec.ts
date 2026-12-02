@@ -38,6 +38,8 @@ import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
 import { ScoreRank } from '../src/scoring/rank.ts'
 import { BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS } from '../src/scoring/scoreProcessor.ts'
 import { computeRankDisplay, rankLetter } from '../src/screens/resultsRank.ts'
+import { formatAccuracy } from '../src/scoring/formatUtils.ts'
+import { accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from '../src/screens/results/resultsRolling.ts'
 import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, gradeSegments, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
 
 type Rgb = [number, number, number]
@@ -228,6 +230,11 @@ interface SceneRaw {
   grades: { rank: number; start: number; end: number }[]
   stats: { score: number; accuracy: number; maxCombo: number }
   breakdown: number[]
+  /** #17 PR-1：滚动揭晓的数字。`label` 是容器 `aria-label`（终值），`text` 是此刻显示的文字。 */
+  numbers: {
+    score: { text: string; label: string }
+    items: { index: number; text: string; label: string; count: number | null }[]
+  }
   histogram: {
     barHeightPx: number
     bars: {
@@ -324,6 +331,18 @@ async function readScene(page: Page): Promise<SceneRaw> {
       breakdown: Array.from(document.querySelectorAll('[data-testid^="results-breakdown-count-"]')).map((el) =>
         num(getComputedStyle(el).opacity),
       ),
+      numbers: {
+        score: {
+          text: (document.querySelector('[data-testid="results-score"]') as HTMLElement).textContent?.trim() ?? '',
+          label: document.querySelector('[data-testid="results-score"]')?.getAttribute('aria-label') ?? '',
+        },
+        items: Array.from(document.querySelectorAll('[data-stat-index]')).map((el) => ({
+          index: Number((el as HTMLElement).dataset.statIndex),
+          text: el.textContent?.trim() ?? '',
+          label: el.getAttribute('aria-label') ?? '',
+          count: (el as HTMLElement).dataset.count === undefined ? null : Number((el as HTMLElement).dataset.count),
+        })),
+      },
       histogram,
     }
   })
@@ -387,14 +406,64 @@ function nearlyRgb(actual: Rgb, expected: Rgb, what: string): void {
   actual.forEach((v, k) => nearly(v, expected[k] ?? 0, TOL_COLOUR, `${what}（通道 ${k}）`))
 }
 
-/** `t` 是挂载后的毫秒；`t ≥ TIMELINE_END` 时期望值按终态算，DOM 的 data-elapsed 应当是 "Infinity"。 */
-function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, where: string, ctx: Ctx): void {
+/**
+ * #17 PR-1：结算页根节点的时钟走到「圈的时间线」与「最后一项统计滚完」中较晚的那个（`Results.svelte`）；统计项数从页面上读（判定行有几行）。
+ */
+function panelEndMs(s: SceneRaw): number {
+  const statCount = Math.max(3, ...s.numbers.items.map((i) => i.index + 1))
+  return Math.max(TIMELINE_END, rollingEndMs(statCount))
+}
+
+/** 终值：测试自己写死的期望（全中的 {@link CIRCLE_COUNT} 个圆：总分 1 000 000、准确率 100%、连击 n/n、GREAT n、其余判定 0），不读页面自己的 `aria-label`。 */
+interface ExpectedFinal {
+  readonly total: number
+  readonly accuracy: number
+  /** 统计项序号 → 终值文本（不含滚动）：1 最大连击带满数，3 起是判定明细。 */
+  readonly counts: ReadonlyMap<number, { readonly count: number; readonly max?: number }>
+}
+
+const X_FINAL: ExpectedFinal = {
+  total: 1_000_000,
+  accuracy: 1,
+  counts: new Map([
+    [1, { count: CIRCLE_COUNT, max: CIRCLE_COUNT }],
+    [3, { count: CIRCLE_COUNT }],
+    [4, { count: 0 }],
+    [5, { count: 0 }],
+    [6, { count: 0 }],
+  ]),
+}
+
+/**
+ * #17 PR-1：数字滚动的期望值（官方 `TotalScoreCounter` / `StatisticCounter` 3000 ms OutPow10、`AccuracyStatistic` 1500 ms OutQuad，
+ * 起点 450 与 450 + 200 i；`results/resultsRolling.ts`）。终值取自测试里写死的 `expected`；容器 `aria-label` 必须等于它，显示文本必须等于同一个格式化套在 t 时刻的滚动值上。
+ */
+function expectNumbersAt(s: SceneRaw, expected: ExpectedFinal, t: number, at: string): void {
+  const elapsed = t >= panelEndMs(s) ? Number.POSITIVE_INFINITY : t
+  expect(s.numbers.score.label, `${at}：总分容器的 aria-label 是终值`).toBe(expected.total.toLocaleString('en-US'))
+  expect(s.numbers.score.text, `${at}：总分此刻显示的文字`).toBe(rollingCountAt(elapsed, scoreRoll(expected.total)).toLocaleString('en-US'))
+  const accuracyItem = s.numbers.items.find((i) => i.index === 0)
+  expect(accuracyItem?.label, `${at}：准确率容器的 aria-label 是终值`).toBe(formatAccuracy(expected.accuracy))
+  expect(accuracyItem?.text, `${at}：准确率此刻显示的文字`).toBe(formatAccuracy(rollingValueAt(elapsed, accuracyRoll(expected.accuracy))))
+  for (const [index, final] of expected.counts) {
+    const item = s.numbers.items.find((i) => i.index === index)
+    expect(item, `${at}：统计项 ${index} 在页面上`).toBeDefined()
+    if (!item) continue
+    const maxText = final.max === undefined ? '' : `/${final.max}`
+    expect(item.label, `${at}：统计项 ${index} 的 aria-label 是终值`).toBe(`${final.count}${maxText}`)
+    expect(item.text, `${at}：统计项 ${index} 此刻显示的文字`).toBe(`${rollingCountAt(elapsed, statCountRoll(index, final.count))}${maxText}`)
+  }
+}
+
+/** `t` 是挂载后的毫秒；`t ≥ TIMELINE_END` 时圈的期望值按终态算；根节点的时钟要等最后一项数字滚完（`panelEndMs`）才是 "Infinity"。 */
+function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, where: string, ctx: Ctx, expected?: ExpectedFinal): void {
   const at = `${where}（t=${t}）`
   const terminal = t >= TIMELINE_END
   const exp = accuracyTimelineAt(input, terminal ? Number.POSITIVE_INFINITY : t)
-  const expectedAttr = terminal ? 'Infinity' : String(t)
-  expect(s.circleElapsed, `${at}：准确率圈的 data-elapsed 应当是定格的那一刻`).toBe(expectedAttr)
-  expect(s.panelElapsed, `${at}：结算页根节点的 data-elapsed 应当是定格的那一刻`).toBe(expectedAttr)
+  expect(s.circleElapsed, `${at}：准确率圈的 data-elapsed 应当是定格的那一刻`).toBe(terminal ? 'Infinity' : String(t))
+  expect(s.panelElapsed, `${at}：结算页根节点的 data-elapsed 应当是定格的那一刻`).toBe(t >= panelEndMs(s) ? 'Infinity' : String(t))
+  // catch 那一条的 `input` 是只为分级圈拼的占位（评级 D、准确率 0），不是这一局的真实读数，数字的期望值没有依据，不查。
+  if (expected) expectNumbersAt(s, expected, t, at)
   expect(s.rankText, `${at}：圈心的字母`).toBe(computeRankDisplay(input.rank, false, false).text)
 
   nearly(s.fill, exp.fill, 1e-9, `${at}：准确率圈的填充`)
@@ -474,9 +543,17 @@ test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、�
   const ctx = await contextOf(page)
   const first = await readScene(page)
   expect(first.title, '真实入口进来的应当是这份谱面').toBe(TITLE)
-  for (const t of [0, 150, 900, 1700, 1950, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200]) {
+  for (const t of [0, 150, 900, 1700, 1950, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200, 6500]) {
     await freezeResultsAt(page, t)
-    expectSceneAt(await readScene(page), X_INPUT, t, '全中', ctx)
+    const scene = await readScene(page)
+    expectSceneAt(scene, X_INPUT, t, '全中', ctx, X_FINAL)
+    // 滚动真的在滚：中途的总分与准确率都不是终值（读的是同一张现场，不是计算值对计算值）。
+    if (t === 900) {
+      expect(scene.numbers.score.text, '900 ms：总分还在滚').not.toBe(X_FINAL.total.toLocaleString('en-US'))
+      expect(scene.numbers.items.find((i) => i.index === 0)?.text, '900 ms：准确率还在滚').not.toBe(formatAccuracy(X_INPUT.accuracy))
+    }
+    if (t === 0) expect(scene.numbers.score.text, '0 ms：总分从 0 起').toBe('0')
+    if (t === 6500) expect(scene.numbers.score.text, '6500 ms：总分已是终值').toBe('1,000,000')
   }
   // 终态：圈填到修正后的目标值（accuracyFillTarget 的三处修正），徽章六个都出现（X 不隐藏任何一个）。
   const terminal = await readScene(page)

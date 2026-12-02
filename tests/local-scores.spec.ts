@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { test } from './helpers/seededTest'
+import { waitForResultsSettled } from './helpers/resultsSettled'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -109,6 +110,8 @@ async function selectFirstDifficulty(page: import('@playwright/test').Page): Pro
 }
 
 test('打完一局后排行榜标签能看到这条成绩，点击可重放且判定结果与原局一致', { tag: '@gpu' }, async ({ page }) => {
+  // #17 PR-1：结算页数字要滚 3 s 多才到终值，每次等滚完（`waitForResultsSettled`）都加这一段；原来的 30 s 总时限不够。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -123,6 +126,8 @@ test('打完一局后排行榜标签能看到这条成绩，点击可重放且�
   await page.getByTestId('details-tab').click()
 
   await playOnePerfectRound(page, test.info())
+  // #17 PR-1：分数、准确率、判定计数从 0 滚到终值，等滚完再读。
+  await waitForResultsSettled(page)
   const originalScoreText = await page.getByTestId('results-score').textContent()
   const originalRankText = await page.getByTestId('results-rank').textContent()
   const originalAccuracyText = await page.getByTestId('results-accuracy').textContent()
@@ -179,6 +184,7 @@ test('打完一局后排行榜标签能看到这条成绩，点击可重放且�
   await page.getByTestId('results-replay').click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+  await waitForResultsSettled(page)
   await expect(page.getByTestId('results-score')).toHaveText(originalScoreText!)
   await expect(page.getByTestId('results-rank')).toHaveText(originalRankText!)
   await expect(page.getByTestId('results-accuracy')).toHaveText(originalAccuracyText!)

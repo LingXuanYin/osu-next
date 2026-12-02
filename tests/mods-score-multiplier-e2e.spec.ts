@@ -17,6 +17,7 @@
 // 防「开错另一份谱面」的目的不变（02c / DEBTS D78）：开的是刚选中的、标题与难度名都唯一的那一行。
 import { expect } from '@playwright/test'
 import { test } from './helpers/seededTest'
+import { waitForResultsSettled } from './helpers/resultsSettled'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -157,6 +158,8 @@ function parseScoreText(text: string): number {
 }
 
 test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），且写进本地排行榜', { tag: '@gpu' }, async ({ page }) => {
+  // #17 PR-1：结算页数字要滚 3 s 多才到终值，每次等滚完（`waitForResultsSettled`）都加这一段；原来的 30 s 总时限不够。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -170,6 +173,8 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   // 与第二轮对称：等的是这份文件对应的那一行。
   await expect(setImportedFrom(page, 'nomod.osz')).toHaveCount(1, { timeout: 20000 })
   await playOnePerfectRound(page, 'nomod.osz')
+  // #17 PR-1：总分从 0 滚到终值，等滚完再读。
+  await waitForResultsSettled(page)
   const nomodScoreText = await page.getByTestId('results-score').textContent()
   const nomodScore = parseScoreText(nomodScoreText!)
   expect(nomodScore, `nomod 结算分数应该 > 0，实际文本=${nomodScoreText}`).toBeGreaterThan(0)
@@ -189,6 +194,7 @@ test('DT 结算分数 = nomod 结算分数 × 1.23（官方 golden 倍率），�
   await expect(dtChip).toHaveClass(/active/)
 
   await playOnePerfectRound(page, 'dt.osz')
+  await waitForResultsSettled(page)
   const dtScoreText = await page.getByTestId('results-score').textContent()
   const dtScore = parseScoreText(dtScoreText!)
 

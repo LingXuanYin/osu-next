@@ -137,6 +137,7 @@
   import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
   // 23c：变速不变调——DT / HT 不勾 Adjust pitch 时，音轨换成时间伸缩过的那份（worker 里算）。
   import { playTrackCache } from '../audio/playTrackCache.ts'
+  import { resultsTrack } from './results/resultsTrack.ts'
   import { createReplayRecorder } from '../replay/recorder.ts'
   import { attachRecordingPatch, attachPlaybackPatch, type RulesetInputPatch } from '../replay/patch.ts'
   import { ReplayPlayer } from '../replay/player.ts'
@@ -252,7 +253,7 @@
     /** 25 号票：`replay` 为本局录制到的完整回放——真人游玩时是 `createReplayRecorder` 录到的，
      *  重看/autoplay 时是 `undefined`（没有"重看回放的回放"这个概念）。调用方不需要这个参数时
      *  可以忽略——函数类型允许比声明更少的形参个数，`App.svelte` 现有的单参 handler 不需要改。 */
-    onFinish: (state: ModeRulesetScoreState, replay?: Replay) => void
+    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void) => void
     /** 退出到选歌页——暂停菜单的「退出」按钮。调用方（`App.svelte`）暂未接线时留空兜底成 no-op，
      *  接线代码见本票 PR 描述。 */
     onQuit?: () => void
@@ -1199,7 +1200,9 @@
             const backdrop = scene.backdrop.getState(performance.now())
             publishResultsBackgroundHandoff({ brightness: 1 - backdrop.dim, blurPx: backdrop.blurSigma }, performance.now())
           }
-          onFinish(scoreState, finishedReplay)
+          // 音轨的交接由 `App.handleFinish` 在确认真的进结算页之后调（第三个参数），不在这里先交：它的第一行 guard 可能直接返回，时钟就成了孤儿。
+          const failed = scoreState.hasFailed
+          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed))
         }
         break
       // 露出菜单（暂停层、失败层）：清空选中，每次露出都从无选中开始。官方 `GameplayMenuOverlay.cs:152`
@@ -1225,6 +1228,30 @@
         void _exhaustive
       }
     }
+  }
+
+  /**
+   * #17 PR-1（方案 1.5）：通关进结算页时，游玩音轨不停，连同它后面的滤波器链一起交给结算页继续放（`results/resultsTrack.ts`，官方出处在那里）。
+   * 同一个 `AudioClock`、同一条音频图，不重建音源、不改路由，所以交接没有缺口也没有咔哒声。只交非失败的一局（失败的、退出的照旧：卸载时销毁）；
+   * 放完（交接前音轨已经结束）也不交。交出去之后本组件把引用置空，卸载时不再碰它们（见卸载清理里的 `clock?.dispose()`、`failLowpass?.disconnect()`）。
+   * 音量回到 1（MU 压低的曲线到此为止）；观看回放时的倍速回到 1（结算页不再是回放的速度）；mod 速率（DT / HT）不动：音轨照原速放完，交接处不跳音高。
+   */
+  function handOffTrackToResults(hasFailed: boolean): void {
+    const handing = clock
+    const lowpass = failLowpass
+    const highpass = failHighpass
+    if (hasFailed || !handing || !lowpass || !highpass || !handing.isPlaying) return
+    handing.setVolume(1)
+    if (isWatching) handing.setUserRate(1)
+    handing.onGameRampReanchor = null
+    const handed = resultsTrack.adopt(handing, () => {
+      lowpass.disconnect()
+      highpass.disconnect()
+    })
+    if (!handed) return
+    clock = null
+    failLowpass = null
+    failHighpass = null
   }
 
   function requestPause(source: 'key' | 'focus'): void {

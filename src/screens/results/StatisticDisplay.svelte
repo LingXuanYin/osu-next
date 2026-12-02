@@ -9,18 +9,21 @@
   //   - 数值只淡入（`StatisticDisplay.cs:80-81`、`:92`）：标题一直显示，数值未淡入时仍占位（`AlwaysPresent`）。
   //   - PERFECT 标记：`ComboStatistic.cs:47-68`，数值右边 10，11、SemiBold、竖直渐变（颜色走令牌）；它自己的不透明度，不跟数值走。
   //
-  // 数值本身不滚动：文本从第一帧起就是终值（46g 裁定 5、Q31）。
+  // 数值滚动（#17 PR-1，推翻 Q31）：`value` 是此刻显示的文本（滚动中是中间值），`finalValue` 是滚完之后的终值；滚动文字占终值的宽度（`FixedWidthText` 的 `reserve`），
+  // 不引起重排；数值容器 `aria-label` 写终值（连同满数），里面滚动的文字 `aria-hidden`。不播时间线时 `value` 一直等于 `finalValue`。
   // 测试 testid 挂在数值元素上（不含标题、不含 PERFECT），它的 textContent 就是「数值 + 满数」。
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
-  import { fitHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM } from './statisticHeaderFit.ts'
+  import { fitHeaderFontUnits, refineHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM, HEADER_REFINE_MAX_STEPS } from './statisticHeaderFit.ts'
 
   interface Props {
     /** 标题（英文显示名，或本仓的基础判定短标签）。展示时大写。 */
     header: string
     /** 标题颜色（CSS 值）。缺省为 `--text-primary`。 */
     headerColour?: string
-    /** 数值文本。 */
+    /** 数值文本：此刻显示的（滚动中是中间值）。 */
     value: string
+    /** 滚完之后的终值文本（读屏的 `aria-label` 与占宽用）；缺省 = `value`（不滚动的用法）。 */
+    finalValue?: string
     /** 数值里不定宽的字符（如 `x` 后缀，见 `fixedWidth.ts` 的 `NEVER_FIXED_WIDTH_X_SUFFIX`）。缺省用 `FixedWidthText` 的默认排除表。 */
     exclude?: readonly string[]
     /** 满数的文本（如 `/4`，照 `CounterStatistic.cs:64` 的 `/{maxCount}`：斜杠与数字之间没有空格；由 `statisticGrid.ts` 的 `maxCountLabel` 给出）。缺省不显示。 */
@@ -36,9 +39,11 @@
     /** 判定计数（`data-count`）与满数（`data-max`），46e 的断言读这两个属性。 */
     dataCount?: number
     dataMax?: number
+    /** 这一项在统计序列里的序号（0 准确率、1 最大连击、3 起判定明细，见 `resultsRolling.ts`）：写成 `data-stat-index`，端到端按它算该项此刻应显示什么。 */
+    statIndex?: number
   }
 
-  let { header, headerColour, value, exclude, max, opacity, perfectOpacity, valueTestId, rowTestId, dataCount, dataMax }: Props = $props()
+  let { header, headerColour, value, finalValue = value, exclude, max, opacity, perfectOpacity, valueTestId, rowTestId, dataCount, dataMax, statIndex }: Props = $props()
 
   // 17q：标题字号。量宽与 `FixedWidthText` 同一口径（取浏览器排出来的实际宽，不查字形表）：先把字号还原到样式表里的 12 再量，
   // 所以重复量不抖动，也不需要读 Svelte 状态（读了会让这个 effect 自己触发自己）。小牌的宽由格子决定（窗口缩放、字体晚到都会变），所以挂 ResizeObserver，字体加载完再量一次。
@@ -66,7 +71,17 @@
         measuredUnits: HEADER_BASE_UNITS,
         availableWidth: usableWidth(pill),
       })
-      if (units < HEADER_BASE_UNITS) text.style.fontSize = `calc(var(--u) * ${units})`
+      if (units >= HEADER_BASE_UNITS) return
+      let current = units
+      text.style.fontSize = `calc(var(--u) * ${current})`
+      // 装上之后用实测复核：宽度对字号不严格成正比（字形前进宽的取整随字号变，Linux 无亚像素排版时尤其明显），只信 12 号读数的线性折算会在个别窗口尺寸下差零点几个像素，
+      // 而小牌尺寸不变、ResizeObserver 不会再触发，就一直停在放不下的字号上。
+      for (let step = 0; step < HEADER_REFINE_MAX_STEPS; step++) {
+        const next = refineHeaderFontUnits({ units: current, measuredWidth: text.getBoundingClientRect().width, availableWidth: usableWidth(pill) })
+        if (next >= current) break
+        current = next
+        text.style.fontSize = `calc(var(--u) * ${current})`
+      }
     }
     fit()
     const observer = new ResizeObserver(fit)
@@ -83,7 +98,7 @@
 <div class="stat" data-testid={rowTestId}>
   <div class="stat-header" style:color={headerColour} bind:this={pillEl}><span class="stat-header-text" style:letter-spacing="{HEADER_LETTER_SPACING_EM}em" bind:this={textEl}>{header.toUpperCase()}</span></div>
   <div class="stat-line">
-    <span class="stat-value" data-testid={valueTestId} data-count={dataCount} data-max={dataMax} style:opacity={opacity}><FixedWidthText text={value} {exclude} />{#if max !== undefined}<span class="stat-max"><FixedWidthText text={max} /></span>{/if}</span>
+    <span class="stat-value" data-testid={valueTestId} data-count={dataCount} data-max={dataMax} data-stat-index={statIndex} role="img" aria-label={`${finalValue}${max ?? ''}`} style:opacity={opacity}><span aria-hidden="true"><FixedWidthText text={value} reserve={finalValue} {exclude} />{#if max !== undefined}<span class="stat-max"><FixedWidthText text={max} /></span>{/if}</span></span>
     {#if perfectOpacity !== undefined}
       <span class="stat-perfect" data-testid={valueTestId ? `${valueTestId}-perfect` : undefined} style:opacity={perfectOpacity}>PERFECT</span>
     {/if}

@@ -8,6 +8,8 @@ import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, t
 import { TIMING_DEFAULT, type ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { previewStartMs } from '../screens/songSelectPreview.ts'
 import { audioManager } from '../audio/AudioManager.ts'
+import { ResultsTrack, type ResultsTrackClock } from '../screens/results/resultsTrack.ts'
+import { wireResultsTrack } from '../screens/results/resultsTrackWiring.ts'
 
 // 假 `ControlPointInfo`——测试只关心 `JukeboxTrack.controlPoints` 这个字段存在且能原样传递给
 // `beatSyncSource()`，不关心真实的计时点查找逻辑（那是 `beatSync.test.mts` 的职责）。
@@ -2350,4 +2352,214 @@ test('#73 偏移向导的顺序：占用中读快照看不见音乐；先放回�
   await flush()
   assert.equal(lastEl(host).paused, false)
   assert.equal(lastEl(host).playCalls, 2, '开播一次、向导恢复一次；放回那次开播被向导的暂停取消，没有出过声')
+})
+
+// ---- #17 PR-1：结算页继续放的游玩音轨挂在点唱机上（`setExternalTrack`） ----
+
+function fakeExternal(playing = true) {
+  const log: string[] = []
+  const ext = {
+    log,
+    playing,
+    isPlaying: () => ext.playing,
+    timeMs: () => 42_000,
+    lengthMs: () => 180_000,
+    pause: () => {
+      ext.playing = false
+      log.push('pause')
+    },
+    resume: () => {
+      ext.playing = true
+      log.push('resume')
+    },
+    stop: () => {
+      ext.playing = false
+      log.push('stop')
+    },
+    ended: new Set<() => void>(),
+    onEnded: (l: () => void) => {
+      ext.ended.add(l)
+      return () => {
+        ext.ended.delete(l)
+      }
+    },
+  }
+  return ext
+}
+
+test('结算页音轨：快照的 playing、位置与长度读它；播放 / 暂停按钮暂停与继续它、不碰点唱机自己的那条', async () => {
+  const { host, jb } = await sequentialPlaying('a')
+  jb.pause() // 进游玩让位
+  jb.setTrackControlAllowed(true)
+  const ext = fakeExternal()
+  const seen: boolean[] = []
+  jb.subscribe((s) => seen.push(s.playing))
+  jb.setExternalTrack(ext)
+  assert.equal(jb.getSnapshot().playing, true, '外部音轨在放，状态显示在播')
+  assert.equal(jb.currentTimeMs(), 42_000)
+  assert.equal(jb.currentLengthMs(), 180_000)
+  const elements = host.elements.length
+  jb.togglePlayPause()
+  assert.deepEqual(ext.log, ['pause'])
+  assert.equal(jb.getSnapshot().playing, false, '暂停后显示暂停')
+  jb.togglePlayPause()
+  assert.deepEqual(ext.log, ['pause', 'resume'])
+  assert.equal(jb.getSnapshot().playing, true)
+  assert.equal(host.elements.length, elements, '没有为它新建点唱机的元素')
+  assert.deepEqual(seen.slice(-3), [true, false, true])
+})
+
+test('结算页音轨：下一首 / 上一首 / 点选队列项照常换曲（选中虽锁、挂着它时对外不算锁），同时停掉它；换曲只停一次', async () => {
+  for (const action of ['next', 'prev', 'play'] as const) {
+    const { jb } = await sequentialPlaying('b')
+    jb.pause()
+    jb.setSelectionLocked(true)
+    jb.setTrackControlAllowed(true)
+    const ext = fakeExternal()
+    jb.setExternalTrack(ext)
+    assert.equal(jb.getSnapshot().selectionLocked, false, `${action}：挂着时对外不显示锁`)
+    if (action === 'play') jb.play('c')
+    else jb[action]()
+    await flush()
+    assert.deepEqual(ext.log, ['stop'], `${action}：停掉结算页的音轨，只停一次`)
+    assert.notEqual(jb.currentTrack?.id, 'b', `${action}：换到了点唱机的另一首`)
+  }
+})
+
+test('结算页音轨：摘下之后锁恢复显示；控制音轨不被允许时（过渡加载页）暂停与换曲都无效', async () => {
+  const { jb } = await sequentialPlaying('b')
+  jb.pause()
+  jb.setSelectionLocked(true)
+  const ext = fakeExternal()
+  jb.setExternalTrack(ext)
+  jb.setTrackControlAllowed(false)
+  jb.togglePlayPause()
+  jb.next()
+  assert.deepEqual(ext.log, [])
+  assert.equal(jb.currentTrack?.id, 'b')
+  jb.setExternalTrack(null)
+  assert.equal(jb.getSnapshot().selectionLocked, true)
+  assert.equal(jb.getSnapshot().playing, false)
+})
+
+test('结算页音轨：挂着时点唱机的「继续」继续的是它（当前音源），点唱机自己那首不起播', async () => {
+  const { jb } = await sequentialPlaying('a')
+  jb.pause()
+  const ext = fakeExternal(false)
+  jb.setExternalTrack(ext)
+  jb.setTrackControlAllowed(true)
+  jb.resume(true)
+  await flush()
+  assert.deepEqual(ext.log, ['resume'])
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('结算页音轨自然放完：点唱机当场发状态变化，playing 变假（按钮马上切回「播放」）；摘下之后不再响应', async () => {
+  const { jb } = await sequentialPlaying('a')
+  jb.pause()
+  const ext = fakeExternal()
+  jb.setExternalTrack(ext)
+  const seen: boolean[] = []
+  jb.subscribe((s) => seen.push(s.playing))
+  ext.playing = false // 时钟走到末尾，isPlaying 变假
+  for (const l of [...ext.ended]) l()
+  assert.deepEqual(seen, [false], '放完那一刻收到一次通知，playing 为假')
+  jb.setExternalTrack(null)
+  const before = seen.length
+  for (const l of [...ext.ended]) l()
+  assert.equal(ext.ended.size, 0, '摘下后取消了订阅')
+  assert.equal(seen.length, before)
+})
+
+// ---- #17 PR-1：真实的 `JukeboxPlayer` + 真实的 `ResultsTrack`：外部音轨就是点唱机的「当前音源」 ----
+
+function realClock(): ResultsTrackClock & { playing: boolean } {
+  const c = {
+    playing: true,
+    durationMs: 100_000,
+    currentRate: 1,
+    get isPlaying() {
+      return c.playing
+    },
+    getCurrentTimeMs: () => 10_000,
+    pause() {
+      c.playing = false
+    },
+    resume() {
+      c.playing = true
+    },
+    setVolume() {},
+    dispose() {},
+  }
+  return c
+}
+
+async function jukeboxWithResultsTrack() {
+  const { host, jb } = await sequentialPlaying('b')
+  jb.pause() // 进游玩让位（非用户）
+  jb.setSelectionLocked(true)
+  jb.setTrackControlAllowed(true) // 进结算页
+  const track = new ResultsTrack(() => () => {})
+  const clock = realClock()
+  const off = wireResultsTrack({ track, jukebox: jb })
+  track.adopt(clock, () => {})
+  const ownPlaying = (): boolean => host.elements.some((e) => !e.paused)
+  return { host, jb, track, clock, off, ownPlaying }
+}
+
+test('结算页的歌 + 试听占用：试听开始先暂停它、记下放回意图；放回时接着放这首结算页的歌，点唱机自己那首始终没出声（同 #74）', async () => {
+  const { jb, clock, ownPlaying } = await jukeboxWithResultsTrack()
+  assert.equal(jb.getSnapshot().playing, true)
+  jb.holdForPreview()
+  assert.equal(clock.playing, false, '试听占用时结算页的歌暂停')
+  assert.equal(jb.getSnapshot().playing, false)
+  assert.equal(jb.getSnapshot().resumesAfterPreview, true, '放回意图')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(clock.playing, true, '放回后接着放结算页的歌')
+  assert.equal(ownPlaying(), false, '点唱机自己那首没被放起来')
+})
+
+test('结算页的歌 + 试听占用期间用户暂停：放回时不接着放', async () => {
+  const { jb, clock } = await jukeboxWithResultsTrack()
+  jb.holdForPreview()
+  jb.togglePlayPause() // 占用中按「暂停」：意图改为不放回
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(clock.playing, false)
+})
+
+test('结算页的歌 + 偏移向导：系统让位的 pause() / resume() 落在结算页的歌上，不放起点唱机自己那首', async () => {
+  const { jb, clock, ownPlaying } = await jukeboxWithResultsTrack()
+  const wasPlaying = jb.getSnapshot().playing || jb.getSnapshot().startPending // `OffsetWizard.svelte` 的判断
+  assert.equal(wasPlaying, true)
+  jb.pause()
+  assert.equal(clock.playing, false, '向导开着，结算页的歌不压在节拍器上')
+  jb.resume()
+  await flush()
+  assert.equal(clock.playing, true, '关向导后接着放结算页的歌')
+  assert.equal(ownPlaying(), false, '不把旧歌放起来')
+})
+
+test('结算页的歌被用户暂停后回主菜单：用户暂停标记还在，自动开播（ensurePlaying）不会把点唱机的旧歌放起来', async () => {
+  const { jb, track, ownPlaying } = await jukeboxWithResultsTrack()
+  jb.togglePlayPause() // 用户暂停
+  assert.equal(track.isPlaying(), false)
+  track.stop() // 点「首页」
+  jb.setSelectionLocked(false)
+  jb.ensurePlaying() // 主菜单 `attemptAutoplay`
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false)
+  assert.equal(ownPlaying(), false)
+})
+
+test('结算页的歌在放时进度条不可拖（snapshot.seekable 为假），摘下后恢复；点「下一首」之后锁恢复显示、上一首 / 下一首按钮读到锁住', async () => {
+  const { jb, track } = await jukeboxWithResultsTrack()
+  assert.equal(jb.getSnapshot().seekable, false)
+  assert.equal(jb.getSnapshot().selectionLocked, false, '挂着时导航可用')
+  jb.next()
+  await flush()
+  assert.equal(track.active(), false, '下一首把它停掉')
+  assert.equal(jb.getSnapshot().seekable, true)
+  assert.equal(jb.getSnapshot().selectionLocked, true, '之后点唱机的锁照常显示，按钮据此禁用')
 })

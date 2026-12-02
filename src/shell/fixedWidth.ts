@@ -55,3 +55,22 @@ export function fixedWidthSegments(text: string, exclude: readonly string[] = DE
   if (pending !== '') out.push({ kind: 'text', text: pending })
   return out
 }
+
+/** 补位用的空白段：占着格宽 / 文本宽，但没有字符（读屏与 `textContent` 都看不到）。 */
+export type ReservedSegment = FixedWidthSegment | { readonly kind: 'blankCell' } | { readonly kind: 'blankText'; readonly text: string }
+
+/**
+ * 滚动数字用（#17 PR-1）：把 `text` 切成段，再在前面补空白段，使段数与 `reserve`（滚完之后的终值文本）相同；两段按右端对齐，
+ * 补的空白段取 `reserve` 里对应位置的种类（数字格补空白格，千分位 / 小数点补同样的文本宽）。这样滚动时整个数字占的宽度始终是终值的宽度，
+ * 个位数字的位置不动，周围的版面不会随数字变长而重排（官方计数器是居中的自动宽度，会随位数左右挪）。
+ * 没给 `reserve`、或 `text` 不比它短时不补。
+ */
+export function reservedSegments(text: string, reserve?: string, exclude: readonly string[] = DEFAULT_NEVER_FIXED_WIDTH): ReservedSegment[] {
+  const segments = fixedWidthSegments(text, exclude)
+  if (reserve === undefined) return segments
+  const target = fixedWidthSegments(reserve, exclude)
+  const missing = target.length - segments.length
+  if (missing <= 0) return segments
+  const blanks = target.slice(0, missing).map((seg): ReservedSegment => (seg.kind === 'cell' ? { kind: 'blankCell' } : { kind: 'blankText', text: seg.text }))
+  return [...blanks, ...segments]
+}

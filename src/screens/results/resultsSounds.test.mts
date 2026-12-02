@@ -1,14 +1,16 @@
 // 44 段 D：结算入场音（E7）的时刻表。期望值取官方 `.cs` 的常量与分支：
 //   AccuracyCircle.cs:220-227（swoosh：443 ms、音量 0.4）、:304-312（徽章 dink：音高 1 + n × 0.05，最后一枚用 max 样本）、
 //   :322-327（评级字母出现时的 impact，样本按评级选 :375-399）、:330-333（掌声延迟 545 ms）、ResultsScreen.cs:261-313（掌声音量 0.8、按评级选样本）。
-// 分数滚动的打点音（`scoreTickSound`）不做（Q31）：任何评级的时刻表里都不会有它。
+// 填环期间的打点音（`scoreTickSound`，`AccuracyCircle.cs:204`、`:271-288`、`:368-372`；#17 PR-1 推翻 Q31 后做）不在这份静态时刻表里：它是按帧去抖的
+// （`Update` 里 `now - last >= tickPlaybackRate`），由 `nextScoreTick` 逐帧决定，见本文件最后几条。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { BASE_ACCURACY_CUTOFFS } from '../../scoring/scoreProcessor.ts'
 import { TEXT_APPEAR_AT, badgeStates } from '../resultsAccuracyTimeline.ts'
-import { cuesDue, resultsSoundCues, type ResultsSoundCue } from './resultsSounds.ts'
+import { Easing, applyEasing } from '../../storyboard/easing.ts'
+import { cuesDue, nextScoreTick, resultsEntryCues, resultsSoundCues, scoreTickParams, type ResultsSoundCue } from './resultsSounds.ts'
 
 const CUTOFFS = BASE_ACCURACY_CUTOFFS
 
@@ -119,12 +121,70 @@ test('掌声：impact 之后 545 ms（= 2495）、音量 0.8；样本按评级�
   }
 })
 
-test('时刻表按时刻升序，且只有 swoosh / dink / impact / applause 四类：没有分数滚动的打点音（Q31）', () => {
+test('静态时刻表按时刻升序，只有 swoosh / dink / impact / applause 四类；打点音不在表里（它按帧去抖，见 nextScoreTick）', () => {
   for (const rank of [ScoreRank.X, ScoreRank.S, ScoreRank.A, ScoreRank.B, ScoreRank.D, ScoreRank.F]) {
     const cues = cuesFor(rank, 0.9)
     for (let i = 1; i < cues.length; i++) assert.ok(cues[i]!.atMs >= cues[i - 1]!.atMs)
     assert.ok(cues.every((c) => ['swoosh', 'dink', 'impact', 'applause'].includes(c.kind)))
-    assert.ok(cues.every((c) => !c.sample.toLowerCase().includes('tick')))
+    assert.ok(cues.every((c) => c.sample !== 'resultsScoreTick'))
+  }
+})
+
+test('打点音参数（AccuracyCircle.cs:275-286）：间隔 18 → 300 ms、音高 1 → 1 + 目标、音量 0.6 → 1，三条都是 3000 ms 的 OutSine', () => {
+  const target = 0.8
+  const at = (elapsed: number) => scoreTickParams(elapsed, target)!
+  const start = at(450)
+  assert.equal(start.intervalMs, 18)
+  assert.equal(start.pitch, 1)
+  assert.equal(start.volume, 0.6)
+  const q = applyEasing(Easing.OutSine, 0.25)
+  const mid = at(450 + 750)
+  assert.ok(Math.abs(mid.intervalMs - (18 + (300 - 18) * q)) < 1e-9)
+  assert.ok(Math.abs(mid.pitch - (1 + target * q)) < 1e-9)
+  assert.ok(Math.abs(mid.volume - (0.6 + 0.4 * q)) < 1e-9)
+  // 只响到评级落下（1950 ms）：此时三条曲线只走了 OutSine 的前半段
+  const end = at(1949)
+  const half = applyEasing(Easing.OutSine, 1499 / 3000)
+  assert.ok(Math.abs(end.intervalMs - (18 + 282 * half)) < 1e-9)
+  assert.ok(end.intervalMs < 300 && end.pitch < 1 + target && end.volume < 1)
+})
+
+test('打点音只在 [450, 1950) 内响（isTicking 在准确率圈起填时置真、评级落下时置假，:271-288、:318-322）', () => {
+  assert.equal(scoreTickParams(449, 0.9), null)
+  assert.notEqual(scoreTickParams(450, 0.9), null)
+  assert.notEqual(scoreTickParams(1949, 0.9), null)
+  assert.equal(scoreTickParams(1950, 0.9), null)
+  assert.equal(scoreTickParams(Number.POSITIVE_INFINITY, 0.9), null)
+})
+
+test('nextScoreTick：每帧至多一声；距上一声不到「当时的间隔」不响；一帧很长也只补一声，不连发（官方 Update 的去抖）', () => {
+  const first = nextScoreTick(450, Number.NEGATIVE_INFINITY, 0.9)
+  assert.ok(first !== null)
+  assert.equal(first.atMs, 450)
+  assert.equal(nextScoreTick(460, 450, 0.9), null, '间隔 18 ms：10 ms 之后不响')
+  assert.notEqual(nextScoreTick(475, 450, 0.9), null, '间隔 18 ms 起、缓缓变长：25 ms 之后响')
+  const longFrame = nextScoreTick(900, 450, 0.9)
+  assert.ok(longFrame !== null)
+  assert.equal(longFrame.atMs, 900)
+  assert.equal(nextScoreTick(300, Number.NEGATIVE_INFINITY, 0.9), null, '还没到 450')
+})
+
+test('按 30 Hz 与 60 Hz 的帧序列走一遍：声数随间隔变长而稀疏、间隔单调不减，最后一声早于 1950 ms', () => {
+  for (const frame of [1000 / 60, 1000 / 30]) {
+    const times: number[] = []
+    let last = Number.NEGATIVE_INFINITY
+    for (let t = 0; t < 3000; t += frame) {
+      const tick = nextScoreTick(t, last, 0.9)
+      if (tick) {
+        times.push(tick.atMs)
+        last = tick.atMs
+      }
+    }
+    assert.ok(times.length >= 12 && times.length <= 60, `${frame} ms 帧：${times.length} 声`)
+    assert.ok(times[0]! >= 450 && times.at(-1)! < 1950)
+    const gaps = times.slice(1).map((t, i) => t - times[i]!)
+    for (let i = 1; i < gaps.length; i++) assert.ok(gaps[i]! >= gaps[i - 1]! - frame, '间隔不应变短（容一帧的量化）')
+    assert.ok(gaps.at(-1)! > gaps[0]! * 3, '末尾的间隔明显比开头长')
   }
 })
 
@@ -139,4 +199,11 @@ test('cuesDue：只取时刻已到、还没触发过的；一次跳过多个时�
   assert.equal(jump.due.length, cues.length - 1)
   assert.equal(jump.fired, cues.length)
   assert.deepEqual(cuesDue(cues, jump.fired, 1e9), { due: [], fired: cues.length })
+})
+
+test('入场只有 top-appear 一声（#17 PR-1）：音高 1（ExpandedPanelTopContent.cs:46）；panel-focus 第一张卡官方不响（ScorePanel.cs:208-216，State setter 判 IsLoaded）', () => {
+  const cues = resultsEntryCues()
+  assert.deepEqual(cues.map((c) => c.sample), ['resultsTopAppear'])
+  assert.equal(cues[0]!.pitch, 1)
+  assert.equal(cues[0]!.volume, 1)
 })

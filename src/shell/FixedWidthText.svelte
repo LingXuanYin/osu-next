@@ -17,28 +17,37 @@
   // 字形是格内的绝对定位子元素，水平居中。官方把字形的纹理框放在格中间（`TextBuilderGlyph.cs:16`，`(fixedWidth − Glyph.Width) / 2`）；
   // 本仓按前进框居中，与官方相差约 (lsb − rsb) / 2，可以接受。
   // 排除表里的字符（缺省 `. , :`、空格、U+00A0、U+202F）是普通文本，保持自然宽。
-  import { DEFAULT_FIXED_WIDTH_REFERENCE, DEFAULT_NEVER_FIXED_WIDTH, fixedWidthSegments } from './fixedWidth.ts'
+  import { DEFAULT_FIXED_WIDTH_REFERENCE, DEFAULT_NEVER_FIXED_WIDTH, reservedSegments } from './fixedWidth.ts'
 
+  // 滚动数字（#17 PR-1）：给了 `reserve`（滚完之后的终值文本）时，前面补空白段到终值的段数，整个数字占终值的宽度（见 `reservedSegments`）。
+  // 空白段没有字符、不进 `textContent`；占宽靠 `::before` 的伪元素文本，与数字格同一个办法。
   let {
     text,
     ref = DEFAULT_FIXED_WIDTH_REFERENCE,
     exclude = DEFAULT_NEVER_FIXED_WIDTH,
-  }: { text: string; ref?: string; exclude?: readonly string[] } = $props()
+    reserve,
+  }: { text: string; ref?: string; exclude?: readonly string[]; reserve?: string } = $props()
 
-  const segments = $derived(fixedWidthSegments(text, exclude))
+  const segments = $derived(reservedSegments(text, reserve, exclude))
 </script>
 
-<span class="fixed-width">{#each segments as seg, i (i)}{#if seg.kind === 'cell'}<span class="fw-cell" data-ref={ref}><span class="fw-glyph">{seg.ch}</span></span>{:else}{seg.text}{/if}{/each}</span>
+<span class="fixed-width">{#each segments as seg, i (i)}{#if seg.kind === 'cell'}<span class="fw-cell" data-ref={ref}><span class="fw-glyph">{seg.ch}</span></span>{:else if seg.kind === 'blankCell'}<span class="fw-cell" data-ref={ref}></span>{:else if seg.kind === 'blankText'}<span class="fw-blank" data-ref={seg.text}></span>{:else}{seg.text}{/if}{/each}</span>
 
 <style>
   .fixed-width {
     white-space: nowrap;
+    /* 数字每帧换字符：把重排与重绘圈在这一块里，不连累外面。帧时间之后交给 AGY 在 T4 上量。 */
+    contain: layout paint;
   }
   .fw-cell {
     position: relative;
     display: inline-block;
   }
   .fw-cell::before {
+    content: attr(data-ref);
+    visibility: hidden;
+  }
+  .fw-blank::before {
     content: attr(data-ref);
     visibility: hidden;
   }

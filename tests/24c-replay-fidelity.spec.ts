@@ -25,6 +25,7 @@
 
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
+import { waitForResultsSettled } from './helpers/resultsSettled'
 import { zipSync } from 'fflate'
 import { gotoSongSelect } from './helpers/navigation'
 import { clickUnlessSelected } from './helpers/songSelect43o'
@@ -209,6 +210,8 @@ for (const sc of SCENARIOS) {
     const live = await readState(page)
 
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
+    // #17 PR-1：总分从 0 滚到终值，等滚完再读。
+    await waitForResultsSettled(page)
     const liveScoreText = await page.getByTestId('results-score').textContent()
     const db = await dumpScoresDb(page)
 
@@ -216,6 +219,7 @@ for (const sc of SCENARIOS) {
     await selectFirstDifficulty(page)
     const replayState = await watchFirstScoreAndRead(page)
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 15000 })
+    await waitForResultsSettled(page)
     const replayScoreText = await page.getByTestId('results-score').textContent()
 
     // 语义证明：现场与回放逐项相等（两边同错也会相等，真正的修复检测器是下面的绝对值断言）。

@@ -119,6 +119,24 @@ export interface JukeboxTrack {
   readonly loadBackground?: () => Promise<Blob | null>
 }
 
+/**
+ * #17 PR-1：结算页继续放的游玩音轨（`screens/results/resultsTrack.ts`）。官方里它就是全局的 `MusicController.CurrentTrack`，工具栏音乐按钮、Now Playing、音乐热键都管着它；
+ * 本仓里它是游玩屏留下的独立时钟，由壳层经 `setExternalTrack` 挂到点唱机上：
+ *   - 暂停 / 继续（`togglePlayPause`）、快照的 `playing`、进度条的位置与长度，读写的是它；
+ *   - 下一首 / 上一首 / 点选队列项：先停掉它，再照常切点唱机的曲目（偏离官方：官方结算页锁着选中，这些入口是空操作；这里挂着它时对外显示为没锁）；
+ *   - 点唱机自己要出声（任何开播路径）：同样先停掉它（任一时刻只有一条在响）。
+ */
+export interface JukeboxExternalTrack {
+  isPlaying(): boolean
+  timeMs(): number
+  lengthMs(): number
+  pause(): void
+  resume(): void
+  stop(): void
+  /** 自然放完时通知（返回取消订阅）。点唱机据此发状态变化，按钮马上切回「播放」。 */
+  onEnded(listener: () => void): () => void
+}
+
 export interface JukeboxSnapshot {
   readonly queue: readonly JukeboxTrack[]
   readonly shuffled: boolean
@@ -148,6 +166,8 @@ export interface JukeboxSnapshot {
   readonly trackControlAllowed: boolean
   /** 148：最近一次换曲的方向（官方 `TrackChangeDirection`）。只有「当前曲目换了」那一刻读它才有意义：`next()` / `prev()` 换曲是 `next` / `prev`，点选与 `stop()` 是 `none`。 */
   readonly trackChangeDirection: TrackChangeDirection
+  /** #17 PR-1：进度条能不能拖。挂着结算页的音轨时不能（它没有 seek 入口），浮层据此禁用进度条，不让滑块看起来能动、实际没反应。 */
+  readonly seekable: boolean
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -232,6 +252,8 @@ export class JukeboxPlayer {
    *  见 `stepOrderPosition` 头注释），下一步先重新洗牌再走。 */
   #roundSteps = 0
   #playing = false
+  #external: JukeboxExternalTrack | null = null
+  #offExternalEnded: (() => void) | null = null
   /** 官方 `MusicController.UserPauseRequested`（`git show pinned-b11b274d:osu.Game/Overlays/
    *  MusicController.cs:46`）——只置真、从不由内部调用清空为 `false` 的一半（`Stop(requestedByUser)`
    *  的 `|=`）在 `pause(true)`（`togglePlayPause()` 的暂停分支）；清为 `false` 的一半
@@ -364,17 +386,38 @@ export class JukeboxPlayer {
       queue: this.#queue,
       shuffled: this.#shuffled,
       currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
-      playing: this.#playing,
+      playing: this.#playing || (this.#external?.isPlaying() ?? false),
       startPending: this.#pendingLoad === 'play' || this.#confirming,
       resumesAfterPreview: this.#previewHeld && this.#resumeAfterHold,
-      selectionLocked: this.#selectionLocked,
+      selectionLocked: this.selectionLocked,
       trackControlAllowed: this.#trackControlAllowed,
       trackChangeDirection: this.#trackChangeDirection,
+      seekable: this.#external === null,
     }
   }
 
+  /** 对外显示的锁：挂着结算页音轨时不算锁（见 `JukeboxExternalTrack`：下一首、上一首要能把它换掉）。屏幕自己进出游玩取还的锁在 `#selectionLocked`。 */
   get selectionLocked(): boolean {
-    return this.#selectionLocked
+    return this.#selectionLocked && this.#external === null
+  }
+
+  /** 挂上 / 摘下结算页的音轨（`null` = 摘）。摘下不停它（谁摘谁负责）；状态变了发一次通知，浮层、工具栏据此刷新。 */
+  setExternalTrack(track: JukeboxExternalTrack | null): void {
+    if (this.#external === track) return
+    this.#offExternalEnded?.()
+    this.#external = track
+    this.#offExternalEnded = track?.onEnded(() => this.#emit()) ?? null // 放完：`playing` 随之变假，订阅者当场收到
+    this.#emit()
+  }
+
+  /** 点唱机要自己出声或换曲：先让结算页的音轨停掉。 */
+  #dropExternal(): void {
+    const external = this.#external
+    if (external === null) return
+    this.#offExternalEnded?.()
+    this.#offExternalEnded = null
+    this.#external = null
+    external.stop()
   }
 
   get trackControlAllowed(): boolean {
@@ -430,7 +473,7 @@ export class JukeboxPlayer {
 
   /** 官方 `beatmap.Disabled || !AllowTrackControl`（`MusicController.cs:244`、`:348`）：换曲类入口的统一前置条件。 */
   #canChangeTrack(): boolean {
-    return !this.#selectionLocked && this.#trackControlAllowed
+    return (!this.#selectionLocked || this.#external !== null) && this.#trackControlAllowed
   }
 
   subscribe(listener: Listener): () => void {
@@ -450,6 +493,7 @@ export class JukeboxPlayer {
    *  `stop()`）时为 0；这不是"静息态"信号本身，调用方仍要用 `currentTrack === null` 判断要不要
    *  把 `source` 整体传 `null`（见 `beatSyncSource()`）。 */
   currentTimeMs(): number {
+    if (this.#external !== null) return this.#external.timeMs()
     return (this.#element?.currentTime ?? 0) * 1000
   }
 
@@ -481,6 +525,7 @@ export class JukeboxPlayer {
    * 元数据还没到（`NaN`）时退回队列里这首给的长度；没有曲目为 0。
    */
   currentLengthMs(): number {
+    if (this.#external !== null) return this.#external.lengthMs()
     const d = this.#element?.duration
     if (d !== undefined && Number.isFinite(d) && d > 0) return d * 1000
     return this.currentTrack?.lengthMs ?? 0
@@ -493,6 +538,7 @@ export class JukeboxPlayer {
    */
   seekTo(ms: number): void {
     if (!this.#trackControlAllowed) return
+    if (this.#external !== null) return // 结算页的音轨不支持拖动进度（官方此处可以；本仓的游玩时钟没有 seek 入口，留作后续）
     this.seekToMs(ms)
   }
 
@@ -824,6 +870,7 @@ export class JukeboxPlayer {
     if (myGeneration !== this.#generation) return // 加载期间/等待期间被取代，teardown 已经复位
     if (myEpoch !== this.#playEpoch) return // 兑现之前被 `pause()` 取消，或已有更新的请求接手：不置 `#playing`
     this.#confirming = false
+    this.#dropExternal()
     this.#playing = true
     this.#emit()
   }
@@ -855,10 +902,10 @@ export class JukeboxPlayer {
    *  `music.Play(isNewTrack)` 调用没有传 `requestedByUser`，因此不清空
    *  `UserPauseRequested`——见该字段头注释的默认参数分析）。用户显式点选一首曲目视为一轮的
    *  新起点——`#roundSteps` 归零，不与「点选之前恰好走到哪一步」纠缠。 */
-  #selectAndStart(trackId: string): boolean {
+  #selectAndStart(trackId: string, bypassLock = false): boolean {
     // 38g：官方选歌页设全局选中（`SongSelect.cs:545-563` `Beatmap.Value = …`）在租约期间被禁用。`play(id)` 在入口就返回，
     // 走到这里的只有 `ensurePlaying(新 id)`。
-    if (this.#selectionLocked) return false
+    if (this.#selectionLocked && !bypassLock) return false
     if (this.#missing.has(trackId)) return false // 300：已经不在库里，不播
     const queueIndex = this.#queue.findIndex((t) => t.id === trackId)
     if (queueIndex < 0) return false
@@ -895,8 +942,10 @@ export class JukeboxPlayer {
     // 38g：必须在清 `#userPauseRequested` **之前**返回——被忽略的点选不是一次生效的「用户显式要播」。
     if (!this.#canChangeTrack()) return
     if (this.#missing.has(trackId)) return // 300：已经不在库里，不播（也不算一次用户的显式播放请求）
+    const hadExternal = this.#external !== null // 挂着结算页音轨时 `canChangeTrack` 放行了锁；停掉它之后挂载状态没了，这一次换曲要明说绕过
+    this.#dropExternal()
     this.#userPauseRequested = false
-    this.#selectAndStart(trackId)
+    this.#selectAndStart(trackId, hadExternal)
   }
 
   /** @param requestedByUser 官方 `Stop(bool requestedByUser = false)`：只会把
@@ -913,6 +962,12 @@ export class JukeboxPlayer {
     if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = true
     if (this.#previewHeld) this.#resumeAfterHold = false // #73：试听期间有人要它停（用户暂停、进入游玩让位）：放回时不接着播
+    // #17 PR-1：挂着结算页的音轨时，它就是当前音源：暂停落在它身上（用户暂停的标记上面已经置了；偏移向导等系统让位也走这里）。点唱机自己那条早已让位，不用再动。
+    if (this.#external !== null) {
+      this.#external.pause()
+      this.#emit()
+      return
+    }
     // 38e：加载窗口里还没有元素可 pause()——把意图记下来，加载完成后建好元素但不播（见 `#pendingLoad`）。
     // 用户暂停与系统让位都算：两者都是「现在不要响」，区别只在 `#userPauseRequested`，由上一行单独处理。
     if (this.#pendingLoad !== null) this.#pendingLoad = 'hold'
@@ -937,6 +992,12 @@ export class JukeboxPlayer {
     if (this.#previewHeld) {
       // #73：试听占着音频——只记下意图，放回时再播。必须早于下面的 `#pendingLoad` 分支与纪元递增（那些会真的发起播放）。
       this.#resumeAfterHold = true
+      return
+    }
+    // #17 PR-1：同 `pause()`：挂着结算页的音轨时，继续落在它身上。
+    if (this.#external !== null) {
+      this.#external.resume()
+      this.#emit()
       return
     }
     if (this.#pendingLoad !== null) {
@@ -987,7 +1048,8 @@ export class JukeboxPlayer {
     // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
     // `Stop(true)` / `Play(requestedByUser: true)`）。
     // #73：试听占用中 `#playing` 恒假，按放回意图切：意图为真 → 用户暂停（放回时不播），意图为假 → 用户要播（放回时才响）。
-    if (this.#playing || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
+    // #17 PR-1：结算页的音轨挂着时，它在放就算在播；暂停 / 继续走 `pause(true)` / `resume(true)`，所以用户暂停标记照样置上（回主菜单时不会把旧歌放起来）。
+    if (this.#playing || (this.#external?.isPlaying() ?? false) || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
     else this.resume(true)
   }
 
@@ -1071,6 +1133,7 @@ export class JukeboxPlayer {
     }
     const pos = stepOrderPosition(this.#order.length, this.#currentPos, direction)
     if (pos < 0) return
+    this.#dropExternal() // 真的要换曲了：结算页的音轨同时停掉
     this.#currentPos = pos
     this.#trackChangeDirection = direction === 1 ? 'next' : 'prev'
     this.#roundSteps++
@@ -1109,7 +1172,9 @@ export class JukeboxPlayer {
   prev(): void {
     // 38g：官方 `prev()` 第一行（`MusicController.cs:244-245`）早于「播过 5 s 就重播」的 seek（`:249-253`），所以重播也一并挡。
     if (!this.#canChangeTrack()) return
-    if (this.#element && this.currentTimeMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
+    // 结算页的音轨挂着：上一首就是换到点唱机队列里的上一首，不走下面「放过 5 s 就重播当前」（那是对点唱机自己那条元素说的）。
+    const hadExternal = this.#external !== null
+    if (!hadExternal && this.#element && this.currentTimeMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
       this.#element.currentTime = 0
       this.#emit()
       return
@@ -1133,7 +1198,7 @@ export class JukeboxPlayer {
    *  票面（#73）要求「开始试听停掉游戏内全部音乐」，而且压音量的音轨在静音中会自己放完、切到下一首。 */
   holdForPreview(): void {
     if (this.#previewHeld) return
-    const resumeAfter = this.#playing || this.#pendingLoad === 'play' || this.#confirming
+    const resumeAfter = this.#playing || this.#pendingLoad === 'play' || this.#confirming || (this.#external?.isPlaying() ?? false) // #17 PR-1：结算页的音轨在放也算在播：先暂停它，放回时接着放（同 #74）
     if (resumeAfter) this.pause() // 非用户：不碰 `#userPauseRequested`；要在置占用之前调，否则 `pause()` 会把放回意图清掉
     this.#previewHeld = true
     this.#resumeAfterHold = resumeAfter

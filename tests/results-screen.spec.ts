@@ -6,6 +6,7 @@
 // 沿用 `gameplay-osu-tracer.spec.ts` 的合成谱面手法（不用真实社区谱面，不违反素材边界）。
 import { expect } from '@playwright/test'
 import { test } from './helpers/seededTest'
+import { waitForResultsSettled } from './helpers/resultsSettled'
 import { gotoSongSelect } from './helpers/navigation'
 import { zipSync } from 'fflate'
 import { readFileSync } from 'node:fs'
@@ -116,6 +117,7 @@ async function playOnePerfectRound(page: import('@playwright/test').Page, testIn
 }
 
 test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与真实数据一致的内容', { tag: '@core' }, async ({ page }) => {
+  test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -127,6 +129,8 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   })
 
   await playOnePerfectRound(page, test.info())
+  // #17 PR-1：判定计数从 0 滚到终值（3000 ms OutPow10，第 i 项 450 + 200 i 起），等滚完再读。
+  await waitForResultsSettled(page)
 
   // 判定明细：4 个物件全部 Great（46h 去掉了占比与进度条，原 `results-breakdown-percent-great` toHaveText('100%') 删除，计数断言保留）。
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('4')
@@ -231,7 +235,7 @@ SliderTickRate:2
 256,192,3500,12,0,6500,0:0:0:0:
 300,300,7000,1,0,0:0:0:0:
 `
-  const wavDataUri = synthSoundDataUri({ durationMs: 12000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavDataUri = synthSoundDataUri({ durationMs: 40_000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
   const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
   return Buffer.from(zipSync({ 'spinner.osu': new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
 }
@@ -314,5 +318,87 @@ test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统
   await expect(page.getByTestId('results')).toBeVisible()
   await expect(card).toBeFocused()
 
+  expect(errors).toEqual([])
+})
+
+// ---- #17 PR-1：揭晓与声音 ----
+
+interface UiSoundEventRaw {
+  kind: string
+  tag: string
+  pitch: number
+  volume: number
+  atMs: number
+}
+
+async function readUiSoundEvents(page: import('@playwright/test').Page): Promise<UiSoundEventRaw[]> {
+  return page.evaluate(() => (window as unknown as { __owUiSounds: () => { events: UiSoundEventRaw[] } }).__owUiSounds().events.map((e) => ({ kind: e.kind, tag: e.tag, pitch: e.pitch, volume: e.volume, atMs: e.atMs })))
+}
+
+test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现时只响 top-appear（panel-focus 不响）；填环期间打点音在评级落下前、音高与音量只升不降', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await openResultsAfterPerfectRound(page)
+  await waitForResultsSettled(page)
+
+  const animationNames = await page.evaluate(() => ({
+    main: getComputedStyle(document.querySelector('[data-testid="results"]') as Element).animationName,
+    footer: getComputedStyle(document.querySelector('[data-testid="results-bottom-bar"]') as Element).animationName,
+    footerDuration: getComputedStyle(document.querySelector('[data-testid="results-bottom-bar"]') as Element).animationDuration,
+  }))
+  expect(animationNames.main, '结算页根节点没有整页入场动画（官方没有整页淡入）').toBe('none')
+  expect(animationNames.footer, '底栏自己淡入（Svelte 会给关键帧名加作用域前缀）').toMatch(/results-footer-in$/)
+  expect(animationNames.footerDuration, '底栏淡入 250 ms（官方 `ResultsScreen.cs:403`）').toBe('0.25s')
+
+  const events = (await readUiSoundEvents(page)).filter((e) => e.kind === 'play')
+  const top = events.filter((e) => e.tag === 'results-top-appear')
+  expect(top, 'top-appear 响一次').toHaveLength(1)
+  expect(events.filter((e) => e.tag === 'results-panel-focus'), 'panel-focus 第一张卡官方不响（`ScorePanel.cs:208-216`）').toHaveLength(0)
+
+  const ticks = events.filter((e) => e.tag === 'results-score-tick')
+  const impact = events.find((e) => e.tag === 'results-impact')
+  expect(ticks.length, '填环期间有打点音').toBeGreaterThanOrEqual(5)
+  expect(impact, '评级落下的 impact').toBeDefined()
+  expect(Math.max(...ticks.map((e) => e.atMs)), '评级落下之后不再打点').toBeLessThanOrEqual(impact!.atMs)
+  for (let i = 1; i < ticks.length; i++) {
+    expect(ticks[i]!.pitch, '音高随填充只升不降').toBeGreaterThanOrEqual(ticks[i - 1]!.pitch)
+    expect(ticks[i]!.volume, '音量只升不降').toBeGreaterThanOrEqual(ticks[i - 1]!.volume)
+  }
+  expect(ticks[0]!.volume, '起始音量 0.6').toBeCloseTo(0.6, 1)
+  expect(errors).toEqual([])
+})
+
+test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时间；点「返回选歌」当场停', async ({ page }) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await openResultsOnSpinnerMap(page, true)
+
+  const read = (): Promise<{ state: string; trackTimeMs: number | null }> =>
+    page.evaluate(() => (window as unknown as { __owResultsTrack: () => { state: string; trackTimeMs: number | null } }).__owResultsTrack())
+  const first = await read()
+  expect(first.state, '结算页上音轨还在放（夹具音频 40 s，物件到 7 s，通关时还剩 30 多秒，与跑得多快无关）').toBe('playing')
+  expect(first.trackTimeMs).not.toBeNull()
+  await expect.poll(async () => (await read()).trackTimeMs ?? -1, { message: '音轨在往前走' }).toBeGreaterThan(first.trackTimeMs!)
+  await expect(page.getByTestId('results'), '光晕的节拍来自真实音轨的节拍').toHaveClass(/beat-live/)
+
+  // 工具栏的音乐按钮 / Now Playing 管着这首歌（官方里它就是 `CurrentTrack`）：暂停、继续，再点「下一首」把它换掉。
+  await page.getByTestId('toolbar-jukebox-toggle').click()
+  const playPause = page.getByTestId('jukebox-play-pause')
+  await expect(playPause).toBeEnabled()
+  await playPause.click()
+  await expect.poll(async () => (await read()).trackTimeMs, { message: '暂停后节拍读不到时间' }).toBeNull()
+  expect((await read()).state, '暂停的仍是手里那条').toBe('playing')
+  await playPause.click()
+  await expect.poll(async () => (await read()).trackTimeMs, { message: '继续后接着走' }).not.toBeNull()
+  await page.getByTestId('jukebox-next').click()
+  expect((await read()).state, '下一首把结算页的歌停掉').toBe('idle')
+  await page.getByTestId('toolbar-jukebox-toggle').click() // 收起浮层，免得下面那一下点击只是点掉浮层
+  await expect(page.getByTestId('jukebox-popover')).toHaveAttribute('data-open', 'false')
+
+  await page.getByTestId('results-back').click()
+  expect((await read()).state, '点返回当场不再是在放').toBe('idle')
+  await expect(page.getByTestId('song-select')).toBeVisible()
+  expect((await read()).state).toBe('idle')
   expect(errors).toEqual([])
 })
