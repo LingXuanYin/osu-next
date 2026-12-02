@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ResultsTrack, type ResultsTrackClock } from './resultsTrack.ts'
-import { handOffIfEnteringResults, resultsTrackBelongsTo, wireResultsTrack } from './resultsTrackWiring.ts'
+import { createResultsTrackExits, handOffIfEnteringResults, resultsTrackBelongsTo, wireResultsTrack } from './resultsTrackWiring.ts'
 
 function fakeClock(name: string, log: string[]): ResultsTrackClock {
   let playing = true
@@ -36,18 +36,8 @@ function setup() {
     return () => {}
   })
   const externals: Array<unknown> = []
-  const previewListeners = new Set<(s: { playing: unknown }) => void>()
-  const off = wireResultsTrack({
-    track,
-    jukebox: { setExternalTrack: (t) => externals.push(t) },
-    previews: {
-      subscribe(l) {
-        previewListeners.add(l)
-        return () => previewListeners.delete(l)
-      },
-    },
-  })
-  return { track, externals, timers, off, preview: (playing: unknown) => previewListeners.forEach((l) => l({ playing })), flushTimers: () => timers.splice(0).forEach((f) => f()) }
+  const off = wireResultsTrack({ track, jukebox: { setExternalTrack: (t) => externals.push(t) } })
+  return { track, externals, timers, off, flushTimers: () => timers.splice(0).forEach((f) => f()) }
 }
 
 test('接线：接手时点唱机挂上它，停时摘下；摘下之后点唱机不再引用已销毁的音轨', () => {
@@ -57,18 +47,6 @@ test('接线：接手时点唱机挂上它，停时摘下；摘下之后点唱�
   assert.equal(w.externals.at(-1), w.track)
   w.track.stop()
   assert.equal(w.externals.at(-1), null)
-})
-
-test('接线：谱面列表试听占用音频（#74）时结算页的歌停掉；试听空闲（playing 为 null）不动它', () => {
-  const w = setup()
-  const log: string[] = []
-  w.track.adopt(fakeClock('a', log), () => {})
-  w.preview(null)
-  assert.equal(w.track.active(), true)
-  w.preview(123)
-  assert.equal(w.track.active(), false)
-  w.flushTimers()
-  assert.deepEqual(log, ['a:dispose'])
 })
 
 test('接线：回主菜单、重试放行、点唱机开播这几条出口最终都是 stop()：连打两局，第一局的 source 只销毁一次，任一时刻最多一条活着', () => {
@@ -99,13 +77,65 @@ test('屏幕兜底：不是结算页也不是过渡加载页（选歌页、主�
   for (const name of ['select', 'menu', 'settings', 'loader']) assert.equal(resultsTrackBelongsTo(name), false, name)
 })
 
-test('拆线：之后试听不再影响音轨，点唱机的外部音轨清空', () => {
+test('拆线：点唱机的外部音轨清空，之后音轨变化不再通知点唱机', () => {
   const w = setup()
   w.track.adopt(fakeClock('a', []), () => {})
   w.off()
   assert.equal(w.externals.at(-1), null)
-  w.preview(7)
-  assert.equal(w.track.active(), true)
+  const n = w.externals.length
+  w.track.stop()
+  assert.equal(w.externals.length, n)
+})
+
+function exitsSetup() {
+  const log: string[] = []
+  const track = new ResultsTrack(() => () => {})
+  const exits = createResultsTrackExits({
+    track,
+    jukebox: {
+      pause: () => log.push('jukebox.pause'),
+      setSelectionLocked: (b) => log.push(`lock:${b}`),
+      setTrackControlAllowed: (b) => log.push(`control:${b}`),
+    },
+  })
+  const clockLog: string[] = []
+  track.adopt(fakeClock('a', clockLog), () => {})
+  return { track, exits, log }
+}
+
+test('出口：点返回 / 首页（leaving）当场停歌并先关音轨控制，之后还租约才重开；没有音轨时不动控制', () => {
+  const w = exitsSetup()
+  w.exits.leaving()
+  assert.equal(w.track.active(), false)
+  assert.deepEqual(w.log, ['control:false'])
+  w.exits.leavePlayLease()
+  assert.deepEqual(w.log, ['control:false', 'lock:false', 'control:true'])
+  w.log.length = 0
+  w.exits.leaving() // 没有音轨：不关控制（免得没有还租约的失败路径把控制永久关死）
+  assert.deepEqual(w.log, [])
+})
+
+test('出口：还租约（leavePlayLease）也停歌；过渡屏放行（loaderRelease）先停结算页的歌、再让点唱机让位', () => {
+  const a = exitsSetup()
+  a.exits.leavePlayLease()
+  assert.equal(a.track.active(), false)
+  const b = exitsSetup()
+  b.exits.loaderRelease()
+  assert.equal(b.track.active(), false)
+  assert.deepEqual(b.log, ['jukebox.pause'])
+})
+
+test('出口：屏幕兜底——结算页与过渡屏不动，离开它们（选歌页、主菜单）就停', () => {
+  for (const name of ['results', 'play']) {
+    const w = exitsSetup()
+    w.exits.screenChanged(name)
+    assert.equal(w.track.active(), true, name)
+  }
+  for (const name of ['select', 'menu']) {
+    const w = exitsSetup()
+    w.exits.screenChanged(name)
+    assert.equal(w.track.active(), false, name)
+  }
 })
 
 test('handleFinish 入口：屏幕早已离开游玩时不交接（时钟留给游玩屏销毁），屏幕还在游玩才交接一次', () => {

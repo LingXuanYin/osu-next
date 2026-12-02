@@ -87,7 +87,7 @@
   import { cycleFrameStatisticsMode } from './perf/frameStatisticsStore.ts'
   import { jukebox } from './shell/jukebox.ts'
   import { resultsTrack } from './screens/results/resultsTrack.ts'
-  import { handOffIfEnteringResults, resultsTrackBelongsTo, wireResultsTrack } from './screens/results/resultsTrackWiring.ts'
+  import { createResultsTrackExits, handOffIfEnteringResults, wireResultsTrack } from './screens/results/resultsTrackWiring.ts'
   import { previews } from './mirror/appMirror.ts'
   import { syncJukeboxToLibrary } from './shell/jukeboxLibrarySync.ts'
   import { registerBeatFrameProperties } from './shell/beatSync.ts'
@@ -1022,10 +1022,9 @@
   // #17 PR-1：结算页继续放的那条游玩音轨（`screens/results/resultsTrack.ts`，接线见 `resultsTrackWiring.ts`）。离开结算页的出口：重试 / 回放 / autoplay 再看时过渡加载页期间照常放，到放行
   // （`handleLoaderRelease`）才停，与点唱机的 #73 模型一致；回选歌页 / 主菜单（`handleBackToSelect`、`handleToolbarHome`、`leavePlayLease`）当场停。下面的 `$effect` 是兜底：屏幕
   // 既不是结算页也不是过渡加载页就停（幂等）。它让位给别的音源（偏离官方的静音再恢复，原因见 `resultsTrack.ts` 头注释）：点唱机自己开播、谱面列表试听占用音频（#74）。
-  $effect(() => {
-    if (!resultsTrackBelongsTo(screen.name)) resultsTrack.stop()
-  })
-  $effect(() => wireResultsTrack({ track: resultsTrack, jukebox, previews }))
+  const resultsExits = createResultsTrackExits({ track: resultsTrack, jukebox })
+  $effect(() => resultsExits.screenChanged(screen.name))
+  $effect(() => wireResultsTrack({ track: resultsTrack, jukebox }))
 
   function enterPlayLease(): void {
     // #73：进入游玩（含重看）：谱面列表的卡片试听整条停掉，点唱机按先前状态还原——还原先于下面的锁与随后过渡屏放行时的 `jukebox.pause()`（`handleLoaderRelease`），
@@ -1036,9 +1035,7 @@
   }
 
   function leavePlayLease(): void {
-    resultsTrack.stop()
-    jukebox.setSelectionLocked(false)
-    jukebox.setTrackControlAllowed(true)
+    resultsExits.leavePlayLease()
   }
 
   // ---- 16b：游玩前过渡屏的会话 ------------------------------------------------------------------------------
@@ -1558,8 +1555,9 @@
   /** 过渡屏放行（官方 `PlayerLoader.OnSuspending`，`:411-427`）。顺序是裁定 R5 的硬约束，别调换。`lastInteractionMs`：闲置计时的最后一次交互时刻，交给下一次重开的过渡屏沿用。 */
   function handleLoaderRelease(lastInteractionMs: number): void {
     idleCarryMs = lastInteractionMs
-    resultsTrack.stop() // 0. 重试 / 回放前结算页还在放的歌，到放行这一刻才交出去（过渡加载页期间照常放，同点唱机的 #73 模型）
-    jukebox.pause() // 1. 点唱机让位（非用户暂停，不碰 `#userPauseRequested`）：此后游玩曲目起播，不会与它同时在响
+    // 0 与 1 在 `resultsExits.loaderRelease()` 里依次做：0. 重试 / 回放前结算页还在放的歌，到放行这一刻才交出去（过渡加载页期间照常放，同点唱机的 #73 模型）；
+    // 1. 点唱机让位（非用户暂停，不碰 `#userPauseRequested`）：此后游玩曲目起播，不会与它同时在响
+    resultsExits.loaderRelease()
     releaseLoaderSweep() // 2. 立即摘滤镜（官方 `RemoveAndDisposeImmediately`）
     playGate?.release() // 3. 兑现 `startGate`：`Gameplay` 挂输入、`clock.play`、切 `playing`
     if (screen.name === 'play') screen.phase = 'playing'
@@ -1846,7 +1844,7 @@
    * `'none'` = 不响（过渡屏装配失败：官方在 `Exit()` 之前先把 `ValidForResume` 置假，`PlayerLoader.cs:719-729`）。
    */
   async function handleBackToSelect(sound: 'exit' | 'makeCurrent' | 'none' = 'exit'): Promise<void> {
-    resultsTrack.stop() // #17 PR-1：下面要等落库，结算页那条音轨不等，点了就停
+    resultsExits.leaving() // #17 PR-1：下面要等落库，结算页那条音轨不等，点了就停（并关掉音轨控制，直到下面还租约）
     if (sound === 'exit') playScreenExitSound({ kind: 'exit' })
     else if (sound === 'makeCurrent') playScreenExitSound({ kind: 'makeCurrent', target: 'select' })
     // 16b：离开游玩——让还在等皮肤恢复的 `beginPlay` 失效，并记下放行闸，屏幕切走之后再取消它（见下）。
@@ -1888,7 +1886,7 @@
   // 入口回到主菜单，且不再放 Intro"——本函数直接切到 `'menu'`，不经过 `'intro'`，`introPlayed`
   // 不受影响）。
   async function handleToolbarHome(): Promise<void> {
-    resultsTrack.stop() // #17 PR-1：同 `handleBackToSelect`
+    resultsExits.leaving() // #17 PR-1：同 `handleBackToSelect`
     // 44 段 C（C7）：官方「首页」是 `menuScreen.MakeCurrent()`（`OsuGame.cs:1186-1191`）；选歌页的返回键 / Esc 也走这里，结果相同（紧挨主菜单上方的那一屏响一声）。
     playScreenExitSound({ kind: 'makeCurrent', target: 'menu' })
     void closeSettings()

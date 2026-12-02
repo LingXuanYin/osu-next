@@ -176,3 +176,33 @@ test('停：通知订阅者（点唱机据此收回「外部音轨」）；停�
   track.stop()
   assert.deepEqual(seen, [true, false])
 })
+
+test('自然放完：按剩余时长排定时，到点通知 onEnded 与订阅者；暂停取消、继续按新的剩余重排；停之后不再通知', () => {
+  const s = fakeScheduler()
+  const track = new ResultsTrack(s.schedule)
+  const clock = fakeClock(100_000, 110_000)
+  let ended = 0
+  track.onEnded(() => ended++)
+  track.adopt(clock, () => {})
+  s.advance(5000)
+  assert.equal(ended, 0, '还没到')
+  track.pause()
+  clock.now = 110_000
+  s.advance(60_000)
+  assert.equal(ended, 0, '暂停时不会放完')
+  clock.now = 105_000
+  track.resume() // 速率 1.5：剩余 5000 谱面毫秒 ≈ 3334 ms
+  clock.now = 110_000
+  s.advance(3400)
+  assert.equal(ended, 1)
+  assert.equal(track.isPlaying(), false)
+  const stopped = new ResultsTrack(s.schedule)
+  let endedAfterStop = 0
+  stopped.onEnded(() => endedAfterStop++)
+  const c2 = fakeClock(100_000, 110_000)
+  stopped.adopt(c2, () => {})
+  stopped.stop()
+  c2.now = 110_000
+  s.advance(60_000)
+  assert.equal(endedAfterStop, 0)
+})

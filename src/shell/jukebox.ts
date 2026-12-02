@@ -133,6 +133,8 @@ export interface JukeboxExternalTrack {
   pause(): void
   resume(): void
   stop(): void
+  /** 自然放完时通知（返回取消订阅）。点唱机据此发状态变化，按钮马上切回「播放」。 */
+  onEnded(listener: () => void): () => void
 }
 
 export interface JukeboxSnapshot {
@@ -164,6 +166,8 @@ export interface JukeboxSnapshot {
   readonly trackControlAllowed: boolean
   /** 148：最近一次换曲的方向（官方 `TrackChangeDirection`）。只有「当前曲目换了」那一刻读它才有意义：`next()` / `prev()` 换曲是 `next` / `prev`，点选与 `stop()` 是 `none`。 */
   readonly trackChangeDirection: TrackChangeDirection
+  /** #17 PR-1：进度条能不能拖。挂着结算页的音轨时不能（它没有 seek 入口），浮层据此禁用进度条，不让滑块看起来能动、实际没反应。 */
+  readonly seekable: boolean
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -249,6 +253,7 @@ export class JukeboxPlayer {
   #roundSteps = 0
   #playing = false
   #external: JukeboxExternalTrack | null = null
+  #offExternalEnded: (() => void) | null = null
   /** 官方 `MusicController.UserPauseRequested`（`git show pinned-b11b274d:osu.Game/Overlays/
    *  MusicController.cs:46`）——只置真、从不由内部调用清空为 `false` 的一半（`Stop(requestedByUser)`
    *  的 `|=`）在 `pause(true)`（`togglePlayPause()` 的暂停分支）；清为 `false` 的一半
@@ -387,6 +392,7 @@ export class JukeboxPlayer {
       selectionLocked: this.selectionLocked,
       trackControlAllowed: this.#trackControlAllowed,
       trackChangeDirection: this.#trackChangeDirection,
+      seekable: this.#external === null,
     }
   }
 
@@ -398,7 +404,9 @@ export class JukeboxPlayer {
   /** 挂上 / 摘下结算页的音轨（`null` = 摘）。摘下不停它（谁摘谁负责）；状态变了发一次通知，浮层、工具栏据此刷新。 */
   setExternalTrack(track: JukeboxExternalTrack | null): void {
     if (this.#external === track) return
+    this.#offExternalEnded?.()
     this.#external = track
+    this.#offExternalEnded = track?.onEnded(() => this.#emit()) ?? null // 放完：`playing` 随之变假，订阅者当场收到
     this.#emit()
   }
 
@@ -406,6 +414,8 @@ export class JukeboxPlayer {
   #dropExternal(): void {
     const external = this.#external
     if (external === null) return
+    this.#offExternalEnded?.()
+    this.#offExternalEnded = null
     this.#external = null
     external.stop()
   }
@@ -952,6 +962,12 @@ export class JukeboxPlayer {
     if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = true
     if (this.#previewHeld) this.#resumeAfterHold = false // #73：试听期间有人要它停（用户暂停、进入游玩让位）：放回时不接着播
+    // #17 PR-1：挂着结算页的音轨时，它就是当前音源：暂停落在它身上（用户暂停的标记上面已经置了；偏移向导等系统让位也走这里）。点唱机自己那条早已让位，不用再动。
+    if (this.#external !== null) {
+      this.#external.pause()
+      this.#emit()
+      return
+    }
     // 38e：加载窗口里还没有元素可 pause()——把意图记下来，加载完成后建好元素但不播（见 `#pendingLoad`）。
     // 用户暂停与系统让位都算：两者都是「现在不要响」，区别只在 `#userPauseRequested`，由上一行单独处理。
     if (this.#pendingLoad !== null) this.#pendingLoad = 'hold'
@@ -976,6 +992,12 @@ export class JukeboxPlayer {
     if (this.#previewHeld) {
       // #73：试听占着音频——只记下意图，放回时再播。必须早于下面的 `#pendingLoad` 分支与纪元递增（那些会真的发起播放）。
       this.#resumeAfterHold = true
+      return
+    }
+    // #17 PR-1：同 `pause()`：挂着结算页的音轨时，继续落在它身上。
+    if (this.#external !== null) {
+      this.#external.resume()
+      this.#emit()
       return
     }
     if (this.#pendingLoad !== null) {
@@ -1023,17 +1045,11 @@ export class JukeboxPlayer {
   togglePlayPause(): void {
     // 38g（D178）：官方 `TogglePause()` 第一行（`MusicController.cs:214-215`）。
     if (!this.#trackControlAllowed) return
-    // #17 PR-1：结算页的音轨挂着时，播放 / 暂停管它（官方里它就是 `CurrentTrack`），不碰点唱机自己的那条。
-    if (this.#external !== null) {
-      if (this.#external.isPlaying()) this.#external.pause()
-      else this.#external.resume()
-      this.#emit()
-      return
-    }
     // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
     // `Stop(true)` / `Play(requestedByUser: true)`）。
     // #73：试听占用中 `#playing` 恒假，按放回意图切：意图为真 → 用户暂停（放回时不播），意图为假 → 用户要播（放回时才响）。
-    if (this.#playing || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
+    // #17 PR-1：结算页的音轨挂着时，它在放就算在播；暂停 / 继续走 `pause(true)` / `resume(true)`，所以用户暂停标记照样置上（回主菜单时不会把旧歌放起来）。
+    if (this.#playing || (this.#external?.isPlaying() ?? false) || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
     else this.resume(true)
   }
 
@@ -1182,7 +1198,7 @@ export class JukeboxPlayer {
    *  票面（#73）要求「开始试听停掉游戏内全部音乐」，而且压音量的音轨在静音中会自己放完、切到下一首。 */
   holdForPreview(): void {
     if (this.#previewHeld) return
-    const resumeAfter = this.#playing || this.#pendingLoad === 'play' || this.#confirming
+    const resumeAfter = this.#playing || this.#pendingLoad === 'play' || this.#confirming || (this.#external?.isPlaying() ?? false) // #17 PR-1：结算页的音轨在放也算在播：先暂停它，放回时接着放（同 #74）
     if (resumeAfter) this.pause() // 非用户：不碰 `#userPauseRequested`；要在置占用之前调，否则 `pause()` 会把放回意图清掉
     this.#previewHeld = true
     this.#resumeAfterHold = resumeAfter

@@ -123,6 +123,8 @@
    *  本站的队列常驻、没有「列表」开关，所以「收起列表」落成不渲染队列区；官方「列表还在、整排禁用」这个状态不存在，
    *  不做。这三个布尔都读快照、不持有状态，锁的真身在 `jukebox.ts`（`App.svelte` 在游玩与结算期间置值）。 */
   const navigationDisabled = $derived(snapshot.selectionLocked || !snapshot.trackControlAllowed)
+  /** #17 PR-1：挂着结算页的音轨时进度条禁用（它没有 seek 入口）。 */
+  const seekDisabled = $derived(!snapshot.seekable)
   const playPauseDisabled = $derived(!currentTrack || !snapshot.trackControlAllowed)
 
   // ---- 132：播放列表开关（`NowPlayingOverlay.cs:195-202`、`:250-271`；`PlaylistOverlay.cs`）------------------------------------
@@ -227,7 +229,7 @@
   }
 
   function onBarPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || jukebox.currentLengthMs() <= 0) return
+    if (e.button !== 0 || seekDisabled || jukebox.currentLengthMs() <= 0) return
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false }
     barEl?.setPointerCapture(e.pointerId)
     barEl?.focus({ preventScroll: true })
@@ -274,7 +276,7 @@
     if (!open || !barEl || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
     if (!barHovered && document.activeElement !== barEl) return
     const length = jukebox.currentLengthMs()
-    if (!(length > 0)) return
+    if (!(length > 0) || seekDisabled) return
     e.preventDefault()
     e.stopPropagation()
     const step = keyboardSeekStep(length)
@@ -576,9 +578,11 @@
         <!-- 进度条：贴在播放器底边，高 5、悬停 10（`:205-214`、`:525-545`）。键盘左右键只在指针停在条上或条有焦点时生效。 -->
         <div
           class="np-progress"
+          class:np-progress-disabled={seekDisabled}
           bind:this={barEl}
           role="slider"
-          tabindex="0"
+          tabindex={seekDisabled ? -1 : 0}
+          aria-disabled={seekDisabled}
           aria-label={t(ShellStrings.jukeboxSeek)}
           aria-valuemin="0"
           aria-valuemax="0"
@@ -901,6 +905,12 @@
     cursor: pointer;
     touch-action: none;
     outline: none;
+  }
+
+  /* 结算页的歌没有 seek 入口：进度条只显示位置，不接指针。 */
+  .np-progress-disabled {
+    cursor: default;
+    pointer-events: none;
   }
 
   .np-progress:focus-visible {

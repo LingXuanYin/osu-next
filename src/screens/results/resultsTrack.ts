@@ -42,6 +42,8 @@ export class ResultsTrack {
   #clock: ResultsTrackClock | null = null
   #release: (() => void) | null = null
   readonly #listeners = new Set<() => void>()
+  readonly #endListeners = new Set<() => void>()
+  #cancelEnd: (() => void) | null = null
 
   constructor(schedule: Schedule = (fn, ms) => {
     const handle = setTimeout(fn, ms)
@@ -59,8 +61,35 @@ export class ResultsTrack {
     this.stop()
     this.#clock = clock
     this.#release = release
+    this.#armEnd()
     this.#notify()
     return true
+  }
+
+  /** 自然放完的那一刻通知（点唱机据此把按钮切回「播放」）。暂停时不会触发，继续后按剩余时长重新排。 */
+  onEnded(listener: () => void): () => void {
+    this.#endListeners.add(listener)
+    return () => {
+      this.#endListeners.delete(listener)
+    }
+  }
+
+  /** 按剩余时长（谱面毫秒 ÷ 当前速率）排一个「放完了」的定时；到点时读一次时钟确认真放完了，没到就按新剩余重排（速率变过、时钟漂移）。 */
+  #armEnd(): void {
+    this.#cancelEnd?.()
+    this.#cancelEnd = null
+    const clock = this.#clock
+    if (clock === null || !clock.isPlaying) return
+    const remaining = clock.durationMs - clock.getCurrentTimeMs()
+    if (remaining <= 0) return
+    this.#cancelEnd = this.#schedule(() => {
+      this.#cancelEnd = null
+      if (this.#clock !== clock) return
+      if (clock.getCurrentTimeMs() >= clock.durationMs) {
+        for (const listener of [...this.#endListeners]) listener()
+        this.#notify()
+      } else this.#armEnd()
+    }, Math.ceil(remaining / Math.max(clock.currentRate, 0.05)) + 20)
   }
 
   /** 订阅「有没有音轨、在不在放」的变化（接手、暂停、继续、停）。点唱机据此显示状态（`App.svelte` 接线，`resultsTrackWiring.ts`）。 */
@@ -91,6 +120,8 @@ export class ResultsTrack {
     const clock = this.#clock
     if (clock === null || !clock.isPlaying) return
     clock.pause()
+    this.#cancelEnd?.()
+    this.#cancelEnd = null
     this.#notify()
   }
 
@@ -99,6 +130,7 @@ export class ResultsTrack {
     const clock = this.#clock
     if (clock === null || clock.isPlaying || clock.getCurrentTimeMs() >= clock.durationMs) return
     clock.resume(clock.currentRate)
+    this.#armEnd()
     this.#notify()
   }
 
@@ -132,6 +164,8 @@ export class ResultsTrack {
     if (clock === null) return
     this.#clock = null
     this.#release = null
+    this.#cancelEnd?.()
+    this.#cancelEnd = null
     clock.setVolume(RESULTS_TRACK_FADE_FLOOR)
     this.#schedule(() => {
       clock.dispose()
