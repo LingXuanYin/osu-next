@@ -20,6 +20,8 @@
     context: ScoreContext | null
     /** 读本地成绩失败：列表处写一句说明，阶梯照常。 */
     loadFailed?: boolean
+    /** 画不画「同谱面的其他成绩」：autoplay 的局不存档，写「第一条本地成绩」不对，整块隐藏（阶梯照常）。 */
+    showHistory?: boolean
     entry: EntryState
     /** 数字的本地化（`toLocaleString` 的 locale）。 */
     locale: string
@@ -27,7 +29,7 @@
     now: number
   }
 
-  let { ladder, context, loadFailed = false, entry, locale, now }: Props = $props()
+  let { ladder, context, loadFailed = false, showHistory = true, entry, locale, now }: Props = $props()
 
   /** 一级都没够到（失败的局，评级 F）：阶梯整个暗着，下一级处写说明。 */
   const failed = $derived(!ladder.steps.some((s) => s.reached))
@@ -102,7 +104,7 @@
     <p class="ladder-next" data-testid="results-ladder-next" data-reason={failed ? 'failed' : (ladder.next?.reason ?? 'top')}>{nextText}</p>
   </div>
 
-  {#if loadFailed || context === null || shown.length > 0 || context.rows.length === 0}
+  {#if showHistory && (loadFailed || context === null || shown.length > 0 || context.rows.length === 0)}
   <div class="history" data-testid="results-history">
     <h2 class="history-heading">{t(ResultsStrings.historyHeading)}</h2>
     {#if loadFailed}

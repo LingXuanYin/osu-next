@@ -420,6 +420,8 @@
       /** 46h（裁定 5）：那条成绩的游玩时间（`StoredScoreRecord.playedAt`）。结算页「游玩于」照它显示；官方看回放时显示的也是那条成绩的 `Date`（`ExpandedPanelMiddleContent.cs:235-236`）。
        *  27：回放横幅的「录制于」也读它。 */
       playedAt: number
+      /** #17 PR-3：这条成绩所在难度的身份哈希（`StoredScoreRecord.beatmapMd5`）。必填：缺了它，看完回放回到的结算页取不到同谱面的其他成绩（历史、阶梯、个人最佳）。 */
+      beatmapMd5: string
     }) => void
     /** 30 号票：从排行榜标签点开一条历史成绩——打开成绩详情页。统计由回放重新模拟得出（`loadScoreDetail`），
      *  本页只负责找到谱面与回放、把结果连同「这条成绩在哪个难度下」交给 `App.svelte`。回放要从详情页的「回放」再进（官方点卡片是 `PresentScore`）。 */
@@ -3110,6 +3112,7 @@
         backgroundBytes,
         replay,
         playedAt: record.playedAt,
+        beatmapMd5: record.beatmapMd5,
         setId: row.set.id,
         difficultyFilename: row.diff.difficultyFilename,
         // 第四修复轮第 0 步：`archive` 在本函数前面已经 `loadArchive(row.set.id)` 过——

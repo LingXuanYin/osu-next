@@ -48,6 +48,7 @@
   import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
   import AccuracyCircle from './results/AccuracyCircle.svelte'
   import StatisticItem from './results/StatisticItem.svelte'
+  import { hasAutoplayMod } from '../mods/automationMods.ts'
   import ScoreContextPanel from './results/ScoreContext.svelte'
   import CatchPositionChart from './results/CatchPositionChart.svelte'
   import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
@@ -581,13 +582,12 @@
     const md5 = beatmapMd5
     const playMode = mode
     if (md5 === undefined || playMode === undefined) return
-    listAllScores(scoreStore).then(
-      (all) => scoreContext.set(buildScoreContext(all, { beatmapMd5: md5, mode: playMode }, { totalScore: state.totalScore, playedAt, hasFailed: state.hasFailed })),
-      (err: unknown) => {
-        console.error('Failed to read the local scores for the results screen (history and personal best are left out)', err)
+    listAllScores(scoreStore)
+      .then((all) => scoreContext.set(buildScoreContext(all, { beatmapMd5: md5, mode: playMode }, { totalScore: state.totalScore, playedAt, hasFailed: state.hasFailed })))
+      .catch((err: unknown) => {
+        console.error('Failed to build the local score context for the results screen (history and personal best are left out)', err)
         scoreContextFailed.set(true)
-      },
-    )
+      })
   }
 
   // #17 PR-2：分组入场（`results/resultsEntry.ts`）：组 0 谱面信息、组 1 玩家信息、组 2 总分（评级盘随组 0 从右侧进，在 `AccuracyCircle.svelte`）。
@@ -939,7 +939,7 @@
 
     <!-- #17 PR-3：评级阶梯与同谱面的其他本地成绩，排在成绩卡下面（不在 `.card` 里：卡是 `role="button"`，点它切换统计面板）。 -->
     {#if beatmapMd5 !== undefined}
-      <ScoreContextPanel ladder={ladder} context={$scoreContext} loadFailed={$scoreContextFailed} entry={contextEntry} locale={numberLocale} now={contextNow} />
+      <ScoreContextPanel ladder={ladder} context={$scoreContext} loadFailed={$scoreContextFailed} showHistory={!hasAutoplayMod(mods)} entry={contextEntry} locale={numberLocale} now={contextNow} />
     {/if}
 
     <!-- #17 PR-2：右侧 D 形评级盘（`ArgonScoreRankDisplay.cs`，见 `results/AccuracyCircle.svelte`）。统计面板打开时让位（淡出、右移）。 -->
