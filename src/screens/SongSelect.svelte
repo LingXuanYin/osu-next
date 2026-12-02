@@ -5600,6 +5600,7 @@
                   new Set(item.rows.map((r) => diffKeyOf(r))),
                 )}
                 {@const spreadOn = spread.shown && setSpreadEnabled({ expanded: open, scoped: scope !== null })}
+                {@const barStar = Math.max(0, ...item.rows.map((r) => liveStarRating(r) ?? 0))}
                 <!-- 43o：集合面板（官方 `PanelBeatmapSet`，高 72 单位）：两行（标题、艺术家，取集合元数据 = 存储顺序第一个难度，Q4）加一行色块条（R35）。面板上没有按钮（官方同）。
                      点它选推荐难度（= 显示顺序第一个，R22），已展开也不收起（R15）。 -->
                 <div
@@ -5616,7 +5617,7 @@
                   role="button"
                   tabindex="0"
                   aria-expanded={open}
-                  style="height: {panelHeight}px; margin-top: {panelGap}px; transform: {panelTransform(position, item.key)}; --ss-panel-x: {panelStateUnits(item)}; --ss-panel-reserve: {panelMaxXOffsetUnits('set')};"
+                  style="height: {panelHeight}px; margin-top: {panelGap}px; transform: {panelTransform(position, item.key)}; --ss-panel-x: {panelStateUnits(item)}; --ss-panel-reserve: {panelMaxXOffsetUnits('set')}; --ss-bar-colour: {starColour(barStar)};"
                   onclick={() => activate(item)}
                   onkeydown={(e) => handlePanelKeydown(e, item)}
                   oncontextmenu={(e) => openPanelMenu(e, { kind: 'set', item })}
@@ -5676,6 +5677,7 @@
                     </div>
                   </div>
                   <PanelLayers itemKey={item.key} lit={isLit(item)} keyboard={isKeyboardSelected(item)} depth={panelDepthLayer('set')} {beat} {activation} />
+                  <span class="ss-edge-bar" aria-hidden="true"></span>
                 </div>
                 <!-- 49p：色块条可点时的键盘 / 读屏入口。面板（`role="button"`）的兄弟，不是后代：Tab 在面板之后紧接着到它，Enter / Space 与鼠标点色块条是同一个动作（`scopeToSet`），
                      可读名称与原来色块条按钮的一样。视觉上不占位（1×1、剪空、回收 1px 的外边距），键盘焦点环画在上面的色块条上（`.ss-set:has(+ .ss-spread-key:focus-visible)`）。
@@ -5816,6 +5818,7 @@
                     </div>
                   {/if}
                   <PanelLayers itemKey={item.key} lit={isLit(item)} keyboard={isKeyboardSelected(item)} depth={panelDepthLayer(item.kind)} {beat} {activation} />
+                  <span class="ss-edge-bar" aria-hidden="true"></span>
                 </div>
               {/if}
             {/each}
@@ -7431,6 +7434,9 @@
    *   集合面板：标题 22 粗 = `PanelBeatmapSet.cs:107-110` Heading1；艺术家 16 半粗 = Body；左边距 15；展开时 chevron 淡入变宽（`:178-193`）。
    *   难度面板：难度名 16 半粗 = Body、谱师 14 = Caption1（`PanelBeatmap.cs:137-152`）；图标 9（单独成行 12，`PanelBeatmapStandalone.cs:96-100`）。
    * 颜色全部取本仓已有令牌与 `--star-*`（星级色只在 app.css 出现一次）。 */
+  .ss-group-header { --ss-sh: calc(var(--ss-u) * 54 * var(--shear-factor)); }
+  .ss-set { --ss-sh: calc(var(--ss-u) * 72 * var(--shear-factor)); }
+
   .ss-group-header {
     position: relative;
     display: flex;
@@ -7450,16 +7456,16 @@
    * 展开时的发光用星级色（官方 `glow` 的 `ratingColour`，`:157`），折角图标与标题文字各自取 Content1 / Background5（`:158-159`）；其他分组不设这些变量，保持原样。 */
   .ss-group-header {
     background:
-      linear-gradient(to right, var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
-      var(--ss-group-surface, var(--ov-background5));
+      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent var(--ss-strip-edge)),
+      var(--ss-group-surface, var(--surface-4));
   }
 
   .ss-group-header.is-expanded {
     color: var(--text-primary);
     background:
-      linear-gradient(to right, var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-w, 0px), transparent var(--ss-strip-w, 0px)),
+      linear-gradient(var(--shear-angle-grad), var(--ss-group-colour, var(--ov-highlight1)) var(--ss-strip-edge), transparent var(--ss-strip-edge)),
       linear-gradient(to right, color-mix(in srgb, var(--ss-group-glow, var(--ov-highlight1)) 40%, transparent), transparent 50%),
-      var(--ss-group-surface, var(--ov-background5));
+      var(--ss-group-surface, var(--surface-4));
   }
 
   /* 340 票面 5 补（B）：按难度分组的组标题左端露出一条全幅星级色的色带，照官方 `PanelGroupStarDifficulty.cs:155`（backgroundBorder 是全幅星级色）与 `:156`（contentBackground 减半色）的结构：
@@ -7477,6 +7483,9 @@
    * 颜色取本仓的 `--ov-highlight1`（即 `--ss-group-colour` 没设时的缺省）；星级组标题改写 `--ss-group-colour`，其余不变。 */
   .ss-group-header {
     --ss-strip-w: calc(var(--ss-u) * 5);
+    /* 色带与左缘平行：渐变线转到 90deg + 11.31deg（垂直于斜缘），0% 线过左上角；顶边上 x 处的渐变距离 = x × cos(11.31deg) ≈ 0.9806 x。 */
+    --shear-angle-grad: 101.31deg;
+    --ss-strip-edge: calc((var(--ss-sh) + var(--ss-strip-w)) * 0.9806);
   }
 
   .ss-group-header.is-expanded {
@@ -7527,7 +7536,11 @@
    * 阴影：选中或展开 半径 2、无偏移、强调色 0.8；其余 半径 4、下移 1、黑 0.2（单位 × u；`songSelectPanelLayers.ts` 的 `PANEL_EDGE_EFFECT`），颜色在状态变化时 400 ms OutQuint 过渡，
    * 首次挂载的面板没有过渡（新元素不触发 CSS 过渡）。强调色：难度面板是星级色（`--ss-edge-colour`），其他取一个蓝（官方 `4EBFFF`，色值本站自选）。 */
   .ss-group-header, .ss-set, .ss-row {
-    border-radius: calc(var(--ss-u) * 10);
+    /* 全站斜切（design-system「斜切」，`--shear-factor` = 官方 `OsuGame.SHEAR` 0.2）：面板是左缘 /-形倾斜的平行四边形，用 clip-path 只裁底，文字不转。
+     * `--ss-sh` = 面板高 × 斜切因子（高见 `PANEL_UNITS`）：顶边内缩这么多，底边贴着左缘。box-shadow 与 outline 被同一个裁剪切掉左缘斜角，选中与悬停由 PanelLayers 的层和色条表达。
+     * 官方 V2 的面板是圆角矩形（`Panel.cs:109-110`），斜切是本站的视觉语言（所有者裁定），不是官方移植。 */
+    border-radius: var(--radius-xs);
+    clip-path: polygon(var(--ss-sh) 0, 100% 0, 100% 100%, 0 100%);
     overflow: hidden;
     translate: calc(var(--ss-u) * var(--ss-panel-x, 0)) 0;
     box-shadow: 0 calc(var(--ss-u) * 1) calc(var(--ss-u) * 4) rgb(0 0 0 / 0.2);
@@ -7555,6 +7568,28 @@
     background:
       linear-gradient(transparent, transparent) fixed,
       linear-gradient(transparent, transparent);
+  }
+
+  /* 左缘色条（4px，选中 / 展开 5px）：难度面板是星级色、选中时换石墨系的主文字色；集合面板是集内最高星级的颜色。平行四边形，与面板左缘同斜度。
+   * 排在 PanelLayers 之后、画在最上，不接指针。 */
+  .ss-group-header, .ss-set, .ss-row { --ss-bar-w: 4px; }
+  .ss-set.is-expanded, .ss-row.active { --ss-bar-w: 5px; }
+
+  .ss-edge-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--ss-sh) + var(--ss-bar-w));
+    clip-path: polygon(var(--ss-sh) 0, 100% 0, var(--ss-bar-w) 100%, 0 100%);
+    /* 最高档星级的色是近黑紫（--star-11/12），贴在石墨面上看不见：色条的明度抬到至少 0.62。 */
+    background: oklch(from var(--ss-bar-colour, var(--ss-diff-colour, var(--accent))) max(l, 0.62) c h);
+    pointer-events: none;
+    transition: background-color 200ms var(--ease-out-quint);
+  }
+
+  .ss-row.active .ss-edge-bar {
+    background: var(--text-primary);
   }
 
   .ss-group-header[data-lit='true'],
@@ -7630,7 +7665,8 @@
     height: calc(var(--ss-u) * 14);
     display: grid;
     place-items: center;
-    border-radius: 999px;
+    border-radius: 0;
+    clip-path: polygon(calc(var(--ss-u) * 2.8) 0, 100% 0, calc(100% - var(--ss-u) * 2.8) 100%, 0 100%);
     background: rgb(0 0 0 / 0.7);
     color: var(--text-primary);
     font-size: calc(var(--ss-u) * 12);
@@ -7702,7 +7738,8 @@
   .ss-set-chevron svg {
     width: calc(var(--ss-u) * 8);
     height: calc(var(--ss-u) * 8);
-    translate: calc(var(--ss-u) * 1) 0;
+    /* 斜切后白条的视觉中心在容器中心右侧 sh / 2（条在中线高度处左右各斜进 sh / 2）。 */
+    translate: calc(var(--ss-sh) * 0.5) 0;
   }
 
   /* 49k：内容区（官方 `Content`：`CornerRadius = 10`、`Masking = true`，`Panel.cs:129-134`）：背景图与文字都在它里面，所以展开后它们都在白条右边；
@@ -7713,8 +7750,10 @@
     align-self: stretch;
     display: flex;
     align-items: center;
-    padding: 0 calc(var(--ss-u) * (16 + var(--ss-panel-reserve, 0))) 0 calc(var(--ss-u) * 10);
-    border-radius: calc(var(--ss-u) * 10);
+    padding: 0 calc(var(--ss-u) * (16 + var(--ss-panel-reserve, 0))) 0 calc(var(--ss-u) * 20);
+    border-radius: 0;
+    /* 左缘与面板同一斜度：折角白条（展开时）因此也是平行四边形。左内边距 20：标题行处的斜缘 ≈ 11 + 色条 4 之外再留 5。 */
+    clip-path: polygon(var(--ss-sh) 0, 100% 0, 100% 100%, 0 100%);
     overflow: hidden;
   }
 
@@ -7769,7 +7808,8 @@
     flex: none;
     width: calc(var(--ss-u) * 7);
     height: calc(var(--ss-u) * 12);
-    border-radius: 999px;
+    border-radius: 1px;
+    transform: var(--shear-skew);
   }
 
   .ss-spread-chip.is-dim,
@@ -7819,7 +7859,7 @@
   }
 
   .ss-spread.is-actionable {
-    border-radius: calc(var(--ss-u) * 5);
+    border-radius: var(--radius-badge);
     cursor: pointer;
     transition: background-color 200ms var(--ease-out-quint, ease-out);
   }
@@ -7899,6 +7939,7 @@
   }
 
   .ss-row {
+    --ss-sh: calc(var(--ss-u) * 72 * var(--shear-factor));
     --ss-diff-text: var(--star-text-dark);
     position: relative;
     display: flex;
@@ -7918,6 +7959,9 @@
     background: var(--ss-diff-gradient), var(--ss-row-base);
     cursor: pointer;
   }
+
+  /* 集内难度面板高 45：斜切内缩量按它算（排在 `.ss-row` 之后，覆盖 72 的缺省）。 */
+  .ss-row.ss-row-in-set { --ss-sh: calc(var(--ss-u) * 45 * var(--shear-factor)); }
 
   /* 43n：难度面板的三角纹层。`z-index: -1` 落在行自己的层叠上下文里（内联 `transform`）：画在行背景之上、所有内容之下，随行的圆角与 `overflow` 裁剪。 */
   .ss-row-tri {
@@ -7947,10 +7991,11 @@
     flex: none;
     align-self: stretch;
     width: calc(var(--ss-u) * 13);
+    /* 左缘色条是 `.ss-edge-bar`（星级色），图标坐在它右边的石墨面上，不再自带一整块星级色底；起点 = 色条在中线高度处的右缘再留 3 单位。 */
+    margin-left: calc(var(--ss-sh) * 0.5 + var(--ss-bar-w) + var(--ss-u) * 3);
     display: grid;
     place-items: center;
-    background: var(--ss-diff-colour);
-    color: var(--ss-diff-text);
+    color: var(--text-secondary);
   }
 
   .ss-diff-icon.is-large {
@@ -8104,8 +8149,10 @@
 
   .ss-star-pill {
     flex: none;
-    padding: 0 calc(var(--ss-u) * 6);
-    border-radius: 999px;
+    padding: 0 calc(var(--ss-u) * 8);
+    border-radius: 0;
+    /* 斜切徽标：只裁底，数字与星号保持直立；高 17 单位，顶边内缩 17 × 0.2。 */
+    clip-path: polygon(calc(var(--ss-u) * 17 * var(--shear-factor)) 0, 100% 0, calc(100% - var(--ss-u) * 17 * var(--shear-factor)) 100%, 0 100%);
     background: var(--ss-diff-colour);
     color: var(--ss-diff-text);
     font-size: calc(var(--ss-u) * 12.6);
@@ -8495,7 +8542,7 @@
     width: min(calc(var(--ss-u) * 760), calc(100vw - var(--ss-edge) * 2));
     padding: calc(var(--ss-u) * 12);
     border: 1px solid var(--border-strong);
-    border-radius: calc(var(--ss-u) * 10);
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
     box-shadow: var(--shadow-lg);
   }
@@ -8615,7 +8662,7 @@
   /* 两个页脚浮层（Mods / Options）共用的一组：u、斜切按钮（30 高、圆角 7、16 号字）。 */
   .ss-footer-panel {
     --ss-mod-u: var(--ss-u, 1px);
-    --ss-mod-radius: calc(var(--ss-mod-u) * 7);            /* ModSelectPanel.cs:46；ShearedButton.cs:20；ShearedSearchTextBox.cs:21 */
+    --ss-mod-radius: var(--radius-xs);                     /* 官方 7 单位（ModSelectPanel.cs:46；ShearedButton.cs:20；ShearedSearchTextBox.cs:21）；本站圆角阶梯：卡片、按钮、预设列、面板同取 4px，外框取 6px */
     --ss-mod-control-h: calc(var(--ss-mod-u) * 30);        /* FilterControl.cs:164 */
     --ss-mod-control-font: calc(var(--ss-mod-u) * 16);     /* 43f 裁定：同一行一个字号 16 */
     --ss-mod-control-pad: calc(var(--ss-mod-u) * 12);      /* 本仓自选，与 43f 的 `--ss-filter-pad` 同值 */
@@ -8776,6 +8823,32 @@
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--surface-6) transparent;
+  }
+
+  /* 卡片网格比浮层高时最底下一行会被滚动区的下沿切掉半行字（AP / SO 的说明只剩上半）。滚动区在还能往下滚时，下沿 28px 渐隐，字不再被硬切；滚到底时渐隐收为 0。
+   * 渐隐量的基础值是 0（没有溢出、滚动时间线不生效时没有渐隐，最后一行不会被误渐隐）；滚动驱动动画（`animation-timeline: scroll(self)`）在可滚时把它取到 28px、滚到底收回 0；不支持的浏览器整条不生效（`@supports`），保持原样的硬切。 */
+  @property --ss-mod-fade {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .ss-mod-chips-scroll {
+      mask-image: linear-gradient(to bottom, #000 calc(100% - var(--ss-mod-fade)), transparent);
+      animation: ss-mod-fade-out linear both;
+      animation-timeline: scroll(self block);
+    }
+
+    @keyframes ss-mod-fade-out {
+      0%,
+      90% {
+        --ss-mod-fade: 28px;
+      }
+      100% {
+        --ss-mod-fade: 0px;
+      }
+    }
   }
 
   /* ---- 形状层：斜切只画在 `::before` 上（做法与理由见 43f 的「斜切的做法」），宿主与文字不变换 ---- */
@@ -9044,7 +9117,7 @@
      浮层色相下的底色：与页脚同一组 `--surface-*`（官方 `ColourProvider` 随浮层色相换，本仓的色相差异只落在页脚四个角色上，见 `.ss-footer.is-overlay-hue`）。 */
   .ss-footer-content {
     --ss-mod-u: var(--ss-u, 1px);
-    --ss-mod-radius: calc(var(--ss-mod-u) * 7);
+    --ss-mod-radius: var(--radius-xs);
     --ss-mod-skew: calc(var(--shear-angle, 11.31deg) * -1);
     position: absolute;
     z-index: 41;

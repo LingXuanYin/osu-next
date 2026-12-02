@@ -736,6 +736,12 @@
 <style>
   /* 全屏浮层的外壳：顶边由脚本跟着工具栏写（`followToolbarTop`），其余三边贴屏幕。点两侧空白收起。 */
   .listing-root {
+    --dropdown-form-bg: var(--surface-3);
+    --dropdown-form-bg-hover: linear-gradient(to bottom, var(--surface-4), var(--surface-3));
+    --dropdown-form-bg-focus: linear-gradient(to bottom, var(--surface-5), var(--surface-4));
+    --dropdown-header-bg: var(--surface-4);
+    --dropdown-header-hover: var(--surface-5);
+    --dropdown-menu-bg: var(--surface-4);
     position: fixed;
     left: 0;
     right: 0;
@@ -810,6 +816,21 @@
     border-bottom: 1px solid var(--border-default);
     box-shadow: 0 1px 3px hsl(0 0% 0% / 0.25);
   }
+  /* 标题左边一条斜切色条（与选歌列表的面板左缘色条同一做法：平行四边形、4px），不用 box-shadow 光晕。 */
+  .header-titles {
+    position: relative;
+    padding-left: calc(var(--s1) * 16);
+  }
+  .header-titles::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: calc(var(--s1) * 2);
+    bottom: calc(var(--s1) * 2);
+    width: calc(var(--s1) * 4 + var(--s1) * 38 * var(--shear-factor));
+    clip-path: polygon(calc(var(--s1) * 38 * var(--shear-factor)) 0, 100% 0, calc(var(--s1) * 4) 100%, 0 100%);
+    background: var(--accent);
+  }
   .header-title {
     margin: 0;
     font-size: calc(var(--s1) * 24);
@@ -881,8 +902,6 @@
     font-size: calc(var(--s1) * 13);
     font-weight: var(--font-weight-semibold);
     color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .filter-items {
     display: flex;
@@ -890,10 +909,13 @@
     align-items: center;
     gap: calc(var(--s1) * 4) calc(var(--s1) * 10);
   }
+  /* 筛选芯片：底是斜切的平行四边形（`::before` 转 `--shear-skew`），字保持直立；选中 = 石墨高亮底 + 左侧 3px 斜切色条（inset 阴影随底一起斜）。 */
   .filter-item {
     appearance: none;
+    position: relative;
+    z-index: 0;
     border: 0;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-badge);
     background: transparent;
     color: var(--text-secondary);
     font-family: inherit;
@@ -902,14 +924,28 @@
     padding: calc(var(--s1) * 3) calc(var(--s1) * 8);
     cursor: pointer;
   }
+  .filter-item::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: var(--radius-badge);
+    background: transparent;
+    transform: var(--shear-skew);
+    transition: background-color 150ms var(--ease-out-quint);
+  }
   .filter-item:hover {
     color: var(--text-primary);
-    background: var(--surface-3);
+  }
+  .filter-item:hover::before {
+    background: var(--surface-4);
   }
   .filter-item.is-active {
-    color: var(--accent-text);
-    background: var(--surface-3);
-    box-shadow: inset 0 -2px 0 var(--accent);
+    color: var(--text-primary);
+  }
+  .filter-item.is-active::before {
+    background: var(--surface-5);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
   .filter-item:focus-visible,
   .close-btn:focus-visible,
@@ -931,8 +967,9 @@
     vertical-align: middle;
   }
 
+  /* 下拉要放得下最长的选项文字（英文「Automatic (random)」在 200 里被截成「Automatic (rando…」）：宽 260，窄屏封顶到可用宽。 */
   .mirror-dropdown {
-    width: calc(var(--s1) * 200);
+    width: min(calc(var(--s1) * 260), 100%);
   }
   .no-video {
     display: inline-flex;

@@ -16,7 +16,7 @@ export const MENU_CURSOR_JOIN_RADIUS = 4
 /** 翼缘长度（尖到翼尖，沿翼缘）、凹口在轴线上的深度比、尾部半宽、尾端在轴线上的深度（单位，轴线坐标系，内缩多边形）。 */
 const WING_LENGTH = 70
 const NOTCH_DEPTH_RATIO = 0.66
-const TAIL_HALF_WIDTH = 8
+const TAIL_HALF_WIDTH = 6.5
 const TAIL_END_DEPTH = 92
 
 export interface MenuCursorPoint {

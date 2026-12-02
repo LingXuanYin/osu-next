@@ -263,6 +263,9 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
       '--ss-mod-search-text', '--ss-mod-skew', '--ss-mod-switch-active', '--ss-mod-switch-down', '--ss-mod-switch-idle', '--ss-mod-switch-w',
       '--ss-mod-text', '--ss-mod-text-pad-x', '--ss-mod-text-pad-y', '--ss-mod-title-size', '--ss-mod-u', '--ss-mods-extra', '--ss-slot',
       '--ss-stat-ratio', '--ss-undim-from', '--ss-scope-flash',
+      // 斜切改版：面板左缘斜切的内缩量 `--ss-sh`（`.ss-group-header` / `.ss-set` / `.ss-row` 的规则按面板高 × `--shear-factor` 写出）、左缘色条宽 `--ss-bar-w` 与色 `--ss-bar-colour`（集合面板的内联 `style`）、
+      // 组标题色带的斜边位置 `--ss-strip-edge` 与渐变角 `--shear-angle-grad`（`.ss-group-header` 的规则）、Mods 滚动区下沿的渐隐量 `--ss-mod-fade`（`@property` 注册的长度，滚动驱动动画写它）。
+      '--ss-sh', '--ss-bar-w', '--ss-bar-colour', '--ss-strip-edge', '--shear-angle-grad', '--ss-mod-fade',
       // 43q：按住揭示由 `<main>` 上的 `style:--ss-reveal-*` 指令驱动；`--ss-reveal-logo-shift` 是 `@property` 注册过的长度变量（只对它做过渡）。
       '--ss-reveal-logo-shift', '--ss-reveal-opacity', '--ss-reveal-opacity-ms', '--ss-reveal-scale-ms', '--ss-reveal-transform',
       // 43u：页脚随 Mods 浮层换色相（`.ss-footer` 写默认值、`.is-overlay-hue` 写浮层色相下的值：页脚背景、按钮底、按钮悬停底、最深的背景 `--ss-footer-deepest`）；发光层读按钮自己的 `--ss-footer-accent`（每个按钮一个色，不随浮层色相变，49l / 59）；
@@ -282,6 +285,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
       '--sp-collapsed-width', '--sp-content-slide-ms', '--sp-dim-ms', '--sp-panel-fade-ms', '--sp-panel-slide-ms', '--sp-panel-width',
       '--sp-sections-in-ms', '--sp-sections-out-ms', '--sp-sidebar-ms', '--sp-undim-ms',
     ],
+  },
+  {
+    declaredIn: 'src/settings/SettingsScreen.svelte',
+    how: '设置滑块的指示块高：`.slider-row` 的规则里写出（指示块 18 高，输入框自己 26 高作热区，所以与 `--settings-nub-height` 分开），只在抽屉的滑块规则里消费',
+    names: ['--settings-thumb-height'],
   },
   {
     declaredIn: 'src/screens/background/BackgroundImageLayer.svelte',

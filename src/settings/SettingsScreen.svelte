@@ -2092,6 +2092,15 @@
    * `calc(var(--s1) * 单位数)`；下拉经 `unit` 传 `var(--s1)`（`Dropdown.svelte`）。
    * 抽屉里还用到几个全站令牌（字阶、圆角、nub 与轨道），它们在 `app.css` 里是 rem / px；这里在抽屉根节点上按 s1 重新声明，子孙读到的就是缩放后的值，
    * 过渡屏右栏与回放面板（49z、50a）不受影响。字号写在根节点上：没有自己字号的文字（条目标签、侧栏分区名）都继承它。 */
+  /* 抽屉里的 Form 卡片与下拉头部取石墨表面（design-system「表面」）：官方 Form 控件底是 Background4 压暗（`FormControlBackground.cs:104-124`），本站换成中性石墨，色相不再随抽屉主题。
+   * 只在抽屉里覆盖令牌；`Dropdown.svelte` 读同一组 `--dropdown-form-*`，所以抽屉里的下拉与卡片同色。 */
+  .settings-screen {
+    --dropdown-form-bg: var(--surface-3);
+    --dropdown-form-bg-hover: linear-gradient(to bottom, var(--surface-4), var(--surface-3));
+    --dropdown-form-bg-focus: linear-gradient(to bottom, var(--surface-5), var(--surface-4));
+    --dropdown-form-border-hover: var(--border-strong);
+  }
+
   .settings-screen {
     --font-size-body: calc(var(--s1) * 16);
     --font-size-caption1: calc(var(--s1) * 14);
@@ -2637,8 +2646,9 @@
     position: relative;
     isolation: isolate;
     box-sizing: border-box;
-    border: calc(var(--s1) * 2.5) solid var(--dropdown-form-bg);
-    border-radius: calc(var(--s1) * 5);
+    /* 设置分组行：1px 细边、4px 圆角的石墨条，取代官方 Form 卡片的 2.5 粗边 + 5 圆角（冗余的框收轻）。 */
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
     background: var(--dropdown-form-bg);
     transition: border-color 250ms var(--ease-out-quint);
   }
@@ -2650,7 +2660,7 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-    border-radius: calc(var(--s1) * 2.5);
+    border-radius: inherit;
     background: var(--dropdown-form-bg-hover);
     opacity: 0;
     transition: opacity 250ms var(--ease-out-quint);
@@ -2659,7 +2669,7 @@
   .toggle-row:hover,
   .slider-row:not(.offset-row):hover,
   .offset-control:hover {
-    border-color: var(--dropdown-form-border-hover);
+    border-color: var(--border-default);
   }
 
   .toggle-row:hover::before,
@@ -2739,7 +2749,7 @@
   }
 
   .toggle-row-disabled:hover {
-    border-color: var(--dropdown-form-bg);
+    border-color: var(--border-subtle);
   }
 
   .toggle-row-disabled:hover::before {
@@ -2763,11 +2773,14 @@
    * 令牌在本行内改指表单滑条的左段色（Light4）与右段色（Background5，`FormSliderBar.cs:586`、`:589`）。 */
   .slider-row,
   .offset-control {
-    --settings-nub-height: calc(var(--s1) * 40);
-    --settings-nub-width: calc(var(--s1) * 10);
-    --settings-track-height: calc(var(--s1) * 40);
-    --accent: var(--ov-light4);
-    --surface-4: var(--ov-background5);
+    /* 细轨道 + 斜切指示块：轨道 4 高、圆角 2；指示块 8 宽 18 高、斜切 11.31 度（`--shear-skew`）。输入框自己 26 高，是点击与拖动的热区。
+     * 官方 `InnerSlider` 是整条 40 高的圆角块（`FormSliderBar.cs:445-462`、`:642-663`），本站按全站视觉语言换成细轨道，交互（键盘、`input` 事件、分界算法）不变。 */
+    --settings-nub-height: calc(var(--s1) * 26);
+    --settings-nub-width: calc(var(--s1) * 8);
+    --settings-thumb-height: calc(var(--s1) * 18);
+    --settings-track-height: calc(var(--s1) * 4);
+    --accent: var(--ov-highlight1);
+    --surface-4: var(--surface-5);
   }
 
   .slider-row {
@@ -2798,7 +2811,9 @@
     min-width: 0;
     height: var(--settings-nub-height);
     margin: 0;
-    border-radius: calc(var(--s1) * 5);
+    border-radius: calc(var(--s1) * 2);
+    /* 轨道只有 4 高，输入框自己的底色（UA 的深灰 #3b3b3b）不能再被整条 40 高的渐变盖住：显式透明。 */
+    background-color: transparent;
     background-repeat: no-repeat;
     background-position: center;
     background-size: 100% var(--settings-track-height);
@@ -2815,18 +2830,19 @@
     appearance: none;
     box-sizing: border-box;
     width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
-    margin-top: calc((var(--settings-track-height) - var(--settings-nub-height)) / 2);
+    height: var(--settings-thumb-height);
+    margin-top: calc((var(--settings-track-height) - var(--settings-thumb-height)) / 2);
     border: 0;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ov-highlight1), black 10%);
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
     transition: background-color 250ms var(--ease-out-quint);
   }
 
   .slider-row input[type='range']:hover::-webkit-slider-thumb,
   .slider-row input[type='range']:focus-visible::-webkit-slider-thumb,
   .slider-row input[type='range']:active::-webkit-slider-thumb {
-    background: var(--ov-highlight1);
+    background: var(--ov-light4);
   }
 
   .slider-row input[type='range']::-moz-range-track {
@@ -2842,17 +2858,18 @@
   .slider-row input[type='range']::-moz-range-thumb {
     box-sizing: border-box;
     width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
+    height: var(--settings-thumb-height);
     border: 0;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ov-highlight1), black 10%);
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
     transition: background-color 250ms var(--ease-out-quint);
   }
 
   .slider-row input[type='range']:hover::-moz-range-thumb,
   .slider-row input[type='range']:focus-visible::-moz-range-thumb,
   .slider-row input[type='range']:active::-moz-range-thumb {
-    background: var(--ov-highlight1);
+    background: var(--ov-light4);
   }
 
   .slider-row input[type='range']:focus-visible {
