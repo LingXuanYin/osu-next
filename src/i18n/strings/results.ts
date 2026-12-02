@@ -22,6 +22,9 @@ export const ResultsStrings = {
 
   // ---- 统计区 ----
   statisticsHeading: msg('results.stats.heading', 'Statistics'),
+  /** 17q（Refs #17，方案 1.8）：统计面板右上角的「收起」按钮。官方没有这个按钮（只能点卡片或按返回键，`ResultsScreen.cs:425-434`），本仓补的入口，英文自写。 */
+  collapseStatistics: msg('results.stats.collapse', 'Collapse'),
+  collapseStatisticsTitle: msg('results.stats.collapse_title', 'Collapse the statistics panel and go back to the score card'),
   hitDistributionHeading: msg('results.stats.hit_distribution', 'Hit distribution'),
   /** 官方 `RankingStatisticsStrings.AverageHitErrorTitle` / `UnstableRateTitle`（`RankingStatisticsStrings.cs:15`、`:20`，`latest-20261126`）：官方是本地化字符串，英文原文是缺省，各语言补译文。 */
   averageHitErrorTitle: msg('results.stats.average_hit_error_title', 'Average Hit Error'),

@@ -228,7 +228,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
 
   /** 121：退出只发生一次。结算页的退场淡出（100 ms）期间组件还挂着，窗口监听仍在，连按 Esc 不能把 `onBack` 调两次。 */
   let leaving = false
-  /** 303：返回键（Esc、侧键、底栏「返回」）先收统计面板，面板没开才退出（官方 `ResultsScreen.OnBackButton`，`:427-436`；`OsuGame.handleBackButton` 在它返回假时才退出）。 */
+  /**
+   * 303：返回键（Esc、侧键、返回手势）先收统计面板，面板没开才退出（官方 `ResultsScreen.OnBackButton`，`:427-436`；`OsuGame.handleBackButton` 在它返回假时才退出）。
+   * 17q（Refs #17，方案 1.8）：屏幕上写着「返回选歌」的底栏按钮不走这里，直接 `exitNow()`（见底栏）；这是有意偏离官方：官方屏幕上没有写着「返回」的按钮，
+   * 只有返回键，所以官方没有「按钮说返回、结果只收了统计」的情形。返回键本身的行为不变。
+   */
   function requestBack(): void {
     if (statsOpen) {
       closeStatistics()
@@ -310,6 +314,15 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
     fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
     uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
+  }
+
+  /**
+   * 17q：「收起」按钮的点击。收起时面板置 `inert`，按钮正好是焦点，浏览器会把焦点丢到 `body`；这里把焦点交回成绩卡（它是 `tabindex=0` 的 `role="button"`，
+   * 也是展开 / 收起的另一个入口），键盘用户接着从卡上操作。只在点按钮时转移：Esc、点卡片、点面板空白收起时焦点本来就不在面板里的按钮上。
+   */
+  function collapseFromButton(): void {
+    closeStatistics()
+    cardEl?.focus()
   }
 
   function closeStatistics(): void {
@@ -774,6 +787,11 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       inert
       bind:this={panelEl}
     >
+      <!-- 17q（Refs #17，方案 1.8）：右上角的「收起」按钮，本仓补的入口（官方没有，只能点卡片 / 面板空白或按返回键，`ResultsScreen.cs:425-434`）。
+           点它与点面板空白一样收起（冒泡到面板的点击处理，`closeStatistics` 重复调用无副作用），并把焦点交回成绩卡（`collapseFromButton`）；面板隐藏时整块 `inert`，它也不可聚焦。 -->
+      <button type="button" class="stats-collapse" data-testid="results-statistics-collapse" title={t(ResultsStrings.collapseStatisticsTitle)} use:hoverClickSounds={{ tag: 'results-statistics-collapse' }} onclick={collapseFromButton}
+        ><Icon name="times" /><span>{t(ResultsStrings.collapseStatistics)}</span></button
+      >
       <div class="stat-items">
       {#if statsUnavailable}
         <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-unavailable">
@@ -946,31 +964,36 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
        回放不可用时按禁用态：悬停不播、点击播禁用样本。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar">
     <!-- 121（C-08）：按钮照官方 `OsuAnimatedButton` 的结构：圆角 10 的内容层（底色、加色悬停层、文字）随按下缩放，反馈见 `results/osuAnimatedButton.ts`。
-         静息底色：回放 = `DownloadButton` 本地可用时的 Green（`DownloadButton.cs:68-70`），不可用时 `GrayButton` 的 Gray4 乘 Gray9（`OsuAnimatedButton.cs:96`）；
-         重试 = `RetryButton` 的 Green（`RetryButton.cs:44`）；返回在官方是全局页脚的返回钮（另一种元素），这里用 Gray4。 -->
+         静息底色：回放不可用时 `GrayButton` 的 Gray4 乘 Gray9（`OsuAnimatedButton.cs:96`）；返回在官方是全局页脚的返回钮（另一种元素），这里用 Gray4。
+         17q（Refs #17，方案 1.7）有意偏离 V1：官方 V1 回放（本地可用时，`DownloadButton.cs:68-70`）与重试（`RetryButton.cs:44`）都是 Green，两个绿钮并排分不出；
+         这里照 V2 页脚 `ArgonResultsFooter.cs:103`、`:112`（回放 Lime、再来一次 Blue）分开配色，色值本仓自选（`--results-button-replay` / `--results-button-retry`）；
+         各配一个自绘图标（V1 重试钮有图标 `RetryButton.cs:38`；V2 页脚两个钮都有图标 `:99-112`）：播放三角、循环箭头，纯 ASCII 的内联 SVG，颜色跟随文字。 -->
     <button
       type="button"
-      class="bottom-button bb-green"
+      class="bottom-button bb-replay"
       data-testid="results-replay"
       disabled={!canWatchReplay}
       title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
       use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
       use:osuAnimatedButton
-      onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.replay)}</span></span></button
+      onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span></span></button
     >
     <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
     {#if onRetry !== undefined}
       <button
         type="button"
-        class="bottom-button bb-green"
+        class="bottom-button bb-retry"
         data-testid="results-retry"
         title={t(ResultsStrings.retryTitle)}
         use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
         use:osuAnimatedButton
-        onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.retry)}</span></span></button
+        onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span></span></button
       >
     {/if}
-    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} use:osuAnimatedButton onclick={requestBack}
+    <!-- 17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样（统计随页面一起收掉），所以调 `exitNow` 而不是 `requestBack`。
+         官方 `ResultsScreen.OnBackButton`（`:427-436`）让所有「返回」先收统计，但官方屏幕上没有这样一个写着字的按钮，只有返回键；Esc、侧键、返回手势仍走 `requestBack`，先收统计。
+         想只收统计的人用统计面板右上角的「收起」按钮，或点成绩卡。 -->
+    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} use:osuAnimatedButton onclick={exitNow}
       ><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.back)}</span></span></button
     >
   </footer>
@@ -1113,6 +1136,36 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     text-align: left;
     visibility: hidden;
     opacity: 0;
+  }
+
+  /* 17q（方案 1.8）：统计面板右上角的「收起」钮（官方没有，本仓补的入口）。绝对定位在面板右上（面板是包含块，右内距 20u 之内、顶边 10u），
+   * 半透明白底的小胶囊（统计开着时背景被压暗，黑底看不出是个按钮），不占流内空间、不挤项目流。`z-index: 1`：压在项目卡之上（项目卡窄屏时会长到顶边）。 */
+  .stats-collapse {
+    position: absolute;
+    top: calc(var(--u) * 10);
+    right: calc(var(--u) * 20);
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--u) * 6);
+    padding: calc(var(--u) * 5) calc(var(--u) * 12);
+    border: 0;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.14);
+    color: var(--text-primary);
+    font-size: calc(var(--u) * 14);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .stats-collapse:hover {
+    background: rgb(255 255 255 / 0.24);
+  }
+
+  .stats-collapse:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 
   /* 项目流：官方 `FillFlowContainer`，`Direction = Full`、没有 `Spacing`、`Anchor.Centre`（`StatisticsPanel.cs:145-151`）：项目按行排，满一行换下一行，
@@ -1491,9 +1544,23 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     transition: transform 1000ms linear(0, 0.2718, 0.6464, 1, 1.25, 1.3641, 1.3535, 1.2574, 1.1249, 0.9999, 0.9115, 0.8711, 0.8749, 0.9088, 0.9556, 0.9998, 1.0311, 1.0453, 1.044, 1.032, 1.0154, 0.9997, 0.9887, 0.9836, 0.9841, 0.9883, 0.9942, 0.9997, 1.0036, 1.0053, 1.0052, 1.0036, 1.0016, 0.9996, 0.9982, 0.9976, 0.9976, 0.9981, 0.9988, 0.9995, 1);
   }
 
-  /* Green：本仓的 `OsuColour.Green` 是 `--dialog-button-continue`（#759900，白字 3.33:1，够 28 号粗体）；这里的字是 14 号，再压暗到 80%（#5e7a00，白字 4.93:1，WCAG 1.4.3 小字 4.5:1）。 */
-  .bb-green .bb-face {
-    background: color-mix(in srgb, var(--dialog-button-continue) 80%, black);
+  /* 17q（方案 1.7）：回放 Lime、重试 Blue（`ArgonResultsFooter.cs:103`、`:112`，V1 两个都是 Green）；色值是令牌（`app.css`），白字都 >= 4.5:1（14 号小字，WCAG 1.4.3）。
+   * 此前两个钮共用压暗的 Green（`--dialog-button-continue` 乘 80%），分不出谁是谁。不可用态见下面 `:disabled`，回到 Gray4。 */
+  .bb-replay .bb-face {
+    background: var(--results-button-replay);
+  }
+
+  .bb-retry .bb-face {
+    background: var(--results-button-retry);
+  }
+
+  /* 图标：自绘、与文字同色（`currentColor`），高 = 字号。官方 V1 `RetryButton` 的图标 13 单位（`:38`）；这里取 16，比 14 号文字略高，视觉上与文字等重。 */
+  .bb-icon {
+    position: relative;
+    flex: none;
+    width: calc(var(--u) * 16);
+    height: calc(var(--u) * 16);
+    margin-right: calc(var(--u) * 8);
   }
 
   /* 按下：2000 ms OutQuint 缩到 0.75（`OsuAnimatedButton.cs:125`）。只认鼠标主键（`pressed` 类由 `osuAnimatedButton.ts` 切）。 */

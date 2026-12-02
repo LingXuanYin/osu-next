@@ -182,3 +182,137 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
 
   expect(errors).toEqual([])
 })
+
+/** 17q（Refs #17，方案 1.7）：导入合成谱面、完美演奏一局，停在结算页。 */
+async function openResultsAfterPerfectRound(page: import('@playwright/test').Page): Promise<void> {
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({
+    name: 'results.osz',
+    mimeType: 'application/octet-stream',
+    buffer: buildTracerOsz(),
+  })
+  await playOnePerfectRound(page, test.info())
+}
+
+/** 17q（Refs #17，方案 1.6、1.8）：带滑条（有 tick）和转盘的合成谱面，不操作，放到结束出结算页（判定明细里有 `SPINNER BONUS`）。 */
+function buildSpinnerOsz(): Buffer {
+  const osuText = `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[Metadata]
+Title:Results Spinner Fixture
+TitleUnicode:Results Spinner Fixture
+Artist:17q
+ArtistUnicode:17q
+Creator:17q
+Version:Spinner
+Tags:
+BeatmapID:0
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:0
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:2
+
+[HitObjects]
+100,100,1500,1,0,0:0:0:0:
+200,100,2000,2,0,L|400:100,1,280
+256,192,3500,12,0,6500,0:0:0:0:
+300,300,7000,1,0,0:0:0:0:
+`
+  const wavDataUri = synthSoundDataUri({ durationMs: 12000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
+  return Buffer.from(zipSync({ 'spinner.osu': new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
+}
+
+/** 导入（只第一次，之后重新载入页面、谱面库在 IndexedDB 里还在）并开始：谱面放完没有任何输入，结算页自己出现。时长由谱面决定，不靠输入时机。 */
+async function openResultsOnSpinnerMap(page: import('@playwright/test').Page, importFirst: boolean): Promise<void> {
+  await gotoSongSelect(page)
+  if (importFirst) {
+    await page.getByTestId('osz-file-input').setInputFiles({ name: 'spinner.osz', mimeType: 'application/octet-stream', buffer: buildSpinnerOsz() })
+  }
+  const start = page.getByTestId('start-difficulty').first()
+  await expect(start).toBeVisible({ timeout: 30_000 })
+  await start.click()
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
+}
+
+test('17q 底栏：回放与重试底色不同、各有图标', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await openResultsAfterPerfectRound(page)
+
+  const faceColour = (testId: string): Promise<string> =>
+    page.getByTestId(testId).locator('.bb-face').evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(await faceColour('results-replay'), '回放与重试不能是同一个底色（方案 1.7）').not.toBe(await faceColour('results-retry'))
+  await expect(page.getByTestId('results-replay-icon')).toBeVisible()
+  await expect(page.getByTestId('results-retry-icon')).toBeVisible()
+
+  expect(errors).toEqual([])
+})
+
+test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统计；「收起」按钮收统计并把焦点交回成绩卡；长标题放得下', async ({ page }) => {
+  test.setTimeout(180_000)
+  const errors = collectPageErrors(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTrackTimeCapture(page)
+
+  // 第一轮：统计开着点底栏「返回选歌」，一下就回选歌页（方案 1.8）。放在最前面，前面没有别的断言能先把它挡住。
+  await openResultsOnSpinnerMap(page, true)
+  await page.getByTestId('results-card').click()
+  await expect(page.getByTestId('results-card')).toHaveAttribute('aria-expanded', 'true')
+  await page.getByTestId('results-back').click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+
+  // 第二轮：同一张谱面再放一遍。
+  await openResultsOnSpinnerMap(page, false)
+  const card = page.getByTestId('results-card')
+  const collapse = page.getByTestId('results-statistics-collapse')
+
+  // 标题小牌（方案 1.6）：`SPINNER BONUS` 在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
+  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: 'SPINNER BONUS' })
+  const pillFits = (): Promise<{ overflow: boolean; insetOk: boolean }> =>
+    spinnerPill.evaluate((pill) => {
+      const text = pill.querySelector('.stat-header-text') as HTMLElement
+      const p = pill.getBoundingClientRect()
+      const t = text.getBoundingClientRect()
+      const pad = Number.parseFloat(getComputedStyle(pill).paddingLeft)
+      return {
+        overflow: pill.scrollWidth > pill.clientWidth || text.scrollWidth > text.clientWidth,
+        insetOk: pad > 0 && t.left - p.left >= pad - 0.5 && p.right - t.right >= pad - 0.5,
+      }
+    })
+  for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(size)
+    await expect.poll(pillFits, { message: `${size.width}x${size.height}：SPINNER BONUS 小牌` }).toEqual({ overflow: false, insetOk: true })
+  }
+
+  // Esc：官方行为不变，先收统计、结算页还在（`ResultsScreen.cs:425-434`）。
+  await card.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  await expect(collapse).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('results')).toBeVisible()
+
+  // 「收起」按钮：只收统计，结算页还在，焦点回到成绩卡而不是丢到 body。
+  await card.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'true')
+  await collapse.focus()
+  await collapse.click()
+  await expect(card).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('results')).toBeVisible()
+  await expect(card).toBeFocused()
+
+  expect(errors).toEqual([])
+})

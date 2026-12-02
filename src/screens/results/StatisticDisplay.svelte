@@ -2,6 +2,8 @@
   // 46h：成绩面板下部统计网格的一项，照官方 `StatisticDisplay.cs`（标题小牌在上、数值在下）。
   //   - 标题小牌：`StatisticDisplay.cs:48-68`，高 12 的胶囊（全圆角），底色 `#222`（这里是令牌 `--stat-title-bg`），
   //     标题大写、12、SemiBold、居中；判定结果的标题颜色取该判定的颜色（`HitResultStatistic.cs:21-25`）。
+  //     17q（Refs #17，方案 1.6）有意偏离官方：官方标题不截断，靠 Torus 够窄放得下（`StatisticDisplay.cs:60-65`），本仓不能用 Torus，
+  //     `SPINNER BONUS` 在 80 宽的小牌里要 84、被裁。所以字距收紧到 −0.02em，仍放不下就把这一块标题的字号按比例缩小、最小 10；不截断、不换行。算法见 `statisticHeaderFit.ts`。
   //   - 数值：`CounterStatistic.cs:45-66` 与 `StatisticCounter.cs:21-22`：20、等宽（FixedWidthText）、字距 −2（像素）；
   //     有满数时后面跟满数，12、等宽、字距 −2，底对齐（`BottomCentre`）。
   //   - 数值只淡入（`StatisticDisplay.cs:80-81`、`:92`）：标题一直显示，数值未淡入时仍占位（`AlwaysPresent`）。
@@ -10,6 +12,7 @@
   // 数值本身不滚动：文本从第一帧起就是终值（46g 裁定 5、Q31）。
   // 测试 testid 挂在数值元素上（不含标题、不含 PERFECT），它的 textContent 就是「数值 + 满数」。
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
+  import { fitHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM } from './statisticHeaderFit.ts'
 
   interface Props {
     /** 标题（英文显示名，或本仓的基础判定短标签）。展示时大写。 */
@@ -36,10 +39,49 @@
   }
 
   let { header, headerColour, value, exclude, max, opacity, perfectOpacity, valueTestId, rowTestId, dataCount, dataMax }: Props = $props()
+
+  // 17q：标题字号。量宽与 `FixedWidthText` 同一口径（取浏览器排出来的实际宽，不查字形表）：先把字号还原到样式表里的 12 再量，
+  // 所以重复量不抖动，也不需要读 Svelte 状态（读了会让这个 effect 自己触发自己）。小牌的宽由格子决定（窗口缩放、字体晚到都会变），所以挂 ResizeObserver，字体加载完再量一次。
+  // 两个读数都取 `getBoundingClientRect`：入场动画带缩放（`.enter`），两者同乘一个系数，比值不受影响。
+  let pillEl: HTMLElement | null = null
+  let textEl: HTMLElement | null = null
+  $effect(() => {
+    void header // 标题文字变了要重新量
+    const pill = pillEl
+    const text = textEl
+    if (!pill || !text) return
+    // 小牌里文字两侧各留 `HEADER_PADDING_UNITS` 个单位（`.stat-header` 的 `padding-inline`），不让字贴着圆头。读数与量宽同一口径（`getBoundingClientRect`，带缩放），
+    // 内边距按布局宽的占比折算，所以入场动画的缩放不影响结果。
+    const usableWidth = (el: HTMLElement): number => {
+      const rect = el.getBoundingClientRect().width
+      const style = getComputedStyle(el)
+      const pad = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
+      const layout = el.offsetWidth
+      return layout > 0 && Number.isFinite(pad) ? (rect * (layout - pad)) / layout : rect
+    }
+    const fit = (): void => {
+      text.style.fontSize = '' // 回到样式表里的 12，再量
+      const units = fitHeaderFontUnits({
+        measuredWidth: text.getBoundingClientRect().width,
+        measuredUnits: HEADER_BASE_UNITS,
+        availableWidth: usableWidth(pill),
+      })
+      if (units < HEADER_BASE_UNITS) text.style.fontSize = `calc(var(--u) * ${units})`
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(pill)
+    // 字体加载完成时再量一次（`document.fonts` 在没有该接口的环境里省掉）。
+    document.fonts?.addEventListener('loadingdone', fit)
+    return () => {
+      observer.disconnect()
+      document.fonts?.removeEventListener('loadingdone', fit)
+    }
+  })
 </script>
 
 <div class="stat" data-testid={rowTestId}>
-  <div class="stat-header" style:color={headerColour}>{header.toUpperCase()}</div>
+  <div class="stat-header" style:color={headerColour} bind:this={pillEl}><span class="stat-header-text" style:letter-spacing="{HEADER_LETTER_SPACING_EM}em" bind:this={textEl}>{header.toUpperCase()}</span></div>
   <div class="stat-line">
     <span class="stat-value" data-testid={valueTestId} data-count={dataCount} data-max={dataMax} style:opacity={opacity}><FixedWidthText text={value} {exclude} />{#if max !== undefined}<span class="stat-max"><FixedWidthText text={max} /></span>{/if}</span>
     {#if perfectOpacity !== undefined}
@@ -58,20 +100,28 @@
     flex: 1 1 0;
   }
 
-  /* 标题小牌（官方 `StatisticDisplay.cs:48-68`）：高 12、全圆角、底色走令牌。 */
+  /* 标题小牌（官方 `StatisticDisplay.cs:48-68`）：高 12、全圆角、底色走令牌。
+   * 17q：不再 `overflow: hidden`（官方不截断）；文字放在小牌里居中，放不下时由脚本缩字号（`statisticHeaderFit.ts`），到了下限仍超出就两边对称溢出，不换行。 */
   .stat-header {
     box-sizing: border-box;
     align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     height: calc(var(--u) * 12);
+    padding-inline: calc(var(--u) * 3); /* 17q：文字不贴圆头；缩字号时这部分宽度不算可用，见脚本里的 `usableWidth` */
     border-radius: 999px;
     background: var(--stat-title-bg);
     color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  /* 标题文字：官方 12、SemiBold（`:62`）。字号 12 × `--u`，放不下时脚本在元素上覆盖成更小的 calc；字距 −0.02em 写在模板里（`HEADER_LETTER_SPACING_EM`，17q 偏离，见头注释）。 */
+  .stat-header-text {
+    flex: none;
     font-size: calc(var(--u) * 12);
     font-weight: var(--font-weight-semibold);
     line-height: calc(var(--u) * 12);
-    text-align: center;
-    overflow: hidden;
-    white-space: nowrap;
   }
 
   /* 数值行：数值在小牌下方居中（官方 `StatisticDisplay.cs:69-84` 的 `TopCentre`）；PERFECT 与数值同行，两者垂直居中对齐

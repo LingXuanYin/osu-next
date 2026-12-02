@@ -10,6 +10,8 @@ export default {
   'results.card.max_combo': '最大连击',
 
   'results.stats.heading': '统计',
+  'results.stats.collapse': '收起',
+  'results.stats.collapse_title': '收起统计面板，回到成绩卡',
   'results.stats.hit_distribution': '判定分布',
   'results.stats.average_hit_error_title': '平均命中误差',
   'results.stats.unstable_rate_title': '不稳定率',

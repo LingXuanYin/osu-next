@@ -10,6 +10,8 @@ export default {
   'results.card.max_combo': '최대 콤보',
 
   'results.stats.heading': '통계',
+  'results.stats.collapse': '접기',
+  'results.stats.collapse_title': '통계 패널을 접고 점수 카드로 돌아가기',
   'results.stats.hit_distribution': '히트 분포',
   'results.stats.average_hit_error_title': '평균 히트 오차',
   'results.stats.unstable_rate_title': '불안정도',
