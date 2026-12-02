@@ -132,6 +132,10 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   // #17 PR-1：判定计数从 0 滚到终值（3000 ms OutPow10，第 i 项 450 + 200 i 起），等滚完再读。
   await waitForResultsSettled(page)
 
+  // #17 PR-3：第一次打这张谱面，本局就是个人最佳（官方 `ArgonTotalScorePanel.isScorePersonalBest`，只有一条成绩时也亮）。落库与读成绩库同时进行，
+  // 角标靠「本局不在其余成绩里」才亮：这一条同时走通 App 传哈希、结算页读库、`buildScoreContext` 剔掉本局。
+  await expect(page.getByTestId('results-personal-best')).toBeVisible()
+
   // 判定明细：4 个物件全部 Great（46h 去掉了占比与进度条，原 `results-breakdown-percent-great` toHaveText('100%') 删除，计数断言保留）。
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('4')
 

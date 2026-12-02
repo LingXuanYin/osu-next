@@ -38,10 +38,29 @@ export const ResultsStrings = {
   timingEmpty: msg('results.stats.timing_empty', 'No timed judgements to count in this run.'),
   heatmapHeading: msg('results.stats.heatmap_heading', 'Hit position heatmap'),
   heatmapEmpty: msg('results.stats.heatmap_empty', 'No circle hit positions to count in this run.'),
-  catchNoStats: msg(
-    'results.stats.catch_no_stats',
-    'catch has no extra results charts - the official catch statistics panel only ever held the pp breakdown chart, and this project has no pp (see the project notes), so there is nothing to put here instead. See the judgement breakdown above for the fruit / droplet / miss counts.',
-  ),
+  /** #17 PR-3：catch 的接盘位置分布（本仓补的，官方 catch 的统计面板只有 pp 构成图）。 */
+  catchHeading: msg('results.stats.catch_heading', 'Catch positions'),
+  catchEmpty: msg('results.stats.catch_empty', 'No catch positions to count in this run.'),
+  catchCaught: msg('results.stats.catch_caught', 'Caught'),
+  catchDropped: msg('results.stats.catch_dropped', 'Dropped'),
+  catchAxisCentre: msg('results.stats.catch_axis_centre', 'centre'),
+  catchLabel: msg('results.stats.catch_label', 'Catch positions: {caught} of {total} caught{worst}'),
+  /** 摘要里跟在后面的一句：漏接最集中的那三分之一。 */
+  catchWorst: msg('results.stats.catch_worst', ', most drops on the {side}'),
+
+  // ---- #17 PR-3：评级阶梯与同谱面的本地成绩（本仓补的；个人最佳取自官方 V2 `ArgonTotalScorePanel.cs:136-141`，文字是官方 `ResultsScreenStrings.PersonalBest`） ----
+  personalBest: msg('results.context.personal_best', 'Personal best'),
+  ladderLabel: msg('results.context.ladder_label', 'Rank ladder: {parts}'),
+  ladderReached: msg('results.context.ladder_reached', '{grade} reached'),
+  ladderNotReached: msg('results.context.ladder_not_reached', '{grade} not reached'),
+  ladderNextAccuracy: msg('results.context.ladder_next_accuracy', '{percent}% more accuracy for {grade}'),
+  ladderNextMisses: msg('results.context.ladder_next_misses', 'Accuracy is enough for {grade} - the misses held it back'),
+  ladderTop: msg('results.context.ladder_top', 'Top grade'),
+  ladderFailed: msg('results.context.ladder_failed', 'Run failed - no grade'),
+  historyHeading: msg('results.context.history_heading', 'Other scores on this beatmap'),
+  historyMore: msg('results.context.history_more', '+{count} more'),
+  historyFirst: msg('results.context.history_first', 'First local score on this beatmap'),
+  historyFailed: msg('results.context.history_failed', 'Could not read the local scores'),
 
   // ---- 命中偏差的文字（官方 `RankingStatisticsStrings.Early` / `Late`：`{0:N2} ms early` / `{0:N2} ms late`）----
   offsetEarly: msg('results.offset.early', '{offset} ms early'),
