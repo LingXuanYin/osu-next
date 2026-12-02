@@ -182,12 +182,12 @@ export type WheelDecision =
  * - `scrollDeltaY === 0` 不调。
  * - 挂载了 `GlobalScrollAdjustsVolume` 的屏（官方：MainMenu.cs:144、IntroScreen.cs:187、PlayerLoader.cs:212）：调。
  * - 选歌页（SongSelect.cs:181）：只收 Alt+滚轮，纯滚轮归列表（OsuScrollContainer.cs:60-67）。
- * - 结算页：同选歌页，只收 Alt+滚轮。官方 `ResultsScreen.OnScroll`（`:524-531`）非 Alt 一律 `return true`（注释：照 stable，只有 Alt+滚轮调音量，同选歌页）；
- *   屏上的 `ScorePanelList`（横向 `OsuScrollContainer`，有成绩面板就收滚轮）、统计面板（pinned 里自带 `OsuScrollContainer`，`StatisticsPanel.cs:145`）与
- *   `VerticalScrollContainer.OnScroll`（`:540`，`latest-20261126` 里仍在）都先于 `GlobalScrollAdjustsVolume`（`:125`，latest 里已删，改为 `OsuGame.cs:1165` 的全局 Alt+滚轮）收下纯滚轮。
+ * - 结算页：同选歌页，只收 Alt+滚轮。照 `latest-20261126`：屏上不再挂 `GlobalScrollAdjustsVolume`，Alt+滚轮由 `OsuGame.cs:1165` 的全局节点收，
+ *   纯滚轮由 `VerticalScrollContainer.OnScroll`（`ResultsScreen.cs:528`）整块收下，音量不动。
+ *   pinned-b11b274d 里：屏幕自己的 `OnScroll`（`:524-531`）非 Alt 一律收下，统计面板自带的滚动容器（`StatisticsPanel.cs:145`）有内容就收滚轮；
+ *   但如果没有统计面板那一支（本仓照 latest 做，面板没有自己的滚动容器，见 `Results.svelte` 的 10a2 注释），排在它之下的 `GlobalScrollAdjustsVolume`（`:125`）
+ *   仍可能接到纯滚轮去调音量。pinned 在这里留有缺口，latest 没有；我们取 latest（`ResultsScreen.cs:528`）。
  *   所以结算页上无论指针在统计图、成绩面板还是别处，纯滚轮都不调音量，Alt+滚轮调。
- * - 游玩中：`shouldAllowGameplayScroll`（mods/gameplayScrollWheelHandling.ts，官方 GameplayScrollWheelHandling.cs:31-42）。
- *   步长走官方 `adjustVolume`（审查裁定：不再用 Gameplay.svelte 自定的 0.05）。
  */
 export function decideWheelVolume(input: WheelInput): WheelDecision {
   const no: WheelDecision = { adjust: false }

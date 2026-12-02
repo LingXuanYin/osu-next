@@ -647,14 +647,22 @@ test('osu（自动打）：结算页统计图（热力图）与成绩面板上�
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
 
-  // 展开的统计面板（热力图正中）与成绩面板：纯滚轮，浮层不出现（等过浮层的 100 ms 淡入再读）。
+  // 音量总线的读数（`__owAudioBusVolumes`，读 `audioManager.volumes`；与 `38f-global-actions.spec.ts` 同一个钩子）。浮层「隐藏时第一格只出浮层、第二格起才改音量」，所以每处滚两格，
+  // 浮层没出现、各条总线的值都没变才算数。
+  const readBuses = (): Promise<unknown> => page.evaluate(() => (window as unknown as { __owAudioBusVolumes: () => unknown }).__owAudioBusVolumes())
+  const busesBefore = JSON.stringify(await readBuses())
+
+  // 展开的统计面板（热力图正中）与成绩面板：纯滚轮，浮层不出现、音量不变（等过浮层的 100 ms 淡入再读）。
   for (const testId of ['results-heatmap', 'results-card']) {
     const at = await centreOf(testId)
     await page.mouse.move(at.x, at.y)
-    await page.mouse.wheel(0, 100)
-    await page.waitForTimeout(400)
-    // 读一次，不用会重试的断言：浮层出现后约 1 s 自己收起，重试会等到它收起而放过这一格。
-    expect(await overlay.getAttribute('data-visible'), `${testId} 上的纯滚轮`).toBe('false')
+    for (const notch of [1, 2]) {
+      await page.mouse.wheel(0, 100)
+      await page.waitForTimeout(400)
+      // 读一次，不用会重试的断言：浮层出现后约 1 s 自己收起，重试会等到它收起而放过这一格。
+      expect(await overlay.getAttribute('data-visible'), `${testId} 上第 ${notch} 格纯滚轮：浮层`).toBe('false')
+      expect(JSON.stringify(await readBuses()), `${testId} 上第 ${notch} 格纯滚轮：音量`).toBe(busesBefore)
+    }
   }
 
   // Alt+滚轮放行给音量（官方 `ResultsScreen.OnScroll` 在 Alt 时 `base.OnScroll`；latest 的全局 Alt+滚轮，`OsuGame.cs:1165`）。

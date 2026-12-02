@@ -27,10 +27,12 @@
     scale?: number
     iconScale?: number
     repeating?: boolean
+    /** 有值时写 `aria-expanded`（齿轮：钉住状态）。 */
+    expanded?: boolean
     onAction: () => void
     onRepeatTick?: (pitch: number) => void
   }
-  let { icon, label, testid, scale = 1, iconScale = 1, repeating = false, onAction, onRepeatTick }: Props = $props()
+  let { icon, label, testid, scale = 1, iconScale = 1, repeating = false, expanded = undefined, onAction, onRepeatTick }: Props = $props()
 
   const BUTTON_SIZE_PX = 30
   const ICON_SIZE_PX = 18
@@ -92,6 +94,7 @@
   class="icon-button"
   data-testid={testid}
   aria-label={label}
+  aria-expanded={expanded}
   title={label}
   style:width={`calc(var(--hud-u, 1px) * ${BUTTON_SIZE_PX * scale})`}
   style:height={`calc(var(--hud-u, 1px) * ${BUTTON_SIZE_PX * scale})`}

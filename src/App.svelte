@@ -884,7 +884,10 @@
     if (settingsOpen && !e.altKey) return
     // 被别处先处理的（preventDefault）不重复；选歌页的 Alt+滚轮是 43m-b 留给本处理器的，不在此列。
     if (e.defaultPrevented && kind !== 'select') return
-    // 官方 `OsuScrollContainer.OnScroll`：Alt 时放行给音量，否则自己能滚的容器先收（结算页不走这里：`decideWheelVolume` 对它只认 Alt，75）。
+    // 各屏的规则（`decideWheelVolume`）：
+    //   · 选歌页、结算页：纯滚轮不调音量、Alt+滚轮调，与指针下有没有滚动容器无关（官方 `OsuScrollContainer.cs:60-67`、结算页 `latest-20261126` 的 `ResultsScreen.cs:528` 与 `OsuGame.cs:1165`）。
+    //   · intro、菜单、过渡屏：纯滚轮也调，但指针下有「自己真的能滚」的容器（`hasScrollableAncestor`）时先归它——对官方「有内容的 ScrollContainer 就收」的近似，没溢出的容器没对齐。
+    //   · 游玩屏不经这里（`Gameplay.svelte` 自己收）。Alt 一律放行给音量。
     if (!e.altKey && hasScrollableAncestor(e.target)) return
     applyVolumeWheel(volumeController, e, kind, { isPaused: false, locksVolume: false }, performance.now())
   }

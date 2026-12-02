@@ -23,12 +23,39 @@ export function expandedByPointerX(pointerX: number, cogLeftX: number, expandedR
 }
 
 /**
- * 点齿轮之后面板是否展开（75）。官方齿轮的 `Action` 是 `Expanded.Toggle()`（`ReplaySettingsOverlay.cs:76`），而鼠标一落到齿轮右边（含齿轮）面板就已按指针规则展开（`:100-104`）；
- * 点击再切一次就把它切回收起，之后要等下一次鼠标移动才会重新展开。真鼠标总有微动，看上去是闪一下；合成点击（先移动、再点击）和不产生移动的触屏点按则停在收起——「点了没反应」。
- * 本仓偏离这一行的字面：有悬停的指针（鼠标 / 笔，`pointerX` 是点击位置）按指针规则定，指针就在齿轮上，所以点击后是展开；要收起把指针移到齿轮左边（`:113-117`）。
- * 触屏（没有悬停，点按前没有移动）与键盘（Tab 到齿轮后 Enter / Space）传 `pointerX = null`，仍是切换；触屏点齿轮左边收起走 `WatchControls` 的按下判定。
+ * 75：回放设置面板的展开状态 = 两个互相独立的状态 + 拖拽。
+ *   · 悬停（`hovered`）：指针进入面板区就展开，离开就收起（面板区的几何见 `expandedByPointerX`；官方 `ReplaySettingsOverlay.cs:97-98`、`:120-128`）。
+ *   · 钉住（`pinned`）：点一下齿轮钉住，钉住后指针移开也不收；再点一下取消钉住并收起。齿轮的标签与 `aria-expanded` 只跟钉住状态走。
+ *   · 取消钉住时指针若还在面板区里（`hovered`），悬停展开被压住（`suppressed`），直到指针离开再进来——否则「再点一下」收不起来、标签却写「展开」。
+ * 点击路径不读任何坐标：鼠标、触屏、键盘、读屏 / 语音控制发出的程序化点击都是同一个 `cogClick`。
+ *
+ * 与官方 `ExpandingContainer`（osu.Game `Graphics/Containers/ExpandingContainer.cs`，`pinned-b11b274d`；osu-framework 里没有这个类）对照：
+ *   · 一致：悬停进入展开、离开收起（`:100-121`），展开 / 收起的宽度动画 500 ms OutQuint（`:17`、`:80-83`）；外部设 `Expanded`（这里是点击钉住）之后，移出不会再收起（`expandedByMouse`，`:68-72`、`:114-120`）；
+ *     取消展开后不会在指针没离开的情况下自己再展开（`lastMouseInBounds` 只在进出时触发，`:92-97`）——对应这里的 `suppressed`。
+ *   · 偏离：官方 `ReplaySettingsOverlay` 把 `ExpandOnHover` 关掉、自己按指针 x 判（`:31`、`:100-128`），点齿轮是 `Expanded.Toggle()`（`:76`），没有「钉住」这个独立状态，
+ *     所以指针在齿轮上点一下会把悬停展开的面板切回收起，要等下一次鼠标移动才再展开；本仓把点击记成钉住、不再与悬停打架。悬停的区域仍按官方的 x 规则（右缘整条竖带），不改。
  */
-export function expandedAfterCogActivation(wasExpanded: boolean, pointerX: number | null, cogLeftX: number, expandedRightX: number, dragging: boolean): boolean {
-  if (pointerX === null) return !wasExpanded
-  return expandedByPointerX(pointerX, cogLeftX, expandedRightX, dragging)
+export interface CogState {
+  readonly pinned: boolean
+  readonly hovered: boolean
+  readonly suppressed: boolean
+}
+
+export const COG_INITIAL: CogState = { pinned: false, hovered: false, suppressed: false }
+
+/** 指针进入 / 离开面板区（由调用方用事件自带的坐标按 `expandedByPointerX` 判）。 */
+export function cogHover(s: CogState, inside: boolean): CogState {
+  if (s.hovered === inside) return s
+  return { pinned: s.pinned, hovered: inside, suppressed: inside ? s.suppressed : false }
+}
+
+/** 点齿轮（任何来源）：未钉住 → 钉住；已钉住 → 取消钉住并收起（指针还在面板区里就压住悬停展开）。 */
+export function cogClick(s: CogState): CogState {
+  if (s.pinned) return { pinned: false, hovered: s.hovered, suppressed: s.hovered }
+  return { pinned: true, hovered: s.hovered, suppressed: false }
+}
+
+/** 面板是否展开：钉住，或悬停（没被压住），或正在拖滑块（`ReplaySettingsOverlay.cs:126-127`）。 */
+export function cogExpanded(s: CogState, dragging: boolean): boolean {
+  return s.pinned || (s.hovered && !s.suppressed) || dragging
 }
