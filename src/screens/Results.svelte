@@ -2,6 +2,10 @@
   // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、点卡展开的统计面板（判定分布、
   // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
   //
+  // **#17 PR-2：画面换成官方 V2（`osu.Game/Screens/RankingV2/`，`latest-20261126`）的 Argon 版式**：左列三块斜切面板（谱面信息、玩家信息、总分）
+  // 加斜切统计格，右侧 D 形评级盘（`results/AccuracyCircle.svelte`），Argon 页脚；出处逐块写在下面的标记与样式旁。
+  // 下面「官方结构」一段是 V1 的数据与行为（判定明细、统计面板、详情页），仍然成立；V1 的成绩卡版式已不用。
+  //
   // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
   //   - 成绩面板写谱面标题、艺术家、谱师、难度名、星级、mods（`Expanded/ExpandedPanelMiddleContent.cs:136-297`）；
   //   - 判定明细照 `ScoreInfo.GetStatisticsForDisplay`（`resultsBreakdown.ts`）；
@@ -19,8 +23,9 @@
   // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
   // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
   // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
-  // 本页的逐帧循环有两个，都是原有的、本票没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、直方图读它），和 `AccuracyCircle` 里画圈与触发声音的那一个；
-  // 两者起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
+  // 本页的逐帧循环有四个，#17 PR-2 没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场、直方图读它）、背景过渡的 `stepBackground`、
+  // `AccuracyCircle` 里画环与触发声音的那一个，和 `attachBeatSync` 写节拍的那一个（`shell/beatSync.ts`）。
+  // `$clock` 与 `AccuracyCircle` 的起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
   // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
@@ -40,9 +45,16 @@
   import { htmlLangOf } from '../i18n/languages.ts'
   import { ResultsStrings } from '../i18n/strings/results.ts'
   import { computeRankDisplay } from './resultsRank.ts'
-import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
-import AccuracyCircle from './results/AccuracyCircle.svelte'
+  import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
+  import AccuracyCircle from './results/AccuracyCircle.svelte'
   import StatisticItem from './results/StatisticItem.svelte'
+  import RulesetIcon from './RulesetIcon.svelte'
+  import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
+  import ScreenBackButton from '../shell/ScreenBackButton.svelte'
+  import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
+  import { starColour, starTextBand, starTextCss } from './songSelectStarColour.ts'
+  import { cellEntryAt, panelEntryAt, type EntryState } from './results/resultsEntry.ts'
+  import { GLOW_REST_ALPHA, rankDiscAt, resultsMood } from './results/rankDisc.ts'
   import {
     BACKGROUND_DIM_ALPHA,
     BACKGROUND_DIM_CLOSE_MS,
@@ -58,7 +70,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
   import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
-  import { comboMaxCount, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
+  import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitBasicRows, splitStatisticRows } from './results/statisticGrid.ts'
   import StatisticDisplay from './results/StatisticDisplay.svelte'
   import {
     computeHistogramBins,
@@ -69,7 +81,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     histogramSegments,
     HISTOGRAM_CENTRE_BIN_INDEX,
   } from './resultsHistogram.ts'
-  import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { isFailedSDueToMisses, scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsEntryCues } from './results/resultsSounds.ts'
   import { resultsTrack } from './results/resultsTrack.ts'
   import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
@@ -319,6 +331,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     panel.inert = false
     panel.style.visibility = 'visible'
     moveCard(true, CARD_EXPAND_MS)
+    discWrapEl?.classList.add('is-away')
     fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
     fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
     uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
@@ -341,6 +354,7 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     statsOpen = false
     panel.inert = true
     moveCard(false, CARD_COLLAPSE_MS)
+    discWrapEl?.classList.remove('is-away')
     fadeTo(panel, 'panel', 0, PANEL_FADE_OUT_MS, () => {
       panel.style.visibility = ''
     })
@@ -445,6 +459,30 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   /** 最大连击的满数（永远有，可达连击为 0 时是 0，`comboMaxCount`）与它的「/N」文本（`maxCountLabel`，官方 `CounterStatistic.cs:64`）。 */
   const comboMax = $derived(countsShown ? comboMaxCount(state.maximumResultCounts) : undefined)
   const comboMaxText = $derived(maxCountLabel(comboMax))
+  /** #17 PR-2：准确率的「%」不进定宽格：它比参考字符 `0` 宽，进了格会被定宽文本的 `contain: paint` 裁掉右边（统计格字号放大到 36 后看得见）。 */
+  const ACCURACY_EXCLUDE = [...DEFAULT_NEVER_FIXED_WIDTH, '%']
+  /** #17 PR-2：准确率恰好 100% 时准确率格描 PERFECT 边（`ArgonScoreStatisticsGrid.cs:145`）。 */
+  const accuracyPerfect = $derived(isAccuracyPerfect(state.accuracy))
+  /** #17 PR-2：统计格的行（`ArgonScoreStatisticsGrid.cs:157-186`）：基础判定一到两行，其余判定一行。`y` 是这一行在统计格里的顶（单位数），斜切的横移按它算。
+   *  行高 = 格高（字号 × 2 − 2）+ 下留 5；其余判定那一行上面多 10（`:112`）。第一行（准确率、连击、mods）高 70 + 5。 */
+  const statRows = $derived.by(() => {
+    const [first, second] = splitBasicRows(statSplit.second)
+    const rows: { items: typeof statItems; extended: boolean; y: number }[] = []
+    let y = 75
+    for (const items of [first, second]) {
+      rows.push({ items, extended: false, y })
+      if (items.length > 0) y += 62 + 5
+    }
+    rows.push({ items: statSplit.third, extended: true, y: y + 10 })
+    return rows
+  })
+  /** 最下面一行（有格子的）的 y。 */
+  const lastRowY = $derived(statRows.reduce((m, r) => (r.items.length > 0 ? Math.max(m, r.y) : m), 0))
+  /** 斜切：统计格整块是一个斜切面（`:68`），下一行比上一行左移 0.2 × 行距。
+   *  偏离：官方以第一行为准往左斜，行多时（mania 两行基础判定、osu 的 tick 行）最下面一行伸出屏幕左缘、标题被切；本仓以最下面一行为准，让它的左缘停在屏内 8（卡左 20 − 12），上面的行依次右移。 */
+  function rowStyle(y: number): string {
+    return `transform: translateX(calc(var(--u) * ${0.2 * (lastRowY - y) - 12}))`
+  }
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
   const playedOnText = $derived(playedOnLabel(playedAt, prefer24HourTime()))
 
@@ -510,6 +548,33 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   const histogramGrowth = $derived(histogramGrowthAt($clock))
   /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
   const cutoffs = $derived(accuracyCutoffsForMode(mode))
+
+  // #17 PR-2：分组入场（`results/resultsEntry.ts`）：组 0 谱面信息、组 1 玩家信息、组 2 总分（评级盘随组 0 从右侧进，在 `AccuracyCircle.svelte`）。
+  const beatmapEntry = $derived(panelEntryAt(0, statElapsed))
+  const playerEntry = $derived(panelEntryAt(1, statElapsed))
+  const scoreEntry = $derived(panelEntryAt(2, statElapsed))
+  function wedgeStyle(e: EntryState): string {
+    return e.offsetX === 0 && e.opacity === 1 ? '' : `opacity: ${e.opacity}; transform: translateX(calc(var(--u) * ${e.offsetX}))`
+  }
+  /** 总分按 7 / 位数缩小（`ArgonTotalScorePanel.cs:179-181`：七位以内不缩）。 */
+  const scoreScale = $derived(7 / Math.max(7, String(scoreTotal).length))
+  /** 星级的颜色（官方 `StarRatingDisplay`，副条上的模式图标与星级胶囊同色，`ArgonBeatmapInfoPanel.cs:249-253`）。 */
+  const starAccent = $derived(starRating === null ? 'var(--ov-background2)' : starColour(starRating))
+  /** 星级胶囊上的字色、模式图标的颜色：与选歌页、加载屏同一条规则（`songSelectStarColour.ts` 的 `starTextCss` / `starTextBand`；官方 `ForegroundTextColour`，`ArgonBeatmapInfoPanel.cs:251-253`）。 */
+  const starTextColour = $derived(
+    starRating === null
+      ? 'var(--ov-content1)'
+      : (starTextCss(starRating) ?? (starTextBand(starRating) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)')),
+  )
+  /** 低分与高分的氛围（本仓补的，`rankDisc.ts` 的 `resultsMood`）：评级色的整屏光随揭晓闪一下；低评级压暗、去饱和。 */
+  const failedS = $derived(isFailedSDueToMisses(state.rank, state.accuracy, cutoffs))
+  const mood = $derived(resultsMood(displayRank))
+  const moodGlow = $derived(rankDiscAt(displayRank, failedS, statElapsed).glowAlpha)
+
+  // #17 PR-2：页脚的度量与选歌页同一个函数（`songSelectLayout.ts`），随窗口尺寸重算。（本组件不能写 `$state`，见上面时钟一段的注释，这里同样用 store。）
+  const viewport = writable({ w: window.innerWidth, h: window.innerHeight })
+  const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
+  let discWrapEl: HTMLElement | null = null
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
   const averageError = $derived(showTimingStats ? calculateAverageHitError(hitEvents) : null)
 
@@ -658,10 +723,13 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     }
     // 303：点统计面板的空白处收起（官方 `StatisticsPanel.OnClick`）。命令式挂在元素上：面板不是交互元素，模板里的 `onclick` 会被 a11y 检查拦下；
     // 键盘收起走返回键（Esc），在 `requestBack` 里先收面板。
+    const onResize = (): void => viewport.set({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
     const onPanelClick = (): void => closeStatistics()
     panelEl?.addEventListener('click', onPanelClick)
     return () => {
       panelEl?.removeEventListener('click', onPanelClick)
+      window.removeEventListener('resize', onResize)
       cancelAnimationFrame(backgroundFrame)
       beatHandle?.detach()
       holdDriver?.dispose()
@@ -677,14 +745,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
      背景自己是定位元素、不占网格格子（`#app` 是网格），放在 `<main>` 外面不随内容的入场 / 退场动画一起缩放或位移（#17 PR-1 起 `<main>` 已没有整页入场动画，位置不变）。
      `z-index: -1`：画在 `<main>` 的所有内容之下（同 `SongSelect.svelte` 的 `.ss-background`）。退场与 `<main>` 同一个淡出（官方 `FadeOut(100)`，`ResultsScreen.cs:421`）。 -->
 <div class="rs-background" aria-hidden="true" out:backgroundExit>
-  <BackgroundImageLayer
-    image={background}
-    fallback
-    instant
-    blurPx={$backgroundVisual.blurPx}
-    brightness={$backgroundVisual.brightness}
-    testid="results-background"
-  />
+  <!-- #17 PR-2：背景极慢地推近（20 s，1.0 → 1.04，只动 transform；本仓补的，官方结算页背景静止）。 -->
+  <div class="rs-push">
+    <BackgroundImageLayer
+      image={background}
+      fallback
+      instant
+      blurPx={$backgroundVisual.blurPx}
+      brightness={$backgroundVisual.brightness}
+      testid="results-background"
+    />
+  </div>
+  <!-- #17 PR-2：氛围层（本仓补的）：低评级压暗一层；评级色的光从评级盘一侧铺开，揭晓时随盘上的光一起闪（只改 opacity）。 -->
+  <div class="rs-shade" aria-hidden="true" style:opacity={mood.shade}></div>
+  <div class="rs-mood" data-testid="results-mood" aria-hidden="true" style:--mood-rank={`var(${rankDisplay.cssVar})`} style:opacity={(mood.wash * moodGlow) / GLOW_REST_ALPHA}></div>
   <!-- 303：统计面板打开时背景压暗（官方 `FadeColour(Gray(0.5)) → Gray(0.4)`，`ResultsScreen.cs:465`；Gray 0.4 = 0.5 再乘 0.8，即黑色遮罩 0.2）。 -->
   <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
@@ -693,8 +767,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
-    <!-- 303：成绩卡可点（官方 `ScorePanel.OnClick` → `PostExpandAction` 切换统计面板，`ResultsScreen.cs:136`）。读屏与键盘：`role="button"`、Enter / Space（`Select`，改键表）切换、`aria-expanded`。 -->
-    <!-- 13rk：键盘由窗口级 keydown 处理（`Select` 走改键表，不挂在卡上，卡没有焦点也生效），所以这里没有卡自己的键盘处理器。 -->
+    <!-- #17 PR-2：左列（官方 V2 Argon 版式，`Skinning/ArgonSkin.cs:288-311`，`latest-20261126`）：谱面信息、玩家信息、总分三块斜切面板，下面是斜切统计格。
+         整列就是「成绩卡」（`results-card`）：点它切换统计面板（官方 V1 `ScorePanel.OnClick`，`ResultsScreen.cs:136`；V2 的「更多统计」页脚钮还没接动作，`ArgonResultsFooter.cs:78-84`），
+         读屏与键盘同 46e 起的约定（`role="button"`、`aria-expanded`，Enter / Space 走窗口级的 `Select`）。 -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="card"
@@ -707,48 +782,60 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
       onclick={toggleStatistics}
     >
       {#if beatmapInfo}
-        <header class="card-info">
-          <p class="info-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
-          <p class="info-artist" data-testid="results-artist">{metadataText(beatmapInfo.artist, beatmapInfo.artistUnicode)}</p>
-        </header>
+        <!-- 谱面信息（`ArgonBeatmapInfoPanel.cs`）：560 × 150，标题 36、艺术家 24（`:208-217`）；底部 40 高的副条放模式图标、星级、难度名与谱师（`:124-190`、`:219-237`）。 -->
+        <section class="wedge wedge-beatmap" style={wedgeStyle(beatmapEntry)}>
+          <div class="wedge-bg" aria-hidden="true"></div>
+          <header class="wedge-beatmap-text">
+            <p class="info-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
+            <p class="info-artist" data-testid="results-artist">{metadataText(beatmapInfo.artist, beatmapInfo.artistUnicode)}</p>
+          </header>
+          <div class="wedge-sub">
+            <div class="wedge-sub-bg" aria-hidden="true"></div>
+            {#if mode !== undefined}
+              <span class="sub-ruleset" style:background={starAccent} style:color={starTextColour}><RulesetIcon {mode} /></span>
+            {/if}
+            <span class="info-stars" data-testid="results-stars" style:background={starAccent} style:color={starTextColour}><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
+            <span class="sub-difficulty"><span class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</span>{#if beatmapInfo.creator}<span class="info-creator"> {t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></span>{/if}</span>
+          </div>
+        </section>
       {/if}
 
-      <!-- 46g 修复轮 C 裁定 5（官方 `ExpandedPanelMiddleContent.cs:96-190`）：标题、艺术家 → 上边距 40 → 圈（高 230）→ 总分 → 星数、mods → 难度名、谱师 → 统计项。 -->
-      <AccuracyCircle
-        bind:this={accuracyCircle}
-        rank={displayRank}
-        accuracy={state.accuracy}
-        silver={hasHiddenOrFlashlight}
-        text={rankDisplay.text}
-        cssVar={rankDisplay.cssVar}
-        {playTimeline}
-        {cutoffs}
-      />
-
-      <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)}><span aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
-
-      {#if beatmapInfo}
-        <div class="card-meta">
-          <p class="info-line">
-            <span class="info-stars" data-testid="results-stars"><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
-            <span class="info-mods" data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : t(ResultsStrings.noMods)}</span>
-          </p>
-          <p class="info-version">
-            <span data-testid="results-difficulty">{beatmapInfo.version}</span>
-          </p>
-          {#if beatmapInfo.creator}
-            <p class="info-creator">{t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></p>
+      <!-- 玩家信息（`ArgonPlayerInfoPanel.cs`）：560 × 60。本仓没有账号：头像位置放模式图标，用户名位置写「本地成绩」，下面是游玩日期（官方 `AchievedOnDate`，`:202`；文字沿用 46h 的「游玩于 …」）。 -->
+      <section class="wedge wedge-player" style={wedgeStyle(playerEntry)}>
+        <div class="wedge-bg" aria-hidden="true"></div>
+        <span class="player-icon" aria-hidden="true">{#if mode !== undefined}<RulesetIcon {mode} />{/if}</span>
+        <span class="player-text">
+          <span class="player-name" data-testid="results-local-score">{t(ResultsStrings.localScore)}</span>
+          {#if playedOnText !== null}
+            <span class="played-on" data-testid="results-played-on">{playedOnText}</span>
           {/if}
-        </div>
-      {/if}
+        </span>
+      </section>
 
-      <!-- 46h（照官方 `ExpandedPanelMiddleContent.cs:192-229`）：成绩面板下部是竖排（行距 5）的三行网格，每行的项在行宽里均分。
-           第一行 = 准确率、最大连击（官方第一行还有 pp，本仓不做 pp，那一格不放任何替代项）；第二、三行 = 判定结果（不高于 / 高于 Perfect）。
-           准确率的读数照 `AccuracyStatistic` 的 `FormatCount` → `FormatUtils.FormatAccuracy`（`FormatUtils.cs:27-34`），向下取整、永不进位。
-           数值只淡入，文本从第一帧起就是终值（46g 裁定 5）。 -->
+      <!-- 总分（`ArgonTotalScorePanel.cs`）：728 × 115，右对齐、内距右 30 上下 15（`:90-118`）；字号 120、细体、定宽、字距 −5，白 → 本仓的蓝竖直渐变（`:384-390`；官方的 `#B2E5FE` 不用，`docs/asset-rules.md`）。
+           七位以上按 7 / 位数缩小（`:179-181`）。滚动沿用 PR-1（450 起 3000 ms OutPow10），定宽格占终值的宽度。 -->
+      <section class="wedge wedge-score" style={wedgeStyle(scoreEntry)}>
+        <div class="wedge-bg" aria-hidden="true"></div>
+        <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)} style:--score-scale={scoreScale}><span class="total-score-ink" aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
+      </section>
+
+      <!-- 统计格（`ArgonScoreStatisticsGrid.cs`）：宽 600，在 (20, 354)（`ArgonSkin.cs:302`）。第一行准确率、连击（36）与 mods（本仓不做 pp，这一格放 mods：官方 V2 的 mods 在最下面单独一格，`:115-118`）；
+           基础判定一到两行（32，`:157-176`，判定色描边）；其余判定一行（28，带满数，`:177-186`）。整格斜切，下一行比上一行左移 0.2 × 行距（同一个斜切面，`:68`）。 -->
       <div class="stat-grid" data-testid="results-stats">
-        <div class="stat-row">
-          <StatisticDisplay header={t(ResultsStrings.accuracy)} value={accuracyShownText} finalValue={accuracyFinalText} opacity={statOpacityAt(0, statElapsed)} valueTestId="results-accuracy" statIndex={0} />
+        <div class="stat-row" style={rowStyle(0)}>
+          <StatisticDisplay
+            header={t(ResultsStrings.accuracy)}
+            value={accuracyShownText}
+            finalValue={accuracyFinalText}
+            opacity={statOpacityAt(0, statElapsed)}
+            valueTestId="results-accuracy"
+            exclude={ACCURACY_EXCLUDE}
+            statIndex={0}
+            size={36}
+            perfect={accuracyPerfect}
+            entryOpacity={cellEntryAt(0, statElapsed).opacity}
+            entryOffset={cellEntryAt(0, statElapsed).offsetX}
+          />
           <StatisticDisplay
             header={t(ResultsStrings.maxCombo)}
             value={comboShownText}
@@ -760,52 +847,62 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
             statIndex={1}
             dataCount={state.highestCombo}
             dataMax={comboMax}
+            size={36}
+            perfect={comboPerfect}
+            entryOpacity={cellEntryAt(1, statElapsed).opacity}
+            entryOffset={cellEntryAt(1, statElapsed).offsetX}
           />
+          <div class="mods-cell" style:opacity={cellEntryAt(2, statElapsed).opacity} style:transform={`translateX(calc(var(--u) * ${cellEntryAt(2, statElapsed).offsetX}))`}>
+            <div class="cell-bg" aria-hidden="true"></div>
+            <span class="mods-caption">MODS</span>
+            <span class="info-mods" class:is-none={mods.length === 0} data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : t(ResultsStrings.noMods)}</span>
+          </div>
         </div>
 
         {#if statItems.length > 0}
           <div class="stat-breakdown" data-testid="results-breakdown">
-            <div class="stat-row">
-              {#each statSplit.second as item (item.result)}
-                <StatisticDisplay
-                  header={item.label}
-                  headerColour={item.colour}
-                  value={countShown(item.index, item.row.count)}
-                  finalValue={item.value}
-                  max={item.max}
-                  opacity={statOpacityAt(3 + item.index, statElapsed)}
-                  valueTestId={`results-breakdown-count-${item.slug}`}
-                  rowTestId={`results-breakdown-row-${item.slug}`}
-                  dataCount={item.row.count}
-                  dataMax={item.row.maxCount ?? undefined}
-                  statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
-                />
-              {/each}
-            </div>
-            <div class="stat-row">
-              {#each statSplit.third as item (item.result)}
-                <StatisticDisplay
-                  header={item.label}
-                  headerColour={item.colour}
-                  value={countShown(item.index, item.row.count)}
-                  finalValue={item.value}
-                  max={item.max}
-                  opacity={statOpacityAt(3 + item.index, statElapsed)}
-                  valueTestId={`results-breakdown-count-${item.slug}`}
-                  rowTestId={`results-breakdown-row-${item.slug}`}
-                  dataCount={item.row.count}
-                  dataMax={item.row.maxCount ?? undefined}
-                  statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
-                />
-              {/each}
-            </div>
+            {#each statRows as row, r (r)}
+              {#if row.items.length > 0}
+                <div class="stat-row" class:stat-row-extended={row.extended} style={rowStyle(row.y)}>
+                  {#each row.items as item (item.result)}
+                    {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
+                    <StatisticDisplay
+                      header={item.label}
+                      accent={row.extended ? undefined : item.colour}
+                      value={countShown(item.index, item.row.count)}
+                      finalValue={item.value}
+                      max={item.max}
+                      opacity={statOpacityAt(3 + item.index, statElapsed)}
+                      valueTestId={`results-breakdown-count-${item.slug}`}
+                      rowTestId={`results-breakdown-row-${item.slug}`}
+                      dataCount={item.row.count}
+                      dataMax={item.row.maxCount ?? undefined}
+                      statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
+                      size={row.extended ? 28 : 32}
+                      entryOpacity={cell.opacity}
+                      entryOffset={cell.offsetX}
+                    />
+                  {/each}
+                </div>
+              {/if}
+            {/each}
           </div>
         {/if}
       </div>
+    </div>
 
-      {#if playedOnText !== null}
-        <p class="played-on" data-testid="results-played-on">{playedOnText}</p>
-      {/if}
+    <!-- #17 PR-2：右侧 D 形评级盘（`ArgonScoreRankDisplay.cs`，见 `results/AccuracyCircle.svelte`）。统计面板打开时让位（淡出、右移）。 -->
+    <div class="disc-wrap" bind:this={discWrapEl}>
+      <AccuracyCircle
+        bind:this={accuracyCircle}
+        rank={displayRank}
+        accuracy={state.accuracy}
+        silver={hasHiddenOrFlashlight}
+        text={rankDisplay.text}
+        cssVar={rankDisplay.cssVar}
+        {playTimeline}
+        {cutoffs}
+      />
     </div>
 
     <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距左 400 / 右 20，上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`）。
@@ -991,44 +1088,38 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     </section>
   </div>
 
-  <!-- 底栏按钮的悬停 / 点击音（44 段 D 普查补行）：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`GrayButton` ← `OsuAnimatedButton`，`Button` 样本集，
-       `ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），重试 = `RetryButton : OsuAnimatedButton`（`RetryButton.cs:13`，同一样本集），
-       返回 = 旧式 `BackButton` 里的 `TwoLayerButton : OsuClickableContainer`（缺省样本集，`BackButton.cs:25`、`TwoLayerButton.cs:75`）；悬停加点击（`OsuClickableContainer.cs:31`）。
-       回放不可用时按禁用态：悬停不播、点击播禁用样本。 -->
-  <footer class="bottom-bar" data-testid="results-bottom-bar">
-    <!-- 121（C-08）：按钮照官方 `OsuAnimatedButton` 的结构：圆角 10 的内容层（底色、加色悬停层、文字）随按下缩放，反馈见 `results/osuAnimatedButton.ts`。
-         静息底色：回放不可用时 `GrayButton` 的 Gray4 乘 Gray9（`OsuAnimatedButton.cs:96`）；返回在官方是全局页脚的返回钮（另一种元素），这里用 Gray4。
-         17q（Refs #17，方案 1.7）有意偏离 V1：官方 V1 回放（本地可用时，`DownloadButton.cs:68-70`）与重试（`RetryButton.cs:44`）都是 Green，两个绿钮并排分不出；
-         这里照 V2 页脚 `ArgonResultsFooter.cs:103`、`:112`（回放 Lime、再来一次 Blue）分开配色，色值本仓自选（`--results-button-replay` / `--results-button-retry`）；
-         各配一个自绘图标（V1 重试钮有图标 `RetryButton.cs:38`；V2 页脚两个钮都有图标 `:99-112`）：播放三角、循环箭头，纯 ASCII 的内联 SVG，颜色跟随文字。 -->
-    <button
-      type="button"
-      class="bottom-button bb-replay"
-      data-testid="results-replay"
-      disabled={!canWatchReplay}
-      title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
-      use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
-      use:osuAnimatedButton
-      onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span></span></button
-    >
-    <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
-    {#if onRetry !== undefined}
+  <!-- #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，`latest-20261126`）：与选歌页同一根页脚（`ScreenFooter`：全宽、高 50、整条底色，`SongSelect.svelte` 的 `.ss-footer`），
+       左下是同一个返回钮（`ScreenBackButton`），右边两个斜切按钮：回放 Lime、再来一次 Blue，各 150 宽、带图标（`:94-115`；色值本仓自选，#80 起的令牌）。
+       度量（`--ss-u`、`--ss-edge`、`--ss-footer-h` 等）与选歌页同一个函数算（`songSelectLayout.ts`），写在页脚上。
+       按钮的悬停 / 点击音：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`Button` 样本集，`ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），
+       重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
+       17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样，所以调 `exitNow`；Esc、侧键、返回手势仍走 `requestBack`，先收统计。 -->
+  <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
+    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} />
+    <div class="bb-right">
       <button
         type="button"
-        class="bottom-button bb-retry"
-        data-testid="results-retry"
-        title={t(ResultsStrings.retryTitle)}
-        use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
+        class="bottom-button bb-replay"
+        data-testid="results-replay"
+        disabled={!canWatchReplay}
+        title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
+        use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
         use:osuAnimatedButton
-        onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span></span></button
+        onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span></span></span></button
       >
-    {/if}
-    <!-- 17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样（统计随页面一起收掉），所以调 `exitNow` 而不是 `requestBack`。
-         官方 `ResultsScreen.OnBackButton`（`:427-436`）让所有「返回」先收统计，但官方屏幕上没有这样一个写着字的按钮，只有返回键；Esc、侧键、返回手势仍走 `requestBack`，先收统计。
-         想只收统计的人用统计面板右上角的「收起」按钮，或点成绩卡。 -->
-    <button type="button" class="bottom-button" data-testid="results-back" use:hoverClickSounds={{ tag: 'results-back' }} use:osuAnimatedButton onclick={exitNow}
-      ><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-label">{t(ResultsStrings.back)}</span></span></button
-    >
+      <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
+      {#if onRetry !== undefined}
+        <button
+          type="button"
+          class="bottom-button bb-retry"
+          data-testid="results-retry"
+          title={t(ResultsStrings.retryTitle)}
+          use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
+          use:osuAnimatedButton
+          onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span></span></span></button
+        >
+      {/if}
+    </div>
   </footer>
 </main>
 
@@ -1072,11 +1163,45 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     position: absolute;
     inset: 0;
     z-index: -1;
+    overflow: hidden;
     pointer-events: none;
   }
 
+  /* #17 PR-2：背景极慢地推近：20 s 从 1.0 到 1.04，OutSine（本仓补的，方案 2.3；只动 transform，合成器上跑）。 */
+  .rs-push {
+    position: absolute;
+    inset: 0;
+    /* 自成一层，推近只走合成。模糊（`BackgroundImageLayer` 的 `.bg-stage` 上的 filter）画进它里面那个 `will-change: transform` 的视差层，
+     * 视差层的光栅不随祖先缩放重做，所以推近不会每帧重算模糊。 */
+    will-change: transform;
+    animation: results-push-in 20s cubic-bezier(0.61, 1, 0.88, 1) both;
+  }
+
+  @keyframes results-push-in {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(1.04);
+    }
+  }
+
+  /* #17 PR-2：氛围（本仓补的）：低评级压暗一层（静止，不透明度按评级）；评级色的光从右侧铺开，揭晓时随盘上的光一起闪（`resultsMood`）。 */
+  .rs-shade {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 70% 50%, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.95));
+  }
+
+  .rs-mood {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 60% 80% at 100% 50%, color-mix(in srgb, var(--mood-rank) 60%, transparent), transparent 70%);
+    mix-blend-mode: plus-lighter;
+    will-change: opacity;
+  }
+
   main {
-    --results-content-width: calc(var(--u) * 360);
     font-size: calc(var(--u) * 16);
     box-sizing: border-box;
     width: 100%;
@@ -1089,12 +1214,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     text-align: center;
   }
 
-  /* 上下留白收紧（DEBTS D253 的视觉第 2 轮）：1280×720 下判定明细要在底栏之上，不用滚动；这是这一屏最要扫读的一块。
-   * 第 6 轮：`main` 为工具栏让出 40px。这里顶内边距 1.5rem → 0.75rem（歌名与工具栏之间留 12px），`.card-info`、`.rank-wrap`、`.stats` 的底外边距各收 8–12px，
-   * 合计 −40px，与让出的 40px 抵消：判定明细的位置与第 5 轮相同。 */
-  /* 46g：评级光晕的模糊半径，由 AccuracyCircle 的 .rank-glow 读取（自定义属性沿 DOM 继承）。 */
-  main {
-    --rank-glow: calc(var(--u) * 3);
+  /* #17 PR-2：全屏不用硬阴影。全站默认的 0.06em 硬阴影（`app.css` 的 `:where(*)`）在官方的深色底板上看不出来，在本页的渐变字、斜切小卡上是一道错位黑影（方案 1.4）。 */
+  main :global(*) {
+    text-shadow: none;
   }
 
   /* 两侧 20 = 官方 `StatisticsPanel.SIDE_PADDING`（`StatisticsPanel.cs:35`，`latest-20261126`；10a2 起，旧钉点是 30）；上 12、下 32 是本仓值。
@@ -1103,7 +1225,10 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     position: relative;
     min-height: 0;
     overflow-y: auto;
-    padding: calc(var(--u) * 12) calc(var(--u) * 20) calc(var(--u) * 32);
+    /* #17 PR-2：V2 的面板贴着屏幕左上排（`ArgonSkin.cs:296-302`），不留滚动区内距；底部留 20 给最后一行格子与页脚之间。 */
+    padding: 0 0 calc(var(--u) * 20);
+    /* 评级盘的边长：官方 640（`ArgonScoreRankDisplay.cs:74`）；窗口窄或矮时缩小，不压左列（左列占到 700 单位）、不超出滚动区高。 */
+    --disc: clamp(calc(var(--u) * 300), min(calc(100vw - var(--u) * 720), calc(100vh - var(--toolbar-height, 2.5rem) - var(--u) * 70)), calc(var(--u) * 640));
   }
 
   /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
@@ -1136,24 +1261,37 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     background-clip: content-box;
   }
 
-  /* 303：成绩卡在滚动区里居中（原位）。展开统计时贴到滚动区的左内距（20u，官方 `SIDE_PADDING`），盖在统计面板之上。
-   * 49：两个位置都由布局决定（`margin-left: 0` 把居中的 auto 外边距让给右边），位移动画只负责从切换前的位置滑过来（`moveCard`）。 */
+  /* #17 PR-2：成绩卡 = 左列（统计格那一块：左 20、宽 600、从 354 起，`ArgonSkin.cs:302`、`ArgonScoreStatisticsGrid.cs:60`），三块面板相对它绝对定位（见下面 `.wedge`）。
+   * 展开统计时卡不动：它本来就贴在左边，统计面板从左列右侧起（`.statistics-panel` 的左内距）；`moveCard` 的位移动画因此是零位移，保留它给以后的版式。 */
   .card {
     position: relative;
     z-index: 1;
-    width: var(--results-content-width);
-    margin: 0 auto calc(var(--u) * 32);
+    box-sizing: border-box;
+    width: calc(var(--u) * 600);
+    margin-left: calc(var(--u) * 20);
+    padding-top: calc(var(--u) * 354);
     cursor: pointer;
-  }
-
-  /* `aria-expanded` 由脚本命令式地改（模板里只有静态的 "false"），Svelte 会把写在模板之外才出现的属性值判成永不匹配而剪掉规则，所以属性部分用 :global。 */
-  .card:global([aria-expanded='true']) {
-    margin-left: 0;
   }
 
   .card:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: calc(var(--u) * 4);
+  }
+
+  /* 评级盘：贴滚动区右缘、竖直居中（`ArgonScoreRankDisplay.cs:75-77`，`Anchor.CentreRight`；官方再上移半个页脚高，本仓滚动区已经不含页脚）。
+   * 统计面板打开时让位：淡出并右移 80，与卡的展开同一个时长与缓动（`statisticsPanel.ts`）。 */
+  .disc-wrap {
+    position: absolute;
+    top: calc((100% - var(--disc)) / 2);
+    right: 0;
+    transition:
+      opacity 300ms var(--ease-out-quint),
+      transform 300ms var(--ease-out-quint);
+  }
+
+  .disc-wrap:global(.is-away) {
+    opacity: 0;
+    transform: translateX(calc(var(--u) * 80));
   }
 
   /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块）。10a2：内距左 400 = `EXPANDED_WIDTH + SIDE_PADDING × 2`（360 + 40）、右 20，
@@ -1165,10 +1303,20 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    padding: 0 calc(var(--u) * 20) 0 calc(var(--u) * 400);
+    /* #17 PR-2：左内距让过左列。宽屏（16:9 及更宽，视口 ≥ 1440 单位）是 700：总分面板斜切后顶边右端在 697；V1 是 400（`EXPANDED_WIDTH + SIDE_PADDING × 2`）。
+     * 窄屏按视口缩小（视口宽 − 740），最小 640 = 统计格右缘 620 再留 20（总分面板顶边右端那一小角会压在统计面板左上）。 */
+    padding: 0 calc(var(--u) * 20) 0 clamp(calc(var(--u) * 640), calc(100vw - var(--u) * 740), calc(var(--u) * 700));
     text-align: left;
     visibility: hidden;
     opacity: 0;
+  }
+
+  /* 窄屏（比 3:2 窄）时左内距小于 697，总分面板顶边右端那一角会伸进统计面板：让统计面板盖在左列上面（面板本身透明，左边照样看得见左列；
+   * 点面板任何地方都是收起统计，与点成绩卡同效，见 `onPanelClick`）。 */
+  @media (max-aspect-ratio: 3/2) {
+    .statistics-panel {
+      z-index: 2;
+    }
   }
 
   /* 17q（方案 1.8）：统计面板右上角的「收起」钮（官方没有，本仓补的入口）。绝对定位在面板右上（面板是包含块，右内距 20u 之内、顶边 10u），
@@ -1246,88 +1394,232 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     white-space: nowrap;
   }
 
-  /* 谱面信息（官方 `ExpandedPanelMiddleContent` 的标题 20 / 艺术家 14（`:290`、`:298`）/ 难度名 16（`:171`）/ 谱师 12（`:174`））。
-   * 46g 修复轮 C（裁定 5）：各块之间没有额外间距，照官方的 `FillFlowContainer`（无 Spacing）；标题、艺术家之下的 40 是圈的上边距，写在 `AccuracyCircle.svelte`。 */
-  .card-info {
-    margin: 0;
+  /* #17 PR-2：左列的三块斜切面板（官方 V2，`Skinning/ArgonSkin.cs:296-302`）：每块的左上角在 (−7 − 0.2·y, −7 + y)（`leftWedgeOffset`），左缘沿同一条斜线伸出屏外；
+   * 谱面信息 y = 0、玩家信息 161、总分 233，统计格在 (20, 354)。成绩卡（`.card`）就是统计格那一块（左 20、宽 600），面板相对它绝对定位（所以面板的 left 多减 20）。
+   * 斜切只加在背景层（`.wedge-bg`，`skewX(−11.31°)` = `OsuGame.SHEAR` 0.2，以底边为轴），文字不斜（官方内容 `Shear = -SHEAR` 抵消）；圆角 7（`ShearedButton.CORNER_RADIUS`）。
+   * 阴影同官方 `CreateShadowEdgeEffect`（半径 4、黑 0.2，`ArgonBeatmapInfoPanel.cs:41-47`）。 */
+  .wedge {
+    position: absolute;
+    box-sizing: border-box;
+    /* 入场时逐帧改不透明度与位移：自成一层，只走合成。 */
+    will-change: opacity, transform;
+    color: var(--ov-content1);
+    text-align: left;
   }
 
+  .wedge-bg,
+  .wedge-sub-bg,
+  .mods-cell .cell-bg {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: calc(var(--u) * 7);
+    box-shadow: 0 0 calc(var(--u) * 4) rgb(0 0 0 / 0.2);
+    transform: skewX(-11.3099deg);
+    transform-origin: 0 100%;
+  }
+
+  /* 谱面信息 560 × 150（`ArgonBeatmapInfoPanel.cs:34-35`），底色 Background3 0.9（`:87-91`）。 */
+  .wedge-beatmap {
+    z-index: 0;
+    top: calc(var(--u) * -7);
+    left: calc(var(--u) * (-7 - 20));
+    width: calc(var(--u) * 560);
+    height: calc(var(--u) * 150);
+  }
+
+  .wedge-beatmap .wedge-bg {
+    background: color-mix(in srgb, var(--ov-background3) 90%, transparent);
+  }
+
+  /* 文字块贴副条之上 8（`:92-104`：底内距 SUB_WEDGE_HEIGHT + 8，右 30）。左内距让文字从屏幕左缘内 27 起（面板左缘在屏外 27）。 */
+  .wedge-beatmap-text {
+    position: absolute;
+    left: calc(var(--u) * 54);
+    right: calc(var(--u) * 30);
+    bottom: calc(var(--u) * 48);
+    min-width: 0;
+  }
+
+  /* 标题 36、艺术家 24（`:208-217`）。官方是跑马灯（`MarqueeContainer`），本仓放不下时截断加省略号（偏离）。 */
   .info-title {
     margin: 0;
-    font-size: calc(var(--u) * 20);
-    font-weight: 700;
-    overflow-wrap: anywhere;
+    font-family: var(--font-family-display);
+    font-size: calc(var(--u) * 36);
+    font-weight: var(--font-weight-display);
+    line-height: 1.15;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .info-artist {
     margin: 0;
-    font-size: calc(var(--u) * 14);
-    color: var(--text-secondary);
-    overflow-wrap: anywhere;
+    font-size: calc(var(--u) * 24);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1.2;
+    color: var(--ov-content2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .info-version {
-    margin: 0;
-    font-size: calc(var(--u) * 16);
-  }
-
-  .info-creator {
-    margin: 0;
-    font-size: calc(var(--u) * 12);
-  }
-
-  /* 星数与 mods 一行：官方水平流的间距 5（`ExpandedPanelMiddleContent.cs:133`）；字号是本仓值，取字阶 Caption1（14）。 */
-  .info-line {
+  /* 副条：高 40、贴底、底色 Background5，自己一层圆角（`:124-138`）；内容左起模式图标 24、星级、难度名 22 + 「mapped by」18（`:139-190`、`:223-237`）。 */
+  .wedge-sub {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
     display: flex;
-    justify-content: center;
-    gap: calc(var(--u) * 5);
-    margin: 0;
-    font-size: calc(var(--u) * 14);
+    align-items: center;
+    gap: calc(var(--u) * 8);
+    height: calc(var(--u) * 40);
+    padding: 0 calc(var(--u) * 15) 0 calc(var(--u) * 52);
+    box-sizing: border-box;
+    white-space: nowrap;
   }
 
+  .wedge-sub-bg {
+    background: var(--ov-background5);
+  }
+
+  /* 模式图标：照官方用星级字色（`:251-252`）；本仓的星级字色是按星级色底算的黑 / 白档（`starTextBand`），所以图标垫一块星级色的小牌，免得黑字落在深色副条上看不见（偏离）。 */
+  .sub-ruleset {
+    flex: none;
+    box-sizing: border-box;
+    width: calc(var(--u) * 28);
+    height: calc(var(--u) * 24);
+    padding: calc(var(--u) * 3) calc(var(--u) * 5);
+    border-radius: 999px;
+  }
+
+  /* 星级胶囊（官方 `StarRatingDisplay`，`Scale 1.2`，`:165-171`）：底色是星级色，字深色。 */
   .info-stars {
-    font-weight: 700;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: calc(var(--u) * 2) calc(var(--u) * 9);
+    border-radius: 999px;
+    font-size: calc(var(--u) * 15);
+    font-weight: var(--font-weight-bold);
+    line-height: 1.2;
   }
 
-  /* 46f：星号是 `Icon`（star），跟随所在行的字色；与数字等高（视觉循环第一轮：0.85em 时比数字矮），与数字之间留一个字距。 */
   .info-stars-icon {
     display: inline-block;
-    font-size: 1em;
     margin-right: 0.3em;
   }
 
-  .info-mods {
-    color: var(--text-secondary);
+  .sub-difficulty {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  /* 总分（官方 `TotalScoreCounter.cs:60-68`：Torus 60、Light、等宽数字（`FixedWidthText`）、字距 −5、千分位）。
-   * 字族与字重用本仓令牌。位于圈下面，底外边距 5（官方 `ExpandedPanelMiddleContent.cs:121-124`）。 */
+  .info-version {
+    font-size: calc(var(--u) * 22);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .info-creator {
+    margin-left: 0.4em;
+    font-size: calc(var(--u) * 18);
+    color: var(--ov-content2);
+  }
+
+  /* 玩家信息 560 × 60（`ArgonPlayerInfoPanel.cs:32`、`:53`），y = 161，底色 Background4（`:64-68`）。 */
+  .wedge-player {
+    top: calc(var(--u) * (161 - 7));
+    left: calc(var(--u) * (-7 - 0.2 * 161 - 20));
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 12);
+    width: calc(var(--u) * 560);
+    height: calc(var(--u) * 60);
+    padding-left: calc(var(--u) * 78);
+  }
+
+  .wedge-player .wedge-bg {
+    background: var(--ov-background4);
+  }
+
+  /* 头像位置（60 见方、圆角 7，`:97-113`）：本仓放模式图标。 */
+  .player-icon {
+    flex: none;
+    box-sizing: border-box;
+    width: calc(var(--u) * 44);
+    height: calc(var(--u) * 44);
+    padding: calc(var(--u) * 9);
+    border-radius: calc(var(--u) * 7);
+    background: var(--ov-background5);
+    color: var(--ov-content2);
+  }
+
+  /* 用户名 24、日期 20（`:156-164`）。 */
+  .player-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.15;
+  }
+
+  .player-name {
+    font-family: var(--font-family-display);
+    font-size: calc(var(--u) * 22);
+    font-weight: var(--font-weight-display);
+  }
+
+  .played-on {
+    font-size: calc(var(--u) * 15);
+    color: var(--ov-content2);
+  }
+
+  /* 总分 728 × 115（`ArgonTotalScorePanel.cs:69-70`），y = 233，底色 Background5 0.98（`:85-89`）。 */
+  .wedge-score {
+    top: calc(var(--u) * (233 - 7));
+    left: calc(var(--u) * (-7 - 0.2 * 233 - 20));
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: calc(var(--u) * 728);
+    height: calc(var(--u) * 115);
+    padding-right: calc(var(--u) * 30);
+  }
+
+  .wedge-score .wedge-bg {
+    background: color-mix(in srgb, var(--ov-background5) 98%, transparent);
+  }
+
+  /* 总分：字号 120、细体、定宽、字距 −5（`:384-390`）；七位以上按 7 / 位数缩小（`--score-scale`）。竖直渐变：白 → 本仓的蓝（令牌 `--results-score-*`）。 */
   .total-score {
-    margin: 0 0 calc(var(--u) * 5);
-    font-family: var(--font-family-base);
-    font-size: calc(var(--u) * 60);
-    font-weight: var(--font-weight-light);
+    margin: 0;
+    font-family: var(--font-family-numeric);
+    font-size: calc(var(--u) * 120 * var(--score-scale, 1));
+    font-weight: var(--font-weight-score);
     line-height: 1;
-    letter-spacing: 0; /* 121（C-02）：官方的字距 −5 只落在数字格上，见下面 `.fw-cell` */
-    text-align: center;
+    letter-spacing: 0;
+    white-space: nowrap;
   }
 
-  /* 121（C-02）：数字格照官方的比例重建。官方 `fixedWidth` 的格是参考字形 `m` 的纹理宽（`TextBuilder.cs:333`），Torus 的 `m` 墨迹 0.57em 约是数字前进宽 0.53em 的 1.08 倍
-   * （见 `shell/fixedWidth.ts` 头注释），字距 −5 从这个格里扣（`TotalScoreCounter.cs:68`）。本仓的格是 `0` 的前进宽（1ch），以前直接在整段上写 `letter-spacing: −5`，
-   * 格比数字墨迹还窄（Poppins Light 的 `4` 墨迹 0.554em、格 0.533em），逗号（排除表里、自然宽，`SpriteText.cs:34`）也被扣成 0.090em、比它 0.152em 的墨迹还窄，于是字形互相压住。
-   * 现在：格 = 1.08ch，再扣 −5（写成两侧各 0.04ch − 2.5 单位的外边距，字形在格内居中不动）；逗号不扣字距、保持自然宽。
-   * 偏离：官方的字距也作用在逗号上；Poppins 的逗号与数字比 Torus 胖，照扣会压住（findings C-02），所以只扣数字格。 */
+  /* 渐变在字形上各铺一次（定宽格的字形是绝对定位子元素，见 `StatisticDisplay.svelte` 同名规则）。 */
+  .total-score-ink,
+  .total-score-ink :global(.fw-glyph) {
+    background-image: linear-gradient(to bottom, var(--results-score-top), var(--results-score-bottom));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* 121（C-02）：字距 −5 只扣在数字格上，逗号保持自然宽（见 `shell/fixedWidth.ts`）。 */
   .total-score :global(.fw-cell) {
     margin-inline: calc(0.04ch + var(--u) * -2.5);
   }
 
-  /* 统计项在谱面信息下面 20（官方外层 `FillFlowContainer` 的 `Spacing = 20`，`ExpandedPanelMiddleContent.cs:93`）。
-   * 46h：统计网格（官方 `ExpandedPanelMiddleContent.cs:192-229`）是竖排的三行，行距 5（`:197`）。每一项的样式在 `results/StatisticDisplay.svelte`。 */
+  /* 统计格：在卡里从 354 起（`ArgonSkin.cs:302`），各行竖排，每行的格子等分行宽（`GridContainer`）。 */
   .stat-grid {
     display: flex;
     flex-direction: column;
     gap: calc(var(--u) * 5);
-    margin: calc(var(--u) * 20) auto calc(var(--u) * 8);
   }
 
   .stat-row {
@@ -1341,12 +1633,53 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     gap: calc(var(--u) * 5);
   }
 
-  /* 游玩日期（官方 `PlayedOnText.cs:27-29`：底部居中、10、SemiBold）。位于统计网格之下。 */
-  .played-on {
-    margin: calc(var(--u) * 8) 0 0;
-    font-size: calc(var(--u) * 10);
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-secondary);
+  /* 其余判定（滑条 tick 等）那一行上面多 10（`ArgonScoreStatisticsGrid.cs:112`）。 */
+  .stat-row-extended {
+    margin-top: calc(var(--u) * 10);
+  }
+
+  /* mods 格（官方 V2 的 `ModCell`，`:456-` 起；本仓放在第一行的 pp 位置）：同一个斜切小卡，高与第一行的格子相同。 */
+  .mods-cell {
+    position: relative;
+    z-index: 0;
+    will-change: opacity, transform;
+    flex: 1 1 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    height: calc(var(--u) * 70);
+    margin-right: calc(var(--u) * 5);
+    padding: calc(var(--u) * 5) calc(var(--u) * 7) calc(var(--u) * 5) calc(var(--u) * 15);
+    text-align: left;
+  }
+
+  .mods-cell .cell-bg {
+    background: var(--ov-background5);
+  }
+
+  .mods-caption {
+    font-size: calc(var(--u) * 24);
+    font-weight: var(--font-weight-bold);
+    line-height: 1.05;
+    color: var(--ov-content2);
+  }
+
+  .info-mods {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-family-display);
+    font-size: calc(var(--u) * 28);
+    font-weight: var(--font-weight-display);
+    line-height: 1.1;
+    color: var(--ov-content1);
+  }
+
+  .info-mods.is-none {
+    color: var(--ov-content2);
+    font-size: calc(var(--u) * 22);
   }
 
   /* 323：官方 Timing Distribution 的直方图高。10a2：`Height = 150`（`OsuRuleset.cs:370`、`TaikoRuleset.cs:297`、`ManiaRuleset.cs:439`，`latest-20261126`，commit 49ebb6e；
@@ -1475,8 +1808,9 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   .heatmap {
     /* 323：官方 osu 的热力图是 `AccuracyHeatmap`。10a2：`Height = 150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；
      * 旧钉点 `OsuRuleset.cs:349` 是 250），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：边长 = min(内容宽, 191u)。
-     * 热力图所在容器的宽度至少 258u（视口宽 ≥ 1024u：面板宽 1024 − 400 − 20 = 604，半宽卡 302，再减去 `StatisticItem` 的内距 5×2、内层内距 2×2 与内容内距 15×2；
-     * 最坏情况再减去 16u 的滚动条），所以边长恒为 191u；`max-width` 加 `aspect-ratio: 1` 给出同一个边长。官方没有外框：看得见的边是底盘的白描边内圆。
+     * #17 PR-2 起统计面板左内距 640–700（见 `.statistics-panel`）：16:9 及更宽（视口 ≥ 1440u）时面板宽 ≥ 1440 − 700 − 20 = 720，半宽卡 360，减去 `StatisticItem` 的内距 5×2、
+     * 内层内距 2×2 与内容内距 15×2 还有 316u，边长是 191u；更窄时（4:3 约 1080u：面板 420、半宽卡 210，内容约 166u）按容器宽缩小，`max-width` 加 `aspect-ratio: 1` 给出这个边长。
+     * 官方没有外框：看得见的边是底盘的白描边内圆。
      * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
     position: relative;
     aspect-ratio: 1;
@@ -1528,34 +1862,41 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     font-size: calc(var(--u) * 14);
   }
 
-  /* 底栏（官方 `ResultsScreen.cs:148-166`）：高 50 = `TwoLayerButton.SIZE_EXTENDED.Y`（`TwoLayerButton.cs:38`），底色 `#333`（`:160`），
-   * 按钮组居中（`:162-169`，间距 5）；回放与重试各 300 宽（`:201`、`:213`）。按钮高 40、内边距、圆角是本仓值（官方按钮高没有出处）。 */
+  /* #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，落在全局 `ScreenFooter` 里）：与选歌页的 `.ss-footer` 同一根条：全宽、高 50 单位（`ScreenFooter.cs:39`）、
+   * 整条底色 `--surface-2`；左下是共享的返回钮（`ScreenBackButton`，自己绝对定位），右边两个斜切按钮。度量变量写在本元素上（`footerVars`）。
+   * 底栏自己淡入（官方 V1 `ResultsScreen.cs:403` 的 250 ms；PR-1 起只有它淡入）。 */
   .bottom-bar {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: calc(var(--u) * 5);
-    height: calc(var(--u) * 50);
-    background: #333;
+    position: relative;
+    height: var(--ss-footer-h);
+    background: var(--surface-2);
     animation: results-footer-in 250ms linear backwards; /* 淡入 250 ms，见上面 `@keyframes results-footer-in` */
   }
 
-  /* 121（C-08）：按钮本身只是命中区（透明、无边框）；看得见的是 `.bb-face`（官方 `OsuAnimatedButton.content`：圆角 10、黑 0.04 半径 5 的阴影，`:56-66`）。 */
+  /* 右边的按钮组：贴右缘（屏幕边距），间距 7（`:63` 的预览排法）。 */
+  .bb-right {
+    position: absolute;
+    right: var(--ss-edge);
+    bottom: var(--ss-edge);
+    display: flex;
+    gap: calc(var(--ss-u) * 7);
+    height: var(--ss-footer-h);
+  }
+
+  /* 按钮：宽 150（`:99`、`:108`）、高 = 页脚高（`ShearedButton.DEFAULT_HEIGHT` 50）。按钮本身是透明的命中区，看得见的是斜切的 `.bb-face`。 */
   .bottom-button {
-    flex: 0 1 calc(var(--u) * 300);
-    min-width: 0;
-    height: calc(var(--u) * 40);
+    width: calc(var(--ss-u) * 150);
+    height: 100%;
     padding: 0;
     border: 0;
     background: transparent;
     color: inherit;
-    /* 字号随 u（46c 视觉第 1 轮：原先没写，按钮落在 UA 的 13.33 px 不缩放，2560 宽下字比按钮小一半）。本仓是文字钮（官方是图标钮），取字阶 Caption1（14）的单位数，与工具栏的文字钮一致。 */
-    font-size: calc(var(--u) * 14);
+    font-size: calc(var(--ss-u) * 17);
     font-weight: var(--font-weight-semibold);
     cursor: pointer;
   }
 
-  /* 松开：1000 ms OutElastic 回到 1（`OsuAnimatedButton.cs:133`）；`linear()` 是官方公式按 40 段取样（`design/officialEasing.ts` 的 `outElastic`）。 */
+  /* 斜切的按钮面（`ShearedButton`：`Shear = OsuGame.SHEAR`、圆角 7，`ShearedButton.cs:21`、`:92-100`），内容反斜回来（`.bb-content`）。
+   * 按下缩到 0.75、松开 OutElastic 回弹，照 #80 起的 `OsuAnimatedButton` 反馈（`osuAnimatedButton.ts`）。 */
   .bb-face {
     position: relative;
     display: flex;
@@ -1563,42 +1904,49 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     justify-content: center;
     width: 100%;
     height: 100%;
-    padding: 0 calc(var(--u) * 16);
     box-sizing: border-box;
     overflow: hidden;
-    border-radius: calc(var(--u) * 10);
-    box-shadow: 0 0 calc(var(--u) * 5) rgba(0, 0, 0, 0.04);
-    background: #444; /* `OsuColour.Gray4`（`GrayButton.cs:33`）：白字 9.74:1 */
+    border-radius: calc(var(--ss-u) * 7);
+    box-shadow: 0 calc(var(--ss-u) * 2) calc(var(--ss-u) * 4) rgb(0 0 0 / 0.25);
+    background: var(--surface-4);
     color: #fff;
+    transform: skewX(-11.3099deg);
     transition: transform 1000ms linear(0, 0.2718, 0.6464, 1, 1.25, 1.3641, 1.3535, 1.2574, 1.1249, 0.9999, 0.9115, 0.8711, 0.8749, 0.9088, 0.9556, 0.9998, 1.0311, 1.0453, 1.044, 1.032, 1.0154, 0.9997, 0.9887, 0.9836, 0.9841, 0.9883, 0.9942, 0.9997, 1.0036, 1.0053, 1.0052, 1.0036, 1.0016, 0.9996, 0.9982, 0.9976, 0.9976, 0.9981, 0.9988, 0.9995, 1);
   }
 
-  /* 17q（方案 1.7）：回放 Lime、重试 Blue（`ArgonResultsFooter.cs:103`、`:112`，V1 两个都是 Green）；色值是令牌（`app.css`），白字都 >= 4.5:1（14 号小字，WCAG 1.4.3）。
-   * 此前两个钮共用压暗的 Green（`--dialog-button-continue` 乘 80%），分不出谁是谁。不可用态见下面 `:disabled`，回到 Gray4。 */
+  .bb-content {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    transform: skewX(11.3099deg);
+  }
+
+  /* 回放 Lime、再来一次 Blue（`ArgonResultsFooter.cs:103-104`、`:112-113` 的 Darker / Lighter 两色：底用暗的一档，顶边亮的一档）；色值是本仓令牌（#80）。 */
   .bb-replay .bb-face {
-    background: var(--results-button-replay);
+    background-color: var(--results-button-replay);
+    background-image: linear-gradient(to bottom, color-mix(in srgb, var(--results-button-replay) 70%, white 30%) 0 calc(var(--ss-u) * 3), transparent calc(var(--ss-u) * 3));
   }
 
   .bb-retry .bb-face {
-    background: var(--results-button-retry);
+    background-color: var(--results-button-retry);
+    background-image: linear-gradient(to bottom, color-mix(in srgb, var(--results-button-retry) 70%, white 30%) 0 calc(var(--ss-u) * 3), transparent calc(var(--ss-u) * 3));
   }
 
-  /* 图标：自绘、与文字同色（`currentColor`），高 = 字号。官方 V1 `RetryButton` 的图标 13 单位（`:38`）；这里取 16，比 14 号文字略高，视觉上与文字等重。 */
   .bb-icon {
-    position: relative;
     flex: none;
-    width: calc(var(--u) * 16);
-    height: calc(var(--u) * 16);
-    margin-right: calc(var(--u) * 8);
+    width: calc(var(--ss-u) * 17);
+    height: calc(var(--ss-u) * 17);
+    margin-right: calc(var(--ss-u) * 9);
   }
 
-  /* 按下：2000 ms OutQuint 缩到 0.75（`OsuAnimatedButton.cs:125`）。只认鼠标主键（`pressed` 类由 `osuAnimatedButton.ts` 切）。 */
   .bottom-button:global(.pressed) .bb-face {
-    transform: scale(0.75);
+    transform: skewX(-11.3099deg) scale(0.75);
     transition: transform 2000ms linear(0, 0.2262, 0.4095, 0.5563, 0.6723, 0.7627, 0.8319, 0.884, 0.9222, 0.9497, 0.9688, 0.9815, 0.9898, 0.9947, 0.9976, 0.999, 0.9997, 0.9999, 1, 1, 1);
   }
 
-  /* 悬停层：白 0.1、加色混合（官方 `Blending = Additive`），500 ms OutQuint 淡入淡出（`:101-111`）。点击闪色由脚本的 Web Animations 叠在它上面。 */
+  /* 悬停层：白 0.1、加色混合，500 ms OutQuint（`OsuAnimatedButton.cs:101-111`）。 */
   .bb-hover {
     position: absolute;
     inset: 0;
@@ -1614,23 +1962,22 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
   }
 
   .bb-label {
-    position: relative;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  /* 不可用：内容乘 `Gray9`（`OsuAnimatedButton.cs:96`，0x99 / 0xff = 0.6），底色回到 Gray4（`DownloadButton` 不是本地可用时不是绿色）。 */
   .bottom-button:disabled {
     cursor: default;
   }
 
+  /* 不可用：回到灰底，内容乘 Gray9（`OsuAnimatedButton.cs:96`）。 */
   .bottom-button:disabled .bb-face {
-    background: #444;
+    background-color: var(--surface-4);
+    background-image: none;
     filter: brightness(0.6);
   }
 
-  /* 焦点环画在看得见的内容层上（按钮本身是透明的命中区）。颜色与粗细同全局 `:focus-visible`（app.css）。 */
   .bottom-button:focus-visible {
     outline: none;
   }

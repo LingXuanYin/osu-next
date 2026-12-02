@@ -235,7 +235,7 @@ async function expectItemLayering(page: Page): Promise<void> {
 
 /**
  * 10a2（官方 `latest-20261126`，commit 49ebb6e，不是回归）：面板内距、单列表的几何、卡片圆角。没照官方值时这些读数会变，用例变红。
- *  · 面板内距：左 `EXPANDED_WIDTH + SIDE_PADDING × 2` = 400、右 `SIDE_PADDING` = 20、上下没有（`StatisticsPanel.cs:69-74`）；
+ *  · 面板内距：左 700（#17 PR-2：官方 V1 是 `EXPANDED_WIDTH + SIDE_PADDING × 2` = 400，`StatisticsPanel.cs:69-74`；V2 版式的左列最宽处到 674，统计面板让过它，有意偏离）、右 `SIDE_PADDING` = 20、上下没有；
  *  · 单列表：直方图下面间隔 15（`OsuRuleset.cs:364`）、名字与读数 13（`SimpleStatisticItem.cs:56-67`）、名字左对齐、读数右对齐、两行上下排（`SimpleStatisticTable(1, ...)`）；
  *  · 卡片圆角 20、指数 2.5（`StatisticItemContainer.cs:38-39`）：浏览器支持 `corner-shape` 时是半径 20 的超椭圆，否则是对角线等效的 16.5 的圆弧（见 `StatisticItem.svelte`）。
  */
@@ -278,7 +278,7 @@ async function expectPanelGeometry(page: Page, mode: Mode): Promise<void> {
     }
   })
   const u = g.u
-  expect(Math.abs(g.pad.left - 400 * u), `${mode}：面板左内距应为 400u = ${(400 * u).toFixed(2)}px，实际 ${g.pad.left}px`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(g.pad.left - 700 * u), `${mode}：面板左内距应为 700u = ${(700 * u).toFixed(2)}px，实际 ${g.pad.left}px`).toBeLessThanOrEqual(0.5)
   expect(Math.abs(g.pad.right - 20 * u), `${mode}：面板右内距应为 20u，实际 ${g.pad.right}px`).toBeLessThanOrEqual(0.5)
   expect(g.pad.top, `${mode}：面板没有上内距`).toBe(0)
   expect(g.pad.bottom, `${mode}：面板没有下内距`).toBe(0)

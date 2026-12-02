@@ -165,42 +165,6 @@ export function accuracyBadges(silver: boolean, cutoffs: AccuracyCutoffs): reado
   ]
 }
 
-export interface GradeSegment {
-  readonly rank: ScoreRank
-  /** 分级圈上这一段的起止（已经去掉两侧各半个缝，`GradedCircle` 构造函数，`GradedCircles.cs:78-79`）。 */
-  readonly start: number
-  readonly end: number
-}
-
-/** 六段分级圈（`GradedCircles.cs:38-61`）：D、C、B、A、S、X（SS 段是 X - VIRTUAL 到 1）。 */
-export function gradeSegments(cutoffs: AccuracyCutoffs): readonly GradeSegment[] {
-  const half = GRADE_SPACING_PERCENTAGE / 2
-  const cX = cutoffs.x
-  const cS = cutoffs.s
-  const cA = cutoffs.a
-  const cB = cutoffs.b
-  const cC = cutoffs.c
-  const raw: ReadonlyArray<readonly [ScoreRank, number, number]> = [
-    [ScoreRank.D, 0, cC],
-    [ScoreRank.C, cC, cB],
-    [ScoreRank.B, cB, cA],
-    [ScoreRank.A, cA, cS],
-    [ScoreRank.S, cS, cX - VIRTUAL_SS_PERCENTAGE],
-    [ScoreRank.X, cX - VIRTUAL_SS_PERCENTAGE, 1],
-  ]
-  return raw.map(([rank, s, e]) => ({ rank, start: s + half, end: e - half }))
-}
-
-/** 分级段在全局进度 `progress`（0..1）下已经展开的份额（`GradedCircles.cs:70`：clamp 后减起点）。 */
-export function gradeRevealFraction(segment: GradeSegment, progress: number): number {
-  return Math.min(Math.max(progress, segment.start), segment.end) - segment.start
-}
-
-/** 整个圈的缩放（`AccuracyCircle.cs:216`：0 → 1，200 ms，OutQuint）。 */
-export function circleScaleAt(elapsed: number): number {
-  return elapsed <= 0 ? 0 : easeAt(Easing.OutQuint, elapsed, 0, APPEAR_DURATION)
-}
-
 /** 准确率圈的填充（0..1）。`failedS` 时在评级字母出现那一刻改拉回到 S 线下方（`:353-354`）。 */
 export function accuracyFillAt(elapsed: number, target: number, failedS: boolean, cutoffs: AccuracyCutoffs): number {
   const base = (e: number): number =>
@@ -249,82 +213,6 @@ export function badgeStates(
   })
 }
 
-export interface RankTextState {
-  /** 字母本体的不透明度。 */
-  readonly alpha: number
-  /** 竖直位移（px，正数向下）。 */
-  readonly offsetY: number
-  /** 旋转（度）。 */
-  readonly rotation: number
-  /** 字母缩放。 */
-  readonly scale: number
-  /** 同一字母的等级色闪光层不透明度（`flash`，模糊 35、放大 1.8、加法混合）。 */
-  readonly flashAlpha: number
-  /** X 及以上的白色大光晕不透明度（`superFlash`）。 */
-  readonly superFlashAlpha: number
-}
-
-/**
- * 评级字母的 `RankText.Appear()`（`RankText.cs:100-135`），elapsed 是相对 `LoadComplete` 的绝对时刻，
- * 字母在 `TEXT_APPEAR_AT` 才开始动。
- * - 低于 A：从上方 20 落下（OutBounce，200 ms）；D 及以下在 700 ms 后再转 5°、下移 3（In，150 ms）；200 ms 淡入（OutQuint）。
- * - A 及以上：字母立即显示（`this.FadeIn()`，无淡入）；S 及以上从 1.05 缩回 1；闪光层淡出（X 及以上线性 3000 ms，其余 OutQuint 1200 ms）；
- *   X 及以上另有白色大光晕，OutQuint 800 ms。
- */
-export function rankTextAt(rank: ScoreRank, elapsed: number): RankTextState {
-  const r = elapsed - TEXT_APPEAR_AT
-  if (r < 0) return { alpha: 0, offsetY: 0, rotation: 0, scale: 1, flashAlpha: 0, superFlashAlpha: 0 }
-
-  if (rank < ScoreRank.A) {
-    const bounce = -20 + 20 * applyEasing(Easing.OutBounce, clamp01(r / RANK_TEXT_BOUNCE_DURATION))
-    const tilted = rank <= ScoreRank.D
-    const tilt = tilted ? easeAt(Easing.In, r, RANK_TEXT_TILT_DELAY, RANK_TEXT_TILT_DURATION) : 0
-    return {
-      alpha: applyEasing(Easing.OutQuint, clamp01(r / 200)),
-      offsetY: bounce + 3 * tilt,
-      rotation: 5 * tilt,
-      scale: 1,
-      flashAlpha: 0,
-      superFlashAlpha: 0,
-    }
-  }
-
-  const scale = rank >= ScoreRank.S ? 1.05 - 0.05 * easeAt(Easing.OutQuint, r, 0, RANK_TEXT_SCALE_DURATION) : 1
-  const isX = rank >= ScoreRank.X
-  const flashAlpha = isX
-    ? 1 - clamp01(r / FLASH_DURATION_X)
-    : 1 - easeAt(Easing.OutQuint, r, 0, FLASH_DURATION_OTHER)
-  const superFlashAlpha = isX ? 1 - easeAt(Easing.OutQuint, r, 0, SUPER_FLASH_DURATION) : 0
-  return { alpha: 1, offsetY: 0, rotation: 0, scale, flashAlpha, superFlashAlpha }
-}
-
-export interface FailedSState {
-  /** 叠在字母上的 S 的不透明度（`:341-351`）。 */
-  readonly alpha: number
-  /** 0 = 白色，1 = 红色（`FadeColour(Color4.Red, 800, Easing.Out)`）。 */
-  readonly red: number
-  /** 旋转（度）：`RotateTo(10, 1000, Out)`。 */
-  readonly rotation: number
-  /** 竖直位移（px）：`MoveToY(100, 1000, In)`。 */
-  readonly offsetY: number
-}
-
-/**
- * 准确率够 S、只因 miss 拿到 A 的那一局，叠在字母上的那层 S（`AccuracyCircle.cs:337-357`）。
- * 1750 ms 淡入（200 ms，线性）；1950 ms 起变红、旋转、下落，同时淡出（800 ms，Out）。
- */
-export function failedSAt(elapsed: number): FailedSState {
-  const inStart = TEXT_APPEAR_AT - FAILED_S_ADJUST_DURATION
-  const alphaIn = clamp01((elapsed - inStart) / FAILED_S_ADJUST_DURATION)
-  const fall = (e: number): number => easeAt(Easing.Out, e, TEXT_APPEAR_AT, 1000)
-  return {
-    alpha: alphaIn * (1 - easeAt(Easing.Out, elapsed, TEXT_APPEAR_AT, 800)),
-    red: easeAt(Easing.Out, elapsed, TEXT_APPEAR_AT, 800),
-    rotation: 10 * fall(elapsed),
-    offsetY: 100 * easeAt(Easing.In, elapsed, TEXT_APPEAR_AT, 1000),
-  }
-}
-
 export interface AccuracyTimelineInput {
   /** 本局评级（已经过银色升级；失败为 `ScoreRank.F`）。 */
   readonly rank: ScoreRank
@@ -336,15 +224,18 @@ export interface AccuracyTimelineInput {
 }
 
 export interface AccuracyTimelineState {
-  readonly circleScale: number
-  /** 分级圈的全局展开进度，0..1（每段用 `gradeRevealFraction` 取各自的份额）。 */
+  /** 分级环的全局展开进度，0..1（每段露出多少见 `results/rankDisc.ts` 的 `ringSegmentRevealEnd`）。 */
   readonly gradeProgress: number
-  /** 准确率圈的填充，0..1。 */
+  /** 准确率环的填充，0..1。 */
   readonly fill: number
-  readonly badges: readonly BadgeState[]
-  readonly rankText: RankTextState
-  /** 只有「准确率够 S、因为 miss 只拿到 A」时才有这一层。 */
-  readonly failedS: FailedSState | null
+}
+
+/**
+ * 准确率够 S、评级却是 A（只因 miss，官方 `isFailedSDueToMisses`：V1 `AccuracyCircle.cs:137`、V2 `ArgonScoreRankDisplay.cs:181`）。
+ * 失败的局评级是 F，不会落进来。填环的拉回、评级盘的红闪、结算页的氛围都用这一个判定。
+ */
+export function isFailedSDueToMisses(rank: ScoreRank, accuracy: number, cutoffs: AccuracyCutoffs): boolean {
+  return rank === ScoreRank.A && accuracy >= cutoffs.s
 }
 
 /**
@@ -352,17 +243,11 @@ export interface AccuracyTimelineState {
  * 官方 `ExpandedPanelMiddleContent.cs:262-263` 的 `FinishTransforms(true)` 等价于把所有变换直接跳到结束。
  */
 export function accuracyTimelineAt(input: AccuracyTimelineInput, elapsed: number): AccuracyTimelineState {
-  const { rank, accuracy, silver, cutoffs } = input
+  const { rank, accuracy, cutoffs } = input
   const target = accuracyFillTarget(accuracy, rank, cutoffs)
-  // 官方 `isFailedSDueToMisses`（`AccuracyCircle.cs:137`）：准确率够 S、评级却是 A。
-  const failedS = rank === ScoreRank.A && accuracy >= cutoffs.s
   return {
-    circleScale: circleScaleAt(elapsed),
     gradeProgress: easeAt(Easing.OutPow10, elapsed, RANK_CIRCLE_TRANSFORM_DELAY, RANK_CIRCLE_TRANSFORM_DURATION),
-    fill: accuracyFillAt(elapsed, target, failedS, cutoffs),
-    badges: badgeStates(rank, accuracy, silver, elapsed, cutoffs),
-    rankText: rankTextAt(rank, elapsed),
-    failedS: failedS ? failedSAt(elapsed) : null,
+    fill: accuracyFillAt(elapsed, target, isFailedSDueToMisses(rank, accuracy, cutoffs), cutoffs),
   }
 }
 

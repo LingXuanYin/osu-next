@@ -5,6 +5,7 @@ export default {
 
   'results.card.no_mods': '모드 없음',
   'results.card.mapped_by': '맵퍼',
+  'results.card.local_score': '로컬 점수',
   'results.card.played_on': '플레이 일시 {date}',
   'results.card.accuracy': '정확도',
   'results.card.max_combo': '최대 콤보',

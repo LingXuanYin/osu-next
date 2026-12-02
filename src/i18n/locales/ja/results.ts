@@ -5,6 +5,7 @@ export default {
 
   'results.card.no_mods': 'Mod なし',
   'results.card.mapped_by': '譜面作者',
+  'results.card.local_score': 'ローカルスコア',
   'results.card.played_on': 'プレイ日時 {date}',
   'results.card.accuracy': '精度',
   'results.card.max_combo': '最大コンボ',

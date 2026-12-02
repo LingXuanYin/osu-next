@@ -92,3 +92,19 @@ export function playedOnLabel(playedAt: number | undefined, prefer24Hour = true)
   if (playedAt === undefined || !Number.isFinite(playedAt) || playedAt <= 0) return null
   return t(ResultsStrings.playedOn, { date: formatAbsoluteDateTime(playedAt, prefer24Hour) })
 }
+
+// ---- #17 PR-2：Argon V2 统计格（`osu.Game/Screens/RankingV2/Argon/ArgonScoreStatisticsGrid.cs`，`latest-20261126`） ----
+
+/**
+ * 基础判定分成两行（`:157-176`）：不超过 4 个时全进第一行；超过 4 个时第一行取前 `⌊n/2⌋` 个，其余进第二行（mania 的 6 档是 3 + 3）。
+ * 输入是 `splitStatisticRows` 的 `second`（不高于 Perfect 的那些，与官方 `IsBasic()` 是同一组），顺序不变。
+ */
+export function splitBasicRows<T>(basics: readonly T[]): [T[], T[]] {
+  const take = basics.length > 4 ? Math.floor(basics.length / 2) : 4
+  return [basics.slice(0, take), basics.slice(take)]
+}
+
+/** 准确率格描 PERFECT 边的条件：准确率恰好是 1（`:145` 的 `newScore.Accuracy == 1`）。 */
+export function isAccuracyPerfect(accuracy: number): boolean {
+  return accuracy === 1
+}

@@ -117,7 +117,7 @@ the shipped bundle.
 
 ## Bundled fonts (SIL Open Font License 1.1)
 
-The three typefaces below are bundled into the build as **unmodified** font files,
+The four typefaces below are bundled into the build as **unmodified** font files,
 taken from the npm packages named here (`dist/assets/*.woff2`). This project does not
 change any glyph. Each package declares `OFL-1.1` in its `license` field and ships the
 SIL Open Font License 1.1 text in its `LICENSE` file; the full text is also at
@@ -153,6 +153,13 @@ Used: the variable font (weight 100–900), only the 86 `unicode-range` slices t
 (11172 syllables and 94 compatibility jamo), WOFF2 only; the files are unmodified, and only the
 `unicode-range` of each slice is narrowed to Hangul in `src/app.css`. The upstream licence is the
 same Noto CJK licence as above, and the line above is the one the package gives.
+
+### Saira (`@fontsource/saira@5.3.0`)
+
+> Copyright 2020 The Saira Project Authors (https://github.com/Omnibus-Type/Saira)
+
+Used on the results screen for the total score, statistic values and headings: weights 300 and 600,
+the `latin` subset only, WOFF2 only.
 
 ## Bundled icon paths (Font Awesome Free 5.15.4)
 

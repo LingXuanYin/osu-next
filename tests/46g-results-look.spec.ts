@@ -10,8 +10,9 @@
 // 挂载后 t 毫秒并等三帧；然后在**同一次 `page.evaluate`** 里读 `data-elapsed` 与各层的计算样式。先断言 `data-elapsed` 就是定格的那一刻，
 // 再拿每一层与纯函数的期望值比残差。终态（t ≥ TIMELINE_END）两处的 `data-elapsed` 都是 "Infinity"。
 //
-// 期望值全部由 `src/screens/resultsAccuracyTimeline.ts`、`resultsHistogram.ts`、`scoreProcessor.ts`、`resultsRank.ts` 导出的纯函数算出，这里不重抄常数。
-// 只有徽章的几何（盒子半宽半高、环比圈多出的半径）是组件自己的，写在下面 `BADGE_*` 旁边并注明出处。
+// 期望值全部由 `src/screens/resultsAccuracyTimeline.ts`、`results/rankDisc.ts`、`results/resultsEntry.ts`、`resultsHistogram.ts`、`scoreProcessor.ts`、`resultsRank.ts` 导出的纯函数算出，这里不重抄常数。
+// #17 PR-2：V1 的准确率圈换成了 V2 的 D 形评级盘（`ArgonScoreRankDisplay.cs`）：圈的缩放、字母的位移 / 旋转 / 闪光、徽章都没有了，
+// 改读评级盘各层（字形、加色副本、右半边的光、红闪）的计算样式，对照 `rankDiscAt`；分级环的段对照 `gradedRingSegments`。填环与展开进度的时间线没变，照旧对照 `accuracyTimelineAt`。
 //
 // 容差（事先定，不按读数反推）：
 //   · 不透明度与缩放：1/255，8 位 alpha 与合成的量化；
@@ -37,12 +38,13 @@ import { createOsuPlayfieldTransform } from '../src/engine/PlayfieldTransform.ts
 import { odToHitWindows } from '../src/difficulty/difficultyRanges.ts'
 import { ScoreRank } from '../src/scoring/rank.ts'
 import { BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS } from '../src/scoring/scoreProcessor.ts'
-import { computeRankDisplay, rankLetter } from '../src/screens/resultsRank.ts'
+import { computeRankDisplay } from '../src/screens/resultsRank.ts'
 import { formatAccuracy } from '../src/scoring/formatUtils.ts'
 import { accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from '../src/screens/results/resultsRolling.ts'
-import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, gradeSegments, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
+import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, isFailedSDueToMisses, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
+import { gradedRingSegments, rankDiscAt } from '../src/screens/results/rankDisc.ts'
+import { panelEntryAt } from '../src/screens/results/resultsEntry.ts'
 
-type Rgb = [number, number, number]
 type Hit = 'great' | 'late' | 'miss'
 
 const TITLE = '46g look'
@@ -53,18 +55,9 @@ const CIRCLE_SPACING_MS = 400
 const LATE_PRESS_MS = 110
 const GREAT_WINDOW_MS = odToHitWindows(0).great
 
-/** 徽章盒的半宽、半高：`AccuracyCircle.svelte` 的 `BADGE_W / 2`、`BADGE_H / 2`，盒子中心 = 左上角 + 半宽、半高。 */
-const BADGE_HALF_W = 14
-const BADGE_HALF_H = 7
-/** 徽章环比圈多出的半径：官方 `AccuracyCircle.cs:181`（Horizontal −20、Vertical −15）。 */
-const BADGE_RING_PAD_X = 20
-const BADGE_RING_PAD_Y = 15
-
 const TOL_OPACITY = 1 / 255
 const TOL_SCALE = 1 / 255
 const TOL_PX = 0.5
-const TOL_DEG = 0.5
-const TOL_COLOUR = 2
 
 // ---- 谱面 ----------------------------------------------------------------------------------------------------------------
 
@@ -220,13 +213,20 @@ interface SceneRaw {
   panelElapsed: string
   fill: number
   gradeProgress: number
-  circleScale: number
-  circleW: number
-  circleH: number
   rankText: string
-  letter: { opacity: number; a: number; b: number; f: number; textScale: number; flash: number; superFlash: number }
-  failedS: { opacity: number; colour: string; a: number; b: number; f: number } | null
-  badges: { label: string; left: number; top: number; w: number; h: number; opacity: number; glow: number; appearAt: number }[]
+  /** #17 PR-2：评级盘各层的计算样式（不是 data 属性）。`red` 只有「够 S、只因 miss 得 A」才有。 */
+  disc: {
+    opacity: number
+    offsetX: number
+    glyph: number
+    additive: number
+    additiveScale: number
+    glow: number
+    red: number | null
+    /** 盘的宽、高（布局尺寸）。 */
+    w: number
+    h: number
+  }
   grades: { rank: number; start: number; end: number }[]
   stats: { score: number; accuracy: number; maxCombo: number }
   breakdown: number[]
@@ -256,11 +256,9 @@ async function readScene(page: Page): Promise<SceneRaw> {
       const t = getComputedStyle(el).transform
       return t === 'none' ? [1, 0, 0, 1, 0, 0] : t.slice(7, -1).split(',').map((x) => Number.parseFloat(x))
     }
-    const letter = circle.querySelector('.letter') as HTMLElement
-    const lm = matrix(letter)
-    const textM = matrix(circle.querySelector('.letter-text') as HTMLElement)
-    const failed = circle.querySelector('.failed-s') as HTMLElement | null
-    const failedM = failed ? matrix(failed) : [1, 0, 0, 1, 0, 0]
+    const glyphs = Array.from(circle.querySelectorAll('.glyph')) as HTMLElement[]
+    const additive = circle.querySelector('.glyph-additive') as HTMLElement
+    const red = circle.querySelector('[data-testid="results-rank-red"]') as HTMLElement | null
     const histEl = document.querySelector('[data-testid="results-histogram"]') as HTMLElement | null
     const histogram = histEl
       ? {
@@ -290,37 +288,18 @@ async function readScene(page: Page): Promise<SceneRaw> {
       panelElapsed: root.getAttribute('data-elapsed') ?? '',
       fill: num(circle.getAttribute('data-fill') ?? ''),
       gradeProgress: num(circle.getAttribute('data-grade-progress') ?? ''),
-      circleScale: num(circle.getAttribute('data-circle-scale') ?? ''),
-      // 46c：圈宽 230·u 不是整像素，取计算样式（布局尺寸、不受 transform 影响），不取取整过的 offsetWidth。
-      circleW: num(getComputedStyle(circle).width),
-      circleH: num(getComputedStyle(circle).height),
       rankText: (circle.querySelector('[data-testid="results-rank"]') as HTMLElement).textContent?.trim() ?? '',
-      letter: {
-        opacity: num(getComputedStyle(letter).opacity),
-        a: lm[0],
-        b: lm[1],
-        f: lm[5],
-        textScale: textM[0],
-        flash: num(getComputedStyle(circle.querySelector('.flash') as Element).opacity),
-        superFlash: num(getComputedStyle(circle.querySelector('.super-flash') as Element).opacity),
+      disc: {
+        opacity: num(getComputedStyle(circle).opacity),
+        offsetX: matrix(circle)[4] ?? 0,
+        glyph: num(getComputedStyle(glyphs[0] as Element).opacity),
+        additive: num(getComputedStyle(additive).opacity),
+        additiveScale: matrix(additive)[0] ?? 1,
+        glow: num(getComputedStyle(circle.querySelector('[data-testid="results-rank-disc-glow"]') as Element).opacity),
+        red: red ? num(getComputedStyle(red).opacity) : null,
+        w: num(getComputedStyle(circle).width),
+        h: num(getComputedStyle(circle).height),
       },
-      failedS: failed
-        ? { opacity: num(getComputedStyle(failed).opacity), colour: getComputedStyle(failed).color, a: failedM[0], b: failedM[1], f: failedM[5] }
-        : null,
-      badges: Array.from(circle.querySelectorAll('[data-testid^="results-rank-badge-"]')).map((el) => {
-        const e = el as HTMLElement
-        const cs = getComputedStyle(e)
-        return {
-          label: (e.dataset.testid ?? '').replace('results-rank-badge-', ''),
-          left: num(cs.left),
-          top: num(cs.top),
-          w: e.offsetWidth,
-          h: e.offsetHeight,
-          opacity: num(cs.opacity),
-          glow: num(getComputedStyle(e.querySelector('.badge-glow') as Element).opacity),
-          appearAt: Number(e.getAttribute('data-appear-at')),
-        }
-      }),
       // 205：分级圈画在画布上，没有 DOM 节点，段的起止由圈的 `data-grade-segments` 给出。
       grades: JSON.parse(circle.getAttribute('data-grade-segments') ?? '[]') as { rank: number; start: number; end: number }[],
       stats: {
@@ -348,40 +327,9 @@ async function readScene(page: Page): Promise<SceneRaw> {
   })
 }
 
-/** 把 CSS 颜色字符串读成 0..255 的 rgb（兼容 `rgb()` / `rgba()` 与 `color(srgb …)`）。 */
-function parseColour(s: string): Rgb {
-  if (s.startsWith('color(')) {
-    const [r = 0, g = 0, b = 0] = s.slice(6, -1).trim().split(/\s+/).slice(1, 4).map(Number)
-    return [r * 255, g * 255, b * 255]
-  }
-  const [r = 0, g = 0, b = 0] = (s.match(/[\d.]+/g) ?? []).map(Number)
-  return [r, g, b]
-}
-
-/** 在页面里把一组 CSS 颜色表达式解析成 rgb（探针元素，用完即删）。 */
-async function resolveColours(page: Page, exprs: readonly string[]): Promise<Rgb[]> {
-  const raw = await page.evaluate(
-    (list: string[]): string[] =>
-      list.map((expr) => {
-        const probe = document.createElement('span')
-        probe.style.color = expr
-        document.body.append(probe)
-        const colour = getComputedStyle(probe).color
-        probe.remove()
-        return colour
-      }),
-    [...exprs],
-  )
-  return raw.map(parseColour)
-}
-
 // ---- 对照纯函数 -------------------------------------------------------------------------------------------------------------
 
 interface Ctx {
-  /** `var(--danger)` 解析出的 rgb：失败的 S 变红时用。 */
-  danger: Rgb
-  /** `var(--text-primary)` 解析出的 rgb：失败的 S 的白端（46g 修复轮 C 裁定 2：官方的白在本仓对应这个令牌）。 */
-  textPrimary: Rgb
   /** 一个官方单位的像素（46c：结算页在屏幕层、工具栏显示，u = min(W/1024, (H − 40·s1)/768)）。时间线给的位移、小牌的盒子与环都以单位计。 */
   u: number
 }
@@ -394,16 +342,11 @@ function screenU(page: Page): number {
 }
 
 async function contextOf(page: Page): Promise<Ctx> {
-  const resolved = await resolveColours(page, ['var(--danger)', 'var(--text-primary)'])
-  return { danger: resolved[0] ?? [0, 0, 0], textPrimary: resolved[1] ?? [0, 0, 0], u: screenU(page) }
+  return { u: screenU(page) }
 }
 
 function nearly(actual: number, expected: number, tol: number, what: string): void {
   expect(Math.abs(actual - expected), `${what}：读到 ${actual}，期望 ${expected}（容差 ${tol}）`).toBeLessThanOrEqual(tol)
-}
-
-function nearlyRgb(actual: Rgb, expected: Rgb, what: string): void {
-  actual.forEach((v, k) => nearly(v, expected[k] ?? 0, TOL_COLOUR, `${what}（通道 ${k}）`))
 }
 
 /**
@@ -468,67 +411,36 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
 
   nearly(s.fill, exp.fill, 1e-9, `${at}：准确率圈的填充`)
   nearly(s.gradeProgress, exp.gradeProgress, 1e-9, `${at}：分级圈的展开进度`)
-  nearly(s.circleScale, exp.circleScale, TOL_SCALE, `${at}：圈的缩放`)
-
-  nearly(s.letter.opacity, exp.rankText.alpha, TOL_OPACITY, `${at}：字母的不透明度`)
-  nearly(s.letter.f, exp.rankText.offsetY * ctx.u, TOL_PX, `${at}：字母的竖直位移`)
-  nearly((Math.atan2(s.letter.b, s.letter.a) * 180) / Math.PI, exp.rankText.rotation, TOL_DEG, `${at}：字母的旋转`)
-  nearly(s.letter.textScale, exp.rankText.scale, TOL_SCALE, `${at}：字母的缩放`)
-  nearly(s.letter.flash, exp.rankText.flashAlpha, TOL_OPACITY, `${at}：闪光层的不透明度`)
-  nearly(s.letter.superFlash, exp.rankText.superFlashAlpha, TOL_OPACITY, `${at}：白色大光晕的不透明度`)
-
-  const f = s.failedS
-  if (exp.failedS === null) {
-    expect(f, `${at}：只有「够 S、只因 miss 拿到 A」才有叠在字母上的那层 S`).toBeNull()
-  } else if (f === null) {
-    throw new Error(`${at}：这一层应当在（failedS），DOM 里没有 .failed-s`)
+  // #17 PR-2：评级盘（`ArgonScoreRankDisplay.cs`）。盘的入场跟组 0（`resultsEntry.ts`，从右 50 滑入）；揭晓的各层对照 `rankDiscAt`。
+  const discT = terminal ? Number.POSITIVE_INFINITY : t
+  const entry = panelEntryAt(0, s.panelElapsed === 'Infinity' ? Number.POSITIVE_INFINITY : t)
+  nearly(s.disc.opacity, entry.opacity, TOL_OPACITY, `${at}：评级盘的入场不透明度`)
+  nearly(s.disc.offsetX, -entry.offsetX * ctx.u, TOL_PX, `${at}：评级盘的入场位移（从右侧进）`)
+  const failedS = isFailedSDueToMisses(input.rank, input.accuracy, input.cutoffs)
+  const disc = rankDiscAt(input.rank, failedS, discT)
+  nearly(s.disc.glyph, disc.glyphAlpha, TOL_OPACITY, `${at}：评级字形的不透明度`)
+  nearly(s.disc.additive, disc.additiveAlpha, TOL_OPACITY, `${at}：加色副本的不透明度`)
+  nearly(s.disc.additiveScale, disc.additiveScale, TOL_SCALE, `${at}：加色副本的缩放`)
+  nearly(s.disc.glow, disc.glowAlpha, TOL_OPACITY, `${at}：右半边评级光的不透明度`)
+  if (failedS) {
+    expect(s.disc.red, `${at}：够 S 只因 miss 得 A 时有红字形`).not.toBeNull()
+    nearly(s.disc.red ?? -1, disc.redAlpha * disc.glyphAlpha, TOL_OPACITY, `${at}：红闪`)
   } else {
-    nearly(f.opacity, exp.failedS.alpha, TOL_OPACITY, `${at}：失败的 S 的不透明度`)
-    nearly(f.f, exp.failedS.offsetY * ctx.u, TOL_PX, `${at}：失败的 S 的竖直位移`)
-    nearly((Math.atan2(f.b, f.a) * 180) / Math.PI, exp.failedS.rotation, TOL_DEG, `${at}：失败的 S 的旋转`)
-    // color-mix(in srgb, var(--danger) P%, var(--text-primary))：P = red × 100（46g 修复轮 C：白端从 #fff 改为令牌）。
-    const red = exp.failedS.red
-    const mixed: Rgb = [0, 1, 2].map((k) => red * (ctx.danger[k] ?? 0) + (1 - red) * (ctx.textPrimary[k] ?? 0)) as Rgb
-    nearlyRgb(parseColour(f.colour), mixed, `${at}：失败的 S 的颜色`)
+    expect(s.disc.red, `${at}：只有「够 S、只因 miss 拿到 A」才有红字形`).toBeNull()
   }
+  // 盘是正方形（官方 640 × 640，窄窗口按比例缩小，`.results-scroll` 的 `--disc`）。
+  nearly(s.disc.w, s.disc.h, TOL_PX, `${at}：评级盘是正方形`)
 
-  // 徽章：DOM 里六个都在，按 rank 的字母找。个数 = 有出现时刻（有限）的那几个。
-  expect(s.badges.length, `${at}：徽章的个数（六个都在 DOM 里，不该出现的隐藏）`).toBe(exp.badges.length)
-  for (const b of exp.badges) {
-    const label = rankLetter(b.rank)
-    const dom = s.badges.find((x) => x.label === label)
-    expect(dom, `${at}：徽章 ${label} 在 DOM 里`).toBeDefined()
-    if (dom === undefined) continue
-    if (Number.isFinite(b.appearAt)) {
-      nearly(dom.appearAt, b.appearAt, 1e-6, `${at}：徽章 ${label} 的出现时刻（官方 inverseEasing 算出）`)
-    } else {
-      expect(dom.appearAt, `${at}：徽章 ${label} 隐藏，出现时刻应为 Infinity`).toBe(Infinity)
-    }
-    nearly(dom.opacity, b.alpha, TOL_OPACITY, `${at}：徽章 ${label} 的不透明度`)
-    nearly(dom.glow, b.overlayAlpha, TOL_OPACITY, `${at}：徽章 ${label} 的光晕`)
-    if (Number.isFinite(b.appearAt)) {
-      // 盒子的实际尺寸（offsetWidth/Height，不受 transform 影响，取整到整像素）应当是 2 × BADGE_HALF_* 个单位：常量是推断的，这里量一次（2026-10-28 补）。
-      nearly(dom.w, 2 * BADGE_HALF_W * ctx.u, 1, `${at}：徽章 ${label} 的盒宽`)
-      nearly(dom.h, 2 * BADGE_HALF_H * ctx.u, 1, `${at}：徽章 ${label} 的盒高`)
-      // 位置：圈心为容器的一半，徽章的环比圈大出 BADGE_RING_PAD（官方 :181）；角度按 RankBadge 的 position 转。半宽、环距都是单位数，乘 u。
-      const cx = s.circleW / 2
-      const cy = s.circleH / 2
-      const theta = -Math.PI / 2 - (1 - b.position) * Math.PI * 2
-      nearly(dom.left + BADGE_HALF_W * ctx.u, cx + (cx + BADGE_RING_PAD_X * ctx.u) * Math.cos(theta), TOL_PX, `${at}：徽章 ${label} 的 x`)
-      nearly(dom.top + BADGE_HALF_H * ctx.u, cy + (cy + BADGE_RING_PAD_Y * ctx.u) * Math.sin(theta), TOL_PX, `${at}：徽章 ${label} 的 y`)
-    }
-  }
-
-  // 分级圈：六段的起止对照当前模式的截断（`gradeSegments`）。
-  const expGrades = gradeSegments(input.cutoffs)
-  expect(s.grades.length, `${at}：分级圈段数`).toBe(expGrades.length)
+  // 分级环：段的起止对照当前模式的截断（V2 的分段，`gradedRingSegments`）。
+  const expGrades = gradedRingSegments(input.cutoffs)
+  expect(s.grades.length, `${at}：分级环段数`).toBe(expGrades.length)
   expGrades.forEach((e, k) => {
     const g = s.grades[k]
-    expect(g, `${at}：分级圈第 ${k} 段`).toBeDefined()
+    expect(g, `${at}：分级环第 ${k} 段`).toBeDefined()
     if (g === undefined) return
-    expect(g.rank, `${at}：分级圈第 ${k} 段的评级`).toBe(e.rank)
-    nearly(g.start, e.start, 1e-9, `${at}：分级圈第 ${k} 段的起点`)
-    nearly(g.end, e.end, 1e-9, `${at}：分级圈第 ${k} 段的终点`)
+    expect(g.rank, `${at}：分级环第 ${k} 段的评级`).toBe(e.rank)
+    nearly(g.start, e.start, 1e-9, `${at}：分级环第 ${k} 段的起点`)
+    nearly(g.end, e.end, 1e-9, `${at}：分级环第 ${k} 段的终点`)
   })
 }
 
@@ -536,14 +448,14 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
 
 const X_INPUT: AccuracyTimelineInput = { rank: ScoreRank.X, accuracy: accuracyOf(PLAN_X), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
 
-test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、分级圈、填充、徽章与字母，对照官方曲线；终态的填充与徽章的个数与位置', { tag: '@gpu' }, async ({ page }, testInfo) => {
+test('全中一局（X）：从游玩进结算，几个时刻读评级盘的入场、分级环、填充、字形与光，对照官方曲线；终态的填充与静止的光', { tag: '@gpu' }, async ({ page }, testInfo) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
   const ctx = await contextOf(page)
   const first = await readScene(page)
   expect(first.title, '真实入口进来的应当是这份谱面').toBe(TITLE)
-  for (const t of [0, 150, 900, 1700, 1950, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200, 6500]) {
+  for (const t of [0, 150, 250, 900, 1700, 1950, 2100, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200, 6500]) {
     await freezeResultsAt(page, t)
     const scene = await readScene(page)
     expectSceneAt(scene, X_INPUT, t, '全中', ctx, X_FINAL)
@@ -555,23 +467,25 @@ test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、�
     if (t === 0) expect(scene.numbers.score.text, '0 ms：总分从 0 起').toBe('0')
     if (t === 6500) expect(scene.numbers.score.text, '6500 ms：总分已是终值').toBe('1,000,000')
   }
-  // 终态：圈填到修正后的目标值（accuracyFillTarget 的三处修正），徽章六个都出现（X 不隐藏任何一个）。
+  // 终态：环填到修正后的目标值（accuracyFillTarget 的三处修正）；字形满、加色副本没了、光停在静止值。
   const terminal = await readScene(page)
   nearly(terminal.fill, accuracyFillTarget(X_INPUT.accuracy, X_INPUT.rank, X_INPUT.cutoffs), 1e-9, '终态：填充')
-  expect(terminal.badges.filter((b) => Number.isFinite(b.appearAt)).length, '终态：X 的六个徽章都出现').toBe(6)
+  nearly(terminal.disc.glyph, 1, TOL_OPACITY, '终态：字形满')
+  nearly(terminal.disc.additive, 0, TOL_OPACITY, '终态：加色副本淡完')
+  nearly(terminal.disc.glow, 0.3, TOL_OPACITY, '终态：光停在 0.3（`ArgonScoreRankDisplay.cs:172`）')
   expect(errors).toEqual([])
 })
 
 // ---- 修复轮 C（46g 裁定 3、4、5）：成绩卡的顺序、圈的上边距与小牌的盒子 -----------------------------------------------
 
-test('catch 一局：分级圈各段的分界按 catch 的截断（CATCH_ACCURACY_CUTOFFS），不是基类的；徽章只有 D', async ({ page }) => {
+test('catch 一局：分级环各段的分界按 catch 的截断（CATCH_ACCURACY_CUTOFFS），不是基类的；评级 D 低评级淡入后静止', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await playCatchRound(page, OSZ_CATCH)
   const ctx = await contextOf(page)
   // 结算页按模式取截断：catch 的 S 段起点与基类的不同，两边都从模块里算，不写死数字。
-  const catchS = gradeSegments(CATCH_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
-  const baseS = gradeSegments(BASE_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
+  const catchS = gradedRingSegments(CATCH_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
+  const baseS = gradedRingSegments(BASE_ACCURACY_CUTOFFS).find((g) => g.rank === ScoreRank.S)
   expect(catchS?.start, 'catch 与基类的 S 段起点应当不同（否则这条测不出按模式取）').not.toBe(baseS?.start)
   const input: AccuracyTimelineInput = { rank: ScoreRank.D, accuracy: 0, silver: false, cutoffs: CATCH_ACCURACY_CUTOFFS }
   await freezeResultsAt(page, TIMELINE_END)

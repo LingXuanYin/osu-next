@@ -16,6 +16,8 @@ export const ResultsStrings = {
   mappedBy: msg('results.card.mapped_by', 'mapped by'),
   /** 官方 `PlayedOnText.cs:50`：`Played on {0}`。 */
   playedOn: msg('results.card.played_on', 'Played on {date}'),
+  /** #17 PR-2：玩家信息条（官方 V2 `ArgonPlayerInfoPanel` 的用户名位置）：本仓没有账号，写「本地成绩」。 */
+  localScore: msg('results.card.local_score', 'Local score'),
   accuracy: msg('results.card.accuracy', 'Accuracy'),
   /** 官方 `ComboStatistic` 的表头来自 `BeatmapsetsStrings.ShowScoreboardHeadersCombo`（`Max Combo`）。 */
   maxCombo: msg('results.card.max_combo', 'Max Combo'),

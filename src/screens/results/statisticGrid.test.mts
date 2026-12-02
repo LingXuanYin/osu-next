@@ -6,11 +6,13 @@ import { statisticsForDisplay } from '../resultsBreakdown.ts'
 import {
   PERFECT_MARK_AT,
   comboMaxCount,
+  isAccuracyPerfect,
   isComboPerfect,
   maxAchievableCombo,
   maxCountLabel,
   perfectMarkOpacityAt,
   playedOnLabel,
+  splitBasicRows,
   splitStatisticRows,
 } from './statisticGrid.ts'
 
@@ -188,4 +190,21 @@ test('分行：空输入得到两个空行', () => {
   const { second, third } = splitStatisticRows([])
   assert.deepEqual(second, [])
   assert.deepEqual(third, [])
+})
+
+// ---- #17 PR-2：Argon V2 统计格的分行与 PERFECT 边（`ArgonScoreStatisticsGrid.cs`，`latest-20261126`） ----
+
+test('V2 分行：基础判定不超过 4 个时一行放完；超过 4 个时前一半（向下取整）一行、其余一行（`:157-176`）', () => {
+  const rows = (n: number): { result: number }[] => Array.from({ length: n }, (_, i) => ({ result: i }))
+  assert.deepEqual(splitBasicRows(rows(4)).map((r) => r.length), [4, 0])
+  assert.deepEqual(splitBasicRows(rows(3)).map((r) => r.length), [3, 0])
+  assert.deepEqual(splitBasicRows(rows(6)).map((r) => r.length), [3, 3])
+  assert.deepEqual(splitBasicRows(rows(5)).map((r) => r.length), [2, 3])
+  assert.deepEqual(splitBasicRows(rows(6))[1].map((r) => r.result), [3, 4, 5])
+})
+
+test('PERFECT 边：准确率恰好 100% 才有（`:145`）；连击格沿用 isComboPerfect（`:148`）', () => {
+  assert.equal(isAccuracyPerfect(1), true)
+  assert.equal(isAccuracyPerfect(0.99999), false)
+  assert.equal(isAccuracyPerfect(Number.NaN), false)
 })
