@@ -135,6 +135,9 @@ export interface JukeboxSnapshot {
    *  只看 `playing` 会在这两段里重复开播或另起声音，加载完成后点唱机照常响起、与之叠音。官方没有对应字段（官方这一段只有
    *  一帧，`MusicController.cs:448-453`），这是本仓异步取档带来的状态，细节见 `#pendingLoad` 与 `#confirming`。 */
   readonly startPending: boolean
+  /** #73：试听占着音频、且放回时会接着播（`holdForPreview` 的放回意图）。此时 `playing` 为假，但用户按「播放 / 暂停」要看的是意图：热键提示的「暂停」还是「播放」据此决定，
+   *  `togglePlayPause()` 也按它来回切。 */
+  readonly resumesAfterPreview: boolean
   /** 38g（DEBTS D169）：全局选中被锁——官方 `beatmap.Disabled`（`PlayerLoader.cs:61`、`ResultsScreen.cs:45` 的
    *  `DisallowExternalBeatmapRulesetChanges` 取的租约，`OsuScreenDependencies.cs:32` `BeginLease`）。真 = 上一首、下一首、
    *  点选队列项都不换曲。只有 `App.svelte` 在游玩与结算期间置真，见 `setSelectionLocked()`。 */
@@ -363,6 +366,7 @@ export class JukeboxPlayer {
       currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
       playing: this.#playing,
       startPending: this.#pendingLoad === 'play' || this.#confirming,
+      resumesAfterPreview: this.#previewHeld && this.#resumeAfterHold,
       selectionLocked: this.#selectionLocked,
       trackControlAllowed: this.#trackControlAllowed,
       trackChangeDirection: this.#trackChangeDirection,
@@ -982,7 +986,8 @@ export class JukeboxPlayer {
     if (!this.#trackControlAllowed) return
     // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
     // `Stop(true)` / `Play(requestedByUser: true)`）。
-    if (this.#playing) this.pause(true)
+    // #73：试听占用中 `#playing` 恒假，按放回意图切：意图为真 → 用户暂停（放回时不播），意图为假 → 用户要播（放回时才响）。
+    if (this.#playing || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
     else this.resume(true)
   }
 

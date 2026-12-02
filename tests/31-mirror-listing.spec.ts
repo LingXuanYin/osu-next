@@ -7,6 +7,7 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { clickStartButton, importSets, rowOf, type TestSet } from './helpers/jukeboxFlow'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
@@ -357,8 +358,8 @@ test.describe('谱面列表（#31）', () => {
     await expect.poll(previewsPlaying, { message: '换屏之后试听停止' }).toEqual([])
     await expect.poll(jukeboxPlaying, { message: '换屏之后点唱机接着播' }).toBe(true)
 
-    // 主菜单上：试听期间每一次点击都会触发主菜单的自动开播重试，点唱机不能被它叫起来。浮层换屏时不一定收起，开着就不再点开关。
-    if ((await page.getByTestId('beatmap-listing').getAttribute('data-open')) !== 'true') await openListing(page)
+    // 主菜单上：试听期间每一次点击都会触发主菜单的自动开播重试，点唱机不能被它叫起来。浮层换屏时不收起（官方浮层在屏幕栈之外），仍开着。
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
     await b.click()
     await expect(b).toHaveAttribute('aria-pressed', 'true')
     await a.click()
@@ -370,6 +371,53 @@ test.describe('谱面列表（#31）', () => {
     await b.click()
     await expect.poll(jukeboxPlaying, { message: '试听结束，点唱机接着播' }).toBe(true)
     expect(await overlaps(), '整个过程里试听与点唱机从未同时在响').toBe(0)
+  })
+
+  const PREVIEW_SET: TestSet = { setId: 730001, title: '73 甲', audioSeconds: 60, lastObjectMs: 30_000 }
+
+  /** 起点：选歌页导入一份谱面并选中，点唱机在响；再打开谱面列表、开始第一张卡片的试听（点唱机让位）。 */
+  async function previewOverMusic(page: Page, baseURL: string | undefined, probe: Awaited<ReturnType<typeof installAudioProbe>>) {
+    await setup(page, baseURL)
+    const rows = await importSets(page, [PREVIEW_SET])
+    await rowOf(rows, PREVIEW_SET).click()
+    await expect.poll(probe.jukeboxPlaying, { message: '前置：点唱机在响' }).toBe(true)
+    await openListing(page)
+    const a = card(page, 900001).getByTestId('listing-preview')
+    await a.click()
+    await expect(a).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(probe.jukeboxPlaying, { message: '试听开始，点唱机让位' }).toBe(false)
+    expect(await probe.previewsPlaying()).toEqual(['https://b.ppy.sh/preview/900001.mp3'])
+    return { rows, a }
+  }
+
+  test('试听期间打开偏移向导：试听先停，音乐让位给向导（不会被试听结束时的放回叫起来），关向导后接着播', async ({ page, baseURL }) => {
+    const probe = await installAudioProbe(page)
+    const { a } = await previewOverMusic(page, baseURL, probe)
+    await page.getByTestId('toolbar-settings').click()
+    await expect(page.getByTestId('settings-screen')).toBeVisible()
+    // 谱面列表盖在设置抽屉之上，真实指针点不到向导按钮（只剩键盘 / 辅助技术能到）：直接派发点击，走的仍是产品里的 `onOpenOffsetWizard`。
+    await page.getByTestId('settings-audio-offset-wizard').dispatchEvent('click')
+    await expect(page.getByTestId('offset-wizard')).toBeVisible()
+    await expect(a).toHaveAttribute('aria-pressed', 'false')
+    expect(await probe.previewsPlaying(), '向导开着：试听已停').toEqual([])
+    await page.waitForTimeout(1200) // 放回的异步段走完之后点唱机也必须仍是静音
+    expect(await probe.jukeboxPlaying(), '向导开着：点唱机让位给节拍器').toBe(false)
+    await page.getByTestId('offset-wizard-cancel').dispatchEvent('click')
+    await expect(page.getByTestId('offset-wizard')).toBeHidden()
+    await expect.poll(probe.jukeboxPlaying, { message: '关向导之后点唱机接着播' }).toBe(true)
+    expect(await probe.overlaps(), '整个过程里试听与点唱机从未同时在响').toBe(0)
+  })
+
+  test('试听期间进入游玩：试听停止（过渡屏期间点唱机照常响，游玩开始时让位）', async ({ page, baseURL }) => {
+    const probe = await installAudioProbe(page)
+    const { rows, a } = await previewOverMusic(page, baseURL, probe)
+    // 谱面列表是模态的，真实点击到不了「开始」；直接派发点击，走的仍是产品里「开始」的处理函数（`handleStart` → `enterPlayLease`）。
+    await page.getByTestId('beatmap-row').getByTestId('start-difficulty').dispatchEvent('click')
+    await expect(page.getByTestId('gameplay')).toBeAttached({ timeout: 15_000 })
+    await expect.poll(probe.previewsPlaying, { message: '进入游玩：试听停止' }).toEqual([])
+    await expect(a).toHaveAttribute('aria-pressed', 'false')
+    expect(await probe.overlaps(), '整个过程里试听与点唱机从未同时在响').toBe(0)
+    void rows
   })
 
   test('Esc 与关闭按钮收起浮层，焦点回到工具栏按钮', async ({ page, baseURL }) => {

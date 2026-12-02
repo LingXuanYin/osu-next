@@ -79,12 +79,22 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     }
     halt()
     failed = null
+    let el: PreviewAudio
+    try {
+      el = deps.create(url)
+      el.volume = deps.volume()
+    } catch (err) {
+      // 建不出播放元素：和播放失败同一条路——放回（A 换 B 时前一条已经停了，占用不能留着）、按钮上说明一句。先建后占，从空闲状态来的这次还没占过。
+      console.error('[preview] cannot create the preview audio element', err)
+      release()
+      failed = setId
+      emit()
+      return
+    }
     if (!holding) {
       holding = true
       deps.acquire() // A 换 B 时已经占着：不再占一次
     }
-    const el = deps.create(url)
-    el.volume = deps.volume()
     const finish = (): void => {
       if (audio !== el) return
       halt()

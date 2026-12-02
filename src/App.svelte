@@ -251,8 +251,10 @@
 
   // #73：换屏（去选歌页、进游玩、回首页…）时谱面列表的卡片试听整条停掉，点唱机按先前状态还原（官方 `PreviewTrackManager.StopAnyPlaying` 的收起时机，
   // `OsuFocusedOverlayContainer.cs:163`；换屏本身官方没有对应——浮层挂在屏幕栈之外——这是票面 #73 的要求）。没有试听时是空操作。
+  // 按 `$derived` 的名字触发：同名屏幕重新赋值（主菜单上再点「首页」）不算换屏，不误停试听。
+  const screenName = $derived(screen.name)
   $effect(() => {
-    void screen.name
+    void screenName
     untrack(() => previews.stop())
   })
 

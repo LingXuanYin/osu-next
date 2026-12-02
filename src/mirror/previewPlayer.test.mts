@@ -170,3 +170,40 @@ test('#73 停掉之后再开始新的一次试听：重新占用、再放回', a
   player.stop()
   assert.deepEqual(events, ['acquire', 'release', 'acquire', 'release'])
 })
+
+test('#73 deps.create() 抛错：从空闲来的不占用也不放回，记下失败；A 换 B 时 B 建不出来则放回 A 留下的占用', async () => {
+  const events: string[] = []
+  let throwOnCreate = false
+  const made: FakeAudio[] = []
+  const player = createPreviewPlayer({
+    create: (url) => {
+      if (throwOnCreate) throw new Error('boom')
+      const a = new FakeAudio()
+      a.src = url
+      made.push(a)
+      return a
+    },
+    acquire: () => void events.push('acquire'),
+    release: () => void events.push('release'),
+    volume: () => 1,
+  })
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    throwOnCreate = true
+    await player.toggle(1, 'a')
+    assert.deepEqual(events, [], '空闲状态下建不出元素：从没占过，不放回')
+    assert.deepEqual(player.state(), { playing: null, failed: 1 })
+
+    throwOnCreate = false
+    await player.toggle(2, 'b')
+    assert.deepEqual(events, ['acquire'])
+    throwOnCreate = true
+    await player.toggle(3, 'c')
+    assert.deepEqual(events, ['acquire', 'release'], 'A 换 B 失败：A 已停，占用必须放回，音乐不能一直让着')
+    assert.deepEqual(player.state(), { playing: null, failed: 3 })
+    assert.equal(made[0]!.paused, true)
+  } finally {
+    console.error = originalError
+  }
+})

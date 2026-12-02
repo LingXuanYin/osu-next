@@ -2280,3 +2280,74 @@ test('#73 占用中元素放完（ended）：不在试听底下重播；放回�
   await flush()
   assert.equal(el.paused, false)
 })
+
+test('#73 占用中 togglePlayPause()：按放回意图来回切（意图真 → 用户暂停；意图假 → 用户要播），快照 resumesAfterPreview 同步', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  assert.equal(jb.getSnapshot().resumesAfterPreview, true, '占用前在播：放回会接着播')
+  assert.equal(jb.getSnapshot().playing, false)
+
+  jb.togglePlayPause() // 意图真 → 用户暂停
+  assert.equal(jb.getSnapshot().resumesAfterPreview, false)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, true, '占用中用户按了暂停：放回不播')
+  assert.equal(jb.getSnapshot().resumesAfterPreview, false, '放回之后快照不再带占用意图')
+
+  jb.holdForPreview()
+  assert.equal(jb.getSnapshot().resumesAfterPreview, false, '用户暂停过：占用时意图假')
+  jb.togglePlayPause() // 意图假 → 用户要播（清用户暂停标记）
+  assert.equal(jb.getSnapshot().resumesAfterPreview, true)
+  assert.equal(lastEl(host).paused, true, '占用中不出声')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false, '放回时才响')
+})
+
+test('#73 占用中 prev()：播过 5 s 的重播只 seek 到 0 不出声，放回后从 0 接着播；不满 5 s 的换到上一首只加载不播', async () => {
+  const { jb, host } = await playingJukebox(['a', 'b'])
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b')
+  const el = lastEl(host)
+  el.currentTime = 12 // 秒：已过 restart_cutoff_point
+  jb.holdForPreview()
+  jb.prev()
+  await flush()
+  assert.equal(el.currentTime, 0)
+  assert.equal(el.paused, true)
+  assert.equal(jb.currentTrack?.id, 'b', '重播不换曲')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(el.paused, false)
+
+  el.currentTime = 1
+  jb.holdForPreview()
+  jb.prev()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(lastEl(host).paused, true, '换到上一首：加载了但不出声')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+// 偏移向导（`OffsetWizard.svelte`）挂载时先 `previews.stop()` 再读快照：试听的放回把点唱机叫回「即将开播」，向导才看得见它并让位。
+test('#73 偏移向导的顺序：占用中读快照看不见音乐；先放回（previews.stop()）再读，快照是即将开播，向导的暂停与恢复生效，之后不会有第二次放回把音乐叫起来', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  const blind = jb.getSnapshot()
+  assert.equal(blind.playing || blind.startPending, false, '占用中：向导读到的是「没在播」，这就是旧顺序的缺口')
+
+  jb.releaseFromPreview() // previews.stop()
+  const snapshot = jb.getSnapshot()
+  assert.equal(snapshot.playing || snapshot.startPending, true, '放回之后：即将开播，向导能看见')
+  jb.pause() // 向导：jukeboxWasPlaying 为真 → 让位
+  await flush()
+  assert.equal(lastEl(host).paused, true, '向导开着：点唱机不响')
+  jb.ensurePlaying() // 主菜单的手势重试在向导开着时由 isOverlayOpen('offsetWizard') 挡住；这里直接不调
+  jb.resume() // 向导关闭：恢复
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+  assert.equal(lastEl(host).playCalls, 2, '开播一次、向导恢复一次；放回那次开播被向导的暂停取消，没有出过声')
+})
