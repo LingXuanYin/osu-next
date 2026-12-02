@@ -23,6 +23,12 @@ import { waitForGameplayPlaying } from './helpers/gameplayReady'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
 
+test.beforeEach(async ({}, testInfo) => {
+  // Actions 的软件渲染 runner 上每一步 Playwright 往返要 2 s 以上，1920 下的「始终显示」用例会超过 30 s 的缺省上限
+  // （2026-12-02 full 层 run 46777136614）。和 `36-replay-mod-display.spec.ts` 同样处理。
+  testInfo.setTimeout(120_000)
+})
+
 /** 开机时就带着设置的浏览器：用法 `test.use({ storageState: seeded({ ... }) })`。激活时长固定 500 ms。 */
 function seeded(extra: { requireHold?: boolean; alwaysShow?: boolean; keyCounter?: boolean }): ({ baseURL }: { baseURL: string | undefined }, use: (state: SeededStorageState) => Promise<void>) => Promise<void> {
   return async ({ baseURL }, use) => {
