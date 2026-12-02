@@ -186,23 +186,59 @@ test('实况：HUD 入场走完时 mod 显示还是不透明（计时从 HUD 可
 })
 
 // Ctrl+Enter 的 autoplay（issue 的参照场景）：开局 mods 里带 AT（官方 `SoloSongSelect.cs:104-122`），右上也画它。
-test('autoplay（Ctrl+Enter）：右上显示 HD 与 AT', async ({ page }) => {
+// 75：同一条用例里钉三件事（都在 autoplay 里读，AT + HD + DT 三个 mod，与 issue #75 的截图同一组）。夹具用长谱：回放不会在用例中途放完。
+//   · 层叠：官方 `ReverseChildIDFillFlowContainer`（`ReverseChildIDFillFlowContainer.cs`、`CompositeDrawable.cs:412-420`）让先加的图标画在上面，排在最左；收起时相邻图标左缘相距 48 − 25 = 23 单位，
+//     重叠处读到的是左边那个（所以三个图标读起来是「DT、半个 HD、半个 AT」，这是官方的收起样子，不是错位：`ModDisplay.cs:134-138`）。
+//   · 齿轮：官方 `ReplaySettingsOverlay.cs:76` 的 `Expanded.Toggle()` 与鼠标移动时按指针展开（`:100-104`）会打架，先移到齿轮上面板已展开，点击再把它切回收起。
+//     本仓有指针时点击按指针规则定（`watchOverlay.ts` 的 `expandedAfterCogActivation`）。拔线：改回 `expanded = !expanded`，点击之后读到 `data-expanded="false"`，红。
+const FIXTURE_LONG: WatchFixture = { mode: 'osu', setId: 36002, label: 'mod-display-long', objectTimes: evenTimes(3000, 1000, 400), audioMs: 420_000 }
+test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面、收起时间距 23；点齿轮展开回放设置并保持', async ({ page }) => {
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
-  await importWatchFixture(page, FIXTURE)
+  await importWatchFixture(page, FIXTURE_LONG)
   await openSongSelectMods(page)
   await page.getByTestId('mod-chip-hd').click()
+  await page.getByTestId('mod-chip-dt').click()
   await closeSongSelectMods(page)
+  // 导入完成的通知会盖住右上角（齿轮在它下面）：先点掉再开局。
+  await page.getByTestId('notification-dismiss').first().click()
+  // 选歌页选中难度之后再按：太早按的 Ctrl+Enter 会被吞掉，页面停在选歌（本机偶发）。
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+  await page.mouse.move(640, 400)
+  await page.waitForTimeout(500)
   await page.keyboard.press('Control+Enter')
   await parkPointerOffLoaderColumn(page)
   const display = page.getByTestId('mod-display')
   await expect(display).toBeAttached({ timeout: 40_000 })
-  await expect(display).toHaveAttribute('data-mods', /AT/)
-  await expect(display).toHaveAttribute('data-mods', /HD/)
-  await page.waitForTimeout(3000)
+  await expect(display).toHaveAttribute('data-mods', 'DT,HD,AT')
+  await expect(display).toHaveAttribute('data-expanded', 'false', { timeout: 8000 })
+  await page.waitForTimeout(700)
   expect(Number(await display.evaluate((el) => getComputedStyle(el).opacity))).toBe(1)
-  await expect(page.getByTestId('watch-cog')).toBeVisible()
   await shot(page, 'autoplay')
+
+  const g = await readGeometry(page)
+  const tol = Math.max(1.5, g.u * 0.2)
+  expect(g.iconLefts).toHaveLength(3)
+  expect(Math.abs(g.iconLefts[1]! - g.iconLefts[0]! - 23 * g.u)).toBeLessThan(tol)
+  expect(Math.abs(g.iconLefts[2]! - g.iconLefts[1]! - 23 * g.u)).toBeLessThan(tol)
+  // 重叠处（后一个图标的左缘往里 3 px、竖向正中）最上面的是前一个图标。
+  const topIconAt = (x: number, y: number): Promise<string | null> =>
+    page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('[data-testid^="mod-display-icon-"]')?.getAttribute('data-testid') ?? null, [x, y])
+  const midY = (g.modTop! + g.modBottom!) / 2
+  expect(await topIconAt(g.iconLefts[1]! + 3, midY)).toBe('mod-display-icon-dt')
+  expect(await topIconAt(g.iconLefts[2]! + 3, midY)).toBe('mod-display-icon-hd')
+
+  const cog = page.getByTestId('watch-cog')
+  const controls = page.getByTestId('watch-controls')
+  await expect(cog).toBeVisible()
+  await cog.hover()
+  await expect(controls).toHaveAttribute('data-expanded', 'true')
+  await cog.click()
+  // 点击之后仍展开，且停得住（面板的宽度动画 500 ms 走完，不会被切回收起）。
+  await page.waitForTimeout(900)
+  await expect(controls).toHaveAttribute('data-expanded', 'true')
+  await expect.poll(async () => (await controls.boundingBox())?.width ?? 0).toBeCloseTo(290 * g.u, 0)
+  await expect(page.getByTestId('watch-rate-slider')).toBeVisible()
   expect(errors).toEqual([])
 })
 

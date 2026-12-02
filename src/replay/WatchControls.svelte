@@ -23,7 +23,7 @@
   import { onMount } from 'svelte'
   import WatchIconButton from './WatchIconButton.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { EXPANDED_WIDTH_PX, EXPAND_DURATION_MS, expandedByPointerX } from './watchOverlay.ts'
+  import { EXPANDED_WIDTH_PX, EXPAND_DURATION_MS, expandedAfterCogActivation, expandedByPointerX } from './watchOverlay.ts'
   import { USER_RATE_MAX, USER_RATE_MIN, USER_RATE_PRECISION } from './playbackRate.ts'
   import { sliderTrackFill } from '../settings/sliderTrack.ts'
   import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
@@ -125,6 +125,13 @@
     expanded = expandedByPointerX(lastPointerX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), sliderDragging || groupsDragging)
   }
 
+  /** 75：点齿轮（鼠标 / 触屏）按指针规则定，键盘才切换，理由见 `expandedAfterCogActivation`。 */
+  function onCogAction(): void {
+    if (!rootEl) return
+    const pointerX = lastInputWasPointer ? lastPointerX : null
+    expanded = expandedAfterCogActivation(expanded, pointerX, cogLeftX(), rootEl.getBoundingClientRect().right + EXPANDED_WIDTH_PX * unitPx(), sliderDragging || groupsDragging)
+  }
+
   function onWindowPointerMove(e: PointerEvent): void {
     if (!active) return
     lastPointerX = e.clientX
@@ -177,12 +184,15 @@
   bind:this={rootEl}
   style:width={expanded ? `calc(var(--hud-u) * ${EXPANDED_WIDTH_PX})` : '0px'}
   style:transition={`width ${EXPAND_DURATION_MS}ms var(--ease-out-quint)`}
-  onpointerdowncapture={() => (lastInputWasPointer = true)}
+  onpointerdowncapture={(e) => {
+    lastInputWasPointer = true
+    lastPointerX = e.clientX
+  }}
   onkeydowncapture={() => (lastInputWasPointer = false)}
   onchange={releasePointerFocus}
 >
   <div class="cog" style:top={cogTop} bind:this={cogWrapEl}>
-    <WatchIconButton icon="cog" label={expanded ? t(ReplayStrings.panelCollapse) : t(ReplayStrings.panelExpand)} testid="watch-cog" onAction={() => (expanded = !expanded)} />
+    <WatchIconButton icon="cog" label={expanded ? t(ReplayStrings.panelCollapse) : t(ReplayStrings.panelExpand)} testid="watch-cog" onAction={onCogAction} />
   </div>
   <div class="scroll">
     <div class="content">
