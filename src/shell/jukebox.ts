@@ -334,6 +334,13 @@ export class JukeboxPlayer {
   #selectionLocked = false
   /** 38g（DEBTS D178）：官方 `MusicController.AllowTrackControl`。默认真；只有壳层经 `setTrackControlAllowed()` 置值。 */
   #trackControlAllowed = true
+  /** #73：谱面列表卡片试听占着音频（官方 `PreviewTrackManager` 的 `muteBindable`，`PreviewTrackManager.cs:51`、`:61`）。真 = 点唱机让位：此期间**任何来源**的开播请求
+   *  （`resume()`、`ensurePlaying()`、`play()`、`next()`/`prev()`、加载完成的自动开播）都只记下意图（`#resumeAfterHold`）、不出声。只有试听播放器经 `holdForPreview()` /
+   *  `releaseFromPreview()` 置值。官方是把主音轨音量压到 0、音轨照常往前走；这里是暂停并在放回时接着播（偏离，理由与状态表见 `holdForPreview`）。 */
+  #previewHeld = false
+  /** #73：放回（`releaseFromPreview()`）时要不要接着播。取到占用那一刻的「在播或即将开播」；占用期间有人要播（`resume()`、换曲、`play()`）置真；
+   *  系统让位（`pause()`，如进入游玩）与用户暂停（`pause(true)`）置假。放回时清零。 */
+  #resumeAfterHold = false
   /** 49e：当前曲目调整，见 `JukeboxTrackAdjustment`。对正在播 / 暂停中的元素与之后每首新曲目都生效，不随换曲清掉。 */
   #adjustment: JukeboxTrackAdjustment = NO_ADJUSTMENT
 
@@ -683,7 +690,10 @@ export class JukeboxPlayer {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
     const myGeneration = this.#generation
-    this.#pendingLoad = 'play' // 38e：进入加载窗口。换首/点选本来就是「要播」；窗口里的 pause() 会改成 'hold'。
+    // 38e：进入加载窗口。换首/点选本来就是「要播」；窗口里的 pause() 会改成 'hold'。
+    // #73：试听占着音频时，加载完成后只建好元素、不播（'hold'），并记下放回时要接着播。
+    this.#pendingLoad = this.#previewHeld ? 'hold' : 'play'
+    if (this.#previewHeld) this.#resumeAfterHold = true
 
     let loaded: JukeboxLoadedTrack
     try {
@@ -731,6 +741,7 @@ export class JukeboxPlayer {
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
       element.currentTime = startSeconds
+      if (this.#previewHeld) return // #73：试听占着音频，不在它底下重播；放回时 `resume()` 从预览起点接着播
       // 修复轮 6 item 6（核实第 5 轮三·3，更正）：此前这里把 AbortError 的成因写成应用自己的
       // `pause()` 与这次重播交叉，并引了一个具体行号——这条因果叙述没有证据，引用的行号也已过期。
       // 第 4 轮实测的报错原文是 `The play() request was interrupted because a pause was requested
@@ -897,6 +908,7 @@ export class JukeboxPlayer {
     // 38g（D178）：官方 `Stop(requestedByUser)`：不允许控制音轨时用户发起的暂停直接返回（`MusicController.cs:200-201`）。
     if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = true
+    if (this.#previewHeld) this.#resumeAfterHold = false // #73：试听期间有人要它停（用户暂停、进入游玩让位）：放回时不接着播
     // 38e：加载窗口里还没有元素可 pause()——把意图记下来，加载完成后建好元素但不播（见 `#pendingLoad`）。
     // 用户暂停与系统让位都算：两者都是「现在不要响」，区别只在 `#userPauseRequested`，由上一行单独处理。
     if (this.#pendingLoad !== null) this.#pendingLoad = 'hold'
@@ -918,6 +930,11 @@ export class JukeboxPlayer {
     // 38g（D178）：官方 `Play(requestedByUser: true)`：不允许控制音轨时直接返回（`MusicController.cs:176-177`）。
     if (requestedByUser && !this.#trackControlAllowed) return
     if (requestedByUser) this.#userPauseRequested = false
+    if (this.#previewHeld) {
+      // #73：试听占着音频——只记下意图，放回时再播。必须早于下面的 `#pendingLoad` 分支与纪元递增（那些会真的发起播放）。
+      this.#resumeAfterHold = true
+      return
+    }
     if (this.#pendingLoad !== null) {
       // 38e：加载还在飞（此时必然没有元素）——只把意图翻回「加载完成后播」，不重新 `#startTrack`：
       // 那会作废正在进行的加载、白白重来一次。窗口里 `#playing` 为假，浮层按钮显示「播放」、
@@ -1093,6 +1110,37 @@ export class JukeboxPlayer {
       return
     }
     this.#step(-1)
+  }
+
+  /** #73：谱面列表卡片试听开始占用音频（官方 `PreviewTrackManager.Get` 的 `Started` 回调：`PreviewTrackManager.cs:47-53` 给主音轨加音量 0 的调整）。
+   *  点唱机、选歌页预览（它走点唱机）、主菜单自动开播都归这一个入口管，不在各个调用点各自暂停。
+   *
+   *  状态表（占用 = `#previewHeld`，放回意图 = `#resumeAfterHold`）：
+   *  | 事件                                                     | 自由                                     | 占用中                                           |
+   *  | `holdForPreview()`                                       | 在播或即将开播：暂停并记放回意图 = 真；否则 = 假；进占用 | 空操作（A 换 B 不放回，官方 `:57-58` 同款）      |
+   *  | `releaseFromPreview()`                                   | 空操作                                   | 出占用；放回意图为真则 `resume()`（非用户）       |
+   *  | `resume()` / `ensurePlaying()` / `play()` / `next()` / `prev()` / 加载完成开播 | 照常               | 不出声，放回意图 = 真                            |
+   *  | `pause()`（系统让位，如进入游玩）                        | 照常                                     | 放回意图 = 假（回来时由 `ensurePlaying()` 续播） |
+   *  | `pause(true)`（用户）                                    | 照常                                     | 放回意图 = 假，用户暂停标记照常置真              |
+   *  放回从不碰 `#userPauseRequested`：占用前用户已暂停的，放回意图本来就是假（`ensurePlaying()` 也不会替它在占用中开播）。
+   *
+   *  偏离官方：官方只把音量压到 0、音轨照常往前走（`PreviewTrackManager.cs:51`、`:61`），点唱机本身不动。这里暂停并在放回时从原位置接着播：
+   *  票面（#73）要求「开始试听停掉游戏内全部音乐」，而且压音量的音轨在静音中会自己放完、切到下一首。 */
+  holdForPreview(): void {
+    if (this.#previewHeld) return
+    const resumeAfter = this.#playing || this.#pendingLoad === 'play' || this.#confirming
+    if (resumeAfter) this.pause() // 非用户：不碰 `#userPauseRequested`；要在置占用之前调，否则 `pause()` 会把放回意图清掉
+    this.#previewHeld = true
+    this.#resumeAfterHold = resumeAfter
+  }
+
+  /** #73：试听结束（停止、放完、失败、浮层关闭、换屏、进入游玩）。见 `holdForPreview` 的状态表。 */
+  releaseFromPreview(): void {
+    if (!this.#previewHeld) return
+    this.#previewHeld = false
+    const resumeAfter = this.#resumeAfterHold
+    this.#resumeAfterHold = false
+    if (resumeAfter) this.resume()
   }
 
   /** 完全停止并清空「当前曲目」这条指向本身（不只是暂停）。**不是**「进入实况游玩时点唱机让位」

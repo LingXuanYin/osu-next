@@ -1,4 +1,5 @@
-// 卡片上的试听：同一时刻只响一个；开始时让点唱机让位（官方 `PreviewTrackManager`：开始新预览会停掉别的，`BeatmapListingOverlay.cs:134` 搜索开始时也停掉）。
+// 卡片上的试听：同一时刻只响一个；一次试听占用音频直到它结束（官方 `PreviewTrackManager.cs:47-63`：开始新预览会停掉别的；`BeatmapListingOverlay.cs:149` 搜索开始时也停掉）。
+// 占用 / 放回的次数在这里断言；点唱机怎样让位、怎样还原是 `jukebox.test.mts` 的「#73」那一组。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPreviewPlayer, type PreviewAudio } from './previewPlayer.ts'
@@ -31,7 +32,7 @@ class FakeAudio implements PreviewAudio {
 
 function setup(volume = 0.5) {
   const made: FakeAudio[] = []
-  let yielded = 0
+  const events: string[] = []
   const player = createPreviewPlayer({
     create: (url) => {
       const a = new FakeAudio()
@@ -39,19 +40,20 @@ function setup(volume = 0.5) {
       made.push(a)
       return a
     },
-    beforePlay: () => void yielded++,
+    acquire: () => void events.push('acquire'),
+    release: () => void events.push('release'),
     volume: () => volume,
   })
-  return { player, made, yielded: () => yielded }
+  return { player, made, events }
 }
 
-test('开始试听：让点唱机让位、按音量设置、状态记下是哪个集合', async () => {
-  const { player, made, yielded } = setup(0.4)
+test('开始试听：占用音频（点唱机让位）、按音量设置、状态记下是哪个集合', async () => {
+  const { player, made, events } = setup(0.4)
   await player.toggle(1, 'https://example.test/p1.mp3')
   assert.equal(player.state().playing, 1)
   assert.equal(made[0]!.src, 'https://example.test/p1.mp3')
   assert.equal(made[0]!.volume, 0.4)
-  assert.equal(yielded(), 1)
+  assert.deepEqual(events, ['acquire'])
 })
 
 test('再点同一个停掉；点另一个先停前一个', async () => {
@@ -98,4 +100,73 @@ test('stop() 停掉当前并通知订阅者；订阅者能退订', async () => {
   off()
   await player.toggle(2, 'b')
   assert.deepEqual(seen, [1, null])
+})
+
+// ---- #73：占用 / 放回的状态转移（谁在什么时候占、什么时候放） ----
+
+test('#73 从一条换到另一条：只占一次、中间不放回（官方 `:57-58`：只有当前这条自己停下才还原），停下时放回一次', async () => {
+  const { player, events } = setup()
+  await player.toggle(1, 'a')
+  await player.toggle(2, 'b')
+  assert.deepEqual(events, ['acquire'], 'A 换 B：没有 release，也没有第二次 acquire')
+  await player.toggle(2, 'b') // 再点同一个：停止
+  assert.deepEqual(events, ['acquire', 'release'])
+})
+
+test('#73 stop()（浮层关闭、新搜索、换屏、进入游玩都走它）放回一次；没在试听时是空操作；重复 stop() 不重复放回', async () => {
+  const { player, events } = setup()
+  player.stop()
+  assert.deepEqual(events, [], '空闲时 stop() 不放回')
+  await player.toggle(1, 'a')
+  player.stop()
+  player.stop()
+  assert.deepEqual(events, ['acquire', 'release'])
+})
+
+test('#73 放完（ended）放回', async () => {
+  const { player, made, events } = setup()
+  await player.toggle(1, 'a')
+  made[0]!.emit('ended')
+  assert.deepEqual(events, ['acquire', 'release'])
+})
+
+test('#73 error 事件放回，并记下失败的集合', async () => {
+  const { player, made, events } = setup()
+  await player.toggle(1, 'a')
+  made[0]!.emit('error')
+  assert.deepEqual(events, ['acquire', 'release'])
+  assert.equal(player.state().failed, 1)
+})
+
+test('#73 play() 被拒绝（自动播放被拦、地址不可用）放回：音乐不会因为一次没响起来的试听一直停着', async () => {
+  const { player, events } = setup()
+  const original = FakeAudio.prototype.play
+  FakeAudio.prototype.play = function () {
+    return Promise.reject(new Error('NotAllowedError'))
+  }
+  try {
+    await player.toggle(1, 'bad')
+  } finally {
+    FakeAudio.prototype.play = original
+  }
+  assert.deepEqual(events, ['acquire', 'release'])
+})
+
+test('#73 被替换掉的旧元素迟到的 ended / error 不放回新一条的占用', async () => {
+  const { player, made, events } = setup()
+  await player.toggle(1, 'a')
+  await player.toggle(2, 'b')
+  made[0]!.emit('ended')
+  made[0]!.emit('error')
+  assert.deepEqual(events, ['acquire'])
+  assert.equal(player.state().playing, 2)
+})
+
+test('#73 停掉之后再开始新的一次试听：重新占用、再放回', async () => {
+  const { player, events } = setup()
+  await player.toggle(1, 'a')
+  player.stop()
+  await player.toggle(2, 'b')
+  player.stop()
+  assert.deepEqual(events, ['acquire', 'release', 'acquire', 'release'])
 })

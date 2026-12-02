@@ -265,26 +265,44 @@ test.describe('谱面列表（#31）', () => {
     expect(await page.locator('meta[name="referrer" i]').count()).toBe(0)
   })
 
-  test('试听：点一下播放（点唱机让位），再点停止；同一时刻只响一个；关掉浮层试听停止', async ({ page, baseURL }) => {
-    // 记下页面里所有被 play() 过的 audio 元素，直接读它们的 src 与 paused。
+  /**
+   * 记下页面里所有被 play() 过的 audio 元素，直接读它们的 src 与 paused；并每 5 ms 采样一次「试听与点唱机同时在响」，次数记进 `__overlap`
+   * （单次读数抓不到 `resume()` 经 `audioManager.resume().then(play)` 才真的出声的那一段，所以要在整个操作过程里持续采样）。
+   * 试听的元素认地址（官方预览地址 `b.ppy.sh`），其余被播过的都是点唱机的。
+   */
+  async function installAudioProbe(page: Page): Promise<{ audios: () => Promise<{ src: string; paused: boolean }[]>; previewsPlaying: () => Promise<string[]>; jukeboxPlaying: () => Promise<boolean>; overlaps: () => Promise<number> }> {
     await page.addInitScript(() => {
       const seen = new Set<HTMLMediaElement>()
-      ;(window as unknown as { __audios: Set<HTMLMediaElement> }).__audios = seen
+      const w = window as unknown as { __audios: Set<HTMLMediaElement>; __overlap: number }
+      w.__audios = seen
+      w.__overlap = 0
       const play = HTMLMediaElement.prototype.play
       HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
         seen.add(this)
         return play.call(this)
       }
+      setInterval(() => {
+        const live = [...seen].filter((a) => !a.paused)
+        if (live.some((a) => a.src.startsWith('https://b.ppy.sh/')) && live.some((a) => !a.src.startsWith('https://b.ppy.sh/'))) w.__overlap++
+      }, 5)
     })
+    const audios = () => page.evaluate(() => [...(window as unknown as { __audios: Set<HTMLMediaElement> }).__audios].map((a) => ({ src: a.src, paused: a.paused })))
+    return {
+      audios,
+      previewsPlaying: async () => (await audios()).filter((x) => x.src.startsWith('https://b.ppy.sh/') && !x.paused).map((x) => x.src),
+      jukeboxPlaying: async () => (await audios()).some((x) => !x.src.startsWith('https://b.ppy.sh/') && !x.paused),
+      overlaps: () => page.evaluate(() => (window as unknown as { __overlap: number }).__overlap),
+    }
+  }
+
+  test('试听：点一下播放（点唱机让位），再点停止；同一时刻只响一个；停止与关掉浮层之后点唱机接着播', async ({ page, baseURL }) => {
+    const { previewsPlaying, jukeboxPlaying, overlaps } = await installAudioProbe(page)
     const fake = await setup(page, baseURL)
     // 先让点唱机响起来：下载一个谱面入库，选歌页会放它的预览。
     await openListing(page)
     await expect(card(page, 900001)).toBeVisible()
     await card(page, 900001).getByTestId('listing-download').click()
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
-    const audios = () => page.evaluate(() => [...(window as unknown as { __audios: Set<HTMLMediaElement> }).__audios].map((a) => ({ src: a.src, paused: a.paused })))
-    const previewsPlaying = async () => (await audios()).filter((x) => x.src.startsWith('https://b.ppy.sh/') && !x.paused).map((x) => x.src)
-    const jukeboxPlaying = async () => (await audios()).some((x) => !x.src.startsWith('https://b.ppy.sh/') && !x.paused)
     await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
 
     const a = card(page, 900001).getByTestId('listing-preview')
@@ -301,17 +319,57 @@ test.describe('谱面列表（#31）', () => {
     await expect(b).toHaveAttribute('aria-pressed', 'true')
     await expect(a).toHaveAttribute('aria-pressed', 'false')
     expect(await previewsPlaying()).toEqual(['https://b.ppy.sh/preview/900002.mp3'])
+    expect(await jukeboxPlaying(), '换卡片时点唱机仍让着').toBe(false)
     await b.click()
     await expect(b).toHaveAttribute('aria-pressed', 'false')
     expect(await previewsPlaying()).toEqual([])
+    // 试听停下之后点唱机按先前状态（在播）接着播。
+    await expect.poll(jukeboxPlaying, { message: '停止试听之后点唱机接着播' }).toBe(true)
 
-    // 再播一个，然后关掉浮层：试听停止。
+    // 再播一个，然后关掉浮层：试听停止，点唱机接着播。
     await b.click()
     await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(jukeboxPlaying).toBe(false)
     await page.getByTestId('listing-close').click()
     await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
     expect(await previewsPlaying()).toEqual([])
+    await expect.poll(jukeboxPlaying, { message: '关掉浮层之后点唱机接着播' }).toBe(true)
+    expect(await overlaps(), '整个过程里试听与点唱机从未同时在响').toBe(0)
     expect(fake.ppyRequests).toContain('https://b.ppy.sh/preview/900002.mp3')
+  })
+
+  test('试听：换到主菜单时试听停止、点唱机接着播；主菜单上试听期间点击（自动开播重试）叫不起点唱机', async ({ page, baseURL }) => {
+    const { previewsPlaying, jukeboxPlaying, overlaps } = await installAudioProbe(page)
+    await setup(page, baseURL)
+    await openListing(page)
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    await expect.poll(jukeboxPlaying, { message: '点唱机在放选中谱面的预览' }).toBe(true)
+    const a = card(page, 900001).getByTestId('listing-preview')
+    const b = card(page, 900002).getByTestId('listing-preview')
+
+    // 在选歌页上试听时点「首页」：换到主菜单，试听整条停掉，点唱机接着响。
+    await a.click()
+    await expect(a).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(jukeboxPlaying).toBe(false)
+    await page.getByTestId('toolbar-home').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    await expect.poll(previewsPlaying, { message: '换屏之后试听停止' }).toEqual([])
+    await expect.poll(jukeboxPlaying, { message: '换屏之后点唱机接着播' }).toBe(true)
+
+    // 主菜单上：试听期间每一次点击都会触发主菜单的自动开播重试，点唱机不能被它叫起来。浮层换屏时不一定收起，开着就不再点开关。
+    if ((await page.getByTestId('beatmap-listing').getAttribute('data-open')) !== 'true') await openListing(page)
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await a.click()
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await page.waitForTimeout(1200) // 让 `resume()` 的异步段（`audioManager.resume().then(play)`）有时间走完
+    expect(await jukeboxPlaying(), '试听期间点唱机保持让位').toBe(false)
+    expect(await previewsPlaying()).toEqual(['https://b.ppy.sh/preview/900002.mp3'])
+    await b.click()
+    await expect.poll(jukeboxPlaying, { message: '试听结束，点唱机接着播' }).toBe(true)
+    expect(await overlaps(), '整个过程里试听与点唱机从未同时在响').toBe(0)
   })
 
   test('Esc 与关闭按钮收起浮层，焦点回到工具栏按钮', async ({ page, baseURL }) => {

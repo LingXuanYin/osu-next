@@ -96,6 +96,8 @@ class FakeElement {
   duration = Number.NaN
   playCalls = 0
   pauseCalls = 0
+  /** #73：最近一次 `play()` / `pause()` 之后的状态（`HTMLMediaElement.paused`）。 */
+  paused = true
   /** 38c：元素当前的 `src`——`createElement(url)` 时设为 url，`removeAttribute('src')` 清空。撤销 URL 的
    *  那一刻读它，判断「撤销时还有没有元素仍持有这个 URL」。 */
   src: string | null
@@ -115,6 +117,7 @@ class FakeElement {
   #endedListeners: Array<() => void> = []
   async play(): Promise<void> {
     this.playCalls++
+    this.paused = false
     if (this.playGate) {
       const gate = this.playGate
       this.playGate = null
@@ -128,6 +131,7 @@ class FakeElement {
   }
   pause(): void {
     this.pauseCalls++
+    this.paused = true
     this.#log.push('pause')
   }
   /** 38c：释放步骤的第二步——摘掉 `src`。 */
@@ -2076,4 +2080,203 @@ test('148：snapshot.trackChangeDirection——next() 之后是 next，prev() �
   await flush()
   assert.equal(jb.currentTrack?.id, 'c')
   assert.equal(jb.getSnapshot().trackChangeDirection, 'none', '点选把方向重置，不沿用上一次的 prev')
+})
+
+// -------------------------------------------------------------------------------------------
+// #73：谱面列表试听占用音频（`holdForPreview` / `releaseFromPreview`）——状态表见 `jukebox.ts` `holdForPreview` 的头注释。
+// 断言读的是元素的 paused（对应真实 `HTMLMediaElement.paused`）与快照，不读内部字段。
+// -------------------------------------------------------------------------------------------
+
+async function playingJukebox(ids: string[] = ['a', 'b']): Promise<{ jb: JukeboxPlayer; host: ReturnType<typeof makeFakeHost> }> {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue(ids.map((id) => track(id)))
+  jb.toggleShuffle() // 顺序模式，next() 的落点可预期
+  jb.play(ids[0]!)
+  await flush()
+  assert.equal(host.elements.at(-1)!.paused, false, '前提：点唱机在响')
+  return { jb, host }
+}
+const lastEl = (host: ReturnType<typeof makeFakeHost>): FakeElement => host.elements.at(-1)!
+
+test('#73 自由 + hold：在播则暂停（非用户）；release：接着播，不碰用户暂停标记', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  assert.equal(lastEl(host).paused, true)
+  assert.equal(jb.getSnapshot().playing, false)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+  assert.equal(jb.getSnapshot().playing, true)
+  assert.equal(host.elements.length, 1, '从原位置接着播，不是重新加载')
+  jb.pause()
+  jb.ensurePlaying()
+  await flush()
+  assert.equal(lastEl(host).paused, false, '非用户暂停：ensurePlaying 照常续播，说明占用没有留下用户暂停标记')
+})
+
+test('#73 自由 + hold：本来没在播（从没开播 / 用户暂停过）→ release 之后仍不播，用户暂停标记保持', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.holdForPreview()
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(host.elements.length, 0, '从没开播：放回不凭空开播')
+
+  const { jb: jb2, host: host2 } = await playingJukebox()
+  jb2.pause(true) // 用户暂停
+  jb2.holdForPreview()
+  jb2.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host2).paused, true)
+  jb2.ensurePlaying()
+  await flush()
+  assert.equal(lastEl(host2).paused, true, '用户暂停标记还在：ensurePlaying 不替它续播')
+})
+
+test('#73 hold 重复调用幂等（A 换 B 不放回）；release 在自由状态是空操作', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.releaseFromPreview()
+  assert.equal(lastEl(host).paused, false, '自由状态的 release 不改变任何东西')
+  assert.equal(lastEl(host).playCalls, 1)
+  jb.holdForPreview()
+  jb.holdForPreview() // 第二次发生在已经暂停之后：不能把「放回意图」覆盖成假
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false, '先前在播，两次 hold 之后放回仍然接着播')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).playCalls, 2, '第二次 release 是空操作：不再多播一次')
+})
+
+test('#73 占用中：resume() / resume(true) / ensurePlaying() / play() 都不出声，release 之后才响', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  const before = host.elements.length
+  jb.resume()
+  jb.resume(true)
+  jb.ensurePlaying()
+  await flush()
+  assert.equal(lastEl(host).paused, true)
+  assert.equal(jb.getSnapshot().playing, false)
+  jb.play('a') // 点选当前曲目：新元素建好，但不播
+  await flush()
+  assert.equal(host.elements.length, before + 1)
+  assert.equal(lastEl(host).paused, true, '占用中点选：只建元素不播')
+  assert.equal(jb.getSnapshot().startPending, false, '占用中没有「即将开播」')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('#73 占用中：本来没在播的点唱机被 ensurePlaying()（主菜单手势重试）叫起来 → 也只记意图，放回时才响', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  await flush()
+  jb.pause() // 自动播放被拦 / 让位之后的状态：非用户暂停
+  jb.holdForPreview() // 此刻没在播：放回意图 = 假
+  jb.ensurePlaying() // 主菜单 attemptAutoplay 的那一句
+  await flush()
+  assert.equal(lastEl(host).paused, true, '试听期间主菜单的重试不能把点唱机叫起来')
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false, '试听一结束，被拦下的开播请求照办')
+})
+
+test('#73 占用中：next() 换曲只加载不播，放回后播新的那首', async () => {
+  const { jb, host } = await playingJukebox(['a', 'b'])
+  jb.holdForPreview()
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(lastEl(host).paused, true)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+test('#73 占用中：系统让位 pause()（进入游玩）→ 放回不接着播；回来由 ensurePlaying() 续播', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  jb.pause()
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, true, '游玩期间不会因试听结束而响起来')
+  jb.ensurePlaying()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+test('#73 占用中：用户暂停 pause(true) → 放回不接着播，用户暂停标记置真', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.holdForPreview()
+  jb.pause(true)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, true)
+  jb.ensurePlaying()
+  await flush()
+  assert.equal(lastEl(host).paused, true)
+})
+
+test('#73 加载窗口里被占用（换首后 load() 还在飞）：加载完成建好元素但不播，放回后播', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a') // 不 flush：load() 还在飞
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.holdForPreview()
+  assert.equal(jb.getSnapshot().startPending, false, '占用把即将开播取消')
+  await flush()
+  assert.equal(host.elements.length, 1)
+  assert.equal(lastEl(host).paused, true)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+test('#73 加载窗口里放回：还没加载完就 release → 加载完成后照常播', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a')])
+  jb.play('a')
+  jb.holdForPreview()
+  jb.releaseFromPreview() // 同一个同步段内：加载仍在飞
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+test('#73 play() 已发出、还没兑现时被占用：取消那次播放，放回后重新播；挂起的 play() 兑现不会盖掉暂停', async () => {
+  const { jb, host } = await playingJukebox()
+  jb.pause()
+  let openGate!: () => void
+  lastEl(host).playGate = new Promise<void>((resolve) => (openGate = resolve))
+  jb.resume() // play() 挂起
+  await flush()
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.holdForPreview()
+  openGate()
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false, '挂起的 play() 兑现后不能把占用中的点唱机标成在播')
+  assert.equal(lastEl(host).paused, true)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, false)
+})
+
+test('#73 占用中元素放完（ended）：不在试听底下重播；放回时从预览起点接着播', async () => {
+  const { jb, host } = await playingJukebox()
+  const el = lastEl(host)
+  jb.holdForPreview()
+  const plays = el.playCalls
+  el.fireEnded()
+  await flush()
+  assert.equal(el.playCalls, plays)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(el.paused, false)
 })

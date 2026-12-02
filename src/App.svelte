@@ -86,6 +86,7 @@
   import FrameStatisticsOverlay from './perf/FrameStatisticsOverlay.svelte'
   import { cycleFrameStatisticsMode } from './perf/frameStatisticsStore.ts'
   import { jukebox } from './shell/jukebox.ts'
+  import { previews } from './mirror/appMirror.ts'
   import { syncJukeboxToLibrary } from './shell/jukeboxLibrarySync.ts'
   import { registerBeatFrameProperties } from './shell/beatSync.ts'
   import { physicalKeyFromKeyboardEvent } from './settings/inputEvents.ts'
@@ -247,6 +248,13 @@
   // 参与响应式或持久化到任何存储。
   let introPlayed = false
   let screen = $state<Screen>(introPlayed ? { name: 'menu' } : { name: 'intro' })
+
+  // #73：换屏（去选歌页、进游玩、回首页…）时谱面列表的卡片试听整条停掉，点唱机按先前状态还原（官方 `PreviewTrackManager.StopAnyPlaying` 的收起时机，
+  // `OsuFocusedOverlayContainer.cs:163`；换屏本身官方没有对应——浮层挂在屏幕栈之外——这是票面 #73 的要求）。没有试听时是空操作。
+  $effect(() => {
+    void screen.name
+    untrack(() => previews.stop())
+  })
 
   function handleIntroComplete(): void {
     introPlayed = true
@@ -981,6 +989,9 @@
   // 观看回放走同一段区间（`ReplayPlayerLoader` 继承 `PlayerLoader`）。不从 `screen.name` 用 `$effect` 派生：释放时机会依赖 flush 顺序，
   // 也覆盖不了上面那 3 s 的预游玩窗口。
   function enterPlayLease(): void {
+    // #73：进入游玩（含重看）：谱面列表的卡片试听整条停掉，点唱机按先前状态还原——还原先于下面的锁与随后过渡屏放行时的 `jukebox.pause()`（`handleLoaderRelease`），
+    // 所以过渡屏期间音乐照常响（官方 `PlayerLoader` 此时点唱机仍在播），放行时再让位。
+    previews.stop()
     jukebox.setSelectionLocked(true)
     jukebox.setTrackControlAllowed(false)
   }

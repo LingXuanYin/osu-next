@@ -1,4 +1,6 @@
-// #31 卡片上的试听按钮背后的播放器：同一时刻只响一个，开始前让点唱机让位（官方 `PreviewTrackManager`：开始新预览会停掉别的）。
+// #31 卡片上的试听按钮背后的播放器：同一时刻只响一个（官方 `PreviewTrackManager`：开始新预览会停掉别的，`PreviewTrackManager.cs:47-53`）。
+// #73：一次试听「占用」音频直到它结束：开始时占用（点唱机让位），停止、放完、失败时放回（点唱机按先前状态接着播）；A 换 B 不放回（官方 `:57-58` 只在
+// 当前这条自己停下时才还原）。让位与还原的状态机在 `jukebox.ts` 的 `holdForPreview()`，这里只管「什么时候占、什么时候放」。
 // 试听文件来自官方域名的 `b.ppy.sh/preview/<id>.mp3`，用 `<audio>` 播（不经 `fetch`，不受 CORS 限制）。
 
 export interface PreviewAudio {
@@ -28,8 +30,10 @@ export interface PreviewPlayer {
 
 export interface PreviewPlayerDeps {
   create(url: string): PreviewAudio
-  /** 开始试听之前调用：让点唱机让位。 */
-  beforePlay(): void
+  /** 一次试听开始时占用音频（点唱机让位）。从一条换到另一条时不会再调。 */
+  acquire(): void
+  /** 试听结束（停止、放完、失败）时放回音频（点唱机按先前状态接着播）。只在占用过时调用，每次占用至多一次。 */
+  release(): void
   /** 试听音量（0..1，随主音量与音乐音量）。 */
   volume(): number
 }
@@ -39,6 +43,7 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
   let failed: number | null = null
   let audio: PreviewAudio | null = null
   let detach: (() => void) | null = null
+  let holding = false
   const listeners = new Set<(state: PreviewState) => void>()
 
   const emit = (): void => {
@@ -54,9 +59,16 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     playing = null
   }
 
+  function release(): void {
+    if (!holding) return
+    holding = false
+    deps.release()
+  }
+
   function stop(): void {
-    if (playing === null && audio === null) return
+    if (playing === null && audio === null && !holding) return
     halt()
+    release()
     emit()
   }
 
@@ -67,17 +79,22 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     }
     halt()
     failed = null
-    deps.beforePlay()
+    if (!holding) {
+      holding = true
+      deps.acquire() // A 换 B 时已经占着：不再占一次
+    }
     const el = deps.create(url)
     el.volume = deps.volume()
     const finish = (): void => {
       if (audio !== el) return
       halt()
+      release()
       emit()
     }
     const fail = (): void => {
       if (audio !== el) return
       halt()
+      release()
       failed = setId
       emit()
     }
