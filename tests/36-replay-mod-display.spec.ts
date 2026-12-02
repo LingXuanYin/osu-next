@@ -129,6 +129,16 @@ for (const size of [
   })
 }
 
+/**
+ * 导入完成的通知盖住右上角，先让它走开。通知 12 s 后自己转进面板（`notifications.ts` 的 `scheduleAutoDismiss`），软件渲染的 runner 上一次 `click()` 的可操作性检查就要 3 s 以上，
+ * 点到一半它就走了：`click()` 重试时 `notification-dismiss` 一个都找不到，会一直等到整条用例超时（2026-12-02 的 full 层）。
+ * 所以不用「定位再点」两步：在页面里一步点掉它现有的关闭钮（产品自己的关闭动作，没有就是它已经走了），再等托盘里不再有未退场的通知卡。
+ */
+async function clearToast(page: Page): Promise<void> {
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notification-tray"] [data-testid="notification-dismiss"]')?.click())
+  await expect(page.getByTestId('notification-item')).toHaveCount(0, { timeout: 10_000 })
+}
+
 // 实况：官方 `ModDisplay.Delay(2000).FadeOut(200)`（`HUDOverlay.cs:235`）——开局露 2 s 就淡掉；HUD 根在实况里不接指针，显示不挡游玩区。
 // 用真实的过渡屏时钟（缺省的快进时钟会把过渡与入场压成一帧，分不出「HUD 可见后 2 s」和「计时在过渡期间走完」）。
 async function startLiveWithHd(page: Page): Promise<void> {
@@ -139,7 +149,7 @@ async function startLiveWithHd(page: Page): Promise<void> {
   await page.getByTestId('mod-chip-hd').click()
   await closeSongSelectMods(page)
   // 导入完成的通知会盖住右上角：先点掉再开局。
-  await page.getByTestId('notification-dismiss').first().click()
+  await clearToast(page)
   await page.getByTestId('start-difficulty').first().click()
   await parkPointerOffLoaderColumn(page)
 }
@@ -205,8 +215,7 @@ test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面�
   const display = page.getByTestId('mod-display')
   await expect(display).toBeAttached({ timeout: 40_000 })
   // 导入完成的通知会盖住右上角（齿轮在它下面）：点掉它再点齿轮。（开局之前点它，Ctrl+Enter 本机偶发被吞、页面停在选歌。）
-  const dismiss = page.getByTestId('notification-dismiss')
-  if ((await dismiss.count()) > 0) await dismiss.first().click()
+  await clearToast(page)
   // 几何与齿轮步骤之前先停住回放（与上面两条用例同一做法）：读数不再取决于 runner 的速度。
   await pauseReplay(page)
   await expect(display).toHaveAttribute('data-mods', 'DT,HD,AT')
