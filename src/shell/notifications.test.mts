@@ -1,4 +1,4 @@
-// 统一通知通道：单一队列（无历史）、进度/错误/提示三类的生命周期、待处理角标计数。
+// 统一通知通道：进度/错误/提示三类的生命周期、toast 托盘、角标（没读的数）。面板（#76）的行为在 `notificationPanel.test.mts`。
 // 用 `node:test` 内置的 `mock.timers` 控制自动消失的计时器，不真的等墙钟时间。
 
 import test from 'node:test'
@@ -12,22 +12,22 @@ import {
   pushInfo,
   dismiss,
   getAll,
-  pendingCount,
+  unreadCount,
   subscribe,
   resetNotificationsForTest,
   setHovered,
   activate,
   requestClose,
   setNotificationsProcessing,
-  toggleTrayVisible,
+  togglePanel,
   takeRemovalReason,
 } from './notifications.ts'
 
-test('pushProgress 创建一条进行中的通知，pendingCount 计入', (t) => {
+test('pushProgress 创建一条进行中的通知，计入角标（没读的）', (t) => {
   resetNotificationsForTest()
   pushProgress('import-1', '正在导入 3/共 10 个', { current: 3, total: 10 })
   assert.equal(getAll().length, 1)
-  assert.equal(pendingCount(), 1)
+  assert.equal(unreadCount(), 1)
   assert.deepEqual(getAll()[0], {
     id: 'import-1',
     kind: 'progress',
@@ -45,7 +45,7 @@ test('用同一个 id 再次 pushProgress 是更新，不会在队列里堆出�
   assert.equal(getAll()[0]?.message, '正在导入 5/共 10 个')
 })
 
-test('completeProgress 标记完成态，退出 pendingCount，并在停留时间后自动从队列移除', (t) => {
+test('completeProgress 标记完成态，并在停留时间后自动从托盘移走（转进面板，见 notificationPanel.test.mts）', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   resetNotificationsForTest()
   pushProgress('import-1', '正在导入 9/共 10 个', { current: 9, total: 10 })
@@ -54,7 +54,7 @@ test('completeProgress 标记完成态，退出 pendingCount，并在停留时�
   assert.equal(getAll().length, 1)
   assert.equal(getAll()[0]?.done, true)
   assert.equal(getAll()[0]?.message, '导入完成：10/10')
-  assert.equal(pendingCount(), 0, '已完成的进度通知不算待处理')
+  assert.equal(unreadCount(), 1, '完成通知是官方另发的一条新通知（`ProgressCompletionNotification`），没读就计入')
 
   // 12000ms——核实方证伪第二轮 #6：完成态对应官方 `ProgressNotification.Complete()`
   // （`ProgressNotification.cs:170-184`）另外 `new` 出的一条 `ProgressCompletionNotification`
@@ -79,12 +79,12 @@ test('completeProgress 对不存在的 id：新建完成卡（原值 → 新值�
   assert.equal(getAll()[0]?.done, true)
 })
 
-test('pushError 计入待处理，默认在超时后自动消失（官方 IsImportant 默认 true → 12000ms，' +
+test('pushError 计入角标，默认在超时后自动离开托盘（官方 IsImportant 默认 true → 12000ms，' +
   '`NotificationOverlayToastTray.cs:133` + `Notification.cs:40`）', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   resetNotificationsForTest()
   const id = pushError('IndexedDB 写入失败：配额已耗尽')
-  assert.equal(pendingCount(), 1)
+  assert.equal(unreadCount(), 1)
   assert.equal(getAll()[0]?.kind, 'error')
 
   t.mock.timers.tick(11999)
@@ -394,7 +394,7 @@ test('零成功的取消：以取消态外观结束，文字保留最后的进�
   assert.equal(getAll()[0]?.cancelled, true)
   assert.equal(getAll()[0]?.done, true)
   assert.equal(getAll()[0]?.message, '正在导入 1/共 3 个')
-  assert.equal(pendingCount(), 0, '结束的取消卡不算待处理')
+  assert.equal(unreadCount(), 1, '结束的取消卡仍是一条没读的通知')
   t.mock.timers.tick(11999)
   assert.equal(getAll().length, 1)
   t.mock.timers.tick(1)
@@ -601,12 +601,12 @@ test('pushInfo 与 pushError 形状一致，kind 不同', () => {
   assert.equal(getAll()[0]?.kind, 'info')
 })
 
-test('dismiss 手动移除，从待处理计数里退出；重复 dismiss 不抛', () => {
+test('dismiss 手动移除，从角标计数里退出；重复 dismiss 不抛', () => {
   resetNotificationsForTest()
   const id = pushError('测试错误', { autoDismissMs: null })
-  assert.equal(pendingCount(), 1)
+  assert.equal(unreadCount(), 1)
   dismiss(id)
-  assert.equal(pendingCount(), 0)
+  assert.equal(unreadCount(), 0)
   assert.doesNotThrow(() => dismiss(id))
 })
 
@@ -629,7 +629,7 @@ test('多条通知可以同时存在（可堆叠队列，不是单槽位 OSD）'
   pushProgress('import-1', '导入中…')
   pushError('存储错误', { autoDismissMs: null })
   assert.equal(getAll().length, 2)
-  assert.equal(pendingCount(), 2)
+  assert.equal(unreadCount(), 2)
 })
 
 // ---- 第三修复轮 gap1（核实方 probe P3）：处理门 -------------------------------------------------
@@ -828,13 +828,13 @@ test('E10 关闭：用户关一张卡（左键点、非左键 / × 钮）→ 收
   assert.deepEqual(played(d.hub), ['notificationError'])
 })
 
-test('E22 通知托盘开合（工具栏通知按钮）：收起 / 展开各响一次 overlay 样本，声像 +0.6；重置回缺省展开态（测试用）无声', () => {
+test('E22 通知面板开合（工具栏通知按钮）：打开 / 收起各响一次 overlay 样本，声像 +0.6；重置回缺省收起态（测试用）无声', () => {
   const a = soundHub()
   resetNotificationsForTest(a.hub)
-  toggleTrayVisible()
-  toggleTrayVisible()
-  assert.deepEqual(a.hub.events().map((e) => [e.sample, e.pan]), [['overlayPopOut', 0.6], ['overlayPopIn', 0.6]])
-  toggleTrayVisible()
+  togglePanel()
+  togglePanel()
+  assert.deepEqual(a.hub.events().map((e) => [e.sample, e.pan]), [['overlayPopIn', 0.6], ['overlayPopOut', 0.6]])
+  togglePanel()
   resetNotificationsForTest(a.hub)
   assert.equal(a.hub.events().length, 3, '重置不响')
 })

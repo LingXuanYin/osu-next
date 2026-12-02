@@ -101,8 +101,8 @@ test('取消音直接播、不经 20 ms 节流（ProgressNotification.cs:137 `ca
 
 test('托盘开合（工具栏通知按钮，对应 NotificationOverlay 浮层的弹出 / 收起）：overlay 弹出 / 收起样本，声像 +0.6（NotificationOverlay.cs:36 `PopInOutSampleBalance = SFX_STEREO_STRENGTH`），不经 20 ms 节流', () => {
   const { hub, sounds } = make()
-  sounds.trayToggled(false)
-  sounds.trayToggled(true)
+  sounds.panelToggled(false)
+  sounds.panelToggled(true)
   assert.deepEqual(hub.events().map((e) => [e.sample, e.pan]), [['overlayPopOut', 0.6], ['overlayPopIn', 0.6]])
 })
 

@@ -93,7 +93,7 @@
   import { MODIFIER_KEYS, type PhysicalKey } from './settings/keybinds.ts'
   import { getSetting, setSetting } from './settings/store.ts'
   import { SETTINGS_SCHEMA } from './settings/schema.ts'
-  import { getAll, isTrayVisible, pushError, pushInfo, setNotificationsProcessing, subscribe as subscribeNotifications, toggleTrayVisible } from './shell/notifications.ts'
+  import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, subscribePresentRequests } from './shell/presentBeatmap.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
@@ -387,7 +387,10 @@
   //   开着期间焦点又进舞台（Tab 走进来、脚本聚焦）就送到浮层里。设置抽屉自己的守卫（下面「焦点留在抽屉里」）已经覆盖抽屉，这里补偏移向导与首次运行向导。
   // 官方没有对应物（官方浮层的 `BlockNonPositionalInput` 只挡输入，没有可访问性树）。
   let stageEl: HTMLElement | null = $state(null)
-  const stageBlocked = $derived(settingsOpen || offsetWizardOpen || firstRunState.open)
+  // #76：通知面板是焦点浮层（官方 `NotificationOverlay`，`OsuFocusedOverlayContainer`：开着时挡住屏幕的非位置输入，`BlockScreenWideMouse` 压暗并挡指针），开着时同样隔离背景屏幕。
+  let notificationPanelOpen = $state(isPanelOpen())
+  $effect(() => subscribePanelOpen((open) => (notificationPanelOpen = open)))
+  const stageBlocked = $derived(settingsOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
   $effect(() => {
     if (!stageBlocked) return
     const active = document.activeElement
@@ -705,7 +708,9 @@
   // 主菜单（`MainMenu.svelte` 的 `overlayOpen` prop）完全停摆键盘/闲置收起。`jukeboxOpen` 是
   // `Toolbar.svelte` 自己的局部 `$state`，靠新增的 `onJukeboxOpenChange` 回调镜像到这里。
   //
-  // **不含通知面板**（本轮实测踩坑记录）：`notifications.ts` 的 `trayVisible`/`isTrayVisible()`
+  // **通知面板的登记**（#76）：面板**开着**才登记进浮层门（`notifications.ts` 的 `setPanelOpen`），所以它进 `mainMenuOverlayOpen`（下面）是对的。
+  // 下面这段是旧注释，记的是 #76 之前的踩坑：当时没有面板，只有 toast 托盘的「是否展开」。
+  // **不含通知托盘**（本轮实测踩坑记录）：`notifications.ts` 当时的 `trayVisible`/`isTrayVisible()`
   // 语义是"通知托盘这一整叠 toast 是否显示"，默认值是 `true`（默认展开态，用户按工具栏「通知」
   // 按钮才会收起）——不是"有没有一个抢占式的聚焦浮层打开"。`.notification-tray` 容器本身
   // `pointer-events: none`（只有卡片 `.notification-item` 才 `pointer-events: auto`，见
@@ -721,7 +726,7 @@
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -789,6 +794,13 @@
 
   $effect(() => {
     setNotificationsProcessing(notificationsEnabled)
+  })
+  // #76：面板开不起来、或被别的浮层顶掉时收起它。
+  //   · 门关着（启动屏、判定中）：官方 `OsuFocusedOverlayContainer` 在 `OverlayActivation.Disabled` 时把 `State` 强制回 Hidden，也不接受 Show（`:58-62,131-136`）；
+  //   · 官方「侧边浮层互相取消」：设置、通知、首次运行向导同时只开一个（`OsuGame.cs:1259-1270`，`singleDisplaySideOverlays`）；偏移向导是整屏模态，同理。
+  // 反方向（开面板收设置）在 `handleToolbarNotifications`。
+  $effect(() => {
+    if (!notificationsEnabled || settingsOpen || firstRunState.open || offsetWizardOpen) setPanelOpen(false)
   })
 
   // 34c：导入闸门的状态源（官方 `OsuGame.cs:448-453`：本地游玩状态不是 NotPlaying，三个导入器都暂停，break 也算）。离开游玩屏后 `Gameplay` 卸载、不再回报，
@@ -1558,8 +1570,9 @@
   /** 335：分包加载失败后的刷新提示是否打开着（模板里的 `ConfirmDialog`）。 */
   let staleBundleOpen = $state(false)
   /** 335：还有导入没有完成时，刷新提示里要说一句（刷新会中断导入）。跟着通知队列走，提示开着的时候导入开始或结束都会更新。 */
-  let importInProgress = $state(hasOngoingImportCard(getAll()))
-  $effect(() => subscribeNotifications((items) => (importInProgress = hasOngoingImportCard(items))))
+  // #76：进度卡转进面板之后就不在托盘里了，所以看「全部活着的通知」（`getLive`），不是只看托盘。
+  let importInProgress = $state(hasOngoingImportCard(getLive()))
+  $effect(() => subscribeLive(() => (importInProgress = hasOngoingImportCard(getLive()))))
 
   /**
    * `Gameplay` 装配失败：官方 `PlayerLoader.cs:726-729` `Exit()`，回选歌页并发通知。
@@ -1911,16 +1924,18 @@
     toggleSettings()
   }
 
-  // 工具栏的通知按钮（2c 裁定 1，照官方「通知打开 ⇒ 设置关闭」，`OsuGame.cs:1259-1260`）。抽屉关着：照旧切换托盘展开、收起。
-  // 抽屉开着：关抽屉，托盘处于展开（已展开就保持，收起着就展开）。焦点留在刚点的按钮上（`anchor`），不还给「设置」。
+  // 工具栏的通知按钮（2c 裁定 1，照官方「通知打开 ⇒ 设置关闭」，`OsuGame.cs:1259-1260`）。#76：它打开的是通知面板（官方 `NotificationOverlay`），不再是「收起 / 展开 toast 托盘」。
+  // 抽屉关着：切换面板。抽屉开着：关抽屉，面板打开（已开着就保持）。焦点留在刚点的按钮上（`anchor`），不还给「设置」。
+  // 门关着（启动屏、判定中）面板打不开（官方：`OsuFocusedOverlayContainer.cs:131-136`）。
   function handleToolbarNotifications(anchor: HTMLElement): void {
+    if (!notificationsEnabled) return
     if (!settingsOpen) {
-      toggleTrayVisible()
+      togglePanel()
       return
     }
     settingsOpener = null
     settingsOpen = false
-    if (!isTrayVisible()) toggleTrayVisible()
+    setPanelOpen(true)
     void tick().then(() => anchor.focus())
   }
 </script>
@@ -2080,7 +2095,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
