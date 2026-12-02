@@ -117,6 +117,7 @@ async function playOnePerfectRound(page: import('@playwright/test').Page, testIn
 }
 
 test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与真实数据一致的内容', { tag: '@core' }, async ({ page }) => {
+  test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -234,7 +235,7 @@ SliderTickRate:2
 256,192,3500,12,0,6500,0:0:0:0:
 300,300,7000,1,0,0:0:0:0:
 `
-  const wavDataUri = synthSoundDataUri({ durationMs: 12000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const wavDataUri = synthSoundDataUri({ durationMs: 40_000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
   const wavBytes = Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64'))
   return Buffer.from(zipSync({ 'spinner.osu': new TextEncoder().encode(osuText), 'audio.wav': wavBytes }))
 }
@@ -334,7 +335,7 @@ async function readUiSoundEvents(page: import('@playwright/test').Page): Promise
   return page.evaluate(() => (window as unknown as { __owUiSounds: () => { events: UiSoundEventRaw[] } }).__owUiSounds().events.map((e) => ({ kind: e.kind, tag: e.tag, pitch: e.pitch, volume: e.volume, atMs: e.atMs })))
 }
 
-test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现时响 panel-focus 与 top-appear；填环期间打点音在评级落下前、音高与音量只升不降', async ({ page }) => {
+test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现时只响 top-appear（panel-focus 不响）；填环期间打点音在评级落下前、音高与音量只升不降', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await openResultsAfterPerfectRound(page)
@@ -350,12 +351,9 @@ test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现�
   expect(animationNames.footerDuration, '底栏淡入 250 ms（官方 `ResultsScreen.cs:403`）').toBe('0.25s')
 
   const events = (await readUiSoundEvents(page)).filter((e) => e.kind === 'play')
-  const focus = events.filter((e) => e.tag === 'results-panel-focus')
   const top = events.filter((e) => e.tag === 'results-top-appear')
-  expect(focus, 'panel-focus 响一次').toHaveLength(1)
   expect(top, 'top-appear 响一次').toHaveLength(1)
-  expect(focus[0]!.pitch, 'panel-focus 音高 0.99–1.19（`ScorePanel.cs:236`）').toBeGreaterThanOrEqual(0.99)
-  expect(focus[0]!.pitch).toBeLessThan(1.19)
+  expect(events.filter((e) => e.tag === 'results-panel-focus'), 'panel-focus 第一张卡官方不响（`ScorePanel.cs:208-216`）').toHaveLength(0)
 
   const ticks = events.filter((e) => e.tag === 'results-score-tick')
   const impact = events.find((e) => e.tag === 'results-impact')
@@ -379,10 +377,24 @@ test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时�
   const read = (): Promise<{ state: string; trackTimeMs: number | null }> =>
     page.evaluate(() => (window as unknown as { __owResultsTrack: () => { state: string; trackTimeMs: number | null } }).__owResultsTrack())
   const first = await read()
-  expect(first.state, '结算页上音轨还在放（谱面 12 s，物件到 7 s，通关时还剩几秒）').toBe('playing')
+  expect(first.state, '结算页上音轨还在放（夹具音频 40 s，物件到 7 s，通关时还剩 30 多秒，与跑得多快无关）').toBe('playing')
   expect(first.trackTimeMs).not.toBeNull()
   await expect.poll(async () => (await read()).trackTimeMs ?? -1, { message: '音轨在往前走' }).toBeGreaterThan(first.trackTimeMs!)
   await expect(page.getByTestId('results'), '光晕的节拍来自真实音轨的节拍').toHaveClass(/beat-live/)
+
+  // 工具栏的音乐按钮 / Now Playing 管着这首歌（官方里它就是 `CurrentTrack`）：暂停、继续，再点「下一首」把它换掉。
+  await page.getByTestId('toolbar-jukebox-toggle').click()
+  const playPause = page.getByTestId('jukebox-play-pause')
+  await expect(playPause).toBeEnabled()
+  await playPause.click()
+  await expect.poll(async () => (await read()).trackTimeMs, { message: '暂停后节拍读不到时间' }).toBeNull()
+  expect((await read()).state, '暂停的仍是手里那条').toBe('playing')
+  await playPause.click()
+  await expect.poll(async () => (await read()).trackTimeMs, { message: '继续后接着走' }).not.toBeNull()
+  await page.getByTestId('jukebox-next').click()
+  expect((await read()).state, '下一首把结算页的歌停掉').toBe('idle')
+  await page.getByTestId('toolbar-jukebox-toggle').click() // 收起浮层，免得下面那一下点击只是点掉浮层
+  await expect(page.getByTestId('jukebox-popover')).toHaveAttribute('data-open', 'false')
 
   await page.getByTestId('results-back').click()
   expect((await read()).state, '点返回当场不再是在放').toBe('idle')

@@ -201,13 +201,9 @@ test('cuesDue：只取时刻已到、还没触发过的；一次跳过多个时�
   assert.deepEqual(cuesDue(cues, jump.fired, 1e9), { due: [], fired: cues.length })
 })
 
-test('入场两声（#17 PR-1）：panel-focus 音高 0.99 + 0.2 r（ScorePanel.cs:236，r 是 [0,1) 的随机数）、top-appear 音高 1（ExpandedPanelTopContent.cs:46）；随机源注入', () => {
-  const low = resultsEntryCues(() => 0)
-  assert.deepEqual(low.map((c) => c.sample), ['resultsPanelFocus', 'resultsTopAppear'])
-  assert.equal(low[0]!.pitch, 0.99)
-  assert.equal(low[1]!.pitch, 1)
-  const high = resultsEntryCues(() => 0.999)
-  assert.ok(Math.abs(high[0]!.pitch - (0.99 + 0.2 * 0.999)) < 1e-12)
-  assert.ok(high[0]!.pitch < 1.19)
-  assert.ok(low.every((c) => c.volume === 1))
+test('入场只有 top-appear 一声（#17 PR-1）：音高 1（ExpandedPanelTopContent.cs:46）；panel-focus 第一张卡官方不响（ScorePanel.cs:208-216，State setter 判 IsLoaded）', () => {
+  const cues = resultsEntryCues()
+  assert.deepEqual(cues.map((c) => c.sample), ['resultsTopAppear'])
+  assert.equal(cues[0]!.pitch, 1)
+  assert.equal(cues[0]!.volume, 1)
 })

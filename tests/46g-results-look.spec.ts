@@ -414,41 +414,56 @@ function panelEndMs(s: SceneRaw): number {
   return Math.max(TIMELINE_END, rollingEndMs(statCount))
 }
 
+/** 终值：测试自己写死的期望（全中的 {@link CIRCLE_COUNT} 个圆：总分 1 000 000、准确率 100%、连击 n/n、GREAT n、其余判定 0），不读页面自己的 `aria-label`。 */
+interface ExpectedFinal {
+  readonly total: number
+  readonly accuracy: number
+  /** 统计项序号 → 终值文本（不含滚动）：1 最大连击带满数，3 起是判定明细。 */
+  readonly counts: ReadonlyMap<number, { readonly count: number; readonly max?: number }>
+}
+
+const X_FINAL: ExpectedFinal = {
+  total: 1_000_000,
+  accuracy: 1,
+  counts: new Map([
+    [1, { count: CIRCLE_COUNT, max: CIRCLE_COUNT }],
+    [3, { count: CIRCLE_COUNT }],
+    [4, { count: 0 }],
+    [5, { count: 0 }],
+    [6, { count: 0 }],
+  ]),
+}
+
 /**
  * #17 PR-1：数字滚动的期望值（官方 `TotalScoreCounter` / `StatisticCounter` 3000 ms OutPow10、`AccuracyStatistic` 1500 ms OutQuad，
- * 起点 450 与 450 + 200 i；`results/resultsRolling.ts`）。`label` 是终值（容器的 aria-label），期望文本 = 同一个格式化套在 t 时刻的滚动值上。
- * `accuracy` 是这一局的准确率（测试自己知道，不从页面读）。
+ * 起点 450 与 450 + 200 i；`results/resultsRolling.ts`）。终值取自测试里写死的 `expected`；容器 `aria-label` 必须等于它，显示文本必须等于同一个格式化套在 t 时刻的滚动值上。
  */
-function expectNumbersAt(s: SceneRaw, accuracy: number, t: number, at: string): void {
+function expectNumbersAt(s: SceneRaw, expected: ExpectedFinal, t: number, at: string): void {
   const elapsed = t >= panelEndMs(s) ? Number.POSITIVE_INFINITY : t
-  const total = Number(s.numbers.score.label.replace(/\D/g, ''))
-  expect(Number.isFinite(total) && total > 0, `${at}：总分容器的 aria-label 应当是终值，读到 ${s.numbers.score.label}`).toBe(true)
-  expect(s.numbers.score.text, `${at}：总分此刻显示的文字`).toBe(rollingCountAt(elapsed, scoreRoll(total)).toLocaleString('en-US'))
-  expect(s.numbers.items.length, `${at}：滚动的统计项（准确率、最大连击、判定明细）`).toBeGreaterThanOrEqual(5)
-  for (const item of s.numbers.items) {
-    if (item.index === 0) {
-      expect(item.label, `${at}：准确率容器的 aria-label 是终值`).toBe(formatAccuracy(accuracy))
-      expect(item.text, `${at}：准确率此刻显示的文字`).toBe(formatAccuracy(rollingValueAt(elapsed, accuracyRoll(accuracy))))
-    } else {
-      const count = item.count
-      expect(count, `${at}：统计项 ${item.index} 带终值 data-count`).not.toBeNull()
-      if (count === null) continue
-      expect(item.label.startsWith(String(count)), `${at}：统计项 ${item.index} 的 aria-label 以终值开头，读到 ${item.label}`).toBe(true)
-      const maxSuffix = item.label.slice(String(count).length)
-      expect(item.text, `${at}：统计项 ${item.index} 此刻显示的文字`).toBe(`${rollingCountAt(elapsed, statCountRoll(item.index, count))}${maxSuffix}`)
-    }
+  expect(s.numbers.score.label, `${at}：总分容器的 aria-label 是终值`).toBe(expected.total.toLocaleString('en-US'))
+  expect(s.numbers.score.text, `${at}：总分此刻显示的文字`).toBe(rollingCountAt(elapsed, scoreRoll(expected.total)).toLocaleString('en-US'))
+  const accuracyItem = s.numbers.items.find((i) => i.index === 0)
+  expect(accuracyItem?.label, `${at}：准确率容器的 aria-label 是终值`).toBe(formatAccuracy(expected.accuracy))
+  expect(accuracyItem?.text, `${at}：准确率此刻显示的文字`).toBe(formatAccuracy(rollingValueAt(elapsed, accuracyRoll(expected.accuracy))))
+  for (const [index, final] of expected.counts) {
+    const item = s.numbers.items.find((i) => i.index === index)
+    expect(item, `${at}：统计项 ${index} 在页面上`).toBeDefined()
+    if (!item) continue
+    const maxText = final.max === undefined ? '' : `/${final.max}`
+    expect(item.label, `${at}：统计项 ${index} 的 aria-label 是终值`).toBe(`${final.count}${maxText}`)
+    expect(item.text, `${at}：统计项 ${index} 此刻显示的文字`).toBe(`${rollingCountAt(elapsed, statCountRoll(index, final.count))}${maxText}`)
   }
 }
 
 /** `t` 是挂载后的毫秒；`t ≥ TIMELINE_END` 时圈的期望值按终态算；根节点的时钟要等最后一项数字滚完（`panelEndMs`）才是 "Infinity"。 */
-function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, where: string, ctx: Ctx, checkNumbers = true): void {
+function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, where: string, ctx: Ctx, expected?: ExpectedFinal): void {
   const at = `${where}（t=${t}）`
   const terminal = t >= TIMELINE_END
   const exp = accuracyTimelineAt(input, terminal ? Number.POSITIVE_INFINITY : t)
   expect(s.circleElapsed, `${at}：准确率圈的 data-elapsed 应当是定格的那一刻`).toBe(terminal ? 'Infinity' : String(t))
   expect(s.panelElapsed, `${at}：结算页根节点的 data-elapsed 应当是定格的那一刻`).toBe(t >= panelEndMs(s) ? 'Infinity' : String(t))
   // catch 那一条的 `input` 是只为分级圈拼的占位（评级 D、准确率 0），不是这一局的真实读数，数字的期望值没有依据，不查。
-  if (checkNumbers) expectNumbersAt(s, input.accuracy, t, at)
+  if (expected) expectNumbersAt(s, expected, t, at)
   expect(s.rankText, `${at}：圈心的字母`).toBe(computeRankDisplay(input.rank, false, false).text)
 
   nearly(s.fill, exp.fill, 1e-9, `${at}：准确率圈的填充`)
@@ -531,14 +546,14 @@ test('全中一局（X）：从游玩进结算，几个时刻读圈的缩放、�
   for (const t of [0, 150, 900, 1700, 1950, 2300, 3000, 3900, TIMELINE_END - 1, TIMELINE_END, 5200, 6500]) {
     await freezeResultsAt(page, t)
     const scene = await readScene(page)
-    expectSceneAt(scene, X_INPUT, t, '全中', ctx)
+    expectSceneAt(scene, X_INPUT, t, '全中', ctx, X_FINAL)
     // 滚动真的在滚：中途的总分与准确率都不是终值（读的是同一张现场，不是计算值对计算值）。
     if (t === 900) {
-      expect(scene.numbers.score.text, '900 ms：总分还在滚').not.toBe(scene.numbers.score.label)
+      expect(scene.numbers.score.text, '900 ms：总分还在滚').not.toBe(X_FINAL.total.toLocaleString('en-US'))
       expect(scene.numbers.items.find((i) => i.index === 0)?.text, '900 ms：准确率还在滚').not.toBe(formatAccuracy(X_INPUT.accuracy))
     }
     if (t === 0) expect(scene.numbers.score.text, '0 ms：总分从 0 起').toBe('0')
-    if (t === 6500) expect(scene.numbers.score.text, '6500 ms：总分已是终值').toBe(scene.numbers.score.label)
+    if (t === 6500) expect(scene.numbers.score.text, '6500 ms：总分已是终值').toBe('1,000,000')
   }
   // 终态：圈填到修正后的目标值（accuracyFillTarget 的三处修正），徽章六个都出现（X 不隐藏任何一个）。
   const terminal = await readScene(page)
@@ -560,6 +575,6 @@ test('catch 一局：分级圈各段的分界按 catch 的截断（CATCH_ACCURAC
   expect(catchS?.start, 'catch 与基类的 S 段起点应当不同（否则这条测不出按模式取）').not.toBe(baseS?.start)
   const input: AccuracyTimelineInput = { rank: ScoreRank.D, accuracy: 0, silver: false, cutoffs: CATCH_ACCURACY_CUTOFFS }
   await freezeResultsAt(page, TIMELINE_END)
-  expectSceneAt(await readScene(page), input, TIMELINE_END, 'catch', ctx, false)
+  expectSceneAt(await readScene(page), input, TIMELINE_END, 'catch', ctx)
   expect(errors).toEqual([])
 })

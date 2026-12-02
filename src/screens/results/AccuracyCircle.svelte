@@ -106,10 +106,10 @@
           const voice = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: `results-${cue.kind}` })
           if (cue.kind === 'applause') applause = voice
         }
-        const tick = nextScoreTick(elapsed, lastTickMs, fillTarget)
-        if (tick !== null) {
-          lastTickMs = tick.atMs
-          uiSounds.play({ sample: 'resultsScoreTick', pitch: tick.pitch, volume: tick.volume, tag: 'results-score-tick' })
+        const scoreTick = nextScoreTick(elapsed, lastTickMs, fillTarget)
+        if (scoreTick !== null) {
+          lastTickMs = scoreTick.atMs
+          uiSounds.play({ sample: 'resultsScoreTick', pitch: scoreTick.pitch, volume: scoreTick.volume, tag: 'results-score-tick' })
         }
       }
       if (elapsed < TIMELINE_END) frame = requestAnimationFrame(tick)

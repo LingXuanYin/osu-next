@@ -39,6 +39,7 @@ export interface RollSpec {
 
 /** `elapsed` 毫秒时显示的值（实数）：起点之前 0，终点之后恰好是 `target`；`Infinity` 即终值。 */
 export function rollingValueAt(elapsed: number, spec: RollSpec): number {
+  if (Number.isNaN(elapsed)) return 0 // 时钟读数坏了：按没开始算，不把 NaN 显示到页面上
   if (elapsed >= spec.startMs + spec.durationMs) return spec.target
   if (elapsed <= spec.startMs) return 0
   return spec.target * applyEasing(spec.easing, (elapsed - spec.startMs) / spec.durationMs)

@@ -39,6 +39,15 @@ test('rollingValueAt：起点之前是 0，之后按缓动，终点与之后恰�
   assert.equal(rollingValueAt(Number.POSITIVE_INFINITY, spec), 1000)
 })
 
+test('rollingValueAt：字面值钉死（不拿同一个缓动函数对着自己）：OutPow10(0.25) = 1 - 0.75^11 ≈ 0.9578；负时间与 NaN 都是 0', () => {
+  const spec = { target: 1000, startMs: 450, durationMs: 3000, easing: Easing.OutPow10 }
+  assert.ok(Math.abs(rollingValueAt(450 + 750, spec) - 957.7649) < 1e-3, `读到 ${rollingValueAt(450 + 750, spec)}`)
+  assert.equal(rollingValueAt(-100, spec), 0)
+  assert.equal(rollingValueAt(Number.NEGATIVE_INFINITY, spec), 0)
+  assert.equal(rollingValueAt(Number.NaN, spec), 0)
+  assert.equal(rollingCountAt(Number.NaN, spec), 0)
+})
+
 test('rollingValueAt：OutPow10 前半段已经走完大半（分数 1.5 s 时 > 99%），OutQuad 在 1500 ms 的中点是 75%', () => {
   const score = { target: 1_000_000, startMs: 450, durationMs: ROLL_DURATION, easing: Easing.OutPow10 }
   assert.ok(rollingValueAt(450 + 1500, score) > 990_000)

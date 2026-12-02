@@ -253,7 +253,7 @@
     /** 25 号票：`replay` 为本局录制到的完整回放——真人游玩时是 `createReplayRecorder` 录到的，
      *  重看/autoplay 时是 `undefined`（没有"重看回放的回放"这个概念）。调用方不需要这个参数时
      *  可以忽略——函数类型允许比声明更少的形参个数，`App.svelte` 现有的单参 handler 不需要改。 */
-    onFinish: (state: ModeRulesetScoreState, replay?: Replay) => void
+    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void) => void
     /** 退出到选歌页——暂停菜单的「退出」按钮。调用方（`App.svelte`）暂未接线时留空兜底成 no-op，
      *  接线代码见本票 PR 描述。 */
     onQuit?: () => void
@@ -1200,8 +1200,9 @@
             const backdrop = scene.backdrop.getState(performance.now())
             publishResultsBackgroundHandoff({ brightness: 1 - backdrop.dim, blurPx: backdrop.blurSigma }, performance.now())
           }
-          handOffTrackToResults(scoreState.hasFailed)
-          onFinish(scoreState, finishedReplay)
+          // 音轨的交接由 `App.handleFinish` 在确认真的进结算页之后调（第三个参数），不在这里先交：它的第一行 guard 可能直接返回，时钟就成了孤儿。
+          const failed = scoreState.hasFailed
+          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed))
         }
         break
       // 露出菜单（暂停层、失败层）：清空选中，每次露出都从无选中开始。官方 `GameplayMenuOverlay.cs:152`

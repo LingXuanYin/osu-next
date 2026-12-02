@@ -13,8 +13,18 @@ function fakeClock(initialMs: number, durationMs: number): ResultsTrackClock & {
     log,
     now: initialMs,
     durationMs,
+    isPlaying: true,
+    currentRate: 1.5,
     getCurrentTimeMs() {
       return clock.now
+    },
+    pause() {
+      clock.isPlaying = false
+      log.push('pause')
+    },
+    resume(rate: number) {
+      clock.isPlaying = true
+      log.push(`resume:${rate}`)
     },
     setVolume(v: number) {
       log.push(`volume:${v}`)
@@ -127,4 +137,42 @@ test('再接手：上一条还在放就先停掉它（任一时刻只有一条�
   s.advance(RESULTS_TRACK_FADE_MS)
   assert.deepEqual(a.log, [`volume:${RESULTS_TRACK_FADE_FLOOR}`, 'dispose'])
   assert.deepEqual(b.log, [])
+})
+
+test('暂停与继续（用户在工具栏 / Now Playing / 热键上操作）：暂停后不出声、节拍读不到时间、订阅者收到变化；继续按原速率从暂停处接着放；放完的不动', () => {
+  const track = new ResultsTrack(fakeScheduler().schedule)
+  const clock = fakeClock(10_000, 180_000)
+  let changes = 0
+  track.subscribe(() => changes++)
+  track.adopt(clock, () => {})
+  assert.equal(changes, 1)
+  assert.equal(track.isPlaying(), true)
+  track.pause()
+  assert.equal(track.isPlaying(), false)
+  assert.equal(track.active(), true, '暂停的仍是手里的那条')
+  assert.equal(track.trackTimeMs(), null, '暂停时节拍退回静息')
+  assert.equal(track.timeMs(), 10_000)
+  assert.equal(changes, 2)
+  track.pause() // 已经暂停：空操作，不重复通知
+  assert.equal(changes, 2)
+  track.resume()
+  assert.deepEqual(clock.log, ['pause', 'resume:1.5'])
+  assert.equal(track.isPlaying(), true)
+  assert.equal(track.trackTimeMs(), 10_000)
+  assert.equal(changes, 3)
+  clock.now = 180_001
+  track.pause() // 放完之后 isPlaying 仍为真（时钟没停），但状态是 ended：继续是空操作
+  track.resume()
+  assert.equal(track.isPlaying(), false)
+})
+
+test('停：通知订阅者（点唱机据此收回「外部音轨」）；停完 active 为假', () => {
+  const s = fakeScheduler()
+  const track = new ResultsTrack(s.schedule)
+  const seen: boolean[] = []
+  track.subscribe(() => seen.push(track.active()))
+  track.adopt(fakeClock(1000, 180_000), () => {})
+  track.stop()
+  track.stop()
+  assert.deepEqual(seen, [true, false])
 })

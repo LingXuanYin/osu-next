@@ -19,7 +19,8 @@
   // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
   // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
   // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
-  // 时钟只有 `$clock` 这一个（下面 `$effect.pre` 的 rAF），数字、圈、直方图都读它或同源的 `resultsNow()`，没有新增逐帧循环。
+  // 本页的逐帧循环有两个，都是原有的、本票没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、直方图读它），和 `AccuracyCircle` 里画圈与触发声音的那一个；
+  // 两者起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
   // 回放与重试入口由 `App.svelte` 原样传进来（它是路由方，见其头注释）。缺省时对应区块不渲染。
@@ -624,10 +625,8 @@ import AccuracyCircle from './results/AccuracyCircle.svelte'
     // E18：结算页入场播一声（官方 `ResultsScreen.OnEntering` 里 `popInSample.Play()`，`ResultsScreen.cs:407`）。不看 `playTimeline`：
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
-    // #17 PR-1：成绩卡出现的两声（panel-focus 音高随机，top-appear；出处与偏离见 `resultsEntryCues`）。同样不看 `playTimeline`：官方 `playAppearanceSound = firstLoad`，与有没有 flair 无关。
-    for (const cue of resultsEntryCues(Math.random)) {
-      uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: cue.sample === 'resultsPanelFocus' ? 'results-panel-focus' : 'results-top-appear' })
-    }
+    // #17 PR-1：成绩卡出现的一声 top-appear（panel-focus 官方第一张卡不响，见 `resultsEntryCues`）。同样不看 `playTimeline`：官方 `playAppearanceSound = firstLoad`，与有没有 flair 无关。
+    for (const cue of resultsEntryCues()) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-top-appear' })
     holdDriver = createHoldDriver({
       overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
       actions: ['quickRetry'],

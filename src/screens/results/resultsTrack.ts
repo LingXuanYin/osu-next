@@ -18,6 +18,12 @@ export interface ResultsTrackClock {
   getCurrentTimeMs(): number
   /** 音轨总长（毫秒）。 */
   readonly durationMs: number
+  /** 是不是在放（暂停后为假）。 */
+  readonly isPlaying: boolean
+  /** 此刻的基准速率（mod 速率 × 观看倍速；交接时观看倍速已回到 1），继续播放时原样传回。 */
+  readonly currentRate: number
+  pause(): void
+  resume(rate: number): void
   setVolume(volume: number): void
   dispose(): void
 }
@@ -35,6 +41,7 @@ export class ResultsTrack {
   readonly #schedule: Schedule
   #clock: ResultsTrackClock | null = null
   #release: (() => void) | null = null
+  readonly #listeners = new Set<() => void>()
 
   constructor(schedule: Schedule = (fn, ms) => {
     const handle = setTimeout(fn, ms)
@@ -52,7 +59,56 @@ export class ResultsTrack {
     this.stop()
     this.#clock = clock
     this.#release = release
+    this.#notify()
     return true
+  }
+
+  /** 订阅「有没有音轨、在不在放」的变化（接手、暂停、继续、停）。点唱机据此显示状态（`App.svelte` 接线，`resultsTrackWiring.ts`）。 */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => {
+      this.#listeners.delete(listener)
+    }
+  }
+
+  #notify(): void {
+    for (const listener of [...this.#listeners]) listener()
+  }
+
+  /** 手里有没有音轨（含暂停的、放完的；停了才没有）。 */
+  active(): boolean {
+    return this.#clock !== null
+  }
+
+  /** 此刻在出声：有音轨、没暂停、没放完。 */
+  isPlaying(): boolean {
+    const clock = this.#clock
+    return clock !== null && clock.isPlaying && clock.getCurrentTimeMs() < clock.durationMs
+  }
+
+  /** 官方 `MusicController.Stop(requestedByUser)`：用户暂停（工具栏音乐按钮、Now Playing、音乐热键）。放完了的不动。 */
+  pause(): void {
+    const clock = this.#clock
+    if (clock === null || !clock.isPlaying) return
+    clock.pause()
+    this.#notify()
+  }
+
+  /** 官方 `Play(requestedByUser: true)`：从暂停处接着放；已经在放或已放完的不动。 */
+  resume(): void {
+    const clock = this.#clock
+    if (clock === null || clock.isPlaying || clock.getCurrentTimeMs() >= clock.durationMs) return
+    clock.resume(clock.currentRate)
+    this.#notify()
+  }
+
+  /** 当前位置（毫秒），没有音轨时为 0（点唱机进度条用）。 */
+  timeMs(): number {
+    return this.#clock?.getCurrentTimeMs() ?? 0
+  }
+
+  lengthMs(): number {
+    return this.#clock?.durationMs ?? 0
   }
 
   state(): ResultsTrackState {
@@ -64,7 +120,7 @@ export class ResultsTrack {
   /** 此刻播到谱面的第几毫秒；没有音轨或已放完时为 `null`（节拍读不到时间，退回静息）。 */
   trackTimeMs(): number | null {
     const clock = this.#clock
-    if (clock === null) return null
+    if (clock === null || !clock.isPlaying) return null // 暂停时节拍退回静息（官方 `BeatSyncedContainer.cs:95`：时钟不走就不跟拍）
     const t = clock.getCurrentTimeMs()
     return t < clock.durationMs ? t : null
   }
@@ -81,6 +137,7 @@ export class ResultsTrack {
       clock.dispose()
       release?.()
     }, RESULTS_TRACK_FADE_MS)
+    this.#notify()
   }
 }
 

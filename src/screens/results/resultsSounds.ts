@@ -170,16 +170,10 @@ export interface ResultsEntryCue {
 }
 
 /**
- * 结算页成绩卡出现时的两声：
- *   - panel-focus（`ScorePanel.cs:218-236` 的 `playAppearSample`）：音高 `0.99 + RNG.NextDouble(0.2)`；
- *   - top-appear（`ExpandedPanelTopContent.cs:46` 在 `LoadComplete` 里播，首个展开的面板 `playAppearanceSound = firstLoad`）。
- * 偏离（需要标出）：官方 panel-focus 只在面板已加载后「收起 → 展开」时响（`ScorePanel.State` 的 setter 判 `IsLoaded`）；结算页的首个面板在
- * `ScorePanelList.selectedScoreChanged` 里被设成展开时多半还没加载完，官方这一声很可能不响（没在官方客户端上核对）。本仓只有这一张卡、没有「收起」的状态，
- * 这一声没有别的出场位置，所以与 top-appear 同在卡出现的那一刻播。随机源由调用方注入（单测与种子化的端到端用例固定它）。
+ * 结算页成绩卡出现时的声音：只有 top-appear（`ExpandedPanelTopContent.cs:46` 在 `LoadComplete` 里播，首个展开的面板 `playAppearanceSound = firstLoad`）。
+ * panel-focus（`ScorePanel.cs:218-236` 的 `playAppearSample`，音高 `0.99 + RNG.NextDouble(0.2)`）不播：它只在面板已加载后「收起 → 展开」时响
+ * （`ScorePanel.cs:208-216`，`State` 的 setter 判 `IsLoaded`），第一张卡是加载完成前被设成展开的，不出声；本仓只有这一张卡、没有「收起」，所以这一声没有出场位置。
  */
-export function resultsEntryCues(random: () => number): ResultsEntryCue[] {
-  return [
-    { sample: 'resultsPanelFocus', pitch: 0.99 + 0.2 * random(), volume: 1 },
-    { sample: 'resultsTopAppear', pitch: 1, volume: 1 },
-  ]
+export function resultsEntryCues(): ResultsEntryCue[] {
+  return [{ sample: 'resultsTopAppear', pitch: 1, volume: 1 }]
 }
