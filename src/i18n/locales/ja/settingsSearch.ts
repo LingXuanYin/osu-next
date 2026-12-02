@@ -145,6 +145,8 @@ export default {
   'settings.search.terms.volume_inactive': '音量|非アクティブ|バックグラウンド',
   'settings.search.item.volume_effect': '効果音の音量',
   'settings.search.terms.volume_effect': '音量|効果音|エフェクト',
+  'settings.search.item.volume_hitsound': 'ヒットサウンドの音量',
+  'settings.search.terms.volume_hitsound': '音量|ヒットサウンド',
   'settings.search.item.volume_music': '音楽の音量',
   'settings.search.terms.volume_music': '音量|音楽|ミュージック',
   'settings.search.item.audio_offset': 'オーディオオフセット',

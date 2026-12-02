@@ -59,6 +59,8 @@ export const ShellStrings = {
   volumeTitle: msg('shell.volume.title', 'Volume'),
   volumeEffect: msg('shell.volume.effect', 'Effect'),
   volumeMaster: msg('shell.volume.master', 'Master'),
+  /** 官方 latest `AudioSettingsStrings.HitsoundVolume`（"Hitsound"），音量浮层第 4 条与设置页同名。 */
+  volumeHitsound: msg('shell.volume.hitsound', 'Hitsound'),
   volumeMusic: msg('shell.volume.music', 'Music'),
   volumeMute: msg('shell.volume.mute', 'Toggle mute'),
 

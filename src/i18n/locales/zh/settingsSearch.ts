@@ -145,6 +145,8 @@ export default {
   'settings.search.terms.volume_inactive': '音量|失焦|后台',
   'settings.search.item.volume_effect': '音效音量',
   'settings.search.terms.volume_effect': '音量|音效',
+  'settings.search.item.volume_hitsound': '打击音音量',
+  'settings.search.terms.volume_hitsound': '音量|打击音',
   'settings.search.item.volume_music': '音乐音量',
   'settings.search.terms.volume_music': '音量|音乐',
   'settings.search.item.audio_offset': '音频偏移',

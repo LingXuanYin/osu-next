@@ -39,6 +39,7 @@ const DISPLAY_NAMES: Partial<Record<SettingKey, Message>> = {
   volumeMaster: S.osdMasterVolume,
   volumeMusic: S.osdMusicVolume,
   volumeEffect: S.osdEffectVolume,
+  volumeHitsound: S.osdHitsoundVolume,
   volumeInactive: S.osdInactiveVolume,
   fpsMeterEnabled: S.osdFps,
   mouseButtonsEnabledInGameplay: S.osdMouseButtons,

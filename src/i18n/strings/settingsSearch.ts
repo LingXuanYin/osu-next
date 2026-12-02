@@ -161,6 +161,8 @@ export const SettingsSearchStrings = {
   volumeInactiveTerms: msg('settings.search.terms.volume_inactive', 'volume|inactive|background'),
   volumeEffect: msg('settings.search.item.volume_effect', 'Effect'),
   volumeEffectTerms: msg('settings.search.terms.volume_effect', 'volume|effect|sound'),
+  volumeHitsound: msg('settings.search.item.volume_hitsound', 'Hitsound'),
+  volumeHitsoundTerms: msg('settings.search.terms.volume_hitsound', 'volume|hitsound|sound'),
   volumeMusic: msg('settings.search.item.volume_music', 'Music'),
   volumeMusicTerms: msg('settings.search.terms.volume_music', 'volume|music'),
   audioOffset: msg('settings.search.item.audio_offset', 'Audio offset'),

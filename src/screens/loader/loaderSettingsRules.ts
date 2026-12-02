@@ -83,7 +83,7 @@ export function groupTargets(input: GroupInput): GroupTargets {
 
 // ---- 三个组与条目 --------------------------------------------------------------------------------------------
 // 顺序与控件照官方：`PlayerLoader.cs:271-276`（视觉、音频、输入）；`VisualSettings.cs:23-43`（压暗、模糊、故事板与视频、谱面皮肤、谱面颜色、连击色归一化，前两个与最后一个是百分比滑条）；
-// `AudioSettings.cs:21-32`（谱面打击音；谱面偏移 `BeatmapOffsetControl` 不做，Q9）；`InputSettings.cs:14-31`（桌面：游玩中禁用鼠标按键；触屏条目不做，故事 347）。
+// `AudioSettings.cs:21-32`（谱面打击音；谱面偏移 `BeatmapOffsetControl` 不做，Q9；latest-20261126 在 `:36-42` 于开关之后加一条「打击音音量」滑条，绑 `HitsoundVolume`）；`InputSettings.cs:14-31`（桌面：游玩中禁用鼠标按键；触屏条目不做，故事 347）。
 // 条目读写的是设置页同一份存储：设置键走 `store.ts`，三个皮肤开关走 `currentSkin.ts` 的 `getSkinSwitches` / `setSkinSwitches`（设置页同款，不另起键）。
 // 范围与步进：`OsuConfigManager.cs:142-143`（压暗、模糊 0–1，0.01）、`:218`（连击色归一化 0–1，0.01）。标签与设置页同一份文案（`settingsItemLabel`）。
 // 标题与标签都是 getter：模板读它时才取词，语言切换后随之更新（模块加载时只定了结构）。
@@ -134,7 +134,12 @@ export const LOADER_SETTINGS_GROUPS: readonly LoaderSettingsGroupSpec[] = [
     get title() {
       return t(LoaderStrings.audioSettings)
     },
-    items: [skinToggle('beatmap-hitsounds', 'beatmapHitsounds')],
+    items: [
+      skinToggle('beatmap-hitsounds', 'beatmapHitsounds'),
+      // 官方 latest `PlayerSettings/AudioSettings.cs:36-42`：谱面打击音开关之后一条「打击音音量」，绑 `OsuSetting.HitsoundVolume`（与设置页、音量浮层同一个值）。
+      // 标签用过渡屏自己的字串（官方这里是 `SkinSettingsStrings.HitsoundVolume` "Hitsound volume"，设置页是 `AudioSettingsStrings.HitsoundVolume` "Hitsound"）。
+      { kind: 'slider', id: 'hitsound-volume', get label() { return t(LoaderStrings.hitsoundVolume) }, def: SETTINGS_SCHEMA.volumeHitsound, min: 0, max: 1, step: 0.01 },
+    ],
   },
   {
     id: 'input',

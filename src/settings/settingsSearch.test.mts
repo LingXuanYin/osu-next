@@ -118,8 +118,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    66,
-    '50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2',
+    67,
+    'A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2',
   )
 })
 
@@ -199,13 +199,14 @@ test('只属于某个非首分区条目的关键词：只剩那一项，它的�
   assert.equal(r.anyVisible, true)
 })
 
-test('大小写不敏感（SearchContainer.cs:183）：大写与小写的结果逐项相同；hitsound 命中两个条目（字面量）', () => {
+test('大小写不敏感（SearchContainer.cs:183）：大写与小写的结果逐项相同；hitsound 命中三个条目（字面量）', () => {
   const lowerR = searchSettings('hitsound')
   const upperR = searchSettings('HITSOUND')
   assert.deepEqual(upperR, lowerR)
   // 新条目「声像强度」的关键词里有 hitsound（来自官方 Caption「Hitsound stereo separation」）。
-  assert.deepEqual(itemIds(lowerR.itemVisible), ['hitsound-positional-level', 'beatmap-hitsounds'])
-  assert.deepEqual(sectionIds(lowerR.sectionVisible), ['gameplay'])
+  // 音频 > 音量的「打击音音量」（latest 新增，`VolumeSettings.cs:54-60`）的标签与关键词也含 hitsound。
+  assert.deepEqual(itemIds(lowerR.itemVisible), ['hitsound-positional-level', 'beatmap-hitsounds', 'volume-hitsound'])
+  assert.deepEqual(sectionIds(lowerR.sectionVisible), ['gameplay', 'audio'])
 })
 
 test('多词：分区或小节标题可以吃掉一个词，另一个词由条目命中（字面量）', () => {
@@ -261,6 +262,7 @@ test('标题同时命中的两层：「音频」既是分区名（音频）也�
     'volume-inactive',
     'volume-effect',
     'volume-music',
+    'volume-hitsound',
     'audio-offset',
     'audio-offset-apply',
     'audio-offset-wizard',

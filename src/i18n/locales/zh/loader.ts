@@ -8,6 +8,7 @@ export default {
   'loader.settings.audio': '音频设置',
   'loader.settings.input': '输入设置',
   'loader.settings.mouse_buttons_disabled': '游玩中禁用鼠标按键',
+  'loader.settings.hitsound_volume': '打击音音量',
   'loader.settings.group_collapse': '折叠{title}',
   'loader.settings.group_expand': '展开{title}',
 

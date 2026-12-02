@@ -14,7 +14,7 @@
 //     （`MuteOutputPort`，生产是音频桥的 `setOutputMuted`），不写 `volumeMaster`。
 //   · 浏览器滚轮 → 官方 `ScrollDelta.Y` / `IsPrecise`：见 `wheelScrollDelta`。
 //
-// 读写音量只经 `VolumeBusPort`（生产上是 `settingsVolumeBus()`，即本仓现有的三个设置项），不另存一份音量。
+// 读写音量只经 `VolumeBusPort`（生产上是 `settingsVolumeBus()`，即本仓的四个音量设置项），不另存一份音量。
 
 import { getSetting, setSetting, subscribeSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -49,10 +49,10 @@ const DOUBLE_EPSILON = 1e-7
 // 条与取整
 // ---------------------------------------------------------------------------------------------
 
-export type VolumeMeterId = 'effect' | 'master' | 'music'
+export type VolumeMeterId = 'master' | 'music' | 'effect' | 'hitsound'
 
-/** 官方浮层里条的顺序（垂直，循环切换）。VolumeOverlay.cs:70-83。 */
-export const VOLUME_METER_ORDER: readonly VolumeMeterId[] = ['effect', 'master', 'music']
+/** 官方浮层里条的顺序（垂直，循环切换）。latest-20261126 `VolumeOverlay.cs:77-80`：Master / Music / Effect / Hitsound（pinned `:70-83` 是 Effect / Master / Music）。 */
+export const VOLUME_METER_ORDER: readonly VolumeMeterId[] = ['master', 'music', 'effect', 'hitsound']
 
 /** 十进制 ToEven 取整（C# `Math.Round` 的默认语义）：恰好在中点时取偶数。 */
 export function roundHalfEven(x: number): number {
@@ -236,19 +236,20 @@ export function wheelScrollDelta(deltaY: number, deltaMode: number): { scrollDel
 // 音量总线端口与生产适配器
 // ---------------------------------------------------------------------------------------------
 
-/** 读写三条音量的端口。生产用 `settingsVolumeBus()`；单测注入假实现。 */
+/** 读写四条音量的端口。生产用 `settingsVolumeBus()`；单测注入假实现。 */
 export interface VolumeBusPort {
   read(meter: VolumeMeterId): number
   write(meter: VolumeMeterId, value: number): void
 }
 
 const BUS_DEFINITION = {
-  effect: SETTINGS_SCHEMA.volumeEffect,
   master: SETTINGS_SCHEMA.volumeMaster,
   music: SETTINGS_SCHEMA.volumeMusic,
+  effect: SETTINGS_SCHEMA.volumeEffect,
+  hitsound: SETTINGS_SCHEMA.volumeHitsound,
 } as const
 
-/** 生产端口：直接读写本仓的 `volumeEffect` / `volumeMaster` / `volumeMusic` 设置项（不另存一份）。 */
+/** 生产端口：直接读写本仓的 `volumeMaster` / `volumeMusic` / `volumeEffect` / `volumeHitsound` 设置项（不另存一份）。 */
 export function settingsVolumeBus(): VolumeBusPort {
   return {
     read(meter) {
@@ -330,16 +331,18 @@ export function createVolumeController(port: VolumeBusPort, muteOutput: MuteOutp
   let muted = false
   /** 上一次看到（或写入）的端口原始值，用来挡掉 setSetting 对同值也会通知的情况。 */
   const lastSeen: Record<VolumeMeterId, number> = {
-    effect: port.read('effect'),
     master: port.read('master'),
     music: port.read('music'),
+    effect: port.read('effect'),
+    hitsound: port.read('hitsound'),
   }
   let acc: Record<VolumeMeterId, AccelerationState> = {
-    effect: INITIAL_ACCELERATION,
     master: INITIAL_ACCELERATION,
     music: INITIAL_ACCELERATION,
+    effect: INITIAL_ACCELERATION,
+    hitsound: INITIAL_ACCELERATION,
   }
-  const dragAccumulation: Record<VolumeMeterId, number> = { effect: 0, master: 0, music: 0 }
+  const dragAccumulation: Record<VolumeMeterId, number> = { master: 0, music: 0, effect: 0, hitsound: 0 }
   const listeners = new Set<() => void>()
 
   function notify(): void {
@@ -512,7 +515,7 @@ export function createVolumeController(port: VolumeBusPort, muteOutput: MuteOutp
 }
 
 /**
- * 把三条音量设置的变化转给控制器（官方 `VolumeOverlay.cs:86-92`：任一条的 `ValueChanged` 都 `Show()`，所以设置页的滑块也会让浮层出现）。
+ * 把四条音量设置的变化转给控制器（官方 `VolumeOverlay.cs:86-92`：任一条的 `ValueChanged` 都 `Show()`，所以设置页的滑块也会让浮层出现）。
  * 控制器自己写设置时的回声由它的 `lastSeen` 挡掉。返回取消订阅。只应由壳层（`App.svelte`）调用一次。
  */
 export function observeVolumeSettings(controller: VolumeController, now: () => number = () => performance.now()): () => void {

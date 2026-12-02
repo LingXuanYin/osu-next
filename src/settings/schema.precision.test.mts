@@ -2,6 +2,7 @@
 // 期望值是官方 `SetDefault` 的第五个参数（pinned-b11b274d / pinned-framework-2026.629.0）：
 //   音量三项  FrameworkConfigManager.cs:36-38      0.01
 //   VolumeInactive                OsuConfigManager.cs:103    0.01
+//   HitsoundVolume                OsuConfigManager.cs:106（latest-20261126）  默认 0.6、0..1、0.01
 //   AudioOffset                   OsuConfigManager.cs:109    1
 //   MenuCursorSize / GameplayCursorSize   :114 / :115       0.01
 //   PositionalHitsoundsLevel      :141                      0.01
@@ -20,6 +21,7 @@ const OFFICIAL_PRECISION: Partial<Record<SettingKey, number>> = {
   volumeMaster: 0.01,
   volumeMusic: 0.01,
   volumeEffect: 0.01,
+  volumeHitsound: 0.01,
   volumeInactive: 0.01,
   audioOffsetMs: 1,
   menuCursorSize: 0.01,
@@ -44,6 +46,10 @@ test('每个数值设置都声明了官方的精度', () => {
 test('数值设置都在上面的表里：新增数值设置时必须同时给出官方精度', () => {
   const numeric = (Object.keys(SETTINGS_SCHEMA) as SettingKey[]).filter((k) => typeof SETTINGS_SCHEMA[k].default === 'number')
   assert.deepEqual([...numeric].sort(), (Object.keys(OFFICIAL_PRECISION) as SettingKey[]).sort())
+})
+
+test('打击音音量：默认 0.6（官方 OsuConfigManager.cs:106，latest-20261126）', () => {
+  assert.equal(SETTINGS_SCHEMA.volumeHitsound.default, 0.6)
 })
 
 test('非数值设置不带精度', () => {

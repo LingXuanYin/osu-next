@@ -62,6 +62,9 @@ export const SETTINGS_SCHEMA = {
   volumeMaster: def('volumeMaster', 0.6, 'singleton', false, 'audio-bus', 0.01),
   volumeMusic: def('volumeMusic', 0.6, 'singleton', false, 'audio-bus', 0.01),
   volumeEffect: def('volumeEffect', 0.6, 'singleton', false, 'audio-bus', 0.01),
+  /** 打击音音量（官方 latest-20261126 `OsuSetting.HitsoundVolume`：`OsuConfigManager.cs:106` `SetDefault(OsuSetting.HitsoundVolume, 0.6, 0, 1, 0.01)`）。
+   *  消费者：`AudioManager.hitsoundGain`（`audioSettingsBridge.ts`）。旧存档没有这一项，起步就是官方默认 0.6，不做迁移。 */
+  volumeHitsound: def('volumeHitsound', 0.6, 'singleton', false, 'audio-bus', 0.01),
   /** 失焦淡出的目标系数，官方 `OsuSetting.VolumeInactive` 默认 0.25（`OsuConfigManager.cs`）。 */
   volumeInactive: def('volumeInactive', 0.25, 'singleton', false, 'audio-bus', 0.01),
   /** 游玩画面中滚轮不调音量的开关（draft §2.5 `GameplayScrollWheelHandling`；官方 `OsuSetting.MouseDisableWheel`）；关闭后

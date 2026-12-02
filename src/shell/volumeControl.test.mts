@@ -7,6 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   INITIAL_ACCELERATION,
+  VOLUME_METER_ORDER,
   adjustVolume,
   createVolumeController,
   decideWheelVolume,
@@ -46,7 +47,7 @@ function fakeBus(initial: Record<VolumeMeterId, number>) {
   return { values, writes, port }
 }
 
-const START = { effect: 0.6, master: 0.6, music: 0.6 } as const
+const START = { effect: 0.6, master: 0.6, music: 0.6, hitsound: 0.6 } as const
 
 // ---------------------------------------------------------------------------------------------
 // 取整与显示
@@ -220,7 +221,11 @@ test('鼠标移动无条件重排（官方 :169-173）', () => {
   assert.equal(c.overlay().visible, false)
 })
 
-test('条切换：浮层不可见时不做事（返回 false）；可见时循环 effect → master → music', () => {
+test('条的顺序：Master / Music / Effect / Hitsound（官方 latest `VolumeOverlay.cs:77-80`）', () => {
+  assert.deepEqual([...VOLUME_METER_ORDER], ['master', 'music', 'effect', 'hitsound'])
+})
+
+test('条切换：浮层不可见时不做事（返回 false）；可见时循环 master → music → effect → hitsound', () => {
   const c = createVolumeController(fakeBus(START).port)
   assert.equal(c.handleAction('nextVolumeMeter', false, 0), false, '隐藏时切换不处理')
   assert.equal(c.overlay().selected, 'master')
@@ -229,9 +234,34 @@ test('条切换：浮层不可见时不做事（返回 false）；可见时循�
   assert.equal(c.handleAction('nextVolumeMeter', false, 10), true)
   assert.equal(c.overlay().selected, 'music')
   assert.equal(c.handleAction('nextVolumeMeter', false, 20), true)
-  assert.equal(c.overlay().selected, 'effect', '循环回到第一条')
-  assert.equal(c.handleAction('previousVolumeMeter', false, 30), true)
-  assert.equal(c.overlay().selected, 'music')
+  assert.equal(c.overlay().selected, 'effect')
+  assert.equal(c.handleAction('nextVolumeMeter', false, 30), true)
+  assert.equal(c.overlay().selected, 'hitsound')
+  assert.equal(c.handleAction('nextVolumeMeter', false, 40), true)
+  assert.equal(c.overlay().selected, 'master', '循环回到第一条')
+  assert.equal(c.handleAction('previousVolumeMeter', false, 50), true)
+  assert.equal(c.overlay().selected, 'hitsound', '向前从第一条绕到最后一条')
+})
+
+test('切到 hitsound 后音量键只改 hitsound 总线', () => {
+  const bus = fakeBus(START)
+  const c = createVolumeController(bus.port)
+  c.handleAction('increaseVolume', false, 0)
+  c.handleAction('previousVolumeMeter', false, 10)
+  c.handleAction('decreaseVolume', false, 20)
+  assert.equal(bus.values.hitsound, 0.59)
+  assert.equal(bus.values.master, 0.6)
+  assert.equal(bus.values.effect, 0.6)
+})
+
+test('settingsVolumeBus：hitsound 读写 volumeHitsound 设置项（默认 0.6）', () => {
+  resetSettingsStoreForTest()
+  const port = settingsVolumeBus()
+  assert.equal(port.read('hitsound'), 0.6)
+  port.write('hitsound', 0.31)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeHitsound), 0.31)
+  assert.equal(getSetting(SETTINGS_SCHEMA.volumeEffect), 0.6, '不串到 effect')
+  resetSettingsStoreForTest()
 })
 
 test('切到 music 后音量键只改 music 总线', () => {
@@ -255,7 +285,7 @@ test('隐藏后再次出现时选中的条回到 Master（官方 FocusMasterVolu
 })
 
 test('音量在上界停住；值没变时不重排收起（官方只在 ValueChanged 时 Show）', () => {
-  const bus = fakeBus({ effect: 0.6, master: 1, music: 0.6 })
+  const bus = fakeBus({ effect: 0.6, master: 1, music: 0.6, hitsound: 0.6 })
   const c = createVolumeController(bus.port)
   c.handleAction('increaseVolume', false, 0) // 出浮层，收起计划在 1000 ms
   assert.equal(c.overlay().hideAtMs, OFFICIAL.hideDelayMs)
@@ -511,10 +541,18 @@ test('observeVolumeSettings：设置页改任一条音量（滑块、其它代�
   c.tick(5000)
   assert.equal(c.overlay().visible, false)
   setSetting(SETTINGS_SCHEMA.volumeEffect, 0.9)
-  assert.equal(c.overlay().visible, true, '三条都观察')
+  assert.equal(c.overlay().visible, true, '每条都观察')
+
+  clock = 9000
+  c.tick(9000)
+  assert.equal(c.overlay().visible, false)
+  setSetting(SETTINGS_SCHEMA.volumeHitsound, 0.2)
+  assert.equal(c.overlay().visible, true, '打击音那条也观察（官方 `VolumeOverlay.cs:86-92` 对每个 meter 订阅）')
+  clock = 13000
+  c.tick(13000)
 
   stop()
-  c.tick(9000)
+  c.tick(20000)
   setSetting(SETTINGS_SCHEMA.volumeMaster, 0.1)
   assert.equal(c.overlay().visible, false, '取消之后不再响应')
   resetSettingsStoreForTest()

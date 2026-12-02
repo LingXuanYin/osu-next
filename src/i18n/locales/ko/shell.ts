@@ -39,6 +39,7 @@ export default {
 
   'shell.volume.title': '볼륨',
   'shell.volume.effect': '효과음',
+  'shell.volume.hitsound': '히트음',
   'shell.volume.master': '마스터',
   'shell.volume.music': '음악',
   'shell.volume.mute': '음소거 전환',

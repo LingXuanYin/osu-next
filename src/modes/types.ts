@@ -40,6 +40,9 @@ export interface HitSamplePlayback {
   readonly skinOnly?: boolean
   /** 39b 号票：见 `beatmap/types.ts` 的 `HitSample.isLayered` 字段注释——`SamplePlayer` 消费。 */
   readonly isLayered?: boolean
+  /** 官方 `ISampleInfo.IsHitsound`（`HitSampleInfo` 恒为 true，`HitSampleInfo.cs:33`；纯 `SampleInfo` 为 false，`SampleInfo.cs:17`）。省略按 true。
+   *  false 的样本取自带 Effect 音量的样本库，所以在 mixer 里时是 effect × hitsound × master（`SamplePlayer` 经 `mixerEffectGain`）。 */
+  readonly isHitsound?: boolean
 }
 
 /**

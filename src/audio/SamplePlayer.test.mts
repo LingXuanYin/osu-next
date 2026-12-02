@@ -1443,7 +1443,11 @@ test('一次性打击音的音频图拓扑：panner 接到 MU dim 总线节点�
   const dimBusNode = gains[1]!
   assert.ok(panners[0]!.connectedTo.includes(dimBusNode), 'panner 必须真正连到 dim 总线节点本身，不能绕开它直连 effectGain')
   assert.ok(!panners[0]!.connectedTo.includes(audio.effectGain), 'panner 不应该直连 effectGain')
-  assert.ok(dimBusNode.connectedTo.includes(audio.effectGain), 'dim 总线节点自己必须连到 effectGain，否则打击音整体静音')
+  // 打击音独立音量（官方 `DrawableRuleset.cs:201-202`，latest-20261126）：dim 总线之后是打击音总线，再直接到 masterGain（与 effect 并列，打击音不乘 effect）。
+  assert.ok(dimBusNode.connectedTo.includes(audio.hitsoundGain), 'dim 总线节点必须接到打击音总线 hitsoundGain，否则打击音音量设置管不到它')
+  assert.ok(!dimBusNode.connectedTo.includes(audio.effectGain), 'dim 总线节点不应该绕开打击音总线直连 effectGain')
+  assert.ok((audio.hitsoundGain as unknown as FakeGainNode).connectedTo.includes(audio.masterGain), '打击音总线自己必须连到 masterGain')
+  assert.ok(!(audio.hitsoundGain as unknown as FakeGainNode).connectedTo.includes(audio.effectGain), '打击音总线不得接进 effectGain（打击音不乘 effect 音量）')
 })
 
 test('getMetronomeBusConnectCount：节拍器点击真正接上节拍器总线，与 getMetronomeClickCount 保持同步', async () => {
@@ -1461,7 +1465,7 @@ test('getMetronomeBusConnectCount：节拍器点击真正接上节拍器总线�
 // 24bc 修复轮 2（核实方 m2 推翻）：节拍器一侧的拓扑证据——真实拔线变异改的是
 // `SamplePlayer.ts:303` 的 `node.connect(this.#getMetronomeGain())` → `node.connect(this.#audio.effectGain)`，
 // 计数器测试对此不敏感（同一行自增），这里直接断言 per-click gain 节点连到的是节拍器总线节点。
-test('节拍器点击的音频图拓扑：per-click gain 接到节拍器总线节点，节拍器总线节点接到 effectGain', async () => {
+test('节拍器点击的音频图拓扑：per-click gain 接到节拍器总线节点，节拍器总线节点接到 effectGain（不经打击音总线）', async () => {
   const audio = makeAudioBus()
   const player = new SamplePlayer({ audio })
   const ctx = audio.context as unknown as FakeAudioContext
@@ -1484,6 +1488,8 @@ test('节拍器点击的音频图拓扑：per-click gain 接到节拍器总线�
   assert.ok(clickGain.connectedTo.includes(metronomeBusNode), 'per-click 增益节点必须真正连到节拍器总线节点，不能绕开它直连 effectGain')
   assert.ok(!clickGain.connectedTo.includes(audio.effectGain), 'per-click 增益节点不应该直连 effectGain')
   assert.ok(metronomeBusNode.connectedTo.includes(audio.effectGain), '节拍器总线节点自己必须连到 effectGain，否则节拍器整体静音')
+  // 官方 Muted 的节拍器加在 `FrameStableComponents`（`ModMuted.cs:72-73`），与 gameplayMixer 是兄弟节点，不受打击音音量管。
+  assert.ok(!metronomeBusNode.connectedTo.includes(audio.hitsoundGain), '节拍器总线节点不经 hitsoundGain')
 })
 
 test('playMetronomeClick：setSuppressed(true) 时静默跳过（seek/回放重建期间）', async () => {
@@ -2735,10 +2741,12 @@ test('断连音直连音效总线：开 MU 压低打击音（dim 总线）时，
   await flushMicrotasks()
   assert.equal(created.length, 2, '一次打击音、一次断连音，各起播一个音源')
   const effectGain = audio.effectGain as unknown
-  const hitChain = nodesBefore(created[0], effectGain)
-  const dimBus = hitChain.at(-1)
-  assert.equal(hitChain.length, 4, '打击音的链：source → gain → panner → dim 总线（再到 effectGain）')
-  assert.equal((dimBus as FakeGainNode).gain.value, 0.25, '打击音确实被 dim 总线压到 0.25')
+  const hitChain = nodesBefore(created[0], audio.masterGain as unknown)
+  const dimBus = hitChain[3]
+  assert.equal(hitChain.length, 5, '打击音的链：source → gain → panner → dim 总线 → 打击音总线（再到 masterGain，不经 effectGain）')
+  assert.ok(!hitChain.includes(effectGain), '打击音的链上没有 effectGain')
+  assert.equal(hitChain.at(-1), audio.hitsoundGain)
+  assert.equal((hitChain[3] as FakeGainNode).gain.value, 0.25, '打击音确实被 dim 总线压到 0.25')
   const comboChain = nodesBefore(created[1], effectGain)
   assert.ok(!comboChain.includes(dimBus), '断连音的增益链上不得经过 dim 总线')
   assert.equal(comboChain.length, 3, '断连音的链：source → gain → panner → effectGain')
@@ -2890,4 +2898,125 @@ test('playWhiffSamples: LayeredHitSounds=0 同样拦层叠采样（按键反馈�
   const ctx = audio.context as unknown as FakeAudioContext
   assert.equal(ctx.decodedBuffers.length, 1, '层叠采样不播放')
   assert.equal(ctx.decodedBuffers[0].firstByte, 2)
+})
+
+// ---------------------------------------------------------------------
+// 打击音独立音量（A3，官方 `DrawableRuleset.cs:201-202`，latest-20261126）：只有 gameplayMixer 之内的声音走打击音总线。
+// 官方 `gameplayMixer` 包着 Playfield 与 Overlays（`:183-189`）：物件打击音、转盘循环音、滑条循环音、taiko 鼓面 / mania 列反馈（、Nightcore 的节拍，本仓没做）。
+// 在它之外的不受打击音音量管：断连音（`Player.cs:468-472` 的 `FrameStableComponents`）、失败音、重开音、观看控制连发音、Muted 的节拍器（`ModMuted.cs:72-73` 的 `FrameStableComponents`）、故事板采样。
+// ---------------------------------------------------------------------
+
+/** `start` 沿所有 `connectedTo` 边能否走到 `target`（含 `start === target`）。 */
+function reaches(start: unknown, target: unknown, seen = new Set<unknown>()): boolean {
+  if (start === target) return true
+  if (seen.has(start)) return false
+  seen.add(start)
+  const next = (start as { connectedTo?: unknown[] }).connectedTo ?? []
+  return next.some((node) => reaches(node, target, seen))
+}
+
+test('打击音总线路由：gameplayMixer 之内的声音（一次性打击音、轮转、循环）都经过 hitsoundGain', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), 'drum-hitnormal': tinyWavDataUri(2), 'normal-sliderslide': tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  const created = recordSources(audio)
+  const sample = { name: 'hitnormal', normalSet: 'normal' as const, additionSet: 'normal' as const, index: 0, volume: 100, filename: '' }
+
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  player.playHitSamples([sample])
+  player.setLoopState('slider-0', { active: true, samples: [{ ...sample, name: 'sliderslide' }] })
+  await flushMicrotasks()
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+  player.playWhiff('drum')
+  await flushMicrotasks()
+
+  assert.equal(created.length, 3, '一次性、循环、轮转各一个音源')
+  for (const [i, source] of created.entries()) {
+    assert.ok(reaches(source, audio.hitsoundGain), `第 ${i} 个音源应该经过 hitsoundGain`)
+    assert.ok(!reaches(source, audio.effectGain), `第 ${i} 个音源不经过 effectGain（hitsound 与 effect 并列）`)
+    assert.ok(reaches(source, audio.masterGain), `第 ${i} 个音源最终到 masterGain`)
+  }
+})
+
+test('打击音总线路由：断连音、失败音、重开音、连发音、Muted 的节拍器不经过 hitsoundGain（仍只受效果音量管）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  const created = recordSources(audio)
+
+  player.playComboBreak()
+  player.playFailSound()
+  player.playRestartSound()
+  player.playRepeatTick(1)
+  player.playMetronomeClick(1, null, 100)
+  await flushMicrotasks()
+
+  assert.equal(created.length, 5)
+  for (const [i, source] of created.entries()) {
+    assert.ok(!reaches(source, audio.hitsoundGain), `第 ${i} 个音源（界面 / 演出层）不应该经过 hitsoundGain`)
+    assert.ok(reaches(source, audio.effectGain), `第 ${i} 个音源应该到 effectGain`)
+  }
+})
+
+/** 沿 `connectedTo[0]` 从音源走到 `destination`，把途经的 GainNode 的 `gain.value` 连乘（假 context 里 `setTargetAtTime` 直接落值，所以这就是稳态有效增益）。 */
+function chainGain(start: unknown, destination: unknown): { product: number; nodes: unknown[] } {
+  let product = 1
+  const nodes: unknown[] = []
+  let node = start as { connectedTo?: unknown[]; gain?: { value: number } } | undefined
+  while (node && node !== destination) {
+    nodes.push(node)
+    if (node.gain) product *= node.gain.value
+    node = node.connectedTo?.[0] as typeof node
+  }
+  return { product, nodes }
+}
+
+test('有效增益：effect=0、hitsound>0 时物件打击音链上没有 effectGain 且仍然出声；断连音只看 effect（官方 latest：打击音 = hitsound × master）', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'normal-hitnormal': tinyWavDataUri(1), combobreak: tinyWavDataUri(3) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'osu' })
+  const created = recordSources(audio)
+  audio.setVolumes({ master: 1, effect: 0, hitsound: 0.5 })
+
+  player.playHitSamples([{ name: 'hitnormal', normalSet: 'normal', additionSet: 'normal', index: 0, volume: 100, filename: '' }])
+  player.playComboBreak()
+  await flushMicrotasks()
+  assert.equal(created.length, 2)
+
+  const destination = (audio.context as unknown as FakeAudioContext).destination
+  const hit = chainGain(created[0], destination)
+  assert.ok(!hit.nodes.includes(audio.effectGain), '打击音的链上没有 effectGain 节点')
+  assert.ok(hit.nodes.includes(audio.hitsoundGain))
+  assert.ok(hit.product > 0, `effect = 0 时打击音仍然出声，有效增益 ${hit.product}`)
+  assert.ok(Math.abs(hit.product - 0.5) < 1e-9, `有效增益 = 采样音量 1 × hitsound 0.5 × master 1，实际 ${hit.product}`)
+
+  const combo = chainGain(created[1], destination)
+  assert.ok(combo.nodes.includes(audio.effectGain))
+  assert.equal(combo.product, 0, '断连音只受 effect 管：effect = 0 时无声')
+})
+
+test('有效增益：mixer 内但 IsHitsound 为 false 的 SampleInfo（taiko 旧版摇铃 spinner-osu）= effect × hitsound × master，且仍过 MU dim 总线', async () => {
+  const audio = makeAudioBus()
+  const skin = new FakeSkin({ 'spinner-osu': tinyWavDataUri(5) })
+  const player = new SamplePlayer({ skin, audio })
+  player.setBeatmap({ archive: makeArchive({}), mode: 'taiko' })
+  const created = recordSources(audio)
+  audio.setVolumes({ master: 1, effect: 0.5, hitsound: 0.4 })
+  const clear = { name: 'spinner-osu', normalSet: 'normal' as const, index: 0, volume: 100, filename: '', lookupNames: ['spinner-osu'], isHitsound: false }
+
+  player.playHitSamples([clear])
+  await flushMicrotasks()
+  assert.equal(created.length, 1)
+  const destination = (audio.context as unknown as FakeAudioContext).destination
+  const swell = chainGain(created[0], destination)
+  assert.ok(swell.nodes.includes(audio.mixerEffectGain), '经过 Effect 乘数节点')
+  assert.ok(swell.nodes.includes(audio.hitsoundGain), '再经过打击音总线')
+  assert.ok(!swell.nodes.includes(audio.effectGain), '但不是经 effectGain 本体（那条路会绕过 hitsound）')
+  assert.ok(Math.abs(swell.product - 0.5 * 0.4) < 1e-9, `有效增益 = effect 0.5 × hitsound 0.4，实际 ${swell.product}`)
+  const afterEffect = swell.nodes.indexOf(audio.mixerEffectGain)
+  assert.equal(swell.nodes[afterEffect + 2], audio.hitsoundGain, 'mixerEffectGain → dim 总线 → hitsoundGain')
+
+  audio.setVolumes({ effect: 0 })
+  assert.equal(chainGain(created[0], destination).product, 0, 'effect = 0 时这类样本无声（与普通打击音不同）')
 })

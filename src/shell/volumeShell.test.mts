@@ -6,7 +6,7 @@ import { applyMusicButtonWheel, applyVolumeWheel, type WheelEventLike } from './
 import { createVolumeController, type VolumeBusPort, type VolumeMeterId } from './volumeControl.ts'
 
 function setup() {
-  const values: Record<VolumeMeterId, number> = { effect: 0.6, master: 0.6, music: 0.6 }
+  const values: Record<VolumeMeterId, number> = { effect: 0.6, master: 0.6, music: 0.6, hitsound: 0.6 }
   const port: VolumeBusPort = { read: (m) => values[m], write: (m, v) => void (values[m] = v) }
   const controller = createVolumeController(port, { setMuted: () => {} })
   return { values, controller }

@@ -60,7 +60,7 @@ import {
 export type TaikoAction = 'centreLeft' | 'centreRight' | 'rimLeft' | 'rimRight'
 
 /** 39j：旧版摇铃的完成音（`LegacySwell.cs:109`）。 */
-const SWELL_CLEAR_SAMPLE: HitSamplePlayback = { name: 'spinner-osu', normalSet: 'normal', index: 0, volume: 100, filename: '', lookupNames: ['spinner-osu'] }
+const SWELL_CLEAR_SAMPLE: HitSamplePlayback = { name: 'spinner-osu', normalSet: 'normal', index: 0, volume: 100, filename: '', lookupNames: ['spinner-osu'], isHitsound: false }
 export interface TaikoInputEvent {
   readonly type: 'press' | 'release'
   readonly action: TaikoAction

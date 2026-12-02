@@ -157,6 +157,7 @@
   let volumeMaster = $state(getSetting(SETTINGS_SCHEMA.volumeMaster))
   let volumeMusic = $state(getSetting(SETTINGS_SCHEMA.volumeMusic))
   let volumeEffect = $state(getSetting(SETTINGS_SCHEMA.volumeEffect))
+  let volumeHitsound = $state(getSetting(SETTINGS_SCHEMA.volumeHitsound))
   let volumeInactive = $state(getSetting(SETTINGS_SCHEMA.volumeInactive))
   let gameplayScrollLocksVolume = $state(getSetting(SETTINGS_SCHEMA.gameplayScrollLocksVolume))
   let hudVisibilityMode = $state(getSetting(SETTINGS_SCHEMA.hudVisibilityMode))
@@ -236,6 +237,7 @@
     volumeMaster = getSetting(SETTINGS_SCHEMA.volumeMaster)
     volumeMusic = getSetting(SETTINGS_SCHEMA.volumeMusic)
     volumeEffect = getSetting(SETTINGS_SCHEMA.volumeEffect)
+    volumeHitsound = getSetting(SETTINGS_SCHEMA.volumeHitsound)
     volumeInactive = getSetting(SETTINGS_SCHEMA.volumeInactive)
     gameplayScrollLocksVolume = getSetting(SETTINGS_SCHEMA.gameplayScrollLocksVolume)
     hudVisibilityMode = getSetting(SETTINGS_SCHEMA.hudVisibilityMode)
@@ -351,6 +353,10 @@
   function onVolumeEffectInput(e: Event): void {
     volumeEffect = Number((e.currentTarget as HTMLInputElement).value) / 100
     setSetting(SETTINGS_SCHEMA.volumeEffect, volumeEffect)
+  }
+  function onVolumeHitsoundInput(e: Event): void {
+    volumeHitsound = Number((e.currentTarget as HTMLInputElement).value) / 100
+    setSetting(SETTINGS_SCHEMA.volumeHitsound, volumeHitsound)
   }
   function onVolumeInactiveInput(e: Event): void {
     volumeInactive = Number((e.currentTarget as HTMLInputElement).value) / 100
@@ -1868,6 +1874,21 @@
             data-testid="settings-volume-music"
           />
           <span data-testid="settings-volume-music-value">{@render fixedValue(`${Math.round(volumeMusic * 100)}%`)}</span>
+        </label>
+        </SettingItem>
+        <SettingItem id="volume-hitsound" hidden={!search.itemVisible['volume-hitsound']} atDefault={atDefaultOf(volumeHitsound, SETTINGS_SCHEMA.volumeHitsound)} onRevert={() => (volumeHitsound = revertSetting(SETTINGS_SCHEMA.volumeHitsound))}>
+        <label class="slider-row" hidden={!search.itemVisible['volume-hitsound']}>
+          <span class="slider-label">{settingsItemLabel('volume-hitsound')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(volumeHitsound * 100)}
+            style:background-image={sliderTrackFill(volumeHitsound)}
+            oninput={onVolumeHitsoundInput}
+            data-testid="settings-volume-hitsound"
+          />
+          <span data-testid="settings-volume-hitsound-value">{@render fixedValue(`${Math.round(volumeHitsound * 100)}%`)}</span>
         </label>
         </SettingItem>
       </div>
