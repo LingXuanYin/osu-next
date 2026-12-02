@@ -22,3 +22,23 @@ export function fitHeaderFontUnits(m: { measuredWidth: number; measuredUnits: nu
   if (widthAtBase <= availableWidth) return HEADER_BASE_UNITS
   return Math.max(HEADER_MIN_UNITS, (HEADER_BASE_UNITS * availableWidth) / widthAtBase)
 }
+
+/** 装上字号之后复核的容差（CSS 像素）：读数超出可用宽这么多以内算放得下（浮点与亚像素排版的误差）。 */
+export const HEADER_FIT_TOLERANCE_PX = 0.05
+/** 复核最多再收几次：每次按实测宽度重算，两三次就收敛；到 `HEADER_MIN_UNITS` 为止。 */
+export const HEADER_REFINE_MAX_STEPS = 6
+
+/**
+ * 装上 `units` 号之后在这个字号下**实测**的宽度仍然超出可用宽时，给出再小一点的字号；放得下（或已到下限、或读数不可用）原样返回。
+ * 宽度对字号并不严格成正比（浏览器在不同字号下对字形前进宽的取整不同，Linux 无亚像素排版时尤其明显），所以第一次按 12 号读数折算的结果要用实测复核，
+ * 不能只信线性折算。只会往小收，不会回到更大的字号，避免来回抖动。
+ */
+export function refineHeaderFontUnits(m: { units: number; measuredWidth: number; availableWidth: number }): number {
+  const { units, measuredWidth, availableWidth } = m
+  const usable = (n: number): boolean => Number.isFinite(n) && n > 0
+  if (!usable(units) || !usable(measuredWidth) || !usable(availableWidth)) return units
+  if (units <= HEADER_MIN_UNITS) return units
+  if (measuredWidth <= availableWidth + HEADER_FIT_TOLERANCE_PX) return units
+  // 略多收一点（千分之二）：按比例折算后实测仍可能差一两个像素的零头，多收一点让下一次读数落到容差内
+  return Math.max(HEADER_MIN_UNITS, Math.min(units, ((units * availableWidth) / measuredWidth) * 0.998))
+}

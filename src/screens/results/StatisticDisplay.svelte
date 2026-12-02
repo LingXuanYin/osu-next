@@ -13,7 +13,7 @@
   // 不引起重排；数值容器 `aria-label` 写终值（连同满数），里面滚动的文字 `aria-hidden`。不播时间线时 `value` 一直等于 `finalValue`。
   // 测试 testid 挂在数值元素上（不含标题、不含 PERFECT），它的 textContent 就是「数值 + 满数」。
   import FixedWidthText from '../../shell/FixedWidthText.svelte'
-  import { fitHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM } from './statisticHeaderFit.ts'
+  import { fitHeaderFontUnits, refineHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM, HEADER_REFINE_MAX_STEPS } from './statisticHeaderFit.ts'
 
   interface Props {
     /** 标题（英文显示名，或本仓的基础判定短标签）。展示时大写。 */
@@ -71,7 +71,17 @@
         measuredUnits: HEADER_BASE_UNITS,
         availableWidth: usableWidth(pill),
       })
-      if (units < HEADER_BASE_UNITS) text.style.fontSize = `calc(var(--u) * ${units})`
+      if (units >= HEADER_BASE_UNITS) return
+      let current = units
+      text.style.fontSize = `calc(var(--u) * ${current})`
+      // 装上之后用实测复核：宽度对字号不严格成正比（字形前进宽的取整随字号变，Linux 无亚像素排版时尤其明显），只信 12 号读数的线性折算会在个别窗口尺寸下差零点几个像素，
+      // 而小牌尺寸不变、ResizeObserver 不会再触发，就一直停在放不下的字号上。
+      for (let step = 0; step < HEADER_REFINE_MAX_STEPS; step++) {
+        const next = refineHeaderFontUnits({ units: current, measuredWidth: text.getBoundingClientRect().width, availableWidth: usableWidth(pill) })
+        if (next >= current) break
+        current = next
+        text.style.fontSize = `calc(var(--u) * ${current})`
+      }
     }
     fit()
     const observer = new ResizeObserver(fit)

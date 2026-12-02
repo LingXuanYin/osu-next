@@ -3,7 +3,7 @@
 // 所以收紧字距，仍放不下就按比例缩小字号，最小 10 号（有意偏离，见 `statisticHeaderFit.ts`）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fitHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM, HEADER_MIN_UNITS } from './statisticHeaderFit.ts'
+import { fitHeaderFontUnits, refineHeaderFontUnits, HEADER_BASE_UNITS, HEADER_LETTER_SPACING_EM, HEADER_MIN_UNITS } from './statisticHeaderFit.ts'
 
 test('常量：基础 12、最小 10、字距 -0.02em', () => {
   assert.equal(HEADER_BASE_UNITS, 12)
@@ -44,4 +44,17 @@ test('量不到宽度（隐藏、未排版、非有限数）就保持 12，不�
     assert.equal(fitHeaderFontUnits({ measuredWidth: 84, measuredUnits: 12, availableWidth: bad }), 12, `availableWidth ${bad}`)
   }
   assert.equal(fitHeaderFontUnits({ measuredWidth: 84, measuredUnits: 0, availableWidth: 80 }), 12)
+})
+
+test('复核：装上字号后实测宽仍超出可用宽就再收一点；放得下、已到下限、读数坏了都原样返回；只往小收', () => {
+  // 线性折算给出 11.43 号，但实测宽度因为字形前进宽取整比折算的宽 2 px（Linux 无亚像素排版的情形）
+  const refined = refineHeaderFontUnits({ units: 11.43, measuredWidth: 82, availableWidth: 80 })
+  assert.ok(refined < 11.43 && refined > 11.43 * (80 / 82) * 0.99, `读到 ${refined}`)
+  assert.equal(refineHeaderFontUnits({ units: 11.43, measuredWidth: 80, availableWidth: 80 }), 11.43, '刚好放下不动')
+  assert.equal(refineHeaderFontUnits({ units: 11.43, measuredWidth: 70, availableWidth: 80 }), 11.43, '有富余也不放大（只往小收，不来回抖）')
+  assert.equal(refineHeaderFontUnits({ units: HEADER_MIN_UNITS, measuredWidth: 90, availableWidth: 80 }), HEADER_MIN_UNITS, '到下限不再收')
+  assert.equal(refineHeaderFontUnits({ units: 11, measuredWidth: 0, availableWidth: 80 }), 11)
+  assert.equal(refineHeaderFontUnits({ units: 11, measuredWidth: Number.NaN, availableWidth: 80 }), 11)
+  // 再收一轮的结果比折算更小一点，下一次读数落进容差
+  assert.ok(refineHeaderFontUnits({ units: 10.2, measuredWidth: 100, availableWidth: 80 }) >= HEADER_MIN_UNITS)
 })
