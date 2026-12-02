@@ -347,8 +347,9 @@
     transform-origin: 50px 50px;
     stroke-linecap: butt;
   }
+  /* 环轨压在 `--gray-800` 的表盘上，取 `--gray-500`（3.75:1）；旧的 `--gray-700` 只有 1.10:1，轨道几乎看不见（`graySeparation.test.mts` 钉住）。 */
   .vm-track {
-    stroke: var(--gray-700);
+    stroke: var(--gray-500);
   }
   .vm-fill {
     stroke: var(--vm-colour);
