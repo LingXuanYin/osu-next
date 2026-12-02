@@ -36,6 +36,10 @@ export default {
   'shell.notifications.importing': 'インポート中',
   'shell.notifications.cancel_import': 'インポートをキャンセル',
   'shell.notifications.dismiss': '通知を閉じる',
+  'shell.notifications.panel_title': '通知',
+  'shell.notifications.section_notifications': '通知',
+  'shell.notifications.section_running': '実行中のタスク',
+  'shell.notifications.clear_all': 'すべてクリア',
 
   'shell.volume.title': '音量',
   'shell.volume.effect': '効果音',

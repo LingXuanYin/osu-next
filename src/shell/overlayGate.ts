@@ -7,9 +7,11 @@
 //   · 'settings'  设置抽屉（`App.svelte` 的 `settingsOpen`）；
 //   · 'jukebox'   点唱机浮层（`Toolbar.svelte` 的 `jukeboxOpen`，经 `onJukeboxOpenChange` 镜像到 `App.svelte`）；
 //   · 'listing'   谱面列表浮层（#31，`Toolbar.svelte` 的 `listingOpen`，经 `onListingOpenChange` 镜像到 `App.svelte`）：官方 `BeatmapListingOverlay` 是焦点浮层（`OsuFocusedOverlayContainer`），开着时背后的屏幕收不到键；
-//   · 'notifications' 通知面板——**本仓没有会抢焦点的通知面板**：`notifications.ts` 的 `trayVisible` 默认 true，
-//     是托盘「是否展开」，不是「有没有浮层盖在上面」（`App.svelte` 里的注释已写明，`mainMenuOverlayOpen` 就是因为误把它折进来才
-//     彻底停摆）。若把它计入，开局就会屏蔽全部屏幕热键。所以 `App.svelte` 不设这一项；它在这里保留，给将来真有抢焦点面板时用。
+//   · 'notifications' 通知面板（#76，`src/shell/NotificationTray.svelte` 里的面板，状态在 `notifications.ts` 的 `isPanelOpen()`）：官方 `NotificationOverlay` 是焦点浮层
+//     （`OsuFocusedOverlayContainer`，`BlockNonPositionalInput => true`，`NotificationOverlay.cs:30`），开着时背后的屏幕收不到键，Esc 先被它收下（`:109-111`）。
+//     由 `setPanelOpen` 在面板**开着**时登记、收起时撤销；缺省（收着）不占着门。
+//     旧注释记着的那次踩坑仍然成立：此前的 `trayVisible` 默认 true（toast 托盘「是否展开」），若把它计入，开局就会屏蔽全部屏幕热键，`mainMenuOverlayOpen` 就是这样彻底停摆的。
+//     现在登记的是「面板开着」，缺省是关；toast 托盘本身（不抢焦点、`pointer-events: none`）从来不登记。
 //   · 'offsetWizard' 偏移向导（09b，`App.svelte` 的 `offsetWizardOpen`，`src/settings/OffsetWizard.svelte`）：整屏叠在当前屏幕之上，敲击用的键归向导。
 //   · 'firstRunSetup' 首次运行向导（41，`App.svelte` 的 `firstRunState.open`，`src/shell/FirstRunSetup.svelte`）：官方是 `OsuFocusedOverlayContainer`（`WizardOverlay` → `ShearedOverlayContainer.cs:62`
 //     `BlockNonPositionalInput => true`），开着时背后的屏幕收不到键；Enter、Esc 归向导。

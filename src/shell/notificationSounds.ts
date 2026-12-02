@@ -53,12 +53,12 @@ export class NotificationSounds {
   }
 
   /**
-   * 托盘开合（工具栏的通知按钮）：本站托盘是官方 `NotificationOverlay`（`OsuFocusedOverlayContainer`）里用户能开合的那一层，
+   * 面板开合（工具栏的通知按钮，#76 起打开的是官方 `NotificationOverlay`，`OsuFocusedOverlayContainer`）：
    * 弹出 / 收起用基类的缺省样本，声像 `SFX_STEREO_STRENGTH`（`NotificationOverlay.cs:36`）；基类只在可见状态真的变了时播（`didChange`，
    * `OsuFocusedOverlayContainer.cs:124-151`），调用方保证。不经 20 ms 节流（节流只管通知的弹出 / 关闭）。
    */
-  trayToggled(visible: boolean): void {
-    this.#hub.play({ sample: visible ? 'overlayPopIn' : 'overlayPopOut', pan: SFX_STEREO_STRENGTH, tag: 'notification-tray-toggle' })
+  panelToggled(open: boolean): void {
+    this.#hub.play({ sample: open ? 'overlayPopIn' : 'overlayPopOut', pan: SFX_STEREO_STRENGTH, tag: 'notification-tray-toggle' })
   }
 
   /** 进度卡进入取消态：直接播，不占用共用时间戳。 */

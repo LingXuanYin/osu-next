@@ -27,3 +27,6 @@ export const projectLinksEnabled: boolean = resolveProjectLinksEnabled(viteEnv)
  * 两处的判据相同（只有字面量 `true` 才隐藏），单测里在没有 Vite 环境时取缺省，两个值都是「外链在」。
  */
 export const PROJECT_URL: string = (import.meta as unknown as { env?: ProjectLinksEnv }).env?.VITE_HIDE_PROJECT_LINKS === 'true' ? '' : 'https://github.com/LingXuanYin/suwebo'
+
+/** 「报告问题」的去处：本项目仓库的 issue 列表。隐藏开关与 `PROJECT_URL` 同一个就地判断（理由见上），开关关掉时是空串。 */
+export const ISSUES_URL: string = (import.meta as unknown as { env?: ProjectLinksEnv }).env?.VITE_HIDE_PROJECT_LINKS === 'true' ? '' : 'https://github.com/LingXuanYin/suwebo/issues'

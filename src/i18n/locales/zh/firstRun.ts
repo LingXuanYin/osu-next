@@ -20,5 +20,7 @@ export default {
   'firstRun.beatmaps.import_files': '导入谱面文件（.osz）',
   'firstRun.beatmaps.import_folder': '导入谱面文件夹',
   'firstRun.beatmaps.importing_in_background': '谱面会在后台导入。导入期间你可以继续完成设置！',
+  'firstRun.beatmaps.browse_description': '也可以用谱面列表在线找新谱面。',
+  'firstRun.beatmaps.browse_listing': '浏览谱面列表',
   'firstRun.beatmaps.obtain_more': '之后你随时可以继续导入谱面：把文件拖到页面上，或使用选歌页底部的“{options}”。',
 } satisfies TranslationTable

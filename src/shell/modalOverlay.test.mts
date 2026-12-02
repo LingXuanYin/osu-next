@@ -36,6 +36,14 @@ test('设置抽屉、点唱机浮层各自算', () => {
   assert.equal(modalOverlayOpen(), false)
 })
 
+test('通知面板开着算（官方 `NotificationOverlay` 是焦点浮层，`BlockNonPositionalInput`；选歌页开着面板时打字不能漏进搜索框）', () => {
+  reset()
+  setOverlayOpen('notifications', true)
+  assert.equal(modalOverlayOpen(), true)
+  setOverlayOpen('notifications', false)
+  assert.equal(modalOverlayOpen(), false)
+})
+
 test('右键菜单、下拉、弹层不算模态浮层（它们归浮层门管热键，不归「对话框开着」）', () => {
   reset()
   setOverlayOpen('contextMenu', true)

@@ -88,4 +88,19 @@ test.describe('B 首次打开', () => {
     expect(errors).toEqual([])
   })
 
+  // #76：第二步原来只有本地 `.osz` 导入；加一个去谱面列表的入口。列表浮层与向导互斥（工具栏在向导开着时是 `blocked`，会把列表当场关掉），
+  // 所以点它 = 向导收起（没走完，照官方发「点击继续」通知）、列表打开。
+  test('B3 第二步有去谱面列表的按钮：点了列表打开，向导收起并留下继续的通知', async ({ page }) => {
+    test.setTimeout(60_000)
+    const errors = collectPageErrors(page)
+    await openFirstVisit(page)
+    await page.getByTestId('first-run-next').click()
+    await expect(wizard(page)).toHaveAttribute('data-step', 'beatmaps')
+
+    await current(page).getByTestId('first-run-browse-listing').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+    await expect(wizard(page), '向导收起').toHaveCount(0)
+    await expect(page.getByTestId('notification-item').first(), '没走完：发「点击继续」通知').toBeVisible()
+    expect(errors).toEqual([])
+  })
 })

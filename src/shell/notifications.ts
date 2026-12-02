@@ -1,5 +1,7 @@
 // 38 号票：统一通知通道。draft `12-shell-navigation.md` §2.5 + spec.md Q25：
-//   - **单一队列模型，不是历史列表**——没有已读/未读，处理完/关闭就从队列里消失，不残留。
+//   - ~~单一队列模型，不是历史列表~~（#76 推翻）：当初没有可回看的面板，通知到期就消失。现在照官方 `NotificationOverlay`（`osu.Game/Overlays/NotificationOverlay.cs`）
+//     做成两层：toast 托盘（刚发出的卡，到期转走）+ 工具栏「通知」打开的侧面板（转走的卡留在里面，直到被关掉或「全部清除」）。
+//     面板的内容只活在这次会话的内存里（官方也不持久化通知），刷新即清空。
 //   - 只有两类：`progress`（随后台操作更新文本，可选完成态）与 `error`（一次性错误，需要用户关闭
 //     或超时自动消失）。`info` 额外留了一档给非错误的一次性提示（例如首次引导中途关闭的提醒，
 //     draft §2.6），同样是一次性、超时消失。
@@ -13,6 +15,7 @@
 import { uiSounds } from '../audio/ui/uiSounds.ts'
 import type { UiSoundHub } from '../audio/ui/uiSoundHub.ts'
 import { NotificationSounds } from './notificationSounds.ts'
+import { setOverlayOpen } from './overlayGate.ts'
 
 export type NotificationKind = 'progress' | 'error' | 'info'
 
@@ -47,7 +50,16 @@ export interface PushOptions {
 
 type Listener = (items: readonly NotificationItem[]) => void
 
+/** 此刻活着的全部通知（toast 托盘里的 + 面板里的），按首次出现的顺序。 */
 const items = new Map<string, NotificationItem>()
+/** 其中还在 toast 托盘里的 id（官方 `Notification.IsInToastTray`）；不在里面的就在面板里。 */
+const toastIds = new Set<string>()
+/** 面板里的 id，最新放进去的在最前（官方 `DisplayOnTop`：新来的在分区顶部，`Notification.cs:62`）。 */
+const panelOrder: string[] = []
+/** 已读的 id（官方 `Notification.Read`）：面板收起时全部置已读（`NotificationOverlay.cs:243,271-276`）。角标数的是没读的。 */
+const readIds = new Set<string>()
+/** 面板（官方 `NotificationOverlay` 的 `State == Visible`）。默认收起：开局就当它开着会屏蔽全部屏幕热键（见 `overlayGate.ts`）。 */
+let panelOpen = false
 
 /** 118 E-06：一张卡为什么离开托盘，决定它的退场动画（`NotificationTray.svelte`）：
  *   · `closed`：`Close(false)`——左键点卡片执行完动作后关（`Notification.cs:247-255`），`FadeOut(100)`（`:280-283`）；
@@ -63,7 +75,11 @@ export function takeRemovalReason(id: string): RemovalReason {
   removalReasons.delete(id)
   return reason
 }
+/** toast 托盘的订阅者：收到的是托盘里此刻的卡（`getAll()`）。 */
 const listeners = new Set<Listener>()
+/** 任何一处变化（托盘、面板、已读）都通知：角标、面板、「有没有导入在跑」读 `getLive()` / `getPanelItems()` / `unreadCount()`。 */
+const liveListeners = new Set<() => void>()
+const panelOpenListeners = new Set<(open: boolean) => void>()
 /** 44 段 E（E10）：通知的弹出 / 关闭 / 取消音。弹出与关闭共用一个节流时间戳，所以整个通道一个实例。规则与官方出处见 `notificationSounds.ts`。 */
 let sounds = new NotificationSounds(uiSounds)
 const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -76,10 +92,11 @@ const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // `postScheduler.Add(() => { ... toastTray.Post(notification); ... })`，而 `Update()` 只在
 // `processingPosts` 为真时才 `postScheduler.Update()`（跑排队的任务）：
 //   `updateProcessingMode()`：`OverlayActivationMode.Value != Disabled` 时
-//   `notificationsEnabler = Scheduler.AddDelayed(() => processingPosts = true, 250)`
-//   （本项目没有官方那个可展开的历史面板，`State.Value == Visibility.Visible` 恒为假，
-//   因此官方式子里 `State.Value == Visible ? 0 : 250` 这条分支恒走 250）；否则立即
+//   `notificationsEnabler = Scheduler.AddDelayed(() => processingPosts = true, State.Value == Visible ? 0 : 250)`；否则立即
 //   `processingPosts = false`。
+//   #76 之后本项目有了官方那个面板，但它在门关着的时候开不起来：官方 `OsuFocusedOverlayContainer` 在 `OverlayActivation.Disabled` 时把 `State` 强制回 Hidden，
+//   也不接受 Show（`OsuFocusedOverlayContainer.cs:58-62,131-136`），本项目的 `App.svelte` 照此在门关着时收起面板、不让它打开。
+//   所以 `Visible ? 0 : 250` 里 0 的那一支不可达，开闸仍恒为 250 ms。
 // `NotificationOverlayToastTray.Post()`（同一次 `git show`，`osu.Game/Overlays/
 // NotificationOverlayToastTray.cs`）里 12000/2500 的倒计时是在**这次被 postScheduler 真正执行**
 // 时才 `Scheduler.AddDelayed` 排上的——也就是说，Disabled 期间 `Post()` 过的通知既不出现在
@@ -92,10 +109,12 @@ const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // 没有延迟）；`setNotificationsProcessing(true)` 复刻 250ms 的 `AddDelayed`，到时把整段队列按入队
 // 顺序依次执行一遍。
 //
-// **关闸收走（官方 `FlushAllToasts()`，D251）**：关闸的同时把正在显示的卡里除进行中的进度卡以外的全部移出
+// **关闸收走（官方 `FlushAllToasts()`，D251）**：关闸的同时把正在显示的卡里除进行中的进度卡以外的全部转进面板
 // （`flushToasts`）。官方 `NotificationOverlay.cs:143-144` 关闸即 `FlushAllToasts()`，非关键的 toast 转进持久列表
-// （`NotificationOverlayToastTray.cs:91-99`）；本模块没有那个列表（Q25 不做历史），转走就是移出。进行中的进度卡留下
-// （裁定 R1）：官方它转进 RunningTasks 分区，暂停时仍看得到、仍能取消，本仓的托盘就是它的替身。
+// （`NotificationOverlayToastTray.cs:91-99`）；#76 起本模块有那个列表（面板）。进行中的进度卡留在托盘里
+// （裁定 R1，#76 保留，偏离官方）：官方它到 2500 ms 就转进 RunningTasks 分区（进度卡 `IsImportant = false`，`ProgressNotification.cs:210`；
+// `NotificationOverlayToastTray.cs:133`），本仓让它留在托盘直到面板被打开（打开时官方的 `FlushAllToasts(true)` 把它也转进面板，`NotificationOverlay.cs:236`），
+// 这样导入进度在托盘里一直看得见，不用玩家去开面板。
 let processingEnabled = true
 let processingEnablerTimer: ReturnType<typeof setTimeout> | undefined
 const pendingPosts: Array<() => void> = []
@@ -133,19 +152,67 @@ export function setNotificationsProcessing(enabled: boolean): void {
   }
 }
 
-/** 关闸时收走正在显示的卡（D251）：除进行中的进度卡以外的全部移出，只 `emit` 一次。 */
+/** 关闸时收走正在显示的卡（D251）：除进行中的进度卡以外的全部转进面板，只 `emit` 一次。 */
 function flushToasts(): void {
-  const flushed = getAll().filter((item) => !isOngoingProgress(item))
-  if (flushed.length === 0) return
-  for (const item of flushed) {
+  forwardToPanel(getAll().filter((item) => !isOngoingProgress(item)))
+}
+
+/**
+ * toast → 面板（官方 `NotificationOverlayToastTray.forwardNotification` → `NotificationOverlay.addPermanently`，`NotificationOverlayToastTray.cs:136-161`、
+ * `NotificationOverlay.cs:205-218`）：托盘里这张卡走掉（退场动画是 `forwarded`），在面板里出现，最新的在最前。卡本身没变，点击动作与取消回调都还在。
+ * 不在托盘里的 id 忽略。只 `emit` 一次。
+ */
+function forwardToPanel(forwarded: readonly NotificationItem[]): void {
+  let moved = false
+  for (const item of forwarded) {
+    if (!toastIds.delete(item.id)) continue
+    moved = true
     removalReasons.set(item.id, 'forwarded')
     clearAutoDismiss(item.id)
     hoveredIds.delete(item.id)
-    activationActions.delete(item.id)
-    cancelHandlers.delete(item.id)
-    items.delete(item.id)
+    panelOrder.unshift(item.id)
   }
-  emit()
+  if (moved) {
+    trimPanel()
+    emit()
+  }
+}
+
+/**
+ * 面板里的条目上限。**有意偏离官方**：官方 `NotificationOverlay` 的分区不设上限，一个长会话里面板可以一直长；本仓的面板只在内存里、随会话存在，
+ * 设个上限免得导入大量谱面、反复报错时无限增长。超出时先丢最早的、已经结束的（进行中的进度卡不丢：丢了它，任务就没处显示、也取消不了）。
+ */
+export const PANEL_ITEM_LIMIT = 100
+
+function trimPanel(): void {
+  let at = panelOrder.length - 1
+  while (panelOrder.length > PANEL_ITEM_LIMIT && at >= 0) {
+    const id = panelOrder[at]!
+    const item = items.get(id)
+    if (!item || isOngoingProgress(item)) { // 还没登记进 `items` 的（刚 `placeNew`、调用方随后才写入）也不动
+      at--
+      continue
+    }
+    dismiss(id) // 从 panelOrder 里摘掉这一项，`at` 指向的下一个（更新的）位置不变
+    at = Math.min(at, panelOrder.length) - 1
+  }
+}
+
+/**
+ * 一条新通知放哪儿（官方 `NotificationOverlay.Post`，`:194-200`）：面板关着进 toast 托盘；面板开着直接进面板。
+ * 新来的永远是没读的（`Read` 缺省 false）。同一个 id 重新发出（调用方复用 id）按新通知算。
+ */
+function placeNew(id: string): void {
+  const at = panelOrder.indexOf(id)
+  if (at >= 0) panelOrder.splice(at, 1)
+  readIds.delete(id)
+  if (panelOpen) {
+    toastIds.delete(id)
+    panelOrder.unshift(id)
+    trimPanel()
+  } else {
+    toastIds.add(id)
+  }
 }
 
 /** 指针此刻停在哪些通知卡上——只在「到期检查」那一刻被读（见 `scheduleAutoDismiss`），不参与计时。
@@ -202,8 +269,15 @@ let nextId = 0
 export function resetNotificationsForTest(soundHub: UiSoundHub = uiSounds): void {
   sounds = new NotificationSounds(soundHub)
   items.clear()
+  toastIds.clear()
+  panelOrder.length = 0
+  readIds.clear()
+  panelOpen = false
+  setOverlayOpen('notifications', false)
   removalReasons.clear()
   listeners.clear()
+  liveListeners.clear()
+  panelOpenListeners.clear()
   for (const timer of autoDismissTimers.values()) clearTimeout(timer)
   autoDismissTimers.clear()
   hoveredIds.clear()
@@ -216,12 +290,12 @@ export function resetNotificationsForTest(soundHub: UiSoundHub = uiSounds): void
   processingEnabled = true
   pendingPosts.length = 0
   nextId = 0
-  resetTrayVisibilityForTest()
 }
 
 function emit(): void {
   const snapshot = getAll()
   for (const listener of listeners) listener(snapshot)
+  for (const listener of liveListeners) listener()
 }
 
 function clearAutoDismiss(id: string): void {
@@ -257,13 +331,13 @@ function scheduleAutoDismiss(id: string, ms: number): void {
     id,
     setTimeout(() => {
       autoDismissTimers.delete(id)
-      if (!items.has(id)) return
+      const item = items.get(id)
+      if (!item || !toastIds.has(id)) return
       if (hoveredIds.has(id)) {
         scheduleAutoDismiss(id, ms)
         return
       }
-      removalReasons.set(id, 'forwarded')
-      dismiss(id)
+      forwardToPanel([item])
     }, ms),
   )
 }
@@ -282,58 +356,110 @@ export function setHovered(id: string, hovered: boolean): void {
   }
 }
 
-/** 当前全部通知，按创建顺序（`Map` 的插入序）。 */
+/** toast 托盘里此刻的通知，按创建顺序（`Map` 的插入序）。转进面板的不在这里，要全部看 `getLive()`。 */
 export function getAll(): readonly NotificationItem[] {
+  return Array.from(items.values()).filter((item) => toastIds.has(item.id))
+}
+
+/** 此刻活着的全部通知：托盘里的 + 面板里的。 */
+export function getLive(): readonly NotificationItem[] {
   return Array.from(items.values())
 }
 
+/** 面板里的通知，最新的在最前。 */
+export function getPanelItems(): readonly NotificationItem[] {
+  const out: NotificationItem[] = []
+  for (const id of panelOrder) {
+    const item = items.get(id)
+    if (item) out.push(item)
+  }
+  return out
+}
+
+/** 面板的两个分区（官方 `NotificationOverlay.load`，`:119-120`）：「运行中的任务」只收进度通知，其余落进兜底的「通知」分区。 */
+export type NotificationSectionId = 'running' | 'notifications'
+
+/**
+ * 一条通知归哪个分区。官方按类型分：`ProgressNotification` 进「运行中的任务」，包括它取消之后；完成时官方另发的 `ProgressCompletionNotification`
+ * 是别的类型，进兜底分区。本仓的完成态与进行中是同一条 `NotificationItem`（`done` 且没取消）：按官方那张完成通知算，进兜底分区。
+ */
+export function sectionOf(item: NotificationItem): NotificationSectionId {
+  return item.kind === 'progress' && !(item.done === true && item.cancelled !== true) ? 'running' : 'notifications'
+}
+
 // -----------------------------------------------------------------------------------------------
-// 托盘可见性——核实方证伪 #8：工具栏的通知入口曾经是一个不可交互的 `div role=status`。
+// 面板——#76：工具栏的通知入口打开官方的 `NotificationOverlay`。
 //
-// 官方点击这个入口打开的是 `NotificationOverlay`——一个**持久历史列表**（`OverlayColourProvider`
-// 侧栏 + 分区滚动列表）。本项目 draft `12-shell-navigation.md` §2.5 明确裁定"没有已读/未读区分，
-// 因为没有可回看的历史存在"——这条通知通道整体上就是官方的"toast 层"（`NotificationOverlayToastTray`，
-// 一次性弹出、到时自动消失），没有对应官方那个"历史列表"的东西可以点开。
-//
-// 因此这里没有照搬"点击打开一个新的历史面板"，而是给这个入口一个诚实、可测试、真的会改变界面的
-// 交互：点击收起/展开当前正在显示的 toast 集合（角标计数不受影响，收起状态下仍然继续在背景
-// 累积/自动过期）——最接近官方按钮"有事要看/不想看了先收起"这个使用场景的等价物，在不重新发明
-// 一套历史存储的前提下。 */
-let trayVisible = true
-const trayVisibilityListeners = new Set<(visible: boolean) => void>()
+// 历史：核实方证伪 #8 发现入口曾是一个不可交互的 `div role=status`；38 号票当时裁定「没有可回看的历史存在」，把它做成「收起 / 展开 toast 托盘」的开关
+// （角标 `aria-expanded` 开局就是 true，点了什么也不打开，托盘空着时根本看不出变化）。#76 推翻这个裁定，照官方做：
+//   · 官方点这个按钮打开的是侧面板 `NotificationOverlay`（`ToolbarNotificationButton.cs:42` 的 `StateContainer`），里面是「通知」「运行中的任务」两个分区，
+//     每区有「全部清除」（`NotificationSection.cs:78-84,120-124`）；
+//   · 面板收着时新通知进 toast 托盘，到期（12 s / 悬停延期）转进面板（`NotificationOverlayToastTray.cs:114-161`）；面板开着时新通知直接进面板（`NotificationOverlay.cs:194-200`）；
+//   · 打开面板时托盘里剩下的全部转进面板（`PopIn` 的 `FlushAllToasts(true)`，`:236`）；收起面板时全部置已读（`PopOut` 的 `markAllRead`，`:243`）；
+//   · 角标是没读的数（`UnreadCount`，`ToolbarNotificationButton.cs:44`），不是「待处理」。
+// 范围：只活在这次会话的内存里。官方的通知同样不持久化；这里没有任何落盘。
+// -----------------------------------------------------------------------------------------------
 
-export function isTrayVisible(): boolean {
-  return trayVisible
+export function isPanelOpen(): boolean {
+  return panelOpen
 }
 
-export function toggleTrayVisible(): void {
-  trayVisible = !trayVisible
-  sounds.trayToggled(trayVisible)
-  for (const l of trayVisibilityListeners) l(trayVisible)
+/**
+ * 开 / 关面板。登记进浮层门（`overlayGate.ts` 的 `'notifications'`）：官方是焦点浮层，开着时背后的屏幕收不到键（`OsuFocusedOverlayContainer.cs:26`）。
+ * 只在开着的时候登记；默认（关）绝不占着门，否则开局就会屏蔽全部屏幕热键（`App.svelte` 里的旧注释记着这次踩坑）。
+ */
+export function setPanelOpen(open: boolean): void {
+  if (panelOpen === open) return
+  panelOpen = open
+  setOverlayOpen('notifications', open)
+  // 官方基类只在可见状态真的变了时播开 / 合样本（`OsuFocusedOverlayContainer.cs:124-151`）。
+  sounds.panelToggled(open)
+  if (open) {
+    // `PopIn`：托盘里的全部转进面板，包括进行中的进度卡（`FlushAllToasts(true)`，`NotificationOverlay.cs:236`）。
+    forwardToPanel(getAll())
+  } else {
+    // `PopOut`：全部置已读（`:243`）。
+    for (const id of items.keys()) readIds.add(id)
+  }
+  for (const l of [...panelOpenListeners]) l(open)
+  emit()
 }
 
-export function subscribeTrayVisible(listener: (visible: boolean) => void): () => void {
-  trayVisibilityListeners.add(listener)
+export function togglePanel(): void {
+  setPanelOpen(!panelOpen)
+}
+
+export function subscribePanelOpen(listener: (open: boolean) => void): () => void {
+  panelOpenListeners.add(listener)
   return () => {
-    trayVisibilityListeners.delete(listener)
+    panelOpenListeners.delete(listener)
   }
 }
 
-/** 仅供测试：把托盘可见性重置为默认展开态。 */
-export function resetTrayVisibilityForTest(): void {
-  trayVisible = true
-  trayVisibilityListeners.clear()
-}
-
-/** 「待处理」计数——角标用（F-SHELL-010，Q25：角标计数待处理，不是未读历史）。已完成的 progress
- *  通知（`done: true`，正在做退场倒计时）不算待处理，它已经没有需要用户处理的内容了。 */
-export function pendingCount(): number {
+/** 没读的通知数——角标用（官方 `UnreadCount`：分区里没关、没读的 + 托盘里没关、没读的，`NotificationOverlay.cs:278-281`）。 */
+export function unreadCount(): number {
   let count = 0
-  for (const item of items.values()) {
-    if (item.kind === 'progress' && item.done) continue
-    count++
-  }
+  for (const id of items.keys()) if (!readIds.has(id)) count++
   return count
+}
+
+/**
+ * 「全部清除」（官方 `NotificationSection.clearAll`，`NotificationSection.cs:120-124`）：关掉这个分区里的每一条，进行中的进度卡除外
+ * （它们是「请求取消」，不是清除）。只管面板里的卡：托盘里的 toast 不在分区里。
+ */
+export function clearSection(section: NotificationSectionId): void {
+  for (const item of getPanelItems()) {
+    if (sectionOf(item) !== section || isOngoingProgress(item)) continue
+    close(item.id, 'flung')
+  }
+}
+
+/** 任何一处变化的订阅（托盘、面板、已读都算）。监听函数不带参数，读 `getLive()` / `getPanelItems()` / `unreadCount()`。 */
+export function subscribeLive(listener: () => void): () => void {
+  liveListeners.add(listener)
+  return () => {
+    liveListeners.delete(listener)
+  }
 }
 
 export function subscribe(listener: Listener): () => void {
@@ -352,8 +478,11 @@ export function pushProgress(id: string, message: string, progress?: ProgressDet
     clearAutoDismiss(id)
     activationActions.delete(id)
     const prev = items.get(id)
-    // 官方只在 `Post` 时播一次弹出音；之后的进度更新只改文字。
-    if (!prev) sounds.popIn('progress')
+    // 官方只在 `Post` 时播一次弹出音；之后的进度更新只改文字，卡留在它原来的位置（托盘或面板）。
+    if (!prev) {
+      sounds.popIn('progress')
+      placeNew(id)
+    }
     // 取消一旦被接受就持续到卡片结束：取消中的卡收到进度文字，不会变回进行中。
     const cancelling = prev?.kind === 'progress' && prev.cancelled === true && prev.done !== true
     items.set(id, { id, kind: 'progress', message, progress, done: false, ...(cancelling ? { cancelled: true } : {}) })
@@ -375,6 +504,8 @@ export function completeProgress(id: string, message: string, options: { onActiv
     // 官方完成时另发一张 `ProgressCompletionNotification`（完成样本），进度卡自己的 `Close` 没有收起样本（`ProgressNotification.cs:37`）。
     sounds.popIn('done')
     items.set(id, { id, kind: 'progress', message, done: true })
+    // 官方完成时进度卡 `Close(false)`、另 `Post` 一张新的完成通知（`ProgressNotification.cs:169-185`）：它按新通知放（面板关着就又出现在托盘里，12 s 后转进面板）。
+    placeNew(id)
     cancelHandlers.delete(id)
     setActivationAction(id, options.onActivate)
     emit()
@@ -408,6 +539,7 @@ export function pushError(message: string, options: PushOptions = {}): string {
   post(() => {
     sounds.popIn('error')
     items.set(id, { id, kind: 'error', message })
+    placeNew(id)
     setActivationAction(id, options.onActivate)
     emit()
     if (ms !== null) scheduleAutoDismiss(id, ms)
@@ -423,6 +555,7 @@ export function pushInfo(message: string, options: PushOptions = {}): string {
   post(() => {
     sounds.popIn('info')
     items.set(id, { id, kind: 'info', message })
+    placeNew(id)
     setActivationAction(id, options.onActivate)
     emit()
     if (ms !== null) scheduleAutoDismiss(id, ms)
@@ -438,6 +571,10 @@ export function dismiss(id: string): void {
   cancelHandlers.delete(id)
   if (!items.has(id)) return
   items.delete(id)
+  toastIds.delete(id)
+  readIds.delete(id)
+  const at = panelOrder.indexOf(id)
+  if (at >= 0) panelOrder.splice(at, 1)
   emit()
 }
 
@@ -464,7 +601,8 @@ export function activate(id: string): void {
 function close(id: string, reason: RemovalReason): void {
   const item = items.get(id)
   if (item) sounds.popOut(item)
-  if (item) removalReasons.set(id, reason)
+  // 退场原因只有托盘的卡要看（面板里的卡没有退场动画）；不在托盘里的不记，免得没人取走。
+  if (item && toastIds.has(id)) removalReasons.set(id, reason)
   dismiss(id)
 }
 

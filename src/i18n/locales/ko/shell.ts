@@ -36,6 +36,10 @@ export default {
   'shell.notifications.importing': '가져오는 중',
   'shell.notifications.cancel_import': '가져오기 취소',
   'shell.notifications.dismiss': '알림 닫기',
+  'shell.notifications.panel_title': '알림',
+  'shell.notifications.section_notifications': '알림',
+  'shell.notifications.section_running': '실행 중인 작업',
+  'shell.notifications.clear_all': '모두 지우기',
 
   'shell.volume.title': '볼륨',
   'shell.volume.effect': '효과음',
