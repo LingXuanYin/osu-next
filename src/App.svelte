@@ -95,6 +95,7 @@
   import { SETTINGS_SCHEMA } from './settings/schema.ts'
   import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, subscribePresentRequests } from './shell/presentBeatmap.ts'
+  import { startPresentAfterDownload } from './mirror/appPresent.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
@@ -1906,6 +1907,7 @@
   function routePresentRequest(): void {
     if (peekPresentRequest() === null) return
     void closeSettings()
+    toolbarRef?.closeListing() // 73a：官方 `PerformFromMenuRunner` 先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`）：谱面列表开着时，下完跳转与通知「点击查看」都要把它收掉。
     switch (screen.name) {
       case 'menu':
         handleMenuPlay()
@@ -1920,6 +1922,8 @@
     }
   }
   $effect(() => subscribePresentRequests(routePresentRequest))
+  // 73a（#73 第 3 条）：谱面列表下载导入完成、队列空、且不在游玩屏上时，走同一个信箱跳到选歌页并选中新谱面（`mirror/presentAfterDownload.ts`）。
+  $effect(() => startPresentAfterDownload({ screenName: () => screen.name, listingOpen: () => listingOpen }))
 
   // 50h：背景栈视差的 amount = 0.02 × 当前屏的系数（`OsuScreenStack.cs:66-67`，屏幕入栈 / 出栈时改）：游玩 0.1、过渡屏快速重开 0、其余 1（表在 `screenBackgroundParallax`）。
   // 挂载时第一次设值，背景栈从此逐帧更新（官方背景栈开机就在）。Gameplay / PlayerLoader 不用知道这件事：系数只取决于当前屏与相位。

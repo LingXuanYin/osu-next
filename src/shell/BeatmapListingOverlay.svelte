@@ -36,6 +36,7 @@
   import { currentLocalSetIds, currentMirrorSetting, downloads, mirrorClient, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
   import type { DownloadView } from '../mirror/downloadManager.ts'
   import { sanitizeMirrorSetting } from '../mirror/policy.ts'
+  import { presentLocalSet } from '../mirror/appPresent.ts'
   import { AllMirrorsFailedError, type ListingCard, type ListingCategory, type ListingStatus, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
 
   interface Props {
@@ -214,6 +215,14 @@
     return localIds.has(card.setId) ? 'local' : 'idle'
   }
   const viewOf = (card: ListingCard): DownloadView | null => views[card.setId] ?? downloads.viewOf(card.setId)
+
+  /** 73a：库里已有的卡片点一下 = 去选歌页并选中它（官方卡片的「去谱面」，`GoToBeatmapButton.cs:31` → `OsuGame.PresentBeatmap`）。浮层由屏幕路由收起（`App.svelte` 的 `routePresentRequest`）。
+   *  卡片里的按钮（试听、去谱面钮）自己处理点击，卡片层只接空白处。 */
+  function onCardClick(e: MouseEvent, card: ListingCard, state: CardState): void {
+    if (state !== 'local') return
+    if (e.target instanceof Element && e.target.closest('button')) return
+    void presentLocalSet(card.setId)
+  }
 
   function downloadTitle(card: ListingCard, state: CardState): string {
     if (state === 'local') return t(ListingStrings.inLibrary)
@@ -508,7 +517,9 @@
                 {@const view = viewOf(card)}
                 {@const modes = modeCounts(card)}
                 {@const title = metadataText(card.title, card.titleUnicode)}
-                <li class="card" data-testid="listing-card" data-set-id={card.setId} data-state={state}>
+                <!-- 键盘与读屏走卡片里的「去谱面」按钮（`listing-in-library`），这里只接鼠标点卡片本体。 -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+                <li class="card" class:is-local={state === 'local'} data-testid="listing-card" data-set-id={card.setId} data-state={state} onclick={(e) => onCardClick(e, card, state)}>
                   <div class="thumb">
                     <img src={card.coverUrl} alt="" loading="lazy" decoding="async" draggable="false" />
                     <div class="thumb-shade"></div>
@@ -557,7 +568,17 @@
                   </div>
                   <div class="actions">
                     {#if state === 'local'}
-                      <span class="local-badge" role="img" aria-label={t(ListingStrings.inLibrary)} title={t(ListingStrings.inLibrary)} data-testid="listing-in-library"><Icon name="check" /></span>
+                      <button
+                        type="button"
+                        class="local-badge"
+                        onclick={() => void presentLocalSet(card.setId)}
+                        aria-label={t(ListingStrings.inLibraryGoTo)}
+                        title={t(ListingStrings.inLibraryGoTo)}
+                        data-testid="listing-in-library"
+                        use:hoverClickSounds={{ tag: 'listing-go-to-beatmap' }}
+                      >
+                        <Icon name="check" />
+                      </button>
                     {:else}
                       <button
                         type="button"
@@ -757,6 +778,7 @@
   .close-btn:focus-visible,
   .retry-btn:focus-visible,
   .download-btn:focus-visible,
+  .local-badge:focus-visible,
   .preview-btn:focus-visible,
   .no-video input:focus-visible {
     outline: 2px solid var(--focus-ring);
@@ -1065,7 +1087,15 @@
     cursor: progress;
     opacity: 0.55;
   }
+  .card.is-local {
+    cursor: pointer;
+  }
   .local-badge {
+    appearance: none;
+    border: none;
+    background: transparent;
+    padding: calc(var(--s1) * 4);
+    cursor: pointer;
     color: var(--success);
     font-size: calc(var(--s1) * 16);
   }

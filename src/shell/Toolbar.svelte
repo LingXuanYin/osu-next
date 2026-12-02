@@ -19,15 +19,18 @@
   // 全局模式本身是设置单例里的 `globalRuleset`（`src/modes/globalRuleset.ts`），与官方 `OsuGame.cs:420-436` 的 `Ruleset` 一样持久化。38 号票当时的「不做」已被所有者 2026-11-22 裁定推翻。
   //
   // 尺寸单位（46c）：官方工具栏在外层 `ScalingContainer(Everything)` 里（`OsuGame.cs:1183-1191`），整条按外层单位 s1 缩放：高 40·s1，按钮、字号、间距一起缩放。
-  // 本仓按钮是文字钮（官方是图标钮，照结构不照像素），文字钮的内边距没有官方常量，取 1024×768（s1 = 1）下原来的 px 数。
+  // 73a：设置、主菜单、谱面列表、音乐、通知都是图标钮（官方 `ToolbarButton.cs:117` 图标 20、内容区宽 40，设置与主菜单 ×1.4），数据在 `toolbarButtons.ts`；
+  // 官方图标是 `OsuIcon.*`（osu-resources 的字体，不可抄），这里用 Font Awesome 5.15.4 的同义字形（`icons.ts`）。
 
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { subscribeLive, unreadCount, isPanelOpen, subscribePanelOpen } from './notifications.ts'
   import { jukebox } from './jukebox.ts'
   import { applyMusicButtonWheel, volumeController } from './volumeShell.ts'
   import { hoverClickSounds, hoverSounds } from '../audio/ui/uiSoundActions.ts'
   import JukeboxPopover from './JukeboxPopover.svelte'
   import BeatmapListingOverlay from './BeatmapListingOverlay.svelte'
+  import Icon from './Icon.svelte'
+  import { TOOLBAR_BUTTONS, toolbarButtonWidth } from './toolbarButtons.ts'
   import ToolbarClock from './ToolbarClock.svelte'
   import { animateProp, setProp, tweenTo } from './overlayMotion.ts'
   import { inQuint, linearEase, outElasticQuarter, outQuad, outQuint } from '../design/officialEasing.ts'
@@ -345,6 +348,16 @@
     listingOpen = open
     onListingOpenChange?.(open)
   }
+  /** 73a：从外面收起谱面列表（`App.svelte` 的 `routePresentRequest`，对应官方 `PerformFromMenuRunner` 先关全部浮层）。
+   *  浮层关闭时会把焦点还给打开它的工具栏按钮；这条路径是「去了别的屏」，焦点留在按钮上会让紧接着的 Enter 再把列表打开，所以当场放掉。 */
+  export function closeListing(): void {
+    if (!listingOpen) return
+    setListingOpen(false)
+    void tick().then(() => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.dataset.testid === 'toolbar-listing-toggle') active.blur()
+    })
+  }
   function toggleListing(): void {
     setListingOpen(!listingOpen)
   }
@@ -517,6 +530,11 @@
   </div>
 {/snippet}
 
+<!-- 73a：图标钮（官方 `ToolbarButton.cs:117` 20×20 的图标居中）。文字名留给读屏（`aria-label`）与悬停说明。 -->
+{#snippet icon(id: keyof typeof TOOLBAR_BUTTONS)}
+  <span class="btn-icon" data-icon-button={id}><Icon name={TOOLBAR_BUTTONS[id].icon} /></span>
+{/snippet}
+
 {#snippet layers(withState: boolean, stateOn: boolean)}
   <span class="btn-bg" aria-hidden="true">
     {#if withState}<span class="layer-state" use:stateLayer={stateOn}></span>{/if}
@@ -542,7 +560,9 @@
       <div class="toolbar-item">
         <button
           type="button"
-          class="toolbar-btn"
+          class="toolbar-btn icon-btn"
+          style:width="calc(var(--s1) * {toolbarButtonWidth('settings')})"
+          aria-label={t(ShellStrings.toolbarSettings)}
           onclick={(e) => {
             flash(e.currentTarget)
             onSettings()
@@ -553,14 +573,16 @@
           aria-describedby="toolbar-tooltip-settings"
           data-testid="toolbar-settings"
           use:hoverClickSounds={{ tag: 'toolbar-settings' }}
-          >{@render layers(true, settingsOpen)}<span class="btn-label">{t(ShellStrings.toolbarSettings)}</span></button
+          >{@render layers(true, settingsOpen)}{@render icon('settings')}</button
         >
         {@render tooltip('toolbar-tooltip-settings', t(ShellStrings.toolbarSettingsTooltip), t(ShellStrings.toolbarSettingsTooltipSub), settingsKeys, false)}
       </div>
       <div class="toolbar-item">
         <button
           type="button"
-          class="toolbar-btn"
+          class="toolbar-btn icon-btn"
+          style:width="calc(var(--s1) * {toolbarButtonWidth('home')})"
+          aria-label={t(ShellStrings.toolbarHome)}
           onclick={(e) => {
             flash(e.currentTarget)
             onHome()
@@ -570,7 +592,7 @@
           aria-describedby="toolbar-tooltip-home"
           data-testid="toolbar-home"
           use:hoverClickSounds={{ tag: 'toolbar-home' }}
-          >{@render layers(false, false)}<span class="btn-label">{t(ShellStrings.toolbarHome)}</span></button
+          >{@render layers(false, false)}{@render icon('home')}</button
         >
         {@render tooltip('toolbar-tooltip-home', t(ShellStrings.toolbarHomeTooltip), t(ShellStrings.toolbarHomeTooltipSub), homeKeys, false)}
       </div>
@@ -626,7 +648,9 @@
       <div class="toolbar-item">
         <button
           type="button"
-          class="toolbar-btn"
+          class="toolbar-btn icon-btn"
+          style:width="calc(var(--s1) * {toolbarButtonWidth('listing')})"
+          aria-label={t(ListingStrings.toolbarListingTooltip)}
           onclick={(e) => {
             flash(e.currentTarget)
             toggleListing()
@@ -638,7 +662,7 @@
           aria-describedby="toolbar-tooltip-listing"
           data-testid="toolbar-listing-toggle"
           use:hoverClickSounds={{ tag: 'toolbar-listing' }}
-          >{@render layers(true, listingOpen)}<span class="btn-label">{t(ListingStrings.toolbarListing)}</span></button
+          >{@render layers(true, listingOpen)}{@render icon('listing')}</button
         >
         {@render tooltip('toolbar-tooltip-listing', t(ListingStrings.toolbarListingTooltip), t(ListingStrings.toolbarListingTooltipSub), [], true)}
       </div>
@@ -647,6 +671,7 @@
         <button
           type="button"
           class="toolbar-btn jukebox-btn"
+          aria-label={t(ShellStrings.toolbarJukebox)}
           bind:this={jukeboxButtonEl}
           onclick={(e) => {
             flash(e.currentTarget)
@@ -660,7 +685,7 @@
           aria-describedby="toolbar-tooltip-jukebox"
           data-testid="toolbar-jukebox-toggle"
           use:hoverClickSounds={{ tag: 'toolbar-jukebox' }}
-          >{@render layers(true, jukeboxOpen)}<span class="btn-label">{t(ShellStrings.toolbarJukebox)}</span><span
+          >{@render layers(true, jukeboxOpen)}{@render icon('jukebox')}<span
             class="volume-display"
             bind:this={volumeDisplayEl}
             data-testid="toolbar-volume-bar"
@@ -675,7 +700,8 @@
       <div class="toolbar-item">
         <button
           type="button"
-          class="toolbar-btn notification-indicator"
+          class="toolbar-btn icon-btn notification-indicator"
+          style:width="calc(var(--s1) * {toolbarButtonWidth('notifications')})"
           aria-expanded={panelOpen}
           aria-label={t(ShellStrings.toolbarNotifications)}
           aria-describedby="toolbar-tooltip-notifications"
@@ -688,7 +714,7 @@
           data-testid="toolbar-notifications"
           use:hoverClickSounds={{ tag: 'toolbar-notifications' }}
         >
-          {@render layers(true, panelOpen)}<span class="btn-label">{t(ShellStrings.toolbarNotifications)}</span>
+          {@render layers(true, panelOpen)}{@render icon('notifications')}
           {#if pending > 0}
             <span class="badge" data-testid="toolbar-notification-badge">{pending}</span>
           {/if}
@@ -857,9 +883,26 @@
     pointer-events: none;
   }
 
-  .btn-label {
+  /* 73a：图标钮。内容区宽 = 40 × 比例（设置、主菜单 ×1.4，`ToolbarSettingsButton.cs:13`、`ToolbarHomeButton.cs:15`），图标 20×20 居中（`ToolbarButton.cs:74,117`）。 */
+  .icon-btn {
+    box-sizing: border-box;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .btn-icon {
     position: relative;
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--s1) * 20);
+    height: calc(var(--s1) * 20);
+    font-size: calc(var(--s1) * 20);
+  }
+
+  .btn-icon :global(svg) {
+    max-width: 100%;
+    max-height: 100%;
   }
 
   /* 音量条（`ToolbarMusicButton.cs:39-65`）：宽 3、高 20（图标高）、左 7.5 右 2.5 的外边距，底 25% 白，填充自下而上。 */
@@ -934,18 +977,12 @@
     text-shadow: none;
   }
 
-  .notification-indicator {
-    padding-right: calc(var(--s1) * 22.4);
-  }
-
-  .notification-indicator[aria-expanded='false'] .btn-label {
-    opacity: 0.6;
-  }
-
+  /* 官方计数圆：高 16，中心在按钮的 (0.7, 0.25)（`ToolbarNotificationButton.cs:26-29`）。 */
   .badge {
     position: absolute;
-    top: calc(var(--s1) * 3);
-    right: calc(var(--s1) * 4);
+    top: 25%;
+    left: 70%;
+    translate: -50% -50%;
     min-width: calc(var(--s1) * 16);
     height: calc(var(--s1) * 16);
     padding: 0 calc(var(--s1) * 4);
