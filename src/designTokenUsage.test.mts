@@ -298,6 +298,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     how: 'i24：菜单光标的阴影与模糊尺寸要跟着「菜单光标大小」设置（0.5–2）缩放；`--mc-k` = 当前盒子边长 / 基准边长，缺省值写在 `.menu-cursor-body` 的 CSS 规则里，帧循环里用 `setProperty` 随尺寸写出',
     names: ['--mc-k'],
   },
+  {
+    declaredIn: 'src/shell/BeatmapListingOverlay.svelte',
+    how: '73c：谱面列表开着时，它用 `setProperty` 把提示条加头部的高度写在 `:root` 上（关掉时 `removeProperty`）；`NotificationTray.svelte` 读它把 toast 托盘让到头部下面，没写时用缺省 0px',
+    names: ['--toast-tray-listing-offset'],
+  },
 ]
 
 // ---------------------------------------------------------------------------------------------

@@ -562,7 +562,34 @@ test.describe('谱面列表（#31）', () => {
 
     // 官方 `BeatmapCardExtraInfoRow.OnHover → ExpandAfterDelay`：悬停在底行上，延迟后展开难度列表（`BeatmapCardDifficultyList`）：一个游玩模式一组、组内星级升序，带星级胶囊。
     await expect(alpha.getByTestId('listing-difficulty-list')).toBeHidden()
-    await alpha.getByTestId('listing-spectrum').hover()
+    // 延迟 100 ms（`BeatmapCardContent.cs:119`）：悬停后 50 ms 还没展开，之后展开。用页面内的合成 pointerenter 计时，不受 Playwright 动作耗时影响。
+    const timing = await alpha.locator('.meta-row').evaluate(async (row) => {
+      const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+      const open = () => row.closest('li')!.querySelector('[data-testid="listing-difficulty-list"]') !== null
+      row.dispatchEvent(new PointerEvent('pointerenter'))
+      await wait(50)
+      const at50 = open()
+      await wait(200)
+      return { at50, at250: open() }
+    })
+    expect(timing).toEqual({ at50: false, at250: true })
+    alpha.locator('.card-content').dispatchEvent('pointerleave')
+    await expect(alpha.getByTestId('listing-difficulty-list')).toBeHidden()
+
+    // 键盘：焦点落在难度谱按钮上立刻展开（aria-controls 此时才设）；Tab 到卡片里的下载钮仍展开，再 Tab 出卡片就收起。
+    const spectrum = alpha.getByTestId('listing-spectrum')
+    await expect(spectrum).not.toHaveAttribute('aria-controls')
+    await spectrum.focus()
+    await expect(alpha.getByTestId('listing-difficulty-list')).toBeVisible()
+    await expect(spectrum).toHaveAttribute('aria-expanded', 'true')
+    await expect(spectrum).toHaveAttribute('aria-controls', /listing-diffs-900001/)
+    await page.keyboard.press('Tab')
+    await expect(alpha.getByTestId('listing-download')).toBeFocused()
+    await expect(alpha.getByTestId('listing-difficulty-list')).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(alpha.getByTestId('listing-difficulty-list')).toBeHidden()
+
+    await spectrum.hover()
     const list = alpha.getByTestId('listing-difficulty-list')
     await expect(list).toBeVisible()
     await expect(list.getByTestId('listing-difficulty-row')).toHaveText([/Easy/, /Hard/, /4K/])
@@ -599,8 +626,13 @@ test.describe('谱面列表（#31）', () => {
       el.scrollTop = 400
     })
     await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(300)
-    const box = (await scroll.boundingBox())!
-    const close = (await page.getByTestId('listing-close').boundingBox())!
+    // 两个矩形在同一次读取里取（浮层滑入动画可能还在走，分两次读会差一截）。
+    const { box, close } = await page.evaluate(() => {
+      const r = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect()
+      const a = r('listing-scroll')
+      const b = r('listing-close')
+      return { box: { y: a.y }, close: { y: b.y, height: b.height } }
+    })
     expect(close.y).toBeGreaterThanOrEqual(box.y - 1)
     expect(close.y + close.height).toBeLessThanOrEqual(box.y + 120)
     // 点得到：关闭钮上方没有别的东西压着。

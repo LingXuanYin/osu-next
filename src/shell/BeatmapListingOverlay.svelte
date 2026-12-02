@@ -321,6 +321,11 @@
   let rootEl: HTMLDivElement | null = $state(null)
   let panelEl: HTMLDivElement | null = $state(null)
   let scrollEl: HTMLDivElement | null = $state(null)
+  let noticeEl: HTMLDivElement | null = $state(null)
+  let headerEl: HTMLElement | null = $state(null)
+  /** 提示条与头部此刻的高度（px）：头部是 sticky 的，`scroll-padding-top` 要等于它的高度；toast 托盘开着列表时要让到它们下面。 */
+  let noticeH = $state(0)
+  let headerH = $state(0)
   let searchInputEl: HTMLInputElement | null = $state(null)
   let poseOpen = false
   let opener: HTMLElement | null = null
@@ -384,6 +389,38 @@
         opener = null
         if (back?.isConnected) back.focus({ preventScroll: true })
       }
+    })
+  })
+
+  /** 开着列表时 toast 托盘的顶边让到提示条与头部下面，不盖住关闭钮（`NotificationTray.svelte` 读这个变量，没有时是 0）。 */
+  $effect(() => {
+    const notice = noticeEl
+    const header = headerEl
+    if (!notice || !header || !open) return
+    const root = document.documentElement
+    const measure = (): void => {
+      noticeH = notice.offsetHeight
+      headerH = header.offsetHeight
+      root.style.setProperty('--toast-tray-listing-offset', `${noticeH + headerH}px`)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(notice)
+    observer.observe(header)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--toast-tray-listing-offset')
+    }
+  })
+
+  /** 下载完、卡片变成「已入库」时（右边的按钮换了、卡片宽度分配变了）收起展开：之后是新的一张卡，重新悬停再展开。 */
+  let prevLocalIds: ReadonlySet<number> = untrack(() => localIds)
+  $effect(() => {
+    const ids = localIds
+    untrack(() => {
+      const e = expandedSet
+      if (e !== null && ids.has(e) && !prevLocalIds.has(e)) collapseNow()
+      prevLocalIds = ids
     })
   })
 
@@ -465,13 +502,13 @@
   >
     <div class="listing-panel" bind:this={panelEl} role="dialog" aria-modal="true" aria-label={t(ListingStrings.title)} style="translate: 0 100%">
       <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
-      <div class="listing-notice" data-testid="listing-notice" role="note">
+      <div class="listing-notice" bind:this={noticeEl} data-testid="listing-notice" role="note">
         <span class="notice-icon"><Icon name="info-circle" /></span>
         <span class="notice-text">{t(ListingStrings.notice, { mirror: noticeMirror, downloads: noticeDownloads })}</span>
       </div>
 
-      <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} data-testid="listing-scroll">
-        <header class="listing-header">
+      <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} style:scroll-padding-top="{headerH}px" data-testid="listing-scroll">
+        <header class="listing-header" bind:this={headerEl}>
           <div class="header-titles">
             <h2 class="header-title">{t(ListingStrings.title)}</h2>
             <p class="header-description">{t(ListingStrings.description)}</p>
@@ -618,7 +655,7 @@
                                   type="button"
                                   class="spectrum"
                                   aria-expanded={expanded}
-                                  aria-controls="listing-diffs-{card.setId}"
+                                  aria-controls={expanded ? `listing-diffs-${card.setId}` : undefined}
                                   aria-label={t(ListingStrings.difficulties, { count: card.difficulties?.length ?? 0 })}
                                   onfocus={() => queueExpanded(card.setId, 0)}
                                   data-testid="listing-spectrum"
@@ -764,7 +801,7 @@
   .listing-header {
     position: sticky;
     top: 0;
-    z-index: 5;
+    z-index: 8; /* 高于展开的卡片（`.card.is-expanded` 是 6），右列卡片展开时不盖住头部 */
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -999,6 +1036,11 @@
   }
   .card.is-expanded {
     z-index: 6;
+  }
+  /* 已入库：一圈绿色内描边（outline 画在子元素之上，封面压不住它）。 */
+  .card.is-local .card-content {
+    outline: 1px solid color-mix(in srgb, var(--success) 55%, transparent);
+    outline-offset: -1px;
   }
   .card.is-expanded .card-content {
     transform: scale(1.03);
