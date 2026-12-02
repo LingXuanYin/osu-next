@@ -7,7 +7,7 @@ export default {
   'listing.title': '비트맵 목록',
   'listing.description': '새 비트맵 둘러보기',
   'listing.close': '닫기',
-  'listing.notice': '비공식 서드파티 비트맵 미러입니다. osu! 또는 ppy가 운영하지 않습니다. 현재 검색은 {mirror}을(를) 통하며, 다운로드는 {downloads}을(를) 사용합니다. 브라우저가 미러에 직접 연결하므로 상대방이 검색어와 IP 주소를 볼 수 있습니다.',
+  'listing.notice': '비공식 서드파티 비트맵 미러입니다. osu! 또는 ppy가 운영하지 않습니다. 검색: {mirror}, 다운로드: {downloads}. 미러는 검색어와 IP 주소를 볼 수 있습니다.',
   'listing.notice_undecided': 'Mino(catboy.best) 또는 osu.direct',
 
   'listing.search_placeholder': '키워드를 입력하세요……',
@@ -51,6 +51,7 @@ export default {
   'listing.card.downloading': '다운로드 중……',
   'listing.card.importing': '가져오는 중……',
   'listing.card.in_library': '이미 라이브러리에 있습니다',
+  'listing.card.in_library_short': '보유 중',
   'listing.card.in_library_go_to': '이미 라이브러리에 있습니다. 비트맵으로 이동',
   'listing.card.preview_label': '미리 듣기',
   'listing.card.preview_play': '미리 듣기',
