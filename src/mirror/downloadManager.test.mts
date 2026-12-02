@@ -1,7 +1,7 @@
 // 下载管理：一次只下一个、排队，进度与换镜像的说明，下载完进导入，库里已有的集合号。全部注入假的依赖。
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { createDownloadManager, localSetIds, type DownloadView } from './downloadManager.ts'
+import { createDownloadManager, librarySetIdOf, localSetIds, type DownloadView } from './downloadManager.ts'
 import type { DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
 import { AllMirrorsFailedError, MirrorError, type ListingCard } from './types.ts'
 import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
@@ -218,4 +218,87 @@ test('库里已有的集合号：取所有难度的 beatmapSetId，默认值（�
     { sets: [] },
   ])
   assert.deepEqual([...ids].sort(), [10, 11, 12])
+})
+
+// ---- 73a：导入完成事件（谱面列表「下完跳到选歌页」的触发点）-----------------------------------------------------------------
+
+test('73a 导入完成事件：单个下载成功，带集合号，队列已空', async () => {
+  const { manager } = harness(async (c) => outcome(`${c.setId}.osz`))
+  const events: [number, boolean][] = []
+  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
+  await manager.request(card(1))
+  assert.deepEqual(events, [[1, true]])
+})
+
+test('73a 导入完成事件：两个排队的下载，只有最后一个报「队列已空」', async () => {
+  const { manager } = harness(async (c) => outcome(`${c.setId}.osz`))
+  const events: [number, boolean][] = []
+  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
+  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  assert.deepEqual(events, [
+    [1, false],
+    [2, true],
+  ])
+})
+
+test('73a 导入完成事件：失败、取消、导入抛错都不触发', async () => {
+  const failing = harness(async () => {
+    throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x')])
+  })
+  const events: number[] = []
+  failing.manager.subscribeImported((setId) => events.push(setId))
+  await failing.manager.request(card(7))
+
+  const cancelling = harness(async (_c, o) => {
+    await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
+    return outcome('x')
+  })
+  cancelling.manager.subscribeImported((setId) => events.push(setId))
+  const p = cancelling.manager.request(card(8))
+  await new Promise((r) => setTimeout(r, 5))
+  cancelling.manager.cancel(8)
+  await p
+
+  const original = console.error
+  console.error = () => undefined
+  try {
+    const importing = createDownloadManager({
+      download: async (c) => outcome(`${c.setId}.osz`),
+      importFile: async () => {
+        throw new Error('bad osz')
+      },
+      afterImport: async () => undefined,
+      getPrefs: () => ({ setting: 'auto', noVideo: true }),
+      notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+    })
+    importing.subscribeImported((setId) => events.push(setId))
+    await importing.request(card(9))
+  } finally {
+    console.error = original
+  }
+  assert.deepEqual(events, [])
+})
+
+test('73a 导入完成事件：前一个失败、后一个成功，后一个就是队列里最后一个', async () => {
+  const { manager } = harness(async (c) => {
+    if (c.setId === 1) throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x')])
+    return outcome(`${c.setId}.osz`)
+  })
+  const events: [number, boolean][] = []
+  manager.subscribeImported((setId, info) => events.push([setId, info.queueEmpty]))
+  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  assert.deepEqual(events, [[2, true]])
+})
+
+test('73a 库里集合的 id：按在线集合号找谱面库里的那一份；找不到、默认值（≤0）都是 null', () => {
+  const metas = [
+    { id: 'lib-a', sets: [{ beatmapSetId: 10 }, { beatmapSetId: 10 }] },
+    { id: 'lib-b', sets: [{ beatmapSetId: -1 }] },
+    { id: 'lib-c', sets: [{ beatmapSetId: 12 }] },
+  ]
+  assert.equal(librarySetIdOf(metas, 12), 'lib-c')
+  assert.equal(librarySetIdOf(metas, 10), 'lib-a')
+  assert.equal(librarySetIdOf(metas, 99), null)
+  assert.equal(librarySetIdOf(metas, -1), null)
+  assert.equal(librarySetIdOf(metas, 0), null)
 })

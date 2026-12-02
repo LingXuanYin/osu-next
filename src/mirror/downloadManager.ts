@@ -48,6 +48,8 @@ export interface DownloadManager {
   cancel(setId: number): void
   viewOf(setId: number): DownloadView | null
   subscribe(listener: (setId: number, view: DownloadView | null) => void): () => void
+  /** 73a：一次下载导入成功之后（库已刷新、卡片已回到空闲）通知。`queueEmpty`：此刻没有别的集合在排队 / 下载 / 导入（连续下几个时只有最后一个为真）。失败、取消、导入抛错都不通知。 */
+  subscribeImported(listener: (setId: number, info: { queueEmpty: boolean }) => void): () => void
 }
 
 const cardId = (setId: number): string => `download-${setId}`
@@ -87,6 +89,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   const views = new Map<number, DownloadView>()
   const running = new Map<number, { promise: Promise<void>; controller: AbortController }>()
   const listeners = new Set<(setId: number, view: DownloadView | null) => void>()
+  const importedListeners = new Set<(setId: number, info: { queueEmpty: boolean }) => void>()
   let tail: Promise<void> = Promise.resolve()
 
   function setView(setId: number, view: DownloadView | null): void {
@@ -95,7 +98,8 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     for (const l of [...listeners]) l(setId, view)
   }
 
-  async function run(card: ListingCard, controller: AbortController): Promise<void> {
+  /** 返回 `true` = 导入成功走完（失败、取消、导入抛错是 `false`）。 */
+  async function run(card: ListingCard, controller: AbortController): Promise<boolean> {
     const id = cardId(card.setId)
     const prefs = deps.getPrefs()
     const name = displayName(card)
@@ -132,14 +136,14 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       if (controller.signal.aborted) {
         setView(card.setId, null)
         deps.notify.cancelled(id)
-        return
+        return false
       }
       const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => label(f.mirror)))].join(', ') : ''
       const message = t(ListingStrings.downloadFailed, { name, mirrors })
       setView(card.setId, { phase: 'failed', progress: null, message, summary: t(ListingStrings.downloadFailedShort, { mirrors }) })
       deps.notify.dismiss(id)
       deps.notify.error(message)
-      return
+      return false
     }
     // 导入接手：下载卡收掉，导入流程自己出「正在导入」卡（点完成通知会跳到选歌页）。
     deps.notify.dismiss(id)
@@ -151,7 +155,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       const message = error instanceof Error ? error.message : String(error)
       setView(card.setId, { phase: 'failed', progress: null, message, summary: message })
       deps.notify.error(message)
-      return
+      return false
     }
     // 导入已经成功：刷新曲库失败只记录，卡片照常回到「已导入」（之后的刷新会让它变成「已在库里」）。
     try {
@@ -160,6 +164,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       console.error('[mirror] refreshing the library after import failed', error)
     }
     setView(card.setId, null)
+    return true
   }
 
   const manager: DownloadManager = {
@@ -173,11 +178,14 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
           setView(card.setId, null)
           return
         }
+        let imported = false
         try {
-          await run(card, controller)
+          imported = await run(card, controller)
         } finally {
           running.delete(card.setId)
         }
+        // 先出队再通知：此刻 `running` 里剩下的就是还排着的。
+        if (imported) for (const l of [...importedListeners]) l(card.setId, { queueEmpty: running.size === 0 })
       })
       tail = promise.catch(() => undefined)
       running.set(card.setId, { promise, controller })
@@ -193,6 +201,10 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    subscribeImported(listener) {
+      importedListeners.add(listener)
+      return () => importedListeners.delete(listener)
+    },
   }
   return manager
 }
@@ -202,4 +214,11 @@ export function localSetIds(metas: readonly { readonly sets: readonly { readonly
   const ids = new Set<number>()
   for (const meta of metas) for (const d of meta.sets) if (d.beatmapSetId > 0) ids.add(d.beatmapSetId)
   return ids
+}
+
+/** 73a：在线集合号 → 谱面库里那一份的 id（`requestPresentBeatmapSet` 要的是库 id，不是在线号）。库里没有、或号 ≤ 0（自制谱面）返回 `null`。 */
+export function librarySetIdOf(metas: readonly { readonly id: string; readonly sets: readonly { readonly beatmapSetId: number }[] }[], onlineSetId: number): string | null {
+  if (onlineSetId <= 0) return null
+  for (const meta of metas) if (meta.sets.some((d) => d.beatmapSetId === onlineSetId)) return meta.id
+  return null
 }

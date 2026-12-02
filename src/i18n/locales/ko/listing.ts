@@ -52,6 +52,7 @@ export default {
   'listing.card.downloading': '다운로드 중……',
   'listing.card.importing': '가져오는 중……',
   'listing.card.in_library': '이미 라이브러리에 있습니다',
+  'listing.card.go_to_beatmap': '비트맵으로 이동',
   'listing.card.preview_label': '미리 듣기',
   'listing.card.preview_play': '미리 듣기',
   'listing.card.preview_stop': '미리 듣기 정지',

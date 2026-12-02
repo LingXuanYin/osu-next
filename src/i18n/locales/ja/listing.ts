@@ -52,6 +52,7 @@ export default {
   'listing.card.downloading': 'ダウンロード中……',
   'listing.card.importing': 'インポート中……',
   'listing.card.in_library': 'すでにライブラリにあります',
+  'listing.card.go_to_beatmap': '譜面へ移動',
   'listing.card.preview_label': 'プレビュー',
   'listing.card.preview_play': 'プレビュー再生',
   'listing.card.preview_stop': 'プレビュー停止',

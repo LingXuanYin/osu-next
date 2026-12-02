@@ -156,7 +156,7 @@ same Noto CJK licence as above, and the line above is the one the package gives.
 
 ## Bundled icon paths (Font Awesome Free 5.15.4)
 
-Twenty-eight icons are copied as SVG path data into `src/shell/icons.ts`; no npm package is
+Thirty-two icons are copied as SVG path data into `src/shell/icons.ts`; no npm package is
 added, and no font file is bundled. The data comes from `@fortawesome/free-solid-svg-icons@5.15.4`
 (and, for pause-circle and play-circle, `@fortawesome/free-regular-svg-icons@5.15.4`). Each entry in
 `icons.ts` names its source file. The shapes are not modified; the path strings are copied

@@ -71,6 +71,8 @@ export const ListingStrings = {
   downloading: msg('listing.card.downloading', 'Downloading…'),
   importing: msg('listing.card.importing', 'Importing…'),
   inLibrary: msg('listing.card.in_library', 'Already in your library'),
+  /** 官方 `CommonStrings.GoToBeatmap`（`CommonStrings.cs:225`）。 */
+  goToBeatmap: msg('listing.card.go_to_beatmap', 'Go to beatmap'),
   /** 试听按钮的固定名称（播放状态由 aria-pressed 表达）。 */
   previewLabel: msg('listing.card.preview_label', 'Preview'),
   previewPlay: msg('listing.card.preview_play', 'Play preview'),
