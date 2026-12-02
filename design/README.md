@@ -7,6 +7,10 @@
 由 [设置 Claude Design 设计系统项目](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/restart-2026-09/issues/03-claude-design-project.md)
 确立。
 
+## 设计系统文档
+
+字体（Manrope Variable + Noto Sans SC / KR）、深石墨表面与文字阶梯、圆角阶梯、斜切（`OsuGame.SHEAR`）与反 AI 味禁令的书面基准在 [`docs/design-system.md`](../docs/design-system.md)；令牌值本身在 `_tokens.css`（`src/app.css` 的同步副本）。
+
 ## 远端项目
 
 | 字段 | 值 |

@@ -74,16 +74,16 @@
     <circle cx="206" cy="160" r="31.5" fill="none" stroke="#ffffff" stroke-width="19" />
 
     <!-- Title & Tagline -->
-    <text x="348" y="138" fill="#ffffff" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="70" font-weight="700" letter-spacing="-1.5">
+    <text x="348" y="138" fill="#ffffff" font-family="'Manrope', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="70" font-weight="700" letter-spacing="-1.5">
       su<tspan fill="#ff7ab8">!</tspan>webo
     </text>
 
-    <text x="351" y="182" fill="#d3cce2" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="400" letter-spacing="0.1">
+    <text x="351" y="182" fill="#d3cce2" font-family="'Manrope', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="400" letter-spacing="0.1">
       Unofficial osu!lazer browser port — pure static front-end, zero backend
     </text>
 
     <!-- 4 Ruleset Pills -->
-    <g transform="translate(351, 212)" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="600">
+    <g transform="translate(351, 212)" font-family="'Manrope', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="600">
       <!-- osu!standard -->
       <rect x="0" y="0" width="144" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ff66ab" stroke-opacity="0.45" stroke-width="1" />
       <circle cx="20" cy="17" r="5" fill="none" stroke="#ff66ab" stroke-width="2.5" />
@@ -107,7 +107,7 @@
     </g>
 
     <!-- Right-side minimal tech metadata -->
-    <g transform="translate(1152, 274)" text-anchor="end" font-family="'Poppins', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#9a91b0">
+    <g transform="translate(1152, 274)" text-anchor="end" font-family="'Manrope', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#9a91b0">
       <text x="0" y="0">Svelte 5 · TypeScript · PixiJS 8 · Web Audio · MIT</text>
     </g>
   </g>

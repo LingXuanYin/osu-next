@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { canvasFontFamily, loadCanvasTextFonts } from './canvasText.ts'
 
 const g = globalThis as Record<string, unknown>
-const TOKEN = "'Poppins', 'Noto Sans SC Variable', 'Noto Sans KR Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+const TOKEN = "'Manrope Variable', 'Noto Sans SC Variable', 'Noto Sans KR Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
 
 function installDom(fonts: { load: (font: string, text: string) => Promise<unknown> } | undefined, token: string): void {
   g.document = { documentElement: {}, fonts }

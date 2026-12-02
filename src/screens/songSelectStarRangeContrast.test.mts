@@ -33,6 +33,8 @@ function parseColour(text: string): Rgb {
   if (alias) return parseColour(token(alias[1]!))
   const hsl = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/.exec(text)
   if (hsl) return hslToRgb(Number(hsl[1]), Number(hsl[2]), Number(hsl[3]))
+  const hex6 = /^#([0-9a-f]{6})$/i.exec(text)
+  if (hex6) return [0, 2, 4].map((i) => parseInt(hex6[1]!.slice(i, i + 2), 16) / 255) as unknown as Rgb
   const hex = /^#([0-9a-f]{3})$/i.exec(text)
   assert.ok(hex, `读不出颜色：${text}`)
   return [...hex[1]!].map((digit) => parseInt(digit + digit, 16) / 255) as unknown as Rgb

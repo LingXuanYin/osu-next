@@ -26,7 +26,7 @@ export const NEVER_FIXED_WIDTH_X_SUFFIX: readonly string[] = [...DEFAULT_NEVER_F
 /**
  * 本仓缺省参考字符 `0`（有意偏离官方缺省 `m`，`SpriteText.cs:542`；leader 2026-10-23 裁定）。
  * 官方格宽是参考字形的纹理宽（`TextBuilder.cs:333`，`TexturedCharacterGlyph.cs:18`），Torus 的 padding 为 0，纹理宽 = 墨迹宽。
- * 本仓在 CSS 里只能量前进宽。Poppins（400 字重）的 `m` 前进 1.030em、墨迹约 0.90em，`0` 前进 0.628em、墨迹约 0.52em；
+ * 本仓在 CSS 里只能量前进宽。当初按 Poppins（400 字重）量得：`m` 前进 1.030em、墨迹约 0.90em，`0` 前进 0.628em、墨迹约 0.52em；
  * 照字面用 `m`，格宽是 `0` 的 1.64 倍。Torus 的 `m` 墨迹 0.57em 对 `0` 前进 0.53em（约 1.08 倍），
  * 所以用 `0` 复现的是官方「一格约等于一个数字宽」的效果。HUD 用 `5`（官方 Argon 计数器的参考字符），Poppins 的 5 与 0 前进宽在 400 字重下相同。
  */

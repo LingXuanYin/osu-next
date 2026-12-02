@@ -25,116 +25,35 @@
  * 组件只允许使用这里的 token，不得各自硬编码颜色与间距（此约束从 04 号票起对组件生效，
  * 见 CLAUDE.md「跨文件不变量」）。 */
 
-/* 字体（46d 2b，选定与理由见 .scratch/rebuild/issues/46d-font-family.md「第二段 2a 审查与选定」）。
- * 拉丁 Poppins：@fontsource/poppins@5.3.0，静态四档 300/400/600/700，子集 latin 与 latin-ext，只声明 woff2。
- *   CSS 的 500 落到 400（官方 Torus 无 Medium，OsuFont.cs:136-139）；不声明斜体（官方屏幕上没有斜体）。
+/* 字体（46d 2b 定的 Poppins + #17 的 Saira 已由 `docs/design-system.md` 的统一字族取代）。
+ * 拉丁与数字唯一字族 Manrope Variable：@fontsource-variable/manrope@5.3.0，可变字重 200–800（含真实的 500 中字重与 `tnum`），子集 latin 与 latin-ext，只声明 woff2。
+ *   官方 Torus 无 Medium（OsuFont.cs:136-139），本站的 500 是 Manrope 自带的真实字重，不再落到 400；不声明斜体（官方屏幕上没有斜体）。
  * 中文 Noto Sans SC Variable：@fontsource-variable/noto-sans-sc@5.3.1，按 unicode-range 切片的 101 片，只声明 woff2。
  * 韩文 Noto Sans KR Variable（#6）：@fontsource-variable/noto-sans-kr@5.3.1，只声明含谚文字形的 86 片，每片的 unicode-range 只留谚文（11172 个音节与 94 个兼容字母，逐片读 cmap 核过；
  *   原片里的汉字与全角符号不声明，仍由 Noto Sans SC 供），只声明 woff2。官方注册了 `Fonts/Noto/Noto-Hangul`（`OsuGameBase.cs:496`）。
  *   Noto Sans SC 的 101 片里原先声明了 81 个没有字形的谚文码位（slice 21、85、105），已去掉，免得 ko 文本白下载一片 SC。
  * 三者 license 均为 OFL-1.1，字体文件未改动，见 THIRD-PARTY-NOTICES.md。
  * font-display: block：文字宽度参与按字宽算的位置（选歌页楔形、跑马灯、HUD），
- *   不让首屏先用回落字体排版、字体到了再换，免得版面跳动。
- * `src` 保留 `../node_modules/` 相对路径：读者是直接从磁盘打开 design 目录里各 html 页面的浏览器，它只认相对路径、不经 vite 解析（与 `src/app.css` 只差这段前缀）。 */
+ *   不让首屏先用回落字体排版、字体到了再换，免得版面跳动。Manrope 是可变字体，一个 latin 文件（约 24 KB）管全部字重，首帧文字用到它时才加载，不另做预加载（原 Saira 的结算页预加载随 Saira 一并删除）。
+ * `src` 不带 `../node_modules/` 前缀：读者是 vite 构建，它按包名经 exports 解析，不依赖 node_modules 位于哪一级。 */
 
-/* #17 PR-2（#21）：结算页的数字与标题字族 Saira（@fontsource/saira@5.3.0，OFL-1.1，见 THIRD-PARTY-NOTICES.md）。
- * 只声明 latin 子集的 300（总分）与 600（统计值、标题）两档 woff2，共约 27 KB；子集外的字符（中文、带附加符号的拉丁）落回基础字族。
- * 选它而不是 Outfit、Exo 2（同一局 mania 4K 的终态并排看过）：方角的数字和斜切面板是同一种语气，大字号的总分最有分量；Outfit 与正文的 Poppins 太像，Exo 2 细、在 36 单位的统计值上发虚。 */
+/* manrope-latin-wght-normal */
 @font-face {
-  font-family: 'Saira';
+  font-family: 'Manrope Variable';
   font-style: normal;
   font-display: block;
-  font-weight: 300;
-  src: url(../node_modules/@fontsource/saira/files/saira-latin-300-normal.woff2) format('woff2');
+  font-weight: 200 800;
+  src: url(../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2) format('woff2');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
+/* manrope-latin-ext-wght-normal */
 @font-face {
-  font-family: 'Saira';
+  font-family: 'Manrope Variable';
   font-style: normal;
   font-display: block;
-  font-weight: 600;
-  src: url(../node_modules/@fontsource/saira/files/saira-latin-600-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* poppins-latin-300-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 300;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-300-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* poppins-latin-ext-300-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 300;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-ext-300-normal.woff2) format('woff2');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-/* poppins-latin-400-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 400;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-400-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* poppins-latin-ext-400-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 400;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-ext-400-normal.woff2) format('woff2');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-/* poppins-latin-600-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 600;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-600-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* poppins-latin-ext-600-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 600;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-ext-600-normal.woff2) format('woff2');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-/* poppins-latin-700-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 700;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-700-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* poppins-latin-ext-700-normal */
-@font-face {
-  font-family: 'Poppins';
-  font-style: normal;
-  font-display: block;
-  font-weight: 700;
-  src: url(../node_modules/@fontsource/poppins/files/poppins-latin-ext-700-normal.woff2) format('woff2');
+  font-weight: 200 800;
+  src: url(../node_modules/@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2) format('woff2');
   unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
 }
 
@@ -2012,30 +1931,32 @@
   color-scheme: dark;
 
   /* ============================================================
-   * 中性色阶（灰阶，带极轻的冷紫调 hue=245 而非纯灰，避免大片纯黑/纯灰的死沉感）
-   * 官方没有对应的中性色阶（OverlayColourProvider 的 Background* 是随屏幕换相的，
-   * 不是一套独立的中性阶），这一段整体是设计阶段发明，供「四个主题屏之外」的全局
-   * 外壳（工具栏、游玩 HUD、弹窗等）使用，与四个主题屏各自的 --ov-background* 分层。
-   * ============================================================ */
-  --gray-950: hsl(245 10% 6%);
-  --gray-900: hsl(245 10% 10%);
-  --gray-800: hsl(245 9% 16%);
-  --gray-700: hsl(245 8% 24%);
-  --gray-600: hsl(245 7% 34%);
-  --gray-500: hsl(245 6% 46%);
-  --gray-400: hsl(245 8% 58%);
-  --gray-300: hsl(245 12% 70%);
-  --gray-200: hsl(245 16% 82%);
-  --gray-100: hsl(245 20% 90%);
-  --gray-50: hsl(245 24% 96%);
+   * 中性色阶：深石墨（`docs/design-system.md`「表面」「文字」）
+   * ============================================================
+   * 整阶取一个色相 229° 附近、饱和度 15–20% 的冷中性（不再是此前 hue 245 带紫的灰）；不带暖色相，也不是纯灰（纯灰在大片深底上发死）。
+   * 官方没有对应的中性色阶（OverlayColourProvider 的 Background* 是随屏幕换相的，不是一套独立的中性阶），这一段整体是本站自选，
+   * 供「四个主题屏之外」的全局外壳（工具栏、游玩 HUD、弹窗等）使用，与四个主题屏各自的 --ov-background* 分层。
+   * 950–600 是五级表面（底幕 → 顶/底栏 → 主面板 → 次面板 → 高亮/芯片），300/500/50 同时是文字三档（次要 / 辅助 / 主要）；
+   * 400（辅助里偏亮的一档，给要读的小字）、200、100 是为了让阶梯连续而补的中间档。
+   * 逐值核过：没有一个等于 `OsuColour.cs`、`OverlayColourProvider.cs` 里的任何 hex（`docs/asset-rules.md`「色值」）。 */
+  --gray-950: #0d0e13;
+  --gray-900: #12141b;
+  --gray-800: #161820;
+  --gray-700: #1e212b;
+  --gray-600: #272b38;
+  --gray-500: #6c7388;
+  --gray-400: #8a91a6;
+  --gray-300: #a5acc0;
+  --gray-200: #c4c9d8;
+  --gray-100: #dde0ea;
+  --gray-50: #f4f6fa;
 
   /* 底色层次：全局外壳用（不随主题屏换相）。1 最深/最底，6 最浅/最上。
    * `--surface-0`（46a 补）在 1 之下再压一档：消费点是**盖住整屏的浮层底**（`App.svelte` 的设置浮层、
    * `SettingsScreen.svelte` 的设置屏本体），比它下面那层屏幕更暗才读得出"我在上面一层"。
-   * 取值对齐这两个消费点原先唯一的真实生效值——回退字面量 `#08080a`（≈ hsl(240 11% 3%)）：
-   * 同一 L=3%、同一个冷紫中性阶（hue 245），差的是 1 个色相点与 0–1 个通道级，肉眼不可分。
+   * 取值仍是 L≈3% 的同一冷中性（原回退字面量 `#08080a`，现 `#08090c`）。
    * 无官方对应值：官方没有独立的中性阶（见上面「中性色阶」一节开头），这一档是设计阶段取的。 */
-  --surface-0: hsl(245 10% 3%);
+  --surface-0: #08090c;
   --surface-1: var(--gray-950);
   --surface-2: var(--gray-900);
   --surface-3: var(--gray-800);
@@ -2044,25 +1965,30 @@
   --surface-6: var(--gray-500);
 
   /* 05f 号票：主菜单设置按钮的底色，官方 `osu.Game/Screens/Menu/ButtonSystem.cs:112` 的 `Color4(85, 85, 85)`（#555555，中性灰）。
-   * 现有 `--gray-*` 整阶都是 hsl(245) 蓝紫调；最近的 `--gray-600`（即 `--surface-5`）与它的 CIEDE2000 色差 7.05，肉眼可辨，
+   * 本仓的 `--gray-*` 整阶是带冷色相的深石墨，不是纯中性灰；当时最近的一档与它的 CIEDE2000 色差 7.05，肉眼可辨，
    * 不够近，所以照官方值新增一个令牌。 */
   --menu-button-neutral: #555555;
 
+  /* 文字阶梯：`#f4f6fa` / `#a5acc0` / `#6c7388` 三档（`docs/design-system.md`）。
+   * `--text-tertiary` 就是第三档 `#6c7388`：它压在主面板 `#161820` 上只有 3.75:1，**不到正文线 4.5**，只给装饰性的辅助标注（单位、序号、分隔性文字）与大字号；
+   * 要读的小字用 `--text-muted`（`#8a91a6`，压在 `#161820` 上 5.64:1、压在 `#272b38` 上 4.49:1（最亮的一级表面上略低于 4.5，那一层上的小字用 `--text-secondary`））。 */
   --text-primary: var(--gray-50);
-  --text-secondary: var(--gray-200);
+  --text-secondary: var(--gray-300);
   --text-muted: var(--gray-400);
-  --text-disabled: var(--gray-600);
+  --text-tertiary: var(--gray-500);
+  --text-disabled: #4b5165;
   /* 输入框占位文字（46a 补）。消费点：`SongSelect.svelte` 的 `.ss-mod-search`（Mods 浮层搜索框，此前没设
    * `color`，落到浏览器默认灰 #757575，压在 `--surface-2` 底上只有 3.9:1）与 `.ss-filter-control--search`
    * （选歌页筛选搜索框，检测器记 4.2:1 advisory）。
-   * 取值不新开色：与 `--text-muted` 同值（gray-400，#8d8b9c），对两个搜索框的底 `--surface-2` 是 5.36:1、
-   * 对 `--surface-1` 是 5.79:1、对 `--surface-3` 是 4.56:1（WCAG 1.4.3 正文线 4.5，手算）。
+   * 取值不新开色：与 `--text-muted` 同值（gray-400，#8a91a6），对两个搜索框的底 `--surface-2` 是 5.85:1、
+   * 对 `--surface-1` 是 6.13:1、对 `--surface-3` 是 5.64:1（WCAG 1.4.3 正文线 4.5，手算）。
    * 为什么不直接写 `--text-muted`：占位文字与"次要文字"是两件事（前者会在输入后消失，语义更弱），留一个
    * 独立名字以后要单独调弱/调强不用去动全站的次要文字。 */
   --text-placeholder: var(--gray-400);
 
-  --border-subtle: var(--gray-800);
-  --border-default: var(--gray-700);
+  /* 分隔线与描边：半透明白，克制在 0.08–0.14（`docs/design-system.md`），落在哪一档表面上都是同一条「亮一点」的线；strong 是实色，给要 3:1 的控件边。 */
+  --border-subtle: rgb(255 255 255 / 0.08);
+  --border-default: rgb(255 255 255 / 0.14);
   --border-strong: var(--gray-500);
 
   /* 旧临时样式留下的别名，`src/App.svelte:39` 仍在消费 `--shell-muted`——
@@ -2165,7 +2091,7 @@
   --quick-action-yellow-darker-hover: #dd7711;
   --volume-meter-colour: hsl(205 78% 60%);
   --volume-meter-master-colour: hsl(335 72% 62%);
-  --drop-overlay-scrim: hsl(245 10% 3% / 0.74);
+  --drop-overlay-scrim: rgb(8 9 12 / 0.74);
 
   /* ============================================================
    * 语义色：danger / success / warning（04 号票补，供跨屏组件的表单校验、
@@ -2278,8 +2204,8 @@
   --star-range-label-pad: 12;
   --star-range-track-overlap: 10;
   --star-range-move: 250ms;
-  --star-range-dim: hsl(245 10% 6% / 0.7);
-  --star-range-lit: hsl(245 8% 58% / 0.2);
+  --star-range-dim: rgb(13 14 19 / 0.7);
+  --star-range-lit: rgb(138 145 166 / 0.2);
 
   /* ============================================================
    * 字阶——取官方 OsuFont.Style 的字号/字重为默认
@@ -2290,21 +2216,22 @@
    * **代码值**（400）而不是注释，因为版权判据看的是"字面出现在 .cs 里的值"，
    * 代码里真正生效的赋值优先于过期的注释文字。
    *
-   * 字族（46d 2b 落地，#6 加韩文）：拉丁 Poppins，中文 Noto Sans SC Variable，韩文 Noto Sans KR Variable，均 OFL-1.1；选定与理由见
-   * `.scratch/rebuild/issues/46d-font-family.md`「第二段 2a 审查与选定」，@font-face 见本文件上方。
+   * 字族：拉丁与数字唯一字族 Manrope Variable，中文 Noto Sans SC Variable，韩文 Noto Sans KR Variable，均 OFL-1.1；选定与理由见
+   * `docs/design-system.md`，@font-face 见本文件上方。取代此前的 Poppins（46d 2b）与结算页的 Saira（#17）。
    * 回落接系统字族。Inter 已移出：它是占位，官方把它当回落字体（`OsuGameBase.cs:483-490`）。 */
-  --font-family-base: 'Poppins', 'Noto Sans SC Variable', 'Noto Sans KR Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-family-base: 'Manrope Variable', 'Noto Sans SC Variable', 'Noto Sans KR Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-family-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  /* 评级字母（结算圈心、评级小牌）的字族：基础字族（46g 修复轮 C 裁定 4，官方同用 `OsuFont.Numeric`）；字重用 --font-weight-bold（打包的 Poppins 最粗是 700）。 */
+  /* 评级字母（结算圈心、评级小牌）的字族：基础字族（46g 修复轮 C 裁定 4，官方同用 `OsuFont.Numeric`）；字重用 --font-weight-bold（打包的 Manrope 最粗是 800）。 */
   --font-family-rank: var(--font-family-base);
-  /* #17 PR-2（#21）：结算页标题与数字的字族。显示字族用于标题、mods，数字字族用于总分与统计格的数值；字重各一档。 */
-  --font-family-display: 'Saira', var(--font-family-base);
-  --font-family-numeric: 'Saira', var(--font-family-base);
+  /* #17 PR-2（#21）：结算页标题与数字的字族。显示字族用于标题、mods，数字字族用于总分与统计格的数值；字重各一档。
+   * 现在全站只有 Manrope 这一个拉丁字族，两个名字都指向基础字族（消费点不用改）；数字等宽由全站的 `font-variant-numeric: tabular-nums` 负责。 */
+  --font-family-display: var(--font-family-base);
+  --font-family-numeric: var(--font-family-base);
   --font-weight-display: var(--font-weight-semibold);
   --font-weight-numeric: var(--font-weight-semibold);
   --font-weight-score: var(--font-weight-light);
-  /* 统计项的标题小牌底色（46h）：官方 `StatisticDisplay.cs:58` 的 `#222`。取本仓中性阶（hue 245、低饱和）近似，不抄色值。 */
-  --stat-title-bg: hsl(245 9% 13%);
+  /* 统计项的标题小牌底色（46h）：官方 `StatisticDisplay.cs:58` 的 `#222`。取本仓中性阶（`--gray-700`）近似，不抄色值。 */
+  --stat-title-bg: var(--gray-700);
   /* PERFECT 标记的竖直渐变两端（46h）：官方 `ComboStatistic.cs:65` 为 #66FFCC → #FF9AD7。本仓取同一条「青绿 → 粉」的色相走向，不抄色值。 */
   --perfect-gradient-top: hsl(165 75% 72%);
   --perfect-gradient-bottom: hsl(330 90% 80%);
@@ -2351,11 +2278,14 @@
    * 而不是简单的 border-radius 象限圆角——CSS `border-radius` 没有指数参数，
    * 新的 `corner-shape` 属性支持面太窄，这里不追加 clip-path 近似，直接用
    * border-radius 作为已知的简化（偏离已写明理由）。 */
+  /* 统一圆角阶梯（`docs/design-system.md`）：徽标 3px（`--radius-badge`）；按钮、卡片 4–6px（`--radius-xs` / `--radius-sm`）；
+   * `--radius-md`、`--radius-lg` 留给官方大容器；`--radius-pill` **不再用于新代码**（禁止 999px 大胶囊），现有消费点随结算页、选歌页的视觉重做逐屏迁走。 */
+  --radius-badge: 0.1875rem; /* 3px */
   --radius-xs: 0.25rem; /* 4px */
   --radius-sm: 0.375rem; /* 6px */
   --radius-md: 0.625rem; /* 10px，官方 OsuAnimatedButton 内容区 */
   --radius-lg: 1.25rem; /* 20px，官方 WaveContainer/ShearedNub 等大容器 */
-  --radius-pill: 999px; /* 官方没有这一档，胶囊形状是通用 UI 惯例，非官方派生 */
+  --radius-pill: 999px; /* 官方没有这一档，胶囊形状是通用 UI 惯例，非官方派生；已弃用，新代码不得使用 */
 
   /* ============================================================
    * 缓动与时长
@@ -2532,6 +2462,9 @@
    * （transform: skewX() 用因子对应的角度，clip-path 之类的多边形计算更适合用因子本身）。 */
   --shear-factor: 0.2;
   --shear-angle: 11.31deg;
+  /* 现成的变换：背景层 `transform: var(--shear-skew)`，里面的文字层 `transform: var(--shear-unskew)` 反向斜回直立（文字不斜，只斜底）。 */
+  --shear-skew: skewX(-11.31deg);
+  --shear-unskew: skewX(11.31deg);
 
   /* ============================================================
    * 阴影
@@ -2691,7 +2624,7 @@
    *   IgnoreMiss、SmallTickMiss             Color4.Gray（osuTK 的 128/128/128）#808080
    * 结果 → 令牌名的表在 `src/screens/resultsBreakdown.ts` 的 `judgementColourVar`；`src/screens/judgementColours.test.mts` 逐档对着官方 hex 核。
    * 令牌名仍保留 Miss 与 ComboBreak 两个（值相同，官方是同一个 Red），不另开分支色。
-   * 已知取舍：Miss 的 #ed1121 压在结算页统计小牌底 --stat-title-bg（约 #1f1e24）上是 3.7:1，不到 4.5:1（官方同一结构压在 #222 上更低）；
+   * 已知取舍：Miss 的 #ed1121 压在结算页统计小牌底 --stat-title-bg（#1e212b）上是 3.6:1，不到 4.5:1（官方同一结构压在 #222 上更低）；
    *   50i 当时靠自选色把它调到 4.5，本票按所有者裁定改用官方值，50i 的 Miss 一档降为 3:1（见 tests/50i-results-tile-contrast.spec.ts）。 */
   --judgement-perfect: #99eeff;
   --judgement-great: #66ccff;
@@ -2867,6 +2800,8 @@ body {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-body);
   line-height: var(--line-height-normal);
+  /* 全站数字等宽：Manrope 带 `tnum`，计分、连击、计时、表格里的数字位数变化时不左右抖。`font-variant-numeric` 是继承属性，写在根上全站生效。 */
+  font-variant-numeric: tabular-nums;
   text-wrap: pretty;
 }
 
@@ -2887,6 +2822,8 @@ input,
 select,
 textarea {
   font-family: inherit;
+  /* UA 样式给这四种控件设了 `font` 简写，会把 `font-variant-numeric` 复位成 normal；不继承的话输入框、下拉里的数字就不是等宽的。 */
+  font-variant-numeric: inherit;
 }
 
 #app {

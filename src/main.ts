@@ -89,10 +89,6 @@ void Promise.all([settingsLoaded, rendererReady])
     // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。
     dismissBootSpinner()
     mount(App, { target: document.getElementById('app')! })
-    // #17 PR-2：结算页的数字字族 Saira 是 `font-display: block`，第一次进结算页时还没下载的话数字会空白一下。挂载之后就把它用到的两档拉下来（不挡启动；每档约 14 KB）。
-    for (const weight of [300, 600]) {
-      document.fonts.load(`${weight} 1em Saira`, '0123456789').catch((err: unknown) => console.error(`Preloading Saira ${weight} failed:`, err))
-    }
     // 260：应用挂上之后再过几帧卸掉预编副本，走完才记下本构建（`boot/bootPrecompile.ts`）。
     void bootPrecompile.then((p) => p?.release())
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
