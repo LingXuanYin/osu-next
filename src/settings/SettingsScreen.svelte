@@ -59,7 +59,7 @@
   } from './settingsSearch.ts'
   // 41：快捷操作里两个外链的去处——官方指向 wiki 与论坛，本站一律指向本项目仓库。
   // 86：两个外链的开关与地址都在 `projectLinks.ts`，构建时可整体隐藏。
-  import { PROJECT_URL, projectLinksEnabled } from './projectLinks.ts'
+  import { ISSUES_URL, PROJECT_URL, projectLinksEnabled } from './projectLinks.ts'
   import { focusableWithin, nextFocusIndex } from './drawerFocus.ts'
   // 123（E-09、E-13）：侧栏当前分区与点击跳转的滚动曲线（官方 `SectionsContainer.cs` / `ScrollContainer.cs`），纯函数在 `settingsNav.ts`。
   import { currentSectionId, scrollTargetForSection, stepScrollToward } from './settingsNav.ts'
@@ -1199,7 +1199,7 @@
           </a>
           <a
             class="quick-action-button quick-action-yellow-darker"
-            href={PROJECT_URL}
+            href={ISSUES_URL}
             target="_blank"
             rel="noopener noreferrer"
             hidden={!search.itemVisible['report-issue']}

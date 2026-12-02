@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
-import { PROJECT_URL, projectLinksEnabled, resolveProjectLinksEnabled } from './projectLinks.ts'
+import { ISSUES_URL, PROJECT_URL, projectLinksEnabled, resolveProjectLinksEnabled } from './projectLinks.ts'
 import { PROJECT_LINK_ITEM_IDS, SETTINGS_ITEMS, searchSettings, settingsItemsFor, SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS } from './settingsSearch.ts'
 import { SETTINGS_SCHEMA } from './schema.ts'
 import { resetSettingsStoreForTest, setSetting } from './store.ts'
@@ -83,6 +83,11 @@ test('开关关掉时，搜「report」「反馈」「报告」「github」「�
 test('没有 Vite 环境时（外链启用），两个按钮的去处还是原来的项目仓库地址，一个字没改', () => {
   assert.equal(projectLinksEnabled, true)
   assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/suwebo')
+})
+
+test('#76：「报告问题」去仓库的 /issues，不是仓库首页；「了解更多」仍是首页', () => {
+  assert.equal(ISSUES_URL, 'https://github.com/LingXuanYin/suwebo/issues')
+  assert.notEqual(ISSUES_URL, PROJECT_URL)
 })
 
 test('开关关掉时，「运行设置向导」仍在快捷操作里，搜它照旧搜得到', () => {
