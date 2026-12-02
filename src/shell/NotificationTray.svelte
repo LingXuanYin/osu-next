@@ -431,7 +431,8 @@
   $effect(() => {
     const el = trayEl
     if (!el) return
-    return followToolbarTop(el)
+    // 谱面列表开着时（它写 `--toast-tray-listing-offset`）托盘让到列表的提示条与头部下面，不盖住头部的关闭钮；没开时变量不存在，偏移为 0。
+    return followToolbarTop(el, 'var(--toast-tray-listing-offset, 0px)')
   })
   $effect(() => {
     const el = panelEl
