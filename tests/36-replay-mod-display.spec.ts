@@ -10,7 +10,7 @@ import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { evenTimes, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
+import { evenTimes, expandWatchPanel, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
 import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
@@ -284,5 +284,86 @@ test('选歌页 mod 卡的类型色是官方的（降难度绿、增难度红、
   await page.mouse.move(640, 700)
   await page.waitForTimeout(900)
   await shot(page, 'songselect-mod-chips')
+  expect(errors).toEqual([])
+})
+
+// 97：回放设置抽屉是不透明的石墨实底（有意偏离官方 `ReplaySettingsOverlay.cs:81-86` 的 0 → 0.8 渐变底），HUD 不透字；收起时宽度为 0、不留底色与左缘细线。
+// HUD 的位置不动（官方也不让位）：展开时与抽屉相交的右侧元素（准确率、mod、K1/K2、按住退出钮）中心点的命中目标必须是抽屉自己（HUD 不接指针，命中到别处说明抽屉没盖住）。
+// 不写像素断言：读计算样式里的不透明度与几何；截图（`OW_36_SHOT_DIR`）给视觉验证循环。
+const alphaOf = (css: string): number => {
+  const m = /\/\s*([\d.]+%?)\s*\)/.exec(css)
+  if (!m) return css === 'transparent' ? 0 : 1
+  return m[1]!.endsWith('%') ? parseFloat(m[1]!) / 100 : parseFloat(m[1]!)
+}
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+  { width: 1024, height: 768 },
+]) {
+  test(`97 回放设置抽屉实底挡住 HUD、收起为零宽 ${size.width}x${size.height}`, async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await page.setViewportSize(size)
+    await openWatch(page, FIXTURE, FRAMES, ['HR', 'HD'])
+    await pauseReplay(page)
+    await expect(page.getByTestId('mod-display')).toHaveAttribute('data-expanded', 'false', { timeout: 5000 })
+    const controls = page.getByTestId('watch-controls')
+    await page.mouse.move(size.width / 2, size.height / 2)
+    await expect(controls).toHaveAttribute('data-expanded', 'false')
+    await expect.poll(async () => (await controls.boundingBox())?.width ?? -1).toBe(0)
+    await shot(page, `drawer-${size.width}-collapsed`)
+
+    await expandWatchPanel(page)
+    // 抽屉与每个分组的底色都不透明；过渡屏里才有的 0.1 透明度底在这里不存在。
+    const paint = await page.evaluate(() => {
+      const bg = (el: Element | null): string => (el ? getComputedStyle(el).backgroundColor : 'missing')
+      const panel = document.querySelector('[data-testid="watch-controls"]')!
+      return {
+        panel: bg(panel),
+        groups: [...panel.querySelectorAll('.group, .lsg-bg')].map((el) => ({ bg: bg(el), opacity: Number(getComputedStyle(el).opacity) })),
+      }
+    })
+    expect(alphaOf(paint.panel)).toBeGreaterThanOrEqual(0.96)
+    expect(paint.groups.length).toBeGreaterThanOrEqual(3)
+    for (const g of paint.groups) {
+      expect(alphaOf(g.bg)).toBeGreaterThanOrEqual(0.96)
+      expect(g.opacity).toBeGreaterThanOrEqual(0.96)
+    }
+    // 与抽屉相交的 HUD 元素，相交部分的中心点命中的是抽屉。
+    const panelBox = (await controls.boundingBox())!
+    const hits = await page.evaluate((panelLeft) => {
+      const out: { id: string; covered: boolean }[] = []
+      for (const id of ['hud-accuracy-box', 'key-counter', 'mod-display', 'hold-for-menu']) {
+        const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect()
+        if (!r || r.right <= panelLeft) continue
+        const left = Math.max(r.left, panelLeft)
+        out.push({ id, covered: !!document.elementFromPoint(left + (r.right - left) / 2, r.top + r.height / 2)?.closest('[data-testid="watch-controls"]') })
+      }
+      return out
+    }, panelBox.x)
+    console.log(`[97 读数] ${size.width}x${size.height}`, JSON.stringify(hits))
+    expect(hits.map((h) => h.id)).toEqual(expect.arrayContaining(['hud-accuracy-box', 'mod-display']))
+    for (const h of hits) expect(h.covered, h.id).toBe(true)
+    await shot(page, `drawer-${size.width}-expanded`)
+
+    // 收起：宽度回到 0（500 ms OutQuint 走完）。
+    await page.mouse.move(size.width / 2, size.height / 2)
+    await expect(controls).toHaveAttribute('data-expanded', 'false')
+    await expect.poll(async () => (await controls.boundingBox())?.width ?? -1, { timeout: 5000 }).toBe(0)
+    expect(errors).toEqual([])
+  })
+}
+
+// 97：过渡屏（PlayerLoader）右栏的设置组不受影响：仍是官方的透明度底（静止 0.1），不是回放抽屉里的实底。
+test('过渡屏的设置组保持官方的透明度底动效', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await startLiveWithHd(page)
+  const group = page.getByTestId('loader-settings-group-visual')
+  await expect(group).toBeVisible({ timeout: 40_000 })
+  await expect(group).not.toHaveClass(/lsg-solid/)
+  const alpha = await group.locator('.lsg-bg').evaluate((el) => Number(getComputedStyle(el).opacity))
+  expect(alpha).toBeLessThan(0.5)
+  // 入场动画走完再拍（视觉验证循环）。
+  await page.waitForTimeout(1500)
+  await shot(page, 'loader-groups')
   expect(errors).toEqual([])
 })

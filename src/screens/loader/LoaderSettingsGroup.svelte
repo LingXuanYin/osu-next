@@ -29,6 +29,8 @@
   let expanded = $state(true)
   let mouseInBounds = $state(false)
   let draggingChild = $state(false)
+  /** 回放设置面板里的组（`scope="replay"`）是不透明的石墨实底，过渡屏里的保持官方的 0.1 → 1 透明度动效。 */
+  const solid = $derived(scope === 'replay')
   const targets = $derived(groupTargets({ expanded, mouseInBounds, draggingChild }))
 
   /** 拖的是组内的滑条才算（官方 `inputManager.DraggedDrawable.IsRootedAt(this)`，`:173`）。 */
@@ -45,6 +47,7 @@
 
 <section
   class="loader-settings-group lsg"
+  class:lsg-solid={solid}
   data-testid={`${scope}-settings-group-${id}`}
   data-group={id}
   data-expanded={expanded ? 'true' : 'false'}
@@ -56,7 +59,7 @@
   onpointerleave={() => (mouseInBounds = false)}
   onpointerdown={onPointerDown}
 >
-  <div class="lsg-bg" style:opacity={targets.backgroundAlpha} aria-hidden="true"></div>
+  <div class="lsg-bg" style:opacity={solid ? undefined : targets.backgroundAlpha} aria-hidden="true"></div>
   <header class="lsg-header" style:--lsg-gray={targets.titleGray}>
     <span class="lsg-title" data-testid={`${scope}-settings-title-${id}`}>{title}</span>
     <button
@@ -105,6 +108,19 @@
     /* 组底色的唯一出处（71）：回放面板里手写的「播放」「分析设置」两组也读它，四组同色（官方 `colourProvider.Background4`，`SettingsToolboxGroup.cs:89-94`）。 */
     background: var(--settings-toolbox-group-bg);
     transition: opacity 500ms var(--ease-out-quint);
+  }
+
+  /* 有意偏离官方（官方静止是 0.1 透明度的底，`SettingsToolboxGroup.cs:85`）：回放设置面板里的组静止就是不透明的 `--surface-2`，悬停微亮到 `--surface-3`，
+     背后不会有 HUD 文字透上来；动画走背景色，不走透明度。 */
+  .lsg-solid .lsg-bg {
+    background: var(--surface-2);
+    opacity: 1;
+    transition: background-color 500ms var(--ease-out-quint);
+  }
+
+  .lsg-solid:hover .lsg-bg,
+  .lsg-solid[data-pointer-in='true'] .lsg-bg {
+    background: var(--surface-3);
   }
 
   .lsg-header {
