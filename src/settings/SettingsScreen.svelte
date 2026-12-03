@@ -96,6 +96,7 @@
   import { hiddenDifficultiesStore, restoreAllHiddenDifficulties } from '../storage/libraryFlags.ts'
   import { afterLocalLibraryChange } from '../storage/localLibraryChanged.ts'
   import { deleteAllScores, scoreStore } from '../scores/scoreStore.ts'
+  import { deleteAllRoamData } from '../roam/appRoam.ts'
   import { deleteAllModPresets, modPresetStore } from '../mods/modPresets.ts'
   import { afterModPresetsChange } from '../mods/modPresetsChanged.ts'
   import { jukebox } from '../shell/jukebox.ts'
@@ -744,14 +745,22 @@
 
   /** 各类改动走各自的通道，收尾都照常通知，成功失败都一样（`afterLocalLibraryChange` / `afterModPresetsChange`）；
    *  皮肤库的变动由 `currentSkin.ts` 自己通知（`onLibraryChanged`）。模组预设不走谱面库的通道，选歌页不因此刷新。 */
+  /** #87：删全部谱面、删全部成绩时连同漫游的历史与会话快照一起清（`osu-web-roam-history`、`osu-web-roam-session`），内存里的会话一并作废。
+   *  漫游这一步失败（存储失败已由存储边界上报）不改变主动作的结果。 */
+  async function withRoamCleared(deleted: Promise<boolean>): Promise<boolean> {
+    const result = await deleted
+    await deleteAllRoamData().catch((error: unknown) => console.error('[roam] clearing roam history failed', error))
+    return result
+  }
+
   function deleteAllOf(kind: MaintenanceKind): Promise<boolean> {
     switch (kind) {
       case 'beatmaps':
-        return afterLocalLibraryChange(() => deleteAllBeatmapSets(library))
+        return withRoamCleared(afterLocalLibraryChange(() => deleteAllBeatmapSets(library)))
       case 'skins':
         return deleteAllSkins()
       case 'scores':
-        return afterLocalLibraryChange(() => deleteAllScores(scoreStore))
+        return withRoamCleared(afterLocalLibraryChange(() => deleteAllScores(scoreStore)))
       case 'mod-presets':
         return afterModPresetsChange(() => deleteAllModPresets(modPresetStore))
     }

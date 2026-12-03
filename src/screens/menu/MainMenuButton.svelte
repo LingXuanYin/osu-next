@@ -2,8 +2,9 @@
   // 05b 号票：主菜单目的地按钮（官方 `osu.Game/Screens/Menu/MainMenuButton.cs` + `ButtonArea.cs`
   // 的结构等价物）——斜切楔形，闲置态宽度收到 0，展开态撑到原始宽 `initialSize`（BUTTON_WIDTH + 楔形 Padding，`MainMenuButton.cs:74`）。
   // 版式取自 `design/screen-main-menu.html` 的 `.mm-button` 一节（该稿已把官方常量与像素/色值
-  // 自绘边界梳理清楚，这里按它落地成真实组件）。本项目只剩两个目的地按钮（设置/开始游玩），
-  // 见 05 号票面末尾"按钮只有 2 个"的记录与 `.scratch/rebuild/issues/05b-main-menu-screen.md`。
+  // 自绘边界梳理清楚，这里按它落地成真实组件）。
+  // #87：按钮从两个（设置 / 开始游玩）扩成五个（加 Play 子菜单的返回、Solo、Roam），状态从「展开 / 收起」扩成官方的三态
+  // `Contracted` / `Expanded` / `Exploded`（`MainMenuButton.cs:328-360`、`:403-408`）：进 Play 态时设置与开始游玩 Exploded（宽 200 ms OutExpo 涨到 2 倍、150 ms 淡出）。
   // 05f 号票：底色与投影、白色加法层（按下/触发）、悬停放大、标签透明度随宽度、图标跟拍——
   // 逐条照官方 `MainMenuButton.cs`，出处写在对应代码旁边。
   import { untrack } from 'svelte'
@@ -17,13 +18,18 @@
   import { animateNow } from '../../design/animateNow.ts'
   // 117（A-01）：按钮在主菜单屏里，所有长度是官方屏幕单位，脚本里换成 px 时乘它（CSS 里是同一个数的 `--u`）。
   import { liveMenuUnit, menuUnit } from './menuUnit.ts'
+  import type { MenuButtonKind, MenuButtonVisualState } from './mainMenuState.ts'
 
   interface Props {
-    role: 'settings' | 'play'
+    /** #87：哪一个按钮（决定图标、色条、宽度、触发音）。 */
+    kind: MenuButtonKind
+    /** 在 logo 的哪一侧（官方按钮行以 logo 占位为原点：设置、返回在左，Solo、Roam、开始游玩在右，`ButtonSystem.cs:110-135`）。挨着 logo 的那一侧带楔形重叠。 */
+    side: 'left' | 'right'
     label: string
-    /** 展开态才可交互；闲置态宽度收到 0、`tabindex=-1`（键盘导航只在展开态的两个按钮之间移动，
-     *  见 `MainMenu.svelte` 的 `nextButtonIndex`）。 */
-    expanded: boolean
+    /** 官方 `ButtonState`：只有 `expanded` 可交互；`contracted` 宽度收到 0、`exploded` 宽度涨到 2 倍并淡出，两者都 `tabindex=-1`、不接输入（`MainMenuButton.cs:296-297`）。 */
+    state: MenuButtonVisualState
+    /** 这一次状态变化是不是从 Initial 出来（官方 `ButtonSystem.cs:441`：只有离开 Initial 才延迟 150 ms，其余迁移不延迟）。 */
+    delayExpand?: boolean
     onActivate: () => void
     /** 用回调而不是 `bind:this` 转发 DOM 节点——父组件需要把两个按钮的引用收进一个数组做方向键
      *  导航，`null` 代表组件即将卸载（清理引用）。 */
@@ -37,7 +43,8 @@
      *  非响应式，每帧在 `frame()` 里读：宽度从当前宽 `ResizeTo(0, 400, InSine)`、整体 `FadeOut(800)` 线性。 */
     getExit?: () => { readonly buttonWidthFactor: number; readonly buttonAlpha: number } | null
   }
-  let { role, label, expanded, onActivate, bindEl, getBeatSyncSource = () => null, triggerCount = 0, getExit = () => null }: Props = $props()
+  let { kind, side, label, state, delayExpand = true, onActivate, bindEl, getBeatSyncSource = () => null, triggerCount = 0, getExit = () => null }: Props = $props()
+  const expanded = $derived(state === 'expanded')
 
   function refAction(node: HTMLButtonElement): { destroy(): void } {
     bindEl?.(node)
@@ -63,7 +70,11 @@
    * （设置 `Padding.Right`，`ButtonSystem.cs:113-115`；开始游玩 `Padding.Left`，`:179-181`）。所以是 160，不是 140。
    * 宽度、悬停宽、标签透明度的分母、点击门槛（`:297`）都按它算；`BUTTON_WIDTH` 只留作它的组成部分。
    */
-  const INITIAL_WIDTH = BUTTON_WIDTH + WEDGE_WIDTH
+  // #87：Roam 占官方 Multi 的位置，Multi 没有 Padding（`ButtonSystem.cs:153`），所以是 140；其余四个挨着 logo 或在各自一侧的首位，带 `WEDGE_WIDTH`。
+  const INITIAL_WIDTH = untrack(() => (kind === 'roam' ? BUTTON_WIDTH : BUTTON_WIDTH + WEDGE_WIDTH))
+  /** 官方 Exploded：`background.ResizeTo(initialSize × (2, 1), 200, OutExpo)`（`MainMenuButton.cs:354-358`）。 */
+  const EXPLODE_WIDTH_RATIO = 2
+  const EXPLODE_MS = 200
   /** 此刻的初始宽（px）：`INITIAL_WIDTH` 个屏幕单位。 */
   function initialPx(): number {
     return INITIAL_WIDTH * menuUnit()
@@ -159,7 +170,7 @@
   let domWidth: number | null = null
   // 182：展开 / 收起时挨着 logo 那一侧的负外边距（`-WEDGE_WIDTH` 个屏幕单位）随展开进度一起走：进度 0 → 1，缓动、时长、延迟与宽度那一段相同。
   // 官方是 `Flow.Spacing = (-WEDGE_WIDTH, 0)` 常量（`ButtonArea.cs:45`），本仓两个按钮各自带外边距，所以得自己跟着宽度走。
-  const expandChan = chan(untrack(() => expanded) ? 1 : 0)
+  const expandChan = chan(untrack(() => state) === 'contracted' ? 0 : 1)
   let marginOwned = false
 
   // 官方 `MainMenuButton` 的几个私有字段：`IsHovered`、`rightward`（`:195`）。
@@ -212,8 +223,8 @@
     buttonEl.classList.remove('is-resizing')
   }
 
-  /** 挨着 logo 那一侧的外边距属性（设置贴 logo 左缘、右侧外边距为负；开始游玩相反）。 */
-  const MARGIN_PROP = untrack(() => (role === 'settings' ? 'margin-right' : 'margin-left'))
+  /** 挨着 logo 那一侧的外边距属性（左侧的按钮右侧外边距为负；右侧的相反）。官方 `Flow.Spacing = (-WEDGE_WIDTH, 0)`（`ButtonArea.cs:45`）对相邻的每一对都成立，所以 Roam 也带。 */
+  const MARGIN_PROP = untrack(() => (side === 'left' ? 'margin-right' : 'margin-left'))
   function writeMargin(progress: number): void {
     buttonEl?.style.setProperty(MARGIN_PROP, `${-WEDGE_WIDTH * menuUnit() * progress}px`)
   }
@@ -238,20 +249,30 @@
     return { duration: cssMs(cs.getPropertyValue('--duration-menu-expand')), delay: cssMs(cs.getPropertyValue('--mm-expand-delay')) }
   }
 
-  function startExpand(now: number): void {
+  /** 各态的静止宽（布局 px）：收起 0、展开初始宽、Exploded 2 倍。 */
+  function restWidth(s: MenuButtonVisualState): number {
+    if (s === 'contracted') return 0
+    return s === 'exploded' ? initialPx() * EXPLODE_WIDTH_RATIO : initialPx()
+  }
+
+  function startExpand(now: number, from: MenuButtonVisualState): void {
     if (!buttonEl) return
     const tokens = expandTokens ?? readExpandTokens(buttonEl)
-    const duration = tokens.duration
-    const delay = expanded ? tokens.delay : 0
-    // 起点：JS 正接管着就取它此刻的值，否则就是上一个静止态（本次翻转之前的 `!expanded`）。
-    const fromWidth = widthOwned ? sample(widthChan, now) : expanded ? 0 : initialPx()
-    const fromProgress = marginOwned ? sample(expandChan, now) : expanded ? 0 : 1
-    const toProgress = expanded ? 1 : 0
+    const to = state
+    // 官方 `animateState()`：Expanded / Contracted 500 ms OutExpo；Exploded 200 ms OutExpo（`MainMenuButton.cs:333-358`）。
+    const duration = to === 'exploded' ? EXPLODE_MS : tokens.duration
+    // 只有离开 Initial 的展开才延迟（`ButtonSystem.cs:441`）；收起、Exploded、Play 态之间的迁移都不延迟。
+    const delay = to === 'expanded' && delayExpand ? tokens.delay : 0
+    // 起点：JS 正接管着就取它此刻的值，否则就是上一个静止态。
+    const fromWidth = widthOwned ? sample(widthChan, now) : restWidth(from)
+    const fromProgress = marginOwned ? sample(expandChan, now) : from === 'contracted' ? 0 : 1
+    const toProgress = to === 'contracted' ? 0 : 1
     const t0 = now + delay
-    widthTargetIsRest = true
+    // Exploded 的 2 倍宽不是 CSS 的静止宽之一：走完也留着内联宽（直到下一次状态变化）。
+    widthTargetIsRest = to !== 'exploded'
     widthOwned = true
     widthChan.base = fromWidth
-    widthChan.segs = [{ t0, t1: t0 + duration, from: fromWidth, to: expanded ? initialPx() : 0, ease: Easing.OutExpo }]
+    widthChan.segs = [{ t0, t1: t0 + duration, from: fromWidth, to: restWidth(to), ease: Easing.OutExpo }]
     marginOwned = true
     expandChan.base = fromProgress
     expandChan.segs = [{ t0, t1: t0 + duration, from: fromProgress, to: toProgress, ease: Easing.OutExpo }]
@@ -260,12 +281,13 @@
     writeMargin(fromProgress)
   }
 
-  let lastExpanded = untrack(() => expanded)
+  let lastState = untrack(() => state)
   $effect(() => {
-    const e = expanded
-    if (e === lastExpanded) return
-    lastExpanded = e
-    startExpand(performance.now())
+    const s = state
+    if (s === lastState) return
+    const from = lastState
+    lastState = s
+    startExpand(performance.now(), from)
   })
 
   // ---------------------------------------------------------------------------------------------
@@ -297,7 +319,7 @@
     hovered = true
     prevPhase = -1
     // 44（E6）：官方 `OnHover` 里 `sampleHover?.Play()`（`:228`），在展开态与宽度门槛两个前置之后；直接播，没有音高随机、没有节流、不经通用悬停音。
-    uiSounds.play({ sample: MENU_BUTTON_HOVER_SAMPLE, tag: `menu-button-hover:${role}` })
+    uiSounds.play({ sample: MENU_BUTTON_HOVER_SAMPLE, tag: `menu-button-hover:${kind}` })
     resizeTo(initialPx() * HOVER_WIDTH_RATIO, now, false) // `:229`
     const beat = resolveBeatSyncFrame(getBeatSyncSource(), now)
     const untilNextBeat = (1 - beat.phase) * beat.beatLength // 官方 `TimeUntilNextBeat`
@@ -349,6 +371,9 @@
    * 回车、空格合成的点击 `detail` 是 0，照常触发。
    */
   function handleClick(event: MouseEvent): void {
+    // #87：只有 Expanded 接输入（官方 `HandleNonPositionalInput` / `HandlePositionalInput` 都要求 `State == Expanded`，`MainMenuButton.cs:296-297`）。
+    // Exploded 的按钮可能还持有 DOM 焦点（刚点过它），回车合成的点击也到这里，所以在这里挡住，不靠 tabindex。
+    if (!expanded) return
     const width = buttonEl ? buttonEl.getBoundingClientRect().width / stageScale() : initialPx()
     if (event.detail > 0 && width / initialPx() < POSITIONAL_MIN_RATIO) return
     onActivate()
@@ -405,6 +430,7 @@
       const last = widthChan.segs[widthChan.segs.length - 1]
       const finished = last === undefined || now >= last.t1
       written = sample(widthChan, now)
+      // Exploded 走完时 `widthTargetIsRest` 为假：停在 2 倍宽上（不交还 CSS），直到下一次状态变化。
       if (finished && widthTargetIsRest) releaseWidth()
       else {
         buttonEl.style.width = `${written}px`
@@ -501,8 +527,12 @@
   type="button"
   class="mm-button"
   class:is-expanded={expanded}
-  data-role={role}
-  data-testid="menu-button-{role}"
+  class:is-exploded={state === 'exploded'}
+  data-role={kind}
+  data-side={side}
+  data-state={state}
+  data-testid="menu-button-{kind}"
+  style:--mm-button-width={INITIAL_WIDTH}
   tabindex={expanded ? 0 : -1}
   onclick={handleClick}
   onpointerenter={handleEnter}
@@ -514,14 +544,23 @@
   <span class="mm-button-fill" bind:this={fillEl} aria-hidden="true"></span>
   <span class="mm-button-label" bind:this={labelEl}>
     <span class="mm-button-icon" bind:this={iconEl} aria-hidden="true">
-      {#if role === 'play'}
+      {#if kind === 'play'}
         <!-- 46f（D2）：开始游玩用原创几何的圆形标志（实心圆加一圈环）。官方这一格是 OsuIcon.Logo（ButtonSystem.cs:178），字形不可抄；本仓的标志也是圆形。环宽 2.5 与 FA 实心图标的笔画同重（视觉循环第一轮定），盘径 3.5 让环与盘之间的空隙与环宽相称（第二轮定）。 -->
         <svg class="mm-play-mark" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
           <circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" />
           <circle cx="8" cy="8" r="3.5" />
         </svg>
-      {:else}
+      {:else if kind === 'settings'}
         <Icon name="cog" />
+      {:else if kind === 'back'}
+        <!-- #87：官方是 OsuIcon.PrevCircle（`ButtonSystem.cs:116`），字形不可抄；用已登记的 Font Awesome。 -->
+        <Icon name="chevron-left" />
+      {:else if kind === 'solo'}
+        <!-- #87：官方是 OsuIcon.Player（`ButtonSystem.cs:152`），字形不可抄；用已登记的 Font Awesome。 -->
+        <Icon name="play-circle" />
+      {:else}
+        <!-- #87：Roam 是本仓新增（官方没有），图标取已登记的 Font Awesome `random`。 -->
+        <Icon name="random" />
       {/if}
     </span>
     <span class="mm-button-text">{label}</span>
@@ -556,12 +595,7 @@
   }
   /* 05f：按钮行以 logo 占位为原点排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`，`ButtonSystem.cs:134/137`）。
    * 设置贴占位的左缘外侧、只向左长；开始游玩贴右缘外侧、只向右长。`.mm-row` 是网格，列宽见 `MainMenu.svelte`。 */
-  .mm-button[data-role='settings'] {
-    justify-self: end;
-  }
-  .mm-button[data-role='play'] {
-    justify-self: start;
-  }
+  /* #87：两侧各是一个弹性行（`MainMenu.svelte` 的 `.mm-side`），左侧行靠 logo 右对齐、右侧行靠 logo 左对齐；按钮在行里按官方次序排。 */
   /* 05d 号票（DEBTS D97）：离开 Initial 时，按钮的展开变换（宽度与负边距）推迟 `--mm-expand-delay`（150 ms）。
    * 官方 `ButtonSystem.cs:441` 的 `BeginDelayedSequence(150)` 包住 `b.ButtonSystemState = state`，里面
    * `MainMenuButton.animateState()`（`MainMenuButton.cs:328-360`）的 `background.ResizeTo(...)`、`FadeIn` 是变换，
@@ -577,16 +611,24 @@
    * 变量在 `MainMenu.svelte` 的 `.menu-stage` 上声明；兜底 0ms 让本组件脱离主菜单使用时不带延迟。
    * 收起不漏延迟的计时读数：`tests/05d-main-menu-expand-delay.spec.ts` 第二条用例（`05d-collapse` annotation）。 */
   .mm-button.is-expanded {
-    width: calc(var(--u) * 160); /* INITIAL_WIDTH（脚本），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74` */
+    /* INITIAL_WIDTH（脚本，内联在 `--mm-button-width`），即 BUTTON_WIDTH 140 + WEDGE_WIDTH 20，`MainMenuButton.cs:74`；Roam 没有楔形，140。 */
+    width: calc(var(--u) * var(--mm-button-width, 160));
     opacity: 1; /* 展开：整体透明度淡入到 1，官方 `FadeIn(expand_duration / 6f)`（`MainMenuButton.cs:351`），见 `--duration-menu-expand-fade` */
     transition: opacity var(--duration-menu-expand-fade) linear var(--mm-expand-delay, 0ms);
   }
   /* 官方 `WEDGE_WIDTH=20` 的负向重叠（`Flow.Spacing=(-WEDGE_WIDTH,0)`），让相邻楔形互相咬合。 */
-  .mm-button.is-expanded[data-role='settings'] {
+  .mm-button.is-expanded[data-side='left'],
+  .mm-button.is-exploded[data-side='left'] {
     margin-right: calc(var(--u) * -20);
   }
-  .mm-button.is-expanded[data-role='play'] {
+  .mm-button.is-expanded[data-side='right'],
+  .mm-button.is-exploded[data-side='right'] {
     margin-left: calc(var(--u) * -20);
+  }
+  /* #87：官方 Exploded（`MainMenuButton.cs:354-358`）：`FadeOut(explode_duration / 4 × 3)` = 150 ms，线性；宽度由脚本写（2 倍，200 ms OutExpo）。 */
+  .mm-button.is-exploded {
+    opacity: 0;
+    transition: opacity calc(var(--duration-menu-expand) * 0.3) linear;
   }
   /* 05f：JS 接管宽度的悬停放大与复原（见脚本里的 `resizeTo()`）、以及退场时，CSS 的 opacity 过渡让位。 */
   /* `is-resizing` 由脚本的 `classList` 命令式加减（见 `resizeTo()` / `releaseWidth()`），模板里看不见，所以用 `:global`。 */
@@ -625,10 +667,18 @@
     background: var(--text-tertiary);
     pointer-events: none;
   }
-  .mm-button[data-role='play'] .mm-button-fill::before {
+  .mm-button[data-side='right'] .mm-button-fill::before {
     left: auto;
     right: 0;
     background: var(--accent);
+  }
+  /* #87：Play 子菜单的色条。Solo 与开始游玩同色（官方两者同为 (102, 68, 204)，`ButtonSystem.cs:152`、`:178`）；Roam 占 Multi 的位置，取深一档
+   * （官方 Multi 比 Solo 暗一点，`:153`）；返回取灰（官方是暗灰蓝 (51, 58, 94)，`:116`）。官方色值不抄，都用本站令牌。 */
+  .mm-button[data-role='roam'] .mm-button-fill::before {
+    background: var(--accent-strong);
+  }
+  .mm-button[data-role='back'] .mm-button-fill::before {
+    background: var(--text-muted);
   }
   /* 悬停提亮一档（纯 CSS，不碰官方的放大与图标节拍）；按下与触发的白层仍是 `::after`。 */
   .mm-button:hover .mm-button-fill {
@@ -681,10 +731,11 @@
     opacity: 0;
     pointer-events: none;
   }
-  .mm-button[data-role='settings'] .mm-button-label {
+  .mm-button[data-side='left'] .mm-button-label {
     padding-right: calc(var(--u) * 20);
   }
-  .mm-button[data-role='play'] .mm-button-label {
+  /* Roam 没有 Padding（官方 Multi，`ButtonSystem.cs:153`）。 */
+  .mm-button[data-side='right']:not([data-role='roam']) .mm-button-label {
     padding-left: calc(var(--u) * 20);
   }
 

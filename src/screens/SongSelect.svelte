@@ -249,7 +249,8 @@
   import { latestTriggeredBeat } from '../shell/beatSync.ts'
   import { DEFAULT_BEAT_LENGTH } from '../beatmap/controlPoints.ts'
   import { pushError, pushInfo } from '../shell/notifications.ts'
-  import { peekPresentRequest, consumePresentRequest, subscribePresentRequests } from '../shell/presentBeatmap.ts'
+  import { peekPresentTarget, consumePresentRequest, subscribePresentRequests } from '../shell/presentBeatmap.ts'
+  import { armPresentStart, exactPresentRow, stepPresentStart, type PresentStartLatch } from './songSelectPresentStart.ts'
   import { computeVisibleRange, leadingSpacerHeight, trailingSpacerHeight } from './songSelectVirtualList.ts'
   import { formatMatchCount } from './songSelectMatchCount.ts'
   import { CORE_MODS, EXCLUSION_GROUPS, anyModUnranked, type CoreModDef, type ModType } from '../mods/catalogue.ts'
@@ -2477,13 +2478,51 @@
    *  选中立即落定（官方直接写 `Beatmap.Value`，没有防抖）；别的模式的，`selectRow` 先切模式。
    *  库没读完、选中项还没恢复、或那个集合还没出现在库里（点击发生在导入收尾的 `refresh()` 之前）时请求留着，等下一次列表变化再试。 */
   function presentRequestedSet(): void {
-    const setId = peekPresentRequest()
-    if (setId === null || suspended || !restoredInitialSelection) return
-    const row = presentRowForSet(setId)
+    const target = peekPresentTarget()
+    if (target === null || suspended || !restoredInitialSelection) return
+    const setId = target.setId
+    // #87：带了目标难度（漫游）先按在线难度号找完全匹配的那一张（官方 `PresentBeatmap` 的难度谓词，`OsuGame.cs:732`）；找不到退回现有规则。
+    const exact = exactPresentRow(allRows.filter((r) => r.set.id === setId), target.beatmapId, target.md5)
+    const row = exact ?? presentRowForSet(setId)
     if (!row) return
     consumePresentRequest()
+    presentStartLatch = null
     selectRow(row, 'now')
+    // #87：`start` 只在完全匹配时上闩（找不到时只选中、不开局，免得开错图）；就绪即开、离开即撤，见 `songSelectPresentStart.ts`。
+    if (target.start && exact !== undefined) {
+      presentStartLatch = armPresentStart(presentRowKey(exact), performance.now())
+      stepPresentStartLatch()
+    }
   }
+
+  // ---- #87 「选中即开局」的闩（漫游的 ▶ / Next）----
+  let presentStartLatch: PresentStartLatch | null = null
+  const presentRowKey = (row: SongSelectRow): string => `${row.set.id}/${row.diff.difficultyFilename}`
+  function stepPresentStartLatch(): void {
+    if (presentStartLatch === null) return
+    const selected = untrack(() => carouselSelected)
+    const step = stepPresentStart(presentStartLatch, {
+      selectedKey: selected ? presentRowKey(selected) : null,
+      canStart: untrack(() => canStartSelected),
+      active: !suspended && !exitingStack,
+      now: performance.now(),
+    })
+    presentStartLatch = step.latch
+    if (step.start) startSelected()
+  }
+  $effect(() => {
+    // 选中、开局条件、挂起变化时推一步闩（读这几个值即订阅）。
+    void carouselSelected
+    void canStartSelected
+    void suspended
+    void exitingStack
+    untrack(stepPresentStartLatch)
+  })
+  // 目标一直没落地时按时限撤（闩不能挂着过后突然开局）：没有别的变化来推它，就每秒推一次。
+  $effect(() => {
+    const timer = setInterval(stepPresentStartLatch, 1000)
+    return () => clearInterval(timer)
+  })
 
   /** 301：呈现一个集合时选它的哪一张。列表里（搜索、分组之后）可见的当前模式的行优先，然后是库里同集合的当前模式的第一张，再是集合里第一张；
    *  隐藏的难度不算（与 `allRows` 同口径）。见 `presentRowFor`。 */
@@ -2495,6 +2534,9 @@
   }
   $effect(() => {
     void sortedRows // 列表变化时重试
+    // #87：挂起时（游玩、结算页在上面）到的请求，回到选歌页时重试。请求到达时 `presentRequestedSet` 读到挂起就返回，
+    // 而这个 effect 上一次运行时还没有请求、没读到 `suspended`，不显式读就不会因为恢复而重跑（结算页 Next 走的就是这条）。
+    void suspended
     presentRequestedSet()
   })
   $effect(() => subscribePresentRequests(presentRequestedSet))
@@ -4811,8 +4853,11 @@
     forgetReplacedBeatmaps(report.outcomes)
     importError = report.importError
     await refresh()
-    if (presentImportedSet(report.outcomes)) return
-    presentImportedRuleset(report.outcomes)
+    // #87：漫游下载（▶、预下载）进库不跳到刚导入的集合、不切模式：▶ 经信箱自己选中要开的那张，预下载的那张要等 Next 才开。选中照常认领。
+    if (report.origin !== 'roam') {
+      if (presentImportedSet(report.outcomes)) return
+      presentImportedRuleset(report.outcomes)
+    }
     await reacquireSelectionAfterImport(report.outcomes)
   }
 

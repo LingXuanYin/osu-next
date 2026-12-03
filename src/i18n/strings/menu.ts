@@ -10,6 +10,10 @@ export const MenuStrings = {
   // ---- 按钮（官方 `ButtonSystemStrings.Settings` / `Play`，官方是小写的样式）----
   settings: msg('menu.button.settings', 'Settings'),
   play: msg('menu.button.play', 'Play'),
+  // #87：Play 子菜单（官方 `ButtonSystemStrings.Solo` / `Back`，`ButtonSystemStrings.cs:15`、`:50`；Roam 是本仓新增，官方没有）。
+  solo: msg('menu.button.solo', 'Solo'),
+  roam: msg('menu.button.roam', 'Roam'),
+  back: msg('menu.button.back', 'Back'),
   logoLabel: msg('menu.logo_label', 'su!webo logo, click to expand or collapse the menu'),
 
   // ---- 主菜单提示的标题（官方 `MenuTipStrings.MenuTipTitle`：`a tip for you:`，冒号在标题里；本仓标题半粗、冒号不粗，所以拆成标题与分隔两条）----

@@ -30,7 +30,7 @@ export function toggleToolbarByUser(state: ToolbarVisibility): ToolbarVisibility
   return { visible: !state.visible, hiddenByUser: state.visible }
 }
 
-export type MenuStage = 'initial' | 'topLevel'
+export type MenuStage = 'initial' | 'topLevel' | 'play'
 
 export interface ToolbarStep {
   readonly action: 'show' | 'hide'
@@ -45,7 +45,8 @@ const EXPAND_SHOW_DELAY_MS = 200
 /** 主菜单按钮系统从 `from`（`null` = 这一屏刚到达）变到 `to` 时，工具栏要做什么、延迟多久；没变化返回 null。 */
 export function menuStageToolbarStep(from: MenuStage | null, to: MenuStage): ToolbarStep | null {
   if (from === null) return { action: to === 'initial' ? 'hide' : 'show', delayMs: 0 }
-  if (from === to) return null
-  if (to === 'topLevel') return { action: 'show', delayMs: EXPAND_SHOW_DELAY_MS }
+  // #87：TopLevel 与 Play 之间互换不动工具栏（官方 `updateLogoState` 只在进出 Initial 时 Show / Hide，`ButtonSystem.cs:462-505`）。
+  if (from === to || (from !== 'initial' && to !== 'initial')) return null
+  if (to !== 'initial') return { action: 'show', delayMs: EXPAND_SHOW_DELAY_MS }
   return { action: 'hide', delayMs: TOP_LEVEL_BUTTON_AREA_ALPHA * COLLAPSE_HIDE_DELAY_PER_ALPHA_MS }
 }

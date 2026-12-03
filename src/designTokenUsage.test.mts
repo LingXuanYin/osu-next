@@ -84,6 +84,16 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--flash-alpha', '--mm-bottom-alpha', '--mm-bottom-scale', '--mm-expand-delay', '--mm-row-offset'],
   },
   {
+    declaredIn: 'src/screens/menu/MainMenuButton.svelte',
+    how: '#87：`--mm-button-width`（按钮展开宽度，官方单位：Roam 占官方 Multi 的位置、没有 padding 为 140，其余 160）是 Svelte 的 `style:--x={…}` 指令，写在按钮根节点上',
+    names: ['--mm-button-width'],
+  },
+  {
+    declaredIn: 'src/shell/RoamOverlay.svelte',
+    how: '#87：`--card-star`（推荐卡左缘斜切色条的星级色，`starColour()` 算出）是 Svelte 的 `style:--x={…}` 指令，写在每张卡的根节点上',
+    names: ['--card-star'],
+  },
+  {
     declaredIn: 'src/shell/Triangles.svelte',
     how: '三角纹原语的行内样式（285 起是一个画布）：`style:--tri-u={…}`（一个单位的 CSS 长度）与 `style:--tri-pad={…}`（`ClampAxes = Y` 时画布左右宽出的单位数）指令写在层根节点上',
     names: ['--tri-pad', '--tri-u'],

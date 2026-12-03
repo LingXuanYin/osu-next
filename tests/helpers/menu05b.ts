@@ -28,6 +28,8 @@ export interface MenuFixtureOptions {
    *  见 `src/storage/setContentHash.ts`），仅靠不同的 `setId`/`version` 字段不够保险——显式给
    *  标题也不同，排除任何"内容判重"层面的歧义。 */
   readonly title?: string
+  /** #87：`[Metadata] BeatmapID`（在线难度号），缺省 0。漫游按它认难度、选中即开局。 */
+  readonly beatmapId?: number
 }
 
 export function buildMenuTestOsu(opts: MenuFixtureOptions): string {
@@ -56,7 +58,7 @@ ArtistUnicode:05b-agent
 Creator:05b-agent
 Version:${opts.version}
 Tags:
-BeatmapID:0
+BeatmapID:${opts.beatmapId ?? 0}
 BeatmapSetID:${opts.setId}
 
 [Difficulty]

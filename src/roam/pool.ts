@@ -32,6 +32,8 @@ export interface CandidatePoolDeps {
   now(): number
   /** 每会话的页数预算（上游 `ExtendedPageBudget` = 24）。 */
   pageBudget: number
+  /** #87：一页里有新集合落池之后调用（会话据此先把列表补出来，不等这一轮补给走完：补到水位可能要翻好几页、每页间隔 1.5 s）。 */
+  onPageMerged?(): void
 }
 
 export const PAGE_INTERVAL_MS = 1500
@@ -96,7 +98,9 @@ export function createCandidatePool(deps: CandidatePoolDeps): CandidatePool {
         continue
       }
       failures = 0
-      if (merge(page.sets) === 0) {
+      const added = merge(page.sets)
+      if (added > 0) deps.onPageMerged?.()
+      if (added === 0) {
         // 偏移与排序都绑在 rotation 上：这一页没有新东西就换一轮。
         rotation += 1
         emptyStreak += 1

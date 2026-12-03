@@ -55,7 +55,7 @@ test('下载成功：进度 → 导入 → 刷新库 → 回到空闲；下载�
     o.onProgress?.(50, 100)
     return outcome(`${c.setId}.osz`)
   })
-  await manager.request(card(1))
+  await manager.request(card(1), 'listing')
   assert.deepEqual(
     views[1]!.map((v) => v?.phase ?? 'idle'),
     ['queued', 'downloading', 'downloading', 'importing', 'idle'],
@@ -88,7 +88,7 @@ test('导入已经成功、只是刷新曲库失败：不算下载失败，记�
       },
     })
     manager.subscribe((_, view) => views.push(view))
-    await manager.request(card(7))
+    await manager.request(card(7), 'listing')
   } finally {
     console.error = original
   }
@@ -104,7 +104,7 @@ test('进度：没收到数据、或镜像没给大小时是 null（不定进度
     o.onProgress?.(10, 100)
     return outcome(`${c.setId}.osz`)
   })
-  await manager.request(card(3))
+  await manager.request(card(3), 'listing')
   assert.deepEqual(
     views[3]!.map((v) => (v === null ? 'idle' : v.progress)),
     [null, null, null, 0.1, 1, 'idle'],
@@ -121,8 +121,8 @@ test('一次只下一个：第二个排队，第一个结束才开始', async ()
     order.push(`end:${c.setId}`)
     return outcome(`${c.setId}.osz`)
   })
-  const a = manager.request(card(1))
-  const b = manager.request(card(2))
+  const a = manager.request(card(1), 'listing')
+  const b = manager.request(card(2), 'listing')
   await new Promise((r) => setTimeout(r, 5))
   assert.deepEqual(order, ['start:1'])
   assert.equal(manager.viewOf(2)!.phase, 'queued')
@@ -139,7 +139,7 @@ test('同一个集合重复点击不会重复下载', async () => {
     await new Promise((r) => setTimeout(r, 5))
     return outcome(`${c.setId}.osz`)
   })
-  await Promise.all([manager.request(card(1)), manager.request(card(1))])
+  await Promise.all([manager.request(card(1), 'listing'), manager.request(card(1), 'listing')])
   assert.equal(calls, 1)
 })
 
@@ -150,7 +150,7 @@ test('换镜像时在卡片与通知上说明（谁失败了、接着试谁、�
     o.onAttempt?.({ mirror: 'sayobot', failures: [new MirrorError('mino', 'network', 'x'), new MirrorError('osudirect', 'http', 'y', 404)], notes: ['verySlow'] })
     return outcome('3.osz', 'sayobot')
   })
-  await manager.request(card(3))
+  await manager.request(card(3), 'listing')
   const messages = views[3]!.map((v) => v?.message ?? null)
   assert.ok(messages.some((m) => m !== null && /Mino/.test(m) && /osu\.direct/.test(m) && /larger/.test(m)), `messages: ${JSON.stringify(messages)}`)
   assert.ok(messages.some((m) => m !== null && /SayoBot/.test(m) && /slow/i.test(m)))
@@ -161,7 +161,7 @@ test('全部失败：卡片留下失败说明（点一下可重试），弹错�
   const { manager, log } = harness(async () => {
     throw new AllMirrorsFailedError([new MirrorError('mino', 'network', 'x'), new MirrorError('osudirect', 'http', 'y', 500)])
   })
-  await manager.request(card(4))
+  await manager.request(card(4), 'listing')
   const view = manager.viewOf(4)!
   assert.equal(view.phase, 'failed')
   assert.match(view.message ?? '', /Mino/)
@@ -170,7 +170,7 @@ test('全部失败：卡片留下失败说明（点一下可重试），弹错�
   assert.ok(log.includes('dismiss:download-4'))
   assert.ok(!log.some((l) => l.startsWith('import:')))
   // 失败态可以重新请求
-  await manager.request(card(4))
+  await manager.request(card(4), 'listing')
   assert.equal(log.filter((l) => l.startsWith('error:')).length, 2)
 })
 
@@ -179,7 +179,7 @@ test('取消（通知卡上的取消）：回到空闲，不导入，不弹错�
     await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
     return outcome('x')
   })
-  const p = manager.request(card(5))
+  const p = manager.request(card(5), 'listing')
   await new Promise((r) => setTimeout(r, 5))
   manager.cancel(5)
   await p
@@ -201,9 +201,9 @@ test('下载用的偏好每次请求时现读（无视频、镜像选择）', as
     getPrefs: () => ({ setting: 'mino', noVideo }),
     notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
   })
-  await manager.request(card(1))
+  await manager.request(card(1), 'listing')
   noVideo = false
-  await manager.request(card(2))
+  await manager.request(card(2), 'listing')
   assert.deepEqual(seen, [
     [true, 'mino'],
     [false, 'mino'],
@@ -234,37 +234,37 @@ const failing = (c: ListingCard): never => {
 
 test('73a 批事件：单个下载成功，带它的集合号', async () => {
   const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
-  await manager.request(card(1))
+  await manager.request(card(1), 'listing')
   assert.deepEqual(events, [1])
 })
 
 test('73a 批事件：两个排队的都成功，队列空时只通知一次，是最后导入成功的那个', async () => {
   const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
-  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  await Promise.all([manager.request(card(1), 'listing'), manager.request(card(2), 'listing')])
   assert.deepEqual(events, [2])
 })
 
 test('73a 批事件：成功之后最后一个失败，仍在队列空时通知，是这一批里最后成功的那个', async () => {
   const { manager, events } = batchHarness(async (c) => (c.setId === 2 ? failing(c) : outcome(`${c.setId}.osz`)))
-  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  await Promise.all([manager.request(card(1), 'listing'), manager.request(card(2), 'listing')])
   assert.deepEqual(events, [1])
 })
 
 test('73a 批事件：前一个失败、后一个成功，通知后一个', async () => {
   const { manager, events } = batchHarness(async (c) => (c.setId === 1 ? failing(c) : outcome(`${c.setId}.osz`)))
-  await Promise.all([manager.request(card(1)), manager.request(card(2))])
+  await Promise.all([manager.request(card(1), 'listing'), manager.request(card(2), 'listing')])
   assert.deepEqual(events, [2])
 })
 
 test('73a 批事件：一个都没成功（失败、取消、导入抛错）不通知', async () => {
   const bad = batchHarness(async (c) => failing(c))
-  await bad.manager.request(card(7))
+  await bad.manager.request(card(7), 'listing')
 
   const cancelling = batchHarness(async (_c, o) => {
     await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
     return outcome('x')
   })
-  const p = cancelling.manager.request(card(8))
+  const p = cancelling.manager.request(card(8), 'listing')
   await new Promise((r) => setTimeout(r, 5))
   cancelling.manager.cancel(8)
   await p
@@ -283,7 +283,7 @@ test('73a 批事件：一个都没成功（失败、取消、导入抛错）不�
       notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
     })
     importing.subscribeBatchImported((setId) => events.push(setId))
-    await importing.request(card(9))
+    await importing.request(card(9), 'listing')
   } finally {
     console.error = original
   }
@@ -297,15 +297,15 @@ test('73a 批事件：排队中被取消的集合会出队——取消之后下�
     if (c.setId === 1) await gate
     return outcome(`${c.setId}.osz`)
   })
-  const first = manager.request(card(1))
-  const second = manager.request(card(2))
+  const first = manager.request(card(1), 'listing')
+  const second = manager.request(card(2), 'listing')
   await new Promise((r) => setTimeout(r, 5))
   manager.cancel(2) // 2 还在排队
   release()
   await Promise.all([first, second])
   assert.deepEqual(events, [1], '取消的 2 不拖住队列，1 一结束就是队列空')
   // 之后再下一个：依然能通知，没有残留的「队列里还有 2」。
-  await manager.request(card(3))
+  await manager.request(card(3), 'listing')
   assert.deepEqual(events, [1, 3])
 })
 
@@ -316,9 +316,9 @@ test('73a 批事件：队列里最后一个排着的被取消，这一批在前�
     if (c.setId === 1) await gate
     return outcome(`${c.setId}.osz`)
   })
-  const first = manager.request(card(1))
-  const second = manager.request(card(2))
-  const third = manager.request(card(3))
+  const first = manager.request(card(1), 'listing')
+  const second = manager.request(card(2), 'listing')
+  const third = manager.request(card(3), 'listing')
   await new Promise((r) => setTimeout(r, 5))
   manager.cancel(3)
   release()
@@ -337,4 +337,91 @@ test('73a 库里集合的 id：按在线集合号找谱面库里的那一份；�
   assert.equal(librarySetIdOf(metas, 99), null)
   assert.equal(librarySetIdOf(metas, -1), null)
   assert.equal(librarySetIdOf(metas, 0), null)
+})
+
+// #87 来源隔离：漫游的下载（`source: 'roam'`）导入完成后绝不能触发谱面列表的「下完自动跳转」（`presentAfterDownload` 订阅的就是批事件）。
+test('#87 批事件：只有漫游来源的下载，导入成功也不通知', async () => {
+  const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
+  await manager.request(card(1), 'roam')
+  await Promise.all([manager.request(card(2), 'roam'), manager.request(card(3), 'roam')])
+  assert.deepEqual(events, [])
+})
+
+test('#87 批事件：列表与漫游混在一批里，通知的是列表来源里最后导入成功的那个', async () => {
+  const { manager, events } = batchHarness(async (c) => outcome(`${c.setId}.osz`))
+  await Promise.all([manager.request(card(1), 'listing'), manager.request(card(2), 'roam')])
+  assert.deepEqual(events, [1])
+})
+
+test('#87 批事件：列表的这一批不等排在后面的漫游下载（漫游的导入在游玩中会被闸门挡住，不能拖住列表的跳转）', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, events } = batchHarness(async (c) => {
+    if (c.setId === 2) await gate
+    return outcome(`${c.setId}.osz`)
+  })
+  const first = manager.request(card(1), 'listing')
+  const second = manager.request(card(2), 'roam')
+  await first
+  assert.deepEqual(events, [1])
+  release()
+  await second
+  assert.deepEqual(events, [1])
+})
+
+test('#87 批事件：漫游先请求的集合，列表再点一次同一集合，来源升为列表（用户在列表里点了它，下完照列表的规矩跳转）', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, events } = batchHarness(async (c) => {
+    await gate
+    return outcome(`${c.setId}.osz`)
+  })
+  const roam = manager.request(card(5), 'roam')
+  const listing = manager.request(card(5), 'listing')
+  assert.equal(roam, listing)
+  release()
+  await listing
+  assert.deepEqual(events, [5])
+})
+
+test('#87 导入时带上来源：漫游下载交给导入的是 roam；同一集合被谱面列表再点一次（升级成 listing）就按 listing 导入', async () => {
+  const sources: string[] = []
+  let release = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const manager = createDownloadManager({
+    download: async (c) => {
+      if (c.setId === 2) await gate
+      return outcome(`${c.setId}.osz`)
+    },
+    importFile: async (_file, source) => void sources.push(source),
+    afterImport: async () => undefined,
+    getPrefs: () => ({ setting: 'auto', noVideo: true }),
+    notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+  })
+  await manager.request(card(1), 'roam')
+  const pending = manager.request(card(2), 'roam')
+  void manager.request(card(2), 'listing')
+  release()
+  await pending
+  assert.deepEqual(sources, ['roam', 'listing'])
+})
+
+test('#87 漫游来源的下载一律优先无视频版（决策 1），不看玩家的「无视频」偏好；谱面列表照偏好', async () => {
+  const seen: { setId: number; noVideo: boolean }[] = []
+  const manager = createDownloadManager({
+    download: async (c, o) => {
+      seen.push({ setId: c.setId, noVideo: o.noVideo })
+      return outcome(`${c.setId}.osz`)
+    },
+    importFile: async () => undefined,
+    afterImport: async () => undefined,
+    getPrefs: () => ({ setting: 'auto', noVideo: false }),
+    notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+  })
+  await manager.request(card(1), 'roam')
+  await manager.request(card(2), 'listing')
+  assert.deepEqual(seen, [
+    { setId: 1, noVideo: true },
+    { setId: 2, noVideo: false },
+  ])
 })

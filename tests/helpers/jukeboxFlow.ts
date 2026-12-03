@@ -136,8 +136,8 @@ export async function goToMenu(page: Page): Promise<void> {
 }
 
 /**
- * 主菜单 → （Initial 才点 logo 展开）→ 「开始游玩」→ 选歌页（`App.svelte` 的 `handleMenuPlay`）。
- * 49x：从别的屏返回的主菜单已经是 TopLevel，再点 logo 就是触发「开始游玩」本身（`ButtonSystem.cs:390-404`），所以按 `data-stage` 决定要不要点 logo。
+ * 主菜单 → （Initial 才点 logo 展开）→ Play → Solo → 选歌页（`App.svelte` 的 `handleMenuPlay`；#87 起 Play 先展开成 Solo / Roam / Back）。
+ * 49x：从别的屏返回的主菜单已经是 TopLevel，按 `data-stage` 决定从哪一级开始点（`navigation.ts` 的 `enterSoloFromMainMenu`）。
  */
 export async function enterSongSelectFromMenu(page: Page): Promise<void> {
   await playFromMainMenu(page)

@@ -25,7 +25,7 @@ function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; fil
     waterCalls: 0,
     requests: [] as { setId: number; source: string }[],
     cancels: [] as number[],
-    presents: [] as [string, { beatmapId: number; start: true }][],
+    presents: [] as [string, { beatmapId: number; md5: string; start: true }][],
     views: new Map<number, RoamDownloadView>(),
     inflight: new Map<number, { promise: Promise<void>; settle: () => void }>(),
     listeners: new Set<(setId: number, view: RoamDownloadView | null) => void>(),
@@ -132,7 +132,7 @@ test('▶ 没下载过：先 request（来源 roam），导入完才 present，�
   assert.equal(session.current()!.diff.beatmapId, 20)
   w.release(2)
   assert.equal(await p, 'started')
-  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, md5: 'md5-20', start: true }]])
 })
 
 test('▶ 库里已有：不下载，直接 present', async () => {
@@ -140,7 +140,7 @@ test('▶ 库里已有：不下载，直接 present', async () => {
   await session.fill()
   assert.equal(await session.play(10), 'started')
   assert.deepEqual(w.requests, [])
-  assert.deepEqual(w.presents, [['lib-1', { beatmapId: 10, start: true }]])
+  assert.deepEqual(w.presents, [['lib-1', { beatmapId: 10, md5: 'md5-10', start: true }]])
 })
 
 test('▶ 列表里没有的难度号 -> ignored；下载失败（库里仍然没有）-> failed，不 present', async () => {
@@ -242,7 +242,7 @@ test('整条路径：▶ -> 开局预下载 -> 结算（标已玩、写历史、
   assert.deepEqual(played.mods, ['HD', 'DT'])
   w.presents.length = 0
   assert.equal(await session.next(), 'started')
-  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, md5: 'md5-20', start: true }]])
   assert.deepEqual(w.requests.map((r) => r.setId), [1, 2], '一共只下了两张')
   assert.equal(session.current()!.set.setId, 2)
   assert.equal(session.nextPhase().phase, 'none', '预下载的目标已经消费')
@@ -262,7 +262,7 @@ test('Next 时预下载还在进行：等它好了再开，不另起一次下载
   assert.deepEqual(w.presents, [])
   w.release(2)
   assert.equal(await n, 'started')
-  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, md5: 'md5-20', start: true }]])
   assert.equal(w.requests.filter((r) => r.setId === 2).length, 2, 'request 两次，管理器对同一集合返回同一次下载')
 })
 
@@ -412,4 +412,30 @@ test('预下载失败的集合不进历史（库里没有它）', async () => {
   await tick()
   assert.equal(session.nextPhase().phase, 'failed')
   assert.equal((await session.listHistory()).find((e) => e.beatmapId === 20), undefined)
+})
+
+test('#87 topUp：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档），不向池要水', async () => {
+  const { w, session } = world({ library: [1] })
+  session.topUp()
+  assert.deepEqual(session.list().map((c) => c.set.setId), [2, 3, 4])
+  assert.equal(w.waterCalls, 0)
+})
+
+test('#87 dispose 之后（设置里删全部）：在途的 ▶、跳过都不再写快照与历史，免得把刚清掉的库又写回去', async () => {
+  const { w, session } = world({ hold: true })
+  await session.fill()
+  const playing = session.play(10)
+  await tick()
+  const writesBefore = (await w.snapshots.keys()).length
+  session.dispose()
+  for (const k of await w.snapshots.keys()) await w.snapshots.del(k)
+  for (const k of await w.history.keys()) await w.history.del(k)
+  w.release(1)
+  await playing
+  await session.skip(20)
+  await tick()
+  assert.ok(writesBefore > 0, '前提：dispose 之前写过快照')
+  assert.deepEqual(await w.snapshots.keys(), [])
+  assert.deepEqual(await w.history.keys(), [])
+  assert.equal(w.presents.length, 0, 'dispose 之后在途的 ▶ 也不再开局')
 })

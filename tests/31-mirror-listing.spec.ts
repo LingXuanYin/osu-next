@@ -11,7 +11,8 @@ import { clickStartButton, importSets, rowOf, type TestSet } from './helpers/juk
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
 
@@ -44,6 +45,13 @@ const offsetOf = (url: string): number => Number(new URL(url).searchParams.get('
 const isSearch = (url: string): boolean => /\/api\/v2\/search/.test(url)
 
 const card = (page: Page, setId: number) => page.locator(`[data-testid="listing-card"][data-set-id="${setId}"]`)
+
+/** 下载请求里的集合号（按顺序；Mino `/d/<id>[n]`、osu.direct `/api/d/<id>`）。 */
+const downloadedSets = (fake: FakeMirror): number[] =>
+  fake.mirrorRequests.flatMap((r) => {
+    const m = /\/(?:api\/)?d\/(\d+)n?$/.exec(new URL(r.url).pathname)
+    return m ? [Number(m[1])] : []
+  })
 
 test.describe('谱面列表（#31）', () => {
   test('启动、选歌页上没有任何外部请求（联网只发生在打开列表之后）', async ({ page, baseURL }) => {
@@ -717,5 +725,61 @@ test.describe('谱面列表（#31）', () => {
     hold.release()
     await reopenListing(page)
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+  })
+
+  // #87 漫游的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam → 卡片 ▶ → 下载进库、选歌页选中那张就绪即开局 → 一个圆没打、局终进结算页
+  // → 开局时预下载的下一张已进库，结算页 Next 直接开它。守着：漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载（一共两次下载）、没有真实网络。
+  test('#87 漫游主路径：Play → Roam → ▶ 开局 → 结算 → Next 开预下载好的下一张、不另下载', async ({ page, baseURL }) => {
+    test.setTimeout(120_000) // 两局（各自下载、导入、过渡屏、一个圆的局）加结算页
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    expect(fake.mirrorRequests).toEqual([])
+
+    const menu = page.getByTestId('main-menu')
+    // 同 `enterSoloFromMainMenu`：等到 TopLevel 再点 Play（展开途中点，按钮一直在动，点不上，闲置 6 秒后菜单收回 Initial）。
+    await page.getByTestId('menu-logo').click()
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+    await page.getByTestId('menu-button-play').click()
+    await expect(menu).toHaveAttribute('data-stage', 'play')
+    await page.getByTestId('menu-button-roam').click()
+    const overlay = page.getByTestId('roam-overlay')
+    await expect(overlay).toHaveAttribute('data-open', 'true')
+    const cards = page.getByTestId('roam-card')
+    await expect(cards.nth(1)).toBeVisible({ timeout: 20_000 })
+    const firstSet = Number(await cards.nth(0).getAttribute('data-set-id'))
+    const secondSet = Number(await cards.nth(1).getAttribute('data-set-id'))
+    expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(firstSet)
+
+    // ▶：下载、导入、收起浮层、选歌页选中这张、就绪即开局（选歌页当前没有 mods）。
+    await cards.nth(0).getByTestId('roam-play').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    await expect(overlay).toHaveCount(0)
+    const title = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
+
+    // 一个圆没打，局终进结算页；开局时已经开始预下载下一张（漫游会话存活），导入等到结算页。
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results')).toContainText(title(firstSet))
+    const next = page.getByTestId('results-next-roam')
+    await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
+    await expect(page.getByTestId('results-next-roam-mods')).toHaveCount(0)
+    // 下过的两张：▶ 的那张、开局时预下载的下一张。预下载进库不跳到它：结算页还在，谱面列表的自动跳转没有发生。
+    await expect(page.getByTestId('results')).toBeVisible()
+    expect(downloadedSets(fake)).toEqual([firstSet, secondSet])
+
+    // Next：开预下载好的那一张，不再下载。
+    await next.click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results')).toContainText(title(secondSet))
+    // Next 没有另下：第三次下载是第二局开局时预下载的再下一张。
+    const after = downloadedSets(fake)
+    expect(after.slice(0, 2)).toEqual([firstSet, secondSet])
+    expect(after).toHaveLength(3)
+    expect([firstSet, secondSet]).not.toContain(after[2])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
   })
 })

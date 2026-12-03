@@ -600,3 +600,13 @@ test('importDirectory：游玩中同样排队，进度卡写因游玩暂停', as
   await done
   assert.equal((await store.meta.values()).length, 3)
 })
+
+test('#87 importPickedFiles 带来源：漫游下载的导入在 report 上标 origin roam（选歌页据此不跳到刚导入的集合、不切模式）；不带时是 user', async () => {
+  const { flow, reports } = setup()
+  await flow.importPickedFiles([fakeFile('a.osz', oszBytes('A'))], { origin: 'roam' })
+  await flow.importPickedFiles([fakeFile('b.osz', oszBytes('B'))])
+  assert.deepEqual(
+    reports.map((r) => r.origin),
+    ['roam', 'user'],
+  )
+})

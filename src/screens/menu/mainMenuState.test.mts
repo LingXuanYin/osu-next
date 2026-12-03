@@ -13,6 +13,11 @@ import {
   nextButtonIndex,
   recordInteraction,
   topLevelHotkey,
+  enterPlay,
+  returnToLogo,
+  logoAction,
+  menuButtons,
+  buttonVisualState,
   type MenuStateMachine,
 } from './mainMenuState.ts'
 
@@ -126,4 +131,68 @@ test('topLevelHotkey：P / M / L → 开始游玩，O / S → 设置；带修饰
   assert.equal(topLevelHotkey('topLevel', key('KeyO', { shiftKey: true })), null, 'Shift')
   assert.equal(topLevelHotkey('topLevel', key('KeyS', { altKey: true })), null, 'Alt')
   assert.equal(topLevelHotkey('topLevel', key('KeyP', { metaKey: true })), null, 'Super')
+})
+
+// #87：Play 子菜单（官方 `ButtonSystemState.Play`，`ButtonSystem.cs:152-159`、`:178-182`）。迁移逐条照方案 §3.1 的迁移表。
+const hk = (code: string) => ({ code, repeat: false, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false })
+const at = (stage: 'initial' | 'topLevel' | 'play', ms = 0): MenuStateMachine => ({ stage, lastInteractionMs: ms })
+
+test('#87 logo / Enter / Space：initial → 展开；topLevel → 触发 Play（进 play 态）；play → 触发 Solo（`ButtonSystem.cs:390-407`）', () => {
+  assert.equal(logoAction('initial'), 'expand')
+  assert.equal(logoAction('topLevel'), 'play')
+  assert.equal(logoAction('play'), 'solo')
+})
+
+test('#87 enterPlay：topLevel → play 并记活跃；initial 与 play 是空操作（同一引用）', () => {
+  const next = enterPlay(at('topLevel', 1), 50)
+  assert.deepEqual(next, { stage: 'play', lastInteractionMs: 50 })
+  const initial = at('initial')
+  assert.equal(enterPlay(initial, 50), initial)
+  const play = at('play')
+  assert.equal(enterPlay(play, 50), play)
+})
+
+test('#87 collapseMenu（Back / Esc，官方 `goBack`，`ButtonSystem.cs:357-375`）：play → topLevel，topLevel → initial，initial 空操作', () => {
+  assert.deepEqual(collapseMenu(at('play'), 9), { stage: 'topLevel', lastInteractionMs: 9 })
+  assert.deepEqual(collapseMenu(at('topLevel'), 9), { stage: 'initial', lastInteractionMs: 9 })
+  const initial = at('initial')
+  assert.equal(collapseMenu(initial, 9), initial)
+})
+
+test('#87 returnToLogo：任何展开态直接回 initial（首次运行向导前的 `ReturnToOsuLogo`）', () => {
+  assert.equal(returnToLogo(at('play'), 3).stage, 'initial')
+  assert.equal(returnToLogo(at('topLevel'), 3).stage, 'initial')
+  const initial = at('initial')
+  assert.equal(returnToLogo(initial, 3), initial)
+})
+
+test('#87 闲置：play 态闲置 6000 ms 直接回 initial（官方 `:270-277` 从任何非 Exit / EnteringMode 态回 Initial）', () => {
+  assert.equal(checkIdleCollapse(at('play', 0), IDLE_COLLAPSE_MS - 1, false).stage, 'play')
+  assert.equal(checkIdleCollapse(at('play', 0), IDLE_COLLAPSE_MS, false).stage, 'initial')
+  assert.equal(checkIdleCollapse(at('play', 0), IDLE_COLLAPSE_MS * 3, true).stage, 'play', '有焦点控件时挂起')
+})
+
+test('#87 热键：play 态 P → solo、R → roam；O / S / M / L 在 play 态无效（设置与开始游玩已 Exploded，不接输入，`MainMenuButton.cs:296`）', () => {
+  assert.equal(topLevelHotkey('play', hk('KeyP')), 'solo')
+  assert.equal(topLevelHotkey('play', hk('KeyR')), 'roam')
+  for (const c of ['KeyO', 'KeyS', 'KeyM', 'KeyL']) assert.equal(topLevelHotkey('play', hk(c)), null, c)
+  assert.equal(topLevelHotkey('topLevel', hk('KeyR')), null, 'topLevel 态没有 roam')
+})
+
+test('#87 方向键的按钮集合：topLevel 是 [设置, 开始游玩]，play 是 [返回, Solo, Roam]（三个），initial 没有', () => {
+  assert.deepEqual(menuButtons('topLevel'), ['settings', 'play'])
+  assert.deepEqual(menuButtons('play'), ['back', 'solo', 'roam'])
+  assert.deepEqual(menuButtons('initial'), [])
+  assert.equal(nextButtonIndex(2, 1, menuButtons('play').length), 0)
+  assert.equal(nextButtonIndex(0, -1, menuButtons('play').length), 2)
+})
+
+test('#87 按钮的三种状态（官方 `MainMenuButton.UpdateState`，`MainMenuButton.cs:377-400`）：区间内 Expanded，低于区间 Contracted，高于区间 Exploded；initial 全 Contracted', () => {
+  for (const k of ['settings', 'back', 'play', 'solo', 'roam'] as const) assert.equal(buttonVisualState(k, 'initial'), 'contracted', k)
+  assert.equal(buttonVisualState('settings', 'topLevel'), 'expanded')
+  assert.equal(buttonVisualState('play', 'topLevel'), 'expanded')
+  for (const k of ['back', 'solo', 'roam'] as const) assert.equal(buttonVisualState(k, 'topLevel'), 'contracted', k)
+  assert.equal(buttonVisualState('settings', 'play'), 'exploded')
+  assert.equal(buttonVisualState('play', 'play'), 'exploded')
+  for (const k of ['back', 'solo', 'roam'] as const) assert.equal(buttonVisualState(k, 'play'), 'expanded', k)
 })

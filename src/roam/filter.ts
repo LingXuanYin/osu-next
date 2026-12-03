@@ -21,7 +21,8 @@ export function statusAllowed(category: ListingCategory, status: ListingStatus):
 }
 
 /** mania 长条占比 0..1：长条数 / max(1, 总物件数)。镜像的 `count_sliders` 在 mania 里是长条、`count_circles` 是普通音符；
- *  本地同口径的量是 `longNotePercent`（`src/beatmap/osz.ts`，官方 `ManiaFilterCriteria.cs:122-128`）。我猜两者一致，没拿真实谱面对过。 */
+ *  本地同一个量是 `longNotePercent`（`src/beatmap/osz.ts`，官方 `ManiaFilterCriteria.cs:122-128`），但它是 0..100：`lnRatio × 100 = longNotePercent`。
+ *  #87 PR-B 实测（2026-12-04，一张 4K ranked 谱）：镜像 `count_sliders` = `.osu` 里 type & 128 的长条数（8），`count_circles` = 其余（107），两边算出同一个 6.957%。 */
 export function lnRatio(d: RoamDifficulty): number {
   return d.sliders / Math.max(1, d.circles + d.sliders)
 }

@@ -54,6 +54,8 @@ export interface RoamSession {
   freshQualified(): number
   /** 向池要水，再把列表补满（只加不换）。 */
   fill(signal?: AbortSignal): Promise<WaterResult>
+  /** #87：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档，那两档要等补给放弃之后）；不向池要水。池每落一页调一次。 */
+  topUp(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
   /** ▶：没下载就先下载（来源 roam），导入完再 present `{ beatmapId, start: true }`。 */
@@ -84,7 +86,7 @@ export interface RoamSessionDeps {
   localSetIds(): ReadonlySet<number>
   findLibrarySetId(onlineSetId: number): Promise<string | null>
   /** 写「呈现谱面」信箱。 */
-  present(librarySetId: string, options: { beatmapId: number; start: true }): void
+  present(librarySetId: string, options: { beatmapId: number; md5: string; start: true }): void
   snapshots: KvStore<RoamSessionSnapshot>
   history: RoamHistory
   now(): number
@@ -139,6 +141,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   let playToken = 0
   const seed = Math.floor(deps.random() * 2 ** 31)
   const listeners = new Set<() => void>()
+  /** #87：作废之后（设置里删全部）不再写快照、历史，也不再开局：在途的操作落地时不把刚清掉的库写回去。 */
+  let disposed = false
 
   const notify = (): void => {
     for (const l of [...listeners]) l()
@@ -148,6 +152,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   })
 
   const persist = (): void => {
+    if (disposed) return
     const snapshot: RoamSessionSnapshot = { list, current: cur, skippedSetIds: [...skipped], playedSetIds: [...played], downloadedSetIds: [...downloaded] }
     // 写失败已由存储边界上报（出卡片）；快照只是方便，丢了不影响会话，这里只接住拒绝。
     void deps.snapshots.set(SNAPSHOT_KEY, snapshot).catch(() => {})
@@ -204,6 +209,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       viaRoam: extra.viaRoam,
       ...(extra.mods === undefined ? {} : { mods: extra.mods }),
     }
+    if (disposed) return
     try {
       await deps.history.record(entry)
     } catch (error) {
@@ -282,6 +288,10 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       return status
     },
 
+    topUp() {
+      refill(false)
+    },
+
     async restore() {
       const snapshot = await deps.snapshots.get(SNAPSHOT_KEY)
       if (!isSnapshot(snapshot) || list.length > 0 || cur !== null) return
@@ -312,7 +322,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const libraryId = await deps.findLibrarySetId(setId)
       if (token !== playToken) return 'ignored'
       if (libraryId === null) return 'failed'
-      deps.present(libraryId, { beatmapId, start: true })
+      deps.present(libraryId, { beatmapId, md5: card.diff.md5, start: true })
       return 'started'
     },
 
@@ -380,6 +390,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     },
 
     dispose() {
+      disposed = true
+      playToken += 1
       unsubscribeDownloads()
       listeners.clear()
       clearTarget()

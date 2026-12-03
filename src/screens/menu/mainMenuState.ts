@@ -10,12 +10,12 @@
 // **范围裁剪来源**：官方 `ButtonSystemState`（`git show pinned-b11b274d:osu.Game/Screens/Menu/
 // ButtonSystem.cs:528-537`）是七态——`Exit` / `Initial` / `TopLevel` / `Play` / `Multi` / `Edit` /
 // `EnteringMode`。本项目是纯前端静态站，没有编辑器 / 多人 / 在线浏览，`Exit` 也没有"退出进程"的
-// 语义，因此按 `.scratch/rebuild/drafts/12-shell-navigation.md` §2.2（第 103 行：「两态状态机：
-// `Initial`（仅 logo）与 `TopLevel`（展开的目的地按钮组）……不引入官方完整状态机里与联机/编辑器
-// 相关的其余状态（`Play`/`EditRuleset` 等，本项目没有对应目的地）」）裁到只剩 `Initial`/`TopLevel`
-// 两态。票面 `.scratch/rebuild/issues/05b-main-menu-screen.md`「要建什么」第 1 条与验收
-// 条件 2 是这条裁剪在行为上的落点。
+// 语义。2026-09 的旧草稿 §2.2 据此裁到 `Initial`/`TopLevel` 两态（「`Play` 等状态本项目没有对应目的地」）。
 //
+// **#87 撤回对 `Play` 的裁剪**：漫游（Roam）给了 `Play` 子菜单第二个目的地，所以照官方加回 `Play` 态（`ButtonSystem.cs:152-159`、`:178-182`）：
+// 顶层的「开始游玩」不再直接进选歌页，而是展开成 Solo / Roam / Back（官方的 Solo / Multi / Playlists / Daily 里，后三个要在线，本仓没有；
+// Roam 放在官方 Multi 的位置）。`Multi` / `Edit` 仍然裁掉（没有目的地）。依据：#87 与所有者要做漫游的决定。
+
 // `EnteringMode` 不是「钻进子菜单」的过渡态，而是**离开主菜单进入某个模式屏时的退场态**（`ButtonSystem.cs:520-523`，
 // 由 `MainMenu.OnSuspending` 在 `MainMenu.cs:365` 设置）：按钮收起（`ContractStyle = 1`）、整屏淡出、按钮行左移。
 // 这段退场是一次切屏的动画，不是两态之间的迁移，所以不在本状态机里；它的逐帧值在 `menuExitTimeline.ts`（05e，D319），
@@ -26,7 +26,12 @@
 // （生产用 `performance.now()`，测试用可控时钟），因此可被 `node --test` 离线单测。命令式外壳
 // （rAF 循环、键盘/鼠标事件监听、logo 点击接线）不在本文件范围内。
 
-export type MenuStage = 'initial' | 'topLevel'
+export type MenuStage = 'initial' | 'topLevel' | 'play'
+
+/** #87：主菜单的五个按钮（官方 `buttonArea` 的子集：Settings、Back、Solo、Roam（占官方 Multi 的位置）、Play）。 */
+export type MenuButtonKind = 'settings' | 'back' | 'play' | 'solo' | 'roam'
+/** 官方 `ButtonState`（`MainMenuButton.cs:403-408`）。 */
+export type MenuButtonVisualState = 'contracted' | 'expanded' | 'exploded'
 
 /** 官方 GameIdleTracker(6000)，osu.Game/OsuGame.cs:1088。 */
 export const IDLE_COLLAPSE_MS = 6000
@@ -74,9 +79,34 @@ export function activateLogo(state: MenuStateMachine, nowMs: number): MenuStateM
   return recordInteraction(state, nowMs)
 }
 
-/** Esc 收起：只在 topLevel 时生效，initial 时是空操作（返回值与输入是同一个引用，方便调用方用 !== 判断有没有变化）。 */
-export function collapseMenu(state: MenuStateMachine, nowMs: number): MenuStateMachine {
+/**
+ * #87：点 logo / Enter / Space 时该做什么（官方 `onOsuLogo()`，`ButtonSystem.cs:390-407`）：Initial 展开到 TopLevel；
+ * TopLevel 触发 `buttonsTopLevel.First()` = 开始游玩（进 Play 态）；Play 触发 `buttonsPlay.First()` = Solo。
+ */
+export function logoAction(stage: MenuStage): 'expand' | 'play' | 'solo' {
+  if (stage === 'initial') return 'expand'
+  return stage === 'topLevel' ? 'play' : 'solo'
+}
+
+/** #87：点「开始游玩」（官方 `State = ButtonSystemState.Play`，`ButtonSystem.cs:178`）：只在 topLevel 生效，其余是空操作（同一引用）。 */
+export function enterPlay(state: MenuStateMachine, nowMs: number): MenuStateMachine {
   if (state.stage !== 'topLevel') return state
+  return { stage: 'play', lastInteractionMs: nowMs }
+}
+
+/**
+ * Back / Esc（官方 `goBack()`，`ButtonSystem.cs:357-375`）：topLevel → initial；#87 play → topLevel（`backButton.TriggerClick()`，Back 的动作在 Play 态是
+ * `State = TopLevel`，`:116-128`）。initial 是空操作（返回值与输入是同一个引用，方便调用方用 !== 判断有没有变化）。
+ */
+export function collapseMenu(state: MenuStateMachine, nowMs: number): MenuStateMachine {
+  if (state.stage === 'play') return { stage: 'topLevel', lastInteractionMs: nowMs }
+  if (state.stage !== 'topLevel') return state
+  return { stage: 'initial', lastInteractionMs: nowMs }
+}
+
+/** 官方 `MainMenu.ReturnToOsuLogo()`（`MainMenu.cs:252`）：任何展开态直接回 initial；已是 initial 为空操作（同一引用）。 */
+export function returnToLogo(state: MenuStateMachine, nowMs: number): MenuStateMachine {
+  if (state.stage === 'initial') return state
   return { stage: 'initial', lastInteractionMs: nowMs }
 }
 
@@ -88,10 +118,11 @@ export function recordInteraction(state: MenuStateMachine, nowMs: number): MenuS
 /**
  * 每帧/每次检查调用：官方 GameIdleTracker.AllowIdle => inputManager.FocusedDrawable == null——
  * hasFocusedControl=true（页面上有元素持有焦点，例如输入框）时即使超过阈值也不收起（对应"闲置"判定被挂起）。
- * 只有 stage 已经是 topLevel、且没有 focused control、且距上次活跃 >= IDLE_COLLAPSE_MS 时才收起。
+ * 只有 stage 已经展开（topLevel 或 play）、且没有 focused control、且距上次活跃 >= IDLE_COLLAPSE_MS 时才收起。
  */
 export function checkIdleCollapse(state: MenuStateMachine, nowMs: number, hasFocusedControl: boolean): MenuStateMachine {
-  if (state.stage !== 'topLevel') return state
+  // #87：play 态同样直接回 initial（官方 `updateIdleState`，`ButtonSystem.cs:270-277`：除 Exit / EnteringMode 外都回 Initial）。
+  if (state.stage === 'initial') return state
   if (hasFocusedControl) return state
   if (nowMs - state.lastInteractionMs >= IDLE_COLLAPSE_MS) {
     return { stage: 'initial', lastInteractionMs: nowMs }
@@ -107,7 +138,7 @@ export function nextButtonIndex(current: number, direction: 1 | -1, count: numbe
 }
 
 /** 117（A-12）：展开态按钮的字母热键（物理键位，`KeyboardEvent.code`）。官方 `ButtonSystem.cs:112` 设置 `Key.O, Key.S`；
- *  `:178` 开始游玩 `Key.P, Key.M, Key.L`（官方 Play 先开子菜单，本仓开始游玩直接进选歌页，三个键都到这里）。 */
+ *  `:178` 开始游玩 `Key.P, Key.M, Key.L`（#87 起照官方：开始游玩先开 Play 子菜单，三个键都到这里）。 */
 const TOP_LEVEL_HOTKEYS: Readonly<Record<string, 'play' | 'settings'>> = {
   KeyP: 'play',
   KeyM: 'play',
@@ -116,13 +147,49 @@ const TOP_LEVEL_HOTKEYS: Readonly<Record<string, 'play' | 'settings'>> = {
   KeyS: 'settings',
 }
 
-/** 一次按键算不算展开态按钮的热键：只在 TopLevel（按钮 Expanded，`MainMenuButton.cs:296`）、不是连发、没有 Ctrl / Shift / Alt / Super
- *  （`MainMenuButton.cs:269-280`）时，命中上表才算。 */
+/** #87：Play 子菜单的热键。Solo 是官方 `Key.P`（`ButtonSystem.cs:152`）；Roam 是本仓新增，取 R（官方 Play 子菜单没占 R；Multi 的 M、Playlists 的 L 本仓没有）。
+ *  Back 官方没有字母键（走 `GlobalAction.Back` = Esc）。 */
+const PLAY_HOTKEYS: Readonly<Record<string, 'solo' | 'roam'>> = {
+  KeyP: 'solo',
+  KeyR: 'roam',
+}
+
+/** 一次按键算不算展开态按钮的热键：只在按钮 Expanded 的态（`MainMenuButton.cs:296`）、不是连发、没有 Ctrl / Shift / Alt / Super
+ *  （`MainMenuButton.cs:269-280`）时，命中当前态的表才算。play 态里设置与开始游玩是 Exploded（不接输入），所以 O / S / M / L 都不算。 */
 export function topLevelHotkey(
   stage: MenuStage,
   e: { readonly code: string; readonly repeat: boolean; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean },
-): 'play' | 'settings' | null {
-  if (stage !== 'topLevel') return null
+): 'play' | 'settings' | 'solo' | 'roam' | null {
+  if (stage === 'initial') return null
   if (e.repeat || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return null
+  if (stage === 'play') return PLAY_HOTKEYS[e.code] ?? null
   return TOP_LEVEL_HOTKEYS[e.code] ?? null
+}
+
+/** #87：方向键在其间移动焦点的按钮（按屏上从左到右）。官方按钮行次序 `Settings, Back, [logo], Solo, …, Play`（`ButtonSystem.cs:110-135`、`:178-191`）。 */
+export function menuButtons(stage: MenuStage): readonly MenuButtonKind[] {
+  if (stage === 'topLevel') return ['settings', 'play']
+  if (stage === 'play') return ['back', 'solo', 'roam']
+  return []
+}
+
+/** 官方 `MainMenuButton.VisibleStateMin/Max`：设置与开始游玩只在 TopLevel（缺省 `VisibleState = TopLevel`，`MainMenuButton.cs:47-57`）；
+ *  返回是 Play..Edit（`ButtonSystem.cs:130-131`）；Solo 与 Roam 只在 Play（`:159`）。态的先后照官方枚举：Initial < TopLevel < Play。 */
+const STAGE_ORDER: Readonly<Record<MenuStage, number>> = { initial: 1, topLevel: 2, play: 3 }
+const VISIBLE_RANGE: Readonly<Record<MenuButtonKind, readonly [number, number]>> = {
+  settings: [2, 2],
+  play: [2, 2],
+  back: [3, 5],
+  solo: [3, 3],
+  roam: [3, 3],
+}
+
+/** 官方 `MainMenuButton.UpdateState()`（`MainMenuButton.cs:377-400`）：Initial 一律 Contracted；在可见区间内 Expanded，低于区间 Contracted，高于区间 Exploded。 */
+export function buttonVisualState(kind: MenuButtonKind, stage: MenuStage): MenuButtonVisualState {
+  if (stage === 'initial') return 'contracted'
+  const order = STAGE_ORDER[stage]
+  const [min, max] = VISIBLE_RANGE[kind]
+  if (order < min) return 'contracted'
+  if (order > max) return 'exploded'
+  return 'expanded'
 }

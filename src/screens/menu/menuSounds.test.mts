@@ -31,3 +31,13 @@ test('主菜单重现音（MainMenu.OnResuming，MainMenu.cs:382-388）：第一
   assert.equal(entry.arrive(), true)
   assert.equal(entry.arrive(), true)
 })
+
+test('#87 Play 子菜单的触发音：Solo / Roam 是 default-select，返回是 back-to-top；play 态闲置回 Initial 只有 swoosh', () => {
+  assert.equal(menuButtonTriggerSample('solo'), 'menuButtonDefault')
+  assert.equal(menuButtonTriggerSample('roam'), 'menuButtonDefault')
+  assert.equal(menuButtonTriggerSample('back'), 'menuBackToTop')
+  assert.equal(menuButtonTriggerSample('play'), 'menuButtonPlay')
+  assert.equal(menuButtonTriggerSample('settings'), 'select:button')
+  assert.deepEqual(stageChangeSamples({ from: 'play', to: 'initial', byUserBack: false }), ['menuLogoSwoosh'])
+  assert.deepEqual(stageChangeSamples({ from: 'play', to: 'topLevel', byUserBack: true }), [])
+})

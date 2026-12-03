@@ -6,7 +6,7 @@
 // 同屏的几处普查补行（官方 `ButtonSystem` / `OsuLogo` / `MainMenu`）也在这里：logo 点击、收起时的 swoosh 与「回到 logo」、主菜单重现音。
 
 import type { UiSampleId } from '../../audio/ui/uiSamples.ts'
-import type { MenuStage } from './mainMenuState.ts'
+import type { MenuButtonKind, MenuStage } from './mainMenuState.ts'
 
 /** 悬停样本：官方 `Menu/button-hover`（`MainMenuButton.cs:248`）的对应。 */
 export const MENU_BUTTON_HOVER_SAMPLE: UiSampleId = 'menuButtonHover'
@@ -15,8 +15,19 @@ export const MENU_BUTTON_HOVER_SAMPLE: UiSampleId = 'menuButtonHover'
  * 触发样本（`MainMenuButton.cs:249`）：构造时 `sampleName` 非空用它，空串用通用的按钮点击样本（`UI/button-select`，即 button 样本集的点击音）。
  * 设置按钮传空串（`ButtonSystem.cs:112`），开始游玩（官方顶层的 Play 按钮）有专属样本（`ButtonSystem.cs:178`）。
  */
-export function menuButtonTriggerSample(role: 'settings' | 'play'): UiSampleId {
-  return role === 'play' ? 'menuButtonPlay' : 'select:button'
+export function menuButtonTriggerSample(kind: MenuButtonKind): UiSampleId {
+  switch (kind) {
+    case 'play':
+      return 'menuButtonPlay'
+    // #87：Play 子菜单。Solo 官方是 `button-default-select`（`ButtonSystem.cs:152`），Roam 占 Multi 的位置、照它（`:153`）；返回是 `back-to-top`（`:116`）。
+    case 'solo':
+    case 'roam':
+      return 'menuButtonDefault'
+    case 'back':
+      return 'menuBackToTop'
+    case 'settings':
+      return 'select:button'
+  }
 }
 
 /**
@@ -39,7 +50,9 @@ export interface StageChange {
  * 用户按返回时另响「回到 logo」（`goBack`，`:361-367`，注释写明「只在响应用户操作时播，不在闲置时播」）。
  */
 export function stageChangeSamples(change: StageChange): UiSampleId[] {
-  if (change.from !== 'topLevel' || change.to !== 'initial') return []
+  // #87：play 态闲置直接回 Initial 时 logo 同样滑回中央（swoosh 只看「回到 Initial」）；play 态按返回走的是 Back 按钮自己的触发音，到 TopLevel，不经这里。
+  if (change.from === 'initial' || change.to !== 'initial') return []
+  if (change.from === 'play') return ['menuLogoSwoosh']
   return change.byUserBack ? ['menuLogoSwoosh', 'menuBackToLogo'] : ['menuLogoSwoosh']
 }
 
