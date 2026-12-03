@@ -62,6 +62,8 @@
     font-size: calc(var(--k) * 10);
     font-weight: var(--font-weight-semibold);
     letter-spacing: 0.02em;
+    /* 与判定列的表头一样全大写（官方统计格的表头 `ToUpper()`，PR-2 的 `StatisticDisplay` 同样转大写）。 */
+    text-transform: uppercase;
     color: var(--ov-light3);
   }
 

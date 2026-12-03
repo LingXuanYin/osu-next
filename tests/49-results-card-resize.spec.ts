@@ -6,7 +6,7 @@
 // #17 PR-2：版式换成官方 V2（`Skinning/ArgonSkin.cs:288-311`）：成绩卡就是左列的统计格（左 20、宽 600），收起时也贴在 20u，不再居中；
 // 统计面板的内距左 700u（让过左列最宽的总分面板）。收起时改读右侧的评级盘：贴滚动区右缘（`ArgonScoreRankDisplay.cs:75`，`Anchor.CentreRight`），且不压左列。
 // #17 PR-B：V8 版式里成绩卡是底部的数据带（左右各 28 个设计稿像素 = 31.5u，贴滚动区底），展开统计时不移动，统计面板占它上面那一块。
-// 于是改查：两种状态下数据带都在原位（左缘 31.5u、底边距滚动区底 13.5u）；展开时统计内容的底不压进数据带；收起时判决块（评级牌 + 总分）的底不压进数据带。
+// 于是改查：两种状态下数据带都在原位（左缘 31.5u、底边距滚动区底 13.5u）；展开时统计内容的底不压进数据带；收起时判决块（评级牌 + 总分）的底不压进数据带、右缘不压进右上成绩卡那一栏（原先的「评级盘不压左列」）。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
@@ -84,6 +84,8 @@ interface CardReading {
   statisticsBottom: number
   expanded: string | null
   heroBottom: number
+  heroRight: number
+  scrollRight: number
 }
 
 /** 设计稿像素 → 官方单位（`Results.svelte` 的 `--k`）。 */
@@ -107,6 +109,8 @@ async function readCard(page: Page): Promise<CardReading> {
       statisticsBottom: stats.getBoundingClientRect().bottom,
       expanded: card.getAttribute('aria-expanded'),
       heroBottom: hero.bottom,
+      heroRight: hero.right,
+      scrollRight: s.left + scroll.clientWidth,
     }
   })
 }
@@ -132,6 +136,9 @@ function expectAtRest(r: CardReading, label: string): void {
   expect(r.expanded, `${label}：卡应是收起的状态`).toBe('false')
   expectInPlace(r, label)
   expect(r.heroBottom, `${label}：判决块（评级牌 + 总分）的底 ${r.heroBottom} 不得压进数据带（顶 ${r.top}）`).toBeLessThanOrEqual(r.top)
+  // 横向：判决块不压进右上本地成绩卡的那一栏（贴滚动区右缘、宽 420 个设计稿像素；autoplay 的局不显示那几张卡，栏位照算）。
+  const carouselLeft = r.scrollRight - 420 * K_PER_U * r.u
+  expect(r.heroRight, `${label}：判决块右缘 ${r.heroRight} 不得压进右上成绩卡那一栏（左缘 ${carouselLeft}）`).toBeLessThanOrEqual(carouselLeft)
 }
 
 test('结算页：统计展开后放大窗口，数据带留在原位、统计不压进数据带；缩小回去、收起后再改尺寸，数据带在原位、判决块不压数据带', async ({ page }) => {
