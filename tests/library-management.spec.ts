@@ -100,7 +100,7 @@ async function selectFirstDifficulty(page: import('@playwright/test').Page): Pro
 
 // `ConfirmDialog` 的 `dangerous` 确认按钮要求真实按住 500ms（`ConfirmDialog.svelte`
 // `DANGEROUS_HOLD_ACTIVATION_DELAY`），点一下立即松开不生效：用 `helpers/songSelect43v.ts` 的 `holdConfirm`
-// （等确认框停稳、在确认钮中心按住 650 ms 再松开；与本文件原先的本地副本逐行相同）。
+// （等确认框停稳、在确认钮中心按住 650 ms 再松开；与本文件原先的本地副本步骤相同）。
 
 test('点击开始游玩自动标记为已游玩：无需手动切换，进游玩时本地库已记下游玩时间', async ({ page }) => {
   // 核实方证伪 leftUnwired：官方 `SubmittingPlayer.cs:205-217` 的 `StartGameplay` 在真正进入
