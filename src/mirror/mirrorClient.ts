@@ -11,7 +11,7 @@
 
 import { ADAPTERS, oszFileName } from './adapters.ts'
 import { readBody } from './download.ts'
-import { createSessionPick, planDownload, planSearch, type DownloadNote } from './policy.ts'
+import { createSessionPick, planDownload, planSearch, type DownloadNote, type SessionPick } from './policy.ts'
 import { AllMirrorsFailedError, MirrorError, type ListingCard, type ListingQuery, type MirrorId, type MirrorSetting } from './types.ts'
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
@@ -60,8 +60,31 @@ export interface DownloadOutcome {
   readonly failures: readonly MirrorError[]
 }
 
+/** #87：通用搜索的一次请求。镜像计划、地址、解析由调用方给；超时、回退、取消、`onAttempt` 留在客户端这一处。 */
+export interface SearchWithRequest<T> {
+  /** 本次要试的镜像，按顺序。拿到本会话的搜索首选（`policy.ts` 的 `SessionPick`，客户端私有），每次调用现算。 */
+  readonly mirrors: (pick: SessionPick) => readonly MirrorId[]
+  /** 某个镜像这一次请求的地址；回退时对第二家再调一次，游标（偏移、排序）由调用方按镜像各存一份。 */
+  readonly urlOf: (mirror: MirrorId) => string
+  /** 响应 JSON → 结果；形状不对抛 `MirrorError('parse')`。 */
+  readonly parse: (mirror: MirrorId, json: unknown) => T
+  /** 搜索成功的 Mino / osu.direct 是否成为本会话的首选（用户锁定了镜像时不记，见 `search`）。 */
+  readonly rememberPreferred: boolean
+  readonly signal?: AbortSignal
+  readonly onAttempt?: (event: AttemptEvent) => void
+}
+
+export interface SearchWithOutcome<T> {
+  readonly result: T
+  /** 实际给出结果的镜像。 */
+  readonly mirror: MirrorId
+  readonly failures: readonly MirrorError[]
+}
+
 export interface MirrorClient {
   search(query: ListingQuery, options: SearchOptions): Promise<SearchOutcome>
+  /** #87：`search` 的通用形式；谱面漫游自己的查询与解析走它，不扩 `ListingCard`。 */
+  searchWith<T>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>>
   download(card: ListingCard, options: DownloadOptions): Promise<DownloadOutcome>
 }
 
@@ -108,15 +131,14 @@ export function createMirrorClient(deps: MirrorClientDeps): MirrorClient {
   const stallTimeoutMs = deps.stallTimeoutMs ?? 60_000
   const pick = createSessionPick(deps.random)
 
-  async function search(query: ListingQuery, options: SearchOptions): Promise<SearchOutcome> {
+  async function searchWith<T>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> {
     const failures: MirrorError[] = []
-    for (const mirror of planSearch(options.setting, pick)) {
-      if (options.signal?.aborted) throw userAbort(options.signal)
-      options.onAttempt?.({ mirror, failures: [...failures], notes: [] })
-      const adapter = ADAPTERS[mirror]
-      const scope = attemptScope(options.signal, searchTimeoutMs)
+    for (const mirror of request.mirrors(pick)) {
+      if (request.signal?.aborted) throw userAbort(request.signal)
+      request.onAttempt?.({ mirror, failures: [...failures], notes: [] })
+      const scope = attemptScope(request.signal, searchTimeoutMs)
       try {
-        const res = await deps.fetch(adapter.searchUrl(query), { signal: scope.signal })
+        const res = await deps.fetch(request.urlOf(mirror), { signal: scope.signal })
         if (!res.ok) throw new MirrorError(mirror, 'http', `${mirror}: HTTP ${res.status}`, res.status)
         let body: unknown
         try {
@@ -125,17 +147,29 @@ export function createMirrorClient(deps: MirrorClientDeps): MirrorClient {
           if (scope.signal.aborted) throw error
           throw new MirrorError(mirror, 'parse', `${mirror}: response is not JSON`)
         }
-        const cards = adapter.parseSearch(body)
+        const result = request.parse(mirror, body)
         // 锁定时不记：否则解除锁定后的「随机」其实是上次锁定的那个镜像。
-        if (options.setting === 'auto') pick.succeeded(mirror)
-        return { cards, mirror, failures }
+        if (request.rememberPreferred) pick.succeeded(mirror)
+        return { result, mirror, failures }
       } catch (error) {
-        failures.push(classify(mirror, error, options.signal, scope.isTimedOut()))
+        failures.push(classify(mirror, error, request.signal, scope.isTimedOut()))
       } finally {
         scope.dispose()
       }
     }
     throw new AllMirrorsFailedError(failures)
+  }
+
+  async function search(query: ListingQuery, options: SearchOptions): Promise<SearchOutcome> {
+    const out = await searchWith<ListingCard[]>({
+      mirrors: (p) => planSearch(options.setting, p),
+      urlOf: (mirror) => ADAPTERS[mirror].searchUrl(query),
+      parse: (mirror, json) => ADAPTERS[mirror].parseSearch(json),
+      rememberPreferred: options.setting === 'auto',
+      signal: options.signal,
+      onAttempt: options.onAttempt,
+    })
+    return { cards: out.result, mirror: out.mirror, failures: out.failures }
   }
 
   async function download(card: ListingCard, options: DownloadOptions): Promise<DownloadOutcome> {
@@ -160,5 +194,5 @@ export function createMirrorClient(deps: MirrorClientDeps): MirrorClient {
     throw new AllMirrorsFailedError(failures)
   }
 
-  return { search, download }
+  return { search, searchWith, download }
 }

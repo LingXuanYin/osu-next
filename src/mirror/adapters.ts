@@ -55,9 +55,9 @@ export function categoryStatuses(category: ListingCategory): number[] {
   }
 }
 
-const MODE_INT: Readonly<Record<RulesetId, number>> = { osu: 0, taiko: 1, catch: 2, mania: 3 }
-const MODE_BY_INT: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
-const MODE_BY_NAME: Readonly<Record<string, RulesetId>> = { osu: 'osu', taiko: 'taiko', fruits: 'catch', catch: 'catch', mania: 'mania' }
+export const MODE_INT: Readonly<Record<RulesetId, number>> = { osu: 0, taiko: 1, catch: 2, mania: 3 }
+export const MODE_BY_INT: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
+export const MODE_BY_NAME: Readonly<Record<string, RulesetId>> = { osu: 'osu', taiko: 'taiko', fruits: 'catch', catch: 'catch', mania: 'mania' }
 
 const STATUS_BY_INT: Readonly<Record<number, ListingStatus>> = { [-2]: 'graveyard', [-1]: 'wip', 0: 'pending', 1: 'ranked', 2: 'approved', 3: 'qualified', 4: 'loved' }
 const STATUS_BY_NAME: Readonly<Record<string, ListingStatus>> = {
@@ -74,8 +74,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 /** 封面与试听来自官方域名（`<img>`、`<audio>` 不受 CORS 限制）；镜像没给地址、或给的不是官方域名时按集合号拼。 */
-const officialCoverUrl = (setId: number): string => `https://assets.ppy.sh/beatmaps/${setId}/covers/card.jpg`
-const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/preview/${setId}.mp3`
+export const officialCoverUrl = (setId: number): string => `https://assets.ppy.sh/beatmaps/${setId}/covers/card.jpg`
+export const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/preview/${setId}.mp3`
 
 /** 镜像返回的地址会直接进 `<img>` / `<audio>`：只认官方两个域名的 https 地址（不带账号密码、不带端口），其余一律用我们按 id 拼出来的。 */
 export function trustedMediaUrl(raw: unknown, host: 'assets.ppy.sh' | 'b.ppy.sh', fallback: string): string {
@@ -88,7 +88,7 @@ export function trustedMediaUrl(raw: unknown, host: 'assets.ppy.sh' | 'b.ppy.sh'
   }
 }
 
-function statusOf(numeric: unknown, name: unknown): ListingStatus {
+export function statusOf(numeric: unknown, name: unknown): ListingStatus {
   if (typeof numeric === 'number' && STATUS_BY_INT[numeric] !== undefined) return STATUS_BY_INT[numeric]!
   return STATUS_BY_NAME[str(name)] ?? 'pending'
 }

@@ -25,6 +25,7 @@ import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
 import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
 import type { GroupMode, SortMode } from '../screens/songSelectFilter.ts'
 import type { MirrorSetting } from '../mirror/types.ts'
+import { DEFAULT_ROAM_FILTERS, type RoamFilters } from '../roam/types.ts'
 import type { ToolbarClockMode } from '../shell/toolbarClock.ts'
 import type { GlobalShortcutOverrides, RulesetKeyBindingOverrides } from './keybinds.ts'
 
@@ -322,6 +323,10 @@ export const SETTINGS_SCHEMA = {
   listingMirror: def('listingMirror', 'auto' as MirrorSetting, 'singleton', false, 'shell'),
   /** 下载默认不带视频（官方 `OsuSetting.PreferNoVideo` 缺省关，`BeatmapCard.cs:40`；本项目缺省开：视频包常有 10–20 MB，存进浏览器配额很贵，所有者 2026-12-01 裁定）。 */
   listingNoVideo: def('listingNoVideo', true, 'singleton', false, 'shell'),
+  // --- 谱面漫游（#87，本项目自己加的功能，官方没有对应的设置）---
+  /** 漫游的过滤条件：一个对象键（不拆成数值键，数值键要求官方精度）。读回来的值是原样对象，用之前先过 `sanitizeRoamFilters`（`src/roam/types.ts`）。
+   *  消费者：`src/roam/`（引擎，PR-A 不接线）。 */
+  roamFilters: def('roamFilters', DEFAULT_ROAM_FILTERS as RoamFilters, 'singleton', false, 'roam'),
 } as const
 
 export type SettingsSchema = typeof SETTINGS_SCHEMA
