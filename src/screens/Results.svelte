@@ -131,6 +131,7 @@
   import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
   // 16d：按住 `quickRetry` 快速重开（官方 `ResultsScreen` 的热键重试，`ResultsScreen.cs:195-232`；全屏黑层与音量压低是 `HotkeyRetryOverlay` 的）。
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
+  import { footerShortcutHint } from './results/footerHints.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
   import { audioManager } from '../audio/AudioManager.ts'
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
@@ -572,6 +573,10 @@
 
   // #17 PR-2：页脚的度量与选歌页同一个函数（`songSelectLayout.ts`），随窗口尺寸重算。（本组件不能写 `$state`，见上面时钟一段的注释，这里同样用 store。）
   const viewport = writable({ w: window.innerWidth, h: window.innerHeight })
+  // #17 PR-B：底栏按钮后的快捷键提示（真实键位表 + 玩家的改键，`results/footerHints.ts`）。重试是按住触发（`quickRetry`），取 Ctrl-R 这一档。
+  const backHint = $derived(footerShortcutHint('general', 'back', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)))
+  const replayHint = $derived(footerShortcutHint('inGame', 'saveReplay', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)))
+  const retryHint = $derived(footerShortcutHint('inGame', 'quickRetry', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), 1))
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
   let verdictEl: HTMLElement | null = null
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
@@ -1186,17 +1191,18 @@
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样，所以调 `exitNow`；Esc、侧键、返回手势仍走 `requestBack`，先收统计。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
-    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} />
+    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} />
     <div class="bb-right">
       <button
         type="button"
         class="bottom-button bb-replay"
         data-testid="results-replay"
         disabled={!canWatchReplay}
+        aria-keyshortcuts={replayHint ?? undefined}
         title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
         use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
         use:osuAnimatedButton
-        onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span></span></span></button
+        onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span>{#if replayHint}<span class="bb-key" aria-hidden="true">{replayHint}</span>{/if}</span></span></button
       >
       <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
       {#if onRetry !== undefined}
@@ -1204,10 +1210,11 @@
           type="button"
           class="bottom-button bb-retry"
           data-testid="results-retry"
+          aria-keyshortcuts={retryHint ?? undefined}
           title={t(ResultsStrings.retryTitle)}
           use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
           use:osuAnimatedButton
-          onclick={() => onRetry()}><span class="bb-face"><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span></span></span></button
+          onclick={() => onRetry()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span>{#if retryHint}<span class="bb-key" aria-hidden="true">{retryHint}</span>{/if}</span></span></button
         >
       {/if}
     </div>
@@ -2076,10 +2083,10 @@
     height: 100%;
     box-sizing: border-box;
     overflow: hidden;
-    border-radius: calc(var(--ss-u) * 7);
-    box-shadow: 0 calc(var(--ss-u) * 2) calc(var(--ss-u) * 4) rgb(0 0 0 / 0.25);
+    border-radius: var(--radius-xs);
+    box-shadow: var(--shadow-sm);
     background: var(--surface-4);
-    color: #fff;
+    color: var(--text-primary);
     transform: skewX(-11.3099deg);
     transition: transform 1000ms linear(0, 0.2718, 0.6464, 1, 1.25, 1.3641, 1.3535, 1.2574, 1.1249, 0.9999, 0.9115, 0.8711, 0.8749, 0.9088, 0.9556, 0.9998, 1.0311, 1.0453, 1.044, 1.032, 1.0154, 0.9997, 0.9887, 0.9836, 0.9841, 0.9883, 0.9942, 0.9997, 1.0036, 1.0053, 1.0052, 1.0036, 1.0016, 0.9996, 0.9982, 0.9976, 0.9976, 0.9981, 0.9988, 0.9995, 1);
   }
@@ -2093,15 +2100,32 @@
     transform: skewX(11.3099deg);
   }
 
-  /* 回放 Lime、再来一次 Blue（`ArgonResultsFooter.cs:103-104`、`:112-113` 的 Darker / Lighter 两色：底用暗的一档，顶边亮的一档）；色值是本仓令牌（#80）。 */
-  .bb-replay .bb-face {
-    background-color: var(--results-button-replay);
-    background-image: linear-gradient(to bottom, color-mix(in srgb, var(--results-button-replay) 70%, white 30%) 0 calc(var(--ss-u) * 3), transparent calc(var(--ss-u) * 3));
+  /* 底栏三钮统一：深石墨斜切底（`--surface-4`，悬停加白 0.1 层）+ 左侧 4 单位宽的实色斜切色条 + 文字后的静音快捷键提示（`footerHints.ts`）。
+   * 色条区分三个动作：返回 = `--accent`（在 `ScreenBackButton` 的石墨变体里）、回放 = 评级牌 A 的绿、重试 = 评级牌 B 的蓝（本仓自选色值，不取官方 hex）。
+   * 取代 #17 PR-2 的实色 Lime / Blue 整块底：整块实色压在石墨页脚上过重，与 V8 设计稿不符（观感 parity 照结构不照像素，官方按钮的结构、尺寸、动效不动）。 */
+  .bb-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--ss-u) * 4);
+    background: var(--bar);
   }
 
-  .bb-retry .bb-face {
-    background-color: var(--results-button-retry);
-    background-image: linear-gradient(to bottom, color-mix(in srgb, var(--results-button-retry) 70%, white 30%) 0 calc(var(--ss-u) * 3), transparent calc(var(--ss-u) * 3));
+  .bb-replay {
+    --bar: var(--rank-plate-a);
+  }
+
+  .bb-retry {
+    --bar: var(--rank-plate-b);
+  }
+
+  .bb-key {
+    margin-left: calc(var(--ss-u) * 9);
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 11);
+    font-weight: var(--font-weight-medium);
+    text-transform: uppercase;
   }
 
   .bb-icon {

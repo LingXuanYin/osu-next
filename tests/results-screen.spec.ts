@@ -259,13 +259,14 @@ async function openResultsOnSpinnerMap(page: import('@playwright/test').Page, im
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
 }
 
-test('17q 底栏：回放与重试底色不同、各有图标', async ({ page }) => {
+test('17q 底栏：回放与重试的色条不同、各有图标', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openResultsAfterPerfectRound(page)
 
-  const faceColour = (testId: string): Promise<string> =>
-    page.getByTestId(testId).locator('.bb-face').evaluate((el) => getComputedStyle(el).backgroundColor)
-  expect(await faceColour('results-replay'), '回放与重试不能是同一个底色（方案 1.7）').not.toBe(await faceColour('results-retry'))
+  // #17 PR-B：底栏三钮统一为石墨底，两个按钮靠左侧色条的颜色区分（方案 1.7 的「分开配色」落在色条上）。
+  const barColour = (testId: string): Promise<string> =>
+    page.getByTestId(testId).locator('.bb-bar').evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(await barColour('results-replay'), '回放与重试不能是同一个色条颜色（方案 1.7）').not.toBe(await barColour('results-retry'))
   await expect(page.getByTestId('results-replay-icon')).toBeVisible()
   await expect(page.getByTestId('results-retry-icon')).toBeVisible()
 
