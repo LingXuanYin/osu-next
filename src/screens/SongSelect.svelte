@@ -6515,10 +6515,10 @@
      * `--ss-u` 是 `<main>` 上写的 px 长度（`songSelectCssVars`），所以这里 `calc(var(--ss-u) * N)` 的 N 就是官方数。 */
     --ss-filter-control-height: calc(var(--ss-u) * 30);   /* ShearedToggleButton / ShearedDropdown 头部，FilterControl.cs:164,154 */
     --ss-filter-search-height: calc(var(--ss-u) * 54);    /* ShearedSearchTextBox.cs:54 的 42 + ShearedFilterTextBox.cs:13 的 12 */
-    --ss-filter-font-size: calc(var(--ss-u) * 16);        /* OsuFont.cs:20 DEFAULT_FONT_SIZE；Dropdown 值文字 :176 同值 */
-    --ss-filter-search-text-size: calc(var(--ss-u) * 20); /* ShearedSearchTextBox.cs:147 `GetDrawableCharacter`：搜索框里**键入**的字符 */
-    /* 占位字号 = 文字区高度的一半（官方是结构性规则，推导见规则表「其占位文字」）：0.5 × (54 − 12) = 21，随两项高度一起缩放 */
-    --ss-filter-placeholder-size: calc((var(--ss-filter-search-height) - var(--ss-filter-status-height)) * 0.5);
+    --ss-filter-font-size: calc(var(--ss-u) * 14.5);      /* 官方 16（OsuFont.cs:20 DEFAULT_FONT_SIZE；Dropdown 值文字 :176）；本站与右列难度名（15）同一档 */
+    --ss-filter-search-text-size: calc(var(--ss-u) * 16); /* 官方 20（ShearedSearchTextBox.cs:147）；本站取 16，与右列的标题档（18.5）拉开、不压过它 */
+    /* 占位字号 = 键入字号（官方是文字区高度的一半 = 21，`ShearedSearchTextBox.cs:118`；本站与键入同取 16，占位与键入同一字阶） */
+    --ss-filter-placeholder-size: var(--ss-filter-search-text-size);
     --ss-filter-status-height: calc(var(--ss-u) * 12);    /* ShearedFilterTextBox.cs:13 `filter_text_size`：状态行字号 = 多出来的那 12 */
     --ss-filter-status-left: calc(var(--ss-u) * -1);      /* ShearedFilterTextBox.cs:40 `Margin.Left = -1` */
     --ss-filter-status-lift: calc(var(--ss-u) * 2);       /* 本仓自选（官方是拉丁字形）：中文字形上抬，不压下边框 */
@@ -6815,6 +6815,11 @@
     flex: 0 1 auto;
     min-width: 0;
     height: var(--ss-filter-control-height);
+  }
+
+  /* 共用下拉的根节点自带 16 单位字号；筛选栏里的头部随 `--ss-filter-font-size`，与按钮同一字阶。 */
+  .ss-filter-select :global(.dd) {
+    font-size: var(--ss-filter-font-size);
   }
 
   /* 43g：滚动位置只由两方决定——用户与居中滚动（`songSelectLayout.ts` 的 `carouselGeometry`）。关掉浏览器的滚动锚定：
@@ -7802,14 +7807,15 @@
     line-height: 1.2;
   }
 
+  /* 右列字阶（与左侧楔形同一档轻字重）：集合标题 18.5 / 600、艺术家 13.5 / 400，难度名 15 / 600、谱师名 12.5 / 400（官方的 Heading2 / Caption1 尺寸 `OsuFont.cs:41,51` 是粗 Torus，本站 Manrope 取轻一档）。 */
   .ss-set-title {
-    font-size: calc(var(--ss-u) * 22);
-    font-weight: var(--font-weight-bold, 700);
+    font-size: calc(var(--ss-u) * 18.5);
+    font-weight: var(--font-weight-semibold, 600);
   }
 
   .ss-set-artist {
-    font-size: calc(var(--ss-u) * 16);
-    font-weight: var(--font-weight-semibold, 600);
+    font-size: calc(var(--ss-u) * 13.5);
+    font-weight: var(--font-weight-regular, 400);
     color: var(--text-secondary);
   }
 
@@ -8074,7 +8080,7 @@
   .ss-row-in-set .ss-row-title {
     display: flex;
     align-items: baseline;
-    font-size: calc(var(--ss-u) * 16);
+    font-size: calc(var(--ss-u) * 15);
     font-weight: var(--font-weight-semibold, 600);
   }
 
@@ -8103,27 +8109,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: calc(var(--ss-u) * 14);
-    font-weight: var(--font-weight-semibold, 600);
+    font-size: calc(var(--ss-u) * 12.5);
+    font-weight: var(--font-weight-regular, 400);
     color: var(--ov-content2);
   }
 
   /* 252 / B-N3：单独成行的难度面板（官方 `PanelBeatmapStandalone.cs:104-176`）。四行：标题 18（`:113-116` Heading2 Torus 粗体）、艺术家 14（`:117-121` Caption1，上内边距 −2）、
    * 难度行（`:122-147`：`[键数] ` Body 16 + 难度名 Body 16 + 「mapped by 谱师」Caption1 14，上下内边距各 2）、星级行（`:148-170`）。行距不另加（官方文字盒高 = 字号），
-   * 这里 `line-height: 1.15`（省略号的 `overflow: hidden` 会裁掉行盒外的字形，1 太紧；视觉第一轮 1.2 时星级胶囊贴着面板下沿），用负外边距把多出的行距收回：合计 ≈ 20.7 + 13.1 + 18.4 + 17 = 69.2 ≤ 面板高 72。 */
+   * 这里 `line-height: 1.15`（省略号的 `overflow: hidden` 会裁掉行盒外的字形，1 太紧；视觉第一轮 1.2 时星级胶囊贴着面板下沿），用负外边距把多出的行距收回：合计（本站字阶：标题 18.5、艺术家 13.5 且只收回 1 单位、难度行 15）≈ 21.3 + 14 + 17.3 + 17 = 69.6 ≤ 面板高 72。 */
   .ss-row-text-standalone {
     gap: 0;
     line-height: 1.15;
   }
 
   .ss-row-text-standalone .ss-row-title {
-    font-weight: var(--font-weight-bold, 700);
+    font-size: calc(var(--ss-u) * 18.5);
+    font-weight: var(--font-weight-semibold, 600);
   }
 
   .ss-row-artist {
-    margin-top: calc(var(--ss-u) * -3);
-    font-size: calc(var(--ss-u) * 14);
-    font-weight: var(--font-weight-semibold, 600);
+    margin-top: calc(var(--ss-u) * -1);
+    font-size: calc(var(--ss-u) * 13.5);
+    font-weight: var(--font-weight-regular, 400);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -8132,7 +8139,7 @@
   .ss-row-diffline {
     display: flex;
     align-items: baseline;
-    font-size: calc(var(--ss-u) * 16);
+    font-size: calc(var(--ss-u) * 15);
     font-weight: var(--font-weight-semibold, 600);
   }
 
@@ -8438,7 +8445,7 @@
        `.ss-controls` 作用域里、不覆盖详情列。这里把开关用到的三项按同一个官方单位口径重定义一遍
        （官方 `ShearedToggleButton` 在两种场合是同一个控件，高度/字号/圆角同值）。 */
     --ss-filter-control-height: calc(var(--ss-u) * 30); /* ShearedButton.cs 高 30，与 FilterControl 同 */
-    --ss-filter-font-size: calc(var(--ss-u) * 16);      /* OsuFont.cs:20 DEFAULT_FONT_SIZE */
+    --ss-filter-font-size: calc(var(--ss-u) * 14.5);    /* 同筛选栏（官方 16，OsuFont.cs:20） */
     --ss-filter-radius: calc(var(--ss-u) * 7);          /* ShearedButton.cs:20 CORNER_RADIUS */
     --ss-filter-pad: calc(var(--ss-u) * 12);            /* 同筛选栏：本仓自选左右内边距 */
     --ss-filter-skew: calc(var(--shear-angle, 11.31deg) * -1);
@@ -9130,7 +9137,8 @@
     white-space: nowrap;
     margin-top: calc(var(--ss-mod-u) * 2.5);
     font-size: var(--ss-mod-desc-size);
-    line-height: 1;
+    font-weight: var(--font-weight-regular, 400);
+    line-height: 1.3;
   }
 
   .ss-mod-chip:not(.active) .ss-mod-chip-desc { color: var(--text-secondary); }
@@ -9141,8 +9149,7 @@
     right: calc(var(--ss-mod-radius) + var(--ss-mod-u) * 10);
     transform: translateY(-50%);
     font-size: var(--ss-mod-desc-size);
-    font-weight: var(--font-weight-regular, 400);
-    line-height: 1.3;
+    line-height: 1;
     opacity: 0.7;
     pointer-events: none;
   }
