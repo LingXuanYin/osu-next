@@ -361,8 +361,10 @@
     top: 0;
     right: 0;
     bottom: 0;
-    /* 渐变底：黑 0 → 0.8，从左到右（`ReplaySettingsOverlay.cs:79-87`）。 */
-    background: linear-gradient(to right, rgb(0 0 0 / 0), rgb(0 0 0 / 0.8));
+    /* 有意偏离官方：官方底是黑 0 → 0.8 的水平渐变（`ReplaySettingsOverlay.cs:81-86`），背后的 HUD 文字会透上来；本站是扁平石墨实底（不透明），把背后的文字完全挡住，
+       与本站其余面板统一去掉渐变。左缘 1 px 细线用内阴影画：宽度收起为 0 时内阴影不出东西，屏幕最右缘不会留亮线。 */
+    background: var(--surface-1);
+    box-shadow: inset 1px 0 0 var(--border-subtle);
     pointer-events: auto;
   }
 
@@ -405,14 +407,15 @@
     overflow: hidden;
     /* 组底色与「视觉」「音频」两组（`LoaderSettingsGroup` 的 `.lsg-bg`）同一个令牌（71）：官方四组都是 `PlayerSettingsGroup`，底 Box 取 `colourProvider.Background4`，
        黑色只是没有色板时的回退（`SettingsToolboxGroup.cs:89-94`）。静止透明度 0.1，指针在组内 1，500 ms OutQuint（`:197-203`）。 */
-    background: color-mix(in srgb, var(--settings-toolbox-group-bg) 10%, transparent);
+    /* 有意偏离官方（同上）：官方静止是 0.1 透明度的底（`SettingsToolboxGroup.cs:85`），这里是不透明的 `--surface-2`，悬停微亮到 `--surface-3`（同面板里的「视觉」「音频」两组，`LoaderSettingsGroup` 的 `lsg-solid`）。 */
+    background: var(--surface-2);
     transition: background-color var(--duration-hover) var(--ease-out-quint);
     color: var(--text-primary);
     font-family: var(--font-family-base);
   }
 
   .group:hover {
-    background: var(--settings-toolbox-group-bg);
+    background: var(--surface-3);
   }
 
   .group-header {
