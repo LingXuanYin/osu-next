@@ -5,6 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { syncJukeboxToLibrary } from './jukeboxLibrarySync.ts'
+import type { JukeboxTrack } from './jukebox.ts'
 
 /** 让 `readSetIds().then(...)` 链上的微任务跑完。 */
 async function settle(): Promise<void> {
@@ -73,4 +74,26 @@ test('retainPresent 自己抛错：report 接住它（.then(ok).catch(report)）
   listener!()
   await settle()
   assert.deepEqual(reported, [boom])
+})
+
+test('给了 readTracks：先 retainPresent 拿掉库里没有的，再 addMissing 把库里新增的追加进队列（导入 / 下载之后队列跟着库增长）', async () => {
+  let listener: (() => void) | null = null
+  const calls: string[] = []
+  const newTrack = { id: 'new' } as unknown as JukeboxTrack
+  syncJukeboxToLibrary({
+    subscribe: (l) => {
+      listener = l
+      return () => {}
+    },
+    readSetIds: async () => new Set(['a', 'new']),
+    readTracks: async () => [newTrack],
+    player: {
+      retainPresent: (ids) => calls.push(`retain:${[...ids].sort().join(',')}`),
+      addMissing: (tracks) => calls.push(`add:${tracks.map((t) => t.id).join(',')}`),
+    },
+    report: () => {},
+  })
+  listener!()
+  await settle()
+  assert.deepEqual(calls, ['retain:a,new', 'add:new'])
 })

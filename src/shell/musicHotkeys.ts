@@ -13,7 +13,7 @@
 //
 // 本仓 jukebox 的 next()/prev() 返回 void，所以"成功"用快照镜像它们的前置条件（jukebox.ts #step :875-877）：
 //   · 换曲：未锁 && 队列非空；
-//   · 上一首的重播分支：`#element` 存在 && currentTimeMs ≥ 5000（jukebox.ts:949）。快照没有 `#element`，
+//   · 上一首的重播分支：`#element` 存在 && 本次起播后已播时长 ≥ 5000（`jukebox.ts` `prev()` / `playedSinceStartMs()`）。快照没有 `#element`，
 //     这里用 `currentIndex >= 0` 近似（有当前曲目时元素就在）。
 
 import type { Message } from '../i18n/core.ts'
@@ -36,6 +36,7 @@ export interface MusicSnapshot {
   readonly queueLength: number
   /** 当前曲目在队列中的下标，`-1` 表示没有当前曲目。 */
   readonly currentIndex: number
+  /** 本次起播后已播的时长（`jukebox.playedSinceStartMs()`，`prev()` 的 5 秒判据；字段名沿用旧称）。 */
   readonly currentTimeMs: number
 }
 

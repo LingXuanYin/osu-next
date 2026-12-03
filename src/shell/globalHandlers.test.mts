@@ -34,7 +34,7 @@ function fakeJukebox(over: Partial<FakeJukebox> = {}): FakeJukebox & GlobalHandl
   const state: FakeJukebox = { selectionLocked: false, trackControlAllowed: true, playing: true, resumesAfterPreview: false, queueLength: 3, currentIndex: 1, timeMs: 1000, calls: [], ...over }
   return Object.assign(state, {
     getSnapshot: () => ({ queue: new Array(state.queueLength).fill(null), playing: state.playing, resumesAfterPreview: state.resumesAfterPreview, currentIndex: state.currentIndex }) as unknown as JukeboxSnapshot,
-    currentTimeMs: () => state.timeMs,
+    playedSinceStartMs: () => state.timeMs,
     togglePlayPause: () => void state.calls.push('togglePlayPause'),
     next: () => void state.calls.push('next'),
     prev: () => void state.calls.push('prev'),

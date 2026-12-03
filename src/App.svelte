@@ -67,7 +67,9 @@
   import { INITIAL_TOOLBAR_VISIBILITY, hideToolbar, menuStageToolbarStep, showToolbar, toggleToolbarByUser, type MenuStage, type ToolbarStep, type ToolbarVisibility } from './shell/toolbarVisibility.ts'
   import NotificationTray from './shell/NotificationTray.svelte'
   import FileDropOverlay from './shell/FileDropOverlay.svelte'
-  import { setImportPlayingState } from './storage/appImportFlow.ts'
+  import { appImportFlow, setImportPlayingState } from './storage/appImportFlow.ts'
+  import { onLocalLibraryChanged } from './storage/localLibraryChanged.ts'
+  import { jukeboxTracksFromLibrary } from './screens/jukeboxTrack.ts'
   import SettingsScreen from './settings/SettingsScreen.svelte'
   import OffsetWizard from './settings/OffsetWizard.svelte'
   // 41：首次运行向导（流程规则在 `firstRunSetup.ts`，界面在 `FirstRunSetup.svelte`）。
@@ -268,10 +270,7 @@
     untrack(() => previews.stop())
   })
 
-  // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
-  // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
-  // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
-  $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select'))
+  // #91 的 `setSongSelectActive` 在 `listingOpen` 声明之后（它读 `listingOpen`，`$effect.pre` 在创建时同步跑一次，放在声明之前会撞暂时性死区）。
 
   function handleIntroComplete(): void {
     introPlayed = true
@@ -323,8 +322,21 @@
   // 300：设置页维护动作改了谱面库之后，点唱机的队列跟着库走（主菜单、工具栏打开设置时选歌页没挂载，这里是队列唯一的更新途径）。
   // 「在库里」以字节为准（raw）：有字节才能播。两边都是异步读库：点唱机只读一次 raw 键集合，选歌页要读完库才重设队列，正常是点唱机先落定。
   // 反过来时，被删的那首会失去当前曲目（音频照常播完），下一首仍然正常。
+  // 队列是整座库：除了删除（设置页的维护动作，`onLocalLibraryChanged`），导入与下载（`appImportFlow` 的导入报告）也触发同一次同步，把新集合追加进队列（`readTracks` → `addMissing`）。
   onMount(() =>
-    syncJukeboxToLibrary({ player: jukebox, readSetIds: async () => new Set(await library.raw.keys()) }),
+    syncJukeboxToLibrary({
+      player: jukebox,
+      readSetIds: async () => new Set(await library.raw.keys()),
+      readTracks: jukeboxTracksFromLibrary,
+      subscribe: (listener) => {
+        const offLibrary = onLocalLibraryChanged(listener)
+        const offImport = appImportFlow.subscribe(() => listener())
+        return () => {
+          offLibrary()
+          offImport()
+        }
+      },
+    }),
   )
 
   // `restoreCurrentSkin()` 内部两段读取各自有自己的 try/catch，外层只有 `finally`，不会 reject
@@ -738,6 +750,12 @@
   let jukeboxOpen = $state(false)
   /** #31：谱面列表浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onListingOpenChange` 镜像到这里）。 */
   let listingOpen = $state(false)
+  // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
+  // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
+  // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
+  // 谱面列表开着时也不算：从主菜单开着列表下载，下完在背后切到选歌页，用户还在列表里，不能就此从预览点循环起来。官方没有这个浮层与「背后换屏」，这是本站的偏离
+  // （产品裁定，有意偏离官方）；列表关上之后标志转真，之后的轮播选行才回预览点。
+  $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select' && !listingOpen))
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
