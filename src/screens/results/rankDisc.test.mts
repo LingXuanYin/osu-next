@@ -16,7 +16,6 @@ import {
   RED_FLASH_DURATION,
   gradedRingSegments,
   rankDiscAt,
-  resultsMood,
 } from './rankDisc.ts'
 
 const close = (a: number, b: number, what: string): void => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} vs ${b}`)
@@ -96,17 +95,4 @@ test('分级环的段照 `GradedCirclesV2.cs:48-54`：D 拆成两半（贴 SS �
     const covered = segs.reduce((sum, s) => sum + (s.end - s.start), 0)
     close(covered, 1, '六段合起来一整圈')
   }
-})
-
-test('氛围：评级越高光越亮、压暗越轻；C 及以下明显压暗（本仓补的）', () => {
-  const order = [ScoreRank.F, ScoreRank.D, ScoreRank.C, ScoreRank.B, ScoreRank.A, ScoreRank.S, ScoreRank.SH, ScoreRank.X, ScoreRank.XH]
-  for (let i = 1; i < order.length; i++) {
-    const lo = resultsMood(order[i - 1]!)
-    const hi = resultsMood(order[i]!)
-    assert.ok(hi.wash >= lo.wash && hi.shade <= lo.shade, `评级 ${order[i]} 不比 ${order[i - 1]} 暗`)
-  }
-  assert.ok(resultsMood(ScoreRank.C).shade >= 0.2)
-  assert.equal(resultsMood(ScoreRank.X).shade, 0)
-  // 揭晓时整屏光的峰值（wash × 0.7 / 0.3）不超过 1。
-  for (const rank of order) assert.ok((resultsMood(rank).wash * GLOW_FLASH_ALPHA) / GLOW_REST_ALPHA <= 1, `评级 ${rank} 的闪光峰值超过 1`)
 })

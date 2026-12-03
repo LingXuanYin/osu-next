@@ -105,6 +105,9 @@ export interface HistoryRow {
   readonly playedAt: number
   /** 这条成绩的总分减去正在看的这一局：正数 = 它比本局高。 */
   readonly delta: number
+  /** #17 PR-B：右上角本地成绩卡还要写最大连击与 mods。 */
+  readonly highestCombo: number
+  readonly mods: readonly string[]
 }
 
 export interface ScoreContext {
@@ -113,6 +116,11 @@ export interface ScoreContext {
   /** 其余成绩的总数（不含本局）。 */
   readonly total: number
   readonly personalBest: boolean
+  /**
+   * #17 PR-B：本局在这张谱面全部本地成绩（其余 + 本局）里的名次（1 起，排序同 `byBest`）。
+   * 没有落库的局（autoplay）与失败的局不排名，为 `null`（失败的局官方也不进排行榜）。
+   */
+  readonly standing: number | null
 }
 
 export interface CurrentScore {
@@ -151,13 +159,53 @@ export function buildScoreContext(
       cssVar: computeRankDisplay(r.rank, false, silver).cssVar,
       playedAt: r.playedAt,
       delta: r.totalScore - current.totalScore,
+      highestCombo: r.highestCombo,
+      mods: r.mods,
     }
   })
   const personalBest =
     current.playedAt !== undefined &&
     !current.hasFailed &&
     others.every((o) => byBest({ totalScore: current.totalScore, playedAt: current.playedAt! }, o) <= 0)
-  return { rows, total: others.length, personalBest }
+  const standing =
+    current.playedAt === undefined || current.hasFailed
+      ? null
+      : 1 + others.filter((o) => byBest(o, { totalScore: current.totalScore, playedAt: current.playedAt! }) < 0).length
+  return { rows, total: others.length, personalBest, standing }
+}
+
+// ---- #17 PR-B：右上角的本地成绩卡 ----
+
+/** 一张卡：其余成绩里的一条，或本局。`position` 是名次（1 起）；本局不排名（失败）时为 `null`。 */
+export type CarouselCard =
+  | { readonly kind: 'other'; readonly position: number; readonly row: HistoryRow }
+  | { readonly kind: 'current'; readonly position: number | null }
+
+/**
+ * 右上角的本地成绩卡（最多 `limit` 张）：按名次排的前几名，本局总在里面。
+ * 本局进了前 `limit` 名就插在它的名次上；没进（或失败不排名）就放前 `limit − 1` 名，本局垫在最后一张。
+ * `context.rows` 至少要有 `limit` 条其余成绩（`buildScoreContext` 的 `limit` 不小于这里的）。
+ */
+export function carouselCards(context: ScoreContext, limit = 3): CarouselCard[] {
+  const standing = context.standing
+  const cards: CarouselCard[] = []
+  if (standing !== null && standing <= limit) {
+    let position = 1
+    let rowIndex = 0
+    while (cards.length < limit) {
+      if (position === standing) cards.push({ kind: 'current', position })
+      else {
+        const row = context.rows[rowIndex++]
+        if (row === undefined) break
+        cards.push({ kind: 'other', position, row })
+      }
+      position++
+    }
+    return cards
+  }
+  context.rows.slice(0, limit - 1).forEach((row, i) => cards.push({ kind: 'other', position: i + 1, row }))
+  cards.push({ kind: 'current', position: standing })
+  return cards
 }
 
 // ---- 放得下几条 ----

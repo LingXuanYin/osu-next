@@ -145,6 +145,8 @@
   import { FirstRunStrings } from './i18n/strings/firstRun.ts'
 
   import type { BackgroundImage } from './screens/background/BackgroundImageLayer.svelte'
+  import { resultsTimingOf } from './screens/results/resultsTimingWindow.ts'
+  import type { MapTimeline } from './screens/results/comboTimeline.ts'
 
   /** 99：结算页的背景图（键 = 背景文件名 + 字节数，与过渡屏的背景替身同一个写法）；没有背景文件 / 取不到字节时 `null`，结算页画兜底渐变。 */
   function resultsBackgroundOf(beatmap: Beatmap, bytes: Uint8Array | null | undefined): BackgroundImage | null {
@@ -243,6 +245,9 @@
         statsUnavailable?: string
         /** 48o：这条成绩存了判定计数（官方 `ScoreInfo.Statistics`）：`statsUnavailable` 有值时判定计数照常显示、只有靠命中事件的统计换成说明。 */
         judgementCountsStored?: boolean
+        /** #17 PR-B：结算页数据带的时间轴（全曲连击条，谱面时间）与 300 判定窗（偏差刻度条）。没有谱面（详情页读不到谱面）时不传。 */
+        mapTimeline?: MapTimeline | null
+        greatWindowMs?: number | null
       }
 
   // 05b 号追加票：首屏从选歌页换成 Intro（票面验收 1："首次加载先放 Intro，然后落到只有 logo
@@ -1412,6 +1417,7 @@
       mode: record.mode,
       // 热力图要的是这一局实际打的 CS（开了 HR 时不同于生谱面），与 `handleFinish` 同一个算法；没有谱面时没有热力图，这个数不会被读。
       circleSize: beatmap ? applyModsToBeatmap(beatmap, mods, modSettings).difficulty.circleSize : 0,
+      ...(beatmap ? resultsTimingOf(record.mode, applyModsToBeatmap(beatmap, mods, modSettings), mods, modSettings) : {}),
       hasHiddenOrFlashlight: hasSilverRankMod(mods),
       controlPoints: beatmap?.controlPoints,
       beatmapInfo: beatmap
@@ -1629,7 +1635,8 @@
     const mode = beatmap.general.mode
     // 热力图要的是**这一局实际打的** CS：`beatmap` 是生谱面，开了 HR 时两者不同。
     // 与 `Gameplay` 用同一个函数、同一组 mods 算，不另写一份 CS 换算。
-    const circleSize = applyModsToBeatmap(beatmap, mods, modSettings).difficulty.circleSize
+    const moddedBeatmap = applyModsToBeatmap(beatmap, mods, modSettings)
+    const circleSize = moddedBeatmap.difficulty.circleSize
     const hasHiddenOrFlashlight = hasSilverRankMod(mods)
 
     // 46e：结算页头部与底栏要的几样。星级取全局缓存里这一局（同一把键、同一组 mods）的值——开局时加载屏已经按它算过、写过缓存；
@@ -1663,6 +1670,7 @@
       beatmapMd5,
       background: resultsBackgroundOf(beatmap, backgroundBytes),
       playTimeline: lastPlay !== null && lastPlay.kind !== 'autoplay',
+      ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
     }
@@ -2091,6 +2099,8 @@
     judgementCountsStored={screen.judgementCountsStored}
     beatmapMd5={screen.beatmapMd5}
     background={screen.background ?? null}
+    mapTimeline={screen.mapTimeline ?? null}
+    greatWindowMs={screen.greatWindowMs ?? null}
     onWatchReplay={() => handleResultsWatchReplay().catch(ignoreReportedStorageFailure)}
     onRetry={screen.detail ? undefined : retryFromResults}
     onQuickRetry={screen.detail ? undefined : quickRetryFromResults}

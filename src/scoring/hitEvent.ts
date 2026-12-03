@@ -27,6 +27,12 @@ export interface HitEvent {
   readonly position: { readonly x: number; readonly y: number } | null;
   /** 该物件是否存在时间判定窗（catch 恒 false）；对应官方 `HitWindows != HitWindows.Empty`。 */
   readonly hasHitWindows: boolean;
+  /**
+   * #17：被判定物件的结束时刻（谱面时间，毫秒），即判定结果的 `endTimeMs`（官方 `HitObject.GetEndTime()`）。
+   * 结算页的全曲连击条按它把判定排到歌曲时间轴上；官方 `HitEvent` 经 `HitObject` 读得到同一个量，本仓的 `hitObject` 是不透明引用，所以单拎出来。
+   * 缺省（旧的构造点、单测手写的事件）时结算页退回按序号均分。
+   */
+  readonly endTimeMs?: number;
 }
 
 export function createHitEvent(params: {
@@ -37,6 +43,7 @@ export function createHitEvent(params: {
   lastHitObject: unknown | null;
   position?: { x: number; y: number } | null;
   hasHitWindows?: boolean;
+  endTimeMs?: number;
 }): HitEvent {
   return {
     timeOffsetMs: params.timeOffsetMs,
@@ -46,5 +53,6 @@ export function createHitEvent(params: {
     lastHitObject: params.lastHitObject,
     position: params.position ?? null,
     hasHitWindows: params.hasHitWindows ?? true,
+    ...(params.endTimeMs === undefined ? {} : { endTimeMs: params.endTimeMs }),
   };
 }

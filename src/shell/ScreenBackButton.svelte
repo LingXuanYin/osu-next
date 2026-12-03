@@ -23,13 +23,29 @@
     onclick: () => void
     /** 文字，缺省是当前语言的「返回」（`CommonStrings.back`）。左侧的箭头是 chevron-left 图标（46f：原先的「‹」字符由系统字体画，改为矢量图标）。 */
     label?: string
+    /** 样式：缺省 `accent`（官方的实色返回钮）；`graphite`（结算页底栏）= 深石墨斜切底 + 左侧实色斜切色条 + 文字后的快捷键提示。 */
+    variant?: 'accent' | 'graphite'
+    /** 仅 `graphite`：文字后的快捷键提示（已是可读键名，如「Esc」）；装饰性，不进无障碍名，快捷键由 `ariaShortcut` 经 `aria-keyshortcuts` 宣告。 */
+    hint?: string | null
+    /** 仅 `graphite`：`aria-keyshortcuts` 的值，要 ARIA 键名（`Escape`、`Control+R`），不是 `hint` 的显示名。 */
+    ariaShortcut?: string | null
   }
 
-  let { testid, onclick, label }: Props = $props()
+  let { testid, onclick, label, variant = 'accent', hint = null, ariaShortcut = null }: Props = $props()
 </script>
 
 <!-- 44（H 表返回键行）：官方 `ScreenBackButton : ShearedButton`（`ScreenBackButton.cs:18`），`ShearedButton` 自己建的是 `HoverClickSounds`（`ShearedButton.cs:129`），样本集 default。 -->
-<button type="button" class="screen-back-button" data-testid={testid} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}</button>
+{#if variant === 'graphite'}
+  <button type="button" class="screen-back-button is-graphite" data-testid={testid} aria-keyshortcuts={ariaShortcut ?? undefined} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}
+    ><span class="screen-back-face"
+      ><span class="screen-back-bar" aria-hidden="true"></span><span class="screen-back-content"
+        ><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}{#if hint}<span class="screen-back-hint" aria-hidden="true">{hint}</span>{/if}</span
+      ></span
+    ></button
+  >
+{:else}
+  <button type="button" class="screen-back-button" data-testid={testid} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}</button>
+{/if}
 
 <style>
   .screen-back-button {
@@ -53,6 +69,57 @@
   .screen-back-button-icon {
     display: inline-block;
     margin-right: 0.3em;
+  }
+
+  /* 石墨变体（结算页底栏）：宿主按钮仍是官方的命中区与度量，只有里面的 face 斜切；文字在反向斜回的 content 里保持直立。
+   * 色条是 face 里的一个 4 单位宽的实色块，随 face 一起斜；颜色是 `--accent`。圆角走 `--radius-xs`（docs/design-system.md「圆角」）。 */
+  .screen-back-button.is-graphite {
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .screen-back-face {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--radius-xs);
+    background: var(--surface-4);
+    box-shadow: var(--shadow-sm);
+    transform: var(--shear-skew);
+  }
+
+  .screen-back-button.is-graphite:hover .screen-back-face {
+    background: var(--surface-5);
+  }
+
+  .screen-back-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--ss-u) * 4);
+    background: var(--accent);
+  }
+
+  .screen-back-content {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    white-space: nowrap;
+    transform: var(--shear-unskew);
+  }
+
+  .screen-back-hint {
+    margin-left: calc(var(--ss-u) * 9);
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 11);
+    font-weight: var(--font-weight-medium);
+    text-transform: uppercase;
   }
 
   .screen-back-button::before {

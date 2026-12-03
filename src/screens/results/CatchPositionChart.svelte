@@ -14,14 +14,17 @@
     label: string
     /** 柱子的生长进度 0..1。 */
     growth: number
+    /** #17 PR-B：数据带里的小号版（柱区矮、字小、不画图例）；统计面板里是原尺寸。 */
+    compact?: boolean
+    testid?: string
   }
 
-  let { data, label, growth }: Props = $props()
+  let { data, label, growth, compact = false, testid = 'results-catch-chart' }: Props = $props()
   const caughtColour = `var(${statisticColourVar(HitResult.Great)})`
   const droppedColour = `var(${statisticColourVar(HitResult.Miss)})`
 </script>
 
-<div class="catch-chart" role="img" aria-label={label} data-testid="results-catch-chart" data-caught={data.caught} data-dropped={data.missed}>
+<div class="catch-chart" class:is-compact={compact} role="img" aria-label={label} data-testid={testid} data-caught={data.caught} data-dropped={data.missed}>
   <div class="catch-bars" style:transform={`scaleY(${growth})`}>
     {#each data.bins as bin, i (i)}
       <span class="catch-bar" data-caught={bin.caught} data-dropped={bin.missed}>
@@ -36,10 +39,10 @@
     <span>{t(ResultsStrings.catchAxisCentre)}</span>
     <span>{t(ResultsStrings.directionRight)}</span>
   </div>
-  <div class="catch-legend" aria-hidden="true">
+  {#if !compact}<div class="catch-legend" aria-hidden="true">
     <span class="catch-key"><i style:background={caughtColour}></i>{t(ResultsStrings.catchCaught)} {data.caught}</span>
     <span class="catch-key"><i style:background={droppedColour}></i>{t(ResultsStrings.catchDropped)} {data.missed}</span>
-  </div>
+  </div>{/if}
 </div>
 
 <style>
@@ -83,6 +86,21 @@
     justify-content: space-between;
     font-size: calc(var(--u) * 13);
     color: var(--ov-content2);
+  }
+
+  /* #17 PR-B：数据带里的小号版：柱区 64（设计稿像素），轴字 9.5。 */
+  .catch-chart.is-compact {
+    gap: calc(var(--k) * 3);
+    padding: 0;
+  }
+
+  .catch-chart.is-compact .catch-bars {
+    height: calc(var(--k) * 64);
+  }
+
+  .catch-chart.is-compact .catch-axis {
+    font-size: calc(var(--k) * 9.5);
+    color: var(--ov-light4);
   }
 
   .catch-legend {

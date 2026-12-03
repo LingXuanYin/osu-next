@@ -146,6 +146,9 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   await expect(page.getByTestId('results-breakdown-row-miss')).toHaveCount(1)
   await expect(page.getByTestId('results-breakdown-count-miss')).toHaveAttribute('data-count', '0')
 
+  // #17 PR-B：数据带的偏差刻度条（G1）读的是同一份命中事件：4 个 Great 都进了 ±1σ 的统计。
+  await expect(page.getByTestId('results-deviation-gauge')).toHaveAttribute('data-hits', '4')
+
   // 时间分布 / UR / 平均偏差。
   //
   // ⚠️ **这里刻意不断言 UR == 0.00**：本条原先写的是「完美演奏、零偏移 ⇒ UR≈0、平均偏差 0.00ms」，
@@ -256,20 +259,21 @@ async function openResultsOnSpinnerMap(page: import('@playwright/test').Page, im
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })
 }
 
-test('17q 底栏：回放与重试底色不同、各有图标', async ({ page }) => {
+test('17q 底栏：回放与重试的色条不同、各有图标', async ({ page }) => {
   const errors = collectPageErrors(page)
   await openResultsAfterPerfectRound(page)
 
-  const faceColour = (testId: string): Promise<string> =>
-    page.getByTestId(testId).locator('.bb-face').evaluate((el) => getComputedStyle(el).backgroundColor)
-  expect(await faceColour('results-replay'), '回放与重试不能是同一个底色（方案 1.7）').not.toBe(await faceColour('results-retry'))
+  // #17 PR-B：底栏三钮统一为石墨底，两个按钮靠左侧色条的颜色区分（方案 1.7 的「分开配色」落在色条上）。
+  const barColour = (testId: string): Promise<string> =>
+    page.getByTestId(testId).locator('.bb-bar').evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(await barColour('results-replay'), '回放与重试不能是同一个色条颜色（方案 1.7）').not.toBe(await barColour('results-retry'))
   await expect(page.getByTestId('results-replay-icon')).toBeVisible()
   await expect(page.getByTestId('results-retry-icon')).toBeVisible()
 
   expect(errors).toEqual([])
 })
 
-test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判定格描判定色的边；总分与统计值用 Manrope Variable 且字体已加载；评级盘贴右缘、不压左列', async ({ page }) => {
+test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判定格描判定色的边；总分与统计值用 Manrope Variable 且字体已加载；评级牌在总分左边、不压数据带', async ({ page }) => {
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -279,26 +283,30 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
   const r = await page.evaluate(async () => {
     await document.fonts.ready
     const u = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
+    // #17 PR-B：准确率在判决块（总分旁），最大连击在数据带（成绩卡），PERFECT 标记从整页根上读。
     const card = document.querySelector('[data-testid="results-card"]') as HTMLElement
-    const perfect = Array.from(card.querySelectorAll('[data-perfect="true"]')).map((el) => el.querySelector('[data-stat-index]')?.getAttribute('data-stat-index'))
+    const root = document.querySelector('[data-testid="results"]') as HTMLElement
+    const perfect = Array.from(root.querySelectorAll('[data-perfect="true"]')).map((el) => el.querySelector('[data-stat-index]')?.getAttribute('data-stat-index'))
     // 判定格（GREAT、OK、MEH、MISS）的底层：边宽 2u，边色 = 标题字色（同一个判定色，`ArgonScoreStatisticsGrid.cs:418-424`）。
-    const judgements = Array.from(card.querySelectorAll('[data-testid^="results-breakdown-row-"]')).map((row) => {
+    // #17 PR-B：判定格是数据带中栏的竖列（`.j-cols`）；其余判定（滑条 tick 等）是下面的小条，不是格子。
+    const judgements = Array.from(card.querySelectorAll('.j-cols [data-testid^="results-breakdown-row-"]')).map((row) => {
       const bg = getComputedStyle(row.querySelector('.cell-bg') as Element)
       return { border: Number.parseFloat(bg.borderTopWidth), borderColour: bg.borderTopColor, textColour: getComputedStyle(row.querySelector('.stat-header-text') as Element).color }
     })
     const score = document.querySelector('[data-testid="results-score"]') as HTMLElement
-    const scroll = document.querySelector('[data-testid="results-scroll"]') as HTMLElement
-    const disc = document.querySelector('[data-testid="results-accuracy-circle"]')!.getBoundingClientRect()
+    const plate = document.querySelector('[data-testid="results-rank-reveal"]')!.getBoundingClientRect()
+    const hero = document.querySelector('[data-testid="results-hero"]')!.getBoundingClientRect()
     return {
       u,
       perfect,
       judgements,
       scoreFont: getComputedStyle(score).fontFamily,
-      manropeLoaded: document.fonts.check('300 120px "Manrope Variable"') && document.fonts.check('600 36px "Manrope Variable"'),
-      discLeft: disc.left,
-      discRight: disc.right,
-      scrollRight: scroll.getBoundingClientRect().left + scroll.clientWidth,
-      scoreRight: score.getBoundingClientRect().right,
+      manropeLoaded: document.fonts.check('700 86px "Manrope Variable"') && document.fonts.check('600 36px "Manrope Variable"'),
+      plateRight: plate.right,
+      plateHeight: plate.height,
+      scoreLeft: score.getBoundingClientRect().left,
+      heroBottom: hero.bottom,
+      cardTop: card.getBoundingClientRect().top,
     }
   })
   expect(r.perfect, '全中一局：准确率（0）与最大连击（1）两格描 PERFECT 边，别的格不描').toEqual(['0', '1'])
@@ -310,9 +318,11 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
     expect(j.borderColour, '判定格的边色与标题同一个判定色').toBe(j.textColour)
   }
   expect(r.scoreFont, '总分的字族是 Manrope Variable').toMatch(/^"?Manrope Variable"?,/)
-  expect(r.manropeLoaded, 'Manrope Variable 的 300 与 600 两档都已加载（不是回落字体）').toBe(true)
-  expect(Math.abs(r.discRight - r.scrollRight), '评级盘贴滚动区右缘（`ArgonScoreRankDisplay.cs:75`）').toBeLessThanOrEqual(1)
-  expect(r.discLeft, '评级盘不压左列（总分的右缘）').toBeGreaterThanOrEqual(r.scoreRight)
+  expect(r.manropeLoaded, 'Manrope Variable 的 700 与 600 两档都已加载（不是回落字体）').toBe(true)
+  // #17 PR-B：评级牌（高 104 个设计稿像素 = 117u）在总分左边、不压总分；判决块整个在数据带上面。
+  expect(r.plateHeight, '评级牌真的画出来了').toBeGreaterThan(50 * r.u)
+  expect(r.plateRight, '评级牌在总分左边，不压总分').toBeLessThanOrEqual(r.scoreLeft)
+  expect(r.heroBottom, '判决块不压进数据带').toBeLessThanOrEqual(r.cardTop)
 
   expect(errors).toEqual([])
 })
@@ -335,8 +345,8 @@ test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统
   const card = page.getByTestId('results-card')
   const collapse = page.getByTestId('results-statistics-collapse')
 
-  // 标题小牌（方案 1.6）：`SPINNER BONUS` 在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
-  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: 'SPINNER BONUS' })
+  // 标题小牌（方案 1.6）：转盘奖励（spinner bonus）在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
+  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: /spinner bonus|转盘奖励/i }) // 小条名走 i18n（zh 是「转盘奖励」，en 是 Spinner bonus）
   const pillFits = (): Promise<{ overflow: boolean; insetOk: boolean }> =>
     spinnerPill.evaluate((pill) => {
       const text = pill.querySelector('.stat-header-text') as HTMLElement

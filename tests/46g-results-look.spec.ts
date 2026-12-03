@@ -13,6 +13,7 @@
 // 期望值全部由 `src/screens/resultsAccuracyTimeline.ts`、`results/rankDisc.ts`、`results/resultsEntry.ts`、`resultsHistogram.ts`、`scoreProcessor.ts`、`resultsRank.ts` 导出的纯函数算出，这里不重抄常数。
 // #17 PR-2：V1 的准确率圈换成了 V2 的 D 形评级盘（`ArgonScoreRankDisplay.cs`）：圈的缩放、字母的位移 / 旋转 / 闪光、徽章都没有了，
 // 改读评级盘各层（字形、加色副本、右半边的光、红闪）的计算样式，对照 `rankDiscAt`；分级环的段对照 `gradedRingSegments`。填环与展开进度的时间线没变，照旧对照 `accuracyTimelineAt`。
+// #17 PR-B：评级盘换成 R2 斜切实心评级牌（`results-rank-reveal`）：时间线与各层不变，入场改随判决块（组 2，从左进），去掉了光（V8 不发光），正方形改查牌的宽高比。
 //
 // 容差（事先定，不按读数反推）：
 //   · 不透明度与缩放：1/255，8 位 alpha 与合成的量化；
@@ -44,6 +45,7 @@ import { accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, 
 import { TIMELINE_END, accuracyFillTarget, accuracyTimelineAt, isFailedSDueToMisses, type AccuracyTimelineInput } from '../src/screens/resultsAccuracyTimeline.ts'
 import { gradedRingSegments, rankDiscAt } from '../src/screens/results/rankDisc.ts'
 import { panelEntryAt } from '../src/screens/results/resultsEntry.ts'
+import { plateGeometry } from '../src/screens/results/rankPlate.ts'
 
 type Hit = 'great' | 'late' | 'miss'
 
@@ -221,7 +223,6 @@ interface SceneRaw {
     glyph: number
     additive: number
     additiveScale: number
-    glow: number
     red: number | null
     /** 盘的宽、高（布局尺寸）。 */
     w: number
@@ -248,7 +249,8 @@ interface SceneRaw {
 
 async function readScene(page: Page): Promise<SceneRaw> {
   return page.evaluate((): SceneRaw => {
-    const circle = document.querySelector('[data-testid="results-accuracy-circle"]') as HTMLElement
+    const circle = document.querySelector('[data-testid="results-rank-reveal"]') as HTMLElement
+    const hero = document.querySelector('[data-testid="results-hero"]') as HTMLElement
     const root = document.querySelector('[data-testid="results"]') as HTMLElement
     const num = (s: string): number => Number.parseFloat(s)
     // 2D 的 computed transform 是 matrix(a, b, c, d, e, f)；没有变换时是 none。
@@ -290,15 +292,14 @@ async function readScene(page: Page): Promise<SceneRaw> {
       gradeProgress: num(circle.getAttribute('data-grade-progress') ?? ''),
       rankText: (circle.querySelector('[data-testid="results-rank"]') as HTMLElement).textContent?.trim() ?? '',
       disc: {
-        opacity: num(getComputedStyle(circle).opacity),
-        offsetX: matrix(circle)[4] ?? 0,
+        opacity: num(getComputedStyle(hero).opacity),
+        offsetX: matrix(hero)[4] ?? 0,
         glyph: num(getComputedStyle(glyphs[0] as Element).opacity),
         additive: num(getComputedStyle(additive).opacity),
         additiveScale: matrix(additive)[0] ?? 1,
-        glow: num(getComputedStyle(circle.querySelector('[data-testid="results-rank-disc-glow"]') as Element).opacity),
         red: red ? num(getComputedStyle(red).opacity) : null,
-        w: num(getComputedStyle(circle).width),
-        h: num(getComputedStyle(circle).height),
+        w: circle.getBoundingClientRect().width,
+        h: circle.getBoundingClientRect().height,
       },
       // 205：分级圈画在画布上，没有 DOM 节点，段的起止由圈的 `data-grade-segments` 给出。
       grades: JSON.parse(circle.getAttribute('data-grade-segments') ?? '[]') as { rank: number; start: number; end: number }[],
@@ -411,25 +412,25 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
 
   nearly(s.fill, exp.fill, 1e-9, `${at}：准确率圈的填充`)
   nearly(s.gradeProgress, exp.gradeProgress, 1e-9, `${at}：分级圈的展开进度`)
-  // #17 PR-2：评级盘（`ArgonScoreRankDisplay.cs`）。盘的入场跟组 0（`resultsEntry.ts`，从右 50 滑入）；揭晓的各层对照 `rankDiscAt`。
+  // #17 PR-B：评级牌（R2 斜切实心牌）随判决块（`results-hero`）走组 2 的入场（`resultsEntry.ts`，从左侧滑入）；揭晓的各层对照 `rankDiscAt`。
   const discT = terminal ? Number.POSITIVE_INFINITY : t
-  const entry = panelEntryAt(0, s.panelElapsed === 'Infinity' ? Number.POSITIVE_INFINITY : t)
-  nearly(s.disc.opacity, entry.opacity, TOL_OPACITY, `${at}：评级盘的入场不透明度`)
-  nearly(s.disc.offsetX, -entry.offsetX * ctx.u, TOL_PX, `${at}：评级盘的入场位移（从右侧进）`)
+  const entry = panelEntryAt(2, s.panelElapsed === 'Infinity' ? Number.POSITIVE_INFINITY : t)
+  nearly(s.disc.opacity, entry.opacity, TOL_OPACITY, `${at}：评级牌（判决块）的入场不透明度`)
+  nearly(s.disc.offsetX, entry.offsetX * ctx.u, TOL_PX, `${at}：评级牌（判决块）的入场位移（从左侧进）`)
   const failedS = isFailedSDueToMisses(input.rank, input.accuracy, input.cutoffs)
   const disc = rankDiscAt(input.rank, failedS, discT)
   nearly(s.disc.glyph, disc.glyphAlpha, TOL_OPACITY, `${at}：评级字形的不透明度`)
   nearly(s.disc.additive, disc.additiveAlpha, TOL_OPACITY, `${at}：加色副本的不透明度`)
   nearly(s.disc.additiveScale, disc.additiveScale, TOL_SCALE, `${at}：加色副本的缩放`)
-  nearly(s.disc.glow, disc.glowAlpha, TOL_OPACITY, `${at}：右半边评级光的不透明度`)
   if (failedS) {
     expect(s.disc.red, `${at}：够 S 只因 miss 得 A 时有红字形`).not.toBeNull()
     nearly(s.disc.red ?? -1, disc.redAlpha * disc.glyphAlpha, TOL_OPACITY, `${at}：红闪`)
   } else {
     expect(s.disc.red, `${at}：只有「够 S、只因 miss 拿到 A」才有红字形`).toBeNull()
   }
-  // 盘是正方形（官方 640 × 640，窄窗口按比例缩小，`.results-scroll` 的 `--disc`）。
-  nearly(s.disc.w, s.disc.h, TOL_PX, `${at}：评级盘是正方形`)
+  // #17 PR-B：牌的宽高比等于牌的几何（`plateGeometry`，斜切 0.2、字宽随评级），不被版式拉伸。
+  const plate = plateGeometry(input.rank, 'hero')
+  nearly(s.disc.w / s.disc.h, plate.width / plate.height, 0.01, `${at}：评级牌的宽高比`)
 
   // 分级环：段的起止对照当前模式的截断（V2 的分段，`gradedRingSegments`）。
   const expGrades = gradedRingSegments(input.cutoffs)
@@ -448,7 +449,7 @@ function expectSceneAt(s: SceneRaw, input: AccuracyTimelineInput, t: number, whe
 
 const X_INPUT: AccuracyTimelineInput = { rank: ScoreRank.X, accuracy: accuracyOf(PLAN_X), silver: false, cutoffs: BASE_ACCURACY_CUTOFFS }
 
-test('全中一局（X）：从游玩进结算，几个时刻读评级盘的入场、分级环、填充、字形与光，对照官方曲线；终态的填充与静止的光', { tag: '@gpu' }, async ({ page }, testInfo) => {
+test('全中一局（X）：从游玩进结算，几个时刻读评级牌的入场、分级环、填充与字形，对照官方曲线；终态的填充与字形', { tag: '@gpu' }, async ({ page }, testInfo) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await playOsuRound(page, testInfo, OSZ_X, PLAN_X)
@@ -472,7 +473,6 @@ test('全中一局（X）：从游玩进结算，几个时刻读评级盘的入�
   nearly(terminal.fill, accuracyFillTarget(X_INPUT.accuracy, X_INPUT.rank, X_INPUT.cutoffs), 1e-9, '终态：填充')
   nearly(terminal.disc.glyph, 1, TOL_OPACITY, '终态：字形满')
   nearly(terminal.disc.additive, 0, TOL_OPACITY, '终态：加色副本淡完')
-  nearly(terminal.disc.glow, 0.3, TOL_OPACITY, '终态：光停在 0.3（`ArgonScoreRankDisplay.cs:172`）')
   expect(errors).toEqual([])
 })
 

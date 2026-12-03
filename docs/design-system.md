@@ -30,7 +30,7 @@
 | `--surface-5`（`--gray-600`） | `#272b38` | 高亮、芯片、悬停 |
 | `--surface-0` | `#08090c` | 盖住整屏的浮层底（比它下面的屏幕更暗） |
 
-没有暖色相：此前结算页主题屏的 `hue=38` 棕灰不是这套表面（它是 `[data-theme='results']` 的 `--ov-hue`，随结算页的视觉重做换掉）。四个主题屏各自的 `--ov-*` 仍随屏幕换相，是官方 `OverlayColourProvider` 公式的落点，与这套全局外壳表面分层。
+没有暖色相：此前结算页主题屏的 `hue=38` 棕灰不是这套表面；#17 PR-B 起 `[data-theme='results']` 的 `--ov-hue` 换成 245（与石墨同族的冷相，`SCREEN_HUES.results` 同步），并在 `Results.svelte` 的 `main` 上把次级文字的 `--ov-light1..4` 覆盖成 `--text-*` 石墨文字阶（公式的 40% 饱和在冷相上会读成紫）。四个主题屏各自的 `--ov-*` 仍随屏幕换相，是官方 `OverlayColourProvider` 公式的落点，与这套全局外壳表面分层。
 
 ## 文字
 

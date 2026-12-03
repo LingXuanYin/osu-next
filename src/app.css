@@ -2123,13 +2123,10 @@
   --mod-type-fun: #ff66ab;
   --mod-type-system: #ffcc22;
 
-  /* 17q（Refs #17，方案 1.7）：结算页底栏「回放」「重试」的底色，两个按钮分开配色（官方 V2 页脚 `ArgonResultsFooter.cs:103`、`:112`：回放 Lime、再来一次 Blue；V1 两个都是 Green，`RetryButton.cs:44`）。
-   * 色值本仓自选：Lime 与选歌页页脚 Mods 钮同一色族（`SongSelect.svelte` 的 `--ss-footer-accent`，hsl 86 一带）、Blue 与 Random 钮同一族（hsl 204 一带），都压暗到白字静息与悬停两态都 >= 4.5:1（悬停层是白 0.1 加色，各通道约加 26，截图实测 #567f10 -> #70992a）
-   * （静息 / 悬停：#44640c 6.83:1 / #5e7e26 4.71:1、#205992 7.23:1 / #3a73ac 5.00:1，按 WCAG 相对亮度手算）；不取官方 Lime / Blue 的 hex，蓝色系不精确复制（`docs/asset-rules.md`「色值」）。 */
-  --results-button-replay: hsl(82 78% 22%);
-  --results-button-retry: hsl(210 64% 35%);
   /* #17 PR-2：结算页总分（与统计格无强调色时的数值）的竖直渐变两端（官方 V2 `ArgonTotalScorePanel.cs:384-390` 的 `TEXT_GRADIENT`：白 → 一档浅蓝）。
    * 浅蓝本仓自选（hue 212、比官方那档更饱和、更深一点），不取官方的 hex（`docs/asset-rules.md`「色值」：蓝色系不精确复制）。 */
+  /* #17 PR-B：结算页数据带上的断连摘要红字。判定红（`--judgement-miss`）压在带底上只有约 4.0:1，这一档在带底静息 / 悬停两态都 >= 4.5:1（5.7 / 5.0，按 WCAG 相对亮度手算）；不取官方红的 hex。 */
+  --results-miss-text: hsl(350 80% 66%);
   --results-score-top: hsl(0 0% 100%);
   --results-score-bottom: hsl(212 88% 76%);
 
@@ -2578,6 +2575,18 @@
   --rank-sh: hsl(215 25% 78%);
   --rank-x: hsl(280 75% 62%);
   --rank-xh: hsl(280 20% 82%);
+  /* #17 PR-B：结算页的评级牌（R2 实心斜切牌，`screens/results/rankPlate.ts`）与本地成绩卡上的小牌用这一组，不用上面的 `--rank-*`（那一组还是选歌页徽章、分组的色，
+   * 带对比度断言，`rankBadgeContrast.test.mts`）。九档逐个核过不等于 `OsuColour.cs` / `OverlayColourProvider.cs` 里的任何 hex（官方 `ForRank`：#de31ae、#02b5c3、#88da20、#e3b130、#ff8e5d、#ff5a5a、#3f3f3f）。
+   * S 取浅天蓝 #7fc6ef，与 B 的蓝 #5aa8eb 明暗拉开；银色 XH / SH（HD、FL 打出，官方 `ModHidden.AdjustRank`）是冷灰白，不与金 SS、蓝 S 共用；F 取次要文字灰。 */
+  --rank-plate-x: #e6b84d;
+  --rank-plate-xh: #dfe4ee;
+  --rank-plate-s: #7fc6ef;
+  --rank-plate-sh: #c3cedc;
+  --rank-plate-a: #66c280;
+  --rank-plate-b: #5aa8eb;
+  --rank-plate-c: #e39a4c;
+  --rank-plate-d: #df5e5e;
+  --rank-plate-f: #8a91a6;
   /* 评级小牌的字母颜色（46g，DrawableRank.cs:89-117，照官方 hex）：X、S 金色竖直渐变（:99）；XH、SH 白到银蓝竖直渐变（:95）；
      A、B、C、D 纯色（:102-111）；F 是官方的默认色（:115）。 */
   --rank-letter-gold-top: #ffe7a8;
@@ -2740,8 +2749,9 @@
   --ov-hue: 176;
 }
 
+/* 结算页：#17 PR-B 起取与深石墨表面同族的冷相（原 38 的棕灰随视觉重做换掉，见 docs/design-system.md「表面」）。 */
 [data-theme='results'] {
-  --ov-hue: 38;
+  --ov-hue: 245;
 }
 
 [data-theme='settings'] {

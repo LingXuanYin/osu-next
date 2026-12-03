@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { ScoreRank } from '../../scoring/rank.ts'
 import { BASE_ACCURACY_CUTOFFS, CATCH_ACCURACY_CUTOFFS } from '../../scoring/scoreProcessor.ts'
 import type { StoredScoreRecord } from '../../scores/types.ts'
-import { HISTORY_HEAD_HEIGHT, HISTORY_MORE_HEIGHT, HISTORY_ROW_PITCH, LADDER_HEIGHT, buildScoreContext, historyRowsFit, rankLadder } from './resultsContext.ts'
+import { HISTORY_HEAD_HEIGHT, HISTORY_MORE_HEIGHT, HISTORY_ROW_PITCH, LADDER_HEIGHT, buildScoreContext, carouselCards, historyRowsFit, rankLadder } from './resultsContext.ts'
 
 const letters = (r: ReturnType<typeof rankLadder>): string => r.steps.map((s) => s.letter).join('')
 const lit = (r: ReturnType<typeof rankLadder>): string => r.steps.filter((s) => s.reached).map((s) => s.letter).join('')
@@ -145,4 +145,37 @@ test('放得下几条：先扣阶梯与标题，一条一条数；放不下一�
   assert.equal(historyRowsFit(exactlyThree, 3), 3, '总数就是三条，不用写「另有」')
   assert.equal(historyRowsFit(exactlyThree, 4), 2, '总数更多：留一行给「另有」')
   assert.equal(historyRowsFit(exactlyThree + HISTORY_MORE_HEIGHT, 4), 3)
+})
+
+// ---- #17 PR-B：右上角的本地成绩卡 ----
+
+const cardsOf = (cards: ReturnType<typeof carouselCards>): string[] => cards.map((c) => (c.kind === 'current' ? `me#${c.position}` : `${c.row.id}#${c.position}`))
+
+test('名次：本局在其余 + 本局里排第几（同分老的在前）；失败、没落库的局不排名', () => {
+  const all = [rec('a', 500, 1), rec('b', 800, 2), rec('c', 300, 3)]
+  assert.equal(buildScoreContext(all, target, { totalScore: 900, playedAt: 10, hasFailed: false }).standing, 1)
+  assert.equal(buildScoreContext(all, target, { totalScore: 600, playedAt: 10, hasFailed: false }).standing, 2)
+  assert.equal(buildScoreContext(all, target, { totalScore: 500, playedAt: 10, hasFailed: false }).standing, 3, '同分的 a 更早，排在前面')
+  assert.equal(buildScoreContext(all, target, { totalScore: 100, playedAt: 10, hasFailed: false }).standing, 4)
+  assert.equal(buildScoreContext(all, target, { totalScore: 900, playedAt: 10, hasFailed: true }).standing, null)
+  assert.equal(buildScoreContext(all, target, { totalScore: 900, hasFailed: false }).standing, null)
+  assert.equal(buildScoreContext([], target, { totalScore: 1, playedAt: 10, hasFailed: false }).standing, 1)
+})
+
+test('成绩卡：本局进前三就插在名次上，没进就放前两名 + 本局；第一次打只有本局一张', () => {
+  const all = [rec('a', 500, 1), rec('b', 800, 2), rec('c', 300, 3), rec('d', 200, 4)]
+  const at = (score: number, hasFailed = false): string[] => cardsOf(carouselCards(buildScoreContext(all, target, { totalScore: score, playedAt: 10, hasFailed })))
+  assert.deepEqual(at(900), ['me#1', 'b#2', 'a#3'])
+  assert.deepEqual(at(600), ['b#1', 'me#2', 'a#3'])
+  assert.deepEqual(at(400), ['b#1', 'a#2', 'me#3'])
+  assert.deepEqual(at(250), ['b#1', 'a#2', 'me#4'])
+  assert.deepEqual(at(900, true), ['b#1', 'a#2', 'me#null'], '失败的局不排名，垫在最后')
+  assert.deepEqual(cardsOf(carouselCards(buildScoreContext([], target, { totalScore: 1, playedAt: 10, hasFailed: false }))), ['me#1'])
+  assert.deepEqual(cardsOf(carouselCards(buildScoreContext([rec('a', 500, 1)], target, { totalScore: 900, playedAt: 10, hasFailed: false }))), ['me#1', 'a#2'])
+})
+
+test('成绩卡上的一条带着它的最大连击与 mods', () => {
+  const ctx = buildScoreContext([rec('a', 500, 1, { highestCombo: 321, mods: ['HD', 'DT'] })], target, { totalScore: 900, playedAt: 10, hasFailed: false })
+  assert.equal(ctx.rows[0]!.highestCombo, 321)
+  assert.deepEqual(ctx.rows[0]!.mods, ['HD', 'DT'])
 })

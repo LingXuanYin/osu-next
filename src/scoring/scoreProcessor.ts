@@ -211,6 +211,7 @@ export class ScoreProcessor {
       lastHitObject: this.lastHitObject,
       position: result.position,
       hasHitWindows: result.hasHitWindows,
+      endTimeMs: result.endTimeMs,
     });
   }
 
@@ -458,6 +459,7 @@ export class CatchScoreProcessor extends ScoreProcessor {
       lastHitObject: this.lastHitObject,
       position: result.position,
       hasHitWindows: false,
+      endTimeMs: result.endTimeMs,
     });
   }
 }
