@@ -1283,7 +1283,7 @@
    * 下半屏也跟着换比例：窄屏下右块的热力图列收窄、左块让出 2%，其余判定缩小最小列宽，让两块在卡下方的余高里放得下。 */
   @media (max-aspect-ratio: 17/10) {
     .hero {
-      top: calc(var(--k) * 232);
+      top: calc(var(--k) * 222);
     }
 
     .pane-left {
@@ -1304,6 +1304,10 @@
 
     .rp-heat-box {
       padding-left: calc(var(--k) * 32);
+    }
+
+    .rp-catch {
+      --catch-bars: 64;
     }
   }
 

@@ -53,7 +53,8 @@
 
   .catch-bars {
     display: flex;
-    height: calc(var(--k) * 104);
+    /* 柱区高（设计稿像素）；宿主在窄屏下给 `--catch-bars` 压低它。 */
+    height: calc(var(--k) * var(--catch-bars, 104));
     transform-origin: 50% 100%;
     will-change: transform;
   }
