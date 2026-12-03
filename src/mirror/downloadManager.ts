@@ -42,13 +42,18 @@ export interface DownloadManagerDeps {
   notify: DownloadNotifier
 }
 
+/** #87：谁要的这次下载。`listing` = 用户在谱面列表里点的；`roam` = 漫游（▶ 与预下载）。只有 `listing` 计入批事件（下完自动跳转）。 */
+export type DownloadSource = 'listing' | 'roam'
+
 export interface DownloadManager {
-  /** 请求下载一个集合；同一集合已在排队 / 下载 / 导入时返回那一次的 promise。返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。 */
-  request(card: ListingCard): Promise<void>
+  /** 请求下载一个集合；同一集合已在排队 / 下载 / 导入时返回那一次的 promise（漫游先要、列表再点的，来源升为 `listing`）。
+   *  返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。 */
+  request(card: ListingCard, source: DownloadSource): Promise<void>
   cancel(setId: number): void
   viewOf(setId: number): DownloadView | null
   subscribe(listener: (setId: number, view: DownloadView | null) => void): () => void
-  /** 73a：一批下载全部结束（队列空：最后一个无论成功、失败还是取消）时通知一次，参数是这一批里最后导入成功的集合号；这一批一个都没成功就不通知。 */
+  /** 73a：一批下载全部结束（队列空：最后一个无论成功、失败还是取消）时通知一次，参数是这一批里最后导入成功的集合号；这一批一个都没成功就不通知。
+   *  #87：只算来源是 `listing` 的下载——「队列空」指没有列表来源的下载还在排或在跑，「最后导入成功」只记列表来源的；漫游的下载永远不触发它。 */
   subscribeBatchImported(listener: (lastImportedSetId: number) => void): () => void
 }
 
@@ -87,7 +92,7 @@ const displayName = (card: ListingCard): string => `${card.artist} - ${card.titl
 
 export function createDownloadManager(deps: DownloadManagerDeps): DownloadManager {
   const views = new Map<number, DownloadView>()
-  const running = new Map<number, { promise: Promise<void>; controller: AbortController }>()
+  const running = new Map<number, { promise: Promise<void>; controller: AbortController; source: DownloadSource }>()
   const listeners = new Set<(setId: number, view: DownloadView | null) => void>()
   const batchListeners = new Set<(lastImportedSetId: number) => void>()
   /** 当前这一批（从队列非空到变空）里最后导入成功的集合号。 */
@@ -170,28 +175,34 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   }
 
   const manager: DownloadManager = {
-    request(card) {
+    request(card, source) {
       const existing = running.get(card.setId)
-      if (existing) return existing.promise
+      if (existing) {
+        if (source === 'listing') existing.source = 'listing'
+        return existing.promise
+      }
       const controller = new AbortController()
+      const entry = { promise: Promise.resolve(), controller, source }
       setView(card.setId, { phase: 'queued', progress: null, message: null, summary: null })
       const promise = tail.then(async () => {
         // 排队中被取消的也要走 finally 出队，否则它永远留在 `running` 里、队列再也不会「空」。
         try {
           if (controller.signal.aborted) setView(card.setId, null)
-          else if (await run(card, controller)) batchLastImported = card.setId
+          else if ((await run(card, controller)) && entry.source === 'listing') batchLastImported = card.setId
         } finally {
           running.delete(card.setId)
         }
-        // 先出队再看：此刻 `running` 里剩下的就是还排着的。队列空 = 这一批结束，有成功的就通知最后那个。
-        if (running.size === 0 && batchLastImported !== null) {
+        // 先出队再看：此刻 `running` 里剩下的就是还排着的。没有列表来源的还在排 = 这一批结束，有成功的就通知最后那个（#87：漫游的不算，见接口注释）。
+        const listingPending = [...running.values()].some((r) => r.source === 'listing')
+        if (!listingPending && batchLastImported !== null) {
           const last = batchLastImported
           batchLastImported = null
           for (const l of [...batchListeners]) l(last)
         }
       })
       tail = promise.catch(() => undefined)
-      running.set(card.setId, { promise, controller })
+      entry.promise = promise
+      running.set(card.setId, entry)
       return promise
     },
     cancel(setId) {

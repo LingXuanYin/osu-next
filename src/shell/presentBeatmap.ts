@@ -13,18 +13,36 @@
 
 let pendingSetId: string | null = null
 let pendingKeepOverlays = false
+let pendingBeatmapId: number | null = null
+let pendingStart = false
 const listeners = new Set<() => void>()
 
 export interface PresentRequestOptions {
   /** 在背后换屏、选中，但不收起开着的浮层（设置、谱面列表）。只有「下载完成自动跳转」传真：用户还在谱面列表里翻、下，不该被收掉。
    *  官方 `PresentBeatmap` 一律先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`），点通知与点库里已有的卡片仍走那条路（缺省假）。 */
   keepOverlays?: boolean
+  /** #87：要选中的那张难度（在线难度号，库 meta 每张难度都有）。官方 `PresentBeatmap(set, difficultyCriteria)` 的难度谓词（`OsuGame.cs:704`、`:732`）。
+   *  选歌页在这一集里找不到它时退回现有规则（当前模式的第一张）。 */
+  beatmapId?: number
+  /** #87：选中之后就绪即开局（漫游的 ▶ 与 Next）。官方没有「选中即开局」的入口，有意偏离官方，见 #87：漫游要一键开下一局。
+   *  只在带了 `beatmapId` 时成立；选歌页找不到完全匹配的难度时只选中、绝不开局（免得开错图）。 */
+  start?: boolean
+}
+
+/** 留存请求的全貌（`peekPresentTarget`）。 */
+export interface PresentTarget {
+  readonly setId: string
+  readonly beatmapId: number | null
+  readonly start: boolean
+  readonly keepOverlays: boolean
 }
 
 /** 请求跳到某个谱面集（谱面库里的集合 id）。订阅者同步收到通知。 */
 export function requestPresentBeatmapSet(setId: string, options: PresentRequestOptions = {}): void {
   pendingSetId = setId
   pendingKeepOverlays = options.keepOverlays === true
+  pendingBeatmapId = typeof options.beatmapId === 'number' && options.beatmapId > 0 ? options.beatmapId : null
+  pendingStart = pendingBeatmapId !== null && options.start === true
   for (const listener of [...listeners]) listener()
 }
 
@@ -38,11 +56,23 @@ export function peekPresentRequest(): string | null {
   return pendingSetId
 }
 
+/** #87：看一眼留存请求的全貌（集合、目标难度、要不要开局），不清。 */
+export function peekPresentTarget(): PresentTarget | null {
+  if (pendingSetId === null) return null
+  return { setId: pendingSetId, beatmapId: pendingBeatmapId, start: pendingStart, keepOverlays: pendingKeepOverlays }
+}
+
+function clear(): void {
+  pendingSetId = null
+  pendingKeepOverlays = false
+  pendingBeatmapId = null
+  pendingStart = false
+}
+
 /** 取走当前留存的请求（取走即清空）。没有则 `null`。 */
 export function consumePresentRequest(): string | null {
   const setId = pendingSetId
-  pendingSetId = null
-  pendingKeepOverlays = false
+  clear()
   return setId
 }
 
@@ -55,7 +85,6 @@ export function subscribePresentRequests(listener: () => void): () => void {
 
 /** 仅供测试：清掉留存的请求与全部订阅者。 */
 export function resetPresentRequestsForTest(): void {
-  pendingSetId = null
-  pendingKeepOverlays = false
+  clear()
   listeners.clear()
 }

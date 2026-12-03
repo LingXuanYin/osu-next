@@ -33,9 +33,10 @@ test.describe('发布构建：没有测试钩子，主流程照常走完', () =>
     await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 60_000 })
     await expectNoTestHooks(page, '主菜单')
 
-    // 真实入口：点 logo 展开，再点「开始游玩」，落到选歌页（路径同 `tests/helpers/navigation.ts`，但不装钩子）。
+    // 真实入口：点 logo 展开，再点 Play、Solo，落到选歌页（路径同 `tests/helpers/navigation.ts`，但不装钩子）。
     await page.getByTestId('menu-logo').click()
     await page.getByTestId('menu-button-play').click()
+    await page.getByTestId('menu-button-solo').click()
     await expect(page.getByTestId('song-select')).toBeVisible({ timeout: 30_000 })
     await expectNoTestHooks(page, '选歌页')
 

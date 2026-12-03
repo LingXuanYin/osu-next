@@ -100,6 +100,8 @@
   import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
+  import RoamOverlay from './shell/RoamOverlay.svelte'
+  import { setRoamSessionAlive } from './roam/appRoam.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
@@ -283,6 +285,19 @@
   // `menuExitTimeline.ts`）再由它自己通知卸载；选歌页立即挂载，两屏并存。`menuInstance` 变化会重建主菜单（从选歌页回首页时它必须是新实例）。
   let menuLeaving = $state(false)
   let menuInstance = $state(0)
+
+  /** #87：主菜单 Play 子菜单的 Solo：手动进选歌页，漫游会话随之结束（方案 §3.3；▶ 开局经信箱也走 `handleMenuPlay`，那条路径不结束会话）。 */
+  function handleMenuSolo(): void {
+    setRoamSessionAlive(false)
+    handleMenuPlay()
+  }
+
+  /** #87：主菜单 Play 子菜单的 Roam：打开漫游浮层（全屏浮层互斥：先收起谱面列表与点唱机）。 */
+  function openRoam(): void {
+    toolbarRef?.closeListing()
+    toolbarRef?.closeJukeboxPopover()
+    roamOpen = true
+  }
 
   function handleMenuPlay(): void {
     // 官方 `MainMenu.loadSongSelect()`（`MainMenu.cs:486`）：`this.Push(new SoloSongSelect())`，新实例走 `OnEntering`。
@@ -637,6 +652,7 @@
   $effect(() => setOverlayOpen('jukebox', jukeboxOpen))
   // #31：谱面列表浮层（官方 `BeatmapListingOverlay` 同为焦点浮层，开着时背后的屏幕收不到键）。
   $effect(() => setOverlayOpen('listing', listingOpen))
+  $effect(() => setOverlayOpen('roam', roamOpen))
 
   // 焦点留在抽屉里（D109、D236）：抽屉开着时，焦点落到抽屉外就拉回抽屉的第一个可聚焦元素。
   // 工具栏的「设置」按钮例外——它自己的点击要能关抽屉（票面「要建什么」5）。背景屏幕被 `stageBlocked` 隔离，本身拿不到焦点。
@@ -750,6 +766,8 @@
   let jukeboxOpen = $state(false)
   /** #31：谱面列表浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onListingOpenChange` 镜像到这里）。 */
   let listingOpen = $state(false)
+  /** #87：漫游浮层开着（主菜单 Play → Roam 打开；状态在这里，浮层挂在 App 层、与谱面列表同级）。 */
+  let roamOpen = $state(false)
   // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
   // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
   // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
@@ -759,7 +777,7 @@
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || roamOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -1963,6 +1981,7 @@
     if (!presentRequestKeepsOverlays()) {
       void closeSettings()
       toolbarRef?.closeListing()
+      roamOpen = false
     }
     switch (screen.name) {
       case 'menu':
@@ -2141,7 +2160,8 @@
   {#key menuInstance}
     <MainMenu
       bind:this={mainMenuRef}
-      onPlay={handleMenuPlay}
+      onSolo={handleMenuSolo}
+      onRoam={openRoam}
       onStageChange={handleMenuStageChange}
       onSettings={handleMenuSettings}
       overlayOpen={mainMenuOverlayOpen}
@@ -2162,7 +2182,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || roamOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
@@ -2210,9 +2230,17 @@
   onSettings={handleToolbarSettings}
   onNotifications={handleToolbarNotifications}
   settingsOpen={settingsOpen}
-  onJukeboxOpenChange={(open) => (jukeboxOpen = open)}
-  onListingOpenChange={(open) => (listingOpen = open)}
+  onJukeboxOpenChange={(open) => {
+    jukeboxOpen = open
+    if (open) roamOpen = false // #87：全屏浮层互斥
+  }}
+  onListingOpenChange={(open) => {
+    listingOpen = open
+    if (open) roamOpen = false // #87：全屏浮层互斥（官方 `OverlayManager`：开一个收别的）
+  }}
 />
+<!-- #87：漫游浮层（与谱面列表同级，同一个外壳）。 -->
+<RoamOverlay open={roamOpen} onClose={() => (roamOpen = false)} />
 {#if notificationsEnabled}
   <!-- 第四修复轮第 5 条：托盘垂直偏移跟着工具栏的位置走（官方 `OsuGame.cs:183`）；170：托盘自己订阅 `toolbarShownFraction`（`toolbarFollow.ts`），不再传显隐属性。 -->
   <NotificationTray />

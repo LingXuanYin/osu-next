@@ -10,6 +10,7 @@ import {
   consumePresentRequest,
   subscribePresentRequests,
   resetPresentRequestsForTest,
+  peekPresentTarget,
 } from './presentBeatmap.ts'
 
 test.beforeEach(() => resetPresentRequestsForTest())
@@ -52,4 +53,24 @@ test('keepOverlays：订阅者在通知里同步读到；取走、被不带选�
   requestPresentBeatmapSet('set-4', { keepOverlays: true })
   resetPresentRequestsForTest()
   assert.equal(presentRequestKeepsOverlays(), false)
+})
+
+test('#87 目标难度与自动开局：订阅者在通知里读到 beatmapId 与 start；取走、被不带选项的后一个请求顶掉、重置之后都清空', () => {
+  const seen: Array<ReturnType<typeof peekPresentTarget>> = []
+  subscribePresentRequests(() => seen.push(peekPresentTarget()))
+  requestPresentBeatmapSet('set-1', { beatmapId: 42, start: true })
+  assert.deepEqual(seen.at(-1), { setId: 'set-1', beatmapId: 42, start: true, keepOverlays: false })
+  requestPresentBeatmapSet('set-2')
+  assert.deepEqual(seen.at(-1), { setId: 'set-2', beatmapId: null, start: false, keepOverlays: false }, '后一个请求顶掉前一个，选项不残留')
+  requestPresentBeatmapSet('set-3', { beatmapId: 7, start: true })
+  assert.equal(consumePresentRequest(), 'set-3')
+  assert.equal(peekPresentTarget(), null, '取走即清')
+  requestPresentBeatmapSet('set-4', { beatmapId: 9, start: true })
+  resetPresentRequestsForTest()
+  assert.equal(peekPresentTarget(), null)
+})
+
+test('#87 start 只在带了目标难度时成立（没有难度就无从「选中即开」）', () => {
+  requestPresentBeatmapSet('set-1', { start: true })
+  assert.deepEqual(peekPresentTarget(), { setId: 'set-1', beatmapId: null, start: false, keepOverlays: false })
 })

@@ -722,7 +722,7 @@
                             class="download-btn"
                             class:is-busy={state !== 'idle'}
                             disabled={state !== 'idle'}
-                            onclick={() => void downloads.request(card)}
+                            onclick={() => void downloads.request(card, 'listing')}
                             aria-label={downloadTitle(card, state)}
                             title={downloadTitle(card, state)}
                             data-testid="listing-download"

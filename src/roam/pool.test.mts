@@ -133,3 +133,18 @@ test('用户取消：抛 AbortError，不再翻页，也不当成失败冷却', 
   await pool.ensureWater()
   assert.ok(calls.length > before, '取消不算失败，不进冷却')
 })
+
+test('#87 每页有新集合落池就通知一次（会话据此先把列表补出来，不等补给走完；镜像慢时浮层不会长时间空着）', async () => {
+  let merged = 0
+  const seen: number[] = []
+  const { pool } = harness({
+    onPageMerged: () => {
+      merged += 1
+      seen.push(pool.sets().length)
+    },
+    script: (call) => (call === 2 ? [] : Array.from({ length: 10 }, (_, i) => set({ setId: call * 100 + i }))),
+  })
+  await pool.ensureWater()
+  assert.deepEqual(seen, [10, 20, 30], '通知时新集合已经在池里；没有新集合的那一页不通知')
+  assert.equal(merged, 3)
+})

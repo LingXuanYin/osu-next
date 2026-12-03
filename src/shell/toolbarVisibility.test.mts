@@ -35,3 +35,10 @@ test('主菜单按钮系统的状态变化对工具栏的要求', () => {
   assert.equal(menuStageToolbarStep('topLevel', 'topLevel'), null)
   assert.equal(menuStageToolbarStep('initial', 'initial'), null)
 })
+
+test('#87 Play 子菜单：TopLevel 与 Play 互换不动工具栏；Play 闲置回 Initial 时照 TopLevel → Initial 收起', () => {
+  assert.equal(menuStageToolbarStep('topLevel', 'play'), null)
+  assert.equal(menuStageToolbarStep('play', 'topLevel'), null)
+  assert.deepEqual(menuStageToolbarStep('play', 'initial'), { action: 'hide', delayMs: 150 })
+  assert.deepEqual(menuStageToolbarStep(null, 'play'), { action: 'show', delayMs: 0 })
+})

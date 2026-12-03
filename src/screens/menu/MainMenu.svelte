@@ -41,6 +41,13 @@
     checkIdleCollapse,
     nextButtonIndex,
     topLevelHotkey,
+    enterPlay,
+    returnToLogo,
+    logoAction,
+    menuButtons,
+    buttonVisualState,
+    type MenuButtonKind,
+    type MenuStage,
     type MenuStateMachine,
   } from './mainMenuState.ts'
   import {
@@ -96,7 +103,10 @@
   const TICKER_FADE_OUT_AT_MS = 4000
 
   interface Props {
-    onPlay: () => void
+    /** #87：Play 子菜单的 Solo（官方 `OnSolo = loadSongSelect`，`MainMenu.cs:161`、`:486`）：进选歌页。 */
+    onSolo: () => void
+    /** #87：Play 子菜单的 Roam（本仓新增）：打开漫游浮层，主菜单不换屏。 */
+    onRoam: () => void
     onSettings: () => void
     /**
      * 修复轮 3（leader 裁定 2026-09-23 item 1，核实方证伪第 2 轮 #1）：官方设置面板是
@@ -134,16 +144,27 @@
     onExited?: () => void
     /** 118 A-03：按钮系统状态（挂载时报一次，之后每次变化报一次）。`App.svelte` 据此显隐工具栏（官方 `ButtonSystem.updateLogoState` 里的
      *  `Toolbar.Show / Hide`，`ButtonSystem.cs:462-505`；规则在 `src/shell/toolbarVisibility.ts`）。 */
-    onStageChange?: (stage: 'initial' | 'topLevel') => void
+    onStageChange?: (stage: MenuStage) => void
   }
-  let { onPlay, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange }: Props = $props()
+  let { onSolo, onRoam, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange }: Props = $props()
 
   // 49x：这一次挂载是不是「从别的屏返回」（官方 `LogoArriving(logo, resuming)`，`MainMenu.cs:278-297`）：第一次到达（Intro 之后，`OnEntering`）为假，之后每次为真
   // （本仓主菜单每次进入都是重新挂载，`App.svelte` 的 `menuInstance`）。返回时按钮系统直接是 TopLevel（`:291`），整屏淡入、按钮行回位、侧翼闪光延后淡入（`:293-296`，
   // 时间轴在 `menuResumeTimeline.ts`）；同一个信号也决定响不响重现音（`onMount`）。只能在这里取一次：`arrive()` 每调一次就记一次到达。
   const resuming = mainMenuEntry.arrive()
   let menuState = $state<MenuStateMachine>(initialMenuState(resuming, performance.now()))
-  let expanded = $derived(menuState.stage === 'topLevel')
+  /** 按钮区展开着（TopLevel 或 #87 的 Play 态）：搁板、logo 缩小、工具栏都按「展开」走（官方 `ButtonArea.cs:53-73`：两态都显示按钮区）。 */
+  let expanded = $derived(menuState.stage !== 'initial')
+  /** #87：上一次状态变化是不是从 Initial 出来（官方 `ButtonSystem.cs:441`：只有离开 Initial 的那一次延迟 150 ms，TopLevel ⇄ Play 不延迟）。 */
+  let leftInitial = $state(true)
+  let prevStage: MenuStage = untrack(() => menuState.stage)
+  $effect.pre(() => {
+    const stage = menuState.stage
+    untrack(() => {
+      if (stage !== prevStage) leftInitial = prevStage === 'initial'
+      prevStage = stage
+    })
+  })
   $effect(() => {
     const stage = menuState.stage
     untrack(() => onStageChange?.(stage))
@@ -171,8 +192,14 @@
   let enterRaf = 0
   let bottomScale = $state(1)
   let bottomAlpha = $state(1)
-  // [settings, play]——键盘方向键在这两个索引之间移动焦点（`nextButtonIndex`）。
-  let buttonEls: (HTMLButtonElement | null)[] = [null, null]
+  // 各按钮的 DOM 节点；方向键在 `menuButtons(stage)` 给出的那几个之间移动焦点（`nextButtonIndex`）。
+  const buttonEls: Record<MenuButtonKind, HTMLButtonElement | null> = { settings: null, back: null, play: null, solo: null, roam: null }
+  function focusButton(kind: MenuButtonKind): void {
+    const list = menuButtons(menuState.stage)
+    const index = list.indexOf(kind)
+    if (index >= 0) focusedIndex = index
+    buttonEls[kind]?.focus()
+  }
   // 修复轮 4（leader 裁定 2026-09-24 item 1，核实方核实第 3 轮 N1 生产缺陷）：`.menu-stage` 根节点
   // 引用，供 `isWithinMenuStage()` 判断一次按键的真实目标是否属于本组件自己的可交互范围。
   let stageEl: HTMLDivElement | null = null
@@ -209,8 +236,8 @@
   }
 
   /** 44：TopLevel → Initial 时的声音（官方 `ButtonSystem.updateLogoState` 的 swoosh，用户按返回时再加「回到 logo」，见 `menuSounds.ts`）。 */
-  function playStageChangeSounds(byUserBack: boolean): void {
-    for (const sample of stageChangeSamples({ from: 'topLevel', to: 'initial', byUserBack })) uiSounds.play({ sample, tag: 'menu-stage' })
+  function playStageChangeSounds(byUserBack: boolean, from: MenuStage = 'topLevel'): void {
+    for (const sample of stageChangeSamples({ from, to: 'initial', byUserBack })) uiSounds.play({ sample, tag: 'menu-stage' })
   }
 
   function handleActivateLogo(): void {
@@ -223,14 +250,17 @@
     // 在这个唯一入口挡住，`handleActivatePlay()`/`handleActivateSettings()` 也一并防到
     // （见各自函数头注释）。
     if (overlayOpen || exiting) return
-    if (menuState.stage === 'topLevel') {
+    const action = logoAction(menuState.stage)
+    if (action !== 'expand') {
       // 修复轮 1（leader 裁定 2026-09-23 item 1，撤回此前"再点 logo 收起"的裁剪）：官方
       // `onOsuLogo()` 的 TopLevel 分支是 `buttonsTopLevel.First().TriggerClick()`——本项目
       // `buttonsTopLevel` 只有 Play（Settings 不在这个列表，`mainMenuState.ts` 头注释有完整
       // 官方行号引用），因此展开态下再次点击/回车 logo 与点击「开始游玩」走同一条路径。
+      // #87：Play 态的分支是 `buttonsPlay.First().TriggerClick()` = Solo（`ButtonSystem.cs:405-407`）。所以 logo 连点两下进选歌页。
       // `activateLogo()` 本身只更新 `lastInteractionMs`，stage 不变。
       menuState = activateLogo(menuState, now())
-      handleActivatePlay()
+      if (action === 'play') handleActivatePlay()
+      else handleActivateSolo()
       return
     }
     // Initial → TopLevel：官方 `updateLogoState()` 展开转场 200 ms 后触发 `Impact()`，且只在 logo 缩放大于 0.6 时（`ButtonSystem.cs:488-505`）。
@@ -241,24 +271,22 @@
     const logoSample = logoSelectSample('initial')
     if (logoSample) uiSounds.play({ sample: logoSample, tag: 'menu-logo' })
     menuState = activateLogo(menuState, now())
-    focusedIndex = 1
-    buttonEls[1]?.focus()
+    focusButton('play')
   }
 
   /** 41：官方 `MainMenu.ReturnToOsuLogo()`（`MainMenu.cs:252`）——首次运行向导弹出前把按钮行收回、只剩 logo（Initial 态）。已经是 Initial 就什么也不做。
    *  与 Esc 收起同一条路径（含把焦点还给 logo，避免焦点留在刚收起的「开始游玩」上）。 */
   export function returnToOsuLogo(): void {
-    if (menuState.stage !== 'topLevel') return
-    playStageChangeSounds(false)
-    menuState = collapseMenu(menuState, now())
+    if (menuState.stage === 'initial') return
+    playStageChangeSounds(false, menuState.stage)
+    menuState = returnToLogo(menuState, now())
     focusedIndex = 0
     returnFocusToLogo()
   }
 
   let focusedIndex = $state(0)
   // 05f 号票：两个按钮的触发计数（`MainMenuButton` 的 `triggerCount`，每次「触发」+1，按钮据此闪一下）。
-  let settingsTriggers = $state(0)
-  let playTriggers = $state(0)
+  let triggers = $state<Record<MenuButtonKind, number>>({ settings: 0, back: 0, play: 0, solo: 0, roam: 0 })
   /** 276：触发计数 +1 之后当场刷新，按钮的白闪（对 `::after` 调 `animate()`）在下一屏挂上之前就建好。
    *  对伪元素建动画要先把样式算到最新（选歌页里有尺寸容器，样式与布局交错，等于整页排一遍）；不先刷新，它就和下一屏的挂载落在同一次刷新里、排在挂载之后，
    *  在点「开始游戏」的那个点击任务中途替刚挂上的选歌页付 20–30 ms 的样式与布局。先刷新时页面还是干净的，建动画不花什么；仍在同一个任务里起播（官方 `trigger()` 同步置位，`MainMenuButton.cs:291-293`）。 */
@@ -273,21 +301,51 @@
     // 监听器挡住，这里是双保险，不依赖那一层不出岔子。
     if (overlayOpen || exiting) return
     // 05f 号票：官方 `trigger()`（`MainMenuButton.cs:284-294`）在点击与热键时都会闪一下，所以触发计数在这里 +1。
-    flashButton(() => (settingsTriggers += 1))
+    if (menuState.stage !== 'topLevel') return // #87：Play 态里设置已 Exploded，不接输入（`MainMenuButton.cs:296`）
+    flashButton(() => (triggers.settings += 1))
     // 44：官方 `trigger()` 先播触发样本再调 clickAction（`MainMenuButton.cs:286-289`），没有音高随机、没有节流。
     uiSounds.play({ sample: menuButtonTriggerSample('settings'), tag: 'menu-button-settings' })
     onSettings()
   }
+  /** 「开始游玩」：#87 起照官方展开 Play 子菜单（`ButtonSystem.cs:178`：`State = ButtonSystemState.Play`），键盘焦点给 Solo（同进 TopLevel 时焦点给开始游玩）。 */
   function handleActivatePlay(): void {
     if (overlayOpen || exiting) return
-    flashButton(() => (playTriggers += 1))
+    if (menuState.stage !== 'topLevel') return
+    flashButton(() => (triggers.play += 1))
     uiSounds.play({ sample: menuButtonTriggerSample('play'), tag: 'menu-button-play' })
-    onPlay()
+    menuState = enterPlay(menuState, now())
+    focusButton('solo')
   }
 
-  function bindButtonEl(index: number): (el: HTMLButtonElement | null) => void {
+  /** #87：Solo（官方 `OnSolo`，`ButtonSystem.cs:152`）：进选歌页。 */
+  function handleActivateSolo(): void {
+    if (overlayOpen || exiting || menuState.stage !== 'play') return
+    flashButton(() => (triggers.solo += 1))
+    uiSounds.play({ sample: menuButtonTriggerSample('solo'), tag: 'menu-button-solo' })
+    onSolo()
+  }
+
+  /** #87：Roam（本仓新增）：打开漫游浮层；主菜单不换屏，停在 Play 态。 */
+  function handleActivateRoam(): void {
+    if (overlayOpen || exiting || menuState.stage !== 'play') return
+    recordActivity()
+    flashButton(() => (triggers.roam += 1))
+    uiSounds.play({ sample: menuButtonTriggerSample('roam'), tag: 'menu-button-roam' })
+    onRoam()
+  }
+
+  /** #87：返回（官方 `backButton`，`ButtonSystem.cs:116-128`；Esc 在 Play 态等于点它，`goBack()` 的 `:370-375`）：回 TopLevel，焦点还给开始游玩。 */
+  function handleActivateBack(): void {
+    if (overlayOpen || exiting || menuState.stage !== 'play') return
+    flashButton(() => (triggers.back += 1))
+    uiSounds.play({ sample: menuButtonTriggerSample('back'), tag: 'menu-button-back' })
+    menuState = collapseMenu(menuState, now())
+    focusButton('play')
+  }
+
+  function bindButtonEl(kind: MenuButtonKind): (el: HTMLButtonElement | null) => void {
     return (el) => {
-      buttonEls[index] = el
+      buttonEls[kind] = el
     }
   }
 
@@ -405,6 +463,11 @@
       // 118：点唱机浮层改为常驻挂载（收起动画要走完），它的 window 监听器注册得比主菜单早，先收到 Esc、关掉浮层并 `preventDefault()`；
       // 到这里 `overlayOpen` 已经是 false。官方 Back 只被浮层吃掉一次（`OsuFocusedOverlayContainer.OnPressed` 返回 true），所以已被处理过的 Esc 不再收菜单。
       if (e.defaultPrevented) return
+      if (menuState.stage === 'play') {
+        e.preventDefault()
+        handleActivateBack()
+        return
+      }
       if (menuState.stage === 'topLevel') {
         e.preventDefault()
         playStageChangeSounds(true)
@@ -432,14 +495,18 @@
       e.preventDefault()
       recordActivity()
       if (hotkey === 'play') handleActivatePlay()
+      else if (hotkey === 'solo') handleActivateSolo()
+      else if (hotkey === 'roam') handleActivateRoam()
       else handleActivateSettings()
       return
     }
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
       recordActivity()
-      focusedIndex = nextButtonIndex(focusedIndex, e.key === 'ArrowRight' ? 1 : -1, 2)
-      buttonEls[focusedIndex]?.focus()
+      const list = menuButtons(menuState.stage)
+      focusedIndex = nextButtonIndex(focusedIndex, e.key === 'ArrowRight' ? 1 : -1, list.length)
+      const kind = list[focusedIndex]
+      if (kind !== undefined) buttonEls[kind]?.focus()
     }
   }
 
@@ -570,11 +637,12 @@
       // 设置按钮，没有紧接着点/Tab 进浮层内部），`hasFocusedControl()` 那条防线单独不够，
       // `overlayOpen` 是这里的主防线。
       if (overlayOpen || exiting) return
+      const from = menuState.stage
       const next = checkIdleCollapse(menuState, now(), hasFocusedControl())
       const justCollapsed = next !== menuState && next.stage === 'initial'
       menuState = next
       if (justCollapsed) {
-        playStageChangeSounds(false)
+        playStageChangeSounds(false, from)
         focusedIndex = 0
         returnFocusToLogo()
       }
@@ -712,7 +780,7 @@
 
     // 测试专用钩子——同本仓一贯惯例（`App.svelte`/`Toolbar.svelte` 的 `window.__ow*`，无条件暴露）。
     if (__OW_TEST_HOOKS__) {
-      ;(window as unknown as { __owMenuStage?: () => 'initial' | 'topLevel' }).__owMenuStage = () => menuState.stage
+      ;(window as unknown as { __owMenuStage?: () => MenuStage }).__owMenuStage = () => menuState.stage
       // 修复轮 1（leader 裁定 2026-09-23 item 2）：`SettingsScreen.svelte` 现在有真实的
       // 「主菜单提示」勾选框了（`data-testid="settings-menu-tips-toggle"`），这个钩子不再是
       // 唯一入口，保留是因为部分既有 e2e（`05b-menu-tips.spec.ts`）用它跳过导航直接切换状态，
@@ -786,7 +854,8 @@
         // 131：共享 logo 按视口 px 画，所以乘此刻的屏上单位（跟着工具栏比例变），不乘排版单位 `menuUnit()`。
         return { ...centre, restScale, visualDiameterAtRest: MAIN_MENU_LOGO_DIAMETER * liveMenuUnit() * restScale }
       },
-      stateKey: () => (menuState.stage === 'topLevel' ? 'TopLevel' : 'Initial'),
+      // #87：Play 态的 logo 与 TopLevel 相同（缩小、跟着占位），官方 `updateLogoState` 只区分 Initial 与其余（`ButtonSystem.cs:455-505`）。
+      stateKey: () => (menuState.stage === 'initial' ? 'Initial' : 'TopLevel'),
       // 状态键变的这一刻 `expanded` 已经是新状态，所以读到的是「刚进入的那个状态」的补间。
       get stateTween() {
         return expanded
@@ -906,6 +975,7 @@
   bind:this={stageEl}
   inert={exiting}
   style:--mm-row-offset="calc(var(--u) * {rowOffsetX()})"
+  style:--mm-expand-delay={leftInitial ? undefined : '0ms'}
   style:opacity={exiting ? stageOpacity : undefined}
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
   style:--mm-bottom-alpha={exiting ? bottomAlpha : undefined}
@@ -961,17 +1031,25 @@
     <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 
+    <!-- #87：按钮行照官方 `buttonArea` 的次序：`Settings, Back, [logo], Solo, Roam, Play`（`ButtonSystem.cs:110-135`、`:186-191`；Roam 占官方 Multi 的位置）。
+         左右各一个弹性行贴着 logo 占位排（官方 `FlowContainerWithOrigin`，`CentreTarget = LogoFacade`）；收起的按钮宽 0、不占位，Exploded 的按钮在各自一侧的最外头。 -->
     <div class="mm-row">
-      <MainMenuButton
-        role="settings"
-        label={t(MenuStrings.settings)}
-        expanded={expanded}
-        onActivate={handleActivateSettings}
-        bindEl={bindButtonEl(0)}
-        triggerCount={settingsTriggers}
-        getBeatSyncSource={() => jukebox.beatSyncSource()}
-        getExit={() => exitFrame}
-      />
+      <div class="mm-side mm-side-left">
+        {#each ['settings', 'back'] as const as kind (kind)}
+          <MainMenuButton
+            {kind}
+            side="left"
+            label={t(MenuStrings[kind])}
+            state={buttonVisualState(kind, menuState.stage)}
+            delayExpand={leftInitial}
+            onActivate={kind === 'settings' ? handleActivateSettings : handleActivateBack}
+            bindEl={bindButtonEl(kind)}
+            triggerCount={triggers[kind]}
+            getBeatSyncSource={() => jukebox.beatSyncSource()}
+            getExit={() => exitFrame}
+          />
+        {/each}
+      </div>
 
       <!-- 官方 `LogoFacade` 的对应物：只占位、不画任何东西。D308：宽度每帧跟着共享 logo 当前的尺寸（`LogoTrackingContainer.cs:94`
            `facade.SetSize(SizeForFlow * Logo.Scale.X)`，再乘 `ButtonSystem.cs:134` 的 0.74），由本屏登记占位时的 `onFrame` 写进来
@@ -984,16 +1062,22 @@
         data-testid="menu-logo-facade"
       ></div>
 
-      <MainMenuButton
-        role="play"
-        label={t(MenuStrings.play)}
-        expanded={expanded}
-        onActivate={handleActivatePlay}
-        bindEl={bindButtonEl(1)}
-        triggerCount={playTriggers}
-        getBeatSyncSource={() => jukebox.beatSyncSource()}
-        getExit={() => exitFrame}
-      />
+      <div class="mm-side mm-side-right">
+        {#each ['solo', 'roam', 'play'] as const as kind (kind)}
+          <MainMenuButton
+            {kind}
+            side="right"
+            label={t(MenuStrings[kind])}
+            state={buttonVisualState(kind, menuState.stage)}
+            delayExpand={leftInitial}
+            onActivate={kind === 'solo' ? handleActivateSolo : kind === 'roam' ? handleActivateRoam : handleActivatePlay}
+            bindEl={bindButtonEl(kind)}
+            triggerCount={triggers[kind]}
+            getBeatSyncSource={() => jukebox.beatSyncSource()}
+            getExit={() => exitFrame}
+          />
+        {/each}
+      </div>
     </div>
     </div>
   </div>
@@ -1196,6 +1280,18 @@
   }
   .mm-logo-facade {
     flex: none;
+  }
+  /* #87：logo 两侧的按钮行。左侧靠右（贴 logo），右侧靠左；按钮自己 `flex: none`，宽度由脚本 / CSS 按状态给。 */
+  .mm-side {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .mm-side-left {
+    justify-content: flex-end;
+  }
+  .mm-side-right {
+    justify-content: flex-start;
   }
 
   /* 官方 `MenuSideFlashes`：box_width=200 * Intensity=2 = 400px。

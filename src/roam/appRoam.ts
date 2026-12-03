@@ -1,10 +1,10 @@
 // #87 漫游引擎的装配：把 `src/roam/` 的纯逻辑接上真实的镜像客户端、下载管理、谱面库、成绩库、设置与存储（写法同 `src/mirror/appMirror.ts`）。
 //
-// **PR-A 不接线**：本文件只导出工厂，没有任何生产调用方，模块加载时不创建任何东西、不发任何请求；联网只发生在调用方点了「漫游」之后（PR-B）。
-// 工厂而不是模块级单例，因为「怎么写信箱」（`present`）要等 PR-B 给 `presentBeatmap.ts` 加上 `beatmapId` 与 `start` 才有真实实现，不在这里假装接好。
-// 另两件留给 PR-B：
-//   · 漫游下载经 `downloads.request(card, 'roam')`，下载管理目前只收一个参数，来源被忽略——`presentAfterDownload`（谱面列表开着时自动跳转）还会把漫游下载当成列表下载，要在 PR-B 里隔开；
-//   · 设置里「全部删除」的维护动作要连同漫游历史、快照两个库一起清（`storage/maintenanceDeleteAll`）。
+// 模块加载时不创建任何东西、不发任何请求：会话在玩家第一次打开漫游浮层时才建（`appRoam()`），联网只发生在那之后（打开浮层时搜索、▶ 时下载、
+// 漫游会话存活时开局预下载下一张）。漫游下载经 `downloads.request(card, 'roam')`，下载管理据此不把它算进谱面列表的「下完自动跳转」（`downloadManager.ts`）。
+//
+// 会话「存活」只在内存里（方案 §3.3）：▶ 或 Next 开局时立起，主菜单点 Solo、浮层里点「结束漫游」、刷新页面都会落下。存活时结算页才有 Next，
+// 游玩中才会预下载。刷新后的快照只在玩家再次打开漫游时把列表摆回来，不自动恢复会话、不发请求。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
@@ -19,6 +19,8 @@ import { buildProfile } from './profile.ts'
 import { createRoamSearcher } from './query.ts'
 import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { sanitizeRoamFilters } from './types.ts'
+import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
+import type { KvStore } from '../storage/kvStore.ts'
 
 export interface AppRoam {
   readonly session: RoamSession
@@ -34,9 +36,17 @@ export interface AppRoamOptions {
 /** 设置里存的漫游过滤条件（读回来先过校验）。 */
 export const currentRoamFilters = () => sanitizeRoamFilters(getSetting(SETTINGS_SCHEMA.roamFilters))
 
+/** 两个库（建库句柄不开库：idb-keyval 第一次读写时才打开）。 */
+export const ROAM_HISTORY_DB = 'osu-web-roam-history'
+export const ROAM_SESSION_DB = 'osu-web-roam-session'
+let historyStore: KvStore<RoamHistoryEntry> | null = null
+let snapshotStore: KvStore<RoamSessionSnapshot> | null = null
+const roamHistoryStore = (): KvStore<RoamHistoryEntry> => (historyStore ??= createIdbStore<RoamHistoryEntry>(ROAM_HISTORY_DB, 'history'))
+const roamSnapshotStore = (): KvStore<RoamSessionSnapshot> => (snapshotStore ??= createIdbStore<RoamSessionSnapshot>(ROAM_SESSION_DB, 'session'))
+
 export function createAppRoam(options: AppRoamOptions): AppRoam {
-  const history = createRoamHistory(createIdbStore<RoamHistoryEntry>('osu-web-roam-history', 'history'))
-  const snapshots = createIdbStore<RoamSessionSnapshot>('osu-web-roam-session', 'session')
+  const history = createRoamHistory(roamHistoryStore())
+  const snapshots = roamSnapshotStore()
 
   const searcher = createRoamSearcher({
     searchWith: (request) => mirrorClient.searchWith(request),
@@ -47,7 +57,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
 
   const roamDownloads: RoamDownloads = {
     // 来源标记在 PR-B 接到下载管理（见文件头）。
-    request: (card) => downloads.request(card),
+    request: (card, source) => downloads.request(card, source),
     cancel: (setId) => downloads.cancel(setId),
     viewOf: (setId) => downloads.viewOf(setId),
     subscribe: (listener) => downloads.subscribe(listener),
@@ -62,6 +72,8 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
     pageBudget: DEFAULT_PAGE_BUDGET,
+    // 每落一页先把列表补出来（不等补给走完，翻到水位可能要好几页、每页间隔 1.5 s）。
+    onPageMerged: () => session?.topUp(),
   })
 
   session = createRoamSession({
@@ -81,4 +93,46 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     now: () => Date.now(),
   })
   return { session, pool, history }
+}
+
+// ---- 全站一份（第一次打开漫游时才建） ----------------------------------------------------------------------------------------
+let instance: AppRoam | null = null
+let alive = false
+const aliveListeners = new Set<() => void>()
+
+/** 取全站这一份漫游（没有就建）。只在玩家打开漫游浮层、或会话存活时调用。 */
+export function appRoam(): AppRoam {
+  instance ??= createAppRoam({ present: (librarySetId, o) => requestPresentBeatmapSet(librarySetId, { beatmapId: o.beatmapId, start: o.start }) })
+  return instance
+}
+
+/** 已经建过的那一份；没打开过漫游时是 `null`（调用方据此不建、不发请求）。 */
+export const existingAppRoam = (): AppRoam | null => instance
+
+/** 漫游会话此刻存活（结算页显示 Next、游玩中预下载的前提）。 */
+export const roamSessionAlive = (): boolean => alive && instance !== null
+
+export function setRoamSessionAlive(next: boolean): void {
+  if (alive === next) return
+  alive = next
+  for (const l of [...aliveListeners]) l()
+}
+
+export function subscribeRoamSessionAlive(listener: () => void): () => void {
+  aliveListeners.add(listener)
+  return () => void aliveListeners.delete(listener)
+}
+
+/**
+ * 设置里的维护动作（删全部谱面、删全部成绩）连同漫游的两个库一起清：历史与会话快照（漫游历史里记的是玩过、下过哪些谱面，谱面与成绩都删了，它也不该留着）。
+ * 内存里的会话一并作废（否则它下一次 `persist()` 又把快照写回去）；之后再打开漫游是全新的一份。没打开过漫游时同样能清（库在这里按需打开）。
+ */
+export async function deleteAllRoamData(): Promise<void> {
+  instance?.session.dispose()
+  instance = null
+  setRoamSessionAlive(false)
+  const history = roamHistoryStore()
+  const snapshots = roamSnapshotStore()
+  for (const key of await history.keys()) await history.del(key)
+  for (const key of await snapshots.keys()) await snapshots.del(key)
 }

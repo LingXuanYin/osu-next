@@ -413,3 +413,10 @@ test('预下载失败的集合不进历史（库里没有它）', async () => {
   assert.equal(session.nextPhase().phase, 'failed')
   assert.equal((await session.listHistory()).find((e) => e.beatmapId === 20), undefined)
 })
+
+test('#87 topUp：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档），不向池要水', async () => {
+  const { w, session } = world({ library: [1] })
+  session.topUp()
+  assert.deepEqual(session.list().map((c) => c.set.setId), [2, 3, 4])
+  assert.equal(w.waterCalls, 0)
+})

@@ -54,6 +54,8 @@ export interface RoamSession {
   freshQualified(): number
   /** 向池要水，再把列表补满（只加不换）。 */
   fill(signal?: AbortSignal): Promise<WaterResult>
+  /** #87：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档，那两档要等补给放弃之后）；不向池要水。池每落一页调一次。 */
+  topUp(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
   /** ▶：没下载就先下载（来源 roam），导入完再 present `{ beatmapId, start: true }`。 */
@@ -280,6 +282,10 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       lastWater = status
       refill(status !== 'full')
       return status
+    },
+
+    topUp() {
+      refill(false)
     },
 
     async restore() {

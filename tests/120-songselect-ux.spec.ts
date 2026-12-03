@@ -207,12 +207,15 @@ test('B-03 进入选歌页：左侧楔形区从 −150 单位、筛选栏从 +15
     const r = (s: string) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect()
     return { left: r('[data-testid="song-select-left"]').x, controls: r('[data-testid="song-select-controls"]').x, footer: r('[data-testid="song-select-footer"]').y }
   })
-  const play = page.getByTestId('menu-button-play')
+  // #87：回到主菜单是 TopLevel；先点 Play 展开子菜单，量的是点 Solo 那一下之后的进页。
+  const play = page.getByTestId('menu-button-solo')
   const toMenu = async (): Promise<void> => {
     await page.getByTestId('footer-back').click()
     await expect(page.getByTestId('main-menu')).toBeVisible()
     await expect(page.getByTestId('song-select')).toHaveCount(0)
-    if (!(await play.isVisible())) await page.getByTestId('menu-logo').click()
+    if ((await page.getByTestId('main-menu').getAttribute('data-stage')) === 'initial') await page.getByTestId('menu-logo').click()
+    await page.getByTestId('menu-button-play').click()
+    await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'play')
     await expect(play).toBeVisible()
     await page.waitForTimeout(600)
   }

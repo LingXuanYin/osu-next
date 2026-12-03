@@ -3,6 +3,9 @@ import type { TranslationTable } from '../../core.ts'
 export default {
   'menu.button.settings': '설정',
   'menu.button.play': '플레이',
+  'menu.button.solo': '솔로',
+  'menu.button.roam': '탐방',
+  'menu.button.back': '뒤로',
   'menu.logo_label': 'su!webo 로고, 클릭하면 메뉴를 펼치거나 접습니다',
 
   'menu.tip.title': '팁',

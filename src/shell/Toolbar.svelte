@@ -382,6 +382,11 @@
   function toggleJukebox(): void {
     setJukeboxOpen(!jukeboxOpen)
   }
+  /** #87：从外面收起点唱机浮层（打开漫游浮层时互斥）。 */
+  export function closeJukeboxPopover(): void {
+    if (jukeboxOpen) closeJukebox()
+  }
+
   function closeJukebox(): void {
     setJukeboxOpen(false)
   }

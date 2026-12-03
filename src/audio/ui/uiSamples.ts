@@ -101,6 +101,10 @@ const STATIC_SPECS = {
   menuButtonPlay: tone(300, 0.55, 3, [tri(440), sine(880, 0.5)]),
   menuLogoSelect: tone(420, 0.6, 3, [sine(330), tri(660, 0.5), sine(990, 0.3)]),
   menuBackToLogo: tone(200, 0.5, 4, [sine(700, 1, 330)]),
+  /** #87：Play 子菜单「返回」的触发音（官方样本名 `back-to-top`，`ButtonSystem.cs:116`）：比「回到 logo」短、下滑得少。 */
+  menuBackToTop: tone(150, 0.45, 5, [sine(620, 1, 420)]),
+  /** #87：Play 子菜单 Solo / Roam 的触发音（官方样本名 `button-default-select`，`ButtonSystem.cs:152`）：比「开始游玩」轻一档。 */
+  menuButtonDefault: tone(220, 0.5, 4, [tri(520), sine(1040, 0.4)]),
   menuLogoSwoosh: tone(380, 0.45, 3, [noise(0.75), sine(250, 0.3, 700)], 40),
   menuReappearSwoosh: tone(300, 0.4, 3, [noise(0.7), sine(600, 0.3, 250)], 30),
   menuLogoHeartbeat: tone(140, 0.6, 5, [sine(90), noise(0.9, 0.2)]),

@@ -78,9 +78,8 @@ export async function gotoSongSelect(page: Page): Promise<void> {
     await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
   }
 
-  // 真实入口：点 logo 展开 → 点「开始游玩」→ 落到选歌页（`MainMenu.svelte` 的两态状态机）。
-  await page.getByTestId('menu-logo').click()
-  await page.getByTestId('menu-button-play').click()
+  // 真实入口：点 logo 展开 → Play → Solo → 落到选歌页（`MainMenu.svelte`，#87 起 Play 展开成 Solo / Roam / Back）。
+  await enterSoloFromMainMenu(page)
   await expect(page.getByTestId('song-select')).toBeVisible()
   await settleSongSelectEntrance(page)
 }
@@ -161,27 +160,45 @@ export async function revealToolbar(page: Page): Promise<void> {
 }
 
 /**
- * 主菜单已可见时把它收到 Initial：Esc 是官方 `goBack()` 的 TopLevel → Initial（`ButtonSystem.cs`）。从别的屏返回的主菜单是 TopLevel（49x），
+ * #87：从主菜单当前所处的那一级走到「Solo」并点下去（主菜单已可见）：Initial 先点 logo 展开到 TopLevel，TopLevel 点 Play 展开到 Play 子菜单，
+ * 再点 Solo（官方 `ButtonSystemState.Play` 的 Solo，`ButtonSystem.cs`）。不等选歌页出现，调用方自己断言。
+ */
+export async function enterSoloFromMainMenu(page: Page): Promise<void> {
+  const menu = page.getByTestId('main-menu')
+  await expect(menu).toBeVisible()
+  if ((await menu.getAttribute('data-stage')) === 'initial') {
+    await page.getByTestId('menu-logo').click()
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+  }
+  if ((await menu.getAttribute('data-stage')) === 'topLevel') await page.getByTestId('menu-button-play').click()
+  await expect(menu).toHaveAttribute('data-stage', 'play')
+  await page.getByTestId('menu-button-solo').click()
+}
+
+/**
+ * 主菜单已可见时把它收到 Initial：Esc 是官方 `goBack()` 的 TopLevel → Initial（`ButtonSystem.cs`）；#87 起 Play 子菜单上先 Esc 回 TopLevel，再 Esc 回 Initial。从别的屏返回的主菜单是 TopLevel（49x），
  * 需要先在那个屏上做点准备（比如在选歌页导入谱面）、又要 Initial 态的用例不能冷启动，用它。已经是 Initial 则什么也不做。
  */
 export async function collapseMainMenu(page: Page): Promise<void> {
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible()
+  if ((await menu.getAttribute('data-stage')) === 'play') {
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+  }
   if ((await menu.getAttribute('data-stage')) === 'topLevel') await page.keyboard.press('Escape')
   await expect(menu).toHaveAttribute('data-stage', 'initial')
 }
 
 /**
- * 在主菜单上点「开始游玩」进选歌页（主菜单已可见）。49x：从别的屏返回的主菜单直接是 TopLevel（官方 `MainMenu.LogoArriving(resuming)`，`MainMenu.cs:289-291`），
+ * 在主菜单上走 Play → Solo 进选歌页（主菜单已可见；#87 起 Play 先展开成 Solo / Roam / Back）。49x：从别的屏返回的主菜单直接是 TopLevel（官方 `MainMenu.LogoArriving(resuming)`，`MainMenu.cs:289-291`），
  * 第一次到达（Intro 之后）才是 Initial、只有 logo；Initial 才需要先点 logo 展开，TopLevel 上再点 logo 就是触发「开始游玩」本身（`ButtonSystem.cs:390-404`），
  * 所以这里按 `data-stage` 决定要不要点 logo，两种到达方式共用。
  */
 export async function playFromMainMenu(page: Page): Promise<void> {
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible()
-  if ((await menu.getAttribute('data-stage')) === 'initial') await page.getByTestId('menu-logo').click()
-  await expect(menu).toHaveAttribute('data-stage', 'topLevel')
-  await page.getByTestId('menu-button-play').click()
+  await enterSoloFromMainMenu(page)
   await expect(page.getByTestId('song-select')).toBeVisible()
 }
 
@@ -245,7 +262,6 @@ export async function reloadToSongSelect(page: Page): Promise<void> {
     await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 10000 })
   }
 
-  await page.getByTestId('menu-logo').click()
-  await page.getByTestId('menu-button-play').click()
+  await enterSoloFromMainMenu(page)
   await expect(page.getByTestId('song-select')).toBeVisible()
 }

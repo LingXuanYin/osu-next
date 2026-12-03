@@ -3,6 +3,9 @@ import type { TranslationTable } from '../../core.ts'
 export default {
   'menu.button.settings': '设置',
   'menu.button.play': '开始游玩',
+  'menu.button.solo': '单人游戏',
+  'menu.button.roam': '漫游',
+  'menu.button.back': '返回',
   'menu.logo_label': 'su!webo logo，点击展开或收起菜单',
 
   'menu.tip.title': '提示',
