@@ -1,15 +1,13 @@
 // #13（结算页键盘）：官方 `ResultsScreen.cs:493-514` 的 `OnPressed`：
-//   - `Select`（缺省 Space / Enter / 小键盘 Enter）在页面任何位置都切换统计面板，不要求成绩卡有焦点，且走改键表；
-//   - `QuickExit`（缺省 Ctrl+`）一按就退出结算页（回选歌页），也走改键表。
-// 这里不碰成绩卡位置（#49）与统计面板版式（#67）：只读成绩卡的 `aria-expanded` 和统计面板是否可见。
+//   - `QuickExit`（缺省 Ctrl+`）一按就退出结算页（回选歌页），走改键表；
+//   - `Select`（缺省 Space / Enter / 小键盘 Enter）原本在页面任何位置切换统计面板。所有者 2026-12-03 拿掉了「更多统计」抽屉，没有可切的东西，结算页不再接这个键
+//     （原值：Space / Enter 切换成绩卡的 aria-expanded 与统计面板 → 新值：不改变页面，Enter / Space 回到浏览器原生行为，激活有焦点的按钮；理由：抽屉与成绩卡按钮都已删除）。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
-import { selectOption } from './helpers/dropdown'
-import { openKeybindsSubPanel, closeKeybindsSubPanel } from './helpers/keybindsSubPanel32d'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
 
 const NOTE_TIMES_MS = [3000, 3400, 3800, 4200] as const
@@ -52,22 +50,6 @@ function mapOsz(setId: number): Buffer {
   return buildOsz22h4('13rk-keys', text, 6000)
 }
 
-/** 经设置抽屉把 Select 的第一个槽改成 F7（缺省三个槽：Space、Enter、小键盘 Enter）。在结算页上改，所以也验证结算页每次按键现读改键表。 */
-async function rebindSelectToF7(page: Page): Promise<void> {
-  await page.getByTestId('toolbar-settings').click()
-  await expect(page.getByTestId('settings-screen')).toBeVisible()
-  await openKeybindsSubPanel(page)
-  await page.getByTestId('keybinds-tab-global').click()
-  await selectOption(page.getByTestId('keybinds-global-category-select'), 'general')
-  const slot = page.locator('[data-testid="keybinds-slot"][data-action="select"][data-slot-index="0"]')
-  await slot.click()
-  await page.keyboard.press('F7')
-  await expect(slot).toHaveText('F7')
-  await closeKeybindsSubPanel(page)
-  await page.getByTestId('settings-close').click()
-  await expect(page.getByTestId('settings-screen')).not.toBeVisible()
-}
-
 async function autoplayToResults(page: Page): Promise<void> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
@@ -79,46 +61,24 @@ async function autoplayToResults(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
 }
 
-const card = (page: Page) => page.getByTestId('results-card')
-
-test('结算页：Space 与 Enter 不用先聚焦成绩卡就切换统计面板', async ({ page }) => {
+test('结算页：Space / Enter 不再切换任何东西；焦点在「返回选歌」上按 Enter 照常激活它', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await autoplayToResults(page)
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'false')
-  expect(await page.evaluate(() => document.activeElement === document.body), '起点：焦点不在成绩卡上').toBe(true)
+  await expect(page.getByTestId('results-statistics')).toHaveCount(0)
+  expect(await page.evaluate(() => document.activeElement === document.body), '起点：焦点在 body 上').toBe(true)
 
-  await page.keyboard.press('Space')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await page.keyboard.press('Space')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'false')
+  for (const key of ['Space', 'Enter', 'NumpadEnter']) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(250)
+    await expect(page.getByTestId('results'), `${key} 不该让结算页发生任何变化`).toBeVisible()
+  }
+  await expect(page.getByTestId('results-statistics')).toHaveCount(0)
 
+  await page.getByTestId('results-back').focus()
   await page.keyboard.press('Enter')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'true')
-  await page.keyboard.press('NumpadEnter')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'false')
-  expect(errors).toEqual([])
-})
-
-test('结算页：改键后新的 Select 键切换统计面板，旧键不再响应', async ({ page }) => {
-  test.setTimeout(300_000)
-  const errors = collectPageErrors(page)
-  await autoplayToResults(page)
-  await rebindSelectToF7(page)
-  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
-
-  await page.keyboard.press('Space')
-  await page.waitForTimeout(400)
-  await expect(card(page), '槽 0 已改成 F7，Space 不再是 Select').toHaveAttribute('aria-expanded', 'false')
-
-  await page.keyboard.press('F7')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'true')
-  await page.keyboard.press('F7')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'false')
-
-  await page.keyboard.press('Enter') // 槽 1 没动，仍然有效
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 5000 })
+  await expect(page.getByTestId('start-difficulty').first()).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -126,7 +86,7 @@ test('结算页：文本框里敲的空格与回车不被 Select 截走', async 
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await autoplayToResults(page)
-  // 本屏没有文本框；插一个临时的，验证「焦点在文本框时按键归文本框」这道让路。
+  // 本屏没有文本框；插一个临时的，验证焦点在文本框时按键归文本框。
   await page.evaluate(() => {
     const input = document.createElement('input')
     input.type = 'text'
@@ -138,17 +98,14 @@ test('结算页：文本框里敲的空格与回车不被 Select 截走', async 
   await page.keyboard.press('Enter')
   await page.waitForTimeout(400)
   expect(await page.locator('#rk-probe').inputValue()).toBe('a b')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByTestId('results')).toBeVisible()
   expect(errors).toEqual([])
 })
 
-test('结算页：QuickExit（Ctrl+`）按一下就回选歌页，统计面板开着也一样', async ({ page }) => {
+test('结算页：QuickExit（Ctrl+`）按一下就回选歌页', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await autoplayToResults(page)
-  await page.keyboard.press('Space')
-  await expect(card(page)).toHaveAttribute('aria-expanded', 'true')
-
   await page.keyboard.press('Control+Backquote')
   await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 5000 })
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible()

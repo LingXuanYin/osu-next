@@ -159,11 +159,9 @@ test('osu! 完美演奏：判定明细/时间分布/UR/热力图都渲染出与�
   //
   // ⇒ 断言收敛到**本机真正可信的部分**：UR 是个有限数、且小到与"全 Great"自洽
   //（Great 窗口量级 80ms ⇒ 标准差远小于它）；平均偏差没有系统性偏置。
-  // 303：统计面板默认隐藏，先点已展开的成绩卡把它展开（官方 `ScorePanel.OnClick` → `StatisticsPanel` 切换，`ResultsScreen.cs:136`）。
-  //   原值：统计区随结算页出现即可见（无点击）→ 新值：先点卡，再断言统计面板可见；理由：官方 `StatisticsPanel` 的 `StartHidden`（`:45`）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await expect(page.getByTestId('results-histogram')).toBeVisible()
+  // 2026-12-03：「更多统计」抽屉拿掉，UR、平均偏差与热力图随结算页出现即可见（原值：先点成绩卡展开统计面板、断言 `results-statistics` 与 `results-histogram` 可见 →
+  //   新值：直接读；理由：抽屉与命中时间分布直方图都已删除，读数移到右半屏「命中分析」面板的刻度条上，testid 与文本格式不变）。
+  await expect(page.getByTestId('results-histogram')).toHaveCount(0)
 
   const urText = await page.getByTestId('results-unstable-rate').textContent()
   const ur = Number.parseFloat((urText ?? '').replace(/[^\d.]/g, ''))
@@ -283,13 +281,13 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
   const r = await page.evaluate(async () => {
     await document.fonts.ready
     const u = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
-    // #17 PR-B：准确率在判决块（总分旁），最大连击在数据带（成绩卡），PERFECT 标记从整页根上读。
-    const card = document.querySelector('[data-testid="results-card"]') as HTMLElement
+    // #17 PR-B：准确率在判决块（总分旁），最大连击在右半屏的「命中分析」面板里，PERFECT 标记从整页根上读。判定格在左半屏的「判定」面板里。
+    const pane = document.querySelector('[data-testid="results-pane-judgements"]') as HTMLElement
     const root = document.querySelector('[data-testid="results"]') as HTMLElement
     const perfect = Array.from(root.querySelectorAll('[data-perfect="true"]')).map((el) => el.querySelector('[data-stat-index]')?.getAttribute('data-stat-index'))
     // 判定格（GREAT、OK、MEH、MISS）的底层：边宽 2u，边色 = 标题字色（同一个判定色，`ArgonScoreStatisticsGrid.cs:418-424`）。
-    // #17 PR-B：判定格是数据带中栏的竖列（`.j-cols`）；其余判定（滑条 tick 等）是下面的小条，不是格子。
-    const judgements = Array.from(card.querySelectorAll('.j-cols [data-testid^="results-breakdown-row-"]')).map((row) => {
+    // #17 PR-B：判定格是「判定」面板里的竖列（`.j-cols`）；其余判定（滑条 tick 等）是下面的小条，不是格子。
+    const judgements = Array.from(pane.querySelectorAll('.j-cols [data-testid^="results-breakdown-row-"]')).map((row) => {
       const bg = getComputedStyle(row.querySelector('.cell-bg') as Element)
       return { border: Number.parseFloat(bg.borderTopWidth), borderColour: bg.borderTopColor, textColour: getComputedStyle(row.querySelector('.stat-header-text') as Element).color }
     })
@@ -306,7 +304,7 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
       plateHeight: plate.height,
       scoreLeft: score.getBoundingClientRect().left,
       heroBottom: hero.bottom,
-      cardTop: card.getBoundingClientRect().top,
+      cardTop: pane.getBoundingClientRect().top,
     }
   })
   expect(r.perfect, '全中一局：准确率（0）与最大连击（1）两格描 PERFECT 边，别的格不描').toEqual(['0', '1'])
@@ -319,34 +317,32 @@ test('17b V2 版式：全中一局准确率与连击两格描 PERFECT 边，判�
   }
   expect(r.scoreFont, '总分的字族是 Manrope Variable').toMatch(/^"?Manrope Variable"?,/)
   expect(r.manropeLoaded, 'Manrope Variable 的 700 与 600 两档都已加载（不是回落字体）').toBe(true)
-  // #17 PR-B：评级牌（高 104 个设计稿像素 = 117u）在总分左边、不压总分；判决块整个在数据带上面。
+  // #17 PR-B：评级牌（高 104 个设计稿像素 = 117u）在总分左边、不压总分；判决块整个在下半屏的面板上面。
   expect(r.plateHeight, '评级牌真的画出来了').toBeGreaterThan(50 * r.u)
   expect(r.plateRight, '评级牌在总分左边，不压总分').toBeLessThanOrEqual(r.scoreLeft)
-  expect(r.heroBottom, '判决块不压进数据带').toBeLessThanOrEqual(r.cardTop)
+  expect(r.heroBottom, '判决块不压进下半屏的判定面板').toBeLessThanOrEqual(r.cardTop)
 
   expect(errors).toEqual([])
 })
 
-test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统计；「收起」按钮收统计并把焦点交回成绩卡；长标题放得下', async ({ page }) => {
+test('17q 底栏「返回选歌」一下退出；Esc 也直接退出；长标题放得下', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await installTrackTimeCapture(page)
 
-  // 第一轮：统计开着点底栏「返回选歌」，一下就回选歌页（方案 1.8）。放在最前面，前面没有别的断言能先把它挡住。
+  // 原值：统计面板开着时点底栏「返回选歌」一下退出、Esc 先收统计、「收起」按钮收统计并把焦点交回成绩卡 → 新值：没有统计面板，这三条里只剩「返回选歌」与 Esc 都直接退出；
+  // 理由：2026-12-03 拿掉了「更多统计」抽屉（官方 `OnBackButton` 先收面板的那一步不再有东西可收，`resultsBack.ts`、`Results.svelte` 的 `exitNow`）。
+  // 第一轮：点底栏「返回选歌」，一下就回选歌页。
   await openResultsOnSpinnerMap(page, true)
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-card')).toHaveAttribute('aria-expanded', 'true')
   await page.getByTestId('results-back').click()
   await expect(page.getByTestId('results')).toHaveCount(0)
 
   // 第二轮：同一张谱面再放一遍。
   await openResultsOnSpinnerMap(page, false)
-  const card = page.getByTestId('results-card')
-  const collapse = page.getByTestId('results-statistics-collapse')
 
   // 标题小牌（方案 1.6）：转盘奖励（spinner bonus）在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
-  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: /spinner bonus|转盘奖励/i }) // 小条名走 i18n（zh 是「转盘奖励」，en 是 Spinner bonus）
+  const spinnerPill = page.locator('[data-testid="results-pane-judgements"] .stat-header', { hasText: /spinner bonus|转盘奖励/i }) // 小条名走 i18n（zh 是「转盘奖励」，en 是 Spinner bonus）
   const pillFits = (): Promise<{ overflow: boolean; insetOk: boolean }> =>
     spinnerPill.evaluate((pill) => {
       const text = pill.querySelector('.stat-header-text') as HTMLElement
@@ -363,22 +359,10 @@ test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统
     await expect.poll(pillFits, { message: `${size.width}x${size.height}：SPINNER BONUS 小牌` }).toEqual({ overflow: false, insetOk: true })
   }
 
-  // Esc：官方行为不变，先收统计、结算页还在（`ResultsScreen.cs:425-434`）。
-  await card.click()
-  await expect(card).toHaveAttribute('aria-expanded', 'true')
-  await expect(collapse).toBeVisible()
+  // Esc：没有统计面板可先收，直接退出。
   await page.keyboard.press('Escape')
-  await expect(card).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('results')).toBeVisible()
-
-  // 「收起」按钮：只收统计，结算页还在，焦点回到成绩卡而不是丢到 body。
-  await card.click()
-  await expect(card).toHaveAttribute('aria-expanded', 'true')
-  await collapse.focus()
-  await collapse.click()
-  await expect(card).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('results')).toBeVisible()
-  await expect(card).toBeFocused()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  await expect(page.getByTestId('results-statistics')).toHaveCount(0)
 
   expect(errors).toEqual([])
 })
@@ -430,7 +414,7 @@ test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现�
   expect(errors).toEqual([])
 })
 
-test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时间；点「返回选歌」当场停', async ({ page }) => {
+test('17a 通关进结算页：游玩音轨接着放，点「返回选歌」当场停', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -442,7 +426,7 @@ test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时�
   expect(first.state, '结算页上音轨还在放（夹具音频 40 s，物件到 7 s，通关时还剩 30 多秒，与跑得多快无关）').toBe('playing')
   expect(first.trackTimeMs).not.toBeNull()
   await expect.poll(async () => (await read()).trackTimeMs ?? -1, { message: '音轨在往前走' }).toBeGreaterThan(first.trackTimeMs!)
-  await expect(page.getByTestId('results'), '光晕的节拍来自真实音轨的节拍').toHaveClass(/beat-live/)
+  // 2026-12-03（#17）：原先在这里还断言 `<main>` 带 `beat-live`（评级牌顶边高光读音轨节拍）。高光与结算页的 `attachBeatSync` 一起拿掉了（所有者：去掉所有装饰性光效），这一条随之删除；音轨本身的状态与时间仍由上面几条断言。
 
   // 工具栏的音乐按钮 / Now Playing 管着这首歌（官方里它就是 `CurrentTrack`）：暂停、继续，再点「下一首」把它换掉。
   await page.getByTestId('toolbar-jukebox-toggle').click()

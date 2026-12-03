@@ -49,9 +49,12 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     min-width: 0;
-    padding: calc(var(--k) * 8) calc(var(--k) * 2) calc(var(--k) * 7);
+    padding: calc(var(--k) * 12) calc(var(--k) * 2) calc(var(--k) * 12);
     text-align: center;
+    /* 计数的字号跟着格宽走（容器查询单位 cqi）：4 列时大、mania 的 6 列时小一点，5 位数也放得下。 */
+    container-type: inline-size;
     will-change: opacity, transform;
   }
 
@@ -76,7 +79,7 @@
 
   .stat-header-text {
     flex: none;
-    font-size: calc(var(--k) * 10);
+    font-size: calc(var(--k) * 11);
     font-weight: var(--font-weight-bold);
     letter-spacing: 0.04em;
     line-height: 1.1;
@@ -84,16 +87,16 @@
   }
 
   .j-share {
-    margin-top: calc(var(--k) * 2);
-    font-size: calc(var(--k) * 10);
+    margin-top: calc(var(--k) * 3);
+    font-size: calc(var(--k) * 11);
     color: var(--ov-light3);
     font-variant-numeric: tabular-nums;
   }
 
   .stat-value {
-    margin-top: calc(var(--k) * 4);
+    margin-top: calc(var(--k) * 6);
     font-family: var(--font-family-numeric);
-    font-size: calc(var(--k) * 24);
+    font-size: min(calc(var(--k) * 36), 27cqi);
     font-weight: var(--font-weight-bold);
     line-height: 1.15;
     color: var(--ov-content1);

@@ -2092,7 +2092,6 @@
     mode={screen.mode}
     circleSize={screen.circleSize}
     hasHiddenOrFlashlight={screen.hasHiddenOrFlashlight}
-    controlPoints={screen.controlPoints}
     beatmapInfo={screen.beatmapInfo}
     mods={screen.mods}
     starRating={screen.starRating}

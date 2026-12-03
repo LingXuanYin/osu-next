@@ -23,3 +23,11 @@ test('英文是正常大小写，中文是滑条 / 转盘 / 大果 / 小果', ()
   assert.equal(translate('zh', ResultsStrings.statLargeDroplet), '大果')
   assert.equal(translate('zh', ResultsStrings.statSmallDroplet), '小果')
 })
+
+test('osu：官方把 SliderTailHit 与 SmallTickHit 都叫「slider end」，一局里只有满数 > 0 的那个出现（实际游玩只有 SliderTailHit），所以不会并排两个同名条', async () => {
+  const { statisticsForDisplay } = await import('../resultsBreakdown.ts')
+  const counts = new Map([[HitResult.SliderTailHit, 58], [HitResult.LargeTickHit, 176]])
+  const maxima = new Map([[HitResult.SliderTailHit, 64], [HitResult.LargeTickHit, 190]])
+  const names = statisticsForDisplay('osu', counts, maxima).filter((r) => r.maxCount !== null).map(localisedStatisticLabel)
+  assert.deepEqual(names, [t(ResultsStrings.statSliderTick), t(ResultsStrings.statSliderEnd)])
+})

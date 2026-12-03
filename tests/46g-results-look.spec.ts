@@ -195,10 +195,7 @@ async function playOsuRound(page: Page, testInfo: TestInfo, osz: OszFile, hits: 
   })
   await playCirclesPreciselyUntilTimedIn(page, targets, testInfo, { maxOvershootMs: GREAT_WINDOW_MS - 15 })
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
-  // 303：统计面板默认隐藏，先点已展开的成绩卡（原值：统计随结算页出现即可见 → 新值：先点卡；理由：官方 `StatisticsPanel.StartHidden`，`:45`）。
-  // 读数（直方图的柱高等）是计算样式，展开与否不影响读到的值；这里展开，是为了让这些断言读的是用户看得见的那一页。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
+  // 2026-12-03（#17）：「更多统计」抽屉拿掉（原值：先点成绩卡展开统计面板再读数 → 新值：不点；理由：两块面板随结算页一起出现，没有可展开的东西）。
 }
 
 /** 游玩一局（catch）：不接任何果子，等结算页出现。 */
@@ -236,15 +233,6 @@ interface SceneRaw {
     score: { text: string; label: string }
     items: { index: number; text: string; label: string; count: number | null }[]
   }
-  histogram: {
-    barHeightPx: number
-    bars: {
-      total: number
-      empty: boolean
-      centre: boolean
-      segments: { result: string | null; count: number; heightPx: number; bottomPx: number; colour: string; radius: string }[]
-    }[]
-  } | null
 }
 
 async function readScene(page: Page): Promise<SceneRaw> {
@@ -261,28 +249,6 @@ async function readScene(page: Page): Promise<SceneRaw> {
     const glyphs = Array.from(circle.querySelectorAll('.glyph')) as HTMLElement[]
     const additive = circle.querySelector('.glyph-additive') as HTMLElement
     const red = circle.querySelector('[data-testid="results-rank-red"]') as HTMLElement | null
-    const histEl = document.querySelector('[data-testid="results-histogram"]') as HTMLElement | null
-    const histogram = histEl
-      ? {
-          barHeightPx: num(getComputedStyle(histEl.querySelector('.histogram-bar') as Element).height),
-          bars: Array.from(histEl.querySelectorAll('.histogram-bar')).map((bar) => ({
-            total: Number(bar.getAttribute('data-count')),
-            empty: bar.classList.contains('histogram-bar-empty'),
-            centre: bar.classList.contains('histogram-bar-centre'),
-            segments: Array.from(bar.querySelectorAll('.histogram-seg')).map((seg) => {
-              const cs = getComputedStyle(seg)
-              return {
-                result: seg.getAttribute('data-result'),
-                count: Number(seg.getAttribute('data-seg-count')),
-                heightPx: num(cs.height),
-                bottomPx: num(cs.bottom),
-                colour: cs.backgroundColor,
-                radius: cs.borderTopLeftRadius,
-              }
-            }),
-          })),
-        }
-      : null
     const opacityOf = (sel: string): number => num(getComputedStyle(document.querySelector(sel) as Element).opacity)
     return {
       title: (document.querySelector('[data-testid="results-title"]') as HTMLElement).textContent?.trim() ?? '',
@@ -323,7 +289,6 @@ async function readScene(page: Page): Promise<SceneRaw> {
           count: (el as HTMLElement).dataset.count === undefined ? null : Number((el as HTMLElement).dataset.count),
         })),
       },
-      histogram,
     }
   })
 }

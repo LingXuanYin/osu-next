@@ -1,16 +1,17 @@
 <script lang="ts">
-  // 结算页：成绩卡（谱面信息、星级、mods、评级、分数/准确率/最大连击、判定明细）、点卡展开的统计面板（判定分布、
-  // 命中位置热力图），底栏常驻（回放、重试、返回）。票 31 起；46e 照官方结构重排。
+  // 结算页：左半屏是分数与判定（谱面楔、评级牌、总分、准确率、个人最佳增量条，下面一块「判定」面板放完整的分模式判定计数与其余判定的小条），
+  // 右半屏是本地成绩与分析（右上本地成绩卡，下面一块「命中分析」面板放命中时序刻度条、命中位置热力图 / catch 的接盘位置分布、最大连击与全曲连击条），底栏常驻（回放、重试、返回）。
+  // 票 31 起；46e 照官方结构重排。
   //
-  // **#17 PR-2：画面换成官方 V2（`osu.Game/Screens/RankingV2/`，`latest-20261126`）的 Argon 版式**：左列三块斜切面板（谱面信息、玩家信息、总分）
-  // 加斜切统计格，右侧 D 形评级盘（`results/AccuracyCircle.svelte`），Argon 页脚；出处逐块写在下面的标记与样式旁。
-  // 下面「官方结构」一段是 V1 的数据与行为（判定明细、统计面板、详情页），仍然成立；V1 的成绩卡版式已不用。
+  // **#17 PR-2：画面换成官方 V2（`osu.Game/Screens/RankingV2/`，`latest-20261126`）的 Argon 版式**：评级盘与统计格的出处逐块写在下面的标记与样式旁。
+  // **所有者 2026-12-03 的反馈**：干掉「更多统计」二级菜单（抽屉），统计一屏放完；下半屏切成互不相连的左右两块面板（中间留一条竖缝，封面从缝里透出来），不合并成一条底栏。
+  // 抽屉里的命中时间分布直方图不再出现：刻度条已经给出中心、离散度与 300 窗，UR 与平均偏差只留刻度条上的一份；热力图取代了数据带右栏那个重复的小散点圈。
+  // 下面「官方结构」一段里关于统计面板的部分（点卡片切换、卡移到左侧）已不再成立，判定明细与详情页的数据口径仍然是。
   //
   // 官方结构（`osu.Game/Screens/Ranking/ResultsScreen.cs`，参照树 `pinned-b11b274d`）：
   //   - 成绩面板写谱面标题、艺术家、谱师、难度名、星级、mods（`Expanded/ExpandedPanelMiddleContent.cs:136-297`）；
   //   - 判定明细照 `ScoreInfo.GetStatisticsForDisplay`（`resultsBreakdown.ts`）；
   //   - 底栏常驻：回放与重试（`ResultsScreen.cs:148-166`、`:198`、`:213`），进场淡入（`:405`）；
-  //   - 统计面板（`Statistics/StatisticsPanel.cs`）默认隐藏，点已展开的成绩卡切换：卡移到左侧 30，面板在它右边（303，`ResultsScreen.cs:440-492`）。
   //
   // **成绩详情页（30 号票）是同一个组件**：从排行榜点开一条历史成绩，`App.svelte` 用回放重新模拟出的终局状态喂给它（`replay/resimulate.ts`），
   // 判定分布 / UR / 命中热力图与刚打完一局的结算页是同一套组件（spec 故事 251）。没有「重试」（不传 `onRetry`）、不播入场时间线（`playTimeline` 假）。
@@ -23,8 +24,8 @@
   // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
   // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
   // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
-  // 本页的逐帧循环有四个，#17 PR-2 没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场、直方图读它）、背景过渡的 `stepBackground`、
-  // `AccuracyCircle` 里画环与触发声音的那一个，和 `attachBeatSync` 写节拍的那一个（`shell/beatSync.ts`）。
+  // 本页的逐帧循环有三个：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场读它）、背景过渡的 `stepBackground`、
+  // `AccuracyCircle` 里画环与触发声音的那一个（原先第四个是写节拍的 `attachBeatSync`，随评级牌顶边高光一起拿掉了）。
   // `$clock` 与 `AccuracyCircle` 的起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
@@ -37,10 +38,7 @@
   import type { TransitionConfig } from 'svelte/transition'
   import { readable, writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
-  import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
-  import { jukebox } from '../shell/jukebox.ts'
-  import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
   import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
   import { htmlLangOf } from '../i18n/languages.ts'
   import { ResultsStrings } from '../i18n/strings/results.ts'
@@ -48,7 +46,6 @@
   import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
   import { HitResult } from '../scoring/hitResult.ts'
   import RankReveal from './results/RankReveal.svelte'
-  import StatisticItem from './results/StatisticItem.svelte'
   import { hasAutoplayMod } from '../mods/automationMods.ts'
   import ScoreCarousel from './results/ScoreCarousel.svelte'
   import DeviationGauge from './results/DeviationGauge.svelte'
@@ -60,8 +57,10 @@
   import { comboTimeline, type MapTimeline } from './results/comboTimeline.ts'
   import { personalBestBar } from './results/personalBestBar.ts'
   import { plateTokenOf } from './results/rankPlate.ts'
-  import { aimScatter } from './results/aimScatter.ts'
   import CatchPositionChart from './results/CatchPositionChart.svelte'
+  import HitHeatmap from './results/HitHeatmap.svelte'
+  import { panelBlocks, rightPanelLayout } from './results/panelBlocks.ts'
+  import { barGrowthAt } from './results/barGrowth.ts'
   import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
   import { catchPositionBins, catchPositionSummary } from './results/catchPosition.ts'
   import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
@@ -71,62 +70,29 @@
   import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
   import { starColour, starTextBand, starTextCss } from './songSelectStarColour.ts'
   import { cellEntryAt, panelEntryAt, type EntryState } from './results/resultsEntry.ts'
-  import {
-    BACKGROUND_DIM_ALPHA,
-    BACKGROUND_DIM_CLOSE_MS,
-    BACKGROUND_DIM_OPEN_MS,
-    FADE_EASE_CSS,
-    PANEL_FADE_IN_MS,
-    PANEL_FADE_OUT_MS,
-  } from './results/statisticsPanel.ts'
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
   import { judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
   import { localisedStatisticLabel } from './results/statisticNames.ts'
   import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
-  import {
-    computeHistogramBins,
-    histogramAxisLabels,
-    histogramBinSizeMs,
-    histogramGrowthAt,
-    histogramPeak,
-    histogramSegments,
-    HISTOGRAM_CENTRE_BIN_INDEX,
-  } from './resultsHistogram.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsEntryCues } from './results/resultsSounds.ts'
-  import { resultsTrack } from './results/resultsTrack.ts'
   import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
   import { resultsNow } from './results/resultsClock.ts'
   import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
-  import {
-    HEATMAP_GRID_SIZE,
-    isHeatmapCellInHitZone,
-    buildHeatmapGrid,
-    heatmapPeak,
-    extractHeatmapSourcePoints,
-    heatmapGuideGeometry,
-    HEATMAP_BOX,
-    HEATMAP_DISC_FILL,
-    HEATMAP_LABEL_FONT_SIZE,
-    HEATMAP_LABEL_PADDING,
-    HEATMAP_LINE_THICKNESS,
-  } from './resultsHeatmap.ts'
-  import { computeUnstableRate, calculateAverageHitError } from '../scoring/unstableRate.ts'
   import { formatAccuracy } from '../scoring/formatUtils.ts'
   import { formatStarRating } from './songSelectStarRating.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { csToRadius } from '../difficulty/difficultyRanges.ts'
   import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
   import { resultsBackHit } from './results/resultsBack.ts'
-  import { resultsKeyAction, resultsSelectYieldsTo } from './results/resultsKeys.ts'
+  import { resultsKeyAction } from './results/resultsKeys.ts'
   import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
   const RESULTS_EXIT_FADE_MS = 100
-  import { pressedKeysOf, type GateTarget } from './songSelectKeys.ts'
+  import { pressedKeysOf } from './songSelectKeys.ts'
   import { getSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
@@ -147,8 +113,6 @@
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
     hasHiddenOrFlashlight?: boolean
-    /** 38 号票核实方证伪 #7：节拍源是"刚打完的那张谱面"，不是点唱机当前在播的曲目（见下面 `onMount`）。 */
-    controlPoints?: ControlPointInfo
     /** 谱面信息（标题、艺术家、谱师、难度名）。缺省时不渲染头部信息块。 */
     beatmapInfo?: ResultsBeatmapInfo
     /** 本局的 mods（缩写，如 `'DT'`）。 */
@@ -190,7 +154,6 @@
     mode,
     circleSize,
     hasHiddenOrFlashlight = false,
-    controlPoints,
     beatmapInfo,
     mods = [],
     starRating = null,
@@ -236,22 +199,17 @@
       e.preventDefault()
       return
     }
-    // 13rk：`QuickExit`（缺省 Ctrl+`）按一下直接退出、`Select`（缺省 Space / Enter）在任何位置切换统计面板，都走改键表（官方 `ResultsScreen.cs:493-514`，`resultsKeys.ts`）。
+    // 13rk：`QuickExit`（缺省 Ctrl+`）按一下直接退出，走改键表（官方 `ResultsScreen.cs:493-514`，`resultsKeys.ts`）。官方的 `Select`（Space / Enter）原本切换统计面板；抽屉拿掉后没有可切的东西，不再接这个键，Space / Enter 回到浏览器的原生行为（激活有焦点的按钮）。
     const action = resultsKeyAction(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)
     if (action === 'quickExit') {
       e.preventDefault()
       exitNow()
       return
     }
-    if (action === 'select' && !resultsSelectYieldsTo(gateTargetOf(e.target), e.target === cardEl)) {
-      e.preventDefault()
-      toggleStatistics()
-      return
-    }
     // 121（C-01、F-07）：返回键（缺省 Esc）退出结算页（`resultsBack.ts`）。
     if (resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)) {
       e.preventDefault()
-      requestBack()
+      exitNow()
       return
     }
     if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return
@@ -266,112 +224,19 @@
     if (!key || !screenHotkeysEnabled()) return
     if (!resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), false)) return
     e.preventDefault()
-    requestBack()
+    exitNow()
   }
 
   /** 121：退出只发生一次。结算页的退场淡出（100 ms）期间组件还挂着，窗口监听仍在，连按 Esc 不能把 `onBack` 调两次。 */
   let leaving = false
   /**
-   * 303：返回键（Esc、侧键、返回手势）先收统计面板，面板没开才退出（官方 `ResultsScreen.OnBackButton`，`:427-436`；`OsuGame.handleBackButton` 在它返回假时才退出）。
-   * 17q（Refs #17，方案 1.8）：屏幕上写着「返回选歌」的底栏按钮不走这里，直接 `exitNow()`（见底栏）；这是有意偏离官方：官方屏幕上没有写着「返回」的按钮，
-   * 只有返回键，所以官方没有「按钮说返回、结果只收了统计」的情形。返回键本身的行为不变。
+   * 退出（返回键、侧键、返回手势、底栏的「返回选歌」、QuickExit 都走这里）。官方 `ResultsScreen.OnBackButton` 先收统计面板、没开才退出（`:427-436`）；
+   * 本仓的统计面板（抽屉）已经拿掉，没有什么可先收的，所以返回键直接退出。
    */
-  function requestBack(): void {
-    if (statsOpen) {
-      closeStatistics()
-      return
-    }
-    exitNow()
-  }
-  /** 13rk：`QuickExit` 不先收统计面板，直接退出（官方 `ResultsScreen.OnPressed(QuickExit)` → `this.Exit()`，`:502-508`；只有 Back 才先收，`:427-436`）。 */
   function exitNow(): void {
     if (leaving) return
     leaving = true
     onBack()
-  }
-
-  // 303：统计面板（官方 `StatisticsPanel` 与 `ResultsScreen.cs:440-492`）。默认隐藏；点已展开的成绩卡切换，点面板空白处也收起（官方 `StatisticsPanel.OnClick`）。
-  // 开合全是 Web Animations，读屏与键盘不依赖它们：成绩卡是 `role="button"`，Enter / Space 由窗口级的 `Select`（`resultsKeys.ts`，走改键表）切换。数值与出处见 `results/statisticsPanel.ts`。
-  let cardEl: HTMLElement | null = null
-  let panelEl: HTMLElement | null = null
-  let dimEl: HTMLElement | null = null
-  let statsOpen = false
-  const statsTweens: { panel: Animation | null; dim: Animation | null } = { panel: null, dim: null }
-
-  /** #17 PR-B：数据带（成绩卡）展开统计时不移动：统计面板占它上面那一块，只改 `aria-expanded`。 */
-  function setExpanded(expanded: boolean): void {
-    cardEl?.setAttribute('aria-expanded', String(expanded))
-  }
-
-  function fadeTo(el: HTMLElement, key: 'panel' | 'dim', to: number, duration: number, onDone?: () => void): void {
-    const from = parseFloat(getComputedStyle(el).opacity)
-    statsTweens[key]?.cancel()
-    const anim = el.animate([{ opacity: from }, { opacity: to }], { duration, easing: FADE_EASE_CSS, fill: 'forwards' })
-    statsTweens[key] = anim
-    anim.onfinish = () => {
-      anim.cancel()
-      el.style.opacity = String(to)
-      if (statsTweens[key] === anim) statsTweens[key] = null
-      onDone?.()
-    }
-  }
-
-  function openStatistics(): void {
-    const card = cardEl
-    const panel = panelEl
-    const dim = dimEl
-    if (statsOpen || !card || !panel || !dim) return
-    statsOpen = true
-    panel.inert = false
-    panel.style.visibility = 'visible'
-    setExpanded(true)
-    verdictEl?.classList.add('is-away')
-    fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
-    fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
-    uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
-  }
-
-  /**
-   * 17q：「收起」按钮的点击。收起时面板置 `inert`，按钮正好是焦点，浏览器会把焦点丢到 `body`；这里把焦点交回成绩卡（它是 `tabindex=0` 的 `role="button"`，
-   * 也是展开 / 收起的另一个入口），键盘用户接着从卡上操作。只在点按钮时转移：Esc、点卡片、点面板空白收起时焦点本来就不在面板里的按钮上。
-   */
-  function collapseFromButton(): void {
-    closeStatistics()
-    cardEl?.focus()
-  }
-
-  function closeStatistics(): void {
-    const card = cardEl
-    const panel = panelEl
-    const dim = dimEl
-    if (!statsOpen || !card || !panel || !dim) return
-    statsOpen = false
-    panel.inert = true
-    setExpanded(false)
-    verdictEl?.classList.remove('is-away')
-    fadeTo(panel, 'panel', 0, PANEL_FADE_OUT_MS, () => {
-      panel.style.visibility = ''
-    })
-    fadeTo(dim, 'dim', 0, BACKGROUND_DIM_CLOSE_MS)
-    uiSounds.play({ sample: 'resultsStatsPopOut', tag: 'results-statistics-pop-out' })
-  }
-
-  function toggleStatistics(): void {
-    if (statsOpen) closeStatistics()
-    else openStatistics()
-  }
-
-  /** 事件目标的判别字段（文本框 / 原生部件 / 按钮），喂给 `resultsSelectYieldsTo`。 */
-  function gateTargetOf(target: EventTarget | null): GateTarget | null {
-    if (!(target instanceof HTMLElement)) return null
-    return {
-      tagName: target.tagName,
-      type: (target as HTMLInputElement).type,
-      isContentEditable: target.isContentEditable,
-      dataset: target.dataset,
-      role: target.getAttribute('role'),
-      href: target.getAttribute('href'),
-    }
   }
 
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
@@ -418,9 +283,6 @@
     }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
     rankReveal?.exitScreen()
-    // 节拍同步也停：回到选歌页那一刻点唱机的节拍源换了，`--beat-length` 与 `beat-live` / `idle` 类名的改写落在整棵结算页子树上（约 450 个元素，一次样式重算 18–20 ms，
-    // 追踪里是按键后第一帧里最大的一块，`StyleRecalcInvalidationTracking` 指到 `<main>` 的行内样式被改写）；淡出的 100 ms 里没人看得出光晕停在原处。
-    beatHandle?.detach()
     return { duration }
   }
 
@@ -460,29 +322,14 @@
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
   const playedOnText = $derived(playedOnLabel(playedAt, prefer24HourTime()))
 
-  // draft 07 §2.8（已用 pinned-b11b274d 的四份 `{Osu,Taiko,Catch,Mania}Ruleset.CreateStatisticsForScore` 源码核实）：
-  // 时间分布直方图 / UR / 平均偏差三项 osu!/taiko/mania 都有，只有 catch 没有（无时间判定窗）；热力图只有 osu! 有。
-  const showTimingStats = $derived(!statsUnavailable && (mode === 'osu' || mode === 'taiko' || mode === 'mania'))
-  const showHeatmap = $derived(!statsUnavailable && mode === 'osu')
-  /** #17 PR-3：catch 的接盘位置分布（`results/catchPosition.ts`）；官方 catch 的统计面板只有 pp 构成图，这一项是本仓补的。 */
-  const showCatchChart = $derived(!statsUnavailable && mode === 'catch')
-
+  // 两块下半屏面板里出现哪些块：只看模式与「能不能重新模拟」（`results/panelBlocks.ts`，draft 07 §2.8 已用 pinned-b11b274d 的四份 `CreateStatisticsForScore` 核实）。
+  const blocks = $derived(panelBlocks({ mode, statsUnavailable: !!statsUnavailable, countsShown, hasCircleSize: circleSize !== undefined }))
+  const rightLayout = $derived(rightPanelLayout(blocks))
   const hitEvents = $derived(state.hitEvents ?? [])
-  const histogramBins = $derived(showTimingStats ? computeHistogramBins(hitEvents) : [])
-  const histogramMax = $derived(histogramPeak(histogramBins))
-  /** 轴标签（官方 `HitEventTimingDistributionGraph.cs:162-204`）：值随本局的 binSize 变。 */
-  const histogramAxis = $derived(histogramAxisLabels(histogramBinSizeMs(hitEvents)))
-  const histogramBars = $derived(
-    histogramBins.map((bin, i) => ({
-      total: bin.total,
-      centre: i === HISTOGRAM_CENTRE_BIN_INDEX,
-      segments: histogramSegments(bin, histogramMax, i === HISTOGRAM_CENTRE_BIN_INDEX),
-    })),
-  )
 
-  // 成绩面板数值与直方图的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `results/resultsClock.ts`）。
+  // 成绩面板数值与 catch 柱状图的时钟：挂载时刻起算，每一帧在同一个回调里取 `resultsNow()`（可注入，见 `results/resultsClock.ts`）。
   // `data-elapsed` 写在根节点上，就是当前用的经过时间，给测试在同一次 `page.evaluate` 里连同样式一起读。
-  // 直方图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
+  // 柱状图的载入动画（46g 裁定 6）不看 `playTimeline`；数值的淡入（裁定 5）只在 `playTimeline` 时播。
   // 这里用 store 而不是 `$state`：本组件的 prop 叫 `state`，`$state` 会被当成它的订阅。
   const clock = writable(Number.POSITIVE_INFINITY)
   $effect.pre(() => {
@@ -520,9 +367,9 @@
   function countShown(index: number, count: number): string {
     return String(rollingCountAt(statElapsed, statCountRoll(STAT_SLOTS_BEFORE_BREAKDOWN + index, count)))
   }
-  const histogramGrowth = $derived(histogramGrowthAt($clock))
+  const barGrowth = $derived(barGrowthAt($clock))
   const CATCH_BIN_COUNT = 32
-  const catchBins = $derived(showCatchChart ? catchPositionBins(hitEvents, CATCH_BIN_COUNT) : null)
+  const catchBins = $derived(blocks.catchPositions ? catchPositionBins(hitEvents, CATCH_BIN_COUNT) : null)
   const catchLabel = $derived.by((): string => {
     if (catchBins === null) return ''
     const summary = catchPositionSummary(catchBins.bins)
@@ -585,100 +432,13 @@
   const replayAria = $derived(footerAriaShortcut('inGame', 'saveReplay', $shortcutOverrides))
   const retryAria = $derived(footerAriaShortcut('inGame', 'quickRetry', $shortcutOverrides, 1))
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
-  let verdictEl: HTMLElement | null = null
-  const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
-  const averageError = $derived(showTimingStats ? calculateAverageHitError(hitEvents) : null)
 
-  const heatmapGrid = $derived.by(() => {
-    if (!showHeatmap || circleSize === undefined) return null
-    const radius = csToRadius(circleSize)
-    const points = extractHeatmapSourcePoints(hitEvents)
-    return buildHeatmapGrid(points, radius)
-  })
-  const heatmapMax = $derived(heatmapGrid ? heatmapPeak(heatmapGrid) : 0)
-  /** 底盘（内圆、辅线、箭头、文字）的几何，官方 `AccuracyHeatmap.cs:65-171`。 */
-  const heatmapGuide = heatmapGuideGeometry()
-  const guideArm = heatmapGuide.arrowArmLength
-
-  interface HeatmapCellView {
-    readonly key: number
-    readonly row: number
-    readonly col: number
-    readonly count: number
-    readonly isHitZone: boolean
-    readonly opacity: number
-  }
-
-  /** 拍平成一维供模板 `{#each}` 消费——避免在模板表达式里做二维数组下标 + 非空断言。 */
-  const heatmapCells = $derived.by((): HeatmapCellView[] => {
-    const grid = heatmapGrid
-    if (!grid) return []
-    const cells: HeatmapCellView[] = []
-    for (let row = 0; row < HEATMAP_GRID_SIZE; row++) {
-      const gridRow = grid[row]
-      if (!gridRow) continue
-      for (let col = 0; col < HEATMAP_GRID_SIZE; col++) {
-        const count = gridRow[col] ?? 0
-        const opacity = heatmapMax > 0 ? Math.min(1, (count / heatmapMax) * 0.8 + (count > 0 ? 0.2 : 0)) : 0
-        cells.push({ key: row * HEATMAP_GRID_SIZE + col, row, col, count, isHitZone: isHeatmapCellInHitZone(row, col), opacity })
-      }
-    }
-    return cells
-  })
-
-  function formatOffset(ms: number): string {
-    const rounded = Math.abs(ms).toFixed(2)
-    if (ms < 0) return t(ResultsStrings.offsetEarly, { offset: rounded })
-    if (ms > 0) return t(ResultsStrings.offsetLate, { offset: rounded })
-    return `0.00ms`
-  }
-
-  // 46a：两张统计图的读屏摘要（WCAG 1.1.1 Non-text Content；46 号票审计 P2「结果页的统计图没有文本替代」）。
-  // 柱高与格子明度是这两张图唯一的信息载体，摘要写在容器的 `aria-label` 上（容器 `role="img"`，里面的柱子/格子对读屏是装饰）。
-  // **数值不另算一份**：直方图用每根柱子自己的 `data-count`，UR / 平均偏差用页面上已有的读数，热力图用每个格子的 `data-count`。
-  const histogramLabel = $derived.by((): string => {
-    const total = histogramBins.reduce((sum, bin) => sum + bin.total, 0)
-    const early = histogramBins.slice(0, HISTOGRAM_CENTRE_BIN_INDEX).reduce((sum, bin) => sum + bin.total, 0)
-    const late = histogramBins.slice(HISTOGRAM_CENTRE_BIN_INDEX + 1).reduce((sum, bin) => sum + bin.total, 0)
-    const pct = (n: number): number => Math.round((n / total) * 100)
-    const parts = [t(ResultsStrings.histogramTotal, { total }), t(ResultsStrings.histogramEarlyLate, { early: pct(early), late: pct(late) })]
-    if (unstableRate !== null) parts.push(t(ResultsStrings.histogramUr, { value: unstableRate.toFixed(2) }))
-    if (averageError !== null) parts.push(t(ResultsStrings.histogramAverageError, { value: formatOffset(averageError) }))
-    return t(ResultsStrings.histogramLabel, { parts: parts.join(t(ResultsStrings.listSeparator)) })
-  })
-
-  const heatmapLabel = $derived.by((): string => {
-    let total = 0
-    let inZone = 0
-    let peak: HeatmapCellView | null = null
-    for (const cell of heatmapCells) {
-      total += cell.count
-      if (cell.isHitZone) inZone += cell.count
-      if (peak === null || cell.count > peak.count) peak = cell
-    }
-    if (peak === null || total === 0) return t(ResultsStrings.heatmapLabelEmpty)
-    // 方向按屏幕上看到的格子（行向下增、列向右增）说；官方的 Overshoot / Undershoot 斜轴画在图上，但读屏要的是上下左右，不是沿运动方向的说法。
-    const mid = (HEATMAP_GRID_SIZE - 1) / 2
-    const dRow = peak.row - mid
-    const dCol = peak.col - mid
-    const vertical = dRow < -1 ? t(ResultsStrings.directionTop) : dRow > 1 ? t(ResultsStrings.directionBottom) : ''
-    const horizontal = dCol < -1 ? t(ResultsStrings.directionLeft) : dCol > 1 ? t(ResultsStrings.directionRight) : ''
-    // 两个方向词的先后与连接由各语言的句式决定；某一向为空时句式里留下的空白在这里折叠。
-    const where =
-      Math.abs(dRow) <= 1 && Math.abs(dCol) <= 1
-        ? t(ResultsStrings.heatmapCentre)
-        : t(ResultsStrings.heatmapOffCentre, { vertical, horizontal }).replace(/\s+/g, ' ').trim()
-    return t(ResultsStrings.heatmapLabel, { total, percent: Math.round((inZone / total) * 100), where })
-  })
-
-  // ---- #17 PR-B：V8 版式要的数 ----
   /** 评级牌色（`--rank-plate-*`）：牌、本地成绩卡、刻度条的 ±1σ、连击条最长段、个人最佳增量都用它。 */
   const plateColour = $derived(`var(${plateTokenOf(displayRank)})`)
   /** 偏差刻度条（`deviationGauge.ts`）：catch 没有时间判定窗，不画。 */
-  const gauge = $derived(showTimingStats ? deviationGauge(hitEvents, greatWindowMs) : null)
+  const gauge = $derived(blocks.gauge ? deviationGauge(hitEvents, greatWindowMs) : null)
   /** 全曲连击条（`comboTimeline.ts`）：失败的局收在失败时刻。 */
   const combo = $derived(comboTimeline(hitEvents, mapTimeline, state.hasFailed ? state.failTimeMs : null))
-  const showComboStrip = $derived(!statsUnavailable)
   /** 判定列（基础判定，不高于 Perfect）与下面的小条（其余判定）。 */
   const basicItems = $derived(statSplit.second)
   const extendedItems = $derived(statSplit.third)
@@ -711,18 +471,17 @@
     if (missCount === 0 && comboPerfect && !accuracyPerfect) parts.unshift(t(ResultsStrings.statusFullCombo))
     return parts.join(' · ')
   })
-  /** osu 的数据带右栏：命中位置的小散点（与热力图同一个坐标系，`aimScatter.ts`）。 */
-  const aimDots = $derived(showHeatmap && circleSize !== undefined ? aimScatter(extractHeatmapSourcePoints(hitEvents), csToRadius(circleSize)) : [])
-  /** 数据带与右上角卡的入场：数据带随第一个判定格（组 3 的起点），右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
+  /** 下半屏两块面板的入场：随第一个判定格（组 3 的起点），位移是自下而上的一小段。 */
   const bandEntry = $derived(cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN, statElapsed))
+  const paneStyle = $derived(
+    bandEntry.opacity === 1 && bandEntry.offsetX === 0 ? '' : `opacity: ${bandEntry.opacity}; transform: translateY(calc(var(--u) * ${-bandEntry.offsetX / 2}))`,
+  )
+  /** 右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
   const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods))
 
-  // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
-  // prop（"刚打完的这份谱面"）。#17 PR-1：时间读结算页正在继续放的那条游玩音轨（`results/resultsTrack.ts`），所以光晕的呼吸对得上听到的节拍；
-  // 音轨放完、或这一页根本没有接手音轨（成绩详情页、失败的局、点唱机 / 试听让位之后）时，退回 `jukebox.beatSyncSource()`：点唱机在放就跟着它，否则是静息心跳。
-  // 原先这里是「挂载时刻起算的合成时钟」（`performance.now() - mountedAtMs`），与任何听得见的声音无关，已经删掉。
+  // 2026-12-03（#17，所有者：去掉所有装饰性的光效）：评级牌顶边的节拍高光拿掉后，结算页不再挂 `attachBeatSync`（它只为那一道高光写 `--beat-pulse`）。
+  // 原先的节拍源是结算页继续放的游玩音轨（`resultsTrack.trackTimeMs()`），那条音轨本身照常放，只是页面不再读它的节拍。
   let rootEl: HTMLElement | null = null
-  let beatHandle: BeatSyncHandle | null = null
   /** 16d：按住 `quickRetry` 的驱动与黑层。 */
   let holdDriver: HoldDriver | null = null
   // 本文件有个叫 `state` 的 prop，`$state` 会被当成对它的 store 订阅（`store_rune_conflict`），所以这里与 `clock` 一样用 `writable`。
@@ -763,33 +522,11 @@
         onQuickRetry?.()
       },
     })
-    if (rootEl) {
-      // 46b：类名写在 `<main>`（`RankReveal.svelte` 的 `main.beat-live .plate-sheen` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级牌顶边高光上（#17 PR-B 起；原先是评级光晕）——
-      // 写在 `<main>` 上会让整页每帧重算样式（c-meas 实测每帧 6.3 → 1.9 ms）；逐帧属性已登记为不继承（`beatSync.ts` 的 `registerBeatFrameProperties`）。
-      const root = rootEl
-      let glowEl: HTMLElement | null = null
-      beatHandle = attachBeatSync(
-        root,
-        () => {
-          const trackTimeMs = resultsTrack.trackTimeMs()
-          if (controlPoints && trackTimeMs !== null) return { controlPoints, trackTimeMs }
-          return jukebox.beatSyncSource()
-        },
-        undefined,
-        { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.plate-sheen'))) },
-      )
-    }
-    // 303：点统计面板的空白处收起（官方 `StatisticsPanel.OnClick`）。命令式挂在元素上：面板不是交互元素，模板里的 `onclick` 会被 a11y 检查拦下；
-    // 键盘收起走返回键（Esc），在 `requestBack` 里先收面板。
     const onResize = (): void => viewport.set({ w: window.innerWidth, h: window.innerHeight })
     window.addEventListener('resize', onResize)
-    const onPanelClick = (): void => closeStatistics()
-    panelEl?.addEventListener('click', onPanelClick)
     return () => {
-      panelEl?.removeEventListener('click', onPanelClick)
       window.removeEventListener('resize', onResize)
       cancelAnimationFrame(backgroundFrame)
-      beatHandle?.detach()
       holdDriver?.dispose()
       holdDriver = null
     }
@@ -814,20 +551,21 @@
       testid="results-background"
     />
   </div>
-  <!-- #17 PR-B：压暗（V8）：左侧与底部各压一层，让左上的谱面信息、左侧的总分与底部的数据带读得清；总分后面一块无边的柔和局部压暗（唯一的「光晕」例外，是暗不是亮）；
-       画面中间留开。取代 PR-2 的低评级压暗与评级色氛围光（不再发光）。 -->
+  <!-- 压暗：一层均匀的平涂（不用渐变），让左上的谱面信息与总分读得清；两块下半屏面板自己有底。 -->
   <div class="rs-scrim" aria-hidden="true"></div>
-  <!-- 303：统计面板打开时背景压暗（官方 `FadeColour(Gray(0.5)) → Gray(0.4)`，`ResultsScreen.cs:465`；Gray 0.4 = 0.5 再乘 0.8，即黑色遮罩 0.2）。 -->
-  <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
 <main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl} style:--rank-colour={plateColour}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
-    <!-- #17 PR-B：V8 版式（R2 实心斜切评级牌 + G1 偏差刻度条）。上半是「判决层」：左上斜切谱面楔、左侧无框的评级牌 + 总分 + 准确率 + 个人最佳增量条、右上本地成绩卡；
-         画面中间留开；底部一条斜切数据带（成绩卡，点它切换统计面板）。统计面板打开时判决层淡出（`is-away`），面板占数据带上面那一块。 -->
-    <div class="verdict" bind:this={verdictEl}>
+    <!-- 版式（所有者 2026-12-03 的反馈：干掉「更多统计」抽屉，下半屏切成互不相连的左右两组）。1280 × 720 下 1 个设计稿像素 = 1 CSS 像素（`--k`）。
+         上半：左上斜切谱面楔、左侧无框的评级牌 + 总分 + 准确率 + 个人最佳增量条，右上本地成绩卡。
+         下半：两块各有自己底的面板，中间留一条竖缝让封面透出来，不并成一条底栏：
+           · 左「判定」：完整的分模式判定计数（osu GREAT / OK / MEH / MISS，mania PERFECT … MISS，taiko、catch 同理），下面是滑条 tick、滑条尾、转盘这类其余判定的小条；
+           · 右「命中分析」：命中时序刻度条（UR、平均偏差、300 窗）、命中位置（osu 的热力图、catch 的接盘位置分布）、最大连击与全曲连击条。
+         抽屉里与刻度条重复的 UR / 平均偏差、命中时间分布直方图都不再画，数据带右栏那个小散点圈由热力图取代；两块面板都是静态展示，没有可聚焦的控件。 -->
+    <div class="verdict">
       {#if beatmapInfo}
         <!-- 谱面楔：标题一行，下面一行星级、难度名、艺术家、谱师、mods、游玩时间。背景层斜切，右缘一道评级色。 -->
         <section class="bm-wedge" style={wedgeStyle(beatmapEntry)}>
@@ -883,312 +621,102 @@
           />
         </div>
       {/if}
-    </div>
 
-    <!-- #17 PR-B：数据带 = 成绩卡（`results-card`）：点它切换统计面板（官方 V1 `ScorePanel.OnClick`，`ResultsScreen.cs:136`），读屏与键盘同 46e 起的约定（`role="button"`、`aria-expanded`，
-         Enter / Space 走窗口级的 `Select`）。左栏：偏差刻度条（catch 是接盘位置分布）与全曲连击条；中栏：竖排判定列与其余判定的小条；右栏：osu 的命中散点。 -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div
-      class="card data-band"
-      class:has-aim={aimDots.length > 0}
-      data-testid="results-card"
-      role="button"
-      tabindex="0"
-      aria-expanded="false"
-      aria-controls="results-statistics-panel"
-      bind:this={cardEl}
-      onclick={toggleStatistics}
-      style:opacity={bandEntry.opacity}
-      style:transform={bandEntry.offsetX === 0 ? undefined : `translateY(calc(var(--u) * ${-bandEntry.offsetX / 2}))`}
-    >
-      <div class="db-bg" aria-hidden="true"></div>
-      <div class="db-col db-timing" data-testid="results-stats">
-        {#if statsUnavailable}
-          <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
-        {:else if gauge !== null}
-          <DeviationGauge model={gauge} colour={plateColour} />
-        {:else if showCatchChart && catchBins}
-          <div class="db-catch">
-            <div class="db-hd"><strong>{t(ResultsStrings.catchHeading)}</strong></div>
-            {#if catchBins.peak > 0}
-              <CatchPositionChart data={catchBins} label={catchLabel} growth={histogramGrowth} compact testid="results-band-catch" />
-            {:else}
-              <p class="db-note">{t(ResultsStrings.catchEmpty)}</p>
-            {/if}
-          </div>
-        {/if}
-        {#if showComboStrip || countsShown || statsUnavailable}
-          <div class="db-combo">
-            <ComboStrip
-              timeline={combo}
-              colour={plateColour}
-              missCount={missCount}
-              failTimeMs={state.hasFailed ? state.failTimeMs : null}
-              showStrip={showComboStrip}
-              combo={{
-                value: comboShownText,
-                finalValue: comboFinalText,
-                max: comboMaxText,
-                dataCount: state.highestCombo,
-                dataMax: comboMax,
-                opacity: statOpacityAt(1, statElapsed),
-                perfect: comboPerfect,
-                perfectOpacity: comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined,
-              }}
-            />
-          </div>
-        {/if}
-      </div>
-
-      <div class="db-col db-judgements">
-        {#if statItems.length > 0}
-          <div class="j-cols" data-testid="results-breakdown" style:--j-count={basicItems.length}>
-            {#each basicItems as item (item.result)}
-              {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
-              <JudgementCell
-                header={item.label}
-                accent={item.colour}
-                value={countShown(item.index, item.row.count)}
-                finalValue={item.value}
-                share={shareText(item.row.count)}
-                opacity={statOpacityAt(3 + item.index, statElapsed)}
-                valueTestId={`results-breakdown-count-${item.slug}`}
-                rowTestId={`results-breakdown-row-${item.slug}`}
-                dataCount={item.row.count}
-                dataMax={item.row.maxCount ?? undefined}
-                statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
-                entryOpacity={cell.opacity}
-                entryOffset={cell.offsetX}
-              />
-            {/each}
-          </div>
-          {#if extendedItems.length > 0}
-            <div class="sec-meters" style:--m-count={extendedItems.length}>
-              {#each extendedItems as item (item.result)}
-                <MicroStat
+      <div class="panes" class:is-solo={!blocks.judgements}>
+        {#if blocks.judgements}
+          <!-- 左「判定」：基础判定一列一格（竖排：判定名、占比、计数），其余判定（滑条 tick、滑条尾、转盘 / 水滴、香蕉）是下面的小条。 -->
+          <section class="pane pane-left" data-testid="results-pane-judgements" aria-labelledby="results-judgements-heading" style={paneStyle}>
+            <div class="pane-bg" aria-hidden="true"></div>
+            <h2 class="pane-hd" id="results-judgements-heading">{t(ResultsStrings.judgementsHeading)}</h2>
+            <div class="j-cols" class:j-many={basicItems.length > 4} data-testid="results-breakdown" style:--j-count={basicItems.length}>
+              {#each basicItems as item (item.result)}
+                {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
+                <JudgementCell
                   header={item.label}
+                  accent={item.colour}
                   value={countShown(item.index, item.row.count)}
                   finalValue={item.value}
-                  max={item.max}
-                  ratio={item.row.maxCount ? item.row.count / item.row.maxCount : item.row.count > 0 ? 1 : 0}
+                  share={shareText(item.row.count)}
                   opacity={statOpacityAt(3 + item.index, statElapsed)}
                   valueTestId={`results-breakdown-count-${item.slug}`}
                   rowTestId={`results-breakdown-row-${item.slug}`}
                   dataCount={item.row.count}
                   dataMax={item.row.maxCount ?? undefined}
                   statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
+                  entryOpacity={cell.opacity}
+                  entryOffset={cell.offsetX}
                 />
               {/each}
             </div>
-          {/if}
-        {:else if statsUnavailable}
-          <p class="db-note">{statsUnavailable}</p>
+            {#if extendedItems.length > 0}
+              <div class="sec-meters">
+                {#each extendedItems as item (item.result)}
+                  <MicroStat
+                    header={item.label}
+                    value={countShown(item.index, item.row.count)}
+                    finalValue={item.value}
+                    max={item.max}
+                    ratio={item.row.maxCount ? item.row.count / item.row.maxCount : item.row.count > 0 ? 1 : 0}
+                    opacity={statOpacityAt(3 + item.index, statElapsed)}
+                    valueTestId={`results-breakdown-count-${item.slug}`}
+                    rowTestId={`results-breakdown-row-${item.slug}`}
+                    dataCount={item.row.count}
+                    dataMax={item.row.maxCount ?? undefined}
+                    statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
+                  />
+                {/each}
+              </div>
+            {/if}
+          </section>
         {/if}
-      </div>
 
-      {#if aimDots.length > 0}
-        <div class="db-col db-aim" aria-hidden="true">
-          <svg class="aim" viewBox="-1.3 -1.3 2.6 2.6" data-testid="results-aim-scatter">
-            <circle cx="0" cy="0" r="1" class="aim-disc" />
-            <circle cx="0" cy="0" r="0.5" class="aim-ring" />
-            <line x1="-1" y1="0" x2="1" y2="0" class="aim-axis" />
-            <line x1="0" y1="-1" x2="0" y2="1" class="aim-axis" />
-            {#each aimDots as dot, i (i)}
-              <circle cx={dot.x} cy={dot.y} r="0.055" class="aim-dot" class:is-clamped={dot.clamped} />
-            {/each}
-            <circle cx="0" cy="0" r="0.065" class="aim-centre" />
-          </svg>
-          <span class="aim-lbl">{t(ResultsStrings.aimLabel)}</span>
-        </div>
-      {/if}
-      <span class="db-more" aria-hidden="true">{t(ResultsStrings.moreStatistics)} ›</span>
+        <!-- 右「命中分析」：有热力图（osu）时它占左列，其余块（刻度条、连击条）占右列；其余模式单列。重新模拟不了时（`statsUnavailable`）只留一句说明与最大连击。 -->
+        <section class="pane pane-right" class:has-heat={rightLayout === 'with-heatmap'} data-testid="results-pane-analysis" aria-label={t(ResultsStrings.analysisHeading)} style={paneStyle}>
+          <div class="pane-bg" aria-hidden="true"></div>
+          {#if blocks.heatmap && circleSize !== undefined}
+            <div class="rp-heat" data-testid="results-heatmap-panel">
+              <h2 class="pane-hd">{t(ResultsStrings.heatmapHeading)}</h2>
+              <div class="rp-heat-box"><HitHeatmap {hitEvents} {circleSize} /></div>
+            </div>
+          {/if}
+          <div class="rp-main">
+            {#if blocks.unavailableNote}
+              <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
+            {:else if gauge !== null}
+              <DeviationGauge model={gauge} colour={plateColour} />
+            {:else if blocks.catchPositions && catchBins}
+              <div class="rp-catch" data-testid="results-catch-positions">
+                <h2 class="pane-hd">{t(ResultsStrings.catchHeading)}</h2>
+                {#if catchBins.peak > 0}
+                  <CatchPositionChart data={catchBins} label={catchLabel} growth={barGrowth} />
+                {:else}
+                  <p class="db-note" data-testid="results-catch-empty">{t(ResultsStrings.catchEmpty)}</p>
+                {/if}
+              </div>
+            {/if}
+            <div class="rp-combo">
+              <ComboStrip
+                timeline={combo}
+                colour={plateColour}
+                missCount={missCount}
+                failTimeMs={state.hasFailed ? state.failTimeMs : null}
+                showStrip={blocks.comboStrip}
+                combo={{
+                  value: comboShownText,
+                  finalValue: comboFinalText,
+                  max: comboMaxText,
+                  dataCount: state.highestCombo,
+                  dataMax: comboMax,
+                  opacity: statOpacityAt(1, statElapsed),
+                  perfect: comboPerfect,
+                  perfectOpacity: comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined,
+                }}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
-
-    <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距左 400 / 右 20，上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`）。
-         默认 `visibility: hidden` 且 `inert`（官方 `StartHidden`），开合见脚本里的 `openStatistics` / `closeStatistics`。点面板的空白处收起（官方 `StatisticsPanel.OnClick`）。
-         10a2：项目的顺序与宽度照官方 osu 的 `CreateStatisticsForScore`（`OsuRuleset.cs:360-383`，commit 49ebb6e）：判定分布（半宽，内含 150 高的直方图与单列的平均偏差 / UR 表）、
-         命中位置热力图（半宽）；taiko 与 mania 只有判定分布，整宽（`TaikoRuleset.cs:287`、`ManiaRuleset.cs:429`）。 -->
-    <section
-      class="statistics-panel"
-      id="results-statistics-panel"
-      data-testid="results-statistics"
-      aria-label={t(ResultsStrings.statisticsHeading)}
-      inert
-      bind:this={panelEl}
-    >
-      <!-- 17q（Refs #17，方案 1.8）：右上角的「收起」按钮，本仓补的入口（官方没有，只能点卡片 / 面板空白或按返回键，`ResultsScreen.cs:425-434`）。
-           点它与点面板空白一样收起（冒泡到面板的点击处理，`closeStatistics` 重复调用无副作用），并把焦点交回成绩卡（`collapseFromButton`）；面板隐藏时整块 `inert`，它也不可聚焦。 -->
-      <button type="button" class="stats-collapse" data-testid="results-statistics-collapse" title={t(ResultsStrings.collapseStatisticsTitle)} use:hoverClickSounds={{ tag: 'results-statistics-collapse' }} onclick={collapseFromButton}
-        ><Icon name="times" /><span>{t(ResultsStrings.collapseStatistics)}</span></button
-      >
-      <div class="stat-items">
-      {#if statsUnavailable}
-        <StatisticItem title={t(ResultsStrings.statisticsHeading)} testid="results-stats-unavailable">
-          <p class="empty-note">{statsUnavailable}</p>
-        </StatisticItem>
-      {/if}
-
-      {#if showTimingStats}
-        <StatisticItem title={t(ResultsStrings.hitDistributionHeading)} testid="results-timing-stats" fullWidth={mode !== 'osu'}>
-          {#if histogramMax > 0}
-            <div class="histogram" role="img" aria-label={histogramLabel} data-testid="results-histogram">
-              <div class="histogram-bars">
-                {#each histogramBars as bar, i (i)}
-                  <span
-                    class="histogram-bar"
-                    class:histogram-bar-empty={bar.total === 0}
-                    class:histogram-bar-centre={bar.centre}
-                    data-count={bar.total}
-                  >
-                    {#each bar.segments as seg, j (j)}
-                      <span
-                        class="histogram-seg"
-                        data-result={seg.result}
-                        data-seg-count={seg.count}
-                        style:bottom={`${seg.offsetFraction * histogramGrowth * 100}%`}
-                        style:height={`${seg.heightFraction * histogramGrowth * 100}%`}
-                        style:background={`var(${seg.colourVar})`}
-                      ></span>
-                    {/each}
-                  </span>
-                {/each}
-              </div>
-              <!-- 轴行：官方 `HitEventTimingDistributionGraph.cs:140-156`、`:162-204`；标签是装饰（数值已在 aria-label 的摘要里）。 -->
-              <div class="histogram-axis" aria-hidden="true" data-testid="results-histogram-axis">
-                {#each histogramAxis as label, i (i)}
-                  <!-- b94ee4d：正中的「0」染粉（`HitEventTimingDistributionGraph.cs:174-175`，`Color4.Pink`、下移 2）。 -->
-                  <span
-                    class="histogram-axis-label"
-                    class:histogram-axis-zero={label.text === '0'}
-                    style:left={`${(0.5 + label.offsetFraction) * 100}%`}
-                    style:opacity={label.alpha}>{label.text}</span
-                  >
-                {/each}
-              </div>
-            </div>
-            <!-- 10a2：官方 `SimpleStatisticTable(1, [AverageHitError, UnstableRate])`（`OsuRuleset.cs:372-377`）：直方图下面间隔 15（`FillFlowContainer.Spacing = 15`，`:364`），
-                 单列，平均偏差与 UR 上下排，每行名字在左、粗体读数在右（`SimpleStatisticItem.cs:56-67`），字号 13。缩写与释义是本仓的补充（官方没有），放在名字行下面，可见。 -->
-            <div class="timing-numbers">
-              <div class="timing-item">
-                <span class="timing-title">{t(ResultsStrings.averageHitErrorTitle)} <small class="timing-abbr">{t(ResultsStrings.averageErrorAbbr)}</small></span>
-                <span class="timing-value" data-testid="results-average-error">{averageError === null ? '—' : formatOffset(averageError)}</span>
-                <span class="timing-gloss">{t(ResultsStrings.averageErrorGloss)}</span>
-              </div>
-              <div class="timing-item">
-                <span class="timing-title">{t(ResultsStrings.unstableRateTitle)} <small class="timing-abbr">UR</small></span>
-                <span class="timing-value" data-testid="results-unstable-rate">{unstableRate === null ? '—' : unstableRate.toFixed(2)}</span>
-                <span class="timing-gloss">{t(ResultsStrings.urGloss)}</span>
-              </div>
-            </div>
-          {:else}
-            <p class="empty-note" data-testid="results-timing-empty">{t(ResultsStrings.timingEmpty)}</p>
-          {/if}
-        </StatisticItem>
-      {/if}
-
-      {#if showHeatmap && heatmapGrid}
-        <StatisticItem title={t(ResultsStrings.heatmapHeading)} testid="results-heatmap-panel" fullWidth={false}>
-          {#if heatmapMax > 0}
-            <div class="heatmap" role="img" aria-label={heatmapLabel} data-testid="results-heatmap">
-              <!-- 底盘：官方 `AccuracyHeatmap.cs:65-171`。深色内圆 + 白描边、两条 ±45 度辅线（反斜线那条 alpha 0.6）、右上的箭头、Overshoot / Undershoot 文字；
-                   坐标取官方的 191 边长（`viewBox`，`HEATMAP_BOX`），线宽、文字等绝对数与官方同单位。 -->
-              <svg class="heatmap-base" viewBox={`0 0 ${HEATMAP_BOX} ${HEATMAP_BOX}`} aria-hidden="true" data-testid="results-heatmap-base">
-                <circle cx={heatmapGuide.centre} cy={heatmapGuide.centre} r={heatmapGuide.discRadius} fill={HEATMAP_DISC_FILL} />
-                <circle
-                  cx={heatmapGuide.centre}
-                  cy={heatmapGuide.centre}
-                  r={heatmapGuide.discRadius - HEATMAP_LINE_THICKNESS / 2}
-                  fill="none"
-                  stroke="#fff"
-                  stroke-width={HEATMAP_LINE_THICKNESS}
-                  data-testid="results-heatmap-disc-outline"
-                />
-                <g transform={`translate(${heatmapGuide.centre} ${heatmapGuide.centre}) rotate(${heatmapGuide.rotationDeg})`}>
-                  <g stroke="#fff" stroke-width={HEATMAP_LINE_THICKNESS} stroke-linecap="round" fill="none">
-                    <line x1="0" y1={-(heatmapGuide.lineHalfLength - 1)} x2="0" y2={heatmapGuide.lineHalfLength - 1} data-testid="results-heatmap-guide-slash" />
-                    <line
-                      x1="0"
-                      y1={-(heatmapGuide.lineHalfLength - 1)}
-                      x2="0"
-                      y2={heatmapGuide.lineHalfLength - 1}
-                      transform="rotate(-90)"
-                      opacity="0.6"
-                      data-testid="results-heatmap-guide-backslash"
-                    />
-                    <line
-                      x1="0"
-                      y1={heatmapGuide.arrowTipY + 1}
-                      x2="0"
-                      y2={heatmapGuide.arrowTipY + guideArm - 1}
-                      transform={`rotate(45 0 ${heatmapGuide.arrowTipY})`}
-                    />
-                    <line
-                      x1="0"
-                      y1={heatmapGuide.arrowTipY + 1}
-                      x2="0"
-                      y2={heatmapGuide.arrowTipY + guideArm - 1}
-                      transform={`rotate(-45 0 ${heatmapGuide.arrowTipY})`}
-                    />
-                  </g>
-                  <!-- 文字：`-rotation` 抵消容器的转角，所以水平；内边距 2，Overshoot 的左下角、Undershoot 的右上角落在辅线端点。 -->
-                  <g transform={`translate(0 ${-heatmapGuide.lineHalfLength}) rotate(-${heatmapGuide.rotationDeg})`}>
-                    <text
-                      x={HEATMAP_LABEL_PADDING}
-                      y={-HEATMAP_LABEL_PADDING}
-                      font-size={HEATMAP_LABEL_FONT_SIZE}
-                      dominant-baseline="text-after-edge"
-                      fill="#fff">Overshoot</text
-                    >
-                  </g>
-                  <g transform={`translate(0 ${heatmapGuide.lineHalfLength}) rotate(-${heatmapGuide.rotationDeg})`}>
-                    <text
-                      x={-HEATMAP_LABEL_PADDING}
-                      y={HEATMAP_LABEL_PADDING}
-                      font-size={HEATMAP_LABEL_FONT_SIZE}
-                      text-anchor="end"
-                      dominant-baseline="text-before-edge"
-                      fill="#fff">Undershoot</text
-                    >
-                  </g>
-                </g>
-              </svg>
-              <div class="heatmap-grid" style:grid-template-columns={`repeat(${HEATMAP_GRID_SIZE}, 1fr)`}>
-                {#each heatmapCells as cell (cell.key)}
-                  <span
-                    class="heatmap-cell"
-                    class:heatmap-cell-hit-zone={cell.isHitZone}
-                    style:opacity={cell.isHitZone ? cell.opacity : undefined}
-                    data-row={cell.row}
-                    data-col={cell.col}
-                    data-count={cell.count}
-                  >
-                    {#if !cell.isHitZone && cell.count > 0}
-                      <!-- 脱靶点：官方画 × 图标（`MissPoint`，`:318-336`），固定 alpha 0.8，有计数才出现。图标是本仓自绘的两笔。 -->
-                      <svg class="heatmap-miss-mark" viewBox="0 0 10 10" aria-hidden="true" data-testid="results-heatmap-miss-mark">
-                        <path d="M1 1 9 9M9 1 1 9" />
-                      </svg>
-                    {/if}
-                  </span>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <p class="empty-note" data-testid="results-heatmap-empty">{t(ResultsStrings.heatmapEmpty)}</p>
-          {/if}
-        </StatisticItem>
-      {/if}
-
-      {#if showCatchChart && catchBins}
-        <StatisticItem title={t(ResultsStrings.catchHeading)} testid="results-catch-positions">
-          {#if catchBins.peak > 0}
-            <CatchPositionChart data={catchBins} label={catchLabel} growth={histogramGrowth} />
-          {:else}
-            <p class="empty-note" data-testid="results-catch-empty">{t(ResultsStrings.catchEmpty)}</p>
-          {/if}
-        </StatisticItem>
-      {/if}
-      </div>
-    </section>
   </div>
 
   <!-- #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，`latest-20261126`）：与选歌页同一根页脚（`ScreenFooter`：全宽、高 50、整条底色，`SongSelect.svelte` 的 `.ss-footer`），
@@ -1196,7 +724,7 @@
        度量（`--ss-u`、`--ss-edge`、`--ss-footer-h` 等）与选歌页同一个函数算（`songSelectLayout.ts`），写在页脚上。
        按钮的悬停 / 点击音：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`Button` 样本集，`ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
-       17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样，所以调 `exitNow`；Esc、侧键、返回手势仍走 `requestBack`，先收统计。 -->
+       17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
     <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
     <div class="bb-right">
@@ -1291,16 +819,12 @@
     }
   }
 
-  /* #17 PR-B：压暗（V8）：左侧一层横向渐变、底部一层竖向渐变（数据带与页脚那一截）、顶部一点；总分后面一块无边的柔和椭圆压暗（唯一允许的「光晕」，是暗不是亮）。
-   * 中间与右侧留开，背景图在那里透出来。全部是静止的渐变，不动。 */
+  /* 压暗：一层均匀的平涂（`--surface-0` 的 55%），不用渐变。左上的谱面楔与总分直接压在背景上，两块面板自己有 88% 的底，
+   * 所以背景只要整体压到读得清；封面在面板之间与上方透出来。静止，不动。 */
   .rs-scrim {
     position: absolute;
     inset: 0;
-    background:
-      radial-gradient(ellipse 46% 34% at 30% 42%, rgb(8 8 14 / 0.56) 0%, transparent 72%),
-      radial-gradient(ellipse 70% 74% at 62% 46%, transparent 0%, rgb(8 8 14 / 0.4) 66%, rgb(8 8 14 / 0.8) 100%),
-      linear-gradient(96deg, rgb(8 8 14 / 0.84) 0%, rgb(8 8 14 / 0.46) 38%, transparent 62%),
-      linear-gradient(180deg, rgb(8 8 14 / 0.36) 0%, transparent 18%, transparent 58%, rgb(8 8 14 / 0.9) 100%);
+    background: color-mix(in srgb, var(--surface-0) 55%, transparent);
   }
 
   /* 次级文字四档（light1-4）：`--ov-*` 公式给的 40% 饱和在结算页的冷相上会读成紫，这里把它们覆盖成石墨文字阶（`--text-*`，docs/design-system.md「文字」）。
@@ -1371,28 +895,15 @@
   }
 
   /* #17 PR-B：V8 版式。长度单位 `--k` = 1 个设计稿像素（设计稿 1280 × 720，工具栏 40、页脚 50）= 1.125 个官方单位（1280 × 720 下 u ≈ 0.889 px）。
-   * 判决层（谱面楔、评级牌 + 总分、右上本地成绩卡）从滚动区顶起排，数据带贴滚动区底；位置都按设计稿量（距滚动区顶 / 底）。窗口比 16:9 窄时 u 由宽度决定，整体等比缩小。 */
+   * 判决层（谱面楔、评级牌 + 总分、右上本地成绩卡）从滚动区顶起排，下半屏两块面板贴滚动区底；位置都按设计稿量（距滚动区顶 / 底）。窗口比 16:9 窄时 u 由宽度决定，整体等比缩小。 */
   .verdict {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    transition:
-      opacity 300ms var(--ease-out-quint),
-      transform 300ms var(--ease-out-quint);
   }
 
   .verdict > :global(*) {
     pointer-events: auto;
-  }
-
-  /* 统计面板打开时判决层让位：淡出、略上移。 */
-  .verdict:global(.is-away) {
-    opacity: 0;
-    transform: translateY(calc(var(--k) * -16));
-  }
-
-  .verdict:global(.is-away) > :global(*) {
-    pointer-events: none;
   }
 
   /* 谱面楔（设计稿 left 0、top 52 → 距滚动区顶 12，宽 576）：背景层斜切、左边伸出屏外，右缘一道 3 宽的评级色；文字直立。 */
@@ -1401,7 +912,8 @@
     top: calc(var(--k) * 12);
     left: 0;
     box-sizing: border-box;
-    width: calc(var(--k) * 576);
+    /* 窄屏（设计宽度 < 1020）右上的卡左缘在 576 以内，楔让出卡的 420 + 24 的缝。 */
+    width: min(calc(var(--k) * 576), calc(100% - var(--k) * 444));
     padding: calc(var(--k) * 13) calc(var(--k) * 46) calc(var(--k) * 13) calc(var(--k) * 32);
     text-align: left;
     will-change: opacity, transform;
@@ -1602,38 +1114,62 @@
     width: calc(var(--k) * 420);
   }
 
-  /* 窄于 3:2 时右上的卡会压到总分：判决整块下移到卡的下面。 */
-  @media (max-aspect-ratio: 3/2) {
-    .hero {
-      top: calc(var(--k) * 250);
-    }
-  }
-
-  /* 数据带 = 成绩卡（设计稿 left / right 28、bottom 62 → 距滚动区底 12，高 176）：三栏 1.52fr / 0.96fr / 122；背景层斜切 6°、左边一道 4 宽的评级色竖条。 */
-  .data-band {
+  /* 下半屏两块面板（设计稿 left / right 28、bottom 12）：左「判定」占 46%，右「命中分析」占 54%，中间一条 28 宽的竖缝，封面从缝里透出来；两块各有自己的底，不并成一条。
+   * 高度由两块里内容较高的那块定，两块等高（`align-items: stretch`），顶边与底边对齐。每块的底是同一个斜切 6° 的平行四边形，所以竖缝也是一条等宽的斜缝。
+   * 比例的依据：左块最宽的是 mania 的 6 个判定列（最窄时每列约 76，放得下 5 位数计数），右块要并排放 176 宽的热力图与一条至少 300 宽的刻度条，
+   * 所以左 552 / 右 648（1280 宽下）刚好两边都不挤；4:3 窗口按宽度等比缩小，比例不变。 */
+  .panes {
     position: absolute;
     left: calc(var(--k) * 28);
     right: calc(var(--k) * 28);
     bottom: calc(var(--k) * 12);
-    z-index: 1;
+    display: flex;
+    align-items: stretch;
+    gap: calc(var(--k) * 28);
+  }
+
+  .panes.is-solo {
+    justify-content: flex-end;
+  }
+
+  .pane {
+    position: relative;
+    z-index: 0;
     box-sizing: border-box;
-    height: calc(var(--k) * 176);
-    padding: calc(var(--k) * 13) calc(var(--k) * 22) calc(var(--k) * 12) calc(var(--k) * 24);
-    display: grid;
-    grid-template-columns: 1.52fr 0.96fr;
-    gap: calc(var(--k) * 22);
+    min-width: 0;
+    padding: calc(var(--k) * 16) calc(var(--k) * 26) calc(var(--k) * 18) calc(var(--k) * 30);
     text-align: left;
-    cursor: pointer;
     will-change: opacity, transform;
   }
 
-  .data-band.has-aim {
-    grid-template-columns: 1.52fr 0.96fr calc(var(--k) * 122);
+  .pane-left {
+    flex: 46 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--k) * 12);
   }
 
-  .db-bg {
+  .pane-right {
+    flex: 54 1 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    column-gap: calc(var(--k) * 26);
+  }
+
+  .panes.is-solo .pane-right {
+    flex: 0 0 54%;
+  }
+
+  .pane-right.has-heat {
+    grid-template-columns: calc(var(--k) * 212) minmax(0, 1fr);
+  }
+
+  /* 面板的底：深石墨平涂（没有渐变），左缘一道评级色竖条；整块斜切 6°，字不转（底在 `::before` 一类的独立层上，宿主与文字不变换）。 */
+  .pane-bg {
     position: absolute;
     inset: 0;
+    z-index: -1;
     border: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
     border-left: calc(var(--k) * 4) solid var(--rank-colour);
     border-radius: var(--radius-sm);
@@ -1643,41 +1179,67 @@
     pointer-events: none;
   }
 
-  .data-band:hover .db-bg {
-    background: color-mix(in srgb, var(--ov-background5) 90%, transparent);
-  }
-
-  .db-col {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    min-width: 0;
-  }
-
-  .db-combo {
-    padding-top: calc(var(--k) * 7);
-    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
-  }
-
-  .db-hd {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    font-size: calc(var(--k) * 11);
-    color: var(--ov-light2);
-  }
-
-  .db-hd strong {
+  .pane-hd {
+    margin: 0;
     font-size: calc(var(--k) * 12);
     font-weight: var(--font-weight-bold);
+    line-height: 1.2;
     color: var(--ov-content1);
   }
 
-  .db-catch {
+  /* 左：基础判定一列一格。 */
+  .j-cols {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: repeat(var(--j-count), minmax(0, 1fr));
+    gap: calc(var(--k) * 10);
+  }
+
+  /* 判定列多于 4（mania 的 6 列）：3 × 2，不让每列窄到放不下名字。 */
+  .j-cols.j-many {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* 其余判定：贴面板底，两列一排，与上面的判定列隔一条发丝线。 */
+  .sec-meters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(var(--k) * 190), 1fr));
+    gap: calc(var(--k) * 10) calc(var(--k) * 26);
+    margin-top: auto;
+    padding-top: calc(var(--k) * 12);
+    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+  }
+
+  /* 右：热力图占左列，标题在上、图在下；图四周留余量给 Overshoot / Undershoot 的字（它们伸出圆外）。 */
+  .rp-heat {
     display: flex;
     flex-direction: column;
-    gap: calc(var(--k) * 4);
+    gap: calc(var(--k) * 8);
+    min-width: 0;
+  }
+
+  .rp-heat-box {
+    /* 左边留得最多：Undershoot 在圆的左下角，字从圆的辅线端点向左伸出约 36。 */
+    padding: calc(var(--k) * 12) calc(var(--k) * 10) calc(var(--k) * 6) calc(var(--k) * 38);
+  }
+
+  .rp-main {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: calc(var(--k) * 14);
+    min-width: 0;
+  }
+
+  .rp-catch {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--k) * 8);
+  }
+
+  .rp-combo {
+    padding-top: calc(var(--k) * 10);
+    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
   }
 
   .db-note {
@@ -1687,164 +1249,36 @@
     color: var(--ov-light2);
   }
 
-  .db-judgements {
-    padding-left: calc(var(--k) * 20);
-    border-left: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
-  }
+  /* 窄于 17:10 时右上的卡会压到总分（七位总分 + 评级牌约 790 宽，加上卡的 420 要 1230 设计宽，即 17:10 以上才并排）：判决整块下移到卡的下面。
+   * 下半屏也跟着换比例：窄屏下右块的热力图列收窄、左块让出 2%，其余判定缩小最小列宽，让两块在卡下方的余高里放得下。 */
+  @media (max-aspect-ratio: 17/10) {
+    .hero {
+      top: calc(var(--k) * 222);
+    }
 
-  .j-cols {
-    display: grid;
-    grid-template-columns: repeat(var(--j-count), minmax(0, 1fr));
-    gap: calc(var(--k) * 10);
-  }
+    .pane-left {
+      flex-grow: 44;
+    }
 
-  .sec-meters {
-    display: grid;
-    grid-template-columns: repeat(var(--m-count), minmax(0, 1fr));
-    gap: calc(var(--k) * 10);
-    padding-top: calc(var(--k) * 8);
-    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
-  }
+    .pane-right {
+      flex-grow: 56;
+    }
 
-  .db-aim {
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--k) * 6);
-    padding-left: calc(var(--k) * 18);
-    border-left: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
-  }
+    .pane-right.has-heat {
+      grid-template-columns: calc(var(--k) * 176) minmax(0, 1fr);
+    }
 
-  .aim {
-    width: calc(var(--k) * 96);
-    height: calc(var(--k) * 96);
-    overflow: visible;
-  }
+    .sec-meters {
+      grid-template-columns: repeat(auto-fit, minmax(calc(var(--k) * 140), 1fr));
+    }
 
-  .aim-disc {
-    fill: color-mix(in srgb, var(--ov-content2) 4%, transparent);
-    stroke: color-mix(in srgb, var(--ov-content2) 18%, transparent);
-    stroke-width: 0.025;
-  }
+    .rp-heat-box {
+      padding-left: calc(var(--k) * 32);
+    }
 
-  .aim-ring {
-    fill: none;
-    stroke: color-mix(in srgb, var(--ov-content2) 9%, transparent);
-    stroke-width: 0.02;
-    stroke-dasharray: 0.05 0.05;
-  }
-
-  .aim-axis {
-    stroke: color-mix(in srgb, var(--ov-content2) 11%, transparent);
-    stroke-width: 0.02;
-  }
-
-  .aim-dot {
-    fill: var(--judgement-great);
-    opacity: 0.85;
-  }
-
-  .aim-dot.is-clamped {
-    fill: var(--judgement-miss);
-  }
-
-  .aim-centre {
-    fill: var(--ov-content1);
-  }
-
-  .aim-lbl {
-    font-size: calc(var(--k) * 10.5);
-    font-weight: var(--font-weight-semibold);
-    color: var(--ov-light2);
-  }
-
-  /* 「更多统计」的提示：数据带右上角上方一行小字（整条带是按钮，这只是告诉人能点）。 */
-  .db-more {
-    position: absolute;
-    top: calc(var(--k) * -18);
-    right: calc(var(--k) * 6);
-    font-size: calc(var(--k) * 10.5);
-    font-weight: var(--font-weight-semibold);
-    color: var(--ov-light3);
-    pointer-events: none;
-  }
-
-  .data-band:hover .db-more {
-    color: var(--ov-content1);
-  }
-
-  .data-band:global([aria-expanded='true']) .db-more {
-    visibility: hidden;
-  }
-
-  .card:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: calc(var(--u) * 4);
-  }
-
-  /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块）。10a2：内距左 400 = `EXPANDED_WIDTH + SIDE_PADDING × 2`（360 + 40）、右 20，
-   * 上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`，commit 49ebb6e 删掉了原先的上 53、下 15）；没有自己的滚动容器（见上）。
-   * 默认隐藏（`visibility`、`opacity`），开合时脚本用 Web Animations 改它们；隐藏时 `inert`，焦点与读屏都碰不到。 */
-  .statistics-panel {
-    position: absolute;
-    inset: 0;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    /* #17 PR-B：数据带不再横移、不占左列，面板占数据带上面那一块：两侧 20（`StatisticsPanel.SIDE_PADDING`）、底边让过数据带（高 176 + 距底 12，设计稿像素）。 */
-    bottom: calc(var(--k) * 200);
-    padding: 0 calc(var(--u) * 20);
-    text-align: left;
-    visibility: hidden;
-    opacity: 0;
-  }
-
-  /* 17q（方案 1.8）：统计面板右上角的「收起」钮（官方没有，本仓补的入口）。绝对定位在面板右上（面板是包含块，右内距 20u 之内、顶边 10u），
-   * 半透明白底的小胶囊（统计开着时背景被压暗，黑底看不出是个按钮），不占流内空间、不挤项目流。`z-index: 1`：压在项目卡之上（项目卡窄屏时会长到顶边）。 */
-  .stats-collapse {
-    position: absolute;
-    top: calc(var(--u) * 10);
-    right: calc(var(--u) * 20);
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    gap: calc(var(--u) * 6);
-    padding: calc(var(--u) * 5) calc(var(--u) * 12);
-    border: 0;
-    border-radius: 999px;
-    background: rgb(255 255 255 / 0.14);
-    color: var(--text-primary);
-    font-size: calc(var(--u) * 14);
-    font-weight: var(--font-weight-semibold);
-    line-height: 1;
-    cursor: pointer;
-  }
-
-  .stats-collapse:hover {
-    background: rgb(255 255 255 / 0.24);
-  }
-
-  .stats-collapse:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-
-  /* 项目流：官方 `FillFlowContainer`，`Direction = Full`、没有 `Spacing`、`Anchor.Centre`（`StatisticsPanel.cs:145-151`）：项目按行排，满一行换下一行，
-   * 项目自己 `Anchor = TopCentre`，所以不满一行时居中、行内顶对齐；整个流在面板里竖向居中（`margin-block: auto`：放得下就居中，放不下从顶部起、不把顶裁掉）。
-   * 项目间距只有每项自己的 5 内距（见 `StatisticItem.svelte`）。 */
-  .stat-items {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: center;
-    margin-block: auto;
-  }
-
-  /* 背景压暗（官方背景的 `FadeColour`）：黑色遮罩，透明度由脚本的 Web Animations 改。 */
-  .rs-dim {
-    position: absolute;
-    inset: 0;
-    background: #000;
-    opacity: 0;
+    .rp-catch :global(.catch-bars) {
+      height: calc(var(--k) * 64);
+    }
   }
 
   /* 底栏自己淡入（官方 `ResultsScreen.cs:403` 的 `bottomPanel.FadeTo(1, 250)`，缓动缺省 None = 线性）。#17 PR-1 去掉了原先整页（含成绩卡）一起淡入 + 缩放 + 上移的 600 ms 入场动画：
@@ -1871,186 +1305,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-
-  /* 323：官方 Timing Distribution 的直方图高。10a2：`Height = 150`（`OsuRuleset.cs:370`、`TaikoRuleset.cs:297`、`ManiaRuleset.cs:439`，`latest-20261126`，commit 49ebb6e；
-   * 旧钉点 `OsuRuleset.cs:344` 等是 250）。这 150 里含底部一行 13 的轴标签（`HitEventTimingDistributionGraph.cs:154`，`Height = StatisticItem.FONT_SIZE`，
-   * `StatisticItem.cs:18`），所以柱子区是 137；左右各 5 的内边距（`:134`）。 */
-  .histogram {
-    display: flex;
-    flex-direction: column;
-    height: calc(var(--u) * 150);
-    padding: 0 calc(var(--u) * 5);
-  }
-
-  /* 51 根柱子等分整行，没有间隙（官方 `GridContainer` 的 `Content = new[] { barDrawables }`，`:142-145`，不设 `ColumnDimensions` 与间距）。 */
-  .histogram-bars {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    align-items: flex-end;
-  }
-
-  /* 轴：每个标签以自己的正中为锚点，落在轴宽的 (0.5 ± 位置 / 2) 处（`:186-201`）；13 号半粗（`:160`），alpha 由脚本给。 */
-  .histogram-axis {
-    position: relative;
-    flex: none;
-    height: calc(var(--u) * 13);
-    font-size: calc(var(--u) * 13);
-    font-weight: var(--font-weight-semibold);
-    line-height: 1;
-    white-space: nowrap;
-  }
-
-  .histogram-axis-label {
-    position: absolute;
-    top: 50%;
-    transform: translate(-50%, -50%);
-  }
-
-  /* b94ee4d（ppy/osu PR 39073）：正中的「0」是粉色（`Color4.Pink`）、下移 2（`HitEventTimingDistributionGraph.cs:174-175`）。 */
-  .histogram-axis-zero {
-    top: calc(50% + var(--u) * 2);
-    color: pink;
-  }
-
-  /* 46g（D286、D295）：每根柱子是一列（图高），里面按判定结果分段堆叠（官方 `Bar`，`HitEventTimingDistributionGraph.cs:206-335`）。
-     段是圆角的 `Circle`（`:245-251`）；高与上移量、颜色由脚本里的 histogramSegments 给出。 */
-  .histogram-bar {
-    position: relative;
-    flex: 1;
-    height: 100%;
-  }
-
-  .histogram-seg {
-    position: absolute;
-    left: 0;
-    right: 0;
-    border-radius: 999px;
-  }
-
-  /* b94ee4d：正中那根柱子上下各一个粉色的小圆头（`Circle`，`Color4.Pink`、高 4、宽 = 柱宽、`Depth = float.MinValue` 即压在最上面，`:275-298`）：
-   * 上一个在柱列顶之上（底边在顶上 1，`:285`），下一个从柱列底往下 4（压进轴行，所以「0」下移 2）。这就是「明显的中线」：柱子被白色填满时也看得出零点在哪。
-   * 官方同时去掉了柱子的 `Masking`（b94ee4d 的 diff），这里的柱子本来就不裁。 */
-  .histogram-bar-centre::before,
-  .histogram-bar-centre::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    z-index: 1;
-    height: calc(var(--u) * 4);
-    border-radius: 999px;
-    background: pink;
-    pointer-events: none;
-  }
-
-  .histogram-bar-centre::before {
-    bottom: calc(100% + var(--u) * 1);
-  }
-
-  .histogram-bar-centre::after {
-    top: 100%;
-  }
-
-  /* 46e：UR 与平均偏差各自有全称标题（官方 `RankingStatisticsStrings.UnstableRateTitle` / `AverageHitErrorTitle`，`:15`、`:20`，本仓走 `msg()` 本地化），
-   * 缩写与中文释义是本仓的补充，可见（触屏与键盘用户没有悬停）：缩写在标题旁，释义在这一行下面。读数本身只在 `timing-value` 里，它的 `data-testid` 不含标题文字。
-   * 10a2：官方 `SimpleStatisticTable(1, …)`（`OsuRuleset.cs:372-377`）：单列，两行上下排，直方图下面间隔 15（`:364`）；每行 `SimpleStatisticItem`：
-   * 名字在左（13）、读数在右（13、粗体），行高自动（`SimpleStatisticItem.cs:56-67`）。释义行是 12、次要色，占的是名字行之下的额外高度，所以热力图（官方 191，按两行 13 算）比判定分布卡矮一截。 */
-  .timing-numbers {
-    margin-top: calc(var(--u) * 15);
-  }
-
-  .timing-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: baseline;
-    column-gap: calc(var(--u) * 12);
-    font-size: calc(var(--u) * 13);
-    line-height: 1.25;
-  }
-
-  .timing-item + .timing-item {
-    margin-top: calc(var(--u) * 6);
-  }
-
-  .timing-title {
-    text-align: left;
-  }
-
-  .timing-abbr {
-    margin-left: calc(var(--u) * 6);
-    font-size: calc(var(--u) * 12);
-    color: var(--text-secondary);
-  }
-
-  .timing-value {
-    justify-self: end;
-    font-weight: 700;
-    text-align: right;
-  }
-
-  .timing-gloss {
-    grid-column: 1 / -1;
-    font-size: calc(var(--u) * 12);
-    color: var(--text-secondary);
-  }
-
-  .heatmap {
-    /* 323：官方 osu 的热力图是 `AccuracyHeatmap`。10a2：`Height = 150 + 15 + StatisticItem.FONT_SIZE × 2` = 191（`OsuRuleset.cs:382`，`latest-20261126`，commit 49ebb6e；
-     * 旧钉点 `OsuRuleset.cs:349` 是 250），图内是 `FillMode.Fit` 的正方形（`AccuracyHeatmap.cs:70`）：边长 = min(内容宽, 191u)。
-     * #17 PR-2 起统计面板左内距 640–700（见 `.statistics-panel`）：16:9 及更宽（视口 ≥ 1440u）时面板宽 ≥ 1440 − 700 − 20 = 720，半宽卡 360，减去 `StatisticItem` 的内距 5×2、
-     * 内层内距 2×2 与内容内距 15×2 还有 316u，边长是 191u；更窄时（4:3 约 1080u：面板 420、半宽卡 210，内容约 166u）按容器宽缩小，`max-width` 加 `aspect-ratio: 1` 给出这个边长。
-     * 官方没有外框：看得见的边是底盘的白描边内圆。
-     * ⚠️ 官方 `ResultsScreen.cs:201`/`:213` 的 `Width = 300` 是按钮宽，不是这里的出处（见 `.bottom-button`）。 */
-    position: relative;
-    aspect-ratio: 1;
-    max-width: calc(var(--u) * 191);
-    margin: 0 auto;
-  }
-
-  /* 底盘铺满正方形；Overshoot / Undershoot 的文字会伸出正方形（官方也不裁，`:65-171` 的容器没有 `Masking`），所以不裁。 */
-  .heatmap-base {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-  }
-
-  /* 点阵在底盘上面（官方 `bufferedGrid` 排在底盘容器后面，`:172-180`）。 */
-  .heatmap-grid {
-    position: absolute;
-    inset: 0;
-    display: grid;
-  }
-
-  .heatmap-cell {
-    aspect-ratio: 1;
-  }
-
-  /* 命中点：官方是一个铺满格子的 `Circle`（`:348`）。46a：两色进令牌（`app.css` 的「统计图色」段）。红绿色盲看不出原值的对比，换成蓝—橙这条轴（WCAG 1.4.1）。 */
-  .heatmap-cell-hit-zone {
-    border-radius: 50%;
-    background: var(--heatmap-hit);
-  }
-
-  /* 脱靶点：×，固定 alpha 0.8（官方 `MissPoint.Update`，`:331-335`），颜色是脱靶令牌。 */
-  .heatmap-miss-mark {
-    display: block;
-    width: 100%;
-    height: 100%;
-    fill: none;
-    stroke: var(--heatmap-miss);
-    stroke-width: 2;
-    stroke-linecap: round;
-    opacity: 0.8;
-  }
-
-  .empty-note {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: calc(var(--u) * 14);
   }
 
   /* #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，落在全局 `ScreenFooter` 里）：与选歌页的 `.ss-footer` 同一根条：全宽、高 50 单位（`ScreenFooter.cs:39`）、

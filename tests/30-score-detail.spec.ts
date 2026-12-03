@@ -183,12 +183,12 @@ test('点进详情页：统计由回放重新算出（存档里写错的数不�
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('3')
   await expect(page.getByTestId('results-breakdown-count-ok')).toHaveText('0')
   await expect(page.getByTestId('results-breakdown-count-miss')).toHaveText('0')
-  // 303：统计面板默认隐藏，先点已展开的成绩卡（原值：统计随结算页出现即可见 → 新值：先点卡；理由：官方 `StatisticsPanel` 的 `StartHidden`，`:45`）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
+  // 2026-12-03：「更多统计」抽屉拿掉，UR、平均偏差与热力图直接在右半屏的「命中分析」面板里（原值：先点成绩卡展开统计面板 → 新值：随结算页出现即可见；理由：抽屉已删除）。
+  // 命中时间分布直方图一并拿掉（刻度条已给出同一批命中的中心与离散度，`results-histogram` 不再存在）；UR 与平均偏差读数移到刻度条上，testid 与文本格式不变。
   await expect(page.getByTestId('results-unstable-rate')).toHaveText('86.54')
   await expect(page.getByTestId('results-average-error')).toHaveText('落后 2.33ms')
-  await expect(page.getByTestId('results-histogram')).toBeVisible()
+  await expect(page.getByTestId('results-deviation-gauge')).toBeVisible()
+  await expect(page.getByTestId('results-histogram')).toHaveCount(0)
   await expect(page.getByTestId('results-heatmap')).toBeVisible()
   await expect(page.getByTestId('results-mods')).toHaveText('无 Mod')
   await expect(page.getByTestId('results-title')).toHaveText('30 score detail')

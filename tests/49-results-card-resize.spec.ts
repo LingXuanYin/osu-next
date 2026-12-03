@@ -1,12 +1,9 @@
-// 49：结算页统计面板展开时改窗口大小，成绩卡要跟着布局走（官方 `ResultsScreen.cs:440-492`：卡移到容器里的绝对位置 `MoveToX(SIDE_PADDING, 400)`，
-// 位置相对容器，容器变大卡跟着；本仓原先在展开那一刻把像素位移存进 transform，之后不再重算，窗口放大后卡停在旧的像素处、盖住统计）。
+// 49：改窗口大小，结算页的版式要跟着布局走（官方 `ResultsScreen.cs:440-492`：位置相对容器，容器变大内容跟着；本仓原先在展开统计那一刻把像素位移存进 transform，之后不再重算，窗口放大后卡停在旧的像素处、盖住统计）。
 //
-// 期望值：展开后卡的左缘 = `StatisticsPanel.SIDE_PADDING`（20，`latest-20261126` `StatisticsPanel.cs:35`；10a2 前是 pinned 的 30）个官方单位 × 当前 `--u`；
-// 两种状态下卡的右缘都不压进统计内容。
-// #17 PR-2：版式换成官方 V2（`Skinning/ArgonSkin.cs:288-311`）：成绩卡就是左列的统计格（左 20、宽 600），收起时也贴在 20u，不再居中；
-// 统计面板的内距左 700u（让过左列最宽的总分面板）。收起时改读右侧的评级盘：贴滚动区右缘（`ArgonScoreRankDisplay.cs:75`，`Anchor.CentreRight`），且不压左列。
-// #17 PR-B：V8 版式里成绩卡是底部的数据带（左右各 28 个设计稿像素 = 31.5u，贴滚动区底），展开统计时不移动，统计面板占它上面那一块。
-// 于是改查：两种状态下数据带都在原位（左缘 31.5u、底边距滚动区底 13.5u）；展开时统计内容的底不压进数据带；收起时判决块（评级牌 + 总分）的底不压进数据带、右缘不压进右上成绩卡那一栏（原先的「评级盘不压左列」）。
+// 2026-12-03（#17，所有者对预览的反馈）：「更多统计」抽屉拿掉，成绩卡 / 数据带 / 展开状态都不存在了（原值：展开 / 收起两种状态下数据带在原位、统计内容不压数据带、判决块不压数据带 →
+// 新值：改窗口大小的各个尺寸下，下半屏的两块面板（左「判定」、右「命中分析」）在原位 —— 左缘 28 个设计稿像素、底边距滚动区底 12 个设计稿像素，判决块（评级牌 + 总分）的底不压进面板；
+// 理由：被测的「改尺寸后位置跟着布局重算」这件事还在，只是对象从数据带换成了两块面板，展开 / 收起这条轴随抽屉一起没了）。
+// 判决块与右上本地成绩卡那一栏的横向关系只在 17:10 及更宽的窗口成立（更窄时判决块整块下移到卡的下面，`Results.svelte` 的 `max-aspect-ratio: 17/10`）。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
@@ -65,52 +62,63 @@ async function autoplayToResults(page: Page): Promise<void> {
   await expect(page.getByTestId('results')).toBeVisible({ timeout: 120_000 })
 }
 
-/** 等入场、开合动画都走完、布局稳定（连续两帧读数相同）。 */
+/** 等入场动画走完、布局稳定（连续两帧读数相同）。 */
 async function settle(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const els = [document.querySelector('main'), document.querySelector('[data-testid="results-card"]'), document.querySelector('[data-testid="results-statistics"]')]
+    const els = [document.querySelector('main'), document.querySelector('[data-testid="results-pane-judgements"]'), document.querySelector('[data-testid="results-pane-analysis"]')]
     const done = Promise.all(els.flatMap((el) => (el instanceof HTMLElement ? el.getAnimations().map((a) => a.finished.catch(() => undefined)) : [])))
     await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 3000))])
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   })
+  // 面板的入场是按结算页时钟逐格位移 / 淡入（不是 CSS 动画，`getAnimations()` 看不见）：连续两次读数相同才算落定。
+  const rects = (): Promise<string> =>
+    page.evaluate(() =>
+      ['results-pane-judgements', 'results-pane-analysis', 'results-hero']
+        .map((id) => JSON.stringify(document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect()))
+        .join('|'),
+    )
+  let prev = await rects()
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(150)
+    const next = await rects()
+    if (next === prev) return
+    prev = next
+  }
 }
 
-interface CardReading {
+interface Reading {
   u: number
   left: number
+  right: number
   top: number
   bottom: number
   scrollBottom: number
-  statisticsBottom: number
-  expanded: string | null
+  scrollRight: number
   heroBottom: number
   heroRight: number
-  scrollRight: number
 }
 
 /** 设计稿像素 → 官方单位（`Results.svelte` 的 `--k`）。 */
 const K_PER_U = 1.125
 
-async function readCard(page: Page): Promise<CardReading> {
-  return page.evaluate((): CardReading => {
+async function read(page: Page): Promise<Reading> {
+  return page.evaluate((): Reading => {
     const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))
-    const card = document.querySelector<HTMLElement>('[data-testid="results-card"]')!
     const scroll = document.querySelector<HTMLElement>('[data-testid="results-scroll"]')!
-    const stats = document.querySelector<HTMLElement>('[data-testid="results-statistics"] .stat-items')!
-    const c = card.getBoundingClientRect()
+    const l = document.querySelector<HTMLElement>('[data-testid="results-pane-judgements"]')!.getBoundingClientRect()
+    const r = document.querySelector<HTMLElement>('[data-testid="results-pane-analysis"]')!.getBoundingClientRect()
     const s = scroll.getBoundingClientRect()
     const hero = document.querySelector<HTMLElement>('[data-testid="results-hero"]')!.getBoundingClientRect()
     return {
       u,
-      left: c.left,
-      top: c.top,
-      bottom: c.bottom,
+      left: l.left,
+      right: r.right,
+      top: Math.min(l.top, r.top),
+      bottom: Math.max(l.bottom, r.bottom),
       scrollBottom: s.top + scroll.clientHeight,
-      statisticsBottom: stats.getBoundingClientRect().bottom,
-      expanded: card.getAttribute('aria-expanded'),
+      scrollRight: s.left + scroll.clientWidth,
       heroBottom: hero.bottom,
       heroRight: hero.right,
-      scrollRight: s.left + scroll.clientWidth,
     }
   })
 }
@@ -120,58 +128,43 @@ async function resize(page: Page, width: number, height: number): Promise<void> 
   await settle(page)
 }
 
-function expectInPlace(r: CardReading, label: string): void {
+function expectInPlace(r: Reading, label: string): void {
   const k = K_PER_U * r.u
-  expect(Math.abs(r.left - 28 * k), `${label}：数据带左缘 ${r.left} 应为 28 个设计稿像素 = ${28 * k}`).toBeLessThanOrEqual(0.5)
-  expect(Math.abs(r.scrollBottom - r.bottom - 12 * k), `${label}：数据带底边距滚动区底 ${r.scrollBottom - r.bottom} 应为 ${12 * k}`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(r.left - 28 * k), `${label}：左面板左缘 ${r.left} 应为 28 个设计稿像素 = ${28 * k}`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(r.scrollRight - r.right - 28 * k), `${label}：右面板右缘距滚动区右 ${r.scrollRight - r.right} 应为 ${28 * k}`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(r.scrollBottom - r.bottom - 12 * k), `${label}：面板底边距滚动区底 ${r.scrollBottom - r.bottom} 应为 ${12 * k}`).toBeLessThanOrEqual(0.5)
+  expect(r.heroBottom, `${label}：判决块（评级牌 + 总分）的底 ${r.heroBottom} 不得压进面板（顶 ${r.top}）`).toBeLessThanOrEqual(r.top)
 }
 
-function expectDocked(r: CardReading, label: string): void {
-  expect(r.expanded, `${label}：卡应是展开统计的状态`).toBe('true')
-  expectInPlace(r, label)
-  expect(r.statisticsBottom, `${label}：统计内容的底 ${r.statisticsBottom} 不得压进数据带（顶 ${r.top}）`).toBeLessThanOrEqual(r.top + 0.5)
-}
-
-function expectAtRest(r: CardReading, label: string): void {
-  expect(r.expanded, `${label}：卡应是收起的状态`).toBe('false')
-  expectInPlace(r, label)
-  expect(r.heroBottom, `${label}：判决块（评级牌 + 总分）的底 ${r.heroBottom} 不得压进数据带（顶 ${r.top}）`).toBeLessThanOrEqual(r.top)
+function expectBesideCarousel(r: Reading, label: string): void {
   // 横向：判决块不压进右上本地成绩卡的那一栏（贴滚动区右缘、宽 420 个设计稿像素；autoplay 的局不显示那几张卡，栏位照算）。
   const carouselLeft = r.scrollRight - 420 * K_PER_U * r.u
   expect(r.heroRight, `${label}：判决块右缘 ${r.heroRight} 不得压进右上成绩卡那一栏（左缘 ${carouselLeft}）`).toBeLessThanOrEqual(carouselLeft)
 }
 
-test('结算页：统计展开后放大窗口，数据带留在原位、统计不压进数据带；缩小回去、收起后再改尺寸，数据带在原位、判决块不压数据带', async ({ page }) => {
+test('结算页：改窗口大小（1280×720 → 1920×1080 → 1280×720 → 1024×768），两块面板留在原位、判决块不压面板', async ({ page }) => {
   test.setTimeout(300_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await autoplayToResults(page)
-
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
   await settle(page)
-  expectDocked(await readCard(page), '1280×720 展开')
+  const small = await read(page)
+  expectInPlace(small, '1280×720')
+  expectBesideCarousel(small, '1280×720')
 
   await resize(page, 1920, 1080)
-  const big = await readCard(page)
+  const big = await read(page)
   expect(big.u, '1920×1080 的 --u 应大于 1280×720 的').toBeGreaterThan(1.3)
-  expectDocked(big, '展开后放大到 1920×1080')
+  expectInPlace(big, '放大到 1920×1080')
+  expectBesideCarousel(big, '放大到 1920×1080')
 
   await resize(page, 1280, 720)
-  expectDocked(await readCard(page), '展开后缩回 1280×720')
+  expectInPlace(await read(page), '缩回 1280×720')
 
-  // 收起：数据带仍在原位，判决块回来；在收起状态下改尺寸同样。
-  await page.getByTestId('results-card').click()
-  await settle(page)
-  expectAtRest(await readCard(page), '1280×720 收起')
-  await resize(page, 1920, 1080)
-  expectAtRest(await readCard(page), '收起后放大到 1920×1080')
-
-  // 收起状态放大后再展开：数据带仍在原位。
-  await page.getByTestId('results-card').click()
-  await settle(page)
-  expectDocked(await readCard(page), '1920×1080 再展开')
+  // 4:3：判决块下移到右上成绩卡的下面，面板的位置规则不变。
+  await resize(page, 1024, 768)
+  expectInPlace(await read(page), '1024×768')
   await resize(page, 1280, 720)
-  expectDocked(await readCard(page), '1920×1080 再展开后缩回 1280×720')
+  expectInPlace(await read(page), '回到 1280×720')
   expect(errors).toEqual([])
 })

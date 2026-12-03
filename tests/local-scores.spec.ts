@@ -131,9 +131,7 @@ test('打完一局后排行榜标签能看到这条成绩，点击可重放且�
   const originalScoreText = await page.getByTestId('results-score').textContent()
   const originalRankText = await page.getByTestId('results-rank').textContent()
   const originalAccuracyText = await page.getByTestId('results-accuracy').textContent()
-  // 303：统计面板默认隐藏，先点已展开的成绩卡（原值：统计随结算页出现即可见 → 新值：先点卡；理由：官方 `StatisticsPanel.StartHidden`，`:45`）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
+  // 2026-12-03：「更多统计」抽屉拿掉，UR 与平均偏差随结算页出现即可见（原值：先点成绩卡展开统计面板 → 新值：直接读；理由：抽屉已删除，读数移到命中时序刻度条上，testid 与文本格式不变）。
   // 30 号票：这些统计之后在成绩详情页由回放重新算出，必须与原局结算页逐项一致。
   const originalUrText = await page.getByTestId('results-unstable-rate').textContent()
   const originalGreatText = await page.getByTestId('results-breakdown-count-great').textContent()
@@ -146,9 +144,6 @@ test('打完一局后排行榜标签能看到这条成绩，点击可重放且�
   // 直接渲染 `rankDisplay.text`）——这里断言的是结算页真正会显示的文本，不是内部枚举名。
   expect(originalRankText).toBe('SS')
 
-  // 303：统计面板还开着，返回键先收面板（官方 `ResultsScreen.OnBackButton`，`:427-436`）：先收起它，再返回选歌页。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeHidden()
   await page.getByTestId('results-back').click()
   await selectFirstDifficulty(page)
   await page.getByTestId('ranking-tab').click()
@@ -173,9 +168,6 @@ test('打完一局后排行榜标签能看到这条成绩，点击可重放且�
   await expect(page.getByTestId('results-accuracy')).toHaveText(originalAccuracyText!)
   await expect(page.getByTestId('results-max-combo')).toHaveAttribute('data-count', '4')
   await expect(page.getByTestId('results-breakdown-count-great')).toHaveText(originalGreatText!)
-  // 303：详情页是新的结算页实例，统计面板默认隐藏：先点卡展开（原值：统计随页出现即可见 → 新值：先点卡）。
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
   await expect(page.getByTestId('results-unstable-rate')).toHaveText(originalUrText!)
   await expect(page.getByTestId('results-average-error')).toHaveText(originalAvgErrorText!)
 
