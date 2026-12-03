@@ -497,10 +497,10 @@
    *   - 本移植：每个集合（第一个难度）建一条曲目、整库入队，`Math.floor(Math.random() * n)` 等概率起播一首
    *     （≡ `RNG.Next(n)`）。之后的「下一首」/播完接续交给点唱机自己的洗牌（`jukebox.ts` `#shuffled = true`
    *     默认开，故事 406 的「一轮听完前不重复」），这里不另抄一份官方的随机历史。
-   *   - 起播位置与循环**不照官方**：官方 `restartTrack()`（`:448-453`）从头放、播完 `onTrackCompleted` →
-   *     `NextTrack`（`:544-548`）；本项目主菜单与选歌页按 spec 故事 405（`spec.md:1392`「自动从预览时间点
-   *     播放」）从预览点起播，`jukebox.ts` 的 `ended` 回到预览点。票 > spec > 官方，这一条以 spec 为准，
-   *     不是缺陷。
+   *   - 起播位置与循环（#91 起照官方）：`restartTrack()`（`:448-453`）从头放、播完 `onTrackCompleted` → `NextTrack`（`:544-548`），点唱机在主菜单就是这样放整首、
+   *     放完接下一首（`jukebox.setSongSelectActive`，`App.svelte` 按屏幕置）；只有选歌页才从预览点起播、放完回预览点（`SongSelect.cs:512-535` `beginLooping`）。
+   *     此前这里按 spec 故事 405（「自动从预览时间点播放」）从预览点起播并循环，被所有者 2026-12 的裁定（issue #91）取代。
+   *     偏离官方一处：官方片头之后进主菜单、音轨没在跑时（`MainMenu.cs:261-267`）是 `PrepareTrackForPreview(false)` + `Restart()`，从预览点起播一次（不循环）；本站按 #91 从 0 起播。
    * 只读 `library`（raw+meta，storage 层），不依赖 `SongSelect.svelte` 的排序/搜索/隐藏难度过滤等 UI
    * 状态。若之后 `SongSelect` 挂载，它自己的 `$effect` 会用完整列表重新 `setQueue()`，覆盖掉这里的
    * 队列（同一首按 `id` 保留为当前曲目），两者不冲突。
