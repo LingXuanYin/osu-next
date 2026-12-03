@@ -235,7 +235,7 @@
   .card-delta {
     font-size: calc(var(--k) * 10.5);
     font-weight: var(--font-weight-semibold);
-    color: var(--ov-light4);
+    color: var(--ov-light3);
     white-space: nowrap;
   }
 
