@@ -33,3 +33,33 @@ export const set = (over: Partial<RoamSet> = {}): RoamSet => ({
 })
 
 export const filters = (over: Partial<RoamFilters> = {}): RoamFilters => ({ ...DEFAULT_ROAM_FILTERS, ...over })
+
+import type { KvStore } from '../storage/kvStore.ts'
+
+/** 内存里的 KvStore（`kvStore.ts` 的接口约定：测试各自搭一个极小的假实现）。 */
+export function memoryKv<T>(): KvStore<T> & { readonly map: Map<string, T> } {
+  const map = new Map<string, T>()
+  return {
+    map,
+    get: async (k) => map.get(k),
+    set: async (k, v) => void map.set(k, structuredClone(v)),
+    del: async (k) => void map.delete(k),
+    keys: async () => [...map.keys()],
+    values: async () => [...map.values()].map((v) => structuredClone(v)),
+  }
+}
+
+/** 假时钟：`sleep` 推进时间并记录调用。 */
+export function fakeClock(start = 1_000_000) {
+  let t = start
+  const sleeps: number[] = []
+  return {
+    now: () => t,
+    advance: (ms: number): void => void (t += ms),
+    sleeps,
+    sleep: async (ms: number): Promise<void> => {
+      sleeps.push(ms)
+      t += ms
+    },
+  }
+}

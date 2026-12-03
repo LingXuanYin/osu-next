@@ -1,0 +1,386 @@
+// 漫游会话：列表、current、预下载、Next。网络（下载、搜索）、库、信箱、存储、时钟都是假的。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRoamHistory } from './history.ts'
+import type { WaterResult } from './pool.ts'
+import { EMPTY_PROFILE } from './profile.ts'
+import { createRoamSession, listingCardOf, type RoamDownloads, type RoamDownloadView, type RoamSessionSnapshot } from './session.ts'
+import { diff, fakeClock, filters, memoryKv, set } from './fixtures.mts'
+import type { RoamFilters, RoamSet } from './types.ts'
+
+const mk = (id: number, stars = 4): RoamSet => set({ setId: id, title: `T${id}`, difficulties: [diff({ beatmapId: id * 10, stars, md5: `md5-${id * 10}` })] })
+const tick = async (): Promise<void> => {
+  for (let i = 0; i < 4; i += 1) await new Promise<void>((r) => setImmediate(r))
+}
+
+function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>> } = {}) {
+  const clock = fakeClock()
+  const w = {
+    sets: over.sets ?? [1, 2, 3, 4, 5, 6].map((i) => mk(i)),
+    library: new Set<number>(over.library ?? []),
+    hold: over.hold ?? false,
+    downloadOk: true,
+    status: over.status ?? ('full' as WaterResult),
+    grow: null as null | (() => void),
+    waterCalls: 0,
+    requests: [] as { setId: number; source: string }[],
+    cancels: [] as number[],
+    presents: [] as [string, { beatmapId: number; start: true }][],
+    views: new Map<number, RoamDownloadView>(),
+    inflight: new Map<number, { promise: Promise<void>; settle: () => void }>(),
+    listeners: new Set<(setId: number, view: RoamDownloadView | null) => void>(),
+    filters: over.filters ?? filters({ stars: [3, 5], listSize: 3, exploration: 0 }),
+    snapshots: over.snapshots ?? memoryKv<RoamSessionSnapshot>(),
+    history: over.history ?? memoryKv<import('./history.ts').RoamHistoryEntry>(),
+    release(setId: number): void {
+      this.inflight.get(setId)?.settle()
+    },
+  }
+  const downloads: RoamDownloads = {
+    request(card, source) {
+      w.requests.push({ setId: card.setId, source })
+      const existing = w.inflight.get(card.setId)
+      if (existing) return existing.promise
+      let settle = (): void => {}
+      const promise = new Promise<void>((resolve) => {
+        settle = () => {
+          if (w.downloadOk) w.library.add(card.setId)
+          w.inflight.delete(card.setId)
+          resolve()
+        }
+      })
+      w.inflight.set(card.setId, { promise, settle })
+      if (!w.hold) settle()
+      return promise
+    },
+    cancel: (setId) => void w.cancels.push(setId),
+    viewOf: (setId) => w.views.get(setId) ?? null,
+    subscribe(l) {
+      w.listeners.add(l)
+      return () => w.listeners.delete(l)
+    },
+  }
+  const session = createRoamSession({
+    pool: {
+      sets: () => w.sets,
+      ensureWater: async () => {
+        w.waterCalls += 1
+        w.grow?.()
+        return w.status
+      },
+    },
+    loadProfile: async () => EMPTY_PROFILE,
+    filters: () => w.filters,
+    random: () => 0.5,
+    downloads,
+    localSetIds: () => w.library,
+    findLibrarySetId: async (id) => (w.library.has(id) ? `lib-${id}` : null),
+    present: (id, o) => void w.presents.push([id, o]),
+    snapshots: w.snapshots,
+    history: createRoamHistory(w.history),
+    now: clock.now,
+  })
+  return { w, session }
+}
+const ids = (s: { list(): readonly { set: RoamSet }[] }): number[] => s.list().map((c) => c.set.setId)
+
+test('fill：按排名补满列表（并列保持池里的顺序），向池要水一次，返回补给结果', async () => {
+  const { w, session } = world()
+  assert.equal(await session.fill(), 'full')
+  assert.deepEqual(ids(session), [1, 2, 3])
+  assert.equal(w.waterCalls, 1)
+  assert.equal(session.current(), null)
+})
+
+test('只加不换：池长出新的候选，已上屏的卡对象与顺序都不变，只从尾部补', async () => {
+  const { w, session } = world({ sets: [mk(1), mk(2)] })
+  w.grow = () => void w.sets.push(mk(3), mk(4))
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
+  const before = [...session.list()]
+  w.sets.unshift(mk(9, 4)) // 更靠前的新候选
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
+  assert.deepEqual(session.list(), before)
+  session.list().forEach((c, i) => assert.equal(c, before[i]))
+})
+
+test('两档候选：库里已有的集合垫底；补给没有放弃（full）时不用它，放弃了（exhausted）才补位', async () => {
+  const strict = world({ sets: [mk(1), mk(2), mk(3)], library: [1] })
+  await strict.session.fill()
+  assert.deepEqual(ids(strict.session), [2, 3])
+  const settled = world({ sets: [mk(1), mk(2), mk(3)], library: [1], status: 'exhausted' })
+  await settled.session.fill()
+  assert.deepEqual(ids(settled.session), [2, 3, 1])
+  assert.equal(settled.session.list()[2]!.tier, 'spent')
+})
+
+test('补位：放弃后先放宽「包含 tag」，卡片标 relaxed', async () => {
+  const f = filters({ stars: [3, 5], listSize: 3, exploration: 0, includeTags: ['x'] })
+  const { session } = world({ sets: [set({ ...mk(1), tags: ['x'] }), mk(2)], filters: f, status: 'exhausted' })
+  await session.fill()
+  assert.deepEqual(session.list().map((c) => [c.set.setId, c.relaxed]), [[1, false], [2, true]])
+})
+
+test('▶ 没下载过：先 request（来源 roam），导入完才 present，且带 { beatmapId, start: true }', async () => {
+  const { w, session } = world({ hold: true })
+  await session.fill()
+  const p = session.play(20)
+  await tick()
+  assert.deepEqual(w.requests, [{ setId: 2, source: 'roam' }])
+  assert.deepEqual(w.presents, [], '下载没结束，不能开局')
+  assert.equal(session.current()!.diff.beatmapId, 20)
+  w.release(2)
+  assert.equal(await p, 'started')
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+})
+
+test('▶ 库里已有：不下载，直接 present', async () => {
+  const { w, session } = world({ sets: [mk(1), mk(2), mk(3)], library: [1, 2, 3], status: 'exhausted' })
+  await session.fill()
+  assert.equal(await session.play(10), 'started')
+  assert.deepEqual(w.requests, [])
+  assert.deepEqual(w.presents, [['lib-1', { beatmapId: 10, start: true }]])
+})
+
+test('▶ 列表里没有的难度号 -> ignored；下载失败（库里仍然没有）-> failed，不 present', async () => {
+  const { w, session } = world()
+  await session.fill()
+  assert.equal(await session.play(999), 'ignored')
+  w.downloadOk = false
+  assert.equal(await session.play(10), 'failed')
+  assert.deepEqual(w.presents, [])
+})
+
+test('▶ 等下载时又点了别的（后一个顶掉前一个）：前一个到点也不开局', async () => {
+  const { w, session } = world({ hold: true })
+  await session.fill()
+  const first = session.play(10)
+  await tick()
+  const second = session.play(20)
+  await tick()
+  w.release(1)
+  w.release(2)
+  assert.equal(await first, 'ignored')
+  assert.equal(await second, 'started')
+  assert.deepEqual(w.presents.map((p) => p[0]), ['lib-2'])
+})
+
+test('开局命中 current（按 md5）：预下载下一张（current 之后的第一张），来源 roam；没命中的不下', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.requests.length = 0
+  session.onGameplayStarted({ md5: 'some-other-map', mods: [] })
+  await tick()
+  assert.deepEqual(w.requests, [])
+  assert.equal(session.nextPhase().phase, 'none')
+  session.onGameplayStarted({ md5: 'md5-10', mods: ['HD'] })
+  await tick()
+  assert.deepEqual(w.requests, [{ setId: 2, source: 'roam' }])
+  assert.deepEqual(session.activeMods(), ['HD'])
+})
+
+test('开局命中 current 也可以按在线难度号（镜像 checksum 与本地 md5 对不上时）', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.requests.length = 0
+  session.onGameplayStarted({ md5: 'local-md5-differs', beatmapId: 10, mods: [] })
+  await tick()
+  assert.deepEqual(w.requests, [{ setId: 2, source: 'roam' }])
+})
+
+test('nextPhase：preparing（带下载进度）-> ready；下载失败 -> failed', async () => {
+  const { w, session } = world({ hold: true })
+  w.hold = false
+  await session.fill()
+  await session.play(10)
+  w.hold = true
+  assert.deepEqual(session.nextPhase(), { phase: 'none', progress: null })
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  w.views.set(2, { phase: 'downloading', progress: 0.4 })
+  assert.deepEqual(session.nextPhase(), { phase: 'preparing', progress: 0.4 })
+  w.release(2)
+  await tick()
+  assert.deepEqual(session.nextPhase(), { phase: 'ready', progress: null })
+
+  const bad = world({ hold: true })
+  bad.w.hold = false
+  await bad.session.fill()
+  await bad.session.play(10)
+  bad.w.hold = true
+  bad.w.downloadOk = false
+  bad.session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  bad.w.release(2)
+  await tick()
+  assert.equal(bad.session.nextPhase().phase, 'failed')
+})
+
+test('预下载的目标已经在库里：直接 ready，不请求', async () => {
+  const { w, session } = world({ sets: [mk(1), mk(2), mk(3)], library: [1, 2], status: 'exhausted' })
+  await session.fill()
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  assert.deepEqual(w.requests, [])
+  assert.equal(session.nextPhase().phase, 'ready')
+})
+
+test('整条路径：▶ -> 开局预下载 -> 结算（标已玩、写历史、列表补新卡）-> Next 直接开下一张，不再多下载', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: ['HD', 'DT'] })
+  await tick()
+  await session.onResults({ md5: 'md5-10', mods: ['HD', 'DT'] })
+  assert.equal(session.current(), null)
+  assert.deepEqual(ids(session), [2, 3, 4], '玩过的离开，尾部补一张新的')
+  const played = (await session.listHistory()).find((e) => e.beatmapId === 10)!
+  assert.equal(played.outcome, 'played')
+  assert.deepEqual(played.mods, ['HD', 'DT'])
+  w.presents.length = 0
+  assert.equal(await session.next(), 'started')
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+  assert.deepEqual(w.requests.map((r) => r.setId), [1, 2], '一共只下了两张')
+  assert.equal(session.current()!.set.setId, 2)
+  assert.equal(session.nextPhase().phase, 'none', '预下载的目标已经消费')
+})
+
+test('Next 时预下载还在进行：等它好了再开，不另起一次下载', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.hold = true
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  await session.onResults({ md5: 'md5-10', mods: [] })
+  w.presents.length = 0
+  const n = session.next()
+  await tick()
+  assert.deepEqual(w.presents, [])
+  w.release(2)
+  assert.equal(await n, 'started')
+  assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, start: true }]])
+  assert.equal(w.requests.filter((r) => r.setId === 2).length, 2, 'request 两次，管理器对同一集合返回同一次下载')
+})
+
+test('Next 时预下载失败：跳过这一张（写历史）、换列表里的下一张开', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.hold = true
+  w.downloadOk = false
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  w.release(2)
+  await tick()
+  assert.equal(session.nextPhase().phase, 'failed')
+  await session.onResults({ md5: 'md5-10', mods: [] })
+  w.hold = false
+  w.downloadOk = true
+  w.presents.length = 0
+  assert.equal(await session.next(), 'started')
+  assert.deepEqual(w.presents.map((p) => p[0]), ['lib-3'])
+  assert.equal((await session.listHistory()).find((e) => e.beatmapId === 20)!.outcome, 'skipped')
+  assert.ok(!ids(session).includes(2))
+})
+
+test('结算不是 current 的那一局：不写历史，不动列表', async () => {
+  const { session } = world()
+  await session.fill()
+  await session.play(10)
+  const before = [...session.list()]
+  await session.onResults({ md5: 'unrelated', mods: [] })
+  assert.deepEqual(session.list(), before)
+  assert.deepEqual((await session.listHistory()).map((e) => e.outcome), ['recommended'])
+})
+
+test('跳过：离开列表、写历史、之后无论怎么补都不再出现；尾部补新卡', async () => {
+  const { session } = world()
+  await session.fill()
+  await session.skip(20)
+  assert.deepEqual(ids(session), [1, 3, 4])
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 3, 4])
+  assert.equal((await session.listHistory()).find((e) => e.beatmapId === 20)!.outcome, 'skipped')
+})
+
+test('跳过正在预下载的那一张：取消在途下载，预下载状态回到 none', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.hold = true
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.equal(session.nextPhase().phase, 'preparing')
+  await session.skip(20)
+  assert.deepEqual(w.cancels, [2])
+  assert.equal(session.nextPhase().phase, 'none')
+})
+
+test('历史：下载进库的集合标 viaRoam（预下载进库的也算），本来就在库里的不标', async () => {
+  const { w, session } = world({ sets: [mk(1), mk(2), mk(3)], library: [3], status: 'exhausted' })
+  await session.fill() // [1, 2, 3(spent 垫底)]
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  await session.onResults({ md5: 'md5-10', mods: [] })
+  await session.next() // 第 2 张是预下载进库的
+  await session.onResults({ md5: 'md5-20', mods: [] })
+  const h = await session.listHistory()
+  assert.equal(h.find((e) => e.beatmapId === 10)!.viaRoam, true)
+  assert.equal(h.find((e) => e.beatmapId === 20)!.viaRoam, true)
+  await session.play(30)
+  assert.equal((await session.listHistory()).find((e) => e.beatmapId === 30)!.viaRoam, false)
+  assert.ok(w.library.has(3))
+})
+
+test('快照往返：列表、current、已跳过、已玩过都能恢复；恢复不发任何请求（不搜索、不下载）', async () => {
+  const snapshots = memoryKv<RoamSessionSnapshot>()
+  const a = world({ snapshots })
+  await a.session.fill()
+  await a.session.skip(20)
+  await a.session.play(10)
+  const b = world({ snapshots })
+  await b.session.restore()
+  assert.deepEqual(ids(b.session), ids(a.session))
+  assert.equal(b.session.current()!.diff.beatmapId, 10)
+  assert.equal(b.w.waterCalls, 0)
+  assert.deepEqual(b.w.requests, [])
+  assert.deepEqual(b.w.presents, [])
+  await b.session.fill()
+  assert.ok(!ids(b.session).includes(2), '跳过的集合恢复后仍然不会再来')
+})
+
+test('restore：没有快照、快照形状不对都不抛，列表保持为空', async () => {
+  const snapshots = memoryKv<RoamSessionSnapshot>()
+  const a = world({ snapshots })
+  await a.session.restore()
+  assert.deepEqual(a.session.list(), [])
+  snapshots.map.set('current', { list: 'junk' } as unknown as RoamSessionSnapshot)
+  const b = world({ snapshots })
+  await b.session.restore()
+  assert.deepEqual(b.session.list(), [])
+})
+
+test('subscribe：状态变化时通知，退订后不再通知', async () => {
+  const { session } = world()
+  let n = 0
+  const off = session.subscribe(() => void (n += 1))
+  await session.fill()
+  assert.ok(n > 0)
+  off()
+  const seen = n
+  await session.skip(10)
+  assert.equal(n, seen)
+})
+
+test('listingCardOf：把漫游集合映射成下载管理要的 ListingCard', () => {
+  const s = set({ setId: 42, title: 'T', titleUnicode: 'TU', artist: 'A', artistUnicode: 'AU', creator: 'C', status: 'loved', hasVideo: true, difficulties: [diff({ mode: 'mania', version: '4K', stars: 3.3 })] })
+  assert.deepEqual(listingCardOf(s), {
+    setId: 42, title: 'T', titleUnicode: 'TU', artist: 'A', artistUnicode: 'AU', creator: 'C', status: 'loved', hasVideo: true,
+    difficulties: [{ mode: 'mania', version: '4K', stars: 3.3 }], coverUrl: '', previewUrl: '',
+  })
+})
