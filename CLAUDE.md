@@ -84,6 +84,13 @@ npm run e2e:gpu        # 要真 GPU、60 Hz 才稳的用例（@gpu）：发布�
 - 新 spec 的 `test` 一律从 `tests/helpers/seededTest.ts` 导入，不直接从 `@playwright/test` 导入（`expect`、`Page` 等照旧）：它的 `page` 夹具在用例开始前核对 `storageState` 预置的 IndexedDB 设置记录读得到，读不到就报「种子丢了」，免得首次运行向导因种子丢失压在点击上（issue #44）。`npm run check` 里的 `tools/check-spec-test-import.mjs` 会拦直接导入。
 - 测试钩子（`window.__ow*`）必须写在 `if (__OW_TEST_HOOKS__) { … }` 之内（issue #4）：默认构建与 Pages 构建里这个开关是 false，钩子整段剥掉，`node tools/check-pages-dist.mjs` 查产物里的 `__ow`；要跑 e2e 的构建一律用 `--mode e2e`（即 `npm run build:e2e`）。
 
+### 高速迭代与端测纪律
+
+- **单测优先、严控新 spec**：纯逻辑、状态机、布局计算、常量与公式优先写 `src/**/*.test.mts`（`node --test`）；常规功能与修复**默认不新增 `.spec.ts` 文件**，需要端到端校验时优先把断言并入已有相关 spec。
+- **单 PR 轻门禁 + 批次全量**：单 PR 合并门禁只跑 `npm run check` + `@core` + 本次改动直接相关的本地 spec；全量 `full`（3-shard）端测攒到 Preview 批次统一跑一次，不在每个小 PR 上重复全量慢跑。
+- **提交前自查收口**：涉及 UI/动效的 PR，开 PR 前须完成关键分辨率/边界状态的截图自查并修完明显瑕疵，控制单 PR 审改 ≤ 1 轮。
+- **硬件分层**：需要真 GPU / 60 Hz 帧时序的验证（`@gpu`）不在无独显开发机本地跑游玩端测，统一安排在有独显或云端 GPU 环境执行。
+
 ## 视觉验证与界面
 
 - **视觉验证循环（硬性）**：任何 UI / 动效改动必须走 改 → 截图 → **用具备读图能力的模型亲眼看 PNG** → 再改，**最少三轮**（`docs/asset-rules.md`「视觉验证」；截图用 `tools/local/shot.mjs`）。只写代码不截图、或截了图不看就宣称完成，一律视为未完成。
