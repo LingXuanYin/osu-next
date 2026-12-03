@@ -43,6 +43,7 @@
   //   · 118（A-05 / E-07）进出场照官方 `PopupDialog`（`PopupDialog.cs:304-334`）：PopIn 时内容从 0.7 `ScaleTo(1, 750, OutElasticHalf)` + `FadeIn(500, OutQuint)`，
   //     警示环从 20 `ResizeTo(100, 750, OutQuint)`，图标 `Delay(100)` 后从 0 `ScaleTo(1, 750, OutQuint)`（只在上一次收起完全走完时才把这三样复位，`:308-314`）；
   //     PopOut 时内容 `ScaleTo(0.7, 500, Out)` + `FadeOut(500, OutQuint)`，走完 500 ms 才撤掉（`DialogOverlay.cs:96` `Delay(EXIT_DURATION).Expire()`）。收起期间整层不接收输入。
+  //     外观（design-system）：平的石墨框、斜切的石墨按钮加左缘色条、环收进框内，不画渐变与发光（样式块头注释）；下面「照官方的比例」指的是版式。
   //     版式照官方的比例进外层单位 s1：宽 500（`DialogOverlay.cs:54`）、上下内边距 60、行距 10、环 100（边 5，图标 50）、标题 25、正文 18、按钮区上边距 30（`PopupDialog.cs:120-245`）。
   //     压暗主内容不再由遮罩自己画：开着时登记为挡住屏幕的浮层（`blockingOverlays.ts`），`App.svelte` 把屏幕 500 ms OutQuint 压暗（官方 `OsuFocusedOverlayContainer.cs:144` → `OsuGame.cs:276-277`），
   //     工具栏与设置抽屉不在被压暗的范围里，同官方。遮罩只负责吃掉框外的点击（点框外 = 取消，保留）。
@@ -406,7 +407,7 @@
             onclick={onDangerClick}
             use:hoverClickSounds={{ set: 'button', tag: 'confirm-danger' }}
           >
-            <span class="progress" style:width={`${holdProgress * 100}%`}></span>
+            <span class="dbtn-bg" aria-hidden="true"><span class="progress" style:width={`${holdProgress * 100}%`}></span></span>
             <span class="progress-label">{t(ScoresStrings.confirmHold, { label: confirmText })}</span>
           </button>
         {:else}
@@ -418,7 +419,8 @@
             onclick={confirmOnce}
             use:hoverClickSounds={{ set: 'dialogOk', tag: 'confirm-ok' }}
           >
-            {confirmText}
+            <span class="dbtn-bg" aria-hidden="true"></span>
+            <span class="dbtn-label">{confirmText}</span>
           </button>
         {/if}
         <button
@@ -429,7 +431,8 @@
           onclick={onCancel}
           use:hoverClickSounds={{ set: 'dialogCancel', tag: 'confirm-cancel' }}
         >
-          {cancelText}
+          <span class="dbtn-bg" aria-hidden="true"></span>
+          <span class="dbtn-label">{cancelText}</span>
         </button>
       </div>
     </div>
@@ -451,17 +454,19 @@
     pointer-events: none;
   }
 
-  /* 官方宽 500、圆角 20（`DialogOverlay.cs:54`、`PopupDialog.cs:131-136`），以中心为原点缩放；上下内边距 60、行距 10（`:166-173`）。 */
+  /* 官方宽 500、圆角 20（`DialogOverlay.cs:54`、`PopupDialog.cs:131-136`），以中心为原点缩放；上下内边距 60、行距 10（`:166-173`）。
+   * 外观按本站设计系统（`docs/design-system.md`）：平的 `--surface-2` 框、`--radius-md`（官方大容器圆角 10，不再取 20）、1 px 细边、只用 `--shadow-lg` 的黑色柔影；
+   * 不画渐变、不画发光。官方警示环探出框顶 15（`PopupDialog.cs:175-207`），这里收进框内：上内边距缩到 28，环 100 的外框整个落在框里。 */
   .dialog {
     position: relative;
     isolation: isolate;
     width: min(calc(var(--s1) * 500), calc(100vw - var(--space-xl, 2rem) * 2));
     box-sizing: border-box;
-    background: linear-gradient(165deg, var(--surface-4), var(--surface-2));
-    border: 1px solid var(--border-strong);
-    border-radius: calc(var(--s1) * 20);
-    box-shadow: var(--shadow-inset-highlight, none), var(--shadow-lg, none), 0 10px 30px hsl(245 20% 75% / 0.14);
-    padding: calc(var(--s1) * 60) calc(var(--s1) * 15);
+    background: var(--surface-2);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    padding: calc(var(--s1) * 28) calc(var(--s1) * 24) calc(var(--s1) * 24);
     display: grid;
     gap: calc(var(--s1) * 10);
     text-align: center;
@@ -473,8 +478,8 @@
     outline: none;
   }
 
-  /* 环的外框 100 × 100、底部内边距 30，环在扣掉内边距的区域里居中（`PopupDialog.cs:175-207`），所以环心在框顶下 35 处，环的上缘探出框顶 15。
-   * 环从 20 长到 100（尺寸动画只在这个绝对定位的环上，不推动下面的文字）。边 5、图标 50、图标上移 2。 */
+  /* 环的外框 100 × 100，环在其中居中（`PopupDialog.cs:175-207`）。环从 20 长到 100（尺寸动画只在这个绝对定位的环上，不推动下面的文字，进场曲线是 118 的读数，不动）。
+   * 只是换了样子：环收成 2 px 的淡红细边加深红平底（`--danger-surface`），图标是同一个感叹号、缩小到 40，取 `--danger-text`；整个环落在框里，不探出。 */
   .ring-box {
     position: relative;
     height: calc(var(--s1) * 100);
@@ -483,12 +488,13 @@
   .ring {
     position: absolute;
     left: 50%;
-    top: calc(var(--s1) * 35);
+    top: 50%;
     translate: -50% -50%;
     box-sizing: border-box;
-    border-radius: var(--radius-pill, 999px);
-    border: calc(var(--s1) * 5) solid var(--danger);
-    color: var(--danger-subtle);
+    border-radius: 50%;
+    border: calc(var(--s1) * 2) solid color-mix(in srgb, var(--danger) 55%, transparent);
+    background: var(--danger-surface);
+    color: var(--danger-text);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -497,10 +503,9 @@
 
   .ring-icon {
     display: block;
-    margin-top: calc(var(--s1) * -4);
     font-family: var(--font-family-base);
-    font-size: calc(var(--s1) * 50);
-    font-weight: 700;
+    font-size: calc(var(--s1) * 40);
+    font-weight: var(--font-weight-semibold, 600);
     line-height: 1;
   }
 
@@ -527,19 +532,47 @@
     padding-top: calc(var(--s1) * 30);
   }
 
-  /* 按钮高 50、字号 18（`PopupDialogButton.cs:14-16`），同框体一起进外层单位 s1（第三轮截图在 1920×1080 下看出按钮字比标题小一截：原来是固定 1rem）。 */
+  /* 按钮高 50、字号 18（`PopupDialogButton.cs:14-16`），同框体一起进外层单位 s1（第三轮截图在 1920×1080 下看出按钮字比标题小一截：原来是固定 1rem）。
+   * 外观：按钮本体与文字不变换，只斜一层底（`.dbtn-bg`，`--shear-skew`，设计系统「斜切的三种做法」第二种）：平的石墨底（`--surface-4`，悬停 `--surface-5`）、`--radius-xs`、
+   * 左缘一条 5 单位宽的同斜度色条（`--dbtn-bar`：危险钮取 `--danger`、确认钮取 `--accent`、取消钮取灰），取代官方的整钮着色与竖向渐变（`PopupDialogButton.cs`、`PopupDialogDangerousButton.cs`）。 */
   .dbtn {
+    --dbtn-bar: var(--gray-400);
     position: relative;
-    overflow: hidden;
+    isolation: isolate;
     border: none;
-    border-radius: var(--radius-md, 0.625rem);
+    border-radius: var(--radius-xs);
+    background: transparent;
     height: calc(var(--s1) * 50);
     padding: 0 calc(var(--s1) * 24);
+    color: var(--text-primary);
     font-family: var(--font-family-base, inherit);
     font-size: calc(var(--s1) * 18);
     font-weight: var(--font-weight-semibold, 600);
     cursor: pointer;
     user-select: none;
+  }
+
+  .dbtn-bg {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: var(--radius-xs);
+    background: var(--surface-4);
+    transform: var(--shear-skew);
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+
+  .dbtn:hover .dbtn-bg {
+    background: var(--surface-5);
+  }
+
+  .dbtn-bg::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: calc(var(--s1) * 5);
+    background: var(--dbtn-bar);
   }
 
   /* D190：键盘焦点画 2px 站内焦点环，令牌取 46a 的 `--focus-ring`（全站 `:focus-visible` 的同一个颜色，见 `app.css`）。
@@ -553,32 +586,25 @@
     outline-offset: 2px;
   }
 
-  .dbtn-cancel {
-    background: linear-gradient(180deg, var(--surface-6), var(--surface-4));
-    color: var(--text-primary);
-  }
-
   .dbtn-ok {
-    background: linear-gradient(180deg, hsl(var(--accent-h) 78% 72%), var(--accent) 45%, var(--accent-strong));
-    color: var(--surface-1);
+    --dbtn-bar: var(--accent);
   }
 
   .dbtn-danger {
-    background: linear-gradient(180deg, hsl(350 78% 68%), var(--danger) 45%, var(--danger-strong));
-    color: var(--surface-1);
+    --dbtn-bar: var(--danger);
   }
 
+  /* 按住确认的进度：从左往右铺满斜切的底（在 `.dbtn-bg` 里，随底一起斜；色条的 `::after` 压在它上面）。 */
   .dbtn-danger .progress {
     position: absolute;
-    inset: 0;
-    background: var(--danger-subtle);
-    mix-blend-mode: screen;
-    opacity: 0.5;
+    inset: 0 auto 0 0;
+    background: color-mix(in srgb, var(--danger) 45%, transparent);
     width: 0%;
     pointer-events: none;
   }
 
-  .dbtn-danger .progress-label {
+  .dbtn-danger .progress-label,
+  .dbtn .dbtn-label {
     position: relative;
   }
 </style>

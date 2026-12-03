@@ -9,6 +9,11 @@
 //   · 下完那一刻谱面列表还开着——用户已经关掉列表、在主菜单或结算页上看别的东西，就不把人拽走，只留「导入完成，点击查看」通知；
 //   · 不在游玩屏上——信箱的路由在游玩屏上会退出这一局（`App.svelte` 的 `routePresentRequest`），自动跳转绝不能打断游玩，此时什么也不写（信箱留存请求，之后会被误消费）。
 // 卡片点击是用户的明确动作，不受游玩限制（与点通知同一条路径）。
+//
+// 两条路径对浮层的态度不同（所有者 2026-12-03 的要求）：
+//   · 自动跳转：谱面列表**保持开着**，用户可以接着翻、接着下；屏幕在背后切到选歌页并选中新谱面，点唱机换成它的音乐（`keepOverlays: true`）。官方对应的完成通知没有这条自动路径，
+//     只有「点通知才 `PresentBeatmap`」（`RealmArchiveModelImporter.cs:181-189`），那一条路径会先关掉所有浮层；自动路径不关是本站按所有者要求做的偏离。
+//   · 点库里已有的卡片：照官方 `PresentBeatmap`，先收起浮层再跳（`keepOverlays: false`，与点通知同一条路径）。
 
 /** 自动跳转的两道门：谱面列表开着，且屏幕是主菜单、选歌页或结算页（游玩含载入、暂停，与开场都不行）。 */
 export function autoPresentAllowedFor(screenName: string, listingOpen: boolean): boolean {
@@ -20,8 +25,11 @@ export interface PresentDeps {
   canAutoPresent(): boolean
   /** 在线集合号 → 谱面库里那一份的 id；库里没有返回 `null`。 */
   findLibrarySetId(onlineSetId: number): Promise<string | null>
-  /** 写信箱请求。 */
-  present(librarySetId: string): void
+  /** 自动跳转之前：这一集的试听（谱面列表卡片的 `b.ppy.sh` 预览）还在响就停掉。点唱机在试听期间只记下「当前曲目已换」、不出声（`jukebox.ts` 的 `holdForPreview`），
+   *  浮层不再因跳转而收起，没有别的东西会替它放回；已经下完的这一集再放远程预览没有意义，让点唱机接着放它自己的音乐。别的卡片的试听不动（用户还在听）。 */
+  settleBeforePresent(onlineSetId: number): void
+  /** 写信箱请求。`keepOverlays`：背后换屏选中，但不收起开着的浮层（自动跳转为真，点卡片为假）。 */
+  present(librarySetId: string, options: { keepOverlays: boolean }): void
 }
 
 export interface Presenter {
@@ -38,12 +46,13 @@ export function createPresenter(deps: PresentDeps): Presenter {
       const id = await deps.findLibrarySetId(onlineSetId)
       // 查库的这一小段时间里用户可能已经开局：再看一次。
       if (id === null || !deps.canAutoPresent()) return
-      deps.present(id)
+      deps.settleBeforePresent(onlineSetId)
+      deps.present(id, { keepOverlays: true })
     },
     async presentLocal(onlineSetId) {
       const id = await deps.findLibrarySetId(onlineSetId)
       if (id === null) return false
-      deps.present(id)
+      deps.present(id, { keepOverlays: false })
       return true
     },
   }

@@ -27,10 +27,9 @@ async function openListing(page: Page): Promise<void> {
   await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
 }
 
-/** 73a：下载导入完成、队列空、不在游玩时，浮层自己收起并跳去选歌页；要看卡片状态就再打开一次（列表保留着上次的搜索结果）。 */
+/** 73a：下载导入完成、队列空、不在游玩时，背后切去选歌页并选中新谱面，谱面列表保持开着（用户接着翻、接着下），所以这里只确认它还开着；要看的卡片状态由调用方的断言轮询。 */
 async function reopenListing(page: Page): Promise<void> {
-  await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
-  await openListing(page)
+  await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
 }
 
 /** 搜索请求地址里的状态参数（Mino 是重复参数，osu.direct 是逗号分隔）。 */
@@ -131,7 +130,7 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.strayRequests).toEqual([])
   })
 
-  test('下完自动跳转（#73）：队列空、不在游玩时收起浮层，选歌页选中新下的那一集；库里已有的卡片点一下同样跳过去', async ({ page, baseURL }) => {
+  test('下完自动跳转（#73）：队列空、不在游玩时谱面列表保持开着，背后选歌页选中新下的那一集、点唱机换成它的音乐；库里已有的卡片点一下收起浮层并跳过去', async ({ page, baseURL }) => {
     const errors = collectPageErrors(page)
     const fake = await setup(page, baseURL)
     // 库里先放一张 Alpha 并选中它，这样「选中了新下的 Bravo」不会是空库回落的巧合。
@@ -146,9 +145,17 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'downloading')
     await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true') // 下载中不动
     hold.release()
-    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    // 列表保持开着；背后的选歌页选中了新下的 Bravo。
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Bravo')
-    expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe('toolbar-listing-toggle')
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+    // 键盘焦点没有掉出列表（下载钮被禁用、被「已入库」钮换掉、背后换屏之后，焦点退到列表的搜索框）。
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="beatmap-listing"]'))).toBe(true)
+    // 点唱机的当前曲目是它（点唱机浮层要点工具栏的按钮才挂内容，点开它会收起列表，所以放在「列表仍开着」之后读）。
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(page.getByTestId('jukebox-current-title')).toHaveText('Listing Fixture Bravo')
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(page.getByTestId('jukebox-popover')).toBeHidden()
 
     // 库里已有的卡片：点它的「去谱面」按钮（键盘也能到的那个入口），回到 Alpha。
     await openListing(page)
@@ -156,6 +163,7 @@ test.describe('谱面列表（#31）', () => {
     await card(page, 900001).getByRole('button', { name: '前往谱面' }).click()
     await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe('toolbar-listing-toggle')
     expect(errors).toEqual([])
     expect(fake.strayRequests).toEqual([])
   })

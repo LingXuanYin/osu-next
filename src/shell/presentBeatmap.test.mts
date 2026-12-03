@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   requestPresentBeatmapSet,
   peekPresentRequest,
+  presentRequestKeepsOverlays,
   consumePresentRequest,
   subscribePresentRequests,
   resetPresentRequestsForTest,
@@ -37,4 +38,18 @@ test('订阅者在请求发出时被通知；退订之后不再通知', () => {
   unsubscribe()
   requestPresentBeatmapSet('set-2')
   assert.deepEqual(seen, ['set-1'])
+})
+
+test('keepOverlays：订阅者在通知里同步读到；取走、被不带选项的后一个请求顶掉、重置之后回到假（缺省收起浮层）', () => {
+  const seen: boolean[] = []
+  subscribePresentRequests(() => seen.push(presentRequestKeepsOverlays()))
+  requestPresentBeatmapSet('set-1', { keepOverlays: true })
+  requestPresentBeatmapSet('set-2')
+  requestPresentBeatmapSet('set-3', { keepOverlays: true })
+  assert.deepEqual(seen, [true, false, true])
+  consumePresentRequest()
+  assert.equal(presentRequestKeepsOverlays(), false, '取走即清')
+  requestPresentBeatmapSet('set-4', { keepOverlays: true })
+  resetPresentRequestsForTest()
+  assert.equal(presentRequestKeepsOverlays(), false)
 })
