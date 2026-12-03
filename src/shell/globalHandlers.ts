@@ -35,7 +35,7 @@ export interface GlobalHandlerDeps {
   readonly volume: VolumeController
   readonly osd: OsdChannel
   /** 点唱机：只用到锁、快照与三个动作（`jukebox.ts`）。 */
-  readonly jukebox: Pick<JukeboxPlayer, 'selectionLocked' | 'trackControlAllowed' | 'getSnapshot' | 'currentTimeMs' | 'togglePlayPause' | 'next' | 'prev'>
+  readonly jukebox: Pick<JukeboxPlayer, 'selectionLocked' | 'trackControlAllowed' | 'getSnapshot' | 'playedSinceStartMs' | 'togglePlayPause' | 'next' | 'prev'>
   readonly now: () => number
   /** 当前的全局键位覆盖（提示里的快捷键文字每次现取，改键即时生效）。 */
   readonly overrides: () => GlobalShortcutOverrides
@@ -66,7 +66,7 @@ export function createGlobalHandlers(deps: GlobalHandlerDeps): Record<string, Gl
       action,
       false,
       { selectionLocked: deps.jukebox.selectionLocked, trackControlAllowed: deps.jukebox.trackControlAllowed },
-      { playing: snapshot.playing || snapshot.resumesAfterPreview, queueLength: snapshot.queue.length, currentIndex: snapshot.currentIndex, currentTimeMs: deps.jukebox.currentTimeMs() },
+      { playing: snapshot.playing || snapshot.startPending || snapshot.resumesAfterPreview, queueLength: snapshot.queue.length, currentIndex: snapshot.currentIndex, currentTimeMs: deps.jukebox.playedSinceStartMs() },
     )
     if (!outcome.handled) return false
     if (action === 'musicPlay') deps.jukebox.togglePlayPause()

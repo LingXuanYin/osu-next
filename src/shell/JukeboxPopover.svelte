@@ -126,6 +126,10 @@
   /** #17 PR-1：挂着结算页的音轨时进度条禁用（它没有 seek 入口）。 */
   const seekDisabled = $derived(!snapshot.seekable)
   const playPauseDisabled = $derived(!currentTrack || !snapshot.trackControlAllowed)
+  /** 播放 / 暂停钮显示「暂停」：在播，或开播请求在飞（`startPending`：加载中、`play()` 还没兑现），或试听让位中且放回时会接着播（`resumesAfterPreview`）。
+   *  只看 `playing` 时这两段显示成静态「播放」，用户会反复乱点；`jukebox.togglePlayPause()` 的分流与这里是同一份判据——显示什么，点下去就做什么
+   *  （偏离官方：官方这一段只有一帧，见 `jukebox.ts` 的 `#pendingLoad` 注释）。 */
+  const showsPause = $derived(snapshot.playing || snapshot.startPending || snapshot.resumesAfterPreview)
 
   // ---- 132：播放列表开关（`NowPlayingOverlay.cs:195-202`、`:250-271`；`PlaylistOverlay.cs`）------------------------------------
   // 官方的列表默认收着，点右下角的列表钮才展开：PopIn = 高度 0 → min(父高 − 30 − 130, 510)（`:307`、`PLAYLIST_HEIGHT`）600 ms OutQuint + FadeIn 600 OutQuint；
@@ -546,7 +550,7 @@
               use:hoverClickSounds={{ set: 'button', enabled: !playPauseDisabled, tag: 'jukebox-play-pause' }}
               data-testid="jukebox-play-pause"
             >
-              {snapshot.playing ? t(ShellStrings.jukeboxPause) : t(ShellStrings.jukeboxPlay)}
+              {showsPause ? t(ShellStrings.jukeboxPause) : t(ShellStrings.jukeboxPlay)}
             </button>
             <button
               type="button"

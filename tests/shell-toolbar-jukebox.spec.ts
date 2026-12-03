@@ -9,6 +9,8 @@ import { expect } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { gotoMainMenuInitial, gotoSongSelect } from './helpers/navigation'
+import { goToMenu, openJukeboxPopover } from './helpers/jukeboxFlow'
+import { toneWav } from './helpers/menu05b'
 import { collectPageErrors } from './helpers/pageErrors'
 import { closeSongSelectMods } from './helpers/songSelect43d'
 import { installTrackTimeCapture } from './helpers/trackTime'
@@ -290,6 +292,140 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     await expect(popover.getByTestId('jukebox-shuffle')).toBeVisible()
     // 官方 MusicController.Shuffle 默认 true——核实方证伪 #6 点名要核对的默认值。
     await expect(popover.getByTestId('jukebox-shuffle')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  // 点唱机四个顽疾（Iris 2026-12 反馈）：队列是整座库、主动操作从 0:00 起、上一首按本次起播后已播时长判。
+  // 三首单难度谱面：两个物件相隔 30 s（谱面长度 30 s），预览点 12 s，音频 35 s ——预览点远大于 5 s，与 0:00 分得开。
+  const QUEUE_SETS = [
+    { setId: 960001, title: 'JB Queue Alpha' },
+    { setId: 960002, title: 'JB Queue Bravo' },
+    { setId: 960003, title: 'JB Queue Charlie' },
+  ] as const
+  function queueOsu(setId: number, title: string): string {
+    return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+PreviewTime: 12000
+
+[Metadata]
+Title:${title}
+TitleUnicode:${title}
+Artist:jukebox-queue
+ArtistUnicode:jukebox-queue
+Creator:jukebox-queue
+Version:Normal
+BeatmapID:0
+BeatmapSetID:${setId}
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,60,1,0
+
+[HitObjects]
+100,100,0,5,0,0:0:0:0:
+400,300,30000,1,0,0:0:0:0:
+`
+  }
+  async function importQueueSets(page: import('@playwright/test').Page): Promise<import('@playwright/test').Locator> {
+    await page.getByTestId('osz-file-input').setInputFiles(
+      QUEUE_SETS.map((x) => ({
+        name: `jukebox-queue-${x.setId}.osz`,
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from(zipSync({ 'queue.osu': new TextEncoder().encode(queueOsu(x.setId, x.title)), 'audio.wav': toneWav(35) })),
+      })),
+    )
+    const rows = page.getByTestId('beatmap-set')
+    await expect(rows).toHaveCount(QUEUE_SETS.length, { timeout: 15_000 })
+    return rows
+  }
+  type JukeboxProbeState = { queueLength: number; currentId: string | null; currentTitle: string | null; playing: boolean; songSelectActive: boolean; startMs: number | null; timeMs: number; lengthMs: number }
+  const jukeboxState = (page: import('@playwright/test').Page): Promise<JukeboxProbeState> =>
+    page.evaluate(() => (window as unknown as { __owJukeboxProbe: { state: () => JukeboxProbeState } }).__owJukeboxProbe.state())
+
+  test('队列是整座库：选歌页搜索筛到一首、回主菜单，队列仍是全库；曲终切到下一首且从 0:00 起', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    const rows = await importQueueSets(page)
+    await expect.poll(async () => (await jukeboxState(page)).queueLength, { message: '导入之后队列是全库' }).toBe(3)
+
+    // 搜索筛到只剩 Bravo：列表只剩一个集合，队列仍是三首（搜索只决定前缀顺序，不裁小）。
+    await page.getByTestId('search-input').fill('Bravo')
+    await expect(rows).toHaveCount(1)
+    await page.waitForTimeout(600) // 让筛选的防抖与队列的 `$effect` 都走完，再读
+    expect((await jukeboxState(page)).queueLength, '筛到一首之后队列没有被裁小').toBe(3)
+
+    // 回主菜单：主菜单照常放，队列仍是全库（旧实现此时只剩一首，单曲循环）。
+    await goToMenu(page)
+    await expect.poll(async () => (await jukeboxState(page)).playing, { message: '主菜单上点唱机在放' }).toBe(true)
+    expect((await jukeboxState(page)).queueLength).toBe(3)
+
+    // 曲终：seek 到末尾附近触发 ended，切到下一首（队列里另一首），且从 0:00 起播。
+    const before = (await jukeboxState(page)).currentId
+    await page.evaluate(() => {
+      const probe = (window as unknown as { __owJukeboxProbe: { state: () => { lengthMs: number }; seekToMs: (ms: number) => void } }).__owJukeboxProbe
+      probe.seekToMs(probe.state().lengthMs - 400)
+    })
+    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '曲终切到队列里的另一首' }).not.toBe(before)
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
+    const after = await jukeboxState(page)
+    expect(after.startMs, '切到下一首从 0:00 起播').toBe(0)
+    expect(after.timeMs).toBeLessThan(5_000)
+    expect(errors).toEqual([])
+  })
+
+  test('主动操作从 0:00 起播，上一首按本次起播后已播时长判：选歌页上浮层点曲目 / 下一首 / 上一首都是 0:00，刚起播按上一首真的切歌', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    await gotoSongSelect(page)
+    const rows = await importQueueSets(page)
+    await expect.poll(async () => (await jukeboxState(page)).queueLength).toBe(3)
+
+    // 轮播选行（`ensurePlaying`）：选歌页从预览点起播（约 12 s，不是 0）。
+    await rows.filter({ hasText: QUEUE_SETS[0].title }).click()
+    await expect.poll(async () => (await jukeboxState(page)).currentTitle).toBe('JB Queue Alpha')
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
+    const picked = await jukeboxState(page)
+    expect(picked.songSelectActive).toBe(true)
+    expect(picked.startMs, '选歌页轮播选行：预览点').toBeGreaterThan(5_000)
+
+    // 刚起播（已播 < 5 s，绝对位置却 ≈ 12 s）按上一首：真的切到上一首，不是重播当前；从 0:00 起。
+    const popover = await openJukeboxPopover(page)
+    await popover.getByTestId('jukebox-prev').click()
+    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '起播不到 5 秒：上一首切歌' }).not.toBe(picked.currentId)
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
+    expect((await jukeboxState(page)).startMs, '上一首：0:00').toBe(0)
+
+    // 下一首：0:00。
+    const afterPrev = (await jukeboxState(page)).currentId
+    await popover.getByTestId('jukebox-next').click()
+    await expect.poll(async () => (await jukeboxState(page)).currentId).not.toBe(afterPrev)
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
+    expect((await jukeboxState(page)).startMs, '下一首：0:00').toBe(0)
+
+    // 点播放列表里的曲目：0:00。
+    await popover.getByTestId('jukebox-playlist-toggle').click()
+    const current = (await jukeboxState(page)).currentTitle
+    const target = QUEUE_SETS.map((x): string => x.title).find((title) => title !== current)!
+    await popover.getByTestId('jukebox-queue-item').filter({ hasText: target }).click()
+    await expect.poll(async () => (await jukeboxState(page)).currentTitle).toBe(target)
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
+    expect((await jukeboxState(page)).startMs, '浮层点曲目：0:00').toBe(0)
+
+    // 起播 5 秒之后按上一首：重播当前（seek 到 0）。
+    const playingId = (await jukeboxState(page)).currentId
+    await page.evaluate(() => (window as unknown as { __owJukeboxProbe: { seekToMs: (ms: number) => void } }).__owJukeboxProbe.seekToMs(8_000))
+    await popover.getByTestId('jukebox-prev').click()
+    await expect.poll(async () => (await jukeboxState(page)).timeMs, { message: '播过 5 秒再按上一首：重播当前' }).toBeLessThan(3_000)
+    expect((await jukeboxState(page)).currentId).toBe(playingId)
+    expect(errors).toEqual([])
   })
 
   // 118 A-17：这里原有一条「beatSync：点唱机按钮随拍呼吸（idle / beat-live、--beat-length、--beat-pulse 驱动 box-shadow）」的用例。

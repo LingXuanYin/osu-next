@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, type JukeboxTrack, type JukeboxLoadedTrack, type JukeboxAudioHost } from './jukebox.ts'
 import { TIMING_DEFAULT, type ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { previewStartMs } from '../screens/songSelectPreview.ts'
+import { jukeboxLibraryQueue } from '../screens/songSelectCarousel.ts'
+import type { SongSelectRow } from '../screens/songSelectFilter.ts'
 import { audioManager } from '../audio/AudioManager.ts'
 import { ResultsTrack, type ResultsTrackClock } from '../screens/results/resultsTrack.ts'
 import { wireResultsTrack } from '../screens/results/resultsTrackWiring.ts'
@@ -282,12 +284,12 @@ test('setQueue + play：currentIndex 与 playing 正确反映播放中的曲目'
   assert.equal(host.elements.at(-1)?.playCalls, 1)
 })
 
-test('play：初始定位到 previewStartMs 换算出的预览起点，不是曲目开头 0', async () => {
+test('ensurePlaying(id)：选歌页轮播选行初始定位到 previewStartMs 换算出的预览起点，不是曲目开头 0', async () => {
   const host = makeFakeHost()
   const jb = new JukeboxPlayer(host)
   jb.setSongSelectActive(true) // #91：预览起点 / 回预览循环只属于选歌页
   jb.setQueue([{ ...track('a'), previewTime: 40000, lengthMs: 120000 }])
-  jb.play('a')
+  jb.ensurePlaying('a')
   await flush()
 
   const expectedSeconds = previewStartMs(40000, 120000) / 1000
@@ -587,23 +589,22 @@ test('核实方证伪 #6：prev() 在播放超过 restart_cutoff_point（5000ms�
   assert.equal(el.currentTime, 0, '重播应该 seek 回曲目字面 0 秒，不是预览起点')
 })
 
-test('核实方证伪第二轮 #9：restart_cutoff_point 比的是曲目自身时间轴上的绝对播放位置（官方 ' +
-  '`CurrentTrack.CurrentTime`），不是"这次播放开始以来经过了多久"——previewTime 很大时，' +
-  '刚开始播放（经过时长≈0）就应该立即判定为"重播"，而不是允许连续跳过好几首。旧实现（相对预览' +
-  '起点重新计时）在这个场景下会误判成"还没到 5 秒，正常跳到上一首"，这里应该红。', async () => {
+test('prev() 的 5 秒阈值（偏离官方：Iris 2026-12 反馈，经 AGY 转达）：比的是本次起播后已播的时长，不是曲目上的绝对位置。' +
+  '官方 `CurrentTrack.CurrentTime` 是绝对位置（`MusicController.cs:242-252`），选歌页从预览点（previewTime 很大）起播时刚起播就 ≥ 5 s，' +
+  '上一首永远只是重播当前；这里刚起播（已播 0 秒）就应该真的切到上一首。（原第二轮 #9 的断言方向相反，由本条取代；基准为 0 的屏幕与官方逐值相同，见下一条与文件末尾的用例。）', async () => {
   const host = makeFakeHost()
   const jb = new JukeboxPlayer(host)
   jb.setSongSelectActive(true) // #91：预览起点 / 回预览循环只属于选歌页
-  // previewTime=60000/lengthMs=120000 → previewStartMs = min(120000, 60000-30) ≈ 59.97s，
-  // 绝对播放位置一开始就远超 5000ms 的 restart_cutoff_point。
+  // previewTime=60000/lengthMs=120000 → previewStartMs ≈ 59.97s，绝对位置一开始就远超 5000ms。
   jb.setQueue([track('a', 60000, 120000), track('b', 60000, 120000), track('c', 60000, 120000)])
-  jb.play('a')
+  jb.ensurePlaying('a')
   await flush()
   const startedTrackId = jb.currentTrack!.id
-  // 不推进 currentTime——"经过时长"（相对预览起点）此刻是 0，但绝对位置已经是 ~59.97s。
+  assert.ok(host.elements.at(-1)!.currentTime > 5, '前提：绝对位置已经 > 5 s')
 
   jb.prev()
-  assert.equal(jb.currentTrack!.id, startedTrackId, '绝对播放位置已经 ≥ 5000ms，prev() 应该重播当前曲目而不是切歌')
+  await flush()
+  assert.notEqual(jb.currentTrack!.id, startedTrackId, '本次起播不到 5 秒：prev() 真的切到上一首')
 })
 
 test('prev() 在播放未超过 restart_cutoff_point 时正常跳到上一首', async () => {
@@ -1025,7 +1026,7 @@ test('38e：加载窗口里的暂停保留之后，resume() 就从预览起点�
   jb.setSongSelectActive(true) // #91：预览起点 / 回预览循环只属于选歌页
   const slow = slowTrack('slow', { previewTime: 40000, lengthMs: 120000 })
   jb.setQueue([slow.track])
-  jb.play('slow')
+  jb.ensurePlaying('slow') // 选歌页轮播选行才从预览点起；`play(id)` 现在一律从 0 起（见文件末尾「主动操作从 0:00 起播」）
   jb.pause(true)
   slow.finish()
   await flush()
@@ -2593,9 +2594,9 @@ function previewJukebox(songSelect: boolean): { jb: JukeboxPlayer; host: ReturnT
   return { jb, host }
 }
 
-test('#91 选歌页：起播位置是预览起点', async () => {
+test('#91 选歌页：轮播选行（ensurePlaying）的起播位置是预览起点', async () => {
   const { jb, host } = previewJukebox(true)
-  jb.play('a')
+  jb.ensurePlaying('a')
   await flush()
   assert.equal(lastEl(host).currentTime, previewSeconds)
   assert.equal(jb.currentStartMs(), previewSeconds * 1000)
@@ -2806,4 +2807,223 @@ test('#91 手动 next() 遇到加载失败不自动跳（行为不变）', async
   assert.equal(b.loads(), 1)
   assert.equal(c.loads(), 0, '用户手动切歌：失败就停在那首')
   assert.equal(jb.currentTrack?.id, 'b')
+})
+
+// -------------------------------------------------------------------------------------------
+// 点唱机四个顽疾（Iris 2026-12 反馈，经 AGY 转达）：
+//   · 目标不在队列里时先 upsert 再起播（`ensurePlaying(id, track)`、`upsertQueueEntry`），不再静默丢；
+//   · 主动操作（`play(id)` / `next()` / `prev()`）一律从 0:00 起播，只有选歌页轮播选行（`ensurePlaying(id)`）才从预览点起；
+//   · 「上一首」的 5 秒阈值按本次起播后已播时长判，不按绝对位置；
+//   · 加载中 / 试听让位中，播放暂停钮的语义是「暂停」：`togglePlayPause()` 取消开播意图。
+// -------------------------------------------------------------------------------------------
+
+test('upsert：ensurePlaying(id, track) 遇到不在队列里的目标，先入队再起播，不静默丢', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.ensurePlaying('z') // 没给曲目、队列里又没有：什么也做不了（调用方有责任带上曲目）
+  assert.equal(jb.getSnapshot().currentIndex, -1)
+  jb.ensurePlaying('z', track('z'))
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'z')
+  assert.equal(jb.getSnapshot().queue.length, 3)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('upsert：upsertQueueEntry 已有同 id 就原位替换，没有就追加；追加不打断当前这一轮洗牌（一轮内每首恰好一次，含新追加的）', async () => {
+  const host = makeFakeHost()
+  let seed = 7
+  const jb = new JukeboxPlayer(host, () => ((seed = (seed * 48271) % 2147483647) / 2147483647))
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.play('a')
+  await flush()
+  const queueBefore = jb.getSnapshot().queue
+  jb.upsertQueueEntry({ ...track('b'), title: 'B2' })
+  assert.equal(jb.getSnapshot().queue.length, 3, '同 id 原位替换')
+  assert.equal(jb.getSnapshot().queue.find((t) => t.id === 'b')?.title, 'B2')
+  jb.upsertQueueEntry(track('d'))
+  assert.equal(jb.getSnapshot().queue.length, 4)
+  assert.equal(jb.currentTrack?.id, 'a', '追加不换当前曲目')
+  assert.notEqual(jb.getSnapshot().queue, queueBefore)
+  const seen = new Set<string>(['a'])
+  for (let i = 0; i < 3; i++) {
+    jb.next()
+    seen.add(jb.currentTrack!.id)
+  }
+  assert.deepEqual([...seen].sort(), ['a', 'b', 'c', 'd'], '从 a 起走 3 步恰好覆盖全部四首')
+})
+
+test('addMissing：只追加队列里没有的曲目，已有的条目（含用户选的具体难度）与当前曲目、播放状态都不动', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([{ ...track('a'), diffKey: 'picked.osu' }, track('b')])
+  jb.play('a')
+  await flush()
+  jb.addMissing([{ ...track('a'), diffKey: 'rep.osu' }, track('b'), track('c')])
+  const q = jb.getSnapshot().queue
+  assert.deepEqual(q.map((t) => t.id), ['a', 'b', 'c'])
+  assert.equal(q[0]!.diffKey, 'picked.osu', '已有的 a 不被代表难度冲掉')
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(jb.getSnapshot().playing, true)
+  const same = jb.getSnapshot().queue
+  jb.addMissing([track('a'), track('c')])
+  assert.equal(jb.getSnapshot().queue, same, '没有新的就不动队列（不换引用、不重洗）')
+})
+
+test('setQueue 之外的写入口：队列里正在被 retainPresent 标缺的曲目被 upsert 回来，就不再算缺', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  jb.retainPresent(new Set(['b'])) // a 正在播：留着，标缺
+  jb.upsertQueueEntry(track('a')) // 重新导入同一集合
+  jb.next()
+  jb.next()
+  await flush()
+  assert.ok(['a', 'b'].includes(jb.currentTrack!.id))
+  assert.equal(jb.getSnapshot().queue.length, 2)
+})
+
+test('主动操作从 0:00 起播：选歌页上 play(id) / next() / prev() 都是 0，只有 ensurePlaying(id)（轮播选行）从预览点起', async () => {
+  const { jb, host } = previewJukebox(true)
+  jb.ensurePlaying('a')
+  await flush()
+  assert.equal(lastEl(host).currentTime, previewSeconds, '轮播选行：预览点')
+  jb.play('b')
+  await flush()
+  assert.equal(lastEl(host).currentTime, 0, 'play(id)：浮层点曲目')
+  assert.equal(jb.currentStartMs(), 0)
+  jb.next()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.equal(lastEl(host).currentTime, 0, 'next()')
+  jb.prev()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(lastEl(host).currentTime, 0, 'prev()')
+  jb.play('a', 'screen') // 进选歌页时对当前曲目重开（SongSelect 的 enter 路径）：照屏幕走，预览点
+  await flush()
+  assert.equal(lastEl(host).currentTime, previewSeconds)
+})
+
+test('上一首：5 秒阈值按本次起播后已播时长判——选歌页从预览点（≈40 s）起播，刚起播按上一首真的切到上一首', async () => {
+  const { jb, host } = previewJukebox(true)
+  jb.ensurePlaying('b')
+  await flush()
+  const el = lastEl(host)
+  assert.equal(el.currentTime, previewSeconds)
+  jb.prev() // 已播 0 秒
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a', '起播不到 5 秒：切到上一首')
+
+  jb.ensurePlaying('c')
+  await flush()
+  const el2 = lastEl(host)
+  el2.currentTime = previewSeconds + 6 // 本次起播后播了 6 秒
+  jb.prev()
+  assert.equal(jb.currentTrack?.id, 'c', '起播 ≥ 5 秒：重播当前')
+  assert.equal(el2.currentTime, 0, '重播 seek 到 0')
+  jb.prev() // 重播后计时基准归零：刚重播，不满 5 秒
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b', '重播后紧接着再按：真的切到上一首')
+})
+
+test('上一首：选歌页循环回绕到预览点后计时基准跟着回到预览点；基准之前的位置回退到官方的绝对位置判据', async () => {
+  const { jb, host } = previewJukebox(true)
+  jb.ensurePlaying('b')
+  await flush()
+  const el = lastEl(host)
+  el.currentTime = LENGTH_MS / 1000 - 0.1
+  el.fireEnded() // 循环：回到预览点
+  await flush()
+  assert.equal(el.currentTime, previewSeconds)
+  el.currentTime = previewSeconds + 2 // 本轮循环播了 2 秒（绝对位置远大于 5 s）
+  jb.prev()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'a', '本轮循环不到 5 秒：切歌（绝对位置不再算）')
+
+  jb.ensurePlaying('c')
+  await flush()
+  const el2 = lastEl(host)
+  el2.currentTime = 9 // 用户把进度条拖到起播点之前，9 s ≥ 5 s
+  jb.prev()
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.equal(el2.currentTime, 0, '起播点之前的位置按绝对位置判：≥ 5 秒重播')
+  el2.currentTime = 2
+  jb.prev()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b', '起播点之前、不满 5 秒：切歌')
+})
+
+test('播放/暂停钮：加载窗口里（startPending）togglePlayPause 是「暂停」——取消开播意图，加载完成后不响', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const slow = slowTrack('slow')
+  jb.setQueue([slow.track])
+  jb.play('slow')
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.togglePlayPause()
+  assert.equal(jb.getSnapshot().startPending, false, '点暂停 = 取消开播意图')
+  slow.finish()
+  await flush()
+  assert.equal(host.elements.at(-1)!.playCalls, 0)
+  assert.equal(jb.getSnapshot().playing, false)
+  jb.togglePlayPause() // 之后再点才是播放
+  await flush()
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('播放/暂停钮：play() 已发出、还没兑现（confirming）时 togglePlayPause 同样是暂停', async () => {
+  const { jb, host } = await playingJukebox(['a'])
+  jb.pause(true)
+  const el = lastEl(host)
+  let release!: () => void
+  el.playGate = new Promise<void>((r) => (release = r))
+  jb.resume(true)
+  await Promise.resolve()
+  assert.equal(jb.getSnapshot().startPending, true)
+  jb.togglePlayPause()
+  assert.equal(jb.getSnapshot().startPending, false)
+  release()
+  await flush()
+  assert.equal(jb.getSnapshot().playing, false)
+})
+
+test('播放/暂停钮：试听让位中（resumesAfterPreview）togglePlayPause 清掉放回意图，放回后不响', async () => {
+  const { jb, host } = await playingJukebox(['a'])
+  jb.holdForPreview()
+  assert.equal(jb.getSnapshot().resumesAfterPreview, true)
+  jb.togglePlayPause()
+  assert.equal(jb.getSnapshot().resumesAfterPreview, false)
+  jb.releaseFromPreview()
+  await flush()
+  assert.equal(lastEl(host).paused, true)
+})
+
+// -------------------------------------------------------------------------------------------
+// 点唱机队列 = 整座库：选歌页的搜索 / 筛选 / 模式只决定队列的前缀顺序，不裁小队列（官方 `MusicController.getBeatmapSets()`，`MusicController.cs:459-464`）。
+// -------------------------------------------------------------------------------------------
+
+function libRow(setId: string, file: string, storeFiles: readonly string[] = [file]): SongSelectRow {
+  return {
+    set: { id: setId, sets: storeFiles.map((f) => ({ difficultyFilename: f })) },
+    diff: { difficultyFilename: file },
+  } as unknown as SongSelectRow
+}
+
+test('队列 = 整座库：通过筛选的集合在前（代表难度、显示顺序），被筛掉的集合补在后面，每个集合恰好一条', () => {
+  const visible = [libRow('s2', 's2-b.osu', ['s2-a.osu', 's2-b.osu'])] // 搜索只剩 s2，它的代表难度是存储顺序最靠前的那一行（此处传入的就是代表行）
+  const nonHidden = [libRow('s1', 's1-a.osu'), libRow('s2', 's2-b.osu', ['s2-a.osu', 's2-b.osu']), libRow('s3', 's3-a.osu')]
+  const everything = [...nonHidden, libRow('s4', 's4-hidden.osu')] // s4 的难度全被软隐藏：集合仍在库里，仍在队列里
+  const queue = jukeboxLibraryQueue(visible, nonHidden, everything)
+  assert.deepEqual(queue.map((r) => r.set.id), ['s2', 's1', 's3', 's4'])
+  assert.equal(queue.find((r) => r.set.id === 's2')!.diff.difficultyFilename, 's2-b.osu', '前缀沿用传入的代表行，不被后面的层改写')
+  assert.equal(queue.length, new Set(queue.map((r) => r.set.id)).size)
+})
+
+test('队列 = 整座库：什么都没筛到（visible 为空）时队列仍是全库；库为空时队列为空', () => {
+  const nonHidden = [libRow('s1', 's1-a.osu'), libRow('s2', 's2-a.osu')]
+  assert.deepEqual(jukeboxLibraryQueue([], nonHidden, nonHidden).map((r) => r.set.id), ['s1', 's2'])
+  assert.deepEqual(jukeboxLibraryQueue([], [], []), [])
 })

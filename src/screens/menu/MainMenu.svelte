@@ -23,8 +23,7 @@
   // 修复轮 3 item 2 / 05b 关票修复轮 item 3：从曲库垫底（整库入队、随机起播一首）——只读 storage 层，
   // 不依赖 `SongSelect.svelte` 的 UI 状态，见 `bootstrapJukeboxFromLibrary()` 头注释。
   import { library, type StoredBeatmapSetMeta } from '../../storage/library.ts'
-  import { loadOszEntries, type BeatmapArchive } from '../../beatmap/osz.ts'
-  import { jukeboxTrackFor } from '../jukeboxTrack.ts'
+  import { jukeboxTrackForSetMeta } from '../jukeboxTrack.ts'
   // 修复轮 1 item 5（leader 裁定 2026-09-23）：官方默认 `MenuBackgroundSource = Skin`
   // （`OsuConfigManager.cs:195`），`SkinBackground.cs:22` 的 `skin.GetTexture('menu-background')`。
   // 只读调用 `currentSkin`（全站唯一皮肤状态，`src/skin/currentSkin.ts`），不改 `src/skin/**`
@@ -506,20 +505,14 @@
    * 队列（同一首按 `id` 保留为当前曲目），两者不冲突。
    */
   function trackFor(setMeta: StoredBeatmapSetMeta): JukeboxTrack | null {
-    const diff = setMeta.sets[0] // 官方 `Beatmaps.FirstOrDefault()`（`MusicController.cs:363`）。
-    if (!diff) return null
-    // 字段搬运与惰性 `load` 体与选歌页共用（`jukeboxTrack.ts`）；每首只放一次，归档不缓存。
-    return jukeboxTrackFor(setMeta.id, diff, loadArchiveUncached)
-  }
-
-  /** 124 / F-01：只解出这首要用的音频与那一份难度（在后台线程上），不解整份归档、不逐个解析集里的难度。 */
-  async function loadArchiveUncached(setId: string, wanted: readonly string[]): Promise<BeatmapArchive | null> {
-    const raw = await library.raw.get(setId)
-    return raw ? loadOszEntries(raw.data, wanted) : null
+    // 取第一个难度、字段搬运与惰性 `load` 体与选歌页共用，每首只放一次、归档不缓存（`jukeboxTrack.ts` 的 `jukeboxTrackForSetMeta`，库变更同步也用它）。
+    return jukeboxTrackForSetMeta(setMeta)
   }
 
   async function bootstrapJukeboxFromLibrary(): Promise<void> {
-    if (jukebox.currentTrack) return // 已经有曲目（播放中或暂停中）——不需要垫底，见上面的头注释。
+    // 已经有曲目（播放中或暂停中）——不需要垫底，见上面的头注释。队列这时已经是整座库：选歌页推的是全库（筛选只决定前缀顺序，不裁小，`SongSelect.svelte` 的 `jukeboxQueueRows`），
+    // 库变更（导入、下载、删除）由 `jukeboxLibrarySync.ts` 补进 / 拿掉，所以这里不必再恢复。
+    if (jukebox.currentTrack) return
     const metas = await library.meta.values()
     const tracks = metas.map(trackFor).filter((t): t is JukeboxTrack => t !== null)
     if (tracks.length === 0) return // 曲库本身是空的——没有可播放的内容，正确地什么都不做。

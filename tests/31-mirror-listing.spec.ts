@@ -6,7 +6,7 @@
 // 启动期零外部请求。选镜像的策略与响应映射的细节在 `src/mirror/*.test.mts`。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
-import { gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { clickStartButton, importSets, rowOf, type TestSet } from './helpers/jukeboxFlow'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
@@ -344,6 +344,61 @@ test.describe('谱面列表（#31）', () => {
       overlaps: () => page.evaluate(() => (window as unknown as { __overlap: number }).__overlap),
     }
   }
+
+  test('从主菜单开着列表下载（不试听 / 先试听再下）：列表不关，后台选中新谱，点唱机当前曲目 = 新谱且在响；列表开着期间选歌页标志为假（不从预览点循环），整首从 0:00 起', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const { previewsPlaying, jukeboxPlaying } = await installAudioProbe(page)
+    type ProbeState = { currentTitle: string | null; playing: boolean; songSelectActive: boolean; startMs: number | null; queueLength: number }
+    const state = () => page.evaluate(() => (window as unknown as { __owJukeboxProbe: { state: () => ProbeState } }).__owJukeboxProbe.state())
+    const fake = await installFakeMirror(page, DEFAULT_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+
+    // 不试听直接下：下完在背后切到选歌页，列表仍开着，点唱机换成新谱并在响。
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+    await expect.poll(async () => (await state()).currentTitle, { message: '点唱机的当前曲目是新下的谱面' }).toBe('Listing Fixture Alpha')
+    await expect.poll(async () => (await state()).playing, { message: '新谱面在响，不是停在那里' }).toBe(true)
+    await expect.poll(jukeboxPlaying).toBe(true)
+    let now = await state()
+    expect(now.songSelectActive, '谱面列表开着：选歌页的预览循环标志为假').toBe(false)
+    expect(now.startMs, '列表开着时整首从 0:00 起，不从预览点').toBe(0)
+    expect(now.queueLength).toBe(1)
+
+    // 选歌页上的搜索筛掉新谱（新下的 Bravo 不在筛选结果里）：队列仍是整座库、选中它时即使队列还没轮到它也先入队再起播（旧实现在这里静默丢，点唱机留在 Alpha 上）。
+    await page.getByTestId('listing-close').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await page.getByTestId('search-input').fill('Alpha')
+    await expect(page.getByTestId('search-input')).toHaveValue('Alpha')
+    await openListing(page)
+    await expect(card(page, 900002)).toBeVisible()
+    // 先试听再下：试听占着音频，下完时试听停掉、点唱机放新谱。
+    const b = card(page, 900002).getByTestId('listing-preview')
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(jukeboxPlaying, { message: '试听占着音频，点唱机让位' }).toBe(false)
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+    await expect.poll(async () => (await state()).currentTitle).toBe('Listing Fixture Bravo')
+    await expect.poll(async () => (await state()).playing, { message: '先试听再下：新谱面在响' }).toBe(true)
+    await expect.poll(previewsPlaying, { message: '下完时试听已停' }).toEqual([])
+    await expect(page.getByTestId('beatmap-set'), '前提：搜索把新下的 Bravo 筛掉了，列表里只有 Alpha').toHaveCount(1)
+    now = await state()
+    expect(now.songSelectActive).toBe(false)
+    expect(now.startMs).toBe(0)
+    expect(now.queueLength, '库里两张，队列是全库（搜索只剩 Alpha 也不裁小）').toBe(2)
+
+    // 关掉列表之后标志转真：选歌页前台，之后的轮播选行才回预览点。
+    await page.getByTestId('listing-close').click()
+    await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
+    await expect.poll(async () => (await state()).songSelectActive).toBe(true)
+    expect(errors).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+  })
 
   test('试听：点一下播放（点唱机让位），再点停止；同一时刻只响一个；停止与关掉浮层之后点唱机接着播', async ({ page, baseURL }) => {
     const { previewsPlaying, jukeboxPlaying, overlaps } = await installAudioProbe(page)

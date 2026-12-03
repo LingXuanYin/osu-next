@@ -2,10 +2,10 @@
 //
 // 两处原来各写了一份字段搬运和 `load` 体，只差归档怎么取：选歌页走自己带缓存的 `loadArchive`（连续点同一个集合里的不同难度，不重复解压），
 // 主菜单每首只放一次、缓存没有用处，且缓存要随库的改动作废、要常驻一份整包解压的内存，所以用不带缓存的取法。取法由调用方传进来，其余只有这一份。
-import { getArchiveFile, type BeatmapArchive } from '../beatmap/osz.ts'
+import { getArchiveFile, loadOszEntries, type BeatmapArchive } from '../beatmap/osz.ts'
 import { guessImageMime } from '../engine/backdrop/imageTexture.ts'
 import type { JukeboxTrack } from '../shell/jukebox.ts'
-import type { StoredDifficultyMeta } from '../storage/library.ts'
+import { library, type StoredBeatmapSetMeta, type StoredDifficultyMeta } from '../storage/library.ts'
 
 /**
  * 给一个集合里的一个具体难度建点唱机曲目：`id` 是集合 id（队列按集合去重），`diffKey` 标出具体是集合里哪个难度（`JukeboxTrack.diffKey`）。
@@ -51,4 +51,23 @@ export function jukeboxTrackFor(
       return { audioBytes, controlPoints: beatmap.controlPoints }
     },
   }
+}
+
+/** 124 / F-01：只解出这首要用的音频与那一份难度（在后台线程上），不解整份归档、不逐个解析集里的难度。不带缓存：库里每首只放一次，缓存要随库的改动作废、要常驻整包解压的内存。 */
+export async function loadArchiveUncached(setId: string, wanted: readonly string[]): Promise<BeatmapArchive | null> {
+  const raw = await library.raw.get(setId)
+  return raw ? loadOszEntries(raw.data, wanted) : null
+}
+
+/** 库里一个集合的点唱机曲目：取它存储顺序里的第一个难度（官方 `Beatmaps.FirstOrDefault()`，`MusicController.cs:363`）；一个难度都没有返回 `null`。主菜单起播与库变更同步（`App.svelte`）共用。 */
+export function jukeboxTrackForSetMeta(setMeta: StoredBeatmapSetMeta): JukeboxTrack | null {
+  const diff = setMeta.sets[0]
+  if (!diff) return null
+  return jukeboxTrackFor(setMeta.id, diff, loadArchiveUncached)
+}
+
+/** 整座库的点唱机曲目（每个集合一条）。 */
+export async function jukeboxTracksFromLibrary(): Promise<JukeboxTrack[]> {
+  const metas = await library.meta.values()
+  return metas.map(jukeboxTrackForSetMeta).filter((t): t is JukeboxTrack => t !== null)
 }

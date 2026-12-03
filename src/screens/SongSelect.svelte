@@ -124,6 +124,7 @@
     difficultyVariantLabel,
     displayRows,
     effectiveExpansion,
+    jukeboxLibraryQueue,
     jukeboxRepresentatives,
     randomCandidates as modelRandomCandidates,
     rememberAbsentSelection,
@@ -1674,7 +1675,12 @@
   // 时长；队列里每一项用集合 id 做 track id（`trackForRow()` 建立，选中具体难度时用
   // `jukebox.replaceQueueEntry()` 原地换成该难度自己的元数据，见 `selectRow()`）。
   // 43o（2b 裁定 2）：集合顺序保持现状——传 `sortedRows`（排序后的难度行），不传显示顺序，所以点唱机队列顺序不随分组模式变。
+  // 队列的**成员**不是「可见列表」而是整座库（见下面 `jukeboxQueueRows`）：这里的「可见」只决定队列前缀的顺序与代表难度。
   const uniqueSetRows = $derived(jukeboxRepresentatives(sortedRows))
+  /** 点唱机队列的行 = **整座库**，不只是通过筛选的那些（`uniqueSetRows` 只是它的前缀）。官方 `MusicController` 的上一首 / 下一首候选是全库可用谱面集
+   *  （`getBeatmapSets()`，`MusicController.cs:459-464`），不看选歌页的搜索、筛选、模式。此前队列只推 `uniqueSetRows`：搜索筛到一首、回主菜单，队列就只剩那一首，主菜单单曲循环；
+   *  新导入的集合被筛掉时，选中它也找不到队列槽位。见 `jukeboxLibraryQueue`。 */
+  const jukeboxQueueRows = $derived(jukeboxLibraryQueue(uniqueSetRows, allRows, allRowsUnfiltered))
 
   /** 给定一行（某个集合下的某个具体难度）构建它对应的 `JukeboxTrack`——**核实方证伪第二轮 #3
    *  第三处**：这个函数在两处以不同的调用意图被复用：
@@ -1725,7 +1731,7 @@
    *  **43m-c：槽位读全局选中，不读轮播选中**（官方点唱机跟 `Beatmap.Value`，`MusicController.cs:97-101`）。点唱机此刻放的是全局那一份；
    *  防抖窗口里轮播已经换了、全局还没换，这时重建队列若仍读轮播，槽位会装上轮播的难度键，与点唱机当前曲目不一致，回声处理函数会把它误当成「用户换了曲」而收养（设计报告 §3.4）。 */
   $effect(() => {
-    const rows = uniqueSetRows
+    const rows = jukeboxQueueRows
     const key = rows.map((r) => r.set.id).join('|')
     if (key === jukeboxQueueKey) return
     jukeboxQueueKey = key
@@ -1774,7 +1780,9 @@
     }
     if (decision !== 'adopt' || track === null) return
     const key = trackKeyOf(track)
-    const row = sortedRows.find((r) => rowStarKey(r) === key)
+    // 队列是整座库（`jukeboxQueueRows`），点唱机换到的集合可能被当前搜索 / 筛选筛掉：官方全局选中不看筛选（`ensureGlobalBeatmapValid` 的有效性判据只看隐藏 / 删除，`SongSelect.cs:642-657`，
+    // 见 49m 的注释），所以通过筛选的行里找不到时，退到未被软隐藏的全部行里找；只收当前模式的行（`adoptJukeboxRow` 不切模式，官方 `ensureGlobalBeatmapValid` 也不切）。
+    const row = sortedRows.find((r) => rowStarKey(r) === key) ?? allRows.find((r) => r.diff.mode === untrack(() => $globalRuleset) && rowStarKey(r) === key)
     if (row) adoptJukeboxRow(row)
   }
 
@@ -2332,7 +2340,8 @@
     const outer = drivingJukebox
     drivingJukebox = true
     try {
-      jukebox.replaceQueueEntry(trackForRow(row))
+      // upsert：目标集合还没进队列（队列由上面的 `$effect` 推，可能还没跑；或刚导入 / 刚下载）时先入队再起播，不再静默丢（`jukebox.ts` `upsertQueueEntry`）。
+      jukebox.upsertQueueEntry(trackForRow(row))
       jukebox.ensurePlaying(row.set.id)
     } finally {
       drivingJukebox = outer
@@ -3520,7 +3529,7 @@
     } else {
       const current = jukebox.currentTrack
       const snapshot = jukebox.getSnapshot()
-      if (current && !snapshot.playing && !snapshot.startPending) jukebox.play(current.id)
+      if (current && !snapshot.playing && !snapshot.startPending) jukebox.play(current.id, 'screen') // 官方 `Play(restart: true)` 回预览点；`play(id)` 缺省是 0:00（主动点歌）
     }
     // **核实方证伪第二轮 #2**：反方向同步——点唱机换曲时选歌页的选中行跟着变。
     unsubscribeJukebox = jukebox.subscribe(syncSelectedFromJukebox)

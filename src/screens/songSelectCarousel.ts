@@ -501,6 +501,30 @@ export function jukeboxRepresentatives(rows: readonly SongSelectRow[]): SongSele
 }
 
 /**
+ * 点唱机队列的行（整座库）：官方 `MusicController` 的上一首 / 下一首候选是全库可用谱面集（`getBeatmapSets()`，`MusicController.cs:459-464`：`!DeletePending`，再去掉受保护 / 季节性的），
+ * 完全不看选歌页的搜索、筛选与模式——队列因此不能只由「通过筛选的行」决定，否则选歌页搜到一首、回主菜单就只剩单曲循环。
+ *
+ * 顺序：先是 `visible`（通过筛选的行，显示顺序里的集合代表难度，即 `jukeboxRepresentatives` 的结果，保持 43o 裁定的「队列顺序按排序后的行」），
+ * 再是 `fallbackTiers` 里依次补上的、前面没出现过的集合（每个集合取该层里存储顺序最靠前的难度）。层的用法：先传未被软隐藏的全部行（隐藏的难度不当代表，除非整个集合都被隐藏），
+ * 再传含隐藏的全部行。每个集合恰好一条。
+ */
+export function jukeboxLibraryQueue(
+  visible: readonly SongSelectRow[],
+  ...fallbackTiers: ReadonlyArray<readonly SongSelectRow[]>
+): SongSelectRow[] {
+  const out = [...visible]
+  const seen = new Set(out.map((r) => r.set.id))
+  for (const tier of fallbackTiers) {
+    for (const row of jukeboxRepresentatives(tier)) {
+      if (seen.has(row.set.id)) continue
+      seen.add(row.set.id)
+      out.push(row)
+    }
+  }
+  return out
+}
+
+/**
  * 难度面板上的变体文字（`PanelBeatmap.cs:286-303` `updateKeyCount`）：只有 mania 有「变体」（`AvailableVariants.Count() > 1`），
  * 文字是 `[{GetVariantName(GetKeyCount)}] `。`GetKeyCount` = `ManiaBeatmapConverter.TotalColumns`（`ManiaRuleset.cs:519-523`）：
  * 源谱面本就是 mania ⇒ `(int)Math.Max(1, Math.Round(CS))`，超过 10 列拆双舞台后取每舞台列数 × 2（奇数损失一列，`ManiaBeatmapConverter.cs:68-73`）；

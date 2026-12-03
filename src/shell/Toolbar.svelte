@@ -109,6 +109,23 @@
     // 测试专用钩子（与 `__owPushTestNotification` 同一惯例：无条件暴露）。
     if (__OW_TEST_HOOKS__) {
       ;(window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs = () => jukebox.currentStartMs()
+      // 点唱机状态的一次性读数与 seek：e2e 断言队列长度、当前曲目、是否在播、选歌页标志（谱面列表开着时应为假）与起播位置用。
+      ;(window as unknown as { __owJukeboxProbe?: unknown }).__owJukeboxProbe = {
+        state: () => ({
+          queueLength: jukebox.getSnapshot().queue.length,
+          currentId: jukebox.currentTrack?.id ?? null,
+          currentTitle: jukebox.currentTrack?.title ?? null,
+          trackPreviewTime: jukebox.currentTrack?.previewTime ?? null,
+          trackLengthMs: jukebox.currentTrack?.lengthMs ?? null,
+          playing: jukebox.getSnapshot().playing,
+          startPending: jukebox.getSnapshot().startPending,
+          songSelectActive: jukebox.songSelectActive,
+          startMs: jukebox.currentStartMs(),
+          timeMs: jukebox.currentTimeMs(),
+          lengthMs: jukebox.currentLengthMs(),
+        }),
+        seekToMs: (ms: number) => jukebox.seekToMs(ms),
+      }
       ;(window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue = (n: number) => {
         jukebox.setQueue(
           Array.from({ length: n }, (_, i) => ({
@@ -143,6 +160,7 @@
       window.removeEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
       if (__OW_TEST_HOOKS__) {
         delete (window as unknown as { __owJukeboxStartMs?: () => number | null }).__owJukeboxStartMs
+        delete (window as unknown as { __owJukeboxProbe?: unknown }).__owJukeboxProbe
         delete (window as unknown as { __owJukeboxFillTestQueue?: (n: number) => void }).__owJukeboxFillTestQueue
       }
     }

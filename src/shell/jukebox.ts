@@ -305,6 +305,10 @@ export class JukeboxPlayer {
    *  是否真的换了预览起点"（票面 gap4 的回归用例：同一谱面集两个难度用不同 `previewTime`，
    *  断言点唱机播的是被点开的那个的起点，不是集合代表难度的）。 */
   #currentStartSeconds: number | null = null
+  /** 「上一首」的计时基准（秒）：**本次起播**（或本轮预览循环、或上一次「重播当前」）开始时元素所在的位置。`prev()` 比的是 `当前位置 - 基准`（本次起播后已播的时长），
+   *  不是绝对位置——选歌页从预览点（常 60 s 以上）起播，绝对位置一开始就 ≥ 5 s，刚起播按「上一首」会永远只是重播当前。
+   *  与 `#currentStartSeconds` 分开：那个是 e2e 观测「这次是从哪起播的」用的，不随循环回绕与重播而变；这个随它们重置。 */
+  #elapsedBaseSeconds = 0
   /** 每次真正开始播放一首曲目递增——`songSelectPreview.ts` 同款「迟到的异步回调必须能识别自己已经
    *  过期」护栏。 */
   #generation = 0
@@ -314,9 +318,11 @@ export class JukeboxPlayer {
    *
    *  **官方出处**（`git show pinned-b11b274d:osu.Game/Overlays/MusicController.cs`）：
    *  - `:120` `IsPlaying => CurrentTrack.IsRunning`——「在播」问的是音轨是否真的在走，不是记账旗标。窗口里
-   *    没有元素，所以 `#playing` 必为假（`#teardownElement()` 复位它），浮层不再把按钮显示成「暂停」。
-   *    `:212-223` `TogglePause()` 同样按 `CurrentTrack.IsRunning` 分流：没在走就是 `Play(requestedByUser: true)`，
-   *    所以窗口里按钮显示「播放」、按下去走 `resume(true)`，与官方一致。
+   *    没有元素，所以 `#playing` 必为假（`#teardownElement()` 复位它）。
+   *    `:212-223` `TogglePause()` 官方按 `CurrentTrack.IsRunning` 分流：没在走就是 `Play(requestedByUser: true)`。
+   *    **偏离官方：Iris 2026-12 反馈，经 AGY 转达**：官方的这一段只有一帧，本站是异步取档（150 ms–3 s），期间显示成静态「播放」会让用户反复乱点，
+   *    所以浮层的播放 / 暂停钮在开播请求在飞时（`startPending`）显示「暂停」，`togglePlayPause()` 同样按这个意图分流：加载窗口里点它 = `pause(true)`，
+   *    把 `'play'` 改成 `'hold'`（取消开播意图）；窗口里已经暂停（`'hold'`）时它才是「播放」、走 `resume(true)`。
    *  - 「音轨在、没在走」就是官方的暂停态：`:515-533` `changeTrack()` 无论播不播都建好新音轨并让它成为
    *    `CurrentTrack`（`:528`）；`:198-206` `Stop()` 只停音轨、停在原位；`:174-187` `Play()` 对已建好但没在走的
    *    音轨调 `StartAsync()`（`:185`）。所以 `'hold'` 落成「元素建好、停在预览起点、不 `play()`」，之后 `resume()`
@@ -406,6 +412,11 @@ export class JukeboxPlayer {
    *  标志在两处被读：`#startTrack` 决定起播位置（选歌页 = 预览起点，其它 = 0），`ended` 监听器决定放完回预览起点还是接下一首。 */
   setSongSelectActive(active: boolean): void {
     this.#songSelectActive = active
+  }
+
+  /** 当前是不是「选歌页在前台」（`setSongSelectActive` 置的那个标志；测试钩子读它）。 */
+  get songSelectActive(): boolean {
+    return this.#songSelectActive
   }
 
   /** 对外显示的锁：挂着结算页音轨时不算锁（见 `JukeboxExternalTrack`：下一首、上一首要能把它换掉）。屏幕自己进出游玩取还的锁在 `#selectionLocked`。 */
@@ -664,6 +675,7 @@ export class JukeboxPlayer {
     this.#mediaSource = null
     this.#currentControlPoints = null
     this.#currentStartSeconds = null
+    this.#elapsedBaseSeconds = 0
     if (this.#objectUrl) {
       this.#host.revokeObjectUrl(this.#objectUrl)
       this.#objectUrl = null
@@ -748,8 +760,12 @@ export class JukeboxPlayer {
     return this.#ensureStereoAnalysers().right
   }
 
-  /** @param autoAdvanceBudget #91：顺播（非选歌页 `ended`）专用——这首加载失败时还能自动往后跳几次（0 = 不跳，手动换曲与选歌页都是 0）。 */
-  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0): Promise<void> {
+  /** @param autoAdvanceBudget #91：顺播（非选歌页 `ended`）专用——这首加载失败时还能自动往后跳几次（0 = 不跳，手动换曲与选歌页都是 0）。
+   *  @param startAt 起播位置的来源：`'screen'` = 按此刻的屏幕（选歌页是预览点，其它屏是 0）；`'zero'` = 一律曲目的 0:00（主动操作：浮层点曲目、下一首、上一首、热键）。
+   *  **偏离官方：Iris 2026-12 反馈，经 AGY 转达**。官方 `SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）在选歌页期间 `PrepareTrackForPreview(true)`，
+   *  此后音轨 `Restart()` 一律回 `RestartPoint`（预览点）：选歌页上按下一首 / 上一首（`MusicController.cs:346-373`、`:242-252` 的 `restartTrack()`，`:448-453`）也是从预览点起。
+   *  本站要求用户主动点歌 / 切歌从头放整首；只有选歌页轮播选行（`ensurePlaying(id)`）才从预览点起，放完回预览点的循环（`ended` 监听器）照旧。 */
+  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' = 'screen'): Promise<void> {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
     const myGeneration = this.#generation
@@ -800,8 +816,9 @@ export class JukeboxPlayer {
     // （`MusicController.restartTrack` → `Track.Restart()`，`RestartPoint` 缺省 0，`MusicController.cs:448-453`），放完由 `ended` 接下一首（`:544-548` `onTrackCompleted`）。
     // 起播位置按**此刻**的屏幕定（`await track.load()` 之后读，避开屏幕切换与加载的先后竞态）；放完时的循环 / 接续在 `ended` 触发那一刻再读一次标志，不在这里捕获。
     const previewSeconds = previewStartMs(track.previewTime, track.lengthMs) / 1000
-    const startSeconds = this.#songSelectActive ? previewSeconds : 0
+    const startSeconds = this.#songSelectActive && startAt === 'screen' ? previewSeconds : 0
     this.#currentStartSeconds = startSeconds
+    this.#elapsedBaseSeconds = startSeconds
     const element = this.#host.createElement(url)
     element.currentTime = startSeconds
     this.#applyAdjustment(element) // 49e：新曲目带当前调整（选歌页按已选 mod 设的速率与变调方式）
@@ -820,6 +837,7 @@ export class JukeboxPlayer {
         return
       }
       element.currentTime = previewSeconds
+      this.#elapsedBaseSeconds = previewSeconds // 循环回绕 = 新的一轮起播：「上一首」的已播时长从这一轮的预览点重新算（见 `prev()`）
       if (this.#previewHeld) return // #73：试听占着音频，不在它底下重播；放回时 `resume()` 从预览起点接着播
       // 修复轮 6 item 6（核实第 5 轮三·3，更正）：此前这里把 AbortError 的成因写成应用自己的
       // `pause()` 与这次重播交叉，并引了一个具体行号——这条因果叙述没有证据，引用的行号也已过期。
@@ -926,12 +944,49 @@ export class JukeboxPlayer {
     this.#emit()
   }
 
+  /** `replaceQueueEntry` 的「没有就加」版：同 `id` 已在队列里就原位替换（同 `replaceQueueEntry`），不在就**追加到队尾**。选歌页选中一行时用它——目标集合可能还没进队列
+   *  （队列由另一条 `$effect` 推进来，还没跑；或刚导入 / 刚下载的集合），此前这里静默空操作，点唱机就留在旧曲目上。
+   *  追加只往 `#queue` 与 `#order` 末尾各加一项：当前位置、本轮洗牌的顺序与已走步数都不动（新曲目在本轮最后才轮到），不打断「一轮内不重复」。
+   *  这个 `id` 若被 `retainPresent` 标过缺（库里删过又导入回来），此刻不再算缺。 */
+  upsertQueueEntry(track: JukeboxTrack): void {
+    const idx = this.#queue.findIndex((t) => t.id === track.id)
+    if (idx >= 0) {
+      this.#queue[idx] = track
+    } else {
+      this.#queue = [...this.#queue, track]
+      this.#order.push(this.#queue.length - 1)
+    }
+    this.#missing.delete(track.id)
+    this.#emit()
+  }
+
+  /** 库里有、队列里没有的曲目追加进来（`jukeboxLibrarySync.ts` 在库变了——导入、下载——之后调；与 `retainPresent` 成对）。已在队列里的条目（含用户选的具体难度）、当前曲目、
+   *  播放状态、洗牌顺序都不动；没有要追加的就什么都不做（队列引用不变）。官方 `MusicController` 的候选是全库可用谱面集（`getBeatmapSets()`，`MusicController.cs:459-464`），
+   *  不看选歌页的筛选；所以队列要随库增长，不能只靠选歌页挂载时推一次。 */
+  addMissing(tracks: readonly JukeboxTrack[]): void {
+    const have = new Set(this.#queue.map((t) => t.id))
+    const fresh = tracks.filter((t) => {
+      if (have.has(t.id)) return false
+      have.add(t.id)
+      return true
+    })
+    let changed = false
+    for (const t of tracks) changed = this.#missing.delete(t.id) || changed
+    if (fresh.length > 0) {
+      const base = this.#queue.length
+      this.#queue = [...this.#queue, ...fresh]
+      for (let i = 0; i < fresh.length; i++) this.#order.push(base + i)
+      changed = true
+    }
+    if (changed) this.#emit()
+  }
+
   /** 用给定 `id` 定位队列位置并（重新）开始播放——不触碰 `#userPauseRequested`，供
    *  `ensurePlaying()` 的"新曲目"分支复用（官方 `ensurePlayingSelected()` 里的
    *  `music.Play(isNewTrack)` 调用没有传 `requestedByUser`，因此不清空
    *  `UserPauseRequested`——见该字段头注释的默认参数分析）。用户显式点选一首曲目视为一轮的
    *  新起点——`#roundSteps` 归零，不与「点选之前恰好走到哪一步」纠缠。 */
-  #selectAndStart(trackId: string, bypassLock = false): boolean {
+  #selectAndStart(trackId: string, bypassLock = false, startAt: 'screen' | 'zero' = 'screen'): boolean {
     // 38g：官方选歌页设全局选中（`SongSelect.cs:545-563` `Beatmap.Value = …`）在租约期间被禁用。`play(id)` 在入口就返回，
     // 走到这里的只有 `ensurePlaying(新 id)`。
     if (this.#selectionLocked && !bypassLock) return false
@@ -944,7 +999,7 @@ export class JukeboxPlayer {
     this.#roundSteps = 0
     const track = this.#queue[queueIndex]!
     this.#dropMissing() // 300：离开的旧当前曲目若已不在库里，此刻拿掉（`track` 已经取出，下标变了也不影响）
-    void this.#startTrack(track).catch(ignoreReportedStorageFailure)
+    void this.#startTrack(track, 0, startAt).catch(ignoreReportedStorageFailure)
     this.#emit()
     return true
   }
@@ -966,15 +1021,18 @@ export class JukeboxPlayer {
    *  清空 `UserPauseRequested`（`MusicController.cs`：`if (requestedByUser) UserPauseRequested =
    *  false;`），保证"用户刚手动选了一首"之后，`ensurePlaying()` 不会因为一个已经过期的手动暂停
    *  标记而拒绝之后的自动续播。选歌页的 `selectRow()`**不**调这个方法——它调的是下面语义更贴切
-   *  的 `ensurePlaying()`，见其头注释与核实方证伪第二轮 #1/#3。 */
-  play(trackId: string): void {
+   *  的 `ensurePlaying()`，见其头注释与核实方证伪第二轮 #1/#3。
+   *
+   *  `startAt` 缺省 `'zero'`：用户主动点歌从 0:00 起播整首（偏离官方，见 `#startTrack`）。选歌页进场时对当前曲目的重开（`SongSelect.svelte` 的 `'enter'` 路径，
+   *  官方 `Play(restart: true)` 回预览点）传 `'screen'`，照屏幕走。 */
+  play(trackId: string, startAt: 'screen' | 'zero' = 'zero'): void {
     // 38g：必须在清 `#userPauseRequested` **之前**返回——被忽略的点选不是一次生效的「用户显式要播」。
     if (!this.#canChangeTrack()) return
     if (this.#missing.has(trackId)) return // 300：已经不在库里，不播（也不算一次用户的显式播放请求）
     const hadExternal = this.#external !== null // 挂着结算页音轨时 `canChangeTrack` 放行了锁；停掉它之后挂载状态没了，这一次换曲要明说绕过
     this.#dropExternal()
     this.#userPauseRequested = false
-    this.#selectAndStart(trackId, hadExternal)
+    this.#selectAndStart(trackId, hadExternal, startAt)
   }
 
   /** @param requestedByUser 官方 `Stop(bool requestedByUser = false)`：只会把
@@ -1031,8 +1089,8 @@ export class JukeboxPlayer {
     }
     if (this.#pendingLoad !== null) {
       // 38e：加载还在飞（此时必然没有元素）——只把意图翻回「加载完成后播」，不重新 `#startTrack`：
-      // 那会作废正在进行的加载、白白重来一次。窗口里 `#playing` 为假，浮层按钮显示「播放」、
-      // `togglePlayPause()` 走到这里，`ensurePlaying()` 的两条续播路径也走到这里。
+      // 那会作废正在进行的加载、白白重来一次。窗口里已被暂停（`'hold'`）时浮层按钮显示「播放」、
+      // `togglePlayPause()` 走到这里（`'play'` 时它显示「暂停」、走 `pause(true)`），`ensurePlaying()` 的两条续播路径也走到这里。
       this.#pendingLoad = 'play'
       return
     }
@@ -1078,7 +1136,9 @@ export class JukeboxPlayer {
     // `Stop(true)` / `Play(requestedByUser: true)`）。
     // #73：试听占用中 `#playing` 恒假，按放回意图切：意图为真 → 用户暂停（放回时不播），意图为假 → 用户要播（放回时才响）。
     // #17 PR-1：结算页的音轨挂着时，它在放就算在播；暂停 / 继续走 `pause(true)` / `resume(true)`，所以用户暂停标记照样置上（回主菜单时不会把旧歌放起来）。
-    if (this.#playing || (this.#external?.isPlaying() ?? false) || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
+    // 浮层的播放 / 暂停钮显示「暂停」的三种状态（在播、开播请求在飞、试听让位中会接着播）与这里的判据是同一份：显示什么，点下去就做什么——
+    // 开播请求在飞（`#pendingLoad === 'play'` 加载中，或 `#confirming` 元素已建好、`play()` 还没兑现）点「暂停」= 取消开播意图（`pause(true)` 把它们翻成 hold / 清掉）。
+    if (this.#playing || this.#pendingLoad === 'play' || this.#confirming || (this.#external?.isPlaying() ?? false) || (this.#previewHeld && this.#resumeAfterHold)) this.pause(true)
     else this.resume(true)
   }
 
@@ -1108,13 +1168,16 @@ export class JukeboxPlayer {
    *    "确实不是用户自己暂停的"前提下才继续，且 `resume()` 从 `#element` 已经暂停在的位置接着播，
    *    不会被拉回预览起点（官方注释原文："This is important so that when exiting gameplay, the
    *    track is not restarted back to the preview point."，同一处方法头注释）。 */
-  ensurePlaying(trackId?: string): void {
+  ensurePlaying(trackId?: string, track?: JukeboxTrack): void {
     if (trackId === undefined) {
       if (!this.#playing && !this.#userPauseRequested && this.currentTrack) this.resume()
       return
     }
-    const track = this.#queue.find((t) => t.id === trackId)
-    if (!track || this.#missing.has(track.id)) return
+    // 目标不在队列里（刚导入 / 刚下载的集合，队列还没轮到它）：调用方带了曲目就先 upsert 再起播，不再静默丢。没带曲目就只能空操作（调用方有责任带上）。
+    // 带了曲目且已在队列里：不动那一项（槽位的曲目由调用方先 `replaceQueueEntry` / `upsertQueueEntry`）。
+    if (track && !this.#missing.has(trackId) && !this.#queue.some((t) => t.id === trackId)) this.upsertQueueEntry(track)
+    const queued = this.#queue.find((t) => t.id === trackId)
+    if (!queued || this.#missing.has(queued.id)) return
     const isNewTrack = this.currentTrack?.id !== trackId
     if (this.#playing && !isNewTrack) return // `!track.IsRunning` 不成立——已经在播这首，空操作
     if (this.#userPauseRequested && !isNewTrack) return // 用户自己暂停过、且不是新曲目——保持暂停
@@ -1169,7 +1232,7 @@ export class JukeboxPlayer {
     this.#dropMissing() // 300：离开的那首若已不在库里，此刻拿掉（下面按新的位置取曲目）
     const queueIndex = this.#order[this.#currentPos]
     const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
-    if (track) void this.#startTrack(track, autoAdvanceBudget).catch(ignoreReportedStorageFailure)
+    if (track) void this.#startTrack(track, autoAdvanceBudget, 'zero').catch(ignoreReportedStorageFailure)
     this.#emit()
   }
 
@@ -1177,38 +1240,43 @@ export class JukeboxPlayer {
     this.#step(1)
   }
 
-  /** 官方 `MusicController.prev()`（`git show pinned-b11b274d:osu.Game/Overlays/
-   *  MusicController.cs:242-252`）：
+  /** 官方 `MusicController.prev()`（`git show pinned-b11b274d:osu.Game/Overlays/MusicController.cs:242-252`）：
    *
    *  ```csharp
    *  double currentTrackPosition = CurrentTrack.CurrentTime;
    *  if (currentTrackPosition >= restart_cutoff_point) { SeekTo(0); return PreviousTrackResult.Restart; }
    *  ```
    *
-   *  **核实方证伪第二轮 #9 修复**：比较对象是 `CurrentTrack.CurrentTime`——曲目在其**自身完整
-   *  时间轴上的绝对播放位置**——不是"这次播放开始以来经过了多久"。早期版本算的是
-   *  `currentTimeMs() - #currentStartSeconds*1000`（相对预览起点重新计时的"经过时长"），
-   *  两者在预览场景下几乎总是不同：`previewStartMs()` 通常落在曲目中段（远大于 5 秒），
-   *  于是绝对位置从一开始就 ≥ 5000ms——按官方语义，预览播放期间按"上一首"几乎总是走
-   *  "重播当前曲目"这一支，而不是相对计时版本允许的"开局几秒内可以连续跳过好几首"。
+   *  **偏离官方：Iris 2026-12 反馈，经 AGY 转达**——比较对象不是官方的绝对位置 `CurrentTrack.CurrentTime`，而是**本次起播后已播的时长**（`playedSinceStartMs`，基准见
+   *  `#elapsedBaseSeconds`）。原因：选歌页从预览点（`SongSelect.cs:512-521` `beginLooping` 的 `RestartPoint`，常在 60 s 以上）起播，官方在那里刚起播按上一首也走「重播」；
+   *  本站要求刚起播就能切到上一首。选歌页以外的屏幕起播点就是 0、重播之后基准也归零，那时两种判据逐值相同，行为与官方 `prev()` 一致。
+   *  计时基准的变化点：起播（`#startTrack`，选歌页轮播选行是预览点，其它是 0）、选歌页循环回绕到预览点（`ended` 监听器：新的一轮从预览点重新算）、重播当前（归零）；
+   *  用户拖进度条不改基准，位置落在基准之前时回退到绝对位置判据（没有「起播后」可言，也就是官方的行为）。
    *
-   *  重播目标同样是官方的字面 `SeekTo(0)`——**曲目真正的 0 秒，不是预览起点**。`SeekTo` 转发到
-   *  `CurrentTrack.Seek(position)`（`MusicController.cs:129-137`），是一次接受调用方给定字面值
-   *  的直接 seek；`RestartPoint`（预览起点）只被 `Track.Restart()`/`RestartAsync()` 读取
-   *  （`git show pinned-framework-2026.629.0:osu.Framework/Audio/Track/Track.cs:47-53`：
-   *  `Restart()` 才 `Seek(RestartPoint)`），`prev()` 走的是 `SeekTo` 这条路径，与
-   *  `RestartPoint`/预览起点无关。这里同样 seek 回字面 `0`，不是 `#currentStartSeconds`。 */
+   *  重播目标仍是官方的字面 `SeekTo(0)`——**曲目真正的 0 秒，不是预览起点**：`SeekTo` 转发到 `CurrentTrack.Seek(position)`（`MusicController.cs:129-137`），接受调用方给定的字面值；
+   *  `RestartPoint`（预览起点）只被 `Track.Restart()` / `RestartAsync()` 读取（`git show pinned-framework-2026.629.0:osu.Framework/Audio/Track/Track.cs:47-53`），`prev()` 走的是 `SeekTo`。
+   *
+   *  真的切到上一首时起播位置是 0:00（偏离官方，见 `#startTrack` 的 `startAt`）。 */
   prev(): void {
     // 38g：官方 `prev()` 第一行（`MusicController.cs:244-245`）早于「播过 5 s 就重播」的 seek（`:249-253`），所以重播也一并挡。
     if (!this.#canChangeTrack()) return
     // 结算页的音轨挂着：上一首就是换到点唱机队列里的上一首，不走下面「放过 5 s 就重播当前」（那是对点唱机自己那条元素说的）。
     const hadExternal = this.#external !== null
-    if (!hadExternal && this.#element && this.currentTimeMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
+    if (!hadExternal && this.#element && this.playedSinceStartMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {
       this.#element.currentTime = 0
+      this.#elapsedBaseSeconds = 0 // 重播之后计时基准归零：紧接着再按就是真的切到上一首
       this.#emit()
       return
     }
     this.#step(-1)
+  }
+
+  /** `prev()` 用的「本次起播后已播的时长」（毫秒；音乐热键的「重播」提示也读它，与 `prev()` 同一个判据）：`当前位置 - 计时基准`（基准见 `#elapsedBaseSeconds`）。位置在基准之前（用户把进度条拖回了起播点之前）时没有「起播后」可言，
+   *  回退到官方的判据——位置本身（离曲目开头多远）。基准是 0 时（选歌页以外的屏幕起播、重播之后）与官方 `CurrentTrack.CurrentTime` 逐值相同。 */
+  playedSinceStartMs(): number {
+    const position = this.currentTimeMs()
+    const base = this.#elapsedBaseSeconds * 1000
+    return position >= base ? position - base : position
   }
 
   /** #73：谱面列表卡片试听开始占用音频（官方 `PreviewTrackManager.Get` 的 `Started` 回调：`PreviewTrackManager.cs:47-53` 给主音轨加音量 0 的调整）。
