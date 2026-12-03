@@ -20,6 +20,13 @@
   import { RIPPLE_INSET_PERCENT, rimGeometry } from '../screens/menu/logoRim.ts'
   import { liveMenuUnit } from '../screens/menu/menuUnit.ts'
   import { LOGO_CANVAS_EXTENT, traceVisualiserRound, visualiserBarWidth } from '../screens/menu/logoVisualiser.ts'
+  import { MENU_CURSOR_BOX, MENU_CURSOR_JOIN_RADIUS, menuCursorPath } from '../shell/menuCursorShape.ts'
+
+  // 菜单光标的几何与描边宽度，照 `MenuCursor.svelte` 的 script（:23-29）抄算式：那几个常量是组件实例内的 `const`，导不出来。
+  const ARROW_PATH = menuCursorPath()
+  const ARROW_JOIN_WIDTH = MENU_CURSOR_JOIN_RADIUS * 2
+  const ARROW_EDGE_WIDTH = ARROW_JOIN_WIDTH + 5
+  const ARROW_RIM_WIDTH = ARROW_JOIN_WIDTH + 7
 
   // 分组挂（官方 `ShaderPrecompiler`：「每个绘制帧只编一个，编译之间尽量画几帧」，`Loader.cs:114-116`）：浏览器里编译粒度管不到单个程序，
   // 按组来——每组第一次光栅完（`bootPrecompileInPage.ts` 等这组 CSS 动画 ready）再挂下一组，编译之间合成器能出帧，加载圈（265）不会整段停住。
@@ -177,11 +184,21 @@
     <div class="game-wide-flash"></div>
   {/if}
 
-  <!-- 菜单光标（`MenuCursor.svelte`）。 -->
+  <!-- 菜单光标（`MenuCursor.svelte`，结构与样式照抄；加法层不透明度固定 0.5，只为让它的组合被预编）。 -->
   {#if shown > 10}
     <div class="menu-cursor">
-      <svg class="arrow-body" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
-      <svg class="additive" viewBox="0 0 40 40"><path d="M2 2 L2 30 L10 23 L16 36 L22 33 L16 21 L27 21 Z" /></svg>
+      <div class="menu-cursor-body">
+        <svg class="arrow-body" viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
+          <path class="arrow-edge" d={ARROW_PATH} stroke-width={ARROW_EDGE_WIDTH} />
+          <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
+        </svg>
+        <div class="additive">
+          <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
+            <path class="arrow-rim" d={ARROW_PATH} stroke-width={ARROW_RIM_WIDTH} />
+            <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
+          </svg>
+        </div>
+      </div>
     </div>
   {/if}
 </div>
@@ -737,35 +754,53 @@
     position: absolute;
     left: 40%;
     top: 40%;
-    width: 40px;
-    height: 40px;
     will-change: transform, opacity;
     animation: pc-spin 700ms linear infinite;
   }
-  .menu-cursor svg {
+
+  .menu-cursor-body {
+    position: relative;
+    --mc-k: 1;
+    width: 28px;
+    height: 28px;
+  }
+
+  .menu-cursor-body svg {
     position: absolute;
-    inset: 0;
+    left: 0;
+    top: 0;
     width: 100%;
     height: 100%;
     overflow: visible;
+    display: block;
   }
-  .arrow-body path {
-    fill: var(--text-primary);
-    stroke: var(--surface-0);
-    stroke-width: 6;
+
+  .arrow-body {
+    filter: drop-shadow(0 calc(1px * var(--mc-k)) calc(1.5px * var(--mc-k)) hsl(0 0% 0% / 0.28));
+  }
+
+  .arrow-edge {
+    fill: var(--menu-cursor-edge);
+    stroke: var(--menu-cursor-edge);
     stroke-linejoin: round;
-    paint-order: stroke;
   }
+
+  .arrow-fill {
+    fill: var(--menu-cursor-fill);
+    stroke: var(--menu-cursor-fill);
+    stroke-linejoin: round;
+  }
+
   .additive {
+    position: absolute;
+    inset: 0;
     opacity: 0.5;
-    mix-blend-mode: plus-lighter;
   }
-  .additive path {
+
+  .arrow-rim {
     fill: var(--menu-cursor-additive);
     stroke: var(--menu-cursor-additive);
-    stroke-width: 8;
     stroke-linejoin: round;
-    filter: drop-shadow(0 0 4px var(--menu-cursor-additive));
   }
 
   /* 让需要在合成时变化的层真的成层、真的在变（透明度 / 变换动画），合成器那一侧的程序也编到。 */
