@@ -1,0 +1,235 @@
+// 漫游的查询与解析：URL 形状、镜像计划、响应解析、按镜像各存一份的游标。响应夹具是手写的合成 JSON，不含真实条目。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
+import type { SessionPick } from '../mirror/policy.ts'
+import { AllMirrorsFailedError, MirrorError, type MirrorId } from '../mirror/types.ts'
+import { createRoamSearcher, parseRoamSearch, planRoamSearch, roamPageUrl, ROAM_SORTS } from './query.ts'
+import { filters } from './fixtures.mts'
+
+const params = (url: string) => new URL(url).searchParams
+
+// ---- URL ----
+
+test('osu.direct：q 是 Meilisearch 过滤表达式（星级与时长的闭区间），带 sort、amount、offset、mode、status；上限不限时省掉上限条件', () => {
+  const f = filters({ mode: 'osu', stars: [3, 5], lengthSec: [45, 360] })
+  const url = roamPageUrl('osudirect', f, { rotation: 0, offset: 100 }, 50)
+  const u = new URL(url)
+  assert.equal(u.origin + u.pathname, 'https://osu.direct/api/v2/search')
+  assert.equal(
+    u.searchParams.get('q'),
+    '[beatmaps.mode_int = 0 AND beatmaps.difficulty_rating >= 3 AND beatmaps.difficulty_rating <= 5 AND beatmaps.total_length >= 45 AND beatmaps.total_length <= 360]',
+  )
+  assert.equal(u.searchParams.get('amount'), '50')
+  assert.equal(u.searchParams.get('offset'), '100')
+  assert.equal(u.searchParams.get('mode'), '0')
+  assert.equal(u.searchParams.get('status'), '1,2,3,4')
+  assert.equal(u.searchParams.get('sort'), ROAM_SORTS[0])
+  assert.ok(!url.includes('+'), '空格编码成 %20，不是 +')
+  const open = params(roamPageUrl('osudirect', filters({ stars: [3, null], lengthSec: [45, null] }), { rotation: 0, offset: 0 }, 50)).get('q')!
+  assert.ok(!open.includes('<='))
+  assert.ok(open.includes('difficulty_rating >= 3') && open.includes('total_length >= 45'))
+})
+
+test('osu.direct：mania 加键数条件；排序随 rotation 轮换（只用确认过能排序的字段）', () => {
+  const f = filters({ mode: 'mania', maniaKeys: 4 })
+  const q = params(roamPageUrl('osudirect', f, { rotation: 0, offset: 0 }, 50)).get('q')!
+  assert.ok(q.includes('beatmaps.mode_int = 3') && q.includes('beatmaps.cs = 4'))
+  assert.ok(!params(roamPageUrl('osudirect', filters({ mode: 'mania', maniaKeys: null }), { rotation: 0, offset: 0 }, 50)).get('q')!.includes('beatmaps.cs'))
+  const sorts = ROAM_SORTS.map((_, i) => params(roamPageUrl('osudirect', f, { rotation: i, offset: 0 }, 50)).get('sort'))
+  assert.deepEqual(sorts, [...ROAM_SORTS])
+  assert.ok(ROAM_SORTS.length >= 3 && new Set(ROAM_SORTS).size === ROAM_SORTS.length)
+  assert.equal(params(roamPageUrl('osudirect', f, { rotation: ROAM_SORTS.length, offset: 0 }, 50)).get('sort'), ROAM_SORTS[0], '轮换回绕')
+})
+
+test('Mino：只有 q（空）、limit、offset、mode、重复的 status；没有 sort，没有语法没确认过的星级 / 时长条件', () => {
+  const f = filters({ mode: 'taiko', category: 'ranked', stars: [3, 5] })
+  const u = new URL(roamPageUrl('mino', f, { rotation: 2, offset: 150 }, 50))
+  assert.equal(u.origin + u.pathname, 'https://catboy.best/api/v2/search')
+  assert.deepEqual([...u.searchParams.keys()].sort(), ['limit', 'mode', 'offset', 'q', 'status', 'status'])
+  assert.equal(u.searchParams.get('q'), '')
+  assert.equal(u.searchParams.get('limit'), '50')
+  assert.equal(u.searchParams.get('offset'), '150')
+  assert.equal(u.searchParams.get('mode'), '1')
+  assert.deepEqual(u.searchParams.getAll('status'), ['1', '2'])
+})
+
+test('类别 any：不带 status', () => {
+  assert.equal(params(roamPageUrl('osudirect', filters({ category: 'any' }), { rotation: 0, offset: 0 }, 50)).has('status'), false)
+  assert.equal(params(roamPageUrl('mino', filters({ category: 'any' }), { rotation: 0, offset: 0 }, 50)).has('status'), false)
+})
+
+test('包含 tag 只有一个时当全文关键字（两家都带）；多个时不发（全文大概是「且」，会把「至少一个」搜窄），交给客户端判', () => {
+  const one = filters({ includeTags: ['stream'] })
+  assert.equal(params(roamPageUrl('mino', one, { rotation: 0, offset: 0 }, 50)).get('q'), 'stream')
+  assert.ok(params(roamPageUrl('osudirect', one, { rotation: 0, offset: 0 }, 50)).get('q')!.endsWith('] stream'))
+  const two = filters({ includeTags: ['stream', 'jump'] })
+  assert.equal(params(roamPageUrl('mino', two, { rotation: 0, offset: 0 }, 50)).get('q'), '')
+  assert.ok(params(roamPageUrl('osudirect', two, { rotation: 0, offset: 0 }, 50)).get('q')!.endsWith(']'))
+})
+
+// ---- 镜像计划 ----
+
+const pickOf = (m: 'mino' | 'osudirect'): SessionPick => ({ current: () => m, succeeded: () => {} })
+
+test('镜像计划：自动 = [首选, 另一家]，永远没有 SayoBot；锁定只试锁定的那一家', () => {
+  assert.deepEqual(planRoamSearch('auto', pickOf('mino')), ['mino', 'osudirect'])
+  assert.deepEqual(planRoamSearch('auto', pickOf('osudirect')), ['osudirect', 'mino'])
+  assert.deepEqual(planRoamSearch('mino', pickOf('osudirect')), ['mino'])
+  assert.deepEqual(planRoamSearch('osudirect', pickOf('mino')), ['osudirect'])
+})
+
+// ---- 解析 ----
+
+const rawSet = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: 500,
+  title: 'T',
+  title_unicode: 'TU',
+  artist: 'A',
+  artist_unicode: 'AU',
+  creator: 'Mapper',
+  ranked: 1,
+  video: true,
+  tags: 'stream_practice  jump Tech',
+  ranked_date: '2020-05-01T00:00:00Z',
+  submitted_date: '2019-01-01T00:00:00Z',
+  covers: { card: 'https://assets.ppy.sh/beatmaps/500/covers/card.jpg' },
+  preview_url: 'https://b.ppy.sh/preview/500.mp3',
+  beatmaps: [
+    { id: 9001, mode_int: 3, version: '4K Hard', difficulty_rating: 3.4, total_length: 150, bpm: 170, cs: 4, count_circles: 300, count_sliders: 100, checksum: 'abc123' },
+    { id: 9002, mode_int: 0, version: 'Insane', difficulty_rating: 5.1, total_length: 151, bpm: 171.5, cs: 4, count_circles: 200, count_sliders: 50, checksum: 'def456' },
+  ],
+  ...over,
+})
+
+test('解析（Mino 与 osu.direct 同形）：集合与难度字段；年份取 ranked_date ?? submitted_date；tag 按空白切开且下划线当空白；mania 键数 round(cs)，其余 0', () => {
+  for (const mirror of ['mino', 'osudirect'] as const) {
+    const [s] = parseRoamSearch(mirror, [rawSet()])
+    assert.ok(s)
+    assert.equal(s.setId, 500)
+    assert.equal(s.titleUnicode, 'TU')
+    assert.equal(s.creator, 'Mapper')
+    assert.equal(s.status, 'ranked')
+    assert.equal(s.year, 2020)
+    assert.deepEqual(s.tags, ['stream', 'practice', 'jump', 'Tech'])
+    assert.equal(s.hasVideo, true)
+    assert.equal(s.coverUrl, 'https://assets.ppy.sh/beatmaps/500/covers/card.jpg')
+    assert.deepEqual(s.difficulties[0], { beatmapId: 9001, mode: 'mania', version: '4K Hard', stars: 3.4, lengthSec: 150, bpm: 170, keys: 4, circles: 300, sliders: 100, md5: 'abc123' })
+    assert.equal(s.difficulties[1]!.mode, 'osu')
+    assert.equal(s.difficulties[1]!.keys, 0)
+    assert.equal(s.difficulties[1]!.bpm, 171.5)
+  }
+})
+
+test('解析：没有 ranked_date 用 submitted_date；都没有或不是日期 -> year null；cs 小数四舍五入（上游 Math.Round）', () => {
+  assert.equal(parseRoamSearch('mino', [rawSet({ ranked_date: null })])[0]!.year, 2019)
+  assert.equal(parseRoamSearch('mino', [rawSet({ ranked_date: null, submitted_date: undefined })])[0]!.year, null)
+  assert.equal(parseRoamSearch('mino', [rawSet({ ranked_date: 'garbage', submitted_date: 'x' })])[0]!.year, null)
+  const m = rawSet({ beatmaps: [{ id: 1, mode_int: 3, cs: 6.6 }] })
+  assert.equal(parseRoamSearch('mino', [m])[0]!.difficulties[0]!.keys, 7)
+})
+
+test('解析：缺字段给安全缺省；没有在线号的难度和集合丢掉；非官方域名的封面回退到按 id 拼的官方地址；video 不是布尔 -> null', () => {
+  const sets = parseRoamSearch('osudirect', [
+    rawSet({ id: 'x' }),
+    rawSet({
+      id: 7,
+      covers: { card: 'https://evil.example/a.jpg' },
+      video: undefined,
+      beatmaps: [{ id: 0, mode_int: 0 }, { mode_int: 0 }, { id: 5, mode_int: 0 }, { id: 6, mode_int: 9 }, 'junk'],
+    }),
+  ])
+  assert.equal(sets.length, 1)
+  const s = sets[0]!
+  assert.equal(s.coverUrl, 'https://assets.ppy.sh/beatmaps/7/covers/card.jpg')
+  assert.equal(s.hasVideo, null)
+  assert.deepEqual(s.difficulties.map((d) => d.beatmapId), [5])
+  assert.deepEqual([s.difficulties[0]!.stars, s.difficulties[0]!.lengthSec, s.difficulties[0]!.md5, s.difficulties[0]!.circles], [0, 0, '', 0])
+})
+
+test('解析：响应不是数组抛 MirrorError(parse)；SayoBot 的搜索没有难度，漫游不用它，也抛', () => {
+  assert.throws(() => parseRoamSearch('mino', { error: 1 }), (e: unknown) => e instanceof MirrorError && e.kind === 'parse' && e.mirror === 'mino')
+  assert.throws(() => parseRoamSearch('sayobot', []), (e: unknown) => e instanceof MirrorError && e.kind === 'parse')
+})
+
+// ---- 搜索器：游标按镜像各存一份 ----
+
+/** 假的 searchWith：按计划依次试，`failing` 里的镜像抛网络错误；记录每次对 urlOf 的调用。 */
+function fakeClient(failing: ReadonlySet<MirrorId> = new Set()) {
+  const urls: string[] = []
+  const remembered: boolean[] = []
+  const searchWith = async <T,>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> => {
+    remembered.push(request.rememberPreferred)
+    const failures: MirrorError[] = []
+    for (const mirror of request.mirrors({ current: () => 'mino', succeeded: () => {} })) {
+      const url = request.urlOf(mirror)
+      urls.push(`${mirror} ${new URL(url).searchParams.get('offset')} ${new URL(url).searchParams.get('sort') ?? '-'}`)
+      if (failing.has(mirror)) {
+        failures.push(new MirrorError(mirror, 'network', 'down'))
+        continue
+      }
+      return { result: request.parse(mirror, []), mirror, failures }
+    }
+    throw new AllMirrorsFailedError(failures)
+  }
+  return { searchWith, urls, remembered }
+}
+
+const searcherOf = (client: ReturnType<typeof fakeClient>, over: Partial<Parameters<typeof createRoamSearcher>[0]> = {}) =>
+  createRoamSearcher({ searchWith: client.searchWith, filters: () => filters(), setting: () => 'auto', random: () => 0.5, pageSize: 50, ...over })
+
+test('搜索器：起点偏移在前 8 页里随机（random 0.5 -> 第 4 页 = 200），之后每成功一页推进一页', async () => {
+  const client = fakeClient()
+  const s = searcherOf(client)
+  await s.search(0)
+  await s.search(0)
+  await s.search(0)
+  assert.deepEqual(client.urls, ['mino 200 -', 'mino 250 -', 'mino 300 -'])
+})
+
+test('搜索器：回退时第二家用自己的起点与排序，不吃第一家的偏移；第一家的游标不推进；换回来仍从它自己的位置继续', async () => {
+  const down = new Set<MirrorId>(['mino'])
+  const client = fakeClient(down)
+  let r = 0
+  const s = searcherOf(client, { random: () => [0.5, 0.0, 0.25][r++ % 3]! })
+  const first = await s.search(1)
+  assert.equal(first.mirror, 'osudirect')
+  // mino 先抽到起点 4 页（200），失败；osu.direct 抽到起点 0 页，带 rotation 1 的排序
+  assert.deepEqual(client.urls, ['mino 200 -', `osudirect 0 ${ROAM_SORTS[1]}`])
+  down.clear()
+  client.urls.length = 0
+  await s.search(1)
+  assert.deepEqual(client.urls, ['mino 200 -'], 'mino 没成功过，游标还停在起点')
+  await s.search(1)
+  assert.deepEqual(client.urls, ['mino 200 -', 'mino 250 -'])
+})
+
+test('搜索器：rotation 变了，所有镜像的偏移与排序一起重置（重新抽起点）', async () => {
+  const client = fakeClient(new Set<MirrorId>(['mino']))
+  let r = 0
+  const s = searcherOf(client, { random: () => [0.0, 0.0, 0.5, 0.5][r++ % 4]! })
+  await s.search(0)
+  await s.search(0)
+  await s.search(1)
+  assert.deepEqual(client.urls, ['mino 0 -', `osudirect 0 ${ROAM_SORTS[0]}`, 'mino 0 -', `osudirect 50 ${ROAM_SORTS[0]}`, 'mino 200 -', `osudirect 200 ${ROAM_SORTS[1]}`])
+})
+
+test('搜索器：过滤条件变了也重置游标（偏移是跟查询绑定的）', async () => {
+  const client = fakeClient()
+  let current = filters({ stars: [3, 5] })
+  const s = searcherOf(client, { filters: () => current })
+  await s.search(0)
+  await s.search(0)
+  current = filters({ stars: [6, 7] })
+  await s.search(0)
+  assert.deepEqual(client.urls, ['mino 200 -', 'mino 250 -', 'mino 200 -'])
+})
+
+test('搜索器：自动时成功的镜像成为会话首选，用户锁定了镜像时不记；两家都失败把 AllMirrorsFailedError 抛出去', async () => {
+  const client = fakeClient()
+  await searcherOf(client).search(0)
+  await searcherOf(client, { setting: () => 'osudirect' }).search(0)
+  assert.deepEqual(client.remembered, [true, false])
+  assert.deepEqual(client.urls[1]!.split(' ')[0], 'osudirect')
+  await assert.rejects(searcherOf(fakeClient(new Set<MirrorId>(['mino', 'osudirect']))).search(0), (e: unknown) => e instanceof AllMirrorsFailedError)
+})

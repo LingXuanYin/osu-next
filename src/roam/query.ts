@@ -1,0 +1,203 @@
+// #87 漫游的查询与解析：把过滤条件翻成镜像的搜索地址，把响应翻成漫游自己的 `RoamSet`（不扩 `ListingCard`：它扔掉了漫游要用的难度字段）。
+// 不碰网络：请求经注入的 `searchWith`（`mirrorClient.searchWith`）发出，所以超时、回退、取消都留在镜像客户端那一处。
+//
+// 服务端只用已确认的参数（2026-12-03 在 osu.direct 上实测）：`mode`、`status`、`amount` / `limit`、`offset`；osu.direct 的 `q` 以 `[` 开头时是 Meilisearch 过滤表达式，
+// `sort` 实测可用 `ranked_date`、`play_count`、`favourite_count`（错的字段返回 400，浏览器里表现为「这家不可用」，所以轮换表只放确认过的）。
+// 嵌套数组上的条件是「任意一张难度命中」，不同字段的条件落不到同一张难度上：**服务端过滤只能缩小范围，最终裁决在客户端 `eligible()`**。
+// Mino 的搜索语法没有文档（`q=star>4` 的语义没确认），只用 `mode`、`status`、`offset`。
+//
+// 来源：排序轮换与查询条件的思路 ← lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
+//   · `ROAM_SORTS`            ← `Services/OsuApiClient.cs:101-118`（`CandidateSorts` 与 `BuildSortPlan`：换几种排序翻页，避免每次都是同一批）
+//   · `roamPageUrl` 的条件项  ← `Services/OsuApiClient.cs:133-262`（`SearchCandidatesInBatchesAsync` 的 `stars>= stars<= length>= length<= keys=` 查询）
+// 偏离：上游的 osu! API 用 `cursor_string` 翻页，镜像用偏移；所以「换排序必须重置游标」（上游 `:196-203`）在这里是「换镜像或换排序时偏移一起重置」。
+
+import { categoryStatuses, MODE_BY_INT, MODE_BY_NAME, MODE_INT, officialCoverUrl, officialPreviewUrl, statusOf, trustedMediaUrl } from '../mirror/adapters.ts'
+import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
+import type { SessionPick } from '../mirror/policy.ts'
+import { MirrorError, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
+import type { RulesetId } from '../beatmap/types.ts'
+import type { RoamDifficulty, RoamFilters, RoamSet } from './types.ts'
+
+/** osu.direct 的排序轮换（都实测确认过能排序）。偏移是跟排序绑定的，换排序要把偏移一起重置。 */
+export const ROAM_SORTS: readonly string[] = ['ranked_date:desc', 'play_count:desc', 'favourite_count:desc', 'ranked_date:asc']
+
+/** 起点偏移在前这么多页里随机，免得每次漫游都从最前面那批开始。 */
+export const ROAM_START_WINDOW_PAGES = 8
+
+export interface RoamCursor {
+  readonly rotation: number
+  readonly offset: number
+}
+
+type RoamMirror = 'mino' | 'osudirect'
+
+const enc = encodeURIComponent
+const query = (pairs: readonly (readonly [string, string])[]): string => pairs.map(([k, v]) => `${k}=${enc(v)}`).join('&')
+
+/** 只有一个包含 tag 时当全文关键字；多个时不发（全文大概是「且」，会把「至少命中一个」搜窄），交给客户端判。 */
+const keyword = (f: RoamFilters): string => (f.includeTags.length === 1 ? f.includeTags[0]! : '')
+
+function osuDirectFilter(f: RoamFilters): string {
+  const terms = [`beatmaps.mode_int = ${MODE_INT[f.mode]}`]
+  if (f.mode === 'mania' && f.maniaKeys !== null) terms.push(`beatmaps.cs = ${f.maniaKeys}`)
+  terms.push(`beatmaps.difficulty_rating >= ${f.stars[0]}`)
+  if (f.stars[1] !== null) terms.push(`beatmaps.difficulty_rating <= ${f.stars[1]}`)
+  terms.push(`beatmaps.total_length >= ${f.lengthSec[0]}`)
+  if (f.lengthSec[1] !== null) terms.push(`beatmaps.total_length <= ${f.lengthSec[1]}`)
+  return `[${terms.join(' AND ')}]`
+}
+
+export function roamPageUrl(mirror: RoamMirror, f: RoamFilters, cursor: RoamCursor, pageSize: number): string {
+  const statuses = categoryStatuses(f.category)
+  if (mirror === 'mino') {
+    const pairs: [string, string][] = [['q', keyword(f)], ['limit', String(pageSize)], ['offset', String(cursor.offset)]]
+    for (const s of statuses) pairs.push(['status', String(s)])
+    pairs.push(['mode', String(MODE_INT[f.mode])])
+    return `https://catboy.best/api/v2/search?${query(pairs)}`
+  }
+  const text = keyword(f)
+  const pairs: [string, string][] = [
+    ['q', text === '' ? osuDirectFilter(f) : `${osuDirectFilter(f)} ${text}`],
+    ['sort', ROAM_SORTS[((cursor.rotation % ROAM_SORTS.length) + ROAM_SORTS.length) % ROAM_SORTS.length]!],
+    ['amount', String(pageSize)],
+    ['offset', String(cursor.offset)],
+    ['mode', String(MODE_INT[f.mode])],
+  ]
+  if (statuses.length > 0) pairs.push(['status', statuses.join(',')])
+  return `https://osu.direct/api/v2/search?${query(pairs)}`
+}
+
+/** 漫游的搜索镜像计划：自动 = [会话首选, 另一家]，**不含 SayoBot**（它的搜索没有难度与星级）；用户锁定了镜像就只试那一家。 */
+export function planRoamSearch(setting: MirrorSetting, pick: SessionPick): MirrorId[] {
+  if (setting !== 'auto') return [setting]
+  const first = pick.current()
+  return [first, first === 'mino' ? 'osudirect' : 'mino']
+}
+
+// ---- 解析 ----
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+
+/** tag 字符串按空白切开，下划线当空白（上游 `AppSettings.ParseTags`，`Models/AppSettings.cs:422-445`；复合 tag 表不搬，匹配时按连续词，见 `filter.ts` 的 `hasTag`）。 */
+function parseTags(raw: unknown): string[] {
+  return str(raw).replace(/_/g, ' ').split(/\s+/).filter((w) => w !== '')
+}
+
+function yearOf(...dates: unknown[]): number | null {
+  for (const raw of dates) {
+    if (typeof raw !== 'string') continue
+    const t = Date.parse(raw)
+    if (!Number.isNaN(t)) return new Date(t).getUTCFullYear()
+  }
+  return null
+}
+
+function parseDifficulty(raw: unknown): RoamDifficulty | null {
+  if (!isRecord(raw) || typeof raw.id !== 'number' || !(raw.id > 0)) return null
+  const mode: RulesetId | undefined = typeof raw.mode_int === 'number' ? MODE_BY_INT[raw.mode_int] : MODE_BY_NAME[str(raw.mode)]
+  if (mode === undefined) return null
+  return {
+    beatmapId: raw.id,
+    mode,
+    version: str(raw.version),
+    stars: num(raw.difficulty_rating),
+    lengthSec: num(raw.total_length),
+    bpm: num(raw.bpm),
+    keys: mode === 'mania' ? Math.round(num(raw.cs)) : 0,
+    circles: num(raw.count_circles),
+    sliders: num(raw.count_sliders),
+    md5: str(raw.checksum),
+  }
+}
+
+function parseSet(raw: unknown): RoamSet | null {
+  if (!isRecord(raw) || typeof raw.id !== 'number' || !Number.isFinite(raw.id) || !(raw.id > 0)) return null
+  const setId = raw.id
+  const title = str(raw.title)
+  const artist = str(raw.artist)
+  const covers = isRecord(raw.covers) ? raw.covers : {}
+  return {
+    setId,
+    title,
+    titleUnicode: str(raw.title_unicode) || title,
+    artist,
+    artistUnicode: str(raw.artist_unicode) || artist,
+    creator: str(raw.creator),
+    status: statusOf(raw.ranked, raw.status),
+    year: yearOf(raw.ranked_date, raw.submitted_date),
+    tags: parseTags(raw.tags),
+    hasVideo: typeof raw.video === 'boolean' ? raw.video : null,
+    coverUrl: trustedMediaUrl(covers.card, 'assets.ppy.sh', officialCoverUrl(setId)),
+    previewUrl: trustedMediaUrl(raw.preview_url, 'b.ppy.sh', officialPreviewUrl(setId)),
+    difficulties: Array.isArray(raw.beatmaps) ? raw.beatmaps.map(parseDifficulty).filter((d): d is RoamDifficulty => d !== null) : [],
+  }
+}
+
+/** Mino 与 osu.direct 的搜索响应都是 osu! API v2 谱面集的数组。SayoBot 的搜索没有难度，漫游不用它。 */
+export function parseRoamSearch(mirror: MirrorId, json: unknown): RoamSet[] {
+  if (mirror === 'sayobot') throw new MirrorError(mirror, 'parse', 'sayobot: roam does not search with it (no difficulties in its list)')
+  if (!Array.isArray(json)) throw new MirrorError(mirror, 'parse', `${mirror}: search response is not an array`)
+  return json.map(parseSet).filter((s): s is RoamSet => s !== null)
+}
+
+// ---- 搜索器：游标按镜像各存一份 ----
+
+export interface RoamSearcherDeps {
+  /** `mirrorClient.searchWith`。 */
+  searchWith<T>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>>
+  /** 每次现读。 */
+  filters(): RoamFilters
+  setting(): MirrorSetting
+  random(): number
+  /** 缺省 50。 */
+  pageSize?: number
+}
+
+export interface RoamSearcher {
+  /** 取下一页。游标（起点偏移、已翻页数）按镜像各存一份，只推进给出结果的那家；回退到另一家时用它自己的游标。
+   *  `rotation` 或过滤条件变了，所有镜像的游标一起重置并重新抽起点。 */
+  search(rotation: number, signal?: AbortSignal): Promise<{ sets: RoamSet[]; mirror: MirrorId }>
+}
+
+interface MirrorCursor {
+  readonly key: string
+  readonly base: number
+  served: number
+}
+
+export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
+  const pageSize = deps.pageSize ?? 50
+  const cursors = new Map<MirrorId, MirrorCursor>()
+
+  const cursorOf = (mirror: MirrorId, key: string): MirrorCursor => {
+    let cursor = cursors.get(mirror)
+    if (cursor === undefined || cursor.key !== key) {
+      cursor = { key, base: Math.floor(deps.random() * ROAM_START_WINDOW_PAGES) * pageSize, served: 0 }
+      cursors.set(mirror, cursor)
+    }
+    return cursor
+  }
+
+  return {
+    async search(rotation, signal) {
+      const filters = deps.filters()
+      const key = `${rotation}|${JSON.stringify(filters)}`
+      const setting = deps.setting()
+      const out = await deps.searchWith<RoamSet[]>({
+        mirrors: (pick) => planRoamSearch(setting, pick),
+        urlOf: (mirror) => {
+          const cursor = cursorOf(mirror, key)
+          // 漫游只搜 Mino 与 osu.direct；`planRoamSearch` 不会给出 SayoBot。
+          return roamPageUrl(mirror === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
+        },
+        parse: parseRoamSearch,
+        rememberPreferred: setting === 'auto',
+        signal,
+      })
+      cursorOf(out.mirror, key).served += 1
+      return { sets: out.result, mirror: out.mirror }
+    },
+  }
+}

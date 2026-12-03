@@ -68,6 +68,47 @@ output as the reference client. dotnet/runtime is MIT licensed:
 
 Upstream: <https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>
 
+## Ported logic: lEttEr93/OsuRoam (MIT)
+
+The beatmap roaming engine in `src/roam/` (issue #87) ports the recommendation logic of
+OsuRoam, a desktop beatmap recommender. It is MIT licensed. Reference revision:
+
+- `lEttEr93/OsuRoam` @ `821df7221c27d4fbada7289fbaf65908a5b57f38`
+
+Ported (as small pure functions; each function's header comment names the upstream file and
+lines): the candidate eligibility rules, the scoring formula and its weights, the suggested-star
+range and preferred-length statistics, the two-tier (fresh / spent) candidate split, the
+water-level-driven supply loop, the append-only recommendation list, the download-ordering
+priority, and the search-sort rotation. The inputs are replaced: scores come from this
+browser's own IndexedDB instead of the osu! API, and search goes through the beatmap mirrors.
+
+Not ported: the tosu integration, the osu! API / OAuth client, the MinaCalc wasm module, the
+ManiaPatternAnalyzer (and the pattern-classification algorithms it follows, from osumania_map_analyser
+and Interlude), OsuSv, the WPF user interface, the Outfit font, and the preview renderer.
+
+> MIT License
+>
+> Copyright (c) 2026 lEttEr93 and contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Upstream: <https://github.com/lEttEr93/OsuRoam/blob/821df7221c27d4fbada7289fbaf65908a5b57f38/LICENSE>
+
 ## Vendored agent skills: mattpocock/skills (MIT)
 
 `.claude/skills/` holds a verbatim copy of selected skills from
