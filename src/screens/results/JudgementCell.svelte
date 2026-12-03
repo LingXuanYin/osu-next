@@ -49,6 +49,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     min-width: 0;
     padding: calc(var(--k) * 12) calc(var(--k) * 2) calc(var(--k) * 12);
     text-align: center;

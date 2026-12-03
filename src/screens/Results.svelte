@@ -658,7 +658,7 @@
           <section class="pane pane-left" data-testid="results-pane-judgements" aria-labelledby="results-judgements-heading" style={paneStyle}>
             <div class="pane-bg" aria-hidden="true"></div>
             <h2 class="pane-hd" id="results-judgements-heading">{t(ResultsStrings.judgementsHeading)}</h2>
-            <div class="j-cols" data-testid="results-breakdown" style:--j-count={basicItems.length}>
+            <div class="j-cols" class:j-many={basicItems.length > 4} data-testid="results-breakdown" style:--j-count={basicItems.length}>
               {#each basicItems as item (item.result)}
                 {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
                 <JudgementCell
@@ -942,7 +942,8 @@
     top: calc(var(--k) * 12);
     left: 0;
     box-sizing: border-box;
-    width: calc(var(--k) * 576);
+    /* 窄屏（设计宽度 < 1020）右上的卡左缘在 576 以内，楔让出卡的 420 + 24 的缝。 */
+    width: min(calc(var(--k) * 576), calc(100% - var(--k) * 444));
     padding: calc(var(--k) * 13) calc(var(--k) * 46) calc(var(--k) * 13) calc(var(--k) * 32);
     text-align: left;
     will-change: opacity, transform;
@@ -1143,13 +1144,6 @@
     width: calc(var(--k) * 420);
   }
 
-  /* 窄于 3:2 时右上的卡会压到总分：判决整块下移到卡的下面。 */
-  @media (max-aspect-ratio: 3/2) {
-    .hero {
-      top: calc(var(--k) * 250);
-    }
-  }
-
   /* 下半屏两块面板（设计稿 left / right 28、bottom 12）：左「判定」占 46%，右「命中分析」占 54%，中间一条 28 宽的竖缝，封面从缝里透出来；两块各有自己的底，不并成一条。
    * 高度由两块里内容较高的那块定，两块等高（`align-items: stretch`），顶边与底边对齐。每块的底是同一个斜切 6° 的平行四边形，所以竖缝也是一条等宽的斜缝。
    * 比例的依据：左块最宽的是 mania 的 6 个判定列（最窄时每列约 76，放得下 5 位数计数），右块要并排放 176 宽的热力图与一条至少 300 宽的刻度条，
@@ -1198,7 +1192,7 @@
   }
 
   .pane-right.has-heat {
-    grid-template-columns: calc(var(--k) * 196) minmax(0, 1fr);
+    grid-template-columns: calc(var(--k) * 212) minmax(0, 1fr);
   }
 
   /* 面板的底：深石墨平涂（没有渐变），左缘一道评级色竖条；整块斜切 6°，字不转（底在 `::before` 一类的独立层上，宿主与文字不变换）。 */
@@ -1225,9 +1219,15 @@
 
   /* 左：基础判定一列一格。 */
   .j-cols {
+    flex: 1 1 auto;
     display: grid;
     grid-template-columns: repeat(var(--j-count), minmax(0, 1fr));
     gap: calc(var(--k) * 10);
+  }
+
+  /* 判定列多于 4（mania 的 6 列）：3 × 2，不让每列窄到放不下名字。 */
+  .j-cols.j-many {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   /* 其余判定：贴面板底，两列一排，与上面的判定列隔一条发丝线。 */
@@ -1249,7 +1249,8 @@
   }
 
   .rp-heat-box {
-    padding: calc(var(--k) * 12) calc(var(--k) * 18) calc(var(--k) * 6) calc(var(--k) * 4);
+    /* 左边留得最多：Undershoot 在圆的左下角，字从圆的辅线端点向左伸出约 36。 */
+    padding: calc(var(--k) * 12) calc(var(--k) * 10) calc(var(--k) * 6) calc(var(--k) * 38);
   }
 
   .rp-main {
@@ -1276,6 +1277,34 @@
     font-size: calc(var(--k) * 11.5);
     line-height: 1.4;
     color: var(--ov-light2);
+  }
+
+  /* 窄于 17:10 时右上的卡会压到总分（七位总分 + 评级牌约 790 宽，加上卡的 420 要 1230 设计宽，即 17:10 以上才并排）：判决整块下移到卡的下面。
+   * 下半屏也跟着换比例：窄屏下右块的热力图列收窄、左块让出 2%，其余判定缩小最小列宽，让两块在卡下方的余高里放得下。 */
+  @media (max-aspect-ratio: 17/10) {
+    .hero {
+      top: calc(var(--k) * 232);
+    }
+
+    .pane-left {
+      flex-grow: 44;
+    }
+
+    .pane-right {
+      flex-grow: 56;
+    }
+
+    .pane-right.has-heat {
+      grid-template-columns: calc(var(--k) * 176) minmax(0, 1fr);
+    }
+
+    .sec-meters {
+      grid-template-columns: repeat(auto-fit, minmax(calc(var(--k) * 140), 1fr));
+    }
+
+    .rp-heat-box {
+      padding-left: calc(var(--k) * 32);
+    }
   }
 
   /* 底栏自己淡入（官方 `ResultsScreen.cs:403` 的 `bottomPanel.FadeTo(1, 250)`，缓动缺省 None = 线性）。#17 PR-1 去掉了原先整页（含成绩卡）一起淡入 + 缩放 + 上移的 600 ms 入场动画：

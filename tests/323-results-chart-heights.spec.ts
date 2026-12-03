@@ -1,11 +1,11 @@
 // 323：结算页统计图的高度对齐官方。
-// 10a2：数值跟官方 `latest-20261126`（commit 49ebb6e，ppy/osu PR 38643）改成新的，不是回归：直方图 `Height = 150`（原 pinned-b11b274d 的 250），
-//   osu `OsuRuleset.cs:370`、taiko `TaikoRuleset.cs:297`、mania `ManiaRuleset.cs:439`；osu 热力图 `Height = 150 + 15 + StatisticItem.FONT_SIZE * 2` = 191
-//   （`OsuRuleset.cs:382`，原 250）。宽度：osu 的判定分布与热力图都是半宽（`fullWidth: false`，`OsuRuleset.cs:378`、`:383`），taiko / mania 的判定分布整宽（缺省 `fullWidth = true`）。
-// 单位是结算页所在的屏幕层 `--u`（46c 裁定）。
-// 5 号票：官方这 150 里含底部一行 13 的轴标签（`HitEventTimingDistributionGraph.cs:154`），`results-histogram` 量的是含轴行的整体，仍是 150u；
-// 柱子区 137u 与轴行 13u 在 `5-results-chart-details.spec.ts` 里量。
-// 谱面是自造的短谱（圆 / 咚 / 四键，纯 ASCII），靠选歌页 Ctrl+Enter 的 autoplay 打满、不按键，统计面板里有命中事件可画。
+// 2026-12-03（#17，所有者对预览的反馈）：「更多统计」抽屉与时序直方图拿掉，下半屏改成左「判定」、右「命中分析」两块分开的面板（`Results.svelte`）。
+// 原先量的东西随之不存在，这里换成同一类几何断言，对象是新版式：
+//   旧：直方图高 150u（`OsuRuleset.cs:370` 等，`latest-20261126`）、osu 热力图高 191u（`OsuRuleset.cs:382`）、卡片宽 = 面板内容宽的 0.5 / 1（`StatisticItemContainer.cs:31`）。
+//   新：热力图是正方形（官方 `AccuracyHeatmap.cs:70` 的 FillMode.Fit，边长由列宽给，不再是 191u）；两块面板各自完整落在滚动区内、互不相交、中间有竖缝；
+//       页面没有纵向滚动；直方图与统计抽屉不在 DOM 里。
+//   原因：直方图的信息（中心 / 离散 / 300 判定窗）已由命中时序刻度条（G1）给出，UR 与平均偏差只在刻度条上出现一次；抽屉的内容已摊进两块面板。
+// 谱面是自造的短谱（圆 / 咚 / 四键，纯 ASCII），靠选歌页 Ctrl+Enter 的 autoplay 打满、不按键，结算页里有命中事件可画。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
@@ -13,11 +13,6 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { installTrackTimeCapture } from './helpers/trackTime'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
-
-/** 官方直方图高 `Height = 150`（`latest-20261126`，commit 49ebb6e；旧钉点 250），单位是 `--u`。 */
-const OFFICIAL_HISTOGRAM_HEIGHT_U = 150
-/** 官方热力图高 `150 + 15 + FONT_SIZE * 2`（`OsuRuleset.cs:382`；旧钉点 250）。 */
-const OFFICIAL_HEATMAP_HEIGHT_U = 150 + 15 + 13 * 2
 
 type Mode = 'osu' | 'taiko' | 'mania'
 
@@ -86,110 +81,88 @@ async function nextFrames(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 }
 
-/** 展开统计面板，并等成绩卡、面板与 `main` 的入场 / 展开动画走完（入场中的 `main` 带 scale，会把量到的高度缩小）。 */
-async function openStatistics(page: Page): Promise<void> {
-  await page.getByTestId('results-card').click()
-  await expect(page.getByTestId('results-statistics')).toBeVisible()
-  await page.evaluate(async () => {
-    const els = [document.querySelector('main'), document.querySelector('[data-testid="results-card"]'), document.querySelector('[data-testid="results-statistics"]')]
-    const done = Promise.all(els.flatMap((el) => (el instanceof HTMLElement ? el.getAnimations().map((a) => a.finished.catch(() => undefined)) : [])))
-    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 3000))])
-  })
-  await nextFrames(page)
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
-interface ChartGeometry {
-  /** 当前屏幕层单位（`:root` 的 `--u`，写入值是 `<数>px`，parseFloat 得到单位数）。 */
-  u: number
-  histogram: number | null
+interface Layout {
+  scroll: Box & { scrollHeight: number; clientHeight: number }
+  left: Box | null
+  right: Box | null
   heatmap: { width: number; height: number } | null
-  /** 统计面板里每一项卡片的宽（`.stat-card`，不含外层 5 的内距）与面板内容宽（`.stat-items`）。 */
-  cards: { testid: string; width: number; left: number; top: number }[]
-  itemsWidth: number
+  drawerOrHistogram: number
 }
 
-async function chartGeometry(page: Page): Promise<ChartGeometry> {
+async function layout(page: Page): Promise<Layout> {
   return page.evaluate(() => {
-    const hist = document.querySelector<HTMLElement>('[data-testid="results-histogram"]')
-    const heat = document.querySelector<HTMLElement>('[data-testid="results-heatmap"]')
-    const h = hist?.getBoundingClientRect() ?? null
-    const k = heat?.getBoundingClientRect() ?? null
-    const items = document.querySelector<HTMLElement>('[data-testid="results-statistics"] .stat-items')!
+    const box = (sel: string): Box | null => {
+      const el = document.querySelector<HTMLElement>(sel)
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    }
+    const scrollEl = document.querySelector<HTMLElement>('.results-scroll')!
+    const sr = scrollEl.getBoundingClientRect()
+    const heat = document.querySelector<HTMLElement>('[data-testid="results-heatmap"]')?.getBoundingClientRect() ?? null
     return {
-      u: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u')),
-      histogram: h ? h.height : null,
-      heatmap: k ? { width: k.width, height: k.height } : null,
-      cards: Array.from(items.querySelectorAll<HTMLElement>('.stat-item')).map((el) => {
-        const r = el.getBoundingClientRect()
-        return { testid: el.dataset.testid ?? '', width: r.width, left: r.left, top: r.top }
-      }),
-      itemsWidth: items.getBoundingClientRect().width,
+      scroll: { left: sr.left, top: sr.top, right: sr.right, bottom: sr.bottom, scrollHeight: scrollEl.scrollHeight, clientHeight: scrollEl.clientHeight },
+      left: box('[data-testid="results-pane-judgements"]'),
+      right: box('[data-testid="results-pane-analysis"]'),
+      heatmap: heat ? { width: heat.width, height: heat.height } : null,
+      drawerOrHistogram: document.querySelectorAll('[data-testid="results-statistics"], [data-testid="results-histogram"]').length,
     }
   })
 }
 
-function expectOfficialChartHeight(actualPx: number | null, u: number, what: string, wantU: number): void {
-  expect(actualPx, `${what} 应当渲染出来（有命中事件）`).not.toBeNull()
-  const wantPx = wantU * u
-  expect(Math.abs(actualPx! - wantPx), `${what}：应为官方 ${wantU}u = ${wantPx.toFixed(2)}px（u = ${u.toFixed(5)}），实际 ${actualPx}px`).toBeLessThanOrEqual(0.5)
+/** 面板带入场动画（按结算页时钟的逐格淡入 / 位移）：连续两次读数一致才算落定。 */
+async function settledLayout(page: Page): Promise<Layout> {
+  let prev = JSON.stringify(await layout(page))
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(150)
+    const next = JSON.stringify(await layout(page))
+    if (next === prev) return JSON.parse(next) as Layout
+    prev = next
+  }
+  return JSON.parse(prev) as Layout
 }
 
-async function expectChartsAtOfficialHeight(page: Page, mode: Mode): Promise<void> {
-  const g = await chartGeometry(page)
-  expectOfficialChartHeight(g.histogram, g.u, `直方图（${mode}，Timing Distribution，150）`, OFFICIAL_HISTOGRAM_HEIGHT_U)
+async function expectSplitLayout(page: Page, mode: Mode): Promise<void> {
+  const g = await settledLayout(page)
+  expect(g.drawerOrHistogram, '统计抽屉与时序直方图都已拿掉').toBe(0)
+  expect(g.left, '左「判定」面板').not.toBeNull()
+  expect(g.right, '右「命中分析」面板').not.toBeNull()
+  const l = g.left!
+  const r = g.right!
+  expect(l.right, `${mode}：两块面板之间应有竖缝（左右缘 ${l.right} / ${r.left}）`).toBeLessThan(r.left)
+  for (const [name, b] of [['左', l], ['右', r]] as const) {
+    expect(b.left, `${mode}：${name}面板不越出滚动区左缘`).toBeGreaterThanOrEqual(g.scroll.left - 0.5)
+    expect(b.right, `${mode}：${name}面板不越出滚动区右缘`).toBeLessThanOrEqual(g.scroll.right + 0.5)
+    expect(b.bottom, `${mode}：${name}面板不越出滚动区下缘`).toBeLessThanOrEqual(g.scroll.bottom + 0.5)
+  }
+  expect(Math.abs(l.top - r.top), `${mode}：两块等高对齐（顶边）`).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(l.bottom - r.bottom), `${mode}：两块等高对齐（底边）`).toBeLessThanOrEqual(0.5)
+  expect(g.scroll.scrollHeight, `${mode}：结算页没有纵向滚动`).toBeLessThanOrEqual(g.scroll.clientHeight + 1)
   if (mode === 'osu') {
-    expectOfficialChartHeight(g.heatmap?.height ?? null, g.u, '热力图（osu，Accuracy Heatmap，OsuRuleset.cs:382）', OFFICIAL_HEATMAP_HEIGHT_U)
     expect(g.heatmap, '热力图应当渲染出来').not.toBeNull()
     expect(Math.abs(g.heatmap!.width - g.heatmap!.height), `热力图应保持正方形（宽 ${g.heatmap!.width}px，高 ${g.heatmap!.height}px）`).toBeLessThanOrEqual(0.5)
   }
-  // 卡宽（`StatisticItemContainer.cs:31`）：osu 的判定分布与热力图都是 0.5（`fullWidth: false`），并排在同一行；taiko / mania 的判定分布是 1（缺省整宽）。
-  // `.stat-item` 的宽包含外层 Padding 5，所以按面板内容宽的比例量。
-  const want = mode === 'osu' ? ['results-timing-stats', 'results-heatmap-panel'] : ['results-timing-stats']
-  expect(g.cards.map((c) => c.testid), `${mode}：统计面板里的项目`).toEqual(want)
-  const ratio = mode === 'osu' ? 0.5 : 1
-  for (const c of g.cards) expect(Math.abs(c.width - g.itemsWidth * ratio), `${mode} ${c.testid}：宽应为面板内容宽的 ${ratio}（${(g.itemsWidth * ratio).toFixed(2)}px），实际 ${c.width}px`).toBeLessThanOrEqual(0.5)
-  if (mode === 'osu') expect(Math.abs(g.cards[0]!.top - g.cards[1]!.top), 'osu：判定分布与热力图在同一行（顶对齐）').toBeLessThanOrEqual(0.5)
 }
 
-test('taiko（自动打）：直方图高 = 150u、卡片整宽（1280×720 与 1920×1080）', async ({ page }) => {
-  test.setTimeout(300_000)
-  const errors = collectPageErrors(page)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await autoplayToResults(page, 'taiko', 323002)
-  await openStatistics(page)
-  await expectChartsAtOfficialHeight(page, 'taiko')
+for (const [mode, setId] of [['taiko', 323002], ['mania', 323003], ['osu', 323001]] as const) {
+  test(`${mode}（自动打）：左「判定」右「命中分析」两块分开、不滚动（1280×720 与 1920×1080）`, async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await autoplayToResults(page, mode, setId)
+    await nextFrames(page)
+    await expectSplitLayout(page, mode)
 
-  await page.setViewportSize({ width: 1920, height: 1080 })
-  await nextFrames(page)
-  await expectChartsAtOfficialHeight(page, 'taiko')
-  expect(errors).toEqual([])
-})
-
-test('mania（自动打）：直方图高 = 150u、卡片整宽（1280×720 与 1920×1080）', async ({ page }) => {
-  test.setTimeout(300_000)
-  const errors = collectPageErrors(page)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await autoplayToResults(page, 'mania', 323003)
-  await openStatistics(page)
-  await expectChartsAtOfficialHeight(page, 'mania')
-
-  await page.setViewportSize({ width: 1920, height: 1080 })
-  await nextFrames(page)
-  await expectChartsAtOfficialHeight(page, 'mania')
-  expect(errors).toEqual([])
-})
-
-// 10a2：osu 的判定分布与热力图都是半宽卡（官方 `latest-20261126` `OsuRuleset.cs:378`、`:383` 的 `fullWidth: false`），并排一行；热力图高 191u。
-test('osu（自动打）：直方图高 = 150u、热力图高 = 191u，两张半宽卡并排（1280×720 与 1920×1080）', async ({ page }) => {
-  test.setTimeout(300_000)
-  const errors = collectPageErrors(page)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await autoplayToResults(page, 'osu', 323001)
-  await openStatistics(page)
-  await expectChartsAtOfficialHeight(page, 'osu')
-
-  await page.setViewportSize({ width: 1920, height: 1080 })
-  await nextFrames(page)
-  await expectChartsAtOfficialHeight(page, 'osu')
-  expect(errors).toEqual([])
-})
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await nextFrames(page)
+    await expectSplitLayout(page, mode)
+    expect(errors).toEqual([])
+  })
+}
