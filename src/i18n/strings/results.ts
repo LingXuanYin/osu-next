@@ -1,4 +1,4 @@
-// 33 段 D：结算页（`Results.svelte`、`results/statisticGrid.ts`）的文案，含两张统计图的读屏摘要。
+// 33 段 D：结算页（`Results.svelte`、`results/statisticGrid.ts`）的文案，含统计图的读屏摘要。
 // 英文原文：官方有同名界面元素的照官方 `osu.Game/Localisation/*Strings.cs` 与 `Screens/Ranking/` 里的字面量（出处写在条目上），没有的自写；`zh` 逐字等于迁移前界面上的中文。
 
 import { msg, registerTranslations } from '../core.ts'
@@ -23,19 +23,7 @@ export const ResultsStrings = {
   maxCombo: msg('results.card.max_combo', 'Max Combo'),
 
   // ---- 统计区 ----
-  statisticsHeading: msg('results.stats.heading', 'Statistics'),
-  /** 17q（Refs #17，方案 1.8）：统计面板右上角的「收起」按钮。官方没有这个按钮（只能点卡片或按返回键，`ResultsScreen.cs:425-434`），本仓补的入口，英文自写。 */
-  collapseStatistics: msg('results.stats.collapse', 'Collapse'),
-  collapseStatisticsTitle: msg('results.stats.collapse_title', 'Collapse the statistics panel and go back to the score card'),
-  hitDistributionHeading: msg('results.stats.hit_distribution', 'Hit distribution'),
-  /** 官方 `RankingStatisticsStrings.AverageHitErrorTitle` / `UnstableRateTitle`（`RankingStatisticsStrings.cs:15`、`:20`，`latest-20261126`）：官方是本地化字符串，英文原文是缺省，各语言补译文。 */
-  averageHitErrorTitle: msg('results.stats.average_hit_error_title', 'Average Hit Error'),
-  unstableRateTitle: msg('results.stats.unstable_rate_title', 'Unstable Rate'),
-  /** 标题旁的缩写与下面一行说明是本仓的补充（官方没有），可见，不放进悬停提示。 */
-  urGloss: msg('results.stats.ur_gloss', 'Standard deviation of hit timing errors x10; lower is steadier'),
   averageErrorAbbr: msg('results.stats.average_error_abbr', 'Mean error'),
-  averageErrorGloss: msg('results.stats.average_error_gloss', 'Mean of the hit errors: negative is early, positive is late'),
-  timingEmpty: msg('results.stats.timing_empty', 'No timed judgements to count in this run.'),
   heatmapHeading: msg('results.stats.heatmap_heading', 'Hit position heatmap'),
   heatmapEmpty: msg('results.stats.heatmap_empty', 'No circle hit positions to count in this run.'),
   /** #17 PR-3：catch 的接盘位置分布（本仓补的，官方 catch 的统计面板只有 pp 构成图）。 */
@@ -78,11 +66,11 @@ export const ResultsStrings = {
   statusFullCombo: msg('results.v8.status_full_combo', 'Full combo'),
   statusMisses: msg('results.v8.status_misses', '{count} MISS'),
   gaugeHeading: msg('results.v8.gauge_heading', 'Hit timing'),
+  /** 左半屏下面一块面板的标题（本仓自写，官方没有）：判定计数。 */
+  judgementsHeading: msg('results.v8.judgements_heading', 'Judgements'),
+  /** 右半屏下面一块面板的读屏名称（本仓自写）：命中时序、命中位置、最大连击。 */
+  analysisHeading: msg('results.v8.analysis_heading', 'Hit analysis'),
   gaugeWindow: msg('results.v8.gauge_window', '300 window ±{ms} ms'),
-  gaugeMean: msg('results.v8.gauge_mean', 'mean {value}'),
-  gaugeEarly: msg('results.v8.gauge_early', 'early'),
-  gaugeLate: msg('results.v8.gauge_late', 'late'),
-  gaugeOnTime: msg('results.v8.gauge_on_time', 'on time'),
   gaugeEdgeEarly: msg('results.v8.gauge_edge_early', '{value} early'),
   gaugeEdgeLate: msg('results.v8.gauge_edge_late', '{value} late'),
   gaugeEmpty: msg('results.v8.gauge_empty', 'No timed hits'),
@@ -91,21 +79,10 @@ export const ResultsStrings = {
   comboBreaks: msg('results.v8.combo_breaks', '{count} breaks'),
   comboFailedAt: msg('results.v8.combo_failed_at', 'Failed at {time}'),
   comboLabel: msg('results.v8.combo_label', 'Combo across the song: {parts}'),
-  aimLabel: msg('results.v8.aim_label', 'Hit spread'),
-  moreStatistics: msg('results.v8.more_statistics', 'More statistics'),
 
   // ---- 命中偏差的文字（官方 `RankingStatisticsStrings.Early` / `Late`：`{0:N2} ms early` / `{0:N2} ms late`）----
   offsetEarly: msg('results.offset.early', '{offset} ms early'),
   offsetLate: msg('results.offset.late', '{offset} ms late'),
-
-  // ---- 判定分布图的读屏摘要 ----
-  histogramLabel: msg('results.histogram.label', 'Hit distribution: {parts}'),
-  histogramTotal: msg('results.histogram.total', '{total} hits'),
-  histogramEarlyLate: msg('results.histogram.early_late', '{early}% early, {late}% late'),
-  histogramUr: msg('results.histogram.ur', 'UR {value}'),
-  histogramAverageError: msg('results.histogram.average_error', 'mean error {value}'),
-  /** 摘要里各项之间的分隔。 */
-  listSeparator: msg('results.list_separator', ', '),
 
   // ---- 命中位置热力图的读屏摘要 ----
   heatmapLabelEmpty: msg('results.heatmap.label_empty', 'Hit position heatmap: no circle hits to count'),

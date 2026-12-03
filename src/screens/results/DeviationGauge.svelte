@@ -1,8 +1,9 @@
 <script lang="ts">
-  // #17 PR-B：数据带左栏上半的命中时序刻度条（G1「gauge」）。左边是大号 UR 与平均偏差，右边一条斜切的横轨：
+  // #17 PR-B：命中时序刻度条（G1「gauge」），在结算页右面板里。上面一行是大号 UR 与平均偏差，下面一条斜切的横轨：
   //   淡底是整个刻度（±domain），稍亮一截是 300 判定窗，±2σ 是评级色的淡带，±1σ 是评级色的实心块（更高），白色细针是平均偏差，针上写平均偏差的毫秒数；
-  //   下面一排刻度：两端写「早 / 晚」，判定窗两侧、零点各一个。超出刻度的部分钉在轨端，那一端画一个小缺口。
-  // 模型在 `deviationGauge.ts`（UR、平均偏差与展开统计里的读数同一个函数）；这里只把 0..1 位置换成百分比。轨上的块都是斜切平行四边形（`--shear-skew`）。
+  //   再下面一排刻度：两端写「早 / 晚」，判定窗两侧、零点各一个。超出刻度的部分钉在轨端，那一端画一个小缺口。
+  // 模型在 `deviationGauge.ts`（UR、平均偏差与官方 `HitEventExtensions` 同一个函数）；这里只把 0..1 位置换成百分比。轨上的块都是斜切平行四边形（`--shear-skew`）。
+  // UR 与平均偏差只在这里出一份（原先「更多统计」抽屉里还有一份同样的读数，抽屉拿掉后以这里为准）；平均偏差读数是带早 / 晚字样的两位小数（`formatOffset`）。
   import { t } from '../../i18n/index.ts'
   import { ResultsStrings } from '../../i18n/strings/results.ts'
   import type { GaugeModel } from './deviationGauge.ts'
@@ -16,11 +17,16 @@
   let { model, colour }: Props = $props()
 
   const signed = (ms: number, digits: number): string => `${ms > 0 ? '+' : ms < 0 ? '−' : ''}${Math.abs(ms).toFixed(digits)}`
+  /** 平均偏差的读数：负 = 早、正 = 晚，两位小数（`results-average-error`）。 */
+  function formatOffset(ms: number): string {
+    const rounded = Math.abs(ms).toFixed(2)
+    if (ms < 0) return t(ResultsStrings.offsetEarly, { offset: rounded })
+    if (ms > 0) return t(ResultsStrings.offsetLate, { offset: rounded })
+    return `0.00ms`
+  }
   const meanText = $derived(model.meanMs === null ? '—' : `${signed(model.meanMs, 1)}ms`)
+  const meanReadout = $derived(model.meanMs === null ? '—' : formatOffset(model.meanMs))
   const urText = $derived(model.ur === null ? '—' : model.ur.toFixed(2))
-  const side = $derived(
-    model.meanMs === null ? '' : model.meanMs > 0 ? t(ResultsStrings.gaugeLate) : model.meanMs < 0 ? t(ResultsStrings.gaugeEarly) : t(ResultsStrings.gaugeOnTime),
-  )
   const windowText = $derived(model.windowMs === null ? null : t(ResultsStrings.gaugeWindow, { ms: Math.round(model.windowMs) }))
   const label = $derived(
     model.hits === 0
@@ -41,31 +47,29 @@
     <strong>{t(ResultsStrings.gaugeHeading)}</strong>
     {#if windowText !== null}<span>{windowText}</span>{/if}
   </div>
-  <div class="gauge-body">
-    <div class="readout">
-      <div class="ur-line"><span class="ur-label">UR</span><span class="ur-value" data-testid="results-gauge-ur">{urText}</span></div>
-      <div class="mean-line">{#if model.meanMs !== null}{t(ResultsStrings.gaugeMean, { value: '' }).trim()} <b>{meanText}</b> · {side}{:else}{t(ResultsStrings.gaugeEmpty)}{/if}</div>
+  <div class="readout">
+    <span class="ur-line"><span class="ur-label">UR</span><span class="ur-value" data-testid="results-unstable-rate">{urText}</span></span>
+    <span class="mean-line">{t(ResultsStrings.averageErrorAbbr)} <b data-testid="results-average-error">{meanReadout}</b></span>
+  </div>
+  <div class="track-wrap" role="img" aria-label={label}>
+    <div class="track">
+      <span class="bar bar-domain"></span>
+      {#if model.windowBand}<span class="bar bar-window" style:left={pct(model.windowBand.from)} style:width={pct(model.windowBand.to - model.windowBand.from)}></span>{/if}
+      {#if model.sigma2}<span class="bar bar-sigma2" style:left={pct(model.sigma2.from)} style:width={pct(model.sigma2.to - model.sigma2.from)}></span>{/if}
+      {#if model.sigma}
+        <span class="bar bar-sigma" data-testid="results-gauge-sigma" style:left={pct(model.sigma.from)} style:width={`max(${pct(model.sigma.to - model.sigma.from)}, 2px)`}></span>
+        {#if model.sigma.clampedFrom}<span class="clamp clamp-l"></span>{/if}
+        {#if model.sigma.clampedTo}<span class="clamp clamp-r"></span>{/if}
+      {/if}
+      {#if model.needle}
+        <span class="needle" data-testid="results-gauge-needle" style:left={pct(model.needle.at)}></span>
+        <span class="needle-label" class:at-start={model.needle.at < 0.08} class:at-end={model.needle.at > 0.92} style:left={pct(model.needle.at)}>{meanText}</span>
+      {/if}
     </div>
-    <div class="track-wrap" role="img" aria-label={label}>
-      <div class="track">
-        <span class="bar bar-domain"></span>
-        {#if model.windowBand}<span class="bar bar-window" style:left={pct(model.windowBand.from)} style:width={pct(model.windowBand.to - model.windowBand.from)}></span>{/if}
-        {#if model.sigma2}<span class="bar bar-sigma2" style:left={pct(model.sigma2.from)} style:width={pct(model.sigma2.to - model.sigma2.from)}></span>{/if}
-        {#if model.sigma}
-          <span class="bar bar-sigma" data-testid="results-gauge-sigma" style:left={pct(model.sigma.from)} style:width={`max(${pct(model.sigma.to - model.sigma.from)}, 2px)`}></span>
-          {#if model.sigma.clampedFrom}<span class="clamp clamp-l"></span>{/if}
-          {#if model.sigma.clampedTo}<span class="clamp clamp-r"></span>{/if}
-        {/if}
-        {#if model.needle}
-          <span class="needle" data-testid="results-gauge-needle" style:left={pct(model.needle.at)}></span>
-          <span class="needle-label" class:at-start={model.needle.at < 0.08} class:at-end={model.needle.at > 0.92} style:left={pct(model.needle.at)}>{meanText}</span>
-        {/if}
-      </div>
-      <div class="ticks" aria-hidden="true">
-        {#each model.ticks as tick, i (i)}
-          <span class="tick" class:tick-zero={tick.kind === 'zero'} class:tick-start={tick.at === 0} class:tick-end={tick.at === 1} style:left={pct(tick.at)}>{tickText(tick.ms, tick.kind)}</span>
-        {/each}
-      </div>
+    <div class="ticks" aria-hidden="true">
+      {#each model.ticks as tick, i (i)}
+        <span class="tick" class:tick-zero={tick.kind === 'zero'} class:tick-start={tick.at === 0} class:tick-end={tick.at === 1} style:left={pct(tick.at)}>{tickText(tick.ms, tick.kind)}</span>
+      {/each}
     </div>
   </div>
 </div>
@@ -75,7 +79,7 @@
   .gauge {
     display: flex;
     flex-direction: column;
-    gap: calc(var(--k) * 2);
+    gap: calc(var(--k) * 6);
     min-width: 0;
   }
 
@@ -94,16 +98,11 @@
     color: var(--ov-content1);
   }
 
-  .gauge-body {
-    display: grid;
-    grid-template-columns: calc(var(--k) * 138) minmax(0, 1fr);
-    align-items: center;
-  }
-
   .readout {
     display: flex;
-    flex-direction: column;
-    gap: calc(var(--k) * 2);
+    justify-content: space-between;
+    align-items: baseline;
+    gap: calc(var(--k) * 12);
     min-width: 0;
   }
 
@@ -138,6 +137,7 @@
   .mean-line b {
     color: var(--ov-content1);
     font-weight: var(--font-weight-bold);
+    font-variant-numeric: tabular-nums;
   }
 
   .track-wrap {

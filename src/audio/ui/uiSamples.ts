@@ -132,8 +132,6 @@ const STATIC_SPECS = {
   resultsPopIn: tone(130, 0.4, 4, [sine(400, 1, 700)], 8),
   resultsPanelFocus: tone(150, 0.4, 5, [sine(500, 1, 800)]),
   resultsTopAppear: tone(180, 0.45, 5, [tri(900), sine(1350, 0.5)]),
-  resultsStatsPopIn: tone(200, 0.35, 4, [sine(350, 1, 650), noise(0.8, 0.15)], 10),
-  resultsStatsPopOut: tone(200, 0.3, 4, [sine(650, 1, 350), noise(0.8, 0.15)], 10),
   resultsSwooshUp: tone(450, 0.4, 2.5, [noise(0.7), sine(200, 0.4, 900)], 60),
   /** 填环期间的打点音（`AccuracyCircle` 的 score tick）：极短的高频点，间隔最短 18 ms 时仍不糊；调用方用播放速率把它整体抬高（音高 1 → 1 + 准确率）。 */
   resultsScoreTick: tone(24, 0.4, 9, [sine(1500), tri(3000, 0.25)], 1),

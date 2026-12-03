@@ -14,17 +14,15 @@
     label: string
     /** 柱子的生长进度 0..1。 */
     growth: number
-    /** #17 PR-B：数据带里的小号版（柱区矮、字小、不画图例）；统计面板里是原尺寸。 */
-    compact?: boolean
     testid?: string
   }
 
-  let { data, label, growth, compact = false, testid = 'results-catch-chart' }: Props = $props()
+  let { data, label, growth, testid = 'results-catch-chart' }: Props = $props()
   const caughtColour = `var(${statisticColourVar(HitResult.Great)})`
   const droppedColour = `var(${statisticColourVar(HitResult.Miss)})`
 </script>
 
-<div class="catch-chart" class:is-compact={compact} role="img" aria-label={label} data-testid={testid} data-caught={data.caught} data-dropped={data.missed}>
+<div class="catch-chart" role="img" aria-label={label} data-testid={testid} data-caught={data.caught} data-dropped={data.missed}>
   <div class="catch-bars" style:transform={`scaleY(${growth})`}>
     {#each data.bins as bin, i (i)}
       <span class="catch-bar" data-caught={bin.caught} data-dropped={bin.missed}>
@@ -39,24 +37,23 @@
     <span>{t(ResultsStrings.catchAxisCentre)}</span>
     <span>{t(ResultsStrings.directionRight)}</span>
   </div>
-  {#if !compact}<div class="catch-legend" aria-hidden="true">
+  <div class="catch-legend" aria-hidden="true">
     <span class="catch-key"><i style:background={caughtColour}></i>{t(ResultsStrings.catchCaught)} {data.caught}</span>
     <span class="catch-key"><i style:background={droppedColour}></i>{t(ResultsStrings.catchDropped)} {data.missed}</span>
-  </div>{/if}
+  </div>
 </div>
 
 <style>
+  /* 长度单位 `--k`：1 个设计稿像素（1280 × 720 下），宿主（结算页右面板）在滚动区上算好。 */
   .catch-chart {
     display: flex;
     flex-direction: column;
-    gap: calc(var(--u) * 6);
-    padding: 0 calc(var(--u) * 5);
+    gap: calc(var(--k) * 6);
   }
 
-  /* 柱区高 137，与判定分布图的柱区同高（`HitEventTimingDistributionGraph.cs:154`，轴行另算）。 */
   .catch-bars {
     display: flex;
-    height: calc(var(--u) * 137);
+    height: calc(var(--k) * 104);
     transform-origin: 50% 100%;
     will-change: transform;
   }
@@ -66,13 +63,13 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-    padding: 0 calc(var(--u) * 0.75);
+    padding: 0 calc(var(--k) * 0.75);
   }
 
   .catch-seg {
     flex-basis: 0;
-    min-height: calc(var(--u) * 2);
-    border-radius: calc(var(--u) * 1.5);
+    min-height: calc(var(--k) * 2);
+    border-radius: calc(var(--k) * 1.5);
   }
 
   /* 把这一格撑到最高格的高度：空白。 */
@@ -84,41 +81,26 @@
   .catch-axis {
     display: flex;
     justify-content: space-between;
-    font-size: calc(var(--u) * 13);
-    color: var(--ov-content2);
-  }
-
-  /* #17 PR-B：数据带里的小号版：柱区 64（设计稿像素），轴字 9.5。 */
-  .catch-chart.is-compact {
-    gap: calc(var(--k) * 3);
-    padding: 0;
-  }
-
-  .catch-chart.is-compact .catch-bars {
-    height: calc(var(--k) * 64);
-  }
-
-  .catch-chart.is-compact .catch-axis {
-    font-size: calc(var(--k) * 9.5);
-    color: var(--ov-light4);
+    font-size: calc(var(--k) * 10.5);
+    color: var(--ov-light3);
   }
 
   .catch-legend {
     display: flex;
-    gap: calc(var(--u) * 16);
-    font-size: calc(var(--u) * 13);
-    color: var(--ov-content2);
+    gap: calc(var(--k) * 16);
+    font-size: calc(var(--k) * 11);
+    color: var(--ov-light2);
   }
 
   .catch-key {
     display: inline-flex;
     align-items: center;
-    gap: calc(var(--u) * 6);
+    gap: calc(var(--k) * 6);
   }
 
   .catch-key i {
-    width: calc(var(--u) * 10);
-    height: calc(var(--u) * 10);
-    border-radius: calc(var(--u) * 2);
+    width: calc(var(--k) * 9);
+    height: calc(var(--k) * 9);
+    border-radius: calc(var(--k) * 2);
   }
 </style>

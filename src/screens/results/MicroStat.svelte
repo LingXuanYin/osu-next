@@ -59,7 +59,7 @@
 
   .stat-header-text {
     flex: none;
-    font-size: calc(var(--k) * 10);
+    font-size: calc(var(--k) * 11);
     font-weight: var(--font-weight-semibold);
     letter-spacing: 0.02em;
     color: var(--ov-light3);
@@ -67,14 +67,14 @@
 
   .stat-value {
     font-family: var(--font-family-numeric);
-    font-size: calc(var(--k) * 10.5);
+    font-size: calc(var(--k) * 12);
     font-weight: var(--font-weight-semibold);
     color: var(--ov-light1);
     font-variant-numeric: tabular-nums;
   }
 
   .micro-bar {
-    height: calc(var(--k) * 3);
+    height: calc(var(--k) * 4);
     overflow: hidden;
     border-radius: 1px;
     background: color-mix(in srgb, var(--ov-content1) 10%, transparent);
