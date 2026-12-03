@@ -24,8 +24,8 @@
   // 不播（成绩详情页、autoplay 回放、重新打开的成绩）时直接是终值，同官方 `FinishTransforms`（`ExpandedPanelMiddleContent.cs:262-263`）。
   // 滚动中的文字放在定宽格里，占终值的宽度（`FixedWidthText` 的 `reserve`），不引起重排；容器 `aria-label` 写终值，滚动的文字 `aria-hidden`。
   // 每个数字元素的 `data-count` / `data-max` 一直是终值；测试要读终值就等根节点的 `data-elapsed` 变成 `Infinity`（时间线与所有滚动都走完），或往 `__owResultsClock` 塞一个自己的时钟。
-  // 本页的逐帧循环有四个，#17 PR-2 没有新增：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场、直方图读它）、背景过渡的 `stepBackground`、
-  // `AccuracyCircle` 里画环与触发声音的那一个，和 `attachBeatSync` 写节拍的那一个（`shell/beatSync.ts`）。
+  // 本页的逐帧循环有三个：这个组件自己的 `$clock`（下面 `$effect.pre` 的 rAF，数字、入场读它）、背景过渡的 `stepBackground`、
+  // `AccuracyCircle` 里画环与触发声音的那一个（原先第四个是写节拍的 `attachBeatSync`，随评级牌顶边高光一起拿掉了）。
   // `$clock` 与 `AccuracyCircle` 的起点各自取 `resultsNow()`（同一个可注入时钟），所以测试注入时钟时两边同步。
   //
   // **数据契约**：`ModeRulesetScoreState` 目前带判定分布、满数分布、命中事件（`src/modes/types.ts`）；谱面信息、mods、星级、
@@ -38,10 +38,7 @@
   import type { TransitionConfig } from 'svelte/transition'
   import { readable, writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
-  import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
-  import { jukebox } from '../shell/jukebox.ts'
-  import { attachBeatSync, type BeatSyncHandle } from '../shell/beatSync.ts'
   import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
   import { htmlLangOf } from '../i18n/languages.ts'
   import { ResultsStrings } from '../i18n/strings/results.ts'
@@ -81,7 +78,6 @@
   import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsEntryCues } from './results/resultsSounds.ts'
-  import { resultsTrack } from './results/resultsTrack.ts'
   import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
   import { resultsNow } from './results/resultsClock.ts'
   import { accuracyCutoffsForMode } from '../scoring/scoreProcessor.ts'
@@ -117,8 +113,6 @@
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
     hasHiddenOrFlashlight?: boolean
-    /** 38 号票核实方证伪 #7：节拍源是"刚打完的那张谱面"，不是点唱机当前在播的曲目（见下面 `onMount`）。 */
-    controlPoints?: ControlPointInfo
     /** 谱面信息（标题、艺术家、谱师、难度名）。缺省时不渲染头部信息块。 */
     beatmapInfo?: ResultsBeatmapInfo
     /** 本局的 mods（缩写，如 `'DT'`）。 */
@@ -160,7 +154,6 @@
     mode,
     circleSize,
     hasHiddenOrFlashlight = false,
-    controlPoints,
     beatmapInfo,
     mods = [],
     starRating = null,
@@ -290,9 +283,6 @@
     }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
     rankReveal?.exitScreen()
-    // 节拍同步也停：回到选歌页那一刻点唱机的节拍源换了，`--beat-length` 与 `beat-live` / `idle` 类名的改写落在整棵结算页子树上（约 450 个元素，一次样式重算 18–20 ms，
-    // 追踪里是按键后第一帧里最大的一块，`StyleRecalcInvalidationTracking` 指到 `<main>` 的行内样式被改写）；淡出的 100 ms 里没人看得出光晕停在原处。
-    beatHandle?.detach()
     return { duration }
   }
 
@@ -489,12 +479,9 @@
   /** 右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
   const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods))
 
-  // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
-  // prop（"刚打完的这份谱面"）。#17 PR-1：时间读结算页正在继续放的那条游玩音轨（`results/resultsTrack.ts`），所以光晕的呼吸对得上听到的节拍；
-  // 音轨放完、或这一页根本没有接手音轨（成绩详情页、失败的局、点唱机 / 试听让位之后）时，退回 `jukebox.beatSyncSource()`：点唱机在放就跟着它，否则是静息心跳。
-  // 原先这里是「挂载时刻起算的合成时钟」（`performance.now() - mountedAtMs`），与任何听得见的声音无关，已经删掉。
+  // 2026-12-03（#17，所有者：去掉所有装饰性的光效）：评级牌顶边的节拍高光拿掉后，结算页不再挂 `attachBeatSync`（它只为那一道高光写 `--beat-pulse`）。
+  // 原先的节拍源是结算页继续放的游玩音轨（`resultsTrack.trackTimeMs()`），那条音轨本身照常放，只是页面不再读它的节拍。
   let rootEl: HTMLElement | null = null
-  let beatHandle: BeatSyncHandle | null = null
   /** 16d：按住 `quickRetry` 的驱动与黑层。 */
   let holdDriver: HoldDriver | null = null
   // 本文件有个叫 `state` 的 prop，`$state` 会被当成对它的 store 订阅（`store_rune_conflict`），所以这里与 `clock` 一样用 `writable`。
@@ -535,28 +522,11 @@
         onQuickRetry?.()
       },
     })
-    if (rootEl) {
-      // 46b：类名写在 `<main>`（`RankReveal.svelte` 的 `main.beat-live .plate-sheen` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级牌顶边高光上（#17 PR-B 起；原先是评级光晕）——
-      // 写在 `<main>` 上会让整页每帧重算样式（c-meas 实测每帧 6.3 → 1.9 ms）；逐帧属性已登记为不继承（`beatSync.ts` 的 `registerBeatFrameProperties`）。
-      const root = rootEl
-      let glowEl: HTMLElement | null = null
-      beatHandle = attachBeatSync(
-        root,
-        () => {
-          const trackTimeMs = resultsTrack.trackTimeMs()
-          if (controlPoints && trackTimeMs !== null) return { controlPoints, trackTimeMs }
-          return jukebox.beatSyncSource()
-        },
-        undefined,
-        { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.plate-sheen'))) },
-      )
-    }
     const onResize = (): void => viewport.set({ w: window.innerWidth, h: window.innerHeight })
     window.addEventListener('resize', onResize)
     return () => {
       window.removeEventListener('resize', onResize)
       cancelAnimationFrame(backgroundFrame)
-      beatHandle?.detach()
       holdDriver?.dispose()
       holdDriver = null
     }

@@ -414,7 +414,7 @@ test('17a 入场：整页不淡入、只有底栏自己淡入；成绩卡出现�
   expect(errors).toEqual([])
 })
 
-test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时间；点「返回选歌」当场停', async ({ page }) => {
+test('17a 通关进结算页：游玩音轨接着放，点「返回选歌」当场停', async ({ page }) => {
   test.setTimeout(180_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
@@ -426,7 +426,7 @@ test('17a 通关进结算页：游玩音轨接着放，评级光晕读它的时�
   expect(first.state, '结算页上音轨还在放（夹具音频 40 s，物件到 7 s，通关时还剩 30 多秒，与跑得多快无关）').toBe('playing')
   expect(first.trackTimeMs).not.toBeNull()
   await expect.poll(async () => (await read()).trackTimeMs ?? -1, { message: '音轨在往前走' }).toBeGreaterThan(first.trackTimeMs!)
-  await expect(page.getByTestId('results'), '光晕的节拍来自真实音轨的节拍').toHaveClass(/beat-live/)
+  // 2026-12-03（#17）：原先在这里还断言 `<main>` 带 `beat-live`（评级牌顶边高光读音轨节拍）。高光与结算页的 `attachBeatSync` 一起拿掉了（所有者：去掉所有装饰性光效），这一条随之删除；音轨本身的状态与时间仍由上面几条断言。
 
   // 工具栏的音乐按钮 / Now Playing 管着这首歌（官方里它就是 `CurrentTrack`）：暂停、继续，再点「下一首」把它换掉。
   await page.getByTestId('toolbar-jukebox-toggle').click()

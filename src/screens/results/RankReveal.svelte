@@ -10,7 +10,7 @@
   //   - 入场（组 2，从左侧滑入）由宿主的判决块（`results-hero`）带着走，牌自己不再另做位移。
 //   - 评级落下：牌淡入，上面一层加色副本 1 → 1.2 放大淡出（`additiveAlpha`、`additiveScale`）；够 S、只因 miss 得 A 时红牌闪 2000 ms（`redAlpha`）。
   // 去掉的（PR 正文登记）：D 形底板、右半边的评级色光（`glowAlpha`）、评级后面的径向光：V8 版式不要发光，静止的光与闪光都不画。
-  // 节拍：牌的顶边有一道细的高光，不透明度随节拍（`--beat-pulse`，宿主的 `attachBeatSync` 写到 `.plate-sheen` 上）；不是发光，是牌面的一道斜面。
+  // 没有节拍高光：评级牌顶边那一道随节拍变亮的浅色带（`.plate-sheen`）按所有者「去掉所有装饰性光效」拿掉了。
   import { untrack } from 'svelte'
   import type { ScoreRank } from '../../scoring/rank.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
@@ -94,17 +94,10 @@
   const failedS = $derived(isFailedSDueToMisses(rank, accuracy, cutoffs))
   const disc = $derived(rankDiscAt(rank, failedS, elapsed))
   const geometry = $derived(plateGeometry(rank, 'hero'))
-  /** 牌形（百分比）：蓄能条与顶边高光都裁成同一个平行四边形。 */
+  /** 牌形（百分比）：蓄能条裁成这个平行四边形。 */
   const plateClip = $derived.by(() => {
     const sh = ((PLATE_SHEAR * geometry.height) / geometry.width) * 100
     return `polygon(${sh}% 0, 100% 0, ${100 - sh}% 100%, 0 100%)`
-  })
-  /** 顶边高光条（牌高的 12%）：牌形的最上面一截，左右两条斜边照牌的斜率收进去；平涂白色，不用渐变。 */
-  const SHEEN_HEIGHT = 0.12
-  const sheenClip = $derived.by(() => {
-    const sh = ((PLATE_SHEAR * geometry.height) / geometry.width) * 100
-    const inset = sh * SHEEN_HEIGHT
-    return `polygon(${sh}% 0, 100% 0, ${100 - inset}% ${SHEEN_HEIGHT * 100}%, ${sh - inset}% ${SHEEN_HEIGHT * 100}%)`
   })
   /** 蓄能条只在揭晓之前看得见。 */
   const chargeOpacity = $derived(1 - disc.glyphAlpha)
@@ -146,7 +139,7 @@
   <!-- `results-rank` 的文字就是评级文本（读屏与测试读 `textContent`），所以标签之间不留空白。 -->
   <div class="rank" data-testid="results-rank" data-rank={scoreRankName(rank)}
     ><div class="glyph" style:opacity={disc.glyphAlpha}
-      ><RankPlate {rank} /><div class="plate-sheen" aria-hidden="true" style:clip-path={sheenClip}></div></div
+      ><RankPlate {rank} /></div
     ><div class="glyph glyph-additive" style:opacity={disc.additiveAlpha} style:transform={`scale(${disc.additiveScale})`}><RankPlate {rank} /></div
     >{#if failedS}<div class="glyph" data-testid="results-rank-red" style:opacity={disc.redAlpha * disc.glyphAlpha}><RankPlate {rank} colourVar="--danger" /></div
       >{/if}<span class="visually-hidden">{text}</span
@@ -206,23 +199,6 @@
   .glyph-additive {
     mix-blend-mode: plus-lighter;
     will-change: opacity, transform;
-  }
-
-  /* 牌的顶边一道细高光（牌高的 12%，由 `sheenClip` 裁出，在字母之上、不压字），平涂白色，随节拍变亮一点。只改 opacity。 */
-  .plate-sheen {
-    position: absolute;
-    inset: 0;
-    background: rgb(255 255 255 / 0.5);
-    opacity: 0.35;
-    will-change: opacity;
-  }
-
-  :global(main.beat-live) .plate-sheen {
-    opacity: calc(0.3 + 0.4 * var(--beat-pulse, 0));
-  }
-
-  :global(main.idle) .plate-sheen {
-    opacity: calc(0.3 + 0.15 * var(--beat-pulse, 0));
   }
 
   .visually-hidden {
