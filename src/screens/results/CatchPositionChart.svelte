@@ -53,8 +53,8 @@
 
   .catch-bars {
     display: flex;
-    /* 柱区高（设计稿像素）；宿主在窄屏下给 `--catch-bars` 压低它。 */
-    height: calc(var(--k) * var(--catch-bars, 104));
+    /* 窄屏下宿主（`Results.svelte` 的 `.rp-catch`）把它压到 64。 */
+    height: calc(var(--k) * 104);
     transform-origin: 50% 100%;
     will-change: transform;
   }

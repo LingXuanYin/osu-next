@@ -1306,8 +1306,8 @@
       padding-left: calc(var(--k) * 32);
     }
 
-    .rp-catch {
-      --catch-bars: 64;
+    .rp-catch :global(.catch-bars) {
+      height: calc(var(--k) * 64);
     }
   }
 
