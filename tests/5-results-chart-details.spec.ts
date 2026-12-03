@@ -172,7 +172,11 @@ async function expectHeatmapBase(page: Page): Promise<void> {
   await nextFrames(page)
   const g = await readHeatmap(page)
   const s = g.box.width / BOX // 屏幕像素 / 官方 191 边长的一个单位
-  expect(g.box.width, `热力图边长应是一个可读的正方形（实际 ${g.box.width}px）`).toBeGreaterThan(100 * g.u)
+  // 边长 = 右块里热力图列的宽 − 盒内左右余量（`Results.svelte`：列 212 设计稿像素、`.rp-heat-box` 左 38 / 右 10 → 164；两个测试窗口都是 16:9，不走窄屏规则），1 设计稿像素 = 1.125u。
+  // 上限就是这个值，下限取它的 90%：缩小一成以上（列变窄、余量变大）都会红。
+  const wantWidth = (212 - 38 - 10) * 1.125 * g.u
+  expect(g.box.width, `热力图边长应约为 ${wantWidth.toFixed(1)}px（实际 ${g.box.width}px）`).toBeGreaterThanOrEqual(wantWidth * 0.9)
+  expect(g.box.width, `热力图边长不应超过 ${wantWidth.toFixed(1)}px（实际 ${g.box.width}px）`).toBeLessThanOrEqual(wantWidth + 0.5)
   expect(Math.abs(g.box.height - g.box.width)).toBeLessThanOrEqual(0.5)
   // 点阵铺满同一个正方形（`:172-180`）。
   expect(Math.abs(g.cellsGridBox.width - g.box.width)).toBeLessThanOrEqual(0.5)

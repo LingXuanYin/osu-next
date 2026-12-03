@@ -102,8 +102,10 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: calc(var(--k) * 12);
+    gap: calc(var(--k) * 2) calc(var(--k) * 12);
     min-width: 0;
+    /* 窄的时候（5:4 窗口里英文「Mean error 3.27 ms late」）平均偏差折到 UR 下面一行，不往外溢。 */
+    flex-wrap: wrap;
   }
 
   .ur-line {

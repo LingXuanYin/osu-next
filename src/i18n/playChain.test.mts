@@ -221,7 +221,7 @@ test('观看横幅：整句一条译文，玩家名 / 谱面名 / 日期三处�
 test('本段各区域的译文表是全的：每条英文都有 ja / ko 译文（与英文不同，少数语言无关的除外）', () => {
   const AREAS = ['gameplay.', 'results.', 'replay.', 'loader.', 'menu.', 'storage.', 'modes.']
   // 英文原文与译文可以相同的条目：纯符号 / 缩写 / 分隔符。
-  const SAME_AS_ENGLISH_OK = new Set(['results.histogram.ur', 'results.list_separator', 'menu.tip.separator'])
+  const SAME_AS_ENGLISH_OK = new Set(['menu.tip.separator'])
   const own = [...registeredMessages().entries()].filter(([key]) => AREAS.some((area) => key.startsWith(area)))
   assert.ok(own.length > 100, `本段登记的条目数不对：${own.length}`)
   for (const language of NON_ZH) {

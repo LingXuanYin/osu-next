@@ -724,7 +724,7 @@
        度量（`--ss-u`、`--ss-edge`、`--ss-footer-h` 等）与选歌页同一个函数算（`songSelectLayout.ts`），写在页脚上。
        按钮的悬停 / 点击音：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`Button` 样本集，`ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
-       17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样，所以调 `exitNow`；Esc、侧键、返回手势仍走 `requestBack`，先收统计。 -->
+       17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
     <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
     <div class="bb-right">

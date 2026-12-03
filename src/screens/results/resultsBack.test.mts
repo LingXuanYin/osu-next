@@ -1,6 +1,6 @@
 // 121（C-01、F-07）：结算页的返回键。官方 `GlobalActionContainer.cs:96-97` 把 Escape 与 ExtraMouseButton1（侧键「后退」）都绑到 `GlobalAction.Back`；
 // `OsuGame.cs:1379-1386` 的 handleBackButton 在 `ResultsScreen.OnBackButton()` 返回 false 时退出结算页（`ResultsScreen.cs:427-436`：统计面板开着时先收面板）。
-// 303：「先收面板」在 `Results.svelte` 的 `requestBack` 里；本文件只管这一下按键是不是返回键。
+// 303 的先收面板随 2026-12-03（#17）的统计抽屉一起拿掉了，返回键直接退出（`Results.svelte` 的 `exitNow`）；本文件只管这一下按键是不是返回键。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chord, globalOverrideKey, type Slot } from '../../settings/keybinds.ts'

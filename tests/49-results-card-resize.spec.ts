@@ -70,6 +70,20 @@ async function settle(page: Page): Promise<void> {
     await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 3000))])
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   })
+  // 面板的入场是按结算页时钟逐格位移 / 淡入（不是 CSS 动画，`getAnimations()` 看不见）：连续两次读数相同才算落定。
+  const rects = (): Promise<string> =>
+    page.evaluate(() =>
+      ['results-pane-judgements', 'results-pane-analysis', 'results-hero']
+        .map((id) => JSON.stringify(document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect()))
+        .join('|'),
+    )
+  let prev = await rects()
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(150)
+    const next = await rects()
+    if (next === prev) return
+    prev = next
+  }
 }
 
 interface Reading {
