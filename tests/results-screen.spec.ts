@@ -345,8 +345,8 @@ test('17q 统计开着：底栏「返回选歌」一下退出；Esc 仍先收统
   const card = page.getByTestId('results-card')
   const collapse = page.getByTestId('results-statistics-collapse')
 
-  // 标题小牌（方案 1.6）：`SPINNER BONUS` 在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
-  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: 'SPINNER BONUS' })
+  // 标题小牌（方案 1.6）：转盘奖励（spinner bonus）在两个窗口尺寸下都放得下、两侧留有内边距；窗口改尺寸后重新量，仍放得下。
+  const spinnerPill = page.locator('[data-testid="results-card"] .stat-header', { hasText: /spinner bonus|转盘奖励/i }) // 小条名走 i18n（zh 是「转盘奖励」，en 是 Spinner bonus）
   const pillFits = (): Promise<{ overflow: boolean; insetOk: boolean }> =>
     spinnerPill.evaluate((pill) => {
       const text = pill.querySelector('.stat-header-text') as HTMLElement
