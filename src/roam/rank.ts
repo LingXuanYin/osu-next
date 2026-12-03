@@ -5,8 +5,8 @@
 //       familiarity*(starFit*0.73 + lengthFit*0.12 + mapperFit*0.15) + exploration*0.55*discovery + tagFit*0.12，familiarity = 1 - exploration*0.55。
 //     各分项：starFit `:105`（中心 / 半径 `:64-65`，半径下限 0.2）、lengthFit `:106` 与 `proximity` `:216`（容差 180 s）、mapperFit `:107`（`:66` 取最大频次）、
 //     discovery `:108`、tagFit `:110`、理由 `:164-168`（tag > 谱师分 > 0.3 > 探索）；每集只取最高分的难度 `:188-190`；严格大于，并列取先出现的。
-//   · `appendOnly`     ← `MainWindow.xaml.cs:1973-2013`（`fillPool`）与 `Services/PoolReconciler.cs`：已上屏的卡只在「玩过 / 跳过 / Next」时离开，候选池的顺序才可以随时变。
-//   · 两档候选（fresh / spent）← `MainWindow.xaml.cs:1840-1860`：给过的垫底，有新的就挤掉。
+//   · `appendOnly`     ← `MainWindow.xaml.cs:1973-2012`（`fillPool`）与 `Services/PoolReconciler.cs:12-70`（`Build`：已有的卡复用，只补新的）：已上屏的卡只在「玩过 / 跳过 / Next」时离开，候选池的顺序才可以随时变。
+//   · 两档候选（fresh / spent）← `MainWindow.xaml.cs:1843-1880`：给过的垫底，有新的就挤掉。
 // 偏离：
 //   · 不搬 `simpleFilterBonus`（状态 / 流派 / 语言偏好加分与 `DefaultStatusPriority` 的 +0.08）、键型 / 长条权重（`patternFit`）和「不善长条 -10」：MVP 只有 `category` 与 LN 比例区间。
 //   · 上游先按 `StrictSimpleFilterMatchCount`、`DefaultStatusPriority` 再按分数排序，这里改成先 fresh 再分数，并列保持输入顺序。

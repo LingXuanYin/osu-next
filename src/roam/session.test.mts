@@ -384,3 +384,32 @@ test('listingCardOf：把漫游集合映射成下载管理要的 ListingCard', (
     difficulties: [{ mode: 'mania', version: '4K', stars: 3.3 }], coverUrl: '', previewUrl: '',
   })
 })
+
+test('预下载进库的集合就算玩家没玩也进历史（recommended，viaRoam），好让「漫游下载的」标记不漏；本来就在库里的不写', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  const entry = (await session.listHistory()).find((e) => e.beatmapId === 20)
+  assert.deepEqual(entry && [entry.outcome, entry.viaRoam], ['recommended', true])
+
+  const local = world({ sets: [mk(1), mk(2), mk(3)], library: [1, 2], status: 'exhausted' })
+  await local.session.fill()
+  await local.session.play(10)
+  local.session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.equal((await local.session.listHistory()).find((e) => e.beatmapId === 20), undefined)
+  assert.ok(w.library.has(2))
+})
+
+test('预下载失败的集合不进历史（库里没有它）', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  w.downloadOk = false
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.equal(session.nextPhase().phase, 'failed')
+  assert.equal((await session.listHistory()).find((e) => e.beatmapId === 20), undefined)
+})

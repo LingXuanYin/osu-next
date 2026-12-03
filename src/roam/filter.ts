@@ -4,7 +4,7 @@
 // 移植自 lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
 //   · `eligible`   ← `Services/CandidateFilter.cs:29-59`（`EligibleIgnoringInstalled`，不含「排除已安装」：本仓用 spent 档代替）
 //   · `diagnose`   ← `Services/CandidateFilter.cs:65-98`
-//   · `hasTag`     ← `Models/AppSettings.cs:422-445`（`ParseTags`）的匹配用法；上游用复合 tag 表合并多词 tag，这里不搬表，改按连续词匹配
+//   · `hasTag`     ← `Models/AppSettings.cs:422-443`（`ParseTags`）的匹配用法；上游用复合 tag 表合并多词 tag，这里不搬表，改按连续词匹配
 // 偏离：状态由 `category`（`categoryStatuses`，官方 `SearchCategory`）决定，不照搬上游的 IncludedStatuses / Genres / Languages 简单过滤；
 // 新增 mania 长条占比区间（上游在键型分析里做，本仓从镜像元数据直接算，见 `lnRatio`）。
 

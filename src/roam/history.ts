@@ -1,7 +1,7 @@
 // #87 漫游历史：最近 200 条，同一难度再出现就移到最前，存 IndexedDB（`createIdbStore`，库名见 `appRoam.ts`）。
 //
 // 移植自 lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
-//   · `record` ← `Services/ArchiveStore.cs:8-9`（`MaximumEntries`，上游 50 条，这里 200 条）与 `:55-65`（`Add`：同一难度再次被推荐，用新记录替换旧记录并移到最前）
+//   · `record` ← `Services/ArchiveStore.cs:11`（`MaximumEntries`，上游 50 条，这里 200 条）与 `:46-57`（`Add`：同一难度再次被推荐，用新记录替换旧记录并移到最前）
 //   · 上游存 `history.json`，这里存 IndexedDB。
 // 新增：`viaRoam` 标记「这一集是漫游下载的」（只标记，不自动删；以后批量清理用），后来的记录不会把它冲掉。
 

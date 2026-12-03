@@ -1,11 +1,11 @@
 // #87 候选池：水位驱动的补给。总池（内存）收镜像搜索的结果；「还没给过玩家的达标候选」低于水位就继续翻页，翻满预算或总池挖空才停；同一时刻只跑一个。
 //
 // 移植自 lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
-//   · `waterLevelFor`   ← `MainWindow.xaml.cs:137-150`（`candidateWaterLevel`：池大小 × 6，夹在 20–60）
-//   · `ensureWater`     ← `MainWindow.xaml.cs:1530-1600`（`ensureCandidateSupplyAsync`：低于水位就补；总池挖空就换一轮搜索；放弃后冷却 1 分钟，免得「补给→重排→再补给」原地打转）
+//   · `waterLevelFor`   ← `MainWindow.xaml.cs:136-150`（`candidateWaterLevel`：池大小 × 6，夹在 20–60）
+//   · `ensureWater`     ← `MainWindow.xaml.cs:1541-1603`（`ensureCandidateSupplyAsync`：低于水位就补；放弃后冷却 1 分钟，免得「补给→重排→再补给」原地打转）与 `:1667-1717`（`extendTotalPoolAsync`：总池挖空就换一轮搜索）
 //                         与 `:1667-1706`（`extendTotalPoolAsync`：换 rotation 再搜）
 //   · 页预算 24           ← `Services/OsuApiClient.cs:124`（`ExtendedPageBudget`）；上游按「一轮」算，这里按整个会话算（镜像有限额）
-//   · 翻页间隔 1500 ms    ← `MainWindow.xaml.cs:130-135`（`PoolPublishInterval`）的节奏；这里用作镜像请求的最小间隔（镜像的限流浏览器里读不到 429，所以先自己慢一点）
+//   · 翻页间隔 1500 ms    ← `MainWindow.xaml.cs:135`（`PoolPublishInterval`）的节奏；这里用作镜像请求的最小间隔（镜像的限流浏览器里读不到 429，所以先自己慢一点）
 // 偏离：上游每个候选还要抓 `.osu` 解析键型（`admitOneBatchAsync`），这里元数据自带，没有这一步；连续两次搜索失败就停（浏览器读不到 429 / Retry-After，不重试风暴）。
 
 import type { MirrorId } from '../mirror/types.ts'

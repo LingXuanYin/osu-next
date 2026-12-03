@@ -8,8 +8,8 @@
 //
 // 来源：排序轮换与查询条件的思路 ← lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
 //   · `ROAM_SORTS`            ← `Services/OsuApiClient.cs:101-118`（`CandidateSorts` 与 `BuildSortPlan`：换几种排序翻页，避免每次都是同一批）
-//   · `roamPageUrl` 的条件项  ← `Services/OsuApiClient.cs:133-262`（`SearchCandidatesInBatchesAsync` 的 `stars>= stars<= length>= length<= keys=` 查询）
-// 偏离：上游的 osu! API 用 `cursor_string` 翻页，镜像用偏移；所以「换排序必须重置游标」（上游 `:196-203`）在这里是「换镜像或换排序时偏移一起重置」。
+//   · `roamPageUrl` 的条件项  ← `Services/OsuApiClient.cs:133-244`（`SearchCandidatesInBatchesAsync` 的 `stars>= stars<= length>= length<= keys=` 查询）
+// 偏离：上游的 osu! API 用 `cursor_string` 翻页，镜像用偏移；所以「换排序必须重置游标」（上游 `Services/OsuApiClient.cs:218-223`）在这里是「换镜像或换排序时偏移一起重置」。
 
 import { categoryStatuses, MODE_BY_INT, MODE_BY_NAME, MODE_INT, officialCoverUrl, officialPreviewUrl, statusOf, trustedMediaUrl } from '../mirror/adapters.ts'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
@@ -80,7 +80,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
-/** tag 字符串按空白切开，下划线当空白（上游 `AppSettings.ParseTags`，`Models/AppSettings.cs:422-445`；复合 tag 表不搬，匹配时按连续词，见 `filter.ts` 的 `hasTag`）。 */
+/** tag 字符串按空白切开，下划线当空白（上游 `AppSettings.ParseTags`，`Models/AppSettings.cs:422-443`；复合 tag 表不搬，匹配时按连续词，见 `filter.ts` 的 `hasTag`）。 */
 function parseTags(raw: unknown): string[] {
   return str(raw).replace(/_/g, ' ').split(/\s+/).filter((w) => w !== '')
 }
@@ -163,7 +163,7 @@ export interface RoamSearcher {
 
 interface MirrorCursor {
   readonly key: string
-  readonly base: number
+  base: number
   served: number
 }
 
@@ -185,17 +185,25 @@ export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
       const filters = deps.filters()
       const key = `${rotation}|${JSON.stringify(filters)}`
       const setting = deps.setting()
-      const out = await deps.searchWith<RoamSet[]>({
-        mirrors: (pick) => planRoamSearch(setting, pick),
-        urlOf: (mirror) => {
-          const cursor = cursorOf(mirror, key)
-          // 漫游只搜 Mino 与 osu.direct；`planRoamSearch` 不会给出 SayoBot。
-          return roamPageUrl(mirror === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
-        },
-        parse: parseRoamSearch,
-        rememberPreferred: setting === 'auto',
-        signal,
-      })
+      const request = (): Promise<SearchWithOutcome<RoamSet[]>> =>
+        deps.searchWith<RoamSet[]>({
+          mirrors: (pick) => planRoamSearch(setting, pick),
+          urlOf: (mirror) => {
+            const cursor = cursorOf(mirror, key)
+            // 漫游只搜 Mino 与 osu.direct；`planRoamSearch` 不会给出 SayoBot。
+            return roamPageUrl(mirror === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
+          },
+          parse: parseRoamSearch,
+          rememberPreferred: setting === 'auto',
+          signal,
+        })
+      let out = await request()
+      const cursor = cursorOf(out.mirror, key)
+      if (out.result.length === 0 && cursor.served === 0 && cursor.base > 0) {
+        // 服务端过滤很窄时，查询一共只命中几十个集合，随机起点会落在命中数之外：首页就是空的。回到 0 重来，别让池把这当成「挖空了」。
+        cursor.base = 0
+        out = await request()
+      }
       cursorOf(out.mirror, key).served += 1
       return { sets: out.result, mirror: out.mirror }
     },

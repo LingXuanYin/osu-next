@@ -155,7 +155,7 @@ test('解析：响应不是数组抛 MirrorError(parse)；SayoBot 的搜索没�
 // ---- 搜索器：游标按镜像各存一份 ----
 
 /** 假的 searchWith：按计划依次试，`failing` 里的镜像抛网络错误；记录每次对 urlOf 的调用。 */
-function fakeClient(failing: ReadonlySet<MirrorId> = new Set()) {
+function fakeClient(failing: ReadonlySet<MirrorId> = new Set(), total = 1e9) {
   const urls: string[] = []
   const remembered: boolean[] = []
   const searchWith = async <T,>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> => {
@@ -168,7 +168,10 @@ function fakeClient(failing: ReadonlySet<MirrorId> = new Set()) {
         failures.push(new MirrorError(mirror, 'network', 'down'))
         continue
       }
-      return { result: request.parse(mirror, []), mirror, failures }
+      // `total`：这个查询一共命中多少集合；偏移越过它就是空页（服务端过滤很窄时，随机起点会落在命中数之外）。
+      const offset = Number(new URL(url).searchParams.get('offset'))
+      const body = Array.from({ length: Math.max(0, Math.min(50, total - offset)) }, (_, i) => rawSet({ id: offset + i + 1 }))
+      return { result: request.parse(mirror, body), mirror, failures }
     }
     throw new AllMirrorsFailedError(failures)
   }
@@ -232,4 +235,22 @@ test('搜索器：自动时成功的镜像成为会话首选，用户锁定了�
   assert.deepEqual(client.remembered, [true, false])
   assert.deepEqual(client.urls[1]!.split(' ')[0], 'osudirect')
   await assert.rejects(searcherOf(fakeClient(new Set<MirrorId>(['mino', 'osudirect']))).search(0), (e: unknown) => e instanceof AllMirrorsFailedError)
+})
+
+test('搜索器：随机起点落在命中数之外（首页是空的）就回到 0 重来一次，不把一次落空算成「没有新东西」', async () => {
+  const client = fakeClient(new Set(), 20) // 只命中 20 个集合；random 0.5 -> 起点 200，越界
+  const s = searcherOf(client)
+  const first = await s.search(0)
+  assert.equal(first.sets.length, 20)
+  assert.deepEqual(client.urls, ['mino 200 -', 'mino 0 -'])
+  const second = await s.search(0)
+  assert.deepEqual(client.urls.at(-1), 'mino 50 -', '重来之后起点就是 0，接着往后翻')
+  assert.equal(second.sets.length, 0, '翻过命中数才是真的空页')
+})
+
+test('搜索器：起点本来就是 0 的空页不重试（真的没有结果）', async () => {
+  const client = fakeClient(new Set(), 0)
+  const s = searcherOf(client, { random: () => 0 })
+  assert.equal((await s.search(0)).sets.length, 0)
+  assert.deepEqual(client.urls, ['mino 0 -'])
 })

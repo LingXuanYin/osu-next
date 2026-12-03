@@ -3,7 +3,7 @@
 //
 // 移植自 lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
 //   · 两档候选与补位顺序（没给过的严格条件 -> 放宽 tag -> 给过的）← `MainWindow.xaml.cs:1840-1880`（`publishPoolAsync` 里的 fresh / spent 分档与补位）
-//   · 只加不换：补进列表只从尾部加，已上屏的卡只在玩过 / 跳过 / Next 时离开 ← `MainWindow.xaml.cs:1973-2013`（`fillPool`）
+//   · 只加不换：补进列表只从尾部加，已上屏的卡只在玩过 / 跳过 / Next 时离开 ← `MainWindow.xaml.cs:1973-2012`（`fillPool`）
 //   · 预下载的目标与优先级（正在玩 / 已预约的下一首优先；失败过一次不自动重试，免得失败即重试的死循环）← `Services/PoolDownloadPlanner.cs:15-60`
 //   · 在途下载该不该取消，判据是「卡片是否还在列表里」而不是「待下载清单」← `Services/PoolDownloadPlanner.cs:44-53`（`ShouldCancel`）的教训（线上出现过每秒 2800 次取消的循环）
 //   · 「开局时预下载下一首、出结算画面时导入」← 上游 README；本仓不用为此写代码，导入本来就被游玩闸门挡到结算页（`src/storage/importGate.ts`）。
@@ -247,10 +247,12 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     void deps.downloads
       .request(listingCardOf(next.set), 'roam')
       .then(() => deps.findLibrarySetId(next.set.setId))
-      .then((libraryId) => {
+      .then(async (libraryId) => {
         if (token !== prefetchToken) return
         phase = libraryId === null ? 'failed' : 'ready'
         notify()
+        // 进了库就记一笔：玩家可能不玩它（直接退出），「漫游下载的」标记不能漏。
+        if (libraryId !== null) await recordHistory(next, 'recommended', { viaRoam: true })
       })
       .catch((error: unknown) => {
         console.error('[roam] preparing the next map failed', error)
