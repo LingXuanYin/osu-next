@@ -268,6 +268,11 @@
     untrack(() => previews.stop())
   })
 
+  // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
+  // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
+  // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
+  $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select'))
+
   function handleIntroComplete(): void {
     introPlayed = true
     screen = { name: 'menu' }
