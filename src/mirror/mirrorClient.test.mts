@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMirrorClient, type FetchLike } from './mirrorClient.ts'
+import type { SessionPick } from './policy.ts'
 import { AllMirrorsFailedError, MirrorError, type ListingCard, type ListingQuery } from './types.ts'
 
 const query: ListingQuery = { text: 'demo', ruleset: 'any', category: 'leaderboard', offset: 0, limit: 30 }
@@ -259,4 +260,97 @@ test('MirrorError 带镜像名与类别', () => {
   const e = new MirrorError('mino', 'http', 'x', 500)
   assert.equal(e.mirror, 'mino')
   assert.equal(e.status, 500)
+})
+
+// ---- #87 searchWith：search 的通用形式（谱面漫游用）----
+
+
+const rows = (body: unknown): number[] => (Array.isArray(body) ? body.map((r: { id: number }) => r.id) : [])
+
+test('searchWith：计划由调用方给（两家，不含 SayoBot）；每家用自己的地址；结果是调用方解析出的类型，带镜像名与失败记录', async () => {
+  const { f, calls } = fakeFetch({ 'osu.direct': () => json([v2(7), v2(8)]) }) // Mino 没登记 => TypeError
+  const client = createMirrorClient({ fetch: f, random: noRandom })
+  const out = await client.searchWith<number[]>({
+    mirrors: (pick) => (pick.current() === 'mino' ? ['mino', 'osudirect'] : ['osudirect', 'mino']),
+    urlOf: (mirror) => (mirror === 'mino' ? 'https://catboy.best/x?offset=100' : 'https://osu.direct/y?offset=300'),
+    parse: (_mirror, body) => rows(body),
+    rememberPreferred: true,
+  })
+  assert.deepEqual(out.result, [7, 8])
+  assert.equal(out.mirror, 'osudirect')
+  assert.deepEqual(out.failures.map((x) => `${x.mirror}/${x.kind}`), ['mino/network'])
+  assert.deepEqual(calls.map((c) => c.url), ['https://catboy.best/x?offset=100', 'https://osu.direct/y?offset=300'])
+  assert.deepEqual(Object.keys(calls[0]!.init ?? {}), ['signal'])
+})
+
+test('searchWith：两家都失败抛 AllMirrorsFailedError（SayoBot 不在计划里就不会被试）', async () => {
+  const { f, calls } = fakeFetch({ 'api.sayobot.cn': () => json({ status: 0, data: [] }) })
+  const client = createMirrorClient({ fetch: f, random: noRandom })
+  await assert.rejects(
+    client.searchWith({ mirrors: () => ['mino', 'osudirect'], urlOf: (m) => `https://${m === 'mino' ? 'catboy.best' : 'osu.direct'}/s`, parse: () => 1, rememberPreferred: true }),
+    (e: unknown) => e instanceof AllMirrorsFailedError && e.failures.length === 2,
+  )
+  assert.equal(calls.length, 2)
+})
+
+test('searchWith：parse 抛的 MirrorError 算这一家失败并回退；响应不是 JSON 算 parse 失败', async () => {
+  const { f } = fakeFetch({ 'catboy.best': () => new Response('<html>', { status: 200 }), 'osu.direct': () => json([v2(1)]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom })
+  const out = await client.searchWith({
+    mirrors: () => ['mino', 'osudirect'],
+    urlOf: (m) => `https://${m === 'mino' ? 'catboy.best' : 'osu.direct'}/s`,
+    parse: (_m, body) => rows(body),
+    rememberPreferred: false,
+  })
+  assert.equal(out.mirror, 'osudirect')
+  assert.equal(out.failures[0]!.kind, 'parse')
+})
+
+test('searchWith：onAttempt 每次尝试前回调，带此前的失败', async () => {
+  const { f } = fakeFetch({ 'catboy.best': () => new Response('x', { status: 503 }), 'osu.direct': () => json([]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom })
+  const events: string[] = []
+  await client.searchWith({
+    mirrors: () => ['mino', 'osudirect'],
+    urlOf: (m) => `https://${m === 'mino' ? 'catboy.best' : 'osu.direct'}/s`,
+    parse: () => 0,
+    rememberPreferred: false,
+    onAttempt: (e) => events.push(`${e.mirror}:${e.failures.map((x) => `${x.mirror}/${x.kind}`).join(',')}`),
+  })
+  assert.deepEqual(events, ['mino:', 'osudirect:mino/http'])
+})
+
+test('searchWith：rememberPreferred 为真时成功的镜像成为会话首选（计划函数下次看到它），为假时不记', async () => {
+  const seen: string[] = []
+  const plan = (pick: SessionPick) => {
+    seen.push(pick.current())
+    return ['mino', 'osudirect'] as const
+  }
+  for (const remember of [true, false]) {
+    seen.length = 0
+    const { f } = fakeFetch({ 'osu.direct': () => json([]) })
+    const client = createMirrorClient({ fetch: f, random: noRandom }) // 抽到 Mino
+    const request = { mirrors: plan, urlOf: (m: string) => `https://${m === 'mino' ? 'catboy.best' : 'osu.direct'}/s`, parse: () => 0, rememberPreferred: remember }
+    await client.searchWith(request)
+    await client.searchWith(request)
+    assert.deepEqual(seen, remember ? ['mino', 'osudirect'] : ['mino', 'mino'], `remember=${remember}`)
+  }
+})
+
+test('searchWith：超时算 timeout 换下一个；用户取消不换，抛 AbortError', async () => {
+  const hang = (_u: URL, init: RequestInit | undefined) =>
+    new Promise<Response>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(init.signal!.reason ?? new DOMException('aborted', 'AbortError'))))
+  const urlOf = (m: string) => `https://${m === 'mino' ? 'catboy.best' : 'osu.direct'}/s`
+  const { f } = fakeFetch({ 'catboy.best': hang, 'osu.direct': () => json([]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom, searchTimeoutMs: 20 })
+  const out = await client.searchWith({ mirrors: () => ['mino', 'osudirect'], urlOf, parse: () => 0, rememberPreferred: false })
+  assert.equal(out.failures[0]!.kind, 'timeout')
+
+  const ctl = new AbortController()
+  const hung = fakeFetch({ 'catboy.best': hang, 'osu.direct': hang })
+  const client2 = createMirrorClient({ fetch: hung.f, random: noRandom, searchTimeoutMs: 5000 })
+  const p = client2.searchWith({ mirrors: () => ['mino', 'osudirect'], urlOf, parse: () => 0, rememberPreferred: false, signal: ctl.signal })
+  setTimeout(() => ctl.abort(), 10)
+  await assert.rejects(p, (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
+  assert.equal(hung.calls.length, 1)
 })
