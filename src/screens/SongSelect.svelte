@@ -8648,12 +8648,12 @@
    *
    * | 控件 | file:line | 尺寸 / 字号 / 间距 | 本仓落法 |
    * | --- | --- | --- | --- |
-   * | 卡片高 / 圆角 / 边框 | `Overlays/Mods/ModSelectPanel.cs:46,47,86-87` `CORNER_RADIUS = 7`、`HEIGHT = 42`、`Content.BorderThickness = 2` | 42 / 7 / 2 | `.ss-mod-chip` 高 42、形状层圆角 7、边框 2 |
+   * | 卡片高 / 圆角 / 边框 | `Overlays/Mods/ModSelectPanel.cs:46,47,86-87` `CORNER_RADIUS = 7`、`HEIGHT = 42`、`Content.BorderThickness = 2` | 42 / 7 / 2 | `.ss-mod-chip` 高 50（偏离：官方 42 放不下 Manrope + Noto Sans SC 的两行字，见 `--ss-mod-card-h`）、形状层圆角 7、边框 2 |
    * | 卡片斜切 | `ModSelectPanel.cs:89` `Shear = OsuGame.SHEAR`；标题 / 说明反向 `:130,141` | +0.2，正文正立 | 形状层 `::before` 斜切（43f 的做法），文字不变换 |
    * | 开关区宽（待机 / 展开） | `ModPanel.cs:23-24` `IdleSwitchWidth = 54`、`ExpandedSwitchWidth = 70`；`ModSelectPanel.cs:251` 选中即展开 | 54 → 70 | `.ss-mod-chip-switch` 宽 54 → 选中 70；官方放图标（`ModPanel.cs:35-42` `ModSwitchSmall`，图标属 `ppy.osu.Game.Resources` 不可抄），本仓放缩写 18 号粗体 |
    * | 按下 | `ModSelectPanel.cs:266-270` 宽度取待机与展开的中点、时长 ×4 | 62、600ms | `.ss-mod-chip:active` 宽 62、600ms |
    * | 文字区内边距 | `ModSelectPanel.cs:118-122` `Horizontal = 17.5`、`Vertical = 4`；主内容右留 `CORNER_RADIUS`（`:275-279`） | 17.5 / 4 / 右 7 | 同 |
-   * | 标题 | `ModSelectPanel.cs:128` `TorusAlternate 18 SemiBold`，`:126` 截断 | 18 / 600 | `.ss-mod-chip-name`，单行截断 |
+   * | 标题 | `ModSelectPanel.cs:128` `TorusAlternate 18 SemiBold`，`:126` 截断 | 18 / 600 | `.ss-mod-chip-name`，单行截断；本站取 15.5 / 600、行高 1.3，右边给热键留 34 单位（偏离：官方 18 配 42 高的卡） |
    * | 说明行 | `ModSelectPanel.cs:139` `Default 12`，`:137` 截断 | 12 | 本仓没有官方描述串，不造 |
    * | 配色角色（未选 / 选中） | `ModSelectPanel.cs:53-55` 背景 `Background3` / `Accent.Darken(0.3)`、前景 `Background2` / `Accent`、文字 白 / `Background6` | — | `--ss-mod-bg` / `--ss-mod-fg` / `--ss-mod-text` 三个角色；强调色按 mod 类型（官方 `colours.ForModType`，`ModPanel.cs:53`）；色值本仓自选（SPEC §0） |
    * | 悬停 / 过渡 | `ModSelectPanel.cs:57,258-263,272-281` 过渡 150ms OutQuint；悬停 `Lighten(0.1)`；边框 = 背景→前景竖向渐变 | 150ms | `color-mix` 提亮 10%；渐变边框做成「上缘背景色、下缘前景色」的分边着色（2 单位宽，看不出差别） |
@@ -8701,15 +8701,15 @@
 
   .ss-mod-window {
     --ss-mod-gap: calc(var(--ss-mod-u) * 7);               /* ModSelectColumn.cs:169-170 */
-    --ss-mod-card-h: calc(var(--ss-mod-u) * 42);           /* ModSelectPanel.cs:47 */
+    --ss-mod-card-h: calc(var(--ss-mod-u) * 50);           /* 官方 42（ModSelectPanel.cs:47）放不下 Manrope + Noto Sans SC 的两行字，本站加高到 50：边框 2×2 + 内边距 3×2 + 标题 20 + 间距 2.5 + 说明 15.6 = 48.1 */
     --ss-mod-card-border: calc(var(--ss-mod-u) * 2);       /* ModSelectPanel.cs:87 */
     --ss-mod-switch-idle: calc(var(--ss-mod-u) * 54);      /* ModPanel.cs:23 */
     --ss-mod-switch-active: calc(var(--ss-mod-u) * 70);    /* ModPanel.cs:24 */
     --ss-mod-switch-down: calc(var(--ss-mod-u) * 62);      /* ModSelectPanel.cs:268：(54 + 70) / 2 */
-    --ss-mod-title-size: calc(var(--ss-mod-u) * 18);       /* ModSelectPanel.cs:128 */
+    --ss-mod-title-size: calc(var(--ss-mod-u) * 15.5);     /* 官方 18（ModSelectPanel.cs:128）；本站卡片字阶：标题 15.5 / 600、说明 12 / 400，行高 1.3，两行相隔 2.5 */
     --ss-mod-desc-size: calc(var(--ss-mod-u) * 12);        /* ModSelectPanel.cs:139 */
     --ss-mod-text-pad-x: calc(var(--ss-mod-u) * 17.5);     /* ModSelectPanel.cs:120 */
-    --ss-mod-text-pad-y: calc(var(--ss-mod-u) * 4);        /* ModSelectPanel.cs:121 */
+    --ss-mod-text-pad-y: calc(var(--ss-mod-u) * 3);        /* 官方 4（ModSelectPanel.cs:121），让出 2 单位给行高 */
     --ss-mod-search-h: calc(var(--ss-mod-u) * 42);         /* ShearedSearchTextBox.cs:54 */
     --ss-mod-search-text: calc(var(--ss-mod-u) * 20);      /* ShearedSearchTextBox.cs:147 */
     --ss-mod-search-placeholder: calc(var(--ss-mod-search-h) * 0.5);  /* :118 FontSize = 文字区高的一半 = 21 */
@@ -8791,7 +8791,7 @@
 
   .ss-mod-window .ss-footer-panel-heading { flex: none; }
 
-  .ss-mod-window .ss-footer-panel-heading h2 { font-size: var(--ss-mod-title-size); }
+  .ss-mod-window .ss-footer-panel-heading h2 { font-size: calc(var(--ss-mod-u) * 18); }
 
   .ss-mod-panel {
     position: relative;
@@ -9074,7 +9074,7 @@
     place-items: center;
     width: var(--ss-mod-switch-w);
     transition: width 150ms var(--ease-out-quint, ease-out), filter 150ms var(--ease-out-quint, ease-out);
-    font-size: var(--ss-mod-title-size);
+    font-size: calc(var(--ss-mod-u) * 18);
     font-weight: 700;
     line-height: 1;
   }
@@ -9109,33 +9109,31 @@
     pointer-events: none;
   }
 
-  /* 行高 1 比字体内容区矮，`overflow: hidden`（省略号要它）把 g / p / y 的下伸笔画截掉（选中卡的说明行「Everything just got a bit harder…」的 y、g 只剩半截）：
-     往下多留 0.25em 的裁剪区，等量负外边距把版面还原（`ModPresetColumn.svelte` 的 `.mp-name` / `.mp-desc` 同一做法）。 */
+  /* 有热键提示时文字区右边让出它的位置：热键钉在卡片右缘内 14 单位处、宽至多两个字符，标题与说明两行都不能伸进去（说明行过长走省略号）。 */
+  .ss-mod-chip:has(.ss-mod-chip-hotkey) .ss-mod-chip-text { padding-right: calc(var(--ss-mod-u) * 34); }
+
+  /* 两行的行高都取 1.3，行盒本身就容得下 Manrope / Noto Sans SC 的上下伸笔画，`overflow: hidden`（省略号要它）不再裁字形，所以不需要往下多留裁剪区的负外边距。
+     尺寸：标题 15.5 / 600 → 行盒 20.15；说明 12 / 400 → 行盒 15.6；两行相隔 2.5；内容合计 38.25 ≤ 50 − 2×2 边框 − 2×3 内边距 = 40。 */
   .ss-mod-chip-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding-bottom: 0.25em;
-    margin-bottom: -0.25em;
     font-size: var(--ss-mod-title-size);
-    font-weight: 600;
-    /* 322：卡高固定 42（`ModSelectPanel.cs:47`），内边距 4 + 4、边框 2 + 2，剩 30 = 标题 18 + 说明 12，所以两行都取 line-height 1。 */
-    line-height: 1;
+    font-weight: var(--font-weight-semibold, 600);
+    line-height: 1.3;
   }
 
-  /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`OsuFont.Default` 12 号、`TruncatingSpriteText`（单行截断）、紧跟标题下面；颜色继承文字区。
-     有热键提示时右边让出它的位置，免得文字压在上面。 */
+  /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`TruncatingSpriteText`（单行截断）、紧跟标题下面。未选中时用次级文字色（压在 `surface-2` 上 7.8:1），与标题分出主次；选中时继承深色文字。 */
   .ss-mod-chip-desc {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding-bottom: 0.25em;
-    margin-bottom: -0.25em;
+    margin-top: calc(var(--ss-mod-u) * 2.5);
     font-size: var(--ss-mod-desc-size);
     line-height: 1;
   }
 
-  .ss-mod-chip:has(.ss-mod-chip-hotkey) .ss-mod-chip-desc { padding-right: calc(var(--ss-mod-u) * 20); }
+  .ss-mod-chip:not(.active) .ss-mod-chip-desc { color: var(--text-secondary); }
 
   .ss-mod-chip-hotkey {
     position: absolute;
@@ -9143,7 +9141,8 @@
     right: calc(var(--ss-mod-radius) + var(--ss-mod-u) * 10);
     transform: translateY(-50%);
     font-size: var(--ss-mod-desc-size);
-    line-height: 1;
+    font-weight: var(--font-weight-regular, 400);
+    line-height: 1.3;
     opacity: 0.7;
     pointer-events: none;
   }
