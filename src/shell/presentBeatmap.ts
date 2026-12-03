@@ -12,12 +12,25 @@
 // 请求里的谱面集 id 是随机生成的、删除后不会再出现，所以对一个已不存在的集合，留存的请求永远不会误选别的东西。
 
 let pendingSetId: string | null = null
+let pendingKeepOverlays = false
 const listeners = new Set<() => void>()
 
+export interface PresentRequestOptions {
+  /** 在背后换屏、选中，但不收起开着的浮层（设置、谱面列表）。只有「下载完成自动跳转」传真：用户还在谱面列表里翻、下，不该被收掉。
+   *  官方 `PresentBeatmap` 一律先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`），点通知与点库里已有的卡片仍走那条路（缺省假）。 */
+  keepOverlays?: boolean
+}
+
 /** 请求跳到某个谱面集（谱面库里的集合 id）。订阅者同步收到通知。 */
-export function requestPresentBeatmapSet(setId: string): void {
+export function requestPresentBeatmapSet(setId: string, options: PresentRequestOptions = {}): void {
   pendingSetId = setId
+  pendingKeepOverlays = options.keepOverlays === true
   for (const listener of [...listeners]) listener()
+}
+
+/** 留存的请求要不要保留开着的浮层（`App.svelte` 的 `routePresentRequest` 在通知里同步读）。 */
+export function presentRequestKeepsOverlays(): boolean {
+  return pendingKeepOverlays
 }
 
 /** 看一眼当前留存的请求，不清。 */
@@ -29,6 +42,7 @@ export function peekPresentRequest(): string | null {
 export function consumePresentRequest(): string | null {
   const setId = pendingSetId
   pendingSetId = null
+  pendingKeepOverlays = false
   return setId
 }
 
@@ -42,5 +56,6 @@ export function subscribePresentRequests(listener: () => void): () => void {
 /** 仅供测试：清掉留存的请求与全部订阅者。 */
 export function resetPresentRequestsForTest(): void {
   pendingSetId = null
+  pendingKeepOverlays = false
   listeners.clear()
 }
