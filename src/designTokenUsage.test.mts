@@ -304,6 +304,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     ],
   },
   {
+    declaredIn: 'src/scores/ConfirmDialog.svelte',
+    how: '`.dbtn` 的规则里写出按钮左缘色条的颜色（缺省灰，`.dbtn-ok` 改 `--accent`、`.dbtn-danger` 改 `--danger`），只在同一个文件的 `.dbtn-bg::after` 里消费',
+    names: ['--dbtn-bar'],
+  },
+  {
     declaredIn: 'src/settings/SettingsScreen.svelte',
     how: '设置滑块的指示块高：`.slider-row` 的规则里写出（指示块 18 高，输入框自己 26 高作热区，所以与 `--settings-nub-height` 分开），只在抽屉的滑块规则里消费',
     names: ['--settings-thumb-height'],
