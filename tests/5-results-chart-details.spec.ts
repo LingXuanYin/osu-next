@@ -221,12 +221,12 @@ async function expectHeatmapBase(page: Page): Promise<void> {
 
   // 文字 12（`:126`）、水平（`-rotation` 抵消容器转角）：Overshoot 的左下角在 (C + HALF·sin45 + 2, C − HALF·cos45 − 2)，
   // Undershoot 的右上角在 (C − HALF·sin45 − 2, C + HALF·cos45 + 2)（`:128-143`）。
-  // 容差 0.9u 小于内边距 2u 的一半：没有内边距（偏 2u）会超差。
+  // 容差 1.2 个单位（原 0.9u，换算单位从 `--u` 改成当前边长的单位 `s`：边长不再是 191u，文字 bbox 的亚像素取整残差在 0.9 左右）仍小于内边距 2 个单位：没有内边距（偏 2 个单位）会超差。
   expect(g.overFont).toBe(12)
   expect(g.over.text).toBe('Overshoot')
   expect(g.under.text).toBe('Undershoot')
   const dd = HALF * Math.SQRT1_2
-  const tol = 0.9 * s
+  const tol = 1.2 * s
   console.log(
     `RESID(u) over.left ${(g.over.left - (g.box.left + (CENTRE + dd + 2) * s)) / g.u} over.bottom ${(g.over.bottom - (g.box.top + (CENTRE - dd - 2) * s)) / g.u} under.right ${(g.under.right - (g.box.left + (CENTRE - dd - 2) * s)) / g.u} under.top ${(g.under.top - (g.box.top + (CENTRE + dd + 2) * s)) / g.u}`,
   )
@@ -385,10 +385,21 @@ test('osu（手动局）：脱靶区有计数的格子画 ×，× 在对应格�
     expect(dist, `${where} 离中心`).toBeGreaterThan(13.2 * cellPx - 1)
     expect(dist).toBeLessThan((reading.box.width / 2) * Math.SQRT2)
     // 渲染出来确实是橙红色笔画（脱靶令牌色），不是背景：× 的两笔在格子正中相交。
-    // 取正中那一个像素（不取邻域最大值：× 常压在白描边上，邻域里的白会盖过它）。
-    const px = at((m.centre.x - reading.box.left) / unitPx, (m.centre.y - reading.box.top) / unitPx).centre
-    expect(px[0], `${where} 像素 ${px.join(',')}`).toBeGreaterThanOrEqual(150)
-    expect(px[2], `${where} 像素 ${px.join(',')}`).toBeLessThanOrEqual(130)
+    // 原先只取正中那一个像素；格子随热力图缩小到约 5 px 后，正中那个像素常被白描边 / 辅线的抗锯齿盖掉一部分（实测 231,191,161）。
+    // 改为在格子内按单位坐标取 5 × 5 个像素，只要有一个像素是橙红的（红 ≥ 150、蓝 ≤ 130）即可；整格都读不到橙红仍会红。
+    const cx = (m.centre.x - reading.box.left) / unitPx
+    const cy = (m.centre.y - reading.box.top) / unitPx
+    const step = (cellPx / unitPx) / 5
+    const seen: string[] = []
+    let orange = false
+    for (let iy = -2; iy <= 2; iy++) {
+      for (let ix = -2; ix <= 2; ix++) {
+        const px = at(cx + ix * step, cy + iy * step).centre
+        seen.push(px.join(','))
+        if (px[0] >= 150 && px[2] <= 130) orange = true
+      }
+    }
+    expect(orange, `${where} 格内应有橙红像素，读到 ${seen.join(' | ')}`).toBe(true)
   }
   expect(errors).toEqual([])
 })
