@@ -1,5 +1,5 @@
 // 选歌页的收藏、标记已玩、隐藏、删除整集、开始这些动作都走官方的轮播右键菜单（`songSelectPanelMenu.ts`，43v）。
-// 这里是各 spec 共用的入口；菜单本身的条目规则在 `src/screens/songSelectPanelMenu.test.mts`，端到端在 `tests/43v-panel-context-menu.spec.ts` 与 `tests/293-songselect-menu-actions.spec.ts`。
+// 这里是各 spec 共用的入口；菜单本身的条目规则在 `src/screens/songSelectPanelMenu.test.mts`，端到端在 `tests/library-management.spec.ts`（`43v-panel-context-menu` 一组）与 `tests/293-songselect-menu-actions.spec.ts`。
 //
 // 右键一律走 `clickAtRest(page, target, 'right')`：等列表静止后用真实鼠标点元素中心（任何滚动都会让菜单收起，列表在动时点到的行也会换）。
 // 难度行点的是 `.ss-row-title`（文字区，行盒中心可能被右移的面板推出列表的裁剪边）；集合面板点的是 `set-title`。
