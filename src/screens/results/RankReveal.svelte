@@ -99,6 +99,13 @@
     const sh = ((PLATE_SHEAR * geometry.height) / geometry.width) * 100
     return `polygon(${sh}% 0, 100% 0, ${100 - sh}% 100%, 0 100%)`
   })
+  /** 顶边高光条（牌高的 12%）：牌形的最上面一截，左右两条斜边照牌的斜率收进去；平涂白色，不用渐变。 */
+  const SHEEN_HEIGHT = 0.12
+  const sheenClip = $derived.by(() => {
+    const sh = ((PLATE_SHEAR * geometry.height) / geometry.width) * 100
+    const inset = sh * SHEEN_HEIGHT
+    return `polygon(${sh}% 0, 100% 0, ${100 - inset}% ${SHEEN_HEIGHT * 100}%, ${sh - inset}% ${SHEEN_HEIGHT * 100}%)`
+  })
   /** 蓄能条只在揭晓之前看得见。 */
   const chargeOpacity = $derived(1 - disc.glyphAlpha)
   const gradeSegmentsAttr = $derived(JSON.stringify(segments.map((seg) => ({ rank: seg.rank, start: seg.start, end: seg.end }))))
@@ -139,7 +146,7 @@
   <!-- `results-rank` 的文字就是评级文本（读屏与测试读 `textContent`），所以标签之间不留空白。 -->
   <div class="rank" data-testid="results-rank" data-rank={scoreRankName(rank)}
     ><div class="glyph" style:opacity={disc.glyphAlpha}
-      ><RankPlate {rank} /><div class="plate-sheen" aria-hidden="true" style:clip-path={plateClip}></div></div
+      ><RankPlate {rank} /><div class="plate-sheen" aria-hidden="true" style:clip-path={sheenClip}></div></div
     ><div class="glyph glyph-additive" style:opacity={disc.additiveAlpha} style:transform={`scale(${disc.additiveScale})`}><RankPlate {rank} /></div
     >{#if failedS}<div class="glyph" data-testid="results-rank-red" style:opacity={disc.redAlpha * disc.glyphAlpha}><RankPlate {rank} colourVar="--danger" /></div
       >{/if}<span class="visually-hidden">{text}</span
@@ -201,11 +208,11 @@
     will-change: opacity, transform;
   }
 
-  /* 牌的顶边一道细高光（牌高的 12%，在字母之上、不压字），随节拍变亮一点。只改 opacity。 */
+  /* 牌的顶边一道细高光（牌高的 12%，由 `sheenClip` 裁出，在字母之上、不压字），平涂白色，随节拍变亮一点。只改 opacity。 */
   .plate-sheen {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to bottom, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0) 12%);
+    background: rgb(255 255 255 / 0.5);
     opacity: 0.35;
     will-change: opacity;
   }

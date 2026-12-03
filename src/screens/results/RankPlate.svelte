@@ -1,11 +1,11 @@
 <script lang="ts" module>
-  /** 每个实例的渐变与遮罩 id 都不同（同一页上有大牌、小牌、加色副本、红闪副本）。 */
+  /** 每个实例的遮罩 id 都不同（同一页上有大牌、小牌、加色副本、红闪副本）。 */
   let sequence = 0
 </script>
 
 <script lang="ts">
   // #17 PR-B：评级牌（R2 实心斜切牌）：几何在 `rankPlate.ts`，这里只画。内联 SVG，不走 data URI（颜色要读 CSS 令牌）。
-  // 牌是评级色的斜切平行四边形，竖直方向上浅下深（上混白 16%、下混黑 10%）；字母在遮罩里画成黑色，从牌上挖空，透出牌后面的画面。
+  // 牌是评级色的斜切平行四边形，实心平涂（没有渐变）；字母在遮罩里画成黑色，从牌上挖空，透出牌后面的画面。
   // 牌角在遮罩里描一道圆头的边，四个角略圆（不另起圆角半径）。
   // 高度由宿主给（`height`），宽按几何的宽高比算（`aspect-ratio`），所以 SS 比 A 宽。
   import type { ScoreRank } from '../../scoring/rank.ts'
@@ -36,10 +36,6 @@
   overflow="visible"
 >
   <defs>
-    <linearGradient id={`${id}g`} x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" class="stop-top" />
-      <stop offset="1" class="stop-bottom" />
-    </linearGradient>
     <mask id={`${id}m`} maskUnits="userSpaceOnUse" x="-4" y="-4" width={r(g.width + 8)} height={g.height + 8}>
       <path d={g.platePath} fill="#fff" stroke="#fff" stroke-width={g.cornerStroke} stroke-linejoin="round" />
       <g transform={`translate(${r(g.letterX)} ${r(g.letterY)}) scale(${r(g.letterScale)})`}>
@@ -59,7 +55,7 @@
       </g>
     </mask>
   </defs>
-  <rect x="-4" y="-4" width={r(g.width + 8)} height={g.height + 8} fill={`url(#${id}g)`} mask={`url(#${id}m)`} />
+  <rect x="-4" y="-4" width={r(g.width + 8)} height={g.height + 8} class="plate-fill" mask={`url(#${id}m)`} />
 </svg>
 
 <style>
@@ -70,11 +66,8 @@
     overflow: visible;
   }
 
-  .stop-top {
-    stop-color: color-mix(in srgb, var(--plate-colour) 84%, white);
-  }
-
-  .stop-bottom {
-    stop-color: color-mix(in srgb, var(--plate-colour) 90%, black);
+  /* 实心平涂：牌色一个值，不做上浅下深的渐变。 */
+  .plate-fill {
+    fill: var(--plate-colour);
   }
 </style>

@@ -1291,16 +1291,12 @@
     }
   }
 
-  /* #17 PR-B：压暗（V8）：左侧一层横向渐变、底部一层竖向渐变（数据带与页脚那一截）、顶部一点；总分后面一块无边的柔和椭圆压暗（唯一允许的「光晕」，是暗不是亮）。
-   * 中间与右侧留开，背景图在那里透出来。全部是静止的渐变，不动。 */
+  /* 压暗：一层均匀的平涂（`--surface-0` 的 55%），不用渐变。左上的谱面楔与总分直接压在背景上，两块面板自己有 88% 的底，
+   * 所以背景只要整体压到读得清；封面在面板之间与上方透出来。静止，不动。 */
   .rs-scrim {
     position: absolute;
     inset: 0;
-    background:
-      radial-gradient(ellipse 46% 34% at 30% 42%, rgb(8 8 14 / 0.56) 0%, transparent 72%),
-      radial-gradient(ellipse 70% 74% at 62% 46%, transparent 0%, rgb(8 8 14 / 0.4) 66%, rgb(8 8 14 / 0.8) 100%),
-      linear-gradient(96deg, rgb(8 8 14 / 0.84) 0%, rgb(8 8 14 / 0.46) 38%, transparent 62%),
-      linear-gradient(180deg, rgb(8 8 14 / 0.36) 0%, transparent 18%, transparent 58%, rgb(8 8 14 / 0.9) 100%);
+    background: color-mix(in srgb, var(--surface-0) 55%, transparent);
   }
 
   /* 次级文字四档（light1-4）：`--ov-*` 公式给的 40% 饱和在结算页的冷相上会读成紫，这里把它们覆盖成石墨文字阶（`--text-*`，docs/design-system.md「文字」）。
