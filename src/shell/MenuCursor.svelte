@@ -5,10 +5,11 @@
   // 由本组件画的光标代替。显不显示、按下与拖动旋转怎么动，逻辑都在 `cursorDisplay.ts` / `menuCursorMotion.ts`（纯函数，有单测）；
   // 本组件只把 DOM 事件翻译成那边的输入、每帧取姿态写进节点。
   //
-  // 外观：本体（白色圆角箭头，一圈 0.7 px 的浅石墨细边，很轻的投影）加一层加色叠层（粉色、模糊，按下时淡入，很淡）；素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于
-  // `ppy.osu.Game.Resources`，不可抄）。官方菜单光标是一张贴图箭头，不是 Argon 的圆环（圆环 `ArgonCursor` 只在 osu! 游玩区里，见 `osuCursorLayer.ts`）。
-  // 箭头尖在节点左上角 (0, 0)：缩放与旋转都绕它转，和官方一样绕光标原点（`Cursor` 没有设 Origin，默认左上）。
-  // 箭头的几何在 `menuCursorShape.ts`：静止时左缘竖直、轴线（尖到尾的中线）朝下偏右 24.3°，所以旋转角里要加官方的固定偏移 24.3°（`MenuCursorContainer.cs:160`）——拖动时箭头的轴线指向拖动方向。
+  // 外观：本体（纯白的无尾飞镖：左缘竖直、底边朝尖内凹的圆弧，三个角磨圆；一圈约 0.7 px 的冷石墨细边，很轻的投影）加一层按下时淡入的细光边（官方加色叠层的粉色，细描边，不模糊）；
+  // 素材自绘（官方贴图 `Cursor/menu-cursor`、`Cursor/menu-cursor-additive` 属于 `ppy.osu.Game.Resources`，不可抄）。
+  // 官方菜单光标是一张贴图箭头，不是 Argon 的圆环（圆环 `ArgonCursor` 只在 osu! 游玩区里，见 `osuCursorLayer.ts`）。
+  // 尖在节点左上角 (0, 0)：缩放与旋转都绕它转，和官方一样绕光标原点（`Cursor` 没有设 Origin，默认左上）。
+  // 几何在 `menuCursorShape.ts`：静止时左缘竖直、轴线（尖到底边中点的中线）朝下偏右 24.3°，所以旋转角里要加官方的固定偏移 24.3°（`MenuCursorContainer.cs:160`）——拖动时轴线指向拖动方向。
   // 大小 = 基准尺寸 × 设置 `menuCursorSize`（官方是贴图 × 0.15 × 设置值，`:254`、`:275`；贴图不可抄，基准尺寸自选）。
   //
   // 事件监听在 window 的捕获阶段：页面里的组件常对事件 `stopPropagation`，捕获阶段挡不住，才不会漏掉按下与松开。
@@ -20,15 +21,17 @@
   import { MENU_CURSOR_BOX, MENU_CURSOR_JOIN_RADIUS, menuCursorPath } from './menuCursorShape.ts'
 
   const ARROW_PATH = menuCursorPath()
-  /** 圆头描边的线宽（= 2 × 圆角半径）：同色描边把每个拐角磨圆。 */
+  /** 圆头描边的线宽（= 2 × 圆角半径）：同色描边把三个角磨圆。 */
   const ARROW_JOIN_WIDTH = MENU_CURSOR_JOIN_RADIUS * 2
-  /** 描边比白色箭头多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 28 px 盒子里的 0.7 px，是一圈细线不是贴纸边。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
+  /** 石墨细边比白色本体多出的宽度（单位是盒子的 1/100）：每侧 2.5 单位 = 28 px 盒子里的 0.7 px，是一圈细线不是贴纸边。画在 SVG 里，所以随 `menuCursorSize` 一起缩放。 */
   const ARROW_EDGE_WIDTH = ARROW_JOIN_WIDTH + 5
+  /** 按下时的光边比白色本体多出的宽度：每侧 3.5 单位 ≈ 1 px，盖住石墨细边，是一道细线，不是光晕。 */
+  const ARROW_RIM_WIDTH = ARROW_JOIN_WIDTH + 7
 
-  /** 光标盒子在设置值 1.0 时的边长（CSS px）。箭头画在这个盒子里，尖在左上角；箭头本身约 17 x 26 px（原先 40 太大）。 */
+  /** 光标盒子在设置值 1.0 时的边长（CSS px）。飞镖画在这个盒子里，尖在左上角，本身约 19 x 25 px（68 x 88 单位）。 */
   const BASE_SIZE_PX = 28
-  /** 按下时粉色叠层的最大不透明度：官方叠层是 1（`MenuCursorContainer.cs:268-278` 的加色精灵），这里压到 0.85，箭头外留一圈约 1.5 px 的粉边（4 倍放大下看得清），不做霓虹光晕（design-system「反 AI 味」）。读数钩子里的 `additiveAlpha` 仍是模型值。 */
-  const ADDITIVE_GAIN = 0.85
+  /** 按下时光边的最大不透明度：官方叠层是 1（`MenuCursorContainer.cs:268-278` 的加色精灵）；这里是一道实线，0.9 已经足够醒目。读数钩子里的 `additiveAlpha` 仍是模型值。 */
+  const ADDITIVE_GAIN = 0.9
 
   let cursorEl: HTMLDivElement
   let bodyEl: HTMLDivElement
@@ -154,15 +157,16 @@
 <div class="menu-cursor-layer" aria-hidden="true" data-testid="menu-cursor-layer">
   <div class="menu-cursor" data-testid="menu-cursor" bind:this={cursorEl}>
     <div class="menu-cursor-body" data-testid="menu-cursor-body" bind:this={bodyEl}>
-      <!-- 同一个箭头画两遍：下面是本体，上面是加色叠层（官方 `menu-cursor` 与 `menu-cursor-additive`，`MenuCursorContainer.cs:268-278`）。
-           坐标单位是盒子边长的 1/100；几何见 `menuCursorShape.ts`。 -->
+      <!-- 本体在下，按下时的光边在上（官方 `menu-cursor` 与 `menu-cursor-additive`，`MenuCursorContainer.cs:268-278`）。
+           光边层自己再画一遍白色本体盖住内侧，只露出外面一道细边。坐标单位是盒子边长的 1/100；几何见 `menuCursorShape.ts`。 -->
       <svg class="arrow-body" viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
         <path class="arrow-edge" d={ARROW_PATH} stroke-width={ARROW_EDGE_WIDTH} />
         <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
       </svg>
       <div class="additive" data-testid="menu-cursor-additive" bind:this={additiveEl}>
         <svg viewBox="0 0 {MENU_CURSOR_BOX} {MENU_CURSOR_BOX}" aria-hidden="true">
-          <path d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH + 9} />
+          <path class="arrow-rim" d={ARROW_PATH} stroke-width={ARROW_RIM_WIDTH} />
+          <path class="arrow-fill" d={ARROW_PATH} stroke-width={ARROW_JOIN_WIDTH} />
         </svg>
       </div>
     </div>
@@ -206,34 +210,32 @@
     display: block;
   }
 
-  /* 本体：白色圆角箭头（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 0.7 px 的浅石墨细边（--gray-950 的 45%），浅色背景（白面板、选歌卡片的白条）上也分得出，又不是黑框贴纸；
-     投影只留一点点下沉。投影的尺寸乘 `--mc-k`（光标大小设置的倍数），细边画在 SVG 里自己会缩放。 */
+  /* 本体：纯白飞镖（填充与描边同色，描边只用来磨圆拐角）。底下垫一圈约 0.7 px 的冷石墨细边，浅色背景（白面板、选歌卡片的白条）上也分得出，又不是黑框贴纸；
+     投影只留一点点下沉（尺寸乘 `--mc-k`，即光标大小设置的倍数；`--shadow-*` 是给面板的定长阴影，不随光标缩放，所以这里单写）。细边画在 SVG 里自己会缩放。 */
   .arrow-body {
-    filter: drop-shadow(0 calc(1px * var(--mc-k)) calc(1.5px * var(--mc-k)) rgba(0, 0, 0, 0.28));
+    filter: drop-shadow(0 calc(1px * var(--mc-k)) calc(1.5px * var(--mc-k)) hsl(0 0% 0% / 0.28));
   }
 
   .arrow-edge {
-    fill: rgb(13 14 19 / 0.38);
-    stroke: rgb(13 14 19 / 0.38);
+    fill: var(--menu-cursor-edge);
+    stroke: var(--menu-cursor-edge);
     stroke-linejoin: round;
   }
 
   .arrow-fill {
-    fill: #fff;
-    stroke: #fff;
+    fill: var(--menu-cursor-fill);
+    stroke: var(--menu-cursor-fill);
     stroke-linejoin: round;
   }
 
-  /* 加色叠层：官方叠层精灵的颜色（`OsuColour.Pink`，令牌 `--menu-cursor-additive`），按下时从 0 淡入到 1；加法混合，模糊成箭头外一圈柔和的粉光。 */
+  /* 按下时的光边：官方叠层精灵的颜色（`OsuColour.Pink`，令牌 `--menu-cursor-additive`），按下时从 0 淡入到 1。只是一道约 1 px 的实色细边，不模糊、不发光（design-system「反 AI 味」）。 */
   .additive {
     position: absolute;
     inset: 0;
     opacity: 0;
-    mix-blend-mode: plus-lighter;
-    filter: blur(calc(0.8px * var(--mc-k)));
   }
 
-  .additive path {
+  .arrow-rim {
     fill: var(--menu-cursor-additive);
     stroke: var(--menu-cursor-additive);
     stroke-linejoin: round;
