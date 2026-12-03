@@ -2578,6 +2578,18 @@
   --rank-sh: hsl(215 25% 78%);
   --rank-x: hsl(280 75% 62%);
   --rank-xh: hsl(280 20% 82%);
+  /* #17 PR-B：结算页的评级牌（R2 实心斜切牌，`screens/results/rankPlate.ts`）与本地成绩卡上的小牌用这一组，不用上面的 `--rank-*`（那一组还是选歌页徽章、分组的色，
+   * 带对比度断言，`rankBadgeContrast.test.mts`）。九档逐个核过不等于 `OsuColour.cs` / `OverlayColourProvider.cs` 里的任何 hex（官方 `ForRank`：#de31ae、#02b5c3、#88da20、#e3b130、#ff8e5d、#ff5a5a、#3f3f3f）。
+   * S 取浅天蓝 #7fc6ef，与 B 的蓝 #5aa8eb 明暗拉开；银色 XH / SH（HD、FL 打出，官方 `ModHidden.AdjustRank`）是冷灰白，不与金 SS、蓝 S 共用；F 取次要文字灰。 */
+  --rank-plate-x: #e6b84d;
+  --rank-plate-xh: #dfe4ee;
+  --rank-plate-s: #7fc6ef;
+  --rank-plate-sh: #c3cedc;
+  --rank-plate-a: #66c280;
+  --rank-plate-b: #5aa8eb;
+  --rank-plate-c: #e39a4c;
+  --rank-plate-d: #df5e5e;
+  --rank-plate-f: #8a91a6;
   /* 评级小牌的字母颜色（46g，DrawableRank.cs:89-117，照官方 hex）：X、S 金色竖直渐变（:99）；XH、SH 白到银蓝竖直渐变（:95）；
      A、B、C、D 纯色（:102-111）；F 是官方的默认色（:115）。 */
   --rank-letter-gold-top: #ffe7a8;
