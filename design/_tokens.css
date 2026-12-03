@@ -2076,6 +2076,9 @@
    * 取值直接抄官方常量（hex 写在 osu.Game 的 .cs 里，可抄）；不跟 `--accent`，因为官方这一色不随主题。
    * 同名令牌必须同步写进 `design/_tokens.css`（`designTokensSync.test.mts`）。 */
   --menu-cursor-additive: #ff66aa;
+  /* 菜单光标本体（自画的飞镖，`MenuCursor.svelte`）：纯白主体，外面一圈冷石墨细边（--gray-950 的 42%），让光标压在白面板上也分得出。 */
+  --menu-cursor-fill: hsl(0 0% 100%);
+  --menu-cursor-edge: color-mix(in srgb, var(--gray-950) 42%, transparent);
 
   /* 51 R2（T3-28、T3-29）：此前各组件自己写死、官方 C# 里没有的颜色，收进令牌（SPEC §0「组件只允许应用这些 token，不得再各自硬编码颜色」）。
    * · --first-run-import-folder：首次运行向导「从文件夹导入」钮底色。官方是 `Blue3` #3399cc（`ScreenBeatmaps.cs:84`），那是已知的官方蓝，SPEC §0 不精确复制；
