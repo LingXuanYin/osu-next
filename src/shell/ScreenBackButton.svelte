@@ -70,7 +70,7 @@
   }
 
   /* 石墨变体（结算页底栏）：宿主按钮仍是官方的命中区与度量，只有里面的 face 斜切；文字在反向斜回的 content 里保持直立。
-   * 色条是 face 里的一个 4 单位宽的实色块，随 face 一起斜；颜色由宿主写 `--bar`（缺省 `--accent`）。圆角走 `--radius-xs`（docs/design-system.md「圆角」）。 */
+   * 色条是 face 里的一个 4 单位宽的实色块，随 face 一起斜；颜色是 `--accent`。圆角走 `--radius-xs`（docs/design-system.md「圆角」）。 */
   .screen-back-button.is-graphite {
     background: transparent;
     padding: 0;
@@ -101,7 +101,7 @@
     bottom: 0;
     left: 0;
     width: calc(var(--ss-u) * 4);
-    background: var(--bar, var(--accent));
+    background: var(--accent);
   }
 
   .screen-back-content {

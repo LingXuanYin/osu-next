@@ -2750,12 +2750,6 @@
 /* 结算页：#17 PR-B 起取与深石墨表面同族的冷相（原 38 的棕灰随视觉重做换掉，见 docs/design-system.md「表面」）。 */
 [data-theme='results'] {
   --ov-hue: 245;
-  /* 次级文字四档（light1-4）：公式给的 40% 饱和在冷相上会读成紫，结算页的次级文字是石墨文字阶（`--text-*`，docs/design-system.md「文字」）。
-   * 与上面的 `:root, [data-theme]` 公式同一元素、同一特异度、写在它后面，所以覆盖生效；不含 `var(--ov-hue)`，不进 `overlayColourTokens.test` 的公式表。 */
-  --ov-light1: var(--gray-200);
-  --ov-light2: var(--text-secondary);
-  --ov-light3: var(--text-muted);
-  --ov-light4: var(--text-tertiary); /* 轴标签、序号一类装饰性小字；公式的 40% 饱和在冷相上同样读成紫 */
 }
 
 [data-theme='settings'] {

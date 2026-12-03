@@ -1296,7 +1296,14 @@
       linear-gradient(180deg, rgb(8 8 14 / 0.36) 0%, transparent 18%, transparent 58%, rgb(8 8 14 / 0.9) 100%);
   }
 
+  /* 次级文字四档（light1-4）：`--ov-*` 公式给的 40% 饱和在结算页的冷相上会读成紫，这里把它们覆盖成石墨文字阶（`--text-*`，docs/design-system.md「文字」）。
+   * 写在 `main` 自己身上：`--ov-*` 的公式也声明在这个元素上（`:root, [data-theme]`），本规则的特异度更高所以生效；子组件继承它。
+   * 不写进 app.css 的 `[data-theme='results']`：`designTokensSync` 按「同名令牌只声明一次」比两份令牌文件。 */
   main {
+    --ov-light1: var(--gray-200);
+    --ov-light2: var(--text-secondary);
+    --ov-light3: var(--text-muted);
+    --ov-light4: var(--text-tertiary); /* 轴标签、序号一类装饰性小字 */
     font-size: calc(var(--u) * 16);
     box-sizing: border-box;
     width: 100%;
@@ -2109,15 +2116,14 @@
     bottom: 0;
     left: 0;
     width: calc(var(--ss-u) * 4);
-    background: var(--bar);
   }
 
-  .bb-replay {
-    --bar: var(--rank-plate-a);
+  .bb-replay .bb-bar {
+    background: var(--rank-plate-a);
   }
 
-  .bb-retry {
-    --bar: var(--rank-plate-b);
+  .bb-retry .bb-bar {
+    background: var(--rank-plate-b);
   }
 
   .bb-key {
