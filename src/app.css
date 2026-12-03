@@ -2666,8 +2666,6 @@
    * 这里整组换色是**有意的偏离**（可访问性优先），不再沿用官方的红绿对。 */
   --heatmap-hit: hsl(195 80% 64%);
   --heatmap-miss: hsl(25 92% 50%);
-  /* 303：统计面板项目的标题下划线（官方 `StatisticItemHeader.cs:63` 为青绿 #66FFCC；本仓取同一色相走向，不抄色值）。 */
-  --stat-underline: hsl(158 70% 68%);
 }
 
 /* `--ov-*` 的 25 个公式必须声明在 `:root, [data-theme]` 上，不能只放在 `:root` 里——
