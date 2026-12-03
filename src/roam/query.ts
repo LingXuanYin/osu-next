@@ -67,9 +67,13 @@ export function roamPageUrl(mirror: RoamMirror, f: RoamFilters, cursor: RoamCurs
   return `https://osu.direct/api/v2/search?${query(pairs)}`
 }
 
-/** 漫游的搜索镜像计划：自动 = [会话首选, 另一家]，**不含 SayoBot**（它的搜索没有难度与星级）；用户锁定了镜像就只试那一家。 */
+/** 用户把镜像锁成 Mino 或 osu.direct 时才算锁定。锁成 SayoBot 不算：它的搜索没有难度元数据，漫游搜索只走 Mino / osu.direct，回落成自动（下载仍按镜像设置走）。 */
+const lockedMirror = (setting: MirrorSetting): 'mino' | 'osudirect' | null => (setting === 'mino' || setting === 'osudirect' ? setting : null)
+
+/** 漫游的搜索镜像计划：自动 = [会话首选, 另一家]，**不含 SayoBot**；用户锁定了 Mino / osu.direct 就只试那一家。 */
 export function planRoamSearch(setting: MirrorSetting, pick: SessionPick): MirrorId[] {
-  if (setting !== 'auto') return [setting]
+  const locked = lockedMirror(setting)
+  if (locked !== null) return [locked]
   const first = pick.current()
   return [first, first === 'mino' ? 'osudirect' : 'mino']
 }
@@ -194,7 +198,7 @@ export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
             return roamPageUrl(mirror === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
           },
           parse: parseRoamSearch,
-          rememberPreferred: setting === 'auto',
+          rememberPreferred: lockedMirror(setting) === null,
           signal,
         })
       let out = await request()

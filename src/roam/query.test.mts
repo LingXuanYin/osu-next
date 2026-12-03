@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
 import type { SessionPick } from '../mirror/policy.ts'
-import { AllMirrorsFailedError, MirrorError, type MirrorId } from '../mirror/types.ts'
+import { AllMirrorsFailedError, MirrorError, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
 import { createRoamSearcher, parseRoamSearch, planRoamSearch, roamPageUrl, ROAM_SORTS } from './query.ts'
 import { filters } from './fixtures.mts'
 
@@ -253,4 +253,14 @@ test('搜索器：起点本来就是 0 的空页不重试（真的没有结果�
   const s = searcherOf(client, { random: () => 0 })
   assert.equal((await s.search(0)).sets.length, 0)
   assert.deepEqual(client.urls, ['mino 0 -'])
+})
+
+test('镜像锁成 SayoBot（它的搜索没有难度，漫游不用）：回落成自动的计划，只含 Mino 与 osu.direct；搜索器走得通并像自动一样记首选', async () => {
+  assert.deepEqual(planRoamSearch('sayobot' as MirrorSetting, pickOf('mino')), ['mino', 'osudirect'])
+  assert.deepEqual(planRoamSearch('sayobot' as MirrorSetting, pickOf('osudirect')), ['osudirect', 'mino'])
+  const client = fakeClient()
+  const out = await searcherOf(client, { setting: () => 'sayobot' as MirrorSetting }).search(0)
+  assert.equal(out.mirror, 'mino')
+  assert.equal(out.sets.length, 50, '响应能解析（没有走到 parseRoamSearch 的 sayobot 分支）')
+  assert.deepEqual(client.remembered, [true])
 })
