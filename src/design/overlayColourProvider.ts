@@ -161,7 +161,7 @@ export function overlayColourHex(hueDegrees: number, slot: OverlayColourSlot): s
 export const SCREEN_HUES = {
   mainMenu: 268,
   songSelect: 176,
-  results: 38,
+  results: 245,
   settings: 222,
 } as const;
 
