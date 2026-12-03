@@ -118,3 +118,22 @@ export function formatSongTime(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
+
+/**
+ * 从谱面摘出连击条要的时间轴：第一个物件的时刻到最后一个物件的结束（有 `endTime` 的物件取它，滑条取起点；滑条的判定时刻比起点晚，
+ * `comboTimeline` 会把轴伸到最晚的判定），外加谱面的休息段。没有物件时为 `null`。
+ */
+export function mapTimelineOf(
+  hitObjects: readonly { readonly time: number; readonly endTime?: number }[],
+  breaks: readonly { readonly startTime: number; readonly endTime: number }[],
+): MapTimeline | null {
+  if (hitObjects.length === 0) return null
+  let startMs = Number.POSITIVE_INFINITY
+  let endMs = Number.NEGATIVE_INFINITY
+  for (const o of hitObjects) {
+    startMs = Math.min(startMs, o.time)
+    endMs = Math.max(endMs, o.endTime ?? o.time)
+  }
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null
+  return { startMs, endMs, breaks: breaks.map((b) => ({ startMs: b.startTime, endMs: b.endTime })) }
+}

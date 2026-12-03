@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { createHitEvent, type HitEvent } from '../../scoring/hitEvent.ts'
-import { comboTimeline, formatSongTime, type MapTimeline } from './comboTimeline.ts'
+import { comboTimeline, formatSongTime, mapTimelineOf, type MapTimeline } from './comboTimeline.ts'
 
 function ev(timeMs: number | undefined, result: HitResult = HitResult.Great): HitEvent {
   return createHitEvent({ timeOffsetMs: 0, gameplayRate: 1, result, hitObject: null, lastHitObject: null, endTimeMs: timeMs })
@@ -97,4 +97,10 @@ test('事件缺物件时刻（旧构造点）：整条按序号均分，不画�
 test('乱序的事件按物件时刻排好再走（同一时刻保持原序）', () => {
   const t = comboTimeline([ev(3000), ev(1000, HitResult.Miss), ev(2000)], MAP, null)
   assert.deepEqual(t.runs.map((r) => r.combo), [0, 2])
+})
+
+test('谱面时间轴：第一个物件起、最晚的结束止（转盘、长条取结束时刻），休息段原样带上；没有物件为 null', () => {
+  const tl = mapTimelineOf([{ time: 500 }, { time: 1000, endTime: 4000 }, { time: 3000 }], [{ startTime: 1500, endTime: 2500 }])
+  assert.deepEqual(tl, { startMs: 500, endMs: 4000, breaks: [{ startMs: 1500, endMs: 2500 }] })
+  assert.equal(mapTimelineOf([], []), null)
 })

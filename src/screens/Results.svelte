@@ -46,10 +46,21 @@
   import { ResultsStrings } from '../i18n/strings/results.ts'
   import { computeRankDisplay } from './resultsRank.ts'
   import { ScoreRank, adjustRankForSilverMods } from '../scoring/rank.ts'
-  import AccuracyCircle from './results/AccuracyCircle.svelte'
+  import { HitResult } from '../scoring/hitResult.ts'
+  import RankReveal from './results/RankReveal.svelte'
   import StatisticItem from './results/StatisticItem.svelte'
   import { hasAutoplayMod } from '../mods/automationMods.ts'
-  import ScoreContextPanel from './results/ScoreContext.svelte'
+  import ScoreCarousel from './results/ScoreCarousel.svelte'
+  import DeviationGauge from './results/DeviationGauge.svelte'
+  import ComboStrip from './results/ComboStrip.svelte'
+  import PersonalBestBar from './results/PersonalBestBar.svelte'
+  import JudgementCell from './results/JudgementCell.svelte'
+  import MicroStat from './results/MicroStat.svelte'
+  import { deviationGauge } from './results/deviationGauge.ts'
+  import { comboTimeline, type MapTimeline } from './results/comboTimeline.ts'
+  import { personalBestBar } from './results/personalBestBar.ts'
+  import { plateTokenOf } from './results/rankPlate.ts'
+  import { aimScatter } from './results/aimScatter.ts'
   import CatchPositionChart from './results/CatchPositionChart.svelte'
   import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
   import { catchPositionBins, catchPositionSummary } from './results/catchPosition.ts'
@@ -60,14 +71,10 @@
   import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
   import { starColour, starTextBand, starTextCss } from './songSelectStarColour.ts'
   import { cellEntryAt, panelEntryAt, type EntryState } from './results/resultsEntry.ts'
-  import { GLOW_REST_ALPHA, rankDiscAt, resultsMood } from './results/rankDisc.ts'
   import {
     BACKGROUND_DIM_ALPHA,
     BACKGROUND_DIM_CLOSE_MS,
     BACKGROUND_DIM_OPEN_MS,
-    CARD_COLLAPSE_MS,
-    CARD_EASE_CSS,
-    CARD_EXPAND_MS,
     FADE_EASE_CSS,
     PANEL_FADE_IN_MS,
     PANEL_FADE_OUT_MS,
@@ -76,8 +83,7 @@
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
   import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
-  import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitBasicRows, splitStatisticRows } from './results/statisticGrid.ts'
-  import StatisticDisplay from './results/StatisticDisplay.svelte'
+  import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import {
     computeHistogramBins,
     histogramAxisLabels,
@@ -87,7 +93,7 @@
     histogramSegments,
     HISTOGRAM_CENTRE_BIN_INDEX,
   } from './resultsHistogram.ts'
-  import { isFailedSDueToMisses, scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
+  import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
   import { resultsEntryCues } from './results/resultsSounds.ts'
   import { resultsTrack } from './results/resultsTrack.ts'
   import { STAT_SLOTS_BEFORE_BREAKDOWN, accuracyRoll, rollingCountAt, rollingEndMs, rollingValueAt, scoreRoll, statCountRoll } from './results/resultsRolling.ts'
@@ -169,6 +175,10 @@
     beatmapMd5?: string
     /** 99：这一局谱面的背景图（官方结算页是 `ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`）。`null` / 缺省 = 没有图，画兜底渐变。 */
     background?: BackgroundImage | null
+    /** #17 PR-B：全曲连击条的时间轴（谱面时间，`comboTimeline.ts`）；没有谱面时 `null`，连击条按判定序号均分。 */
+    mapTimeline?: MapTimeline | null
+    /** #17 PR-B：300 判定窗的半宽（谱面时间，`resultsTimingWindow.ts`）；catch 与没有谱面时 `null`。 */
+    greatWindowMs?: number | null
     onBack: () => void
     /** 129：退场淡出走完（`outroend`）。App 据此让挂起的选歌页露面（`SongSelect` 的 `covered`）。 */
     onExited?: () => void
@@ -192,6 +202,8 @@
     judgementCountsStored = false,
     beatmapMd5,
     background = null,
+    mapTimeline = null,
+    greatWindowMs = null,
     onBack,
     onExited,
   }: Props = $props()
@@ -282,40 +294,11 @@
   let panelEl: HTMLElement | null = null
   let dimEl: HTMLElement | null = null
   let statsOpen = false
-  const statsTweens: { card: Animation | null; panel: Animation | null; dim: Animation | null } = { card: null, panel: null, dim: null }
+  const statsTweens: { panel: Animation | null; dim: Animation | null } = { panel: null, dim: null }
 
-  /** 卡当前的横向位移（px）：正在动画中就取动画里的值，所以中途改向也从当前位置出发（官方 `ResultsScreen.cs:447-455` 的做法）。 */
-  function currentX(el: HTMLElement): number {
-    const transform = getComputedStyle(el).transform
-    return transform === 'none' ? 0 : new DOMMatrix(transform).m41
-  }
-
-  /**
-   * 49：展开 / 收起成绩卡。卡的两个静止位置都由布局决定（收起：`margin: 0 auto` 居中；展开：`.card[aria-expanded='true']` 贴滚动区左内距 20u = `SIDE_PADDING`，10a2 起，原 30u），
-   * 动画只是「从切换前眼睛看到的位置」滑到「新的布局位置」，所以终点的 transform 永远是 0，窗口尺寸变了卡也跟着布局走
-   * （官方卡的位置相对容器，`ResultsScreen.cs:440-492`；原先把像素位移存进 transform，放大窗口后卡停在旧的像素处）。
-   * 起点用布局坐标（`offsetLeft` 相对滚动区的内边缘，不含变换）加当前位移：`getBoundingClientRect` 会把祖先的缩放 / 位移动画算进去（历史上整页入场动画带过缩放），所以用不含变换的布局坐标；
-   * 动画进行中改向也从当前位置出发（官方 `ResultsScreen.cs:447-455` 的做法）。
-   */
-  function moveCard(expanded: boolean, duration: number): void {
-    const el = cardEl
-    if (!el) return
-    const visualLeft = el.offsetLeft + currentX(el)
-    statsTweens.card?.cancel()
-    statsTweens.card = null
-    el.style.transform = ''
-    el.setAttribute('aria-expanded', String(expanded))
-    const from = visualLeft - el.offsetLeft
-    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0px)' }], {
-      duration,
-      easing: CARD_EASE_CSS,
-      fill: 'forwards',
-    })
-    statsTweens.card = anim
-    anim.onfinish = () => {
-      anim.cancel()
-      if (statsTweens.card === anim) statsTweens.card = null
-    }
+  /** #17 PR-B：数据带（成绩卡）展开统计时不移动：统计面板占它上面那一块，只改 `aria-expanded`。 */
+  function setExpanded(expanded: boolean): void {
+    cardEl?.setAttribute('aria-expanded', String(expanded))
   }
 
   function fadeTo(el: HTMLElement, key: 'panel' | 'dim', to: number, duration: number, onDone?: () => void): void {
@@ -339,8 +322,8 @@
     statsOpen = true
     panel.inert = false
     panel.style.visibility = 'visible'
-    moveCard(true, CARD_EXPAND_MS)
-    discWrapEl?.classList.add('is-away')
+    setExpanded(true)
+    verdictEl?.classList.add('is-away')
     fadeTo(panel, 'panel', 1, PANEL_FADE_IN_MS)
     fadeTo(dim, 'dim', BACKGROUND_DIM_ALPHA, BACKGROUND_DIM_OPEN_MS)
     uiSounds.play({ sample: 'resultsStatsPopIn', tag: 'results-statistics-pop-in' })
@@ -362,8 +345,8 @@
     if (!statsOpen || !card || !panel || !dim) return
     statsOpen = false
     panel.inert = true
-    moveCard(false, CARD_COLLAPSE_MS)
-    discWrapEl?.classList.remove('is-away')
+    setExpanded(false)
+    verdictEl?.classList.remove('is-away')
     fadeTo(panel, 'panel', 0, PANEL_FADE_OUT_MS, () => {
       panel.style.visibility = ''
     })
@@ -393,7 +376,7 @@
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
   // 只在退场函数里命令式地调，不参与渲染，用普通变量（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。
-  let accuracyCircle: AccuracyCircle | undefined
+  let rankReveal: RankReveal | undefined
   /** 99：背景随结算页一起淡出（同一个时长，热键重试跳过）。 */
   function backgroundExit(_node: HTMLElement): TransitionConfig {
     return { duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS, css: (t) => `opacity: ${t};` }
@@ -432,7 +415,7 @@
       }
     }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
-    accuracyCircle?.exitScreen()
+    rankReveal?.exitScreen()
     // 节拍同步也停：回到选歌页那一刻点唱机的节拍源换了，`--beat-length` 与 `beat-live` / `idle` 类名的改写落在整棵结算页子树上（约 450 个元素，一次样式重算 18–20 ms，
     // 追踪里是按键后第一帧里最大的一块，`StyleRecalcInvalidationTracking` 指到 `<main>` 的行内样式被改写）；淡出的 100 ms 里没人看得出光晕停在原处。
     beatHandle?.detach()
@@ -472,26 +455,6 @@
   const ACCURACY_EXCLUDE = [...DEFAULT_NEVER_FIXED_WIDTH, '%']
   /** #17 PR-2：准确率恰好 100% 时准确率格描 PERFECT 边（`ArgonScoreStatisticsGrid.cs:145`）。 */
   const accuracyPerfect = $derived(isAccuracyPerfect(state.accuracy))
-  /** #17 PR-2：统计格的行（`ArgonScoreStatisticsGrid.cs:157-186`）：基础判定一到两行，其余判定一行。`y` 是这一行在统计格里的顶（单位数），斜切的横移按它算。
-   *  行高 = 格高（字号 × 2 − 2）+ 下留 5；其余判定那一行上面多 10（`:112`）。第一行（准确率、连击、mods）高 70 + 5。 */
-  const statRows = $derived.by(() => {
-    const [first, second] = splitBasicRows(statSplit.second)
-    const rows: { items: typeof statItems; extended: boolean; y: number }[] = []
-    let y = 75
-    for (const items of [first, second]) {
-      rows.push({ items, extended: false, y })
-      if (items.length > 0) y += 62 + 5
-    }
-    rows.push({ items: statSplit.third, extended: true, y: y + 10 })
-    return rows
-  })
-  /** 最下面一行（有格子的）的 y。 */
-  const lastRowY = $derived(statRows.reduce((m, r) => (r.items.length > 0 ? Math.max(m, r.y) : m), 0))
-  /** 斜切：统计格整块是一个斜切面（`:68`），下一行比上一行左移 0.2 × 行距。
-   *  偏离：官方以第一行为准往左斜，行多时（mania 两行基础判定、osu 的 tick 行）最下面一行伸出屏幕左缘、标题被切；本仓以最下面一行为准，让它的左缘停在屏内 8（卡左 20 − 12），上面的行依次右移。 */
-  function rowStyle(y: number): string {
-    return `transform: translateX(calc(var(--u) * ${0.2 * (lastRowY - y) - 12}))`
-  }
   /** 「游玩于 …」（46h 裁定 5）：`playedAt` 缺省时为 `null`，整行不显示。 */
   const playedOnText = $derived(playedOnLabel(playedAt, prefer24HourTime()))
 
@@ -590,9 +553,8 @@
       })
   }
 
-  // #17 PR-2：分组入场（`results/resultsEntry.ts`）：组 0 谱面信息、组 1 玩家信息、组 2 总分（评级盘随组 0 从右侧进，在 `AccuracyCircle.svelte`）。
+  // #17 PR-2：分组入场（`results/resultsEntry.ts`）：组 0 谱面楔、组 2 判决（评级牌随组 2 从左侧进，在 `RankReveal.svelte`）。#17 PR-B 起没有玩家信息那一块（组 1 空着，时序不变）。
   const beatmapEntry = $derived(panelEntryAt(0, statElapsed))
-  const playerEntry = $derived(panelEntryAt(1, statElapsed))
   const scoreEntry = $derived(panelEntryAt(2, statElapsed))
   function wedgeStyle(e: EntryState): string {
     return e.offsetX === 0 && e.opacity === 1 ? '' : `opacity: ${e.opacity}; transform: translateX(calc(var(--u) * ${e.offsetX}))`
@@ -607,15 +569,11 @@
       ? 'var(--ov-content1)'
       : (starTextCss(starRating) ?? (starTextBand(starRating) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)')),
   )
-  /** 低分与高分的氛围（本仓补的，`rankDisc.ts` 的 `resultsMood`）：评级色的整屏光随揭晓闪一下；低评级压暗、去饱和。 */
-  const failedS = $derived(isFailedSDueToMisses(state.rank, state.accuracy, cutoffs))
-  const mood = $derived(resultsMood(displayRank))
-  const moodGlow = $derived(rankDiscAt(displayRank, failedS, statElapsed).glowAlpha)
 
   // #17 PR-2：页脚的度量与选歌页同一个函数（`songSelectLayout.ts`），随窗口尺寸重算。（本组件不能写 `$state`，见上面时钟一段的注释，这里同样用 store。）
   const viewport = writable({ w: window.innerWidth, h: window.innerHeight })
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
-  let discWrapEl: HTMLElement | null = null
+  let verdictEl: HTMLElement | null = null
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
   const averageError = $derived(showTimingStats ? calculateAverageHitError(hitEvents) : null)
 
@@ -701,6 +659,52 @@
     return t(ResultsStrings.heatmapLabel, { total, percent: Math.round((inZone / total) * 100), where })
   })
 
+  // ---- #17 PR-B：V8 版式要的数 ----
+  /** 评级牌色（`--rank-plate-*`）：牌、本地成绩卡、刻度条的 ±1σ、连击条最长段、个人最佳增量都用它。 */
+  const plateColour = $derived(`var(${plateTokenOf(displayRank)})`)
+  /** 偏差刻度条（`deviationGauge.ts`）：catch 没有时间判定窗，不画。 */
+  const gauge = $derived(showTimingStats ? deviationGauge(hitEvents, greatWindowMs) : null)
+  /** 全曲连击条（`comboTimeline.ts`）：失败的局收在失败时刻。 */
+  const combo = $derived(comboTimeline(hitEvents, mapTimeline, state.hasFailed ? state.failTimeMs : null))
+  const showComboStrip = $derived(!statsUnavailable)
+  /** 判定列（基础判定，不高于 Perfect）与下面的小条（其余判定）。 */
+  const basicItems = $derived(statSplit.second)
+  const extendedItems = $derived(statSplit.third)
+  const basicTotal = $derived(basicItems.reduce((sum, item) => sum + item.row.count, 0))
+  function shareText(count: number): string {
+    if (basicTotal <= 0) return '—'
+    const pct = (count / basicTotal) * 100
+    return `${count === basicTotal || count === 0 ? pct.toFixed(0) : pct.toFixed(1)}%`
+  }
+  const missCount = $derived(state.scoreResultCounts.get(HitResult.Miss) ?? 0)
+  /** 个人最佳增量条（`personalBestBar.ts`）。原最佳是其余成绩里最高的那条。 */
+  const pbBar = $derived(
+    personalBestBar({
+      totalScore: state.totalScore,
+      previousBest: $scoreContext && $scoreContext.rows.length > 0 ? $scoreContext.rows[0]!.totalScore : null,
+      personalBest: $scoreContext?.personalBest ?? false,
+      hasFailed: state.hasFailed,
+      known: $scoreContext !== null && playedAt !== undefined && !hasAutoplayMod(mods),
+    }),
+  )
+  /** 准确率下面一行：失误数与离下一级还差多少（评级阶梯 `rankLadder` 的「下一级」）；全中写 PERFECT，全连写 FULL COMBO。 */
+  const heroStatus = $derived.by((): string => {
+    if (state.hasFailed) return t(ResultsStrings.ladderFailed)
+    const parts: string[] = []
+    if (missCount > 0) parts.push(t(ResultsStrings.statusMisses, { count: missCount }))
+    const next = ladder.next
+    if (next === null) parts.push(accuracyPerfect ? t(ResultsStrings.statusPerfect) : t(ResultsStrings.ladderTop))
+    else if (next.reason === 'misses') parts.push(t(ResultsStrings.ladderNextMisses, { grade: next.letter }))
+    else parts.push(t(ResultsStrings.ladderNextAccuracy, { grade: next.letter, percent: (next.needPercent ?? 0).toFixed(2) }))
+    if (missCount === 0 && comboPerfect && !accuracyPerfect) parts.unshift(t(ResultsStrings.statusFullCombo))
+    return parts.join(' · ')
+  })
+  /** osu 的数据带右栏：命中位置的小散点（与热力图同一个坐标系，`aimScatter.ts`）。 */
+  const aimDots = $derived(showHeatmap && circleSize !== undefined ? aimScatter(extractHeatmapSourcePoints(hitEvents), csToRadius(circleSize)) : [])
+  /** 数据带与右上角卡的入场：数据带随第一个判定格（组 3 的起点），右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
+  const bandEntry = $derived(cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN, statElapsed))
+  const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods))
+
   // 38 号票：结算页是 draft `12-shell-navigation.md` §2.8 要求 beatSync 挂载的五个壳层屏之一。节拍源是 `controlPoints`
   // prop（"刚打完的这份谱面"）。#17 PR-1：时间读结算页正在继续放的那条游玩音轨（`results/resultsTrack.ts`），所以光晕的呼吸对得上听到的节拍；
   // 音轨放完、或这一页根本没有接手音轨（成绩详情页、失败的局、点唱机 / 试听让位之后）时，退回 `jukebox.beatSyncSource()`：点唱机在放就跟着它，否则是静息心跳。
@@ -748,7 +752,7 @@
       },
     })
     if (rootEl) {
-      // 46b：类名写在 `<main>`（`AccuracyCircle.svelte` 的 `main.beat-live .rank-glow` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级光晕上——
+      // 46b：类名写在 `<main>`（`RankReveal.svelte` 的 `main.beat-live .plate-sheen` 选择器读它），逐帧的 `--beat-pulse` 只写在唯一读它的评级牌顶边高光上（#17 PR-B 起；原先是评级光晕）——
       // 写在 `<main>` 上会让整页每帧重算样式（c-meas 实测每帧 6.3 → 1.9 ms）；逐帧属性已登记为不继承（`beatSync.ts` 的 `registerBeatFrameProperties`）。
       const root = rootEl
       let glowEl: HTMLElement | null = null
@@ -760,7 +764,7 @@
           return jukebox.beatSyncSource()
         },
         undefined,
-        { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.rank-glow'))) },
+        { frameTarget: () => (glowEl?.isConnected ? glowEl : (glowEl = root.querySelector<HTMLElement>('.plate-sheen'))) },
       )
     }
     // 303：点统计面板的空白处收起（官方 `StatisticsPanel.OnClick`）。命令式挂在元素上：面板不是交互元素，模板里的 `onclick` 会被 a11y 检查拦下；
@@ -798,23 +802,83 @@
       testid="results-background"
     />
   </div>
-  <!-- #17 PR-2：氛围层（本仓补的）：低评级压暗一层；评级色的光从评级盘一侧铺开，揭晓时随盘上的光一起闪（只改 opacity）。 -->
-  <div class="rs-shade" aria-hidden="true" style:opacity={mood.shade}></div>
-  <div class="rs-mood" data-testid="results-mood" aria-hidden="true" style:--mood-rank={`var(${rankDisplay.cssVar})`} style:opacity={(mood.wash * moodGlow) / GLOW_REST_ALPHA}></div>
+  <!-- #17 PR-B：压暗（V8）：左侧与底部各压一层，让左上的谱面信息、左侧的总分与底部的数据带读得清；总分后面一块无边的柔和局部压暗（唯一的「光晕」例外，是暗不是亮）；
+       画面中间留开。取代 PR-2 的低评级压暗与评级色氛围光（不再发光）。 -->
+  <div class="rs-scrim" aria-hidden="true"></div>
   <!-- 303：统计面板打开时背景压暗（官方 `FadeColour(Gray(0.5)) → Gray(0.4)`，`ResultsScreen.cs:465`；Gray 0.4 = 0.5 再乘 0.8，即黑色遮罩 0.2）。 -->
   <div class="rs-dim" data-testid="results-background-dim" aria-hidden="true" bind:this={dimEl}></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
-<main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl}>
+<main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl} style:--rank-colour={plateColour}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
-    <!-- #17 PR-2：左列（官方 V2 Argon 版式，`Skinning/ArgonSkin.cs:288-311`，`latest-20261126`）：谱面信息、玩家信息、总分三块斜切面板，下面是斜切统计格。
-         整列就是「成绩卡」（`results-card`）：点它切换统计面板（官方 V1 `ScorePanel.OnClick`，`ResultsScreen.cs:136`；V2 的「更多统计」页脚钮还没接动作，`ArgonResultsFooter.cs:78-84`），
-         读屏与键盘同 46e 起的约定（`role="button"`、`aria-expanded`，Enter / Space 走窗口级的 `Select`）。 -->
+    <!-- #17 PR-B：V8 版式（R2 实心斜切评级牌 + G1 偏差刻度条）。上半是「判决层」：左上斜切谱面楔、左侧无框的评级牌 + 总分 + 准确率 + 个人最佳增量条、右上本地成绩卡；
+         画面中间留开；底部一条斜切数据带（成绩卡，点它切换统计面板）。统计面板打开时判决层淡出（`is-away`），面板占数据带上面那一块。 -->
+    <div class="verdict" bind:this={verdictEl}>
+      {#if beatmapInfo}
+        <!-- 谱面楔：标题一行，下面一行星级、难度名、艺术家、谱师、mods、游玩时间。背景层斜切，右缘一道评级色。 -->
+        <section class="bm-wedge" style={wedgeStyle(beatmapEntry)}>
+          <div class="bm-bg" aria-hidden="true"></div>
+          <div class="bm-in">
+            <p class="bm-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
+            <div class="bm-sub">
+              {#if mode !== undefined}<span class="sh-pill sub-ruleset" style:--pill-bg={starAccent} style:color={starTextColour}><span><RulesetIcon {mode} /></span></span>{/if}
+              <span class="sh-pill" data-testid="results-stars" style:--pill-bg={starAccent} style:color={starTextColour}><span><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span></span>
+              <strong class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</strong>
+              <span class="bm-sep" aria-hidden="true">·</span>
+              <span class="info-artist" data-testid="results-artist">{metadataText(beatmapInfo.artist, beatmapInfo.artistUnicode)}</span>
+              {#if beatmapInfo.creator}<span class="bm-sep" aria-hidden="true">·</span><span class="info-creator">{t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></span>{/if}
+              <span class="info-mods" class:is-none={mods.length === 0} data-testid="results-mods"
+                >{#if mods.length > 0}{#each mods as mod (mod)}<span class="sh-pill sh-pill-mod"><span>{mod}</span></span>{/each}{:else}<span class="sh-pill sh-pill-mod"><span>{t(ResultsStrings.noMods)}</span></span>{/if}</span
+              >
+            </div>
+            {#if playedOnText !== null}<p class="played-on" data-testid="results-played-on">{playedOnText}</p>{/if}
+          </div>
+        </section>
+      {/if}
+
+      <!-- 判决：评级牌（揭晓时间线与声音在 `RankReveal.svelte`）、总分（PR-1 的滚动）、准确率与一行状态、个人最佳增量条。没有框。 -->
+      <section class="hero" data-testid="results-hero" style={wedgeStyle(scoreEntry)}>
+        <div class="hero-plate">
+          <RankReveal bind:this={rankReveal} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
+        </div>
+        <div class="hero-data">
+          <div class="hero-line">
+            <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)} style:--score-scale={scoreScale}><span aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
+            <div class="hero-acc-stack">
+              <span class="hero-acc" data-perfect={accuracyPerfect ? 'true' : undefined}
+                ><span class="stat-value" data-testid="results-accuracy" data-stat-index={0} role="img" aria-label={accuracyFinalText} style:opacity={statOpacityAt(0, statElapsed)}
+                  ><span aria-hidden="true"><FixedWidthText text={accuracyShownText} reserve={accuracyFinalText} exclude={ACCURACY_EXCLUDE} /></span></span
+                ></span
+              >
+              <span class="hero-status" data-testid="results-status">{heroStatus}</span>
+            </div>
+          </div>
+          <PersonalBestBar bar={pbBar} colour={plateColour} locale={numberLocale} />
+        </div>
+      </section>
+
+      {#if showCarousel}
+        <div class="carousel-wrap">
+          <ScoreCarousel
+            context={$scoreContext}
+            loadFailed={$scoreContextFailed}
+            current={{ rank: displayRank, totalScore: scoreTotal, accuracy: state.accuracy, highestCombo: state.highestCombo, mods, playedAt }}
+            entry={contextEntry}
+            locale={numberLocale}
+            now={contextNow}
+          />
+        </div>
+      {/if}
+    </div>
+
+    <!-- #17 PR-B：数据带 = 成绩卡（`results-card`）：点它切换统计面板（官方 V1 `ScorePanel.OnClick`，`ResultsScreen.cs:136`），读屏与键盘同 46e 起的约定（`role="button"`、`aria-expanded`，
+         Enter / Space 走窗口级的 `Select`）。左栏：偏差刻度条（catch 是接盘位置分布）与全曲连击条；中栏：竖排判定列与其余判定的小条；右栏：osu 的命中散点。 -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
-      class="card"
+      class="card data-band"
+      class:has-aim={aimDots.length > 0}
       data-testid="results-card"
       role="button"
       tabindex="0"
@@ -822,138 +886,109 @@
       aria-controls="results-statistics-panel"
       bind:this={cardEl}
       onclick={toggleStatistics}
+      style:opacity={bandEntry.opacity}
+      style:transform={bandEntry.offsetX === 0 ? undefined : `translateY(calc(var(--u) * ${-bandEntry.offsetX / 2}))`}
     >
-      {#if beatmapInfo}
-        <!-- 谱面信息（`ArgonBeatmapInfoPanel.cs`）：560 × 150，标题 36、艺术家 24（`:208-217`）；底部 40 高的副条放模式图标、星级、难度名与谱师（`:124-190`、`:219-237`）。 -->
-        <section class="wedge wedge-beatmap" style={wedgeStyle(beatmapEntry)}>
-          <div class="wedge-bg" aria-hidden="true"></div>
-          <header class="wedge-beatmap-text">
-            <p class="info-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
-            <p class="info-artist" data-testid="results-artist">{metadataText(beatmapInfo.artist, beatmapInfo.artistUnicode)}</p>
-          </header>
-          <div class="wedge-sub">
-            <div class="wedge-sub-bg" aria-hidden="true"></div>
-            {#if mode !== undefined}
-              <span class="sub-ruleset" style:background={starAccent} style:color={starTextColour}><RulesetIcon {mode} /></span>
+      <div class="db-bg" aria-hidden="true"></div>
+      <div class="db-col db-timing" data-testid="results-stats">
+        {#if statsUnavailable}
+          <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
+        {:else if gauge !== null}
+          <DeviationGauge model={gauge} colour={plateColour} />
+        {:else if showCatchChart && catchBins}
+          <div class="db-catch">
+            <div class="db-hd"><strong>{t(ResultsStrings.catchHeading)}</strong></div>
+            {#if catchBins.peak > 0}
+              <CatchPositionChart data={catchBins} label={catchLabel} growth={histogramGrowth} compact testid="results-band-catch" />
+            {:else}
+              <p class="db-note">{t(ResultsStrings.catchEmpty)}</p>
             {/if}
-            <span class="info-stars" data-testid="results-stars" style:background={starAccent} style:color={starTextColour}><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span>
-            <span class="sub-difficulty"><span class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</span>{#if beatmapInfo.creator}<span class="info-creator"> {t(ResultsStrings.mappedBy)} <span data-testid="results-creator">{beatmapInfo.creator}</span></span>{/if}</span>
           </div>
-        </section>
-      {/if}
-
-      <!-- 玩家信息（`ArgonPlayerInfoPanel.cs`）：560 × 60。本仓没有账号：头像位置放模式图标，用户名位置写「本地成绩」，下面是游玩日期（官方 `AchievedOnDate`，`:202`；文字沿用 46h 的「游玩于 …」）。 -->
-      <section class="wedge wedge-player" style={wedgeStyle(playerEntry)}>
-        <div class="wedge-bg" aria-hidden="true"></div>
-        <span class="player-icon" aria-hidden="true">{#if mode !== undefined}<RulesetIcon {mode} />{/if}</span>
-        <span class="player-text">
-          <span class="player-name" data-testid="results-local-score">{t(ResultsStrings.localScore)}</span>
-          {#if playedOnText !== null}
-            <span class="played-on" data-testid="results-played-on">{playedOnText}</span>
-          {/if}
-        </span>
-      </section>
-
-      <!-- 总分（`ArgonTotalScorePanel.cs`）：728 × 115，右对齐、内距右 30 上下 15（`:90-118`）；字号 120、细体、定宽、字距 −5，白 → 本仓的蓝竖直渐变（`:384-390`；官方的 `#B2E5FE` 不用，`docs/asset-rules.md`）。
-           七位以上按 7 / 位数缩小（`:179-181`）。滚动沿用 PR-1（450 起 3000 ms OutPow10），定宽格占终值的宽度。 -->
-      <section class="wedge wedge-score" style={wedgeStyle(scoreEntry)}>
-        <div class="wedge-bg" aria-hidden="true"></div>
-        {#if $scoreContext?.personalBest}
-          <!-- 个人最佳角标（官方 V2 `ArgonTotalScorePanel.cs:136-141`）：斜切金色竖直渐变（`#FFE7A8` → `#FFB800`，同本仓 `--rank-letter-gold-*`），挂在面板顶边、横向 95% 处，字取 Background5、字距 1.5；落定时白光闪一下（只改 opacity）。 -->
-          <span class="pb-badge" data-testid="results-personal-best"><span class="pb-bg" aria-hidden="true"></span><span class="pb-text">{t(ResultsStrings.personalBest).toUpperCase()}</span><span class="pb-flash" aria-hidden="true"></span></span>
         {/if}
-        <p class="total-score" data-testid="results-score" role="img" aria-label={scoreFinalText} style:opacity={scoreOpacityAt(statElapsed)} style:--score-scale={scoreScale}><span class="total-score-ink" aria-hidden="true"><FixedWidthText text={scoreShownText} reserve={scoreFinalText} /></span></p>
-      </section>
-
-      <!-- 统计格（`ArgonScoreStatisticsGrid.cs`）：宽 600，在 (20, 354)（`ArgonSkin.cs:302`）。第一行准确率、连击（36）与 mods（本仓不做 pp，这一格放 mods：官方 V2 的 mods 在最下面单独一格，`:115-118`）；
-           基础判定一到两行（32，`:157-176`，判定色描边）；其余判定一行（28，带满数，`:177-186`）。整格斜切，下一行比上一行左移 0.2 × 行距（同一个斜切面，`:68`）。 -->
-      <div class="stat-grid" data-testid="results-stats">
-        <div class="stat-row" style={rowStyle(0)}>
-          <StatisticDisplay
-            header={t(ResultsStrings.accuracy)}
-            value={accuracyShownText}
-            finalValue={accuracyFinalText}
-            opacity={statOpacityAt(0, statElapsed)}
-            valueTestId="results-accuracy"
-            exclude={ACCURACY_EXCLUDE}
-            statIndex={0}
-            size={36}
-            perfect={accuracyPerfect}
-            entryOpacity={cellEntryAt(0, statElapsed).opacity}
-            entryOffset={cellEntryAt(0, statElapsed).offsetX}
-          />
-          <StatisticDisplay
-            header={t(ResultsStrings.maxCombo)}
-            value={comboShownText}
-            finalValue={comboFinalText}
-            max={comboMaxText}
-            opacity={statOpacityAt(1, statElapsed)}
-            perfectOpacity={comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined}
-            valueTestId="results-max-combo"
-            statIndex={1}
-            dataCount={state.highestCombo}
-            dataMax={comboMax}
-            size={36}
-            perfect={comboPerfect}
-            entryOpacity={cellEntryAt(1, statElapsed).opacity}
-            entryOffset={cellEntryAt(1, statElapsed).offsetX}
-          />
-          <div class="mods-cell" style:opacity={cellEntryAt(2, statElapsed).opacity} style:transform={`translateX(calc(var(--u) * ${cellEntryAt(2, statElapsed).offsetX}))`}>
-            <div class="cell-bg" aria-hidden="true"></div>
-            <span class="mods-caption">MODS</span>
-            <span class="info-mods" class:is-none={mods.length === 0} data-testid="results-mods">{mods.length > 0 ? mods.join(' ') : t(ResultsStrings.noMods)}</span>
-          </div>
-        </div>
-
-        {#if statItems.length > 0}
-          <div class="stat-breakdown" data-testid="results-breakdown">
-            {#each statRows as row, r (r)}
-              {#if row.items.length > 0}
-                <div class="stat-row" class:stat-row-extended={row.extended} style={rowStyle(row.y)}>
-                  {#each row.items as item (item.result)}
-                    {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
-                    <StatisticDisplay
-                      header={item.label}
-                      accent={row.extended ? undefined : item.colour}
-                      value={countShown(item.index, item.row.count)}
-                      finalValue={item.value}
-                      max={item.max}
-                      opacity={statOpacityAt(3 + item.index, statElapsed)}
-                      valueTestId={`results-breakdown-count-${item.slug}`}
-                      rowTestId={`results-breakdown-row-${item.slug}`}
-                      dataCount={item.row.count}
-                      dataMax={item.row.maxCount ?? undefined}
-                      statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
-                      size={row.extended ? 28 : 32}
-                      entryOpacity={cell.opacity}
-                      entryOffset={cell.offsetX}
-                    />
-                  {/each}
-                </div>
-              {/if}
-            {/each}
+        {#if showComboStrip || countsShown || statsUnavailable}
+          <div class="db-combo">
+            <ComboStrip
+              timeline={combo}
+              colour={plateColour}
+              missCount={missCount}
+              failTimeMs={state.hasFailed ? state.failTimeMs : null}
+              combo={{
+                value: comboShownText,
+                finalValue: comboFinalText,
+                max: comboMaxText,
+                dataCount: state.highestCombo,
+                dataMax: comboMax,
+                opacity: statOpacityAt(1, statElapsed),
+                perfect: comboPerfect,
+                perfectOpacity: comboPerfect ? perfectMarkOpacityAt(statElapsed, true) : undefined,
+              }}
+            />
           </div>
         {/if}
       </div>
-    </div>
 
-    <!-- #17 PR-3：评级阶梯与同谱面的其他本地成绩，排在成绩卡下面（不在 `.card` 里：卡是 `role="button"`，点它切换统计面板）。 -->
-    {#if beatmapMd5 !== undefined}
-      <ScoreContextPanel ladder={ladder} context={$scoreContext} loadFailed={$scoreContextFailed} showHistory={!hasAutoplayMod(mods)} entry={contextEntry} locale={numberLocale} now={contextNow} />
-    {/if}
+      <div class="db-col db-judgements">
+        {#if statItems.length > 0}
+          <div class="j-cols" data-testid="results-breakdown" style:--j-count={basicItems.length}>
+            {#each basicItems as item (item.result)}
+              {@const cell = cellEntryAt(STAT_SLOTS_BEFORE_BREAKDOWN + item.index, statElapsed)}
+              <JudgementCell
+                header={item.label}
+                accent={item.colour}
+                value={countShown(item.index, item.row.count)}
+                finalValue={item.value}
+                share={shareText(item.row.count)}
+                opacity={statOpacityAt(3 + item.index, statElapsed)}
+                valueTestId={`results-breakdown-count-${item.slug}`}
+                rowTestId={`results-breakdown-row-${item.slug}`}
+                dataCount={item.row.count}
+                dataMax={item.row.maxCount ?? undefined}
+                statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
+                entryOpacity={cell.opacity}
+                entryOffset={cell.offsetX}
+              />
+            {/each}
+          </div>
+          {#if extendedItems.length > 0}
+            <div class="sec-meters" style:--m-count={extendedItems.length}>
+              {#each extendedItems as item (item.result)}
+                <MicroStat
+                  header={item.label}
+                  value={countShown(item.index, item.row.count)}
+                  finalValue={item.value}
+                  max={item.max}
+                  ratio={item.row.maxCount ? item.row.count / item.row.maxCount : item.row.count > 0 ? 1 : 0}
+                  opacity={statOpacityAt(3 + item.index, statElapsed)}
+                  valueTestId={`results-breakdown-count-${item.slug}`}
+                  rowTestId={`results-breakdown-row-${item.slug}`}
+                  dataCount={item.row.count}
+                  dataMax={item.row.maxCount ?? undefined}
+                  statIndex={STAT_SLOTS_BEFORE_BREAKDOWN + item.index}
+                />
+              {/each}
+            </div>
+          {/if}
+        {:else if statsUnavailable}
+          <p class="db-note">{statsUnavailable}</p>
+        {/if}
+      </div>
 
-    <!-- #17 PR-2：右侧 D 形评级盘（`ArgonScoreRankDisplay.cs`，见 `results/AccuracyCircle.svelte`）。统计面板打开时让位（淡出、右移）。 -->
-    <div class="disc-wrap" bind:this={discWrapEl}>
-      <AccuracyCircle
-        bind:this={accuracyCircle}
-        rank={displayRank}
-        accuracy={state.accuracy}
-        silver={hasHiddenOrFlashlight}
-        text={rankDisplay.text}
-        cssVar={rankDisplay.cssVar}
-        {playTimeline}
-        {cutoffs}
-      />
+      {#if aimDots.length > 0}
+        <div class="db-col db-aim" aria-hidden="true">
+          <svg class="aim" viewBox="-1.3 -1.3 2.6 2.6" data-testid="results-aim-scatter">
+            <circle cx="0" cy="0" r="1" class="aim-disc" />
+            <circle cx="0" cy="0" r="0.5" class="aim-ring" />
+            <line x1="-1" y1="0" x2="1" y2="0" class="aim-axis" />
+            <line x1="0" y1="-1" x2="0" y2="1" class="aim-axis" />
+            {#each aimDots as dot, i (i)}
+              <circle cx={dot.x} cy={dot.y} r="0.055" class="aim-dot" class:is-clamped={dot.clamped} />
+            {/each}
+            <circle cx="0" cy="0" r="0.065" class="aim-centre" />
+          </svg>
+          <span class="aim-lbl">{t(ResultsStrings.aimLabel)}</span>
+        </div>
+      {/if}
+      <span class="db-more" aria-hidden="true">{t(ResultsStrings.moreStatistics)} ›</span>
     </div>
 
     <!-- 303：统计面板（官方 `StatisticsPanel`）。绝对定位盖住滚动区（以它为包含块）：内距左 400 / 右 20，上下没有（官方 `StatisticsPanel.cs:69-74`，`latest-20261126`）。
@@ -1201,7 +1236,7 @@
    *  必要声明（同 `SongSelect.svelte` 的 D54 同一处根因、同一处修法）。
    *
    * 尺寸单位（46c）：结算页在屏幕栈里（屏幕层），进入时工具栏显示（`OsuScreen.HideOverlaysOnEnter` 缺省为假），一个官方单位是全局 `--u`。
-   * 本页与它的两个子组件（`AccuracyCircle`、`StatisticDisplay`）里的长度一律 `calc(var(--u) * 单位数)`：有官方常量的写出处；
+   * 本页的统计面板与页脚里的长度一律 `calc(var(--u) * 单位数)`（#17 PR-B 的判决层与数据带用设计稿像素 `--k`，见 `.verdict` 的注释）：有官方常量的写出处；
    * 没有官方常量的（本仓的间距、描边等）照原来的 px 数当单位数，字号取字阶刻度的数（Body 16、Caption1 14 等），与官方元素同比。
    * 统计图的高（直方图 150、热力图 191）是官方 `latest-20261126` 的值（323、10a2；旧钉点是 250）。官方没有屏幕级宽度封顶，不另加（46c 裁定 4）。1 px 的描边与发丝线、入场动画的位移不进缩放。
    * `font-size` 设在 `main` 上（字阶 Body 16），继承字号的文字（底栏按钮等）随之缩放。 */
@@ -1241,19 +1276,16 @@
     }
   }
 
-  /* #17 PR-2：氛围（本仓补的）：低评级压暗一层（静止，不透明度按评级）；评级色的光从右侧铺开，揭晓时随盘上的光一起闪（`resultsMood`）。 */
-  .rs-shade {
+  /* #17 PR-B：压暗（V8）：左侧一层横向渐变、底部一层竖向渐变（数据带与页脚那一截）、顶部一点；总分后面一块无边的柔和椭圆压暗（唯一允许的「光晕」，是暗不是亮）。
+   * 中间与右侧留开，背景图在那里透出来。全部是静止的渐变，不动。 */
+  .rs-scrim {
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse at 70% 50%, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.95));
-  }
-
-  .rs-mood {
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(ellipse 60% 80% at 100% 50%, color-mix(in srgb, var(--mood-rank) 60%, transparent), transparent 70%);
-    mix-blend-mode: plus-lighter;
-    will-change: opacity;
+    background:
+      radial-gradient(ellipse 46% 34% at 30% 42%, rgb(8 8 14 / 0.56) 0%, transparent 72%),
+      radial-gradient(ellipse 70% 74% at 62% 46%, transparent 0%, rgb(8 8 14 / 0.4) 66%, rgb(8 8 14 / 0.8) 100%),
+      linear-gradient(96deg, rgb(8 8 14 / 0.84) 0%, rgb(8 8 14 / 0.46) 38%, transparent 62%),
+      linear-gradient(180deg, rgb(8 8 14 / 0.36) 0%, transparent 18%, transparent 58%, rgb(8 8 14 / 0.9) 100%);
   }
 
   main {
@@ -1282,8 +1314,8 @@
     overflow-y: auto;
     /* #17 PR-2：V2 的面板贴着屏幕左上排（`ArgonSkin.cs:296-302`），不留滚动区内距；底部留 20 给最后一行格子与页脚之间。 */
     padding: 0 0 calc(var(--u) * 20);
-    /* 评级盘的边长：官方 640（`ArgonScoreRankDisplay.cs:74`）；窗口窄或矮时缩小，不压左列（左列占到 700 单位）、不超出滚动区高。 */
-    --disc: clamp(calc(var(--u) * 300), min(calc(100vw - var(--u) * 720), calc(100vh - var(--toolbar-height, 2.5rem) - var(--u) * 70)), calc(var(--u) * 640));
+    /* #17 PR-B：V8 设计稿的 1 像素（1280 × 720 下 1 u ≈ 0.889 px，所以 1 设计稿像素 = 1.125 u）。 */
+    --k: calc(var(--u) * 1.125);
   }
 
   /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
@@ -1316,37 +1348,419 @@
     background-clip: content-box;
   }
 
-  /* #17 PR-2：成绩卡 = 左列（统计格那一块：左 20、宽 600、从 354 起，`ArgonSkin.cs:302`、`ArgonScoreStatisticsGrid.cs:60`），三块面板相对它绝对定位（见下面 `.wedge`）。
-   * 展开统计时卡不动：它本来就贴在左边，统计面板从左列右侧起（`.statistics-panel` 的左内距）；`moveCard` 的位移动画因此是零位移，保留它给以后的版式。 */
-  .card {
-    position: relative;
-    z-index: 1;
-    box-sizing: border-box;
-    width: calc(var(--u) * 600);
-    margin-left: calc(var(--u) * 20);
-    padding-top: calc(var(--u) * 354);
-    cursor: pointer;
-  }
-
-  .card:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: calc(var(--u) * 4);
-  }
-
-  /* 评级盘：贴滚动区右缘、竖直居中（`ArgonScoreRankDisplay.cs:75-77`，`Anchor.CentreRight`；官方再上移半个页脚高，本仓滚动区已经不含页脚）。
-   * 统计面板打开时让位：淡出并右移 80，与卡的展开同一个时长与缓动（`statisticsPanel.ts`）。 */
-  .disc-wrap {
+  /* #17 PR-B：V8 版式。长度单位 `--k` = 1 个设计稿像素（设计稿 1280 × 720，工具栏 40、页脚 50）= 1.125 个官方单位（1280 × 720 下 u ≈ 0.889 px）。
+   * 判决层（谱面楔、评级牌 + 总分、右上本地成绩卡）从滚动区顶起排，数据带贴滚动区底；位置都按设计稿量（距滚动区顶 / 底）。窗口比 16:9 窄时 u 由宽度决定，整体等比缩小。 */
+  .verdict {
     position: absolute;
-    top: calc((100% - var(--disc)) / 2);
-    right: 0;
+    inset: 0;
+    pointer-events: none;
     transition:
       opacity 300ms var(--ease-out-quint),
       transform 300ms var(--ease-out-quint);
   }
 
-  .disc-wrap:global(.is-away) {
+  .verdict > :global(*) {
+    pointer-events: auto;
+  }
+
+  /* 统计面板打开时判决层让位：淡出、略上移。 */
+  .verdict:global(.is-away) {
     opacity: 0;
-    transform: translateX(calc(var(--u) * 80));
+    transform: translateY(calc(var(--k) * -16));
+  }
+
+  .verdict:global(.is-away) > :global(*) {
+    pointer-events: none;
+  }
+
+  /* 谱面楔（设计稿 left 0、top 52 → 距滚动区顶 12，宽 576）：背景层斜切、左边伸出屏外，右缘一道 3 宽的评级色；文字直立。 */
+  .bm-wedge {
+    position: absolute;
+    top: calc(var(--k) * 12);
+    left: 0;
+    box-sizing: border-box;
+    width: calc(var(--k) * 576);
+    padding: calc(var(--k) * 13) calc(var(--k) * 46) calc(var(--k) * 13) calc(var(--k) * 32);
+    text-align: left;
+    will-change: opacity, transform;
+  }
+
+  .bm-bg {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--k) * -36);
+    right: 0;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    border-right: calc(var(--k) * 3) solid var(--rank-colour);
+    background: color-mix(in srgb, var(--ov-background6) 88%, transparent);
+    box-shadow: var(--shadow-lg);
+    transform: var(--shear-skew);
+  }
+
+  .bm-in {
+    position: relative;
+    min-width: 0;
+  }
+
+  .bm-title {
+    margin: 0;
+    font-family: var(--font-family-display);
+    font-size: calc(var(--k) * 25);
+    font-weight: var(--font-weight-bold);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    color: var(--ov-content1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bm-sub {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--k) * 8);
+    margin-top: calc(var(--k) * 5);
+    font-size: calc(var(--k) * 12);
+    color: var(--ov-light1);
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .bm-sep {
+    color: var(--ov-light4);
+  }
+
+  .info-version {
+    font-weight: var(--font-weight-bold);
+    color: var(--ov-content1);
+  }
+
+  .info-artist,
+  .info-creator {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .info-mods {
+    display: inline-flex;
+    gap: calc(var(--k) * 6);
+  }
+
+  .played-on {
+    margin: calc(var(--k) * 4) 0 0;
+    font-size: calc(var(--k) * 11);
+    color: var(--ov-light3);
+  }
+
+  /* 斜切小牌（星级、模式、mods）：底层斜切，字直立。 */
+  .sh-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    padding: calc(var(--k) * 2) calc(var(--k) * 9);
+    font-size: calc(var(--k) * 11);
+    font-weight: var(--font-weight-bold);
+    line-height: 1.2;
+  }
+
+  .sh-pill::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-badge);
+    background: var(--pill-bg, var(--ov-background4));
+    transform: var(--shear-skew);
+  }
+
+  .sh-pill > span {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .sub-ruleset {
+    padding-inline: calc(var(--k) * 7);
+  }
+
+  .sub-ruleset > span {
+    width: calc(var(--k) * 15);
+    height: calc(var(--k) * 15);
+  }
+
+  .info-stars-icon {
+    display: inline-block;
+    margin-right: 0.3em;
+  }
+
+  .sh-pill-mod {
+    color: var(--ov-content1);
+  }
+
+  .sh-pill-mod::before {
+    background: color-mix(in srgb, var(--ov-background3) 92%, transparent);
+  }
+
+  .info-mods.is-none .sh-pill-mod {
+    color: var(--ov-light2);
+  }
+
+  /* 判决（设计稿 left 32、top 176 → 距滚动区顶 136）：评级牌（高 104）、总分 86 / 700、准确率 32 与状态行、个人最佳增量条。没有框。 */
+  .hero {
+    position: absolute;
+    top: calc(var(--k) * 136);
+    left: calc(var(--k) * 32);
+    display: flex;
+    align-items: center;
+    gap: calc(var(--k) * 22);
+    text-align: left;
+    will-change: opacity, transform;
+  }
+
+  .hero-plate {
+    --plate-h: calc(var(--k) * 104);
+    transform: translateY(calc(var(--k) * -8));
+  }
+
+  .hero-data {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--k) * 10);
+  }
+
+  .hero-line {
+    display: flex;
+    align-items: baseline;
+    gap: calc(var(--k) * 20);
+  }
+
+  /* 总分：Manrope 粗体、等宽数字、白（V8；PR-2 的细体渐变字不用了）；七位以上按 7 / 位数缩小（`--score-scale`）。 */
+  .total-score {
+    margin: 0;
+    font-family: var(--font-family-numeric);
+    font-size: calc(var(--k) * 86 * var(--score-scale, 1));
+    font-weight: var(--font-weight-bold);
+    line-height: 0.88;
+    letter-spacing: -0.03em;
+    color: var(--ov-content1);
+    white-space: nowrap;
+  }
+
+  .hero-acc-stack {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--k) * 2);
+  }
+
+  .hero-acc .stat-value {
+    font-family: var(--font-family-numeric);
+    font-size: calc(var(--k) * 32);
+    font-weight: var(--font-weight-bold);
+    line-height: 1;
+    color: var(--ov-content1);
+    white-space: nowrap;
+  }
+
+  .hero-acc[data-perfect='true'] .stat-value {
+    color: var(--perfect-gradient-top);
+  }
+
+  .hero-status {
+    font-size: calc(var(--k) * 12);
+    font-weight: var(--font-weight-bold);
+    letter-spacing: 0.03em;
+    color: var(--rank-colour);
+    white-space: nowrap;
+  }
+
+  /* 右上本地成绩卡（设计稿 right 0、top 52 → 距滚动区顶 12，宽 420）。 */
+  .carousel-wrap {
+    position: absolute;
+    top: calc(var(--k) * 12);
+    right: 0;
+    width: calc(var(--k) * 420);
+  }
+
+  /* 窄于 3:2 时右上的卡会压到总分：判决整块下移到卡的下面。 */
+  @media (max-aspect-ratio: 3/2) {
+    .hero {
+      top: calc(var(--k) * 250);
+    }
+  }
+
+  /* 数据带 = 成绩卡（设计稿 left / right 28、bottom 62 → 距滚动区底 12，高 176）：三栏 1.52fr / 0.96fr / 122；背景层斜切 6°、左边一道 4 宽的评级色竖条。 */
+  .data-band {
+    position: absolute;
+    left: calc(var(--k) * 28);
+    right: calc(var(--k) * 28);
+    bottom: calc(var(--k) * 12);
+    z-index: 1;
+    box-sizing: border-box;
+    height: calc(var(--k) * 176);
+    padding: calc(var(--k) * 13) calc(var(--k) * 22) calc(var(--k) * 12) calc(var(--k) * 24);
+    display: grid;
+    grid-template-columns: 1.52fr 0.96fr;
+    gap: calc(var(--k) * 22);
+    text-align: left;
+    cursor: pointer;
+    will-change: opacity, transform;
+  }
+
+  .data-band.has-aim {
+    grid-template-columns: 1.52fr 0.96fr calc(var(--k) * 122);
+  }
+
+  .db-bg {
+    position: absolute;
+    inset: 0;
+    border: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+    border-left: calc(var(--k) * 4) solid var(--rank-colour);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--ov-background6) 88%, transparent);
+    box-shadow: var(--shadow-lg);
+    transform: skewX(-6deg);
+    pointer-events: none;
+  }
+
+  .data-band:hover .db-bg {
+    background: color-mix(in srgb, var(--ov-background5) 90%, transparent);
+  }
+
+  .db-col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .db-combo {
+    padding-top: calc(var(--k) * 7);
+    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+  }
+
+  .db-hd {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: calc(var(--k) * 11);
+    color: var(--ov-light2);
+  }
+
+  .db-hd strong {
+    font-size: calc(var(--k) * 12);
+    font-weight: var(--font-weight-bold);
+    color: var(--ov-content1);
+  }
+
+  .db-catch {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--k) * 4);
+  }
+
+  .db-note {
+    margin: 0;
+    font-size: calc(var(--k) * 11.5);
+    line-height: 1.4;
+    color: var(--ov-light2);
+  }
+
+  .db-judgements {
+    padding-left: calc(var(--k) * 20);
+    border-left: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+  }
+
+  .j-cols {
+    display: grid;
+    grid-template-columns: repeat(var(--j-count), minmax(0, 1fr));
+    gap: calc(var(--k) * 10);
+  }
+
+  .sec-meters {
+    display: grid;
+    grid-template-columns: repeat(var(--m-count), minmax(0, 1fr));
+    gap: calc(var(--k) * 10);
+    padding-top: calc(var(--k) * 8);
+    border-top: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+  }
+
+  .db-aim {
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--k) * 6);
+    padding-left: calc(var(--k) * 18);
+    border-left: 1px solid color-mix(in srgb, var(--ov-content2) 9%, transparent);
+  }
+
+  .aim {
+    width: calc(var(--k) * 96);
+    height: calc(var(--k) * 96);
+    overflow: visible;
+  }
+
+  .aim-disc {
+    fill: color-mix(in srgb, var(--ov-content2) 4%, transparent);
+    stroke: color-mix(in srgb, var(--ov-content2) 18%, transparent);
+    stroke-width: 0.025;
+  }
+
+  .aim-ring {
+    fill: none;
+    stroke: color-mix(in srgb, var(--ov-content2) 9%, transparent);
+    stroke-width: 0.02;
+    stroke-dasharray: 0.05 0.05;
+  }
+
+  .aim-axis {
+    stroke: color-mix(in srgb, var(--ov-content2) 11%, transparent);
+    stroke-width: 0.02;
+  }
+
+  .aim-dot {
+    fill: var(--judgement-great);
+    opacity: 0.85;
+  }
+
+  .aim-dot.is-clamped {
+    fill: var(--judgement-miss);
+  }
+
+  .aim-centre {
+    fill: var(--ov-content1);
+  }
+
+  .aim-lbl {
+    font-size: calc(var(--k) * 10.5);
+    font-weight: var(--font-weight-semibold);
+    color: var(--ov-light2);
+  }
+
+  /* 「更多统计」的提示：数据带右上角上方一行小字（整条带是按钮，这只是告诉人能点）。 */
+  .db-more {
+    position: absolute;
+    top: calc(var(--k) * -18);
+    right: calc(var(--k) * 6);
+    font-size: calc(var(--k) * 10.5);
+    font-weight: var(--font-weight-semibold);
+    color: var(--ov-light3);
+    pointer-events: none;
+  }
+
+  .data-band:hover .db-more {
+    color: var(--ov-content1);
+  }
+
+  .data-band:global([aria-expanded='true']) .db-more {
+    visibility: hidden;
+  }
+
+  .card:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: calc(var(--u) * 4);
   }
 
   /* 303：统计面板（官方 `StatisticsPanel`）盖住滚动区（它是包含块）。10a2：内距左 400 = `EXPANDED_WIDTH + SIDE_PADDING × 2`（360 + 40）、右 20，
@@ -1358,20 +1772,12 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    /* #17 PR-2：左内距让过左列。宽屏（16:9 及更宽，视口 ≥ 1440 单位）是 700：总分面板斜切后顶边右端在 697；V1 是 400（`EXPANDED_WIDTH + SIDE_PADDING × 2`）。
-     * 窄屏按视口缩小（视口宽 − 740），最小 640 = 统计格右缘 620 再留 20（总分面板顶边右端那一小角会压在统计面板左上）。 */
-    padding: 0 calc(var(--u) * 20) 0 clamp(calc(var(--u) * 640), calc(100vw - var(--u) * 740), calc(var(--u) * 700));
+    /* #17 PR-B：数据带不再横移、不占左列，面板占数据带上面那一块：两侧 20（`StatisticsPanel.SIDE_PADDING`）、底边让过数据带（高 176 + 距底 12，设计稿像素）。 */
+    bottom: calc(var(--k) * 200);
+    padding: 0 calc(var(--u) * 20);
     text-align: left;
     visibility: hidden;
     opacity: 0;
-  }
-
-  /* 窄屏（比 3:2 窄）时左内距小于 697，总分面板顶边右端那一角会伸进统计面板：让统计面板盖在左列上面（面板本身透明，左边照样看得见左列；
-   * 点面板任何地方都是收起统计，与点成绩卡同效，见 `onPanelClick`）。 */
-  @media (max-aspect-ratio: 3/2) {
-    .statistics-panel {
-      z-index: 2;
-    }
   }
 
   /* 17q（方案 1.8）：统计面板右上角的「收起」钮（官方没有，本仓补的入口）。绝对定位在面板右上（面板是包含块，右内距 20u 之内、顶边 10u），
@@ -1447,360 +1853,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-
-  /* #17 PR-2：左列的三块斜切面板（官方 V2，`Skinning/ArgonSkin.cs:296-302`）：每块的左上角在 (−7 − 0.2·y, −7 + y)（`leftWedgeOffset`），左缘沿同一条斜线伸出屏外；
-   * 谱面信息 y = 0、玩家信息 161、总分 233，统计格在 (20, 354)。成绩卡（`.card`）就是统计格那一块（左 20、宽 600），面板相对它绝对定位（所以面板的 left 多减 20）。
-   * 斜切只加在背景层（`.wedge-bg`，`skewX(−11.31°)` = `OsuGame.SHEAR` 0.2，以底边为轴），文字不斜（官方内容 `Shear = -SHEAR` 抵消）；圆角 7（`ShearedButton.CORNER_RADIUS`）。
-   * 阴影同官方 `CreateShadowEdgeEffect`（半径 4、黑 0.2，`ArgonBeatmapInfoPanel.cs:41-47`）。 */
-  .wedge {
-    position: absolute;
-    box-sizing: border-box;
-    /* 入场时逐帧改不透明度与位移：自成一层，只走合成。 */
-    will-change: opacity, transform;
-    color: var(--ov-content1);
-    text-align: left;
-  }
-
-  .wedge-bg,
-  .wedge-sub-bg,
-  .mods-cell .cell-bg {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: calc(var(--u) * 7);
-    box-shadow: 0 0 calc(var(--u) * 4) rgb(0 0 0 / 0.2);
-    transform: skewX(-11.3099deg);
-    transform-origin: 0 100%;
-  }
-
-  /* 谱面信息 560 × 150（`ArgonBeatmapInfoPanel.cs:34-35`），底色 Background3 0.9（`:87-91`）。 */
-  .wedge-beatmap {
-    z-index: 0;
-    top: calc(var(--u) * -7);
-    left: calc(var(--u) * (-7 - 20));
-    width: calc(var(--u) * 560);
-    height: calc(var(--u) * 150);
-  }
-
-  .wedge-beatmap .wedge-bg {
-    background: color-mix(in srgb, var(--ov-background3) 90%, transparent);
-  }
-
-  /* 文字块贴副条之上 8（`:92-104`：底内距 SUB_WEDGE_HEIGHT + 8，右 30）。左内距让文字从屏幕左缘内 27 起（面板左缘在屏外 27）。 */
-  .wedge-beatmap-text {
-    position: absolute;
-    left: calc(var(--u) * 54);
-    right: calc(var(--u) * 30);
-    bottom: calc(var(--u) * 48);
-    min-width: 0;
-  }
-
-  /* 标题 36、艺术家 24（`:208-217`）。官方是跑马灯（`MarqueeContainer`），本仓放不下时截断加省略号（偏离）。 */
-  .info-title {
-    margin: 0;
-    font-family: var(--font-family-display);
-    font-size: calc(var(--u) * 36);
-    font-weight: var(--font-weight-display);
-    line-height: 1.15;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .info-artist {
-    margin: 0;
-    font-size: calc(var(--u) * 24);
-    font-weight: var(--font-weight-semibold);
-    line-height: 1.2;
-    color: var(--ov-content2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* 副条：高 40、贴底、底色 Background5，自己一层圆角（`:124-138`）；内容左起模式图标 24、星级、难度名 22 + 「mapped by」18（`:139-190`、`:223-237`）。 */
-  .wedge-sub {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 8);
-    height: calc(var(--u) * 40);
-    padding: 0 calc(var(--u) * 15) 0 calc(var(--u) * 52);
-    box-sizing: border-box;
-    white-space: nowrap;
-  }
-
-  .wedge-sub-bg {
-    background: var(--ov-background5);
-  }
-
-  /* 模式图标：照官方用星级字色（`:251-252`）；本仓的星级字色是按星级色底算的黑 / 白档（`starTextBand`），所以图标垫一块星级色的小牌，免得黑字落在深色副条上看不见（偏离）。 */
-  .sub-ruleset {
-    flex: none;
-    box-sizing: border-box;
-    width: calc(var(--u) * 28);
-    height: calc(var(--u) * 24);
-    padding: calc(var(--u) * 3) calc(var(--u) * 5);
-    border-radius: 999px;
-  }
-
-  /* 星级胶囊（官方 `StarRatingDisplay`，`Scale 1.2`，`:165-171`）：底色是星级色，字深色。 */
-  .info-stars {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    padding: calc(var(--u) * 2) calc(var(--u) * 9);
-    border-radius: 999px;
-    font-size: calc(var(--u) * 15);
-    font-weight: var(--font-weight-bold);
-    line-height: 1.2;
-  }
-
-  .info-stars-icon {
-    display: inline-block;
-    margin-right: 0.3em;
-  }
-
-  .sub-difficulty {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .info-version {
-    font-size: calc(var(--u) * 22);
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .info-creator {
-    margin-left: 0.4em;
-    font-size: calc(var(--u) * 18);
-    color: var(--ov-content2);
-  }
-
-  /* 玩家信息 560 × 60（`ArgonPlayerInfoPanel.cs:32`、`:53`），y = 161，底色 Background4（`:64-68`）。 */
-  .wedge-player {
-    top: calc(var(--u) * (161 - 7));
-    left: calc(var(--u) * (-7 - 0.2 * 161 - 20));
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 12);
-    width: calc(var(--u) * 560);
-    height: calc(var(--u) * 60);
-    padding-left: calc(var(--u) * 78);
-  }
-
-  .wedge-player .wedge-bg {
-    background: var(--ov-background4);
-  }
-
-  /* 头像位置（60 见方、圆角 7，`:97-113`）：本仓放模式图标。 */
-  .player-icon {
-    flex: none;
-    box-sizing: border-box;
-    width: calc(var(--u) * 44);
-    height: calc(var(--u) * 44);
-    padding: calc(var(--u) * 9);
-    border-radius: calc(var(--u) * 7);
-    background: var(--ov-background5);
-    color: var(--ov-content2);
-  }
-
-  /* 用户名 24、日期 20（`:156-164`）。 */
-  .player-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    line-height: 1.15;
-  }
-
-  .player-name {
-    font-family: var(--font-family-display);
-    font-size: calc(var(--u) * 22);
-    font-weight: var(--font-weight-display);
-  }
-
-  .played-on {
-    font-size: calc(var(--u) * 15);
-    color: var(--ov-content2);
-  }
-
-  /* 总分 728 × 115（`ArgonTotalScorePanel.cs:69-70`），y = 233，底色 Background5 0.98（`:85-89`）。 */
-  .wedge-score {
-    top: calc(var(--u) * (233 - 7));
-    left: calc(var(--u) * (-7 - 0.2 * 233 - 20));
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    width: calc(var(--u) * 728);
-    height: calc(var(--u) * 115);
-    padding-right: calc(var(--u) * 30);
-  }
-
-  .wedge-score .wedge-bg {
-    background: color-mix(in srgb, var(--ov-background5) 98%, transparent);
-  }
-
-  /* 个人最佳角标（`ArgonTotalScorePanel.cs:136-141`、`:152-188`）：自身中心落在面板顶边、横向 95% 处；圆角 7，同面板的斜切（只斜背景）；字 Bold、字距 1.5、内距横 12 竖 6。
-   * 白光（`personalBestFlash`，加色）落定时闪一下：只动 opacity，减弱动效偏好下不闪。 */
-  .pb-badge {
-    position: absolute;
-    top: 0;
-    left: 95%;
-    z-index: 1;
-    transform: translate(-50%, -50%);
-    width: max-content;
-    padding: calc(var(--u) * 6) calc(var(--u) * 12);
-    white-space: nowrap;
-    isolation: isolate;
-  }
-
-  .pb-bg,
-  .pb-flash {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: calc(var(--u) * 7);
-    transform: skewX(-11.3099deg);
-    transform-origin: 0 100%;
-  }
-
-  .pb-bg {
-    background: linear-gradient(to bottom, var(--rank-letter-gold-top), var(--rank-letter-gold-bottom));
-    box-shadow: 0 0 calc(var(--u) * 4) rgb(0 0 0 / 0.2);
-  }
-
-  .pb-flash {
-    z-index: 1;
-    background: white;
-    mix-blend-mode: plus-lighter;
-    opacity: 0;
-    will-change: opacity;
-    animation: pb-flash 900ms 650ms ease-out both;
-  }
-
-  @keyframes pb-flash {
-    0% {
-      opacity: 0;
-    }
-    18% {
-      opacity: 0.8;
-    }
-    100% {
-      opacity: 0;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .pb-flash {
-      animation: none;
-    }
-  }
-
-  .pb-text {
-    position: relative;
-    font-family: var(--font-family-display);
-    font-size: calc(var(--u) * 16);
-    font-weight: var(--font-weight-bold);
-    letter-spacing: calc(var(--u) * 1.5);
-    line-height: 1;
-    color: var(--ov-background5);
-  }
-
-  /* 总分：字号 120、细体、定宽、字距 −5（`:384-390`）；七位以上按 7 / 位数缩小（`--score-scale`）。竖直渐变：白 → 本仓的蓝（令牌 `--results-score-*`）。 */
-  .total-score {
-    margin: 0;
-    font-family: var(--font-family-numeric);
-    font-size: calc(var(--u) * 120 * var(--score-scale, 1));
-    font-weight: var(--font-weight-score);
-    line-height: 1;
-    letter-spacing: 0;
-    white-space: nowrap;
-  }
-
-  /* 渐变在字形上各铺一次（定宽格的字形是绝对定位子元素，见 `StatisticDisplay.svelte` 同名规则）。 */
-  .total-score-ink,
-  .total-score-ink :global(.fw-glyph) {
-    background-image: linear-gradient(to bottom, var(--results-score-top), var(--results-score-bottom));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-
-  /* 121（C-02）：字距 −5 只扣在数字格上，逗号保持自然宽（见 `shell/fixedWidth.ts`）。 */
-  .total-score :global(.fw-cell) {
-    margin-inline: calc(0.04ch + var(--u) * -2.5);
-  }
-
-  /* 统计格：在卡里从 354 起（`ArgonSkin.cs:302`），各行竖排，每行的格子等分行宽（`GridContainer`）。 */
-  .stat-grid {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 5);
-  }
-
-  .stat-row {
-    display: flex;
-    width: 100%;
-  }
-
-  .stat-breakdown {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 5);
-  }
-
-  /* 其余判定（滑条 tick 等）那一行上面多 10（`ArgonScoreStatisticsGrid.cs:112`）。 */
-  .stat-row-extended {
-    margin-top: calc(var(--u) * 10);
-  }
-
-  /* mods 格（官方 V2 的 `ModCell`，`:456-` 起；本仓放在第一行的 pp 位置）：同一个斜切小卡，高与第一行的格子相同。 */
-  .mods-cell {
-    position: relative;
-    z-index: 0;
-    will-change: opacity, transform;
-    flex: 1 1 0;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    min-width: 0;
-    height: calc(var(--u) * 70);
-    margin-right: calc(var(--u) * 5);
-    padding: calc(var(--u) * 5) calc(var(--u) * 7) calc(var(--u) * 5) calc(var(--u) * 15);
-    text-align: left;
-  }
-
-  .mods-cell .cell-bg {
-    background: var(--ov-background5);
-  }
-
-  .mods-caption {
-    font-size: calc(var(--u) * 24);
-    font-weight: var(--font-weight-bold);
-    line-height: 1.05;
-    color: var(--ov-content2);
-  }
-
-  .info-mods {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--font-family-display);
-    font-size: calc(var(--u) * 28);
-    font-weight: var(--font-weight-display);
-    line-height: 1.1;
-    color: var(--ov-content1);
-  }
-
-  .info-mods.is-none {
-    color: var(--ov-content2);
-    font-size: calc(var(--u) * 22);
   }
 
   /* 323：官方 Timing Distribution 的直方图高。10a2：`Height = 150`（`OsuRuleset.cs:370`、`TaikoRuleset.cs:297`、`ManiaRuleset.cs:439`，`latest-20261126`，commit 49ebb6e；

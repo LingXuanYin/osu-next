@@ -186,11 +186,6 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--hud-cell-w'],
   },
   {
-    declaredIn: 'src/screens/results/ScoreContext.svelte',
-    how: 'Svelte 的 `style:--step-colour={…}` / `style:--row-colour={…}` 指令（评级阶梯每一格、历史成绩每一行的评级色，值是 `var(--rank-*)`）',
-    names: ['--row-colour', '--step-colour'],
-  },
-  {
     declaredIn: 'src/screens/hud/HitErrorMeter.svelte',
     how: 'Svelte 的 `style:--hud-meter-colour={…}` / `style:--hud-elastic={…}` 指令（每条色条 / 判定线 / 中心标记的判定色；中心标记弹性缩放的缓动曲线）；`--hud-label-rotate` 写在根节点内联样式里（39i：旧版布局里误差条整体旋转 −90°，标签反向转回，保持可读）',
     names: ['--hud-elastic', '--hud-label-rotate', '--hud-meter-colour'],
@@ -212,18 +207,40 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
   },
   {
     declaredIn: 'src/screens/Results.svelte',
-    how: '#17 PR-2：结算页自己写出来的局部变量：`--disc`（评级盘边长，`.results-scroll` 的规则，`AccuracyCircle.svelte` 读）、`--score-scale`（总分按位数缩小，`style:--score-scale` 指令）、`--mood-rank`（氛围层的评级色，`style:--mood-rank` 指令）',
-    names: ['--disc', '--mood-rank', '--score-scale'],
+    how:
+      '#17 PR-B：结算页自己写出来的局部变量：`--k`（V8 设计稿像素 = 1.125 u，`.results-scroll` 的规则，数据带与判决层的子组件都读）、`--plate-h`（评级牌高，`.hero-plate` 的规则，`RankReveal.svelte` 读）、' +
+      '`--score-scale`（总分按位数缩小）、`--rank-colour`（本局评级牌色，`<main>` 上）、`--pill-bg`（星级 / 模式小牌底色）、`--j-count` / `--m-count`（判定列与小条的列数），后四个都是 `style:--x` 指令',
+    names: ['--j-count', '--k', '--m-count', '--pill-bg', '--plate-h', '--rank-colour', '--score-scale'],
   },
   {
-    declaredIn: 'src/screens/results/StatisticDisplay.svelte',
-    how: '#17 PR-2：统计格的 `style:--cell-size` / `style:--cell-accent` 指令（格子的基准字号、强调色）',
-    names: ['--cell-accent', '--cell-size'],
+    declaredIn: 'src/screens/results/JudgementCell.svelte',
+    how: '#17 PR-B：判定列的 `style:--cell-accent` 指令（判定色）',
+    names: ['--cell-accent'],
   },
   {
-    declaredIn: 'src/screens/results/AccuracyCircle.svelte',
-    how: '#17 PR-2：评级盘根节点的 `style:--disc-rank` 指令（本局评级色）',
-    names: ['--disc-rank'],
+    declaredIn: 'src/screens/results/RankPlate.svelte',
+    how: '#17 PR-B：评级牌根节点的 `style:--plate-colour` 指令（牌色，值是 `var(--rank-plate-*)` 或调用方给的令牌）',
+    names: ['--plate-colour'],
+  },
+  {
+    declaredIn: 'src/screens/results/ScoreCarousel.svelte',
+    how: '#17 PR-B：本地成绩卡每张的 `style:--card-colour`（评级牌色）与 `style:--ind`（左缘缩进的设计稿像素数）指令',
+    names: ['--card-colour', '--ind'],
+  },
+  {
+    declaredIn: 'src/screens/results/DeviationGauge.svelte',
+    how: '#17 PR-B：偏差刻度条根节点的 `style:--gauge-colour` 指令（±1σ 块的颜色）',
+    names: ['--gauge-colour'],
+  },
+  {
+    declaredIn: 'src/screens/results/ComboStrip.svelte',
+    how: '#17 PR-B：全曲连击条根节点的 `style:--combo-colour` 指令（最长连击段的颜色）',
+    names: ['--combo-colour'],
+  },
+  {
+    declaredIn: 'src/screens/results/PersonalBestBar.svelte',
+    how: '#17 PR-B：个人最佳增量条根节点的 `style:--pb-colour` 指令（增量段的颜色）',
+    names: ['--pb-colour'],
   },
   {
     declaredIn: 'src/screens/hud/ArgonHealthDisplay.svelte',
