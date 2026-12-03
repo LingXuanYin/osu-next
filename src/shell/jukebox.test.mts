@@ -2727,3 +2727,83 @@ test('#91 非选歌页 + 换曲被锁（官方 `!AllowTrackControl`）：放完�
   assert.equal(el.playCalls, 1)
   assert.equal(jb.getSnapshot().playing, false)
 })
+
+// #91 评审：顺播（非选歌页 `ended`）遇到下一首加载失败时自动跳到再下一首，最多试完一轮队列；手动换曲不自动跳。
+async function settleChain(): Promise<void> {
+  for (let i = 0; i < 20; i++) await flush()
+}
+
+function countingTrack(id: string, fails: boolean): { track: JukeboxTrack; loads: () => number } {
+  let n = 0
+  const base = { ...track(id), previewTime: PREVIEW_MS, lengthMs: LENGTH_MS }
+  return {
+    track: {
+      ...base,
+      load: () => {
+        n++
+        return fails ? Promise.reject(new Error('archive evicted')) : base.load()
+      },
+    },
+    loads: () => n,
+  }
+}
+
+test('#91 顺播：下一首加载失败，放完第一首后跳到第三首', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const a = countingTrack('a', false)
+  const b = countingTrack('b', true)
+  const c = countingTrack('c', false)
+  jb.setQueue([a.track, b.track, c.track])
+  jb.toggleShuffle()
+  jb.play('a')
+  await settleChain()
+  lastEl(host).fireEnded()
+  await settleChain()
+  assert.equal(b.loads(), 1, '试过第二首')
+  assert.equal(jb.currentTrack?.id, 'c')
+  assert.equal(jb.getSnapshot().playing, true)
+  assert.equal(lastEl(host).currentTime, 0)
+})
+
+test('#91 顺播：整轮都加载失败，停下（playing 为假）且不再继续尝试', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  let fail = false
+  const mk = (id: string): { track: JukeboxTrack; loads: () => number } => {
+    let n = 0
+    const base = { ...track(id), previewTime: PREVIEW_MS, lengthMs: LENGTH_MS }
+    return { track: { ...base, load: () => { n++; return fail ? Promise.reject(new Error('gone')) : base.load() } }, loads: () => n }
+  }
+  const [a, b, c] = [mk('a'), mk('b'), mk('c')]
+  jb.setQueue([a.track, b.track, c.track])
+  jb.toggleShuffle()
+  jb.play('a')
+  await settleChain()
+  fail = true
+  const before = a.loads() + b.loads() + c.loads()
+  lastEl(host).fireEnded()
+  await settleChain()
+  const after = a.loads() + b.loads() + c.loads()
+  assert.equal(after - before, 3, '最多试完一轮队列（b、c、回到 a）')
+  assert.equal(jb.getSnapshot().playing, false)
+  await settleChain()
+  assert.equal(a.loads() + b.loads() + c.loads(), after, '停下后不再继续尝试')
+})
+
+test('#91 手动 next() 遇到加载失败不自动跳（行为不变）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const a = countingTrack('a', false)
+  const b = countingTrack('b', true)
+  const c = countingTrack('c', false)
+  jb.setQueue([a.track, b.track, c.track])
+  jb.toggleShuffle()
+  jb.play('a')
+  await settleChain()
+  jb.next()
+  await settleChain()
+  assert.equal(b.loads(), 1)
+  assert.equal(c.loads(), 0, '用户手动切歌：失败就停在那首')
+  assert.equal(jb.currentTrack?.id, 'b')
+})

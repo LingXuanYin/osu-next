@@ -748,7 +748,8 @@ export class JukeboxPlayer {
     return this.#ensureStereoAnalysers().right
   }
 
-  async #startTrack(track: JukeboxTrack): Promise<void> {
+  /** @param autoAdvanceBudget #91：顺播（非选歌页 `ended`）专用——这首加载失败时还能自动往后跳几次（0 = 不跳，手动换曲与选歌页都是 0）。 */
+  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0): Promise<void> {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
     const myGeneration = this.#generation
@@ -768,6 +769,8 @@ export class JukeboxPlayer {
       if (myGeneration === this.#generation) {
         this.#pendingLoad = null
         this.#emit() // 快照的 `startPending` 由真变假，订阅者当场收到
+        // #91：顺播链不能因为一首放不出来就断掉——跳到再下一首，预算用完（最多试完一轮队列）就停在这里。
+        if (autoAdvanceBudget > 0) this.#step(1, autoAdvanceBudget - 1)
       }
       return
     }
@@ -808,7 +811,7 @@ export class JukeboxPlayer {
         // #91：非选歌页放完 = 官方 `onTrackCompleted`（`MusicController.cs:544-548`）：`!Looping && !beatmap.Disabled && AllowTrackControl` 才 `NextTrack`。
         // `#step` 自带 `#canChangeTrack()`（= `!Disabled && AllowTrackControl`）与「库里没有可换的曲目」两道前置；没换成就没有新一代，这条元素已经放完，`#playing` 随之变假。
         // 试听占用（`#previewHeld`）时照样排下一首：`#startTrack` 见到占用会只建元素不出声并记放回意图，放回时 `resume()` 从 0 接着放。
-        this.#step(1)
+        this.#step(1, Math.max(0, this.#queue.length - 1))
         if (myGeneration === this.#generation) {
           this.#playing = false
           this.#confirming = false
@@ -1119,7 +1122,7 @@ export class JukeboxPlayer {
     else this.resume()
   }
 
-  #step(direction: 1 | -1): void {
+  #step(direction: 1 | -1, autoAdvanceBudget = 0): void {
     if (!this.#canChangeTrack()) return // 38g：官方 `next()` 的 `:348`（`prev()` 的 `:244` 在 `prev()` 入口另挡）
     if (this.#queue.length === 0) return
     // 300：队列里没有一首还在库里的（只剩已经删掉的当前曲目）：没有可以换去的曲目，原地不动（不建播放元素，不换曲）。
@@ -1166,7 +1169,7 @@ export class JukeboxPlayer {
     this.#dropMissing() // 300：离开的那首若已不在库里，此刻拿掉（下面按新的位置取曲目）
     const queueIndex = this.#order[this.#currentPos]
     const track = queueIndex !== undefined ? this.#queue[queueIndex] : undefined
-    if (track) void this.#startTrack(track).catch(ignoreReportedStorageFailure)
+    if (track) void this.#startTrack(track, autoAdvanceBudget).catch(ignoreReportedStorageFailure)
     this.#emit()
   }
 
