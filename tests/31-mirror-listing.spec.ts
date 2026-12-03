@@ -161,6 +161,7 @@ test.describe('谱面列表（#31）', () => {
     await card(page, 900001).getByRole('button', { name: '前往谱面' }).click()
     await expect(page.getByTestId('beatmap-listing')).toHaveCount(0)
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Alpha')
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe('toolbar-listing-toggle')
     expect(errors).toEqual([])
     expect(fake.strayRequests).toEqual([])
   })

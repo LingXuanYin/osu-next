@@ -2169,7 +2169,7 @@
   --settings-drawer-width: calc(var(--settings-sidebar-width) + var(--settings-content-width));
   /* 设置控件的几何（32c 第二阶段 2b，D254 后半）：滑块、复选框照官方 `Nub` 与 `RoundedSliderBar` 的几何，颜色用上面已有的令牌。
    * nub 高 15、展开宽 50（`osu.Game/Graphics/UserInterface/Nub.cs:21`、`:23`），白边 3（`Nub.cs:25`）；滑块轨道高 5（`RoundedSliderBar.cs:92`）。
-   * 消费点：`SettingsScreen.svelte` 的 `.slider-row`、`.toggle-row`，没有别的消费点：过渡屏右栏（`LoaderSettingsGroups.svelte`）与回放面板（`WatchControls.svelte`）已改成石墨平面样式，几何在各自规则里按 `--loader-u` 写。
+   * 消费点：`SettingsScreen.svelte` 的 `.slider-row`、`.toggle-row`。过渡屏右栏（`LoaderSettingsGroups.svelte`）与回放面板（`WatchControls.svelte`）不再读这四个：它们已改成石墨平面样式，几何在各自规则里按 `--loader-u` 写。
    * 这里是 px（s1 = 1 时的值）；设置抽屉在根节点 `.settings-screen` 上把这四个与字阶、圆角令牌按外层单位 `--s1` 重新声明（49y），右栏与回放面板的单位归 49z、50a。 */
   --settings-nub-height: 15px;
   --settings-nub-width: 50px;
