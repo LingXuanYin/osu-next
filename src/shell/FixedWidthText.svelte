@@ -36,7 +36,7 @@
 <style>
   .fixed-width {
     white-space: nowrap;
-    /* 数字每帧换字符：把重排与重绘圈在这一块里，不连累外面。帧时间之后交给 AGY 在 T4 上量。 */
+    /* 数字每帧换字符：把重排与重绘圈在这一块里，不连累外面。帧时间另在真机上量。 */
     contain: layout paint;
   }
   .fw-cell {

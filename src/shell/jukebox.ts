@@ -320,7 +320,7 @@ export class JukeboxPlayer {
    *  - `:120` `IsPlaying => CurrentTrack.IsRunning`——「在播」问的是音轨是否真的在走，不是记账旗标。窗口里
    *    没有元素，所以 `#playing` 必为假（`#teardownElement()` 复位它）。
    *    `:212-223` `TogglePause()` 官方按 `CurrentTrack.IsRunning` 分流：没在走就是 `Play(requestedByUser: true)`。
-   *    **偏离官方：Iris 2026-12 反馈，经 AGY 转达**：官方的这一段只有一帧，本站是异步取档（150 ms–3 s），期间显示成静态「播放」会让用户反复乱点，
+   *    **有意偏离官方（产品裁定）**：官方的这一段只有一帧，本站是异步取档（150 ms–3 s），期间显示成静态「播放」会让用户反复乱点，
    *    所以浮层的播放 / 暂停钮在开播请求在飞时（`startPending`）显示「暂停」，`togglePlayPause()` 同样按这个意图分流：加载窗口里点它 = `pause(true)`，
    *    把 `'play'` 改成 `'hold'`（取消开播意图）；窗口里已经暂停（`'hold'`）时它才是「播放」、走 `resume(true)`。
    *  - 「音轨在、没在走」就是官方的暂停态：`:515-533` `changeTrack()` 无论播不播都建好新音轨并让它成为
@@ -762,7 +762,7 @@ export class JukeboxPlayer {
 
   /** @param autoAdvanceBudget #91：顺播（非选歌页 `ended`）专用——这首加载失败时还能自动往后跳几次（0 = 不跳，手动换曲与选歌页都是 0）。
    *  @param startAt 起播位置的来源：`'screen'` = 按此刻的屏幕（选歌页是预览点，其它屏是 0）；`'zero'` = 一律曲目的 0:00（主动操作：浮层点曲目、下一首、上一首、热键）。
-   *  **偏离官方：Iris 2026-12 反馈，经 AGY 转达**。官方 `SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）在选歌页期间 `PrepareTrackForPreview(true)`，
+   *  **有意偏离官方（产品裁定）**。官方 `SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）在选歌页期间 `PrepareTrackForPreview(true)`，
    *  此后音轨 `Restart()` 一律回 `RestartPoint`（预览点）：选歌页上按下一首 / 上一首（`MusicController.cs:346-373`、`:242-252` 的 `restartTrack()`，`:448-453`）也是从预览点起。
    *  本站要求用户主动点歌 / 切歌从头放整首；只有选歌页轮播选行（`ensurePlaying(id)`）才从预览点起，放完回预览点的循环（`ended` 监听器）照旧。 */
   async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' = 'screen'): Promise<void> {
@@ -1247,7 +1247,7 @@ export class JukeboxPlayer {
    *  if (currentTrackPosition >= restart_cutoff_point) { SeekTo(0); return PreviousTrackResult.Restart; }
    *  ```
    *
-   *  **偏离官方：Iris 2026-12 反馈，经 AGY 转达**——比较对象不是官方的绝对位置 `CurrentTrack.CurrentTime`，而是**本次起播后已播的时长**（`playedSinceStartMs`，基准见
+   *  **有意偏离官方（产品裁定）**——比较对象不是官方的绝对位置 `CurrentTrack.CurrentTime`，而是**本次起播后已播的时长**（`playedSinceStartMs`，基准见
    *  `#elapsedBaseSeconds`）。原因：选歌页从预览点（`SongSelect.cs:512-521` `beginLooping` 的 `RestartPoint`，常在 60 s 以上）起播，官方在那里刚起播按上一首也走「重播」；
    *  本站要求刚起播就能切到上一首。选歌页以外的屏幕起播点就是 0、重播之后基准也归零，那时两种判据逐值相同，行为与官方 `prev()` 一致。
    *  计时基准的变化点：起播（`#startTrack`，选歌页轮播选行是预览点，其它是 0）、选歌页循环回绕到预览点（`ended` 监听器：新的一轮从预览点重新算）、重播当前（归零）；

@@ -294,7 +294,7 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     await expect(popover.getByTestId('jukebox-shuffle')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  // 点唱机四个顽疾（Iris 2026-12 反馈）：队列是整座库、主动操作从 0:00 起、上一首按本次起播后已播时长判。
+  // 点唱机四个顽疾（产品裁定）：队列是整座库、主动操作从 0:00 起、上一首按本次起播后已播时长判。
   // 三首单难度谱面：两个物件相隔 30 s（谱面长度 30 s），预览点 12 s，音频 35 s ——预览点远大于 5 s，与 0:00 分得开。
   const QUEUE_SETS = [
     { setId: 960001, title: 'JB Queue Alpha' },

@@ -754,7 +754,7 @@
   // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
   // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
   // 谱面列表开着时也不算：从主菜单开着列表下载，下完在背后切到选歌页，用户还在列表里，不能就此从预览点循环起来。官方没有这个浮层与「背后换屏」，这是本站的偏离
-  // （Iris 2026-12 反馈，经 AGY 转达）；列表关上之后标志转真，之后的轮播选行才回预览点。
+  // （产品裁定，有意偏离官方）；列表关上之后标志转真，之后的轮播选行才回预览点。
   $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select' && !listingOpen))
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
