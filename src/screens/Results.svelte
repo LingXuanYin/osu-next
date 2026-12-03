@@ -82,7 +82,8 @@
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
-  import { judgementSlug, statisticColourVar, statisticLabel, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { localisedStatisticLabel } from './results/statisticNames.ts'
   import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import {
     computeHistogramBins,
@@ -439,7 +440,7 @@
       row,
       result: row.result,
       index,
-      label: statisticLabel(row),
+      label: localisedStatisticLabel(row),
       slug: judgementSlug(row.result),
       colour: `var(${statisticColourVar(row.result)})`,
       value: String(row.count),

@@ -91,6 +91,16 @@ export default {
   'results.direction.left': '왼쪽',
   'results.direction.right': '오른쪽',
 
+  'results.stat.slider_tick': '슬라이더 틱',
+  'results.stat.slider_end': '슬라이더 끝',
+  'results.stat.spinner_spin': '스피너',
+  'results.stat.spinner_bonus': '스피너 보너스',
+  'results.stat.drum_tick': '드럼 틱',
+  'results.stat.bonus': '보너스',
+  'results.stat.large_droplet': '큰 물방울',
+  'results.stat.small_droplet': '작은 물방울',
+  'results.stat.banana': '바나나',
+
   'results.bar.replay': '리플레이',
   'results.bar.replay_title': '이번 플레이의 리플레이 보기',
   'results.bar.replay_unavailable_title': '이번 플레이에는 볼 수 있는 리플레이가 없습니다',

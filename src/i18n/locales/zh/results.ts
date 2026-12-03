@@ -91,6 +91,16 @@ export default {
   'results.direction.left': '左',
   'results.direction.right': '右',
 
+  'results.stat.slider_tick': '滑条节点',
+  'results.stat.slider_end': '滑条尾',
+  'results.stat.spinner_spin': '转盘',
+  'results.stat.spinner_bonus': '转盘奖励',
+  'results.stat.drum_tick': '鼓点',
+  'results.stat.bonus': '奖励',
+  'results.stat.large_droplet': '大果',
+  'results.stat.small_droplet': '小果',
+  'results.stat.banana': '香蕉',
+
   'results.bar.replay': '回放',
   'results.bar.replay_title': '重看这一局的回放',
   'results.bar.replay_unavailable_title': '这一局没有可以重看的回放',

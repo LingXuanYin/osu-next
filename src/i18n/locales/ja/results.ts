@@ -91,6 +91,16 @@ export default {
   'results.direction.left': '左',
   'results.direction.right': '右',
 
+  'results.stat.slider_tick': 'スライダーティック',
+  'results.stat.slider_end': 'スライダーエンド',
+  'results.stat.spinner_spin': 'スピナー',
+  'results.stat.spinner_bonus': 'スピナーボーナス',
+  'results.stat.drum_tick': 'ドラムティック',
+  'results.stat.bonus': 'ボーナス',
+  'results.stat.large_droplet': '大きいしずく',
+  'results.stat.small_droplet': '小さいしずく',
+  'results.stat.banana': 'バナナ',
+
   'results.bar.replay': 'リプレイ',
   'results.bar.replay_title': 'このプレイのリプレイを見る',
   'results.bar.replay_unavailable_title': 'このプレイには見られるリプレイがありません',

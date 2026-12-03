@@ -121,6 +121,17 @@ export const ResultsStrings = {
   directionLeft: msg('results.direction.left', 'left'),
   directionRight: msg('results.direction.right', 'right'),
 
+  // ---- 数据带小条的判定名（#17 PR-B）：官方 `GetDisplayNameForHitResult` 的显示名（`resultsBreakdown.ts` 的 NAME_OVERRIDES，英文小写）本地化；英文用正常大小写，不转大写 ----
+  statSliderTick: msg('results.stat.slider_tick', 'Slider tick'),
+  statSliderEnd: msg('results.stat.slider_end', 'Slider end'),
+  statSpinnerSpin: msg('results.stat.spinner_spin', 'Spinner spin'),
+  statSpinnerBonus: msg('results.stat.spinner_bonus', 'Spinner bonus'),
+  statDrumTick: msg('results.stat.drum_tick', 'Drum tick'),
+  statBonus: msg('results.stat.bonus', 'Bonus'),
+  statLargeDroplet: msg('results.stat.large_droplet', 'Large droplet'),
+  statSmallDroplet: msg('results.stat.small_droplet', 'Small droplet'),
+  statBanana: msg('results.stat.banana', 'Banana'),
+
   // ---- 底栏 ----
   replay: msg('results.bar.replay', 'Replay'),
   replayTitle: msg('results.bar.replay_title', 'Watch the replay of this run'),
