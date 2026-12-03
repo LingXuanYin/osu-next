@@ -6515,10 +6515,10 @@
      * `--ss-u` 是 `<main>` 上写的 px 长度（`songSelectCssVars`），所以这里 `calc(var(--ss-u) * N)` 的 N 就是官方数。 */
     --ss-filter-control-height: calc(var(--ss-u) * 30);   /* ShearedToggleButton / ShearedDropdown 头部，FilterControl.cs:164,154 */
     --ss-filter-search-height: calc(var(--ss-u) * 54);    /* ShearedSearchTextBox.cs:54 的 42 + ShearedFilterTextBox.cs:13 的 12 */
-    --ss-filter-font-size: calc(var(--ss-u) * 16);        /* OsuFont.cs:20 DEFAULT_FONT_SIZE；Dropdown 值文字 :176 同值 */
-    --ss-filter-search-text-size: calc(var(--ss-u) * 20); /* ShearedSearchTextBox.cs:147 `GetDrawableCharacter`：搜索框里**键入**的字符 */
-    /* 占位字号 = 文字区高度的一半（官方是结构性规则，推导见规则表「其占位文字」）：0.5 × (54 − 12) = 21，随两项高度一起缩放 */
-    --ss-filter-placeholder-size: calc((var(--ss-filter-search-height) - var(--ss-filter-status-height)) * 0.5);
+    --ss-filter-font-size: calc(var(--ss-u) * 14.5);      /* 官方 16（OsuFont.cs:20 DEFAULT_FONT_SIZE；Dropdown 值文字 :176）；本站与右列难度名（15）同一档 */
+    --ss-filter-search-text-size: calc(var(--ss-u) * 16); /* 官方 20（ShearedSearchTextBox.cs:147）；本站取 16，与右列的标题档（18.5）拉开、不压过它 */
+    /* 占位字号 = 键入字号（官方是文字区高度的一半 = 21，`ShearedSearchTextBox.cs:118`；本站与键入同取 16，占位与键入同一字阶） */
+    --ss-filter-placeholder-size: var(--ss-filter-search-text-size);
     --ss-filter-status-height: calc(var(--ss-u) * 12);    /* ShearedFilterTextBox.cs:13 `filter_text_size`：状态行字号 = 多出来的那 12 */
     --ss-filter-status-left: calc(var(--ss-u) * -1);      /* ShearedFilterTextBox.cs:40 `Margin.Left = -1` */
     --ss-filter-status-lift: calc(var(--ss-u) * 2);       /* 本仓自选（官方是拉丁字形）：中文字形上抬，不压下边框 */
@@ -6815,6 +6815,11 @@
     flex: 0 1 auto;
     min-width: 0;
     height: var(--ss-filter-control-height);
+  }
+
+  /* 共用下拉的根节点自带 16 单位字号；筛选栏里的头部随 `--ss-filter-font-size`，与按钮同一字阶。 */
+  .ss-filter-select :global(.dd) {
+    font-size: var(--ss-filter-font-size);
   }
 
   /* 43g：滚动位置只由两方决定——用户与居中滚动（`songSelectLayout.ts` 的 `carouselGeometry`）。关掉浏览器的滚动锚定：
@@ -7802,14 +7807,15 @@
     line-height: 1.2;
   }
 
+  /* 右列字阶（与左侧楔形同一档轻字重）：集合标题 18.5 / 600、艺术家 13.5 / 400，难度名 15 / 600、谱师名 12.5 / 400（官方的 Heading2 / Caption1 尺寸 `OsuFont.cs:41,51` 是粗 Torus，本站 Manrope 取轻一档）。 */
   .ss-set-title {
-    font-size: calc(var(--ss-u) * 22);
-    font-weight: var(--font-weight-bold, 700);
+    font-size: calc(var(--ss-u) * 18.5);
+    font-weight: var(--font-weight-semibold, 600);
   }
 
   .ss-set-artist {
-    font-size: calc(var(--ss-u) * 16);
-    font-weight: var(--font-weight-semibold, 600);
+    font-size: calc(var(--ss-u) * 13.5);
+    font-weight: var(--font-weight-regular, 400);
     color: var(--text-secondary);
   }
 
@@ -8074,7 +8080,7 @@
   .ss-row-in-set .ss-row-title {
     display: flex;
     align-items: baseline;
-    font-size: calc(var(--ss-u) * 16);
+    font-size: calc(var(--ss-u) * 15);
     font-weight: var(--font-weight-semibold, 600);
   }
 
@@ -8103,27 +8109,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: calc(var(--ss-u) * 14);
-    font-weight: var(--font-weight-semibold, 600);
+    font-size: calc(var(--ss-u) * 12.5);
+    font-weight: var(--font-weight-regular, 400);
     color: var(--ov-content2);
   }
 
   /* 252 / B-N3：单独成行的难度面板（官方 `PanelBeatmapStandalone.cs:104-176`）。四行：标题 18（`:113-116` Heading2 Torus 粗体）、艺术家 14（`:117-121` Caption1，上内边距 −2）、
    * 难度行（`:122-147`：`[键数] ` Body 16 + 难度名 Body 16 + 「mapped by 谱师」Caption1 14，上下内边距各 2）、星级行（`:148-170`）。行距不另加（官方文字盒高 = 字号），
-   * 这里 `line-height: 1.15`（省略号的 `overflow: hidden` 会裁掉行盒外的字形，1 太紧；视觉第一轮 1.2 时星级胶囊贴着面板下沿），用负外边距把多出的行距收回：合计 ≈ 20.7 + 13.1 + 18.4 + 17 = 69.2 ≤ 面板高 72。 */
+   * 这里 `line-height: 1.15`（省略号的 `overflow: hidden` 会裁掉行盒外的字形，1 太紧；视觉第一轮 1.2 时星级胶囊贴着面板下沿），用负外边距把多出的行距收回：合计（本站字阶：标题 18.5、艺术家 13.5 且只收回 1 单位、难度行 15）≈ 21.3 + 14 + 17.3 + 17 = 69.6 ≤ 面板高 72。 */
   .ss-row-text-standalone {
     gap: 0;
     line-height: 1.15;
   }
 
   .ss-row-text-standalone .ss-row-title {
-    font-weight: var(--font-weight-bold, 700);
+    font-size: calc(var(--ss-u) * 18.5);
+    font-weight: var(--font-weight-semibold, 600);
   }
 
   .ss-row-artist {
-    margin-top: calc(var(--ss-u) * -3);
-    font-size: calc(var(--ss-u) * 14);
-    font-weight: var(--font-weight-semibold, 600);
+    margin-top: calc(var(--ss-u) * -1);
+    font-size: calc(var(--ss-u) * 13.5);
+    font-weight: var(--font-weight-regular, 400);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -8132,7 +8139,7 @@
   .ss-row-diffline {
     display: flex;
     align-items: baseline;
-    font-size: calc(var(--ss-u) * 16);
+    font-size: calc(var(--ss-u) * 15);
     font-weight: var(--font-weight-semibold, 600);
   }
 
@@ -8438,7 +8445,7 @@
        `.ss-controls` 作用域里、不覆盖详情列。这里把开关用到的三项按同一个官方单位口径重定义一遍
        （官方 `ShearedToggleButton` 在两种场合是同一个控件，高度/字号/圆角同值）。 */
     --ss-filter-control-height: calc(var(--ss-u) * 30); /* ShearedButton.cs 高 30，与 FilterControl 同 */
-    --ss-filter-font-size: calc(var(--ss-u) * 16);      /* OsuFont.cs:20 DEFAULT_FONT_SIZE */
+    --ss-filter-font-size: calc(var(--ss-u) * 14.5);    /* 同筛选栏（官方 16，OsuFont.cs:20） */
     --ss-filter-radius: calc(var(--ss-u) * 7);          /* ShearedButton.cs:20 CORNER_RADIUS */
     --ss-filter-pad: calc(var(--ss-u) * 12);            /* 同筛选栏：本仓自选左右内边距 */
     --ss-filter-skew: calc(var(--shear-angle, 11.31deg) * -1);
@@ -8648,12 +8655,12 @@
    *
    * | 控件 | file:line | 尺寸 / 字号 / 间距 | 本仓落法 |
    * | --- | --- | --- | --- |
-   * | 卡片高 / 圆角 / 边框 | `Overlays/Mods/ModSelectPanel.cs:46,47,86-87` `CORNER_RADIUS = 7`、`HEIGHT = 42`、`Content.BorderThickness = 2` | 42 / 7 / 2 | `.ss-mod-chip` 高 42、形状层圆角 7、边框 2 |
+   * | 卡片高 / 圆角 / 边框 | `Overlays/Mods/ModSelectPanel.cs:46,47,86-87` `CORNER_RADIUS = 7`、`HEIGHT = 42`、`Content.BorderThickness = 2` | 42 / 7 / 2 | `.ss-mod-chip` 高 50（偏离：官方 42 放不下 Manrope + Noto Sans SC 的两行字，见 `--ss-mod-card-h`）、形状层圆角 7、边框 2 |
    * | 卡片斜切 | `ModSelectPanel.cs:89` `Shear = OsuGame.SHEAR`；标题 / 说明反向 `:130,141` | +0.2，正文正立 | 形状层 `::before` 斜切（43f 的做法），文字不变换 |
    * | 开关区宽（待机 / 展开） | `ModPanel.cs:23-24` `IdleSwitchWidth = 54`、`ExpandedSwitchWidth = 70`；`ModSelectPanel.cs:251` 选中即展开 | 54 → 70 | `.ss-mod-chip-switch` 宽 54 → 选中 70；官方放图标（`ModPanel.cs:35-42` `ModSwitchSmall`，图标属 `ppy.osu.Game.Resources` 不可抄），本仓放缩写 18 号粗体 |
    * | 按下 | `ModSelectPanel.cs:266-270` 宽度取待机与展开的中点、时长 ×4 | 62、600ms | `.ss-mod-chip:active` 宽 62、600ms |
    * | 文字区内边距 | `ModSelectPanel.cs:118-122` `Horizontal = 17.5`、`Vertical = 4`；主内容右留 `CORNER_RADIUS`（`:275-279`） | 17.5 / 4 / 右 7 | 同 |
-   * | 标题 | `ModSelectPanel.cs:128` `TorusAlternate 18 SemiBold`，`:126` 截断 | 18 / 600 | `.ss-mod-chip-name`，单行截断 |
+   * | 标题 | `ModSelectPanel.cs:128` `TorusAlternate 18 SemiBold`，`:126` 截断 | 18 / 600 | `.ss-mod-chip-name`，单行截断；本站取 15.5 / 600、行高 1.3，右边给热键留 34 单位（偏离：官方 18 配 42 高的卡） |
    * | 说明行 | `ModSelectPanel.cs:139` `Default 12`，`:137` 截断 | 12 | 本仓没有官方描述串，不造 |
    * | 配色角色（未选 / 选中） | `ModSelectPanel.cs:53-55` 背景 `Background3` / `Accent.Darken(0.3)`、前景 `Background2` / `Accent`、文字 白 / `Background6` | — | `--ss-mod-bg` / `--ss-mod-fg` / `--ss-mod-text` 三个角色；强调色按 mod 类型（官方 `colours.ForModType`，`ModPanel.cs:53`）；色值本仓自选（SPEC §0） |
    * | 悬停 / 过渡 | `ModSelectPanel.cs:57,258-263,272-281` 过渡 150ms OutQuint；悬停 `Lighten(0.1)`；边框 = 背景→前景竖向渐变 | 150ms | `color-mix` 提亮 10%；渐变边框做成「上缘背景色、下缘前景色」的分边着色（2 单位宽，看不出差别） |
@@ -8701,15 +8708,15 @@
 
   .ss-mod-window {
     --ss-mod-gap: calc(var(--ss-mod-u) * 7);               /* ModSelectColumn.cs:169-170 */
-    --ss-mod-card-h: calc(var(--ss-mod-u) * 42);           /* ModSelectPanel.cs:47 */
+    --ss-mod-card-h: calc(var(--ss-mod-u) * 50);           /* 官方 42（ModSelectPanel.cs:47）放不下 Manrope + Noto Sans SC 的两行字，本站加高到 50：边框 2×2 + 内边距 3×2 + 标题 20 + 间距 2.5 + 说明 15.6 = 48.1 */
     --ss-mod-card-border: calc(var(--ss-mod-u) * 2);       /* ModSelectPanel.cs:87 */
     --ss-mod-switch-idle: calc(var(--ss-mod-u) * 54);      /* ModPanel.cs:23 */
     --ss-mod-switch-active: calc(var(--ss-mod-u) * 70);    /* ModPanel.cs:24 */
     --ss-mod-switch-down: calc(var(--ss-mod-u) * 62);      /* ModSelectPanel.cs:268：(54 + 70) / 2 */
-    --ss-mod-title-size: calc(var(--ss-mod-u) * 18);       /* ModSelectPanel.cs:128 */
+    --ss-mod-title-size: calc(var(--ss-mod-u) * 15.5);     /* 官方 18（ModSelectPanel.cs:128）；本站卡片字阶：标题 15.5 / 600、说明 12 / 400，行高 1.3，两行相隔 2.5 */
     --ss-mod-desc-size: calc(var(--ss-mod-u) * 12);        /* ModSelectPanel.cs:139 */
     --ss-mod-text-pad-x: calc(var(--ss-mod-u) * 17.5);     /* ModSelectPanel.cs:120 */
-    --ss-mod-text-pad-y: calc(var(--ss-mod-u) * 4);        /* ModSelectPanel.cs:121 */
+    --ss-mod-text-pad-y: calc(var(--ss-mod-u) * 3);        /* 官方 4（ModSelectPanel.cs:121），让出 2 单位给行高 */
     --ss-mod-search-h: calc(var(--ss-mod-u) * 42);         /* ShearedSearchTextBox.cs:54 */
     --ss-mod-search-text: calc(var(--ss-mod-u) * 20);      /* ShearedSearchTextBox.cs:147 */
     --ss-mod-search-placeholder: calc(var(--ss-mod-search-h) * 0.5);  /* :118 FontSize = 文字区高的一半 = 21 */
@@ -8791,7 +8798,7 @@
 
   .ss-mod-window .ss-footer-panel-heading { flex: none; }
 
-  .ss-mod-window .ss-footer-panel-heading h2 { font-size: var(--ss-mod-title-size); }
+  .ss-mod-window .ss-footer-panel-heading h2 { font-size: calc(var(--ss-mod-u) * 18); }
 
   .ss-mod-panel {
     position: relative;
@@ -9074,7 +9081,7 @@
     place-items: center;
     width: var(--ss-mod-switch-w);
     transition: width 150ms var(--ease-out-quint, ease-out), filter 150ms var(--ease-out-quint, ease-out);
-    font-size: var(--ss-mod-title-size);
+    font-size: calc(var(--ss-mod-u) * 18);
     font-weight: 700;
     line-height: 1;
   }
@@ -9109,33 +9116,32 @@
     pointer-events: none;
   }
 
-  /* 行高 1 比字体内容区矮，`overflow: hidden`（省略号要它）把 g / p / y 的下伸笔画截掉（选中卡的说明行「Everything just got a bit harder…」的 y、g 只剩半截）：
-     往下多留 0.25em 的裁剪区，等量负外边距把版面还原（`ModPresetColumn.svelte` 的 `.mp-name` / `.mp-desc` 同一做法）。 */
+  /* 有热键提示时文字区右边让出它的位置：热键钉在卡片右缘内 14 单位处、宽至多两个字符，标题与说明两行都不能伸进去（说明行过长走省略号）。 */
+  .ss-mod-chip:has(.ss-mod-chip-hotkey) .ss-mod-chip-text { padding-right: calc(var(--ss-mod-u) * 34); }
+
+  /* 两行的行高都取 1.3，行盒本身就容得下 Manrope / Noto Sans SC 的上下伸笔画，`overflow: hidden`（省略号要它）不再裁字形，所以不需要往下多留裁剪区的负外边距。
+     尺寸：标题 15.5 / 600 → 行盒 20.15；说明 12 / 400 → 行盒 15.6；两行相隔 2.5；内容合计 38.25 ≤ 50 − 2×2 边框 − 2×3 内边距 = 40。 */
   .ss-mod-chip-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding-bottom: 0.25em;
-    margin-bottom: -0.25em;
     font-size: var(--ss-mod-title-size);
-    font-weight: 600;
-    /* 322：卡高固定 42（`ModSelectPanel.cs:47`），内边距 4 + 4、边框 2 + 2，剩 30 = 标题 18 + 说明 12，所以两行都取 line-height 1。 */
-    line-height: 1;
+    font-weight: var(--font-weight-semibold, 600);
+    line-height: 1.3;
   }
 
-  /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`OsuFont.Default` 12 号、`TruncatingSpriteText`（单行截断）、紧跟标题下面；颜色继承文字区。
-     有热键提示时右边让出它的位置，免得文字压在上面。 */
+  /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`TruncatingSpriteText`（单行截断）、紧跟标题下面。未选中时用次级文字色（压在 `surface-2` 上 7.8:1），与标题分出主次；选中时继承深色文字。 */
   .ss-mod-chip-desc {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding-bottom: 0.25em;
-    margin-bottom: -0.25em;
+    margin-top: calc(var(--ss-mod-u) * 2.5);
     font-size: var(--ss-mod-desc-size);
-    line-height: 1;
+    font-weight: var(--font-weight-regular, 400);
+    line-height: 1.3;
   }
 
-  .ss-mod-chip:has(.ss-mod-chip-hotkey) .ss-mod-chip-desc { padding-right: calc(var(--ss-mod-u) * 20); }
+  .ss-mod-chip:not(.active) .ss-mod-chip-desc { color: var(--text-secondary); }
 
   .ss-mod-chip-hotkey {
     position: absolute;

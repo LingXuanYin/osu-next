@@ -458,9 +458,9 @@
 
   .ss-customise-title {
     position: relative;
-    font-size: calc(var(--ss-cz-u) * 20);           /* ModCustomisationHeader.cs:75 */
+    font-size: calc(var(--ss-cz-u) * 17);           /* 官方 20（ModCustomisationHeader.cs:75）；本站字阶：区标题 17 / 600，行高 1.3（行高 1 会裁 Manrope / Noto Sans SC 的伸笔画） */
     font-weight: 600;
-    line-height: 1;
+    line-height: 1.3;
   }
 
   .ss-customise-chevron {
@@ -535,9 +535,9 @@
 
   .ss-customise-section-head h3 {
     margin: 0;
-    font-size: calc(var(--ss-cz-u) * 20);           /* :57 */
+    font-size: calc(var(--ss-cz-u) * 17);           /* 官方 20（:57），同头部取 17 */
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.3;
     color: var(--text-primary);
   }
 
@@ -551,7 +551,7 @@
     color: var(--surface-1);
     font-size: calc(var(--ss-cz-u) * 12);
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.3;
   }
 
   .ss-customise-switch[data-type='DifficultyReduction'] { --ss-cz-type: var(--mod-type-reduction); }
@@ -565,7 +565,8 @@
     display: flex;
     box-sizing: border-box;
     padding: 0 calc(var(--ss-cz-u) * 27) 0 calc(var(--ss-cz-u) * 20);
-    font-size: calc(var(--ss-cz-u) * 16);
+    font-size: calc(var(--ss-cz-u) * 14.5);
+    line-height: 1.3;
     color: var(--text-secondary);
   }
 
@@ -711,7 +712,7 @@
     background: var(--surface-3);
     color: var(--text-primary);
     font: inherit;
-    font-size: calc(var(--ss-cz-u) * 16);
+    font-size: calc(var(--ss-cz-u) * 14.5);
     font-variant-numeric: tabular-nums;
   }
 
@@ -736,7 +737,8 @@
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: calc(var(--ss-cz-u) * 13);
+    font-size: calc(var(--ss-cz-u) * 12.5);
+    line-height: 1.3;
     cursor: pointer;
     transition: background-color 200ms var(--ease-out-quint, ease-out), opacity 200ms var(--ease-out-quint, ease-out);
   }

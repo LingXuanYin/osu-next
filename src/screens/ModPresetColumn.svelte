@@ -519,28 +519,28 @@
     pointer-events: none;
   }
 
-  /* 行高比字体内容区矮，`overflow: hidden`（省略号要它）会把 g / p / y 的下伸笔画截掉：往下多留 0.25em 的裁剪区，等量负外边距把版面还原。 */
+  /* 字阶同 `.ss-mod-chip`（`SongSelect.svelte`）：标题 15.5 / 600、说明 12 / 400，行高 1.3、两行相隔 2.5，行盒容得下上下伸笔画，所以不用往下多留裁剪区的负外边距；
+     内容合计 38.25 ≤ 卡高 50 − 2×2 边框 − 2×3 内边距。 */
   .mp-name,
   .mp-desc {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding-bottom: 0.25em;
-    margin-bottom: -0.25em;
+    line-height: 1.3;
   }
 
-  /* 名字 18 + 描述 12 要挤进 30 单位的内容高（42 − 2×2 边框 − 2×4 内边距，官方 `ModSelectPanel.cs:120-121`）：行高取紧，名字的下伸笔画不压到描述。 */
   .mp-name {
     font-size: var(--ss-mod-title-size);
-    font-weight: 600;
-    line-height: 1.15;
+    font-weight: var(--font-weight-semibold, 600);
   }
 
   .mp-desc {
+    margin-top: calc(var(--ss-mod-u) * 2.5);
     font-size: var(--ss-mod-desc-size);
-    font-weight: 400;
-    line-height: 1.1;
+    font-weight: var(--font-weight-regular, 400);
   }
+
+  .mp-card:not(.active) .mp-desc { color: var(--text-secondary); }
 
   /* 「+」钮（`AddPresetButton.cs:19-64`）：和卡片同高（42）、占满列宽、字号 30；点开弹层时亮橙（`:56-58`）；选中为空时不可用。 */
   .mp-add {
