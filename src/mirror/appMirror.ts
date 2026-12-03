@@ -1,6 +1,7 @@
 // #31 全站共用的镜像客户端、下载管理、库内集合号与试听播放器（把 `src/mirror/` 的纯逻辑接上真实的 fetch、通知、导入流程、谱面库、点唱机）。
-// 单例写法同 `appImportFlow.ts`。**这是本站除自己以外唯一的联网出口**：只有用户打开谱面列表、搜索或点下载时才会调到这里的 `fetch`
-// （启动、选歌、游玩、回放都不碰；`tests/31-mirror-listing.spec.ts` 守着）。
+// 单例写法同 `appImportFlow.ts`。**这是本站除自己以外唯一的联网出口**：只有用户打开谱面列表或漫游（#87，`src/roam/appRoam.ts` 用同一个客户端与下载管理）、
+// 搜索或点下载时才会调到这里的 `fetch`（启动、选歌、游玩、回放都不碰；`tests/31-mirror-listing.spec.ts` 守着）。
+// 唯一的例外（#87 决策 1）：漫游会话存活时，游玩中在后台单路预下载下一张（来源 `roam`，优先无视频版）；导入仍由游玩闸门挡到结算页。非漫游的游玩零请求。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
@@ -57,7 +58,7 @@ export function subscribeLocalSetIds(listener: (ids: ReadonlySet<number>) => voi
 // ---- 下载 ----------------------------------------------------------------------------------------------------------------
 export const downloads = createDownloadManager({
   download: (card, options) => mirrorClient.download(card, options),
-  importFile: (file) => appImportFlow.importPickedFiles([file]),
+  importFile: (file, source) => appImportFlow.importPickedFiles([file], { origin: source === 'roam' ? 'roam' : 'user' }),
   afterImport: refreshLocalSetIds,
   getPrefs: () => ({ setting: currentMirrorSetting(), noVideo: getSetting(SETTINGS_SCHEMA.listingNoVideo) }),
   notify: {

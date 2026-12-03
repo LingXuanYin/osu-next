@@ -99,6 +99,7 @@
   // 16d：按住 `quickRetry` 快速重开（官方 `ResultsScreen` 的热键重试，`ResultsScreen.cs:195-232`；全屏黑层与音量压低是 `HotkeyRetryOverlay` 的）。
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
   import { footerAriaShortcut, footerShortcutHint } from './results/footerHints.ts'
+  import { nextRoamLabel, nextRoamModsHint, type NextRoamView } from './results/nextRoam.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
   import { audioManager } from '../audio/AudioManager.ts'
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
@@ -127,6 +128,9 @@
     onRetry?: () => void
     /** 16d：按住 `quickRetry` 满激活时长：快速重开这一局 / 这次回放（官方 `allowHotkeyRetry`：由一局游玩或一次回放进入的结算页才响应；成绩详情页不传，不响应）。缺省 = 不响应。 */
     onQuickRetry?: () => void
+    /** #87：漫游会话存活时的「下一张漫游谱面」（官方没有，有意偏离官方，见 #87：漫游要一键开下一局）。缺省 = 没有这个按钮。 */
+    nextRoam?: NextRoamView
+    onNextRoam?: () => void
     /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
     playTimeline?: boolean
     /** 46h（裁定 5）：游玩时间（epoch 毫秒），成绩面板底部显示「游玩于 …」。缺省不显示。实况局是进结算页时取的那一刻（与落库同一个值），由 `App.svelte` 传入。 */
@@ -161,6 +165,8 @@
     onWatchReplay,
     onRetry,
     onQuickRetry,
+    nextRoam,
+    onNextRoam,
     playTimeline = false,
     playedAt,
     statsUnavailable,
@@ -750,6 +756,23 @@
           use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
           use:osuAnimatedButton
           onclick={() => onRetry()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span>{#if retryHint}<span class="bb-key" aria-hidden="true">{retryHint}</span>{/if}</span></span></button
+        >
+      {/if}
+      <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；
+           准备中时面底有一条进度，点了变「好了就开」。没有自动推进（决策 4），只有这个按钮。 -->
+      {#if nextRoam !== undefined}
+        {@const nextLabel = nextRoamLabel(nextRoam)}
+        {@const nextMods = nextRoamModsHint(nextRoam)}
+        <button
+          type="button"
+          class="bottom-button bb-next"
+          data-testid="results-next-roam"
+          data-phase={nextRoam.phase}
+          disabled={nextRoam.phase === 'waiting'}
+          aria-label={nextMods === null ? nextLabel : `${nextLabel} (${nextMods})`}
+          use:hoverClickSounds={{ set: 'button', enabled: nextRoam.phase !== 'waiting', tag: 'results-next-roam' }}
+          use:osuAnimatedButton
+          onclick={() => onNextRoam?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span>{#if nextRoam.phase === 'preparing' || nextRoam.phase === 'waiting'}<span class="bb-progress" class:is-indeterminate={nextRoam.progress === null} style:width={nextRoam.progress === null ? undefined : `${Math.round(nextRoam.progress * 100)}%`} aria-hidden="true"></span>{/if}<span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3 8 8 2.5 13Z M8 3 13.5 8 8 13Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label" data-testid="results-next-roam-label">{nextLabel}</span>{#if nextMods !== null}<span class="bb-mods" data-testid="results-next-roam-mods">{nextMods}</span>{/if}</span></span></button
         >
       {/if}
     </div>
@@ -1385,6 +1408,61 @@
 
   .bb-retry .bb-bar {
     background: var(--rank-plate-b);
+  }
+
+  /* #87：Next 宽 220（多放一段 mods 缩写）；色条取漫游的主色。 */
+  .bb-next {
+    width: calc(var(--ss-u) * 220);
+  }
+
+  .bb-next .bb-bar {
+    background: var(--accent);
+  }
+
+  .bb-next[data-phase='failed'] .bb-bar {
+    background: var(--warning);
+  }
+
+  /* 准备中：面底一条 3 单位高的进度（不定进度时来回走）。 */
+  .bb-progress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: calc(var(--ss-u) * 3);
+    background: var(--accent);
+    transition: width 200ms var(--ease-out-quint);
+  }
+
+  .bb-progress.is-indeterminate {
+    width: 30%;
+    animation: bb-progress-sweep 1.2s linear infinite alternate;
+  }
+
+  @keyframes bb-progress-sweep {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(233%);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bb-progress.is-indeterminate {
+      animation: none;
+    }
+  }
+
+  .bb-mods {
+    margin-left: calc(var(--ss-u) * 9);
+    padding: 0 calc(var(--ss-u) * 5);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 11);
+    font-weight: var(--font-weight-semibold);
+    line-height: calc(var(--ss-u) * 17);
+    white-space: nowrap;
   }
 
   .bb-key {

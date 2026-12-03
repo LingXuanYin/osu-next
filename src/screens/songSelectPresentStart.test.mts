@@ -64,3 +64,14 @@ test('exactPresentRow：按在线难度号找；没有号、或号不在这一�
   assert.equal(exactPresentRow(rows, null), undefined)
   assert.equal(exactPresentRow([{ diff: { beatmapId: 0, mode: 'osu' as const } }], 0), undefined, '0 是「没有在线号」，不当成匹配')
 })
+
+test('#87 exactPresentRow：在线难度号找不到（库里那张的 BeatmapID 是 0）时按 md5 认（镜像 checksum = 本地 .osu 原始字节的 md5，已实测）', () => {
+  const rows = [
+    { diff: { beatmapId: 0, beatmapMd5: 'aaa' } },
+    { diff: { beatmapId: 0, beatmapMd5: 'bbb' } },
+  ]
+  assert.equal(exactPresentRow(rows, 77, 'bbb'), rows[1])
+  assert.equal(exactPresentRow(rows, 77, 'ccc'), undefined)
+  assert.equal(exactPresentRow(rows, 77, null), undefined)
+  assert.equal(exactPresentRow([{ diff: { beatmapId: 0, beatmapMd5: '' } }], null, ''), undefined, '空 md5 不当成匹配')
+})

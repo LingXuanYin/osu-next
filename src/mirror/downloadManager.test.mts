@@ -383,3 +383,45 @@ test('#87 批事件：漫游先请求的集合，列表再点一次同一集合�
   await listing
   assert.deepEqual(events, [5])
 })
+
+test('#87 导入时带上来源：漫游下载交给导入的是 roam；同一集合被谱面列表再点一次（升级成 listing）就按 listing 导入', async () => {
+  const sources: string[] = []
+  let release = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const manager = createDownloadManager({
+    download: async (c) => {
+      if (c.setId === 2) await gate
+      return outcome(`${c.setId}.osz`)
+    },
+    importFile: async (_file, source) => void sources.push(source),
+    afterImport: async () => undefined,
+    getPrefs: () => ({ setting: 'auto', noVideo: true }),
+    notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+  })
+  await manager.request(card(1), 'roam')
+  const pending = manager.request(card(2), 'roam')
+  void manager.request(card(2), 'listing')
+  release()
+  await pending
+  assert.deepEqual(sources, ['roam', 'listing'])
+})
+
+test('#87 漫游来源的下载一律优先无视频版（决策 1），不看玩家的「无视频」偏好；谱面列表照偏好', async () => {
+  const seen: { setId: number; noVideo: boolean }[] = []
+  const manager = createDownloadManager({
+    download: async (c, o) => {
+      seen.push({ setId: c.setId, noVideo: o.noVideo })
+      return outcome(`${c.setId}.osz`)
+    },
+    importFile: async () => undefined,
+    afterImport: async () => undefined,
+    getPrefs: () => ({ setting: 'auto', noVideo: false }),
+    notify: { progress: () => undefined, dismiss: () => undefined, cancelled: () => undefined, error: () => undefined },
+  })
+  await manager.request(card(1), 'roam')
+  await manager.request(card(2), 'listing')
+  assert.deepEqual(seen, [
+    { setId: 1, noVideo: true },
+    { setId: 2, noVideo: false },
+  ])
+})

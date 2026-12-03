@@ -59,9 +59,9 @@ test('#87 目标难度与自动开局：订阅者在通知里读到 beatmapId �
   const seen: Array<ReturnType<typeof peekPresentTarget>> = []
   subscribePresentRequests(() => seen.push(peekPresentTarget()))
   requestPresentBeatmapSet('set-1', { beatmapId: 42, start: true })
-  assert.deepEqual(seen.at(-1), { setId: 'set-1', beatmapId: 42, start: true, keepOverlays: false })
+  assert.deepEqual(seen.at(-1), { setId: 'set-1', beatmapId: 42, md5: null, start: true, keepOverlays: false })
   requestPresentBeatmapSet('set-2')
-  assert.deepEqual(seen.at(-1), { setId: 'set-2', beatmapId: null, start: false, keepOverlays: false }, '后一个请求顶掉前一个，选项不残留')
+  assert.deepEqual(seen.at(-1), { setId: 'set-2', beatmapId: null, md5: null, start: false, keepOverlays: false }, '后一个请求顶掉前一个，选项不残留')
   requestPresentBeatmapSet('set-3', { beatmapId: 7, start: true })
   assert.equal(consumePresentRequest(), 'set-3')
   assert.equal(peekPresentTarget(), null, '取走即清')
@@ -72,5 +72,13 @@ test('#87 目标难度与自动开局：订阅者在通知里读到 beatmapId �
 
 test('#87 start 只在带了目标难度时成立（没有难度就无从「选中即开」）', () => {
   requestPresentBeatmapSet('set-1', { start: true })
-  assert.deepEqual(peekPresentTarget(), { setId: 'set-1', beatmapId: null, start: false, keepOverlays: false })
+  assert.deepEqual(peekPresentTarget(), { setId: 'set-1', beatmapId: null, md5: null, start: false, keepOverlays: false })
+})
+
+test('#87 目标难度也可以只给 md5（库里那张没有在线难度号时，按镜像 checksum 认）；md5 也算「有目标」，start 成立', () => {
+  requestPresentBeatmapSet('set-1', { md5: 'abc', start: true })
+  assert.deepEqual(peekPresentTarget(), { setId: 'set-1', beatmapId: null, md5: 'abc', start: true, keepOverlays: false })
+  requestPresentBeatmapSet('set-2', { beatmapId: 5, md5: '', start: true })
+  assert.deepEqual(peekPresentTarget(), { setId: 'set-2', beatmapId: 5, md5: null, start: true, keepOverlays: false })
+  consumePresentRequest()
 })

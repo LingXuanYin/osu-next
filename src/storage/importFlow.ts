@@ -40,18 +40,23 @@ export interface ImportSourceFile {
 }
 
 /** 一批导入结束后交给订阅者的结果。 */
+/** #87：这一批是谁发起的。`roam` = 漫游下载（▶ 或预下载）进库：选歌页不因它跳到刚导入的集合、不切模式（漫游自己经信箱选中要开的那张）。 */
+export type ImportOrigin = 'user' | 'roam'
+
 export interface ImportRunReport {
   /** 导入本体的逐文件结果（取消时没处理的不在里面）。 */
   readonly outcomes: readonly ImportOutcome[]
   /** 失败文件的汇总句（无法读取、坏 .osz、没有可解析的难度）；没有失败为 `null`。存储失败由存储边界另出卡片，不计在内。 */
   readonly importError: string | null
+  /** #87：发起方；缺省按 `user`。 */
+  readonly origin?: ImportOrigin
 }
 
 export type ImportReportListener = (report: ImportRunReport) => void | Promise<void>
 
 export interface ImportFlow {
   /** 选歌页的文件输入：选中的全部文件都交给导入本体，不看扩展名。 */
-  importPickedFiles(files: readonly ImportSourceFile[]): Promise<void>
+  importPickedFiles(files: readonly ImportSourceFile[], options?: { readonly origin?: ImportOrigin }): Promise<void>
   /** 窗口级拖放：谱面归档（.osz、.olz）与皮肤包（.osk）各成一批；其余静默忽略，一个目标都没有就什么也不发生。 */
   importDroppedFiles(files: readonly ImportSourceFile[]): Promise<void>
   /** 目录选择（`webkitdirectory` 给的文件列表，带相对路径）：规划见 `planDirectoryImport`（顶层的皮肤包也导入）；什么都没找到时给一句提示。 */
@@ -157,7 +162,7 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
     }
   }
 
-  function run(items: readonly ImportItem[]): Promise<void> {
+  function run(items: readonly ImportItem[], origin: ImportOrigin = 'user'): Promise<void> {
     const total = items.length
     return queued(total, 'beatmap', async ({ notificationId, signal, reportCompleted }) => {
       const outcomes: ImportOutcome[] = []
@@ -220,7 +225,7 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
         endCancelledProgress(notificationId)
       }
       reportReimportOutcomes(outcomes)
-      await emit({ outcomes, importError })
+      await emit({ outcomes, importError, origin })
     })
   }
 
@@ -275,8 +280,8 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
   }
 
   return {
-    importPickedFiles: async (files) => {
-      if (files.length > 0) await run(fileItems(files))
+    importPickedFiles: async (files, options) => {
+      if (files.length > 0) await run(fileItems(files), options?.origin ?? 'user')
     },
     importDroppedFiles: async (files) => {
       const beatmaps = files.filter((f) => classifyImportName(f.name) === 'beatmap')

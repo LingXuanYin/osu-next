@@ -45,8 +45,15 @@ export function stepPresentStart(latch: PresentStartLatch | null, o: PresentStar
   return { latch, start: false }
 }
 
-/** 这一集里在线难度号等于 `beatmapId` 的那一行；没有号（`null`、≤ 0）或找不到都是 `undefined`。 */
-export function exactPresentRow<T extends { readonly diff: { readonly beatmapId: number } }>(sameSet: readonly T[], beatmapId: number | null): T | undefined {
-  if (beatmapId === null || beatmapId <= 0) return undefined
-  return sameSet.find((row) => row.diff.beatmapId === beatmapId)
+/** 这一集里在线难度号等于 `beatmapId` 的那一行；按号找不到（没有号、库里那张的 `BeatmapID` 是 0）时按 `md5` 认（镜像 checksum 实测等于本地 `.osu` 原始字节的 md5）。
+ *  都认不出是 `undefined`。 */
+export function exactPresentRow<T extends { readonly diff: { readonly beatmapId: number; readonly beatmapMd5?: string } }>(
+  sameSet: readonly T[],
+  beatmapId: number | null,
+  md5: string | null = null,
+): T | undefined {
+  const byId = beatmapId !== null && beatmapId > 0 ? sameSet.find((row) => row.diff.beatmapId === beatmapId) : undefined
+  if (byId !== undefined) return byId
+  if (md5 === null || md5 === '') return undefined
+  return sameSet.find((row) => row.diff.beatmapMd5 === md5)
 }

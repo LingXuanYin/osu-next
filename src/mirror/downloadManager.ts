@@ -34,7 +34,8 @@ export interface DownloadNotifier {
 
 export interface DownloadManagerDeps {
   download(card: ListingCard, options: DownloadOptions): Promise<DownloadOutcome>
-  importFile(file: File): Promise<void>
+  /** #87：带上请求的来源（导入时现读：漫游的请求被谱面列表再点一次就升级成 `listing`）。漫游来源的导入不让选歌页跳到刚导入的集合（`ImportRunReport.origin`）。 */
+  importFile(file: File, source: DownloadSource): Promise<void>
   /** 导入结束后调用（刷新「库里已有」）；它先于「回到空闲」，卡片不会在两个状态之间闪回「下载」。 */
   afterImport(): Promise<void>
   /** 每次请求时现读。 */
@@ -106,7 +107,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   }
 
   /** 返回 `true` = 导入成功走完（失败、取消、导入抛错是 `false`）。 */
-  async function run(card: ListingCard, controller: AbortController): Promise<boolean> {
+  async function run(card: ListingCard, controller: AbortController, sourceNow: () => DownloadSource): Promise<boolean> {
     const id = cardId(card.setId)
     const prefs = deps.getPrefs()
     const name = displayName(card)
@@ -124,7 +125,8 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     try {
       outcome = await deps.download(card, {
         setting: prefs.setting,
-        noVideo: prefs.noVideo,
+        // #87 决策 1：漫游的下载（▶、预下载）一律优先无视频版（游玩中在后台下，越小越好）；谱面列表照玩家的偏好。
+        noVideo: sourceNow() === 'roam' ? true : prefs.noVideo,
         signal: controller.signal,
         onAttempt: (event) => {
           extra = attemptMessage(event)
@@ -156,7 +158,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     deps.notify.dismiss(id)
     setView(card.setId, { phase: 'importing', progress: 1, message: null, summary: null })
     try {
-      await deps.importFile(outcome.file)
+      await deps.importFile(outcome.file, sourceNow())
     } catch (error) {
       console.error('[mirror] import after download failed', error)
       const message = error instanceof Error ? error.message : String(error)
@@ -188,7 +190,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
         // 排队中被取消的也要走 finally 出队，否则它永远留在 `running` 里、队列再也不会「空」。
         try {
           if (controller.signal.aborted) setView(card.setId, null)
-          else if ((await run(card, controller)) && entry.source === 'listing') batchLastImported = card.setId
+          else if ((await run(card, controller, () => entry.source)) && entry.source === 'listing') batchLastImported = card.setId
         } finally {
           running.delete(card.setId)
         }

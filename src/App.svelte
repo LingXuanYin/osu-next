@@ -101,7 +101,10 @@
   import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   import RoamOverlay from './shell/RoamOverlay.svelte'
-  import { setRoamSessionAlive } from './roam/appRoam.ts'
+  import { existingAppRoam, roamSessionAlive, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
+  import type { NextPhase } from './roam/session.ts'
+  import type { NextRoamView } from './screens/results/nextRoam.ts'
+  import { activeModsStore } from './mods/activeMods.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
@@ -285,6 +288,58 @@
   // `menuExitTimeline.ts`）再由它自己通知卸载；选歌页立即挂载，两屏并存。`menuInstance` 变化会重建主菜单（从选歌页回首页时它必须是新实例）。
   let menuLeaving = $state(false)
   let menuInstance = $state(0)
+
+  // ---- #87 漫游会话：游玩开局 / 结算的钩子与结算页的 Next ----------------------------------------------------------------------
+  // 会话「存活」只在内存里（`roam/appRoam.ts`）：▶ 或 Next 开局时立起，Solo、「结束漫游」、刷新落下。只有存活时才接这两个钩子、结算页才有 Next；
+  // 没打开过漫游时 `existingAppRoam()` 是 `null`，这里什么也不做、不发请求（31 spec「启动、选歌零请求」）。
+  let roamAlive = $state(roamSessionAlive())
+  $effect(() => subscribeRoamSessionAlive(() => (roamAlive = roamSessionAlive())))
+  let roamNext = $state<{ phase: NextPhase; progress: number | null }>({ phase: 'none', progress: null })
+  /** 点了 Next、还在等（预下载没好、或要现下）。 */
+  let roamNextWaiting = $state(false)
+  $effect(() => {
+    if (!roamAlive) return
+    const roam = existingAppRoam()
+    if (roam === null) return
+    const read = (): void => void (roamNext = roam.session.nextPhase())
+    read()
+    return roam.session.subscribe(read)
+  })
+
+  /** 实况局放行那一刻（`handleLoaderRelease`）：会话按这一局是不是 current 卡决定预下载下一张（引擎 `onGameplayStarted`）。 */
+  function roamGameplayStarted(): void {
+    if (!roamSessionAlive() || screen.name !== 'play' || lastPlay?.kind !== 'live') return
+    existingAppRoam()?.session.onGameplayStarted({ md5: screen.beatmapMd5 ?? '', beatmapId: screen.beatmap.metadata.beatmapId, mods: [...screen.mods] })
+  }
+
+  /** 实况局进结算页（`handleFinish`）：是 current 卡就标已玩、写历史、补新卡（引擎 `onResults`）。 */
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[]): void {
+    if (!roamSessionAlive() || lastPlay?.kind !== 'live') return
+    existingAppRoam()
+      ?.session.onResults({ md5, beatmapId, mods: [...mods] })
+      .catch((error: unknown) => console.error('[roam] recording the result failed', error))
+  }
+
+  async function handleRoamNext(): Promise<void> {
+    const roam = existingAppRoam()
+    if (roam === null || roamNextWaiting) return
+    roamNextWaiting = true
+    try {
+      const result = await roam.session.next()
+      if (result === 'failed') roamNext = { phase: 'failed', progress: null }
+    } catch (error) {
+      console.error('[roam] next failed', error)
+    } finally {
+      roamNextWaiting = false
+    }
+  }
+
+  /** 结算页的 Next：会话存活、且是刚打完的结算页（不是成绩详情页）才有。mods 取选歌页当前选的那一组（开局实际用的就是它）。 */
+  const nextRoamView = $derived.by((): NextRoamView | undefined => {
+    if (!roamAlive || screen.name !== 'results' || screen.detail) return undefined
+    const phase = roamNextWaiting ? 'waiting' : roamNext.phase === 'none' ? 'ready' : roamNext.phase
+    return { phase, progress: roamNext.progress, mods: $activeModsStore.acronyms }
+  })
 
   /** #87：主菜单 Play 子菜单的 Solo：手动进选歌页，漫游会话随之结束（方案 §3.3；▶ 开局经信箱也走 `handleMenuPlay`，那条路径不结束会话）。 */
   function handleMenuSolo(): void {
@@ -1614,6 +1669,7 @@
     releaseLoaderSweep() // 2. 立即摘滤镜（官方 `RemoveAndDisposeImmediately`）
     playGate?.release() // 3. 兑现 `startGate`：`Gameplay` 挂输入、`clock.play`、切 `playing`
     if (screen.name === 'play') screen.phase = 'playing'
+    roamGameplayStarted()
   }
 
   /** 过渡屏退场动画走完。放行之后只是卸载覆盖层；Esc / 侧键 / 返回钮之后（早已回到选歌页，见 `handleLoaderBack`）撤掉还在播退场的过渡屏。 */
@@ -1710,6 +1766,7 @@
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
     }
+    roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList)
 
     // 29 号票：真人游玩且通过（未失败）才落库——见官方 `Player.cs`：
     // `canShowResults = ... && GameplayState.HasPassed`，失败的一局默认不写本地成绩库（用户
@@ -2144,6 +2201,8 @@
     onWatchReplay={() => handleResultsWatchReplay().catch(ignoreReportedStorageFailure)}
     onRetry={screen.detail ? undefined : retryFromResults}
     onQuickRetry={screen.detail ? undefined : quickRetryFromResults}
+    nextRoam={nextRoamView}
+    onNextRoam={() => void handleRoamNext()}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}
     onExited={() => (selectCovered = false)}
   />

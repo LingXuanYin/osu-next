@@ -9,6 +9,7 @@
 //
 // 兜底路由：任何不是本站、也不是上面几家的外部请求一律中止并记下，测试断言它为空（「没有真实网络」）。
 import type { Page, Request, Route } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { buildMenuTestOsu, buildMenuTestOsz, toneWav } from './menu05b'
 
 export interface FakeSet {
@@ -21,6 +22,8 @@ export interface FakeSet {
   readonly video: boolean
   /** 每个难度：`mode_int` 与星级。 */
   readonly difficulties: readonly { readonly version: string; readonly mode: number; readonly stars: number }[]
+  /** #87 漫游要的元数据（时长、上架年份；难度号 = `id * 10`，`.osz` 里写同一个 `BeatmapID`，checksum = 那份 `.osu` 的 md5）。只给单难度的集合用。 */
+  readonly roam?: { readonly lengthSec: number; readonly year: number }
 }
 
 export const FAKE_HOSTS = ['catboy.best', 'osu.direct', 'api.sayobot.cn', 'dl.sayobot.cn'] as const
@@ -70,8 +73,14 @@ function coverSvg(id: number): string {
 
 /** 一份合成 `.osz`：一个难度，`BeatmapSetID` = 集合号，标题写进谱面里（入库后选歌页显示的就是它）。 */
 export function fakeOsz(set: FakeSet): Buffer {
-  const osu = buildMenuTestOsu({ setId: set.id, version: 'Fixture', title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500 })
-  return buildMenuTestOsz({ [`${set.id}.osu`]: osu }, toneWav(2))
+  return buildMenuTestOsz({ [`${set.id}.osu`]: fakeOsu(set) }, toneWav(2))
+}
+
+/** `.osz` 里那一份 `.osu`。漫游集合用自己的难度名与 `BeatmapID`（= `id * 10`，同 `v2Set` 的难度号）。 */
+function fakeOsu(set: FakeSet): string {
+  return set.roam
+    ? buildMenuTestOsu({ setId: set.id, version: set.difficulties[0]!.version, title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500, beatmapId: set.id * 10 })
+    : buildMenuTestOsu({ setId: set.id, version: 'Fixture', title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500 })
 }
 
 function v2Set(set: FakeSet): Record<string, unknown> {
@@ -87,7 +96,14 @@ function v2Set(set: FakeSet): Record<string, unknown> {
     video: set.video,
     covers: { card: `https://assets.ppy.sh/beatmaps/${set.id}/covers/card.jpg` },
     preview_url: `https://b.ppy.sh/preview/${set.id}.mp3`,
-    beatmaps: set.difficulties.map((d, i) => ({ id: set.id * 10 + i, version: d.version, mode_int: d.mode, difficulty_rating: d.stars })),
+    beatmaps: set.difficulties.map((d, i) => ({
+      id: set.id * 10 + i,
+      version: d.version,
+      mode_int: d.mode,
+      difficulty_rating: d.stars,
+      ...(set.roam ? { total_length: set.roam.lengthSec, bpm: 60, cs: 4, count_circles: 1, count_sliders: 0, checksum: createHash('md5').update(fakeOsu(set)).digest('hex') } : {}),
+    })),
+    ...(set.roam ? { ranked_date: `${set.roam.year}-06-01T00:00:00Z`, tags: 'fixture roam' } : {}),
   }
 }
 
@@ -284,6 +300,19 @@ export const BROWSER_DEFAULT_HEADERS: ReadonlySet<string> = new Set([
   'sec-fetch-site',
   'user-agent',
 ])
+
+/** #87 漫游的假候选：缺省过滤（osu!、3–5 星、45–360 秒、2007 年起、有排行榜）全都达标；单难度，`.osz` 里只有一个圆（开局后几秒就进结算页）。
+ *  另列一组，不并进 `DEFAULT_FAKE_SETS`：谱面列表的用例按那三个集合数卡片。 */
+export const ROAM_FAKE_SETS: readonly FakeSet[] = [1, 2, 3, 4, 5, 6].map((i) => ({
+  id: 910000 + i,
+  title: `Roam Fixture ${String.fromCharCode(64 + i)}`,
+  artist: 'Roam Artist',
+  creator: `roam_mapper_${i}`,
+  ranked: 1,
+  video: false,
+  difficulties: [{ version: `Roam ${i}`, mode: 0, stars: 3.5 + i * 0.2 }],
+  roam: { lengthSec: 90, year: 2020 },
+}))
 
 export const DEFAULT_FAKE_SETS: readonly FakeSet[] = [
   {

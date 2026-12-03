@@ -20,6 +20,8 @@ import { createRoamSearcher } from './query.ts'
 import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { sanitizeRoamFilters } from './types.ts'
 import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
+import { officialCoverUrl, officialPreviewUrl } from '../mirror/adapters.ts'
+import type { ListingCard } from '../mirror/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
 
 export interface AppRoam {
@@ -30,7 +32,7 @@ export interface AppRoam {
 
 export interface AppRoamOptions {
   /** 写「呈现谱面」信箱：选中这一集的这张难度并自动开局。 */
-  present(librarySetId: string, options: { beatmapId: number; start: true }): void
+  present(librarySetId: string, options: { beatmapId: number; md5: string; start: true }): void
 }
 
 /** 设置里存的漫游过滤条件（读回来先过校验）。 */
@@ -56,7 +58,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
   })
 
   const roamDownloads: RoamDownloads = {
-    // 来源标记在 PR-B 接到下载管理（见文件头）。
+    // 来源 `roam`：下载管理不把它算进谱面列表的「下完自动跳转」，导入时也不让选歌页跳过去（`importFlow.ts` 的 `origin`）。
     request: (card, source) => downloads.request(card, source),
     cancel: (setId) => downloads.cancel(setId),
     viewOf: (setId) => downloads.viewOf(setId),
@@ -99,10 +101,17 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
 let instance: AppRoam | null = null
 let alive = false
 const aliveListeners = new Set<() => void>()
+const resetListeners = new Set<() => void>()
+
+/** 那一份被作废（删全部）时通知：浮层据此丢掉旧会话上的订阅与卡片。 */
+export function subscribeRoamReset(listener: () => void): () => void {
+  resetListeners.add(listener)
+  return () => void resetListeners.delete(listener)
+}
 
 /** 取全站这一份漫游（没有就建）。只在玩家打开漫游浮层、或会话存活时调用。 */
 export function appRoam(): AppRoam {
-  instance ??= createAppRoam({ present: (librarySetId, o) => requestPresentBeatmapSet(librarySetId, { beatmapId: o.beatmapId, start: o.start }) })
+  instance ??= createAppRoam({ present: (librarySetId, o) => requestPresentBeatmapSet(librarySetId, { beatmapId: o.beatmapId, md5: o.md5, start: o.start }) })
   return instance
 }
 
@@ -131,8 +140,38 @@ export async function deleteAllRoamData(): Promise<void> {
   instance?.session.dispose()
   instance = null
   setRoamSessionAlive(false)
+  for (const l of [...resetListeners]) l()
   const history = roamHistoryStore()
   const snapshots = roamSnapshotStore()
   for (const key of await history.keys()) await history.del(key)
   for (const key of await snapshots.keys()) await snapshots.del(key)
+}
+
+/** 「按成绩建议」：按本地成绩（当前过滤的模式与键数）算出的星级区间；样本不够（`MIN_PROFILE_SAMPLES`）时 `null`。只读本地库，不联网。 */
+export async function suggestRoamStars(): Promise<readonly [number, number] | null> {
+  const filters = currentRoamFilters()
+  const profile = buildProfile(await listAllScores(scoreStore), await library.meta.values(), filters.mode, filters.maniaKeys)
+  return profile.suggestedStars
+}
+
+/** 在线集合号 → 库里的集合 id（历史里「在选歌页打开」用）；库里没有为 `null`。 */
+export async function librarySetIdForOnline(onlineSetId: number): Promise<string | null> {
+  return librarySetIdOf(await library.meta.values(), onlineSetId)
+}
+
+/** 历史条目 → 下载管理要的卡（「重新下载」用；历史里没存封面与状态，封面取官方地址，状态只是占位，下载不读它）。 */
+export function listingCardOfHistory(entry: RoamHistoryEntry): ListingCard {
+  return {
+    setId: entry.setId,
+    title: entry.title,
+    titleUnicode: entry.title,
+    artist: entry.artist,
+    artistUnicode: entry.artist,
+    creator: '',
+    status: 'ranked',
+    hasVideo: null,
+    difficulties: [{ mode: entry.mode, version: entry.version, stars: entry.stars }],
+    coverUrl: officialCoverUrl(entry.setId),
+    previewUrl: officialPreviewUrl(entry.setId),
+  }
 }

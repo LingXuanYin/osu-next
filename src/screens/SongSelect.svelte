@@ -2482,7 +2482,7 @@
     if (target === null || suspended || !restoredInitialSelection) return
     const setId = target.setId
     // #87：带了目标难度（漫游）先按在线难度号找完全匹配的那一张（官方 `PresentBeatmap` 的难度谓词，`OsuGame.cs:732`）；找不到退回现有规则。
-    const exact = exactPresentRow(allRows.filter((r) => r.set.id === setId), target.beatmapId)
+    const exact = exactPresentRow(allRows.filter((r) => r.set.id === setId), target.beatmapId, target.md5)
     const row = exact ?? presentRowForSet(setId)
     if (!row) return
     consumePresentRequest()
@@ -2534,6 +2534,9 @@
   }
   $effect(() => {
     void sortedRows // 列表变化时重试
+    // #87：挂起时（游玩、结算页在上面）到的请求，回到选歌页时重试。请求到达时 `presentRequestedSet` 读到挂起就返回，
+    // 而这个 effect 上一次运行时还没有请求、没读到 `suspended`，不显式读就不会因为恢复而重跑（结算页 Next 走的就是这条）。
+    void suspended
     presentRequestedSet()
   })
   $effect(() => subscribePresentRequests(presentRequestedSet))
@@ -4850,8 +4853,11 @@
     forgetReplacedBeatmaps(report.outcomes)
     importError = report.importError
     await refresh()
-    if (presentImportedSet(report.outcomes)) return
-    presentImportedRuleset(report.outcomes)
+    // #87：漫游下载（▶、预下载）进库不跳到刚导入的集合、不切模式：▶ 经信箱自己选中要开的那张，预下载的那张要等 Next 才开。选中照常认领。
+    if (report.origin !== 'roam') {
+      if (presentImportedSet(report.outcomes)) return
+      presentImportedRuleset(report.outcomes)
+    }
     await reacquireSelectionAfterImport(report.outcomes)
   }
 

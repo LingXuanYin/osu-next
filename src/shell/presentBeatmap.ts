@@ -14,6 +14,7 @@
 let pendingSetId: string | null = null
 let pendingKeepOverlays = false
 let pendingBeatmapId: number | null = null
+let pendingMd5: string | null = null
 let pendingStart = false
 const listeners = new Set<() => void>()
 
@@ -24,8 +25,10 @@ export interface PresentRequestOptions {
   /** #87：要选中的那张难度（在线难度号，库 meta 每张难度都有）。官方 `PresentBeatmap(set, difficultyCriteria)` 的难度谓词（`OsuGame.cs:704`、`:732`）。
    *  选歌页在这一集里找不到它时退回现有规则（当前模式的第一张）。 */
   beatmapId?: number
+  /** #87：同一张难度的 md5（镜像的 checksum；实测等于本地 `.osu` 原始字节的 md5）。在线难度号认不出来（库里那张的 `BeatmapID` 是 0）时按它认。 */
+  md5?: string
   /** #87：选中之后就绪即开局（漫游的 ▶ 与 Next）。官方没有「选中即开局」的入口，有意偏离官方，见 #87：漫游要一键开下一局。
-   *  只在带了 `beatmapId` 时成立；选歌页找不到完全匹配的难度时只选中、绝不开局（免得开错图）。 */
+   *  只在带了 `beatmapId` 或 `md5` 时成立；选歌页找不到完全匹配的难度时只选中、绝不开局（免得开错图）。 */
   start?: boolean
 }
 
@@ -33,6 +36,7 @@ export interface PresentRequestOptions {
 export interface PresentTarget {
   readonly setId: string
   readonly beatmapId: number | null
+  readonly md5: string | null
   readonly start: boolean
   readonly keepOverlays: boolean
 }
@@ -42,7 +46,8 @@ export function requestPresentBeatmapSet(setId: string, options: PresentRequestO
   pendingSetId = setId
   pendingKeepOverlays = options.keepOverlays === true
   pendingBeatmapId = typeof options.beatmapId === 'number' && options.beatmapId > 0 ? options.beatmapId : null
-  pendingStart = pendingBeatmapId !== null && options.start === true
+  pendingMd5 = typeof options.md5 === 'string' && options.md5 !== '' ? options.md5 : null
+  pendingStart = (pendingBeatmapId !== null || pendingMd5 !== null) && options.start === true
   for (const listener of [...listeners]) listener()
 }
 
@@ -59,13 +64,14 @@ export function peekPresentRequest(): string | null {
 /** #87：看一眼留存请求的全貌（集合、目标难度、要不要开局），不清。 */
 export function peekPresentTarget(): PresentTarget | null {
   if (pendingSetId === null) return null
-  return { setId: pendingSetId, beatmapId: pendingBeatmapId, start: pendingStart, keepOverlays: pendingKeepOverlays }
+  return { setId: pendingSetId, beatmapId: pendingBeatmapId, md5: pendingMd5, start: pendingStart, keepOverlays: pendingKeepOverlays }
 }
 
 function clear(): void {
   pendingSetId = null
   pendingKeepOverlays = false
   pendingBeatmapId = null
+  pendingMd5 = null
   pendingStart = false
 }
 
