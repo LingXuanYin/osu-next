@@ -7,6 +7,7 @@
   import { t } from '../../i18n/index.ts'
   import { ResultsStrings } from '../../i18n/strings/results.ts'
   import { formatSongTime, type ComboTimeline } from './comboTimeline.ts'
+  import { comboSummary } from './comboSummary.ts'
 
   interface ComboStat {
     readonly value: string
@@ -28,22 +29,16 @@
     missCount: number
     /** 失败时刻（谱面时间，ms）；没失败为 `null`。 */
     failTimeMs: number | null
-    /** 没有命中事件（没有回放的详情页）时不画轨，只留最大连击与摘要：空轨会被读成「全程没断」。 */
+    /** 没有命中事件（没有回放的详情页）时不画轨、不写断连摘要，只留最大连击：空轨与「全程无断连」都会被读成「没断过」。 */
     showStrip?: boolean
   }
 
   let { timeline, colour, combo, missCount, failTimeMs, showStrip = true }: Props = $props()
 
-  const missTimes = $derived(timeline.breaks.filter((b) => b.kind === 'miss' && b.timeMs !== null).map((b) => formatSongTime(b.timeMs!)))
-  const summary = $derived.by((): { text: string; kind: 'clean' | 'breaks' } => {
-    const parts: string[] = []
-    if (missCount > 0) parts.push(t(ResultsStrings.statusMisses, { count: missCount }) + (missTimes.length > 0 && missTimes.length <= 2 ? ` @ ${missTimes.join(', ')}` : ''))
-    else if (timeline.breaks.length > 0) parts.push(t(ResultsStrings.comboBreaks, { count: timeline.breaks.length }))
-    if (failTimeMs !== null) parts.push(t(ResultsStrings.comboFailedAt, { time: formatSongTime(failTimeMs) }))
-    if (parts.length === 0) return { text: t(ResultsStrings.comboNoBreaks), kind: 'clean' }
-    return { text: parts.join(' · '), kind: 'breaks' }
-  })
-  const label = $derived(t(ResultsStrings.comboLabel, { parts: `${combo.finalValue}${combo.max ?? ''}, ${summary.text}` }))
+  const missTimes = $derived(timeline.breaks.filter((b) => b.kind === 'miss' && b.timeMs !== null).map((b) => b.timeMs!))
+  // 没有命中事件时没有「断没断连」的依据：摘要不显示（`comboSummary.ts` 返回 `null`），aria-label 也只读最大连击。
+  const summary = $derived(comboSummary({ hasEvents: showStrip, missCount, breakCount: timeline.breaks.length, missTimes, failTimeMs }))
+  const label = $derived(summary === null ? `${combo.finalValue}${combo.max ?? ''}` : t(ResultsStrings.comboLabel, { parts: `${combo.finalValue}${combo.max ?? ''}, ${summary.text}` }))
   const pct = (x: number): string => `${x * 100}%`
   const last = $derived(timeline.runs.length - 1)
 </script>
@@ -57,7 +52,7 @@
       >
       {#if combo.perfectOpacity !== undefined}<span class="combo-perfect" data-testid="results-max-combo-perfect" style:opacity={combo.perfectOpacity}>PERFECT</span>{/if}
     </span>
-    <span class="combo-summary" class:is-clean={summary.kind === 'clean'} data-testid="results-combo-summary">{summary.text}</span>
+    {#if summary !== null}<span class="combo-summary" class:is-clean={summary.kind === 'clean'} data-testid="results-combo-summary">{summary.text}</span>{/if}
   </div>
   {#if showStrip}
   <div class="strip" role="img" aria-label={label} data-testid="results-combo-strip" data-time-based={timeline.timeBased} data-fail-at={timeline.failAt ?? undefined}>
@@ -130,7 +125,7 @@
 
   .combo-summary {
     font-weight: var(--font-weight-bold);
-    color: var(--judgement-miss);
+    color: var(--results-miss-text);
     white-space: nowrap;
   }
 
@@ -198,7 +193,7 @@
     display: flex;
     justify-content: space-between;
     font-size: calc(var(--k) * 9.5);
-    color: var(--ov-light4);
+    color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
 </style>

@@ -83,7 +83,7 @@
   .micro-bar i {
     display: block;
     height: 100%;
-    background: var(--ov-light4);
+    background: var(--text-tertiary); /* 细条的填充是装饰，不是文字 */
     transform-origin: 0 50%;
   }
 </style>

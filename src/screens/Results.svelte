@@ -35,7 +35,7 @@
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount, untrack } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
-  import { writable } from 'svelte/store'
+  import { readable, writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
@@ -127,12 +127,12 @@
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
   const RESULTS_EXIT_FADE_MS = 100
   import { pressedKeysOf, type GateTarget } from './songSelectKeys.ts'
-  import { getSetting } from '../settings/store.ts'
+  import { getSetting, subscribeSetting } from '../settings/store.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { screenHotkeysEnabled } from '../shell/overlayGate.ts'
   // 16d：按住 `quickRetry` 快速重开（官方 `ResultsScreen` 的热键重试，`ResultsScreen.cs:195-232`；全屏黑层与音量压低是 `HotkeyRetryOverlay` 的）。
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
-  import { footerShortcutHint } from './results/footerHints.ts'
+  import { footerAriaShortcut, footerShortcutHint } from './results/footerHints.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
   import { audioManager } from '../audio/AudioManager.ts'
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
@@ -575,9 +575,15 @@
   // #17 PR-2：页脚的度量与选歌页同一个函数（`songSelectLayout.ts`），随窗口尺寸重算。（本组件不能写 `$state`，见上面时钟一段的注释，这里同样用 store。）
   const viewport = writable({ w: window.innerWidth, h: window.innerHeight })
   // #17 PR-B：底栏按钮后的快捷键提示（真实键位表 + 玩家的改键，`results/footerHints.ts`）。重试是按住触发（`quickRetry`），取 Ctrl-R 这一档。
-  const backHint = $derived(footerShortcutHint('general', 'back', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)))
-  const replayHint = $derived(footerShortcutHint('inGame', 'saveReplay', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)))
-  const retryHint = $derived(footerShortcutHint('inGame', 'quickRetry', getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), 1))
+  // 键位表是设置里的一项（`globalShortcutOverrides`），`getSetting` 不是响应式的：用订阅，结算页开着时改键位，提示与 `aria-keyshortcuts` 跟着变。
+  const shortcutOverrides = readable(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), (set) => subscribeSetting(SETTINGS_SCHEMA.globalShortcutOverrides, set))
+  const backHint = $derived(footerShortcutHint('general', 'back', $shortcutOverrides))
+  const replayHint = $derived(footerShortcutHint('inGame', 'saveReplay', $shortcutOverrides))
+  const retryHint = $derived(footerShortcutHint('inGame', 'quickRetry', $shortcutOverrides, 1))
+  /** `aria-keyshortcuts` 要 ARIA 键名（`Escape`、`Control+R`），不是上面的显示名。 */
+  const backAria = $derived(footerAriaShortcut('general', 'back', $shortcutOverrides))
+  const replayAria = $derived(footerAriaShortcut('inGame', 'saveReplay', $shortcutOverrides))
+  const retryAria = $derived(footerAriaShortcut('inGame', 'quickRetry', $shortcutOverrides, 1))
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
   let verdictEl: HTMLElement | null = null
   const unstableRate = $derived(showTimingStats ? computeUnstableRate(hitEvents) : null)
@@ -1192,14 +1198,14 @@
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，统计开着也一样，所以调 `exitNow`；Esc、侧键、返回手势仍走 `requestBack`，先收统计。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
-    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} />
+    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
     <div class="bb-right">
       <button
         type="button"
         class="bottom-button bb-replay"
         data-testid="results-replay"
         disabled={!canWatchReplay}
-        aria-keyshortcuts={replayHint ?? undefined}
+        aria-keyshortcuts={replayAria ?? undefined}
         title={canWatchReplay ? t(ResultsStrings.replayTitle) : t(ResultsStrings.replayUnavailableTitle)}
         use:hoverClickSounds={{ set: 'button', enabled: canWatchReplay, tag: 'results-replay' }}
         use:osuAnimatedButton
@@ -1211,7 +1217,7 @@
           type="button"
           class="bottom-button bb-retry"
           data-testid="results-retry"
-          aria-keyshortcuts={retryHint ?? undefined}
+          aria-keyshortcuts={retryAria ?? undefined}
           title={t(ResultsStrings.retryTitle)}
           use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
           use:osuAnimatedButton
@@ -1304,7 +1310,7 @@
     --ov-light1: var(--gray-200);
     --ov-light2: var(--text-secondary);
     --ov-light3: var(--text-muted);
-    --ov-light4: var(--text-tertiary); /* 轴标签、序号一类装饰性小字 */
+    --ov-light4: var(--text-muted); /* 轴标签、端点时间一类要读的小字：>= 4.5:1（`--text-tertiary` 只有 3.75:1，不给要读的字） */
     font-size: calc(var(--u) * 16);
     box-sizing: border-box;
     width: 100%;

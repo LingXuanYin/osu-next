@@ -25,16 +25,18 @@
     label?: string
     /** 样式：缺省 `accent`（官方的实色返回钮）；`graphite`（结算页底栏）= 深石墨斜切底 + 左侧实色斜切色条 + 文字后的快捷键提示。 */
     variant?: 'accent' | 'graphite'
-    /** 仅 `graphite`：文字后的快捷键提示（已是可读键名，如「Esc」）；装饰性，不进无障碍名，改由 `aria-keyshortcuts` 宣告。 */
+    /** 仅 `graphite`：文字后的快捷键提示（已是可读键名，如「Esc」）；装饰性，不进无障碍名，快捷键由 `ariaShortcut` 经 `aria-keyshortcuts` 宣告。 */
     hint?: string | null
+    /** 仅 `graphite`：`aria-keyshortcuts` 的值，要 ARIA 键名（`Escape`、`Control+R`），不是 `hint` 的显示名。 */
+    ariaShortcut?: string | null
   }
 
-  let { testid, onclick, label, variant = 'accent', hint = null }: Props = $props()
+  let { testid, onclick, label, variant = 'accent', hint = null, ariaShortcut = null }: Props = $props()
 </script>
 
 <!-- 44（H 表返回键行）：官方 `ScreenBackButton : ShearedButton`（`ScreenBackButton.cs:18`），`ShearedButton` 自己建的是 `HoverClickSounds`（`ShearedButton.cs:129`），样本集 default。 -->
 {#if variant === 'graphite'}
-  <button type="button" class="screen-back-button is-graphite" data-testid={testid} aria-keyshortcuts={hint ?? undefined} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}
+  <button type="button" class="screen-back-button is-graphite" data-testid={testid} aria-keyshortcuts={ariaShortcut ?? undefined} {onclick} use:hoverClickSounds={{ tag: `screen-back:${testid}` }}
     ><span class="screen-back-face"
       ><span class="screen-back-bar" aria-hidden="true"></span><span class="screen-back-content"
         ><span class="screen-back-button-icon"><Icon name="chevron-left" /></span>{label ?? t(CommonStrings.back)}{#if hint}<span class="screen-back-hint" aria-hidden="true">{hint}</span>{/if}</span

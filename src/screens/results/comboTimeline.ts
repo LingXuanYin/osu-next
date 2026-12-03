@@ -61,9 +61,15 @@ export function comboTimeline(events: readonly HitEvent[], map: MapTimeline | nu
   let startMs = 0
   let endMs = 0
   if (timeBased) {
-    const times = combo.map((e) => e.endTimeMs as number)
-    startMs = Math.min(...(mapOk ? [map.startMs] : []), ...times)
-    endMs = Math.max(...(mapOk ? [map.endMs] : []), ...times, ...(failed && Number.isFinite(failTimeMs) ? [failTimeMs] : []))
+    // 循环取极值：`Math.min(...times)` 的展开参数在事件数过十万级时会抛 RangeError。
+    startMs = mapOk ? map.startMs : Number.POSITIVE_INFINITY
+    endMs = mapOk ? map.endMs : Number.NEGATIVE_INFINITY
+    for (const e of combo) {
+      const x = e.endTimeMs as number
+      if (x < startMs) startMs = x
+      if (x > endMs) endMs = x
+    }
+    if (failed && Number.isFinite(failTimeMs) && failTimeMs > endMs) endMs = failTimeMs
     if (!(endMs > startMs)) timeBased = false
   }
 

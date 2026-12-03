@@ -104,3 +104,19 @@ test('谱面时间轴：第一个物件起、最晚的结束止（转盘、长�
   assert.deepEqual(tl, { startMs: 500, endMs: 4000, breaks: [{ startMs: 1500, endMs: 2500 }] })
   assert.equal(mapTimelineOf([], []), null)
 })
+
+test('20 万个命中事件：不因展开参数抛 RangeError，时间轴与断连位置照常', () => {
+  const N = 200_000
+  const events: HitEvent[] = []
+  for (let i = 0; i < N; i++) events.push(ev(i, i === 100_000 ? HitResult.Miss : HitResult.Great))
+  const t = comboTimeline(events, { startMs: 0, endMs: N, breaks: [] }, null)
+  assert.equal(t.timeBased, true)
+  assert.equal(t.startMs, 0)
+  assert.equal(t.endMs, N)
+  assert.equal(t.breaks.length, 1)
+  assert.equal(t.bestCombo, 100_000)
+  // 没有谱面时间轴时也一样（极值取自事件本身）
+  const noMap = comboTimeline(events, null, null)
+  assert.equal(noMap.startMs, 0)
+  assert.equal(noMap.endMs, N - 1)
+})

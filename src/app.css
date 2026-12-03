@@ -2125,6 +2125,8 @@
 
   /* #17 PR-2：结算页总分（与统计格无强调色时的数值）的竖直渐变两端（官方 V2 `ArgonTotalScorePanel.cs:384-390` 的 `TEXT_GRADIENT`：白 → 一档浅蓝）。
    * 浅蓝本仓自选（hue 212、比官方那档更饱和、更深一点），不取官方的 hex（`docs/asset-rules.md`「色值」：蓝色系不精确复制）。 */
+  /* #17 PR-B：结算页数据带上的断连摘要红字。判定红（`--judgement-miss`）压在带底上只有约 4.0:1，这一档在带底静息 / 悬停两态都 >= 4.5:1（5.7 / 5.0，按 WCAG 相对亮度手算）；不取官方红的 hex。 */
+  --results-miss-text: hsl(350 80% 66%);
   --results-score-top: hsl(0 0% 100%);
   --results-score-bottom: hsl(212 88% 76%);
 

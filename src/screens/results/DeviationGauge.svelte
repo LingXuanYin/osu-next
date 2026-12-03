@@ -238,7 +238,7 @@
     bottom: 0;
     height: calc(var(--k) * 12);
     font-size: calc(var(--k) * 9.5);
-    color: var(--ov-light4);
+    color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
 
