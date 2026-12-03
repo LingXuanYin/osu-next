@@ -28,9 +28,11 @@
     missCount: number
     /** 失败时刻（谱面时间，ms）；没失败为 `null`。 */
     failTimeMs: number | null
+    /** 没有命中事件（没有回放的详情页）时不画轨，只留最大连击与摘要：空轨会被读成「全程没断」。 */
+    showStrip?: boolean
   }
 
-  let { timeline, colour, combo, missCount, failTimeMs }: Props = $props()
+  let { timeline, colour, combo, missCount, failTimeMs, showStrip = true }: Props = $props()
 
   const missTimes = $derived(timeline.breaks.filter((b) => b.kind === 'miss' && b.timeMs !== null).map((b) => formatSongTime(b.timeMs!)))
   const summary = $derived.by((): { text: string; kind: 'clean' | 'breaks' } => {
@@ -57,6 +59,7 @@
     </span>
     <span class="combo-summary" class:is-clean={summary.kind === 'clean'} data-testid="results-combo-summary">{summary.text}</span>
   </div>
+  {#if showStrip}
   <div class="strip" role="img" aria-label={label} data-testid="results-combo-strip" data-time-based={timeline.timeBased} data-fail-at={timeline.failAt ?? undefined}>
     {#each timeline.pauses as pause, i (i)}
       <span class="pause" style:left={pct(pause.from)} style:width={pct(pause.to - pause.from)}></span>
@@ -80,6 +83,7 @@
   </div>
   {#if timeline.timeBased && timeline.startMs !== null && timeline.endMs !== null}
     <div class="combo-ft" aria-hidden="true"><span>{formatSongTime(timeline.startMs)}</span><span>{formatSongTime(timeline.endMs)}</span></div>
+  {/if}
   {/if}
 </div>
 

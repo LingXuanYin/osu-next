@@ -912,6 +912,7 @@
               colour={plateColour}
               missCount={missCount}
               failTimeMs={state.hasFailed ? state.failTimeMs : null}
+              showStrip={showComboStrip}
               combo={{
                 value: comboShownText,
                 finalValue: comboFinalText,
@@ -1562,10 +1563,6 @@
     line-height: 1;
     color: var(--ov-content1);
     white-space: nowrap;
-  }
-
-  .hero-acc[data-perfect='true'] .stat-value {
-    color: var(--perfect-gradient-top);
   }
 
   .hero-status {

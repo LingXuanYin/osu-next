@@ -7,7 +7,8 @@
   //   - 填充（`fill`）照旧 450 起 3000 ms OutPow10 走到准确率，分级展开（`gradeProgress`）150 起 800 ms：圆环换成牌位上的一条「蓄能」横条——
   //     斜切的牌形里，各评级段按准确率的分界铺开（`gradedRingSegments`，各段用自己的牌色），淡底随分级展开露出，亮色随填充推进；
   //     1950 ms 评级落下时牌淡入、蓄能条淡出（`rankDiscAt` 的 `glyphAlpha`），所以静止时只剩牌。填充条的露出用两层相反的位移（外层裁、内层反移），只走合成，不逐帧重画（205）。
-  //   - 评级落下：牌淡入，上面一层加色副本 1 → 1.2 放大淡出（`additiveAlpha`、`additiveScale`）；够 S、只因 miss 得 A 时红牌闪 2000 ms（`redAlpha`）。
+  //   - 入场（组 2，从左侧滑入）由宿主的判决块（`results-hero`）带着走，牌自己不再另做位移。
+//   - 评级落下：牌淡入，上面一层加色副本 1 → 1.2 放大淡出（`additiveAlpha`、`additiveScale`）；够 S、只因 miss 得 A 时红牌闪 2000 ms（`redAlpha`）。
   // 去掉的（PR 正文登记）：D 形底板、右半边的评级色光（`glowAlpha`）、评级后面的径向光：V8 版式不要发光，静止的光与闪光都不画。
   // 节拍：牌的顶边有一道细的高光，不透明度随节拍（`--beat-pulse`，宿主的 `attachBeatSync` 写到 `.plate-sheen` 上）；不是发光，是牌面的一道斜面。
   import { untrack } from 'svelte'
@@ -21,7 +22,6 @@
   import { cuesDue, nextScoreTick, resultsSoundCues } from './resultsSounds.ts'
   import { gradedRingSegments, rankDiscAt } from './rankDisc.ts'
   import { PLATE_SHEAR, plateGeometry, plateTokenOf } from './rankPlate.ts'
-  import { panelEntryAt } from './resultsEntry.ts'
   import RankPlate from './RankPlate.svelte'
 
   interface Props {
@@ -93,7 +93,6 @@
   const segments = $derived(gradedRingSegments(cutoffs))
   const failedS = $derived(isFailedSDueToMisses(rank, accuracy, cutoffs))
   const disc = $derived(rankDiscAt(rank, failedS, elapsed))
-  const entry = $derived(panelEntryAt(2, elapsed))
   const geometry = $derived(plateGeometry(rank, 'hero'))
   /** 牌形（百分比）：蓄能条与顶边高光都裁成同一个平行四边形。 */
   const plateClip = $derived.by(() => {
@@ -117,8 +116,6 @@
   data-additive-scale={disc.additiveScale}
   data-red-alpha={disc.redAlpha}
   style:aspect-ratio={`${geometry.width} / ${geometry.height}`}
-  style:opacity={entry.opacity}
-  style:transform={entry.offsetX === 0 ? undefined : `translateX(calc(var(--u) * ${entry.offsetX}))`}
 >
   {#if chargeOpacity > 0}
     <!-- 蓄能条：评级落下之前代替圆环显示填充。两层：淡底随分级展开露出，亮色随填充推进；都用「外层裁、内层反移」露出（只改 transform）。 -->
@@ -157,7 +154,6 @@
     height: var(--plate-h);
     flex: none;
     pointer-events: none;
-    will-change: opacity, transform;
   }
 
   .charge {

@@ -75,12 +75,13 @@ test.describe('205 准确率圈播放期间的重画', () => {
     await toolbarSlideDone(page)
     // 圈之外的逐帧变化者拿掉或钉成终值，让窗口里只剩圈在变：分数与统计项的数字（#17 PR-1 起从 0 滚到终值，每帧换文字；原先只是各 100 ms 淡入，钉成不透明就够）整块不显示；
     // 工具栏（里面的时钟按真实时间走）与结算页背景层（`.rs-background`，自己的合成层、自己的光栅节奏，不归圈）不参与。
+    // #17 PR-B：圈换成评级牌上的蓄能条（`results-rank-reveal`，同一份 `data-fill`）；滚动的数字分散到判决块（`.hero-data`：准确率、个人最佳条）与数据带（`results-card`：连击、判定列），右上的本地成绩卡也在入场，一并不显示。
     await page.addStyleTag({
       content:
-        '[data-testid="results-score"], [data-testid="results-stats"] { display: none !important; } [data-testid="toolbar"], .rs-background { display: none !important; }',
+        '[data-testid="results-score"], [data-testid="results-stats"], .hero-data, [data-testid="results-card"], [data-testid="results-context"] { display: none !important; } [data-testid="toolbar"], .rs-background { display: none !important; }',
     })
     await setResultsClock(page, WINDOW_FROM_MS)
-    const fillBefore = Number(await page.getByTestId('results-accuracy-circle').getAttribute('data-fill'))
+    const fillBefore = Number(await page.getByTestId('results-rank-reveal').getAttribute('data-fill'))
 
     await browser.startTracing(page, { categories: CATEGORIES })
     const fillAfter = await page.evaluate(
@@ -100,7 +101,7 @@ test.describe('205 准确率圈播放期间的重画', () => {
               requestAnimationFrame(() =>
                 requestAnimationFrame(() => {
                   performance.mark('ow-window-end')
-                  resolve(Number(document.querySelector('[data-testid="results-accuracy-circle"]')!.getAttribute('data-fill')))
+                  resolve(Number(document.querySelector('[data-testid="results-rank-reveal"]')!.getAttribute('data-fill')))
                 }),
               )
           }
