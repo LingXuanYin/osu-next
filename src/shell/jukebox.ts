@@ -366,6 +366,11 @@ export class JukeboxPlayer {
   /** #73：放回（`releaseFromPreview()`）时要不要接着播。取到占用那一刻的「在播或即将开播」；占用期间有人要播（`resume()`、换曲、`play()`）置真；
    *  系统让位（`pause()`，如进入游玩）与用户暂停（`pause(true)`）置假。放回时清零。 */
   #resumeAfterHold = false
+  /** #91：选歌页是否在前台。官方只有选歌页把轨道置为「预览循环」：`SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）设 `Looping = true` + `RestartPoint = previewTime`
+   *  （`WorkingBeatmap.cs:123-140` `PrepareTrackForPreview`），`:523-532` `endLooping`（`:765`，由 `OnSuspending` / `OnExiting` 的 `onLeavingScreen` 调）只把 `Looping` 关掉、不 seek。
+   *  其它屏幕的轨道是新曲目、`RestartPoint` 缺省 0（`restartTrack()` → `Track.Restart()` 回 0，`MusicController.cs:448-453`），放完走 `onTrackCompleted`（`:544-548`）→ `NextTrack`。
+   *  默认假：不知道屏幕时按「整首」处理。由壳层（`App.svelte`，`screen.name === 'select'`）经 `setSongSelectActive()` 置值。 */
+  #songSelectActive = false
   /** 49e：当前曲目调整，见 `JukeboxTrackAdjustment`。对正在播 / 暂停中的元素与之后每首新曲目都生效，不随换曲清掉。 */
   #adjustment: JukeboxTrackAdjustment = NO_ADJUSTMENT
 
@@ -394,6 +399,13 @@ export class JukeboxPlayer {
       trackChangeDirection: this.#trackChangeDirection,
       seekable: this.#external === null,
     }
+  }
+
+  /** #91：置「选歌页在前台」（官方 `beginLooping` / `endLooping` 的开关，见 `#songSelectActive`）。**只改标志，不 seek、不换曲、不 emit**：
+   *  官方 `endLooping` 只关 `Looping`，在放的曲目照常放到自然结束；`beginLooping` 也只设 `RestartPoint`，不动播放位置。
+   *  标志在两处被读：`#startTrack` 决定起播位置（选歌页 = 预览起点，其它 = 0），`ended` 监听器决定放完回预览起点还是接下一首。 */
+  setSongSelectActive(active: boolean): void {
+    this.#songSelectActive = active
   }
 
   /** 对外显示的锁：挂着结算页音轨时不算锁（见 `JukeboxExternalTrack`：下一首、上一首要能把它换掉）。屏幕自己进出游玩取还的锁在 `#selectionLocked`。 */
@@ -777,20 +789,34 @@ export class JukeboxPlayer {
     this.#objectUrl = url
     this.#currentControlPoints = loaded.controlPoints
 
-    // 官方 `WorkingBeatmap.PrepareTrackForPreview`（`git show pinned-b11b274d:osu.Game/Beatmaps/
-    // WorkingBeatmap.cs`）：`Track.Looping = true` + `Track.RestartPoint = previewTime`（含 0.4×
-    // 长度回退与 `MusicController.DELAY_BEFORE_FADE` 提前量，`previewStartMs()` 已经是这条换算规则
-    // 的移植，`songSelectPreview.ts` 头注释同一处）——**循环回的是预览起点，不是曲目开头 0**。
-    // `HTMLAudioElement.loop` 原生行为是"播完跳回 0"，语义不对，因此这里不用它，改成手动监听
-    // `ended` 事件自己 seek 回 `startSeconds` 再重新 `play()`。
-    const startSeconds = previewStartMs(track.previewTime, track.lengthMs) / 1000
+    // 官方 `WorkingBeatmap.PrepareTrackForPreview`（`WorkingBeatmap.cs:123-140`）：`Track.Looping = true` + `Track.RestartPoint = previewTime`（含 0.4×
+    // 长度回退与 `MusicController.DELAY_BEFORE_FADE` 提前量，`previewStartMs()` 已经是这条换算规则的移植）——**循环回的是预览起点，不是曲目开头 0**。
+    // `HTMLAudioElement.loop` 原生行为是"播完跳回 0"，语义不对，因此这里不用它，改成手动监听 `ended` 事件自己 seek 回预览起点再重新 `play()`。
+    //
+    // #91：这套预览语义只属于选歌页（官方只有 `SongSelect.cs:512-521` `beginLooping` 才调 `PrepareTrackForPreview(true)`，`:734`）。其它屏幕（主菜单等）的曲目整首从 0 起播
+    // （`MusicController.restartTrack` → `Track.Restart()`，`RestartPoint` 缺省 0，`MusicController.cs:448-453`），放完由 `ended` 接下一首（`:544-548` `onTrackCompleted`）。
+    // 起播位置按**此刻**的屏幕定（`await track.load()` 之后读，避开屏幕切换与加载的先后竞态）；放完时的循环 / 接续在 `ended` 触发那一刻再读一次标志，不在这里捕获。
+    const previewSeconds = previewStartMs(track.previewTime, track.lengthMs) / 1000
+    const startSeconds = this.#songSelectActive ? previewSeconds : 0
     this.#currentStartSeconds = startSeconds
     const element = this.#host.createElement(url)
     element.currentTime = startSeconds
     this.#applyAdjustment(element) // 49e：新曲目带当前调整（选歌页按已选 mod 设的速率与变调方式）
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
-      element.currentTime = startSeconds
+      if (!this.#songSelectActive) {
+        // #91：非选歌页放完 = 官方 `onTrackCompleted`（`MusicController.cs:544-548`）：`!Looping && !beatmap.Disabled && AllowTrackControl` 才 `NextTrack`。
+        // `#step` 自带 `#canChangeTrack()`（= `!Disabled && AllowTrackControl`）与「库里没有可换的曲目」两道前置；没换成就没有新一代，这条元素已经放完，`#playing` 随之变假。
+        // 试听占用（`#previewHeld`）时照样排下一首：`#startTrack` 见到占用会只建元素不出声并记放回意图，放回时 `resume()` 从 0 接着放。
+        this.#step(1)
+        if (myGeneration === this.#generation) {
+          this.#playing = false
+          this.#confirming = false
+          this.#emit()
+        }
+        return
+      }
+      element.currentTime = previewSeconds
       if (this.#previewHeld) return // #73：试听占着音频，不在它底下重播；放回时 `resume()` 从预览起点接着播
       // 修复轮 6 item 6（核实第 5 轮三·3，更正）：此前这里把 AbortError 的成因写成应用自己的
       // `pause()` 与这次重播交叉，并引了一个具体行号——这条因果叙述没有证据，引用的行号也已过期。
