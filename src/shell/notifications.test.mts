@@ -857,3 +857,18 @@ test('E10 关闭：进行中的进度卡点 × / 左键什么都不关；取消�
   requestClose('imp') // 取消态再关 → 移出
   assert.deepEqual(played(b.hub), ['notificationDefault', 'notificationCancel', 'overlayPopOut'])
 })
+
+test('#87 关闸期间先发进度卡、再关掉它、再发错误：开闸补跑后只剩错误卡，不留下没人收的进行中进度卡', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  resetNotificationsForTest()
+  setNotificationsProcessing(false)
+  pushProgress('download-1', '正在下载', { current: 10, total: 100 })
+  dismiss('download-1')
+  const errId = pushError('无法下载', { autoDismissMs: null })
+  setNotificationsProcessing(true)
+  t.mock.timers.tick(250)
+  assert.deepEqual(
+    getAll().map((n) => n.id),
+    [errId],
+  )
+})

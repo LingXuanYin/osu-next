@@ -193,7 +193,7 @@ function trimPanel(): void {
       at--
       continue
     }
-    dismiss(id) // 从 panelOrder 里摘掉这一项，`at` 指向的下一个（更新的）位置不变
+    removeNow(id) // 从 panelOrder 里摘掉这一项，`at` 指向的下一个（更新的）位置不变
     at = Math.min(at, panelOrder.length) - 1
   }
 }
@@ -563,8 +563,15 @@ export function pushInfo(message: string, options: PushOptions = {}): string {
   return id
 }
 
-/** 手动移除一条通知（用户点击关闭，或调用方确定它已经不再相关）。对不存在的 `id` 是安全的空操作。 */
+/** 手动移除一条通知（用户点击关闭，或调用方确定它已经不再相关）。对不存在的 `id` 是安全的空操作。
+ *  #87：调用方的移除也过处理门，和建卡按同一顺序补跑。否则关闸期间「发进度卡 → 关掉它 → 发错误」里，关掉那一步当场空跑（卡还在队列里没建），
+ *  开闸补跑时进度卡才建出来，就再没人收它了（漫游在游玩中预下载失败时出现过，谱面列表的下载跨进游玩也走这条）。 */
 export function dismiss(id: string): void {
+  post(() => removeNow(id))
+}
+
+/** 立即移除（本模块内部：用户关卡、面板超限修剪，都发生在门开着的时候）。 */
+function removeNow(id: string): void {
   clearAutoDismiss(id)
   hoveredIds.delete(id)
   activationActions.delete(id)
@@ -603,7 +610,7 @@ function close(id: string, reason: RemovalReason): void {
   if (item) sounds.popOut(item)
   // 退场原因只有托盘的卡要看（面板里的卡没有退场动画）；不在托盘里的不记，免得没人取走。
   if (item && toastIds.has(id)) removalReasons.set(id, reason)
-  dismiss(id)
+  removeNow(id)
 }
 
 /** 非左键按下——官方 `Notification.OnMouseDown`（`Notification.cs:235-245`）：直接 `Close(true)`，
