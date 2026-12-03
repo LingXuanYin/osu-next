@@ -21,12 +21,6 @@
      尺寸单位（46c）：右栏与左列同在过渡屏里（官方 `sideContent` 与 `disclaimers` 是同一层的兄弟，`PlayerLoader.cs:227-248`），长度一律乘过渡屏的单位 `--loader-u`
      （从选歌页进来是 u，重开回来是 s1，窄视口 1 px，见 `PlayerLoader.svelte` 样式头注释）；顶部让出的工具栏高取 `--loader-toolbar`（重开回来工具栏隐藏时为 0）。 */
   .loader-side {
-    /* 49z：开关与滑条的 nub、轨道（官方 `Nub.cs` 50 × 15 边 3、`RoundedSliderBar.cs:64-65` 轨道 5）读设置页共用的 `--settings-nub-*` 令牌，`app.css` 里是 px；
-       右栏在屏幕层的缩放链里，在栏根上按本屏单位重新声明（同设置抽屉根上的做法，49y；回放面板在 `WatchControls.svelte` 里接到 `--hud-u`）。 */
-    --settings-nub-height: calc(var(--loader-u, 1px) * 15);
-    --settings-nub-width: calc(var(--loader-u, 1px) * 50);
-    --settings-nub-border: calc(var(--loader-u, 1px) * 3);
-    --settings-track-height: calc(var(--loader-u, 1px) * 5);
     position: absolute;
     top: var(--loader-toolbar, var(--toolbar-height));
     right: 0;

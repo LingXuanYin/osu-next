@@ -354,13 +354,9 @@
 <style>
   /* 50a：本面板的尺寸单位。官方回放浮层在屏幕层里，随缩放链等比（`ReplaySettingsOverlay` / `SettingsToolboxGroup`：组宽 270、标题栏 30、圆角 5，`SettingsToolboxGroup.cs:26-30`；
      展开宽 270 + 10 × 2，`ReplaySettingsOverlay.cs:24-28`）：下面的长度一律是 `calc(var(--hud-u) * 官方单位数)`，`--hud-u` 由 `Gameplay.svelte` 的 `.watch-overlay` 定义，同 HUD。1–2 px 的焦点描边与悬停光晕不乘。
-     面板里共用的视觉 / 音频组（`LoaderSettingsGroups`）读 `--loader-u`，开关与滑条的 nub 读设置页共用的 `--settings-nub-*` 令牌（50 × 15、边 3、轨道 5）：在本面板里把它们接到同一个单位。 */
+     面板里共用的视觉 / 音频组（`LoaderSettingsGroups`）读 `--loader-u`：在本面板里把它接到同一个单位。开关与滑条是石墨的平面样式（同设置抽屉），几何都在各自规则里按这个单位写，不再读设置页共用的 `--settings-nub-*`。 */
   .watch-controls {
     --loader-u: var(--hud-u);
-    --settings-nub-width: calc(var(--hud-u) * 50);
-    --settings-nub-height: calc(var(--hud-u) * 15);
-    --settings-nub-border: calc(var(--hud-u) * 3);
-    --settings-track-height: calc(var(--hud-u) * 5);
     position: absolute;
     top: 0;
     right: 0;
@@ -401,8 +397,11 @@
   }
 
   .group {
+    box-sizing: border-box;
     width: calc(var(--hud-u) * 270);
-    border-radius: calc(var(--hud-u) * 5);
+    /* 石墨分组行，与「视觉」「音频」两组同款（`LoaderSettingsGroup.svelte` 的 `.lsg`）：1 px 细边、`--radius-xs`。 */
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
     overflow: hidden;
     /* 组底色与「视觉」「音频」两组（`LoaderSettingsGroup` 的 `.lsg-bg`）同一个令牌（71）：官方四组都是 `PlayerSettingsGroup`，底 Box 取 `colourProvider.Background4`，
        黑色只是没有色板时的回退（`SettingsToolboxGroup.cs:89-94`）。静止透明度 0.1，指针在组内 1，500 ms OutQuint（`:197-203`）。 */
@@ -542,30 +541,52 @@
     cursor: pointer;
   }
 
+  /* 开关：平的石墨槽加斜切指示块，与「视觉」「音频」两组的开关同款（`LoaderSettingsGroups.svelte` 的 `.lsi-toggle`，几何单位 `--loader-u` = `--hud-u`），开着时槽填 `--warning`（本面板四组一个强调色，官方游玩前设置组的控件是黄色）。 */
   .toggle-row input[type='checkbox'] {
     -webkit-appearance: none;
     appearance: none;
+    position: relative;
     box-sizing: border-box;
     flex-shrink: 0;
-    width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
+    width: calc(var(--hud-u) * 40);
+    height: calc(var(--hud-u) * 16);
     margin: 0;
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
     cursor: pointer;
     transition:
-      background-color 800ms var(--ease-out-quint),
-      box-shadow 800ms var(--ease-out-quint);
+      background-color 250ms var(--ease-out-quint),
+      border-color 250ms var(--ease-out-quint);
+  }
+
+  .toggle-row input[type='checkbox']::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--hud-u) * 2);
+    bottom: calc(var(--hud-u) * 2);
+    left: calc(var(--hud-u) * 3);
+    width: calc(var(--hud-u) * 8);
+    border-radius: 1px;
+    background: var(--text-secondary);
+    transform: var(--shear-skew);
+    transition:
+      left 250ms var(--ease-out-quint),
+      background-color 250ms var(--ease-out-quint);
   }
 
   .toggle-row input[type='checkbox']:checked {
-    background: var(--accent);
+    border-color: transparent;
+    background: var(--warning);
+  }
+
+  .toggle-row input[type='checkbox']:checked::before {
+    left: calc(100% - var(--hud-u) * 11);
+    background: var(--surface-1);
   }
 
   .toggle-row input[type='checkbox']:hover {
-    box-shadow: 0 0 8px var(--accent);
-    transition-duration: 40ms;
+    border-color: var(--border-strong);
   }
 
   .toggle-row input[type='checkbox']:focus-visible {
@@ -578,22 +599,30 @@
     padding: 0;
   }
 
-  /* 滑块照设置页的同款（`SettingsScreen.svelte` 的 `.slider-row input[type='range']`，官方 `RoundedSliderBar`）。 */
+  /* 滑块：细轨道加斜切指示块，同设置抽屉与「视觉」「音频」两组（`LoaderSettingsGroups.svelte` 的 `.lsi-track`）。轨道分界由 `sliderTrackFill` 写成 inline 的 `background-image`，
+     它读 `--accent`（左段）、`--surface-4`（右段）与 `--settings-nub-width`（指示块宽）：三个在这里按平面样式重定义（左段 `--warning`，右段 `--surface-5`，指示块宽 8）。 */
+  .rate {
+    --accent: var(--warning);
+    --surface-4: var(--surface-5);
+    --settings-nub-width: calc(var(--hud-u) * 8);
+  }
+
   input[type='range'] {
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: var(--settings-nub-height);
+    height: calc(var(--hud-u) * 26);
     margin: 0;
-    border-radius: var(--radius-pill);
+    border-radius: calc(var(--hud-u) * 2);
+    background-color: transparent;
     background-repeat: no-repeat;
     background-position: center;
-    background-size: 100% var(--settings-track-height);
+    background-size: 100% calc(var(--hud-u) * 4);
     cursor: pointer;
   }
 
   input[type='range']::-webkit-slider-runnable-track {
-    height: var(--settings-track-height);
+    height: calc(var(--hud-u) * 4);
     background: transparent;
   }
 
@@ -601,33 +630,35 @@
     -webkit-appearance: none;
     appearance: none;
     box-sizing: border-box;
-    width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
-    margin-top: calc((var(--settings-track-height) - var(--settings-nub-height)) / 2);
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    transition: box-shadow 800ms var(--ease-out-quint);
+    width: calc(var(--hud-u) * 8);
+    height: calc(var(--hud-u) * 18);
+    margin-top: calc(var(--hud-u) * -7);
+    border: 0;
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
+    transition: background-color 250ms var(--ease-out-quint);
   }
 
   input[type='range']:hover::-webkit-slider-thumb,
+  input[type='range']:focus-visible::-webkit-slider-thumb,
   input[type='range']:active::-webkit-slider-thumb {
-    box-shadow: 0 0 8px var(--accent);
-    transition-duration: 40ms;
+    background: var(--warning-subtle);
   }
 
   input[type='range']::-moz-range-track {
-    height: var(--settings-track-height);
+    height: calc(var(--hud-u) * 4);
     background: transparent;
   }
 
   input[type='range']::-moz-range-thumb {
     box-sizing: border-box;
-    width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: var(--accent);
+    width: calc(var(--hud-u) * 8);
+    height: calc(var(--hud-u) * 18);
+    border: 0;
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
   }
 
   input[type='range']:focus-visible {

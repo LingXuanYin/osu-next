@@ -85,6 +85,15 @@
 - **字标**：`su!webo` 取 Manrope 可变轴最高的 800（`--font-weight-extrabold`），字号 = 球径 × 0.112（字宽约占球径一半），`line-height: 1`，投影用 `em`（随球缩放）。`BootPrecompile.svelte` 里的副本与它逐条相同（`bootPrecompileLogoFace.test.mts`）。
 - **按钮**：官方的结构、宽度、悬停与时序不动，只换观感：斜切的深石墨底（`--surface-2`，悬停 `--surface-4`）、`--radius-xs` 圆角、5 个屏幕单位宽的实色色条（设置取灰、开始游玩取 `--accent`）。官方的「设置」在 logo 左、「开始游玩」在右，开始游玩的左缘整段压在 logo 底下，色条放在朝外的那条边上（设置在左缘、开始游玩在右缘）。
 
+## 控件与确认框
+
+- **开关与滑条**：设置抽屉、游玩前过渡屏的右栏（视觉 / 音频 / 输入）、回放设置面板用同一套平面样式，不再有官方 `Nub` 的 50 × 15 白边胶囊与悬停光晕：
+  - 滑条是 4 高的细轨道加 8 × 18 的斜切指示块（`--shear-skew`，`--text-primary`），输入框自己 26 高作热区；
+  - 开关是平的石墨槽（`--surface-5`、1px `--border-default`、`--radius-badge`）里一个斜切指示块，开着时槽填强调色、指示块走到右端换深色；
+  - 过渡屏右栏与回放面板的强调色是 `--warning`（官方游玩前设置组的控件是黄色），设置抽屉用抽屉主题色；
+  - 分组是 1px `--border-subtle`、`--radius-xs` 的石墨条。
+- **确认框**（`ConfirmDialog.svelte`）：平的 `--surface-2` 框、`--radius-md`、1px `--border-default`、只用 `--shadow-lg`；不画渐变与发光。警示环收进框内（2px 淡红细边加 `--danger-surface` 平底），不探出框顶。按钮是平的斜切石墨层（`--surface-4`，悬停 `--surface-5`）加左缘 5 单位的同斜度色条：危险钮 `--danger`、确认钮 `--accent`、取消钮灰；按住确认的进度铺在斜切层里。
+
 ## 反 AI 味硬禁令
 
 - 不用紫粉、紫蓝霓虹渐变，不用大面积外发光（`drop-shadow`、`box-shadow` 的霓虹光晕）。阴影只用 `--shadow-sm/md/lg` 的黑色柔影。

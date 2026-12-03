@@ -165,39 +165,58 @@
     word-break: keep-all;
   }
 
-  /* 开关：标签在左、nub 在右（`OsuCheckbox.cs:50-70`）；nub 50 × 15、白边 3（令牌见 `app.css` 的 `--settings-nub-*`，同设置页）。 */
-  .lsi-toggle {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: calc(var(--loader-u, 1px) * 10);
-    cursor: pointer;
-  }
-
+  /* 开关：标签在左、开关在右（`OsuCheckbox.cs:50-70` 的版式）。外观照设置抽屉的石墨语言（`SettingsScreen.svelte`、design-system「圆角」「斜切」「反 AI 味硬禁令」）：
+     平的石墨槽（`--surface-5`、1 px 细边、`--radius-badge`），里面一个斜切的指示块（`--shear-skew`，文字不转只斜块）；开着时槽填黄（官方游玩前设置组的控件是黄色，`PlayerCheckbox.cs:21-23`）、
+     指示块走到右端换成深色。取代官方 `Nub` 的 50 × 15 白边胶囊（`Nub.cs:21-25`）与悬停光晕：几何单位仍是过渡屏的 `--loader-u`（回放面板里回落 1 px）。 */
   .lsi-toggle input[type='checkbox'] {
     -webkit-appearance: none;
     appearance: none;
+    position: relative;
     box-sizing: border-box;
     flex-shrink: 0;
-    width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
+    width: calc(var(--loader-u, 1px) * 40);
+    height: calc(var(--loader-u, 1px) * 16);
     margin: 0;
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
     cursor: pointer;
     transition:
-      background-color 800ms var(--ease-out-quint),
-      box-shadow 800ms var(--ease-out-quint);
+      background-color 250ms var(--ease-out-quint),
+      border-color 250ms var(--ease-out-quint);
+  }
+
+  .lsi-toggle input[type='checkbox']::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--loader-u, 1px) * 2);
+    bottom: calc(var(--loader-u, 1px) * 2);
+    left: calc(var(--loader-u, 1px) * 3);
+    width: calc(var(--loader-u, 1px) * 8);
+    border-radius: 1px;
+    background: var(--text-secondary);
+    transform: var(--shear-skew);
+    transition:
+      left 250ms var(--ease-out-quint),
+      background-color 250ms var(--ease-out-quint);
   }
 
   .lsi-toggle input[type='checkbox']:checked {
+    border-color: transparent;
     background: var(--warning);
   }
 
+  .lsi-toggle input[type='checkbox']:checked::before {
+    left: calc(100% - var(--loader-u, 1px) * 11);
+    background: var(--surface-1);
+  }
+
   .lsi-toggle input[type='checkbox']:hover {
-    box-shadow: 0 0 8px var(--warning);
-    transition-duration: 40ms;
+    border-color: var(--border-strong);
+  }
+
+  .lsi-toggle input[type='checkbox']:checked:hover {
+    background: color-mix(in srgb, var(--warning), white 18%);
   }
 
   .lsi-toggle input[type='checkbox']:focus-visible {
@@ -205,10 +224,14 @@
     outline-offset: 2px;
   }
 
-  /* 滑条：5 高的轨道加 50 × 15 的 nub（`RoundedSliderBar.cs:64-65`、`:82-104`）；轨道分界由 `sliderTrackFill` 写成 input 自己的 `background-image`（同设置页，右段底色是 `--surface-4`，
-     左段 `--accent`；右栏要黄色，所以下面把左段换掉：`sliderTrackFill` 的输出里 `--accent` 在本组件作用域内重定义成 `--warning`）。 */
+  /* 滑条：细轨道加斜切指示块，同设置抽屉的 `.slider-row`（轨道 4 高，指示块 8 × 18、`--shear-skew`、`--text-primary`；输入框自己 26 高，是点击与拖动的热区）。
+     官方是 5 高的轨道加 50 × 15 的白边 nub（`RoundedSliderBar.cs:64-65`、`:82-104`）；交互（键盘、`input` 事件、分界算法）不变。
+     轨道分界由 `sliderTrackFill` 写成 input 自己的 `background-image`：它读 `--accent`（左段）、`--surface-4`（右段）与 `--settings-nub-width`（指示块宽，算分界行程），
+     这三个在本组件作用域内重定义——左段黄（同开关），右段 `--surface-5`（组底是 `--surface-2`），指示块宽 8。 */
   .lsi-track {
     --accent: var(--warning);
+    --surface-4: var(--surface-5);
+    --settings-nub-width: calc(var(--loader-u, 1px) * 8);
     position: relative;
   }
 
@@ -217,17 +240,18 @@
     appearance: none;
     display: block;
     width: 100%;
-    height: var(--settings-nub-height);
+    height: calc(var(--loader-u, 1px) * 26);
     margin: 0;
-    border-radius: var(--radius-pill);
+    border-radius: calc(var(--loader-u, 1px) * 2);
+    background-color: transparent;
     background-repeat: no-repeat;
     background-position: center;
-    background-size: 100% var(--settings-track-height);
+    background-size: 100% calc(var(--loader-u, 1px) * 4);
     cursor: pointer;
   }
 
   .lsi-track input[type='range']::-webkit-slider-runnable-track {
-    height: var(--settings-track-height);
+    height: calc(var(--loader-u, 1px) * 4);
     background: transparent;
   }
 
@@ -236,38 +260,46 @@
     appearance: none;
     box-sizing: border-box;
     width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
-    margin-top: calc((var(--settings-track-height) - var(--settings-nub-height)) / 2);
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: var(--warning);
-    transition: box-shadow 800ms var(--ease-out-quint);
+    height: calc(var(--loader-u, 1px) * 18);
+    margin-top: calc(var(--loader-u, 1px) * -7);
+    border: 0;
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
+    transition: background-color 250ms var(--ease-out-quint);
   }
 
   .lsi-track input[type='range']:hover::-webkit-slider-thumb,
+  .lsi-track input[type='range']:focus-visible::-webkit-slider-thumb,
   .lsi-track input[type='range']:active::-webkit-slider-thumb {
-    box-shadow: 0 0 8px var(--warning);
-    transition-duration: 40ms;
+    background: var(--warning-subtle);
   }
 
   .lsi-track input[type='range']::-moz-range-track {
-    height: var(--settings-track-height);
+    height: calc(var(--loader-u, 1px) * 4);
     background: transparent;
   }
 
   .lsi-track input[type='range']::-moz-range-progress {
-    height: var(--settings-track-height);
+    height: calc(var(--loader-u, 1px) * 4);
     background: transparent;
   }
 
   .lsi-track input[type='range']::-moz-range-thumb {
     box-sizing: border-box;
     width: var(--settings-nub-width);
-    height: var(--settings-nub-height);
-    border: var(--settings-nub-border) solid var(--text-primary);
-    border-radius: var(--radius-pill);
-    background: var(--warning);
-    transition: box-shadow 800ms var(--ease-out-quint);
+    height: calc(var(--loader-u, 1px) * 18);
+    border: 0;
+    border-radius: 1px;
+    transform: var(--shear-skew);
+    background: var(--text-primary);
+    transition: background-color 250ms var(--ease-out-quint);
+  }
+
+  .lsi-track input[type='range']:hover::-moz-range-thumb,
+  .lsi-track input[type='range']:focus-visible::-moz-range-thumb,
+  .lsi-track input[type='range']:active::-moz-range-thumb {
+    background: var(--warning-subtle);
   }
 
   .lsi-track input[type='range']:focus-visible {

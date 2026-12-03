@@ -82,14 +82,18 @@
 </section>
 
 <style>
-  /* 宽 270、圆角 5、标题栏高 30、内容内边距 水平 10 / 上 5 / 下 10、条目间距 15、过渡时长：`SettingsToolboxGroup.cs:26-30`、`:42-43`、`:108`，数值在 `loaderSettingsRules.ts`。
+  /* 宽 270、标题栏高 30、内容内边距 水平 10 / 上 5 / 下 10、条目间距 15、过渡时长：`SettingsToolboxGroup.cs:26-30`、`:42-43`、`:108`，数值在 `loaderSettingsRules.ts`。
      尺寸单位（46c）：长度写成 `calc(var(--loader-u, 1px) * 单位数)`。在过渡屏里 `--loader-u` 是该屏的官方单位（随窗口缩放）；回放设置面板（`WatchControls.svelte`）
      不在过渡屏里、没有这个变量，回落 1 px，读数与原来逐位相同。1–2 px 的焦点描边与悬停光晕不进缩放。 */
   .lsg {
     position: relative;
+    box-sizing: border-box;
     width: calc(var(--loader-u, 1px) * 270);
     flex: none;
-    border-radius: calc(var(--loader-u, 1px) * 5);
+    /* 石墨分组行（同设置抽屉，`SettingsScreen.svelte` 的 `.toggle-row`）：1 px 细边、`--radius-xs` 圆角；官方是无边的 5 单位圆角块（`SettingsToolboxGroup.cs:26-30`）。
+       底色透明度 0.1 → 1 的悬停动效（`.lsg-bg`）不变，静止时只剩这条细边把组轮廓托出来。 */
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
     overflow: hidden;
     pointer-events: auto;
     color: var(--text-primary);

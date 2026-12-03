@@ -3,7 +3,7 @@
 
 import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
 import { library } from '../storage/library.ts'
-import { downloads } from './appMirror.ts'
+import { downloads, previews } from './appMirror.ts'
 import { librarySetIdOf } from './downloadManager.ts'
 import { autoPresentAllowedFor, createPresenter } from './presentAfterDownload.ts'
 
@@ -21,10 +21,13 @@ const presenter = createPresenter({
     if (id === null) console.error(`[present] set ${onlineSetId} is not in the library; nothing to present`)
     return id
   },
-  present: requestPresentBeatmapSet,
+  settleBeforePresent: (onlineSetId) => {
+    if (previews.state().playing === onlineSetId) previews.stop()
+  },
+  present: (librarySetId, options) => requestPresentBeatmapSet(librarySetId, options),
 })
 
-/** 一批下载全部结束、列表还开着、不在游玩屏上时，跳到选歌页并选中这一批里最后导入成功的那个。返回退订函数。 */
+/** 一批下载全部结束、列表还开着、不在游玩屏上时，在背后跳到选歌页并选中这一批里最后导入成功的那个（列表保持开着，点唱机换成它的音乐）。返回退订函数。 */
 export function startPresentAfterDownload(readState: PresentState): () => void {
   state = readState
   const off = downloads.subscribeBatchImported(
@@ -36,7 +39,7 @@ export function startPresentAfterDownload(readState: PresentState): () => void {
   }
 }
 
-/** 点谱面列表里库里已有的卡片：跳到选歌页并选中那一集。 */
+/** 点谱面列表里库里已有的卡片：收起浮层、跳到选歌页并选中那一集（点唱机换成它的音乐）。 */
 export const presentLocalSet = (onlineSetId: number): Promise<boolean> =>
   presenter.presentLocal(onlineSetId).catch((error) => {
     console.error(`[present] jumping to set ${onlineSetId} from its card failed`, error)

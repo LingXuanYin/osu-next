@@ -96,7 +96,7 @@
   import { getSetting, setSetting } from './settings/store.ts'
   import { SETTINGS_SCHEMA } from './settings/schema.ts'
   import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
-  import { peekPresentRequest, subscribePresentRequests } from './shell/presentBeatmap.ts'
+  import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
   import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
@@ -1940,8 +1940,12 @@
   //   · Intro：托盘不挂，点不到。
   function routePresentRequest(): void {
     if (peekPresentRequest() === null) return
-    void closeSettings()
-    toolbarRef?.closeListing() // 73a：官方 `PerformFromMenuRunner` 先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`）：谱面列表开着时，下完跳转与通知「点击查看」都要把它收掉。
+    // 73a：官方 `PerformFromMenuRunner` 先关掉所有浮层（`PerformFromMenuRunner.cs:70-129`）：点通知「点击查看」与点库里已有的卡片都要把设置与谱面列表收掉。
+    // 下载完成的自动跳转例外（`keepOverlays`，所有者 2026-12-03）：用户还在列表里翻、下，浮层原样留着，屏幕在背后切走、选中新谱面（偏离官方，理由见 `presentAfterDownload.ts` 头注释）。
+    if (!presentRequestKeepsOverlays()) {
+      void closeSettings()
+      toolbarRef?.closeListing()
+    }
     switch (screen.name) {
       case 'menu':
         handleMenuPlay()
