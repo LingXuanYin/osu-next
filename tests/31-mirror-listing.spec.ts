@@ -149,6 +149,8 @@ test.describe('谱面列表（#31）', () => {
     // 列表保持开着；背后的选歌页选中了新下的 Bravo。
     await expect(page.getByTestId('selected-title')).toHaveText('Listing Fixture Bravo')
     await expect(page.getByTestId('beatmap-listing')).toHaveAttribute('data-open', 'true')
+    // 键盘焦点没有掉出列表（下载钮被禁用、被「已入库」钮换掉、背后换屏之后，焦点退到列表的搜索框）。
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="beatmap-listing"]'))).toBe(true)
     // 点唱机的当前曲目是它（点唱机浮层要点工具栏的按钮才挂内容，点开它会收起列表，所以放在「列表仍开着」之后读）。
     await page.getByTestId('toolbar-jukebox-toggle').click()
     await expect(page.getByTestId('jukebox-current-title')).toHaveText('Listing Fixture Bravo')

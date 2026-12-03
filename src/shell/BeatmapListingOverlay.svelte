@@ -206,6 +206,7 @@
   onMount(() => {
     const offDownloads = downloads.subscribe((setId, view) => {
       views = { ...views, [setId]: view }
+      restorePanelFocusIfLost()
     })
     const offPreview = previews.subscribe((s) => (preview = s))
     return () => {
@@ -215,7 +216,10 @@
   })
   $effect(() => {
     if (!open) return
-    return subscribeLocalSetIds((ids) => (localIds = ids))
+    return subscribeLocalSetIds((ids) => {
+      localIds = ids
+      restorePanelFocusIfLost()
+    })
   })
 
   type CardState = 'idle' | 'downloading' | 'importing' | 'local'
@@ -329,6 +333,27 @@
   let searchInputEl: HTMLInputElement | null = $state(null)
   let poseOpen = false
   let opener: HTMLElement | null = null
+
+  // 焦点不掉出列表：下载开始时下载钮变成 `disabled`（Chromium 会把焦点从它身上拿走），下完后它又被「已入库」钮换掉；下载完成的自动跳转还会让背后的屏幕换掉，
+  // 列表却保持开着（`presentRequestKeepsOverlays`）。这几步之后焦点落到 `body`，键盘用户就掉出了还开着的列表。
+  // 记下列表里最后拿过焦点的元素；列表开着、焦点落在 `body` 时，还给它，它没了（被换掉、被禁用）就退到搜索框。只在焦点真的落空时介入：焦点在别处（列表外的输入）不抢。
+  let lastFocusedInPanel: HTMLElement | null = null
+  function rememberPanelFocus(e: FocusEvent): void {
+    if (e.target instanceof HTMLElement) lastFocusedInPanel = e.target
+  }
+  function restorePanelFocusIfLost(): void {
+    // 两帧之后再看：禁用引起的失焦在渲染更新里才发生，`tick()` 时焦点还在那颗按钮上。
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!open || !panelEl || lastFocusedInPanel === null) return
+        const active = document.activeElement
+        if (active && active !== document.body && active !== document.documentElement) return
+        const prev = lastFocusedInPanel
+        const target = prev.isConnected && panelEl.contains(prev) && !prev.matches(':disabled') ? prev : searchInputEl
+        target?.focus({ preventScroll: true })
+      }),
+    )
+  }
 
   $effect(() => {
     const o = open
@@ -499,6 +524,7 @@
     style="opacity: 0"
     onclick={onRootClick}
     onkeydown={handleTab}
+    onfocusin={rememberPanelFocus}
   >
     <div class="listing-panel" bind:this={panelEl} role="dialog" aria-modal="true" aria-label={t(ListingStrings.title)} style="translate: 0 100%">
       <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
