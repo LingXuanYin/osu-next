@@ -90,6 +90,7 @@
   import { resultsBackHit } from './results/resultsBack.ts'
   import { resultsKeyAction } from './results/resultsKeys.ts'
   import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
+  import { releasePointerFocus } from '../shell/pointerFocus.ts'
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
   const RESULTS_EXIT_FADE_MS = 100
   import { pressedKeysOf } from './songSelectKeys.ts'
@@ -789,7 +790,11 @@
           disabled={roamSave !== 'save'}
           use:hoverClickSounds={{ set: 'button', enabled: roamSave === 'save', tag: 'results-roam-save' }}
           use:osuAnimatedButton
-          onclick={() => onRoamSave?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">{#if roamSave === 'already'}<path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{:else}<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.2h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg><span class="bb-label">{roamSave === 'already' ? t(RoamStrings.inLibrary) : roamSave === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}</span></span></span></button
+          onclick={(e) => {
+            // #87：鼠标点过不留焦点：Enter 仍是「下一张漫游谱面」（焦点留在按钮上时 Enter 让给那颗按钮）。
+            releasePointerFocus(e)
+            onRoamSave?.()
+          }}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">{#if roamSave === 'already'}<path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{:else}<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.2h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg><span class="bb-label">{roamSave === 'already' ? t(RoamStrings.inLibrary) : roamSave === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}</span></span></span></button
         >
       {/if}
       <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；

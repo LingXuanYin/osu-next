@@ -20,6 +20,7 @@
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { screenHotkeysEnabled } from '../../shell/overlayGate.ts'
+  import { releaseButtonFocusWithin, releasePointerFocus } from '../../shell/pointerFocus.ts'
   import { songSelectCssVars, songSelectMetrics, LOGO_SCALE } from '../songSelectLayout.ts'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
   import { formatStarRating } from '../songSelectStarRating.ts'
@@ -460,6 +461,9 @@
   let coverFailed = $state<string | null>(null)
   const coverUrl = $derived(card === null ? null : stageCoverUrl(card.set.coverUrl))
 
+  /** 台的根元素（→ 换卡时放掉台上按钮的焦点）。 */
+  let stageEl: HTMLElement | null = null
+
   // ---- 键盘：Enter 开始、→ 换一首、T 调谐、H 巡航记录、Esc 先关抽屉再返回 ---------------------------------------------------------
   function handleKeydown(e: KeyboardEvent): void {
     if (overlayOpen || !screenHotkeysEnabled() || e.defaultPrevented) return
@@ -487,6 +491,8 @@
       case 'ArrowRight':
         if (target?.getAttribute('type') === 'range' || inDrawer) return
         e.preventDefault()
+        // #87：换了卡，台上按钮（鼠标点过的「换一首」等）的焦点不留着接下一次 Enter（下一次 Enter 是开始游玩）。
+        releaseButtonFocusWithin(stageEl)
         void another()
         return
       case 'KeyT':
@@ -567,7 +573,7 @@
 
 <svelte:window bind:innerWidth={viewportW} bind:innerHeight={viewportH} onkeydown={handleKeydown} />
 
-<main class="roam-stage" data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
+<main class="roam-stage" bind:this={stageEl} data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
   <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
   <div class="rs-backdrop" aria-hidden="true">
     {#if coverUrl !== null && coverFailed !== coverUrl}
@@ -597,7 +603,10 @@
         {#if nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
       {/if}
       {#if nextCard !== null}
-        <button type="button" class="rs-next" onclick={() => void another()} data-testid="roam-next" use:hoverClickSounds={{ tag: 'roam-next' }}>
+        <button type="button" class="rs-next" onclick={(e) => {
+            releasePointerFocus(e)
+            void another()
+          }} data-testid="roam-next" use:hoverClickSounds={{ tag: 'roam-next' }}>
           <span class="rs-next-label">{t(RoamStrings.upNext)}</span>
           <span class="rs-next-title">{titleOf(nextCard)}</span>
           <span class="rs-next-stars" style:color={starColour(nextCard.diff.stars)}>★ {formatStarRating(nextCard.diff.stars)}</span>
@@ -703,7 +712,10 @@
             {#if !busy}<kbd class="rs-key">Enter</kbd>{/if}
           </span>
         </button>
-        <button type="button" class="rs-another" aria-keyshortcuts="ArrowRight" data-testid="roam-another" onclick={() => void another()} use:hoverClickSounds={{ tag: 'roam-another' }}>
+        <button type="button" class="rs-another" aria-keyshortcuts="ArrowRight" data-testid="roam-another" onclick={(e) => {
+            releasePointerFocus(e)
+            void another()
+          }} use:hoverClickSounds={{ tag: 'roam-another' }}>
           <span class="rs-another-face"><span>{t(RoamStrings.another)}</span><kbd class="rs-key is-light" aria-hidden="true">→</kbd></span>
         </button>
       </div>
@@ -713,7 +725,10 @@
           {#if saveState === 'already'}
             <span class="rs-save is-done" data-testid="roam-save" data-state="already">{t(RoamStrings.inLibrary)}</span>
           {:else}
-            <button type="button" class="rs-save" data-testid="roam-save" data-state={saveState} disabled={saveState === 'saving'} onclick={() => card !== null && void saveToLibrary(card.set.setId)} use:hoverClickSounds={{ tag: 'roam-save', enabled: saveState === 'save' }}>
+            <button type="button" class="rs-save" data-testid="roam-save" data-state={saveState} disabled={saveState === 'saving'} onclick={(e) => {
+                releasePointerFocus(e)
+                if (card !== null) void saveToLibrary(card.set.setId)
+              }} use:hoverClickSounds={{ tag: 'roam-save', enabled: saveState === 'save' }}>
               {saveState === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}
             </button>
           {/if}
