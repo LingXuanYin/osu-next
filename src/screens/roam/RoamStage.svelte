@@ -33,7 +33,7 @@
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
-  import { setSetting } from '../../settings/store.ts'
+  import { getSetting, setSetting } from '../../settings/store.ts'
   import {
     appRoam,
     currentRoamFilters,
@@ -233,6 +233,12 @@
     cacheLimit = next
     setSetting(SETTINGS_SCHEMA.roamCacheLimit, next)
     applyRoamCacheLimit()
+  }
+  /** #87 Q10：「手打结算后自动下一首」（设置 `roamAutoNextAfterHuman`，结算时 `App.handleFinish` 读）。 */
+  let autoNextAfterHuman = $state(getSetting(SETTINGS_SCHEMA.roamAutoNextAfterHuman))
+  function setAutoNextAfterHuman(next: boolean): void {
+    autoNextAfterHuman = next
+    setSetting(SETTINGS_SCHEMA.roamAutoNextAfterHuman, next)
   }
 
   // ---- 开始游玩 / 换一首 -----------------------------------------------------------------------------------------------------
@@ -750,7 +756,7 @@
   </section>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {cacheLimit} onCacheLimit={setCacheLimit} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
     <RoamHistoryDrawer
       entries={history}

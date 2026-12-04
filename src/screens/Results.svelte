@@ -36,7 +36,7 @@
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount, untrack } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
-  import { readable, writable } from 'svelte/store'
+  import { get, readable, writable } from 'svelte/store'
   import type { RulesetId } from '../beatmap/types.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
@@ -101,6 +101,7 @@
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
   import { footerAriaShortcut, footerShortcutHint } from './results/footerHints.ts'
   import { nextRoamLabel, nextRoamModsHint, type NextRoamView } from './results/nextRoam.ts'
+  import { autoNextKeyEffect, cancelAutoNext, startAutoNext, stepAutoNext, type AutoNextState } from './results/autoNextCountdown.ts'
   import { RoamStrings } from '../i18n/strings/roam.ts'
   import type { RoamSaveState } from './roam/roamStageModel.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
@@ -133,7 +134,13 @@
     onQuickRetry?: () => void
     /** #87：漫游会话存活时的「下一张漫游谱面」（官方没有，有意偏离官方，见 #87：漫游要一键开下一局）。缺省 = 没有这个按钮。 */
     nextRoam?: NextRoamView
-    onNextRoam?: () => void
+    /** `keepAuto`：倒数（`autoNext`）期间开的下一张，电台自动开着。 */
+    onNextRoam?: (opts?: { readonly keepAuto: boolean }) => void
+    /** #87 D4：「下一张漫游谱面」走 2.5 s 倒数，走完自动开（`results/autoNextCountdown.ts`）。`keepAuto`：这一局结束时电台自动在手，下一局也开着。缺省 = 不倒数。 */
+    autoNext?: { readonly keepAuto: boolean }
+    /** #87 D5：电台自动接过手的漫游一局。`mixed`：统计只算手打段（调用方已换好 `state`），页头写「手打 X / 总 Y 物件（仅计手打段）」；`auto`：页头写「电台 · 自动」。
+     *  两者评级都不算数（灰牌、没有个人最佳与本地成绩卡），因为这一局不入库。缺省 = 普通的一局。 */
+    radioRun?: { readonly kind: 'mixed' | 'auto'; readonly humanJudged: number; readonly total: number }
     /** #87：漫游缓存里这一集的「保存到曲库」（`roamSaveStateOf`）：`none` 或缺省 = 没有这个按钮。 */
     roamSave?: RoamSaveState
     onRoamSave?: () => void
@@ -176,6 +183,8 @@
     nextRoam,
     backToRoam = false,
     onNextRoam,
+    autoNext,
+    radioRun,
     roamSave,
     onRoamSave,
     playTimeline = false,
@@ -209,19 +218,33 @@
   // （`osu.Game/Screens/Ranking/ReplayDownloadButton.cs:114-123`），按键重复忽略；按钮不可用时（`:155-160`）点不动。命中就吞掉（浏览器的 F1 是打开帮助页），
   // 设置抽屉等浮层开着时屏幕热键不响应（`overlayGate.ts`）。
   function onWindowKeydown(e: KeyboardEvent): void {
+    const countdown = get(autoNextState)
+    const handled = resultsKeydown(e)
+    // #87 D4：倒数在走时，已有含义的键（返回、QuickExit、按住重试、回放）停掉倒数、照原来的意思走；其余任意键立即开下一张（`autoNextKeyEffect`）。浮层开着时（`blocked`）都不算。
+    if (handled === 'blocked' || countdown.phase !== 'running') return
+    const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' })
+    if (effect === 'cancel') autoNextState.set(cancelAutoNext(get(autoNextState)))
+    else if (effect === 'advance') {
+      e.preventDefault()
+      goNextRoam()
+    }
+  }
+
+  /** 结算页自己的键（返回 `consumed`：这个键有它的意思并已处理；`free`：没有；`blocked`：浮层开着等，屏幕热键不响应）。 */
+  function resultsKeydown(e: KeyboardEvent): 'consumed' | 'free' | 'blocked' {
     const key = physicalKeyFromKeyboardEvent(e)
-    if (!key || e.metaKey || !screenHotkeysEnabled()) return
+    if (!key || e.metaKey || !screenHotkeysEnabled()) return 'blocked'
     // 16d：按住 `quickRetry`（命中就吞掉：Ctrl+R 是浏览器的刷新；自动重复也吞）。
     if (onQuickRetry !== undefined && holdDriver?.keydown(key, pressedKeysOf(new Set(), key, e), e.repeat)) {
       e.preventDefault()
-      return
+      return 'consumed'
     }
     // 13rk：`QuickExit`（缺省 Ctrl+`）按一下直接退出，走改键表（官方 `ResultsScreen.cs:493-514`，`resultsKeys.ts`）。官方的 `Select`（Space / Enter）原本切换统计面板；抽屉拿掉后没有可切的东西，不再接这个键，Space / Enter 回到浏览器的原生行为（激活有焦点的按钮）。
     const action = resultsKeyAction(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)
     if (action === 'quickExit') {
       e.preventDefault()
       exitNow()
-      return
+      return 'consumed'
     }
     // #87 D4：漫游的结算页上 Enter / NumpadEnter = 「下一张漫游谱面」，从第一帧起就生效（不等分数滚动、评级揭晓）。官方没有漫游，有意偏离官方，见 #87：
     // 官方结算页的 `Select`（`ResultsScreen.cs:493-514`）切统计面板，本仓那个面板已拿掉（见上）。焦点在别的按钮上时让给那颗按钮（原生激活），按住的自动重复不算。
@@ -230,19 +253,71 @@
       const onOtherButton = focused instanceof HTMLElement && focused.closest('button, a, input, select, textarea') !== null && focused.dataset['testid'] !== 'results-next-roam'
       if (!onOtherButton) {
         e.preventDefault()
-        if (nextRoam.phase !== 'waiting') onNextRoam?.()
-        return
+        goNextRoam()
+        return 'consumed'
       }
     }
     // 121（C-01、F-07）：返回键（缺省 Esc）退出结算页（`resultsBack.ts`）。
     if (resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)) {
       e.preventDefault()
       exitNow()
-      return
+      return 'consumed'
     }
-    if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return
+    if (!saveReplayKeyHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return 'free'
     e.preventDefault()
     if (resultsReplayHotkeyFires(canWatchReplay, e.repeat)) onWatchReplay?.()
+    return 'consumed'
+  }
+
+  // ---- #87 D4：自动下一张的倒数（`results/autoNextCountdown.ts`）----
+  // 本文件的 prop 叫 `state`，不能写 `$state`（见下面时钟一段的注释），这里用 `writable`。时钟取可注入的 `resultsNow()`，与本页别的动画同一个。
+  const autoNextState = writable<AutoNextState>(startAutoNext(untrack(() => autoNext !== undefined && nextRoam !== undefined)))
+  /** 倒数条的进度 0..1；不在走时 `null`。 */
+  const autoNextProgress = writable<number | null>(null)
+
+  /** 开下一张：倒数在走时按这一局的 `keepAuto`（下一局电台自动开着），否则是玩家自己点的（真人开局）。准备中被点过（`waiting`）不再点。 */
+  function goNextRoam(): void {
+    const countdown = get(autoNextState)
+    const keepAuto = (countdown.phase === 'running' || countdown.phase === 'fired') && autoNext?.keepAuto === true
+    if (countdown.phase === 'running') autoNextState.set({ phase: 'fired' })
+    autoNextProgress.set(null)
+    if (nextRoam !== undefined && nextRoam.phase !== 'waiting') onNextRoam?.({ keepAuto })
+  }
+
+  function stepCountdown(): void {
+    const step = stepAutoNext(get(autoNextState), resultsNow(), document.hidden)
+    autoNextState.set(step.state)
+    autoNextProgress.set(step.progress)
+    if (step.fire) goNextRoam()
+  }
+
+  $effect(() => {
+    if (untrack(() => get(autoNextState).phase) !== 'running') return
+    let frame = 0
+    const tick = (): void => {
+      stepCountdown()
+      frame = get(autoNextState).phase === 'running' ? requestAnimationFrame(tick) : 0
+    }
+    // Q12：标签页隐藏时不走、不开（rAF 本来也停）；回到前台从头走。
+    const onVisibility = (): void => {
+      stepCountdown()
+      if (!document.hidden && frame === 0 && get(autoNextState).phase === 'running') frame = requestAnimationFrame(tick)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    frame = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  })
+
+  /** 页面上任何地方按一下指针：取消倒数、留在结算页（「下一张」按钮本身除外：点它就是现在开）。 */
+  function onAutoNextPointerdown(e: PointerEvent): void {
+    if (get(autoNextState).phase !== 'running') return
+    const target = e.target
+    if (target instanceof Element && target.closest('[data-testid="results-next-roam"]') !== null) return
+    autoNextState.set(cancelAutoNext(get(autoNextState)))
+    autoNextProgress.set(null)
   }
 
   // 121（C-01）：侧键「后退」（缺省 back 槽里的 `mouseback`，官方 `ExtraMouseButton1`）与键盘走同一套匹配。捕获阶段挂，页面里的组件吞不掉。
@@ -462,7 +537,12 @@
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
 
   /** 评级牌色（`--rank-plate-*`）：牌、本地成绩卡、刻度条的 ±1σ、连击条最长段、个人最佳增量都用它。 */
-  const plateColour = $derived(`var(${plateTokenOf(displayRank)})`)
+  /** #87 D5：电台自动接过手的一局评级不算数，评级色退成中性灰（牌本身见 `.hero-plate.is-unranked`）。 */
+  const plateColour = $derived(radioRun !== undefined ? 'var(--text-tertiary)' : `var(${plateTokenOf(displayRank)})`)
+  /** #87 D5：页头的电台标签（混合：手打 X / 总 Y；纯自动：电台 · 自动）。 */
+  const radioRunLabel = $derived(
+    radioRun === undefined ? null : radioRun.kind === 'mixed' ? t(RoamStrings.resultsMixed, { human: radioRun.humanJudged, total: radioRun.total }) : t(RoamStrings.resultsAuto),
+  )
   /** 偏差刻度条（`deviationGauge.ts`）：catch 没有时间判定窗，不画。 */
   const gauge = $derived(blocks.gauge ? deviationGauge(hitEvents, greatWindowMs) : null)
   /** 全曲连击条（`comboTimeline.ts`）：失败的局收在失败时刻。 */
@@ -484,7 +564,8 @@
       previousBest: $scoreContext && $scoreContext.rows.length > 0 ? $scoreContext.rows[0]!.totalScore : null,
       personalBest: $scoreContext?.personalBest ?? false,
       hasFailed: state.hasFailed,
-      known: $scoreContext !== null && playedAt !== undefined && !hasAutoplayMod(mods),
+      // #87 D5：电台自动接过手的一局不入库，不比个人最佳。
+      known: $scoreContext !== null && playedAt !== undefined && !hasAutoplayMod(mods) && radioRun === undefined,
     }),
   )
   /** 准确率下面一行：失误数与离下一级还差多少（评级阶梯 `rankLadder` 的「下一级」）；全中写 PERFECT，全连写 FULL COMBO。 */
@@ -505,7 +586,7 @@
     bandEntry.opacity === 1 && bandEntry.offsetX === 0 ? '' : `opacity: ${bandEntry.opacity}; transform: translateY(calc(var(--u) * ${-bandEntry.offsetX / 2}))`,
   )
   /** 右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
-  const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods))
+  const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods) && radioRun === undefined)
 
   // 2026-12-03（#17，所有者：去掉所有装饰性的光效）：评级牌顶边的节拍高光拿掉后，结算页不再挂 `attachBeatSync`（它只为那一道高光写 `--beat-pulse`）。
   // 原先的节拍源是结算页继续放的游玩音轨（`resultsTrack.trackTimeMs()`），那条音轨本身照常放，只是页面不再读它的节拍。
@@ -561,7 +642,15 @@
   })
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onpointerdowncapture={onWindowPointerdown} onblur={() => holdDriver?.releaseAll()} />
+<svelte:window
+  onkeydown={onWindowKeydown}
+  onkeyup={onWindowKeyup}
+  onpointerdowncapture={(e) => {
+    onAutoNextPointerdown(e)
+    onWindowPointerdown(e)
+  }}
+  onblur={() => holdDriver?.releaseAll()}
+/>
 
 <!-- 46c：`data-theme="results"` 让本屏的 `--ov-*` 取 SCREEN_HUES.results（`app.css` 的 `[data-theme='results']`）；此前本屏没有挂主题，落在 `:root` 的兜底色相。 -->
 <!-- 99：谱面背景（官方 `ResultsScreen : ScreenWithBeatmapBackground`，`ResultsScreen.cs:40`；模糊 10、颜色乘 Gray(0.5)，`:399-402`）。放在 `<main>` 的**外面**：
@@ -612,13 +701,15 @@
               >
             </div>
             {#if playedOnText !== null}<p class="played-on" data-testid="results-played-on">{playedOnText}</p>{/if}
+            <!-- #87 D5：电台自动接过手的一局：统计只算手打段（混合）或整局是自动（纯自动），不入库。 -->
+            {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
           </div>
         </section>
       {/if}
 
       <!-- 判决：评级牌（揭晓时间线与声音在 `RankReveal.svelte`）、总分（PR-1 的滚动）、准确率与一行状态、个人最佳增量条。没有框。 -->
       <section class="hero" data-testid="results-hero" style={wedgeStyle(scoreEntry)}>
-        <div class="hero-plate">
+        <div class="hero-plate" class:is-unranked={radioRun !== undefined} data-testid="results-hero-plate" data-unranked={radioRun !== undefined ? 'true' : undefined}>
           <RankReveal bind:this={rankReveal} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
         </div>
         <div class="hero-data">
@@ -798,7 +889,9 @@
         >
       {/if}
       <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；
-           准备中时面底有一条进度，点了变「好了就开」。从第一帧起可点，Enter 等同点它（D4，见 `onWindowKeydown`）；人手打完的局不自动推进（Autoplay 局结束后的自动推进在后续 PR）。 -->
+           准备中时面底有一条进度，点了变「好了就开」。从第一帧起可点，Enter 等同点它（D4，见 `onWindowKeydown`）。
+           D4：电台自动在手时结束的一局（或调谐抽屉的「手打结算后自动下一首」开着，Q10），面里从左往右铺一层 2.5 s 的倒数，走完自动开；任意键立即开，在页面上按一下指针取消（`autoNext`）。
+           真人打完、开关关着的一局照旧不自动推进。 -->
       {#if nextRoam !== undefined}
         {@const nextLabel = nextRoamLabel(nextRoam)}
         {@const nextMods = nextRoamModsHint(nextRoam)}
@@ -811,7 +904,8 @@
           aria-label={nextMods === null ? nextLabel : `${nextLabel} (${nextMods})`}
           use:hoverClickSounds={{ set: 'button', enabled: nextRoam.phase !== 'waiting', tag: 'results-next-roam' }}
           use:osuAnimatedButton
-          onclick={() => onNextRoam?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span>{#if nextRoam.phase === 'preparing' || nextRoam.phase === 'waiting'}<span class="bb-progress" class:is-indeterminate={nextRoam.progress === null} style:width={nextRoam.progress === null ? undefined : `${Math.round(nextRoam.progress * 100)}%`} aria-hidden="true"></span>{/if}<span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3 8 8 2.5 13Z M8 3 13.5 8 8 13Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label" data-testid="results-next-roam-label">{nextLabel}</span>{#if nextMods !== null}<span class="bb-mods" data-testid="results-next-roam-mods">{nextMods}</span>{/if}</span></span></button
+          data-countdown={$autoNextProgress === null ? undefined : 'running'}
+          onclick={goNextRoam}><span class="bb-face">{#if $autoNextProgress !== null}<span class="bb-countdown" data-testid="results-next-roam-countdown" style:transform={`scaleX(${$autoNextProgress})`} aria-hidden="true"></span>{/if}<span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span>{#if nextRoam.phase === 'preparing' || nextRoam.phase === 'waiting'}<span class="bb-progress" class:is-indeterminate={nextRoam.progress === null} style:width={nextRoam.progress === null ? undefined : `${Math.round(nextRoam.progress * 100)}%`} aria-hidden="true"></span>{/if}<span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3 8 8 2.5 13Z M8 3 13.5 8 8 13Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label" data-testid="results-next-roam-label">{nextLabel}</span>{#if nextMods !== null}<span class="bb-mods" data-testid="results-next-roam-mods">{nextMods}</span>{/if}</span></span></button
         >
       {/if}
     </div>
@@ -1049,6 +1143,31 @@
     margin: calc(var(--k) * 4) 0 0;
     font-size: calc(var(--k) * 11);
     color: var(--ov-light3);
+  }
+
+  /* #87 D5：电台标签：左缘一道斜切色条（漫游的主色）+ 一行小字，标明这一页的统计只算手打段（混合）或整局是自动。不画框、不发光。 */
+  .radio-run {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--k) * 8);
+    margin: calc(var(--k) * 8) 0 0;
+    color: var(--text-primary);
+    font-size: calc(var(--k) * 12.5);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .radio-run-bar {
+    flex: none;
+    width: calc(var(--k) * 4);
+    height: calc(var(--k) * 14);
+    background: var(--accent);
+    transform: var(--shear-skew);
+  }
+
+  /* #87 D5：不算数的评级（电台自动接过手的一局不入库）：牌褪成灰。 */
+  .hero-plate.is-unranked {
+    filter: grayscale(1);
+    opacity: 0.55;
   }
 
   /* 斜切小牌（星级、模式、mods）：底层斜切，字直立。 */
@@ -1460,6 +1579,15 @@
 
   .bb-next[data-phase='failed'] .bb-bar {
     background: var(--warning);
+  }
+
+  /* #87 D4：自动下一张的倒数：从左往右铺满斜切的面（同确认框「按住确认」的进度铺法，`ConfirmDialog.svelte` 的 `.progress`），色条与文字压在它上面。 */
+  .bb-countdown {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--accent) 38%, transparent);
+    transform-origin: left center;
+    pointer-events: none;
   }
 
   /* #87：保存到曲库，宽 170 放得下「保存到曲库」；色条中性灰（不是主动作）。 */

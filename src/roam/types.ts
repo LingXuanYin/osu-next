@@ -93,6 +93,17 @@ export interface RoamPlayInfo {
   readonly md5: string
   readonly beatmapId?: number
   readonly mods: readonly string[]
+  /** #87 D5（结算时）：这一局谁打的。缺省 = `played`（真人；Autoplay 局也照旧记 `played`）。电台自动接过手：混合局 `assisted`、一个物件都没手打 `auto`。 */
+  readonly outcome?: 'played' | 'assisted' | 'auto'
+  /** `assisted` 时的手打段（写进历史）。 */
+  readonly assist?: RoamAssistStats
+}
+
+/** #87 D5：混合局的手打段（`roam/humanSegmentStats.ts`）：手打的物件数、判定了的物件数、手打段的准确率（0..1）。 */
+export interface RoamAssistStats {
+  readonly humanJudged: number
+  readonly total: number
+  readonly humanAccuracy: number
 }
 
 export const DEFAULT_ROAM_FILTERS: RoamFilters = Object.freeze({

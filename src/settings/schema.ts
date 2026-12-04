@@ -330,6 +330,9 @@ export const SETTINGS_SCHEMA = {
   /** #87：漫游缓存最多留几集（整数 1–20，缺省 3；超过就按 LRU 淘汰，`src/roam/roamCache.ts`）。读回来先过 `sanitizeRoamCacheLimit`。
    *  官方没有这一项，精度 1 是本仓自定的（整数）。读写方：设置页「维护 → 谱面」、漫游调谐抽屉、`src/roam/appRoamCache.ts`。 */
   roamCacheLimit: def('roamCacheLimit', 3, 'singleton', false, 'roam', 1),
+  /** #87 Q10：真人打完的漫游一局，结算页「下一张漫游谱面」也走 2.5 s 倒数后自动开（电台自动在手时结束的一局总会倒数）。缺省关。官方没有这一项。
+   *  读写方：漫游调谐抽屉（`RoamTuningDrawer.svelte`）、`App.handleFinish`。 */
+  roamAutoNextAfterHuman: def('roamAutoNextAfterHuman', false, 'singleton', false, 'roam'),
 } as const
 
 export type SettingsSchema = typeof SETTINGS_SCHEMA

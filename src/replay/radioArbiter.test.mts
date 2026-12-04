@@ -444,3 +444,37 @@ test('切换时刻不早于已经施加的输入：同一帧里先按下（事�
     assert.ok((applied.at(-1) as { timeMs: number }).timeMs >= last)
   }
 })
+
+test('#87 D5 打标：自动的帧打的判定带 autoAssisted；接手的那一下、真人在手时到期的 Miss 不带；HitEvent 与判定同一个标记', () => {
+  const ruleset = new OsuRuleset()
+  let arbiter: RadioArbiter | null = null
+  const tagged: { offset: number; type: HitResult; assisted: boolean }[] = []
+  ruleset.loadBeatmap(parseBeatmap(OSU_CIRCLES, quiet), {
+    failVeto: () => arbiter?.mayFail() ?? true,
+    tagJudgement: (r) => {
+      r.autoAssisted = arbiter?.judgementAssisted() ?? false
+      tagged.push({ offset: r.timeOffsetMs, type: r.type, assisted: r.autoAssisted })
+    },
+  })
+  arbiter = attachRadioArbiter(ruleset, { mode: 'osu', frames: generateOsuAutoplayFrames(ruleset) })
+  // 1000 的圆：真人零输入，到期 Miss（真人在手）。
+  arbiter.advanceTo(1300)
+  arbiter.engage(1300)
+  // 1500、2000：自动打。
+  arbiter.advanceTo(2480)
+  // 2500：接手的这一下（状态此刻还是 auto，判定在施加期间发生）。
+  ruleset.applyInput({ kind: 'down', x: 5, y: 5, timeMs: 2485, action: 'primary' })
+  ruleset.applyInput({ kind: 'actionUp', x: 0, y: 0, timeMs: 2530, action: 'primary' })
+  ruleset.applyInput({ kind: 'up', x: 5, y: 5, timeMs: 2530 })
+  arbiter.advanceTo(2600)
+  assert.deepEqual(
+    tagged.map((j) => j.assisted),
+    [false, true, true, false],
+  )
+  assert.equal(tagged[0]!.type, HitResult.Miss)
+  assert.equal(tagged[3]!.offset, -15)
+  assert.deepEqual(
+    ruleset.getScoreState().hitEvents.map((e) => e.autoAssisted === true),
+    [false, true, true, false],
+  )
+})

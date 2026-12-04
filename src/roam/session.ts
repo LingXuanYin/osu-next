@@ -23,13 +23,13 @@ import type { KvStore } from '../storage/kvStore.ts'
 import type { RoamHistory, RoamHistoryEntry, RoamHistoryInput } from './history.ts'
 import type { CandidatePool, WaterResult } from './pool.ts'
 import { EMPTY_PROFILE, type RoamProfile } from './profile.ts'
-import type { RoamCard, RoamFilters, RoamPlayInfo, RoamSet } from './types.ts'
+import type { RoamAssistStats, RoamCard, RoamFilters, RoamPlayInfo, RoamSet } from './types.ts'
 
 export type NextPhase = 'none' | 'preparing' | 'ready' | 'failed'
 /** `cancelled`（#87 PR-C）：下载中被玩家取消（通知卡的关闭钮走 `downloadManager.cancel`），不是失败：界面回到空闲，不报「下载失败」。 */
 export type PlayResult = 'started' | 'failed' | 'cancelled' | 'ignored'
-/** 卡离开流的原因。`listened`：漫游电台把它整首放完了（`radio.ts`）。辅助局的 `assisted` / `auto` 在后续 PR。 */
-export type ConsumeOutcome = 'played' | 'skipped' | 'listened'
+/** 卡离开流的原因。`listened`：漫游电台把它整首放完了（`radio.ts`）。`assisted` / `auto`：电台自动接过手的一局（混合 / 一个物件都没手打，`roam/humanSegmentStats.ts`）。 */
+export type ConsumeOutcome = 'played' | 'skipped' | 'listened' | 'assisted' | 'auto'
 
 /** 下载管理（`DownloadManager`）里漫游用得到的那一部分。`source` 让 PR-B 把漫游下载和谱面列表的 `presentAfterDownload` 隔开。 */
 export interface RoamDownloads {
@@ -256,7 +256,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     }
   }
 
-  async function recordHistory(card: RoamCard, outcome: RoamHistoryInput['outcome'], extra: { viaRoam: boolean; mods?: readonly string[] }): Promise<void> {
+  async function recordHistory(card: RoamCard, outcome: RoamHistoryInput['outcome'], extra: { viaRoam: boolean; mods?: readonly string[]; assist?: RoamAssistStats }): Promise<void> {
     const entry: RoamHistoryInput = {
       beatmapId: card.diff.beatmapId,
       setId: card.set.setId,
@@ -270,6 +270,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       outcome,
       viaRoam: extra.viaRoam,
       ...(extra.mods === undefined ? {} : { mods: extra.mods }),
+      ...(extra.assist === undefined ? {} : { assist: extra.assist }),
     }
     if (disposed) return
     try {
@@ -287,7 +288,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   }
 
   /** 唯一的修改入口：卡离开流（玩过 / 跳过），本会话不再出现。 */
-  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[]): Promise<void> {
+  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[], assist?: RoamAssistStats): Promise<void> {
     const setId = card.set.setId
     list = list.filter((c) => !sameCard(c, card))
     consumed.add(setId)
@@ -296,7 +297,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     refill(lastWater !== 'full')
     changed()
     deps.onAdvance?.(card, outcome)
-    await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }) })
+    await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }), ...(assist === undefined ? {} : { assist }) })
   }
 
   /** 预下载 playing 之后的第一张（一次只一张）。 */
@@ -482,7 +483,9 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       if (playing === null || !matches(info, playing)) return
       const card = playing
       playing = null
-      await advance(card, 'played', info.mods)
+      // #87 D5：电台自动接过手的一局记 `assisted`（带手打段）或 `auto`；本趟「第 N 首」照样前进（Q9）。
+      const outcome = info.outcome ?? 'played'
+      await advance(card, outcome, info.mods, outcome === 'assisted' ? info.assist : undefined)
     },
 
     async next() {
