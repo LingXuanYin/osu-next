@@ -217,7 +217,7 @@
         }}
       />
     </div>
-    <p class="rt-note">{t(RoamStrings.cacheLimitNote)}</p>
+    <p class="rt-help">{t(RoamStrings.cacheLimitNote)}</p>
   </section>
 
   {#snippet footer()}
@@ -467,5 +467,13 @@
 
   .rt-note {
     margin: 0 0 calc(var(--ss-u) * 4);
+  }
+
+  /* 组内的一行说明（漫游缓存上限）：同滑条两端标注的小字。 */
+  .rt-help {
+    margin: calc(var(--ss-u) * 8) 0 0;
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 12);
+    line-height: var(--line-height-normal);
   }
 </style>
