@@ -1047,6 +1047,37 @@ test.describe('谱面列表（#31）', () => {
     expect(errors).toEqual([])
   })
 
+  // #87 不支持电台自动的 mod（RX；AP / AS / CN 同一条判断，见 `radioAuto.test.mts`）：开关不可用、F8 不切、失焦照旧暂停。
+  test('#87 电台自动：RX 下开关不可用、F8 不切，失焦照旧暂停', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const set = ROAM_AUTO_SETS[0]!
+    const fake = await installFakeMirror(page, [set], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(set.id), { timeout: 20_000 })
+    await page.getByTestId('roam-footer-mods').click()
+    await page.getByTestId('roam-mod-rx').click()
+    await page.getByTestId('roam-footer-mods').click()
+    await expect(page.getByTestId('roam-footer-mods-summary')).toContainText('RX')
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    const gameplay = page.getByTestId('gameplay')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    await page.keyboard.press('F8')
+    await page.waitForTimeout(300)
+    await expect(page.getByTestId('radio-auto-hint')).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await expect(page.getByTestId('pause-menu')).toBeVisible()
+    const row = page.getByTestId('pause-radio-auto')
+    await expect(row).toHaveAttribute('data-state', 'blocked')
+    await expect(row).toBeDisabled()
+    await expect(row).toContainText('当前 mod 不支持电台自动')
+    await expect(page.getByTestId('radio-auto-hint')).toHaveCount(0)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   // #87 电台自动（漫游的实况局里 Autoplay ↔ 真人）：每个模式一张零输入就会失败的谱面（HP 10，`ROAM_AUTO_SETS`）。
   // 开局后窗口失焦 → 交给自动，不出暂停菜单；零输入打一段，没有失败；按一下击打键接手，这一下由真人判定（自动的偏移恒为 0，真人的不是）；
   // F8（吞掉浏览器默认行为）切回自动、零输入打完 → 结算页；这一局不进成绩库。
