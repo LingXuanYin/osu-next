@@ -231,12 +231,13 @@ for (const size of [
       await shot(page, `always-${size.width}-near`)
 
       await page.mouse.move(c.x, c.y, { steps: 6 })
-      await expect.poll(async () => (await readHold(page)).alpha).toBeGreaterThan(0.98)
-      await expect.poll(async () => (await readHold(page)).textOpacity, { timeout: 3000 }).toBeGreaterThan(0.98)
+      // CI 上 1920 实况时一次 `readHold`（一次 evaluate）要 2–5 s，3–5 s 的 poll 可能一次读数都拿不到；等的都是稳态，给 15 s。
+      await expect.poll(async () => (await readHold(page)).alpha, { timeout: 15_000 }).toBeGreaterThan(0.98)
+      await expect.poll(async () => (await readHold(page)).textOpacity, { timeout: 15_000 }).toBeGreaterThan(0.98)
       await shot(page, `always-${size.width}-hover`)
 
       await page.mouse.move(size.width / 3, size.height / 3, { steps: 6 })
-      await expect.poll(async () => (await readHold(page)).alpha, { timeout: 5000 }).toBeLessThan(0.02)
+      await expect.poll(async () => (await readHold(page)).alpha, { timeout: 15_000 }).toBeLessThan(0.02)
 
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('pause-menu')).toBeVisible()
