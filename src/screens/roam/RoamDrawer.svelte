@@ -18,7 +18,7 @@
   let { title, testid, onClose, actions, children, footer }: Props = $props()
 </script>
 
-<aside class="rs-drawer" data-testid={testid} aria-label={title}>
+<aside class="rs-drawer" data-testid={testid} data-roam-drawer aria-label={title}>
   <header class="rs-drawer-head">
     <span class="rs-drawer-bar" aria-hidden="true"></span>
     <h2 class="rs-drawer-title">{title}</h2>
@@ -29,10 +29,11 @@
   </header>
   <div class="rs-drawer-body">
     {@render children()}
+    <!-- 底部小字放在滚动区的末尾（不是固定栏）：固定栏会把窄高度下（1024 × 768 的 mania 调谐）的控件挤到滚动区外面去。内容不满一屏时 `margin-top: auto` 把它压到底。 -->
+    {#if footer}
+      <footer class="rs-drawer-foot">{@render footer()}</footer>
+    {/if}
   </div>
-  {#if footer}
-    <footer class="rs-drawer-foot">{@render footer()}</footer>
-  {/if}
 </aside>
 
 <style>
@@ -115,6 +116,8 @@
   .rs-drawer-body {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24) calc(var(--ss-u) * 16);
     scrollbar-width: thin;
@@ -123,8 +126,8 @@
   /* 底部小字：左对齐，右边留 150 单位（≥ 120），右下角的 logo（选歌页同一个占位）盖不到它。 */
   .rs-drawer-foot {
     flex: none;
-    margin: 0 calc(var(--ss-u) * 24);
-    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 150) calc(var(--ss-u) * 14) 0;
+    margin-top: auto;
+    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 150) 0 0;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 12);

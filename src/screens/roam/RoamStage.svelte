@@ -114,7 +114,11 @@
   async function arrive(): Promise<void> {
     const fresh = attachSession()
     const { session } = appRoam()
-    if (fresh) await session.restore()
+    if (fresh) {
+      await session.restore()
+      // 快照可能是别的模式的（上次离开后在工具栏换了模式）：摆回来之后同样撤掉别的模式的卡。
+      session.retainMode()
+    }
     if (lastWater === null || lastWater === 'failed' || session.list().length < currentRoamFilters().listSize) void fill()
   }
 
@@ -352,6 +356,8 @@
       if (input.type !== 'range') return
     }
     if (e.ctrlKey || e.altKey || e.metaKey) return
+    // 抽屉里的控件（星级区间的手柄、分段单选、标签）自己吃方向键与 Enter：焦点在抽屉里时不换卡、不开局。
+    const inDrawer = target?.closest('[data-roam-drawer]') != null
     switch (e.code) {
       case 'Escape':
         e.preventDefault()
@@ -360,12 +366,12 @@
         return
       case 'Enter':
       case 'NumpadEnter':
-        if (target?.tagName === 'BUTTON') return
+        if (target?.tagName === 'BUTTON' || inDrawer) return
         e.preventDefault()
         void start()
         return
       case 'ArrowRight':
-        if (target?.getAttribute('type') === 'range') return
+        if (target?.getAttribute('type') === 'range' || inDrawer) return
         e.preventDefault()
         void another()
         return
