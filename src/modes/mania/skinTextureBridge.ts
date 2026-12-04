@@ -159,6 +159,17 @@ export function hasSkinTexture(elementName: string): boolean {
   return currentSkin.getTextureUrl(elementName) !== null
 }
 
+/**
+ * 音符、长条头尾与长条体的贴图走官方 `GetAnimation(…, animatable: true)`（`LegacyNotePiece.cs:102`、`LegacyBodyPiece.cs:85`）：
+ * 先看帧序列的第 0 帧 `name-0`，有就用帧序列，没有才退单张（`LegacySkinExtensions.cs:58-79`）。本仓只画第 0 帧。
+ * 返回实际要画的元素名（`name-0` 或 `name`）；两样都没有返回 `null`。按键是 `GetTexture`（`LegacyKeyArea.cs:54,61`），不走这里。
+ */
+export function animatedSkinTextureName(elementName: string): string | null {
+  const firstFrame = `${elementName}-0`
+  if (currentSkin.getTextureUrl(firstFrame) !== null) return firstFrame
+  return currentSkin.getTextureUrl(elementName) !== null ? elementName : null
+}
+
 /** 已经解码好的纹理，否则 `null`（不抛错，与 `getSkinTextureSync` 不同）。逐列贴图用它判断"这一帧能不能用"。 */
 export function tryGetSkinTextureSync(elementName: string): Texture | null {
   return live.tryGetSync(elementName)

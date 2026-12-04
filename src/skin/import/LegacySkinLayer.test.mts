@@ -37,8 +37,14 @@ test('getTextureUrl：@2x 变体优先于普通分辨率', () => {
   assert.equal(decodeDataUri(url!), 'fake-bytes:hires')
 })
 
-test('getTextureUrl：大小写与路径前缀不敏感（basename 索引）', () => {
-  const files = new Map([['Skin Folder/HitCircle.PNG', bytesOf('circle')]])
+// 原先这条断言「basename 索引」：单个 `Skin Folder/HitCircle.PNG` 也能按 `hitcircle` 命中。官方不是这样：导入时只剥掉全部文件共有、
+// 且以分隔符结尾的公共前缀（`RealmArchiveModelImporter.cs:517-525` 的 `getShortenedFilenames`），之后按完整相对路径小写查（`RealmBackedResourceStore.cs:48-75`）。
+// 现在断言的是这条：包了一层文件夹时剥掉它，大小写不敏感。
+test('getTextureUrl：大小写不敏感；全部文件共有的一层文件夹被剥掉（RealmArchiveModelImporter.cs:517-525）', () => {
+  const files = new Map([
+    ['Skin Folder/HitCircle.PNG', bytesOf('circle')],
+    ['Skin Folder/skin.ini', bytesOf('ini')],
+  ])
   const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
   const url = layer.getTextureUrl('hitcircle')
   assert.equal(decodeDataUri(url!), 'fake-bytes:circle')
@@ -355,12 +361,14 @@ test('getConfig：InputOverlayText 读 [Colours] 的自定义色，没声明为 
   assert.equal(none.getConfig('InputOverlayText'), undefined)
 })
 
-// 39i：每个可换肤容器一个同名 JSON（`Skin.cs:120-143`）。这一层只读出来，文件名按 basename、不分大小写（与贴图的查找同一规则）。
+// 39i：每个可换肤容器一个同名 JSON（`Skin.cs:120-143`）。这一层只读出来，按根目录的文件名、不分大小写查（与贴图的查找同一规则）。
+// 原先夹具把 JSON 放在 `Some Folder/` 下、另一份放根目录，靠 basename 索引命中；官方按完整相对路径查（`RealmBackedResourceStore.cs:48-75`），
+// 那种摆法里 `Some Folder/` 不是共有前缀、不会被剥掉，所以两份都放进同一层包装文件夹。
 test('getLayout：读皮肤包里的 MainHUDComponents.json / SongSelect.json / Playfield.json，缺文件或读不出来是 null', () => {
   const hud = JSON.stringify({ DrawableInfo: { global: [{ Type: 'osu.Game.Skinning.LegacyScoreCounter, osu.Game', Position: { x: 3, y: 4 }, Anchor: 33, Origin: 33 }] } })
   const files = new Map([
     ['Some Folder/MAINHUDCOMPONENTS.JSON', new TextEncoder().encode(hud)],
-    ['Playfield.json', new TextEncoder().encode('{ broken')],
+    ['Some Folder/Playfield.json', new TextEncoder().encode('{ broken')],
   ])
   const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
   const layout = layer.getLayout('MainHUDComponents')
@@ -379,4 +387,126 @@ test('getLayout：旧格式的连击迁移到四个玩法（Skin.cs:301-328）',
   const layout = layer.getLayout('MainHUDComponents')!
   for (const ruleset of ['osu', 'taiko', 'fruits', 'mania']) assert.deepEqual(layout.drawableInfo.get(ruleset)!.map((d) => d.type), ['LegacyDefaultComboCounter'])
   assert.deepEqual(layout.drawableInfo.get('global'), [])
+})
+
+// -------------------------------------------------------------------
+// 皮肤包的文件索引与查找名（玩家 `.osk` 层）：官方导入时去掉系统文件与目录条目（`ZipArchiveReader.cs:87`、framework `IResourceStore.cs:52-59,84-85`），
+// 剥掉全部文件共有、且以分隔符结尾的公共前缀（`RealmArchiveModelImporter.cs:517-525`），之后按完整相对路径小写查（`RealmBackedResourceStore.cs:48-75`）。
+// 查找名先把 `\` 换成 `/`（`ToStandardisedPath`，`RealmBackedResourceStore.cs:52`）。
+// -------------------------------------------------------------------
+
+test('皮肤包索引：一层包装文件夹被剥掉，里面的子目录保留，按完整相对路径命中；只问文件名不命中子目录里的图', () => {
+  const files = new Map([
+    ['Wrap/', new Uint8Array()],
+    ['Wrap/skin.ini', bytesOf('ini')],
+    ['Wrap/hitcircle.png', bytesOf('root-circle')],
+    ['Wrap/mania/', new Uint8Array()],
+    ['Wrap/mania/lanes/n0.png', bytesOf('lane-n0')],
+    ['Wrap/fonts/num/d-1.png', bytesOf('digit-1')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('hitcircle')!), 'fake-bytes:root-circle')
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/lanes/n0')!), 'fake-bytes:lane-n0')
+  assert.equal(decodeDataUri(layer.getTextureUrl('fonts/num/d-1')!), 'fake-bytes:digit-1')
+  assert.equal(layer.getTextureUrl('left'), null, '子目录里的图只按完整相对路径命中')
+  assert.equal(layer.getTextureUrl('wrap/hitcircle'), null, '包装文件夹已被剥掉')
+})
+
+test('皮肤包索引：没有包装文件夹时子目录照样按完整相对路径命中', () => {
+  const files = new Map([
+    ['skin.ini', bytesOf('ini')],
+    ['mania/note1.png', bytesOf('note1')],
+    ['mania/key1.png', bytesOf('key1')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/note1')!), 'fake-bytes:note1')
+  assert.equal(decodeDataUri(layer.getTextureUrl('Mania/Key1')!), 'fake-bytes:key1')
+})
+
+test('皮肤包索引：backup/cursor.png 排在前面也不盖掉根目录的 cursor.png', () => {
+  const files = new Map([
+    ['backup/cursor.png', bytesOf('backup-cursor')],
+    ['cursor.png', bytesOf('root-cursor')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('cursor')!), 'fake-bytes:root-cursor')
+  assert.equal(decodeDataUri(layer.getTextureUrl('backup/cursor')!), 'fake-bytes:backup-cursor')
+})
+
+test('皮肤包索引：__MACOSX/、.DS_Store、Thumbs.db 不算文件，不妨碍剥包装文件夹（framework IResourceStore.cs:52-59 的忽略名单，按子串、不分大小写）', () => {
+  const files = new Map([
+    ['__MACOSX/Wrap/._cursor.png', bytesOf('mac-resource-fork')],
+    ['Wrap/.DS_Store', bytesOf('ds')],
+    ['Wrap/thumbs.db', bytesOf('thumbs')],
+    ['Wrap/cursor.png', bytesOf('cursor')],
+    ['Wrap/skin.ini', bytesOf('ini')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('cursor')!), 'fake-bytes:cursor')
+})
+
+test('皮肤包索引：公共前缀照官方 GetCommonPrefix 逐字符取、区分大小写，不以分隔符结尾就不剥（RealmArchiveModelImporter.cs:519-521）', () => {
+  // 两层共有目录一并剥掉
+  const deep = new LegacySkinLayer({ files: new Map([['a/b/x.png', bytesOf('x')], ['a/b/y.png', bytesOf('y')]]), ini: null, comboColours: null })
+  assert.equal(decodeDataUri(deep.getTextureUrl('x')!), 'fake-bytes:x')
+  // 共有前缀是 `skin/s`，不以分隔符结尾，不剥
+  const partial = new LegacySkinLayer({ files: new Map([['skin/sa.png', bytesOf('sa')], ['skin/sb.png', bytesOf('sb')]]), ini: null, comboColours: null })
+  assert.equal(partial.getTextureUrl('sa'), null)
+  assert.equal(decodeDataUri(partial.getTextureUrl('skin/sa')!), 'fake-bytes:sa')
+  // 只有一个文件：公共前缀是整个文件名，不以分隔符结尾，不剥
+  const single = new LegacySkinLayer({ files: new Map([['Wrap/cursor.png', bytesOf('c')]]), ini: null, comboColours: null })
+  assert.equal(single.getTextureUrl('cursor'), null)
+  assert.equal(decodeDataUri(single.getTextureUrl('wrap/cursor')!), 'fake-bytes:c')
+  // 大小写不同的两个文件夹没有共有前缀
+  const cased = new LegacySkinLayer({ files: new Map([['Wrap/x.png', bytesOf('x')], ['wrap/y.png', bytesOf('y')]]), ini: null, comboColours: null })
+  assert.equal(cased.getTextureUrl('x'), null)
+})
+
+test('皮肤包索引：条目名与查找名里的反斜杠都按 / 处理（ToStandardisedPath，RealmArchiveModelImporter.cs:524、RealmBackedResourceStore.cs:52）', () => {
+  const files = new Map([
+    ['Wrap\\skin.ini', bytesOf('ini')],
+    ['Wrap\\mania\\note1.png', bytesOf('note1')],
+    ['Wrap\\sounds\\normal-hitclap.wav', bytesOf('clap')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/note1')!), 'fake-bytes:note1')
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania\\note1')!), 'fake-bytes:note1')
+  assert.equal(decodeDataUri(layer.getTextureUrl('/mania/note1')!), 'fake-bytes:note1', '开头的 / 去掉')
+  assert.equal(decodeDataUri(layer.getSampleUrl('sounds\\normal-hitclap')!), 'fake-bytes:clap')
+})
+
+test('查找名自带扩展名或 @2x：用名字自己的扩展名，不再追加；@2x 先剥掉再按 @2x 优先探测（LegacySkin.cs:561-576，framework ResourceStore.cs:148-155）', () => {
+  const files = new Map([
+    ['mania/note1.png', bytesOf('note1')],
+    ['mania/hit300g.png', bytesOf('hit300g')],
+    ['mania/hit300g@2x.png', bytesOf('hit300g-hd')],
+    ['mania/key1@2x.png', bytesOf('key1-hd')],
+    ['sounds/drum.wav', bytesOf('drum')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/note1.png')!), 'fake-bytes:note1')
+  assert.equal(layer.getTextureScale('mania/note1.png'), 1)
+  // 名字里写了 @2x：剥掉后先找 @2x 变体，命中，倍率 2
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/hit300g@2x')!), 'fake-bytes:hit300g-hd')
+  assert.equal(layer.getTextureScale('mania/hit300g@2x'), 2)
+  // 带扩展名的名字同样找 @2x 变体（`key1@2x.png`）
+  assert.equal(decodeDataUri(layer.getTextureUrl('mania/key1.png')!), 'fake-bytes:key1-hd')
+  assert.equal(layer.getTextureScale('mania/key1.png'), 2)
+  assert.equal(decodeDataUri(layer.getSampleUrl('sounds/drum.wav')!), 'fake-bytes:drum')
+})
+
+test('帧序列在子目录里、查找名用反斜杠时照样逐帧命中', () => {
+  const files = new Map([
+    ['mania/n-0.png', bytesOf('f0')],
+    ['mania/n-1.png', bytesOf('f1')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.deepEqual(layer.getAnimationFrameUrls('mania\\n').map(decodeDataUri), ['fake-bytes:f0', 'fake-bytes:f1'])
+})
+
+test('谱面自带素材层（fileIndex: path）：不剥公共前缀，查找名的反斜杠同样按 /', () => {
+  const files = new Map([['SB/x.png', bytesOf('x')], ['SB/y.png', bytesOf('y')]])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null, allowHighResolutionSprites: false, fileIndex: 'path' })
+  assert.equal(layer.getTextureUrl('x'), null)
+  assert.equal(decodeDataUri(layer.getTextureUrl('sb\\x')!), 'fake-bytes:x')
 })

@@ -148,12 +148,16 @@ test('buildBeatmapSkinLayer（48t）：归档条目用反斜杠分隔（Windows 
   assert.equal(layer.getTextureUrl('bg'), null)
 })
 
-test('玩家 .osk 皮肤层的匹配方式不变（48t）：压缩包多包一层目录时仍按文件名命中，目录里的同名图先到先得', () => {
+// 原先这条断言玩家层是「文件名索引」（`x` 命中 `My Skin/sb/x.png`）。官方玩家皮肤同样按完整相对路径查（`RealmBackedResourceStore.cs:48-75`），
+// 只是导入时先剥掉全部文件共有的包装文件夹（`RealmArchiveModelImporter.cs:517-525`）；文件名索引让子目录里的图能被只问文件名的元素误命中，
+// 也让带目录的查找名（mania `NoteImage0: mania/note1`）永远找不到。现在断言官方语义。
+test('玩家 .osk 皮肤层：压缩包多包一层目录时剥掉它，之后按完整相对路径命中；子目录里的图不被只问文件名的元素命中', () => {
   const result = loadOsk(zipSync({ 'My Skin/HitCircle.png': new TextEncoder().encode('wrapped-circle'), 'My Skin/sb/x.png': new TextEncoder().encode('wrapped-x') }))
   assert.equal(result.ok, true)
   if (!result.ok) return
   assert.equal(decodeDataUri(result.skin.getTextureUrl('hitcircle')!), 'wrapped-circle')
-  assert.equal(decodeDataUri(result.skin.getTextureUrl('x')!), 'wrapped-x', '玩家层仍是文件名索引（带目录的名字另说，不在 48t 范围）')
+  assert.equal(result.skin.getTextureUrl('x'), null)
+  assert.equal(decodeDataUri(result.skin.getTextureUrl('sb/x')!), 'wrapped-x')
 })
 
 test('buildBeatmapSkinLayer：不探测 @2x 高清变体（官方 LegacyBeatmapSkin.AllowHighResolutionSprites=false，"matches stable"）', () => {

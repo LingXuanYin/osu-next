@@ -141,3 +141,86 @@ test('loadOsk：skin.ini 文件在但字节不是合法 UTF-8 时仍按"在、�
   if (!result.ok) return
   assert.equal(result.skin.getConfig<number>('Version'), 1.0)
 })
+
+// skin.ini 按与素材相同的索引找（官方 `Skin.cs:100` 的 `store.GetStream("skin.ini")`，store 的键是剥掉公共前缀后的完整相对路径）：
+// 只认根目录那份，`__MACOSX/` 里的、子目录里的都不算。
+test('loadOsk：__MACOSX/skin.ini 排在前面也不盖掉根目录的 skin.ini', () => {
+  const zip = zipSync({
+    '__MACOSX/skin.ini': textBytes('[General]\nName: Mac Fork\n'),
+    'skin.ini': textBytes('[General]\nName: Root\n'),
+    'cursor.png': textBytes('cursor-bytes'),
+  })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.name, 'Root')
+})
+
+test('loadOsk：子目录里的 skin.ini 不盖掉根目录（或包装文件夹根）的 skin.ini', () => {
+  const plain = loadOsk(zipSync({
+    'Extra/skin.ini': textBytes('[General]\nName: Extra\n'),
+    'skin.ini': textBytes('[General]\nName: Root\n'),
+  }))
+  assert.equal(plain.ok, true)
+  if (!plain.ok) return
+  assert.equal(plain.name, 'Root')
+
+  const wrapped = loadOsk(zipSync({
+    'Wrap/Extra/skin.ini': textBytes('[General]\nName: Extra\n'),
+    'Wrap/skin.ini': textBytes('[General]\nName: Wrapped Root\n'),
+    'Wrap/cursor.png': textBytes('cursor-bytes'),
+  }))
+  assert.equal(wrapped.ok, true)
+  if (!wrapped.ok) return
+  assert.equal(wrapped.name, 'Wrapped Root')
+})
+
+test('loadOsk：只有子目录里有 skin.ini 时按「包里没有 skin.ini」处理，版本取最新（Skin.cs:108-116）', () => {
+  const result = loadOsk(zipSync({
+    'Extra/skin.ini': textBytes('[General]\nName: Extra\nVersion: 1.0\n'),
+    'cursor.png': textBytes('cursor-bytes'),
+  }))
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.name, '')
+  assert.equal(result.skin.getConfig<number>('Version'), 2.7)
+})
+
+test('loadOsk：4K mania 皮肤的 NoteImage/KeyImage/StageLeft 与字体前缀指向子目录（包了一层文件夹、含 __MACOSX）时都能取到图；files 仍是原始条目名', () => {
+  const ini = [
+    '[General]',
+    'Name: Subdir Mania',
+    '[Fonts]',
+    'HitCirclePrefix: fonts/num/d',
+    'ScorePrefix: mania/digits/c',
+    '[Mania]',
+    'Keys: 4',
+    'NoteImage0: mania/lanes/n0',
+    'KeyImage0: mania/keys/k0',
+    'StageLeft: mania\\edge\\l',
+    '',
+  ].join('\n')
+  const zip = zipSync({
+    'Wrap/skin.ini': textBytes(ini),
+    'Wrap/mania/lanes/n0.png': textBytes('note-n0'),
+    'Wrap/mania/keys/k0.png': textBytes('key-k0'),
+    'Wrap/mania/edge/l.png': textBytes('edge-l'),
+    'Wrap/mania/digits/c-0.png': textBytes('score-0'),
+    'Wrap/fonts/num/d-1.png': textBytes('hit-1'),
+    '__MACOSX/Wrap/._skin.ini': textBytes('mac'),
+  })
+  const result = loadOsk(zip)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.name, 'Subdir Mania')
+  const mania = result.skin.getConfig<{ imageLookups: Record<string, string> }>('Mania:4')!
+  const decode = (url: string | null): string => (url === null ? 'null' : Buffer.from(url.slice(url.indexOf(',') + 1), 'base64').toString('utf8'))
+  assert.equal(decode(result.skin.getTextureUrl(mania.imageLookups.NoteImage0!)), 'note-n0')
+  assert.equal(decode(result.skin.getTextureUrl(mania.imageLookups.KeyImage0!)), 'key-k0')
+  assert.equal(decode(result.skin.getTextureUrl(mania.imageLookups.StageLeft!)), 'edge-l')
+  assert.equal(decode(result.skin.getTextureUrl(`${result.skin.getFontsConfig().scorePrefix}-0`)), 'score-0')
+  assert.equal(decode(result.skin.getTextureUrl(`${result.skin.getFontsConfig().hitCirclePrefix}-1`)), 'hit-1')
+  // 存库用的文件表不变：仍是压缩包里的原始条目名
+  assert.ok(result.files.has('Wrap/mania/lanes/n0.png'))
+  assert.ok(result.files.has('__MACOSX/Wrap/._skin.ini'))
+})

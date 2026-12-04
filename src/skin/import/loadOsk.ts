@@ -6,7 +6,7 @@
 import { unzipSync } from 'fflate'
 import { parseSkinIni } from '../ini/legacySkinDecoder.ts'
 import { parseManiaSkinIni } from '../ini/legacyManiaSkinDecoder.ts'
-import { LegacySkinLayer, resolveUserSkinComboColours } from './LegacySkinLayer.ts'
+import { indexSkinArchiveFiles, LegacySkinLayer, resolveUserSkinComboColours } from './LegacySkinLayer.ts'
 
 export interface LoadOskSuccess {
   ok: true
@@ -32,20 +32,19 @@ export type LoadOskResult = LoadOskSuccess | LoadOskFailure
  */
 const MISSING_SKIN_INI_VERSION_TEXT = '[General]\nVersion: latest\n'
 
-/** 返回包里 `skin.ini` 的文本；包里没有这个条目时返回 `null`，与"文件在、内容为空"区分开。 */
-function findSkinIniText(files: Map<string, Uint8Array>): string | null {
-  for (const [path, bytes] of files) {
-    if (path.toLowerCase().endsWith('skin.ini')) {
-      try {
-        return new TextDecoder('utf-8').decode(bytes)
-      } catch {
-        // 非 fatal 模式的 `TextDecoder` 对非法 UTF-8 只会替换成 U+FFFD、不抛，这里只是兜底。
-        // 文件确实在，所以按"在、内容为空"处理（版本 1.0），不能当成"没有 skin.ini"（版本最新）。
-        return ''
-      }
-    }
+/** 返回包里 `skin.ini` 的文本；包里没有这个条目时返回 `null`，与"文件在、内容为空"区分开。
+ *  只认根目录（剥掉包装文件夹之后）的那份：官方 `Skin.cs:100` 从皮肤的文件 store 里按名字 `skin.ini` 取，store 的键与素材同一套
+ *  （`indexSkinArchiveFiles`），`__MACOSX/skin.ini`、`Extra/skin.ini` 都不是它。`files` 本身（存库、判重用）保持原始条目名。 */
+function findSkinIniText(files: ReadonlyMap<string, Uint8Array>): string | null {
+  const bytes = indexSkinArchiveFiles(files).get('skin.ini')
+  if (bytes === undefined) return null
+  try {
+    return new TextDecoder('utf-8').decode(bytes)
+  } catch {
+    // 非 fatal 模式的 `TextDecoder` 对非法 UTF-8 只会替换成 U+FFFD、不抛，这里只是兜底。
+    // 文件确实在，所以按"在、内容为空"处理（版本 1.0），不能当成"没有 skin.ini"（版本最新）。
+    return ''
   }
-  return null
 }
 
 /**

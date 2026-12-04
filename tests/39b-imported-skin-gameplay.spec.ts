@@ -30,6 +30,10 @@ import { normaliseComboColour } from '../src/skin/import/hspaColour.ts'
 import { HitResult } from '../src/scoring/hitResult.ts'
 import { DEFAULT_COMBO_COLOUR_NORMALISATION_AMOUNT } from '../src/skin/import/ComposedSkin.ts'
 import { importSkinViaSettings } from './helpers/skinImport'
+import { buildSubdirManiaOsuText, buildSubdirManiaSkinOsk, SUBDIR_KEY_IMAGES, SUBDIR_NOTE_IMAGES } from './helpers/skin39c-mania'
+import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
+import { importOszAndStart as importManiaOszAndStart } from './helpers/maniaScroll20b'
+import { pauseOnce, seekPaused } from './helpers/catch19f-page'
 
 // ---------------------------------------------------------------------
 // 纯色/透明 PNG 构造（与 `tests/36b-storyboard-gameplay.spec.ts` 同一套手写编码器，逐字复用）
@@ -524,5 +528,34 @@ test('导入的皮肤真正应用到游玩：命中圈纹理+连击色确为夹�
   const matched = hitSoundStarts.filter((s) => !s.loop && Math.abs(s.duration - fixtureDurationSec) < 0.01)
   expect(matched.length, `应该至少启动过一个时长约 ${fixtureDurationSec}s 的一次性音源（夹具皮肤的 normal-hitnormal.wav），实际全部启动记录：${JSON.stringify(hitSoundStarts)}`).toBeGreaterThan(0)
 
+  expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
+})
+
+// 导入的 mania 皮肤 `[Mania]` 图名指向子目录（`NoteImage0: mania/lanes/n0`），压缩包还包了一层文件夹、带 `__MACOSX/` 残留：
+// 官方导入剥掉包装文件夹、去掉系统文件（`RealmArchiveModelImporter.cs:517-525`、`ZipArchiveReader.cs:87`），按完整相对路径查（`RealmBackedResourceStore.cs:48-75`）。
+// 走真实入口（设置页导入 → 选歌页导入谱面 → 开局），读渲染器的逐列贴图钩子 `__owManiaColumns`（只报告已解码好的导入贴图）。
+// 截图只作视觉循环的证据（附件），不读像素。
+test('导入的 4K mania 皮肤：NoteImage/KeyImage 指向子目录、包了一层文件夹时每列音符与按键取到导入的图，不是空', async ({ page }, testInfo) => {
+  const errors = collectPageErrors(page)
+  await installTrackTimeCapture(page)
+  await gotoSongSelect(page)
+  await importSkinViaSettings(page, buildSubdirManiaSkinOsk())
+  await importManiaOszAndStart(page, buildOsz22h4('fixture-39b-subdir-mania', buildSubdirManiaOsuText(), 24000))
+  await pauseOnce(page)
+  await seekPaused(page, 600)
+
+  const readNames = (): Promise<{ notes: (string | null)[]; keys: (string | null)[] } | null> =>
+    page.evaluate(() => {
+      const fn = (window as unknown as { __owManiaColumns?: () => readonly { note: string | null; keyUp: string | null }[] }).__owManiaColumns
+      if (!fn) return null
+      const cols = fn()
+      return { notes: cols.map((c) => c.note), keys: cols.map((c) => c.keyUp) }
+    })
+  await expect
+    .poll(readNames, { timeout: 15000, message: '每列音符与按键应取到导入皮肤子目录里的图（钩子只报告已解码好的导入贴图）' })
+    .toEqual({ notes: [...SUBDIR_NOTE_IMAGES], keys: [...SUBDIR_KEY_IMAGES] })
+
+  await waitForNextRenderFrame(page)
+  await testInfo.attach('subdir-mania-4k.png', { body: await page.screenshot(), contentType: 'image/png' })
   expect(errors, `页面错误:\n${errors.join('\n')}`).toEqual([])
 })
