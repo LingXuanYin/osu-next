@@ -521,17 +521,31 @@
 
         <!-- 底部 55 高的一条（`:144-204`）：中间是上一首 / 播放暂停 / 下一首，左边是随机。 -->
         <div class="transport">
-          <button
-            type="button"
-            class="shuffle"
-            class:is-active={snapshot.shuffled}
-            onclick={() => jukebox.toggleShuffle()}
-            aria-pressed={snapshot.shuffled}
-            use:hoverClickSounds={{ set: 'button', tag: 'jukebox-shuffle' }}
-            data-testid="jukebox-shuffle"
-          >
-            {t(ShellStrings.jukeboxShuffle)}
-          </button>
+          {#if snapshot.radio}
+            <!-- #87 漫游电台：队列是漫游台的流（只进不退、不洗牌），随机钮的位置换成电台标记；在播的那张还在下载时显示缓冲进度。
+                 有意偏离官方，见 #87：官方的队列永远是整座库（`MusicController.cs:459-464`）。 -->
+            <span class="radio-tag" class:is-buffering={snapshot.radioBuffering !== null} data-testid="jukebox-radio" role="status">
+              {#if snapshot.radioBuffering === null}
+                {t(ShellStrings.jukeboxRadio)}
+              {:else if snapshot.radioBuffering.progress === null}
+                {t(ShellStrings.jukeboxBufferingUnknown)}
+              {:else}
+                {t(ShellStrings.jukeboxBuffering, { percent: Math.round(snapshot.radioBuffering.progress * 100) })}
+              {/if}
+            </span>
+          {:else}
+            <button
+              type="button"
+              class="shuffle"
+              class:is-active={snapshot.shuffled}
+              onclick={() => jukebox.toggleShuffle()}
+              aria-pressed={snapshot.shuffled}
+              use:hoverClickSounds={{ set: 'button', tag: 'jukebox-shuffle' }}
+              data-testid="jukebox-shuffle"
+            >
+              {t(ShellStrings.jukeboxShuffle)}
+            </button>
+          {/if}
           <div class="transport-centre">
             <button
               type="button"
@@ -812,6 +826,23 @@
   .transport .shuffle {
     position: absolute;
     left: calc(var(--s1) * 10);
+  }
+
+  /* #87 电台标记：占随机钮的位置，不是按钮（无边框、无底色），强调色一条竖线标出「这是漫游台的流」。 */
+  .transport .radio-tag {
+    position: absolute;
+    left: calc(var(--s1) * 10);
+    padding-left: calc(var(--s1) * 7);
+    border-left: calc(var(--s1) * 2) solid var(--accent);
+    color: var(--text-secondary);
+    font-family: var(--font-family-base);
+    font-size: calc(var(--s1) * 12);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .transport .radio-tag.is-buffering {
+    color: var(--accent-subtle);
   }
 
   .shuffle.is-active {

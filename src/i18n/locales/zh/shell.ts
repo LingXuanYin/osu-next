@@ -28,6 +28,9 @@ export default {
   'shell.jukebox.queue_empty': '播放列表是空的',
   'shell.jukebox.playlist': '播放列表',
   'shell.jukebox.seek': '播放进度',
+  'shell.jukebox.radio': '漫游电台',
+  'shell.jukebox.buffering': '缓冲中 {percent}%',
+  'shell.jukebox.buffering_unknown': '缓冲中',
 
   'shell.notifications.error': '错误通知',
   'shell.notifications.progress': '进度通知',

@@ -28,8 +28,8 @@ import type { RoamCard, RoamFilters, RoamPlayInfo, RoamSet } from './types.ts'
 export type NextPhase = 'none' | 'preparing' | 'ready' | 'failed'
 /** `cancelled`（#87 PR-C）：下载中被玩家取消（通知卡的关闭钮走 `downloadManager.cancel`），不是失败：界面回到空闲，不报「下载失败」。 */
 export type PlayResult = 'started' | 'failed' | 'cancelled' | 'ignored'
-/** 卡离开流的原因（PR ① 只有这两种；电台的 `listened`、辅助局的 `assisted` / `auto` 在后续 PR）。 */
-export type ConsumeOutcome = 'played' | 'skipped'
+/** 卡离开流的原因。`listened`：漫游电台把它整首放完了（`radio.ts`）。辅助局的 `assisted` / `auto` 在后续 PR。 */
+export type ConsumeOutcome = 'played' | 'skipped' | 'listened'
 
 /** 下载管理（`DownloadManager`）里漫游用得到的那一部分。`source` 让 PR-B 把漫游下载和谱面列表的 `presentAfterDownload` 隔开。 */
 export interface RoamDownloads {
@@ -93,6 +93,10 @@ export interface RoamSession {
   /** ▶：不可用（库里、缓存里都没有）就先下载（来源 roam），好了再 present `{ beatmapId, start: true }`。 */
   play(beatmapId: number): Promise<PlayResult>
   skip(beatmapId: number): Promise<void>
+  /** #87 电台：在播的这张整首放完了，按「听过」前进一格。有一局正开在它上面时不动（那张正要开局）。 */
+  listen(beatmapId: number): Promise<void>
+  /** #87 预下载窗口（`prefetch.ts`）替会话下了这一集：历史里照样标「漫游下载的」。 */
+  noteDownload(onlineSetId: number): void
   /** 在跑的那一局没到结算就离开（暂停菜单退出、失败后退出、过渡屏 Esc）：不前进，卡留在台上标「试过」。 */
   abandon(): void
   /** 开局：命中 playing 就预下载下一张。 */
@@ -124,6 +128,8 @@ export interface RoamSessionDeps {
   present(setId: string, options: { beatmapId: number; md5: string; start: true }): void
   /** 流前进了一格（本趟的「第 N 首」据此计数）。 */
   onAdvance?(card: RoamCard, outcome: ConsumeOutcome): void
+  /** #87：开局时能不能预下载这一集（预下载窗口的预算，`prefetch.ts`）。缺省都能。缓存上限 1 时窗口只有在播的那张，开局时不再下下一张。 */
+  mayPrefetch?(onlineSetId: number): boolean
   snapshots: KvStore<RoamSessionSnapshot>
   history: RoamHistory
   now(): number
@@ -307,6 +313,11 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     if (target !== null && sameCard(target, next)) return
     if (target !== null && phase === 'preparing' && target.set.setId !== next.set.setId) deps.downloads.cancel(target.set.setId)
     clearTarget()
+    if (deps.mayPrefetch?.(next.set.setId) === false) {
+      // 预算不够（缓存上限太小）：不预下载，结算页 Next 时现下。
+      notify()
+      return
+    }
     target = next
     phase = 'preparing'
     notify()
@@ -439,6 +450,19 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
         clearTarget()
       }
       await advance(card, 'skipped')
+    },
+
+    async listen(beatmapId) {
+      const card = cardOf(beatmapId)
+      if (card === null) return
+      if (playing !== null && sameCard(playing, card)) return
+      await advance(card, 'listened')
+    },
+
+    noteDownload(onlineSetId) {
+      if (downloaded.has(onlineSetId)) return
+      downloaded.add(onlineSetId)
+      persist()
     },
 
     abandon() {

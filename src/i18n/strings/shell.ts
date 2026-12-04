@@ -45,6 +45,11 @@ export const ShellStrings = {
   jukeboxPlaylist: msg('shell.jukebox.playlist', 'Playlist'),
   /** 132：进度条的可读名（官方 `HoverableProgressBar`，没有文字）。 */
   jukeboxSeek: msg('shell.jukebox.seek', 'Seek'),
+  /** #87：点唱机在漫游电台模式（队列是漫游台的流，不是整座库）。 */
+  jukeboxRadio: msg('shell.jukebox.radio', 'Roam radio'),
+  /** #87：电台在播的那张还在下载，试听顶着。 */
+  jukeboxBuffering: msg('shell.jukebox.buffering', 'Buffering {percent}%'),
+  jukeboxBufferingUnknown: msg('shell.jukebox.buffering_unknown', 'Buffering'),
 
   // ---- 通知托盘（`NotificationTray.svelte`）----
   notificationError: msg('shell.notifications.error', 'Error notification'),

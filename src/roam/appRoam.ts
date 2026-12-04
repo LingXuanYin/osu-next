@@ -40,6 +40,26 @@ export interface AppRoamOptions {
 /** 设置里存的漫游过滤条件（读回来先过校验）。 */
 export const currentRoamFilters = () => sanitizeRoamFilters(getSetting(SETTINGS_SCHEMA.roamFilters))
 
+// ---- #87 漫游的联网闸门：进漫游台打开，离开漫游（`appRadio.ts` 的 `leaveRoam`）关上 --------------------------------------------
+// 补给（翻页搜索）一轮要好几页、每页隔 1.5 s；离开漫游时还在翻的那一轮随闸门中止，非漫游的屏幕不再有漫游的搜索。
+let egress = new AbortController()
+export function openRoamEgress(): void {
+  if (egress.signal.aborted) egress = new AbortController()
+}
+export function closeRoamEgress(): void {
+  egress.abort()
+}
+/** 补给用的信号：调用方给的与闸门的合起来。 */
+function egressSignal(signal: AbortSignal | undefined): AbortSignal {
+  return signal === undefined ? egress.signal : AbortSignal.any([signal, egress.signal])
+}
+
+/** #87：开局时能不能预下载下一张（预下载窗口的预算，`appRadio.ts` 登记）。没登记时都能。 */
+let prefetchGate: ((onlineSetId: number) => boolean) | null = null
+export function setRoamPrefetchGate(gate: ((onlineSetId: number) => boolean) | null): void {
+  prefetchGate = gate
+}
+
 /** 两个库（建库句柄不开库：idb-keyval 第一次读写时才打开）。 */
 export const ROAM_HISTORY_DB = 'osu-web-roam-history'
 export const ROAM_SESSION_DB = 'osu-web-roam-session'
@@ -69,7 +89,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
 
   // 池与会话互相要对方的数：池要「还没给过的达标候选数」，会话要池里的集合。`session` 在池之后赋值，调用都发生在装配完成之后。
   let session: RoamSession | null = null
-  const pool = createCandidatePool({
+  const rawPool = createCandidatePool({
     search: (rotation, signal) => searcher.search(rotation, signal),
     freshQualified: () => session?.freshQualified() ?? 0,
     waterLevel: () => waterLevelFor(currentRoamFilters().listSize),
@@ -79,6 +99,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     // 每落一页先把列表补出来（不等补给走完，翻到水位可能要好几页、每页间隔 1.5 s）。
     onPageMerged: () => session?.topUp(),
   })
+  const pool: CandidatePool = { ...rawPool, ensureWater: (signal) => rawPool.ensureWater(egressSignal(signal)) }
 
   session = createRoamSession({
     pool,
@@ -99,6 +120,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
       options.present(setId, o)
     },
     onAdvance: () => advanceRoamTrip(),
+    mayPrefetch: (onlineSetId) => prefetchGate?.(onlineSetId) ?? true,
     snapshots,
     history,
     now: () => Date.now(),

@@ -425,3 +425,29 @@ test('#87 漫游来源的下载一律优先无视频版（决策 1），不看�
     { setId: 2, noVideo: false },
   ])
 })
+
+test('#87 cancelSource：取消这个来源的全部下载（在跑的与排队的），别的来源与被列表升级过的不动', async () => {
+  const { manager, log } = harness(async (c, o) => {
+    await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
+    return outcome(`${c.setId}.osz`)
+  })
+  const running = manager.request(card(1), 'roam')
+  const queuedRoam = manager.request(card(2), 'roam')
+  void manager.request(card(3), 'listing')
+  void manager.request(card(4), 'roam')
+  void manager.request(card(4), 'listing') // 列表里又点了一次：升为列表来源
+  await new Promise((r) => setTimeout(r, 5))
+  assert.equal(manager.sourceOf(1), 'roam')
+  assert.equal(manager.sourceOf(4), 'listing')
+  manager.cancelSource('roam')
+  await running
+  await queuedRoam
+  assert.equal(manager.viewOf(1), null)
+  assert.equal(manager.viewOf(2), null)
+  assert.notEqual(manager.viewOf(3), null, '列表的下载照常排着')
+  assert.notEqual(manager.viewOf(4), null, '升级成列表的不取消')
+  assert.equal(manager.sourceOf(1), null)
+  assert.ok(!log.some((l) => l.startsWith('import:1') || l.startsWith('import:2')))
+  manager.cancel(3)
+  manager.cancel(4)
+})

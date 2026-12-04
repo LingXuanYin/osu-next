@@ -52,6 +52,10 @@ export interface DownloadManager {
    *  返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。 */
   request(card: ListingCard, source: DownloadSource): Promise<void>
   cancel(setId: number): void
+  /** #87：取消这个来源的全部下载（排队的与在跑的）。离开漫游时 `cancelSource('roam')`：非漫游的游玩零请求。被谱面列表升级成 `listing` 的不取消。 */
+  cancelSource(source: DownloadSource): void
+  /** 这个集合在排 / 在跑的那次下载的来源；没有为 `null`。 */
+  sourceOf(setId: number): DownloadSource | null
   viewOf(setId: number): DownloadView | null
   subscribe(listener: (setId: number, view: DownloadView | null) => void): () => void
   /** 73a：一批下载全部结束（队列空：最后一个无论成功、失败还是取消）时通知一次，参数是这一批里最后导入成功的集合号；这一批一个都没成功就不通知。
@@ -213,6 +217,10 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       // 还在排队的：立刻回到空闲，不等轮到它。
       if (views.get(setId)?.phase === 'queued') setView(setId, null)
     },
+    cancelSource(source) {
+      for (const [setId, entry] of [...running]) if (entry.source === source) manager.cancel(setId)
+    },
+    sourceOf: (setId) => running.get(setId)?.source ?? null,
     viewOf: (setId) => views.get(setId) ?? null,
     subscribe(listener) {
       listeners.add(listener)

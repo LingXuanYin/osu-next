@@ -21,7 +21,7 @@ export interface RoamHistoryEntry {
   readonly mode: RulesetId
   /** epoch 毫秒。 */
   readonly at: number
-  readonly outcome: 'recommended' | 'played' | 'skipped'
+  readonly outcome: 'recommended' | 'played' | 'skipped' | 'listened'
   /** 这一集是漫游下载进库的（不是本来就在库里）。 */
   readonly viaRoam: boolean
   /** 这一局的 mod 缩写（只有 `played` 带）。 */

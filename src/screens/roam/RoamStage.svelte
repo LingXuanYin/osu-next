@@ -8,7 +8,9 @@
   // 调谐（T）、巡航记录（H）、Mods 是右侧 360 单位的抽屉，停在页脚之上；抽屉开着时左侧照样看得到时长、BPM 与试听进度。
   //
   // 开始游玩：库里没有就先下载（来源 `roam`，按钮里显示进度），导入完由引擎的 `present` 交给 `App.svelte` 的 `startRoamPlay` 直接进过渡屏（不经选歌页），用当前选中的 mods。
-  // 换一首（→）：当前卡标「跳过」，立即换到下一张。切卡就试听新卡（同谱面列表的试听播放器：点唱机让位，离开本屏时还原）。
+  // 换一首（→）：当前卡标「跳过」，立即换到下一张。
+  // 漫游电台（#87 PR ②）：在播的卡经工具栏的点唱机放完整首（标题、艺术家、完整进度都在点唱机上），放完按「听过」换下一张；还没下好时官方试听顶着（循环），
+  // 这一行显示「缓冲中 x%」。暂停、拖动、下一首与点唱机浮层是同一个点唱机。控制器在 `src/roam/radio.ts`，这里只读状态、转发操作。
 
   import { onMount, untrack } from 'svelte'
   import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
@@ -46,6 +48,9 @@
     type AppRoam,
   } from '../../roam/appRoam.ts'
   import { applyRoamCacheLimit, currentRoamCacheLimit, roamCache } from '../../roam/appRoamCache.ts'
+  import { enterRoam, roamRadio, roamStageHidden } from '../../roam/appRadio.ts'
+  import { radioTrackId } from '../../roam/radio.ts'
+  import { jukebox } from '../../shell/jukebox.ts'
   import { pushError } from '../../shell/notifications.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
   import type { WaterResult } from '../../roam/pool.ts'
@@ -139,6 +144,7 @@
     tried = new Set()
     lastWater = null
     void arrive()
+    enterRoam() // 删全部之后电台跟着新会话重新进来
   }
 
   const stage = $derived(stageCardsOf(cards))
@@ -235,8 +241,10 @@
   const startState = $derived.by((): StartState => {
     if (card === null) return { kind: 'idle', progress: null }
     const view = viewOf(card.set.setId)
-    if (view?.phase === 'queued' || view?.phase === 'downloading') return { kind: 'downloading', progress: view.progress }
-    if (view?.phase === 'importing') return { kind: 'importing', progress: 1 }
+    // #87：上台就在后台预下载（电台与预下载窗口）。玩家没按开始时按钮照常可按（按下去等同一次下载，不另起），进度显示在电台那一行；按了才把进度挪到按钮上。
+    const pressed = pending === card.diff.beatmapId
+    if (pressed && (view?.phase === 'queued' || view?.phase === 'downloading')) return { kind: 'downloading', progress: view.progress }
+    if (pressed && view?.phase === 'importing') return { kind: 'importing', progress: 1 }
     if (failed === card.diff.beatmapId || view?.phase === 'failed') return { kind: 'failed', progress: null }
     if (pending === card.diff.beatmapId) return { kind: 'starting', progress: null }
     return { kind: 'idle', progress: null }
@@ -281,22 +289,95 @@
     if (session.list().length < currentRoamFilters().listSize && !filling) void fill()
   }
 
-  // ---- 试听：切卡就放新卡的试听；离开本屏停掉（点唱机按先前状态还原） -------------------------------------------------------------
-  let previewTime = $state<number | null>(null)
-  let previewProgress = $state(0)
-  let previewFailed = $state(false)
-  $effect(() => {
+  // ---- 漫游电台（#87）：在播的卡经点唱机放完整首；还没下好时官方试听顶着（循环），这一行显示缓冲进度（Q8）--------------------------------
+  // 放什么、什么时候换由电台控制器管（`src/roam/radio.ts`，装配在 `appRadio.ts`）；这里只读状态、转发暂停与拖动。点唱机浮层的暂停、拖动、下一首与这里是同一个点唱机，两边自然同步。
+  type AirKind = 'none' | 'buffering' | 'playing' | 'paused' | 'failed'
+  /** `sounding`：此刻在出声（放完整首没暂停，或缓冲中试听没暂停）。 */
+  let air = $state<{ kind: AirKind; timeMs: number; lengthMs: number; percent: number | null; progress: number; sounding: boolean }>({ kind: 'none', timeMs: 0, lengthMs: 0, percent: null, progress: 0, sounding: false })
+  /** 每帧读一次电台、点唱机与试听（只在本屏挂着时跑）。 */
+  function readAir(): void {
     const c = card
-    untrack(() => {
-      previewProgress = 0
-      previewTime = null
-      if (c === null) {
-        previews.stop()
-        return
+    const state = roamRadio()?.state()
+    if (c === null || state === undefined || state.beatmapId !== c.diff.beatmapId) {
+      if (air.kind !== 'none') air = { kind: 'none', timeMs: 0, lengthMs: 0, percent: null, progress: 0, sounding: false }
+      return
+    }
+    if (state.phase === 'failed') {
+      air = { kind: 'failed', timeMs: 0, lengthMs: 0, percent: null, progress: 0, sounding: false }
+      return
+    }
+    if (state.phase === 'buffering') {
+      const p = previews.position()
+      const ofThis = p !== null && p.setId === c.set.setId
+      air = {
+        kind: 'buffering',
+        timeMs: ofThis ? p.time * 1000 : 0,
+        lengthMs: ofThis && p.duration !== null ? p.duration * 1000 : 0,
+        percent: state.progress === null ? null : Math.round(state.progress * 100),
+        progress: ofThis && p.duration !== null && p.duration > 0 ? Math.min(1, p.time / p.duration) : 0,
+        sounding: previews.sounding(),
       }
-      if (previews.state().playing !== c.set.setId) void previews.toggle(c.set.setId, c.set.previewUrl)
-    })
+      return
+    }
+    const snap = jukebox.getSnapshot()
+    const current = snap.currentIndex >= 0 ? snap.queue[snap.currentIndex] : undefined
+    if (state.phase !== 'playing' || current?.id !== radioTrackId(c.set.setId)) {
+      if (air.kind !== 'none') air = { kind: 'none', timeMs: 0, lengthMs: 0, percent: null, progress: 0, sounding: false }
+      return
+    }
+    const timeMs = jukebox.currentTimeMs()
+    const lengthMs = jukebox.currentLengthMs()
+    air = { kind: snap.playing ? 'playing' : 'paused', timeMs, lengthMs, percent: null, progress: lengthMs > 0 ? Math.min(1, timeMs / lengthMs) : 0, sounding: snap.playing }
+  }
+  const airSeekable = $derived(air.kind === 'playing' || air.kind === 'paused')
+  const airText = $derived.by(() => {
+    switch (air.kind) {
+      case 'buffering':
+        return air.percent === null ? t(RoamStrings.bufferingUnknown) : t(RoamStrings.buffering, { percent: air.percent })
+      case 'playing':
+        return t(RoamStrings.onAir, { time: formatClock(air.timeMs / 1000), length: formatClock(air.lengthMs / 1000) })
+      case 'paused':
+        return t(RoamStrings.onAirPaused, { time: formatClock(air.timeMs / 1000), length: formatClock(air.lengthMs / 1000) })
+      case 'failed':
+        return t(RoamStrings.radioFailed)
+      default:
+        return null
+    }
   })
+  /** 暂停 / 接着放：同点唱机浮层的播放键（缓冲中暂停的是顶着的试听）。 */
+  function toggleAir(): void {
+    jukebox.togglePlayPause()
+  }
+  /** 拖动 / 点进度条：同点唱机浮层的进度条（只在放完整曲目时可拖）。 */
+  let airBarEl = $state<HTMLDivElement | null>(null)
+  let airDragging = false
+  function seekAirAt(clientX: number): void {
+    if (!airSeekable || airBarEl === null) return
+    const r = airBarEl.getBoundingClientRect()
+    if (r.width <= 0) return
+    const fraction = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    jukebox.seekTo(fraction * jukebox.currentLengthMs())
+  }
+  function onAirBarDown(e: PointerEvent): void {
+    if (e.button !== 0 || !airSeekable) return
+    airDragging = true
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    seekAirAt(e.clientX)
+  }
+  function onAirBarMove(e: PointerEvent): void {
+    if (airDragging) seekAirAt(e.clientX)
+  }
+  function onAirBarUp(): void {
+    airDragging = false
+  }
+  function onAirBarKey(e: KeyboardEvent): void {
+    if (!airSeekable) return
+    const step = e.key === 'ArrowLeft' ? -5000 : e.key === 'ArrowRight' ? 5000 : 0
+    if (step === 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    jukebox.seekTo(Math.min(jukebox.currentLengthMs(), Math.max(0, jukebox.currentTimeMs() + step)))
+  }
 
   // ---- 抽屉 ------------------------------------------------------------------------------------------------------------------
   type Drawer = 'tuning' | 'history' | 'mods'
@@ -458,18 +539,11 @@
       trip = tripSummaryOf(currentTripAccuracies())
       position = currentTripPosition()
     })
-    // 试听进度（每帧读播放器；只在本屏挂着时跑）。
+    // #87：电台上台（点唱机进电台模式、预下载窗口开始），从结算页回来时重新对台。电台的进度每帧读（只在本屏挂着时跑）。
+    enterRoam()
     let raf = 0
     const tick = (): void => {
-      const p = previews.position()
-      const c = card
-      if (p !== null && c !== null && p.setId === c.set.setId) {
-        previewTime = p.time
-        previewProgress = p.duration === null ? 0 : Math.min(1, p.time / p.duration)
-      } else {
-        previewTime = null
-      }
-      previewFailed = c !== null && previews.state().failed === c.set.setId
+      readAir()
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -483,7 +557,8 @@
       if (refillTimer !== null) clearTimeout(refillTimer)
       unsubscribeSession?.()
       unsubscribeSession = null
-      previews.stop()
+      // 开局、离开：电台不再跟会话换台（离开漫游由 `App.svelte` 的 `leaveRoam` 收尾：点唱机换回库、停试听、取消漫游的下载）。
+      roamStageHidden()
     }
   })
 </script>
@@ -539,11 +614,9 @@
             <span class="rs-reason-bar" aria-hidden="true"></span>
             <span class="rs-reason-text" data-testid="roam-reason">{reasonText(card)}</span>
             {#if tried.has(card.set.setId)}<span class="rs-tried" data-testid="roam-tried">{t(RoamStrings.tried)}</span>{/if}
-            {#if previewTime !== null}
-              <span class="rs-levels" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-              <span class="rs-previewing" data-testid="roam-previewing">{t(RoamStrings.previewing, { time: formatClock(previewTime) })}</span>
-            {:else if previewFailed}
-              <span class="rs-previewing">{t(RoamStrings.previewUnavailable)}</span>
+            {#if airText !== null}
+              {#if air.sounding}<span class="rs-levels" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
+              <span class="rs-previewing" class:is-buffering={air.kind === 'buffering'} data-testid="roam-air" data-kind={air.kind}>{airText}</span>
             {/if}
           </p>
           <h1 class="rs-title" data-testid="roam-title">{titleOf(card)}</h1>
@@ -567,7 +640,44 @@
               {/each}
             </div>
           {/if}
-          <div class="rs-progress" aria-hidden="true"><span class="rs-progress-fill" style:width="{previewProgress * 100}%"></span></div>
+          <div class="rs-air">
+            <button
+              type="button"
+              class="rs-air-toggle"
+              aria-label={air.sounding ? t(RoamStrings.radioPause) : t(RoamStrings.radioResume)}
+              disabled={air.kind === 'none' || air.kind === 'failed'}
+              data-testid="roam-air-toggle"
+              onclick={toggleAir}
+              use:hoverClickSounds={{ tag: 'roam-air-toggle', enabled: air.kind !== 'none' && air.kind !== 'failed' }}
+            >
+              {#if !air.sounding && air.kind !== 'none' && air.kind !== 'failed'}
+                <svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M1 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L1.9.7a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>
+              {:else}
+                <svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><rect x="1.5" y="1" width="3" height="12" rx="0.6" fill="currentColor" /><rect x="7.5" y="1" width="3" height="12" rx="0.6" fill="currentColor" /></svg>
+              {/if}
+            </button>
+            <div
+              class="rs-progress"
+              class:is-seekable={airSeekable}
+              class:is-buffering={air.kind === 'buffering'}
+              bind:this={airBarEl}
+              role="slider"
+              tabindex={airSeekable ? 0 : -1}
+              aria-label={t(RoamStrings.radioSeek)}
+              aria-disabled={!airSeekable}
+              aria-valuemin={0}
+              aria-valuemax={Math.round(air.lengthMs / 1000)}
+              aria-valuenow={Math.round(air.timeMs / 1000)}
+              data-testid="roam-air-progress"
+              onpointerdown={onAirBarDown}
+              onpointermove={onAirBarMove}
+              onpointerup={onAirBarUp}
+              onpointercancel={onAirBarUp}
+              onkeydown={onAirBarKey}
+            >
+              <span class="rs-progress-fill" style:width="{air.progress * 100}%"></span>
+            </div>
+          </div>
         </div>
       {/key}
       <div class="rs-actions">
@@ -929,6 +1039,11 @@
   .rs-previewing {
     color: var(--text-muted);
     font-weight: var(--font-weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rs-previewing.is-buffering {
+    color: var(--text-secondary);
   }
 
   .rs-title {
@@ -1014,11 +1129,72 @@
     font-weight: var(--font-weight-bold);
   }
 
-  /* 3px 的试听进度线。 */
+  /* #87 电台一行：左边一颗小的暂停 / 播放，右边 3px 的进度线（放完整首时可点、可拖；缓冲中是顶着的试听的进度，不可拖）。 */
+  .rs-air {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 10);
+    margin-top: calc(var(--ss-u) * 12);
+  }
+
+  .rs-air-toggle {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: calc(var(--ss-u) * 24);
+    height: calc(var(--ss-u) * 24);
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.25);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition:
+      background var(--duration-fast) var(--ease-out-quint),
+      border-color var(--duration-fast) var(--ease-out-quint);
+  }
+
+  .rs-air-toggle svg {
+    width: calc(var(--ss-u) * 8);
+    height: calc(var(--ss-u) * 9);
+  }
+
+  .rs-air-toggle:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.12);
+    border-color: rgb(255 255 255 / 0.4);
+  }
+
+  .rs-air-toggle:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
   .rs-progress {
+    flex: 1;
     height: 3px;
-    margin-top: calc(var(--ss-u) * 16);
     background: rgb(255 255 255 / 0.16);
+    transition: height var(--duration-fast) var(--ease-out-quint);
+  }
+
+  /* 可拖时点击区上下各扩 8px（线本身仍是 3px），悬停变粗一点。 */
+  .rs-progress.is-seekable {
+    position: relative;
+    cursor: pointer;
+  }
+
+  .rs-progress.is-seekable::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+
+  .rs-progress.is-seekable:hover,
+  .rs-progress.is-seekable:focus-visible {
+    height: 5px;
+  }
+
+  .rs-progress.is-buffering .rs-progress-fill {
+    opacity: 0.55;
   }
 
   .rs-progress-fill {

@@ -3027,3 +3027,172 @@ test('队列 = 整座库：什么都没筛到（visible 为空）时队列仍是
   assert.deepEqual(jukeboxLibraryQueue([], nonHidden, nonHidden).map((r) => r.set.id), ['s1', 's2'])
   assert.deepEqual(jukeboxLibraryQueue([], [], []), [])
 })
+
+// ---- #87 漫游电台：整库队列（#99）收起来、电台期间库的改动落在收起来的那份上、出电台原样放回 ----
+
+function radioPort(): { port: import('./jukebox.ts').JukeboxRadioPort; ended: number; nexts: number; toggles: number } {
+  const calls = { ended: 0, nexts: 0, toggles: 0 }
+  const port = {
+    onEnded: () => void calls.ended++,
+    onNext: () => void calls.nexts++,
+    onBufferingToggle: () => void calls.toggles++,
+  }
+  return Object.assign(calls, { port })
+}
+
+test('#87 电台：进电台收起整库队列；电台期间 retainPresent / addMissing / setQueue 改的是收起来的那份；出电台放回，电台曲目从不进库队列', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle() // 顺序模式
+  jb.play('b')
+  await flush()
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  assert.equal(jb.getSnapshot().radio, true)
+  assert.deepEqual(jb.getSnapshot().queue, [], '电台队列是空的，直到控制器放上在播的那张')
+
+  assert.equal(await jb.playRadio(track('roam:1'), 0), true)
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['roam:1'])
+
+  jb.retainPresent(new Set(['a', 'b'])) // 库里删了 c
+  jb.addMissing([track('a'), track('b'), track('d')]) // 库里进了 d
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['roam:1'], '电台队列不被库的同步碰')
+  assert.equal(jb.currentTrack?.id, 'roam:1')
+
+  jb.exitRadio({ keepSounding: false })
+  const snap = jb.getSnapshot()
+  assert.equal(snap.radio, false)
+  assert.deepEqual(snap.queue.map((t) => t.id), ['a', 'b', 'd'], '库的改动都落在收起来的整库队列上')
+  assert.equal(jb.currentTrack?.id, 'b', '当前位置原样放回')
+  assert.equal(snap.shuffled, false)
+  assert.ok(!snap.queue.some((t) => t.id.startsWith('roam:')))
+})
+
+test('#87 电台：电台期间 setQueue（选歌页之外的写入口）也进收起来的那份，不换掉电台的那张', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  await jb.playRadio(track('roam:1'), 0)
+  jb.setQueue([track('x'), track('y')])
+  assert.equal(jb.currentTrack?.id, 'roam:1')
+  jb.exitRadio({ keepSounding: false })
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['x', 'y'])
+})
+
+test('#87 电台：放完交给端口（会话按「听过」前进），不在库队列里步进；「下一首」也交给端口', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  const calls = radioPort()
+  jb.enterRadio(calls.port)
+  await jb.playRadio(track('roam:1'), 0)
+  const el = host.elements.at(-1)!
+  el.fireEnded()
+  assert.equal(calls.ended, 1)
+  assert.equal(jb.currentTrack?.id, 'roam:1', '没有在电台队列里换曲')
+  assert.equal(host.elements.length, 1, '没有起下一首的元素（下一张由控制器放）')
+  jb.next()
+  assert.equal(calls.nexts, 1)
+})
+
+test('#87 电台（Q7）：「上一首」= 这一首从头放，不换曲', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  await jb.playRadio(track('roam:1', 0, 120_000), 0)
+  await flush()
+  const el = host.elements.at(-1)!
+  el.currentTime = 1.5 // 刚起播 1.5 s：普通点唱机这里会切到上一首，电台照样从头放
+  jb.prev()
+  assert.equal(el.currentTime, 0)
+  assert.equal(jb.currentTrack?.id, 'roam:1')
+  assert.equal(host.elements.length, 1)
+})
+
+test('#87 电台：playRadio 的起点在建元素那一刻求值（缓冲转正时接上试听此刻的位置）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  let position = 1000
+  const started = jb.playRadio(track('roam:1', 0, 120_000), () => 40_000 + position)
+  position = 7000 // 加载期间试听又放了一段
+  await started
+  assert.equal(host.elements.at(-1)!.currentTime, 47)
+})
+
+test('#87 电台：缓冲中只显示（标题、长度、进度），不建元素；播放键交给端口（暂停 / 接着放试听）', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const calls = radioPort()
+  jb.enterRadio(calls.port)
+  jb.showRadio(track('roam:2', 0, 90_000), { progress: 0.4, sounding: true })
+  const snap = jb.getSnapshot()
+  assert.equal(snap.radioBuffering?.progress, 0.4)
+  assert.equal(snap.playing, true, '试听在顶着就算在放')
+  assert.equal(snap.seekable, false)
+  assert.equal(jb.currentLengthMs(), 90_000)
+  assert.equal(jb.currentTimeMs(), 0)
+  assert.equal(host.elements.length, 0)
+  jb.togglePlayPause()
+  assert.equal(calls.toggles, 1)
+})
+
+test('#87 电台（Q6 主菜单）：出电台时那首在响就放完：挂在库里当前曲目之后，放完接库里的下一首，之后从队列里拿掉', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle()
+  jb.play('a')
+  await flush()
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  await jb.playRadio(track('roam:1'), 0)
+  await flush()
+  const radioEl = host.elements.at(-1)!
+  jb.exitRadio({ keepSounding: true })
+  assert.equal(jb.currentTrack?.id, 'roam:1', '电台那首照常放')
+  assert.equal(jb.getSnapshot().playing, true)
+  assert.equal(radioEl.pauseCalls, 0)
+  radioEl.fireEnded()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'b', '放完接库里 a 之后的那首')
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'b', 'c'], '电台那首离开当前位置即被拿掉')
+})
+
+test('#87 电台（Q6 选歌页）：出电台不留电台那首：元素拆掉，库队列原样', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  await jb.playRadio(track('roam:1'), 0)
+  await flush()
+  const radioEl = host.elements.at(-1)!
+  jb.exitRadio({ keepSounding: false })
+  assert.equal(radioEl.src, null, '电台的元素释放了')
+  assert.equal(jb.getSnapshot().playing, false)
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'b'])
+})
+
+test('#87 电台：还没放过电台就出来（漫游台只试听过），库里那首的元素不动', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  const libEl = host.elements.at(-1)!
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  jb.exitRadio({ keepSounding: true })
+  assert.notEqual(libEl.src, null)
+  assert.equal(jb.currentTrack?.id, 'a')
+  assert.equal(jb.getSnapshot().playing, true)
+})

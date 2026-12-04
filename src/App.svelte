@@ -56,6 +56,7 @@
   import { loadLeaderboardHistory } from './scores/gameplayLeaderboardHistory.ts'
   import { library } from './storage/library.ts'
   import { roamCache, setSource } from './roam/appRoamCache.ts'
+  import { leaveRoam, roamPlayStarting } from './roam/appRadio.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -280,7 +281,10 @@
   const screenName = $derived(screen.name)
   $effect(() => {
     void screenName
-    untrack(() => previews.stop())
+    // #87：漫游台上的试听归漫游电台管（缓冲时顶着完整曲目，`src/roam/radio.ts`）；离开漫游由下面的 `leaveRoam` 停掉。
+    untrack(() => {
+      if (screenName !== 'roam') previews.stop()
+    })
   })
 
   // #91 的 `setSongSelectActive` 在 `listingOpen` 声明之后（它读 `listingOpen`，`$effect.pre` 在创建时同步跑一次，放在声明之前会撞暂时性死区）。
@@ -456,6 +460,7 @@
       if (!hasAutoplayMod(acronyms) && entry.beatmapMd5) await markPlayed(lastPlayedStore, entry.beatmapMd5)
       // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
+      roamPlayStarting() // #87：结算页上点唱机换过去的在播卡不再在后台跟会话
       playOrigin = 'roam'
       setRoamSessionAlive(true)
       setRoamPlayPin(roamCache.onlineIdOf(librarySetId))
@@ -953,6 +958,15 @@
   // 谱面列表开着时也不算：从主菜单开着列表下载，下完在背后切到选歌页，用户还在列表里，不能就此从预览点循环起来。官方没有这个浮层与「背后换屏」，这是本站的偏离
   // （产品裁定，有意偏离官方）；列表关上之后标志转真，之后的轮播选行才回预览点。
   $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select' && !listingOpen))
+  // #87 离开漫游（漫游台，或从漫游台开的局与它的结算页 → 主菜单、选歌页）：点唱机出电台换回库（主菜单让在响的那首放完，选歌页马上换，Q6），
+  // 预下载窗口解除武装，漫游来源的在途下载整批取消、漫游的联网闸门关上：之后的非漫游游玩不发漫游的请求。
+  // `$effect.pre`：要先于新挂载的选歌页在 `onMount` 里开播之前把库队列放回去（同上一条）。
+  let wasInRoam = false
+  $effect.pre(() => {
+    const inRoam = screenName === 'roam' || ((screenName === 'play' || screenName === 'results') && playOrigin === 'roam')
+    if (wasInRoam && !inRoam) untrack(() => leaveRoam(screenName === 'select' ? 'select' : 'menu'))
+    wasInRoam = inRoam
+  })
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))

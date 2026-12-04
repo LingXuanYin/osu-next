@@ -9,6 +9,9 @@ export interface PreviewAudio {
   currentTime: number
   /** 总长（秒）；元数据还没到时是 `NaN`（`HTMLMediaElement.duration`）。#87 PR-C 漫游台的试听进度读它。 */
   readonly duration?: number
+  /** #87：漫游电台缓冲时的试听循环放（Q8，`HTMLMediaElement.loop`）。 */
+  loop?: boolean
+  readonly paused?: boolean
   play(): Promise<void>
   pause(): void
   addEventListener(type: 'ended' | 'error', listener: () => void): void
@@ -23,9 +26,14 @@ export interface PreviewState {
 }
 
 export interface PreviewPlayer {
-  /** 点同一个集合停掉它，点另一个换过去。 */
-  toggle(setId: number, url: string): Promise<void>
+  /** 点同一个集合停掉它，点另一个换过去。`loop`（#87 漫游电台缓冲时的顶替，Q8）：循环放，放完不结束试听。 */
+  toggle(setId: number, url: string, options?: { readonly loop?: boolean }): Promise<void>
   stop(): void
+  /** #87：暂停 / 接着放正在试听的那一条（占用不放回：点唱机仍让着位）。没在试听是空操作。 */
+  pause(): void
+  resume(): void
+  /** #87：正在试听、且没暂停。 */
+  sounding(): boolean
   /** #87 PR-C：正在试听的那一条放到哪了（秒）与总长（不知道时 `null`）；没在试听时 `null`。漫游台每帧读它画进度线与「试听中 m:ss」。 */
   position(): { readonly setId: number; readonly time: number; readonly duration: number | null } | null
   state(): PreviewState
@@ -76,7 +84,7 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     emit()
   }
 
-  async function toggle(setId: number, url: string): Promise<void> {
+  async function toggle(setId: number, url: string, options?: { readonly loop?: boolean }): Promise<void> {
     if (playing === setId) {
       stop()
       return
@@ -87,6 +95,7 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     try {
       el = deps.create(url)
       el.volume = deps.volume()
+      if (options?.loop === true) el.loop = true
     } catch (err) {
       // 建不出播放元素：和播放失败同一条路——放回（A 换 B 时前一条已经停了，占用不能留着）、按钮上说明一句。先建后占，从空闲状态来的这次还没占过。
       console.error('[preview] cannot create the preview audio element', err)
@@ -132,6 +141,24 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
   return {
     toggle,
     stop,
+    pause() {
+      if (audio === null) return
+      audio.pause()
+      emit()
+    },
+    resume() {
+      const el = audio
+      const id = playing
+      if (el === null) return
+      void el.play().then(emit, () => {
+        if (audio !== el) return
+        halt()
+        release()
+        failed = id
+        emit()
+      })
+    },
+    sounding: () => audio !== null && audio.paused !== true,
     position() {
       if (audio === null || playing === null) return null
       const d = audio.duration
