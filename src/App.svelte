@@ -334,10 +334,11 @@
   /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
    *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
   /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
-   *  电台自动接过手的一局（`run.everAuto`）不进本趟平均准确率（同 AT 的一局：准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。 */
+   *  电台自动接过手的一局（`run.everAuto`）算本趟一首、不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。 */
   function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined): Promise<void> | null {
     if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
-    if (playOrigin === 'roam' && lastPlay?.kind === 'live' && run?.everAuto !== true) recordRoamTripResult(accuracy)
+    // 本趟 N 首算每一局打完的实况局；电台自动接过手的记 null，不进平均（Q9）。
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(run?.everAuto === true ? null : accuracy)
     const assisted = run?.kind === 'mixed' && run.human !== null ? { humanJudged: run.human.humanJudged, total: run.human.total, humanAccuracy: run.human.accuracy } : undefined
     const outcome = run === undefined || run.kind === 'human' ? undefined : run.kind === 'mixed' ? ('assisted' as const) : ('auto' as const)
     return (
@@ -349,8 +350,8 @@
 
   /** #87：漫游里选了 AT 的一局改成实况局、电台自动开着（`startRoamPlay` 置位；重试、重开沿用；每次漫游开局重新定）。 */
   let roamInitialAuto = $state(false)
-  /** #87 D4：结算页的倒数（电台自动在手时结束的一局）开的下一张也让电台自动开着。`handleRoamNext` 置位，`startRoamPlay` 一进门就取走（取走即清），
-   *  没开成（下载失败、取消、离开结算页）由 `handleRoamNext` 收尾时清掉。 */
+  /** #87 D4：结算页的倒数（电台自动在手时结束的一局）开的下一张也让电台自动开着。`handleRoamNext` 置位，`startRoamPlay` 一进门就取走（取走即清，
+   *  且只在结算页上取走时算数），没开成（下载失败、取消、离开结算页）由 `handleRoamNext` 收尾时清掉。 */
   let roamNextKeepsAuto = false
 
   async function handleRoamNext(opts?: { readonly keepAuto: boolean }): Promise<void> {
@@ -461,7 +462,8 @@
    */
   async function startRoamPlay(librarySetId: string, target: { beatmapId: number; md5: string }): Promise<void> {
     // #87 D4：结算页倒数开的这一局电台自动开着（同步取走：引擎的 `present` 同步调到这里，`handleRoamNext` 收尾才清）。
-    const keepAuto = roamNextKeepsAuto
+    // 只认结算页上开的局：下一张还在下载时玩家离开结算页、从漫游台或巡航记录「再玩一次」自己开局（不等下载，比 `handleRoamNext` 收尾早），那一局是真人局。
+    const keepAuto = roamNextKeepsAuto && screen.name === 'results'
     roamNextKeepsAuto = false
     if (roamStarting || screen.name === 'play') return
     roamStarting = true

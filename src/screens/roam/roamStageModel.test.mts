@@ -113,6 +113,13 @@ test('本趟统计：首数与平均准确率；一首都没打完时平均是 n
   assert.ok(Math.abs(s.averageAccuracy! - 0.9823) < 1e-12)
 })
 
+test('#87 Q9：电台自动接过手的一局（null）算一首，不进平均', () => {
+  const s = tripSummaryOf([1, null, 0.9646])
+  assert.equal(s.played, 3)
+  assert.ok(Math.abs(s.averageAccuracy! - 0.9823) < 1e-12)
+  assert.deepEqual(tripSummaryOf([null]), { played: 1, averageAccuracy: null })
+})
+
 test('舞台的卡：列表第一张是当前，第二张是「下一首」', () => {
   const a = card(diff({ beatmapId: 1 }))
   const b = card(diff({ beatmapId: 2 }))

@@ -1307,6 +1307,9 @@ test.describe('谱面列表（#31）', () => {
       // 巡航记录：这一局记「电台辅助」，带手打段。
       await page.getByTestId('results-back').click()
       await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
+      // Q9：这一局算本趟一首（巡航记录的角标与状态条都是 1），但不进平均（本趟只有这一局，没有「平均」）。
+      await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*1\s*$/)
+      await expect(page.getByTestId('roam-trip')).toHaveText('本趟 1 首')
       await page.getByTestId('roam-footer-history').click()
       const row = page.getByTestId('roam-history-row').first()
       await expect(row).toHaveAttribute('data-outcome', 'assisted')
@@ -1353,6 +1356,88 @@ test.describe('谱面列表（#31）', () => {
     await page.waitForTimeout(1500)
     expect(await storedScoreTitles(page)).toEqual([])
     expect(await lastPlayedKeys(page)).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  // #87 D4：倒数（或 Enter）开的下一张还在下载时离开结算页、从巡航记录「再玩一次」开局（不等下载）：这一局是真人局，不沿用「下一局电台自动开着」。
+  test('#87 电台自动打完、下一张还在下载时返回漫游台从巡航记录再玩一次：开的是真人局', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    const sets = [ROAM_AUTO_SETS[0]!, ROAM_AUTO_OSU_NEXT]
+    const fake = await installFakeMirror(page, sets, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    // 在播的这张上台就预下载：先停住所有下载，等它的请求到了只放它一个，紧接着再停住（下一张要等在播的这张下好才开始下，Q2），下一张就等在「准备中」。
+    const firstHold = fake.holdDownloads()
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => fake.pendingDownloads(), { timeout: 10_000 }).toBe(1)
+    firstHold.release()
+    const held = fake.holdDownloads()
+    await expect(page.getByTestId('roam-start')).toBeEnabled({ timeout: 20_000 })
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await expect(page.getByTestId('radio-auto-hint')).toBeVisible()
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results-next-roam-countdown')).toBeVisible()
+    // Enter：倒数在走，立即开下一张（电台自动开着）；下一张还没下好，等着。
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('results-next-roam')).toHaveAttribute('data-phase', 'waiting')
+    // 不等了：返回漫游台，在巡航记录里对刚打完的那张按「再玩一次」（缓存里已有，直接开局，不等下载）。
+    await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId('roam-footer-history').click()
+    await page.getByTestId('roam-history-replay').first().click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    await page.waitForTimeout(800)
+    await expect(page.getByTestId('radio-auto-hint'), '从巡航记录开的一局电台自动关着').toHaveCount(0)
+    held.release()
+    expect(errors).toEqual([])
+  })
+
+  // #87 Q10：调谐抽屉的「手打结算后自动下一首」打开：真人打完的一局，结算页也倒数；谱面末尾还在按的游玩键既不开也不停，倒数走完开下一张，下一局是真人局（电台自动关着）。
+  test('#87 手打结算后自动下一首：游玩键不跳过结算页，倒数走完开下一张、电台自动关着', async ({ page, baseURL }) => {
+    test.setTimeout(150_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId('roam-footer-tuning').click()
+    const toggle = page.getByTestId('roam-auto-next-after-human')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await page.getByTestId('roam-footer-tuning').click()
+    const firstTitle = (await page.getByTestId('roam-card').textContent()) ?? ''
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    // 一个圆没打（真人局），局终进结算页：倒数在走。
+    const results = page.getByTestId('results')
+    await expect(results).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results-radio-run')).toHaveCount(0)
+    const countdown = page.getByTestId('results-next-roam-countdown')
+    await expect(countdown).toBeVisible()
+    const shownAt = Date.now()
+    // 还在连打：osu! 的游玩键 Z / X 不开下一张，也不停倒数。
+    for (const key of ['z', 'x', 'z', 'x']) {
+      await page.keyboard.press(key)
+      await page.waitForTimeout(60)
+    }
+    await expect(results).toBeVisible()
+    await expect(countdown).toBeVisible()
+    // 倒数走完：开下一张，下一局电台自动关着。
+    await expect(results).toHaveCount(0, { timeout: 15_000 })
+    expect(Date.now() - shownAt, '倒数走了约 2.5 s 才离开').toBeGreaterThan(1500)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(800)
+    await expect(page.getByTestId('radio-auto-hint'), '下一局电台自动关着').toHaveCount(0)
+    expect(firstTitle.length).toBeGreaterThan(0)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })

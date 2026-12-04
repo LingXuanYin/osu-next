@@ -53,15 +53,32 @@ export type AutoNextKeyEffect = 'advance' | 'cancel' | 'ignore'
  */
 export function autoNextKeyEffect(
   state: AutoNextState,
-  key: { readonly code: string; readonly repeat: boolean; readonly bound: boolean; readonly chord?: boolean },
+  key: {
+    readonly code: string
+    readonly repeat: boolean
+    readonly bound: boolean
+    readonly chord?: boolean
+    /** 这一局是真人打完的（倒数来自「手打结算后自动下一首」，Q10），不是电台自动在手时结束的。 */
+    readonly handEnded?: boolean
+    /** 这个键是这个模式的游玩键（`resultsKeys.ts` 的 `gameplayKeyHit`）。 */
+    readonly gameplay?: boolean
+  },
 ): AutoNextKeyEffect {
   if (state.phase !== 'running' || key.repeat) return 'ignore'
   if (MODIFIER_CODES.has(key.code)) return 'ignore'
+  // Q10：真人打完的一局，谱面末尾可能还在连打：游玩键不开也不停（哪怕是 Space：mania 奇数键位的中间列）；只有 Enter / 小键盘 Enter / Space 开下一张；
+  // 有含义的键照旧停掉倒数、照原意走；其余普通键不理。
+  if (key.handEnded === true) {
+    if (key.gameplay === true) return 'ignore'
+    if (key.bound || key.chord === true || NON_ADVANCE_CODES.has(key.code) || NON_ADVANCE_PATTERN.test(key.code)) return 'cancel'
+    return HAND_ENDED_ADVANCE_CODES.has(key.code) ? 'advance' : 'ignore'
+  }
   if (key.bound || key.chord === true || NON_ADVANCE_CODES.has(key.code) || NON_ADVANCE_PATTERN.test(key.code)) return 'cancel'
   return 'advance'
 }
 
 const MODIFIER_CODES = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock', 'Fn', 'FnLock'])
+const HAND_ENDED_ADVANCE_CODES = new Set(['Enter', 'NumpadEnter', 'Space'])
 const NON_ADVANCE_CODES = new Set(['Tab', 'PrintScreen', 'ContextMenu', 'ScrollLock', 'Pause', 'NumLock'])
 /** 功能键、媒体键、音量键、浏览器键、启动键。 */
 const NON_ADVANCE_PATTERN = /^(F\d+|Media\w*|AudioVolume\w*|Browser\w*|Launch\w*)$/

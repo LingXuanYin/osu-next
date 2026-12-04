@@ -88,7 +88,7 @@
   import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
   import { resultsBackHit } from './results/resultsBack.ts'
-  import { globalShortcutHit, resultsKeyAction } from './results/resultsKeys.ts'
+  import { gameplayKeyHit, globalShortcutHit, resultsKeyAction } from './results/resultsKeys.ts'
   import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
   import { releasePointerFocus } from '../shell/pointerFocus.ts'
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
@@ -225,7 +225,10 @@
     if (handled === 'blocked' || countdown.phase !== 'running') return
     const key = physicalKeyFromKeyboardEvent(e)
     const global = key !== null && globalShortcutHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
-    const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' || global, chord: e.ctrlKey || e.altKey || e.metaKey })
+    // Q10：真人打完的一局（`keepAuto` 为假）：游玩键不开也不停，只有 Enter / 小键盘 Enter / Space 开。
+    const handEnded = autoNext?.keepAuto === false
+    const gameplay = handEnded && key !== null && mode !== undefined && gameplayKeyHit(mode, key, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+    const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' || global, chord: e.ctrlKey || e.altKey || e.metaKey, handEnded, gameplay })
     if (effect === 'cancel') autoNextState.set(cancelAutoNext(get(autoNextState)))
     else if (effect === 'advance') {
       e.preventDefault()

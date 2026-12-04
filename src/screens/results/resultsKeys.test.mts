@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chord, globalOverrideKey, type PhysicalKey, type Slot } from '../../settings/keybinds.ts'
-import { globalShortcutHit, resultsKeyAction } from './resultsKeys.ts'
+import { gameplayKeyHit, globalShortcutHit, resultsKeyAction } from './resultsKeys.ts'
 
 const hit = (trigger: PhysicalKey, held: PhysicalKey[], overrides: Record<string, readonly Slot[]> = {}, repeat = false) =>
   resultsKeyAction(trigger, new Set<PhysicalKey>([trigger, ...held]), overrides, repeat)
@@ -38,4 +38,15 @@ test('#87 D4：全局快捷键（设置、音乐控制、音量）命中；Enter
   assert.equal(g('arrowdown', []), false)
   assert.equal(g('a', []), false)
   assert.equal(g('a', [], { [globalOverrideKey('overlays', 'toggleSettings')]: [chord('a')] }), true)
+})
+
+test('#87 Q10：游玩键按模式认（osu! Z/X，taiko D/F/J/K，mania 任一键数的键）；改过的键位照改后的；Enter 不是', () => {
+  assert.equal(gameplayKeyHit('osu', 'z', {}), true)
+  assert.equal(gameplayKeyHit('osu', 'x', {}), true)
+  assert.equal(gameplayKeyHit('osu', 'enter', {}), false)
+  assert.equal(gameplayKeyHit('taiko', 'f', {}), true)
+  assert.equal(gameplayKeyHit('taiko', 'z', {}), false)
+  assert.equal(gameplayKeyHit('mania', 'space', {}), true, '奇数键位的中间列')
+  assert.equal(gameplayKeyHit('mania', 'enter', {}), false)
+  assert.equal(gameplayKeyHit('osu', 'q', {}), false)
 })

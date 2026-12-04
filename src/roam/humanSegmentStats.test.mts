@@ -1,4 +1,4 @@
-// #87 D5 / D4：电台自动接过手的一局怎么归类、手打段的统计（`humanSegmentStats.ts`），与结算页自动下一张的倒数（`screens/results/autoNextCountdown.ts`）。
+// #87 D5：电台自动接过手的一局怎么归类、手打段的统计（`humanSegmentStats.ts`）。结算页自动下一张的倒数在 `screens/results/autoNextCountdown.test.mts`。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,7 +11,6 @@ import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
 import { generateOsuAutoplayFrames } from '../replay/autoplay/osu.ts'
 import { attachRadioArbiter, type RadioArbiter } from '../replay/radioArbiter.ts'
 import { classifyRadioRun, countObjects, humanSegmentStats, resultsStateForRun, summarizeRadioRun } from './humanSegmentStats.ts'
-import { AUTO_NEXT_COUNTDOWN_MS, autoNextKeyEffect, cancelAutoNext, startAutoNext, stepAutoNext } from '../screens/results/autoNextCountdown.ts'
 
 function j(type: HitResult, maxResult: HitResult, assisted: boolean): JudgementResult {
   const r = createJudgementResult({ type, maxResult })
@@ -144,61 +143,4 @@ ${[1000, 1500, 2000, 2500, 3000, 3500].map((t) => `256,192,${t},1,0,0:0:0:0:`).j
   assert.equal(run.human!.scoreResultCounts.get(HitResult.Miss), 1)
   assert.equal(run.human!.hitEvents.length, 1)
   assert.ok(state.accuracy > 0.8, `整局的准确率 ${state.accuracy} 含自动打的五个`)
-})
-
-// ---- 自动下一张的倒数（D4、Q10、Q12）----
-
-test('倒数：不合格的局不走；合格的局第一帧起算，2.5 s 走完开一次', () => {
-  assert.deepEqual(startAutoNext(false), { phase: 'off' })
-  let s = startAutoNext(true)
-  let step = stepAutoNext(s, 10_000, false)
-  assert.deepEqual([step.progress, step.fire], [0, false])
-  s = step.state
-  step = stepAutoNext(s, 10_000 + AUTO_NEXT_COUNTDOWN_MS / 2, false)
-  assert.deepEqual([step.progress, step.fire], [0.5, false])
-  s = step.state
-  step = stepAutoNext(s, 10_000 + AUTO_NEXT_COUNTDOWN_MS, false)
-  assert.equal(step.fire, true)
-  s = step.state
-  assert.equal(stepAutoNext(s, 20_000, false).fire, false, '只开一次')
-})
-
-test('倒数：标签页隐藏时停在 0、不开；回到前台从头走', () => {
-  let s = stepAutoNext(startAutoNext(true), 0, false).state
-  s = stepAutoNext(s, 2000, false).state
-  const hidden = stepAutoNext(s, 60_000, true)
-  assert.deepEqual([hidden.progress, hidden.fire], [0, false])
-  const back = stepAutoNext(hidden.state, 61_000, false)
-  assert.deepEqual([back.progress, back.fire], [0, false])
-  assert.equal(stepAutoNext(back.state, 61_000 + AUTO_NEXT_COUNTDOWN_MS - 1, false).fire, false)
-  assert.equal(stepAutoNext(back.state, 61_000 + AUTO_NEXT_COUNTDOWN_MS, false).fire, true)
-})
-
-test('倒数：指针按下取消（留在结算页，不再走）；按键：任意键开、已有含义的键取消、重复与修饰键不理', () => {
-  const running = stepAutoNext(startAutoNext(true), 0, false).state
-  const cancelled = cancelAutoNext(running)
-  assert.equal(cancelled.phase, 'cancelled')
-  assert.equal(stepAutoNext(cancelled, 99_999, false).fire, false)
-  assert.equal(autoNextKeyEffect(running, { code: 'KeyA', repeat: false, bound: false }), 'advance')
-  assert.equal(autoNextKeyEffect(running, { code: 'Space', repeat: false, bound: false }), 'advance')
-  assert.equal(autoNextKeyEffect(running, { code: 'Escape', repeat: false, bound: true }), 'cancel')
-  assert.equal(autoNextKeyEffect(running, { code: 'KeyA', repeat: true, bound: false }), 'ignore')
-  assert.equal(autoNextKeyEffect(running, { code: 'ShiftLeft', repeat: false, bound: false }), 'ignore')
-  assert.equal(autoNextKeyEffect(cancelled, { code: 'KeyA', repeat: false, bound: false }), 'ignore')
-})
-
-test('倒数：组合键、Tab、功能键、媒体键不开下一张，停掉倒数、照原来的意思走', () => {
-  const running = stepAutoNext(startAutoNext(true), 0, false).state
-  const eff = (code: string, chord = false) => autoNextKeyEffect(running, { code, repeat: false, bound: false, chord })
-  assert.equal(eff('KeyR', true), 'cancel', 'Ctrl+R 是浏览器的刷新')
-  assert.equal(eff('KeyT', true), 'cancel')
-  assert.equal(eff('Tab'), 'cancel')
-  assert.equal(eff('F11'), 'cancel')
-  assert.equal(eff('F12'), 'cancel')
-  assert.equal(eff('MediaPlayPause'), 'cancel')
-  assert.equal(eff('AudioVolumeUp'), 'cancel')
-  assert.equal(eff('BrowserBack'), 'cancel')
-  assert.equal(eff('Enter'), 'advance')
-  assert.equal(eff('KeyZ'), 'advance')
-  assert.equal(eff('Digit1'), 'advance')
 })
