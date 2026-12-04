@@ -126,7 +126,9 @@ export const RoamStrings = {
   addTag: msg('roam.stage.add_tag', 'Add'),
   addTagPlaceholder: msg('roam.stage.add_tag_placeholder', 'a tag, then Enter'),
   removeTag: msg('roam.stage.remove_tag', 'Remove tag {tag}'),
-  tuningNote: msg('roam.stage.tuning_note', 'Changes save right away and apply from the next beatmap.'),
+  tuningNote: msg('roam.stage.tuning_note', 'Saved right away; applies from the next beatmap.'),
+  /** #87 PR-C：漫游台调谐抽屉底部的镜像提示（谱面列表顶部那条的短版：点名镜像、非官方、看得到搜索词与 IP）。 */
+  stageNotice: msg('roam.stage.notice', 'Beatmaps come from {mirrors}, unofficial third-party mirrors not run by osu! or ppy. They see your search text and IP address.'),
   historyReplay: msg('roam.stage.history_replay', 'Play again'),
   modsTitle: msg('roam.stage.mods_title', 'Mods'),
   modsNote: msg('roam.stage.mods_note', 'The same mods as song select; customisation and presets live there.'),

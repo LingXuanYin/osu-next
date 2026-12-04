@@ -119,15 +119,16 @@
     display: flex;
     flex-direction: column;
     overflow-y: auto;
-    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24) calc(var(--ss-u) * 16);
+    /* 底部留 28 单位：滚到底时最后一行不贴着抽屉底边。 */
+    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24) calc(var(--ss-u) * 28);
     scrollbar-width: thin;
   }
 
-  /* 底部小字：左对齐，右边留 150 单位（≥ 120），右下角的 logo（选歌页同一个占位）盖不到它。 */
+  /* 底部小字：左对齐，右边留 150 单位（加上抽屉自身 24 单位的边距，离右缘 174 单位，在右下角 logo 的 128 单位避让区之外）。 */
   .rs-drawer-foot {
     flex: none;
     margin-top: auto;
-    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 150) 0 0;
+    padding: calc(var(--ss-u) * 10) calc(var(--ss-u) * 150) 0 0;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 12);

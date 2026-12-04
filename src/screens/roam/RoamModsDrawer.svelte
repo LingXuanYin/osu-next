@@ -80,18 +80,18 @@
   .rm-group {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: calc(var(--ss-u) * 4);
-    margin: calc(var(--ss-u) * 10) 0;
-    padding-left: calc(var(--ss-u) * 8);
+    gap: calc(var(--ss-u) * 3);
+    margin: calc(var(--ss-u) * 6) 0;
+    padding-left: calc(var(--ss-u) * 4);
     border-left: calc(var(--ss-u) * 3) solid transparent;
   }
 
   .rm-mod {
     display: flex;
     align-items: center;
-    gap: calc(var(--ss-u) * 8);
+    gap: calc(var(--ss-u) * 5);
     min-width: 0;
-    padding: calc(var(--ss-u) * 4);
+    padding: calc(var(--ss-u) * 3);
     border: 0;
     background: var(--surface-3);
     color: var(--text-secondary);
@@ -117,8 +117,8 @@
   .rm-acronym {
     position: relative;
     flex: none;
-    width: calc(var(--ss-u) * 30);
-    padding: calc(var(--ss-u) * 3) 0;
+    width: calc(var(--ss-u) * 24);
+    padding: calc(var(--ss-u) * 2) 0;
     background: var(--surface-5);
     color: var(--text-primary);
     font-size: calc(var(--ss-u) * 11.5);
@@ -132,7 +132,7 @@
 
   .rm-name {
     overflow: hidden;
-    font-size: calc(var(--ss-u) * 12.5);
+    font-size: calc(var(--ss-u) * 11.5);
     font-weight: var(--font-weight-semibold);
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -26,7 +26,7 @@
   import { ADAPTERS } from '../../mirror/adapters.ts'
   import { currentLocalSetIds, currentMirrorSetting, downloads, previews, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
   import type { DownloadView } from '../../mirror/downloadManager.ts'
-  import type { ListingStatus, MirrorId } from '../../mirror/types.ts'
+  import type { ListingStatus } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -288,15 +288,11 @@
 
   // ---- 文案 ------------------------------------------------------------------------------------------------------------------
   const mods = $derived($activeModsStore.acronyms)
-  const mirrorName = (id: MirrorId): string => {
-    const a = ADAPTERS[id]
-    return a.label === a.host ? a.label : `${a.label} (${a.host})`
-  }
+  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家）。 */
   const notice = $derived.by(() => {
     const setting = currentMirrorSetting()
-    const search = setting === 'mino' || setting === 'osudirect' ? mirrorName(setting) : t(ListingStrings.noticeUndecided)
-    const dl = setting === 'auto' ? `${mirrorName('mino')} / ${mirrorName('osudirect')}` : mirrorName(setting)
-    return t(ListingStrings.notice, { mirror: search, downloads: dl })
+    const mirrors = setting === 'auto' ? `${ADAPTERS.mino.label} / ${ADAPTERS.osudirect.label}` : ADAPTERS[setting].label
+    return t(RoamStrings.stageNotice, { mirrors })
   })
   const STATUS_TEXT: Record<ListingStatus, () => string> = {
     ranked: () => t(ListingStrings.statusRanked),
@@ -464,6 +460,7 @@
     {/if}
     <div class="rs-dim"></div>
     <div class="rs-scrim"></div>
+    <div class="rs-topscrim"></div>
   </div>
 
   <!-- 状态条：工具栏下一行。 -->
@@ -644,6 +641,16 @@
     background: linear-gradient(to right, rgb(13 14 19 / 0.9), rgb(13 14 19 / 0));
   }
 
+  /* 第二道可读性压暗（不是装饰）：工具栏正下方 84 单位高，石墨（`--surface-1`）72% → 0，亮封面上状态条的字照样读得清。 */
+  .rs-topscrim {
+    position: absolute;
+    top: var(--toolbar-height, 2.5rem);
+    left: 0;
+    right: 0;
+    height: calc(var(--ss-u) * 84);
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--surface-1) 72%, transparent), transparent);
+  }
+
   /* ---- 状态条 ------------------------------------------------------------------------------------------------------------ */
   .rs-strip {
     position: absolute;
@@ -684,12 +691,12 @@
   }
 
   .rs-strip-sub {
-    color: var(--text-secondary);
+    color: var(--text-primary);
     font-weight: var(--font-weight-medium);
   }
 
   .rs-trip {
-    color: var(--text-secondary);
+    color: var(--text-primary);
     font-weight: var(--font-weight-semibold);
     white-space: nowrap;
   }
@@ -714,7 +721,7 @@
   }
 
   .rs-next-label {
-    color: var(--text-secondary);
+    color: var(--text-primary);
     font-weight: var(--font-weight-semibold);
     white-space: nowrap;
   }
@@ -1035,7 +1042,7 @@
   }
 
   .rs-start-face {
-    color: var(--surface-0);
+    color: var(--text-primary);
     font-size: calc(var(--ss-u) * 21);
     font-weight: var(--font-weight-extrabold);
   }
@@ -1054,7 +1061,8 @@
   .rs-key {
     padding: calc(var(--ss-u) * 3) calc(var(--ss-u) * 7);
     border-radius: var(--radius-badge);
-    background: rgb(8 9 12 / 0.22);
+    background: color-mix(in srgb, var(--surface-0) 38%, transparent);
+    color: var(--text-primary);
     font-family: inherit;
     font-size: calc(var(--ss-u) * 11.5);
     font-weight: var(--font-weight-bold);

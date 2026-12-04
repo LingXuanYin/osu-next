@@ -193,7 +193,7 @@
 
 <style>
   .rt-group {
-    padding: calc(var(--ss-u) * 11) 0;
+    padding: calc(var(--ss-u) * 9) 0;
   }
 
   .rt-row {
@@ -286,6 +286,7 @@
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 11.5);
     text-align: right;
+    white-space: nowrap;
   }
 
   .rt-stars-slider {
