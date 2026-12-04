@@ -1,0 +1,133 @@
+<script lang="ts">
+  // #87 PR-C 漫游台右侧的 360 单位抽屉外壳（调谐、巡航记录、Mods 共用）：停在页脚之上，`--surface-1` 实底、左缘 1px `--border-default`，
+  // 标题行左边是斜切色条 + 标题，右边是动作（恢复默认等）与 Esc。官方没有漫游，有意偏离官方，见 #87。
+  // 度量读宿主（`RoamStage.svelte` 根节点）写的 `--ss-u` / `--ss-footer-h`（`songSelectLayout.ts` 的 `songSelectCssVars`）。
+  import type { Snippet } from 'svelte'
+  import { t } from '../../i18n/index.ts'
+  import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
+
+  interface Props {
+    title: string
+    testid: string
+    onClose: () => void
+    actions?: Snippet
+    children: Snippet
+    footer?: Snippet
+  }
+  let { title, testid, onClose, actions, children, footer }: Props = $props()
+</script>
+
+<aside class="rs-drawer" data-testid={testid} aria-label={title}>
+  <header class="rs-drawer-head">
+    <span class="rs-drawer-bar" aria-hidden="true"></span>
+    <h2 class="rs-drawer-title">{title}</h2>
+    <div class="rs-drawer-actions">
+      {@render actions?.()}
+      <button type="button" class="rs-drawer-close" onclick={onClose} aria-keyshortcuts="Escape" data-testid="{testid}-close" use:hoverClickSounds={{ tag: `${testid}-close` }}>{t(RoamStrings.closeDrawer)}</button>
+    </div>
+  </header>
+  <div class="rs-drawer-body">
+    {@render children()}
+  </div>
+  {#if footer}
+    <footer class="rs-drawer-foot">{@render footer()}</footer>
+  {/if}
+</aside>
+
+<style>
+  .rs-drawer {
+    position: absolute;
+    top: var(--toolbar-height, 2.5rem);
+    right: 0;
+    bottom: var(--ss-footer-h);
+    width: calc(var(--ss-u) * 360);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface-1);
+    border-left: 1px solid var(--border-default);
+    color: var(--text-primary);
+    animation: rs-drawer-in 300ms var(--ease-out-quint) backwards;
+  }
+
+  @keyframes rs-drawer-in {
+    from {
+      translate: calc(var(--ss-u) * 40) 0;
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-drawer {
+      animation: none;
+    }
+  }
+
+  .rs-drawer-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 10);
+    margin: 0 calc(var(--ss-u) * 24);
+    padding: calc(var(--ss-u) * 20) 0 calc(var(--ss-u) * 14);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .rs-drawer-bar {
+    flex: none;
+    width: calc(var(--ss-u) * 3.5);
+    height: calc(var(--ss-u) * 18);
+    background: var(--accent);
+    transform: var(--shear-skew);
+  }
+
+  .rs-drawer-title {
+    margin: 0;
+    font-size: calc(var(--ss-u) * 19);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--line-height-tight);
+  }
+
+  .rs-drawer-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 14);
+  }
+
+  .rs-drawer-actions :global(button),
+  .rs-drawer-close {
+    padding: calc(var(--ss-u) * 4) 0;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 13);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .rs-drawer-actions :global(button:hover),
+  .rs-drawer-close:hover {
+    color: var(--text-primary);
+  }
+
+  .rs-drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24) calc(var(--ss-u) * 16);
+    scrollbar-width: thin;
+  }
+
+  /* 底部小字：左对齐，右边至少留 120 单位，右下角的 logo 永远盖不到它。 */
+  .rs-drawer-foot {
+    flex: none;
+    margin: 0 calc(var(--ss-u) * 24);
+    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 120) calc(var(--ss-u) * 14) 0;
+    border-top: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 11.5);
+    line-height: var(--line-height-normal);
+  }
+</style>

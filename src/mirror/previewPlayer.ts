@@ -7,6 +7,8 @@ export interface PreviewAudio {
   src: string
   volume: number
   currentTime: number
+  /** 总长（秒）；元数据还没到时是 `NaN`（`HTMLMediaElement.duration`）。#87 PR-C 漫游台的试听进度读它。 */
+  readonly duration?: number
   play(): Promise<void>
   pause(): void
   addEventListener(type: 'ended' | 'error', listener: () => void): void
@@ -24,6 +26,8 @@ export interface PreviewPlayer {
   /** 点同一个集合停掉它，点另一个换过去。 */
   toggle(setId: number, url: string): Promise<void>
   stop(): void
+  /** #87 PR-C：正在试听的那一条放到哪了（秒）与总长（不知道时 `null`）；没在试听时 `null`。漫游台每帧读它画进度线与「试听中 m:ss」。 */
+  position(): { readonly setId: number; readonly time: number; readonly duration: number | null } | null
   state(): PreviewState
   subscribe(listener: (state: PreviewState) => void): () => void
 }
@@ -128,6 +132,11 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
   return {
     toggle,
     stop,
+    position() {
+      if (audio === null || playing === null) return null
+      const d = audio.duration
+      return { setId: playing, time: audio.currentTime, duration: typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : null }
+    },
     state: () => ({ playing, failed }),
     subscribe(listener) {
       listeners.add(listener)

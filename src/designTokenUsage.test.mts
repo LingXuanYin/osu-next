@@ -89,9 +89,9 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--mm-button-width'],
   },
   {
-    declaredIn: 'src/shell/RoamOverlay.svelte',
-    how: '#87：`--card-star`（推荐卡左缘斜切色条的星级色，`starColour()` 算出）是 Svelte 的 `style:--x={…}` 指令，写在每张卡的根节点上',
-    names: ['--card-star'],
+    declaredIn: 'src/screens/roam/RoamStage.svelte',
+    how: '#87 PR-C：`--rs-bar`（漫游台页脚三个石墨按钮底边 3px 色条的颜色）写在组件自己的 CSS 规则里（`.rs-fbtn.is-mods` 等三条）',
+    names: ['--rs-bar'],
   },
   {
     declaredIn: 'src/shell/Triangles.svelte',

@@ -1,0 +1,203 @@
+// #87 漫游台（Roam Stage）的纯逻辑：调谐抽屉的分段控件与过滤条件之间的映射、自动星级的折叠态、调谐摘要、卡片上只列真实存在的数值、
+// 本趟统计、开局 / 回程的路由判定。官方没有漫游，这一整屏都是有意偏离官方，见 #87；版式照选歌页的页脚语法（`SongSelect.svelte` 的 `.ss-footer`）。
+// 本文件不碰 DOM、不 import `.svelte`，单测在旁边（`roamStageModel.test.mts`）。
+
+import type { RulesetId } from '../../beatmap/types.ts'
+import { lnRatio } from '../../roam/filter.ts'
+import type { RoamCard, RoamFilters } from '../../roam/types.ts'
+
+// ---- 曲目时长：四段 ------------------------------------------------------------------------------------------------------
+export type DurationSegment = 'short' | 'mid' | 'long' | 'any'
+export const DURATION_SEGMENTS: readonly DurationSegment[] = ['short', 'mid', 'long', 'any']
+
+/** 短曲 ≤ 2:00、2–4 分钟、长曲 ≥ 4:00、不限（闭区间，秒；上限 `null` = 不限）。 */
+export const DURATION_RANGES: Readonly<Record<DurationSegment, readonly [number, number | null]>> = {
+  short: [0, 120],
+  mid: [120, 240],
+  long: [240, null],
+  any: [0, null],
+}
+
+/** 过滤条件里的时长区间落在哪一段；不是这四段之一（旧设置写的自定义区间）为 `null`：界面不高亮任何一段，玩家点一段就换掉它。 */
+export function durationSegmentOf(range: readonly [number, number | null]): DurationSegment | null {
+  for (const seg of DURATION_SEGMENTS) {
+    const [lo, hi] = DURATION_RANGES[seg]
+    if (range[0] === lo && range[1] === hi) return seg
+  }
+  return null
+}
+
+// ---- mania 长条比例：三段（预设同上游 1.5.6.1 键型页签的两个常用档） --------------------------------------------------------
+export type LnSegment = 'any' | 'heavy' | 'light'
+export const LN_SEGMENTS: readonly LnSegment[] = ['any', 'heavy', 'light']
+export const LN_RANGES: Readonly<Record<LnSegment, readonly [number, number] | null>> = { any: null, heavy: [0.2, 1], light: [0, 0.3] }
+
+export function lnSegmentOf(range: readonly [number, number] | null): LnSegment | null {
+  if (range === null) return 'any'
+  if (range[0] === 0.2 && range[1] === 1) return 'heavy'
+  if (range[0] === 0 && range[1] === 0.3) return 'light'
+  return null
+}
+
+// ---- mania 键数 ------------------------------------------------------------------------------------------------------------
+/** 键数分段：`null` = 不限。 */
+export const KEY_SEGMENTS: readonly (number | null)[] = [null, 4, 5, 6, 7]
+
+// ---- 星级：自动 / 手动 -----------------------------------------------------------------------------------------------------
+export interface StarRow {
+  /** `auto`：只读一行（自动开着时不出现拖动区间）；`manual`：双柄区间。 */
+  readonly kind: 'auto' | 'manual'
+  readonly lo: number
+  /** `null` = 不限。 */
+  readonly hi: number | null
+  /** 自动开着、但本地成绩不够算不出建议时为真（区间停在现有值上）。 */
+  readonly noSample: boolean
+}
+
+/** 星级那一行的状态。自动开着时区间取本地成绩的建议（`suggestion`），没有建议时停在过滤条件现有的区间上。 */
+export function starRowOf(filters: Pick<RoamFilters, 'autoStars' | 'stars'>, suggestion: readonly [number, number] | null): StarRow {
+  if (!filters.autoStars) return { kind: 'manual', lo: filters.stars[0], hi: filters.stars[1], noSample: false }
+  if (suggestion === null) return { kind: 'auto', lo: filters.stars[0], hi: filters.stars[1], noSample: true }
+  return { kind: 'auto', lo: suggestion[0], hi: suggestion[1], noSample: false }
+}
+
+/** 建议区间写进过滤条件前取两位小数（显示与过滤用同一个数）。 */
+export const roundStars = (v: number): number => Math.round(v * 100) / 100
+
+/** 自动开着且有建议、而过滤条件里的区间与建议不同：要写回设置的新区间；不用写时 `null`。 */
+export function autoStarsPatch(filters: Pick<RoamFilters, 'autoStars' | 'stars'>, suggestion: readonly [number, number] | null): readonly [number, number] | null {
+  if (!filters.autoStars || suggestion === null) return null
+  const next: [number, number] = [roundStars(suggestion[0]), roundStars(suggestion[1])]
+  return filters.stars[0] === next[0] && filters.stars[1] === next[1] ? null : next
+}
+
+// ---- 页脚「漫游调谐」按钮上的摘要 ---------------------------------------------------------------------------------------
+export interface TuningSummaryParts {
+  /** `★ 3.8–4.8`（上限不限时 `★ 3.8+`）。 */
+  readonly stars: string
+  readonly auto: boolean
+  /** mania 才有：`4K`；不限时 `null`。 */
+  readonly keys: string | null
+  /** mania 才有：长条分段；不限时 `null`。 */
+  readonly ln: LnSegment | null
+}
+
+const oneDecimal = (v: number): string => (Math.round(v * 10) / 10).toFixed(1)
+
+export function tuningSummaryOf(f: RoamFilters): TuningSummaryParts {
+  const stars = f.stars[1] === null ? `★ ${oneDecimal(f.stars[0])}+` : `★ ${oneDecimal(f.stars[0])}–${oneDecimal(f.stars[1])}`
+  const mania = f.mode === 'mania'
+  const ln = mania ? lnSegmentOf(f.lnRatio) : null
+  return { stars, auto: f.autoStars, keys: mania && f.maniaKeys !== null ? `${f.maniaKeys}K` : null, ln: ln === 'any' ? null : ln }
+}
+
+// ---- 卡片的数值一栏：只列镜像里真有的字段 ---------------------------------------------------------------------------------
+export type MetricKey = 'keys' | 'ln' | 'cs' | 'ar' | 'od' | 'hp'
+export interface Metric {
+  readonly key: MetricKey
+  readonly value: string
+}
+
+const finite = (v: number | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
+const stat = (v: number): string => (Math.round(v * 10) / 10).toFixed(1)
+
+/**
+ * 时长 / BPM 之下那一行。mania：键数、长条占比（镜像的物件计数都为 0 时不列占比，免得写出一个假的 0%）、OD、HP；
+ * 其余模式：CS、AR、OD、HP（taiko 没有 CS / AR 的意义，不列）。镜像没给的字段一律不列，不编数。
+ */
+export function metricsOf(card: RoamCard): Metric[] {
+  const d = card.diff
+  const out: Metric[] = []
+  if (d.mode === 'mania') {
+    if (d.keys > 0) out.push({ key: 'keys', value: `${d.keys}K` })
+    if (d.circles + d.sliders > 0) out.push({ key: 'ln', value: `${Math.round(lnRatio(d) * 100)}%` })
+  } else if (d.mode !== 'taiko') {
+    if (finite(d.cs)) out.push({ key: 'cs', value: stat(d.cs) })
+    if (finite(d.ar)) out.push({ key: 'ar', value: stat(d.ar) })
+  }
+  if (finite(d.od)) out.push({ key: 'od', value: stat(d.od) })
+  if (finite(d.hp)) out.push({ key: 'hp', value: stat(d.hp) })
+  return out
+}
+
+/** `m:ss`（时长、试听进度）。 */
+export function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** 时长显示 `mm:ss`（同选歌页详情的两位分钟）。 */
+export function formatLength(sec: number): string {
+  const s = Math.max(0, Math.round(sec))
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+// ---- 本趟统计 ---------------------------------------------------------------------------------------------------------------
+export interface TripSummary {
+  readonly played: number
+  /** 0..1；一首都没打完时 `null`。 */
+  readonly averageAccuracy: number | null
+}
+
+export function tripSummaryOf(accuracies: readonly number[]): TripSummary {
+  if (accuracies.length === 0) return { played: 0, averageAccuracy: null }
+  return { played: accuracies.length, averageAccuracy: accuracies.reduce((a, b) => a + b, 0) / accuracies.length }
+}
+
+// ---- 卡片顺序：当前卡与「下一首」 -------------------------------------------------------------------------------------------
+/** 舞台上显示的卡（列表第一张）与状态条上的「下一首」（第二张）。 */
+export function stageCardsOf(list: readonly RoamCard[]): { current: RoamCard | null; next: RoamCard | null } {
+  return { current: list[0] ?? null, next: list[1] ?? null }
+}
+
+// ---- 路由：从哪儿开的局，退出来回哪儿 -------------------------------------------------------------------------------------
+/** 这一局是从哪一屏开的。 */
+export type PlayOrigin = 'select' | 'roam'
+
+/**
+ * 离开游玩 / 结算时回哪一屏。从漫游台开的局（▶、结算页 Next、重试都算同一趟）回漫游台；从选歌页开的回选歌页。
+ * 通知「点击查看」这类呈现谱面的请求（`present`）一律去选歌页：它要在选歌页里选中那一集。
+ */
+export function backTargetAfterPlay(origin: PlayOrigin, reason: 'back' | 'present'): PlayOrigin {
+  if (reason === 'present') return 'select'
+  return origin
+}
+
+// ---- 库里认难度：开局要的难度文件名 --------------------------------------------------------------------------------------
+/** 这一集里在线难度号等于 `beatmapId` 的那份；号认不出（库里那张的 `BeatmapID` 是 0）时按 md5 认。都认不出是 `undefined`。 */
+export function libraryDifficultyOf<T extends { readonly beatmapId: number; readonly beatmapMd5: string }>(
+  difficulties: readonly T[],
+  beatmapId: number,
+  md5: string,
+): T | undefined {
+  if (beatmapId > 0) {
+    const byId = difficulties.find((d) => d.beatmapId === beatmapId)
+    if (byId !== undefined) return byId
+  }
+  if (md5 === '') return undefined
+  return difficulties.find((d) => d.beatmapMd5 === md5)
+}
+
+// ---- 舞台的模式跟着工具栏 -------------------------------------------------------------------------------------------------
+/** 工具栏的模式换了：过滤条件要不要跟着换（换模式时键数与长条比例只在 mania 有意义，留着不影响别的模式）。 */
+export function modePatch(filters: Pick<RoamFilters, 'mode'>, ruleset: RulesetId): Partial<RoamFilters> | null {
+  return filters.mode === ruleset ? null : { mode: ruleset }
+}
+
+// ---- 手动星级区间 ↔ 选歌页的斜切双柄滑条（`StarRangeSlider.svelte`，上界 10.1 = 不限「∞」） ----------------------------------
+/** 选歌页滑条的「不限」上界（`songSelectStarRange.ts` 的 `STAR_RANGE_DEFAULT_UPPER`）。 */
+export const SLIDER_UNBOUNDED_UPPER = 10.1
+
+export function sliderRangeOf(stars: readonly [number, number | null]): { lower: number; upper: number } {
+  return { lower: stars[0], upper: stars[1] === null ? SLIDER_UNBOUNDED_UPPER : Math.min(stars[1], SLIDER_UNBOUNDED_UPPER) }
+}
+
+export function starsOfSliderRange(range: { lower: number; upper: number }): readonly [number, number | null] {
+  return [range.lower, range.upper >= SLIDER_UNBOUNDED_UPPER ? null : range.upper]
+}
+
+// ---- 封面：舞台铺满全屏，取官方封面的大图 ---------------------------------------------------------------------------------
+/** 卡片封面（`covers/card.jpg`，400 × 140）换成同一集的 `covers/cover@2x.jpg`（1800 × 500）铺满舞台；不是官方 `card` 地址时原样返回。 */
+export function stageCoverUrl(cardUrl: string): string {
+  return cardUrl.replace(/\/covers\/card(@2x)?\.jpg(\?.*)?$/, '/covers/cover@2x.jpg$2')
+}

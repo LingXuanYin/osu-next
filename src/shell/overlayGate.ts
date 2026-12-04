@@ -7,7 +7,6 @@
 //   · 'settings'  设置抽屉（`App.svelte` 的 `settingsOpen`）；
 //   · 'jukebox'   点唱机浮层（`Toolbar.svelte` 的 `jukeboxOpen`，经 `onJukeboxOpenChange` 镜像到 `App.svelte`）；
 //   · 'listing'   谱面列表浮层（#31，`Toolbar.svelte` 的 `listingOpen`，经 `onListingOpenChange` 镜像到 `App.svelte`）：官方 `BeatmapListingOverlay` 是焦点浮层（`OsuFocusedOverlayContainer`），开着时背后的屏幕收不到键；
-//   · 'roam'      漫游浮层（#87，`App.svelte` 的 `roamOpen`，`src/shell/RoamOverlay.svelte`）：外壳同谱面列表，同样是焦点浮层，开着时背后的屏幕（主菜单）收不到键。
 //   · 'notifications' 通知面板（#76，`src/shell/NotificationTray.svelte` 里的面板，状态在 `notifications.ts` 的 `isPanelOpen()`）：官方 `NotificationOverlay` 是焦点浮层
 //     （`OsuFocusedOverlayContainer`，`BlockNonPositionalInput => true`，`NotificationOverlay.cs:30`），开着时背后的屏幕收不到键，Esc 先被它收下（`:109-111`）。
 //     由 `setPanelOpen` 在面板**开着**时登记、收起时撤销；缺省（收着）不占着门。
@@ -23,7 +22,7 @@
 
 import type { GameplayPlayState } from '../screens/gameplayPlayState.ts'
 
-export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'roam' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
+export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {

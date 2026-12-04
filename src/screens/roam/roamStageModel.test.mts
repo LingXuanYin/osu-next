@@ -1,0 +1,157 @@
+// #87 漫游台的纯逻辑：调谐分段 ↔ 过滤条件、自动星级的折叠态、摘要、数值一栏只列真有的字段、本趟统计、回程路由、库里认难度。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { diff, filters, set } from '../../roam/fixtures.mts'
+import type { RoamCard } from '../../roam/types.ts'
+import {
+  DURATION_RANGES,
+  DURATION_SEGMENTS,
+  KEY_SEGMENTS,
+  LN_RANGES,
+  LN_SEGMENTS,
+  autoStarsPatch,
+  backTargetAfterPlay,
+  durationSegmentOf,
+  formatClock,
+  formatLength,
+  libraryDifficultyOf,
+  lnSegmentOf,
+  metricsOf,
+  modePatch,
+  stageCardsOf,
+  starRowOf,
+  tripSummaryOf,
+  tuningSummaryOf,
+} from './roamStageModel.ts'
+
+const card = (d = diff(), s = set()): RoamCard => ({ set: s, diff: d, score: 1, starFit: 1, reason: 'stars', tier: 'fresh', relaxed: false })
+
+test('时长分段：短曲 ≤ 2:00、2–4 分钟、长曲 ≥ 4:00、不限；每段写进去再读回是同一段', () => {
+  assert.deepEqual(DURATION_RANGES.short, [0, 120])
+  assert.deepEqual(DURATION_RANGES.mid, [120, 240])
+  assert.deepEqual(DURATION_RANGES.long, [240, null])
+  assert.deepEqual(DURATION_RANGES.any, [0, null])
+  for (const seg of DURATION_SEGMENTS) assert.equal(durationSegmentOf(DURATION_RANGES[seg]), seg)
+})
+
+test('时长分段：缺省过滤落在「不限」；旧设置的自定义区间不对应任何一段（null，界面不高亮）', () => {
+  assert.equal(durationSegmentOf(filters().lengthSec), 'any')
+  assert.equal(durationSegmentOf([45, 360]), null)
+})
+
+test('长条分段：不限 / 面谱 ≥ 20% / 少长条 ≤ 30%，往返一致；别的区间是 null', () => {
+  for (const seg of LN_SEGMENTS) assert.equal(lnSegmentOf(LN_RANGES[seg]), seg)
+  assert.equal(lnSegmentOf([0.1, 0.5]), null)
+})
+
+test('键数分段：第一个是不限（null），其余是整数键数', () => {
+  assert.equal(KEY_SEGMENTS[0], null)
+  assert.ok(KEY_SEGMENTS.slice(1).every((k) => Number.isInteger(k)))
+  assert.ok(KEY_SEGMENTS.includes(4) && KEY_SEGMENTS.includes(7))
+})
+
+test('自动星级开着：折成只读一行，取本地成绩的建议；没有建议时停在现有区间并标「样本不足」；关掉是手动区间', () => {
+  assert.deepEqual(starRowOf({ autoStars: true, stars: [3, 5] }, [3.8, 4.8]), { kind: 'auto', lo: 3.8, hi: 4.8, noSample: false })
+  assert.deepEqual(starRowOf({ autoStars: true, stars: [3, 5] }, null), { kind: 'auto', lo: 3, hi: 5, noSample: true })
+  assert.deepEqual(starRowOf({ autoStars: false, stars: [2, null] }, [3.8, 4.8]), { kind: 'manual', lo: 2, hi: null, noSample: false })
+})
+
+test('自动星级写回：只在开着、有建议、且与现有区间不同时给新区间（两位小数）', () => {
+  assert.deepEqual(autoStarsPatch({ autoStars: true, stars: [3, 5] }, [3.804, 4.8]), [3.8, 4.8])
+  assert.equal(autoStarsPatch({ autoStars: true, stars: [3.8, 4.8] }, [3.8, 4.8]), null)
+  assert.equal(autoStarsPatch({ autoStars: true, stars: [3, 5] }, null), null)
+  assert.equal(autoStarsPatch({ autoStars: false, stars: [3, 5] }, [3.8, 4.8]), null)
+})
+
+test('调谐摘要：星级区间（不限上限写 +）、自动标记；mania 才带键数与长条分段，不限的项不写', () => {
+  assert.deepEqual(tuningSummaryOf(filters({ stars: [3.8, 4.8], autoStars: true })), { stars: '★ 3.8–4.8', auto: true, keys: null, ln: null })
+  assert.deepEqual(tuningSummaryOf(filters({ stars: [2, null], autoStars: false })).stars, '★ 2.0+')
+  const mania = tuningSummaryOf(filters({ mode: 'mania', maniaKeys: 4, lnRatio: [0.2, 1] }))
+  assert.equal(mania.keys, '4K')
+  assert.equal(mania.ln, 'heavy')
+  assert.equal(tuningSummaryOf(filters({ mode: 'osu', maniaKeys: 4, lnRatio: [0.2, 1] })).keys, null, '非 mania 不带键数')
+})
+
+test('数值一栏：osu! 有 CS / AR / OD / HP 才列；镜像没给的一项都不列（不编数）', () => {
+  assert.deepEqual(metricsOf(card(diff({ cs: 4, ar: 9.3, od: 8.5, hp: 6 }))), [
+    { key: 'cs', value: '4.0' },
+    { key: 'ar', value: '9.3' },
+    { key: 'od', value: '8.5' },
+    { key: 'hp', value: '6.0' },
+  ])
+  assert.deepEqual(metricsOf(card(diff())), [], '旧快照 / 镜像没给：一行都不列')
+  assert.deepEqual(metricsOf(card(diff({ od: 7 }))), [{ key: 'od', value: '7.0' }])
+})
+
+test('数值一栏：mania 列键数与长条占比（镜像物件计数），不列 CS / AR；计数都是 0 时不写假的 0%', () => {
+  const m = metricsOf(card(diff({ mode: 'mania', keys: 4, circles: 62, sliders: 38, od: 8, cs: 4, ar: 5 })))
+  assert.deepEqual(m, [
+    { key: 'keys', value: '4K' },
+    { key: 'ln', value: '38%' },
+    { key: 'od', value: '8.0' },
+  ])
+  assert.deepEqual(metricsOf(card(diff({ mode: 'mania', keys: 7, circles: 0, sliders: 0 }))), [{ key: 'keys', value: '7K' }])
+})
+
+test('数值一栏：taiko 不列 CS / AR', () => {
+  assert.deepEqual(metricsOf(card(diff({ mode: 'taiko', cs: 5, ar: 5, od: 6 }))), [{ key: 'od', value: '6.0' }])
+})
+
+test('时间格式：试听 m:ss、时长 mm:ss', () => {
+  assert.equal(formatClock(42.9), '0:42')
+  assert.equal(formatClock(-1), '0:00')
+  assert.equal(formatLength(194), '03:14')
+  assert.equal(formatLength(61.6), '01:02')
+})
+
+test('本趟统计：首数与平均准确率；一首都没打完时平均是 null', () => {
+  assert.deepEqual(tripSummaryOf([]), { played: 0, averageAccuracy: null })
+  const s = tripSummaryOf([1, 0.9646])
+  assert.equal(s.played, 2)
+  assert.ok(Math.abs(s.averageAccuracy! - 0.9823) < 1e-12)
+})
+
+test('舞台的卡：列表第一张是当前，第二张是「下一首」', () => {
+  const a = card(diff({ beatmapId: 1 }))
+  const b = card(diff({ beatmapId: 2 }))
+  assert.deepEqual(stageCardsOf([a, b, card()]), { current: a, next: b })
+  assert.deepEqual(stageCardsOf([a]), { current: a, next: null })
+  assert.deepEqual(stageCardsOf([]), { current: null, next: null })
+})
+
+test('回程路由：漫游台开的局退出来回漫游台，选歌页开的回选歌页；呈现谱面的请求一律去选歌页', () => {
+  assert.equal(backTargetAfterPlay('roam', 'back'), 'roam')
+  assert.equal(backTargetAfterPlay('select', 'back'), 'select')
+  assert.equal(backTargetAfterPlay('roam', 'present'), 'select')
+})
+
+test('库里认难度：先按在线难度号，号认不出按 md5；都认不出 undefined', () => {
+  const diffs = [
+    { beatmapId: 0, beatmapMd5: 'aaa', difficultyFilename: 'a.osu' },
+    { beatmapId: 42, beatmapMd5: 'bbb', difficultyFilename: 'b.osu' },
+  ]
+  assert.equal(libraryDifficultyOf(diffs, 42, 'zzz')?.difficultyFilename, 'b.osu')
+  assert.equal(libraryDifficultyOf(diffs, 99, 'aaa')?.difficultyFilename, 'a.osu')
+  assert.equal(libraryDifficultyOf(diffs, 99, ''), undefined)
+  assert.equal(libraryDifficultyOf(diffs, 0, 'nope'), undefined)
+})
+
+test('工具栏换模式：过滤条件跟着换；同一模式不写', () => {
+  assert.deepEqual(modePatch({ mode: 'osu' }, 'mania'), { mode: 'mania' })
+  assert.equal(modePatch({ mode: 'mania' }, 'mania'), null)
+})
+
+test('手动星级 ↔ 斜切双柄滑条：上限不限对应滑条的 10.1（∞），往返一致', async () => {
+  const { sliderRangeOf, starsOfSliderRange, SLIDER_UNBOUNDED_UPPER } = await import('./roamStageModel.ts')
+  assert.deepEqual(sliderRangeOf([3, null]), { lower: 3, upper: SLIDER_UNBOUNDED_UPPER })
+  assert.deepEqual(sliderRangeOf([3, 5]), { lower: 3, upper: 5 })
+  assert.deepEqual(starsOfSliderRange({ lower: 3, upper: SLIDER_UNBOUNDED_UPPER }), [3, null])
+  assert.deepEqual(starsOfSliderRange(sliderRangeOf([2.5, 6.1])), [2.5, 6.1])
+})
+
+test('舞台封面：官方 card 换成同一集的 cover@2x；别的地址原样', async () => {
+  const { stageCoverUrl } = await import('./roamStageModel.ts')
+  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg')
+  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card@2x.jpg?123'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg?123')
+  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/list.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/list.jpg')
+})

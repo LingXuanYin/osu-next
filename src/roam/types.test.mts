@@ -5,10 +5,11 @@ import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamFilters } from './t
 
 const D = DEFAULT_ROAM_FILTERS
 
-test('缺省值：上游 AppSettings 的探索度 0.45、池大小 5、时长 45–360 s；星级 3–5；缺省类别是有排行榜的', () => {
+test('缺省值：上游 AppSettings 的探索度 0.45、池大小 5；时长不限（#87 PR-C：漫游台的时长分段缺省「不限」）；星级 3–5、自动匹配开；缺省类别是有排行榜的', () => {
   assert.equal(D.exploration, 0.45)
   assert.equal(D.listSize, 5)
-  assert.deepEqual(D.lengthSec, [45, 360])
+  assert.deepEqual(D.lengthSec, [0, null])
+  assert.equal(D.autoStars, true)
   assert.deepEqual(D.stars, [3, 5])
   assert.equal(D.category, 'leaderboard')
   assert.equal(D.maniaKeys, null)
@@ -30,6 +31,7 @@ test('sanitize：合法值原样通过（含不限的上限 null、mania 键数�
     mode: 'mania',
     maniaKeys: 4,
     stars: [2.5, null],
+    autoStars: false,
     years: [2015, 2024],
     lengthSec: [60, null],
     category: 'ranked',
@@ -47,6 +49,7 @@ test('sanitize：坏的项各自回缺省，好的项保留', () => {
     mode: 'banana',
     maniaKeys: 4.5,
     stars: 'x',
+    autoStars: 'yes',
     years: [2024, 2010],
     lengthSec: [-5, 100],
     category: 'nope',
@@ -59,6 +62,7 @@ test('sanitize：坏的项各自回缺省，好的项保留', () => {
   assert.equal(out.mode, D.mode)
   assert.equal(out.maniaKeys, null)
   assert.deepEqual(out.stars, D.stars)
+  assert.equal(out.autoStars, D.autoStars, '不是布尔值回缺省')
   assert.deepEqual(out.years, [2010, 2024], '颠倒的区间交换，不丢')
   assert.deepEqual(out.lengthSec, [0, 100], '负数下限夹到 0')
   assert.equal(out.category, D.category)

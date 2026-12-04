@@ -24,6 +24,11 @@ export interface RoamDifficulty {
   readonly sliders: number
   /** 镜像给的 checksum（我猜 = .osu 原始字节的 MD5，和本地 `beatmapMd5` 同口径，没拿真实谱面对过）；缺失为空串。 */
   readonly md5: string
+  /** #87 PR-C：镜像（osu! API v2 的 `cs` / `ar` / `accuracy` / `drain`）给了才有；漫游台只列真有的字段，不编数。旧快照里没有这几项。 */
+  readonly cs?: number
+  readonly ar?: number
+  readonly od?: number
+  readonly hp?: number
 }
 
 export interface RoamSet {
@@ -50,6 +55,8 @@ export interface RoamFilters {
   readonly maniaKeys: number | null
   /** 闭区间；上限 `null` = 不限。 */
   readonly stars: readonly [number, number | null]
+  /** #87 PR-C：按本地成绩自动匹配星级。开着时漫游台把本地成绩的建议区间写进 `stars`（样本不够时 `stars` 不动）；关掉才能手动拖区间。 */
+  readonly autoStars: boolean
   /** 闭区间，按年份。 */
   readonly years: readonly [number, number]
   readonly lengthSec: readonly [number, number | null]
@@ -92,8 +99,10 @@ export const DEFAULT_ROAM_FILTERS: RoamFilters = Object.freeze({
   mode: 'osu',
   maniaKeys: null,
   stars: Object.freeze([3, 5] as const),
+  autoStars: true,
   years: Object.freeze([2007, 2100] as const),
-  lengthSec: Object.freeze([45, 360] as const),
+  // #87 PR-C：缺省不限时长（漫游台的「曲目时长」分段缺省落在「不限」，不留玩家看不见的过滤）。
+  lengthSec: Object.freeze([0, null] as const),
   category: 'leaderboard',
   includeTags: Object.freeze([] as string[]),
   excludeTags: Object.freeze([] as string[]),
@@ -155,6 +164,7 @@ export function sanitizeRoamFilters(raw: unknown): RoamFilters {
     mode: MODES.includes(raw.mode as RulesetId) ? (raw.mode as RulesetId) : d.mode,
     maniaKeys: typeof keys === 'number' && Number.isInteger(keys) && keys >= 1 && keys <= 18 ? keys : null,
     stars: openRange(raw.stars, d.stars, 0),
+    autoStars: typeof raw.autoStars === 'boolean' ? raw.autoStars : d.autoStars,
     years: closedRange(raw.years, 1900, 2200, true) ?? d.years,
     lengthSec: openRange(raw.lengthSec, d.lengthSec, 0),
     category: CATEGORIES.includes(raw.category as ListingCategory) ? (raw.category as ListingCategory) : d.category,

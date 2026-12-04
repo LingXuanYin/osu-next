@@ -727,14 +727,23 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
   })
 
-  // #87 漫游的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam → 卡片 ▶ → 下载进库、选歌页选中那张就绪即开局 → 一个圆没打、局终进结算页
-  // → 开局时预下载的下一张已进库，结算页 Next 直接开它。守着：漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载（一共两次下载）、没有真实网络。
-  test('#87 漫游主路径：Play → Roam → ▶ 开局 → 结算 → Next 开预下载好的下一张、不另下载', async ({ page, baseURL }) => {
+  // #87 PR-C 漫游台的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam 进漫游台（选歌页的同级屏）→ 换一首 → 开始游玩：
+  // 下载进库后直接进过渡屏（**不经选歌页**）→ 一个圆没打、局终进结算页 → 开局时预下载的下一张已进库，结算页 Next 直接开它 → 结算页返回回到漫游台。
+  // 守着：跳过的那张不下载、漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载、没有真实网络。
+  test('#87 漫游台主路径：Play → Roam → 换一首 → 开始游玩（不经选歌页）→ 结算 → Next → 返回回到漫游台', async ({ page, baseURL }) => {
     test.setTimeout(120_000) // 两局（各自下载、导入、过渡屏、一个圆的局）加结算页
     const errors = collectPageErrors(page)
     const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
     await gotoMainMenuInitial(page)
     expect(fake.mirrorRequests).toEqual([])
+    // 整局里选歌页一次都没出现过（开局不经选歌页）：DOM 里一出现就记下。
+    await page.evaluate(() => {
+      const w = window as unknown as { __sawSongSelect?: boolean }
+      w.__sawSongSelect = false
+      new MutationObserver(() => {
+        if (document.querySelector('[data-testid="song-select"]')) w.__sawSongSelect = true
+      }).observe(document.body, { childList: true, subtree: true })
+    })
 
     const menu = page.getByTestId('main-menu')
     // 同 `enterSoloFromMainMenu`：等到 TopLevel 再点 Play（展开途中点，按钮一直在动，点不上，闲置 6 秒后菜单收回 Initial）。
@@ -743,19 +752,25 @@ test.describe('谱面列表（#31）', () => {
     await page.getByTestId('menu-button-play').click()
     await expect(menu).toHaveAttribute('data-stage', 'play')
     await page.getByTestId('menu-button-roam').click()
-    const overlay = page.getByTestId('roam-overlay')
-    await expect(overlay).toHaveAttribute('data-open', 'true')
-    const cards = page.getByTestId('roam-card')
-    await expect(cards.nth(1)).toBeVisible({ timeout: 20_000 })
-    const firstSet = Number(await cards.nth(0).getAttribute('data-set-id'))
-    const secondSet = Number(await cards.nth(1).getAttribute('data-set-id'))
+    const stage = page.getByTestId('roam-stage')
+    await expect(stage).toBeVisible()
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('roam-next')).toBeVisible()
+    const skippedSet = Number(await current.getAttribute('data-set-id'))
+    expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(skippedSet)
+
+    // 换一首：当前卡换成下一张（跳过的那张不下载）。
+    await page.getByTestId('roam-another').click()
+    await expect(current).not.toHaveAttribute('data-set-id', String(skippedSet))
+    const firstSet = Number(await current.getAttribute('data-set-id'))
     expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(firstSet)
 
-    // ▶：下载、导入、收起浮层、选歌页选中这张、就绪即开局（选歌页当前没有 mods）。
-    await cards.nth(0).getByTestId('roam-play').click()
+    // 开始游玩：下载、导入，直接进过渡屏开局（当前没有 mods）。
+    await page.getByTestId('roam-start').click()
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
-    await expect(overlay).toHaveCount(0)
+    await expect(stage).toHaveCount(0)
     const title = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
 
     // 一个圆没打，局终进结算页；开局时已经开始预下载下一张（漫游会话存活），导入等到结算页。
@@ -764,9 +779,13 @@ test.describe('谱面列表（#31）', () => {
     const next = page.getByTestId('results-next-roam')
     await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
     await expect(page.getByTestId('results-next-roam-mods')).toHaveCount(0)
-    // 下过的两张：▶ 的那张、开局时预下载的下一张。预下载进库不跳到它：结算页还在，谱面列表的自动跳转没有发生。
+    // 下过的两张：开始游玩的那张、开局时预下载的下一张。预下载进库不跳到它：结算页还在，谱面列表的自动跳转没有发生。
     await expect(page.getByTestId('results')).toBeVisible()
-    expect(downloadedSets(fake)).toEqual([firstSet, secondSet])
+    const downloaded = downloadedSets(fake)
+    expect(downloaded).toHaveLength(2)
+    expect(downloaded[0]).toBe(firstSet)
+    const secondSet = downloaded[1]!
+    expect(downloaded).not.toContain(skippedSet)
 
     // Next：开预下载好的那一张，不再下载。
     await next.click()
@@ -778,7 +797,14 @@ test.describe('谱面列表（#31）', () => {
     const after = downloadedSets(fake)
     expect(after.slice(0, 2)).toEqual([firstSet, secondSet])
     expect(after).toHaveLength(3)
-    expect([firstSet, secondSet]).not.toContain(after[2])
+    expect([skippedSet, firstSet, secondSet]).not.toContain(after[2])
+
+    // 结算页返回：回到漫游台（不是选歌页），本趟记了两首。
+    await page.getByTestId('results-back').click()
+    await expect(stage).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('roam-trip')).toContainText('2')
+    expect(await page.evaluate(() => (window as unknown as { __sawSongSelect?: boolean }).__sawSongSelect)).toBe(false)
+    await expect(page.getByTestId('song-select')).toHaveCount(0)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })
