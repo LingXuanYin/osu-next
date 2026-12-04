@@ -14,7 +14,8 @@ import type { StoredScoreRecord } from './types.ts'
 
 export interface LeaderboardHistoryDeps {
   scores: ScoreStore
-  library: KvStore<StoredBeatmapSetMeta>
+  /** 只按 id 读一集的 meta（#87：开局经 `setSource`，漫游缓存里的那一集也读得到）。 */
+  library: Pick<KvStore<StoredBeatmapSetMeta>, 'get'>
 }
 
 export async function loadLeaderboardHistory(

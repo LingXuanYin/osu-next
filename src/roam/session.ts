@@ -73,6 +73,8 @@ export interface RoamSession {
   consumedSetIds(): ReadonlySet<number>
   /** 开过局、但没打到结算就退出的集合（卡留在台上，标「试过」）。 */
   triedSetIds(): ReadonlySet<number>
+  /** 此刻要留在漫游缓存里的集合：在播的卡、正在跑的局、开局时预下载的下一张（缓存的 LRU 不淘汰它们）。 */
+  holdSetIds(): number[]
   /** 结算页 Next 的状态：`preparing` 时带下载进度（0..1，未知为 `null`）。 */
   nextPhase(): { phase: NextPhase; progress: number | null }
   /** 最近一次开局的 mod 缩写（漫游浮层与结算页显示用）；引擎只原样保存。 */
@@ -116,9 +118,7 @@ export interface RoamSessionDeps {
   downloads: RoamDownloads
   /** 谱面库里已有的在线集合号（排序时算 spent，垫底）。 */
   localSetIds(): ReadonlySet<number>
-  /** 不用下载就能开局的在线集合号：谱面库 ∪ 漫游缓存。 */
-  availableSetIds(): ReadonlySet<number>
-  /** 在线集合号 → 能开局的那一份的 id（库 id 或缓存 id，`src/storage/setSource.ts` 两边都认）；都没有为 `null`。 */
+  /** 在线集合号 → 能开局的那一份的 id（库 id 或缓存 id，`src/storage/setSource.ts` 两边都认）；都没有为 `null`（要下载）。 */
   findSet(onlineSetId: number): Promise<string | null>
   /** 写「呈现谱面」信箱。 */
   present(setId: string, options: { beatmapId: number; md5: string; start: true }): void
@@ -308,19 +308,23 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     if (target !== null && phase === 'preparing' && target.set.setId !== next.set.setId) deps.downloads.cancel(target.set.setId)
     clearTarget()
     target = next
-    if (deps.availableSetIds().has(next.set.setId)) {
-      phase = 'ready'
-      notify()
-      return
-    }
     phase = 'preparing'
-    downloaded.add(next.set.setId)
-    changed()
+    notify()
     const token = prefetchToken
-    void deps.downloads
-      .request(listingCardOf(next.set), 'roam')
-      .then(() => deps.findSet(next.set.setId))
-      .then(async (setId) => {
+    void deps
+      .findSet(next.set.setId)
+      .then(async (existing) => {
+        if (token !== prefetchToken) return
+        if (existing !== null) {
+          // 库里或缓存里已经有：不下载。
+          phase = 'ready'
+          notify()
+          return
+        }
+        downloaded.add(next.set.setId)
+        changed()
+        await deps.downloads.request(listingCardOf(next.set), 'roam')
+        const setId = await deps.findSet(next.set.setId)
         if (token !== prefetchToken) return
         phase = setId === null ? 'failed' : 'ready'
         notify()
@@ -340,6 +344,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     playing: () => playing,
     consumedSetIds: () => consumed,
     triedSetIds: () => tried,
+    holdSetIds: () => [...new Set([...(list[0] ? [list[0].set.setId] : []), ...(playing ? [playing.set.setId] : []), ...(target ? [target.set.setId] : [])])],
     nextPhase: () => {
       const live = target !== null && list.some((c) => sameCard(c, target!))
       if (!live) return { phase: 'none', progress: null }
@@ -395,21 +400,26 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const token = ++playToken
       playing = card
       const setId = card.set.setId
-      const available = deps.availableSetIds().has(setId)
       // 玩的就是预下载的那张：目标被消费，但它的下载不取消。
       if (target !== null && target.set.setId === setId) clearTarget()
-      if (!available) downloaded.add(setId)
       changed()
+      let found = await deps.findSet(setId)
+      if (token !== playToken || disposed) return 'ignored'
+      const needsDownload = found === null
+      if (needsDownload) {
+        downloaded.add(setId)
+        persist()
+      }
       await recordHistory(card, 'recommended', { viaRoam: downloaded.has(setId) })
-      if (!available) {
+      if (needsDownload) {
         await deps.downloads.request(listingCardOf(card.set), 'roam')
         if (token !== playToken) return 'ignored'
+        found = await deps.findSet(setId)
+        if (token !== playToken || disposed) return 'ignored'
       }
-      const found = await deps.findSet(setId)
-      if (token !== playToken || disposed) return 'ignored'
       if (found === null) {
         // 下载管理的取消分支把状态清回空闲（`setView(setId, null)`），失败分支停在 `failed`：哪里都没有它、状态又是空闲，就是玩家取消的。
-        return !available && deps.downloads.viewOf(setId) === null && !deps.availableSetIds().has(setId) ? 'cancelled' : 'failed'
+        return deps.downloads.viewOf(setId) === null ? 'cancelled' : 'failed'
       }
       deps.present(found, { beatmapId, md5: card.diff.md5, start: true })
       return 'started'

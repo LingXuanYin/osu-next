@@ -83,7 +83,6 @@ function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; 
     random: () => 0.5,
     downloads,
     localSetIds: () => w.library,
-    availableSetIds: () => w.library,
     findSet: async (id) => (w.library.has(id) ? `lib-${id}` : null),
     onAdvance: (card, outcome) => void w.advances.push([card.set.setId, outcome]),
     present: (id, o) => void w.presents.push([id, o]),
@@ -254,8 +253,10 @@ test('预下载的目标（结算后在播的那张）已经可用：直接 read
   assert.deepEqual(ids(session), [1, 2, 3])
   await session.play(10)
   session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
   assert.deepEqual(w.requests, [])
   assert.equal(session.nextPhase().phase, 'ready')
+  assert.deepEqual(session.holdSetIds(), [1, 2], '在播 / 正在跑的 1 与预下载的 2 都要留在缓存里')
 })
 
 test('整条路径：▶ -> 开局预下载 -> 结算（标已玩、写历史、列表补新卡）-> Next 直接开下一张，不再多下载', async () => {

@@ -55,6 +55,7 @@
   import type { StoredScoreRecord } from './scores/types.ts'
   import { loadLeaderboardHistory } from './scores/gameplayLeaderboardHistory.ts'
   import { library } from './storage/library.ts'
+  import { roamCache, setSource } from './roam/appRoamCache.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -378,7 +379,19 @@
   /** 这一局（以及它的重试、结算页 Next）是从哪一屏开的：离开游玩 / 结算时据此回漫游台或选歌页（`backTargetAfterPlay`）。 */
   let playOrigin = $state<PlayOrigin>('select')
   /** 漫游开局读归档用的单份缓存（同选歌页的 `SetArchiveCache`：最多一集）。 */
-  const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await library.raw.get(setId))?.data ?? null })
+  // #87：漫游开的那一集可能在漫游缓存里（不在谱面库），按 id 读一集一律经 `setSource`（先库、再缓存）。
+  const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await setSource.rawOf(setId))?.data ?? null })
+  /** #87：漫游缓存里正在玩 / 结算页上的那一集钉住（LRU 不淘汰它）；离开游玩与结算时松开。 */
+  let roamPlayPin: number | null = null
+  function setRoamPlayPin(onlineSetId: number | null): void {
+    if (roamPlayPin === onlineSetId) return
+    if (roamPlayPin !== null) roamCache.unpin(roamPlayPin, 'playing')
+    roamPlayPin = onlineSetId
+    if (onlineSetId !== null) roamCache.pin(onlineSetId, 'playing')
+  }
+  $effect(() => {
+    if (screen.name !== 'play' && screen.name !== 'results') untrack(() => setRoamPlayPin(null))
+  })
   let roamStarting = false
 
   /**
@@ -390,7 +403,7 @@
     if (roamStarting || screen.name === 'play') return
     roamStarting = true
     try {
-      const meta = await library.meta.get(librarySetId)
+      const meta = await setSource.metaOf(librarySetId)
       const entry = meta ? libraryDifficultyOf(meta.sets, target.beatmapId, target.md5) : undefined
       if (!entry) {
         pushError(t(RoamStrings.playFailed))
@@ -409,6 +422,7 @@
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
       playOrigin = 'roam'
       setRoamSessionAlive(true)
+      setRoamPlayPin(roamCache.onlineIdOf(librarySetId))
       await handleStart({
         ...materials,
         mods: [...acronyms],
@@ -1379,7 +1393,7 @@
    */
   async function loadStoredStarRating(setId: string, difficultyFilename: string, session: number): Promise<void> {
     try {
-      const meta = await library.meta.get(setId)
+      const meta = await setSource.metaOf(setId)
       if (session !== playSession) return
       const entry = meta?.sets.find((d) => d.difficultyFilename === difficultyFilename)
       const stored = entry?.starRating ?? 0
@@ -1400,7 +1414,7 @@
     try {
       await awaitPendingScoreSave()
       const history = await loadLeaderboardHistory(
-        { scores: scoreStore, library: library.meta },
+        { scores: scoreStore, library: setSource.meta },
         { setId, difficultyFilename, mods },
       )
       if (session === playSession) playLeaderboardHistory = history
@@ -1618,7 +1632,7 @@
     mods: readonly string[],
     modSettings: SelectedModSettings,
   ): Promise<number | null> {
-    const meta = await library.meta.get(setId)
+    const meta = await setSource.metaOf(setId)
     const entry = meta?.sets.find((d) => d.difficultyFilename === difficultyFilename)
     return resolveDetailStarRating(
       { cache: beatmapDifficultyCache, calculate: calculateStarRatingForDisplay },

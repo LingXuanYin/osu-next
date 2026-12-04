@@ -2,6 +2,8 @@
 // 单例写法同 `appImportFlow.ts`。**这是本站除自己以外唯一的联网出口**：只有用户打开谱面列表或漫游（#87，`src/roam/appRoam.ts` 用同一个客户端与下载管理）、
 // 搜索或点下载时才会调到这里的 `fetch`（启动、选歌、游玩、回放都不碰；`tests/31-mirror-listing.spec.ts` 守着）。
 // 唯一的例外（#87 决策 1）：漫游会话存活时，游玩中在后台单路预下载下一张（来源 `roam`，优先无视频版）；导入仍由游玩闸门挡到结算页。非漫游的游玩零请求。
+// #87：漫游来源的下载进漫游缓存（`src/roam/appRoamCache.ts`），不进谱面库：选歌页、点唱机的库队列与库内计数都看不到它，玩家点「保存到曲库」才搬进库。
+// 漫游先要、谱面列表再点的那一次升级成 `listing`，照旧进谱面库。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
@@ -15,6 +17,7 @@ import { createDownloadManager, localSetIds } from './downloadManager.ts'
 import { createMirrorClient } from './mirrorClient.ts'
 import { sanitizeMirrorSetting } from './policy.ts'
 import { createPreviewPlayer } from './previewPlayer.ts'
+import { roamCache } from '../roam/appRoamCache.ts'
 
 // `fetch` 包一层：直接传 `window.fetch` 会在某些环境丢 `this`；随机数同理，调用时才取（模块加载时不碰 `Math.random`）。
 export const mirrorClient = createMirrorClient({
@@ -58,7 +61,10 @@ export function subscribeLocalSetIds(listener: (ids: ReadonlySet<number>) => voi
 // ---- 下载 ----------------------------------------------------------------------------------------------------------------
 export const downloads = createDownloadManager({
   download: (card, options) => mirrorClient.download(card, options),
-  importFile: (file, source) => appImportFlow.importPickedFiles([file], { origin: source === 'roam' ? 'roam' : 'user' }),
+  importFile: async (file, source, setId) => {
+    if (source === 'roam') await roamCache.ingest({ name: file.name, data: await file.arrayBuffer() }, setId)
+    else await appImportFlow.importPickedFiles([file], { origin: 'user' })
+  },
   afterImport: refreshLocalSetIds,
   getPrefs: () => ({ setting: currentMirrorSetting(), noVideo: getSetting(SETTINGS_SCHEMA.listingNoVideo) }),
   notify: {

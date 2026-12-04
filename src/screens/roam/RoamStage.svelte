@@ -36,7 +36,7 @@
     currentRoamFilters,
     currentTripAccuracies,
     currentTripPosition,
-    librarySetIdForOnline,
+    setIdForOnline,
     listingCardOfHistory,
     requestRoamStart,
     subscribeRoamReset,
@@ -287,7 +287,7 @@
     history = await appRoam().session.listHistory()
   }
   async function replayHistory(e: RoamHistoryEntry): Promise<void> {
-    const lib = await librarySetIdForOnline(e.setId)
+    const lib = await setIdForOnline(e.setId)
     if (lib !== null) requestRoamStart(lib, { beatmapId: e.beatmapId, md5: e.md5 })
   }
   function redownloadHistory(e: RoamHistoryEntry): void {
