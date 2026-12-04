@@ -332,6 +332,8 @@ const ALL_SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 300 维护：官方 `BeatmapSettings.cs:69-74`（恢复全部隐藏难度，不弹确认、不提示）与 `:26-85` 的删除按钮，`SkinSettings.cs:21-32`、`ScoreSettings.cs:21-32`、`ModPresetSettings.cs:36-102`。
   item('maintenance-restore-hidden', { subsection: 'maintenance-beatmaps' }, S.maintenanceRestoreHidden, S.maintenanceRestoreHiddenTerms),
   item('maintenance-delete-beatmaps', { subsection: 'maintenance-beatmaps' }, S.maintenanceDeleteBeatmaps, S.maintenanceDeleteBeatmapsTerms),
+  // #87：漫游缓存上限（官方没有漫游，有意偏离官方，见 #87）。漫游下载的谱面不进曲库，放在这块缓存里，所以挂在「维护 → 谱面」下。
+  item('roam-cache-limit', { subsection: 'maintenance-beatmaps' }, S.roamCacheLimit, S.roamCacheLimitTerms),
   item('maintenance-delete-skins', { subsection: 'maintenance-skins' }, S.maintenanceDeleteSkins, S.maintenanceDeleteSkinsTerms),
   item('maintenance-delete-scores', { subsection: 'maintenance-scores' }, S.maintenanceDeleteScores, S.maintenanceDeleteScoresTerms),
   item('maintenance-delete-mod-presets', { subsection: 'maintenance-mod-presets' }, S.maintenanceDeleteModPresets, S.maintenanceDeleteModPresetsTerms),

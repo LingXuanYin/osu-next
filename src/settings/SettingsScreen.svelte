@@ -97,6 +97,8 @@
   import { afterLocalLibraryChange } from '../storage/localLibraryChanged.ts'
   import { deleteAllScores, scoreStore } from '../scores/scoreStore.ts'
   import { deleteAllRoamData } from '../roam/appRoam.ts'
+  import { applyRoamCacheLimit, currentRoamCacheLimit } from '../roam/appRoamCache.ts'
+  import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN, sanitizeRoamCacheLimit } from '../roam/roamCache.ts'
   import { deleteAllModPresets, modPresetStore } from '../mods/modPresets.ts'
   import { afterModPresetsChange } from '../mods/modPresetsChanged.ts'
   import { jukebox } from '../shell/jukebox.ts'
@@ -171,6 +173,12 @@
   function onHoldActivationDelayInput(e: Event): void {
     uiHoldActivationDelay = Number((e.currentTarget as HTMLInputElement).value)
     setSetting(SETTINGS_SCHEMA.uiHoldActivationDelay, uiHoldActivationDelay)
+  }
+  // #87：漫游缓存上限（维护 → 谱面），1–20 集、步长 1。拖动时只写设置，松手（`change`）才按新上限淘汰：调低会删缓存里的谱面，不能每一格删一次。
+  let roamCacheLimit = $state(currentRoamCacheLimit())
+  function onRoamCacheLimitInput(e: Event): void {
+    roamCacheLimit = sanitizeRoamCacheLimit(Number((e.currentTarget as HTMLInputElement).value))
+    setSetting(SETTINGS_SCHEMA.roamCacheLimit, roamCacheLimit)
   }
   let alwaysPlayFirstComboBreak = $state(getSetting(SETTINGS_SCHEMA.alwaysPlayFirstComboBreak))
   let comboColourNormalisation = $state(getSetting(SETTINGS_SCHEMA.comboColourNormalisation))
@@ -2012,6 +2020,31 @@
           <button type="button" class="maintenance-button" hidden={!search.itemVisible['maintenance-restore-hidden']} disabled={maintenanceBusy} onclick={(event) => runRestoreAllHidden(event.currentTarget).catch(ignoreReportedStorageFailure)} data-testid="settings-maintenance-restore-hidden">{settingsItemLabel('maintenance-restore-hidden')}</button>
           <button type="button" class="maintenance-button-danger" hidden={!search.itemVisible['maintenance-delete-beatmaps']} disabled={maintenanceBusy} onclick={(event) => openMaintenanceConfirm('beatmaps', event.currentTarget)} data-testid="settings-maintenance-delete-beatmaps">{settingsItemLabel('maintenance-delete-beatmaps')}</button>
         </div>
+        <SettingItem
+          id="roam-cache-limit"
+          hidden={!search.itemVisible['roam-cache-limit']}
+          atDefault={atDefaultOf(roamCacheLimit, SETTINGS_SCHEMA.roamCacheLimit)}
+          onRevert={() => {
+            roamCacheLimit = revertSetting(SETTINGS_SCHEMA.roamCacheLimit)
+            applyRoamCacheLimit()
+          }}
+        >
+        <label class="slider-row" hidden={!search.itemVisible['roam-cache-limit']}>
+          <span class="slider-label">{settingsItemLabel('roam-cache-limit')}</span>
+          <input
+            type="range"
+            min={ROAM_CACHE_LIMIT_MIN}
+            max={ROAM_CACHE_LIMIT_MAX}
+            step="1"
+            value={roamCacheLimit}
+            style:background-image={sliderTrackFill((roamCacheLimit - ROAM_CACHE_LIMIT_MIN) / (ROAM_CACHE_LIMIT_MAX - ROAM_CACHE_LIMIT_MIN))}
+            oninput={onRoamCacheLimitInput}
+            onchange={applyRoamCacheLimit}
+            data-testid="settings-roam-cache-limit"
+          />
+          <span data-testid="settings-roam-cache-limit-value">{@render fixedValue(String(roamCacheLimit))}</span>
+        </label>
+        </SettingItem>
       </div>
       <div class="settings-subsection" data-testid="settings-subsection-maintenance-skins" hidden={!search.subsectionVisible['maintenance-skins']}>
         <h3>{settingsSubsectionTitle('maintenance-skins')}</h3>

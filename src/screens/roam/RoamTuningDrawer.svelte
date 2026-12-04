@@ -6,6 +6,7 @@
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import type { RoamFilters } from '../../roam/types.ts'
+  import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN } from '../../roam/roamCache.ts'
   import StarRangeSlider from '../StarRangeSlider.svelte'
   import RoamDrawer from './RoamDrawer.svelte'
   import {
@@ -27,11 +28,19 @@
     filters: RoamFilters
     starRow: StarRow
     notice: string
+    /** #87：漫游缓存上限（1–20 集；设置 `roamCacheLimit`，与设置页「维护 → 谱面」同一项）。 */
+    cacheLimit: number
+    onCacheLimit: (next: number) => void
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
   }
-  let { filters, starRow, notice, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, cacheLimit, onCacheLimit, onChange, onReset, onClose }: Props = $props()
+
+  /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
+  let limitLive = $state<number | null>(null)
+  const limit = $derived(limitLive ?? cacheLimit)
+  const limitFraction = $derived((limit - ROAM_CACHE_LIMIT_MIN) / (ROAM_CACHE_LIMIT_MAX - ROAM_CACHE_LIMIT_MIN))
 
   /** 探索度拖动中的值（指示块跟手；松手才写设置）。 */
   let exploreLive = $state<number | null>(null)
@@ -183,6 +192,32 @@
         <button type="button" class="rt-chip is-add" onclick={startAdding} data-testid="roam-tag-add">+ {t(RoamStrings.addTag)}</button>
       {/if}
     </div>
+  </section>
+
+  <section class="rt-group">
+    <div class="rt-row">
+      <label class="rt-label" for="rt-cache-limit">{t(RoamStrings.cacheLimit)}</label>
+      <span class="rt-value" data-testid="roam-cache-limit-value">{t(RoamStrings.cacheLimitValue, { count: limit })}</span>
+    </div>
+    <div class="rt-range">
+      <span class="rt-range-track" aria-hidden="true"><span class="rt-range-fill" style:width="{limitFraction * 100}%"></span></span>
+      <span class="rt-range-nub" aria-hidden="true" style:left="{limitFraction * 100}%"></span>
+      <input
+        id="rt-cache-limit"
+        type="range"
+        min={ROAM_CACHE_LIMIT_MIN}
+        max={ROAM_CACHE_LIMIT_MAX}
+        step="1"
+        value={cacheLimit}
+        data-testid="roam-cache-limit"
+        oninput={(e) => (limitLive = Number(e.currentTarget.value))}
+        onchange={(e) => {
+          limitLive = null
+          onCacheLimit(Number(e.currentTarget.value))
+        }}
+      />
+    </div>
+    <p class="rt-note">{t(RoamStrings.cacheLimitNote)}</p>
   </section>
 
   {#snippet footer()}

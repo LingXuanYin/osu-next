@@ -19,6 +19,7 @@ import {
   metricsOf,
   modePatch,
   roamHookApplies,
+  roamSaveStateOf,
   stageCardsOf,
   starRowOf,
   tripSummaryOf,
@@ -162,4 +163,13 @@ test('#87 漫游引擎的钩子：实况局与 Autoplay 局接（流前进、预
   assert.equal(roamHookApplies('autoplay'), true)
   assert.equal(roamHookApplies('watch'), false)
   assert.equal(roamHookApplies(undefined), false)
+})
+
+test('#87 保存到曲库的按钮状态：已在曲库优先；在搬；在缓存里可以存；哪儿都没有不显示', () => {
+  const lib = new Set([1])
+  const cache = new Set([1, 2])
+  assert.equal(roamSaveStateOf(1, lib, cache, true), 'already')
+  assert.equal(roamSaveStateOf(2, lib, cache, true), 'saving')
+  assert.equal(roamSaveStateOf(2, lib, cache, false), 'save')
+  assert.equal(roamSaveStateOf(3, lib, cache, false), 'none')
 })

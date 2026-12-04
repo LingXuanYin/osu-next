@@ -100,6 +100,8 @@
   import { createHoldDriver, type HoldDriver } from './holdHotkeyDriver.ts'
   import { footerAriaShortcut, footerShortcutHint } from './results/footerHints.ts'
   import { nextRoamLabel, nextRoamModsHint, type NextRoamView } from './results/nextRoam.ts'
+  import { RoamStrings } from '../i18n/strings/roam.ts'
+  import type { RoamSaveState } from './roam/roamStageModel.ts'
   import HotkeyHoldOverlay from './HotkeyHoldOverlay.svelte'
   import { audioManager } from '../audio/AudioManager.ts'
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
@@ -131,6 +133,9 @@
     /** #87：漫游会话存活时的「下一张漫游谱面」（官方没有，有意偏离官方，见 #87：漫游要一键开下一局）。缺省 = 没有这个按钮。 */
     nextRoam?: NextRoamView
     onNextRoam?: () => void
+    /** #87：漫游缓存里这一集的「保存到曲库」（`roamSaveStateOf`）：`none` 或缺省 = 没有这个按钮。 */
+    roamSave?: RoamSaveState
+    onRoamSave?: () => void
     /** #87 PR-C：这一局是从漫游台开的，返回回到漫游台：返回钮写「返回漫游」。缺省 = 回选歌页。 */
     backToRoam?: boolean
     /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
@@ -170,6 +175,8 @@
     nextRoam,
     backToRoam = false,
     onNextRoam,
+    roamSave,
+    onRoamSave,
     playTimeline = false,
     playedAt,
     statsUnavailable,
@@ -759,6 +766,19 @@
           use:hoverClickSounds={{ set: 'button', tag: 'results-retry' }}
           use:osuAnimatedButton
           onclick={() => onRetry()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-retry-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8A5 5 0 1 1 11.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M13.1 5.7 9.7 5.9 11.9 2.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.retry)}</span>{#if retryHint}<span class="bb-key" aria-hidden="true">{retryHint}</span>{/if}</span></span></button
+        >
+      {/if}
+      <!-- #87：漫游缓存里的这一集保存到曲库（官方没有，有意偏离官方，见 #87）。写法同「重试」，色条灰；已在曲库时禁用并写「已在曲库」。 -->
+      {#if roamSave !== undefined && roamSave !== 'none'}
+        <button
+          type="button"
+          class="bottom-button bb-save"
+          data-testid="results-roam-save"
+          data-state={roamSave}
+          disabled={roamSave !== 'save'}
+          use:hoverClickSounds={{ set: 'button', enabled: roamSave === 'save', tag: 'results-roam-save' }}
+          use:osuAnimatedButton
+          onclick={() => onRoamSave?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">{#if roamSave === 'already'}<path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{:else}<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.2h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg><span class="bb-label">{roamSave === 'already' ? t(RoamStrings.inLibrary) : roamSave === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}</span></span></span></button
         >
       {/if}
       <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；
@@ -1424,6 +1444,23 @@
 
   .bb-next[data-phase='failed'] .bb-bar {
     background: var(--warning);
+  }
+
+  /* #87：保存到曲库，宽 170 放得下「保存到曲库」；色条中性灰（不是主动作）。 */
+  .bb-save {
+    width: calc(var(--ss-u) * 170);
+  }
+
+  .bb-save .bb-bar {
+    background: var(--text-tertiary);
+  }
+
+  .bb-save:disabled {
+    cursor: default;
+  }
+
+  .bb-save:disabled .bb-face {
+    color: var(--text-secondary);
   }
 
   /* 准备中：面底一条 3 单位高的进度（不定进度时来回走）。 */

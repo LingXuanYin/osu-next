@@ -31,6 +31,8 @@ export default {
   'settings.search.terms.maintenance_restore_hidden': '恢复|隐藏|难度',
   'settings.search.item.maintenance_delete_beatmaps': '删除全部谱面',
   'settings.search.terms.maintenance_delete_beatmaps': '删除|谱面',
+  'settings.search.item.roam_cache_limit': '漫游缓存上限',
+  'settings.search.terms.roam_cache_limit': '漫游|缓存|下载|上限',
   'settings.search.item.maintenance_delete_skins': '删除全部皮肤',
   'settings.search.terms.maintenance_delete_skins': '删除|皮肤',
   'settings.search.item.maintenance_delete_scores': '删除全部成绩',

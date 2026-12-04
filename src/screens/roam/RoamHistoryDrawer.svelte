@@ -1,6 +1,7 @@
 <script lang="ts">
-  // #87 PR-C「巡航记录」抽屉（键 H）：漫游历史（最近 200 条，新的在前，`roam/history.ts`）。库里还有的「再玩一次」（同一条开局路径，直接进过渡屏），
-  // 库里已经没有的「重新下载」（来源 `roam`）。官方没有漫游，有意偏离官方，见 #87。
+  // #87 PR-C「巡航记录」抽屉（键 H）：漫游历史（最近 200 条，新的在前，`roam/history.ts`）。库里或漫游缓存里还有的「再玩一次」（同一条开局路径，直接进过渡屏），
+  // 在缓存里的另有「保存到曲库」，已在曲库的标「已在曲库」；两边都已经没有的「重新下载并保存」（来源 `roam`，进缓存后搬进库）。官方没有漫游，有意偏离官方，见 #87。
+  import { roamSaveStateOf } from './roamStageModel.ts'
   import { t } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
@@ -10,11 +11,15 @@
   interface Props {
     entries: readonly RoamHistoryEntry[]
     localIds: ReadonlySet<number>
+    /** 漫游缓存里的在线集合号与在搬的集合（#87）。 */
+    cacheIds: ReadonlySet<number>
+    savingIds: ReadonlySet<number>
     onReplay: (entry: RoamHistoryEntry) => void
+    onSave: (entry: RoamHistoryEntry) => void
     onRedownload: (entry: RoamHistoryEntry) => void
     onClose: () => void
   }
-  let { entries, localIds, onReplay, onRedownload, onClose }: Props = $props()
+  let { entries, localIds, cacheIds, savingIds, onReplay, onSave, onRedownload, onClose }: Props = $props()
 
   const outcomeText = (e: RoamHistoryEntry): string =>
     e.outcome === 'played' ? t(RoamStrings.historyPlayed) : e.outcome === 'skipped' ? t(RoamStrings.historySkipped) : t(RoamStrings.historyRecommended)
@@ -26,15 +31,23 @@
   {:else}
     <ol class="rh-list">
       {#each entries as e (e.id + e.at)}
+        {@const save = roamSaveStateOf(e.setId, localIds, cacheIds, savingIds.has(e.setId))}
         <li class="rh-row" data-testid="roam-history-row" data-outcome={e.outcome}>
           <span class="rh-outcome" data-outcome={e.outcome}>{outcomeText(e)}</span>
           <span class="rh-title" title="{e.artist} - {e.title} [{e.version}]">{e.title}</span>
           <span class="rh-meta">{e.version} · ★ {formatStarRating(e.stars)}{#if e.mods && e.mods.length > 0} · {e.mods.join(' ')}{/if}</span>
-          {#if localIds.has(e.setId)}
-            <button type="button" class="rh-action" onclick={() => onReplay(e)} data-testid="roam-history-replay">{t(RoamStrings.historyReplay)}</button>
-          {:else}
-            <button type="button" class="rh-action" onclick={() => onRedownload(e)} data-testid="roam-history-redownload">{t(RoamStrings.historyRedownload)}</button>
-          {/if}
+          <span class="rh-actions">
+            {#if save === 'none'}
+              <button type="button" class="rh-action" onclick={() => onRedownload(e)} data-testid="roam-history-redownload">{t(RoamStrings.historyRedownloadSave)}</button>
+            {:else}
+              <button type="button" class="rh-action" onclick={() => onReplay(e)} data-testid="roam-history-replay">{t(RoamStrings.historyReplay)}</button>
+              {#if save === 'already'}
+                <span class="rh-state" data-testid="roam-history-in-library">{t(RoamStrings.inLibrary)}</span>
+              {:else}
+                <button type="button" class="rh-action" disabled={save === 'saving'} onclick={() => onSave(e)} data-testid="roam-history-save" data-state={save}>{save === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}</button>
+              {/if}
+            {/if}
+          </span>
         </li>
       {/each}
     </ol>
@@ -95,9 +108,23 @@
     white-space: nowrap;
   }
 
-  .rh-action {
+  .rh-actions {
     grid-area: action;
     align-self: center;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: calc(var(--ss-u) * 6);
+  }
+
+  .rh-state {
+    padding: calc(var(--ss-u) * 4) 0;
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 12.5);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .rh-action {
     padding: calc(var(--ss-u) * 4) 0;
     border: 0;
     border-bottom: 1px solid var(--border-default);
@@ -109,8 +136,13 @@
     cursor: pointer;
   }
 
-  .rh-action:hover {
+  .rh-action:hover:not(:disabled) {
     color: var(--text-primary);
     border-bottom-color: var(--accent);
+  }
+
+  .rh-action:disabled {
+    color: var(--text-muted);
+    cursor: default;
   }
 </style>

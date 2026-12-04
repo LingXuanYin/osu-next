@@ -42,8 +42,11 @@
     subscribeRoamReset,
     subscribeRoamTrip,
     suggestRoamStars,
+    saveRoamSetToLibrary,
     type AppRoam,
   } from '../../roam/appRoam.ts'
+  import { applyRoamCacheLimit, currentRoamCacheLimit, roamCache } from '../../roam/appRoamCache.ts'
+  import { pushError } from '../../shell/notifications.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
   import type { WaterResult } from '../../roam/pool.ts'
   import type { RulesetId } from '../../beatmap/types.ts'
@@ -57,6 +60,7 @@
     formatLength,
     metricsOf,
     modePatch,
+    roamSaveStateOf,
     stageCardsOf,
     stageCoverUrl,
     starRowOf,
@@ -202,6 +206,26 @@
   let views = $state<Record<number, DownloadView | null>>({})
   const viewOf = (setId: number): DownloadView | null => views[setId] ?? downloads.viewOf(setId)
 
+  // ---- 漫游缓存与保存到曲库（#87）-------------------------------------------------------------------------------------------
+  /** 漫游缓存里的在线集合号与在搬的集合（订阅缓存）。 */
+  let cacheIds = $state<ReadonlySet<number>>(roamCache.ids())
+  let savingIds = $state<ReadonlySet<number>>(new Set())
+  let cacheLimit = $state(currentRoamCacheLimit())
+  function readCache(): void {
+    cacheIds = roamCache.ids()
+    savingIds = new Set([...cacheIds, ...localIds].filter((id) => roamCache.saving(id)))
+  }
+  const saveState = $derived(card === null ? 'none' : roamSaveStateOf(card.set.setId, localIds, cacheIds, savingIds.has(card.set.setId)))
+  async function saveToLibrary(onlineSetId: number): Promise<void> {
+    const result = await saveRoamSetToLibrary(onlineSetId)
+    if (result === 'failed') void pushError(t(RoamStrings.saveFailed))
+  }
+  function setCacheLimit(next: number): void {
+    cacheLimit = next
+    setSetting(SETTINGS_SCHEMA.roamCacheLimit, next)
+    applyRoamCacheLimit()
+  }
+
   // ---- 开始游玩 / 换一首 -----------------------------------------------------------------------------------------------------
   /** 按了开始、还在下载或导入的那张（在线难度号）。 */
   let pending = $state<number | null>(null)
@@ -290,8 +314,10 @@
     const lib = await setIdForOnline(e.setId)
     if (lib !== null) requestRoamStart(lib, { beatmapId: e.beatmapId, md5: e.md5 })
   }
-  function redownloadHistory(e: RoamHistoryEntry): void {
-    void downloads.request(listingCardOfHistory(e), 'roam')
+  /** 巡航记录里库里、缓存里都没有的那一集：重新下载（来源 `roam`，进缓存）再保存到曲库。 */
+  async function redownloadHistory(e: RoamHistoryEntry): Promise<void> {
+    await downloads.request(listingCardOfHistory(e), 'roam')
+    if (roamCache.has(e.setId)) await saveToLibrary(e.setId)
   }
 
   // ---- 文案 ------------------------------------------------------------------------------------------------------------------
@@ -425,6 +451,8 @@
       views = { ...views, [setId]: view }
     })
     const offLocal = subscribeLocalSetIds((ids) => (localIds = ids))
+    void roamCache.load().then(readCache)
+    const offCache = roamCache.subscribe(readCache)
     const offReset = subscribeRoamReset(onRoamReset)
     const offTrip = subscribeRoamTrip(() => {
       trip = tripSummaryOf(currentTripAccuracies())
@@ -449,6 +477,7 @@
       cancelAnimationFrame(raf)
       offDownloads()
       offLocal()
+      offCache()
       offReset()
       offTrip()
       if (refillTimer !== null) clearTimeout(refillTimer)
@@ -566,6 +595,18 @@
           <span class="rs-another-face"><span>{t(RoamStrings.another)}</span><kbd class="rs-key is-light" aria-hidden="true">→</kbd></span>
         </button>
       </div>
+      {#if saveState !== 'none'}
+        <!-- #87：在漫游缓存里的这一集保存到曲库（不重新下载）；已在曲库时只是一行说明。 -->
+        <div class="rs-save-row">
+          {#if saveState === 'already'}
+            <span class="rs-save is-done" data-testid="roam-save" data-state="already">{t(RoamStrings.inLibrary)}</span>
+          {:else}
+            <button type="button" class="rs-save" data-testid="roam-save" data-state={saveState} disabled={saveState === 'saving'} onclick={() => card !== null && void saveToLibrary(card.set.setId)} use:hoverClickSounds={{ tag: 'roam-save', enabled: saveState === 'save' }}>
+              {saveState === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}
+            </button>
+          {/if}
+        </div>
+      {/if}
     {:else}
       <div class="rs-state" data-testid="roam-{listState}">
         {#if showFailed}
@@ -582,9 +623,18 @@
   </section>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {cacheLimit} onCacheLimit={setCacheLimit} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
-    <RoamHistoryDrawer entries={history} {localIds} onReplay={(e) => void replayHistory(e)} onRedownload={redownloadHistory} onClose={() => toggleDrawer('history')} />
+    <RoamHistoryDrawer
+      entries={history}
+      {localIds}
+      {cacheIds}
+      {savingIds}
+      onReplay={(e) => void replayHistory(e)}
+      onSave={(e) => void saveToLibrary(e.setId)}
+      onRedownload={(e) => void redownloadHistory(e)}
+      onClose={() => toggleDrawer('history')}
+    />
   {:else if drawer === 'mods'}
     <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
   {/if}
@@ -983,6 +1033,39 @@
     grid-template-columns: 3fr 2fr;
     gap: calc(var(--ss-u) * 16);
     margin-top: calc(var(--ss-u) * 26);
+  }
+
+  /* 保存到曲库：开始 / 换一首下面一行安静的文字钮（下划线，同巡航记录的行内动作），不和两颗主按钮抢。 */
+  .rs-save-row {
+    margin-top: calc(var(--ss-u) * 14);
+  }
+
+  .rs-save {
+    padding: calc(var(--ss-u) * 4) 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-strong);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .rs-save:hover:not(:disabled) {
+    border-bottom-color: var(--accent);
+  }
+
+  .rs-save:disabled {
+    color: var(--text-secondary);
+    cursor: default;
+  }
+
+  .rs-save.is-done {
+    display: inline-block;
+    border-bottom-color: transparent;
+    color: var(--text-secondary);
+    cursor: default;
   }
 
   .rs-start,

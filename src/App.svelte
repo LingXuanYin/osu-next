@@ -91,7 +91,7 @@
   import { jukebox } from './shell/jukebox.ts'
   import { resultsTrack } from './screens/results/resultsTrack.ts'
   import { createResultsTrackExits, handOffIfEnteringResults, wireResultsTrack } from './screens/results/resultsTrackWiring.ts'
-  import { previews } from './mirror/appMirror.ts'
+  import { previews, subscribeLocalSetIds } from './mirror/appMirror.ts'
   import { syncJukeboxToLibrary } from './shell/jukeboxLibrarySync.ts'
   import { registerBeatFrameProperties } from './shell/beatSync.ts'
   import { physicalKeyFromKeyboardEvent } from './settings/inputEvents.ts'
@@ -102,8 +102,8 @@
   import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   import RoamStage from './screens/roam/RoamStage.svelte'
-  import { existingAppRoam, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
-  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, type PlayOrigin } from './screens/roam/roamStageModel.ts'
+  import { existingAppRoam, saveRoamSetToLibrary, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
+  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, roamSaveStateOf, type PlayOrigin, type RoamSaveState } from './screens/roam/roamStageModel.ts'
   import { SetArchiveCache } from './screens/songSelectArchiveCache.ts'
   import { syncActiveModsToRuleset } from './mods/activeMods.ts'
   import { get } from 'svelte/store'
@@ -389,9 +389,45 @@
     roamPlayPin = onlineSetId
     if (onlineSetId !== null) roamCache.pin(onlineSetId, 'playing')
   }
+  /** #87：漫游台开的这一局是哪个在线集合（暂停菜单与结算页的「保存到曲库」读它）；不是漫游开的局为 `null`。 */
+  let roamPlayOnline = $state<number | null>(null)
   $effect(() => {
-    if (screen.name !== 'play' && screen.name !== 'results') untrack(() => setRoamPlayPin(null))
+    if (screen.name !== 'play' && screen.name !== 'results')
+      untrack(() => {
+        setRoamPlayPin(null)
+        roamPlayOnline = null
+      })
   })
+  // 保存按钮的状态要跟着谱面库与漫游缓存走（存完变「已在曲库」）。只在有漫游局时订阅：没开过漫游的会话不读缓存。
+  let roamLibraryIds = $state<ReadonlySet<number>>(new Set())
+  let roamCacheIds = $state<ReadonlySet<number>>(new Set())
+  let roamSavingIds = $state<ReadonlySet<number>>(new Set())
+  $effect(() => {
+    const online = roamPlayOnline
+    if (online === null) return
+    const read = (): void => {
+      roamCacheIds = roamCache.ids()
+      roamSavingIds = roamCache.saving(online) ? new Set([online]) : new Set()
+    }
+    read()
+    const offCache = roamCache.subscribe(read)
+    const offLocal = subscribeLocalSetIds((ids) => (roamLibraryIds = ids))
+    return () => {
+      offCache()
+      offLocal()
+    }
+  })
+  const roamSaveView = $derived<RoamSaveState | undefined>(
+    roamPlayOnline === null ? undefined : roamSaveStateOf(roamPlayOnline, roamLibraryIds, roamCacheIds, roamSavingIds.has(roamPlayOnline)),
+  )
+  function handleRoamSave(): void {
+    const online = roamPlayOnline
+    if (online === null) return
+    // 游玩中（暂停菜单）点的：导入等游玩闸门，到结算才跑。
+    void saveRoamSetToLibrary(online).then((result) => {
+      if (result === 'failed') void pushError(t(RoamStrings.saveFailed))
+    })
+  }
   let roamStarting = false
 
   /**
@@ -423,6 +459,7 @@
       playOrigin = 'roam'
       setRoamSessionAlive(true)
       setRoamPlayPin(roamCache.onlineIdOf(librarySetId))
+      roamPlayOnline = roamCache.onlineIdOf(librarySetId) ?? (entry.beatmapSetId > 0 ? entry.beatmapSetId : null)
       await handleStart({
         ...materials,
         mods: [...acronyms],
@@ -2263,6 +2300,8 @@
           restartCount={playRestartCount}
           automaticSkipIntro={playRestart === 'quick'}
           leaderboardHistory={playLeaderboardHistory}
+          roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
+          onRoamSave={handleRoamSave}
         />
       {/key}
     {/if}
@@ -2315,6 +2354,8 @@
     nextRoam={nextRoamView}
     backToRoam={!screen.detail && playOrigin === 'roam'}
     onNextRoam={() => void handleRoamNext()}
+    roamSave={!screen.detail && playOrigin === 'roam' ? roamSaveView : undefined}
+    onRoamSave={handleRoamSave}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}
     onExited={() => (selectCovered = false)}
   />

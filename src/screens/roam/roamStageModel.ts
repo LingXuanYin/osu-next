@@ -175,6 +175,17 @@ export function roamHookApplies(kind: PlayKind | undefined): boolean {
   return kind === 'live' || kind === 'autoplay'
 }
 
+// ---- 保存到曲库（#87）：漫游台、暂停菜单、结算页、巡航记录共用的按钮状态 ----------------------------------------------------------
+/** `none`：哪儿都没有（没下载），不显示；`save`：在漫游缓存里，可以保存；`saving`：在搬；`already`：已在曲库。 */
+export type RoamSaveState = 'none' | 'save' | 'saving' | 'already'
+
+export function roamSaveStateOf(onlineSetId: number, library: ReadonlySet<number>, cache: ReadonlySet<number>, saving: boolean): RoamSaveState {
+  if (library.has(onlineSetId)) return 'already'
+  if (saving) return 'saving'
+  if (cache.has(onlineSetId)) return 'save'
+  return 'none'
+}
+
 // ---- 库里认难度：开局要的难度文件名 --------------------------------------------------------------------------------------
 /** 这一集里在线难度号等于 `beatmapId` 的那份；号认不出（库里那张的 `BeatmapID` 是 0）时按 md5 认。都认不出是 `undefined`。 */
 export function libraryDifficultyOf<T extends { readonly beatmapId: number; readonly beatmapMd5: string }>(
