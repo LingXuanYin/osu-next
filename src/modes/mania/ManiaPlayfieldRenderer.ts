@@ -21,7 +21,7 @@
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { SmoothShapes } from '../../engine/smoothShapesView.ts'
 import { ManiaRuleset, type ManiaColumnObject, type ManiaInputEvent } from './ManiaRuleset.ts'
-import { getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration, ensureSkinFrameVisual, tryGetSkinFrameVisualSync } from './skinTextureBridge.ts'
+import { animatedSkinTextureName, getSkinTexture, getSkinTextureSync, getSkinTextureScale, hasSkinTexture, tryGetSkinTextureSync, ensureSkinTexture, skinTextureGeneration, ensureSkinFrameVisual, tryGetSkinFrameVisualSync } from './skinTextureBridge.ts'
 import { columnMarginsFromSpacing, columnScreenXWithMargins, sliceStageColumnWidths, stageAndLocalColumn, stageWidthWithMargins, type ColumnMarginLogical } from './columns.ts'
 import { maniaColumnKind, pickManiaColumnTexture, type ManiaColumnElement, type ManiaColumnKind, type ManiaColumnPick } from './maniaColumnTextures.ts'
 import { resolveManiaSkinConfig } from './maniaSkinConfig.ts'
@@ -145,6 +145,15 @@ function packRgb(colour: ManiaColourValue): number {
 /** 钩子读数：把记录里的一条列线拷成只读对象（只在钩子被调用时分配）。 */
 function lineReadingOf(line: LineRecord): ManiaColumnLineReading {
   return { visible: line.visible, x: line.x, width: line.width, colour: line.colour, alpha: line.alpha }
+}
+
+/** 音符与长条三段是 `GetAnimation(…, animatable: true)`，认帧序列；按键是 `GetTexture`，只认单张（见 `animatedSkinTextureName`）。 */
+function isAnimatedColumnElement(element: ManiaColumnElement): boolean {
+  return element !== 'key' && element !== 'keyDown'
+}
+
+function hasAnimatedSkinTexture(name: string): boolean {
+  return animatedSkinTextureName(name) !== null
 }
 
 /**
@@ -1715,10 +1724,13 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const kind = maniaColumnKind(localColumn, perStageColumns)
     const config = this.currentSkinConfig
     // 官方 `GetColumnSkinConfig` 用的是全局列下标（`Column.Index`），所以逐列的 `NoteImageN` / `KeyImageN` 按全局下标查。
-    const pick: ManiaColumnPick =
+    const animated = isAnimatedColumnElement(element)
+    let pick: ManiaColumnPick =
       config !== null && this.legacyColumnsActive()
-        ? pickManiaColumnTexture(element, globalColumn, kind, config.imageLookups, hasSkinTexture)
+        ? pickManiaColumnTexture(element, globalColumn, kind, config.imageLookups, animated ? hasAnimatedSkinTexture : hasSkinTexture)
         : { kind: 'builtin' }
+    // 认帧序列的元素：挑中的名字换成实际要画的那一张（有帧序列时是第 0 帧 `name-0`）。
+    if (pick.kind === 'texture' && animated) pick = { kind: 'texture', name: animatedSkinTextureName(pick.name) ?? pick.name }
     // 挑出导入的文件就立刻催加载：不等到第一个音符出现才加载，所以渲染与钩子读数都不依赖"哪次绘制先碰到它"。
     if (pick.kind === 'texture') ensureSkinTexture(pick.name)
     row[index] = pick

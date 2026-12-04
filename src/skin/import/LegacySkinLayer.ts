@@ -82,11 +82,12 @@ export interface LegacySkinLayerOptions {
    *  会先问它，盖掉玩家皮肤的版本（D339）。其余键照常读。默认 `true`（`.osk` 导入层不传，行为不变），
    *  `buildBeatmapSkinLayer` 显式传 `false`。 */
   allowVersionLookups?: boolean
-  /** 文件表怎么建索引（48t）。`'basename'`（缺省，`.osk` 玩家皮肤层）：按小写文件名、忽略目录，撞名先到先得——社区 `.osk` 常见「压缩包里包一层文件夹」，素材仍要找得到。
+  /** 文件表怎么建索引（48t）。`'skinArchive'`（缺省，`.osk` 玩家皮肤层）：照官方导入，见 `indexSkinArchiveFiles`——去掉系统文件与目录条目、剥掉全部文件共有的包装文件夹，
+   *  之后同样按完整相对路径（小写、`/` 分隔）查，子目录里的图只按带目录的名字命中（mania `NoteImage0: mania/note1` 这类）。
    *  `'path'`（谱面自带素材层）：按完整相对路径，大小写不敏感，分隔符统一为 `/`，撞名后到的覆盖先到的——官方 `LegacyBeatmapSkin` 的文件查找走
    *  `RealmBackedResourceStore`（`RealmBackedResourceStore.cs:48-72`，键 = 完整相对路径小写，`initialiseFileCache` 逐个 `dictionary[key] = …` 后写的赢）。
    *  元素名 `hitcircle` 因此只命中根目录的 `hitcircle.png`，不命中 `sb/hitcircle.png`；以路径 `sb/x` 去问才命中 `sb/x.png`。 */
-  fileIndex?: 'basename' | 'path'
+  fileIndex?: 'skinArchive' | 'path'
   /** 解析自 skin.ini 的全部 [Mania] 段，按 Keys 精确分流，未提供时等价于空数组
    *  （allowManiaConfigLookups 为真时，查不到对应 Keys 的段会现造官方旧版默认配置，见 getConfig；为假时恒返回 undefined）。 */
   maniaConfigs?: readonly LegacyManiaSkinConfig[]
@@ -97,6 +98,71 @@ export interface LegacySkinLayerOptions {
  *  不判自有键的话 `constructor` 会取到函数、`__proto__` 会取到原型对象，随后遍历抛 TypeError。官方按名查文件（`LegacySkin.cs:545-582`），没有名字是特殊的。 */
 function candidateNamesOf(key: string): readonly string[] {
   return Object.hasOwn(LEGACY_TEXTURE_CANDIDATES, key) ? LEGACY_TEXTURE_CANDIDATES[key] : [key]
+}
+
+/** 官方 `ToStandardisedPath`（framework `ExtensionMethods.cs:297-298`）：分隔符统一为 `/`。 */
+function standardisePath(path: string): string {
+  return path.replace(/\\/g, '/')
+}
+
+/** 查找名 → 索引键：去首尾空白、小写、`\` 换成 `/`（`RealmBackedResourceStore.cs:52`），再去掉开头的 `/`（索引键是相对路径，不以 `/` 开头）。 */
+function lookupKeyOf(name: string): string {
+  return standardisePath(name.trim().toLowerCase()).replace(/^\/+/, '')
+}
+
+/** 官方系统文件忽略名单（framework `IResourceStore.cs:52-59`），按子串、不分大小写比较（`:84-85`）。 */
+const SYSTEM_FILE_NAMES = ['__macosx', '.ds_store', 'thumbs.db'] as const
+
+/** 官方 `GetCommonPrefix`（framework `EnumerableExtensions.cs:67-90`）：逐字符、区分大小写的最长公共前缀。 */
+function commonPrefixOf(names: readonly string[]): string {
+  let prefix: string | null = null
+  for (const name of names) {
+    if (prefix === null) {
+      prefix = name
+      continue
+    }
+    while (prefix.length > 0 && !name.startsWith(prefix)) prefix = prefix.slice(0, -1)
+    if (prefix.length === 0) return ''
+  }
+  return prefix ?? ''
+}
+
+/**
+ * 皮肤包文件表 → 查找索引，照官方导入：
+ *  1. 目录条目（以分隔符结尾）与系统文件不算文件（`ZipArchiveReader.cs:87`）；
+ *  2. 全部文件的公共前缀以分隔符结尾时剥掉它，否则不剥（`RealmArchiveModelImporter.cs:517-525`）——「压缩包里包一层文件夹」由此剥掉，
+ *     多层共有目录一并剥掉；前缀逐字符取，`skin/sa.png` 与 `skin/sb.png` 的 `skin/s` 不剥，只有一个文件时也不剥；
+ *  3. 键是剥完前缀、`\` 换成 `/` 的相对路径小写（`RealmBackedResourceStore.cs:66-72`），大小写撞名时后到的赢。
+ * `loadOsk` 找 `skin.ini` 也用它（官方 `Skin.cs:100` 从同一个 store 取）。
+ */
+export function indexSkinArchiveFiles(files: ReadonlyMap<string, Uint8Array>): Map<string, Uint8Array> {
+  const entries = [...files].filter(([path]) => !isDirectoryEntry(path) && !SYSTEM_FILE_NAMES.some((ignored) => path.toLowerCase().includes(ignored)))
+  let prefix = commonPrefixOf(entries.map(([path]) => path))
+  if (!isDirectoryEntry(prefix)) prefix = ''
+  const index = new Map<string, Uint8Array>()
+  for (const [path, bytes] of entries) index.set(standardisePath(path.slice(prefix.length)).toLowerCase(), bytes)
+  return index
+}
+
+function isDirectoryEntry(path: string): boolean {
+  return path.endsWith('/') || path.endsWith('\\')
+}
+
+/** 名字最后一段的扩展名在 `known` 里时把它拆出来（`fonts.v2/default` 的 `.v2` 不在最后一段，不算）；否则 `extension` 为 `null`。 */
+function splitExtension(name: string, known: readonly string[]): { stem: string; extension: string | null } {
+  const dot = name.lastIndexOf('.')
+  if (dot <= name.lastIndexOf('/')) return { stem: name, extension: null }
+  const extension = name.slice(dot + 1)
+  return known.includes(extension) ? { stem: name.slice(0, dot), extension } : { stem: name, extension: null }
+}
+
+/** 名字自带扩展名就只查这一个文件（framework `ResourceStore.cs:148-155` 先原样查名字本身）；没有就按 `known` 的顺序逐个追加扩展名。 */
+function probeExtensions(files: ReadonlyMap<string, Uint8Array>, stem: string, extension: string | null, known: readonly string[]): { bytes: Uint8Array; extension: string } | null {
+  for (const ext of extension === null ? known : [extension]) {
+    const bytes = files.get(`${stem}.${ext}`)
+    if (bytes) return { bytes, extension: ext }
+  }
+  return null
 }
 
 /** 一次文件名探测的结果——找到了具体是哪个候选文件，用于把它编码成 `data:` URI。`scale` 是
@@ -110,7 +176,7 @@ interface FileHit {
 }
 
 export class LegacySkinLayer {
-  /** 文件索引：键是小写后的文件名（`fileIndex: 'basename'`）或完整相对路径（`'path'`），值是原始字节。 */
+  /** 文件索引：键是小写、`/` 分隔的相对路径（`'skinArchive'` 已剥掉包装文件夹），值是原始字节。 */
   #files: Map<string, Uint8Array>
   #ini: LegacySkinConfig | null
   #comboColours: readonly LegacyColour[] | null
@@ -134,19 +200,13 @@ export class LegacySkinLayer {
   #layoutCache = new Map<SkinnableContainer, SkinLayoutInfo | null>()
 
   constructor(options: LegacySkinLayerOptions) {
-    // 玩家 `.osk` 层（`fileIndex` 缺省 `'basename'`）：按小写 basename 索引（忽略路径）——社区 `.osk` 常见的"压缩包里包一层文件夹"场景下，
-    // 素材仍然应该被找到。撞名时先到先得（Map 迭代顺序 = 插入顺序），这是一个已知的简化,不逐一去重排序。
-    // 谱面自带素材层（`'path'`，48t）：按完整相对路径索引，见 `LegacySkinLayerOptions.fileIndex`。
-    this.#files = new Map()
-    const byPath = options.fileIndex === 'path'
-    for (const [path, bytes] of options.files) {
-      const standardised = path.replace(/\\/g, '/')
-      if (byPath) {
-        this.#files.set(standardised.toLowerCase(), bytes)
-        continue
-      }
-      const key = (standardised.split('/').pop() ?? path).toLowerCase()
-      if (!this.#files.has(key)) this.#files.set(key, bytes)
+    // 玩家 `.osk` 层（`fileIndex` 缺省 `'skinArchive'`）：照官方导入建索引（`indexSkinArchiveFiles`）。
+    // 谱面自带素材层（`'path'`，48t）：按完整相对路径索引，不剥前缀，见 `LegacySkinLayerOptions.fileIndex`。
+    if (options.fileIndex === 'path') {
+      this.#files = new Map()
+      for (const [path, bytes] of options.files) this.#files.set(standardisePath(path).toLowerCase(), bytes)
+    } else {
+      this.#files = indexSkinArchiveFiles(options.files)
     }
     this.#ini = options.ini
     this.#comboColours = options.comboColours
@@ -161,7 +221,7 @@ export class LegacySkinLayer {
   // -------------------------------------------------------------------
 
   getTextureUrl(elementName: string): string | null {
-    const key = elementName.trim().toLowerCase()
+    const key = lookupKeyOf(elementName)
     const cached = this.#textureCache.get(key)
     if (cached !== undefined) return cached
 
@@ -184,7 +244,7 @@ export class LegacySkinLayer {
    *  名单四个名字（含 `@2x`），带帧序号的不转。解码与转换由取这张贴图的渲染桥做（`getTextureUrl` 的 URL 是原文件，这里只回答「要不要转」）。
    *  没命中、没调用过 `getTextureUrl` 时返回 `false`。 */
   getTextureGreyscale(elementName: string): boolean {
-    const key = elementName.trim().toLowerCase()
+    const key = lookupKeyOf(elementName)
     if (!this.#textureCache.has(key)) this.getTextureUrl(elementName)
     return this.#textureGreyscaleCache.get(key) ?? false
   }
@@ -196,21 +256,23 @@ export class LegacySkinLayer {
    *  `getTextureUrl()` 再问这个方法（`SkinSource.getTextureScale` 头注释同一条约定）；没调用过
    *  `getTextureUrl` 或那次查询未命中，返回 `undefined`。 */
   getTextureScale(elementName: string): number | undefined {
-    const key = elementName.trim().toLowerCase()
+    const key = lookupKeyOf(elementName)
     if (!this.#textureCache.has(key)) this.getTextureUrl(elementName)
     return this.#textureScaleCache.get(key)
   }
 
-  #findImage(base: string): FileHit | null {
-    // 官方 hi-res 探测语义：`@2x` 变体优先于普通分辨率，逐扩展名尝试——但只在
+  #findImage(name: string): FileHit | null {
+    // 官方 hi-res 探测语义（`LegacySkin.cs:561-576`）：`@2x` 变体优先于普通分辨率——但只在
     // `#allowHighResolutionSprites` 为真时才尝试 `@2x`（`LegacyBeatmapSkin.AllowHighResolutionSprites
-    // => false`，谱面自带素材层永远只探测普通分辨率，见构造选项注释）。
+    // => false`，谱面自带素材层永远只探测普通分辨率，见构造选项注释）。尝试 `@2x` 时先把名字里写的 `@2x` 剥掉（mania `Hit300: mania/hit300@2x` 这类），
+    // `@2x` 插在名字自带的扩展名之前（`Path.ChangeExtension` + `Path.GetExtension`）。
+    const lower = name.toLowerCase() // 索引键是小写；候选名表里的名字原样进来，这里统一
+    const base = this.#allowHighResolutionSprites ? lower.replaceAll('@2x', '') : lower
+    const { stem, extension } = splitExtension(base, IMAGE_EXTENSIONS)
     const suffixes = this.#allowHighResolutionSprites ? [{ suffix: '@2x', scale: 2 }, { suffix: '', scale: 1 }] : [{ suffix: '', scale: 1 }]
     for (const { suffix, scale } of suffixes) {
-      for (const ext of IMAGE_EXTENSIONS) {
-        const bytes = this.#files.get(`${base}${suffix}.${ext}`.toLowerCase())
-        if (bytes) return { bytes, extension: ext, scale, loadName: `${base}${suffix}` }
-      }
+      const hit = probeExtensions(this.#files, `${stem}${suffix}`, extension, IMAGE_EXTENSIONS)
+      if (hit) return { bytes: hit.bytes, extension: hit.extension, scale, loadName: `${stem}${suffix}` }
     }
     return null
   }
@@ -222,7 +284,7 @@ export class LegacySkinLayer {
    *  接盘（`CatchPlayfieldRenderer.ts`），接盘的尺寸换算固定用第 0 帧的 `getTextureScale`，与官方
    *  同一套素材同一放大倍率的假设一致（没有皮肤会给同一个动画的不同帧配不同分辨率）。 */
   getAnimationFrameUrls(elementName: string, separator = '-'): readonly string[] {
-    const base = elementName.trim().toLowerCase()
+    const base = lookupKeyOf(elementName)
     const urls: string[] = []
     for (let i = 0; ; i++) {
       // 39g：分隔符是官方 `GetTextures` 的 `animationSeparator`（缺省 `-`；滑条球传空串，帧名 `sliderb0`）。
@@ -276,15 +338,12 @@ export class LegacySkinLayer {
 
     let url: string | null = null
     for (const candidate of candidates) {
-      const base = candidate.trim().toLowerCase()
-      for (const ext of SAMPLE_EXTENSIONS) {
-        const bytes = this.#files.get(`${base}.${ext}`)
-        if (bytes) {
-          url = bytesToDataUri(bytes, audioMimeForExtension(ext))
-          break
-        }
+      const { stem, extension } = splitExtension(lookupKeyOf(candidate), SAMPLE_EXTENSIONS)
+      const hit = probeExtensions(this.#files, stem, extension, SAMPLE_EXTENSIONS)
+      if (hit) {
+        url = bytesToDataUri(hit.bytes, audioMimeForExtension(hit.extension))
+        break
       }
-      if (url) break
     }
     this.#sampleCache.set(cacheKey, url)
     return url

@@ -196,3 +196,74 @@ SliderTickRate:1
   const audioBytes = dataUriToBytes(synthSoundDataUri({ durationMs: 6000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 }))
   return Buffer.from(zipSync({ 'fixture-39c-mania.osu': new TextEncoder().encode(osuText), 'audio.wav': audioBytes }))
 }
+
+// ---------------------------------------------------------------------
+// 子目录皮肤：`[Mania]` 图名指向子目录、压缩包包了一层文件夹、带 macOS 的 `__MACOSX/` 残留（39b 子目录用例与视觉循环共用）
+// ---------------------------------------------------------------------
+
+/** 每列音符的贴图名（`NoteImage{c}`，第 1 列用反斜杠写法）与颜色。 */
+export const SUBDIR_NOTE_IMAGES = ['mania/lanes/n0', 'mania\\lanes\\n1', 'mania/lanes/n2', 'mania/lanes/n3'] as const
+export const SUBDIR_NOTE_COLOURS: readonly [number, number, number, number][] = [
+  [230, 60, 60, 255],
+  [60, 200, 90, 255],
+  [70, 120, 240, 255],
+  [235, 200, 50, 255],
+]
+/** 每列按键的贴图名（`KeyImage{c}`）与颜色。 */
+export const SUBDIR_KEY_IMAGES = ['mania/keys/k0', 'mania/keys/k1', 'mania/keys/k2', 'mania/keys/k3'] as const
+export const SUBDIR_KEY_COLOUR: [number, number, number, number] = [150, 150, 170, 255]
+
+export function buildSubdirManiaSkinOsk(): Buffer {
+  const lines = ['[General]', 'Name: Subdir Mania Fixture', 'Author: fixture', '', '[Mania]', 'Keys: 4']
+  SUBDIR_NOTE_IMAGES.forEach((name, c) => lines.push(`NoteImage${c}: ${name}`))
+  SUBDIR_KEY_IMAGES.forEach((name, c) => lines.push(`KeyImage${c}: ${name}`))
+  const files: Record<string, Uint8Array> = {
+    'Subdir Skin/skin.ini': new TextEncoder().encode(`${lines.join('\n')}\n`),
+    '__MACOSX/Subdir Skin/._skin.ini': new TextEncoder().encode('resource-fork'),
+  }
+  SUBDIR_NOTE_IMAGES.forEach((name, c) => {
+    files[`Subdir Skin/${name.replace(/\\/g, '/')}.png`] = buildSolidColorPng(64, 24, SUBDIR_NOTE_COLOURS[c]!)
+  })
+  for (const name of SUBDIR_KEY_IMAGES) files[`Subdir Skin/${name}.png`] = buildSolidColorPng(64, 128, SUBDIR_KEY_COLOUR)
+  return Buffer.from(zipSync(files))
+}
+
+/** 4K 谱面：开头四列各一个单点、第 0 列一条长条，末尾一个远端音符让谱面不在中途结束。HP 0。 */
+export function buildSubdirManiaOsuText(): string {
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 3
+
+[Metadata]
+Title:Subdir Mania Fixture
+TitleUnicode:Subdir Mania Fixture
+Artist:fixture
+ArtistUnicode:fixture
+Creator:fixture
+Version:Fixture
+Tags:
+BeatmapID:0
+BeatmapSetID:-39302
+
+[Difficulty]
+HPDrainRate:0
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+64,192,1000,1,0,0:0:0:0:
+192,192,1150,1,0,0:0:0:0:
+320,192,1300,1,0,0:0:0:0:
+448,192,1450,1,0,0:0:0:0:
+64,192,1700,128,0,2300:0:0:0:0:
+448,192,20000,1,0,0:0:0:0:
+`
+}

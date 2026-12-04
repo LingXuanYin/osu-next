@@ -3,7 +3,7 @@
 // 的文件探测逻辑（`@2x`/扩展名探测）——这正是"谱面自带贴图覆盖"与"玩家 `.osk`
 // 导入"结构上是同一件事，只是文件表来源不同"这条设计意图的落地。
 //
-// 48t：谱面层按**完整相对路径**索引文件（`fileIndex: 'path'`，大小写不敏感、分隔符统一为 `/`），不是玩家 `.osk` 层那种「小写文件名、忽略目录」：
+// 48t：谱面层按**完整相对路径**索引文件（`fileIndex: 'path'`，大小写不敏感、分隔符统一为 `/`），与玩家 `.osk` 层的区别只在玩家层导入时先去掉系统文件、剥掉包装文件夹（`indexSkinArchiveFiles`），谱面层不剥：
 // 官方 `LegacyBeatmapSkin` 的文件查找走 `RealmBackedResourceStore`（`RealmBackedResourceStore.cs:48-72`，键 = 完整相对路径小写）。
 // 元素名 `hitcircle` 只命中根目录的 `hitcircle.png`；`sb/hitcircle.png` 不是谱面皮肤元素，故事板以精灵路径 `sb/hitcircle` 问时才命中它。
 //

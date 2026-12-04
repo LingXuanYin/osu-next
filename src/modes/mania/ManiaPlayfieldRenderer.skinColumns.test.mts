@@ -462,3 +462,67 @@ test('稳态零新分配（R3）：钩子读数每次调用现拼——改一次
   const again = readColumnsHook()
   assert.equal(again[0]!.leftLine.width, firstWidth, '改读数对象不应影响渲染器的下一次读数（每次调用现拼，不是内部记录的别名）')
 })
+
+// 导入皮肤的 `[Mania]` 图名指向子目录：官方按完整相对路径查（`RealmBackedResourceStore.cs:48-75`），查找名的 `\` 换成 `/`（`:52`）。
+test('逐列贴图：4K 的 NoteImageN / KeyImageN 指向子目录（含反斜杠写法）时取到导入的图，不是空也不是内置图（LegacyNotePiece.cs:99-102，LegacyKeyArea.cs:38-42）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(
+    onCleanup,
+    // 带上根目录的回落图：否则全部文件共有 `mania/` 前缀，会被当成包装文件夹剥掉（官方同样如此，`RealmArchiveModelImporter.cs:517-525`）。
+    pngs(...BASE, 'mania/lanes/n0', 'mania/lanes/n1', 'mania/lanes/n2', 'mania/lanes/n3', 'mania/keys/k0', 'mania/keys/k1', 'mania/keys/k2', 'mania/keys/k3'),
+    [
+      '[Mania]',
+      'Keys: 4',
+      'NoteImage0: mania/lanes/n0',
+      'NoteImage1: mania\\lanes\\n1',
+      'NoteImage2: mania/lanes/n2',
+      'NoteImage3: mania/lanes/n3',
+      'KeyImage0: mania/keys/k0',
+      'KeyImage1: mania\\keys\\k1',
+      'KeyImage2: mania/keys/k2',
+      'KeyImage3: mania/keys/k3',
+      '',
+    ].join('\n'),
+  )
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.deepEqual(
+    cols.map((c) => c.note),
+    ['mania/lanes/n0', 'mania\\lanes\\n1', 'mania/lanes/n2', 'mania/lanes/n3'],
+  )
+  assert.deepEqual(
+    cols.map((c) => c.keyUp),
+    ['mania/keys/k0', 'mania\\keys\\k1', 'mania/keys/k2', 'mania/keys/k3'],
+  )
+})
+
+// 音符、长条头尾与长条体是 `GetAnimation(…, animatable: true)`（`LegacyNotePiece.cs:102`、`LegacyBodyPiece.cs:85`）：先找帧序列 `name-0`，找到就用帧，
+// 没有才退单张（`LegacySkinExtensions.cs:58-79`）。本仓只画第 0 帧。按键是 `GetTexture`（`LegacyKeyArea.cs:54,61`），只认单张。
+test('逐列贴图：只有帧序列（name-0、name-1，没有单张）的音符与长条不当成缺图，画第 0 帧；有帧时帧优先于单张（LegacySkinExtensions.cs:58-79）', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(
+    onCleanup,
+    pngs('mania/n-0', 'mania/n-1', 'mania-note2-0', 'mania-note2-1', 'mania-note1', 'mania-note1-0', 'mania-note1L-0', 'mania-key1', 'mania-key2'),
+    '[Mania]\nKeys: 4\nNoteImage0: mania/n\n',
+  )
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.deepEqual(
+    cols.map((c) => c.note),
+    ['mania/n-0', 'mania-note2-0', 'mania-note2-0', 'mania-note1-0'],
+  )
+  assert.equal(cols[3]!.holdBody, 'mania-note1L-0')
+  assert.equal(cols[0]!.holdHead, 'mania/n-0', '长条头没声明时回落到 NoteImage0，同样认帧序列')
+})
+
+test('逐列贴图：按键只认单张（LegacyKeyArea.cs:54,61 的 GetTexture）——声明的 KeyImage 只有帧序列时是空，不画第 0 帧', async (t) => {
+  const { onCleanup } = installManiaStubs(t)
+  await withManiaSkin(onCleanup, pngs(...BASE, 'mania/k-0', 'mania/k-1'), '[Mania]\nKeys: 4\nKeyImage0: mania/k\n')
+  const renderer = await createManiaRenderer(800, 600)
+  onCleanup(() => renderer.dispose())
+  const cols = await settledReadings(renderer, 4)
+  assert.equal(cols[0]!.keyUp, null)
+  assert.equal(cols[1]!.keyUp, 'mania-key2')
+})
