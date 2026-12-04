@@ -122,7 +122,8 @@ test('历史成绩按总分排好，本局排在最后；几何照官方；游�
   // `offsetWidth` 取整，容差 1 px。
   const widthsMatch = (actual: number[], expectedUnits: number[]): boolean => actual.every((w, i) => Math.abs(w - expectedUnits[i]! * u) <= 1)
   // 开场之前（break）是展开的：面板宽 = 左层 + 文字层（258.6 / 238.6）。
-  await expect.poll(async () => widthsMatch((await readRows(page)).map((r) => r.panelWidth), [258.6, 238.6, 238.6, 258.6]), { timeout: 4000 }).toBe(true)
+  // 用上面在 break 里读到的那一次（`rows`）：break 按真实时间走，CI 慢时到这里音轨可能已经走出 break、开始折叠，再读就是在追一个过渡。
+  expect(widthsMatch(rows.map((r) => r.panelWidth), [258.6, 238.6, 238.6, 258.6]), 'break 里展开时的面板宽').toBe(true)
 
   // 走进判定区间：折叠（500 ms 的过渡走完之后再读）。
   await seekToTrackTime(page, 19_000)

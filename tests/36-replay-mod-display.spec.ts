@@ -247,7 +247,8 @@ test('autoplay（Ctrl+Enter）：右上显示 AT、HD、DT，先加的在上面�
   await page.waitForTimeout(900)
   await expect(controls).toHaveAttribute('data-expanded', 'true')
   await expect(cog).toHaveAttribute('aria-expanded', 'true')
-  await expect.poll(async () => (await controls.boundingBox())?.width ?? 0).toBeCloseTo(290 * g.u, 0)
+  // 一次 evaluate 读宽度，poll 给 15 s（CI 上 1920 回放时一次协议往返 2–5 s，见 #110）。
+  await expect.poll(() => controls.evaluate((el) => el.getBoundingClientRect().width), { timeout: 15_000 }).toBeCloseTo(290 * g.u, 0)
   await expect(page.getByTestId('watch-rate-slider')).toBeVisible()
   await shot(page, 'autoplay-gear-open')
   // 钉住：指针移开也不收；再点一下取消钉住并收起（指针还在齿轮上也收），标签随之变回「展开」。
@@ -349,7 +350,8 @@ for (const size of [
     // 收起：宽度回到 0（500 ms OutQuint 走完）。
     await page.mouse.move(size.width / 2, size.height / 2)
     await expect(controls).toHaveAttribute('data-expanded', 'false')
-    await expect.poll(async () => (await controls.boundingBox())?.width ?? -1, { timeout: 5000 }).toBe(0)
+    // 同上（#110）：一次 evaluate，15 s。
+    await expect.poll(() => controls.evaluate((el) => el.getBoundingClientRect().width), { timeout: 15_000 }).toBe(0)
     expect(errors).toEqual([])
   })
 }
