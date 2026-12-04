@@ -110,6 +110,8 @@
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
   import { radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp } from './radioAuto.ts'
+  import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
+  import type { JudgementResult } from '../scoring/judgementResult.ts'
   import FailMenu from './FailMenu.svelte'
   import { initialSaveButtonState, saveButtonClickAction, saveButtonHotkeyAction, saveReplayKeyHit, type SaveButtonAction, type SaveButtonState } from './saveReplay.ts'
   import { backButtonIndex, menuButtonsFor, menuCommandFor, menuSelectOutcome, nextMenuSelection, songProgressPercent, type MenuBindings, type MenuButtonId } from './gameplayMenu.ts'
@@ -257,8 +259,9 @@
     /** 25 号票：`replay` 为本局录制到的完整回放——真人游玩时是 `createReplayRecorder` 录到的，
      *  重看/autoplay 时是 `undefined`（没有"重看回放的回放"这个概念）。调用方不需要这个参数时
      *  可以忽略——函数类型允许比声明更少的形参个数，`App.svelte` 现有的单参 handler 不需要改。 */
-    /** #87：第四个参数 `run.everAuto`：这一局电台自动接过手（这样的一局不进成绩库，见 `App.handleFinish`）。只有漫游的一局会是真。 */
-    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void, run?: { readonly everAuto: boolean }) => void
+    /** #87：第四个参数是电台自动可用的那一局（漫游的实况局）的摘要（`roam/humanSegmentStats.ts`）：`everAuto` 自动接过手（这样的一局不进成绩库，见 `App.handleFinish`）、
+     *  归类（human / mixed / auto）与手打段的统计、结束时自动在不在手。别的局不传。 */
+    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void, run?: RadioRunSummary) => void
     /** 退出到选歌页——暂停菜单的「退出」按钮。调用方（`App.svelte`）暂未接线时留空兜底成 no-op，
      *  接线代码见本票 PR 描述。 */
     onQuit?: () => void
@@ -407,6 +410,19 @@
   let radioAutoState = $state<RadioArbiterState | null>(null)
   /** 暂停菜单点了「电台自动：关 → 开」：照常经恢复门继续，回到游玩的那一刻切到自动（计划 §4）。 */
   let radioAutoOnResume = false
+  /** #87 D5：这一局的每条真实判定（按施加顺序，带 `autoAssisted`），结算时算手打段（`summarizeRadioRun`）。只在有裁决的局收。 */
+  let radioJudgements: JudgementResult[] = []
+  /** `LoadBeatmapOptions.tagJudgement`：判定施加之前问裁决这一条算不算自动打的（`RadioArbiter.judgementAssisted`），再收下。 */
+  function tagRadioJudgement(result: JudgementResult): void {
+    if (radioArbiter === null) return
+    if (radioArbiter.judgementAssisted()) result.autoAssisted = true
+    radioJudgements.push(result)
+  }
+  /** 结算交给 `onFinish` 的第四个参数：没有裁决的局不传。 */
+  function radioRunSummary(state: ModeRulesetScoreState): RadioRunSummary | undefined {
+    if (radioArbiter === null) return undefined
+    return summarizeRadioRun({ mode: beatmap.general.mode, everAuto: radioArbiter.everAuto, endedUnderAuto: radioArbiter.state === 'auto', judgements: radioJudgements, hitEvents: state.hitEvents })
+  }
 
   // ---- 36b 号票：故事板——见文件底部"36b 号票接线"一节。----
   // `archive` 里含这一局所在整个谱面集的原始字节（28b 号票已经把它接到 `Gameplay.svelte`，
@@ -1232,7 +1248,7 @@
           }
           // 音轨的交接由 `App.handleFinish` 在确认真的进结算页之后调（第三个参数），不在这里先交：它的第一行 guard 可能直接返回，时钟就成了孤儿。
           const failed = scoreState.hasFailed
-          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed), { everAuto: radioArbiter?.everAuto ?? false })
+          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed), radioRunSummary(scoreState))
         }
         break
       // 露出菜单（暂停层、失败层）：清空选中，每次露出都从无选中开始。官方 `GameplayMenuOverlay.cs:152`
@@ -2137,6 +2153,7 @@
     recordingPatch?.restore()
     recordingPatch = null
     radioArbiter = null // #87：裁决就是录制补丁（`recordingPatch`），上面已经取下
+    radioJudgements = []
     radioAutoState = null
     playbackPatch?.restore()
     playbackPatch = null
@@ -3163,7 +3180,8 @@
           // 27-2：非 autoplay 回放挂失败门（`replayFailVeto`），实况不挂。CN 的「不会失败」是 mod 的否决（`failMods.ts` 的 `case 'CN'`，298）。
           ...(replay ? { failVeto: replayFailVeto(replay.frames) } : {}),
           // #87：电台自动在手时（含 hold-out）不会失败。有意偏离官方，见 #87：官方 Autoplay 能失败（`ReplayPlayer.cs:55-59`）；照编辑器试玩的「不会失败」（`EditorPlayer.cs:174`）。
-          ...(radioAvailability === 'available' ? { failVeto: () => radioArbiter?.mayFail() ?? true } : {}),
+          // #87 D5：判定施加之前打 `autoAssisted` 并收下（结算的手打段统计）。
+          ...(radioAvailability === 'available' ? { failVeto: () => radioArbiter?.mayFail() ?? true, tagJudgement: tagRadioJudgement } : {}),
           // 27-2/AC：每次判定提交后求值 AC 的谓词（见 `checkAccuracyChallengeAfterJudgement`）。
           onJudgementCommitted: acCommitCallbackFor(ruleset),
         })

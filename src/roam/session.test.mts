@@ -570,6 +570,24 @@ test('#87 流游标：跳过与结算各前进一格（`onAdvance` 报 skipped /
   assert.equal(onAir(session), 3)
 })
 
+test('#87 D5：电台自动接过手的一局按 assisted（带手打段）/ auto 前进、写历史；本趟照样计数', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  await session.onResults({ md5: 'md5-10', mods: [], outcome: 'assisted', assist: { humanJudged: 3, total: 13, humanAccuracy: 0.5 } })
+  await session.play(20)
+  await session.onResults({ md5: 'md5-20', mods: [], outcome: 'auto', assist: { humanJudged: 0, total: 13, humanAccuracy: 1 } })
+  assert.deepEqual(w.advances, [[1, 'assisted'], [2, 'auto']])
+  assert.equal(onAir(session), 3)
+  const entries = await createRoamHistory(w.history).list()
+  const assisted = entries.find((e) => e.setId === 1)!
+  assert.equal(assisted.outcome, 'assisted')
+  assert.deepEqual(assisted.assist, { humanJudged: 3, total: 13, humanAccuracy: 0.5 })
+  const auto = entries.find((e) => e.setId === 2)!
+  assert.equal(auto.outcome, 'auto')
+  assert.equal(auto.assist, undefined, '纯自动的一局不带手打段')
+})
+
 test('#87 旧版快照（played / skipped / current）恢复：玩过、跳过的合进 consumed，列表里被消费过的卡撤掉，之后不再补回', async () => {
   const snapshots = memoryKv<RoamSessionSnapshot>()
   const legacy = { list: [1, 2, 3].map((i) => ({ set: mk(i), diff: mk(i).difficulties[0]!, reason: 'stars', tier: 'fresh', relaxed: false })), current: null, skippedSetIds: [4], playedSetIds: [1], downloadedSetIds: [1] }

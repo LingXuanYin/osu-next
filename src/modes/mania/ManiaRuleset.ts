@@ -226,6 +226,8 @@ export class ManiaRuleset implements ModeRuleset {
   private healthProcessor = new ManiaHealthProcessor(0, 0)
   /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
   private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** #87：判定施加之前调用（`LoadBeatmapOptions.tagJudgement`）；见那里的注释。 */
+  private tagJudgement: ((result: JudgementResult) => void) | null = null
   /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
   triggerAccuracyFailure(processedAtMs: number): void {
     this.healthProcessor.triggerFailure(processedAtMs)
@@ -364,6 +366,7 @@ export class ManiaRuleset implements ModeRuleset {
     // 27-2：回放的失败门（见 `OsuRuleset.loadBeatmap`）。实况与 autoplay 不传。
     attachFailMods(this.healthProcessor, options?.mods ?? [], 'mania', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
+    this.tagJudgement = options?.tagJudgement ?? null
 
     // Adaptive Speed：tap/长条头/长条尾都参与（见 `adaptivePrecedingEndTimes` 字段注释）。
     const adaptiveApplicable: { hitObject: string; endTimeMs: number }[] = []
@@ -1131,6 +1134,7 @@ export class ManiaRuleset implements ModeRuleset {
 
   private applyAndTrackNow(jr: JudgementResult, adaptiveKey: string | undefined, judgedAtMs: number, undo: () => void, samples: readonly HitSample[], column: number): void {
     // 固定顺序，对照官方 Player.cs 与 `OsuRuleset.ts` 同一条注释：HealthProcessor 先跑。
+    this.tagJudgement?.(jr)
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
     // 20h 段 3：入栈时带上列号，渲染器的判定字按列归舞台（只读，不影响撤销）。

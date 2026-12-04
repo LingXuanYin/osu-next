@@ -62,6 +62,12 @@ export interface JudgementResult {
   readonly hitObject: unknown;
   /** 该物件是否存在时间判定窗（决定生成的 HitEvent 是否参与 UnstableRate/平均误差统计）。 */
   readonly hasHitWindows: boolean;
+  /**
+   * #87：这次判定是漫游的电台自动打出来的（自动施加的输入，或自动在手时到期的被动判定），不是玩家的手。
+   * 在施加之前由 `LoadBeatmapOptions.tagJudgement` 写入，随后生成的 `HitEvent` 带上同一个标记；结算页的手打段统计据此筛（`roam/humanSegmentStats.ts`）。
+   * 官方没有（官方的 Autoplay 只能整局开，`ModAutoplay`）；缺省 = 不是。
+   */
+  autoAssisted?: boolean;
 
   // --- osu! 专用（OsuHealthProcessor 消费，见 spec 2.4 的连击组奖励与滑条端点分档） ---
   /** LargeTickHit/SliderTailHit 判定时区分 tick(0.015) 与滑条端点(0.02) 的健康量表选择。 */

@@ -33,6 +33,8 @@ export interface HitEvent {
    * 缺省（旧的构造点、单测手写的事件）时结算页退回按序号均分。
    */
   readonly endTimeMs?: number;
+  /** #87：判定是漫游的电台自动打出来的（`JudgementResult.autoAssisted`）；只在为真时出现。结算页的手打段统计据此筛。 */
+  readonly autoAssisted?: true;
 }
 
 export function createHitEvent(params: {
@@ -44,6 +46,7 @@ export function createHitEvent(params: {
   position?: { x: number; y: number } | null;
   hasHitWindows?: boolean;
   endTimeMs?: number;
+  autoAssisted?: boolean;
 }): HitEvent {
   return {
     timeOffsetMs: params.timeOffsetMs,
@@ -54,5 +57,6 @@ export function createHitEvent(params: {
     position: params.position ?? null,
     hasHitWindows: params.hasHitWindows ?? true,
     ...(params.endTimeMs === undefined ? {} : { endTimeMs: params.endTimeMs }),
+    ...(params.autoAssisted === true ? { autoAssisted: true as const } : {}),
   };
 }

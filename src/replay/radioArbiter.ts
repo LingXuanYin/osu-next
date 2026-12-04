@@ -153,6 +153,8 @@ export class RadioArbiter implements RulesetInputPatch {
   /** 下一个还没喂的帧。只在自动驱动期间有意义（`engage` 时重定位）。 */
   #cursor = 0
   readonly #timeline: RadioOwnerSpan[] = []
+  /** 正在施加的那次输入替谁施加（`#apply` 期间）；不在施加时为 `null`。 */
+  #applying: RadioOwner | null = null
 
   constructor(ruleset: ArbitratedRuleset, options: RadioArbiterOptions) {
     this.#ruleset = ruleset
@@ -190,6 +192,14 @@ export class RadioArbiter implements RulesetInputPatch {
     return this.#timeline
   }
 
+  /** #87 D5：此刻产生的判定算不算自动打的（`JudgementResult.autoAssisted`，在 `LoadBeatmapOptions.tagJudgement` 里问）。
+   *  施加输入期间按这次输入的来源（真人接手的那一下是真人，哪怕状态还没从 `auto` 翻过来）；不在施加时（推进时间到期的被动判定）按归属：
+   *  自动在手或 hold-out 未完（`auto` / `handingOver`）算自动，宁可少记真人的，不把自动的算进真人段。 */
+  judgementAssisted(): boolean {
+    if (this.#applying !== null) return this.#applying === 'auto'
+    return this.#state !== 'human'
+  }
+
   /** 失败否决：自动手里有输入时（含 hold-out）不会失败。有意偏离官方，见 #87：官方 Autoplay 能失败（`ReplayPlayer.cs:55-59`），这里照编辑器试玩（`EditorPlayer.cs:174`）。 */
   mayFail(): boolean {
     return this.#state === 'human'
@@ -213,14 +223,14 @@ export class RadioArbiter implements RulesetInputPatch {
       if (autoHeld.has(key)) {
         this.#held.set(key, 'auto') // 移交：不发事件
       } else {
-        this.#apply(releaseOf(this.#mode, key, atMs, this.#lastSample))
+        this.#apply(releaseOf(this.#mode, key, atMs, this.#lastSample), 'auto')
         this.#held.delete(key)
         released = true
       }
     }
     this.#linked.clear()
     if (this.#mode === 'osu') {
-      if (released && this.#held.size === 0) this.#apply({ kind: 'up', x: this.#lastSample.x, y: this.#lastSample.y, timeMs: atMs })
+      if (released && this.#held.size === 0) this.#apply({ kind: 'up', x: this.#lastSample.x, y: this.#lastSample.y, timeMs: atMs }, 'auto')
       this.#humanEpisode = false
       this.#cursorFollowsAuto = true
     }
@@ -271,13 +281,13 @@ export class RadioArbiter implements RulesetInputPatch {
     switch (shape.t) {
       case 'press':
         if (auto) {
-          this.#apply(action)
+          this.#apply(action, 'auto')
           if (autoPressesHold(this.#mode)) this.#held.set(shape.key, 'auto')
         } else if (this.#cursorFollowsAuto) this.#applyAutoMove(action)
         break
       case 'release':
         if (this.#held.get(shape.key) === 'auto') {
-          this.#apply(action)
+          this.#apply(action, 'auto')
           this.#held.delete(shape.key)
         }
         break
@@ -285,24 +295,24 @@ export class RadioArbiter implements RulesetInputPatch {
         const autoKeys = this.#autoKeys()
         if (autoKeys.length > 0) {
           const othersHeld = this.#held.size > autoKeys.length
-          if (othersHeld) for (const key of autoKeys) this.#apply(releaseOf('osu', key, (action as OsuLike).timeMs, action as OsuLike))
-          else this.#apply(action)
+          if (othersHeld) for (const key of autoKeys) this.#apply(releaseOf('osu', key, (action as OsuLike).timeMs, action as OsuLike), 'auto')
+          else this.#apply(action, 'auto')
           for (const key of autoKeys) this.#held.delete(key)
         } else if (this.#cursorFollowsAuto) this.#applyAutoMove(action)
         break
       }
       case 'move':
-        if (this.#cursorFollowsAuto) this.#apply(action)
+        if (this.#cursorFollowsAuto) this.#apply(action, 'auto')
         break
       case 'position':
         if (auto) {
-          this.#apply(action)
+          this.#apply(action, 'auto')
           const p = action as CatchPositionLike
           this.#glide = p.glideTo ? p : null
         }
         break
       case 'other':
-        if (auto) this.#apply(action)
+        if (auto) this.#apply(action, 'auto')
         break
     }
     if (this.#state === 'handingOver' && !this.#autoOwnsAny()) this.#setState('human', null)
@@ -311,7 +321,7 @@ export class RadioArbiter implements RulesetInputPatch {
   /** osu!：自动的按下 / 松开帧不再施加时，它的位置仍是光标路径上的一点（光标跟着自动直到真人动鼠标）。 */
   #applyAutoMove(action: unknown): void {
     const a = action as OsuLike
-    this.#apply({ kind: 'move', x: a.x, y: a.y, timeMs: a.timeMs })
+    this.#apply({ kind: 'move', x: a.x, y: a.y, timeMs: a.timeMs }, 'auto')
   }
 
   // ---- 真人输入 ----
@@ -322,17 +332,17 @@ export class RadioArbiter implements RulesetInputPatch {
     // 从没切到自动：原样转发，只记账（与录制补丁逐次相同）。
     if (!this.#everAuto) {
       this.#bookkeepHuman(shape)
-      this.#apply(action)
+      this.#apply(action, 'human')
       return
     }
     switch (shape.t) {
       case 'move':
         if (this.#state === 'auto') return
         if (this.#cursorFollowsAuto) this.#stopFollowing()
-        this.#apply(action)
+        this.#apply(action, 'human')
         return
       case 'position':
-        if (this.#state !== 'auto') this.#apply(action)
+        if (this.#state !== 'auto') this.#apply(action, 'human')
         return
       case 'press':
         this.#humanPress(shape.key, action)
@@ -344,7 +354,7 @@ export class RadioArbiter implements RulesetInputPatch {
         this.#humanReleaseAll(action)
         return
       case 'other':
-        if (this.#state !== 'auto') this.#apply(action)
+        if (this.#state !== 'auto') this.#apply(action, 'human')
         return
     }
   }
@@ -366,7 +376,7 @@ export class RadioArbiter implements RulesetInputPatch {
     if (this.driving()) this.#feed(timeMs)
     const press = this.#mode === 'osu' && this.#cursorFollowsAuto ? this.#atAutoCursor(action as OsuLike) : action
     if (this.#state === 'human') {
-      this.#apply(press)
+      this.#apply(press, 'human')
       this.#held.set(key, 'human')
       if (this.#mode === 'osu') this.#humanEpisode = true
       return
@@ -375,7 +385,7 @@ export class RadioArbiter implements RulesetInputPatch {
     switch (this.#mode) {
       case 'osu':
         // 按的正是自动按着的那个键（滑条中段）：移交，不再发一次按下（ruleset 里这个键本来就按着）。
-        if (this.#held.get(key) !== 'auto') this.#apply(press)
+        if (this.#held.get(key) !== 'auto') this.#apply(press, 'human')
         for (const k of this.#autoKeys()) {
           this.#held.set(k, 'human')
           if (k !== key) this.#linked.set(k, key)
@@ -385,18 +395,18 @@ export class RadioArbiter implements RulesetInputPatch {
         break
       case 'catch':
         this.#releaseCatchAuto(timeMs)
-        this.#apply(action)
+        this.#apply(action, 'human')
         this.#held.set(key, 'human')
         break
       case 'mania':
         if (this.#held.get(key) === 'auto') this.#held.set(key, 'human') // 长条中段：移交，不发事件
         else {
-          this.#apply(action)
+          this.#apply(action, 'human')
           this.#held.set(key, 'human')
         }
         break
       default:
-        this.#apply(action)
+        this.#apply(action, 'human')
         this.#held.set(key, 'human')
         break
     }
@@ -406,13 +416,13 @@ export class RadioArbiter implements RulesetInputPatch {
 
   #humanRelease(key: string, action: unknown): void {
     if (this.#held.get(key) !== 'human') return // 不是真人的键（切换之前按着的、已移交的）：吞掉
-    this.#apply(action)
+    this.#apply(action, 'human')
     this.#held.delete(key)
     for (const [k, to] of [...this.#linked]) {
       if (to !== key) continue
       this.#linked.delete(k)
       if (this.#held.get(k) !== 'human') continue
-      this.#apply(releaseOf(this.#mode, k, (action as { timeMs: number }).timeMs, this.#lastSample))
+      this.#apply(releaseOf(this.#mode, k, (action as { timeMs: number }).timeMs, this.#lastSample), 'human')
       this.#held.delete(k)
     }
   }
@@ -423,15 +433,16 @@ export class RadioArbiter implements RulesetInputPatch {
     const humanKeys = [...this.#held].filter(([, owner]) => owner === 'human').map(([k]) => k)
     const up = this.#cursorFollowsAuto ? this.#atAutoCursor(action as OsuLike) : action
     if (this.#autoOwnsAny()) {
-      for (const key of humanKeys) this.#apply(releaseOf('osu', key, (action as OsuLike).timeMs, this.#lastSample))
-    } else this.#apply(up)
+      for (const key of humanKeys) this.#apply(releaseOf('osu', key, (action as OsuLike).timeMs, this.#lastSample), 'human')
+    } else this.#apply(up, 'human')
     for (const key of humanKeys) this.#held.delete(key)
     this.#linked.clear()
   }
 
   // ---- 内部 ----
 
-  #apply(action: unknown): void {
+  /** 施加一次输入。`source`：这次输入替谁施加（自动的帧、切换时替真人补的松开算自动）；施加期间产生的判定据此打 `autoAssisted`（`judgementAssisted`）。 */
+  #apply(action: unknown, source: RadioOwner): void {
     if (action === null) return
     const t = (action as { timeMs?: unknown }).timeMs
     if (typeof t === 'number' && t > this.#lastAppliedMs) this.#lastAppliedMs = t
@@ -439,7 +450,13 @@ export class RadioArbiter implements RulesetInputPatch {
       const a = action as OsuLike
       if (a.kind !== 'actionUp') this.#lastSample = { x: a.x, y: a.y, timeMs: a.timeMs }
     }
-    this.originalApplyInput(action)
+    const outer = this.#applying
+    this.#applying = source
+    try {
+      this.originalApplyInput(action)
+    } finally {
+      this.#applying = outer
+    }
     this.#onApplied(action)
   }
 
@@ -523,18 +540,18 @@ export class RadioArbiter implements RulesetInputPatch {
     if (prev === null) return
     const x = catcherXAt(prev, atMs)
     const resync: CatchPositionLike = prev.glideTo && prev.glideTo.timeMs > atMs ? { action: 'position', x, timeMs: atMs, glideTo: prev.glideTo } : { action: 'position', x, timeMs: atMs }
-    this.#apply(resync)
+    this.#apply(resync, 'auto')
     this.#glide = resync.glideTo ? resync : null
   }
 
   /** catch：自动交出手时，它按着的键当场松开，接盘停在此刻的位置（不再滑向下一帧）。 */
   #releaseCatchAuto(atMs: number): void {
     for (const key of this.#autoKeys()) {
-      this.#apply(releaseOf('catch', key, atMs, this.#lastSample))
+      this.#apply(releaseOf('catch', key, atMs, this.#lastSample), 'auto')
       this.#held.delete(key)
     }
     if (this.#glide !== null) {
-      this.#apply({ action: 'position', x: catcherXAt(this.#glide, atMs), timeMs: atMs })
+      this.#apply({ action: 'position', x: catcherXAt(this.#glide, atMs), timeMs: atMs }, 'auto')
       this.#glide = null
     }
   }

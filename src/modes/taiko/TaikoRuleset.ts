@@ -219,6 +219,8 @@ export class TaikoRuleset implements ModeRuleset {
   private healthProcessor = new TaikoHealthProcessor()
   /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
   private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** #87：判定施加之前调用（`LoadBeatmapOptions.tagJudgement`）；见那里的注释。 */
+  private tagJudgement: ((result: JudgementResult) => void) | null = null
   /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
   triggerAccuracyFailure(processedAtMs: number): void {
     this.healthProcessor.triggerFailure(processedAtMs)
@@ -403,6 +405,7 @@ export class TaikoRuleset implements ModeRuleset {
     // taiko 的 `AccumulatingHealthProcessor` 只在最后一个物件判完时检查一次，门的时刻是那次判定的处理时刻。
     attachFailMods(this.healthProcessor, options?.mods ?? [], 'taiko', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
+    this.tagJudgement = options?.tagJudgement ?? null
   }
 
   setGameplayRate(rate: number): void {
@@ -1039,6 +1042,7 @@ export class TaikoRuleset implements ModeRuleset {
     const jr: JudgementResult = createJudgementResult(init)
     // 固定顺序，对照官方 Player.cs：HealthProcessor 先跑（ScoreProcessor 要读它写入的
     // failedAtJudgement），见 src/scoring/scoreProcessor.ts 头注释与 OsuRuleset.ts 同款调用序。
+    this.tagJudgement?.(jr)
     this.healthProcessor.applyResult(jr)
     this.scoreProcessor.applyResult(jr)
     this.judgementStack.push({ judgedAtMs, result: jr, undo })

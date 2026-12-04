@@ -31,11 +31,14 @@
     /** #87：漫游缓存上限（1–20 集；设置 `roamCacheLimit`，与设置页「维护 → 谱面」同一项）。 */
     cacheLimit: number
     onCacheLimit: (next: number) => void
+    /** #87 Q10：「手打结算后自动下一首」（设置 `roamAutoNextAfterHuman`，缺省关）。 */
+    autoNextAfterHuman: boolean
+    onAutoNextAfterHuman: (next: boolean) => void
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
   }
-  let { filters, starRow, notice, cacheLimit, onCacheLimit, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, onChange, onReset, onClose }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -192,6 +195,26 @@
         <button type="button" class="rt-chip is-add" onclick={startAdding} data-testid="roam-tag-add">+ {t(RoamStrings.addTag)}</button>
       {/if}
     </div>
+  </section>
+
+  <!-- #87 Q10：真人打完的一局也倒数后自动开下一张（电台自动在手时结束的一局总会倒数）。同一个平开关（`docs/design-system.md`「开关与滑条」）。 -->
+  <section class="rt-group">
+    <div class="rt-row">
+      <span class="rt-label" id="rt-auto-next-label">{t(RoamStrings.autoNextAfterHuman)}</span>
+      <button
+        type="button"
+        class="rt-switch"
+        class:is-on={autoNextAfterHuman}
+        role="switch"
+        aria-checked={autoNextAfterHuman}
+        aria-labelledby="rt-auto-next-label"
+        aria-describedby="rt-auto-next-hint"
+        data-testid="roam-auto-next-after-human"
+        onclick={() => onAutoNextAfterHuman(!autoNextAfterHuman)}
+        use:hoverClickSounds={{ tag: 'roam-auto-next-after-human' }}
+      ><span class="rt-switch-nub" aria-hidden="true"></span></button>
+    </div>
+    <p class="rt-help" id="rt-auto-next-hint">{t(RoamStrings.autoNextAfterHumanHint)}</p>
   </section>
 
   <section class="rt-group">

@@ -134,6 +134,18 @@ export const RoamStrings = {
   radioAutoBlocked: msg('roam.radio_auto.blocked', 'Radio auto is unavailable with the current mods'),
   /** 自动在打时游玩区顶部的提示。 */
   radioAutoHint: msg('roam.radio_auto.hint', 'AUTO · press a play key to take over'),
+  // ---- #87 D5 / D4：电台自动接过手的一局（结算页、巡航记录）与自动下一张 ----
+  /** 结算页页头：混合局的统计只算手打段。 */
+  resultsMixed: msg('roam.results.mixed', 'Hand-played {human} / {total} objects (hand-played part only)'),
+  /** 结算页页头：整局都是电台自动。 */
+  resultsAuto: msg('roam.results.auto', 'Radio · auto'),
+  historyAssisted: msg('roam.history.assisted', 'Assisted'),
+  historyAuto: msg('roam.history.auto', 'Radio auto'),
+  /** 巡航记录里混合局的手打段：手打 X / 总 Y 物件与手打段的准确率。 */
+  historyAssist: msg('roam.history.assist', 'hand-played {human}/{total} · {accuracy}'),
+  /** 调谐抽屉的开关（Q10）：真人打完的一局，结算页也倒数后自动开下一张。 */
+  autoNextAfterHuman: msg('roam.stage.auto_next_after_human', 'Auto next after hand-played results'),
+  autoNextAfterHumanHint: msg('roam.stage.auto_next_after_human_hint', 'Runs that end under radio auto always count down 2.5 s; a click stays.'),
   historyRedownloadSave: msg('roam.history.redownload_save', 'Download again and save'),
   cacheLimit: msg('roam.cache.limit', 'Roam cache'),
   cacheLimitValue: msg('roam.cache.limit_value', '{count} sets'),

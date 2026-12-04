@@ -470,6 +470,8 @@ export class OsuRuleset implements ModeRuleset {
   private healthProcessor = new OsuHealthProcessor(0, 0)
   /** 27-2/AC：每次判定提交后调用（两个 applyResult 都跑完之后）；见 LoadBeatmapOptions.onJudgementCommitted。 */
   private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
+  /** #87：判定施加之前调用（`LoadBeatmapOptions.tagJudgement`）；见那里的注释。 */
+  private tagJudgement: ((result: JudgementResult) => void) | null = null
   /** 27-2/AC：Accuracy Challenge 命中时经 HP 闩锁失败（同一道回放门）。 */
   triggerAccuracyFailure(processedAtMs: number): void {
     this.healthProcessor.triggerFailure(processedAtMs)
@@ -847,6 +849,7 @@ export class OsuRuleset implements ModeRuleset {
     // 27-2：回放的失败门。装在模拟之后（模拟用满分判定，不过门）；实况与 autoplay 不传，HP 保持无否决。
     attachFailMods(this.healthProcessor, options?.mods ?? [], 'osu', { replayFailVeto: options?.failVeto, modSettings: options?.modSettings })
     this.onJudgementCommitted = options?.onJudgementCommitted ?? null
+    this.tagJudgement = options?.tagJudgement ?? null
 
     // Adaptive Speed：对应官方 `ModAdaptiveSpeed.ApplyToBeatmap`——只有圆圈/滑条头
     // （`judgeCircle` 的 `hasHitWindows:true`）参与，见类字段注释。
@@ -1640,6 +1643,7 @@ export class OsuRuleset implements ModeRuleset {
     // （见各调用点头部），这里的 `push()` 内部再检查一次是防御性的、保证不会因为调用方漏掉检查
     // 而真的写坏状态——两次检查用的是同一个已经算好的 `judgedAtMs`,不会有不一致。
     const apply = (): void => {
+      this.tagJudgement?.(jr)
       this.healthProcessor.applyResult(jr)
       this.scoreProcessor.applyResult(jr)
       this.judgementStack.push({ judgedAtMs, result: jr, undo })

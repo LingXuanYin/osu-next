@@ -6,6 +6,7 @@
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
   import { formatStarRating } from '../songSelectStarRating.ts'
+  import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import RoamDrawer from './RoamDrawer.svelte'
 
   interface Props {
@@ -21,14 +22,18 @@
   }
   let { entries, localIds, cacheIds, savingIds, onReplay, onSave, onRedownload, onClose }: Props = $props()
 
-  const outcomeText = (e: RoamHistoryEntry): string =>
-    e.outcome === 'played'
-      ? t(RoamStrings.historyPlayed)
-      : e.outcome === 'skipped'
-        ? t(RoamStrings.historySkipped)
-        : e.outcome === 'listened'
-          ? t(RoamStrings.historyListened)
-          : t(RoamStrings.historyRecommended)
+  const OUTCOME_TEXT: Record<RoamHistoryEntry['outcome'], () => string> = {
+    played: () => t(RoamStrings.historyPlayed),
+    skipped: () => t(RoamStrings.historySkipped),
+    listened: () => t(RoamStrings.historyListened),
+    recommended: () => t(RoamStrings.historyRecommended),
+    // #87 D5：电台自动接过手的一局（不入库）：混合局后面跟着手打段。
+    assisted: () => t(RoamStrings.historyAssisted),
+    auto: () => t(RoamStrings.historyAuto),
+  }
+  const outcomeText = (e: RoamHistoryEntry): string => OUTCOME_TEXT[e.outcome]()
+  const assistText = (e: RoamHistoryEntry): string | null =>
+    e.outcome === 'assisted' && e.assist ? t(RoamStrings.historyAssist, { human: e.assist.humanJudged, total: e.assist.total, accuracy: formatAccuracy(e.assist.humanAccuracy) }) : null
 </script>
 
 <RoamDrawer title={t(RoamStrings.tripLog)} testid="roam-history" {onClose}>
@@ -38,8 +43,9 @@
     <ol class="rh-list">
       {#each entries as e (e.id + e.at)}
         {@const save = roamSaveStateOf(e.setId, localIds, cacheIds, savingIds.has(e.setId))}
+        {@const assist = assistText(e)}
         <li class="rh-row" data-testid="roam-history-row" data-outcome={e.outcome}>
-          <span class="rh-outcome" data-outcome={e.outcome}>{outcomeText(e)}</span>
+          <span class="rh-outcome" data-outcome={e.outcome}>{outcomeText(e)}{#if assist !== null}<span class="rh-assist" data-testid="roam-history-assist">{assist}</span>{/if}</span>
           <span class="rh-title" title="{e.artist} - {e.title} [{e.version}]">{e.title}</span>
           <span class="rh-meta">{e.version} · ★ {formatStarRating(e.stars)}{#if e.mods && e.mods.length > 0} · {e.mods.join(' ')}{/if}</span>
           <span class="rh-actions">
@@ -94,6 +100,13 @@
 
   .rh-outcome[data-outcome='played'] {
     color: var(--accent-text);
+  }
+
+  /* #87 D5：混合局的手打段，跟在「电台辅助」后面，次一级的字色。 */
+  .rh-assist {
+    margin-left: calc(var(--ss-u) * 8);
+    color: var(--text-secondary);
+    font-weight: var(--font-weight-medium);
   }
 
   .rh-title {

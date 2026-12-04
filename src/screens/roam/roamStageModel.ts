@@ -134,14 +134,16 @@ export function formatLength(sec: number): string {
 
 // ---- 本趟统计 ---------------------------------------------------------------------------------------------------------------
 export interface TripSummary {
+  /** 本趟打完的局数（真人、电台辅助、电台自动都算）。 */
   readonly played: number
-  /** 0..1；一首都没打完时 `null`。 */
+  /** 0..1，只平均真人打完的局；一局都没有时 `null`。 */
   readonly averageAccuracy: number | null
 }
 
-export function tripSummaryOf(accuracies: readonly number[]): TripSummary {
-  if (accuracies.length === 0) return { played: 0, averageAccuracy: null }
-  return { played: accuracies.length, averageAccuracy: accuracies.reduce((a, b) => a + b, 0) / accuracies.length }
+/** `results`：本趟打完的每一局，真人局是准确率，电台自动接过手的一局是 `null`（算一首，不进平均，决定 Q9）。 */
+export function tripSummaryOf(results: readonly (number | null)[]): TripSummary {
+  const human = results.filter((a): a is number => a !== null)
+  return { played: results.length, averageAccuracy: human.length === 0 ? null : human.reduce((a, b) => a + b, 0) / human.length }
 }
 
 // ---- 卡片顺序：当前卡与「下一首」 -------------------------------------------------------------------------------------------

@@ -58,6 +58,7 @@
   import { roamCache, setSource } from './roam/appRoamCache.ts'
   import { leaveRoam, roamPlayStarting, roamRadio } from './roam/appRadio.ts'
   import { handOffHiddenResultsToRadio } from './roam/hiddenResultsRadio.ts'
+  import { resultsStateForRun, type RadioRunSummary } from './roam/humanSegmentStats.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -258,6 +259,10 @@
         background?: BackgroundImage | null
         /** 30 号票：这是从排行榜点开的成绩详情页（不是刚打完的结算页）——没有「重试」。 */
         detail?: true
+        /** #87 D5：电台自动接过手的漫游一局（混合 / 纯自动），结算页的标签与手打段的物件数。真人局与别的局不带。 */
+        radioRun?: { readonly kind: 'mixed' | 'auto'; readonly humanJudged: number; readonly total: number }
+        /** #87 D4：结算页「下一张漫游谱面」走倒数、走完自动开（`keepAuto`：下一局电台自动开着）。不带 = 不倒数。 */
+        autoNext?: { readonly keepAuto: boolean }
         /** 30 号票：详情页没法重新模拟这条成绩时的说明（`statsUnavailableMessage`），`Results` 在统计区显示它、不显示靠命中事件算出的统计。 */
         statsUnavailable?: string
         /** 48o：这条成绩存了判定计数（官方 `ScoreInfo.Statistics`）：`statsUnavailable` 有值时判定计数照常显示、只有靠命中事件的统计换成说明。 */
@@ -329,24 +334,31 @@
   /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
    *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
   /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
-   *  电台自动接过手的一局（`everAuto`）不进本趟平均准确率（同 AT 的一局：准确率不是玩家的）。 */
-  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, everAuto: boolean): Promise<void> | null {
+   *  电台自动接过手的一局（`run.everAuto`）算本趟一首、不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。 */
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined): Promise<void> | null {
     if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
-    if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto) recordRoamTripResult(accuracy)
+    // 本趟 N 首算每一局打完的实况局；电台自动接过手的记 null，不进平均（Q9）。
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(run?.everAuto === true ? null : accuracy)
+    const assisted = run?.kind === 'mixed' && run.human !== null ? { humanJudged: run.human.humanJudged, total: run.human.total, humanAccuracy: run.human.accuracy } : undefined
+    const outcome = run === undefined || run.kind === 'human' ? undefined : run.kind === 'mixed' ? ('assisted' as const) : ('auto' as const)
     return (
       existingAppRoam()
-        ?.session.onResults({ md5, beatmapId, mods: [...mods] })
+        ?.session.onResults({ md5, beatmapId, mods: [...mods], ...(outcome === undefined ? {} : { outcome }), ...(assisted === undefined ? {} : { assist: assisted }) })
         .catch((error: unknown) => console.error('[roam] recording the result failed', error)) ?? null
     )
   }
 
   /** #87：漫游里选了 AT 的一局改成实况局、电台自动开着（`startRoamPlay` 置位；重试、重开沿用；每次漫游开局重新定）。 */
   let roamInitialAuto = $state(false)
+  /** #87 D4：结算页的倒数（电台自动在手时结束的一局）开的下一张也让电台自动开着。`handleRoamNext` 置位，`startRoamPlay` 一进门就取走（取走即清，
+   *  且只在结算页上取走时算数），没开成（下载失败、取消、离开结算页）由 `handleRoamNext` 收尾时清掉。 */
+  let roamNextKeepsAuto = false
 
-  async function handleRoamNext(): Promise<void> {
+  async function handleRoamNext(opts?: { readonly keepAuto: boolean }): Promise<void> {
     const roam = existingAppRoam()
     if (roam === null || roamNextWaiting) return
     roamNextWaiting = true
+    roamNextKeepsAuto = opts?.keepAuto === true
     try {
       const result = await roam.session.next()
       if (result === 'failed') roamNext = { phase: 'failed', progress: null }
@@ -354,6 +366,7 @@
       console.error('[roam] next failed', error)
     } finally {
       roamNextWaiting = false
+      roamNextKeepsAuto = false
     }
   }
 
@@ -448,6 +461,10 @@
    * 取材料与校验照选歌页的 `start(row)`：归档、难度、非零物件、音频；mods 先转到这张难度的模式（官方 `OsuGameBase.cs:743-756`）；最近游玩照写。
    */
   async function startRoamPlay(librarySetId: string, target: { beatmapId: number; md5: string }): Promise<void> {
+    // #87 D4：结算页倒数开的这一局电台自动开着（同步取走：引擎的 `present` 同步调到这里，`handleRoamNext` 收尾才清）。
+    // 只认结算页上开的局：下一张还在下载时玩家离开结算页、从漫游台或巡航记录「再玩一次」自己开局（不等下载，比 `handleRoamNext` 收尾早），那一局是真人局。
+    const keepAuto = roamNextKeepsAuto && screen.name === 'results'
+    roamNextKeepsAuto = false
     if (roamStarting || screen.name === 'play') return
     roamStarting = true
     try {
@@ -465,9 +482,10 @@
       }
       syncActiveModsToRuleset(entry.mode)
       const { acronyms, settings } = get(activeModsStore)
-      if (!hasAutoplayMod(acronyms) && entry.beatmapMd5) await markPlayed(lastPlayedStore, entry.beatmapMd5)
+      // #87 D5：漫游的一局「最近游玩」不在开局写，在结算时只给真人打完的一局写（`handleFinish`）：电台自动接过手的、没打完就退出的不算玩过。
       // #87：漫游里选了 AT（没有 CN）：去掉 AT 开实况局，电台自动开着（随时按击打键接手）。CN 照旧是 autoplay 的一局。
-      roamInitialAuto = acronyms.includes(AUTOPLAY_ACRONYM) && !acronyms.includes(CINEMA_ACRONYM)
+      // 结算页倒数开的下一张（`keepAuto`）同样开着电台自动。
+      roamInitialAuto = (acronyms.includes(AUTOPLAY_ACRONYM) || keepAuto) && !acronyms.includes(CINEMA_ACRONYM)
       const runMods = roamInitialAuto ? acronyms.filter((m) => m !== AUTOPLAY_ACRONYM) : [...acronyms]
       // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
@@ -1862,7 +1880,13 @@
     handleBackToSelect('none').catch(ignoreReportedStorageFailure)
   }
 
-  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, run?: { readonly everAuto: boolean }): void {
+  /** #87 D5：电台自动接过手的那一局录下的回放 → 那一局的摘要。结算页「回放」再看一遍时（`lastPlay.kind === 'watch'`，重看没有裁决），
+   *  看完的结算页照原来那一局显示手打段统计与标签，不退回整局的数。 */
+  const radioRunOfReplay = new WeakMap<Replay, RadioRunSummary>()
+
+  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, liveRun?: RadioRunSummary): void {
+    const run = liveRun ?? (lastPlay?.kind === 'watch' && lastPlay.replay !== undefined ? radioRunOfReplay.get(lastPlay.replay) : undefined)
+    if (liveRun?.everAuto === true && recordedReplay !== undefined) radioRunOfReplay.set(recordedReplay, liveRun)
     // #17 PR-1：游玩音轨的交接放在这道 guard 之后——不是真的进结算页（屏幕早已离开游玩）时，时钟留在 `Gameplay` 手里，随卸载销毁，不会变成没人管的孤儿。
     if (screen.name !== 'play' || !handOffIfEnteringResults(screen.name, handOffTrack)) return // 前半句给类型收窄，后半句是交接的闸（`resultsTrackWiring.ts`）
     // 39c-manage 修复轮 2：离开游玩屏——若恢复挂起期间有晚到的结果，这里当场套用 + 通知
@@ -1900,9 +1924,13 @@
     // 46h 修复轮 B：实况局把这一刻记进 `lastPlay`，结算页「回放」再看一遍时，看回放的结算页显示的是它（见下面 `screen` 的 `playedAt` 那一行）。
     if (lastPlay !== null && lastPlay.kind === 'live') lastPlay.playedAt = playedAt
 
+    // #87 D5：电台自动接过手的混合局，结算页的准确率、判定计数、连击、命中统计只算手打段（`resultsStateForRun`）；页头写手打 X / 总 Y。纯自动的一局标「电台 · 自动」。
+    // D4：结束时自动在手（或调谐抽屉的「手打结算后自动下一首」开着、真人打完）的漫游实况局，结算页的「下一张漫游谱面」走倒数（`autoNext`）。
+    const endedUnderAuto = run?.endedUnderAuto === true
+    const autoNextEligible = playOrigin === 'roam' && roamSessionAlive() && lastPlay?.kind === 'live' && (endedUnderAuto || getSetting(SETTINGS_SCHEMA.roamAutoNextAfterHuman))
     screen = {
       name: 'results',
-      state,
+      state: resultsStateForRun(state, run),
       mode,
       circleSize,
       hasHiddenOrFlashlight,
@@ -1917,10 +1945,14 @@
       ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
+      ...(run !== undefined && run.kind !== 'human' && run.human !== null ? { radioRun: { kind: run.kind, humanJudged: run.human.humanJudged, total: run.human.total } } : {}),
+      ...(autoNextEligible ? { autoNext: { keepAuto: endedUnderAuto } } : {}),
     }
     // #87：电台自动接过手的一局（只有漫游的一局会有）不进成绩库（决定 Q1）；漫游历史照写（`roamResults`）。
     const everAuto = run?.everAuto === true
-    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, everAuto)
+    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run)
+    // #87 D5：漫游的一局只有真人打完（自动从没接过手）才写「最近游玩」（开局时不写，见 `startRoamPlay`）。
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto && beatmapMd5) markPlayed(lastPlayedStore, beatmapMd5).catch(ignoreReportedStorageFailure)
     // #87 Q12：在隐藏的标签页里打完：结算页的音轨放完之后，电台接着放下一首完整的歌；别的动作等回到前台。
     const resultsScreen = screen
     if (playOrigin === 'roam' && roamRecorded !== null) {
@@ -2044,7 +2076,8 @@
         return
       }
       // 实况：空 md5 不写（见 `libraryFlags.ts`）。选歌页挂载时会重新读这份记录（`loadLastPlayedMap`），所以这里不碰 SongSelect 的内存镜像。
-      if (play.beatmapMd5) await markPlayed(lastPlayedStore, play.beatmapMd5)
+      // #87 D5：漫游开的一局（重试也是）在结算时按「真人打完」才写，见 `handleFinish`。
+      if (play.beatmapMd5 && playOrigin !== 'roam') await markPlayed(lastPlayedStore, play.beatmapMd5)
       await handleStart({
         ...materials,
         mods: play.mods,
@@ -2398,7 +2431,9 @@
     onQuickRetry={screen.detail ? undefined : quickRetryFromResults}
     nextRoam={nextRoamView}
     backToRoam={!screen.detail && playOrigin === 'roam'}
-    onNextRoam={() => void handleRoamNext()}
+    onNextRoam={(opts) => void handleRoamNext(opts)}
+    radioRun={screen.radioRun}
+    autoNext={screen.detail ? undefined : screen.autoNext}
     roamSave={!screen.detail && playOrigin === 'roam' ? roamSaveView : undefined}
     onRoamSave={handleRoamSave}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}

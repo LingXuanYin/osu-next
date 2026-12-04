@@ -7,6 +7,7 @@
 
 import type { RulesetId } from '../beatmap/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
+import type { RoamAssistStats } from './types.ts'
 
 export interface RoamHistoryEntry {
   /** 在线难度号的字符串形式。 */
@@ -21,11 +22,14 @@ export interface RoamHistoryEntry {
   readonly mode: RulesetId
   /** epoch 毫秒。 */
   readonly at: number
-  readonly outcome: 'recommended' | 'played' | 'skipped' | 'listened'
+  /** #87 D5：`assisted` 电台自动接过手、有手打段的一局（带 `assist`）；`auto` 一个物件都没手打的一局。两者都不进成绩库。 */
+  readonly outcome: 'recommended' | 'played' | 'skipped' | 'listened' | 'assisted' | 'auto'
   /** 这一集是漫游下载进库的（不是本来就在库里）。 */
   readonly viaRoam: boolean
-  /** 这一局的 mod 缩写（只有 `played` 带）。 */
+  /** 这一局的 mod 缩写（玩过的三类 `played` / `assisted` / `auto` 带）。 */
   readonly mods?: readonly string[]
+  /** `assisted` 的手打段：手打 X / 总 Y 物件与手打段的准确率。 */
+  readonly assist?: RoamAssistStats
 }
 
 export type RoamHistoryInput = Omit<RoamHistoryEntry, 'id'>
