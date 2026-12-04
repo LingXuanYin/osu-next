@@ -61,6 +61,7 @@ const GLOBAL_ACTION_DESCRIPTIONS: Readonly<Record<string, Message>> = {
   pauseGameplay: A.pauseGameplay, // GlobalActionContainer.cs:326 → GlobalActionKeyBindingStrings.cs:175 "pause_gameplay"
   holdForHud: A.holdForHud, // GlobalActionContainer.cs:341 (HoldForHUD) → GlobalActionKeyBindingStrings.cs:225 "hold_for_hud"
   saveReplay: A.saveReplay, // GlobalActionContainer.cs:437 → GlobalActionKeyBindingStrings.cs:385 "save_replay"
+  toggleRadioAutoplay: A.toggleRadioAutoplay, // #87：本仓独有（漫游电台），没有官方字符串
   // replay
   togglePauseReplay: A.togglePauseReplay, // GlobalActionContainer.cs:347 → GlobalActionKeyBindingStrings.cs:245 "toggle_pause_replay"
   fastForwardReplay: A.fastForwardReplay, // GlobalActionContainer.cs:542 → GlobalActionKeyBindingStrings.cs:370 "fast_forward_replay"

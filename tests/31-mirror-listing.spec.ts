@@ -11,7 +11,7 @@ import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover,
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
@@ -52,6 +52,22 @@ const downloadedSets = (fake: FakeMirror): number[] =>
     const m = /\/(?:api\/)?d\/(\d+)n?$/.exec(new URL(r.url).pathname)
     return m ? [Number(m[1])] : []
   })
+
+/** #87：本地成绩库里的成绩（按标题）。 */
+function storedScoreTitles(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const req = indexedDB.open('osu-web-scores')
+        req.onsuccess = () => {
+          const db = req.result
+          if (!db.objectStoreNames.contains('records')) return resolve([])
+          db.transaction('records', 'readonly').objectStore('records').getAll().onsuccess = (e) => resolve(((e.target as IDBRequest).result as { title: string }[]).map((r) => r.title))
+        }
+        req.onerror = () => resolve(['<open failed>'])
+      }),
+  )
+}
 
 test.describe('谱面列表（#31）', () => {
   test('启动、选歌页上没有任何外部请求（联网只发生在打开列表之后）', async ({ page, baseURL }) => {
@@ -793,6 +809,8 @@ test.describe('谱面列表（#31）', () => {
     // 一个圆没打，局终进结算页；开局时窗口扩到 3 张，下一张已经在下（漫游会话存活），导入等到结算页。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('results')).toContainText(title(firstSet))
+    // #87 对照（电台自动的用例断言「不进成绩库」）：真人的漫游一局照常进成绩库。
+    await expect.poll(() => storedScoreTitles(page), { timeout: 10_000 }).toContain(title(firstSet))
     const next = page.getByTestId('results-next-roam')
     await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
     await expect(page.getByTestId('results-next-roam-mods')).toHaveCount(0)
@@ -979,4 +997,103 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })
+
+  // #87 电台自动（漫游的实况局里 Autoplay ↔ 真人）：每个模式一张零输入就会失败的谱面（HP 10，`ROAM_AUTO_SETS`）。
+  // 开局后窗口失焦 → 交给自动，不出暂停菜单；零输入打一段，没有失败；按一下击打键接手，这一下由真人判定（自动的偏移恒为 0，真人的不是）；
+  // F8（吞掉浏览器默认行为）切回自动、零输入打完 → 结算页；这一局不进成绩库。
+  const RADIO_AUTO_CASES = [
+    { mode: 'osu', ctrl: null, key: 'z' },
+    { mode: 'taiko', ctrl: 'Control+2', key: 'f' },
+    { mode: 'catch', ctrl: 'Control+3', key: 'ArrowLeft' },
+    { mode: 'mania', ctrl: 'Control+4', key: 'd' },
+  ] as const
+  for (const [index, c] of RADIO_AUTO_CASES.entries()) {
+    test(`#87 电台自动（${c.mode}）：失焦交给自动不暂停 → 零输入不失败 → 击打键接手、这一下真人判定 → F8 切回自动打完 → 不进成绩库`, async ({ page, baseURL }) => {
+      test.setTimeout(150_000)
+      const errors = collectPageErrors(page)
+      const set = ROAM_AUTO_SETS[index]!
+      const fake = await installFakeMirror(page, ROAM_AUTO_SETS, new URL(baseURL!).origin)
+      await gotoMainMenuInitial(page)
+      if (c.ctrl !== null) {
+        await revealToolbar(page)
+        await page.keyboard.press(c.ctrl)
+        await expect(page.locator('[data-testid^="toolbar-ruleset-"][aria-pressed="true"]')).toHaveAttribute('data-mode', c.mode)
+      }
+      await enterRoamFromMainMenu(page)
+      const current = page.getByTestId('roam-card')
+      await expect(current).toHaveAttribute('data-set-id', String(set.id), { timeout: 20_000 })
+      await page.getByTestId('roam-start').click()
+      await parkPointerOffLoaderColumn(page)
+      const gameplay = page.getByTestId('gameplay')
+      await expect(gameplay).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+      // 整局里出没出现过暂停菜单、失败菜单：DOM 里一出现就记下。
+      await page.evaluate(() => {
+        const w = window as unknown as { __sawMenu?: string[] }
+        w.__sawMenu = []
+        new MutationObserver(() => {
+          for (const id of ['pause-menu', 'fail-menu']) if (document.querySelector(`[data-testid="${id}"]`) && !w.__sawMenu!.includes(id)) w.__sawMenu!.push(id)
+        }).observe(document.body, { childList: true, subtree: true })
+      })
+      const trackTime = (): Promise<number> => page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
+      const score = () =>
+        page.evaluate(() => {
+          const s = (window as unknown as { __owGameplayRuleset: () => { getScoreState(): { judgedCount: number; hasFailed: boolean; hitEvents: readonly { timeOffsetMs: number; result: number }[]; scoreResultCounts: ReadonlyMap<number, number> } } }).__owGameplayRuleset().getScoreState()
+          return { judged: s.judgedCount, failed: s.hasFailed, offsets: s.hitEvents.map((e) => e.timeOffsetMs), misses: s.scoreResultCounts.get(1) ?? 0 }
+        })
+      const hint = page.getByTestId('radio-auto-hint')
+      await expect(hint).toHaveCount(0)
+
+      // 失焦（第一个物件之前）：交给自动，不暂停。
+      expect(await trackTime()).toBeLessThan(ROAM_AUTO_OBJECT_TIMES[0]! - 200)
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+      await expect(hint).toBeVisible()
+      await expect(hint).toContainText('AUTO')
+      // 零输入打过前四个物件（HP 10：真人零输入两三个 Miss 就失败）。
+      const takeoverAt = ROAM_AUTO_OBJECT_TIMES[4]!
+      await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt - 300, { polling: 'raf', timeout: 20_000 })
+      const before = await score()
+      expect(before.failed).toBe(false)
+      expect(before.misses).toBe(0)
+      expect(before.judged).toBe(4)
+      expect(await gameplay.getAttribute('data-play-state')).toBe('playing')
+
+      // 接手：第五个物件之前约 50 ms 按下击打键。
+      await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt - 60, { polling: 'raf', timeout: 10_000 })
+      await page.keyboard.down(c.key)
+      await page.waitForTimeout(20)
+      await page.keyboard.up(c.key)
+      await expect(hint).toHaveCount(0)
+      await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt + 200, { polling: 'raf', timeout: 10_000 })
+      const after = await score()
+      expect(after.judged, '第五个物件判定了').toBe(5)
+      expect(after.misses, '接手的这一下打中了').toBe(0)
+      // catch 没有时间判定窗（命中事件恒为空），只看接住了；其余三个模式：第五个是真人打的（偏移不是自动的 0）。
+      if (c.mode !== 'catch') {
+        expect(after.offsets.slice(0, 4)).toEqual([0, 0, 0, 0])
+        expect(after.offsets[4], `接手的这一下偏移 ${after.offsets[4]}`).not.toBe(0)
+      }
+
+      // F8：切回自动，吞掉浏览器默认行为。
+      await page.evaluate(() => {
+        const w = window as unknown as { __f8Prevented?: boolean[] }
+        w.__f8Prevented = []
+        window.addEventListener('keydown', (e) => {
+          if (e.code === 'F8') w.__f8Prevented!.push(e.defaultPrevented)
+        })
+      })
+      await page.keyboard.press('F8')
+      await expect(hint).toBeVisible()
+      expect(await page.evaluate(() => (window as unknown as { __f8Prevented: boolean[] }).__f8Prevented)).toEqual([true])
+
+      // 零输入打完：结算页，整局没有暂停菜单、失败菜单。
+      await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+      expect(await page.evaluate(() => (window as unknown as { __sawMenu: string[] }).__sawMenu)).toEqual([])
+      // 不进成绩库：成绩库里没有这一集（写库在进结算页的同一刻发起，等它一会儿）。
+      await page.waitForTimeout(1500)
+      const stored = await storedScoreTitles(page)
+      expect(stored).not.toContain(set.title)
+      expect(fake.strayRequests).toEqual([])
+      expect(errors).toEqual([])
+    })
+  }
 })

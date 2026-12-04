@@ -107,6 +107,9 @@
   import { errorText, LocalizedError } from '../i18n/localizedError.ts'
   import { GameplayStrings } from '../i18n/strings/gameplay.ts'
   import PauseMenu from './PauseMenu.svelte'
+  import RadioAutoHint from './RadioAutoHint.svelte'
+  import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
+  import { radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp } from './radioAuto.ts'
   import FailMenu from './FailMenu.svelte'
   import { initialSaveButtonState, saveButtonClickAction, saveButtonHotkeyAction, saveReplayKeyHit, type SaveButtonAction, type SaveButtonState } from './saveReplay.ts'
   import { backButtonIndex, menuButtonsFor, menuCommandFor, menuSelectOutcome, nextMenuSelection, songProgressPercent, type MenuBindings, type MenuButtonId } from './gameplayMenu.ts'
@@ -254,7 +257,8 @@
     /** 25 号票：`replay` 为本局录制到的完整回放——真人游玩时是 `createReplayRecorder` 录到的，
      *  重看/autoplay 时是 `undefined`（没有"重看回放的回放"这个概念）。调用方不需要这个参数时
      *  可以忽略——函数类型允许比声明更少的形参个数，`App.svelte` 现有的单参 handler 不需要改。 */
-    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void) => void
+    /** #87：第四个参数 `run.everAuto`：这一局电台自动接过手（这样的一局不进成绩库，见 `App.handleFinish`）。只有漫游的一局会是真。 */
+    onFinish: (state: ModeRulesetScoreState, replay?: Replay, handOffTrack?: () => void, run?: { readonly everAuto: boolean }) => void
     /** 退出到选歌页——暂停菜单的「退出」按钮。调用方（`App.svelte`）暂未接线时留空兜底成 no-op，
      *  接线代码见本票 PR 描述。 */
     onQuit?: () => void
@@ -298,6 +302,9 @@
     /** #87：漫游缓存里这一集的「保存到曲库」（暂停菜单的页脚；导入等到结算才跑，按钮写「结算后保存」）。缺省或 `none` = 没有。 */
     roamSave?: RoamSaveState
     onRoamSave?: () => void
+    /** #87：漫游台开的一局（只有漫游传）：实况局里可以随时切到电台自动（F8、暂停菜单页脚、失焦），见 `replay/radioArbiter.ts`。
+     *  `initialAuto`：开局就交给电台自动（漫游里选了 AT：实况局、自动开着，随时可接手）。不传 = 与此前完全一致。 */
+    roamRadio?: { readonly initialAuto: boolean }
   }
   let {
     beatmap: beatmapProp,
@@ -327,6 +334,7 @@
     leaderboardHistory = [],
     roamSave,
     onRoamSave,
+    roamRadio,
   }: Props = $props()
 
   // 47r：一局的谱面、音频、mod、回放，在这个组件实例的整个生命周期里保持挂载那一刻的值（一局之内它们本来也不会变：`App.svelte` 对每一局都换一个新的 `screen` 对象，
@@ -390,6 +398,15 @@
   )
   // 109：普通常量，不是 `$derived`。`replay` / `autoplay` 是上面 `untrack` 定住的常量，这个值一局之内不会变；主循环与各处回调直接读它，不经过 Svelte 的派生。
   const isWatching = Boolean(replay) || autoplay
+  // #87 电台自动：漫游的实况局才有（`available`），RX / AP / AS / CN 下与观看局不可用（`blocked`，失焦照旧暂停），其余一切照旧（`none`）。一局之内不变。
+  const radioAvailability = untrack(() => radioAutoAvailability({ roam: roamRadio !== undefined, watching: isWatching, mods: effectiveMods }))
+  const radioInitialAuto = untrack(() => roamRadio?.initialAuto === true)
+  /** 裁决（`available` 的局装配时建，见 `armRulesetForRun`）；不是 `$state`，模板读下面的镜像。 */
+  let radioArbiter: RadioArbiter | null = null
+  /** 裁决状态的镜像（提示条、暂停菜单页脚、光标可见性读它）；没有裁决时是 null。 */
+  let radioAutoState = $state<RadioArbiterState | null>(null)
+  /** 暂停菜单点了「电台自动：关 → 开」：照常经恢复门继续，回到游玩的那一刻切到自动（计划 §4）。 */
+  let radioAutoOnResume = false
 
   // ---- 36b 号票：故事板——见文件底部"36b 号票接线"一节。----
   // `archive` 里含这一局所在整个谱面集的原始字节（28b 号票已经把它接到 `Gameplay.svelte`，
@@ -690,6 +707,8 @@
   /** 09b：这一局的「交一个点」记录器（建时钟时建）；离开游玩的三条路径（通关、退出、重开）各调一次 `submitOffsetPoint`。 */
   let offsetRecorder: RunOffsetRecorder | null = null
   function submitOffsetPoint(): void {
+    // #87：电台自动接过手的一局不交点（`live && !everAuto`）：自动的判定偏移恒为 0，会把建议偏移拉向 0。
+    if (radioArbiter?.everAuto) return
     offsetRecorder?.submit(scoreState?.hitEvents ?? [])
   }
   let pixiApp: PixiAppHandle | null = null
@@ -1056,6 +1075,11 @@
     // 判定，但补发一次是无害的超集,不需要为每个事件类型单独判一次。
     if (prevState === 'playing' && result.state !== 'playing') releaseAllHeldInputs()
     playState = result.state
+    // #87：暂停菜单点了「电台自动：开」：回到游玩的这一刻切过去；没回到游玩（退出、重开）就作废。
+    if (radioAutoOnResume && playState !== 'paused' && playState !== 'resumeGate') {
+      radioAutoOnResume = false
+      if (playState === 'playing') radioArbiter?.engage(playfieldTimeMs)
+    }
     if (event.type === 'requestPause' && prevState === 'playing' && result.state === 'paused') {
       lastPauseTrackTimeMs = trackTimeMs
       pausedCursorVisible = lastFrameCursorVisible
@@ -1208,7 +1232,7 @@
           }
           // 音轨的交接由 `App.handleFinish` 在确认真的进结算页之后调（第三个参数），不在这里先交：它的第一行 guard 可能直接返回，时钟就成了孤儿。
           const failed = scoreState.hasFailed
-          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed))
+          onFinish(scoreState, finishedReplay, () => handOffTrackToResults(failed), { everAuto: radioArbiter?.everAuto ?? false })
         }
         break
       // 露出菜单（暂停层、失败层）：清空选中，每次露出都从无选中开始。官方 `GameplayMenuOverlay.cs:152`
@@ -1219,7 +1243,8 @@
       case 'showFailMenu':
         menuSelection = null
         // 21b-2：官方 `SaveFailedScoreButton.load` 在失败层建立时先查这一局是否已入库（`:75-80`）；没有保存回调（没有录制，或调用方没传）时不可用。
-        saveState = initialSaveButtonState({ canSave: onSaveFailedScore !== undefined && recorder !== null, alreadySaved: savedFailure !== null })
+        // #87：电台自动接过手的一局不进成绩库（决定 Q1），保存钮不可用。
+        saveState = initialSaveButtonState({ canSave: onSaveFailedScore !== undefined && recorder !== null && !(radioArbiter?.everAuto ?? false), alreadySaved: savedFailure !== null })
         break
       // 'hidePauseMenu'/'hideResumeGate' 没有独立动作要做——`playState` 的变化本身已经通过模板的 `{#if}` 驱动 overlay 组件的显隐。
       case 'hidePauseMenu':
@@ -1275,11 +1300,51 @@
 
   function requestResume(): void {
     // 146：osu! 的恢复门：暂停前最后一帧光标不可见或不在游玩区内就直接放行（`OsuResumeOverlay.cs:67-73`）。
+    // #87：电台自动在打时直接放行（自动不用对准光标、不用倒数准备；同观看局没有恢复门）。
     dispatch({
       type: 'requestResume',
-      skipResumeGate: resumeGateSkipped({ mode: beatmap.general.mode, cursorVisibleLastFrame: pausedCursorVisible, cursorInStage: pausedCursorInStage }),
+      skipResumeGate:
+        radioAutoState === 'auto' ||
+        resumeGateSkipped({ mode: beatmap.general.mode, cursorVisibleLastFrame: pausedCursorVisible, cursorInStage: pausedCursorInStage }),
     })
   }
+
+  // ---- #87 电台自动的开关（裁决在 `replay/radioArbiter.ts`）----
+
+  /** F8 / 失焦：真人 → 自动，切换时刻取 ruleset 已经推进到的时刻。只在游玩中（官方编辑器试玩暂停时不理切换键，`EditorPlayer.cs:183-185`）。 */
+  function engageRadioAuto(): void {
+    if (radioArbiter === null || playState !== 'playing') return
+    radioArbiter.engage(playfieldTimeMs)
+  }
+
+  /** F8 再按一次：自动 → 真人（不经按键；自动按着的键照自己的松开帧放完）。 */
+  function toggleRadioAuto(): void {
+    if (radioArbiter === null || playState !== 'playing') return
+    if (radioArbiter.state === 'auto') radioArbiter.disengage(playfieldTimeMs)
+    else radioArbiter.engage(playfieldTimeMs)
+  }
+
+  /** `toggleRadioAutoplay`（缺省 F8，改键面板可改）。漫游的一局才拦（不可用时也吞掉，免得浏览器的 F8 生效）；其余局一切照旧。 */
+  function handleRadioAutoKeydown(e: KeyboardEvent, key: PhysicalKey): boolean {
+    if (radioAvailability === 'none' || e.metaKey) return false
+    if (!radioAutoKeyHit(key, pressedKeysOf(heldKeys, key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) return false
+    e.preventDefault()
+    if (!e.repeat) toggleRadioAuto()
+    return true
+  }
+
+  /** 暂停菜单页脚的「电台自动」：开着时点它当场关（仍停在暂停菜单）；关着时点它照常继续（经恢复门），回到游玩的那一刻切到自动。 */
+  function onPauseRadioAuto(): void {
+    if (radioArbiter === null || playState !== 'paused') return
+    if (radioArbiter.state === 'auto') {
+      radioArbiter.disengage(playfieldTimeMs)
+      return
+    }
+    radioAutoOnResume = true
+    requestResume()
+  }
+
+  const pauseRadioAuto = $derived(radioAvailability === 'none' ? undefined : radioAvailability === 'blocked' ? 'blocked' : radioAutoState === 'auto' ? 'on' : 'off')
 
   function confirmResumeGate(): void {
     dispatch({ type: 'gateResumeClicked' })
@@ -1557,6 +1622,7 @@
       return
     }
     if (key && handleSaveReplayKeydown(e, key)) return
+    if (key && handleRadioAutoKeydown(e, key)) return
     if (key && handleScrollSpeedKeydown(e, key)) return
     if (key && handleHudKeydown(e, key)) return
     handleSkipKeydown(e)
@@ -1827,11 +1893,57 @@
 
     // 27-3：失焦时按着的键都算松开（框架失焦时释放全部按键），快进随之恢复。
     if (isWatching) releaseFastForward()
-    requestPause('focus')
+    // #87：漫游的实况局失焦不暂停，交给电台自动（切换在捕获阶段的 `onWindowBlurCapture` 里已经做了）。
+    // 有意偏离官方，见 #87：官方失焦即暂停（`Player.cs:567-579` 的 `updatePauseOnFocusLostState`；`PauseOnFocusLost` 可覆写，`MultiplayerPlayer.cs:29` 就关掉了它）。
+    if (radioAvailability !== 'available') requestPause('focus')
+  }
+
+  /** #87：失焦 → 电台自动。挂在捕获阶段：先于输入层（`InputCapture`、catch / mania 的键盘层、taiko 渲染器）在同一个 `blur` 上补发的松开，
+   *  这样真人按着、自动此刻也按着的键（长条、滑条）是移交给自动，而不是先被松开、断掉。 */
+  function onWindowBlurCapture(): void {
+    if (radioAvailability === 'available') engageRadioAuto()
   }
 
   function onVisibilityChange(): void {
+    if (radioAvailability === 'available') {
+      if (document.hidden) engageRadioAuto()
+      syncHiddenTick()
+      return
+    }
     if (document.hidden) requestPause('focus')
+  }
+
+  // ---- #87 隐藏的标签页：rAF 停了，音轨照走。每秒跑一次帧循环（自动在谱面时刻判定、打击音静音、到点照常结算）。----
+  /** 帧循环本体（`onMount` 里起跑时赋值）。 */
+  let frameLoop: ((frameTime: number) => void) | null = null
+  let hiddenTickHandle: ReturnType<typeof setInterval> | null = null
+  /** 这一帧是隐藏标签页的定时器跑的：追帧不设预算（一次追到音轨）。 */
+  let hiddenTick = false
+  function syncHiddenTick(): void {
+    const want = radioArbiter !== null && document.hidden && !cancelled
+    if (want && hiddenTickHandle === null) hiddenTickHandle = setInterval(runHiddenTick, 1000)
+    else if (!want && hiddenTickHandle !== null) {
+      clearInterval(hiddenTickHandle)
+      hiddenTickHandle = null
+    }
+  }
+  function runHiddenTick(): void {
+    if (frameLoop === null || !document.hidden || cancelled) return
+    // 帧循环末尾会再排一个 rAF：先撤掉上一个，回到前台时只有一个在排。
+    cancelAnimationFrame(rafHandle)
+    hiddenTick = true
+    try {
+      frameLoop(performance.now())
+    } finally {
+      hiddenTick = false
+    }
+  }
+
+  /** #87：电台自动驱动时 playfield 向音轨追（同观看局的 `catchUpPlayfield`；隐藏标签页的定时器一次追完）。追帧中打击音静音，渲染之后追近了才解除（`pendingSeekSuppressionRelease`）。 */
+  function advanceRadioPlayfield(arb: RadioArbiter, targetMs: number): void {
+    const r = radioCatchUp(arb, { fromMs: playfieldTimeMs, targetMs, hidden: document.hidden, budgetMs: hiddenTick ? Infinity : MAX_CATCH_UP_MS, samplePlayer, now: () => performance.now() })
+    if (r.suppressed) pendingSeekSuppressionRelease = true
+    playfieldTimeMs = r.reachedMs
   }
 
   // `RateMode`、`determineRateMode`、`sampleRateMode`（三簇速率 mod 的驱动规则）在 `mods/rateMode.ts`，成绩详情页的重新模拟共用同一份（30 号票）。
@@ -2018,6 +2130,8 @@
     samplePlayer.resetAttempt()
     recordingPatch?.restore()
     recordingPatch = null
+    radioArbiter = null // #87：裁决就是录制补丁（`recordingPatch`），上面已经取下
+    radioAutoState = null
     playbackPatch?.restore()
     playbackPatch = null
     replayPlayer = null
@@ -2035,7 +2149,19 @@
     } else {
       stepFrameTimes = []
       recorder = createReplayRecorder(beatmap.general.mode, effectiveMods, effectiveModSettings)
-      recordingPatch = attachRecordingPatch(ruleset, recorder.record, () => playState === 'playing' && screenHotkeysEnabled())
+      const shouldAccept = () => playState === 'playing' && screenHotkeysEnabled()
+      if (radioAvailability === 'available') {
+        // #87：漫游的实况局由裁决取代录制补丁：两路（真人、自动）真正施加的输入都录进同一份回放。自动的帧开局生成一次（同观看局的 autoplay）。
+        radioArbiter = attachRadioArbiter(ruleset, {
+          mode: beatmap.general.mode,
+          frames: generateAutoplayFrames(beatmap.general.mode, ruleset, modRateAt(rateMode)),
+          onApplied: recorder.record,
+          shouldAccept,
+          onStateChange: (state) => (radioAutoState = state),
+        })
+        recordingPatch = radioArbiter
+        radioAutoState = radioArbiter.state
+      } else recordingPatch = attachRecordingPatch(ruleset, recorder.record, shouldAccept)
     }
 
     setUpMutedMod()
@@ -3030,6 +3156,8 @@
           rawDifficulty: beatmap.difficulty,
           // 27-2：非 autoplay 回放挂失败门（`replayFailVeto`），实况不挂。CN 的「不会失败」是 mod 的否决（`failMods.ts` 的 `case 'CN'`，298）。
           ...(replay ? { failVeto: replayFailVeto(replay.frames) } : {}),
+          // #87：电台自动在手时（含 hold-out）不会失败。有意偏离官方，见 #87：官方 Autoplay 能失败（`ReplayPlayer.cs:55-59`）；照编辑器试玩的「不会失败」（`EditorPlayer.cs:174`）。
+          ...(radioAvailability === 'available' ? { failVeto: () => radioArbiter?.mayFail() ?? true } : {}),
           // 27-2/AC：每次判定提交后求值 AC 的谓词（见 `checkAccuracyChallengeAfterJudgement`）。
           onJudgementCommitted: acCommitCallbackFor(ruleset),
         })
@@ -3158,6 +3286,7 @@
         window.addEventListener('pointerup', onGlobalPointerup, true)
         window.addEventListener('auxclick', onGlobalAuxclick, true)
         window.addEventListener('blur', onWindowBlur)
+        window.addEventListener('blur', onWindowBlurCapture, true)
         document.addEventListener('visibilitychange', onVisibilityChange)
 
         // 16e：过渡屏右栏的「谱面打击音」在装配之后、放行之前还能改（见 `currentSkin.ts` 的 `setSkinSwitches`），装配时读的那一次可能已经过期，放行时按最后一次设的再读一次。
@@ -3179,6 +3308,8 @@
         backgroundPhase = 'playing'
         clockIsPlaying = true
         dispatch({ type: 'ready' })
+        // #87：漫游里选了 AT：实况局，开局就交给电台自动。
+        if (radioInitialAuto) engageRadioAuto()
 
         // 帧统计的一帧：rAF 时间戳交给记录器估计刷新周期；开始、判定推进之后、Pixi 提交之后、循环结束（`seal`，收尾在 DOM 刷新之后）。
         const loop = (frameTime: number): void => {
@@ -3208,7 +3339,8 @@
               // 重看/autoplay,始终随谱面时间响。
               if (storyboardSamples.length > 0 && storyboardSamplePlayer) {
                 const storyboardTriggers = advanceStoryboardAudioCursor(storyboardAudioCursor, storyboardSamples, nowMs)
-                if (storyboardTriggers.length > 0) storyboardSamplePlayer.trigger(storyboardTriggers)
+                // #87：电台自动追帧（隐藏标签页、落后超过 200 ms）时游标照走、不放（官方 `samplePlaybackDisabled`，`Player.cs:564`）。
+                if (storyboardTriggers.length > 0 && !(radioArbiter !== null && radioCatchingUp(document.hidden, nowMs - playfieldTimeMs))) storyboardSamplePlayer.trigger(storyboardTriggers)
               }
               // 23b 号票：必须在 `advance()`/`applyInput()` 之前同步——本帧接下来产生的判定要用
               // 这一刻算出的速率填 `HitEvent.gameplayRate`，见 `syncGameplayRate` 头注释。
@@ -3219,6 +3351,7 @@
                 // 谱面时刻把回放/autoplay 帧当作输入喂给同一个 `ruleset.applyInput()`。
                 // 27-3d：挂着回放时按官方帧稳定的步子追到 `nowMs`，这一帧至多用 10 ms（前跳之后要多帧才追上）。
                 if (replayPlayer) catchUpPlayfield(nowMs, MAX_CATCH_UP_MS)
+                else if (radioArbiter?.driving()) advanceRadioPlayfield(radioArbiter, nowMs)
                 else {
                   ruleset.advance(nowMs)
                   playfieldTimeMs = nowMs
@@ -3267,7 +3400,8 @@
               } else renderer.setLiveCursorPosition(null)
             }
             const cursorVisible = gameplayCursorVisible({
-              replay: isWatching,
+              // #87：电台自动在打时同观看：光标总显示（指针不在游玩区上也显示自动的光标）。
+              replay: isWatching || radioAutoState === 'auto',
               hovered: (stageEl !== undefined && cursorDisplay.isProviderHovered(stageEl)) || resumeGateRef?.cursorProvided() === true,
               lastInputTouch,
               showDuringTouch: getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch),
@@ -3307,7 +3441,7 @@
             // `App.svelte` 壳层，见 `fpsCounter.ts` 头注释"由渲染主循环调用 markRender()"）。
             globalFpsCounter.markRender()
             // 27-3d：追帧中（落后超过 200 ms，官方 `IsCatchingUp`，`FrameStabilityContainer.cs:186`）不放打击音，追近了才解除。
-            if (pendingSeekSuppressionRelease && trackTimeMs - playfieldTimeMs <= CATCHING_UP_THRESHOLD_MS) {
+            if (pendingSeekSuppressionRelease && trackTimeMs - playfieldTimeMs <= CATCHING_UP_THRESHOLD_MS && !(radioArbiter !== null && document.hidden)) {
               pendingSeekSuppressionRelease = false
               samplePlayer.setSuppressed(false)
             }
@@ -3346,8 +3480,10 @@
           frameStatistics.seal()
           if (playState !== 'finished') rafHandle = requestAnimationFrame(loop)
         }
+        frameLoop = loop
         cancelAnimationFrame(loadingRaf)
         rafHandle = requestAnimationFrame(loop)
+        syncHiddenTick() // #87：起跑时标签页已经隐藏（漫游里切走等它加载完）
       } catch (err) {
         // 48u：装配失败，渲染器不会来了：在等它的换层预载就此放手（不让换层一直挂着）。
         resolveSkinSwapRenderer(null)
@@ -3399,7 +3535,10 @@
       window.removeEventListener('pointerup', onGlobalPointerup, true)
       window.removeEventListener('auxclick', onGlobalAuxclick, true)
       window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('blur', onWindowBlurCapture, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      syncHiddenTick() // `cancelled` 已置位：撤掉隐藏标签页的定时器
+      frameLoop = null
       // 顺序：渲染器先排空自己的池（含皮肤纹理引用的清理，此时 `scene.playfieldRoot` 里它加的子节点被摘空），
       // 再销毁场景（故事板精灵 → 纹理缓存 → 背景含 RT 与背景图 → 玩法根，钩子一并摘除），最后归还 Pixi 应用
       // （141：`PixiApp.dispose()` 只摘下 stage 的子节点、不销毁它们，应用留给下一局，
@@ -3599,6 +3738,8 @@
     </div>
   {/if}
 
+  <RadioAutoHint shown={radioAutoState === 'auto' && playState === 'playing'} />
+
   {#if playState === 'paused'}
     <PauseMenu
       selectedIndex={menuSelection}
@@ -3609,6 +3750,8 @@
       onActivate={activateMenuButtonById}
       {roamSave}
       {onRoamSave}
+      radioAuto={pauseRadioAuto}
+      onRadioAuto={onPauseRadioAuto}
     />
   {:else if playState === 'failed'}
     <FailMenu

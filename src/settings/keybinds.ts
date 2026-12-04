@@ -315,6 +315,8 @@ const GLOBAL_DEFAULTS: readonly GlobalDefaultAction[] = [
   { action: 'pauseGameplay', category: 'inGame', slots: [chord('mousemiddle')] },
   { action: 'holdForHud', category: 'inGame', slots: [chord('control')] },
   { action: 'saveReplay', category: 'inGame', slots: [chord('f1')] },
+  // #87：漫游实况局的「电台自动」开关（本仓独有，官方没有电台）。最接近的官方动作是编辑器试玩的 `EditorTestPlayToggleAutoplay`（`GlobalActionContainer.cs`，编辑器分类），这里放进 inGame。
+  { action: 'toggleRadioAutoplay', category: 'inGame', slots: [chord('f8')] },
 
   // replay（源 replayKeyBindings，全保留）
   { action: 'togglePauseReplay', category: 'replay', slots: [chord('space'), chord('mousemiddle')] },

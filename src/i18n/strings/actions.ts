@@ -44,6 +44,7 @@ export const ActionStrings = {
   pauseGameplay: msg('settings.action.pause_gameplay', 'Pause / resume gameplay'),
   holdForHud: msg('settings.action.hold_for_hud', 'Hold for HUD'),
   saveReplay: msg('settings.action.save_replay', 'Save replay'),
+  toggleRadioAutoplay: msg('settings.action.toggle_radio_autoplay', 'Toggle radio autoplay'),
   togglePauseReplay: msg('settings.action.toggle_pause_replay', 'Pause / resume replay'),
   fastForwardReplay: msg('settings.action.fast_forward_replay', 'Fast forward replay'),
   seekReplayBackward: msg('settings.action.seek_replay_backward', 'Seek replay backward'),
