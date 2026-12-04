@@ -1,0 +1,1225 @@
+<script lang="ts">
+  // #87 PR-C 漫游台：主菜单 Play → Roam（键 R）进来的全屏屏幕，选歌页的同级屏。官方没有漫游，这一整屏是有意偏离官方，见 #87；
+  // 推荐引擎在 `src/roam/`（移植自 lEttEr93/OsuRoam，MIT），这里只是界面。
+  //
+  // 版式（自上而下）：工具栏下一行状态条（左「漫游」+ 副标题，右「本趟 X 首 · 平均」|「下一首」）；当前卡的封面铺满全屏，左 0→48% 一层石墨压暗（唯一的渐变，只为字可读）；
+  // 左下一组编辑式信息（推荐理由 + 试听、大标题、艺术家 · 谱师 · 年份 / 状态、星级 + 难度名 + 时长 / BPM、镜像真给了的数值、试听进度线、开始游玩 / 换一首）；
+  // 页脚照选歌页的页脚语法（`SongSelect.svelte` 的 `.ss-footer`）：左「返回」，三个石墨按钮（Mods / 漫游调谐 / 巡航记录，各一条 3px 色条），右下共享 logo（点击 = 开始游玩）。
+  // 调谐（T）、巡航记录（H）、Mods 是右侧 360 单位的抽屉，停在页脚之上；抽屉开着时左侧照样看得到时长、BPM 与试听进度。
+  //
+  // 开始游玩：库里没有就先下载（来源 `roam`，按钮里显示进度），导入完由引擎的 `present` 交给 `App.svelte` 的 `startRoamPlay` 直接进过渡屏（不经选歌页），用当前选中的 mods。
+  // 换一首（→）：当前卡标「跳过」，立即换到下一张。切卡就试听新卡（同谱面列表的试听播放器：点唱机让位，离开本屏时还原）。
+
+  import { onMount, untrack } from 'svelte'
+  import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
+  import { t, metadataText } from '../../i18n/index.ts'
+  import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { ListingStrings } from '../../i18n/strings/listing.ts'
+  import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
+  import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import { screenHotkeysEnabled } from '../../shell/overlayGate.ts'
+  import { songSelectCssVars, songSelectMetrics, LOGO_SCALE } from '../songSelectLayout.ts'
+  import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
+  import { formatStarRating } from '../songSelectStarRating.ts'
+  import { starColour, starTextBand, starTextCss } from '../songSelectStarColour.ts'
+  import { formatAccuracy } from '../../scoring/formatUtils.ts'
+  import { ADAPTERS } from '../../mirror/adapters.ts'
+  import { currentLocalSetIds, currentMirrorSetting, downloads, previews, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
+  import type { DownloadView } from '../../mirror/downloadManager.ts'
+  import type { ListingStatus } from '../../mirror/types.ts'
+  import { activeModsStore } from '../../mods/activeMods.ts'
+  import { globalRuleset } from '../../modes/globalRuleset.ts'
+  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+  import { setSetting } from '../../settings/store.ts'
+  import {
+    appRoam,
+    currentRoamFilters,
+    currentTripAccuracies,
+    librarySetIdForOnline,
+    listingCardOfHistory,
+    requestRoamStart,
+    subscribeRoamReset,
+    subscribeRoamTrip,
+    suggestRoamStars,
+    type AppRoam,
+  } from '../../roam/appRoam.ts'
+  import type { RoamHistoryEntry } from '../../roam/history.ts'
+  import type { WaterResult } from '../../roam/pool.ts'
+  import type { RulesetId } from '../../beatmap/types.ts'
+  import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamCard, type RoamFilters } from '../../roam/types.ts'
+  import RoamTuningDrawer from './RoamTuningDrawer.svelte'
+  import RoamHistoryDrawer from './RoamHistoryDrawer.svelte'
+  import RoamModsDrawer from './RoamModsDrawer.svelte'
+  import {
+    autoStarsPatch,
+    formatClock,
+    formatLength,
+    metricsOf,
+    modePatch,
+    stageCardsOf,
+    stageCoverUrl,
+    starRowOf,
+    tripSummaryOf,
+    tuningSummaryOf,
+    type MetricKey,
+  } from './roamStageModel.ts'
+
+  interface Props {
+    onBack: () => void
+    /** 设置抽屉、点唱机、谱面列表这类全局浮层开着：本屏不收键。 */
+    overlayOpen?: boolean
+  }
+  let { onBack, overlayOpen = false }: Props = $props()
+
+  // ---- 度量：同选歌页（官方两层缩放链，`songSelectLayout.ts`），写到根节点上，页脚、返回钮、抽屉、logo 占位都读它 -----------------
+  let viewportW = $state(typeof window === 'undefined' ? 1280 : window.innerWidth)
+  let viewportH = $state(typeof window === 'undefined' ? 720 : window.innerHeight)
+  const metrics = $derived(songSelectMetrics(viewportW, viewportH))
+  const cssVars = $derived(songSelectCssVars(metrics))
+
+  // ---- 会话 ------------------------------------------------------------------------------------------------------------------
+  let cards = $state<readonly RoamCard[]>([])
+  let filling = $state(false)
+  let lastWater = $state<WaterResult | null>(null)
+  let attached: AppRoam | null = null
+  let unsubscribeSession: (() => void) | null = null
+
+  function attachSession(): boolean {
+    const roam = appRoam()
+    if (roam === attached) return false
+    unsubscribeSession?.()
+    attached = roam
+    lastWater = null
+    cards = roam.session.list()
+    unsubscribeSession = roam.session.subscribe(() => {
+      cards = roam.session.list()
+    })
+    return true
+  }
+
+  async function fill(): Promise<void> {
+    if (filling) return
+    attachSession()
+    filling = true
+    try {
+      lastWater = await appRoam().session.fill()
+    } catch (error) {
+      console.error('[roam] filling the list failed', error)
+      lastWater = 'failed'
+    } finally {
+      filling = false
+    }
+  }
+
+  async function arrive(): Promise<void> {
+    const fresh = attachSession()
+    const { session } = appRoam()
+    if (fresh) {
+      await session.restore()
+      // 快照可能是别的模式的（上次离开后在工具栏换了模式）：摆回来之后同样撤掉别的模式的卡。
+      session.retainMode()
+    }
+    if (lastWater === null || lastWater === 'failed' || session.list().length < currentRoamFilters().listSize) void fill()
+  }
+
+  function onRoamReset(): void {
+    unsubscribeSession?.()
+    unsubscribeSession = null
+    attached = null
+    cards = []
+    lastWater = null
+    void arrive()
+  }
+
+  const stage = $derived(stageCardsOf(cards))
+  const card = $derived(stage.current)
+  const nextCard = $derived(stage.next)
+
+  // ---- 过滤条件（调谐抽屉）：改动立即写进设置，之后补进来的卡用新条件；已上屏的卡不撤（只加不换） ----------------------------------
+  let filters = $state<RoamFilters>(currentRoamFilters())
+  let suggestion = $state<readonly [number, number] | null>(null)
+  let refillTimer: ReturnType<typeof setTimeout> | null = null
+
+  function writeFilters(next: RoamFilters): void {
+    filters = next
+    setSetting(SETTINGS_SCHEMA.roamFilters, next)
+  }
+
+  function updateFilters(patch: Partial<RoamFilters>): void {
+    const before = filters
+    writeFilters(sanitizeRoamFilters({ ...filters, ...patch }))
+    if (before.mode !== filters.mode) {
+      // 换了模式：别的模式的卡立即撤下、马上补（模式是漫游台的「频道」；其余条件只对之后补进来的卡生效）。
+      appRoam().session.retainMode()
+      void refreshSuggestion().then(() => fill())
+      return
+    }
+    if (before.maniaKeys !== filters.maniaKeys || before.autoStars !== filters.autoStars) void refreshSuggestion()
+    if (refillTimer !== null) clearTimeout(refillTimer)
+    refillTimer = setTimeout(() => {
+      refillTimer = null
+      appRoam().session.topUp()
+      if (appRoam().session.list().length < filters.listSize) void fill()
+    }, 600)
+  }
+
+  /** 自动星级：按本地成绩（当前模式、键数）算建议区间；开着且有建议时写进过滤条件。只读本地库，不联网。 */
+  async function refreshSuggestion(): Promise<void> {
+    suggestion = await suggestRoamStars()
+    const patch = autoStarsPatch(filters, suggestion)
+    if (patch !== null) writeFilters(sanitizeRoamFilters({ ...filters, stars: patch }))
+  }
+
+  const starRow = $derived(starRowOf(filters, suggestion))
+  const tuning = $derived(tuningSummaryOf(filters))
+
+  // 工具栏的 4 个模式图标切换漫游的模式（全局模式就是漫游台的模式）。
+  $effect(() => {
+    const mode = $globalRuleset
+    untrack(() => {
+      const patch = modePatch(filters, mode)
+      if (patch !== null) updateFilters(patch)
+    })
+  })
+
+  function resetFilters(): void {
+    updateFilters({ ...DEFAULT_ROAM_FILTERS, mode: filters.mode })
+  }
+
+  // ---- 本趟 ------------------------------------------------------------------------------------------------------------------
+  let trip = $state(tripSummaryOf(currentTripAccuracies()))
+
+  // ---- 库里已有、下载状态 --------------------------------------------------------------------------------------------------
+  let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
+  let views = $state<Record<number, DownloadView | null>>({})
+  const viewOf = (setId: number): DownloadView | null => views[setId] ?? downloads.viewOf(setId)
+
+  // ---- 开始游玩 / 换一首 -----------------------------------------------------------------------------------------------------
+  /** 按了开始、还在下载或导入的那张（在线难度号）。 */
+  let pending = $state<number | null>(null)
+  let failed = $state<number | null>(null)
+
+  type StartState = { kind: 'idle' | 'downloading' | 'importing' | 'failed' | 'starting'; progress: number | null }
+  const startState = $derived.by((): StartState => {
+    if (card === null) return { kind: 'idle', progress: null }
+    const view = viewOf(card.set.setId)
+    if (view?.phase === 'queued' || view?.phase === 'downloading') return { kind: 'downloading', progress: view.progress }
+    if (view?.phase === 'importing') return { kind: 'importing', progress: 1 }
+    if (failed === card.diff.beatmapId || view?.phase === 'failed') return { kind: 'failed', progress: null }
+    if (pending === card.diff.beatmapId) return { kind: 'starting', progress: null }
+    return { kind: 'idle', progress: null }
+  })
+  const startLabel = $derived.by(() => {
+    switch (startState.kind) {
+      case 'downloading':
+        return startState.progress === null ? t(RoamStrings.startDownloadingUnknown) : t(RoamStrings.startDownloading, { percent: Math.round(startState.progress * 100) })
+      case 'importing':
+        return t(RoamStrings.startImporting)
+      case 'failed':
+        return t(RoamStrings.startFailed)
+      default:
+        return t(RoamStrings.start)
+    }
+  })
+  const busy = $derived(startState.kind === 'downloading' || startState.kind === 'importing' || startState.kind === 'starting')
+
+  async function start(): Promise<void> {
+    const c = card
+    if (c === null || pending !== null) return
+    pending = c.diff.beatmapId
+    failed = null
+    try {
+      const result = await appRoam().session.play(c.diff.beatmapId)
+      // 玩家在通知卡上取消了下载（`cancelled`）：按钮回到「开始游玩」，不报失败。
+      if (result === 'failed') failed = c.diff.beatmapId
+    } catch (error) {
+      console.error('[roam] starting the card failed', error)
+      failed = c.diff.beatmapId
+    } finally {
+      pending = null
+    }
+  }
+
+  async function another(): Promise<void> {
+    const c = card
+    if (c === null) return
+    if (failed === c.diff.beatmapId) failed = null
+    const { session } = appRoam()
+    await session.skip(c.diff.beatmapId)
+    if (session.list().length < currentRoamFilters().listSize && !filling) void fill()
+  }
+
+  // ---- 试听：切卡就放新卡的试听；离开本屏停掉（点唱机按先前状态还原） -------------------------------------------------------------
+  let previewTime = $state<number | null>(null)
+  let previewProgress = $state(0)
+  let previewFailed = $state(false)
+  $effect(() => {
+    const c = card
+    untrack(() => {
+      previewProgress = 0
+      previewTime = null
+      if (c === null) {
+        previews.stop()
+        return
+      }
+      if (previews.state().playing !== c.set.setId) void previews.toggle(c.set.setId, c.set.previewUrl)
+    })
+  })
+
+  // ---- 抽屉 ------------------------------------------------------------------------------------------------------------------
+  type Drawer = 'tuning' | 'history' | 'mods'
+  let drawer = $state<Drawer | null>(null)
+  let history = $state<readonly RoamHistoryEntry[]>([])
+  function toggleDrawer(d: Drawer): void {
+    drawer = drawer === d ? null : d
+    uiSounds.play({ sample: drawer === null ? 'overlayPopOut' : 'overlayPopIn', tag: `roam-${d}` })
+    if (drawer === 'history') void loadHistory()
+  }
+  async function loadHistory(): Promise<void> {
+    history = await appRoam().session.listHistory()
+  }
+  async function replayHistory(e: RoamHistoryEntry): Promise<void> {
+    const lib = await librarySetIdForOnline(e.setId)
+    if (lib !== null) requestRoamStart(lib, { beatmapId: e.beatmapId, md5: e.md5 })
+  }
+  function redownloadHistory(e: RoamHistoryEntry): void {
+    void downloads.request(listingCardOfHistory(e), 'roam')
+  }
+
+  // ---- 文案 ------------------------------------------------------------------------------------------------------------------
+  const mods = $derived($activeModsStore.acronyms)
+  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家）。 */
+  const notice = $derived.by(() => {
+    const setting = currentMirrorSetting()
+    const mirrors = setting === 'auto' ? `${ADAPTERS.mino.label} / ${ADAPTERS.osudirect.label}` : ADAPTERS[setting].label
+    return t(RoamStrings.stageNotice, { mirrors })
+  })
+  const STATUS_TEXT: Record<ListingStatus, () => string> = {
+    ranked: () => t(ListingStrings.statusRanked),
+    approved: () => t(ListingStrings.statusRanked),
+    qualified: () => t(ListingStrings.statusQualified),
+    loved: () => t(ListingStrings.statusLoved),
+    pending: () => t(ListingStrings.statusPending),
+    wip: () => t(ListingStrings.statusWip),
+    graveyard: () => t(ListingStrings.statusGraveyard),
+  }
+  function reasonText(c: RoamCard): string {
+    switch (c.reason) {
+      case 'stars':
+        return t(RoamStrings.reasonStars)
+      case 'mapper':
+        return t(RoamStrings.reasonMapper)
+      case 'tags':
+        return t(RoamStrings.reasonTags)
+      case 'explore':
+        return t(RoamStrings.reasonExplore)
+    }
+  }
+  /** 状态条里的模式名（官方四个 ruleset 的显示名）。 */
+  const MODE_NAME: Record<RulesetId, string> = { osu: 'osu!', taiko: 'osu!taiko', catch: 'osu!catch', mania: 'osu!mania' }
+  const METRIC_LABEL: Record<MetricKey, () => string> = {
+    keys: () => t(RoamStrings.metricKeys),
+    ln: () => t(RoamStrings.metricLn),
+    cs: () => 'CS',
+    ar: () => 'AR',
+    od: () => 'OD',
+    hp: () => 'HP',
+  }
+  const starText = (stars: number): string => starTextCss(stars) ?? (starTextBand(stars) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)')
+  const titleOf = (c: RoamCard): string => metadataText(c.set.title, c.set.titleUnicode)
+  const artistOf = (c: RoamCard): string => metadataText(c.set.artist, c.set.artistUnicode)
+
+  const tripText = $derived(
+    trip.averageAccuracy === null
+      ? t(RoamStrings.trip, { count: trip.played })
+      : `${t(RoamStrings.trip, { count: trip.played })} · ${t(RoamStrings.tripAverage, { accuracy: formatAccuracy(trip.averageAccuracy) })}`,
+  )
+  const showLoading = $derived(card === null && (filling || lastWater === null))
+  const showEmpty = $derived(card === null && !filling && lastWater === 'exhausted')
+  const showFailed = $derived(card === null && !filling && lastWater === 'failed')
+  const listState = $derived(card !== null ? 'card' : showFailed ? 'failed' : showEmpty ? 'empty' : 'loading')
+
+  // ---- 封面：换卡时淡入；加载失败就只剩石墨底 ------------------------------------------------------------------------------
+  let coverFailed = $state<string | null>(null)
+  const coverUrl = $derived(card === null ? null : stageCoverUrl(card.set.coverUrl))
+
+  // ---- 键盘：Enter 开始、→ 换一首、T 调谐、H 巡航记录、Esc 先关抽屉再返回 ---------------------------------------------------------
+  function handleKeydown(e: KeyboardEvent): void {
+    if (overlayOpen || !screenHotkeysEnabled() || e.defaultPrevented) return
+    const target = e.target as HTMLElement | null
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      if (e.key !== 'Escape') return
+      const input = target as HTMLInputElement
+      if (input.type !== 'range') return
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    // 抽屉里的控件（星级区间的手柄、分段单选、标签）自己吃方向键与 Enter：焦点在抽屉里时不换卡、不开局。
+    const inDrawer = target?.closest('[data-roam-drawer]') != null
+    switch (e.code) {
+      case 'Escape':
+        e.preventDefault()
+        if (drawer !== null) toggleDrawer(drawer)
+        else onBack()
+        return
+      case 'Enter':
+      case 'NumpadEnter':
+        if (target?.tagName === 'BUTTON' || inDrawer) return
+        e.preventDefault()
+        void start()
+        return
+      case 'ArrowRight':
+        if (target?.getAttribute('type') === 'range' || inDrawer) return
+        e.preventDefault()
+        void another()
+        return
+      case 'KeyT':
+        e.preventDefault()
+        toggleDrawer('tuning')
+        return
+      case 'KeyH':
+        e.preventDefault()
+        toggleDrawer('history')
+        return
+    }
+  }
+
+  // ---- 共享 logo：右下角的占位（同选歌页：页脚右下的 facade，缩到 0.4），点击 = 开始游玩 ----------------------------------------
+  let logoFacadeEl: HTMLDivElement | null = null
+  $effect(() => {
+    const claim = untrack(() =>
+      claimSharedLogo({
+        // 漫游台与选歌页同级（紧挨主菜单之上），logo 的交接按选歌页那一档走。
+        owner: 'select',
+        input: 'click',
+        get disabled() {
+          return card === null || busy
+        },
+        get ariaLabel() {
+          return t(RoamStrings.logoStart)
+        },
+        geometry() {
+          if (!logoFacadeEl) return null
+          const r = logoFacadeEl.getBoundingClientRect()
+          return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, restScale: LOGO_SCALE, visualDiameterAtRest: r.width }
+        },
+        onActivate: () => void start(),
+      }),
+    )
+    return () => claim.release()
+  })
+
+  onMount(() => {
+    // 漫游台不按年份筛（调谐里没有年份）：旧设置里收窄过的年份放回全范围，不留玩家看不见的过滤。
+    const f = currentRoamFilters()
+    if (f.years[0] !== DEFAULT_ROAM_FILTERS.years[0] || f.years[1] !== DEFAULT_ROAM_FILTERS.years[1]) writeFilters({ ...f, years: DEFAULT_ROAM_FILTERS.years })
+    void refreshSuggestion().then(() => arrive())
+    const offDownloads = downloads.subscribe((setId, view) => {
+      views = { ...views, [setId]: view }
+    })
+    const offLocal = subscribeLocalSetIds((ids) => (localIds = ids))
+    const offReset = subscribeRoamReset(onRoamReset)
+    const offTrip = subscribeRoamTrip(() => (trip = tripSummaryOf(currentTripAccuracies())))
+    // 试听进度（每帧读播放器；只在本屏挂着时跑）。
+    let raf = 0
+    const tick = (): void => {
+      const p = previews.position()
+      const c = card
+      if (p !== null && c !== null && p.setId === c.set.setId) {
+        previewTime = p.time
+        previewProgress = p.duration === null ? 0 : Math.min(1, p.time / p.duration)
+      } else {
+        previewTime = null
+      }
+      previewFailed = c !== null && previews.state().failed === c.set.setId
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      offDownloads()
+      offLocal()
+      offReset()
+      offTrip()
+      if (refillTimer !== null) clearTimeout(refillTimer)
+      unsubscribeSession?.()
+      unsubscribeSession = null
+      previews.stop()
+    }
+  })
+</script>
+
+<svelte:window bind:innerWidth={viewportW} bind:innerHeight={viewportH} onkeydown={handleKeydown} />
+
+<main class="roam-stage" data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
+  <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
+  <div class="rs-backdrop" aria-hidden="true">
+    {#if coverUrl !== null && coverFailed !== coverUrl}
+      {#key coverUrl}
+        <img class="rs-cover" src={coverUrl} alt="" decoding="async" onerror={() => (coverFailed = coverUrl)} />
+      {/key}
+    {/if}
+    <div class="rs-dim"></div>
+    <div class="rs-scrim"></div>
+    <div class="rs-topscrim"></div>
+  </div>
+
+  <!-- 状态条：工具栏下一行。 -->
+  <div class="rs-strip" data-testid="roam-strip">
+    <div class="rs-strip-left">
+      <span class="rs-strip-bar" aria-hidden="true"></span>
+      <span class="rs-strip-title">{t(RoamStrings.title)}</span>
+      <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
+    </div>
+    <div class="rs-strip-right">
+      {#if trip.played > 0}
+        <span class="rs-trip" data-testid="roam-trip">{tripText}</span>
+        {#if nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
+      {/if}
+      {#if nextCard !== null}
+        <button type="button" class="rs-next" onclick={() => void another()} data-testid="roam-next" use:hoverClickSounds={{ tag: 'roam-next' }}>
+          <span class="rs-next-label">{t(RoamStrings.upNext)}</span>
+          <span class="rs-next-title">{titleOf(nextCard)}</span>
+          <span class="rs-next-stars" style:color={starColour(nextCard.diff.stars)}>★ {formatStarRating(nextCard.diff.stars)}</span>
+          <span class="rs-next-chevron" aria-hidden="true">›</span>
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  <!-- 左下的编辑式信息块。 -->
+  <section class="rs-editorial" aria-live="polite" class:is-narrow={drawer !== null}>
+    {#if card !== null}
+      {#key card.diff.beatmapId}
+        <div class="rs-info" data-testid="roam-card" data-set-id={card.set.setId} data-beatmap-id={card.diff.beatmapId}>
+          <p class="rs-reason">
+            <span class="rs-reason-bar" aria-hidden="true"></span>
+            <span class="rs-reason-text" data-testid="roam-reason">{reasonText(card)}</span>
+            {#if previewTime !== null}
+              <span class="rs-levels" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="rs-previewing" data-testid="roam-previewing">{t(RoamStrings.previewing, { time: formatClock(previewTime) })}</span>
+            {:else if previewFailed}
+              <span class="rs-previewing">{t(RoamStrings.previewUnavailable)}</span>
+            {/if}
+          </p>
+          <h1 class="rs-title" data-testid="roam-title">{titleOf(card)}</h1>
+          <p class="rs-byline">
+            <span class="rs-artist">{artistOf(card)}</span>
+            <span class="rs-dot" aria-hidden="true">·</span>
+            <span>{t(RoamStrings.mappedBy, { creator: card.set.creator })}</span>
+            {#if card.set.year !== null}<span class="rs-dot" aria-hidden="true">·</span><span>{card.set.year} {STATUS_TEXT[card.set.status]()}</span>{:else}<span class="rs-dot" aria-hidden="true">·</span><span>{STATUS_TEXT[card.set.status]()}</span>{/if}
+          </p>
+          <div class="rs-primary-metrics">
+            <span class="rs-star" style:background={starColour(card.diff.stars)} style:color={starText(card.diff.stars)} data-testid="roam-stars"><span class="rs-star-text">★ {formatStarRating(card.diff.stars)}</span></span>
+            <span class="rs-version">{card.diff.version}</span>
+            <span class="rs-rule" aria-hidden="true"></span>
+            <span class="rs-pair"><span class="rs-pair-label">{t(RoamStrings.length)}</span> {formatLength(card.diff.lengthSec)}</span>
+            {#if card.diff.bpm > 0}<span class="rs-pair"><span class="rs-pair-label">BPM</span> {Math.round(card.diff.bpm)}</span>{/if}
+          </div>
+          {#if metricsOf(card).length > 0}
+            <div class="rs-secondary-metrics" data-testid="roam-metrics">
+              {#each metricsOf(card) as m (m.key)}
+                <span class="rs-pair" data-metric={m.key}><span class="rs-pair-label">{METRIC_LABEL[m.key]()}</span> {m.value}</span>
+              {/each}
+            </div>
+          {/if}
+          <div class="rs-progress" aria-hidden="true"><span class="rs-progress-fill" style:width="{previewProgress * 100}%"></span></div>
+        </div>
+      {/key}
+      <div class="rs-actions">
+        <button
+          type="button"
+          class="rs-start"
+          class:is-busy={busy}
+          class:is-failed={startState.kind === 'failed'}
+          disabled={busy}
+          aria-keyshortcuts="Enter"
+          data-testid="roam-start"
+          data-phase={startState.kind}
+          onclick={() => void start()}
+          use:hoverClickSounds={{ tag: 'roam-start', enabled: !busy }}
+        >
+          {#if startState.progress !== null}<span class="rs-start-progress" style:width="{startState.progress * 100}%" aria-hidden="true"></span>
+          {:else if startState.kind === 'downloading'}<span class="rs-start-progress is-indeterminate" aria-hidden="true"></span>{/if}
+          <span class="rs-start-face">
+            <svg class="rs-start-icon" viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M1 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L1.9.7a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>
+            <span class="rs-start-label">{startLabel}</span>
+            {#if !busy}<kbd class="rs-key">Enter</kbd>{/if}
+          </span>
+        </button>
+        <button type="button" class="rs-another" aria-keyshortcuts="ArrowRight" data-testid="roam-another" onclick={() => void another()} use:hoverClickSounds={{ tag: 'roam-another' }}>
+          <span class="rs-another-face"><span>{t(RoamStrings.another)}</span><kbd class="rs-key is-light" aria-hidden="true">→</kbd></span>
+        </button>
+      </div>
+    {:else}
+      <div class="rs-state" data-testid="roam-{listState}">
+        {#if showFailed}
+          <p class="rs-state-text">{t(RoamStrings.failed)}</p>
+          <button type="button" class="rs-another" onclick={() => void fill()} data-testid="roam-retry"><span class="rs-another-face">{t(RoamStrings.retry)}</span></button>
+        {:else if showEmpty}
+          <p class="rs-state-text">{t(RoamStrings.empty)}</p>
+          <button type="button" class="rs-another" onclick={() => toggleDrawer('tuning')} data-testid="roam-open-tuning"><span class="rs-another-face">{t(RoamStrings.tuning)}</span></button>
+        {:else}
+          <p class="rs-state-text rs-loading">{t(RoamStrings.loading)}</p>
+        {/if}
+      </div>
+    {/if}
+  </section>
+
+  {#if drawer === 'tuning'}
+    <RoamTuningDrawer {filters} {starRow} {notice} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+  {:else if drawer === 'history'}
+    <RoamHistoryDrawer entries={history} {localIds} onReplay={(e) => void replayHistory(e)} onRedownload={redownloadHistory} onClose={() => toggleDrawer('history')} />
+  {:else if drawer === 'mods'}
+    <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
+  {/if}
+
+  <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
+  <footer class="rs-footer" data-testid="roam-footer">
+    <ScreenBackButton testid="roam-back" onclick={onBack} />
+    <div class="rs-footer-buttons">
+      <button type="button" class="rs-fbtn is-mods" aria-expanded={drawer === 'mods'} data-testid="roam-footer-mods" onclick={() => toggleDrawer('mods')} use:hoverClickSounds={{ tag: 'roam-footer-mods' }}>
+        <span class="rs-fbtn-face"><span class="rs-fbtn-label">Mods</span><span class="rs-fbtn-summary" class:is-mods={mods.length > 0} data-testid="roam-footer-mods-summary">{mods.length > 0 ? mods.join(' ') : t(RoamStrings.modsNone)}</span></span>
+      </button>
+      <button type="button" class="rs-fbtn is-tuning" aria-expanded={drawer === 'tuning'} aria-keyshortcuts="T" data-testid="roam-footer-tuning" onclick={() => toggleDrawer('tuning')} use:hoverClickSounds={{ tag: 'roam-footer-tuning' }}>
+        <span class="rs-fbtn-face"
+          ><span class="rs-fbtn-label">{t(RoamStrings.tuning)}</span><span class="rs-fbtn-summary" data-testid="roam-footer-tuning-summary"
+            >{tuning.keys ?? ''}{tuning.keys !== null ? ' · ' : ''}{tuning.stars}{tuning.auto ? ` · ${t(RoamStrings.tuningAuto)}` : ''}</span
+          ></span
+        >
+      </button>
+      <button type="button" class="rs-fbtn is-history" aria-expanded={drawer === 'history'} aria-keyshortcuts="H" data-testid="roam-footer-history" onclick={() => toggleDrawer('history')} use:hoverClickSounds={{ tag: 'roam-footer-history' }}>
+        <span class="rs-fbtn-face"><span class="rs-fbtn-label">{t(RoamStrings.tripLog)}</span><span class="rs-fbtn-summary">{trip.played}</span></span>
+      </button>
+    </div>
+    <div class="rs-logo-facade" bind:this={logoFacadeEl} aria-hidden="true"></div>
+  </footer>
+</main>
+
+<style>
+  .roam-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: clip;
+    color: var(--text-primary);
+    background: var(--surface-1);
+  }
+
+  /* ---- 封面与压暗 -------------------------------------------------------------------------------------------------------- */
+  .rs-backdrop {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .rs-cover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: rs-cover-in 500ms var(--ease-out-quint) backwards;
+  }
+
+  @keyframes rs-cover-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* 整幅轻压一层平的石墨（不是渐变），让右侧留给画面的那一半也不至于盖过工具栏与页脚。 */
+  .rs-dim {
+    position: absolute;
+    inset: 0;
+    background: rgb(13 14 19 / 0.28);
+  }
+
+  /* 唯一允许的渐变：左 0 → 48% 宽的石墨压暗（0.90 → 0），只为左下的字可读。 */
+  .rs-scrim {
+    position: absolute;
+    inset: 0 52% 0 0;
+    background: linear-gradient(to right, rgb(13 14 19 / 0.9), rgb(13 14 19 / 0));
+  }
+
+  /* 第二道可读性压暗（不是装饰）：工具栏正下方 84 单位高，石墨（`--surface-1`）72% → 0，亮封面上状态条的字照样读得清。 */
+  .rs-topscrim {
+    position: absolute;
+    top: var(--toolbar-height, 2.5rem);
+    left: 0;
+    right: 0;
+    height: calc(var(--ss-u) * 84);
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--surface-1) 72%, transparent), transparent);
+  }
+
+  /* ---- 状态条 ------------------------------------------------------------------------------------------------------------ */
+  .rs-strip {
+    position: absolute;
+    top: var(--toolbar-height, 2.5rem);
+    left: 0;
+    right: 0;
+    height: calc(var(--ss-u) * 34);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 calc(var(--ss-u) * 24);
+    font-size: calc(var(--ss-u) * 13.5);
+  }
+
+  .roam-stage[data-drawer='tuning'] .rs-strip,
+  .roam-stage[data-drawer='history'] .rs-strip,
+  .roam-stage[data-drawer='mods'] .rs-strip {
+    right: calc(var(--ss-u) * 360);
+  }
+
+  .rs-strip-left,
+  .rs-strip-right {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 10);
+    min-width: 0;
+  }
+
+  .rs-strip-bar {
+    width: calc(var(--ss-u) * 3);
+    height: calc(var(--ss-u) * 13);
+    background: var(--accent);
+    transform: var(--shear-skew);
+  }
+
+  .rs-strip-title {
+    font-weight: var(--font-weight-bold);
+  }
+
+  .rs-strip-sub {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .rs-trip {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+  }
+
+  .rs-strip-sep {
+    width: 1px;
+    height: calc(var(--ss-u) * 12);
+    background: var(--border-default);
+  }
+
+  .rs-next {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 7);
+    min-width: 0;
+    padding: calc(var(--ss-u) * 4) 0;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .rs-next-label {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+  }
+
+  .rs-next-title {
+    overflow: hidden;
+    max-width: calc(var(--ss-u) * 260);
+    font-weight: var(--font-weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .rs-next-stars {
+    font-weight: var(--font-weight-bold);
+    white-space: nowrap;
+  }
+
+  .rs-next-chevron {
+    display: inline-flex;
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 18);
+    line-height: 1;
+    transition: translate 200ms var(--ease-out-quint);
+  }
+
+  .rs-next:hover .rs-next-chevron {
+    translate: calc(var(--ss-u) * 3) 0;
+    color: var(--text-primary);
+  }
+
+  /* ---- 编辑式信息块 ------------------------------------------------------------------------------------------------------ */
+  .rs-editorial {
+    position: absolute;
+    left: calc(var(--ss-u) * 60);
+    bottom: calc(var(--ss-footer-h) + var(--ss-u) * 54);
+    width: min(calc(var(--ss-u) * 520), calc(100% - var(--ss-u) * 120));
+  }
+
+  .rs-editorial.is-narrow {
+    width: min(calc(var(--ss-u) * 520), calc(100% - var(--ss-u) * 480));
+  }
+
+  .rs-info {
+    animation: rs-info-in 400ms var(--ease-out-quint) backwards;
+  }
+
+  @keyframes rs-info-in {
+    from {
+      opacity: 0;
+      translate: calc(var(--ss-u) * -16) 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-info,
+    .rs-cover {
+      animation: none;
+    }
+  }
+
+  .rs-reason {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 9);
+    margin: 0 0 calc(var(--ss-u) * 6);
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .rs-reason-bar {
+    width: calc(var(--ss-u) * 3);
+    height: calc(var(--ss-u) * 14);
+    background: var(--accent-text);
+    transform: var(--shear-skew);
+  }
+
+  .rs-levels {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: calc(var(--ss-u) * 2);
+    height: calc(var(--ss-u) * 12);
+    margin-left: calc(var(--ss-u) * 10);
+  }
+
+  .rs-levels i {
+    width: calc(var(--ss-u) * 2.5);
+    height: 100%;
+    background: hsl(331 74% 63%);
+    transform-origin: bottom;
+    animation: rs-level 900ms ease-in-out infinite alternate;
+  }
+
+  .rs-levels i:nth-child(2) {
+    animation-delay: -300ms;
+  }
+
+  .rs-levels i:nth-child(3) {
+    animation-delay: -600ms;
+  }
+
+  .rs-levels i:nth-child(4) {
+    animation-delay: -150ms;
+  }
+
+  @keyframes rs-level {
+    from {
+      transform: scaleY(0.3);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-levels i {
+      animation: none;
+      transform: scaleY(0.7);
+    }
+  }
+
+  .rs-previewing {
+    color: var(--text-muted);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .rs-title {
+    margin: 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: calc(var(--ss-u) * 52);
+    font-weight: var(--font-weight-extrabold);
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+  }
+
+  .rs-byline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 calc(var(--ss-u) * 8);
+    margin: calc(var(--ss-u) * 6) 0 0;
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 17);
+  }
+
+  .rs-artist {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .rs-dot {
+    color: var(--text-tertiary);
+  }
+
+  .rs-primary-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--ss-u) * 6) calc(var(--ss-u) * 14);
+    margin-top: calc(var(--ss-u) * 18);
+    font-size: calc(var(--ss-u) * 15);
+    font-weight: var(--font-weight-bold);
+  }
+
+  /* 斜切的星级徽标：宿主本身是平行四边形（`clip-path`），里面的字不转（`docs/design-system.md`「斜切的三种做法」第一种）。 */
+  .rs-star {
+    display: inline-flex;
+    align-items: center;
+    height: calc(var(--ss-u) * 30);
+    padding: 0 calc(var(--ss-u) * 16);
+    clip-path: polygon(calc(var(--ss-u) * 6) 0, 100% 0, calc(100% - var(--ss-u) * 6) 100%, 0 100%);
+    font-size: calc(var(--ss-u) * 17);
+    font-weight: var(--font-weight-extrabold);
+  }
+
+  .rs-version {
+    font-size: calc(var(--ss-u) * 18);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .rs-rule {
+    width: 1px;
+    height: calc(var(--ss-u) * 18);
+    background: var(--border-default);
+  }
+
+  .rs-pair {
+    white-space: nowrap;
+  }
+
+  .rs-pair-label {
+    color: var(--text-secondary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .rs-secondary-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--ss-u) * 4) calc(var(--ss-u) * 22);
+    margin-top: calc(var(--ss-u) * 10);
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-bold);
+  }
+
+  /* 3px 的试听进度线。 */
+  .rs-progress {
+    height: 3px;
+    margin-top: calc(var(--ss-u) * 16);
+    background: rgb(255 255 255 / 0.16);
+  }
+
+  .rs-progress-fill {
+    display: block;
+    height: 100%;
+    background: hsl(331 74% 63%);
+  }
+
+  /* ---- 开始游玩 / 换一首 ---------------------------------------------------------------------------------------------------- */
+  .rs-actions {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: calc(var(--ss-u) * 16);
+    margin-top: calc(var(--ss-u) * 26);
+  }
+
+  .rs-start,
+  .rs-another {
+    position: relative;
+    height: calc(var(--ss-u) * 56);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    isolation: isolate;
+  }
+
+  /* 斜的只是底（`::before` + `--shear-skew`），字直立。 */
+  .rs-start::before,
+  .rs-another::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    border-radius: var(--radius-xs);
+    transform: var(--shear-skew);
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+
+  .rs-start::before {
+    background: hsl(331 74% 63%);
+  }
+
+  .rs-start:hover:not(:disabled)::before {
+    background: hsl(331 80% 69%);
+  }
+
+  .rs-start.is-busy::before {
+    background: hsl(331 32% 32%);
+  }
+
+  .rs-start.is-failed::before {
+    background: var(--danger-strong);
+  }
+
+  .rs-start:disabled {
+    cursor: progress;
+  }
+
+  .rs-start-progress {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: -1;
+    border-radius: var(--radius-xs);
+    background: hsl(331 74% 63%);
+    transform: var(--shear-skew);
+    transform-origin: bottom left;
+    transition: width 200ms linear;
+  }
+
+  /* 不知道总大小（镜像没给 Content-Length、或还没收到第一个字节）：一段 30% 宽的填充来回走，按钮里照样看得出在下。 */
+  .rs-start-progress.is-indeterminate {
+    width: 30%;
+    animation: rs-start-sweep 1100ms ease-in-out infinite alternate;
+  }
+
+  @keyframes rs-start-sweep {
+    from {
+      left: 0;
+    }
+    to {
+      left: 70%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-start-progress.is-indeterminate {
+      animation: none;
+      left: 35%;
+    }
+  }
+
+  .rs-start-face,
+  .rs-another-face {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--ss-u) * 12);
+    height: 100%;
+    padding: 0 calc(var(--ss-u) * 18);
+    white-space: nowrap;
+  }
+
+  .rs-start-face {
+    color: var(--text-primary);
+    font-size: calc(var(--ss-u) * 21);
+    font-weight: var(--font-weight-extrabold);
+  }
+
+  .rs-start.is-busy .rs-start-face,
+  .rs-start.is-failed .rs-start-face {
+    color: var(--text-primary);
+  }
+
+  .rs-start-icon {
+    flex: none;
+    width: calc(var(--ss-u) * 13);
+    height: calc(var(--ss-u) * 15);
+  }
+
+  .rs-key {
+    padding: calc(var(--ss-u) * 3) calc(var(--ss-u) * 7);
+    border-radius: var(--radius-badge);
+    background: color-mix(in srgb, var(--surface-0) 38%, transparent);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: calc(var(--ss-u) * 11.5);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .rs-key.is-light {
+    border: 1px solid var(--border-default);
+    background: none;
+    color: var(--text-secondary);
+  }
+
+  .rs-another::before {
+    background: rgb(30 33 43 / 0.72);
+  }
+
+  .rs-another:hover::before {
+    background: rgb(39 43 56 / 0.86);
+  }
+
+  .rs-another-face {
+    color: var(--text-primary);
+    font-size: calc(var(--ss-u) * 18);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .rs-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(var(--ss-u) * 16);
+  }
+
+  .rs-state .rs-another {
+    width: calc(var(--ss-u) * 200);
+  }
+
+  .rs-state-text {
+    max-width: calc(var(--ss-u) * 440);
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 18);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-normal);
+  }
+
+  .rs-loading {
+    animation: rs-pulse 1200ms ease-in-out infinite alternate;
+  }
+
+  @keyframes rs-pulse {
+    from {
+      opacity: 0.55;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-loading {
+      animation: none;
+    }
+  }
+
+  /* ---- 页脚：选歌页页脚的语法（`SongSelect.svelte` 的 `.ss-footer`）------------------------------------------------------- */
+  .rs-footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--ss-footer-h);
+    background: var(--surface-2);
+  }
+
+  .rs-footer-buttons {
+    position: absolute;
+    left: var(--ss-slot-x0);
+    bottom: 0;
+    display: flex;
+    align-items: flex-end;
+    gap: calc(var(--ss-u) * 10);
+    height: var(--ss-slot-h);
+  }
+
+  .rs-fbtn {
+    position: relative;
+    min-width: var(--ss-slot-w);
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+    isolation: isolate;
+  }
+
+  /* 石墨斜切底 + 底边 3px 色条（色条随底一起斜）。 */
+  .rs-fbtn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--surface-3);
+    box-shadow: inset 0 -3px 0 var(--rs-bar, var(--border-strong));
+    transform: var(--shear-skew);
+    transform-origin: bottom left;
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+
+  .rs-fbtn:hover::before {
+    background: var(--surface-4);
+  }
+
+  .rs-fbtn[aria-expanded='true']::before {
+    background: var(--surface-5);
+  }
+
+  .rs-fbtn.is-mods {
+    --rs-bar: hsl(86 68% 64%);
+  }
+
+  .rs-fbtn.is-tuning {
+    --rs-bar: var(--accent);
+  }
+
+  .rs-fbtn.is-history {
+    --rs-bar: hsl(204 78% 66%);
+  }
+
+  .rs-fbtn-face {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 10);
+    height: 100%;
+    padding: 0 calc(var(--ss-u) * 22) calc(var(--ss-u) * 4);
+    white-space: nowrap;
+  }
+
+  .rs-fbtn-label {
+    font-size: calc(var(--ss-u) * 16);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .rs-fbtn-summary {
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 13);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .rs-fbtn-summary.is-mods {
+    color: var(--warning);
+  }
+
+  .rs-logo-facade {
+    position: absolute;
+    right: var(--ss-logo-right);
+    bottom: var(--ss-logo-bottom);
+    width: var(--ss-logo-d);
+    height: var(--ss-logo-d);
+    pointer-events: none;
+  }
+</style>

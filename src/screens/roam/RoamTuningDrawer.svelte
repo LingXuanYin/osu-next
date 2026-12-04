@@ -1,0 +1,436 @@
+<script lang="ts">
+  // #87 PR-C「漫游调谐」抽屉（键 T）：星级（自动 / 手动）、探索度、mania 键数与长条比例、曲目时长、标签倾向。没有数字输入框：
+  // 自动开着时星级折成只读一行；关掉才出现斜切双柄区间（选歌页的 `StarRangeSlider.svelte`，同一个控件）。改动由宿主立即写进设置，之后补进来的卡用新条件。
+  // 年份不在这里：漫游台不按年份筛（宿主进屏时把年份放回全范围），不留玩家看不见的过滤。官方没有漫游，有意偏离官方，见 #87。
+  import { t } from '../../i18n/index.ts'
+  import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
+  import type { RoamFilters } from '../../roam/types.ts'
+  import StarRangeSlider from '../StarRangeSlider.svelte'
+  import RoamDrawer from './RoamDrawer.svelte'
+  import {
+    DURATION_RANGES,
+    DURATION_SEGMENTS,
+    KEY_SEGMENTS,
+    LN_RANGES,
+    LN_SEGMENTS,
+    durationSegmentOf,
+    lnSegmentOf,
+    sliderRangeOf,
+    starsOfSliderRange,
+    type DurationSegment,
+    type LnSegment,
+    type StarRow,
+  } from './roamStageModel.ts'
+
+  interface Props {
+    filters: RoamFilters
+    starRow: StarRow
+    notice: string
+    onChange: (patch: Partial<RoamFilters>) => void
+    onReset: () => void
+    onClose: () => void
+  }
+  let { filters, starRow, notice, onChange, onReset, onClose }: Props = $props()
+
+  /** 探索度拖动中的值（指示块跟手；松手才写设置）。 */
+  let exploreLive = $state<number | null>(null)
+  const explore = $derived(exploreLive ?? filters.exploration)
+
+  const DURATION_LABEL: Record<DurationSegment, () => string> = {
+    short: () => t(RoamStrings.durationShort),
+    mid: () => t(RoamStrings.durationMid),
+    long: () => t(RoamStrings.durationLong),
+    any: () => t(RoamStrings.any),
+  }
+  const DURATION_TITLE: Partial<Record<DurationSegment, () => string>> = {
+    short: () => t(RoamStrings.durationShortHint),
+    long: () => t(RoamStrings.durationLongHint),
+  }
+  const LN_LABEL: Record<LnSegment, () => string> = {
+    any: () => t(RoamStrings.any),
+    heavy: () => t(RoamStrings.lnHeavy),
+    light: () => t(RoamStrings.lnLight),
+  }
+
+  const fmt = (v: number): string => v.toFixed(2)
+
+  let adding = $state(false)
+  let tagDraft = $state('')
+  let tagInput: HTMLInputElement | null = $state(null)
+  function startAdding(): void {
+    adding = true
+    queueMicrotask(() => tagInput?.focus())
+  }
+  function commitTag(): void {
+    const tag = tagDraft.trim()
+    tagDraft = ''
+    adding = false
+    if (tag !== '') onChange({ includeTags: [...filters.includeTags, tag] })
+  }
+  function onTagKey(e: KeyboardEvent): void {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      commitTag()
+    } else if (e.key === 'Escape') {
+      // 只收起输入框，不关抽屉。
+      e.preventDefault()
+      e.stopPropagation()
+      tagDraft = ''
+      adding = false
+    }
+  }
+</script>
+
+<RoamDrawer title={t(RoamStrings.tuning)} testid="roam-tuning" {onClose}>
+  {#snippet actions()}
+    <button type="button" onclick={onReset} data-testid="roam-tuning-reset" use:hoverClickSounds={{ tag: 'roam-tuning-reset' }}>{t(RoamStrings.resetDefaults)}</button>
+  {/snippet}
+
+  <section class="rt-group">
+    <div class="rt-row">
+      <span class="rt-label rt-label-strong" id="rt-auto-label">{t(RoamStrings.autoStars)}</span>
+      <button
+        type="button"
+        class="rt-switch"
+        class:is-on={filters.autoStars}
+        role="switch"
+        aria-checked={filters.autoStars}
+        aria-labelledby="rt-auto-label"
+        data-testid="roam-auto-stars"
+        onclick={() => onChange({ autoStars: !filters.autoStars })}
+        use:hoverClickSounds={{ tag: 'roam-auto-stars' }}
+      ><span class="rt-switch-nub" aria-hidden="true"></span></button>
+    </div>
+    {#if starRow.kind === 'auto'}
+      <p class="rt-stars-locked" data-testid="roam-stars-locked">
+        <span class="rt-stars-value">★ {fmt(starRow.lo)} — {starRow.hi === null ? '∞' : fmt(starRow.hi)}</span>
+        <span class="rt-stars-hint">{starRow.noSample ? t(RoamStrings.autoStarsNoSample) : t(RoamStrings.autoStarsHint)}</span>
+      </p>
+    {:else}
+      <div class="rt-stars-slider" data-testid="roam-stars-slider">
+        <StarRangeSlider range={sliderRangeOf(filters.stars)} onchange={(next) => onChange({ stars: starsOfSliderRange(next) })} />
+      </div>
+    {/if}
+  </section>
+
+  <section class="rt-group">
+    <div class="rt-row">
+      <label class="rt-label" for="rt-explore">{t(RoamStrings.filterExploration)}</label>
+      <span class="rt-value">{Math.round(explore * 100)}%</span>
+    </div>
+    <div class="rt-range">
+      <span class="rt-range-track" aria-hidden="true"><span class="rt-range-fill" style:width="{explore * 100}%"></span></span>
+      <span class="rt-range-nub" aria-hidden="true" style:left="{explore * 100}%"></span>
+      <input
+        id="rt-explore"
+        type="range"
+        min="0"
+        max="1"
+        step="0.05"
+        value={filters.exploration}
+        data-testid="roam-exploration"
+        oninput={(e) => (exploreLive = Number(e.currentTarget.value))}
+        onchange={(e) => {
+          exploreLive = null
+          onChange({ exploration: Number(e.currentTarget.value) })
+        }}
+      />
+    </div>
+    <div class="rt-ends" aria-hidden="true"><span>{t(RoamStrings.explorationClose)}</span><span>{t(RoamStrings.explorationFar)}</span></div>
+  </section>
+
+  {#if filters.mode === 'mania'}
+    <section class="rt-group">
+      <span class="rt-label" id="rt-keys-label">{t(RoamStrings.maniaKeys)}</span>
+      <div class="rt-seg" role="radiogroup" aria-labelledby="rt-keys-label">
+        {#each KEY_SEGMENTS as k (k ?? 'any')}
+          <button type="button" role="radio" class="rt-seg-btn" class:is-on={filters.maniaKeys === k} aria-checked={filters.maniaKeys === k} data-testid="roam-keys-{k ?? 'any'}" onclick={() => onChange({ maniaKeys: k })}>{k === null ? t(RoamStrings.any) : `${k}K`}</button>
+        {/each}
+      </div>
+    </section>
+    <section class="rt-group">
+      <span class="rt-label" id="rt-ln-label">{t(RoamStrings.lnRatio)}</span>
+      <div class="rt-seg" role="radiogroup" aria-labelledby="rt-ln-label">
+        {#each LN_SEGMENTS as seg (seg)}
+          <button type="button" role="radio" class="rt-seg-btn" class:is-on={lnSegmentOf(filters.lnRatio) === seg} aria-checked={lnSegmentOf(filters.lnRatio) === seg} data-testid="roam-ln-{seg}" onclick={() => onChange({ lnRatio: LN_RANGES[seg] })}>{LN_LABEL[seg]()}</button>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
+  <section class="rt-group">
+    <span class="rt-label" id="rt-length-label">{t(RoamStrings.duration)}</span>
+    <div class="rt-seg" role="radiogroup" aria-labelledby="rt-length-label">
+      {#each DURATION_SEGMENTS as seg (seg)}
+        <button type="button" role="radio" class="rt-seg-btn" class:is-on={durationSegmentOf(filters.lengthSec) === seg} aria-checked={durationSegmentOf(filters.lengthSec) === seg} title={DURATION_TITLE[seg]?.()} data-testid="roam-length-{seg}" onclick={() => onChange({ lengthSec: DURATION_RANGES[seg] })}>{DURATION_LABEL[seg]()}</button>
+      {/each}
+    </div>
+  </section>
+
+  <section class="rt-group">
+    <span class="rt-label">{t(RoamStrings.tags)}</span>
+    <div class="rt-chips">
+      {#each filters.includeTags as tag (tag)}
+        <button type="button" class="rt-chip" aria-label={t(RoamStrings.removeTag, { tag })} data-testid="roam-tag" onclick={() => onChange({ includeTags: filters.includeTags.filter((x) => x !== tag) })}>+ {tag}</button>
+      {/each}
+      {#each filters.excludeTags as tag (tag)}
+        <button type="button" class="rt-chip is-exclude" aria-label={t(RoamStrings.removeTag, { tag })} data-testid="roam-tag-exclude" onclick={() => onChange({ excludeTags: filters.excludeTags.filter((x) => x !== tag) })}>− {tag}</button>
+      {/each}
+      {#if adding}
+        <input class="rt-tag-input" type="text" spellcheck="false" placeholder={t(RoamStrings.addTagPlaceholder)} bind:this={tagInput} bind:value={tagDraft} onkeydown={onTagKey} onblur={commitTag} data-testid="roam-tag-input" />
+      {:else}
+        <button type="button" class="rt-chip is-add" onclick={startAdding} data-testid="roam-tag-add">+ {t(RoamStrings.addTag)}</button>
+      {/if}
+    </div>
+  </section>
+
+  {#snippet footer()}
+    <p class="rt-note">{t(RoamStrings.tuningNote)}</p>
+    <p class="rt-note" data-testid="roam-notice">{notice}</p>
+  {/snippet}
+</RoamDrawer>
+
+<style>
+  .rt-group {
+    padding: calc(var(--ss-u) * 9) 0;
+  }
+
+  .rt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--ss-u) * 12);
+  }
+
+  .rt-label {
+    display: block;
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 14.5);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .rt-label-strong {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .rt-value {
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-bold);
+  }
+
+  /* 开关：平的石墨槽里一个斜切指示块；开着时槽填强调色、指示块走到右端换深色（`docs/design-system.md`「开关与滑条」）。 */
+  .rt-switch {
+    position: relative;
+    flex: none;
+    width: calc(var(--ss-u) * 46);
+    height: calc(var(--ss-u) * 22);
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+
+  .rt-switch-nub {
+    position: absolute;
+    top: calc(var(--ss-u) * 3);
+    left: calc(var(--ss-u) * 5);
+    width: calc(var(--ss-u) * 12);
+    height: calc(100% - var(--ss-u) * 6);
+    background: var(--text-primary);
+    transform: var(--shear-skew);
+    transition: left 200ms var(--ease-out-quint), background-color 150ms var(--ease-out-quint);
+  }
+
+  .rt-switch.is-on {
+    background: var(--accent);
+  }
+
+  .rt-switch.is-on .rt-switch-nub {
+    left: calc(100% - var(--ss-u) * 17);
+    background: var(--surface-1);
+  }
+
+  /* 自动开着：星级区间折成只读一行（左缘斜切色条 + 平的石墨底），不出现拖动控件。 */
+  .rt-stars-locked {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(var(--ss-u) * 10);
+    margin: calc(var(--ss-u) * 12) 0 0;
+    padding: calc(var(--ss-u) * 11) calc(var(--ss-u) * 14) calc(var(--ss-u) * 11) calc(var(--ss-u) * 16);
+    background: var(--surface-3);
+  }
+
+  .rt-stars-locked::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: calc(var(--ss-u) * 3);
+    background: var(--accent);
+  }
+
+  .rt-stars-value {
+    font-size: calc(var(--ss-u) * 17);
+    font-weight: var(--font-weight-bold);
+    white-space: nowrap;
+  }
+
+  .rt-stars-hint {
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 11.5);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .rt-stars-slider {
+    margin-top: calc(var(--ss-u) * 12);
+    height: calc(var(--ss-u) * 30);
+  }
+
+  /* 探索度：4 单位高的细轨道 + 8 × 18 的斜切指示块；原生 range 透明叠在上面接键盘与指针。 */
+  .rt-range {
+    position: relative;
+    height: calc(var(--ss-u) * 26);
+    margin-top: calc(var(--ss-u) * 8);
+  }
+
+  .rt-range-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: calc(var(--ss-u) * 4);
+    translate: 0 -50%;
+    background: var(--surface-5);
+    overflow: hidden;
+  }
+
+  .rt-range-fill {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+
+  .rt-range-nub {
+    position: absolute;
+    top: 50%;
+    width: calc(var(--ss-u) * 8);
+    height: calc(var(--ss-u) * 18);
+    translate: -50% -50%;
+    background: var(--text-primary);
+    transform: var(--shear-skew);
+    pointer-events: none;
+  }
+
+  .rt-range input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .rt-range:has(input:focus-visible) .rt-range-nub {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .rt-ends {
+    display: flex;
+    justify-content: space-between;
+    margin-top: calc(var(--ss-u) * 6);
+    color: var(--text-muted);
+    font-size: calc(var(--ss-u) * 12);
+  }
+
+  /* 无边框的下划线分段：整行一条 1px 细线，选中段压一条 2 单位的强调色。 */
+  .rt-seg {
+    display: flex;
+    margin-top: calc(var(--ss-u) * 10);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .rt-seg-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: calc(var(--ss-u) * 8) calc(var(--ss-u) * 2);
+    border: 0;
+    border-bottom: calc(var(--ss-u) * 2) solid transparent;
+    margin-bottom: -1px;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 15);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 150ms var(--ease-out-quint), border-color 150ms var(--ease-out-quint);
+  }
+
+  .rt-seg-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .rt-seg-btn.is-on {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent);
+  }
+
+  .rt-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--ss-u) * 6) calc(var(--ss-u) * 14);
+    margin-top: calc(var(--ss-u) * 10);
+  }
+
+  .rt-chip {
+    padding: calc(var(--ss-u) * 2) 0 calc(var(--ss-u) * 3);
+    border: 0;
+    border-bottom: calc(var(--ss-u) * 2) solid var(--accent);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .rt-chip.is-exclude {
+    border-bottom-color: var(--danger);
+    color: var(--text-secondary);
+  }
+
+  .rt-chip.is-add {
+    border-bottom: 1px dashed var(--text-tertiary);
+    color: var(--text-muted);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .rt-chip:hover {
+    color: var(--text-primary);
+  }
+
+  .rt-tag-input {
+    width: calc(var(--ss-u) * 130);
+    padding: calc(var(--ss-u) * 2) 0;
+    border: 0;
+    border-bottom: 1px solid var(--accent);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 14);
+    outline: none;
+  }
+
+  .rt-note {
+    margin: 0 0 calc(var(--ss-u) * 4);
+  }
+</style>

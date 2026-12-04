@@ -23,7 +23,18 @@ export interface FakeSet {
   /** 每个难度：`mode_int` 与星级。 */
   readonly difficulties: readonly { readonly version: string; readonly mode: number; readonly stars: number }[]
   /** #87 漫游要的元数据（时长、上架年份；难度号 = `id * 10`，`.osz` 里写同一个 `BeatmapID`，checksum = 那份 `.osu` 的 md5）。只给单难度的集合用。 */
-  readonly roam?: { readonly lengthSec: number; readonly year: number }
+  readonly roam?: { readonly lengthSec: number; readonly year: number; readonly stats?: FakeRoamStats }
+}
+
+/** #87 PR-C：镜像 v2 `beatmaps[]` 里的难度数值（Mino / osu.direct 通常带：`cs`、`ar`、`accuracy` = OD、`drain` = HP）与物件计数。缺的项不发。 */
+export interface FakeRoamStats {
+  readonly cs?: number
+  readonly ar?: number
+  readonly accuracy?: number
+  readonly drain?: number
+  readonly bpm?: number
+  readonly circles?: number
+  readonly sliders?: number
 }
 
 export const FAKE_HOSTS = ['catboy.best', 'osu.direct', 'api.sayobot.cn', 'dl.sayobot.cn'] as const
@@ -101,10 +112,19 @@ function v2Set(set: FakeSet): Record<string, unknown> {
       version: d.version,
       mode_int: d.mode,
       difficulty_rating: d.stars,
-      ...(set.roam ? { total_length: set.roam.lengthSec, bpm: 60, cs: 4, count_circles: 1, count_sliders: 0, checksum: createHash('md5').update(fakeOsu(set)).digest('hex') } : {}),
+      ...(set.roam ? { total_length: set.roam.lengthSec, ...roamStatsJson(set.roam.stats), checksum: createHash('md5').update(fakeOsu(set)).digest('hex') } : {}),
     })),
     ...(set.roam ? { ranked_date: `${set.roam.year}-06-01T00:00:00Z`, tags: 'fixture roam' } : {}),
   }
+}
+
+function roamStatsJson(stats: FakeRoamStats | undefined): Record<string, number> {
+  const s = stats ?? {}
+  const out: Record<string, number> = { bpm: s.bpm ?? 60, cs: s.cs ?? 4, count_circles: s.circles ?? 1, count_sliders: s.sliders ?? 0 }
+  if (s.ar !== undefined) out.ar = s.ar
+  if (s.accuracy !== undefined) out.accuracy = s.accuracy
+  if (s.drain !== undefined) out.drain = s.drain
+  return out
 }
 
 function matches(set: FakeSet, text: string, statuses: readonly number[], mode: number | null): boolean {
@@ -311,7 +331,19 @@ export const ROAM_FAKE_SETS: readonly FakeSet[] = [1, 2, 3, 4, 5, 6].map((i) => 
   ranked: 1,
   video: false,
   difficulties: [{ version: `Roam ${i}`, mode: 0, stars: 3.5 + i * 0.2 }],
-  roam: { lengthSec: 90, year: 2020 },
+  roam: { lengthSec: 90, year: 2020, stats: { ar: 8 + i * 0.2, accuracy: 7, drain: 5 } },
+}))
+
+/** #87 PR-C：mania 的漫游候选（截图用；4K / 7K，有长条），缺省过滤切到 mania 后全都达标。 */
+export const ROAM_FAKE_MANIA_SETS: readonly FakeSet[] = [1, 2, 3].map((i) => ({
+  id: 920000 + i,
+  title: `Roam Keys Fixture ${String.fromCharCode(64 + i)}`,
+  artist: 'Roam Artist',
+  creator: `roam_keys_mapper_${i}`,
+  ranked: 1,
+  video: false,
+  difficulties: [{ version: `${i === 2 ? 7 : 4}K Roam ${i}`, mode: 3, stars: 3.6 + i * 0.3 }],
+  roam: { lengthSec: 150, year: 2021, stats: { cs: i === 2 ? 7 : 4, accuracy: 8, drain: 7.5, bpm: 174, circles: 700, sliders: 300 } },
 }))
 
 export const DEFAULT_FAKE_SETS: readonly FakeSet[] = [

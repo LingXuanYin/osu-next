@@ -100,8 +100,13 @@
   import { getLive, isPanelOpen, pushError, pushInfo, setNotificationsProcessing, setPanelOpen, subscribeLive, subscribePanelOpen, togglePanel } from './shell/notifications.ts'
   import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
-  import RoamOverlay from './shell/RoamOverlay.svelte'
-  import { existingAppRoam, roamSessionAlive, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
+  import RoamStage from './screens/roam/RoamStage.svelte'
+  import { existingAppRoam, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
+  import { backTargetAfterPlay, libraryDifficultyOf, type PlayOrigin } from './screens/roam/roamStageModel.ts'
+  import { SetArchiveCache } from './screens/songSelectArchiveCache.ts'
+  import { syncActiveModsToRuleset } from './mods/activeMods.ts'
+  import { get } from 'svelte/store'
+  import { RoamStrings } from './i18n/strings/roam.ts'
   import type { NextPhase } from './roam/session.ts'
   import type { NextRoamView } from './screens/results/nextRoam.ts'
   import { activeModsStore } from './mods/activeMods.ts'
@@ -210,6 +215,8 @@
     // `OnResuming`（`:671-689`，从游玩 / 结算退回来）——两者对音轨的处理不同（`SongSelect.svelte` 的 `onMount`）。
     // `lastSelection` 当不了这个信号：它跨挂载保留，从主菜单进入时也不为空。
     | { name: 'select'; arrival: 'enter' | 'resume' }
+    // #87 PR-C：漫游台（主菜单 Play → Roam），选歌页的同级屏。官方没有漫游，有意偏离官方，见 #87。
+    | { name: 'roam' }
     // 16b：`phase`——`'loader'` = 过渡屏在前（`Gameplay` 已挂载或即将挂载、闸住起播）；`'playing'` = 已放行。
     // 工具栏 / 通知 / 设置浮层 / 全局快捷键按**相位**判断，不再按 `name === 'play'`：官方首次进入过渡屏不隐藏浮层（`PlayerLoader.cs:59`）。
     | ({ name: 'play'; phase: 'loader' | 'playing' } & PlayContext)
@@ -312,9 +319,10 @@
     existingAppRoam()?.session.onGameplayStarted({ md5: screen.beatmapMd5 ?? '', beatmapId: screen.beatmap.metadata.beatmapId, mods: [...screen.mods] })
   }
 
-  /** 实况局进结算页（`handleFinish`）：是 current 卡就标已玩、写历史、补新卡（引擎 `onResults`）。 */
-  function roamResults(md5: string, beatmapId: number, mods: readonly string[]): void {
+  /** 实况局进结算页（`handleFinish`）：是 current 卡就标已玩、写历史、补新卡（引擎 `onResults`）；漫游台开的局记进本趟的准确率。 */
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number): void {
     if (!roamSessionAlive() || lastPlay?.kind !== 'live') return
+    if (playOrigin === 'roam') recordRoamTripResult(accuracy)
     existingAppRoam()
       ?.session.onResults({ md5, beatmapId, mods: [...mods] })
       .catch((error: unknown) => console.error('[roam] recording the result failed', error))
@@ -347,12 +355,78 @@
     handleMenuPlay()
   }
 
-  /** #87：主菜单 Play 子菜单的 Roam：打开漫游浮层（全屏浮层互斥：先收起谱面列表与点唱机）。 */
+  /** #87 PR-C：主菜单 Play 子菜单的 Roam（键 R）：离开主菜单、进漫游台（选歌页的同级屏；主菜单照进选歌页那样播完退场再卸载）。新的一趟从这里算起。
+   *  先收起谱面列表与点唱机浮层（同进选歌页时屏幕切走，浮层不该留在新屏上）。 */
   function openRoam(): void {
     toolbarRef?.closeListing()
     toolbarRef?.closeJukeboxPopover()
-    roamOpen = true
+    resetRoamTrip()
+    menuLeaving = true
+    screen = { name: 'roam' }
   }
+
+  /** #87 PR-C：漫游台的返回（Esc、左下「返回」）：回主菜单，会话随之结束（结算页不再有 Next、游玩中不再预下载）。 */
+  function handleRoamBack(): void {
+    setRoamSessionAlive(false)
+    playOrigin = 'select'
+    handleToolbarHome().catch(ignoreReportedStorageFailure)
+  }
+
+  // ---- #87 PR-C：漫游的开局不经选歌页，直接进过渡屏 -----------------------------------------------------------------------------
+  /** 这一局（以及它的重试、结算页 Next）是从哪一屏开的：离开游玩 / 结算时据此回漫游台或选歌页（`backTargetAfterPlay`）。 */
+  let playOrigin = $state<PlayOrigin>('select')
+  /** 漫游开局读归档用的单份缓存（同选歌页的 `SetArchiveCache`：最多一集）。 */
+  const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await library.raw.get(setId))?.data ?? null })
+  let roamStarting = false
+
+  /**
+   * 引擎的 `present`（`roam/appRoam.ts` 的 `setRoamPresentHandler`）：库里那一集已经在了（下载、导入由引擎做完），认出那张难度，
+   * 用当前选中的 mods 直接进 `PlayerLoader`。官方没有「不经选歌页开局」，有意偏离官方，见 #87：漫游要一键开局。
+   * 取材料与校验照选歌页的 `start(row)`：归档、难度、非零物件、音频；mods 先转到这张难度的模式（官方 `OsuGameBase.cs:743-756`）；最近游玩照写。
+   */
+  async function startRoamPlay(librarySetId: string, target: { beatmapId: number; md5: string }): Promise<void> {
+    if (roamStarting || screen.name === 'play') return
+    roamStarting = true
+    try {
+      const meta = await library.meta.get(librarySetId)
+      const entry = meta ? libraryDifficultyOf(meta.sets, target.beatmapId, target.md5) : undefined
+      if (!entry) {
+        pushError(t(RoamStrings.playFailed))
+        return
+      }
+      const archive = await roamArchives.full(librarySetId)
+      const materials = archive ? await loadPlayMaterials(archive, entry.difficultyFilename) : null
+      if (!archive || !materials || materials.beatmap.hitObjects.length === 0) {
+        pushError(t(RoamStrings.playFailed))
+        return
+      }
+      syncActiveModsToRuleset(entry.mode)
+      const { acronyms, settings } = get(activeModsStore)
+      if (!hasAutoplayMod(acronyms) && entry.beatmapMd5) await markPlayed(lastPlayedStore, entry.beatmapMd5)
+      // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
+      if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
+      playOrigin = 'roam'
+      setRoamSessionAlive(true)
+      await handleStart({
+        ...materials,
+        mods: [...acronyms],
+        modSettings: settings,
+        beatmapMd5: entry.beatmapMd5,
+        setId: librarySetId,
+        difficultyFilename: entry.difficultyFilename,
+        archive,
+      })
+    } catch (error) {
+      console.error('[roam] starting the beatmap failed', error)
+      pushError(t(RoamStrings.playFailed))
+    } finally {
+      roamStarting = false
+    }
+  }
+  onMount(() => {
+    setRoamPresentHandler((librarySetId, o) => void startRoamPlay(librarySetId, { beatmapId: o.beatmapId, md5: o.md5 }))
+    return () => setRoamPresentHandler(null)
+  })
 
   function handleMenuPlay(): void {
     // 官方 `MainMenu.loadSongSelect()`（`MainMenu.cs:486`）：`this.Push(new SoloSongSelect())`，新实例走 `OnEntering`。
@@ -707,7 +781,6 @@
   $effect(() => setOverlayOpen('jukebox', jukeboxOpen))
   // #31：谱面列表浮层（官方 `BeatmapListingOverlay` 同为焦点浮层，开着时背后的屏幕收不到键）。
   $effect(() => setOverlayOpen('listing', listingOpen))
-  $effect(() => setOverlayOpen('roam', roamOpen))
 
   // 焦点留在抽屉里（D109、D236）：抽屉开着时，焦点落到抽屉外就拉回抽屉的第一个可聚焦元素。
   // 工具栏的「设置」按钮例外——它自己的点击要能关抽屉（票面「要建什么」5）。背景屏幕被 `stageBlocked` 隔离，本身拿不到焦点。
@@ -821,8 +894,6 @@
   let jukeboxOpen = $state(false)
   /** #31：谱面列表浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onListingOpenChange` 镜像到这里）。 */
   let listingOpen = $state(false)
-  /** #87：漫游浮层开着（主菜单 Play → Roam 打开；状态在这里，浮层挂在 App 层、与谱面列表同级）。 */
-  let roamOpen = $state(false)
   // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
   // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
   // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
@@ -832,7 +903,7 @@
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || roamOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -1001,6 +1072,9 @@
       case 'select':
       case 'results':
         return screen.name
+      // #87 PR-C：漫游台与选歌页同级，滚轮调音量按选歌页那一档走（Alt+滚轮）。
+      case 'roam':
+        return 'select'
       case 'play':
         return screen.phase === 'loader' ? 'loader' : null
     }
@@ -1766,7 +1840,7 @@
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
     }
-    roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList)
+    roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy)
 
     // 29 号票：真人游玩且通过（未失败）才落库——见官方 `Player.cs`：
     // `canShowResults = ... && GameplayState.HasPassed`，失败的一局默认不写本地成绩库（用户
@@ -1940,6 +2014,7 @@
       case 'menu':
         return 'menu'
       case 'select':
+      case 'roam': // #87 PR-C：漫游台与选歌页同级（紧挨主菜单之上）
         return 'select'
       case 'play':
         return screen.phase === 'loader' ? 'loader' : 'player'
@@ -1957,7 +2032,9 @@
    * `sound`：官方这次离开是 `Exit()`（屏幕自己退出：游玩「退出」、结算页「返回」、过渡屏 Esc），还是 `MakeCurrent(选歌页)`（外部请求把栈退回选歌页）；
    * `'none'` = 不响（过渡屏装配失败：官方在 `Exit()` 之前先把 `ValidForResume` 置假，`PlayerLoader.cs:719-729`）。
    */
-  async function handleBackToSelect(sound: 'exit' | 'makeCurrent' | 'none' = 'exit'): Promise<void> {
+  async function handleBackToSelect(sound: 'exit' | 'makeCurrent' | 'none' = 'exit', reason: 'back' | 'present' = 'back'): Promise<void> {
+    // #87 PR-C：漫游台开的局（含重试、Next）退出来回漫游台，不回选歌页（`backTargetAfterPlay`）。
+    const target = backTargetAfterPlay(playOrigin, reason)
     resultsExits.leaving() // #17 PR-1：下面要等落库，结算页那条音轨不等，点了就停（并关掉音轨控制，直到下面还租约）
     if (sound === 'exit') playScreenExitSound({ kind: 'exit' })
     else if (sound === 'makeCurrent') playScreenExitSound({ kind: 'makeCurrent', target: 'select' })
@@ -1973,6 +2050,14 @@
     // `ScreenExited` 里还（`ScreenStack.cs:326`、`:353`），早于选歌页的 `OnResuming`；选歌页 `onMount` 的 `resume(true)` 要看到已解锁。
     leavePlayLease()
     playTrackCache.release() // 49f：离开游玩释放解码 / 伸缩缓存。重开的过渡屏上 Esc 走到这里时，旧一局已卸载（重开把缓存留给新一局）、新一局还没挂，只有这里能放。
+    if (target === 'roam') {
+      screen = { name: 'roam' }
+      await cancelPlayGate(gate)
+      return
+    }
+    // 漫游开的局被外部请求退到选歌页（点了通知、谱面列表里库中已有的卡）：玩家离开了漫游，会话随之结束（同主菜单 Solo）。
+    if (playOrigin === 'roam') setRoamSessionAlive(false)
+    playOrigin = 'select'
     // 官方游玩 / 结算退出后，选歌页收到的是 `OnResuming`（不是 `OnEntering`）：见 `Screen` 里 `select` 的 `arrival` 注释。
     // 129：栈里挂着的选歌页就地恢复；栈里没有（例如游玩不是从选歌页进来的）才挂一个新的，它按 `arrival: 'resume'` 读回离开前记下的状态。
     if (!selectInStack) {
@@ -2038,15 +2123,23 @@
     if (!presentRequestKeepsOverlays()) {
       void closeSettings()
       toolbarRef?.closeListing()
-      roamOpen = false
     }
     switch (screen.name) {
       case 'menu':
         handleMenuPlay()
         break
+      case 'roam':
+        // #87 PR-C：漫游台的同级屏，直接换到选歌页（新实例，同从主菜单进）。
+        setRoamSessionAlive(false)
+        playOrigin = 'select'
+        selectExiting = false
+        selectInstance++
+        selectInStack = true
+        screen = { name: 'select', arrival: 'enter' }
+        break
       case 'results':
       case 'play':
-        handleBackToSelect('makeCurrent').catch(ignoreReportedStorageFailure)
+        handleBackToSelect('makeCurrent', 'present').catch(ignoreReportedStorageFailure)
         break
       case 'select':
       case 'intro':
@@ -2202,6 +2295,7 @@
     onRetry={screen.detail ? undefined : retryFromResults}
     onQuickRetry={screen.detail ? undefined : quickRetryFromResults}
     nextRoam={nextRoamView}
+    backToRoam={!screen.detail && playOrigin === 'roam'}
     onNextRoam={() => void handleRoamNext()}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}
     onExited={() => (selectCovered = false)}
@@ -2211,8 +2305,12 @@
      与它们同在 `.screen-stage` 的单格网格里叠放：先淡出（盖在过渡屏之上，它在 DOM 里排在游玩包装之后，两者都是定位元素，按树序叠放），之后停在看不出的不透明度上（204：留住光栅分块）、不接指针、焦点挡在外面（177，`SongSelect.svelte` 挂起 / 恢复一节），不接输入。 -->
 {#if selectInStack || selectExiting}
   {#key selectInstance}
-    <SongSelect onStart={(payload) => handleStart(payload).catch(ignoreReportedStorageFailure)} onWatch={(payload) => handleWatch(payload).catch(ignoreReportedStorageFailure)} onOpenScore={(payload) => handleOpenScore(payload).catch(ignoreReportedStorageFailure)} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
+    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
   {/key}
+{/if}
+<!-- #87 PR-C：漫游台（选歌页的同级屏）。与选歌页一样挂在链外：过渡屏按返回退场时（`retiringLoader`）两者并存。 -->
+{#if screen.name === 'roam'}
+  <RoamStage onBack={handleRoamBack} overlayOpen={mainMenuOverlayOpen} />
 {/if}
 <!-- 05e：主菜单在链外，退场期间（`menuLeaving`）与选歌页并存，画在它之上、不接收输入。 -->
 {#if screen.name === 'menu' || menuLeaving}
@@ -2241,7 +2339,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || listingOpen || roamOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
@@ -2289,17 +2387,9 @@
   onSettings={handleToolbarSettings}
   onNotifications={handleToolbarNotifications}
   settingsOpen={settingsOpen}
-  onJukeboxOpenChange={(open) => {
-    jukeboxOpen = open
-    if (open) roamOpen = false // #87：全屏浮层互斥
-  }}
-  onListingOpenChange={(open) => {
-    listingOpen = open
-    if (open) roamOpen = false // #87：全屏浮层互斥（官方 `OverlayManager`：开一个收别的）
-  }}
+  onJukeboxOpenChange={(open) => (jukeboxOpen = open)}
+  onListingOpenChange={(open) => (listingOpen = open)}
 />
-<!-- #87：漫游浮层（与谱面列表同级，同一个外壳）。 -->
-<RoamOverlay open={roamOpen} onClose={() => (roamOpen = false)} />
 {#if notificationsEnabled}
   <!-- 第四修复轮第 5 条：托盘垂直偏移跟着工具栏的位置走（官方 `OsuGame.cs:183`）；170：托盘自己订阅 `toolbarShownFraction`（`toolbarFollow.ts`），不再传显隐属性。 -->
   <NotificationTray />

@@ -131,6 +131,8 @@
     /** #87：漫游会话存活时的「下一张漫游谱面」（官方没有，有意偏离官方，见 #87：漫游要一键开下一局）。缺省 = 没有这个按钮。 */
     nextRoam?: NextRoamView
     onNextRoam?: () => void
+    /** #87 PR-C：这一局是从漫游台开的，返回回到漫游台：返回钮写「返回漫游」。缺省 = 回选歌页。 */
+    backToRoam?: boolean
     /** 是否播准确率圈与评级字母的入场时间线（46g，D290）。`App.svelte` 按官方 `ResultsScreen.cs:184-187` 的条件传入：游玩或非 autoplay 的回放进来才播。 */
     playTimeline?: boolean
     /** 46h（裁定 5）：游玩时间（epoch 毫秒），成绩面板底部显示「游玩于 …」。缺省不显示。实况局是进结算页时取的那一刻（与落库同一个值），由 `App.svelte` 传入。 */
@@ -166,6 +168,7 @@
     onRetry,
     onQuickRetry,
     nextRoam,
+    backToRoam = false,
     onNextRoam,
     playTimeline = false,
     playedAt,
@@ -732,7 +735,7 @@
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
-    <ScreenBackButton testid="results-back" label={t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
+    <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
     <div class="bb-right">
       <button
         type="button"

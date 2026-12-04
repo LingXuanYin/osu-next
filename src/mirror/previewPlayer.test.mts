@@ -207,3 +207,15 @@ test('#73 deps.create() 抛错：从空闲来的不占用也不放回，记下�
     console.error = originalError
   }
 })
+
+test('#87 PR-C position()：在试听时给出集合、放到的秒数与总长（元数据没到为 null）；没在试听时 null', async () => {
+  const { player, made } = setup()
+  assert.equal(player.position(), null)
+  await player.toggle(7, 'a')
+  made[0]!.currentTime = 12.5
+  assert.deepEqual(player.position(), { setId: 7, time: 12.5, duration: null })
+  Object.defineProperty(made[0]!, 'duration', { value: 30 })
+  assert.deepEqual(player.position(), { setId: 7, time: 12.5, duration: 30 })
+  player.stop()
+  assert.equal(player.position(), null)
+})

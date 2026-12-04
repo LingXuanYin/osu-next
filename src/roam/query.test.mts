@@ -121,6 +121,25 @@ test('解析（Mino 与 osu.direct 同形）：集合与难度字段；年份取
   }
 })
 
+test('#87 PR-C 解析：难度上的 cs / ar / accuracy / drain 读成可选的 CS / AR / OD / HP；缺的不写、不编；mania 的 cs 是键数，不当 CS', () => {
+  const [s] = parseRoamSearch('mino', [
+    rawSet({
+      beatmaps: [
+        { id: 1, mode_int: 0, cs: 4.2, ar: 9.3, accuracy: 8.5, drain: 6 },
+        { id: 2, mode_int: 0, cs: 4, ar: null, accuracy: 'x', drain: -1 },
+        { id: 3, mode_int: 3, cs: 4, accuracy: 8, drain: 7.5 },
+      ],
+    }),
+  ])
+  const [full, partial, mania] = s!.difficulties
+  assert.deepEqual([full!.cs, full!.ar, full!.od, full!.hp], [4.2, 9.3, 8.5, 6])
+  assert.equal(partial!.cs, 4)
+  assert.ok(!('ar' in partial!) && !('od' in partial!) && !('hp' in partial!), '缺的、坏的、负的都不写这一项')
+  assert.ok(!('cs' in mania!), 'mania 的 cs 是键数')
+  assert.equal(mania!.keys, 4)
+  assert.deepEqual([mania!.od, mania!.hp], [8, 7.5])
+})
+
 test('解析：没有 ranked_date 用 submitted_date；都没有或不是日期 -> year null；cs 小数四舍五入（上游 Math.Round）', () => {
   assert.equal(parseRoamSearch('mino', [rawSet({ ranked_date: null })])[0]!.year, 2019)
   assert.equal(parseRoamSearch('mino', [rawSet({ ranked_date: null, submitted_date: undefined })])[0]!.year, null)

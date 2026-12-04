@@ -1,9 +1,9 @@
 // #87 漫游引擎的装配：把 `src/roam/` 的纯逻辑接上真实的镜像客户端、下载管理、谱面库、成绩库、设置与存储（写法同 `src/mirror/appMirror.ts`）。
 //
-// 模块加载时不创建任何东西、不发任何请求：会话在玩家第一次打开漫游浮层时才建（`appRoam()`），联网只发生在那之后（打开浮层时搜索、▶ 时下载、
+// 模块加载时不创建任何东西、不发任何请求：会话在玩家第一次进漫游台时才建（`appRoam()`），联网只发生在那之后（进漫游台时搜索、开始游玩时下载、
 // 漫游会话存活时开局预下载下一张）。漫游下载经 `downloads.request(card, 'roam')`，下载管理据此不把它算进谱面列表的「下完自动跳转」（`downloadManager.ts`）。
 //
-// 会话「存活」只在内存里（方案 §3.3）：▶ 或 Next 开局时立起，主菜单点 Solo、浮层里点「结束漫游」、刷新页面都会落下。存活时结算页才有 Next，
+// 会话「存活」只在内存里（方案 §3.3）：开始游玩或 Next 开局时立起，主菜单点 Solo、从漫游台返回主菜单、刷新页面都会落下。存活时结算页才有 Next，
 // 游玩中才会预下载。刷新后的快照只在玩家再次打开漫游时把列表摆回来，不自动恢复会话、不发请求。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
@@ -103,16 +103,55 @@ let alive = false
 const aliveListeners = new Set<() => void>()
 const resetListeners = new Set<() => void>()
 
-/** 那一份被作废（删全部）时通知：浮层据此丢掉旧会话上的订阅与卡片。 */
+/** 那一份被作废（删全部）时通知：漫游台据此丢掉旧会话上的订阅与卡片。 */
 export function subscribeRoamReset(listener: () => void): () => void {
   resetListeners.add(listener)
   return () => void resetListeners.delete(listener)
 }
 
-/** 取全站这一份漫游（没有就建）。只在玩家打开漫游浮层、或会话存活时调用。 */
+/** #87 PR-C：会话开局（`present`）交给谁。漫游台的开局不经选歌页，直接进过渡屏：`App.svelte` 挂载时登记它的开局函数（读库里那一集、认出那张难度、
+ *  用当前 mods 进 `PlayerLoader`）。没登记时（只在测试里）退回「呈现谱面」信箱，由选歌页选中并开局。 */
+export type RoamPresentHandler = AppRoamOptions['present']
+let presentHandler: RoamPresentHandler | null = null
+export function setRoamPresentHandler(handler: RoamPresentHandler | null): void {
+  presentHandler = handler
+}
+
+/** #87 PR-C：漫游台「巡航记录」里的「再玩一次」：库里已有的那一集，按同一条开局路径直接进过渡屏（不经引擎的列表）。 */
+export function requestRoamStart(librarySetId: string, target: { beatmapId: number; md5: string }): void {
+  const options = { beatmapId: target.beatmapId, md5: target.md5, start: true as const }
+  if (presentHandler !== null) presentHandler(librarySetId, options)
+  else requestPresentBeatmapSet(librarySetId, options)
+}
+
+/** 取全站这一份漫游（没有就建）。只在玩家进漫游台、或会话存活时调用。 */
 export function appRoam(): AppRoam {
-  instance ??= createAppRoam({ present: (librarySetId, o) => requestPresentBeatmapSet(librarySetId, { beatmapId: o.beatmapId, md5: o.md5, start: o.start }) })
+  instance ??= createAppRoam({
+    present: (librarySetId, o) => {
+      if (presentHandler !== null) presentHandler(librarySetId, o)
+      else requestPresentBeatmapSet(librarySetId, { beatmapId: o.beatmapId, md5: o.md5, start: o.start })
+    },
+  })
   return instance
+}
+
+// ---- 本趟（#87 PR-C）：从主菜单进漫游台算一趟，打完的每一局记一个准确率；漫游台的状态条与「巡航记录」读它 --------------------------------
+let tripAccuracies: number[] = []
+const tripListeners = new Set<() => void>()
+export const currentTripAccuracies = (): readonly number[] => tripAccuracies
+export function resetRoamTrip(): void {
+  tripAccuracies = []
+  for (const l of [...tripListeners]) l()
+}
+/** 漫游的一局进了结算页（`App.svelte` 的 `roamResults`）：准确率 0..1。 */
+export function recordRoamTripResult(accuracy: number): void {
+  if (!Number.isFinite(accuracy)) return
+  tripAccuracies = [...tripAccuracies, accuracy]
+  for (const l of [...tripListeners]) l()
+}
+export function subscribeRoamTrip(listener: () => void): () => void {
+  tripListeners.add(listener)
+  return () => void tripListeners.delete(listener)
 }
 
 /** 已经建过的那一份；没打开过漫游时是 `null`（调用方据此不建、不发请求）。 */
@@ -140,6 +179,7 @@ export async function deleteAllRoamData(): Promise<void> {
   instance?.session.dispose()
   instance = null
   setRoamSessionAlive(false)
+  resetRoamTrip()
   for (const l of [...resetListeners]) l()
   const history = roamHistoryStore()
   const snapshots = roamSnapshotStore()

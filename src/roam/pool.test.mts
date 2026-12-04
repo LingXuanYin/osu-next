@@ -95,6 +95,18 @@ test('页里没有新集合（挖空）：换一轮（rotation +1）再搜；连
   assert.equal(calls.length, 7, '冷却过后再试一轮，这次又是 3 页没有新的')
 })
 
+test('#87 PR-C rearm：放弃冷却中换了频道（漫游台切模式），立即按新条件从 rotation 0 再翻', async () => {
+  const known = [set({ setId: 1 }), set({ setId: 2 })]
+  const { pool, calls } = harness({ water: 1000, script: () => known })
+  assert.equal(await pool.ensureWater(), 'exhausted')
+  assert.equal(calls.length, 4)
+  assert.equal(await pool.ensureWater(), 'exhausted')
+  assert.equal(calls.length, 4, '前提：冷却内不搜')
+  pool.rearm()
+  assert.equal(await pool.ensureWater(), 'exhausted')
+  assert.deepEqual(calls.slice(4).map((c) => c.rotation), [0, 1, 2], '换频道后从 rotation 0 起翻')
+})
+
 test('一次失败不算完：重试一次；连续两次失败返回 failed 并同样冷却；冷却过后再来', async () => {
   let fail = true
   const { pool, calls, clock } = harness({ script: () => (fail ? down() : (undefined as unknown as RoamSet[])) })

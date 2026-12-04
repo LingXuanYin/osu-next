@@ -98,10 +98,25 @@ function yearOf(...dates: unknown[]): number | null {
   return null
 }
 
+/** 可选的难度属性：只收有限、非负的数；没有就不写这一项（漫游台据此不列它，不编数）。 */
+function optionalStat(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+}
+
 function parseDifficulty(raw: unknown): RoamDifficulty | null {
   if (!isRecord(raw) || typeof raw.id !== 'number' || !(raw.id > 0)) return null
   const mode: RulesetId | undefined = typeof raw.mode_int === 'number' ? MODE_BY_INT[raw.mode_int] : MODE_BY_NAME[str(raw.mode)]
   if (mode === undefined) return null
+  // #87 PR-C：osu! API v2 难度上的 `cs` / `ar` / `accuracy`（OD）/ `drain`（HP）。mania 的 `cs` 是键数（已在 `keys` 里），不当 CS 记。
+  const stats: { cs?: number; ar?: number; od?: number; hp?: number } = {}
+  const cs = mode === 'mania' ? undefined : optionalStat(raw.cs)
+  const ar = optionalStat(raw.ar)
+  const od = optionalStat(raw.accuracy)
+  const hp = optionalStat(raw.drain)
+  if (cs !== undefined) stats.cs = cs
+  if (ar !== undefined) stats.ar = ar
+  if (od !== undefined) stats.od = od
+  if (hp !== undefined) stats.hp = hp
   return {
     beatmapId: raw.id,
     mode,
@@ -113,6 +128,7 @@ function parseDifficulty(raw: unknown): RoamDifficulty | null {
     circles: num(raw.count_circles),
     sliders: num(raw.count_sliders),
     md5: str(raw.checksum),
+    ...stats,
   }
 }
 

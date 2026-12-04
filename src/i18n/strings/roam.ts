@@ -1,5 +1,5 @@
-// #87 漫游（Roam）：主菜单 Play → Roam 的推荐浮层（`src/shell/RoamOverlay.svelte`）与结算页的 Next Roam Map。官方没有这个功能，文案全部自写；
-// 镜像提示条沿用谱面列表的 `listing.notice`（同一批镜像、同样的隐私说明）。
+// #87 漫游（Roam）：主菜单 Play → Roam 的漫游台（`src/screens/roam/RoamStage.svelte`）与结算页的 Next Roam Map。官方没有这个功能，文案全部自写；
+// 镜像说明沿用谱面列表的 `listing.notice`（同一批镜像、同样的隐私说明），放在调谐抽屉底部。
 
 import { msg, registerTranslations } from '../core.ts'
 import ja from '../locales/ja/roam.ts'
@@ -81,6 +81,57 @@ export const RoamStrings = {
   nextWaiting: msg('roam.next.waiting', 'Starts when ready'),
   nextFailed: msg('roam.next.failed', 'Unavailable, skip it'),
   playFailed: msg('roam.play_failed', 'Could not get this beatmap. It was not added to your library.'),
+
+  // ---- #87 PR-C 漫游台 ----
+  stageAutoSubtitle: msg('roam.stage.auto_subtitle', 'stars matched to your scores'),
+  previewing: msg('roam.stage.previewing', 'Previewing {time}'),
+  previewUnavailable: msg('roam.stage.preview_unavailable', 'Preview unavailable'),
+  length: msg('roam.stage.length', 'Length'),
+  metricKeys: msg('roam.stage.metric_keys', 'Keys'),
+  metricLn: msg('roam.stage.metric_ln', 'Long notes'),
+  start: msg('roam.stage.start', 'Play'),
+  startDownloading: msg('roam.stage.start_downloading', 'Downloading {percent}%'),
+  startDownloadingUnknown: msg('roam.stage.start_downloading_unknown', 'Downloading'),
+  startImporting: msg('roam.stage.start_importing', 'Importing'),
+  startFailed: msg('roam.stage.start_failed', 'Download failed, try again'),
+  another: msg('roam.stage.another', 'Another one'),
+  trip: msg('roam.stage.trip', '{count} this trip'),
+  tripAverage: msg('roam.stage.trip_average', 'avg {accuracy}'),
+  upNext: msg('roam.stage.up_next', 'Up next'),
+  modsNone: msg('roam.stage.mods_none', 'none'),
+  tuning: msg('roam.stage.tuning', 'Roam tuning'),
+  tuningAuto: msg('roam.stage.tuning_auto', 'auto'),
+  tripLog: msg('roam.stage.trip_log', 'Trip log'),
+  logoStart: msg('roam.stage.logo_start', 'Play this beatmap'),
+  resetDefaults: msg('roam.stage.reset_defaults', 'Reset'),
+  closeDrawer: msg('roam.stage.close_drawer', 'Esc'),
+  autoStars: msg('roam.stage.auto_stars', 'Match stars to my local scores'),
+  autoStarsHint: msg('roam.stage.auto_stars_hint', 'turn auto off to drag the range'),
+  autoStarsNoSample: msg('roam.stage.auto_stars_no_sample', 'not enough local scores yet'),
+  starRange: msg('roam.stage.star_range', 'Star range'),
+  explorationClose: msg('roam.stage.exploration_close', 'Closer to my taste'),
+  explorationFar: msg('roam.stage.exploration_far', 'Something different'),
+  maniaKeys: msg('roam.stage.mania_keys', 'Mania keys'),
+  lnRatio: msg('roam.stage.ln_ratio', 'Long note ratio (LN)'),
+  lnHeavy: msg('roam.stage.ln_heavy', 'LN heavy ≥ 20%'),
+  lnLight: msg('roam.stage.ln_light', 'Few LNs ≤ 30%'),
+  any: msg('roam.stage.any', 'Any'),
+  duration: msg('roam.stage.duration', 'Song length'),
+  durationShort: msg('roam.stage.duration_short', 'Short'),
+  durationMid: msg('roam.stage.duration_mid', '2–4 min'),
+  durationLong: msg('roam.stage.duration_long', 'Long'),
+  durationShortHint: msg('roam.stage.duration_short_hint', 'up to 2:00'),
+  durationLongHint: msg('roam.stage.duration_long_hint', '4:00 and longer'),
+  tags: msg('roam.stage.tags', 'Tag leanings'),
+  addTag: msg('roam.stage.add_tag', 'Add'),
+  addTagPlaceholder: msg('roam.stage.add_tag_placeholder', 'a tag, then Enter'),
+  removeTag: msg('roam.stage.remove_tag', 'Remove tag {tag}'),
+  tuningNote: msg('roam.stage.tuning_note', 'Saved right away; applies from the next beatmap.'),
+  /** #87 PR-C：漫游台调谐抽屉底部的镜像提示（谱面列表顶部那条的短版：点名镜像、非官方、看得到搜索词与 IP）。 */
+  stageNotice: msg('roam.stage.notice', 'Beatmaps come from {mirrors}, unofficial third-party mirrors not run by osu! or ppy. They see your search text and IP address.'),
+  historyReplay: msg('roam.stage.history_replay', 'Play again'),
+  modsTitle: msg('roam.stage.mods_title', 'Mods'),
+  modsNote: msg('roam.stage.mods_note', 'The same mods as song select; customisation and presets live there.'),
 }
 
 registerTranslations({ zh, ja, ko })

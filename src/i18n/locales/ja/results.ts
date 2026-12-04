@@ -87,4 +87,5 @@ export default {
   'results.bar.retry': 'リトライ',
   'results.bar.retry_title': '同じ譜面・同じ Mod で最初からやり直す',
   'results.bar.back': '選曲に戻る',
+  'results.bar.back_roam': 'ローミングに戻る',
 } satisfies TranslationTable
