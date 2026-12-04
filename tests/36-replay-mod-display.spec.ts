@@ -309,7 +309,8 @@ for (const size of [
     const controls = page.getByTestId('watch-controls')
     await page.mouse.move(size.width / 2, size.height / 2)
     await expect(controls).toHaveAttribute('data-expanded', 'false')
-    await expect.poll(async () => (await controls.boundingBox())?.width ?? -1).toBe(0)
+    // 一次 evaluate 读宽度：CI 上 1920 回放时一次协议往返要 2–5 s，`boundingBox()` 是两次往返，默认 5 s 的 poll 连一次读数都拿不到。
+    await expect.poll(() => controls.evaluate((el) => el.getBoundingClientRect().width), { timeout: 15_000 }).toBe(0)
     await shot(page, `drawer-${size.width}-collapsed`)
 
     await expandWatchPanel(page)
