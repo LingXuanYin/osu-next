@@ -536,6 +536,8 @@ test('导入的皮肤真正应用到游玩：命中圈纹理+连击色确为夹�
 // 走真实入口（设置页导入 → 选歌页导入谱面 → 开局），读渲染器的逐列贴图钩子 `__owManiaColumns`（只报告已解码好的导入贴图）。
 // 截图只作视觉循环的证据（附件），不读像素。
 test('导入的 4K mania 皮肤：NoteImage/KeyImage 指向子目录、包了一层文件夹时每列音符与按键取到导入的图，不是空', async ({ page }, testInfo) => {
+  // 导入皮肤 → 导入谱面 → 开局 → 暂停 → 跳转，约 25 次协议往返；CI 上游玩中每次往返 1–1.5 s，默认 30 s 不够。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
