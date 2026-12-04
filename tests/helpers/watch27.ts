@@ -369,7 +369,8 @@ export async function expandWatchPanel(page: Page): Promise<void> {
   await page.mouse.move(viewport.width - 4, viewport.height / 2)
   await expect(page.getByTestId('watch-controls')).toHaveAttribute('data-expanded', 'true')
   const unit = Math.min(viewport.width / 1024, viewport.height / 768)
-  await expect.poll(async () => (await page.getByTestId('watch-controls').boundingBox())?.width ?? 0).toBeCloseTo(290 * unit, 0)
+  // 一次 evaluate 读宽度，poll 给 15 s：CI 上 1920 回放时一次协议往返要 2–5 s，`boundingBox()` 要两次往返（同 36:312，#110）。
+  await expect.poll(() => page.getByTestId('watch-controls').evaluate((el) => el.getBoundingClientRect().width), { timeout: 15_000 }).toBeCloseTo(290 * unit, 0)
 }
 
 /** 经滑块的 `input` 事件设倍速（`<input type="range">` 不能 `fill`）。 */
