@@ -102,7 +102,7 @@
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   import RoamStage from './screens/roam/RoamStage.svelte'
   import { existingAppRoam, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
-  import { backTargetAfterPlay, libraryDifficultyOf, type PlayOrigin } from './screens/roam/roamStageModel.ts'
+  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, type PlayOrigin } from './screens/roam/roamStageModel.ts'
   import { SetArchiveCache } from './screens/songSelectArchiveCache.ts'
   import { syncActiveModsToRuleset } from './mods/activeMods.ts'
   import { get } from 'svelte/store'
@@ -313,16 +313,18 @@
     return roam.session.subscribe(read)
   })
 
-  /** 实况局放行那一刻（`handleLoaderRelease`）：会话按这一局是不是 current 卡决定预下载下一张（引擎 `onGameplayStarted`）。 */
+  /** 放行那一刻（`handleLoaderRelease`）：会话按这一局是不是 playing 卡决定预下载下一张（引擎 `onGameplayStarted`）。
+   *  实况局与 Autoplay 局都接，看回放不接（`roamHookApplies`）：只接实况局时 AT 局永远不前进（#87）。 */
   function roamGameplayStarted(): void {
-    if (!roamSessionAlive() || screen.name !== 'play' || lastPlay?.kind !== 'live') return
+    if (!roamSessionAlive() || screen.name !== 'play' || !roamHookApplies(lastPlay?.kind)) return
     existingAppRoam()?.session.onGameplayStarted({ md5: screen.beatmapMd5 ?? '', beatmapId: screen.beatmap.metadata.beatmapId, mods: [...screen.mods] })
   }
 
-  /** 实况局进结算页（`handleFinish`）：是 current 卡就标已玩、写历史、补新卡（引擎 `onResults`）；漫游台开的局记进本趟的准确率。 */
+  /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
+   *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
   function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number): void {
-    if (!roamSessionAlive() || lastPlay?.kind !== 'live') return
-    if (playOrigin === 'roam') recordRoamTripResult(accuracy)
+    if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(accuracy)
     existingAppRoam()
       ?.session.onResults({ md5, beatmapId, mods: [...mods] })
       .catch((error: unknown) => console.error('[roam] recording the result failed', error))
@@ -2035,6 +2037,8 @@
   async function handleBackToSelect(sound: 'exit' | 'makeCurrent' | 'none' = 'exit', reason: 'back' | 'present' = 'back'): Promise<void> {
     // #87 PR-C：漫游台开的局（含重试、Next）退出来回漫游台，不回选歌页（`backTargetAfterPlay`）。
     const target = backTargetAfterPlay(playOrigin, reason)
+    // #87：没到结算就离开游玩（暂停菜单退出、失败后退出、过渡屏 Esc、装配失败）：流不前进，那张卡留在台上标「试过」。
+    if (screen.name === 'play' && roamSessionAlive() && roamHookApplies(lastPlay?.kind)) existingAppRoam()?.session.abandon()
     resultsExits.leaving() // #17 PR-1：下面要等落库，结算页那条音轨不等，点了就停（并关掉音轨控制，直到下面还租约）
     if (sound === 'exit') playScreenExitSound({ kind: 'exit' })
     else if (sound === 'makeCurrent') playScreenExitSound({ kind: 'makeCurrent', target: 'select' })

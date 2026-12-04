@@ -18,6 +18,7 @@ import {
   lnSegmentOf,
   metricsOf,
   modePatch,
+  roamHookApplies,
   stageCardsOf,
   starRowOf,
   tripSummaryOf,
@@ -154,4 +155,11 @@ test('舞台封面：官方 card 换成同一集的 cover@2x；别的地址原�
   assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg')
   assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card@2x.jpg?123'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg?123')
   assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/list.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/list.jpg')
+})
+
+test('#87 漫游引擎的钩子：实况局与 Autoplay 局接（流前进、预下载），看回放不接', () => {
+  assert.equal(roamHookApplies('live'), true)
+  assert.equal(roamHookApplies('autoplay'), true)
+  assert.equal(roamHookApplies('watch'), false)
+  assert.equal(roamHookApplies(undefined), false)
 })

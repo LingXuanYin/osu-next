@@ -20,9 +20,9 @@ import type { RoamCard, RoamDifficulty, RoamFilters, RoamReason, RoamSet } from 
 export interface RankContext {
   readonly filters: RoamFilters
   readonly profile: RoamProfile
-  /** 已上屏、已跳过、已玩过的集合：不再出现。 */
+  /** 已上屏、本会话玩过或跳过（`session.ts` 的 consumed）的集合：不再出现。有意偏离上游，见 #87：上游把给过的作为最后一档再给（`MainWindow.xaml.cs:1843-1880`），这里一个会话内永不重复。 */
   readonly excludeSetIds: ReadonlySet<number>
-  /** 库里已有、本会话给过的集合：算 spent，垫底。 */
+  /** 谱面库里已有的集合：算 spent，垫底。 */
   readonly spentSetIds: ReadonlySet<number>
   readonly random: () => number
   /** 放宽「包含 tag」（候选不够时的补位）。 */

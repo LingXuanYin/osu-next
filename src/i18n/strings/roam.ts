@@ -97,6 +97,12 @@ export const RoamStrings = {
   another: msg('roam.stage.another', 'Another one'),
   trip: msg('roam.stage.trip', '{count} this trip'),
   tripAverage: msg('roam.stage.trip_average', 'avg {accuracy}'),
+  /** #87：状态条上流的位置（本趟玩过、跳过的都算）。 */
+  position: msg('roam.stage.position', 'Track {n}'),
+  /** #87：开过局、没打到结算就退出的卡（留在台上）。 */
+  tried: msg('roam.stage.tried', 'Tried'),
+  /** #87：池耗尽时的空状态按钮（打开调谐抽屉）。 */
+  relaxFilters: msg('roam.stage.relax_filters', 'Widen the filters'),
   upNext: msg('roam.stage.up_next', 'Up next'),
   modsNone: msg('roam.stage.mods_none', 'none'),
   tuning: msg('roam.stage.tuning', 'Roam tuning'),

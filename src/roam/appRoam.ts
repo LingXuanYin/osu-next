@@ -88,8 +88,10 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     random: () => Math.random(),
     downloads: roamDownloads,
     localSetIds: currentLocalSetIds,
-    findLibrarySetId: async (onlineSetId) => librarySetIdOf(await library.meta.values(), onlineSetId),
+    availableSetIds: currentLocalSetIds,
+    findSet: async (onlineSetId) => librarySetIdOf(await library.meta.values(), onlineSetId),
     present: options.present,
+    onAdvance: () => advanceRoamTrip(),
     snapshots,
     history,
     now: () => Date.now(),
@@ -137,10 +139,18 @@ export function appRoam(): AppRoam {
 
 // ---- 本趟（#87 PR-C）：从主菜单进漫游台算一趟，打完的每一局记一个准确率；漫游台的状态条与「巡航记录」读它 --------------------------------
 let tripAccuracies: number[] = []
+/** #87：本趟流前进了几格（玩过、跳过都算）；状态条的「第 N 首」= 它 + 1。不读会话快照里的 consumed：那是跨趟累计的。 */
+let tripAdvances = 0
 const tripListeners = new Set<() => void>()
 export const currentTripAccuracies = (): readonly number[] => tripAccuracies
+export const currentTripPosition = (): number => tripAdvances + 1
 export function resetRoamTrip(): void {
   tripAccuracies = []
+  tripAdvances = 0
+  for (const l of [...tripListeners]) l()
+}
+function advanceRoamTrip(): void {
+  tripAdvances += 1
   for (const l of [...tripListeners]) l()
 }
 /** 漫游的一局进了结算页（`App.svelte` 的 `roamResults`）：准确率 0..1。 */

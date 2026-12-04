@@ -35,6 +35,7 @@
     appRoam,
     currentRoamFilters,
     currentTripAccuracies,
+    currentTripPosition,
     librarySetIdForOnline,
     listingCardOfHistory,
     requestRoamStart,
@@ -79,6 +80,8 @@
 
   // ---- 会话 ------------------------------------------------------------------------------------------------------------------
   let cards = $state<readonly RoamCard[]>([])
+  /** #87：开过局、没打到结算就退出的集合（卡上标「试过」）。 */
+  let tried = $state<ReadonlySet<number>>(new Set())
   let filling = $state(false)
   let lastWater = $state<WaterResult | null>(null)
   let attached: AppRoam | null = null
@@ -91,8 +94,10 @@
     attached = roam
     lastWater = null
     cards = roam.session.list()
+    tried = new Set(roam.session.triedSetIds())
     unsubscribeSession = roam.session.subscribe(() => {
       cards = roam.session.list()
+      tried = new Set(roam.session.triedSetIds())
     })
     return true
   }
@@ -127,6 +132,7 @@
     unsubscribeSession = null
     attached = null
     cards = []
+    tried = new Set()
     lastWater = null
     void arrive()
   }
@@ -188,6 +194,8 @@
 
   // ---- 本趟 ------------------------------------------------------------------------------------------------------------------
   let trip = $state(tripSummaryOf(currentTripAccuracies()))
+  /** #87：流的位置（本趟第几首，玩过、跳过都算）。 */
+  let position = $state(currentTripPosition())
 
   // ---- 库里已有、下载状态 --------------------------------------------------------------------------------------------------
   let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
@@ -418,7 +426,10 @@
     })
     const offLocal = subscribeLocalSetIds((ids) => (localIds = ids))
     const offReset = subscribeRoamReset(onRoamReset)
-    const offTrip = subscribeRoamTrip(() => (trip = tripSummaryOf(currentTripAccuracies())))
+    const offTrip = subscribeRoamTrip(() => {
+      trip = tripSummaryOf(currentTripAccuracies())
+      position = currentTripPosition()
+    })
     // 试听进度（每帧读播放器；只在本屏挂着时跑）。
     let raf = 0
     const tick = (): void => {
@@ -471,6 +482,10 @@
       <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
     </div>
     <div class="rs-strip-right">
+      {#if card !== null}
+        <span class="rs-position" data-testid="roam-position" data-position={position}>{t(RoamStrings.position, { n: position })}</span>
+        {#if trip.played > 0 || nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
+      {/if}
       {#if trip.played > 0}
         <span class="rs-trip" data-testid="roam-trip">{tripText}</span>
         {#if nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
@@ -494,6 +509,7 @@
           <p class="rs-reason">
             <span class="rs-reason-bar" aria-hidden="true"></span>
             <span class="rs-reason-text" data-testid="roam-reason">{reasonText(card)}</span>
+            {#if tried.has(card.set.setId)}<span class="rs-tried" data-testid="roam-tried">{t(RoamStrings.tried)}</span>{/if}
             {#if previewTime !== null}
               <span class="rs-levels" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               <span class="rs-previewing" data-testid="roam-previewing">{t(RoamStrings.previewing, { time: formatClock(previewTime) })}</span>
@@ -557,7 +573,7 @@
           <button type="button" class="rs-another" onclick={() => void fill()} data-testid="roam-retry"><span class="rs-another-face">{t(RoamStrings.retry)}</span></button>
         {:else if showEmpty}
           <p class="rs-state-text">{t(RoamStrings.empty)}</p>
-          <button type="button" class="rs-another" onclick={() => toggleDrawer('tuning')} data-testid="roam-open-tuning"><span class="rs-another-face">{t(RoamStrings.tuning)}</span></button>
+          <button type="button" class="rs-another" onclick={() => toggleDrawer('tuning')} data-testid="roam-open-tuning"><span class="rs-another-face">{t(RoamStrings.relaxFilters)}</span></button>
         {:else}
           <p class="rs-state-text rs-loading">{t(RoamStrings.loading)}</p>
         {/if}
@@ -696,6 +712,12 @@
   }
 
   .rs-trip {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+  }
+
+  .rs-position {
     color: var(--text-primary);
     font-weight: var(--font-weight-semibold);
     white-space: nowrap;
@@ -841,6 +863,17 @@
       animation: none;
       transform: scaleY(0.7);
     }
+  }
+
+  /* 「试过」：开过局、没打到结算的卡。小徽标（`--radius-badge`），石墨底、次级文字，不抢推荐理由的色条。 */
+  .rs-tried {
+    padding: 0 calc(var(--ss-u) * 6);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 11.5);
+    font-weight: var(--font-weight-semibold);
+    line-height: calc(var(--ss-u) * 18);
   }
 
   .rs-previewing {

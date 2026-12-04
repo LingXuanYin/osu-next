@@ -7,13 +7,14 @@ import { EMPTY_PROFILE } from './profile.ts'
 import { createRoamSession, listingCardOf, type RoamDownloads, type RoamDownloadView, type RoamSessionSnapshot } from './session.ts'
 import { diff, fakeClock, filters, memoryKv, set } from './fixtures.mts'
 import type { RoamFilters, RoamSet } from './types.ts'
+import { roamHookApplies, stageCardsOf } from '../screens/roam/roamStageModel.ts'
 
 const mk = (id: number, stars = 4): RoamSet => set({ setId: id, title: `T${id}`, difficulties: [diff({ beatmapId: id * 10, stars, md5: `md5-${id * 10}` })] })
 const tick = async (): Promise<void> => {
   for (let i = 0; i < 4; i += 1) await new Promise<void>((r) => setImmediate(r))
 }
 
-function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>> } = {}) {
+function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>> } = {}) {
   const clock = fakeClock()
   const w = {
     sets: over.sets ?? [1, 2, 3, 4, 5, 6].map((i) => mk(i)),
@@ -25,11 +26,12 @@ function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; fil
     waterCalls: 0,
     requests: [] as { setId: number; source: string }[],
     cancels: [] as number[],
+    advances: [] as [number, string][],
     presents: [] as [string, { beatmapId: number; md5: string; start: true }][],
     views: new Map<number, RoamDownloadView>(),
     inflight: new Map<number, { promise: Promise<void>; settle: (how?: 'cancel') => void }>(),
     listeners: new Set<(setId: number, view: RoamDownloadView | null) => void>(),
-    filters: over.filters ?? filters({ stars: [3, 5], listSize: 3, exploration: 0 }),
+    filters: over.filters ?? filters({ stars: [3, 5], listSize: over.listSize ?? 3, exploration: 0 }),
     snapshots: over.snapshots ?? memoryKv<RoamSessionSnapshot>(),
     history: over.history ?? memoryKv<import('./history.ts').RoamHistoryEntry>(),
     release(setId: number): void {
@@ -81,7 +83,9 @@ function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; fil
     random: () => 0.5,
     downloads,
     localSetIds: () => w.library,
-    findLibrarySetId: async (id) => (w.library.has(id) ? `lib-${id}` : null),
+    availableSetIds: () => w.library,
+    findSet: async (id) => (w.library.has(id) ? `lib-${id}` : null),
+    onAdvance: (card, outcome) => void w.advances.push([card.set.setId, outcome]),
     present: (id, o) => void w.presents.push([id, o]),
     snapshots: w.snapshots,
     history: createRoamHistory(w.history),
@@ -96,7 +100,7 @@ test('fill：按排名补满列表（并列保持池里的顺序），向池要�
   assert.equal(await session.fill(), 'full')
   assert.deepEqual(ids(session), [1, 2, 3])
   assert.equal(w.waterCalls, 1)
-  assert.equal(session.current(), null)
+  assert.equal(session.playing(), null)
 })
 
 test('只加不换：池长出新的候选，已上屏的卡对象与顺序都不变，只从尾部补', async () => {
@@ -136,7 +140,7 @@ test('▶ 没下载过：先 request（来源 roam），导入完才 present，�
   await tick()
   assert.deepEqual(w.requests, [{ setId: 2, source: 'roam' }])
   assert.deepEqual(w.presents, [], '下载没结束，不能开局')
-  assert.equal(session.current()!.diff.beatmapId, 20)
+  assert.equal(session.playing()!.diff.beatmapId, 20)
   w.release(2)
   assert.equal(await p, 'started')
   assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, md5: 'md5-20', start: true }]])
@@ -244,9 +248,10 @@ test('nextPhase：preparing（带下载进度）-> ready；下载失败 -> faile
   assert.equal(bad.session.nextPhase().phase, 'failed')
 })
 
-test('预下载的目标已经在库里：直接 ready，不请求', async () => {
-  const { w, session } = world({ sets: [mk(1), mk(2), mk(3)], library: [1, 2], status: 'exhausted' })
+test('预下载的目标（结算后在播的那张）已经可用：直接 ready，不请求', async () => {
+  const { w, session } = world({ sets: [mk(1), mk(2), mk(3)], library: [1, 2, 3], status: 'exhausted' })
   await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
   await session.play(10)
   session.onGameplayStarted({ md5: 'md5-10', mods: [] })
   assert.deepEqual(w.requests, [])
@@ -260,7 +265,7 @@ test('整条路径：▶ -> 开局预下载 -> 结算（标已玩、写历史、
   session.onGameplayStarted({ md5: 'md5-10', mods: ['HD', 'DT'] })
   await tick()
   await session.onResults({ md5: 'md5-10', mods: ['HD', 'DT'] })
-  assert.equal(session.current(), null)
+  assert.equal(session.playing(), null)
   assert.deepEqual(ids(session), [2, 3, 4], '玩过的离开，尾部补一张新的')
   const played = (await session.listHistory()).find((e) => e.beatmapId === 10)!
   assert.equal(played.outcome, 'played')
@@ -269,7 +274,7 @@ test('整条路径：▶ -> 开局预下载 -> 结算（标已玩、写历史、
   assert.equal(await session.next(), 'started')
   assert.deepEqual(w.presents, [['lib-2', { beatmapId: 20, md5: 'md5-20', start: true }]])
   assert.deepEqual(w.requests.map((r) => r.setId), [1, 2], '一共只下了两张')
-  assert.equal(session.current()!.set.setId, 2)
+  assert.equal(session.playing()!.set.setId, 2)
   assert.equal(session.nextPhase().phase, 'none', '预下载的目标已经消费')
 })
 
@@ -362,16 +367,19 @@ test('历史：下载进库的集合标 viaRoam（预下载进库的也算），
   assert.ok(w.library.has(3))
 })
 
-test('快照往返：列表、current、已跳过、已玩过都能恢复；恢复不发任何请求（不搜索、不下载）', async () => {
+test('快照往返：列表、已消费、试过都能恢复（在跑的局不跨刷新）；恢复不发任何请求（不搜索、不下载）', async () => {
   const snapshots = memoryKv<RoamSessionSnapshot>()
   const a = world({ snapshots })
   await a.session.fill()
   await a.session.skip(20)
   await a.session.play(10)
+  a.session.abandon()
   const b = world({ snapshots })
   await b.session.restore()
   assert.deepEqual(ids(b.session), ids(a.session))
-  assert.equal(b.session.current()!.diff.beatmapId, 10)
+  assert.equal(b.session.playing(), null)
+  assert.deepEqual([...b.session.consumedSetIds()], [2])
+  assert.deepEqual([...b.session.triedSetIds()], [1])
   assert.equal(b.w.waterCalls, 0)
   assert.deepEqual(b.w.requests, [])
   assert.deepEqual(b.w.presents, [])
@@ -480,4 +488,94 @@ test('#87 dispose 之后（设置里删全部）：在途的 ▶、跳过都不�
   assert.deepEqual(await w.snapshots.keys(), [])
   assert.deepEqual(await w.history.keys(), [])
   assert.equal(w.presents.length, 0, 'dispose 之后在途的 ▶ 也不再开局')
+})
+
+// ---- #87 流游标：在播的卡只随结算、跳过前进 -----------------------------------------------------------------------------------
+// 舞台显示 `list[0]`（`RoamStage.svelte` -> `stageCardsOf(list)`）。下面两条是 #87 跟进里复现的两条回退路径（改写之前都是红的）。
+const onAir = (s: { list(): readonly { set: RoamSet }[] }): number | undefined => stageCardsOf(s.list() as never).current?.set.setId
+
+test('#87 流游标（复现 A）：Autoplay 局也前进；回到漫游台在第 5 张，Next 依次开 1、2、3、4', async () => {
+  const { session } = world({ sets: [1, 2, 3, 4, 5, 6].map((i) => mk(i)), listSize: 5 })
+  await session.fill()
+  assert.equal(onAir(session), 1)
+  // App 的钩子：这一局是 AT（`kind: 'autoplay'`），由 `roamHookApplies` 决定接不接引擎。
+  const finishAutoplayRun = async (): Promise<void> => {
+    const p = session.playing()!
+    if (roamHookApplies('autoplay')) session.onGameplayStarted({ md5: p.diff.md5, mods: ['AT'] })
+    await tick()
+    if (roamHookApplies('autoplay')) await session.onResults({ md5: p.diff.md5, mods: ['AT'] })
+  }
+  assert.equal(await session.play(10), 'started')
+  const order: number[] = [session.playing()!.set.setId]
+  await finishAutoplayRun()
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(await session.next(), 'started')
+    order.push(session.playing()!.set.setId)
+    await finishAutoplayRun()
+  }
+  assert.deepEqual(order, [1, 2, 3, 4])
+  assert.equal(onAir(session), 5, '回到漫游台：在播的是第 5 张，不是第一张')
+  assert.equal(roamHookApplies('watch'), false, '看回放不接引擎')
+})
+
+test('#87 流游标（复现 B）：补给放弃之后，本会话玩过的集合也不再补回列表；池耗尽时列表为空（空状态），不重复', async () => {
+  const { session } = world({ sets: [1, 2, 3, 4].map((i) => mk(i)), status: 'exhausted' })
+  await session.fill()
+  const seen: number[] = []
+  for (let i = 0; i < 4; i += 1) {
+    const id = onAir(session)!
+    seen.push(id)
+    await session.play(id * 10)
+    session.onGameplayStarted({ md5: `md5-${id * 10}`, mods: [] })
+    await session.onResults({ md5: `md5-${id * 10}`, mods: [] })
+  }
+  assert.deepEqual([...seen].sort(), [1, 2, 3, 4])
+  assert.equal(onAir(session), undefined, `stage shows ${onAir(session)} after ${seen.join(',')}`)
+  await session.fill()
+  assert.deepEqual(ids(session), [])
+})
+
+test('#87 流游标：暂停菜单退出 / 失败后退出（abandon）不前进，卡留在台上标「试过」；之后结算对不上不再动列表', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  session.abandon()
+  assert.equal(onAir(session), 1)
+  assert.equal(session.playing(), null)
+  assert.deepEqual([...session.triedSetIds()], [1])
+  assert.deepEqual([...session.consumedSetIds()], [])
+  assert.deepEqual(w.advances, [])
+  // 巡航记录的「再玩一次」不经引擎（`playing` 为空）：它的结算不动游标。
+  await session.onResults({ md5: 'md5-10', mods: [] })
+  assert.deepEqual(ids(session), [1, 2, 3])
+  // 再开一次打到结算：前进，「试过」随之去掉。
+  await session.play(10)
+  await session.onResults({ md5: 'md5-10', mods: [] })
+  assert.equal(onAir(session), 2)
+  assert.deepEqual([...session.triedSetIds()], [])
+  assert.deepEqual(w.advances, [[1, 'played']])
+})
+
+test('#87 流游标：跳过与结算各前进一格（`onAdvance` 报 skipped / played，本趟「第 N 首」据此计数）；重试同一张的结算不再前进', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.skip(10)
+  await session.play(20)
+  await session.onResults({ md5: 'md5-20', mods: [] })
+  await session.onResults({ md5: 'md5-20', mods: [] })
+  assert.deepEqual(w.advances, [[1, 'skipped'], [2, 'played']])
+  assert.equal(onAir(session), 3)
+})
+
+test('#87 旧版快照（played / skipped / current）恢复：玩过、跳过的合进 consumed，列表里被消费过的卡撤掉，之后不再补回', async () => {
+  const snapshots = memoryKv<RoamSessionSnapshot>()
+  const legacy = { list: [1, 2, 3].map((i) => ({ set: mk(i), diff: mk(i).difficulties[0]!, reason: 'stars', tier: 'fresh', relaxed: false })), current: null, skippedSetIds: [4], playedSetIds: [1], downloadedSetIds: [1] }
+  snapshots.map.set('current', legacy as unknown as RoamSessionSnapshot)
+  const { session } = world({ snapshots, status: 'exhausted' })
+  await session.restore()
+  assert.deepEqual(ids(session), [2, 3])
+  assert.deepEqual([...session.consumedSetIds()].sort(), [1, 4])
+  await session.fill()
+  assert.ok(!ids(session).includes(1) && !ids(session).includes(4))
 })

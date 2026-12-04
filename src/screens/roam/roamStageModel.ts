@@ -163,6 +163,18 @@ export function backTargetAfterPlay(origin: PlayOrigin, reason: 'back' | 'presen
   return origin
 }
 
+// ---- 哪类局接到漫游引擎上 ---------------------------------------------------------------------------------------------------
+/** 一局的类别（`App.svelte` 的 `lastPlay.kind`）。 */
+export type PlayKind = 'live' | 'watch' | 'autoplay'
+
+/**
+ * 这一局的开局 / 结算要不要交给漫游引擎（预下载、流前进）。实况局与 Autoplay 局都算：AT 在漫游的 Mods 抽屉里，
+ * 只认实况局时 AT 局永远不前进，回到漫游台总是第一张、Next 在两张之间来回（#87）。看回放不算：回放不是从流上开的局。
+ */
+export function roamHookApplies(kind: PlayKind | undefined): boolean {
+  return kind === 'live' || kind === 'autoplay'
+}
+
 // ---- 库里认难度：开局要的难度文件名 --------------------------------------------------------------------------------------
 /** 这一集里在线难度号等于 `beatmapId` 的那份；号认不出（库里那张的 `BeatmapID` 是 0）时按 md5 认。都认不出是 `undefined`。 */
 export function libraryDifficultyOf<T extends { readonly beatmapId: number; readonly beatmapMd5: string }>(
