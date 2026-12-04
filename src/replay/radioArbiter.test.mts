@@ -425,3 +425,22 @@ test('mania：真人按着长条时切到自动，长条移交给自动（不松
   assert.equal(s.judgedCount, s.totalCount)
   assert.equal(misses(ruleset), 2, '只有切换之前真人空过的 1000、1500 两个 Miss；长条没断')
 })
+
+test('切换时刻不早于已经施加的输入：同一帧里先按下（事件时刻 t+5）、再 F8 / 失焦（ruleset 只推进到 t），施加顺序仍按时间不减', () => {
+  for (const [mode, rigOf, press] of [
+    ['osu', () => osuRig(), { kind: 'down', x: 5, y: 5, timeMs: 805, action: 'primary' }],
+    ['mania', () => maniaRig(), { column: 1, action: 'press', timeMs: 805 }],
+  ] as const) {
+    const { ruleset, arbiter, applied } = rigOf()
+    arbiter.advanceTo(800)
+    ruleset.applyInput(press)
+    arbiter.engage(800)
+    arbiter.advanceTo(4000)
+    const times = applied.map((a) => (a as { timeMs: number }).timeMs)
+    for (let i = 1; i < times.length; i++) assert.ok(times[i]! >= times[i - 1]!, `${mode}：第 ${i} 次施加的时刻 ${times[i]} 早于上一次 ${times[i - 1]}`)
+    assert.equal(arbiter.disengage(900), true)
+    const last = (applied.at(-1) as { timeMs: number }).timeMs
+    ruleset.applyInput(mode === 'osu' ? { kind: 'down', x: 5, y: 5, timeMs: last, action: 'primary' } : { column: 0, action: 'press', timeMs: last })
+    assert.ok((applied.at(-1) as { timeMs: number }).timeMs >= last)
+  }
+})

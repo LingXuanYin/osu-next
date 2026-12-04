@@ -11,7 +11,7 @@ import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover,
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
@@ -998,9 +998,59 @@ test.describe('谱面列表（#31）', () => {
     expect(errors).toEqual([])
   })
 
+  // #87 隐藏的标签页（D3、Q12）：开局后标签页隐藏（`document.hidden` + `visibilitychange`；同时停掉 rAF，
+  // 只留游玩屏的每秒定时器推进——headless 下伪造的隐藏不会真的停 rAF）。自动按各自的时刻打完全部物件（偏移全是 0），
+  // 到点进结算页；结算页接手的音轨放完之后，电台放下一张卡（整首）。
+  test('#87 电台自动：隐藏标签页里自动打完、按时进结算页，音轨放完后电台放下一首', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    const sets = [ROAM_AUTO_SETS[0]!, ROAM_AUTO_OSU_NEXT]
+    const fake = await installFakeMirror(page, sets, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const first = Number(await current.getAttribute('data-set-id'))
+    const next = sets.find((x) => x.id !== first)!.id
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const hiddenAt = await page.evaluate(() => {
+      const w = window as unknown as { __realRaf?: typeof requestAnimationFrame; __owGameplayTrackTimeMs: () => number }
+      w.__realRaf = window.requestAnimationFrame
+      window.requestAnimationFrame = () => 0
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      return { trackMs: w.__owGameplayTrackTimeMs(), wallMs: Date.now() }
+    })
+    expect(hiddenAt.trackMs).toBeLessThan(ROAM_AUTO_OBJECT_TIMES[0]! - 200)
+    await expect(page.getByTestId('pause-menu')).toHaveCount(0)
+    await page.waitForSelector('[data-testid="results"]', { state: 'attached', timeout: 30_000 })
+    const reachedWallMs = await page.evaluate(() => Date.now())
+    // 按时：最后一个物件之后，定时器至多晚 1 s 发现打完，再加结算延迟与音轨交接的余量。
+    const lastObject = ROAM_AUTO_OBJECT_TIMES.at(-1)!
+    expect(reachedWallMs - hiddenAt.wallMs, '隐藏期间按谱面时刻到结算页').toBeLessThan(lastObject - hiddenAt.trackMs + 4000)
+    const events = await page.evaluate(() => (window as unknown as { __owLastHitEvents: { timeOffsetMs: number; result: number }[] }).__owLastHitEvents)
+    expect(events.map((e) => e.timeOffsetMs)).toEqual(ROAM_AUTO_OBJECT_TIMES.map(() => 0))
+    expect(events.every((e) => e.result !== 1)).toBe(true)
+    // Q12：结算页的音轨（12 s）放完之后，电台放下一张卡。
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 25_000 }).toBe(`roam:${next}`)
+    await expect.poll(async () => (await radioProbe(page)).playing, { timeout: 10_000 }).toBe(true)
+    expect(await page.getByTestId('results').count()).toBe(1)
+    await page.evaluate(() => {
+      const w = window as unknown as { __realRaf: typeof requestAnimationFrame }
+      window.requestAnimationFrame = w.__realRaf
+      delete (document as unknown as { hidden?: boolean }).hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   // #87 电台自动（漫游的实况局里 Autoplay ↔ 真人）：每个模式一张零输入就会失败的谱面（HP 10，`ROAM_AUTO_SETS`）。
   // 开局后窗口失焦 → 交给自动，不出暂停菜单；零输入打一段，没有失败；按一下击打键接手，这一下由真人判定（自动的偏移恒为 0，真人的不是）；
   // F8（吞掉浏览器默认行为）切回自动、零输入打完 → 结算页；这一局不进成绩库。
+  // `@gpu`：按键时机要卡在物件前几十毫秒，软件渲染下一次 `evaluate` 往返就要几百毫秒（实测），时机全错。
   const RADIO_AUTO_CASES = [
     { mode: 'osu', ctrl: null, key: 'z' },
     { mode: 'taiko', ctrl: 'Control+2', key: 'f' },
@@ -1008,7 +1058,7 @@ test.describe('谱面列表（#31）', () => {
     { mode: 'mania', ctrl: 'Control+4', key: 'd' },
   ] as const
   for (const [index, c] of RADIO_AUTO_CASES.entries()) {
-    test(`#87 电台自动（${c.mode}）：失焦交给自动不暂停 → 零输入不失败 → 击打键接手、这一下真人判定 → F8 切回自动打完 → 不进成绩库`, async ({ page, baseURL }) => {
+    test(`#87 电台自动（${c.mode}）：失焦交给自动不暂停 → 零输入不失败 → 击打键接手、这一下真人判定 → F8 切回自动打完 → 不进成绩库`, { tag: '@gpu' }, async ({ page, baseURL }) => {
       test.setTimeout(150_000)
       const errors = collectPageErrors(page)
       const set = ROAM_AUTO_SETS[index]!
@@ -1052,19 +1102,24 @@ test.describe('谱面列表（#31）', () => {
       const takeoverAt = ROAM_AUTO_OBJECT_TIMES[4]!
       await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt - 300, { polling: 'raf', timeout: 20_000 })
       const before = await score()
+      test.info().annotations.push({ type: 'before', description: JSON.stringify({ at: await trackTime(), ...before }) })
       expect(before.failed).toBe(false)
       expect(before.misses).toBe(0)
       expect(before.judged).toBe(4)
       expect(await gameplay.getAttribute('data-play-state')).toBe('playing')
 
-      // 接手：第五个物件之前约 50 ms 按下击打键。
-      await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt - 60, { polling: 'raf', timeout: 10_000 })
+      // 接手：第五个物件之前约 60 ms 按下击打键（OD 2：osu! meh ±180、taiko ok ±104、mania meh ±145 都宽于这个提前量）。
+      await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt - 80, { polling: 'raf', timeout: 10_000 })
+      const pressedAt = await trackTime()
       await page.keyboard.down(c.key)
       await page.waitForTimeout(20)
       await page.keyboard.up(c.key)
+      const releasedAt = await trackTime()
+      test.info().annotations.push({ type: 'takeover', description: `pressed ~${pressedAt.toFixed(0)}..${releasedAt.toFixed(0)} ms, object ${takeoverAt} ms` })
       await expect(hint).toHaveCount(0)
       await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, takeoverAt + 200, { polling: 'raf', timeout: 10_000 })
       const after = await score()
+      test.info().annotations.push({ type: 'after', description: JSON.stringify({ at: await trackTime(), ...after }) })
       expect(after.judged, '第五个物件判定了').toBe(5)
       expect(after.misses, '接手的这一下打中了').toBe(0)
       // catch 没有时间判定窗（命中事件恒为空），只看接住了；其余三个模式：第五个是真人打的（偏移不是自动的 0）。

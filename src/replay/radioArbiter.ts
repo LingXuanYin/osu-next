@@ -148,6 +148,8 @@ export class RadioArbiter implements RulesetInputPatch {
   #lastSample: { x: number; y: number; timeMs: number } = { x: 256, y: 192, timeMs: -Infinity }
   /** catch：自动最近施加的接盘位置帧（停滑动时据它算此刻的位置）；不在滑动为 `null`。 */
   #glide: CatchPositionLike | null = null
+  /** 最近一次施加的输入的时刻：切换时刻不早于它（同一帧里真人的按下带的是事件时刻，可能晚于 ruleset 推进到的时刻），施加顺序因此按时间不减（回放要求帧升序）。 */
+  #lastAppliedMs = -Infinity
   /** 下一个还没喂的帧。只在自动驱动期间有意义（`engage` 时重定位）。 */
   #cursor = 0
   readonly #timeline: RadioOwnerSpan[] = []
@@ -201,8 +203,9 @@ export class RadioArbiter implements RulesetInputPatch {
   // ---- 切换 ----
 
   /** 真人 → 自动，切换时刻 `atMs`（ruleset 已经推进到的时刻）。已经在自动（含 hold-out）时不动，返回 `false`。 */
-  engage(atMs: number): boolean {
+  engage(at: number): boolean {
     if (this.#state === 'auto') return false
+    const atMs = Math.max(at, this.#lastAppliedMs)
     const autoHeld = this.#autoHeldAt(atMs)
     let released = false
     for (const [key, owner] of [...this.#held]) {
@@ -229,8 +232,9 @@ export class RadioArbiter implements RulesetInputPatch {
   }
 
   /** 自动 → 真人，不经按键（F8 再按一次、暂停层关掉自动）：自动不再出新的按下，按着的键照 hold-out 放掉。不在自动时返回 `false`。 */
-  disengage(atMs: number): boolean {
+  disengage(at: number): boolean {
     if (this.#state !== 'auto') return false
+    const atMs = Math.max(at, this.#lastAppliedMs)
     this.#feed(atMs)
     if (this.#mode === 'catch') this.#releaseCatchAuto(atMs)
     this.#setState(this.#autoOwnsAny() ? 'handingOver' : 'human', atMs)
@@ -429,6 +433,8 @@ export class RadioArbiter implements RulesetInputPatch {
 
   #apply(action: unknown): void {
     if (action === null) return
+    const t = (action as { timeMs?: unknown }).timeMs
+    if (typeof t === 'number' && t > this.#lastAppliedMs) this.#lastAppliedMs = t
     if (this.#mode === 'osu') {
       const a = action as OsuLike
       if (a.kind !== 'actionUp') this.#lastSample = { x: a.x, y: a.y, timeMs: a.timeMs }

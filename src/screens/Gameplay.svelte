@@ -1370,6 +1370,12 @@
   function stopFrameLoop(): void {
     cancelAnimationFrame(rafHandle)
     resizeObserver?.disconnect()
+    // #87：隐藏标签页的定时器也不再跑帧（停帧之后 `App.handleFinish` 会清纹理缓存，见那里的注释）。
+    frameLoop = null
+    if (hiddenTickHandle !== null) {
+      clearInterval(hiddenTickHandle)
+      hiddenTickHandle = null
+    }
   }
 
   /** 21b-1：停掉实况失败音效（重试、退出、卸载时）。句柄 `stop()` 多次调用无害。 */
@@ -1920,7 +1926,7 @@
   /** 这一帧是隐藏标签页的定时器跑的：追帧不设预算（一次追到音轨）。 */
   let hiddenTick = false
   function syncHiddenTick(): void {
-    const want = radioArbiter !== null && document.hidden && !cancelled
+    const want = radioArbiter !== null && frameLoop !== null && document.hidden && !cancelled
     if (want && hiddenTickHandle === null) hiddenTickHandle = setInterval(runHiddenTick, 1000)
     else if (!want && hiddenTickHandle !== null) {
       clearInterval(hiddenTickHandle)
