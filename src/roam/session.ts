@@ -18,7 +18,8 @@ import { EMPTY_PROFILE, type RoamProfile } from './profile.ts'
 import type { RoamCard, RoamFilters, RoamPlayInfo, RoamSet } from './types.ts'
 
 export type NextPhase = 'none' | 'preparing' | 'ready' | 'failed'
-export type PlayResult = 'started' | 'failed' | 'ignored'
+/** `cancelled`（#87 PR-C）：下载中被玩家取消（通知卡的关闭钮走 `downloadManager.cancel`），不是失败：界面回到空闲，不报「下载失败」。 */
+export type PlayResult = 'started' | 'failed' | 'cancelled' | 'ignored'
 
 /** 下载管理（`DownloadManager`）里漫游用得到的那一部分。`source` 让 PR-B 把漫游下载和谱面列表的 `presentAfterDownload` 隔开。 */
 export interface RoamDownloads {
@@ -340,7 +341,10 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       }
       const libraryId = await deps.findLibrarySetId(setId)
       if (token !== playToken) return 'ignored'
-      if (libraryId === null) return 'failed'
+      if (libraryId === null) {
+        // 下载管理的取消分支把状态清回空闲（`setView(setId, null)`），失败分支停在 `failed`：库里没有它、状态又是空闲，就是玩家取消的。
+        return !local && deps.downloads.viewOf(setId) === null && !deps.localSetIds().has(setId) ? 'cancelled' : 'failed'
+      }
       deps.present(libraryId, { beatmapId, md5: card.diff.md5, start: true })
       return 'started'
     },

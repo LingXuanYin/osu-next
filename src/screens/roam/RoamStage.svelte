@@ -230,6 +230,7 @@
     failed = null
     try {
       const result = await appRoam().session.play(c.diff.beatmapId)
+      // 玩家在通知卡上取消了下载（`cancelled`）：按钮回到「开始游玩」，不报失败。
       if (result === 'failed') failed = c.diff.beatmapId
     } catch (error) {
       console.error('[roam] starting the card failed', error)
@@ -540,7 +541,8 @@
           onclick={() => void start()}
           use:hoverClickSounds={{ tag: 'roam-start', enabled: !busy }}
         >
-          {#if startState.progress !== null}<span class="rs-start-progress" style:width="{startState.progress * 100}%" aria-hidden="true"></span>{/if}
+          {#if startState.progress !== null}<span class="rs-start-progress" style:width="{startState.progress * 100}%" aria-hidden="true"></span>
+          {:else if startState.kind === 'downloading'}<span class="rs-start-progress is-indeterminate" aria-hidden="true"></span>{/if}
           <span class="rs-start-face">
             <svg class="rs-start-icon" viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M1 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L1.9.7a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>
             <span class="rs-start-label">{startLabel}</span>
@@ -997,6 +999,28 @@
     transform: var(--shear-skew);
     transform-origin: bottom left;
     transition: width 200ms linear;
+  }
+
+  /* 不知道总大小（镜像没给 Content-Length、或还没收到第一个字节）：一段 30% 宽的填充来回走，按钮里照样看得出在下。 */
+  .rs-start-progress.is-indeterminate {
+    width: 30%;
+    animation: rs-start-sweep 1100ms ease-in-out infinite alternate;
+  }
+
+  @keyframes rs-start-sweep {
+    from {
+      left: 0;
+    }
+    to {
+      left: 70%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rs-start-progress.is-indeterminate {
+      animation: none;
+      left: 35%;
+    }
   }
 
   .rs-start-face,

@@ -27,7 +27,7 @@ function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; fil
     cancels: [] as number[],
     presents: [] as [string, { beatmapId: number; md5: string; start: true }][],
     views: new Map<number, RoamDownloadView>(),
-    inflight: new Map<number, { promise: Promise<void>; settle: () => void }>(),
+    inflight: new Map<number, { promise: Promise<void>; settle: (how?: 'cancel') => void }>(),
     listeners: new Set<(setId: number, view: RoamDownloadView | null) => void>(),
     filters: over.filters ?? filters({ stars: [3, 5], listSize: 3, exploration: 0 }),
     snapshots: over.snapshots ?? memoryKv<RoamSessionSnapshot>(),
@@ -35,16 +35,23 @@ function world(over: { sets?: RoamSet[]; library?: number[]; hold?: boolean; fil
     release(setId: number): void {
       this.inflight.get(setId)?.settle()
     },
+    /** 玩家在通知卡上取消（同 `downloadManager.ts` 的 abort 分支：状态清回空闲，不进库）。 */
+    userCancel(setId: number): void {
+      this.inflight.get(setId)?.settle('cancel')
+    },
   }
   const downloads: RoamDownloads = {
     request(card, source) {
       w.requests.push({ setId: card.setId, source })
       const existing = w.inflight.get(card.setId)
       if (existing) return existing.promise
-      let settle = (): void => {}
+      let settle = (_how?: 'cancel'): void => {}
       const promise = new Promise<void>((resolve) => {
-        settle = () => {
-          if (w.downloadOk) w.library.add(card.setId)
+        settle = (how) => {
+          // 同下载管理：成功进库；失败时状态停在 failed；取消时状态清回空闲。
+          if (how === 'cancel') w.views.delete(card.setId)
+          else if (w.downloadOk) w.library.add(card.setId)
+          else w.views.set(card.setId, { phase: 'failed', progress: null })
           w.inflight.delete(card.setId)
           resolve()
         }
@@ -150,6 +157,24 @@ test('▶ 列表里没有的难度号 -> ignored；下载失败（库里仍然�
   w.downloadOk = false
   assert.equal(await session.play(10), 'failed')
   assert.deepEqual(w.presents, [])
+})
+
+test('#87 PR-C ▶ 下载中被玩家取消（通知卡的关闭钮）：返回 cancelled，不当成下载失败、不 present；真失败（下载状态停在 failed）仍是 failed', async () => {
+  const cancelled = world({ hold: true })
+  await cancelled.session.fill()
+  const p1 = cancelled.session.play(10)
+  await tick()
+  cancelled.w.userCancel(1)
+  assert.equal(await p1, 'cancelled')
+  assert.equal(cancelled.w.presents.length, 0)
+
+  const failed = world({ hold: true })
+  await failed.session.fill()
+  const p2 = failed.session.play(10)
+  await tick()
+  failed.w.downloadOk = false
+  failed.w.release(1)
+  assert.equal(await p2, 'failed')
 })
 
 test('▶ 等下载时又点了别的（后一个顶掉前一个）：前一个到点也不开局', async () => {
