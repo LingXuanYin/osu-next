@@ -421,6 +421,23 @@ test('#87 topUp：只用池里已有的、没给过的严格达标候选补列�
   assert.equal(w.waterCalls, 0)
 })
 
+test('#87 PR-C retainMode：切了模式，别的模式的卡撤下（不向池要水）；随后 fill 补上新模式的卡；模式没变时什么都不动', async () => {
+  const maniaSet = (id: number): RoamSet => set({ setId: id, title: `M${id}`, difficulties: [diff({ beatmapId: id * 10, stars: 4, md5: `md5-${id * 10}`, mode: 'mania' })] })
+  const { w, session } = world({ sets: [mk(1), mk(2), maniaSet(7), maniaSet(8)] })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2])
+  const before = session.list()
+  session.retainMode()
+  assert.equal(session.list(), before, '模式没变：列表原样')
+  w.filters = { ...w.filters, mode: 'mania' }
+  const calls = w.waterCalls
+  session.retainMode()
+  assert.deepEqual(ids(session), [])
+  assert.equal(w.waterCalls, calls)
+  await session.fill()
+  assert.deepEqual(ids(session), [7, 8])
+})
+
 test('#87 dispose 之后（设置里删全部）：在途的 ▶、跳过都不再写快照与历史，免得把刚清掉的库又写回去', async () => {
   const { w, session } = world({ hold: true })
   await session.fill()

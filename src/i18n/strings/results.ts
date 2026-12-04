@@ -116,6 +116,8 @@ export const ResultsStrings = {
   retry: msg('results.bar.retry', 'Retry'),
   retryTitle: msg('results.bar.retry_title', 'Start over with the same beatmap and the same mods'),
   back: msg('results.bar.back', 'Back to song select'),
+  /** #87 PR-C：从漫游台开的局，结算页返回回到漫游台（有意偏离官方，见 #87）。 */
+  backToRoam: msg('results.bar.back_roam', 'Back to roam'),
 }
 
 registerTranslations({ zh, ja, ko })

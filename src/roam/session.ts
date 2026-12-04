@@ -56,6 +56,9 @@ export interface RoamSession {
   fill(signal?: AbortSignal): Promise<WaterResult>
   /** #87：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档，那两档要等补给放弃之后）；不向池要水。池每落一页调一次。 */
   topUp(): void
+  /** #87 PR-C：漫游台切了模式（工具栏的模式图标）：列表里别的模式的卡撤下，指向它们的预下载取消。模式是漫游台的「频道」，不是一项偏好；
+   *  其余条件仍是只加不换。不向池要水，调用方随后 `fill()`。 */
+  retainMode(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
   /** ▶：没下载就先下载（来源 roam），导入完再 present `{ beatmapId, start: true }`。 */
@@ -74,7 +77,7 @@ export interface RoamSession {
 
 export interface RoamSessionDeps {
   /** 只用到补水与取总池。 */
-  pool: Pick<CandidatePool, 'ensureWater' | 'sets'>
+  pool: Pick<CandidatePool, 'ensureWater' | 'sets'> & Partial<Pick<CandidatePool, 'rearm'>>
   /** 本地成绩 ⋈ 库 meta 的画像（调用方自己读 IndexedDB，再 `buildProfile`）。 */
   loadProfile(): Promise<RoamProfile>
   /** 每次现读。 */
@@ -162,6 +165,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     notify()
   }
 
+  /** `retainMode` 上一次见到的模式（换了才让池重新翻）。 */
+  let lastMode = deps.filters().mode
   const sameCard = (a: RoamCard, b: RoamCard): boolean => a.diff.beatmapId === b.diff.beatmapId
   const cardOf = (beatmapId: number): RoamCard | null => list.find((c) => c.diff.beatmapId === beatmapId) ?? (cur?.diff.beatmapId === beatmapId ? cur : null)
   const matches = (info: RoamPlayInfo, card: RoamCard): boolean =>
@@ -290,6 +295,20 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
     topUp() {
       refill(false)
+    },
+
+    retainMode() {
+      const mode = deps.filters().mode
+      if (mode !== lastMode) deps.pool.rearm?.()
+      lastMode = mode
+      const kept = list.filter((c) => c.diff.mode === mode)
+      if (kept.length === list.length) return
+      list = kept
+      if (target !== null && target.diff.mode !== mode) {
+        if (phase === 'preparing') deps.downloads.cancel(target.set.setId)
+        clearTarget()
+      }
+      changed()
     },
 
     async restore() {

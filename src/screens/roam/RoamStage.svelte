@@ -12,7 +12,6 @@
 
   import { onMount, untrack } from 'svelte'
   import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
-  import { RULESET_LABEL } from '../RulesetIcon.svelte'
   import { t, metadataText } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { ListingStrings } from '../../i18n/strings/listing.ts'
@@ -46,6 +45,7 @@
   } from '../../roam/appRoam.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
   import type { WaterResult } from '../../roam/pool.ts'
+  import type { RulesetId } from '../../beatmap/types.ts'
   import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamCard, type RoamFilters } from '../../roam/types.ts'
   import RoamTuningDrawer from './RoamTuningDrawer.svelte'
   import RoamHistoryDrawer from './RoamHistoryDrawer.svelte'
@@ -144,7 +144,13 @@
   function updateFilters(patch: Partial<RoamFilters>): void {
     const before = filters
     writeFilters(sanitizeRoamFilters({ ...filters, ...patch }))
-    if (before.mode !== filters.mode || before.maniaKeys !== filters.maniaKeys || before.autoStars !== filters.autoStars) void refreshSuggestion()
+    if (before.mode !== filters.mode) {
+      // 换了模式：别的模式的卡立即撤下、马上补（模式是漫游台的「频道」；其余条件只对之后补进来的卡生效）。
+      appRoam().session.retainMode()
+      void refreshSuggestion().then(() => fill())
+      return
+    }
+    if (before.maniaKeys !== filters.maniaKeys || before.autoStars !== filters.autoStars) void refreshSuggestion()
     if (refillTimer !== null) clearTimeout(refillTimer)
     refillTimer = setTimeout(() => {
       refillTimer = null
@@ -308,6 +314,8 @@
         return t(RoamStrings.reasonExplore)
     }
   }
+  /** 状态条里的模式名（官方四个 ruleset 的显示名）。 */
+  const MODE_NAME: Record<RulesetId, string> = { osu: 'osu!', taiko: 'osu!taiko', catch: 'osu!catch', mania: 'osu!mania' }
   const METRIC_LABEL: Record<MetricKey, () => string> = {
     keys: () => t(RoamStrings.metricKeys),
     ln: () => t(RoamStrings.metricLn),
@@ -320,6 +328,11 @@
   const titleOf = (c: RoamCard): string => metadataText(c.set.title, c.set.titleUnicode)
   const artistOf = (c: RoamCard): string => metadataText(c.set.artist, c.set.artistUnicode)
 
+  const tripText = $derived(
+    trip.averageAccuracy === null
+      ? t(RoamStrings.trip, { count: trip.played })
+      : `${t(RoamStrings.trip, { count: trip.played })} · ${t(RoamStrings.tripAverage, { accuracy: formatAccuracy(trip.averageAccuracy) })}`,
+  )
   const showLoading = $derived(card === null && (filling || lastWater === null))
   const showEmpty = $derived(card === null && !filling && lastWater === 'exhausted')
   const showFailed = $derived(card === null && !filling && lastWater === 'failed')
@@ -451,11 +464,11 @@
     <div class="rs-strip-left">
       <span class="rs-strip-bar" aria-hidden="true"></span>
       <span class="rs-strip-title">{t(RoamStrings.title)}</span>
-      <span class="rs-strip-sub">{RULESET_LABEL[filters.mode]}{#if filters.autoStars} · {t(RoamStrings.stageAutoSubtitle)}{/if}</span>
+      <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
     </div>
     <div class="rs-strip-right">
       {#if trip.played > 0}
-        <span class="rs-trip" data-testid="roam-trip">{t(RoamStrings.trip, { count: trip.played })}{#if trip.averageAccuracy !== null} · {t(RoamStrings.tripAverage, { accuracy: formatAccuracy(trip.averageAccuracy) })}{/if}</span>
+        <span class="rs-trip" data-testid="roam-trip">{tripText}</span>
         {#if nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
       {/if}
       {#if nextCard !== null}
@@ -560,7 +573,7 @@
     <ScreenBackButton testid="roam-back" onclick={onBack} />
     <div class="rs-footer-buttons">
       <button type="button" class="rs-fbtn is-mods" aria-expanded={drawer === 'mods'} data-testid="roam-footer-mods" onclick={() => toggleDrawer('mods')} use:hoverClickSounds={{ tag: 'roam-footer-mods' }}>
-        <span class="rs-fbtn-face"><span class="rs-fbtn-label">Mods</span><span class="rs-fbtn-summary is-mods" data-testid="roam-footer-mods-summary">{mods.length > 0 ? mods.join(' ') : t(RoamStrings.modsNone)}</span></span>
+        <span class="rs-fbtn-face"><span class="rs-fbtn-label">Mods</span><span class="rs-fbtn-summary" class:is-mods={mods.length > 0} data-testid="roam-footer-mods-summary">{mods.length > 0 ? mods.join(' ') : t(RoamStrings.modsNone)}</span></span>
       </button>
       <button type="button" class="rs-fbtn is-tuning" aria-expanded={drawer === 'tuning'} aria-keyshortcuts="T" data-testid="roam-footer-tuning" onclick={() => toggleDrawer('tuning')} use:hoverClickSounds={{ tag: 'roam-footer-tuning' }}>
         <span class="rs-fbtn-face"
@@ -728,7 +741,7 @@
   .rs-editorial {
     position: absolute;
     left: calc(var(--ss-u) * 60);
-    bottom: calc(var(--ss-footer-h) + var(--ss-u) * 46);
+    bottom: calc(var(--ss-footer-h) + var(--ss-u) * 54);
     width: min(calc(var(--ss-u) * 520), calc(100% - var(--ss-u) * 120));
   }
 
@@ -827,7 +840,7 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-    font-size: calc(var(--ss-u) * 48);
+    font-size: calc(var(--ss-u) * 52);
     font-weight: var(--font-weight-extrabold);
     line-height: 1.12;
     letter-spacing: -0.01em;

@@ -87,4 +87,5 @@ export default {
   'results.bar.retry': '다시 시도',
   'results.bar.retry_title': '같은 비트맵, 같은 모드로 다시 시작',
   'results.bar.back': '선곡으로 돌아가기',
+  'results.bar.back_roam': '로밍으로 돌아가기',
 } satisfies TranslationTable

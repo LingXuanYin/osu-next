@@ -87,4 +87,5 @@ export default {
   'results.bar.retry': '重试',
   'results.bar.retry_title': '同一张谱面、同一组 mods，重新开始',
   'results.bar.back': '返回选歌',
+  'results.bar.back_roam': '返回漫游',
 } satisfies TranslationTable

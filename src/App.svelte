@@ -368,12 +368,13 @@
   /** #87 PR-C：漫游台的返回（Esc、左下「返回」）：回主菜单，会话随之结束（结算页不再有 Next、游玩中不再预下载）。 */
   function handleRoamBack(): void {
     setRoamSessionAlive(false)
+    playOrigin = 'select'
     handleToolbarHome().catch(ignoreReportedStorageFailure)
   }
 
   // ---- #87 PR-C：漫游的开局不经选歌页，直接进过渡屏 -----------------------------------------------------------------------------
   /** 这一局（以及它的重试、结算页 Next）是从哪一屏开的：离开游玩 / 结算时据此回漫游台或选歌页（`backTargetAfterPlay`）。 */
-  let playOrigin: PlayOrigin = 'select'
+  let playOrigin = $state<PlayOrigin>('select')
   /** 漫游开局读归档用的单份缓存（同选歌页的 `SetArchiveCache`：最多一集）。 */
   const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await library.raw.get(setId))?.data ?? null })
   let roamStarting = false
@@ -2130,6 +2131,7 @@
       case 'roam':
         // #87 PR-C：漫游台的同级屏，直接换到选歌页（新实例，同从主菜单进）。
         setRoamSessionAlive(false)
+        playOrigin = 'select'
         selectExiting = false
         selectInstance++
         selectInStack = true
@@ -2293,6 +2295,7 @@
     onRetry={screen.detail ? undefined : retryFromResults}
     onQuickRetry={screen.detail ? undefined : quickRetryFromResults}
     nextRoam={nextRoamView}
+    backToRoam={!screen.detail && playOrigin === 'roam'}
     onNextRoam={() => void handleRoamNext()}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}
     onExited={() => (selectCovered = false)}
@@ -2302,7 +2305,7 @@
      与它们同在 `.screen-stage` 的单格网格里叠放：先淡出（盖在过渡屏之上，它在 DOM 里排在游玩包装之后，两者都是定位元素，按树序叠放），之后停在看不出的不透明度上（204：留住光栅分块）、不接指针、焦点挡在外面（177，`SongSelect.svelte` 挂起 / 恢复一节），不接输入。 -->
 {#if selectInStack || selectExiting}
   {#key selectInstance}
-    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => handleOpenScore(payload).catch(ignoreReportedStorageFailure)} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
+    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
   {/key}
 {/if}
 <!-- #87 PR-C：漫游台（选歌页的同级屏）。与选歌页一样挂在链外：过渡屏按返回退场时（`retiringLoader`）两者并存。 -->

@@ -20,6 +20,8 @@ export interface CandidatePool {
   sets(): readonly RoamSet[]
   /** 本会话已发出的搜索页数。 */
   pagesUsed(): number
+  /** #87 PR-C：搜索条件换了一个频道（漫游台切了模式）：清掉放弃冷却、rotation 回到 0，下一次补给按新条件从头翻（页预算照旧按会话算）。 */
+  rearm(): void
 }
 
 export interface CandidatePoolDeps {
@@ -120,5 +122,9 @@ export function createCandidatePool(deps: CandidatePoolDeps): CandidatePool {
     },
     sets: () => all,
     pagesUsed: () => pages,
+    rearm() {
+      cooldownUntil = 0
+      rotation = 0
+    },
   }
 }

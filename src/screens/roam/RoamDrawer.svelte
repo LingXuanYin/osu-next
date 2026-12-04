@@ -83,7 +83,7 @@
 
   .rs-drawer-title {
     margin: 0;
-    font-size: calc(var(--ss-u) * 19);
+    font-size: calc(var(--ss-u) * 21);
     font-weight: var(--font-weight-bold);
     line-height: var(--line-height-tight);
   }
@@ -102,7 +102,7 @@
     background: none;
     color: var(--text-secondary);
     font: inherit;
-    font-size: calc(var(--ss-u) * 13);
+    font-size: calc(var(--ss-u) * 14);
     font-weight: var(--font-weight-semibold);
     cursor: pointer;
   }
@@ -120,14 +120,14 @@
     scrollbar-width: thin;
   }
 
-  /* 底部小字：左对齐，右边至少留 120 单位，右下角的 logo 永远盖不到它。 */
+  /* 底部小字：左对齐，右边留 150 单位（≥ 120），右下角的 logo（选歌页同一个占位）盖不到它。 */
   .rs-drawer-foot {
     flex: none;
     margin: 0 calc(var(--ss-u) * 24);
-    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 120) calc(var(--ss-u) * 14) 0;
+    padding: calc(var(--ss-u) * 12) calc(var(--ss-u) * 150) calc(var(--ss-u) * 14) 0;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
-    font-size: calc(var(--ss-u) * 11.5);
+    font-size: calc(var(--ss-u) * 12);
     line-height: var(--line-height-normal);
   }
 </style>

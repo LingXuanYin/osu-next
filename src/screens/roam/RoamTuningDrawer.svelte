@@ -193,7 +193,7 @@
 
 <style>
   .rt-group {
-    padding: calc(var(--ss-u) * 14) 0;
+    padding: calc(var(--ss-u) * 11) 0;
   }
 
   .rt-row {
@@ -206,7 +206,7 @@
   .rt-label {
     display: block;
     color: var(--text-secondary);
-    font-size: calc(var(--ss-u) * 13.5);
+    font-size: calc(var(--ss-u) * 14.5);
     font-weight: var(--font-weight-semibold);
   }
 
@@ -367,7 +367,7 @@
     background: none;
     color: var(--text-secondary);
     font: inherit;
-    font-size: calc(var(--ss-u) * 14);
+    font-size: calc(var(--ss-u) * 15);
     font-weight: var(--font-weight-semibold);
     white-space: nowrap;
     cursor: pointer;
