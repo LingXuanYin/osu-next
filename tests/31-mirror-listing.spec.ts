@@ -54,12 +54,14 @@ const downloadedSets = (fake: FakeMirror): number[] =>
   })
 
 /** #87：本地成绩库里的成绩（按标题）。 */
-/** #87 D5：「最近游玩」记录（`osu-web-library-lastplayed`）里有哪些 md5。库还没建时是空。 */
+/** #87 D5：「最近游玩」记录（`osu-web-library-lastplayed`）里有哪些 md5。库还没建时是空（读的时候不建库：建出一个空库，产品自己的建表就不会再跑）。 */
 function lastPlayedKeys(page: Page): Promise<string[]> {
   return page.evaluate(
     () =>
       new Promise<string[]>((resolve) => {
         const req = indexedDB.open('osu-web-library-lastplayed')
+        req.onupgradeneeded = () => req.transaction?.abort()
+        req.onerror = () => resolve([])
         req.onsuccess = () => {
           const db = req.result
           if (!db.objectStoreNames.contains('lastplayed')) {
