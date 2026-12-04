@@ -34,8 +34,9 @@ export interface DownloadNotifier {
 
 export interface DownloadManagerDeps {
   download(card: ListingCard, options: DownloadOptions): Promise<DownloadOutcome>
-  /** #87：带上请求的来源（导入时现读：漫游的请求被谱面列表再点一次就升级成 `listing`）。漫游来源的导入不让选歌页跳到刚导入的集合（`ImportRunReport.origin`）。 */
-  importFile(file: File, source: DownloadSource): Promise<void>
+  /** #87：带上请求的来源（导入时现读：漫游的请求被谱面列表再点一次就升级成 `listing`）与镜像给的在线集合号。
+   *  漫游来源的进漫游缓存、不进谱面库（`appMirror.ts`），缓存按这个集合号建索引。 */
+  importFile(file: File, source: DownloadSource, setId: number): Promise<void>
   /** 导入结束后调用（刷新「库里已有」）；它先于「回到空闲」，卡片不会在两个状态之间闪回「下载」。 */
   afterImport(): Promise<void>
   /** 每次请求时现读。 */
@@ -158,7 +159,7 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     deps.notify.dismiss(id)
     setView(card.setId, { phase: 'importing', progress: 1, message: null, summary: null })
     try {
-      await deps.importFile(outcome.file, sourceNow())
+      await deps.importFile(outcome.file, sourceNow(), card.setId)
     } catch (error) {
       console.error('[mirror] import after download failed', error)
       const message = error instanceof Error ? error.message : String(error)

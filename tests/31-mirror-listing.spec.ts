@@ -6,7 +6,7 @@
 // 启动期零外部请求。选镜像的策略与响应映射的细节在 `src/mirror/*.test.mts`。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
-import { gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
 import { clickStartButton, importSets, rowOf, type TestSet } from './helpers/jukeboxFlow'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
@@ -730,8 +730,11 @@ test.describe('谱面列表（#31）', () => {
   // #87 PR-C 漫游台的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam 进漫游台（选歌页的同级屏）→ 换一首 → 开始游玩：
   // 下载进库后直接进过渡屏（**不经选歌页**）→ 一个圆没打、局终进结算页 → 开局时预下载的下一张已进库，结算页 Next 直接开它 → 结算页返回回到漫游台。
   // 守着：跳过的那张不下载、漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载、没有真实网络。
+  // #87 流游标与漫游缓存：结算页 Next 按三次（一共四局），每次开的都是上一局开局时预下载的那张、不回头（旧实现第三局回到第一张）；
+  // 跳过加四局结算一共推进五次，回到漫游台时在播的是第四局开局时预下载的那张、条上写「第 6 首」。五次下载超过缓存上限 3，在播的那张不被淘汰。
+  // 漫游下载的谱面不进曲库（选歌页上没有），在台上点「保存到曲库」才进，按钮随即变「已在曲库」。
   test('#87 漫游台主路径：Play → Roam → 换一首 → 开始游玩（不经选歌页）→ 结算 → Next → 返回回到漫游台', async ({ page, baseURL }) => {
-    test.setTimeout(120_000) // 两局（各自下载、导入、过渡屏、一个圆的局）加结算页
+    test.setTimeout(240_000) // 四局（各自下载、导入、过渡屏、一个圆的局）加结算页，再加保存与选歌页
     const errors = collectPageErrors(page)
     const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
     await gotoMainMenuInitial(page)
@@ -799,12 +802,54 @@ test.describe('谱面列表（#31）', () => {
     expect(after).toHaveLength(3)
     expect([skippedSet, firstSet, secondSet]).not.toContain(after[2])
 
+    // #87：再按两次 Next（一共三次）。每次开的都是上一局开局时预下载的那张，不回到玩过的、不多下载。
+    const played = [firstSet, secondSet]
+    for (let round = 0; round < 2; round++) {
+      const nextSet = downloadedSets(fake)[played.length]!
+      expect([skippedSet, ...played]).not.toContain(nextSet)
+      await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
+      await next.click()
+      await parkPointerOffLoaderColumn(page)
+      await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('results')).toContainText(title(nextSet))
+      played.push(nextSet)
+      await expect.poll(() => downloadedSets(fake).length, { timeout: 20_000 }).toBe(played.length + 1)
+    }
+    const downloads = downloadedSets(fake)
+    expect(downloads.slice(0, 4)).toEqual(played)
+    expect(new Set([skippedSet, ...downloads]).size).toBe(ROAM_FAKE_SETS.length)
+
     // 结算页返回：回到漫游台（不是选歌页），本趟记了两首。
     await page.getByTestId('results-back').click()
     await expect(stage).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId('roam-trip')).toContainText('2')
+    await expect(page.getByTestId('roam-trip')).toContainText('4')
     expect(await page.evaluate(() => (window as unknown as { __sawSongSelect?: boolean }).__sawSongSelect)).toBe(false)
     await expect(page.getByTestId('song-select')).toHaveCount(0)
+
+    // #87 流游标：推进了五次（跳过、四局结算），在播的是第四局开局时预下载的那张，不是玩过的、也不是跳过的。
+    const onAir = downloads[4]!
+    await expect(current).toHaveAttribute('data-set-id', String(onAir))
+    await expect(page.getByTestId('roam-position')).toHaveAttribute('data-position', '6')
+    await expect(page.getByTestId('roam-position')).toContainText('6')
+
+    // #87 漫游缓存：五张下载都不在曲库里；在播的那张在缓存里（超过上限 3 也没被淘汰），可以保存。
+    expect(await readLibrary(page)).toEqual([])
+    const save = page.getByTestId('roam-save')
+    await expect(save).toHaveAttribute('data-state', 'save')
+    await save.click()
+    // 保存不重新下载：直接把缓存里的字节导入曲库。
+    await expect.poll(async () => (await readLibrary(page)).map((e) => e.filename)).toEqual([expect.stringContaining(String(onAir))])
+    await expect(save).toHaveAttribute('data-state', 'already')
+    expect(downloadedSets(fake)).toEqual(downloads)
+
+    // 选歌页：只有保存过的那张，玩过的四张（最近的还在缓存里）都不在。
+    await page.getByTestId('roam-back').click()
+    await enterSoloFromMainMenu(page)
+    const select = page.getByTestId('song-select')
+    await expect(select).toBeVisible()
+    await expect(select).toContainText(title(onAir))
+    for (const id of played) await expect(select).not.toContainText(title(id))
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })

@@ -40,17 +40,20 @@ export const calculateStarRating: StarRatingCalculator = async (beatmap: Beatmap
   }
 }
 
+/** 游玩闸门（游玩中、暂停中不导入）。#87：漫游缓存的写入（`roam/appRoamCache.ts`）等的也是它。 */
+export const importGate = createImportGate({
+  get: () => playingState,
+  subscribe: (cb) => {
+    playingSubscribers.add(cb)
+    return () => {
+      playingSubscribers.delete(cb)
+    }
+  },
+})
+
 export const appImportFlow = createImportFlow({
   store: library,
-  gate: createImportGate({
-    get: () => playingState,
-    subscribe: (cb) => {
-      playingSubscribers.add(cb)
-      return () => {
-        playingSubscribers.delete(cb)
-      }
-    },
-  }),
+  gate: importGate,
   calculateStarRating,
   // 核实方证伪：替换时旧集合的隐藏/已游玩状态按 md5 存活会导致新集合"整份消失"（0 可见难度）却没有任何提示——
   // 见 `import.ts` `ImportOptions.hiddenStore` 文档与官方 `BeatmapImporter.cs:44-135`。

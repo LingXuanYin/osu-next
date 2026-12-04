@@ -35,6 +35,8 @@ const OFFICIAL_PRECISION: Partial<Record<SettingKey, number>> = {
   songSelectStarMax: 0.1,
   maniaScrollSpeed: 0.1,
   replayAnalysisDisplayLength: 200,
+  // #87 漫游缓存上限：官方没有这一项（漫游是本仓自己的功能），精度 1 = 整数集合数。
+  roamCacheLimit: 1,
 }
 
 test('每个数值设置都声明了官方的精度', () => {

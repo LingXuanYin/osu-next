@@ -35,14 +35,18 @@
     appRoam,
     currentRoamFilters,
     currentTripAccuracies,
-    librarySetIdForOnline,
+    currentTripPosition,
+    setIdForOnline,
     listingCardOfHistory,
     requestRoamStart,
     subscribeRoamReset,
     subscribeRoamTrip,
     suggestRoamStars,
+    saveRoamSetToLibrary,
     type AppRoam,
   } from '../../roam/appRoam.ts'
+  import { applyRoamCacheLimit, currentRoamCacheLimit, roamCache } from '../../roam/appRoamCache.ts'
+  import { pushError } from '../../shell/notifications.ts'
   import type { RoamHistoryEntry } from '../../roam/history.ts'
   import type { WaterResult } from '../../roam/pool.ts'
   import type { RulesetId } from '../../beatmap/types.ts'
@@ -56,6 +60,7 @@
     formatLength,
     metricsOf,
     modePatch,
+    roamSaveStateOf,
     stageCardsOf,
     stageCoverUrl,
     starRowOf,
@@ -79,6 +84,8 @@
 
   // ---- 会话 ------------------------------------------------------------------------------------------------------------------
   let cards = $state<readonly RoamCard[]>([])
+  /** #87：开过局、没打到结算就退出的集合（卡上标「试过」）。 */
+  let tried = $state<ReadonlySet<number>>(new Set())
   let filling = $state(false)
   let lastWater = $state<WaterResult | null>(null)
   let attached: AppRoam | null = null
@@ -91,8 +98,10 @@
     attached = roam
     lastWater = null
     cards = roam.session.list()
+    tried = new Set(roam.session.triedSetIds())
     unsubscribeSession = roam.session.subscribe(() => {
       cards = roam.session.list()
+      tried = new Set(roam.session.triedSetIds())
     })
     return true
   }
@@ -127,6 +136,7 @@
     unsubscribeSession = null
     attached = null
     cards = []
+    tried = new Set()
     lastWater = null
     void arrive()
   }
@@ -188,11 +198,33 @@
 
   // ---- 本趟 ------------------------------------------------------------------------------------------------------------------
   let trip = $state(tripSummaryOf(currentTripAccuracies()))
+  /** #87：流的位置（本趟第几首，玩过、跳过都算）。 */
+  let position = $state(currentTripPosition())
 
   // ---- 库里已有、下载状态 --------------------------------------------------------------------------------------------------
   let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
   let views = $state<Record<number, DownloadView | null>>({})
   const viewOf = (setId: number): DownloadView | null => views[setId] ?? downloads.viewOf(setId)
+
+  // ---- 漫游缓存与保存到曲库（#87）-------------------------------------------------------------------------------------------
+  /** 漫游缓存里的在线集合号与在搬的集合（订阅缓存）。 */
+  let cacheIds = $state<ReadonlySet<number>>(roamCache.ids())
+  let savingIds = $state<ReadonlySet<number>>(new Set())
+  let cacheLimit = $state(currentRoamCacheLimit())
+  function readCache(): void {
+    cacheIds = roamCache.ids()
+    savingIds = new Set([...cacheIds, ...localIds].filter((id) => roamCache.saving(id)))
+  }
+  const saveState = $derived(card === null ? 'none' : roamSaveStateOf(card.set.setId, localIds, cacheIds, savingIds.has(card.set.setId)))
+  async function saveToLibrary(onlineSetId: number): Promise<void> {
+    const result = await saveRoamSetToLibrary(onlineSetId)
+    if (result === 'failed') void pushError(t(RoamStrings.saveFailed))
+  }
+  function setCacheLimit(next: number): void {
+    cacheLimit = next
+    setSetting(SETTINGS_SCHEMA.roamCacheLimit, next)
+    applyRoamCacheLimit()
+  }
 
   // ---- 开始游玩 / 换一首 -----------------------------------------------------------------------------------------------------
   /** 按了开始、还在下载或导入的那张（在线难度号）。 */
@@ -279,11 +311,13 @@
     history = await appRoam().session.listHistory()
   }
   async function replayHistory(e: RoamHistoryEntry): Promise<void> {
-    const lib = await librarySetIdForOnline(e.setId)
+    const lib = await setIdForOnline(e.setId)
     if (lib !== null) requestRoamStart(lib, { beatmapId: e.beatmapId, md5: e.md5 })
   }
-  function redownloadHistory(e: RoamHistoryEntry): void {
-    void downloads.request(listingCardOfHistory(e), 'roam')
+  /** 巡航记录里库里、缓存里都没有的那一集：重新下载（来源 `roam`，进缓存）再保存到曲库。 */
+  async function redownloadHistory(e: RoamHistoryEntry): Promise<void> {
+    await downloads.request(listingCardOfHistory(e), 'roam')
+    if (roamCache.has(e.setId)) await saveToLibrary(e.setId)
   }
 
   // ---- 文案 ------------------------------------------------------------------------------------------------------------------
@@ -417,8 +451,13 @@
       views = { ...views, [setId]: view }
     })
     const offLocal = subscribeLocalSetIds((ids) => (localIds = ids))
+    void roamCache.load().then(readCache)
+    const offCache = roamCache.subscribe(readCache)
     const offReset = subscribeRoamReset(onRoamReset)
-    const offTrip = subscribeRoamTrip(() => (trip = tripSummaryOf(currentTripAccuracies())))
+    const offTrip = subscribeRoamTrip(() => {
+      trip = tripSummaryOf(currentTripAccuracies())
+      position = currentTripPosition()
+    })
     // 试听进度（每帧读播放器；只在本屏挂着时跑）。
     let raf = 0
     const tick = (): void => {
@@ -438,6 +477,7 @@
       cancelAnimationFrame(raf)
       offDownloads()
       offLocal()
+      offCache()
       offReset()
       offTrip()
       if (refillTimer !== null) clearTimeout(refillTimer)
@@ -471,6 +511,10 @@
       <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
     </div>
     <div class="rs-strip-right">
+      {#if card !== null}
+        <span class="rs-position" data-testid="roam-position" data-position={position}>{t(RoamStrings.position, { n: position })}</span>
+        {#if trip.played > 0 || nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
+      {/if}
       {#if trip.played > 0}
         <span class="rs-trip" data-testid="roam-trip">{tripText}</span>
         {#if nextCard !== null}<span class="rs-strip-sep" aria-hidden="true"></span>{/if}
@@ -494,6 +538,7 @@
           <p class="rs-reason">
             <span class="rs-reason-bar" aria-hidden="true"></span>
             <span class="rs-reason-text" data-testid="roam-reason">{reasonText(card)}</span>
+            {#if tried.has(card.set.setId)}<span class="rs-tried" data-testid="roam-tried">{t(RoamStrings.tried)}</span>{/if}
             {#if previewTime !== null}
               <span class="rs-levels" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               <span class="rs-previewing" data-testid="roam-previewing">{t(RoamStrings.previewing, { time: formatClock(previewTime) })}</span>
@@ -550,6 +595,18 @@
           <span class="rs-another-face"><span>{t(RoamStrings.another)}</span><kbd class="rs-key is-light" aria-hidden="true">→</kbd></span>
         </button>
       </div>
+      {#if saveState !== 'none'}
+        <!-- #87：在漫游缓存里的这一集保存到曲库（不重新下载）；已在曲库时只是一行说明。 -->
+        <div class="rs-save-row">
+          {#if saveState === 'already'}
+            <span class="rs-save is-done" data-testid="roam-save" data-state="already">{t(RoamStrings.inLibrary)}</span>
+          {:else}
+            <button type="button" class="rs-save" data-testid="roam-save" data-state={saveState} disabled={saveState === 'saving'} onclick={() => card !== null && void saveToLibrary(card.set.setId)} use:hoverClickSounds={{ tag: 'roam-save', enabled: saveState === 'save' }}>
+              {saveState === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}
+            </button>
+          {/if}
+        </div>
+      {/if}
     {:else}
       <div class="rs-state" data-testid="roam-{listState}">
         {#if showFailed}
@@ -557,7 +614,7 @@
           <button type="button" class="rs-another" onclick={() => void fill()} data-testid="roam-retry"><span class="rs-another-face">{t(RoamStrings.retry)}</span></button>
         {:else if showEmpty}
           <p class="rs-state-text">{t(RoamStrings.empty)}</p>
-          <button type="button" class="rs-another" onclick={() => toggleDrawer('tuning')} data-testid="roam-open-tuning"><span class="rs-another-face">{t(RoamStrings.tuning)}</span></button>
+          <button type="button" class="rs-another" onclick={() => toggleDrawer('tuning')} data-testid="roam-open-tuning"><span class="rs-another-face">{t(RoamStrings.relaxFilters)}</span></button>
         {:else}
           <p class="rs-state-text rs-loading">{t(RoamStrings.loading)}</p>
         {/if}
@@ -566,9 +623,18 @@
   </section>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {cacheLimit} onCacheLimit={setCacheLimit} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
-    <RoamHistoryDrawer entries={history} {localIds} onReplay={(e) => void replayHistory(e)} onRedownload={redownloadHistory} onClose={() => toggleDrawer('history')} />
+    <RoamHistoryDrawer
+      entries={history}
+      {localIds}
+      {cacheIds}
+      {savingIds}
+      onReplay={(e) => void replayHistory(e)}
+      onSave={(e) => void saveToLibrary(e.setId)}
+      onRedownload={(e) => void redownloadHistory(e)}
+      onClose={() => toggleDrawer('history')}
+    />
   {:else if drawer === 'mods'}
     <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
   {/if}
@@ -696,6 +762,12 @@
   }
 
   .rs-trip {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+  }
+
+  .rs-position {
     color: var(--text-primary);
     font-weight: var(--font-weight-semibold);
     white-space: nowrap;
@@ -843,6 +915,17 @@
     }
   }
 
+  /* 「试过」：开过局、没打到结算的卡。小徽标（`--radius-badge`），石墨底、次级文字，不抢推荐理由的色条。 */
+  .rs-tried {
+    padding: 0 calc(var(--ss-u) * 6);
+    border-radius: var(--radius-badge);
+    background: var(--surface-5);
+    color: var(--text-secondary);
+    font-size: calc(var(--ss-u) * 11.5);
+    font-weight: var(--font-weight-semibold);
+    line-height: calc(var(--ss-u) * 18);
+  }
+
   .rs-previewing {
     color: var(--text-muted);
     font-weight: var(--font-weight-medium);
@@ -950,6 +1033,39 @@
     grid-template-columns: 3fr 2fr;
     gap: calc(var(--ss-u) * 16);
     margin-top: calc(var(--ss-u) * 26);
+  }
+
+  /* 保存到曲库：开始 / 换一首下面一行安静的文字钮（下划线，同巡航记录的行内动作），不和两颗主按钮抢。 */
+  .rs-save-row {
+    margin-top: calc(var(--ss-u) * 14);
+  }
+
+  .rs-save {
+    padding: calc(var(--ss-u) * 4) 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-strong);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: calc(var(--ss-u) * 14);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .rs-save:hover:not(:disabled) {
+    border-bottom-color: var(--accent);
+  }
+
+  .rs-save:disabled {
+    color: var(--text-secondary);
+    cursor: default;
+  }
+
+  .rs-save.is-done {
+    display: inline-block;
+    border-bottom-color: transparent;
+    color: var(--text-secondary);
+    cursor: default;
   }
 
   .rs-start,

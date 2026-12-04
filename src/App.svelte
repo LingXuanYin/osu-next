@@ -55,6 +55,7 @@
   import type { StoredScoreRecord } from './scores/types.ts'
   import { loadLeaderboardHistory } from './scores/gameplayLeaderboardHistory.ts'
   import { library } from './storage/library.ts'
+  import { roamCache, setSource } from './roam/appRoamCache.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -90,7 +91,7 @@
   import { jukebox } from './shell/jukebox.ts'
   import { resultsTrack } from './screens/results/resultsTrack.ts'
   import { createResultsTrackExits, handOffIfEnteringResults, wireResultsTrack } from './screens/results/resultsTrackWiring.ts'
-  import { previews } from './mirror/appMirror.ts'
+  import { previews, subscribeLocalSetIds } from './mirror/appMirror.ts'
   import { syncJukeboxToLibrary } from './shell/jukeboxLibrarySync.ts'
   import { registerBeatFrameProperties } from './shell/beatSync.ts'
   import { physicalKeyFromKeyboardEvent } from './settings/inputEvents.ts'
@@ -101,8 +102,8 @@
   import { peekPresentRequest, presentRequestKeepsOverlays, subscribePresentRequests } from './shell/presentBeatmap.ts'
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   import RoamStage from './screens/roam/RoamStage.svelte'
-  import { existingAppRoam, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
-  import { backTargetAfterPlay, libraryDifficultyOf, type PlayOrigin } from './screens/roam/roamStageModel.ts'
+  import { existingAppRoam, saveRoamSetToLibrary, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
+  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, roamSaveStateOf, type PlayOrigin, type RoamSaveState } from './screens/roam/roamStageModel.ts'
   import { SetArchiveCache } from './screens/songSelectArchiveCache.ts'
   import { syncActiveModsToRuleset } from './mods/activeMods.ts'
   import { get } from 'svelte/store'
@@ -313,16 +314,18 @@
     return roam.session.subscribe(read)
   })
 
-  /** 实况局放行那一刻（`handleLoaderRelease`）：会话按这一局是不是 current 卡决定预下载下一张（引擎 `onGameplayStarted`）。 */
+  /** 放行那一刻（`handleLoaderRelease`）：会话按这一局是不是 playing 卡决定预下载下一张（引擎 `onGameplayStarted`）。
+   *  实况局与 Autoplay 局都接，看回放不接（`roamHookApplies`）：只接实况局时 AT 局永远不前进（#87）。 */
   function roamGameplayStarted(): void {
-    if (!roamSessionAlive() || screen.name !== 'play' || lastPlay?.kind !== 'live') return
+    if (!roamSessionAlive() || screen.name !== 'play' || !roamHookApplies(lastPlay?.kind)) return
     existingAppRoam()?.session.onGameplayStarted({ md5: screen.beatmapMd5 ?? '', beatmapId: screen.beatmap.metadata.beatmapId, mods: [...screen.mods] })
   }
 
-  /** 实况局进结算页（`handleFinish`）：是 current 卡就标已玩、写历史、补新卡（引擎 `onResults`）；漫游台开的局记进本趟的准确率。 */
+  /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
+   *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
   function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number): void {
-    if (!roamSessionAlive() || lastPlay?.kind !== 'live') return
-    if (playOrigin === 'roam') recordRoamTripResult(accuracy)
+    if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(accuracy)
     existingAppRoam()
       ?.session.onResults({ md5, beatmapId, mods: [...mods] })
       .catch((error: unknown) => console.error('[roam] recording the result failed', error))
@@ -376,7 +379,55 @@
   /** 这一局（以及它的重试、结算页 Next）是从哪一屏开的：离开游玩 / 结算时据此回漫游台或选歌页（`backTargetAfterPlay`）。 */
   let playOrigin = $state<PlayOrigin>('select')
   /** 漫游开局读归档用的单份缓存（同选歌页的 `SetArchiveCache`：最多一集）。 */
-  const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await library.raw.get(setId))?.data ?? null })
+  // #87：漫游开的那一集可能在漫游缓存里（不在谱面库），按 id 读一集一律经 `setSource`（先库、再缓存）。
+  const roamArchives = new SetArchiveCache({ readRaw: async (setId) => (await setSource.rawOf(setId))?.data ?? null })
+  /** #87：漫游缓存里正在玩 / 结算页上的那一集钉住（LRU 不淘汰它）；离开游玩与结算时松开。 */
+  let roamPlayPin: number | null = null
+  function setRoamPlayPin(onlineSetId: number | null): void {
+    if (roamPlayPin === onlineSetId) return
+    if (roamPlayPin !== null) roamCache.unpin(roamPlayPin, 'playing')
+    roamPlayPin = onlineSetId
+    if (onlineSetId !== null) roamCache.pin(onlineSetId, 'playing')
+  }
+  /** #87：漫游台开的这一局是哪个在线集合（暂停菜单与结算页的「保存到曲库」读它）；不是漫游开的局为 `null`。 */
+  let roamPlayOnline = $state<number | null>(null)
+  $effect(() => {
+    if (screen.name !== 'play' && screen.name !== 'results')
+      untrack(() => {
+        setRoamPlayPin(null)
+        roamPlayOnline = null
+      })
+  })
+  // 保存按钮的状态要跟着谱面库与漫游缓存走（存完变「已在曲库」）。只在有漫游局时订阅：没开过漫游的会话不读缓存。
+  let roamLibraryIds = $state<ReadonlySet<number>>(new Set())
+  let roamCacheIds = $state<ReadonlySet<number>>(new Set())
+  let roamSavingIds = $state<ReadonlySet<number>>(new Set())
+  $effect(() => {
+    const online = roamPlayOnline
+    if (online === null) return
+    const read = (): void => {
+      roamCacheIds = roamCache.ids()
+      roamSavingIds = roamCache.saving(online) ? new Set([online]) : new Set()
+    }
+    read()
+    const offCache = roamCache.subscribe(read)
+    const offLocal = subscribeLocalSetIds((ids) => (roamLibraryIds = ids))
+    return () => {
+      offCache()
+      offLocal()
+    }
+  })
+  const roamSaveView = $derived<RoamSaveState | undefined>(
+    roamPlayOnline === null ? undefined : roamSaveStateOf(roamPlayOnline, roamLibraryIds, roamCacheIds, roamSavingIds.has(roamPlayOnline)),
+  )
+  function handleRoamSave(): void {
+    const online = roamPlayOnline
+    if (online === null) return
+    // 游玩中（暂停菜单）点的：导入等游玩闸门，到结算才跑。
+    void saveRoamSetToLibrary(online).then((result) => {
+      if (result === 'failed') void pushError(t(RoamStrings.saveFailed))
+    })
+  }
   let roamStarting = false
 
   /**
@@ -388,7 +439,7 @@
     if (roamStarting || screen.name === 'play') return
     roamStarting = true
     try {
-      const meta = await library.meta.get(librarySetId)
+      const meta = await setSource.metaOf(librarySetId)
       const entry = meta ? libraryDifficultyOf(meta.sets, target.beatmapId, target.md5) : undefined
       if (!entry) {
         pushError(t(RoamStrings.playFailed))
@@ -407,6 +458,8 @@
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
       playOrigin = 'roam'
       setRoamSessionAlive(true)
+      setRoamPlayPin(roamCache.onlineIdOf(librarySetId))
+      roamPlayOnline = roamCache.onlineIdOf(librarySetId) ?? (entry.beatmapSetId > 0 ? entry.beatmapSetId : null)
       await handleStart({
         ...materials,
         mods: [...acronyms],
@@ -1377,7 +1430,7 @@
    */
   async function loadStoredStarRating(setId: string, difficultyFilename: string, session: number): Promise<void> {
     try {
-      const meta = await library.meta.get(setId)
+      const meta = await setSource.metaOf(setId)
       if (session !== playSession) return
       const entry = meta?.sets.find((d) => d.difficultyFilename === difficultyFilename)
       const stored = entry?.starRating ?? 0
@@ -1398,7 +1451,7 @@
     try {
       await awaitPendingScoreSave()
       const history = await loadLeaderboardHistory(
-        { scores: scoreStore, library: library.meta },
+        { scores: scoreStore, library: setSource.meta },
         { setId, difficultyFilename, mods },
       )
       if (session === playSession) playLeaderboardHistory = history
@@ -1616,7 +1669,7 @@
     mods: readonly string[],
     modSettings: SelectedModSettings,
   ): Promise<number | null> {
-    const meta = await library.meta.get(setId)
+    const meta = await setSource.metaOf(setId)
     const entry = meta?.sets.find((d) => d.difficultyFilename === difficultyFilename)
     return resolveDetailStarRating(
       { cache: beatmapDifficultyCache, calculate: calculateStarRatingForDisplay },
@@ -2035,6 +2088,8 @@
   async function handleBackToSelect(sound: 'exit' | 'makeCurrent' | 'none' = 'exit', reason: 'back' | 'present' = 'back'): Promise<void> {
     // #87 PR-C：漫游台开的局（含重试、Next）退出来回漫游台，不回选歌页（`backTargetAfterPlay`）。
     const target = backTargetAfterPlay(playOrigin, reason)
+    // #87：没到结算就离开游玩（暂停菜单退出、失败后退出、过渡屏 Esc、装配失败）：流不前进，那张卡留在台上标「试过」。
+    if (screen.name === 'play' && roamSessionAlive() && roamHookApplies(lastPlay?.kind)) existingAppRoam()?.session.abandon()
     resultsExits.leaving() // #17 PR-1：下面要等落库，结算页那条音轨不等，点了就停（并关掉音轨控制，直到下面还租约）
     if (sound === 'exit') playScreenExitSound({ kind: 'exit' })
     else if (sound === 'makeCurrent') playScreenExitSound({ kind: 'makeCurrent', target: 'select' })
@@ -2245,6 +2300,8 @@
           restartCount={playRestartCount}
           automaticSkipIntro={playRestart === 'quick'}
           leaderboardHistory={playLeaderboardHistory}
+          roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
+          onRoamSave={handleRoamSave}
         />
       {/key}
     {/if}
@@ -2297,6 +2354,8 @@
     nextRoam={nextRoamView}
     backToRoam={!screen.detail && playOrigin === 'roam'}
     onNextRoam={() => void handleRoamNext()}
+    roamSave={!screen.detail && playOrigin === 'roam' ? roamSaveView : undefined}
+    onRoamSave={handleRoamSave}
     onBack={() => handleBackToSelect().catch(ignoreReportedStorageFailure)}
     onExited={() => (selectCovered = false)}
   />

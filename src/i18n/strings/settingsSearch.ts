@@ -43,6 +43,9 @@ export const SettingsSearchStrings = {
   maintenanceRestoreHiddenTerms: msg('settings.search.terms.maintenance_restore_hidden', 'restore|hidden|unhide|difficulty'),
   maintenanceDeleteBeatmaps: msg('settings.search.item.maintenance_delete_beatmaps', 'Delete ALL beatmaps'),
   maintenanceDeleteBeatmapsTerms: msg('settings.search.terms.maintenance_delete_beatmaps', 'delete|remove|beatmap'),
+  /** #87：漫游缓存上限（官方没有，本仓自己的设置项）。 */
+  roamCacheLimit: msg('settings.search.item.roam_cache_limit', 'Roam cache size'),
+  roamCacheLimitTerms: msg('settings.search.terms.roam_cache_limit', 'roam|cache|download|limit'),
   maintenanceDeleteSkins: msg('settings.search.item.maintenance_delete_skins', 'Delete ALL skins'),
   maintenanceDeleteSkinsTerms: msg('settings.search.terms.maintenance_delete_skins', 'delete|remove|skin'),
   maintenanceDeleteScores: msg('settings.search.item.maintenance_delete_scores', 'Delete ALL scores'),

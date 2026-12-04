@@ -18,6 +18,8 @@ import { createCandidatePool, DEFAULT_PAGE_BUDGET, waterLevelFor, type Candidate
 import { buildProfile } from './profile.ts'
 import { createRoamSearcher } from './query.ts'
 import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
+import { roamCache, setRoamCacheLivePins } from './appRoamCache.ts'
+import { clearRoamData, type SaveResult } from './roamCache.ts'
 import { sanitizeRoamFilters } from './types.ts'
 import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
 import { officialCoverUrl, officialPreviewUrl } from '../mirror/adapters.ts'
@@ -82,19 +84,53 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     pool,
     loadProfile: async () => {
       const filters = currentRoamFilters()
-      return buildProfile(await listAllScores(scoreStore), await library.meta.values(), filters.mode, filters.maniaKeys)
+      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys)
     },
     filters: currentRoamFilters,
     random: () => Math.random(),
     downloads: roamDownloads,
+    // 排序时算 spent 的只有谱面库（漫游缓存里的不算「库里已有」）。
     localSetIds: currentLocalSetIds,
-    findLibrarySetId: async (onlineSetId) => librarySetIdOf(await library.meta.values(), onlineSetId),
-    present: options.present,
+    findSet: setIdForOnline,
+    present: (setId, o) => {
+      // 开局：缓存里的那一集算「刚用过」（LRU）。
+      const online = roamCache.onlineIdOf(setId)
+      if (online !== null) void roamCache.touch(online).catch((error: unknown) => console.error('[roam] touching the roam cache failed', error))
+      options.present(setId, o)
+    },
+    onAdvance: () => advanceRoamTrip(),
     snapshots,
     history,
     now: () => Date.now(),
   })
+  // 缓存的钉子：在播的卡、正在跑的局、预下载的下一张（现读会话）；换上台的卡算「刚用过」。
+  const live = session
+  setRoamCacheLivePins(() => live.holdSetIds())
+  let lastOnAir: number | null = null
+  live.subscribe(() => {
+    const onAir = live.list()[0]?.set.setId ?? null
+    if (onAir !== null && onAir !== lastOnAir && roamCache.has(onAir)) void roamCache.touch(onAir).catch((error: unknown) => console.error('[roam] touching the roam cache failed', error))
+    lastOnAir = onAir
+  })
   return { session, pool, history }
+}
+
+/** 画像要的难度字段：谱面库 ∪ 漫游缓存 ∪ 墓碑（被淘汰的集合上的成绩照样算）。 */
+async function profileMetas() {
+  return [...(await library.meta.values()), ...(await roamCache.profileMetas())]
+}
+
+/** 在线集合号 → 能开局的那一份的 id：谱面库优先，再漫游缓存；都没有为 `null`。 */
+export async function setIdForOnline(onlineSetId: number): Promise<string | null> {
+  const libraryId = librarySetIdOf(await library.meta.values(), onlineSetId)
+  if (libraryId !== null) return libraryId
+  await roamCache.load()
+  return roamCache.idOf(onlineSetId)
+}
+
+/** 「保存到曲库」（漫游台、暂停菜单、结算页、巡航记录）：缓存里的字节走正常导入，不重新下载。 */
+export function saveRoamSetToLibrary(onlineSetId: number): Promise<SaveResult> {
+  return roamCache.saveToLibrary(onlineSetId)
 }
 
 // ---- 全站一份（第一次打开漫游时才建） ----------------------------------------------------------------------------------------
@@ -137,10 +173,18 @@ export function appRoam(): AppRoam {
 
 // ---- 本趟（#87 PR-C）：从主菜单进漫游台算一趟，打完的每一局记一个准确率；漫游台的状态条与「巡航记录」读它 --------------------------------
 let tripAccuracies: number[] = []
+/** #87：本趟流前进了几格（玩过、跳过都算）；状态条的「第 N 首」= 它 + 1。不读会话快照里的 consumed：那是跨趟累计的。 */
+let tripAdvances = 0
 const tripListeners = new Set<() => void>()
 export const currentTripAccuracies = (): readonly number[] => tripAccuracies
+export const currentTripPosition = (): number => tripAdvances + 1
 export function resetRoamTrip(): void {
   tripAccuracies = []
+  tripAdvances = 0
+  for (const l of [...tripListeners]) l()
+}
+function advanceRoamTrip(): void {
+  tripAdvances += 1
   for (const l of [...tripListeners]) l()
 }
 /** 漫游的一局进了结算页（`App.svelte` 的 `roamResults`）：准确率 0..1。 */
@@ -172,32 +216,28 @@ export function subscribeRoamSessionAlive(listener: () => void): () => void {
 }
 
 /**
- * 设置里的维护动作（删全部谱面、删全部成绩）连同漫游的两个库一起清：历史与会话快照（漫游历史里记的是玩过、下过哪些谱面，谱面与成绩都删了，它也不该留着）。
+ * 设置里的维护动作（删全部谱面、删全部成绩）连同漫游的库一起清：历史与会话快照（漫游历史里记的是玩过、下过哪些谱面，谱面与成绩都删了，它也不该留着），
+ * 删全部谱面再加漫游缓存与墓碑，删全部成绩再加墓碑。
  * 内存里的会话一并作废（否则它下一次 `persist()` 又把快照写回去）；之后再打开漫游是全新的一份。没打开过漫游时同样能清（库在这里按需打开）。
  */
-export async function deleteAllRoamData(): Promise<void> {
+export async function deleteAllRoamData(kind: 'beatmaps' | 'scores'): Promise<void> {
   instance?.session.dispose()
   instance = null
   setRoamSessionAlive(false)
   resetRoamTrip()
   for (const l of [...resetListeners]) l()
-  const history = roamHistoryStore()
-  const snapshots = roamSnapshotStore()
-  for (const key of await history.keys()) await history.del(key)
-  for (const key of await snapshots.keys()) await snapshots.del(key)
+  // #87：删全部谱面连带清漫游缓存与墓碑；删全部成绩连带清墓碑（`clearRoamData`）。
+  await clearRoamData(kind, { history: roamHistoryStore(), snapshots: roamSnapshotStore(), cache: roamCache })
 }
 
 /** 「按成绩建议」：按本地成绩（当前过滤的模式与键数）算出的星级区间；样本不够（`MIN_PROFILE_SAMPLES`）时 `null`。只读本地库，不联网。 */
 export async function suggestRoamStars(): Promise<readonly [number, number] | null> {
   const filters = currentRoamFilters()
-  const profile = buildProfile(await listAllScores(scoreStore), await library.meta.values(), filters.mode, filters.maniaKeys)
+  const profile = buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys)
   return profile.suggestedStars
 }
 
-/** 在线集合号 → 库里的集合 id（历史里「在选歌页打开」用）；库里没有为 `null`。 */
-export async function librarySetIdForOnline(onlineSetId: number): Promise<string | null> {
-  return librarySetIdOf(await library.meta.values(), onlineSetId)
-}
+
 
 /** 历史条目 → 下载管理要的卡（「重新下载」用；历史里没存封面与状态，封面取官方地址，状态只是占位，下载不读它）。 */
 export function listingCardOfHistory(entry: RoamHistoryEntry): ListingCard {

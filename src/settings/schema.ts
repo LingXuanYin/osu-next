@@ -327,6 +327,9 @@ export const SETTINGS_SCHEMA = {
   /** 漫游的过滤条件：一个对象键（不拆成数值键，数值键要求官方精度）。读回来的值是原样对象，用之前先过 `sanitizeRoamFilters`（`src/roam/types.ts`）。
    *  消费者：`src/roam/`（引擎，PR-A 不接线）。 */
   roamFilters: def('roamFilters', DEFAULT_ROAM_FILTERS as RoamFilters, 'singleton', false, 'roam'),
+  /** #87：漫游缓存最多留几集（整数 1–20，缺省 3；超过就按 LRU 淘汰，`src/roam/roamCache.ts`）。读回来先过 `sanitizeRoamCacheLimit`。
+   *  官方没有这一项，精度 1 是本仓自定的（整数）。读写方：设置页「维护 → 谱面」、漫游调谐抽屉、`src/roam/appRoamCache.ts`。 */
+  roamCacheLimit: def('roamCacheLimit', 3, 'singleton', false, 'roam', 1),
 } as const
 
 export type SettingsSchema = typeof SETTINGS_SCHEMA

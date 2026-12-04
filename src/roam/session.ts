@@ -1,13 +1,21 @@
-// #87 漫游会话：推荐列表（只加不换）、current、开局时预下载下一张、结算页的 Next。会话的生命期只在内存里；快照只用来在用户再次打开漫游时把列表摆回来
-// （`restore` 不发任何请求）。网络、库、信箱、存储、时钟、随机数都由调用方注入，本文件不 import 任何 `.svelte`，不直接调 `fetch`。
+// #87 漫游会话：一条只进不退的「流」。`list[0]` 是在播（on air）的卡，`list[1..]` 是接下来的；玩过、跳过的卡进 `consumed`，本会话不再出现。
+// 会话的生命期只在内存里；快照只用来在用户再次打开漫游时把列表摆回来（`restore` 不发任何请求）。网络、库、信箱、存储、时钟、随机数都由调用方注入，
+// 本文件不 import 任何 `.svelte`，不直接调 `fetch`。
+//
+// 流游标（#87 跟进）：唯一的修改入口是 `advance(card, outcome)`：把卡移出列表、记进 `consumed`、补位、存快照、通知。调用方：
+//   · 结算（`onResults`）：任何一类局（实况、Autoplay）都算，只有看回放不算（`App.svelte` 的 `roamHookApplies`）；
+//   · 跳过（舞台的「换一首」、结算页 Next 时预下载失败的那张）。
+// 暂停菜单退出、失败后退出、过渡屏 Esc 不前进（`abandon`）：卡留在台上，标「试过」。`next()` 就是开 `list[0]`（前进已在结算时发生）。
+// `playing` 是正在跑的那一局开自哪张卡；巡航记录的「再玩一次」不经引擎，`playing` 为空，游标不动。
 //
 // 移植自 lEttEr93/OsuRoam（MIT，`THIRD-PARTY-NOTICES.md`；参照提交 821df7221c27d4fbada7289fbaf65908a5b57f38）：
-//   · 两档候选与补位顺序（没给过的严格条件 -> 放宽 tag -> 给过的）← `MainWindow.xaml.cs:1840-1880`（`publishPoolAsync` 里的 fresh / spent 分档与补位）
-//   · 只加不换：补进列表只从尾部加，已上屏的卡只在玩过 / 跳过 / Next 时离开 ← `MainWindow.xaml.cs:1973-2012`（`fillPool`）
+//   · 两档候选与补位顺序（没给过的严格条件 -> 放宽 tag -> 库里已有的）← `MainWindow.xaml.cs:1840-1880`（`publishPoolAsync` 里的 fresh / spent 分档与补位）
+//   · 只加不换：补进列表只从尾部加，已上屏的卡只在玩过 / 跳过时离开 ← `MainWindow.xaml.cs:1973-2012`（`fillPool`）
 //   · 预下载的目标与优先级（正在玩 / 已预约的下一首优先；失败过一次不自动重试，免得失败即重试的死循环）← `Services/PoolDownloadPlanner.cs:15-60`
 //   · 在途下载该不该取消，判据是「卡片是否还在列表里」而不是「待下载清单」← `Services/PoolDownloadPlanner.cs:44-53`（`ShouldCancel`）的教训（线上出现过每秒 2800 次取消的循环）
 //   · 「开局时预下载下一首、出结算画面时导入」← 上游 README；本仓不用为此写代码，导入本来就被游玩闸门挡到结算页（`src/storage/importGate.ts`）。
-// 偏离：一次只预下载 1 张（上游整池预下），无视频版优先由下载管理沿用 `listingNoVideo`；漫游下载的集合在历史里标 `viaRoam`（只标记，不自动删）。
+// 偏离：一次只预下载 1 张（上游整池预下），无视频版优先由下载管理沿用 `listingNoVideo`；漫游下载的集合在历史里标 `viaRoam`。
+// 有意偏离官方，见 #87：本会话玩过、跳过的集合永不再给（上游把给过的作为最后一档再给，`MainWindow.xaml.cs:1843-1880`）；池耗尽时显示空状态。
 
 import { appendOnly, rankCandidates, seededRandom, type RankContext } from './rank.ts'
 import type { ListingCard } from '../mirror/types.ts'
@@ -20,10 +28,12 @@ import type { RoamCard, RoamFilters, RoamPlayInfo, RoamSet } from './types.ts'
 export type NextPhase = 'none' | 'preparing' | 'ready' | 'failed'
 /** `cancelled`（#87 PR-C）：下载中被玩家取消（通知卡的关闭钮走 `downloadManager.cancel`），不是失败：界面回到空闲，不报「下载失败」。 */
 export type PlayResult = 'started' | 'failed' | 'cancelled' | 'ignored'
+/** 卡离开流的原因（PR ① 只有这两种；电台的 `listened`、辅助局的 `assisted` / `auto` 在后续 PR）。 */
+export type ConsumeOutcome = 'played' | 'skipped'
 
 /** 下载管理（`DownloadManager`）里漫游用得到的那一部分。`source` 让 PR-B 把漫游下载和谱面列表的 `presentAfterDownload` 隔开。 */
 export interface RoamDownloads {
-  /** 返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错；对同一集合重复请求返回同一次下载。成败看库里有没有，不看它。 */
+  /** 返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错；对同一集合重复请求返回同一次下载。成败看「可用」里有没有，不看它。 */
   request(card: ListingCard, source: 'roam'): Promise<void>
   cancel(setId: number): void
   viewOf(setId: number): RoamDownloadView | null
@@ -36,7 +46,17 @@ export interface RoamDownloadView {
   readonly progress: number | null
 }
 
+/** 快照（第 2 版）：在播与接下来的卡、本会话消费过的集合、试过的集合、漫游请求过下载的集合。 */
 export interface RoamSessionSnapshot {
+  readonly version: 2
+  readonly list: readonly RoamCard[]
+  readonly consumedSetIds: readonly number[]
+  readonly triedSetIds: readonly number[]
+  readonly downloadedSetIds: readonly number[]
+}
+
+/** 第 1 版快照（游标改写之前）：`played` 与 `skipped` 合进 `consumed`，`current` 丢掉（刷新后没有在跑的局）。 */
+interface LegacySnapshot {
   readonly list: readonly RoamCard[]
   readonly current: RoamCard | null
   readonly skippedSetIds: readonly number[]
@@ -45,8 +65,16 @@ export interface RoamSessionSnapshot {
 }
 
 export interface RoamSession {
+  /** `list[0]` 是在播的卡。 */
   list(): readonly RoamCard[]
-  current(): RoamCard | null
+  /** 正在跑的那一局开自哪张卡；没有在跑的漫游局时为 `null`。 */
+  playing(): RoamCard | null
+  /** 本会话玩过、跳过的集合（永不再给）。 */
+  consumedSetIds(): ReadonlySet<number>
+  /** 开过局、但没打到结算就退出的集合（卡留在台上，标「试过」）。 */
+  triedSetIds(): ReadonlySet<number>
+  /** 此刻要留在漫游缓存里的集合：在播的卡、正在跑的局、开局时预下载的下一张（缓存的 LRU 不淘汰它们）。 */
+  holdSetIds(): number[]
   /** 结算页 Next 的状态：`preparing` 时带下载进度（0..1，未知为 `null`）。 */
   nextPhase(): { phase: NextPhase; progress: number | null }
   /** 最近一次开局的 mod 缩写（漫游浮层与结算页显示用）；引擎只原样保存。 */
@@ -62,14 +90,16 @@ export interface RoamSession {
   retainMode(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
-  /** ▶：没下载就先下载（来源 roam），导入完再 present `{ beatmapId, start: true }`。 */
+  /** ▶：不可用（库里、缓存里都没有）就先下载（来源 roam），好了再 present `{ beatmapId, start: true }`。 */
   play(beatmapId: number): Promise<PlayResult>
   skip(beatmapId: number): Promise<void>
-  /** 开局：命中 current 就预下载下一张。 */
+  /** 在跑的那一局没到结算就离开（暂停菜单退出、失败后退出、过渡屏 Esc）：不前进，卡留在台上标「试过」。 */
+  abandon(): void
+  /** 开局：命中 playing 就预下载下一张。 */
   onGameplayStarted(info: RoamPlayInfo): void
-  /** 结算：命中 current 就标已玩、写历史、移出列表。 */
+  /** 结算：命中 playing 就前进（`played`）、写历史。 */
   onResults(info: RoamPlayInfo): Promise<void>
-  /** 结算页的 Next：预下载的那张好了就直接开；还在下载就等；失败就跳过换下一张。 */
+  /** 结算页的 Next：开 `list[0]`。它是预下载失败的那张就先跳过它；还在下载就等。 */
   next(): Promise<PlayResult>
   listHistory(): Promise<RoamHistoryEntry[]>
   subscribe(listener: () => void): () => void
@@ -86,11 +116,14 @@ export interface RoamSessionDeps {
   /** 只在创建时抽一个种子；排序用从它派生的序列。 */
   random(): number
   downloads: RoamDownloads
-  /** 库里已有的在线集合号。 */
+  /** 谱面库里已有的在线集合号（排序时算 spent，垫底）。 */
   localSetIds(): ReadonlySet<number>
-  findLibrarySetId(onlineSetId: number): Promise<string | null>
+  /** 在线集合号 → 能开局的那一份的 id（库 id 或缓存 id，`src/storage/setSource.ts` 两边都认）；都没有为 `null`（要下载）。 */
+  findSet(onlineSetId: number): Promise<string | null>
   /** 写「呈现谱面」信箱。 */
-  present(librarySetId: string, options: { beatmapId: number; md5: string; start: true }): void
+  present(setId: string, options: { beatmapId: number; md5: string; start: true }): void
+  /** 流前进了一格（本趟的「第 N 首」据此计数）。 */
+  onAdvance?(card: RoamCard, outcome: ConsumeOutcome): void
   snapshots: KvStore<RoamSessionSnapshot>
   history: RoamHistory
   now(): number
@@ -123,22 +156,39 @@ const isCard = (v: unknown): v is RoamCard => {
 function isSnapshot(v: unknown): v is RoamSessionSnapshot {
   const s = v as RoamSessionSnapshot | null
   return (
+    typeof s === 'object' && s !== null && s.version === 2 && Array.isArray(s.list) && s.list.every(isCard) &&
+    isNumArray(s.consumedSetIds) && isNumArray(s.triedSetIds) && isNumArray(s.downloadedSetIds)
+  )
+}
+function isLegacySnapshot(v: unknown): v is LegacySnapshot {
+  const s = v as LegacySnapshot | null
+  return (
     typeof s === 'object' && s !== null && Array.isArray(s.list) && s.list.every(isCard) && (s.current === null || isCard(s.current)) &&
     isNumArray(s.skippedSetIds) && isNumArray(s.playedSetIds) && isNumArray(s.downloadedSetIds)
   )
 }
 
+/** 读回来的快照（任一版本）→ 第 2 版；形状不对为 `null`。旧版的「玩过」「跳过」合进 `consumed`，列表里已被消费的卡撤掉（旧版会把玩过的集合再补回列表）。 */
+export function normalizeSnapshot(raw: unknown): RoamSessionSnapshot | null {
+  if (isSnapshot(raw)) return raw
+  if (!isLegacySnapshot(raw)) return null
+  const consumed = [...new Set([...raw.playedSetIds, ...raw.skippedSetIds])]
+  const gone = new Set(consumed)
+  return { version: 2, list: raw.list.filter((c) => !gone.has(c.set.setId)), consumedSetIds: consumed, triedSetIds: [], downloadedSetIds: [...raw.downloadedSetIds] }
+}
+
 export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   let list: RoamCard[] = []
-  let cur: RoamCard | null = null
-  const skipped = new Set<number>()
-  const played = new Set<number>()
+  let playing: RoamCard | null = null
+  const consumed = new Set<number>()
+  const tried = new Set<number>()
   /** 漫游请求过下载的集合（含预下载）：历史里标 `viaRoam`。 */
   const downloaded = new Set<number>()
   let profile: RoamProfile = EMPTY_PROFILE
   let profileStale = true
   let lastWater: WaterResult = 'full'
   let mods: readonly string[] = []
+  /** 开局时预下载的那张（`playing` 之后的第一张；结算前进之后它就是 `list[0]`）。 */
   let target: RoamCard | null = null
   let phase: NextPhase = 'none'
   let prefetchToken = 0
@@ -157,7 +207,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
   const persist = (): void => {
     if (disposed) return
-    const snapshot: RoamSessionSnapshot = { list, current: cur, skippedSetIds: [...skipped], playedSetIds: [...played], downloadedSetIds: [...downloaded] }
+    const snapshot: RoamSessionSnapshot = { version: 2, list, consumedSetIds: [...consumed], triedSetIds: [...tried], downloadedSetIds: [...downloaded] }
     // 写失败已由存储边界上报（出卡片）；快照只是方便，丢了不影响会话，这里只接住拒绝。
     void deps.snapshots.set(SNAPSHOT_KEY, snapshot).catch(() => {})
   }
@@ -169,7 +219,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   /** `retainMode` 上一次见到的模式（换了才让池重新翻）。 */
   let lastMode = deps.filters().mode
   const sameCard = (a: RoamCard, b: RoamCard): boolean => a.diff.beatmapId === b.diff.beatmapId
-  const cardOf = (beatmapId: number): RoamCard | null => list.find((c) => c.diff.beatmapId === beatmapId) ?? (cur?.diff.beatmapId === beatmapId ? cur : null)
+  const cardOf = (beatmapId: number): RoamCard | null => list.find((c) => c.diff.beatmapId === beatmapId) ?? null
   const matches = (info: RoamPlayInfo, card: RoamCard): boolean =>
     (info.md5 !== '' && info.md5 === card.diff.md5) || (info.beatmapId !== undefined && info.beatmapId === card.diff.beatmapId)
 
@@ -177,14 +227,14 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     return {
       filters: deps.filters(),
       profile,
-      excludeSetIds: new Set([...list.map((c) => c.set.setId), ...(cur ? [cur.set.setId] : []), ...skipped]),
-      spentSetIds: new Set([...deps.localSetIds(), ...played]),
+      excludeSetIds: new Set([...list.map((c) => c.set.setId), ...(playing ? [playing.set.setId] : []), ...consumed]),
+      spentSetIds: deps.localSetIds(),
       random: seededRandom(seed),
       relaxTags,
     }
   }
 
-  /** 补位顺序（上游）：没给过的严格条件 -> 放宽 tag -> 给过的严格 -> 给过的放宽。只有补给放弃之后才动用后三档。 */
+  /** 补位顺序（上游）：没给过的严格条件 -> 放宽 tag -> 库里已有的严格 -> 库里已有的放宽。只有补给放弃之后才动用后三档。 */
   function refill(allowFallback: boolean): void {
     const pool = deps.pool.sets()
     const strict = rankCandidates(pool, rankContext(false))
@@ -230,13 +280,24 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     prefetchToken += 1
   }
 
-  /** 预下载 current 之后的第一张（一次只一张）。 */
+  /** 唯一的修改入口：卡离开流（玩过 / 跳过），本会话不再出现。 */
+  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[]): Promise<void> {
+    const setId = card.set.setId
+    list = list.filter((c) => !sameCard(c, card))
+    consumed.add(setId)
+    tried.delete(setId)
+    if (outcome === 'played') profileStale = true
+    refill(lastWater !== 'full')
+    changed()
+    deps.onAdvance?.(card, outcome)
+    await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }) })
+  }
+
+  /** 预下载 playing 之后的第一张（一次只一张）。 */
   function prefetch(): void {
-    if (cur === null) return
-    const playing = cur
-    const index = list.findIndex((c) => sameCard(c, playing))
-    const after = index >= 0 ? list.slice(index + 1) : list
-    const next = after.find((c) => c.set.setId !== playing.set.setId) ?? list.find((c) => c.set.setId !== playing.set.setId)
+    if (playing === null) return
+    const from = playing
+    const next = list.find((c) => c.set.setId !== from.set.setId)
     if (next === undefined) {
       clearTarget()
       notify()
@@ -247,24 +308,28 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     if (target !== null && phase === 'preparing' && target.set.setId !== next.set.setId) deps.downloads.cancel(target.set.setId)
     clearTarget()
     target = next
-    if (deps.localSetIds().has(next.set.setId)) {
-      phase = 'ready'
-      notify()
-      return
-    }
     phase = 'preparing'
-    downloaded.add(next.set.setId)
-    changed()
+    notify()
     const token = prefetchToken
-    void deps.downloads
-      .request(listingCardOf(next.set), 'roam')
-      .then(() => deps.findLibrarySetId(next.set.setId))
-      .then(async (libraryId) => {
+    void deps
+      .findSet(next.set.setId)
+      .then(async (existing) => {
         if (token !== prefetchToken) return
-        phase = libraryId === null ? 'failed' : 'ready'
+        if (existing !== null) {
+          // 库里或缓存里已经有：不下载。
+          phase = 'ready'
+          notify()
+          return
+        }
+        downloaded.add(next.set.setId)
+        changed()
+        await deps.downloads.request(listingCardOf(next.set), 'roam')
+        const setId = await deps.findSet(next.set.setId)
+        if (token !== prefetchToken) return
+        phase = setId === null ? 'failed' : 'ready'
         notify()
-        // 进了库就记一笔：玩家可能不玩它（直接退出），「漫游下载的」标记不能漏。
-        if (libraryId !== null) await recordHistory(next, 'recommended', { viaRoam: true })
+        // 下好了就记一笔：玩家可能不玩它（直接退出），「漫游下载的」标记不能漏。
+        if (setId !== null) await recordHistory(next, 'recommended', { viaRoam: true })
       })
       .catch((error: unknown) => {
         console.error('[roam] preparing the next map failed', error)
@@ -276,8 +341,15 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
   const session: RoamSession = {
     list: () => list,
-    current: () => cur,
-    nextPhase: () => ({ phase, progress: phase === 'preparing' && target !== null ? (deps.downloads.viewOf(target.set.setId)?.progress ?? null) : null }),
+    playing: () => playing,
+    consumedSetIds: () => consumed,
+    triedSetIds: () => tried,
+    holdSetIds: () => [...new Set([...(list[0] ? [list[0].set.setId] : []), ...(playing ? [playing.set.setId] : []), ...(target ? [target.set.setId] : [])])],
+    nextPhase: () => {
+      const live = target !== null && list.some((c) => sameCard(c, target!))
+      if (!live) return { phase: 'none', progress: null }
+      return { phase, progress: phase === 'preparing' ? (deps.downloads.viewOf(target!.set.setId)?.progress ?? null) : null }
+    },
     activeMods: () => mods,
 
     freshQualified: () => rankCandidates(deps.pool.sets(), rankContext(false)).filter((c) => c.tier === 'fresh').length,
@@ -313,12 +385,11 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     },
 
     async restore() {
-      const snapshot = await deps.snapshots.get(SNAPSHOT_KEY)
-      if (!isSnapshot(snapshot) || list.length > 0 || cur !== null) return
+      const snapshot = normalizeSnapshot(await deps.snapshots.get(SNAPSHOT_KEY))
+      if (snapshot === null || list.length > 0 || consumed.size > 0 || playing !== null) return
       list = [...snapshot.list]
-      cur = snapshot.current
-      for (const id of snapshot.skippedSetIds) skipped.add(id)
-      for (const id of snapshot.playedSetIds) played.add(id)
+      for (const id of snapshot.consumedSetIds) consumed.add(id)
+      for (const id of snapshot.triedSetIds) tried.add(id)
       for (const id of snapshot.downloadedSetIds) downloaded.add(id)
       notify()
     },
@@ -327,25 +398,30 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const card = cardOf(beatmapId)
       if (card === null) return 'ignored'
       const token = ++playToken
-      cur = card
+      playing = card
       const setId = card.set.setId
-      const local = deps.localSetIds().has(setId)
       // 玩的就是预下载的那张：目标被消费，但它的下载不取消。
       if (target !== null && target.set.setId === setId) clearTarget()
-      if (!local) downloaded.add(setId)
       changed()
+      let found = await deps.findSet(setId)
+      if (token !== playToken || disposed) return 'ignored'
+      const needsDownload = found === null
+      if (needsDownload) {
+        downloaded.add(setId)
+        persist()
+      }
       await recordHistory(card, 'recommended', { viaRoam: downloaded.has(setId) })
-      if (!local) {
+      if (needsDownload) {
         await deps.downloads.request(listingCardOf(card.set), 'roam')
         if (token !== playToken) return 'ignored'
+        found = await deps.findSet(setId)
+        if (token !== playToken || disposed) return 'ignored'
       }
-      const libraryId = await deps.findLibrarySetId(setId)
-      if (token !== playToken) return 'ignored'
-      if (libraryId === null) {
-        // 下载管理的取消分支把状态清回空闲（`setView(setId, null)`），失败分支停在 `failed`：库里没有它、状态又是空闲，就是玩家取消的。
-        return !local && deps.downloads.viewOf(setId) === null && !deps.localSetIds().has(setId) ? 'cancelled' : 'failed'
+      if (found === null) {
+        // 下载管理的取消分支把状态清回空闲（`setView(setId, null)`），失败分支停在 `failed`：哪里都没有它、状态又是空闲，就是玩家取消的。
+        return deps.downloads.viewOf(setId) === null ? 'cancelled' : 'failed'
       }
-      deps.present(libraryId, { beatmapId, md5: card.diff.md5, start: true })
+      deps.present(found, { beatmapId, md5: card.diff.md5, start: true })
       return 'started'
     },
 
@@ -353,10 +429,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const card = cardOf(beatmapId)
       if (card === null) return
       const setId = card.set.setId
-      list = list.filter((c) => !sameCard(c, card))
-      skipped.add(setId)
-      if (cur !== null && sameCard(cur, card)) {
-        cur = null
+      if (playing !== null && sameCard(playing, card)) {
+        playing = null
         playToken += 1
         if (deps.downloads.viewOf(setId) !== null) deps.downloads.cancel(setId)
       }
@@ -364,40 +438,40 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
         if (phase === 'preparing') deps.downloads.cancel(setId)
         clearTarget()
       }
-      refill(lastWater !== 'full')
+      await advance(card, 'skipped')
+    },
+
+    abandon() {
+      if (playing === null) return
+      tried.add(playing.set.setId)
+      playing = null
       changed()
-      await recordHistory(card, 'skipped', { viaRoam: downloaded.has(setId) })
     },
 
     onGameplayStarted(info) {
       mods = info.mods
       notify()
-      if (cur !== null && matches(info, cur)) prefetch()
+      if (playing !== null && matches(info, playing)) prefetch()
     },
 
     async onResults(info) {
-      if (cur === null || !matches(info, cur)) return
-      const card = cur
-      cur = null
-      list = list.filter((c) => !sameCard(c, card))
-      played.add(card.set.setId)
-      profileStale = true
-      refill(lastWater !== 'full')
-      changed()
-      await recordHistory(card, 'played', { viaRoam: downloaded.has(card.set.setId), mods: info.mods })
+      if (playing === null || !matches(info, playing)) return
+      const card = playing
+      playing = null
+      await advance(card, 'played', info.mods)
     },
 
     async next() {
-      const firstPlayable = (): RoamCard | null => list.find((c) => cur === null || !sameCard(c, cur)) ?? null
-      let chosen: RoamCard | null = target !== null && list.some((c) => sameCard(c, target!)) ? target : null
-      if (chosen !== null && phase === 'failed') {
+      // 结算已经前进过：在播的就是下一首。`playing` 没清（这一局没对上结算）时绕开它，免得重开同一张。
+      const onAir = (): RoamCard | null => list.find((c) => playing === null || !sameCard(c, playing)) ?? null
+      let chosen = onAir()
+      if (chosen !== null && target !== null && sameCard(chosen, target) && phase === 'failed') {
         await session.skip(chosen.diff.beatmapId)
-        chosen = null
+        chosen = onAir()
       }
-      chosen ??= firstPlayable()
       if (chosen === null) {
         await session.fill()
-        chosen = firstPlayable()
+        chosen = onAir()
       }
       if (chosen === null) return 'ignored'
       const result = await session.play(chosen.diff.beatmapId)

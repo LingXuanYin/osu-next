@@ -11,6 +11,7 @@ import { createLibraryStore, deleteAllBeatmapSets, type StoredBeatmapSet, type S
 import { restoreAllHiddenDifficulties, type HiddenStore } from './libraryFlags.ts'
 import { afterLocalLibraryChange, notifyLocalLibraryChanged, onLocalLibraryChanged } from './localLibraryChanged.ts'
 import { deleteAllModPresets, saveModPreset, listModPresets, type ModPreset } from '../mods/modPresets.ts'
+import { clearRoamData, createRoamCache, type RoamCacheEntry, type RoamTombstone } from '../roam/roamCache.ts'
 
 function memoryStore<T>(): KvStore<T> {
   const map = new Map<string, T>()
@@ -184,4 +185,57 @@ test('删到一半失败：本地库已变通知照样发出一次（选歌页�
   } finally {
     off()
   }
+})
+
+// #87：删全部谱面 / 删全部成绩连带清漫游的库（`appRoam.ts` 的 `deleteAllRoamData` 调 `clearRoamData`）。
+function roamWorld() {
+  const cacheStore = createLibraryStore(memoryStore<StoredBeatmapSet>(), memoryStore<StoredBeatmapSetMeta>())
+  const lru = memoryStore<RoamCacheEntry>()
+  const tombstones = memoryStore<RoamTombstone>()
+  const history = memoryStore<unknown>()
+  const snapshots = memoryStore<unknown>()
+  const cache = createRoamCache({
+    store: cacheStore,
+    lru,
+    tombstones,
+    whenIdle: async () => {},
+    limit: () => 3,
+    now: () => 1,
+    importToLibrary: async () => {},
+    libraryMetas: async () => [],
+  })
+  return { cacheStore, lru, tombstones, history, snapshots, cache }
+}
+
+async function seedRoam(r: ReturnType<typeof roamWorld>): Promise<void> {
+  await r.cacheStore.raw.set('c1', rawSet('c1'))
+  await r.cacheStore.meta.set('c1', metaSet('c1'))
+  await r.lru.set('42', { onlineSetId: 42, cacheId: 'c1', lastUsedAt: 1 })
+  await r.tombstones.set('41', { onlineSetId: 41, sets: [] })
+  await r.history.set('420', { id: '420' })
+  await r.snapshots.set('current', { version: 2 })
+}
+
+test('#87 删除全部谱面：漫游缓存（字节、索引、LRU）、墓碑、漫游历史与会话快照一并清空', async () => {
+  const r = roamWorld()
+  await seedRoam(r)
+  await clearRoamData('beatmaps', r)
+  assert.deepEqual(await r.cacheStore.raw.keys(), [])
+  assert.deepEqual(await r.cacheStore.meta.keys(), [])
+  assert.deepEqual(await r.lru.keys(), [])
+  assert.deepEqual(await r.tombstones.keys(), [])
+  assert.deepEqual(await r.history.keys(), [])
+  assert.deepEqual(await r.snapshots.keys(), [])
+  assert.equal(r.cache.has(42), false)
+})
+
+test('#87 删除全部成绩：墓碑、漫游历史与会话快照清空；漫游缓存里的谱面留着', async () => {
+  const r = roamWorld()
+  await seedRoam(r)
+  await clearRoamData('scores', r)
+  assert.deepEqual(await r.tombstones.keys(), [])
+  assert.deepEqual(await r.history.keys(), [])
+  assert.deepEqual(await r.snapshots.keys(), [])
+  assert.deepEqual(await r.cacheStore.raw.keys(), ['c1'])
+  assert.deepEqual(await r.lru.keys(), ['42'])
 })

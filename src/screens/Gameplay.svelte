@@ -47,6 +47,7 @@
   import GameplayLeaderboard from './leaderboard/GameplayLeaderboard.svelte'
   import { hudKeyOutcome, releasesHoldForHud } from './leaderboard/hudKeys.ts'
   import type { StoredScoreRecord } from '../scores/types.ts'
+  import type { RoamSaveState } from './roam/roamStageModel.ts'
   import { globalFpsCounter } from '../settings/fpsCounter.ts'
   // Ctrl+F11 帧统计的检查点（`perf/frameStatistics.ts`）：关闭时每个检查点第一行就返回，不读时钟。
   import { frameStatistics } from '../perf/frameStatisticsStore.ts'
@@ -294,6 +295,9 @@
     automaticSkipIntro?: boolean
     /** 40：游玩内排行榜的历史成绩——选歌页那份清单，`App.svelte` 开局时现读（`loadLeaderboardHistory`）。没读到（或还没读完）就是空，排行榜只有本局一行。 */
     leaderboardHistory?: readonly StoredScoreRecord[]
+    /** #87：漫游缓存里这一集的「保存到曲库」（暂停菜单的页脚；导入等到结算才跑，按钮写「结算后保存」）。缺省或 `none` = 没有。 */
+    roamSave?: RoamSaveState
+    onRoamSave?: () => void
   }
   let {
     beatmap: beatmapProp,
@@ -321,6 +325,8 @@
     restartCount = 0,
     automaticSkipIntro = false,
     leaderboardHistory = [],
+    roamSave,
+    onRoamSave,
   }: Props = $props()
 
   // 47r：一局的谱面、音频、mod、回放，在这个组件实例的整个生命周期里保持挂载那一刻的值（一局之内它们本来也不会变：`App.svelte` 对每一局都换一个新的 `screen` 对象，
@@ -3601,6 +3607,8 @@
       accuracyText={menuAccuracyText}
       onSelect={(index) => (menuSelection = index)}
       onActivate={activateMenuButtonById}
+      {roamSave}
+      {onRoamSave}
     />
   {:else if playState === 'failed'}
     <FailMenu
