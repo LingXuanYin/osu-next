@@ -291,3 +291,31 @@ test('退出：点唱机出电台（主菜单让在响的那首放完），试�
   await flush()
   assert.equal(h.calls.length, before)
 })
+
+test('不在漫游台上时（开局、结算页）在播的那张下好了也不转正；回到漫游台才接上', async () => {
+  const h = harness([1, 2])
+  h.downloads.set(1, { phase: 'downloading', progress: 0.5 })
+  h.radio.enter()
+  await flush()
+  h.radio.setStage(false)
+  h.downloads.delete(1)
+  h.available.add(1)
+  h.sourcesChanged() // 结算页上导入落地
+  await flush()
+  assert.ok(!h.calls.includes(`playRadio:${radioTrackId(1)}`), '台下不起播')
+  h.radio.setStage(true)
+  await flush()
+  assert.ok(h.calls.includes(`playRadio:${radioTrackId(1)}`))
+})
+
+test('离台时停掉的试听，回到漫游台还在缓冲就接着顶上', async () => {
+  const h = harness([1, 2])
+  h.downloads.set(1, { phase: 'downloading', progress: 0.5 })
+  h.radio.enter()
+  await flush()
+  h.radio.setStage(false)
+  assert.equal(h.fillerOn(), null)
+  h.radio.setStage(true)
+  await flush()
+  assert.equal(h.fillerOn(), 1)
+})

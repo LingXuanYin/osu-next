@@ -904,6 +904,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(popover.getByTestId('jukebox-current-title')).toHaveText(roamTitle(onAir))
     await expect(popover.getByTestId('jukebox-shuffle')).toHaveCount(0)
     await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toHaveCount(0) // 收起动画走完，下面再开时不会拿到正在收起的那个
 
     // 暂停：台上的暂停钮与点唱机是同一个。
     await page.getByTestId('roam-air-toggle').click()
@@ -912,10 +913,22 @@ test.describe('谱面列表（#31）', () => {
     await page.getByTestId('roam-air-toggle').click()
     await expect.poll(async () => (await radioProbe(page)).playing).toBe(true)
 
+    // 点唱机浮层的「下一首」= 跳过在播的卡：台上跟着换。
+    await openJukeboxPopover(page)
+    await expect(popover).toHaveAttribute('data-open', 'true')
+    await popover.getByTestId('jukebox-next').click()
+    await expect(current).not.toHaveAttribute('data-set-id', String(onAir), { timeout: 10_000 })
+    const afterNext = Number(await current.getAttribute('data-set-id'))
+    await expect(popover.getByTestId('jukebox-current-title')).toHaveText(roamTitle(afterNext))
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toHaveCount(0)
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${afterNext}`)
+    await expect.poll(async () => (await radioProbe(page)).lengthMs).toBeGreaterThan(80_000)
+
     // 放完 = 听过：台上换到下一张，流前进一格，电台接着放下一张。
     const position = Number(await page.getByTestId('roam-position').getAttribute('data-position'))
     await seekProbeNearEnd(page)
-    await expect(current).not.toHaveAttribute('data-set-id', String(onAir), { timeout: 10_000 })
+    await expect(current).not.toHaveAttribute('data-set-id', String(afterNext), { timeout: 10_000 })
     await expect(page.getByTestId('roam-position')).toHaveAttribute('data-position', String(position + 1))
     const second = Number(await current.getAttribute('data-set-id'))
     await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${second}`)
@@ -923,14 +936,14 @@ test.describe('谱面列表（#31）', () => {
     // 离开回主菜单（Q6）：在响的那首放完，接库里的下一首；库队列原样（两首），漫游曲目没进去。
     await page.getByTestId('roam-back').click()
     await expect(page.getByTestId('main-menu')).toBeVisible()
+    const requestsAtLeave = fake.mirrorRequests.length
     expect((await radioProbe(page)).currentId).toBe(`roam:${second}`)
     await seekProbeNearEnd(page)
     await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 10_000 }).toMatch(/^(?!roam:)/)
     await expect.poll(async () => (await radioProbe(page)).queueLength).toBe(2)
     expect(LIB.map((x) => x.title)).toContain((await radioProbe(page)).currentTitle)
 
-    // 离开之后：非漫游的游玩（选歌页开一局）一个镜像请求都没有。
-    const requestsAtLeave = fake.mirrorRequests.length
+    // 离开之后（主菜单上那首放完、换回库、选歌页开一局、结算）：一个镜像请求都没有。
     await enterSoloFromMainMenu(page)
     await expect(page.getByTestId('song-select')).toBeVisible()
     await clickStart(page, rows, LIB[0]!)

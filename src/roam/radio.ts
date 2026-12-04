@@ -212,6 +212,8 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       return
     }
     if (tuned !== null && tuned.diff.beatmapId === card.diff.beatmapId) {
+      // 回到漫游台、还在缓冲：离台时停掉的试听接着顶上（玩家暂停过的不动）。
+      if (phase === 'buffering' && !fillerPaused && deps.filler.positionMs(tuned) === null) deps.filler.start(tuned)
       refresh()
       if (phase === 'playing') deps.jukebox.ensurePlaying()
       return
@@ -283,7 +285,8 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
 
   /** 库、缓存、下载、试听变了：缓冲中的那张下好了就转正，否则更新进度。 */
   function refresh(): void {
-    if (!active || tuned === null) return
+    // 不在漫游台上（开局、结算页）不转正：结算页上导入落地时不能在背后起播；回到漫游台 `setStage(true)` 会再走这里。
+    if (!following() || tuned === null) return
     if (phase !== 'buffering' && phase !== 'failed') return
     if (deps.available(tuned.set.setId)) {
       void upgrade(tuned)
@@ -306,7 +309,7 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     const my = token
     const track = await deps.fullTrack(card)
     if (my !== token) return
-    if (track === null) {
+    if (track === null || !following()) {
       upgrading = false
       return
     }
