@@ -54,6 +54,29 @@ const downloadedSets = (fake: FakeMirror): number[] =>
   })
 
 /** #87：本地成绩库里的成绩（按标题）。 */
+/** #87 D5：「最近游玩」记录（`osu-web-library-lastplayed`）里有哪些 md5。库还没建时是空。 */
+function lastPlayedKeys(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const req = indexedDB.open('osu-web-library-lastplayed')
+        req.onsuccess = () => {
+          const db = req.result
+          if (!db.objectStoreNames.contains('lastplayed')) {
+            db.close()
+            resolve([])
+            return
+          }
+          const keys = db.transaction('lastplayed', 'readonly').objectStore('lastplayed').getAllKeys()
+          keys.onsuccess = () => {
+            db.close()
+            resolve(keys.result.map(String))
+          }
+        }
+      }),
+  )
+}
+
 function storedScoreTitles(page: Page): Promise<string[]> {
   return page.evaluate(
     () =>
@@ -797,6 +820,8 @@ test.describe('谱面列表（#31）', () => {
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
     await expect(stage).toHaveCount(0)
+    // #87 D5：漫游的一局开局时不写「最近游玩」（结算时只给真人打完的一局写）。
+    expect(await lastPlayedKeys(page), '开局时不写最近游玩').toEqual([])
     const title = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
     /** 结算页上是哪一集（按标题认）。 */
     const resultsSet = async (): Promise<number> => {
@@ -809,6 +834,8 @@ test.describe('谱面列表（#31）', () => {
     // 一个圆没打，局终进结算页；开局时窗口扩到 3 张，下一张已经在下（漫游会话存活），导入等到结算页。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('results')).toContainText(title(firstSet))
+    // #87 D5：真人打完的漫游一局，结算时写「最近游玩」。
+    await expect.poll(() => lastPlayedKeys(page), { timeout: 5_000 }).toHaveLength(1)
     // #87 对照（电台自动的用例断言「不进成绩库」）：真人的漫游一局照常进成绩库。
     await expect.poll(() => storedScoreTitles(page), { timeout: 10_000 }).toContain(title(firstSet))
     const next = page.getByTestId('results-next-roam')
@@ -1319,10 +1346,11 @@ test.describe('谱面列表（#31）', () => {
     await expect(results).toBeVisible({ timeout: 30_000 })
     await expect(results).toContainText(second.title)
     await expect(page.getByTestId('results-radio-run')).toHaveText('电台 · 自动')
-    // 两局都不进成绩库。
+    // 两局都不进成绩库，也不写「最近游玩」（自动打完的不算玩过，D5）。
     await page.getByTestId('results-title').click()
     await page.waitForTimeout(1500)
     expect(await storedScoreTitles(page)).toEqual([])
+    expect(await lastPlayedKeys(page)).toEqual([])
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })

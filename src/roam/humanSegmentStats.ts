@@ -43,7 +43,7 @@ export interface HumanSegmentStats {
 
 /** 一局电台自动可用的漫游实况局在结算时交给 `App.handleFinish` 的摘要。 */
 export interface RadioRunSummary {
-  /** 这一局自动接过手（与 ③a 的 `everAuto` 同一个量）。 */
+  /** 这一局自动接过手（与 #115 的 `everAuto` 同一个量）。 */
   readonly everAuto: boolean
   readonly kind: RadioRunKind
   /** 结束的那一刻自动在手（裁决状态是 `auto`）：结算页倒数后自动开下一张（D4）。 */

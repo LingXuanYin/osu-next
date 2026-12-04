@@ -42,7 +42,7 @@ test('归类：自动没接过手 = human；接过手、一个物件都没手打
   assert.equal(classifyRadioRun(true, MIXED.filter((r) => r.autoAssisted === true)), 'auto')
   // 手打的只有 tick（没有一个物件）：仍是 auto。
   assert.equal(classifyRadioRun(true, [j(HitResult.LargeTickHit, HitResult.LargeTickHit, false), j(HitResult.Great, HitResult.Great, true)]), 'auto')
-  // 切过自动但一个自动的判定都没有（马上又切回来）：仍是 mixed，不是 human（成绩库照 ③a 的 everAuto 排除）。
+  // 切过自动但一个自动的判定都没有（马上又切回来）：仍是 mixed，不是 human（成绩库照 #115 的 everAuto 排除）。
   assert.equal(classifyRadioRun(true, [j(HitResult.Great, HitResult.Great, false)]), 'mixed')
 })
 
