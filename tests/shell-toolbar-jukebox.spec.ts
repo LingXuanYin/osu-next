@@ -8,7 +8,8 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
-import { gotoMainMenuInitial, gotoSongSelect, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
+import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
+import { ROAM_FAKE_SETS, installFakeMirror } from './helpers/fakeMirror31'
 import { goToMenu, openJukeboxPopover } from './helpers/jukeboxFlow'
 import { toneWav } from './helpers/menu05b'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -379,6 +380,31 @@ SliderTickRate:1
     const after = await jukeboxState(page)
     expect(after.startMs, '切到下一首从 0:00 起播').toBe(0)
     expect(after.timeMs).toBeLessThan(5_000)
+    expect(errors).toEqual([])
+  })
+
+  test('#87 去过漫游台之后库队列完好：漫游台上点唱机换成电台（队列只有在播那张），回主菜单那首接着响，进选歌页换回库：队列仍是全库三首、当前是库里的', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await importQueueSets(page)
+    await expect.poll(async () => (await jukeboxState(page)).queueLength).toBe(3)
+    await goToMenu(page)
+
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toBeVisible({ timeout: 20_000 })
+    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '电台放上在播的那张', timeout: 20_000 }).toMatch(/^roam:/)
+    expect((await jukeboxState(page)).queueLength, '电台期间队列只有在播那张').toBe(1)
+
+    await page.getByTestId('roam-back').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    expect((await jukeboxState(page)).currentId, '回主菜单：电台那首接着放完（Q6）').toMatch(/^roam:/)
+
+    await enterSoloFromMainMenu(page)
+    await expect(page.getByTestId('song-select')).toBeVisible()
+    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '选歌页换回库里的曲目' }).not.toMatch(/^roam:/)
+    await expect.poll(async () => (await jukeboxState(page)).queueLength, { message: '队列仍是全库，漫游曲目没进去' }).toBe(3)
+    await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
     expect(errors).toEqual([])
   })
 

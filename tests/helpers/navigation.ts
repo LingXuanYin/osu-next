@@ -175,6 +175,19 @@ export async function enterSoloFromMainMenu(page: Page): Promise<void> {
   await page.getByTestId('menu-button-solo').click()
 }
 
+/** #87：同 `enterSoloFromMainMenu`，最后点的是 Roam（进漫游台）。不等漫游台出现，调用方自己断言。 */
+export async function enterRoamFromMainMenu(page: Page): Promise<void> {
+  const menu = page.getByTestId('main-menu')
+  await expect(menu).toBeVisible()
+  if ((await menu.getAttribute('data-stage')) === 'initial') {
+    await page.getByTestId('menu-logo').click()
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+  }
+  if ((await menu.getAttribute('data-stage')) === 'topLevel') await page.getByTestId('menu-button-play').click()
+  await expect(menu).toHaveAttribute('data-stage', 'play')
+  await page.getByTestId('menu-button-roam').click()
+}
+
 /**
  * 主菜单已可见时把它收到 Initial：Esc 是官方 `goBack()` 的 TopLevel → Initial（`ButtonSystem.cs`）；#87 起 Play 子菜单上先 Esc 回 TopLevel，再 Esc 回 Initial。从别的屏返回的主菜单是 TopLevel（49x），
  * 需要先在那个屏上做点准备（比如在选歌页导入谱面）、又要 Initial 态的用例不能冷启动，用它。已经是 Initial 则什么也不做。

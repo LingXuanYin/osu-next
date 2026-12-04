@@ -168,6 +168,39 @@ export interface JukeboxSnapshot {
   readonly trackChangeDirection: TrackChangeDirection
   /** #17 PR-1：进度条能不能拖。挂着结算页的音轨时不能（它没有 seek 入口），浮层据此禁用进度条，不让滑块看起来能动、实际没反应。 */
   readonly seekable: boolean
+  /** #87：漫游电台模式（`enterRadio` 到 `exitRadio` 之间）。队列只有漫游台在播的那一张，浮层据此标「漫游电台」、不给随机。 */
+  readonly radio: boolean
+  /** #87：电台在播的那一张还没进漫游缓存：试听在顶着（Q8），浮层与漫游台显示「缓冲中 x%」。不在缓冲为 `null`。 */
+  readonly radioBuffering: JukeboxRadioBuffering | null
+}
+
+/**
+ * #87 漫游电台（`src/roam/radio.ts` 的控制器接这个口）。有意偏离官方，见 #87：官方 `MusicController` 的队列永远是整座库（`MusicController.cs:459-464`），
+ * 这里在漫游台上换成「流」里在播的那一张：放完、下一首都交给漫游会话推进，点唱机只负责放与显示。
+ */
+export interface JukeboxRadioPort {
+  /** 电台曲目自然放完（会话按「听过」前进一格）。 */
+  onEnded(): void
+  /** 用户按了「下一首」（会话跳过在播的那张）。 */
+  onNext(): void
+  /** 缓冲中（还没有完整曲目，试听在顶着）用户按了播放 / 暂停：试听由控制器管。 */
+  onBufferingToggle(): void
+}
+
+/** #87：电台缓冲中的显示状态。`progress` 0..1（不知道为 `null`）；`sounding` = 顶着的试听此刻在响（浮层的播放 / 暂停钮按它显示）。 */
+export interface JukeboxRadioBuffering {
+  readonly progress: number | null
+  readonly sounding: boolean
+}
+
+/** #87：进电台时收起来的整库队列（#99）。电台期间库那边的同步（`setQueue` / `retainPresent` / `addMissing` / `upsertQueueEntry` / `replaceQueueEntry`）都落在它上面。 */
+interface RadioStash {
+  queue: JukeboxTrack[]
+  order: number[]
+  currentPos: number
+  shuffled: boolean
+  roundSteps: number
+  missing: Set<string>
 }
 
 type Listener = (snapshot: JukeboxSnapshot) => void
@@ -379,6 +412,15 @@ export class JukeboxPlayer {
   #songSelectActive = false
   /** 49e：当前曲目调整，见 `JukeboxTrackAdjustment`。对正在播 / 暂停中的元素与之后每首新曲目都生效，不随换曲清掉。 */
   #adjustment: JukeboxTrackAdjustment = NO_ADJUSTMENT
+  /** #87：电台模式（见 `enterRadio`）。`null` = 普通的整库点唱机。 */
+  #radio: { port: JukeboxRadioPort; stash: RadioStash } | null = null
+  /** #87：电台缓冲中（见快照的 `radioBuffering`）。 */
+  #radioBuffering: JukeboxRadioBuffering | null = null
+  /** #87：当前元素（或正在加载的）是哪一首、是不是电台起播的。退出电台时据此决定留下它（Q6，主菜单让它放完）还是拆掉。 */
+  #elementTrackId: string | null = null
+  #elementFromRadio = false
+  /** #87：大于 0 时不发通知（电台期间改收起来的整库队列，显示的电台不变）。 */
+  #muted = 0
 
   private readonly listeners = new Set<Listener>()
 
@@ -388,6 +430,7 @@ export class JukeboxPlayer {
   }
 
   #emit(): void {
+    if (this.#muted > 0) return
     const snapshot = this.getSnapshot()
     for (const listener of this.listeners) listener(snapshot)
   }
@@ -397,13 +440,136 @@ export class JukeboxPlayer {
       queue: this.#queue,
       shuffled: this.#shuffled,
       currentIndex: this.#currentPos < 0 ? -1 : (this.#order[this.#currentPos] ?? -1),
-      playing: this.#playing || (this.#external?.isPlaying() ?? false),
+      playing: this.#playing || (this.#external?.isPlaying() ?? false) || (this.#radioBuffering?.sounding ?? false),
       startPending: this.#pendingLoad === 'play' || this.#confirming,
-      resumesAfterPreview: this.#previewHeld && this.#resumeAfterHold,
+      resumesAfterPreview: this.#previewHeld && this.#resumeAfterHold && this.#radioBuffering === null,
       selectionLocked: this.selectionLocked,
       trackControlAllowed: this.#trackControlAllowed,
       trackChangeDirection: this.#trackChangeDirection,
-      seekable: this.#external === null,
+      seekable: this.#external === null && this.#radioBuffering === null,
+      radio: this.#radio !== null,
+      radioBuffering: this.#radioBuffering,
+    }
+  }
+
+  // ---- #87 漫游电台 -------------------------------------------------------------------------------------------------------
+
+  /**
+   * 进电台：把整库队列（#99）连同顺序、当前位置、洗牌与「已不在库里」的标记整份收起来，换成空的电台队列。**不动元素与试听占用**：
+   * 漫游台的试听此刻可能正压着库里那首（`holdForPreview`），还没放过电台就离开时，放回让它照常接着播。已经在电台里只换端口。
+   */
+  enterRadio(port: JukeboxRadioPort): void {
+    if (this.#radio !== null) {
+      this.#radio.port = port
+      return
+    }
+    this.#radio = { port, stash: { queue: this.#queue, order: this.#order, currentPos: this.#currentPos, shuffled: this.#shuffled, roundSteps: this.#roundSteps, missing: this.#missing } }
+    this.#queue = []
+    this.#order = []
+    this.#currentPos = -1
+    this.#roundSteps = 0
+    this.#missing = new Set()
+    this.#shuffled = false
+    this.#radioBuffering = null
+    this.#emit()
+  }
+
+  get radioActive(): boolean {
+    return this.#radio !== null
+  }
+
+  /** 电台队列换成这一首（只有它）。 */
+  #setRadioEntry(track: JukeboxTrack): void {
+    this.#queue = [track]
+    this.#order = [0]
+    this.#currentPos = 0
+    this.#roundSteps = 0
+    this.#missing = new Set()
+    this.#trackChangeDirection = 'none'
+  }
+
+  /** 缓冲中：显示这一首（标题、艺术家、长度），不起播（试听在顶着，由控制器管）。同一首只更新缓冲状态。不在电台里是空操作。 */
+  showRadio(track: JukeboxTrack, buffering: JukeboxRadioBuffering): void {
+    if (this.#radio === null) return
+    if (this.currentTrack?.id !== track.id) this.#setRadioEntry(track)
+    this.#radioBuffering = buffering
+    this.#emit()
+  }
+
+  /**
+   * 放电台的这一首（完整曲目）。`startAtMs` 在曲目加载完、建元素那一刻才求值（缓冲转正时接上试听此刻的位置）。系统发起的：不看锁，也不改用户暂停的标记。
+   * 试听占用中（`#previewHeld`）只建好元素、不出声，放回时接着播：控制器先等它（返回值兑现 = 元素已建好），再停试听，中间没有空档。返回 `false` = 加载失败。
+   */
+  playRadio(track: JukeboxTrack, startAtMs: number | (() => number) = 0): Promise<boolean> {
+    if (this.#radio === null) return Promise.resolve(false)
+    this.#setRadioEntry(track)
+    this.#radioBuffering = null
+    const started = this.#startTrack(track, 0, startAtMs)
+    this.#emit()
+    return started
+  }
+
+  /**
+   * 出电台：收起来的整库队列原样放回（#99 的队列没被电台碰过）。
+   * - `keepSounding`（回主菜单，Q6）：电台那首正在响就让它放完：作为「已不在库里的当前曲目」挂在库队列原来的当前曲目之后（与 300 的 `#missing` 同一条路），
+   *   放完由 `ended` 接库里的下一首，那一刻它被拿掉，从不进整库队列。
+   * - 否则（去选歌页，Q6「马上换回库」），或它没在响：拆掉电台的元素；库里那首没有元素，之后的 `resume()` / 选歌页的开播从头起。
+   * 元素若是进电台之前库里那首（电台还没放过），不动它。
+   */
+  exitRadio(options: { readonly keepSounding: boolean }): void {
+    const radio = this.#radio
+    if (radio === null) return
+    const current = this.currentTrack
+    const sounding = this.#playing || this.#pendingLoad === 'play' || this.#confirming
+    const keep = options.keepSounding && sounding && this.#elementFromRadio && current !== null && this.#elementTrackId === current.id && this.#radioBuffering === null
+    const s = radio.stash
+    this.#radio = null
+    this.#radioBuffering = null
+    this.#queue = s.queue
+    this.#order = s.order
+    this.#currentPos = s.currentPos
+    this.#shuffled = s.shuffled
+    this.#roundSteps = s.roundSteps
+    this.#missing = s.missing
+    if (keep) {
+      const at = this.#currentPos < 0 ? this.#order.length : this.#currentPos + 1
+      this.#queue = [...this.#queue, current]
+      this.#order = [...this.#order.slice(0, at), this.#queue.length - 1, ...this.#order.slice(at)]
+      this.#currentPos = at
+      this.#missing = new Set([...this.#missing, current.id])
+    } else if (this.#elementFromRadio) {
+      this.#teardownElement()
+    }
+    this.#emit()
+  }
+
+  /** 电台期间：库那边的队列改动落在收起来的整库队列上（把它换进来改、再换回去，期间不发通知）。不在电台里直接改。 */
+  #onLibraryQueue(apply: () => void): void {
+    const radio = this.#radio
+    if (radio === null) {
+      apply()
+      return
+    }
+    const swap = (): void => {
+      const s = radio.stash
+      radio.stash = { queue: this.#queue, order: this.#order, currentPos: this.#currentPos, shuffled: this.#shuffled, roundSteps: this.#roundSteps, missing: this.#missing }
+      this.#queue = s.queue
+      this.#order = s.order
+      this.#currentPos = s.currentPos
+      this.#shuffled = s.shuffled
+      this.#roundSteps = s.roundSteps
+      this.#missing = s.missing
+    }
+    const radioState = this.#radio
+    this.#radio = null // 换进来改的时候按普通点唱机走（`setQueue` 等方法自己不认电台）
+    swap()
+    this.#muted++
+    try {
+      apply()
+    } finally {
+      this.#muted--
+      swap()
+      this.#radio = radioState
     }
   }
 
@@ -517,6 +683,7 @@ export class JukeboxPlayer {
    *  把 `source` 整体传 `null`（见 `beatSyncSource()`）。 */
   currentTimeMs(): number {
     if (this.#external !== null) return this.#external.timeMs()
+    if (this.#radioBuffering !== null) return 0 // #87：缓冲中显示的是还没有元素的那一张，元素（若有）是上一张
     return (this.#element?.currentTime ?? 0) * 1000
   }
 
@@ -549,6 +716,7 @@ export class JukeboxPlayer {
    */
   currentLengthMs(): number {
     if (this.#external !== null) return this.#external.lengthMs()
+    if (this.#radioBuffering !== null) return this.currentTrack?.lengthMs ?? 0
     const d = this.#element?.duration
     if (d !== undefined && Number.isFinite(d) && d > 0) return d * 1000
     return this.currentTrack?.lengthMs ?? 0
@@ -562,6 +730,7 @@ export class JukeboxPlayer {
   seekTo(ms: number): void {
     if (!this.#trackControlAllowed) return
     if (this.#external !== null) return // 结算页的音轨不支持拖动进度（官方此处可以；本仓的游玩时钟没有 seek 入口，留作后续）
+    if (this.#radioBuffering !== null) return // #87：缓冲中还没有这一张的元素
     this.seekToMs(ms)
   }
 
@@ -580,6 +749,7 @@ export class JukeboxPlayer {
   /** 替换队列。不主动改变播放状态——正在播的曲目即便不在新队列里也继续播，只是失去有效的
    *  `currentIndex`（与归档版本 `setQueue` 的语义一致：队列是"可选列表"，不是"播放控制"）。 */
   setQueue(tracks: readonly JukeboxTrack[]): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.setQueue(tracks)) // #87：电台期间改收起来的整库队列
     // **必须在改动 `#queue`/`#order` 之前读**：`currentTrack` 的 getter 是拿"旧 order 里的
     // `#currentPos`"去查——一旦先把 `#order` 换成新队列长度的顺序表，同一个 `#currentPos` 数字在
     // 新表里可能指向完全不同的下标，读出一首错的"当前曲目"（这里曾经先换 order 再读，
@@ -603,6 +773,7 @@ export class JukeboxPlayer {
   /** 300：库已变（设置页删了谱面）之后，按库里现在的集合 id 收队列（由 `jukeboxLibrarySync.ts` 调用）。
    *  不在库里的曲目：不是当前的，立刻拿掉；是当前的，留着，照常播完，离开它的那一刻才拿掉。顺序、当前位置与播放状态都不动。 */
   retainPresent(present: ReadonlySet<string>): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.retainPresent(present)) // #87：电台期间改收起来的整库队列（电台那张不在库里，不能被它拿掉）
     this.#missing = new Set(this.#queue.filter((t) => !present.has(t.id)).map((t) => t.id))
     if (this.#dropMissing()) this.#emit()
   }
@@ -636,6 +807,7 @@ export class JukeboxPlayer {
   }
 
   toggleShuffle(): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.toggleShuffle()) // #87：电台只有一张，随机切的是收起来的整库队列
     this.#shuffled = !this.#shuffled
     const currentQueueIndex = this.getSnapshot().currentIndex
     this.#order = this.#shuffled ? buildShuffleOrder(this.#queue.length, this.#rng) : sequentialOrder(this.#queue.length)
@@ -676,6 +848,8 @@ export class JukeboxPlayer {
     this.#currentControlPoints = null
     this.#currentStartSeconds = null
     this.#elapsedBaseSeconds = 0
+    this.#elementTrackId = null
+    this.#elementFromRadio = false
     if (this.#objectUrl) {
       this.#host.revokeObjectUrl(this.#objectUrl)
       this.#objectUrl = null
@@ -765,10 +939,12 @@ export class JukeboxPlayer {
    *  **有意偏离官方（产品裁定）**。官方 `SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）在选歌页期间 `PrepareTrackForPreview(true)`，
    *  此后音轨 `Restart()` 一律回 `RestartPoint`（预览点）：选歌页上按下一首 / 上一首（`MusicController.cs:346-373`、`:242-252` 的 `restartTrack()`，`:448-453`）也是从预览点起。
    *  本站要求用户主动点歌 / 切歌从头放整首；只有选歌页轮播选行（`ensurePlaying(id)`）才从预览点起，放完回预览点的循环（`ended` 监听器）照旧。 */
-  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' = 'screen'): Promise<void> {
+  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' | number | (() => number) = 'screen'): Promise<boolean> {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
     this.#teardownElement()
     const myGeneration = this.#generation
+    this.#elementTrackId = track.id
+    this.#elementFromRadio = this.#radio !== null // #87：电台起播的（放完交给会话；退出电台时按 Q6 处理）
     // 38e：进入加载窗口。换首/点选本来就是「要播」；窗口里的 pause() 会改成 'hold'。
     // #73：试听占着音频时，加载完成后只建好元素、不播（'hold'），并记下放回时要接着播。
     this.#pendingLoad = this.#previewHeld ? 'hold' : 'play'
@@ -788,9 +964,9 @@ export class JukeboxPlayer {
         // #91：顺播链不能因为一首放不出来就断掉——跳到再下一首，预算用完（最多试完一轮队列）就停在这里。
         if (autoAdvanceBudget > 0) this.#step(1, autoAdvanceBudget - 1)
       }
-      return
+      return false
     }
-    if (myGeneration !== this.#generation) return // 加载期间已经被更晚的一次调用取代
+    if (myGeneration !== this.#generation) return false // 加载期间已经被更晚的一次调用取代
 
     const url = this.#host.createObjectUrl(loaded.audioBytes)
     if (myGeneration !== this.#generation) {
@@ -798,7 +974,7 @@ export class JukeboxPlayer {
       // 不存在进行中的取流需要先中止，直接撤销即可。「先释放元素、再撤销」只针对 `#teardownElement()`
       // 里已经存在的元素。（上一道代号检查与本检查之间没有 await，当前实现下这条分支走不到，只是防御性的。）
       this.#host.revokeObjectUrl(url)
-      return
+      return false
     }
     // 38e：窗口关闭，读出窗口里最后的意图。从这里到下面的 `await element.play()` 之间没有 `await`，
     // 意图不会再变；之后的 `pause()` 走 `this.#element?.pause()` 那条路（浏览器会让挂起的 `play()` 以
@@ -816,14 +992,26 @@ export class JukeboxPlayer {
     // （`MusicController.restartTrack` → `Track.Restart()`，`RestartPoint` 缺省 0，`MusicController.cs:448-453`），放完由 `ended` 接下一首（`:544-548` `onTrackCompleted`）。
     // 起播位置按**此刻**的屏幕定（`await track.load()` 之后读，避开屏幕切换与加载的先后竞态）；放完时的循环 / 接续在 `ended` 触发那一刻再读一次标志，不在这里捕获。
     const previewSeconds = previewStartMs(track.previewTime, track.lengthMs) / 1000
-    const startSeconds = this.#songSelectActive && startAt === 'screen' ? previewSeconds : 0
+    // #87：电台给的是具体位置（缓冲转正时接上试听的位置），此刻才求值。
+    const explicitMs = typeof startAt === 'number' ? startAt : typeof startAt === 'function' ? startAt() : null
+    const startSeconds = explicitMs !== null ? Math.max(0, explicitMs) / 1000 : this.#songSelectActive && startAt === 'screen' ? previewSeconds : 0
     this.#currentStartSeconds = startSeconds
     this.#elapsedBaseSeconds = startSeconds
     const element = this.#host.createElement(url)
     element.currentTime = startSeconds
     this.#applyAdjustment(element) // 49e：新曲目带当前调整（选歌页按已选 mod 设的速率与变调方式）
+    const fromRadio = this.#elementFromRadio
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
+      if (this.#radio !== null) {
+        // #87：电台期间放完。电台起播的这一首交给会话（按「听过」前进，控制器随后放下一张）；进电台之前库里那首放完就停在这里（电台队列里没有它的下一首）。
+        // 退出电台之后才放完的电台曲目（Q6 主菜单让它放完）不走这里，走下面普通的接下一首。
+        this.#playing = false
+        this.#confirming = false
+        this.#emit()
+        if (fromRadio) this.#radio.port.onEnded()
+        return
+      }
       if (!this.#songSelectActive) {
         // #91：非选歌页放完 = 官方 `onTrackCompleted`（`MusicController.cs:544-548`）：`!Looping && !beatmap.Disabled && AllowTrackControl` 才 `NextTrack`。
         // `#step` 自带 `#canChangeTrack()`（= `!Disabled && AllowTrackControl`）与「库里没有可换的曲目」两道前置；没换成就没有新一代，这条元素已经放完，`#playing` 随之变假。
@@ -884,13 +1072,14 @@ export class JukeboxPlayer {
 
     // 38e：窗口里有人按了暂停——元素已建好、停在预览起点，但不 `play()`（官方「音轨在、没在走」的暂停态，
     // 见 `#pendingLoad` 注释）。`#playing` 本来就是假、窗口开始时已经 `#emit()` 过，没有状态变化要通知。
-    if (!playWhenLoaded) return
+    if (!playWhenLoaded) return true
 
     // 加载完成要播：纪元沿用当前值，不递增——入口的 `#teardownElement()` 已经 `#generation++`，之前任何请求都被代号挡住；
     // 之后的 `pause()`/`resume()` 会递增纪元，使这条链失效（见 `#playEpoch`）。
     const myEpoch = this.#playEpoch
     this.#confirming = true
     await this.#playElement(element, myGeneration, myEpoch)
+    return true
   }
 
   /**
@@ -938,6 +1127,7 @@ export class JukeboxPlayer {
    *  选中难度自己的 `previewTime`/`lengthMs`/`load`——队列导航（next/prev/随机）仍然按"集合"
    *  粒度移动，只是"当前播放的这一条"的音源换成了真正被点开的那个难度。 */
   replaceQueueEntry(track: JukeboxTrack): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.replaceQueueEntry(track))
     const idx = this.#queue.findIndex((t) => t.id === track.id)
     if (idx < 0) return
     this.#queue[idx] = track
@@ -949,6 +1139,7 @@ export class JukeboxPlayer {
    *  追加只往 `#queue` 与 `#order` 末尾各加一项：当前位置、本轮洗牌的顺序与已走步数都不动（新曲目在本轮最后才轮到），不打断「一轮内不重复」。
    *  这个 `id` 若被 `retainPresent` 标过缺（库里删过又导入回来），此刻不再算缺。 */
   upsertQueueEntry(track: JukeboxTrack): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.upsertQueueEntry(track))
     const idx = this.#queue.findIndex((t) => t.id === track.id)
     if (idx >= 0) {
       this.#queue[idx] = track
@@ -964,6 +1155,7 @@ export class JukeboxPlayer {
    *  播放状态、洗牌顺序都不动；没有要追加的就什么都不做（队列引用不变）。官方 `MusicController` 的候选是全库可用谱面集（`getBeatmapSets()`，`MusicController.cs:459-464`），
    *  不看选歌页的筛选；所以队列要随库增长，不能只靠选歌页挂载时推一次。 */
   addMissing(tracks: readonly JukeboxTrack[]): void {
+    if (this.#radio !== null) return this.#onLibraryQueue(() => this.addMissing(tracks)) // #87：库里新进的集合进收起来的整库队列，不进电台
     const have = new Set(this.#queue.map((t) => t.id))
     const fresh = tracks.filter((t) => {
       if (have.has(t.id)) return false
@@ -1028,6 +1220,11 @@ export class JukeboxPlayer {
   play(trackId: string, startAt: 'screen' | 'zero' = 'zero'): void {
     // 38g：必须在清 `#userPauseRequested` **之前**返回——被忽略的点选不是一次生效的「用户显式要播」。
     if (!this.#canChangeTrack()) return
+    if (this.#radio !== null) {
+      // #87：电台队列只有在播的那一张：点它 = 接着播；别的 id（库那边的调用）不换曲。
+      if (trackId === this.currentTrack?.id && !this.#playing && this.#radioBuffering === null) this.resume(true)
+      return
+    }
     if (this.#missing.has(trackId)) return // 300：已经不在库里，不播（也不算一次用户的显式播放请求）
     const hadExternal = this.#external !== null // 挂着结算页音轨时 `canChangeTrack` 放行了锁；停掉它之后挂载状态没了，这一次换曲要明说绕过
     this.#dropExternal()
@@ -1132,6 +1329,11 @@ export class JukeboxPlayer {
   togglePlayPause(): void {
     // 38g（D178）：官方 `TogglePause()` 第一行（`MusicController.cs:214-215`）。
     if (!this.#trackControlAllowed) return
+    // #87：电台缓冲中响的是试听（不是本元素），交给控制器。
+    if (this.#radio !== null && this.#radioBuffering !== null) {
+      this.#radio.port.onBufferingToggle()
+      return
+    }
     // 用户点这个按钮永远是显式意图——两个分支都传 `requestedByUser: true`（官方 `TogglePause()`：
     // `Stop(true)` / `Play(requestedByUser: true)`）。
     // #73：试听占用中 `#playing` 恒假，按放回意图切：意图为真 → 用户暂停（放回时不播），意图为假 → 用户要播（放回时才响）。
@@ -1169,6 +1371,7 @@ export class JukeboxPlayer {
    *    不会被拉回预览起点（官方注释原文："This is important so that when exiting gameplay, the
    *    track is not restarted back to the preview point."，同一处方法头注释）。 */
   ensurePlaying(trackId?: string, track?: JukeboxTrack): void {
+    if (trackId !== undefined && this.#radio !== null) return // #87：电台期间不按库里的曲目换（选歌页这时没挂着）
     if (trackId === undefined) {
       if (!this.#playing && !this.#userPauseRequested && this.currentTrack) this.resume()
       return
@@ -1186,6 +1389,7 @@ export class JukeboxPlayer {
   }
 
   #step(direction: 1 | -1, autoAdvanceBudget = 0): void {
+    if (this.#radio !== null) return // #87：电台的换曲走会话（`next()` 经端口），不在电台队列里步进
     if (!this.#canChangeTrack()) return // 38g：官方 `next()` 的 `:348`（`prev()` 的 `:244` 在 `prev()` 入口另挡）
     if (this.#queue.length === 0) return
     // 300：队列里没有一首还在库里的（只剩已经删掉的当前曲目）：没有可以换去的曲目，原地不动（不建播放元素，不换曲）。
@@ -1237,6 +1441,11 @@ export class JukeboxPlayer {
   }
 
   next(): void {
+    if (this.#radio !== null) {
+      // #87：电台的「下一首」= 跳过在播的那张（会话前进，控制器随后放新的在播）。锁照常挡（游玩中不许换）。
+      if (this.#canChangeTrack()) this.#radio.port.onNext()
+      return
+    }
     this.#step(1)
   }
 
@@ -1260,6 +1469,15 @@ export class JukeboxPlayer {
   prev(): void {
     // 38g：官方 `prev()` 第一行（`MusicController.cs:244-245`）早于「播过 5 s 就重播」的 seek（`:249-253`），所以重播也一并挡。
     if (!this.#canChangeTrack()) return
+    if (this.#radio !== null) {
+      // #87（Q7）：电台的流只进不退，「上一首」= 这一首从头放（官方的「重播当前」分支，`MusicController.cs:249-253`，不看 5 s）。
+      if (this.#external === null && this.#radioBuffering === null && this.#element !== null && this.#elementTrackId === this.currentTrack?.id) {
+        this.#element.currentTime = 0
+        this.#elapsedBaseSeconds = 0
+        this.#emit()
+      }
+      return
+    }
     // 结算页的音轨挂着：上一首就是换到点唱机队列里的上一首，不走下面「放过 5 s 就重播当前」（那是对点唱机自己那条元素说的）。
     const hadExternal = this.#external !== null
     if (!hadExternal && this.#element && this.playedSinceStartMs() >= JukeboxPlayer.RESTART_CUTOFF_MS) {

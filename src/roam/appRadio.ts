@@ -1,0 +1,176 @@
+// #87 漫游电台与预下载窗口的装配（写法同 `appRoam.ts`：模块级单例）：把 `radio.ts`、`prefetch.ts` 的纯逻辑接上点唱机、官方试听、漫游缓存、谱面库与下载管理。
+//
+// 生命期（`App.svelte` 与 `RoamStage.svelte` 调用）：
+//   · 进漫游台 `enterRoam()`：打开漫游的联网闸门，点唱机进电台模式，预下载窗口开始工作（上台立即下在播的那张，Q2）；
+//   · 漫游台卸载（开局）`roamStageHidden()`；开局 `roamPlayStarting()`；从结算页回到漫游台再 `enterRoam()`（重新对台）；
+//   · 离开漫游 `leaveRoam(target)`：电台退出（主菜单让在响的那首放完，选歌页马上换回库，Q6），预下载解除武装，漫游来源的在途下载整批取消，联网闸门关上。
+//     离开之后到下次进漫游台之前，漫游不发任何请求：非漫游的游玩零请求（`tests/31-mirror-listing.spec.ts` 守着）。
+// 模块加载时不建任何东西、不发请求；第一次进漫游台才建。
+
+import { loadOszEntries } from '../beatmap/osz.ts'
+import { currentLocalSetIds, downloads, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
+import { jukeboxTrackFor } from '../screens/jukeboxTrack.ts'
+import { libraryDifficultyOf } from '../screens/roam/roamStageModel.ts'
+import { previewStartMs } from '../screens/songSelectPreview.ts'
+import { jukebox } from '../shell/jukebox.ts'
+import { appRoam, closeRoamEgress, openRoamEgress, setIdForOnline, setRoamPrefetchGate, subscribeRoamReset, type AppRoam } from './appRoam.ts'
+import { currentRoamCacheLimit, roamCache, setRoamCacheLivePins, setSource } from './appRoamCache.ts'
+import { createRoamPrefetcher, type RoamPrefetcher } from './prefetch.ts'
+import { createRoamRadio, radioTrackId, type RadioFiller, type RoamRadio } from './radio.ts'
+import { listingCardOf } from './session.ts'
+import type { RoamCard } from './types.ts'
+
+const available = (onlineSetId: number): boolean => roamCache.has(onlineSetId) || currentLocalSetIds().has(onlineSetId)
+
+/** 库、缓存、下载状态的变化合成一路通知（电台与预下载窗口都订它）。 */
+function subscribeSources(listener: () => void): () => void {
+  const offCache = roamCache.subscribe(listener)
+  const offDownloads = downloads.subscribe(() => listener())
+  const offLocal = subscribeLocalSetIds(() => listener())
+  return () => {
+    offCache()
+    offDownloads()
+    offLocal()
+  }
+}
+
+/** 这张卡能放的完整曲目：库里或缓存里那一集的这张难度（认不出就用第一张难度，音频是同一首）。 */
+async function fullTrack(card: RoamCard) {
+  const id = await setIdForOnline(card.set.setId)
+  if (id === null) return null
+  const meta = await setSource.metaOf(id)
+  const diff = meta === undefined ? undefined : (libraryDifficultyOf(meta.sets, card.diff.beatmapId, card.diff.md5) ?? meta.sets[0])
+  if (diff === undefined) return null
+  const track = jukeboxTrackFor(id, diff, async (setId, wanted) => {
+    const raw = await setSource.rawOf(setId)
+    return raw === undefined ? null : loadOszEntries(raw.data, wanted)
+  })
+  return { ...track, id: radioTrackId(card.set.setId) }
+}
+
+/** 缓冲时顶着的官方试听：循环放（Q8）。 */
+const filler: RadioFiller = {
+  start(card) {
+    if (previews.state().playing === card.set.setId) return
+    void previews.toggle(card.set.setId, card.set.previewUrl, { loop: true })
+  },
+  stop: () => previews.stop(),
+  pause: () => previews.pause(),
+  resume: () => previews.resume(),
+  sounding: () => previews.sounding(),
+  positionMs(card) {
+    const p = previews.position()
+    return p !== null && p.setId === card.set.setId ? p.time * 1000 : null
+  },
+  subscribe: (listener) => previews.subscribe(() => listener()),
+}
+
+let wired: { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher } | null = null
+
+function wire(): { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher } {
+  const roam = appRoam()
+  if (wired !== null && wired.roam === roam) return wired
+  const { session } = roam
+  const radio = createRoamRadio({
+    session,
+    jukebox,
+    filler,
+    available,
+    fullTrack,
+    previewStartMs: (track) => previewStartMs(track.previewTime, track.lengthMs),
+    download: (setId) => downloads.viewOf(setId),
+    subscribeSources,
+    pin: (setId) => roamCache.pin(setId, 'radio'),
+    unpin: (setId) => roamCache.unpin(setId, 'radio'),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  })
+  const prefetcher = createRoamPrefetcher({
+    list: () => session.list(),
+    playing: () => session.playing(),
+    available,
+    cachedIds: () => roamCache.ids(),
+    pinnedIds: () => roamCache.pinnedIds(),
+    limit: currentRoamCacheLimit,
+    request(card) {
+      session.noteDownload(card.set.setId)
+      void downloads.request(listingCardOf(card.set), 'roam', { quiet: true }) // 后台预下载不出进度卡（漫游台与点唱机显示缓冲进度）
+    },
+    phaseOf: (setId) => downloads.viewOf(setId)?.phase ?? null,
+    cancel(setId) {
+      if (downloads.sourceOf(setId) === 'roam') downloads.cancel(setId)
+    },
+    subscribe(listener) {
+      const offSession = session.subscribe(listener)
+      const offSources = subscribeSources(listener)
+      return () => {
+        offSession()
+        offSources()
+      }
+    },
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  })
+  // 预下载窗口里的卡、电台在放的那张都钉在缓存里（预下载不会把窗口里的卡淘汰）。开局时的单张预下载也按窗口的预算放行。
+  setRoamCacheLivePins(() => [...prefetcher.windowSetIds()], 'prefetch')
+  setRoamPrefetchGate((setId) => !prefetcher.active() || prefetcher.windowSetIds().includes(setId))
+  wired = { roam, radio, prefetcher }
+  return wired
+}
+
+// 设置里删全部：旧会话作废，电台与窗口跟着退（漫游台随后按新会话重新进来）。
+subscribeRoamReset(() => {
+  if (wired === null) return
+  wired.radio.exit(false)
+  wired.prefetcher.stop()
+  wired = null
+})
+
+let inRoam = false
+let stageVisible = false
+
+/** 进漫游台（含从结算页回来）：打开联网闸门、点唱机进电台、预下载窗口开始。先等缓存的索引读进来（否则在缓存里的那张会先被当成要缓冲）。 */
+export function enterRoam(): void {
+  openRoamEgress()
+  inRoam = true
+  stageVisible = true
+  void roamCache
+    .load()
+    .catch((error: unknown) => console.error('[roam] loading the roam cache failed', error))
+    .then(() => {
+      if (!inRoam) return
+      const w = wire()
+      w.radio.enter()
+      if (!stageVisible) w.radio.setStage(false)
+      w.prefetcher.start()
+    })
+}
+
+/** 漫游台卸载（开局，或离开时）：电台不再跟会话换台，直到回来。 */
+export function roamStageHidden(): void {
+  stageVisible = false
+  wired?.radio.setStage(false)
+}
+
+/** 漫游的一局要开了：电台收回后台换台（结算页上点过「下一首」的）。 */
+export function roamPlayStarting(): void {
+  wired?.radio.suspend()
+}
+
+/** 离开漫游。`menu`：回主菜单，电台在响的那首放完再接库里的下一首；`select`：去选歌页，马上换回库（Q6）。 */
+export function leaveRoam(target: 'menu' | 'select'): void {
+  inRoam = false
+  stageVisible = false
+  closeRoamEgress()
+  if (wired !== null) {
+    wired.radio.exit(target === 'menu')
+    wired.prefetcher.stop()
+  }
+  downloads.cancelSource('roam')
+}
+
+/** 电台此刻的状态（漫游台读）；没进过漫游时是关着的。 */
+export function roamRadio(): RoamRadio | null {
+  return wired?.radio ?? null
+}

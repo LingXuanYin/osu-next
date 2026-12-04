@@ -84,7 +84,8 @@ function coverSvg(id: number): string {
 
 /** 一份合成 `.osz`：一个难度，`BeatmapSetID` = 集合号，标题写进谱面里（入库后选歌页显示的就是它）。 */
 export function fakeOsz(set: FakeSet): Buffer {
-  return buildMenuTestOsz({ [`${set.id}.osu`]: fakeOsu(set) }, toneWav(2))
+  // #87：漫游集合的音频按卡上的时长（电台放整首；2 s 的话电台每 2 s 就放完换台）。
+  return buildMenuTestOsz({ [`${set.id}.osu`]: fakeOsu(set) }, toneWav(set.roam ? set.roam.lengthSec : 2))
 }
 
 /** `.osz` 里那一份 `.osu`。漫游集合用自己的难度名与 `BeatmapID`（= `id * 10`，同 `v2Set` 的难度号）。 */

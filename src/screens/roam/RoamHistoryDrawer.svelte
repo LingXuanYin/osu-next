@@ -22,7 +22,13 @@
   let { entries, localIds, cacheIds, savingIds, onReplay, onSave, onRedownload, onClose }: Props = $props()
 
   const outcomeText = (e: RoamHistoryEntry): string =>
-    e.outcome === 'played' ? t(RoamStrings.historyPlayed) : e.outcome === 'skipped' ? t(RoamStrings.historySkipped) : t(RoamStrings.historyRecommended)
+    e.outcome === 'played'
+      ? t(RoamStrings.historyPlayed)
+      : e.outcome === 'skipped'
+        ? t(RoamStrings.historySkipped)
+        : e.outcome === 'listened'
+          ? t(RoamStrings.historyListened)
+          : t(RoamStrings.historyRecommended)
 </script>
 
 <RoamDrawer title={t(RoamStrings.tripLog)} testid="roam-history" {onClose}>

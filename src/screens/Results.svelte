@@ -222,6 +222,17 @@
       exitNow()
       return
     }
+    // #87 D4：漫游的结算页上 Enter / NumpadEnter = 「下一张漫游谱面」，从第一帧起就生效（不等分数滚动、评级揭晓）。官方没有漫游，有意偏离官方，见 #87：
+    // 官方结算页的 `Select`（`ResultsScreen.cs:493-514`）切统计面板，本仓那个面板已拿掉（见上）。焦点在别的按钮上时让给那颗按钮（原生激活），按住的自动重复不算。
+    if (nextRoam !== undefined && (e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const focused = document.activeElement
+      const onOtherButton = focused instanceof HTMLElement && focused.closest('button, a, input, select, textarea') !== null && focused.dataset['testid'] !== 'results-next-roam'
+      if (!onOtherButton) {
+        e.preventDefault()
+        if (nextRoam.phase !== 'waiting') onNextRoam?.()
+        return
+      }
+    }
     // 121（C-01、F-07）：返回键（缺省 Esc）退出结算页（`resultsBack.ts`）。
     if (resultsBackHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), e.repeat)) {
       e.preventDefault()
@@ -782,7 +793,7 @@
         >
       {/if}
       <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；
-           准备中时面底有一条进度，点了变「好了就开」。没有自动推进（决策 4），只有这个按钮。 -->
+           准备中时面底有一条进度，点了变「好了就开」。从第一帧起可点，Enter 等同点它（D4，见 `onWindowKeydown`）；人手打完的局不自动推进（Autoplay 局结束后的自动推进在后续 PR）。 -->
       {#if nextRoam !== undefined}
         {@const nextLabel = nextRoamLabel(nextRoam)}
         {@const nextMods = nextRoamModsHint(nextRoam)}

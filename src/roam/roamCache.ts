@@ -71,6 +71,8 @@ export interface RoamCache {
   onlineIdOf(cacheId: string): number | null
   ids(): ReadonlySet<number>
   touch(onlineSetId: number): Promise<void>
+  /** #87：此刻被钉住的集合（显式的与会话现读的）；预下载窗口的预算按它算（`prefetch.ts`）。 */
+  pinnedIds(): ReadonlySet<number>
   pin(onlineSetId: number, reason: string): void
   /** 松开之后立刻按上限再淘汰一次。 */
   unpin(onlineSetId: number, reason: string): void
@@ -205,6 +207,8 @@ export function createRoamCache(deps: RoamCacheDeps): RoamCache {
         await lru.set(keyOf(onlineSetId), next)
       })
     },
+
+    pinnedIds: () => pinned(),
 
     pin(onlineSetId, reason) {
       const reasons = pins.get(onlineSetId) ?? new Set<string>()

@@ -6,8 +6,8 @@
 // 启动期零外部请求。选镜像的策略与响应映射的细节在 `src/mirror/*.test.mts`。
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
-import { enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
-import { clickStartButton, importSets, rowOf, type TestSet } from './helpers/jukeboxFlow'
+import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, revealToolbar } from './helpers/navigation'
+import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover, rowOf, type TestSet } from './helpers/jukeboxFlow'
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
@@ -762,78 +762,76 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('roam-next')).toBeVisible()
     const skippedSet = Number(await current.getAttribute('data-set-id'))
     expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(skippedSet)
+    // #87 预下载窗口（Q2）：上台就下在播的那张。
+    await expect.poll(() => downloadedSets(fake), { timeout: 10_000 }).toContain(skippedSet)
+    /** 每个集合最多下一次（预下载过的，开始游玩与 Next 都不另下）。 */
+    const expectNoDuplicateDownloads = (): void => {
+      const d = downloadedSets(fake)
+      expect(new Set(d).size, `每个集合只下一次：${d.join(', ')}`).toBe(d.length)
+    }
 
-    // 换一首：当前卡换成下一张（跳过的那张不下载）。
+    // 换一首：当前卡换成下一张。
     await page.getByTestId('roam-another').click()
     await expect(current).not.toHaveAttribute('data-set-id', String(skippedSet))
     const firstSet = Number(await current.getAttribute('data-set-id'))
     expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(firstSet)
 
-    // 开始游玩：下载、导入，直接进过渡屏开局（当前没有 mods）。
+    // 开始游玩：下载（或接上已经在下的那次）、导入，直接进过渡屏开局（当前没有 mods）。
     await page.getByTestId('roam-start').click()
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
     await expect(stage).toHaveCount(0)
     const title = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
+    /** 结算页上是哪一集（按标题认）。 */
+    const resultsSet = async (): Promise<number> => {
+      const text = (await page.getByTestId('results').textContent()) ?? ''
+      const hit = ROAM_FAKE_SETS.filter((r) => text.includes(r.title))
+      expect(hit, `结算页上恰好一个漫游集合的标题：${text.slice(0, 200)}`).toHaveLength(1)
+      return hit[0]!.id
+    }
 
-    // 一个圆没打，局终进结算页；开局时已经开始预下载下一张（漫游会话存活），导入等到结算页。
+    // 一个圆没打，局终进结算页；开局时窗口扩到 3 张，下一张已经在下（漫游会话存活），导入等到结算页。
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('results')).toContainText(title(firstSet))
     const next = page.getByTestId('results-next-roam')
     await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
     await expect(page.getByTestId('results-next-roam-mods')).toHaveCount(0)
-    // 下过的两张：开始游玩的那张、开局时预下载的下一张。预下载进库不跳到它：结算页还在，谱面列表的自动跳转没有发生。
+    // 预下载进库不跳到它：结算页还在，谱面列表的自动跳转没有发生。
     await expect(page.getByTestId('results')).toBeVisible()
-    const downloaded = downloadedSets(fake)
-    expect(downloaded).toHaveLength(2)
-    expect(downloaded[0]).toBe(firstSet)
-    const secondSet = downloaded[1]!
-    expect(downloaded).not.toContain(skippedSet)
+    expect(downloadedSets(fake)).toContain(firstSet)
+    expectNoDuplicateDownloads()
 
-    // Next：开预下载好的那一张，不再下载。
-    await next.click()
-    await parkPointerOffLoaderColumn(page)
-    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByTestId('results')).toContainText(title(secondSet))
-    // Next 没有另下：第三次下载是第二局开局时预下载的再下一张。
-    const after = downloadedSets(fake)
-    expect(after.slice(0, 2)).toEqual([firstSet, secondSet])
-    expect(after).toHaveLength(3)
-    expect([skippedSet, firstSet, secondSet]).not.toContain(after[2])
-
-    // #87：再按两次 Next（一共三次）。每次开的都是上一局开局时预下载的那张，不回到玩过的、不多下载。
-    const played = [firstSet, secondSet]
-    for (let round = 0; round < 2; round++) {
-      const nextSet = downloadedSets(fake)[played.length]!
-      expect([skippedSet, ...played]).not.toContain(nextSet)
+    // #87：按三次 Next。每次开的都是 Next 之前已经下好的那张（不另下、不回到玩过的、不回到跳过的）。
+    const played = [firstSet]
+    for (let round = 0; round < 3; round++) {
       await expect(next).toHaveAttribute('data-phase', 'ready', { timeout: 20_000 })
+      const before = downloadedSets(fake)
       await next.click()
       await parkPointerOffLoaderColumn(page)
       await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
       await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByTestId('results')).toContainText(title(nextSet))
+      const nextSet = await resultsSet()
+      expect([skippedSet, ...played]).not.toContain(nextSet)
+      expect(before, 'Next 开的那张在点 Next 之前就下过了').toContain(nextSet)
       played.push(nextSet)
-      await expect.poll(() => downloadedSets(fake).length, { timeout: 20_000 }).toBe(played.length + 1)
+      expectNoDuplicateDownloads()
     }
-    const downloads = downloadedSets(fake)
-    expect(downloads.slice(0, 4)).toEqual(played)
-    expect(new Set([skippedSet, ...downloads]).size).toBe(ROAM_FAKE_SETS.length)
 
-    // 结算页返回：回到漫游台（不是选歌页），本趟记了两首。
+    // 结算页返回：回到漫游台（不是选歌页），本趟记了四首。
     await page.getByTestId('results-back').click()
     await expect(stage).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('roam-trip')).toContainText('4')
     expect(await page.evaluate(() => (window as unknown as { __sawSongSelect?: boolean }).__sawSongSelect)).toBe(false)
     await expect(page.getByTestId('song-select')).toHaveCount(0)
 
-    // #87 流游标：推进了五次（跳过、四局结算），在播的是第四局开局时预下载的那张，不是玩过的、也不是跳过的。
-    const onAir = downloads[4]!
-    await expect(current).toHaveAttribute('data-set-id', String(onAir))
+    // #87 流游标：推进了五次（跳过、四局结算），在播的不是玩过的、也不是跳过的；它在第四局时已经预下载过。
+    const onAir = Number(await current.getAttribute('data-set-id'))
+    expect([skippedSet, ...played]).not.toContain(onAir)
+    expect(downloadedSets(fake)).toContain(onAir)
     await expect(page.getByTestId('roam-position')).toHaveAttribute('data-position', '6')
     await expect(page.getByTestId('roam-position')).toContainText('6')
 
-    // #87 漫游缓存：五张下载都不在曲库里；在播的那张在缓存里（超过上限 3 也没被淘汰），可以保存。
+    // #87 漫游缓存：下载的都不在曲库里；在播的那张在缓存里（超过上限 3 也没被淘汰），可以保存。
     expect(await readLibrary(page)).toEqual([])
     const save = page.getByTestId('roam-save')
     await expect(save).toHaveAttribute('data-state', 'save')
@@ -841,7 +839,7 @@ test.describe('谱面列表（#31）', () => {
     // 保存不重新下载：直接把缓存里的字节导入曲库。
     await expect.poll(async () => (await readLibrary(page)).map((e) => e.filename)).toEqual([expect.stringContaining(String(onAir))])
     await expect(save).toHaveAttribute('data-state', 'already')
-    expect(downloadedSets(fake)).toEqual(downloads)
+    expectNoDuplicateDownloads()
 
     // 选歌页：只有保存过的那张，玩过的四张（最近的还在缓存里）都不在。
     await page.getByTestId('roam-back').click()
@@ -850,6 +848,134 @@ test.describe('谱面列表（#31）', () => {
     await expect(select).toBeVisible()
     await expect(select).toContainText(title(onAir))
     for (const id of played) await expect(select).not.toContainText(title(id))
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+  type RadioProbe = { queueLength: number; currentId: string | null; currentTitle: string | null; playing: boolean; timeMs: number; lengthMs: number }
+  const radioProbe = (page: Page): Promise<RadioProbe> =>
+    page.evaluate(() => (window as unknown as { __owJukeboxProbe: { state: () => RadioProbe } }).__owJukeboxProbe.state())
+  const seekProbeNearEnd = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const probe = (window as unknown as { __owJukeboxProbe: { state: () => { lengthMs: number }; seekToMs: (ms: number) => void } }).__owJukeboxProbe
+      probe.seekToMs(probe.state().lengthMs - 400)
+    })
+
+  test('#87 漫游电台：缓冲中试听顶着（缓冲中 x%）；下好后点唱机放整首（漫游标题、完整长度），暂停两边同步；放完台上换下一张；离开回主菜单那首放完接库里的；之后非漫游的游玩零镜像请求', async ({ page, baseURL }) => {
+    test.setTimeout(180_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    const LIB: TestSet[] = [
+      { setId: 930001, title: 'Library Radio Alpha', audioSeconds: 20, lastObjectMs: 1500 },
+      { setId: 930002, title: 'Library Radio Bravo', audioSeconds: 21, lastObjectMs: 1500 },
+    ]
+    const rows = await importSets(page, LIB)
+    await expect.poll(async () => (await radioProbe(page)).queueLength).toBe(2)
+    await goToMenu(page)
+
+    // 在播的那张的下载先压着：漫游台显示缓冲进度，试听顶着；点唱机浮层同样标缓冲。
+    const held = fake.holdDownloads()
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const onAir = Number(await current.getAttribute('data-set-id'))
+    const roamTitle = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
+    const air = page.getByTestId('roam-air')
+    await expect(air).toHaveAttribute('data-kind', 'buffering', { timeout: 10_000 })
+    await expect(air).toContainText('缓冲中')
+    await expect.poll(() => fake.ppyRequests.some((u) => u.includes(`/preview/${onAir}`)), { message: '试听顶着' }).toBe(true)
+    const popover = await openJukeboxPopover(page)
+    await expect(popover.getByTestId('jukebox-radio')).toContainText('缓冲中')
+    await expect(popover.getByTestId('jukebox-current-title')).toHaveText(roamTitle(onAir))
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toHaveCount(0)
+
+    // 下好：点唱机放整首（漫游标题、长度是整首 90 s，不是 30 s 的试听）。
+    held.release()
+    await expect(air).toHaveAttribute('data-kind', 'playing', { timeout: 20_000 })
+    await expect.poll(async () => (await radioProbe(page)).currentId).toBe(`roam:${onAir}`)
+    await expect.poll(async () => (await radioProbe(page)).lengthMs, { message: '长度是整首（元数据到了之后读元素）' }).toBeGreaterThan(80_000)
+    const playing = await radioProbe(page)
+    expect(playing.currentTitle).toBe(roamTitle(onAir))
+    expect(playing.playing).toBe(true)
+    await expect(air).toContainText('1:30')
+    await openJukeboxPopover(page)
+    await expect(popover.getByTestId('jukebox-radio')).toHaveText('漫游电台')
+    await expect(popover.getByTestId('jukebox-current-title')).toHaveText(roamTitle(onAir))
+    await expect(popover.getByTestId('jukebox-shuffle')).toHaveCount(0)
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toHaveCount(0) // 收起动画走完，下面再开时不会拿到正在收起的那个
+
+    // 暂停：台上的暂停钮与点唱机是同一个。
+    await page.getByTestId('roam-air-toggle').click()
+    await expect.poll(async () => (await radioProbe(page)).playing).toBe(false)
+    await expect(air).toHaveAttribute('data-kind', 'paused')
+    await page.getByTestId('roam-air-toggle').click()
+    await expect.poll(async () => (await radioProbe(page)).playing).toBe(true)
+
+    // 点唱机浮层的「下一首」= 跳过在播的卡：台上跟着换。
+    await openJukeboxPopover(page)
+    await expect(popover).toHaveAttribute('data-open', 'true')
+    await popover.getByTestId('jukebox-next').click()
+    await expect(current).not.toHaveAttribute('data-set-id', String(onAir), { timeout: 10_000 })
+    const afterNext = Number(await current.getAttribute('data-set-id'))
+    await expect(popover.getByTestId('jukebox-current-title')).toHaveText(roamTitle(afterNext))
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toHaveCount(0)
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${afterNext}`)
+    await expect.poll(async () => (await radioProbe(page)).lengthMs).toBeGreaterThan(80_000)
+
+    // 放完 = 听过：台上换到下一张，流前进一格，电台接着放下一张。
+    const position = Number(await page.getByTestId('roam-position').getAttribute('data-position'))
+    await seekProbeNearEnd(page)
+    await expect(current).not.toHaveAttribute('data-set-id', String(afterNext), { timeout: 10_000 })
+    await expect(page.getByTestId('roam-position')).toHaveAttribute('data-position', String(position + 1))
+    const second = Number(await current.getAttribute('data-set-id'))
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${second}`)
+
+    // 离开回主菜单（Q6）：在响的那首放完，接库里的下一首；库队列原样（两首），漫游曲目没进去。
+    await page.getByTestId('roam-back').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    const requestsAtLeave = fake.mirrorRequests.length
+    expect((await radioProbe(page)).currentId).toBe(`roam:${second}`)
+    await seekProbeNearEnd(page)
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 10_000 }).toMatch(/^(?!roam:)/)
+    await expect.poll(async () => (await radioProbe(page)).queueLength).toBe(2)
+    expect(LIB.map((x) => x.title)).toContain((await radioProbe(page)).currentTitle)
+
+    // 离开之后（主菜单上那首放完、换回库、选歌页开一局、结算）：一个镜像请求都没有。
+    await enterSoloFromMainMenu(page)
+    await expect(page.getByTestId('song-select')).toBeVisible()
+    await clickStart(page, rows, LIB[0]!)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 }) // 一个圆没打，局终进结算页：整局加结算
+    await expect(page.getByTestId('results-next-roam')).toHaveCount(0)
+    expect(fake.mirrorRequests.slice(requestsAtLeave).map((r) => r.url)).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#87 结算页 Enter：结算页一出现就按 Enter，开下一张漫游谱面', async ({ page, baseURL }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const first = Number(await current.getAttribute('data-set-id'))
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    // 结算页挂上的那一刻就按（不等分数滚动、评级揭晓、下一张准备好）。
+    await page.waitForSelector('[data-testid="results-next-roam"]', { state: 'attached', timeout: 30_000 })
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 30_000 })
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    const text = (await page.getByTestId('results').textContent()) ?? ''
+    expect(text).not.toContain(ROAM_FAKE_SETS.find((r) => r.id === first)!.title)
+    expect(ROAM_FAKE_SETS.some((r) => text.includes(r.title))).toBe(true)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })

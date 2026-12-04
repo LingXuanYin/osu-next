@@ -219,3 +219,20 @@ test('#87 PR-C position()：在试听时给出集合、放到的秒数与总长�
   player.stop()
   assert.equal(player.position(), null)
 })
+
+test('#87 循环试听（漫游电台缓冲时，Q8）：元素设成循环；pause / resume 不放回占用；sounding 跟着元素', async () => {
+  const { player, made, events } = setup()
+  await player.toggle(7, 'https://b.ppy.sh/preview/7.mp3', { loop: true })
+  const el = made[0]! as FakeAudio & { loop?: boolean }
+  assert.equal(el.loop, true)
+  assert.equal(player.sounding(), true)
+  player.pause()
+  assert.equal(player.sounding(), false)
+  assert.equal(player.state().playing, 7, '暂停的循环试听仍是在试听的那一条')
+  player.resume()
+  await Promise.resolve()
+  assert.equal(player.sounding(), true)
+  assert.deepEqual(events, ['acquire'], '暂停 / 接着放都不放回占用')
+  await player.toggle(8, 'https://b.ppy.sh/preview/8.mp3')
+  assert.notEqual((made[1]! as FakeAudio & { loop?: boolean }).loop, true, '普通试听不循环')
+})

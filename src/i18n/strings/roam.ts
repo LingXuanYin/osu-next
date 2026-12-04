@@ -69,6 +69,8 @@ export const RoamStrings = {
   historyEmpty: msg('roam.history.empty', 'Nothing yet. Played and skipped beatmaps show up here.'),
   historyPlayed: msg('roam.history.played', 'Played'),
   historySkipped: msg('roam.history.skipped', 'Skipped'),
+  /** #87：漫游电台把它整首放完了。 */
+  historyListened: msg('roam.history.listened', 'Listened'),
   historyRecommended: msg('roam.history.recommended', 'Recommended'),
   historyViaRoam: msg('roam.history.via_roam', 'Downloaded by roam'),
   historyOpen: msg('roam.history.open', 'Open in song select'),
@@ -86,6 +88,19 @@ export const RoamStrings = {
   stageAutoSubtitle: msg('roam.stage.auto_subtitle', 'stars matched to your scores'),
   previewing: msg('roam.stage.previewing', 'Previewing {time}'),
   previewUnavailable: msg('roam.stage.preview_unavailable', 'Preview unavailable'),
+  /** #87 电台：在播的卡还在下载，试听顶着（Q8）。 */
+  buffering: msg('roam.stage.buffering', 'Buffering {percent}%'),
+  bufferingUnknown: msg('roam.stage.buffering_unknown', 'Buffering'),
+  /** #87 电台：整首在放 / 暂停（时间 / 总长）。 */
+  onAir: msg('roam.stage.on_air', 'On air {time} / {length}'),
+  onAirPaused: msg('roam.stage.on_air_paused', 'Paused {time} / {length}'),
+  /** #87 电台：在播的卡下载失败（随后自动换下一张）。 */
+  radioFailed: msg('roam.stage.radio_failed', 'Download failed'),
+  /** #87 电台的暂停 / 继续按钮（无障碍名）。 */
+  radioPause: msg('roam.stage.radio_pause', 'Pause'),
+  radioResume: msg('roam.stage.radio_resume', 'Play'),
+  /** #87 电台的进度条（无障碍名）。 */
+  radioSeek: msg('roam.stage.radio_seek', 'Seek'),
   length: msg('roam.stage.length', 'Length'),
   metricKeys: msg('roam.stage.metric_keys', 'Keys'),
   metricLn: msg('roam.stage.metric_ln', 'Long notes'),

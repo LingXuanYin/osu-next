@@ -14,7 +14,7 @@ const tick = async (): Promise<void> => {
   for (let i = 0; i < 4; i += 1) await new Promise<void>((r) => setImmediate(r))
 }
 
-function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>> } = {}) {
+function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>>; mayPrefetch?: (setId: number) => boolean } = {}) {
   const clock = fakeClock()
   const w = {
     sets: over.sets ?? [1, 2, 3, 4, 5, 6].map((i) => mk(i)),
@@ -85,6 +85,7 @@ function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; 
     localSetIds: () => w.library,
     findSet: async (id) => (w.library.has(id) ? `lib-${id}` : null),
     onAdvance: (card, outcome) => void w.advances.push([card.set.setId, outcome]),
+    ...(over.mayPrefetch ? { mayPrefetch: over.mayPrefetch } : {}),
     present: (id, o) => void w.presents.push([id, o]),
     snapshots: w.snapshots,
     history: createRoamHistory(w.history),
@@ -579,4 +580,28 @@ test('#87 旧版快照（played / skipped / current）恢复：玩过、跳过�
   assert.deepEqual([...session.consumedSetIds()].sort(), [1, 4])
   await session.fill()
   assert.ok(!ids(session).includes(1) && !ids(session).includes(4))
+})
+
+test('#87 电台 listen：在播的卡整首放完 = 听过，前进一格（`onAdvance` 报 listened，历史记 listened）；有一局开在它上面时不动', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.listen(10)
+  assert.deepEqual(w.advances, [[1, 'listened']])
+  assert.equal(onAir(session), 2)
+  const entries = await createRoamHistory(w.history).list()
+  assert.ok(entries.some((e) => e.setId === 1 && e.outcome === 'listened'))
+  await session.play(20)
+  await session.listen(20)
+  assert.equal(onAir(session), 2, '正要开局的那张不被电台推走')
+})
+
+test('#87 mayPrefetch：预下载窗口的预算不放行时，开局不预下载下一张（结算页 Next 时现下）', async () => {
+  const { w, session } = world({ mayPrefetch: () => false })
+  await session.fill()
+  await session.play(10)
+  w.requests.length = 0
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.deepEqual(w.requests, [])
+  assert.equal(session.nextPhase().phase, 'none')
 })

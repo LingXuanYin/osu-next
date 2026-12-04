@@ -26,11 +26,12 @@ export const roamCacheStore: LibraryStore = createLibraryStore(
 /** 设置里的上限（已校验）。 */
 export const currentRoamCacheLimit = (): number => sanitizeRoamCacheLimit(getSetting(SETTINGS_SCHEMA.roamCacheLimit))
 
-/** 会话此刻要留着的集合（在播、正在跑、预下载的下一张）由 `appRoam.ts` 登记：这里不 import 会话，免得模块互相引用。 */
-let livePins: () => Iterable<number> = () => []
-export function setRoamCacheLivePins(source: () => Iterable<number>): void {
-  livePins = source
+/** 会话此刻要留着的集合（在播、正在跑、预下载的下一张）由 `appRoam.ts` 登记，预下载窗口由 `appRadio.ts` 登记（各占一个键）：这里不 import 会话，免得模块互相引用。 */
+const livePinSources = new Map<string, () => Iterable<number>>()
+export function setRoamCacheLivePins(source: () => Iterable<number>, key = 'session'): void {
+  livePinSources.set(key, source)
 }
+const livePins = (): number[] => [...livePinSources.values()].flatMap((source) => [...source()])
 
 /** 全站一份漫游缓存。 */
 export const roamCache: RoamCache = createRoamCache({
@@ -39,7 +40,7 @@ export const roamCache: RoamCache = createRoamCache({
   tombstones: createIdbStore<RoamTombstone>(ROAM_CACHE_PROFILE_DB, 'tombstones'),
   whenIdle: () => importGate.whenIdle(),
   limit: currentRoamCacheLimit,
-  livePins: () => livePins(),
+  livePins,
   now: () => Date.now(),
   // 走正常的导入：算星级、出通知、点唱机追加、刷新库内集合号都照导入流程（来源 `roam`：选歌页不因此跳走）。
   importToLibrary: (file) => appImportFlow.importPickedFiles([{ name: file.name, arrayBuffer: async () => file.data }], { origin: 'roam' }),
