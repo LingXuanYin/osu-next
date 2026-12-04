@@ -1135,16 +1135,16 @@
   .rs-air {
     display: flex;
     align-items: center;
-    gap: calc(var(--ss-u) * 10);
-    margin-top: calc(var(--ss-u) * 12);
+    gap: calc(var(--ss-u) * 12);
+    margin-top: calc(var(--ss-u) * 14);
   }
 
   .rs-air-toggle {
     flex: none;
     display: grid;
     place-items: center;
-    width: calc(var(--ss-u) * 24);
-    height: calc(var(--ss-u) * 24);
+    width: calc(var(--ss-u) * 26);
+    height: calc(var(--ss-u) * 26);
     padding: 0;
     border: 1px solid rgb(255 255 255 / 0.22);
     border-radius: 50%;
@@ -1157,8 +1157,8 @@
   }
 
   .rs-air-toggle svg {
-    width: calc(var(--ss-u) * 8);
-    height: calc(var(--ss-u) * 9);
+    width: calc(var(--ss-u) * 9);
+    height: calc(var(--ss-u) * 10.5);
   }
 
   .rs-air-toggle:hover:not(:disabled) {

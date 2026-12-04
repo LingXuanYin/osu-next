@@ -6,7 +6,7 @@ import type { JukeboxRadioBuffering, JukeboxRadioPort, JukeboxTrack } from '../s
 import type { RoamCard, RoamDifficulty, RoamSet } from './types.ts'
 
 function card(setId: number, lengthSec = 120): RoamCard {
-  const diff: RoamDifficulty = { beatmapId: setId * 10, mode: 0, version: 'N', stars: 3, lengthSec, bpm: 120, keys: 0, circles: 1, sliders: 0, md5: '' }
+  const diff: RoamDifficulty = { beatmapId: setId * 10, mode: 'osu', version: 'N', stars: 3, lengthSec, bpm: 120, keys: 0, circles: 1, sliders: 0, md5: '' }
   const set: RoamSet = {
     setId,
     title: `T${setId}`,
@@ -22,7 +22,7 @@ function card(setId: number, lengthSec = 120): RoamCard {
     previewUrl: `https://b.ppy.sh/preview/${setId}.mp3`,
     difficulties: [diff],
   }
-  return { set, diff }
+  return { set, diff } as RoamCard
 }
 
 const flush = async (): Promise<void> => {

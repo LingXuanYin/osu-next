@@ -33,7 +33,7 @@ test('预算：上限 3、结算页钉着刚玩完的那一集（窗口外）→
 })
 
 function card(setId: number): RoamCard {
-  return { set: { setId } as RoamCard['set'], diff: { beatmapId: setId * 10 } as RoamCard['diff'] }
+  return { set: { setId } as RoamCard['set'], diff: { beatmapId: setId * 10 } as RoamCard['diff'] } as RoamCard
 }
 
 function harness(ids: number[], limit = 3) {

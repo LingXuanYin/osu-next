@@ -49,8 +49,9 @@ export type DownloadSource = 'listing' | 'roam'
 
 export interface DownloadManager {
   /** 请求下载一个集合；同一集合已在排队 / 下载 / 导入时返回那一次的 promise（漫游先要、列表再点的，来源升为 `listing`）。
-   *  返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。 */
-  request(card: ListingCard, source: DownloadSource): Promise<void>
+   *  返回的 promise 在这一次结束（成功、失败、取消）时完成，不抛错。
+   *  `quiet`（#87 漫游台的后台预下载）：不出下载进度卡与失败通知（状态照常经 `viewOf` / `subscribe` 给漫游台）；同一集合之后有不带 `quiet` 的请求（玩家按了开始游玩、列表里点了它）就转回出卡。 */
+  request(card: ListingCard, source: DownloadSource, options?: { readonly quiet?: boolean }): Promise<void>
   cancel(setId: number): void
   /** #87：取消这个来源的全部下载（排队的与在跑的）。离开漫游时 `cancelSource('roam')`：非漫游的游玩零请求。被谱面列表升级成 `listing` 的不取消。 */
   cancelSource(source: DownloadSource): void
@@ -98,7 +99,9 @@ const displayName = (card: ListingCard): string => `${card.artist} - ${card.titl
 
 export function createDownloadManager(deps: DownloadManagerDeps): DownloadManager {
   const views = new Map<number, DownloadView>()
-  const running = new Map<number, { promise: Promise<void>; controller: AbortController; source: DownloadSource }>()
+  /** 一次在排 / 在跑的下载。`wake`：在跑期间从 `quiet` 转回出卡时，立刻补出进度卡。 */
+  type Entry = { promise: Promise<void>; controller: AbortController; source: DownloadSource; quiet: boolean; wake?: () => void }
+  const running = new Map<number, Entry>()
   const listeners = new Set<(setId: number, view: DownloadView | null) => void>()
   const batchListeners = new Set<(lastImportedSetId: number) => void>()
   /** 当前这一批（从队列非空到变空）里最后导入成功的集合号。 */
@@ -112,7 +115,9 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   }
 
   /** 返回 `true` = 导入成功走完（失败、取消、导入抛错是 `false`）。 */
-  async function run(card: ListingCard, controller: AbortController, sourceNow: () => DownloadSource): Promise<boolean> {
+  async function run(card: ListingCard, controller: AbortController, entry: Entry): Promise<boolean> {
+    const sourceNow = (): DownloadSource => entry.source
+    const quietNow = (): boolean => entry.quiet
     const id = cardId(card.setId)
     const prefs = deps.getPrefs()
     const name = displayName(card)
@@ -121,9 +126,11 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     // 进度未知（还没收到响应头、或镜像没给 Content-Length）时是 null，界面画成不定进度，不停在 0%。
     let fraction: number | null = null
     const pushCard = (): void => {
+      if (quietNow()) return
       const base = t(ListingStrings.notifyDownloading, { name })
       deps.notify.progress(id, extra === null ? base : `${base}. ${extra}`, { current: Math.round((fraction ?? 0) * 100), total: 100 }, () => manager.cancel(card.setId))
     }
+    entry.wake = pushCard
     setView(card.setId, { phase: 'downloading', progress: null, message: null, summary: null })
     pushCard()
     let outcome: DownloadOutcome
@@ -156,10 +163,11 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
       const message = t(ListingStrings.downloadFailed, { name, mirrors })
       setView(card.setId, { phase: 'failed', progress: null, message, summary: t(ListingStrings.downloadFailedShort, { mirrors }) })
       deps.notify.dismiss(id)
-      deps.notify.error(message)
+      if (!quietNow()) deps.notify.error(message)
       return false
     }
     // 导入接手：下载卡收掉，导入流程自己出「正在导入」卡（点完成通知会跳到选歌页）。
+    entry.wake = undefined
     deps.notify.dismiss(id)
     setView(card.setId, { phase: 'importing', progress: 1, message: null, summary: null })
     try {
@@ -182,20 +190,25 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
   }
 
   const manager: DownloadManager = {
-    request(card, source) {
+    request(card, source, options) {
+      const quiet = options?.quiet === true
       const existing = running.get(card.setId)
       if (existing) {
         if (source === 'listing') existing.source = 'listing'
+        if (!quiet && existing.quiet) {
+          existing.quiet = false
+          existing.wake?.()
+        }
         return existing.promise
       }
       const controller = new AbortController()
-      const entry = { promise: Promise.resolve(), controller, source }
+      const entry: Entry = { promise: Promise.resolve(), controller, source, quiet }
       setView(card.setId, { phase: 'queued', progress: null, message: null, summary: null })
       const promise = tail.then(async () => {
         // 排队中被取消的也要走 finally 出队，否则它永远留在 `running` 里、队列再也不会「空」。
         try {
           if (controller.signal.aborted) setView(card.setId, null)
-          else if ((await run(card, controller, () => entry.source)) && entry.source === 'listing') batchLastImported = card.setId
+          else if ((await run(card, controller, entry)) && entry.source === 'listing') batchLastImported = card.setId
         } finally {
           running.delete(card.setId)
         }

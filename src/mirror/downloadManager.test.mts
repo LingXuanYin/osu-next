@@ -451,3 +451,25 @@ test('#87 cancelSource：取消这个来源的全部下载（在跑的与排队�
   manager.cancel(3)
   manager.cancel(4)
 })
+
+test('#87 quiet（漫游台的后台预下载）：不出进度卡与失败通知；同一集合之后有不带 quiet 的请求就转回出卡', async () => {
+  let fail = true
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const { manager, log } = harness(async (c) => {
+    if (c.setId === 1 && fail) throw new Error('down')
+    await gate
+    return outcome(`${c.setId}.osz`)
+  })
+  await manager.request(card(1), 'roam', { quiet: true })
+  assert.equal(manager.viewOf(1)?.phase, 'failed', '状态照常给漫游台')
+  assert.ok(!log.some((l) => l.startsWith('progress:') || l.startsWith('error:')), log.join(' | '))
+  fail = false
+  const p = manager.request(card(2), 'roam', { quiet: true })
+  await new Promise((r) => setTimeout(r, 5))
+  assert.ok(!log.some((l) => l.startsWith('progress:download-2')))
+  void manager.request(card(2), 'roam') // 玩家按了开始游玩
+  assert.ok(log.some((l) => l.startsWith('progress:download-2')), '转回出卡时立刻补出进度卡')
+  release()
+  await p
+})

@@ -94,7 +94,7 @@ function wire(): { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher }
     limit: currentRoamCacheLimit,
     request(card) {
       session.noteDownload(card.set.setId)
-      void downloads.request(listingCardOf(card.set), 'roam')
+      void downloads.request(listingCardOf(card.set), 'roam', { quiet: true }) // 后台预下载不出进度卡（漫游台与点唱机显示缓冲进度）
     },
     phaseOf: (setId) => downloads.viewOf(setId)?.phase ?? null,
     cancel(setId) {
