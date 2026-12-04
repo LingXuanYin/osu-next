@@ -35,6 +35,7 @@ export default {
   'settings.action.pause_gameplay': '暂停 / 继续游玩',
   'settings.action.hold_for_hud': '按住显示 HUD',
   'settings.action.save_replay': '保存回放',
+  'settings.action.toggle_radio_autoplay': '切换电台自动',
   'settings.action.toggle_pause_replay': '暂停 / 继续回放',
   'settings.action.fast_forward_replay': '快进回放',
   'settings.action.seek_replay_backward': '回放后退',

@@ -24,6 +24,10 @@ export interface FakeSet {
   readonly difficulties: readonly { readonly version: string; readonly mode: number; readonly stars: number }[]
   /** #87 漫游要的元数据（时长、上架年份；难度号 = `id * 10`，`.osz` 里写同一个 `BeatmapID`，checksum = 那份 `.osu` 的 md5）。只给单难度的集合用。 */
   readonly roam?: { readonly lengthSec: number; readonly year: number; readonly stats?: FakeRoamStats }
+  /** 换掉 `.osz` 里那一份 `.osu` 的全文（#87 电台自动的各模式夹具）。checksum 跟着它算。 */
+  readonly osu?: string
+  /** `.osz` 里音频的秒数（缺省 = 卡上的时长）。卡上的时长要过漫游的时长过滤，音频本身可以短（结算页的音轨早点放完）。 */
+  readonly audioSec?: number
 }
 
 /** #87 PR-C：镜像 v2 `beatmaps[]` 里的难度数值（Mino / osu.direct 通常带：`cs`、`ar`、`accuracy` = OD、`drain` = HP）与物件计数。缺的项不发。 */
@@ -85,11 +89,12 @@ function coverSvg(id: number): string {
 /** 一份合成 `.osz`：一个难度，`BeatmapSetID` = 集合号，标题写进谱面里（入库后选歌页显示的就是它）。 */
 export function fakeOsz(set: FakeSet): Buffer {
   // #87：漫游集合的音频按卡上的时长（电台放整首；2 s 的话电台每 2 s 就放完换台）。
-  return buildMenuTestOsz({ [`${set.id}.osu`]: fakeOsu(set) }, toneWav(set.roam ? set.roam.lengthSec : 2))
+  return buildMenuTestOsz({ [`${set.id}.osu`]: fakeOsu(set) }, toneWav(set.audioSec ?? (set.roam ? set.roam.lengthSec : 2)))
 }
 
 /** `.osz` 里那一份 `.osu`。漫游集合用自己的难度名与 `BeatmapID`（= `id * 10`，同 `v2Set` 的难度号）。 */
 function fakeOsu(set: FakeSet): string {
+  if (set.osu !== undefined) return set.osu
   return set.roam
     ? buildMenuTestOsu({ setId: set.id, version: set.difficulties[0]!.version, title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500, beatmapId: set.id * 10 })
     : buildMenuTestOsu({ setId: set.id, version: 'Fixture', title: set.title, previewTimeMs: 0, lastObjectTimeMs: 1500 })
@@ -334,6 +339,67 @@ export const ROAM_FAKE_SETS: readonly FakeSet[] = [1, 2, 3, 4, 5, 6].map((i) => 
   difficulties: [{ version: `Roam ${i}`, mode: 0, stars: 3.5 + i * 0.2 }],
   roam: { lengthSec: 90, year: 2020, stats: { ar: 8 + i * 0.2, accuracy: 7, drain: 5 } },
 }))
+
+/** #87 电台自动的漫游候选：每个模式一张（集合号 `940000 + 模式号`），零输入就会失败——HP 10、OD 2（判定窗宽，按键时机不苛刻），
+ *  从 1500 ms 起每 500 ms 一个物件，到 7500 ms（13 个）：osu! 圆圈（同一点）、taiko 咚、catch 水果（正中，接盘不用动）、mania 4K 第 1 列单键。
+ *  音频 12 s（卡上写 60 s 过时长过滤）：结算页接手的音轨几秒就放完。 */
+export const ROAM_AUTO_OBJECT_TIMES: readonly number[] = Array.from({ length: 13 }, (_, i) => 1500 + i * 500)
+
+function roamAutoOsu(id: number, mode: 0 | 1 | 2 | 3, title: string, version: string): string {
+  const objects = ROAM_AUTO_OBJECT_TIMES.map((t) => (mode === 3 ? `64,192,${t},1,0,0:0:0:0:` : `256,192,${t},1,0,0:0:0:0:`))
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+PreviewTime: 0
+Mode: ${mode}
+
+[Metadata]
+Title:${title}
+TitleUnicode:${title}
+Artist:Roam Artist
+ArtistUnicode:Roam Artist
+Creator:roam_auto_mapper
+Version:${version}
+Tags:
+BeatmapID:${id * 10}
+BeatmapSetID:${id}
+
+[Difficulty]
+HPDrainRate:10
+CircleSize:4
+OverallDifficulty:2
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+${objects.join('\n')}
+`
+}
+
+function roamAutoSet(id: number, mode: 0 | 1 | 2 | 3, title: string): FakeSet {
+  const version = `Auto ${mode}`
+  return {
+    id,
+    title,
+    artist: 'Roam Artist',
+    creator: 'roam_auto_mapper',
+    ranked: 1,
+    video: false,
+    difficulties: [{ version, mode, stars: 3.8 }],
+    roam: { lengthSec: 60, year: 2020, stats: { cs: 4, accuracy: 2, drain: 10, circles: 13 } },
+    osu: roamAutoOsu(id, mode, title, version),
+    audioSec: 12,
+  }
+}
+
+export const ROAM_AUTO_SETS: readonly FakeSet[] = ([0, 1, 2, 3] as const).map((mode) => roamAutoSet(940000 + mode, mode, `Roam Auto Fixture ${['Osu', 'Taiko', 'Catch', 'Mania'][mode]}`))
+/** 同一个 osu! 夹具的第二张（隐藏标签页里打完之后，电台放的「下一首」）。 */
+export const ROAM_AUTO_OSU_NEXT: FakeSet = roamAutoSet(940010, 0, 'Roam Auto Fixture Osu Next')
 
 /** #87 PR-C：mania 的漫游候选（截图用；4K / 7K，有长条），缺省过滤切到 mania 后全都达标。 */
 export const ROAM_FAKE_MANIA_SETS: readonly FakeSet[] = [1, 2, 3].map((i) => ({

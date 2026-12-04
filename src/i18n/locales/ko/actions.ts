@@ -35,6 +35,7 @@ export default {
   'settings.action.pause_gameplay': '플레이 일시정지 / 재개',
   'settings.action.hold_for_hud': '누르는 동안 HUD 표시',
   'settings.action.save_replay': '리플레이 저장',
+  'settings.action.toggle_radio_autoplay': '라디오 자동 전환',
   'settings.action.toggle_pause_replay': '리플레이 일시정지 / 재개',
   'settings.action.fast_forward_replay': '리플레이 빨리 감기',
   'settings.action.seek_replay_backward': '리플레이 뒤로 이동',

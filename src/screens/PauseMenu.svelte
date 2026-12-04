@@ -10,6 +10,7 @@
   //
   // #87：漫游缓存里的那一集，页脚行（`GameplayMenu` 的 `footer`，失败层的保存成绩横栏同一个位置）多一颗「结算后保存」：导入等游玩闸门，
   // 点了只是排上，按钮改写「将在结算后保存」。官方没有漫游，有意偏离官方，见 #87。
+  // 同一行还有「电台自动：开 / 关」（漫游的一局才有）：显示此刻的状态，点它切换；RX / AP / AS / CN 下不可用，写「当前 mod 不支持电台自动」。
 
   import GameplayMenu from './GameplayMenu.svelte'
   import { t } from '../i18n/index.ts'
@@ -27,10 +28,15 @@
     onActivate: (id: MenuButtonId) => void
     roamSave?: RoamSaveState
     onRoamSave?: () => void
+    /** #87：电台自动开关。缺省 = 不是漫游的一局，没有这颗钮。 */
+    radioAuto?: 'on' | 'off' | 'blocked'
+    onRadioAuto?: () => void
   }
-  let { selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, roamSave, onRoamSave }: Props = $props()
+  let { selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, roamSave, onRoamSave, radioAuto, onRadioAuto }: Props = $props()
 
   const roamSaveLabel = $derived(roamSave === 'already' ? t(RoamStrings.inLibrary) : roamSave === 'saving' ? t(RoamStrings.saveQueued) : t(RoamStrings.saveAfterResults))
+  const roamSaveShown = $derived(roamSave !== undefined && roamSave !== 'none')
+  const radioAutoLabel = $derived(radioAuto === 'on' ? t(RoamStrings.radioAutoOn) : radioAuto === 'off' ? t(RoamStrings.radioAutoOff) : t(RoamStrings.radioAutoBlocked))
 </script>
 
 <GameplayMenu
@@ -44,22 +50,38 @@
   {accuracyText}
   {onSelect}
   {onActivate}
-  footer={roamSave === undefined || roamSave === 'none' ? undefined : roamFooter}
+  footer={roamSaveShown || radioAuto !== undefined ? roamFooter : undefined}
 />
 
 {#snippet roamFooter()}
   <div class="roam-save-bar" data-testid="pause-roam-save-bar">
-    <button
-      type="button"
-      class="roam-save"
-      data-testid="pause-roam-save"
-      data-state={roamSave}
-      disabled={roamSave !== 'save'}
-      onfocus={() => onSelect(null)}
-      onclick={() => onRoamSave?.()}
-    >
-      {roamSaveLabel}
-    </button>
+    {#if radioAuto !== undefined}
+      <button
+        type="button"
+        class="roam-save radio-auto"
+        data-testid="pause-radio-auto"
+        data-state={radioAuto}
+        aria-pressed={radioAuto === 'blocked' ? undefined : radioAuto === 'on'}
+        disabled={radioAuto === 'blocked'}
+        onfocus={() => onSelect(null)}
+        onclick={() => onRadioAuto?.()}
+      >
+        {radioAutoLabel}
+      </button>
+    {/if}
+    {#if roamSaveShown}
+      <button
+        type="button"
+        class="roam-save"
+        data-testid="pause-roam-save"
+        data-state={roamSave}
+        disabled={roamSave !== 'save'}
+        onfocus={() => onSelect(null)}
+        onclick={() => onRoamSave?.()}
+      >
+        {roamSaveLabel}
+      </button>
+    {/if}
   </div>
 {/snippet}
 
@@ -72,6 +94,7 @@
     padding: calc(var(--s1) * 10);
     display: flex;
     justify-content: center;
+    gap: calc(var(--s1) * 16);
     background: var(--surface-2);
   }
 
@@ -109,5 +132,10 @@
   .roam-save:disabled {
     color: var(--text-secondary);
     cursor: default;
+  }
+
+  /* 电台自动开着时左缘色条换强调色（同设置开关「开着时填强调色」）；不可用时文字退到次级、色条不变。 */
+  .radio-auto[data-state='on']::before {
+    box-shadow: inset calc(var(--s1) * 4) 0 0 var(--accent);
   }
 </style>

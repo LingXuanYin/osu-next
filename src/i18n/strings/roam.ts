@@ -126,6 +126,14 @@ export const RoamStrings = {
   saveAfterResults: msg('roam.save.after_results', 'Save after results'),
   saveQueued: msg('roam.save.queued', 'Saves after results'),
   saveFailed: msg('roam.save.failed', 'Could not save this beatmap to your library.'),
+  // ---- #87 电台自动（漫游实况局里 Autoplay ↔ 真人）----
+  /** 暂停菜单页脚的开关，显示此刻的状态。 */
+  radioAutoOn: msg('roam.radio_auto.on', 'Radio auto: on'),
+  radioAutoOff: msg('roam.radio_auto.off', 'Radio auto: off'),
+  /** RX / AP / AS / CN 下（官方 `ModAutoplay.cs:26` 与这几个 mod 不兼容）。 */
+  radioAutoBlocked: msg('roam.radio_auto.blocked', 'Radio auto is unavailable with the current mods'),
+  /** 自动在打时游玩区顶部的提示。 */
+  radioAutoHint: msg('roam.radio_auto.hint', 'AUTO · press a play key to take over'),
   historyRedownloadSave: msg('roam.history.redownload_save', 'Download again and save'),
   cacheLimit: msg('roam.cache.limit', 'Roam cache'),
   cacheLimitValue: msg('roam.cache.limit_value', '{count} sets'),

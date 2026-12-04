@@ -35,6 +35,7 @@ export default {
   'settings.action.pause_gameplay': 'プレイの一時停止 / 再開',
   'settings.action.hold_for_hud': '長押しで HUD を表示',
   'settings.action.save_replay': 'リプレイを保存',
+  'settings.action.toggle_radio_autoplay': 'ラジオオートの切り替え',
   'settings.action.toggle_pause_replay': 'リプレイの一時停止 / 再開',
   'settings.action.fast_forward_replay': 'リプレイを早送り',
   'settings.action.seek_replay_backward': 'リプレイを巻き戻す',

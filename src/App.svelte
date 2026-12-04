@@ -56,7 +56,8 @@
   import { loadLeaderboardHistory } from './scores/gameplayLeaderboardHistory.ts'
   import { library } from './storage/library.ts'
   import { roamCache, setSource } from './roam/appRoamCache.ts'
-  import { leaveRoam, roamPlayStarting } from './roam/appRadio.ts'
+  import { leaveRoam, roamPlayStarting, roamRadio } from './roam/appRadio.ts'
+  import { handOffHiddenResultsToRadio } from './roam/hiddenResultsRadio.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -152,7 +153,7 @@
   // 32b 号票：设置变更提示（OSD）——官方 `OnScreenDisplay`/`TrackedSettingToast`，见 `osd.ts` 头注释。
   import { osdChannel, startTrackedSettingToasts } from './settings/osd.ts'
   import { ignoreReportedStorageFailure } from './storage/kvStore.ts'
-  import { hasAutoplayMod } from './mods/automationMods.ts'
+  import { AUTOPLAY_ACRONYM, CINEMA_ACRONYM, hasAutoplayMod } from './mods/automationMods.ts'
   import { t } from './i18n/index.ts'
   import { errorText } from './i18n/localizedError.ts'
   import { AppStrings } from './i18n/strings/app.ts'
@@ -327,13 +328,20 @@
 
   /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
    *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
-  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number): void {
-    if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return
-    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(accuracy)
-    existingAppRoam()
-      ?.session.onResults({ md5, beatmapId, mods: [...mods] })
-      .catch((error: unknown) => console.error('[roam] recording the result failed', error))
+  /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
+   *  电台自动接过手的一局（`everAuto`）不进本趟平均准确率（同 AT 的一局：准确率不是玩家的）。 */
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, everAuto: boolean): Promise<void> | null {
+    if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto) recordRoamTripResult(accuracy)
+    return (
+      existingAppRoam()
+        ?.session.onResults({ md5, beatmapId, mods: [...mods] })
+        .catch((error: unknown) => console.error('[roam] recording the result failed', error)) ?? null
+    )
   }
+
+  /** #87：漫游里选了 AT 的一局改成实况局、电台自动开着（`startRoamPlay` 置位；重试、重开沿用；每次漫游开局重新定）。 */
+  let roamInitialAuto = $state(false)
 
   async function handleRoamNext(): Promise<void> {
     const roam = existingAppRoam()
@@ -458,6 +466,9 @@
       syncActiveModsToRuleset(entry.mode)
       const { acronyms, settings } = get(activeModsStore)
       if (!hasAutoplayMod(acronyms) && entry.beatmapMd5) await markPlayed(lastPlayedStore, entry.beatmapMd5)
+      // #87：漫游里选了 AT（没有 CN）：去掉 AT 开实况局，电台自动开着（随时按击打键接手）。CN 照旧是 autoplay 的一局。
+      roamInitialAuto = acronyms.includes(AUTOPLAY_ACRONYM) && !acronyms.includes(CINEMA_ACRONYM)
+      const runMods = roamInitialAuto ? acronyms.filter((m) => m !== AUTOPLAY_ACRONYM) : [...acronyms]
       // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
       roamPlayStarting() // #87：结算页上点唱机换过去的在播卡不再在后台跟会话
@@ -467,7 +478,7 @@
       roamPlayOnline = roamCache.onlineIdOf(librarySetId) ?? (entry.beatmapSetId > 0 ? entry.beatmapSetId : null)
       await handleStart({
         ...materials,
-        mods: [...acronyms],
+        mods: runMods,
         modSettings: settings,
         beatmapMd5: entry.beatmapMd5,
         setId: librarySetId,
@@ -1851,7 +1862,7 @@
     handleBackToSelect('none').catch(ignoreReportedStorageFailure)
   }
 
-  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void): void {
+  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, run?: { readonly everAuto: boolean }): void {
     // #17 PR-1：游玩音轨的交接放在这道 guard 之后——不是真的进结算页（屏幕早已离开游玩）时，时钟留在 `Gameplay` 手里，随卸载销毁，不会变成没人管的孤儿。
     if (screen.name !== 'play' || !handOffIfEnteringResults(screen.name, handOffTrack)) return // 前半句给类型收窄，后半句是交接的闸（`resultsTrackWiring.ts`）
     // 39c-manage 修复轮 2：离开游玩屏——若恢复挂起期间有晚到的结果，这里当场套用 + 通知
@@ -1907,14 +1918,33 @@
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
     }
-    roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy)
+    // #87：电台自动接过手的一局（只有漫游的一局会有）不进成绩库（决定 Q1）；漫游历史照写（`roamResults`）。
+    const everAuto = run?.everAuto === true
+    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, everAuto)
+    // #87 Q12：在隐藏的标签页里打完：结算页的音轨放完之后，电台接着放下一首完整的歌；别的动作等回到前台。
+    const resultsScreen = screen
+    if (playOrigin === 'roam' && roamRecorded !== null) {
+      handOffHiddenResultsToRadio(roamRecorded, {
+        hidden: () => document.hidden,
+        onVisible(listener) {
+          const onChange = () => {
+            if (!document.hidden) listener()
+          }
+          document.addEventListener('visibilitychange', onChange)
+          return () => document.removeEventListener('visibilitychange', onChange)
+        },
+        resultsTrack,
+        stillOnResults: () => screen === resultsScreen,
+        playNext: () => roamRadio()?.playInBackground(),
+      })
+    }
 
     // 29 号票：真人游玩且通过（未失败）才落库——见官方 `Player.cs`：
     // `canShowResults = ... && GameplayState.HasPassed`，失败的一局默认不写本地成绩库（用户
     // 显式"保存回放"才强制写，入口是失败层的保存成绩钮，见 `handleSaveFailedScore`，21b-2）。`recordedReplay` 非空是"这确实是一次
     // 真人录制"的信号——重看/autoplay 时 `Gameplay.svelte` 的 `recorder` 恒为 null，第二个
     // 参数天然是 `undefined`，这条门槛已经自然挡掉"重放同一局又在库里多存一条"的重复记录。
-    if (recordedReplay && !state.hasFailed && beatmapMd5) {
+    if (recordedReplay && !state.hasFailed && beatmapMd5 && !everAuto) {
       pendingScoreSave = saveScore(scoreStore, {
         beatmapMd5,
         mode,
@@ -2316,6 +2346,7 @@
           leaderboardHistory={playLeaderboardHistory}
           roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
           onRoamSave={handleRoamSave}
+          roamRadio={playOrigin === 'roam' && screen.replay === undefined ? { initialAuto: roamInitialAuto } : undefined}
         />
       {/key}
     {/if}
