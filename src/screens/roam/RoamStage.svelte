@@ -118,6 +118,8 @@
     try {
       lastWater = await appRoam().session.fill()
     } catch (error) {
+      // #87：离开漫游时漫游的联网闸门关上（`appRadio.ts` 的 `leaveRoam`），还在翻页的那一轮随之中止：这是预期的收尾，不是故障。
+      if (error instanceof DOMException && error.name === 'AbortError') return
       console.error('[roam] filling the list failed', error)
       lastWater = 'failed'
     } finally {

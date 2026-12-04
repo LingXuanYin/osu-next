@@ -193,7 +193,7 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
   }
 
   function showBuffering(): void {
-    if (tuned === null) return
+    if (tuned === null || upgrading) return
     deps.jukebox.showRadio(placeholderTrack(tuned), { progress, sounding: deps.filler.sounding() })
   }
 
@@ -314,10 +314,15 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     // 起播位置在曲目建好那一刻才读：试听此刻放到哪，完整曲目就从预览起点加上这一段接着放。
     const ok = await deps.jukebox.playRadio(track, () => deps.previewStartMs(track) + (deps.filler.positionMs(card) ?? 0))
     if (my !== token) return
+    if (ok) {
+      if (fillerPaused) deps.jukebox.pause(true) // 缓冲中玩家暂停过：转正之后也停着
+      // 先转正再停试听：停试听会通知订阅者，那时还标着缓冲的话会把点唱机重新标回「缓冲中」。
+      settle(true)
+      deps.filler.stop()
+    } else {
+      settle(false)
+    }
     upgrading = false
-    if (fillerPaused) deps.jukebox.pause(true) // 缓冲中玩家暂停过：转正之后也停着
-    deps.filler.stop()
-    settle(ok)
   }
 
   const radio: RoamRadio = {

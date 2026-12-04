@@ -69,6 +69,7 @@ function harness(initial: number[]) {
         shown = { id: track.id, buffering }
       },
       playRadio: async (track: JukeboxTrack, start) => {
+        shown = null // 同真的点唱机：起播清掉缓冲标记
         lastStart = typeof start === 'function' ? start() : start
         calls.push(`playRadio:${track.id}`)
         return true
@@ -85,6 +86,7 @@ function harness(initial: number[]) {
       stop: () => {
         if (fillerOn !== null) calls.push('fillerStop')
         fillerOn = null
+        for (const l of [...fillerListeners]) l() // 同真的试听播放器：停下时通知订阅者
       },
       pause: () => void (fillerPaused = true),
       resume: () => void (fillerPaused = false),
@@ -171,6 +173,7 @@ test('还没下好（Q8）：试听顶着、点唱机显示缓冲进度；下好
   const stop = h.calls.lastIndexOf('fillerStop')
   assert.ok(play >= 0 && stop > play, '先建好完整曲目，再停试听（停了才放回，没有空档）')
   assert.equal(h.radio.state().phase, 'playing')
+  assert.equal(h.shown(), null, '停试听时的通知没有把点唱机重新标回缓冲中')
 })
 
 test('缓冲中按暂停：试听停在原处；转正之后也停着（用户暂停）', async () => {
