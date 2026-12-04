@@ -1266,6 +1266,15 @@ test.describe('谱面列表（#31）', () => {
       await page.waitForTimeout(1500)
       const stored = await storedScoreTitles(page)
       expect(stored).not.toContain(set.title)
+      // osu!：结算页「回放」再看一遍，看完的结算页照旧是手打段的标签与灰牌（重看没有裁决，摘要随录下的回放带过去），不倒数。
+      if (c.mode === 'osu') {
+        await page.getByTestId('results-replay').click()
+        await expect(page.getByTestId('gameplay')).toBeVisible({ timeout: 30_000 })
+        await expect(page.getByTestId('results')).toBeVisible({ timeout: 45_000 })
+        await expect(page.getByTestId('results-radio-run')).toHaveText(`手打 ${humanObjects} / 总 ${ROAM_AUTO_OBJECT_TIMES.length} 物件（仅计手打段）`)
+        await expect(page.getByTestId('results-hero-plate')).toHaveAttribute('data-unranked', 'true')
+        await expect(page.getByTestId('results-next-roam-countdown')).toHaveCount(0)
+      }
       // 巡航记录：这一局记「电台辅助」，带手打段。
       await page.getByTestId('results-back').click()
       await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })

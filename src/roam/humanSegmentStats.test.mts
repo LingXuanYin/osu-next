@@ -186,3 +186,19 @@ test('倒数：指针按下取消（留在结算页，不再走）；按键：�
   assert.equal(autoNextKeyEffect(running, { code: 'ShiftLeft', repeat: false, bound: false }), 'ignore')
   assert.equal(autoNextKeyEffect(cancelled, { code: 'KeyA', repeat: false, bound: false }), 'ignore')
 })
+
+test('倒数：组合键、Tab、功能键、媒体键不开下一张，停掉倒数、照原来的意思走', () => {
+  const running = stepAutoNext(startAutoNext(true), 0, false).state
+  const eff = (code: string, chord = false) => autoNextKeyEffect(running, { code, repeat: false, bound: false, chord })
+  assert.equal(eff('KeyR', true), 'cancel', 'Ctrl+R 是浏览器的刷新')
+  assert.equal(eff('KeyT', true), 'cancel')
+  assert.equal(eff('Tab'), 'cancel')
+  assert.equal(eff('F11'), 'cancel')
+  assert.equal(eff('F12'), 'cancel')
+  assert.equal(eff('MediaPlayPause'), 'cancel')
+  assert.equal(eff('AudioVolumeUp'), 'cancel')
+  assert.equal(eff('BrowserBack'), 'cancel')
+  assert.equal(eff('Enter'), 'advance')
+  assert.equal(eff('KeyZ'), 'advance')
+  assert.equal(eff('Digit1'), 'advance')
+})

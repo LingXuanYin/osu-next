@@ -1878,7 +1878,13 @@
     handleBackToSelect('none').catch(ignoreReportedStorageFailure)
   }
 
-  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, run?: RadioRunSummary): void {
+  /** #87 D5：电台自动接过手的那一局录下的回放 → 那一局的摘要。结算页「回放」再看一遍时（`lastPlay.kind === 'watch'`，重看没有裁决），
+   *  看完的结算页照原来那一局显示手打段统计与标签，不退回整局的数。 */
+  const radioRunOfReplay = new WeakMap<Replay, RadioRunSummary>()
+
+  function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, liveRun?: RadioRunSummary): void {
+    const run = liveRun ?? (lastPlay?.kind === 'watch' && lastPlay.replay !== undefined ? radioRunOfReplay.get(lastPlay.replay) : undefined)
+    if (liveRun?.everAuto === true && recordedReplay !== undefined) radioRunOfReplay.set(recordedReplay, liveRun)
     // #17 PR-1：游玩音轨的交接放在这道 guard 之后——不是真的进结算页（屏幕早已离开游玩）时，时钟留在 `Gameplay` 手里，随卸载销毁，不会变成没人管的孤儿。
     if (screen.name !== 'play' || !handOffIfEnteringResults(screen.name, handOffTrack)) return // 前半句给类型收窄，后半句是交接的闸（`resultsTrackWiring.ts`）
     // 39c-manage 修复轮 2：离开游玩屏——若恢复挂起期间有晚到的结果，这里当场套用 + 通知

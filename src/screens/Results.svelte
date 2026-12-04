@@ -88,7 +88,7 @@
   import { resultsReplayHotkeyFires, saveReplayKeyHit } from './saveReplay.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
   import { resultsBackHit } from './results/resultsBack.ts'
-  import { resultsKeyAction } from './results/resultsKeys.ts'
+  import { globalShortcutHit, resultsKeyAction } from './results/resultsKeys.ts'
   import { osuAnimatedButton } from './results/osuAnimatedButton.ts'
   import { releasePointerFocus } from '../shell/pointerFocus.ts'
   /** 官方 `this.FadeOut(100)`（`ResultsScreen.cs:421`）。 */
@@ -220,9 +220,12 @@
   function onWindowKeydown(e: KeyboardEvent): void {
     const countdown = get(autoNextState)
     const handled = resultsKeydown(e)
-    // #87 D4：倒数在走时，已有含义的键（返回、QuickExit、按住重试、回放）停掉倒数、照原来的意思走；其余任意键立即开下一张（`autoNextKeyEffect`）。浮层开着时（`blocked`）都不算。
+    // #87 D4：倒数在走时，已有含义的键（结算页自己的键、此刻生效的全局快捷键、Ctrl / Alt / Meta 组合、功能键等）停掉倒数、照原来的意思走；
+    // 其余普通键立即开下一张（`autoNextKeyEffect`）。浮层开着时（`blocked`）都不算。
     if (handled === 'blocked' || countdown.phase !== 'running') return
-    const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' })
+    const key = physicalKeyFromKeyboardEvent(e)
+    const global = key !== null && globalShortcutHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
+    const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' || global, chord: e.ctrlKey || e.altKey || e.metaKey })
     if (effect === 'cancel') autoNextState.set(cancelAutoNext(get(autoNextState)))
     else if (effect === 'advance') {
       e.preventDefault()
@@ -891,7 +894,7 @@
       <!-- #87：漫游的「下一张」（官方没有）。写法照「重试」：同一个斜切石墨面、左缘色条（`--accent`，漫游的主色），宽一些放得下 mods 缩写；
            准备中时面底有一条进度，点了变「好了就开」。从第一帧起可点，Enter 等同点它（D4，见 `onWindowKeydown`）。
            D4：电台自动在手时结束的一局（或调谐抽屉的「手打结算后自动下一首」开着，Q10），面里从左往右铺一层 2.5 s 的倒数，走完自动开；任意键立即开，在页面上按一下指针取消（`autoNext`）。
-           真人打完、开关关着的一局照旧不自动推进。 -->
+           真人打完、开关关着的一局照旧不自动推进。有意偏离官方，见 #87（官方结算页从不自己离开，`ResultsScreen.cs:395`、`:505`）。 -->
       {#if nextRoam !== undefined}
         {@const nextLabel = nextRoamLabel(nextRoam)}
         {@const nextMods = nextRoamModsHint(nextRoam)}

@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chord, globalOverrideKey, type PhysicalKey, type Slot } from '../../settings/keybinds.ts'
-import { resultsKeyAction } from './resultsKeys.ts'
+import { globalShortcutHit, resultsKeyAction } from './resultsKeys.ts'
 
 const hit = (trigger: PhysicalKey, held: PhysicalKey[], overrides: Record<string, readonly Slot[]> = {}, repeat = false) =>
   resultsKeyAction(trigger, new Set<PhysicalKey>([trigger, ...held]), overrides, repeat)
@@ -25,4 +25,17 @@ test('改键之后新键生效、旧键不再生效', () => {
   const quit: Record<string, readonly Slot[]> = { [globalOverrideKey('inGame', 'quickExit')]: [chord('f8')] }
   assert.equal(hit('f8', [], quit), 'quickExit')
   assert.equal(hit('backquote', ['control'], quit), null)
+})
+
+// #87 D4：自动下一张的倒数遇到此刻生效的全局快捷键就停（键照它原来的意思走）；Enter / Space / 上下（「选择」一类）不算，它们在结算页就是「下一张」。
+test('#87 D4：全局快捷键（设置、音乐控制、音量）命中；Enter、Space、上下、普通字母不命中；改过的键位照改后的', () => {
+  const g = (trigger: PhysicalKey, held: PhysicalKey[], overrides: Record<string, readonly Slot[]> = {}) => globalShortcutHit(trigger, new Set<PhysicalKey>([trigger, ...held]), overrides)
+  assert.equal(g('o', ['control']), true, 'Ctrl+O 设置')
+  assert.equal(g('f5', []), true, 'F5 下一首音乐')
+  assert.equal(g('arrowup', ['alt']), true, 'Alt+↑ 音量')
+  assert.equal(g('enter', []), false)
+  assert.equal(g('space', []), false)
+  assert.equal(g('arrowdown', []), false)
+  assert.equal(g('a', []), false)
+  assert.equal(g('a', [], { [globalOverrideKey('overlays', 'toggleSettings')]: [chord('a')] }), true)
 })

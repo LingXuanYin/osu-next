@@ -1,7 +1,7 @@
 // #87 D4：漫游结算页的自动下一张。电台自动在手时结束的一局（以及调谐抽屉里「手打结算后自动下一首」开着时手打结束的一局，决定 Q10），
 // 结算页「下一张漫游谱面」上走一条 2.5 s 的倒数条，走完自动开下一张。任意键立即开（已有含义的键照旧，见 `autoNextKeyEffect`），
 // 在页面任何地方按一下指针就取消、留在结算页。标签页隐藏时不走、不开（决定 Q12：等回到前台），回到前台从头走。
-// 官方没有漫游，有意偏离官方，见 #87（官方结算页从不自动离开，`ResultsScreen.cs`）。纯状态，时钟由调用方给（结算页用可注入的 `resultsNow()`）。
+// 官方没有漫游，有意偏离官方，见 #87（官方结算页从不自己离开：离开只走玩家的动作，`ResultsScreen.cs:395` 的 `OnEntering` 不排任何离开，唯一的 `this.Exit()` 在 QuickExit 的按键处理里，`:505`）。纯状态，时钟由调用方给（结算页用可注入的 `resultsNow()`）。
 
 /** 倒数时长（决定 Q10）。 */
 export const AUTO_NEXT_COUNTDOWN_MS = 2500
@@ -47,13 +47,21 @@ export function cancelAutoNext(state: AutoNextState): AutoNextState {
 export type AutoNextKeyEffect = 'advance' | 'cancel' | 'ignore'
 
 /**
- * 倒数在走时按了一个键。按住的自动重复与单按修饰键不算；已有含义的键（返回、QuickExit、按住重试、回放）停掉倒数、照它原来的意思走；
- * 其余任意键立即开下一张（Enter 本来就是「下一张」）。
+ * 倒数在走时按了一个键。按住的自动重复与单按修饰键不算。不是「开下一张」的键停掉倒数、照它原来的意思走（不吞浏览器默认行为）：
+ * 已有含义的键（`bound`：结算页自己的返回、QuickExit、按住重试、回放，与此刻生效的全局快捷键：设置、音量、音乐控制等）、
+ * 带 Ctrl / Alt / Meta 的组合（`chord`：浏览器与系统的快捷键）、Tab、功能键、媒体与浏览器键。其余普通键立即开下一张（Enter 本来就是「下一张」）。
  */
-export function autoNextKeyEffect(state: AutoNextState, key: { readonly code: string; readonly repeat: boolean; readonly bound: boolean }): AutoNextKeyEffect {
+export function autoNextKeyEffect(
+  state: AutoNextState,
+  key: { readonly code: string; readonly repeat: boolean; readonly bound: boolean; readonly chord?: boolean },
+): AutoNextKeyEffect {
   if (state.phase !== 'running' || key.repeat) return 'ignore'
   if (MODIFIER_CODES.has(key.code)) return 'ignore'
-  return key.bound ? 'cancel' : 'advance'
+  if (key.bound || key.chord === true || NON_ADVANCE_CODES.has(key.code) || NON_ADVANCE_PATTERN.test(key.code)) return 'cancel'
+  return 'advance'
 }
 
 const MODIFIER_CODES = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock', 'Fn', 'FnLock'])
+const NON_ADVANCE_CODES = new Set(['Tab', 'PrintScreen', 'ContextMenu', 'ScrollLock', 'Pause', 'NumLock'])
+/** 功能键、媒体键、音量键、浏览器键、启动键。 */
+const NON_ADVANCE_PATTERN = /^(F\d+|Media\w*|AudioVolume\w*|Browser\w*|Launch\w*)$/
