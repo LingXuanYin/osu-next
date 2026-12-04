@@ -577,7 +577,10 @@
     const parts: string[] = []
     if (missCount > 0) parts.push(t(ResultsStrings.statusMisses, { count: missCount }))
     const next = ladder.next
-    if (next === null) parts.push(accuracyPerfect ? t(ResultsStrings.statusPerfect) : t(ResultsStrings.ladderTop))
+    // #87 D5：电台自动接过手的一局评级不算数（灰牌），不提示离下一级还差多少。
+    if (radioRun !== undefined) {
+      if (accuracyPerfect) parts.push(t(ResultsStrings.statusPerfect))
+    } else if (next === null) parts.push(accuracyPerfect ? t(ResultsStrings.statusPerfect) : t(ResultsStrings.ladderTop))
     else if (next.reason === 'misses') parts.push(t(ResultsStrings.ladderNextMisses, { grade: next.letter }))
     else parts.push(t(ResultsStrings.ladderNextAccuracy, { grade: next.letter, percent: (next.needPercent ?? 0).toFixed(2) }))
     if (missCount === 0 && comboPerfect && !accuracyPerfect) parts.unshift(t(ResultsStrings.statusFullCombo))
