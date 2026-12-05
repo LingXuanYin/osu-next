@@ -3,7 +3,8 @@
 // 小文件的重复优于跨模式引入一个隐性依赖）。见那个文件头注释解释"为什么不能直接 `Texture.from(url)`"
 // 与"为什么用已解码的 `HTMLImageElement` 而不是字符串 data URI"。
 
-import { Texture } from 'pixi.js'
+import type { Texture } from 'pixi.js'
+import { skinTextureFromImage } from '../../skin/loadImageTexture.ts'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
@@ -90,7 +91,7 @@ export class TaikoSkinTextures implements DisposableTextureSet, LazyTextureSet {
 
     const promise = decodeImage(url).then((img) => {
       // 39j：命中的文件在官方灰阶名单里（`LegacyTextureLoaderStore.cs:56-72`）时，载入就转灰阶，之后才被着色（音符圈的 don / kat 着色乘灰度，右条不着色）。
-      const rawTexture = this.#owner.track(this.skin.getTextureGreyscale(elementName) ? greyscaleTextureFromImage(img) : Texture.from(img))
+      const rawTexture = this.#owner.track(this.skin.getTextureGreyscale(elementName) ? greyscaleTextureFromImage(img) : skinTextureFromImage(img))
       // 39d 修复轮 2：见 `src/modes/osu/skinTextureBridge.ts` 同一处头注释——裁切只对真的从导入
       // 皮肤解析到的贴图生效，默认皮肤的 `RASTER_SCALE=3` 光栅化不是 legacy 的 `@2x`，`scale===
       // undefined` 时不裁。taiko 默认鼓点因为裁到 160（比 osu 的 256 上限更小）此前裁得更狠，
@@ -249,6 +250,6 @@ async function loadScoreFont(skin: ComposedSkin, track: (texture: Texture) => Te
   const prefix = legacyFontPrefix('score', fonts)
   const overlap = legacyFontOverlap('score', fonts)
   // 分数字体的字形没有显示上限（`legacyFontMaxDisplaySize('score')` 为 undefined）。
-  const glyphs = await loadLegacyGlyphTable(skin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => track(Texture.from(await decodeImage(url))) })
+  const glyphs = await loadLegacyGlyphTable(skin, legacyGlyphTextureNames(prefix), legacyFontMaxDisplaySize('score'), { loadTexture: async (url) => track(skinTextureFromImage(await decodeImage(url))) })
   return { prefix, overlap, glyphs }
 }
