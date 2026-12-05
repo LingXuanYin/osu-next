@@ -57,7 +57,9 @@
   import { loadLeaderboardHistory } from './scores/gameplayLeaderboardHistory.ts'
   import { library } from './storage/library.ts'
   import { roamCache, setSource } from './roam/appRoamCache.ts'
-  import { leaveRoam, roamPlayStarting, roamRadio } from './roam/appRadio.ts'
+  import { jukeboxResumeReading, leaveRoam, roamPlayStarting, roamRadio, takeRoamStartPress } from './roam/appRadio.ts'
+  import { radioTrackId } from './roam/radio.ts'
+  import type { RoamResumeFacts, RoamResumeJukebox } from './roam/resumeFromRadio.ts'
   import { handOffHiddenResultsToRadio } from './roam/hiddenResultsRadio.ts'
   import { radioRunStorable, resultsStateForRun, type RadioRunSummary } from './roam/humanSegmentStats.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
@@ -263,7 +265,7 @@
         /** #50 D2：详情页上的是官方榜点开的 osu! 成绩（没有「回放」钮）。 */
         onlineScore?: true
         /** #87 D5：电台自动接过手的漫游一局（混合 / 纯自动），结算页的标签与手打段的物件数。真人局与别的局不带。 */
-        radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean }
+        radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean; readonly resumed?: boolean }
         /** #87 D4：结算页「下一张漫游谱面」走倒数、走完自动开（`keepAuto`：下一局电台自动开着）。不带 = 不倒数。 */
         autoNext?: { readonly keepAuto: boolean }
         /** 30 号票：详情页没法重新模拟这条成绩时的说明（`statsUnavailableMessage`），`Results` 在统计区显示它、不显示靠命中事件算出的统计。 */
@@ -360,6 +362,10 @@
   /** #87 D4：结算页的倒数（电台自动在手时结束的一局）开的下一张也让电台自动开着。`handleRoamNext` 置位，`startRoamPlay` 一进门就取走（取走即清，
    *  且只在结算页上取走时算数），没开成（下载失败、取消、离开结算页）由 `handleRoamNext` 收尾时清掉。 */
   let roamNextKeepsAuto = false
+  /** #135：这一局是从漫游台的「开始游玩」开的，按下那一刻点唱机的读数（`startRoamPlay` 取来，第一次放行时用掉；重开、结算页「下一张」都没有）。 */
+  let roamResumePress: { readonly onlineSetId: number; readonly jukebox: RoamResumeJukebox } | null = null
+  /** #135：放行那一刻交给 `Gameplay` 的接续材料（`roamRadio.resume` 读）；不是漫游台开的第一次放行为 `null`。 */
+  let roamResumeFacts: RoamResumeFacts | null = null
 
   async function handleRoamNext(opts?: { readonly keepAuto: boolean }): Promise<void> {
     const roam = existingAppRoam()
@@ -472,6 +478,9 @@
     // 只认结算页上开的局：下一张还在下载时玩家离开结算页、从漫游台或巡航记录「再玩一次」自己开局（不等下载，比 `handleRoamNext` 收尾早），那一局是真人局。
     const keepAuto = roamNextKeepsAuto && screen.name === 'results'
     roamNextKeepsAuto = false
+    // #135：漫游台按下「开始游玩」那一刻的点唱机读数，每次漫游开局都取走（集合号对得上才用，见下面）。
+    const press = takeRoamStartPress()
+    roamResumePress = null
     if (roamStarting || screen.name === 'play') return
     roamStarting = true
     try {
@@ -501,6 +510,7 @@
       setRoamSessionAlive(true)
       setRoamPlayPin(roamCache.onlineIdOf(librarySetId))
       roamPlayOnline = roamCache.onlineIdOf(librarySetId) ?? (entry.beatmapSetId > 0 ? entry.beatmapSetId : null)
+      roamResumePress = press !== null && press.onlineSetId === roamPlayOnline ? press : null
       await handleStart({
         ...materials,
         mods: runMods,
@@ -1857,6 +1867,9 @@
   /** 过渡屏放行（官方 `PlayerLoader.OnSuspending`，`:411-427`）。顺序是裁定 R5 的硬约束，别调换。`lastInteractionMs`：闲置计时的最后一次交互时刻，交给下一次重开的过渡屏沿用。 */
   function handleLoaderRelease(lastInteractionMs: number): void {
     idleCarryMs = lastInteractionMs
+    // #135：点唱机让位之前读它（过渡屏期间它照常在放这首整曲）：接续点 = 此刻的位置。只用一次，重开从头开。
+    roamResumeFacts = roamResumeFactsNow()
+    roamResumePress = null
     // 0 与 1 在 `resultsExits.loaderRelease()` 里依次做：0. 重试 / 回放前结算页还在放的歌，到放行这一刻才交出去（过渡加载页期间照常放，同点唱机的 #73 模型）；
     // 1. 点唱机让位（非用户暂停，不碰 `#userPauseRequested`）：此后游玩曲目起播，不会与它同时在响
     resultsExits.loaderRelease()
@@ -1864,6 +1877,19 @@
     playGate?.release() // 3. 兑现 `startGate`：`Gameplay` 挂输入、`clock.play`、切 `playing`
     if (screen.name === 'play') screen.phase = 'playing'
     roamGameplayStarted()
+  }
+
+  /** #135：放行这一刻的接续材料（适用条件由 `Gameplay` 开局时按 `roam/resumeFromRadio.ts` 判）。不是漫游台「开始游玩」开的实况局为 `null`。 */
+  function roamResumeFactsNow(): RoamResumeFacts | null {
+    const press = roamResumePress
+    if (press === null || playOrigin !== 'roam' || screen.name !== 'play' || screen.replay !== undefined) return null
+    return {
+      enabled: getSetting(SETTINGS_SCHEMA.roamResumeFromRadio),
+      radioTrackId: radioTrackId(press.onlineSetId),
+      atPress: press.jukebox,
+      atRelease: jukeboxResumeReading(),
+      releasedAtPerfMs: performance.now(),
+    }
   }
 
   /** 过渡屏退场动画走完。放行之后只是卸载覆盖层；Esc / 侧键 / 返回钮之后（早已回到选歌页，见 `handleLoaderBack`）撤掉还在播退场的过渡屏。 */
@@ -1969,10 +1995,11 @@
       ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
+      // #135：中段接续的一局另带 `resumed`（结算页「中段接续 · 不计成绩」，与回退标签同一行）。
       ...(run !== undefined && run.kind !== 'human' && run.human !== null
-        ? { radioRun: { kind: run.kind, humanJudged: run.human.humanJudged, total: run.human.total, ...(run.rewound ? { rewound: true } : {}) } }
-        : run !== undefined && run.rewound
-          ? { radioRun: { kind: 'human' as const, humanJudged: 0, total: 0, rewound: true } }
+        ? { radioRun: { kind: run.kind, humanJudged: run.human.humanJudged, total: run.human.total, ...(run.rewound ? { rewound: true } : {}), ...(run.resumed ? { resumed: true } : {}) } }
+        : run !== undefined && (run.rewound || run.resumed)
+          ? { radioRun: { kind: 'human' as const, humanJudged: 0, total: 0, ...(run.rewound ? { rewound: true } : {}), ...(run.resumed ? { resumed: true } : {}) } }
           : {}),
       ...(autoNextEligible ? { autoNext: { keepAuto: endedUnderAuto } } : {}),
     }
@@ -2409,7 +2436,7 @@
           leaderboardHistory={playLeaderboardHistory}
           roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
           onRoamSave={handleRoamSave}
-          roamRadio={playOrigin === 'roam' && screen.replay === undefined ? { initialAuto: roamInitialAuto } : undefined}
+          roamRadio={playOrigin === 'roam' && screen.replay === undefined ? { initialAuto: roamInitialAuto, resume: () => roamResumeFacts } : undefined}
         />
       {/key}
     {/if}

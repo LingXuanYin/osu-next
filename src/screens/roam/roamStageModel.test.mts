@@ -229,3 +229,11 @@ test('#87 保存到曲库的按钮状态：已在曲库优先；在搬；在缓�
   assert.equal(roamSaveStateOf(2, lib, cache, false), 'save')
   assert.equal(roamSaveStateOf(3, lib, cache, false), 'none')
 })
+
+test('#135 中段接续、由人打完的一局：算一首、列进巡航记录，不进平均（null）；结束时自动在手的照旧不记', () => {
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: false, kind: 'mixed', resumed: true }, 0.97), null)
+  assert.equal(tripResultOf({ everAuto: false, endedUnderAuto: false, resumed: true }, 0.97), null, '显式查 resumed，不靠「接续必然先交给自动」推断')
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: true, resumed: true }, 0.97), undefined)
+  assert.equal(tripSummaryOf([0.9, null]).averageAccuracy, 0.9, '接续局（null）算一首、不进平均')
+  assert.equal(tripSummaryOf([0.9, null]).played, 2)
+})

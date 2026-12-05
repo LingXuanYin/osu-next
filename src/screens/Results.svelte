@@ -144,7 +144,7 @@
     /** #87 D5：电台自动接过手的漫游一局。`mixed`：统计只算手打段（调用方已换好 `state`），页头写「手打 X / 总 Y 物件（仅计手打段）」；`auto`：页头写「电台 · 自动」。
      *  两者评级都不算数（灰牌、没有个人最佳与本地成绩卡），因为这一局不入库。缺省 = 普通的一局。 */
     /** #121：`human` 是回退过的真人局（整局的数照常，只是不入库）；`rewound` 时页头多一个「回退过 · 不计成绩」。 */
-    radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean }
+    radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean; readonly resumed?: boolean }
     /** #87：漫游缓存里这一集的「保存到曲库」（`roamSaveStateOf`）：`none` 或缺省 = 没有这个按钮。 */
     roamSave?: RoamSaveState
     onRoamSave?: () => void
@@ -556,6 +556,8 @@
   )
   /** #121：回退过的一局（不入库、不进本趟平均）。 */
   const rewoundLabel = $derived(radioRun?.rewound === true ? t(RoamStrings.resultsRewound) : null)
+  /** #135：从电台当前位置接续开的一局（不入库、不进本趟平均）。与回退标签同一行、同一个样子，两者都有时都显示。 */
+  const resumedLabel = $derived(radioRun?.resumed === true ? t(RoamStrings.resultsResumed) : null)
   /** 偏差刻度条（`deviationGauge.ts`）：catch 没有时间判定窗，不画。 */
   const gauge = $derived(blocks.gauge ? deviationGauge(hitEvents, greatWindowMs) : null)
   /** 全曲连击条（`comboTimeline.ts`）：失败的局收在失败时刻。 */
@@ -719,10 +721,11 @@
             {#if playedOnText !== null}<p class="played-on" data-testid="results-played-on">{playedOnText}</p>{/if}
             <!-- #87 D5：电台自动接过手的一局：统计只算手打段（混合）或整局是自动（纯自动），不入库。 -->
             <!-- #121：回退过的一局，同一个样子的小标签，与电台标签排在同一行（页头高度不变，不压到评级牌）。 -->
-            {#if radioRunLabel !== null || rewoundLabel !== null}
+            {#if radioRunLabel !== null || rewoundLabel !== null || resumedLabel !== null}
               <div class="radio-runs">
                 {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
                 {#if rewoundLabel !== null}<p class="radio-run" data-testid="results-rewound"><span class="radio-run-bar" aria-hidden="true"></span>{rewoundLabel}</p>{/if}
+                {#if resumedLabel !== null}<p class="radio-run" data-testid="results-resumed"><span class="radio-run-bar" aria-hidden="true"></span>{resumedLabel}</p>{/if}
               </div>
             {/if}
           </div>
