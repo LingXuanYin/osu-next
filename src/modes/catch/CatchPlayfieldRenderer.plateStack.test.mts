@@ -271,22 +271,29 @@ test('explodeOffsetY：t>750 钉在 +50，t<0 钉在 0（容差比较，理由�
 
 
 // ===========================================================================
-// explodeOffsetX —— Catcher.cs:379：`d.MoveToX(d.X + originalX * 6, 1000)`（无 easing=线性）
+// explodeOffsetX —— Catcher.cs:480-482：`originalX = ToSpaceOfOtherDrawable(d.DrawPosition, caughtObjectContainer).X * caughtObjectContainer.Scale.X`，
+// `d.MoveToX(d.X + originalX * 6, 1000)`（无 easing=线性）。`caughtObjectContainer.Scale = 1 / 接盘缩放`（`Catcher.cs:357`），接盘缩放 = 2S
+// （`Catcher.cs:495`）⇒ 甩出距离 = 盘上偏移 × 6 / 2S。#123 之前漏了 1/2S；CS 5 时 2S = 1，下面三条 CS 5 的数值不变（只补了参数）。
 // ===========================================================================
 
-test('explodeOffsetX：t=0 是 0，t=1000（终点）是 localOffsetX*6，t=500（一半）是线性插值的一半', () => {
-  assert.strictEqual(explodeOffsetX(0, 10), 0)
-  assert.strictEqual(explodeOffsetX(1000, 10), 60)
-  assert.strictEqual(explodeOffsetX(500, 10), 30)
+test('explodeOffsetX：t=0 是 0，t=1000（终点）是 localOffsetX*6/2S，t=500（一半）是线性插值的一半（CS 5，2S = 1）', () => {
+  assert.strictEqual(explodeOffsetX(0, 10, 5), 0)
+  assert.strictEqual(explodeOffsetX(1000, 10, 5), 60)
+  assert.strictEqual(explodeOffsetX(500, 10, 5), 30)
 })
 
 test('explodeOffsetX：localOffsetX 为负时结果同号（甩向原来那一侧，不是恒定方向）', () => {
-  assert.strictEqual(explodeOffsetX(1000, -10), -60)
+  assert.strictEqual(explodeOffsetX(1000, -10, 5), -60)
 })
 
 test('explodeOffsetX：t>1000 钉在终值，t<0 钉在 0', () => {
-  assert.strictEqual(explodeOffsetX(5000, 10), 60)
-  assert.strictEqual(explodeOffsetX(-100, 10), 0)
+  assert.strictEqual(explodeOffsetX(5000, 10, 5), 60)
+  assert.strictEqual(explodeOffsetX(-100, 10, 5), 0)
+})
+
+test('explodeOffsetX：CS 4 时除以接盘缩放 2S = 1.14（S = (1 + 0.7/5)/2 = 0.57）：盘上偏移 44 在 1000 ms 甩出 264 / 1.14 = 231.58，不是 264', () => {
+  assertClose(explodeOffsetX(1000, 44, 4), 231.5789, 'CS 4、1000 ms', 1e-3)
+  assertClose(explodeOffsetX(500, 44, 4), 115.7895, 'CS 4、500 ms', 1e-3)
 })
 
 // ===========================================================================
