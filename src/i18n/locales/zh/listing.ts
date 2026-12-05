@@ -30,6 +30,7 @@ export default {
   'listing.mirror.browse_label': '搜索来源',
   'listing.mirror.download_label': '下载来源',
   'listing.mirror.auto': '自动（随机分摊）',
+  'listing.mirror.auto_official_first': '自动（官方优先）',
   'listing.mirror.mino': 'Mino（catboy.best）',
   'listing.mirror.osudirect': 'osu.direct',
   'listing.mirror.official': 'osu!（官方）',

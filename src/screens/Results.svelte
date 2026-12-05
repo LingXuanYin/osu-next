@@ -1047,35 +1047,9 @@
     --k: calc(var(--u) * 1.125);
   }
 
-  /* 46g（D288）：官方 `OsuScrollbar`（`OsuScrollContainer.cs:88-127`）：宽 10（`:32` SCROLL_BAR_WIDTH）、两侧各留 3 的 margin（`:23-31`）、圆角 5（`:103`）、
-   * 最短 30（`:96`，SCROLL_BAR_WIDTH * 3）；平时 Gray8、悬停 GrayF、拖动时高亮。颜色取本仓令牌。
-   * 16 px 轨道 = 10 + 2×3；3 px 透明边框 + content-box 裁剪，得到 10 px 宽的可见滑块。 */
-  /* 10a2：统计面板不再有自己的滚动容器（官方 `StatisticsPanel.cs:147-151`，commit 49ebb6e 去掉了 `OsuScrollContainer`），项目超出时随结算页的滚动区滚。 */
-  .results-scroll::-webkit-scrollbar {
-    width: calc(var(--u) * 16);
-  }
-
-  .results-scroll::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .results-scroll::-webkit-scrollbar-thumb {
-    min-height: calc(var(--u) * 30);
-    border: calc(var(--u) * 3) solid transparent;
-    border-radius: 999px;
-    background: var(--gray-400) content-box;
-    background-clip: content-box;
-  }
-
-  .results-scroll::-webkit-scrollbar-thumb:hover {
-    background: var(--gray-50) content-box;
-    background-clip: content-box;
-  }
-
-  .results-scroll::-webkit-scrollbar-thumb:active {
-    background: var(--hud-accent) content-box;
-    background-clip: content-box;
-  }
+  /* 10a2：统计面板不再有自己的滚动容器（官方 `StatisticsPanel.cs:147-151`，commit 49ebb6e 去掉了 `OsuScrollContainer`），项目超出时随结算页的滚动区滚。
+   * #136：滚动条并入全站细条（`src/app.css`「全站细滚动条」）。46g（D288）原先在这里照官方 `OsuScrollbar` 画 10 单位宽的滑块（`OsuScrollContainer.cs:32`、`:103`），
+   * 所有者要求全站统一成很细的纯色条，偏离与官方出处记在全站那一节。 */
 
   /* #17 PR-B：V8 版式。长度单位 `--k` = 1 个设计稿像素（设计稿 1280 × 720，工具栏 40、页脚 50）= 1.125 个官方单位（1280 × 720 下 u ≈ 0.889 px）。
    * 判决层（谱面楔、评级牌 + 总分、右上本地成绩卡）从滚动区顶起排，下半屏两块面板贴滚动区底；位置都按设计稿量（距滚动区顶 / 底）。窗口比 16:9 窄时 u 由宽度决定，整体等比缩小。 */
@@ -1131,6 +1105,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   .bm-sub {

@@ -30,6 +30,7 @@ export default {
   'listing.mirror.browse_label': '検索元',
   'listing.mirror.download_label': '取得元',
   'listing.mirror.auto': '自動（ランダム）',
+  'listing.mirror.auto_official_first': '自動（公式優先）',
   'listing.mirror.mino': 'Mino（catboy.best）',
   'listing.mirror.osudirect': 'osu.direct',
   'listing.mirror.official': 'osu!（公式）',

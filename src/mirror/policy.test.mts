@@ -1,7 +1,7 @@
 // 镜像选择策略（#31 所有者裁定，2026-12-01）的单测。期望值照 issue 正文逐条写。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionPick, effectiveBrowseSetting, planDownload, planSearch, resolveDownloadMirrorSetting, sanitizeBrowseSetting, sanitizeMirrorSetting } from './policy.ts'
+import { browseAutoLabel, createSessionPick, effectiveBrowseSetting, planDownload, planSearch, resolveDownloadMirrorSetting, sanitizeBrowseSetting, sanitizeMirrorSetting } from './policy.ts'
 
 /** 可控随机：依次吐出给定的值（循环）。 */
 function seq(...values: number[]): () => number {
@@ -173,4 +173,17 @@ test('#133 下载源不认 official：浏览源存的是 official、下载源没
   assert.equal(resolveDownloadMirrorSetting(null, 'official'), 'auto')
   assert.equal(resolveDownloadMirrorSetting('official', 'mino'), 'auto')
   assert.equal(sanitizeMirrorSetting('official'), 'auto')
+})
+
+// ---- #136 浏览源「自动」一项的说法 ----
+
+test('#136 浏览源「自动」：中转启用且已登录 → 官方优先；未登录或中转没启用 → 维持随机的说法', () => {
+  assert.equal(browseAutoLabel(true, true), 'officialFirst', '中转启用、已登录：自动先走官方（planSearch 把 official 排在镜像链前）')
+  assert.equal(browseAutoLabel(true, false), 'random', '中转启用、未登录：只走镜像链')
+  assert.equal(browseAutoLabel(false, false), 'random', '中转没启用：没有官方源')
+  assert.equal(browseAutoLabel(false, true), 'random', '中转没启用时残留的登录态不算（不会发官方请求）')
+  // 与搜索计划一致：说「官方优先」的那一种，计划的第一项就是官方；说「随机」的，计划里没有官方。
+  const pick = createSessionPick(() => 0.25)
+  assert.equal(planSearch(effectiveBrowseSetting('auto', true), pick, true)[0], 'official')
+  assert.ok(!planSearch(effectiveBrowseSetting('auto', true), pick, false).includes('official'))
 })

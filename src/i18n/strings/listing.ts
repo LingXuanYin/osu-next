@@ -46,6 +46,8 @@ export const ListingStrings = {
   browseMirrorLabel: msg('listing.mirror.browse_label', 'Search'),
   downloadMirrorLabel: msg('listing.mirror.download_label', 'Download'),
   mirrorAuto: msg('listing.mirror.auto', 'Automatic (random)'),
+  /** #136：浏览源的「自动」在中转启用且已登录时先走官方、失败退回镜像（`browseAutoLabel`）。 */
+  mirrorAutoOfficialFirst: msg('listing.mirror.auto_official_first', 'Automatic (osu! first)'),
   mirrorMino: msg('listing.mirror.mino', 'Mino (catboy.best)'),
   mirrorOsuDirect: msg('listing.mirror.osudirect', 'osu.direct'),
   /** #133：锁定官方搜索（只在中转启用时出现在浏览源下拉框里）。 */

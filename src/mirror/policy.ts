@@ -43,6 +43,14 @@ export function effectiveBrowseSetting(setting: BrowseSetting, relayEnabled: boo
   return setting === 'official' && !relayEnabled ? 'auto' : setting
 }
 
+/**
+ * #136 浏览源下拉框里「自动」一项的说法。中转启用且已登录时，自动的搜索计划是官方在前、失败退回镜像链（`planSearch`），说「官方优先」；
+ * 未登录或中转没启用时自动只在镜像之间随机，维持原来的说法。只管浏览源：下载源的自动没有官方（`planDownload`），永远是随机。
+ */
+export function browseAutoLabel(relayEnabled: boolean, signedIn: boolean): 'officialFirst' | 'random' {
+  return relayEnabled && signedIn ? 'officialFirst' : 'random'
+}
+
 /** 下载源的生效值：存过就用存的（坏值回落自动）；没存过（`null`，拆分之前的老设置与新用户）取浏览源的值。 */
 export function resolveDownloadMirrorSetting(rawDownload: unknown, rawBrowse: unknown): MirrorSetting {
   return rawDownload === null || rawDownload === undefined ? sanitizeMirrorSetting(rawBrowse) : sanitizeMirrorSetting(rawDownload)

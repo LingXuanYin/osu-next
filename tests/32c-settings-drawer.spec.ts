@@ -68,6 +68,36 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     await expect(page.getByTestId('settings-search-empty')).toHaveCount(0)
   })
 
+  // #136：中文字形盒（Noto Sans SC 约 1.45em）高过下拉值与卡片标题的紧行高，`overflow: hidden` 连纵向一起裁，「简体中文」上缘被切 2 px、「语言」上缘被切 1 px。
+  // 量法同审计脚本：文字节点的 `Range.getClientRects()`（字形盒）对照它所在的裁切元素的 padding box（`overflow: hidden` 的裁切边），上下各自超出多少。
+  // 拔线：去掉 `Dropdown.svelte` 的 `.dd-value` / `SettingsScreen.svelte` 的 `.select-row > span:first-child` 上的 `padding-block: var(--glyph-bleed)`（连同负外边距）⇒ 对应那一条红（修前读数 2.0 / 1.0）。
+  test('#136 下拉值「简体中文」与卡片标题「语言」：字形盒不被纵向裁切', async ({ page }) => {
+    await gotoSongSelect(page)
+    await openSettingsFromToolbar(page)
+    const clipped = (selector: string) =>
+      page.locator(selector).first().evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        let top = 0
+        let bottom = 0
+        for (const f of range.getClientRects()) {
+          top = Math.max(top, r.top - f.top)
+          bottom = Math.max(bottom, f.bottom - r.bottom)
+        }
+        return { text: el.textContent, overflow: getComputedStyle(el).overflowY, top: Math.round(top * 10) / 10, bottom: Math.round(bottom * 10) / 10 }
+      })
+    const value = await clipped('[data-testid="settings-language-select"] .dd-value')
+    expect(value.text).toBe('简体中文')
+    expect(value.overflow).toBe('hidden') // 截断仍在（省略号要它）
+    expect(value.top, `「简体中文」上缘被裁 ${value.top} px`).toBeLessThanOrEqual(0.5)
+    expect(value.bottom, `「简体中文」下缘被裁 ${value.bottom} px`).toBeLessThanOrEqual(0.5)
+    const label = await clipped('#settings-language-label')
+    expect(label.text).toBe('语言')
+    expect(label.top, `「语言」上缘被裁 ${label.top} px`).toBeLessThanOrEqual(0.5)
+    expect(label.bottom, `「语言」下缘被裁 ${label.bottom} px`).toBeLessThanOrEqual(0.5)
+  })
+
   // M1 / M2（2a 审查裁定 2，主菜单）：同一个作用域判断，主菜单的热键照样要认工具栏按钮。M1：方向键照常展开；M2：按钮上的 Enter 归按钮，
   // 抽屉照常打开，主菜单不因为 Initial 态「任意键展开」先 preventDefault 掉它。
   // 49x：从选歌页点首页回来的主菜单是 TopLevel（官方 `LogoArriving(resuming)`），要 Initial 态就冷启动（`helpers/navigation.ts` 的 `gotoMainMenuInitial`）。

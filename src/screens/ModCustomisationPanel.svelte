@@ -511,8 +511,7 @@
     min-height: 0;
     overflow-y: auto;
     padding: calc(var(--ss-cz-u) * 20) 0 calc(var(--ss-cz-u) * 25);  /* ModCustomisationPanel.cs:103-107 */
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   .ss-customise-section {

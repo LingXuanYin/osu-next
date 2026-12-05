@@ -553,6 +553,9 @@
   .dd-value,
   .dd-term {
     text-overflow: ellipsis;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   .dd-sizer {
@@ -765,8 +768,7 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
     border-radius: calc(var(--dd-u) * 5);
     background: var(--dropdown-menu-bg);
     color: var(--text-primary);
@@ -863,6 +865,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   /* 悬停时左侧的小箭头（ChevronRight，大小 8，左右边距 3，偏移 −3）：悬停 400 ms OutQuint 淡入并移到 0，离开 200 ms 淡出（线性）并以 In 移回 −3（`OsuDropdown.cs:287-337`）。

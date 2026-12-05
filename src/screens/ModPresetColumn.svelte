@@ -407,8 +407,7 @@
     flex-direction: column;
     gap: var(--ss-mod-gap);
     padding: var(--ss-mod-gap) var(--ss-mod-gap) var(--ss-mod-gap) calc(var(--ss-mod-u) * 14);
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 卡片：做法同 `.ss-mod-chip`（`SongSelect.svelte` 的 43j 规则表，`ModSelectPanel.cs:46-47,86-149`）——宿主不带变换，形状层 `::before` 斜切；

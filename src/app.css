@@ -1979,6 +1979,12 @@
   --border-default: rgb(255 255 255 / 0.14);
   --border-strong: var(--gray-500);
 
+  /* #136 全站滚动条（规则在 `src/app.css` 的「全站细滚动条」一节）：半透明白，落在哪一档表面上都是同一条「亮一点」的细条，存在感低；悬停提亮一档，拖动再亮一档。
+   * 对应官方 `OsuScrollContainer.OsuScrollbar` 的三态（默认 Gray8、悬停 GrayF、拖动 Highlight1，`OsuScrollContainer.cs:125-127`）；配色自选，不取官方 hex。 */
+  --scrollbar-thumb: rgb(255 255 255 / 0.2);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 0.36);
+  --scrollbar-thumb-active: rgb(255 255 255 / 0.5);
+
   /* 旧临时样式留下的别名，`src/App.svelte:39` 仍在消费 `--shell-muted`——
    * 不属于本票文件所有权（App.svelte 不能碰），保留别名而不是删掉。
    * 参照 CLAUDE.md 对 `--panel` 别名的先例：不是孤儿，删了会破坏别的文件。 */
@@ -2260,6 +2266,10 @@
 
   --line-height-tight: 1.2; /* 无官方对应，标题类通用惯例 */
   --line-height-normal: 1.5;
+  /* #136 单行截断文字的纵向余量。`overflow: hidden` 会连纵向一起裁，而中文字形盒（Noto Sans SC 的 ascent + descent 约 1.45em）高过 1.0–1.3 的紧行高，
+   * 上下各被切掉 1–3 px。截断容器上写 `padding-block: var(--glyph-bleed)` 加同量的负 `margin-block`：裁切边往外让出这一截，版面高度与文字位置不变。
+   * 0.25em 取自审计里最紧的一处（行高 1.0、上缘超出 0.23em，`GameplayLeaderboard.svelte` 的 `.gl-name`）。 */
+  --glyph-bleed: 0.25em;
 
   /* ============================================================
    * 圆角刻度
@@ -2813,6 +2823,56 @@
 .warm-focus-ring {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* ============================================================
+ * 全站细滚动条（#136）
+ * ============================================================
+ * 结构照官方 `OsuScrollContainer.OsuScrollbar`（pinned-b11b274d）：轨道透明、没有箭头按钮、圆头滑块（`CornerRadius = 5` 配宽 10，即半宽圆角，`OsuScrollContainer.cs:103-106`）、
+ * 悬停提亮、拖动再换一档（`:125-127`、`:138-162`）。颜色取 `--scrollbar-thumb*` 令牌，不取官方 hex。
+ * 有意偏离（所有者要求「不应该太显眼，很细的纯色条就可以」）：官方滑块宽 `SCROLL_BAR_WIDTH = 10`、左右各留 3（`OsuScrollContainer.cs:32`、`:108-116`），
+ *   这里整条占 6 px、滑块四边各 1 px 透明边（`background-clip: padding-box`），看得见的是 4 px 宽的圆头细条；官方悬停 100 ms 的颜色渐变（`:140`、`:146`）
+ *   伪元素滚动条做不了过渡，直接换色。官方滑块最短 30（`MinimumDimSize`，`:96`），伪元素不认 `min-height`，用浏览器的缺省最短长度。
+ * Chromium 121 起，元素只要声明了 `scrollbar-width`（`none` 除外也一样）或 `scrollbar-color`，就不再用 `::-webkit-scrollbar`：
+ *   组件里不要再写 `scrollbar-width: thin` / `scrollbar-color`，否则那一处会退回浏览器的原生滚动条；要隐藏滚动条的区域照旧写 `scrollbar-width: none`。
+ * 宽度变了要对的地方：过渡屏右栏用 `offsetWidth − clientWidth` 现量滚动条宽（`pointOnVerticalScrollbar`，`src/screens/loader/loaderSettingsRules.ts`），不写死。 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background-color: var(--scrollbar-thumb);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+/* 不认 `::-webkit-scrollbar` 的浏览器（Firefox）：退到标准属性的细条，颜色同一组令牌。Chromium 认这个选择器，整段不生效。 */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 html,

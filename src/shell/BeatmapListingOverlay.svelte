@@ -55,7 +55,7 @@
     storedBrowseMirrorSetting,
     subscribeLocalSetIds,
   } from '../mirror/appMirror.ts'
-  import { effectiveBrowseSetting } from '../mirror/policy.ts'
+  import { browseAutoLabel, effectiveBrowseSetting } from '../mirror/policy.ts'
   import { osuAccount } from '../online/appAccount.ts'
   import { requestLoginOverlay } from './loginOverlayRequest.ts'
   import type { DownloadView } from '../mirror/downloadManager.ts'
@@ -280,8 +280,14 @@
     { value: 'osudirect' as MirrorSetting, label: t(ListingStrings.mirrorOsuDirect) },
   ])
   /** #133 浏览源多一个「osu!（官方）」，只在中转启用时出现（存着 official、账号还在探测时也列出，免得下拉框头部空着）。下载源没有它：官方下载第三方用不了。 */
+  /** #136：浏览源的「自动」在中转启用且已登录时写「官方优先」（`browseAutoLabel`）；下载源的「自动」不变。 */
+  const BROWSE_MIRROR_OPTIONS = $derived(
+    MIRROR_OPTIONS.map((o) =>
+      o.value === 'auto' && browseAutoLabel(relayState === 'enabled', signedIn) === 'officialFirst' ? { ...o, label: t(ListingStrings.mirrorAutoOfficialFirst) } : o,
+    ),
+  )
   const BROWSE_OPTIONS = $derived<{ value: BrowseSetting; label: string }[]>(
-    relayState === 'enabled' || setting === 'official' ? [...MIRROR_OPTIONS, { value: 'official', label: t(ListingStrings.mirrorOfficial) }] : MIRROR_OPTIONS,
+    relayState === 'enabled' || setting === 'official' ? [...BROWSE_MIRROR_OPTIONS, { value: 'official', label: t(ListingStrings.mirrorOfficial) }] : BROWSE_MIRROR_OPTIONS,
   )
 
   /** #133：账号状态变了（登录、退出、探测完）而列表开着时重新搜一次（自动模式的首选源变了）；关着时作废旧结果，下次打开重搜。 */
@@ -1374,6 +1380,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
   .card-artist {
     font-size: calc(var(--s1) * 14);
@@ -1382,6 +1391,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
   .card-mapper {
     margin-top: calc(var(--s1) * 1);

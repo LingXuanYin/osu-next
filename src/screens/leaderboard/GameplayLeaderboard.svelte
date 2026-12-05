@@ -418,6 +418,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   .gl-name {

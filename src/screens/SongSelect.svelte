@@ -7950,6 +7950,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     line-height: 1.2;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   /* 右列字阶（与左侧楔形同一档轻字重）：集合标题 18.5 / 600、艺术家 13.5 / 400，难度名 15 / 600、谱师名 12.5 / 400（官方的 Heading2 / Caption1 尺寸 `OsuFont.cs:41,51` 是粗 Torus，本站 Manrope 取轻一档）。 */
@@ -9005,8 +9008,7 @@
     overflow-y: auto;
     /* 下沿 28px 是渐隐区（下面）：Tab 聚焦到的卡片滚动到可见时不能落进去。 */
     scroll-padding-bottom: 28px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 卡片网格比浮层高时最底下一行会被滚动区的下沿切掉半行字（AP / SO 的说明只剩上半）。滚动区在还能往下滚时，下沿 28px 渐隐，字不再被硬切；滚到底时渐隐收为 0。
@@ -9273,6 +9275,9 @@
     font-size: var(--ss-mod-title-size);
     font-weight: var(--font-weight-semibold, 600);
     line-height: 1.3;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   /* 322：说明行（官方 `ModSelectPanel.cs:137-143`）：`TruncatingSpriteText`（单行截断）、紧跟标题下面。未选中时用次级文字色（压在 `surface-2` 上 7.8:1），与标题分出主次；选中时继承深色文字。 */
@@ -9281,6 +9286,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     margin-top: calc(var(--ss-mod-u) * 2.5);
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-top: calc(var(--ss-mod-u) * 2.5 - var(--glyph-bleed));
+    margin-bottom: calc(var(--glyph-bleed) * -1);
     font-size: var(--ss-mod-desc-size);
     font-weight: var(--font-weight-regular, 400);
     line-height: 1.3;
