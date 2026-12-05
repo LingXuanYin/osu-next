@@ -48,8 +48,8 @@ const ONLINE_ID = /^[1-9][0-9]{0,11}$/
 const LIMIT = /^(?:100|[1-9][0-9]?)$/
 const OFFSET = /^(?:0|[1-9][0-9]{0,5})$/
 const FLAG = /^[01]$/
-/** 官方 mod 缩写：两个大写字母（`HD`、`DT`、`NM`），或 mania 的键数 mod（`4K`）。 */
-const MOD_ACRONYM = /^(?:[A-Z]{2}|[1-9]K)$/
+/** 官方 mod 缩写：2–3 位大写字母或数字（`HD`、`NM`、`4K`、`10K`、`SV2`；参照树 `pinned-b11b274d` 里全部 `Acronym =>` 都是这个形状，测试用 mod 除外）。 */
+const MOD_ACRONYM = /^[A-Z0-9]{2,3}$/
 
 type QueryRule = (value: string) => boolean
 const isRuleset: QueryRule = (v) => (API_RULESETS as readonly string[]).includes(v)

@@ -306,6 +306,8 @@ test('成绩路由：合法的路径与查询原样转给上游（只带放行�
     ['beatmaps/75/scores?mode=taiko&type=global', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=taiko&type=global'],
     ['beatmaps/75/scores?mode=osu&type=global&mods[]=HD&mods[]=DT&legacy_only=1', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=osu&type=global&mods%5B%5D=HD&mods%5B%5D=DT&legacy_only=1'],
     ['beatmaps/75/scores?mode=mania&mods%5B%5D=4K&mods%5B%5D=NM', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=mania&mods%5B%5D=4K&mods%5B%5D=NM'],
+    // 官方三位的缩写：`ManiaModKey10`（10K）、`ModScoreV2`（SV2）。
+    ['beatmaps/75/scores?mode=mania&mods[]=10K&mods[]=SV2', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=mania&mods%5B%5D=10K&mods%5B%5D=SV2'],
   ]
   for (const [path, upstream] of cases) {
     const { res, f } = await apiCall(path)
@@ -362,6 +364,10 @@ test('成绩路由的查询值逐项校验：不合法、重复、未知参数�
     'beatmaps/75/scores?mods[]=hd',
     'beatmaps/75/scores?mods[]=HDDT',
     'beatmaps/75/scores?mods[]=H',
+    // 解码后是字面的 `%48D`（`%25` 是 `%`）：百分号不在缩写字符里。直接写 `%48D` 会被 URLSearchParams 解成 `HD`，那是合法的 HD。
+    'beatmaps/75/scores?mods[]=%2548D',
+    'beatmaps/75/scores?mods[]=hd1',
+    'beatmaps/75/scores?mods[]=10KK',
     'beatmaps/75/scores?mods[]=',
     'beatmaps/75/scores?mods[]=HD&mods[]=HD',
     'beatmaps/75/scores?mods=HD',
