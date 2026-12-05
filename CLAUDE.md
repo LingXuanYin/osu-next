@@ -21,7 +21,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目定位
 
-纯前端静态站：把 osu!lazer（ppy/osu，MIT）的**代码逻辑与算法**移植到浏览器，`vite build` 产物可直接静态托管，**无本站账号、无联机对战**，可选配同源无状态转发（`worker/`，仅处理 `/api/osu/*` 供 #50 osu! OAuth 换 / 续令牌与只读白名单 API，不建库不落盘；纯静态托管回退静态 `api/osu/status` 隐藏入口）；网络例外是玩家主动打开的谱面列表（#31，`src/mirror/`）、漫游模式（#87，`src/roam/`）与可选的 osu! 账号登录（#50，`src/online/` + `worker/`，工具栏挂载后向本站 `api/osu/status` 探测一次，登录后经本站 `/api/osu/*` 换续令牌与读白名单 API（资料 `me`、个人 `scores/best` 与 `recent`、谱面榜 `beatmaps/*/scores`，固定带 `x-api-version: 20260717`）、头像直连 `a.ppy.sh`）：浏览器直接向第三方镜像站（Mino、osu.direct，兜底 SayoBot）搜索、下载谱面，官方封面加载失败时换 osu.direct 集合背景图重试一次（每张最多两次请求），不带自定义请求头、页面不得设 `no-referrer`（这些请求都带默认 Referer，镜像站与官方封面 / 试听域名会看到 IP 与来源站点），其余新增网络请求须先开 issue；启动、选歌（默认本地范围）、非漫游游玩与回放不向第三方发任何请求（启动仅向本站发一次 `api/osu/status` 探测；登录后选歌页切「全球」范围时经本站请求官方榜、漫游建画像时按 24h 缓存拉官方 Best；仅在玩家进入漫游台或漫游会话存活期间，允许按窗口后台预下载推荐列表前几张谱面进漫游缓存，最多 3 张且不超过漫游缓存上限，游玩中下载照常进行、导入仍等游玩闸门放到结算页，离开漫游时取消在途下载与搜索）。四模式（osu!standard / taiko / catch / mania）全覆盖；谱面由用户本地导入 `.osz`，成绩 / 回放 / 皮肤 / 设置全部落在 IndexedDB，不上传、不分发。
+纯前端静态站：把 osu!lazer（ppy/osu，MIT）的**代码逻辑与算法**移植到浏览器，`vite build` 产物可直接静态托管，**无本站账号、无联机对战**，可选配同源无状态转发（`worker/`，仅处理 `/api/osu/*` 供 #50 osu! OAuth 换 / 续令牌与只读白名单 API，不建库不落盘；纯静态托管回退静态 `api/osu/status` 隐藏入口）；网络例外是玩家主动打开的谱面列表（#31，`src/mirror/`）、漫游模式（#87，`src/roam/`）与可选的 osu! 账号登录（#50，`src/online/` + `worker/`，工具栏挂载后向本站 `api/osu/status` 探测一次，登录后经本站 `/api/osu/*` 换续令牌与读白名单 API（资料 `me`、个人 `scores/best` 与 `recent`、谱面榜 `beatmaps/*/scores`、#133 谱面搜索 `beatmapsets/search`，固定带 `x-api-version: 20260717`）、头像直连 `a.ppy.sh`）：浏览器直接向第三方镜像站（Mino、osu.direct，兜底 SayoBot）下载谱面，未登录时搜索也走镜像；登录后谱面列表与漫游搜索优先经本站中转查官方 `beatmapsets/search`、失败退回镜像（搜索来源设置含「官方」，下载源不含官方、下载始终走镜像），官方封面加载失败时换 osu.direct 集合背景图重试一次（每张最多两次请求），不带自定义请求头、页面不得设 `no-referrer`（这些请求都带默认 Referer，镜像站与官方封面 / 试听域名会看到 IP 与来源站点），其余新增网络请求须先开 issue；启动、选歌（默认本地范围）、非漫游游玩与回放不向第三方发任何请求（启动仅向本站发一次 `api/osu/status` 探测；登录后选歌页切「全球」范围时经本站请求官方榜、漫游建画像时按 24h 缓存拉官方 Best；仅在玩家进入漫游台或漫游会话存活期间，允许按窗口后台预下载推荐列表前几张谱面进漫游缓存，最多 3 张且不超过漫游缓存上限，游玩中下载照常进行、导入仍等游玩闸门放到结算页，离开漫游时取消在途下载与搜索）。四模式（osu!standard / taiko / catch / mania）全覆盖；谱面由用户本地导入 `.osz`，成绩 / 回放 / 皮肤 / 设置全部落在 IndexedDB，不上传、不分发。
 技术栈：Svelte 5（runes）+ TypeScript + Vite / PixiJS 8（WebGL）/ Web Audio / fflate / idb-keyval。
 
 **三层 parity 全部算数，且是三件独立的事**：功能 parity（官方有的我们有没有）、数值 parity（判定窗 / 难度 / 掉血 / 计分的常数是否一致，**由 ppy 自己的测试向量验证**）、观感 parity（**照结构不照像素**：版式、比例、间距、动效时序、层次、缓动曲线照官方，具体像素与素材自绘；玩家自备 `.osk` 作为原味出口）。
@@ -87,7 +87,7 @@ npm run e2e:gpu        # 要真 GPU、60 Hz 才稳的用例（@gpu）：发布�
 ### 高速迭代与端测纪律
 
 - **单测优先、严控新 spec**：纯逻辑、状态机、布局计算、常量与公式优先写 `src/**/*.test.mts` / `worker/**/*.test.mts`（`npm run test:unit`）；常规功能与修复**默认不新增 `.spec.ts` 文件**，需要端到端校验时优先把断言并入已有相关 spec。
-- **单 PR 轻门禁 + 批次全量**：单 PR 合并门禁只跑 `npm run check` + `@core` + 本次改动直接相关的本地 spec；全量 `full`（3-shard）端测攒到 Preview 批次统一跑一次，不在每个小 PR 上重复全量慢跑。
+- **单 PR 轻门禁 + 发布前全量**：单 PR 合并门禁只跑 `npm run check` + `@core` + 本次改动直接相关的定向用例；Preview 批次以 `E2E core` 绿即推，全量 `full`（6-shard）端测留到正式发布（「发」）前统一跑一次，不在日常小 PR 或 Preview 上重复慢跑。
 - **提交前自查收口**：涉及 UI/动效的 PR，开 PR 前须完成关键分辨率/边界状态的截图自查并修完明显瑕疵，控制单 PR 审改 ≤ 1 轮。
 - **硬件分层**：需要真 GPU / 60 Hz 帧时序的验证（`@gpu`）不在无独显开发机本地跑游玩端测，统一安排在有独显或云端 GPU 环境执行。
 
