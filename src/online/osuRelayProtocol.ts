@@ -68,6 +68,56 @@ const BEATMAP_SCORES_RULES: Record<string, QueryRule> = {
 }
 const MODS_PARAM = 'mods[]'
 
+// ---- #133：谱面搜索 `beatmapsets/search`。参数逐项照官方客户端的 `SearchBeatmapSetsRequest.cs:84-115`（`pinned-b11b274d`）----
+/** `q` 的长度上限（UTF-16 码元）。官方客户端不限长；这里取 200：玩家的关键词加漫游拼的过滤语法（`stars>=… length<=… keys=…`）远小于它。 */
+export const MAX_SEARCH_QUERY = 200
+/** 游标的键最多几个。官方客户端把响应里 `cursor` 对象的每个键原样发回（`WebRequestExtensions.cs:17-23`），键的个数由服务端的排序决定（排序字段 + id）。 */
+export const MAX_CURSOR_KEYS = 4
+/** 游标参数：`cursor[<键>]=<值>`（`WebRequestExtensions.cs:21`：`"cursor[" + x.Key + "]"`，值取 `JValue.ToString(InvariantCulture)`）。 */
+export const CURSOR_KEY = /^[a-z_][a-z0-9_.]{0,31}$/
+const CURSOR_PARAM = /^cursor\[([^\]]*)\]$/
+/** 游标值：数字、时间戳、小数、带符号的指数都在这个字符集里；不放空白、斜杠、百分号、引号。按标题 / 艺术家排序时值是任意文本，本站不用这两种排序。 */
+export const CURSOR_VALUE = /^[A-Za-z0-9._:+-]{1,64}$/
+/** 官方 `SearchCategory`（`SearchCategory.cs`）的小写名（`SearchBeatmapSetsRequest.cs:93` `ToLowerInvariant()`）。 */
+export const SEARCH_CATEGORIES = ['any', 'leaderboard', 'ranked', 'qualified', 'loved', 'favourites', 'pending', 'wip', 'graveyard', 'mine'] as const
+/** 官方 `SortCriteria`（`SortCriteria.cs`）的小写名；方向 `asc` / `desc`（`SearchBeatmapSetsRequest.cs:47,101`）。 */
+export const SEARCH_SORT_CRITERIA = ['title', 'artist', 'difficulty', 'updated', 'ranked', 'rating', 'plays', 'favourites', 'relevance', 'nominations'] as const
+/** 官方 `SearchGeneral`（`SearchGeneral.cs`）的 snake_case 名（`SearchBeatmapSetsRequest.cs:88` `ToSnakeCase()`），点分隔。 */
+const SEARCH_GENERAL = new Set(['recommended', 'converts', 'follows', 'spotlights', 'featured_artists'])
+/** 官方 `SearchExtra`（`SearchExtra.cs`）的小写名（`SearchBeatmapSetsRequest.cs:104`），点分隔。 */
+const SEARCH_EXTRA = new Set(['video', 'storyboard'])
+/** 官方 `SearchGenre` 的整数值（`SearchGenre.cs`：Any = 0 不发，8 是空号）。 */
+const SEARCH_GENRES = new Set(['1', '2', '3', '4', '5', '6', '7', '9', '10', '11', '12', '13', '14'])
+/** 官方 `SearchLanguage` 的整数值（`SearchLanguage.cs`：按声明顺序 0–14，Any = 0 不发）。 */
+const SEARCH_LANGUAGES = new Set(Array.from({ length: 14 }, (_, i) => String(i + 1)))
+const SORT_VALUES = new Set(SEARCH_SORT_CRITERIA.flatMap((c) => [`${c}_asc`, `${c}_desc`]))
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
+
+/** 点分隔的枚举集合：每段都在表里、不重复、不空。 */
+const dotSet =
+  (allowed: ReadonlySet<string>): QueryRule =>
+  (v) => {
+    const parts = v.split('.')
+    return parts.every((p) => allowed.has(p)) && new Set(parts).size === parts.length
+  }
+
+/**
+ * 谱面搜索。`r`（按成绩评级筛）、`played`（玩过 / 没玩过）要 osu!supporter（官方 `BeatmapListingFilterControl.cs:259-275` 对非 supporter 改显示提示），
+ * 本站不放：不在表里 → 400。
+ */
+const SEARCH_RULES: Record<string, QueryRule> = {
+  q: (v) => v.length <= MAX_SEARCH_QUERY && !CONTROL_CHARS.test(v),
+  m: (v) => /^[0-3]$/.test(v),
+  s: (v) => (SEARCH_CATEGORIES as readonly string[]).includes(v),
+  sort: (v) => SORT_VALUES.has(v),
+  nsfw: (v) => v === 'true' || v === 'false',
+  c: dotSet(SEARCH_GENERAL),
+  e: dotSet(SEARCH_EXTRA),
+  g: (v) => SEARCH_GENRES.has(v),
+  l: (v) => SEARCH_LANGUAGES.has(v),
+}
+
 /** 白名单检查的结果：`ok` 时 `query` 是要原样转给上游的参数（顺序同请求）；`notFound` → 404；`invalid` → 400。 */
 export type ApiQueryCheck = { kind: 'ok'; query: readonly (readonly [string, string])[] } | { kind: 'notFound' } | { kind: 'invalid' }
 
@@ -80,6 +130,7 @@ function routeRules(path: string): Record<string, QueryRule> | 'dropQuery' | nul
     if (parts[3] === 'recent') return RECENT_RULES
   }
   if (parts.length === 3 && parts[0] === 'beatmaps' && ONLINE_ID.test(parts[1]!) && parts[2] === 'scores') return BEATMAP_SCORES_RULES
+  if (path === 'beatmapsets/search') return SEARCH_RULES
   return null
 }
 
@@ -88,7 +139,9 @@ function routeRules(path: string): Record<string, QueryRule> | 'dropQuery' | nul
  *   · `me`、`me/<mode>`：读自己的资料。查询串整段丢弃（#128 起的行为）。
  *   · `users/{id}/scores/best`、`users/{id}/scores/recent`：`mode`、`limit`（1–100）、`offset`（≥ 0）、`legacy_only`（0/1）；recent 另有 `include_fails`（0/1）。
  *   · `beatmaps/{id}/scores`：`mode`、`legacy_only`、`type`（只有 `global`）、`mods[]`（官方 mod 缩写，不重复，最多 `MAX_SCORE_MODS` 个）。
- * 成绩路由的查询逐项校验：未知参数、重复参数、空值、不合法的值，整个请求 400，不悄悄丢掉。
+ *   · #133 `beatmapsets/search`：`q`（≤ `MAX_SEARCH_QUERY`，不含控制字符，可空：官方客户端空文本框时发 `q=`）、`m`（0–3）、`s`、`sort`、`nsfw`、`c`、`e`、`g`、`l`
+ *     （官方枚举，见 `SEARCH_RULES`），游标 `cursor[<键>]`（键 `CURSOR_KEY`，值 `CURSOR_VALUE`，不重复，最多 `MAX_CURSOR_KEYS` 个）。
+ * 成绩与搜索路由的查询逐项校验：未知参数、重复参数、不合法的值，整个请求 400，不悄悄丢掉。
  * `path` 是 URL 里 `/api/osu/v2/` 之后的原文（仍是百分号编码的形式），所以编码过的 id（`%31`）不是数字，落到 404。
  */
 export function checkApiQuery(path: string, search: URLSearchParams): ApiQueryCheck {
@@ -98,7 +151,16 @@ export function checkApiQuery(path: string, search: URLSearchParams): ApiQueryCh
   const query: (readonly [string, string])[] = []
   const seen = new Set<string>()
   const mods = new Set<string>()
+  const cursorKeys = new Set<string>()
   for (const [name, value] of search) {
+    if (rules === SEARCH_RULES && name.startsWith('cursor')) {
+      const key = CURSOR_PARAM.exec(name)?.[1]
+      if (key === undefined || !CURSOR_KEY.test(key) || cursorKeys.has(key) || !CURSOR_VALUE.test(value)) return { kind: 'invalid' }
+      cursorKeys.add(key)
+      if (cursorKeys.size > MAX_CURSOR_KEYS) return { kind: 'invalid' }
+      query.push([name, value])
+      continue
+    }
     if (name === MODS_PARAM && rules === BEATMAP_SCORES_RULES) {
       if (!MOD_ACRONYM.test(value) || mods.has(value)) return { kind: 'invalid' }
       mods.add(value)

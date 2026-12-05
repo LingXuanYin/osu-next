@@ -118,6 +118,84 @@ test('搜索：超时算 timeout，换下一个；用户取消不换，抛 Abort
   assert.equal(calls.length, 2)
 })
 
+// ---- #133：官方搜索源（经中转的已认证请求；这里注入假的 `official`）----
+
+const apiSet = (id: number) => ({ id, title: `T${id}`, artist: 'A', creator: 'C', status: 'ranked', video: false, beatmaps: [{ mode_int: 0, version: 'v', difficulty_rating: 2 }] })
+
+test('#133 已登录自动：先官方，拿到官方结果与下一页游标，不碰镜像；请求的是 beatmapsets/search 路径', async () => {
+  const { f, calls } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+  const paths: string[] = []
+  const client = createMirrorClient({ fetch: f, random: noRandom, official: async (path) => (paths.push(path), { beatmapsets: [apiSet(11), apiSet(12)], cursor: { id: 12 }, total: 2 }) })
+  const out = await client.search(query, { setting: 'auto', signedIn: true })
+  assert.equal(out.mirror, 'official')
+  assert.deepEqual(out.cards.map((c) => c.setId), [11, 12])
+  assert.deepEqual(out.officialCursor, { id: '12' })
+  assert.equal(calls.length, 0)
+  assert.equal(paths.length, 1)
+  assert.ok(paths[0]!.startsWith('beatmapsets/search?'))
+})
+
+test('#133 已登录自动：官方失败（各种原因）都回退镜像链，并在回调里说清失败了谁', async () => {
+  const reasons: [string, () => Promise<unknown>][] = [
+    ['signedOut', () => Promise.reject(new MirrorError('official', 'signedOut', 'x'))],
+    ['throttled', () => Promise.reject(new MirrorError('official', 'throttled', 'x'))],
+    ['http', () => Promise.reject(new MirrorError('official', 'http', 'x', 503))],
+    ['network', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['parse', async () => ({ nope: true })],
+  ]
+  for (const [kind, official] of reasons) {
+    const { f } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+    const client = createMirrorClient({ fetch: f, random: noRandom, official })
+    const events: string[] = []
+    const out = await client.search(query, { setting: 'auto', signedIn: true, onAttempt: (e) => events.push(e.mirror) })
+    assert.equal(out.mirror, 'mino', kind)
+    assert.deepEqual(events, ['official', 'mino'], kind)
+    assert.equal(out.failures[0]!.mirror, 'official', kind)
+    assert.equal(out.failures[0]!.kind, kind, kind)
+    assert.equal(out.officialCursor, undefined, kind)
+  }
+})
+
+test('#133 官方挂住按搜索超时算，换镜像', async () => {
+  const { f } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom, searchTimeoutMs: 20, official: () => new Promise(() => {}) })
+  const out = await client.search(query, { setting: 'auto', signedIn: true })
+  assert.equal(out.mirror, 'mino')
+  assert.equal(out.failures[0]!.kind, 'timeout')
+})
+
+test('#133 未登录自动：不调官方，直接镜像链', async () => {
+  const { f } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+  let officialCalls = 0
+  const client = createMirrorClient({ fetch: f, random: noRandom, official: async () => (officialCalls++, { beatmapsets: [], cursor: null }) })
+  const out = await client.search(query, { setting: 'auto', signedIn: false })
+  assert.equal(out.mirror, 'mino')
+  assert.equal(officialCalls, 0)
+})
+
+test('#133 锁定官方：失败不换镜像，抛 AllMirrorsFailedError（只有官方一条失败）', async () => {
+  const { f, calls } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+  const client = createMirrorClient({ fetch: f, random: noRandom, official: () => Promise.reject(new MirrorError('official', 'http', 'x', 500)) })
+  await assert.rejects(client.search(query, { setting: 'official', signedIn: true }), (e: unknown) => e instanceof AllMirrorsFailedError && e.failures.length === 1 && e.failures[0]!.mirror === 'official')
+  assert.equal(calls.length, 0)
+})
+
+test('#133 翻页跳过官方（第一页来自镜像时，续页不回到官方的第一页）', async () => {
+  const { f } = fakeFetch({ 'catboy.best': () => json([v2(1)]) })
+  let officialCalls = 0
+  const client = createMirrorClient({ fetch: f, random: noRandom, official: async () => (officialCalls++, { beatmapsets: [], cursor: null }) })
+  const out = await client.search({ ...query, offset: 30 }, { setting: 'auto', signedIn: true, skipOfficial: true })
+  assert.equal(out.mirror, 'mino')
+  assert.equal(officialCalls, 0)
+})
+
+test('#133 没接官方（deps 里没有 official）时官方算未登录失败，不发任何请求', async () => {
+  const { f, calls } = fakeFetch({})
+  const client = createMirrorClient({ fetch: f, random: noRandom })
+  await assert.rejects(client.search(query, { setting: 'official', signedIn: true }), (e: unknown) => e instanceof AllMirrorsFailedError && e.failures[0]!.kind === 'signedOut')
+  assert.equal(calls.length, 0)
+})
+
 // ---- 下载 ----
 
 const zipBytes = (n: number): Uint8Array => {

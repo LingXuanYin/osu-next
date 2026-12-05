@@ -29,9 +29,10 @@
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { SvelteSet } from 'svelte/reactivity'
   import { ADAPTERS, nextCoverUrl } from '../../mirror/adapters.ts'
-  import { currentBrowseMirrorSetting, currentDownloadMirrorSetting, currentLocalSetIds, downloads, previews, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
+  import { currentDownloadMirrorSetting, currentLocalSetIds, downloads, previews, relayStateOf, storedBrowseMirrorSetting, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
   import type { DownloadView } from '../../mirror/downloadManager.ts'
-  import type { ListingStatus, MirrorSetting } from '../../mirror/types.ts'
+  import { effectiveBrowseSetting } from '../../mirror/policy.ts'
+  import type { BrowseSetting, ListingStatus } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -440,11 +441,22 @@
 
   // ---- 文案 ------------------------------------------------------------------------------------------------------------------
   const mods = $derived($activeModsStore.acronyms)
-  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家），#122 起是浏览源与下载源的并集。 */
+  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家），#122 起是浏览源与下载源的并集。
+   *  #133：搜索走官方（自动且已登录，或锁定官方）时换成官方的写法：搜索写官方（失败时用镜像 / 只用官方 / 需先登录），下载点名镜像。 */
   const notice = $derived.by(() => {
-    const uses = (setting: MirrorSetting, mirror: 'mino' | 'osudirect'): boolean => setting === 'auto' || setting === mirror
-    const used = (['mino', 'osudirect'] as const).filter((m) => uses(currentBrowseMirrorSetting(), m) || uses(currentDownloadMirrorSetting(), m))
-    return t(RoamStrings.stageNotice, { mirrors: used.map((m) => ADAPTERS[m].label).join(' / ') })
+    const signedIn = $osuAccount.phase === 'signedIn'
+    const browse = effectiveBrowseSetting(storedBrowseMirrorSetting(), relayStateOf($osuAccount.phase) !== 'disabled')
+    const uses = (setting: BrowseSetting, mirror: 'mino' | 'osudirect'): boolean => setting === 'auto' || setting === mirror
+    const labels = (pred: (m: 'mino' | 'osudirect') => boolean): string =>
+      (['mino', 'osudirect'] as const)
+        .filter(pred)
+        .map((m) => ADAPTERS[m].label)
+        .join(' / ')
+    if (browse === 'official' || (browse === 'auto' && signedIn)) {
+      const search = browse === 'auto' ? ListingStrings.searchOfficialAuto : signedIn ? ListingStrings.searchOfficialOnly : ListingStrings.searchOfficialSignIn
+      return t(RoamStrings.stageNoticeOfficial, { search: t(search), mirrors: labels((m) => uses(currentDownloadMirrorSetting(), m)) })
+    }
+    return t(RoamStrings.stageNotice, { mirrors: labels((m) => uses(browse, m) || uses(currentDownloadMirrorSetting(), m)) })
   })
   const STATUS_TEXT: Record<ListingStatus, () => string> = {
     ranked: () => t(ListingStrings.statusRanked),

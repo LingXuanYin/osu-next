@@ -9,6 +9,10 @@ export default {
   'listing.close': '关闭',
   'listing.notice': '非官方的第三方谱面镜像站，不由 osu! 或 ppy 运营。搜索：{mirror}；下载：{downloads}。镜像站能看到你的搜索词和 IP 地址。',
   'listing.notice_undecided': 'Mino（catboy.best）或 osu.direct',
+  'listing.notice_official': '搜索：{search}，经本站中转。下载：{downloads}，非官方的第三方谱面镜像站，不由 osu! 或 ppy 运营；镜像站能看到你的 IP 地址。',
+  'listing.search_official_auto': 'osu! 官方（失败时用镜像）',
+  'listing.search_official_only': 'osu! 官方',
+  'listing.search_official_sign_in': 'osu! 官方（需先登录）',
 
   'listing.search_placeholder': '输入关键词……',
   'listing.filter.mode': '模式',
@@ -28,6 +32,7 @@ export default {
   'listing.mirror.auto': '自动（随机分摊）',
   'listing.mirror.mino': 'Mino（catboy.best）',
   'listing.mirror.osudirect': 'osu.direct',
+  'listing.mirror.official': 'osu!（官方）',
   'listing.no_video': '下载不带视频的版本',
   'listing.locked_no_video_unavailable': 'osu.direct 没有无视频版，带视频的谱面会连视频一起下载。',
 
@@ -38,6 +43,9 @@ export default {
   'listing.retry': '重试',
   'listing.search_switched': '{failed} 没有响应，已切换到 {next}。',
   'listing.search_failed': '所有镜像都没有响应（{mirrors}）。本地游玩不受影响。',
+  'listing.search_failed_official': 'osu! 官方搜索没有响应。本地游玩不受影响。',
+  'listing.sign_in_required': '登录后查看谱面列表',
+  'listing.sign_in_required_caption': '搜索来源锁定为 osu!（官方）。点这里打开登录面板。',
   'listing.search_minimal': '目前只有 SayoBot 的结果：没有难度列表和星级。',
 
   'listing.card.by_artist': '艺术家 {artist}',

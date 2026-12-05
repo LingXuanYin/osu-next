@@ -9,6 +9,10 @@ export default {
   'listing.close': '閉じる',
   'listing.notice': '非公式のサードパーティ製譜面ミラーです。osu! や ppy は運営していません。検索：{mirror}、ダウンロード：{downloads}。ミラーには検索語と IP アドレスが見えます。',
   'listing.notice_undecided': 'Mino（catboy.best）または osu.direct',
+  'listing.notice_official': '検索：{search}（このサイトの中継経由）。ダウンロード：{downloads}。osu! や ppy が運営していない非公式のサードパーティ製譜面ミラーで、ミラーには IP アドレスが見えます。',
+  'listing.search_official_auto': 'osu! 公式（失敗したらミラー）',
+  'listing.search_official_only': 'osu! 公式',
+  'listing.search_official_sign_in': 'osu! 公式（先にログインが必要）',
 
   'listing.search_placeholder': 'キーワードを入力……',
   'listing.filter.mode': 'モード',
@@ -28,6 +32,7 @@ export default {
   'listing.mirror.auto': '自動（ランダム）',
   'listing.mirror.mino': 'Mino（catboy.best）',
   'listing.mirror.osudirect': 'osu.direct',
+  'listing.mirror.official': 'osu!（公式）',
   'listing.no_video': 'ビデオなしでダウンロード',
   'listing.locked_no_video_unavailable': 'osu.direct にはビデオなし版がないため、ビデオ付きの譜面はビデオ込みでダウンロードされます。',
 
@@ -38,6 +43,9 @@ export default {
   'listing.retry': '再試行',
   'listing.search_switched': '{failed} から応答がなかったため、{next} に切り替えました。',
   'listing.search_failed': 'どのミラーからも応答がありません（{mirrors}）。ローカルでのプレイには影響しません。',
+  'listing.search_failed_official': 'osu! の検索が応答しませんでした。ローカルプレイには影響しません。',
+  'listing.sign_in_required': 'ログインして譜面リストを表示',
+  'listing.sign_in_required_caption': '検索元が osu!（公式）に固定されています。クリックでログインパネルを開きます。',
   'listing.search_minimal': 'SayoBot の結果のみ表示中：難易度一覧と星の数はありません。',
 
   'listing.card.by_artist': 'アーティスト {artist}',

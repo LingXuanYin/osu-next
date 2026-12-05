@@ -8,7 +8,7 @@
 //   · 翻页间隔 1500 ms    ← `MainWindow.xaml.cs:135`（`PoolPublishInterval`）的节奏；这里用作镜像请求的最小间隔（镜像的限流浏览器里读不到 429，所以先自己慢一点）
 // 偏离：上游每个候选还要抓 `.osu` 解析键型（`admitOneBatchAsync`），这里元数据自带，没有这一步；连续两次搜索失败就停（浏览器读不到 429 / Retry-After，不重试风暴）。
 
-import type { MirrorId } from '../mirror/types.ts'
+import type { SearchSourceId } from '../mirror/types.ts'
 import type { RoamSet } from './types.ts'
 
 export type WaterResult = 'full' | 'exhausted' | 'failed'
@@ -26,7 +26,7 @@ export interface CandidatePool {
 
 export interface CandidatePoolDeps {
   /** 取下一页（`createRoamSearcher().search`）。两家都失败时抛 `AllMirrorsFailedError`。 */
-  search(rotation: number, signal?: AbortSignal): Promise<{ sets: RoamSet[]; mirror: MirrorId }>
+  search(rotation: number, signal?: AbortSignal): Promise<{ sets: RoamSet[]; mirror: SearchSourceId }>
   /** 还没给过玩家的达标候选数。 */
   freshQualified(): number
   waterLevel(): number

@@ -193,6 +193,8 @@ export const RoamStrings = {
   officialNote: msg('roam.stage.official_note', 'Recommendations also draw on {count} of your osu! best scores.'),
   /** #87 PR-C：漫游台调谐抽屉底部的镜像提示（谱面列表顶部那条的短版：点名镜像、非官方、看得到搜索词与 IP）。 */
   stageNotice: msg('roam.stage.notice', 'Beatmaps come from {mirrors}, unofficial third-party mirrors not run by osu! or ppy. They see your search text and IP address.'),
+  /** #133：搜索走 osu! 官方（经本站中转）时的版本。`{search}` 取谱面列表的 `listing.search_official_*` 三种写法之一，`{mirrors}` 是下载会用到的镜像。 */
+  stageNoticeOfficial: msg('roam.stage.notice_official', "Search: {search}, through this site's relay. Beatmaps download from {mirrors}, unofficial third-party mirrors not run by osu! or ppy that see your IP address."),
   historyReplay: msg('roam.stage.history_replay', 'Play again'),
   modsTitle: msg('roam.stage.mods_title', 'Mods'),
   modsNote: msg('roam.stage.mods_note', 'The same mods as song select; customisation and presets live there.'),

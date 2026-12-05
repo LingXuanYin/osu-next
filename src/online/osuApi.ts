@@ -6,6 +6,7 @@
 //     Recent 只在白名单里放开，这里不拉：理由见 `src/roam/officialSamples.ts` 头注释。
 //   · 谱面榜（`beatmaps/{id}/scores?type=global&mode=…[&mods[]=…]`）：只在内存里缓存 3 分钟（`BOARD_TTL_MS`），键 = 谱面 id + 模式 + mods（排序后）；
 //     同一个键正在请求时复用那一次。失败不缓存、不自动重试（再选中一次才会再请求）。
+//   · #133 谱面搜索（`beatmapsets/search`，谱面列表与漫游的官方搜索源）：不缓存，每次都请求，占速率名额。
 //   · 全局速率：自己也限每分钟最多 `RATE_LIMIT_PER_MINUTE` 次（osu! API 使用条款的上限），滑动窗口；超了这次直接放弃，给 `throttled`，不排队、不打满。
 //     缓存命中不占名额。`me`（资料，10 分钟缓存，`osuAccount.ts`）不经过这一层，量级每小时最多 6 次。
 //   · 429 / 5xx / 网络不通 / 响应形状不对 → `unavailable`（界面「暂时不可用」）；404 → `notFound`；会话没了 → `signedOut`。
@@ -182,6 +183,15 @@ export class OsuApi {
     this.#bestFailed.clear()
     const keys = (await this.#deps.store.keys()).filter((k) => k.startsWith(BEST_PREFIX) || k.startsWith(RECENT_PREFIX))
     await Promise.all(keys.map((k) => this.#deps.store.del(k)))
+  }
+
+  /**
+   * #133 谱面搜索（`beatmapsets/search?…`，路径由 `src/mirror/officialSearch.ts` 拼）。不缓存（翻页靠游标、查询千变万化），每次都占一个速率名额。
+   * 没登录时不请求，直接 `signedOut`（自动模式据此走镜像，锁定官方据此显示登录提示）。
+   */
+  searchBeatmapsets(path: string): Promise<OnlineResult<unknown>> {
+    if (this.#deps.userId() === null) return Promise.resolve({ ok: false, reason: 'signedOut' })
+    return this.#get(path)
   }
 
   /** 缓存里新鲜的谱面榜（不请求）；没有返回 null。 */
