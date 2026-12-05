@@ -777,8 +777,7 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.mirrorRequests.filter((r) => isSearch(r.url) && /[?&](q|query)=page/.test(r.url)).every((r) => offsetOf(r.url) === 0)).toBe(true)
     await expect(page.getByTestId('listing-card')).toHaveCount(30)
 
-    // 稳定之后照常翻页，翻的是新查询的下一页。
-    await page.waitForTimeout(700)
+    // 稳定之后照常翻页，翻的是新查询的下一页（不必等冷却过去：落在冷却里的滚动由到期重判补上）。
     await page.getByTestId('listing-scroll').evaluate((el) => {
       el.scrollTop = 0 // 先离开底部：已经在底部时再写 scrollTop 不会触发滚动事件
     })
@@ -2339,10 +2338,15 @@ test.describe('#133 官方搜索（路由桩）', () => {
     await openListing(page)
 
     await expect(page.getByTestId('listing-card')).toHaveCount(30)
+    // 出现 30 张后立刻拉到底（落在 500 ms 冷却里）：之后不会再有 scroll 事件，翻页要靠冷却到期时的重判。
+    // 翻页：第二个请求带上响应里的游标（`cursor[<键>]`），不带偏移；第二页 3 张接在后面，游标为 null 之后不再翻。
+    const scroller = page.getByTestId('listing-scroll')
+    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await expect(page.getByTestId('listing-card')).toHaveCount(33)
     await expect(card(page, 960001)).toContainText('Official Fixture 01')
     await expect(card(page, 960001).getByTestId('listing-status')).toHaveText(zhListing['listing.status.ranked'])
     expect(mirrorSearches(fake)).toEqual([])
-    expect(relay.searches).toHaveLength(1)
+    expect(relay.searches).toHaveLength(2)
     const first = relay.searches[0]!.searchParams
     expect([...first.entries()]).toEqual([
       ['q', ''],
@@ -2353,11 +2357,6 @@ test.describe('#133 官方搜索（路由桩）', () => {
     expect(relay.auth[0]).toBe('Bearer acc-e2e')
     await expect(page.getByTestId('listing-notice')).toContainText(zhListing['listing.search_official_auto'])
 
-    // 翻页：滚到底，第二个请求带上响应里的游标（`cursor[<键>]`），不带偏移；第二页 3 张接在后面，游标为 null 之后不再翻。
-    const scroller = page.getByTestId('listing-scroll')
-    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight))
-    await expect(page.getByTestId('listing-card')).toHaveCount(33)
-    expect(relay.searches).toHaveLength(2)
     const second = relay.searches[1]!.searchParams
     expect(second.get('cursor[approved_date]')).toBe('1700000000000')
     expect(second.get('cursor[id]')).toBe('960030')

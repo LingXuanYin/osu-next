@@ -11,7 +11,7 @@ import { zipSync } from 'fflate'
 import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, installFastLoaderClock, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
 import zhAccount from '../src/i18n/locales/zh/account.ts'
 import zhRoam from '../src/i18n/locales/zh/roam.ts'
-import { ROAM_FAKE_SETS, installFakeMirror } from './helpers/fakeMirror31'
+import { ROAM_FAKE_SETS, installFakeMirror, officialApiSet } from './helpers/fakeMirror31'
 import { goToMenu, openJukeboxPopover } from './helpers/jukeboxFlow'
 import { toneWav } from './helpers/menu05b'
 import { collectPageErrors } from './helpers/pageErrors'
@@ -752,6 +752,10 @@ test.describe('#50 D2 漫游画像接官方 Best（路由桩）', () => {
       const url = new URL(route.request().url())
       if (url.pathname === '/api/osu/status') return route.fulfill({ json: { enabled: true, clientId: '4242' } })
       if (url.pathname === '/api/osu/v2/me') return route.fulfill({ json: STUB_USER })
+      // 登录后漫游搜谱先走中转的官方搜索（#133）：把同一组漫游集合回成官方形状，免得 404 进页面错误。
+      if (url.pathname === '/api/osu/v2/beatmapsets/search') {
+        return route.fulfill({ json: { beatmapsets: ROAM_FAKE_SETS.map((set) => ({ ...officialApiSet(set), status: 'ranked' })), cursor: null, total: ROAM_FAKE_SETS.length } })
+      }
       if (url.pathname === '/api/osu/v2/users/7/scores/best') {
         bestCalls.push(`${url.pathname}${url.search}`)
         return route.fulfill({ json: stubBestScores() })

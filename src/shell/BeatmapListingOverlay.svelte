@@ -28,6 +28,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import Dropdown from './Dropdown.svelte'
+  import { decidePagination, TIME_BETWEEN_FETCHES_MS } from './listingPagination.ts'
   import RulesetIcon, { RULESET_LABEL } from '../screens/RulesetIcon.svelte'
   import { t, metadataText } from '../i18n/index.ts'
   import { ListingStrings } from '../i18n/strings/listing.ts'
@@ -83,9 +84,7 @@
   let { open, onClose }: Props = $props()
 
   const PAGE_SIZE = 30
-  /** 官方：滚到距底 500 以内才取下一页，且距上次显示结果超过 500 ms（`BeatmapListingOverlay.cs:362-378`）。 */
-  const PAGINATION_SCROLL_DISTANCE = 500
-  const TIME_BETWEEN_FETCHES_MS = 500
+  /** 官方：滚到距底 500 以内才取下一页，且距上次显示结果超过 500 ms（`BeatmapListingOverlay.cs:362-378`；常量与判定在 `listingPagination.ts`）。 */
   const TYPING_DEBOUNCE_MS = 500
   const FILTER_DEBOUNCE_MS = 100
 
@@ -114,6 +113,8 @@
   let hasSearched = $state(false)
   let lastDisplayedAt = 0
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  /** 翻页重判计时器：冷却内被挡下的翻页条件，到期时再判一次（官方逐帧判，网页补上这两个时刻）。同一时刻至多一个。 */
+  let paginationTimer: ReturnType<typeof setTimeout> | null = null
 
   const mirrorName = (id: MirrorId): string => {
     const a = ADAPTERS[id]
@@ -136,6 +137,7 @@
       clearTimeout(debounceTimer)
       debounceTimer = null
     }
+    clearPaginationTimer()
     controller?.abort()
     const mine = ++seq
     const ctl = (controller = new AbortController())
@@ -197,6 +199,8 @@
       const fresh = outcome.cards.filter((c) => !known.has(c.setId))
       cards = reset ? fresh : [...cards, ...fresh]
       lastDisplayedAt = performance.now()
+      // 这一页显示后用户可能已经停在底部、不会再有 scroll 事件：冷却到期时重判一次。
+      schedulePaginationCheck(TIME_BETWEEN_FETCHES_MS + 1)
     } catch (error) {
       if (mine !== seq || ctl.signal.aborted) return
       console.error('[listing] search failed', error)
@@ -224,13 +228,35 @@
     }, delayMs)
   }
 
-  function onScroll(): void {
-    const el = scrollEl
-    if (!el || searching || loadingMore || !hasMore || failureText !== null || debounceTimer !== null) return
-    if (performance.now() - lastDisplayedAt < TIME_BETWEEN_FETCHES_MS) return
-    // 官方的条件含 `ScrollableExtent > 0`（`BeatmapListingOverlay.cs:373`）：内容不足一屏、没有滚动条时不翻页。
-    if (el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < PAGINATION_SCROLL_DISTANCE) void search(false)
+  function clearPaginationTimer(): void {
+    if (paginationTimer !== null) clearTimeout(paginationTimer)
+    paginationTimer = null
   }
+  function schedulePaginationCheck(afterMs: number): void {
+    clearPaginationTimer()
+    paginationTimer = setTimeout(() => {
+      paginationTimer = null
+      checkPagination()
+    }, afterMs)
+  }
+  /** 判一次要不要翻页（scroll 时、冷却到期时、每页显示后都走这里）。条件见 `decidePagination`。 */
+  function checkPagination(): void {
+    const el = scrollEl
+    if (!open || !el) return
+    const decision = decidePagination({
+      busy: searching || loadingMore,
+      hasMore,
+      failed: failureText !== null,
+      debouncing: debounceTimer !== null,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+      sinceDisplayedMs: performance.now() - lastDisplayedAt,
+    })
+    if (decision.kind === 'fetch') void search(false)
+    else if (decision.kind === 'later') schedulePaginationCheck(decision.afterMs)
+  }
+  const onScroll = checkPagination
 
   // ---- 设置：镜像与「无视频」 -----------------------------------------------------------------------------------------
   // #122：浏览源（搜索）与下载源分开设；下载源没存过时跟着浏览源（`policy.ts` 的 `resolveDownloadMirrorSetting`）。
@@ -261,6 +287,7 @@
       window.removeEventListener('online', setOnline)
       window.removeEventListener('offline', setOnline)
       if (debounceTimer !== null) clearTimeout(debounceTimer)
+      clearPaginationTimer()
       controller?.abort()
       previews.stop()
       clearExpandTimer()
@@ -517,6 +544,7 @@
           hasSearched = false
         }
         if (searching || loadingMore) hasSearched = false
+        clearPaginationTimer()
         controller?.abort()
         seq++
         searching = false
