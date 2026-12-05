@@ -8,12 +8,14 @@
 // 加载完成后把**已解码的 `HTMLImageElement`**（不是字符串）传给 `Texture.from()`——这条路径走的
 // 是 `resourceToTexture`，按资源对象自动探测 `ImageSource`，同步返回一个真纹理，且用这个 image
 // 对象本身作为缓存键（`skipCache` 默认 false），不会重复解码同一张图。
+// #123 起经 `skinTextureFromImage`（`src/skin/loadImageTexture.ts`）调用，同一条路径，只多带三线性 mipmap 的采样参数（理由与官方依据写在那里）。
 //
 // 按逻辑名一次性缓存 Promise<Texture>——同一局游玩里 `hitcircle`/`approachcircle` 等纹理只会真正
 // 解码一次，多次 `getSkinTexture(name)` 拿到的是同一个 Texture 引用（"皮肤纹理是共享只读缓存项"
 // 这条不变量在这一层就成立，不需要调用方自己再去重）。
 
-import { Texture } from 'pixi.js'
+import type { Texture } from 'pixi.js'
+import { skinTextureFromImage } from '../../skin/loadImageTexture.ts'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { cropTextureToMaxDisplaySize } from '../../skin/legacyTextureSize.ts'
@@ -80,7 +82,7 @@ export class OsuSkinTextures implements DisposableTextureSet, LazyTextureSet {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const rawTexture = this.#owner.track(Texture.from(img))
+      const rawTexture = this.#owner.track(skinTextureFromImage(img))
       // 39d 修复轮 2：裁切只对**真的从导入皮肤解析到**的贴图生效（`getSkinTextureScale` 返回定义值）
       // ——默认皮肤（`DefaultSkin`）的 SVG 贴图按 `RASTER_SCALE=3`（`src/skin/svg/primitives.ts`）
       // 光栅化成比 authored 逻辑尺寸大 3 倍的原生像素，纯粹是内部提高清晰度的实现细节，不是官方

@@ -6,7 +6,8 @@
 // 两份桥接层各自维护自己的缓存 Map，互不共享状态，符合"皮肤纹理是共享只读缓存"这条不变量
 // （缓存的是同一份 `defaultSkin` 单例产出的 data URI 字符串结果，内容一致，只是缓存副本各自持有）。
 
-import { Texture } from 'pixi.js'
+import type { Texture } from 'pixi.js'
+import { skinTextureFromImage } from '../../skin/loadImageTexture.ts'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { retireTextureSet, TextureOwner, type DisposableTextureSet } from '../shared/textureSetRetirement.ts'
@@ -38,7 +39,7 @@ export class ManiaSkinTextures implements DisposableTextureSet {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const texture = this.#owner.track(Texture.from(img))
+      const texture = this.#owner.track(skinTextureFromImage(img))
       // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
       if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
@@ -224,12 +225,12 @@ export interface SkinFrameVisual {
 async function loadSkinFrameVisual(skin: ComposedSkin, elementName: string, owner: TextureOwner): Promise<SkinFrameVisual | null> {
   const frameUrls = skin.getAnimationFrameUrls(elementName)
   if (frameUrls.length > 0) {
-    const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => owner.track(Texture.from(img)))))
+    const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => owner.track(skinTextureFromImage(img)))))
     return { frames, scale: skin.getTextureScale(`${elementName}-0`) ?? 1 }
   }
   const url = skin.getTextureUrl(elementName)
   if (!url) return null
-  const texture = await decodeImage(url).then((img) => owner.track(Texture.from(img)))
+  const texture = await decodeImage(url).then((img) => owner.track(skinTextureFromImage(img)))
   return { frames: [texture], scale: skin.getTextureScale(elementName) ?? 1 }
 }
 
