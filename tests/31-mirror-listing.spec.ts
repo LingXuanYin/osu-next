@@ -11,13 +11,14 @@ import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover,
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, officialApiSet, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstRunDismissedStorage, type SeededStorageState } from './helpers/firstRunStorage41'
 import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
 import { DEFAULT_ROAM_FILTERS } from '../src/roam/types.ts'
+import zhListing from '../src/i18n/locales/zh/listing.ts'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
 
@@ -1961,6 +1962,254 @@ test.describe('谱面列表（#31）', () => {
       expect(fake.strayRequests).toEqual([])
       expect(errors).toEqual([])
     })
+  })
+})
+
+// ---- #133：登录 osu! 账号时搜索走官方 `beatmapsets/search`。全部用路由桩：`/api/osu/*`（同源中转）与假镜像，不碰真实的 osu!。----
+
+/** 官方搜索第一页的 30 个合成集合（不在镜像的缺省结果里：镜像里它们是 graveyard，有排行榜的筛选搜不到），第二页 3 个。下载仍由假镜像按集合号供。 */
+const OFFICIAL_SETS: readonly FakeSet[] = Array.from({ length: 33 }, (_, i) => ({
+  id: 960001 + i,
+  title: `Official Fixture ${String(i + 1).padStart(2, '0')}`,
+  artist: 'Official Artist',
+  creator: 'official_mapper',
+  ranked: -2,
+  video: false,
+  difficulties: [{ version: 'Normal', mode: 0, stars: 2 + (i % 5) * 0.5 }],
+}))
+const OFFICIAL_CURSOR = { approved_date: 1700000000000, id: 960030 }
+
+interface RelayStub {
+  /** 收到的 `beatmapsets/search` 请求（路径 + 查询原文）。 */
+  readonly searches: URL[]
+  /** 其余发往中转的请求路径。 */
+  readonly other: string[]
+  /** 搜索请求带的 Authorization。 */
+  readonly auth: (string | null)[]
+}
+
+/** 同源中转的路由桩：状态「已启用」，`me` 给合成玩家；搜索按游标分两页回 `OFFICIAL_SETS`（字段照 `SearchBeatmapSetsResponse.cs`），`searchStatus` 不是 200 时整个失败。 */
+async function installRelayStub(page: Page, opts: { searchStatus?: number; body?: (url: URL) => unknown } = {}): Promise<RelayStub> {
+  const stub: RelayStub = { searches: [], other: [], auth: [] }
+  await page.route('**/api/osu/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/osu/status') return route.fulfill({ json: { enabled: true, clientId: '4242' } })
+    if (url.pathname === '/api/osu/v2/me') return route.fulfill({ json: { id: 7, username: 'StubPlayer', avatar_url: null, statistics: { global_rank: 1234 }, is_supporter: false } })
+    if (url.pathname === '/api/osu/v2/beatmapsets/search') {
+      stub.searches.push(url)
+      stub.auth.push(route.request().headers()['authorization'] ?? null)
+      if (opts.searchStatus !== undefined && opts.searchStatus !== 200) return route.fulfill({ status: opts.searchStatus, json: { error: 'busy' } })
+      if (opts.body) return route.fulfill({ json: opts.body(url) })
+      const second = url.searchParams.get('cursor[id]') === String(OFFICIAL_CURSOR.id)
+      const page1 = OFFICIAL_SETS.slice(0, 30)
+      const page2 = OFFICIAL_SETS.slice(30)
+      return route.fulfill({ json: { beatmapsets: (second ? page2 : page1).map((set) => ({ ...officialApiSet(set), status: 'ranked' })), cursor: second ? null : OFFICIAL_CURSOR, total: OFFICIAL_SETS.length } })
+    }
+    stub.other.push(url.pathname)
+    // 漫游画像会拉官方 Best（#50 D2）：给空列表，画像照旧只用本地成绩。
+    if (url.pathname === '/api/osu/v2/users/7/scores/best') return route.fulfill({ json: [] })
+    return route.fulfill({ status: 404, json: { error: 'not_found' } })
+  })
+  return stub
+}
+
+/** 往账号库写一份已登录的会话（令牌与资料，同 `osuAccount.ts` 的存储形状）。要先打开过本站页面。 */
+async function seedSignedIn(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('osu-web-account', 1)
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('auth')) req.result.createObjectStore('auth')
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    const put = (key: string, value: unknown): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction('auth', 'readwrite')
+        tx.objectStore('auth').put(value, key)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+    await put('token', { accessToken: 'acc-e2e', refreshToken: 'ref-e2e', expiresAt: Date.now() + 86_400_000 })
+    await put('me', { user: { id: 7, username: 'StubPlayer', avatarUrl: null, globalRank: 1234, isSupporter: false }, fetchedAt: Date.now() })
+    db.close()
+  })
+}
+
+/** 进选歌页、等账号状态定下来（工具栏用户按钮的 `data-phase`）。`signedIn` 时先写会话再刷新。 */
+async function setupAccount(page: Page, baseURL: string | undefined, sets: readonly FakeSet[], phase: 'signedIn' | 'signedOut'): Promise<FakeMirror> {
+  const fake = await installFakeMirror(page, sets, new URL(baseURL!).origin)
+  await gotoSongSelect(page)
+  if (phase === 'signedIn') {
+    await seedSignedIn(page)
+    await gotoSongSelect(page)
+  }
+  await revealToolbar(page)
+  await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', phase)
+  return fake
+}
+
+const mirrorSearches = (fake: FakeMirror) => fake.mirrorRequests.filter((r) => isSearch(r.url) || r.host === 'api.sayobot.cn')
+
+test.describe('#133 官方搜索（路由桩）', () => {
+  test('已登录自动：搜索打到中转的 beatmapsets/search、列表显示官方结果、提示条写官方；翻页带游标；下拉框有官方、下载源没有；下载仍打镜像', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const relay = await installRelayStub(page)
+    const fake = await setupAccount(page, baseURL, [...DEFAULT_FAKE_SETS, ...OFFICIAL_SETS], 'signedIn')
+    await openListing(page)
+
+    await expect(page.getByTestId('listing-card')).toHaveCount(30)
+    await expect(card(page, 960001)).toContainText('Official Fixture 01')
+    await expect(card(page, 960001).getByTestId('listing-status')).toHaveText(zhListing['listing.status.ranked'])
+    expect(mirrorSearches(fake)).toEqual([])
+    expect(relay.searches).toHaveLength(1)
+    const first = relay.searches[0]!.searchParams
+    expect([...first.entries()]).toEqual([
+      ['q', ''],
+      ['s', 'leaderboard'],
+      ['sort', 'ranked_desc'],
+      ['nsfw', 'false'],
+    ])
+    expect(relay.auth[0]).toBe('Bearer acc-e2e')
+    await expect(page.getByTestId('listing-notice')).toContainText(zhListing['listing.search_official_auto'])
+
+    // 翻页：滚到底，第二个请求带上响应里的游标（`cursor[<键>]`），不带偏移；第二页 3 张接在后面，游标为 null 之后不再翻。
+    const scroller = page.getByTestId('listing-scroll')
+    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await expect(page.getByTestId('listing-card')).toHaveCount(33)
+    expect(relay.searches).toHaveLength(2)
+    const second = relay.searches[1]!.searchParams
+    expect(second.get('cursor[approved_date]')).toBe('1700000000000')
+    expect(second.get('cursor[id]')).toBe('960030')
+    expect(second.has('offset')).toBe(false)
+    await page.waitForTimeout(700)
+    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await page.waitForTimeout(700)
+    expect(relay.searches).toHaveLength(2)
+
+    // 下拉框：浏览源多一个「osu!（官方）」，下载源没有。
+    const browse = page.getByTestId('listing-mirror-select')
+    await browse.click()
+    await expect(page.getByTestId('listing-mirror-select-option-official')).toBeVisible()
+    await page.keyboard.press('Escape')
+    const download = page.getByTestId('listing-download-mirror-select')
+    await download.click()
+    await expect(page.getByTestId('listing-download-mirror-select-option-mino')).toBeVisible()
+    await expect(page.getByTestId('listing-download-mirror-select-option-official')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+
+    // 在官方结果上点下载：请求打到镜像，不打到中转。
+    await scroller.evaluate((el) => (el.scrollTop = 0))
+    await card(page, 960001).getByTestId('listing-download').click()
+    await reopenListing(page)
+    await expect(card(page, 960001)).toHaveAttribute('data-state', 'local', { timeout: 20_000 })
+    expect(downloadedSets(fake)).toEqual([960001])
+    expect(relay.other.filter((p) => p.includes('download'))).toEqual([])
+    expect(relay.searches.every((u) => u.pathname === '/api/osu/v2/beatmapsets/search')).toBe(true)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('已登录自动：官方 503 → 回退镜像并显示镜像结果，明说官方没响应', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const relay = await installRelayStub(page, { searchStatus: 503 })
+    const fake = await setupAccount(page, baseURL, [...DEFAULT_FAKE_SETS, ...OFFICIAL_SETS], 'signedIn')
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    await expect(card(page, 900001)).toBeVisible()
+    await expect(card(page, 960001)).toHaveCount(0)
+    expect(relay.searches).toHaveLength(1)
+    expect(mirrorSearches(fake)).toHaveLength(1)
+    await expect(page.getByTestId('listing-switched')).toContainText('osu!')
+    // 提示条照实写此刻在用的镜像（官方失败之后）。
+    await expect(page.getByTestId('listing-notice')).toContainText(LABEL[fake.hostsOf('search')[0]!]!)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors.filter((e) => !/503/.test(e))).toEqual([])
+  })
+
+  test('未登录自动（中转启用）：不发官方请求，直接镜像链', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const relay = await installRelayStub(page)
+    const fake = await setupAccount(page, baseURL, DEFAULT_FAKE_SETS, 'signedOut')
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    expect(relay.searches).toEqual([])
+    expect(mirrorSearches(fake)).toHaveLength(1)
+    await expect(page.getByTestId('listing-notice')).toContainText(LABEL[fake.hostsOf('search')[0]!]!)
+    expect(errors).toEqual([])
+  })
+
+  test('锁定官方、未登录：结果区是登录占位，不发镜像请求也不发官方请求；点它打开登录浮层', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const relay = await installRelayStub(page)
+    const fake = await setupAccount(page, baseURL, DEFAULT_FAKE_SETS, 'signedOut')
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    const before = mirrorSearches(fake).length
+    await selectOption(page.getByTestId('listing-mirror-select'), 'official')
+    await expect(page.getByTestId('listing-sign-in')).toBeVisible()
+    await expect(page.getByTestId('listing-sign-in')).toContainText(zhListing['listing.sign_in_required'])
+    await expect(page.getByTestId('listing-card')).toHaveCount(0)
+    await expect(page.getByTestId('listing-empty')).toHaveCount(0)
+    await expect(page.getByTestId('listing-notice')).toContainText(zhListing['listing.search_official_only'])
+    await page.waitForTimeout(500)
+    expect(mirrorSearches(fake)).toHaveLength(before)
+    expect(relay.searches).toEqual([])
+    // 换筛选也一样：不偷偷走镜像。
+    await page.getByTestId('listing-status-any').click()
+    await page.waitForTimeout(400)
+    expect(mirrorSearches(fake)).toHaveLength(before)
+    await page.getByTestId('listing-sign-in').click()
+    await expect(page.getByTestId('login-overlay')).toBeVisible()
+    expect(relay.searches).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('中转未启用（纯静态托管）：浏览源下拉框没有官方选项', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    // 不拦 `/api/osu/*`：探测拿到构建里的静态 `{"enabled":false}`。
+    await installFakeMirror(page, DEFAULT_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await openListing(page)
+    await expect(page.getByTestId('listing-card')).toHaveCount(2)
+    await page.getByTestId('listing-mirror-select').click()
+    await expect(page.getByTestId('listing-mirror-select-option-mino')).toBeVisible()
+    await expect(page.getByTestId('listing-mirror-select-option-official')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    expect(errors).toEqual([])
+  })
+
+  test('漫游：已登录时从官方源拿候选（q 里是官方过滤语法），不发镜像搜索；下载仍打镜像', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const relay = await installRelayStub(page, { body: () => ({ beatmapsets: ROAM_FAKE_SETS.map(officialApiSet), cursor: null, total: ROAM_FAKE_SETS.length }) })
+    const fake = await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await seedSignedIn(page)
+    await gotoMainMenuInitial(page)
+    await revealToolbar(page)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedIn')
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(Number(await current.getAttribute('data-set-id')))
+    expect(relay.searches.length).toBeGreaterThan(0)
+    const q = relay.searches[0]!.searchParams
+    // 缺省过滤：3–5 星、时长不限（下限 0 不写）。
+    expect(q.get('q')).toBe('stars>=3 stars<=5')
+    expect(q.get('m')).toBe('0')
+    expect(q.get('s')).toBe(DEFAULT_ROAM_FILTERS.category)
+    expect(mirrorSearches(fake)).toEqual([])
+    // 上台的那张由镜像预下载（下载不经中转）。
+    await expect.poll(() => downloadedSets(fake).length, { timeout: 10_000 }).toBeGreaterThan(0)
+    expect(relay.other.filter((p) => p.includes('download'))).toEqual([])
+    // 调谐抽屉底部的说明写官方搜索。
+    await page.getByTestId('roam-footer-tuning').click()
+    await expect(page.getByTestId('roam-stage')).toContainText(zhListing['listing.search_official_auto'])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
   })
 })
 

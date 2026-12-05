@@ -134,6 +134,15 @@ function v2Set(set: FakeSet): Record<string, unknown> {
   }
 }
 
+/**
+ * #133：同一个假集合在 osu! 官方 `beatmapsets/search` 响应里的样子（字段照 `APIBeatmapSet.cs` / `APIBeatmap.cs`）：`status` 只有名字（没有镜像那个数字 `ranked`），
+ * `preview_url` 是官方的协议相对地址，封面地址带时间戳查询串。卡片、难度、漫游字段与镜像同一份（同一个集合号，下载仍由假镜像供）。
+ */
+export function officialApiSet(set: FakeSet): Record<string, unknown> {
+  const { ranked: _ranked, ...rest } = v2Set(set)
+  return { ...rest, preview_url: `//b.ppy.sh/preview/${set.id}.mp3`, covers: { card: `https://assets.ppy.sh/beatmaps/${set.id}/covers/card.jpg?1700000000` } }
+}
+
 function roamStatsJson(stats: FakeRoamStats | undefined): Record<string, number> {
   const s = stats ?? {}
   const out: Record<string, number> = { bpm: s.bpm ?? 60, cs: s.cs ?? 4, count_circles: s.circles ?? 1, count_sliders: s.sliders ?? 0 }

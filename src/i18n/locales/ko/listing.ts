@@ -9,6 +9,10 @@ export default {
   'listing.close': '닫기',
   'listing.notice': '비공식 서드파티 비트맵 미러입니다. osu! 또는 ppy가 운영하지 않습니다. 검색: {mirror}, 다운로드: {downloads}. 미러는 검색어와 IP 주소를 볼 수 있습니다.',
   'listing.notice_undecided': 'Mino(catboy.best) 또는 osu.direct',
+  'listing.notice_official': '검색: {search} (이 사이트의 중계 경유). 다운로드: {downloads}, osu! 또는 ppy가 운영하지 않는 비공식 서드파티 비트맵 미러이며, 미러는 IP 주소를 볼 수 있습니다.',
+  'listing.search_official_auto': 'osu! 공식 (실패하면 미러)',
+  'listing.search_official_only': 'osu! 공식',
+  'listing.search_official_sign_in': 'osu! 공식 (먼저 로그인 필요)',
 
   'listing.search_placeholder': '키워드를 입력하세요……',
   'listing.filter.mode': '모드',
@@ -28,6 +32,7 @@ export default {
   'listing.mirror.auto': '자동(무작위)',
   'listing.mirror.mino': 'Mino(catboy.best)',
   'listing.mirror.osudirect': 'osu.direct',
+  'listing.mirror.official': 'osu! (공식)',
   'listing.no_video': '비디오 없이 다운로드',
   'listing.locked_no_video_unavailable': 'osu.direct에는 비디오 없는 버전이 없어서, 비디오가 있는 비트맵은 비디오를 포함해 다운로드됩니다.',
 
@@ -38,6 +43,9 @@ export default {
   'listing.retry': '다시 시도',
   'listing.search_switched': '{failed}이(가) 응답하지 않아 {next}(으)로 전환했습니다.',
   'listing.search_failed': '응답하는 미러가 없습니다({mirrors}). 로컬 플레이에는 영향이 없습니다.',
+  'listing.search_failed_official': 'osu! 검색이 응답하지 않았습니다. 로컬 플레이에는 영향이 없습니다.',
+  'listing.sign_in_required': '로그인하여 비트맵 목록 보기',
+  'listing.sign_in_required_caption': '검색 소스가 osu! (공식)로 고정되어 있습니다. 클릭하면 로그인 패널이 열립니다.',
   'listing.search_minimal': 'SayoBot 결과만 표시 중: 난이도 목록과 별 등급이 없습니다.',
 
   'listing.card.by_artist': '아티스트 {artist}',

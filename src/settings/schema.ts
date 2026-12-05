@@ -24,7 +24,7 @@ import { browserLanguages, detectLanguage } from '../i18n/languages.ts'
 import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
 import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
 import type { GroupMode, SortMode } from '../screens/songSelectFilter.ts'
-import type { MirrorSetting } from '../mirror/types.ts'
+import type { BrowseSetting, MirrorSetting } from '../mirror/types.ts'
 import { DEFAULT_ROAM_FILTERS, type RoamFilters } from '../roam/types.ts'
 import type { ToolbarClockMode } from '../shell/toolbarClock.ts'
 import type { GlobalShortcutOverrides, RulesetKeyBindingOverrides } from './keybinds.ts'
@@ -320,8 +320,9 @@ export const SETTINGS_SCHEMA = {
   toolbarClockDisplayMode: def('toolbarClockDisplayMode', 'full' as ToolbarClockMode, 'singleton', false, 'shell'),
   // --- 谱面列表（#31，本项目自己加的功能，官方没有对应的设置）---
   /** 浏览源：搜索 / 列表用哪个镜像，自动（随机分摊）或锁定 Mino / osu.direct 之一（`src/mirror/policy.ts`）。#122 之前它同时决定下载，键名沿用（老用户存的值照旧当浏览源）。
-   *  读写方 `BeatmapListingOverlay.svelte` 与 `src/mirror/appMirror.ts`（漫游的搜索也读它）。 */
-  listingMirror: def('listingMirror', 'auto' as MirrorSetting, 'singleton', false, 'shell'),
+   *  读写方 `BeatmapListingOverlay.svelte` 与 `src/mirror/appMirror.ts`（漫游的搜索也读它）。
+   *  #133 多一个取值 `official`（锁定 osu! 官方搜索，要中转与登录）；老值不变。中转没启用时它按自动处理（`policy.ts` 的 `effectiveBrowseSetting`）。 */
+  listingMirror: def('listingMirror', 'auto' as BrowseSetting, 'singleton', false, 'shell'),
   /** #122 下载源：`.osz` 从哪个镜像下，取值同浏览源。缺省 `null` = 没存过：生效值取浏览源的值（`resolveDownloadMirrorSetting`），
    *  在列表里改浏览源之前先把它定下来（`appMirror.ts` 的 `setBrowseMirrorSetting`），之后两项互不影响。读写方同上，漫游的下载也走它。 */
   listingDownloadMirror: def('listingDownloadMirror', null as MirrorSetting | null, 'singleton', false, 'shell'),

@@ -1,7 +1,7 @@
 // 镜像选择策略（#31 所有者裁定，2026-12-01）的单测。期望值照 issue 正文逐条写。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionPick, planDownload, planSearch, resolveDownloadMirrorSetting, sanitizeMirrorSetting } from './policy.ts'
+import { createSessionPick, effectiveBrowseSetting, planDownload, planSearch, resolveDownloadMirrorSetting, sanitizeBrowseSetting, sanitizeMirrorSetting } from './policy.ts'
 
 /** 可控随机：依次吐出给定的值（循环）。 */
 function seq(...values: number[]): () => number {
@@ -137,4 +137,40 @@ test('下载源迁移：没存过（拆分之前的老设置）时取浏览源�
   assert.equal(resolveDownloadMirrorSetting(undefined, 'osudirect'), 'osudirect')
   assert.equal(resolveDownloadMirrorSetting(null, 'auto'), 'auto')
   assert.equal(resolveDownloadMirrorSetting(null, 'garbage'), 'auto')
+})
+
+// ---- #133：官方搜索作为浏览源 ----
+
+test('#133 浏览源设置值：多一个 official；老值不变，不认识的回到 auto', () => {
+  for (const v of ['auto', 'mino', 'osudirect', 'official'] as const) assert.equal(sanitizeBrowseSetting(v), v)
+  assert.equal(sanitizeBrowseSetting('sayobot'), 'auto')
+  assert.equal(sanitizeBrowseSetting(undefined), 'auto')
+  assert.equal(sanitizeBrowseSetting('OFFICIAL'), 'auto')
+})
+
+test('#133 中转没启用时存着的 official 按自动处理；启用时照旧', () => {
+  assert.equal(effectiveBrowseSetting('official', false), 'auto')
+  assert.equal(effectiveBrowseSetting('official', true), 'official')
+  assert.equal(effectiveBrowseSetting('mino', false), 'mino')
+  assert.equal(effectiveBrowseSetting('auto', true), 'auto')
+})
+
+test('#133 自动：已登录先官方，失败走镜像链（会话首选 → 另一个 → SayoBot）；未登录不含官方', () => {
+  assert.deepEqual(planSearch('auto', createSessionPick(seq(0.1)), true), ['official', 'mino', 'osudirect', 'sayobot'])
+  assert.deepEqual(planSearch('auto', createSessionPick(seq(0.9)), true), ['official', 'osudirect', 'mino', 'sayobot'])
+  assert.deepEqual(planSearch('auto', createSessionPick(seq(0.1)), false), ['mino', 'osudirect', 'sayobot'])
+  assert.deepEqual(planSearch('auto', createSessionPick(seq(0.1))), ['mino', 'osudirect', 'sayobot'])
+})
+
+test('#133 锁定官方：只试官方、不换（登没登录都一样：没登录时由调用方先显示登录提示，客户端也只会拿到「未登录」失败，不碰镜像）', () => {
+  assert.deepEqual(planSearch('official', createSessionPick(seq(0.1)), true), ['official'])
+  assert.deepEqual(planSearch('official', createSessionPick(seq(0.1)), false), ['official'])
+  // 锁定镜像时登录与否不影响
+  assert.deepEqual(planSearch('mino', createSessionPick(seq(0.1)), true), ['mino'])
+})
+
+test('#133 下载源不认 official：浏览源存的是 official、下载源没存过时，下载按自动', () => {
+  assert.equal(resolveDownloadMirrorSetting(null, 'official'), 'auto')
+  assert.equal(resolveDownloadMirrorSetting('official', 'mino'), 'auto')
+  assert.equal(sanitizeMirrorSetting('official'), 'auto')
 })

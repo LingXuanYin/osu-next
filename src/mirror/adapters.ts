@@ -11,7 +11,7 @@
 // 请求不带任何自定义头：自定义头会触发 CORS 预检，而两家的错误响应都没有 CORS 头（见 `mirrorClient.ts`）。
 
 import type { RulesetId } from '../beatmap/types.ts'
-import type { ListingCard, ListingCategory, ListingDifficulty, ListingQuery, ListingStatus, MirrorId } from './types.ts'
+import type { ListingCard, ListingCategory, ListingDifficulty, ListingQuery, ListingStatus, MirrorId, SearchSourceId } from './types.ts'
 import { MirrorError } from './types.ts'
 
 export interface MirrorCapabilities {
@@ -113,7 +113,8 @@ function parseDifficulty(raw: unknown): ListingDifficulty | null {
   return { mode, version: str(raw.version), stars }
 }
 
-function parseV2Set(raw: unknown): ListingCard | null {
+/** osu! API v2 谱面集的形状（官方 `APIBeatmapSet.cs`）→ 卡片；镜像与 #133 官方搜索共用。缺 `id` 的条目返回 `null`。 */
+export function parseV2Set(raw: unknown): ListingCard | null {
   if (!isRecord(raw) || typeof raw.id !== 'number' || !Number.isFinite(raw.id)) return null
   const setId = raw.id
   const title = str(raw.title)
@@ -232,6 +233,9 @@ export const ADAPTERS: Readonly<Record<MirrorId, MirrorAdapter>> = {
     downloadUrl: (setId, noVideo) => `https://dl.sayobot.cn/beatmaps/download/${noVideo ? 'novideo' : 'full'}/${setId}`,
   },
 }
+
+/** #133 失败说明、切换说明里搜索源的名字：镜像用自己的 label，官方写 `osu!`。 */
+export const sourceLabel = (id: SearchSourceId): string => (id === 'official' ? 'osu!' : ADAPTERS[id].label)
 
 /** 导入用的文件名：`<集合号> <艺术家> - <标题>.osz`（官方下载也是这个形状），去掉路径与保留字符、限长。 */
 export function oszFileName(card: Pick<ListingCard, 'setId' | 'artist' | 'title'>): string {

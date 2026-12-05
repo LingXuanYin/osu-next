@@ -230,3 +230,23 @@ test('createRateLimiter：滑动窗口', () => {
   assert.equal(limiter.tryTake(), true, '第一个在 0 的已滑出')
   assert.equal(limiter.tryTake(), false)
 })
+
+test('#133 谱面搜索：不缓存、每次都请求；与谱面榜共用每分钟 60 次的名额；没登录 → signedOut 不请求；失败照 failureOf 归类', async () => {
+  const t = setup({ 'beatmapsets/search': { beatmapsets: [], cursor: null }, 'beatmaps/': { scores: [] } })
+  const path = 'beatmapsets/search?q=&s=any&sort=ranked_desc&nsfw=false'
+  assert.deepEqual(await t.api.searchBeatmapsets(path), { ok: true, value: { beatmapsets: [], cursor: null } })
+  assert.deepEqual(await t.api.searchBeatmapsets(path), { ok: true, value: { beatmapsets: [], cursor: null } })
+  assert.deepEqual(t.calls, [path, path])
+  for (let i = 1; i <= RATE_LIMIT_PER_MINUTE - 2; i++) assert.equal((await t.api.beatmapScores({ beatmapId: i, mode: 'osu', mods: null })).ok, true)
+  assert.deepEqual(await t.api.searchBeatmapsets(path), { ok: false, reason: 'throttled' })
+  assert.equal(t.calls.length, RATE_LIMIT_PER_MINUTE)
+
+  const out = setup({}, { userId: null })
+  assert.deepEqual(await out.api.searchBeatmapsets(path), { ok: false, reason: 'signedOut' })
+  assert.deepEqual(out.calls, [])
+
+  const down = setup({ 'beatmapsets/search': () => { throw new AccountApiError(503) } })
+  assert.deepEqual(await down.api.searchBeatmapsets(path), { ok: false, reason: 'unavailable' })
+  const gone = setup({ 'beatmapsets/search': () => { throw new SignedOutError() } })
+  assert.deepEqual(await gone.api.searchBeatmapsets(path), { ok: false, reason: 'signedOut' })
+})

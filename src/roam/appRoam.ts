@@ -8,7 +8,7 @@
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
-import { downloads, currentLocalSetIds, currentBrowseMirrorSetting, mirrorClient } from '../mirror/appMirror.ts'
+import { downloads, currentLocalSetIds, currentBrowseMirrorSetting, mirrorClient, osuSignedIn } from '../mirror/appMirror.ts'
 import { librarySetIdOf } from '../mirror/downloadManager.ts'
 import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
 import { createIdbStore } from '../storage/kvStore.ts'
@@ -80,6 +80,8 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     searchWith: (request) => mirrorClient.searchWith(request),
     filters: currentRoamFilters,
     setting: currentBrowseMirrorSetting,
+    // #133：已登录时先从官方搜索拿候选（规则同谱面列表，`src/mirror/policy.ts`）。
+    signedIn: osuSignedIn,
     random: () => Math.random(),
   })
 
@@ -262,7 +264,7 @@ export async function deleteAllRoamData(kind: 'beatmaps' | 'scores'): Promise<vo
 
 /**
  * #50 D2：登录后当前模式的官方 Best 样本（`officialSamples.ts`）。没登录、没启用中转、拉不到都是空数组，画像照旧。
- * Best 按模式 24 小时只拉一次（`osuApi.ts`），所以这里每次建画像都调也只是读缓存。只读画像要的东西，漫游的谱面获取不经过中转。
+ * Best 按模式 24 小时只拉一次（`osuApi.ts`），所以这里每次建画像都调也只是读缓存。只读画像要的东西；漫游的谱面搜索在已登录时也可能经中转走官方（#133，`query.ts`），下载不经中转。
  */
 async function officialSamplesFor(filters: { mode: RulesetId; maniaKeys: number | null }): Promise<OfficialSample[]> {
   const res = await osuApi.bestScores(apiRulesetOf(filters.mode))

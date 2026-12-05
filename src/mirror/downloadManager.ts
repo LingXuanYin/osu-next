@@ -6,10 +6,10 @@
 
 import { t } from '../i18n/index.ts'
 import { ListingStrings } from '../i18n/strings/listing.ts'
-import { ADAPTERS } from './adapters.ts'
+import { sourceLabel } from './adapters.ts'
 import type { AttemptEvent, DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
 import type { DownloadNote } from './policy.ts'
-import { AllMirrorsFailedError, type ListingCard, type MirrorId, type MirrorSetting } from './types.ts'
+import { AllMirrorsFailedError, type ListingCard, type MirrorSetting, type SearchSourceId } from './types.ts'
 
 export type DownloadPhase = 'queued' | 'downloading' | 'importing' | 'failed'
 
@@ -65,9 +65,9 @@ export interface DownloadManager {
 }
 
 const cardId = (setId: number): string => `download-${setId}`
-const label = (mirror: MirrorId): string => ADAPTERS[mirror].label
+const label = (mirror: SearchSourceId): string => sourceLabel(mirror)
 
-function noteText(mirror: MirrorId, note: DownloadNote): string {
+function noteText(mirror: SearchSourceId, note: DownloadNote): string {
   switch (note) {
     case 'includesVideo':
       return t(ListingStrings.noteIncludesVideo, { mirror: label(mirror) })

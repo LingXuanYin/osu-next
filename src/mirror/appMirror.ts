@@ -5,6 +5,8 @@
 // 离开漫游时漫游来源的下载整批取消（`appRadio.ts` 的 `leaveRoam`），非漫游的游玩零请求。
 // #87：漫游来源的下载进漫游缓存（`src/roam/appRoamCache.ts`），不进谱面库：选歌页、点唱机的库队列与库内计数都看不到它，玩家点「保存到曲库」才搬进库。
 // 漫游先要、谱面列表再点的那一次升级成 `listing`，照旧进谱面库。
+// #133：登录了 osu! 账号时，搜索（列表与漫游）还可能经本站中转发往官方 `beatmapsets/search`（`official`，接 `OsuApi.searchBeatmapsets`：已认证、与官方榜共用限流）；
+// 下载不变，仍是浏览器直连镜像。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting, setSetting } from '../settings/store.ts'
@@ -16,27 +18,45 @@ import { library } from '../storage/library.ts'
 import { onLocalLibraryChanged } from '../storage/localLibraryChanged.ts'
 import { createDownloadManager, localSetIds } from './downloadManager.ts'
 import { createMirrorClient } from './mirrorClient.ts'
-import { resolveDownloadMirrorSetting, sanitizeMirrorSetting } from './policy.ts'
+import { effectiveBrowseSetting, resolveDownloadMirrorSetting, sanitizeBrowseSetting, sanitizeMirrorSetting } from './policy.ts'
+import { officialFailure } from './officialSearch.ts'
+import { osuAccount } from '../online/appAccount.ts'
+import { osuApi } from '../online/appOsuApi.ts'
 import { createPreviewPlayer } from './previewPlayer.ts'
 import { roamCache } from '../roam/appRoamCache.ts'
-import type { MirrorSetting } from './types.ts'
+import type { BrowseSetting, MirrorSetting } from './types.ts'
 
 // `fetch` 包一层：直接传 `window.fetch` 会在某些环境丢 `this`；随机数同理，调用时才取（模块加载时不碰 `Math.random`）。
 export const mirrorClient = createMirrorClient({
   fetch: (url, init) => globalThis.fetch(url, init),
   random: () => Math.random(),
+  // #133：官方搜索走账号的已认证请求（经中转）与 API 层的共享限流；没登录时 `OsuApi` 直接给 signedOut，不发请求。
+  official: async (path) => {
+    const res = await osuApi.searchBeatmapsets(path)
+    if (res.ok) return res.value
+    throw officialFailure(res.reason)
+  },
 })
 
-/** #122 浏览源（搜索 / 列表；不认识的值回到自动）。 */
-export const currentBrowseMirrorSetting = (): MirrorSetting => sanitizeMirrorSetting(getSetting(SETTINGS_SCHEMA.listingMirror))
+/** #133 中转的状态：`unknown` 还没探测完（工具栏挂上后空闲时探测），`disabled` 本站没有中转（没有登录入口）。 */
+export type RelayState = 'unknown' | 'disabled' | 'enabled'
+export const relayStateOf = (phase: typeof osuAccount.snapshot.phase): RelayState => (phase === 'unknown' ? 'unknown' : phase === 'disabled' ? 'disabled' : 'enabled')
+/** #133：此刻已登录 osu!（自动模式据此先试官方）。 */
+export const osuSignedIn = (): boolean => osuAccount.snapshot.phase === 'signedIn'
+
+/** #122 浏览源的存储值（不认识的值回到自动；#133 起可以是 `official`）。 */
+export const storedBrowseMirrorSetting = (): BrowseSetting => sanitizeBrowseSetting(getSetting(SETTINGS_SCHEMA.listingMirror))
+
+/** #122 浏览源的生效值（#133：确认没有中转时存着的 `official` 按自动处理；还没探测完时照存的值）。列表与漫游都读它。 */
+export const currentBrowseMirrorSetting = (): BrowseSetting => effectiveBrowseSetting(storedBrowseMirrorSetting(), relayStateOf(osuAccount.snapshot.phase) !== 'disabled')
 
 /** #122 下载源（没存过时取浏览源的值，见 `resolveDownloadMirrorSetting`）。 */
 export const currentDownloadMirrorSetting = (): MirrorSetting => resolveDownloadMirrorSetting(getSetting(SETTINGS_SCHEMA.listingDownloadMirror), getSetting(SETTINGS_SCHEMA.listingMirror))
 
 /** #122 改浏览源。下载源还没存过（它此刻跟着浏览源）时先把它定成现在的生效值，免得改浏览源顺带改了下载源。 */
-export function setBrowseMirrorSetting(next: MirrorSetting): void {
+export function setBrowseMirrorSetting(next: BrowseSetting): void {
   if (getSetting(SETTINGS_SCHEMA.listingDownloadMirror) === null) setSetting(SETTINGS_SCHEMA.listingDownloadMirror, currentDownloadMirrorSetting())
-  setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting(next))
+  setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeBrowseSetting(next))
 }
 
 export function setDownloadMirrorSetting(next: MirrorSetting): void {

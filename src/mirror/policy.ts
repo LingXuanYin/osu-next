@@ -8,8 +8,17 @@
 //   设置：浏览源、下载源各自是自动，或锁定 Mino / osu.direct 之一；锁定时只试那一个，不换；锁定的镜像缺某个能力（osu.direct 没有无视频版）要明说。
 //   回退链只在「自动」下生效。SayoBot 只做兜底，不能被锁定。
 //   下载源没存过（拆分之前的老设置）时取浏览源的值：锁了 Mino 的人下载仍锁 Mino（`resolveDownloadMirrorSetting`）。
+//
+// #133 官方搜索源（osu! `beatmapsets/search`，经本站中转、要登录；只做搜索）：
+//   浏览源多一个设置值 `official`（锁定官方）。下拉框里只在中转启用时出现；中转没启用时存着的 `official` 按自动处理（`effectiveBrowseSetting`）。
+//   搜索（自动、已登录）：官方 → 镜像链（会话首选 → 另一个 → SayoBot）。官方的失败 = 未登录、令牌失效且续期失败、429、5xx、网络错、超时、
+//     响应形状不对、本站自己的每分钟限额（60 次，与官方榜、Best 共用）用完；每种都换镜像链。
+//   搜索（自动、未登录）：只走镜像链，不发官方请求。
+//   搜索（锁定官方）：只试官方，不换。没登录时列表显示登录提示、不发任何请求（列表与漫游都不偷偷走镜像）。
+//   翻页：官方靠响应里的游标，镜像靠偏移；第一页来自镜像的续页不回到官方（`skipOfficial`，`mirrorClient.ts`）。
+//   下载：官方的 `beatmapsets/{id}/download` 第三方应用用不了，下载只走镜像，下载源的设置里没有官方（`sanitizeMirrorSetting` 把 `official` 读成自动）。
 
-import type { MirrorId, MirrorSetting } from './types.ts'
+import type { BrowseSetting, MirrorId, MirrorSetting, SearchSourceId } from './types.ts'
 
 export type DownloadNote = 'includesVideo' | 'verySlow' | 'noVideoUnavailable'
 
@@ -24,6 +33,16 @@ export function sanitizeMirrorSetting(raw: unknown): MirrorSetting {
   return raw === 'mino' || raw === 'osudirect' ? raw : 'auto'
 }
 
+/** #133 浏览源的存储值（老值不变，多一个 `official`；不认识的回到自动）。 */
+export function sanitizeBrowseSetting(raw: unknown): BrowseSetting {
+  return raw === 'official' ? raw : sanitizeMirrorSetting(raw)
+}
+
+/** #133 浏览源的生效值：中转没启用（没有登录入口）时存着的 `official` 按自动处理。 */
+export function effectiveBrowseSetting(setting: BrowseSetting, relayEnabled: boolean): BrowseSetting {
+  return setting === 'official' && !relayEnabled ? 'auto' : setting
+}
+
 /** 下载源的生效值：存过就用存的（坏值回落自动）；没存过（`null`，拆分之前的老设置与新用户）取浏览源的值。 */
 export function resolveDownloadMirrorSetting(rawDownload: unknown, rawBrowse: unknown): MirrorSetting {
   return rawDownload === null || rawDownload === undefined ? sanitizeMirrorSetting(rawBrowse) : sanitizeMirrorSetting(rawDownload)
@@ -33,7 +52,7 @@ export function resolveDownloadMirrorSetting(rawDownload: unknown, rawBrowse: un
 export interface SessionPick {
   current(): 'mino' | 'osudirect'
   /** 某个镜像搜索成功：Mino / osu.direct 之一成为本会话的首选，免得每次搜索都先等失败的那家超时；SayoBot 兜底成功不算。 */
-  succeeded(mirror: MirrorId): void
+  succeeded(mirror: SearchSourceId): void
 }
 
 export function createSessionPick(random: () => number): SessionPick {
@@ -48,10 +67,12 @@ export function createSessionPick(random: () => number): SessionPick {
 
 const other = (m: 'mino' | 'osudirect'): 'mino' | 'osudirect' => (m === 'mino' ? 'osudirect' : 'mino')
 
-export function planSearch(setting: MirrorSetting, pick: SessionPick): MirrorId[] {
+/** 搜索计划。`setting` 是生效值（`effectiveBrowseSetting` 之后）；`signedIn` 只影响自动：已登录时官方排在镜像链前面。 */
+export function planSearch(setting: BrowseSetting, pick: SessionPick, signedIn = false): SearchSourceId[] {
   if (setting !== 'auto') return [setting]
   const first = pick.current()
-  return [first, other(first), 'sayobot']
+  const mirrors: SearchSourceId[] = [first, other(first), 'sayobot']
+  return signedIn ? ['official', ...mirrors] : mirrors
 }
 
 export interface DownloadPlanInput {

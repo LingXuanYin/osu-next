@@ -10,11 +10,22 @@
 //   · `ROAM_SORTS`            ← `Services/OsuApiClient.cs:101-118`（`CandidateSorts` 与 `BuildSortPlan`：换几种排序翻页，避免每次都是同一批）
 //   · `roamPageUrl` 的条件项  ← `Services/OsuApiClient.cs:133-244`（`SearchCandidatesInBatchesAsync` 的 `stars>= stars<= length>= length<= keys=` 查询）
 // 偏离：上游的 osu! API 用 `cursor_string` 翻页，镜像用偏移；所以「换排序必须重置游标」（上游 `Services/OsuApiClient.cs:218-223`）在这里是「换镜像或换排序时偏移一起重置」。
+//
+// #133 已登录时先走 osu! 官方 `beatmapsets/search`（`src/mirror/officialSearch.ts`；计划见 `planRoamSearch`，规则同谱面列表，`src/mirror/policy.ts` 头注释）：
+//   · 星级、时长、mania 键数写进 `q`，用官方客户端的过滤语法（`FilterQueryParser.cs:49-71` 的 `stars` / `length`，`ManiaFilterCriteria.cs:40-41` 的 `keys`；
+//     运算符 `>=` / `<=` / `=`，`FilterQueryParser.cs:19-21`；时长不带单位按秒，`:540`）。官方客户端的在线搜索把搜索框原文放进 `q`（`SearchBeatmapSetsRequest.cs:84-85`），
+//     由服务端解释这套语法；上游 OsuRoam 对官方 API 发的也是同一组条件。模式 → `m`，分类 → `s`。年份、tag 排除、长条占比、mania 以外的模式条件表达不了，
+//     与镜像一样**在客户端 `eligible()` 里筛**；服务端过滤只缩小范围。
+//   · 排序轮换用官方 `SortCriteria`：`ROAM_OFFICIAL_SORTS`（对应 `ROAM_SORTS` 的四种）；Pending / WIP / Graveyard 没有上架日期，`ranked` 换成 `updated`（官方缺省排序同理，
+//     `BeatmapListingSortTabControl.cs:59`）。
+//   · 翻页靠响应里的游标，没有随机起点（游标只能从第一页往后走）；游标同样跟 rotation 与过滤条件绑定，换了就清零。官方说没有下一页之后，同一轮不再请求、给空页，
+//     池子据此换下一轮排序（`pool.ts`）。
 
 import { categoryStatuses, MODE_BY_INT, MODE_BY_NAME, MODE_INT, officialCoverUrl, officialPreviewUrl, statusOf, trustedMediaUrl } from '../mirror/adapters.ts'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
+import { officialSearchPath, parseOfficialPage, type OfficialPage } from '../mirror/officialSearch.ts'
 import type { SessionPick } from '../mirror/policy.ts'
-import { MirrorError, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
+import { MirrorError, type BrowseSetting, type MirrorId, type OfficialCursor, type SearchSourceId } from '../mirror/types.ts'
 import type { RulesetId } from '../beatmap/types.ts'
 import type { RoamDifficulty, RoamFilters, RoamSet } from './types.ts'
 
@@ -67,15 +78,41 @@ export function roamPageUrl(mirror: RoamMirror, f: RoamFilters, cursor: RoamCurs
   return `https://osu.direct/api/v2/search?${query(pairs)}`
 }
 
-/** 用户把镜像锁成 Mino 或 osu.direct 时才算锁定。锁成 SayoBot 不算：它的搜索没有难度元数据，漫游搜索只走 Mino / osu.direct，回落成自动（下载仍按镜像设置走）。 */
-const lockedMirror = (setting: MirrorSetting): 'mino' | 'osudirect' | null => (setting === 'mino' || setting === 'osudirect' ? setting : null)
+/** #133 官方源的排序轮换（官方 `SortCriteria`，与 `ROAM_SORTS` 一一对应）。 */
+export const ROAM_OFFICIAL_SORTS: readonly string[] = ['ranked_desc', 'plays_desc', 'favourites_desc', 'ranked_asc']
 
-/** 漫游的搜索镜像计划：自动 = [会话首选, 另一家]，**不含 SayoBot**；用户锁定了 Mino / osu.direct 就只试那一家。 */
-export function planRoamSearch(setting: MirrorSetting, pick: SessionPick): MirrorId[] {
+const fmt = (n: number): string => String(Number(n.toFixed(2)))
+
+/** #133 漫游的官方查询路径。`q` = 官方客户端过滤语法的条件 + 单个包含 tag（同镜像的关键字规则）。 */
+export function roamOfficialPath(f: RoamFilters, rotation: number, cursor: OfficialCursor | null): string {
+  // 下限为 0 的条件不写（不缩小范围，只占 `q` 的长度）。
+  const terms: string[] = []
+  if (f.stars[0] > 0) terms.push(`stars>=${fmt(f.stars[0])}`)
+  if (f.stars[1] !== null) terms.push(`stars<=${fmt(f.stars[1])}`)
+  if (f.lengthSec[0] > 0) terms.push(`length>=${fmt(f.lengthSec[0])}`)
+  if (f.lengthSec[1] !== null) terms.push(`length<=${fmt(f.lengthSec[1])}`)
+  if (f.mode === 'mania' && f.maniaKeys !== null) terms.push(`keys=${f.maniaKeys}`)
+  const text = keyword(f)
+  if (text !== '') terms.push(text)
+  const n = ROAM_OFFICIAL_SORTS.length
+  const base = ROAM_OFFICIAL_SORTS[((rotation % n) + n) % n]!
+  const unranked = f.category === 'pending' || f.category === 'wip' || f.category === 'graveyard'
+  const sort = unranked ? base.replace(/^ranked_/, 'updated_') : base
+  return officialSearchPath({ q: terms.join(' '), mode: f.mode, category: f.category, sort, cursor })
+}
+
+/** 用户把镜像锁成 Mino 或 osu.direct 时才算锁定。锁成 SayoBot 不算：它的搜索没有难度元数据，漫游搜索只走 Mino / osu.direct，回落成自动（下载仍按镜像设置走）。 */
+const lockedMirror = (setting: BrowseSetting): 'mino' | 'osudirect' | null => (setting === 'mino' || setting === 'osudirect' ? setting : null)
+
+/** 漫游的搜索计划：自动 = [会话首选, 另一家]，**不含 SayoBot**；用户锁定了 Mino / osu.direct 就只试那一家。
+ *  #133：自动且已登录时官方排在最前；锁定官方只试官方（没登录时官方源直接给「未登录」失败，不发请求，也不换镜像）。`setting` 是生效值（中转没启用时 official 已经按自动处理）。 */
+export function planRoamSearch(setting: BrowseSetting, pick: SessionPick, signedIn = false): SearchSourceId[] {
+  if (setting === 'official') return ['official']
   const locked = lockedMirror(setting)
   if (locked !== null) return [locked]
   const first = pick.current()
-  return [first, first === 'mino' ? 'osudirect' : 'mino']
+  const mirrors: SearchSourceId[] = [first, first === 'mino' ? 'osudirect' : 'mino']
+  return signedIn ? ['official', ...mirrors] : mirrors
 }
 
 // ---- 解析 ----
@@ -155,8 +192,12 @@ function parseSet(raw: unknown): RoamSet | null {
   }
 }
 
+/** #133 官方 `beatmapsets/search` 的响应（`SearchBeatmapSetsResponse.cs`）→ 漫游集合 + 下一页游标。谱面集字段同镜像（osu! API v2），共用 `parseSet`。 */
+export const parseRoamOfficial = (json: unknown): OfficialPage<RoamSet> => parseOfficialPage(json, parseSet)
+
 /** Mino 与 osu.direct 的搜索响应都是 osu! API v2 谱面集的数组。SayoBot 的搜索没有难度，漫游不用它。 */
-export function parseRoamSearch(mirror: MirrorId, json: unknown): RoamSet[] {
+export function parseRoamSearch(mirror: SearchSourceId, json: unknown): RoamSet[] {
+  if (mirror === 'official') return parseRoamOfficial(json).items
   if (mirror === 'sayobot') throw new MirrorError(mirror, 'parse', 'sayobot: roam does not search with it (no difficulties in its list)')
   if (!Array.isArray(json)) throw new MirrorError(mirror, 'parse', `${mirror}: search response is not an array`)
   return json.map(parseSet).filter((s): s is RoamSet => s !== null)
@@ -169,7 +210,10 @@ export interface RoamSearcherDeps {
   searchWith<T>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>>
   /** 每次现读。 */
   filters(): RoamFilters
-  setting(): MirrorSetting
+  /** 浏览源的生效值，每次现读。 */
+  setting(): BrowseSetting
+  /** #133：此刻已登录 osu!（每次现读）。缺省按未登录。 */
+  signedIn?(): boolean
   random(): number
   /** 缺省 50。 */
   pageSize?: number
@@ -178,7 +222,14 @@ export interface RoamSearcherDeps {
 export interface RoamSearcher {
   /** 取下一页。游标（起点偏移、已翻页数）按镜像各存一份，只推进给出结果的那家；回退到另一家时用它自己的游标。
    *  `rotation` 或过滤条件变了，所有镜像的游标一起重置并重新抽起点。 */
-  search(rotation: number, signal?: AbortSignal): Promise<{ sets: RoamSet[]; mirror: MirrorId }>
+  search(rotation: number, signal?: AbortSignal): Promise<{ sets: RoamSet[]; mirror: SearchSourceId }>
+}
+
+/** #133 官方源的游标：跟查询（rotation + 过滤条件）绑定；`exhausted` = 官方说没有下一页了。 */
+interface OfficialRoamCursor {
+  readonly key: string
+  cursor: OfficialCursor | null
+  exhausted: boolean
 }
 
 interface MirrorCursor {
@@ -190,6 +241,11 @@ interface MirrorCursor {
 export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
   const pageSize = deps.pageSize ?? 50
   const cursors = new Map<MirrorId, MirrorCursor>()
+  let official: OfficialRoamCursor | null = null
+  const officialOf = (key: string): OfficialRoamCursor => {
+    if (official === null || official.key !== key) official = { key, cursor: null, exhausted: false }
+    return official
+  }
 
   const cursorOf = (mirror: MirrorId, key: string): MirrorCursor => {
     let cursor = cursors.get(mirror)
@@ -205,27 +261,43 @@ export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
       const filters = deps.filters()
       const key = `${rotation}|${JSON.stringify(filters)}`
       const setting = deps.setting()
-      const request = (): Promise<SearchWithOutcome<RoamSet[]>> =>
-        deps.searchWith<RoamSet[]>({
-          mirrors: (pick) => planRoamSearch(setting, pick),
-          urlOf: (mirror) => {
-            const cursor = cursorOf(mirror, key)
+      const signedIn = deps.signedIn?.() ?? false
+      const withOfficial = setting === 'official' || (setting === 'auto' && signedIn)
+      // #133：官方这一轮已经翻到底，不再请求（游标没有下一页，从头再要只会是同一批），给空页让池子换下一轮。
+      if (withOfficial && officialOf(key).exhausted) return { sets: [], mirror: 'official' }
+      type Page = { sets: RoamSet[]; cursor?: OfficialCursor | null }
+      const request = (): Promise<SearchWithOutcome<Page>> =>
+        deps.searchWith<Page>({
+          mirrors: (pick) => planRoamSearch(setting, pick, signedIn),
+          urlOf: (source) => {
+            if (source === 'official') return roamOfficialPath(filters, rotation, officialOf(key).cursor)
+            const cursor = cursorOf(source, key)
             // 漫游只搜 Mino 与 osu.direct；`planRoamSearch` 不会给出 SayoBot。
-            return roamPageUrl(mirror === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
+            return roamPageUrl(source === 'mino' ? 'mino' : 'osudirect', filters, { rotation, offset: cursor.base + cursor.served * pageSize }, pageSize)
           },
-          parse: parseRoamSearch,
+          parse: (source, json) => {
+            if (source !== 'official') return { sets: parseRoamSearch(source, json) }
+            const page = parseRoamOfficial(json)
+            return { sets: page.items, cursor: page.cursor }
+          },
           rememberPreferred: lockedMirror(setting) === null,
           signal,
         })
       let out = await request()
+      if (out.mirror === 'official') {
+        const off = officialOf(key)
+        off.cursor = out.result.cursor ?? null
+        off.exhausted = off.cursor === null
+        return { sets: out.result.sets, mirror: 'official' }
+      }
       const cursor = cursorOf(out.mirror, key)
-      if (out.result.length === 0 && cursor.served === 0 && cursor.base > 0) {
+      if (out.result.sets.length === 0 && cursor.served === 0 && cursor.base > 0) {
         // 服务端过滤很窄时，查询一共只命中几十个集合，随机起点会落在命中数之外：首页就是空的。回到 0 重来，别让池把这当成「挖空了」。
         cursor.base = 0
         out = await request()
       }
-      cursorOf(out.mirror, key).served += 1
-      return { sets: out.result, mirror: out.mirror }
+      if (out.mirror !== 'official') cursorOf(out.mirror, key).served += 1
+      return { sets: out.result.sets, mirror: out.mirror }
     },
   }
 }

@@ -19,8 +19,11 @@
   //   · 头部：官方的头部在滚动容器里、随内容滚走（`OnlineOverlay.cs:57`，`BeatmapListingOverlay.cs:130` 的注释写着「临时：直到文本框 / 头部改成始终留在屏幕上」），自带一个回到顶部的按钮（`OverlayScrollContainer.cs:46-54`）。
   //     所有者 2026-12-02 要头部与关闭钮一直可达，所以这里用 sticky 头部：偏离官方，但照的是它注释里写的方向。
   //
-  // 偏离官方的地方：官方这个浮层要登录才能用（`OnlineOverlay.cs:27-31`、`BeatmapListingFilterControl.cs:217-218`），我们没有账号，门槛去掉；
+  // 偏离官方的地方：官方这个浮层要登录才能用（`OnlineOverlay.cs:27-31`、`BeatmapListingFilterControl.cs:217-218`），镜像不要账号，门槛去掉；
   // 没有排序条（两家镜像都没有排序参数）、没有展开卡片 / 其它尺寸、没有 Genre / Language / Extra 等筛选行；常驻提示条、镜像与「无视频」两项偏好是本项目自己加的。
+  // #133：登录了 osu! 账号时搜索可以走官方 `beatmapsets/search`（经本站中转；自动 = 先官方、失败走镜像，或在浏览源里锁定官方），规则见 `src/mirror/policy.ts` 头注释。
+  //   锁定官方又没登录时，结果区换成官方的登录占位（`OnlineOverlay.cs:31` 的 `OnlineViewContainer` → `LoginPlaceholder`），点了打开登录浮层，不偷偷走镜像。
+  //   官方搜索的缺省排序照官方（`officialSearch.ts`）；下载不变，仍只走镜像。
 
   import { onMount, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
@@ -39,24 +42,38 @@
   import { RULESET_IDS } from '../modes/globalRuleset.ts'
   import type { RulesetId } from '../beatmap/types.ts'
   import { SvelteSet } from 'svelte/reactivity'
-  import { ADAPTERS, nextCoverUrl } from '../mirror/adapters.ts'
+  import { ADAPTERS, nextCoverUrl, sourceLabel } from '../mirror/adapters.ts'
   import {
-    currentBrowseMirrorSetting,
     currentDownloadMirrorSetting,
     currentLocalSetIds,
     downloads,
     mirrorClient,
     previews,
+    relayStateOf,
     setBrowseMirrorSetting,
     setDownloadMirrorSetting,
+    storedBrowseMirrorSetting,
     subscribeLocalSetIds,
   } from '../mirror/appMirror.ts'
+  import { effectiveBrowseSetting } from '../mirror/policy.ts'
+  import { osuAccount } from '../online/appAccount.ts'
+  import { requestLoginOverlay } from './loginOverlayRequest.ts'
   import type { DownloadView } from '../mirror/downloadManager.ts'
   import { presentLocalSet } from '../mirror/appPresent.ts'
   import { difficultyRows, spectrumGroups } from '../mirror/difficultySpectrum.ts'
   import { formatStarRating } from '../screens/songSelectStarRating.ts'
   import { starColour, starTextBand, starTextCss } from '../screens/songSelectStarColour.ts'
-  import { AllMirrorsFailedError, type ListingCard, type ListingCategory, type ListingStatus, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
+  import {
+    AllMirrorsFailedError,
+    type BrowseSetting,
+    type ListingCard,
+    type ListingCategory,
+    type ListingStatus,
+    type MirrorId,
+    type MirrorSetting,
+    type OfficialCursor,
+    type SearchSourceId,
+  } from '../mirror/types.ts'
 
   interface Props {
     /** 开着（官方 `State.Value == Visible`）。关掉之后收起动画走完才从 DOM 撤掉，收起期间 `inert`。 */
@@ -77,12 +94,18 @@
   let ruleset = $state<RulesetId | 'any'>('any')
   let category = $state<ListingCategory>('leaderboard')
   let cards = $state<ListingCard[]>([])
-  /** 已向镜像要到的条数（按条数翻页；与去重后的卡片数可能不同）。 */
+  /** 已向镜像要到的条数（按条数翻页；与去重后的卡片数可能不同）。#133：只算镜像给的，官方给的不算（官方靠游标）。 */
   let fetched = 0
+  /** #133 官方源的下一页游标（换查询条件时清零）。 */
+  let officialCursor: OfficialCursor | null = null
+  /** #133 当前这串结果的第一页 / 上一页来自谁：来自镜像时续页不回到官方（官方的第一页会和镜像结果混在一起）。 */
+  let pageSource: SearchSourceId | null = null
   let hasMore = $state(false)
   let searching = $state(false)
   let loadingMore = $state(false)
-  let searchMirror = $state<MirrorId | null>(null)
+  let searchMirror = $state<SearchSourceId | null>(null)
+  /** #133 锁定官方、没登录：结果区显示登录占位，不发任何请求。 */
+  let signInRequired = $state(false)
   let switchedNote = $state<string | null>(null)
   let minimalNote = $state(false)
   let failureText = $state<string | null>(null)
@@ -96,7 +119,13 @@
     const a = ADAPTERS[id]
     return a.label === a.host ? a.label : `${a.label} (${a.host})`
   }
-  const noticeMirror = $derived(searchMirror === null ? t(ListingStrings.noticeUndecided) : mirrorName(searchMirror))
+  const noticeMirror = $derived(searchMirror === null || searchMirror === 'official' ? t(ListingStrings.noticeUndecided) : mirrorName(searchMirror))
+
+  // ---- #133 账号：中转是否启用、是否已登录（自动模式据此先试官方；浏览源下拉框据此列出官方） ------------------------------
+  let accountPhase = $state(osuAccount.snapshot.phase)
+  onMount(() => osuAccount.subscribe((snapshot) => (accountPhase = snapshot.phase)))
+  const relayState = $derived(relayStateOf(accountPhase))
+  const signedIn = $derived(accountPhase === 'signedIn')
 
   let online = $state(typeof navigator === 'undefined' ? true : navigator.onLine)
 
@@ -119,14 +148,30 @@
       failureText = null
       switchedNote = null
       minimalNote = false
+      signInRequired = false
+      fetched = 0
+      officialCursor = null
+      pageSource = null
     } else {
       loadingMore = true
     }
+    // #133 锁定官方、没登录：不发请求（列表不偷偷走镜像）。账号还在探测 / 恢复时先停在「搜索中」，等账号状态定下来再搜（见下面的账号 effect）。
+    if (reset && setting === 'official' && !signedIn) {
+      if (accountPhase === 'unknown' || accountPhase === 'connecting') return
+      cards = []
+      hasMore = false
+      searching = false
+      searchMirror = 'official'
+      signInRequired = true
+      return
+    }
     try {
       const outcome = await mirrorClient.search(
-        { text: text.trim(), ruleset, category, offset: reset ? 0 : fetched, limit: PAGE_SIZE },
+        { text: text.trim(), ruleset, category, offset: fetched, limit: PAGE_SIZE, officialCursor },
         {
-          setting: mirrorSetting,
+          setting,
+          signedIn,
+          skipOfficial: !reset && pageSource !== 'official',
           signal: ctl.signal,
           onAttempt: (event) => {
             if (mine === seq) searchMirror = event.mirror
@@ -136,20 +181,33 @@
       if (mine !== seq) return
       searchMirror = outcome.mirror
       const last = outcome.failures.at(-1)
-      switchedNote = last ? t(ListingStrings.searchSwitched, { failed: [...new Set(outcome.failures.map((f) => ADAPTERS[f.mirror].label))].join(', '), next: ADAPTERS[outcome.mirror].label }) : null
+      switchedNote = last ? t(ListingStrings.searchSwitched, { failed: [...new Set(outcome.failures.map((f) => sourceLabel(f.mirror)))].join(', '), next: sourceLabel(outcome.mirror) }) : null
       minimalNote = outcome.mirror === 'sayobot'
-      fetched = (reset ? 0 : fetched) + outcome.cards.length
+      if (outcome.mirror === 'official') {
+        // 官方翻页靠游标：响应没给游标（或这一页是空的）就是到底了（官方 `BeatmapListingFilterControl.cs:249-251`）。
+        officialCursor = outcome.officialCursor ?? null
+        hasMore = officialCursor !== null && outcome.cards.length > 0
+      } else {
+        fetched += outcome.cards.length
+        hasMore = outcome.cards.length >= PAGE_SIZE
+      }
+      pageSource = outcome.mirror
       // 新结果里可能有上一页出现过的谱面，镜像也这样（官方同样去重，`BeatmapListingOverlay.cs:129-131`）。
       const known = new Set(reset ? [] : cards.map((c) => c.setId))
       const fresh = outcome.cards.filter((c) => !known.has(c.setId))
       cards = reset ? fresh : [...cards, ...fresh]
-      hasMore = outcome.cards.length >= PAGE_SIZE
       lastDisplayedAt = performance.now()
     } catch (error) {
       if (mine !== seq || ctl.signal.aborted) return
       console.error('[listing] search failed', error)
-      const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => ADAPTERS[f.mirror].label))].join(', ') : ''
-      failureText = t(ListingStrings.searchFailed, { mirrors })
+      const failures = error instanceof AllMirrorsFailedError ? error.failures : []
+      // #133：锁定官方时会话中途没了（续期被拒）：和没登录一样显示登录占位。
+      if (failures.length > 0 && failures.every((f) => f.mirror === 'official' && f.kind === 'signedOut') && cards.length === 0) {
+        signInRequired = true
+        return
+      }
+      const official = failures.length > 0 && failures.every((f) => f.mirror === 'official')
+      failureText = official ? t(ListingStrings.searchFailedOfficial) : t(ListingStrings.searchFailed, { mirrors: [...new Set(failures.map((f) => sourceLabel(f.mirror)))].join(', ') })
     } finally {
       if (mine === seq) {
         searching = false
@@ -176,14 +234,16 @@
 
   // ---- 设置：镜像与「无视频」 -----------------------------------------------------------------------------------------
   // #122：浏览源（搜索）与下载源分开设；下载源没存过时跟着浏览源（`policy.ts` 的 `resolveDownloadMirrorSetting`）。
-  let mirrorSetting = $state<MirrorSetting>(currentBrowseMirrorSetting())
+  // #133：浏览源存的值可以是 `official`；确认没有中转时按自动处理（`effectiveBrowseSetting`）。
+  let storedBrowse = $state<BrowseSetting>(storedBrowseMirrorSetting())
+  const setting = $derived(effectiveBrowseSetting(storedBrowse, relayState !== 'disabled'))
   let downloadMirrorSetting = $state<MirrorSetting>(currentDownloadMirrorSetting())
   let noVideo = $state(getSetting(SETTINGS_SCHEMA.listingNoVideo))
   /** 下载会用哪些镜像：锁定时只有那一个；自动时在 Mino 与 osu.direct 之间分配（`policy.ts` 的 `planDownload`）。 */
   const noticeDownloads = $derived(downloadMirrorSetting === 'auto' ? `${mirrorName('mino')} / ${mirrorName('osudirect')}` : mirrorName(downloadMirrorSetting))
   onMount(() => {
     const syncMirrors = (): void => {
-      mirrorSetting = currentBrowseMirrorSetting()
+      storedBrowse = storedBrowseMirrorSetting()
       downloadMirrorSetting = currentDownloadMirrorSetting()
     }
     const offMirror = subscribeSetting(SETTINGS_SCHEMA.listingMirror, syncMirrors)
@@ -207,7 +267,7 @@
     }
   })
 
-  function onMirrorChange(next: MirrorSetting): void {
+  function onMirrorChange(next: BrowseSetting): void {
     setBrowseMirrorSetting(next)
     scheduleSearch(FILTER_DEBOUNCE_MS)
   }
@@ -219,6 +279,30 @@
     { value: 'mino' as MirrorSetting, label: t(ListingStrings.mirrorMino) },
     { value: 'osudirect' as MirrorSetting, label: t(ListingStrings.mirrorOsuDirect) },
   ])
+  /** #133 浏览源多一个「osu!（官方）」，只在中转启用时出现（存着 official、账号还在探测时也列出，免得下拉框头部空着）。下载源没有它：官方下载第三方用不了。 */
+  const BROWSE_OPTIONS = $derived<{ value: BrowseSetting; label: string }[]>(
+    relayState === 'enabled' || setting === 'official' ? [...MIRROR_OPTIONS, { value: 'official', label: t(ListingStrings.mirrorOfficial) }] : MIRROR_OPTIONS,
+  )
+
+  /** #133：账号状态变了（登录、退出、探测完）而列表开着时重新搜一次（自动模式的首选源变了）；关着时作废旧结果，下次打开重搜。 */
+  let lastAccountKey = untrack(() => `${signedIn}|${relayState}`)
+  $effect(() => {
+    const key = `${signedIn}|${relayState}`
+    untrack(() => {
+      if (key === lastAccountKey) return
+      lastAccountKey = key
+      if (open && hasSearched) scheduleSearch(FILTER_DEBOUNCE_MS)
+      else hasSearched = false
+    })
+  })
+
+  /** 提示条：搜索此刻走官方（正在试、刚给出结果、或锁定官方）时换成官方的写法，下载仍点名镜像；否则是镜像那一条。 */
+  const noticeText = $derived.by(() => {
+    const officialNow = searchMirror === 'official' || (searchMirror === null && (setting === 'official' || (setting === 'auto' && signedIn)))
+    if (!officialNow) return t(ListingStrings.notice, { mirror: noticeMirror, downloads: noticeDownloads })
+    const search = setting === 'official' ? t(ListingStrings.searchOfficialOnly) : t(ListingStrings.searchOfficialAuto)
+    return t(ListingStrings.noticeOfficial, { search, downloads: noticeDownloads })
+  })
 
   // ---- 库里已有、下载状态、试听 ---------------------------------------------------------------------------------------------
   /** #122：加载失败过的封面地址（`nextCoverUrl` 据此换回退地址；地址里有集合号，各卡片互不影响）。 */
@@ -553,7 +637,7 @@
       <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
       <div class="listing-notice" bind:this={noticeEl} data-testid="listing-notice" role="note">
         <span class="notice-icon"><Icon name="info-circle" /></span>
-        <span class="notice-text">{t(ListingStrings.notice, { mirror: noticeMirror, downloads: noticeDownloads })}</span>
+        <span class="notice-text">{noticeText}</span>
       </div>
 
       <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} style:scroll-padding-top="{headerH}px" data-testid="listing-scroll">
@@ -607,7 +691,7 @@
               <span class="filter-label" id="listing-mirror-label">{t(ListingStrings.browseMirrorLabel)}</span>
               <div class="filter-items">
                 <div class="mirror-dropdown">
-                  <Dropdown variant="osu" testid="listing-mirror-select" labelledby="listing-mirror-label" unit="var(--s1)" value={mirrorSetting} options={MIRROR_OPTIONS} onchange={onMirrorChange} />
+                  <Dropdown variant="osu" testid="listing-mirror-select" labelledby="listing-mirror-label" unit="var(--s1)" value={setting} options={BROWSE_OPTIONS} onchange={onMirrorChange} />
                 </div>
               </div>
             </div>
@@ -647,6 +731,19 @@
           {#if !online}
             <p class="status-line is-warning" data-testid="listing-offline">{t(ListingStrings.offline)}</p>
           {/if}
+          {#if signInRequired}
+            <!-- #133：官方 `LoginPlaceholder`（`Online/Placeholders/LoginPlaceholder.cs`：锁图标 + 一行字，点了 `login.Show()`），同选歌页官方榜的登录占位。 -->
+            <button type="button" class="sign-in-prompt" data-testid="listing-sign-in" onclick={requestLoginOverlay} use:hoverClickSounds={{ tag: 'listing-sign-in' }}>
+              <span class="sign-in-line">
+                <svg class="sign-in-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="5" y="10.5" width="14" height="10" rx="2" />
+                  <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+                </svg>
+                <span>{t(ListingStrings.signInRequired)}</span>
+              </span>
+              <span class="sign-in-caption">{t(ListingStrings.signInRequiredCaption)}</span>
+            </button>
+          {/if}
           {#if failureText !== null}
             <div class="failure" data-testid="listing-failure">
               <p class="status-line is-warning">{failureText}</p>
@@ -656,7 +753,7 @@
 
           {#if searching && cards.length === 0}
             <p class="searching" data-testid="listing-searching">{t(ListingStrings.searching)}</p>
-          {:else if cards.length === 0 && failureText === null && hasSearched && !searching}
+          {:else if cards.length === 0 && failureText === null && !signInRequired && hasSearched && !searching}
             <p class="not-found" data-testid="listing-empty">{t(ListingStrings.noResults)}</p>
           {/if}
 
@@ -1089,6 +1186,49 @@
   }
   .retry-btn:hover {
     background: var(--surface-4);
+  }
+  /* #133 登录占位：照选歌页官方榜的 `LoginPlaceholder`（`LeaderboardPanel.svelte` 的 `.lb-empty-action`），放在结果区中间。 */
+  .sign-in-prompt {
+    appearance: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--s1) * 6);
+    margin: calc(var(--s1) * 60) auto;
+    padding: calc(var(--s1) * 12) calc(var(--s1) * 20);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    cursor: pointer;
+    transition: color 200ms var(--ease-out-quint);
+  }
+  .sign-in-prompt:hover {
+    color: var(--text-primary);
+  }
+  .sign-in-prompt:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  .sign-in-line {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--s1) * 8);
+    font-size: calc(var(--s1) * 16);
+  }
+  .sign-in-icon {
+    width: calc(var(--s1) * 18);
+    height: calc(var(--s1) * 18);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .sign-in-caption {
+    font-size: calc(var(--s1) * 12);
+    color: var(--text-muted);
   }
   .searching,
   .not-found {
