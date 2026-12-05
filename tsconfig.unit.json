@@ -36,5 +36,6 @@
     // 与 @tsconfig/svelte 一致：不做 .d.ts 的语义检查（含 node_modules 里的）。
     "skipLibCheck": true
   },
-  "include": ["src/**/*.mts", "src/testHooks.d.ts"]
+  // worker/：#50 的同源中转（Cloudflare Worker 脚本），不经 Vite，类型检查放在这里；它的单测随 test:unit 一起跑。
+  "include": ["src/**/*.mts", "src/testHooks.d.ts", "worker/**/*.ts", "worker/**/*.mts"]
 }

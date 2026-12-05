@@ -1,0 +1,289 @@
+// #50：同源中转的单测。全部用注入的 fetch，不碰真实的 osu!。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { handleOsuRelay, type RelayEnv } from './osuRelay.ts'
+
+const SITE = 'https://site.example'
+const ENV: RelayEnv = { OSU_CLIENT_ID: '4242', OSU_CLIENT_SECRET: 'sekrit-value-xyz' }
+const TOKEN = 'tok-access-abc'
+const REFRESH = 'tok-refresh-def'
+const CODE = 'auth-code-123'
+
+interface Captured {
+  url: string
+  method: string
+  headers: Record<string, string>
+  body: string
+  redirect: string | undefined
+}
+
+/** 记下上游请求的假 fetch；`reply` 决定上游返回什么。 */
+function fakeFetch(reply: () => Response = () => Response.json({ ok: true })) {
+  const calls: Captured[] = []
+  const fn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const req = new Request(input, init)
+    calls.push({ url: req.url, method: req.method, headers: Object.fromEntries(req.headers), body: await req.text(), redirect: init?.redirect })
+    return reply()
+  }
+  return { fn, calls }
+}
+
+function sameOrigin(path: string, init: RequestInit & { headers?: Record<string, string> } = {}): Request {
+  return new Request(`${SITE}${path}`, { ...init, headers: { 'Sec-Fetch-Site': 'same-origin', ...(init.headers ?? {}) } })
+}
+
+function postJson(body: unknown, headers: Record<string, string> = {}): Request {
+  return sameOrigin('/api/osu/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: SITE, ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}
+
+function assertNoCors(res: Response): void {
+  for (const [name] of res.headers) assert.ok(!name.toLowerCase().startsWith('access-control-'), `不该带 ${name}`)
+}
+
+test('不在 /api/osu/ 下的请求不归中转管（返回 null，交给静态资源）', async () => {
+  const f = fakeFetch()
+  assert.equal(await handleOsuRelay(new Request(`${SITE}/`), ENV, f.fn), null)
+  assert.equal(await handleOsuRelay(new Request(`${SITE}/api/osux/status`), ENV, f.fn), null)
+  assert.equal(f.calls.length, 0)
+})
+
+test('未启用：缺 id 或 secret 时 status 只回 enabled:false，其余路由 404，不发上游请求', async () => {
+  for (const env of [{}, { OSU_CLIENT_ID: '1' }, { OSU_CLIENT_SECRET: 's' }, { OSU_CLIENT_ID: '', OSU_CLIENT_SECRET: 's' }] as RelayEnv[]) {
+    const f = fakeFetch()
+    const status = await handleOsuRelay(sameOrigin('/api/osu/status'), env, f.fn)
+    assert.equal(status?.status, 200)
+    assert.deepEqual(await status?.json(), { enabled: false })
+    assert.equal(status?.headers.get('cache-control'), 'no-store')
+    for (const req of [sameOrigin('/api/osu/callback?code=a&state=b'), postJson({ code: CODE }), sameOrigin('/api/osu/v2/me', { headers: { Authorization: `Bearer ${TOKEN}` } })]) {
+      const res = await handleOsuRelay(req, env, f.fn)
+      assert.equal(res?.status, 404, req.url)
+    }
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('启用：status 回 enabled 与 clientId，不带 secret', async () => {
+  const res = await handleOsuRelay(sameOrigin('/api/osu/status'), ENV, fakeFetch().fn)
+  assert.equal(res?.status, 200)
+  const body = await res!.json()
+  assert.deepEqual(body, { enabled: true, clientId: '4242' })
+  assert.ok(!JSON.stringify(body).includes(ENV.OSU_CLIENT_SECRET!))
+  assertNoCors(res!)
+})
+
+test('跨源 Origin 与 Sec-Fetch-Site: cross-site / same-site / none 都拒绝（403），不发上游', async () => {
+  const f = fakeFetch()
+  const cases: Request[] = [
+    new Request(`${SITE}/api/osu/status`, { headers: { Origin: 'https://evil.example' } }),
+    new Request(`${SITE}/api/osu/status`, { headers: { 'Sec-Fetch-Site': 'cross-site' } }),
+    new Request(`${SITE}/api/osu/status`, { headers: { 'Sec-Fetch-Site': 'same-site' } }),
+    new Request(`${SITE}/api/osu/v2/me`, { headers: { 'Sec-Fetch-Site': 'none', Authorization: `Bearer ${TOKEN}` } }),
+    postJson({ code: CODE }, { Origin: 'https://evil.example' }),
+    postJson({ code: CODE }, { 'Sec-Fetch-Site': 'cross-site' }),
+  ]
+  for (const req of cases) {
+    const res = await handleOsuRelay(req, ENV, f.fn)
+    assert.equal(res?.status, 403, `${req.method} ${req.url}`)
+    assertNoCors(res!)
+  }
+  assert.equal(f.calls.length, 0)
+})
+
+test('方法不对 405：status/callback/v2 只收 GET，token 只收 POST', async () => {
+  const f = fakeFetch()
+  const cases: Request[] = [
+    sameOrigin('/api/osu/status', { method: 'POST' }),
+    sameOrigin('/api/osu/callback?code=a&state=b', { method: 'POST' }),
+    sameOrigin('/api/osu/token'),
+    sameOrigin('/api/osu/v2/me', { method: 'PUT', headers: { Authorization: `Bearer ${TOKEN}` } }),
+    sameOrigin('/api/osu/v2/me', { method: 'OPTIONS' }),
+  ]
+  for (const req of cases) {
+    const res = await handleOsuRelay(req, ENV, f.fn)
+    assert.equal(res?.status, 405, `${req.method} ${req.url}`)
+    assertNoCors(res!)
+  }
+  assert.equal(f.calls.length, 0)
+})
+
+test('callback：不换令牌，302 回站点根，code/state 放进 fragment；只认请求自身的 origin', async () => {
+  const f = fakeFetch()
+  // 从 osu! 授权页跳回来是跨站的顶层导航，callback 不做同源检查（它只是把参数挪进 fragment）。
+  const req = new Request(`${SITE}/api/osu/callback?code=${CODE}&state=st%2Fate&redirect_uri=https://evil.example/x`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })
+  const res = await handleOsuRelay(req, ENV, f.fn)
+  assert.equal(res?.status, 302)
+  const location = new URL(res!.headers.get('location')!)
+  assert.equal(location.origin, SITE)
+  assert.equal(location.pathname, '/')
+  assert.equal(location.search, '')
+  const frag = new URLSearchParams(location.hash.slice(1))
+  assert.equal(frag.get('osu_code'), CODE)
+  assert.equal(frag.get('osu_state'), 'st/ate')
+  assert.equal([...frag.keys()].length, 2, '只带白名单里的键')
+  assert.equal(res!.headers.get('cache-control'), 'no-store')
+  assert.equal(f.calls.length, 0, 'callback 不发上游请求')
+})
+
+test('callback：osu! 回传 error 时同样带回 fragment', async () => {
+  const res = await handleOsuRelay(new Request(`${SITE}/api/osu/callback?error=access_denied&state=s1`), ENV, fakeFetch().fn)
+  assert.equal(res?.status, 302)
+  const frag = new URLSearchParams(new URL(res!.headers.get('location')!).hash.slice(1))
+  assert.equal(frag.get('osu_error'), 'access_denied')
+  assert.equal(frag.get('osu_state'), 's1')
+  assert.equal(frag.get('osu_code'), null)
+})
+
+test('token（code）：带 secret 与固定 redirect_uri 换令牌，原样返回 osu! 的 JSON 与状态码', async () => {
+  const upstreamBody = { token_type: 'Bearer', expires_in: 86400, access_token: TOKEN, refresh_token: REFRESH }
+  const f = fakeFetch(() => Response.json(upstreamBody, { status: 200, headers: { 'Set-Cookie': 'osu_session=abc', 'Access-Control-Allow-Origin': '*' } }))
+  const res = await handleOsuRelay(postJson({ code: CODE }, { Cookie: 'mine=1', Referer: `${SITE}/`, 'CF-Connecting-IP': '1.2.3.4' }), ENV, f.fn)
+  assert.equal(res?.status, 200)
+  assert.deepEqual(await res!.json(), upstreamBody)
+  assert.equal(res!.headers.get('set-cookie'), null, 'Set-Cookie 被剥')
+  assert.equal(res!.headers.get('cache-control'), 'no-store')
+  assertNoCors(res!)
+  assert.equal(f.calls.length, 1)
+  const up = f.calls[0]!
+  assert.equal(up.url, 'https://osu.ppy.sh/oauth/token')
+  assert.equal(up.method, 'POST')
+  const form = new URLSearchParams(up.body)
+  assert.equal(form.get('grant_type'), 'authorization_code')
+  assert.equal(form.get('code'), CODE)
+  assert.equal(form.get('client_id'), '4242')
+  assert.equal(form.get('client_secret'), ENV.OSU_CLIENT_SECRET)
+  assert.equal(form.get('redirect_uri'), `${SITE}/api/osu/callback`)
+  // 上游只带必要的头：没有 Cookie、Referer、CF-*、Origin。
+  assert.deepEqual(Object.keys(up.headers).sort(), ['accept', 'content-type'])
+})
+
+test('token（refresh_token）：grant_type 与 scope 由服务端定，上游错误码原样回给浏览器', async () => {
+  const f = fakeFetch(() => Response.json({ error: 'invalid_grant' }, { status: 400 }))
+  const res = await handleOsuRelay(postJson({ refresh_token: REFRESH }), ENV, f.fn)
+  assert.equal(res?.status, 400)
+  assert.deepEqual(await res!.json(), { error: 'invalid_grant' })
+  const form = new URLSearchParams(f.calls[0]!.body)
+  assert.equal(form.get('grant_type'), 'refresh_token')
+  assert.equal(form.get('refresh_token'), REFRESH)
+  assert.equal(form.get('scope'), 'identify public')
+  assert.equal(form.get('code'), null)
+})
+
+test('token：体不合法一律 400（或 415），不发上游；调用方改不了 redirect_uri / grant_type', async () => {
+  const f = fakeFetch()
+  const bad: Request[] = [
+    postJson('not json'),
+    postJson([CODE]),
+    postJson({}),
+    postJson({ code: '' }),
+    postJson({ code: 7 }),
+    postJson({ code: CODE, refresh_token: REFRESH }),
+    postJson({ code: CODE, redirect_uri: 'https://evil.example/cb' }),
+    postJson({ refresh_token: REFRESH, grant_type: 'client_credentials' }),
+    postJson({ code: 'x'.repeat(20_000) }),
+  ]
+  for (const [i, req] of bad.entries()) {
+    const res = await handleOsuRelay(req, ENV, f.fn)
+    assert.equal(res?.status, 400, `bad body #${i}`)
+  }
+  const wrongType = await handleOsuRelay(postJson({ code: CODE }, { 'Content-Type': 'text/plain' }), ENV, f.fn)
+  assert.equal(wrongType?.status, 415)
+  const formType = await handleOsuRelay(postJson({ code: CODE }, { 'Content-Type': 'application/x-www-form-urlencoded' }), ENV, f.fn)
+  assert.equal(formType?.status, 415)
+  assert.equal(f.calls.length, 0)
+  // application/json 带 charset 参数照样收。
+  const ok = await handleOsuRelay(postJson({ code: CODE }, { 'Content-Type': 'application/json; charset=utf-8' }), ENV, fakeFetch().fn)
+  assert.equal(ok?.status, 200)
+})
+
+test('v2 白名单：me 与 me/<mode> 转发，原样透传 Bearer；查询串丢弃；上游头被剥、Set-Cookie 被剥', async () => {
+  for (const path of ['me', 'me/osu', 'me/taiko', 'me/fruits', 'me/mania']) {
+    const f = fakeFetch(() => Response.json({ id: 1, username: 'x' }, { headers: { 'Set-Cookie': 'a=b' } }))
+    const req = sameOrigin(`/api/osu/v2/${path}?key=leak&limit=5`, {
+      headers: { Authorization: `Bearer ${TOKEN}`, Cookie: 'mine=1', Referer: `${SITE}/`, 'CF-Connecting-IP': '1.2.3.4', 'CF-Ray': 'r', 'X-Forwarded-For': '1.2.3.4', 'User-Agent': 'ua' },
+    })
+    const res = await handleOsuRelay(req, ENV, f.fn)
+    assert.equal(res?.status, 200, path)
+    assert.equal(res!.headers.get('set-cookie'), null)
+    assert.equal(res!.headers.get('cache-control'), 'no-store')
+    assertNoCors(res!)
+    const up = f.calls[0]!
+    assert.equal(up.url, `https://osu.ppy.sh/api/v2/${path}`)
+    assert.equal(up.method, 'GET')
+    assert.equal(up.redirect, 'manual', '不跟随上游的跳转')
+    assert.deepEqual(Object.keys(up.headers).sort(), ['accept', 'authorization'])
+    assert.equal(up.headers.authorization, `Bearer ${TOKEN}`)
+  }
+})
+
+test('v2 白名单外一律 404，不做通用代理', async () => {
+  const f = fakeFetch()
+  for (const path of ['', 'users/2', 'me/', 'me/catch', 'me/osu/extra', 'me%2Fosu', 'beatmaps/1/scores', 'me/../users/2', 'ME', 'me/fruits/../../friends']) {
+    const res = await handleOsuRelay(sameOrigin(`/api/osu/v2/${path}`, { headers: { Authorization: `Bearer ${TOKEN}` } }), ENV, f.fn)
+    assert.equal(res?.status, 404, path)
+  }
+  const unknown = await handleOsuRelay(sameOrigin('/api/osu/whatever'), ENV, f.fn)
+  assert.equal(unknown?.status, 404)
+  assert.equal(f.calls.length, 0)
+})
+
+test('v2：没有或不是 Bearer 的 Authorization 回 401，不发上游', async () => {
+  const f = fakeFetch()
+  for (const headers of [{}, { Authorization: 'Basic abc' }, { Authorization: 'Bearer ' }, { Authorization: 'Bearer a b' }] as Record<string, string>[]) {
+    const res = await handleOsuRelay(sameOrigin('/api/osu/v2/me', { headers }), ENV, f.fn)
+    assert.equal(res?.status, 401, JSON.stringify(headers))
+  }
+  assert.equal(f.calls.length, 0)
+})
+
+test('上游跳转不转给浏览器（502），上游失败回 502', async () => {
+  const redirect = await handleOsuRelay(
+    sameOrigin('/api/osu/v2/me', { headers: { Authorization: `Bearer ${TOKEN}` } }),
+    ENV,
+    fakeFetch(() => new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example/' } })).fn,
+  )
+  assert.equal(redirect?.status, 502)
+  assert.equal(redirect!.headers.get('location'), null)
+  const failing = async (): Promise<Response> => {
+    throw new Error('network down')
+  }
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    const res = await handleOsuRelay(postJson({ code: CODE }), ENV, failing)
+    assert.equal(res?.status, 502)
+  } finally {
+    console.error = originalError
+  }
+})
+
+test('令牌、授权码、secret 不出现在任何日志调用里', async () => {
+  const logged: string[] = []
+  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
+  const saved = methods.map((m) => console[m])
+  for (const m of methods) console[m] = (...args: unknown[]) => void logged.push(args.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : typeof a === 'string' ? a : JSON.stringify(a))).join(' '))
+  try {
+    const failing = async (): Promise<Response> => {
+      throw new Error(`boom ${TOKEN} ${CODE}`)
+    }
+    const ok = fakeFetch(() => Response.json({ access_token: TOKEN, refresh_token: REFRESH }))
+    const reqs = (): Request[] => [
+      sameOrigin('/api/osu/status'),
+      new Request(`${SITE}/api/osu/callback?code=${CODE}&state=s`),
+      postJson({ code: CODE }),
+      postJson({ refresh_token: REFRESH }),
+      postJson({ code: CODE, extra: TOKEN }),
+      sameOrigin('/api/osu/v2/me', { headers: { Authorization: `Bearer ${TOKEN}` } }),
+      sameOrigin('/api/osu/v2/users/1', { headers: { Authorization: `Bearer ${TOKEN}` } }),
+    ]
+    for (const req of reqs()) await handleOsuRelay(req, ENV, ok.fn)
+    for (const req of reqs()) await handleOsuRelay(req, ENV, failing)
+  } finally {
+    methods.forEach((m, i) => (console[m] = saved[i]!))
+  }
+  const all = logged.join('\n')
+  for (const secret of [TOKEN, REFRESH, CODE, ENV.OSU_CLIENT_SECRET!]) assert.ok(!all.includes(secret), `日志里出现了 ${secret}`)
+})

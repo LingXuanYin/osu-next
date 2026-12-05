@@ -872,6 +872,8 @@
   $effect(() => setOverlayOpen('jukebox', jukeboxOpen))
   // #31：谱面列表浮层（官方 `BeatmapListingOverlay` 同为焦点浮层，开着时背后的屏幕收不到键）。
   $effect(() => setOverlayOpen('listing', listingOpen))
+  // #50：登录浮层（官方 `LoginOverlay : OsuFocusedOverlayContainer`）。
+  $effect(() => setOverlayOpen('login', loginOpen))
 
   // 焦点留在抽屉里（D109、D236）：抽屉开着时，焦点落到抽屉外就拉回抽屉的第一个可聚焦元素。
   // 工具栏的「设置」按钮例外——它自己的点击要能关抽屉（票面「要建什么」5）。背景屏幕被 `stageBlocked` 隔离，本身拿不到焦点。
@@ -985,6 +987,8 @@
   let jukeboxOpen = $state(false)
   /** #31：谱面列表浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onListingOpenChange` 镜像到这里）。 */
   let listingOpen = $state(false)
+  /** #50：登录浮层开着（同 `jukeboxOpen`，状态在 `Toolbar.svelte`，经 `onLoginOpenChange` 镜像到这里；官方 `LoginOverlay` 同为焦点浮层）。 */
+  let loginOpen = $state(false)
   // #91：选歌页才循环预览片段（官方 `SongSelect.cs:512-532` `beginLooping` / `endLooping`，`:734` 进屏、`:765` 离屏）；其它屏幕点唱机整首从 0 放、放完接下一首。
   // 离开选歌页只关循环，不 seek（`endLooping` 只置 `Looping = false`）。用 `$effect.pre`：要先于新挂载的选歌页 / 主菜单在 `onMount` 里开播之前置好。
   // 过渡屏、游玩、结算页都不是选歌页（官方此时选歌页已 `OnSuspending`，`:691-698`）。
@@ -1003,7 +1007,7 @@
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
   let blockingDialogOpen = $state(anyBlockingOverlay())
   $effect(() => subscribeBlockingOverlays((v) => (blockingDialogOpen = v)))
-  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
+  let mainMenuOverlayOpen = $derived(settingsOpen || jukeboxOpen || listingOpen || loginOpen || offsetWizardOpen || firstRunState.open || notificationPanelOpen)
 
   // 05b 修复轮 4 item 5（leader 裁定 2026-09-24）：官方 `IntroTriangles.cs` 在 Intro 结束、
   // 切到主菜单那一刻 `game.Add(new GameWideFlash())`（`:258`）——一次性满屏白色 Additive 闪光，
@@ -2488,7 +2492,7 @@
 {/if}
 
 <!-- 压暗层：见 `shell/ScreenDim.svelte`（208：淡入淡出走 `tweenTo`，创建即起步，不再用 Svelte 的 `transition:fade`）。 -->
-<ScreenDim shown={jukeboxOpen || listingOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
+<ScreenDim shown={jukeboxOpen || listingOpen || loginOpen || settingsOpen || notificationPanelOpen || blockingDialogOpen} />
 
 {#if gameWideFlashActive}
   <!-- 05b 修复轮 4 item 5：官方 `GameWideFlash`（`IntroTriangles.cs:264-278`）——见
@@ -2538,6 +2542,7 @@
   settingsOpen={settingsOpen}
   onJukeboxOpenChange={(open) => (jukeboxOpen = open)}
   onListingOpenChange={(open) => (listingOpen = open)}
+  onLoginOpenChange={(open) => (loginOpen = open)}
 />
 {#if notificationsEnabled}
   <!-- 第四修复轮第 5 条：托盘垂直偏移跟着工具栏的位置走（官方 `OsuGame.cs:183`）；170：托盘自己订阅 `toolbarShownFraction`（`toolbarFollow.ts`），不再传显隐属性。 -->

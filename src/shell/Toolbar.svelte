@@ -5,7 +5,8 @@
   // **118（A-03 / A-15 / A-17）照官方改的几处**：
   //   · 显隐是动画，不是挂卸（A-03）：PopIn = `MoveToY(0, 500, OutQuint)` + `FadeIn(125, OutQuint)`，PopOut = `MoveToY(-H, 500, OutQuint)` + `FadeOut(500, InQuint)`（`Toolbar.cs:287-299`）。
   //     169：常驻挂载，收起 = 隐藏态（`visibility: hidden` + `inert`），不再从 DOM 撤掉（见下面「显隐」）；收起期间不接收输入。何时显隐由 `App.svelte` 决定（`toolbarVisibility.ts`）。
-  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），中「模式选择器」（`:116-141`，301），右「谱面列表、音乐、时钟、通知」（`:156-180`；谱面列表是 #31 加的，官方顺序里它在聊天与音乐之前，`:165-179`；新闻 / 排行等在线按钮与用户按钮本仓没有）。
+  //   · 分组与顺序（A-15）：左「设置、主菜单」（`Toolbar.cs:100-113`），中「模式选择器」（`:116-141`，301），右「谱面列表、音乐、用户、时钟、通知」（`:156-180`；谱面列表是 #31 加的，官方顺序里它在聊天与音乐之前，`:165-179`；新闻 / 排行等在线按钮本仓没有）。
+  //     用户按钮（#50，官方 `ToolbarUserButton`，`:177`）只在本站有登录中转时出现（`src/online/appAccount.ts` 探测），见下面「用户按钮」。
   //   · 每个按钮（`ToolbarButton.cs`）：悬停层 `FadeIn(300, OutQuint)` / `FadeOut(200, Out)`（`:181-193`）；点击闪光 `FadeIn(50).Then().FadeOutFromOne(800, OutQuint)`（`:174-179`）；
   //     按下没有形变（`:172` `OnMouseDown => false`）；悬停说明挂在按钮下方 (5, 5) 处，主标题 22 粗体 + 说明 + 热键框（`:124-170`），
   //     悬停 200 ms OutQuint 淡入、离开 100 ms Out 淡出、点击 100 ms 淡出；右侧组的音乐与通知按钮说明右对齐（`TooltipAnchor => TopRight`）。
@@ -49,6 +50,10 @@
   import { t } from '../i18n/index.ts'
   import { ShellStrings } from '../i18n/strings/shell.ts'
   import { ListingStrings } from '../i18n/strings/listing.ts'
+  import { AccountStrings } from '../i18n/strings/account.ts'
+  import LoginOverlay from './LoginOverlay.svelte'
+  import OsuAvatar from './OsuAvatar.svelte'
+  import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -64,6 +69,8 @@
     onJukeboxOpenChange?: (open: boolean) => void
     /** #31：谱面列表浮层开关时报给调用方（`App.svelte` 把它折进屏幕压暗、主菜单的 `overlayOpen` 与浮层门）。 */
     onListingOpenChange?: (open: boolean) => void
+    /** #50：登录浮层开关时报给调用方（同 `onJukeboxOpenChange`：屏幕压暗、主菜单的 `overlayOpen` 与浮层门）。 */
+    onLoginOpenChange?: (open: boolean) => void
     /** 32c 第一阶段：设置抽屉是否开着（「设置」按钮的 `aria-expanded` 与「浮层开着」底色）。 */
     settingsOpen?: boolean
     /** 301：模式选择器禁用（官方 `Ruleset.Disabled`，由屏幕的 `DisallowExternalBeatmapRulesetChanges` 驱动）。`App.svelte` 按屏幕算（`rulesetDisabledFor`）：游玩与结算页。
@@ -78,6 +85,7 @@
     onNotifications,
     onJukeboxOpenChange,
     onListingOpenChange,
+    onLoginOpenChange,
     settingsOpen = false,
     rulesetDisabled = false,
   }: Props = $props()
@@ -87,8 +95,11 @@
   let panelOpen = $state(isPanelOpen())
   let jukeboxOpen = $state(false)
   let listingOpen = $state(false)
+  let loginOpen = $state(false)
   let jukeboxButtonEl: HTMLButtonElement | null = $state(null)
   let popoverEl: HTMLDivElement | null = $state(null)
+  let userButtonEl: HTMLButtonElement | null = $state(null)
+  let loginEl: HTMLDivElement | null = $state(null)
   let overrides = $state<GlobalShortcutOverrides>(getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
   let masterVolume = $state(volumeController.volumeOf('master'))
 
@@ -150,6 +161,8 @@
     }
     window.addEventListener('contextmenu', handleOwedContextMenu, true)
     window.addEventListener('pointerdown', clearOwedContextMenuOnPointerDown, true)
+    // #50：工具栏挂上后空闲时探测一次登录中转（带着授权结果回来时立即开始），理由见 `appAccount.ts` 头注释。
+    startOsuAccount()
     return () => {
       unsub()
       unsubTray()
@@ -229,6 +242,8 @@
     const h = hidden
     const el = toolbarEl
     untrack(() => {
+      // #50：工具栏收起时登录浮层跟着收（官方 `Toolbar.PopOut` 第一行 `userButton.StateContainer?.Hide()`，`Toolbar.cs:295`）。
+      if (h) setLoginOpen(false)
       if (!el) return
       if (!h && !poseShown) {
         poseShown = true
@@ -355,14 +370,30 @@
   // ---- 动作 ---------------------------------------------------------------------------------------------------------
   function setJukeboxOpen(open: boolean): void {
     if (jukeboxOpen === open) return
-    if (open) setListingOpen(false) // 全屏浮层互斥（官方 `OverlayManager`：开一个收别的）
+    if (open) {
+      setListingOpen(false) // 全屏浮层互斥（官方 `OverlayManager`：开一个收别的）
+      setLoginOpen(false)
+    }
     jukeboxOpen = open
     onJukeboxOpenChange?.(open)
+  }
+  /** #50：登录浮层（官方 `LoginOverlay`，用户按钮是它的开关，`ToolbarUserButton.cs:104`）。与别的浮层互斥。 */
+  function setLoginOpen(open: boolean): void {
+    if (loginOpen === open) return
+    if (open) {
+      setJukeboxOpen(false)
+      setListingOpen(false)
+    }
+    loginOpen = open
+    onLoginOpenChange?.(open)
   }
   /** #31：谱面列表浮层（官方 `ToolbarBeatmapListingButton`，`ToolbarBeatmapListingButton.cs:14-23`）。 */
   function setListingOpen(open: boolean): void {
     if (listingOpen === open) return
-    if (open) setJukeboxOpen(false)
+    if (open) {
+      setJukeboxOpen(false)
+      setLoginOpen(false)
+    }
     listingOpen = open
     onListingOpenChange?.(open)
   }
@@ -428,21 +459,33 @@
   $effect(() => {
     if (blocked && jukeboxOpen) untrack(closeJukebox)
     if (blocked && listingOpen) untrack(() => setListingOpen(false))
+    if (blocked && loginOpen) untrack(() => setLoginOpen(false))
   })
 
-  /** 点唱机按钮与浮层都算「里面」（点触发按钮本身不能被判成点了外面）。 */
+  /** 开着的那个右上浮层（点唱机或登录，#50）的触发按钮与浮层本体。两者互斥，同一时刻最多一个。 */
+  function floatingPair(): [HTMLElement | null, HTMLElement | null] {
+    return loginOpen ? [userButtonEl, loginEl] : [jukeboxButtonEl, popoverEl]
+  }
+  /** 关掉开着的那个右上浮层。 */
+  function closeFloating(): void {
+    if (jukeboxOpen) closeJukebox()
+    if (loginOpen) setLoginOpen(false)
+  }
+  /** 触发按钮与浮层都算「里面」（点触发按钮本身不能被判成点了外面）。 */
   function isOutside(target: EventTarget | null): boolean {
     if (!(target instanceof Node)) return true
-    return !(jukeboxButtonEl?.contains(target) || popoverEl?.contains(target))
+    const [button, overlay] = floatingPair()
+    return !(button?.contains(target) || overlay?.contains(target))
   }
 
   /**
    * 浮层开着时的指针规则（官方 `OsuFocusedOverlayContainer`：`BlockScreenWideMouse`，按下与抬起都在浮层外才 Hide，`:71-90`）。
    * 关闭判断与吃掉点击都在 `click` 的捕获阶段一起做（`pointerup` 里关会让 effect 先拆掉监听器、点击穿透，修复轮 6 的踩坑）；非左键没有 `click`，在 `pointerup` 判；
    * 右键在 Windows 上欠一次 `contextmenu`（见 `contextMenuOwed`）；浮层外的滚轮被吃掉（Alt 例外），浮层里的照常滚（修复轮 8 / 10、38d、68 的结论不变）。
+   * #50：登录浮层（官方同为 `OsuFocusedOverlayContainer`）走同一套规则。
    */
   $effect(() => {
-    if (!jukeboxOpen) return
+    if (!jukeboxOpen && !loginOpen) return
 
     let downOutside = false
     let upOutside = false
@@ -458,7 +501,7 @@
       upOutside = isOutside(e.target)
       if (e.button !== 0 && downOutside && upOutside) {
         if (e.button === 2 && !swallowedInGesture) contextMenuOwed = true
-        closeJukebox()
+        closeFloating()
         downOutside = false
         upOutside = false
       }
@@ -477,7 +520,7 @@
         e.preventDefault()
         e.stopPropagation()
       }
-      if (downOutside && upOutside) closeJukebox()
+      if (downOutside && upOutside) closeFloating()
       downOutside = false
       upOutside = false
     }
@@ -503,15 +546,16 @@
     }
   })
 
-  /** 修复轮 8：浮层开着时 Tab 圈在「音乐按钮 + 浮层」里（每次按键现查可聚焦元素，队列与禁用状态随时在变）。 */
+  /** 修复轮 8：浮层开着时 Tab 圈在「音乐按钮 + 浮层」里（每次按键现查可聚焦元素，队列与禁用状态随时在变）。#50：登录浮层同样圈在「用户按钮 + 浮层」里。 */
   $effect(() => {
-    if (!jukeboxOpen) return
+    if (!jukeboxOpen && !loginOpen) return
 
     function focusableElements(): HTMLElement[] {
       const selector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
       const out: HTMLElement[] = []
-      if (jukeboxButtonEl && !jukeboxButtonEl.closest('[inert]')) out.push(jukeboxButtonEl)
-      if (popoverEl) out.push(...Array.from(popoverEl.querySelectorAll<HTMLElement>(selector)))
+      const [button, overlay] = floatingPair()
+      if (button && !button.closest('[inert]')) out.push(button)
+      if (overlay) out.push(...Array.from(overlay.querySelectorAll<HTMLElement>(selector)))
       return out
     }
 
@@ -718,6 +762,39 @@
         {@render tooltip('toolbar-tooltip-jukebox', t(ShellStrings.toolbarJukeboxTooltip), t(ShellStrings.toolbarJukeboxTooltipSub), jukeboxKeys, true)}
       </div>
 
+      <!-- #50：用户按钮（官方 `ToolbarUserButton`，在音乐与时钟之间，`Toolbar.cs:172-178`）：名字（右边距 5）+ 32×32 圆角 4 的头像（`ToolbarUserButton.cs:46-91`），
+           左右各留半个工具栏高（`ToolbarButton.cs:108`）。官方没有悬停说明（`TooltipText` 在线 / 离线时为空，`:136-140`），这里也不挂。
+           只在本站有登录中转时出现；探测之前、未启用时整个不渲染。连接中头像上压一层加载指示（官方 `LoadingLayer`，`:73-79`）。 -->
+      {#if $osuAccount.phase === 'signedOut' || $osuAccount.phase === 'connecting' || $osuAccount.phase === 'signedIn'}
+        <div class="toolbar-item">
+          <button
+            type="button"
+            class="toolbar-btn user-btn"
+            aria-label={t(AccountStrings.buttonLabel)}
+            bind:this={userButtonEl}
+            onclick={(e) => {
+              flash(e.currentTarget)
+              setLoginOpen(!loginOpen)
+            }}
+            onpointerenter={hoverIn}
+            onpointerleave={hoverOut}
+            aria-expanded={loginOpen}
+            aria-haspopup="dialog"
+            data-testid="toolbar-user"
+            data-phase={$osuAccount.phase}
+            use:hoverClickSounds={{ tag: 'toolbar-user' }}
+            >{@render layers(true, loginOpen)}<span class="user-name" data-testid="toolbar-username"
+              >{$osuAccount.phase === 'signedIn' && $osuAccount.user ? $osuAccount.user.username : t(AccountStrings.guest)}</span
+            ><span class="user-avatar"
+              ><OsuAvatar url={$osuAccount.phase === 'signedIn' ? ($osuAccount.user?.avatarUrl ?? null) : null} />{#if $osuAccount.phase === 'connecting'}<span
+                  class="user-avatar-loading"
+                  aria-hidden="true"
+                ></span>{/if}</span
+            ></button
+          >
+        </div>
+      {/if}
+
       <ToolbarClock active={!hidden} />
 
       <div class="toolbar-item">
@@ -750,6 +827,7 @@
 
 <JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 <BeatmapListingOverlay open={listingOpen} onClose={() => setListingOpen(false)} />
+<LoginOverlay open={loginOpen} onClose={() => setLoginOpen(false)} bind:element={loginEl} />
 
 <style>
   .toolbar {
@@ -951,6 +1029,53 @@
 
   .jukebox-btn {
     padding: 0 calc(var(--s1) * 10);
+  }
+
+  /* #50：用户按钮（`ToolbarUserButton.cs:46-91`）。外层内边距 3 + 内容左右各 20（`ToolbarButton.cs:72-108`）。 */
+  .user-btn {
+    padding: 0 calc(var(--s1) * 23);
+  }
+
+  .user-name {
+    position: relative;
+    margin-right: calc(var(--s1) * 5);
+    max-width: calc(var(--s1) * 200);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .user-avatar {
+    position: relative;
+    flex: none;
+    width: calc(var(--s1) * 32);
+    height: calc(var(--s1) * 32);
+    border-radius: calc(var(--s1) * 4);
+    overflow: hidden;
+    box-shadow: 0 0 calc(var(--s1) * 4) hsl(0 0% 0% / 0.1);
+  }
+
+  /* 连接中：头像压暗，中间一个转圈（官方 `LoadingLayer(dimBackground: true, withBox: false)`）。 */
+  .user-avatar-loading {
+    position: absolute;
+    inset: 0;
+    background: hsl(0 0% 0% / 0.5);
+  }
+
+  .user-avatar-loading::after {
+    content: '';
+    position: absolute;
+    inset: 25%;
+    border: calc(var(--s1) * 2) solid hsl(0 0% 100% / 0.3);
+    border-top-color: var(--text-primary);
+    border-radius: 50%;
+    animation: user-avatar-spin 900ms linear infinite;
+  }
+
+  @keyframes user-avatar-spin {
+    to {
+      rotate: 360deg;
+    }
   }
 
   /* 悬停说明（`ToolbarButton.cs:124-153`）：挂在按钮左下角往右下 (5, 5) 处；右侧组的按钮挂右下角往左下 (−5, 5)，右对齐。

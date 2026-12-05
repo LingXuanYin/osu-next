@@ -41,7 +41,7 @@
     "e2e:full": "npm run build:e2e && playwright test --grep-invert @gpu",
     "e2e:gpu": "npm run build:e2e && playwright test --grep @gpu",
     "test:tools": "node --test tools/local/gpu-adapter.test.mjs",
-    "test:unit": "node --import ./src/i18n/unitTestLocale.mts --test \"src/**/*.test.mts\""
+    "test:unit": "node --import ./src/i18n/unitTestLocale.mts --test \"src/**/*.test.mts\" \"worker/**/*.test.mts\""
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
