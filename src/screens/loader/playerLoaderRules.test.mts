@@ -28,6 +28,7 @@ import {
   shouldShowMuteWarning,
   stepLoader,
   volumesAfterMuteWarning,
+  windowActiveRequiredFor,
   type LoaderInput,
   type LoaderState,
 } from './playerLoaderRules.ts'
@@ -235,6 +236,32 @@ test('U3 悬停窗格但已闲置：就绪（官方「除非闲置」）', () =>
 test('U3 窗口不激活且要求激活：不就绪；回放入口（不要求激活）：照常就绪', () => {
   assert.equal(readyForGameplay(baseInput({ windowActive: false, windowActiveRequired: true })), false)
   assert.equal(readyForGameplay(baseInput({ windowActive: false, windowActiveRequired: false })), true)
+})
+
+// #134：漫游电台自动开的一局（开局输入归电台自动）同属官方「回放入口」那一类，不等窗口焦点（`ReplayPlayerLoader.cs:21`）；手打局照旧等。
+test('U3 #134 要不要等窗口焦点：手打局要；回放、电台自动开局不要', () => {
+  assert.equal(windowActiveRequiredFor({ replay: false, radioAutoAtStart: false }), true)
+  assert.equal(windowActiveRequiredFor({ replay: true, radioAutoAtStart: false }), false)
+  assert.equal(windowActiveRequiredFor({ replay: false, radioAutoAtStart: true }), false)
+})
+
+test('U3 #134 电台自动开局 + 窗口失焦：照常进去抖、放行', () => {
+  const input = { windowActive: false, windowActiveRequired: windowActiveRequiredFor({ replay: false, radioAutoAtStart: true }) }
+  let state = at(initialLoaderState(), 1800, input)
+  assert.equal(state.phase, 'debouncing')
+  state = at(state, 2300, input)
+  assert.equal(state.phase, 'released')
+})
+
+test('U3 #134 手打开局 + 窗口失焦：一直等着（加载已暂停），回到焦点才去抖', () => {
+  const input = { windowActive: false, windowActiveRequired: windowActiveRequiredFor({ replay: false, radioAutoAtStart: false }) }
+  let state = initialLoaderState()
+  for (const now of [1800, 2300, 10_000]) {
+    state = at(state, now, input)
+    assert.equal(state.phase, 'waiting', String(now))
+  }
+  state = at(state, 10_001, { ...input, windowActive: true })
+  assert.equal(state.phase, 'debouncing')
 })
 
 test('U3 拖拽中不就绪', () => {

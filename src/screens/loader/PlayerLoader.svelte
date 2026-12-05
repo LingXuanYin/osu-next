@@ -72,6 +72,7 @@
     shouldShowMuteWarning,
     stepLoader,
     volumesAfterMuteWarning,
+    windowActiveRequiredFor,
     muteWarningText,
     QUICK_RESTART_BLACK_EXIT_FADE_MS,
     QUICK_RESTART_BLACK_RELEASE_FADE_MS,
@@ -110,6 +111,8 @@
     backgroundBytes: Uint8Array | null
     /** 真 = 这是从成绩列表点开的重看（官方 `ReplayPlayerLoader`）：不等窗口焦点（`:21`），也没有返回钮。 */
     replay?: boolean
+    /** #134：这一局开局时输入归电台自动（`radioAuto.ts` 的 `radioAutoAtStart`）：同回放入口不等窗口焦点，其余（页脚、返回钮、右栏）照实况局。 */
+    radioAutoAtStart?: boolean
     /** 装配完成（`Gameplay` 的 `onAssembled`）。 */
     assembled: boolean
     /**
@@ -155,7 +158,7 @@
     onPreviewChange?: (previewing: boolean) => void
   }
 
-  let { beatmap, mods, modSettings, backgroundBytes, replay = false, assembled, initialStars = null, starIdentity = undefined, overlayOpen, onRelease, restart = null, idleCarryMs = null, onExited, onBack, onContentIn, onPreviewChange }: Props = $props()
+  let { beatmap, mods, modSettings, backgroundBytes, replay = false, radioAutoAtStart = false, assembled, initialStars = null, starIdentity = undefined, overlayOpen, onRelease, restart = null, idleCarryMs = null, onExited, onBack, onContentIn, onPreviewChange }: Props = $props()
 
   const restarted = $derived(restart !== null)
   /** 与样式里的 `@media (max-width: 720px)` 同一个断点（16b2 的窄视口纵向版式）。 */
@@ -192,8 +195,8 @@
   /** 背景替身淡掉的时长（装配完成之后）。 */
   const BACKDROP_FADE_MS = 200
 
-  /** 官方 `WindowShouldBeActiveForGameplayStart`（`:95`）；回放入口为 false（`ReplayPlayerLoader.cs:21`）。 */
-  const windowActiveRequired = $derived(!replay)
+  /** 官方 `WindowShouldBeActiveForGameplayStart`（`:95`）；回放入口（`ReplayPlayerLoader.cs:21`）与电台自动开局（#134）为 false。 */
+  const windowActiveRequired = $derived(windowActiveRequiredFor({ replay, radioAutoAtStart }))
 
   // 停留时长 = 1800 + 卡片数 × 500；隐藏的卡也要计（`loaderCards.ts`）。
   // 37b：癫痫卡跟「故事板与视频」总开关走（官方 `PlayerLoader.cs:206`、`:345-346`）：进入时按当前值直接定位，开关在过渡屏上变化时 250 ms OutQuint 淡出或淡回

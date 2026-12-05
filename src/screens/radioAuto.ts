@@ -26,6 +26,12 @@ export function radioAutoAvailability(input: { readonly roam: boolean; readonly 
   return 'available'
 }
 
+/** #134：这一局开局时输入归电台自动——漫游的一局、电台自动可用、开局就交给自动（`Gameplay` 开局 `engageRadioAuto` 的同一判据：
+ *  `initialAuto` 只在有裁决、即 `available` 的局里生效）。过渡屏据此不等窗口焦点（`playerLoaderRules.ts` 的 `windowActiveRequiredFor`）。 */
+export function radioAutoAtStart(input: { readonly roam: boolean; readonly watching: boolean; readonly mods: readonly string[]; readonly initialAuto: boolean }): boolean {
+  return input.initialAuto && radioAutoAvailability(input) === 'available'
+}
+
 /** 这次按下是不是 `toggleRadioAutoplay`（缺省 F8，改键面板可改；修饰键精确相等，同 `saveReplay.ts`）。 */
 export function radioAutoKeyHit(trigger: PhysicalKey, pressed: ReadonlySet<PhysicalKey>, overrides: GlobalShortcutOverrides): boolean {
   const slots = resolveGlobalBindings('inGame', overrides).get('toggleRadioAutoplay')

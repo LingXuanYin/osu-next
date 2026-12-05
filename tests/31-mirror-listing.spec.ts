@@ -99,6 +99,25 @@ function storedScoreTitles(page: Page): Promise<string[]> {
   )
 }
 
+/** #134：此刻窗口有没有焦点、页面是不是隐藏（产品读的就是这两样）。 */
+function focusProbe(page: Page): Promise<{ focused: boolean; hidden: boolean }> {
+  return page.evaluate(() => ({ focused: document.hasFocus(), hidden: document.hidden }))
+}
+
+/**
+ * #134：让页面真的失焦、但仍可见（玩家在另一个窗口做事）。Playwright 给每一页开着焦点模拟（`hasFocus()` 恒真），先用 CDP
+ * `Emulation.setFocusEmulationEnabled` 关掉，再把同一上下文里新开的一页提到前面。实测只在 `--gpu` 用的新 headless（`chromium` channel）里
+ * 真的失焦，旧 headless shell 里 `hasFocus()` 仍是 true，所以用它的用例标 `@gpu`。返回新开的那一页：关掉它、再 `bringToFront` 原页即回到焦点。
+ */
+async function moveFocusAway(page: Page): Promise<Page> {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+  const other = await page.context().newPage()
+  await other.bringToFront()
+  await expect.poll(() => focusProbe(page), { message: '探针：页面失焦且仍可见' }).toEqual({ focused: false, hidden: false })
+  return other
+}
+
 test.describe('谱面列表（#31）', () => {
   test('启动、选歌页上没有任何外部请求（联网只发生在打开列表之后）', async ({ page, baseURL }) => {
     const fake = await setup(page, baseURL)
@@ -1663,6 +1682,69 @@ test.describe('谱面列表（#31）', () => {
     await page.waitForTimeout(1500)
     expect(await storedScoreTitles(page)).toEqual([])
     expect(await lastPlayedKeys(page)).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  // #134：窗口失焦（页面仍可见：玩家在另一个窗口、另一块屏幕上做事）时电台自动照样连播。倒数开的下一局开局输入归电台自动，
+  // 过渡屏不等窗口焦点（同官方回放入口，`ReplayPlayerLoader.cs:21`），真的进到游玩、自动打完；对照见下一条（手打局照旧停在「加载已暂停」）。
+  test('#134 电台自动打完、窗口失焦：倒数开的下一局不停在「加载已暂停」，进到游玩', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    const sets = [ROAM_AUTO_SETS[0]!, ROAM_AUTO_OSU_NEXT]
+    const fake = await installFakeMirror(page, sets, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const first = Number(await current.getAttribute('data-set-id'))
+    const second = sets.find((x) => x.id !== first)!
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    // 真的失焦（不是只发一个 blur 事件）：电台自动由真实的 blur 接手。
+    await moveFocusAway(page)
+    await expect(page.getByTestId('radio-auto-hint')).toBeVisible()
+    const results = page.getByTestId('results')
+    await expect(results).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results-next-roam-countdown')).toBeVisible()
+    await expect(results).toHaveCount(0, { timeout: 15_000 })
+    expect(await focusProbe(page), '倒数走完开下一局时窗口仍然失焦').toEqual({ focused: false, hidden: false })
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    await expect(page.getByTestId('radio-auto-hint')).toBeVisible({ timeout: 10_000 })
+    await expect(results).toBeVisible({ timeout: 30_000 })
+    await expect(results).toContainText(second.title)
+    await expect(page.getByTestId('results-radio-run')).toHaveText('电台 · 自动')
+    expect(await focusProbe(page)).toEqual({ focused: false, hidden: false })
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  // #134 对照：同样失焦时，手打开的漫游一局（输入归玩家）过渡屏照旧等焦点（官方 `PlayerLoader.cs:95`、`:137`），停在「加载已暂停」；回到焦点就放行。
+  test('#134 窗口失焦时手打开局：过渡屏停在「加载已暂停」，回到焦点才放行', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const set = ROAM_AUTO_SETS[0]!
+    const fake = await installFakeMirror(page, [set], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(set.id), { timeout: 20_000 })
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    const other = await moveFocusAway(page)
+    const loader = page.getByTestId('player-loader')
+    await expect(loader).toHaveAttribute('data-loader-assembled', 'true', { timeout: 30_000 })
+    await expect(loader).toHaveAttribute('data-blocked', 'true', { timeout: 10_000 })
+    // 停留时长（1800 ms + 卡片）与去抖早已走完，仍在等。
+    await page.waitForTimeout(4000)
+    await expect(loader).toHaveAttribute('data-loader-phase', 'waiting')
+    await expect(loader).toHaveAttribute('data-blocked', 'true')
+    expect(await focusProbe(page)).toEqual({ focused: false, hidden: false })
+    await other.close()
+    await page.bringToFront()
+    await expect.poll(() => focusProbe(page)).toEqual({ focused: true, hidden: false })
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 15_000 })
+    await expect(page.getByTestId('radio-auto-hint'), '手打局电台自动关着').toHaveCount(0)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })
