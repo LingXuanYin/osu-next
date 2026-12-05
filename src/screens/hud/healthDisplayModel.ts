@@ -184,6 +184,16 @@ function finishMiss(s: HealthDisplayState, nowMs: number): void {
 }
 
 /**
+ * #121：判定被撤销（往回 seek、漫游实况局的 Backspace 回退，失误计数变小）：收掉失误显示，光晕与损伤段当场回到平常的颜色。
+ * 官方没有这一步：失败是终局，血量归零时 `finishMissDisplay` 不放回光晕（`ArgonHealthDisplay.cs:218-232` 的 `Current.Value > 0`）。有意偏离官方，见 #121。
+ */
+export function revertHealthDisplay(s: HealthDisplayState, nowMs: number): void {
+  s.missing = false
+  s.glowTrack.play(nowMs, [{ to: GLOW_BASE, dur: 0, ease: linear }])
+  s.damageTrack.play(nowMs, [{ to: BAR_WHITE, dur: 0, ease: linear }])
+}
+
+/**
  * 推进一步（`HealthDisplay.Update`，`:79-99`；`ArgonHealthDisplay.Update`，`:154-165`；`HealthChanged`，`:167-178`）。
  * `missed`：这一步里有一次「命中判定但血量减少」的失误（`onNewJudgement`，`:141-145`）。
  * `hits`：这一步里成功命中的判定数（`HealthDisplay.onNewJudgement`：`IsHit` 且不是 `IgnoreHit`，同一帧内去抖成一次闪，`Scheduler.AddOnce`）。

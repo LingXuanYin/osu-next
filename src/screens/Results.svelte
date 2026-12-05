@@ -140,7 +140,8 @@
     autoNext?: { readonly keepAuto: boolean }
     /** #87 D5：电台自动接过手的漫游一局。`mixed`：统计只算手打段（调用方已换好 `state`），页头写「手打 X / 总 Y 物件（仅计手打段）」；`auto`：页头写「电台 · 自动」。
      *  两者评级都不算数（灰牌、没有个人最佳与本地成绩卡），因为这一局不入库。缺省 = 普通的一局。 */
-    radioRun?: { readonly kind: 'mixed' | 'auto'; readonly humanJudged: number; readonly total: number }
+    /** #121：`human` 是回退过的真人局（整局的数照常，只是不入库）；`rewound` 时页头多一个「回退过 · 不计成绩」。 */
+    radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean }
     /** #87：漫游缓存里这一集的「保存到曲库」（`roamSaveStateOf`）：`none` 或缺省 = 没有这个按钮。 */
     roamSave?: RoamSaveState
     onRoamSave?: () => void
@@ -547,8 +548,10 @@
   const plateColour = $derived(radioRun !== undefined ? 'var(--text-tertiary)' : `var(${plateTokenOf(displayRank)})`)
   /** #87 D5：页头的电台标签（混合：手打 X / 总 Y；纯自动：电台 · 自动）。 */
   const radioRunLabel = $derived(
-    radioRun === undefined ? null : radioRun.kind === 'mixed' ? t(RoamStrings.resultsMixed, { human: radioRun.humanJudged, total: radioRun.total }) : t(RoamStrings.resultsAuto),
+    radioRun === undefined || radioRun.kind === 'human' ? null : radioRun.kind === 'mixed' ? t(RoamStrings.resultsMixed, { human: radioRun.humanJudged, total: radioRun.total }) : t(RoamStrings.resultsAuto),
   )
+  /** #121：回退过的一局（不入库、不进本趟平均）。 */
+  const rewoundLabel = $derived(radioRun?.rewound === true ? t(RoamStrings.resultsRewound) : null)
   /** 偏差刻度条（`deviationGauge.ts`）：catch 没有时间判定窗，不画。 */
   const gauge = $derived(blocks.gauge ? deviationGauge(hitEvents, greatWindowMs) : null)
   /** 全曲连击条（`comboTimeline.ts`）：失败的局收在失败时刻。 */
@@ -711,7 +714,13 @@
             </div>
             {#if playedOnText !== null}<p class="played-on" data-testid="results-played-on">{playedOnText}</p>{/if}
             <!-- #87 D5：电台自动接过手的一局：统计只算手打段（混合）或整局是自动（纯自动），不入库。 -->
-            {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
+            <!-- #121：回退过的一局，同一个样子的小标签，与电台标签排在同一行（页头高度不变，不压到评级牌）。 -->
+            {#if radioRunLabel !== null || rewoundLabel !== null}
+              <div class="radio-runs">
+                {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
+                {#if rewoundLabel !== null}<p class="radio-run" data-testid="results-rewound"><span class="radio-run-bar" aria-hidden="true"></span>{rewoundLabel}</p>{/if}
+              </div>
+            {/if}
           </div>
         </section>
       {/if}
@@ -1155,11 +1164,18 @@
   }
 
   /* #87 D5：电台标签：左缘一道斜切色条（漫游的主色）+ 一行小字，标明这一页的统计只算手打段（混合）或整局是自动。不画框、不发光。 */
+  .radio-runs {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: calc(var(--k) * 16);
+    margin: calc(var(--k) * 8) 0 0;
+  }
+
   .radio-run {
     display: flex;
     align-items: center;
     gap: calc(var(--k) * 8);
-    margin: calc(var(--k) * 8) 0 0;
+    margin: 0;
     color: var(--text-primary);
     font-size: calc(var(--k) * 12.5);
     font-weight: var(--font-weight-semibold);

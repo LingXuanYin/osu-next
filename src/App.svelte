@@ -58,7 +58,7 @@
   import { roamCache, setSource } from './roam/appRoamCache.ts'
   import { leaveRoam, roamPlayStarting, roamRadio } from './roam/appRadio.ts'
   import { handOffHiddenResultsToRadio } from './roam/hiddenResultsRadio.ts'
-  import { resultsStateForRun, type RadioRunSummary } from './roam/humanSegmentStats.ts'
+  import { radioRunStorable, resultsStateForRun, type RadioRunSummary } from './roam/humanSegmentStats.ts'
   // 46e：重试也是一次游玩，要写最近游玩时间——用选歌页 `start()` 同一个标记函数、写同一条记录（见 `handleResultsRetry`）。
   import { lastPlayedStore, markPlayed } from './storage/libraryFlags.ts'
   // 38 号修复轮：全局工具栏 / 点唱机 / 统一通知通道——`App.svelte` 是这三者唯一的挂载点（壳层，
@@ -260,7 +260,7 @@
         /** 30 号票：这是从排行榜点开的成绩详情页（不是刚打完的结算页）——没有「重试」。 */
         detail?: true
         /** #87 D5：电台自动接过手的漫游一局（混合 / 纯自动），结算页的标签与手打段的物件数。真人局与别的局不带。 */
-        radioRun?: { readonly kind: 'mixed' | 'auto'; readonly humanJudged: number; readonly total: number }
+        radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean }
         /** #87 D4：结算页「下一张漫游谱面」走倒数、走完自动开（`keepAuto`：下一局电台自动开着）。不带 = 不倒数。 */
         autoNext?: { readonly keepAuto: boolean }
         /** 30 号票：详情页没法重新模拟这条成绩时的说明（`statsUnavailableMessage`），`Results` 在统计区显示它、不显示靠命中事件算出的统计。 */
@@ -1890,7 +1890,7 @@
 
   function handleFinish(state: ModeRulesetScoreState, recordedReplay?: Replay, handOffTrack?: () => void, liveRun?: RadioRunSummary): void {
     const run = liveRun ?? (lastPlay?.kind === 'watch' && lastPlay.replay !== undefined ? radioRunOfReplay.get(lastPlay.replay) : undefined)
-    if (liveRun?.everAuto === true && recordedReplay !== undefined) radioRunOfReplay.set(recordedReplay, liveRun)
+    if (liveRun !== undefined && !radioRunStorable(liveRun) && recordedReplay !== undefined) radioRunOfReplay.set(recordedReplay, liveRun)
     // #17 PR-1：游玩音轨的交接放在这道 guard 之后——不是真的进结算页（屏幕早已离开游玩）时，时钟留在 `Gameplay` 手里，随卸载销毁，不会变成没人管的孤儿。
     if (screen.name !== 'play' || !handOffIfEnteringResults(screen.name, handOffTrack)) return // 前半句给类型收窄，后半句是交接的闸（`resultsTrackWiring.ts`）
     // 39c-manage 修复轮 2：离开游玩屏——若恢复挂起期间有晚到的结果，这里当场套用 + 通知
@@ -1949,11 +1949,17 @@
       ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
-      ...(run !== undefined && run.kind !== 'human' && run.human !== null ? { radioRun: { kind: run.kind, humanJudged: run.human.humanJudged, total: run.human.total } } : {}),
+      ...(run !== undefined && run.kind !== 'human' && run.human !== null
+        ? { radioRun: { kind: run.kind, humanJudged: run.human.humanJudged, total: run.human.total, ...(run.rewound ? { rewound: true } : {}) } }
+        : run !== undefined && run.rewound
+          ? { radioRun: { kind: 'human' as const, humanJudged: 0, total: 0, rewound: true } }
+          : {}),
       ...(autoNextEligible ? { autoNext: { keepAuto: endedUnderAuto } } : {}),
     }
     // #87：电台自动接过手的一局（只有漫游的一局会有）不进成绩库（决定 Q1）；漫游历史照写（`roamResults`）。
+    // #121：seek 过、回退过的一局同样不进成绩库（`radioRunStorable`）。
     const everAuto = run?.everAuto === true
+    const storable = radioRunStorable(run)
     const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run)
     // #87 D5：漫游的一局只有真人打完（自动从没接过手）才写「最近游玩」（开局时不写，见 `startRoamPlay`）。
     if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto && beatmapMd5) markPlayed(lastPlayedStore, beatmapMd5).catch(ignoreReportedStorageFailure)
@@ -1980,7 +1986,7 @@
     // 显式"保存回放"才强制写，入口是失败层的保存成绩钮，见 `handleSaveFailedScore`，21b-2）。`recordedReplay` 非空是"这确实是一次
     // 真人录制"的信号——重看/autoplay 时 `Gameplay.svelte` 的 `recorder` 恒为 null，第二个
     // 参数天然是 `undefined`，这条门槛已经自然挡掉"重放同一局又在库里多存一条"的重复记录。
-    if (recordedReplay && !state.hasFailed && beatmapMd5 && !everAuto) {
+    if (recordedReplay && !state.hasFailed && beatmapMd5 && storable) {
       pendingScoreSave = saveScore(scoreStore, {
         beatmapMd5,
         mode,

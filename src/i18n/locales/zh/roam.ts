@@ -106,6 +106,8 @@ export default {
   'roam.radio_auto.off': '电台自动：关',
   'roam.radio_auto.blocked': '当前 mod 不支持电台自动',
   'roam.radio_auto.hint': 'AUTO · 按击打键接手',
+  'roam.rewind.hint': '回退 10 秒继续',
+  'roam.results.rewound': '回退过 · 不计成绩',
   'roam.results.mixed': '手打 {human} / 总 {total} 物件（仅计手打段）',
   'roam.results.auto': '电台 · 自动',
   'roam.history.assisted': '电台辅助',

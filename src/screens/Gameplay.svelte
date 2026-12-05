@@ -109,7 +109,8 @@
   import PauseMenu from './PauseMenu.svelte'
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
-  import { radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp } from './radioAuto.ts'
+  import { playScopeFor, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+  import RewindHint from './RewindHint.svelte'
   import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
   import type { JudgementResult } from '../scoring/judgementResult.ts'
   import FailMenu from './FailMenu.svelte'
@@ -128,7 +129,7 @@
   import { skipIntroTargetMs } from './skipOverlay/skipIntroTarget.ts'
   // 37c：尾声跳过——同一个组件，出现与放行条件在 `skipOutro.ts`（规则表在它的头注释里）。
   import { decideOutro, outroSkipOverlayParams } from './skipOverlay/skipOutro.ts'
-  import { MODIFIER_KEYS, resolveGlobalBindings, slotMatchesExactModifiers, type PhysicalKey, type RulesetKeyBindingOverrides } from '../settings/keybinds.ts'
+  import { MODIFIER_KEYS, resolveGlobalBindings, resolveRulesetBindings, slotMatchesExactModifiers, type PhysicalKey, type RulesetKeyBindingOverrides } from '../settings/keybinds.ts'
   import { physicalKeyFromKeyboardEvent, physicalKeyFromMouseButton } from '../settings/inputEvents.ts'
   import { pressedKeysOf } from './songSelectKeys.ts'
   // 25 号票：录制 / 回放 / autoplay——见文件底部"25 号票接线"一节的完整论证。
@@ -157,7 +158,7 @@
   import type { ComposedSkin } from '../skin/import/ComposedSkin.ts'
   import { buildBeatmapSkinLayer } from '../skin/import/index.ts'
   import { applyHitSoundSettings } from '../audio/applyHitSoundSettings.ts'
-  import { CATCHING_UP_THRESHOLD_MS, MAX_CATCH_UP_MS, catchUp, performSeek } from './gameplaySeek.ts'
+  import { CATCHING_UP_THRESHOLD_MS, MAX_CATCH_UP_MS, catchUp, performSeek, type RequestSeekResult } from './gameplaySeek.ts'
   // 36b 号票：故事板真正接入游玩——见文件底部"36b 号票接线"一节。`loadStoryboard`/`isPassingHealth`/
   // `StoryboardSamplePlayer`/`collectStoryboardSamples`/
   // 全部来自 36 号票已经造好、此前零调用点的 `src/storyboard/`（见
@@ -418,10 +419,25 @@
     if (radioArbiter.judgementAssisted()) result.autoAssisted = true
     radioJudgements.push(result)
   }
+  /** #121：这一局在自动在手时 seek 过 / 按 Backspace 回退过。两者都让这一局不进成绩库、不交偏移点（`radioRunStorable`）。 */
+  let radioEverSeeked = false
+  let radioRewound = false
+  /** #121：这一局能不能进成绩库、交偏移点、点失败层的保存钮：自动没接过手、没 seek 过、没回退过。没有裁决的局照旧。 */
+  function radioRunStorableNow(): boolean {
+    return radioArbiter === null || (!radioArbiter.everAuto && !radioEverSeeked && !radioRewound)
+  }
   /** 结算交给 `onFinish` 的第四个参数：没有裁决的局不传。 */
   function radioRunSummary(state: ModeRulesetScoreState): RadioRunSummary | undefined {
     if (radioArbiter === null) return undefined
-    return summarizeRadioRun({ mode: beatmap.general.mode, everAuto: radioArbiter.everAuto, endedUnderAuto: radioArbiter.state === 'auto', judgements: radioJudgements, hitEvents: state.hitEvents })
+    return summarizeRadioRun({
+      mode: beatmap.general.mode,
+      everAuto: radioArbiter.everAuto,
+      endedUnderAuto: radioArbiter.state === 'auto',
+      judgements: radioJudgements,
+      hitEvents: state.hitEvents,
+      everSeeked: radioEverSeeked,
+      rewound: radioRewound,
+    })
   }
 
   // ---- 36b 号票：故事板——见文件底部"36b 号票接线"一节。----
@@ -723,8 +739,8 @@
   /** 09b：这一局的「交一个点」记录器（建时钟时建）；离开游玩的三条路径（通关、退出、重开）各调一次 `submitOffsetPoint`。 */
   let offsetRecorder: RunOffsetRecorder | null = null
   function submitOffsetPoint(): void {
-    // #87：电台自动接过手的一局不交点（`live && !everAuto`）：自动的判定偏移恒为 0，会把建议偏移拉向 0。
-    if (radioArbiter?.everAuto) return
+    // #87：电台自动接过手的一局不交点（`live && !everAuto`）：自动的判定偏移恒为 0，会把建议偏移拉向 0。#121：seek 过、回退过的同样不交。
+    if (!radioRunStorableNow()) return
     offsetRecorder?.submit(scoreState?.hitEvents ?? [])
   }
   let pixiApp: PixiAppHandle | null = null
@@ -1260,11 +1276,18 @@
         menuSelection = null
         // 21b-2：官方 `SaveFailedScoreButton.load` 在失败层建立时先查这一局是否已入库（`:75-80`）；没有保存回调（没有录制，或调用方没传）时不可用。
         // #87：电台自动接过手的一局不进成绩库（决定 Q1），保存钮不可用。
-        saveState = initialSaveButtonState({ canSave: onSaveFailedScore !== undefined && recorder !== null && !(radioArbiter?.everAuto ?? false), alreadySaved: savedFailure !== null })
+        // #121：seek 过、回退过的一局同样不进成绩库。
+        saveState = initialSaveButtonState({ canSave: onSaveFailedScore !== undefined && recorder !== null && radioRunStorableNow(), alreadySaved: savedFailure !== null })
         break
       // 'hidePauseMenu'/'hideResumeGate' 没有独立动作要做——`playState` 的变化本身已经通过模板的 `{#if}` 驱动 overlay 组件的显隐。
       case 'hidePauseMenu':
       case 'hideResumeGate':
+        break
+      case 'cancelFailSequence':
+        cancelFailSequence()
+        break
+      case 'rewindRun':
+        rewindRun()
         break
       case 'quitRun':
         // 27-3：观看中按返回键直接离开，去处与暂停菜单「退出」相同（官方 `PerformExit`，`Player.cs:668-700`；第一阶段审查裁定 1）。
@@ -1433,6 +1456,103 @@
     failVisualHud = content
     scene.backdrop.setFailFactor(failBackdropFactorAt(elapsedMs))
     failVisualRedFlashAlpha = terminal ? 0 : failRedFlashAlphaWhen(failRedFlashEnabled, elapsedMs)
+  }
+
+  /**
+   * #121：撤掉实况失败演出（`startFailSequence` 做过的每一样倒着来），回到失败之前的样子：定时器、失败音效、画面三处与背景乘子、物件掉落、
+   * 循环音的封禁、滤波与音量（音高斜坡：失败演出中时钟在走，这里零长斜坡撤掉；失败层上时钟已停，随后的 seek、恢复经 `AudioClock.play` 重起，斜坡不在）。
+   * 有意偏离官方，见 #121：官方失败是终局（`Player.cs:989-1025`，`FailAnimationContainer.cs`），没有撤销演出这回事。
+   */
+  function cancelFailSequence(): void {
+    clearTimeout(failAnimationTimeoutHandle)
+    stopLiveFailSound()
+    failVisualStartMs = null
+    failVisualTerminal = false
+    failVisualHud = null
+    failVisualRedFlashAlpha = 0
+    scene?.setFailContent(null)
+    scene?.backdrop.setFailFactor(1)
+    failDropStartTrackMs = null
+    renderer?.setFailDrop?.(null)
+    samplePlayer.setLoopsSuppressed(false)
+    if (clock && failLowpass && failHighpass) {
+      resetFailAudioSequence(
+        clock,
+        { lowpassFrequency: failLowpass.frequency, highpassFrequency: failHighpass.frequency },
+        audioManager.context.currentTime,
+        { rate: ruleset ? ruleset.getGameplayRate() : clock.currentRate, volume: liveFailPreVolume, lowpassHz: restLowpassHz, highpassHz: restHighpassHz },
+      )
+    }
+  }
+
+  /** #121：回退的落点（此刻 − 10 秒，下限是跳过前奏的落点）；没得退时为 null。 */
+  function rewindTargetNow(): number | null {
+    if (!clock) return null
+    return rewindTargetMs(clock.getCurrentTimeMs(), rewindFloorMs(gameplayStartTimeForRun()))
+  }
+
+  /** #121：Backspace 回退 10 秒：经同一条 seek 路径（`requestSeek`）把判定、血量、失败闩锁退到落点，裁决、录制、手打段统计跟着截到落点（`radioSeek`）。 */
+  function rewindRun(): void {
+    const target = rewindTargetNow()
+    if (target === null) return
+    radioRewound = true
+    radioSeek(target)
+  }
+
+  /**
+   * #121：漫游实况局的 seek（自动在手时的方向键、进度条，以及 Backspace 回退）。走观看局同一个 `requestSeek`；
+   * 往回（ruleset 真的退了）时手打段统计截掉撤销的判定、录制截到落点、裁决按落点重新推导（`RadioArbiter.seekTo`）；
+   * 前跳且自动在手时 ruleset 不动，帧循环经裁决按各帧时刻追（`feedsForward`），中间的物件由自动判定。
+   */
+  function radioSeek(targetMs: number): void {
+    const arb = radioArbiter
+    if (arb === null) return
+    const result = requestSeek(targetMs, arb.state === 'auto')
+    if (result === null) return
+    meterSeekSerial += 1 // 同观看局：每次 seek 清误差条（`HitErrorMeter.cs:45-46`）
+    if (!result.rulesetMoved) return
+    if (result.revertedJudgements > 0) radioJudgements.splice(radioJudgements.length - result.revertedJudgements)
+    recorder?.truncateAfter(result.trackTimeMs)
+    arb.seekTo(result.trackTimeMs)
+  }
+
+  /** #121：自动在手时能不能 seek（方向键、进度条）。 */
+  function radioSeekAllowed(): boolean {
+    return radioAvailability === 'available' && radioAutoState === 'auto' && playState === 'playing'
+  }
+
+  function onRadioProgressSeek(timeMs: number): void {
+    if (!radioSeekAllowed()) return
+    radioEverSeeked = true
+    radioSeek(timeMs)
+  }
+
+  /** 这一局的游玩键（seek 键、Backspace 与它撞上时让给游玩；mania 按舞台拆分取作用域，同 `mania/input.ts`）。 */
+  function currentPlayKeys() {
+    const split = beatmap.general.mode === 'mania' ? (ruleset as { stageSplit?: { perStageColumns: number; stageCount: number } } | null)?.stageSplit : undefined
+    return resolveRulesetBindings(playScopeFor(beatmap.general.mode, split), getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+  }
+
+  /** #121：漫游实况局的 Backspace 回退与自动在手时的 seek 键。文字框有焦点时不管（不抢焦点、不吃键）。返回 true 表示已处理。 */
+  function handleRadioSeekKeydown(e: KeyboardEvent, key: PhysicalKey): boolean {
+    if (radioAvailability !== 'available' || e.metaKey) return false
+    const target = e.target
+    const textInputFocused = target instanceof HTMLElement && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable)
+    const pressed = pressedKeysOf(heldKeys, key, e)
+    if (key === 'backspace') {
+      const rewind = rewindKeyAction({ trigger: key, pressed, available: true, playState, textInputFocused, playKeys: currentPlayKeys(), targetMs: rewindTargetNow() })
+      if (!rewind) return false
+      e.preventDefault()
+      if (!e.repeat) dispatch({ type: 'rewind' })
+      return true
+    }
+    if (textInputFocused || !radioSeekAllowed()) return false
+    const action = radioSeekKeyAction(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), currentPlayKeys())
+    if (action === null) return false
+    e.preventDefault()
+    radioEverSeeked = true
+    radioSeek(seekTargetMs(trackTimeMs, keyboardSeekAmount(action === 'seekReplayBackward' ? -1 : 1, 1), menuPlayableBounds.endMs))
+    return true
   }
 
   /** 21b-1：露出中的菜单按 id 触发按钮（官方 `AddButton` 的 `action?.Invoke(); Hide();`，`GameplayMenuOverlay.cs:199-203`）。
@@ -1645,6 +1765,7 @@
     }
     if (key && handleSaveReplayKeydown(e, key)) return
     if (key && handleRadioAutoKeydown(e, key)) return
+    if (key && handleRadioSeekKeydown(e, key)) return
     if (key && handleScrollSpeedKeydown(e, key)) return
     if (key && handleHudKeydown(e, key)) return
     handleSkipKeydown(e)
@@ -2453,13 +2574,13 @@
    * 回放/暂停态三条分支），本函数现在只做"从组件 `$state` 读入参、把返回值写回 `$state`"这一层
    * 胶水,不再自己判断方向分支。
    */
-  function requestSeek(targetMs: number): void {
+  function requestSeek(targetMs: number, feedsForward = false): RequestSeekResult | null {
     const result = performSeek(
-      // 48l：挂着回放往回 seek 时，按键计数器随回放游标退回落点。
-      { clock, ruleset, replayPlayer, samplePlayer, currentPlayfieldTimeMs: playfieldTimeMs, keyCounter: keyCounterStore },
+      // 48l：挂着回放往回 seek 时，按键计数器随回放游标退回落点。#121：电台自动在手的前跳同挂着回放（`feedsForward`，见 `radioSeek`）。
+      { clock, ruleset, replayPlayer, feedsForward, samplePlayer, currentPlayfieldTimeMs: playfieldTimeMs, keyCounter: keyCounterStore },
       targetMs,
     )
-    if (!result) return
+    if (!result) return null
     // 327：观看（回放与自动播放，`replayPlayer` 只在观看时有）里每一次 seek 清误差条的线与攒着的判定，同官方 `HitErrorMeter.cs:45-46` 的 `OnSeek += Clear`（前跳落点在追帧里，判定要攒到追上）。
     // 普通游玩里能走到这里的只有跳过前奏（它在 `performIntroSkip` 里另外递增）和测试钩子 `__owRequestSeek`；钩子的 seek 不清，`07b-hud-argon` 的误差条用例依赖这一点。
     if (replayPlayer !== null) meterSeekSerial += 1
@@ -2485,6 +2606,7 @@
     // 回到 `playing` 继续游玩。不改 `gameplaySeek.ts`（不在本票文件所有权内）——这里只是在拿到
     // seek 结果之后追加一次状态机检查。
     if (playState === 'resultsPending' && ruleset && !ruleset.isComplete()) dispatch({ type: 'incomplete' })
+    return result
   }
 
   /**
@@ -3638,14 +3760,15 @@
       onTopRightBottom={primary ? (units) => (hudTopRightBottom = units) : undefined}
       onBottomRightLift={primary ? (units) => (hudBottomRightLift = units) : undefined}
       songProgress={{
-        interactive: isWatching,
+        // #121：漫游实况局电台自动在手时进度条可拖（同观看局）。
+        interactive: isWatching || (radioAutoState === 'auto' && playState === 'playing'),
         progress: watchProgressValue,
         audioProgress: watchAudioProgressValue,
         firstHitMs: menuPlayableBounds.startMs,
         lastHitMs: menuPlayableBounds.endMs,
         timeMs: trackTimeMs,
         objects: hudGraphObjects,
-        onSeek: onWatchProgressSeek,
+        onSeek: isWatching ? onWatchProgressSeek : onRadioProgressSeek,
       }}
       shown={showHud}
       playfieldLayerShown={!cinemaOn}
@@ -3763,6 +3886,7 @@
   {/if}
 
   <RadioAutoHint shown={radioAutoState === 'auto' && playState === 'playing'} />
+  <RewindHint shown={radioAvailability === 'available' && (playState === 'failing' || playState === 'failed')} />
 
   {#if playState === 'paused'}
     <PauseMenu

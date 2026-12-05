@@ -10,7 +10,7 @@ import { ScoreRank } from '../scoring/rank.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
 import { generateOsuAutoplayFrames } from '../replay/autoplay/osu.ts'
 import { attachRadioArbiter, type RadioArbiter } from '../replay/radioArbiter.ts'
-import { classifyRadioRun, countObjects, humanSegmentStats, resultsStateForRun, summarizeRadioRun } from './humanSegmentStats.ts'
+import { classifyRadioRun, countObjects, humanSegmentStats, resultsStateForRun, summarizeRadioRun, radioRunStorable } from './humanSegmentStats.ts'
 
 function j(type: HitResult, maxResult: HitResult, assisted: boolean): JudgementResult {
   const r = createJudgementResult({ type, maxResult })
@@ -143,4 +143,21 @@ ${[1000, 1500, 2000, 2500, 3000, 3500].map((t) => `256,192,${t},1,0,0:0:0:0:`).j
   assert.equal(run.human!.scoreResultCounts.get(HitResult.Miss), 1)
   assert.equal(run.human!.hitEvents.length, 1)
   assert.ok(state.accuracy > 0.8, `整局的准确率 ${state.accuracy} 含自动打的五个`)
+})
+
+test('#121 入库的门：自动接过手、seek 过、回退过的一局都不入库；三样都没有的才入库（摘要里显式带着，不靠「seek 要先切自动」推断）', () => {
+  const base = { mode: 'osu' as const, everAuto: false, endedUnderAuto: false, judgements: MIXED.filter((r) => r.autoAssisted !== true), hitEvents: [] }
+  const plain = summarizeRadioRun(base)
+  assert.equal(plain.everSeeked, false)
+  assert.equal(plain.rewound, false)
+  assert.equal(radioRunStorable(plain), true)
+  assert.equal(radioRunStorable(undefined), true, '不是漫游的一局照旧')
+  assert.equal(radioRunStorable(summarizeRadioRun({ ...base, everAuto: true })), false)
+  const seeked = summarizeRadioRun({ ...base, everSeeked: true })
+  assert.equal(seeked.everSeeked, true)
+  assert.equal(radioRunStorable(seeked), false)
+  const rewound = summarizeRadioRun({ ...base, rewound: true })
+  assert.equal(rewound.rewound, true)
+  assert.equal(rewound.kind, 'human', '回退过的真人局仍是真人局（整局的数照常，只是不入库）')
+  assert.equal(radioRunStorable(rewound), false)
 })

@@ -7,7 +7,7 @@
   import { onMount } from 'svelte'
   import { t } from '../../i18n/index.ts'
   import { GameplayStrings } from '../../i18n/strings/gameplay.ts'
-  import { createHealthDisplay, startInitialAnimation, stepHealthDisplay } from './healthDisplayModel.ts'
+  import { createHealthDisplay, revertHealthDisplay, startInitialAnimation, stepHealthDisplay } from './healthDisplayModel.ts'
   import { HEALTH, HEALTH_LINE, PLACEMENTS, placementStyle, type Placement } from './hudLayout.ts'
 
   interface Props {
@@ -17,12 +17,14 @@
     missCount: number
     /** 自上次以来成功命中的判定数，每次递增（官方 `HealthDisplay.onNewJudgement`：`IsHit` 且不是 `IgnoreHit` 时 `Flash`）。 */
     hitCount?: number
+    /** #121：判定被撤销（往回 seek、回退）的次数，每次递增：变了就收掉失误显示（`revertHealthDisplay`）。 */
+    reverts?: number
     /** 皮肤布局 JSON 给的位置（39i）；省略用官方 Argon 默认位置。 */
     placement?: Placement | null
     /** 血条线（`ArgonSkin.cs:178-184`）是血条 / 分数 / 准确率这一组的衬底，组里有旧版件时不画（39i）。 */
     showLine?: boolean
   }
-  let { health, missCount, hitCount = 0, placement = null, showLine = true }: Props = $props()
+  let { health, missCount, hitCount = 0, reverts = 0, placement = null, showLine = true }: Props = $props()
 
   const R = HEALTH.radius
   const SPAN = HEALTH.width - 2 * R
@@ -39,14 +41,20 @@
 
   let seenMisses = 0
   let seenHits = 0
+  let seenReverts = 0
   onMount(() => {
     // 初始值：官方 `PlayInitialIncreaseAnimation` 默认真（`HealthDisplay.cs:105-123`）：从 0 起每 150 ms 涨 0.05、每步闪一次，血量第一次变化时结束；时钟是墙钟（官方也没接游玩时钟，`:107` 的 TODO）。
     seenMisses = missCount
     seenHits = hitCount
+    seenReverts = reverts
     let last = performance.now()
     startInitialAnimation(display, last, health)
     let frame = requestAnimationFrame(function tick(now: number) {
       const missed = missCount !== seenMisses
+      if (reverts !== seenReverts) {
+        seenReverts = reverts
+        revertHealthDisplay(display, now)
+      }
       const hits = hitCount - seenHits
       seenMisses = missCount
       seenHits = hitCount

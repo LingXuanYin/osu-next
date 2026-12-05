@@ -1322,6 +1322,203 @@ test.describe('谱面列表（#31）', () => {
     })
   }
 
+  // ---- #121：电台自动在手时 seek（方向键、进度条），Backspace 回退 10 秒（游玩中、失败演出中、失败层上） ----
+  // 谱面同 #87（`ROAM_AUTO_SETS`：HP 10，零输入两三个 Miss 就失败）。`@gpu`：接手要卡在物件前几十毫秒，同上。
+
+  /** 开一局指定模式的漫游实况局，等到 `playing`；返回读数小工具。 */
+  async function startRoamRun(page: Page, baseURL: string, index: number, ctrl: string | null) {
+    const set = ROAM_AUTO_SETS[index]!
+    const fake = await installFakeMirror(page, ROAM_AUTO_SETS, new URL(baseURL).origin)
+    await gotoMainMenuInitial(page)
+    if (ctrl !== null) {
+      await revealToolbar(page)
+      await page.keyboard.press(ctrl)
+    }
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(set.id), { timeout: 20_000 })
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    const gameplay = page.getByTestId('gameplay')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const trackTime = (): Promise<number> => page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
+    const waitTrack = (t: number, timeout = 20_000) =>
+      page.waitForFunction((at) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= at, t, { polling: 'raf', timeout })
+    const score = () =>
+      page.evaluate(() => {
+        const s = (
+          window as unknown as {
+            __owGameplayRuleset: () => { getScoreState(): { judgedCount: number; hasFailed: boolean; health: number; hitEvents: readonly { timeOffsetMs: number }[]; scoreResultCounts: ReadonlyMap<number, number> } }
+          }
+        )
+          .__owGameplayRuleset()
+          .getScoreState()
+        return { judged: s.judgedCount, failed: s.hasFailed, health: s.health, offsets: s.hitEvents.map((e) => e.timeOffsetMs), misses: s.scoreResultCounts.get(1) ?? 0 }
+      })
+    return { set, fake, gameplay, trackTime, waitTrack, score }
+  }
+
+  test('#121 osu!：电台自动在手时 ←/→ 与进度条 seek：仍是自动、落点之前的物件撤销又由自动重打、没有 Miss；击打键照常接手；这一局不进成绩库', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const { set, fake, trackTime, waitTrack, score } = await startRoamRun(page, baseURL!, 0, null)
+    const hint = page.getByTestId('radio-auto-hint')
+    const hudRoot = page.getByTestId('hud-root').first()
+    // 真人在手：进度条不可点（HUD 根不接指针）。
+    await expect(hudRoot).toHaveAttribute('data-hit-inert', '')
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await expect(hint).toBeVisible()
+    await expect(hudRoot, '自动在手：进度条可拖').not.toHaveAttribute('data-hit-inert', '')
+    await waitTrack(ROAM_AUTO_OBJECT_TIMES[5]! + 200)
+    const before = await score()
+    expect(before.judged).toBe(6)
+
+    // ←：往回 5 秒（钳到 0）。判定撤到落点，仍是自动。
+    await page.keyboard.press('ArrowLeft')
+    const backAt = await trackTime()
+    const back = await score()
+    test.info().annotations.push({ type: 'back', description: JSON.stringify({ at: backAt, ...back }) })
+    expect(backAt).toBeLessThan(ROAM_AUTO_OBJECT_TIMES[2]!)
+    expect(back.judged).toBeLessThan(before.judged)
+    await expect(hint).toBeVisible()
+    // →：往前 5 秒，中间的物件由自动按各自的时刻判定（追帧），没有 Miss。
+    await waitTrack(backAt + 300)
+    await page.keyboard.press('ArrowRight')
+    await waitTrack(ROAM_AUTO_OBJECT_TIMES[6]! + 100)
+    // 前跳只跳音轨，playfield 由帧循环按帧追上来（每帧有预算）：等追上再读。
+    await expect.poll(async () => (await score()).judged, { timeout: 5000 }).toBeGreaterThanOrEqual(7)
+    const fwd = await score()
+    test.info().annotations.push({ type: 'forward', description: JSON.stringify({ at: await trackTime(), ...fwd }) })
+    expect(fwd.failed).toBe(false)
+    expect(fwd.misses, '前跳跨过的物件由自动判定').toBe(0)
+    expect(fwd.judged).toBeGreaterThanOrEqual(7)
+    expect(fwd.offsets.every((o) => o === 0)).toBe(true)
+    await expect(hint).toBeVisible()
+
+    // 进度条：点最左边一段，往回跳；仍是自动。
+    const bar = page.getByTestId('watch-progress').first()
+    const box = (await bar.boundingBox())!
+    const beforeClick = await trackTime()
+    await page.mouse.click(box.x + box.width * 0.02, box.y + box.height / 2)
+    // 进度条的 seek 排在下一帧（`WatchProgress` 的 `requestSeekAt`）：等它落下。
+    await expect.poll(trackTime, { timeout: 5000 }).toBeLessThan(beforeClick - 1000)
+    const clickedAt = await trackTime()
+    test.info().annotations.push({ type: 'bar', description: `${beforeClick.toFixed(0)} → ${clickedAt.toFixed(0)}` })
+    await expect(hint).toBeVisible()
+    expect((await score()).failed).toBe(false)
+
+    // 接手：某个物件之前约 60 ms 按 Z，这一下是真人判定（偏移不是 0）。
+    const nextObject = ROAM_AUTO_OBJECT_TIMES.find((t) => t > clickedAt + 600)!
+    await waitTrack(nextObject - 70, 10_000)
+    await page.keyboard.down('z')
+    await page.waitForTimeout(20)
+    await page.keyboard.up('z')
+    await expect(hint).toHaveCount(0)
+    await waitTrack(nextObject + 200, 10_000)
+    const taken = await score()
+    test.info().annotations.push({ type: 'takeover', description: JSON.stringify({ object: nextObject, ...taken }) })
+    expect(taken.misses).toBe(0)
+    expect(taken.offsets.at(-1), '接手的这一下是真人打的').not.toBe(0)
+
+    // F8 交回自动打完：结算页标「电台」，不进成绩库。
+    await page.keyboard.press('F8')
+    await expect(hint).toBeVisible()
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results-radio-run')).toBeVisible()
+    await expect(page.getByTestId('results-hero-plate')).toHaveAttribute('data-unranked', 'true')
+    await page.waitForTimeout(1500)
+    expect(await storedScoreTitles(page)).not.toContain(set.title)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#121 mania：零输入失败 → 失败演出中按 Backspace → 回到游玩、血量是落点那一刻的值；打完的结算页标「回退过 · 不计成绩」，不进成绩库，巡航记录列出这一局', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const { set, fake, gameplay, trackTime, waitTrack, score } = await startRoamRun(page, baseURL!, 3, 'Control+4')
+    const rewindHint = page.getByTestId('rewind-hint')
+    await expect(rewindHint).toHaveCount(0)
+    // 游玩中没有常驻提示；零输入打到失败。
+    await expect(gameplay).toHaveAttribute('data-play-state', 'failing', { timeout: 20_000 })
+    await expect(rewindHint).toBeVisible()
+    await expect(rewindHint).toContainText('Backspace')
+    await expect(rewindHint).toContainText('回退 10 秒继续')
+    const failed = await score()
+    test.info().annotations.push({ type: 'failed', description: JSON.stringify({ at: await trackTime(), ...failed }) })
+    expect(failed.failed).toBe(true)
+
+    // Backspace 吃掉默认行为、不动焦点。
+    const focusedBefore = await page.evaluate(() => document.activeElement?.tagName ?? null)
+    await page.keyboard.press('Backspace')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing')
+    await expect(rewindHint).toHaveCount(0)
+    await expect(page.getByTestId('fail-menu')).toHaveCount(0)
+    expect(await page.evaluate(() => document.activeElement?.tagName ?? null)).toBe(focusedBefore)
+    const rewound = await score()
+    const rewoundAt = await trackTime()
+    test.info().annotations.push({ type: 'rewound', description: JSON.stringify({ at: rewoundAt, ...rewound }) })
+    // 此刻不到 10 秒，落点是下限（跳过前奏的落点，第一个物件之前）：一个判定都没有，血量满。
+    expect(rewound.failed).toBe(false)
+    expect(rewound.judged).toBe(0)
+    expect(rewound.health).toBe(1)
+    expect(rewoundAt).toBeLessThan(ROAM_AUTO_OBJECT_TIMES[0]!)
+    // 时钟在走（音轨恢复、失败减速撤掉）。
+    await waitTrack(rewoundAt + 500, 5000)
+
+    // 交给自动，最后一个物件真人接手打完（这一局由人打完）。
+    await page.keyboard.press('F8')
+    await expect(page.getByTestId('radio-auto-hint')).toBeVisible()
+    const last = ROAM_AUTO_OBJECT_TIMES.at(-1)!
+    await waitTrack(last - 70, 20_000)
+    await page.keyboard.down('d')
+    await page.waitForTimeout(20)
+    await page.keyboard.up('d')
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('results-rewound')).toHaveText('回退过 · 不计成绩')
+    await expect(page.getByTestId('results-hero-plate')).toHaveAttribute('data-unranked', 'true')
+    await page.waitForTimeout(1500)
+    expect(await storedScoreTitles(page)).not.toContain(set.title)
+    // 由人打完：本趟算一首、巡航记录列出（不进平均）。
+    await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*1\s*$/)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#121 osu!：失败层上显示回退提示，按 Backspace 撤掉失败层回到游玩；文字框有焦点时不响应', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const { fake, gameplay, trackTime, waitTrack, score } = await startRoamRun(page, baseURL!, 0, null)
+    await expect(page.getByTestId('fail-menu')).toBeVisible({ timeout: 25_000 })
+    await expect(gameplay).toHaveAttribute('data-play-state', 'failed')
+    const rewindHint = page.getByTestId('rewind-hint')
+    await expect(rewindHint).toBeVisible()
+    // 文字框有焦点：不回退（临时塞一个输入框进来）。
+    await page.evaluate(() => {
+      const input = document.createElement('input')
+      input.id = 'iv-probe-input'
+      document.body.append(input)
+      input.focus()
+    })
+    await page.keyboard.press('Backspace')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'failed')
+    await page.evaluate(() => document.getElementById('iv-probe-input')?.remove())
+    const failedAt = await trackTime()
+    await page.keyboard.press('Backspace')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing')
+    await expect(page.getByTestId('fail-menu')).toHaveCount(0)
+    await expect(rewindHint).toHaveCount(0)
+    const back = await score()
+    const backAt = await trackTime()
+    test.info().annotations.push({ type: 'rewound', description: JSON.stringify({ failedAt, at: backAt, ...back }) })
+    expect(back.failed).toBe(false)
+    expect(backAt).toBeLessThan(failedAt)
+    // 时钟恢复（失败层上时钟是停的）。
+    await waitTrack(backAt + 500, 5000)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   // #87 D4：电台自动在手时结束的一局：结算页「下一张」走 2.5 s 倒数，走完自动开下一张，下一局电台自动开着；纯自动的一局标「电台 · 自动」。
   test('#87 电台自动打完：结算页倒数后自动开下一张，下一局电台自动开着', { tag: '@gpu' }, async ({ page, baseURL }) => {
     test.setTimeout(120_000)

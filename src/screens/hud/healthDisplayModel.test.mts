@@ -8,7 +8,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHealthDisplay, dampContinuously, stepHealthDisplay } from './healthDisplayModel.ts'
+import { createHealthDisplay, dampContinuously, revertHealthDisplay, stepHealthDisplay } from './healthDisplayModel.ts'
 import { failingLayerShown, failingTargetAlpha, stepFailingAlpha } from './failingLayer.ts'
 
 test('DampContinuously：每过一个半衰期，离目标的距离减半', () => {
@@ -81,4 +81,17 @@ test('红边显示条件：掉血式血量处理 + 设置开 + 显示血量；ta
   assert.equal(failingLayerShown({ mode: 'taiko', setting: true, showHealth: true }), false)
   assert.equal(failingLayerShown({ mode: 'osu', setting: false, showHealth: true }), false)
   assert.equal(failingLayerShown({ mode: 'osu', setting: true, showHealth: false }), false)
+})
+
+// #121：漫游实况局失败之后按 Backspace 回退，血量从 0 回到落点的值。官方失败是终局：血量归零时 `finishMissDisplay` 不把光晕放回（`ArgonHealthDisplay.cs:218-232` 的 `Current.Value > 0`），
+// 光晕就一直是红的。回退撤掉判定时（失误计数变小）把失误显示收掉，光晕与损伤段回到平常的颜色。有意偏离官方，见 #121。
+test('#121 回退撤掉判定：归零后一直红着的光晕回到平常的颜色，损伤段回到白', () => {
+  const s = createHealthDisplay(1)
+  run(s, 0, 0, 1200, 0)
+  assert.ok(s.glow.red > 0.9, '血量归零：光晕停在红')
+  revertHealthDisplay(s, 1200)
+  run(s, 1, 1200, 1300)
+  assert.equal(s.missing, false)
+  assert.deepEqual(s.glow, { base: 1, white: 0, red: 0 })
+  assert.deepEqual(s.damageColour, [255, 255, 255])
 })

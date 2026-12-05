@@ -273,6 +273,7 @@
   let average = $state(0)
   let missCount = $state(0)
   let hitCount = $state(0)
+  let revertCount = $state(0)
   let seenSeek = untrack(() => seekSerial)
 
   $effect(() => {
@@ -290,6 +291,7 @@
       if (feed.feed(events, now, behind)) changed = true
       if (missCount !== feed.misses) missCount = feed.misses
       if (hitCount !== feed.hits) hitCount = feed.hits
+      if (revertCount !== feed.reverts) revertCount = feed.reverts
       if (changed) {
         lines = [...feed.meter.lines]
         average = feed.meter.average
@@ -322,7 +324,7 @@
     {#if component.family === 'legacy' && kit?.health}
       <LegacyHealthDisplay health={score.health} kit={kit.health} {hitCount} {placement} />
     {:else}
-      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} {placement} showLine={false} />
+      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} reverts={revertCount} {placement} showLine={false} />
     {/if}
   {:else if component.role === 'keyCounter'}
     <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} {placement} legacy={component.family === 'legacy' ? (kit?.keys ?? undefined) : undefined} />
@@ -355,7 +357,7 @@
       {/each}
     {/if}
     {#if healthFamily === 'builtin'}
-      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} placement={plan.health.placement} showLine={showDecor} />
+      <ArgonHealthDisplay health={score.health} {missCount} {hitCount} reverts={revertCount} placement={plan.health.placement} showLine={showDecor} />
     {/if}
     {#if scoreFamily === 'builtin'}
       <ArgonScoreCounter value={score.totalScore} placement={plan.score.placement} />
