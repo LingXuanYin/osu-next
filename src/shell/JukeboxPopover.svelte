@@ -743,8 +743,10 @@
 
   .track-title {
     box-sizing: border-box;
-    height: calc(var(--s1) * 40);
-    margin: 0;
+    /* #136：文字贴底，字形盒下缘超出 40 的框；框往下加高 `--glyph-bleed`、内边距垫回、负外边距收回，文字位置与占位不变。 */
+    height: calc(var(--s1) * 40 + var(--glyph-bleed));
+    margin: 0 0 calc(var(--glyph-bleed) * -1);
+    padding-bottom: var(--glyph-bleed);
     display: flex;
     align-items: flex-end;
     justify-content: center;

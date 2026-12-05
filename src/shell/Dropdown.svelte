@@ -553,6 +553,9 @@
   .dd-value,
   .dd-term {
     text-overflow: ellipsis;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   .dd-sizer {
@@ -862,6 +865,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* #136：纵向让出 `--glyph-bleed`（定义处有原因），版面高度与位置不变。 */
+    padding-block: var(--glyph-bleed);
+    margin-block: calc(var(--glyph-bleed) * -1);
   }
 
   /* 悬停时左侧的小箭头（ChevronRight，大小 8，左右边距 3，偏移 −3）：悬停 400 ms OutQuint 淡入并移到 0，离开 200 ms 淡出（线性）并以 In 移回 −3（`OsuDropdown.cs:287-337`）。

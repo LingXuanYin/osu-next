@@ -1115,6 +1115,11 @@
     line-height: 1.12;
     letter-spacing: -0.01em;
     overflow-wrap: anywhere;
+    /* #136：两行截断（line-clamp）的标题，裁切边上下各让出一截、负外边距收回，版面不变。上缘让满 `--glyph-bleed`；
+     * 下缘只让 0.12em：下面是被截掉的第三行，它的字形墨迹从行顶往下约 0.15em 才开始（中文；拉丁大写更低），让得更多第三行的顶就露出来了。
+     * 0.12em 盖住第二行字形盒的下缘超出（审计读数 0.115em）。 */
+    padding-block: var(--glyph-bleed) 0.12em;
+    margin-block: calc(var(--glyph-bleed) * -1) -0.12em;
   }
 
   .rs-byline {

@@ -2266,6 +2266,10 @@
 
   --line-height-tight: 1.2; /* 无官方对应，标题类通用惯例 */
   --line-height-normal: 1.5;
+  /* #136 单行截断文字的纵向余量。`overflow: hidden` 会连纵向一起裁，而中文字形盒（Noto Sans SC 的 ascent + descent 约 1.45em）高过 1.0–1.3 的紧行高，
+   * 上下各被切掉 1–3 px。截断容器上写 `padding-block: var(--glyph-bleed)` 加同量的负 `margin-block`：裁切边往外让出这一截，版面高度与文字位置不变。
+   * 0.25em 取自审计里最紧的一处（行高 1.0、上缘超出 0.23em，`GameplayLeaderboard.svelte` 的 `.gl-name`）。 */
+  --glyph-bleed: 0.25em;
 
   /* ============================================================
    * 圆角刻度

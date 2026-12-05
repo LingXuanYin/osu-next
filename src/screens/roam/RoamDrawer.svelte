@@ -119,9 +119,12 @@
     display: flex;
     flex-direction: column;
     overflow-y: auto;
-    /* 底部留 28 单位：滚到底时最后一行不贴着抽屉底边。 */
-    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24) calc(var(--ss-u) * 28);
-    scrollbar-width: thin;
+    /* 底部留 28 单位：滚到底时最后一行不贴着抽屉底边。
+     * #136：右下角的共享 logo 从页脚伸进抽屉底部（球顶离屏幕底 `--ss-logo-bottom + --ss-logo-d`，抽屉底离屏幕底 `--ss-footer-h`；1280 × 720 实测球顶 611、抽屉底 676，伸进 65 px ≈ 73 单位），
+     * 滚到底时最后几行说明原先被球压住。底部安全留白取「伸进抽屉的那一截 + 12 单位」，至少仍是 28 单位；logo 不挪。量都来自宿主写的 `songSelectCssVars`。 */
+    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 24)
+      max(calc(var(--ss-u) * 28), calc(var(--ss-logo-bottom) + var(--ss-logo-d) - var(--ss-footer-h) + var(--ss-u) * 12));
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 底部小字：左对齐，右边留 150 单位（加上抽屉自身 24 单位的边距，离右缘 174 单位，在右下角 logo 的 128 单位避让区之外）。 */
