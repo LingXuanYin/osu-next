@@ -13,6 +13,11 @@ import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
 import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { firstRunDismissedStorage, type SeededStorageState } from './helpers/firstRunStorage41'
+import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
+import { DEFAULT_ROAM_FILTERS } from '../src/roam/types.ts'
 
 const LABEL: Record<string, string> = { 'catboy.best': 'Mino', 'osu.direct': 'osu.direct', 'api.sayobot.cn': 'SayoBot', 'dl.sayobot.cn': 'SayoBot' }
 
@@ -1304,16 +1309,14 @@ test.describe('谱面列表（#31）', () => {
         await expect(page.getByTestId('results-hero-plate')).toHaveAttribute('data-unranked', 'true')
         await expect(page.getByTestId('results-next-roam-countdown')).toHaveCount(0)
       }
-      // 巡航记录：这一局记「电台辅助」，带手打段。
+      // #120（取代 #116 的「打完的每一局都算」）：这一局最后是 F8 交回自动打完的，不算人亲手打完：本趟不计数（角标 0、状态条没有「本趟」），巡航记录不列。
       await page.getByTestId('results-back').click()
       await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
-      // Q9：这一局算本趟一首（巡航记录的角标与状态条都是 1），但不进平均（本趟只有这一局，没有「平均」）。
-      await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*1\s*$/)
-      await expect(page.getByTestId('roam-trip')).toHaveText('本趟 1 首')
+      await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*0\s*$/)
+      await expect(page.getByTestId('roam-trip')).toHaveCount(0)
       await page.getByTestId('roam-footer-history').click()
-      const row = page.getByTestId('roam-history-row').first()
-      await expect(row).toHaveAttribute('data-outcome', 'assisted')
-      await expect(row.getByTestId('roam-history-assist')).toContainText(`手打 ${humanObjects}/${ROAM_AUTO_OBJECT_TIMES.length}`)
+      await expect(page.getByTestId('roam-history')).toBeVisible()
+      await expect(page.getByTestId('roam-history-row')).toHaveCount(0)
       expect(fake.strayRequests).toEqual([])
       expect(errors).toEqual([])
     })
@@ -1360,8 +1363,8 @@ test.describe('谱面列表（#31）', () => {
     expect(errors).toEqual([])
   })
 
-  // #87 D4：倒数（或 Enter）开的下一张还在下载时离开结算页、从巡航记录「再玩一次」开局（不等下载）：这一局是真人局，不沿用「下一局电台自动开着」。
-  test('#87 电台自动打完、下一张还在下载时返回漫游台从巡航记录再玩一次：开的是真人局', { tag: '@gpu' }, async ({ page, baseURL }) => {
+  // #87 D4：倒数（或 Enter）开的下一张还在下载时离开结算页、自己在漫游台上开局：这一局是真人局，不沿用「下一局电台自动开着」。
+  test('#87 电台自动打完、下一张还在下载时返回漫游台自己开局：开的是真人局', { tag: '@gpu' }, async ({ page, baseURL }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     const sets = [ROAM_AUTO_SETS[0]!, ROAM_AUTO_OSU_NEXT]
@@ -1372,6 +1375,8 @@ test.describe('谱面列表（#31）', () => {
     await enterRoamFromMainMenu(page)
     const current = page.getByTestId('roam-card')
     await expect(current).toBeVisible({ timeout: 20_000 })
+    const firstId = Number(await current.getAttribute('data-set-id'))
+    const second = sets.find((x) => x.id !== firstId)!
     await expect.poll(() => fake.pendingDownloads(), { timeout: 10_000 }).toBe(1)
     firstHold.release()
     const held = fake.holdDownloads()
@@ -1386,16 +1391,17 @@ test.describe('谱面列表（#31）', () => {
     // Enter：倒数在走，立即开下一张（电台自动开着）；下一张还没下好，等着。
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('results-next-roam')).toHaveAttribute('data-phase', 'waiting')
-    // 不等了：返回漫游台，在巡航记录里对刚打完的那张按「再玩一次」（缓存里已有，直接开局，不等下载）。
+    // 不等了：返回漫游台，自己在台上按「开始游玩」（还是那张在下的；结算页的那一次 Next 还挂着）。
+    // #120：刚打完的那一局是自动打完的，巡航记录不再列它，这里改从漫游台开局：判据相同（开局时屏幕不在结算页）。
     await page.getByTestId('results-back').click()
     await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
-    await page.getByTestId('roam-footer-history').click()
-    await page.getByTestId('roam-history-replay').first().click()
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(second.id))
+    await page.getByTestId('roam-start').click()
+    held.release()
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
     await page.waitForTimeout(800)
-    await expect(page.getByTestId('radio-auto-hint'), '从巡航记录开的一局电台自动关着').toHaveCount(0)
-    held.release()
+    await expect(page.getByTestId('radio-auto-hint'), '从漫游台开的一局电台自动关着').toHaveCount(0)
     expect(errors).toEqual([])
   })
 
@@ -1440,5 +1446,216 @@ test.describe('谱面列表（#31）', () => {
     expect(firstTitle.length).toBeGreaterThan(0)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
+  })
+
+  // ---- #120：漫游台不跳版、巡航记录只列亲手打完的局、推荐跟着口味走、跨会话去重 --------------------------------------------------------------
+
+  /** 设了 `OW_120_SHOT_DIR` 时存一张整页截图（视觉验证的终图），平时不截。 */
+  async function shot120(page: Page, name: string): Promise<void> {
+    const dir = process.env.OW_120_SHOT_DIR
+    if (!dir) return
+    mkdirSync(dir, { recursive: true })
+    await page.screenshot({ path: join(dir, `${name}.png`) })
+  }
+
+  /** 台上信息块各元素的竖向位置与高度（像素）。 */
+  const stageGeometry = (page: Page): Promise<Record<string, { y: number; h: number }>> =>
+    page.evaluate(() => {
+      const out: Record<string, { y: number; h: number }> = {}
+      for (const id of ['roam-reason', 'roam-title', 'roam-stars', 'roam-metrics', 'roam-air-progress', 'roam-start', 'roam-another', 'roam-save-row']) {
+        const el = document.querySelector(`[data-testid="${id}"]`)
+        if (el === null) continue
+        const r = el.getBoundingClientRect()
+        out[id] = { y: r.top, h: r.height }
+      }
+      return out
+    })
+
+  test('#120 漫游台：在播的那张从缓冲到进缓存，标题、数值、按钮一个像素都不挪；缓冲时「保存到曲库」一行看不见、点不到、读屏跳过', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    const held = fake.holdDownloads()
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('roam-air')).toHaveAttribute('data-kind', 'buffering', { timeout: 10_000 })
+    const row = page.getByTestId('roam-save-row')
+    await expect(row).toHaveAttribute('data-state', 'none')
+    await expect(row).toHaveAttribute('aria-hidden', 'true')
+    await expect(row).toHaveCSS('visibility', 'hidden')
+    await expect(page.getByTestId('roam-save')).toHaveCount(0)
+    await page.waitForTimeout(500) // 换卡的淡入（400 ms）走完再量
+    const buffering = await stageGeometry(page)
+    await shot120(page, 'stage-buffering')
+
+    held.release()
+    await expect(page.getByTestId('roam-save')).toHaveAttribute('data-state', 'save', { timeout: 20_000 })
+    await expect(row).not.toHaveAttribute('aria-hidden', 'true')
+    const cached = await stageGeometry(page)
+    await shot120(page, 'stage-cached')
+    test.info().annotations.push({ type: 'geometry', description: JSON.stringify({ buffering, cached }) })
+    expect(Object.keys(buffering).sort()).toEqual(Object.keys(cached).sort())
+    expect(Object.keys(buffering)).toContain('roam-title')
+    expect(cached, '缓冲 → 进缓存：每一块的 y 与高度都不变（0 px）').toEqual(buffering)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#120 巡航记录只列亲手打完的局：跳过的、Autoplay 自动打完的不列也不计数；人打完的一局列出、本趟记 1 首', async ({ page, baseURL }) => {
+    test.setTimeout(180_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    const stage = page.getByTestId('roam-stage')
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const titleOf = (id: number): string => ROAM_FAKE_SETS.find((r) => r.id === id)!.title
+
+    // 跳过一张。
+    const skipped = Number(await current.getAttribute('data-set-id'))
+    await page.getByTestId('roam-another').click()
+    await expect(current).not.toHaveAttribute('data-set-id', String(skipped))
+
+    // 人打完一局（一个圆没打，局终进结算页）。
+    const handPlayed = Number(await current.getAttribute('data-set-id'))
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 45_000 })
+    await page.getByTestId('results-back').click()
+    await expect(stage).toBeVisible({ timeout: 10_000 })
+
+    // Autoplay 开一局（漫游里 AT = 电台自动开着的实况局，结束时自动在手）：结算页倒数，点一下取消，返回。
+    await page.getByTestId('roam-footer-mods').click()
+    await page.getByTestId('roam-mod-at').click()
+    await page.getByTestId('roam-footer-mods').click()
+    await expect(page.getByTestId('roam-footer-mods-summary')).toContainText('AT')
+    const autoPlayed = Number(await current.getAttribute('data-set-id'))
+    expect([skipped, handPlayed]).not.toContain(autoPlayed)
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 45_000 })
+    await expect(page.getByTestId('results')).toContainText(titleOf(autoPlayed))
+    await expect(page.getByTestId('results-next-roam-countdown')).toBeVisible()
+    await page.getByTestId('results-title').click()
+    await expect(page.getByTestId('results-next-roam-countdown')).toHaveCount(0)
+    await page.getByTestId('results-back').click()
+    await expect(stage).toBeVisible({ timeout: 10_000 })
+
+    // 角标、状态条都只数人打完的那一局；巡航记录只列它。
+    await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*1\s*$/)
+    await expect(page.getByTestId('roam-trip')).toContainText('本趟 1 首')
+    await page.getByTestId('roam-footer-mods').click()
+    await page.getByTestId('roam-mods-clear').click()
+    await page.getByTestId('roam-footer-mods').click()
+    await page.getByTestId('roam-footer-history').click()
+    const rows = page.getByTestId('roam-history-row')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toHaveAttribute('data-outcome', 'played')
+    await expect(rows.first()).toContainText(titleOf(handPlayed))
+    await page.waitForTimeout(400) // 抽屉滑入走完
+    await shot120(page, 'history-mixed-session')
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test.describe('#120 推荐跟着本会话与历史走（探索度 0：排序只看分数）', () => {
+    test.use({
+      storageState: async ({ baseURL }, use) => {
+        if (!baseURL) throw new Error('需要配置里的 use.baseURL')
+        const state: SeededStorageState = firstRunDismissedStorage(new URL(baseURL).origin, { [SETTINGS_SCHEMA.roamFilters.key]: { ...DEFAULT_ROAM_FILTERS, exploration: 0 } })
+        await use(state)
+      },
+    })
+
+    /** 两位谱师各四张，星级都是 4（缺省 3–5 星的正中，分数全并列，按池里的顺序排）。 */
+    const TASTE_SETS: readonly FakeSet[] = Array.from({ length: 8 }, (_, i) => {
+      const mapper = i < 4 ? 'taste_alpha' : 'taste_bravo'
+      return {
+        id: 950001 + i,
+        title: `Taste Fixture ${mapper.slice(6)} ${(i % 4) + 1}`,
+        artist: 'Taste Artist',
+        creator: mapper,
+        ranked: 1,
+        video: false,
+        difficulties: [{ version: `Taste ${i + 1}`, mode: 0, stars: 4 }],
+        roam: { lengthSec: 90, year: 2020, stats: { ar: 8, accuracy: 7, drain: 5 } },
+      }
+    })
+    const mapperOf = (id: number): string => TASTE_SETS.find((x) => x.id === id)?.creator ?? `<unknown ${id}>`
+
+    test('#120 连跳同一位谱师的两张：台上换到另一位谱师（不学的话还是同一位），「下一首」也是另一位', async ({ page, baseURL }) => {
+      test.setTimeout(90_000)
+      const errors = collectPageErrors(page)
+      const fake = await installFakeMirror(page, TASTE_SETS, new URL(baseURL!).origin)
+      await gotoMainMenuInitial(page)
+      await enterRoamFromMainMenu(page)
+      const current = page.getByTestId('roam-card')
+      await expect(current).toBeVisible({ timeout: 20_000 })
+      const seen: number[] = [Number(await current.getAttribute('data-set-id'))]
+      // 分数并列时按池里的顺序：同一位谱师的四张挨在一起，先上台的那位（记作 M）占满列表前四张。
+      const first = mapperOf(seen[0]!)
+      const other = first === 'taste_alpha' ? 'taste_bravo' : 'taste_alpha'
+      // 连跳两张 M（第二张在跳第一张时已经是下一张、在预下载，钉住不换）。
+      for (let i = 0; i < 2; i++) {
+        await page.keyboard.press('ArrowRight')
+        await expect(current).not.toHaveAttribute('data-set-id', String(seen.at(-1)))
+        seen.push(Number(await current.getAttribute('data-set-id')))
+      }
+      test.info().annotations.push({ type: 'on-air', description: seen.map((id) => `${id}:${mapperOf(id)}`).join(' ') })
+      expect(mapperOf(seen[1]!), '跳第一张时的下一张（已钉住）照旧上台').toBe(first)
+      expect(mapperOf(seen[2]!), '跳过两张 M 之后，台上换成另一位（不学时是第三张 M）').toBe(other)
+      await expect(page.getByTestId('roam-next')).toContainText(other.slice(6))
+      expect(fake.strayRequests).toEqual([])
+      expect(errors).toEqual([])
+    })
+
+    test('#120 跨会话去重：跳过的两张在刷新、会话快照丢失之后再开漫游，排在没给过的之后', async ({ page, baseURL }) => {
+      test.setTimeout(90_000)
+      const errors = collectPageErrors(page)
+      const fake = await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+      await gotoMainMenuInitial(page)
+      await enterRoamFromMainMenu(page)
+      const current = page.getByTestId('roam-card')
+      await expect(current).toBeVisible({ timeout: 20_000 })
+      const skipped: number[] = []
+      for (let i = 0; i < 2; i++) {
+        const id = Number(await current.getAttribute('data-set-id'))
+        skipped.push(id)
+        await page.getByTestId('roam-another').click()
+        await expect(current).not.toHaveAttribute('data-set-id', String(id))
+      }
+      // 历史已经落盘（跳过时写），再离开。
+      await page.getByTestId('roam-back').click()
+      await expect(page.getByTestId('main-menu')).toBeVisible()
+      // 新的会话：刷新页面，再把会话快照整库删掉（快照只是方便，丢了也该靠历史去重）。
+      await page.reload()
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const req = indexedDB.deleteDatabase('osu-web-roam-session')
+            req.onsuccess = () => resolve()
+            req.onerror = () => reject(req.error)
+            req.onblocked = () => resolve()
+          }),
+      )
+      await gotoMainMenuInitial(page)
+      await enterRoamFromMainMenu(page)
+      await expect(current).toBeVisible({ timeout: 20_000 })
+      const after: number[] = []
+      for (let i = 0; i < 4; i++) {
+        const id = Number(await current.getAttribute('data-set-id'))
+        after.push(id)
+        if (i === 3) break
+        await page.getByTestId('roam-another').click()
+        await expect(current).not.toHaveAttribute('data-set-id', String(id))
+      }
+      test.info().annotations.push({ type: 'sequence', description: JSON.stringify({ skipped, after }) })
+      for (const id of after) expect(skipped, `新会话的前四张（${after.join(', ')}）都不是上一会话跳过的（${skipped.join(', ')}）`).not.toContain(id)
+      expect(fake.strayRequests).toEqual([])
+      expect(errors).toEqual([])
+    })
   })
 })

@@ -66,7 +66,7 @@ export const RoamStrings = {
   filterNote: msg('roam.filter.note', 'Changes apply to cards added from now on; cards already shown stay.'),
 
   // ---- 历史 ----
-  historyEmpty: msg('roam.history.empty', 'Nothing yet. Played and skipped beatmaps show up here.'),
+  historyEmpty: msg('roam.history.empty', 'Nothing yet. Beatmaps you finish by hand show up here.'),
   historyPlayed: msg('roam.history.played', 'Played'),
   historySkipped: msg('roam.history.skipped', 'Skipped'),
   /** #87：漫游电台把它整首放完了。 */

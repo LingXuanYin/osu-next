@@ -103,10 +103,13 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
 
   session = createRoamSession({
     pool,
+    // #120：画像也读漫游历史（口味、跨会话去重、跳过的负反馈）；前进之后会话会重读它。
     loadProfile: async () => {
       const filters = currentRoamFilters()
-      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys)
+      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, await history.list())
     },
+    // #120：预下载窗口下好、放在缓存里的卡，重排时原位不动（下好的不闪、不白下）。
+    keepInPlace: (onlineSetId) => roamCache.has(onlineSetId),
     filters: currentRoamFilters,
     random: () => Math.random(),
     downloads: roamDownloads,

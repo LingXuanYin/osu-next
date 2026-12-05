@@ -16,8 +16,10 @@
 //   · 「开局时预下载下一首、出结算画面时导入」← 上游 README；本仓不用为此写代码，导入本来就被游玩闸门挡到结算页（`src/storage/importGate.ts`）。
 // 偏离：一次只预下载 1 张（上游整池预下），无视频版优先由下载管理沿用 `listingNoVideo`；漫游下载的集合在历史里标 `viaRoam`。
 // 有意偏离官方，见 #87：本会话玩过、跳过的集合永不再给（上游把给过的作为最后一档再给，`MainWindow.xaml.cs:1843-1880`）；池耗尽时显示空状态。
+// #120（有意偏离官方，见 #87）：玩过、辅助、跳过之后异步重读画像（含漫游历史：口味、跨会话去重、跳过的负反馈，`profile.ts`），按新口味重排列表的尾部
+// （`rerankTail`）：在播的卡、预下载的目标、在下的与已在漫游缓存里的卡原位不动，玩家听着的、下好的都不闪。上游只加不换（`MainWindow.xaml.cs:1973-2012`）。
 
-import { appendOnly, rankCandidates, seededRandom, type RankContext } from './rank.ts'
+import { appendOnly, rankCandidates, rerankTail, seededRandom, type RankContext } from './rank.ts'
 import type { ListingCard } from '../mirror/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
 import type { RoamHistory, RoamHistoryEntry, RoamHistoryInput } from './history.ts'
@@ -113,8 +115,10 @@ export interface RoamSession {
 export interface RoamSessionDeps {
   /** 只用到补水与取总池。 */
   pool: Pick<CandidatePool, 'ensureWater' | 'sets'> & Partial<Pick<CandidatePool, 'rearm'>>
-  /** 本地成绩 ⋈ 库 meta 的画像（调用方自己读 IndexedDB，再 `buildProfile`）。 */
+  /** 本地成绩 ⋈ 库 meta（#120 再加漫游历史）的画像（调用方自己读 IndexedDB，再 `buildProfile`）。 */
   loadProfile(): Promise<RoamProfile>
+  /** #120：这一集已经下好放在漫游缓存里（预下载窗口下的）：重排时原位不动。缺省都不算。 */
+  keepInPlace?(onlineSetId: number): boolean
   /** 每次现读。 */
   filters(): RoamFilters
   /** 只在创建时抽一个种子；排序用从它派生的序列。 */
@@ -229,11 +233,12 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   const matches = (info: RoamPlayInfo, card: RoamCard): boolean =>
     (info.md5 !== '' && info.md5 === card.diff.md5) || (info.beatmapId !== undefined && info.beatmapId === card.diff.beatmapId)
 
-  function rankContext(relaxTags: boolean): RankContext {
+  /** `listed`：排除的列表里的卡（缺省整张列表；重排时只排除钉住的）。 */
+  function rankContext(relaxTags: boolean, listed: readonly RoamCard[] = list): RankContext {
     return {
       filters: deps.filters(),
       profile,
-      excludeSetIds: new Set([...list.map((c) => c.set.setId), ...(playing ? [playing.set.setId] : []), ...consumed]),
+      excludeSetIds: new Set([...listed.map((c) => c.set.setId), ...(playing ? [playing.set.setId] : []), ...consumed]),
       spentSetIds: deps.localSetIds(),
       random: seededRandom(seed),
       relaxTags,
@@ -241,22 +246,65 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   }
 
   /** 补位顺序（上游）：没给过的严格条件 -> 放宽 tag -> 库里已有的严格 -> 库里已有的放宽。只有补给放弃之后才动用后三档。 */
-  function refill(allowFallback: boolean): void {
+  function rankedForList(allowFallback: boolean, listed: readonly RoamCard[] = list): RoamCard[] {
     const pool = deps.pool.sets()
-    const strict = rankCandidates(pool, rankContext(false))
+    const strict = rankCandidates(pool, rankContext(false, listed))
     let ordered = strict.filter((c) => c.tier === 'fresh')
     if (allowFallback) {
-      const relaxed = rankCandidates(pool, rankContext(true))
+      const relaxed = rankCandidates(pool, rankContext(true, listed))
       ordered = [...ordered, ...relaxed.filter((c) => c.tier === 'fresh'), ...strict.filter((c) => c.tier === 'spent'), ...relaxed.filter((c) => c.tier === 'spent')]
     }
-    const next = appendOnly(list, ordered, deps.filters().listSize)
+    return ordered
+  }
+
+  function refill(allowFallback: boolean): void {
+    const next = appendOnly(list, rankedForList(allowFallback), deps.filters().listSize)
     if (next.length !== list.length) {
       list = next
       changed()
     }
   }
 
-  async function recordHistory(card: RoamCard, outcome: RoamHistoryInput['outcome'], extra: { viaRoam: boolean; mods?: readonly string[]; assist?: RoamAssistStats }): Promise<void> {
+  /** #120：重排时原位不动的卡：在播的（`list[0]`）、正在开局的、预下载的目标、下载管理里有状态的（排队、在下、导入、失败过）、已在漫游缓存里的。 */
+  function pinnedInPlace(card: RoamCard, index: number): boolean {
+    return (
+      index === 0 ||
+      (playing !== null && sameCard(playing, card)) ||
+      (target !== null && sameCard(target, card)) ||
+      deps.downloads.viewOf(card.set.setId) !== null ||
+      deps.keepInPlace?.(card.set.setId) === true
+    )
+  }
+
+  /** #120：按此刻的画像重排列表的尾部（钉住的原位不动）。 */
+  function rerank(): void {
+    if (list.length <= 1) return
+    const pinned = list.filter((c, i) => pinnedInPlace(c, i))
+    const next = rerankTail(list, rankedForList(lastWater !== 'full', pinned), pinnedInPlace)
+    if (next.length === list.length && next.every((c, i) => c === list[i])) return
+    list = next
+    changed()
+  }
+
+  /** #120：前进之后重读画像（读的是存储，不挡前进），落地时还是同一份才重排；更晚的一次重读顶掉早的。 */
+  let tasteToken = 0
+  async function retaste(): Promise<void> {
+    const my = ++tasteToken
+    let next: RoamProfile
+    try {
+      next = await deps.loadProfile()
+    } catch (error) {
+      // 画像只影响顺序：读不出来就沿用旧的（存储失败已由存储边界上报）。
+      console.error('[roam] reloading the taste profile failed', error)
+      return
+    }
+    if (my !== tasteToken || disposed) return
+    profile = next
+    profileStale = false
+    rerank()
+  }
+
+  async function recordHistory(card: RoamCard, outcome: RoamHistoryInput['outcome'], extra: { viaRoam: boolean; mods?: readonly string[]; assist?: RoamAssistStats; endedUnderAuto?: boolean }): Promise<void> {
     const entry: RoamHistoryInput = {
       beatmapId: card.diff.beatmapId,
       setId: card.set.setId,
@@ -269,8 +317,12 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       at: deps.now(),
       outcome,
       viaRoam: extra.viaRoam,
+      creator: card.set.creator,
+      lengthSec: card.diff.lengthSec,
+      keys: card.diff.keys,
       ...(extra.mods === undefined ? {} : { mods: extra.mods }),
       ...(extra.assist === undefined ? {} : { assist: extra.assist }),
+      ...(extra.endedUnderAuto === true ? { endedUnderAuto: true as const } : {}),
     }
     if (disposed) return
     try {
@@ -288,7 +340,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   }
 
   /** 唯一的修改入口：卡离开流（玩过 / 跳过），本会话不再出现。 */
-  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[], assist?: RoamAssistStats): Promise<void> {
+  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[], assist?: RoamAssistStats, endedUnderAuto?: boolean): Promise<void> {
     const setId = card.set.setId
     list = list.filter((c) => !sameCard(c, card))
     consumed.add(setId)
@@ -297,7 +349,9 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     refill(lastWater !== 'full')
     changed()
     deps.onAdvance?.(card, outcome)
-    await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }), ...(assist === undefined ? {} : { assist }) })
+    await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }), ...(assist === undefined ? {} : { assist }), endedUnderAuto })
+    // #120：人做了选择（玩过、辅助、跳过）才重读口味、重排尾部；电台放完（听过）与纯自动的一局不是口味信号。不等它：前进不被存储读挡住。
+    if (outcome === 'played' || outcome === 'assisted' || outcome === 'skipped') void retaste()
   }
 
   /** 预下载 playing 之后的第一张（一次只一张）。 */
@@ -485,7 +539,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       playing = null
       // #87 D5：电台自动接过手的一局记 `assisted`（带手打段）或 `auto`；本趟「第 N 首」照样前进（Q9）。
       const outcome = info.outcome ?? 'played'
-      await advance(card, outcome, info.mods, outcome === 'assisted' ? info.assist : undefined)
+      await advance(card, outcome, info.mods, outcome === 'assisted' ? info.assist : undefined, info.endedUnderAuto === true)
     },
 
     async next() {
@@ -516,6 +570,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     dispose() {
       disposed = true
       playToken += 1
+      tasteToken += 1
       unsubscribeDownloads()
       listeners.clear()
       clearTarget()

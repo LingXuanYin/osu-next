@@ -22,9 +22,12 @@ import {
   roamSaveStateOf,
   stageCardsOf,
   starRowOf,
+  tripLogOf,
+  tripResultOf,
   tripSummaryOf,
   tuningSummaryOf,
 } from './roamStageModel.ts'
+import type { RoamHistoryEntry } from '../../roam/history.ts'
 
 const card = (d = diff(), s = set()): RoamCard => ({ set: s, diff: d, score: 1, starFit: 1, reason: 'stars', tier: 'fresh', relaxed: false })
 
@@ -118,6 +121,45 @@ test('#87 Q9：电台自动接过手的一局（null）算一首，不进平均'
   assert.equal(s.played, 3)
   assert.ok(Math.abs(s.averageAccuracy! - 0.9823) < 1e-12)
   assert.deepEqual(tripSummaryOf([null]), { played: 1, averageAccuracy: null })
+})
+
+test('#120 本趟只记亲手打完的局：真人局记准确率；电台接过手、最后由人打完的记 null（算一首，不进平均）；结束时自动在手的不记', () => {
+  assert.equal(tripResultOf(undefined, 0.97), 0.97)
+  assert.equal(tripResultOf({ everAuto: false, endedUnderAuto: false }, 0.97), 0.97)
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: false }, 0.97), null)
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: true }, 0.97), undefined)
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: false, kind: 'auto' }, 0.97), undefined, '一个物件都没手打的纯自动局，结束时裁决恰好回到人手上也不算')
+})
+
+const historyEntry = (beatmapId: number, outcome: RoamHistoryEntry['outcome'], over: Partial<RoamHistoryEntry> = {}): RoamHistoryEntry => ({
+  id: String(beatmapId),
+  beatmapId,
+  setId: beatmapId * 10,
+  md5: `md5-${beatmapId}`,
+  title: 'T',
+  artist: 'A',
+  version: 'V',
+  stars: 4,
+  mode: 'osu',
+  at: 1000 - beatmapId,
+  outcome,
+  viaRoam: true,
+  ...over,
+})
+
+test('#120 巡航记录只列亲手打完的局：真人局与最后由人打完的混合局；自动打完的（含纯自动）、跳过、听过、只推荐过的都不列，顺序不变', () => {
+  const entries = [
+    historyEntry(1, 'played'),
+    historyEntry(2, 'skipped'),
+    historyEntry(3, 'assisted'),
+    historyEntry(4, 'assisted', { endedUnderAuto: true }),
+    historyEntry(5, 'auto', { endedUnderAuto: true }),
+    historyEntry(6, 'listened'),
+    historyEntry(7, 'recommended'),
+    historyEntry(8, 'played', { endedUnderAuto: true }),
+    historyEntry(9, 'auto'),
+  ]
+  assert.deepEqual(tripLogOf(entries).map((e) => e.beatmapId), [1, 3])
 })
 
 test('舞台的卡：列表第一张是当前，第二张是「下一首」', () => {
