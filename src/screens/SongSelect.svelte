@@ -9005,8 +9005,7 @@
     overflow-y: auto;
     /* 下沿 28px 是渐隐区（下面）：Tab 聚焦到的卡片滚动到可见时不能落进去。 */
     scroll-padding-bottom: 28px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 卡片网格比浮层高时最底下一行会被滚动区的下沿切掉半行字（AP / SO 的说明只剩上半）。滚动区在还能往下滚时，下沿 28px 渐隐，字不再被硬切；滚到底时渐隐收为 0。

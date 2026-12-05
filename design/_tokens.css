@@ -1991,6 +1991,12 @@
   --border-default: rgb(255 255 255 / 0.14);
   --border-strong: var(--gray-500);
 
+  /* #136 全站滚动条（规则在 `src/app.css` 的「全站细滚动条」一节）：半透明白，落在哪一档表面上都是同一条「亮一点」的细条，存在感低；悬停提亮一档，拖动再亮一档。
+   * 对应官方 `OsuScrollContainer.OsuScrollbar` 的三态（默认 Gray8、悬停 GrayF、拖动 Highlight1，`OsuScrollContainer.cs:125-127`）；配色自选，不取官方 hex。 */
+  --scrollbar-thumb: rgb(255 255 255 / 0.2);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 0.36);
+  --scrollbar-thumb-active: rgb(255 255 255 / 0.5);
+
   /* 旧临时样式留下的别名，`src/App.svelte:39` 仍在消费 `--shell-muted`——
    * 不属于本票文件所有权（App.svelte 不能碰），保留别名而不是删掉。
    * 参照 CLAUDE.md 对 `--panel` 别名的先例：不是孤儿，删了会破坏别的文件。 */

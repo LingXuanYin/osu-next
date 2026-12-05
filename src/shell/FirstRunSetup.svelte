@@ -455,7 +455,7 @@
     box-sizing: border-box;
     padding: 0 calc(var(--s1) * 30);
     overflow-y: auto;
-    scrollbar-width: thin;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   .frs-step-title {

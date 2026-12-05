@@ -154,13 +154,18 @@ test('条目与组的文案', () => {
 // ---- 滚动条（`OsuScrollContainer.cs:138-141` 的 `OsuScrollbar.OnHover` 返回 true，滚动条在上就算悬停在窗格上）--------------------------
 
 test('指针在滚动条上：容器右缘向左一个滚动条宽的竖条；没有滚动条（宽 0）或在条外都不算', () => {
+  // #136：全站细滚动条整条占 6 px（`src/app.css`「全站细滚动条」的 `::-webkit-scrollbar { width: 6px }`），右栏现量的 `offsetWidth − clientWidth` 就是 6。
   const rect = { left: 100, right: 420, top: 40, bottom: 600 }
-  assert.equal(pointOnVerticalScrollbar(rect, 15, 410, 300), true)
-  assert.equal(pointOnVerticalScrollbar(rect, 15, 420, 40), true)
-  assert.equal(pointOnVerticalScrollbar(rect, 15, 404, 300), false, '条的左边一格')
-  assert.equal(pointOnVerticalScrollbar(rect, 15, 410, 39), false, '容器上方')
-  assert.equal(pointOnVerticalScrollbar(rect, 15, 421, 300), false, '容器右侧')
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 417, 300), true)
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 414, 300), true, '条的左缘')
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 420, 40), true)
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 413, 300), false, '条的左边一格')
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 417, 39), false, '容器上方')
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 421, 300), false, '容器右侧')
   assert.equal(pointOnVerticalScrollbar(rect, 0, 419, 300), false, '内容没溢出时没有滚动条')
+  // 旧的原生条宽（Windows Chromium 约 15）下同一个点 410 在条上；细条下它落在内容上，不再算悬停在滚动条上。
+  assert.equal(pointOnVerticalScrollbar(rect, 15, 410, 300), true)
+  assert.equal(pointOnVerticalScrollbar(rect, 6, 410, 300), false)
 })
 
 // ---- 亮度跟随（`BackgroundBrightnessReduction` 的 `FadeColour(Gray(…), 200)`，缺省线性，`PlayerLoader.cs:132`）--------------------------

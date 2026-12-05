@@ -765,8 +765,7 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--surface-6) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
     border-radius: calc(var(--dd-u) * 5);
     background: var(--dropdown-menu-bg);
     color: var(--text-primary);

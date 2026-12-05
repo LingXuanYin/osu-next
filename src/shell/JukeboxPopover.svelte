@@ -873,8 +873,7 @@
     overflow-y: auto;
     /* 修复轮 10：滚到头不把滚动链交给外层（浮层外的滚轮由 Toolbar 吞，这里截断链式滚动）。 */
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 官方 `PlaylistItem`：整行可点，左右各留 15，没有悬停底色（悬停只让过长的文字滚动）；选中项文字 100 ms 渐变到黄色（`:77-91`）。

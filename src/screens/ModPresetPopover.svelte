@@ -230,7 +230,7 @@
     padding: calc(var(--mp-u) * 14);
     border-radius: calc(var(--mp-u) * 10);
     background: var(--surface-1);
-    scrollbar-width: thin;
+    /* 滚动条走全站细条（`src/app.css`「全站细滚动条」，#136）：不写 scrollbar-width / scrollbar-color，写了 Chromium 就不认全站的 ::-webkit-scrollbar。 */
   }
 
   /* 官方 `ShearedButton`（`ShearedButton.cs:19-20`）：高 50、圆角 7、斜切；颜色：新建 / 保存 `Orange1`，使用当前 mods `Blue1`（文字 `Background6`）。 */
