@@ -11,7 +11,7 @@ import { clickStart, clickStartButton, goToMenu, importSets, openJukeboxPopover,
 import { collectPageErrors } from './helpers/pageErrors'
 import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
-import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
+import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, ROAM_RESUME_OBJECT_TIMES, ROAM_RESUME_SET, fakeOsz, installFakeMirror, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1830,6 +1830,160 @@ test.describe('谱面列表（#31）', () => {
     await page.waitForTimeout(800)
     await expect(page.getByTestId('radio-auto-hint'), '下一局电台自动关着').toHaveCount(0)
     expect(firstTitle.length).toBeGreaterThan(0)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  // ---- #135：漫游台整曲播放中开始游玩，从电台当前位置接续 --------------------------------------------------------------------------
+  // 谱面 `ROAM_RESUME_SET`：前段到 22 s 每 500 ms 一个圆，后段 30 / 40 / 52 s 三个。电台放整首（70 s），把点唱机拨到第 N 秒再按开始游玩。
+  // 接续点 = 放行那一刻点唱机的时刻（过渡屏期间点唱机照常在放）；产品经测试钩子 `__owRoamResume` 报出接续点与放行、起播的时刻。
+  type RoamResumeProbe = { atMs: number | null; releasedAtPerfMs: number | null; jukeboxAtReleaseMs: number | null; startedAtPerfMs: number }
+  const roamResumeProbe = (page: Page): Promise<RoamResumeProbe | null> =>
+    page.evaluate(() => (window as unknown as { __owRoamResume?: RoamResumeProbe }).__owRoamResume ?? null)
+
+  /** 进漫游台，等电台放上 `ROAM_RESUME_SET` 的整首，把点唱机拨到 `seekMs`；返回拨到的时刻与拨的那一刻（`Date.now()`）。 */
+  async function roamResumeStage(page: Page, seekMs: number): Promise<{ seekedAt: number }> {
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(ROAM_RESUME_SET.id), { timeout: 20_000 })
+    // 等电台转正放整首（缓冲中点唱机显示的占位曲目也叫 `roam:<集合号>`、长度也是卡上的 70 s，要看台上的状态）。
+    await expect(page.getByTestId('roam-air')).toHaveAttribute('data-kind', 'playing', { timeout: 20_000 })
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${ROAM_RESUME_SET.id}`)
+    await expect.poll(async () => (await radioProbe(page)).playing).toBe(true)
+    await expect.poll(async () => (await radioProbe(page)).timeMs, { message: '整首在走' }).toBeGreaterThan(300)
+    await page.evaluate((ms) => (window as unknown as { __owJukeboxProbe: { seekToMs: (ms: number) => void } }).__owJukeboxProbe.seekToMs(ms), seekMs)
+    const seekedAt = Date.now()
+    await expect.poll(async () => (await radioProbe(page)).timeMs).toBeGreaterThanOrEqual(seekMs)
+    return { seekedAt }
+  }
+
+  const resumeTrackTime = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
+  const resumeScore = (page: Page) =>
+    page.evaluate(() => {
+      const s = (window as unknown as { __owGameplayRuleset: () => { getScoreState(): { judgedCount: number; hasFailed: boolean; health: number; scoreResultCounts: ReadonlyMap<number, number> } } }).__owGameplayRuleset().getScoreState()
+      return { judged: s.judgedCount, failed: s.hasFailed, health: s.health, misses: s.scoreResultCounts.get(1) ?? 0 }
+    })
+
+  /** 开局、等到 `playing`，读接续探针与此刻的谱面时刻。 */
+  async function startResumeRun(page: Page): Promise<{ probe: RoamResumeProbe; trackAtPlaying: number; startedWall: number }> {
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const trackAtPlaying = await resumeTrackTime(page)
+    const startedWall = Date.now()
+    const probe = await roamResumeProbe(page)
+    expect(probe, '开局报了接续探针').not.toBeNull()
+    return { probe: probe!, trackAtPlaying, startedWall }
+  }
+
+  test('#135 整曲放到第 N 秒开始游玩：从 N 接续、输入归自动、没有 Miss；按游玩键接手打完：结算页标「中段接续 · 不计成绩」，不进成绩库，巡航记录列出这一局', async ({ page, baseURL }) => {
+    test.setTimeout(150_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [ROAM_RESUME_SET], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    const SEEK_MS = 15_000
+    const { seekedAt } = await roamResumeStage(page, SEEK_MS)
+    // 开关缺省开。
+    await page.getByTestId('roam-footer-tuning').click()
+    await expect(page.getByTestId('roam-resume-from-radio')).toHaveAttribute('aria-checked', 'true')
+    await page.getByTestId('roam-footer-tuning').click()
+    const { probe, trackAtPlaying, startedWall } = await startResumeRun(page)
+    test.info().annotations.push({ type: 'resume', description: JSON.stringify({ seekMs: SEEK_MS, wallSinceSeek: startedWall - seekedAt, trackAtPlaying, ...probe }) })
+    // 接续点 = 放行那一刻点唱机的时刻：过渡屏期间点唱机照常放，所以落在 [拨到的时刻, 拨到的时刻 + 拨完到进游玩的墙钟时间]，再给 500 ms 读数往返的余量。
+    expect(probe.atMs).not.toBeNull()
+    expect(probe.atMs!).toBe(probe.jukeboxAtReleaseMs)
+    expect(probe.atMs!).toBeGreaterThanOrEqual(SEEK_MS)
+    expect(probe.atMs!).toBeLessThanOrEqual(SEEK_MS + (startedWall - seekedAt) + 500)
+    // 进游玩后时钟在 N 附近：不早于 N，晚出的部分不超过放行到这次读数的墙钟时间（`startedAtPerfMs` 起）加 500 ms。
+    expect(trackAtPlaying).toBeGreaterThanOrEqual(probe.atMs! - 50)
+    expect(trackAtPlaying).toBeLessThanOrEqual(probe.atMs! + 1500)
+    // 点唱机让出音轨：放行之后不再响（同一时刻只有游玩音轨在响）。
+    expect((await radioProbe(page)).playing).toBe(false)
+    // 输入归自动；接续点之前的物件由自动判定（追帧），没有 Miss、没掉血。
+    const hint = page.getByTestId('radio-auto-hint')
+    await expect(hint).toBeVisible()
+    const before = ROAM_RESUME_OBJECT_TIMES.filter((t) => t <= probe.atMs!).length
+    await expect.poll(async () => (await resumeScore(page)).judged, { timeout: 5000 }).toBeGreaterThanOrEqual(before)
+    const caught = await resumeScore(page)
+    test.info().annotations.push({ type: 'caught-up', description: JSON.stringify({ before, ...caught }) })
+    expect(caught.misses).toBe(0)
+    expect(caught.failed).toBe(false)
+    // 没掉血：只有 osu! 随时间的被动掉血（实测约 1e-4），没有 Miss 扣的那一截（HP 2 的一下 Miss 远大于 1%）。
+    expect(caught.health).toBeGreaterThan(0.99)
+
+    // 前段打完之后按游玩键接手（后段三个物件真人空过，HP 2 撑得住），这一局由人打完。
+    await page.waitForFunction((t) => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs() >= t, 22_400, { polling: 'raf', timeout: 20_000 })
+    expect((await resumeScore(page)).misses, '前段全由自动打中').toBe(0)
+    await page.keyboard.press('z')
+    await expect(hint).toHaveCount(0)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId('results-resumed')).toHaveText('中段接续 · 不计成绩')
+    await expect(page.getByTestId('results-radio-run')).toBeVisible()
+    await expect(page.getByTestId('results-hero-plate')).toHaveAttribute('data-unranked', 'true')
+    await page.waitForTimeout(1500)
+    expect(await storedScoreTitles(page)).toEqual([])
+    // 由人打完：本趟算一首、巡航记录列出。
+    await page.getByTestId('results-back').click()
+    await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('roam-footer-history')).toHaveText(/^\s*巡航记录\s*1\s*$/)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#135 开关关：整曲放到第 N 秒开始游玩照常从头开', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [ROAM_RESUME_SET], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await roamResumeStage(page, 15_000)
+    await page.getByTestId('roam-footer-tuning').click()
+    const toggle = page.getByTestId('roam-resume-from-radio')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await page.getByTestId('roam-footer-tuning').click()
+    const { probe, trackAtPlaying } = await startResumeRun(page)
+    expect(probe.atMs).toBeNull()
+    expect(trackAtPlaying).toBeLessThan(ROAM_RESUME_OBJECT_TIMES[0]!)
+    await expect(page.getByTestId('radio-auto-hint')).toHaveCount(0)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#135 离最后一个物件不足 30 s：照常从头开', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [ROAM_RESUME_SET], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await roamResumeStage(page, 23_000)
+    const { probe, trackAtPlaying } = await startResumeRun(page)
+    test.info().annotations.push({ type: 'near-end', description: JSON.stringify({ trackAtPlaying, ...probe }) })
+    expect(probe.jukeboxAtReleaseMs!).toBeGreaterThan(ROAM_RESUME_OBJECT_TIMES.at(-1)! - 30_000)
+    expect(probe.atMs).toBeNull()
+    expect(trackAtPlaying).toBeLessThan(ROAM_RESUME_OBJECT_TIMES[0]!)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#135 试听态（还在缓冲，官方试听顶着）按开始游玩：下好之后照常从头开', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [ROAM_RESUME_SET], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    const held = fake.holdDownloads()
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(ROAM_RESUME_SET.id), { timeout: 20_000 })
+    const air = page.getByTestId('roam-air')
+    await expect(air).toHaveAttribute('data-kind', 'buffering', { timeout: 10_000 })
+    await expect.poll(() => fake.ppyRequests.some((u) => u.includes(`/preview/${ROAM_RESUME_SET.id}`)), { message: '试听顶着' }).toBe(true)
+    await page.waitForTimeout(2500) // 试听放过第一个物件的时刻
+    await page.getByTestId('roam-start').click()
+    held.release()
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const trackAtPlaying = await resumeTrackTime(page)
+    const probe = await roamResumeProbe(page)
+    test.info().annotations.push({ type: 'preview', description: JSON.stringify({ trackAtPlaying, ...probe }) })
+    expect(probe?.atMs ?? null).toBeNull()
+    expect(trackAtPlaying).toBeLessThan(ROAM_RESUME_OBJECT_TIMES[0]!)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })

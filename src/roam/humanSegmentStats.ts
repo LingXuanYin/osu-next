@@ -54,11 +54,14 @@ export interface RadioRunSummary {
   readonly everSeeked: boolean
   /** #121：按 Backspace 回退过（游玩中、失败演出中或失败层上）。 */
   readonly rewound: boolean
+  /** #135：从电台当前位置接续开的局（接续点之前由电台自动判定，`roam/resumeFromRadio.ts`）。 */
+  readonly resumed: boolean
 }
 
-/** #121：这一局能不能进成绩库：自动接过手、seek 过、回退过的都不能（seek 要先切自动，这里仍显式查它）。不是漫游的一局（`undefined`）照旧。 */
-export function radioRunStorable(run: Pick<RadioRunSummary, 'everAuto' | 'everSeeked' | 'rewound'> | undefined): boolean {
-  return run === undefined || (!run.everAuto && !run.everSeeked && !run.rewound)
+/** #121：这一局能不能进成绩库：自动接过手、seek 过、回退过的都不能（seek 要先切自动，这里仍显式查它）。不是漫游的一局（`undefined`）照旧。
+ *  #135：中段接续的一局同样不能（接续开局就交给自动，这里仍显式查它）。 */
+export function radioRunStorable(run: (Pick<RadioRunSummary, 'everAuto' | 'everSeeked' | 'rewound'> & { readonly resumed?: boolean }) | undefined): boolean {
+  return run === undefined || (!run.everAuto && !run.everSeeked && !run.rewound && run.resumed !== true)
 }
 
 function processorFor(mode: RulesetId): ScoreProcessor {
@@ -126,6 +129,7 @@ export function summarizeRadioRun(input: {
   readonly hitEvents: readonly HitEvent[]
   readonly everSeeked?: boolean
   readonly rewound?: boolean
+  readonly resumed?: boolean
 }): RadioRunSummary {
   const kind = classifyRadioRun(input.everAuto, input.judgements)
   return {
@@ -135,6 +139,7 @@ export function summarizeRadioRun(input: {
     human: kind === 'human' ? null : humanSegmentStats(input.mode, input.judgements, input.hitEvents),
     everSeeked: input.everSeeked === true,
     rewound: input.rewound === true,
+    resumed: input.resumed === true,
   }
 }
 

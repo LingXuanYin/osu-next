@@ -36,11 +36,14 @@
     /** #87 Q10：「手打结算后自动下一首」（设置 `roamAutoNextAfterHuman`，缺省关）。 */
     autoNextAfterHuman: boolean
     onAutoNextAfterHuman: (next: boolean) => void
+    /** #135：「从电台当前位置开打」（设置 `roamResumeFromRadio`，缺省开）。 */
+    resumeFromRadio: boolean
+    onResumeFromRadio: (next: boolean) => void
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
   }
-  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -219,6 +222,26 @@
       ><span class="rt-switch-nub" aria-hidden="true"></span></button>
     </div>
     <p class="rt-help" id="rt-auto-next-hint">{t(RoamStrings.autoNextAfterHumanHint)}</p>
+  </section>
+
+  <!-- #135：整曲播放中开始游玩，从电台当前位置接续（开局交给电台自动，按游玩键接手；不计成绩）。同一个平开关。 -->
+  <section class="rt-group">
+    <div class="rt-row">
+      <span class="rt-label" id="rt-resume-label">{t(RoamStrings.resumeFromRadio)}</span>
+      <button
+        type="button"
+        class="rt-switch"
+        class:is-on={resumeFromRadio}
+        role="switch"
+        aria-checked={resumeFromRadio}
+        aria-labelledby="rt-resume-label"
+        aria-describedby="rt-resume-hint"
+        data-testid="roam-resume-from-radio"
+        onclick={() => onResumeFromRadio(!resumeFromRadio)}
+        use:hoverClickSounds={{ tag: 'roam-resume-from-radio' }}
+      ><span class="rt-switch-nub" aria-hidden="true"></span></button>
+    </div>
+    <p class="rt-help" id="rt-resume-hint">{t(RoamStrings.resumeFromRadioHint)}</p>
   </section>
 
   <section class="rt-group">

@@ -152,12 +152,12 @@ export function tripSummaryOf(results: readonly (number | null)[]): TripSummary 
  * 结束时自动在手的（混合局最后交给自动、纯自动）不记（`undefined`），巡航记录同样不列它（`tripLogOf`）。取代 #116「打完的每一局都算」。
  */
 export function tripResultOf(
-  run: { readonly everAuto: boolean; readonly endedUnderAuto: boolean; readonly kind?: 'human' | 'mixed' | 'auto'; readonly rewound?: boolean } | undefined,
+  run: { readonly everAuto: boolean; readonly endedUnderAuto: boolean; readonly kind?: 'human' | 'mixed' | 'auto'; readonly rewound?: boolean; readonly resumed?: boolean } | undefined,
   accuracy: number,
 ): number | null | undefined {
   if (run?.endedUnderAuto === true || run?.kind === 'auto') return undefined
-  // #121：回退过、由人打完的一局同混合局：算一首、列进巡航记录，不进平均（准确率是回退之后重打出来的）。
-  return run?.everAuto === true || run?.rewound === true ? null : accuracy
+  // #121：回退过、由人打完的一局同混合局：算一首、列进巡航记录，不进平均（准确率是回退之后重打出来的）。#135 中段接续的一局同样（前段是自动打的）。
+  return run?.everAuto === true || run?.rewound === true || run?.resumed === true ? null : accuracy
 }
 
 /** #120：巡航记录列的条目：只列人亲手打完的局（`isHandEndedRun`），顺序不变。历史本身照样记每一种结局（去重、负反馈、缓存都要读）。 */

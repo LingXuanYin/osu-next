@@ -16,6 +16,7 @@ import { appRoam, closeRoamEgress, openRoamEgress, setIdForOnline, setRoamPrefet
 import { currentRoamCacheLimit, roamCache, setRoamCacheLivePins, setSource } from './appRoamCache.ts'
 import { createRoamPrefetcher, type RoamPrefetcher } from './prefetch.ts'
 import { createRoamRadio, radioTrackId, type RadioFiller, type RoamRadio } from './radio.ts'
+import type { RoamResumeJukebox } from './resumeFromRadio.ts'
 import { listingCardOf } from './session.ts'
 import type { RoamCard } from './types.ts'
 
@@ -167,6 +168,28 @@ export function leaveRoam(target: 'menu' | 'select'): void {
     wired.prefetcher.stop()
   }
   downloads.cancelSource('roam')
+}
+
+// ---- #135：从电台当前位置接续（适用条件在 `resumeFromRadio.ts`）----
+
+/** 点唱机此刻的读数：在放哪一首、真的在响没有、是不是缓冲中顶着官方试听、放到哪了。 */
+export function jukeboxResumeReading(): RoamResumeJukebox {
+  const snapshot = jukebox.getSnapshot()
+  return { trackId: jukebox.currentTrack?.id ?? null, playing: snapshot.playing, buffering: snapshot.radioBuffering !== null, timeMs: jukebox.currentTimeMs() }
+}
+
+let startPress: { readonly onlineSetId: number; readonly jukebox: RoamResumeJukebox } | null = null
+
+/** 漫游台上按了「开始游玩」：记下这一刻的点唱机（整曲还是试听）。 */
+export function noteRoamStartPress(onlineSetId: number): void {
+  startPress = { onlineSetId, jukebox: jukeboxResumeReading() }
+}
+
+/** 开局时取走按下那一刻的记录（取走即清，每次漫游开局都取，免得留到下一局）。调用方核对集合号：结算页「下一张」这类不经漫游台按钮的开局对不上。 */
+export function takeRoamStartPress(): { readonly onlineSetId: number; readonly jukebox: RoamResumeJukebox } | null {
+  const press = startPress
+  startPress = null
+  return press
 }
 
 /** 电台此刻的状态（漫游台读）；没进过漫游时是关着的。 */

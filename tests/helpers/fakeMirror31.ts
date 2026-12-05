@@ -440,6 +440,60 @@ export const ROAM_AUTO_SETS: readonly FakeSet[] = ([0, 1, 2, 3] as const).map((m
 /** 同一个 osu! 夹具的第二张（隐藏标签页里打完之后，电台放的「下一首」）。 */
 export const ROAM_AUTO_OSU_NEXT: FakeSet = roamAutoSet(940010, 0, 'Roam Auto Fixture Osu Next')
 
+/** #135 从电台当前位置接续的漫游候选（osu!，集合号 940100）：前段从 1500 ms 起每 500 ms 一个圆，到 22000 ms（42 个，接续点之前由电台自动打），
+ *  后段只有 30 s、40 s、52 s 三个（接手之后真人空过也不至于失败：HP 2）。接续点在 22 s 之前时，离最后一个物件还剩 ≥ 30 s；在 22 s 之后不足。
+ *  音频 70 s（电台放整首；卡上同样写 70 s）。 */
+export const ROAM_RESUME_OBJECT_TIMES: readonly number[] = [...Array.from({ length: 42 }, (_, i) => 1500 + i * 500), 30_000, 40_000, 52_000]
+
+function roamResumeOsu(id: number, title: string, version: string): string {
+  const objects = ROAM_RESUME_OBJECT_TIMES.map((t) => `256,192,${t},1,0,0:0:0:0:`)
+  return `osu file format v14
+
+[General]
+AudioFilename: audio.wav
+PreviewTime: 0
+Mode: 0
+
+[Metadata]
+Title:${title}
+TitleUnicode:${title}
+Artist:Roam Artist
+ArtistUnicode:Roam Artist
+Creator:roam_resume_mapper
+Version:${version}
+Tags:
+BeatmapID:${id * 10}
+BeatmapSetID:${id}
+
+[Difficulty]
+HPDrainRate:2
+CircleSize:4
+OverallDifficulty:2
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,50,1,0
+
+[HitObjects]
+${objects.join('\n')}
+`
+}
+
+export const ROAM_RESUME_SET: FakeSet = {
+  id: 940100,
+  title: 'Roam Resume Fixture',
+  artist: 'Roam Artist',
+  creator: 'roam_resume_mapper',
+  ranked: 1,
+  video: false,
+  difficulties: [{ version: 'Resume', mode: 0, stars: 3.8 }],
+  roam: { lengthSec: 70, year: 2020, stats: { cs: 4, accuracy: 2, drain: 2, circles: ROAM_RESUME_OBJECT_TIMES.length } },
+  osu: roamResumeOsu(940100, 'Roam Resume Fixture', 'Resume'),
+  audioSec: 70,
+}
+
 /** #87 PR-C：mania 的漫游候选（截图用；4K / 7K，有长条），缺省过滤切到 mania 后全都达标。 */
 export const ROAM_FAKE_MANIA_SETS: readonly FakeSet[] = [1, 2, 3].map((i) => ({
   id: 920000 + i,

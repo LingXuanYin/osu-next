@@ -51,7 +51,7 @@
     type AppRoam,
   } from '../../roam/appRoam.ts'
   import { applyRoamCacheLimit, currentRoamCacheLimit, roamCache } from '../../roam/appRoamCache.ts'
-  import { enterRoam, roamRadio, roamStageHidden } from '../../roam/appRadio.ts'
+  import { enterRoam, noteRoamStartPress, roamRadio, roamStageHidden } from '../../roam/appRadio.ts'
   import { radioTrackId } from '../../roam/radio.ts'
   import { jukebox } from '../../shell/jukebox.ts'
   import { pushError } from '../../shell/notifications.ts'
@@ -259,6 +259,12 @@
     autoNextAfterHuman = next
     setSetting(SETTINGS_SCHEMA.roamAutoNextAfterHuman, next)
   }
+  /** #135：「从电台当前位置开打」（设置 `roamResumeFromRadio`，放行时 `App.handleLoaderRelease` 读）。 */
+  let resumeFromRadio = $state(getSetting(SETTINGS_SCHEMA.roamResumeFromRadio))
+  function setResumeFromRadio(next: boolean): void {
+    resumeFromRadio = next
+    setSetting(SETTINGS_SCHEMA.roamResumeFromRadio, next)
+  }
 
   // ---- 开始游玩 / 换一首 -----------------------------------------------------------------------------------------------------
   /** 按了开始、还在下载或导入的那张（在线难度号）。 */
@@ -296,6 +302,8 @@
     if (c === null || pending !== null) return
     pending = c.diff.beatmapId
     failed = null
+    // #135：按下这一刻点唱机在放什么（整曲还是缓冲中的试听），开局时据此决定要不要从电台当前位置接续。
+    noteRoamStartPress(c.set.setId)
     try {
       const result = await appRoam().session.play(c.diff.beatmapId)
       // 玩家在通知卡上取消了下载（`cancelled`）：按钮回到「开始游玩」，不报失败。
@@ -778,7 +786,7 @@
   </section>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
     <RoamHistoryDrawer
       entries={history}
