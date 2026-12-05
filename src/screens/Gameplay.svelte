@@ -110,7 +110,7 @@
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
   import { roamResumeAtMs, type RoamResumeFacts } from '../roam/resumeFromRadio.ts'
-  import { playScopeFor, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+  import { isWindowBlur, playScopeFor, radioAutoAvailability, radioAutoOnStart, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
   import RewindHint from './RewindHint.svelte'
   import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
   import type { JudgementResult } from '../scoring/judgementResult.ts'
@@ -2081,8 +2081,8 @@
 
   /** #87：失焦 → 电台自动。挂在捕获阶段：先于输入层（`InputCapture`、catch / mania 的键盘层、taiko 渲染器）在同一个 `blur` 上补发的松开，
    *  这样真人按着、自动此刻也按着的键（长条、滑条）是移交给自动，而不是先被松开、断掉。 */
-  function onWindowBlurCapture(): void {
-    if (radioAvailability === 'available') engageRadioAuto()
+  function onWindowBlurCapture(e: FocusEvent): void {
+    if (radioAvailability === 'available' && isWindowBlur(e.target, window)) engageRadioAuto()
   }
 
   function onVisibilityChange(): void {
@@ -3492,8 +3492,8 @@
         backgroundPhase = 'playing'
         clockIsPlaying = true
         dispatch({ type: 'ready' })
-        // #87：漫游里选了 AT：实况局，开局就交给电台自动。
-        if (radioInitialAuto) engageRadioAuto()
+        // #87：漫游里选了 AT：实况局，开局就交给电台自动。#139：开局时窗口已经没有焦点（放行到挂上 blur 监听之间失焦），同样交给自动。
+        if (radioAutoOnStart({ availability: radioAvailability, initialAuto: radioInitialAuto, windowFocused: document.hasFocus() })) engageRadioAuto()
         // #135：漫游台整曲播放中开的局，从电台当前位置接续（开局交给电台自动、前跳到接续点）。
         startRoamResume()
 

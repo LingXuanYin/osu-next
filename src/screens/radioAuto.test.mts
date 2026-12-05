@@ -1,7 +1,7 @@
 // #87：电台自动在游玩屏这一侧的判断——哪些局能开、F8 按中没有（含改键之后）、F8 过改键校验且同作用域不冲突、追帧（一次 30 秒全由自动判定、期间静音）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { playScopeFor, radioAutoAtStart, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+import { isWindowBlur, playScopeFor, radioAutoOnStart, radioAutoAtStart, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
@@ -184,4 +184,22 @@ test('#121 Backspace：游玩中、失败演出中、失败层上回退；暂停
   const rebound = playKeysOf('mania', 4, { [rulesetOverrideKey({ ruleset: 'mania', variant: 4 }, 'key0')]: [chord('backspace')] })
   assert.equal(rewindKeyAction({ ...base, playKeys: rebound }), false)
   assert.equal(rewindKeyAction({ ...base, playKeys: rebound, playState: 'failed' }), true)
+})
+
+test('失焦判据：只有窗口本身的 blur 算失焦；页面内元素失焦（捕获阶段在 window 上也收得到）不算', () => {
+  const win = new EventTarget()
+  const button = new EventTarget()
+  assert.equal(isWindowBlur(win, win), true)
+  assert.equal(isWindowBlur(button, win), false)
+  assert.equal(isWindowBlur(null, win), false)
+})
+
+test('#139 开局交不交给电台自动：漫游里选了 AT 照旧交；开局时窗口已经没有焦点等同一次失焦，也交；有焦点的手打局保持真人；不是电台局（none / blocked）一律不交', () => {
+  assert.equal(radioAutoOnStart({ availability: 'available', initialAuto: true, windowFocused: true }), true)
+  assert.equal(radioAutoOnStart({ availability: 'available', initialAuto: false, windowFocused: false }), true)
+  assert.equal(radioAutoOnStart({ availability: 'available', initialAuto: false, windowFocused: true }), false)
+  for (const availability of ['none', 'blocked'] as const) {
+    assert.equal(radioAutoOnStart({ availability, initialAuto: false, windowFocused: false }), false)
+    assert.equal(radioAutoOnStart({ availability, initialAuto: true, windowFocused: true }), false)
+  }
 })
