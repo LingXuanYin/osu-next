@@ -19,6 +19,12 @@ export const ListingStrings = {
   notice: msg('listing.notice', 'Unofficial third-party beatmap mirrors, not run by osu! or ppy. Search: {mirror}. Downloads: {downloads}. The mirrors can see your search text and IP address.'),
   /** 还没发出第一次搜索时提示条里「正在用的镜像」的写法。 */
   noticeUndecided: msg('listing.notice_undecided', 'Mino (catboy.best) or osu.direct'),
+  /** #133：搜索走 osu! 官方（经本站中转）时的提示条：`{search}` 是下面两种写法之一，下载仍点名镜像并说明非官方。 */
+  noticeOfficial: msg('listing.notice_official', "Search: {search}, through this site's relay. Downloads: {downloads}, unofficial third-party beatmap mirrors not run by osu! or ppy; the mirrors can see your IP address."),
+  searchOfficialAuto: msg('listing.search_official_auto', 'osu! official (mirrors if it fails)'),
+  searchOfficialOnly: msg('listing.search_official_only', 'osu! official'),
+  /** 漫游调谐抽屉：锁定官方但没登录。 */
+  searchOfficialSignIn: msg('listing.search_official_sign_in', 'osu! official (sign in first)'),
 
   // ---- 搜索与筛选 ----
   searchPlaceholder: msg('listing.search_placeholder', 'type in keywords...'),
@@ -42,6 +48,8 @@ export const ListingStrings = {
   mirrorAuto: msg('listing.mirror.auto', 'Automatic (random)'),
   mirrorMino: msg('listing.mirror.mino', 'Mino (catboy.best)'),
   mirrorOsuDirect: msg('listing.mirror.osudirect', 'osu.direct'),
+  /** #133：锁定官方搜索（只在中转启用时出现在浏览源下拉框里）。 */
+  mirrorOfficial: msg('listing.mirror.official', 'osu! (official)'),
   noVideo: msg('listing.no_video', 'Download without video'),
   /** 锁定了 osu.direct 又选了「无视频」：它没有无视频版，明说。 */
   lockedNoVideoUnavailable: msg('listing.locked_no_video_unavailable', 'osu.direct has no no-video version, so sets with a video download with it included.'),
@@ -56,6 +64,11 @@ export const ListingStrings = {
   searchSwitched: msg('listing.search_switched', '{failed} did not respond, switched to {next}.'),
   /** 搜索：所有候选镜像都没回应。 */
   searchFailed: msg('listing.search_failed', 'No mirror answered ({mirrors}). Local play is not affected.'),
+  /** #133 锁定官方时官方没有响应。 */
+  searchFailedOfficial: msg('listing.search_failed_official', 'osu! search did not answer. Local play is not affected.'),
+  /** #133 锁定官方、没登录：官方 `OnlineOverlay` 的登录占位（`OnlineOverlay.cs:31` 的 "Sign in to view the {title}"），点了打开登录浮层。 */
+  signInRequired: msg('listing.sign_in_required', 'Sign in to view the beatmap listing'),
+  signInRequiredCaption: msg('listing.sign_in_required_caption', 'Search is set to osu! (official). Click to open the sign-in panel.'),
   /** 只剩 SayoBot 的最小搜索：没有难度与星级。 */
   searchMinimal: msg('listing.search_minimal', 'Showing SayoBot results only: no difficulty list or star rating.'),
 

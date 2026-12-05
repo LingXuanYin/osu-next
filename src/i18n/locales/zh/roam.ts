@@ -150,6 +150,7 @@ export default {
   'roam.stage.remove_tag': '移除标签 {tag}',
   'roam.stage.tuning_note': '改动即时保存，下一首起生效。',
   'roam.stage.notice': '谱面来自 {mirrors}，非官方第三方镜像，不由 osu! 或 ppy 运营；镜像站能看到你的搜索词和 IP。',
+  'roam.stage.notice_official': '搜索：{search}，经本站中转。谱面从 {mirrors} 下载，非官方第三方镜像，不由 osu! 或 ppy 运营；镜像站能看到你的 IP。',
   'roam.stage.history_replay': '再玩一次',
   'roam.stage.mods_title': 'Mods',
   'roam.stage.mods_note': '与选歌页同一组 Mod；参数与预设在选歌页调。',

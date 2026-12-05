@@ -7,7 +7,7 @@
 //   · 只认浏览器的同源请求（`Origin`、`Sec-Fetch-Site`），不发任何 `Access-Control-Allow-*` 头。
 //   · 转给 osu! 的请求是新建的，只带必要的 `Authorization` / `Accept` / `Content-Type`（不带浏览器的 Cookie、Referer、`CF-*`）；
 //     回给浏览器的响应也是新建的，只带 `Content-Type`，加 `Cache-Control: no-store`（上游的 `Set-Cookie` 等一概不带）。
-//   · API 只放白名单里的路径（`checkApiQuery`），只放 GET；成绩路由的查询值逐项校验，不合法的整请求 400。
+//   · API 只放白名单里的路径（`checkApiQuery`），只放 GET；成绩路由与谱面搜索（#133）的查询值逐项校验，不合法的整请求 400。
 //   · API 请求加服务端固定的 `x-api-version`（`OSU_API_VERSION`，依据写在常量上）；浏览器传来的这个头不转。
 //
 // 全部逻辑在 `handleOsuRelay` 里，`fetch` 注入，node 单测直接测（`osuRelay.test.mts`）。Worker 入口见 `index.ts`。

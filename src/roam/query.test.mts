@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
 import type { SessionPick } from '../mirror/policy.ts'
 import { AllMirrorsFailedError, MirrorError, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
-import { createRoamSearcher, parseRoamSearch, planRoamSearch, roamPageUrl, ROAM_SORTS } from './query.ts'
+import { createRoamSearcher, parseRoamOfficial, parseRoamSearch, planRoamSearch, roamOfficialPath, roamPageUrl, ROAM_OFFICIAL_SORTS, ROAM_SORTS } from './query.ts'
+import { checkApiQuery } from '../online/osuRelayProtocol.ts'
 import { filters } from './fixtures.mts'
 
 const params = (url: string) => new URL(url).searchParams
@@ -174,7 +175,7 @@ test('解析：响应不是数组抛 MirrorError(parse)；SayoBot 的搜索没�
 // ---- 搜索器：游标按镜像各存一份 ----
 
 /** 假的 searchWith：按计划依次试，`failing` 里的镜像抛网络错误；记录每次对 urlOf 的调用。 */
-function fakeClient(failing: ReadonlySet<MirrorId> = new Set(), total = 1e9) {
+function fakeClient(failing: ReadonlySet<string> = new Set(), total = 1e9) {
   const urls: string[] = []
   const remembered: boolean[] = []
   const searchWith = async <T,>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> => {
@@ -282,4 +283,108 @@ test('镜像锁成 SayoBot（它的搜索没有难度，漫游不用）：回落
   assert.equal(out.mirror, 'mino')
   assert.equal(out.sets.length, 50, '响应能解析（没有走到 parseRoamSearch 的 sayobot 分支）')
   assert.deepEqual(client.remembered, [true])
+})
+
+// ---- #133：已登录时漫游从官方 `beatmapsets/search` 拿候选 ----
+
+const officialParams = (path: string): URLSearchParams => new URLSearchParams(path.split('?')[1] ?? '')
+
+test('#133 漫游的镜像计划：自动且已登录先官方（失败再 Mino / osu.direct，不含 SayoBot）；锁定官方只试官方；锁定镜像不受登录影响', () => {
+  assert.deepEqual(planRoamSearch('auto', pickOf('mino'), true), ['official', 'mino', 'osudirect'])
+  assert.deepEqual(planRoamSearch('auto', pickOf('osudirect'), false), ['osudirect', 'mino'])
+  assert.deepEqual(planRoamSearch('official', pickOf('mino'), true), ['official'])
+  assert.deepEqual(planRoamSearch('official', pickOf('mino'), false), ['official'])
+  assert.deepEqual(planRoamSearch('osudirect', pickOf('mino'), true), ['osudirect'])
+})
+
+test('#133 官方查询：星级、时长、键数写进 q（官方客户端过滤语法 `stars>= length<= keys=`，时长单位秒），模式 m、分类 s、轮换排序；过得了中转白名单', () => {
+  const f = filters({ mode: 'mania', maniaKeys: 7, stars: [3.25, 5], lengthSec: [45, 360], category: 'loved' })
+  const path = roamOfficialPath(f, 0, null)
+  const p = officialParams(path)
+  assert.ok(path.startsWith('beatmapsets/search?'))
+  assert.equal(p.get('q'), 'stars>=3.25 stars<=5 length>=45 length<=360 keys=7')
+  assert.equal(p.get('m'), '3')
+  assert.equal(p.get('s'), 'loved')
+  assert.equal(p.get('sort'), ROAM_OFFICIAL_SORTS[0])
+  assert.equal(p.get('nsfw'), 'false')
+  assert.equal(checkApiQuery('beatmapsets/search', p).kind, 'ok')
+  // 上限不限时省掉上限条件；非 mania 不带键数；单个包含 tag 接在后面当关键字
+  const open = officialParams(roamOfficialPath(filters({ mode: 'osu', stars: [2, null], lengthSec: [0, null], includeTags: ['stream'] }), 0, null)).get('q')
+  assert.equal(open, 'stars>=2 stream', '下限为 0 的条件不写')
+  // 排序轮换（回绕），都是官方 `SortCriteria` 的合法值
+  const sorts = ROAM_OFFICIAL_SORTS.map((_, i) => officialParams(roamOfficialPath(f, i, null)).get('sort'))
+  assert.deepEqual(sorts, [...ROAM_OFFICIAL_SORTS])
+  assert.equal(officialParams(roamOfficialPath(f, ROAM_OFFICIAL_SORTS.length, null)).get('sort'), ROAM_OFFICIAL_SORTS[0])
+  for (const sort of ROAM_OFFICIAL_SORTS) assert.equal(checkApiQuery('beatmapsets/search', new URLSearchParams({ sort })).kind, 'ok', sort)
+  // 游标照发
+  const next = officialParams(roamOfficialPath(f, 0, { ranked_date: '1700000000000', id: '9' }))
+  assert.equal(next.get('cursor[ranked_date]'), '1700000000000')
+  assert.equal(next.get('cursor[id]'), '9')
+})
+
+test('#133 官方响应 → 漫游集合（同一套难度字段）与游标；没有 beatmapsets 抛 MirrorError(official, parse)', () => {
+  const page = parseRoamOfficial({ beatmapsets: [rawSet({ id: 31, ranked: undefined, status: 'loved', preview_url: '//b.ppy.sh/preview/31.mp3' })], cursor: { id: 31 }, total: 1 })
+  assert.equal(page.items.length, 1)
+  assert.equal(page.items[0]!.setId, 31)
+  assert.equal(page.items[0]!.status, 'loved')
+  assert.equal(page.items[0]!.previewUrl, 'https://b.ppy.sh/preview/31.mp3')
+  assert.equal(page.items[0]!.difficulties[0]!.keys, 4)
+  assert.deepEqual(page.cursor, { id: '31' })
+  assert.throws(() => parseRoamOfficial([]), (e: unknown) => e instanceof MirrorError && e.mirror === 'official' && e.kind === 'parse')
+})
+
+/** 假的 searchWith（官方版）：`official` 按游标翻页，一共 `officialPages` 页、每页 2 个；`failing` 里的源抛网络错误。 */
+function fakeOfficialClient(officialPages: number, failing: ReadonlySet<string> = new Set()) {
+  const log: string[] = []
+  const searchWith = async <T,>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> => {
+    const failures: MirrorError[] = []
+    for (const source of request.mirrors({ current: () => 'mino', succeeded: () => {} })) {
+      const url = request.urlOf(source)
+      if (source === 'official') {
+        const p = officialParams(url)
+        const page = Number(p.get('cursor[page]') ?? 0)
+        log.push(`official ${page} ${p.get('sort')}`)
+        if (failing.has(source)) {
+          failures.push(new MirrorError(source, 'http', 'down'))
+          continue
+        }
+        const body = { beatmapsets: [rawSet({ id: 1000 + page * 2 }), rawSet({ id: 1001 + page * 2 })], cursor: page + 1 < officialPages ? { page: page + 1 } : null }
+        return { result: request.parse(source, body), mirror: source, failures }
+      }
+      log.push(`${source} ${new URL(url).searchParams.get('offset')}`)
+      return { result: request.parse(source, [rawSet({ id: 1 })]), mirror: source, failures }
+    }
+    throw new AllMirrorsFailedError(failures)
+  }
+  return { searchWith, log }
+}
+
+test('#133 搜索器（已登录自动）：从官方拿候选，按游标翻页；官方说没有下一页后，同一轮不再请求、给空页（池子据此换下一轮排序）', async () => {
+  const client = fakeOfficialClient(2)
+  const s = createRoamSearcher({ searchWith: client.searchWith, filters: () => filters(), setting: () => 'auto', signedIn: () => true, random: () => 0.5, pageSize: 50 })
+  const a = await s.search(0)
+  assert.equal(a.mirror, 'official')
+  assert.deepEqual(a.sets.map((x) => x.setId), [1000, 1001])
+  const b = await s.search(0)
+  assert.deepEqual(b.sets.map((x) => x.setId), [1002, 1003])
+  const c = await s.search(0)
+  assert.deepEqual(c, { sets: [], mirror: 'official' })
+  // 换一轮：游标清零、换排序
+  await s.search(1)
+  assert.deepEqual(client.log, [`official 0 ${ROAM_OFFICIAL_SORTS[0]}`, `official 1 ${ROAM_OFFICIAL_SORTS[0]}`, `official 0 ${ROAM_OFFICIAL_SORTS[1]}`])
+})
+
+test('#133 搜索器：官方失败回退镜像（镜像用自己的偏移游标）；未登录不发官方请求；锁定官方未登录也只试官方（不偷偷走镜像）', async () => {
+  const down = fakeOfficialClient(5, new Set(['official']))
+  const s = createRoamSearcher({ searchWith: down.searchWith, filters: () => filters(), setting: () => 'auto', signedIn: () => true, random: () => 0, pageSize: 50 })
+  assert.equal((await s.search(0)).mirror, 'mino')
+  assert.deepEqual(down.log, [`official 0 ${ROAM_OFFICIAL_SORTS[0]}`, 'mino 0'])
+
+  const out = fakeOfficialClient(5)
+  await createRoamSearcher({ searchWith: out.searchWith, filters: () => filters(), setting: () => 'auto', signedIn: () => false, random: () => 0, pageSize: 50 }).search(0)
+  assert.deepEqual(out.log, ['mino 0'])
+
+  const locked = fakeOfficialClient(5, new Set(['official']))
+  await assert.rejects(createRoamSearcher({ searchWith: locked.searchWith, filters: () => filters(), setting: () => 'official', signedIn: () => false, random: () => 0, pageSize: 50 }).search(0), (e: unknown) => e instanceof AllMirrorsFailedError)
+  assert.deepEqual(locked.log, [`official 0 ${ROAM_OFFICIAL_SORTS[0]}`])
 })

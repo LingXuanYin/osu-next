@@ -387,3 +387,108 @@ test('成绩路由的上游 429 / 5xx 原样回给浏览器（客户端据此显
     assert.equal(res?.status, status)
   }
 })
+
+// ---- #133：谱面搜索 `beatmapsets/search`（参数照 `SearchBeatmapSetsRequest.cs:84-115`，游标照 `WebRequestExtensions.cs:17-23`）----
+
+test('#133 谱面搜索：合法的查询逐项放行、原样转给上游，带服务端固定的 x-api-version', async () => {
+  const cases: [string, string][] = [
+    ['beatmapsets/search', 'https://osu.ppy.sh/api/v2/beatmapsets/search'],
+    ['beatmapsets/search?q=&s=leaderboard&sort=ranked_desc&nsfw=false', 'https://osu.ppy.sh/api/v2/beatmapsets/search?q=&s=leaderboard&sort=ranked_desc&nsfw=false'],
+    ['beatmapsets/search?q=synthetic%20words&m=3&s=any&sort=relevance_desc&nsfw=true', 'https://osu.ppy.sh/api/v2/beatmapsets/search?q=synthetic+words&m=3&s=any&sort=relevance_desc&nsfw=true'],
+    ['beatmapsets/search?q=stars%3E%3D4%20length%3C%3D300%20keys%3D4&m=0&s=ranked&sort=plays_asc', 'https://osu.ppy.sh/api/v2/beatmapsets/search?q=stars%3E%3D4+length%3C%3D300+keys%3D4&m=0&s=ranked&sort=plays_asc'],
+    ['beatmapsets/search?c=recommended.converts.featured_artists&e=video.storyboard&g=14&l=1', 'https://osu.ppy.sh/api/v2/beatmapsets/search?c=recommended.converts.featured_artists&e=video.storyboard&g=14&l=1'],
+    ['beatmapsets/search?s=favourites&sort=nominations_desc', 'https://osu.ppy.sh/api/v2/beatmapsets/search?s=favourites&sort=nominations_desc'],
+    ['beatmapsets/search?s=mine&sort=updated_asc&g=1&l=14', 'https://osu.ppy.sh/api/v2/beatmapsets/search?s=mine&sort=updated_asc&g=1&l=14'],
+    ['beatmapsets/search?s=ranked&cursor[approved_date]=1700000000000&cursor[id]=123', 'https://osu.ppy.sh/api/v2/beatmapsets/search?s=ranked&cursor%5Bapproved_date%5D=1700000000000&cursor%5Bid%5D=123'],
+    ['beatmapsets/search?cursor%5B_score%5D=12.5&cursor%5Bid%5D=9', 'https://osu.ppy.sh/api/v2/beatmapsets/search?cursor%5B_score%5D=12.5&cursor%5Bid%5D=9'],
+  ]
+  for (const [path, upstream] of cases) {
+    const { res, f } = await apiCall(path, fakeFetch(() => Response.json({ beatmapsets: [], cursor: null })))
+    assert.equal(res?.status, 200, path)
+    assert.equal(f.calls.length, 1, path)
+    assert.equal(f.calls[0]!.url, upstream, path)
+    assert.equal(f.calls[0]!.headers['x-api-version'], OSU_API_VERSION, path)
+    assert.equal(f.calls[0]!.method, 'GET', path)
+  }
+})
+
+test('#133 谱面搜索：每一类不合法（未知参数、重复、越界、大小写、要 supporter 的 r / played、坏游标）整请求 400，不发上游', async () => {
+  const bad = [
+    // q：超长、控制字符、重复
+    `beatmapsets/search?q=${'a'.repeat(201)}`,
+    'beatmapsets/search?q=a%00b',
+    'beatmapsets/search?q=a%0Ab',
+    'beatmapsets/search?q=a&q=b',
+    // m：只有 0–3
+    'beatmapsets/search?m=4',
+    'beatmapsets/search?m=-1',
+    'beatmapsets/search?m=01',
+    'beatmapsets/search?m=',
+    'beatmapsets/search?m=osu',
+    // s：官方 SearchCategory 的小写名
+    'beatmapsets/search?s=Ranked',
+    'beatmapsets/search?s=approved',
+    'beatmapsets/search?s=',
+    // sort：criteria_asc / criteria_desc
+    'beatmapsets/search?sort=ranked',
+    'beatmapsets/search?sort=ranked_up',
+    'beatmapsets/search?sort=Ranked_desc',
+    'beatmapsets/search?sort=stars_desc',
+    // nsfw
+    'beatmapsets/search?nsfw=1',
+    'beatmapsets/search?nsfw=TRUE',
+    // c / e：点分隔、官方枚举、不重复、不空
+    'beatmapsets/search?c=recommended.recommended',
+    'beatmapsets/search?c=featuredartists',
+    'beatmapsets/search?c=',
+    'beatmapsets/search?c=converts.',
+    'beatmapsets/search?e=video.video',
+    'beatmapsets/search?e=Video',
+    'beatmapsets/search?e=nsfw',
+    // g / l：官方枚举的整数值（Any 不发）
+    'beatmapsets/search?g=0',
+    'beatmapsets/search?g=8',
+    'beatmapsets/search?g=15',
+    'beatmapsets/search?l=0',
+    'beatmapsets/search?l=15',
+    'beatmapsets/search?l=en',
+    // 要 supporter 的筛选本 PR 不放
+    'beatmapsets/search?r=XH',
+    'beatmapsets/search?played=played',
+    // 未知参数
+    'beatmapsets/search?limit=50',
+    'beatmapsets/search?cursor_string=abc',
+    'beatmapsets/search?page=2',
+    // 游标：键与值的字符集、长度、个数、重复
+    'beatmapsets/search?cursor[ID]=1',
+    'beatmapsets/search?cursor[]=1',
+    'beatmapsets/search?cursor[id]=',
+    'beatmapsets/search?cursor[id]=1&cursor[id]=2',
+    'beatmapsets/search?cursor[id]=a%20b',
+    'beatmapsets/search?cursor[id]=a%2Fb',
+    `beatmapsets/search?cursor[id]=${'9'.repeat(65)}`,
+    `beatmapsets/search?cursor[${'k'.repeat(33)}]=1`,
+    'beatmapsets/search?cursor[a]=1&cursor[b]=1&cursor[c]=1&cursor[d]=1&cursor[e]=1',
+    'beatmapsets/search?cursor=1',
+  ]
+  for (const path of bad) {
+    const { res, f } = await apiCall(path)
+    assert.equal(res?.status, 400, path)
+    assert.deepEqual(await res!.json(), { error: 'invalid_query' }, path)
+    assert.equal(f.calls.length, 0, path)
+  }
+})
+
+test('#133 谱面搜索：只有 GET；路径多一段或换个名字都是 404；上游 429 / 5xx 原样回', async () => {
+  for (const path of ['beatmapsets/search/1', 'beatmapsets/searches', 'beatmapsets/1/download', 'beatmapsets/1']) {
+    const { res, f } = await apiCall(path)
+    assert.equal(res?.status, 404, path)
+    assert.equal(f.calls.length, 0, path)
+  }
+  const post = await handleOsuRelay(sameOrigin('/api/osu/v2/beatmapsets/search', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` } }), ENV, fakeFetch().fn)
+  assert.equal(post?.status, 405)
+  for (const status of [429, 503]) {
+    const { res } = await apiCall('beatmapsets/search?s=any', fakeFetch(() => Response.json({ error: 'x' }, { status })))
+    assert.equal(res?.status, status)
+  }
+})
