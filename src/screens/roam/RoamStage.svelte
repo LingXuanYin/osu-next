@@ -70,6 +70,7 @@
     stageCardsOf,
     stageCoverUrl,
     starRowOf,
+    tripLogOf,
     tripSummaryOf,
     tuningSummaryOf,
     type MetricKey,
@@ -397,8 +398,9 @@
     uiSounds.play({ sample: drawer === null ? 'overlayPopOut' : 'overlayPopIn', tag: `roam-${d}` })
     if (drawer === 'history') void loadHistory()
   }
+  /** #120：巡航记录只列人亲手打完的局（历史本身照记每一种结局）。 */
   async function loadHistory(): Promise<void> {
-    history = await appRoam().session.listHistory()
+    history = tripLogOf(await appRoam().session.listHistory())
   }
   async function replayHistory(e: RoamHistoryEntry): Promise<void> {
     const lib = await setIdForOnline(e.setId)
@@ -725,10 +727,12 @@
           <span class="rs-another-face"><span>{t(RoamStrings.another)}</span><kbd class="rs-key is-light" aria-hidden="true">→</kbd></span>
         </button>
       </div>
-      {#if saveState !== 'none'}
-        <!-- #87：在漫游缓存里的这一集保存到曲库（不重新下载）；已在曲库时只是一行说明。 -->
-        <div class="rs-save-row">
-          {#if saveState === 'already'}
+      <!-- #87：在漫游缓存里的这一集保存到曲库（不重新下载）；已在曲库时只是一行说明。
+           #120：这一行一直占着位置（这一块从下往上排，行出现时上面的标题、数值、按钮会整体上跳）：还不在缓存里时只留一个看不见的同尺寸占位，不可点、不可聚焦、读屏跳过。 -->
+      <div class="rs-save-row" class:is-empty={saveState === 'none'} aria-hidden={saveState === 'none' ? 'true' : undefined} data-testid="roam-save-row" data-state={saveState}>
+        {#if saveState === 'none'}
+          <span class="rs-save is-placeholder">{t(RoamStrings.saveToLibrary)}</span>
+        {:else if saveState === 'already'}
             <span class="rs-save is-done" data-testid="roam-save" data-state="already">{t(RoamStrings.inLibrary)}</span>
           {:else}
             <button type="button" class="rs-save" data-testid="roam-save" data-state={saveState} disabled={saveState === 'saving'} onclick={(e) => {
@@ -738,8 +742,7 @@
               {saveState === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}
             </button>
           {/if}
-        </div>
-      {/if}
+      </div>
     {:else}
       <div class="rs-state" data-testid="roam-{listState}">
         {#if showFailed}
@@ -1235,11 +1238,20 @@
   }
 
   /* 保存到曲库：开始 / 换一首下面一行安静的文字钮（下划线，同巡航记录的行内动作），不和两颗主按钮抢。 */
+  /* #120：行一直在（占位时不可见），flex 去掉行框的支柱，行高只由里面这一颗决定：占位与按钮、说明同一套字号、内边距、下划线，高度逐像素相同。 */
   .rs-save-row {
+    display: flex;
+    align-items: flex-start;
     margin-top: calc(var(--ss-u) * 14);
   }
 
+  .rs-save-row.is-empty {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
   .rs-save {
+    display: inline-block;
     padding: calc(var(--ss-u) * 4) 0;
     border: 0;
     border-bottom: 1px solid var(--border-strong);

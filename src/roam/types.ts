@@ -97,6 +97,8 @@ export interface RoamPlayInfo {
   readonly outcome?: 'played' | 'assisted' | 'auto'
   /** `assisted` 时的手打段（写进历史）。 */
   readonly assist?: RoamAssistStats
+  /** #120：这一局结束时电台自动在手（不是人打完的；Autoplay 局也算）。巡航记录与本趟计数只算人打完的局。缺省 = 人打完。 */
+  readonly endedUnderAuto?: boolean
 }
 
 /** #87 D5：混合局的手打段（`roam/humanSegmentStats.ts`）：手打的物件数、判定了的物件数、手打段的准确率（0..1）。 */

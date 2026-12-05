@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRoamHistory } from './history.ts'
 import type { WaterResult } from './pool.ts'
-import { EMPTY_PROFILE } from './profile.ts'
+import { buildProfile, EMPTY_PROFILE, type RoamProfile } from './profile.ts'
 import { createRoamSession, listingCardOf, type RoamDownloads, type RoamDownloadView, type RoamSessionSnapshot } from './session.ts'
 import { diff, fakeClock, filters, memoryKv, set } from './fixtures.mts'
 import type { RoamFilters, RoamSet } from './types.ts'
@@ -14,7 +14,20 @@ const tick = async (): Promise<void> => {
   for (let i = 0; i < 4; i += 1) await new Promise<void>((r) => setImmediate(r))
 }
 
-function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; hold?: boolean; filters?: RoamFilters; status?: WaterResult; snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>; history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>>; mayPrefetch?: (setId: number) => boolean } = {}) {
+function world(over: {
+  listSize?: number
+  sets?: RoamSet[]
+  library?: number[]
+  hold?: boolean
+  filters?: RoamFilters
+  status?: WaterResult
+  snapshots?: ReturnType<typeof memoryKv<RoamSessionSnapshot>>
+  history?: ReturnType<typeof memoryKv<import('./history.ts').RoamHistoryEntry>>
+  mayPrefetch?: (setId: number) => boolean
+  /** #120：缺省是空画像；`history` = 用真的 `buildProfile` 读这份历史（没有成绩）。 */
+  profile?: 'empty' | 'history'
+  keepInPlace?: (setId: number) => boolean
+} = {}) {
   const clock = fakeClock()
   const w = {
     sets: over.sets ?? [1, 2, 3, 4, 5, 6].map((i) => mk(i)),
@@ -27,6 +40,7 @@ function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; 
     requests: [] as { setId: number; source: string }[],
     cancels: [] as number[],
     advances: [] as [number, string][],
+    profileLoads: 0,
     presents: [] as [string, { beatmapId: number; md5: string; start: true }][],
     views: new Map<number, RoamDownloadView>(),
     inflight: new Map<number, { promise: Promise<void>; settle: (how?: 'cancel') => void }>(),
@@ -78,7 +92,10 @@ function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; 
         return w.status
       },
     },
-    loadProfile: async () => EMPTY_PROFILE,
+    loadProfile: async (): Promise<RoamProfile> => {
+      w.profileLoads += 1
+      return over.profile === 'history' ? buildProfile([], [], 'osu', null, await createRoamHistory(w.history).list()) : EMPTY_PROFILE
+    },
     filters: () => w.filters,
     random: () => 0.5,
     downloads,
@@ -86,6 +103,7 @@ function world(over: { listSize?: number; sets?: RoamSet[]; library?: number[]; 
     findSet: async (id) => (w.library.has(id) ? `lib-${id}` : null),
     onAdvance: (card, outcome) => void w.advances.push([card.set.setId, outcome]),
     ...(over.mayPrefetch ? { mayPrefetch: over.mayPrefetch } : {}),
+    ...(over.keepInPlace ? { keepInPlace: over.keepInPlace } : {}),
     present: (id, o) => void w.presents.push([id, o]),
     snapshots: w.snapshots,
     history: createRoamHistory(w.history),
@@ -588,6 +606,21 @@ test('#87 D5：电台自动接过手的一局按 assisted（带手打段）/ aut
   assert.equal(auto.assist, undefined, '纯自动的一局不带手打段')
 })
 
+test('#120 结算时自动在手（endedUnderAuto）：历史里记下这一笔（巡航记录据此不列它）；人打完的不带这一项', async () => {
+  const { w, session } = world()
+  await session.fill()
+  await session.play(10)
+  await session.onResults({ md5: 'md5-10', mods: [], outcome: 'assisted', endedUnderAuto: true, assist: { humanJudged: 3, total: 13, humanAccuracy: 0.5 } })
+  await session.play(20)
+  await session.onResults({ md5: 'md5-20', mods: [], outcome: 'assisted', assist: { humanJudged: 9, total: 13, humanAccuracy: 0.9 } })
+  await session.play(30)
+  await session.onResults({ md5: 'md5-30', mods: [] })
+  const entries = await createRoamHistory(w.history).list()
+  assert.equal(entries.find((e) => e.setId === 1)!.endedUnderAuto, true)
+  assert.equal(entries.find((e) => e.setId === 2)!.endedUnderAuto, undefined)
+  assert.equal(entries.find((e) => e.setId === 3)!.endedUnderAuto, undefined)
+})
+
 test('#87 旧版快照（played / skipped / current）恢复：玩过、跳过的合进 consumed，列表里被消费过的卡撤掉，之后不再补回', async () => {
   const snapshots = memoryKv<RoamSessionSnapshot>()
   const legacy = { list: [1, 2, 3].map((i) => ({ set: mk(i), diff: mk(i).difficulties[0]!, reason: 'stars', tier: 'fresh', relaxed: false })), current: null, skippedSetIds: [4], playedSetIds: [1], downloadedSetIds: [1] }
@@ -622,4 +655,83 @@ test('#87 mayPrefetch：预下载窗口的预算不放行时，开局不预下�
   await tick()
   assert.deepEqual(w.requests, [])
   assert.equal(session.nextPhase().phase, 'none')
+})
+
+// ---- #120：推荐跟着本会话与历史走 ------------------------------------------------------------------------------------------------
+
+const by = (id: number, creator: string, stars = 4): RoamSet => set({ setId: id, title: `T${id}`, creator, difficulties: [diff({ beatmapId: id * 10, stars, md5: `md5-${id * 10}`, lengthSec: 100 + id })] })
+/** 两位谱师各四张，星级一样（分数并列，按池里的顺序：先 A 再 B）。 */
+const tasteSets = (): RoamSet[] => [1, 2, 3, 4].map((i) => by(i, 'A')).concat([5, 6, 7, 8].map((i) => by(i, 'B')))
+
+test('#120 历史记下推荐口味要的字段：谱师、时长、键数', async () => {
+  const { w, session } = world({ sets: tasteSets() })
+  await session.fill()
+  await session.skip(10)
+  const e = (await createRoamHistory(w.history).list()).find((x) => x.setId === 1)!
+  assert.equal(e.creator, 'A')
+  assert.equal(e.lengthSec, 101)
+  assert.equal(e.keys, 0)
+})
+
+test('#120 跳过之后：异步重读画像、按新口味重排尾部；在播的与已在缓存 / 在下的卡原位不动，其余换成没被跳过的那位谱师', async () => {
+  const { w, session } = world({ sets: tasteSets(), listSize: 5, profile: 'history', keepInPlace: (id) => id === 3 })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3, 4, 5])
+  const loadsBefore = w.profileLoads
+  await session.skip(10)
+  await tick()
+  assert.ok(w.profileLoads > loadsBefore, '前进之后重读了画像')
+  // 2 在播（list[0]）、3 在缓存里（钉住）：原位；其余位置换成 B 的牌（A 跳过一次，扣分）。
+  assert.deepEqual(ids(session), [2, 3, 5, 6, 7])
+  // 被挤出列表的 4 没被消费：之后还能回来。
+  assert.equal(session.consumedSetIds().has(4), false)
+})
+
+test('#120 在下载中的卡（下载管理里有它的状态）同样钉住；没有新口味时（空画像）重排不改顺序', async () => {
+  const pinned = world({ sets: tasteSets(), listSize: 5, profile: 'history' })
+  await pinned.session.fill()
+  pinned.w.views.set(4, { phase: 'downloading', progress: 0.3 })
+  await pinned.session.skip(10)
+  await tick()
+  assert.deepEqual(ids(pinned.session), [2, 5, 4, 6, 7], '4 在下：留在原来的位置（第 3 张）')
+
+  const plain = world({ sets: tasteSets(), listSize: 5 })
+  await plain.session.fill()
+  await plain.session.skip(10)
+  await tick()
+  assert.deepEqual(ids(plain.session), [2, 3, 4, 5, 6])
+})
+
+test('#120 人打完一局也重排；听过（电台放完）与纯自动的一局不重排', async () => {
+  const played = world({ sets: tasteSets(), listSize: 3 })
+  await played.session.fill()
+  await played.session.play(10)
+  const loads = played.w.profileLoads
+  await played.session.onResults({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.ok(played.w.profileLoads > loads)
+
+  const listened = world({ sets: tasteSets(), listSize: 3 })
+  await listened.session.fill()
+  const before = listened.w.profileLoads
+  await listened.session.listen(10)
+  await tick()
+  assert.equal(listened.w.profileLoads, before)
+})
+
+test('#120 跨会话去重：历史里玩过、跳过的集合在新会话（没有快照）里排在没给过的之后；补给没放弃时根本不上', async () => {
+  const history = memoryKv<import('./history.ts').RoamHistoryEntry>()
+  const old = world({ sets: tasteSets(), listSize: 3, history })
+  await old.session.fill()
+  await old.session.skip(10)
+  await old.session.play(20)
+  await old.session.onResults({ md5: 'md5-20', mods: [] })
+
+  const fresh = world({ sets: [1, 2, 3, 4, 5].map((i) => by(i, 'C')), listSize: 5, history, profile: 'history' })
+  await fresh.session.fill()
+  assert.deepEqual(ids(fresh.session), [3, 4, 5], '补给没放弃（full）：只用没给过的')
+  const exhausted = world({ sets: [1, 2, 3, 4, 5].map((i) => by(i, 'C')), listSize: 5, history, profile: 'history', status: 'exhausted' })
+  await exhausted.session.fill()
+  assert.deepEqual(ids(exhausted.session).slice(0, 3), [3, 4, 5], '补给放弃了：玩过 / 跳过的垫底')
+  assert.deepEqual(ids(exhausted.session).slice(3).sort(), [1, 2])
 })

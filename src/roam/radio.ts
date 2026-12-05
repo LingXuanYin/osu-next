@@ -1,6 +1,7 @@
 // #87 漫游电台：漫游台上在播的那张，经工具栏的点唱机放完整首。会话的游标（`session.ts` 的 `list[0]`）是唯一的真相，点唱机只负责放与显示：
 //   · 在播的卡已经在库或漫游缓存里：点唱机放完整首（`jukebox.playRadio`）；
 //   · 还没有：用官方试听（`b.ppy.sh`）顶着，循环（Q8），漫游台与点唱机都显示「缓冲中 x%」；下好就接上完整曲目，从试听此刻的位置接着放；
+//     #120：接的那一刻不断音：等完整曲目真的放起来，再交叉淡化（试听淡出后停，完整曲目从 0 淡入，`RADIO_CROSSFADE_MS`）；
 //     下载失败：显示失败，3 s 后自动跳过（连续两张都失败就停下，等玩家自己按，免得镜像全挂时一路跳着烧配额）；
 //   · 曲目放完：会话按「听过」前进一格（`listened`），换上下一张；点唱机的「下一首」= 跳过在播的卡；「上一首」= 从头放（Q7，点唱机自己做）。
 // 生命期：进漫游台 `enter()`；开局时漫游台卸载（`setStage(false)`），游玩中点唱机照常在过渡屏放行时让位；从结算页回到漫游台重新对台（`setStage(true)`）；
@@ -35,6 +36,8 @@ export interface RadioJukebox {
   exitRadio(options: { readonly keepSounding: boolean }): void
   showRadio(track: JukeboxTrack, buffering: JukeboxRadioBuffering): void
   playRadio(track: JukeboxTrack, startAtMs: number | (() => number)): Promise<boolean>
+  /** #120：试听占着音频时建好的这一首现在就起播，音量在 `ms` 内从 0 淡入；兑现为真 = 真的放起来了（`play()` 兑现），假 = 起播被拒或元素已换掉。 */
+  fadeInRadio(ms: number): Promise<boolean>
   /** 系统让位（不是用户暂停）。 */
   pause(requestedByUser?: boolean): void
   /** 回到漫游台、还是同一张：没被用户暂停过就接着放（过渡屏放行时让过位）。 */
@@ -45,6 +48,8 @@ export interface RadioJukebox {
 export interface RadioFiller {
   start(card: RoamCard): void
   stop(): void
+  /** #120：在 `ms` 内淡出到无声，然后停（同 `stop`）。 */
+  fadeOut(ms: number): void
   pause(): void
   resume(): void
   /** 此刻在响。 */
@@ -67,8 +72,6 @@ export interface RadioDeps {
   available(onlineSetId: number): boolean
   /** 这张卡能放的完整曲目（库或缓存里那份的这张难度）；读不到为 `null`。 */
   fullTrack(card: RoamCard): Promise<JukeboxTrack | null>
-  /** 这张曲目的预览起点（毫秒；`songSelectPreview.previewStartMs`）：缓冲转正时从这里加上试听已放的时长接着放。 */
-  previewStartMs(track: JukeboxTrack): number
   download(onlineSetId: number): RadioDownloadView | null
   /** 库、缓存、下载状态变了（任何一个）。 */
   subscribeSources(listener: () => void): () => void
@@ -96,6 +99,21 @@ export interface RoamRadio {
   pinnedSetId(): number | null
   state(): RadioState
   subscribe(listener: () => void): () => void
+}
+
+/** #120：试听与完整曲目交叉淡化的时长。 */
+export const RADIO_CROSSFADE_MS = 280
+/** #120：等完整曲目真的放起来的上限。没有真实音频输出（无头测试）时 `play()` 可能一直不兑现：过了这么久直接停试听，不挂住。 */
+export const RADIO_CROSSFADE_WAIT_MS = 1500
+
+/**
+ * #120：试听片段的起点在完整曲目里的位置（毫秒）。官方试听是从谱面的预览点切出来的，所以就是预览点本身；谱面没设（-1）时按 0.4 × 长度
+ * （同官方 `WorkingBeatmap.PrepareTrackForPreview` 的回退，`songSelectPreview.ts`）。不带选歌页预览那 30 ms 的提前量（`PREVIEW_START_OFFSET_MS`，
+ * 那是选歌页淡入用的），也不按长度夹住（`lengthMs` 是谱面长度，不是音频长度，预览点可以落在它之后）。
+ * 服务端切片对没设预览点的谱面具体从哪里切，没查到文档；按客户端同一条回退规则。
+ */
+export function previewPointMs(track: Pick<JukeboxTrack, 'previewTime' | 'lengthMs'>): number {
+  return track.previewTime >= 0 ? track.previewTime : 0.4 * track.lengthMs
 }
 
 /** 缓冲失败多久之后自动跳过。 */
@@ -237,8 +255,10 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       if (track !== null) {
         const ok = await deps.jukebox.playRadio(track, 0)
         if (my !== token) return
-        deps.filler.stop() // 上一张还在缓冲时的试听：等新曲目建好再停（停了才放回，中间没有空档）
         settle(ok)
+        // 上一张还在缓冲时的试听：等新曲目放起来再交叉淡化（#120）；没在响就直接收掉。
+        if (ok) await handOver(my)
+        else deps.filler.stop()
         return
       }
     }
@@ -303,6 +323,34 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     notify()
   }
 
+  /**
+   * #120：试听 → 完整曲目，不断音。试听在响时，完整曲目已经建好、被试听压着没出声（`holdForPreview`）：叫它现在就起播并淡入，
+   * 等它真的放起来（`play()` 兑现）再让试听淡出、停下，两边同时走 `RADIO_CROSSFADE_MS`。起播被拒、或过了 `RADIO_CROSSFADE_WAIT_MS` 还没兑现
+   * （没有真实音频输出）：直接停试听，再要点唱机接着放（没放起来的话它会重试），不挂住。试听没在响（没有、或玩家暂停了）就直接收掉。
+   */
+  async function handOver(my: number): Promise<void> {
+    if (!deps.filler.sounding()) {
+      deps.filler.stop()
+      return
+    }
+    let timer: unknown = null
+    const started = await Promise.race([
+      deps.jukebox.fadeInRadio(RADIO_CROSSFADE_MS),
+      new Promise<false>((resolve) => {
+        timer = deps.setTimeout(() => resolve(false), RADIO_CROSSFADE_WAIT_MS)
+      }),
+    ])
+    deps.clearTimeout(timer)
+    // 等的时候换了台：新的那一张自己处理试听（接着缓冲就换成它的试听，下好了就再交叉淡化一次）。
+    if (my !== token) return
+    if (started) {
+      deps.filler.fadeOut(RADIO_CROSSFADE_MS)
+      return
+    }
+    deps.filler.stop()
+    deps.jukebox.ensurePlaying()
+  }
+
   async function upgrade(card: RoamCard): Promise<void> {
     if (upgrading) return
     upgrading = true
@@ -314,16 +362,22 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       return
     }
     clearSkip()
-    // 起播位置在曲目建好那一刻才读：试听此刻放到哪，完整曲目就从预览起点加上这一段接着放。
-    const ok = await deps.jukebox.playRadio(track, () => deps.previewStartMs(track) + (deps.filler.positionMs(card) ?? 0))
+    // 起播位置在曲目建好那一刻才读：试听此刻放到哪，完整曲目就从预览点加上这一段接着放（#120：预览点本身，`previewPointMs`）。
+    const ok = await deps.jukebox.playRadio(track, () => previewPointMs(track) + (deps.filler.positionMs(card) ?? 0))
     if (my !== token) return
-    if (ok) {
-      if (fillerPaused) deps.jukebox.pause(true) // 缓冲中玩家暂停过：转正之后也停着
-      // 先转正再停试听：停试听会通知订阅者，那时还标着缓冲的话会把点唱机重新标回「缓冲中」。
-      settle(true)
+    if (!ok) {
+      settle(false)
+      upgrading = false
+      return
+    }
+    // 先转正再动试听：试听停下会通知订阅者，那时还标着缓冲的话会把点唱机重新标回「缓冲中」。
+    settle(true)
+    if (fillerPaused) {
+      // 缓冲中玩家暂停过：转正之后也停着，没有可淡的声音。
+      deps.jukebox.pause(true)
       deps.filler.stop()
     } else {
-      settle(false)
+      await handOver(my)
     }
     upgrading = false
   }

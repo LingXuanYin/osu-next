@@ -30,9 +30,21 @@ export interface RoamHistoryEntry {
   readonly mods?: readonly string[]
   /** `assisted` 的手打段：手打 X / 总 Y 物件与手打段的准确率。 */
   readonly assist?: RoamAssistStats
+  /** #120：这一局结束时电台自动在手（只在为真时写）。旧记录没有这一项，按人打完算。 */
+  readonly endedUnderAuto?: true
+  /** #120：推荐的口味与负反馈要的：谱师、时长（秒）、mania 键数（其余模式 0）。旧记录没有。 */
+  readonly creator?: string
+  readonly lengthSec?: number
+  readonly keys?: number
 }
 
 export type RoamHistoryInput = Omit<RoamHistoryEntry, 'id'>
+
+/** #120：人亲手打完的一局：真人局（`played`），与电台接过手、最后由人打完的混合局（`assisted`）。巡航记录只列它们，推荐的正向口味也只从它们学。
+ *  结束时自动在手的（含纯自动 `auto`、Autoplay 局）、跳过、听过、只推荐过的都不算。有意偏离官方，见 #87（官方没有漫游）。 */
+export function isHandEndedRun(entry: Pick<RoamHistoryEntry, 'outcome' | 'endedUnderAuto'>): boolean {
+  return (entry.outcome === 'played' || entry.outcome === 'assisted') && entry.endedUnderAuto !== true
+}
 
 export interface RoamHistory {
   record(entry: RoamHistoryInput): Promise<void>

@@ -106,7 +106,7 @@
   import { startPresentAfterDownload } from './mirror/appPresent.ts'
   import RoamStage from './screens/roam/RoamStage.svelte'
   import { existingAppRoam, saveRoamSetToLibrary, recordRoamTripResult, resetRoamTrip, roamSessionAlive, setRoamPresentHandler, setRoamSessionAlive, subscribeRoamSessionAlive } from './roam/appRoam.ts'
-  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, roamSaveStateOf, type PlayOrigin, type RoamSaveState } from './screens/roam/roamStageModel.ts'
+  import { backTargetAfterPlay, libraryDifficultyOf, roamHookApplies, roamSaveStateOf, tripResultOf, type PlayOrigin, type RoamSaveState } from './screens/roam/roamStageModel.ts'
   import { SetArchiveCache } from './screens/songSelectArchiveCache.ts'
   import { syncActiveModsToRuleset } from './mods/activeMods.ts'
   import { get } from 'svelte/store'
@@ -334,16 +334,20 @@
   /** 进结算页（`handleFinish`）：是 playing 卡就前进一格、写历史、补新卡（引擎 `onResults`）。实况局与 Autoplay 局都前进；
    *  本趟的平均准确率只记漫游台开的实况局（AT 的准确率不是玩家的）。 */
   /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
-   *  电台自动接过手的一局（`run.everAuto`）算本趟一首、不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。 */
+   *  电台自动接过手的一局（`run.everAuto`）不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。
+   *  #120：本趟 N 首与巡航记录只算人亲手打完的局（`tripResultOf`）：结束时自动在手的一局（含 Autoplay 局）历史里标 `endedUnderAuto`，不计数、不列出。 */
   function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined): Promise<void> | null {
     if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
-    // 本趟 N 首算每一局打完的实况局；电台自动接过手的记 null，不进平均（Q9）。
-    if (playOrigin === 'roam' && lastPlay?.kind === 'live') recordRoamTripResult(run?.everAuto === true ? null : accuracy)
+    const endedUnderAuto = lastPlay?.kind !== 'live' || run?.endedUnderAuto === true || run?.kind === 'auto'
+    if (playOrigin === 'roam' && lastPlay?.kind === 'live') {
+      const tripResult = tripResultOf(run, accuracy)
+      if (tripResult !== undefined) recordRoamTripResult(tripResult)
+    }
     const assisted = run?.kind === 'mixed' && run.human !== null ? { humanJudged: run.human.humanJudged, total: run.human.total, humanAccuracy: run.human.accuracy } : undefined
     const outcome = run === undefined || run.kind === 'human' ? undefined : run.kind === 'mixed' ? ('assisted' as const) : ('auto' as const)
     return (
       existingAppRoam()
-        ?.session.onResults({ md5, beatmapId, mods: [...mods], ...(outcome === undefined ? {} : { outcome }), ...(assisted === undefined ? {} : { assist: assisted }) })
+        ?.session.onResults({ md5, beatmapId, mods: [...mods], ...(outcome === undefined ? {} : { outcome }), ...(assisted === undefined ? {} : { assist: assisted }), ...(endedUnderAuto ? { endedUnderAuto: true } : {}) })
         .catch((error: unknown) => console.error('[roam] recording the result failed', error)) ?? null
     )
   }

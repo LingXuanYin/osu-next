@@ -11,7 +11,6 @@ import { loadOszEntries } from '../beatmap/osz.ts'
 import { currentLocalSetIds, downloads, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
 import { jukeboxTrackFor } from '../screens/jukeboxTrack.ts'
 import { libraryDifficultyOf } from '../screens/roam/roamStageModel.ts'
-import { previewStartMs } from '../screens/songSelectPreview.ts'
 import { jukebox } from '../shell/jukebox.ts'
 import { appRoam, closeRoamEgress, openRoamEgress, setIdForOnline, setRoamPrefetchGate, subscribeRoamReset, type AppRoam } from './appRoam.ts'
 import { currentRoamCacheLimit, roamCache, setRoamCacheLivePins, setSource } from './appRoamCache.ts'
@@ -55,6 +54,7 @@ const filler: RadioFiller = {
     void previews.toggle(card.set.setId, card.set.previewUrl, { loop: true })
   },
   stop: () => previews.stop(),
+  fadeOut: (ms) => previews.fadeOut(ms),
   pause: () => previews.pause(),
   resume: () => previews.resume(),
   sounding: () => previews.sounding(),
@@ -77,7 +77,6 @@ function wire(): { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher }
     filler,
     available,
     fullTrack,
-    previewStartMs: (track) => previewStartMs(track.previewTime, track.lengthMs),
     download: (setId) => downloads.viewOf(setId),
     subscribeSources,
     pin: (setId) => roamCache.pin(setId, 'radio'),

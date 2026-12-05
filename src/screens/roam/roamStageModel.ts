@@ -4,6 +4,7 @@
 
 import type { RulesetId } from '../../beatmap/types.ts'
 import { lnRatio } from '../../roam/filter.ts'
+import { isHandEndedRun, type RoamHistoryEntry } from '../../roam/history.ts'
 import type { RoamCard, RoamFilters } from '../../roam/types.ts'
 
 // ---- 曲目时长：四段 ------------------------------------------------------------------------------------------------------
@@ -134,16 +135,30 @@ export function formatLength(sec: number): string {
 
 // ---- 本趟统计 ---------------------------------------------------------------------------------------------------------------
 export interface TripSummary {
-  /** 本趟打完的局数（真人、电台辅助、电台自动都算）。 */
+  /** #120：本趟人亲手打完的局数（真人局，与最后由人打完的电台辅助局）；结束时自动在手的不算。 */
   readonly played: number
   /** 0..1，只平均真人打完的局；一局都没有时 `null`。 */
   readonly averageAccuracy: number | null
 }
 
-/** `results`：本趟打完的每一局，真人局是准确率，电台自动接过手的一局是 `null`（算一首，不进平均，决定 Q9）。 */
+/** `results`：本趟人亲手打完的每一局（`tripResultOf`），真人局是准确率，电台接过手的一局是 `null`（算一首，不进平均，决定 Q9）。 */
 export function tripSummaryOf(results: readonly (number | null)[]): TripSummary {
   const human = results.filter((a): a is number => a !== null)
   return { played: results.length, averageAccuracy: human.length === 0 ? null : human.reduce((a, b) => a + b, 0) / human.length }
+}
+
+/**
+ * #120：结算的这一局在本趟里怎么记。真人局记准确率；电台接过手、最后由人打完的混合局记 `null`（算一首，不进平均，Q9）；
+ * 结束时自动在手的（混合局最后交给自动、纯自动）不记（`undefined`），巡航记录同样不列它（`tripLogOf`）。取代 #116「打完的每一局都算」。
+ */
+export function tripResultOf(run: { readonly everAuto: boolean; readonly endedUnderAuto: boolean; readonly kind?: 'human' | 'mixed' | 'auto' } | undefined, accuracy: number): number | null | undefined {
+  if (run?.endedUnderAuto === true || run?.kind === 'auto') return undefined
+  return run?.everAuto === true ? null : accuracy
+}
+
+/** #120：巡航记录列的条目：只列人亲手打完的局（`isHandEndedRun`），顺序不变。历史本身照样记每一种结局（去重、负反馈、缓存都要读）。 */
+export function tripLogOf<T extends Pick<RoamHistoryEntry, 'outcome' | 'endedUnderAuto'>>(entries: readonly T[]): T[] {
+  return entries.filter(isHandEndedRun)
 }
 
 // ---- 卡片顺序：当前卡与「下一首」 -------------------------------------------------------------------------------------------

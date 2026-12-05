@@ -55,7 +55,7 @@ export default {
   'roam.filter.exploration': '探索度',
   'roam.filter.note': '改动只影响之后补进来的卡，已经列出的不撤。',
 
-  'roam.history.empty': '还没有记录。玩过和跳过的谱面会出现在这里。',
+  'roam.history.empty': '还没有记录。亲手打完的谱面会出现在这里。',
   'roam.history.played': '玩过',
   'roam.history.skipped': '跳过',
   'roam.history.listened': '听过',

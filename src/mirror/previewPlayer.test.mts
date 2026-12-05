@@ -236,3 +236,51 @@ test('#87 循环试听（漫游电台缓冲时，Q8）：元素设成循环；pa
   await player.toggle(8, 'https://b.ppy.sh/preview/8.mp3')
   assert.notEqual((made[1]! as FakeAudio & { loop?: boolean }).loop, true, '普通试听不循环')
 })
+
+test('#120 fadeOut：音量在给定时长里线性降到 0，然后停下、放回（同 stop）；中途换成别的试听就不再动新的那一条', async () => {
+  let t = 0
+  const timers: (() => void)[] = []
+  const made: FakeAudio[] = []
+  const events: string[] = []
+  const player = createPreviewPlayer({
+    create: () => {
+      const a = new FakeAudio()
+      made.push(a)
+      return a
+    },
+    acquire: () => void events.push('acquire'),
+    release: () => void events.push('release'),
+    volume: () => 0.8,
+    now: () => t,
+    schedule: (fn) => void timers.push(fn),
+  })
+  await player.toggle(1, 'u1')
+  player.fadeOut(200)
+  assert.equal(player.state().playing, 1, '淡出期间还在放')
+  t = 100
+  timers.shift()!()
+  assert.ok(Math.abs(made[0]!.volume - 0.4) < 1e-9, `一半时长、一半音量：${made[0]!.volume}`)
+  t = 200
+  timers.shift()!()
+  assert.equal(made[0]!.volume, 0)
+  assert.equal(player.state().playing, null)
+  assert.equal(made[0]!.paused, true)
+  assert.deepEqual(events, ['acquire', 'release'])
+
+  await player.toggle(2, 'u2')
+  player.fadeOut(200)
+  await player.toggle(3, 'u3') // 淡出途中换了一条
+  t = 1000
+  while (timers.length > 0) timers.shift()!()
+  assert.equal(player.state().playing, 3)
+  assert.equal(made.at(-1)!.volume, 0.8, '新的那一条音量不动')
+})
+
+test('#120 fadeOut：没在试听是空操作；时长 0 立即停', async () => {
+  const { player, events } = setup()
+  player.fadeOut(200)
+  assert.deepEqual(events, [])
+  await player.toggle(1, 'u1')
+  player.fadeOut(0)
+  assert.equal(player.state().playing, null)
+})

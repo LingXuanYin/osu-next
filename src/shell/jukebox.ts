@@ -510,6 +510,37 @@ export class JukeboxPlayer {
   }
 
   /**
+   * #120 电台缓冲转正的交叉淡化。试听占着音频（`holdForPreview`）时，`playRadio` 只建好元素、不出声；这里叫它现在就起播，
+   * 音量（单位增益 `#gain`）在 `ms` 内从 0 升到 1，试听随后由电台控制器淡出、停下。放回意图在这里清掉：试听停下放回时不再 `resume()` 一次。
+   * 返回的 promise 在元素真的放起来（`play()` 兑现）时为真；不在电台里、没有电台起播的元素、起播被拒为假。系统发起的：不改用户暂停的标记。
+   * 有意偏离官方，见 #87：官方没有漫游电台，试听占用时只把主音轨压到 0（`PreviewTrackManager.cs:51`），没有这条交接。
+   */
+  async fadeInRadio(ms: number): Promise<boolean> {
+    const element = this.#element
+    if (this.#radio === null || element === null || !this.#elementFromRadio) return false
+    if (this.#playing) return true
+    this.#resumeAfterHold = false
+    this.#rampGainFromSilence(ms)
+    const myGeneration = this.#generation
+    const myEpoch = ++this.#playEpoch
+    this.#confirming = true
+    this.#emit()
+    void audioManager.resume()
+    await this.#playElement(element, myGeneration, myEpoch)
+    return myGeneration === this.#generation && this.#element === element && this.#playing
+  }
+
+  /** #120：单位增益从 0 线性升到 1（只有真实元素接在 `#gain` 上；测试的假元素没有这条链，什么都不做）。 */
+  #rampGainFromSilence(ms: number): void {
+    if (this.#mediaSource === null || this.#gain === null) return
+    const now = audioManager.context.currentTime
+    const gain = this.#gain.gain
+    gain.cancelScheduledValues(now)
+    gain.setValueAtTime(0, now)
+    gain.linearRampToValueAtTime(1, now + Math.max(0, ms) / 1000)
+  }
+
+  /**
    * 出电台：收起来的整库队列原样放回（#99 的队列没被电台碰过）。
    * - `keepSounding`（回主菜单，Q6）：电台那首正在响就让它放完：作为「已不在库里的当前曲目」挂在库队列原来的当前曲目之后（与 300 的 `#missing` 同一条路），
    *   放完由 `ended` 接库里的下一首，那一刻它被拿掉，从不进整库队列。
@@ -845,6 +876,12 @@ export class JukeboxPlayer {
     this.#element = null
     this.#mediaSource?.disconnect()
     this.#mediaSource = null
+    // #120：电台淡入到一半就换曲：下一首从单位增益起，不接着那条斜坡。
+    if (this.#gain !== null) {
+      const now = audioManager.context.currentTime
+      this.#gain.gain.cancelScheduledValues(now)
+      this.#gain.gain.setValueAtTime(1, now)
+    }
     this.#currentControlPoints = null
     this.#currentStartSeconds = null
     this.#elapsedBaseSeconds = 0
