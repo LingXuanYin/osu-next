@@ -431,7 +431,9 @@ test.describe('谱面列表（#31）', () => {
     hold.release()
     await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
     const after = await geometry()
-    expect(after).toEqual(before)
+    // 逐项比差值：面板的变换在 CI 上会留下 1e-5 px 量级的浮点抖动（三个元素同步），不是布局位移；真正的跳动至少 1 px。
+    const shift = (Object.keys(before) as (keyof typeof before)[]).flatMap((k) => before[k].map((v, i) => Math.abs(after[k][i]! - v)))
+    expect(Math.max(...shift)).toBeLessThan(0.5)
     const requestsFor = (id: number) => [...fake.ppyRequests, ...fake.fallbackCoverRequests].filter((u) => u.includes(`/${id}/`) || u.endsWith(`/${id}`))
     expect(requestsFor(900001)).toEqual(['https://assets.ppy.sh/beatmaps/900001/covers/card.jpg', 'https://osu.direct/api/media/background/set/900001'])
     expect(fake.strayRequests).toEqual([])
