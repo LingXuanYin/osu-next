@@ -16,6 +16,9 @@ import { library } from '../storage/library.ts'
 import { createRoamHistory, type RoamHistory, type RoamHistoryEntry } from './history.ts'
 import { createCandidatePool, DEFAULT_PAGE_BUDGET, waterLevelFor, type CandidatePool } from './pool.ts'
 import { buildProfile } from './profile.ts'
+import { officialSamplesOf, type OfficialSample } from './officialSamples.ts'
+import { osuApi } from '../online/appOsuApi.ts'
+import { apiRulesetOf } from '../online/osuScores.ts'
 import { createRoamSearcher } from './query.ts'
 import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { roamCache, setRoamCacheLivePins } from './appRoamCache.ts'
@@ -25,6 +28,7 @@ import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
 import { officialCoverUrl, officialPreviewUrl } from '../mirror/adapters.ts'
 import type { ListingCard } from '../mirror/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
+import type { RulesetId } from '../beatmap/types.ts'
 
 export interface AppRoam {
   readonly session: RoamSession
@@ -106,7 +110,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     // #120：画像也读漫游历史（口味、跨会话去重、跳过的负反馈）；前进之后会话会重读它。
     loadProfile: async () => {
       const filters = currentRoamFilters()
-      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, await history.list())
+      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, await history.list(), await officialSamplesFor(filters))
     },
     // #120：预下载窗口下好、放在缓存里的卡，重排时原位不动（下好的不闪、不白下）。
     keepInPlace: (onlineSetId) => roamCache.has(onlineSetId),
@@ -256,11 +260,27 @@ export async function deleteAllRoamData(kind: 'beatmaps' | 'scores'): Promise<vo
   await clearRoamData(kind, { history: roamHistoryStore(), snapshots: roamSnapshotStore(), cache: roamCache })
 }
 
-/** 「按成绩建议」：按本地成绩（当前过滤的模式与键数）算出的星级区间；样本不够（`MIN_PROFILE_SAMPLES`）时 `null`。只读本地库，不联网。 */
-export async function suggestRoamStars(): Promise<readonly [number, number] | null> {
+/**
+ * #50 D2：登录后当前模式的官方 Best 样本（`officialSamples.ts`）。没登录、没启用中转、拉不到都是空数组，画像照旧。
+ * Best 按模式 24 小时只拉一次（`osuApi.ts`），所以这里每次建画像都调也只是读缓存。只读画像要的东西，漫游的谱面获取不经过中转。
+ */
+async function officialSamplesFor(filters: { mode: RulesetId; maniaKeys: number | null }): Promise<OfficialSample[]> {
+  const res = await osuApi.bestScores(apiRulesetOf(filters.mode))
+  return res.ok ? officialSamplesOf(res.value.scores, filters.mode, filters.maniaKeys) : []
+}
+
+export interface RoamStarSuggestion {
+  /** 建议星级区间；样本不够（`MIN_PROFILE_SAMPLES`）时 `null`。 */
+  readonly stars: readonly [number, number] | null
+  /** #50 D2：进了画像的官方 Best 样本数（没登录为 0）。 */
+  readonly officialSamples: number
+}
+
+/** 「按成绩建议」：按本地成绩（当前过滤的模式与键数）算出的星级区间；#50 D2 起登录后也读官方 Best（理由见 `profile.ts` 头注释）。本地部分只读本地库。 */
+export async function suggestRoamStars(): Promise<RoamStarSuggestion> {
   const filters = currentRoamFilters()
-  const profile = buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys)
-  return profile.suggestedStars
+  const profile = buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, [], await officialSamplesFor(filters))
+  return { stars: profile.suggestedStars, officialSamples: profile.officialSampleCount }
 }
 
 

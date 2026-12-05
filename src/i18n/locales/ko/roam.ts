@@ -10,4 +10,5 @@ export default {
   'roam.tab.basic': '기본',
   'roam.tab.history': '기록',
   'roam.next.ready': '다음 탐방 맵',
+  'roam.stage.official_note': '추천에 osu! 최고 기록 {count}개도 반영합니다.',
 } satisfies TranslationTable

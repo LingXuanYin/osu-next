@@ -10,6 +10,7 @@ import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
 import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, installFastLoaderClock, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
 import zhAccount from '../src/i18n/locales/zh/account.ts'
+import zhRoam from '../src/i18n/locales/zh/roam.ts'
 import { ROAM_FAKE_SETS, installFakeMirror } from './helpers/fakeMirror31'
 import { goToMenu, openJukeboxPopover } from './helpers/jukeboxFlow'
 import { toneWav } from './helpers/menu05b'
@@ -715,5 +716,96 @@ test.describe('#50 osu! 账号登录（路由桩）', () => {
     const networkLine = /Failed to load resource: the server responded with a status of 400.*\/api\/osu\/token/
     expect(errors.filter((e) => networkLine.test(e)).length).toBe(1)
     expect(errors.filter((e) => !networkLine.test(e))).toEqual([])
+  })
+})
+
+// ---- #50 D2：登录后漫游画像吃到官方 Best。路由桩：`/api/osu/*`、镜像站（`installFakeMirror`）。----
+
+/** 10 条官方 Best（osu! 模式，星级 6.0 … 6.9），字段照 `SoloScoreInfo.cs` 写。 */
+function stubBestScores() {
+  return Array.from({ length: 10 }, (_, i) => ({
+    id: 7000 + i,
+    user_id: 7,
+    beatmap_id: 80_000 + i,
+    ruleset_id: 0,
+    passed: true,
+    total_score: 900_000,
+    accuracy: 0.97,
+    max_combo: 500,
+    rank: 'A',
+    mods: [],
+    statistics: { great: 480 },
+    ended_at: '2026-11-01T00:00:00Z',
+    user: { id: 7, username: 'StubPlayer' },
+    beatmap: { id: 80_000 + i, beatmapset_id: 90_000 + i, checksum: `best-md5-${i}`, mode_int: 0, difficulty_rating: 6 + i / 10, total_length: 120, cs: 4, version: 'Insane' },
+    beatmapset: { id: 90_000 + i, creator: 'BestMapper', title: 'Best', artist: 'Best' },
+  }))
+}
+
+test.describe('#50 D2 漫游画像接官方 Best（路由桩）', () => {
+  test('未登录时调谐抽屉「成绩不足」；登录后建议星级来自官方 Best（6.15 — 7.05），抽屉里多一行说明；Best 只拉一次', async ({ page, baseURL }) => {
+    test.setTimeout(120_000)
+    const errors = collectPageErrors(page)
+    await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    const bestCalls: string[] = []
+    await page.route('**/api/osu/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/osu/status') return route.fulfill({ json: { enabled: true, clientId: '4242' } })
+      if (url.pathname === '/api/osu/v2/me') return route.fulfill({ json: STUB_USER })
+      if (url.pathname === '/api/osu/v2/users/7/scores/best') {
+        bestCalls.push(`${url.pathname}${url.search}`)
+        return route.fulfill({ json: stubBestScores() })
+      }
+      return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    })
+    await page.route('https://a.ppy.sh/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: STUB_AVATAR_SVG }))
+
+    const openTuning = async (): Promise<void> => {
+      await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 20_000 })
+      await page.getByTestId('roam-footer-tuning').click()
+      await expect(page.getByTestId('roam-stars-locked')).toBeVisible()
+    }
+
+    // 未登录（中转启用）：本地没有成绩，建议星级没有样本，没有官方说明。
+    await gotoMainMenuInitial(page)
+    await revealToolbar(page)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedOut')
+    await enterRoamFromMainMenu(page)
+    await openTuning()
+    await expect(page.getByTestId('roam-stars-locked')).toContainText(zhRoam['roam.stage.auto_stars_no_sample'])
+    await expect(page.getByTestId('roam-official-note')).toHaveCount(0)
+    expect(bestCalls).toEqual([])
+
+    // 登录（往账号库写一份会话，同 `osuAccount.ts` 的存储形状），刷新后再进漫游台。
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('osu-web-account', 1)
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains('auth')) req.result.createObjectStore('auth')
+        }
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+      const put = (key: string, value: unknown): Promise<void> =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction('auth', 'readwrite')
+          tx.objectStore('auth').put(value, key)
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      await put('token', { accessToken: 'acc-e2e', refreshToken: 'ref-e2e', expiresAt: Date.now() + 86_400_000 })
+      await put('me', { user: { id: 7, username: 'StubPlayer', avatarUrl: null, globalRank: 1234, isSupporter: false }, fetchedAt: Date.now() })
+      db.close()
+    })
+    await gotoMainMenuInitial(page)
+    await revealToolbar(page)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedIn')
+    await enterRoamFromMainMenu(page)
+    await openTuning()
+    // 官方 10 条（6.0 … 6.9）按星级均匀抽 5 条：6.0 / 6.2 / 6.5 / 6.7 / 6.9，62 分位 6.596，区间 ±0.45（`officialSamples.test.mts` 同一组手算）。
+    await expect(page.getByTestId('roam-stars-locked')).toContainText('★ 6.15 — 7.05')
+    await expect(page.getByTestId('roam-official-note')).toHaveText(zhRoam['roam.stage.official_note'].replace('{count}', '5'))
+    expect(bestCalls).toEqual(['/api/osu/v2/users/7/scores/best?mode=osu&limit=100'])
+    expect(errors).toEqual([])
   })
 })

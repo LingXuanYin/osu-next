@@ -28,6 +28,8 @@
     filters: RoamFilters
     starRow: StarRow
     notice: string
+    /** #50 D2：画像用上了官方 Best 时的一行说明（只在登录且有数据时给，否则 null）。 */
+    officialNote?: string | null
     /** #87：漫游缓存上限（1–20 集；设置 `roamCacheLimit`，与设置页「维护 → 谱面」同一项）。 */
     cacheLimit: number
     onCacheLimit: (next: number) => void
@@ -38,7 +40,7 @@
     onReset: () => void
     onClose: () => void
   }
-  let { filters, starRow, notice, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, onChange, onReset, onClose }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -124,6 +126,8 @@
         <StarRangeSlider range={sliderRangeOf(filters.stars)} onchange={(next) => onChange({ stars: starsOfSliderRange(next) })} />
       </div>
     {/if}
+    <!-- #50 D2：登录且官方 Best 进了画像时的一行说明（建议星级与口味都读它）。放在星级这一组里，不挤页脚。 -->
+    {#if officialNote !== null}<p class="rt-help" data-testid="roam-official-note">{officialNote}</p>{/if}
   </section>
 
   <section class="rt-group">

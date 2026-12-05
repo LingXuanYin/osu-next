@@ -17,12 +17,18 @@
 //     偏好时长、谱师频次；1 个样本就有，排序时按 `tasteWeight` = 样本数 / 5（封顶 1）渐进加权。界面上的建议星级 `suggestedStars` 仍只看成绩、仍要 5 个样本（稳定）。
 //   · 跨会话去重：历史里玩过、辅助、自动、跳过、听过的集合进 `avoidSetIds`（排序时算 spent，垫底）。
 //   · 负反馈：本模式最近 `RECENT_SKIPS` 次跳过，按新近衰减（`SKIP_DECAY`），记下谱师与星级（排序时轻扣分，`rank.ts`）。
+// #50 D2（登录后）：官方 Best 接回来（`official`，映射见 `officialSamples.ts`）。只影响推荐排序（口味中心、偏好时长、谱师、「玩过」）与建议星级；未登录时 `official` 为空，一切照旧。
+//   · 权重（`officialBudget`）：官方样本按星级均匀抽，最多 max(`MIN_PROFILE_SAMPLES`, ⌊本地成绩样本 / 2⌋) 个。本地没有成绩时 5 个官方样本就能出建议；
+//     本地成绩样本 ≥ 10 时官方最多占星级样本的 1/3，62 分位落在本地那一段，本地真打的样本不被 100 条 Best 淹没。
+//   · 建议星级（「按我的成绩匹配星级」）也读官方：本地成绩不到 5 个的新访客，登录后就有一个按自己真实水平的建议区间；本地成绩多了以后由上面的上限保证仍以本地为主。
+//   · 同一张谱面（md5 相同）本地与官方各有一笔时只算本地的；官方 Best 的 md5 全部算「玩过」（上游同样不再推荐 Best 里的图）。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
 import type { StoredScoreRecord } from '../scores/types.ts'
 import type { StoredBeatmapSetMeta, StoredDifficultyMeta } from '../storage/library.ts'
 import { isHandEndedRun, type RoamHistoryEntry } from './history.ts'
+import type { OfficialSample } from './officialSamples.ts'
 
 export type ProfileScore = Pick<StoredScoreRecord, 'beatmapMd5' | 'rank'>
 export type ProfileMeta = { readonly sets: readonly Pick<StoredDifficultyMeta, 'beatmapMd5' | 'mode' | 'starRating' | 'lengthMs' | 'creator' | 'keyCount' | 'cs'>[] } & Partial<Pick<StoredBeatmapSetMeta, 'id'>>
@@ -48,6 +54,8 @@ export interface RoamProfile {
   readonly skipMappers: ReadonlyMap<string, number>
   /** #120：最近跳过的星级与各自的新近权重（新的在前）。 */
   readonly skipStars: readonly { readonly stars: number; readonly weight: number }[]
+  /** #50 D2：进了画像的官方 Best 样本数（按权重抽过之后）；没登录或没有数据为 0。 */
+  readonly officialSampleCount: number
 }
 
 export const MIN_PROFILE_SAMPLES = 5
@@ -67,6 +75,20 @@ export const EMPTY_PROFILE: RoamProfile = {
   avoidSetIds: new Set<number>(),
   skipMappers: new Map<string, number>(),
   skipStars: [],
+  officialSampleCount: 0,
+}
+
+/** #50 D2：官方样本最多抽这么多个（本地成绩样本数 `localCount`）。 */
+export function officialBudget(localCount: number): number {
+  return Math.max(MIN_PROFILE_SAMPLES, Math.floor(localCount / 2))
+}
+
+/** 按星级排好之后均匀抽 `k` 个（含两端）；不到 `k` 个全要。 */
+function spread<T extends { readonly stars: number }>(items: readonly T[], k: number): T[] {
+  const sorted = [...items].sort((a, b) => a.stars - b.stars)
+  if (sorted.length <= k) return sorted
+  if (k <= 1) return sorted.slice(0, k)
+  return Array.from({ length: k }, (_, i) => sorted[Math.round((i * (sorted.length - 1)) / (k - 1))]!)
 }
 
 /** #120：结局已定、新会话里不再优先给的历史结局（`recommended` 只是推荐过）。 */
@@ -98,7 +120,14 @@ interface TasteSample {
   readonly creator: string
 }
 
-export function buildProfile(scores: readonly ProfileScore[], metas: readonly ProfileMeta[], mode: RulesetId, maniaKeys: number | null, history: readonly ProfileHistoryEntry[] = []): RoamProfile {
+export function buildProfile(
+  scores: readonly ProfileScore[],
+  metas: readonly ProfileMeta[],
+  mode: RulesetId,
+  maniaKeys: number | null,
+  history: readonly ProfileHistoryEntry[] = [],
+  official: readonly OfficialSample[] = [],
+): RoamProfile {
   const byMd5 = new Map<string, Diff>()
   for (const meta of metas) for (const d of meta.sets) if (d.beatmapMd5 !== '') byMd5.set(d.beatmapMd5, d)
 
@@ -114,13 +143,30 @@ export function buildProfile(scores: readonly ProfileScore[], metas: readonly Pr
   }
 
   const useful = [...usefulMd5].map((md5) => byMd5.get(md5)!)
-  const stars = useful.filter((d) => d.starRating > 0).map((d) => d.starRating).sort((a, b) => a - b)
+
+  // #50 D2：官方 Best（已按模式、键数筛过）。与本地重的丢掉，按星级均匀抽到上限。
+  const officialSeen = new Set<string>()
+  const officialUnique: OfficialSample[] = []
+  for (const x of official) {
+    if (x.md5 !== '') playedMd5.add(x.md5)
+    const key = x.md5 !== '' ? x.md5 : `id:${x.beatmapId}`
+    if (usefulMd5.has(x.md5) || officialSeen.has(key)) continue
+    officialSeen.add(key)
+    officialUnique.push(x)
+  }
+  const picked = spread(officialUnique, officialBudget(useful.length))
+
+  const stars = [...useful.map((d) => d.starRating), ...picked.map((x) => x.stars)].filter((s) => s > 0).sort((a, b) => a - b)
   // 界面上的建议星级只看成绩、要够 5 个样本（同上游，稳定，不随一两局漫游跳）。
   const center = stars.length >= MIN_PROFILE_SAMPLES ? percentile(stars, 0.62) : null
 
   // #120：口味样本 = 成绩样本 ∪ 历史里亲手打完的局（同一张谱面只算一份；库 meta 认得这张难度就用 meta 的字段）。
   const samples: TasteSample[] = useful.map((d) => ({ stars: d.starRating, lengthMs: d.lengthMs, creator: d.creator }))
   const seen = new Set(usefulMd5)
+  for (const x of picked) {
+    samples.push({ stars: x.stars, lengthMs: x.lengthMs, creator: x.creator })
+    if (x.md5 !== '') seen.add(x.md5)
+  }
   for (const e of history) {
     if (e.mode !== mode || !isHandEndedRun(e)) continue
     const key = e.md5 !== '' ? e.md5 : `set:${e.setId}`
@@ -167,5 +213,6 @@ export function buildProfile(scores: readonly ProfileScore[], metas: readonly Pr
     avoidSetIds,
     skipMappers,
     skipStars,
+    officialSampleCount: picked.length,
   }
 }
