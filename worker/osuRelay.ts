@@ -7,7 +7,8 @@
 //   · 只认浏览器的同源请求（`Origin`、`Sec-Fetch-Site`），不发任何 `Access-Control-Allow-*` 头。
 //   · 转给 osu! 的请求是新建的，只带必要的 `Authorization` / `Accept` / `Content-Type`（不带浏览器的 Cookie、Referer、`CF-*`）；
 //     回给浏览器的响应也是新建的，只带 `Content-Type`，加 `Cache-Control: no-store`（上游的 `Set-Cookie` 等一概不带）。
-//   · API 只放白名单里的路径（`allowedApiQuery`），只放 GET。
+//   · API 只放白名单里的路径（`checkApiQuery`），只放 GET；成绩路由的查询值逐项校验，不合法的整请求 400。
+//   · API 请求加服务端固定的 `x-api-version`（`OSU_API_VERSION`，依据写在常量上）；浏览器传来的这个头不转。
 //
 // 全部逻辑在 `handleOsuRelay` 里，`fetch` 注入，node 单测直接测（`osuRelay.test.mts`）。Worker 入口见 `index.ts`。
 
@@ -16,12 +17,13 @@ import {
   CALLBACK_PATH,
   FRAGMENT_KEYS,
   OSU_API_BASE,
+  OSU_API_VERSION,
   OSU_SCOPE,
   OSU_TOKEN_URL,
   RELAY_PREFIX,
   STATUS_PATH,
   TOKEN_PATH,
-  allowedApiQuery,
+  checkApiQuery,
   callbackUrl,
   type RelayStatus,
 } from '../src/online/osuRelayProtocol.ts'
@@ -171,13 +173,17 @@ const BEARER = /^Bearer [\x21-\x7e]{1,8192}$/
 
 async function api(request: Request, url: URL, fetchImpl: RelayFetch): Promise<Response> {
   const path = url.pathname.slice(API_PREFIX.length)
-  const allowedQuery = allowedApiQuery(path)
-  if (allowedQuery === null) return json(404, errorBody('not_found'))
+  const checked = checkApiQuery(path, url.searchParams)
+  if (checked.kind === 'notFound') return json(404, errorBody('not_found'))
+  if (checked.kind === 'invalid') return json(400, errorBody('invalid_query'))
   const authorization = request.headers.get('Authorization')
   if (authorization === null || !BEARER.test(authorization)) return json(401, errorBody('unauthorized'))
   const upstream = new URL(path, OSU_API_BASE)
-  for (const name of allowedQuery) for (const v of url.searchParams.getAll(name)) upstream.searchParams.append(name, v)
-  return forward(fetchImpl, upstream.toString(), { method: 'GET', headers: { Accept: 'application/json', Authorization: authorization } })
+  for (const [name, value] of checked.query) upstream.searchParams.append(name, value)
+  return forward(fetchImpl, upstream.toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json', Authorization: authorization, 'x-api-version': OSU_API_VERSION },
+  })
 }
 
 /** 发上游请求，把结果包成新响应：状态码与正文原样，头只留 `Content-Type`。上游跳转不转给浏览器（502）；上游不通 502。 */

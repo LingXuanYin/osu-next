@@ -28,6 +28,8 @@ export const AccountStrings = {
     'account.privacy',
     'Your sign-in is kept only in this browser. Requests to osu! go through a relay on this site that stores nothing; the hosting provider can see the requests that pass through it.',
   ),
+  /** #50 D2：登录浮层里重拉 osu! 资料与官方 Best 的按钮（官方没有，自写）。 */
+  refresh: msg('account.refresh', 'Refresh my osu! data'),
   noticeStateMismatch: msg('account.notice.state_mismatch', 'Sign-in failed: the reply from osu! did not match this browser. Please try again.'),
   noticeDenied: msg('account.notice.denied', 'Sign-in was cancelled on osu!.'),
   noticeExchangeFailed: msg('account.notice.exchange_failed', 'Sign-in failed: could not finish signing in with osu!. Please try again.'),
