@@ -8,7 +8,8 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { zipSync } from 'fflate'
-import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
+import { enterRoamFromMainMenu, enterSoloFromMainMenu, gotoMainMenuInitial, gotoSongSelect, installFastLoaderClock, revealToolbar, waitRulesetPersisted } from './helpers/navigation'
+import zhAccount from '../src/i18n/locales/zh/account.ts'
 import { ROAM_FAKE_SETS, installFakeMirror } from './helpers/fakeMirror31'
 import { goToMenu, openJukeboxPopover } from './helpers/jukeboxFlow'
 import { toneWav } from './helpers/menu05b'
@@ -516,5 +517,200 @@ test.describe('301-global-ruleset', () => {
     await expect(activeMode(page)).toHaveAttribute('data-mode', 'osu')
 
     expect(errors).toEqual([])
+  })
+})
+
+// ---- #50：osu! 账号登录（工具栏用户按钮 + 登录浮层）。全部用路由桩：`/api/osu/*`（同源中转）、`osu.ppy.sh`（授权页）、`a.ppy.sh`（头像），不碰真实的 osu!。----
+
+interface RelayLogEntry {
+  path: string
+  body?: Record<string, string>
+  auth?: string | null
+  hashAtRequest?: string
+}
+
+const STUB_USER = { id: 7, username: 'StubPlayer', avatar_url: 'https://a.ppy.sh/7?1.png', statistics: { global_rank: 1234 } }
+const STUB_AVATAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#6a8"/></svg>'
+
+/** 启用态的假中转：换令牌按体分流，`me` 回固定用户。`refreshStatus` 不是 200 时续期被拒。所有请求记进返回的数组。 */
+async function installEnabledRelay(page: Page, opts: { codeExpiresIn?: number; refreshStatus?: number } = {}): Promise<RelayLogEntry[]> {
+  const log: RelayLogEntry[] = []
+  await page.route('**/api/osu/**', async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/osu/status') return route.fulfill({ json: { enabled: true, clientId: '4242' } })
+    if (path === '/api/osu/token') {
+      const body = req.postDataJSON() as Record<string, string>
+      log.push({ path, body, hashAtRequest: await page.evaluate(() => location.hash) })
+      if ('code' in body) return route.fulfill({ json: { token_type: 'Bearer', expires_in: opts.codeExpiresIn ?? 86400, access_token: 'acc-1', refresh_token: 'ref-1' } })
+      if ((opts.refreshStatus ?? 200) !== 200) return route.fulfill({ status: opts.refreshStatus, json: { error: 'invalid_grant' } })
+      return route.fulfill({ json: { token_type: 'Bearer', expires_in: 86400, access_token: 'acc-2', refresh_token: 'ref-2' } })
+    }
+    if (path === '/api/osu/v2/me') {
+      log.push({ path, auth: req.headers()['authorization'] ?? null })
+      return route.fulfill({ json: STUB_USER })
+    }
+    return route.fulfill({ status: 404, json: { error: 'not_found' } })
+  })
+  await page.route('https://a.ppy.sh/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: STUB_AVATAR_SVG }))
+  return log
+}
+
+/** 读登录用的 IndexedDB（库 `osu-web-account`、store `auth`）里所有的键。 */
+async function accountDbKeys(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open('osu-web-account')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          if (!db.objectStoreNames.contains('auth')) {
+            db.close()
+            resolve([])
+            return
+          }
+          const req = db.transaction('auth', 'readonly').objectStore('auth').getAllKeys()
+          req.onsuccess = () => {
+            db.close()
+            resolve(req.result.map(String))
+          }
+          req.onerror = () => reject(req.error)
+        }
+      }),
+  )
+}
+
+test.describe('#50 osu! 账号登录（路由桩）', () => {
+  test('中转未启用（enabled:false、非 JSON、404）：用户按钮整个不出现，控制台无错误，只探测一次', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    let variant: 'disabled' | 'html' | '404' = 'disabled'
+    let statusCalls = 0
+    await page.route('**/api/osu/**', (route) => {
+      statusCalls++
+      if (variant === 'disabled') return route.fulfill({ json: { enabled: false } })
+      if (variant === 'html') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>spa fallback</title>' })
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' })
+    })
+    for (const v of ['disabled', 'html', '404'] as const) {
+      variant = v
+      statusCalls = 0
+      await gotoMainMenuInitial(page)
+      await expect.poll(() => statusCalls, { message: `${v}：探测发出` }).toBe(1)
+      await revealToolbar(page)
+      // 探测的结果落到状态要一个微任务；多等一点，再确认按钮没有出现、也没有重试。
+      await page.waitForTimeout(500)
+      await expect(page.getByTestId('toolbar-user')).toHaveCount(0)
+      await expect(page.getByTestId('toolbar-clock')).toBeVisible()
+      expect(statusCalls, `${v}：不重试`).toBe(1)
+    }
+    // 404 那一次，浏览器自己会记一条资源加载失败（不是产品代码写的，JS 拦不住）；其余一律不许有。
+    const networkLine = /Failed to load resource: the server responded with a status of 404.*\/api\/osu\/status/
+    test.info().annotations.push({ type: 'browser-network-404-lines', description: String(errors.filter((e) => networkLine.test(e)).length) })
+    expect(errors.filter((e) => !networkLine.test(e))).toEqual([])
+  })
+
+  test('登录闭环：跳授权页（参数与 state）→ 带 fragment 回来 → 先抹 fragment 再换令牌 → 快过期自动续一次 → 显示用户名与头像 → 退出后 IndexedDB 没有令牌', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    // 换来的令牌 30 s 后过期，落在续期余量（60 s）里：取资料之前要先续一次。
+    const log = await installEnabledRelay(page, { codeExpiresIn: 30 })
+    let authorizeUrl: URL | null = null
+    await page.route('https://osu.ppy.sh/**', (route) => {
+      authorizeUrl = new URL(route.request().url())
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>authorize stub</title>' })
+    })
+
+    await gotoMainMenuInitial(page)
+    await revealToolbar(page)
+    const userButton = page.getByTestId('toolbar-user')
+    await expect(userButton).toHaveAttribute('data-phase', 'signedOut')
+    await expect(page.getByTestId('toolbar-username')).toHaveText(zhAccount['account.guest'])
+    // 官方顺序：音乐、用户、时钟、通知（`Toolbar.cs:172-180`）。
+    const order = await page.getByTestId('toolbar-right').evaluate((el) =>
+      [...el.querySelectorAll<HTMLElement>('[data-testid]')].map((e) => e.dataset.testid).filter((id) => ['toolbar-jukebox-toggle', 'toolbar-user', 'toolbar-clock', 'toolbar-notifications'].includes(id ?? '')),
+    )
+    expect(order).toEqual(['toolbar-jukebox-toggle', 'toolbar-user', 'toolbar-clock', 'toolbar-notifications'])
+
+    await userButton.click()
+    await expect(page.getByTestId('login-overlay')).toHaveAttribute('data-open', 'true')
+    await expect(page.getByTestId('login-privacy')).toHaveText(zhAccount['account.privacy'])
+    await page.getByTestId('login-sign-in').click()
+    await expect.poll(() => authorizeUrl?.origin ?? '').toBe('https://osu.ppy.sh')
+    const authorize = authorizeUrl as unknown as URL
+    expect(authorize.pathname).toBe('/oauth/authorize')
+    const origin = new URL(test.info().project.use.baseURL!).origin
+    expect(authorize.searchParams.get('client_id')).toBe('4242')
+    expect(authorize.searchParams.get('redirect_uri')).toBe(`${origin}/api/osu/callback`)
+    expect(authorize.searchParams.get('response_type')).toBe('code')
+    expect(authorize.searchParams.get('scope')).toBe('identify public')
+    const state = authorize.searchParams.get('state') ?? ''
+    expect(state).toMatch(/^[0-9a-f]{64}$/)
+    expect(log.filter((e) => e.path === '/api/osu/token')).toEqual([])
+
+    // osu! 授权后，中转的 callback 302 回站点根、授权结果在 fragment 里；这里直接导航到它会给的地址。
+    await page.goto(`/#osu_code=code-1&osu_state=${state}`)
+    await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => log.filter((e) => e.path === '/api/osu/v2/me').length).toBe(1)
+    expect(new URL(page.url()).hash).toBe('')
+    const tokenCalls = log.filter((e) => e.path === '/api/osu/token')
+    expect(tokenCalls.map((e) => e.body)).toEqual([{ code: 'code-1' }, { refresh_token: 'ref-1' }])
+    expect(tokenCalls[0]!.hashAtRequest, '换令牌之前 fragment 已抹掉').toBe('')
+    expect(log.filter((e) => e.path === '/api/osu/v2/me').map((e) => e.auth)).toEqual(['Bearer acc-2'])
+    expect(await page.evaluate(() => sessionStorage.getItem('osu-oauth-state')), 'state 用一次即删').toBeNull()
+
+    await revealToolbar(page)
+    await expect(userButton).toHaveAttribute('data-phase', 'signedIn')
+    await expect(page.getByTestId('toolbar-username')).toHaveText('StubPlayer')
+    await expect(userButton.getByTestId('osu-avatar-img')).toHaveAttribute('src', 'https://a.ppy.sh/7?1.png')
+    expect(await accountDbKeys(page)).toEqual(expect.arrayContaining(['token', 'me']))
+
+    // 打开浮层：已登录卡片；资料在 TTL 内，不再请求 `me`。
+    await userButton.click()
+    await expect(page.getByTestId('login-overlay')).toHaveAttribute('data-phase', 'signedIn')
+    await expect(page.getByTestId('login-username')).toHaveText('StubPlayer')
+    expect(log.filter((e) => e.path === '/api/osu/v2/me').length).toBe(1)
+
+    await page.getByTestId('login-sign-out').click()
+    await expect(userButton).toHaveAttribute('data-phase', 'signedOut')
+    await expect(page.getByTestId('toolbar-username')).toHaveText(zhAccount['account.guest'])
+    await expect.poll(() => accountDbKeys(page)).toEqual([])
+    expect(await page.evaluate(() => sessionStorage.getItem('osu-oauth-state'))).toBeNull()
+    expect(errors).toEqual([])
+  })
+
+  test('state 对不上：不换令牌，提示失败，fragment 照样抹掉', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installEnabledRelay(page)
+    await installFastLoaderClock(page)
+    await page.goto('/#osu_code=code-1&osu_state=not-the-one-we-sent')
+    await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('notification-item').filter({ hasText: zhAccount['account.notice.state_mismatch'] })).toHaveCount(1)
+    expect(new URL(page.url()).hash).toBe('')
+    expect(log.filter((e) => e.path === '/api/osu/token')).toEqual([])
+    await revealToolbar(page)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedOut')
+    expect(errors).toEqual([])
+  })
+
+  test('续期被拒：清令牌、回未登录、提示一次', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installEnabledRelay(page, { codeExpiresIn: 30, refreshStatus: 400 })
+    // 模拟「点登录时存下的 state」：只在带着这个 state 回来的那次导航里写进 sessionStorage。
+    await page.addInitScript(() => {
+      if (location.hash.includes('osu_state=st-e2e')) sessionStorage.setItem('osu-oauth-state', 'st-e2e')
+    })
+    await installFastLoaderClock(page)
+    await page.goto('/#osu_code=code-1&osu_state=st-e2e')
+    await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('notification-item').filter({ hasText: zhAccount['account.notice.session_expired'] })).toHaveCount(1)
+    expect(log.filter((e) => e.path === '/api/osu/token').map((e) => e.body)).toEqual([{ code: 'code-1' }, { refresh_token: 'ref-1' }])
+    expect(log.filter((e) => e.path === '/api/osu/v2/me')).toEqual([])
+    await revealToolbar(page)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedOut')
+    await expect.poll(() => accountDbKeys(page)).toEqual([])
+    // 续期被拒的那个 400，浏览器自己会记一条资源加载失败（不是产品代码写的）；其余一律不许有。
+    const networkLine = /Failed to load resource: the server responded with a status of 400.*\/api\/osu\/token/
+    expect(errors.filter((e) => networkLine.test(e)).length).toBe(1)
+    expect(errors.filter((e) => !networkLine.test(e))).toEqual([])
   })
 })
