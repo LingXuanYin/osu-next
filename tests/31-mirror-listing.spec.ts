@@ -1384,6 +1384,8 @@ test.describe('谱面列表（#31）', () => {
     await waitTrack(backAt + 300)
     await page.keyboard.press('ArrowRight')
     await waitTrack(ROAM_AUTO_OBJECT_TIMES[6]! + 100)
+    // 前跳只跳音轨，playfield 由帧循环按帧追上来（每帧有预算）：等追上再读。
+    await expect.poll(async () => (await score()).judged, { timeout: 5000 }).toBeGreaterThanOrEqual(7)
     const fwd = await score()
     test.info().annotations.push({ type: 'forward', description: JSON.stringify({ at: await trackTime(), ...fwd }) })
     expect(fwd.failed).toBe(false)
@@ -1397,9 +1399,10 @@ test.describe('谱面列表（#31）', () => {
     const box = (await bar.boundingBox())!
     const beforeClick = await trackTime()
     await page.mouse.click(box.x + box.width * 0.02, box.y + box.height / 2)
+    // 进度条的 seek 排在下一帧（`WatchProgress` 的 `requestSeekAt`）：等它落下。
+    await expect.poll(trackTime, { timeout: 5000 }).toBeLessThan(beforeClick - 1000)
     const clickedAt = await trackTime()
     test.info().annotations.push({ type: 'bar', description: `${beforeClick.toFixed(0)} → ${clickedAt.toFixed(0)}` })
-    expect(clickedAt).toBeLessThan(beforeClick - 1000)
     await expect(hint).toBeVisible()
     expect((await score()).failed).toBe(false)
 
