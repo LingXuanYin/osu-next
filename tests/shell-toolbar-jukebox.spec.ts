@@ -582,17 +582,20 @@ async function accountDbKeys(page: Page): Promise<string[]> {
 }
 
 test.describe('#50 osu! 账号登录（路由桩）', () => {
-  test('中转未启用（enabled:false、非 JSON、404）：用户按钮整个不出现，控制台无错误，只探测一次', async ({ page }) => {
+  test('中转未启用（纯静态托管、enabled:false、非 JSON、404）：用户按钮整个不出现，控制台无错误，只探测一次', async ({ page }) => {
+    test.setTimeout(90_000) // 四次整页载入（每次都过 Intro）
     const errors = collectPageErrors(page)
-    let variant: 'disabled' | 'html' | '404' = 'disabled'
+    let variant: 'static' | 'disabled' | 'html' | '404' = 'static'
     let statusCalls = 0
     await page.route('**/api/osu/**', (route) => {
       statusCalls++
+      // 纯静态托管（GitHub Pages、vite preview / dev）：不拦，由静态服务器回答——构建里带着一份「未启用」的静态探测文件（`public/api/osu/status`）。
+      if (variant === 'static') return route.continue()
       if (variant === 'disabled') return route.fulfill({ json: { enabled: false } })
       if (variant === 'html') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>spa fallback</title>' })
       return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' })
     })
-    for (const v of ['disabled', 'html', '404'] as const) {
+    for (const v of ['static', 'disabled', 'html', '404'] as const) {
       variant = v
       statusCalls = 0
       await gotoMainMenuInitial(page)
@@ -604,9 +607,9 @@ test.describe('#50 osu! 账号登录（路由桩）', () => {
       await expect(page.getByTestId('toolbar-clock')).toBeVisible()
       expect(statusCalls, `${v}：不重试`).toBe(1)
     }
-    // 404 那一次，浏览器自己会记一条资源加载失败（不是产品代码写的，JS 拦不住）；其余一律不许有。
+    // 只有故意回 404 的那一次，浏览器自己会记一条资源加载失败（不是产品代码写的，JS 拦不住）；纯静态托管那一次由静态探测文件回 200，不许有；其余一律不许有。
     const networkLine = /Failed to load resource: the server responded with a status of 404.*\/api\/osu\/status/
-    test.info().annotations.push({ type: 'browser-network-404-lines', description: String(errors.filter((e) => networkLine.test(e)).length) })
+    expect(errors.filter((e) => networkLine.test(e)).length).toBe(1)
     expect(errors.filter((e) => !networkLine.test(e))).toEqual([])
   })
 

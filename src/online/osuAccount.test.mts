@@ -65,7 +65,7 @@ function tokenJson(access: string, refresh: string, expiresIn = 86400) {
   return { token_type: 'Bearer', expires_in: expiresIn, access_token: access, refresh_token: refresh }
 }
 
-function setup(routes: Record<string, Handler> = {}, opts: { now?: number } = {}) {
+function setup(routes: Record<string, Handler> = {}, opts: { now?: number; statusUrl?: string } = {}) {
   let now = opts.now ?? 1_000_000
   const store = memoryStore()
   const session = memorySession()
@@ -86,6 +86,7 @@ function setup(routes: Record<string, Handler> = {}, opts: { now?: number } = {}
     origin: ORIGIN,
     notify: (n) => void notices.push(n),
     clearFragment: () => void cleared++,
+    ...(opts.statusUrl !== undefined ? { statusUrl: opts.statusUrl } : {}),
   }
   const account = new OsuAccount(deps)
   return {
@@ -150,6 +151,19 @@ test('probeRelayStatus：失败、404、非 JSON、enabled:false、缺 clientId 
   ]
   for (const reply of cases) assert.equal(await probeRelayStatus(async () => reply()), null)
   assert.deepEqual(await probeRelayStatus(async () => Response.json({ enabled: true, clientId: '9' })), { clientId: '9' })
+})
+
+test('探测地址可注入（站点挂在子路径下时，探测跟着站点根走，落到构建里的静态「未启用」文件）', async () => {
+  const seen: string[] = []
+  await probeRelayStatus(async (input) => {
+    seen.push(input)
+    return Response.json({ enabled: false })
+  }, '/sub/api/osu/status')
+  assert.deepEqual(seen, ['/sub/api/osu/status'])
+  const t = setup({ '/sub/api/osu/status': () => Response.json({ enabled: false }) }, { statusUrl: '/sub/api/osu/status' })
+  await t.account.start('')
+  assert.deepEqual(t.relay.calls.map((c) => c.url), ['/sub/api/osu/status'])
+  assert.equal(t.account.snapshot.phase, 'disabled')
 })
 
 test('未启用：start 后 phase=disabled，只发一次 status，不读令牌', async () => {

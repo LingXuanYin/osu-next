@@ -2,6 +2,8 @@
 //
 // 流程：
 //   1. 探测 `GET /api/osu/status`：失败、404、非 JSON、`enabled: false` 都当未启用——入口整个不出现，不重试，不往控制台写东西。
+//      纯静态托管上这个地址是构建里的静态文件 `public/api/osu/status`（内容 `{"enabled":false}`，回 200）：否则浏览器会为 404 自己在控制台记一条资源加载失败。
+//      部署了中转的站点上，`run_worker_first` 让这个地址先进 Worker，静态文件被盖住。
 //   2. 登录：随机 `state`（256 bit）存 `sessionStorage`，跳 osu! 授权页；回调由中转 302 回站点根，`code` / `state` 在 fragment 里。
 //   3. 回到站点：先抹掉 fragment（`clearFragment`），`state` 用一次即删；对不上或缺失 → 丢弃、提示失败；对上 → POST 换令牌。
 //   4. 令牌存 IndexedDB（`KvStore`），记 `expiresAt`。请求前离过期不到余量、或收到 401 时用 `refresh_token` 续一次；
@@ -79,6 +81,8 @@ export interface AccountDeps {
   notify: (notice: AccountNotice) => void
   /** 抹掉地址栏里的授权结果（`history.replaceState`）。 */
   clearFragment: () => void
+  /** 探测地址，缺省 `STATUS_PATH`。站点挂在子路径下时（GitHub Pages 的 `/suwebo/`）跟着站点根走，落到构建里的静态「未启用」文件。 */
+  statusUrl?: string
 }
 
 export interface CallbackFragment {
@@ -145,9 +149,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** 探测中转。任何失败都当未启用，返回 null，不抛、不写控制台（GitHub Pages、`vite dev` 下就是这个状态）。 */
-export async function probeRelayStatus(fetchImpl: AccountDeps['fetch']): Promise<{ clientId: string } | null> {
+export async function probeRelayStatus(fetchImpl: AccountDeps['fetch'], url: string = STATUS_PATH): Promise<{ clientId: string } | null> {
   try {
-    const res = await fetchImpl(STATUS_PATH, { headers: { Accept: 'application/json' }, cache: 'no-store' })
+    const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, cache: 'no-store' })
     if (!res.ok || !(res.headers.get('Content-Type') ?? '').includes('application/json')) return null
     const body: unknown = await res.json()
     if (!isRecord(body) || body.enabled !== true || typeof body.clientId !== 'string' || body.clientId === '') return null
@@ -223,7 +227,7 @@ export class OsuAccount {
   async #start(hash: string): Promise<void> {
     const fragment = readCallbackFragment(hash)
     if (fragment !== null) this.#deps.clearFragment()
-    const status = await probeRelayStatus(this.#deps.fetch)
+    const status = await probeRelayStatus(this.#deps.fetch, this.#deps.statusUrl)
     if (status === null) {
       this.#set({ phase: 'disabled', user: null })
       return
