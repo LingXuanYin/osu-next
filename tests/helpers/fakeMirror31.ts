@@ -6,6 +6,7 @@
 //   · osu.direct  `https://osu.direct/api/v2/search?query&amount&offset&mode&status`、`/api/d/<id>`；
 //   · SayoBot     `https://api.sayobot.cn/beatmaplist?...`（200 + `status`）、`https://dl.sayobot.cn/beatmaps/download/{full|novideo}/<id>`。
 // 失败模式照真实镜像：错误响应**没有** CORS 头，浏览器里表现为 `TypeError: Failed to fetch`；成功响应带 `access-control-allow-origin: *`。
+// #122 另有带 CORS 头的 503 / 429（页面读得到状态码），与 osu.direct 按集合号给的背景图（`/api/media/background/set/<id>`，封面回退地址）。
 //
 // 兜底路由：任何不是本站、也不是上面几家的外部请求一律中止并记下，测试断言它为空（「没有真实网络」）。
 import type { Page, Request, Route } from '@playwright/test'
@@ -44,7 +45,8 @@ export interface FakeRoamStats {
 export const FAKE_HOSTS = ['catboy.best', 'osu.direct', 'api.sayobot.cn', 'dl.sayobot.cn'] as const
 const COVER_HOSTS = ['assets.ppy.sh', 'b.ppy.sh'] as const
 
-export type Failure = 'http500' | 'abort'
+/** `http503` / `http429`（#122）带 CORS 头与 `retry-after`：页面读得到状态码，走 HTTP 失败而不是网络失败。 */
+export type Failure = 'http500' | 'http503' | 'http429' | 'abort'
 
 export interface FakeRequestRecord {
   readonly url: string
@@ -72,6 +74,14 @@ export interface FakeMirror {
   withoutContentLength(on: boolean): void
   /** 发往官方封面 / 试听域名的请求地址（按顺序）。 */
   readonly ppyRequests: string[]
+  /** #122 发往封面回退地址（osu.direct 的集合背景图）的请求地址（按顺序）。不算进 `mirrorRequests`。 */
+  readonly fallbackCoverRequests: string[]
+  /** #122 官方封面（`assets.ppy.sh`）一律 404。 */
+  failOfficialCovers(on: boolean): void
+  /** #122 封面回退地址一律 404。 */
+  failFallbackCovers(on: boolean): void
+  /** #122 暂停封面回退地址的响应，直到调用返回的 `release()`。 */
+  holdFallbackCovers(): { release: () => void }
   /** 当前挂起的下载请求数。 */
   pendingDownloads(): number
   /** 某个主机收到过的搜索 / 下载请求。 */
@@ -153,6 +163,10 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
   const kinds: { host: string; kind: 'search' | 'download' }[] = []
   let hold: Promise<void> | null = null
   let pending = 0
+  const fallbackCoverRequests: string[] = []
+  let officialCoversFail = false
+  let fallbackCoversFail = false
+  let fallbackHold: Promise<void> | null = null
 
   // 兜底：先登记（后登记的路由先匹配），本站、data:、blob: 之外的请求都落到这里。
   await page.route(
@@ -188,6 +202,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
   const respondFailure = async (route: Route, how: Failure): Promise<void> => {
     // 真实镜像的错误响应没有 CORS 头：浏览器侧看到的是 `TypeError`，分不出原因。
     if (how === 'abort') await route.abort('connectionreset')
+    else if (how === 'http503' || how === 'http429') await route.fulfill({ status: how === 'http503' ? 503 : 429, headers: { ...CORS, 'retry-after': '30' }, contentType: 'text/plain', body: 'busy' })
     else await route.fulfill({ status: 500, contentType: 'text/plain', body: 'error' })
   }
 
@@ -241,6 +256,13 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
     const url = new URL(route.request().url())
     const dl = /^\/api\/d\/(\d+)$/.exec(url.pathname)
     if (dl) return handleDownload(route, url.host, Number(dl[1]))
+    const background = /^\/api\/media\/background\/set\/(\d+)$/.exec(url.pathname)
+    if (background) {
+      fallbackCoverRequests.push(url.toString())
+      if (fallbackHold) await fallbackHold
+      if (fallbackCoversFail) return route.fulfill({ status: 404, headers: CORS, contentType: 'application/json', body: '{"code":404}' })
+      return route.fulfill({ status: 200, headers: CORS, contentType: 'image/svg+xml', body: coverSvg(Number(background[1]) + 7) })
+    }
     if (url.pathname === '/api/v2/search') {
       const p = url.searchParams
       const status = p.get('status')
@@ -272,6 +294,10 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
         await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(30)) }) // 官方预览是 30 s；够长，测试里试听不会自己放完
         return
       }
+      if (officialCoversFail) {
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
+        return
+      }
       const id = Number(/\/beatmaps\/(\d+)\//.exec(url.pathname)?.[1] ?? 0)
       await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: coverSvg(id) })
     })
@@ -298,6 +324,19 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
         release: () => {
           release()
           hold = null
+        },
+      }
+    },
+    fallbackCoverRequests,
+    failOfficialCovers: (on) => void (officialCoversFail = on),
+    failFallbackCovers: (on) => void (fallbackCoversFail = on),
+    holdFallbackCovers: () => {
+      let release!: () => void
+      fallbackHold = new Promise<void>((resolve) => (release = resolve))
+      return {
+        release: () => {
+          release()
+          fallbackHold = null
         },
       }
     },

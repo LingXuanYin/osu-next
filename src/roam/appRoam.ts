@@ -8,7 +8,7 @@
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
-import { downloads, currentLocalSetIds, currentMirrorSetting, mirrorClient } from '../mirror/appMirror.ts'
+import { downloads, currentLocalSetIds, currentBrowseMirrorSetting, mirrorClient } from '../mirror/appMirror.ts'
 import { librarySetIdOf } from '../mirror/downloadManager.ts'
 import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
 import { createIdbStore } from '../storage/kvStore.ts'
@@ -75,7 +75,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
   const searcher = createRoamSearcher({
     searchWith: (request) => mirrorClient.searchWith(request),
     filters: currentRoamFilters,
-    setting: currentMirrorSetting,
+    setting: currentBrowseMirrorSetting,
     random: () => Math.random(),
   })
 

@@ -26,10 +26,11 @@
   import { formatStarRating } from '../songSelectStarRating.ts'
   import { starColour, starTextBand, starTextCss } from '../songSelectStarColour.ts'
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
-  import { ADAPTERS } from '../../mirror/adapters.ts'
-  import { currentLocalSetIds, currentMirrorSetting, downloads, previews, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
+  import { SvelteSet } from 'svelte/reactivity'
+  import { ADAPTERS, nextCoverUrl } from '../../mirror/adapters.ts'
+  import { currentBrowseMirrorSetting, currentDownloadMirrorSetting, currentLocalSetIds, downloads, previews, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
   import type { DownloadView } from '../../mirror/downloadManager.ts'
-  import type { ListingStatus } from '../../mirror/types.ts'
+  import type { ListingStatus, MirrorSetting } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
@@ -414,11 +415,11 @@
 
   // ---- 文案 ------------------------------------------------------------------------------------------------------------------
   const mods = $derived($activeModsStore.acronyms)
-  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家）。 */
+  /** 调谐抽屉底部的镜像提示（谱面列表顶部那条的短版）：点名这次会用到的镜像（自动 = Mino 与 osu.direct 两家），#122 起是浏览源与下载源的并集。 */
   const notice = $derived.by(() => {
-    const setting = currentMirrorSetting()
-    const mirrors = setting === 'auto' ? `${ADAPTERS.mino.label} / ${ADAPTERS.osudirect.label}` : ADAPTERS[setting].label
-    return t(RoamStrings.stageNotice, { mirrors })
+    const uses = (setting: MirrorSetting, mirror: 'mino' | 'osudirect'): boolean => setting === 'auto' || setting === mirror
+    const used = (['mino', 'osudirect'] as const).filter((m) => uses(currentBrowseMirrorSetting(), m) || uses(currentDownloadMirrorSetting(), m))
+    return t(RoamStrings.stageNotice, { mirrors: used.map((m) => ADAPTERS[m].label).join(' / ') })
   })
   const STATUS_TEXT: Record<ListingStatus, () => string> = {
     ranked: () => t(ListingStrings.statusRanked),
@@ -466,8 +467,9 @@
   const listState = $derived(card !== null ? 'card' : showFailed ? 'failed' : showEmpty ? 'empty' : 'loading')
 
   // ---- 封面：换卡时淡入；加载失败就只剩石墨底 ------------------------------------------------------------------------------
-  let coverFailed = $state<string | null>(null)
-  const coverUrl = $derived(card === null ? null : stageCoverUrl(card.set.coverUrl))
+  // #122：官方封面失败换回退地址一次（`nextCoverUrl`），再失败只剩石墨底。地址里有集合号，换卡不用清。
+  const failedCovers = new SvelteSet<string>()
+  const coverUrl = $derived(card === null ? null : nextCoverUrl({ setId: card.set.setId, coverUrl: stageCoverUrl(card.set.coverUrl) }, failedCovers))
 
   /** 台的根元素（→ 换卡时放掉台上按钮的焦点）。 */
   let stageEl: HTMLElement | null = null
@@ -584,9 +586,9 @@
 <main class="roam-stage" bind:this={stageEl} data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
   <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
   <div class="rs-backdrop" aria-hidden="true">
-    {#if coverUrl !== null && coverFailed !== coverUrl}
+    {#if coverUrl !== null}
       {#key coverUrl}
-        <img class="rs-cover" src={coverUrl} alt="" decoding="async" onerror={() => (coverFailed = coverUrl)} />
+        <img class="rs-cover" src={coverUrl} alt="" decoding="async" onerror={() => failedCovers.add(coverUrl)} data-testid="roam-cover" />
       {/key}
     {/if}
     <div class="rs-dim"></div>

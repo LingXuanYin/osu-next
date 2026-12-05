@@ -2,7 +2,8 @@
 //
 // 端点（2026-12-01 在真 Chromium 里实测，见 issue 正文）：
 //   · Mino（catboy.best）：搜索 `GET /api/v2/search?q&limit&offset&status*&mode*`（status、mode 用重复参数）；下载 `/d/<id>`，`/d/<id>n` 是无视频版。
-//   · osu.direct：搜索 `GET /api/v2/search?query&amount&offset&mode&status`（status 是逗号分隔的并集，重复参数只有最后一个生效）；下载 `/api/d/<id>`，没有无视频版。
+//   · osu.direct：搜索 `GET /api/v2/search?query&amount&offset&mode&status`（status 是逗号分隔的并集，重复参数只有最后一个生效；#102 2026-12-05 复测：文档写 `q`，`query` 同样按关键字过滤，
+//     其余四个参数照上面的写法生效）；下载 `/api/d/<id>`，没有无视频版；集合背景图 `/api/media/background/set/<id>`（#122 封面回退）。
 //   · SayoBot：搜索 `GET api.sayobot.cn/beatmaplist?0=<limit>&1=<offset>&2=<类型>&3=<关键字>&5=<模式掩码>&6=<状态掩码>`，响应没有难度、星级、视频标记；
 //     下载 `dl.sayobot.cn/beatmaps/download/{full|novideo}/<id>`（很慢，只做兜底）。
 // Mino 与 osu.direct 的搜索响应都是 osu! API v2 谱面集的形状，共用一个解析。
@@ -76,6 +77,17 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 /** 封面与试听来自官方域名（`<img>`、`<audio>` 不受 CORS 限制）；镜像没给地址、或给的不是官方域名时按集合号拼。 */
 export const officialCoverUrl = (setId: number): string => `https://assets.ppy.sh/beatmaps/${setId}/covers/card.jpg`
 export const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/preview/${setId}.mp3`
+
+/** #122 封面回退：官方封面加载失败时换 osu.direct 按集合号给的背景图（`/api/media/background/set/<id>`，2026-12-05 实测：带跨站 Referer 照常返回 `image/jpeg`，不存在的集合 404）。
+ *  地址只由我们按集合号拼，不从镜像响应里取。 */
+export const fallbackCoverUrl = (setId: number): string => `https://osu.direct/api/media/background/set/${setId}`
+
+/** #122：一张卡片下一个该试的封面地址。先官方（卡片上的 `coverUrl`，空串跳过），再回退地址；`failed` 是已经加载失败的地址。
+ *  两个都失败返回 `null`（显示无封面的样子）：每个封面最多两次请求，不循环、不定时重试。 */
+export function nextCoverUrl(card: { readonly setId: number; readonly coverUrl: string }, failed: ReadonlySet<string>): string | null {
+  for (const url of [card.coverUrl, fallbackCoverUrl(card.setId)]) if (url !== '' && !failed.has(url)) return url
+  return null
+}
 
 /** 镜像返回的地址会直接进 `<img>` / `<audio>`：只认官方两个域名的 https 地址（不带账号密码、不带端口），其余一律用我们按 id 拼出来的。 */
 export function trustedMediaUrl(raw: unknown, host: 'assets.ppy.sh' | 'b.ppy.sh', fallback: string): string {

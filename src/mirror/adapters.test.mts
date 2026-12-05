@@ -1,7 +1,7 @@
 // 三个镜像的适配器：请求地址怎么拼、响应怎么翻成卡片。夹具全是手写的合成数据（不是任何镜像的真实响应原文）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ADAPTERS, categoryStatuses, oszFileName } from './adapters.ts'
+import { ADAPTERS, categoryStatuses, fallbackCoverUrl, nextCoverUrl, oszFileName } from './adapters.ts'
 import { MirrorError, type ListingQuery } from './types.ts'
 
 const isParseError = (e: unknown): boolean => e instanceof MirrorError && e.kind === 'parse'
@@ -217,4 +217,30 @@ test('封面与试听地址：只接受 assets.ppy.sh / b.ppy.sh 的 https 地�
   // 封面地址放在试听字段（或反过来）也不行：各认各的域名。
   assert.equal(make({ card: 'https://b.ppy.sh/preview/8.mp3' }, 'https://assets.ppy.sh/x.jpg').coverUrl, officialCover)
   assert.equal(make({ card: 'https://b.ppy.sh/preview/8.mp3' }, 'https://assets.ppy.sh/x.jpg').previewUrl, officialPreview)
+})
+
+test('封面回退：官方地址先试；它失败了换镜像按集合号给的背景图，地址形状固定', () => {
+  const card = { setId: 763403, coverUrl: 'https://assets.ppy.sh/beatmaps/763403/covers/card.jpg?1' }
+  assert.equal(fallbackCoverUrl(763403), 'https://osu.direct/api/media/background/set/763403')
+  assert.equal(nextCoverUrl(card, new Set()), card.coverUrl)
+  assert.equal(nextCoverUrl(card, new Set([card.coverUrl])), 'https://osu.direct/api/media/background/set/763403')
+})
+
+test('封面回退：两个都失败返回 null（显示无封面的样子），每个封面最多两个地址、不循环', () => {
+  const card = { setId: 5, coverUrl: 'https://assets.ppy.sh/beatmaps/5/covers/card.jpg' }
+  const failed = new Set<string>()
+  const tried: string[] = []
+  for (let url = nextCoverUrl(card, failed); url !== null; url = nextCoverUrl(card, failed)) {
+    tried.push(url)
+    failed.add(url)
+    assert.ok(tried.length <= 2, 'more than two addresses')
+  }
+  assert.deepEqual(tried, [card.coverUrl, fallbackCoverUrl(5)])
+  // 别的集合的失败不影响这一张。
+  assert.equal(nextCoverUrl({ setId: 6, coverUrl: 'https://assets.ppy.sh/beatmaps/6/covers/card.jpg' }, failed), 'https://assets.ppy.sh/beatmaps/6/covers/card.jpg')
+})
+
+test('封面回退：卡片没有封面地址（空串）时直接用回退地址', () => {
+  assert.equal(nextCoverUrl({ setId: 9, coverUrl: '' }, new Set()), fallbackCoverUrl(9))
+  assert.equal(nextCoverUrl({ setId: 9, coverUrl: '' }, new Set([fallbackCoverUrl(9)])), null)
 })

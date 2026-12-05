@@ -38,10 +38,20 @@
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { RULESET_IDS } from '../modes/globalRuleset.ts'
   import type { RulesetId } from '../beatmap/types.ts'
-  import { ADAPTERS } from '../mirror/adapters.ts'
-  import { currentLocalSetIds, currentMirrorSetting, downloads, mirrorClient, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
+  import { SvelteSet } from 'svelte/reactivity'
+  import { ADAPTERS, nextCoverUrl } from '../mirror/adapters.ts'
+  import {
+    currentBrowseMirrorSetting,
+    currentDownloadMirrorSetting,
+    currentLocalSetIds,
+    downloads,
+    mirrorClient,
+    previews,
+    setBrowseMirrorSetting,
+    setDownloadMirrorSetting,
+    subscribeLocalSetIds,
+  } from '../mirror/appMirror.ts'
   import type { DownloadView } from '../mirror/downloadManager.ts'
-  import { sanitizeMirrorSetting } from '../mirror/policy.ts'
   import { presentLocalSet } from '../mirror/appPresent.ts'
   import { difficultyRows, spectrumGroups } from '../mirror/difficultySpectrum.ts'
   import { formatStarRating } from '../screens/songSelectStarRating.ts'
@@ -165,12 +175,19 @@
   }
 
   // ---- 设置：镜像与「无视频」 -----------------------------------------------------------------------------------------
-  let mirrorSetting = $state<MirrorSetting>(currentMirrorSetting())
+  // #122：浏览源（搜索）与下载源分开设；下载源没存过时跟着浏览源（`policy.ts` 的 `resolveDownloadMirrorSetting`）。
+  let mirrorSetting = $state<MirrorSetting>(currentBrowseMirrorSetting())
+  let downloadMirrorSetting = $state<MirrorSetting>(currentDownloadMirrorSetting())
   let noVideo = $state(getSetting(SETTINGS_SCHEMA.listingNoVideo))
   /** 下载会用哪些镜像：锁定时只有那一个；自动时在 Mino 与 osu.direct 之间分配（`policy.ts` 的 `planDownload`）。 */
-  const noticeDownloads = $derived(mirrorSetting === 'auto' ? `${mirrorName('mino')} / ${mirrorName('osudirect')}` : mirrorName(mirrorSetting))
+  const noticeDownloads = $derived(downloadMirrorSetting === 'auto' ? `${mirrorName('mino')} / ${mirrorName('osudirect')}` : mirrorName(downloadMirrorSetting))
   onMount(() => {
-    const offMirror = subscribeSetting(SETTINGS_SCHEMA.listingMirror, (v) => (mirrorSetting = sanitizeMirrorSetting(v)))
+    const syncMirrors = (): void => {
+      mirrorSetting = currentBrowseMirrorSetting()
+      downloadMirrorSetting = currentDownloadMirrorSetting()
+    }
+    const offMirror = subscribeSetting(SETTINGS_SCHEMA.listingMirror, syncMirrors)
+    const offDownloadMirror = subscribeSetting(SETTINGS_SCHEMA.listingDownloadMirror, syncMirrors)
     const offVideo = subscribeSetting(SETTINGS_SCHEMA.listingNoVideo, (v) => (noVideo = v))
     const setOnline = (): void => {
       online = navigator.onLine
@@ -179,6 +196,7 @@
     window.addEventListener('offline', setOnline)
     return () => {
       offMirror()
+      offDownloadMirror()
       offVideo()
       window.removeEventListener('online', setOnline)
       window.removeEventListener('offline', setOnline)
@@ -190,8 +208,11 @@
   })
 
   function onMirrorChange(next: MirrorSetting): void {
-    setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting(next))
+    setBrowseMirrorSetting(next)
     scheduleSearch(FILTER_DEBOUNCE_MS)
+  }
+  function onDownloadMirrorChange(next: MirrorSetting): void {
+    setDownloadMirrorSetting(next)
   }
   const MIRROR_OPTIONS = $derived([
     { value: 'auto' as MirrorSetting, label: t(ListingStrings.mirrorAuto) },
@@ -200,6 +221,8 @@
   ])
 
   // ---- 库里已有、下载状态、试听 ---------------------------------------------------------------------------------------------
+  /** #122：加载失败过的封面地址（`nextCoverUrl` 据此换回退地址；地址里有集合号，各卡片互不影响）。 */
+  const failedCovers = new SvelteSet<string>()
   let localIds = $state<ReadonlySet<number>>(currentLocalSetIds())
   let views = $state<Record<number, DownloadView | null>>({})
   let preview = $state(previews.state())
@@ -508,7 +531,7 @@
     scheduleSearch(FILTER_DEBOUNCE_MS)
   }
 
-  const lockedNoVideoNote = $derived(mirrorSetting === 'osudirect' && noVideo)
+  const lockedNoVideoNote = $derived(downloadMirrorSetting === 'osudirect' && noVideo)
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -581,10 +604,26 @@
             </div>
             <!-- 本项目自己加的两项偏好（官方的「偏好无视频」在设置里，`BeatmapCard.cs:40`）。 -->
             <div class="filter-row prefs-row">
-              <span class="filter-label" id="listing-mirror-label">{t(ListingStrings.mirrorLabel)}</span>
+              <span class="filter-label" id="listing-mirror-label">{t(ListingStrings.browseMirrorLabel)}</span>
               <div class="filter-items">
                 <div class="mirror-dropdown">
                   <Dropdown variant="osu" testid="listing-mirror-select" labelledby="listing-mirror-label" unit="var(--s1)" value={mirrorSetting} options={MIRROR_OPTIONS} onchange={onMirrorChange} />
+                </div>
+              </div>
+            </div>
+            <div class="filter-row prefs-row">
+              <span class="filter-label" id="listing-download-mirror-label">{t(ListingStrings.downloadMirrorLabel)}</span>
+              <div class="filter-items">
+                <div class="mirror-dropdown">
+                  <Dropdown
+                    variant="osu"
+                    testid="listing-download-mirror-select"
+                    labelledby="listing-download-mirror-label"
+                    unit="var(--s1)"
+                    value={downloadMirrorSetting}
+                    options={MIRROR_OPTIONS}
+                    onchange={onDownloadMirrorChange}
+                  />
                 </div>
                 <label class="no-video">
                   <input type="checkbox" checked={noVideo} onchange={(e) => setSetting(SETTINGS_SCHEMA.listingNoVideo, e.currentTarget.checked)} data-testid="listing-no-video" />
@@ -630,6 +669,7 @@
                 {@const rows = card.difficulties === null ? [] : difficultyRows(card.difficulties)}
                 {@const expanded = expandedSet === card.setId && (state === 'idle' || state === 'local') && rows.length > 0}
                 {@const title = metadataText(card.title, card.titleUnicode)}
+                {@const coverSrc = nextCoverUrl(card, failedCovers)}
                 <!-- 键盘与读屏走卡片里的「去谱面」按钮（`listing-in-library`），这里只接鼠标点卡片本体。 -->
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
                 <li class="card" class:is-local={state === 'local'} class:is-expanded={expanded} data-testid="listing-card" data-set-id={card.setId} data-state={state} onclick={(e) => onCardClick(e, card, state)}>
@@ -637,7 +677,10 @@
                   <div class="card-content" role="presentation" onpointerenter={() => onContentEnter(card.setId)} onpointerleave={() => onContentLeave(card.setId)} onfocusout={(e) => onContentFocusOut(e, card.setId)}>
                     <div class="card-main">
                       <div class="thumb">
-                        <img src={card.coverUrl} alt="" loading="lazy" decoding="async" draggable="false" />
+                        <!-- #122：官方封面失败换回退地址一次，再失败就只剩底色（框的尺寸固定，换地址不挪版式）。 -->
+                        {#if coverSrc !== null}
+                          <img src={coverSrc} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => failedCovers.add(coverSrc)} data-testid="listing-cover" />
+                        {/if}
                         <div class="thumb-shade"></div>
                         {#if card.hasVideo}
                           <span class="video-pill">{t(ListingStrings.video)}</span>

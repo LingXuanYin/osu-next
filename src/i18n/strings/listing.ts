@@ -36,7 +36,9 @@ export const ListingStrings = {
   pillApproved: msg('listing.pill.approved', 'Approved'),
 
   // ---- 镜像与下载偏好 ----
-  mirrorLabel: msg('listing.mirror.label', 'Mirror'),
+  /** #122：浏览源（搜索 / 列表）与下载源分开设。 */
+  browseMirrorLabel: msg('listing.mirror.browse_label', 'Search'),
+  downloadMirrorLabel: msg('listing.mirror.download_label', 'Download'),
   mirrorAuto: msg('listing.mirror.auto', 'Automatic (random)'),
   mirrorMino: msg('listing.mirror.mino', 'Mino (catboy.best)'),
   mirrorOsuDirect: msg('listing.mirror.osudirect', 'osu.direct'),

@@ -7,7 +7,7 @@
 // 漫游先要、谱面列表再点的那一次升级成 `listing`，照旧进谱面库。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
-import { getSetting } from '../settings/store.ts'
+import { getSetting, setSetting } from '../settings/store.ts'
 import { endCancelledProgress, dismiss, pushError, pushProgress } from '../shell/notifications.ts'
 import { jukebox } from '../shell/jukebox.ts'
 import { volumeController } from '../shell/volumeShell.ts'
@@ -16,9 +16,10 @@ import { library } from '../storage/library.ts'
 import { onLocalLibraryChanged } from '../storage/localLibraryChanged.ts'
 import { createDownloadManager, localSetIds } from './downloadManager.ts'
 import { createMirrorClient } from './mirrorClient.ts'
-import { sanitizeMirrorSetting } from './policy.ts'
+import { resolveDownloadMirrorSetting, sanitizeMirrorSetting } from './policy.ts'
 import { createPreviewPlayer } from './previewPlayer.ts'
 import { roamCache } from '../roam/appRoamCache.ts'
+import type { MirrorSetting } from './types.ts'
 
 // `fetch` 包一层：直接传 `window.fetch` 会在某些环境丢 `this`；随机数同理，调用时才取（模块加载时不碰 `Math.random`）。
 export const mirrorClient = createMirrorClient({
@@ -26,8 +27,21 @@ export const mirrorClient = createMirrorClient({
   random: () => Math.random(),
 })
 
-/** 设置里存的镜像选择（不认识的值回到自动）。 */
-export const currentMirrorSetting = () => sanitizeMirrorSetting(getSetting(SETTINGS_SCHEMA.listingMirror))
+/** #122 浏览源（搜索 / 列表；不认识的值回到自动）。 */
+export const currentBrowseMirrorSetting = (): MirrorSetting => sanitizeMirrorSetting(getSetting(SETTINGS_SCHEMA.listingMirror))
+
+/** #122 下载源（没存过时取浏览源的值，见 `resolveDownloadMirrorSetting`）。 */
+export const currentDownloadMirrorSetting = (): MirrorSetting => resolveDownloadMirrorSetting(getSetting(SETTINGS_SCHEMA.listingDownloadMirror), getSetting(SETTINGS_SCHEMA.listingMirror))
+
+/** #122 改浏览源。下载源还没存过（它此刻跟着浏览源）时先把它定成现在的生效值，免得改浏览源顺带改了下载源。 */
+export function setBrowseMirrorSetting(next: MirrorSetting): void {
+  if (getSetting(SETTINGS_SCHEMA.listingDownloadMirror) === null) setSetting(SETTINGS_SCHEMA.listingDownloadMirror, currentDownloadMirrorSetting())
+  setSetting(SETTINGS_SCHEMA.listingMirror, sanitizeMirrorSetting(next))
+}
+
+export function setDownloadMirrorSetting(next: MirrorSetting): void {
+  setSetting(SETTINGS_SCHEMA.listingDownloadMirror, sanitizeMirrorSetting(next))
+}
 
 // ---- 库里已有的集合号 --------------------------------------------------------------------------------------------------
 let localIds: ReadonlySet<number> = new Set()
@@ -67,7 +81,7 @@ export const downloads = createDownloadManager({
     else await appImportFlow.importPickedFiles([file], { origin: 'user' })
   },
   afterImport: refreshLocalSetIds,
-  getPrefs: () => ({ setting: currentMirrorSetting(), noVideo: getSetting(SETTINGS_SCHEMA.listingNoVideo) }),
+  getPrefs: () => ({ setting: currentDownloadMirrorSetting(), noVideo: getSetting(SETTINGS_SCHEMA.listingNoVideo) }),
   notify: {
     progress: (id, message, progress, onCancel) => pushProgress(id, message, progress, onCancel),
     dismiss: (id) => dismiss(id),
