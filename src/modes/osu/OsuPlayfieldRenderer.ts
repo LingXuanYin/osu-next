@@ -58,6 +58,9 @@ import {
   splitVerticalAlphaInto,
   writeArgonBorderColour,
   writeArgonHitCircle,
+  multiplyRgb,
+  osuDimTintAt,
+  osuNestedDimStartMs,
   type FollowCircleEventKind,
   type FollowCircleStateOut,
   type FollowCircleTimeline,
@@ -66,7 +69,7 @@ import {
   type FollowPointStart,
   type MutableArgonHitCircleState,
 } from './osuFeedbackCurves.ts'
-import { ARGON_BORDER_BANK_COUNT, ARGON_GRADIENT_THICKNESS, ARGON_OUTER_GRADIENT_SIZE, argonBorderBankIndex, argonBorderBankName } from '../../skin/svg/osuTextures.ts'
+import { APPROACH_CIRCLE_CANVAS, ARGON_BORDER_BANK_COUNT, ARGON_BORDER_CANVAS, ARGON_GRADIENT_THICKNESS, ARGON_OUTER_GRADIENT_SIZE, argonBorderBankIndex, argonBorderBankName } from '../../skin/svg/osuTextures.ts'
 import {
   OsuNodeFactory,
   installOsuFeedbackHook,
@@ -180,6 +183,8 @@ const ARGON_TEXTURE_NAMES: readonly string[] = [
 ]
 
 /** 17b S2b-F1：边框与它的竖向 alpha 渐变层的厚度档纹理名（第 0 档即上面的原名；档的含义见 `osuTextures.ts`）。名字在模块加载时拼好，逐帧只按下标取，不拼字符串。 */
+/** #123：Argon 边框精灵边长 / 环的外径（贴图画布 134 = 外径 128 + 两侧透明边，`osuTextures.ts` 的 `ARGON_BORDER_CANVAS`）。 */
+const BORDER_SPRITE_RATIO = ARGON_BORDER_CANVAS / 128
 const BORDER_BANK_NAMES: readonly string[] = Array.from({ length: ARGON_BORDER_BANK_COUNT }, (_, i) => argonBorderBankName('argon-circle-border', i))
 const BORDER_FADE_BANK_NAMES: readonly string[] = Array.from({ length: ARGON_BORDER_BANK_COUNT }, (_, i) => argonBorderBankName('argon-circle-borderfade', i))
 
@@ -298,6 +303,9 @@ interface LegacyCircleVisual extends CircleVisualBase {
   readonly overlay: Sprite
   /** 39m：kiai 闪（`LegacyKiaiFlashingDrawable.FlashingDrawable`）：圆图的加色副本，画在 overlay 与数字之上（`LegacyMainCirclePiece.cs:104` 的代理排在 `OverlayLayer` 之后）。 */
   readonly flash: Sprite
+  /** #123：这个圈的强调色与 kiai 闪的颜色（0xRRGGBB，取出时写一次）。圆体、闪光的 tint 每帧 = 它 × 压暗（`applyDim`），所以原色存在这里。 */
+  accent: number
+  flashColour: number
 }
 
 /** 17b S2b：内置命中圈，层序照 `ArgonMainCirclePiece.cs:62-111`（官方源码的顺序：kiai、数字、闪光、边框；外填充、外渐变、内层在更下）。
@@ -359,6 +367,8 @@ interface SliderVisual {
   /** 39m：尾圆片的 kiai 闪（同命中圈，`LegacyMainCirclePiece("sliderendcircle", false)` 也是 `LegacyKiaiFlashingDrawable`）；与本帧写进尾圆片的命中后缩放（未命中 1，给测试钩子读）。 */
   readonly tailFlash: Sprite
   tailScale: number
+  /** #123：本帧尾自己的颜色（0xRRGGBB，乘压暗之前；测试钩子 `tailTint` 读这个）。尾不显示时是上一次的值。 */
+  tailColour: number
   /** 22h-2：本帧写进主体描边的 alpha（`Graphics` 的描边 alpha 不是 `body.alpha`，测试钩子读这个）。 */
   lastBodyAlpha: number
   /** 22l：本帧写进主体的强调色 0xRRGGBB（描边颜色在 `Graphics` 里读不回来，测试钩子读这个）。旧版滑条体是 `SliderTrackOverride ?? 连击色`。 */
@@ -494,6 +504,12 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private frameKiaiAlpha = 0
   /** 39m：本帧旧版 kiai 闪的 alpha（`LegacyKiaiFlashingDrawable`：拍点瞬时 0.3，OutSine 淡出；所有旧版圈共用）。 */
   private frameLegacyKiaiAlpha = 0
+  /**
+   * #123：本帧 approach 精灵边长 / (命中圈直径 × approach 缩放)。内置贴图画在 `APPROACH_CIRCLE_CANVAS`（138）单位的画布里、1 单位 = 命中圈直径 / 128，
+   * 环的内缘半径 64（`osuTextures.ts`），所以比值 = 138 / 128：approach 缩放收到 1 时环的内缘正好落在命中圈外缘（官方 `DefaultApproachCircle.cs:24-26` 的目的）。
+   * 导入皮肤的 approachcircle 为 1（不动）。
+   */
+  private frameApproachCanvasRatio = 1
   /** 39m：导入皮肤解出来的旧版反馈部件（判定贴图、跟随点帧、跟随圈帧、`Version`）；构造时装一次，没有导入皮肤时为空。48u：游玩中换层时整份替换。 */
   private legacy: LegacyFeedbackSkin
   /** 39m：旧版命中圈命中后各层状态的逐帧复用输出。 */
@@ -719,6 +735,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     const controlPoints = r.controlPoints
     this.frameKiaiAlpha = controlPoints ? kiaiFlashAlphaAt(controlPoints, trackTimeMs) : 0
     const argonCircles = getSkinTextureScale('hitcircle') === undefined
+    // #123：内置 approach 贴图按自己的几何定尺寸（见 `frameApproachCanvasRatio`）；导入皮肤的 approachcircle 照旧。
+    this.frameApproachCanvasRatio = getSkinTextureScale('approachcircle') === undefined ? APPROACH_CIRCLE_CANVAS / ARGON_CIRCLE_SIZE : 1
     this.frameLegacyKiaiAlpha = controlPoints && !argonCircles ? legacyKiaiFlashAlphaAt(controlPoints, trackTimeMs) : 0
 
     for (const c of circles) {
@@ -743,9 +761,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.number.text = numberText
         visual.glyphRow?.setText(numberText)
         if (visual.kind === 'legacy') {
-          visual.body.tint = tint
+          // 圆体与闪光的 tint 每帧由 `updateVisual` 乘上压暗写进去。
+          visual.accent = tint
           // 39m：kiai 闪的屏上颜色 = 连击色 × kiai 色（子层继承父层 `CircleSprite.Colour`，相乘）。
-          visual.flash.tint = rgbToPixiTint(legacyKiaiFlashColour(accent))
+          visual.flashColour = rgbToPixiTint(legacyKiaiFlashColour(accent))
         } else {
           // 外填充、内层、kiai、闪光的颜色就是强调色（纹理已按官方的灰度系数画成无彩色，`osuTextures.ts`）；外渐变与边框的 tint 每帧由 `updateArgonCircle` 写。
           visual.accent = tint
@@ -946,6 +965,13 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     visual.bodyShake.position.x = sliderShake
     visual.partsShake.position.x = sliderShake
 
+    // #123：出场压暗（`DrawableOsuHitObject.cs:116-120`）。`DrawableSlider.cs:44-50` 的 `DimmablePieces` 是 TailCircle、repeatContainer、Body：
+    // 身体在滑条自己的序列里压暗（起点 = 出场）；尾与折返是 DHO，判定那一刻再压暗一次、到滑条判定为止（`osuNestedDimStartMs`）。tick、球、跟随圈不压暗；头自己压暗（`updateArgonCircle` / `updateVisual`）。
+    // 滑条判定时刻：尾已判且到了 EndTime（`DrawableSlider.CheckForResult`）；尾未判时滑条也没判。
+    const sliderStartSeqMs = s.startTime - s.preemptMs
+    visual.bodyShake.tint = osuDimTintAt(trackTimeMs, sliderStartSeqMs, s.preemptMs)
+    const tailState = tailOf(s)
+    const sliderJudgedAtMs = tailState && tailState.judged && tailState.judgedAtMs !== null ? Math.max(s.endTime, tailState.judgedAtMs) : Infinity
 
     // 22l：滑条身、球、跟随圈取滑条自己的强调色（官方 `DrawableSlider.AccentColour`，开 SY 时是开始时刻的时值色，也就是头的）；
     // tick、折返、尾各取自己的（下面分别读 `n.accent`、`tailEvent.accent`）。
@@ -1047,20 +1073,21 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       }
       const endpoint = arrowCount < 1 ? n : index % 2 === 0 ? arrowPts[arrowCount - 1]! : arrowPts[0]!
       const p = transform.toCanvas(endpoint.x, endpoint.y)
+      const repeatDim = osuDimTintAt(trackTimeMs, osuNestedDimStartMs(trackTimeMs, s.startTime, s.preemptMs, judgedAt, sliderJudgedAtMs), s.preemptMs)
       // 导入皮肤那一路没有「折返圆片」贴图，旧版画一个白色细环顶替；它与箭头同一条出现 / 淡出时间线（HD 下乘滑条头的曲线）。
       if (!argonCircles) {
         const ringAlpha = (hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1) * arrowPose.alpha
         tickAlphas.push(ringAlpha)
         const r = TICK_RADIUS_CANVAS_BASE * k * (s.radius / 32)
-        visual.ticks.ring(p.x, p.y, r, Math.max(1, r / 4), { color: 0xffffff, alpha: ringAlpha })
+        visual.ticks.ring(p.x, p.y, r, Math.max(1, r / 4), { color: repeatDim, alpha: ringAlpha })
       }
       const angle = repeatArrowAngleRad(arrowPts, index, arrowCount) ?? 0
       const slot = visual.arrows[index % ARGON_ARROW_SLOTS]!
       if (argonArrow) {
-        slot.updateArgon(index, p.x, p.y, angle, unitPx, arrowPose.alpha, arrowPose.scale, arrowPose.mainScale, arrowPose.edgeX, n.accent === null ? iconTint : arrowIconTint(n.accent))
+        slot.updateArgon(index, p.x, p.y, angle, unitPx, arrowPose.alpha, arrowPose.scale, arrowPose.mainScale, arrowPose.edgeX, n.accent === null ? iconTint : arrowIconTint(n.accent), repeatDim)
       } else {
         const size = legacyCircleElementSize('reversearrow', slot.legacy, s.radius, k, 2 * s.radius * k * 0.5)
-        slot.updateLegacy(index, p.x, p.y, angle, size.width, size.height, arrowPose.alpha)
+        slot.updateLegacy(index, p.x, p.y, angle, size.width, size.height, arrowPose.alpha, repeatDim)
       }
       slot.used = true
     }
@@ -1108,7 +1135,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       // `s.comboIndex`，且池化复用会串色；每帧重设同一值无害。
       // 22l：尾自己的强调色——开 SY 取滑条结束时刻的时值色（`OsuModSynesthesia.cs:41-43`，与头的色不同）；不开 SY 时头与尾都是连击色，`accent` 为 null 回落到它。
       const tailColour = tailEvent.accent ?? comboColour
-      visual.tail.tint = rgbToPixiTint(tailColour)
+      // #123：尾整体压暗（`DrawableSlider.cs:44-50` 的 TailCircle），圆片 = 尾色 × 压暗，overlay 与 kiai 闪同乘。
+      const tailDim = osuDimTintAt(trackTimeMs, osuNestedDimStartMs(trackTimeMs, s.startTime, s.preemptMs, tailEvent.judged ? tailEvent.judgedAtMs : null, sliderJudgedAtMs), s.preemptMs)
+      visual.tailColour = rgbToPixiTint(tailColour)
+      visual.tail.tint = multiplyRgb(visual.tailColour, tailDim)
+      visual.tailOverlay.tint = tailDim
       visual.tail.alpha = tailAlpha
       visual.tailOverlay.alpha = tailAlpha
       const p = transform.toCanvas(tailEvent.x, tailEvent.y)
@@ -1136,7 +1167,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       visual.tailFlash.visible = tailFlashAlpha > 0
       if (tailFlashAlpha > 0) {
         setTextureIfChanged(visual.tailFlash, visual.tail.texture)
-        visual.tailFlash.tint = rgbToPixiTint(legacyKiaiFlashColour(tailColour))
+        visual.tailFlash.tint = multiplyRgb(rgbToPixiTint(legacyKiaiFlashColour(tailColour)), tailDim)
         visual.tailFlash.position.set(p.x, p.y)
         visual.tailFlash.width = visual.tail.width
         visual.tailFlash.height = visual.tail.height
@@ -1321,7 +1352,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     partsContainer.addChild(ball, ballArgon.root, follow) // follow 在球之上，同改前
     this.objectsLayer.addChild(bodyContainer)
     this.objectsLayer.addChild(partsContainer)
-    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, snakeStart: 0, snakeEnd: 1, pathStart: -1, pathEnd: -1, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
+    return { bodyContainer, partsContainer, bodyShake, partsShake, body, ticks, ball, ballArgon, ballAngleDeg: 0, follow, arrows, tail, tailOverlay, tailFlash, tailScale: 1, tailColour: 0xffffff, lastBodyAlpha: 1, lastBodyTint: 0xffffff, lastBodyBorderTint: 0xffffff, snakeStart: 0, snakeEnd: 1, pathStart: -1, pathEnd: -1, pathRadius: 0, pathColourKind: -1, pathColourBorder: 0, pathColourAccent: 0, pathColourRadius: 0, lastTickAlphas: [], tickReads: [], tickReadCount: 0, followEventStore: [], followEvents: [], followTimeline: null, followOut: { scale: 1, alpha: 0 }, legacyFollowEventStore: [], legacyFollowEvents: [], legacyFollowTimeline: null }
   }
 
   private releaseSlider(visual: SliderVisual): void {
@@ -1644,7 +1675,10 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         const base = {
           index,
           sliderHead: c.sliderRef !== null,
-          accentTint: v.kind === 'argon' ? v.accent : (v.body.tint as number),
+          accentTint: v.accent,
+          dimTint: v.kind === 'argon' ? (v.piece.tint as number) : (v.overlay.tint as number),
+          approachTint: v.approach.tint as number,
+          approachAlpha: v.approach.alpha,
           x: v.container.position.x,
           y: v.container.position.y,
           shakeX: v.shakeBox.position.x,
@@ -1674,6 +1708,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
             flashWidthPx: 0,
             legacy: {
               bodyWidthPx: v.body.width,
+              bodyTint: v.body.tint as number,
+              numberTint: (v.glyphRow ? v.glyphRow.container.tint : v.number.tint) as number,
               overlayAlpha: v.overlay.alpha,
               overlayWidthPx: v.overlay.width,
               numberScale: v.glyphRow ? v.glyphRow.container.scale.x / (HITCIRCLE_TEXT_SCALE * (c.radius / OBJECT_RADIUS) * k) : v.number.scale.x,
@@ -1696,7 +1732,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
             kind: 'argon',
             alpha: v.piece.alpha,
             kiaiAlpha: v.kiai.alpha,
-            borderWidthPx: v.border.width,
+            borderWidthPx: v.border.width / BORDER_SPRITE_RATIO,
             borderBank: BORDER_BANK_NAMES.findIndex((name) => getSkinTextureSync(name) === v.border.texture),
             borderTint: v.border.tint as number,
             borderAlpha: v.border.alpha,
@@ -1724,7 +1760,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
           snakeEnd: v.snakeEnd,
           bodyTint: v.lastBodyTint,
           bodyBorderTint: v.lastBodyBorderTint,
-          tailTint: v.tail.tint as number,
+          tailTint: v.tailColour,
+          tailDimTint: v.tailOverlay.tint as number,
+          bodyDimTint: v.bodyShake.tint as number,
           bodyFadeFilterAlpha: v.bodyShake.visible ? v.body.alpha : null,
           ballVisible: v.ballArgon.root.visible || v.ball.visible,
           ballX: v.ballArgon.root.visible ? v.ballArgon.root.position.x : v.ball.position.x,
@@ -1833,12 +1871,23 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       : this.visibility.onlyFadeApproachCircles
         ? clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, hdFadeInMs))
         : osuHdCircleAlpha(trackTimeMs, c.time, c.preemptMs)
+    // #123：`CirclePiece.FadeInFromZero(TimeFadeIn)`（`DrawableHitCircle.cs:188`）作用在 CirclePiece 上，判定后的淡出作用在别处（miss：DrawableHitCircle 本身 `:221`；
+    // 命中：`LegacyMainCirclePiece` 里的精灵），所以判定后淡入照样往下走，屏上 alpha = 淡入（或 HD 曲线）× 判定后的淡出。
+    // 滑条头是滑条的孩子，再乘滑条结束后的 240 ms 淡出（`DrawableSlider.cs:365`，同 `updateArgonCircle`）。
+    const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
+    const baseAlpha = (hd ? hdBodyAlpha : fadeInProgress) * (c.sliderRef !== null ? missAlphaAt('sliderBody', c.sliderRef.endTime, trackTimeMs) : 1)
+    // #123：出场压暗（`DrawableOsuHitObject.cs:116-120`，作用在 CirclePiece：圆、overlay、数字、kiai 闪；approach 圈不在里面，`DrawableHitCircle.cs:36`）。
+    const dim = osuDimTintAt(trackTimeMs, c.time - c.preemptMs, c.preemptMs)
+    visual.body.tint = multiplyRgb(visual.accent, dim)
+    visual.overlay.tint = dim
+    visual.number.tint = dim
+    if (visual.glyphRow) visual.glyphRow.container.tint = dim
+    visual.flash.tint = multiplyRgb(visual.flashColour, dim)
 
     if (!c.judged) {
       const fadeInMs = hd ? hdFadeInMs : c.fadeInMs
-      const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
       const approachProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.preemptMs))
-      const bodyAlpha = hd ? hdBodyAlpha : fadeInProgress
+      const bodyAlpha = baseAlpha
 
       visual.body.alpha = bodyAlpha
       visual.overlay.alpha = bodyAlpha
@@ -1852,7 +1901,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         visual.approach.visible = true
         visual.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs))) * approachStartFadeAt(trackTimeMs, c.time)
         const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
-        visual.approach.width = visual.approach.height = diameterCanvasPx * approachScale
+        visual.approach.width = visual.approach.height = diameterCanvasPx * approachScale * this.frameApproachCanvasRatio
       }
     } else {
       // 判定已定型：approach circle 立即隐藏（官方 `ApproachCircle.Expire(true)`），
@@ -1862,7 +1911,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const isMiss = c.result === HitResult.Miss
       if (isMiss) {
         // 17b S2b：miss = 原地线性淡出 100 ms，不放大（此前的 `1 + 0.15 × p` 放大官方没有），也不旋转。`judgedAtMs` 是判定时刻（官方 `HitStateUpdateTime`）。
-        const missAlpha = missAlphaAt('circle', c.judgedAtMs ?? c.time, trackTimeMs) * hdBodyAlpha
+        const missAlpha = missAlphaAt('circle', c.judgedAtMs ?? c.time, trackTimeMs) * baseAlpha
         visual.body.alpha = missAlpha
         visual.overlay.alpha = missAlpha
         visual.number.alpha = missAlpha
@@ -1873,11 +1922,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         // 放大到 1.4（Out）；数字按皮肤 `Version` 走（大于 1.0 只淡出 60 ms 不放大，否则与圆同步）。再乘 HD 的曲线。kiai 闪是圆的子层，跟着圆淡出与放大。
         const st = this.legacyHit
         writeLegacyHitCircle(st, c.judgedAtMs ?? c.time, this.legacy.version, trackTimeMs)
-        const bodyAlpha = st.bodyAlpha * hdBodyAlpha
+        const bodyAlpha = st.bodyAlpha * baseAlpha
         visual.body.alpha = bodyAlpha
         visual.overlay.alpha = bodyAlpha
-        visual.number.alpha = st.numberAlpha * hdBodyAlpha
-        if (visual.glyphRow) visual.glyphRow.container.alpha = st.numberAlpha * hdBodyAlpha
+        visual.number.alpha = st.numberAlpha * baseAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = st.numberAlpha * baseAlpha
         visual.body.width = bodySize.width * st.bodyScale
         visual.body.height = bodySize.height * st.bodyScale
         visual.overlay.width = overlaySize.width * st.bodyScale
@@ -1938,21 +1987,25 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         ? clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, hdFadeInMs))
         : osuHdCircleAlpha(trackTimeMs, c.time, c.preemptMs)
 
+    // #123：淡入（`DrawableHitCircle.cs:188`，作用在 CirclePiece）判定后照样往下走：miss 的 `this.FadeOut(100)`（`:221`）作用在 DrawableHitCircle，
+    // 命中的 `this.FadeOut(...)`（`ArgonMainCirclePiece.cs:219,228`）作用在 CirclePiece 里面的 ArgonMainCirclePiece，都不是同一个 Drawable 的 alpha。
+    // 每层的 alpha 沿树相乘，所以屏上 = 淡入（或 HD 曲线）× 判定后的淡出；「新的淡出从它开始那一刻的当前值起算」在这里就是这个乘积。
+    const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
+    const baseAlpha = hd ? hdBodyAlpha : fadeInProgress
     let objectAlpha: number
     let hitMs = 0
     let hit = false
     if (!c.judged) {
       const fadeInMs = hd ? hdFadeInMs : c.fadeInMs
-      const fadeInProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.fadeInMs))
       const approachProgress = clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, c.preemptMs))
-      objectAlpha = hd ? hdBodyAlpha : fadeInProgress
+      objectAlpha = baseAlpha
       if (hd && osuHdHidesApproachCircle(increasedVisibility)) {
         v.approach.visible = false
       } else {
         v.approach.visible = true
         v.approach.alpha = 0.9 * clamp01((trackTimeMs - (c.time - c.preemptMs)) / Math.max(1, Math.min(2 * fadeInMs, c.preemptMs))) * approachStartFadeAt(trackTimeMs, c.time)
         const approachScale = 4 - 3 * approachProgress // 官方 ApproachCircle: Scale 4 → 1，线性
-        v.approach.width = v.approach.height = diameterCanvasPx * approachScale
+        v.approach.width = v.approach.height = diameterCanvasPx * approachScale * this.frameApproachCanvasRatio
       }
     } else {
       // 判定已定型：approach circle 立即隐藏（官方 `ApproachCircle.Expire(true)`）。
@@ -1960,11 +2013,11 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const judgedAtMs = c.judgedAtMs ?? c.time
       if (c.result === HitResult.Miss) {
         // miss：只有物件整体 100 ms 线性淡出（`DrawableHitCircle.cs:220-222`），圈里的各层不动（`ArgonMainCirclePiece.cs:158` 的 switch 只有 Hit 一支）。
-        objectAlpha = missAlphaAt('circle', judgedAtMs, trackTimeMs) * hdBodyAlpha
+        objectAlpha = missAlphaAt('circle', judgedAtMs, trackTimeMs) * baseAlpha
       } else {
         hit = true
         hitMs = judgedAtMs
-        objectAlpha = hdBodyAlpha
+        objectAlpha = baseAlpha
       }
     }
     // 滑条头是滑条的孩子，滑条结束后整体 240 ms 淡出（`DrawableSlider.cs:351-355`），头圈跟着。
@@ -1980,6 +2033,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       v.hitLighting = null
     }
     v.piece.alpha = objectAlpha * (st ? st.wholeAlpha : 1)
+    // #123：出场压暗（`DrawableOsuHitObject.cs:116-120`）作用在 CirclePiece（`DrawableHitCircle.cs:36`）：整个 ArgonMainCirclePiece 的颜色乘它（容器 tint 沿树相乘）；approach 是 piece 的兄弟，不压暗。
+    v.piece.tint = osuDimTintAt(trackTimeMs, c.time - c.preemptMs, c.preemptMs)
 
     // 外填充（滑条头没有，`:65-72`、`OsuArgonSkinTransformer.cs:49,52`）与内层（内渐变 + 内填充，一起 150 ms 淡出）。
     v.outerFill.visible = c.sliderRef === null
@@ -2035,17 +2090,19 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       const bank = argonBorderBankIndex(sizeOsu / ARGON_CIRCLE_SIZE)
       setTextureIfChanged(v.border, getSkinTextureSync(BORDER_BANK_NAMES[bank]!))
       setTextureIfChanged(v.borderFade, getSkinTextureSync(BORDER_FADE_BANK_NAMES[bank]!))
-      v.border.width = v.border.height = size
+      // #123：边框贴图四周留了透明边（`ARGON_BORDER_CANVAS` = 外径 128 + 2 × 3），精灵按画布边长放大，屏上外径仍是 `size`。
+      const spriteSize = size * BORDER_SPRITE_RATIO
+      v.border.width = v.border.height = spriteSize
       v.border.tint = colour
       v.border.alpha = split.flat
       v.borderFade.visible = split.gradient > 0
-      v.borderFade.width = v.borderFade.height = size
+      v.borderFade.width = v.borderFade.height = spriteSize
       v.borderFade.tint = colour
       v.borderFade.alpha = split.gradient
     } else {
       setTextureIfChanged(v.border, getSkinTextureSync(BORDER_BANK_NAMES[0]!))
       setTextureIfChanged(v.borderFade, getSkinTextureSync(BORDER_FADE_BANK_NAMES[0]!))
-      v.border.width = v.border.height = diameterCanvasPx
+      v.border.width = v.border.height = diameterCanvasPx * BORDER_SPRITE_RATIO
       v.border.tint = 0xffffff
       v.border.alpha = 1
       v.borderFade.visible = false
@@ -2092,7 +2149,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     container.addChild(shakeBox)
     this.objectsLayer.addChild(container)
     this.approachLayer.attach(approach) // 326：同内置那一路。
-    return { kind: 'legacy', container, shakeBox, approach, body, overlay, number, glyphRow, flash }
+    return { kind: 'legacy', container, shakeBox, approach, body, overlay, number, glyphRow, flash, accent: 0xffffff, flashColour: 0xffffff }
   }
 
   /** 39e：命中圈数字的皮肤字形行（皮肤没带字体时为 null）。命中圈数字不定宽（只有分数、准确率定宽，`LegacySpriteText` 的 FixedWidth 由调用方给）。 */
@@ -2565,7 +2622,7 @@ function circleDisappearAt(c: OsuCircleState, argon: boolean): number {
       end = Math.max(end, judgedAtMs + (argon ? ARGON_HIT_LIFETIME_MS : LEGACY_HIT_FADE_MS))
     }
   }
-  if (argon && c.sliderRef !== null) end = Math.min(end, Math.max(c.time + FADE_OUT_MS, c.sliderRef.endTime + SLIDER_FADE_OUT_MS))
+  if (c.sliderRef !== null) end = Math.min(end, Math.max(c.time + FADE_OUT_MS, c.sliderRef.endTime + SLIDER_FADE_OUT_MS))
   return end
 }
 

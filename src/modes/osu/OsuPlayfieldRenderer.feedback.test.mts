@@ -606,11 +606,14 @@ function bankStrokeWidth(base: string, bank: number): number {
   return Number(m![1])
 }
 
-/** 边框此刻在屏上的边宽（画布像素）：纹理里的边宽 × 精灵宽 / 128（纹理画在 128 画布里）。 */
+/** #123：边框贴图的画布边长：外径 128 + 两侧各 3 单位透明边（`osuTextures.ts` 的 `RING_TEXTURE_PAD`），精灵边长 = 外径 × 134 / 128。 */
+const BORDER_CANVAS = 134
+
+/** 边框此刻在屏上的边宽（画布像素）：纹理里的边宽 × 精灵宽 / 134（纹理画在 134 画布里，#123 之前是 128）。 */
 function borderOnScreenThickness(sprite: Sprite, base: string): number {
   const bank = bankOfTexture(sprite, base)
   assert.ok(bank >= 0, `${base} 的纹理应是某一档`)
-  return (bankStrokeWidth(base, bank) * sprite.width) / 128
+  return (bankStrokeWidth(base, bank) * sprite.width) / BORDER_CANVAS
 }
 
 /** 内置命中圈的节点：`container > shakeBox > [approach, piece > [outerFill, outerGradient, inner, kiai, number, flash, border, borderFade]]`（官方层序 `ArgonMainCirclePiece.cs:62-111`），并核每层的纹理名。
@@ -694,8 +697,9 @@ test('Argon 命中圈：命中后 0、12.5、80、150、200、400、800 ms 各�
     assert.equal(l.kiai.alpha, 0, `${tag} kiai.alpha`)
     // 边框：外径 = 128 + (128 × 0.8 + 4.4138 − 128) × OutElasticHalf(dt / 400)（边厚补在尺寸里）。
     const borderSize = (128 + (128 * 0.8 + 128 * (2 / 58) - 128) * outElasticHalf(dt / 400)) * unit
-    assertClose(l.border.width, borderSize, `${tag} border 尺寸`, 1e-4)
-    assertClose(l.borderFade.width, borderSize, `${tag} borderFade 尺寸`, 1e-4)
+    // #123：精灵边长 = 外径 × 134/128（贴图四周留了透明边），屏上的外径仍是 borderSize。
+    assertClose(l.border.width, (borderSize * BORDER_CANVAS) / 128, `${tag} border 尺寸`, 1e-4)
+    assertClose(l.borderFade.width, (borderSize * BORDER_CANVAS) / 128, `${tag} borderFade 尺寸`, 1e-4)
     // 边框粗细：官方 `RingPiece` 的边宽固定，`ResizeTo` 只改外径（:195），所以屏上边宽 = BORDER_THICKNESS（128 × 2/58 = 4.41379）× 缩放，不随外径变；
     // Pixi 的精灵整体缩放会让环变细，渲染器按外径比换厚度档的纹理，偏差不超过半个档距（档距 0.038 的一半 0.019 / 最小外径比 0.81 → 2.35%）。
     const wantThickness = 128 * (2 / 58) * unit
@@ -1045,7 +1049,7 @@ test('miss（圆，内置）：判定后 0、50、100 ms 整个圈线性淡出�
     assert.equal(l.number.alpha, 1)
     assert.equal(l.flash.visible, false)
     assertClose(l.outerFill.width, D, '尺寸不变', 1e-4)
-    assertClose(l.border.width, D, '边框尺寸不变', 1e-4)
+    assertClose(l.border.width, (D * BORDER_CANVAS) / 128, '边框尺寸不变（精灵边长 = 外径 D × 134/128）', 1e-4)
     assert.equal(container.rotation, 0, '不旋转')
     assert.equal(l.piece.rotation, 0, '不旋转')
     assert.equal(container.scale.x, 1)
@@ -2066,7 +2070,7 @@ test('读数钩子 __owOsuFeedback：构造时装、dispose 时按身份摘；�
   const argon = argonLayersOf(bNode)
   assertClose(b.kiaiAlpha, argon.kiai.alpha, 'kiaiAlpha 是 kiai 精灵的 alpha', 1e-12)
   assertClose(b.alpha, (shakeBoxOf(bNode).children[1] as Container).alpha, '本体 alpha 是 piece.alpha', 1e-12)
-  assertClose(b.borderWidthPx, argon.border.width, '边框外径', 1e-12)
+  assertClose(b.borderWidthPx, (argon.border.width * 128) / BORDER_CANVAS, '边框外径（精灵边长 × 128/134，#123 贴图留了透明边）', 1e-9)
   assertClose(b.diameterPx, circleDiameter(transform.scale), '整圈直径', 1e-4)
 
   renderer.dispose()

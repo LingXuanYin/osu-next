@@ -894,3 +894,47 @@ export const DEFAULT_SPINNER_COMPLETE_FADE_MS = 200
 export function defaultSpinnerDiscColourKey(complete: boolean): 'yellowLight' | 'blueDark' {
   return complete ? 'yellowLight' : 'blueDark'
 }
+
+// ---------------------------------------------------------------------------------------------
+// #123：出场压暗（`DrawableOsuHitObject.cs:116-120` 的 `applyDim`）
+// ---------------------------------------------------------------------------------------------
+
+/** `applyDim` 的出场颜色 `new Color4(195, 195, 195, 255)`。 */
+export const OSU_DIM_TINT = 0xc3c3c3
+/** `OsuHitWindows.MISS_WINDOW = 400`（`OsuHitWindows.cs:19`）。 */
+const OSU_MISS_WINDOW_MS = 400
+/** `applyDim` 里 `FadeColour(Color4.White, 100)` 的时长。 */
+const OSU_DIM_RELEASE_MS = 100
+
+/**
+ * 压暗这一刻的颜色（0xRRGGBB 灰，写进 tint 与部件自己的颜色相乘；`Drawable.Colour` 沿树相乘）。
+ * 官方：`FadeColour(195)` 立即生效，`BeginDelayedSequence(InitialLifetimeOffset − MISS_WINDOW)` 之后 100 ms 变白（Easing.None，颜色在线性 RGB 里插值，`lerpColourViaLinearRgb`）。
+ * `sequenceStartMs` 是这组 transform 的起点：物件自己的 `UpdateInitialTransforms` 在 `StartTime − InitialLifetimeOffset`（`DrawableHitObject.cs:472-477`），
+ * `InitialLifetimeOffset = TimePreempt`（`DrawableOsuHitObject.cs:124`）⇒ 出场时刻；滑条的尾与折返判定时重新压暗，起点是判定时刻（`osuNestedDimStartMs`）。
+ */
+export function osuDimTintAt(tMs: number, sequenceStartMs: number, preemptMs: number): number {
+  const releaseAt = sequenceStartMs + preemptMs - OSU_MISS_WINDOW_MS
+  if (tMs <= releaseAt) return OSU_DIM_TINT
+  if (tMs >= releaseAt + OSU_DIM_RELEASE_MS) return 0xffffff
+  return lerpColourViaLinearRgb(OSU_DIM_TINT, 0xffffff, (tMs - releaseAt) / OSU_DIM_RELEASE_MS)
+}
+
+/**
+ * 滑条的尾与折返（`DrawableSlider.cs:44-50` 的 `DimmablePieces` 里的 DHO）这一刻的压暗起点。
+ * 它们的压暗挂在自己的 `ApplyCustomUpdateState` 上（`DrawableOsuHitObject.cs:86-90`），而 `DrawableHitObject.UpdateState` 在绝对序列之外调用它（`DrawableHitObject.cs:491`），
+ * 所以：出场时（滑条被取用，`StartTime − TimePreempt`）压暗一次；自己判定的那一刻再压暗一次，从判定时刻起算。
+ * 滑条自己判定（`DrawableSlider.CheckForResult`：尾已判且到了 `EndTime`）时重跑 `UpdateInitialTransforms`，对它们 `applyDim` 一次（起点在出场时刻），
+ * 加在更早时刻的颜色 transform 把之后的同属性 transform 删掉（framework `TargetGroupingTransformTracker.cs:242-253`），于是回到出场那一组（此时早已变白）。
+ * `sliderJudgedAtMs`：滑条判定时刻（尾未判时传 `Infinity`）。
+ */
+export function osuNestedDimStartMs(tMs: number, sliderStartMs: number, sliderPreemptMs: number, judgedAtMs: number | null, sliderJudgedAtMs: number): number {
+  if (judgedAtMs !== null && tMs >= judgedAtMs && tMs < sliderJudgedAtMs) return judgedAtMs
+  return sliderStartMs - sliderPreemptMs
+}
+
+/** 两个 0xRRGGBB 逐通道相乘（`Drawable.Colour` 沿树相乘的结果，取回 8 位）。 */
+export function multiplyRgb(a: number, b: number): number {
+  let out = 0
+  for (let shift = 16; shift >= 0; shift -= 8) out |= Math.round((((a >> shift) & 0xff) * ((b >> shift) & 0xff)) / 255) << shift
+  return out
+}

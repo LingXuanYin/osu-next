@@ -103,6 +103,8 @@ export interface ArrowReading {
   unitPx: number
   /** 双箭头图标的着色（Argon：连击色 `Darken(4)`；导入皮肤那一路为白）。 */
   iconTint: number
+  /** #123：折返整体的压暗（0xRRGGBB 灰，`DrawableSlider.cs:44-50` 的 repeatContainer）：Argon 写在根容器的 tint，导入皮肤写在箭头精灵的 tint。 */
+  dimTint: number
 }
 
 /** 一个折返箭头的节点：Argon 的（边饰 + 胶囊 + 图标）与导入皮肤的（一张精灵）共存，每帧按皮肤切显隐。 */
@@ -117,7 +119,7 @@ export class ArrowSlot {
   readonly legacy: Sprite
   /** 本帧有没有折返占用这一槽（渲染器每帧开头清零、结尾把没占用的藏掉）。 */
   used = false
-  readonly reading: ArrowReading = { repeatIndex: -1, kind: 'argon', x: 0, y: 0, alpha: 0, scale: 1, mainScale: 1, edgeX: 0, rotationRad: 0, unitPx: 1, iconTint: 0xffffff }
+  readonly reading: ArrowReading = { repeatIndex: -1, kind: 'argon', x: 0, y: 0, alpha: 0, scale: 1, mainScale: 1, edgeX: 0, rotationRad: 0, unitPx: 1, iconTint: 0xffffff, dimTint: 0xffffff }
 
   constructor(nodes: OsuNodeFactory) {
     this.root = nodes.container()
@@ -154,8 +156,8 @@ export class ArrowSlot {
     this.root.destroy({ children: false })
   }
 
-  /** Argon 的箭头。`unitPx` = 物件缩放 × 画布比例；`iconTint` = 连击色 `Darken(4)`。 */
-  updateArgon(repeatIndex: number, x: number, y: number, rotationRad: number, unitPx: number, alpha: number, scale: number, mainScale: number, edgeX: number, iconTint: number): void {
+  /** Argon 的箭头。`unitPx` = 物件缩放 × 画布比例；`iconTint` = 连击色 `Darken(4)`；`dimTint` = 压暗（整个箭头乘它）。 */
+  updateArgon(repeatIndex: number, x: number, y: number, rotationRad: number, unitPx: number, alpha: number, scale: number, mainScale: number, edgeX: number, iconTint: number, dimTint: number): void {
     this.legacy.visible = false
     const root = this.root
     root.visible = true
@@ -166,11 +168,12 @@ export class ArrowSlot {
     this.mainBox.scale.set(mainScale)
     this.edge.position.x = edgeX
     this.icon.tint = iconTint
-    this.fillReading(repeatIndex, 'argon', x, y, rotationRad, unitPx, alpha, scale, mainScale, edgeX, iconTint)
+    root.tint = dimTint
+    this.fillReading(repeatIndex, 'argon', x, y, rotationRad, unitPx, alpha, scale, mainScale, edgeX, iconTint, dimTint)
   }
 
   /** 导入皮肤的箭头：位置、尺寸（由调用方按贴图算好）、朝向、透明度；不做循环与放大。 */
-  updateLegacy(repeatIndex: number, x: number, y: number, rotationRad: number, widthPx: number, heightPx: number, alpha: number): void {
+  updateLegacy(repeatIndex: number, x: number, y: number, rotationRad: number, widthPx: number, heightPx: number, alpha: number, dimTint: number): void {
     this.root.visible = false
     const sprite = this.legacy
     sprite.visible = true
@@ -179,10 +182,11 @@ export class ArrowSlot {
     sprite.width = widthPx
     sprite.height = heightPx
     sprite.alpha = alpha
-    this.fillReading(repeatIndex, 'legacy', x, y, rotationRad, 1, alpha, 1, 1, 0, 0xffffff)
+    sprite.tint = dimTint
+    this.fillReading(repeatIndex, 'legacy', x, y, rotationRad, 1, alpha, 1, 1, 0, 0xffffff, dimTint)
   }
 
-  private fillReading(repeatIndex: number, kind: 'argon' | 'legacy', x: number, y: number, rotationRad: number, unitPx: number, alpha: number, scale: number, mainScale: number, edgeX: number, iconTint: number): void {
+  private fillReading(repeatIndex: number, kind: 'argon' | 'legacy', x: number, y: number, rotationRad: number, unitPx: number, alpha: number, scale: number, mainScale: number, edgeX: number, iconTint: number, dimTint: number): void {
     const r = this.reading
     r.repeatIndex = repeatIndex
     r.kind = kind
@@ -195,5 +199,6 @@ export class ArrowSlot {
     r.mainScale = mainScale
     r.edgeX = edgeX
     r.iconTint = iconTint
+    r.dimTint = dimTint
   }
 }

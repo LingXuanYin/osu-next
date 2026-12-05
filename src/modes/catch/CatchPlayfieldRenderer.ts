@@ -396,12 +396,13 @@ export function explodeOffsetY(elapsedMs: number): number {
   return -50 + 100 * applyEasing(Easing.InSine, t2)
 }
 
-/** 官方 Catcher.cs:482（Explode 分支的 `MoveToX`）的 X 分量：MoveToX(x+originalX*6,1000ms) 无 easing=线性。
- *  originalX 是"这一条在盘上相对接盘中心的局部偏移量"（近似，见 19d-fix-r1.md 第 6 节对官方双重
- *  坐标转换的简化说明）——调用方传 entry 自己的 localOffsetX。 */
-export function explodeOffsetX(elapsedMs: number, localOffsetX: number): number {
+/** 官方 Catcher.cs:480-482（Explode 分支）的 X 分量：`originalX = droppedObjectTarget.ToSpaceOfOtherDrawable(d.DrawPosition, caughtObjectContainer).X * caughtObjectContainer.Scale.X`，
+ *  `MoveToX(x + originalX * 6, 1000)` 无 easing = 线性。`caughtObjectContainer` 在接盘里、自己的 `Scale = 1 / 接盘缩放`（`:357`），所以盘上物件在它里面的坐标
+ *  就是相对接盘中心的世界偏移（本仓的 `localOffsetX`），而 `originalX` 还要再乘一次它的 `Scale.X` = 1 / 2S（接盘缩放 = 2S，`:495`）。
+ *  #123：此前漏了这个 1 / 2S（CS 4 时甩出距离多 14%）。 */
+export function explodeOffsetX(elapsedMs: number, localOffsetX: number, circleSize: number): number {
   const t = Math.min(1, Math.max(0, elapsedMs / 1000))
-  return localOffsetX * 6 * t
+  return ((localOffsetX / catcherScale(circleSize)) * 6) * t
 }
 
 // ===========================================================================
@@ -2438,7 +2439,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
         this.droppedAssigned.set(entry, visual)
       }
       const elapsed = trackTimeMs - entry.startTimeMs
-      const offsetX = entry.animation === 'explode' ? explodeOffsetX(elapsed, entry.localOffsetXAtClear) : 0
+      const offsetX = entry.animation === 'explode' ? explodeOffsetX(elapsed, entry.localOffsetXAtClear, circleSize) : 0
       const offsetY = entry.animation === 'explode' ? explodeOffsetY(elapsed) : dropOffsetY(elapsed)
       const alpha = clearFadeAlpha(elapsed)
       // worldYBase = `CATCHER_LINE_Y + 纯 stack y`（见 updateCatchStackAndDrops 的 worldYBase 赋值），

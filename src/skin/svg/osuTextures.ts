@@ -51,12 +51,31 @@ export function hitcircleOverlay(): string {
   return svgDataUri(DIAMETER, DIAMETER, body)
 }
 
-/** 预判圈：命中前从外侧收缩到命中圈边缘的圆环，随连击色 tint（官方同样按 accent 上色）。 */
+/**
+ * #123：会被缩小显示的环形贴图（Argon 边框的各档、approach 圈）每边留的透明边（贴图单位；`RASTER_SCALE` 3 倍栅格下是 9 个光栅像素）。
+ * 环的外缘若正好贴到贴图边缘，上下左右四个端点处的精灵四边形边界本身就是硬边，纹理过滤（含 mipmap）管不到；留一圈透明边，边缘的抗锯齿才落在贴图里面。
+ * 渲染层按「画布边长 / 环的外径」放大精灵，屏上的环半径不变。
+ */
+export const RING_TEXTURE_PAD = 3
+
+/** Argon 边框（`argonCircleBorder` / `argonCircleBorderFade` 各档）的画布边长：外径 128 + 两侧透明边 = 134。渲染层的精灵边长 = 外径 × 134 / 128。 */
+export const ARGON_BORDER_CANVAS = DIAMETER + 2 * RING_TEXTURE_PAD
+
+/** 预判圈的环宽（贴图单位 = 命中圈直径 / 128）：本仓自选，沿用 Argon 边框厚度的 1.1 倍（4.8552）。 */
+const APPROACH_RING_WIDTH = BORDER_THICKNESS * 1.1
+/**
+ * 预判圈贴图的画布边长（贴图单位）。#123：官方 `DefaultApproachCircle.cs:24-26` 的目的是让环在撞上命中圈时消失、而不是盖到边框上，
+ * 所以缩放收到 1 时环的**内缘**要正好落在命中圈的外缘（直径 128，半径 64）：环占 [64, 64 + 4.8552]，外缘 68.855，再留透明边 3，画布取 2 × ceil(71.855) = 144。
+ * 渲染层按「画布单位 × 命中圈直径 / 128 × approach 缩放」定精灵的边长（`OsuPlayfieldRenderer` 的 `frameApproachCanvasRatio`），不是盲乘官方的 128/118。
+ */
+export const APPROACH_CIRCLE_CANVAS = 2 * Math.ceil(OBJECT_RADIUS + APPROACH_RING_WIDTH + RING_TEXTURE_PAD)
+
+/** 预判圈：命中前从外侧收缩到命中圈边缘的圆环。满白、满不透明：颜色是 accent（`DefaultApproachCircle.cs:39`），由渲染层 `.tint`；
+ *  0.9 的不透明度只在渲染层乘一次（`DrawableHitCircle.cs:190` 的 `FadeTo(0.9f, …)`）。#123 之前这里烘进了 88% 灰与 0.9，屏上只有官方的约 0.71 倍亮。 */
 export function approachCircle(): string {
-  const size = DIAMETER
+  const size = APPROACH_CIRCLE_CANVAS
   const c = size / 2
-  const strokeWidth = BORDER_THICKNESS * 1.1
-  const body = ring(c, c, c - strokeWidth / 2, TINT_BASE[1], strokeWidth, 0.9)
+  const body = ring(c, c, OBJECT_RADIUS + APPROACH_RING_WIDTH / 2, NEUTRAL_WHITE, APPROACH_RING_WIDTH)
   return svgDataUri(size, size, body)
 }
 
@@ -201,9 +220,9 @@ function borderBankThickness(index: number): number {
  * 命中后渲染层把它 tint 成强调色并缩小，缩小时换成边宽更大的档（见上面的厚度档说明），屏上边宽保持不变。
  */
 export function argonCircleBorder(bank = 0): string {
-  const c = DIAMETER / 2
+  const c = ARGON_BORDER_CANVAS / 2
   const thickness = borderBankThickness(bank)
-  return svgDataUri(DIAMETER, DIAMETER, ring(c, c, DIAMETER / 2 - thickness / 2, NEUTRAL_WHITE, thickness))
+  return svgDataUri(ARGON_BORDER_CANVAS, ARGON_BORDER_CANVAS, ring(c, c, DIAMETER / 2 - thickness / 2, NEUTRAL_WHITE, thickness))
 }
 
 /**
@@ -212,7 +231,7 @@ export function argonCircleBorder(bank = 0): string {
  * 厚度档同 `argonCircleBorder`，两层在同一时刻用同一档。
  */
 export function argonCircleBorderFade(bank = 0): string {
-  const c = DIAMETER / 2
+  const c = ARGON_BORDER_CANVAS / 2
   const thickness = borderBankThickness(bank)
   const g = linearGradient(
     'bf',
@@ -222,7 +241,7 @@ export function argonCircleBorderFade(bank = 0): string {
     ],
     90,
   )
-  return svgDataUri(DIAMETER, DIAMETER, defs(g.defs) + ring(c, c, DIAMETER / 2 - thickness / 2, g.ref, thickness))
+  return svgDataUri(ARGON_BORDER_CANVAS, ARGON_BORDER_CANVAS, defs(g.defs) + ring(c, c, DIAMETER / 2 - thickness / 2, g.ref, thickness))
 }
 
 /** 闪光（`FlashPiece`，`:243-274`）：直径 `OBJECT_RADIUS`（64）的圆，`EdgeEffect` 是发光，半径 `OBJECT_RADIUS × (HitLighting ? 1.2 : 0.6)`（`:271`；设置「命中光效」开 / 关）。 */

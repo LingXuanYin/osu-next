@@ -108,6 +108,11 @@ export interface OsuCircleReading {
   readonly sliderHead: boolean
   /** 22l：这个圈的强调色（0xRRGGBB）：开 SY 是时值色，否则是皮肤的连击色。内置外观读外填充的 tint，旧版读圈体的 tint。 */
   readonly accentTint: number
+  /** #123：出场压暗这一帧的颜色（0xRRGGBB 灰，`DrawableOsuHitObject.cs:116-120`）：Argon 读圈体容器 `piece` 的 tint，旧版读 overlay 的 tint（overlay 本身不着色，只乘压暗）。 */
+  readonly dimTint: number
+  /** #123：approach 圈的 tint 与 alpha（不压暗，只有强调色；alpha 满值 0.9）。 */
+  readonly approachTint: number
+  readonly approachAlpha: number
   /** 物件容器的位置（画布像素）：摇晃不动它（失败掉落才写它）。 */
   readonly x: number
   readonly y: number
@@ -119,7 +124,7 @@ export interface OsuCircleReading {
   readonly kiaiAlpha: number
   /** 圈未缩放时的整圈直径（画布像素）= 2 × 半径 × 画布缩放。 */
   readonly diameterPx: number
-  /** Argon 边框的外径（画布像素，命中后随 `argonBorderSizeAt` 缩小）；旧版为 0。 */
+  /** Argon 边框的外径（画布像素，命中后随 `argonBorderSizeAt` 缩小）；旧版为 0。#123：是环的外径（精灵边长 × 128 / 134，贴图四周留了透明边），不是精灵边长。 */
   readonly borderWidthPx: number
   /** Argon 边框用的厚度档（0 起）；旧版为 -1。 */
   readonly borderBank: number
@@ -147,6 +152,9 @@ export interface OsuCircleReading {
 export interface OsuLegacyCircleReading {
   /** 圆本体的当前宽（画布像素）= 显示尺寸 × 物件缩放 × 画布比例 × 命中后缩放。 */
   readonly bodyWidthPx: number
+  /** #123：圆体的 tint = 强调色 × 压暗；数字（皮肤字形行或内置数字文字）的 tint = 压暗。 */
+  readonly bodyTint: number
+  readonly numberTint: number
   readonly overlayAlpha: number
   readonly overlayWidthPx: number
   readonly numberScale: number
@@ -183,6 +191,10 @@ export interface OsuSliderReading {
   readonly bodyBorderTint: number
   /** 22l：导入皮肤的尾圆片 tint（尾自己的强调色：开 SY 取滑条结束时刻的时值色）；尾不显示时是上一次的值。 */
   readonly tailTint: number
+  /** #123：导入皮肤的尾这一帧的压暗（尾 overlay 的 tint；尾圆片 = `tailTint` × 它）；尾不显示时是上一次的值。 */
+  readonly tailDimTint: number
+  /** #123：滑条身这一帧的压暗（身体所在内层容器的 tint）。 */
+  readonly bodyDimTint: number
   /** 17f：内置滑条体淡入 / 淡出时整体透明度滤镜的 alpha；稳态（不经滤镜）与导入皮肤为 null。 */
   readonly bodyFadeFilterAlpha: number | null
   readonly ballVisible: boolean
