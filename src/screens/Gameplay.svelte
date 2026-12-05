@@ -109,6 +109,7 @@
   import PauseMenu from './PauseMenu.svelte'
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
+  import { roamResumeAtMs, type RoamResumeFacts } from '../roam/resumeFromRadio.ts'
   import { playScopeFor, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
   import RewindHint from './RewindHint.svelte'
   import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
@@ -307,8 +308,9 @@
     roamSave?: RoamSaveState
     onRoamSave?: () => void
     /** #87：漫游台开的一局（只有漫游传）：实况局里可以随时切到电台自动（F8、暂停菜单页脚、失焦），见 `replay/radioArbiter.ts`。
-     *  `initialAuto`：开局就交给电台自动（漫游里选了 AT：实况局、自动开着，随时可接手）。不传 = 与此前完全一致。 */
-    roamRadio?: { readonly initialAuto: boolean }
+     *  `initialAuto`：开局就交给电台自动（漫游里选了 AT：实况局、自动开着，随时可接手）。不传 = 与此前完全一致。
+     *  `resume`（#135）：放行之后读一次，壳层在放行那一刻记下的接续材料（`roam/resumeFromRadio.ts`）；为 `null` 或不满足条件 = 照常从头开。 */
+    roamRadio?: { readonly initialAuto: boolean; readonly resume?: () => RoamResumeFacts | null }
   }
   let {
     beatmap: beatmapProp,
@@ -422,9 +424,11 @@
   /** #121：这一局在自动在手时 seek 过 / 按 Backspace 回退过。两者都让这一局不进成绩库、不交偏移点（`radioRunStorable`）。 */
   let radioEverSeeked = false
   let radioRewound = false
+  /** #135：这一局从电台当前位置接续开（`startRoamResume`）。同样不进成绩库、不交偏移点。 */
+  let radioResumed = false
   /** #121：这一局能不能进成绩库、交偏移点、点失败层的保存钮：自动没接过手、没 seek 过、没回退过。没有裁决的局照旧。 */
   function radioRunStorableNow(): boolean {
-    return radioArbiter === null || (!radioArbiter.everAuto && !radioEverSeeked && !radioRewound)
+    return radioArbiter === null || (!radioArbiter.everAuto && !radioEverSeeked && !radioRewound && !radioResumed)
   }
   /** 结算交给 `onFinish` 的第四个参数：没有裁决的局不传。 */
   function radioRunSummary(state: ModeRulesetScoreState): RadioRunSummary | undefined {
@@ -437,6 +441,7 @@
       hitEvents: state.hitEvents,
       everSeeked: radioEverSeeked,
       rewound: radioRewound,
+      resumed: radioResumed,
     })
   }
 
@@ -1354,6 +1359,39 @@
   function engageRadioAuto(): void {
     if (radioArbiter === null || playState !== 'playing') return
     radioArbiter.engage(playfieldTimeMs)
+  }
+
+  /**
+   * #135：从电台当前位置接续。条件（`roamResumeAtMs`）满足时：交给电台自动，再经 #121 的 `radioSeek` 前跳到接续点——自动在手的前跳不动 ruleset，
+   * 帧循环经裁决按各帧时刻追（`feedsForward`），接续点之前的物件由自动判定、静音，不出 Miss、不掉血；玩家按任一游玩键接手（#87）。
+   * 开局那一刻（`clock.play` 与 `ready` 之后、同一个同步段里）调：点唱机在放行时刚让位，游玩音轨直接从接续点起，中间没有让出点。
+   * 有意偏离官方，见 #135：官方开局总从谱面开头起（`Player.cs:1169-1174`）。
+   */
+  function startRoamResume(): void {
+    const facts = roamRadio?.resume?.() ?? null
+    const objects = playedBeatmap.hitObjects
+    const atMs =
+      facts === null
+        ? null
+        : roamResumeAtMs({
+            ...facts,
+            availability: radioAvailability,
+            firstObjectMs: objects.length === 0 ? null : menuPlayableBounds.startMs,
+            lastObjectEndMs: menuPlayableBounds.endMs,
+          })
+    if (atMs !== null) {
+      engageRadioAuto()
+      radioResumed = true
+      radioSeek(atMs)
+    }
+    if (__OW_TEST_HOOKS__ && roamRadio !== undefined) {
+      ;(window as unknown as { __owRoamResume?: unknown }).__owRoamResume = {
+        atMs,
+        releasedAtPerfMs: facts?.releasedAtPerfMs ?? null,
+        jukeboxAtReleaseMs: facts?.atRelease.timeMs ?? null,
+        startedAtPerfMs: performance.now(),
+      }
+    }
   }
 
   /** F8 再按一次：自动 → 真人（不经按键；自动按着的键照自己的松开帧放完）。 */
@@ -3456,6 +3494,8 @@
         dispatch({ type: 'ready' })
         // #87：漫游里选了 AT：实况局，开局就交给电台自动。
         if (radioInitialAuto) engageRadioAuto()
+        // #135：漫游台整曲播放中开的局，从电台当前位置接续（开局交给电台自动、前跳到接续点）。
+        startRoamResume()
 
         // 帧统计的一帧：rAF 时间戳交给记录器估计刷新周期；开始、判定推进之后、Pixi 提交之后、循环结束（`seal`，收尾在 DOM 刷新之后）。
         const loop = (frameTime: number): void => {
@@ -3653,6 +3693,7 @@
         delete (window as unknown as { __owSkipCount?: number }).__owSkipCount
         delete (window as unknown as { __owInputBlockingGateBlockedCount?: number }).__owInputBlockingGateBlockedCount
         delete (window as unknown as { __owGameplayStartTimeMs?: number }).__owGameplayStartTimeMs
+        delete (window as unknown as { __owRoamResume?: unknown }).__owRoamResume
       }
       clockIsPlaying = false
       stopReplayFailSound()

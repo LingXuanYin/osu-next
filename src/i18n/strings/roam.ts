@@ -138,6 +138,8 @@ export const RoamStrings = {
   rewindHint: msg('roam.rewind.hint', 'rewind 10 s and keep playing'),
   /** #121：结算页：这一局回退过（或电台自动在手时 seek 过），不进成绩库。 */
   resultsRewound: msg('roam.results.rewound', 'Rewound · not recorded'),
+  /** #135 结算页：从电台当前位置接续开的一局。 */
+  resultsResumed: msg('roam.results.resumed', 'Resumed mid-song · not recorded'),
   // ---- #87 D5 / D4：电台自动接过手的一局（结算页、巡航记录）与自动下一张 ----
   /** 结算页页头：混合局的统计只算手打段。 */
   resultsMixed: msg('roam.results.mixed', 'Hand-played {human} / {total} objects (hand-played part only)'),
@@ -150,6 +152,9 @@ export const RoamStrings = {
   /** 调谐抽屉的开关（Q10）：真人打完的一局，结算页也倒数后自动开下一张。 */
   autoNextAfterHuman: msg('roam.stage.auto_next_after_human', 'Auto next after hand-played results'),
   autoNextAfterHumanHint: msg('roam.stage.auto_next_after_human_hint', 'Runs that end under radio auto always count down 2.5 s; a click stays.'),
+  /** #135 调谐抽屉的开关：整曲播放中开始游玩，从电台当前位置接着打。 */
+  resumeFromRadio: msg('roam.stage.resume_from_radio', 'Start from where the radio is'),
+  resumeFromRadioHint: msg('roam.stage.resume_from_radio_hint', 'While the full song plays, Start picks up at the current position with radio auto in control; press any play key to take over. Such runs are not recorded.'),
   historyRedownloadSave: msg('roam.history.redownload_save', 'Download again and save'),
   cacheLimit: msg('roam.cache.limit', 'Roam cache'),
   cacheLimitValue: msg('roam.cache.limit_value', '{count} sets'),

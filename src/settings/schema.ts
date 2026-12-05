@@ -338,6 +338,9 @@ export const SETTINGS_SCHEMA = {
   /** #87 Q10：真人打完的漫游一局，结算页「下一张漫游谱面」也走 2.5 s 倒数后自动开（电台自动在手时结束的一局总会倒数）。缺省关。官方没有这一项。
    *  读写方：漫游调谐抽屉（`RoamTuningDrawer.svelte`）、`App.handleFinish`。 */
   roamAutoNextAfterHuman: def('roamAutoNextAfterHuman', false, 'singleton', false, 'roam'),
+  /** #135：漫游台整曲播放中按「开始游玩」，从电台当前位置接续（开局交给电台自动、seek 到接续点；适用条件见 `src/roam/resumeFromRadio.ts`）。缺省开。官方没有这一项。
+   *  读写方：漫游调谐抽屉（`RoamTuningDrawer.svelte`）、`App.handleLoaderRelease`。 */
+  roamResumeFromRadio: def('roamResumeFromRadio', true, 'singleton', false, 'roam'),
 } as const
 
 export type SettingsSchema = typeof SETTINGS_SCHEMA

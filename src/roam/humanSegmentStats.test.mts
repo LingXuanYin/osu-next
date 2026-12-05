@@ -161,3 +161,13 @@ test('#121 入库的门：自动接过手、seek 过、回退过的一局都不�
   assert.equal(rewound.kind, 'human', '回退过的真人局仍是真人局（整局的数照常，只是不入库）')
   assert.equal(radioRunStorable(rewound), false)
 })
+
+test('#135 中段接续的一局：摘要带 resumed，不入库（即使 everAuto 被说成假，也显式查它）', () => {
+  const base = { mode: 'osu' as const, everAuto: true, endedUnderAuto: false, judgements: MIXED, hitEvents: [] }
+  const resumed = summarizeRadioRun({ ...base, resumed: true })
+  assert.equal(resumed.resumed, true)
+  assert.equal(resumed.kind, 'mixed', '接续点之前由自动打、之后手打：混合局')
+  assert.equal(radioRunStorable(resumed), false)
+  assert.equal(radioRunStorable({ everAuto: false, everSeeked: false, rewound: false, resumed: true }), false)
+  assert.equal(summarizeRadioRun(base).resumed, false, '没接续的局缺省为假')
+})
