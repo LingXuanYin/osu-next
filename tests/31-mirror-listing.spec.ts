@@ -1898,15 +1898,76 @@ test.describe('谱面列表（#31）', () => {
     return { seekedAt }
   }
 
-  const resumeTrackTime = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
+  /** 开局前装：在 gameplay 的 `data-play-state` 变成 `playing` 的那个同步回调里读游戏音轨时刻（MutationObserver 回调紧跟 DOM 变更，
+   *  不隔 Playwright 往返；CI 软件渲染下一趟 `page.evaluate` 要 1–2 s，晚读会把「进游玩时的谱面时刻」读成进游玩之后的时刻）。 */
+  const armPlayingCapture = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const w = window as unknown as { __owGameplayTrackTimeMs?: () => number; __owPlayingCapture?: { trackMs: number | null } }
+      const rec: { trackMs: number | null } = { trackMs: null }
+      w.__owPlayingCapture = rec
+      const check = (): void => {
+        if (rec.trackMs !== null) return
+        if (!document.querySelector('[data-testid="gameplay"][data-play-state="playing"]')) return
+        rec.trackMs = w.__owGameplayTrackTimeMs ? w.__owGameplayTrackTimeMs() : -1
+        obs.disconnect()
+      }
+      const obs = new MutationObserver(check)
+      obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-play-state'] })
+      check()
+    })
+  /** 取回 `armPlayingCapture` 在 `playing` 那一刻记下的音轨时刻。 */
+  const resumeTrackTime = (page: Page): Promise<number> =>
+    page.evaluate(() => {
+      const rec = (window as unknown as { __owPlayingCapture?: { trackMs: number | null } }).__owPlayingCapture
+      if (!rec || rec.trackMs === null) throw new Error('armPlayingCapture 没装，或 data-play-state 还没到 playing')
+      return rec.trackMs
+    })
   const resumeScore = (page: Page) =>
     page.evaluate(() => {
       const s = (window as unknown as { __owGameplayRuleset: () => { getScoreState(): { judgedCount: number; hasFailed: boolean; health: number; scoreResultCounts: ReadonlyMap<number, number> } } }).__owGameplayRuleset().getScoreState()
       return { judged: s.judgedCount, failed: s.hasFailed, health: s.health, misses: s.scoreResultCounts.get(1) ?? 0 }
     })
+  type ScoreSample = { judged: number; failed: boolean; health: number; misses: number; trackMs: number }
+  /** 开局前装：页面里每帧（rAF 回调，同步）读一次分数状态，`judgedCount` 或 Miss 数一变就记一条。追帧判完是哪一帧，就有哪一帧的血量，
+   *  不用等测试这边隔着 Playwright 往返去读（那一趟在 CI 上 1–2 s，被动掉血已经又走了一截）。 */
+  const armScoreSampler = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      type Hook = () => { getScoreState(): { judgedCount: number; hasFailed: boolean; health: number; scoreResultCounts: ReadonlyMap<number, number> } } | null
+      const w = window as unknown as { __owGameplayRuleset?: Hook; __owGameplayTrackTimeMs?: () => number; __owScoreSamples?: ScoreSample[] }
+      const samples: ScoreSample[] = []
+      w.__owScoreSamples = samples
+      let lastJudged = -1
+      let lastMisses = -1
+      const tick = (): void => {
+        const s = w.__owGameplayRuleset?.()?.getScoreState()
+        if (s) {
+          const misses = s.scoreResultCounts.get(1) ?? 0
+          if (s.judgedCount !== lastJudged || misses !== lastMisses) {
+            lastJudged = s.judgedCount
+            lastMisses = misses
+            samples.push({ judged: s.judgedCount, failed: s.hasFailed, health: s.health, misses, trackMs: w.__owGameplayTrackTimeMs?.() ?? -1 })
+          }
+        }
+        if (samples.length < 5000) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+  /** 取 `armScoreSampler` 记下的、`judgedCount` 第一次到 `minJudged` 那一帧的分数状态。 */
+  async function resumeScoreWhenJudged(page: Page, minJudged: number, timeout: number): Promise<ScoreSample> {
+    const handle = await page.waitForFunction(
+      (min) => (window as unknown as { __owScoreSamples?: ScoreSample[] }).__owScoreSamples?.find((x) => x.judged >= min) ?? null,
+      minJudged,
+      { polling: 'raf', timeout },
+    )
+    const sample = await handle.jsonValue()
+    if (!sample) throw new Error('追帧采样里没有 judgedCount 到 ' + minJudged + ' 的记录')
+    return sample
+  }
 
-  /** 开局、等到 `playing`，读接续探针与此刻的谱面时刻。 */
+  /** 开局、等到 `playing`，读接续探针；谱面时刻取 `playing` 那一刻（见 `armPlayingCapture`）。 */
   async function startResumeRun(page: Page): Promise<{ probe: RoamResumeProbe; trackAtPlaying: number; startedWall: number }> {
+    await armPlayingCapture(page)
+    await armScoreSampler(page)
     await page.getByTestId('roam-start').click()
     await parkPointerOffLoaderColumn(page)
     await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
@@ -1944,8 +2005,7 @@ test.describe('谱面列表（#31）', () => {
     const hint = page.getByTestId('radio-auto-hint')
     await expect(hint).toBeVisible()
     const before = ROAM_RESUME_OBJECT_TIMES.filter((t) => t <= probe.atMs!).length
-    await expect.poll(async () => (await resumeScore(page)).judged, { timeout: 5000 }).toBeGreaterThanOrEqual(before)
-    const caught = await resumeScore(page)
+    const caught = await resumeScoreWhenJudged(page, before, 5000)
     test.info().annotations.push({ type: 'caught-up', description: JSON.stringify({ before, ...caught }) })
     expect(caught.misses).toBe(0)
     expect(caught.failed).toBe(false)
@@ -2017,6 +2077,7 @@ test.describe('谱面列表（#31）', () => {
     await expect(air).toHaveAttribute('data-kind', 'buffering', { timeout: 10_000 })
     await expect.poll(() => fake.ppyRequests.some((u) => u.includes(`/preview/${ROAM_RESUME_SET.id}`)), { message: '试听顶着' }).toBe(true)
     await page.waitForTimeout(2500) // 试听放过第一个物件的时刻
+    await armPlayingCapture(page)
     await page.getByTestId('roam-start').click()
     held.release()
     await parkPointerOffLoaderColumn(page)
