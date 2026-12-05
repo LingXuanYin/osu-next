@@ -1,13 +1,13 @@
 // #87：电台自动在游玩屏这一侧的判断——哪些局能开、F8 按中没有（含改键之后）、F8 过改键校验且同作用域不冲突、追帧（一次 30 秒全由自动判定、期间静音）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp } from './radioAuto.ts'
+import { playScopeFor, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
 import { generateOsuAutoplayFrames } from '../replay/autoplay/osu.ts'
 import { attachRadioArbiter } from '../replay/radioArbiter.ts'
-import { chord, findConflict, globalOverrideKey, resolveGlobalBindings, validateBinding } from '../settings/keybinds.ts'
+import { chord, findConflict, globalOverrideKey, resolveGlobalBindings, resolveRulesetBindings, rulesetOverrideKey, validateBinding, type RulesetKeyBindingOverrides } from '../settings/keybinds.ts'
 
 test('不是漫游台开的一局：none（一切照旧）', () => {
   assert.equal(radioAutoAvailability({ roam: false, watching: false, mods: [] }), 'none')
@@ -108,4 +108,72 @@ test('追帧有预算：前台一帧最多追 10 ms 的墙钟，没追上就停�
   const small = radioCatchUp(arbiter, { fromMs: r.reachedMs, targetMs: r.reachedMs + 16, hidden: false, budgetMs: 10, samplePlayer, now: () => 0 })
   assert.equal(small.suppressed, false)
   assert.deepEqual(calls, [true], '落后 16 ms 不碰静音')
+})
+
+// ---- #121：电台自动在手时的 seek 键（照观看局的回放键，缺省 ← / →），以及 Backspace 回退 10 秒 ----
+
+const playKeysOf = (mode: 'osu' | 'taiko' | 'catch' | 'mania', columns = 4, overrides: RulesetKeyBindingOverrides = {}) => resolveRulesetBindings(playScopeFor(mode, { perStageColumns: columns, stageCount: 1 }), overrides)
+
+test('#121 seek 键：缺省 ← / → 在 osu!、taiko、mania 是 seek；catch 的 ← / → 是移动键，留给游玩（接手），不 seek', () => {
+  for (const [mode, columns] of [
+    ['osu', 0],
+    ['taiko', 0],
+    ['mania', 4],
+    ['mania', 7],
+  ] as const) {
+    const playKeys = playKeysOf(mode, columns)
+    assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeys), 'seekReplayBackward', `${mode} ${columns}`)
+    assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, playKeys), 'seekReplayForward', `${mode} ${columns}`)
+  }
+  const catchKeys = playKeysOf('catch')
+  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, catchKeys), null)
+  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, catchKeys), null)
+  // 别的回放键（暂停、逐帧、快进）在实况里不接。
+  assert.equal(radioSeekKeyAction('space', new Set(['space']), {}, playKeysOf('osu')), null)
+  assert.equal(radioSeekKeyAction('comma', new Set(['comma']), {}, playKeysOf('osu')), null)
+})
+
+test('#121 seek 键按实际键位判：osu! 把左键改成 ←，← 就是游玩键；catch 把移动改成 A / D，← / → 回到 seek；seek 键自己改了也照新键', () => {
+  const osuOverrides = { [rulesetOverrideKey({ ruleset: 'osu', variant: 1 }, 'leftButton')]: [chord('arrowleft'), chord('mouseleft')] }
+  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('osu', 0, osuOverrides)), null)
+  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, playKeysOf('osu', 0, osuOverrides)), 'seekReplayForward')
+  const catchOverrides = {
+    // 槽位数照缺省（2 个）：少了会从缺省表补齐（`reconcileSlots`），← / → 又回来了。
+    [rulesetOverrideKey({ ruleset: 'catch', variant: 1 }, 'moveLeft')]: [chord('z'), chord('a')],
+    [rulesetOverrideKey({ ruleset: 'catch', variant: 1 }, 'moveRight')]: [chord('x'), chord('d')],
+  }
+  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('catch', 0, catchOverrides)), 'seekReplayBackward')
+  const seekOverrides = { [globalOverrideKey('replay', 'seekReplayForward')]: [chord('l')] }
+  assert.equal(radioSeekKeyAction('l', new Set(['l']), seekOverrides, playKeysOf('osu')), 'seekReplayForward')
+  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), seekOverrides, playKeysOf('osu')), null)
+})
+
+test('#121 回退落点：max(第一个物件前的跳过落点, 此刻 − 10 秒)，不为负，不往前跳；没得退时为 null', () => {
+  assert.equal(rewindFloorMs(-500), 0, '跳过落点（GameplayStartTime − 1000）为负时取 0')
+  assert.equal(rewindFloorMs(4000), 3000)
+  assert.equal(rewindTargetMs(25_000, 0), 15_000)
+  assert.equal(rewindTargetMs(6_000, 0), 0)
+  assert.equal(rewindTargetMs(6_000, 3000), 3000)
+  assert.equal(rewindTargetMs(3000, 3000), null, '已经在落点上')
+  assert.equal(rewindTargetMs(-200, 0), null, '前奏里（落点在此刻之后）不回退')
+})
+
+test('#121 Backspace：游玩中、失败演出中、失败层上回退；暂停中、恢复门、文字框有焦点、带修饰键、没得退、不可用时不响应；Backspace 是这局的游玩键时游玩中留给游玩', () => {
+  const base = { trigger: 'backspace', pressed: new Set(['backspace']), available: true, playState: 'playing', textInputFocused: false, playKeys: playKeysOf('mania', 4), targetMs: 1000 } as const
+  for (const playState of ['playing', 'failing', 'failed'] as const) assert.equal(rewindKeyAction({ ...base, playState }), true, playState)
+  for (const playState of ['paused', 'resumeGate', 'loading', 'resultsPending', 'finished', 'restarting'] as const) assert.equal(rewindKeyAction({ ...base, playState }), false, playState)
+  assert.equal(rewindKeyAction({ ...base, textInputFocused: true }), false)
+  assert.equal(rewindKeyAction({ ...base, pressed: new Set(['control', 'backspace']) }), false)
+  assert.equal(rewindKeyAction({ ...base, pressed: new Set(['shift', 'backspace']) }), false)
+  assert.equal(rewindKeyAction({ ...base, pressed: new Set(['d', 'backspace']) }), true, '手上按着游玩键照样回退')
+  assert.equal(rewindKeyAction({ ...base, trigger: 'delete', pressed: new Set(['delete']) }), false)
+  assert.equal(rewindKeyAction({ ...base, targetMs: null }), false)
+  assert.equal(rewindKeyAction({ ...base, available: false }), false)
+  // 缺省键位里没有任何游玩键是 Backspace（四模式、mania 1–10 键）。
+  for (const mode of ['osu', 'taiko', 'catch'] as const) assert.equal(rewindKeyAction({ ...base, playKeys: playKeysOf(mode) }), true, mode)
+  for (let k = 1; k <= 10; k++) assert.equal(rewindKeyAction({ ...base, playKeys: playKeysOf('mania', k) }), true, `mania ${k}K`)
+  // 玩家把 mania 4K 第 1 列改成 Backspace：游玩中它是游玩键，失败之后（不收游玩输入）照常回退。
+  const rebound = playKeysOf('mania', 4, { [rulesetOverrideKey({ ruleset: 'mania', variant: 4 }, 'key0')]: [chord('backspace')] })
+  assert.equal(rewindKeyAction({ ...base, playKeys: rebound }), false)
+  assert.equal(rewindKeyAction({ ...base, playKeys: rebound, playState: 'failed' }), true)
 })

@@ -50,6 +50,15 @@ export interface RadioRunSummary {
   readonly endedUnderAuto: boolean
   /** `mixed` 与 `auto` 的手打段统计；`human` 为 `null`（照整局的数）。 */
   readonly human: HumanSegmentStats | null
+  /** #121：自动在手时 seek 过（方向键或进度条）。 */
+  readonly everSeeked: boolean
+  /** #121：按 Backspace 回退过（游玩中、失败演出中或失败层上）。 */
+  readonly rewound: boolean
+}
+
+/** #121：这一局能不能进成绩库：自动接过手、seek 过、回退过的都不能（seek 要先切自动，这里仍显式查它）。不是漫游的一局（`undefined`）照旧。 */
+export function radioRunStorable(run: Pick<RadioRunSummary, 'everAuto' | 'everSeeked' | 'rewound'> | undefined): boolean {
+  return run === undefined || (!run.everAuto && !run.everSeeked && !run.rewound)
 }
 
 function processorFor(mode: RulesetId): ScoreProcessor {
@@ -115,6 +124,8 @@ export function summarizeRadioRun(input: {
   readonly endedUnderAuto: boolean
   readonly judgements: readonly TaggedJudgement[]
   readonly hitEvents: readonly HitEvent[]
+  readonly everSeeked?: boolean
+  readonly rewound?: boolean
 }): RadioRunSummary {
   const kind = classifyRadioRun(input.everAuto, input.judgements)
   return {
@@ -122,6 +133,8 @@ export function summarizeRadioRun(input: {
     kind,
     endedUnderAuto: input.endedUnderAuto,
     human: kind === 'human' ? null : humanSegmentStats(input.mode, input.judgements, input.hitEvents),
+    everSeeked: input.everSeeked === true,
+    rewound: input.rewound === true,
   }
 }
 

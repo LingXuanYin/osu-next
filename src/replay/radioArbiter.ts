@@ -22,6 +22,15 @@
 //       mania  按的是自动没按着的列：普通的头判定；按的是自动按着的那一列（长条中段）：移交，不发事件，长条在真人手里继续。
 //   · 切换之前就按着、之后才松开的键：归属已经不是真人，松开吞掉（不会凭空多出一次松开判定）。
 //
+// 时间线跳变（#121，`seekTo`）：自动在手时往回 seek（方向键、进度条），以及 Backspace 回退 10 秒（真人、自动都行，失败演出里、失败层上也行），
+// 调用方先 `ruleset.seekTo(落点)`（判定、血量、输入历史都退到落点），再调这里按落点重新推导：
+//   · 施加记录截到落点（与 ruleset、录制器同一把钥匙：时刻 ≤ 落点的留下），从剩下的记录推出 ruleset 此刻认为按着哪些键；
+//   · 自动的帧游标定到落点之后，落点之前的帧不再当按下重放；
+//   · 自动在手：落点上自动也按着的键直接归自动（不发事件，同 `engage` 的移交），其余在落点补一次松开；真人在手：全部在落点补松开
+//     （玩家手上的键早就不是那个状态了；输入层之后补来的松开因为不是真人按着的键而吞掉，录下的回放不会有没按着就松开）；
+//   · 归属时间线截到落点，此刻的归属从落点算起；hold-out（`handingOver`）随补的松开结束，回到 `human`。
+// 前跳且自动在手时不走这里：ruleset 不跳，帧循环按各帧时刻追帧（同观看局，`gameplaySeek.ts` 的 `performSeek`）。
+//
 // 纯逻辑（node 可测），ruleset 只用到 `applyInput` / `advance` / `setReplayLookahead`。失败否决（自动在手时不会失败）在 `Gameplay.svelte` 经 `mayFail()` 接到 `loadBeatmap` 的 `failVeto`。
 
 import type { RulesetId } from '../beatmap/types.ts'
@@ -155,6 +164,10 @@ export class RadioArbiter implements RulesetInputPatch {
   readonly #timeline: RadioOwnerSpan[] = []
   /** 正在施加的那次输入替谁施加（`#apply` 期间）；不在施加时为 `null`。 */
   #applying: RadioOwner | null = null
+  /** #121：施加过的每一次输入（两路都有，按施加顺序）。倒回时截到落点，据它推出 ruleset 在落点认为按着哪些键。 */
+  readonly #log: { readonly timeMs: number; readonly action: unknown; readonly source: RadioOwner }[] = []
+  /** #121：时间线跳过（`seekTo`）：真人输入不再走「原样转发」的快路（ruleset 认为按着的键与输入层不再一致，要按归属过滤松开）。 */
+  #reDerived = false
 
   constructor(ruleset: ArbitratedRuleset, options: RadioArbiterOptions) {
     this.#ruleset = ruleset
@@ -251,6 +264,51 @@ export class RadioArbiter implements RulesetInputPatch {
     return true
   }
 
+  /** #121：时间线跳到 `targetMs`，调用方已经 `ruleset.seekTo(targetMs)`（见文件头「时间线跳变」）。状态（真人 / 自动）不变，hold-out 在这里结束。 */
+  seekTo(targetMs: number): void {
+    this.#reDerived = true
+    let keep = 0
+    let lastMs = -Infinity
+    let lastSample: { x: number; y: number; timeMs: number } | null = null
+    for (const entry of this.#log) {
+      if (entry.timeMs > targetMs) continue
+      this.#log[keep++] = entry
+      if (entry.timeMs > lastMs) lastMs = entry.timeMs
+      if (this.#mode === 'osu') {
+        const a = entry.action as OsuLike
+        if (a.kind !== 'actionUp') lastSample = { x: a.x, y: a.y, timeMs: a.timeMs }
+      }
+    }
+    this.#log.length = keep
+    const rulesetHeld = this.#heldInLog()
+    this.#lastAppliedMs = lastMs
+    if (this.#mode === 'osu') this.#lastSample = lastSample ?? { x: 256, y: 192, timeMs: -Infinity }
+    this.#glide = null
+    this.#held.clear()
+    this.#linked.clear()
+    this.#humanEpisode = false
+    this.#cursor = this.#upperBound(targetMs)
+
+    const autoOwns = this.#state === 'auto'
+    const owner: RadioOwner = autoOwns ? 'auto' : 'human'
+    while (this.#timeline.length > 0 && this.#timeline[this.#timeline.length - 1]!.fromMs > targetMs) this.#timeline.pop()
+    if ((this.#timeline[this.#timeline.length - 1]?.owner ?? 'human') !== owner) this.#timeline.push({ fromMs: targetMs, owner })
+
+    const autoHeld = autoOwns ? this.#autoHeldAt(targetMs) : new Set<string>()
+    let released = false
+    for (const key of rulesetHeld) {
+      if (autoHeld.has(key)) {
+        this.#held.set(key, 'auto') // 移交：不发事件
+        continue
+      }
+      this.#apply(releaseOf(this.#mode, key, targetMs, this.#lastSample), owner)
+      released = true
+    }
+    if (this.#mode === 'osu' && released && this.#held.size === 0) this.#apply({ kind: 'up', x: this.#lastSample.x, y: this.#lastSample.y, timeMs: targetMs }, owner)
+    if (autoOwns && this.#mode === 'catch') this.#resyncCatcher(targetMs)
+    if (this.#state === 'handingOver') this.#setState('human', targetMs)
+  }
+
   // ---- 推进 ----
 
   /** 帧循环（及追帧的每一步，`gameplaySeek.ts` 的 `catchUp`）：把 ≤ `toMs` 的自动帧按各自的时刻喂进去（先推进到那一帧的时刻再施加，同 `ReplayPlayer.advanceTo`），
@@ -329,8 +387,8 @@ export class RadioArbiter implements RulesetInputPatch {
   /** 真人的一次输入（已过 `shouldAccept`）。 */
   human(action: unknown): void {
     const shape = shapeOf(this.#mode, action)
-    // 从没切到自动：原样转发，只记账（与录制补丁逐次相同）。
-    if (!this.#everAuto) {
+    // 从没切到自动：原样转发，只记账（与录制补丁逐次相同）。时间线跳过之后不走这条（见 `#reDerived`）。
+    if (!this.#everAuto && !this.#reDerived) {
       this.#bookkeepHuman(shape)
       this.#apply(action, 'human')
       return
@@ -450,6 +508,7 @@ export class RadioArbiter implements RulesetInputPatch {
       const a = action as OsuLike
       if (a.kind !== 'actionUp') this.#lastSample = { x: a.x, y: a.y, timeMs: a.timeMs }
     }
+    this.#log.push({ timeMs: typeof t === 'number' ? t : this.#lastAppliedMs, action, source })
     const outer = this.#applying
     this.#applying = source
     try {
@@ -488,6 +547,19 @@ export class RadioArbiter implements RulesetInputPatch {
       else hi = mid
     }
     return lo
+  }
+
+  /** #121：施加记录推出的、ruleset 此刻认为按着的键（taiko 的自动只敲不按住，它的按下不算）。 */
+  #heldInLog(): Set<string> {
+    const held = new Set<string>()
+    for (const entry of this.#log) {
+      const shape = shapeOf(this.#mode, entry.action)
+      if (shape.t === 'press') {
+        if (entry.source === 'human' || autoPressesHold(this.#mode)) held.add(shape.key)
+      } else if (shape.t === 'release') held.delete(shape.key)
+      else if (shape.t === 'releaseAll') held.clear()
+    }
+    return held
   }
 
   /** 自动在 `atMs` 时按着哪些键（≤ `atMs` 的帧依次施加的结果）。 */

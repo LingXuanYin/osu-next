@@ -69,6 +69,8 @@ export interface RequestSeekDeps {
   clock: AudioClock | null
   ruleset: ModeRuleset | null
   replayPlayer: ReplayPlayer | null
+  /** #121：前跳时 playfield 有帧可追（漫游实况局电台自动在手，`RadioArbiter.driving()`）：同挂着回放，只跳音轨，由帧循环经裁决按各帧时刻追。缺省为假。 */
+  feedsForward?: boolean
   samplePlayer: SuppressibleSamplePlayer
   /** seek 发生前 playfield 所在的谱面时刻（`ruleset` 已推进到哪）——用来判断这次调用是前跳还是倒放。
    *  27-3d 起它与音轨时刻（`trackTimeMs`）可以不同：前跳之后、追帧追上之前，playfield 落在音轨后面。 */
@@ -89,6 +91,8 @@ export interface RequestSeekResult {
   /** 66：ruleset 的时间线是不是真的被搬到了落点（倒放，或没有挂回放的 seek；回放前跳靠追帧、不搬 ruleset 的那条路径为假）。
    *  为真时调用方应该把落点通知渲染器（`ModeRenderer.onSeek`），让光标层这类靠输入通知驱动的视觉当场重置。 */
   rulesetMoved: boolean
+  /** #121：`ruleset.seekTo` 撤销的判定条目数（没搬 ruleset 时为 0）。漫游电台的手打段统计据此截掉撤销的判定（`tagJudgement` 与判定栈一一对应）。 */
+  revertedJudgements: number
   /** 调用方应该把自己的 `pendingSeekSuppressionRelease` 置成这个值——`performSeek` 自己不在
    *  成功路径解除静音（原函数步骤 6 的注释：解除点是下一次 `pixiApp.render()` 之后，防止这一帧
    *  因为 seek 批量产生的判定被渲染循环误当成"这一帧真实发生的判定"而放出打击音）。中途抛错时
@@ -103,7 +107,7 @@ export interface RequestSeekResult {
  *   1. `samplePlayer.setSuppressed(true)`——防止 seek 内部批量产生的判定在下一帧渲染时被误当成
  *      "这一帧真实发生"而成串播放打击音（验收条第 3 条）。
  *   2/3. 按方向分支（方向按 playfield 时刻 `currentPlayfieldTimeMs` 判）：
- *      - **前跳且 `replayPlayer` 非空**（27-3d）：这里不推进 `ruleset`，只跳音轨；帧循环每帧用 `catchUp`
+ *      - **前跳且 `replayPlayer` 非空**（27-3d；#121 起电台自动在手的 `feedsForward` 同此）：这里不推进 `ruleset`，只跳音轨；帧循环每帧用 `catchUp`
  *        喂真实回放/autoplay 帧去追，每帧至多 10 ms（官方 `FrameStabilityContainer`），不走"单次
  *        `ruleset.advance()` 把整段当空喂 miss"的路径。
  *      - 其余情况（倒放，或没有挂 `replayPlayer`）：`ruleset.seekTo(targetMs)` 触发
@@ -122,9 +126,10 @@ export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSee
   if (!clock || !ruleset) return null
   samplePlayer.setSuppressed(true)
   try {
-    const catchesUpLater = replayPlayer !== null && targetMs > currentPlayfieldTimeMs
+    const catchesUpLater = (replayPlayer !== null || deps.feedsForward === true) && targetMs > currentPlayfieldTimeMs
+    let revertedJudgements = 0
     if (!catchesUpLater) {
-      ruleset.seekTo(targetMs)
+      revertedJudgements = ruleset.seekTo(targetMs)
       replayPlayer?.seekTo(targetMs)
       // 48l：回放游标退回落点，计数器同步退回（官方 `InputTrigger.cs:52-68`：倒着经过的按下 −1）；落点之后的帧接着会被重新喂，按下照常 +1。
       // 往前 seek 的追帧逐帧喂真实帧，每个按下 +1 一次，不在这里动。没挂回放（实况）不碰：计数器只记真实按键。
@@ -138,6 +143,7 @@ export function performSeek(deps: RequestSeekDeps, targetMs: number): RequestSee
       scoreState: ruleset.getScoreState(),
       lastAppliedClockRate: rate,
       rulesetMoved: !catchesUpLater,
+      revertedJudgements,
       pendingSeekSuppressionRelease: true,
     }
   } catch (err) {

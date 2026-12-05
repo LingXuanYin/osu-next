@@ -139,6 +139,9 @@ export type GameplayPlayEvent =
   | { type: 'restart'; quick: boolean }
   /** 16d：按住 `quickExit` 满激活时长，官方 `HotkeyExitOverlay` → `PerformExit(skipTransition: true)`（`Player.cs:332-341`）。 */
   | { type: 'quickExit' }
+  /** #121：漫游实况局按 Backspace 回退 10 秒继续（游玩中、失败演出中、失败层上）。能不能回退由调用方判（`radioAuto.ts` 的 `rewindKeyAction`）。
+   *  有意偏离官方，见 #121：官方单人游玩没有回退，失败是终局（`Player.cs:989-1025` 的 `onFail` / `onFailComplete`，`FailAnimationContainer.cs`）。 */
+  | { type: 'rewind' }
 
 export type PlayStateEffect =
   | 'pauseClock'
@@ -160,6 +163,10 @@ export type PlayStateEffect =
   | 'quitRun'
   | 'scheduleResults'
   | 'cancelScheduledResults'
+  /** #121：撤掉失败演出（定时器、失败音效、画面三处、物件掉落、滤波与音量、循环音的封禁），回到失败之前的样子。 */
+  | 'cancelFailSequence'
+  /** #121：回退 10 秒（判定、血量经 `ruleset.seekTo` 退回，时钟跳到落点）。 */
+  | 'rewindRun'
 
 export interface PlayStateTransitionInput {
   readonly state: GameplayPlayState
@@ -336,6 +343,14 @@ export function transitionPlayState(input: PlayStateTransitionInput): PlayStateT
       // 48a：通关等尾声时同样是 `HasPassed` 分支（还没排结算，所以没有要撤的）。
       if (input.awaitingOutro === true && (state === 'playing' || state === 'replayPaused')) return { state: 'finished', effects: ['finishRun'] }
       return { state: 'finished', effects: ['quitRun'] }
+
+    case 'rewind':
+      // #121：游玩中只回退（时钟照走）；失败演出中时钟还在走（减速），撤掉演出再回退；失败层上时钟已停（`onFailComplete`），回退之后恢复。
+      if (watching) return NO_OP(state)
+      if (state === 'playing') return { state: 'playing', effects: ['rewindRun'] }
+      if (state === 'failing') return { state: 'playing', effects: ['cancelFailSequence', 'rewindRun'] }
+      if (state === 'failed') return { state: 'playing', effects: ['cancelFailSequence', 'rewindRun', 'resumeClock'] }
+      return NO_OP(state)
 
     default: {
       const _exhaustive: never = event

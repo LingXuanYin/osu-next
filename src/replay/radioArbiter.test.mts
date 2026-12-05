@@ -17,6 +17,7 @@ import { generateManiaAutoplayFrames } from './autoplay/mania.ts'
 import { attachPlaybackPatch } from './patch.ts'
 import { ReplayPlayer } from './player.ts'
 import { attachRadioArbiter, type RadioArbiter } from './radioArbiter.ts'
+import { createReplayRecorder } from './recorder.ts'
 import type { RulesetId } from '../beatmap/types.ts'
 
 const quiet = { onWarning: () => {} }
@@ -477,4 +478,235 @@ test('#87 D5 打标：自动的帧打的判定带 autoAssisted；接手的那一
     ruleset.getScoreState().hitEvents.map((e) => e.autoAssisted === true),
     [false, true, true, false],
   )
+})
+
+// ---- #121：seek 与回退之后重新推导（调用方先 `ruleset.seekTo(落点)`，再 `arbiter.seekTo(落点)`） ----
+
+/** 带打标与录制器的装配：录制器就是 `Gameplay.svelte` 的那一个（`onApplied` → `record`），倒回时先截到落点。 */
+function seekRig(mode: RulesetId, ruleset: ModeRuleset, map: string, generate: (r: ModeRuleset) => readonly { timeMs: number; action: unknown }[]) {
+  const recorder = createReplayRecorder(mode, [])
+  const tagged: { offset: number; type: HitResult; assisted: boolean }[] = []
+  let arbiter: RadioArbiter | null = null
+  ruleset.loadBeatmap(parseBeatmap(map, quiet), {
+    failVeto: () => arbiter?.mayFail() ?? true,
+    tagJudgement: (r) => {
+      if (arbiter?.judgementAssisted()) r.autoAssisted = true
+      tagged.push({ offset: r.timeOffsetMs, type: r.type, assisted: r.autoAssisted === true })
+    },
+  })
+  const frames = generate(ruleset)
+  arbiter = attachRadioArbiter(ruleset, { mode, frames, onApplied: (a) => recorder.record(a) })
+  /** `Gameplay.svelte` 的倒回顺序：ruleset 退回、手打段统计截掉撤销的判定、录制截到落点、裁决重新推导。 */
+  const seekBack = (targetMs: number): void => {
+    const popped = ruleset.seekTo(targetMs)
+    tagged.splice(tagged.length - popped)
+    recorder.truncateAfter(targetMs)
+    arbiter!.seekTo(targetMs)
+  }
+  return { ruleset, arbiter, recorder, tagged, seekBack }
+}
+
+const appliedAfter = (recorder: ReturnType<typeof createReplayRecorder>, fromIndex: number) => recorder.finish().frames.slice(fromIndex)
+
+/** 录下的回放没有自相矛盾的输入：时刻不减；同一个键不会没松开又按、没按着又松（osu! 的合并松开 `up` 清空全部）。 */
+function assertConsistent(mode: RulesetId, frames: readonly { timeMs: number; action: unknown }[]): void {
+  const held = new Set<string>()
+  for (let i = 0; i < frames.length; i++) {
+    if (i > 0) assert.ok(frames[i]!.timeMs >= frames[i - 1]!.timeMs, `第 ${i} 帧时刻倒退`)
+    const a = frames[i]!.action as Record<string, unknown>
+    let press: string | null = null
+    let release: string | null = null
+    if (mode === 'osu') {
+      if (a.kind === 'up') {
+        held.clear()
+        continue
+      }
+      if (a.kind === 'down') press = String(a.action ?? 'primary')
+      if (a.kind === 'actionUp') release = String(a.action)
+    } else if (mode === 'mania') {
+      if (a.action === 'press') press = String(a.column)
+      else release = String(a.column)
+    } else if (mode === 'catch') {
+      if (a.action === 'position') continue
+      if (a.pressed === true) press = String(a.action)
+      else release = String(a.action)
+    }
+    if (press !== null) {
+      assert.ok(!held.has(press), `第 ${i} 帧（${frames[i]!.timeMs} ms）：${press} 没松开又按下`)
+      held.add(press)
+    }
+    if (release !== null) {
+      assert.ok(held.has(release), `第 ${i} 帧（${frames[i]!.timeMs} ms）：${release} 没按着却松开`)
+      held.delete(release)
+    }
+  }
+}
+
+test('#121 osu!：自动在手时往回 seek：落点之前的帧不重放成按下，之后自动从落点接着打完（没有 Miss，偏移全是 0），判定照旧打成自动的', () => {
+  const { ruleset, arbiter, recorder, tagged, seekBack } = seekRig('osu', new OsuRuleset(), OSU_CIRCLES, (r) => generateOsuAutoplayFrames(r as OsuRuleset))
+  arbiter.engage(0)
+  arbiter.advanceTo(2600)
+  assert.equal(ruleset.getScoreState().judgedCount, 4)
+  seekBack(1200)
+  assert.equal(arbiter.state, 'auto', 'seek 之后还是自动在手')
+  assert.equal(ruleset.getScoreState().judgedCount, 1)
+  assert.equal(tagged.length, 1, '手打段统计截掉了撤销的三条判定')
+  const mark = recorder.finish().frames.length
+  arbiter.advanceTo(4000)
+  const fed = appliedAfter(recorder, mark)
+  assert.ok(fed.length > 0)
+  assert.ok(
+    fed.every((f) => f.timeMs > 1200 || (f.action as { kind?: string }).kind === 'move' || (f.action as { kind?: string }).kind === 'actionUp' || (f.action as { kind?: string }).kind === 'up'),
+    '落点之前的帧不再当按下重放',
+  )
+  const s = ruleset.getScoreState()
+  assert.equal(s.judgedCount, s.totalCount)
+  assert.equal(misses(ruleset), 0)
+  assert.deepEqual(
+    s.hitEvents.map((e) => e.timeOffsetMs),
+    [0, 0, 0, 0, 0, 0],
+  )
+  assert.deepEqual(
+    tagged.map((j) => j.assisted),
+    [true, true, true, true, true, true],
+  )
+  assertConsistent('osu', recorder.finish().frames)
+})
+
+test('#121 osu!：往回 seek 之后按下击打键照常接手，这一下是真人判定', () => {
+  const { ruleset, arbiter, seekBack } = seekRig('osu', new OsuRuleset(), OSU_CIRCLES, (r) => generateOsuAutoplayFrames(r as OsuRuleset))
+  arbiter.engage(0)
+  arbiter.advanceTo(3200)
+  seekBack(1200)
+  arbiter.advanceTo(1480)
+  ruleset.applyInput({ kind: 'down', x: 5, y: 5, timeMs: 1485, action: 'primary' })
+  assert.equal(arbiter.state, 'human')
+  ruleset.applyInput({ kind: 'actionUp', x: 0, y: 0, timeMs: 1520, action: 'primary' })
+  ruleset.applyInput({ kind: 'up', x: 5, y: 5, timeMs: 1520 })
+  arbiter.advanceTo(1600)
+  const events = ruleset.getScoreState().hitEvents
+  assert.deepEqual(
+    events.map((e) => e.timeOffsetMs),
+    [0, -15],
+  )
+  assert.notEqual(events[1]!.result, HitResult.Miss)
+  assert.equal(arbiter.mayFail(), true)
+})
+
+test('#121 归属时间线：倒回到切换之前，时间线截到落点，此刻的归属从落点算起', () => {
+  const { arbiter, seekBack } = seekRig('osu', new OsuRuleset(), OSU_CIRCLES, (r) => generateOsuAutoplayFrames(r as OsuRuleset))
+  arbiter.advanceTo(1200)
+  arbiter.engage(1200)
+  arbiter.advanceTo(2600)
+  seekBack(800)
+  assert.deepEqual(arbiter.timeline, [{ fromMs: 800, owner: 'auto' }])
+  assert.equal(arbiter.judgementAssisted(), true)
+})
+
+test('#121 mania：自动在手时 seek 回长条中段：长条直接归自动（不重按头、不发松开），自动在尾部放开，没有 Miss', () => {
+  const { ruleset, arbiter, recorder, seekBack } = seekRig('mania', new ManiaRuleset(), MANIA_MAP, (r) => generateManiaAutoplayFrames(r as ManiaRuleset))
+  arbiter.engage(0)
+  arbiter.advanceTo(3500)
+  seekBack(2500)
+  const mark = recorder.finish().frames.length
+  assert.equal(mark, recorder.finish().frames.filter((f) => f.timeMs <= 2500).length, '录制截到了落点')
+  arbiter.advanceTo(3500)
+  const fed = appliedAfter(recorder, mark)
+  assert.deepEqual(
+    fed.map((f) => [f.timeMs, (f.action as { column: number }).column, (f.action as { action: string }).action]),
+    [
+      [2501, 3, 'release'],
+      [3000, 2, 'release'],
+    ],
+    '落点之后只有两次松开：2500 那个单键的按下恰在落点上（已施加、归自动），长条尾由自动放开',
+  )
+  const s = ruleset.getScoreState()
+  assert.equal(s.judgedCount, s.totalCount)
+  assert.equal(misses(ruleset), 0)
+  assertConsistent('mania', recorder.finish().frames)
+})
+
+test('#121 catch：自动在手时往回 seek，接盘从自动在落点的位置接着走，接完没有 Miss', () => {
+  const { ruleset, arbiter, recorder, seekBack } = seekRig('catch', new CatchRuleset(), CATCH_MAP, (r) => generateCatchAutoplayFrames(r as CatchRuleset))
+  arbiter.engage(0)
+  arbiter.advanceTo(2500)
+  seekBack(1500)
+  arbiter.advanceTo(4000)
+  const s = ruleset.getScoreState()
+  assert.equal(s.judgedCount, s.totalCount)
+  assert.equal(misses(ruleset), 0)
+  assertConsistent('catch', recorder.finish().frames)
+})
+
+test('#121 taiko：自动在手时往回 seek，自动从落点接着敲完', () => {
+  const { ruleset, arbiter, seekBack } = seekRig('taiko', new TaikoRuleset(), TAIKO_MAP, (r) => generateTaikoAutoplayFrames(r as TaikoRuleset))
+  arbiter.engage(0)
+  arbiter.advanceTo(2300)
+  seekBack(1200)
+  arbiter.advanceTo(4000)
+  const s = ruleset.getScoreState()
+  assert.equal(s.judgedCount, s.totalCount)
+  assert.equal(misses(ruleset), 0)
+  assert.ok(s.hitEvents.every((e) => e.timeOffsetMs === 0))
+})
+
+test('#121 真人回退（从没切到自动）：落点上按着、之后才松开的键在落点补一次松开；玩家随后真的松开被吞掉；录下的回放不自相矛盾、原样回放出同一个成绩', () => {
+  const { ruleset, arbiter, recorder, seekBack } = seekRig('mania', new ManiaRuleset(), MANIA_MAP, (r) => generateManiaAutoplayFrames(r as ManiaRuleset))
+  arbiter.advanceTo(1990)
+  ruleset.applyInput({ column: 2, action: 'press', timeMs: 1995 })
+  arbiter.advanceTo(2995)
+  ruleset.applyInput({ column: 2, action: 'release', timeMs: 2995 })
+  arbiter.advanceTo(3300)
+  seekBack(2500)
+  assert.equal(arbiter.state, 'human')
+  const frames = recorder.finish().frames
+  assert.deepEqual(
+    frames.map((f) => [f.timeMs, (f.action as { action: string }).action]),
+    [
+      [1995, 'press'],
+      [2500, 'release'],
+    ],
+    '落点之后的松开截掉，落点补一次松开',
+  )
+  // 玩家手上其实早就松开了；输入层还以为按着、之后补来的松开不施加。
+  ruleset.applyInput({ column: 2, action: 'release', timeMs: 2600 })
+  assert.equal(recorder.finish().frames.length, 2, '没按着的键的松开吞掉')
+  // 再按下去照常判定（2500 的单键已经在落点之前判过 Miss，这里按 2500 之后没有新物件；只核对施加）。
+  ruleset.applyInput({ column: 2, action: 'press', timeMs: 2700 })
+  ruleset.applyInput({ column: 2, action: 'release', timeMs: 2750 })
+  arbiter.advanceTo(3500)
+  const live = ruleset.getScoreState()
+  assertConsistent('mania', recorder.finish().frames)
+
+  const replayed = new ManiaRuleset()
+  replayed.loadBeatmap(parseBeatmap(MANIA_MAP, quiet))
+  const patch = attachPlaybackPatch(replayed)
+  new ReplayPlayer(recorder.finish().frames, patch.originalApplyInput).advanceTo(replayed, 3500)
+  const again = replayed.getScoreState()
+  assert.equal(again.totalScore, live.totalScore)
+  // 被动 Miss 的偏移取发现它的那一帧（实况与回放的帧不同），只比结果。
+  assert.deepEqual(
+    again.hitEvents.map((e) => e.result),
+    live.hitEvents.map((e) => e.result),
+  )
+})
+
+test('#121 osu!：真人回退时按着的键在落点补松开（含合并松开 up），之后的 up 吞掉；录下的回放不自相矛盾', () => {
+  const { ruleset, arbiter, recorder, seekBack } = seekRig('osu', new OsuRuleset(), OSU_CIRCLES, (r) => generateOsuAutoplayFrames(r as OsuRuleset))
+  arbiter.advanceTo(990)
+  ruleset.applyInput({ kind: 'down', x: 256, y: 192, timeMs: 995, action: 'primary' })
+  arbiter.advanceTo(1800)
+  ruleset.applyInput({ kind: 'actionUp', x: 0, y: 0, timeMs: 1800, action: 'primary' })
+  ruleset.applyInput({ kind: 'up', x: 256, y: 192, timeMs: 1800 })
+  arbiter.advanceTo(2200)
+  seekBack(1200)
+  const tail = recorder.finish().frames.filter((f) => f.timeMs === 1200).map((f) => (f.action as { kind: string }).kind)
+  assert.deepEqual(tail, ['actionUp', 'up'])
+  ruleset.applyInput({ kind: 'actionUp', x: 0, y: 0, timeMs: 1300, action: 'primary' })
+  ruleset.applyInput({ kind: 'up', x: 256, y: 192, timeMs: 1300 })
+  assert.equal(recorder.finish().frames.filter((f) => f.timeMs > 1200).length, 0, '之后补来的松开吞掉')
+  ruleset.applyInput({ kind: 'down', x: 100, y: 100, timeMs: 1490, action: 'primary' })
+  arbiter.advanceTo(1600)
+  assert.notEqual(ruleset.getScoreState().hitEvents.at(-1)!.result, HitResult.Miss, '回退之后真人照常能打')
+  assertConsistent('osu', recorder.finish().frames)
 })

@@ -131,6 +131,13 @@ test('#120 本趟只记亲手打完的局：真人局记准确率；电台接过
   assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: false, kind: 'auto' }, 0.97), undefined, '一个物件都没手打的纯自动局，结束时裁决恰好回到人手上也不算')
 })
 
+test('#121 回退过、由人打完的一局：算一首、列进巡航记录，不进平均（null）；结束时自动在手的照旧不记', () => {
+  assert.equal(tripResultOf({ everAuto: false, endedUnderAuto: false, rewound: true }, 0.97), null)
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: false, rewound: true }, 0.97), null)
+  assert.equal(tripResultOf({ everAuto: true, endedUnderAuto: true, rewound: true }, 0.97), undefined)
+  assert.equal(tripResultOf({ everAuto: false, endedUnderAuto: false, rewound: false }, 0.97), 0.97)
+})
+
 const historyEntry = (beatmapId: number, outcome: RoamHistoryEntry['outcome'], over: Partial<RoamHistoryEntry> = {}): RoamHistoryEntry => ({
   id: String(beatmapId),
   beatmapId,

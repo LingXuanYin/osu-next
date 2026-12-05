@@ -22,6 +22,9 @@ export interface ReplayRecorder {
   /** 产出最终 `Replay`（按 `timeMs` 稳定排序——录制期间的输入本就应该单调不减,这里的排序只是
    *  防御性兜底,不依赖它)。多次调用返回同一份快照的独立拷贝,调用后仍可以继续 `record()`。 */
   finish(): Replay
+  /** #121：漫游实况局倒回（seek 回去、Backspace 回退）时丢掉时刻晚于 `timeMs` 的帧：ruleset 的输入历史同样截到落点（各模式 `seekTo`），
+   *  之后的输入从落点接着记，录下的回放就是这一局最后实际生效的那条时间线。 */
+  truncateAfter(timeMs: number): void
 }
 
 /** 22i：`modSettings` 是这一局 mod 的设置值。回放只写非默认值（官方 `APIMod` 的序列化，`modSettings.ts` 的 `serializeSelectedModSettings`），
@@ -32,6 +35,11 @@ export function createReplayRecorder(mode: RulesetId, mods: readonly string[], m
   return {
     record(action: unknown): void {
       frames.push({ timeMs: timeMsOf(action), action })
+    },
+    truncateAfter(timeMs: number): void {
+      const kept = frames.filter((f) => f.timeMs <= timeMs)
+      frames.length = 0
+      frames.push(...kept)
     },
     finish(): Replay {
       const sorted = frames.slice().sort((a, b) => a.timeMs - b.timeMs)

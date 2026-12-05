@@ -308,3 +308,18 @@ test('quickExit（16d）：游玩中、暂停、失败层等直接退出回选�
   }
 })
 
+
+// #121：漫游实况局的 Backspace 回退 10 秒（能不能回退由 `Gameplay.svelte` 判，见 `radioAuto.ts` 的 `rewindKeyAction`）。
+// 有意偏离官方，见 #121：官方单人游玩没有回退，失败是终局（`Player.cs:989-1025`、`FailAnimationContainer.cs`）。
+test('#121 rewind：游玩中原地回退（不停钟）；失败演出中撤掉演出再回退；失败层上撤掉演出、回退、恢复时钟；其余状态与观看局不响应', () => {
+  assert.deepEqual(step('playing', { type: 'rewind' }), { state: 'playing', effects: ['rewindRun'] })
+  assert.deepEqual(step('failing', { type: 'rewind' }), { state: 'playing', effects: ['cancelFailSequence', 'rewindRun'] })
+  assert.deepEqual(step('failed', { type: 'rewind' }), { state: 'playing', effects: ['cancelFailSequence', 'rewindRun', 'resumeClock'] })
+  for (const state of ['loading', 'paused', 'resumeGate', 'replayPaused', 'restarting', 'resultsPending', 'finished'] as const) {
+    assert.deepEqual(step(state, { type: 'rewind' }), { state, effects: [] }, state)
+  }
+  for (const state of ['playing', 'failing', 'failed'] as const) {
+    const watched = transitionPlayState({ state, event: { type: 'rewind' }, usesResumeGate: false, pauseCooldownActive: false, restartOnFail: false, watching: true })
+    assert.deepEqual(watched, { state, effects: [] }, `观看局 ${state}`)
+  }
+})

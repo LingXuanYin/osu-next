@@ -134,6 +134,10 @@ export const RoamStrings = {
   radioAutoBlocked: msg('roam.radio_auto.blocked', 'Radio auto is unavailable with the current mods'),
   /** 自动在打时游玩区顶部的提示。 */
   radioAutoHint: msg('roam.radio_auto.hint', 'AUTO · press a play key to take over'),
+  /** #121：失败演出中、失败层上的提示（按键名 Backspace 另外显示在它前面）。 */
+  rewindHint: msg('roam.rewind.hint', 'rewind 10 s and keep playing'),
+  /** #121：结算页：这一局回退过（或电台自动在手时 seek 过），不进成绩库。 */
+  resultsRewound: msg('roam.results.rewound', 'Rewound · not recorded'),
   // ---- #87 D5 / D4：电台自动接过手的一局（结算页、巡航记录）与自动下一张 ----
   /** 结算页页头：混合局的统计只算手打段。 */
   resultsMixed: msg('roam.results.mixed', 'Hand-played {human} / {total} objects (hand-played part only)'),

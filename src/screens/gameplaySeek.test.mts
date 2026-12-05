@@ -97,6 +97,7 @@ test('performSeek: 倒放（没有 replayPlayer）——走 ruleset.seekTo，静
     scoreState: { score: 42 },
     lastAppliedClockRate: 1.5,
     rulesetMoved: true, // 66：ruleset 时间线真的搬到了落点——调用方据此通知渲染器（`ModeRenderer.onSeek`）
+    revertedJudgements: 0, // #121：假 ruleset 的 seekTo 返回 0
     pendingSeekSuppressionRelease: true,
   })
 })
@@ -133,6 +134,7 @@ test('performSeek: 前跳且挂着回放/autoplay（27-3d）——只把音轨�
     scoreState: { score: 7 },
     lastAppliedClockRate: 1,
     rulesetMoved: false, // 66：回放前跳靠追帧、不搬 ruleset：不通知渲染器，光标层走帧内跳变检测，行为不变
+    revertedJudgements: 0,
     pendingSeekSuppressionRelease: true,
   })
 })
@@ -190,4 +192,25 @@ test('performSeek: 中途抛错——立即解除静音（没有下一次 render
     [true, false],
     '抛错路径必须自己把静音解除掉，不能指望"下一次 render"——那次 render 可能因为异常传播根本不会发生',
   )
+})
+
+test('#121 performSeek: 前跳且电台自动在手（`feedsForward`，没有 replayPlayer）——同挂着回放：只跳音轨，ruleset 不动，由帧循环经裁决追帧', () => {
+  const samplePlayer = fakeSamplePlayer()
+  const ruleset = fakeRuleset()
+  const clock = fakeClock()
+  const result = performSeek({ clock, ruleset, replayPlayer: null, feedsForward: true, samplePlayer, currentPlayfieldTimeMs: 1000 }, 6000)
+  assert.deepEqual(ruleset.seekToCalls, [], 'ruleset 不跳（那一段由自动的帧喂过去，不是空着判 Miss）')
+  assert.deepEqual(clock.seekCalls, [{ t: 6000, rate: 1 }])
+  assert.equal(result?.playfieldTimeMs, 1000)
+  assert.equal(result?.rulesetMoved, false)
+  assert.equal(result?.revertedJudgements, 0)
+})
+
+test('#121 performSeek: 往回 seek 交回撤销的判定条目数（`ruleset.seekTo` 的返回值），电台据此截掉手打段统计里撤销的判定', () => {
+  const samplePlayer = fakeSamplePlayer()
+  const clock = fakeClock()
+  const ruleset = { ...fakeRuleset(), seekTo: () => 3 } as unknown as ModeRuleset
+  const back = performSeek({ clock, ruleset, replayPlayer: null, feedsForward: true, samplePlayer, currentPlayfieldTimeMs: 5000 }, 2000)
+  assert.equal(back?.rulesetMoved, true)
+  assert.equal(back?.revertedJudgements, 3)
 })
