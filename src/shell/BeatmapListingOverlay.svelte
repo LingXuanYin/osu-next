@@ -242,7 +242,7 @@
   /** 判一次要不要翻页（scroll 时、冷却到期时、每页显示后都走这里）。条件见 `decidePagination`。 */
   function checkPagination(): void {
     const el = scrollEl
-    if (!el) return
+    if (!open || !el) return
     const decision = decidePagination({
       busy: searching || loadingMore,
       hasMore,
@@ -544,6 +544,7 @@
           hasSearched = false
         }
         if (searching || loadingMore) hasSearched = false
+        clearPaginationTimer()
         controller?.abort()
         seq++
         searching = false
