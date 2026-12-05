@@ -30,6 +30,7 @@ export default {
   'listing.mirror.browse_label': '검색',
   'listing.mirror.download_label': '다운로드',
   'listing.mirror.auto': '자동(무작위)',
+  'listing.mirror.auto_official_first': '자동(공식 우선)',
   'listing.mirror.mino': 'Mino(catboy.best)',
   'listing.mirror.osudirect': 'osu.direct',
   'listing.mirror.official': 'osu! (공식)',
