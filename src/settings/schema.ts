@@ -319,8 +319,12 @@ export const SETTINGS_SCHEMA = {
    *  设置页里没有这一项（官方也没有），不在 `CreateTrackedSettings()` 白名单里。读写方 `src/shell/ToolbarClock.svelte`。 */
   toolbarClockDisplayMode: def('toolbarClockDisplayMode', 'full' as ToolbarClockMode, 'singleton', false, 'shell'),
   // --- 谱面列表（#31，本项目自己加的功能，官方没有对应的设置）---
-  /** 谱面列表用哪个镜像：自动（随机分摊）或锁定 Mino / osu.direct 之一（`src/mirror/policy.ts`）。读写方 `BeatmapListingOverlay.svelte` 与 `src/mirror/appMirror.ts`。 */
+  /** 浏览源：搜索 / 列表用哪个镜像，自动（随机分摊）或锁定 Mino / osu.direct 之一（`src/mirror/policy.ts`）。#122 之前它同时决定下载，键名沿用（老用户存的值照旧当浏览源）。
+   *  读写方 `BeatmapListingOverlay.svelte` 与 `src/mirror/appMirror.ts`（漫游的搜索也读它）。 */
   listingMirror: def('listingMirror', 'auto' as MirrorSetting, 'singleton', false, 'shell'),
+  /** #122 下载源：`.osz` 从哪个镜像下，取值同浏览源。缺省 `null` = 没存过：生效值取浏览源的值（`resolveDownloadMirrorSetting`），
+   *  在列表里改浏览源之前先把它定下来（`appMirror.ts` 的 `setBrowseMirrorSetting`），之后两项互不影响。读写方同上，漫游的下载也走它。 */
+  listingDownloadMirror: def('listingDownloadMirror', null as MirrorSetting | null, 'singleton', false, 'shell'),
   /** 下载默认不带视频（官方 `OsuSetting.PreferNoVideo` 缺省关，`BeatmapCard.cs:40`；本项目缺省开：视频包常有 10–20 MB，存进浏览器配额很贵，所有者 2026-12-01 裁定）。 */
   listingNoVideo: def('listingNoVideo', true, 'singleton', false, 'shell'),
   // --- 谱面漫游（#87，本项目自己加的功能，官方没有对应的设置）---

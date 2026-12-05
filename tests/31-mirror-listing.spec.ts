@@ -333,6 +333,9 @@ test.describe('谱面列表（#31）', () => {
     await openListing(page)
     await expect(card(page, 900002)).toBeVisible()
     await selectOption(page.getByTestId('listing-mirror-select'), 'osudirect')
+    // #122：浏览源锁定不连带下载源；「没有无视频版」的说明跟着下载源走。
+    await expect(page.getByTestId('listing-locked-note')).toHaveCount(0)
+    await selectOption(page.getByTestId('listing-download-mirror-select'), 'osudirect')
     await expect(page.getByTestId('listing-locked-note')).toBeVisible()
     await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('osu.direct')
     await expect(page.getByTestId('listing-notice')).toContainText('osu.direct')
@@ -347,6 +350,108 @@ test.describe('谱面列表（#31）', () => {
     await card(page, 900001).getByTestId('listing-download').click()
     await expect(card(page, 900001).getByTestId('listing-card-message')).toBeVisible()
     expect(fake.hostsOf('download')).toEqual(['osu.direct', 'osu.direct'])
+  })
+
+  test('#122 浏览源与下载源分开锁：搜索只打浏览源，下载只打下载源，失败不换', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+
+    await selectOption(page.getByTestId('listing-mirror-select'), 'mino')
+    await selectOption(page.getByTestId('listing-download-mirror-select'), 'osudirect')
+    await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('catboy.best')
+    await expect(page.getByTestId('listing-notice')).toContainText(/(Downloads: |下载：|ダウンロード：|다운로드: )osu\.direct/)
+    await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    expect(fake.hostsOf('download')).toEqual(['osu.direct'])
+
+    // 反过来：浏览 osu.direct、下载 Mino（有视频的集合 + 无视频 = Mino 的 /d/<id>n）；Mino 失败不去别处。
+    const searchesBefore = fake.hostsOf('search').length
+    await selectOption(page.getByTestId('listing-mirror-select'), 'osudirect')
+    await selectOption(page.getByTestId('listing-download-mirror-select'), 'mino')
+    await expect.poll(() => fake.hostsOf('search').length).toBeGreaterThan(searchesBefore)
+    expect(fake.hostsOf('search').slice(searchesBefore).every((h) => h === 'osu.direct')).toBe(true)
+    fake.failOnce('catboy.best', 'http503')
+    await card(page, 900002).getByTestId('listing-download').click()
+    await expect(card(page, 900002).getByTestId('listing-card-message')).toBeVisible()
+    expect(fake.hostsOf('download')).toEqual(['osu.direct', 'catboy.best'])
+    await card(page, 900002).getByTestId('listing-download').click()
+    await reopenListing(page)
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    expect(fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url)).map((r) => r.url)).toEqual(['https://osu.direct/api/d/900001', 'https://catboy.best/d/900002n', 'https://catboy.best/d/900002n'])
+    expect(fake.strayRequests).toEqual([])
+  })
+
+  for (const how of ['http503', 'http429'] as const) {
+    test(`#122 自动下主源 ${how === 'http503' ? '503' : '429'}（读得到状态码）：下载换下一个镜像`, async ({ page, baseURL }) => {
+      const fake = await setup(page, baseURL)
+      await openListing(page)
+      await expect(card(page, 900001)).toBeVisible()
+      fake.failFirstContacted(how)
+      await card(page, 900001).getByTestId('listing-download').click()
+      await reopenListing(page)
+      await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+      const hosts = fake.hostsOf('download')
+      expect(hosts.length).toBe(2)
+      expect(new Set(hosts)).toEqual(new Set(['catboy.best', 'osu.direct']))
+    })
+  }
+
+  test('#122 封面：官方 404 换回退地址，载入后卡片与封面框一个像素都不挪；每张两次请求', async ({ page, baseURL }) => {
+    const errors = collectPageErrors(page)
+    const fake = await setup(page, baseURL)
+    fake.failOfficialCovers(true)
+    const hold = fake.holdFallbackCovers()
+    await openListing(page)
+    const target = card(page, 900001)
+    await expect(target).toBeVisible()
+    const cover = target.getByTestId('listing-cover')
+    await expect(cover).toHaveAttribute('src', 'https://osu.direct/api/media/background/set/900001')
+    // 量的是相对浮层面板的位置（面板自己的滑入动画不算位移）；先等它静止。
+    const geometry = () =>
+      target.evaluate((el) => {
+        const panel = el.closest('.listing-panel')!.getBoundingClientRect()
+        const r = (e: Element | null) => {
+          const b = e!.getBoundingClientRect()
+          return [b.x - panel.x, b.y - panel.y, b.width, b.height]
+        }
+        return { card: r(el), thumb: r(el.querySelector('.thumb')), title: r(el.querySelector('.card-title')) }
+      })
+    let settled = JSON.stringify(await geometry())
+    await expect
+      .poll(async () => {
+        const now = JSON.stringify(await geometry())
+        const same = now === settled
+        settled = now
+        return same
+      })
+      .toBe(true)
+    const before = await geometry()
+    hold.release()
+    await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+    const after = await geometry()
+    expect(after).toEqual(before)
+    const requestsFor = (id: number) => [...fake.ppyRequests, ...fake.fallbackCoverRequests].filter((u) => u.includes(`/${id}/`) || u.endsWith(`/${id}`))
+    expect(requestsFor(900001)).toEqual(['https://assets.ppy.sh/beatmaps/900001/covers/card.jpg', 'https://osu.direct/api/media/background/set/900001'])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('#122 封面：回退地址也 404 时只剩封面框的底色，总共两次请求、不再重试', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    fake.failOfficialCovers(true)
+    fake.failFallbackCovers(true)
+    await openListing(page)
+    const target = card(page, 900001)
+    await expect(target).toBeVisible()
+    await expect.poll(() => fake.fallbackCoverRequests.filter((u) => u.endsWith('/900001')).length).toBe(1)
+    await expect(target.getByTestId('listing-cover')).toHaveCount(0)
+    await expect(target.locator('.thumb')).toBeVisible()
+    await page.waitForTimeout(1500) // 不定时重试：等一会儿再数
+    const requestsFor = (id: number) => [...fake.ppyRequests, ...fake.fallbackCoverRequests].filter((u) => u.includes(`/${id}/`) || u.endsWith(`/${id}`))
+    expect(requestsFor(900001)).toEqual(['https://assets.ppy.sh/beatmaps/900001/covers/card.jpg', 'https://osu.direct/api/media/background/set/900001'])
+    expect(fake.strayRequests).toEqual([])
   })
 
   test('请求不带任何自定义头，Referer 是默认的（页面没有设 no-referrer）', async ({ page, baseURL }) => {
@@ -1854,5 +1959,39 @@ test.describe('谱面列表（#31）', () => {
       expect(fake.strayRequests).toEqual([])
       expect(errors).toEqual([])
     })
+  })
+})
+
+test.describe('#122 旧设置迁移：只存过一个镜像设置（拆分之前）', () => {
+  test.use({
+    storageState: async ({ baseURL }, use) => {
+      if (!baseURL) throw new Error('需要配置里的 use.baseURL')
+      const state: SeededStorageState = firstRunDismissedStorage(new URL(baseURL).origin, { [SETTINGS_SCHEMA.listingMirror.key]: 'mino' })
+      await use(state)
+    },
+  })
+
+  test('锁了 Mino 的老用户：浏览、下载都仍锁 Mino；之后改浏览源不连带下载源', async ({ page, baseURL }) => {
+    const fake = await setup(page, baseURL)
+    await openListing(page)
+    await expect(card(page, 900001)).toBeVisible()
+    expect(fake.hostsOf('search')).toEqual(['catboy.best'])
+    await expect(page.getByTestId('listing-mirror-select')).toContainText('Mino')
+    await expect(page.getByTestId('listing-download-mirror-select')).toContainText('Mino')
+
+    // 锁定的下载源失败不换。
+    fake.failOnce('catboy.best', 'http503')
+    await card(page, 900001).getByTestId('listing-download').click()
+    await expect(card(page, 900001).getByTestId('listing-card-message')).toBeVisible()
+    expect(fake.hostsOf('download')).toEqual(['catboy.best'])
+
+    await selectOption(page.getByTestId('listing-mirror-select'), 'osudirect')
+    await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('osu.direct')
+    await expect(page.getByTestId('listing-download-mirror-select')).toContainText('Mino')
+    await card(page, 900001).getByTestId('listing-download').click()
+    await reopenListing(page)
+    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
+    expect(fake.hostsOf('download')).toEqual(['catboy.best', 'catboy.best'])
+    expect(fake.strayRequests).toEqual([])
   })
 })

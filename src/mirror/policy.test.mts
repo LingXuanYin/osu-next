@@ -1,7 +1,7 @@
 // 镜像选择策略（#31 所有者裁定，2026-12-01）的单测。期望值照 issue 正文逐条写。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionPick, planDownload, planSearch, sanitizeMirrorSetting } from './policy.ts'
+import { createSessionPick, planDownload, planSearch, resolveDownloadMirrorSetting, sanitizeMirrorSetting } from './policy.ts'
 
 /** 可控随机：依次吐出给定的值（循环）。 */
 function seq(...values: number[]): () => number {
@@ -122,4 +122,19 @@ test('随机值的边界：正好 0.5 归 osu.direct（判据是 < 0.5），下�
   )
   assert.equal(createSessionPick(seq(0.5)).current(), 'osudirect')
   assert.equal(createSessionPick(seq(0.4999)).current(), 'mino')
+})
+
+test('下载源：存过就用存的值（与浏览源互不影响），读坏值回落自动', () => {
+  assert.equal(resolveDownloadMirrorSetting('osudirect', 'mino'), 'osudirect')
+  assert.equal(resolveDownloadMirrorSetting('auto', 'mino'), 'auto')
+  assert.equal(resolveDownloadMirrorSetting('mino', 'auto'), 'mino')
+  assert.equal(resolveDownloadMirrorSetting('sayobot', 'mino'), 'auto')
+  assert.equal(resolveDownloadMirrorSetting(42, 'osudirect'), 'auto')
+})
+
+test('下载源迁移：没存过（拆分之前的老设置）时取浏览源的值，锁了 Mino 的人下载仍锁 Mino；新用户两项都是自动', () => {
+  assert.equal(resolveDownloadMirrorSetting(null, 'mino'), 'mino')
+  assert.equal(resolveDownloadMirrorSetting(undefined, 'osudirect'), 'osudirect')
+  assert.equal(resolveDownloadMirrorSetting(null, 'auto'), 'auto')
+  assert.equal(resolveDownloadMirrorSetting(null, 'garbage'), 'auto')
 })

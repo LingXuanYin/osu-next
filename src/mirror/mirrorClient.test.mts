@@ -354,3 +354,22 @@ test('searchWith：超时算 timeout 换下一个；用户取消不换，抛 Abo
   await assert.rejects(p, (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
   assert.equal(hung.calls.length, 1)
 })
+
+for (const status of [429, 503] as const) {
+  test(`下载：自动下主源 HTTP ${status}（带 CORS 头、读得到状态码）算这一家失败，换下一个`, async () => {
+    const { f, calls } = fakeFetch({
+      'catboy.best': () => new Response('busy', { status, headers: { 'retry-after': '30' } }),
+      'osu.direct': () => streamOf([zipBytes(10)]),
+    })
+    const client = createMirrorClient({ fetch: f, random: noRandom })
+    const out = await client.download(card({ hasVideo: false }), { setting: 'auto', noVideo: true })
+    assert.equal(out.mirror, 'osudirect')
+    assert.equal(out.failures.length, 1)
+    assert.equal(out.failures[0]!.kind, 'http')
+    assert.equal(out.failures[0]!.status, status)
+    assert.deepEqual(
+      calls.map((c) => new URL(c.url).host),
+      ['catboy.best', 'osu.direct'],
+    )
+  })
+}

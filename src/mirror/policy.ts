@@ -1,10 +1,13 @@
-// #31 镜像选择策略（所有者 2026-12-01 裁定，issue 正文「Several mirrors」一节）。纯函数，随机数由调用方注入。
+// #31 镜像选择策略（所有者 2026-12-01 裁定，issue 正文「Several mirrors」一节；#122 把浏览源与下载源拆成两个设置）。纯函数，随机数由调用方注入。
 //
-//   搜索：Mino 与 osu.direct 之间每个会话随机挑一个，失败换另一个，两个都失败退到 SayoBot 的最小搜索。
-//   下载（集合没有视频）：Mino `/d/<id>` 与 osu.direct 随机，失败换另一个。
+//   搜索（浏览源）：Mino 与 osu.direct 之间每个会话随机挑一个，失败换另一个，两个都失败退到 SayoBot 的最小搜索。
+//   下载（下载源，集合没有视频）：Mino `/d/<id>` 与 osu.direct 随机，失败换另一个。
 //   下载（集合有视频、「无视频」开）：Mino `/d/<id>n` → osu.direct（注明含视频、更大）→ SayoBot（注明很慢），顺序固定。
 //   下载（「无视频」关）：Mino 与 osu.direct 随机。
-//   设置：自动，或锁定 Mino / osu.direct 之一；锁定时只试那一个，不换；锁定的镜像缺某个能力（osu.direct 没有无视频版）要明说。
+//   失败 = 超时、网络错（含没有 CORS 头的错误响应）、HTTP 非 2xx（429、5xx 都算）、响应不是 `.osz`；每种都换计划里的下一个（`mirrorClient.ts`）。
+//   设置：浏览源、下载源各自是自动，或锁定 Mino / osu.direct 之一；锁定时只试那一个，不换；锁定的镜像缺某个能力（osu.direct 没有无视频版）要明说。
+//   回退链只在「自动」下生效。SayoBot 只做兜底，不能被锁定。
+//   下载源没存过（拆分之前的老设置）时取浏览源的值：锁了 Mino 的人下载仍锁 Mino（`resolveDownloadMirrorSetting`）。
 
 import type { MirrorId, MirrorSetting } from './types.ts'
 
@@ -19,6 +22,11 @@ export interface DownloadAttempt {
 
 export function sanitizeMirrorSetting(raw: unknown): MirrorSetting {
   return raw === 'mino' || raw === 'osudirect' ? raw : 'auto'
+}
+
+/** 下载源的生效值：存过就用存的（坏值回落自动）；没存过（`null`，拆分之前的老设置与新用户）取浏览源的值。 */
+export function resolveDownloadMirrorSetting(rawDownload: unknown, rawBrowse: unknown): MirrorSetting {
+  return rawDownload === null || rawDownload === undefined ? sanitizeMirrorSetting(rawBrowse) : sanitizeMirrorSetting(rawDownload)
 }
 
 /** 一个会话内的搜索镜像挑选：第一次用到时才抽一次（模块加载时不碰 `Math.random`）。 */
