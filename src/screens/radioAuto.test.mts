@@ -1,7 +1,7 @@
 // #87：电台自动在游玩屏这一侧的判断——哪些局能开、F8 按中没有（含改键之后）、F8 过改键校验且同作用域不冲突、追帧（一次 30 秒全由自动判定、期间静音）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { playScopeFor, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+import { playScopeFor, radioAutoAtStart, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
@@ -18,6 +18,14 @@ test('漫游的实况局可以开；RX / AP / AS / CN 或观看局不可用', ()
   assert.equal(radioAutoAvailability({ roam: true, watching: false, mods: ['HD', 'DT'] }), 'available')
   for (const mod of ['RX', 'AP', 'AS', 'CN']) assert.equal(radioAutoAvailability({ roam: true, watching: false, mods: [mod] }), 'blocked', mod)
   assert.equal(radioAutoAvailability({ roam: true, watching: true, mods: [] }), 'blocked')
+})
+
+test('#134 开局输入归电台自动：漫游、可用、开局就交给自动三者都成立才算', () => {
+  assert.equal(radioAutoAtStart({ roam: true, watching: false, mods: ['HD'], initialAuto: true }), true)
+  assert.equal(radioAutoAtStart({ roam: true, watching: false, mods: ['HD'], initialAuto: false }), false)
+  assert.equal(radioAutoAtStart({ roam: false, watching: false, mods: [], initialAuto: true }), false)
+  assert.equal(radioAutoAtStart({ roam: true, watching: true, mods: [], initialAuto: true }), false)
+  for (const mod of ['RX', 'AP', 'AS', 'CN']) assert.equal(radioAutoAtStart({ roam: true, watching: false, mods: [mod], initialAuto: true }), false, mod)
 })
 
 test('缺省 F8 按中；带修饰键不算；改键之后按新键', () => {

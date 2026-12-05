@@ -63,8 +63,7 @@ export type LoaderPhase = 'waiting' | 'debouncing' | 'released'
  *
  * - `pushDelayMs`：`pushDelayMs(cards.length)` 的结果（由调用方算好，避免本模块依赖卡片模块）。
  * - `assembled`：官方 `CurrentPlayer?.LoadState == LoadState.Ready`（`:681`），即游玩屏装配完成。
- * - `windowActiveRequired`：官方 `WindowShouldBeActiveForGameplayStart`（`:95`），回放入口为 false
- *   （`ReplayPlayerLoader.cs:21`）。
+ * - `windowActiveRequired`：官方 `WindowShouldBeActiveForGameplayStart`（`:95`），由 `windowActiveRequiredFor` 算。
  * - `hoveringPane`：指针**在**一个会拦截悬停的窗格上。官方 `IsHovered` 是「不在拦截窗格上」，
  *   拦截悬停的只有 `PlayerLoaderDisclaimer`（`PlayerLoaderDisclaimer.cs:117-123`）与
  *   `PlayerSettingsGroup`（`PlayerSettingsGroup.cs:17-22`）；`BeatmapMetadataDisplay` 不拦。
@@ -111,6 +110,16 @@ export interface LoaderState {
 /** 进场时的初始状态：等待首次检查。 */
 export function initialLoaderState(): LoaderState {
   return { phase: 'waiting', debounceStart: null, debounceMs: null }
+}
+
+/**
+ * 过渡屏放行要不要等窗口聚焦：官方 `WindowShouldBeActiveForGameplayStart`（`PlayerLoader.cs:91-95`，缺省 true），
+ * 回放入口置 false（`ReplayPlayerLoader.cs:21`：这一局的输入不来自玩家，没理由等玩家回到窗口）。
+ * #134：漫游电台自动开的一局（开局输入归电台自动，判据是 `radioAuto.ts` 的 `radioAutoAtStart`）输入同样不来自玩家，归这一类：
+ * 窗口在别处（页面仍可见）时电台照样连播。官方没有电台自动（#87 有意偏离），本地 Autoplay 局走的是普通 `PlayerLoader`（`SoloSongSelect.cs:127`），照旧要等。
+ */
+export function windowActiveRequiredFor(entry: { readonly replay: boolean; readonly radioAutoAtStart: boolean }): boolean {
+  return !entry.replay && !entry.radioAutoAtStart
 }
 
 /**

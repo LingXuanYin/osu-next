@@ -22,6 +22,7 @@
   import { warmModeRenderer } from './modes/registry.ts'
   // 16b：游玩前过渡屏（官方 `PlayerLoader`）与它对 `Gameplay` 的放行闸、扫频。
   import PlayerLoader from './screens/loader/PlayerLoader.svelte'
+  import { radioAutoAtStart } from './screens/radioAuto.ts'
   import { createStartGate, type StartGate } from './screens/loader/startGate.ts'
   // 16d：重开经过过渡屏、每次新建一局，重试次数由这里数（官方 `PlayerLoader.cs:554-556` 的 `restartCount`）。
   import { retryCountAfterRestart } from './screens/gameplayMenu.ts'
@@ -546,6 +547,17 @@
   let retiringLoader = $state<Extract<Screen, { name: 'play' }> | null>(null)
   /** 游玩屏那一支的数据来源：当前是游玩屏就是它，否则是还在退场的过渡屏（没有则不挂那一支）。 */
   const playView = $derived(screen.name === 'play' ? screen : retiringLoader)
+  /** #134：过渡屏这一局开局时输入归电台自动（与 `Gameplay` 的 `roamRadio` 同一组事实：漫游的实况局、`roamInitialAuto`）：过渡屏不等窗口焦点，
+   *  窗口在别处时电台照样连播。手打局照旧等。 */
+  const loaderRadioAutoAtStart = $derived(
+    playView !== null &&
+      radioAutoAtStart({
+        roam: playOrigin === 'roam' && playView.replay === undefined,
+        watching: playView.replay !== undefined || playView.autoplay === true,
+        mods: playView.mods,
+        initialAuto: roamInitialAuto,
+      }),
+  )
 
   function handleMenuSettings(): void {
     openSettings()
@@ -2409,6 +2421,7 @@
           modSettings={playView.modSettings}
           backgroundBytes={playView.backgroundBytes}
           replay={playView.replay !== undefined}
+          radioAutoAtStart={loaderRadioAutoAtStart}
           assembled={gameplayAssembled}
           initialStars={playLoaderInitialStars}
           starIdentity={playLoaderStarIdentity}
