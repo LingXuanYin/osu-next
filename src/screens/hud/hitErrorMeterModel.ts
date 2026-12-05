@@ -202,6 +202,7 @@ export class HitErrorFeed {
   private seen = 0
   private missTotal = 0
   private hitTotal = 0
+  private revertTotal = 0
 
   constructor(windows: readonly MeterWindow[]) {
     this.meter = new HitErrorMeterModel(windows)
@@ -210,6 +211,11 @@ export class HitErrorFeed {
   /** 失误计数（判定为失误、且会扣血的）：逐条累加，倒带不减。 */
   get misses(): number {
     return this.missTotal
+  }
+
+  /** #121：倒带（判定列表变短）的次数。血条据此收掉失误显示（`revertHealthDisplay`）。 */
+  get reverts(): number {
+    return this.revertTotal
   }
 
   /** 命中计数：逐条累加，倒带不减。 */
@@ -221,6 +227,7 @@ export class HitErrorFeed {
   feed(events: readonly FeedEvent[], nowMs: number, catchingUp: boolean): boolean {
     let changed = false
     if (events.length < this.seen) {
+      this.revertTotal++
       this.clear()
       this.seen = events.length
       changed = true

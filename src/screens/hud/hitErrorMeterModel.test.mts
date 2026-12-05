@@ -188,3 +188,18 @@ test('327 倒带（判定列表变短）：清线与缓冲，平均不动', () =
   assert.equal(f.meter.lines.length, 0)
   assert.equal(f.meter.average, before)
 })
+
+test('#121 倒带计数：判定列表每变短一次加一（血条据此收掉失误显示）；失误、命中计数照旧不减', () => {
+  const f = new HitErrorFeed(OSU_WINDOWS)
+  const events = [judgement(10), judgement(0, HitResult.Miss), judgement(30)]
+  f.feed(events, 0, false)
+  assert.equal(f.reverts, 0)
+  assert.equal(f.misses, 1)
+  f.feed(events.slice(0, 1), 100, false)
+  assert.equal(f.reverts, 1)
+  assert.equal(f.misses, 1)
+  f.feed(events.slice(0, 1), 200, false)
+  assert.equal(f.reverts, 1, '长度没变短不算')
+  f.feed([], 300, false)
+  assert.equal(f.reverts, 2)
+})

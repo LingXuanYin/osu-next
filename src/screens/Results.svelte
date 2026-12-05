@@ -714,9 +714,13 @@
             </div>
             {#if playedOnText !== null}<p class="played-on" data-testid="results-played-on">{playedOnText}</p>{/if}
             <!-- #87 D5：电台自动接过手的一局：统计只算手打段（混合）或整局是自动（纯自动），不入库。 -->
-            {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
-            <!-- #121：回退过的一局，同一个样子的小标签，跟在电台标签后面。 -->
-            {#if rewoundLabel !== null}<p class="radio-run" data-testid="results-rewound"><span class="radio-run-bar" aria-hidden="true"></span>{rewoundLabel}</p>{/if}
+            <!-- #121：回退过的一局，同一个样子的小标签，与电台标签排在同一行（页头高度不变，不压到评级牌）。 -->
+            {#if radioRunLabel !== null || rewoundLabel !== null}
+              <div class="radio-runs">
+                {#if radioRunLabel !== null}<p class="radio-run" data-testid="results-radio-run" data-kind={radioRun?.kind}><span class="radio-run-bar" aria-hidden="true"></span>{radioRunLabel}</p>{/if}
+                {#if rewoundLabel !== null}<p class="radio-run" data-testid="results-rewound"><span class="radio-run-bar" aria-hidden="true"></span>{rewoundLabel}</p>{/if}
+              </div>
+            {/if}
           </div>
         </section>
       {/if}
@@ -1160,11 +1164,18 @@
   }
 
   /* #87 D5：电台标签：左缘一道斜切色条（漫游的主色）+ 一行小字，标明这一页的统计只算手打段（混合）或整局是自动。不画框、不发光。 */
+  .radio-runs {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: calc(var(--k) * 16);
+    margin: calc(var(--k) * 8) 0 0;
+  }
+
   .radio-run {
     display: flex;
     align-items: center;
     gap: calc(var(--k) * 8);
-    margin: calc(var(--k) * 8) 0 0;
+    margin: 0;
     color: var(--text-primary);
     font-size: calc(var(--k) * 12.5);
     font-weight: var(--font-weight-semibold);
