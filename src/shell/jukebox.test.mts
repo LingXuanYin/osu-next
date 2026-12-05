@@ -3196,3 +3196,36 @@ test('#87 电台：还没放过电台就出来（漫游台只试听过），库�
   assert.equal(jb.currentTrack?.id, 'a')
   assert.equal(jb.getSnapshot().playing, true)
 })
+
+test('#120 电台缓冲转正的交叉淡化：试听占着时建好的电台元素不出声；fadeInRadio 现在就起播（兑现为真），之后试听放回不再重复起播、也不暂停它', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  jb.holdForPreview() // 缓冲中试听顶着
+  assert.equal(await jb.playRadio(track('roam:1', 0, 120_000), 30_000), true)
+  const el = host.elements.at(-1)!
+  assert.equal(el.playCalls, 0, '试听占着：只建元素，不出声')
+  assert.equal(await jb.fadeInRadio(280), true)
+  assert.equal(el.playCalls, 1)
+  assert.equal(jb.getSnapshot().playing, true)
+  jb.releaseFromPreview() // 试听淡出后停下、放回
+  await flush()
+  assert.equal(el.playCalls, 1, '放回不再起播一次')
+  assert.equal(el.pauseCalls, 0)
+  assert.equal(jb.getSnapshot().playing, true)
+})
+
+test('#120 fadeInRadio：起播被拒兑现为假；不在电台里、没有电台元素也为假', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  assert.equal(await jb.fadeInRadio(280), false, '不在电台里')
+  const { port } = radioPort()
+  jb.enterRadio(port)
+  assert.equal(await jb.fadeInRadio(280), false, '还没有电台元素')
+  jb.holdForPreview()
+  await jb.playRadio(track('roam:1'), 0)
+  host.elements.at(-1)!.nextPlayError = new DOMException('blocked', 'NotAllowedError')
+  assert.equal(await jb.fadeInRadio(280), false)
+  assert.equal(jb.getSnapshot().playing, false)
+})

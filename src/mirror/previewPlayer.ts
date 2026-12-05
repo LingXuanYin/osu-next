@@ -29,6 +29,8 @@ export interface PreviewPlayer {
   /** 点同一个集合停掉它，点另一个换过去。`loop`（#87 漫游电台缓冲时的顶替，Q8）：循环放，放完不结束试听。 */
   toggle(setId: number, url: string, options?: { readonly loop?: boolean }): Promise<void>
   stop(): void
+  /** #120：漫游电台缓冲转正时，正在试听的那一条在 `ms` 内线性淡出到无声，然后停下（同 `stop`）。没在试听是空操作。 */
+  fadeOut(ms: number): void
   /** #87：暂停 / 接着放正在试听的那一条（占用不放回：点唱机仍让着位）。没在试听是空操作。 */
   pause(): void
   resume(): void
@@ -48,7 +50,13 @@ export interface PreviewPlayerDeps {
   release(): void
   /** 试听音量（0..1，随主音量与音乐音量）。 */
   volume(): number
+  /** #120 淡出用的时钟与排程（毫秒）；缺省 `performance.now` 与 `setTimeout`，单测注入假的。 */
+  now?(): number
+  schedule?(fn: () => void, ms: number): void
 }
+
+/** #120 淡出每一步的间隔（毫秒，约一帧）。 */
+const FADE_STEP_MS = 16
 
 export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
   let playing: number | null = null
@@ -138,9 +146,31 @@ export function createPreviewPlayer(deps: PreviewPlayerDeps): PreviewPlayer {
     }
   }
 
+  const now = (): number => deps.now?.() ?? performance.now()
+  const schedule = (fn: () => void, ms: number): void => {
+    if (deps.schedule) deps.schedule(fn, ms)
+    else setTimeout(fn, ms)
+  }
+
+  function fadeOut(ms: number): void {
+    const el = audio
+    if (el === null) return
+    const from = el.volume
+    const startedAt = now()
+    const step = (): void => {
+      if (audio !== el) return // 淡出途中停了、换了别的试听：不再动
+      const k = ms <= 0 ? 1 : Math.min(1, (now() - startedAt) / ms)
+      el.volume = from * (1 - k)
+      if (k >= 1) stop()
+      else schedule(step, FADE_STEP_MS)
+    }
+    step()
+  }
+
   return {
     toggle,
     stop,
+    fadeOut,
     pause() {
       if (audio === null) return
       audio.pause()
