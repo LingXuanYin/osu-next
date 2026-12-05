@@ -259,6 +259,8 @@
         background?: BackgroundImage | null
         /** 30 号票：这是从排行榜点开的成绩详情页（不是刚打完的结算页）——没有「重试」。 */
         detail?: true
+        /** #50 D2：详情页上的是官方榜点开的 osu! 成绩（没有「回放」钮）。 */
+        onlineScore?: true
         /** #87 D5：电台自动接过手的漫游一局（混合 / 纯自动），结算页的标签与手打段的物件数。真人局与别的局不带。 */
         radioRun?: { readonly kind: 'mixed' | 'auto' | 'human'; readonly humanJudged: number; readonly total: number; readonly rewound?: boolean }
         /** #87 D4：结算页「下一张漫游谱面」走倒数、走完自动开（`keepAuto`：下一局电台自动开着）。不带 = 不倒数。 */
@@ -1663,7 +1665,7 @@
    * 没有「重试」（官方 `ResultsScreen.cs:211` 没有 player 就没有这个按钮）；「回放」走 `handleResultsWatchReplay`，所以先把这份回放记进 `lastPlay`（`kind: 'watch'`）。
    * 与刚打完一局的结算页一样锁住点唱机的选中、放开音轨控制（官方 `ResultsScreen.cs:45-47`；还在 `handleBackToSelect` / `handleToolbarHome`）。
    */
-  async function handleOpenScore(payload: { record: StoredScoreRecord; detail: ScoreDetail; setId: string; difficultyFilename: string; archive: BeatmapArchive | null }): Promise<void> {
+  async function handleOpenScore(payload: { record: StoredScoreRecord; detail: ScoreDetail; setId: string; difficultyFilename: string; archive: BeatmapArchive | null; online?: boolean }): Promise<void> {
     const { record, detail, setId, difficultyFilename, archive } = payload
     const beatmap = detail.beatmap
     // mods 以回放自带的为准（与看回放同一条约定，`ReplayPlayerLoader.cs:24-31`）；没有回放时取存档记下的。
@@ -1699,8 +1701,10 @@
       background: beatmap && archive && beatmap.backgroundFile ? resultsBackgroundOf(beatmap, getArchiveFile(archive, beatmap.backgroundFile)) : null,
       playTimeline: false,
       playedAt: record.playedAt,
-      beatmapMd5: record.beatmapMd5,
+      // #50 D2：官方成绩（选歌页官方榜点开）不带哈希：结算页据它取的是本机同谱面成绩（成绩轮播、个人最佳），官方成绩不在其中。
+      beatmapMd5: payload.online === true ? undefined : record.beatmapMd5,
       detail: true,
+      ...(payload.online === true ? { onlineScore: true as const } : {}),
       statsUnavailable:
         detail.kind === 'unavailable' ? (detail.judgementCounts === 'stored' ? statsUnavailableMessageCountsStored(detail.reason) : statsUnavailableMessage(detail.reason)) : undefined,
       judgementCountsStored: detail.judgementCounts === 'stored',
@@ -2432,6 +2436,7 @@
     mods={screen.mods}
     starRating={screen.starRating}
     canWatchReplay={screen.canWatchReplay}
+    onlineScore={screen.onlineScore === true}
     playTimeline={screen.playTimeline}
     playedAt={screen.playedAt}
     statsUnavailable={screen.statsUnavailable}

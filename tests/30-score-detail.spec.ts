@@ -18,6 +18,7 @@ import { collectPageErrors } from './helpers/pageErrors'
 import { clickUnlessSelected } from './helpers/songSelect43o'
 import { synthSoundDataUri } from '../src/skin/audio/wavSynth.ts'
 import { ScoreRank } from '../src/scoring/rank.ts'
+import zhScores from '../src/i18n/locales/zh/scores.ts'
 
 const CIRCLES = [
   { x: 256, y: 192, t: 1000 },
@@ -205,4 +206,273 @@ test('点进详情页：统计由回放重新算出（存档里写错的数不�
   expect(await page.evaluate(() => (window as unknown as { __owGameplayRuleset?: unknown }).__owGameplayRuleset)).toBeUndefined()
 
   expect(errors, '页面报错').toEqual([])
+})
+
+// ---- #50 D2：选歌页官方榜（范围「全球」）。全部用路由桩：`/api/osu/*`（同源中转）、`a.ppy.sh`（头像），不碰真实的 osu!。----
+// 桩的响应字段照 `SoloScoreInfo.cs` / `APIScoresCollection.cs`（`pinned-b11b274d`）写。
+
+const STUB_ME = { id: 7, username: 'StubPlayer', avatar_url: 'https://a.ppy.sh/7?1.png', statistics: { global_rank: 1234 }, is_supporter: false }
+const AVATAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#68a"/></svg>'
+
+function soloScore(id: number, user: { id: number; username: string }, totalScore: number, beatmapId: number) {
+  return {
+    id,
+    user_id: user.id,
+    beatmap_id: beatmapId,
+    ruleset_id: 0,
+    passed: true,
+    total_score: totalScore,
+    legacy_total_score: null,
+    accuracy: 0.9876,
+    max_combo: 3,
+    rank: 'S',
+    mods: [{ acronym: 'HD' }],
+    statistics: { great: 2, ok: 1 },
+    maximum_statistics: { great: 3 },
+    ended_at: '2026-11-30T12:00:00Z',
+    user: { id: user.id, username: user.username, avatar_url: `https://a.ppy.sh/${user.id}?1.png` },
+  }
+}
+
+function boardBody(beatmapId: number) {
+  return {
+    scores: [
+      soloScore(5001, { id: 11, username: 'TopPlayer' }, 1_000_000, beatmapId),
+      soloScore(5002, { id: 12, username: 'Second' }, 950_000, beatmapId),
+      soloScore(5003, { id: 13, username: 'Third' }, 900_000, beatmapId),
+    ],
+    score_count: 321,
+    user_score: { position: 57, score: soloScore(5999, { id: 7, username: 'StubPlayer' }, 812_345, beatmapId) },
+  }
+}
+
+interface BoardLog {
+  boardCalls: string[]
+}
+
+/** 启用态的假中转。`board` 决定谱面榜回什么（缺省照 `boardBody`）。 */
+async function installOnlineRelay(page: Page, board: (beatmapId: number) => { status: number; body: unknown } = (id) => ({ status: 200, body: boardBody(id) })): Promise<BoardLog> {
+  const log: BoardLog = { boardCalls: [] }
+  await page.route('**/api/osu/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/osu/status') return route.fulfill({ json: { enabled: true, clientId: '4242' } })
+    if (url.pathname === '/api/osu/v2/me') return route.fulfill({ json: STUB_ME })
+    const m = /^\/api\/osu\/v2\/beatmaps\/(\d+)\/scores$/.exec(url.pathname)
+    if (m) {
+      log.boardCalls.push(`${url.pathname}${url.search}`)
+      const reply = board(Number(m[1]))
+      return route.fulfill({ status: reply.status, json: reply.body })
+    }
+    return route.fulfill({ status: 404, json: { error: 'not_found' } })
+  })
+  await page.route('https://a.ppy.sh/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: AVATAR_SVG }))
+  return log
+}
+
+/** 一个谱面集，每个难度一个 `BeatmapID`（0 = 本地导入、没有在线 id）。 */
+function buildOnlineOsz(ids: readonly number[]): Buffer {
+  const wavDataUri = synthSoundDataUri({ durationMs: 4000, layers: [{ waveform: 'sine', freqHz: 440, weight: 1 }], volume: 0.05 })
+  const files: Record<string, Uint8Array> = { 'audio.wav': Uint8Array.from(Buffer.from(wavDataUri.slice('data:audio/wav;base64,'.length), 'base64')) }
+  ids.forEach((id, i) => {
+    const osu = buildOsu(`online-${i + 1}`, 930050).replace('BeatmapID:0', `BeatmapID:${id}`)
+    files[`d${i + 1}.osu`] = new TextEncoder().encode(osu)
+  })
+  return Buffer.from(zipSync(files))
+}
+
+/** 导入谱面；`signedIn` 时往账号库写一份已登录的会话（令牌与资料，同 `osuAccount.ts` 的存储形状），再刷新进选歌页、切到排行榜。 */
+async function openOnlineRanking(page: Page, ids: readonly number[], opts: { signedIn: boolean }): Promise<void> {
+  await gotoSongSelect(page)
+  await page.getByTestId('osz-file-input').setInputFiles({ name: 'online.osz', mimeType: 'application/octet-stream', buffer: buildOnlineOsz(ids) })
+  await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
+  if (opts.signedIn) {
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('osu-web-account', 1)
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains('auth')) req.result.createObjectStore('auth')
+        }
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+      const put = (key: string, value: unknown): Promise<void> =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction('auth', 'readwrite')
+          tx.objectStore('auth').put(value, key)
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      await put('token', { accessToken: 'acc-e2e', refreshToken: 'ref-e2e', expiresAt: Date.now() + 86_400_000 })
+      await put('me', { user: { id: 7, username: 'StubPlayer', avatarUrl: 'https://a.ppy.sh/7?1.png', globalRank: 1234, isSupporter: false }, fetchedAt: Date.now() })
+      db.close()
+    })
+  }
+  await reloadToSongSelect(page)
+  await page.getByTestId('beatmap-row').first().waitFor({ state: 'visible' })
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first())
+  await page.getByTestId('ranking-tab').click()
+}
+
+async function chooseGlobal(page: Page): Promise<void> {
+  await page.getByTestId('ranking-scope-dropdown').click()
+  await page.getByTestId('ranking-scope-dropdown-option-global').click()
+}
+
+test.describe('#50 D2 选歌页官方榜（路由桩）', () => {
+  test('中转未启用：排行榜没有范围切换，仍是静态的「本地」', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    // 不拦 `/api/osu/*`：纯静态托管上探测拿到构建里的 `{"enabled":false}`。
+    await openOnlineRanking(page, [75], { signedIn: false })
+    await expect(page.getByTestId('ranking-scope')).toBeVisible()
+    await page.waitForTimeout(2500) // 探测在空闲时发（最多等 2 s）
+    await expect(page.getByTestId('ranking-scope-dropdown')).toHaveCount(0)
+    await expect(page.getByTestId('ranking-scope')).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
+  test('启用但未登录：选「全球」显示登录提示，点它打开登录浮层；不发榜请求', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installOnlineRelay(page)
+    await openOnlineRanking(page, [75], { signedIn: false })
+    await chooseGlobal(page)
+    const prompt = page.getByTestId('score-online-sign-in')
+    await expect(prompt).toBeVisible()
+    await expect(prompt).toContainText(zhScores['scores.online.sign_in'])
+    await expect(page.getByTestId('score-sort')).toBeDisabled()
+    await prompt.click()
+    await expect(page.getByTestId('login-overlay')).toHaveAttribute('data-open', 'true')
+    expect(log.boardCalls).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('登录后：全球榜列出条目（名次、头像、玩家名、分数、准确率、连击、mods、评级）与「个人最好」；点官方条目打开详情页不崩、没有「回放」', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installOnlineRelay(page)
+    await openOnlineRanking(page, [75], { signedIn: true })
+    await chooseGlobal(page)
+    const list = page.getByTestId('score-list')
+    await expect(list.getByTestId('score-row')).toHaveCount(3)
+    await expect(list.getByTestId('score-username')).toHaveText(['TopPlayer', 'Second', 'Third'])
+    await expect(list.getByTestId('score-position')).toHaveText(['#1', '#2', '#3'])
+    await expect(list.getByTestId('score-total').first()).toHaveText('1,000,000')
+    await expect(list.getByTestId('score-accuracy').first()).toHaveText('98.76%')
+    await expect(list.getByTestId('score-combo').first()).toHaveText('3x')
+    await expect(list.getByTestId('score-mod').first()).toHaveText('HD')
+    await expect(list.getByTestId('score-rank').first()).toHaveAttribute('data-rank', 'SH')
+    await expect(list.locator('[data-testid="osu-avatar-img"]').first()).toHaveAttribute('src', 'https://a.ppy.sh/11?1.png')
+    const pb = page.getByTestId('score-personal-best')
+    await expect(pb).toBeVisible()
+    await expect(pb).toContainText('个人最好（第 57 名，共 321）')
+    await expect(pb.getByTestId('score-username')).toHaveText('StubPlayer')
+    await expect(pb.getByTestId('score-total')).toHaveText('812,345')
+    expect(log.boardCalls).toEqual(['/api/osu/v2/beatmaps/75/scores?type=global&mode=osu'])
+
+    // 右键官方条目：只有「Use these mods」（没有观看回放、删除）。
+    await list.getByTestId('score-row').first().click({ button: 'right' })
+    await expect(page.getByRole('menuitem')).toHaveText([zhScores['scores.menu.use_mods']])
+    await page.keyboard.press('Escape')
+
+    await list.getByTestId('score-row').first().click()
+    await expect(page.getByTestId('results')).toBeVisible()
+    await expect(page.getByTestId('results-score')).toHaveText('1,000,000')
+    await expect(page.getByTestId('results-replay')).toHaveCount(0)
+    await expect(page.getByTestId('results-band-unavailable')).toContainText(zhScores['scores.detail.reason_online_score'])
+    // 判定计数读官方的 statistics（great 2、ok 1）。
+    await expect(page.getByTestId('results-breakdown-count-great')).toHaveText('2')
+    await expect(page.getByTestId('results-breakdown-count-ok')).toHaveText('1')
+    await expect(page.getByTestId('playfield-stage')).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('没有 beatmapId 的难度（本地导入、未上架）：明确提示，不发请求', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installOnlineRelay(page)
+    await openOnlineRanking(page, [0], { signedIn: true })
+    await chooseGlobal(page)
+    const state = page.getByTestId('score-online-state')
+    await expect(state).toHaveAttribute('data-online-state', 'beatmapUnavailable')
+    await expect(state).toContainText(zhScores['scores.online.beatmap_unavailable_caption'])
+    await page.waitForTimeout(800)
+    expect(log.boardCalls).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('429：显示「暂时不可用」，不自动重试', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installOnlineRelay(page, () => ({ status: 429, body: { error: 'too_many_requests' } }))
+    await openOnlineRanking(page, [75], { signedIn: true })
+    await chooseGlobal(page)
+    const state = page.getByTestId('score-online-state')
+    await expect(state).toHaveAttribute('data-online-state', 'unavailable')
+    await expect(state).toContainText(zhScores['scores.online.unavailable'])
+    await page.waitForTimeout(3000)
+    expect(log.boardCalls.length).toBe(1)
+    // 429 那一下浏览器自己会记一条资源加载失败（不是产品代码写的）；其余一律不许有。
+    const networkLine = /Failed to load resource: the server responded with a status of 429/
+    expect(errors.filter((e) => !networkLine.test(e))).toEqual([])
+  })
+
+  test('快速翻谱面：全局选中停留不满 500 ms 的谱面一律不发榜请求，只有停下来的那张发一次', async ({ page }) => {
+    const errors = collectPageErrors(page)
+    const log = await installOnlineRelay(page)
+    // 在页面里按同一个时钟（`performance.now()`）记两件事：发出的榜请求、全局选中换成了谁（`data-global-diff-key`）。
+    // 「停留」量的是全局选中（官方在线榜跟的是全局谱面，`BeatmapLeaderboardWedge.cs:241-264`），它本身有选歌防抖（150 ms，`SongSelect.cs:63-69`）；
+    // 机器忙时全局选中可能在某一张上停满 500 ms，那一张发请求是对的，所以按停留时长判，不按次数硬卡。
+    await page.addInitScript(() => {
+      const g = globalThis as { __owD2Log?: { t: number; what: string }[] }
+      g.__owD2Log = []
+      const orig = window.fetch.bind(window)
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const m = /\/api\/osu\/v2\/beatmaps\/(\d+)\/scores/.exec(url)
+        if (m) g.__owD2Log!.push({ t: performance.now(), what: `req:${m[1]}` })
+        return orig(input, init)
+      }
+    })
+    await openOnlineRanking(page, [101, 102, 103, 104, 105, 106], { signedIn: true })
+    await chooseGlobal(page)
+    await expect(page.getByTestId('score-list').getByTestId('score-row')).toHaveCount(3)
+    expect(log.boardCalls.length).toBe(1)
+    await page.evaluate(() => {
+      const g = globalThis as { __owD2Log?: { t: number; what: string }[] }
+      const main = document.querySelector('[data-testid="song-select"]')!
+      g.__owD2Log!.push({ t: performance.now(), what: `sel:${main.getAttribute('data-global-diff-key')}` })
+      new MutationObserver(() => g.__owD2Log!.push({ t: performance.now(), what: `sel:${main.getAttribute('data-global-diff-key')}` })).observe(main, { attributes: true, attributeFilter: ['data-global-diff-key'] })
+    })
+    // 焦点离开范围下拉（↓ 在下拉上是展开菜单），交给选歌页的全局键位；再连按 5 次 ↓，每次间隔 250 ms：
+    // 长过选歌防抖（150 ms，每一下都落成全局选中），短过榜的停留门槛（500 ms）。间隔再短，选歌防抖自己就把 5 下并成一次，测不到榜的停留。
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    const firstVersion = await page.getByTestId('selected-version').textContent()
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press('ArrowDown')
+      await page.waitForTimeout(250)
+    }
+    await expect(page.getByTestId('selected-version')).not.toHaveText(firstVersion ?? '')
+    await page.waitForTimeout(1500)
+
+    const entries = await page.evaluate(() => (globalThis as { __owD2Log?: { t: number; what: string }[] }).__owD2Log!)
+    const start = entries.findIndex((e) => e.what.startsWith('sel:'))
+    const tail = entries.slice(start)
+    // 难度文件 dN.osu 的 BeatmapID 是 100 + N（`buildOnlineOsz`）。
+    const idOf = (key: string): string => String(100 + Number(/d(\d+)\.osu$/.exec(key)?.[1] ?? Number.NaN))
+    const spans: { id: string; from: number; to: number }[] = []
+    for (const e of tail) {
+      if (!e.what.startsWith('sel:')) continue
+      if (spans.length > 0) spans[spans.length - 1]!.to = e.t
+      spans.push({ id: idOf(e.what.slice(4)), from: e.t, to: Number.POSITIVE_INFINITY })
+    }
+    const requests = tail.filter((e) => e.what.startsWith('req:')).map((e) => ({ id: e.what.slice(4), t: e.t }))
+    const trace = `选中：${spans.map((s) => `${s.id}@${Math.round(s.from)}`).join(' ')}；请求：${requests.map((r) => `${r.id}@${Math.round(r.t)}`).join(' ')}`
+    expect(spans.length, `翻歌期间全局选中至少换了两次（否则没测到「快速翻」）。${trace}`).toBeGreaterThanOrEqual(3)
+    for (const r of requests) {
+      const span = spans.find((s) => s.from <= r.t && r.t < s.to)
+      expect(span?.id, `请求的就是当时的全局选中。${trace}`).toBe(r.id)
+      expect(r.t - span!.from, `请求前全局选中已停留 ≥ 500 ms（计时器容差 10 ms）。${trace}`).toBeGreaterThanOrEqual(490)
+    }
+    const passedQuickly = spans.slice(1, -1).filter((s) => s.to - s.from < 500).map((s) => s.id)
+    expect(requests.filter((r) => passedQuickly.includes(r.id)), `停留不满 500 ms 的谱面不发请求。${trace}`).toEqual([])
+    const last = spans[spans.length - 1]!
+    expect(requests.filter((r) => r.id === last.id), `停下来的那张发且只发一次。${trace}`).toHaveLength(1)
+    expect(errors).toEqual([])
+  })
 })

@@ -16,6 +16,7 @@
   import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
   import { t, metadataText } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { osuAccount } from '../../online/appAccount.ts'
   import { ListingStrings } from '../../i18n/strings/listing.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
@@ -159,6 +160,8 @@
   // ---- 过滤条件（调谐抽屉）：改动立即写进设置，之后补进来的卡用新条件；已上屏的卡不撤（只加不换） ----------------------------------
   let filters = $state<RoamFilters>(currentRoamFilters())
   let suggestion = $state<readonly [number, number] | null>(null)
+  /** #50 D2：建议里用上的官方 Best 条数（调谐抽屉那行说明只在登录且 > 0 时出现）。 */
+  let officialSamples = $state(0)
   let refillTimer: ReturnType<typeof setTimeout> | null = null
 
   function writeFilters(next: RoamFilters): void {
@@ -184,14 +187,28 @@
     }, 600)
   }
 
-  /** 自动星级：按本地成绩（当前模式、键数）算建议区间；开着且有建议时写进过滤条件。只读本地库，不联网。 */
+  /** 自动星级：按本地成绩（当前模式、键数）算建议区间；开着且有建议时写进过滤条件。#50 D2：登录后也读官方 Best（24 小时一拉，平时只读缓存）。 */
   async function refreshSuggestion(): Promise<void> {
-    suggestion = await suggestRoamStars()
+    const next = await suggestRoamStars()
+    suggestion = next.stars
+    officialSamples = next.officialSamples
     const patch = autoStarsPatch(filters, suggestion)
     if (patch !== null) writeFilters(sanitizeRoamFilters({ ...filters, stars: patch }))
   }
 
   const starRow = $derived(starRowOf(filters, suggestion))
+  const officialNote = $derived($osuAccount.phase === 'signedIn' && officialSamples > 0 ? t(RoamStrings.officialNote, { count: officialSamples }) : null)
+
+  // #50 D2：在漫游台上登录 / 退出（或登录在进漫游台之后才恢复好）：重算一次建议，画像吃上（或丢掉）官方 Best。
+  let lastAccountPhase = $osuAccount.phase
+  $effect(() => {
+    const phase = $osuAccount.phase
+    untrack(() => {
+      const was = lastAccountPhase
+      lastAccountPhase = phase
+      if (was !== phase && (phase === 'signedIn' || was === 'signedIn')) void refreshSuggestion()
+    })
+  })
   const tuning = $derived(tuningSummaryOf(filters))
 
   // 工具栏的 4 个模式图标切换漫游的模式（全局模式就是漫游台的模式）。
@@ -761,7 +778,7 @@
   </section>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
     <RoamHistoryDrawer
       entries={history}

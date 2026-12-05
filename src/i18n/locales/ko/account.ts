@@ -14,4 +14,5 @@ export default {
   'account.notice.denied': 'osu!에서 로그인이 취소되었습니다.',
   'account.notice.exchange_failed': '로그인 실패: osu!와 로그인을 완료하지 못했습니다. 다시 시도해 주세요.',
   'account.notice.session_expired': 'osu! 로그인이 만료되었습니다. 다시 로그인해 주세요.',
+  'account.refresh': '내 osu! 데이터 새로 고침',
 } satisfies TranslationTable

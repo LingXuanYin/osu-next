@@ -153,4 +153,5 @@ export default {
   'roam.stage.history_replay': '再玩一次',
   'roam.stage.mods_title': 'Mods',
   'roam.stage.mods_note': '与选歌页同一组 Mod；参数与预设在选歌页调。',
+  'roam.stage.official_note': '推荐也参考了你在 osu! 上的 {count} 条最好成绩。',
 } satisfies TranslationTable

@@ -8,6 +8,7 @@ import {
   USER_CACHE_TTL_MS,
   buildAuthorizeUrl,
   generateState,
+  parseUser,
   probeRelayStatus,
   readCallbackFragment,
   trustedAvatarUrl,
@@ -199,7 +200,7 @@ test('回调：state 对上 → 先抹 fragment，再换令牌、存令牌、取
   assert.equal(tokenCall.method, 'POST')
   assert.deepEqual(JSON.parse(tokenCall.body!), { code: 'c-1' })
   assert.equal(t.account.snapshot.phase, 'signedIn')
-  assert.deepEqual(t.account.snapshot.user, { id: 7, username: 'peppy-like', avatarUrl: 'https://a.ppy.sh/7?123.jpeg', globalRank: 1234 })
+  assert.deepEqual(t.account.snapshot.user, { id: 7, username: 'peppy-like', avatarUrl: 'https://a.ppy.sh/7?123.jpeg', globalRank: 1234, isSupporter: false })
   const stored = (await t.store.get('token')) as StoredToken
   assert.equal(stored.accessToken, 'acc-1')
   assert.equal(stored.refreshToken, 'ref-1')
@@ -404,4 +405,21 @@ test('用户资料里的头像不在官方头像域名 → avatarUrl 为 null（
   t.session.setItem(STATE_SESSION_KEY, 's1')
   await t.account.start('#osu_code=c&osu_state=s1')
   assert.equal(t.account.snapshot.user?.avatarUrl, null)
+})
+
+test('#50 D2：parseUser 读 is_supporter（官方 `APIUser.IsSupporter`）；缺失或不是 true 都当 false', () => {
+  assert.equal(parseUser({ ...ME, is_supporter: true })?.isSupporter, true)
+  assert.equal(parseUser({ ...ME, is_supporter: 'yes' })?.isSupporter, false)
+  assert.equal(parseUser(ME)?.isSupporter, false)
+})
+
+test('#50 D2：reloadUser 无视 TTL 重取 me（登录浮层的「刷新」）', async () => {
+  const t = setup()
+  await t.store.set('token', { accessToken: 'acc-1', refreshToken: 'ref-1', expiresAt: t.now() + 86_400_000 })
+  await t.store.set('me', { user: { id: 7, username: 'cached', avatarUrl: null, globalRank: null }, fetchedAt: t.now() })
+  await t.account.start('')
+  const before = t.relay.calls.filter((c) => c.url === '/api/osu/v2/me').length
+  await t.account.reloadUser()
+  assert.equal(t.relay.calls.filter((c) => c.url === '/api/osu/v2/me').length, before + 1)
+  assert.equal(t.account.snapshot.user?.username, 'peppy-like')
 })

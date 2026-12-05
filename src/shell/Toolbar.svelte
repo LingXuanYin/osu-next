@@ -52,6 +52,7 @@
   import { ListingStrings } from '../i18n/strings/listing.ts'
   import { AccountStrings } from '../i18n/strings/account.ts'
   import LoginOverlay from './LoginOverlay.svelte'
+  import { onLoginOverlayRequest } from './loginOverlayRequest.ts'
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
 
@@ -387,6 +388,10 @@
     loginOpen = open
     onLoginOpenChange?.(open)
   }
+  /** #50 D2：别处（选歌页官方榜的登录占位，官方 `LoginPlaceholder` → `login.Show()`）请求打开登录浮层。工具栏挡着（游玩等）时不开。 */
+  $effect(() => onLoginOverlayRequest(() => {
+    if (!blocked) setLoginOpen(true)
+  }))
   /** #31：谱面列表浮层（官方 `ToolbarBeatmapListingButton`，`ToolbarBeatmapListingButton.cs:14-23`）。 */
   function setListingOpen(open: boolean): void {
     if (listingOpen === open) return

@@ -10,4 +10,5 @@ export default {
   'roam.tab.basic': '基本',
   'roam.tab.history': '履歴',
   'roam.next.ready': '次のロームマップ',
+  'roam.stage.official_note': 'おすすめには osu! のベストスコア {count} 件も使っています。',
 } satisfies TranslationTable

@@ -210,8 +210,16 @@ test('48o 带判定计数的成绩，说明里不再说判定计数算不出来�
   assert.match(withCounts, /回放/, '原因照写')
 })
 
+test('#50 D2 官方成绩的说明：数值来自 osu!，不说「存档里记下的」', () => {
+  for (const message of [statsUnavailableMessage('onlineScore'), statsUnavailableMessageCountsStored('onlineScore')]) {
+    assert.doesNotMatch(message, /存档/)
+    assert.match(message, /来自 osu!/)
+  }
+  assert.match(statsUnavailableMessageCountsStored('replayMissing'), /存档里记下的/, '本地成绩照旧')
+})
+
 test('每种原因都有一句不一样的说明，点明各自的原因，而不是「看回放后可用」', () => {
-  const reasons: StatsUnavailableReason[] = ['beatmapMissing', 'replayMissing', 'resimFailed']
+  const reasons: StatsUnavailableReason[] = ['beatmapMissing', 'replayMissing', 'resimFailed', 'onlineScore']
   const messages = reasons.map(statsUnavailableMessage)
   assert.equal(new Set(messages).size, reasons.length)
   for (const message of messages) assert.ok(message.length > 0)
@@ -219,4 +227,25 @@ test('每种原因都有一句不一样的说明，点明各自的原因，而�
   assert.match(statsUnavailableMessage('beatmapMissing'), /谱面库/)
   assert.match(statsUnavailableMessage('replayMissing'), /回放数据找不到/)
   assert.match(statsUnavailableMessage('resimFailed'), /重新模拟失败/)
+  assert.match(statsUnavailableMessage('onlineScore'), /osu! 官方成绩/)
+})
+
+test('#50 D2 官方成绩（没有本地回放）：不读回放，原因是 onlineScore；判定计数读记录里照搬的官方计数', async () => {
+  let replayAsked = 0
+  const detail = await loadScoreDetail({
+    record: record({ id: 'online:4001', totalScore: 987_654, statistics: { Great: 2, Miss: 1 }, maximumStatistics: { Great: 3 } }),
+    loadBeatmap: async () => beatmap(),
+    getReplay: async () => {
+      replayAsked++
+      return replay()
+    },
+    noReplay: 'onlineScore',
+  })
+  assert.equal(replayAsked, 0)
+  assert.ok(detail.kind === 'unavailable')
+  assert.equal(detail.reason, 'onlineScore')
+  assert.equal(detail.judgementCounts, 'stored')
+  assert.equal(detail.state.totalScore, 987_654)
+  assert.equal(detail.state.scoreResultCounts.get(HitResult.Great), 2)
+  assert.equal(detail.beatmap?.metadata.title, 'detail')
 })

@@ -52,6 +52,8 @@ export interface OsuUser {
   /** 只会是 `https://a.ppy.sh/…`；别的地址一律 null，界面画占位。 */
   avatarUrl: string | null
   globalRank: number | null
+  /** #50 D2：osu!supporter（官方 `APIUser.IsSupporter`）。全球榜按 mods 过滤要它（`LeaderboardManager.cs:110-114`）。旧缓存没有这个字段，按 false 读。 */
+  isSupporter?: boolean
 }
 
 interface StoredUser {
@@ -180,7 +182,7 @@ export function parseUser(json: unknown): OsuUser | null {
   if (!isRecord(json) || typeof json.id !== 'number' || typeof json.username !== 'string') return null
   const stats = isRecord(json.statistics) ? json.statistics : {}
   const rank = typeof stats.global_rank === 'number' && Number.isFinite(stats.global_rank) ? stats.global_rank : null
-  return { id: json.id, username: json.username, avatarUrl: trustedAvatarUrl(json.avatar_url), globalRank: rank }
+  return { id: json.id, username: json.username, avatarUrl: trustedAvatarUrl(json.avatar_url), globalRank: rank, isSupporter: json.is_supporter === true }
 }
 
 export class OsuAccount {
@@ -306,6 +308,12 @@ export class OsuAccount {
     await this.#loadUser()
   }
 
+  /** #50 D2：登录浮层的「刷新」：无视 TTL 重取一次 `me`。没登录时空操作。 */
+  async reloadUser(): Promise<void> {
+    if (this.#token === null) return
+    await this.#loadUser()
+  }
+
   #loadUser(): Promise<void> {
     return (this.#userLoading ??= this.#fetchUser().finally(() => (this.#userLoading = null)))
   }
@@ -326,7 +334,7 @@ export class OsuAccount {
     if (gen === this.#generation) this.#set({ user })
   }
 
-  /** 经中转 GET 一个白名单里的 API 路径（`me`、`me/<mode>`），返回解析后的 JSON。 */
+  /** 经中转 GET 一个白名单里的 API 路径（`osuRelayProtocol.ts` 的 `checkApiQuery`），返回解析后的 JSON。 */
   async apiGet(path: string): Promise<unknown> {
     let token = this.#token
     if (token === null) throw new SignedOutError()

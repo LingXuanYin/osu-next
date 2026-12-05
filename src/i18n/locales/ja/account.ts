@@ -14,4 +14,5 @@ export default {
   'account.notice.denied': 'osu! でログインがキャンセルされました。',
   'account.notice.exchange_failed': 'ログインに失敗しました：osu! とのログインを完了できませんでした。もう一度お試しください。',
   'account.notice.session_expired': 'osu! のログインの有効期限が切れました。もう一度ログインしてください。',
+  'account.refresh': 'osu! のデータを更新',
 } satisfies TranslationTable

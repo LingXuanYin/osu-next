@@ -126,6 +126,9 @@
     starRating?: number | null
     /** 本局能不能重看：录下了回放（真人游玩），或是重看 / autoplay 进入的（裁定 8）。没有时「回放」不可用。 */
     canWatchReplay?: boolean
+    /** #50 D2：从选歌页官方榜点开的 osu! 成绩。本机没有、也取不到它的回放（中转不放回放下载），底栏不放「回放」钮。
+     *  官方这里是 `ReplayDownloadButton`，成绩没有回放时显示为不可用（`ReplayDownloadButton.cs`）；本站永远不会有，干脆不放。 */
+    onlineScore?: boolean
     /** 底栏「回放」：重看本局的回放（真人局是刚录下的那份，重看局是同一份，autoplay 局是重开一局；由 `App.svelte` 负责）。 */
     onWatchReplay?: () => void
     /** 底栏「重试」：照官方重开同一类局。实况走选歌页的同一条开局路径（并写最近游玩时间）；重看与 autoplay 再看一遍、不写（由 `App.svelte` 负责）。缺省时不可用。 */
@@ -178,6 +181,7 @@
     mods = [],
     starRating = null,
     canWatchReplay = false,
+    onlineScore = false,
     onWatchReplay,
     onRetry,
     onQuickRetry,
@@ -865,6 +869,7 @@
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
     <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
     <div class="bb-right">
+      {#if !onlineScore}
       <button
         type="button"
         class="bottom-button bb-replay"
@@ -876,6 +881,7 @@
         use:osuAnimatedButton
         onclick={() => onWatchReplay?.()}><span class="bb-face"><span class="bb-bar" aria-hidden="true"></span><span class="bb-hover" aria-hidden="true"></span><span class="bb-content"><svg class="bb-icon" data-testid="results-replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 2.5 13 8 4.5 13.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span class="bb-label">{t(ResultsStrings.replay)}</span>{#if replayHint}<span class="bb-key" aria-hidden="true">{replayHint}</span>{/if}</span></span></button
       >
+      {/if}
       <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
       {#if onRetry !== undefined}
         <button

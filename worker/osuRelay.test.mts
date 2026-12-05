@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { handleOsuRelay, type RelayEnv } from './osuRelay.ts'
+import { OSU_API_VERSION } from '../src/online/osuRelayProtocol.ts'
 
 const SITE = 'https://site.example'
 const ENV: RelayEnv = { OSU_CLIENT_ID: '4242', OSU_CLIENT_SECRET: 'sekrit-value-xyz' }
@@ -214,14 +215,15 @@ test('v2 白名单：me 与 me/<mode> 转发，原样透传 Bearer；查询串�
     assert.equal(up.url, `https://osu.ppy.sh/api/v2/${path}`)
     assert.equal(up.method, 'GET')
     assert.equal(up.redirect, 'manual', '不跟随上游的跳转')
-    assert.deepEqual(Object.keys(up.headers).sort(), ['accept', 'authorization'])
+    assert.deepEqual(Object.keys(up.headers).sort(), ['accept', 'authorization', 'x-api-version'])
     assert.equal(up.headers.authorization, `Bearer ${TOKEN}`)
+    assert.equal(up.headers['x-api-version'], OSU_API_VERSION)
   }
 })
 
 test('v2 白名单外一律 404，不做通用代理', async () => {
   const f = fakeFetch()
-  for (const path of ['', 'users/2', 'me/', 'me/catch', 'me/osu/extra', 'me%2Fosu', 'beatmaps/1/scores', 'me/../users/2', 'ME', 'me/fruits/../../friends']) {
+  for (const path of ['', 'users/2', 'me/', 'me/catch', 'me/osu/extra', 'me%2Fosu', 'beatmaps/1/scores/extra', 'beatmaps/1', 'users/2/scores/firsts', 'users/2/scores/pinned', 'users/2/scores', 'users/me/scores/best', 'me/../users/2', 'ME', 'me/fruits/../../friends']) {
     const res = await handleOsuRelay(sameOrigin(`/api/osu/v2/${path}`, { headers: { Authorization: `Bearer ${TOKEN}` } }), ENV, f.fn)
     assert.equal(res?.status, 404, path)
   }
@@ -286,4 +288,102 @@ test('令牌、授权码、secret 不出现在任何日志调用里', async () =
   }
   const all = logged.join('\n')
   for (const secret of [TOKEN, REFRESH, CODE, ENV.OSU_CLIENT_SECRET!]) assert.ok(!all.includes(secret), `日志里出现了 ${secret}`)
+})
+
+// ---- #50 D2：成绩路由（`users/{id}/scores/best|recent`、`beatmaps/{id}/scores`）。id 与查询值逐项校验，不合法的整请求 400。----
+
+async function apiCall(pathAndQuery: string, f = fakeFetch(() => Response.json({ scores: [] }))): Promise<{ res: Response | null; f: ReturnType<typeof fakeFetch> }> {
+  const res = await handleOsuRelay(sameOrigin(`/api/osu/v2/${pathAndQuery}`, { headers: { Authorization: `Bearer ${TOKEN}` } }), ENV, f.fn)
+  return { res, f }
+}
+
+test('成绩路由：合法的路径与查询原样转给上游（只带放行的参数），带服务端固定的 x-api-version', async () => {
+  const cases: [string, string][] = [
+    ['users/2/scores/best?mode=osu&limit=100', 'https://osu.ppy.sh/api/v2/users/2/scores/best?mode=osu&limit=100'],
+    ['users/12345/scores/best?mode=mania&limit=1&offset=0&legacy_only=0', 'https://osu.ppy.sh/api/v2/users/12345/scores/best?mode=mania&limit=1&offset=0&legacy_only=0'],
+    ['users/7/scores/recent?mode=fruits&limit=50&include_fails=1', 'https://osu.ppy.sh/api/v2/users/7/scores/recent?mode=fruits&limit=50&include_fails=1'],
+    ['users/7/scores/recent', 'https://osu.ppy.sh/api/v2/users/7/scores/recent'],
+    ['beatmaps/75/scores?mode=taiko&type=global', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=taiko&type=global'],
+    ['beatmaps/75/scores?mode=osu&type=global&mods[]=HD&mods[]=DT&legacy_only=1', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=osu&type=global&mods%5B%5D=HD&mods%5B%5D=DT&legacy_only=1'],
+    ['beatmaps/75/scores?mode=mania&mods%5B%5D=4K&mods%5B%5D=NM', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=mania&mods%5B%5D=4K&mods%5B%5D=NM'],
+    // 官方三位的缩写：`ManiaModKey10`（10K）、`ModScoreV2`（SV2）。
+    ['beatmaps/75/scores?mode=mania&mods[]=10K&mods[]=SV2', 'https://osu.ppy.sh/api/v2/beatmaps/75/scores?mode=mania&mods%5B%5D=10K&mods%5B%5D=SV2'],
+  ]
+  for (const [path, upstream] of cases) {
+    const { res, f } = await apiCall(path)
+    assert.equal(res?.status, 200, path)
+    assert.equal(f.calls.length, 1, path)
+    assert.equal(f.calls[0]!.url, upstream, path)
+    assert.equal(f.calls[0]!.headers['x-api-version'], OSU_API_VERSION)
+  }
+})
+
+test('x-api-version 由服务端固定：浏览器传来的值不认，上游只看到中转自己的', async () => {
+  const f = fakeFetch(() => Response.json({ scores: [] }))
+  const req = sameOrigin('/api/osu/v2/beatmaps/75/scores?mode=osu', { headers: { Authorization: `Bearer ${TOKEN}`, 'x-api-version': '20190101' } })
+  const res = await handleOsuRelay(req, ENV, f.fn)
+  assert.equal(res?.status, 200)
+  assert.equal(f.calls[0]!.headers['x-api-version'], OSU_API_VERSION)
+  assert.match(OSU_API_VERSION, /^\d{8}$/)
+})
+
+test('成绩路由的 id：只认不带前导零、符号、编码的十进制正整数，否则 404，不发上游', async () => {
+  for (const id of ['0', '01', '-1', '+1', '1.0', '1e3', '%31', '0x10', '%201', 'abc', '99999999999999999999', '']) {
+    for (const path of [`users/${id}/scores/best`, `beatmaps/${id}/scores`]) {
+      const { res, f } = await apiCall(path)
+      assert.equal(res?.status, 404, path)
+      assert.equal(f.calls.length, 0, path)
+    }
+  }
+})
+
+test('成绩路由的查询值逐项校验：不合法、重复、未知参数的整请求 400，不悄悄丢掉，不发上游', async () => {
+  const bad = [
+    'users/2/scores/best?mode=catch',
+    'users/2/scores/best?mode=OSU',
+    'users/2/scores/best?mode=',
+    'users/2/scores/best?limit=0',
+    'users/2/scores/best?limit=101',
+    'users/2/scores/best?limit=1.5',
+    'users/2/scores/best?limit=010',
+    'users/2/scores/best?limit=-1',
+    'users/2/scores/best?offset=-1',
+    'users/2/scores/best?offset=01',
+    'users/2/scores/best?offset=x',
+    'users/2/scores/best?legacy_only=2',
+    'users/2/scores/best?legacy_only=true',
+    'users/2/scores/best?include_fails=1',
+    'users/2/scores/best?mode=osu&mode=taiko',
+    'users/2/scores/best?key=leak',
+    'users/2/scores/recent?include_fails=yes',
+    'users/2/scores/recent?type=global',
+    'beatmaps/75/scores?type=country',
+    'beatmaps/75/scores?type=friend',
+    'beatmaps/75/scores?limit=50',
+    'beatmaps/75/scores?offset=0',
+    'beatmaps/75/scores?mods[]=hd',
+    'beatmaps/75/scores?mods[]=HDDT',
+    'beatmaps/75/scores?mods[]=H',
+    // 解码后是字面的 `%48D`（`%25` 是 `%`）：百分号不在缩写字符里。直接写 `%48D` 会被 URLSearchParams 解成 `HD`，那是合法的 HD。
+    'beatmaps/75/scores?mods[]=%2548D',
+    'beatmaps/75/scores?mods[]=hd1',
+    'beatmaps/75/scores?mods[]=10KK',
+    'beatmaps/75/scores?mods[]=',
+    'beatmaps/75/scores?mods[]=HD&mods[]=HD',
+    'beatmaps/75/scores?mods=HD',
+    `beatmaps/75/scores?${Array.from({ length: 17 }, (_, i) => `mods[]=${String.fromCharCode(65 + i)}A`).join('&')}`,
+  ]
+  for (const path of bad) {
+    const { res, f } = await apiCall(path)
+    assert.equal(res?.status, 400, path)
+    assert.deepEqual(await res!.json(), { error: 'invalid_query' }, path)
+    assert.equal(f.calls.length, 0, path)
+  }
+})
+
+test('成绩路由的上游 429 / 5xx 原样回给浏览器（客户端据此显示「暂时不可用」）', async () => {
+  for (const status of [429, 500, 503]) {
+    const { res } = await apiCall('beatmaps/75/scores?mode=osu', fakeFetch(() => Response.json({ error: 'x' }, { status })))
+    assert.equal(res?.status, status)
+  }
 })

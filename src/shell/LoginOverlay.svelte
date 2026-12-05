@@ -14,6 +14,7 @@
   //   · 每种状态下都有一句隐私说明（官方没有）。
   import { untrack } from 'svelte'
   import { osuAccount, beginOsuSignIn } from '../online/appAccount.ts'
+  import { osuApi } from '../online/appOsuApi.ts'
   import { t } from '../i18n/index.ts'
   import { AccountStrings } from '../i18n/strings/account.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
@@ -113,6 +114,15 @@
     return () => observer.disconnect()
   })
 
+  let refreshing = $state(false)
+  function refreshOnlineData(): void {
+    if (refreshing) return
+    refreshing = true
+    void Promise.all([osuAccount.reloadUser(), osuApi.refresh()])
+      .catch((error: unknown) => console.error('[osu account] refresh failed', error))
+      .finally(() => (refreshing = false))
+  }
+
   const rankText = $derived(user?.globalRank != null ? `#${user.globalRank.toLocaleString('en-US')}` : '-')
 </script>
 
@@ -144,6 +154,10 @@
               <span class="lo-rank-value">{rankText}</span>
             </div>
           </div>
+          <!-- #50 D2：「刷新」（官方没有）：无视缓存时长重取资料与已缓存模式的官方 Best（`osuApi.ts`）。拉取本身仍受每分钟限速。 -->
+          <button type="button" class="lo-button" data-testid="login-refresh" disabled={refreshing} onclick={refreshOnlineData} use:hoverClickSounds={{ tag: 'login-refresh' }}>
+            {t(AccountStrings.refresh)}
+          </button>
           <button type="button" class="lo-button" data-testid="login-sign-out" onclick={() => void osuAccount.signOut()} use:hoverClickSounds={{ tag: 'login-sign-out' }}>
             {t(AccountStrings.signOut)}
           </button>
@@ -221,8 +235,13 @@
     background: var(--accent-strong);
   }
 
-  .lo-button:hover {
+  .lo-button:hover:not(:disabled) {
     filter: brightness(1.15);
+  }
+
+  .lo-button:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
 
   .lo-button:focus-visible,

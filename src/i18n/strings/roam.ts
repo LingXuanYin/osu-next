@@ -184,6 +184,8 @@ export const RoamStrings = {
   addTagPlaceholder: msg('roam.stage.add_tag_placeholder', 'a tag, then Enter'),
   removeTag: msg('roam.stage.remove_tag', 'Remove tag {tag}'),
   tuningNote: msg('roam.stage.tuning_note', 'Saved right away; applies from the next beatmap.'),
+  /** #50 D2：登录且官方 Best 进了画像时，调谐抽屉里的一行说明（自写）。 */
+  officialNote: msg('roam.stage.official_note', 'Recommendations also draw on {count} of your osu! best scores.'),
   /** #87 PR-C：漫游台调谐抽屉底部的镜像提示（谱面列表顶部那条的短版：点名镜像、非官方、看得到搜索词与 IP）。 */
   stageNotice: msg('roam.stage.notice', 'Beatmaps come from {mirrors}, unofficial third-party mirrors not run by osu! or ppy. They see your search text and IP address.'),
   historyReplay: msg('roam.stage.history_replay', 'Play again'),

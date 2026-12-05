@@ -14,4 +14,5 @@ export default {
   'account.notice.denied': '已在 osu! 取消登录。',
   'account.notice.exchange_failed': '登录失败：没能和 osu! 完成登录，请重试。',
   'account.notice.session_expired': 'osu! 登录已过期，请重新登录。',
+  'account.refresh': '刷新我的 osu! 数据',
 } satisfies TranslationTable
