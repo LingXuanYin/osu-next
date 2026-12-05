@@ -26,6 +26,18 @@ export function radioAutoAvailability(input: { readonly roam: boolean; readonly 
   return 'available'
 }
 
+/** #87 失焦交给电台自动的判据：只有窗口本身的 `blur` 算失焦。`Gameplay` 的监听挂在 window 的捕获阶段（先于输入层补发的松开），
+ *  页面里任何元素失焦（焦点从按钮挪到舞台）也会经过它，那不是失焦。 */
+export function isWindowBlur(target: EventTarget | null, win: EventTarget): boolean {
+  return target === win
+}
+
+/** #139：游玩开局时交不交给电台自动（只在电台自动可用的漫游实况局）：漫游里选了 AT（`initialAuto`），或开局时窗口已经没有焦点——
+ *  失焦只有 `blur` 边沿，放行到挂上监听之间失焦就收不到，开局补查一次等同一次失焦。 */
+export function radioAutoOnStart(input: { readonly availability: RadioAutoAvailability; readonly initialAuto: boolean; readonly windowFocused: boolean }): boolean {
+  return input.availability === 'available' && (input.initialAuto || !input.windowFocused)
+}
+
 /** #134：这一局开局时输入归电台自动——漫游的一局、电台自动可用、开局就交给自动（`Gameplay` 开局 `engageRadioAuto` 的同一判据：
  *  `initialAuto` 只在有裁决、即 `available` 的局里生效）。过渡屏据此不等窗口焦点（`playerLoaderRules.ts` 的 `windowActiveRequiredFor`）。 */
 export function radioAutoAtStart(input: { readonly roam: boolean; readonly watching: boolean; readonly mods: readonly string[]; readonly initialAuto: boolean }): boolean {

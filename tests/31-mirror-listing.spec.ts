@@ -1750,6 +1750,48 @@ test.describe('谱面列表（#31）', () => {
     expect(errors).toEqual([])
   })
 
+  // 窗口失焦才交给电台自动：页面里的元素失焦（捕获阶段在 window 上也收得到）不算。按钮有焦点时点舞台，焦点从按钮挪走、窗口仍有焦点：
+  // 仍是真人（提示条不出现）；随后窗口真的失焦，照旧交给自动。
+  test('#87 电台自动：页面内元素失焦不切自动，窗口真的失焦才切', { tag: '@gpu' }, async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const set = ROAM_AUTO_SETS[0]!
+    const fake = await installFakeMirror(page, [set], new URL(baseURL!).origin)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(set.id), { timeout: 20_000 })
+    await page.getByTestId('roam-start').click()
+    await parkPointerOffLoaderColumn(page)
+    const gameplay = page.getByTestId('gameplay')
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+    const hint = page.getByTestId('radio-auto-hint')
+    await expect(hint, '手打局电台自动关着').toHaveCount(0)
+    // 页面里一个有焦点的按钮（哪个按钮都一样：它失焦时 window 的捕获阶段都收得到）。
+    expect(
+      await page.evaluate(() => {
+        const button = document.createElement('button')
+        button.textContent = 'focus probe'
+        button.style.cssText = 'position:fixed;left:0;top:0;opacity:0.01'
+        document.body.appendChild(button)
+        button.focus()
+        return document.activeElement === button
+      }),
+    ).toBe(true)
+    const box = (await gameplay.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    expect(await page.evaluate(() => document.activeElement?.nodeName), '焦点离开了按钮').not.toBe('BUTTON')
+    await page.waitForTimeout(500)
+    expect(await focusProbe(page), '窗口一直有焦点').toEqual({ focused: true, hidden: false })
+    expect(await hint.count(), '元素失焦不切电台自动').toBe(0)
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing')
+    // 窗口真的失焦：交给自动。
+    await moveFocusAway(page)
+    await expect(hint).toBeVisible()
+    await expect(gameplay).toHaveAttribute('data-play-state', 'playing')
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   // #87 D4：倒数（或 Enter）开的下一张还在下载时离开结算页、自己在漫游台上开局：这一局是真人局，不沿用「下一局电台自动开着」。
   test('#87 电台自动打完、下一张还在下载时返回漫游台自己开局：开的是真人局', { tag: '@gpu' }, async ({ page, baseURL }) => {
     test.setTimeout(120_000)
