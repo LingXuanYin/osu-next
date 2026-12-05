@@ -4,8 +4,8 @@
 // 旧 `Skin` 没有谁引用之后才被终结器释放（`Skin.cs:335-339`）——不会在换的那一刻释放。本站照此：新一套已经被渲染器提交、并且至少过了一个渲染帧之后，才销毁旧套。
 // 不改 `acquirePixiApp` 归还时对渲染器托管纹理的整体卸载（141），那仍是兜底。
 
-import { Texture } from 'pixi.js'
-import { decodeImageElement } from '../../skin/loadImageTexture.ts'
+import type { Texture } from 'pixi.js'
+import { decodeImageElement, skinTextureFromImage } from '../../skin/loadImageTexture.ts'
 
 /** 换套之后等几个渲染帧再销毁旧套。提交发生在两帧之间（微任务里），渲染器的提交在同一个同步段里把显示对象换成新套；
  *  之后至少要有一帧用新套画完，旧纹理才确定不再被任何显示对象引用：第一个回调可能排在那一帧的渲染之前，所以数两帧。 */
@@ -72,7 +72,7 @@ export class TextureOwner implements OwnedTextureScope {
     return this.track(texture, false)
   }
 
-  readonly loadImage = async (url: string): Promise<Texture> => this.track(Texture.from(await decodeImageElement(url)))
+  readonly loadImage = async (url: string): Promise<Texture> => this.track(skinTextureFromImage(await decodeImageElement(url)))
 
   /** 这一套名下的懒取：同一个 `key` 只加载一次，失败不缓存。 */
   once<T>(key: string, load: () => Promise<T>): Promise<T> {

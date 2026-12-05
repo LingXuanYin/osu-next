@@ -28,7 +28,8 @@
 //    修复轮 3 把贴图强行拉伸进固定盒子的做法），这条路径同样需要 `getSkinTextureScale` 做
 //    @2x 折算，只是不需要 `getSkinCatcherVisual` 那套帧序列探测。
 
-import { Texture } from 'pixi.js'
+import type { Texture } from 'pixi.js'
+import { skinTextureFromImage } from '../../skin/loadImageTexture.ts'
 import { currentSkin, onSkinChanged, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { retireTextureSet, TextureOwner, type DisposableTextureSet, type LazyTextureSet, type OwnedTextureScope } from '../shared/textureSetRetirement.ts'
@@ -68,7 +69,7 @@ export class CatchSkinTextures implements DisposableTextureSet, LazyTextureSet {
     }
 
     const promise = decodeImage(url).then((img) => {
-      const texture = this.#owner.track(Texture.from(img))
+      const texture = this.#owner.track(skinTextureFromImage(img))
       // 销毁之后才解完的（发起方还拿着它）不再记进这一套。
       if (!this.#owner.disposed) this.#resolved.set(elementName, texture)
       return texture
@@ -98,7 +99,7 @@ export class CatchSkinTextures implements DisposableTextureSet, LazyTextureSet {
     const promise = (async (): Promise<CatcherVisual | null> => {
       const frameUrls = this.skin.getAnimationFrameUrls(elementName)
       if (frameUrls.length > 0) {
-        const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => this.#owner.track(Texture.from(img)))))
+        const frames = await Promise.all(frameUrls.map((url) => decodeImage(url).then((img) => this.#owner.track(skinTextureFromImage(img)))))
         const scale = this.skin.getTextureScale(`${elementName}-0`) ?? 1
         return { frames, scale }
       }
