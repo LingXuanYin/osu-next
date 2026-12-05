@@ -346,6 +346,11 @@
   import type { ScoreSortMode } from '../scores/scoreSort.ts'
   import type { StoredScoreRecord } from '../scores/types.ts'
   import LeaderboardPanel from '../scores/LeaderboardPanel.svelte'
+  // #50 D2：官方榜（范围「全球」）。状态机与卡片记录在 `src/online/onlineLeaderboard.ts`，请求与缓存在 `src/online/osuApi.ts`。
+  import { osuAccount } from '../online/appAccount.ts'
+  import { leaderboardScope, osuApi, type LeaderboardScope } from '../online/appOsuApi.ts'
+  import { boardModsOf, createBoardController, isOnlineRecord, onlineRecordOf, type BoardState, type LeaderboardRecord, type OnlineBoardView } from '../online/onlineLeaderboard.ts'
+  import { requestLoginOverlay } from '../shell/loginOverlayRequest.ts'
   // 35 号票：删除谱面集的二次确认——票面明确要求复用这一个组件、不改它的交互形状（42 号票以后
   // 才会统一改成官方的「按住确认」）。`dangerous` 传 `true`，与「清空本地成绩」的
   // 确认框走同一条"按住 500ms"交互，理由相同：都是不可逆的破坏性操作。
@@ -430,6 +435,8 @@
     onOpenScore: (payload: {
       record: StoredScoreRecord
       detail: ScoreDetail
+      /** #50 D2：从官方榜点开的 osu! 成绩（没有本地回放，结算页不取本地同谱面成绩）。 */
+      online?: boolean
       /** 同 `onStart` 的 `setId`/`difficultyFilename`/`archive`——见那边的头注释。归档读不到时为 `null`。 */
       setId: string
       difficultyFilename: string
@@ -2777,6 +2784,68 @@
     return selectedModsFilter ? filterScoresBySelectedMods(listed, activeMods) : listed
   })
 
+  // ---- #50 D2：官方榜（范围「全球」）----------------------------------------------------------------------------------
+  // 范围下拉只在中转启用（探测成功）时出现；没启用时范围仍是静态的「本地」文字（同 #128 之前）。
+  const relayEnabled = $derived($osuAccount.phase !== 'unknown' && $osuAccount.phase !== 'disabled')
+  const onlineScope = $derived(relayEnabled && $leaderboardScope === 'global')
+  /** 官方 `ScopeDropdown` 的两项（本站只做本地与全球，理由见 `appOsuApi.ts` 的 `leaderboardScope`）。 */
+  const SCOPE_OPTIONS: readonly { value: LeaderboardScope; readonly label: string }[] = [
+    {
+      value: 'local',
+      get label() {
+        return t(SongSelectStrings.scopeLocal)
+      },
+    },
+    {
+      value: 'global',
+      get label() {
+        return t(ScoresStrings.scopeGlobal)
+      },
+    },
+  ]
+  let boardState = $state<BoardState>({ kind: 'hidden' })
+  const board = createBoardController({
+    fetch: (query) => osuApi.beatmapScores(query),
+    peek: (query) => osuApi.peekBeatmapScores(query),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+    onState: (state) => (boardState = state),
+  })
+  $effect(() => {
+    const row = globalSelected
+    if (!onlineScope || detailsTab !== 'ranking' || row === null) {
+      untrack(() => board.dispose())
+      return
+    }
+    const input = {
+      phase: $osuAccount.phase,
+      supporter: $osuAccount.user?.isSupporter === true,
+      beatmapId: row.diff.beatmapId,
+      mode: row.diff.mode,
+      mods: boardModsOf(selectedModsFilter, activeMods),
+    }
+    untrack(() => board.update(input))
+  })
+  $effect(() => () => board.dispose())
+
+  /** 官方榜的卡片记录与个人最好：谱面身份取全局选中的这份难度（官方把在线成绩挂到当前谱面上，`LeaderboardManager.cs:131-136`）。 */
+  const onlineView = $derived.by((): { view: OnlineBoardView; records: LeaderboardRecord[] } | null => {
+    if (!onlineScope) return null
+    const row = globalSelected
+    const state = boardState
+    if (state.kind !== 'list' || row === null) return { view: { state, personalBest: null }, records: [] }
+    const diff = { beatmapMd5: row.diff.beatmapMd5, mode: row.diff.mode, title: row.diff.title, titleUnicode: row.diff.titleUnicode, artist: row.diff.artist, artistUnicode: row.diff.artistUnicode, version: row.diff.version }
+    const ownId = state.userScore?.score.id ?? null
+    const records = state.scores.map((score, index) => onlineRecordOf(score, diff, { position: index + 1, own: score.id === ownId }))
+    const pb = state.userScore
+    const personalBest = pb ? { record: onlineRecordOf(pb.score, diff, { position: pb.position, own: true }), position: pb.position, total: state.scoreCount } : null
+    return { view: { state, personalBest }, records }
+  })
+
+  function selectScope(scope: LeaderboardScope): void {
+    leaderboardScope.set(scope)
+  }
+
   /** 43i（D73）：切换「Selected Mods」开关。官方 `BeatmapLeaderboardWedge.cs:195-197` 是
    *  `FilterBySelectedMods.BindValueChanged(_ => RefetchScores())`——本仓的"取成绩"是从内存里的
    *  `allScores` 重算 `listedScores`，所以真正的动作只有落盘开关状态；重取本身随
@@ -3177,7 +3246,7 @@
 
   /** 点一条历史成绩：排行榜只列同 md5 的成绩，所以 `selected.diff` 就是这条成绩的谱面；把「怎么读谱面、怎么读回放」交给 `loadScoreDetail`
    *  重新模拟，结果交给 `App.svelte` 开详情页。回放本体是单独一个 store（`replays`），列表里的 `StoredScoreRecord` 不带它。 */
-  async function handleOpenScore(record: StoredScoreRecord): Promise<void> {
+  async function handleOpenScore(record: LeaderboardRecord): Promise<void> {
     // D223：入口取一次全局选中的那一行，函数体只读 `row`。下面有 `await`（归档、难度文件、回放），读取期间用户可能点了别的难度、全局落定，
     // 每个 `await` 之后再读 `globalSelected` 会拿新难度的归档与难度文件去配旧成绩的回放。
     const row = globalSelected
@@ -3192,8 +3261,10 @@
           return handle ? await handle.load() : null
         },
         getReplay: () => getReplay(scoreStore, record.id),
+        // #50 D2：官方成绩没有本地回放（官方点开在线成绩是进结算页，`SongSelect.cs:1158-1167`；扩展统计要回放）：详情页走「统计不可用」，没有「回放」钮。
+        ...(isOnlineRecord(record) ? { noReplay: 'onlineScore' as const } : {}),
       })
-      onOpenScore({ record, detail, setId: row.set.id, difficultyFilename: row.diff.difficultyFilename, archive })
+      onOpenScore({ record, detail, setId: row.set.id, difficultyFilename: row.diff.difficultyFilename, archive, ...(isOnlineRecord(record) ? { online: true } : {}) })
     } catch (err) {
       watchError = t(SongSelectStrings.errorOpenFailed, { error: err instanceof Error ? err.message : String(err) })
     }
@@ -5419,9 +5490,17 @@
                   <!-- 43p 返工：顺序照官方——`leaderboardControls` 的三个子项（Selected Mods、排序、范围）都是右锚点，
                        framework FillFlowContainer 对右锚点子项从右向左排，所以自左向右是 范围 / 排序 / Selected Mods
                        （`BeatmapDetailsArea.Header.cs:64-102`，三个子项在 `:75,85,93`；framework `FillFlowContainer.cs:20,273-278`；leader 2026-10-14 核过）。 -->
-                  <span class="ss-ranking-scope" data-testid="ranking-scope" title={t(SongSelectStrings.scopeLocalTitle)}>{t(SongSelectStrings.scopeLocal)}</span>
+                  {#if relayEnabled}
+                    <!-- #50 D2：官方 `ScopeDropdown`（`BeatmapDetailsArea.Header.cs:93-100`，`ShearedDropdown<BeatmapLeaderboardScope>`，宽 0.4）。只有本地 / 全球两项。 -->
+                    <div class="ss-ranking-scope ss-ranking-scope-dd">
+                      <Dropdown variant="sheared" caption={t(ScoresStrings.scopeCaption)} label={t(ScoresStrings.scopeLabel)} testid="ranking-scope-dropdown" unit="var(--ss-u)" value={$leaderboardScope} options={SCOPE_OPTIONS} onchange={selectScope} />
+                    </div>
+                  {:else}
+                    <span class="ss-ranking-scope" data-testid="ranking-scope" title={t(SongSelectStrings.scopeLocalTitle)}>{t(SongSelectStrings.scopeLocal)}</span>
+                  {/if}
                   <div class="ss-ranking-sort">
-                    <Dropdown variant="sheared" caption={t(ScoresStrings.sortCaption)} label={t(ScoresStrings.sortLabel)} testid="score-sort" unit="var(--ss-u)" value={scoreSortMode} options={SCORE_SORT_OPTIONS} onchange={(mode) => (scoreSortMode = mode)} />
+                    <!-- #50 D2：全球范围时排序锁在「分数」（官方 `Header.cs:134-139`：在线范围 `sortDropdown.Current.Value = Score; Disabled = true`）。 -->
+                    <Dropdown variant="sheared" caption={t(ScoresStrings.sortCaption)} label={t(ScoresStrings.sortLabel)} testid="score-sort" unit="var(--ss-u)" value={onlineScope ? 'score' : scoreSortMode} disabled={onlineScope} options={SCORE_SORT_OPTIONS} onchange={(mode) => (scoreSortMode = mode)} />
                   </div>
                   <button
                     type="button"
@@ -5465,7 +5544,19 @@
               <!-- No transformed/clipped shell around LeaderboardPanel: its fixed confirmation stays above Toolbar. -->
               <div id="song-select-ranking-content" class="ss-ranking-content" role="tabpanel" aria-labelledby="song-select-ranking-tab" in:fade={{ duration: 300, easing: quintOut }} out:tabContentOut={{ shift: 0 }}>
                 {#if watchError}<p class="feedback error" data-testid="watch-error">{watchError}</p>{/if}
-                <LeaderboardPanel scores={listedScores} onOpen={(record) => handleOpenScore(record).catch(ignoreReportedStorageFailure)} onWatch={(record) => handleWatch(record).catch(ignoreReportedStorageFailure)} onUseMods={(acronyms) => setActiveMods(acronyms)} onDeleteScore={(record) => handleDeleteScore(record).catch(ignoreReportedStorageFailure)} sortMode={scoreSortMode} showSortControl={false} loading={!scoresLoaded} maxCombo={selectedMaxCombo} />
+                <LeaderboardPanel
+                  scores={onlineView ? onlineView.records : listedScores}
+                  online={onlineView?.view ?? null}
+                  onSignIn={requestLoginOverlay}
+                  onOpen={(record) => handleOpenScore(record).catch(ignoreReportedStorageFailure)}
+                  onWatch={(record) => handleWatch(record).catch(ignoreReportedStorageFailure)}
+                  onUseMods={(acronyms) => setActiveMods(acronyms)}
+                  onDeleteScore={(record) => handleDeleteScore(record).catch(ignoreReportedStorageFailure)}
+                  sortMode={scoreSortMode}
+                  showSortControl={false}
+                  loading={!scoresLoaded}
+                  maxCombo={selectedMaxCombo}
+                />
               </div>
             {/if}
           {:else}

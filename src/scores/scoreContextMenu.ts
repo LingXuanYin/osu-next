@@ -63,11 +63,15 @@ export function copyableMods(acronyms: readonly string[], mode: RulesetId): stri
 export interface ScoreMenuInput {
   /** `copyableMods(record.mods, mode)` 的结果。 */
   readonly copyable: readonly string[]
+  /** #50 D2：这条成绩在本机有文件（本地成绩）。官方成绩没有：官方在 `Score.Files.Count <= 0` 时只留前面的项就返回（`BeatmapLeaderboardScore.cs:629`），
+   *  所以没有观看回放、导出、删除。官方此时还有「Copy link」（`:626`，复制官方站点的成绩链接），本站不做（不往站内塞官方站点的链接）。缺省 true。 */
+  readonly local?: boolean
 }
 
 export function scoreMenuEntries(input: ScoreMenuInput): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = []
   if (input.copyable.length > 0) entries.push({ kind: 'item', id: 'use-mods', label: SCORE_MENU_LABELS.useMods, tone: 'highlighted' })
+  if (input.local === false) return entries
   if (entries.length > 0) entries.push({ kind: 'spacer' })
   entries.push({ kind: 'item', id: 'watch-replay', label: SCORE_MENU_LABELS.watchReplay, tone: 'standard' })
   entries.push({ kind: 'item', id: 'delete', label: SCORE_MENU_LABELS.delete, tone: 'destructive' })

@@ -64,3 +64,9 @@ test('菜单里没有 Copy link 与 Export：本机没有在线成绩，导出�
   assert.equal(ids.includes('copy-link'), false)
   assert.equal(ids.includes('export'), false)
 })
+
+test('#50 D2 官方成绩（没有本地文件，官方 `Score.Files.Count <= 0` 就在 :629 返回）：只有「Use these mods」，没有分隔线、观看回放、删除；没有可复制的 mod 时菜单是空的', () => {
+  const online = scoreMenuEntries({ copyable: ['HD'], local: false })
+  assert.deepEqual(online.map((e) => (e.kind === 'item' ? e.id : e.kind)), ['use-mods'])
+  assert.deepEqual(scoreMenuEntries({ copyable: [], local: false }), [])
+})

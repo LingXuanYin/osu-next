@@ -53,9 +53,34 @@ export const ScoresStrings = {
     'scores.detail.stats_unavailable_counts_stored',
     '{reason}, so hit distribution, UR and hit positions cannot be calculated. Judgement counts, score, accuracy, max combo, rank and mods are the values stored with the record.',
   ),
+  // #50 D2：官方成绩的版本（数值来自 osu!，不是本机存档）。
+  statsUnavailableOnline: msg(
+    'scores.detail.stats_unavailable_online',
+    '{reason}, so hit distribution, UR and hit positions cannot be calculated. Judgement counts, score, accuracy, max combo, rank and mods come from osu!.',
+  ),
   reasonBeatmapMissing: msg('scores.detail.reason_beatmap_missing', 'The original data of this difficulty cannot be found in the library, so it cannot be re-simulated'),
   reasonReplayMissing: msg('scores.detail.reason_replay_missing', 'The replay data of this score cannot be found, so it cannot be re-simulated'),
   reasonResimFailed: msg('scores.detail.reason_resim_failed', 'The replay of this score does not match the beatmap, so re-simulation failed'),
+  /** #50 D2：从官方榜点开的成绩，本机没有它的回放（自写）。 */
+  reasonOnlineScore: msg('scores.detail.reason_online_score', 'This is an osu! online score and there is no replay of it on this device'),
+
+  // ---- #50 D2：选歌页官方榜（范围「全球」）。官方有原文的照官方英文（出处写在条目上），其余自写 ----
+  scopeCaption: msg('scores.leaderboard.scope_caption', 'Scope'), // 官方 `BeatmapLeaderboardWedgeStrings.Scope`
+  scopeLabel: msg('scores.leaderboard.scope_label', 'Leaderboard scope'),
+  scopeGlobal: msg('scores.leaderboard.scope_global', 'Global'), // 官方 `BeatmapLeaderboardWedgeStrings.Global`
+  onlineRetrieving: msg('scores.online.retrieving', 'Retrieving scores'),
+  onlineSignIn: msg('scores.online.sign_in', 'Please sign in to view online leaderboards!'), // 官方 `LeaderboardStrings.PleaseSignInToViewOnlineLeaderboards`
+  onlineSignInCaption: msg('scores.online.sign_in_caption', 'Click to open the sign-in panel'),
+  onlineBeatmapUnavailable: msg('scores.online.beatmap_unavailable', 'Leaderboards are not available for this beatmap!'), // 官方 `LeaderboardStrings.LeaderboardsAreNotAvailableForThisBeatmap`
+  onlineBeatmapUnavailableCaption: msg('scores.online.beatmap_unavailable_caption', 'This difficulty has no osu! beatmap id (imported locally or not submitted)'),
+  onlineNotSupporter: msg('scores.online.not_supporter', 'Please invest in an osu!supporter tag to view this leaderboard!'), // 官方 `LeaderboardStrings.PleaseInvestInAnOsuSupporterTagToViewThisLeaderboard`
+  onlineNotSupporterCaption: msg('scores.online.not_supporter_caption', 'Filtering the global leaderboard by mods needs osu!supporter. Turn off Selected Mods to see all scores.'),
+  onlineUnavailable: msg('scores.online.unavailable', "Couldn't fetch scores!"), // 官方 `LeaderboardStrings.CouldntFetchScores`
+  onlineUnavailableCaption: msg('scores.online.unavailable_caption', 'osu! is temporarily unavailable. Select the beatmap again later to retry.'),
+  onlineEmptyTitle: msg('scores.online.empty_title', 'No records yet!'), // 官方 `LeaderboardStrings.NoRecordsYet`
+  onlineEmptyCaption: msg('scores.online.empty_caption', 'Nobody has set a score on this beatmap yet'),
+  personalBest: msg('scores.online.personal_best', 'Personal Best'), // 官方 `BeatmapLeaderboardWedgeStrings.PersonalBest`
+  personalBestWithPosition: msg('scores.online.personal_best_position', 'Personal Best (#{position} of {total})'), // 官方 `BeatmapLeaderboardWedgeStrings.PersonalBestWithPosition`
 
   // ---- 成绩卡的日期文字（`scoreTimeLabel.ts`；官方 `TimeDisplayExtensions.ToShortRelativeTime` 的英文简写：`5 secs` / `3 mins` / `2 hrs` / `2dys` / `3mos` / `2yrs`）----
   timeJustNow: msg('scores.time.just_now', 'just now'),

@@ -28,6 +28,8 @@ export type StatsUnavailableReason =
   | 'replayMissing'
   /** 回放放不下去（存档里的帧与谱面对不上、或已损坏）。 */
   | 'resimFailed'
+  /** #50 D2：从官方榜点开的 osu! 成绩：本机没有它的回放（官方点开在线成绩是进结算页 `SoloResultsScreen`，`SongSelect.cs:1158-1167`，扩展统计要先下回放）。 */
+  | 'onlineScore'
 
 /**
  * 48o：详情页的判定计数从哪来。
@@ -46,6 +48,8 @@ export interface ScoreDetailSource {
   /** 现存谱面里这条成绩对应的那份难度。返回 `null` = 谱面库里找不到。 */
   readonly loadBeatmap: () => Promise<Beatmap | null>
   readonly getReplay: () => Promise<Replay | undefined>
+  /** #50 D2：这条成绩本来就没有本地回放（官方成绩）：不读回放，直接按这个原因给「统计不可用」。 */
+  readonly noReplay?: StatsUnavailableReason
 }
 
 /** 只由存档字段拼出的终局状态：能显示的只有存档里本来就有的那几样，其余（判定计数、命中事件）是空的，调用方不显示它们。 */
@@ -86,6 +90,7 @@ export async function loadScoreDetail(source: ScoreDetailSource): Promise<ScoreD
 
   const beatmap = await source.loadBeatmap()
   if (beatmap === null) return unavailable('beatmapMissing', null)
+  if (source.noReplay !== undefined) return unavailable(source.noReplay, beatmap)
   const replay = await source.getReplay()
   if (replay === undefined) return unavailable('replayMissing', beatmap)
   try {
@@ -101,14 +106,17 @@ const UNAVAILABLE_REASON = {
   beatmapMissing: ScoresStrings.reasonBeatmapMissing,
   replayMissing: ScoresStrings.reasonReplayMissing,
   resimFailed: ScoresStrings.reasonResimFailed,
+  onlineScore: ScoresStrings.reasonOnlineScore,
 } as const satisfies Record<StatsUnavailableReason, unknown>
 
 /** 详情页在判定计数、命中分布、UR、命中位置的位置上写的说明（本项目自写，随界面语言）。 */
 export function statsUnavailableMessage(reason: StatsUnavailableReason): string {
+  if (reason === 'onlineScore') return t(ScoresStrings.statsUnavailableOnline, { reason: t(UNAVAILABLE_REASON[reason]) })
   return t(ScoresStrings.statsUnavailable, { reason: t(UNAVAILABLE_REASON[reason]) })
 }
 
 /** 48o：记录里存了判定计数时的说明——判定计数是显示出来的，这句只说命中分布、UR 与命中位置算不出来。 */
 export function statsUnavailableMessageCountsStored(reason: StatsUnavailableReason): string {
+  if (reason === 'onlineScore') return t(ScoresStrings.statsUnavailableOnline, { reason: t(UNAVAILABLE_REASON[reason]) })
   return t(ScoresStrings.statsUnavailableCountsStored, { reason: t(UNAVAILABLE_REASON[reason]) })
 }

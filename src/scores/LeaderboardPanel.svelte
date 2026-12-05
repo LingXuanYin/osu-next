@@ -19,6 +19,13 @@
   //   的依据在 `.scratch/rebuild/lane-reports-2026-10-01/43r-evidence/official-rules.md`。触发区域（`.lb-slot`）打 `data-has-context-menu`：
   //   选歌页的右键绝对滚动据此让路（官方 `Carousel.ScrollContainer.cs:193-205`）。30 号票起点卡片是打开详情页（官方 `PresentScore`），菜单里的「观看回放」直接进回放（官方同一条菜单项走 `ScorePresentType.Gameplay`）；两条路径不同。
   //
+  // #50 D2：官方榜（范围「全球」）。调用方传 `online`（状态机 `src/online/onlineLeaderboard.ts`）与映射好的卡片记录：
+  //   · 各态照官方占位（`BeatmapLeaderboardWedge.cs:507-543`）：未登录 = 可点的登录占位（`LoginPlaceholder`，点了开登录浮层）、谱面不可用、要 supporter、
+  //     取不到（官方是可点的「重新获取」，本站不自动重试也不给重试钮：再选一次谱面才重取）、空榜；读取中同本地榜（250 ms 之后出指示）。
+  //   · 卡片照本地榜的结构，补上官方在线字段：头像、用户名（`BeatmapLeaderboardScore.cs:203-260`），名次取服务器顺序；自己的成绩高亮（`Wedge.cs:303-304`）。
+  //   · 「个人最好」（`Wedge.cs:132-180,363-381`）：服务器给了 `user_score` 就在楔形底部单独一栏，标题带名次与总数。
+  //   · 官方成绩没有本地文件：右键菜单只有「Use these mods」（`scoreContextMenu.ts`），点卡打开详情页（无回放，`scoreDetail.ts` 的 `onlineScore`）。
+  //   · 排序固定按分数（官方在线范围把排序下拉锁在 Score，`BeatmapDetailsArea.Header.cs:134-139`），不在这里重排。
   // 列哪些成绩（同 md5、同模式，官方 `LeaderboardManager.cs:74-81`）由调用方用 `scoresOfDifficulty.ts` 求好传进来。
   // 清空本地成绩的入口是难度面板右键菜单与 Options 弹层（`SoloSongSelect.cs:88-91`），由选歌页持有。
   import { untrack } from 'svelte'
@@ -44,12 +51,14 @@
   import { formatAccuracy, formatRank } from '../scoring/formatUtils.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
+  import OsuAvatar from '../shell/OsuAvatar.svelte'
+  import { isOnlineRecord, type LeaderboardRecord, type OnlineBoardView } from '../online/onlineLeaderboard.ts'
 
   interface Props {
-    /** 要列出的成绩（未排序；排序在这里做）。 */
-    scores: StoredScoreRecord[]
+    /** 要列出的成绩（本地榜未排序，排序在这里做；官方榜按服务器顺序原样列）。 */
+    scores: LeaderboardRecord[]
     /** 点一张卡：打开这条成绩的详情页。 */
-    onOpen: (record: StoredScoreRecord) => void
+    onOpen: (record: LeaderboardRecord) => void
     /** 43r：右键菜单「观看回放」：直接重放这一条（不经详情页）。 */
     onWatch: (record: StoredScoreRecord) => void
     /** 43r：右键菜单「套用这些 mods」。参数是这条成绩在当前模式下可复制的 mod 缩写（顺序同成绩里的顺序，已去掉 System 类与当前模式面板里没有的）；
@@ -68,6 +77,10 @@
     /** 43p（N5）：这份难度的满连击——官方 `Score.GetMaximumAchievableCombo()`（`BeatmapLeaderboardScore.cs:327-328`）。
      *  调用方按谱面现算（`scoreMaxCombo.ts`）；`undefined` 表示还没算出来（或算不出来），此时**不点亮**任何一张卡。 */
     maxCombo?: number
+    /** #50 D2：官方榜。不传 / null 是本地榜。 */
+    online?: OnlineBoardView | null
+    /** #50 D2：登录占位被点（打开登录浮层）。 */
+    onSignIn?: () => void
   }
   let {
     scores,
@@ -79,6 +92,8 @@
     sortMode = $bindable<ScoreSortMode>('score'),
     loading = false,
     maxCombo = undefined,
+    online = null,
+    onSignIn = () => {},
   }: Props = $props()
 
   // 29-fix：官方 `OsuConfigManager.cs:45`
@@ -103,20 +118,27 @@
   ]
   // 33 段 B：数字的千分位跟界面语言走（`toLocaleString()` 不带区域会跟系统区域走，德语区域的浏览器上 1.234.567）。
   const numberLocale = $derived(htmlLangOf(currentLanguage()))
-  const sortedAll = $derived(sortScores(scores, sortMode))
+  const sortedAll = $derived(online ? scores : sortScores(scores, sortMode))
   const hasAny = $derived(sortedAll.length > 0)
-  const retrieving = $derived(loading && !hasAny)
-  const viewState = $derived(retrieving ? 'retrieving' : hasAny ? 'list' : 'empty')
+  const retrieving = $derived(online ? online.state.kind === 'retrieving' : loading && !hasAny)
+  /** #50 D2：官方榜不出列表时的占位种类（`retrieving` 与空榜另算）。 */
+  const onlinePlaceholder = $derived(
+    online && (online.state.kind === 'notLoggedIn' || online.state.kind === 'beatmapUnavailable' || online.state.kind === 'notSupporter' || online.state.kind === 'unavailable')
+      ? online.state.kind
+      : null,
+  )
+  const viewState = $derived(retrieving ? 'retrieving' : onlinePlaceholder !== null ? onlinePlaceholder : hasAny ? 'list' : 'empty')
+  const personalBest = $derived(online && online.state.kind === 'list' ? online.personalBest : null)
 
   /** 43p：官方 `RefetchScores` → `SetScores` 每次都把整张列表清掉再重新进场（`BeatmapLeaderboardWedge.cs:228-264,285-383`）。
    *  这里内容或顺序一变（换排序、切 Selected Mods、删掉成绩、新成绩进来）就换一个 key，卡片整体重建、进场动画重放；
    *  内容与顺序都没变时 key 不变，不会无故重放。 */
-  const listKey = $derived(`${sortMode}|${sortedAll.map((r) => r.id).join(',')}`)
+  const listKey = $derived(`${online ? 'online' : sortMode}|${sortedAll.map((r) => r.id).join(',')}`)
 
   // ---- 43r：成绩卡的右键菜单与「删除这一条」的确认 ----
   // `menuRecord` 在菜单收起后保留（淡出期间还要渲染同样的项），`menuOpen` 才是开关。
   let menuOpen = $state(false)
-  let menuRecord = $state<StoredScoreRecord | null>(null)
+  let menuRecord = $state<LeaderboardRecord | null>(null)
   let menuPoint = $state({ x: 0, y: 0 })
   /** 138：被右键的那一槽（`.lb-slot`）。菜单跟着它走、滚动不收起（官方 framework `ContextMenuContainer.cs:107-131`，120 / B-12 对轮播面板已是这样）；
    *  它被摘掉（成绩删除、列表重建）即「目标不在场」，菜单收起（`:113-117`）。 */
@@ -125,10 +147,12 @@
     const el = menuAnchor
     return el && el.isConnected ? el : null
   }
-  const menuItems = $derived(menuRecord ? scoreMenuEntries({ copyable: copyableMods(menuRecord.mods, menuRecord.mode) }) : [])
+  const menuItems = $derived(menuRecord ? scoreMenuEntries({ copyable: copyableMods(menuRecord.mods, menuRecord.mode), local: !isOnlineRecord(menuRecord) }) : [])
 
-  function openScoreMenu(event: MouseEvent, record: StoredScoreRecord): void {
+  function openScoreMenu(event: MouseEvent, record: LeaderboardRecord): void {
     event.preventDefault()
+    // 官方成绩没有可复制的 mod 时菜单是空的：官方空菜单不弹（framework `ContextMenuContainer` 只在有项时显示）。
+    if (isOnlineRecord(record) && copyableMods(record.mods, record.mode).length === 0) return
     menuRecord = record
     menuPoint = { x: event.clientX, y: event.clientY }
     menuAnchor = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
@@ -311,14 +335,14 @@
     ghostTimers.clear()
   })
 
-  function rankDisplayFor(record: StoredScoreRecord): RankDisplay {
+  function rankDisplayFor(record: LeaderboardRecord): RankDisplay {
     const hasHiddenOrFlashlight = hasSilverRankMod(record.mods)
     // 本模块只保存通过（未失败）的一局（见 `App.svelte` `handleFinish` 的落库门槛），
     // `hasFailed` 恒为 false——不重新引入一个"失败但仍然是排行榜条目"的分支。
     return computeRankDisplay(record.rank, false, hasHiddenOrFlashlight)
   }
 
-  function handleCardKeydown(event: KeyboardEvent, record: StoredScoreRecord): void {
+  function handleCardKeydown(event: KeyboardEvent, record: LeaderboardRecord): void {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       onOpen(record)
@@ -326,19 +350,25 @@
   }
 </script>
 
-{#snippet cardBody(record: StoredScoreRecord, index: number)}
+{#snippet cardBody(record: LeaderboardRecord, index: number)}
   {@const rankDisplay = rankDisplayFor(record)}
-  {@const rankText = `#${formatRank(index + 1)}`}
+  {@const position = record.online?.position ?? index + 1}
+  {@const rankText = `#${formatRank(position)}`}
   <span class="lb-card-hover" aria-hidden="true"></span>
   <!-- 排名列（`BeatmapLeaderboardScore.cs:162-181` 的 `rankLabelStandalone`）：#名次，列表位置，不是在线排名。
        `>= 1000` 时工具提示给完整数字（官方 `RankLabel` 的 `TooltipText = $"#{rank:N0}"`，`:719-720`）。 -->
   <div class="lb-rank-col">
-    <span class="lb-upright lb-rank" data-testid="score-position" data-len={rankText.length} title={index + 1 >= 1000 ? `#${(index + 1).toLocaleString('en-US')}` : undefined}>{rankText}</span>
+    <span class="lb-upright lb-rank" data-testid="score-position" data-len={rankText.length} title={position >= 1000 ? `#${position.toLocaleString('en-US')}` : undefined}>{rankText}</span>
   </div>
   <!-- 中间的暗底条（`:182-340` 的 `centreContent`）：日期、COMBO / ACCURACY。官方这里还有头像、国旗、
        战队旗、用户名，本地没有数据，整块省略。 -->
   <div class="lb-centre">
+    {#if record.online}
+      <!-- #50 D2：官方在线字段（`BeatmapLeaderboardScore.cs:203-260`）：头像（圆角方块）+ 用户名在上、日期在下。国旗、战队旗不做（没有国旗素材，战队不在授权范围）。 -->
+      <span class="lb-avatar lb-upright" aria-hidden="true"><OsuAvatar url={record.online.avatarUrl} /></span>
+    {/if}
     <div class="lb-meta lb-upright">
+      {#if record.online}<span class="lb-username" data-testid="score-username">{record.online.username}</span>{/if}
       <span class="lb-date" data-testid="score-date">{formatShortRelativeTime(record.playedAt, now)}</span>
     </div>
     <div class="lb-stats lb-upright">
@@ -373,6 +403,14 @@
   </div>
 {/snippet}
 
+{#snippet infoIcon()}
+  <svg class="lb-empty-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" />
+    <rect x="11" y="6" width="2" height="8" rx="1" />
+    <circle cx="12" cy="17.5" r="1.3" />
+  </svg>
+{/snippet}
+
 {#if showSortControl && hasAny}
   <div class="lb-sort-row">
     <div class="lb-sort-label">
@@ -392,21 +430,38 @@
     <!-- Retrieving：官方没有占位（`BeatmapLeaderboardWedge.cs:536-537` 返回 null），只有 250 ms 之后的读取指示。 -->
     <div class="lb-retrieving" data-testid="score-retrieving" aria-busy="true">
       {#if showSpinner}
-        <LoadingSpinner testid="score-loading" label={t(ScoresStrings.retrieving)} size={boxSizeCss('var(--u)')} />
+        <LoadingSpinner testid="score-loading" label={t(online ? ScoresStrings.onlineRetrieving : ScoresStrings.retrieving)} size={boxSizeCss('var(--u)')} />
       {/if}
+    </div>
+  {:else if onlinePlaceholder === 'notLoggedIn'}
+    <!-- #50 D2：官方 `LoginPlaceholder`（`Online/Placeholders/LoginPlaceholder.cs`，`ClickablePlaceholder` + 锁图标）：点了打开登录浮层。 -->
+    <button type="button" class="lb-empty lb-empty-action" data-testid="score-online-sign-in" data-online-state="notLoggedIn" onclick={onSignIn} use:hoverClickSounds={{ tag: 'leaderboard-sign-in' }}>
+      <span class="lb-empty-line">
+        <svg class="lb-empty-icon lb-icon-lock" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="10.5" width="14" height="10" rx="2" />
+          <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+        </svg>
+        <span>{t(ScoresStrings.onlineSignIn)}</span>
+      </span>
+      <span class="lb-empty-caption">{t(ScoresStrings.onlineSignInCaption)}</span>
+    </button>
+  {:else if onlinePlaceholder !== null}
+    <!-- #50 D2：官方 `MessagePlaceholder` 的另外三态（`BeatmapLeaderboardWedge.cs:509-534`）：谱面不可用、要 supporter、取不到。 -->
+    <div class="lb-empty" data-testid="score-online-state" data-online-state={onlinePlaceholder}>
+      <div class="lb-empty-line">
+        {@render infoIcon()}
+        <span>{t(onlinePlaceholder === 'beatmapUnavailable' ? ScoresStrings.onlineBeatmapUnavailable : onlinePlaceholder === 'notSupporter' ? ScoresStrings.onlineNotSupporter : ScoresStrings.onlineUnavailable)}</span>
+      </div>
+      <div class="lb-empty-caption">{t(onlinePlaceholder === 'beatmapUnavailable' ? ScoresStrings.onlineBeatmapUnavailableCaption : onlinePlaceholder === 'notSupporter' ? ScoresStrings.onlineNotSupporterCaption : ScoresStrings.onlineUnavailableCaption)}</div>
     </div>
   {:else if !hasAny}
     <!-- NoScores：官方 `MessagePlaceholder`（`BeatmapLeaderboardWedge.cs:524-525`，图标 + 文字，居中）。 -->
     <div class="lb-empty" data-testid="score-empty">
       <div class="lb-empty-line">
-        <svg class="lb-empty-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="10" />
-          <rect x="11" y="6" width="2" height="8" rx="1" />
-          <circle cx="12" cy="17.5" r="1.3" />
-        </svg>
-        <span>{t(ScoresStrings.emptyTitle)}</span>
+        {@render infoIcon()}
+        <span>{t(online ? ScoresStrings.onlineEmptyTitle : ScoresStrings.emptyTitle)}</span>
       </div>
-      <div class="lb-empty-caption">{t(ScoresStrings.emptyCaption)}</div>
+      <div class="lb-empty-caption">{t(online ? ScoresStrings.onlineEmptyCaption : ScoresStrings.emptyCaption)}</div>
     </div>
   {:else}
     <div class="lb-scroll" class:is-scrolled={scrolled} class:has-more-below={moreBelow} data-testid="score-list" bind:this={scrollEl} onscroll={syncScroll} style:--lb-pad-bottom-eff={bottomPad}>
@@ -435,6 +490,7 @@
             >
               <div
                 class="lb-card"
+                class:is-own={record.online?.own === true}
                 data-testid="score-row"
                 data-score-id={record.id}
                 role="button"
@@ -448,6 +504,30 @@
             </div>
           {/each}
         {/key}
+      </div>
+    </div>
+  {/if}
+  {#if personalBest !== null}
+    <!-- #50 D2：个人最好（官方 `BeatmapLeaderboardWedge.cs:132-180` 的 `personalBestDisplay`：楔形底部、斜切、圆角 10，标题 Caption1 半粗 + 一张成绩卡；
+         出现 MoveToX(0)+FadeIn 600 ms OutQuint，`:363-366`）。标题有名次与总数时带上（`:377-380`）。 -->
+    {@const pb = personalBest}
+    <div class="lb-personal-best" data-testid="score-personal-best">
+      <div class="lb-pb-title lb-upright">{pb.position !== null && pb.total !== null ? t(ScoresStrings.personalBestWithPosition, { position: pb.position.toLocaleString(numberLocale), total: pb.total.toLocaleString(numberLocale) }) : t(ScoresStrings.personalBest)}</div>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="lb-slot lb-pb-slot" data-has-context-menu oncontextmenu={(event) => openScoreMenu(event, pb.record)} style:--lb-rank={`var(${rankDisplayFor(pb.record).cssVar})`}>
+        <div
+          class="lb-card is-own"
+          data-testid="score-row"
+          data-score-id={pb.record.id}
+          role="button"
+          tabindex="0"
+          title={t(ScoresStrings.cardTitle, { date: formatAbsoluteDateTime(pb.record.playedAt, prefer24HourTime()) })}
+          onclick={() => onOpen(pb.record)}
+          onkeydown={(event) => handleCardKeydown(event, pb.record)}
+          use:hoverClickSounds={{ tag: 'leaderboard-card' }}
+        >
+          {@render cardBody(pb.record, (pb.position ?? 1) - 1)}
+        </div>
       </div>
     </div>
   {/if}
@@ -977,6 +1057,93 @@
     min-height: calc(var(--u) * 160);
     display: grid;
     place-items: center;
+  }
+
+  /* ===== #50 D2：官方榜 ===== */
+  /* 登录占位是可点的（官方 `ClickablePlaceholder`：悬停变亮）。按钮去掉默认外观，排版同 `.lb-empty`。 */
+  .lb-empty-action {
+    appearance: none;
+    border: none;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+    width: 100%;
+    transition: color 200ms;
+  }
+
+  .lb-empty-action:hover .lb-empty-line {
+    color: var(--accent-text);
+  }
+
+  .lb-empty-action:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -4px;
+  }
+
+  .lb-icon-lock rect {
+    fill: currentColor;
+  }
+
+  .lb-icon-lock path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+
+  /* 头像：官方 `UpdateableAvatar`，与卡片同高减去上下各 5，圆角 5（`BeatmapLeaderboardScore.cs:214-226`）。 */
+  .lb-avatar {
+    flex: none;
+    width: calc(var(--u) * (var(--lb-card-h) - 10));
+    height: calc(var(--u) * (var(--lb-card-h) - 10));
+    border-radius: calc(var(--u) * 5);
+    overflow: hidden;
+  }
+
+  .lb-username {
+    font-size: calc(var(--u) * 18);
+    font-weight: var(--font-weight-semibold, 600);
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 自己的成绩（官方 `Highlight`，卡片底色换亮一档）。 */
+  .lb-card.is-own {
+    --lb-card-bg: color-mix(in srgb, var(--accent) 24%, var(--surface-4));
+  }
+
+  /* 整栏斜切（官方 `personalBestDisplay.Shear = OsuGame.SHEAR`），与列表同一个矩阵：卡片与文字的反向斜切（`.lb-upright`）照列表里的样子落位。 */
+  .lb-personal-best {
+    flex: none;
+    margin-top: calc(var(--u) * 6);
+    /* 页脚的返回钮与按钮高出页脚条约 12 单位（1280×720 实测：返回钮上沿 665、页脚条 676）；底下留出这段，实心的个人最好卡不压到它们。 */
+    margin-bottom: calc(var(--u) * 16);
+    padding: calc(var(--u) * 5) calc(var(--u) * 10) calc(var(--u) * 6) calc(var(--u) * 40);
+    border-radius: calc(var(--u) * 10);
+    background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+    transform: matrix(1, 0, calc(var(--lb-shear) * -1), 1, 0, 0);
+    transform-origin: 0 0;
+    animation: lb-pb-in 600ms var(--ease-out-quint, ease-out) backwards;
+  }
+
+  @keyframes lb-pb-in {
+    from {
+      opacity: 0;
+      translate: calc(var(--u) * -100) 0;
+    }
+  }
+
+  .lb-pb-title {
+    font-size: calc(var(--u) * 13);
+    font-weight: var(--font-weight-semibold, 600);
+    color: var(--text-secondary);
+    margin-bottom: calc(var(--u) * 6);
+  }
+
+  .lb-pb-slot {
+    padding: 0;
+    margin: 0;
   }
 
   /* 16b：盒子本身（黑底 α0.7、圆角 = 边长 / 4、图标缩 0.6、3150 ms 自转、500 ms PopIn）搬到共享的
