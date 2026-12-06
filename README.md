@@ -188,6 +188,7 @@ Additional technical references:
 Contributions, bug reports, and parity discrepancy reports are welcome! Please read:
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, parity workflow, hard asset/license boundaries, and the [branch model](CONTRIBUTING.md#branches)
+- [`ROADMAP.md`](ROADMAP.md) — Community roadmap (multi-platform launch, mobile adaptation & gameplay, generative music/beatmap/stage gameplay, upstream parity, and our 100%-to-ppy revenue transparency pledge)
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Community standards
 - [`SECURITY.md`](SECURITY.md) — Security model and vulnerability reporting
 
