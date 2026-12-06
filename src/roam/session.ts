@@ -103,7 +103,7 @@ export interface RoamSession {
   abandon(): void
   /** 开局：命中 playing 就预下载下一张。 */
   onGameplayStarted(info: RoamPlayInfo): void
-  /** 结算：命中 playing 就前进（`played`）、写历史。 */
+  /** 结算：命中 playing 就前进（`played`）、写历史（`untracked` 的街机局只前进）。 */
   onResults(info: RoamPlayInfo): Promise<void>
   /** 结算页的 Next：开 `list[0]`。它是预下载失败的那张就先跳过它；还在下载就等。 */
   next(): Promise<PlayResult>
@@ -339,16 +339,17 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     prefetchToken += 1
   }
 
-  /** 唯一的修改入口：卡离开流（玩过 / 跳过），本会话不再出现。 */
-  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[], assist?: RoamAssistStats, endedUnderAuto?: boolean): Promise<void> {
+  /** 唯一的修改入口：卡离开流（玩过 / 跳过），本会话不再出现。`untracked`（#160 S3 街机局）：只离开流，不写历史、不重读口味。 */
+  async function advance(card: RoamCard, outcome: ConsumeOutcome, historyMods?: readonly string[], assist?: RoamAssistStats, endedUnderAuto?: boolean, untracked = false): Promise<void> {
     const setId = card.set.setId
     list = list.filter((c) => !sameCard(c, card))
     consumed.add(setId)
     tried.delete(setId)
-    if (outcome === 'played') profileStale = true
+    if (outcome === 'played' && !untracked) profileStale = true
     refill(lastWater !== 'full')
     changed()
     deps.onAdvance?.(card, outcome)
+    if (untracked) return
     await recordHistory(card, outcome, { viaRoam: downloaded.has(setId), ...(historyMods === undefined ? {} : { mods: historyMods }), ...(assist === undefined ? {} : { assist }), endedUnderAuto })
     // #120：人做了选择（玩过、辅助、跳过）才重读口味、重排尾部；电台放完（听过）与纯自动的一局不是口味信号。不等它：前进不被存储读挡住。
     if (outcome === 'played' || outcome === 'assisted' || outcome === 'skipped') void retaste()
@@ -539,6 +540,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       playing = null
       // #87 D5：电台自动接过手的一局记 `assisted`（带手打段）或 `auto`；本趟「第 N 首」照样前进（Q9）。
       const outcome = info.outcome ?? 'played'
+      // #160 S3：街机局只让卡离开流（Next、在播照常前进），漫游的画像与历史只读官方局。
+      if (info.untracked === true) return advance(card, outcome, undefined, undefined, undefined, true)
       await advance(card, outcome, info.mods, outcome === 'assisted' ? info.assist : undefined, info.endedUnderAuto === true)
     },
 

@@ -9,21 +9,29 @@
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import type { RulesetId } from '../../beatmap/types.ts'
   import { EXCLUSION_GROUPS, type ModType } from '../../mods/catalogue.ts'
-  import { challengeExclusionGroupsForRuleset, panelModsForRuleset, toggleModWithGroups } from '../../mods/challengeCatalogue.ts'
+  import { challengeExclusionGroupsForRuleset, toggleModWithGroups } from '../../mods/challengeCatalogue.ts'
   import { modDescriptionMessage } from '../../mods/modDescriptions.ts'
   import { isModDimmedBySelection } from '../../mods/modIncompatible.ts'
   import { activeModsStore, setActiveMods } from '../../mods/activeMods.ts'
   import RoamDrawer from './RoamDrawer.svelte'
+  import type { PlayModeId } from '../../modes/playMode.ts'
+  import { roamModsPanel } from '../../arcade/shell/roamArcade.ts'
 
   interface Props {
+    /** 漫游台的频道（谱面的源模式）。 */
     mode: RulesetId
+    /** #160 S3：工具栏的游玩模式；街机模式下面板是街机白名单、宿主 osu!（同选歌页，`roamModsPanel`）。缺省 = 频道本身。 */
+    playMode?: PlayModeId
     onClose: () => void
   }
-  let { mode, onClose }: Props = $props()
+  let { mode, playMode, onClose }: Props = $props()
 
-  const mods = $derived(panelModsForRuleset(mode))
+  const panel = $derived(roamModsPanel(playMode ?? mode, mode))
+  /** mod 目录的宿主：官方模式下就是频道，街机模式下是 osu!。 */
+  const host = $derived(panel.ruleset)
+  const mods = $derived(panel.mods)
   const order = $derived(mods.map((m) => m.acronym))
-  const groups = $derived([...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(mode)])
+  const groups = $derived([...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(host)])
   const active = $derived($activeModsStore.acronyms)
 
   const TYPE_ORDER: readonly ModType[] = ['DifficultyReduction', 'DifficultyIncrease', 'Automation', 'Conversion', 'Fun', 'System']
@@ -41,7 +49,7 @@
     setActiveMods(toggleModWithGroups(active, acronym, groups, order))
   }
   const describe = (acronym: string): string => {
-    const m = modDescriptionMessage(mode, acronym)
+    const m = modDescriptionMessage(host, acronym)
     return m === null ? '' : t(m)
   }
 </script>
@@ -58,7 +66,7 @@
           type="button"
           class="rm-mod"
           class:is-on={active.includes(mod.acronym)}
-          class:is-dim={isModDimmedBySelection(mode, mod.acronym, active)}
+          class:is-dim={isModDimmedBySelection(host, mod.acronym, active)}
           aria-pressed={active.includes(mod.acronym)}
           title={describe(mod.acronym)}
           data-testid="roam-mod-{mod.acronym.toLowerCase()}"

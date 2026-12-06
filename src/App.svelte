@@ -55,6 +55,10 @@
   import { arcadeFieldOf, scoreStoreFor } from './arcade/scores/arcadeScoreStore.ts'
   import { arcadeConsumesKey, arcadeGreatWindowMs } from './arcade/shell/gameplayArcade.ts'
   import { starModsFor } from './arcade/shell/songSelectArcade.ts'
+  // #160 S3: roam starts in the toolbar's arcade mode; arcade runs only move the roam stream on.
+  import { playMode as currentPlayMode } from './arcade/shell/playModeStore.ts'
+  import { syncActiveModsToArcade } from './arcade/core/mods.ts'
+  import { roamResultsHandoff, roamStartPlan } from './arcade/shell/roamArcade.ts'
   import { scoreStore, saveScore } from './scores/scoreStore.ts'
   import { failedScoreInput } from './scores/failedScoreInput.ts'
   import { statsUnavailableMessage, statsUnavailableMessageCountsStored, type ScoreDetail } from './scores/scoreDetail.ts'
@@ -165,7 +169,7 @@
   // 32b 号票：设置变更提示（OSD）——官方 `OnScreenDisplay`/`TrackedSettingToast`，见 `osd.ts` 头注释。
   import { osdChannel, startTrackedSettingToasts } from './settings/osd.ts'
   import { ignoreReportedStorageFailure } from './storage/kvStore.ts'
-  import { AUTOPLAY_ACRONYM, CINEMA_ACRONYM, hasAutoplayMod } from './mods/automationMods.ts'
+  import { hasAutoplayMod } from './mods/automationMods.ts'
   import { t } from './i18n/index.ts'
   import { errorText } from './i18n/localizedError.ts'
   import { AppStrings } from './i18n/strings/app.ts'
@@ -359,8 +363,11 @@
   /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
    *  电台自动接过手的一局（`run.everAuto`）不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。
    *  #120：本趟 N 首与巡航记录只算人亲手打完的局（`tripResultOf`）：结束时自动在手的一局（含 Autoplay 局）历史里标 `endedUnderAuto`，不计数、不列出。 */
-  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined): Promise<void> | null {
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined, arcadeMode: ArcadeModeId | undefined): Promise<void> | null {
     if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
+    // #160 S3：街机局只让卡离开流（Next、在播照常前进）；不写历史结局、不进本趟平均：漫游的画像、历史、巡航记录只读官方局。
+    if (roamResultsHandoff(arcadeMode) === 'advanceOnly')
+      return existingAppRoam()?.session.onResults({ md5, beatmapId, mods: [...mods], untracked: true }).catch((error: unknown) => console.error('[roam] recording the result failed', error)) ?? null
     const endedUnderAuto = lastPlay?.kind !== 'live' || run?.endedUnderAuto === true || run?.kind === 'auto'
     if (playOrigin === 'roam' && lastPlay?.kind === 'live') {
       const tripResult = tripResultOf(run, accuracy)
@@ -514,13 +521,17 @@
         pushError(t(RoamStrings.playFailed))
         return
       }
-      syncActiveModsToRuleset(entry.mode)
+      // #160 S3：工具栏选的是街机模式时，这一局用它开（mods 转到宿主 osu! 并裁到街机白名单，同选歌页）。
+      const startPlayMode = get(currentPlayMode)
+      if (isArcadeMode(startPlayMode)) syncActiveModsToArcade()
+      else syncActiveModsToRuleset(entry.mode)
       const { acronyms, settings } = get(activeModsStore)
       // #87 D5：漫游的一局「最近游玩」不在开局写，在结算时只给真人打完的一局写（`handleFinish`）：电台自动接过手的、没打完就退出的不算玩过。
       // #87：漫游里选了 AT（没有 CN）：去掉 AT 开实况局，电台自动开着（随时按击打键接手）。CN 照旧是 autoplay 的一局。
-      // 结算页倒数开的下一张（`keepAuto`）同样开着电台自动。
-      roamInitialAuto = (acronyms.includes(AUTOPLAY_ACRONYM) || keepAuto) && !acronyms.includes(CINEMA_ACRONYM)
-      const runMods = roamInitialAuto ? acronyms.filter((m) => m !== AUTOPLAY_ACRONYM) : [...acronyms]
+      // 结算页倒数开的下一张（`keepAuto`）同样开着电台自动。#160 S3：街机局没有电台自动，AT 照旧是 autoplay 的一局（`roamStartPlan`）。
+      const plan = roamStartPlan(startPlayMode, acronyms, keepAuto)
+      roamInitialAuto = plan.initialAuto
+      const runMods = plan.runMods
       // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
       roamPlayStarting() // #87：结算页上点唱机换过去的在播卡不再在后台跟会话
@@ -537,6 +548,7 @@
         setId: librarySetId,
         difficultyFilename: entry.difficultyFilename,
         archive,
+        arcadeMode: plan.arcadeMode,
       })
     } catch (error) {
       console.error('[roam] starting the beatmap failed', error)
@@ -2057,7 +2069,7 @@
     // #121：seek 过、回退过的一局同样不进成绩库（`radioRunStorable`）。
     const everAuto = run?.everAuto === true
     const storable = radioRunStorable(run)
-    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run)
+    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run, arcadeMode)
     // #87 D5：漫游的一局只有真人打完（自动从没接过手）才写「最近游玩」（开局时不写，见 `startRoamPlay`）。
     if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto && beatmapMd5) markPlayed(lastPlayedStore, beatmapMd5).catch(ignoreReportedStorageFailure)
     // #87 Q12：在隐藏的标签页里打完：结算页的音轨放完之后，电台接着放下一首完整的歌；别的动作等回到前台。

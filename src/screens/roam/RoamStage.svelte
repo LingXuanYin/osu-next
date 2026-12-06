@@ -39,6 +39,9 @@
   import type { BrowseSetting, ListingStatus } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
+  // #160 S3：工具栏选了街机模式时，漫游台的「开始游玩」用它开局；状态条、Mods 抽屉、调谐抽屉跟着它（同选歌页的街机行为）。
+  import { playMode } from '../../arcade/shell/playModeStore.ts'
+  import { roamChannelLabel, roamRadioAutoOffered } from '../../arcade/shell/roamArcade.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { getSetting, setSetting } from '../../settings/store.ts'
   import { OSUROAM_REPO_URL } from '../../settings/projectLinks.ts'
@@ -748,7 +751,7 @@
     <div class="rs-strip-left">
       <span class="rs-strip-bar" aria-hidden="true"></span>
       <span class="rs-strip-title">{t(RoamStrings.title)}</span>
-      <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
+      <span class="rs-strip-sub" data-testid="roam-channel" data-play-mode={$playMode}>{filters.autoStars ? `${roamChannelLabel($playMode, MODE_NAME[filters.mode])} · ${t(RoamStrings.stageAutoSubtitle)}` : roamChannelLabel($playMode, MODE_NAME[filters.mode])}</span>
     </div>
     <div class="rs-strip-right">
       {#if card !== null}
@@ -916,7 +919,7 @@
   </p>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} radioAutoOffered={roamRadioAutoOffered($playMode)} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
     <RoamHistoryDrawer
       entries={history}
@@ -929,7 +932,7 @@
       onClose={() => toggleDrawer('history')}
     />
   {:else if drawer === 'mods'}
-    <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
+    <RoamModsDrawer mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
   {/if}
 
   <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
