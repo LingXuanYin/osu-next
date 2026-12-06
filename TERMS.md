@@ -30,4 +30,5 @@ su!webo is an independent, unofficial open-source project and is **not** affilia
 
 ## 5. Contact · 联系方式
 
-Questions or reports: https://github.com/LingXuanYin/suwebo/issues
+- Issues / Reports: https://github.com/LingXuanYin/suwebo/issues
+- Author on X: https://x.com/YGNC232031/status/2127267299203960899
