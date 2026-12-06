@@ -7,22 +7,33 @@ Copyright (c) 2026 LingXuanYin
 ENGLISH VERSION
 ================================================================================
 
-1. Grant of Rights
+1. Grant of Rights (No Sublicensing / No Relicensing)
 
 Permission is hereby granted, free of charge, to any person or entity obtaining
-a copy of this repository, source code, build artifacts, and associated
-documentation files (the "Software"), to use, copy, modify, merge, publish,
-distribute, fork, embed, mirror, and deploy or host copies or derivative works
-of the Software, strictly subject to all conditions set forth in this License.
+a copy of this repository, its source code, build artifacts, assets, and
+associated documentation files (collectively, the "Software"), to use, copy,
+modify, merge, publish, distribute, fork, embed, mirror, and deploy or host
+copies or derivative works of the Software or any portion thereof, strictly
+subject to all conditions set forth in this License.
+
+No Sublicensing or Relicensing: You may NOT sublicense the Software or any
+portion thereof, and you may NOT relicense any copy, fork, modification, or
+derivative work under any different, conflicting, or additional terms that
+waive, weaken, or override Sections 2 through 7 of this License. Every
+downstream recipient automatically receives rights directly under this License
+and remains bound by all of its conditions.
 
 2. Mandatory Verbatim Attribution and Required Links
 
-Any action with respect to this repository or the Software — including but not
-limited to using, copying, modifying, forking, building, packaging, publishing,
-redistributing, embedding, mirroring, or deploying/hosting any public or private
-web application or service — MUST clearly include and preserve, verbatim and
-without modification, omission, obfuscation, or renaming, the following
-Required Attribution Block:
+Any action with respect to this repository, the Software, or any portion
+thereof (including individual files, modules, algorithms, UI components,
+styles, build outputs, or assets) — including but not limited to using,
+copying, modifying, forking, building, packaging, publishing, redistributing,
+embedding, wrapping (such as via iframe, Electron, desktop or mobile WebView,
+mini-program, or reverse proxy), mirroring, or deploying/hosting any public or
+private web application or service — MUST clearly include and preserve,
+verbatim and without modification, omission, obfuscation, or renaming, the
+following Required Attribution Block:
 
   Project Name: su!webo
   Project Repository: https://github.com/LingXuanYin/suwebo
@@ -32,42 +43,46 @@ Required Attribution Block:
   Disclaimer: su!webo is an independent, unofficial project and is not
   affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
 
-Where the attribution must appear:
+Where and how the attribution must appear:
   (a) In source code, forks, packages, and repositories: in LICENSE, README,
       and repository metadata/descriptions where project provenance is stated.
-  (b) In built artifacts and hosted/deployed instances (including web sites,
-      mirrors, embeds, and self-hosted deployments): in a clearly visible,
+  (b) In built artifacts and hosted, wrapped, embedded, or deployed instances
+      (including websites, mirrors, iframes, desktop/mobile wrappers, and
+      self-hosted deployments): in a plainly readable, unobstructed, and
       user-accessible location (such as the footer, about/credits panel, or
-      startup/settings notice) with all four required links intact and clickable,
-      and with LICENSE and THIRD-PARTY-NOTICES.md preserved in the distribution.
+      startup/settings notice) accessible without login, paywall, CSS hiding,
+      or obfuscation, with all four canonical URLs intact and directly
+      clickable (no URL shorteners or tracking redirects), and with LICENSE and
+      THIRD-PARTY-NOTICES.md preserved in the distribution.
 
 3. Prohibition on Alteration, Obfuscation, and Rebranding / Renaming
 
   (a) No Alteration of Attribution or Links: You MUST NOT alter, shorten,
       redirect, strip, hide, obscure, or rename the project name "su!webo",
-      the copyright notice, this License, or any of the four required links
+      the copyright notice, this License, or any of the four canonical URLs
       listed in Section 2.
-  (b) No Rebranding or Renaming to Misrepresent Origin: While you may modify
-      the source code and create derivative works, you MUST NOT rename,
-      rebrand, or white-label the Software or any derivative or deployed
-      instance in a way that removes, replaces, or obscures the "su!webo"
-      project identity and attribution, or presents the Software as an
-      independent or original creation of your own. Any modified version or
-      derivative deployment must clearly state that it is a modified version
-      based on su!webo while retaining the Required Attribution Block verbatim.
+  (b) No Rebranding or Renaming: While you may modify the source code and
+      create derivative works, you MUST retain "su!webo" as the primary
+      attributed project name and MUST NOT rename, rebrand, or white-label the
+      Software or any portion, derivative, or deployed/wrapped instance of it
+      as an unrelated or independent product, nor present it as your own
+      original creation. Any modified version or derivative deployment must
+      clearly indicate that it is a modified version while keeping the
+      "su!webo" name and the Required Attribution Block verbatim (for example,
+      "su!webo (modified by <YourName>)").
 
 4. Preservation of License and Third-Party Notices
 
   (a) This copyright notice, this entire License, and the THIRD-PARTY-NOTICES.md
       file MUST be included verbatim in all copies, forks, derivative works,
-      and substantial portions of the Software.
+      and any portion of the Software redistributed or deployed.
   (b) Portions of this Software incorporate or port logic from upstream
       MIT-licensed projects (including ppy/osu, ppy/osu-framework,
       dotnet/runtime, and lEttEr93/OsuRoam) as well as third-party fonts and
       icons documented in THIRD-PARTY-NOTICES.md. Nothing in this License
       restricts or narrows any rights you may have directly under those
-      upstream third-party licenses for those third-party materials on their
-      own.
+      upstream third-party licenses for those third-party materials obtained
+      independently on their own.
 
 5. Trademark Notice and Non-Affiliation
 
@@ -79,12 +94,21 @@ or ppy Pty Ltd.
 
 6. Automatic Termination
 
-Any violation of Section 2, Section 3, Section 4, or Section 5 automatically
-and immediately terminates all rights granted to you under this License. Upon
-termination, you must immediately cease all distribution, hosting, deployment,
-and use of the Software.
+Any violation of Section 1, Section 2, Section 3, Section 4, or Section 5
+automatically and immediately terminates all rights granted to you under this
+License. Upon termination, you must immediately cease all distribution,
+hosting, wrapping, deployment, and use of the Software and any portion thereof.
 
-7. Disclaimer of Warranty and Limitation of Liability
+7. Language Precedence and Severability
+
+This License is provided in both English and Simplified Chinese. Both versions
+express the same terms; in the event of any ambiguity or discrepancy between
+them, the interpretation that more strictly protects the attribution, verbatim
+link, and non-rebranding obligations in Sections 1 through 4 shall prevail. If
+any provision of this License is held invalid or unenforceable in any
+jurisdiction, the remaining provisions shall continue in full force and effect.
+
+8. Disclaimer of Warranty and Limitation of Liability
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -95,20 +119,26 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-简体中文版本（与英文版本具有同等效力）
+简体中文版本
 ================================================================================
 
-1. 授权范围
+1. 授权范围（禁止再许可与换协议）
 
-特此免费授予任何获得本代码库、源代码、构建产物及相关文档文件（统称“本软件”）的个人或组织
-以下许可：在严格遵守本协议全部条款的前提下，可以使用、复制、修改、合并、发布、分发、Fork、
-嵌入、镜像以及部署或托管本软件的副本或衍生作品。
+特此免费授予任何获得本代码库、源代码、构建产物、素材及相关文档文件（统称“本软件”）的个人或
+组织以下许可：在严格遵守本协议全部条款的前提下，可以使用、复制、修改、合并、发布、分发、
+Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本或衍生作品。
+
+禁止再许可或更换协议：您不得对本软件或其任意部分进行再许可（sublicense），亦不得将任何
+副本、Fork、修改版或衍生作品更换为其他许可证，或附加任何免除、削弱或覆盖本协议第 2 条至
+第 7 条约束的条款。任何下游接收方均直接依据本协议获得授权，并受本协议全部条款约束。
 
 2. 强制原样署名与必备链接
 
-任何针对本代码库或本软件的行为——包括但不限于使用、复制、修改、Fork、构建、打包、发布、
-再分发、嵌入、镜像，或部署/托管任何公开或私有的网页应用与在线服务——均必须清晰保留并标注
-以下“必备归属声明”，且不得以任何形式修改、删节、隐藏、混淆或重命名：
+任何针对本代码库、本软件或其任意部分（包括单个文件、模块、算法、界面组件、样式、构建产物或
+素材）的行为——包括但不限于使用、复制、修改、Fork、构建、打包、发布、再分发、嵌入、套壳封装
+（例如通过 iframe、Electron、桌面端/移动端 WebView、小程序或反向代理）、镜像，或部署/托管
+任何公开或私有的网页应用与在线服务——均必须清晰保留并标注以下“必备归属声明”，且不得以任何
+形式修改、删节、隐藏、混淆或重命名：
 
   项目名称：su!webo
   项目仓库：https://github.com/LingXuanYin/suwebo
@@ -118,29 +148,33 @@ SOFTWARE.
   非官方声明：su!webo 为独立非官方项目，与 ppy Pty Ltd 无任何关联，亦未获得其认可。
   “osu!” 为 ppy Pty Ltd 的注册商标。
 
-标注位置要求：
+标注位置与展示方式要求：
   (a) 源代码、Fork、软件包与代码仓库中：须在 LICENSE、README 及说明项目来源的仓库介绍中
       原样保留上述内容。
-  (b) 构建产物与线上/线下部署实例（包括网站、镜像站、嵌入页面与自托管部署）中：须在最终用户
-      清晰可见且易于访问的位置（例如页脚、关于/致谢面板或启动/设置说明处）原样展示上述全部
-      四条可点击链接，并在分发产物中完整保留 LICENSE 与 THIRD-PARTY-NOTICES.md。
+  (b) 构建产物以及托管、封装、嵌入或部署实例（包括网站、镜像站、iframe、桌面端/移动端封装
+      应用与自托管部署）中：须在最终用户无需登录或付费即可直接访问、清晰可读、无遮挡且未被
+      CSS 隐藏或混淆的位置（例如页脚、关于/致谢面板或启动/设置说明处）原样展示上述全部四条
+      规范直链并保持可直接点击（不得使用短链或跳转追踪链接），并在分发产物中完整保留 LICENSE
+      与 THIRD-PARTY-NOTICES.md。
 
 3. 禁止篡改归属、禁止换皮与重命名
 
   (a) 禁止修改或删改归属与链接：不得修改、缩短、重定向、删除、隐藏、混淆或重命名项目名称
-      “su!webo”、版权声明、本协议全文，或第 2 条列出的四条必备链接中的任何一条。
-  (b) 禁止换皮重命名冒充：允许修改源代码和进行二次开发，但不得通过对本软件或其衍生作品、
-      部署实例进行改名、换皮或白标化处理来移除、替换或淡化“su!webo”的项目归属与来源标识，
-      亦不得将其冒充为开发者自身的原创项目。任何修改版或二次开发部署均须明确标明其系基于
-      su!webo 的修改版本，同时原样完整保留第 2 条的必备归属声明。
+      “su!webo”、版权声明、本协议全文，或第 2 条列出的四条规范链接中的任何一条。
+  (b) 禁止换皮与重命名：允许修改源代码和进行二次开发，但必须保留“su!webo”作为核心归属项目名，
+      不得将本软件或其任意部分、衍生作品或部署/封装实例改名、换皮或白标化为其他无关或独立
+      产品，亦不得将其冒充为开发者自身的原创项目。任何修改版或二次开发部署均须在原样保留
+      “su!webo”原名与第 2 条必备归属声明的前提下明确注明修改状态（例如
+      “su!webo (modified by <修改者>)”）。
 
 4. 保留协议与第三方声明
 
-  (a) 本软件的所有副本、Fork、衍生作品及实质性部分中，均须原样完整保留本版权声明、本协议
-      全文以及 THIRD-PARTY-NOTICES.md 文件。
+  (a) 本软件或其任意部分的所有副本、Fork、衍生作品、再分发包及部署实例中，均须原样完整保留
+      本版权声明、本协议全文以及 THIRD-PARTY-NOTICES.md 文件。
   (b) 本软件的部分逻辑移植自上游 MIT 许可项目（包括 ppy/osu、ppy/osu-framework、
       dotnet/runtime、lEttEr93/OsuRoam），并包含 THIRD-PARTY-NOTICES.md 中列明的第三方
-      字体与图标。本协议不限制或缩减您依据该等第三方原始许可证单独使用相应第三方材料的权利。
+      字体与图标。本协议不限制或缩减您依据该等第三方原始许可证独立获取并使用相应第三方材料
+      的权利。
 
 5. 商标与非官方关联声明
 
@@ -150,10 +184,16 @@ LingXuanYin 或 ppy Pty Ltd 的认可、赞助或官方关联。
 
 6. 违约自动终止
 
-任何违反本协议第 2、3、4 或 5 条的行为，将导致本协议项下授予您的全部许可权利自动立即终止。
-授权终止后，您必须立即停止对本软件的一切分发、托管、部署及使用行为。
+任何违反本协议第 1、2、3、4 或 5 条的行为，将导致本协议项下授予您的全部许可权利自动立即终止。
+授权终止后，您必须立即停止对本软件及其任意部分的一切分发、托管、封装、部署及使用行为。
 
-7. 免责声明与责任限制
+7. 双语解释与条款可分性
+
+本协议同时提供英文与简体中文两个版本，二者表达相同条款；若两个版本之间存在任何歧义或解释
+分歧，以更严格保护第 1 条至第 4 条之原样归属、必备链接及禁止换皮重命名义务的解释为准。若本
+协议中的任何条款在特定法域被认定为无效或不可执行，其余条款仍继续保持完全效力。
+
+8. 免责声明与责任限制
 
 本软件按“原样”提供，不附带任何形式的明示或暗示担保，包括但不限于对适销性、特定用途适用性及
 非侵权性的担保。在任何情况下，作者或版权持有人均不对因本软件或使用及其他处置本软件而引起或
