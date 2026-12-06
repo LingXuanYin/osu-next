@@ -47,7 +47,7 @@ for (const f of files.filter((f) => f.endsWith('.js'))) {
   if (/new Worker\(|new SharedWorker\(/.test(code)) errors.push(`${f}: constructs a Worker`)
   if (/\beval\(|new Function\(|WebAssembly\./.test(code)) errors.push(`${f}: uses eval / new Function / WebAssembly`)
   const size = statSync(join(dist, f)).size
-  if (size > 2 * MIB) warnings.push(`${f}: ${(size / MIB).toFixed(2)} MiB of script (includes the ~1.3 MiB base64 bundled beatmap)`)
+  if (size > 2 * MIB) warnings.push(`${f}: ${(size / MIB).toFixed(2)} MiB of script (includes the base64 bundled beatmap)`)
 }
 
 if (errors.length) {

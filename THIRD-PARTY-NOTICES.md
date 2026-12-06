@@ -228,14 +228,15 @@ beatmaps, so each ships one song. None of these files are committed to this repo
 <https://github.com/TeamRizu/OutFox-Serenity> (commit `e92f5439`) at build time, converts them and
 embeds the result in the package. The package also carries the credits below as `CREDITS.txt`.
 
-- Music: "Umi's Secret (Chiptune Mix)" by ペコネコ (Pekoneko), CC BY-SA 3.0
-  (<https://creativecommons.org/licenses/by-sa/3.0/>). Re-encoded to MP3, otherwise unchanged.
-- Background artwork: Trinitroid, CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>).
-  Downscaled to 960×540.
-- Charts: OutFox Serenity Volume 1.5, CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>);
-  mania charts by -YOSEFU-, Daniel Rotwind and Kawafumi, taiko charts by yokoyoko*27, converted to
-  the `.osu` format. The osu!standard and osu!catch difficulties are generated from the timing of
-  those charts.
+- Music: "Halcyon" © 2022 by Akako Hinami, CC BY-SA 4.0
+  (<https://creativecommons.org/licenses/by-sa/4.0/>). Re-encoded to MP3, otherwise unchanged.
+  Artist: <https://akakohinami-jp.bandcamp.com/>.
+- Background artwork: graphics by Lirodon, CC BY-SA 4.0
+  (<https://creativecommons.org/licenses/by-sa/4.0/>). Downscaled to 960×540.
+- Charts: OutFox Serenity Volume 2.5, CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>);
+  mania charts by Rippy Ripster, Daniel Rotwind, Marukomuru and PCBoyGames, taiko charts by
+  OpenTaiko Team (bol), converted to the `.osu` format. The osu!standard and osu!catch difficulties
+  are generated from the timing of those charts.
 
 These assets keep their own licences; this project's licence does not apply to them.
 

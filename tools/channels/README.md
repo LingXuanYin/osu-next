@@ -11,7 +11,7 @@ npm run build:devvit     # 生成内置谱面 → vite build --mode devvit → d
 ```
 
 产物 `dist-<渠道>/`、`dist-rednote.zip` 都不进 git，交付一律先发 GitHub Release。
-第一次构建会从 OutFox Serenity 仓库下载内置谱面的原始素材到 `.tmp/channel-src/`（要能访问 GitHub），需要本机有 `ffmpeg`。
+第一次构建会从 OutFox Serenity 仓库下载内置谱面（《Halcyon》，Akako Hinami）的原始素材到 `.tmp/channel-src-halcyon/`（要能访问 GitHub），需要本机有 `ffmpeg`。
 
 ## 与网页版的差异
 

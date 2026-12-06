@@ -58,7 +58,7 @@ function channelBundledPlugin(enabled: boolean): Plugin {
           throw new Error(`channel build: ${name} is missing; run \`node tools/channels/make-bundled-beatmap.mjs\` first`)
         }
       }
-      return `export const audioBase64 = ${JSON.stringify(read('umi-audio.mp3'))}\nexport const chartsBase64 = ${JSON.stringify(read('umi-charts.osz'))}\n`
+      return `export const audioBase64 = ${JSON.stringify(read('bundled-audio.mp3'))}\nexport const chartsBase64 = ${JSON.stringify(read('bundled-charts.osz'))}\n`
     },
   }
 }
