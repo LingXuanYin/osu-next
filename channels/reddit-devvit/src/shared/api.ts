@@ -2,7 +2,7 @@
 export type ErrorRsp = {error: string; status: number}
 
 // Internal endpoints called by Reddit (menu action, install trigger). The game's own
-// endpoints live under /api/ (see server.ts): mirror proxy, saved stores, leaderboards.
+// endpoints live under /api/ (see server.ts): mirror proxy and saved stores.
 export type Endpoint = (typeof Endpoint)[keyof typeof Endpoint]
 export const Endpoint = {
   OnAppInstall: 'internal/on/app/install',
@@ -26,21 +26,3 @@ export const PROXY_HOSTS: readonly string[] = [
   'assets.ppy.sh',
   'b.ppy.sh',
 ]
-
-export type BoardScope = 'post' | 'sub'
-
-/** What the game reports after a play (`src/channel/channelScores.ts`). */
-export type ScoreSubmission = {
-  beatmapMd5: string
-  mode: 'osu' | 'taiko' | 'catch' | 'mania'
-  title: string
-  artist: string
-  version: string
-  rank: string
-  totalScore: number
-  accuracy: number
-  highestCombo: number
-  mods: string[]
-}
-
-export type BoardEntry = ScoreSubmission & {username: string}

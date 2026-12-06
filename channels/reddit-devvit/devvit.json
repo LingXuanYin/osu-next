@@ -24,10 +24,7 @@
         "b.ppy.sh"
       ]
     },
-    "redis": true,
-    "reddit": {
-      "enable": true
-    }
+    "redis": true
   },
   "menu": {
     "items": [

@@ -3,13 +3,15 @@
 A Devvit Web app that puts su!webo, a browser rhythm game with four modes (circles, drums, catch,
 keys), into a Reddit post.
 
-- **Launch screen** (`public/splash.html`): Play button, the top scores of this post and of this
-  subreddit, and the LICENSE attribution block.
+- **Launch screen** (`public/splash.html`): Play button and the LICENSE attribution block.
 - **Expanded view** (`game.html`): the Devvit channel build of su!webo (`npm run build:devvit` at
   the repo root, see `tools/channels/README.md`) plus a small glue module (`src/client/game.ts`)
   that opens links to other sites through Devvit's `navigateTo`.
 
 ## What the server does
+
+The app is su!webo as published on its website, with only the changes needed to run inside a
+Reddit post; it adds no Reddit-specific gameplay features.
 
 - **Beatmap mirror proxy** (`GET /api/proxy?u=<url>`). The webview may only call its own `/api/`
   endpoints, so the in-game beatmap listing (search, `.osz` download, covers, audio previews) goes
@@ -19,9 +21,6 @@ keys), into a Reddit post.
 - **Saved data** (`GET/PUT /api/kv/<key>`). Settings, local scores, favourites and mod presets are
   stored in Redis, one hash per Reddit user, so they survive app updates (the webview's
   localStorage and IndexedDB do not). Logged-out viewers keep them in localStorage.
-- **Leaderboards** (`POST /api/score`, `GET /api/leaderboard?scope=post|sub`). After each play the
-  game reports the score; each player keeps their best score per difficulty and mode, per post and
-  per subreddit. Scores are reported by the client and not verified.
 - **Posts**: the subreddit menu item "Create a su!webo post" and the app install trigger.
 
 Local `.osz` / skin import (file picker), IndexedDB for imported beatmaps and replays, and Web

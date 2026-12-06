@@ -6,13 +6,10 @@ import type {
   UiResponse,
 } from '@devvit/web/shared'
 import {
-  type BoardEntry,
-  type BoardScope,
   Endpoint,
   EndpointMethod,
   type ErrorRsp,
   PROXY_HOSTS,
-  type ScoreSubmission,
 } from '../shared/api.ts'
 
 const POST_TITLE = 'su!webo: rhythm game in your browser'
@@ -21,9 +18,6 @@ const POST_TITLE = 'su!webo: rhythm game in your browser'
 const MAX_PROXY_BYTES = 10 * 1024 * 1024
 /** Per-key budget for the player's saved stores (settings, scores, favourites...). */
 const MAX_KV_BYTES = 1024 * 1024
-/** Keep each leaderboard compact: only the best this many entries stay in Redis. */
-const BOARD_KEEP = 500
-const BOARD_TOP = 10
 
 export async function onReq(
   reqMsg: IncomingMessage,
@@ -55,14 +49,6 @@ async function route(
       reqMsg,
       rspMsg,
     )
-    return
-  }
-  if (path === '/api/score' && reqMsg.method === 'POST') {
-    await routeScore(reqMsg, rspMsg)
-    return
-  }
-  if (path === '/api/leaderboard' && reqMsg.method === 'GET') {
-    await routeLeaderboard(url.searchParams.get('scope'), rspMsg)
     return
   }
 
@@ -185,137 +171,6 @@ async function routeKv(
     return
   }
   writeJson<ErrorRsp>(404, {error: 'not found', status: 404}, rsp)
-}
-
-// ---- Leaderboards (this post, this subreddit) ---------------------------------
-// Scores are reported by the client after each play (they are not verified server-side).
-// Each player keeps their best score per difficulty and ruleset on each board.
-
-function boardKeys(scope: BoardScope): {zset: string; meta: string} | null {
-  const id = scope === 'post' ? context.postId : context.subredditName
-  if (!id) return null
-  return {zset: `lb:${scope}:${id}`, meta: `lbm:${scope}:${id}`}
-}
-
-async function routeScore(
-  req: IncomingMessage,
-  rsp: ServerResponse,
-): Promise<void> {
-  const userId = context.userId
-  if (!userId) {
-    writeJson<ErrorRsp>(401, {error: 'not logged in', status: 401}, rsp)
-    return
-  }
-  const text = await readBody(req, 16 * 1024)
-  const sub = text === null ? null : parseSubmission(safeJson(text))
-  if (!sub) {
-    writeJson<ErrorRsp>(400, {error: 'bad score', status: 400}, rsp)
-    return
-  }
-  const username =
-    context.username ?? (await reddit.getCurrentUsername()) ?? 'unknown'
-  const member = `${userId}:${sub.beatmapMd5}:${sub.mode}`
-  const entry: BoardEntry = {...sub, username}
-  for (const scope of ['post', 'sub'] as const) {
-    const keys = boardKeys(scope)
-    if (!keys) continue
-    const best = await redis.zScore(keys.zset, member)
-    if (best !== undefined && best !== null && best >= sub.totalScore) continue
-    await redis.zAdd(keys.zset, {member, score: sub.totalScore})
-    await redis.hSet(keys.meta, {[member]: JSON.stringify(entry)})
-    const size = await redis.zCard(keys.zset)
-    if (size > BOARD_KEEP) {
-      const dropped = await redis.zRange(keys.zset, 0, size - BOARD_KEEP - 1, {
-        by: 'rank',
-      })
-      await redis.zRemRangeByRank(keys.zset, 0, size - BOARD_KEEP - 1)
-      if (dropped.length > 0)
-        await redis.hDel(
-          keys.meta,
-          dropped.map(d => d.member),
-        )
-    }
-  }
-  writeJson(200, {ok: true}, rsp)
-}
-
-async function routeLeaderboard(
-  scope: string | null,
-  rsp: ServerResponse,
-): Promise<void> {
-  if (scope !== 'post' && scope !== 'sub') {
-    writeJson<ErrorRsp>(400, {error: 'bad scope', status: 400}, rsp)
-    return
-  }
-  const keys = boardKeys(scope)
-  if (!keys) {
-    writeJson(200, {entries: []}, rsp)
-    return
-  }
-  const top = await redis.zRange(keys.zset, 0, BOARD_TOP - 1, {
-    by: 'rank',
-    reverse: true,
-  })
-  const entries: BoardEntry[] = []
-  for (const {member} of top) {
-    const raw = await redis.hGet(keys.meta, member)
-    const parsed = raw ? safeJson(raw) : null
-    if (parsed) entries.push(parsed as BoardEntry)
-  }
-  writeJson(200, {entries} as unknown as PartialJsonValue, rsp)
-}
-
-const MODES = new Set(['osu', 'taiko', 'catch', 'mania'])
-const str = (v: unknown, max: number): string | null =>
-  typeof v === 'string' && v.length <= max ? v : null
-const num = (v: unknown, max: number): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null
-
-function parseSubmission(raw: unknown): ScoreSubmission | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
-  const beatmapMd5 = str(r.beatmapMd5, 64)
-  const mode = str(r.mode, 8)
-  const title = str(r.title, 200)
-  const artist = str(r.artist, 200)
-  const version = str(r.version, 200)
-  const rank = str(r.rank, 4)
-  const totalScore = num(r.totalScore, 1e10)
-  const accuracy = num(r.accuracy, 1)
-  const highestCombo = num(r.highestCombo, 1e6)
-  const mods =
-    Array.isArray(r.mods) &&
-    r.mods.length <= 40 &&
-    r.mods.every(m => typeof m === 'string' && m.length <= 8)
-      ? (r.mods as string[])
-      : null
-  if (
-    !beatmapMd5 ||
-    !/^[0-9a-f]{32}$/.test(beatmapMd5) ||
-    !mode ||
-    !MODES.has(mode) ||
-    title === null ||
-    artist === null ||
-    version === null ||
-    rank === null ||
-    totalScore === null ||
-    accuracy === null ||
-    highestCombo === null ||
-    mods === null
-  )
-    return null
-  return {
-    beatmapMd5,
-    mode: mode as ScoreSubmission['mode'],
-    title,
-    artist,
-    version,
-    rank,
-    totalScore,
-    accuracy,
-    highestCombo,
-    mods,
-  }
 }
 
 // ---- Posts -------------------------------------------------------------------
