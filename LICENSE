@@ -43,22 +43,29 @@ following Required Attribution Block:
   Disclaimer: su!webo is an independent, unofficial project and is not
   affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
 
-Where and how the attribution must appear:
-  (a) In source code, forks, packages, and repositories: in LICENSE, README,
-      and repository metadata/descriptions where project provenance is stated.
-  (b) In built artifacts and hosted, wrapped, embedded, or deployed instances
-      (including websites, mirrors, iframes, desktop/mobile wrappers, and
-      self-hosted deployments): in a plainly readable, unobstructed, and
-      user-accessible location (such as the footer, about/credits panel, or
-      startup/settings notice) accessible without login, paywall, CSS hiding,
-      or obfuscation, with all four canonical URLs intact and directly
+Where and how the attribution must appear (First-Glance Visibility):
+  (a) In source code homepages, forks, packages, documentation, and
+      repositories: MUST be prominently displayed at first glance (above the
+      fold at the top of the repository homepage, README, or package landing
+      page — immediately visible upon opening without scrolling or expanding
+      collapsed sections), as well as in LICENSE and repository
+      metadata/descriptions.
+  (b) In built artifacts and any downstream outputs (including hosted websites,
+      mirrors, embeds, iframes, desktop/mobile wrappers, installers, demos, and
+      self-hosted deployments): MUST be prominently displayed at first glance
+      (above the fold on the initial/landing screen immediately upon opening
+      the application, page, or artifact — visible without scrolling, opening
+      secondary menus/sub-pages, expanding collapsed sections, logging in, or
+      passing a paywall), plainly readable, unobstructed, and free of CSS
+      hiding or obfuscation, with all four canonical URLs intact and directly
       clickable (no URL shorteners or tracking redirects), and with LICENSE and
       THIRD-PARTY-NOTICES.md preserved in the distribution.
 
 3. Prohibition on Alteration, Obfuscation, and Rebranding / Renaming
 
-  (a) No Alteration of Attribution or Links: You MUST NOT alter, shorten,
-      redirect, strip, hide, obscure, or rename the project name "su!webo",
+  (a) No Alteration, Burying, or Hiding of Attribution or Links: You MUST NOT
+      alter, shorten, redirect, strip, hide, obscure, bury below the fold or
+      behind collapsed/secondary menus, or rename the project name "su!webo",
       the copyright notice, this License, or any of the four canonical URLs
       listed in Section 2.
   (b) No Rebranding or Renaming: While you may modify the source code and
@@ -148,19 +155,22 @@ Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本�
   非官方声明：su!webo 为独立非官方项目，与 ppy Pty Ltd 无任何关联，亦未获得其认可。
   “osu!” 为 ppy Pty Ltd 的注册商标。
 
-标注位置与展示方式要求：
-  (a) 源代码、Fork、软件包与代码仓库中：须在 LICENSE、README 及说明项目来源的仓库介绍中
-      原样保留上述内容。
-  (b) 构建产物以及托管、封装、嵌入或部署实例（包括网站、镜像站、iframe、桌面端/移动端封装
-      应用与自托管部署）中：须在最终用户无需登录或付费即可直接访问、清晰可读、无遮挡且未被
-      CSS 隐藏或混淆的位置（例如页脚、关于/致谢面板或启动/设置说明处）原样展示上述全部四条
-      规范直链并保持可直接点击（不得使用短链或跳转追踪链接），并在分发产物中完整保留 LICENSE
+标注位置与展示方式要求（第一眼可见）：
+  (a) 源代码主页、Fork、软件包、文档与代码仓库中：须在打开源码主页、README 或软件包首页的
+      第一眼可见位置（首屏顶部，无需滚动页面或展开折叠区域即可直接看到）显著展示，同时在
+      LICENSE 与仓库介绍/元数据中原样保留。
+  (b) 构建产物及任何后续衍生输出（包括网站、镜像站、嵌入页面、iframe、桌面端/移动端封装
+      应用、安装包、演示站与自托管部署）中：须在打开该应用、页面或产物的第一眼可见位置
+      （首屏/初始界面，无需滚动、无需点开二级菜单或子页面、无需展开折叠区域、无需登录或
+      付费即可直接看到）清晰可读、无遮挡且未被 CSS 隐藏或混淆地原样展示上述全部四条规范
+      直链并保持可直接点击（不得使用短链或跳转追踪链接），同时在分发产物中完整保留 LICENSE
       与 THIRD-PARTY-NOTICES.md。
 
 3. 禁止篡改归属、禁止换皮与重命名
 
-  (a) 禁止修改或删改归属与链接：不得修改、缩短、重定向、删除、隐藏、混淆或重命名项目名称
-      “su!webo”、版权声明、本协议全文，或第 2 条列出的四条规范链接中的任何一条。
+  (a) 禁止修改、隐藏或折叠归属与链接：不得修改、缩短、重定向、删除、隐藏、混淆、埋藏于
+      首屏之外或折叠/二级菜单内，或重命名项目名称“su!webo”、版权声明、本协议全文，或
+      第 2 条列出的四条规范链接中的任何一条。
   (b) 禁止换皮与重命名：允许修改源代码和进行二次开发，但必须保留“su!webo”作为核心归属项目名，
       不得将本软件或其任意部分、衍生作品或部署/封装实例改名、换皮或白标化为其他无关或独立
       产品，亦不得将其冒充为开发者自身的原创项目。任何修改版或二次开发部署均须在原样保留
