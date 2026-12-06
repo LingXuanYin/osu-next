@@ -3,8 +3,8 @@
   // 项目名、免责句，以及四条规范地址（官网、源码仓、上游 osu! 源码仓、osu! 官网），地址原样显示、可直接点击、不得遮挡或用 CSS 隐藏。
   // 官方主菜单没有对应物（开源发布时加的，见 `PRODUCT.md` 偏离登记），所以版式不是照官方搬的，只有单位与字号照本屏的既有元素取。常驻、不设关闭钮。
   //
-  // 不在官方域名上（`isOfficialHost`，白名单在 `settings/projectLinks.ts`）时，归属块上方多一块第三方部署提示，导流到官网。
-  // 这块提示没有任何开关：不读 query、不读环境变量、不读设置，只看 `location.hostname`。
+  // 不是官方部署（`isOfficialDeployment`，白名单在 `settings/projectLinks.ts`）时，归属块上方多一块第三方部署提示，导流到官网。
+  // 这块提示没有任何开关：不读 query、不读环境变量、不读设置，只看页面的主机名、路径与嵌入它的页面（`currentDeployment`）。
   //
   // 挂在 `.mm-content` 里、排在按钮行之后（按钮行整屏 `inset: 0`，排在它前面就会被盖住，点不到链接）。进场淡入随 `.mm-content`。
   // 两层：外层 `.mm-notice` 只跟退场的整组底部元素走（`--mm-bottom-scale` / `--mm-bottom-alpha`，与提示卡同一组变量、同一帧、不带过渡）；
@@ -17,9 +17,9 @@
   import { t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { APP_NAME } from '../../settings/buildInfo.ts'
-  import { isOfficialHost, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
+  import { currentDeployment, isOfficialDeployment, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
 
-  const thirdParty = !isOfficialHost(location.hostname)
+  const thirdParty = !isOfficialDeployment(currentDeployment())
 
   /** 两组：本项目（官网、源码仓）与上游 osu!（源码仓、官网）。组名是专名，不翻译。 */
   const GROUPS: readonly { readonly name: string; readonly urls: readonly string[] }[] = [
