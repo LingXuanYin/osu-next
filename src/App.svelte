@@ -82,7 +82,6 @@
   // 41：首次运行向导（流程规则在 `firstRunSetup.ts`，界面在 `FirstRunSetup.svelte`）。
   import FirstRunSetup from './shell/FirstRunSetup.svelte'
   import { CHANNEL_CAPS } from './channel/platform.ts'
-  import { reportChannelScore } from './channel/channelScores.ts'
   import { createFirstRunSetup } from './shell/firstRunSetup.ts'
   // 335：分包加载失败的刷新提示沿用确认框（`ConfirmDialog`）的样式与按钮，不另起组件；识别在 `engine/chunkLoadFailure.ts`。
   import ConfirmDialog from './scores/ConfirmDialog.svelte'
@@ -2061,13 +2060,10 @@
         scoreResultCounts: state.scoreResultCounts,
         maximumResultCounts: state.maximumResultCounts,
         now: () => playedAt,
+      }).catch((err) => {
+        // 存档失败不该拖垮已经在玩家眼前的结算页——分数早就算完了。
+        console.warn('Failed to save the local score (the results screen is unaffected)', err)
       })
-        // 渠道的共享排行榜（Reddit Devvit 的本帖 / 本版块榜，`channel/channelScores.ts`）；网页版是空操作。
-        .then((record) => reportChannelScore(record))
-        .catch((err) => {
-          // 存档失败不该拖垮已经在玩家眼前的结算页——分数早就算完了。
-          console.warn('Failed to save the local score (the results screen is unaffected)', err)
-        })
     }
   }
 
