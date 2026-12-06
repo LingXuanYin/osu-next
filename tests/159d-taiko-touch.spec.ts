@@ -5,8 +5,8 @@
 // 用来证明「两根手指同时按下都进了判定」：大音符的第二击要另一只手的同类动作在 30 ms 内按下才是 LargeBonus。
 // 断言读的是产品自己的读数：`__owTaikoTrack()`（场景图里判定圈与音符的真实屏幕位置）、`__owGameplayRuleset().objectStates`（判定结果），
 // 以及鼓区层的 DOM（`data-visible`、`data-pressed`）。
-// 触摸档案：Playwright 的移动仿真下 `(any-pointer: fine)` 是否为假取决于 Chromium 版本，所以统一用测试开关 `__owForceTaikoTouchDrum` 挂鼓区，
-// 仿真本身给出的档案记在用例注解里（见 `annotateDeviceProfile`）。轨道方向不受这个开关影响，只看设置（缺省「自动」）与屏幕方向。
+// 触摸档案：不用测试开关 `__owForceTaikoTouchDrum`，鼓区走产品自己的挂载路径（设备档案是触屏、真人游玩 → 游玩屏 `setTouchLayout(true)`，同 159c 的 mania 触屏层）；
+// 仿真给出的指针信号记在用例注解里（见 `annotateDeviceProfile`），鼓区没挂上时先看这一条。轨道方向只看设置（缺省「自动」）与屏幕方向。
 
 import { expect, type CDPSession, type Locator, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
@@ -82,8 +82,7 @@ async function annotateDeviceProfile(page: Page): Promise<void> {
 
 async function startGameplay(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const w = window as unknown as { __owForceTaikoTouchDrum: boolean; __159dDowns: unknown[]; __owCurrentTrackTimeMs?: () => number }
-    w.__owForceTaikoTouchDrum = true
+    const w = window as unknown as { __159dDowns: unknown[]; __owCurrentTrackTimeMs?: () => number }
     // 诊断：每次触摸按下时的事件时间戳、页内此刻与音轨时间（失败时写进注解）。
     w.__159dDowns = []
     window.addEventListener(

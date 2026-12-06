@@ -210,3 +210,74 @@ test('暂停闸门与 releaseAll：闸门关着时触摸不进判定；暂停前
   handle.touch.release('rimLeft', 0)
   assert.equal(notified.length, 4, 'releaseAll 之后抬起的手指不再松一次')
 })
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 挂不挂鼓区：只由游玩屏的 `setTouchLayout` 决定（同 mania：触屏设备上的真人游玩才开，回放与自动游玩不开，见 `screens/gameplayTouchLayer.ts`）
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** 鼓区层只需要「建得出来、挂得上去」：一个最小的假 DOM，`attachInput` 的目标元素记下挂上来的子元素。 */
+function fakeStageTarget(): { target: HTMLElement; mounted: () => number } {
+  const children: { dataset: Record<string, string>; removed: boolean }[] = []
+  const makeEl = (): Record<string, unknown> => {
+    const el: Record<string, unknown> = {
+      dataset: {},
+      style: {},
+      removed: false,
+      setAttribute() {},
+      appendChild() {},
+      append() {},
+      addEventListener() {},
+      removeEventListener() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }),
+      remove() {
+        el.removed = true
+      },
+    }
+    return el
+  }
+  const ownerDocument = { defaultView: null, createElement: makeEl, createElementNS: makeEl }
+  const target = Object.assign(new EventTarget(), {
+    ownerDocument,
+    parentElement: null,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+    appendChild: (c: { dataset: Record<string, string>; removed: boolean }) => children.push(c),
+  }) as unknown as HTMLElement
+  return { target, mounted: () => children.filter((c) => c.dataset.testid === 'taiko-touch-drum' && !c.removed).length }
+}
+
+async function attachWithLayout(t: TestContext, layout: readonly boolean[]) {
+  const s = await setup(t, 390, 844, { vertical: 'always' })
+  for (const on of layout) s.renderer.setTouchLayout(on)
+  const { target, mounted } = fakeStageTarget()
+  const handle = s.renderer.attachInput(target, { getCurrentTimeMs: () => 0, currentRate: 0 } as never, realRuleset().ruleset)
+  s.onCleanup(() => handle.detach())
+  s.renderer.render(rulesetOf([]), 0)
+  return { ...s, handle, mounted }
+}
+
+test('回放、自动游玩（游玩屏不开触屏层，不调或调 setTouchLayout(false)）：不挂鼓区，纵向判定圈不给鼓区留位置，输入鼓面照画', async (t) => {
+  for (const layout of [[], [false], [true, false]]) {
+    await t.test(`setTouchLayout ${JSON.stringify(layout)}`, async (st) => {
+      const { readTrack, mounted } = await attachWithLayout(st, layout)
+      const s = readTrack()
+      assert.equal(mounted(), 0, '没挂鼓区层')
+      assert.equal(s.touchDrumMounted, false)
+      assert.equal(s.inputDrumVisible, true)
+      const top = 844 - drumTouchReservePx(computeDrumTouchGeometry(390, 844, 'vertical'))
+      assert.ok(s.hitTarget.y > top, `判定圈 ${s.hitTarget.y} 不为鼓区留位（鼓区顶边会在 ${top}）`)
+    })
+  }
+})
+
+test('真人游玩（游玩屏开了触屏层，setTouchLayout(true)）：挂鼓区，纵向判定圈在鼓区顶边之上；detach 摘掉', async (t) => {
+  const { readTrack, mounted, handle } = await attachWithLayout(t, [true])
+  const s = readTrack()
+  assert.equal(mounted(), 1)
+  assert.equal(s.touchDrumMounted, true)
+  assert.equal(s.inputDrumVisible, false)
+  const top = 844 - drumTouchReservePx(computeDrumTouchGeometry(390, 844, 'vertical'))
+  assert.ok(s.hitTarget.y < top, `判定圈 ${s.hitTarget.y} 应在鼓区顶边 ${top} 之上`)
+  handle.detach()
+  assert.equal(mounted(), 0)
+  assert.equal(readTrack().touchDrumMounted, false)
+})

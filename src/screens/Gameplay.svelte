@@ -26,6 +26,7 @@
   import { deferDisposal, markTeardown, TEARDOWN_MARKS, type DisposalStep } from '../engine/deferredDisposal.ts'
   import { attachInputCapture, correctedTrackTimeMs, type InputCaptureHandle, type InputCaptureOptions } from '../engine/InputCapture.ts'
   import { deviceProfile } from '../platform/deviceProfile.ts'
+  import { touchLayerOnFor, touchLayoutFor } from './gameplayTouchLayer.ts'
   import ManiaTouchOverlay from './touch/ManiaTouchOverlay.svelte'
   import type { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
   import { createModeRuleset, createModeRenderer, warmModeRenderer, applySkinToRuleset, attachModeSpecificInput, setTaikoSingleTapGate, type ModeSpecificInputHandle } from '../modes/registry.ts'
@@ -847,7 +848,7 @@
   let modeInput: ModeSpecificInputHandle | null = null
   /** #159：触屏层——只在触屏设备（`deviceProfile.input === 'touch'`）的实况局里挂；桌面、回放、自动游玩不挂，输入与版式不变。
    *  mania 挂 `ManiaTouchOverlay`（下半屏每列一格）并让渲染器竖屏铺满屏宽；osu! 把触摸指针交给 `InputCapture` 的触点映射。 */
-  const touchLayerOn = $derived($deviceProfile.input === 'touch' && !isWatching)
+  const touchLayerOn = $derived(touchLayerOnFor($deviceProfile.input, isWatching))
   const maniaTouchOn = $derived(touchLayerOn && beatmap.general.mode === 'mania')
   /** #159：taiko 的触屏鼓区由渲染器自己挂（`TaikoPlayfieldRenderer.attachInput`），这里只用来把「按住以暂停」挪离底部鼓区。 */
   const taikoTouchOn = $derived(touchLayerOn && beatmap.general.mode === 'taiko')
@@ -1693,7 +1694,7 @@
         : mode === 'mania'
           ? { touch: 'ignore' }
           : {}
-    renderer.setTouchLayout?.(mode === 'mania' && touchLayerOn)
+    renderer.setTouchLayout?.(touchLayoutFor(mode, touchLayerOn)) // #159：mania 铺满屏宽，taiko 挂底部鼓区
     if (mode === 'mania') maniaTouchColumns = (ruleset as unknown as ManiaRuleset).stageSplit.effectiveTotalColumns
     input = attachInputCapture(
       el,

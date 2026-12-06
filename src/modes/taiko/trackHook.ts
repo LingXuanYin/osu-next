@@ -15,7 +15,7 @@ export interface TaikoTrackSnapshot {
   readonly hits: readonly { readonly index: number; readonly time: number; readonly x: number; readonly y: number }[]
   /** 输入鼓面画没画（纵向且有触屏鼓区时不画）。 */
   readonly inputDrumVisible: boolean
-  /** 触屏鼓区层挂没挂（`attachInput` 时按设备档案定）。 */
+  /** 触屏鼓区层挂没挂（`attachInput` 时按游玩屏的 `setTouchLayout` 或测试开关定）。 */
   readonly touchDrumMounted: boolean
   /** 最近一次 `render()` 的游玩时间。 */
   readonly trackTimeMs: number

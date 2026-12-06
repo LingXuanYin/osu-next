@@ -313,9 +313,8 @@ export interface TaikoInputHandle {
   readonly touch: DrumTouchSink
 }
 
-/** #159：要不要挂触屏鼓区：设备档案是触屏，或测试显式打开（`window.__owForceTaikoTouchDrum = true`，只在测试构建里读）。 */
-function shouldMountTouchDrum(): boolean {
-  if (currentDeviceProfile().input === 'touch') return true
+/** #159：测试显式打开触屏鼓区（`window.__owForceTaikoTouchDrum = true`，只在测试构建里读）。产品里挂不挂只由游玩屏经 `setTouchLayout` 决定。 */
+function touchDrumForcedByTest(): boolean {
   if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') return (window as unknown as { __owForceTaikoTouchDrum?: boolean }).__owForceTaikoTouchDrum === true
   return false
 }
@@ -739,8 +738,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 舞台（屏幕）尺寸：`resize()` 传进来的值。横向时与轨道画布相同。 */
   private screenWidth: number
   private screenHeight: number
-  /** #159：这一局挂不挂触屏鼓区（构造时按设备档案定；纵向时轨道给它在底部留位置）。 */
-  private readonly touchDrumExpected: boolean
+  /** #159：游玩屏挂没挂触屏层（`setTouchLayout`，同 mania：触屏设备上的真人游玩才挂，回放与自动游玩不挂）。 */
+  private touchLayoutOn = false
+  /** #159：测试开关 `__owForceTaikoTouchDrum`（构造时读一次）。 */
+  private readonly touchDrumForced: boolean
   /** 挂着的触屏鼓区层（`attachInput` 挂、`detach` 摘）。 */
   private touchLayer: DrumTouchLayer | null = null
   private readonly unsubscribeVerticalTrack: () => void
@@ -895,7 +896,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // #159：轨道方向与触屏鼓区的预留先定下来，之后的排版都在轨道画布里做。
     this.screenWidth = initialWidth
     this.screenHeight = initialHeight
-    this.touchDrumExpected = shouldMountTouchDrum()
+    this.touchDrumForced = touchDrumForcedByTest()
     this.trackRoot = new Container()
     this.trackRoot.label = 'taiko-track'
     this.frame = this.computeFrame()
@@ -1120,6 +1121,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.flField?.resize(width, height)
   }
 
+  /** #159：这一局挂不挂触屏鼓区：游玩屏开了触屏层，或测试开关打开。纵向时轨道据此在底部给鼓区留位置。 */
+  private get touchDrumExpected(): boolean {
+    return this.touchLayoutOn || this.touchDrumForced
+  }
+
+  /** #159：`ModeRenderer.setTouchLayout`。游玩屏在 `attachInput` 之前调（开局与重开都是）：纵向留位立即重排，鼓区层在 `attachInput` 里按它挂。 */
+  setTouchLayout(enabled: boolean): void {
+    if (enabled === this.touchLayoutOn) return
+    this.touchLayoutOn = enabled
+    this.applyFrame(this.computeFrame())
+  }
+
   /** #159：按设置与设备档案定轨道方向；纵向且这一局挂触屏鼓区时，底部给鼓区留出位置（鼓区顶边以下）。 */
   private computeFrame(): TaikoTrackFrame {
     const direction = resolveTaikoTrackDirection(getSetting(SETTINGS_SCHEMA.taikoVerticalTrack), currentDeviceProfile().orientation)
@@ -1317,7 +1330,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('pointercancel', onPointerCancel, true)
     window.addEventListener('blur', onBlur)
-    // #159：触屏设备（或测试显式打开）挂触屏鼓区层：插在游玩画布之后、HUD 之下，触摸经 `touch` 进上面同一条判定输入路径。
+    // #159：游玩屏开了触屏层（或测试显式打开）时挂触屏鼓区层：插在游玩画布之后、HUD 之下，触摸经 `touch` 进上面同一条判定输入路径。
     if (this.touchDrumExpected) {
       touchLayer = mountDrumTouchLayer(target, touch, () => this.frame.direction)
       this.touchLayer = touchLayer
