@@ -3877,7 +3877,15 @@
     {#if scoreState}
       {@render hudContent(scoreState, true)}
       <!-- 13hm：不在 `hudContent` 里（它要渲染两份）、不随 `showHud` 显隐（官方右下元素组不在 `hideTargets`，`HUDOverlay.cs:178`）。 -->
-      <HoldForMenuButton bind:this={holdForMenuRef} controller={holdForMenu} alwaysShow={alwaysShowHoldForMenu} activationDelayMs={holdForMenuDelayMs} bottomLiftUnits={hudBottomRightLift} />
+      <!-- #159：挂了 mania 触屏层时按钮挪到右上（右上元素组之下），不压在下半屏的触摸格上。 -->
+      <HoldForMenuButton
+        bind:this={holdForMenuRef}
+        controller={holdForMenu}
+        alwaysShow={alwaysShowHoldForMenu}
+        activationDelayMs={holdForMenuDelayMs}
+        bottomLiftUnits={hudBottomRightLift}
+        topAnchorUnits={maniaTouchOn ? (hudTopRightBottom ?? 0) : null}
+      />
     {/if}
   </div>
 

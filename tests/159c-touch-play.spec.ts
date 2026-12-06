@@ -173,6 +173,35 @@ async function maniaColumnCentres(page: Page, keys: number): Promise<{ xs: numbe
   return { xs: Array.from({ length: keys }, (_, c) => box.x + ((c + 0.5) * box.width) / keys), y: box.y + box.height / 2 }
 }
 
+interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/** 「按住以暂停」整组（文字 + 按钮）与按钮本身，都不和触摸区、任何一格相交（#159：挂了触屏层时按钮挪到右上）。 */
+async function expectHoldForMenuClearOfTouchCells(page: Page): Promise<void> {
+  const area = page.getByTestId('mania-touch-area')
+  const areaBox = (await area.boundingBox())!
+  const cells = await area.locator('.mania-touch-receptor').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    }),
+  )
+  expect(cells.length).toBeGreaterThan(0)
+  for (const testId of ['hold-for-menu', 'hold-for-menu-button']) {
+    const box = await page.getByTestId(testId).boundingBox()
+    expect(box, `${testId} 不在页面上`).not.toBeNull()
+    expect(box!.width * box!.height, `${testId} 没有面积`).toBeGreaterThan(0)
+    expect(intersects(box!, areaBox), `${testId} ${JSON.stringify(box)} 压在触摸区 ${JSON.stringify(areaBox)} 上`).toBe(false)
+    cells.forEach((cell, i) => expect(intersects(box!, cell), `${testId} 压在第 ${i} 列的触摸格上`).toBe(false))
+  }
+}
+
 test.describe('竖屏 390×844', () => {
   test.use({ viewport: PORTRAIT })
 
@@ -192,6 +221,7 @@ test.describe('竖屏 390×844', () => {
     const left = cols[0]!.x
     const right = cols[cols.length - 1]!.x + cols[cols.length - 1]!.width
     expect(right - left, `舞台没有铺满屏宽：[${left}, ${right}]`).toBeGreaterThan(PORTRAIT.width * 0.95)
+    await expectHoldForMenuClearOfTouchCells(page)
     expect(errors).toEqual([])
   })
 
@@ -238,6 +268,7 @@ test.describe('竖屏 390×844', () => {
     const errors = collectPageErrors(page)
     await startMap(page, mania7kOsz(), 'fixture-159c-7k')
     await expect(page.getByTestId('mania-touch-area').locator('.mania-touch-receptor')).toHaveCount(7)
+    await expectHoldForMenuClearOfTouchCells(page)
     const cdp = await page.context().newCDPSession(page)
     const touches = new Touches(cdp)
     const { xs, y } = await maniaColumnCentres(page, MANIA_7K.keys)
@@ -278,6 +309,7 @@ test.describe('横屏 844×390', () => {
     const cols = await page.evaluate(() => (window as unknown as { __owManiaColumns: () => readonly { x: number; width: number }[] }).__owManiaColumns())
     const stageWidth = cols[cols.length - 1]!.x + cols[cols.length - 1]!.width - cols[0]!.x
     expect(stageWidth, '横屏舞台照桌面版式，不铺满').toBeLessThan(LANDSCAPE.width * 0.5)
+    await expectHoldForMenuClearOfTouchCells(page)
     const cdp = await page.context().newCDPSession(page)
     const touches = new Touches(cdp)
     const { xs, y } = await maniaColumnCentres(page, MANIA_4K.keys)
