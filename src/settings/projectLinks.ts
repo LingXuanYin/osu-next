@@ -41,6 +41,71 @@ export const OFFICIAL_HOSTS: readonly string[] = [
  * 白名单域名的子域、带前后缀的相似域名都不算；空串（`file://` 打开时的 `location.hostname`）不算。
  */
 export function isOfficialHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, '')
+  const host = normalizeHost(hostname)
   return host !== '' && OFFICIAL_HOSTS.includes(host)
+}
+
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, '')
+}
+
+/**
+ * 托管在共享域名上的官方部署：同一主机上还有别人的作品，所以主机名加路径前缀（作品空间的 id）才算。
+ * Cohub 与 Neta Studio 的作品都发在 `works.cohub.live`。
+ */
+export const OFFICIAL_HOSTED_PATHS: readonly { readonly host: string; readonly pathPrefix: string }[] = [
+  { host: 'works.cohub.live', pathPrefix: '/w/a482a836-67cc-4139-ac0b-c2affbd3d3f0/suwebo/' }, // Cohub
+  { host: 'works.cohub.live', pathPrefix: '/w/4fc21a42-07f8-4ebf-b472-7707fd21929f/suwebo/' }, // Neta Studio
+]
+
+/**
+ * 嵌在官方页面 iframe 里的部署：itch.io 把 HTML 游戏放在 `*.itch.zone` 的 iframe 里，这个域名所有人共用，
+ * 所以只看主机名不够，要看嵌入它的页面是不是官方页面（`document.referrer` 的源，或 Chromium 的 `location.ancestorOrigins`）。
+ */
+export const OFFICIAL_EMBEDDERS: readonly { readonly hostSuffix: string; readonly embedderOrigin: string }[] = [
+  { hostSuffix: '.itch.zone', embedderOrigin: 'https://deltasalem.itch.io' },
+]
+
+/** 判定部署是否官方要读的页面信息（`currentDeployment()` 取自 `location` 与 `document`，单测直接构造）。 */
+export interface DeploymentInfo {
+  readonly hostname: string
+  readonly pathname: string
+  readonly referrer: string
+  readonly ancestorOrigins: readonly string[]
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 当前部署是否官方（或本机）：官方主机名（`isOfficialHost`）、共享主机上的官方作品路径，或被官方页面嵌入的 iframe。
+ * 其余一律算第三方，主菜单显示第三方部署提示。
+ */
+export function isOfficialDeployment(info: DeploymentInfo): boolean {
+  if (isOfficialHost(info.hostname)) return true
+  const host = normalizeHost(info.hostname)
+  for (const { host: h, pathPrefix } of OFFICIAL_HOSTED_PATHS) {
+    if (host === h && (info.pathname.startsWith(pathPrefix) || info.pathname === pathPrefix.slice(0, -1))) return true
+  }
+  const embedders = [originOf(info.referrer), ...info.ancestorOrigins]
+  for (const { hostSuffix, embedderOrigin } of OFFICIAL_EMBEDDERS) {
+    if (host.endsWith(hostSuffix) && embedders.includes(embedderOrigin)) return true
+  }
+  return false
+}
+
+/** 浏览器里当前页面的 `DeploymentInfo`。 */
+export function currentDeployment(): DeploymentInfo {
+  const ancestors = (location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins
+  return {
+    hostname: location.hostname,
+    pathname: location.pathname,
+    referrer: document.referrer,
+    ancestorOrigins: ancestors ? Array.from(ancestors) : [],
+  }
 }

@@ -10,6 +10,7 @@ import {
   PROJECT_URL,
   SITE_URL,
   UPSTREAM_OSU_REPO_URL,
+  isOfficialDeployment,
   isOfficialHost,
 } from './projectLinks.ts'
 import { SETTINGS_ITEMS, SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, searchSettings } from './settingsSearch.ts'
@@ -77,6 +78,34 @@ test('子域、相似域名、前后缀、空串都不算官方', () => {
   ]) {
     assert.equal(isOfficialHost(host), false, JSON.stringify(host))
   }
+})
+
+const dep = (hostname: string, pathname = '/', referrer = '', ancestorOrigins: string[] = []) => ({ hostname, pathname, referrer, ancestorOrigins })
+const COHUB = '/w/a482a836-67cc-4139-ac0b-c2affbd3d3f0/suwebo/'
+const NETA = '/w/4fc21a42-07f8-4ebf-b472-7707fd21929f/suwebo/'
+
+test('官方部署：官方主机名照旧；works.cohub.live 只认两个官方作品路径', () => {
+  assert.equal(isOfficialDeployment(dep('suwebo.anti-entropy.link')), true)
+  assert.equal(isOfficialDeployment(dep('works.cohub.live', COHUB + 'index.html')), true)
+  assert.equal(isOfficialDeployment(dep('works.cohub.live', NETA)), true)
+  assert.equal(isOfficialDeployment(dep('works.cohub.live', NETA.slice(0, -1))), true)
+  assert.equal(isOfficialDeployment(dep('Works.Cohub.Live.', COHUB)), true)
+  for (const path of ['/', '/w/someone-else/suwebo/', '/w/a482a836-67cc-4139-ac0b-c2affbd3d3f0/other/', '/x' + COHUB, COHUB.toUpperCase()]) {
+    assert.equal(isOfficialDeployment(dep('works.cohub.live', path)), false, path)
+  }
+  assert.equal(isOfficialDeployment(dep('evil.example', COHUB)), false)
+})
+
+test('官方部署：*.itch.zone 只在被官方 itch 页面嵌入时算（referrer 或 ancestorOrigins）', () => {
+  assert.equal(isOfficialDeployment(dep('html-classic.itch.zone', '/html/1/index.html', 'https://deltasalem.itch.io/suwebo')), true)
+  assert.equal(isOfficialDeployment(dep('html-classic.itch.zone', '/html/1/index.html', 'https://deltasalem.itch.io/')), true)
+  assert.equal(isOfficialDeployment(dep('html.itch.zone', '/', '', ['https://deltasalem.itch.io'])), true)
+  for (const ref of ['', 'https://pirate.itch.io/suwebo', 'https://deltasalem.itch.io.evil.example/', 'http://deltasalem.itch.io/', 'not a url']) {
+    assert.equal(isOfficialDeployment(dep('html-classic.itch.zone', '/html/1/index.html', ref)), false, ref)
+  }
+  // 官方页面的来源只放行 itch.zone 上的 iframe，不放行任意主机。
+  assert.equal(isOfficialDeployment(dep('evil.example', '/', 'https://deltasalem.itch.io/suwebo')), false)
+  assert.equal(isOfficialDeployment(dep('itch.zone.evil.example', '/', 'https://deltasalem.itch.io/suwebo')), false)
 })
 
 test('设置页两个项目外链恒在搜索表里：搜「report」「报告」「了解更多」都能命中', () => {

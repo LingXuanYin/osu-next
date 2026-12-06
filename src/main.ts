@@ -47,7 +47,13 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 // 首访的等待由 265 的加载圈承接。构建标识在模块执行之初读：之后应用和懒加载会往文档里插元素。
 const bootBuildKeyNow = currentBootBuildKey()
 const bootRecordStore = createIdbStore<string>(BOOT_PRECOMPILE_RECORD.db, BOOT_PRECOMPILE_RECORD.store)
-const bootPrecompile = bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow).then((needed) =>
+// Discord Activity 的 iframe CSP 不放行 eval：Pixi 8 默认用 `new Function` 生成 uniform 同步代码，第一次建渲染器、编着色器就抛 EvalError，整屏空白。
+// 只在本应用的 discordsays.com 主机上，赶在任何渲染器与预编之前载入官方的 `pixi.js/unsafe-eval`（换成不靠 eval 的实现）；
+// 其余主机不加载，它是单独的分块，不进主包。载入失败照样往下走（只多一条错误日志）。
+const pixiCspReady: Promise<unknown> = isDiscordActivity()
+  ? import('pixi.js/unsafe-eval').catch((err: unknown) => console.error('[discord] pixi.js/unsafe-eval failed to load:', err))
+  : Promise.resolve()
+const bootPrecompile = pixiCspReady.then(() => bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow)).then((needed) =>
   needed
     ? whenBootSpinnerPainted().then(() =>
         startBootPrecompileInPage(() => {
