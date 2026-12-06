@@ -2,6 +2,7 @@
 //
 // 网页版（`web`）之外，每个渠道是同一份游戏代码的一个 `vite build --mode <渠道>` 构建。渠道不是「降级档位」：
 // 每个渠道按宿主的真实能力单独填一行能力表，只关掉宿主真正拦掉的东西。
+// 发布原则（Iris 2026-12-06）：尽可能原样发布，只做让原版跑起来的最小适配；没有她明确要求，不加任何平台专属功能（排行榜、平台账号玩法等）。
 //   - `rednote`：小红书小工具。离线 H5 容器：不能联网、不能用 IndexedDB / Worker / blob 媒体，文件选择器只能选图片与视频。
 //   - `devvit`：Reddit Devvit Web。帖子里的 iframe：客户端只能请求自己的域（第三方请求经 Devvit 服务端代理，见
 //     `channels/reddit-devvit`），不能 eval；IndexedDB、Worker、文件选择照常；小库另存 Redis，跨应用版本不丢。
@@ -31,8 +32,6 @@ export interface ChannelCaps {
   blobMedia: boolean
   /** 首次运行向导。 */
   firstRunWizard: boolean
-  /** 通过的一局报给渠道服务端的共享排行榜（`channelScores.ts`）。 */
-  sharedLeaderboard: boolean
 }
 
 const CAPS: Record<Channel, ChannelCaps> = {
@@ -47,7 +46,6 @@ const CAPS: Record<Channel, ChannelCaps> = {
     bundledBeatmap: false,
     blobMedia: true,
     firstRunWizard: true,
-    sharedLeaderboard: false,
   },
   rednote: {
     beatmapListing: false,
@@ -60,7 +58,6 @@ const CAPS: Record<Channel, ChannelCaps> = {
     bundledBeatmap: true,
     blobMedia: false,
     firstRunWizard: false,
-    sharedLeaderboard: false,
   },
   devvit: {
     beatmapListing: true,
@@ -75,7 +72,6 @@ const CAPS: Record<Channel, ChannelCaps> = {
     blobMedia: false,
     // 向导里有登录与在线导入的步骤，在 Devvit 里没验过，先不弹。
     firstRunWizard: false,
-    sharedLeaderboard: true,
   },
 }
 
