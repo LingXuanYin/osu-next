@@ -1,62 +1,163 @@
 <script lang="ts">
-  // 348：主菜单常驻的一行说明：本项目是 osu! 的非官方网页复刻，与 ppy 无关，并指路官方站。官方主菜单没有对应物（这是开源发布时加的），
-  // 所以它不是版式照搬的结果，只是位置与字号照本屏的既有元素取。常驻、不设关闭钮。
+  // 348 / #153：主菜单常驻的归属块。`LICENSE` 第 2、3 节要求部署出来的站点在首屏第一眼、不滚动、不展开就能看到归属块：
+  // 项目名、免责句，以及四条规范地址（官网、源码仓、上游 osu! 源码仓、osu! 官网），地址原样显示、可直接点击、不得遮挡或用 CSS 隐藏。
+  // 官方主菜单没有对应物（开源发布时加的，见 `PRODUCT.md` 偏离登记），所以版式不是照官方搬的，只有单位与字号照本屏的既有元素取。常驻、不设关闭钮。
+  //
+  // 不在官方域名上（`isOfficialHost`，白名单在 `settings/projectLinks.ts`）时，归属块上方多一块第三方部署提示，导流到官网。
+  // 这块提示没有任何开关：不读 query、不读环境变量、不读设置，只看 `location.hostname`。
   //
   // 挂在 `.mm-content` 里、排在按钮行之后（按钮行整屏 `inset: 0`，排在它前面就会被盖住，点不到链接）。进场淡入随 `.mm-content`。
   // 两层：外层 `.mm-notice` 只跟退场的整组底部元素走（`--mm-bottom-scale` / `--mm-bottom-alpha`，与提示卡同一组变量、同一帧、不带过渡）；
-  // 里层 `.mm-notice-body` 管平时的半透明（0.5）与悬停、聚焦时到 1 的过渡。过渡只能放在里层：放在外层的话，退场时每帧写入的 alpha 会被过渡
-  // 再插值，说明会比提示卡淡得慢（`tests/348-…` 的退场用例逐帧守着它）。
+  // 里层 `.mm-notice-body` 管悬停、聚焦时底色的过渡。过渡只能放在里层：放在外层的话，退场时每帧写入的 alpha 会被过渡再插值，归属块会比提示卡淡得慢。
   //
-  // 官方站点地址不随 `VITE_HIDE_PROJECT_LINKS` 隐藏（那个开关只管本项目仓库的外链）。
+  // 位置的历史：348 起放在底边正中、提示卡正下方的一行（只有一句说明和 osu! 官网一条链接，底边距 7u、行高 14u，框顶与提示卡下沿之间 2.8 px / 4.2 px）。
+  // 当时左下角做过两版：zh 一行贴着提示卡的左下角，英文一行按宽度推算会压到提示卡下面；收窄宽度后 CJK 字中间折行。右下角是 FPS 计数器。
+  // #153 要放四条完整地址，一行放不下，改成左下角的多行块：宽度由最长的那条地址（源码仓）定，免责句按这个宽度折行（`contain: inline-size`），
+  // 所以块宽不随语言变，始终落在提示卡（宽 620u、居中）左边的空当里；读数见 `tests/117-main-menu-ux.spec.ts` 的归属块用例。
   import { t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { APP_NAME } from '../../settings/buildInfo.ts'
+  import { isOfficialHost, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
 
-  const OFFICIAL_OSU_URL = 'https://osu.ppy.sh'
+  const thirdParty = !isOfficialHost(location.hostname)
+
+  /** 两组：本项目（官网、源码仓）与上游 osu!（源码仓、官网）。组名是专名，不翻译。 */
+  const GROUPS: readonly { readonly name: string; readonly urls: readonly string[] }[] = [
+    { name: APP_NAME, urls: [SITE_URL, PROJECT_URL] },
+    { name: 'osu!', urls: [UPSTREAM_OSU_REPO_URL, OSU_WEBSITE_URL] },
+  ]
 </script>
 
-<p class="mm-notice" data-testid="menu-unofficial-notice">
-  <span class="mm-notice-body" data-testid="menu-unofficial-notice-body">
-    <span class="mm-notice-text">{t(MenuStrings.unofficialNotice, { name: APP_NAME })}</span>
-    <a class="mm-notice-link" href={OFFICIAL_OSU_URL} target="_blank" rel="noopener noreferrer">{t(MenuStrings.officialLink)}</a>
-  </span>
-</p>
+<div class="mm-notice" data-testid="menu-unofficial-notice">
+  <div class="mm-notice-body" data-testid="menu-unofficial-notice-body">
+    {#if thirdParty}
+      <div class="mm-third-party" role="note" data-testid="menu-third-party-notice">
+        <p class="mm-third-party-title">{t(MenuStrings.thirdPartyTitle)}</p>
+        <p class="mm-third-party-text">{t(MenuStrings.thirdPartyBody, { name: APP_NAME })}</p>
+        <p class="mm-third-party-text">
+          {t(MenuStrings.thirdPartyOfficial)}
+          <a class="mm-third-party-link" href={SITE_URL} target="_blank" rel="noopener noreferrer" data-testid="menu-third-party-link">{SITE_URL}</a>
+        </p>
+      </div>
+    {/if}
+    <div class="mm-attribution">
+      <p class="mm-notice-text" data-testid="menu-unofficial-disclaimer">{t(MenuStrings.disclaimer, { name: APP_NAME })}</p>
+      <ul class="mm-notice-links" aria-label={t(MenuStrings.linksLabel)}>
+        {#each GROUPS as group (group.name)}
+          {#each group.urls as url, i (url)}
+            <li class="mm-notice-row" class:is-group-start={i === 0}>
+              <span class="mm-notice-group" aria-hidden={i > 0 ? 'true' : undefined}>{i === 0 ? group.name : ''}</span>
+              <a class="mm-notice-link" href={url} target="_blank" rel="noopener noreferrer" data-testid="menu-attribution-link">{url}</a>
+            </li>
+          {/each}
+        {/each}
+      </ul>
+    </div>
+  </div>
+</div>
 
 <style>
-  /* 位置：底边正中，贴在提示卡（宽 620u，居中，下沿在底边以上 24u）的正下方：底边距 7u、行高 14u。读数：框顶与提示卡下沿之间 2.8 px（1280×720）、
-   * 4.2 px（1920×1080）；框底与屏幕底边之间 6.6 px、9.8 px（字形比框小，视觉上更远）。
-   * 一行放得下整句加链接（英文约 520 px，1280×720 视口，按宽度推算），所以它横向落在提示卡的宽度之内。
-   * 左下角做过两版（读数与截图见报告）：zh 一行贴着提示卡的左下角，英文版按宽度推算会压到提示卡下面；收窄宽度后 CJK 字中间折行。右下角不做：那里是 FPS 计数器。
-   * 窄屏才折行（`text-wrap: balance`）。字号 12u：照本屏的单位换算，与 `--font-size-caption2`（12px）同一档。
-   * 平时半透明（0.5），悬停或键盘聚焦到链接时到不透明。链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。 */
+  /* 位置：左下角，左、下边距各 12u（与提示卡、FPS 计数器错开：提示卡居中宽 620u，FPS 计数器在右下角）。
+   * 块宽由最长的地址定（13u 字号下约 345u），提示卡左边的空当在 16:9 视口里约 390u；免责句不撑宽（`contain: inline-size`），只折行。
+   * 视口更窄时 `max-width` 兜底：块不越过提示卡左沿之外 16u，地址在任意字符处折行（`overflow-wrap: anywhere`），只变高不变宽。
+   * 字号 13u（比 348 那一行的 12u 大一档：这里是多行小字，要在 1280×720 下也清楚可读）；行高 17u。 */
   .mm-notice {
     position: absolute;
-    left: 50%;
-    bottom: calc(var(--u) * 7);
+    left: calc(var(--u) * 12);
+    bottom: calc(var(--u) * 12);
     width: max-content;
-    max-width: calc(100% - var(--u) * 30);
+    max-width: max(calc(var(--u) * 200), calc(50% - var(--u) * 338));
     margin: 0;
-    font-size: calc(var(--u) * 12);
-    line-height: calc(var(--u) * 14);
-    text-align: center;
-    text-wrap: balance;
+    font-size: calc(var(--u) * 13);
+    line-height: calc(var(--u) * 17);
+    text-align: start;
     color: var(--text-secondary);
-    transform-origin: 50% 100%;
-    transform: translateX(-50%) scale(var(--mm-bottom-scale, 1));
+    transform-origin: 0 100%;
+    transform: scale(var(--mm-bottom-scale, 1));
     opacity: var(--mm-bottom-alpha, 1);
   }
+  /* 韩文按空格词界折行（同 `app.css` 的 #76 规则；地址仍由 `overflow-wrap: anywhere` 兜底）。日文的按文节折行是全局规则。 */
+  .mm-notice:lang(ko) {
+    word-break: keep-all;
+  }
+  /* 底：与提示卡同一个中性阶（`--surface-2`），但不透明度 90%（提示卡 75%）：块里是正文字号的小字，背景是任意的皮肤或谱面背景，
+   * 叠在纯白上时底色仍有约 #2a2b32，`--text-secondary` 与链接色对它都约 6:1，满足 WCAG AA 的 4.5:1（`tests/117-…` 按纯白最坏情形逐语言核对）。描边同提示卡。
+   * 常态就是不透明的文字（348 原来平时 0.5 透明，#153 去掉：LICENSE 要求归属块清楚可读、不得遮掩）。悬停或键盘聚焦时描边提亮。 */
   .mm-notice-body {
-    opacity: 0.5;
-    transition: opacity var(--duration-fast) linear;
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 8);
   }
-  .mm-notice:hover .mm-notice-body,
-  .mm-notice:focus-within .mm-notice-body {
-    opacity: 1;
+  .mm-attribution {
+    padding: calc(var(--u) * 8) calc(var(--u) * 10);
+    border-radius: calc(var(--u) * 8);
+    border: 1px solid var(--border-strong);
+    background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+    transition: border-color var(--duration-fast) linear;
   }
+  .mm-attribution:hover,
+  .mm-attribution:focus-within {
+    border-color: var(--text-muted);
+  }
+  /* 免责句不参与块宽（宽度由下面的地址列表定），按那个宽度折行。 */
+  .mm-notice-text {
+    margin: 0 0 calc(var(--u) * 6);
+    contain: inline-size;
+    text-wrap: pretty;
+  }
+  .mm-notice-links {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: calc(var(--u) * 8);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mm-notice-row {
+    display: contents;
+  }
+  /* 两组之间空出半行。`li` 是 `display: contents`，间距只能落在格子里的两个子元素上。 */
+  .mm-notice-row.is-group-start:not(:first-child) > * {
+    margin-top: calc(var(--u) * 4);
+  }
+  .mm-notice-group {
+    color: var(--text-muted);
+    font-weight: var(--font-weight-semibold);
+  }
+  /* 链接保留下划线，颜色之外另有标记（WCAG 1.4.1）。地址是原文，不截断、不省略。 */
   .mm-notice-link {
     color: var(--accent-text);
     text-decoration: underline;
     text-underline-offset: 0.15em;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+  }
+  /* 第三方部署提示：警示色描边与左侧色条，标题加粗、字号比归属块大一档；同样不透明到正文对比度达标。 */
+  .mm-third-party {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 2);
+    padding: calc(var(--u) * 8) calc(var(--u) * 10);
+    border-radius: calc(var(--u) * 8);
+    border: 1px solid var(--warning);
+    border-inline-start-width: calc(var(--u) * 4);
+    background: color-mix(in srgb, color-mix(in srgb, var(--warning-strong) 22%, var(--surface-2)) 94%, transparent);
+    color: var(--text-primary);
+    contain: inline-size;
+  }
+  .mm-third-party p {
+    margin: 0;
+  }
+  .mm-third-party-title {
+    color: var(--warning-subtle);
+    font-size: calc(var(--u) * 14);
+    line-height: calc(var(--u) * 18);
+    font-weight: var(--font-weight-semibold);
+  }
+  .mm-third-party-link {
+    color: var(--warning-subtle);
+    font-weight: var(--font-weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+    overflow-wrap: anywhere;
   }
 </style>

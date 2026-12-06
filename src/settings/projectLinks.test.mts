@@ -1,96 +1,94 @@
-// 86 号票：设置页「了解 su!webo」「报告问题」两个外链的构建期开关。
-// 313 号票：源码仓公开后 Pages 构建也不隐藏外链，`.env.pages` 不再设开关；开关本身（`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏）保留。
-// 判据只有一个：`VITE_HIDE_PROJECT_LINKS` 为 'true' 时隐藏，其余一切情形（没设、空、'false'、没有 Vite 环境）两个外链照旧在。
-// 各 mode 的断言让 Vite 自己的 `loadEnv` 按 mode 去读真正的 `.env*` 文件：有人把开关又写回 `.env.pages`，这条用例就红。
+// #153：规范地址（逐字对照 LICENSE 第 2 节）、官方主机判定，以及设置页两个项目外链在搜索表里恒在（隐藏开关已删除）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
-import { loadEnv } from 'vite'
-import { ISSUES_URL, PROJECT_URL, projectLinksEnabled, resolveProjectLinksEnabled } from './projectLinks.ts'
-import { PROJECT_LINK_ITEM_IDS, SETTINGS_ITEMS, searchSettings, settingsItemsFor, SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS } from './settingsSearch.ts'
+import { readFileSync } from 'node:fs'
+import {
+  ISSUES_URL,
+  OFFICIAL_HOSTS,
+  OSU_WEBSITE_URL,
+  OSUROAM_REPO_URL,
+  PROJECT_URL,
+  SITE_URL,
+  UPSTREAM_OSU_REPO_URL,
+  isOfficialHost,
+} from './projectLinks.ts'
+import { SETTINGS_ITEMS, SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, searchSettings } from './settingsSearch.ts'
 import { SETTINGS_SCHEMA } from './schema.ts'
 import { resetSettingsStoreForTest, setSetting } from './store.ts'
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url))
-
-test('Pages mode（.env.pages）下两个项目外链也启用：源码仓已公开，.env.pages 不再设隐藏开关', () => {
-  assert.equal(loadEnv('pages', ROOT, 'VITE_').VITE_HIDE_PROJECT_LINKS, undefined)
-  assert.equal(resolveProjectLinksEnabled(loadEnv('pages', ROOT, 'VITE_')), true)
+test('规范地址逐字是 LICENSE 归属块里的原文（含 https:// 与尾斜杠的有无）', () => {
+  assert.equal(SITE_URL, 'https://suwebo.anti-entropy.link/')
+  assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/suwebo')
+  assert.equal(UPSTREAM_OSU_REPO_URL, 'https://github.com/ppy/osu')
+  assert.equal(OSU_WEBSITE_URL, 'https://osu.ppy.sh/')
+  assert.equal(OSUROAM_REPO_URL, 'https://github.com/lEttEr93/OsuRoam')
+  assert.equal(ISSUES_URL, 'https://github.com/LingXuanYin/suwebo/issues')
 })
 
-test('pages / production / development / test mode 下两个项目外链启用', () => {
-  for (const mode of ['pages', 'production', 'development', 'test']) {
-    assert.equal(resolveProjectLinksEnabled(loadEnv(mode, ROOT, 'VITE_')), true, `mode=${mode}`)
+test('每个规范地址都能在 LICENSE 原文里逐字找到（LICENSE 改了地址，这条就红）', () => {
+  const license = readFileSync(new URL('../../LICENSE', import.meta.url), 'utf8')
+  for (const url of [SITE_URL, PROJECT_URL, UPSTREAM_OSU_REPO_URL, OSU_WEBSITE_URL, OSUROAM_REPO_URL]) {
+    assert.ok(license.includes(url), `LICENSE 里没有 ${url}`)
+  }
+  assert.ok(license.includes(`Project Official Website: ${SITE_URL}`))
+  assert.ok(license.includes(`Upstream osu! Official Website: ${OSU_WEBSITE_URL}`))
+})
+
+test('官方与本机主机名算官方', () => {
+  assert.deepEqual([...OFFICIAL_HOSTS], [
+    'suwebo.anti-entropy.link',
+    'lingxuanyin.github.io',
+    'suwebo-preview.anti-entropy.link',
+    'localhost',
+    '127.0.0.1',
+    '[::1]',
+  ])
+  for (const host of OFFICIAL_HOSTS) assert.equal(isOfficialHost(host), true, host)
+})
+
+test('大小写不敏感，末尾一个 . 的 FQDN 写法也算', () => {
+  assert.equal(isOfficialHost('SUWEBO.Anti-Entropy.LINK'), true)
+  assert.equal(isOfficialHost('LingXuanYin.github.io'), true)
+  assert.equal(isOfficialHost('suwebo.anti-entropy.link.'), true)
+  assert.equal(isOfficialHost('LOCALHOST.'), true)
+})
+
+test('子域、相似域名、前后缀、空串都不算官方', () => {
+  for (const host of [
+    '',
+    '.',
+    'evil.suwebo.anti-entropy.link',
+    'www.suwebo.anti-entropy.link',
+    'anti-entropy.link',
+    'suwebo.anti-entropy.link.evil.example',
+    'suwebo.anti-entropy.links',
+    'xsuwebo.anti-entropy.link',
+    'suwebo-anti-entropy.link',
+    'other.github.io',
+    'lingxuanyin.github.io.evil.example',
+    'evil.lingxuanyin.github.io',
+    'sub.localhost',
+    'localhost.evil.example',
+    '127.0.0.2',
+    '::1',
+    'thirdparty.test',
+    'suwebo.anti-entropy.link..',
+  ]) {
+    assert.equal(isOfficialHost(host), false, JSON.stringify(host))
   }
 })
 
-test('没有 Vite 环境（env 缺失）时项目外链启用', () => {
-  assert.equal(resolveProjectLinksEnabled(undefined), true)
-  assert.equal(resolveProjectLinksEnabled({}), true)
-})
-
-test('只有字面量 "true" 才隐藏项目外链：空串、"false"、"1" 都不隐藏', () => {
-  assert.equal(resolveProjectLinksEnabled({ VITE_HIDE_PROJECT_LINKS: 'true' }), false)
-  for (const value of ['', 'false', '0', '1', 'TRUE', ' true']) {
-    assert.equal(resolveProjectLinksEnabled({ VITE_HIDE_PROJECT_LINKS: value }), true, `value=${JSON.stringify(value)}`)
-  }
-})
-
-// ---- 设置搜索表：开关关掉时两个条目不在表里，搜它们的词什么也搜不到 ----
-
-const ids = (items: readonly { readonly id: string }[]): string[] => items.map((it) => it.id)
-
-test('开关打开（缺省）时，搜索表里有「了解更多」「报告问题」两个条目；关掉时两个都没有，别的条目一个不少', () => {
-  assert.deepEqual([...PROJECT_LINK_ITEM_IDS], ['learn-more', 'report-issue'])
-  const on = settingsItemsFor(true)
-  const off = settingsItemsFor(false)
-  for (const id of PROJECT_LINK_ITEM_IDS) {
-    assert.ok(ids(on).includes(id), `开：${id} 应在表里`)
-    assert.ok(!ids(off).includes(id), `关：${id} 不应在表里`)
-  }
-  assert.deepEqual(
-    ids(off),
-    ids(on).filter((id) => !(PROJECT_LINK_ITEM_IDS as readonly string[]).includes(id)),
-    '关掉只去掉这两个，顺序与其余条目不变',
-  )
-  // 单测没有 Vite 环境，模块级常量取缺省（启用），整表就是「开」的那一份。
-  assert.deepEqual(ids(SETTINGS_ITEMS), ids(on))
-})
-
-test('开关关掉时，搜「report」「反馈」「报告」「github」「了解更多」等词，没有任何条目可见，快捷操作小节也不亮', () => {
-  const off = settingsItemsFor(false)
+test('设置页两个项目外链恒在搜索表里：搜「report」「报告」「了解更多」都能命中', () => {
+  const ids = SETTINGS_ITEMS.map((it) => it.id)
+  assert.ok(ids.includes('learn-more'))
+  assert.ok(ids.includes('report-issue'))
   try {
     setSetting(SETTINGS_SCHEMA.language, 'zh')
-    for (const query of ['report', 'report an issue', '反馈', '报告', '反馈问题', 'github', 'learn more', '了解更多', 'faq', '帮助']) {
-      const result = searchSettings(query, SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, off)
-      assert.deepEqual(
-        Object.entries(result.itemVisible).filter(([, visible]) => visible),
-        [],
-        `「${query}」不应命中任何条目`,
-      )
-      assert.equal(result.subsectionVisible['general-quick-actions'], false, `「${query}」不应让快捷操作小节可见`)
-    }
-    // 对照：开关打开时同样的词能搜到，证明上面的「搜不到」不是词本身没有命中。
-    const on = settingsItemsFor(true)
-    assert.equal(searchSettings('报告', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, on).itemVisible['report-issue'], true)
-    assert.equal(searchSettings('report', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, on).itemVisible['report-issue'], true)
-    assert.equal(searchSettings('了解更多', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, on).itemVisible['learn-more'], true)
+    assert.equal(searchSettings('报告', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS).itemVisible['report-issue'], true)
+    assert.equal(searchSettings('report', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS).itemVisible['report-issue'], true)
+    assert.equal(searchSettings('了解更多', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS).itemVisible['learn-more'], true)
+    assert.equal(searchSettings('report', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS).subsectionVisible['general-quick-actions'], true)
   } finally {
     resetSettingsStoreForTest()
   }
-})
-
-test('没有 Vite 环境时（外链启用），两个按钮的去处还是原来的项目仓库地址，一个字没改', () => {
-  assert.equal(projectLinksEnabled, true)
-  assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/suwebo')
-})
-
-test('#76：「报告问题」去仓库的 /issues，不是仓库首页；「了解更多」仍是首页', () => {
-  assert.equal(ISSUES_URL, 'https://github.com/LingXuanYin/suwebo/issues')
-  assert.notEqual(ISSUES_URL, PROJECT_URL)
-})
-
-test('开关关掉时，「运行设置向导」仍在快捷操作里，搜它照旧搜得到', () => {
-  const off = settingsItemsFor(false)
-  assert.equal(searchSettings('setup wizard', SETTINGS_SECTIONS, SETTINGS_SUBSECTIONS, off).itemVisible['run-setup-wizard'], true)
 })

@@ -59,7 +59,7 @@
   } from './settingsSearch.ts'
   // 41：快捷操作里两个外链的去处——官方指向 wiki 与论坛，本站一律指向本项目仓库。
   // 86：两个外链的开关与地址都在 `projectLinks.ts`，构建时可整体隐藏。
-  import { ISSUES_URL, PROJECT_URL, projectLinksEnabled } from './projectLinks.ts'
+  import { ISSUES_URL, PROJECT_URL } from './projectLinks.ts'
   import { cancelPendingLanguageSwitch, switchLanguage } from '../i18n/languageSwitch.ts'
   import { focusableWithin, nextFocusIndex } from './drawerFocus.ts'
   // 123（E-09、E-13）：侧栏当前分区与点击跳转的滚动曲线（官方 `SectionsContainer.cs` / `ScrollContainer.cs`），纯函数在 `settingsNav.ts`。
@@ -1204,31 +1204,29 @@
         >
           {settingsItemLabel('run-setup-wizard')}
         </button>
-        <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/suwebo`；构建时设 `VITE_HIDE_PROJECT_LINKS=true` 则不渲染，设置搜索表里也没有它们（`settingsItemsFor`；313 起 Pages 构建不再隐藏）。 -->
-        {#if projectLinksEnabled}
-          <a
-            class="quick-action-button quick-action-yellow-dark"
-            href={PROJECT_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            hidden={!search.itemVisible['learn-more']}
-            title={t(GeneralSettingsStrings.learnMoreTooltip)}
-            data-testid="settings-link-learn-more"
-          >
-            {settingsItemLabel('learn-more')}
-          </a>
-          <a
-            class="quick-action-button quick-action-yellow-darker"
-            href={ISSUES_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            hidden={!search.itemVisible['report-issue']}
-            title={t(GeneralSettingsStrings.reportIssueTooltip)}
-            data-testid="settings-link-report-issue"
-          >
-            {settingsItemLabel('report-issue')}
-          </a>
-        {/if}
+        <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/suwebo`（地址在 `projectLinks.ts`）。#153 起任何构建都渲染，没有隐藏开关。 -->
+        <a
+          class="quick-action-button quick-action-yellow-dark"
+          href={PROJECT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden={!search.itemVisible['learn-more']}
+          title={t(GeneralSettingsStrings.learnMoreTooltip)}
+          data-testid="settings-link-learn-more"
+        >
+          {settingsItemLabel('learn-more')}
+        </a>
+        <a
+          class="quick-action-button quick-action-yellow-darker"
+          href={ISSUES_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden={!search.itemVisible['report-issue']}
+          title={t(GeneralSettingsStrings.reportIssueTooltip)}
+          data-testid="settings-link-report-issue"
+        >
+          {settingsItemLabel('report-issue')}
+        </a>
       </div>
       <div class="settings-subsection settings-subsection-language" data-testid="settings-subsection-general-language" hidden={!search.subsectionVisible['general-language']}>
         <h3>{settingsSubsectionTitle('general-language')}</h3>

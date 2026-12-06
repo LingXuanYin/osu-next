@@ -1,32 +1,44 @@
-// 86 号票：设置页「了解 su!webo」「报告问题」两个外链的构建期开关，全站只在这里判断。
-// 313 号票起源码仓 `LingXuanYin/suwebo` 公开，GitHub Pages 构建也不再隐藏它们（`.env.pages` 已不设 `VITE_HIDE_PROJECT_LINKS`）；
-// 开关本身保留：构建时把 `VITE_HIDE_PROJECT_LINKS=true` 写进环境，两个按钮、它们的设置搜索条目与地址字面量就一起消失。
-// 判据取「只有字面量 true 才隐藏」：变量缺失、写错、写成 false 都落在「外链在」这一边，不会因为手误把外链静默藏掉。
+// 本项目对外的规范地址与官方部署域名，全站只在这里写（#153）。`src/` 里的本站域名只允许出现在本文件与它的单测里。
+//
+// 地址逐字取自 `LICENSE` 第 2 节的归属块（含 `https://` 与尾斜杠的有无）：界面上的可见文字与 `href` 都直接用这些常量，不改写、不缩短。
+// 86 号票的设置页两个外链（「了解 su!webo」「报告问题」）也读这里。#153 起它们不再有任何隐藏开关：任何构建、任何部署都显示。
 
-/** `import.meta.env` 的最小形状。 */
-export type ProjectLinksEnv = { readonly VITE_HIDE_PROJECT_LINKS?: string }
+/** su!webo 官网（LICENSE「Project Official Website」）。 */
+export const SITE_URL = 'https://suwebo.anti-entropy.link/'
 
-/** 纯函数，单测直接喂 `vite` 的 `loadEnv(mode)` 结果。`env` 缺失（不在 Vite 里跑，例如 `node --test`）视为外链启用。 */
-export function resolveProjectLinksEnabled(env: ProjectLinksEnv | undefined): boolean {
-  return env?.VITE_HIDE_PROJECT_LINKS !== 'true'
-}
+/** su!webo 源码仓（LICENSE「Project Repository」）。设置页「了解 su!webo」的去处。 */
+export const PROJECT_URL = 'https://github.com/LingXuanYin/suwebo'
 
-// `import.meta.env` 的类型来自 `vite/client`，单测的 tsconfig（`tsconfig.unit.json`）不带它，所以这里转一道。
-// 构建期 Vite 会把 `import.meta.env` 替换成字面量对象，下面这一行在产物里是常量。
-const viteEnv = (import.meta as unknown as { env?: ProjectLinksEnv }).env
+/** 「报告问题」的去处：本项目仓库的 issue 列表（#76）。 */
+export const ISSUES_URL = 'https://github.com/LingXuanYin/suwebo/issues'
 
-/** 设置页只读这个值：两个按钮的渲染与它们在设置搜索表里的条目，都跟它走。 */
-export const projectLinksEnabled: boolean = resolveProjectLinksEnabled(viteEnv)
+/** 上游 osu! 源码仓（LICENSE「Upstream osu! Repository」）。 */
+export const UPSTREAM_OSU_REPO_URL = 'https://github.com/ppy/osu'
+
+/** osu! 官网（LICENSE「Upstream osu! Official Website」）。 */
+export const OSU_WEBSITE_URL = 'https://osu.ppy.sh/'
+
+/** 漫游推荐算法的上游（LICENSE「Roam Recommendation Algorithm Upstream」，MIT）。 */
+export const OSUROAM_REPO_URL = 'https://github.com/lEttEr93/OsuRoam'
 
 /**
- * 两个外链的去处（官方指向 wiki 与论坛，本站一律指向本项目仓库 `LingXuanYin/suwebo`）。开关关掉时是空串。
- *
- * 判断必须**就地写成这一条表达式**，不能改成 `projectLinksEnabled ? 地址 : ''`：构建时 Vite 把 `import.meta.env` 换成字面量对象，
- * 这一条 `对象?.VITE_HIDE_PROJECT_LINKS === 'true'` 压缩器折得掉，地址字面量落在死分支里被摘掉，隐藏构建的产物里就没有它；
- * 经 `resolveProjectLinksEnabled(...)` 绕一道函数调用，压缩器折不掉，地址会原样留在产物里（实测）。
- * 两处的判据相同（只有字面量 `true` 才隐藏），单测里在没有 Vite 环境时取缺省，两个值都是「外链在」。
+ * 官方部署与本机开发的主机名（`location.hostname` 的形状：IPv6 带方括号，不带端口）。
+ * 不在表里的主机一律算第三方部署，主菜单会显示第三方部署提示（#153）。
  */
-export const PROJECT_URL: string = (import.meta as unknown as { env?: ProjectLinksEnv }).env?.VITE_HIDE_PROJECT_LINKS === 'true' ? '' : 'https://github.com/LingXuanYin/suwebo'
+export const OFFICIAL_HOSTS: readonly string[] = [
+  'suwebo.anti-entropy.link',
+  'lingxuanyin.github.io',
+  'suwebo-preview.anti-entropy.link',
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+]
 
-/** 「报告问题」的去处：本项目仓库的 issue 列表。隐藏开关与 `PROJECT_URL` 同一个就地判断（理由见上），开关关掉时是空串。 */
-export const ISSUES_URL: string = (import.meta as unknown as { env?: ProjectLinksEnv }).env?.VITE_HIDE_PROJECT_LINKS === 'true' ? '' : 'https://github.com/LingXuanYin/suwebo/issues'
+/**
+ * 主机名是否是官方部署或本机：大小写不敏感，去掉末尾的一个 `.`（FQDN 写法），其余精确匹配。
+ * 白名单域名的子域、带前后缀的相似域名都不算；空串（`file://` 打开时的 `location.hostname`）不算。
+ */
+export function isOfficialHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '')
+  return host !== '' && OFFICIAL_HOSTS.includes(host)
+}
