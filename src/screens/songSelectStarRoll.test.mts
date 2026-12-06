@@ -13,6 +13,13 @@ test('时长：100 + 80×|新 − 旧| ms，与方向无关', () => {
   assert.equal(starRollDurationMs(6, 4), 100 + 80 * 2)
 })
 
+test('时长封顶 1000 ms：差 11.25 恰好 1000，更大的差仍是 1000（官方 StarRatingDisplay.cs:158）', () => {
+  assert.equal(starRollDurationMs(0, 11.25), 1000)
+  assert.equal(starRollDurationMs(0, 20), 1000)
+  assert.equal(starRollDurationMs(30, 0), 1000)
+  assert.equal(starRollDurationMs(0, 11), 100 + 80 * 11)
+})
+
 test('滚动按 OutQuint 走：起步仍是旧值，中点取 OutQuint 的值，终点精确落在新目标', () => {
   const table = new StarRollTable()
   table.roll('wedge', 4, 6, 1000)
