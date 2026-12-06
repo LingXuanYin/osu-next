@@ -162,6 +162,64 @@ test('#160 S3: radio auto is not offered in an arcade mode on the roam stage (di
 
 const PHONE = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const
 
+type Box = { x: number; y: number; w: number; h: number }
+/** Banner, roam strip, card title and the whole info block in one round trip (`null` when absent). */
+function stageBoxes(page: Page): Promise<Record<'banner' | 'strip' | 'title' | 'info' | 'start', Box | null>> {
+  return page.evaluate(() => {
+    const box = (sel: string) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect()
+      return r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null
+    }
+    return {
+      banner: box('[data-testid="mode-fit-banner"]'),
+      strip: box('[data-testid="roam-strip"]'),
+      title: box('[data-testid="roam-title"]'),
+      info: box('[data-testid="roam-card"]'),
+      start: box('[data-testid="roam-start"]'),
+    }
+  })
+}
+/** Same read until two consecutive reads agree (the card slides in on entry; read the settled layout, not a frame mid-transition). */
+async function settledBoxes(page: Page): Promise<Awaited<ReturnType<typeof stageBoxes>>> {
+  let prev = await stageBoxes(page)
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(150)
+    const next = await stageBoxes(page)
+    if (JSON.stringify(next) === JSON.stringify(prev)) return next
+    prev = next
+  }
+  throw new Error(`stage layout never settled: ${JSON.stringify(prev)}`)
+}
+const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+test.describe('phone landscape banner', () => {
+  test.use({ viewport: { width: 844, height: 390 }, ...PHONE })
+  test('#160 S3: phone landscape in Trace, the portrait-only banner does not cover the roam strip or the card; dismissed, the layout is back', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    await enterRoamStage(page, baseURL)
+    await expect(page.getByTestId('mode-fit-banner')).toHaveCount(0)
+    const before = await settledBoxes(page)
+    await selectTrace(page)
+    await expect(page.getByTestId('mode-fit-banner')).toHaveAttribute('data-advice', 'trace:rotate-portrait-only')
+    const withBanner = await settledBoxes(page)
+    test.info().annotations.push({ type: 'boxes', description: JSON.stringify({ before, withBanner }) })
+    const { banner, strip, title, info, start } = withBanner
+    expect(banner && strip && title && info && start, JSON.stringify(withBanner)).toBeTruthy()
+    expect(overlaps(banner!, strip!), `banner x strip ${JSON.stringify(withBanner)}`).toBe(false)
+    expect(overlaps(banner!, title!), `banner x title ${JSON.stringify(withBanner)}`).toBe(false)
+    expect(overlaps(strip!, info!), `strip x info ${JSON.stringify(withBanner)}`).toBe(false)
+    expect(start!.y + start!.h, 'start button stays in the viewport').toBeLessThanOrEqual(390)
+    await shot(page, 'landscape-banner')
+
+    await page.getByTestId('mode-fit-banner-dismiss').click()
+    await expect(page.getByTestId('mode-fit-banner')).toHaveCount(0)
+    const after = await settledBoxes(page)
+    expect({ strip: after.strip, title: after.title, info: after.info }).toEqual({ strip: before.strip, title: before.title, info: before.info })
+    expect(errors).toEqual([])
+  })
+})
+
 /** Roam stage in Trace with the mods drawer, then the tuning drawer (scrolled to the radio auto switch). */
 async function roamShots(page: Page, baseURL: string | undefined, name: string): Promise<void> {
   await enterRoamStage(page, baseURL)

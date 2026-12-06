@@ -1864,14 +1864,31 @@
   .roam-stage[data-phone-layout='landscape'] .rs-save-row {
     margin-top: calc(var(--ss-u) * 6);
   }
+  /* #160 S3：横屏顶上有模式提示条时（它在场时根上写着 `--mode-fit-banner-h`），状态条排到它下面（见下面 `[data-touch]` 那条），
+   * 信息块让出同样的高：收起推荐理由与电台那一行、次要数值，标题缩小、行距收紧；标题、星级、开始 / 换一首都还在。提示条关掉、不在时版式一字不变。 */
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-reason,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-secondary-metrics,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-air {
+    display: none;
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-title {
+    font-size: calc(var(--ss-u) * 30);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-primary-metrics {
+    margin-top: calc(var(--ss-u) * 6);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-actions {
+    margin-top: calc(var(--ss-u) * 8);
+  }
 
   /* #159 触屏点按目标（`data-touch`）：「保存到曲库」、电台的暂停 / 继续、状态条的「下一首」点击热区（`::after`）不小于 44 × 44 px，版式不变。 */
   /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：状态条排在热区之下，不让两者抢同一块。 */
   .roam-stage[data-touch] {
     --rs-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
   }
+  /* #160 S3：横屏顶上也可能有模式提示条（靠左、最宽半屏）：同竖屏，状态条排在它下面（`--mode-fit-banner-h`，没写时为 0，位置不变）。 */
   .roam-stage[data-touch]:not([data-phone-layout='portrait']) .rs-strip {
-    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra));
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra) + var(--mode-fit-banner-h, 0px));
   }
   .roam-stage[data-touch] .rs-save,
   .roam-stage[data-touch] .rs-air-toggle,
