@@ -77,6 +77,7 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
 
   // ppy/osu PR 38956：全局 Alt+滚轮调音量（`ScrollAdjustsVolume(requireAltPressed: true)`），含设置抽屉这类浮层。
   // 「Alt 加 Shift / Ctrl / Meta 不算」与「按键绑定行不调」的判据在单测里（`isGlobalAltScroll`）。
+  // 这里不测 Alt+Shift：Chromium 会把 Shift+滚轮的纵向滚动转成横向（deltaY 变 0），拔掉 Shift 排除后本用例照样不调音量，所以 e2e 证明不了它；排除逻辑由单测守住。
   test('A23 Alt+滚轮在设置抽屉开着时也调主音量；不按 Alt 的滚轮不调', async ({ page }) => {
     await gotoSongSelect(page)
     await page.getByTestId('toolbar-settings').click()
