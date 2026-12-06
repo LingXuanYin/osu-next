@@ -181,3 +181,48 @@ test('subscribeToolbarShownFraction：比例变了同步通知新值；没变不
   setToolbarShownFraction(0)
   assert.deepEqual(seen, [0.25, 1])
 })
+
+// #159：手机视口（短边 < 500 px）换成移动端的目标尺寸：横屏照官方 `OsuGameAndroid.cs:32` / `OsuGameIOS.cs:29` 的 (1024, 1024·H/W)，
+// 竖屏是同一规则转 90°（长边 1024 单位）。期望值手算：s1 = 长边/1024；屏幕层在 W × (H − 40·s1) 里按目标等比缩放。
+test('#159 手机视口：长边 1024 单位；横屏 = 官方移动端目标，竖屏同一物理单位', async () => {
+  const { isPhoneViewport, targetDrawSize } = await import('./screenUnits.ts')
+  const s1 = 844 / 1024
+  // 横屏 844×390：目标 1024 × 473.18…；u = s1 × (390 − 40·s1) / 390
+  const land = screenUnits(844, 390)
+  assert.ok(Math.abs(land.s1 - s1) <= TOL, `844×390 s1 = ${land.s1}`)
+  assert.ok(Math.abs(land.u - (s1 * (390 - 40 * s1)) / 390) <= TOL, `844×390 u = ${land.u}`)
+  // 竖屏 390×844：目标 473.18… × 1024；宽度方向恰好 s1，高度方向 (844 − 40·s1)/1024 更小
+  const port = screenUnits(390, 844)
+  assert.ok(Math.abs(port.s1 - s1) <= TOL, `390×844 s1 = ${port.s1}`)
+  assert.ok(Math.abs(port.u - (844 - 40 * s1) / 1024) <= TOL, `390×844 u = ${port.u}`)
+  // 412×915：s1 = 915/1024
+  assert.ok(Math.abs(screenUnits(412, 915).s1 - 915 / 1024) <= TOL)
+  assert.deepEqual(targetDrawSize(844, 390), { w: 1024, h: (1024 * 390) / 844 })
+  assert.deepEqual(targetDrawSize(1280, 720), { w: 1024, h: 768 })
+  // 判据的边界：短边 499 是手机，500 不是；桌面常见视口都不是
+  assert.equal(isPhoneViewport(1280, 499), true)
+  assert.equal(isPhoneViewport(1280, 500), false)
+  for (const [W, H] of [[1280, 720], [1920, 1080], [1024, 768], [768, 1024], [640, 1136]] as const) assert.equal(isPhoneViewport(W, H), false, `${W}×${H}`)
+  // 两个方向与官方链（移动端目标）一致
+  for (const [W, H] of [[844, 390], [390, 844], [412, 915], [915, 412], [360, 640], [667, 375]] as const) compareWithOfficial(W, H)
+})
+
+test('#159 stageFit：手机视口下区域四边与屏上单位同样落在官方（移动端目标）上', () => {
+  for (const [W, H] of [[844, 390], [390, 844], [412, 915], [915, 412]] as const) {
+    const long = Math.max(W, H)
+    const tw = (1024 * W) / long
+    const th = (1024 * H) / long
+    const s1 = long / 1024
+    const full = 40 * s1
+    const u = Math.min(W / tw, (H - full) / th)
+    for (let i = 0; i <= 10; i++) {
+      const T = (full * i) / 10
+      const f = stageFit(W, H, T)
+      const want = Math.min(W / tw, (H - T) / th)
+      assert.ok(Math.abs(f.translateY + full * f.scale - T) <= 1e-6, `${W}×${H} T=${T}：区域顶`)
+      assert.ok(Math.abs(f.translateY + f.height * f.scale - H) <= 1e-6, `${W}×${H} T=${T}：区域底`)
+      assert.ok(Math.abs(f.width * f.scale - W) <= 1e-6, `${W}×${H} T=${T}：右缘`)
+      assert.ok(Math.abs(u * f.scale - want) <= 1e-9 && Math.abs(f.unit - want) <= 1e-9, `${W}×${H} T=${T}：屏上单位 ${f.unit}，应为 ${want}`)
+    }
+  }
+})

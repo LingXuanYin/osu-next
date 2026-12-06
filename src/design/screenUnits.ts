@@ -19,8 +19,53 @@ export interface ScreenUnits {
   u: number
 }
 
+/**
+ * #159：手机视口的判据——短边小于这么多 CSS px（390×844、412×915 竖屏与 844×390 横屏都在内；平板与桌面窗口的短边在 600 以上）。
+ * 只看视口尺寸、不看输入方式：同一个视口无论用手指还是鼠标，排版都一样；桌面上常见的窗口（1280×720 起）不会落进来。
+ */
+export const PHONE_SHORT_SIDE_MAX_PX = 500
+
+/** #159：视口是不是手机尺寸（短边 < `PHONE_SHORT_SIDE_MAX_PX`）。 */
+export function isPhoneViewport(viewportW: number, viewportH: number): boolean {
+  return Math.min(viewportW, viewportH) < PHONE_SHORT_SIDE_MAX_PX
+}
+
+/** 缩放容器的目标尺寸（单位）。 */
+export interface TargetDrawSize {
+  w: number
+  h: number
+}
+
+/**
+ * 两层 `ScalingContainer` 的目标尺寸（`OsuGame.ScalingContainerTargetDrawSize`）。
+ * - 桌面：1024×768（`OsuGame.cs:947`）。
+ * - #159 手机横屏：官方移动端的写法 `new Vector2(1024, 1024 * DrawHeight / DrawWidth)`（`OsuGameAndroid.cs:32`、`OsuGameIOS.cs:29`）：宽恒为 1024 单位，单位 = W/1024。
+ * - #159 手机竖屏：官方手机只许横屏（`OsuGameActivity.cs:107` 非平板 `SensorLandscape`），没有对应物。取横屏那条规则转 90°：**长边**恒为 1024 单位，
+ *   同一台手机竖着、横着拿，一个单位的物理大小相同（390×844 两个方向都是 844/1024 ≈ 0.824 px）。排版区是 473×1024 单位那样的窄高条，各屏按它另排竖屏版式。
+ */
+export function targetDrawSize(viewportW: number, viewportH: number): TargetDrawSize {
+  if (!isPhoneViewport(viewportW, viewportH)) return { w: TARGET_DRAW_WIDTH, h: TARGET_DRAW_HEIGHT }
+  const long = Math.max(viewportW, viewportH)
+  return { w: (TARGET_DRAW_WIDTH * viewportW) / long, h: (TARGET_DRAW_WIDTH * viewportH) / long }
+}
+
+/**
+ * 屏幕层在工具栏让出 `toolbarPx` 之后的单位：屏幕层在 W × (H − T) 里按目标尺寸等比缩放（DrawSizePreservingFill 取 min）。
+ * 桌面就是 min(W/1024, (H − T)/768)，与 #159 之前逐字相同。
+ */
+function layerUnit(viewportW: number, viewportH: number, toolbarPx: number): number {
+  if (!isPhoneViewport(viewportW, viewportH)) return Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - toolbarPx) / TARGET_DRAW_HEIGHT)
+  const t = targetDrawSize(viewportW, viewportH)
+  return Math.min(viewportW / t.w, (viewportH - toolbarPx) / t.h)
+}
+
 /** 两个全局单位（纯函数）。 */
 export function screenUnits(viewportW: number, viewportH: number): ScreenUnits {
+  if (isPhoneViewport(viewportW, viewportH)) {
+    const t = targetDrawSize(viewportW, viewportH)
+    const s1 = Math.min(viewportW / t.w, viewportH / t.h)
+    return { s1, u: layerUnit(viewportW, viewportH, OFFICIAL_TOOLBAR_UNITS * s1) }
+  }
   const s1 = Math.min(viewportW / TARGET_DRAW_WIDTH, viewportH / TARGET_DRAW_HEIGHT)
   const u = Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - OFFICIAL_TOOLBAR_UNITS * s1) / TARGET_DRAW_HEIGHT)
   return { s1, u }
@@ -46,7 +91,7 @@ export function stageFit(viewportW: number, viewportH: number, toolbarPx: number
   const { s1, u } = screenUnits(viewportW, viewportH)
   const full = OFFICIAL_TOOLBAR_UNITS * s1
   const t = Math.min(Math.max(toolbarPx, 0), full)
-  const unit = Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - t) / TARGET_DRAW_HEIGHT)
+  const unit = layerUnit(viewportW, viewportH, t)
   const scale = unit / u
   return { scale, translateY: t - full * scale, width: viewportW / scale, height: full + (viewportH - t) / scale, unit }
 }
