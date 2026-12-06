@@ -28,6 +28,9 @@ export default {
   'menu.tip.lazer': '"Lazer"는 영어 단어가 아닙니다. 밝은 빛을 뜻하는 올바른 철자는 "laser"입니다.',
   'menu.tip.absolute_scroll': '비트맵 목록 근처에서 마우스 오른쪽 버튼을 누르고 있으면 원하는 위치로 빠르게 스크롤할 수 있습니다!',
 
-  'menu.notice.unofficial': '{name}는 osu!의 비공식 웹 리메이크이며 ppy와 관련이 없습니다.',
-  'menu.notice.official_link': '공식 osu! 플레이 →',
+  'menu.notice.disclaimer': '{name}는 독립적인 비공식 프로젝트로, ppy Pty Ltd와 관련이 없으며 그 승인을 받지 않았습니다. "osu!"는 ppy Pty Ltd의 상표입니다.',
+  'menu.notice.links_label': '프로젝트 링크',
+  'menu.notice.third_party_title': '제3자 배포',
+  'menu.notice.third_party_body': '이 {name}는 다른 사람이 배포한 것으로, {name} 프로젝트의 공식 사이트가 아닙니다.',
+  'menu.notice.third_party_official': '공식 사이트:',
 } satisfies TranslationTable

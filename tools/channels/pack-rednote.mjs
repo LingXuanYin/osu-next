@@ -5,7 +5,7 @@
 //   - index.html：没有内联脚本、没有 type="module"、没有 http(s) 外链、没有 <base> / iframe / CSP meta；
 //   - 脚本：没有 import / export 语句、没有模块 Worker、没有 eval / new Function / WebAssembly；
 //   - 体积：zip ≤ 10 MiB（建议 ≤ 2 MiB，超了只提示）。
-// 用法：node tools/rednote/pack.mjs
+// 用法：node tools/channels/pack-rednote.mjs
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, extname } from 'node:path'
 import { zipSync } from 'fflate'

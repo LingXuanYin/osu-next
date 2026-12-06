@@ -14,8 +14,8 @@ import { audioManager } from './audio/AudioManager.ts'
 import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.ts'
 import { BOOT_PRECOMPILE_RECORD, bootPrecompileNeeded } from './boot/bootPrecompile.ts'
 import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPrecompileInPage.ts'
-import { IS_REDNOTE } from './rednote/platform.ts'
-import { seedBundledBeatmaps } from './rednote/bundledBeatmap.ts'
+import { IS_OFFLINE_CHANNEL } from './channel/platform.ts'
+import { seedBundledBeatmaps } from './channel/bundledBeatmap.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -82,9 +82,9 @@ const rendererReady = bootPrecompile.then((p) => p?.painted).then(() => whenBoot
   return linked
 })
 
-// 小红书小工具版：谱面库只在内存里，挂载之前先把内置谱面导入（见 `rednote/bundledBeatmap.ts`）。导入失败照样挂载，选歌页为空。
-const bundledReady = IS_REDNOTE
-  ? settingsLoaded.then(() => seedBundledBeatmaps()).catch((err: unknown) => console.error('[rednote] bundled beatmap import failed:', err))
+// 离线渠道（小红书、Reddit Devvit）：谱面库只在内存里，挂载之前先把内置谱面导入（见 `channel/bundledBeatmap.ts`）。导入失败照样挂载，选歌页为空。
+const bundledReady = IS_OFFLINE_CHANNEL
+  ? settingsLoaded.then(() => seedBundledBeatmaps()).catch((err: unknown) => console.error('[channel] bundled beatmap import failed:', err))
   : null
 
 void Promise.all([settingsLoaded, rendererReady, bundledReady])

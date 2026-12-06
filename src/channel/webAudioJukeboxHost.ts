@@ -33,7 +33,7 @@ class WebAudioTrackElement implements JukeboxElement {
       ? context.decodeAudioData(bytes.slice().buffer).then(
           (b) => (this.#buffer = b),
           (err: unknown) => {
-            console.warn('[rednote] jukebox track decode failed:', err)
+            console.warn('[channel] jukebox track decode failed:', err)
             return null
           },
         )
@@ -144,7 +144,7 @@ export function webAudioJukeboxHost(): JukeboxAudioHost {
       return new WebAudioTrackElement(bytes)
     },
     createObjectUrl: (bytes) => {
-      const url = `rednote-track:${nextId++}`
+      const url = `channel-track:${nextId++}`
       pending.set(url, bytes)
       return url
     },

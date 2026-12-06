@@ -1,11 +1,11 @@
 // 小红书小工具版的内置谱面：容器不能联网、文件选择器只能选图片与视频，玩家没有办法导入 .osz，所以随包带一首谱面。
 //
 // 《Umi's Secret (Chiptune Mix)》——音乐 ペコネコ (Pekoneko)，CC BY-SA 3.0；背景 Trinitroid，CC BY-SA 4.0；
-// 谱面出自 OutFox Serenity Volume 1.5（CC BY 4.0），由 `tools/rednote/make-bundled-beatmap.mjs` 转成 .osu，完整署名见包内 CREDITS.txt。
+// 谱面出自 OutFox Serenity Volume 1.5（CC BY 4.0），由 `tools/channels/make-bundled-beatmap.mjs` 转成 .osu，完整署名见包内 CREDITS.txt。
 //
-// 构建时音频与谱面包以 base64 进脚本（`virtual:rednote-bundled`，容器不允许读包内文件），
+// 构建时音频与谱面包以 base64 进脚本（`virtual:channel-bundled`，容器不允许读包内文件），
 // 启动时拼回一份 .osz，走与玩家导入完全相同的 `importOszFiles`。谱面库只在内存里，所以每次启动都导入一次。
-import { audioBase64, chartsBase64 } from 'virtual:rednote-bundled'
+import { audioBase64, chartsBase64 } from 'virtual:channel-bundled'
 import { unzipSync, zipSync } from 'fflate'
 import { importOszFiles } from '../storage/import.ts'
 import { library } from '../storage/library.ts'
@@ -32,5 +32,5 @@ export async function seedBundledBeatmaps(): Promise<void> {
     hiddenStore: hiddenDifficultiesStore,
     lastPlayedStore,
   })
-  console.info('[rednote] bundled beatmaps imported:', result.outcomes)
+  console.info('[channel] bundled beatmaps imported:', result.outcomes)
 }

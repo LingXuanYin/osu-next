@@ -37,5 +37,5 @@
     "skipLibCheck": true
   },
   // worker/：#50 的同源中转（Cloudflare Worker 脚本），不经 Vite，类型检查放在这里；它的单测随 test:unit 一起跑。
-  "include": ["src/**/*.mts", "src/testHooks.d.ts", "src/rednote/rednoteGlobals.d.ts", "worker/**/*.ts", "worker/**/*.mts"]
+  "include": ["src/**/*.mts", "src/testHooks.d.ts", "src/channel/channelGlobals.d.ts", "worker/**/*.ts", "worker/**/*.mts"]
 }

@@ -11,7 +11,7 @@
   // 🔴 三条红线（票面）：官方常量/行为一律回参照树核实、不写"合理推断"；不写"怎么错都是绿"的
   // 断言；素材一律自绘。本文件引用的每一个官方数值都能在上面列的纯函数模块里指到源码行号，
   // 这里不重复贴引用。
-  import { IS_REDNOTE } from '../../rednote/platform.ts'
+  import { IS_OFFLINE_CHANNEL } from '../../channel/platform.ts'
   import { flushSync, onMount, untrack } from 'svelte'
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
@@ -147,8 +147,8 @@
      *  `Toolbar.Show / Hide`，`ButtonSystem.cs:462-505`；规则在 `src/shell/toolbarVisibility.ts`）。 */
     onStageChange?: (stage: MenuStage) => void
   }
-  // 小红书小工具版：漫游要联网（搜索与下载谱面），按钮不出现。
-  const RIGHT_BUTTONS = IS_REDNOTE ? (['solo', 'play'] as const) : (['solo', 'roam', 'play'] as const)
+  // 离线渠道（小红书、Reddit Devvit）：漫游要联网（搜索与下载谱面），按钮不出现。
+  const RIGHT_BUTTONS = IS_OFFLINE_CHANNEL ? (['solo', 'play'] as const) : (['solo', 'roam', 'play'] as const)
   let { onSolo, onRoam, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange }: Props = $props()
 
   // 49x：这一次挂载是不是「从别的屏返回」（官方 `LogoArriving(logo, resuming)`，`MainMenu.cs:278-297`）：第一次到达（Intro 之后，`OnEntering`）为假，之后每次为真
@@ -499,7 +499,7 @@
       recordActivity()
       if (hotkey === 'play') handleActivatePlay()
       else if (hotkey === 'solo') handleActivateSolo()
-      else if (hotkey === 'roam' && !IS_REDNOTE) handleActivateRoam()
+      else if (hotkey === 'roam' && !IS_OFFLINE_CHANNEL) handleActivateRoam()
       else handleActivateSettings()
       return
     }
@@ -1118,7 +1118,7 @@
   </div>
 
   <MenuTipDisplay />
-  <!-- 348：常驻的非官方说明（底边正中、提示卡正下方）。排在按钮行之后，点得到链接；见组件头注释。 -->
+  <!-- 348 / #153：常驻的归属块（左下角，非官方域名下多一块第三方部署提示）。排在按钮行之后，点得到链接；见组件头注释。 -->
   <MenuUnofficialNotice />
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层

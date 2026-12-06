@@ -45,7 +45,6 @@ import { GeneralSettingsStrings } from '../i18n/strings/generalSettings.ts'
 import { SettingsSearchStrings as S } from '../i18n/strings/settingsSearch.ts'
 import type { Message } from '../i18n/core.ts'
 import { t } from '../i18n/index.ts'
-import { projectLinksEnabled } from './projectLinks.ts'
 
 export type SettingsSectionId = 'general' | 'skin' | 'input' | 'interface' | 'gameplay' | 'ruleset' | 'audio' | 'graphics' | 'maintenance'
 
@@ -227,8 +226,8 @@ export const SETTINGS_SUBSECTIONS: readonly SettingsSubsectionDef[] = [
   subsection('maintenance-mod-presets', 'maintenance', S.subsectionMaintenanceModPresets, ['mod presets', 'presets']),
 ]
 
-/** 全部条目（含两个指向项目仓库的外链）。对外用 `SETTINGS_ITEMS` / `settingsItemsFor`，不直接读这张全表。 */
-const ALL_SETTINGS_ITEMS: readonly SettingsItemDef[] = [
+/** 全部条目（含两个指向项目仓库的外链「了解更多」「报告问题」；#153 起它们在任何构建里都在）。 */
+export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 通用 > 快捷操作（41，官方 `QuickActionSettings.cs:27-43` 的三个按钮：运行设置向导、了解更多、反馈问题；官方的导出日志本仓没有对应，不建）。
   item('run-setup-wizard', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.runSetupWizard, S.runSetupWizardTerms),
   item('learn-more', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.learnMore, S.learnMoreTerms),
@@ -338,18 +337,6 @@ const ALL_SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('maintenance-delete-scores', { subsection: 'maintenance-scores' }, S.maintenanceDeleteScores, S.maintenanceDeleteScoresTerms),
   item('maintenance-delete-mod-presets', { subsection: 'maintenance-mod-presets' }, S.maintenanceDeleteModPresets, S.maintenanceDeleteModPresetsTerms),
 ]
-
-/** 指向项目仓库的两个外链条目（86）：Pages 构建不渲染它们（源码仓私有，公众点了是 404），所以也不能留在搜索表里——留着的话，搜「报告」会让一个空的快捷操作小节亮起来。 */
-export const PROJECT_LINK_ITEM_IDS = ['learn-more', 'report-issue'] as const
-
-/** 搜索表：`projectLinksEnabled` 为假时去掉两个项目外链条目，其余条目与顺序不变。 */
-export function settingsItemsFor(linksEnabled: boolean): readonly SettingsItemDef[] {
-  if (linksEnabled) return ALL_SETTINGS_ITEMS
-  const hidden: readonly string[] = PROJECT_LINK_ITEM_IDS
-  return ALL_SETTINGS_ITEMS.filter((it) => !hidden.includes(it.id))
-}
-
-export const SETTINGS_ITEMS: readonly SettingsItemDef[] = settingsItemsFor(projectLinksEnabled)
 
 /** 标记里渲染条目文字用的入口：文字只在这张表里定义一次。 */
 export function settingsItemLabel(id: string): string {

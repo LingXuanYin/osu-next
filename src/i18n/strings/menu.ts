@@ -70,9 +70,18 @@ export const MenuStrings = {
   /** case 28：官方 `RightMouseAbsoluteScroll`（`:155`） */
   tipAbsoluteScroll: msg('menu.tip.absolute_scroll', 'Try holding your right mouse button near the beatmap carousel to quickly scroll to an absolute position!'),
 
-  // ---- 348：主菜单常驻说明（本项目是 osu! 的非官方网页复刻，与 ppy 无关，并指路官方站）。项目名是插值 `{name}`，渲染时传 `APP_NAME`（`settings/buildInfo.ts`）。
-  unofficialNotice: msg('menu.notice.unofficial', '{name} is an unofficial web recreation of osu!, not affiliated with ppy.'),
-  officialLink: msg('menu.notice.official_link', 'Play the official osu! →'),
+  // ---- 348 / #153：主菜单常驻的归属块（`MenuUnofficialNotice.svelte`）。项目名是插值 `{name}`，渲染时传 `APP_NAME`（`settings/buildInfo.ts`）。
+  // 英文免责句逐字取自 `LICENSE` 第 2 节归属块的 Disclaimer；`zh` / `ja` / `ko` 是同义译文。四条地址不是文案，不进翻译表（`settings/projectLinks.ts`）。
+  disclaimer: msg(
+    'menu.notice.disclaimer',
+    '{name} is an independent, unofficial project and is not affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.',
+  ),
+  /** 四条链接的列表名（读屏用）。 */
+  linksLabel: msg('menu.notice.links_label', 'Project links'),
+  // #153：不在官方域名上时，归属块上方的第三方部署提示（导流到官网，地址是可见的原文）。
+  thirdPartyTitle: msg('menu.notice.third_party_title', 'Third-party deployment'),
+  thirdPartyBody: msg('menu.notice.third_party_body', 'This copy of {name} is hosted by someone else, not by the {name} project.'),
+  thirdPartyOfficial: msg('menu.notice.third_party_official', 'Official site:'),
 }
 
 registerTranslations({ zh, ja, ko })

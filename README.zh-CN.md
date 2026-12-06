@@ -188,6 +188,7 @@ src/
 欢迎提交 Issue、Parity 差异报告与 Pull Request！动手前请阅读：
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) —— 开发环境、Parity 协作流程、硬性版权/许可证边界与[分支约定](CONTRIBUTING.md#branches)
+- [`ROADMAP.md`](ROADMAP.md) —— 社区路线图（海内外平台规划、移动端适配与玩法、生成式曲/谱/演出玩法、官方功能追赶，以及「所有收益公开并全额支持 osu! 官方 ppy」承诺）
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) —— 社区行为准则
 - [`SECURITY.md`](SECURITY.md) —— 安全模型与漏洞私密报告方式
 

@@ -37,6 +37,7 @@
   import { globalRuleset } from '../../modes/globalRuleset.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { getSetting, setSetting } from '../../settings/store.ts'
+  import { OSUROAM_REPO_URL } from '../../settings/projectLinks.ts'
   import {
     appRoam,
     currentRoamFilters,
@@ -797,6 +798,14 @@
     {/if}
   </section>
 
+  <!-- #153：推荐算法的上游引用（LICENSE 第 2 节：用到漫游就要原样保留 OsuRoam 的地址）。常驻在左下、页脚之上，不随当前卡与抽屉变化；
+       官方没有漫游，这一行也没有对应物（`PRODUCT.md` 偏离登记）。可见文字就是地址原文，后接许可证名。 -->
+  <p class="rs-credit" data-testid="roam-upstream-credit">
+    {t(RoamStrings.upstreamCredit)}
+    <a class="rs-credit-link" href={OSUROAM_REPO_URL} target="_blank" rel="noopener noreferrer" data-testid="roam-upstream-link">{OSUROAM_REPO_URL}</a>
+    (MIT)
+  </p>
+
   {#if drawer === 'tuning'}
     <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
@@ -1009,6 +1018,27 @@
 
   .rs-editorial.is-narrow {
     width: min(calc(var(--ss-u) * 520), calc(100% - var(--ss-u) * 480));
+  }
+
+  /* #153 上游引用：左沿与编辑式信息块对齐（60u），底在页脚之上 26u。信息块离页脚 54u、返回钮高出页脚约 12u，
+   * 这一行（16u）放在两者正中，上下各空约 12u，不挤「保存到曲库」与返回钮。
+   * 字号 12u、`--text-secondary`，链接 `--accent-text` 带下划线：落在左侧的石墨压暗层里（`.rs-scrim`），与信息块的小字同一底。 */
+  .rs-credit {
+    position: absolute;
+    left: calc(var(--ss-u) * 60);
+    bottom: calc(var(--ss-footer-h) + var(--ss-u) * 26);
+    max-width: calc(100% - var(--ss-u) * 120);
+    margin: 0;
+    font-size: calc(var(--ss-u) * 12);
+    line-height: calc(var(--ss-u) * 16);
+    color: var(--text-secondary);
+  }
+
+  .rs-credit-link {
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+    overflow-wrap: anywhere;
   }
 
   .rs-info {

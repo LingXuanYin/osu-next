@@ -81,7 +81,7 @@
   import OffsetWizard from './settings/OffsetWizard.svelte'
   // 41：首次运行向导（流程规则在 `firstRunSetup.ts`，界面在 `FirstRunSetup.svelte`）。
   import FirstRunSetup from './shell/FirstRunSetup.svelte'
-  import { IS_REDNOTE } from './rednote/platform.ts'
+  import { IS_OFFLINE_CHANNEL } from './channel/platform.ts'
   import { createFirstRunSetup } from './shell/firstRunSetup.ts'
   // 335：分包加载失败的刷新提示沿用确认框（`ConfirmDialog`）的样式与按钮，不另起组件；识别在 `engine/chunkLoadFailure.ts`。
   import ConfirmDialog from './scores/ConfirmDialog.svelte'
@@ -660,7 +660,7 @@
   let mainMenuRef = $state<{ returnToOsuLogo: () => void } | null>(null)
   const firstRun = createFirstRunSetup({
     // 小红书小工具版：向导的导入与谱面列表都用不了，不弹。
-    showFirstRunSetup: () => !IS_REDNOTE && getSetting(SETTINGS_SCHEMA.showFirstRunSetup),
+    showFirstRunSetup: () => !IS_OFFLINE_CHANNEL && getSetting(SETTINGS_SCHEMA.showFirstRunSetup),
     markDone: () => setSetting(SETTINGS_SCHEMA.showFirstRunSetup, false),
     returnToMainMenu: () => void handleToolbarHome().catch(ignoreReportedStorageFailure),
     returnToOsuLogo: () => mainMenuRef?.returnToOsuLogo(),

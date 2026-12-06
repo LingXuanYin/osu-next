@@ -899,6 +899,64 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
   })
 
+  /**
+   * #153：漫游台左下常驻的上游引用（LICENSE 第 2 节）：可见文字含地址原文与「(MIT)」，链接 href 与可见文字逐字相同；不透明、有下划线、
+   * 整行在视口里，不与「保存到曲库」、开始 / 换一首、返回钮、页脚按钮、打开着的抽屉相交。地址字面量写在这里，不 import 产品常量。
+   */
+  async function expectRoamUpstreamCredit(page: Page, where: string): Promise<void> {
+    const url = 'https://github.com/lEttEr93/OsuRoam'
+    const credit = page.getByTestId('roam-upstream-credit')
+    await expect(credit, `${where}：上游引用可见`).toBeVisible()
+    await expect(credit).toContainText(url)
+    await expect(credit).toContainText('(MIT)')
+    const link = page.getByTestId('roam-upstream-link')
+    await expect(link).toHaveAttribute('href', url)
+    await expect(link).toHaveText(url)
+    // 等抽屉的滑入走完再量（引用与抽屉的矩形连续两次相同）。
+    let prev = ''
+    await expect
+      .poll(async () => {
+        const key = JSON.stringify(await page.evaluate(() => ['[data-testid="roam-upstream-credit"]', '.rs-drawer'].map((sel) => document.querySelector(sel)?.getBoundingClientRect().toJSON() ?? null)))
+        const same = key === prev
+        prev = key
+        return same
+      }, { message: `${where}：抽屉滑入走完`, timeout: 10_000, intervals: [250] })
+      .toBe(true)
+    const r = await page.evaluate(() => {
+      const box = (el: Element | null): { x: number; y: number; r: number; b: number } | null => {
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return b.width > 0 && b.height > 0 ? { x: b.x, y: b.y, r: b.right, b: b.bottom } : null
+      }
+      const a = document.querySelector('[data-testid="roam-upstream-link"]')!
+      let opacity = 1
+      for (let e: Element | null = a; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity)
+      return {
+        credit: box(document.querySelector('[data-testid="roam-upstream-credit"]')),
+        opacity,
+        underline: getComputedStyle(a).textDecorationLine,
+        viewport: { w: innerWidth, h: innerHeight },
+        others: {
+          save: box(document.querySelector('[data-testid="roam-save-row"]')),
+          start: box(document.querySelector('[data-testid="roam-start"]')),
+          another: box(document.querySelector('[data-testid="roam-another"]')),
+          back: box(document.querySelector('[data-testid="roam-back"]')),
+          mods: box(document.querySelector('[data-testid="roam-footer-mods"]')),
+          tuning: box(document.querySelector('[data-testid="roam-footer-tuning"]')),
+          history: box(document.querySelector('[data-testid="roam-footer-history"]')),
+          drawer: box(document.querySelector('.rs-drawer')),
+        },
+      }
+    })
+    const c = r.credit!
+    expect(r.opacity, `${where}：引用不透明`).toBe(1)
+    expect(r.underline).toContain('underline')
+    expect(c.x >= 0 && c.y >= 0 && c.r <= r.viewport.w && c.b <= r.viewport.h, `${where}：引用整行在视口里 ${JSON.stringify(c)}`).toBe(true)
+    for (const [name, o] of Object.entries(r.others)) {
+      if (o) expect(c.x < o.r && o.x < c.r && c.y < o.b && o.y < c.b, `${where}：引用 ${JSON.stringify(c)} 与 ${name} ${JSON.stringify(o)} 相交`).toBe(false)
+    }
+  }
+
   // #87 PR-C 漫游台的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam 进漫游台（选歌页的同级屏）→ 换一首 → 开始游玩：
   // 下载进库后直接进过渡屏（**不经选歌页**）→ 一个圆没打、局终进结算页 → 开局时预下载的下一张已进库，结算页 Next 直接开它 → 结算页返回回到漫游台。
   // 守着：跳过的那张不下载、漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载、没有真实网络。
@@ -934,6 +992,13 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('roam-next')).toBeVisible()
     const skippedSet = Number(await current.getAttribute('data-set-id'))
     expect(ROAM_FAKE_SETS.map((r) => r.id)).toContain(skippedSet)
+    await expectRoamUpstreamCredit(page, '漫游台主视图')
+    // 抽屉开着时引用仍在左下、不被抽屉盖住（抽屉在右侧）。
+    await page.getByTestId('roam-footer-tuning').click()
+    await expect(stage).toHaveAttribute('data-drawer', 'tuning')
+    await expectRoamUpstreamCredit(page, '调谐抽屉开着')
+    await page.getByTestId('roam-footer-tuning').click()
+    await expect(stage).toHaveAttribute('data-drawer', 'none')
     // #87 预下载窗口（Q2）：上台就下在播的那张。
     await expect.poll(() => downloadedSets(fake), { timeout: 10_000 }).toContain(skippedSet)
     /** 每个集合最多下一次（预下载过的，开始游玩与 Next 都不另下）。 */

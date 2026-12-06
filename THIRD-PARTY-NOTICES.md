@@ -208,11 +208,11 @@ below is copied from the package's `attribution.js`:
 These icon paths stay under CC BY 4.0; this project's own licence does not change them.
 The CC BY 4.0 text is at <https://creativecommons.org/licenses/by/4.0/legalcode>.
 
-## Bundled beatmap in the rednote mini-tool build (branch `rednote` only)
+## Bundled beatmap in the channel builds (rednote mini tool, Reddit Devvit)
 
-The Xiaohongshu (rednote) mini-tool package (`npm run build:rednote`) cannot import or download
-beatmaps, so it ships one song. None of these files are committed to this repository:
-`tools/rednote/make-bundled-beatmap.mjs` downloads them from
+The offline channel builds (`npm run build:rednote`, `npm run build:devvit`) cannot download
+beatmaps, so each ships one song. None of these files are committed to this repository:
+`tools/channels/make-bundled-beatmap.mjs` downloads them from
 <https://github.com/TeamRizu/OutFox-Serenity> (commit `e92f5439`) at build time, converts them and
 embeds the result in the package. The package also carries the credits below as `CREDITS.txt`.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// 小红书（rednote）小工具版的内置谱面生成器。
+// 离线渠道构建（小红书小工具、Reddit Devvit）的内置谱面生成器。
 //
 // 输入：OutFox Serenity Volume 1.5 的《Umi's Secret (Chiptune Mix)》歌曲目录（.ssc / .tja / .opus / bg.png / credits.txt），
-//   来源 https://github.com/TeamRizu/OutFox-Serenity ，钉在提交 e92f5439。不给目录时自动下载到 `.tmp/rednote-src/`。
-// 输出：`.tmp/rednote-bundled/` 下的 `umi-audio.mp3`（重编码的音频）与 `umi-charts.osz`（不含音频的谱面包：全部 .osu + 背景图）。
+//   来源 https://github.com/TeamRizu/OutFox-Serenity ，钉在提交 e92f5439。不给目录时自动下载到 `.tmp/channel-src/`。
+// 输出：`.tmp/channel-bundled/` 下的 `umi-audio.mp3`（重编码的音频）与 `umi-charts.osz`（不含音频的谱面包：全部 .osu + 背景图）。
 //   本仓不提交谱面与音频（CLAUDE.md「素材版权边界」），所以产物在 .tmp 里、由 `npm run build:rednote` 先生成。
-//   运行时把两者拼回一个完整的 .osz 走正常导入（见 src/rednote/bundledBeatmap.ts）。
+//   运行时把两者拼回一个完整的 .osz 走正常导入（见 src/channel/bundledBeatmap.ts）。
 //
 // 谱面来源与授权：
 //   - 音乐：Umi's Secret (Chiptune Mix) by ペコネコ (Pekoneko)，CC BY-SA 3.0。本包内为截取不变、重编码为 mp3 的版本。
@@ -14,14 +14,14 @@
 //   - taiko 谱：原 .tja 谱面（yokoyoko*27），同上，转成 .osu。
 //   - osu!standard / osu!catch 谱：本脚本按 mania 谱的打点时间自动排布生成（改编自上述 CC BY 4.0 谱面）。
 //
-// 用法：node tools/rednote/make-bundled-beatmap.mjs [歌曲目录]
+// 用法：node tools/channels/make-bundled-beatmap.mjs [歌曲目录]
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { zipSync, strToU8 } from 'fflate'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
-const outDir = join(repoRoot, '.tmp/rednote-bundled')
+const outDir = join(repoRoot, '.tmp/channel-bundled')
 const UPSTREAM =
   "https://raw.githubusercontent.com/TeamRizu/OutFox-Serenity/e92f5439f563285dbf26399a88d4b2ada5c46247/OutFox%20Serenity%20Volume%201.5/Pekoneko%20-%20Umi's%20Secret%20(Chiptune%20Mix)/"
 const SOURCES = { 'umi.ssc': "Umi's%20Secret.ssc", 'umi.tja': "Umi's%20Secret.tja", 'umi.opus': "Umi's%20Secret.opus", 'bg.png': "Umi's%20Secret-bg.png", 'credits.txt': 'credits.txt' }
@@ -35,7 +35,7 @@ function ensureSources(dir) {
   }
   return dir
 }
-const srcDir = process.argv[2] ? resolve(process.argv[2]) : ensureSources(join(repoRoot, '.tmp/rednote-src'))
+const srcDir = process.argv[2] ? resolve(process.argv[2]) : ensureSources(join(repoRoot, '.tmp/channel-src'))
 const AUDIO = 'audio.mp3'
 const BG = 'bg.jpg'
 const PREVIEW_MS = 48523
