@@ -28,6 +28,9 @@ export default {
   'menu.tip.lazer': '「Lazer」は英単語ではありません。明るい光を表す正しい綴りは「laser」です。',
   'menu.tip.absolute_scroll': 'ビートマップ一覧の近くでマウスの右ボタンを押し続けると、目的の位置まで一気にスクロールできます！',
 
-  'menu.notice.unofficial': '{name} は osu! の非公式ウェブ版リメイクで、ppy とは関係ありません。',
-  'menu.notice.official_link': '公式 osu! をプレイ →',
+  'menu.notice.disclaimer': '{name} は独立した非公式プロジェクトであり、ppy Pty Ltd とは関係がなく、その承認も受けていません。「osu!」は ppy Pty Ltd の商標です。',
+  'menu.notice.links_label': 'プロジェクトのリンク',
+  'menu.notice.third_party_title': 'サードパーティによる公開',
+  'menu.notice.third_party_body': 'この {name} は第三者が公開しているもので、{name} プロジェクトの公式サイトではありません。',
+  'menu.notice.third_party_official': '公式サイト：',
 } satisfies TranslationTable

@@ -28,6 +28,9 @@ export default {
   'menu.tip.lazer': '“Lazer”不是英语单词，表示明亮光束的正确拼写是“laser”。',
   'menu.tip.absolute_scroll': '试试在谱面列表附近按住鼠标右键，快速滚动到想去的位置！',
 
-  'menu.notice.unofficial': '{name} 是 osu! 的非官方网页复刻，与 ppy 无关。',
-  'menu.notice.official_link': '去玩官方 osu! →',
+  'menu.notice.disclaimer': '{name} 是独立的非官方项目，与 ppy Pty Ltd 无关，也未获其认可。“osu!”是 ppy Pty Ltd 的商标。',
+  'menu.notice.links_label': '项目链接',
+  'menu.notice.third_party_title': '第三方部署',
+  'menu.notice.third_party_body': '这份 {name} 由他人部署，不是 {name} 项目的官方站点。',
+  'menu.notice.third_party_official': '官方站点：',
 } satisfies TranslationTable
