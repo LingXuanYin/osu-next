@@ -11,8 +11,8 @@ test('every arcade id is registered under its own id', () => {
   assert.deepEqual(Object.keys(ARCADE_MODES).sort(), [...ARCADE_MODE_IDS].sort())
 })
 
-test('available: trace and dash; scanline and bounce are reserved', () => {
-  assert.deepEqual(availableArcadeModes(), ['trace', 'dash'])
+test('available: trace, dash and scanline; bounce is reserved', () => {
+  assert.deepEqual(availableArcadeModes(), ['trace', 'dash', 'scanline'])
 })
 
 test('definitions are complete: converter version, keys for every counted action, window scale 1', () => {
