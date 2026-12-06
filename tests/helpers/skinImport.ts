@@ -3,7 +3,7 @@
 // 为什么不再等 `settings-skin-import-label`：39l 起它是「当前皮肤」下拉的常驻标签（`SettingsScreen.svelte` 的 `skin-current` 项），打开设置页就可见，
 // 导入还没开始就成立——`setInputFiles` 之后等它等于没等，导入流程（解析、起名、判重、写库、回读、选中、套用）还在跑，测试就已经关设置页、开局或刷新。
 //
-// 完成信号：设置页导入处理函数（`handleSkinFileChange`）的最后一步，`importSkin` 整条流程走完才弹出的成功通知（「已导入皮肤「…」，点击使用」，`pushInfo` 带点击动作）；
+// 完成信号：设置页导入处理函数（`handleSkinFileChange`）的最后一步，`importSkin` 整条流程走完、切到它之后才弹出的成功通知（「已导入皮肤「…」，已切换为当前皮肤」，#170）；
 // 失败时同一处弹的是错误通知（读不出文件 `skinReadFailed`、解析失败 `skinLoadFailed`），helper 带着通知文字立即抛出，不等到超时。
 // 只读产品现有的可观测状态（通知卡的 `data-kind`、下拉 `settings-skin-select` 的 `data-value`、设置存储），不新增产品钩子，testid 不改名。
 //
@@ -11,8 +11,8 @@
 // 开始前给页面上已有的通知卡打上 `data-ow-seen`，之后新出现的卡（`:not([data-ow-seen])`）里 `data-kind` 是 info / error 的第一张就是这次导入的结果。
 // （两次导入间隔不到 12 s 时，上一次的成功卡还在托盘里，不打标记就会被当成这次的。）
 //
-// 导入只进库、不切换（官方：点完成通知才切）。`importSkinFileInSettings` 在看到成功卡之后点这张卡（玩家的真实路径）再等下拉切到它；
-// 要「这张卡一直在」的用例（造一张 12 秒的 info 卡）用 `importSkinFileInSettingsNoSwitch`：只等到成功卡出现，不点、不要求切换。
+// #170：设置页导入单个 `.osk` 成功后直接切到它（有意偏离官方：官方点完成通知才切）。`importSkinFileInSettings` 在看到成功卡之后等下拉切到它；
+// 要「这张卡一直在」的用例（造一张 12 秒的 info 卡）用 `importSkinFileInSettingsAwaitCard`：只等到成功卡出现，不碰它。
 
 import { expect, type Page } from '@playwright/test'
 import { BUILTIN_SKIN_ID } from '../../src/skin/skinLibrary.ts'
@@ -72,24 +72,18 @@ async function importSkinFileAwaitCard(page: Page, osk: Buffer, fileName: string
 }
 
 /**
- * 设置页已经打开时：选一份 `.osk` 文件导入，等到成功卡出现，点这张卡（用户的真实路径：完成通知点了才切换），等下拉 `settings-skin-select` 切到导入的那一套；
+ * 设置页已经打开时：选一份 `.osk` 文件导入，等到成功卡出现，再等下拉 `settings-skin-select` 切到导入的那一套（#170：导入成功即切换，不点卡）；
  * 返回此刻选中的皮肤 id（下拉的 `data-value`）。导入失败 / 超时的报错见 `importSkinFileAwaitCard`。
  */
 export async function importSkinFileInSettings(page: Page, osk: Buffer, fileName: string = DEFAULT_SKIN_FILE_NAME): Promise<string> {
   await importSkinFileAwaitCard(page, osk, fileName)
-  return activateImportResultCard(page)
-}
-
-/** 点 `importSkinFileInSettingsNoSwitch` 等到的那张成功卡（用户的真实路径），等下拉切到导入的那一套，返回选中的皮肤 id。 */
-export async function activateImportResultCard(page: Page): Promise<string> {
   const select = page.getByTestId('settings-skin-select')
-  await page.locator(`${NOTIFICATION_CARD}[${RESULT_ATTRIBUTE}] .message`).click()
-  await expect(select, '点了完成通知之后选中的应是导入的那一套，不是内置皮肤').not.toHaveAttribute('data-value', BUILTIN_SKIN_ID)
+  await expect(select, '#170：导入成功之后选中的应是导入的那一套，不是内置皮肤').not.toHaveAttribute('data-value', BUILTIN_SKIN_ID)
   return (await select.getAttribute('data-value'))!
 }
 
-/** 同上，但不点成功卡、不要求切换：导入只进库，当前皮肤不变，那张 12 秒的成功卡留在托盘里（38b、49u、43g 要的就是「这张卡一直在」）。 */
-export async function importSkinFileInSettingsNoSwitch(page: Page, osk: Buffer, fileName: string = DEFAULT_SKIN_FILE_NAME): Promise<void> {
+/** 同上，但只等到成功卡出现，不碰它：那张 12 秒的成功卡留在托盘里（38b、49u、43g 要的就是「这张卡一直在」）。 */
+export async function importSkinFileInSettingsAwaitCard(page: Page, osk: Buffer, fileName: string = DEFAULT_SKIN_FILE_NAME): Promise<void> {
   await importSkinFileAwaitCard(page, osk, fileName)
 }
 

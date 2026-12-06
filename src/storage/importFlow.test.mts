@@ -373,10 +373,13 @@ test('importDroppedFiles：第一个失败时，点通知切到成功导入的�
   assert.deepEqual(skins.presented, ['id-Beta'])
 })
 
-test('importDroppedFiles：只有一个皮肤时通知写这一个的显示名「名字 (作者)」（48x；官方 RealmArchiveModelImporter.cs:179 GetDisplayString → SkinInfo.ToString）', async () => {
-  const { flow } = setup()
+test('importDroppedFiles：只有一个皮肤时导入完就切到它（#170，有意偏离官方：官方点通知才切），通知写这一个的显示名「名字 (作者)」并说明已在用（48x；官方 RealmArchiveModelImporter.cs:179 GetDisplayString → SkinInfo.ToString）', async () => {
+  const { flow, skins } = setup()
   await flow.importDroppedFiles([fakeFile('Solo.osk', encoder.encode('s'))])
-  assert.equal(getAll()[0].message, '已导入皮肤「Solo (tester)」，点击使用')
+  assert.deepEqual(skins.presented, ['id-Solo'], '单个皮肤导入完立即切换，不等点通知')
+  assert.equal(getAll()[0].message, '已导入皮肤「Solo (tester)」，已切换为当前皮肤')
+  activate(getAll()[0].id)
+  assert.deepEqual(skins.presented, ['id-Solo'], '通知不再带切换动作（已经切了）')
 })
 
 test('importDroppedFiles：坏皮肤包只让它自己失败（错误通知带文件名与原因），其余照常；完成文案写「已导入 k 个（共 N 个）」', async () => {
@@ -429,7 +432,7 @@ test('importDroppedFiles：谱面和皮肤混着拖，各自一批、各一张�
   assert.deepEqual(skins.imports, ['Alpha.osk'])
   assert.equal(reports.length, 1)
   const cards = getAll().filter((n) => n.kind === 'progress')
-  assert.deepEqual(cards.map((c) => c.message), ['导入完成：2 个谱面集，点击查看', '已导入皮肤「Alpha (tester)」，点击使用'])
+  assert.deepEqual(cards.map((c) => c.message), ['导入完成：2 个谱面集，点击查看', '已导入皮肤「Alpha (tester)」，已切换为当前皮肤'])
 })
 
 test('游玩中拖入皮肤：与谱面同一个闸门（官方 OsuGame.cs:450-452 三个导入器一起暂停）——卡片写因游玩暂停，字节没读；回到不在游玩才导入', async () => {
@@ -448,10 +451,8 @@ test('游玩中拖入皮肤：与谱面同一个闸门（官方 OsuGame.cs:450-4
   playing.set('notPlaying')
   await done
   assert.deepEqual(skins.imports, ['Alpha.osk'])
-  assert.deepEqual(skins.presented, [], '导入完成后仍不切换；点通知后才切')
-  assert.equal(getAll()[0].message, '已导入皮肤「Alpha (tester)」，点击使用')
-  activate(getAll()[0].id)
-  assert.deepEqual(skins.presented, ['id-Alpha'])
+  assert.deepEqual(skins.presented, ['id-Alpha'], '#170：单个皮肤导入完成就切（画面套用在不在游玩时由皮肤端口自己挂到离开游玩）')
+  assert.equal(getAll()[0].message, '已导入皮肤「Alpha (tester)」，已切换为当前皮肤')
 })
 
 test('排队中的皮肤卡被取消：不再导入，卡片以取消态结束，保留「因游玩暂停」的文字', async () => {

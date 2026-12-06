@@ -113,7 +113,7 @@
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
   import { roamResumeAtMs, type RoamResumeFacts } from '../roam/resumeFromRadio.ts'
-  import { isWindowBlur, playScopeFor, radioAutoAvailability, radioAutoOnStart, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+  import { isWindowBlur, playScopeFor, radioAutoAvailability, radioAutoOnStart, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioWatchKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
   import RewindHint from './RewindHint.svelte'
   import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
   import type { JudgementResult } from '../scoring/judgementResult.ts'
@@ -1330,7 +1330,7 @@
     const highpass = failHighpass
     if (hasFailed || !handing || !lowpass || !highpass || !handing.isPlaying) return
     handing.setVolume(1)
-    if (isWatching) handing.setUserRate(1)
+    if (isWatching || radioAvailability === 'available') handing.setUserRate(1)
     handing.onGameRampReanchor = null
     const handed = resultsTrack.adopt(handing, () => {
       lowpass.disconnect()
@@ -1572,10 +1572,10 @@
     return radioAvailability === 'available' && radioAutoState === 'auto' && playState === 'playing'
   }
 
-  function onRadioProgressSeek(timeMs: number): void {
-    if (!radioSeekAllowed()) return
-    radioEverSeeked = true
-    radioSeek(timeMs)
+  /** #170：电台自动交还给真人（接手、F8、暂停菜单关自动）：快进与用户倍速回到 1，真人打的段落总在原速上（同观看局交给结算页时回到 1）。 */
+  function resetRadioPlaybackRate(): void {
+    fastForward.release()
+    if (userRate !== 1) setUserPlaybackRate(1)
   }
 
   /** 这一局的游玩键（seek 键、Backspace 与它撞上时让给游玩；mania 按舞台拆分取作用域，同 `mania/input.ts`）。 */
@@ -1598,11 +1598,12 @@
       return true
     }
     if (textInputFocused || !radioSeekAllowed()) return false
-    const action = radioSeekKeyAction(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), currentPlayKeys())
+    const action = radioWatchKeyAction(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), currentPlayKeys())
     if (action === null) return false
     e.preventDefault()
-    radioEverSeeked = true
-    radioSeek(seekTargetMs(trackTimeMs, keyboardSeekAmount(action === 'seekReplayBackward' ? -1 : 1, 1), menuPlayableBounds.endMs))
+    // #170：seek 与 Shift 快进走观看局的同一条路径（`performWatchAction`；seek 经 `requestWatchSeek` 落到 `radioSeek`），按键重复的取舍也同观看局。
+    if (e.repeat && !watchActionAcceptsRepeat(action)) return true
+    performWatchAction(action)
     return true
   }
 
@@ -2019,7 +2020,7 @@
     if (key) releaseHoldForMenu(key)
     if (key && holdingForHud && releasesHoldForHud(key, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) holdingForHud = false
     // 27-3：松开快进键恢复按下前的倍速（`ReplayPlayer.cs:230-238`）。按的是哪个键由改键表决定，这里按同一张表认松开。
-    if (key && isWatching && watchActionFor(key, new Set([key]), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)) === 'fastForwardReplay') releaseFastForward()
+    if (key && (isWatching || radioAvailability === 'available') && watchActionFor(key, new Set([key]), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)) === 'fastForwardReplay') releaseFastForward()
   }
 
   /** `skipCutscene` 当前的槽位（改键面板写进 `globalShortcutOverrides`，每次现取，改键即时生效）里有没有命中这次按下的。
@@ -2104,7 +2105,7 @@
     holdForMenu.releaseAll(performance.now()) // 13hm：同上，按钮的按住也中止
 
     // 27-3：失焦时按着的键都算松开（框架失焦时释放全部按键），快进随之恢复。
-    if (isWatching) releaseFastForward()
+    if (isWatching || radioAvailability === 'available') releaseFastForward()
     // #87：漫游的实况局失焦不暂停，交给电台自动（切换在捕获阶段的 `onWindowBlurCapture` 里已经做了）。
     // 有意偏离官方，见 #87：官方失焦即暂停（`Player.cs:567-579` 的 `updatePauseOnFocusLostState`；`PauseOnFocusLost` 可覆写，`MultiplayerPlayer.cs:29` 就关掉了它）。
     if (radioAvailability !== 'available') requestPause('focus')
@@ -2370,7 +2371,10 @@
           frames: generateAutoplayFrames(beatmap.general.mode, ruleset, modRateAt(rateMode)),
           onApplied: recorder.record,
           shouldAccept,
-          onStateChange: (state) => (radioAutoState = state),
+          onStateChange: (state) => {
+            radioAutoState = state
+            if (state !== 'auto') resetRadioPlaybackRate()
+          },
         })
         recordingPatch = radioArbiter
         radioAutoState = radioArbiter.state
@@ -2731,6 +2735,12 @@
   }
 
   function requestWatchSeek(targetMs: number): void {
+    // #121 / #170：漫游实况局电台自动在手时，观看控制面（方向键、Shift、进度条、回放面板的 ±1 / ±10 秒）的 seek 落到 `radioSeek`。
+    if (radioSeekAllowed()) {
+      radioEverSeeked = true
+      radioSeek(targetMs)
+      return
+    }
     if (!watchSeekAllowed()) return
     requestSeek(targetMs)
   }
@@ -3842,7 +3852,7 @@
         lastHitMs: menuPlayableBounds.endMs,
         timeMs: trackTimeMs,
         objects: hudGraphObjects,
-        onSeek: isWatching ? onWatchProgressSeek : onRadioProgressSeek,
+        onSeek: onWatchProgressSeek,
       }}
       shown={showHud}
       playfieldLayerShown={!cinemaOn}
@@ -3973,6 +3983,28 @@
         onSeekBy={onWatchSeekButton}
         onStep={onWatchStepButton}
         onTogglePause={() => performWatchAction('togglePauseReplay')}
+        onRepeatTick={(pitch) => samplePlayer.playRepeatTick(pitch)}
+      />
+    </div>
+  {/if}
+
+  <!-- #170：漫游实况局电台自动在手时，同一块回放面板（只有 seek 与倍速）：Shift 快进、倍速滑块、±1 / ±10 秒都走观看局的实现（`performWatchAction`、`setUserPlaybackRate`、
+       `requestWatchSeek` 落到 `radioSeek`）。真人接手时倍速回到 1（`resetRadioPlaybackRate`），面板随之撤下。官方没有电台，见 #87。 -->
+  {#if radioAvailability === 'available' && radioAutoState === 'auto' && playState === 'playing'}
+    <div class="watch-overlay" data-testid="radio-watch-overlay" data-visible={watchOverlayShown} class:watch-overlay-hidden={!watchOverlayShown}>
+      <WatchControls
+        radio
+        active={watchOverlayShown}
+        cogTop={hudTopRightBottom === null ? '0px' : `calc(var(--hud-u) * ${hudTopRightBottom})`}
+        analysis={false}
+        paused={false}
+        {userRate}
+        groupExpanded={playbackControlsExpanded}
+        onToggleGroupExpanded={() => setSetting(SETTINGS_SCHEMA.replayPlaybackControlsExpanded, !playbackControlsExpanded)}
+        onUserRateInput={setUserPlaybackRate}
+        onSeekBy={onWatchSeekButton}
+        onStep={() => {}}
+        onTogglePause={() => {}}
         onRepeatTick={(pitch) => samplePlayer.playRepeatTick(pitch)}
       />
     </div>

@@ -6,6 +6,7 @@ import type { RulesetId } from '../../beatmap/types.ts'
 import { lnRatio } from '../../roam/filter.ts'
 import { isHandEndedRun, type RoamHistoryEntry } from '../../roam/history.ts'
 import type { RoamCard, RoamFilters } from '../../roam/types.ts'
+import { fallbackCoverUrl, nextUntriedUrl } from '../../mirror/adapters.ts'
 
 // ---- 曲目时长：四段 ------------------------------------------------------------------------------------------------------
 export type DurationSegment = 'short' | 'mid' | 'long' | 'any'
@@ -240,8 +241,46 @@ export function starsOfSliderRange(range: { lower: number; upper: number }): rea
   return [range.lower, range.upper >= SLIDER_UNBOUNDED_UPPER ? null : range.upper]
 }
 
-// ---- 封面：舞台铺满全屏，取官方封面的大图 ---------------------------------------------------------------------------------
-/** 卡片封面（`covers/card.jpg`，400 × 140）换成同一集的 `covers/cover@2x.jpg`（1800 × 500）铺满舞台；不是官方 `card` 地址时原样返回。 */
-export function stageCoverUrl(cardUrl: string): string {
-  return cardUrl.replace(/\/covers\/card(@2x)?\.jpg(\?.*)?$/, '/covers/cover@2x.jpg$2')
+// ---- 封面：舞台铺满全屏，取能拿到的最大的图 ------------------------------------------------------------------------------
+const OFFICIAL_CARD_COVER = /\/covers\/card(@2x)?\.jpg(\?.*)?$/
+
+/**
+ * #170 舞台封面的回退链（漫游台全屏铺满，卡片封面 `covers/card.jpg` 只有 400 × 140）：
+ *   1. 本地背景图（这一集已在库里、所选难度或集里第一个难度有背景时，`localUrl`；不联网，难度也对得上）；
+ *   2. 官方 `covers/fullsize.jpg`（谱面背景原图，不裁成横幅）；
+ *   3. 官方 `covers/cover@2x.jpg`（1800 × 500 的横幅）；
+ *   4. #122 的镜像背景图（`fallbackCoverUrl`，按集合号拼）。
+ * 卡片上的地址不是官方 `card` 形状时原样排在镜像背景图之前；空串跳过。失败的地址由调用方记下，`stageCoverUrl` 不再给（每个地址最多一次请求）。
+ */
+export function stageCoverCandidates(card: { readonly setId: number; readonly coverUrl: string }, localUrl: string | null): string[] {
+  const urls: string[] = []
+  if (localUrl !== null && localUrl !== '') urls.push(localUrl)
+  if (OFFICIAL_CARD_COVER.test(card.coverUrl)) {
+    urls.push(card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/fullsize.jpg$2'), card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/cover@2x.jpg$2'))
+  } else if (card.coverUrl !== '') {
+    urls.push(card.coverUrl)
+  }
+  urls.push(fallbackCoverUrl(card.setId))
+  return urls
+}
+
+/** #170：舞台此刻该显示的封面地址（回退链里第一个还没失败过的，`nextUntriedUrl`）；全失败为 `null`，只剩石墨底。失败按地址记，地址里有集合号，换卡不用清、换回来也不重试。 */
+export function stageCoverUrl(card: { readonly setId: number; readonly coverUrl: string }, localUrl: string | null, failed: ReadonlySet<string>): string | null {
+  return nextUntriedUrl(stageCoverCandidates(card, localUrl), failed)
+}
+
+/**
+ * #170：舞台封面的本地背景取哪一个文件。库里有这一集（按在线集合号认，同 `librarySetIdOf`）时，优先取卡片那个难度（在线难度号）的背景，
+ * 没有就取集里存储顺序第一个有背景的难度；库里没有、或集里一个背景都没有为 `null`。
+ */
+export function localBackgroundPick(
+  metas: readonly { readonly id: string; readonly sets: readonly { readonly beatmapSetId: number; readonly beatmapId: number; readonly backgroundFile: string | null }[] }[],
+  onlineSetId: number,
+  beatmapId: number,
+): { librarySetId: string; file: string } | null {
+  if (onlineSetId <= 0) return null
+  const meta = metas.find((m) => m.sets.some((d) => d.beatmapSetId === onlineSetId))
+  if (meta === undefined) return null
+  const picked = meta.sets.find((d) => d.beatmapId === beatmapId && d.backgroundFile) ?? meta.sets.find((d) => d.backgroundFile)
+  return picked?.backgroundFile ? { librarySetId: meta.id, file: picked.backgroundFile } : null
 }

@@ -13,6 +13,8 @@ import { readLibrary } from './helpers/dragDrop34c'
 import { selectOption } from './helpers/dropdown'
 import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROAM_AUTO_OSU_NEXT, ROAM_AUTO_SETS, ROAM_FAKE_SETS, ROAM_RESUME_OBJECT_TIMES, ROAM_RESUME_SET, fakeOsz, installFakeMirror, officialApiSet, type FakeMirror, type FakeSet } from './helpers/fakeMirror31'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
+import { importSkinFileInSettings } from './helpers/skinImport'
+import { buildLegacyHudOsk, exerciseWatchControls, expectLegacyHudInViewport } from './helpers/watch27'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstRunDismissedStorage, type SeededStorageState } from './helpers/firstRunStorage41'
@@ -957,6 +959,38 @@ test.describe('谱面列表（#31）', () => {
     }
   }
 
+  // #170 漫游台全屏封面：`fullsize.jpg` → `cover@2x.jpg` → 回退地址（osu.direct 集合背景图），每个地址每个集合最多请求一次（`roamStageModel.ts` 的 `stageCoverCandidates`）。
+  test('#170 漫游台封面：先要 fullsize，失败换 cover@2x；官方都失败落到回退地址；每个地址只请求一次', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, [...DEFAULT_FAKE_SETS, ...ROAM_FAKE_SETS], new URL(baseURL!).origin)
+    fake.failOfficialCovers(/\/covers\/fullsize\.jpg$/)
+    await gotoMainMenuInitial(page)
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const first = Number(await current.getAttribute('data-set-id'))
+    const cover = page.getByTestId('roam-cover')
+    const stageRequests = (id: number) => fake.ppyRequests.filter((u) => u.includes(`/beatmaps/${id}/covers/`) && !/\/covers\/card(@2x)?\.jpg/.test(u)).map((u) => new URL(u).pathname)
+    await expect(cover).toHaveAttribute('src', new RegExp(`/beatmaps/${first}/covers/cover@2x\\.jpg`), { timeout: 10_000 })
+    await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+    expect(stageRequests(first)).toEqual([`/beatmaps/${first}/covers/fullsize.jpg`, `/beatmaps/${first}/covers/cover@2x.jpg`])
+
+    // 官方两张都失败：换一首，落到回退地址。
+    fake.failOfficialCovers(true)
+    await page.getByTestId('roam-next').click()
+    await expect.poll(async () => Number(await current.getAttribute('data-set-id')), { timeout: 20_000 }).not.toBe(first)
+    const second = Number(await current.getAttribute('data-set-id'))
+    await expect(cover).toHaveAttribute('src', `https://osu.direct/api/media/background/set/${second}`, { timeout: 10_000 })
+    await page.waitForTimeout(1000) // 不定时重试：等一会儿再数
+    expect(stageRequests(second)).toEqual([`/beatmaps/${second}/covers/fullsize.jpg`, `/beatmaps/${second}/covers/cover@2x.jpg`])
+    expect(fake.fallbackCoverRequests.filter((u) => u.endsWith(`/${second}`))).toHaveLength(1)
+    expect(stageRequests(first), '第一张没有被重试').toHaveLength(2)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+    // 拔线：`stageCoverCandidates` 回到只给 `cover@2x` ⇒ 第一条 src 断言仍绿但请求列表少了 fullsize，红；`onerror` 不记失败 ⇒ 停在 fullsize，src 断言红。
+  })
+
   // #87 PR-C 漫游台的主路径（同一个假镜像，另一组合成候选 `ROAM_FAKE_SETS`）：主菜单 Play → Roam 进漫游台（选歌页的同级屏）→ 换一首 → 开始游玩：
   // 下载进库后直接进过渡屏（**不经选歌页**）→ 一个圆没打、局终进结算页 → 开局时预下载的下一张已进库，结算页 Next 直接开它 → 结算页返回回到漫游台。
   // 守着：跳过的那张不下载、漫游下载不触发谱面列表的「下完自动跳转」、Next 不再多下载、没有真实网络。
@@ -1621,6 +1655,45 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })
+
+  // #170 验收矩阵：漫游电台自动 × 内置 / 旧版皮肤 × 进度条点拖、倍速滑块、← / →、Shift，都走观看局的实现（`watch27.ts` 的 `exerciseWatchControls`）。
+  // 谱面用 `ROAM_RESUME_SET`（物件到 52 s、HP 2），给这一串操作留够时间；旧版皮肤用合成的最小 `.osk`（SD 数字），进漫游台之前在设置页导入（导入即切换）。
+  for (const skin of ['builtin', 'legacy'] as const) {
+    test(`#170 电台自动 × ${skin === 'builtin' ? '内置' : '旧版'}皮肤：进度条点、拖都 seek，← / → 跳，按住 Shift 两倍速，倍速滑块改时钟；仍是自动`, { tag: '@gpu' }, async ({ page, baseURL }) => {
+      test.setTimeout(150_000)
+      const errors = collectPageErrors(page)
+      const fake = await installFakeMirror(page, [ROAM_RESUME_SET], new URL(baseURL!).origin)
+      await gotoMainMenuInitial(page)
+      if (skin === 'legacy') {
+        await revealToolbar(page)
+        await page.getByTestId('toolbar-settings').click()
+        await expect(page.getByTestId('settings-screen')).toBeVisible()
+        await importSkinFileInSettings(page, buildLegacyHudOsk('t170 legacy sd', 'sd'))
+        const close = page.getByTestId('settings-close')
+        if (await close.count()) await close.click()
+        else await page.keyboard.press('Escape')
+        await expect(page.getByTestId('settings-screen')).toBeHidden()
+      }
+      await enterRoamFromMainMenu(page)
+      await expect(page.getByTestId('roam-card')).toHaveAttribute('data-set-id', String(ROAM_RESUME_SET.id), { timeout: 20_000 })
+      await page.getByTestId('roam-start').click()
+      await parkPointerOffLoaderColumn(page)
+      await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 30_000 })
+      const hint = page.getByTestId('radio-auto-hint')
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+      await expect(hint).toBeVisible()
+      await expect(page.getByTestId('radio-watch-overlay'), '电台自动在手：回放面板（seek 与倍速）在').toHaveCount(1)
+      await expect(page.getByTestId('hud-root').first()).toHaveAttribute('data-layout', skin === 'legacy' ? 'legacy' : 'argon')
+      if (skin === 'legacy') await expect(page.getByTestId('hud-legacy-watch-progress')).toHaveCount(1)
+      await exerciseWatchControls(page, `电台自动 ${skin}`)
+      await expect(hint, '这一串操作之后仍是自动').toBeVisible()
+      if (skin === 'legacy') await expectLegacyHudInViewport(page, '电台自动 旧版 SD', false)
+      expect(fake.strayRequests).toEqual([])
+      expect(errors).toEqual([])
+      // 拔线：`handleRadioSeekKeydown` 回到只认 ← / →（`radioWatchKeyAction` 不给 `fastForwardReplay`）⇒ Shift 那条红；
+      // 去掉 `radio-watch-overlay` ⇒ 倍速滑块那条红；旧版那格另见 36 的 #170 旧版用例。
+    })
+  }
 
   test('#121 mania：零输入失败 → 失败演出中按 Backspace → 回到游玩、血量是落点那一刻的值；打完的结算页标「回退过 · 不计成绩」，不进成绩库，巡航记录列出这一局', { tag: '@gpu' }, async ({ page, baseURL }) => {
     test.setTimeout(90_000)

@@ -722,15 +722,17 @@
       pushError(t(SettingsScreenStrings.skinReadFailed))
       return
     }
-    // 解析、起名、判重、写库都在 `importSkin` 里，只进库、不切换；列表由 `onLibraryChanged` 订阅同步，这里不持有第二份状态。
+    // 解析、起名、判重、写库都在 `importSkin` 里；列表由 `onLibraryChanged` 订阅同步，这里不持有第二份状态。
     const result = await importSkin(file.name, bytes)
     if (!result.ok) {
       pushError(t(SettingsScreenStrings.skinLoadFailed, { error: result.error }))
       return
     }
     skinImportStatus = result.name
-    // 与窗口拖放同一形态（官方 `RealmArchiveModelImporter.cs:181-189`）：完成通知点了才切到它。
-    pushInfo(`${t(StorageStrings.skinImportedOne, { name: result.displayName })}${t(StorageStrings.skinClickToUse)}`, { onActivate: () => void selectSkin(result.id) })
+    // #170：导入成功就切到它，通知写明已在用（与窗口拖放单个皮肤同一形态，`importFlow.ts` 的 `runSkins`）。有意偏离官方：官方完成通知点了才切
+    // （`RealmArchiveModelImporter.cs:183-190`、`OsuGame.cs:1076`）。换回去是上面「当前皮肤」下拉一步。
+    await selectSkin(result.id)
+    pushInfo(`${t(StorageStrings.skinImportedOne, { name: result.displayName })}${t(StorageStrings.skinNowUsing)}`)
   }
 
   /** 下拉选了一项。选「随机皮肤」时下拉的值不变（受控组件，`value` 仍是当前皮肤），再随机选一套：「随机」这一项从不成为当前皮肤

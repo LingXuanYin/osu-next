@@ -510,3 +510,17 @@ test('谱面自带素材层（fileIndex: path）：不剥公共前缀，查找�
   assert.equal(layer.getTextureUrl('x'), null)
   assert.equal(decodeDataUri(layer.getTextureUrl('sb\\x')!), 'fake-bytes:x')
 })
+
+// #170：只有动画帧的旧版 mania 判定图（`mania-hit300g-0@2x.png`…，没有单张 `mania-hit300g`）。渲染器的 `loadSkinFrameVisual`
+// （`skinTextureBridge.ts`）先取帧序列、再退单张，所以这一档走帧动画而不是缺图；这里钉住它依赖的两条层契约与帧的 `@2x` 倍率。
+test('#170 只有帧序列的 mania-hit300g：单张为 null，帧序列按 -0、-1、-2 取到，第 0 帧的倍率是 2（ManiaLegacySkinTransformer.cs:195-198、LegacySkinExtensions.cs:92-108）', () => {
+  const files = new Map([
+    ['mania-hit300g-0@2x.png', bytesOf('g0')],
+    ['mania-hit300g-1@2x.png', bytesOf('g1')],
+    ['mania-hit300g-2@2x.png', bytesOf('g2')],
+  ])
+  const layer = new LegacySkinLayer({ files, ini: null, comboColours: null })
+  assert.equal(layer.getTextureUrl('mania-hit300g'), null)
+  assert.deepEqual(layer.getAnimationFrameUrls('mania-hit300g').map(decodeDataUri), ['fake-bytes:g0', 'fake-bytes:g1', 'fake-bytes:g2'])
+  assert.equal(layer.getTextureScale('mania-hit300g-0'), 2)
+})
