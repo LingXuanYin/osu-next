@@ -836,7 +836,7 @@
             {#if blocks.unavailableNote}
               <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
             {:else if gauge !== null}
-              <DeviationGauge model={gauge} colour={plateColour} />
+              <DeviationGauge model={gauge} colour={plateColour} {mode} />
             {:else if blocks.catchPositions && catchBins}
               <div class="rp-catch" data-testid="results-catch-positions">
                 <h2 class="pane-hd">{t(ResultsStrings.catchHeading)}</h2>

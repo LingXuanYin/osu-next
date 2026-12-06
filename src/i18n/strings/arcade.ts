@@ -21,6 +21,11 @@ export const ArcadeStrings = {
   officialGroupLabel: msg('arcade.toolbar.official_group', 'Official modes'),
   /** Collapsed phone-portrait mode button (opens the mode menu). */
   modeMenuButton: msg('arcade.toolbar.mode_menu', 'Game mode: {mode}'),
+
+  /** Results timing gauge of an arcade run: the window is named after the arcade judgement (official runs keep "300 window"). */
+  gaugeWindowGreat: msg('arcade.results.gauge_window', 'Great window ±{ms} ms'),
+  /** Screen reader label of the same gauge. */
+  gaugeLabelGreat: msg('arcade.results.gauge_label', 'Hit timing: UR {ur}, mean {mean}, Great window ±{window} ms'),
 }
 
 registerTranslations({ zh, ja, ko })
