@@ -31,6 +31,8 @@ export interface ChannelCaps {
   blobMedia: boolean
   /** 首次运行向导。 */
   firstRunWizard: boolean
+  /** 通过的一局报给渠道服务端的共享排行榜（`channelScores.ts`）。 */
+  sharedLeaderboard: boolean
 }
 
 const CAPS: Record<Channel, ChannelCaps> = {
@@ -45,6 +47,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     bundledBeatmap: false,
     blobMedia: true,
     firstRunWizard: true,
+    sharedLeaderboard: false,
   },
   rednote: {
     beatmapListing: false,
@@ -57,6 +60,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     bundledBeatmap: true,
     blobMedia: false,
     firstRunWizard: false,
+    sharedLeaderboard: false,
   },
   devvit: {
     beatmapListing: true,
@@ -71,6 +75,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     blobMedia: false,
     // 向导里有登录与在线导入的步骤，在 Devvit 里没验过，先不弹。
     firstRunWizard: false,
+    sharedLeaderboard: true,
   },
 }
 
