@@ -17,7 +17,7 @@
 
 ### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)**
 
-*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。*
+*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。项目仓库：[LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo)。*
 
 <sub>发布前预览站（待发布的改动，可能不稳定）：[suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link)。正常游玩请用上面的正式站。</sub>
 
@@ -94,6 +94,7 @@
 | **35+ Mod 与参数定制** | 支持 `EZ`、`NF`、`HT`、`DC`、`NR`、`HR`、`SD`、`PF`、`DT`、`NC`、`FI`、`HD`、`CO`、`FL`、`AC`、`DA`、`RD`、`MR`、`AL`、`SG`、`SW`、`DS`、`IN`、`CS`、`HO`、`1K–10K`、`AT`、`CN`、`RX`、`AP`、`SO`、`WU`、`WD`、`MU`、`AS`、`SY` 等，支持参数微调、个人预设与变速不变调 |
 | **官方测试向量核对** | 后台 Web Worker 星级与难度计算、`PathApproximator` 贝塞尔/Catmull/圆弧拟合、叠放计算、与 `.NET` `System.Random` 逐位一致的种子随机算法、判定误差条与 UR 统计 |
 | **皮肤、故事板与回放** | 支持导入 `.osk` 自定义皮肤（内置原创 Argon 风格默认皮肤），完整支持 `.osb` / 内嵌故事板与背景视频，支持本地排行榜及 `.osr` 回放录制、播放、导入与导出 |
+| **漫游推荐流与电台** | 全屏漫游推图台与背景电台，支持整曲中段无缝接续开打与星级/时长自适应画像；推荐算法移植自开源项目 [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam)（MIT） |
 | **Web Audio 音频引擎** | 多轨混音、音频偏移、打击音分层、倍速与保音高时间拉伸（Web Worker）、低通与闪避滤波 |
 | **多语言界面** | 内置 **English**、**简体中文**、**日本語**、**한국어** 四种界面语言 |
 
@@ -164,6 +165,7 @@ src/
 ├── modes/        # 四模式规则逻辑与 WebGL 渲染器（osu / taiko / catch / mania）
 ├── mods/         # Mod 目录、自定义设置、个人预设、.NET 种子随机
 ├── replay/       # .osr 编解码、回放录制/播放、Autoplay 生成器
+├── roam/         # 漫游推荐流与电台（推荐算法移植自 lEttEr93/OsuRoam，MIT）
 ├── scores/       # 本地成绩持久化与排行榜
 ├── scoring/      # 计分器、血量衰减、评级与 UR
 ├── screens/      # 片头、主菜单、选歌、开局过渡、游玩与结算屏
@@ -193,13 +195,15 @@ src/
 
 ## 许可证与第三方声明
 
-本项目源代码受 **[su!webo 源代码许可协议](LICENSE)**（强制原样归属与禁止换皮重命名）约束。
+本项目源代码受 **[su!webo 源代码许可协议](LICENSE)**（强制原样归属、禁止换皮重命名与非商业授权）约束。
 
 - **强制原样归属要求**：任何针对本代码库（或其任意部分）的使用、Fork、修改、再分发、封装或部署/托管行为，均必须在打开其源码主页、构建产物及任何后续产物的第一眼可见位置原样保留 `su!webo` 项目标识及以下四条链接，且不得删改、隐藏或换皮重命名：
   - 项目仓库：<https://github.com/LingXuanYin/suwebo>
   - 项目官网：<https://suwebo.anti-entropy.link/>
   - 上游 osu! 仓库：<https://github.com/ppy/osu>
   - 上游 osu! 官网：<https://osu.ppy.sh/>
+  - 若包含或部署漫游推荐流功能（`src/roam/`），亦须同步原样保留上游仓库链接：<https://github.com/lEttEr93/OsuRoam>（MIT）。
+- **非商业与禁止第三方商店上架**：未经 LingXuanYin 事先书面明确许可，禁止用于广告变现、付费墙、收费托管等商业用途，亦禁止打包上架任何第三方应用商店或小游戏/小程序平台。
 - 核心逻辑与算法移植自 [ppy/osu](https://github.com/ppy/osu)（MIT）、[ppy/osu-framework](https://github.com/ppy/osu-framework)（MIT）、[dotnet/runtime](https://github.com/dotnet/runtime)（MIT）与 [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam)（MIT）。
 - 完整的上游版权声明、打包依赖许可证、字体许可（SIL OFL 1.1）与图标署名（CC BY 4.0）均详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - **素材版权边界**：官方 `osu-resources` 并非 MIT 授权，本项目**永不使用**。内置默认皮肤贴图均由运行期纯 ASCII SVG 生成，默认打击音均为手写合成的 16-bit PCM WAV。

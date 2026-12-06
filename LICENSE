@@ -1,5 +1,5 @@
-su!webo Source License (Mandatory Verbatim Attribution & Non-Rebranding)
-su!webo 源代码许可协议（强制原样归属与禁止换皮重命名）
+su!webo Source License (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial)
+su!webo 源代码许可协议（强制原样归属、禁止换皮重命名与非商业授权）
 
 Copyright (c) 2026 LingXuanYin
 
@@ -7,19 +7,20 @@ Copyright (c) 2026 LingXuanYin
 ENGLISH VERSION
 ================================================================================
 
-1. Grant of Rights (No Sublicensing / No Relicensing)
+1. Grant of Rights (Non-Commercial; No Sublicensing / No Relicensing)
 
 Permission is hereby granted, free of charge, to any person or entity obtaining
 a copy of this repository, its source code, build artifacts, assets, and
 associated documentation files (collectively, the "Software"), to use, copy,
 modify, merge, publish, distribute, fork, embed, mirror, and deploy or host
-copies or derivative works of the Software or any portion thereof, strictly
-subject to all conditions set forth in this License.
+copies or derivative works of the Software or any portion thereof strictly for
+NON-COMMERCIAL purposes and strictly subject to all conditions set forth in
+this License.
 
 No Sublicensing or Relicensing: You may NOT sublicense the Software or any
 portion thereof, and you may NOT relicense any copy, fork, modification, or
 derivative work under any different, conflicting, or additional terms that
-waive, weaken, or override Sections 2 through 7 of this License. Every
+waive, weaken, or override Sections 2 through 8 of this License. Every
 downstream recipient automatically receives rights directly under this License
 and remains bound by all of its conditions.
 
@@ -43,6 +44,11 @@ following Required Attribution Block:
   Disclaimer: su!webo is an independent, unofficial project and is not
   affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
 
+Additionally, whenever the beatmap recommendation / Roam feature or any portion
+of `src/roam/` is included, used, or deployed, you MUST also preserve verbatim
+the upstream Roam attribution:
+  Roam Recommendation Algorithm Upstream: https://github.com/lEttEr93/OsuRoam (MIT)
+
 Where and how the attribution must appear (First-Glance Visibility):
   (a) In source code homepages, forks, packages, documentation, and
       repositories: MUST be prominently displayed at first glance (above the
@@ -57,16 +63,16 @@ Where and how the attribution must appear (First-Glance Visibility):
       the application, page, or artifact — visible without scrolling, opening
       secondary menus/sub-pages, expanding collapsed sections, logging in, or
       passing a paywall), plainly readable, unobstructed, and free of CSS
-      hiding or obfuscation, with all four canonical URLs intact and directly
-      clickable (no URL shorteners or tracking redirects), and with LICENSE and
-      THIRD-PARTY-NOTICES.md preserved in the distribution.
+      hiding or obfuscation, with all required canonical URLs intact and
+      directly clickable (no URL shorteners or tracking redirects), and with
+      LICENSE and THIRD-PARTY-NOTICES.md preserved in the distribution.
 
 3. Prohibition on Alteration, Obfuscation, and Rebranding / Renaming
 
   (a) No Alteration, Burying, or Hiding of Attribution or Links: You MUST NOT
       alter, shorten, redirect, strip, hide, obscure, bury below the fold or
       behind collapsed/secondary menus, or rename the project name "su!webo",
-      the copyright notice, this License, or any of the four canonical URLs
+      the copyright notice, this License, or any of the required canonical URLs
       listed in Section 2.
   (b) No Rebranding or Renaming: While you may modify the source code and
       create derivative works, you MUST retain "su!webo" as the primary
@@ -78,7 +84,24 @@ Where and how the attribution must appear (First-Glance Visibility):
       "su!webo" name and the Required Attribution Block verbatim (for example,
       "su!webo (modified by <YourName>)").
 
-4. Preservation of License and Third-Party Notices
+4. Non-Commercial Use and Prohibition on Third-Party Store Publishing
+
+Without prior explicit written permission from LingXuanYin:
+  (a) No Commercial Exploitation: You may NOT use, copy, modify, distribute,
+      embed, wrap, mirror, or deploy/host the Software or any portion thereof
+      for commercial advantage or monetary compensation, including but not
+      limited to advertising monetization, paywalls, memberships/subscriptions,
+      in-app purchases, paid hosting or SaaS, sponsored traffic diversion, or
+      bundling into a commercial product or service.
+  (b) No Third-Party App Store or Mini-Game Platform Publishing: You may NOT
+      package, submit, list, distribute, or publish the Software or any portion
+      or derivative thereof on any third-party application store, game
+      storefront, or mini-program / mini-game platform (including but not
+      limited to Apple App Store, Google Play, Steam, itch.io, WeChat Mini
+      Games / Mini Programs, Douyin / TikTok Mini Games, Alipay Mini Programs,
+      or similar distribution portals).
+
+5. Preservation of License and Third-Party Notices
 
   (a) This copyright notice, this entire License, and the THIRD-PARTY-NOTICES.md
       file MUST be included verbatim in all copies, forks, derivative works,
@@ -91,7 +114,7 @@ Where and how the attribution must appear (First-Glance Visibility):
       upstream third-party licenses for those third-party materials obtained
       independently on their own.
 
-5. Trademark Notice and Non-Affiliation
+6. Trademark Notice and Non-Affiliation
 
 This License does not grant any right to use the trademarks, service marks, or
 trade names of LingXuanYin or ppy Pty Ltd (including "osu!"), except as strictly
@@ -99,23 +122,24 @@ necessary to fulfill the verbatim attribution requirements in Section 2. You
 must not imply endorsement, sponsorship, or official affiliation by LingXuanYin
 or ppy Pty Ltd.
 
-6. Automatic Termination
+7. Automatic Termination
 
-Any violation of Section 1, Section 2, Section 3, Section 4, or Section 5
-automatically and immediately terminates all rights granted to you under this
-License. Upon termination, you must immediately cease all distribution,
-hosting, wrapping, deployment, and use of the Software and any portion thereof.
+Any violation of Sections 1 through 6 automatically and immediately terminates
+all rights granted to you under this License. Upon termination, you must
+immediately cease all distribution, hosting, wrapping, store listing,
+deployment, and use of the Software and any portion thereof.
 
-7. Language Precedence and Severability
+8. Language Precedence and Severability
 
 This License is provided in both English and Simplified Chinese. Both versions
 express the same terms; in the event of any ambiguity or discrepancy between
 them, the interpretation that more strictly protects the attribution, verbatim
-link, and non-rebranding obligations in Sections 1 through 4 shall prevail. If
-any provision of this License is held invalid or unenforceable in any
-jurisdiction, the remaining provisions shall continue in full force and effect.
+link, non-rebranding, and non-commercial obligations in Sections 1 through 5
+shall prevail. If any provision of this License is held invalid or
+unenforceable in any jurisdiction, the remaining provisions shall continue in
+full force and effect.
 
-8. Disclaimer of Warranty and Limitation of Liability
+9. Disclaimer of Warranty and Limitation of Liability
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -129,15 +153,15 @@ SOFTWARE.
 简体中文版本
 ================================================================================
 
-1. 授权范围（禁止再许可与换协议）
+1. 授权范围（限非商业用途；禁止再许可与换协议）
 
 特此免费授予任何获得本代码库、源代码、构建产物、素材及相关文档文件（统称“本软件”）的个人或
-组织以下许可：在严格遵守本协议全部条款的前提下，可以使用、复制、修改、合并、发布、分发、
-Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本或衍生作品。
+组织以下许可：仅限用于【非商业用途】且在严格遵守本协议全部条款的前提下，可以使用、复制、
+修改、合并、发布、分发、Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本或衍生作品。
 
 禁止再许可或更换协议：您不得对本软件或其任意部分进行再许可（sublicense），亦不得将任何
 副本、Fork、修改版或衍生作品更换为其他许可证，或附加任何免除、削弱或覆盖本协议第 2 条至
-第 7 条约束的条款。任何下游接收方均直接依据本协议获得授权，并受本协议全部条款约束。
+第 8 条约束的条款。任何下游接收方均直接依据本协议获得授权，并受本协议全部条款约束。
 
 2. 强制原样署名与必备链接
 
@@ -155,6 +179,10 @@ Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本�
   非官方声明：su!webo 为独立非官方项目，与 ppy Pty Ltd 无任何关联，亦未获得其认可。
   “osu!” 为 ppy Pty Ltd 的注册商标。
 
+此外，凡包含、使用或部署漫游推荐流功能或 `src/roam/` 任意部分者，亦须同步原样保留上游漫游
+推荐算法归属：
+  漫游推荐算法上游仓库：https://github.com/lEttEr93/OsuRoam（MIT）
+
 标注位置与展示方式要求（第一眼可见）：
   (a) 源代码主页、Fork、软件包、文档与代码仓库中：须在打开源码主页、README 或软件包首页的
       第一眼可见位置（首屏顶部，无需滚动页面或展开折叠区域即可直接看到）显著展示，同时在
@@ -162,7 +190,7 @@ Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本�
   (b) 构建产物及任何后续衍生输出（包括网站、镜像站、嵌入页面、iframe、桌面端/移动端封装
       应用、安装包、演示站与自托管部署）中：须在打开该应用、页面或产物的第一眼可见位置
       （首屏/初始界面，无需滚动、无需点开二级菜单或子页面、无需展开折叠区域、无需登录或
-      付费即可直接看到）清晰可读、无遮挡且未被 CSS 隐藏或混淆地原样展示上述全部四条规范
+      付费即可直接看到）清晰可读、无遮挡且未被 CSS 隐藏或混淆地原样展示上述全部必备规范
       直链并保持可直接点击（不得使用短链或跳转追踪链接），同时在分发产物中完整保留 LICENSE
       与 THIRD-PARTY-NOTICES.md。
 
@@ -170,14 +198,25 @@ Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本�
 
   (a) 禁止修改、隐藏或折叠归属与链接：不得修改、缩短、重定向、删除、隐藏、混淆、埋藏于
       首屏之外或折叠/二级菜单内，或重命名项目名称“su!webo”、版权声明、本协议全文，或
-      第 2 条列出的四条规范链接中的任何一条。
+      第 2 条列出的必备规范链接中的任何一条。
   (b) 禁止换皮与重命名：允许修改源代码和进行二次开发，但必须保留“su!webo”作为核心归属项目名，
       不得将本软件或其任意部分、衍生作品或部署/封装实例改名、换皮或白标化为其他无关或独立
       产品，亦不得将其冒充为开发者自身的原创项目。任何修改版或二次开发部署均须在原样保留
       “su!webo”原名与第 2 条必备归属声明的前提下明确注明修改状态（例如
       “su!webo (modified by <修改者>)”）。
 
-4. 保留协议与第三方声明
+4. 非商业用途与禁止第三方商店/小游戏平台上架
+
+未经 LingXuanYin 事先书面明确许可：
+  (a) 禁止商业化利用：不得将本软件或其任意部分用于商业利益或货币变现，包括但不限于投放广告
+      变现、设置付费墙、会员/订阅收费、应用内购买、付费托管或 SaaS 服务、商业导流，或打包
+      整合进商业产品与服务中。
+  (b) 禁止上架第三方应用商店与小游戏平台：不得将本软件或其任意部分、衍生作品打包、提交、
+      分发或上架至任何第三方应用商店、游戏商店或小程序/小游戏平台（包括但不限于 Apple App
+      Store、Google Play、Steam、itch.io、微信小游戏/小程序、抖音小游戏、支付宝小程序及
+      其他同类分发平台）。
+
+5. 保留协议与第三方声明
 
   (a) 本软件或其任意部分的所有副本、Fork、衍生作品、再分发包及部署实例中，均须原样完整保留
       本版权声明、本协议全文以及 THIRD-PARTY-NOTICES.md 文件。
@@ -186,24 +225,25 @@ Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本�
       字体与图标。本协议不限制或缩减您依据该等第三方原始许可证独立获取并使用相应第三方材料
       的权利。
 
-5. 商标与非官方关联声明
+6. 商标与非官方关联声明
 
 除履行第 2 条强制原样归属义务所必需外，本协议不授予使用 LingXuanYin 或 ppy Pty Ltd
 （包括“osu!”）之商标、服务标志或商号的任何权利。任何使用方均不得暗示其行为获得
 LingXuanYin 或 ppy Pty Ltd 的认可、赞助或官方关联。
 
-6. 违约自动终止
+7. 违约自动终止
 
-任何违反本协议第 1、2、3、4 或 5 条的行为，将导致本协议项下授予您的全部许可权利自动立即终止。
-授权终止后，您必须立即停止对本软件及其任意部分的一切分发、托管、封装、部署及使用行为。
+任何违反本协议第 1 条至第 6 条的行为，将导致本协议项下授予您的全部许可权利自动立即终止。
+授权终止后，您必须立即停止对本软件及其任意部分的一切分发、托管、封装、商店上架、部署及使用
+行为。
 
-7. 双语解释与条款可分性
+8. 双语解释与条款可分性
 
 本协议同时提供英文与简体中文两个版本，二者表达相同条款；若两个版本之间存在任何歧义或解释
-分歧，以更严格保护第 1 条至第 4 条之原样归属、必备链接及禁止换皮重命名义务的解释为准。若本
-协议中的任何条款在特定法域被认定为无效或不可执行，其余条款仍继续保持完全效力。
+分歧，以更严格保护第 1 条至第 5 条之原样归属、必备链接、禁止换皮重命名及非商业化约束义务的
+解释为准。若本协议中的任何条款在特定法域被认定为无效或不可执行，其余条款仍继续保持完全效力。
 
-8. 免责声明与责任限制
+9. 免责声明与责任限制
 
 本软件按“原样”提供，不附带任何形式的明示或暗示担保，包括但不限于对适销性、特定用途适用性及
 非侵权性的担保。在任何情况下，作者或版权持有人均不对因本软件或使用及其他处置本软件而引起或

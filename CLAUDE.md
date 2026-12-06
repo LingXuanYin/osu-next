@@ -56,7 +56,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 本项目自己的许可证：su!webo 自定义源代码许可协议
 
-根目录 `LICENSE`（自定义中英双语协议，`Copyright (c) 2026 LingXuanYin`，强制原样保留 4 条归属链接、禁止删改与换皮重命名）+ `THIRD-PARTY-NOTICES.md`；`package.json` 写 `"license": "SEE LICENSE IN LICENSE"`。
+根目录 `LICENSE`（自定义中英双语协议，`Copyright (c) 2026 LingXuanYin`，限非商业用途，强制首屏第一眼原样保留 4 条归属链接及漫游上游 `lEttEr93/OsuRoam`，禁止删改、换皮重命名与第三方商店/小游戏平台上架）+ `THIRD-PARTY-NOTICES.md`；`package.json` 写 `"license": "SEE LICENSE IN LICENSE"`。
 
 - ⛔ **禁止引入任何 copyleft 依赖（GPL / LGPL / AGPL / SSPL）**。加依赖前先看它的 license 字段。
 - 移植 ppy/osu 合法：上游是 MIT，衍生作品保留版权声明即可。新增第三方代码或素材时在 `THIRD-PARTY-NOTICES.md` 补一条。
