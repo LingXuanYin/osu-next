@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zipSync } from 'fflate'
 import { parseBeatmap } from './parser.ts'
-import { handleOszWorkerRequest, rehydrateParsedBeatmap, type OszWorkerResponse } from './oszWorkerProtocol.ts'
+import { assertEntrySizeAllowed, assertNoCaseOnlyDuplicates, findCaseOnlyDuplicate, handleOszWorkerRequest, MAX_ARCHIVE_ENTRY_BYTES, rehydrateParsedBeatmap, unzipSelected, type OszWorkerResponse } from './oszWorkerProtocol.ts'
 import { loadOszEntries } from './osz.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -67,4 +67,35 @@ test('loadOszEntries：试听只解出音频与这一份难度，视频与别的
   assert.deepEqual([...archive.files.keys()].sort(), ['audio.mp3', 'hard.osu'])
   assert.deepEqual([...archive.difficulties.keys()], ['hard.osu'])
   assert.equal((await archive.difficulties.get('hard.osu')!.load()).metadata.version, 'Hard')
+})
+
+// ppy/osu PR 38845 / 39003：单个条目解出后的体积上限 200 MiB（latest-20261126:ZipArchiveReader.cs:36）。
+test('条目体积上限是 200 MiB；恰好等于上限放行，多 1 字节拒绝', () => {
+  assert.equal(MAX_ARCHIVE_ENTRY_BYTES, 200 * 1024 * 1024)
+  assert.doesNotThrow(() => assertEntrySizeAllowed('a.mp3', MAX_ARCHIVE_ENTRY_BYTES))
+  assert.throws(() => assertEntrySizeAllowed('a.mp3', MAX_ARCHIVE_ENTRY_BYTES + 1), /exceeds allowable limit/)
+})
+
+test('unzip：要解出的条目声明体积超过上限就抛，没被选中的大条目不受影响（不 inflate 就拒绝）', () => {
+  const zip = zipSync({ 'big.avi': new Uint8Array(100).fill(1), 'small.osu': new Uint8Array(5).fill(2) })
+  assert.throws(() => unzipSelected(zip, { kind: 'all' }, 50), /big\.avi/)
+  const onlySmall = unzipSelected(zip, { kind: 'extensions', extensions: ['.osu'] }, 50)
+  assert.deepEqual(Object.keys(onlySmall), ['small.osu'])
+  const request = handleOszWorkerRequest({ id: 9, op: 'unzip', data: zip, selector: { kind: 'all' } })
+  assert.ok(request.response.ok, '缺省上限 200 MiB 下小归档照常解')
+})
+
+// ppy/osu PR 38792：文件名只差大小写的条目拒绝导入（RealmArchiveModelImporter.cs:520-535，OrdinalIgnoreCase、路径标准化后比）。
+test('findCaseOnlyDuplicate：只差大小写或斜杠方向的名字算重复，目录条目不参与', () => {
+  assert.equal(findCaseOnlyDuplicate(['audio.mp3', 'bg.jpg', 'Audio.MP3']), 'audio.mp3')
+  assert.equal(findCaseOnlyDuplicate(['sb/Dot.png', 'sb\u005cdot.PNG']), 'sb/dot.png')
+  assert.equal(findCaseOnlyDuplicate(['a.osu', 'b.osu', 'sb/', 'SB/']), null)
+  assert.equal(findCaseOnlyDuplicate(['a.osu', 'a2.osu']), null)
+})
+
+test('assertNoCaseOnlyDuplicates：读中央目录，有只差大小写的条目就抛，否则放行', () => {
+  const dup = zipSync({ 'audio.mp3': new Uint8Array([1]), 'Audio.MP3': new Uint8Array([2]), 'a.osu': new Uint8Array([3]) })
+  assert.throws(() => assertNoCaseOnlyDuplicates(dup), /Multiple files with the name "audio\.mp3" \(ignoring case\)/)
+  const ok = zipSync({ 'audio.mp3': new Uint8Array([1]), 'a.osu': new Uint8Array([3]) })
+  assert.doesNotThrow(() => assertNoCaseOnlyDuplicates(ok))
 })

@@ -3,7 +3,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beatPhase, beatPulse, resolveBeatSyncFrame, attachBeatSync, latestTriggeredBeat, DEFAULT_BEAT_LENGTH, type BeatSyncSource, type BeatSyncScheduler } from './beatSync.ts'
+import { beatPhase, beatPulse, resolveBeatSyncFrame, attachBeatSync, latestTriggeredBeat, effectiveBeatLength, MINIMUM_BEAT_LENGTH_MS, DEFAULT_BEAT_LENGTH, type BeatSyncSource, type BeatSyncScheduler } from './beatSync.ts'
 import { ControlPointInfo } from '../beatmap/controlPoints.ts'
 
 test('beatPhase：拍点上相位为 0', () => {
@@ -254,6 +254,37 @@ function beatMap(): ControlPointInfo {
   cp.add(2000, { kind: 'effect', time: 2000, kiaiMode: false, scrollSpeed: 1 })
   return cp
 }
+
+// ppy/osu PR 38997：BeatSyncedContainer.MinimumBeatLength 缺省 50 ms（latest-20261126:BeatSyncedContainer.cs:72），
+// 拍长低于它就翻倍（:130-131）。BL 20 ms（3000 BPM）→ 20、40、80：有效步长 80 ms。
+test('effectiveBeatLength：低于 50 ms 一路翻倍，不低于则原样；非正拍长不死循环', () => {
+  assert.equal(effectiveBeatLength(20), 80)
+  assert.equal(effectiveBeatLength(25), 50)
+  assert.equal(effectiveBeatLength(49.9), 99.8)
+  assert.equal(effectiveBeatLength(50), 50)
+  assert.equal(effectiveBeatLength(500), 500)
+  assert.equal(effectiveBeatLength(0), 0)
+  assert.equal(effectiveBeatLength(-5), -5)
+  assert.equal(MINIMUM_BEAT_LENGTH_MS, 50)
+})
+
+test('latestTriggeredBeat：BL 20 ms 按翻倍后的 80 ms 步长出拍点与拍号，beatLengthMs 仍是计时点原值', () => {
+  const cp = new ControlPointInfo()
+  cp.add(0, { kind: 'timing', time: 0, beatLength: 20, timeSignature: 4, omitFirstBarLine: false })
+  // now=1000：1000 % 80 = 40，拍点 960，(int)(1000/80)=12
+  const beat = latestTriggeredBeat(cp, 1000, 0)
+  assert.equal(beat.beatTimeMs, 960)
+  assert.equal(beat.beatIndex, 12)
+  assert.equal(beat.beatLengthMs, 20)
+})
+
+test('resolveBeatSyncFrame：BL 20 ms 时拍长与相位都按 80 ms 算', () => {
+  const cp = new ControlPointInfo()
+  cp.add(0, { kind: 'timing', time: 0, beatLength: 20, timeSignature: 4, omitFirstBarLine: false })
+  const frame = resolveBeatSyncFrame({ controlPoints: cp, trackTimeMs: 1000 }, 0)
+  assert.equal(frame.beatLength, 80)
+  assert.equal(frame.phase, 0.5)
+})
 
 test('latestTriggeredBeat：kiai 段内，拍点、拍长、拍号与 kiai 都对', () => {
   // now=1500, early=80 -> c=1580；计时点 1000、BL 250：(1580-1000)%250=80，拍点=1580-80=1500；(int)(580/250)=2

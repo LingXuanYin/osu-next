@@ -2,7 +2,7 @@
 // `App.svelte` 挂浮层并接键盘与全局滚轮；`Gameplay.svelte`（游玩屏自己的滚轮）与 `Toolbar.svelte`（音乐按钮上的滚轮）共用这一个。
 // 逻辑在 `volumeControl.ts`，这里只是把控制器创建一次、再给 DOM 滚轮事件一个入口。
 
-import { createVolumeController, decideWheelVolume, settingsVolumeBus, wheelScrollDelta, type VolumeController, type WheelScreen } from './volumeControl.ts'
+import { BLOCK_ALT_SCROLL_VOLUME_ATTRIBUTE, createVolumeController, decideWheelVolume, settingsVolumeBus, wheelScrollDelta, type VolumeController, type WheelScreen } from './volumeControl.ts'
 
 export const volumeController: VolumeController = createVolumeController(settingsVolumeBus())
 
@@ -31,6 +31,11 @@ export function applyVolumeWheel(
   const handled = controller.adjustFromWheel(decision.delta, decision.isPrecise, nowMs)
   if (handled) e.preventDefault()
   return handled
+}
+
+/** 指针下的元素或它的祖先带 `data-block-alt-scroll-volume`（官方 `hoveredDrawables.Any(d => d is IBlockGlobalAltScrollVolume)`，`ScrollAdjustsVolume.cs`）。只在 DOM 里有意义。 */
+export function altScrollVolumeBlockedAt(target: EventTarget | null): boolean {
+  return typeof Element !== 'undefined' && target instanceof Element && target.closest(`[${BLOCK_ALT_SCROLL_VOLUME_ATTRIBUTE}]`) !== null
 }
 
 /**

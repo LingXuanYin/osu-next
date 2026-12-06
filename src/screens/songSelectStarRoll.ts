@@ -4,9 +4,12 @@ import { outQuint } from '../design/officialEasing.ts'
 // 目标变了就 `TransformBindableTo(displayedStars, 新值, 100 + 80×|新 − 旧|, OutQuint)`；
 // 文字、底色、字色都读滚动中的值（`:158-165`）。挂载时直接落值（`:156`）。
 
-/** 滚动时长（毫秒）：`100 + 80 × |新 − 旧|`（官方 `StarRatingDisplay.cs:151`）。 */
+/** 滚动时长上限（毫秒）：官方 `Math.Min(1000, …)`（ppy/osu PR 38635，`StarRatingDisplay.cs:158`）。 */
+export const STAR_ROLL_MAX_MS = 1000
+
+/** 滚动时长（毫秒）：`min(1000, 100 + 80 × |新 − 旧|)`（官方 `StarRatingDisplay.cs:158`）。 */
 export function starRollDurationMs(previous: number, next: number): number {
-  return 100 + 80 * Math.abs(next - previous)
+  return Math.min(STAR_ROLL_MAX_MS, 100 + 80 * Math.abs(next - previous))
 }
 
 interface StarRoll {

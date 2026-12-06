@@ -143,7 +143,7 @@ test('光标精灵：没有位置样本时不画；有样本后落在 toCanvas(�
   assertClose(cursorHook().cursor.y, moved.y, '移动后的光标 y')
 })
 
-test('光标尺寸：用户尺寸 × mod 缩放；自动尺寸开且有谱面时再乘 1 − 0.7 × (1 + CS − 5) / 5（CS 7 → 0.58）', async (t) => {
+test('光标尺寸：用户尺寸 × mod 缩放；自动尺寸开且有谱面时再乘 0.9 × (1 − 0.14 × (CS − 5))（CS 7 → 0.648）', async (t) => {
   const { renderer, ruleset } = await setup(t, { cs: 7 })
   ruleset.applyInput({ kind: 'move', x: 100, y: 100, timeMs: 1000 })
   renderer.render(ruleset, 1000)
@@ -154,8 +154,8 @@ test('光标尺寸：用户尺寸 × mod 缩放；自动尺寸开且有谱面时
   assertClose(cursorHook().cursor.ringWidthPx, 28 * 1.5 * K.scale, '外环直径随之放大')
   setSetting(SETTINGS_SCHEMA.autoCursorSize, true)
   renderer.render(ruleset, 1002)
-  // 手算：1 − 0.7 × (1 + 7 − 5) / 5 = 1 − 0.7 × 0.6 = 0.58；× 1.5 = 0.87。
-  assertClose(cursorHook().cursor.cursorScale, 0.87, 'CS 7 的自动尺寸')
+  // 手算（官方 latest-20261126 OsuCursor.cs:133，1.8 × CalculateScaleFromCircleSize）：0.9 × (1 − 0.14 × 2) = 0.648；× 1.5 = 0.972。
+  assertClose(cursorHook().cursor.cursorScale, 0.972, 'CS 7 的自动尺寸')
 })
 
 test('按下放大：每次按下从 1 起 400 ms OutElasticHalf 到 1.2；全部松开后 400 ms OutQuad 收回 1；外环随之放大、中心点不变', async (t) => {

@@ -2603,19 +2603,19 @@ function followStartOf(item: FollowItem): FollowPointStart {
   return { kind: 'spinner', endTimeMs: sp.endTime, endX: sp.x, endY: sp.y, timePreemptMs: sp.preemptMs }
 }
 
-/** 连线的终点：物件的开始时刻与位置（`StackedPosition`），淡入时长与缩放即 `OsuHitObject.TimeFadeIn`、`HitObject.Scale`（Scale = 半径 / OBJECT_RADIUS）。 */
+/** 连线的终点：物件的开始时刻与位置（`StackedPosition`），缩放即 `HitObject.Scale`（Scale = 半径 / OBJECT_RADIUS）；淡入时长不取物件的 `TimeFadeIn`，一律固定 400（`FOLLOW_POINT_DURATION_MS`）。 */
 function followEndOf(item: FollowItem): FollowPointEnd {
   if (item.circle) {
     const c = item.circle
-    return { kind: 'circle', startTimeMs: c.time, x: c.x, y: c.y, timeFadeInMs: c.fadeInMs, scale: c.radius / OBJECT_RADIUS, newCombo: c.newCombo }
+    return { kind: 'circle', startTimeMs: c.time, x: c.x, y: c.y, scale: c.radius / OBJECT_RADIUS, newCombo: c.newCombo }
   }
   if (item.slider) {
     const s = item.slider
-    return { kind: 'slider', startTimeMs: s.startTime, x: s.head.x, y: s.head.y, timeFadeInMs: s.fadeInMs, scale: s.radius / OBJECT_RADIUS, newCombo: s.newCombo }
+    return { kind: 'slider', startTimeMs: s.startTime, x: s.head.x, y: s.head.y, scale: s.radius / OBJECT_RADIUS, newCombo: s.newCombo }
   }
   const sp = item.spinner!
-  // 转盘两端都不连（`followPointLinkSkipped`），这里的淡入与缩放不会被用到。
-  return { kind: 'spinner', startTimeMs: sp.startTime, x: sp.x, y: sp.y, timeFadeInMs: preemptToFadeInMs(sp.preemptMs), scale: 1, newCombo: sp.newCombo }
+  // 转盘两端都不连（`followPointLinkSkipped`），这里的缩放不会被用到。
+  return { kind: 'spinner', startTimeMs: sp.startTime, x: sp.x, y: sp.y, scale: 1, newCombo: sp.newCombo }
 }
 
 /** 17b S2b：一个圆（含滑条头）最晚显示到什么时候。基线是 `c.time + FADE_OUT_MS`（17b 之前的窗口）；在此之上：

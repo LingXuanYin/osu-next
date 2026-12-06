@@ -297,6 +297,27 @@ test.describe('38 号票（修复轮）：全局工具栏 / 点唱机 / 通知 /
     await expect(popover.getByTestId('jukebox-shuffle')).toHaveAttribute('aria-pressed', 'true')
   })
 
+  // ppy/osu PR 38604：点唱机也在「侧边浮层互相取消」名单里（`OsuGame.cs:1269`）：开设置、通知收点唱机，开点唱机收设置、通知。
+  test('点唱机与设置、通知互相取消：开设置收点唱机；开点唱机收设置；开通知收点唱机', async ({ page }) => {
+    await gotoSongSelect(page)
+    const popover = page.getByTestId('jukebox-popover')
+    const settings = page.getByTestId('settings-screen')
+
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toBeVisible()
+    await page.getByTestId('toolbar-settings').click()
+    await expect(settings).toBeVisible()
+    await expect(popover, '开设置时点唱机被收起').toBeHidden()
+
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(popover).toBeVisible()
+    await expect(settings, '开点唱机时设置被收起').toBeHidden()
+
+    await page.keyboard.press('Control+n') // 点唱机开着时点工具栏按钮只算「点在浮层外」收浮层，所以用热键开通知
+    await expect(page.getByTestId('notification-panel')).toHaveAttribute('data-open', 'true')
+    await expect(popover, '开通知时点唱机被收起').toBeHidden()
+  })
+
   // 点唱机四个顽疾（产品裁定）：队列是整座库、主动操作从 0:00 起、上一首按本次起播后已播时长判。
   // 三首单难度谱面：两个物件相隔 30 s（谱面长度 30 s），预览点 12 s，音频 35 s ——预览点远大于 5 s，与 0:00 分得开。
   const QUEUE_SETS = [

@@ -1,7 +1,7 @@
 // 光标层的纯函数（17c 段 A）。每个导出的官方出处写在它上面：osu 部分参照 pinned-b11b274d，
 // 框架部分参照 pinned-framework-2026.629.0。不引 Pixi、不碰 DOM；段 B 的渲染器把这些数拿去设节点属性。
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
-import { csToRadius } from '../../difficulty/difficultyRanges.ts'
+import { csToRadius, csToScale, fround32 } from '../../difficulty/difficultyRanges.ts'
 import { lerpColourLinear } from '../catch/catchHyperTint.ts'
 
 /** 官方 BeatmapDifficulty.DEFAULT_DIFFICULTY（BeatmapDifficulty.cs:14）。 */
@@ -31,11 +31,12 @@ function transformAt(elapsedMs: number, from: number, to: number, durationMs: nu
 // ---- 光标缩放（OsuCursor.cs） ----
 
 /**
- * 官方 OsuCursor.GetScaleForCircleSize（OsuCursor.cs:133-134）：1 − 0.7 × (1 + CS − 5) / 5。
- * CS 5 为 0.86，CS 7 为 0.58，CS 4 为 1。
+ * 官方 OsuCursor.GetScaleForCircleSize（latest-20261126 的 OsuCursor.cs:133，ppy/osu PR 39155）：
+ * 1.8f × CalculateScaleFromCircleSize(cs)（缺省 applyFudge = false）= 0.9 × (1 − 0.14 × (cs − 5))。
+ * CS 5 为 0.9，CS 7 为 0.648，CS 4 为 1.026。旧式 1 − 0.7 × (1 + cs − 5) / 5 已被取代。
  */
 export function cursorScaleForCircleSize(circleSize: number): number {
-  return 1 - (0.7 * (1 + circleSize - DEFAULT_DIFFICULTY)) / DEFAULT_DIFFICULTY
+  return fround32(fround32(1.8) * csToScale(circleSize, false))
 }
 
 /**
