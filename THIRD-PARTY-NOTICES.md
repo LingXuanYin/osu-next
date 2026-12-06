@@ -208,6 +208,25 @@ below is copied from the package's `attribution.js`:
 These icon paths stay under CC BY 4.0; this project's own licence does not change them.
 The CC BY 4.0 text is at <https://creativecommons.org/licenses/by/4.0/legalcode>.
 
+## Bundled beatmap in the channel builds (rednote mini tool, Reddit Devvit)
+
+The offline channel builds (`npm run build:rednote`, `npm run build:devvit`) cannot download
+beatmaps, so each ships one song. None of these files are committed to this repository:
+`tools/channels/make-bundled-beatmap.mjs` downloads them from
+<https://github.com/TeamRizu/OutFox-Serenity> (commit `e92f5439`) at build time, converts them and
+embeds the result in the package. The package also carries the credits below as `CREDITS.txt`.
+
+- Music: "Umi's Secret (Chiptune Mix)" by ペコネコ (Pekoneko), CC BY-SA 3.0
+  (<https://creativecommons.org/licenses/by-sa/3.0/>). Re-encoded to MP3, otherwise unchanged.
+- Background artwork: Trinitroid, CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>).
+  Downscaled to 960×540.
+- Charts: OutFox Serenity Volume 1.5, CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>);
+  mania charts by -YOSEFU-, Daniel Rotwind and Kawafumi, taiko charts by yokoyoko*27, converted to
+  the `.osu` format. The osu!standard and osu!catch difficulties are generated from the timing of
+  those charts.
+
+These assets keep their own licences; this project's licence does not apply to them.
+
 ## Licence compatibility note
 
 Every code dependency above is permissive (MIT / ISC / BSD / Apache-2.0 / WTFPL / SIL OFL 1.1),

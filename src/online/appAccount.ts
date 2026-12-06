@@ -5,6 +5,7 @@
 // 只发这一次，失败不重试。例外：地址栏带着授权结果回来时（刚从 osu! 授权页跳回），立即开始——先抹掉 fragment，再换令牌。
 
 import { createIdbStore } from '../storage/kvStore.ts'
+import { IS_OFFLINE_CHANNEL } from '../channel/platform.ts'
 import { pushError } from '../shell/notifications.ts'
 import { t } from '../i18n/index.ts'
 import { AccountStrings } from '../i18n/strings/account.ts'
@@ -34,6 +35,8 @@ let scheduled = false
 
 /** 工具栏挂上时调一次（再调是空操作）。 */
 export function startOsuAccount(): void {
+  // 小红书小工具版：不能联网，账号入口整个不出现（状态停在 unknown，与探测失败同一种表现）。
+  if (IS_OFFLINE_CHANNEL) return
   if (scheduled) return
   scheduled = true
   const hash = location.hash

@@ -11,6 +11,7 @@
   // 子面板（侧栏 170 + 内容 400）在收起后的侧栏右侧滑入。时长与缓动取 `keybindSubPanel.ts` 的常数，下面以 CSS 变量传进样式。
   // 主内容与侧栏在子面板开着时 `inert`（官方 `SettingsOverlay.AcceptsFocus`：子面板开着时主面板不接焦点，`SettingsOverlay.cs:75`）。
 
+  import { CAN_PICK_FILES, IS_OFFLINE_CHANNEL } from '../channel/platform.ts'
   import { onMount, tick, untrack } from 'svelte'
   import KeybindsPanel from './KeybindsPanel.svelte'
   // 32f：每个条目右缘的「恢复默认」（官方 `SettingsItemV2` + `SettingsRevertToDefaultButton`）。判定与恢复都在 `revertToDefault.ts`，这里只给每个条目接线：
@@ -1197,7 +1198,7 @@
         <button
           type="button"
           class="quick-action-button"
-          hidden={!search.itemVisible['run-setup-wizard']}
+          hidden={IS_OFFLINE_CHANNEL || !search.itemVisible['run-setup-wizard']}
           title={t(FirstRunStrings.description)}
           onclick={() => onRunSetupWizard?.()}
           data-testid="settings-run-setup-wizard"
@@ -1315,6 +1316,8 @@
       </div>
       <!-- 123（E-17）：导入控件不再用浏览器原生文件框（「选择文件 / 未选择任何文件」由浏览器按系统语言显示，不跟站内语言）：按钮与状态行都是站内文案，原生 input 留在底下收文件。
            状态行：没导入过写「还没有导入皮肤」，导入成功写「已导入「名字」」。官方 `SkinSection.cs` 里没有导入控件，没有对应物。 -->
+      <!-- 小红书小工具版：容器的文件选择器只能选图片与视频，皮肤导入不出现。 -->
+      {#if CAN_PICK_FILES}
       <div class="skin-import-wrap" hidden={!search.itemVisible['skin-import']}>
         <div class="skin-import-row">
           <span class="skin-import-label" id="settings-skin-import-label">{settingsItemLabel('skin-import')}</span>
@@ -1336,6 +1339,7 @@
           />
         </div>
       </div>
+      {/if}
     </section>
     {/if}
 

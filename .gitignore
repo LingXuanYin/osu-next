@@ -76,3 +76,8 @@ shots/*/
 
 # 2026-12-01 起工单只用 GitHub Issues；历史 .scratch/ 在只读分支 archive/pre-cleanup-2026-12，不在这里重建。
 .scratch/
+
+# 渠道构建产物（小红书小工具、Reddit Devvit）
+dist-rednote
+dist-rednote.zip
+dist-devvit

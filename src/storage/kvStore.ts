@@ -12,6 +12,8 @@
 
 import { get, set, del, keys, values, createStore } from 'idb-keyval'
 import type { UseStore } from 'idb-keyval'
+import { IS_OFFLINE_CHANNEL } from '../channel/platform.ts'
+import { createHostStore } from '../channel/hostKvStore.ts'
 import {
   StorageOpenError,
   classifyStorageError,
@@ -31,6 +33,8 @@ export interface KvStore<T> {
  *  不同 `dbName` 是完全独立的 IndexedDB 数据库，跨库写入因此不可能原子（CLAUDE.md 记录的既有事实，
  *  library.ts 的 `reconcileLibrary` 就是应对它的自愈机制）。 */
 export function createIdbStore<T>(dbName: string, storeName: string): KvStore<T> {
+  // 离线渠道（小红书、Reddit Devvit）：不用 IndexedDB，换成内存 + 宿主存储（见 channel/hostKvStore.ts）。
+  if (IS_OFFLINE_CHANNEL) return createHostStore<T>(dbName, storeName)
   return wrapKvOps<T>(markOpenPhase(createStore(dbName, storeName)), `${dbName}/${storeName}`)
 }
 

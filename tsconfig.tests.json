@@ -35,7 +35,7 @@
     // 不把 .mjs 当 TS 源码检查；无类型的 .mjs 用同名 .d.mts 声明（先例：tests/helpers/textContrast.d.mts）。
     "allowJs": false
   },
-  "include": ["tests/**/*.ts", "src/testHooks.d.ts"],
+  "include": ["tests/**/*.ts", "src/testHooks.d.ts", "src/channel/channelGlobals.d.ts"],
   // 一次性副本（`*.tmp.spec.ts`、`*.tmp.ts`，.gitignore 已忽略）不进检查：02c 的负载工具与各票的诊断副本都放在
   // tests/ 里，它们不在仓库里，带着类型错误也不该让所有人的 npm run check 变红（leader 复核 02d 时补）。
   "exclude": ["tests/**/*.tmp.*"]
