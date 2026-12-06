@@ -1736,11 +1736,11 @@
   }
 
   /* #159 安全区：台的底边（页脚）让开手势条，左右让开横屏的刘海。台里都是按台的边绝对定位的，所以缩的是台本身，底下露出的是屏幕底色
-   * （页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
+   * （`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
   .roam-stage[data-phone-layout] {
-    height: calc(100% - env(safe-area-inset-bottom, 0px));
-    margin-left: env(safe-area-inset-left, 0px);
-    width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    height: calc(100% - var(--safe-bottom));
+    margin-left: var(--safe-left);
+    width: calc(100% - var(--safe-left) - var(--safe-right));
   }
 
   /* #159 点按目标：手机上开始 / 换一首与返回钮不矮于 44 CSS px（官方单位换算下来横屏只有约 42、返回钮约 40）。返回钮贴底定位，加高往上长。 */

@@ -33,7 +33,7 @@ export function touchTargetsOf(p: Pick<DeviceProfile, 'input'>): boolean {
 export const touchTargets: Readable<boolean> = derived(deviceProfile, touchTargetsOf)
 
 /**
- * #159：竖屏模式提示横幅（工具栏之下的那一条）显示时，把自己的高（px）用 `setProperty` 写在根元素上的变量名，隐藏时 `removeProperty`。
+ * #159：模式提示条（`platform/ModeFitBanner.svelte`，工具栏之下的那一条）在场时，把自己占的高（条高 + 上下间隔）用 `setProperty` 写在根元素上的变量名，摘掉时 `removeProperty`。
  * 选歌页与漫游台的竖屏顶部区读它（`var(--mode-fit-banner-h, 0px)`），排在横幅之下；没写时为 0，版式不变。
  */
 export const MODE_FIT_BANNER_HEIGHT_VAR = '--mode-fit-banner-h'

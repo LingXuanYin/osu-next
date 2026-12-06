@@ -1228,10 +1228,10 @@
   .menu-stage[data-phone-layout] .mm-bottom {
     --u: var(--mm-text-u);
     position: absolute;
-    /* #159 安全区：底边的手势条、横屏的刘海让开（页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
-    left: calc(var(--u) * 12 + env(safe-area-inset-left, 0px));
-    right: calc(var(--u) * 12 + env(safe-area-inset-right, 0px));
-    bottom: calc(var(--u) * 12 + env(safe-area-inset-bottom, 0px));
+    /* #159 安全区：底边的手势条、横屏的刘海让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+    left: calc(var(--u) * 12 + var(--safe-left));
+    right: calc(var(--u) * 12 + var(--safe-right));
+    bottom: calc(var(--u) * 12 + var(--safe-bottom));
     display: flex;
     gap: calc(var(--u) * 8);
     pointer-events: none;

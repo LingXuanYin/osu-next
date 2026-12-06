@@ -191,17 +191,33 @@ async function hitAtCentre(page: Page, selector: string, index = 0): Promise<boo
   )
 }
 
-/** 竖屏模式提示横幅（另一路的组件）显示时写在根上的高；这里直接写一个值，看顶部区是否排到它下面。 */
-const BANNER_PX = 90
-
-/** 竖屏：根上写了横幅高之后，`selector` 的顶落在工具栏底 + 横幅高之下（再撤掉，版式回原样）。 */
-async function expectBelowBanner(page: Page, selector: string, where: string): Promise<void> {
-  const toolbarBottom = (await boxes(page, { 工具栏: '[data-testid="toolbar"]' })).boxes['工具栏']!.b
-  await page.evaluate((px) => document.documentElement.style.setProperty('--mode-fit-banner-h', `${px}px`), BANNER_PX)
-  await expect
-    .poll(async () => (await boxes(page, { x: selector })).boxes['x']!.y, { message: `${where}：${selector} 排在横幅之下` })
-    .toBeGreaterThanOrEqual(toolbarBottom + BANNER_PX - 1)
-  await page.evaluate(() => document.documentElement.style.removeProperty('--mode-fit-banner-h'))
+/**
+ * 竖屏选到 osu!（适合横屏）时，模式提示条（`platform/ModeFitBanner.svelte`）真的出现：它把自己占的高写在根上的 `--mode-fit-banner-h`，
+ * `selector` 的顶排在提示条底之下，`clear` 里的元素与提示条不相交；关掉提示条之后变量撤掉，`selector` 回到上面。
+ */
+async function expectBelowBanner(page: Page, selector: string, where: string, clear: readonly string[] = []): Promise<void> {
+  const banner = page.getByTestId('mode-fit-banner')
+  if ((await banner.count()) === 0) await page.getByTestId('toolbar-ruleset-osu').click()
+  await expect(banner, `${where}：竖屏选到 osu! 时出现模式提示条`).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--mode-fit-banner-h')), { message: `${where}：提示条把占的高写在根上` }).not.toBe('')
+  await page.waitForTimeout(600) // 提示条的进场位移（400 ms）走完
+  const read = async (): Promise<{ banner: Box; top: number; clear: Record<string, Box> }> => {
+    const named: Record<string, string> = { 提示条: '[data-testid="mode-fit-banner"]', x: selector }
+    clear.forEach((c, i) => (named[`c${i}`] = c))
+    const b = (await boxes(page, named)).boxes
+    return { banner: b['提示条']!, top: b['x']!.y, clear: Object.fromEntries(clear.map((c, i) => [c, b[`c${i}`]!])) }
+  }
+  await expect.poll(async () => { const r = await read(); return r.top - r.banner.b }, { message: `${where}：${selector} 排在提示条之下` }).toBeGreaterThanOrEqual(0)
+  const withBanner = await read()
+  for (const [c, box] of Object.entries(withBanner.clear)) {
+    const hit = box.x < withBanner.banner.r && withBanner.banner.x < box.r && box.y < withBanner.banner.b && withBanner.banner.y < box.b
+    expect(hit, `${where}：${c} ${JSON.stringify(box)} 与提示条 ${JSON.stringify(withBanner.banner)} 不相交`).toBe(false)
+  }
+  await shot(page, `${where.split(' ')[0]}-${selector.includes('roam') ? 'roam' : 'songselect'}-banner`)
+  await page.getByTestId('mode-fit-banner-dismiss').click()
+  await expect(banner).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--mode-fit-banner-h')), `${where}：提示条关掉后根上的变量撤掉`).toBe('')
+  await expect.poll(async () => (await boxes(page, { x: selector })).boxes['x']!.y, { message: `${where}：提示条关掉后 ${selector} 回到上面` }).toBeLessThan(withBanner.top - 20)
 }
 
 /** 等到几个矩形连续两次读数相同（进场动效走完）。 */
@@ -404,7 +420,13 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
         await expectTapTarget(page, sel, `${vp.name} 选歌页`)
       }
       await expectToolbarTapTargets(page, `${vp.name} 选歌页`)
-      if (vp.width < vp.height) await expectBelowBanner(page, '[data-testid="song-select-left"]', `${vp.name} 选歌页`)
+      // 选中的那一行停在轮播这一段的正中，不被详情段、筛选栏盖住（竖屏选到 osu! 时提示条在场，下面关掉它之后再看一次）。
+      const selectedRow = '[data-testid="beatmap-row"].active'
+      await expect.poll(() => hitAtCentre(page, selectedRow), { message: `${vp.name}：选中的行露在外面` }).toBe(true)
+      if (vp.width < vp.height) {
+        await expectBelowBanner(page, '[data-testid="song-select-left"]', `${vp.name} 选歌页`, ['.ss-filter-control--search', '[data-testid="details-tab"]'])
+        await expect.poll(() => hitAtCentre(page, selectedRow), { message: `${vp.name}：提示条关掉后选中的行仍露在外面` }).toBe(true)
+      }
       expect(errors).toEqual([])
     })
 

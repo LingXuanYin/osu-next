@@ -857,9 +857,9 @@
   .toolbar[data-phone-layout='portrait'] .user-name {
     display: none;
   }
-  /* #159 安全区：横屏手机的刘海 / 圆角在左右，按钮行让开（页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
+  /* #159 安全区：横屏手机的刘海 / 圆角在左右，按钮行让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
   .toolbar[data-phone-layout] {
-    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    padding-inline: var(--safe-left) var(--safe-right);
   }
 
   .toolbar-gradient {

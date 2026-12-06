@@ -2650,12 +2650,12 @@
   .settings-screen[data-phone-layout='portrait'] {
     --settings-phone-nav-width: calc(var(--s1) * 90);
   }
-  /* #159 安全区：分区导航让开横屏左侧的刘海，正文的末尾让开底边的手势条（页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
+  /* #159 安全区：分区导航让开横屏左侧的刘海，正文的末尾让开底边的手势条（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
   .settings-screen[data-phone-layout] .settings-nav {
-    padding-left: calc(var(--s1) * 8 + env(safe-area-inset-left, 0px));
+    padding-left: calc(var(--s1) * 8 + var(--safe-left));
   }
   .settings-screen[data-phone-layout] .settings-body {
-    padding-bottom: calc(var(--s1) * 24 + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--s1) * 24 + var(--safe-bottom));
   }
   .settings-screen[data-phone-layout='portrait'] .settings-nav {
     width: var(--settings-phone-nav-width);

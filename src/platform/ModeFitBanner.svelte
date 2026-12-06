@@ -6,6 +6,8 @@
   // - 方向转对之后自动消失（提示为空）；关闭钮关掉的是「这一次」：同一模式、同一组提示不再出现，直到提示变了或消失过一次再出现。
   // - 挂在哪：`App.svelte` 在选歌页、漫游台与开局前的过渡屏时给 `active`，主菜单上从不出现（不碰许可证归属块）。
   // - 宿主（`hostBridge.ts`）在场时，把模式偏好的方向作为提示交给宿主；没有宿主时是空操作。
+  // - 占的高：提示条在场时把「条高 + 上下各 0.5rem 的间隔」实测写在根元素的 `MODE_FIT_BANNER_HEIGHT_VAR` 上（`ResizeObserver` 跟着换行、改字号重写），
+  //   收起或关掉时移除（读方缺省 0）。竖屏的选歌页与漫游台按它把顶部内容排到提示条之下（`shell/phoneLayout.ts`）。
   import { deviceProfile } from './deviceProfile.ts'
   import { adviceKey, modeAdvice, modeFitOf, preferredOrientation, type ModeAdvice } from './modeFit.ts'
   import { hostBridge } from './hostBridge.ts'
@@ -13,6 +15,7 @@
   import { RULESET_DESCRIPTION } from '../shell/rulesetSelector.ts'
   import { t } from '../i18n/index.ts'
   import { PlatformStrings as P } from '../i18n/strings/platform.ts'
+  import { MODE_FIT_BANNER_HEIGHT_VAR } from '../shell/phoneLayout.ts'
 
   interface Props {
     /** 当前屏幕要不要看这类提示（选歌页、漫游台、过渡屏）。 */
@@ -36,6 +39,21 @@
     void hostBridge.orientationHint(preferredOrientation(fit) ?? 'any')
   })
 
+  /** 提示条在场期间把它占的高写到根上；元素摘掉（收起、关掉、离开这几个屏幕）时移除。 */
+  function reportHeight(el: HTMLElement): { destroy(): void } {
+    const root = document.documentElement
+    const write = (): void => root.style.setProperty(MODE_FIT_BANNER_HEIGHT_VAR, `calc(${el.offsetHeight}px + 1rem)`)
+    write()
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(write) : null
+    ro?.observe(el)
+    return {
+      destroy() {
+        ro?.disconnect()
+        root.style.removeProperty(MODE_FIT_BANNER_HEIGHT_VAR)
+      },
+    }
+  }
+
   function line(a: ModeAdvice): string {
     const name = RULESET_DESCRIPTION[mode]
     if (a.kind === 'needs-keyboard') return t(P.modeFitNeedsKeyboard, { mode: name })
@@ -46,7 +64,7 @@
 
 {#if shown && key !== null}
   <div class="mode-fit-layer">
-    <div class="mode-fit-banner" role="status" aria-label={t(P.modeFitRegion)} data-testid="mode-fit-banner" data-advice={key}>
+    <div class="mode-fit-banner" use:reportHeight role="status" aria-label={t(P.modeFitRegion)} data-testid="mode-fit-banner" data-advice={key}>
       <span class="mode-fit-icon" aria-hidden="true">
         {#if advice[0]?.kind === 'needs-keyboard'}
           <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h1M11 10h1M15 10h1M8 14h8" /></svg>
@@ -85,6 +103,11 @@
   }
 
   /* 横屏时靠左、最宽半屏：选歌页右上是筛选与搜索（官方版式），提示条不压在上面。 */
+  /* 触屏下工具栏按钮的点击热区往下伸到 44 px（`shell/Toolbar.svelte`）：提示条排在热区之下，不盖住它。 */
+  :global(:root[data-input='touch']) .mode-fit-layer {
+    top: calc(var(--safe-top) + max(var(--toolbar-height), 44px) + 0.5rem);
+  }
+
   :global(:root[data-orientation='landscape']) .mode-fit-layer {
     justify-content: flex-start;
   }
