@@ -1603,7 +1603,7 @@
 
   // ---- 43q：按住揭示（官方 `SongSelect.cs:944-1023`）-----------------------------------------------------------------
   //
-  // 在屏幕本身（不是面板、控件、页脚、左列）上按下左键、不是触屏、轮播不在绝对滚动：200 ms 后若没在拖动，主内容放大到 1.2 并淡出（600 / 200 ms OutQuint）、页脚收起、
+  // 在屏幕本身（不是面板、控件、页脚；左列的空白处自 #10 A22 起也算）上按下左键、不是触屏、轮播不在绝对滚动：200 ms 后若没在拖动，主内容放大到 1.2 并淡出（600 / 200 ms OutQuint）、页脚收起、
   // 模糊归 0（模糊开着时）；松手恢复（500 ms OutQuint）。状态机与时长常量在 `songSelectBackground.ts`（`createRevealMachine` 不起计时器，200 ms 由这里等）。
   // 偏离：官方 `ResizeWidthTo(1.2)` 同时改布局宽——这里只做 `transform: scale(1.2)`，不动布局宽（改宽会让轮播整列重排，且内容 200 ms 内就淡没了）。
   // 官方揭示期间光标由系统接管（`IProvideCursor`），网页里不需要对应。
@@ -1632,9 +1632,13 @@
     if (e.button !== 0) return
     const target = e.target instanceof Element ? e.target : null
     const region = pointerRegionOf(target, e.clientX, e.clientY)
+    // #10 A22（官方 e30e332，ppy/osu PR 38105）：左列的空白处也能触发揭示。原先整个左列都吃掉按下（`LeftSideInteractionContainer.OnMouseDown => true`，
+    // 官方这次删了它），现在只剩两处挡：详情区的页头（页签、范围下拉等，`BeatmapDetailsArea.Header.cs:145` 的 `OnMouseDown => true`）与排行榜的成绩列表
+    // （`BeatmapLeaderboardWedge.cs:96-115`：从列表左上到最后一条成绩的右下，没有成绩时放行）。成绩行是 `[data-has-context-menu]` 的槽，已在下面的排除里；
+    // 页头靠 `.ss-details-header`。左列里别的东西（标题楔形、难度楔形的空白）官方不挡，这里也不挡；里面的链接、按钮由 `INTERACTIVE_SELECTOR` 排除。
     const eligible =
-      (region === 'open' || region === 'list') &&
-      target?.closest(`${INTERACTIVE_SELECTOR}, [data-panel-kind], [data-has-context-menu]`) == null &&
+      (region === 'open' || region === 'list' || region === 'left') &&
+      target?.closest(`${INTERACTIVE_SELECTOR}, [data-panel-kind], [data-has-context-menu], .ss-details-header`) == null &&
       gestureGateOpen(gestureGateOf(e.defaultPrevented))
     revealMachine.down({ eligible, isTouch: e.pointerType === 'touch', absoluteScrolling: absoluteScrollSession.active })
     revealState = revealMachine.state
