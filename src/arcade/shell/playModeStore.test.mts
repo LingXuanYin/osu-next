@@ -25,7 +25,8 @@ test('default: no arcade mode, the play mode is the official global ruleset', ()
 test('stored values read back as an arcade mode only when they name a shipped one', () => {
   assert.equal(readStoredArcadeMode('trace'), 'trace')
   assert.equal(readStoredArcadeMode('dash'), 'dash')
-  for (const bad of ['scanline', 'bounce', 'osu', '', 'TRACE', null, undefined, 3, {}]) assert.equal(readStoredArcadeMode(bad), null, String(bad))
+  assert.equal(readStoredArcadeMode('scanline'), 'scanline')
+  for (const bad of ['bounce', 'osu', '', 'TRACE', null, undefined, 3, {}]) assert.equal(readStoredArcadeMode(bad), null, String(bad))
   setSetting(SETTINGS_SCHEMA.globalArcadeMode, 'bogus' as unknown as ArcadeModeId)
   assert.equal(get(playMode), 'osu')
 })
@@ -48,7 +49,7 @@ test('selecting an arcade mode moves mods to the osu! host and cuts them to the 
 })
 
 test('unshipped arcade modes are ignored', () => {
-  selectArcadeMode('scanline')
+  selectArcadeMode('bounce')
   assert.equal(get(playMode), 'osu')
   assert.equal(getSetting(SETTINGS_SCHEMA.globalArcadeMode), null)
 })
