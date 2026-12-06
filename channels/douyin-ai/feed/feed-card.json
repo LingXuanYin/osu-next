@@ -1,0 +1,25 @@
+{
+  "AppID": "ttd4f9a2444a89201901",
+  "CardAppID": "tt34f0424daa80c01e22",
+  "PlanName": "节奏点圈 - 30秒点圈挑战投放计划",
+  "TemplateType": 5,
+  "TemplateStyleType": 6,
+  "DataFetchMode": "dynamic",
+  "CardBackgroundUrl": "https://lf-aihub.douyinpic.com/obj/developer/card_7703969601052379938_ext/ba2ef9c2f076.png",
+  "BgMusicUrl": "https://lf-aihub.douyinvod.com/obj/developer/card_7703969601052379938_ext/a1a7e4139985.mp3",
+  "Button": "去玩完整版",
+  "RecommendReasonPrefix": "节奏",
+  "RecommendReasonSuffix": "点圈挑战",
+  "PrimaryColor": "#093534",
+  "ContentInfoList": [
+    {
+      "PageIndex": "pages/index/index",
+      "PageURL": ""
+    }
+  ],
+  "BgmConfig": {
+    "auto_play": true,
+    "landing_behavior": "pause",
+    "bgm_ducking_volume": 0.2
+  }
+}

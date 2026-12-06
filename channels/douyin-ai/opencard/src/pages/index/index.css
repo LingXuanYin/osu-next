@@ -1,0 +1,243 @@
+.widget-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 3.2vh 4.3vw;
+  background: var(--widget-bg);
+  border: 1px solid var(--widget-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.widget-header,
+.widget-footer {
+  display: flex;
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: auto;
+}
+
+.widget-header {
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 3.7vh;
+}
+
+.widget-body {
+  box-sizing: border-box;
+  display: flex;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.widget-footer {
+  box-sizing: border-box;
+  flex-direction: column;
+  width: 100%;
+  padding-top: 3.7vh;
+}
+
+.widget-footer .widget-primary-cta {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 10vh;
+  height: 10vh;
+  padding: 0 4.3vw;
+  background: var(--cta-bg, var(--text-primary));
+  border-radius: var(--radius-xl);
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: 10vh;
+}
+
+.widget-primary-cta .widget-primary-cta-text {
+  color: var(--cta-fg, var(--text-inverse));
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.375rem;
+}
+
+.widget-adaptive {
+  display: flex;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+}
+
+.widget-state-message {
+  color: var(--text-secondary);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* ---------- su!webo 节奏点圈 ---------- */
+
+.rhythm-body {
+  align-items: stretch;
+}
+
+.rhythm-stage {
+  position: relative;
+  z-index: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+  background-color: #15121d;
+  border-radius: 2.2vh;
+  overflow: hidden;
+}
+
+.rhythm-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rhythm-overlay {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6vw;
+}
+
+.rhythm-overlay-bottom {
+  justify-content: flex-end;
+  padding-bottom: 2.8vh;
+}
+
+.rhythm-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 2.8vh 5vw;
+  background-color: rgba(21, 18, 29, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2.2vh;
+}
+
+.rhythm-brand {
+  color: #ff66ab;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 36px;
+}
+
+.rhythm-song {
+  margin-top: 0.6vh;
+  color: #f4f6fa;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.rhythm-meta {
+  margin-top: 0.4vh;
+  color: #36cbe2;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.rhythm-hint {
+  margin-top: 1.6vh;
+  color: rgba(244, 246, 250, 0.6);
+  font-size: 12px;
+  line-height: 17px;
+  text-align: center;
+}
+
+.rhythm-rank {
+  margin-top: 0.4vh;
+  color: #ff66ab;
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 58px;
+}
+
+.rhythm-score {
+  color: #f4f6fa;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 26px;
+}
+
+.rhythm-stat {
+  margin-top: 0.6vh;
+  color: rgba(244, 246, 250, 0.75);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.rhythm-counts {
+  margin-top: 0.6vh;
+  color: rgba(244, 246, 250, 0.6);
+  font-size: 11px;
+  line-height: 15px;
+  text-align: center;
+}
+
+.rhythm-btn {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 10vh;
+  min-height: 40px;
+  margin-top: 2vh;
+  padding: 0 4.3vw;
+  border-radius: 2.2vh;
+}
+
+.rhythm-btn-primary {
+  background-color: #ff66ab;
+}
+
+.rhythm-btn-secondary {
+  margin-top: 1.2vh;
+  background-color: rgba(255, 255, 255, 0);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+.rhythm-btn.is-disabled {
+  opacity: 0.45;
+}
+
+.rhythm-btn-text {
+  color: #f4f6fa;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+}
