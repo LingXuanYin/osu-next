@@ -400,7 +400,9 @@ test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁�
   await importSkinViaSettings(page, buildLegacyHudOsk('t170 legacy hd', 'hd'))
   await startAutoplay170(page)
   await expect(page.getByTestId('hud-root').first()).toHaveAttribute('data-layout', 'legacy')
-  await expect(page.locator('[data-testid="hud-song-progress"][data-family="legacy"]')).toHaveCount(1)
+  // `data-layout` 来自皮肤计划，一开局就是 legacy；旧版圆要等旧版素材（分数数字图）异步解码装好、准确率件挂上并量出盒（`ArgonHud.svelte` 的 `progressPlacement`）才挂。
+  // 软件渲染的慢机上这一步要十几秒（本机 12× CPU 节流实测约 10 s），所以按挂载实际依赖的时长等，同 `startAutoplay170` 等起播的 40 s。
+  await expect(page.locator('[data-testid="hud-song-progress"][data-family="legacy"]')).toHaveCount(1, { timeout: 40_000 })
   await expect(page.getByTestId('hud-legacy-watch-progress')).toHaveCount(1)
   await shot(page, 'autoplay-legacy-170')
   await exerciseWatchControls(page, 'Solo AT 旧版')
