@@ -524,14 +524,15 @@ test.describe('301-global-ruleset', () => {
     expect(errors).toEqual([])
   })
 
-  test('Ctrl+1..4 切到对应模式；Ctrl+5 没有对应模式，当前模式不动', async ({ page }) => {
+  // #160: Ctrl+5-8 now select the arcade modes (covered by `tests/160a-arcade-seam.spec.ts` and the `rulesetHotkey` unit test); Ctrl+9 is still an empty slot.
+  test('Ctrl+1..4 切到对应模式；Ctrl+9 没有对应模式，当前模式不动', async ({ page }) => {
     const errors = collectPageErrors(page)
     await gotoMainMenuInitial(page)
     await revealToolbar(page)
 
     await page.keyboard.press('Control+3')
     await expect(activeMode(page)).toHaveAttribute('data-mode', 'catch')
-    await page.keyboard.press('Control+5')
+    await page.keyboard.press('Control+9')
     await expect(activeMode(page)).toHaveAttribute('data-mode', 'catch')
     await page.keyboard.press('Control+4')
     await expect(activeMode(page)).toHaveAttribute('data-mode', 'mania')

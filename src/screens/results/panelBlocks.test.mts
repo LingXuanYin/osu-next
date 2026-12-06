@@ -46,3 +46,11 @@ test('重新模拟不了：靠命中事件的块一律不出，只留一句说�
 test('没有模式时不渲染判定计数', () => {
   assert.equal(panelBlocks({ ...base, mode: undefined }).judgements, false)
 })
+
+test('#160: arcade runs have the gauge (timed judgements) but no heatmap and no catch distribution', () => {
+  const b = panelBlocks({ ...base, mode: 'trace' })
+  assert.equal(b.judgements, true)
+  assert.equal(b.gauge, true)
+  assert.equal(b.heatmap, false)
+  assert.equal(b.catchPositions, false)
+})

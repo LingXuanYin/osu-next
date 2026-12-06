@@ -281,3 +281,30 @@ export function statisticColourVar(result: HitResult): string {
   if (PERFECT_TIER_STATISTICS.has(result)) return judgementColourVar(HitResult.Perfect)
   return '--text-secondary'
 }
+
+/**
+ * #160: the breakdown of an arcade run. Arcade modes are original (no official `GetValidHitResults`), so the rows are the
+ * judgement kinds the mode definition lists (`ArcadeModeDef.resultKinds`), in the same official display order, with the
+ * `HitResult` descriptions as names; Miss is always shown, the same as above.
+ */
+export function arcadeStatisticsForDisplay(
+  kinds: readonly HitResult[],
+  counts: ReadonlyMap<HitResult, number>,
+  maximumCounts: ReadonlyMap<HitResult, number>,
+): DisplayStatistic[] {
+  const valid = new Set(kinds)
+  const rows: DisplayStatistic[] = []
+  for (const result of DISPLAY_ORDER) {
+    if (HARD_BLOCKED.has(result)) continue
+    if (result !== HitResult.Miss && !valid.has(result)) continue
+    const count = counts.get(result) ?? 0
+    const displayName = DESCRIPTIONS.get(result) ?? ''
+    if (WITH_MAX.has(result)) {
+      const maxCount = maximumCounts.get(result) ?? 0
+      if (maxCount > 0) rows.push({ result, count, maxCount, displayName })
+      continue
+    }
+    rows.push({ result, count, maxCount: null, displayName })
+  }
+  return rows
+}

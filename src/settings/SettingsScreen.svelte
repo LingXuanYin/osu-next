@@ -99,7 +99,7 @@
   import { library, deleteAllBeatmapSets } from '../storage/library.ts'
   import { hiddenDifficultiesStore, restoreAllHiddenDifficulties } from '../storage/libraryFlags.ts'
   import { afterLocalLibraryChange } from '../storage/localLibraryChanged.ts'
-  import { deleteAllScores, scoreStore } from '../scores/scoreStore.ts'
+  import { deleteAllScoresOfEveryMode } from '../arcade/scores/arcadeScoreStore.ts' // #160: the arcade scores are cleared too
   import { deleteAllRoamData } from '../roam/appRoam.ts'
   import { applyRoamCacheLimit, currentRoamCacheLimit } from '../roam/appRoamCache.ts'
   import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN, sanitizeRoamCacheLimit } from '../roam/roamCache.ts'
@@ -839,7 +839,7 @@
       case 'skins':
         return deleteAllSkins()
       case 'scores':
-        return withRoamCleared('scores', afterLocalLibraryChange(() => deleteAllScores(scoreStore)))
+        return withRoamCleared('scores', afterLocalLibraryChange(() => deleteAllScoresOfEveryMode()))
       case 'mod-presets':
         return afterModPresetsChange(() => deleteAllModPresets(modPresetStore))
     }

@@ -146,6 +146,14 @@
   import { groupStarPalette, starColour, starColourCss, starTextBand, starTextCss, type GroupStarPalette } from './songSelectStarColour.ts'
   import RulesetIcon, { RULESET_LABEL } from './RulesetIcon.svelte'
   import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
+  // #160: song select in an arcade mode: every source mode listed, osu!-hosted whitelisted mods, arcade score store (design S2).
+  import { playMode } from '../arcade/shell/playModeStore.ts'
+  import { localRanksFor, modRulesetForRow, needsRulesetSwitch, onlineBoardAvailable, panelModsFor, rowModeShown, rowRulesetFilter, scoreStoreOfRecord, startModsFor, starModsFor } from '../arcade/shell/songSelectArcade.ts'
+  import { scoreStoreFor, scoresOfDifficultyFor } from '../arcade/scores/arcadeScoreStore.ts'
+  import { syncActiveModsToArcade } from '../arcade/core/mods.ts'
+  import { isArcadeMode } from '../modes/playMode.ts'
+  import type { ScoreStore } from '../scores/scoreStore.ts'
+  import type { ArcadeModeId } from '../arcade/core/types.ts'
   import Marquee from '../shell/Marquee.svelte'
   import StarCounter from './StarCounter.svelte'
   // 43h：随机选择（页脚 Random、F2 / Shift+F2、35c 的「没有选中项 ⇒ 随机」）共用的状态与取样规则，
@@ -412,6 +420,8 @@
        *  ({archive, mode})` 要用它读谱面自带的自定义打击音样本）。可选是因为这个字段只是给
        *  `Gameplay` 用的旁路数据，不影响本文件自己的任何逻辑。 */
       archive?: BeatmapArchive | null
+      /** #160: play the beatmap in this arcade mode (the toolbar's play mode); absent for official runs. */
+      arcadeMode?: ArcadeModeId
     }) => void
     /** 29 号票：从排行榜标签点开一条历史成绩重放——生谱面 + 原局 `Replay` 一起交给 `App.svelte`，
      *  复用与 `onStart` 完全相同的"选歌页传生谱面、`Gameplay` 按 mods 烤唯一一次"约定
@@ -796,7 +806,7 @@
   let allScores = $state<StoredScoreRecord[]>([])
   /** 43v：难度面板上的本地成绩等级（官方 `PanelLocalRankDisplay`）：每个难度总分最高者的评级。随 `allScores` 变（新打、清空、删除之后 `loadScores()` 重读）；取数规则见 `scores/localRank.ts`。
    *  #13：「按获得评级」分组用同一份（官方 `GetBeatmapInfoGuidToTopRankMapping` 与小牌都是「总分最高的那局」）。 */
-  const localRanks = $derived(localRankIndex(allScores))
+  const localRanks = $derived(localRanksFor($playMode, allScores))
 
   /** 未经"软隐藏"过滤的全量行——只给隐藏 / 恢复的判定用（集合菜单「恢复所有隐藏」是否列出、隐藏后的选中回落），浏览/搜索/排序/分组/点唱机队列
    *  一律走下面过滤过的 `allRows`（验收面 1："隐藏的难度不出现在选歌列表"）。 */
@@ -815,7 +825,7 @@
     // 150：读防抖之后的快照，不读实时的 `scope`——官方 `ScopedBeatmapSet` 的变化也是经 `criteriaChanged` 防抖之后才重新筛选（`FilterControl.cs:281`）。
     if (appliedFilters.scopedSetId !== null) criteria.scopedSetId = appliedFilters.scopedSetId
     // 301：全局模式不走搜索防抖，切换之后这一行马上重算（官方 `FilterControl.cs:306` 的 `Ruleset = ruleset.Value` 也是现取）。
-    return filterRows(allRows, criteria, { favoriteKeys, lastPlayedMap, ruleset: $globalRuleset })
+    return filterRows(allRows, criteria, { favoriteKeys, lastPlayedMap, ruleset: rowRulesetFilter($playMode) })
   })
   /** 43o：R1——排序 × 分组决定「集合面板」还是「每个难度单独成行」（全仓唯一出处 `songSelectCarousel.ts`）。 */
   const setsTogether = $derived(setsGroupedTogether(appliedSortMode, appliedGroupMode))
@@ -2119,7 +2129,7 @@
    *  对所有跟随方重新请求）。`activeMods` 原本就不排序（面板按点击顺序 push），跟随器内部按缩写
    *  排序作缓存键，两边口径一致。22i：设置值一起传，设置一变同样重新请求（官方 `ModSettingChangeTracker`，`:90-97`）。 */
   $effect(() => {
-    starFollower.setMods(activeMods, modSettings)
+    starFollower.setMods(starModsFor($playMode, activeMods), modSettings)
   })
 
   /** 43m-c：楔形的星级订阅跟全局选中（官方 `BeatmapTitleWedge.DifficultyDisplay.cs:214,249-254` 订阅 `Beatmap`）；可见行各自的订阅不变。
@@ -2295,7 +2305,7 @@
     // 切模式与选中同一步落定、不排队：排着的旧模式选中若留到切换之后，`ensureSelectionInRuleset` 会拿它去回落，选中就跑到别处去了。
     // 轮播里只有当前模式的行，用户点的行不会走到切模式这一步。
     let target = mode
-    if (untrack(() => $globalRuleset) !== row.diff.mode) {
+    if (needsRulesetSwitch(untrack(() => $playMode), row.diff.mode)) {
       setGlobalRuleset(row.diff.mode)
       target = 'now'
     }
@@ -2712,12 +2722,26 @@
 
   async function loadScores(): Promise<void> {
     try {
-      allScores = await listAllScores(scoreStore)
+      // #160: scores of the current play mode's store; a read that finishes after a mode switch is dropped.
+      const readFor = untrack(() => $playMode)
+      const loaded = await listAllScores(scoreStoreFor(readFor))
+      if (readFor === untrack(() => $playMode)) allScores = loaded
     } finally {
       // 读失败也不让面板永远停在读取中——错误本身照常抛出（调用方 `void`，成为未处理的 rejection）。
       scoresLoaded = true
     }
   }
+
+  /** #160: switching between official and arcade (or between arcade modes) re-reads the scores of the new mode's store. */
+  let scoresPlayMode = untrack(() => $playMode)
+  $effect(() => {
+    const mode = $playMode
+    untrack(() => {
+      if (mode === scoresPlayMode) return
+      scoresPlayMode = mode
+      loadScores().catch(ignoreReportedStorageFailure)
+    })
+  })
 
   /** 43p（N5）：算选中难度的满连击。换难度 / 换标签时取消在途结果（迟到的结果不写回）。
    *  谱面读不出来（归档缺失）时保持 undefined —— 面板那时不点亮任何一张卡的 COMBO。*/
@@ -2788,7 +2812,7 @@
   /** 排行榜列出的成绩：同 md5、同模式（官方 `LeaderboardManager.cs:74-81`；打在旧版本上的成绩不列出，记录不删）。 */
   const listedScores = $derived.by(() => {
     if (!globalSelected) return []
-    const listed = scoresOfDifficulty(allScores, globalSelected.diff)
+    const listed = scoresOfDifficultyFor($playMode, allScores, globalSelected.diff)
     // 43i（DEBTS D73）：开关打开时按当前 mods 过滤——语义照官方 `LeaderboardManager.cs:178-193`
     // （没选 mod 只留无 mod 成绩；选了 mod 要缩写集合完全相等）。过滤**在排序之前**由消费方完成，
     // 排序/回放语义都不变（见 `filterScoresBySelectedMods`）。开关关着时原样返回。
@@ -2798,7 +2822,7 @@
   // ---- #50 D2：官方榜（范围「全球」）----------------------------------------------------------------------------------
   // 范围下拉只在中转启用（探测成功）时出现；没启用时范围仍是静态的「本地」文字（同 #128 之前）。
   const relayEnabled = $derived($osuAccount.phase !== 'unknown' && $osuAccount.phase !== 'disabled')
-  const onlineScope = $derived(relayEnabled && $leaderboardScope === 'global')
+  const onlineScope = $derived(relayEnabled && $leaderboardScope === 'global' && onlineBoardAvailable($playMode))
   /** 官方 `ScopeDropdown` 的两项（本站只做本地与全球，理由见 `appOsuApi.ts` 的 `leaderboardScope`）。 */
   const SCOPE_OPTIONS: readonly { value: LeaderboardScope; readonly label: string }[] = [
     {
@@ -2875,7 +2899,7 @@
   /** 43r（DEBTS D163）：成绩卡右键菜单的「删除」——只删这一条（官方 `LocalScoreDeleteDialog`，`BeatmapLeaderboardScore.cs:637`）。
    *  与「清空这份难度的全部成绩」是两个操作，都保留。 */
   async function handleDeleteScore(record: StoredScoreRecord): Promise<void> {
-    await deleteScore(scoreStore, record.id)
+    await deleteScore(scoreStoreOfRecord(record), record.id)
     await loadScores()
   }
 
@@ -2937,12 +2961,16 @@
 
   $effect(() => {
     const ruleset = $globalRuleset
-    untrack(() => ensureSelectionInRuleset(ruleset))
+    // #160: no fallback in an arcade mode (every source mode is listed); coming back to an official ruleset re-checks it.
+    const arcade = isArcadeMode($playMode)
+    untrack(() => {
+      if (!arcade) ensureSelectionInRuleset(ruleset)
+    })
   })
 
   /** 301：当前模式一张谱面都没有、库里有别的模式时，无结果占位里给「切换模式」一条（本仓自加）。值是切过去的目标：工具栏次序里第一个有谱面的模式。 */
   const switchModeTarget = $derived.by((): RulesetId | null => {
-    if (allRowsUnfiltered.some((r) => r.diff.mode === $globalRuleset)) return null
+    if (isArcadeMode($playMode) || allRowsUnfiltered.some((r) => r.diff.mode === $globalRuleset)) return null
     return RULESET_IDS.find((m) => allRowsUnfiltered.some((r) => r.diff.mode === m)) ?? null
   })
   function switchToOtherMode(): void {
@@ -3087,12 +3115,12 @@
    *  官方 Options 弹层的条目就是面板菜单的同一个列表（`FooterButtonOptions.Popover.cs:71` → `GetForwardActions(beatmap)`，`SoloSongSelect.cs:88` → `BeatmapClearScoresDialog`，
    *  确认后 `ScoreManager.Delete(beatmapInfo)`，`ScoreManager.cs:183-190`），删该谱面全部成绩，与排行榜当前的 Selected Mods 过滤、排序无关。 */
   function requestClearScores(row: SongSelectRow): void {
-    clearScoreTarget = { version: row.diff.version, ids: scoreIdsOfDifficulty(row.diff) }
+    clearScoreTarget = { version: row.diff.version, ids: scoreIdsOfDifficulty(row.diff), store: scoreStoreFor(untrack(() => $playMode)) }
   }
   /** 「清该难度全部本地成绩」的目标集合——面板右键菜单与 Options 弹层共用的唯一求法（官方 `ScoreManager.Delete(BeatmapInfo)`，`ScoreManager.cs:183-190`）。
    *  与排行榜列出的成绩同一个过滤（`scoresOfDifficulty`），只是不看 Selected Mods。 */
   function scoreIdsOfDifficulty(diff: { beatmapMd5: string; mode: RulesetId }): string[] {
-    return scoresOfDifficulty(allScores, diff).map((score) => score.id)
+    return scoresOfDifficultyFor(untrack(() => $playMode), allScores, diff).map((score) => score.id)
   }
 
   // ---- 35 号票：删除整份谱面集（spec 故事 197：确认对话框 + Delete 键触发） ------------------
@@ -3212,7 +3240,7 @@
     if (!row) return
     watchError = null
     try {
-      const replay = await getReplay(scoreStore, record.id)
+      const replay = await getReplay(scoreStoreOfRecord(record), record.id)
       if (!replay) {
         watchError = t(SongSelectStrings.errorReplayMissing)
         return
@@ -3271,7 +3299,7 @@
           const handle = archive?.difficulties.get(row.diff.difficultyFilename)
           return handle ? await handle.load() : null
         },
-        getReplay: () => getReplay(scoreStore, record.id),
+        getReplay: () => getReplay(scoreStoreOfRecord(record), record.id),
         // #50 D2：官方成绩没有本地回放（官方点开在线成绩是进结算页，`SongSelect.cs:1158-1167`；扩展统计要回放）：详情页走「统计不可用」，没有「回放」钮。
         ...(isOnlineRecord(record) ? { noReplay: 'onlineScore' as const } : {}),
       })
@@ -3335,7 +3363,7 @@
    *  mod 的原始难度**算（`FooterButtonMods.cs:252-254` 传的就是 `BeatmapInfo.Difficulty`，
    *  不是应用 mod 后的值）——`selectedStats` 是应用 mod 后的，不能拿来当输入。 */
   const modsScoreMultiplier = $derived(
-    globalSelected && selectedStats ? scoreMultiplierForMods(globalSelected.diff.mode, globalSelected.diff, activeMods, modSettings) : 1,
+    globalSelected && selectedStats ? scoreMultiplierForMods(modRulesetForRow($playMode, globalSelected.diff.mode), globalSelected.diff, activeMods, modSettings) : 1,
   )
   // mod 面板的两项设置（设置页里改，这里跟随；官方 `SongSelectSettings.cs:30-44`）。设置在挂载前已灌入，进页读一次，之后订阅（见 `arriveAtScreen`）。
   let modHotkeyStyle = $state(getSetting(SETTINGS_SCHEMA.modSelectHotkeyStyle))
@@ -3347,7 +3375,7 @@
   // `xxxForRuleset(mode)` 各自过滤后拼接，`challengeCatalogue.ts` 头注释已经写明这就是它的
   // 设计用法（该文件不拥有 `catalogue.ts`，两份目录并列而不是合并进同一个常量）。
   // 49a：每个模式每一栏的卡片次序照官方该模式的 `GetModsFor`（`panelModsForRuleset`，表在 `src/mods/panelOrder.ts`）；选中列表的整理次序（`panelOrder`）取同一条。
-  const availableMods = $derived<readonly CoreModDef[]>(globalSelected ? panelModsForRuleset(globalSelected.diff.mode) : [...CORE_MODS, ...CHALLENGE_MODS])
+  const availableMods = $derived<readonly CoreModDef[]>(panelModsFor($playMode, globalSelected ? globalSelected.diff.mode : null, [...CORE_MODS, ...CHALLENGE_MODS]))
   const panelOrder = $derived(availableMods.map((m) => m.acronym))
   const filteredModDefs = $derived.by((): readonly CoreModDef[] => {
     const q = modSearchQuery.trim().toLowerCase()
@@ -3356,13 +3384,15 @@
   })
 
   /** 43j：当前难度的模式；还没选中难度时为 `null`。 */
-  const panelMode = $derived(globalSelected ? globalSelected.diff.mode : null)
+  const panelMode = $derived(globalSelected ? modRulesetForRow($playMode, globalSelected.diff.mode) : null)
   /** 301：面板按哪个模式渲染（mod 目录、预览的变速、难度面板）。没有选中项时取全局模式，而不是固定的 osu!：列表是空的，但模式仍是那个模式，
    *  mod 面板与热键要跟着它走（官方 `SongSelect` 的 `Ruleset.Value` 就是这个）。 */
-  const panelRuleset = $derived(panelMode ?? $globalRuleset)
+  const panelRuleset = $derived(panelMode ?? (isArcadeMode($playMode) ? modRulesetForRow($playMode, $globalRuleset) : $globalRuleset))
   /** 22m：选中的难度换到别的模式时，照官方 `OsuGameBase.cs:743-756` 转换选中的 mod（转换规则见 `activeMods.ts`）。 */
   $effect(() => {
-    if (panelMode !== null) syncActiveModsToRuleset(panelMode)
+    // #160: in an arcade mode the selection stays on the osu! host, cut to the arcade whitelist.
+    if (isArcadeMode($playMode)) untrack(() => syncActiveModsToArcade())
+    else if (panelMode !== null) syncActiveModsToRuleset(panelMode)
   })
   /** 43j（故事 188）：官方 `Mods.Value.Any(m => !m.Ranked)`（`FooterButtonMods.cs:231`）/ `ActiveMods.All(m => m.Ranked)`
    *  （`ModSelectFooterContent.cs:135`）。还没选中难度时没有模式可问——退回 osu!（唯一随模式变的 mod 是 mania 的 HR，
@@ -3381,7 +3411,7 @@
    *  未选中难度时没有明确的 mode，只用 22 号票那份——此时面板另一半渲染的 `CHALLENGE_MODS`
    *  互斥关系本就无法生效（AC↔EZ 是否互斥取决于 taiko 与否），选中难度之后会立刻用上正确的组。 */
   function currentExclusionGroups(): readonly (readonly string[])[] {
-    return globalSelected ? [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(globalSelected.diff.mode)] : EXCLUSION_GROUPS
+    return globalSelected ? [...EXCLUSION_GROUPS, ...challengeExclusionGroupsForRuleset(modRulesetForRow($playMode, globalSelected.diff.mode))] : EXCLUSION_GROUPS
   }
 
   function toggleModByAcronym(acronym: string): void {
@@ -3915,7 +3945,7 @@
 
   let fileInput: HTMLInputElement | undefined = $state()
   let directoryInput: HTMLInputElement | undefined = $state()
-  let clearScoreTarget = $state<{ version: string; ids: string[] } | null>(null)
+  let clearScoreTarget = $state<{ version: string; ids: string[]; store: ScoreStore } | null>(null)
 
   /** 43d R6a（第 9 条）：开始条件此前有两份且已经分叉——`startSelected()` 的守卫不看
    *  `deleteTarget`/`clearScoreTarget`，而 logo 的 `disabled` 看。对话框开着时点 logo 走
@@ -4334,7 +4364,7 @@
   const footerStar = $derived(globalSelected ? liveStarRating(globalSelected) : null)
   const footerBpm = $derived(selectedDetails?.bpmCommon != null ? roundBpm(selectedDetails.bpmCommon, clockRateForMods(activeMods)) : null)
   const footerAttributes = $derived(
-    globalSelected && selectedStats ? songSelectDisplayAttributes(globalSelected.diff.mode, globalSelected.diff, selectedStats, activeMods) : [],
+    globalSelected && selectedStats ? songSelectDisplayAttributes(modRulesetForRow($playMode, globalSelected.diff.mode), globalSelected.diff, selectedStats, activeMods) : [],
   )
 
   /** 逐列进出场的计划：一个 mod 类型 = 一列（套法见规则表）。只数有可见卡片的列。 */
@@ -4494,7 +4524,7 @@
     const target = clearScoreTarget
     clearScoreTarget = null
     if (!target) return
-    await deleteScores(scoreStore, target.ids)
+    await deleteScores(target.store, target.ids)
     await loadScores()
   }
 
@@ -4951,6 +4981,7 @@
     if (imported.length === 0) return false
     const current = untrack(() => $globalRuleset)
     // 看全部新集合（301 第二轮 item 3）：一批里只要有一张是当前模式的，就不落选中、也不切模式（`presentImportedRuleset` 同样看全部新集合）。
+    if (isArcadeMode(untrack(() => $playMode))) return false // #160: every source mode is listed in an arcade mode, nothing to present across modes
     if (imported.some((o) => allRows.some((r) => r.set.id === o.id && r.diff.mode === current))) return false
     const row = presentRowForSet(imported[0].id)
     if (row === null) return false
@@ -4964,7 +4995,7 @@
     const imported = new Set<string>()
     for (const o of outcomes) if (o.kind === 'imported' || o.kind === 'replaced') imported.add(o.id)
     const modes = new Set(flattenLibrary(sets).filter((r) => imported.has(r.set.id)).map((r) => r.diff.mode))
-    if (modes.size === 0 || modes.has($globalRuleset)) return
+    if (isArcadeMode($playMode) || modes.size === 0 || modes.has($globalRuleset)) return // #160: every source mode is listed in an arcade mode
     const target = RULESET_IDS.find((m) => modes.has(m))
     if (target !== undefined) setGlobalRuleset(target)
   }
@@ -5096,10 +5127,12 @@
       const beatmap = rawBeatmap
       // 22m：开局前先把选中的 mod 转到这份难度的模式（官方 `OsuGameBase.cs:743-756`）。`$effect` 要等组件渲染之后才跑，
       // 这里必须同步，否则下面的 `clockRateForMods` 与 `onStart` 读到的还是转换前的 mod。
-      syncActiveModsToRuleset(diff.mode)
-      let startMods: readonly string[] = activeMods
+      const startPlayMode = untrack(() => $playMode)
+      if (isArcadeMode(startPlayMode)) syncActiveModsToArcade()
+      else syncActiveModsToRuleset(diff.mode)
+      let startMods: readonly string[] = startModsFor(startPlayMode, activeMods)
       if (ctrlStart) {
-        const withAutoplay = withAutoplayMod(diff.mode, activeMods)
+        const withAutoplay = withAutoplayMod(modRulesetForRow(startPlayMode, diff.mode), startMods)
         if (withAutoplay === null) {
           // 官方 `NotificationsStrings.NoAutoplayMod`（`NotificationsStrings.cs:45`）；四个模式都有 Autoplay，这一支只在目录里没有 AT 时才走。
           pushInfo(t(SongSelectStrings.noAutoplayMod))
@@ -5164,6 +5197,7 @@
         // 第四修复轮第 0 步：`archive` 在本函数前面已经 `loadArchive(setId)` 过——见 `onStart`
         // prop 头注释。
         archive,
+        ...(isArcadeMode(startPlayMode) ? { arcadeMode: startPlayMode } : {}),
       })
     } finally {
       starting = false
@@ -5503,7 +5537,7 @@
                   <!-- 43p 返工：顺序照官方——`leaderboardControls` 的三个子项（Selected Mods、排序、范围）都是右锚点，
                        framework FillFlowContainer 对右锚点子项从右向左排，所以自左向右是 范围 / 排序 / Selected Mods
                        （`BeatmapDetailsArea.Header.cs:64-102`，三个子项在 `:75,85,93`；framework `FillFlowContainer.cs:20,273-278`；leader 2026-10-14 核过）。 -->
-                  {#if relayEnabled}
+                  {#if relayEnabled && onlineBoardAvailable($playMode)}
                     <!-- #50 D2：官方 `ScopeDropdown`（`BeatmapDetailsArea.Header.cs:93-100`，`ShearedDropdown<BeatmapLeaderboardScope>`，宽 0.4）。只有本地 / 全球两项。 -->
                     <div class="ss-ranking-scope ss-ranking-scope-dd">
                       <Dropdown variant="sheared" caption={t(ScoresStrings.scopeCaption)} label={t(ScoresStrings.scopeLabel)} testid="ranking-scope-dropdown" unit="var(--ss-u)" value={$leaderboardScope} options={SCOPE_OPTIONS} onchange={selectScope} />
@@ -5755,7 +5789,7 @@
                 {@const first = item.rows[0]!}
                 {@const meta = setMetadataOf(first)}
                 {@const spread = setSpread(
-                  first.set.sets.filter((d) => d.mode === $globalRuleset).map((d) => ({ key: diffKeyOf({ set: first.set, diff: d }), mode: d.mode, star: d.starRating })),
+                  first.set.sets.filter((d) => rowModeShown($playMode, d.mode)).map((d) => ({ key: diffKeyOf({ set: first.set, diff: d }), mode: d.mode, star: d.starRating })),
                   new Set(item.rows.map((r) => diffKeyOf(r))),
                 )}
                 {@const spreadOn = spread.shown && setSpreadEnabled({ expanded: open, scoped: scope !== null })}

@@ -81,3 +81,21 @@ test('scoreStoreFor: the four official modes use the official store, the four ar
   assert.notEqual(arcadeScoreStore.records, scoreStore.records)
   assert.notEqual(arcadeScoreStore.replays, scoreStore.replays)
 })
+
+test('#160 S2: "delete all scores" empties both stores', async () => {
+  const { deleteAllScoresOfEveryMode } = await import('./arcadeScoreStore.ts')
+  const s = stores()
+  await saveScore(s.official, input({}))
+  await saveScore(s.arcade, input({ arcade: 'trace' }))
+  assert.equal(await deleteAllScoresOfEveryMode(s), true)
+  assert.deepEqual(await listAllScores(s.official), [])
+  assert.deepEqual(await listAllScores(s.arcade), [])
+  assert.equal(await deleteAllScoresOfEveryMode(s), false)
+})
+
+test('#160 S2: an arcade record carries `arcade`, an official one never does', async () => {
+  const { arcadeFieldOf } = await import('./arcadeScoreStore.ts')
+  assert.deepEqual(arcadeFieldOf('dash'), { arcade: 'dash' })
+  assert.deepEqual(arcadeFieldOf('osu'), {})
+  assert.equal('arcade' in arcadeFieldOf('mania'), false)
+})

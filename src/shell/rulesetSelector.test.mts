@@ -16,8 +16,16 @@ test('Ctrl+1..4 对应第 1..4 个模式（官方 AvailableRulesets 的次序）
   assert.deepEqual(rulesetHotkey('Digit4'), { mode: 'mania' })
 })
 
-test('Ctrl+5..9 也是这组键：按了但没有对应模式，官方仍吞掉这个键（ToolbarRulesetSelector.cs:164-167 的 return true）', () => {
-  for (const code of ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9']) assert.deepEqual(rulesetHotkey(code), { mode: null })
+test('Ctrl+9 也是这组键：按了但没有对应模式，官方仍吞掉这个键（ToolbarRulesetSelector.cs:164-167 的 return true）', () => {
+  assert.deepEqual(rulesetHotkey('Digit9'), { mode: null })
+})
+
+test('#160: Ctrl+5..8 select the arcade modes in switcher order; unshipped ones are swallowed like an empty slot', () => {
+  assert.deepEqual(rulesetHotkey('Digit5'), { mode: 'trace' })
+  assert.deepEqual(rulesetHotkey('Digit6'), { mode: 'dash' })
+  assert.deepEqual(rulesetHotkey('Digit7'), { mode: null }, 'scanline is not shipped yet')
+  assert.deepEqual(rulesetHotkey('Digit8'), { mode: null }, 'bounce is not shipped yet')
+  assert.equal(rulesetHotkey('Digit5', { altGraph: true }), null)
 })
 
 test('不是顶排数字键的按键不属于这组（小键盘、字母、0 都不算）', () => {

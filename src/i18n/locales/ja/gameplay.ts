@@ -31,5 +31,6 @@ export default {
   'gameplay.break.grade': 'ランク',
 
   'gameplay.errors.replay_mode_mismatch': 'replay.mode ({replayMode}) と beatmap.general.mode ({beatmapMode}) が一致しません',
+  'gameplay.errors.replay_converter_mismatch': 'この {mode} のリプレイは変換バージョン {recorded} で記録されました。現在のバージョンは {current} のため再生できません。',
   'gameplay.errors.time_stretch_worker': 'タイムストレッチ worker でエラーが発生しました：{detail}',
 } satisfies TranslationTable

@@ -10,6 +10,8 @@ import type { RulesetId } from '../../beatmap/types.ts'
 import { ScoreRank, adjustRankForSilverMods, hasSilverRankMod } from '../../scoring/rank.ts'
 import type { AccuracyCutoffs } from '../../scoring/scoreProcessor.ts'
 import { scoresOfDifficulty } from '../../scores/scoresOfDifficulty.ts'
+import { isArcadeMode, type PlayModeId } from '../../modes/playMode.ts'
+import { arcadeScoresOfDifficulty } from '../../arcade/scores/arcadeScoreStore.ts'
 import type { StoredScoreRecord } from '../../scores/types.ts'
 import { computeRankDisplay, rankLetter } from '../resultsRank.ts'
 
@@ -141,11 +143,13 @@ function byBest(a: { totalScore: number; playedAt: number }, b: { totalScore: nu
  */
 export function buildScoreContext(
   all: readonly StoredScoreRecord[],
-  target: { readonly beatmapMd5: string; readonly mode: RulesetId },
+  /** #160: `mode` is the play mode; an arcade run is matched by its arcade id (`all` then comes from the arcade store). */
+  target: { readonly beatmapMd5: string; readonly mode: PlayModeId },
   current: CurrentScore,
   limit = 3,
 ): ScoreContext {
-  const others = scoresOfDifficulty(all, target).filter((r) => current.playedAt === undefined || r.playedAt !== current.playedAt)
+  const listed = isArcadeMode(target.mode) ? arcadeScoresOfDifficulty(all, { beatmapMd5: target.beatmapMd5, arcade: target.mode }) : scoresOfDifficulty(all, { beatmapMd5: target.beatmapMd5, mode: target.mode })
+  const others = listed.filter((r) => current.playedAt === undefined || r.playedAt !== current.playedAt)
   const sorted = [...others].sort(byBest)
   const rows = sorted.slice(0, limit).map((r): HistoryRow => {
     const silver = hasSilverRankMod(r.mods)

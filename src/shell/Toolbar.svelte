@@ -38,7 +38,7 @@
   import { audioManager } from '../audio/AudioManager.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import type { RulesetId } from '../beatmap/types.ts'
-  import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
+  import { globalRuleset, RULESET_IDS } from '../modes/globalRuleset.ts'
   import RulesetIcon from '../screens/RulesetIcon.svelte'
   import { RULESET_DESCRIPTION, rulesetHotkey, rulesetLineLeftPx } from './rulesetSelector.ts'
   import { screenUnits } from '../design/screenUnits.ts'
@@ -56,6 +56,14 @@
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
   import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  // #160: the arcade group after the official modes (design section 8), and the collapsed mode menu on phone portrait.
+  import PlayModeIcon from '../arcade/shell/PlayModeIcon.svelte'
+  import { globalArcadeMode, playMode, selectArcadeMode, selectOfficialRuleset, selectPlayMode } from '../arcade/shell/playModeStore.ts'
+  import { playModeLabel } from '../arcade/shell/playModeLabel.ts'
+  import { availableArcadeModes } from '../arcade/registry.ts'
+  import { isArcadeMode, type PlayModeId } from '../modes/playMode.ts'
+  import type { ArcadeModeId } from '../arcade/core/types.ts'
+  import { ArcadeStrings } from '../i18n/strings/arcade.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -205,6 +213,69 @@
     if (rulesetLineEl) untrack(() => moveRulesetLine(mode, true))
   })
 
+  // #160: arcade group (design section 8). Shipped modes only, in switcher order; its own line, positioned like the official one.
+  // While an arcade mode is active the official line fades out and the arcade line shows; the official line keeps its position
+  // (`globalRuleset` stays the official ruleset underneath), so coming back is one fade.
+  const arcadeIds: readonly ArcadeModeId[] = availableArcadeModes()
+  const arcadeActive = $derived(isArcadeMode($playMode))
+  let arcadeLineEl: HTMLElement | null = $state(null)
+  let arcadeLineShownAt: ArcadeModeId | null = null
+
+  function moveArcadeLine(mode: ArcadeModeId | null, animate: boolean): void {
+    if (!arcadeLineEl || mode === null) return
+    const s1 = screenUnits(window.innerWidth, window.innerHeight).s1
+    const to = `${rulesetLineLeftPx(arcadeIds.indexOf(mode), s1)}px 0`
+    // Slides only between two arcade modes; appearing from the official group is a fade in place.
+    if (animate && arcadeLineShownAt !== null) void tweenTo(arcadeLineEl, 'translate', to, 500, outElasticQuarter)
+    else setProp(arcadeLineEl, 'translate', to)
+    arcadeLineShownAt = mode
+  }
+
+  $effect(() => {
+    const mode = $globalArcadeMode
+    const el = arcadeLineEl
+    untrack(() => {
+      if (mode === null) arcadeLineShownAt = null
+      else if (el) moveArcadeLine(mode, true)
+    })
+  })
+
+  // #160: phone portrait has no room for every mode button (390 px already held nine at about 43 px each, #159), so the mode
+  // area collapses into one button with the current mode's icon; it opens a menu with both groups, every item at least 44 px tall.
+  const modesCollapsed = $derived($phoneLayout === 'portrait')
+  let modeMenuOpen = $state(false)
+  let modeMenuEl: HTMLDivElement | null = $state(null)
+  let modeMenuButtonEl: HTMLButtonElement | null = $state(null)
+  let modeMenuLeft = $state(0)
+  $effect(() => {
+    if (!modesCollapsed || rulesetDisabled || hidden) untrack(() => (modeMenuOpen = false))
+  })
+  $effect(() => {
+    if (!modeMenuOpen) return
+    const outside = (e: PointerEvent): void => {
+      const target = e.target as Node | null
+      if (target && (modeMenuEl?.contains(target) || modeMenuButtonEl?.contains(target))) return
+      modeMenuOpen = false
+    }
+    const escape = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      modeMenuOpen = false
+      modeMenuButtonEl?.focus()
+    }
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  })
+  function pickFromModeMenu(mode: PlayModeId): void {
+    selectPlayMode(mode)
+    modeMenuOpen = false
+  }
+
   onMount(() => {
     const unsubSound = subscribeRulesetSwitchSound(() => {
       uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' })
@@ -217,9 +288,12 @@
       const hit = rulesetHotkey(e.code, { altKey: e.altKey, altGraph: e.getModifierState('AltGraph'), composing: e.isComposing })
       if (hit === null) return
       e.preventDefault()
-      if (hit.mode !== null) setGlobalRuleset(hit.mode)
+      if (hit.mode !== null) selectPlayMode(hit.mode) // #160: Ctrl+5-8 reach the arcade group
     }
-    const handleRulesetResize = (): void => moveRulesetLine($globalRuleset, false)
+    const handleRulesetResize = (): void => {
+      moveRulesetLine($globalRuleset, false)
+      moveArcadeLine($globalArcadeMode, false)
+    }
     window.addEventListener('keydown', handleRulesetHotkey)
     window.addEventListener('resize', handleRulesetResize)
     return () => {
@@ -688,17 +762,17 @@
           <button
             type="button"
             class="toolbar-btn ruleset-btn"
-            class:is-active={$globalRuleset === mode}
+            class:is-active={$playMode === mode}
             onclick={(e) => {
               flash(e.currentTarget)
-              setGlobalRuleset(mode)
+              selectOfficialRuleset(mode)
             }}
             onmousedown={(e) => e.preventDefault()}
             onpointerenter={hoverIn}
             onpointerleave={hoverOut}
             use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
             tabindex="-1"
-            aria-pressed={$globalRuleset === mode}
+            aria-pressed={$playMode === mode}
             aria-describedby="toolbar-tooltip-ruleset-{mode}"
             disabled={rulesetDisabled}
             data-testid="toolbar-ruleset-{mode}"
@@ -714,7 +788,70 @@
           )}
         </div>
       {/each}
-      <span class="ruleset-line" bind:this={rulesetLineEl} aria-hidden="true"></span>
+      <span class="ruleset-line" class:is-faded={arcadeActive} bind:this={rulesetLineEl} aria-hidden="true"></span>
+    </div>
+
+    <!-- #160: arcade group after the official modes, with a divider and its own line (design section 8). Same button look and
+         behaviour as the official buttons (hover sound only, no focus kept, not in the Tab order); shipped modes only. -->
+    {#if arcadeIds.length > 0}
+      <span class="mode-group-divider" aria-hidden="true"></span>
+      <div
+        class="toolbar-group ruleset-selector arcade-selector"
+        class:is-disabled={rulesetDisabled}
+        data-testid="toolbar-arcade"
+        role="group"
+        aria-label={t(ArcadeStrings.groupLabel)}
+      >
+        {#each arcadeIds as mode (mode)}
+          <div class="toolbar-item">
+            <button
+              type="button"
+              class="toolbar-btn ruleset-btn"
+              class:is-active={$playMode === mode}
+              onclick={(e) => {
+                flash(e.currentTarget)
+                selectArcadeMode(mode)
+              }}
+              onmousedown={(e) => e.preventDefault()}
+              onpointerenter={hoverIn}
+              onpointerleave={hoverOut}
+              use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
+              tabindex="-1"
+              aria-pressed={$playMode === mode}
+              aria-describedby="toolbar-tooltip-ruleset-{mode}"
+              disabled={rulesetDisabled}
+              data-testid="toolbar-ruleset-{mode}"
+              data-mode={mode}
+              >{@render layers(false, false)}<span class="ruleset-icon-wrap"><PlayModeIcon {mode} /></span></button
+            >
+            {@render tooltip(`toolbar-tooltip-ruleset-${mode}`, playModeLabel(mode), t(ArcadeStrings.tooltipSub), [], false)}
+          </div>
+        {/each}
+        <span class="ruleset-line" class:is-faded={!arcadeActive} bind:this={arcadeLineEl} aria-hidden="true"></span>
+      </div>
+    {/if}
+
+    <!-- #160: phone portrait collapses both groups into this one button (current mode icon) and a menu with both groups. -->
+    <div class="toolbar-item mode-menu-item">
+      <button
+        type="button"
+        class="toolbar-btn ruleset-btn mode-menu-btn"
+        class:is-disabled={rulesetDisabled}
+        bind:this={modeMenuButtonEl}
+        onclick={(e) => {
+          flash(e.currentTarget)
+          modeMenuLeft = e.currentTarget.getBoundingClientRect().left
+          modeMenuOpen = !modeMenuOpen
+        }}
+        use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
+        aria-label={t(ArcadeStrings.modeMenuButton, { mode: playModeLabel($playMode) })}
+        aria-haspopup="menu"
+        aria-expanded={modeMenuOpen}
+        disabled={rulesetDisabled}
+        data-testid="toolbar-mode-menu"
+        data-mode={$playMode}
+        >{@render layers(true, modeMenuOpen)}<span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span></button
+      >
     </div>
 
     <div class="toolbar-spacer"></div>
@@ -832,6 +969,34 @@
     </div>
   </div>
 </div>
+
+{#if modeMenuOpen}
+  <!-- #160: the collapsed phone-portrait mode menu: official modes, then the arcade group; every item is at least 44 px tall. -->
+  <div class="mode-menu" role="menu" aria-label={t(ShellStrings.toolbarRulesetsLabel)} data-testid="toolbar-mode-menu-list" style:left="{modeMenuLeft}px" bind:this={modeMenuEl}>
+    {#each [{ label: t(ArcadeStrings.officialGroupLabel), ids: RULESET_IDS as readonly PlayModeId[] }, { label: t(ArcadeStrings.groupLabel), ids: arcadeIds as readonly PlayModeId[] }] as group (group.label)}
+      {#if group.ids.length > 0}
+        <div class="mode-menu-group" role="group" aria-label={group.label}>
+          <span class="mode-menu-caption" aria-hidden="true">{group.label}</span>
+          {#each group.ids as mode (mode)}
+            <button
+              type="button"
+              class="mode-menu-option"
+              class:is-active={$playMode === mode}
+              role="menuitemradio"
+              aria-checked={$playMode === mode}
+              onclick={() => pickFromModeMenu(mode)}
+              data-testid="toolbar-mode-option-{mode}"
+              data-mode={mode}
+            >
+              <span class="mode-menu-icon" aria-hidden="true"><PlayModeIcon {mode} /></span>
+              <span class="mode-menu-label">{playModeLabel(mode)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+{/if}
 
 <JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 <BeatmapListingOverlay open={listingOpen} onClose={() => setListingOpen(false)} />
@@ -1164,7 +1329,8 @@
 
   /* #159 触屏点按目标（`data-touch`，`shell/phoneLayout.ts` 的 `touchTargets`）：每个按钮的可点区域不小于 44 × 44 CSS px，工具栏的观感高度不变（官方 40 单位，手机上约 33 px）。
    * 宽：按钮本身不窄于 44 px。高：`::after` 从按钮顶往下铺到 44 px，伸出工具栏下沿的那一截（约 11 px）也归这个按钮（压在屏幕内容之上，偏离登记见 `PRODUCT.md`）。
-   * 竖屏 390 宽放不下九个 44 px：按钮一律等宽 = min(44 px, 视口宽 / 按钮数)，中间的空当收为 0（按钮数 9；有用户按钮时 10）。 */
+   * 竖屏 390 宽放不下九个 44 px：按钮一律等宽 = min(44 px, 视口宽 / 按钮数)，中间的空当收为 0（按钮数 9；有用户按钮时 10）。
+   * #160: phone portrait collapses the mode buttons into one menu button, so the count is 6 (7 with the user button) and every button gets the full 44 px. */
   .toolbar[data-touch] .toolbar-btn {
     min-width: 44px;
   }
@@ -1177,11 +1343,11 @@
     height: max(100%, 44px);
   }
   .toolbar[data-touch][data-phone-layout='portrait'] {
-    --toolbar-touch-count: 9;
+    --toolbar-touch-count: 6;
     --toolbar-touch-w: min(44px, calc(100vw / var(--toolbar-touch-count)));
   }
   .toolbar[data-touch][data-phone-layout='portrait']:has(.user-btn) {
-    --toolbar-touch-count: 10;
+    --toolbar-touch-count: 7;
   }
   .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-btn {
     min-width: var(--toolbar-touch-w);
@@ -1191,5 +1357,115 @@
   }
   .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-spacer {
     flex: 0 0 0;
+  }
+
+  /* #160: arcade group (design section 8). A thin divider between the groups; each group has its own line, the inactive group's
+   * line fades out (the official one keeps its place, so returning to it is a fade, not a slide across). */
+  .ruleset-line {
+    transition: opacity 200ms;
+  }
+  .ruleset-line.is-faded {
+    opacity: 0;
+  }
+  .mode-group-divider {
+    align-self: center;
+    flex: none;
+    width: 1px;
+    height: calc(var(--s1) * 18);
+    margin-inline: calc(var(--s1) * 6);
+    background: var(--border-default);
+  }
+
+  /* #160: phone portrait collapses both mode groups into the menu button (the menu lists both groups). */
+  .mode-menu-item {
+    display: none;
+  }
+  .toolbar[data-phone-layout='portrait'] .mode-menu-item {
+    display: flex;
+  }
+  .toolbar[data-phone-layout='portrait'] .ruleset-selector,
+  .toolbar[data-phone-layout='portrait'] .mode-group-divider {
+    display: none;
+  }
+  .mode-menu-btn.is-disabled {
+    filter: brightness(0.5);
+  }
+
+  .mode-menu {
+    position: fixed;
+    top: calc(var(--safe-top) + max(var(--toolbar-height), 44px) + 0.25rem);
+    z-index: 51;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 13rem;
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 1rem);
+    padding: 0.375rem;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-lg);
+    animation: mode-menu-in 200ms var(--ease-out-quint) both;
+  }
+  .mode-menu-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .mode-menu-group + .mode-menu-group {
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--border-default);
+  }
+  .mode-menu-caption {
+    padding: 0.25rem 0.75rem 0.125rem;
+    color: var(--text-tertiary);
+    font-size: var(--font-size-caption2);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .mode-menu-option {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-body);
+    text-align: left;
+    cursor: pointer;
+  }
+  .mode-menu-option:hover,
+  .mode-menu-option:focus-visible {
+    background: rgb(255 255 255 / 0.08);
+  }
+  .mode-menu-option.is-active {
+    color: var(--accent);
+  }
+  .mode-menu-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  .mode-menu-icon :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+  @keyframes mode-menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(-0.25rem);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mode-menu {
+      animation: none;
+    }
   }
 </style>

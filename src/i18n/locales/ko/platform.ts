@@ -8,6 +8,7 @@ export default {
   'platform.mode_fit.portrait_only': '{mode} 모드는 세로 화면에서만 플레이할 수 있습니다. 기기를 세로로 돌려 주세요.',
   'platform.mode_fit.needs_keyboard': '{mode} 모드는 아직 터치 입력을 지원하지 않습니다. 키보드를 연결해 플레이해 주세요.',
   'platform.mode_fit.dismiss': '닫기',
+  'platform.mode_fit.desktop_framed': '{mode}는 세로 화면 터치용으로 만든 모드입니다. 여기서는 세로 틀 안에서 플레이합니다: {keys}로 탭하세요.',
 
   'platform.settings.touch_performance': '터치 기기에서 부드러움 우선',
   'platform.settings.touch_performance_note': '렌더링 해상도를 최대 2배로 제한하고 스토리보드 영상을 재생하지 않아 60fps를 유지합니다.',

@@ -31,5 +31,6 @@ export default {
   'gameplay.break.grade': '评级',
 
   'gameplay.errors.replay_mode_mismatch': 'replay.mode ({replayMode}) 与 beatmap.general.mode ({beatmapMode}) 不一致',
+  'gameplay.errors.replay_converter_mismatch': '这份 {mode} 回放录制时的转谱版本是 {recorded}，当前版本是 {current}，无法回放。',
   'gameplay.errors.time_stretch_worker': '时间伸缩的 worker 出错：{detail}',
 } satisfies TranslationTable
