@@ -109,8 +109,8 @@ test('pre-display and feedback follow the judge state: fade-in over half a beat,
   assert.equal(ruleset.laneObjects[0]!.headResult, HitResult.Great)
   renderer.render(ruleset, first.time + 60)
   const bursts = visible(effects)
-  assert.ok(bursts.length >= 1)
-  assert.ok(bursts.some((g) => (g as Graphics).tint === SCANLINE_PALETTE.great))
+  assert.ok(bursts.length >= 3, 'flash, ring and spark')
+  assert.ok(bursts.every((g) => (g as Graphics).tint !== SCANLINE_PALETTE.miss))
   // Let the second click pass: a red cross.
   const second = ruleset.scanObjects[1]!
   ruleset.advance(second.time + 200)

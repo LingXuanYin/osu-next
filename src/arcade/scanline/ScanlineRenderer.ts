@@ -60,6 +60,7 @@ const HALO_RADIUS = 0.075
 
 export const HIT_BURST_MS = 240
 const SPARK_MS = 160
+const FLASH_MS = 110
 export const MISS_FADE_MS = 320
 const MISS_MARK_MS = 380
 const LINE_FLASH_MS = 160
@@ -79,23 +80,37 @@ function easeOutCubic(p: number): number {
   return 1 - q * q * q
 }
 
-/** Unit shapes (radius / size 1, white: tinted per frame). Built once per renderer. */
-function buildShapes(): Record<'disc' | 'ring' | 'thinRing' | 'diamond' | 'diamondRing' | 'rect' | 'cross' | 'spark', GraphicsContext> {
-  const diamond = [0, -1, 1, 0, 0, 1, -1, 0]
+/** Radius the round shapes are built at: circles are tessellated for this size, so scaled-up rings stay round. A shape
+ *  of radius r is drawn with scale `r / SHAPE_UNIT`. */
+const SHAPE_UNIT = 64
+
+/** Unit shapes (radius `SHAPE_UNIT`, white: tinted per frame; `rect` is 1 x 1). Built once per renderer. */
+function buildShapes(): Record<'disc' | 'ring' | 'thinRing' | 'diamond' | 'rect' | 'cross' | 'spark', GraphicsContext> {
+  const U = SHAPE_UNIT
+  const scaled = (points: readonly number[]): number[] => points.map((v) => v * U)
   return {
-    disc: new GraphicsContext().circle(0, 0, 1).fill(0xffffff),
-    ring: new GraphicsContext().circle(0, 0, 1).stroke({ width: 0.16, color: 0xffffff }),
-    thinRing: new GraphicsContext().circle(0, 0, 1).stroke({ width: 0.07, color: 0xffffff }),
-    diamond: new GraphicsContext().poly(diamond).fill(0xffffff),
-    diamondRing: new GraphicsContext().poly(diamond).stroke({ width: 0.18, color: 0xffffff, join: 'miter' }),
+    disc: new GraphicsContext().circle(0, 0, U).fill(0xffffff),
+    ring: new GraphicsContext().circle(0, 0, U).stroke({ width: 0.16 * U, color: 0xffffff }),
+    thinRing: new GraphicsContext().circle(0, 0, U).stroke({ width: 0.07 * U, color: 0xffffff }),
+    diamond: new GraphicsContext().poly(scaled([0, -1, 1, 0, 0, 1, -1, 0])).fill(0xffffff),
     rect: new GraphicsContext().rect(0, 0, 1, 1).fill(0xffffff),
     cross: new GraphicsContext()
-      .poly([-1, -0.78, -0.78, -1, 1, 0.78, 0.78, 1])
+      .poly(scaled([-1, -0.78, -0.78, -1, 1, 0.78, 0.78, 1]))
       .fill(0xffffff)
-      .poly([1, -0.78, 0.78, -1, -1, 0.78, -0.78, 1])
+      .poly(scaled([1, -0.78, 0.78, -1, -1, 0.78, -0.78, 1]))
       .fill(0xffffff),
-    spark: new GraphicsContext().poly([0, -1, 0.22, -0.22, 1, 0, 0.22, 0.22, 0, 1, -0.22, 0.22, -1, 0, -0.22, -0.22]).fill(0xffffff),
+    spark: new GraphicsContext().poly(scaled([0, -1, 0.22, -0.22, 1, 0, 0.22, 0.22, 0, 1, -0.22, 0.22, -1, 0, -0.22, -0.22])).fill(0xffffff),
   }
+}
+
+/** Sets a round shape's radius (`SHAPE_UNIT` geometry). */
+function setRadius(g: Graphics, r: number): void {
+  g.scale.set(r / SHAPE_UNIT)
+}
+
+function mixColour(a: number, b: number, f: number): number {
+  const ch = (shift: number): number => Math.round(((a >> shift) & 0xff) * (1 - f) + ((b >> shift) & 0xff) * f)
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
 /** Pooled `Graphics` sharing one context. `begin()` each frame, `next()` per use, `end()` hides the unused rest. */
@@ -169,6 +184,7 @@ export class ScanlineRenderer implements ArcadeRenderer {
   private readonly dragBodies: Pool
   private readonly cores: Pool
   private readonly bursts: Pool
+  private readonly flashes: Pool
   private readonly sparks: Pool
   private readonly crosses: Pool
   private readonly halo: Graphics
@@ -198,11 +214,16 @@ export class ScanlineRenderer implements ArcadeRenderer {
     this.holdBodies = new Pool(this.headLayer, this.shapes.disc)
     this.dragBodies = new Pool(this.headLayer, this.shapes.diamond)
     this.cores = new Pool(this.headLayer, this.shapes.ring)
+    this.flashes = new Pool(this.effectLayer, this.shapes.disc)
     this.bursts = new Pool(this.effectLayer, this.shapes.ring)
     this.sparks = new Pool(this.effectLayer, this.shapes.spark)
     this.crosses = new Pool(this.effectLayer, this.shapes.cross)
     this.halo = new Graphics({ context: this.shapes.thinRing, label: 'scanline-halo' })
     this.lineRoot.addChild(this.lineGlow, this.lineCore)
+    // Light adds up on the dark field: the glow, the afterglow and the hit feedback blend additively.
+    this.lineGlow.blendMode = 'add'
+    this.trail.blendMode = 'add'
+    this.effectLayer.blendMode = 'add'
     this.objectLayer.addChild(this.ribbonLayer, this.chainLayer, this.nodeLayer, this.headLayer)
     this.root.addChild(this.backdrop, this.tickLayer, this.trail, this.objectLayer, this.lineRoot, this.effectLayer, this.halo, this.frameEdge)
     playfieldRoot.addChild(this.root)
@@ -320,7 +341,7 @@ export class ScanlineRenderer implements ArcadeRenderer {
     const X = (x: number): number => b.x + x * b.width
     const Y = (y: number): number => b.y + y * b.height
 
-    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.bursts, this.sparks, this.crosses]) pool.begin()
+    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.flashes, this.bursts, this.sparks, this.crosses]) pool.begin()
     this.drawnHeads.length = 0
 
     // ---- the line ----
@@ -362,24 +383,24 @@ export class ScanlineRenderer implements ArcadeRenderer {
         const remaining = clamp01((o.time - t) / o.preemptMs)
         const ring = this.approaches.next()
         ring.position.set(hx, hy)
-        ring.scale.set(radius * (1 + 1.6 * remaining))
+        setRadius(ring, radius * (1 + 1.6 * remaining))
         ring.tint = colour
         ring.alpha = appear * 0.85
         const body = (o.kind === 'click' ? this.clickBodies : o.kind === 'hold' ? this.holdBodies : this.dragBodies).next()
         body.position.set(hx, hy)
-        body.scale.set(o.kind === 'drag' ? radius * 1.15 : radius)
+        setRadius(body, o.kind === 'drag' ? radius * 1.15 : radius)
         body.tint = colour
         body.alpha = appear
         const core = this.cores.next()
         core.position.set(hx, hy)
-        core.scale.set(radius * 0.55)
+        setRadius(core, radius * 0.55)
         core.tint = SCANLINE_PALETTE.lineCore
         core.alpha = appear
         this.drawnHeads.push({ index: i, g: body })
       } else if (headMs !== null) {
         if (isHit(head)) {
           if (head === HitResult.Great) lastGreatMs = Math.max(lastGreatMs, headMs)
-          this.burst(hx, hy, radius, t - headMs, head === HitResult.Great ? SCANLINE_PALETTE.great : SCANLINE_PALETTE.ok)
+          this.burst(hx, hy, radius, t - headMs, head === HitResult.Great ? mixColour(colour, 0xffffff, 0.45) : SCANLINE_PALETTE.ok)
         } else {
           this.missed(o.kind === 'click' ? this.clickBodies : o.kind === 'hold' ? this.holdBodies : this.dragBodies, hx, hy, radius, t - headMs, u)
         }
@@ -394,12 +415,12 @@ export class ScanlineRenderer implements ArcadeRenderer {
     this.halo.visible = held
     if (held) {
       this.halo.position.set(X(livePosition.x), Y(livePosition.y))
-      this.halo.scale.set(HALO_RADIUS * u)
+      setRadius(this.halo, HALO_RADIUS * u)
       this.halo.tint = SCANLINE_PALETTE.lineCore
       this.halo.alpha = 0.75
     }
 
-    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.bursts, this.sparks, this.crosses]) pool.end()
+    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.flashes, this.bursts, this.sparks, this.crosses]) pool.end()
   }
 
   dispose(): void {
@@ -407,7 +428,7 @@ export class ScanlineRenderer implements ArcadeRenderer {
     this.lastRuleset = null
     for (const chain of this.chains.values()) chain.destroy()
     this.chains.clear()
-    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.bursts, this.sparks, this.crosses]) pool.dispose()
+    for (const pool of [this.ticks, this.ribbons, this.fills, this.nodeBodies, this.approaches, this.clickBodies, this.holdBodies, this.dragBodies, this.cores, this.flashes, this.bursts, this.sparks, this.crosses]) pool.dispose()
     this.root.parent?.removeChild(this.root)
     this.root.destroy({ children: true })
     for (const ctx of Object.values(this.shapes)) ctx.destroy()
@@ -486,7 +507,7 @@ export class ScanlineRenderer implements ArcadeRenderer {
       if (!tailDone) {
         const rider = this.cores.next()
         rider.position.set(fx, y)
-        rider.scale.set(HEAD_RADIUS * u * (0.8 + 0.15 * Math.sin(t / 45)))
+        setRadius(rider, HEAD_RADIUS * u * (0.8 + 0.15 * Math.sin(t / 45)))
         rider.tint = SCANLINE_PALETTE.hold
         rider.alpha = 1
       }
@@ -494,10 +515,10 @@ export class ScanlineRenderer implements ArcadeRenderer {
     // Tail cap.
     const cap = this.cores.next()
     cap.position.set(X(o.endX), y)
-    cap.scale.set(HEAD_RADIUS * u * 0.6)
+    setRadius(cap, HEAD_RADIUS * u * 0.6)
     cap.tint = broken ? SCANLINE_PALETTE.dull : SCANLINE_PALETTE.hold
     cap.alpha = appear * fade
-    if (state.tailResult === HitResult.LargeTickHit && state.tailResultMs !== null) this.burst(X(o.endX), y, HEAD_RADIUS * u, t - state.tailResultMs, SCANLINE_PALETTE.great)
+    if (state.tailResult === HitResult.LargeTickHit && state.tailResultMs !== null) this.burst(X(o.endX), y, HEAD_RADIUS * u, t - state.tailResultMs, mixColour(SCANLINE_PALETTE.hold, 0xffffff, 0.45))
   }
 
   private drawDrag(
@@ -526,6 +547,22 @@ export class ScanlineRenderer implements ArcadeRenderer {
     const lastNode = nodes[nodes.length - 1]
     const doneMs = lastNode?.result !== null && lastNode !== undefined ? lastNode.node.time + NODE_JUDGE_DELAY_MS : null
     chain.alpha = appear * 0.8 * (doneMs === null ? 1 : clamp01(1 - (t - doneMs) / MISS_FADE_MS))
+    // The lead: where the finger should be now, riding the chain with the line.
+    if (t >= o.time && t <= o.endTime) {
+      let a: { time: number; x: number; y: number } = o
+      for (const n of o.nodes) {
+        if (n.time >= t) {
+          const f = (t - a.time) / Math.max(1, n.time - a.time)
+          const lead = this.cores.next()
+          lead.position.set(X(a.x + (n.x - a.x) * f), Y(a.y + (n.y - a.y) * f))
+          setRadius(lead, HEAD_RADIUS * u * 0.75)
+          lead.tint = SCANLINE_PALETTE.drag
+          lead.alpha = 1
+          break
+        }
+        a = n
+      }
+    }
     for (const n of nodes) {
       const nx = X(n.node.x)
       const ny = Y(n.node.y)
@@ -534,42 +571,53 @@ export class ScanlineRenderer implements ArcadeRenderer {
         const body = this.nodeBodies.next()
         body.position.set(nx, ny)
         const caught = t >= n.node.time && held && nodeDistance(n.node, live) <= 1
-        body.scale.set(caught ? size * 1.5 : size)
+        setRadius(body, caught ? size * 1.5 : size)
         body.tint = caught ? SCANLINE_PALETTE.great : SCANLINE_PALETTE.drag
         body.alpha = appear
       } else if (n.result === HitResult.LargeTickHit) {
-        this.burst(nx, ny, size * 1.4, t - n.node.time, SCANLINE_PALETTE.great, false)
+        this.burst(nx, ny, size * 1.6, t - n.node.time, mixColour(SCANLINE_PALETTE.drag, 0xffffff, 0.45), false)
       } else {
         this.missed(this.nodeBodies, nx, ny, size, t - (n.node.time + NODE_JUDGE_DELAY_MS), u)
       }
     }
   }
 
+  /** Hit feedback: a white flash disc (110 ms), a ring in the object's colour (lightened) opening to 2.4 radii (240 ms,
+   *  ease-out cubic), and a four-point spark (160 ms). Drawn additively. */
   private burst(x: number, y: number, radius: number, ageMs: number, tint: number, spark = true): void {
     if (ageMs < 0 || ageMs > HIT_BURST_MS) return
     const p = ageMs / HIT_BURST_MS
+    if (ageMs <= FLASH_MS) {
+      const f = ageMs / FLASH_MS
+      const flash = this.flashes.next()
+      flash.position.set(x, y)
+      setRadius(flash, radius * (1.05 + 0.3 * f))
+      flash.tint = 0xffffff
+      flash.alpha = 0.75 * (1 - f)
+    }
     const ring = this.bursts.next()
     ring.position.set(x, y)
-    ring.scale.set(radius * (1 + 1.2 * easeOutCubic(p)))
+    setRadius(ring, radius * (1 + 1.4 * easeOutCubic(p)))
     ring.tint = tint
-    ring.alpha = 1 - p
+    ring.alpha = (1 - p) * (1 - p)
     if (!spark || ageMs > SPARK_MS) return
     const q = ageMs / SPARK_MS
     const s = this.sparks.next()
     s.position.set(x, y)
     s.rotation = Math.PI / 4 + q * 0.6
-    s.scale.set(radius * (1.5 - 0.9 * q))
+    setRadius(s, radius * (1.7 - 0.9 * q))
     s.tint = tint
     s.alpha = 1 - q
   }
 
+  /** Miss feedback: the body greys and sinks (320 ms); a red cross pops (1.3 -> 1) and fades (380 ms). */
   private missed(pool: Pool, x: number, y: number, radius: number, ageMs: number, u: number): void {
     if (ageMs < 0) return
     if (ageMs <= MISS_FADE_MS) {
       const p = ageMs / MISS_FADE_MS
       const body = pool.next()
       body.position.set(x, y + u * 0.04 * easeOutCubic(p))
-      body.scale.set(radius * (1 - 0.25 * p))
+      setRadius(body, radius * (1 - 0.25 * p))
       body.tint = SCANLINE_PALETTE.dull
       body.alpha = 1 - p
     }
@@ -577,7 +625,7 @@ export class ScanlineRenderer implements ArcadeRenderer {
       const q = ageMs / MISS_MARK_MS
       const cross = this.crosses.next()
       cross.position.set(x, y)
-      cross.scale.set(radius * 0.6)
+      setRadius(cross, Math.max(radius, HEAD_RADIUS * u * 0.6) * 0.75 * (1.3 - 0.3 * easeOutCubic(q * 3)))
       cross.tint = SCANLINE_PALETTE.miss
       cross.alpha = 1 - q * q
     }
