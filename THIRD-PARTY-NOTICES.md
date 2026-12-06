@@ -16,6 +16,8 @@ licensed; the copyright notice is retained here.
 Reference revisions this project is written against:
 
 - `ppy/osu` @ `b11b274d1cb5c22eabe9dba5df14fa1e4ecc4e6d`
+- `ppy/osu` @ `2026.1117.0-lazer` (`078f5a226368e62fd2974f8eb167303b41d71cab`): difficulty
+  calculation, beatmap parsing and the official difficulty oracle's reference outputs
 - `ppy/osu-framework` @ `2026.629.0` (`a0b031e`)
 
 > Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>. (ppy/osu)
