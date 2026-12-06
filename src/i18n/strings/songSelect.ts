@@ -73,7 +73,7 @@ export const SongSelectStrings = {
   matchesOne: msg('songSelect.filter.matches_one', '{count} match'), // 官方 `SongSelectStrings.MatchesCount`：`{0:#,0} match|{0:#,0} matches`
   matchesMany: msg('songSelect.filter.matches_many', '{count} matches'),
   // 「仅看这一集」提示条：集合名（粗体）夹在前后两段文字之间；两段文字自带与集合名之间的空格（zh / en 有，日文、韩文没有）。官方 `SongSelectStrings.TemporarilyShowingAllBeatmapsIn`。
-  scopeBannerPrefix: msg('songSelect.filter.scope_banner_prefix', 'Temporarily showing all beatmaps in '),
+  scopeBannerPrefix: msg('songSelect.filter.scope_banner_prefix', 'Temporarily showing all difficulties in '),
   scopeBannerSuffix: msg('songSelect.filter.scope_banner_suffix', ''),
 
   // ---- 星级范围滑块（`StarRangeSlider.svelte`、`songSelectStarRange.ts`；官方 `SongSelectStrings.Stars`、`NoLimit`）----
