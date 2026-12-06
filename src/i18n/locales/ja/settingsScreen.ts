@@ -10,6 +10,7 @@ export default {
   'settings.screen.frame_limit_note': 'ブラウザではフレームレートはディスプレイのリフレッシュレートに従うため、この設定でフレームレートは変わりません。',
   'settings.screen.taiko_hit_animations_tooltip': 'オンにすると、ヒットしたノーツが画面外へ飛んでいきます。オフにすると即座に消えます',
   'settings.screen.taiko_rate_adjusted_tooltip': 'Mod で譜面の速度が変わると、ヒットしたノーツが飛ぶ速さも変わります。',
+  'settings.screen.osu_hit_animations_tooltip': 'オンにすると、ヒットしたヒットサークルがアニメーションを再生します。オフにすると、ほぼ即座に消えます。',
 
   'settings.screen.configure_tooltip': 'グローバルショートカットとゲームプレイ操作の割り当てを変更',
   'settings.screen.keybinds_title': 'キー設定',

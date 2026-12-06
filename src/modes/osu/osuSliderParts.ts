@@ -10,7 +10,7 @@
 // 近似（写进报告）：`HitStateUpdateTime` 官方是 `Result.TimeAbsolute`（判定时刻），滑条球的结束用滑条 `endTime`。
 
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
-import { tweenValue } from './osuFeedbackCurves.ts'
+import { HIT_ANIMATIONS_OFF_FADE_MS, tweenValue } from './osuFeedbackCurves.ts'
 import { osuSliderTickPreemptMs } from './osuHdTick.ts'
 import type { SmoothPathColourAt } from '../../engine/smoothPath.ts'
 
@@ -142,6 +142,8 @@ export interface SliderTailPieceTimeline {
   delayMs: number
   judgedAtMs: number | null
   hit: boolean
+  /** 设置「打击动画」（缺省 true）。关时命中后 60 ms `Easing.Out` 淡出，取代 800 ms 后消失（`DrawableSliderTail.cs:108-117`，e643ee3；#10 A4）。 */
+  hitAnimations?: boolean
 }
 
 /**
@@ -152,6 +154,7 @@ export function sliderTailPieceAlpha(tMs: number, o: SliderTailPieceTimeline): n
   const fadeIn = tweenValue(0, 1, o.appearMs + o.delayMs, o.fadeInMs, Easing.None, tMs)
   const judged = o.judgedAtMs
   if (judged === null || tMs < judged) return fadeIn
+  if (o.hit && o.hitAnimations === false) return fadeIn * tweenValue(1, 0, judged, HIT_ANIMATIONS_OFF_FADE_MS, Easing.Out, tMs)
   return fadeIn * (o.hit ? tweenValue(1, 0, judged + 800, 0, Easing.None, tMs) : tweenValue(1, 0, judged, 100, Easing.None, tMs))
 }
 

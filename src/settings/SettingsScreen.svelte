@@ -211,6 +211,7 @@
   let gameplayCursorDuringTouch = $state(getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch))
   let osuSnakingIn = $state(getSetting(SETTINGS_SCHEMA.sliderSnakingIn))
   let osuSnakingOut = $state(getSetting(SETTINGS_SCHEMA.sliderSnakingOut))
+  let osuHitAnimations = $state(getSetting(SETTINGS_SCHEMA.osuHitAnimations))
   let osuCursorTrail = $state(getSetting(SETTINGS_SCHEMA.cursorTrailEnabled))
   let osuCursorRipples = $state(getSetting(SETTINGS_SCHEMA.cursorRippleEnabled))
   let osuPlayfieldBorderStyle = $state<PlayfieldBorderStyle>(getSetting(SETTINGS_SCHEMA.playfieldBorderStyle))
@@ -278,6 +279,7 @@
     gameplayCursorDuringTouch = getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch)
     osuSnakingIn = getSetting(SETTINGS_SCHEMA.sliderSnakingIn)
     osuSnakingOut = getSetting(SETTINGS_SCHEMA.sliderSnakingOut)
+    osuHitAnimations = getSetting(SETTINGS_SCHEMA.osuHitAnimations)
     osuCursorTrail = getSetting(SETTINGS_SCHEMA.cursorTrailEnabled)
     osuCursorRipples = getSetting(SETTINGS_SCHEMA.cursorRippleEnabled)
     osuPlayfieldBorderStyle = getSetting(SETTINGS_SCHEMA.playfieldBorderStyle)
@@ -530,6 +532,10 @@
   function toggleOsuSnakingOut(): void {
     osuSnakingOut = !osuSnakingOut
     setSetting(SETTINGS_SCHEMA.sliderSnakingOut, osuSnakingOut)
+  }
+  function toggleOsuHitAnimations(): void {
+    osuHitAnimations = !osuHitAnimations
+    setSetting(SETTINGS_SCHEMA.osuHitAnimations, osuHitAnimations)
   }
   function toggleOsuCursorTrail(): void {
     osuCursorTrail = !osuCursorTrail
@@ -1740,6 +1746,12 @@
         <label class="toggle-row" hidden={!search.itemVisible['osu-snaking-out']}>
           <input type="checkbox" checked={osuSnakingOut} onchange={toggleOsuSnakingOut} data-testid="settings-osu-snaking-out-toggle" />
           {settingsItemLabel('osu-snaking-out')}
+        </label>
+        </SettingItem>
+        <SettingItem id="osu-hit-animations" hidden={!search.itemVisible['osu-hit-animations']} atDefault={atDefaultOf(osuHitAnimations, SETTINGS_SCHEMA.osuHitAnimations)} onRevert={() => (osuHitAnimations = revertSetting(SETTINGS_SCHEMA.osuHitAnimations))}>
+        <label class="toggle-row" hidden={!search.itemVisible['osu-hit-animations']} title={t(SettingsScreenStrings.osuHitAnimationsTooltip)}>
+          <input type="checkbox" checked={osuHitAnimations} onchange={toggleOsuHitAnimations} data-testid="settings-osu-hit-animations-toggle" />
+          {settingsItemLabel('osu-hit-animations')}
         </label>
         </SettingItem>
         <SettingItem id="osu-cursor-trail" hidden={!search.itemVisible['osu-cursor-trail']} atDefault={atDefaultOf(osuCursorTrail, SETTINGS_SCHEMA.cursorTrailEnabled)} onRevert={() => (osuCursorTrail = revertSetting(SETTINGS_SCHEMA.cursorTrailEnabled))}>

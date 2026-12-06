@@ -142,6 +142,8 @@ export const SettingsSearchStrings = {
   osuSnakingInTerms: msg('settings.search.terms.osu_snaking_in', 'snaking in sliders|snaking|slider|sliders'),
   osuSnakingOut: msg('settings.search.item.osu_snaking_out', 'Snaking out sliders'),
   osuSnakingOutTerms: msg('settings.search.terms.osu_snaking_out', 'snaking out sliders|snaking|slider|sliders'),
+  osuHitAnimations: msg('settings.search.item.osu_hit_animations', 'Hit animations'),
+  osuHitAnimationsTerms: msg('settings.search.terms.osu_hit_animations', 'hit|animation|animations|circle|circles'),
   osuCursorTrail: msg('settings.search.item.osu_cursor_trail', 'Cursor trail'),
   osuCursorTrailTerms: msg('settings.search.terms.osu_cursor_trail', 'cursor trail|cursor|trail'),
   osuCursorRipples: msg('settings.search.item.osu_cursor_ripples', 'Cursor ripples'),

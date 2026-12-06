@@ -125,6 +125,10 @@ export const SETTINGS_SCHEMA = {
   /** 滑条 snaking in / out（`SnakingInSliders` / `SnakingOutSliders`，默认都开，`OsuRulesetConfigManager.cs:20-21`）。取代渲染器里原来的可变对象 `osuSliderSettings`（D362）。 */
   sliderSnakingIn: def('sliderSnakingIn', true, 'screen-local', false, 'gameplay'),
   sliderSnakingOut: def('sliderSnakingOut', true, 'screen-local', false, 'gameplay'),
+  /** osu! 的「打击动画」（官方 `OsuRulesetSetting.HitAnimations`，默认开，e643ee3 `OsuRulesetConfigManager.cs`；#10 A4）。
+   *  关掉后：圆圈（含滑条头）被打后整体 60 ms `Easing.Out` 淡出（`DrawableHitCircle.cs:217-222`）、滑条尾被打后同样 60 ms（取代 `Delay(800).FadeOut()`，`DrawableSliderTail.cs:108-117`）、
+   *  版本 > 1.0 的旧版皮肤数字不再单独 1/4 时长淡出（`LegacyMainCirclePiece.cs:177-190`）。消费者：`OsuPlayfieldRenderer` 每帧读。 */
+  osuHitAnimations: def('osuHitAnimations', true, 'screen-local', false, 'gameplay'),
   /** 游玩光标尺寸（`GameplayCursorSize`，默认 1.0，域 [0.1, 2]、步长 0.01，`OsuConfigManager.cs:115`）。 */
   gameplayCursorSize: def('gameplayCursorSize', 1, 'screen-local', false, 'gameplay', 0.01),
   /** 按谱面 CS 自动调光标尺寸（`AutoCursorSize`，默认关，`OsuConfigManager.cs:117`）。 */
