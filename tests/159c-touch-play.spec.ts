@@ -126,7 +126,11 @@ class Touches {
     return [...this.active].map(([id, p]) => ({ x: p.x, y: p.y, id, radiusX: 4, radiusY: 4, force: 1 }))
   }
   async down(id: number, x: number, y: number): Promise<void> {
-    this.active.set(id, { x, y })
+    await this.downAll([{ id, x, y }])
+  }
+  /** 几根手指在同一次触摸事件里一起落下（同一帧多个 pointerdown，不受 CDP 往返先后影响）。 */
+  async downAll(points: readonly { id: number; x: number; y: number }[]): Promise<void> {
+    for (const p of points) this.active.set(p.id, { x: p.x, y: p.y })
     await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: this.points() })
   }
   async move(id: number, x: number, y: number): Promise<void> {
@@ -199,8 +203,10 @@ test.describe('竖屏 390×844', () => {
     const { xs, y } = await maniaColumnCentres(page, MANIA_4K.keys)
 
     await waitUntilTrackTime(page, MANIA_4K.chordMs - LEAD_MS)
-    await touches.down(1, xs[0]!, y)
-    await touches.down(2, xs[3]!, y)
+    await touches.downAll([
+      { id: 1, x: xs[0]!, y },
+      { id: 2, x: xs[3]!, y },
+    ])
     await page.waitForTimeout(60)
     await expect(page.getByTestId('mania-touch-area')).toHaveAttribute('data-pressed', '0,3')
     await page.screenshot({ path: testInfo.outputPath('mania-4k-portrait.png') })
@@ -237,10 +243,13 @@ test.describe('竖屏 390×844', () => {
     const { xs, y } = await maniaColumnCentres(page, MANIA_7K.keys)
 
     await waitUntilTrackTime(page, MANIA_7K.chordMs - LEAD_MS)
-    await touches.down(1, xs[0]!, y)
-    await touches.down(2, xs[3]!, y)
-    await touches.down(3, xs[6]!, y)
+    await touches.downAll([
+      { id: 1, x: xs[0]!, y },
+      { id: 2, x: xs[3]!, y },
+      { id: 3, x: xs[6]!, y },
+    ])
     await page.waitForTimeout(60)
+    await expect(page.getByTestId('mania-touch-area')).toHaveAttribute('data-pressed', '0,3,6')
     await page.screenshot({ path: testInfo.outputPath('mania-7k-portrait.png') })
     await touches.up(1)
     await touches.up(2)
@@ -256,6 +265,31 @@ test.describe('竖屏 390×844', () => {
 
 test.describe('横屏 844×390', () => {
   test.use({ viewport: LANDSCAPE })
+
+  test('mania 4K：横屏照桌面版式（舞台不铺满），触屏层仍是下半屏全宽每列一格', async ({ page }, testInfo) => {
+    const errors = collectPageErrors(page)
+    await startMap(page, mania4kOsz(), 'fixture-159c-4k')
+    const area = page.getByTestId('mania-touch-area')
+    await expect(area).toBeAttached()
+    const box = (await area.boundingBox())!
+    expect(box.width).toBeCloseTo(LANDSCAPE.width, 0)
+    expect(box.height).toBeCloseTo(LANDSCAPE.height / 2, 0)
+    await expect(area.locator('.mania-touch-receptor')).toHaveCount(4)
+    const cols = await page.evaluate(() => (window as unknown as { __owManiaColumns: () => readonly { x: number; width: number }[] }).__owManiaColumns())
+    const stageWidth = cols[cols.length - 1]!.x + cols[cols.length - 1]!.width - cols[0]!.x
+    expect(stageWidth, '横屏舞台照桌面版式，不铺满').toBeLessThan(LANDSCAPE.width * 0.5)
+    const cdp = await page.context().newCDPSession(page)
+    const touches = new Touches(cdp)
+    const { xs, y } = await maniaColumnCentres(page, MANIA_4K.keys)
+    await touches.down(1, xs[1]!, y)
+    await expect(area).toHaveAttribute('data-shown', 'true')
+    await expect(area).toHaveAttribute('data-pressed', '1')
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: testInfo.outputPath('mania-4k-landscape.png') })
+    await touches.up(1)
+    await expect(area).toHaveAttribute('data-pressed', '')
+    expect(errors).toEqual([])
+  })
 
   test('osu!：手指直接点圆圈判定命中（两个圆圈各点一次）', { tag: '@gpu' }, async ({ page }, testInfo) => {
     const errors = collectPageErrors(page)
