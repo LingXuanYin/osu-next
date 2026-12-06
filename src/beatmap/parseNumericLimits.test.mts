@@ -188,3 +188,26 @@ test('v128 滑条顶点存 float32，相对头部的差也按 float 舍入（Con
   const slider = parse(text).hitObjects[0] as Slider
   assert.equal(slider.controlPoints[1].position.x, Math.fround(Math.fround(100.1) - 100))
 })
+
+// A10：官方 2026.1117.0-lazer 起物件位置先 Math.Clamp(…, 0, 512)，再按格式版本决定是否 (int) 截断
+// （`git show 2026.1117.0-lazer:osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs` 的 57-62 行；对照 stable 的
+// HitObjectManager_LoadSave.cs:837-838）。滑条路径顶点不夹，相对夹过的头部取差（同文件 convertPathString(…, pos)）。
+const CLAMP_OBJECTS = ['-40,192,1000,1,0', '600,192,2000,1,0', '256,-1.5,3000,1,0', '256,700.9,4000,1,0', '511.9,0.9,5000,1,0', '131072,-131072,6000,1,0', '-0.5,512.5,7000,1,0']
+
+test('物件位置先夹到 [0, 512]，v128 之前再截断为整数（官方 ConvertHitObjectParser.cs:57-62，2026.1117.0-lazer）', () => {
+  const positions = parse(osu({ objects: CLAMP_OBJECTS })).hitObjects.map((o) => [o.x, o.y])
+  assert.deepEqual(positions, [[0, 192], [512, 192], [256, 0], [256, 512], [511, 0], [512, 0], [0, 512]])
+})
+
+test('v128 起物件位置夹到 [0, 512] 后保留 float32 小数', () => {
+  const text = osu({ objects: CLAMP_OBJECTS }).replace('osu file format v14', 'osu file format v128')
+  const positions = parse(text).hitObjects.map((o) => [o.x, o.y])
+  assert.deepEqual(positions, [[0, 192], [512, 192], [256, 0], [256, 512], [Math.fround(511.9), Math.fround(0.9)], [512, 0], [0, 512]])
+})
+
+test('滑条头被夹时路径顶点不夹，顶点相对夹过的头部取差（官方 convertPathString(pointString, pos)）', () => {
+  const text = osu({ objects: ['-50,192,1000,2,0,L|600:192,1,150'] })
+  const slider = parse(text).hitObjects[0] as Slider
+  assert.deepEqual([slider.x, slider.y], [0, 192])
+  assert.deepEqual([slider.controlPoints[1].position.x, slider.controlPoints[1].position.y], [600, 0])
+})
