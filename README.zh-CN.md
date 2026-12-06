@@ -203,7 +203,7 @@ src/
   - 上游 osu! 仓库：<https://github.com/ppy/osu>
   - 上游 osu! 官网：<https://osu.ppy.sh/>
   - 若包含或部署漫游推荐流功能（`src/roam/`），亦须同步原样保留上游仓库链接：<https://github.com/lEttEr93/OsuRoam>（MIT）。
-- **非商业与禁止第三方商店上架**：未经 LingXuanYin 事先书面明确许可，禁止用于广告变现、付费墙、收费托管等商业用途，亦禁止打包上架任何第三方应用商店或小游戏/小程序平台。
+- **非商业；上架收益全额支持 ppy**：未经 LingXuanYin 事先书面明确许可，禁止用于广告变现、付费墙、收费托管等商业用途。上架第三方应用商店或小游戏/小程序平台须公示由此产生的全部收益，扣除税费、平台抽成与支付手续费后 100% 用于支持 ppy。
 - 核心逻辑与算法移植自 [ppy/osu](https://github.com/ppy/osu)（MIT）、[ppy/osu-framework](https://github.com/ppy/osu-framework)（MIT）、[dotnet/runtime](https://github.com/dotnet/runtime)（MIT）与 [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam)（MIT）。
 - 完整的上游版权声明、打包依赖许可证、字体许可（SIL OFL 1.1）与图标署名（CC BY 4.0）均详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - **素材版权边界**：官方 `osu-resources` 并非 MIT 授权，本项目**永不使用**。内置默认皮肤贴图均由运行期纯 ASCII SVG 生成，默认打击音均为手写合成的 16-bit PCM WAV。
