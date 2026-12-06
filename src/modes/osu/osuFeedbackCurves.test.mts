@@ -113,7 +113,6 @@ const circleEnd = (startTimeMs: number, x: number, y: number, overrides: Partial
   startTimeMs,
   x,
   y,
-  timeFadeInMs: 400,
   scale: 1,
   newCombo: false,
   ...overrides,
@@ -171,6 +170,20 @@ test('followPointStateAt：出现时 alpha 0 / 缩放 1.5 / 位置在起点；40
   // 生命期外为 null：出现前 1 ms，消失结束（1480+400=1880）
   assert.equal(followPointStateAt(p, 679), null)
   assert.equal(followPointStateAt(p, 1880), null)
+})
+
+test('followPointStateAt：时长固定 400，不随终点物件的 TimeFadeIn 变（高 AR、HD 都一样；FollowPointConnection.cs:95，PR 38820）', () => {
+  // 起点 preempt 300（AR > 10.3，TimeFadeIn = 400·300/450 = 266.7）：preempt = 800·min(1, 300/450) = 533.33，
+  // fraction 0.24 → fadeOut = 1000 + 0.24·2000 = 1480，fadeIn = 1480 − 533.33 = 946.67。
+  const p = followPointsBetween(circleStart(1000, 0, 0, 300), circleEnd(3000, 200, 0))[0]!
+  near(p.fadeInMs, 1480 - 800 * (300 / 450))
+  // 出现 + 200 ms：alpha 0.5（时长 400 的线性）；若按 TimeFadeIn 266.7 算则是 0.75
+  near(followPointStateAt(p, p.fadeInMs + 200)!.alpha, 0.5)
+  near(followPointStateAt(p, p.fadeInMs + 400)!.alpha, 1)
+  // 消失：fadeOut + 400 才结束
+  near(followPointStateAt(p, 1480 + 200)!.alpha, 0.5)
+  assert.ok(followPointStateAt(p, 1480 + 399) !== null)
+  assert.equal(followPointStateAt(p, 1480 + 400), null)
 })
 
 test('followPointLinkSkipped：没有终点、新连击、转盘两端跳过；滑条不跳过', () => {
