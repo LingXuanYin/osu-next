@@ -51,6 +51,7 @@ import {
   followPointsBetween,
   kiaiFlashAlphaAt,
   lerpColourViaLinearRgb,
+  hitAnimationsOffFadeAlpha,
   missAlphaAt,
   shakeOffsetAt,
   spinnerRpmAlpha,
@@ -464,6 +465,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   /** 17c D362：滑条 snaking 开关，`render()` 开头从设置读一次。 */
   private snakeIn = true
   private snakeOut = true
+  /** 设置「打击动画」本帧的值（#10 A4）；关时圆圈 / 滑条尾被打后 60 ms 淡出。 */
+  private hitAnimations = true
   /** 325：蛇形的可见段（路径进度），每帧由 `snakeRangeInto` 写入；滑条体用它切子路径。 */
   private readonly snakeRange: SliderSnakeRange = { start: 0, end: 1 }
   /** 325：折返箭头在命中时刻的蛇形段（命中之后不再跟着蛇形走，官方 `DrawableSliderRepeat.UpdateSnakingPosition` 的 `IsHit` 分支）。 */
@@ -536,7 +539,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly tickPose: SliderTickPose = { alpha: 0, scale: 1 }
   private readonly arrowPose: RepeatArrowPose = { alpha: 0, scale: 1, mainScale: 1, edgeX: 0 }
   private readonly arrowTimeline: RepeatArrowTimeline = { appearMs: 0, repeatIndex: 0, spanDurationMs: 0, sliderPreemptMs: 0, snakingIn: false, judgedAtMs: null, hit: false }
-  private readonly tailTimeline: SliderTailPieceTimeline = { appearMs: 0, fadeInMs: 0, delayMs: 0, judgedAtMs: null, hit: false }
+  private readonly tailTimeline: SliderTailPieceTimeline = { appearMs: 0, fadeInMs: 0, delayMs: 0, judgedAtMs: null, hit: false, hitAnimations: true }
 
   private readonly sliderFreePool: SliderVisual[] = []
   private readonly sliderAssigned = new Map<number, SliderVisual>() // slider.index -> visual
@@ -567,7 +570,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private readonly flField: FlashlightField | null
   private readonly flDriver: FlashlightSizeDriver | null
   private readonly flFollower = new OsuFlashlightFollower()
-  /** 22h-4：存活滑条里谁决定 FL 的 dim（官方由开始最早的那条最后写入，见 `osuFlashlight.ts` 的类注释）。 */
+  /** 22h-4、#10 A8：存活滑条里谁决定 FL 的 dim（只认跟踪中的「活动滑条」，见 `osuFlashlight.ts` 的类注释）。 */
   private readonly flDimPicker = new OsuFlashlightDimPicker()
   /** 上一帧的游玩时间（`trackTimeMs`）；FL 跟随的帧间增量取自它（官方 FL 读到的 `ElapsedFrameTime` 是游玩时间的增量，见 `osuFlashlight.ts` 头注释）。 */
   private flLastTrackTimeMs: number | null = null
@@ -725,6 +728,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     this.lastTrackTimeMs = trackTimeMs
     this.snakeIn = getSetting(SETTINGS_SCHEMA.sliderSnakingIn)
     this.snakeOut = getSetting(SETTINGS_SCHEMA.sliderSnakingOut)
+    this.hitAnimations = getSetting(SETTINGS_SCHEMA.osuHitAnimations)
     const circles = r.circleStates
     const transform = this.transform
     const stillVisible = this.stillVisibleCircles
@@ -891,8 +895,8 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
   private renderSliders(sliders: readonly OsuSliderState[], trackTimeMs: number, transform: PlayfieldTransform, argonCircles: boolean): void {
     const stillVisible = this.stillVisibleSliders
     stillVisible.clear()
-    // 22h-2：FL 的 dim——存活滑条各给一个值（`OsuModFlashlight.cs:51-52,68-72`）。22h-4 回源改正：官方由**开始最早**的存活滑条最后写入，
-    // 所以它说了算（`flDimPicker`，见 `osuFlashlight.ts` 的类注释）；没有存活滑条为 0。
+    // 22h-2：FL 的 dim——存活滑条各给一个值。#10 A8（ppy/osu 19bbcff `OsuModFlashlight.cs:59-86`）：只认「活动滑条」（开始跟踪的那条），
+    // 已判定还在淡出的前一条不再压掉后一条（`flDimPicker`，见 `osuFlashlight.ts` 的类注释）；没有跟踪中的滑条为 0。
     const dimPicker = this.flDimPicker
     dimPicker.reset()
 
@@ -1108,6 +1112,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       timeline.delayMs = this.snakeIn && tailIndex === 0 ? s.preemptMs / 3 : 0
       timeline.judgedAtMs = tailEvent.judged ? tailEvent.judgedAtMs : null
       timeline.hit = tailEvent.judged && tailEvent.result !== null && isHit(tailEvent.result)
+      timeline.hitAnimations = this.hitAnimations
       // 22h-2：HD 下尾与滑条头同一条曲线（`OsuModHidden.cs:148-151`）；非 HD 恒 1。
       tailAlpha = sliderTailPieceAlpha(trackTimeMs, timeline) * (hdSlider ? osuHdCircleAlpha(trackTimeMs, s.startTime, s.preemptMs) : 1)
     }
@@ -1118,7 +1123,7 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
       let tailScale = 1
       if (tailEvent.judged && tailEvent.judgedAtMs !== null && tailEvent.result !== null && isHit(tailEvent.result)) {
         const st = this.legacyHit
-        writeLegacyHitCircle(st, tailEvent.judgedAtMs, this.legacy.version, trackTimeMs)
+        writeLegacyHitCircle(st, tailEvent.judgedAtMs, this.legacy.version, trackTimeMs, this.hitAnimations)
         tailHitAlpha = st.bodyAlpha
         tailScale = st.bodyScale
       }
@@ -1921,12 +1926,15 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
         // 39m：命中后的变换照官方 `LegacyMainCirclePiece.updateStateTransforms`（`:160-193`），从判定时刻（`HitStateUpdateTime`）起：圆与 overlay 240 ms 线性淡出、
         // 放大到 1.4（Out）；数字按皮肤 `Version` 走（大于 1.0 只淡出 60 ms 不放大，否则与圆同步）。再乘 HD 的曲线。kiai 闪是圆的子层，跟着圆淡出与放大。
         const st = this.legacyHit
-        writeLegacyHitCircle(st, c.judgedAtMs ?? c.time, this.legacy.version, trackTimeMs)
-        const bodyAlpha = st.bodyAlpha * baseAlpha
+        const hitMs = c.judgedAtMs ?? c.time
+        writeLegacyHitCircle(st, hitMs, this.legacy.version, trackTimeMs, this.hitAnimations)
+        // #10 A4：「打击动画」关时整个圆圈（含数字）再乘 60 ms Out 淡出（`DrawableHitCircle.cs:221-222`）；开时恒 1。
+        const wholeAlpha = this.hitAnimations ? 1 : hitAnimationsOffFadeAlpha(hitMs, trackTimeMs)
+        const bodyAlpha = st.bodyAlpha * baseAlpha * wholeAlpha
         visual.body.alpha = bodyAlpha
         visual.overlay.alpha = bodyAlpha
-        visual.number.alpha = st.numberAlpha * baseAlpha
-        if (visual.glyphRow) visual.glyphRow.container.alpha = st.numberAlpha * baseAlpha
+        visual.number.alpha = st.numberAlpha * baseAlpha * wholeAlpha
+        if (visual.glyphRow) visual.glyphRow.container.alpha = st.numberAlpha * baseAlpha * wholeAlpha
         visual.body.width = bodySize.width * st.bodyScale
         visual.body.height = bodySize.height * st.bodyScale
         visual.overlay.width = overlaySize.width * st.bodyScale
@@ -2032,7 +2040,9 @@ export class OsuPlayfieldRenderer implements ModeRenderer {
     } else {
       v.hitLighting = null
     }
-    v.piece.alpha = objectAlpha * (st ? st.wholeAlpha : 1)
+    // #10 A4：「打击动画」关时整个物件再乘 60 ms Out 淡出（`DrawableHitCircle.cs:221-222`，作用在 DrawableHitCircle 上，与圈内 800 / 640 ms 的淡出沿树相乘）。
+    const hitOffFade = hit && !this.hitAnimations ? hitAnimationsOffFadeAlpha(hitMs, trackTimeMs) : 1
+    v.piece.alpha = objectAlpha * (st ? st.wholeAlpha : 1) * hitOffFade
     // #123：出场压暗（`DrawableOsuHitObject.cs:116-120`）作用在 CirclePiece（`DrawableHitCircle.cs:36`）：整个 ArgonMainCirclePiece 的颜色乘它（容器 tint 沿树相乘）；approach 是 piece 的兄弟，不压暗。
     v.piece.tint = osuDimTintAt(trackTimeMs, c.time - c.preemptMs, c.preemptMs)
 

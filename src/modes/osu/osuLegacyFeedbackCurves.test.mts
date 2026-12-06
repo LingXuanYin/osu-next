@@ -69,6 +69,20 @@ test('命中后数字：版本 > 1.0 只淡出 60 ms（240 / 4）不缩放；版
   near(unknown.numberScale, 1.3)
 })
 
+test('打击动画关（#10 A4，e643ee3 `LegacyMainCirclePiece.cs:177-190`）：版本 > 1.0 的数字不再单独 60 ms 淡出，圆与旧版数字的其余行为不变', () => {
+  // 开（缺省）：1030 时数字 alpha 0.5。关：数字这一层不动（整物件的 60 ms 淡出由渲染层乘上）。
+  near(legacyHitCircleAt(1000, 2.0, 1030, true).numberAlpha, 0.5)
+  near(legacyHitCircleAt(1000, 2.0, 1030, false).numberAlpha, 1)
+  near(legacyHitCircleAt(1000, 2.0, 1060, false).numberAlpha, 1)
+  near(legacyHitCircleAt(1000, 2.0, 1200, false).numberScale, 1)
+  // 圆与 overlay 仍走 240 ms 线性淡出 + 放大到 1.4（那一段 e643ee3 没碰）。
+  near(legacyHitCircleAt(1000, 2.0, 1120, false).bodyAlpha, 0.5)
+  near(legacyHitCircleAt(1000, 2.0, 1240, false).bodyScale, 1.4)
+  // 版本 <= 1.0（含不答版本）：数字本来就跟圆一起，开关不影响。
+  near(legacyHitCircleAt(1000, 1.0, 1120, false).numberAlpha, 0.5)
+  near(legacyHitCircleAt(1000, undefined, 1120, false).numberScale, 1.3)
+})
+
 // ---------------------------------------------------------------------------------------------
 // kiai 闪：LegacyKiaiFlashingDrawable.cs:23-55
 // ---------------------------------------------------------------------------------------------

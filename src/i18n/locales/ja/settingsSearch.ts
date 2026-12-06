@@ -123,6 +123,8 @@ export default {
   'settings.search.terms.osu_snaking_in': 'スライダー|スネーキング',
   'settings.search.item.osu_snaking_out': 'スライダーのスネーキング（消失）',
   'settings.search.terms.osu_snaking_out': 'スライダー|スネーキング',
+  'settings.search.item.osu_hit_animations': 'ヒットアニメーション',
+  'settings.search.terms.osu_hit_animations': 'ヒット|アニメーション|サークル',
   'settings.search.item.osu_cursor_trail': 'カーソルの軌跡',
   'settings.search.terms.osu_cursor_trail': 'カーソル|軌跡|トレイル',
   'settings.search.item.osu_cursor_ripples': 'カーソルの波紋',
