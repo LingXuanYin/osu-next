@@ -173,7 +173,7 @@ async function expectHoldForMenuClearOfDrum(page: Page): Promise<void> {
   }
 }
 
-/** 纵向布局：等到第一个音符进场，读判定圈与这个音符的屏幕位置；过一会儿再读一次，同一个音符的 y 更大。 */
+/** 纵向布局：等到音符进场，读判定圈与场上音符的屏幕位置；过一会儿再读一次，两次都在场的音符 y 都更大。CI 软件渲染下两次读数可能隔好几秒，最靠近判定圈的那个这时可能已被判掉，所以比两次共有的音符，不钉第一个。 */
 async function expectVerticalLayout(page: Page): Promise<void> {
   await expect.poll(async () => (await readTrack(page)).hits.length, { message: '等第一个音符进场' }).toBeGreaterThan(0)
   const a = await readTrack(page)
@@ -184,16 +184,20 @@ async function expectVerticalLayout(page: Page): Promise<void> {
   const rimTop = await page.getByTestId('taiko-touch-segment-left-rim').evaluate((el) => (el as SVGGraphicsElement).getBoundingClientRect().top)
   expect(a.hitTarget.y, `判定圈 ${a.hitTarget.y} 应在鼓区顶边 ${rimTop} 之上`).toBeLessThan(rimTop)
   expect(a.hitTarget.y, '判定圈在屏幕下部').toBeGreaterThan(844 * 0.6)
-  const first = a.hits[0]!
   await expect
     .poll(async () => (await readTrack(page)).trackTimeMs - a.trackTimeMs, { message: '渲染往前走了至少 100 ms' })
     .toBeGreaterThan(100)
   const b = await readTrack(page)
-  const same = b.hits.find((h) => h.index === first.index)
-  expect(same, '同一个音符仍在场').toBeDefined()
-  expect(same!.y, `音符往下落：${first.y} → ${same!.y}`).toBeGreaterThan(first.y)
-  expect(Math.abs(first.x - 195)).toBeLessThan(1)
-  expect(Math.abs(same!.x - 195)).toBeLessThan(1)
+  const pairs = a.hits.flatMap((before) => {
+    const after = b.hits.find((h) => h.index === before.index)
+    return after ? [{ before, after }] : []
+  })
+  expect(pairs.length, `两次读数之间至少有一个音符一直在场（前 ${a.hits.length} 个，后 ${b.hits.length} 个）`).toBeGreaterThan(0)
+  for (const { before, after } of pairs) {
+    expect(after.y, `音符 ${before.index} 往下落：${before.y} → ${after.y}`).toBeGreaterThan(before.y)
+    expect(Math.abs(before.x - 195)).toBeLessThan(1)
+    expect(Math.abs(after.x - 195)).toBeLessThan(1)
+  }
 }
 
 test('竖屏 390×844：轨道纵向（判定圈在底部、鼓区之上，音符往下落）；中心与边各一根手指同一刻按下，两块都亮起按下反馈，抬起后都松开；键盘一按鼓区隐藏', { tag: '@core' }, async ({ page }) => {
