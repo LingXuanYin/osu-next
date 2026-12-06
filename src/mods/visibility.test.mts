@@ -17,8 +17,10 @@ import {
   coverGradientPx,
   coverGradientStartPx,
   flashlightComboScale,
+  flashlightBreakMultiplier,
   flashlightShapeOf,
   flashlightSizeAt,
+  flashlightTransitionDurationMs,
   flashlightSmoothness,
   flashlightTargetSizePx,
   maniaCoverFilledFraction,
@@ -32,6 +34,7 @@ import {
   osuHdSpinnerAlpha,
   osuHdTickAlpha,
   OSU_FLASHLIGHT_DEFAULT_FOLLOW_DELAY_MS,
+  taikoFlashlightCentrePx,
   taikoHdAlpha,
   taikoHdAlphaForObject,
 } from './visibility.ts'
@@ -246,6 +249,54 @@ test('U6 mania FL：comboBasedSize 默认关（默认不随连击），开启后
   near(flashlightTargetSizePx('mania', 1, true, 0, true), 125, 'U6 mania 休息 开')
 })
 
+test('A8 休息倍率：catch 1.538（203.125 × 1.538 = 312.4...），osu!、taiko、mania 仍 2.5；休息优先于连击（ppy/osu 44f9665）', () => {
+  near(flashlightBreakMultiplier('catch'), 1.538, 'A8 catch 倍率')
+  near(flashlightBreakMultiplier('osu'), 2.5, 'A8 osu 倍率')
+  near(flashlightBreakMultiplier('taiko'), 2.5, 'A8 taiko 倍率')
+  near(flashlightBreakMultiplier('mania'), 2.5, 'A8 mania 倍率')
+  near(flashlightTargetSizePx('catch', 1, true, 0, true), 203.125 * 1.538, 'A8 catch 休息尺寸', 1e-9)
+  near(flashlightTargetSizePx('catch', 1, true, 200, true), 203.125 * 1.538, 'A8 catch 休息优先于连击', 1e-9)
+  near(flashlightTargetSizePx('catch', 1.5, true, 0, true), 203.125 * 1.5 * 1.538, 'A8 catch 休息 × 尺寸倍率', 1e-9)
+  near(flashlightTargetSizePx('taiko', 1, true, 0, true), 500, 'A8 taiko 休息 200 × 2.5')
+})
+
+test('A8 过渡时长恒速（44f9665）：|Δ| / DefaultFlashlightSize / 速度；osu!、taiko 速度 1.875/1000，catch 1.154/1000，mania 固定 800', () => {
+  // osu!：125 → 101.5625，Δ = 23.4375，相对 0.1875，÷ 0.001875 = 100 ms。
+  near(flashlightTransitionDurationMs('osu', 125, 101.5625), 100, 'A8 osu 连击 100', 1e-9)
+  // osu!：125 → 312.5，Δ = 187.5，相对 1.5，÷ 0.001875 = 800 ms（官方 PR 说的「0~100 连击且休息起止时恰好 800」）。
+  near(flashlightTransitionDurationMs('osu', 125, 312.5), 800, 'A8 osu 休息', 1e-9)
+  near(flashlightTransitionDurationMs('osu', 312.5, 125), 800, 'A8 osu 出休息', 1e-9)
+  // 速度只看相对默认尺寸的差，与 SizeMultiplier 无关：倍率 2：250 → 312.5 Δ 62.5，相对 0.5，÷ 0.001875。
+  near(flashlightTransitionDurationMs('osu', 250, 312.5), 0.5 / 0.001875, 'A8 osu 倍率 2')
+  // taiko：200 → 162.5，相对 0.1875，÷ 0.001875 = 100 ms；200 → 500 相对 1.5 → 800 ms。
+  near(flashlightTransitionDurationMs('taiko', 200, 162.5), 100, 'A8 taiko 连击 100', 1e-9)
+  near(flashlightTransitionDurationMs('taiko', 200, 500), 800, 'A8 taiko 休息', 1e-9)
+  // catch：203.125 → 203.125 × 0.885，相对 0.115，÷ 0.001154。
+  near(flashlightTransitionDurationMs('catch', 203.125, 203.125 * 0.885), 0.115 / 0.001154, 'A8 catch 连击 100', 1e-9)
+  // catch：203.125 → 203.125 × 1.538，相对 0.538，÷ 0.001154 = 466.2 ms。
+  near(flashlightTransitionDurationMs('catch', 203.125, 203.125 * 1.538), 0.538 / 0.001154, 'A8 catch 休息', 1e-9)
+  // mania 固定 800，不论差多少。
+  near(flashlightTransitionDurationMs('mania', 50, 51), 800, 'A8 mania 固定')
+  near(flashlightTransitionDurationMs('mania', 50, 125), 800, 'A8 mania 固定（休息）')
+  // 没有差就没有过渡。
+  near(flashlightTransitionDurationMs('osu', 125, 125), 0, 'A8 无差')
+})
+
+test('A8 taiko FL 光斑中心：208 × 1.6 × Scale.X，x、y 同值，Scale.X = barHeight / 200（ppy/osu 9f227ed）', () => {
+  // 1920×1080（16:9）：barHeight = 1080 × 200/768 = 281.25，Scale.X = 1.40625，中心 = 332.8 × 1.40625 = 468。
+  near(taikoFlashlightCentrePx(281.25), 468, 'A8 taiko 1080p', 1e-9)
+  // 1280×720：barHeight = 187.5，Scale.X = 0.9375，中心 = 312。
+  near(taikoFlashlightCentrePx(187.5), 312, 'A8 taiko 720p', 1e-9)
+  // barHeight = 200（Scale.X = 1）：就是 332.8。
+  near(taikoFlashlightCentrePx(200), 332.8, 'A8 taiko Scale 1', 1e-9)
+})
+
+test('A8 flashlightSizeAt 的时长参数：50 ms 的过渡在 25 ms 时走一半；时长 0 直接到终点', () => {
+  near(flashlightSizeAt(100, 200, 1000, 1025, 50), 150, 'A8 半程')
+  near(flashlightSizeAt(100, 200, 1000, 1000, 0), 200, 'A8 零时长（起点处即终点）')
+  near(flashlightSizeAt(100, 200, 1000, 999, 0), 100, 'A8 零时长，早于起点')
+})
+
 test('U6 连击缩放：基类 ≥200 取 0.625、≥100 取 0.8125；catch 为 0.77、0.885', () => {
   near(flashlightComboScale('osu', 199), 0.8125, 'U6 基类 199')
   near(flashlightComboScale('osu', 200), 0.625, 'U6 基类 200')
@@ -267,7 +318,7 @@ test('U6 形状与平滑度：osu!、taiko、catch 为圆斑、平滑 1.4；mani
 
 // ── U7：尺寸过渡 ───────────────────────────────────────────────────────────
 
-test('U7 尺寸过渡：800ms 线性，中点为一半；早于起点钳在起点，晚于终点钳在终点', () => {
+test('U7 尺寸过渡（mania 的固定 800 ms；其余模式见 A8 的恒速用例）：800ms 线性，中点为一半；早于起点钳在起点，晚于终点钳在终点', () => {
   assert.equal(FLASHLIGHT_FADE_DURATION_MS, 800)
   near(flashlightSizeAt(125, 250, 1000, 1400), 187.5, 'U7 中点')
   near(flashlightSizeAt(125, 250, 1000, 1000), 125, 'U7 起点')
@@ -277,7 +328,7 @@ test('U7 尺寸过渡：800ms 线性，中点为一半；早于起点钳在起�
 })
 
 test('U7 中途改目标从当前值重起：125→250 在 1000ms 起、到 1400 为 187.5；在 1400 改为 62.5，1800 为 125，2200 为 62.5', () => {
-  const tw = new FlashlightSizeTween(125, 0)
+  const tw = new FlashlightSizeTween(125, 0, 'mania')
   near(tw.valueAt(5000), 125, 'U7 初次到位瞬时（不过渡）')
   tw.setTarget(250, 1000)
   near(tw.valueAt(1400), 187.5, 'U7 第一段中点')
@@ -288,7 +339,7 @@ test('U7 中途改目标从当前值重起：125→250 在 1000ms 起、到 1400
 })
 
 test('U7 同一目标不重起：在 1400 的第二段中途再次 setTarget(62.5)，2000 的值仍按原段 (2000−1400)/800=0.75 算为 93.75', () => {
-  const tw = new FlashlightSizeTween(125, 0)
+  const tw = new FlashlightSizeTween(125, 0, 'mania')
   tw.setTarget(250, 1000)
   tw.setTarget(62.5, 1400)
   tw.setTarget(62.5, 1600)
@@ -296,7 +347,7 @@ test('U7 同一目标不重起：在 1400 的第二段中途再次 setTarget(62.
 })
 
 test('U7 snapTo 直接跳到目标：seek 后 3000 与 3500 都是 100', () => {
-  const tw = new FlashlightSizeTween(125, 0)
+  const tw = new FlashlightSizeTween(125, 0, 'mania')
   tw.setTarget(250, 1000)
   tw.snapTo(100, 3000)
   near(tw.valueAt(3000), 100, 'U7 snap 处')
