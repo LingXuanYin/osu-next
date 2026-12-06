@@ -206,6 +206,8 @@ test.describe('竖屏 390×844', () => {
   test.use({ viewport: PORTRAIT })
 
   test('mania 4K：触屏层挂上、每列一格占下半屏；舞台铺满屏宽', { tag: '@core' }, async ({ page }) => {
+    // CI 的软件渲染下游玩中每次 locator 往返 1.5–3 s，整条在 30 s 上限之外几秒才跑完；放宽到 90 s，断言不变。
+    test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await startMap(page, mania4kOsz(), 'fixture-159c-4k')
     const area = page.getByTestId('mania-touch-area')
