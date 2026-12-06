@@ -1,0 +1,182 @@
+<script lang="ts">
+  // #159 第 2 节：当前设备 / 方向与所选模式不合时的提示条（例如竖屏手机选到 osu! 时「请横屏游玩」，触屏上选到 catch 时「需要键盘」）。
+  // 官方没有对应物（官方客户端不在手机浏览器里）。判定是 `modeFit.ts` 的纯函数，只对触屏设备提示，桌面上从不出现。
+  //
+  // - 不挡操作：只有提示条本身接指针（关闭钮），条外的点击照常落到下面的屏幕上；不抢焦点、不吃键盘。
+  // - 方向转对之后自动消失（提示为空）；关闭钮关掉的是「这一次」：同一模式、同一组提示不再出现，直到提示变了或消失过一次再出现。
+  // - 挂在哪：`App.svelte` 在选歌页、漫游台与开局前的过渡屏时给 `active`，主菜单上从不出现（不碰许可证归属块）。
+  // - 宿主（`hostBridge.ts`）在场时，把模式偏好的方向作为提示交给宿主；没有宿主时是空操作。
+  import { deviceProfile } from './deviceProfile.ts'
+  import { adviceKey, modeAdvice, modeFitOf, preferredOrientation, type ModeAdvice } from './modeFit.ts'
+  import { hostBridge } from './hostBridge.ts'
+  import { globalRuleset } from '../modes/globalRuleset.ts'
+  import { RULESET_DESCRIPTION } from '../shell/rulesetSelector.ts'
+  import { t } from '../i18n/index.ts'
+  import { PlatformStrings as P } from '../i18n/strings/platform.ts'
+
+  interface Props {
+    /** 当前屏幕要不要看这类提示（选歌页、漫游台、过渡屏）。 */
+    active: boolean
+  }
+  let { active }: Props = $props()
+
+  const mode = $derived($globalRuleset)
+  const fit = $derived(modeFitOf(mode))
+  const advice = $derived(modeAdvice(fit, $deviceProfile))
+  const key = $derived(advice.length > 0 ? adviceKey(mode, advice) : null)
+  /** 关掉的那一组提示；提示变了（含转对之后变空）就作废，下一次不合时再出现。 */
+  let dismissedKey = $state<string | null>(null)
+  $effect(() => {
+    if (dismissedKey !== null && key !== dismissedKey) dismissedKey = null
+  })
+  const shown = $derived(active && key !== null && key !== dismissedKey)
+
+  $effect(() => {
+    if (!active || $deviceProfile.input !== 'touch') return
+    void hostBridge.orientationHint(preferredOrientation(fit) ?? 'any')
+  })
+
+  function line(a: ModeAdvice): string {
+    const name = RULESET_DESCRIPTION[mode]
+    if (a.kind === 'needs-keyboard') return t(P.modeFitNeedsKeyboard, { mode: name })
+    if (a.to === 'landscape') return t(a.required ? P.modeFitLandscapeOnly : P.modeFitRotateLandscape, { mode: name })
+    return t(a.required ? P.modeFitPortraitOnly : P.modeFitRotatePortrait, { mode: name })
+  }
+</script>
+
+{#if shown && key !== null}
+  <div class="mode-fit-layer">
+    <div class="mode-fit-banner" role="status" aria-label={t(P.modeFitRegion)} data-testid="mode-fit-banner" data-advice={key}>
+      <span class="mode-fit-icon" aria-hidden="true">
+        {#if advice[0]?.kind === 'needs-keyboard'}
+          <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h1M11 10h1M15 10h1M8 14h8" /></svg>
+        {:else if advice[0]?.kind === 'rotate' && advice[0].to === 'portrait'}
+          <!-- 竖着的手机 + 旁边一道回转箭头 -->
+          <svg viewBox="0 0 24 24"><rect x="11" y="3" width="10" height="18" rx="2" /><path d="M5.5 17A6 6 0 0 1 5.5 7" /><path d="M2.5 7h3v3" /></svg>
+        {:else}
+          <!-- 横着的手机 + 上方一道回转箭头 -->
+          <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2" /><path d="M7 5.5A6 6 0 0 1 17 5.5" /><path d="M17 2.5v3h-3" /></svg>
+        {/if}
+      </span>
+      <div class="mode-fit-text">
+        {#each advice as a (a.kind)}
+          <p>{line(a)}</p>
+        {/each}
+      </div>
+      <button type="button" class="mode-fit-dismiss" aria-label={t(P.modeFitDismiss)} title={t(P.modeFitDismiss)} onclick={() => (dismissedKey = key)} data-testid="mode-fit-banner-dismiss">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* 整层不接指针，只有提示条本身接（关闭钮）；条外的点击照常落到下面的屏幕。
+   * z-index 44：在屏幕之上、全站压暗层（45）之下，设置抽屉、点唱机等浮层打开时它被一起压暗、盖住。顶部让开安全区与工具栏。 */
+  .mode-fit-layer {
+    position: fixed;
+    top: calc(var(--safe-top) + var(--toolbar-height) + 0.5rem);
+    left: calc(var(--safe-left) + 0.75rem);
+    right: calc(var(--safe-right) + 0.75rem);
+    z-index: 44;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  /* 横屏时靠左、最宽半屏：选歌页右上是筛选与搜索（官方版式），提示条不压在上面。 */
+  :global(:root[data-orientation='landscape']) .mode-fit-layer {
+    justify-content: flex-start;
+  }
+
+  :global(:root[data-orientation='landscape']) .mode-fit-banner {
+    max-width: min(34rem, calc(50vw - 1.5rem));
+  }
+
+  .mode-fit-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    max-width: 34rem;
+    padding: 0.5rem 0.25rem 0.5rem 0.875rem;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption1);
+    line-height: 1.4;
+    pointer-events: auto;
+    animation: mode-fit-in 400ms var(--ease-out-quint) both;
+  }
+
+  .mode-fit-icon {
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--accent);
+  }
+
+  .mode-fit-icon svg,
+  .mode-fit-dismiss svg {
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mode-fit-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mode-fit-text p {
+    margin: 0;
+  }
+
+  .mode-fit-text p + p {
+    margin-top: 0.25rem;
+    color: var(--text-secondary);
+  }
+
+  /* 关闭钮：手指的最小点按目标 44 px，图标 18 px。 */
+  .mode-fit-dismiss {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 13px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .mode-fit-dismiss:hover,
+  .mode-fit-dismiss:focus-visible {
+    color: var(--text-primary);
+    background: rgb(255 255 255 / 0.08);
+  }
+
+  @keyframes mode-fit-in {
+    from {
+      opacity: 0;
+      transform: translateY(-0.5rem);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mode-fit-banner {
+      animation: none;
+    }
+  }
+</style>

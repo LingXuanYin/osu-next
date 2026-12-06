@@ -53,10 +53,14 @@
     SETTINGS_SECTIONS,
     searchSettings,
     settingsItemLabel,
+    settingsItemsForDevice,
     settingsSectionTitle,
     settingsSubsectionTitle,
     type SettingsSectionId,
   } from './settingsSearch.ts'
+  import { deviceProfile } from '../platform/deviceProfile.ts'
+  import { fullscreenAvailable, isFullscreen, toggleFullscreen } from '../platform/screenControls.ts'
+  import { PlatformStrings } from '../i18n/strings/platform.ts'
   // 41：快捷操作里两个外链的去处——官方指向 wiki 与论坛，本站一律指向本项目仓库。
   // 86：两个外链的开关与地址都在 `projectLinks.ts`，构建时可整体隐藏。
   import { ISSUES_URL, PROJECT_URL } from './projectLinks.ts'
@@ -220,7 +224,10 @@
 
   // 32c 第一阶段：搜索（故事 315）。规则与关键词见 `settingsSearch.ts` 头注释。
   let query = $state('')
-  const search = $derived(searchSettings(query))
+  // #159：触屏专用的两项（图形 > 渲染）只在触屏设备上参与搜索与渲染；桌面上的条目表与原来相同。
+  const touchDevice = $derived($deviceProfile.input === 'touch')
+  const fullscreenSupported = typeof document !== 'undefined' && fullscreenAvailable(document)
+  const search = $derived(searchSettings(query, undefined, undefined, settingsItemsForDevice(touchDevice, fullscreenSupported)))
   let searchEl: HTMLInputElement | null = $state(null)
 
   // 123（E-08、E-09、E-13）：滚动容器、常驻的搜索条、侧栏当前分区、点击跳转的滚动动画。
@@ -235,6 +242,7 @@
   /** 123：设置页常驻之后，镜像值不能只在挂载时读一次——外面（游玩里的快捷键、音量浮层、偏移向导）改了存储，这里要在每次展开时重读。 */
   function resyncFromStore(): void {
     fpsMeterEnabled = getSetting(SETTINGS_SCHEMA.fpsMeterEnabled)
+    touchPerformanceProfile = getSetting(SETTINGS_SCHEMA.touchPerformanceProfile)
     keyCounterEnabled = getSetting(SETTINGS_SCHEMA.keyCounterEnabled)
     keyCounterStyle = getSetting(SETTINGS_SCHEMA.keyCounterStyle)
     gameplayLeaderboardEnabled = getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled)
@@ -609,6 +617,30 @@
     fpsMeterEnabled = !fpsMeterEnabled
     setSetting(SETTINGS_SCHEMA.fpsMeterEnabled, fpsMeterEnabled)
   }
+
+  // #159：触屏流畅档（`platform/mobileQuality.ts`）与全屏按钮（`platform/screenControls.ts`）。全屏被拒（内嵌 WebView 不给）时按钮置灰、下面写一句原因。
+  let touchPerformanceProfile = $state(getSetting(SETTINGS_SCHEMA.touchPerformanceProfile))
+  let fullscreenOn = $state(typeof document !== 'undefined' && isFullscreen(document))
+  let fullscreenDenied = $state(false)
+  function toggleTouchPerformance(): void {
+    touchPerformanceProfile = !touchPerformanceProfile
+    setSetting(SETTINGS_SCHEMA.touchPerformanceProfile, touchPerformanceProfile)
+  }
+  async function onFullscreenClick(): Promise<void> {
+    const outcome = await toggleFullscreen(document)
+    if (outcome === 'denied' || outcome === 'unavailable') fullscreenDenied = true
+    fullscreenOn = isFullscreen(document)
+  }
+  $effect(() => {
+    if (!fullscreenSupported) return
+    const sync = (): void => void (fullscreenOn = isFullscreen(document))
+    document.addEventListener('fullscreenchange', sync)
+    document.addEventListener('webkitfullscreenchange', sync)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      document.removeEventListener('webkitfullscreenchange', sync)
+    }
+  })
 
   function toggleReplaySettingsOverlay(): void {
     replaySettingsOverlayEnabled = !replaySettingsOverlayEnabled
@@ -2061,6 +2093,26 @@
           {settingsItemLabel('fps-meter')}
         </label>
         </SettingItem>
+        {#if touchDevice}
+          <!-- #159：触屏设备专用（桌面上不渲染）。 -->
+          <SettingItem id="touch-performance" hidden={!search.itemVisible['touch-performance']} atDefault={atDefaultOf(touchPerformanceProfile, SETTINGS_SCHEMA.touchPerformanceProfile)} onRevert={() => (touchPerformanceProfile = revertSetting(SETTINGS_SCHEMA.touchPerformanceProfile))}>
+          <label class="toggle-row" hidden={!search.itemVisible['touch-performance']}>
+            <input type="checkbox" checked={touchPerformanceProfile} onchange={toggleTouchPerformance} aria-describedby="settings-touch-performance-note" data-testid="settings-touch-performance-toggle" />
+            {settingsItemLabel('touch-performance')}
+          </label>
+          </SettingItem>
+          <p class="setting-note" id="settings-touch-performance-note" hidden={!search.itemVisible['touch-performance']}>{t(PlatformStrings.touchPerformanceNote)}</p>
+          {#if fullscreenSupported}
+            <div class="fullscreen-row" hidden={!search.itemVisible['fullscreen']}>
+              <button type="button" class="fullscreen-button" disabled={fullscreenDenied} aria-describedby={fullscreenDenied ? 'settings-fullscreen-note' : undefined} onclick={() => void onFullscreenClick()} data-testid="settings-fullscreen">
+                {t(fullscreenOn ? PlatformStrings.fullscreenExit : PlatformStrings.fullscreenEnter)}
+              </button>
+              {#if fullscreenDenied}
+                <p class="setting-note" id="settings-fullscreen-note">{t(PlatformStrings.fullscreenDenied)}</p>
+              {/if}
+            </div>
+          {/if}
+        {/if}
       </div>
     </section>
     {/if}
@@ -3050,6 +3102,27 @@
   }
 
   .offset-button:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  /* #159：触屏设备上的全屏按钮（整行宽，高度与外观同偏移调整、快捷操作的按钮，随设置抽屉的外层单位缩放）。只在触屏设备上渲染。 */
+  .fullscreen-row {
+    margin-top: calc(var(--s1) * 5);
+  }
+
+  .fullscreen-button {
+    width: 100%;
+    height: calc(var(--s1) * 40);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm, 0.25rem);
+    background: var(--surface-3);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .fullscreen-button:disabled {
     opacity: 0.3;
     cursor: default;
   }

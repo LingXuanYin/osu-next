@@ -45,6 +45,7 @@ import { FirstRunStrings } from '../i18n/strings/firstRun.ts'
 import { GeneralSettingsStrings } from '../i18n/strings/generalSettings.ts'
 import { SettingsScreenStrings } from '../i18n/strings/settingsScreen.ts'
 import { SettingsSearchStrings as S } from '../i18n/strings/settingsSearch.ts'
+import { PlatformStrings } from '../i18n/strings/platform.ts'
 import type { Message } from '../i18n/core.ts'
 import { t } from '../i18n/index.ts'
 
@@ -343,6 +344,10 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 图形 > 渲染（官方 `RendererSettings.cs:54` FrameLimiter（`GraphicsSettingsStrings.FrameLimiter`），`:67` ShowFpsDisplay（`ShowFPS`）：近似）。
   item('frame-limit', { subsection: 'graphics-renderer' }, S.frameLimit, S.frameLimitTerms),
   item('fps-meter', { subsection: 'graphics-renderer' }, S.fpsMeter, S.fpsMeterTerms),
+  // #159：只在触屏设备上出现的两项（官方没有，官方客户端不在手机浏览器里）：流畅优先档（`platform/mobileQuality.ts`）与全屏按钮（`platform/screenControls.ts`）。
+  // 桌面上不渲染、也不进搜索（`settingsItemsForDevice`），桌面的设置页与搜索结果不变。
+  item('touch-performance', { subsection: 'graphics-renderer' }, PlatformStrings.touchPerformance, PlatformStrings.touchPerformanceTerms),
+  item('fullscreen', { subsection: 'graphics-renderer' }, PlatformStrings.fullscreen, PlatformStrings.fullscreenTerms),
   // 300 维护：官方 `BeatmapSettings.cs:69-74`（恢复全部隐藏难度，不弹确认、不提示）与 `:26-85` 的删除按钮，`SkinSettings.cs:21-32`、`ScoreSettings.cs:21-32`、`ModPresetSettings.cs:36-102`。
   item('maintenance-restore-hidden', { subsection: 'maintenance-beatmaps' }, S.maintenanceRestoreHidden, S.maintenanceRestoreHiddenTerms),
   item('maintenance-delete-beatmaps', { subsection: 'maintenance-beatmaps' }, S.maintenanceDeleteBeatmaps, S.maintenanceDeleteBeatmapsTerms),
@@ -352,6 +357,14 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('maintenance-delete-scores', { subsection: 'maintenance-scores' }, S.maintenanceDeleteScores, S.maintenanceDeleteScoresTerms),
   item('maintenance-delete-mod-presets', { subsection: 'maintenance-mod-presets' }, S.maintenanceDeleteModPresets, S.maintenanceDeleteModPresetsTerms),
 ]
+
+/** #159：只在触屏设备上出现的条目。`fullscreen` 另外要求浏览器有全屏 API（iPhone Safari 没有）。 */
+export const TOUCH_ONLY_SETTINGS_ITEMS: ReadonlySet<string> = new Set(['touch-performance', 'fullscreen'])
+
+/** #159：这台设备上参与搜索的条目：桌面去掉触屏专用的两项；触屏但没有全屏 API 时去掉全屏。 */
+export function settingsItemsForDevice(touch: boolean, fullscreenAvailable: boolean): readonly SettingsItemDef[] {
+  return SETTINGS_ITEMS.filter((it) => !TOUCH_ONLY_SETTINGS_ITEMS.has(it.id) || (touch && (it.id !== 'fullscreen' || fullscreenAvailable)))
+}
 
 /** 标记里渲染条目文字用的入口：文字只在这张表里定义一次。 */
 export function settingsItemLabel(id: string): string {
