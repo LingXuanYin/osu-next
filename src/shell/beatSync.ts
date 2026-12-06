@@ -39,6 +39,23 @@ export interface BeatSyncFrame {
 }
 
 /**
+ * 官方 `BeatSyncedContainer.MinimumBeatLength` 的缺省值 50 ms（ppy/osu PR 38997，`BeatSyncedContainer.cs:72`；
+ * 旧钉点为 0）：拍长低于它就一路翻倍直到不低于它（`:130-131`），等于把节拍动画的上限压在 1200 BPM。
+ */
+export const MINIMUM_BEAT_LENGTH_MS = 50
+
+/**
+ * 官方 `while (beatLength < MinimumBeatLength) beatLength *= 2`（`BeatSyncedContainer.cs:130-131`）。
+ * 非正的拍长（病态数据）原样返回：官方在这里会死循环，本仓不照抄。
+ */
+export function effectiveBeatLength(beatLengthMs: number, minimumMs: number = MINIMUM_BEAT_LENGTH_MS): number {
+  if (!(beatLengthMs > 0)) return beatLengthMs
+  let length = beatLengthMs
+  while (length < minimumMs) length *= 2
+  return length
+}
+
+/**
  * 纯函数：给定「谱面时间轴上的某一毫秒」与该时刻生效的一拍时长，算出这一刻在当前拍内的相位。
  * 逐字对应 `src/modes/shared/beatDivisorColour.ts` 已有的 `(time - timingPoint.time) / beatLength`
  * 取模写法，去掉了那边的「吸附到最近拍」这一步，只要连续相位。
@@ -95,9 +112,11 @@ export function resolveBeatSyncFrame(source: BeatSyncSource | null, nowMs: numbe
   const timingPoint = source.controlPoints.timingPointAt(source.trackTimeMs)
   const effectPoint = source.controlPoints.effectPointAt(source.trackTimeMs)
 
+  // 相位与拍长一并按 MinimumBeatLength 翻倍后的值算（BeatSyncedContainer.cs:130-131），两者保持同一口径。
+  const beatLength = effectiveBeatLength(timingPoint.beatLength)
   return {
-    beatLength: timingPoint.beatLength,
-    phase: beatPhase(source.trackTimeMs, timingPoint.time, timingPoint.beatLength),
+    beatLength,
+    phase: beatPhase(source.trackTimeMs, timingPoint.time, beatLength),
     kiai: effectPoint.kiaiMode,
     active: true,
   }
@@ -118,7 +137,10 @@ export function resolveBeatSyncFrame(source: BeatSyncSource | null, nowMs: numbe
  *   - `:112-113` 计时点与 effect 点都在 `currentTrackTime`（= 时钟 + early）上查：`TimingPointAt` /
  *     `EffectPointAt`，与 `controlPoints.ts` 的同名函数一致（时间早于第一个计时点时取第一个）。
  *   - `:125-128` 拍长 = `TimingPoint.BeatLength / Divisor`，再按 `MinimumBeatLength` 翻倍。两个属性在
- *     `KiaiFlash` 里都没设，默认 `Divisor = 1`、`MinimumBeatLength = 0`，所以拍长就是计时点的 BeatLength。
+ *     `KiaiFlash` 里都没设：`Divisor = 1`；`MinimumBeatLength` 缺省自 ppy/osu PR 38997 起是 50 ms
+ *     （`latest-20261126:BeatSyncedContainer.cs:72`，旧钉点为 0），所以拍长低于 50 ms 时翻倍，用来算拍号与拍点。
+ *     返回的 `beatLengthMs` 仍是计时点的原始 BeatLength（官方 `OnNewBeat` 把 `timingPoint` 原样交给调用方，
+ *     调用方的淡出时长读的是它，不是翻倍后的值）。
  *   - `:130` 拍号 `beatIndex = (int)((t - TimingPoint.Time) / beatLength) - (OmitFirstBarLine ? 1 : 0)`；
  *     `:133-134` 时间早于计时点起点时再减 1。C# 的 `(int)` 向零截断，这里用 `Math.trunc` 逐字对应。
  *     注意官方在恰好整除的负时刻（`t - Time` 恰为 `-k * beatLength`）上会多减一，这里照搬，不修。
@@ -141,6 +163,8 @@ export interface TriggeredBeat {
   readonly beatTimeMs: number
   /** 这一拍的拍长（毫秒）。 */
   readonly beatLengthMs: number
+  /** 触发这一拍的计时点的拍号分子（官方 `TimingPoint.TimeSignature.Numerator`）。 */
+  readonly timeSignature: number
   /** 这一拍的 kiai：拍点时刻查到的 effect 点（官方在触发那一帧查，取拍点时刻是一帧趋于 0 的极限，见上面 `:150` 那条）。 */
   readonly kiai: boolean
 }
@@ -150,18 +174,19 @@ export function latestTriggeredBeat(controlPoints: ControlPointInfo, nowMs: numb
   const trackTimeMs = nowMs + earlyActivationMs
   // :112-113 计时点、effect 点都在 currentTrackTime 上查
   const timingPoint = controlPoints.timingPointAt(trackTimeMs)
-  // :125 拍长（Divisor=1，MinimumBeatLength=0，见上面注释）
+  // :125-131 拍长（Divisor=1，MinimumBeatLength=50 翻倍，见上面注释）
   const beatLengthMs = timingPoint.beatLength
   if (!(beatLengthMs > 0)) {
-    return { beatIndex: 0, beatTimeMs: trackTimeMs, beatLengthMs, kiai: controlPoints.effectPointAt(trackTimeMs).kiaiMode }
+    return { beatIndex: 0, beatTimeMs: trackTimeMs, beatLengthMs, timeSignature: timingPoint.timeSignature, kiai: controlPoints.effectPointAt(trackTimeMs).kiaiMode }
   }
-  // 相位与最近拍点复用 beatPhase()（同文件 :48），不另写一份
-  const phase = beatPhase(trackTimeMs, timingPoint.time, beatLengthMs)
-  const beatTimeMs = trackTimeMs - phase * beatLengthMs
+  const stepMs = effectiveBeatLength(beatLengthMs)
+  // 相位与最近拍点复用 beatPhase()（同文件），不另写一份
+  const phase = beatPhase(trackTimeMs, timingPoint.time, stepMs)
+  const beatTimeMs = trackTimeMs - phase * stepMs
   // :130 拍号；:133-134 计时点之前再减一
-  let beatIndex = Math.trunc((trackTimeMs - timingPoint.time) / beatLengthMs) - (timingPoint.omitFirstBarLine ? 1 : 0)
+  let beatIndex = Math.trunc((trackTimeMs - timingPoint.time) / stepMs) - (timingPoint.omitFirstBarLine ? 1 : 0)
   if (trackTimeMs < timingPoint.time) beatIndex--
-  return { beatIndex, beatTimeMs, beatLengthMs, kiai: controlPoints.effectPointAt(beatTimeMs).kiaiMode }
+  return { beatIndex, beatTimeMs, beatLengthMs, timeSignature: timingPoint.timeSignature, kiai: controlPoints.effectPointAt(beatTimeMs).kiaiMode }
 }
 
 // -------------------------------------------------------------------------------------------

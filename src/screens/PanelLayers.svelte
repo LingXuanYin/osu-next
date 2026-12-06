@@ -1,8 +1,10 @@
 <script lang="ts" module>
-  /** 一次节拍（`BeatSyncedContainer.OnNewBeat`）：序号与拍长。每拍换一个新对象，层据此判断「这一拍是新的」。 */
+  /** 一次节拍（`BeatSyncedContainer.OnNewBeat`）：序号、拍长与拍号分子。每拍换一个新对象，层据此判断「这一拍是新的」。 */
   export interface PanelBeat {
     readonly index: number
     readonly lengthMs: number
+    /** 官方 `timingPoint.TimeSignature.Numerator`：脉动与小节对齐用（ppy/osu PR 38827）。 */
+    readonly beatsPerBar: number
   }
   /** 一次激活：`key` 是被激活的面板，`seq` 每次加一，同一个面板连点两次也能重新闪。 */
   export interface PanelActivation {
@@ -52,14 +54,14 @@
   let pulseAnimation: Animation | null = null
   let flashAnimation: Animation | null = null
 
-  // 脉动（`Panel.PulsatingBox.OnNewBeat`，`:181-200`）：节拍序号能被 2^FlashOffset 整除才闪；`FadeTo(0.8, 40, Out).Then().FadeTo(0.4, 拍长, Out)`，
+  // 脉动（`Panel.PulsatingBox.OnNewBeat`，`:181-200`）：节拍序号能被「与小节对齐的间隔」整除才闪（`pulseFlashInterval`，拍号分子的质因数逐层相乘）；`FadeTo(0.8, 40, Out).Then().FadeTo(0.4, 拍长, Out)`，
   // 起点是触发那一刻盒子的值。只在选中层可见（`lit`）时触发，不可见的面板不跑动画。
   $effect(() => {
     const b = beat
     const box = pulseBox
     if (!b || !box || b === lastBeat) return
     lastBeat = b
-    if (!lit || !pulseFlashes(b.index, depth)) return
+    if (!lit || !pulseFlashes(b.index, depth, b.beatsPerBar)) return
     // 124 / F-04：起点值由上一次脉动的包络算出（原先 `getComputedStyle`：每个点亮面板每拍强制一次样式重算，进选歌页那一帧 18.7 ms）。
     const now = document.timeline.currentTime
     const nowMs = typeof now === 'number' ? now : performance.now()

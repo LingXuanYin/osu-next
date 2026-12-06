@@ -1206,18 +1206,21 @@
     const source = jukebox.beatSyncSource()
     let index: number
     let lengthMs: number
+    let beatsPerBar: number
     if (source) {
       const b = latestTriggeredBeat(source.controlPoints, source.trackTimeMs, PULSE_EARLY_MS)
       index = b.beatIndex
       lengthMs = b.beatLengthMs
+      beatsPerBar = b.timeSignature
     } else {
       index = Math.trunc((performance.now() + PULSE_EARLY_MS) / DEFAULT_BEAT_LENGTH)
       lengthMs = DEFAULT_BEAT_LENGTH
+      beatsPerBar = 4 // TimingControlPoint.DEFAULT 的 4/4
     }
     if (index !== lastBeatIndex || (source !== null) !== lastBeatSource) {
       lastBeatIndex = index
       lastBeatSource = source !== null
-      beat = { index, lengthMs }
+      beat = { index, lengthMs, beatsPerBar }
     }
     beatFrame = requestAnimationFrame(beatTick)
   }
