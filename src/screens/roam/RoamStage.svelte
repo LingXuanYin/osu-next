@@ -28,7 +28,11 @@
   import { starColour, starTextBand, starTextCss } from '../songSelectStarColour.ts'
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { SvelteSet } from 'svelte/reactivity'
-  import { ADAPTERS, nextCoverUrl } from '../../mirror/adapters.ts'
+  import { ADAPTERS } from '../../mirror/adapters.ts'
+  import { getArchiveFile } from '../../beatmap/osz.ts'
+  import { guessImageMime } from '../../engine/backdrop/imageTexture.ts'
+  import { library } from '../../storage/library.ts'
+  import { loadArchiveUncached } from '../jukeboxTrack.ts'
   import { currentDownloadMirrorSetting, currentLocalSetIds, downloads, previews, relayStateOf, storedBrowseMirrorSetting, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
   import type { DownloadView } from '../../mirror/downloadManager.ts'
   import { effectiveBrowseSetting } from '../../mirror/policy.ts'
@@ -72,6 +76,7 @@
     modePatch,
     roamSaveStateOf,
     stageCardsOf,
+    localBackgroundPick,
     stageCoverUrl,
     starRowOf,
     tripLogOf,
@@ -505,9 +510,49 @@
   const listState = $derived(card !== null ? 'card' : showFailed ? 'failed' : showEmpty ? 'empty' : 'loading')
 
   // ---- 封面：换卡时淡入；加载失败就只剩石墨底 ------------------------------------------------------------------------------
-  // #122：官方封面失败换回退地址一次（`nextCoverUrl`），再失败只剩石墨底。地址里有集合号，换卡不用清。
+  // #170：回退链在 `roamStageModel.ts` 的 `stageCoverCandidates`（本地背景 → fullsize → cover@2x → #122 的镜像背景图），每个地址失败一次就记下、不再试。
+  // 地址里有集合号（本地图是这张卡专属的 blob 地址），换卡不用清。
   const failedCovers = new SvelteSet<string>()
-  const coverUrl = $derived(card === null ? null : nextCoverUrl({ setId: card.set.setId, coverUrl: stageCoverUrl(card.set.coverUrl) }, failedCovers))
+  /** 当前卡的本地背景：`pending` 时还在库里取（这时不发网络请求，免得库里明明有图还先去拉官方）；`null` = 库里没有这一集或集里没有背景。 */
+  let localCover = $state<{ readonly setId: number; readonly url: string | null } | 'pending' | null>(null)
+  $effect(() => {
+    const current = card
+    const inLibrary = current !== null && localIds.has(current.set.setId)
+    if (current === null || !inLibrary) {
+      localCover = null
+      return
+    }
+    let cancelled = false
+    let objectUrl: string | null = null
+    localCover = 'pending'
+    void loadLocalBackground(current.set.setId, current.diff.beatmapId).then((blob) => {
+      if (cancelled) return
+      objectUrl = blob === null ? null : URL.createObjectURL(blob)
+      localCover = { setId: current.set.setId, url: objectUrl }
+    })
+    return () => {
+      cancelled = true
+      if (objectUrl !== null) URL.revokeObjectURL(objectUrl)
+    }
+  })
+  async function loadLocalBackground(onlineSetId: number, beatmapId: number): Promise<Blob | null> {
+    try {
+      const pick = localBackgroundPick(await library.meta.values(), onlineSetId, beatmapId)
+      if (pick === null) return null
+      const archive = await loadArchiveUncached(pick.librarySetId, [pick.file])
+      const bytes = archive ? getArchiveFile(archive, pick.file) : undefined
+      return bytes ? new Blob([bytes as BlobPart], { type: guessImageMime(pick.file) }) : null
+    } catch (error) {
+      // 取不到本地图不是故障可见的地方：照常走网络回退链（官方封面），只留一条日志。
+      console.error('[roam] loading the local stage background failed', error)
+      return null
+    }
+  }
+  const coverUrl = $derived(
+    card === null || localCover === 'pending'
+      ? null
+      : stageCoverUrl({ setId: card.set.setId, coverUrl: card.set.coverUrl }, localCover !== null && localCover.setId === card.set.setId ? localCover.url : null, failedCovers),
+  )
 
   /** 台的根元素（→ 换卡时放掉台上按钮的焦点）。 */
   let stageEl: HTMLElement | null = null

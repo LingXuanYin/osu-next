@@ -207,11 +207,66 @@ test('手动星级 ↔ 斜切双柄滑条：上限不限对应滑条的 10.1（�
   assert.deepEqual(starsOfSliderRange(sliderRangeOf([2.5, 6.1])), [2.5, 6.1])
 })
 
-test('舞台封面：官方 card 换成同一集的 cover@2x；别的地址原样', async () => {
+test('#170 舞台封面的回退链：本地背景图 → fullsize → cover@2x → 镜像背景图；官方 card 地址的查询串照带', async () => {
+  const { stageCoverCandidates } = await import('./roamStageModel.ts')
+  assert.deepEqual(stageCoverCandidates({ setId: 7, coverUrl: 'https://assets.ppy.sh/beatmaps/7/covers/card.jpg' }, null), [
+    'https://assets.ppy.sh/beatmaps/7/covers/fullsize.jpg',
+    'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg',
+    'https://osu.direct/api/media/background/set/7',
+  ])
+  assert.deepEqual(stageCoverCandidates({ setId: 7, coverUrl: 'https://assets.ppy.sh/beatmaps/7/covers/card@2x.jpg?123' }, 'blob:local-7'), [
+    'blob:local-7',
+    'https://assets.ppy.sh/beatmaps/7/covers/fullsize.jpg?123',
+    'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg?123',
+    'https://osu.direct/api/media/background/set/7',
+  ])
+  // 不是官方 card 形状的地址（镜像给的别的官方图）原样排在镜像背景图之前；空串跳过。
+  assert.deepEqual(stageCoverCandidates({ setId: 7, coverUrl: 'https://assets.ppy.sh/beatmaps/7/covers/list.jpg' }, null), [
+    'https://assets.ppy.sh/beatmaps/7/covers/list.jpg',
+    'https://osu.direct/api/media/background/set/7',
+  ])
+  assert.deepEqual(stageCoverCandidates({ setId: 7, coverUrl: '' }, null), ['https://osu.direct/api/media/background/set/7'])
+})
+
+test('#170 舞台封面：每个地址最多试一次，失败的记下来按链往下走；全失败为 null（只剩石墨底）', async () => {
   const { stageCoverUrl } = await import('./roamStageModel.ts')
-  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg')
-  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/card@2x.jpg?123'), 'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg?123')
-  assert.equal(stageCoverUrl('https://assets.ppy.sh/beatmaps/7/covers/list.jpg'), 'https://assets.ppy.sh/beatmaps/7/covers/list.jpg')
+  const card = { setId: 7, coverUrl: 'https://assets.ppy.sh/beatmaps/7/covers/card.jpg' }
+  const failed = new Set<string>()
+  const tried: string[] = []
+  for (let url = stageCoverUrl(card, 'blob:local-7', failed); url !== null; url = stageCoverUrl(card, 'blob:local-7', failed)) {
+    tried.push(url)
+    failed.add(url)
+  }
+  assert.deepEqual(tried, [
+    'blob:local-7',
+    'https://assets.ppy.sh/beatmaps/7/covers/fullsize.jpg',
+    'https://assets.ppy.sh/beatmaps/7/covers/cover@2x.jpg',
+    'https://osu.direct/api/media/background/set/7',
+  ])
+  // 换卡再换回来：失败记录按地址记（地址里有集合号），不重试。
+  assert.equal(stageCoverUrl(card, null, failed), null)
+  assert.equal(stageCoverUrl({ setId: 8, coverUrl: 'https://assets.ppy.sh/beatmaps/8/covers/card.jpg' }, null, failed), 'https://assets.ppy.sh/beatmaps/8/covers/fullsize.jpg')
+})
+
+test('#170 舞台封面的本地背景：库里有这一集时优先取同一难度的背景，没有就取集里第一个有背景的难度；都没有为 null', async () => {
+  const { localBackgroundPick } = await import('./roamStageModel.ts')
+  const metas = [
+    { id: 'lib-a', sets: [{ beatmapSetId: 5, beatmapId: 50, backgroundFile: 'a.jpg' }] },
+    {
+      id: 'lib-b',
+      sets: [
+        { beatmapSetId: 7, beatmapId: 70, backgroundFile: null },
+        { beatmapSetId: 7, beatmapId: 71, backgroundFile: 'bg71.png' },
+        { beatmapSetId: 7, beatmapId: 72, backgroundFile: 'bg72.jpg' },
+      ],
+    },
+  ]
+  assert.deepEqual(localBackgroundPick(metas, 7, 72), { librarySetId: 'lib-b', file: 'bg72.jpg' })
+  assert.deepEqual(localBackgroundPick(metas, 7, 70), { librarySetId: 'lib-b', file: 'bg71.png' })
+  assert.deepEqual(localBackgroundPick(metas, 7, 999), { librarySetId: 'lib-b', file: 'bg71.png' })
+  assert.equal(localBackgroundPick(metas, 9, 90), null)
+  assert.equal(localBackgroundPick([{ id: 'lib-c', sets: [{ beatmapSetId: 9, beatmapId: 90, backgroundFile: null }] }], 9, 90), null)
+  assert.equal(localBackgroundPick(metas, 0, 0), null)
 })
 
 test('#87 漫游引擎的钩子：实况局与 Autoplay 局接（流前进、预下载），看回放不接', () => {

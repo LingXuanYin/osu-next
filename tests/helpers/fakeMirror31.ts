@@ -76,8 +76,8 @@ export interface FakeMirror {
   readonly ppyRequests: string[]
   /** #122 发往封面回退地址（osu.direct 的集合背景图）的请求地址（按顺序）。不算进 `mirrorRequests`。 */
   readonly fallbackCoverRequests: string[]
-  /** #122 官方封面（`assets.ppy.sh`）一律 404。 */
-  failOfficialCovers(on: boolean): void
+  /** #122 官方封面（`assets.ppy.sh`）一律 404；#170 传正则时只让路径命中它的那些 404（例如只让 `fullsize.jpg` 失败）。 */
+  failOfficialCovers(on: boolean | RegExp): void
   /** #122 封面回退地址一律 404。 */
   failFallbackCovers(on: boolean): void
   /** #122 暂停封面回退地址的响应，直到调用返回的 `release()`。 */
@@ -173,7 +173,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
   let hold: Promise<void> | null = null
   let pending = 0
   const fallbackCoverRequests: string[] = []
-  let officialCoversFail = false
+  let officialCoversFail: boolean | RegExp = false
   let fallbackCoversFail = false
   let fallbackHold: Promise<void> | null = null
 
@@ -303,7 +303,7 @@ export async function installFakeMirror(page: Page, sets: readonly FakeSet[], pa
         await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(toneWav(30)) }) // 官方预览是 30 s；够长，测试里试听不会自己放完
         return
       }
-      if (officialCoversFail) {
+      if (officialCoversFail === true || (officialCoversFail instanceof RegExp && officialCoversFail.test(url.pathname))) {
         await route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
         return
       }
