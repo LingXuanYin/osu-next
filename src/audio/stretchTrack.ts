@@ -5,6 +5,7 @@
 import { LocalizedError } from '../i18n/localizedError.ts'
 import { GameplayStrings } from '../i18n/strings/gameplay.ts'
 import { ChunkLoadError } from '../engine/chunkLoadFailure.ts'
+import { timeStretch } from './timeStretch.ts'
 
 export interface TimeStretchRequest {
   readonly channels: Float32Array[]
@@ -19,14 +20,15 @@ export interface TimeStretchResponse {
 export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, tempo: number): Promise<AudioBuffer> {
   // 拷贝出各声道再转移给 worker：`getChannelData()` 返回的是 `AudioBuffer` 自己的存储，不能转移。
   const channels = Array.from({ length: track.numberOfChannels }, (_, i) => track.getChannelData(i).slice())
+  // 没有 Worker 的环境（小红书小工具版的容器不给模块 Worker）：同线程算，结果同形。
+  if (typeof Worker === 'undefined') {
+    return new Promise<AudioBuffer>((resolve) => setTimeout(resolve, 0)).then(() => toBuffer(context, timeStretch(channels, track.sampleRate, tempo), track.sampleRate))
+  }
   const worker = new Worker(new URL('./timeStretchWorker.ts', import.meta.url), { type: 'module' })
   return new Promise<AudioBuffer>((resolve, reject) => {
     worker.onmessage = (event: MessageEvent<TimeStretchResponse>) => {
       worker.terminate()
-      const out = event.data.channels
-      const stretched = context.createBuffer(out.length, out[0]!.length, track.sampleRate)
-      out.forEach((data, i) => stretched.copyToChannel(data as Float32Array<ArrayBuffer>, i))
-      resolve(stretched)
+      resolve(toBuffer(context, event.data.channels, track.sampleRate))
     }
     worker.onerror = (event) => {
       worker.terminate()
@@ -44,4 +46,10 @@ export function stretchTrack(context: BaseAudioContext, track: AudioBuffer, temp
     const request: TimeStretchRequest = { channels, sampleRate: track.sampleRate, tempo }
     worker.postMessage(request, channels.map((c) => c.buffer))
   })
+}
+
+function toBuffer(context: BaseAudioContext, out: readonly Float32Array[], sampleRate: number): AudioBuffer {
+  const stretched = context.createBuffer(out.length, out[0]!.length, sampleRate)
+  out.forEach((data, i) => stretched.copyToChannel(data as Float32Array<ArrayBuffer>, i))
+  return stretched
 }

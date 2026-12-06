@@ -12,6 +12,8 @@
 
 import { get, set, del, keys, values, createStore } from 'idb-keyval'
 import type { UseStore } from 'idb-keyval'
+import { IS_REDNOTE } from '../rednote/platform.ts'
+import { createRednoteStore } from '../rednote/rednoteKvStore.ts'
 import {
   StorageOpenError,
   classifyStorageError,
@@ -31,6 +33,8 @@ export interface KvStore<T> {
  *  不同 `dbName` 是完全独立的 IndexedDB 数据库，跨库写入因此不可能原子（CLAUDE.md 记录的既有事实，
  *  library.ts 的 `reconcileLibrary` 就是应对它的自愈机制）。 */
 export function createIdbStore<T>(dbName: string, storeName: string): KvStore<T> {
+  // 小红书小工具版：容器不允许 IndexedDB，换成内存 + 平台本地缓存（见 rednote/rednoteKvStore.ts）。
+  if (IS_REDNOTE) return createRednoteStore<T>(dbName, storeName)
   return wrapKvOps<T>(markOpenPhase(createStore(dbName, storeName)), `${dbName}/${storeName}`)
 }
 

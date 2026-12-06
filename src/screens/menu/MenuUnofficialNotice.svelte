@@ -11,6 +11,7 @@
   import { t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { APP_NAME } from '../../settings/buildInfo.ts'
+  import { IS_REDNOTE } from '../../rednote/platform.ts'
 
   const OFFICIAL_OSU_URL = 'https://osu.ppy.sh'
 </script>
@@ -18,7 +19,12 @@
 <p class="mm-notice" data-testid="menu-unofficial-notice">
   <span class="mm-notice-body" data-testid="menu-unofficial-notice-body">
     <span class="mm-notice-text">{t(MenuStrings.unofficialNotice, { name: APP_NAME })}</span>
-    <a class="mm-notice-link" href={OFFICIAL_OSU_URL} target="_blank" rel="noopener noreferrer">{t(MenuStrings.officialLink)}</a>
+    {#if IS_REDNOTE}
+      <!-- 小红书小工具版：容器里不能打开站外链接，照样写出官方站地址。 -->
+      <span class="mm-notice-link">osu.ppy.sh</span>
+    {:else}
+      <a class="mm-notice-link" href={OFFICIAL_OSU_URL} target="_blank" rel="noopener noreferrer">{t(MenuStrings.officialLink)}</a>
+    {/if}
   </span>
 </p>
 

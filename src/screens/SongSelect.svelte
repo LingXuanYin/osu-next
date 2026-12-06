@@ -348,6 +348,7 @@
   import LeaderboardPanel from '../scores/LeaderboardPanel.svelte'
   // #50 D2：官方榜（范围「全球」）。状态机与卡片记录在 `src/online/onlineLeaderboard.ts`，请求与缓存在 `src/online/osuApi.ts`。
   import { osuAccount } from '../online/appAccount.ts'
+  import { IS_REDNOTE } from '../rednote/platform.ts'
   import { leaderboardScope, osuApi, type LeaderboardScope } from '../online/appOsuApi.ts'
   import { boardModsOf, createBoardController, isOnlineRecord, onlineRecordOf, type BoardState, type LeaderboardRecord, type OnlineBoardView } from '../online/onlineLeaderboard.ts'
   import { requestLoginOverlay } from '../shell/loginOverlayRequest.ts'
@@ -5217,8 +5218,11 @@
   <!-- 官方选歌页没有页面标题元素；标题保留给读屏与 `tests/smoke.spec.ts`，视觉上隐藏。 -->
   <h1 class="ss-visually-hidden">{t(SongSelectStrings.pageTitle)}</h1>
 
+  <!-- 小红书小工具版：容器的文件选择器只能选图片与视频，导入 .osz 的入口全部不出现。 -->
+  {#if !IS_REDNOTE}
   <input id="song-select-osz-input" class="ss-visually-hidden" type="file" accept=".osz" multiple aria-label={t(SongSelectStrings.importOszAria)} data-testid="osz-file-input" bind:this={fileInput} onchange={(e) => handleFiles(e).catch(ignoreReportedStorageFailure)} />
   <input id="song-select-osz-directory-input" class="ss-visually-hidden" type="file" webkitdirectory aria-label={t(SongSelectStrings.importFolderAria)} data-testid="osz-directory-input" bind:this={directoryInput} onchange={(e) => handleFiles(e, 'directory').catch(ignoreReportedStorageFailure)} />
+  {/if}
 
   {#if footerPanel || exiting.mods || exiting.options}
     <button type="button" class="ss-footer-panel-backdrop" class:is-open={footerPanel !== null && enteredPanel !== null} inert={footerPanel === null} aria-label={t(SongSelectStrings.closeFooterPanel)} tabindex="-1" onclick={() => void closeFooterPanel()}></button>
@@ -5347,8 +5351,10 @@
       <!-- 43j（D171）：Options 弹层内部照官方 `FooterButtonOptions.Popover.cs`（规则表见 `<style>` 里「43j 官方 file:line 规则表」的 Options 各行）：
            标题块 + 动作按钮（图标在左、文字在 40 单位处）。动作集合不变；图标是内联 SVG（官方图标来自 FontAwesome 字体，不照搬）。 -->
       <p class="ss-options-label" data-testid="options-label-general"><span class="ss-options-label-head">{t(SongSelectStrings.optionsGeneral)}</span></p>
+      {#if !IS_REDNOTE}
       <button type="button" use:hoverClickSounds={{ set: 'button', tag: 'options-action' }} class="ss-options-action" data-testid="footer-import" onclick={() => fileInput?.click()}><svg class="ss-options-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13h10" /></svg><span class="ss-options-action-text">{t(SongSelectStrings.optionsImportOsz)}</span></button>
       <button type="button" use:hoverClickSounds={{ set: 'button', tag: 'options-action' }} class="ss-options-action" data-testid="footer-import-directory" onclick={() => directoryInput?.click()}><svg class="ss-options-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4.5h4l1.3 1.5H14v6.5H2z" /></svg><span class="ss-options-action-text">{t(SongSelectStrings.optionsImportFolder)}</span></button>
+      {/if}
       {#if globalSelected}
         {@const optionRow = globalSelected}
         <!-- 43j 第三阶段：分组、顺序、上下文照官方 `FooterButtonOptions.Popover.cs:60-67` 与 `SoloSongSelect.cs:63-95`：
@@ -5673,7 +5679,9 @@
           <p class="feedback">{t(SongSelectStrings.emptyLibrary)}</p>
           <p class="feedback">{t(SongSelectStrings.emptyLibraryHint, { options: t(SongSelectStrings.options), importOsz: t(SongSelectStrings.optionsImportOsz) })}</p>
           <!-- 41（D256）：空库的出路放在首屏，不用先找到页脚「选项」里的导入。与页脚「导入 .osz」是同一个文件输入、同一条导入流程。 -->
+          {#if !IS_REDNOTE}
           <button type="button" class="empty-state-import" data-testid="empty-library-import" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-import' }} onclick={() => fileInput?.click()}>{t(SongSelectStrings.optionsImportOsz)}</button>
+          {/if}
         </div>
       {:else}
         <!-- 136：滚动元素带出血（官方 `SongSelect.cs:276-277` `BleedTop` / `BleedBottom`；`Carousel.cs:318` 滚动容器不裁剪）：绝对定位在右列里，

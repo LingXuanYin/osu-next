@@ -81,6 +81,7 @@
   import OffsetWizard from './settings/OffsetWizard.svelte'
   // 41：首次运行向导（流程规则在 `firstRunSetup.ts`，界面在 `FirstRunSetup.svelte`）。
   import FirstRunSetup from './shell/FirstRunSetup.svelte'
+  import { IS_REDNOTE } from './rednote/platform.ts'
   import { createFirstRunSetup } from './shell/firstRunSetup.ts'
   // 335：分包加载失败的刷新提示沿用确认框（`ConfirmDialog`）的样式与按钮，不另起组件；识别在 `engine/chunkLoadFailure.ts`。
   import ConfirmDialog from './scores/ConfirmDialog.svelte'
@@ -658,7 +659,8 @@
   // 开着时：屏幕隔离（190 `stageBlocked`：aria-hidden + 焦点守卫 + 指针挡板）、工具栏收起（官方 `ReturnToOsuLogo` 之后工具栏是收起的）、过渡屏不放行（`mainMenuOverlayOpen`）、屏幕热键让位（浮层门）、设置抽屉不能打开。
   let mainMenuRef = $state<{ returnToOsuLogo: () => void } | null>(null)
   const firstRun = createFirstRunSetup({
-    showFirstRunSetup: () => getSetting(SETTINGS_SCHEMA.showFirstRunSetup),
+    // 小红书小工具版：向导的导入与谱面列表都用不了，不弹。
+    showFirstRunSetup: () => !IS_REDNOTE && getSetting(SETTINGS_SCHEMA.showFirstRunSetup),
     markDone: () => setSetting(SETTINGS_SCHEMA.showFirstRunSetup, false),
     returnToMainMenu: () => void handleToolbarHome().catch(ignoreReportedStorageFailure),
     returnToOsuLogo: () => mainMenuRef?.returnToOsuLogo(),

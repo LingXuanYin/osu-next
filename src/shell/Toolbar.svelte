@@ -55,6 +55,7 @@
   import { onLoginOverlayRequest } from './loginOverlayRequest.ts'
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
+  import { IS_REDNOTE } from '../rednote/platform.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -717,6 +718,8 @@
     <div class="toolbar-spacer"></div>
 
     <div class="toolbar-group" data-testid="toolbar-right">
+      <!-- 小红书小工具版：谱面列表要联网（镜像站），不出现。 -->
+      {#if !IS_REDNOTE}
       <div class="toolbar-item">
         <button
           type="button"
@@ -738,6 +741,7 @@
         >
         {@render tooltip('toolbar-tooltip-listing', t(ListingStrings.toolbarListingTooltip), t(ListingStrings.toolbarListingTooltipSub), [], true)}
       </div>
+      {/if}
 
       <div class="toolbar-item">
         <button

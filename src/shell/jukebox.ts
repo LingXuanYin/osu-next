@@ -31,6 +31,8 @@ import { SONG_SELECT_ARRIVAL_DUCK } from '../audio/musicDuck.ts'
 import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
 import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
+import { IS_REDNOTE } from '../rednote/platform.ts'
+import { webAudioJukeboxHost } from '../rednote/webAudioJukeboxHost.ts'
 import type { TrackChangeDirection } from './jukeboxOverlayMotion.ts'
 
 // -----------------------------------------------------------------------------------------------
@@ -252,6 +254,8 @@ export interface JukeboxAudioHost {
 type JukeboxElement = ReturnType<JukeboxAudioHost['createElement']>
 
 function defaultAudioHost(): JukeboxAudioHost {
+  // 小红书小工具版：容器不允许 `<audio>` 播 blob 媒体，换成 Web Audio 实现。
+  if (IS_REDNOTE) return webAudioJukeboxHost()
   return {
     createElement: (url) => new Audio(url),
     createObjectUrl: (bytes) => URL.createObjectURL(new Blob([new Uint8Array(bytes)])),
@@ -307,7 +311,7 @@ export class JukeboxPlayer {
 
   #objectUrl: string | null = null
   #element: JukeboxElement | null = null
-  #mediaSource: MediaElementAudioSourceNode | null = null
+  #mediaSource: AudioNode | null = null
   #gain: GainNode | null = null
   /** 05b 号票：logo 频谱环（`src/screens/menu/logoVisualiser.ts`）的数据源——挂在点唱机播放链路上
    *  的一个 `AnalyserNode`。`AnalyserNode.connect()`/被连接都允许多个下游，接上它不影响既有的
@@ -1093,8 +1097,10 @@ export class JukeboxPlayer {
       // 跳过接线，只驱动 play()/pause() 语义。`typeof` 检查而不是直接 `instanceof`：后者在
       // `HTMLAudioElement` 未声明的环境里会抛 `ReferenceError`，虽然外层 try/catch 也能兜住，
       // 但那是意外撞上的兜底，不是本来就该依赖的路径。
-      if (typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement) {
-        this.#mediaSource = audioManager.context.createMediaElementSource(element)
+      // 小红书小工具版：元素是 Web Audio 实现（`rednote/webAudioJukeboxHost.ts`），自带一个输出节点，照样接进下面三条链路。
+      const output = (element as { output?: AudioNode }).output
+      if ((typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement) || output) {
+        this.#mediaSource = output ?? audioManager.context.createMediaElementSource(element as HTMLAudioElement)
         this.#mediaSource.connect(this.#ensureGain())
         // 05b 号票：并列接一路到频谱环分析器，不影响上面那条播放链路（见 `#analyser` 字段头注释）。
         this.#mediaSource.connect(this.#ensureAnalyser())
