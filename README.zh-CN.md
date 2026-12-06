@@ -11,11 +11,12 @@
 [![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
 [![在线试玩](https://img.shields.io/badge/在线试玩-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
 [![GitHub Pages](https://img.shields.io/badge/镜像站-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![X](https://img.shields.io/badge/X-@YGNC232031-000000?logo=x&logoColor=white)](https://x.com/YGNC232031/status/2127267299203960899)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
 <br />
 
-### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)**
+### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[作者 X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
 *在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。项目仓库：[LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo)。*
 

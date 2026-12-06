@@ -27,7 +27,8 @@ We do **not** run our own user-tracking servers, analytics databases, or adverti
 ## 3. Contact · 联系方式
 
 For privacy questions or deletion requests, please open an issue at:
-https://github.com/LingXuanYin/suwebo/issues
+- GitHub Issues: https://github.com/LingXuanYin/suwebo/issues
+- Author on X: https://x.com/YGNC232031/status/2127267299203960899
 
 ---
 
