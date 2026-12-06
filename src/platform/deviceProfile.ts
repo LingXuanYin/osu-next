@@ -1,7 +1,7 @@
 // #159 移动端适配的共用接缝：判断输入方式（触屏 / 桌面）与屏幕方向（竖 / 横），纯函数可单测；`deviceProfile` 是浏览器里的只读订阅。
 // 各处界面与玩法只从这里读，不各自查 `matchMedia`。
 
-import { get, readable } from 'svelte/store'
+import { get, readable, type Readable } from 'svelte/store'
 
 /** 输入方式。`touch`：主指针是粗指针（手指）且没有任何精确指针；其余一律 `desktop`。 */
 export type InputProfile = 'touch' | 'desktop'
@@ -75,29 +75,34 @@ export const DESKTOP_LANDSCAPE_DEFAULT: DeviceProfile = {
 }
 
 /**
- * 当前设备档案（只读订阅）。订阅时先取一次当前值；窗口尺寸、方向、指针类型变化时重算。
- * 非浏览器环境什么也不做，停在缺省值。
+ * 按给定窗口造设备档案的只读订阅。订阅时先取一次当前值；窗口尺寸、方向、指针类型变化时重算。
+ * `win` 为 undefined（非浏览器环境）时停在缺省值，不挂任何监听。
  */
-export const deviceProfile = readable<DeviceProfile>(DESKTOP_LANDSCAPE_DEFAULT, (set) => {
-  if (typeof window === 'undefined') return () => undefined
-  const win = window
-  const refresh = (): void => {
-    set(computeDeviceProfile(readDeviceSignals(win), win.innerWidth, win.innerHeight))
-  }
-  refresh()
-  const coarse = mediaQuery(win, COARSE_POINTER_QUERY)
-  const fine = mediaQuery(win, ANY_FINE_POINTER_QUERY)
-  win.addEventListener('resize', refresh)
-  win.addEventListener('orientationchange', refresh)
-  coarse?.addEventListener('change', refresh)
-  fine?.addEventListener('change', refresh)
-  return () => {
-    win.removeEventListener('resize', refresh)
-    win.removeEventListener('orientationchange', refresh)
-    coarse?.removeEventListener('change', refresh)
-    fine?.removeEventListener('change', refresh)
-  }
-})
+export function createDeviceProfileStore(win: Window | undefined): Readable<DeviceProfile> {
+  return readable<DeviceProfile>(DESKTOP_LANDSCAPE_DEFAULT, (set) => {
+    if (win === undefined) return () => undefined
+    const target: Window = win
+    const refresh = (): void => {
+      set(computeDeviceProfile(readDeviceSignals(target), target.innerWidth, target.innerHeight))
+    }
+    refresh()
+    const coarse = mediaQuery(target, COARSE_POINTER_QUERY)
+    const fine = mediaQuery(target, ANY_FINE_POINTER_QUERY)
+    target.addEventListener('resize', refresh)
+    target.addEventListener('orientationchange', refresh)
+    coarse?.addEventListener('change', refresh)
+    fine?.addEventListener('change', refresh)
+    return () => {
+      target.removeEventListener('resize', refresh)
+      target.removeEventListener('orientationchange', refresh)
+      coarse?.removeEventListener('change', refresh)
+      fine?.removeEventListener('change', refresh)
+    }
+  })
+}
+
+/** 当前窗口的设备档案（只读订阅）。非浏览器环境（单测、服务端）停在缺省值。 */
+export const deviceProfile = createDeviceProfileStore(typeof window === 'undefined' ? undefined : window)
 
 /** 同步读一次当前设备档案（给事件处理等不便订阅的地方用）。 */
 export function currentDeviceProfile(): DeviceProfile {
