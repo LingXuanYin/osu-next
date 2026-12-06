@@ -43,6 +43,7 @@ export default {
   'mods.description.catch.hd': '果实会逐渐淡出。',
   'mods.description.catch.mr': '果实左右翻转。',
   'mods.description.catch.rx': '用鼠标控制接盘。',
+  'mods.description.catch.rf': '果实已经坏掉了……快躲开！',
 
   'mods.description.mania.ez': '血量消耗更宽松，所需准确率更低，还有额外的生命！',
   'mods.description.mania.hd': '按键会在你击打前淡出！',

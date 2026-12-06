@@ -26,6 +26,8 @@ const EXPECTED_DEFAULT_RANKED: Readonly<Record<string, boolean>> = {
   DA: false, RD: false, MR: false,
   // 22l：`ModSynesthesia.cs:13-20` 全文没有 `Ranked` 覆写，沿用基类 `Mod.cs:117` 的 false。
   SY: false,
+  // #158：`CatchModRottenFruits.cs`（tag 2026.1204.0-tachyon）没有 `Ranked` 覆写，基类 false。
+  RF: false,
   // 22g：AT、RX 没有 `Ranked` 覆写（基类 false，`Mod.cs:117`）；SO `Ranked => UsesDefaultConfiguration`（`OsuModSpunOut.cs:24`，无设置，恒 true）。
   // CN（`ModCinema.cs`）同样没有 `Ranked` 覆写，取基类 false。
   AT: false, CN: false, RX: false, SO: true,

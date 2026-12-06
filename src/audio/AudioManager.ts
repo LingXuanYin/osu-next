@@ -275,6 +275,8 @@ export class AudioManager {
    * 16d：按住确认的音量压低（官方 `HoldToConfirmOverlay.cs:54-61`：`1 − progress × finalFillAlpha` 同时乘在 Tracks 与 Samples 的音量上，不走低通）。
    * `multiplier` 是这个乘数，1 = 不压低；逐帧调，瞬时赋值（官方每帧写绑定值，不补间）。音乐与音效都汇入 `masterGain`，所以在它之后串一个增益节点
    * （`masterGain → holdDim → destination`）就同时压住两者。节点第一次压低（乘数 < 1）时才建并挂上，从没用过就保持原拓扑。
+   * #158：官方后来把同一个乘数也加到游玩层混音器上（tag 2026.1204.0-tachyon `HoldToConfirmOverlay.cs:65`，ppy/osu #39279），让打击音也跟着变小；
+   * 本仓的打击音总线 `hitsoundGain` 汇入 `masterGain`，在压低节点上游，已经被压住，不需要另接。
    */
   setHoldDim(multiplier: number): void {
     const value = clamp01(multiplier)

@@ -142,7 +142,7 @@
   import { determineRateMode, sampleRateMode, type RateMode } from '../mods/rateMode.ts'
   // 22i：mod 设置值。选中集合（实况）或回放携带的 `modSettings`（重看）经 `modSettingsConsumers.ts` 交给各消费方。
   import { deserializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
-  import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
+  import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, relaxPerfectTimingOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
   // 23c：变速不变调——DT / HT 不勾 Adjust pitch 时，音轨换成时间伸缩过的那份（worker 里算）。
   import { playTrackCache } from '../audio/playTrackCache.ts'
   import { resultsTrack } from './results/resultsTrack.ts'
@@ -2472,7 +2472,8 @@
     relaxState = null
     relaxCursor = null
     if (isWatching || beatmap.general.mode !== 'osu' || !effectiveMods.includes('RX') || !ruleset) return
-    relaxState = new OsuRelax()
+    // #158：Perfect Timing 读这一局的设置（`relaxPerfectTimingOf`）。
+    relaxState = new OsuRelax({ perfectTiming: relaxPerfectTimingOf(beatmap.general.mode, effectiveModSettings) })
   }
 
   /** 每帧调用一次（`relaxState` 非 null 时，且在 `ruleset.advance` 之后）：问 ruleset 此刻要不要点击 / 按住，把状态机给出的按键事件喂回 `applyInput`
@@ -2480,7 +2481,7 @@
   function advanceRelaxMod(nowMs: number): void {
     if (!relaxState || !relaxCursor || !ruleset) return
     const osu = ruleset as unknown as OsuRuleset
-    for (const event of relaxState.step(nowMs, relaxCursor, (t, x, y) => osu.relaxProbe(t, x, y))) ruleset.applyInput(event)
+    for (const event of relaxState.step(nowMs, relaxCursor, (t, x, y, perfectTiming) => osu.relaxProbe(t, x, y, perfectTiming))) ruleset.applyInput(event)
   }
 
   /** 每帧调用一次（`autopilotState` 非 null 时）——推进光标、把新位置当作一次 `'move'` 输入喂给

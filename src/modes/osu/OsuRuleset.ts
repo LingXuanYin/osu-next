@@ -1825,11 +1825,18 @@ export class OsuRuleset implements ModeRuleset {
    * 滑条：头没判定先按圆圈处理（`:101-102`，「2B」谱面），光标在跟随圈内（已跟踪时是放大后的圈）⇒ 要按住（`:104`，`IsMouseInFollowArea`）；
    * 转盘：`SpinsRequired > 0` ⇒ 要按住（`:108`）。滑条头在 `circles` 里也有一份，这里只经滑条处理一次。
    * 不改任何状态；状态机（先松再按、左右轮流、50 ms）在 `osuRelax.ts`。
+   * #158：`perfectTiming` 非空时是 Perfect Timing（tag 2026.1204.0-tachyon 的 `OsuModRelax.cs:132-151`、`:110`）——圆圈（含滑条头）只在
+   * `lastProcessTime < 开始 ≤ timeMs` 时要点击，不看光标在不在圆内、也不看 `CanBeHit`；滑条只要过了上面的扫描条件就要按住，不看跟随圈。
    */
-  relaxProbe(timeMs: number, x: number, y: number): { requiresHit: boolean; requiresHold: boolean } {
+  relaxProbe(timeMs: number, x: number, y: number, perfectTiming: { readonly lastProcessTimeMs: number } | null = null): { requiresHit: boolean; requiresHold: boolean } {
     let requiresHit = false
     let requiresHold = false
     const hitCircle = (c: OsuCircleState): void => {
+      if (perfectTiming !== null) {
+        // 官方 `:136-140`：「Trigger a click only when crossing the start time value.」
+        if (perfectTiming.lastProcessTimeMs < c.time && timeMs >= c.time) requiresHit = true
+        return
+      }
       const dx = x - c.x
       const dy = y - c.y
       if (dx * dx + dy * dy > c.radius * c.radius) return
@@ -1844,6 +1851,10 @@ export class OsuRuleset implements ModeRuleset {
       if (timeMs < s.startTime - RELAX_LENIENCY_MS) break
       if (timeMs > s.endTime || (s.head.judged && s.nested.every((n) => n.judged))) continue
       if (!s.head.judged) hitCircle(s.head)
+      if (perfectTiming !== null) {
+        requiresHold = true
+        continue
+      }
       const ball = this.ballPositionAt(s, timeMs)
       const radius = s.tracking ? s.followRadius : s.radius
       const dx = x - ball.x

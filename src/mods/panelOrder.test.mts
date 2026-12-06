@@ -29,7 +29,8 @@ const OFFICIAL: Readonly<Record<RulesetId, Columns>> = {
   catch: {
     DifficultyReduction: ['EZ', 'NF', 'HT', 'DC'],
     DifficultyIncrease: ['HR', 'SD', 'PF', 'DT', 'NC', 'HD', 'FL', 'AC'],
-    Conversion: ['DA', 'MR'],
+    // #158：RF 在 MR 之后（tag 2026.1204.0-tachyon 的 `CatchRuleset.cs:157-161`）。
+    Conversion: ['DA', 'MR', 'RF'],
     Automation: ['AT', 'CN', 'RX'],
     Fun: ['WU', 'WD', 'MU', 'SY'],
   },
