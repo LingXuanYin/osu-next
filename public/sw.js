@@ -6,7 +6,11 @@
  * Caching rules:
  *   - Hashed build assets (`<scope>assets/...`, file names carry a content hash): cache-first. A new build has new names, so a cached
  *     entry is never stale; the asset cache is trimmed to the newest ASSET_CACHE_LIMIT entries.
- *   - Page navigations (HTML): network-first with a timeout; the last good copy is kept and served when offline or when the network is too slow.
+ *   - Page navigations: network-first with a timeout; the last good copy is served when offline or when the network is too slow.
+ *     The app shell is kept under the scope URL, and only a navigation to the scope URL itself (or `<scope>index.html`) whose
+ *     response is HTML may write that entry. Any other navigation inside the scope (the LICENSE and third-party notice files are
+ *     plain text served from the site root) is cached under its own URL and never falls back to the app shell, so opening one of
+ *     those files can no longer replace the cached index.html with plain text.
  *   - Other same-origin GETs under the scope (icons, manifest, ...): network-first, cache as fallback.
  *   - Never touched (left to the browser, never cached): non-GET requests, cross-origin requests (beatmap mirrors, osu! covers and previews,
  *     avatars), anything under `<scope>api/` or `/api/` (the optional login proxy and its status probe), and range requests (media).
@@ -16,7 +20,8 @@
  * without waiting for every tab to close. Old caches with a different version name are deleted on activation.
  */
 
-const VERSION = 'v1'
+// v2: v1 could hold a plain-text file under the app shell key; bumping the version drops those caches on activation.
+const VERSION = 'v2'
 const ASSET_CACHE = `suwebo-assets-${VERSION}`
 const PAGE_CACHE = `suwebo-pages-${VERSION}`
 const ASSET_CACHE_LIMIT = 400
@@ -53,6 +58,15 @@ function cacheable(response) {
   return response && response.ok && response.type === 'basic' && !response.redirected
 }
 
+function isHtml(response) {
+  return (response.headers.get('content-type') || '').toLowerCase().includes('text/html')
+}
+
+/** A navigation to the app shell itself: the scope URL or `<scope>index.html` (any query string). */
+function isAppShell(url) {
+  return url.pathname === scopePath || url.pathname === scopePath + 'index.html'
+}
+
 async function trim(cache) {
   const keys = await cache.keys()
   for (let i = 0; i < keys.length - ASSET_CACHE_LIMIT; i++) await cache.delete(keys[i])
@@ -70,13 +84,22 @@ async function cacheFirst(request) {
   return response
 }
 
-async function networkFirst(request, cacheName, fallbackKey, timeoutMs) {
+/**
+ * `key`: the cache key (defaults to the request). `accept`: an extra check a response must pass before it is stored,
+ * and that a cached copy must pass before it is served (so an entry written by an older worker that fails it is ignored).
+ */
+async function networkFirst(request, cacheName, { key, timeoutMs, accept } = {}) {
   const cache = await caches.open(cacheName)
+  const storeKey = key ?? request
+  const usable = (response) => response && (accept === undefined || accept(response))
   const network = fetch(request).then(async (response) => {
-    if (cacheable(response)) await cache.put(fallbackKey ?? request, response.clone())
+    if (cacheable(response) && usable(response)) await cache.put(storeKey, response.clone())
     return response
   })
-  const cached = () => cache.match(fallbackKey ?? request)
+  const cached = async () => {
+    const hit = await cache.match(storeKey)
+    return usable(hit) ? hit : undefined
+  }
   if (timeoutMs === undefined) {
     try {
       return await network
@@ -114,8 +137,9 @@ self.addEventListener('fetch', (event) => {
   if (isApi(url)) return
   if (request.headers.has('range')) return
   if (request.mode === 'navigate') {
-    // The app is a single page: every navigation inside the scope is the same index.html, kept under the scope URL.
-    event.respondWith(networkFirst(request, PAGE_CACHE, scopePath, NAVIGATION_TIMEOUT_MS))
+    // The app shell is kept under the scope URL and only HTML may go there; any other page (LICENSE, notices) is cached under its own URL.
+    const options = isAppShell(url) ? { key: scopePath, timeoutMs: NAVIGATION_TIMEOUT_MS, accept: isHtml } : { timeoutMs: NAVIGATION_TIMEOUT_MS }
+    event.respondWith(networkFirst(request, PAGE_CACHE, options))
     return
   }
   if (isHashedAsset(url)) {
