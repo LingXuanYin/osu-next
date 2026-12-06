@@ -136,8 +136,8 @@ test.afterAll(() => {
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true })
 })
 
-test.describe('34c 皮肤拖入（.osk 进皮肤库；导入不切换，点完成通知才切到成功导入的第一个）', () => {
-  test('E9 拖入一份 .osk：出现在设置页「当前皮肤」列表里；不点完成卡仍是内置皮肤；点卡才切到它（重载仍在）', async ({ page }) => {
+test.describe('34c 皮肤拖入（.osk 进皮肤库；#170 起只拖一个时导入完就切到它，通知写明已在用）', () => {
+  test('E9 拖入一份 .osk：导入完就切到它（#170，官方点完成通知才切）；出现在设置页「当前皮肤」列表里并被选中（重载仍在）', async ({ page }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await gotoSongSelect(page)
@@ -146,17 +146,12 @@ test.describe('34c 皮肤拖入（.osk 进皮肤库；导入不切换，点完�
     await cdpDropPaths(page, writeFixtures('e9', [oskFile('34c Alpha', '200,40,40')]))
     const card = notificationCards(page).filter({ hasText: `已导入皮肤「${shown('34c Alpha')}」` })
     await expect(card, '完成通知写明显示名「名字 (作者)」（48x）').toHaveCount(1, { timeout: 20_000 })
-    await expect(card).toContainText('点击使用')
+    await expect(card, '#170：通知写明已切换').toContainText('已切换为当前皮肤')
+    await expect.poll(async () => (await skinProbe(page)).appliedName, '没点完成卡，游玩画面用的已经是它').toBe('34c Alpha')
 
     await openSettingsDrawer(page)
     expect(await skinListTexts(page), '设置页的列表里有它（读界面上的下拉，不读存储）').toEqual(['内置默认外观', '随机皮肤', shown('34c Alpha')])
-    await page.waitForTimeout(500)
-    expect(await selectedSkinText(page), '没点完成卡：下拉仍是内置皮肤（官方：导入不切换）').toBe('内置默认外观')
-    expect((await skinProbe(page)).appliedName, '没点完成卡：游玩画面用的也不是它').not.toBe('34c Alpha')
-
-    await card.click()
-    await expect.poll(() => selectedSkinText(page), '点了完成卡：下拉切到它').toBe(shown('34c Alpha'))
-    await expect.poll(async () => (await skinProbe(page)).appliedName, '游玩画面用的皮肤也是它').toBe('34c Alpha')
+    await expect.poll(() => selectedSkinText(page), '下拉选中的就是它').toBe(shown('34c Alpha'))
 
     await expect.poll(() => storedSkinId(page), '选中的皮肤 id 落了盘（设置的持久化有防抖，重载前要等它）').toBe((await skinProbe(page)).selectedId)
     await reloadToSongSelect(page)
@@ -165,7 +160,7 @@ test.describe('34c 皮肤拖入（.osk 进皮肤库；导入不切换，点完�
     expect(await selectedSkinText(page)).toBe(shown('34c Alpha'))
     expect(errors).toEqual([])
     // 拔线：`FileDropOverlay` / `importDroppedFiles` 不认 `.osk`（`classifyImportName` 回到 null、或分发里去掉皮肤批）⇒ 通知不出、列表里没有它，第一条断言红；
-    // `runSkins` 批末又调 `presentSkin` ⇒ 没点卡时下拉就已是 34c Alpha，「没点完成卡：下拉仍是内置皮肤」红。
+    // `runSkins` 只拖一个时不调 `presentSkin` ⇒ 「没点完成卡，游玩画面用的已经是它」红。
   })
 
 })

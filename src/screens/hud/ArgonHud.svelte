@@ -43,6 +43,7 @@
   import ArgonHealthDisplay from './ArgonHealthDisplay.svelte'
   import ArgonScoreCounter from './ArgonScoreCounter.svelte'
   import ArgonSongProgress from './ArgonSongProgress.svelte'
+  import WatchProgress from '../../replay/WatchProgress.svelte'
   import { bottomRightLiftUnits } from './holdForMenuModel.ts'
   import HitErrorMeter from './HitErrorMeter.svelte'
   import ColourHitErrorMeter from './ColourHitErrorMeter.svelte'
@@ -53,7 +54,7 @@
   import { FLOW_KEY_COUNTER, flowKeyCounterSettings } from './flowKeyCounterModel.ts'
   import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
-  import { PLACEMENTS, WEDGES, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
+  import { PLACEMENTS, WEDGES, placementStyle, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
   import { defaultKeyCounterKind, hitErrorPlanOf, planHudSkin, RULESET_SHORT_NAMES, toPlacement, type HitErrorPlan } from './hudSkinPlan.ts'
   import LegacyAccuracyCounter from './legacy/LegacyAccuracyCounter.svelte'
   import LegacyComboCounter from './legacy/LegacyComboCounter.svelte'
@@ -265,6 +266,8 @@
     return `json${i}`
   }
 
+  /** #170：旧版布局下另挂的可交互进度条（见 `legacyWatchProgress`）：Argon 歌曲进度的缺省位置，宽度取它的 x 缩放（同 `ArgonSongProgress` 的写法）。 */
+  const legacyWatchProgressStyle = `${placementStyle({ ...PLACEMENTS.songProgress, scale: { x: 1, y: 1 } })};width:${PLACEMENTS.songProgress.scale.x * 100}%`
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))
 
   // `Playfield.json` 的外框：playfield 的矩形（官方 `SkinnableComponentScreenSpaceDrawQuad`，`HUDOverlay.cs:252-257`）。
@@ -368,6 +371,17 @@
   })
 </script>
 
+{#snippet legacyWatchProgress()}
+  <!-- #170：旧版歌曲进度（官方 `LegacySongProgress`）不接输入（`LegacySongProgress.cs:19-20`），官方在旧版皮肤下观看时没有可拖的进度条。
+       本站在观看、Autoplay、电台自动在手（`songProgress.interactive`）时另挂一条可交互的进度条（`WatchProgress`），位置照 Argon 歌曲进度的缺省位置
+       （底部居中、整宽 × 0.9，`ArgonSkin.cs:234-235`）；旧版圆圈照旧在。有意偏离官方，见 #170：不挂的话玩家在旧版皮肤下没法点拖快进。 -->
+  {#if songProgress.interactive}
+    <div class="legacy-watch-progress" data-testid="hud-legacy-watch-progress" style={legacyWatchProgressStyle}>
+      <WatchProgress interactive progress={songProgress.progress} audioProgress={songProgress.audioProgress} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} onSeek={songProgress.onSeek} />
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet playfieldRole(entry: SerialisedDrawable, component: { role: HudRole; family: HudFamily })}
   {@const placement = toPlacement(entry)}
   {#if component.role === 'score'}
@@ -399,6 +413,7 @@
   {:else if component.role === 'songProgress'}
     {#if component.family === 'legacy'}
       <LegacySongProgress {placement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
+      {@render legacyWatchProgress()}
     {:else}
       <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} {placement} />
     {/if}
@@ -485,6 +500,7 @@
       {#if progressPlacement}
         <LegacySongProgress placement={progressPlacement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
       {/if}
+      {@render legacyWatchProgress()}
     {:else}
       <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} placement={plan.songProgress.placement} />
     {/if}
@@ -501,6 +517,10 @@
 </div>
 
 <style>
+  .legacy-watch-progress {
+    position: absolute;
+  }
+
   .hud-root {
     position: absolute;
     inset: 0;

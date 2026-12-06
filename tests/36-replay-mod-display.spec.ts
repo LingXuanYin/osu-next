@@ -10,7 +10,8 @@ import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { evenTimes, expandWatchPanel, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
+import { buildLegacyHudOsk, evenTimes, exerciseWatchControls, expandWatchPanel, expectLegacyHudInViewport, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
+import { importSkinViaSettings } from './helpers/skinImport'
 import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
@@ -369,4 +370,41 @@ test('过渡屏的设置组保持官方的透明度底动效', async ({ page }) 
   await page.waitForTimeout(1500)
   await shot(page, 'loader-groups')
   expect(errors).toEqual([])
+})
+
+// #170 验收矩阵：Solo Autoplay × 内置 / 旧版皮肤 × 进度条点拖、倍速滑块、← / →、Shift（`watch27.ts` 的 `exerciseWatchControls`）。
+// 旧版皮肤下官方的 `LegacySongProgress` 不接输入（`LegacySongProgress.cs:19-20`），本仓另挂一条可交互的进度条（有意偏离，`ArgonHud.svelte` 的 `legacyWatchProgress`）。
+async function startAutoplay170(page: Page): Promise<void> {
+  await importWatchFixture(page, FIXTURE_LONG)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press('Control+Enter')
+  await parkPointerOffLoaderColumn(page)
+  await expect(page.getByTestId('gameplay')).toHaveAttribute('data-play-state', 'playing', { timeout: 40_000 })
+  await expect(page.getByTestId('hud-root').first()).toBeVisible()
+}
+
+test('#170 Solo Autoplay × 内置皮肤：Argon 进度条点、拖都 seek；← / → 跳；按住 Shift 两倍速；倍速滑块改时钟', async ({ page }) => {
+  test.setTimeout(120_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await startAutoplay170(page)
+  await expect(page.getByTestId('hud-root').first()).toHaveAttribute('data-layout', 'argon')
+  await exerciseWatchControls(page, 'Solo AT 内置')
+  expect(errors).toEqual([])
+})
+
+test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁另有可交互进度条，点、拖、← / →、Shift、倍速滑块都管用；旧版分数与按键计数器三种视口都不出屏', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSkinViaSettings(page, buildLegacyHudOsk('t170 legacy hd', 'hd'))
+  await startAutoplay170(page)
+  await expect(page.getByTestId('hud-root').first()).toHaveAttribute('data-layout', 'legacy')
+  await expect(page.locator('[data-testid="hud-song-progress"][data-family="legacy"]')).toHaveCount(1)
+  await expect(page.getByTestId('hud-legacy-watch-progress')).toHaveCount(1)
+  await shot(page, 'autoplay-legacy-170')
+  await exerciseWatchControls(page, 'Solo AT 旧版')
+  await expectLegacyHudInViewport(page, 'Solo AT 旧版 HD', true)
+  expect(errors).toEqual([])
+  // 拔线：`ArgonHud.svelte` 两处 `{@render legacyWatchProgress()}` 去掉 ⇒ 旧版布局下没有 `watch-progress`，`exerciseWatchControls` 第一条红。
 })

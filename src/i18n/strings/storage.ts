@@ -36,8 +36,8 @@ export const StorageStrings = {
   skinLoadFailed: msg('storage.skin.load_failed', 'Failed to load skin ({name}): {reason}'),
   skinImportedOne: msg('storage.skin.imported_one', 'Imported skin "{name}"'),
   skinImportedMany: msg('storage.skin.imported_many', 'Imported {count} skins'),
-  skinClickToUse: msg('storage.skin.click_to_use', ', click to use'),
   skinClickToUseNamed: msg('storage.skin.click_to_use_named', ', click to use "{name}"'),
+  skinNowUsing: msg('storage.skin.now_using', ', now in use'),
 
   // ---- 重导入跳过的说明（35 号票）----
   reimportDuplicate: msg(
