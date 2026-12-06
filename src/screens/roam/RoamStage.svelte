@@ -42,6 +42,7 @@
   // #160 S3：工具栏选了街机模式时，漫游台的「开始游玩」用它开局；状态条、Mods 抽屉、调谐抽屉跟着它（同选歌页的街机行为）。
   import { playMode } from '../../arcade/shell/playModeStore.ts'
   import { roamChannelLabel, roamRadioAutoOffered } from '../../arcade/shell/roamArcade.ts'
+  import { isArcadeMode } from '../../modes/playMode.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { getSetting, setSetting } from '../../settings/store.ts'
   import { OSUROAM_REPO_URL } from '../../settings/projectLinks.ts'
@@ -751,7 +752,7 @@
     <div class="rs-strip-left">
       <span class="rs-strip-bar" aria-hidden="true"></span>
       <span class="rs-strip-title">{t(RoamStrings.title)}</span>
-      <span class="rs-strip-sub" data-testid="roam-channel" data-play-mode={$playMode}>{filters.autoStars ? `${roamChannelLabel($playMode, MODE_NAME[filters.mode])} · ${t(RoamStrings.stageAutoSubtitle)}` : roamChannelLabel($playMode, MODE_NAME[filters.mode])}</span>
+      <span class="rs-strip-sub" class:is-arcade={isArcadeMode($playMode)} data-testid="roam-channel" data-play-mode={$playMode}>{filters.autoStars ? `${roamChannelLabel($playMode, MODE_NAME[filters.mode])} · ${t(RoamStrings.stageAutoSubtitle)}` : roamChannelLabel($playMode, MODE_NAME[filters.mode])}</span>
     </div>
     <div class="rs-strip-right">
       {#if card !== null}
@@ -1057,6 +1058,14 @@
   .rs-strip-sub {
     color: var(--text-primary);
     font-weight: var(--font-weight-medium);
+  }
+
+  /* #160 S3：街机模式的副标题多了模式名，抽屉开着把状态条挤窄时收成一行省略，不折成一栏。 */
+  .rs-strip-sub.is-arcade {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .rs-trip {

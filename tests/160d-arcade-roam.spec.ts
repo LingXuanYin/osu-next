@@ -160,34 +160,48 @@ test('#160 S3: radio auto is not offered in an arcade mode on the roam stage (di
   expect(errors).toEqual([])
 })
 
+const PHONE = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const
+
+/** Roam stage in Trace with the mods drawer, then the tuning drawer (scrolled to the radio auto switch). */
+async function roamShots(page: Page, baseURL: string | undefined, name: string): Promise<void> {
+  await enterRoamStage(page, baseURL)
+  if (await page.getByTestId('toolbar-mode-menu').isVisible()) {
+    await page.getByTestId('toolbar-mode-menu').click()
+    await page.getByTestId('toolbar-mode-option-trace').click()
+    await expect(page.getByTestId('roam-channel')).toHaveAttribute('data-play-mode', 'trace')
+  } else {
+    await selectTrace(page)
+  }
+  await page.waitForTimeout(800)
+  await shot(page, `${name}-stage`)
+  await page.getByTestId('roam-footer-mods').click()
+  await page.waitForTimeout(600)
+  await shot(page, `${name}-mods`)
+  await page.getByTestId('roam-footer-tuning').click()
+  await page.getByTestId('roam-resume-from-radio').scrollIntoViewIfNeeded()
+  await page.waitForTimeout(600)
+  await shot(page, `${name}-tuning`)
+}
+
 test.describe('shots', () => {
   test.skip(!process.env.OW_160D_SHOTS, 'visual loop only (OW_160D_SHOTS)')
-  const VIEWPORTS = [
-    { name: 'portrait', size: { width: 390, height: 844 } },
-    { name: 'landscape', size: { width: 844, height: 390 } },
-    { name: 'desktop', size: { width: 1280, height: 720 } },
-  ] as const
-  for (const v of VIEWPORTS) {
-    test(`#160 S3 shots: roam stage in Trace, ${v.name}`, async ({ page, baseURL }) => {
+  test.describe('phone portrait', () => {
+    test.use({ viewport: { width: 390, height: 844 }, ...PHONE })
+    test('#160 S3 shots: roam stage in Trace, phone portrait', async ({ page, baseURL }) => {
       test.setTimeout(90_000)
-      await page.setViewportSize(v.size)
-      await enterRoamStage(page, baseURL)
-      if (v.name === 'portrait') {
-        await page.getByTestId('toolbar-mode-menu').click()
-        await page.getByTestId('toolbar-mode-option-trace').click()
-        await expect(page.getByTestId('roam-channel')).toHaveAttribute('data-play-mode', 'trace')
-      } else {
-        await selectTrace(page)
-      }
-      await page.waitForTimeout(800)
-      await shot(page, `${v.name}-stage`)
-      await page.getByTestId('roam-footer-mods').click()
-      await page.waitForTimeout(600)
-      await shot(page, `${v.name}-mods`)
-      await page.getByTestId('roam-footer-tuning').click()
-      await page.getByTestId('roam-resume-from-radio').scrollIntoViewIfNeeded()
-      await page.waitForTimeout(600)
-      await shot(page, `${v.name}-tuning`)
+      await roamShots(page, baseURL, 'portrait')
     })
-  }
+  })
+  test.describe('phone landscape', () => {
+    test.use({ viewport: { width: 844, height: 390 }, ...PHONE })
+    test('#160 S3 shots: roam stage in Trace, phone landscape', async ({ page, baseURL }) => {
+      test.setTimeout(90_000)
+      await roamShots(page, baseURL, 'landscape')
+    })
+  })
+  test('#160 S3 shots: roam stage in Trace, desktop', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await roamShots(page, baseURL, 'desktop')
+  })
 })
