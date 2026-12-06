@@ -21,7 +21,7 @@ Thank you for your interest in contributing to **su!webo**! This guide covers pr
 
 Please read these rules carefully before opening a PR — violations cannot be merged:
 
-- **MIT License & No Copyleft Dependencies:** This repository is MIT-licensed. **Do not add copyleft dependencies** (`GPL`, `LGPL`, `AGPL`, `SSPL`, etc.). Check every new package's license and add bundled runtime packages/assets to [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- **Custom License & No Copyleft Dependencies:** This repository is governed by the custom [su!webo Source License](LICENSE) (requiring verbatim attribution and links, and prohibiting rebranding/renaming). **Do not add copyleft dependencies** (`GPL`, `LGPL`, `AGPL`, `SSPL`, etc.). Check every new package's license and add bundled runtime packages/assets to [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Never copy `osu-resources`:** Official osu! skin textures, hit sounds, and proprietary fonts in `osu-resources` are **not** MIT-licensed and must never be used.
   - Numeric constants, formulas, easing durations, and layout code in `osu.Game/*.cs` (MIT) may be ported with attribution.
   - Binary assets are prohibited under `src/skin/` (enforced automatically by `src/skin/noBinaryAssets.test.mts`). Built-in skin textures are runtime-generated pure-ASCII SVG data URIs, and built-in hit sounds are synthesized PCM WAV.

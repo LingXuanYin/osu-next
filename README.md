@@ -8,7 +8,7 @@
 **English** · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-ff66ab.svg)](LICENSE)
+[![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/Play%20Online-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
 [![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -193,8 +193,13 @@ Contributions, bug reports, and parity discrepancy reports are welcome! Please r
 
 ## License & Attribution
 
-This project's source code is licensed under the **[MIT License](LICENSE)**.
+This project's source code is governed by the **[su!webo Source License](LICENSE)** (Mandatory Verbatim Attribution & Non-Rebranding).
 
-- Portions of the game logic and algorithms are ported from [ppy/osu](https://github.com/ppy/osu) (MIT), [ppy/osu-framework](https://github.com/ppy/osu-framework) (MIT), and [dotnet/runtime](https://github.com/dotnet/runtime) (MIT).
+- **Required verbatim attribution:** Any use, fork, modification, redistribution, or deployment/hosting of this codebase must retain verbatim — without alteration, omission, or rebranding/renaming — the `su!webo` project identity and all four links:
+  - Project repository: <https://github.com/LingXuanYin/suwebo>
+  - Project website: <https://suwebo.anti-entropy.link/>
+  - Upstream osu! repository: <https://github.com/ppy/osu>
+  - Upstream osu! website: <https://osu.ppy.sh/>
+- Portions of the game logic and algorithms are ported from [ppy/osu](https://github.com/ppy/osu) (MIT), [ppy/osu-framework](https://github.com/ppy/osu-framework) (MIT), [dotnet/runtime](https://github.com/dotnet/runtime) (MIT), and [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam) (MIT).
 - Full upstream notices, bundled runtime dependency licenses, bundled font licenses (SIL OFL 1.1), and icon attributions (CC BY 4.0) are documented in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Asset boundary:** Official `osu-resources` assets are **not** MIT-licensed and are **never** included. Default skin textures are procedurally generated pure-ASCII SVG data URIs and default hit sounds are synthesized PCM WAV.

@@ -8,7 +8,7 @@
 [English](README.md) · **简体中文**
 
 [![CI](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-ff66ab.svg)](LICENSE)
+[![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
 [![在线试玩](https://img.shields.io/badge/在线试玩-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
 [![GitHub Pages](https://img.shields.io/badge/镜像站-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -193,8 +193,13 @@ src/
 
 ## 许可证与第三方声明
 
-本项目源代码以 **[MIT 许可证](LICENSE)** 开源。
+本项目源代码受 **[su!webo 源代码许可协议](LICENSE)**（强制原样归属与禁止换皮重命名）约束。
 
-- 核心逻辑与算法移植自 [ppy/osu](https://github.com/ppy/osu)（MIT）、[ppy/osu-framework](https://github.com/ppy/osu-framework)（MIT）与 [dotnet/runtime](https://github.com/dotnet/runtime)（MIT）。
+- **强制原样归属要求**：任何针对本代码库的使用、Fork、修改、再分发或部署/托管行为，均必须原样保留 `su!webo` 项目标识及以下四条链接，且不得删改、隐藏或换皮重命名：
+  - 项目仓库：<https://github.com/LingXuanYin/suwebo>
+  - 项目官网：<https://suwebo.anti-entropy.link/>
+  - 上游 osu! 仓库：<https://github.com/ppy/osu>
+  - 上游 osu! 官网：<https://osu.ppy.sh/>
+- 核心逻辑与算法移植自 [ppy/osu](https://github.com/ppy/osu)（MIT）、[ppy/osu-framework](https://github.com/ppy/osu-framework)（MIT）、[dotnet/runtime](https://github.com/dotnet/runtime)（MIT）与 [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam)（MIT）。
 - 完整的上游版权声明、打包依赖许可证、字体许可（SIL OFL 1.1）与图标署名（CC BY 4.0）均详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - **素材版权边界**：官方 `osu-resources` 并非 MIT 授权，本项目**永不使用**。内置默认皮肤贴图均由运行期纯 ASCII SVG 生成，默认打击音均为手写合成的 16-bit PCM WAV。

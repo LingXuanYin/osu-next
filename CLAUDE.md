@@ -54,9 +54,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 会被 ruleset `.tint` 的元素**必须画成无彩色**（烘进去的色相与 tint 相乘会发浑；共享的无彩色底图也是把所有 note 批成一个 draw call 的前提）。
 - **真实社区谱面不可提交**（`.osz` / `.osu` / 音频）。例外：ppy 随 MIT 分发的测试夹具可原样使用；自造的合成夹具随仓库提交。
 
-### 本项目自己的许可证：MIT
+### 本项目自己的许可证：su!webo 自定义源代码许可协议
 
-根目录 `LICENSE`（MIT，`Copyright (c) 2026 LingXuanYin`）+ `THIRD-PARTY-NOTICES.md`；`package.json` 写 `"license": "MIT"`。
+根目录 `LICENSE`（自定义中英双语协议，`Copyright (c) 2026 LingXuanYin`，强制原样保留 4 条归属链接、禁止删改与换皮重命名）+ `THIRD-PARTY-NOTICES.md`；`package.json` 写 `"license": "SEE LICENSE IN LICENSE"`。
 
 - ⛔ **禁止引入任何 copyleft 依赖（GPL / LGPL / AGPL / SSPL）**。加依赖前先看它的 license 字段。
 - 移植 ppy/osu 合法：上游是 MIT，衍生作品保留版权声明即可。新增第三方代码或素材时在 `THIRD-PARTY-NOTICES.md` 补一条。

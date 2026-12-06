@@ -1,6 +1,6 @@
 # Third-party notices
 
-This project's own code is released under the MIT licence in [LICENSE](LICENSE).
+This project's own code is released under the custom su!webo Source License in [LICENSE](LICENSE).
 The third-party code and assets listed below are covered by their own licences, which
 are reproduced or linked here as those licences require. Nothing in `LICENSE`
 removes or narrows any right you have in the third-party material under its own terms.
