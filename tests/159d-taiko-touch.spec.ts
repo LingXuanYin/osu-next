@@ -173,7 +173,8 @@ async function expectHoldForMenuClearOfDrum(page: Page): Promise<void> {
   }
 }
 
-/** 纵向布局：等到音符进场，读判定圈与场上音符的屏幕位置；过一会儿再读一次，两次都在场的音符 y 都更大。CI 软件渲染下两次读数可能隔好几秒，最靠近判定圈的那个这时可能已被判掉，所以比两次共有的音符，不钉第一个。 */
+/** 纵向布局：等到音符进场，读判定圈与场上音符的屏幕位置；再在同一次 `page.evaluate` 里读两次（中间按 rAF 等渲染走过至少 100 ms），两次都在场的音符 y 都更大。
+ *  两次读放在页面里做：CI 软件渲染下每次往返要好几秒，分两趟读时场上的音符会整批换掉。 */
 async function expectVerticalLayout(page: Page): Promise<void> {
   await expect.poll(async () => (await readTrack(page)).hits.length, { message: '等第一个音符进场' }).toBeGreaterThan(0)
   const a = await readTrack(page)
@@ -184,15 +185,28 @@ async function expectVerticalLayout(page: Page): Promise<void> {
   const rimTop = await page.getByTestId('taiko-touch-segment-left-rim').evaluate((el) => (el as SVGGraphicsElement).getBoundingClientRect().top)
   expect(a.hitTarget.y, `判定圈 ${a.hitTarget.y} 应在鼓区顶边 ${rimTop} 之上`).toBeLessThan(rimTop)
   expect(a.hitTarget.y, '判定圈在屏幕下部').toBeGreaterThan(844 * 0.6)
-  await expect
-    .poll(async () => (await readTrack(page)).trackTimeMs - a.trackTimeMs, { message: '渲染往前走了至少 100 ms' })
-    .toBeGreaterThan(100)
-  const b = await readTrack(page)
-  const pairs = a.hits.flatMap((before) => {
-    const after = b.hits.find((h) => h.index === before.index)
+  const [first, second] = await page.evaluate(async () => {
+    const read = (window as unknown as { __owTaikoTrack: () => TrackSnapshot }).__owTaikoTrack
+    const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    const deadline = performance.now() + 10_000
+    let before = read()
+    while (before.hits.length === 0 && performance.now() < deadline) {
+      await frame()
+      before = read()
+    }
+    let after = read()
+    while (after.trackTimeMs - before.trackTimeMs < 100 && performance.now() < deadline) {
+      await frame()
+      after = read()
+    }
+    return [before, after] as const
+  })
+  expect(second.trackTimeMs - first.trackTimeMs, '两次读数之间渲染往前走了至少 100 ms').toBeGreaterThanOrEqual(100)
+  const pairs = first.hits.flatMap((before) => {
+    const after = second.hits.find((h) => h.index === before.index)
     return after ? [{ before, after }] : []
   })
-  expect(pairs.length, `两次读数之间至少有一个音符一直在场（前 ${a.hits.length} 个，后 ${b.hits.length} 个）`).toBeGreaterThan(0)
+  expect(pairs.length, `两次读数之间至少有一个音符一直在场（前 ${first.hits.length} 个，后 ${second.hits.length} 个，相隔 ${second.trackTimeMs - first.trackTimeMs} ms）`).toBeGreaterThan(0)
   for (const { before, after } of pairs) {
     expect(after.y, `音符 ${before.index} 往下落：${before.y} → ${after.y}`).toBeGreaterThan(before.y)
     expect(Math.abs(before.x - 195)).toBeLessThan(1)
