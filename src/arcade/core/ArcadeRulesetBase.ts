@@ -17,6 +17,10 @@
 // Seek (`seekTo`, same structure as `CatchRuleset.seekTo`): pop the judgements and drain steps above the target, undo them
 // in merged LIFO order, cut the input log at the target, let the judge rebuild its held state and cursors from the log,
 // then step `advance()` from the last remaining drain step to the target.
+//
+// Positions (#160 Pair 2). Position inputs the judge accepts are kept in a `PositionTrack` (`positions`, read by judges
+// and renderers). The judge sees the track as it was before the input it is applying. Seek rebuilds the track from the
+// same surviving input log the judge resyncs from, so the position after a seek equals playing from zero to the target.
 
 import type { Beatmap, HitSample } from '../../beatmap/types.ts'
 import { attachFailMods } from '../../mods/failMods.ts'
@@ -31,7 +35,8 @@ import { ScoreProcessor } from '../../scoring/scoreProcessor.ts'
 import { ARCADE_MOD_RULESET } from '../../modes/playMode.ts'
 import { arcadeHitWindows, type ArcadeHitWindows } from './hitWindows.ts'
 import { arcadeDifficulty } from './mods.ts'
-import type { ArcadeChart, ArcadeConverter, ArcadeInput, ArcadeModeId } from './types.ts'
+import { PositionTrack, type ArcadePoint, type ReadonlyPositionTrack } from './position.ts'
+import type { ArcadeChart, ArcadeConverter, ArcadeInput, ArcadeModeId, ArcadePositionInput } from './types.ts'
 
 /** One judgement handed from the judge to the base. */
 export interface ArcadeJudgementCommit {
@@ -78,7 +83,8 @@ export interface ArcadeJudge {
   applyInput(input: ArcadeInput): boolean
   /** Passive events due before `trackTimeMs`, ascending by `atMs`; the base runs them in that order. */
   passiveUntil(trackTimeMs: number): readonly ArcadePassiveEvent[]
-  /** After a seek: object states are already undone; rebuild held state and cursors from the surviving input log. */
+  /** After a seek: object states are already undone; rebuild held state and cursors from the surviving input log.
+   *  The base's position track has already been rebuilt from the same log. */
   resync(inputs: readonly ArcadeInput[]): void
 }
 
@@ -86,6 +92,8 @@ export interface ArcadeRulesetDef<O> {
   readonly id: ArcadeModeId
   readonly convert: ArcadeConverter<O>
   readonly windowScale: number
+  /** Where the position is before the first position input. Default `DEFAULT_POSITION_ORIGIN` (the centre). */
+  readonly positionOrigin?: ArcadePoint
 }
 
 const SIXTY_FRAME_TIME_MS = 1000 / 60
@@ -105,6 +113,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
   private lastTrackTimeMs: number | null = null
   private lastKeyMs: number | null = null
   private inputLog: Array<{ readonly input: ArcadeInput; readonly deliveredAtMs: number }> = []
+  private readonly positionTrack: PositionTrack
   private soundListener: RulesetSoundListener | null = null
   private inputListener: RulesetInputListener<string> | null = null
   private onJudgementCommitted: ((processedTimeMs: number) => void) | null = null
@@ -116,6 +125,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
 
   constructor(def: ArcadeRulesetDef<O>) {
     this.def = def
+    this.positionTrack = new PositionTrack(def.positionOrigin)
   }
 
   /** Builds the mode's judge for a freshly converted chart. */
@@ -132,6 +142,21 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
 
   get hitWindowsMs(): ArcadeHitWindows {
     return this.windows
+  }
+
+  /** Position inputs accepted by the judge, as a track over time (judges read positions here; seek restores it). */
+  get positions(): ReadonlyPositionTrack {
+    return this.positionTrack
+  }
+
+  /** The tracked position at `trackTimeMs` (renderers draw the catcher / cursor from it). */
+  positionAt(trackTimeMs: number): ArcadePoint {
+    return this.positionTrack.at(trackTimeMs)
+  }
+
+  /** The last accepted position input evaluated at `trackTimeMs` (the input layer starts keyboard glides from it). */
+  currentPosition(trackTimeMs: number): ArcadePoint {
+    return this.positionTrack.current(trackTimeMs)
   }
 
   /** Latest `advance()` time, `null` before the first one. */
@@ -151,6 +176,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
     this.lastTrackTimeMs = null
     this.lastKeyMs = null
     this.inputLog = []
+    this.positionTrack.reset()
     const judge = this.createJudge(chart, this.windows, this.sink)
     this.judge = judge
     this.totalCount = judge.descriptors.length
@@ -207,6 +233,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
     const deliveredAtMs = this.deliveryKey(input.timeMs)
     this.lastKeyMs = deliveredAtMs
     if (!judge.applyInput(input)) return
+    if (input.kind === 'position') this.positionTrack.push(input)
     this.inputLog.push({ input, deliveredAtMs })
     if (input.kind !== 'position') this.inputListener?.({ type: input.kind, action: input.action, timeMs: input.timeMs })
   }
@@ -261,6 +288,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
       step.entry.undo()
     }
     this.inputLog = this.inputLog.filter((entry) => entry.deliveredAtMs <= targetMs)
+    this.positionTrack.reset(this.inputLog.flatMap((entry): ArcadePositionInput[] => (entry.input.kind === 'position' ? [entry.input] : [])))
     judge.resync(this.inputLog.map((entry) => entry.input))
 
     const top = this.judgementStack.at(this.judgementStack.length - 1)
@@ -288,6 +316,7 @@ export abstract class ArcadeRulesetBase<O> implements ModeRuleset {
     this.judge = null
     this.judgementStack.clear()
     this.inputLog = []
+    this.positionTrack.reset()
     this.judgedCount = 0
     this.totalCount = 0
     this.soundListener = null
