@@ -83,7 +83,7 @@
   import { liveMenuUnit, menuBottomReservePx, menuFitForViewport, menuUnit } from './menuUnit.ts'
   import { screenUnits } from '../../design/screenUnits.ts'
   import { deviceProfile } from '../../platform/deviceProfile.ts'
-  import { phoneLayout } from '../../shell/phoneLayout.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
@@ -994,6 +994,7 @@
   inert={exiting}
   data-phone-layout={$phoneLayout ?? undefined}
   style:--u={$phoneLayout !== null ? `${globalUnitNow * menuFitNow}px` : undefined}
+  style:--mm-min-text={$touchTargets ? '12px' : undefined}
   style:--mm-text-u={$phoneLayout !== null ? `${phoneMenuTextUnit(globalUnitNow)}px` : undefined}
   style:--mm-bottom-reserve={$phoneLayout !== null ? `${menuBottomReservePx($deviceProfile.viewportWidth, $deviceProfile.viewportHeight)}px` : undefined}
   style:--mm-row-offset="calc(var(--u) * {$phoneLayout === 'portrait' ? portraitRowOffsetX() : rowOffsetX()})"

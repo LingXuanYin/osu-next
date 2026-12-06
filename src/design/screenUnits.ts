@@ -51,12 +51,22 @@ export function targetDrawSize(viewportW: number, viewportH: number): TargetDraw
 
 /**
  * 屏幕层在工具栏让出 `toolbarPx` 之后的单位：屏幕层在 W × (H − T) 里按目标尺寸等比缩放（DrawSizePreservingFill 取 min）。
- * 桌面就是 min(W/1024, (H − T)/768)，与 #159 之前逐字相同。
+ * 桌面就是 min(W/1024, (H − T)/768)，与 #159 之前逐字相同。过渡屏（`PlayerLoader.svelte`）按工具栏此刻的高也用它，不另抄公式。
  */
-function layerUnit(viewportW: number, viewportH: number, toolbarPx: number): number {
+export function screenLayerUnit(viewportW: number, viewportH: number, toolbarPx: number): number {
   if (!isPhoneViewport(viewportW, viewportH)) return Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - toolbarPx) / TARGET_DRAW_HEIGHT)
   const t = targetDrawSize(viewportW, viewportH)
   return Math.min(viewportW / t.w, (viewportH - toolbarPx) / t.h)
+}
+
+/**
+ * #159：铺在某块区域里的缩放容器（官方 `DrawSizePreservingFillContainer`）一个单位的像素：容器尺寸按此刻视口的目标尺寸等比缩放。
+ * 桌面视口就是 min(容器宽 / 1024, 容器高 / 768)，与视差（`screens/background/parallax.ts`）原来那份逐字相同；手机视口换成按长边 1024 单位的目标。
+ */
+export function containerUnit(containerW: number, containerH: number, viewportW: number, viewportH: number): number {
+  if (!isPhoneViewport(viewportW, viewportH)) return Math.min(containerW / TARGET_DRAW_WIDTH, containerH / TARGET_DRAW_HEIGHT)
+  const t = targetDrawSize(viewportW, viewportH)
+  return Math.min(containerW / t.w, containerH / t.h)
 }
 
 /** 两个全局单位（纯函数）。 */
@@ -64,7 +74,7 @@ export function screenUnits(viewportW: number, viewportH: number): ScreenUnits {
   if (isPhoneViewport(viewportW, viewportH)) {
     const t = targetDrawSize(viewportW, viewportH)
     const s1 = Math.min(viewportW / t.w, viewportH / t.h)
-    return { s1, u: layerUnit(viewportW, viewportH, OFFICIAL_TOOLBAR_UNITS * s1) }
+    return { s1, u: screenLayerUnit(viewportW, viewportH, OFFICIAL_TOOLBAR_UNITS * s1) }
   }
   const s1 = Math.min(viewportW / TARGET_DRAW_WIDTH, viewportH / TARGET_DRAW_HEIGHT)
   const u = Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - OFFICIAL_TOOLBAR_UNITS * s1) / TARGET_DRAW_HEIGHT)
@@ -91,7 +101,7 @@ export function stageFit(viewportW: number, viewportH: number, toolbarPx: number
   const { s1, u } = screenUnits(viewportW, viewportH)
   const full = OFFICIAL_TOOLBAR_UNITS * s1
   const t = Math.min(Math.max(toolbarPx, 0), full)
-  const unit = layerUnit(viewportW, viewportH, t)
+  const unit = screenLayerUnit(viewportW, viewportH, t)
   const scale = unit / u
   return { scale, translateY: t - full * scale, width: viewportW / scale, height: full + (viewportH - t) / scale, unit }
 }

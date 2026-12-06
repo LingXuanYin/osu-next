@@ -22,6 +22,17 @@ export function phoneLayoutOf(p: Pick<DeviceProfile, 'orientation' | 'viewportWi
 export const phoneLayout: Readable<PhoneLayout> = derived(deviceProfile, phoneLayoutOf)
 
 /**
+ * #159：触屏点按目标（主要可点控件的点击热区不小于 44 × 44 CSS px、主菜单按钮文字不小于 12 px）是否打开。判据是输入方式（`deviceProfile.input`），
+ * 不是视口：平板横屏与手机一样要放大热区，桌面鼠标一律不动。各屏的根节点按它写 `data-touch`。
+ */
+export function touchTargetsOf(p: Pick<DeviceProfile, 'input'>): boolean {
+  return p.input === 'touch'
+}
+
+/** 当前窗口要不要放大点按目标（只读订阅）。 */
+export const touchTargets: Readable<boolean> = derived(deviceProfile, touchTargetsOf)
+
+/**
  * #159：竖屏模式提示横幅（工具栏之下的那一条）显示时，把自己的高（px）用 `setProperty` 写在根元素上的变量名，隐藏时 `removeProperty`。
  * 选歌页与漫游台的竖屏顶部区读它（`var(--mode-fit-banner-h, 0px)`），排在横幅之下；没写时为 0，版式不变。
  */

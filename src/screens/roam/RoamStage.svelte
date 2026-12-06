@@ -67,7 +67,7 @@
   import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamCard, type RoamFilters } from '../../roam/types.ts'
   import RoamTuningDrawer from './RoamTuningDrawer.svelte'
   import { classifyRoamGesture } from './roamGesture.ts'
-  import { phoneLayout } from '../../shell/phoneLayout.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
   import RoamHistoryDrawer from './RoamHistoryDrawer.svelte'
   import RoamModsDrawer from './RoamModsDrawer.svelte'
   import {
@@ -728,6 +728,7 @@
   data-state={listState}
   data-drawer={drawer ?? 'none'}
   data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   style={cssVars}
 >
   <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
@@ -1755,7 +1756,7 @@
   /* 状态条：放不下一行时折成两行，「漫游」两个字不再被挤成竖排；下一首的标题照旧省略。 */
   /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，状态条排在它下面（没写时为 0，位置不变）。 */
   .roam-stage[data-phone-layout='portrait'] .rs-strip {
-    top: calc(var(--toolbar-height, 2.5rem) + var(--mode-fit-banner-h, 0px));
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra, 0px) + var(--mode-fit-banner-h, 0px));
     height: auto;
     min-height: calc(var(--ss-u) * 34);
     flex-wrap: wrap;
@@ -1850,5 +1851,50 @@
   }
   .roam-stage[data-phone-layout='landscape'] .rs-save-row {
     margin-top: calc(var(--ss-u) * 6);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：「保存到曲库」、电台的暂停 / 继续、状态条的「下一首」点击热区（`::after`）不小于 44 × 44 px，版式不变。 */
+  /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：状态条排在热区之下，不让两者抢同一块。 */
+  .roam-stage[data-touch] {
+    --rs-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
+  }
+  .roam-stage[data-touch]:not([data-phone-layout='portrait']) .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra));
+  }
+  .roam-stage[data-touch] .rs-save,
+  .roam-stage[data-touch] .rs-air-toggle,
+  .roam-stage[data-touch] .rs-next {
+    position: relative;
+    z-index: 1; /* 热区盖过紧挨着的、文档顺序在后的兄弟（状态条的其余部分） */
+  }
+  /* 出处一行只有里面的链接可点；横屏它紧贴在「保存到曲库」下面，文字本身让点按穿过去，落到保存钮的热区上。 */
+  .roam-stage[data-touch] .rs-credit {
+    pointer-events: none;
+  }
+  .roam-stage[data-touch] .rs-credit-link {
+    pointer-events: auto;
+  }
+  .roam-stage[data-touch] .rs-save::after,
+  .roam-stage[data-touch] .rs-air-toggle::after,
+  .roam-stage[data-touch] .rs-next::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  /* 「下一首」在状态条上，状态条贴着工具栏点击热区的下沿；「保存到曲库」紧挨在开始钮下面：两者的热区只往下伸，不和上面的工具栏、开始钮抢那截。
+   * 电台的暂停 / 继续紧挨在开始钮上面：热区只往上伸。 */
+  .roam-stage[data-touch] .rs-next::after,
+  .roam-stage[data-touch] .rs-save::after {
+    top: 0;
+    bottom: auto;
+    height: max(100%, 44px);
+  }
+  .roam-stage[data-touch] .rs-air-toggle::after {
+    top: auto;
+    bottom: 0;
+    height: max(100%, 44px);
   }
 </style>

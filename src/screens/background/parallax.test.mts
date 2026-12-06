@@ -150,3 +150,17 @@ test('背景栈的 amount = 0.02 × 当前屏的 BackgroundParallaxAmount（OsuS
   assert.equal(screenBackgroundParallax({ name: 'play', phase: 'loader' }, false), 0.02)
   assert.equal(screenBackgroundParallax({ name: 'play', phase: 'loader' }, true), 0)
 })
+
+test('#159 桌面视口：给了视口尺寸，单位仍是 min(容器宽 / 1024, 容器高 / 768)（1280×720 视口里 1024×768 的容器单位 1 px，与上面手算的 4.104783 / 2.449916 相同）', () => {
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: W, y: H }, elapsedMs: 100, viewportWidth: 1280, viewportHeight: 720 }))
+  close(s.x, 4.104783, 1e-5, 'x')
+  close(s.y, 2.449916, 1e-5, 'y')
+})
+
+test('#159 手机横屏视口 844×390：单位按长边 1024 单位（844 / 1024 px），Damp 的指数是 422 / (844/1024) = 512 单位', () => {
+  // 容器 844×390，光标在右下角：r = (422, 195) px ÷ (844/1024) = (512, 236.587…) 单位；
+  // x = (1 − 0.999^512) · 422 · 0.02 = 3.383239；y = (1 − 0.999^236.588) · 195 · 0.02 = 0.822029（旧公式的单位是 390 / 768 = 0.508 px，两个值都会不同）。
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: 844, y: 390 }, width: 844, height: 390, elapsedMs: 100, viewportWidth: 844, viewportHeight: 390 }))
+  close(s.x, 3.383239, 1e-5, 'x')
+  close(s.y, 0.822029, 1e-5, 'y')
+})

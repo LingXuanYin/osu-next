@@ -126,7 +126,7 @@
   import { offsetControlView, offsetExplanation, offsetValueLabel } from './offset/offsetControlView.ts'
   import { OFFSET_MAX_MS, OFFSET_MIN_MS, OFFSET_STEP_MS, settleOffsetMs } from './offset/offsetMath.ts'
   import { offsetSuggestionStore } from './offset/offsetSuggestion.ts'
-  import { phoneLayout } from '../shell/phoneLayout.ts'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
 
   interface Props {
     onClose?: () => void
@@ -1191,6 +1191,7 @@
   data-theme="settings"
   data-testid="settings-screen"
   data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   bind:this={rootEl}
   use:settingControlSounds
   role="dialog"
@@ -3494,5 +3495,21 @@
     /* `color-mix()` 是给 `var(--warning)` 叠半透明用的标准写法——`--warning` 本身是一个不透明的
      * `hsl()` 值，没有单独的色相分量可以拆出来重新拼一个带 alpha 的版本。 */
     background-image: radial-gradient(ellipse at top, color-mix(in srgb, var(--warning) 50%, transparent), transparent 60%);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：关闭钮的点击热区（`::after`）、分区导航项与搜索框的高不小于 44 px；版式只在后两者上变高。 */
+  .settings-screen[data-touch] .settings-close::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  .settings-screen[data-touch] .settings-nav-item {
+    min-height: max(calc(var(--s1) * 46), 44px);
+  }
+  .settings-screen[data-touch] [data-testid='settings-search'] {
+    min-height: 44px;
   }
 </style>

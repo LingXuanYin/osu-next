@@ -78,6 +78,105 @@ function expectTapSize(r: Awaited<ReturnType<typeof boxes>>, names: readonly str
   }
 }
 
+/**
+ * 触屏点按目标：元素的点击热区（元素盒子与它 `::after` 热区的并集）里一个 `w` × `h` 的方框，四边中点与中心都点在这个元素上（`elementFromPoint` 命中它或它的后代）。
+ * 方框放在并集的中心（热区只往一边伸时，跟着热区走）；比方框宽的控件（搜索框）放在左端，右边可能叠着暂时的通知卡片；贴着视口边沿时挪进视口（伸出视口的那截热区点不到，不算数）。
+ * 量的是真实的点击热区，不是视觉盒子。
+ */
+async function expectTapTarget(page: Page, selector: string, where: string, w = 44, h = 44, scroll = false): Promise<void> {
+  const r = await page.evaluate(
+    ([sel, w, h, scroll]) => {
+      const W = w as number
+      const H = h as number
+      const out: { i: number; misses: string[]; rect: string; after: string }[] = []
+      document.querySelectorAll(sel as string).forEach((el, i) => {
+        // 在段内滚动的容器里（设置的分区导航）先滚到看得全，再量：点它之前用户也会先滚过去（只对这一处开，别处 overflow: hidden 的容器不许被滚动）。
+        if (scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const b = el.getBoundingClientRect()
+        if (b.width === 0 || b.height === 0) return
+        // 在滚动容器里滚到视口外的项不量：它们先要滚进来才点得到。
+        if (b.top < 0 || b.bottom > innerHeight || b.left < 0 || b.right > innerWidth) return
+        // 并集：`::after` 绝对定位时，计算样式里的 left / top / width / height 是用值（相对元素的内边距盒；这些按钮没有边框）。
+        const a = getComputedStyle(el, '::after')
+        let ux0 = b.x
+        let uy0 = b.y
+        let ux1 = b.right
+        let uy1 = b.bottom
+        if (a.content !== 'none' && a.position === 'absolute') {
+          const ax = b.x + parseFloat(a.left)
+          const ay = b.y + parseFloat(a.top)
+          ux0 = Math.min(ux0, ax)
+          uy0 = Math.min(uy0, ay)
+          ux1 = Math.max(ux1, ax + parseFloat(a.width))
+          uy1 = Math.max(uy1, ay + parseFloat(a.height))
+        }
+        const cx = Math.min(innerWidth - W / 2, Math.max(W / 2, ux1 - ux0 > W ? ux0 + W / 2 : (ux0 + ux1) / 2))
+        const cy = (uy0 + uy1) / 2
+        // 四边各往里收 1 px：热区的边按子像素落（`::after` 的 44 px 由百分比算出，可能是 43.98），压在边上的采样点不算数。
+        const y0 = Math.min(innerHeight - H + 1, Math.max(1, cy - H / 2 + 1))
+        const y1 = y0 + H - 2
+        const x0 = cx - W / 2 + 1
+        const x1 = cx + W / 2 - 1
+        const misses: string[] = []
+        // 采四条边的中点与中心（不采四角：圆角按钮的角在命中测试里本来就不算）。
+        const mx = (x0 + x1) / 2
+        const my = (y0 + y1) / 2
+        for (const [x, y] of [[mx, y0], [mx, y1], [x0, my], [x1, my], [mx, my]] as const) {
+          const hit = document.elementFromPoint(x, y)
+          if (hit === null || !(hit === el || el.contains(hit))) {
+            const hb = hit?.getBoundingClientRect()
+            misses.push(`(${x.toFixed(1)}, ${y.toFixed(1)}) → ${hit?.outerHTML.slice(0, 80) ?? 'null'} @${hb ? `${hb.x.toFixed(1)},${hb.y.toFixed(1)} ${hb.width.toFixed(1)}×${hb.height.toFixed(1)}` : ''}`)
+          }
+        }
+        out.push({ i, misses, rect: `${b.x.toFixed(1)},${b.y.toFixed(1)} ${b.width.toFixed(1)}×${b.height.toFixed(1)}`, after: `${a.content} ${a.position} t${a.top} l${a.left} w${a.width} h${a.height}` })
+      })
+      return out
+    },
+    [selector, w, h, scroll] as const,
+  )
+  expect(r.length, `${where}：${selector} 至少有一个`).toBeGreaterThan(0)
+  for (const { i, misses, rect, after } of r) expect(misses, `${where}：${selector}[${i}]（${rect}，::after ${after}）的 ${w.toFixed(1)}×${h} 点击热区`).toEqual([])
+}
+
+/** 主菜单按钮名（`.mm-button-text`）：字号不小于 12 px，整段落在自己的按钮里，不压图标。 */
+async function expectMenuButtonText(page: Page, where: string): Promise<void> {
+  const rows = await page.locator('[data-testid^="menu-button-"]').evaluateAll((els) =>
+    els
+      .map((el) => {
+        const b = el.getBoundingClientRect()
+        const text = el.querySelector('.mm-button-text')
+        const icon = el.querySelector('.mm-button-icon')
+        if (!text || b.width < 20) return null
+        const tb = text.getBoundingClientRect()
+        const ib = icon?.getBoundingClientRect() ?? null
+        return {
+          id: el.getAttribute('data-testid'),
+          font: parseFloat(getComputedStyle(text).fontSize),
+          inside: tb.x >= b.x - 0.5 && tb.right <= b.right + 0.5 && tb.y >= b.y - 0.5 && tb.bottom <= b.bottom + 0.5,
+          // 图标盒子比字形大，按钮名的行框上沿也比字顶高一截：盒子之间本来就有交叠（横屏 Play 子菜单的「单人游戏」约 14%，截图里字形不相碰）。容差取图标盒子高的 20%。
+          overIcon: ib !== null && tb.y < ib.bottom - ib.height * 0.2 && ib.y < tb.bottom - 0.5 && tb.x < ib.right && ib.x < tb.right,
+          icon: ib === null ? null : { x: ib.x, r: ib.right, y: ib.y, b: ib.bottom },
+          text: tb,
+          button: { x: b.x, r: b.right, y: b.y, b: b.bottom },
+        }
+      })
+      .filter((r) => r !== null),
+  )
+  expect(rows.length, `${where}：有展开的按钮`).toBeGreaterThan(0)
+  for (const r of rows) {
+    expect(r.font, `${where}：${r.id} 的按钮名字号`).toBeGreaterThanOrEqual(12)
+    expect(r.inside, `${where}：${r.id} 的按钮名 ${JSON.stringify(r.text)} 落在按钮 ${JSON.stringify(r.button)} 里`).toBe(true)
+    expect(r.overIcon, `${where}：${r.id} 的按钮名 ${JSON.stringify(r.text)} 不压图标 ${JSON.stringify(r.icon)}`).toBe(false)
+  }
+}
+
+/** 工具栏的每个按钮：触屏下点击热区 44 × 44（竖屏按钮等宽 = min(44, 视口宽 / 按钮数)）。 */
+async function expectToolbarTapTargets(page: Page, where: string): Promise<void> {
+  const { count, vw } = await page.evaluate(() => ({ count: [...document.querySelectorAll('[data-testid="toolbar"] .toolbar-btn')].filter((b) => b.getBoundingClientRect().width > 0).length, vw: innerWidth }))
+  const w = vw < 500 ? Math.min(44, vw / count) - 0.1 : 44
+  await expectTapTarget(page, '[data-testid="toolbar"] .toolbar-btn', `${where} 工具栏（${count} 个按钮）`, w)
+}
+
 /** 中心点命中的就是这个元素（或它的后代）：没有别的层盖在上面，点得到。 */
 async function hitAtCentre(page: Page, selector: string, index = 0): Promise<boolean> {
   return page.evaluate(
@@ -209,6 +308,18 @@ test('@core #159：手机竖屏（390×844、412×915）与横屏（844×390）�
       await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
       await expectMenuClean(page, `${where} TopLevel`, thirdParty)
       await shot(page, `${vp.name}-${lang}-menu-top${thirdParty ? '-thirdparty' : ''}`)
+      if (!thirdParty) {
+        // 触屏下按钮名不小于 12 px（横屏的按钮系统缩得最小）；Play 子菜单的四个按钮同样量。
+        await expect.poll(() => page.locator('[data-testid^="menu-button-"] .mm-button-text').first().evaluate((t) => parseFloat(getComputedStyle(t).fontSize))).toBeGreaterThanOrEqual(12)
+        await page.waitForTimeout(600)
+        await expectMenuButtonText(page, `${where} TopLevel`)
+        await expectToolbarTapTargets(page, where)
+        await page.getByTestId('menu-button-play').click()
+        await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'play')
+        await page.waitForTimeout(800)
+        await shot(page, `${vp.name}-${lang}-menu-play`)
+        await expectMenuButtonText(page, `${where} Play`)
+      }
       expect(errors).toEqual([])
       await close()
     }
@@ -259,6 +370,9 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
       const screen = (await boxes(page, { 设置: '[data-testid="settings-screen"]' })).boxes['设置']!
       expect(screen.x >= -0.5 && screen.r <= vp.width + 0.5, `${vp.name}：设置面板横向在视口里 ${JSON.stringify(screen)}`).toBe(true)
       await shot(page, `${vp.name}-settings`)
+      await expect(page.getByTestId('settings-screen')).toHaveAttribute('data-touch', '')
+      for (const sel of ['[data-testid="settings-close"]', '[data-testid="settings-search"]', '.settings-nav-item']) await expectTapTarget(page, sel, `${vp.name} 设置`, 44, 44, sel === '.settings-nav-item')
+      await expectToolbarTapTargets(page, `${vp.name} 设置`)
       expect(errors).toEqual([])
     })
 
@@ -281,6 +395,15 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
       expectTapSize(r, ['返回', 'Mods', '随机', '选项'], `${vp.name} 选歌页`)
       for (const sel of ['[data-testid="footer-back"]', '[data-testid="footer-mods"]', '.ss-footer-button-random', '[data-testid="footer-options"]']) expect(await hitAtCentre(page, sel), `${vp.name}：${sel} 点得到`).toBe(true)
       await shot(page, `${vp.name}-songselect`)
+      // 导入完成的通知卡片会暂时叠在筛选栏右边：点掉它再量。
+      for (const b of await page.getByTestId('notification-item').getByTestId('notification-dismiss').all()) await b.click()
+      await expect(page.getByTestId('notification-item')).toHaveCount(0)
+      await expect(page.getByTestId('notification-item-leaving')).toHaveCount(0)
+      await expect(page.getByTestId('song-select')).toHaveAttribute('data-touch', '')
+      for (const sel of ['[data-testid="details-tab"]', '[data-testid="ranking-tab"]', '.ss-filter-control', '.ss-filter-select .dd-trigger']) {
+        await expectTapTarget(page, sel, `${vp.name} 选歌页`)
+      }
+      await expectToolbarTapTargets(page, `${vp.name} 选歌页`)
       if (vp.width < vp.height) await expectBelowBanner(page, '[data-testid="song-select-left"]', `${vp.name} 选歌页`)
       expect(errors).toEqual([])
     })
@@ -309,6 +432,11 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
         expect(await hitAtCentre(page, `[data-testid="${id}"]`), `${vp.name}：${id} 点得到`).toBe(true)
       }
       await shot(page, `${vp.name}-roam`)
+      await expect(page.getByTestId('roam-stage')).toHaveAttribute('data-touch', '')
+      for (const id of ['roam-save', 'roam-air-toggle', 'roam-next', 'roam-start', 'roam-another', 'roam-footer-mods', 'roam-footer-tuning', 'roam-footer-history', 'roam-back']) {
+        await expectTapTarget(page, `[data-testid="${id}"]`, `${vp.name} 漫游台`)
+      }
+      await expectToolbarTapTargets(page, `${vp.name} 漫游台`)
       if (vp.width < vp.height) await expectBelowBanner(page, '[data-testid="roam-strip"]', `${vp.name} 漫游台`)
 
       const cdp = await page.context().newCDPSession(page)

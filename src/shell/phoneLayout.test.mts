@@ -15,3 +15,9 @@ test('手机竖屏 390×844、412×915 是 portrait；横屏 844×390 是 landsc
 test('桌面与平板视口不是手机版式', () => {
   for (const [w, h] of [[1280, 720], [1920, 1080], [1024, 768], [768, 1024], [1366, 500]] as const) assert.equal(p(w, h), null, `${w}×${h}`)
 })
+
+test('#159 触屏点按目标：只有 input 为 touch 时打开（与视口无关），桌面为 false', async () => {
+  const { touchTargetsOf } = await import('./phoneLayout.ts')
+  assert.equal(touchTargetsOf({ input: 'touch' }), true)
+  assert.equal(touchTargetsOf({ input: 'desktop' }), false)
+})

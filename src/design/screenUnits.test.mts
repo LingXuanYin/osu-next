@@ -226,3 +226,20 @@ test('#159 stageFit：手机视口下区域四边与屏上单位同样落在官�
     }
   }
 })
+
+// #159：过渡屏与视差原来各抄了一份「min(宽 / 1024, 高 / 768)」，现在都走这两个函数。桌面值用手写的字面量钉住。
+test('#159 screenLayerUnit 与 containerUnit：桌面值与旧公式逐位相同；手机按长边 1024 单位', async () => {
+  const { screenLayerUnit, containerUnit } = await import('./screenUnits.ts')
+  // 桌面：1280×720 工具栏 37.5 px（40 × s1 = 40 × 0.9375）→ min(1.25, 682.5 / 768)
+  assert.equal(screenLayerUnit(1280, 720, 37.5), Math.min(1280 / 1024, 682.5 / 768))
+  assert.equal(screenLayerUnit(1280, 720, 0), 720 / 768)
+  assert.equal(screenLayerUnit(1920, 1080, 52.5), Math.min(1920 / 1024, 1027.5 / 768))
+  assert.equal(screenLayerUnit(1024, 768, 40), 728 / 768)
+  // 容器单位：桌面视口里一律 min(容器宽 / 1024, 容器高 / 768)，与视口大小无关
+  assert.equal(containerUnit(1280, 720, 1280, 720), 720 / 768)
+  assert.equal(containerUnit(800, 600, 1920, 1080), Math.min(800 / 1024, 600 / 768))
+  // 手机：844×390 横屏目标 1024 × 473.18…，390×844 竖屏 473.18… × 1024
+  assert.equal(containerUnit(844, 390, 844, 390), Math.min(844 / 1024, 390 / ((1024 * 390) / 844)))
+  assert.equal(containerUnit(390, 844, 390, 844), Math.min(390 / ((1024 * 390) / 844), 844 / 1024))
+  assert.equal(screenLayerUnit(844, 390, 0), containerUnit(844, 390, 844, 390))
+})

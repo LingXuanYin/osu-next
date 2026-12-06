@@ -28,6 +28,11 @@ import {
   type ParallaxState,
 } from './parallax.ts'
 import { frameReads, perFrameReading, type PerFrameReading } from '../../shell/frameReads.ts'
+import { deviceProfile } from '../../platform/deviceProfile.ts'
+
+/** #159：此刻的视口尺寸（`deviceProfile` 随 resize 推送；不在帧循环里读 `innerWidth`），给 `stepParallax` 选缩放层的目标尺寸。 */
+let viewport = { w: 0, h: 0 }
+deviceProfile.subscribe((p) => (viewport = { w: p.viewportWidth, h: p.viewportHeight }))
 
 /** 最后一次指针事件的客户区坐标。 */
 let pointer: { x: number; y: number } | null = null
@@ -111,6 +116,8 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
       pointer: rect && pointer ? { x: pointer.x - rect.left, y: pointer.y - rect.top } : null,
       width: rect?.width ?? 0,
       height: rect?.height ?? 0,
+      viewportWidth: viewport.w > 0 ? viewport.w : undefined,
+      viewportHeight: viewport.h > 0 ? viewport.h : undefined,
     })
     const css = parallaxTransformCss(state)
     for (const entry of attached) write(entry, css)
