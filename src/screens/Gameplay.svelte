@@ -3816,6 +3816,7 @@
       playfieldLayerShown={!cinemaOn}
       catchingUp={hudCatchingUp}
       seekSerial={meterSeekSerial}
+      paused={playState === 'loading' || playState === 'paused' || playState === 'resumeGate' || playState === 'replayPaused' || playState === 'failed'}
     >
       <!-- 40：排行榜是 Argon 主 HUD 清单的第一项（`ArgonSkin.cs:109-139`），所以挂在主件层的最前面、随它一起显隐；官方重开是整块重建 Player，这里按重开次数重建（本局名次从零算起）。 -->
       {#key retryCount}

@@ -7,15 +7,17 @@
   //
   // 07b：Argon 形态（官方 `ArgonKeyCounter.cs` / `ArgonKeyCounterDisplay.cs`，`pinned-b11b274d`）：
   //   - 一排键，间距 2（`ArgonKeyCounterDisplay.cs:21`），整排贴右下、位置 (−(误差条宽 26 + 10), −(10 × 2 + (36 + 10)))（`ArgonSkin.cs:239-241`，`hudLayout.ts` 的 `PLACEMENTS.keyCounter`）。
-  //   - 每键 52.5 × 45（`ArgonKeyCounter.cs:88-89`：30 × 1.5、35 × 1.5）；顶上一条指示条：宽满、高 4.5（`line_height × scale_factor`）、半透明 0.5（`:46-51`）。
-  //   - 键名在内容区左上、Torus 粗体 15，淡强调色（官方 Blue0；本仓不抄官方蓝，取 HUD 的 `--hud-accent-subtle`）；计数在左下、粗体 21、白，千分位（`#,0`，`:96`）。内容区顶边距 = 4.5 + 4（`:56`）。
+  //   - 每键 52.5 × 45；顶上一条指示条：宽满、高 6、半透明 0.5（官方 b1419e36 把这些改成公开常数 `WIDTH` / `HEIGHT` / `LINE_HEIGHT`，指示条由 3 × 1.5 = 4.5 改成 6，
+  //     `ArgonKeyCounter.cs:25-34`、`:49-54`，`2026.1204.0-tachyon`；数值在 `hudLayout.ts` 的 `ARGON_KEY_COUNTER`，Flow 按键计数器共用）。
+  //   - 键名在内容区左上、Torus 粗体 15，淡强调色（官方 Blue0；本仓不抄官方蓝，取 HUD 的 `--hud-accent-subtle`）；计数在左下、粗体 21、白，千分位（`#,0`，`:96`）。内容区顶边距 = 6 + 4（`:58`）。
   //   - 按下：键名 10 ms 变白、指示条 10 ms 变满不透明并下移 4（60 ms OutQuint）；松开：键名 200 ms OutQuart 回原色、指示条 250 ms OutQuart 回位并变回 0.5（`:114-139`）。
   //   键名本仓用 K1…Kn（官方用触发器的名字，随键位设置变；本仓计数按动作，不绑物理键）。
   //
   // 39i：旧版形态（官方 `LegacyKeyCounterDisplay.cs`、`LegacyKeyCounter.cs`，`pinned-b11b274d`），皮肤有 `inputoverlay-key` / `-background` 时由 `legacy` 传入：
-  //   - 整块锚点中右、原点右上、位置 (0, −40 × 1.6)（`OsuLegacySkinTransformer.cs:65-73`）；背景图在右上角、旋转 90°、横向 1.05 倍（`LegacyKeyCounterDisplay.cs:31-37`）；
-  //   - 一列键：右缘内缩 1.5、上缘 7、间距 1.8，每键 46 × 46（`:38-47`、`LegacyKeyCounter.cs:90`），键图居中；
-  //   - 按下：整键 160 ms OutQuad 缩到 0.75、键图着色（前两键 #ffde00，其余 #f8009e，`:18-19`、`:67`），松开回白（`LegacyKeyCounter.cs:102-131`）；
+  //   - 整块锚点中右、原点右上、位置 (0, −40 × 1.6)（`OsuLegacySkinTransformer.cs:65-73`）；背景图在右上角、旋转 90°、横向 1.05 倍、X = 1（`LegacyKeyCounterDisplay.cs:31-38`）；
+  //   - 一列键：贴右缘、上缘 7.35、间距 1.2，每键 46 × 46（`:39-47`、`LegacyKeyCounter.cs:90`），键图居中；
+  //   - 按下：整键 160 ms OutQuad 缩到 0.8、键图着色（前两键 #ffde00，其余 #f8009e，`:18-19`、`:67`），松开回白（`LegacyKeyCounter.cs:102-131`）；
+  //   几何常数（#10 A15，官方 f06789b、f5f9e91、3fe1c05 对齐 stable）在 `legacyHudGeometry.ts` 的 `LEGACY_KEY_COUNTER`。
   //   - 键名（普通字体）在第一次按下后淡出，换成 `scoreentry` 位图字体的计数，字色取 `InputOverlayText`（缺省黑，`LegacyKeyCounterDisplay.cs:58`）。
 
   // 255：显隐淡入淡出见 `keyCounterFade.ts`（官方 `KeyCounterDisplay.cs:41`、`:70-80`）：DOM 在可见、或淡出还没走完时挂着，淡出走完由它摘掉。
@@ -23,9 +25,9 @@
   import { keyCounterFade } from './keyCounterFade.ts'
   import { getSetting, subscribeSetting } from './store.ts'
   import { SETTINGS_SCHEMA } from './schema.ts'
-  import { PLACEMENTS, placementStyle, type Placement } from '../screens/hud/hudLayout.ts'
+  import { ARGON_KEY_COUNTER, PLACEMENTS, placementStyle, type Placement } from '../screens/hud/hudLayout.ts'
   import type { LegacyKeyKit } from '../screens/hud/legacyHudKit.ts'
-  import { keyCounterPlacement } from '../screens/hud/legacyHudGeometry.ts'
+  import { keyCounterPlacement, LEGACY_KEY_COUNTER } from '../screens/hud/legacyHudGeometry.ts'
   import LegacyGlyphText from '../screens/hud/legacy/LegacyGlyphText.svelte'
   import LegacySprite from '../screens/hud/legacy/LegacySprite.svelte'
 
@@ -76,14 +78,14 @@
 </script>
 
 {#if mounted && legacy}
-  <div class="legacy-keys" data-testid="key-counter" data-family="legacy" style={`${placementStyle(placement ?? keyCounterPlacement())};width:calc(var(--hud-u) * 47.5);height:0`} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
+  <div class="legacy-keys" data-testid="key-counter" data-family="legacy" style={`${placementStyle(placement ?? keyCounterPlacement())};width:calc(var(--hud-u) * ${LEGACY_KEY_COUNTER.keySize + Math.abs(LEGACY_KEY_COUNTER.flowX)});height:0;--legacy-key-size:${LEGACY_KEY_COUNTER.keySize};--legacy-flow-x:${LEGACY_KEY_COUNTER.flowX};--legacy-flow-y:${LEGACY_KEY_COUNTER.flowY};--legacy-spacing:${LEGACY_KEY_COUNTER.spacing};--legacy-pressed-scale:${LEGACY_KEY_COUNTER.pressedScale};--legacy-transition:${LEGACY_KEY_COUNTER.transitionMs}ms`} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
     {#if legacy.background}
       <LegacySprite
         testid="key-counter-background"
         url={legacy.background.url}
         width={legacy.background.width}
         height={legacy.background.height}
-        extraStyle="left:100%;top:0;transform-origin:0 0;transform:rotate(90deg) scale(1.05, 1)"
+        extraStyle={`left:calc(100% + var(--hud-u) * ${LEGACY_KEY_COUNTER.backgroundX});top:0;transform-origin:0 0;transform:rotate(90deg) scale(1.05, 1)`}
       />
     {/if}
     <div class="legacy-flow">
@@ -117,7 +119,7 @@
     </div>
   </div>
 {:else if mounted}
-  <div class="key-counter" data-testid="key-counter" style={placementStyle(placement ?? PLACEMENTS.keyCounter)} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
+  <div class="key-counter" data-testid="key-counter" style={`${placementStyle(placement ?? PLACEMENTS.keyCounter)};--argon-key-w:${ARGON_KEY_COUNTER.width};--argon-key-h:${ARGON_KEY_COUNTER.height};--argon-key-line:${ARGON_KEY_COUNTER.lineHeight};--argon-key-offset:${ARGON_KEY_COUNTER.pressOffset};--argon-key-gap:${ARGON_KEY_COUNTER.spacing}`} use:keyCounterFade={{ visible, onHidden: hideFinished }}>
     {#each actionIds as actionId, i (actionId)}
       <div class="key" class:pressed={held.has(actionId)} data-testid="key-counter-row" data-action={actionId} data-held={held.has(actionId)}>
         <span class="indicator"></span>
@@ -132,7 +134,7 @@
   .key-counter {
     position: absolute;
     display: flex;
-    gap: calc(var(--hud-u) * 2);
+    gap: calc(var(--hud-u) * var(--argon-key-gap));
     pointer-events: none;
   }
 
@@ -142,16 +144,16 @@
     flex-direction: column;
     justify-content: space-between;
     box-sizing: border-box;
-    width: calc(var(--hud-u) * 52.5);
-    height: calc(var(--hud-u) * 45);
-    padding-top: calc(var(--hud-u) * 8.5);
+    width: calc(var(--hud-u) * var(--argon-key-w));
+    height: calc(var(--hud-u) * var(--argon-key-h));
+    padding-top: calc(var(--hud-u) * (var(--argon-key-line) + var(--argon-key-offset)));
     font-family: var(--font-family-base);
     font-weight: 700;
     line-height: 1;
     color: #fff;
   }
 
-  /* 旧版：根盒宽 47.5（= 一列键 46 + 右缘内缩 1.5），贴右缘；子件都按右缘定位。 */
+  /* 旧版：根盒宽 = 一列键 46（键列不再内缩，#10 A15），贴右缘；子件都按右缘定位。数值由根节点的自定义属性给（`LEGACY_KEY_COUNTER`）。 */
   .legacy-keys {
     position: absolute;
     pointer-events: none;
@@ -159,31 +161,31 @@
 
   .legacy-flow {
     position: absolute;
-    top: calc(var(--hud-u) * 7);
-    right: calc(var(--hud-u) * 1.5);
+    top: calc(var(--hud-u) * var(--legacy-flow-y));
+    right: calc(var(--hud-u) * -1 * var(--legacy-flow-x));
     display: flex;
     flex-direction: column;
-    gap: calc(var(--hud-u) * 1.8);
+    gap: calc(var(--hud-u) * var(--legacy-spacing));
   }
 
   .legacy-key {
     position: relative;
-    width: calc(var(--hud-u) * 46);
-    height: calc(var(--hud-u) * 46);
+    width: calc(var(--hud-u) * var(--legacy-key-size));
+    height: calc(var(--hud-u) * var(--legacy-key-size));
   }
 
-  /* 键内容的容器（官方 `keyContainer`）：以键中心为原点，按下 160 ms OutQuad 缩到 0.75。 */
+  /* 键内容的容器（官方 `keyContainer`）：以键中心为原点，按下 160 ms OutQuad 缩到 0.8。 */
   .legacy-pad {
     position: absolute;
     top: 50%;
     left: 50%;
     width: 0;
     height: 0;
-    transition: transform 160ms var(--ease-out-quad);
+    transition: transform var(--legacy-transition) var(--ease-out-quad);
   }
 
   .legacy-pad.pressed {
-    transform: scale(0.75);
+    transform: scale(var(--legacy-pressed-scale));
   }
 
   .legacy-name,
@@ -240,7 +242,7 @@
     top: 0;
     left: 0;
     width: 100%;
-    height: calc(var(--hud-u) * 4.5);
+    height: calc(var(--hud-u) * var(--argon-key-line));
     border-radius: 999px;
     background: #fff;
     opacity: 0.5;
@@ -251,7 +253,7 @@
 
   .pressed .indicator {
     opacity: 1;
-    transform: translateY(calc(var(--hud-u) * 4));
+    transform: translateY(calc(var(--hud-u) * var(--argon-key-offset)));
     transition:
       transform 60ms var(--ease-out-quint),
       opacity 10ms var(--ease-out-quint);

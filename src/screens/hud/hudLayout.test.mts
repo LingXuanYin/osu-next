@@ -12,7 +12,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { argonLeaderboardLayout, comboPlacement, hudContainer, hudUnit, placementParts, placementStyle, placeRect, PLACEMENTS, shearedBounds, WEDGES, type Placement } from './hudLayout.ts'
+import { ARGON_KEY_COUNTER, argonLeaderboardLayout, comboPlacement, hudContainer, hudUnit, placementParts, placementStyle, placeRect, PLACEMENTS, shearedBounds, WEDGES, type Placement } from './hudLayout.ts'
 
 test('单位：参考画布 1024 × 768，取短边缩放，容器填满屏幕', () => {
   assert.equal(hudUnit(1024, 768), 1)
@@ -124,12 +124,18 @@ test('CSS 拆分（left / top 的百分比与单位部分 + translate + scale）
   }
 })
 
-test('旋转（39i，旧版误差条 BottomCentre / CentreLeft / −90°，LegacySkin.cs:446-453）：样式带 rotate，原点是自身的左中；没有旋转的不带', () => {
-  assert.equal(PLACEMENTS.hitErrorLegacy.rotation, -90)
-  assert.deepEqual(PLACEMENTS.hitErrorLegacy.anchor, { x: 0.5, y: 1 })
-  assert.deepEqual(PLACEMENTS.hitErrorLegacy.origin, { x: 0, y: 0.5 })
-  const style = placementStyle(PLACEMENTS.hitErrorLegacy)
+test('旋转（#10 A7，catch 旧版的彩色方块条 BottomCentre / CentreLeft / −90°）：样式带 rotate，原点是自身的左中；没有旋转的不带', () => {
+  const style = placementStyle(PLACEMENTS.colourHitErrorLegacy)
   assert.ok(style.includes('rotate(-90deg)'), style)
   assert.ok(style.includes('transform-origin:0% 50%'), style)
   assert.ok(!placementStyle(PLACEMENTS.hitErrorLeft).includes('rotate'))
+})
+
+test('Argon 按键计数器（官方 b1419e36 之后的 `ArgonKeyCounter.cs:25-34`、`:51`、`:58`）：每键 52.5 × 45，指示条高 6（原来 3 × 1.5 = 4.5），内容区顶边距 6 + 4，字号 15 / 21，键间距 2', () => {
+  assert.deepEqual(ARGON_KEY_COUNTER, { width: 52.5, height: 45, lineHeight: 6, pressOffset: 4, labelFontSize: 15, countFontSize: 21, spacing: 2 })
+})
+
+test('#10 A7：catch 旧版布局的彩色方块条 BottomCentre / CentreLeft / −90° / × 1.7（CatchLegacySkinTransformer.cs:78-87）；旧版横条 BottomCentre / BottomCentre', () => {
+  assert.deepEqual(PLACEMENTS.colourHitErrorLegacy, { anchor: { x: 0.5, y: 1 }, origin: { x: 0, y: 0.5 }, position: { x: 0, y: 0 }, scale: { x: 1.7, y: 1.7 }, rotation: -90 })
+  assert.deepEqual(PLACEMENTS.legacyBarHitError, { anchor: { x: 0.5, y: 1 }, origin: { x: 0.5, y: 1 }, position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } })
 })
