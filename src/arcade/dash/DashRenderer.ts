@@ -12,6 +12,7 @@ import { DashDepthView } from './DashDepthView.ts'
 import type { DashRuleset } from './DashRuleset.ts'
 import { DashSideView } from './DashSideView.ts'
 import { snapshotOf, type DashView } from './dashVisuals.ts'
+import { installDashTrackHook, type DashTrackSnapshot } from './trackHook.ts'
 
 export type DashPresentation = 'depth' | 'side'
 
@@ -34,11 +35,21 @@ export class DashRenderer implements ArcadeRenderer {
   private readonly side = new DashSideView()
   private current: DashPresentation | null = null
   private failDrop: { failStartTrackMs: number; terminal: boolean } | null = null
+  private width = 0
+  private height = 0
+  private lastTrackTimeMs = 0
+  private lastRuleset: DashRuleset | null = null
+  private readonly removeTrackHook: () => void
 
   private constructor(playfieldRoot: Container, width: number, height: number) {
     this.root.addChild(this.depth.root, this.side.root)
     playfieldRoot.addChild(this.root)
     this.resize(width, height)
+    if (__OW_TEST_HOOKS__) {
+      this.depth.trackEnabled = true
+      this.side.trackEnabled = true
+    }
+    this.removeTrackHook = __OW_TEST_HOOKS__ ? installDashTrackHook(() => this.trackSnapshot()) : () => undefined
   }
 
   static async create(playfieldRoot: Container, initialWidth: number, initialHeight: number): Promise<DashRenderer> {
@@ -59,6 +70,8 @@ export class DashRenderer implements ArcadeRenderer {
   }
 
   resize(width: number, height: number): void {
+    this.width = width
+    this.height = height
     this.current = choosePresentation(width, height, this.current)
     this.depth.root.visible = this.current === 'depth'
     this.side.root.visible = this.current === 'side'
@@ -72,6 +85,8 @@ export class DashRenderer implements ArcadeRenderer {
     const drop = this.failDrop
     view.setObjectAlpha(drop === null ? 1 : failObjectLayerAlpha(trackTimeMs, drop.failStartTrackMs, drop.terminal))
     view.draw(snapshotOf(ruleset as DashRuleset, trackTimeMs), trackTimeMs)
+    this.lastTrackTimeMs = trackTimeMs
+    this.lastRuleset = ruleset as DashRuleset
   }
 
   setFailDrop(state: { failStartTrackMs: number; terminal: boolean } | null): void {
@@ -79,10 +94,30 @@ export class DashRenderer implements ArcadeRenderer {
   }
 
   dispose(): void {
+    this.removeTrackHook()
+    this.lastRuleset = null
     this.root.parent?.removeChild(this.root)
     this.depth.dispose()
     this.side.dispose()
     this.root.destroy({ children: true })
+  }
+
+  /** `__owDashTrack` reading (test hooks only). */
+  private trackSnapshot(): DashTrackSnapshot {
+    const view = this.view()
+    const runner = view.runnerSprite.getGlobalPosition()
+    const objects = view.trackItems.map((item) => {
+      const p = item.sprite.getGlobalPosition()
+      return { kind: item.kind, lane: item.lane, time: item.time, x: p.x, y: p.y, scale: Math.hypot(item.sprite.worldTransform.a, item.sprite.worldTransform.b) }
+    })
+    return {
+      presentation: this.presentation,
+      canvas: { width: this.width, height: this.height },
+      runner: { lane: this.lastRuleset?.runner().lane ?? 0, x: runner.x, y: runner.y },
+      judge: view.judgePoints(),
+      objects,
+      trackTimeMs: this.lastTrackTimeMs,
+    }
   }
 
   private view(): DashView {

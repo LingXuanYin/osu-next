@@ -165,9 +165,25 @@ export class LiveCursor<T> {
 
 // ---- pooled sprites ------------------------------------------------------------------------------------------------
 
-/** Sprites sharing one cached context. `begin()` each frame, `next()` per drawn item, `end()` hides the rest. */
+/**
+ * Shapes are tessellated at `SHAPE_UNIT` times their unit size (a circle of radius 1 would come out as an octagon) and
+ * shown through a holder container that scales them back: views transform the holder exactly as if the shape were unit
+ * sized.
+ */
+export const SHAPE_UNIT = 100
+
+/** A holder container showing `context` at unit size. */
+export function unitSprite(context: GraphicsContext): Container {
+  const holder = new Container()
+  const g = new Graphics(context)
+  g.scale.set(1 / SHAPE_UNIT)
+  holder.addChild(g)
+  return holder
+}
+
+/** Unit sprites sharing one cached context. `begin()` each frame, `next()` per drawn item, `end()` hides the rest. */
 export class SpritePool {
-  private readonly items: Graphics[] = []
+  private readonly items: Container[] = []
   private readonly layer: Container
   private readonly context: GraphicsContext
   private used = 0
@@ -181,10 +197,10 @@ export class SpritePool {
     this.used = 0
   }
 
-  next(): Graphics {
+  next(): Container {
     let g = this.items[this.used]
     if (g === undefined) {
-      g = new Graphics(this.context)
+      g = unitSprite(this.context)
       this.items.push(g)
       this.layer.addChild(g)
     }
@@ -205,9 +221,58 @@ export class SpritePool {
   }
 
   destroy(): void {
-    for (const g of this.items) g.destroy()
+    for (const g of this.items) g.destroy({ children: true })
     this.items.length = 0
   }
+}
+
+/** Builds a context from unit coordinates, scaled by `SHAPE_UNIT` (stroke widths too). */
+class UnitShape {
+  readonly context = new GraphicsContext()
+  private readonly u = SHAPE_UNIT
+
+  circle(x: number, y: number, r: number): this {
+    this.context.circle(x * this.u, y * this.u, r * this.u)
+    return this
+  }
+
+  ellipse(x: number, y: number, rx: number, ry: number): this {
+    this.context.ellipse(x * this.u, y * this.u, rx * this.u, ry * this.u)
+    return this
+  }
+
+  rect(x: number, y: number, w: number, h: number): this {
+    this.context.rect(x * this.u, y * this.u, w * this.u, h * this.u)
+    return this
+  }
+
+  roundRect(x: number, y: number, w: number, h: number, r: number): this {
+    this.context.roundRect(x * this.u, y * this.u, w * this.u, h * this.u, r * this.u)
+    return this
+  }
+
+  poly(points: readonly number[]): this {
+    this.context.poly(points.map((p) => p * this.u))
+    return this
+  }
+
+  fill(style: number | { color: number; alpha?: number }): this {
+    this.context.fill(style)
+    return this
+  }
+
+  stroke(style: { width: number; color: number; alpha?: number }): this {
+    this.context.stroke({ ...style, width: style.width * this.u })
+    return this
+  }
+
+  done(): GraphicsContext {
+    return this.context
+  }
+}
+
+export function unitShape(): UnitShape {
+  return new UnitShape()
 }
 
 // ---- unit shapes ---------------------------------------------------------------------------------------------------
@@ -223,7 +288,7 @@ function hexagon(w: number, h: number): number[] {
 
 export function gemContext(lane: DashLane): GraphicsContext {
   const h = GEM_ASPECT
-  return new GraphicsContext()
+  return unitShape()
     .poly(hexagon(1.3, h * 1.9))
     .fill({ color: PALETTE.lane[lane], alpha: 0.18 })
     .poly(hexagon(1, h))
@@ -231,12 +296,12 @@ export function gemContext(lane: DashLane): GraphicsContext {
     .poly(hexagon(0.74, h * 0.42))
     .fill({ color: PALETTE.laneCore[lane] })
     .poly(hexagon(1, h))
-    .stroke({ width: 0.035, color: 0xffffff, alpha: 0.85 })
+    .stroke({ width: 0.035, color: 0xffffff, alpha: 0.85 }).done()
 }
 
 /** Round gem of the side view: diameter 1, centred. */
 export function orbContext(lane: DashLane): GraphicsContext {
-  return new GraphicsContext()
+  return unitShape()
     .circle(0, 0, 0.78)
     .fill({ color: PALETTE.lane[lane], alpha: 0.16 })
     .circle(0, 0, 0.5)
@@ -244,17 +309,17 @@ export function orbContext(lane: DashLane): GraphicsContext {
     .circle(0, 0, 0.27)
     .fill({ color: PALETTE.laneCore[lane] })
     .circle(0, 0, 0.5)
-    .stroke({ width: 0.06, color: 0xffffff, alpha: 0.85 })
+    .stroke({ width: 0.06, color: 0xffffff, alpha: 0.85 }).done()
 }
 
 /** Horizontal bar, unit width and height, centred (dual links, beat stripes, hold bodies of the side view). */
 export function barContext(color: number, alpha = 1): GraphicsContext {
-  return new GraphicsContext().rect(-0.5, -0.5, 1, 1).fill({ color, alpha })
+  return unitShape().rect(-0.5, -0.5, 1, 1).fill({ color, alpha }).done()
 }
 
 /** Rectangle from x 0 to 1, centred vertically (side view hold bodies grow from the head). */
 export function spanContext(color: number, alpha: number): GraphicsContext {
-  return new GraphicsContext().rect(0, -0.5, 1, 1).fill({ color, alpha })
+  return unitShape().rect(0, -0.5, 1, 1).fill({ color, alpha }).done()
 }
 
 /**
@@ -265,7 +330,7 @@ export const BARRIER_ASPECT = 0.62
 
 export function barrierContext(towards: 1 | -1): GraphicsContext {
   const h = BARRIER_ASPECT
-  const ctx = new GraphicsContext()
+  const ctx = unitShape()
     // ground glow
     .ellipse(0, 0, 0.62, 0.07)
     .fill({ color: PALETTE.obstacle, alpha: 0.35 })
@@ -285,30 +350,30 @@ export function barrierContext(towards: 1 | -1): GraphicsContext {
     const d = towards
     ctx.poly([cx - d * s, cy - s * 1.4, cx + d * s * 0.6, cy, cx - d * s, cy + s * 1.4, cx - d * s * 0.2, cy + s * 1.4, cx + d * s * 1.4, cy, cx - d * s * 0.2, cy - s * 1.4]).fill({ color: PALETTE.hazard })
   }
-  return ctx.roundRect(-0.5, -h, 1, h, 0.06).stroke({ width: 0.025, color: 0xffffff, alpha: 0.6 })
+  return ctx.roundRect(-0.5, -h, 1, h, 0.06).stroke({ width: 0.025, color: 0xffffff, alpha: 0.6 }).done()
 }
 
 /** Expanding ring, radius 1, centred. */
 export function ringContext(): GraphicsContext {
-  return new GraphicsContext().circle(0, 0, 1).stroke({ width: 0.12, color: 0xffffff }).circle(0, 0, 0.55).fill({ color: 0xffffff, alpha: 0.25 })
+  return unitShape().circle(0, 0, 1).stroke({ width: 0.1, color: 0xffffff }).circle(0, 0, 0.86).stroke({ width: 0.04, color: 0xffffff, alpha: 0.5 }).done()
 }
 
 /** Miss mark (a cross), half size 1, centred, white (tinted). */
 export function crossContext(): GraphicsContext {
   const t = 0.22
-  return new GraphicsContext()
+  return unitShape()
     .poly([-1, -1 + t, -1 + t, -1, 0, -t, 1 - t, -1, 1, -1 + t, t, 0, 1, 1 - t, 1 - t, 1, 0, t, -1 + t, 1, -1, 1 - t, -t, 0])
-    .fill({ color: 0xffffff })
+    .fill({ color: 0xffffff }).done()
 }
 
 /** Small four-point spark, size 1, centred, white (tinted). */
 export function sparkContext(): GraphicsContext {
-  return new GraphicsContext().poly([0, -1, 0.22, -0.22, 1, 0, 0.22, 0.22, 0, 1, -0.22, 0.22, -1, 0, -0.22, -0.22]).fill({ color: 0xffffff })
+  return unitShape().poly([0, -1, 0.22, -0.22, 1, 0, 0.22, 0.22, 0, 1, -0.22, 0.22, -1, 0, -0.22, -0.22]).fill({ color: 0xffffff }).done()
 }
 
 /** Speed streak: a thin line from 0 to 1 along x, white (tinted / faded). */
 export function streakContext(): GraphicsContext {
-  return new GraphicsContext().rect(0, -0.5, 1, 1).fill({ color: 0xffffff })
+  return unitShape().rect(0, -0.5, 1, 1).fill({ color: 0xffffff }).done()
 }
 
 /**
@@ -316,9 +381,7 @@ export function streakContext(): GraphicsContext {
  * delta with a cockpit diamond and two fins; the flame is a separate shape so it can flicker.
  */
 export function runnerContext(): GraphicsContext {
-  return new GraphicsContext()
-    .ellipse(0, 0.62, 0.78, 0.2)
-    .fill({ color: 0x000000, alpha: 0.35 })
+  return unitShape()
     .poly([0, -1, 0.62, 0.42, 0.24, 0.3, 0, 0.5, -0.24, 0.3, -0.62, 0.42])
     .fill({ color: PALETTE.runnerBody })
     .poly([0, -1, 0.62, 0.42, 0.24, 0.3, 0, 0.5, -0.24, 0.3, -0.62, 0.42])
@@ -328,16 +391,48 @@ export function runnerContext(): GraphicsContext {
     .poly([0.62, 0.42, 0.76, 0.58, 0.4, 0.46])
     .fill({ color: PALETTE.lane[1] })
     .poly([-0.62, 0.42, -0.76, 0.58, -0.4, 0.46])
-    .fill({ color: PALETTE.lane[0] })
+    .fill({ color: PALETTE.lane[0] }).done()
+}
+
+/** Ground shadow under the glider (depth runway only), centred. */
+export function shadowContext(): GraphicsContext {
+  return unitShape().ellipse(0, 0, 0.8, 0.2).fill({ color: 0x000000, alpha: 0.4 }).ellipse(0, 0, 0.5, 0.12).fill({ color: PALETTE.runnerTrim, alpha: 0.25 }).done()
+}
+
+/**
+ * Side-scroller barrier, seen from above the track: a slab `SIDE_BARRIER_WIDTH` wide and 1 tall (the lane height),
+ * centred. Chevrons point to the safe track (`towards` +1 down, -1 up); the warning light faces the runner (left edge).
+ */
+export const SIDE_BARRIER_WIDTH = 0.5
+
+export function sideBarrierContext(towards: 1 | -1): GraphicsContext {
+  const w = SIDE_BARRIER_WIDTH
+  const shape = unitShape()
+    .roundRect(-w / 2 - 0.06, -0.56, w + 0.12, 1.12, 0.1)
+    .fill({ color: PALETTE.obstacle, alpha: 0.22 })
+    .roundRect(-w / 2, -0.5, w, 1, 0.07)
+    .fill({ color: PALETTE.obstacle })
+    .roundRect(w / 2 - 0.1, -0.5, 0.1, 1, 0.05)
+    .fill({ color: PALETTE.obstacleDark })
+    .roundRect(-w / 2 - 0.02, -0.46, 0.07, 0.92, 0.035)
+    .fill({ color: PALETTE.obstacleLight })
+  for (let i = -1; i <= 1; i++) {
+    const cy = i * 0.28
+    const cx = 0
+    const s = 0.1
+    const d = towards
+    shape.poly([cx - s * 1.4, cy - d * s, cx, cy + d * s * 0.6, cx + s * 1.4, cy - d * s, cx + s * 1.4, cy - d * s * 0.2, cx, cy + d * s * 1.4, cx - s * 1.4, cy - d * s * 0.2]).fill({ color: PALETTE.hazard })
+  }
+  return shape.roundRect(-w / 2, -0.5, w, 1, 0.07).stroke({ width: 0.025, color: 0xffffff, alpha: 0.6 }).done()
 }
 
 /** Exhaust flame below the glider (y 0 to 1), drawn behind it. */
 export function flameContext(): GraphicsContext {
-  return new GraphicsContext()
+  return unitShape()
     .poly([-0.2, 0, 0.2, 0, 0, 1])
     .fill({ color: PALETTE.flame, alpha: 0.9 })
     .poly([-0.1, 0, 0.1, 0, 0, 0.6])
-    .fill({ color: 0xffffff, alpha: 0.9 })
+    .fill({ color: 0xffffff, alpha: 0.9 }).done()
 }
 
 export function laneTint(result: HitResult | null): number {
@@ -354,6 +449,11 @@ export function decorRandom(seed: number): () => number {
   }
 }
 
+/** Hit burst colour: the lane colour, lifted towards white for a great (pale tints fade to grey over the dark track). */
+export function hitRingTint(result: HitResult, lane: DashLane): number {
+  return result === HitResult.Great || result === HitResult.LargeTickHit ? mixColour(PALETTE.lane[lane], 0xffffff, 0.4) : PALETTE.lane[lane]
+}
+
 export function mixColour(a: number, b: number, t: number): number {
   const k = clamp01(t)
   const r = Math.round(((a >> 16) & 0xff) * (1 - k) + ((b >> 16) & 0xff) * k)
@@ -362,9 +462,23 @@ export function mixColour(a: number, b: number, t: number): number {
   return (r << 16) | (g << 8) | bl
 }
 
+/** Test hooks: an unjudged object drawn in the last frame and the sprite it was drawn with. */
+export interface DashTrackItem {
+  readonly kind: DashObject['kind']
+  readonly lane: DashLane
+  readonly time: number
+  readonly sprite: Container
+}
+
 /** A presentation of the Dash playfield. Both views exist for the whole session; the renderer shows one. */
 export interface DashView {
   readonly root: Container
+  /** Test hooks only: when on, `draw()` records the unjudged objects it drew in `trackItems`. */
+  trackEnabled: boolean
+  readonly trackItems: readonly DashTrackItem[]
+  readonly runnerSprite: Container
+  /** Canvas positions where lane 0 and lane 1 are judged. */
+  judgePoints(): [{ x: number; y: number }, { x: number; y: number }]
   layout(width: number, height: number): void
   draw(snapshot: DashSnapshot, trackTimeMs: number): void
   /** Canvas pixel to lane action, `null` outside the canvas. */

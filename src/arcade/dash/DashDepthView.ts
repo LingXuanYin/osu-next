@@ -47,10 +47,15 @@ import {
   runnerContext,
   runnerPose,
   sparkContext,
+  shadowContext,
   SpritePool,
   streakContext,
   type DashSnapshot,
+  type DashTrackItem,
   type DashView,
+  hitRingTint,
+  unitShape,
+  unitSprite,
 } from './dashVisuals.ts'
 import type { ObstacleState } from './DashRuleset.ts'
 
@@ -157,8 +162,11 @@ export class DashDepthView implements DashView {
   private readonly crosses: SpritePool
   private readonly sparks: SpritePool
   private readonly holdBodies: HoldMeshPool
-  private readonly runner: Graphics
-  private readonly flame: Graphics
+  private readonly runner: Container
+  private readonly shadow: Container
+  trackEnabled = false
+  readonly trackItems: DashTrackItem[] = []
+  private readonly flame: Container
 
   private readonly noteCursor = new LiveCursor(finishedAtMs)
   private readonly obstacleCursor = new LiveCursor((o: ObstacleState) => o.resultMs)
@@ -184,8 +192,9 @@ export class DashDepthView implements DashView {
     this.crosses = new SpritePool(this.fxLayer, ctx(crossContext()))
     this.sparks = new SpritePool(this.fxLayer, ctx(sparkContext()))
     this.holdBodies = new HoldMeshPool(this.bodyLayer)
-    this.flame = new Graphics(ctx(flameContext()))
-    this.runner = new Graphics(ctx(runnerContext()))
+    this.flame = unitSprite(ctx(flameContext()))
+    this.runner = unitSprite(ctx(runnerContext()))
+    this.shadow = unitSprite(ctx(shadowContext()))
     this.objectLayer.sortableChildren = true
 
     const rnd = decorRandom(0x5eed)
@@ -195,7 +204,7 @@ export class DashDepthView implements DashView {
 
     this.portal.addChild(this.portalRings, this.portalArcs)
     this.padLayer.addChild(this.padFill[0], this.padFill[1], this.padOutline)
-    this.runnerLayer.addChild(this.flame, this.runner)
+    this.runnerLayer.addChild(this.shadow, this.flame, this.runner)
     this.world.addChild(this.backdrop, this.portal, this.road, this.groundLayer, this.streakLayer, this.padLayer, this.bodyLayer, this.objectLayer, this.runnerLayer, this.fxLayer)
     this.root.addChild(this.world, this.flash)
   }
@@ -240,7 +249,7 @@ export class DashDepthView implements DashView {
     g.rect(0, horizonY - 1, w, 2).fill({ color: PALETTE.horizon, alpha: 0.7 })
 
     // Portal at the vanishing point.
-    const r = roadHalf * 0.5
+    const r = roadHalf * 0.42
     this.portal.position.set(L.cx, horizonY)
     this.portalRings
       .clear()
@@ -300,6 +309,17 @@ export class DashDepthView implements DashView {
     this.flash.alpha = 0
   }
 
+  get runnerSprite(): Container {
+    return this.runner
+  }
+
+  judgePoints(): [{ x: number; y: number }, { x: number; y: number }] {
+    const L = this.layoutState
+    const p0 = this.root.toGlobal({ x: L.cx - L.laneOffset, y: L.judgeY })
+    const p1 = this.root.toGlobal({ x: L.cx + L.laneOffset, y: L.judgeY })
+    return [{ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }]
+  }
+
   actionAt(canvasX: number, canvasY: number): 'lane0' | 'lane1' | null {
     const L = this.layoutState
     if (canvasX < 0 || canvasY < 0 || canvasX > L.w || canvasY > L.h) return null
@@ -312,6 +332,7 @@ export class DashDepthView implements DashView {
   }
 
   draw(snapshot: DashSnapshot, trackTimeMs: number): void {
+    this.trackItems.length = 0
     const L = this.layoutState
     const t = trackTimeMs
     const yAt = (d: number): number => L.horizonY + (L.judgeY - L.horizonY) * scaleAt(d)
@@ -354,8 +375,8 @@ export class DashDepthView implements DashView {
       const far = clamp01((STRIPE_MAX_DEPTH - d) / 0.9)
       const rs = this.roadStripes.next()
       rs.position.set(L.cx, y)
-      rs.scale.set(2 * L.roadHalf * s, Math.max(1, 4 * s))
-      rs.alpha = (b.downbeat ? 0.5 : 0.2) * far
+      rs.scale.set(2 * L.roadHalf * s, Math.max(1, (b.downbeat ? 7 : 4) * s))
+      rs.alpha = (b.downbeat ? 0.75 : 0.35) * far
       const gs = this.groundStripes.next()
       gs.position.set(L.cx, y)
       gs.scale.set(L.w * 1.02, Math.max(1, 2 * s))
@@ -429,11 +450,11 @@ export class DashDepthView implements DashView {
         const done = o.tailResult !== null && isHit(o.tailResult)
         if (!done) {
           const brokenAge = broken ? t - (o.tailResultMs ?? o.headResultMs ?? t) : 0
-          const alpha = broken ? 0.45 * clamp01(1 - brokenAge / 450) : holding ? 0.9 : 0.6
+          const alpha = broken ? 0.45 * clamp01(1 - brokenAge / 450) : holding ? 0.9 : 0.75
           const near = Math.max(holding ? 0 : headD, MIN_DEPTH)
           const far = Math.min(tailD, 1)
           if (far > near && alpha > 0) {
-            const bw = L.laneWidth * 0.36
+            const bw = L.laneWidth * 0.5
             const m = this.holdBodies.next()
             const v = m.vertices
             const sn = scaleAt(near)
@@ -447,7 +468,7 @@ export class DashDepthView implements DashView {
             v[6] = L.cx + (lateral - bw / 2) * sf
             v[7] = yAt(far)
             m.tint = broken ? PALETTE.missedTint : holding ? PALETTE.laneCore[lane] : PALETTE.lane[lane]
-            m.alpha = alpha * fadeIn(far)
+            m.alpha = alpha * fadeIn(near)
           }
           if (!broken && tailD <= 1 && tailD >= MIN_DEPTH) {
             const s = scaleAt(tailD)
@@ -480,6 +501,7 @@ export class DashDepthView implements DashView {
       g.alpha = alpha
       g.zIndex = -headD
       if (missedAge !== null) g.tint = PALETTE.missedTint
+      else if (this.trackEnabled) this.trackItems.push({ kind: object.kind, lane, time: object.time, sprite: g })
       if (object.dual && lane === 0 && missedAge === null) {
         const link = this.links.next()
         link.position.set(L.cx, yAt(headD) - gemH * 0.5 * s)
@@ -502,9 +524,10 @@ export class DashDepthView implements DashView {
       if (age !== null && crashed && age < CRASH_MS) this.crashEffect(lane, age, gemW)
       if (d < MIN_DEPTH && !crashed) continue
       const s = crashed ? scaleAt(0) : scaleAt(d)
-      const alpha = crashed ? clamp01(1 - (age ?? 0) / CRASH_MS) : fadeIn(d) * (d < 0 ? clamp01(1 + d / 0.1) : 1)
+      const alpha = crashed ? clamp01(1 - (age ?? 0) / CRASH_MS) : fadeIn(d) * (d < 0 ? 0.7 * clamp01(1 + d / 0.05) : 1)
       if (alpha <= 0) continue
       const b = this.barriers[lane].next()
+      if (this.trackEnabled && o.result === null) this.trackItems.push({ kind: 'obstacle', lane, time: o.object.time, sprite: b })
       const grow = crashed ? 1 + 0.35 * easeOutQuad((age ?? 0) / CRASH_MS) : 1
       b.position.set(xAt(crashed ? 0 : d, laneLateral(lane)), yAt(crashed ? 0 : d))
       b.scale.set(L.laneWidth * 0.9 * s * grow)
@@ -538,6 +561,8 @@ export class DashDepthView implements DashView {
     this.flame.position.set(rx, ry + size * 0.45)
     this.flame.scale.set(size * 0.9, size * (0.7 + 0.12 * Math.sin(t * 0.05) + 0.35 * pulse))
     this.flame.rotation = this.runner.rotation
+    this.shadow.position.set(rx, ry + size * 0.62)
+    this.shadow.scale.set(size)
   }
 
   private resultEffect(result: HitResult, lane: DashLane, age: number, gemW: number, gemH: number): void {
@@ -549,10 +574,12 @@ export class DashDepthView implements DashView {
       if (age >= HIT_BURST_MS) return
       const p = age / HIT_BURST_MS
       const ring = this.rings.next()
-      ring.position.set(x, y)
-      ring.scale.set(gemW * (0.3 + 0.45 * easeOutCubic(p)))
-      ring.alpha = 1 - p
-      ring.tint = result === HitResult.Great || result === HitResult.LargeTickHit ? PALETTE.great : PALETTE.lane[lane]
+      // A shockwave lying on the road around the pad (flattened like the ground).
+      const r = gemW * (0.42 + 0.3 * easeOutCubic(p))
+      ring.position.set(x, L.judgeY)
+      ring.scale.set(r, r * 0.32)
+      ring.alpha = (1 - p) * (1 - p * 0.5)
+      ring.tint = hitRingTint(result, lane)
       return
     }
     if (age >= MISS_MARK_MS) return
@@ -610,12 +637,13 @@ export class DashDepthView implements DashView {
 
 /** Light post: a slim pillar from y 0 up to y -1 with a glowing cap, width about 0.08. */
 function postContext(colour: number): GraphicsContext {
-  return new GraphicsContext()
+  return unitShape()
     .rect(-0.03, -1, 0.06, 1)
     .fill({ color: colour, alpha: 0.85 })
     .circle(0, -1, 0.09)
     .fill({ color: colour, alpha: 0.35 })
     .circle(0, -1, 0.045)
     .fill({ color: 0xffffff })
+    .done()
 }
 

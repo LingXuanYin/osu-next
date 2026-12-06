@@ -19,7 +19,6 @@ import { HitResult, isHit } from '../../scoring/hitResult.ts'
 import type { DashLane } from './convert.ts'
 import {
   barContext,
-  barrierContext,
   beatPulse,
   clamp01,
   CRASH_MS,
@@ -44,10 +43,14 @@ import {
   runnerPose,
   spanContext,
   sparkContext,
+  sideBarrierContext,
   SpritePool,
   streakContext,
   type DashSnapshot,
+  type DashTrackItem,
   type DashView,
+  hitRingTint,
+  unitSprite,
 } from './dashVisuals.ts'
 import type { ObstacleState } from './DashRuleset.ts'
 
@@ -97,8 +100,10 @@ export class DashSideView implements DashView {
   private readonly rings: SpritePool
   private readonly crosses: SpritePool
   private readonly sparks: SpritePool
-  private readonly runner: Graphics
-  private readonly flame: Graphics
+  private readonly runner: Container
+  trackEnabled = false
+  readonly trackItems: DashTrackItem[] = []
+  private readonly flame: Container
 
   private readonly noteCursor = new LiveCursor(finishedAtMs)
   private readonly obstacleCursor = new LiveCursor((o: ObstacleState) => o.resultMs)
@@ -118,14 +123,14 @@ export class DashSideView implements DashView {
     this.caps = [new SpritePool(this.objectLayer, orb0), new SpritePool(this.objectLayer, orb1)]
     this.bodies = [new SpritePool(this.bodyLayer, ctx(spanContext(PALETTE.lane[0], 1))), new SpritePool(this.bodyLayer, ctx(spanContext(PALETTE.lane[1], 1)))]
     this.links = new SpritePool(this.bodyLayer, ctx(barContext(0xffffff, 0.75)))
-    this.barriers = [new SpritePool(this.objectLayer, ctx(barrierContext(1))), new SpritePool(this.objectLayer, ctx(barrierContext(-1)))]
+    this.barriers = [new SpritePool(this.objectLayer, ctx(sideBarrierContext(1))), new SpritePool(this.objectLayer, ctx(sideBarrierContext(-1)))]
     this.ticks = new SpritePool(this.tickLayer, ctx(barContext(PALETTE.roadEdge)))
     this.streaks = new SpritePool(this.streakLayer, ctx(streakContext()))
     this.rings = new SpritePool(this.fxLayer, ctx(ringContext()))
     this.crosses = new SpritePool(this.fxLayer, ctx(crossContext()))
     this.sparks = new SpritePool(this.fxLayer, ctx(sparkContext()))
-    this.flame = new Graphics(ctx(flameContext()))
-    this.runner = new Graphics(ctx(runnerContext()))
+    this.flame = unitSprite(ctx(flameContext()))
+    this.runner = unitSprite(ctx(runnerContext()))
 
     const rnd = decorRandom(0x51de)
     for (let i = 0; i < STREAK_COUNT; i++) this.streakSeeds.push({ y: rnd(), length: 0.04 + rnd() * 0.12, phase: rnd(), alpha: 0.12 + rnd() * 0.25 })
@@ -212,7 +217,8 @@ export class DashSideView implements DashView {
       tr.rect(0, y + laneH / 2 - 2, w, 2).fill({ color: PALETTE.lane[lane], alpha: 0.8 })
       tr.rect(0, y - 0.5, w, 1).fill({ color: PALETTE.roadEdge, alpha: 0.12 })
     }
-    tr.rect(judgeX - 1, laneY[0] - laneH / 2, 2, laneY[1] - laneY[0] + laneH).fill({ color: 0xffffff, alpha: 0.5 })
+    tr.rect(judgeX - 5, laneY[0] - laneH / 2, 10, laneY[1] - laneY[0] + laneH).fill({ color: 0xffffff, alpha: 0.08 })
+    tr.rect(judgeX - 1.5, laneY[0] - laneH / 2, 3, laneY[1] - laneY[0] + laneH).fill({ color: 0xffffff, alpha: 0.75 })
 
     const rr = this.receptorRing.clear()
     for (const lane of [0, 1] as const) {
@@ -223,6 +229,17 @@ export class DashSideView implements DashView {
 
     this.flash.clear().rect(0, 0, w, h).fill(PALETTE.miss)
     this.flash.alpha = 0
+  }
+
+  get runnerSprite(): Container {
+    return this.runner
+  }
+
+  judgePoints(): [{ x: number; y: number }, { x: number; y: number }] {
+    const L = this.layoutState
+    const p0 = this.root.toGlobal({ x: L.judgeX, y: L.laneY[0] })
+    const p1 = this.root.toGlobal({ x: L.judgeX, y: L.laneY[1] })
+    return [{ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }]
   }
 
   actionAt(canvasX: number, canvasY: number): 'lane0' | 'lane1' | null {
@@ -237,6 +254,7 @@ export class DashSideView implements DashView {
   }
 
   draw(snapshot: DashSnapshot, trackTimeMs: number): void {
+    this.trackItems.length = 0
     const L = this.layoutState
     const t = trackTimeMs
     const xOf = (time: number): number => L.judgeX + (time - t) * L.pxPerMs
@@ -271,7 +289,7 @@ export class DashSideView implements DashView {
       const tick = this.ticks.next()
       tick.position.set(x, (L.laneY[0] + L.laneY[1]) / 2)
       tick.scale.set(b.downbeat ? 3 : 1.5, L.laneY[1] - L.laneY[0] + L.laneH)
-      tick.alpha = b.downbeat ? 0.35 : 0.16
+      tick.alpha = b.downbeat ? 0.2 : 0.08
     }
     this.ticks.end()
 
@@ -348,6 +366,7 @@ export class DashSideView implements DashView {
       g.scale.set(orbSize * bigger)
       g.alpha = alpha
       if (missedAge !== null) g.tint = PALETTE.missedTint
+      else if (this.trackEnabled) this.trackItems.push({ kind: object.kind, lane, time: object.time, sprite: g })
       if (object.dual && lane === 0 && missedAge === null) {
         const link = this.links.next()
         link.position.set(headX, (L.laneY[0] + L.laneY[1]) / 2)
@@ -370,13 +389,10 @@ export class DashSideView implements DashView {
       const alpha = crashed ? clamp01(1 - (age ?? 0) / CRASH_MS) : 1
       if (alpha <= 0) continue
       const grow = crashed ? 1 + 0.35 * easeOutQuad((age ?? 0) / CRASH_MS) : 1
-      const size = L.laneH * 0.95 * grow
+      const size = L.laneH * 0.92 * grow
       const b = this.barriers[lane].next()
-      // The barrier shape stands on its base pointing up; turned a quarter clockwise it lies along the track, its base on
-      // the left, so its chevrons point down (lane 0 obstacle) or up (lane 1 obstacle), towards the safe track.
-      const cx = crashed ? L.judgeX : x
-      b.position.set(cx - (size * 0.62) / 2, L.laneY[lane])
-      b.rotation = Math.PI / 2
+      if (this.trackEnabled && o.result === null) this.trackItems.push({ kind: 'obstacle', lane, time: o.object.time, sprite: b })
+      b.position.set(crashed ? L.judgeX : x, L.laneY[lane])
       b.scale.set(size)
       b.alpha = alpha
       if (crashed) b.tint = mixColour(0xffffff, PALETTE.miss, clamp01((age ?? 0) / 120))
@@ -409,7 +425,7 @@ export class DashSideView implements DashView {
       ring.position.set(L.judgeX, y)
       ring.scale.set(size * (0.4 + 0.5 * easeOutCubic(p)))
       ring.alpha = 1 - p
-      ring.tint = result === HitResult.Great || result === HitResult.LargeTickHit ? PALETTE.great : PALETTE.lane[lane]
+      ring.tint = hitRingTint(result, lane)
       return
     }
     if (age >= MISS_MARK_MS) return
