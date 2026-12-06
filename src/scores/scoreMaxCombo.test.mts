@@ -140,14 +140,15 @@ test('注入的计算函数只在非 mania 时被调用，且传的是无 mod', 
 // 22l：SY 只改物件的填色（时值染色），不增删物件、不改位置，osu! / catch 上与无 mod 逐个相同。
 // 22h-3：HD/FL/CO/FI 只改显示（遮罩、光斑、淡出）与星级，不增删物件；CO/FI 只在 mania 出现，这里仍把它们列进来，
 // 在 osu!/taiko/catch 上算一遍，等于再核一次「不认识的 mod 不改连击」。
+// #158：RF（catch 的 Rotten Fruits）只清掉冲刺目标、把判定取反，不增删物件（官方 `CatchModRottenFruits.cs:104-118` 只改 `HyperDashTarget` 与 `DistanceToHyperDash`）。
 const MOD_ACRONYMS = [...CORE_MODS.map((mod) => mod.acronym), ...CHALLENGE_MODS.map((mod) => mod.acronym)]
 
 // 302：DS 与 1K–10K 在原生 mania 谱上官方都早退、不改物件（`ManiaKeyMod.cs:24-25`、`ManiaModDualStages.cs:30-31`），
 // 所以不进 CHANGES_OBJECT_COUNT_IN_MANIA；下面 mania 的逐 mod 核对照常覆盖它们。
-test('mod 目录就是已核对过的那 45 个（35 个核心 + 10 个挑战；298 增 CN，22g 增 AT/RX/SO，22e 增 NF/SD/PF、22h 增 FI/HD/CO/FL、22k 增 NR/SW/IN/CS/HO、22f 增 DA/MR/RD、22l 增 SY、302 增 DS 与 1K–10K 时改数字；目录变了，下面的 mod 无关性要重审）', () => {
+test('mod 目录就是已核对过的那 46 个（36 个核心 + 10 个挑战；298 增 CN，22g 增 AT/RX/SO，22e 增 NF/SD/PF、22h 增 FI/HD/CO/FL、22k 增 NR/SW/IN/CS/HO、22f 增 DA/MR/RD、22l 增 SY、302 增 DS 与 1K–10K、#158 增 RF 时改数字；目录变了，下面的 mod 无关性要重审）', () => {
   assert.deepEqual(
     [...MOD_ACRONYMS].sort(),
-    [...['AC', 'AL', 'AP', 'AS', 'AT', 'CN', 'CO', 'CS', 'DA', 'DC', 'DS', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'MU', 'NC', 'NF', 'NR', 'PF', 'RD', 'RX', 'SD', 'SG', 'SO', 'SW', 'SY', 'WD', 'WU', '1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9K', '10K']].sort(),
+    [...['AC', 'AL', 'AP', 'AS', 'AT', 'CN', 'CO', 'CS', 'DA', 'DC', 'DS', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'MU', 'NC', 'NF', 'NR', 'PF', 'RD', 'RF', 'RX', 'SD', 'SG', 'SO', 'SW', 'SY', 'WD', 'WU', '1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9K', '10K']].sort(),
   )
 })
 

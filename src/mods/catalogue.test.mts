@@ -14,21 +14,21 @@ const KEY_MOD_ACRONYMS_302 = ['1K', '2K', '3K', '4K', '5K', '6K', '7K', '8K', '9
 // 期望值在这里独立手写（不 import 产品代码当期望值）；官方出处见 `catalogue.ts` 的 `CORE_MODS` 注释。
 // mania 的 HD/FI/CO/FL 互斥与 HD+FL 共存的用例在 `challengeCatalogue.test.mts`（它们走 `toggleModWithGroups`）。
 
-test('核心集恰好是三十五个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF；22k 增 CS/HO/IN/NR/SW；22f 增 DA/MR/RD；302 增 DS 与 1K–10K），没有混进未接线 mod', () => {
+test('核心集恰好是三十六个已接线的 mod（23b 增 WU/WD/AS；22h 增 FI/HD/CO/FL；22e 增 NF/SD/PF；22k 增 CS/HO/IN/NR/SW；22f 增 DA/MR/RD；302 增 DS 与 1K–10K；#158 增 RF），没有混进未接线 mod', () => {
   const acronyms = CORE_MODS.map((m) => m.acronym).sort()
-  const expected = ['AS', 'CO', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'NC', 'NF', 'NR', 'PF', 'RD', 'SD', 'SW', 'WD', 'WU', ...MANIA_302_ACRONYMS]
+  const expected = ['AS', 'CO', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'NC', 'NF', 'NR', 'PF', 'RD', 'RF', 'SD', 'SW', 'WD', 'WU', ...MANIA_302_ACRONYMS]
   assert.deepEqual(acronyms, [...expected].sort())
 })
 
 
-test('coreModsForRuleset：mania 去掉 SW；osu! 去掉 FI、CO 与 22k 的五个；taiko 再加回 CS、SW；catch 再去掉 AS（官方没有注册 ModAdaptiveSpeed）', () => {
+test('coreModsForRuleset：mania 去掉 SW；osu! 去掉 FI、CO 与 22k 的五个；taiko 再加回 CS、SW；catch 再去掉 AS（官方没有注册 ModAdaptiveSpeed）；RF 只在 catch（#158）', () => {
   assert.deepEqual(
     coreModsForRuleset('mania').map((m) => m.acronym).sort(),
     [...['AS', 'CO', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FI', 'FL', 'HD', 'HO', 'HR', 'HT', 'IN', 'MR', 'NC', 'NF', 'NR', 'PF', 'RD', 'SD', 'WD', 'WU'], ...MANIA_302_ACRONYMS].sort(),
   )
   assert.deepEqual(coreModsForRuleset('osu').map((m) => m.acronym).sort(), ['AS', 'DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'MR', 'NC', 'NF', 'PF', 'RD', 'SD', 'WD', 'WU'])
   assert.deepEqual(coreModsForRuleset('taiko').map((m) => m.acronym).sort(), ['AS', 'CS', 'DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'NC', 'NF', 'PF', 'RD', 'SD', 'SW', 'WD', 'WU'])
-  assert.deepEqual(coreModsForRuleset('catch').map((m) => m.acronym).sort(), ['DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'MR', 'NC', 'NF', 'PF', 'SD', 'WD', 'WU'])
+  assert.deepEqual(coreModsForRuleset('catch').map((m) => m.acronym).sort(), ['DA', 'DC', 'DT', 'EZ', 'FL', 'HD', 'HR', 'HT', 'MR', 'NC', 'NF', 'PF', 'RF', 'SD', 'WD', 'WU'])
 })
 
 // ---- 22k：taiko 与 mania 的专属 mod ------------------------------------------------------------------------------

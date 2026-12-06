@@ -43,6 +43,7 @@ export default {
   'mods.description.catch.hd': 'フルーツがフェードアウトします。',
   'mods.description.catch.mr': 'フルーツが左右反転します。',
   'mods.description.catch.rx': 'マウスでキャッチャーを操作します。',
+  'mods.description.catch.rf': 'フルーツが傷んでしまった……避けろ！',
 
   'mods.description.mania.ez': 'HP減少が緩やかに、必要な正確さも低く、残機も増えます！',
   'mods.description.mania.hd': 'キーは叩く前に消えていきます！',
