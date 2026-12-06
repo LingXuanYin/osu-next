@@ -455,7 +455,7 @@ export async function exerciseWatchControls(page: Page, where: string): Promise<
 
 /**
  * #170：最小的旧版 HUD 皮肤（合成，不含任何真实皮肤素材）。`score-0`…`score-9` 让分数、准确率、连击走旧版位图字体（主 HUD 整套换成旧版布局，
- * 歌曲进度换成旧版的圆，`hudSkinPlan.ts`），`inputoverlay-key` / `-background` 让 osu! 的按键计数器走旧版形态。
+ * 歌曲进度换成旧版的圆，`hudSkinPlan.ts`），`inputoverlay-key` / `-background` 让 osu! 的按键计数器走旧版形态，`scorebar-bg` / `-colour` 让 HP 条走旧版。
  * `digits`：`'hd'` 只给 `@2x` 图（66 × 92 像素 = 33 × 46 单位），`'sd'` 只给普通图（33 × 46）。
  */
 export function buildLegacyHudOsk(name: string, digits: 'hd' | 'sd'): Buffer {
@@ -468,6 +468,8 @@ export function buildLegacyHudOsk(name: string, digits: 'hd' | 'sd'): Buffer {
   files[`score-dot${suffix}.png`] = buildSolidColorPng(10 * k, 46 * k, white)
   files[`inputoverlay-key${suffix}.png`] = buildSolidColorPng(46 * k, 46 * k, white)
   files[`inputoverlay-background${suffix}.png`] = buildSolidColorPng(193 * k, 90 * k, [40, 40, 40, 200])
+  files[`scorebar-bg${suffix}.png`] = buildSolidColorPng(400 * k, 30 * k, [60, 60, 60, 255])
+  files[`scorebar-colour${suffix}.png`] = buildSolidColorPng(380 * k, 12 * k, [255, 255, 255, 255])
   return Buffer.from(zipSync(files))
 }
 
@@ -504,5 +506,72 @@ export async function expectLegacyHudInViewport(page: Page, where: string, keys:
       expect(b.bottom, `${label}：键图在视口内`).toBeLessThanOrEqual(size.height)
     }
   }
+  await page.setViewportSize({ width: 1280, height: 720 })
+}
+
+/**
+ * #170：旧版布局下另挂的可交互进度条与旧版 HUD 件互不相交，常态与悬停变高之后都量（1280 × 720、1920 × 1080、1280 × 800）。
+ * 每件取它和所有后代的 `getBoundingClientRect` 的并（字形、旋转的背景图会超出外框），面积为 0 的不算；进度条量 `watch-progress` 本身。
+ * 件：底部居中的旧版横条误差条、左下连击数、按键计数器、计分、准确率、HP 条。`shot` 给了就在 1280 × 720 悬停时截一张。最后把视口换回 1280 × 720。
+ */
+export async function expectLegacyWatchProgressClear(page: Page, where: string, shot?: (name: string) => Promise<void>): Promise<void> {
+  const parts = {
+    误差条: '[data-testid="hud-legacy-bar-error-legacy"]',
+    连击数: '[data-testid="hud-combo-box"][data-family="legacy"]',
+    按键计数器: '[data-testid="key-counter"][data-family="legacy"]',
+    计分: '[data-testid="hud-score-box"]',
+    准确率: '[data-testid="hud-accuracy-box"]',
+    HP条: '[data-testid="hud-health"]',
+  }
+  const read = () =>
+    page.evaluate((sels) => {
+      const unionOf = (root: Element | null) => {
+        if (!root) return null
+        let box: { left: number; top: number; right: number; bottom: number } | null = null
+        for (const el of [root, ...root.querySelectorAll('*')]) {
+          const b = el.getBoundingClientRect()
+          if (b.width <= 0 || b.height <= 0) continue
+          box = box === null ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom } : { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right), bottom: Math.max(box.bottom, b.bottom) }
+        }
+        return box
+      }
+      const bar = document.querySelector('[data-testid="hud-legacy-watch-progress"] [data-testid="watch-progress"]')!.getBoundingClientRect()
+      return {
+        bar: { left: bar.left, top: bar.top, right: bar.right, bottom: bar.bottom },
+        parts: Object.fromEntries(Object.entries(sels).map(([name, sel]) => [name, unionOf(document.querySelector(sel))])),
+      }
+    }, parts)
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size.width)
+    await page.mouse.move(5, size.height / 2)
+    await page.waitForTimeout(1000) // 离开时 800 ms 回到常态高
+    for (const state of ['常态', '悬停'] as const) {
+      if (state === '悬停') {
+        const b = (await read()).bar
+        await page.mouse.move((b.left + b.right) / 2, (b.top + b.bottom) / 2)
+        await page.waitForTimeout(400) // 悬停 200 ms 变高
+      }
+      const r = await read()
+      const label = `${where} @ ${size.width}x${size.height} ${state}`
+      if (state === '悬停') {
+        const u = Math.min(size.width / 1024, size.height / 768)
+        expect(r.bar.bottom - r.bar.top, `${label}：悬停时进度条变高到 35 单位`).toBeCloseTo(35 * u, 0)
+        if (size.width === 1280 && size.height === 720 && shot) await shot('autoplay-legacy-170-hover')
+      }
+      expect(r.bar.right, `${label}：进度条不出右缘`).toBeLessThanOrEqual(size.width)
+      expect(r.bar.bottom, `${label}：进度条不出下缘`).toBeLessThanOrEqual(size.height)
+      for (const [name, box] of Object.entries(r.parts)) {
+        expect(box, `${label}：${name}在`).not.toBeNull()
+        const hit = r.bar.left < box!.right && box!.left < r.bar.right && r.bar.top < box!.bottom && box!.top < r.bar.bottom
+        expect(hit, `${label}：进度条 ${JSON.stringify(r.bar)} 与${name} ${JSON.stringify(box)} 相交`).toBe(false)
+      }
+    }
+  }
+  await page.mouse.move(5, 360)
   await page.setViewportSize({ width: 1280, height: 720 })
 }

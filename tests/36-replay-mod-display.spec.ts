@@ -10,7 +10,7 @@ import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildLegacyHudOsk, evenTimes, exerciseWatchControls, expandWatchPanel, expectLegacyHudInViewport, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
+import { buildLegacyHudOsk, evenTimes, exerciseWatchControls, expandWatchPanel, expectLegacyHudInViewport, expectLegacyWatchProgressClear, importWatchFixture, openWatch, pressFrames, type WatchFixture } from './helpers/watch27'
 import { importSkinViaSettings } from './helpers/skinImport'
 import { gotoSongSelect, useRealLoaderClock } from './helpers/navigation'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
@@ -393,7 +393,7 @@ test('#170 Solo Autoplay × 内置皮肤：Argon 进度条点、拖都 seek；�
   expect(errors).toEqual([])
 })
 
-test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁另有可交互进度条，点、拖、← / →、Shift、倍速滑块都管用；旧版分数与按键计数器三种视口都不出屏', async ({ page }) => {
+test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁另有可交互进度条，点、拖、← / →、Shift、倍速滑块都管用；旧版分数与按键计数器三种视口都不出屏；进度条常态与悬停都不压旧版 HUD 件', async ({ page }) => {
   test.setTimeout(150_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
@@ -405,6 +405,7 @@ test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁�
   await shot(page, 'autoplay-legacy-170')
   await exerciseWatchControls(page, 'Solo AT 旧版')
   await expectLegacyHudInViewport(page, 'Solo AT 旧版 HD', true)
+  await expectLegacyWatchProgressClear(page, 'Solo AT 旧版 HD', (name) => shot(page, name))
   expect(errors).toEqual([])
   // 拔线：`ArgonHud.svelte` 两处 `{@render legacyWatchProgress()}` 去掉 ⇒ 旧版布局下没有 `watch-progress`，`exerciseWatchControls` 第一条红。
 })
