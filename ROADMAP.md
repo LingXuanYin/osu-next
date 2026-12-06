@@ -113,3 +113,4 @@ flowchart LR
 - **Transparent Ledger · 公开账本:** Whenever any channel generates revenue (platform creator incentives, voluntary tips, etc.), income statements and payout receipts will be published periodically in this repository.
 - **100% to ppy · 全额支持官方:** All net proceeds (after mandatory platform deductions and statutory taxes) go **100% to supporting osu! official (ppy Pty Ltd)** via official osu! support channels.
 - **Attribution First · 归属与导流:** Every official release retains verbatim links to [su!webo](https://suwebo.anti-entropy.link/), [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo), [ppy/osu](https://github.com/ppy/osu), [osu.ppy.sh](https://osu.ppy.sh/), and [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam).
+- **Author Updates · 作者动态:** Follow project updates on X: https://x.com/YGNC232031/status/2127267299203960899
