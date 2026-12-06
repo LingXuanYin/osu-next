@@ -15,6 +15,11 @@ const LANDSCAPE = { width: 844, height: 390 }
 
 test.use({ viewport: PORTRAIT, hasTouch: true, isMobile: true, deviceScaleFactor: 3 })
 
+/** 应用级菜单光标这一帧写进节点的不透明度（测试钩子 `window.__owMenuCursor`，`src/shell/MenuCursor.svelte`）。 */
+async function menuCursorAlpha(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __owMenuCursor: () => { alpha: number } }).__owMenuCursor().alpha)
+}
+
 /** 根元素上的设备档案（main.ts 写的）。 */
 async function deviceAttrs(page: Page): Promise<{ input: string | undefined; orientation: string | undefined }> {
   return page.evaluate(() => ({ input: document.documentElement.dataset.input, orientation: document.documentElement.dataset.orientation }))
@@ -45,6 +50,17 @@ test.describe('触屏竖屏', () => {
     // 关掉的是「这一次」：同一方向上不再出现。
     await page.waitForTimeout(300)
     await expect(banner).toHaveCount(0)
+  })
+
+  test('手指点按、拖动时不显示应用级菜单光标（官方 GlobalCursorDisplay：触屏来源且「触屏时显示光标」关着时收起）', async ({ page }) => {
+    await gotoSongSelect(page)
+    await page.touchscreen.tap(200, 600)
+    await page.waitForTimeout(400)
+    await page.touchscreen.tap(220, 640)
+    await expect.poll(() => menuCursorAlpha(page)).toBe(0)
+    // 一直保持收起（不是淡入中间态被读到 0）。
+    await page.waitForTimeout(600)
+    expect(await menuCursorAlpha(page)).toBe(0)
   })
 
   test('主菜单上从不出现提示条（不碰许可证归属块）', async ({ page }) => {
@@ -124,6 +140,10 @@ test.describe('桌面（没有触屏）', () => {
     expect(await deviceAttrs(page)).toEqual({ input: 'desktop', orientation: 'portrait' })
     await page.waitForTimeout(300)
     await expect(page.getByTestId('mode-fit-banner')).toHaveCount(0)
+    // 鼠标来源：菜单光标照常显示（桌面不变）。
+    await page.mouse.move(200, 600)
+    await page.mouse.move(220, 620)
+    await expect.poll(() => menuCursorAlpha(page)).toBe(1)
     await page.keyboard.press('Control+o')
     await expect(page.getByTestId('settings-fps-toggle')).toBeAttached({ timeout: 10_000 })
     await expect(page.getByTestId('settings-touch-performance-toggle')).toHaveCount(0)
@@ -180,11 +200,11 @@ test.describe('截图', () => {
     await expect(page.getByTestId('mode-fit-banner')).toHaveCount(0)
     await page.waitForTimeout(600)
     await shot('landscape-osu-no-banner')
-    await page.getByTestId('toolbar-ruleset-catch').click()
+    await page.getByTestId('toolbar-ruleset-catch').tap()
     await expect(page.getByTestId('mode-fit-banner')).toBeVisible()
     await page.waitForTimeout(600)
     await shot('landscape-catch-banner')
-    await page.getByTestId('toolbar-ruleset-osu').click()
+    await page.getByTestId('toolbar-ruleset-osu').tap()
 
     await page.keyboard.press('Control+o')
     const perf = page.getByTestId('settings-touch-performance-toggle')
@@ -195,12 +215,12 @@ test.describe('截图', () => {
 
     const wizardButton = page.getByTestId('settings-audio-offset-wizard')
     await wizardButton.scrollIntoViewIfNeeded()
-    await wizardButton.click()
+    await wizardButton.tap()
     await expect(page.getByTestId('offset-wizard')).toBeVisible()
     await page.setViewportSize(PORTRAIT)
     await page.waitForTimeout(600)
     await shot('portrait-offset-wizard-intro')
-    await page.getByTestId('offset-wizard-start').click()
+    await page.getByTestId('offset-wizard-start').tap()
     await expect(page.getByTestId('offset-wizard-pad')).toBeVisible({ timeout: 10_000 })
     await page.waitForTimeout(400)
     await shot('portrait-offset-wizard-pad')
