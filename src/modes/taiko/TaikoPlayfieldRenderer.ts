@@ -38,7 +38,7 @@ import { TaikoRuleset, type TaikoAction, type TaikoObjectState, type TaikoHitSta
 import { getSkinTextureSync, getSkinTextureScale, getSkinVersion, loadSkinScoreFont, skinTexturesFor, type TaikoSkinTextures } from './skinTextureBridge.ts'
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
-import { computeTaikoLayout, type TaikoLayout } from './layout.ts'
+import type { TaikoLayout } from './layout.ts'
 import { JUDGEMENT_MS, judgementPieceAt, ringAt, ringSpecs, type RingSpec } from './taikoJudgementMotion.ts'
 import { bakeDrumGlow, DRUM_GLOW_TEXELS } from './drumGlowBake.ts'
 import { HitResult, isHit } from '../../scoring/hitResult.ts'
@@ -121,6 +121,12 @@ import { installTaikoEffectsHook, type TaikoEffectsBarLineReading, type TaikoEff
 import { loadLayerAnimation, type LegacyAnimation, type LegacyFrame } from '../osu/osuLegacySkin.ts'
 import { legacyAnimationFrameIndex } from '../osu/osuLegacyFeedbackCurves.ts'
 import { currentSkin } from '../../skin/currentSkin.ts'
+// #159：纵向轨道（轨道画布 → 屏幕的变换）与触屏鼓区。
+import { currentDeviceProfile } from '../../platform/deviceProfile.ts'
+import { computeTaikoTrackFrame, resolveTaikoTrackDirection, trackPointToScreen, type TaikoTrackFrame } from './trackFrame.ts'
+import { computeDrumTouchGeometry, drumTouchReservePx } from './touchDrum.ts'
+import { mountDrumTouchLayer, type DrumTouchLayer, type DrumTouchSink } from './touchDrumLayer.ts'
+import { installTaikoTrackHook, type TaikoTrackSnapshot } from './trackHook.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 18e（D230）：物件尺寸的唯一出处。官方全部以 playfield 高（200 个局部单位，= 本仓的 `barHeight`）的比例定尺寸：
@@ -302,6 +308,15 @@ export interface TaikoInputHandle {
   /** 强制松开当前所有持有中的键位（暂停/失焦时用）——大音符第二击的"必须持续按住"语义如果不在
    *  暂停前补发松开，恢复后会一直算"仍按住"。 */
   releaseAll(): void
+  /** #159：触屏鼓区进判定输入的入口（与键盘同一条路径：Single Tap 门、`correctedTrackTimeMs`、`SimultaneousBindingMode.Unique` 去重）。
+   *  挂了鼓区层时由层调用；没挂时也在，单测直接驱动它。 */
+  readonly touch: DrumTouchSink
+}
+
+/** #159：测试显式打开触屏鼓区（`window.__owForceTaikoTouchDrum = true`，只在测试构建里读）。产品里挂不挂只由游玩屏经 `setTouchLayout` 决定。 */
+function touchDrumForcedByTest(): boolean {
+  if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') return (window as unknown as { __owForceTaikoTouchDrum?: boolean }).__owForceTaikoTouchDrum === true
+  return false
 }
 
 interface HitVisual {
@@ -716,7 +731,22 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
   /** 18b：Argon 小节线上下锚的竖直渐变（`ArgonBarLine.cs:47-64`）：上锚透明 → 白、下锚白 → 透明，所有小节线共用。 */
 
   private layout: TaikoLayout
-  /** 画布宽度（CSS 像素）：构造与 `resize()` 传进来的值，是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
+  /** #159：轨道画布 → 屏幕的变换（`trackFrame.ts`）。横向时是恒等变换，各层直接挂在舞台上，与 #159 之前逐像素相同；
+   *  纵向时各层挂进 `trackRoot`（转 −90° 立起来），`layout` 与 `canvasWidth` 都是轨道画布里的量。 */
+  private frame: TaikoTrackFrame
+  private readonly trackRoot: Container
+  /** 舞台（屏幕）尺寸：`resize()` 传进来的值。横向时与轨道画布相同。 */
+  private screenWidth: number
+  private screenHeight: number
+  /** #159：游玩屏挂没挂触屏层（`setTouchLayout`，同 mania：触屏设备上的真人游玩才挂，回放与自动游玩不挂）。 */
+  private touchLayoutOn = false
+  /** #159：测试开关 `__owForceTaikoTouchDrum`（构造时读一次）。 */
+  private readonly touchDrumForced: boolean
+  /** 挂着的触屏鼓区层（`attachInput` 挂、`detach` 摘）。 */
+  private touchLayer: DrumTouchLayer | null = null
+  private readonly unsubscribeVerticalTrack: () => void
+  private readonly removeTrackHook: () => void
+  /** 画布宽度（CSS 像素）：轨道画布的宽（#159 起取自 `frame.trackWidth`；横向时就是构造与 `resize()` 传进来的宽），是轨道右缘 `layoutStatic()`、音符进场位置 `render()` 的唯一来源。
    *  18c（D219）之前这个量靠 `bar` 图形的宽度「代表」，首次布局时图形为空、落到占位值 800，`resize()` 又从不更新它，轨道于是恒停在 x = 800。 */
   private canvasWidth: number
 
@@ -863,8 +893,16 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
 
   private constructor(stage: Container, initialWidth: number, initialHeight: number, parts: TaikoSkinParts, scrollerMounts: boolean, visibility: VisibilityConfig = NO_VISIBILITY) {
     this.stage = stage
-    this.canvasWidth = initialWidth
-    this.layout = computeTaikoLayout(initialWidth, initialHeight)
+    // #159：轨道方向与触屏鼓区的预留先定下来，之后的排版都在轨道画布里做。
+    this.screenWidth = initialWidth
+    this.screenHeight = initialHeight
+    this.touchDrumForced = touchDrumForcedByTest()
+    this.trackRoot = new Container()
+    this.trackRoot.label = 'taiko-track'
+    this.frame = this.computeFrame()
+    this.canvasWidth = this.frame.trackWidth
+    this.layout = this.frame.layout
+    this.applyTrackRootTransform()
     this.visibility = visibility
     this.scrollerMounts = scrollerMounts
     this.installSkinParts(parts)
@@ -927,6 +965,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     this.layoutStatic()
+    // #159：设置「纵向下落轨道」游玩中改了立即重排（设置抽屉在暂停时可开）。
+    this.unsubscribeVerticalTrack = subscribeSetting(SETTINGS_SCHEMA.taikoVerticalTrack, () => this.applyFrame(this.computeFrame()))
+    this.removeTrackHook = __OW_TEST_HOOKS__ ? installTaikoTrackHook(() => this.trackSnapshot()) : () => undefined
     this.removeVisibilityHook = __OW_TEST_HOOKS__ ? installVisibilityHook(() => this.visibilitySnapshot()) : () => undefined
     this.removeFailDropHook = __OW_TEST_HOOKS__ ? installFailDropHook(() => this.failDropSnapshot()) : () => undefined
     this.removeEffectsHook = __OW_TEST_HOOKS__ ? installTaikoEffectsHook(() => this.effectsSnapshot()) : () => undefined
@@ -1036,6 +1077,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     for (const action of ['rimLeft', 'rimRight'] as const) this.drumQuadrants[action].suppressed = !rimFallback
     for (const action of ['centreLeft', 'centreRight'] as const) this.drumQuadrants[action].suppressed = !centreFallback
     this.drumBody.visible = rimFallback || centreFallback
+    // #159：纵向且有触屏鼓区时不画输入鼓面（触屏鼓区就是鼓，`trackFrame.ts` 头注释）；纵向而保留鼓面时，左右两半转回屏幕上的左右（键位的左右手）。
+    if (!this.frame.inputDrum) this.drumBody.visible = false
+    if (this.legacyDrum) this.legacyDrum.container.visible = this.frame.inputDrum
+    this.drumBody.rotation = this.frame.uprightRotation
   }
 
   /**
@@ -1062,14 +1107,55 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.proxyLayer,
       this.flyingLayer,
     ]
-    order.forEach((child, index) => this.stage.addChildAt(child, index))
+    // #159：横向时各层直接挂在舞台上（与 #159 之前相同）；纵向时挂进转了 −90° 的 `trackRoot`，`trackRoot` 占舞台最底下的位置（FL 层仍在舞台上、在其上）。
+    const parent = this.frame.direction === 'vertical' ? this.trackRoot : this.stage
+    order.forEach((child, index) => parent.addChildAt(child, index))
+    if (parent === this.trackRoot) this.stage.addChildAt(this.trackRoot, 0)
+    else if (this.trackRoot.parent) this.trackRoot.parent.removeChild(this.trackRoot)
   }
 
   resize(width: number, height: number): void {
-    this.canvasWidth = width
-    this.layout = computeTaikoLayout(width, height)
-    this.layoutStatic()
+    this.screenWidth = width
+    this.screenHeight = height
+    this.applyFrame(this.computeFrame())
     this.flField?.resize(width, height)
+  }
+
+  /** #159：这一局挂不挂触屏鼓区：游玩屏开了触屏层，或测试开关打开。纵向时轨道据此在底部给鼓区留位置。 */
+  private get touchDrumExpected(): boolean {
+    return this.touchLayoutOn || this.touchDrumForced
+  }
+
+  /** #159：`ModeRenderer.setTouchLayout`。游玩屏在 `attachInput` 之前调（开局与重开都是）：纵向留位立即重排，鼓区层在 `attachInput` 里按它挂。 */
+  setTouchLayout(enabled: boolean): void {
+    if (enabled === this.touchLayoutOn) return
+    this.touchLayoutOn = enabled
+    this.applyFrame(this.computeFrame())
+  }
+
+  /** #159：按设置与设备档案定轨道方向；纵向且这一局挂触屏鼓区时，底部给鼓区留出位置（鼓区顶边以下）。 */
+  private computeFrame(): TaikoTrackFrame {
+    const direction = resolveTaikoTrackDirection(getSetting(SETTINGS_SCHEMA.taikoVerticalTrack), currentDeviceProfile().orientation)
+    const reserve = direction === 'vertical' && this.touchDrumExpected ? drumTouchReservePx(computeDrumTouchGeometry(this.screenWidth, this.screenHeight, 'vertical')) : 0
+    return computeTaikoTrackFrame(this.screenWidth, this.screenHeight, direction, { bottomReservePx: reserve })
+  }
+
+  private applyTrackRootTransform(): void {
+    this.trackRoot.position.set(this.frame.originX, this.frame.originY)
+    this.trackRoot.rotation = this.frame.rotation
+  }
+
+  /** #159：换上新的轨道变换：布局、轨道宽、根容器的变换；方向变了把各层挪到对应的父节点；输入鼓面的显隐与朝向、静态图形、触屏鼓区随之重排。 */
+  private applyFrame(frame: TaikoTrackFrame): void {
+    const directionChanged = frame.direction !== this.frame.direction
+    this.frame = frame
+    this.canvasWidth = frame.trackWidth
+    this.layout = frame.layout
+    this.applyTrackRootTransform()
+    if (directionChanged) this.arrangeStage()
+    this.applySkinGating()
+    this.layoutStatic()
+    this.touchLayer?.relayout()
   }
 
   /** 降级通道（见文件头注释）：只有光标位置，按落在鼓面的内圈/外圈分类，永远只有 `'down'`。
@@ -1111,32 +1197,68 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       ruleset.applyInput({ type, action: action as TaikoAction, timeMs: correctedTrackTimeMs(timeStampMs, clock), ...(blocked ? { blocked: true as const } : {}) })
     }
 
+    // #159：键盘与触屏鼓区共用的「动作按下 / 松开」。官方触屏鼓区 `TriggerPressed` / `TriggerReleased` 进的是同一个 `KeyBindingContainer`
+    // （`DrumTouchInputArea.cs:174,178`），`SimultaneousBindingMode.Unique`（`TaikoInputManager.cs:16`）：动作已经按着（键盘或另一根手指）时再按不触发
+    // （`KeyBindingContainer.PropagatePressed`），松开只认一次（`PropagateReleased`：按着的键盘键还绑着这个动作时不松）。两个集合记谁按着：
+    // 桌面上没有触屏鼓区，`touchHeld` 恒空，键盘路径与 #159 之前相同。
+    const keyboardActive = new Set<TaikoAction>()
+    const touchHeld = new Set<TaikoAction>()
+    let touchLayer: DrumTouchLayer | null = null
+
+    const pressAction = (action: TaikoAction, timeStampMs: number): void => {
+      // 24b 号票：SG（taiko）——门挡在判定之前，逐字对应官方 `InputInterceptor` 返回 `true` 即整次按下
+      // 不再往下传给判定、鼓面与发声（`TaikoModSingleTap.checkCorrectAction` 命中即拦，`OnPressed` 不再往下传播）。
+      // 25e：拦下的按下仍交给 ruleset，标 `blocked`——官方计数触发器与回放录制器直接加在 `KeyBindingContainer` 上、
+      // 排在 `content` 里的拦截器之前（`RulesetInputManager.cs:40-55`、`:174-184`），所以被拦下的按下照样计数、照样录进回放；
+      // ruleset 对 `blocked` 只通知（计数器要数），不判定、不发声，渲染器据 `blocked` 不闪鼓面。
+      if (this.singleTapGate) {
+        const correctedTimeMs = correctedTrackTimeMs(timeStampMs, clock)
+        const gateAction = action as TaikoGateAction
+        if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs, this.entryRatio()))) {
+          dispatch(action, 'press', timeStampMs, true)
+          return
+        }
+      }
+      // 鼓面闪光与按键计数都由 ruleset 的输入通知驱动（`onRulesetInput`、`Gameplay.svelte` 的 `handleRulesetInput`），这里只交给 ruleset。
+      dispatch(action, 'press', timeStampMs)
+      touchLayer?.actionPressed(action)
+    }
+
     const handlePress = (key: string | null, timeStampMs: number): void => {
       if (key === null || !this.inputEnabled) return
-      const newlyActive = tracker.press(bindings, key)
+      const newlyActive = tracker.press(bindings, key) as TaikoAction[]
       for (const action of newlyActive) {
-        // 24b 号票：SG（taiko）——门挡在判定之前，逐字对应官方 `InputInterceptor` 返回 `true` 即整次按下
-        // 不再往下传给判定、鼓面与发声（`TaikoModSingleTap.checkCorrectAction` 命中即拦，`OnPressed` 不再往下传播）。
-        // 25e：拦下的按下仍交给 ruleset，标 `blocked`——官方计数触发器与回放录制器直接加在 `KeyBindingContainer` 上、
-        // 排在 `content` 里的拦截器之前（`RulesetInputManager.cs:40-55`、`:174-184`），所以被拦下的按下照样计数、照样录进回放；
-        // ruleset 对 `blocked` 只通知（计数器要数），不判定、不发声，渲染器据 `blocked` 不闪鼓面。
-        if (this.singleTapGate) {
-          const correctedTimeMs = correctedTrackTimeMs(timeStampMs, clock)
-          const gateAction = action as TaikoGateAction
-          if (!this.singleTapGate.checkAction(gateAction, correctedTimeMs, nextUnjudgedIsStrongNonDrumRoll(ruleset.objectStates, correctedTimeMs, this.layout.timeRangeMs, this.entryRatio()))) {
-            dispatch(action, 'press', timeStampMs, true)
-            continue
-          }
-        }
-        // 鼓面闪光与按键计数都由 ruleset 的输入通知驱动（`onRulesetInput`、`Gameplay.svelte` 的 `handleRulesetInput`），这里只交给 ruleset。
-        dispatch(action, 'press', timeStampMs)
+        keyboardActive.add(action)
+        if (touchHeld.has(action)) continue // #159：手指已经按着这个动作（Unique）
+        pressAction(action, timeStampMs)
       }
     }
 
     const handleRelease = (key: string | null, timeStampMs: number): void => {
       if (key === null) return
-      const released = tracker.release(bindings, key)
-      for (const action of released) dispatch(action, 'release', timeStampMs)
+      const released = tracker.release(bindings, key) as TaikoAction[]
+      for (const action of released) {
+        keyboardActive.delete(action)
+        touchHeld.delete(action) // 官方松开后动作离开 `pressedActions`，之后手指抬起不再松一次
+        dispatch(action, 'release', timeStampMs)
+        touchLayer?.actionReleased(action)
+      }
+    }
+
+    // #159：触屏鼓区的出口。时间戳是 `PointerEvent.timeStamp`，与键盘同一条 `correctedTrackTimeMs`（`dispatch` 里）。
+    const touch: DrumTouchSink = {
+      press: (action, timeStampMs) => {
+        if (!this.inputEnabled) return
+        if (keyboardActive.has(action) || touchHeld.has(action)) return
+        touchHeld.add(action)
+        pressAction(action, timeStampMs)
+      },
+      release: (action, timeStampMs) => {
+        if (!touchHeld.delete(action)) return
+        if (keyboardActive.has(action)) return
+        dispatch(action, 'release', timeStampMs)
+        touchLayer?.actionReleased(action)
+      },
     }
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -1186,9 +1308,17 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     }
 
     const forceReleaseAll = (timeStampMs: number): void => {
-      const released = tracker.releaseAll()
+      const released = tracker.releaseAll() as TaikoAction[]
       pointerButtons.reset()
-      for (const action of released) dispatch(action, 'release', timeStampMs)
+      for (const action of released) {
+        touchHeld.delete(action)
+        dispatch(action, 'release', timeStampMs)
+      }
+      keyboardActive.clear()
+      // #159：触屏鼓区上还按着的手指（暂停、失焦、离场）：层里的跟踪静默清空、按下反馈淡出，判定那边每个还按着的动作补发一次松开。
+      touchLayer?.releaseAll()
+      for (const action of touchHeld) dispatch(action, 'release', timeStampMs)
+      touchHeld.clear()
     }
     const onBlur = (): void => forceReleaseAll(performance.now())
 
@@ -1200,12 +1330,24 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('pointercancel', onPointerCancel, true)
     window.addEventListener('blur', onBlur)
+    // #159：游玩屏开了触屏层（或测试显式打开）时挂触屏鼓区层：插在游玩画布之后、HUD 之下，触摸经 `touch` 进上面同一条判定输入路径。
+    if (this.touchDrumExpected) {
+      touchLayer = mountDrumTouchLayer(target, touch, () => this.frame.direction)
+      this.touchLayer = touchLayer
+    }
+    const renderer = this // 下面 `detach` 是对象字面量的方法，里面的 `this` 不是渲染器
 
     return {
+      touch,
       releaseAll(): void {
         forceReleaseAll(performance.now())
       },
       detach(): void {
+        if (touchLayer) {
+          touchLayer.detach()
+          if (renderer.touchLayer === touchLayer) renderer.touchLayer = null
+          touchLayer = null
+        }
         window.removeEventListener('keydown', onKeyDown, true)
         window.removeEventListener('keyup', onKeyUp, true)
         target.removeEventListener('pointerdown', onPointerDown, true)
@@ -1347,7 +1489,14 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const sizeUnits = driver.update(trackTimeMs, taiko.currentCombo, isBreak)
     const barHeight = this.layout.barHeight
     const centre = taikoFlashlightCentrePx(barHeight)
-    field.place(centre, centre, (sizeUnits * barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT, 0)
+    const size = (sizeUnits * barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT
+    if (this.frame.direction === 'horizontal') {
+      field.place(centre, centre, size, 0)
+    } else {
+      // #159：FL 层在舞台（屏幕）上、不随轨道转。纵向时洞心取轨道上同一段沿轨道的距离、车道中线，换到屏幕上。
+      const p = trackPointToScreen(this.frame, centre, this.layout.barTop + barHeight / 2)
+      field.place(p.x, p.y, size, 0)
+    }
   }
 
   dispose(): void {
@@ -1394,6 +1543,10 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.barLineLayer.destroy({ children: false })
     this.proxyLayer.destroy({ children: false })
     this.flyingLayer.destroy({ children: false })
+    // #159：轨道根容器（纵向时各层的父节点，上面已逐个销毁）、设置订阅与钩子。
+    this.unsubscribeVerticalTrack()
+    this.removeTrackHook()
+    this.trackRoot.destroy({ children: false })
   }
 
   /** 物件可视对象（音符、飞出的小音符、爆炸、小节线、鼓卷、摇铃）全部收掉：在场的先回池，再排空整个池。`dispose` 与 48u 换层（贴图与旧版部件是取出 / 新建时写的）共用。 */
@@ -1506,6 +1659,29 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       },
       drum: this.drumReading(),
       scroller: this.legacyScroller?.reading() ?? null,
+    }
+  }
+
+  /** #159：`__owTaikoTrack` 的读数：判定圈与在场音符在画布上的位置，取自 Pixi 场景图的世界变换（纵向时就是转过之后的位置）。 */
+  private trackSnapshot(): TaikoTrackSnapshot {
+    const parent = this.frame.direction === 'vertical' ? this.trackRoot : this.stage
+    const hit = parent.toGlobal({ x: this.layout.hitTargetX, y: this.layout.barTop + this.layout.barHeight / 2 })
+    const hits: { index: number; time: number; x: number; y: number }[] = []
+    for (const [index, v] of this.hitAssigned) {
+      const o = this.lastObjects[index]
+      if (!o) continue
+      const p = v.container.getGlobalPosition()
+      hits.push({ index, time: o.time, x: p.x, y: p.y })
+    }
+    return {
+      direction: this.frame.direction,
+      canvas: { width: this.screenWidth, height: this.screenHeight },
+      hitTarget: { x: hit.x, y: hit.y },
+      laneWidth: this.layout.barHeight,
+      hits,
+      inputDrumVisible: this.drumBody.visible || (this.legacyDrum?.container.visible ?? false),
+      touchDrumMounted: this.touchLayer !== null,
+      trackTimeMs: this.lastTrackTimeMs,
     }
   }
 
@@ -2292,6 +2468,8 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     // 39j：导入皮肤的旧版摇铃（`LegacySwell`）：没有扩张环、目标环与中心圆，判定后也不放大，淡出与完成图都在它自己的时间线里（`legacySwell.ts`）；整体不随判定淡出，到寿命就撤。
     if (visual.legacy !== null) {
       visual.legacy.container.scale.set(this.layout.barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT)
+      // #159：旧版摇铃带剩余次数的数字与警告图，纵向时转回正立（`trackFrame.ts` 的 `uprightRotation`）；横向为 0。
+      visual.legacy.container.rotation = this.frame.uprightRotation
       visual.legacy.update({
         timeMs: trackTimeMs,
         startMs: obj.time,
@@ -2410,7 +2588,9 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       this.failPivots.set(key, pivot)
     }
     const pose = failDropPose(this.failBook.progressOf(record, trackTimeMs), record.thetaDeg, FAIL_DROP_OFFSET_Y * this.failUnitPx())
-    applyFailDropAtCentre(container, pivot.frozenX, pivot.frozenY, { rotationRad: pose.rotationRad, scaleFactor: pose.scaleFactor * baseScale, offsetY: pose.offsetY })
+    // #159：下移是屏幕方向的（往下掉）。纵向时物件在转了 −90° 的轨道里，屏幕上往下 = 轨道 x 减小；横向时与 #159 之前相同。
+    if (this.frame.direction === 'vertical') applyFailDropAtCentre(container, pivot.frozenX - pose.offsetY, pivot.frozenY, { rotationRad: pose.rotationRad, scaleFactor: pose.scaleFactor * baseScale, offsetY: 0 })
+    else applyFailDropAtCentre(container, pivot.frozenX, pivot.frozenY, { rotationRad: pose.rotationRad, scaleFactor: pose.scaleFactor * baseScale, offsetY: pose.offsetY })
   }
 
   /** 画布像素 / 官方单位：`barHeight / 200`。下移 400 个单位就是 `400 × 它`（官方 `FailAnimationContainer.cs:228` 的单位是 HitObjectContainer 的坐标，之间只有调整容器的缩放，见 `TaikoPlayfieldAdjustmentContainer.cs`）。 */
@@ -2923,6 +3103,7 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     const unit = barHeight / TAIKO_PLAYFIELD_BASE_HEIGHT
     const cx = hitTargetX
     const cy = barTop + barHeight / 2
+    const vertical = this.frame.direction === 'vertical'
     for (let i = this.floatingTextActive.length - 1; i >= 0; i--) {
       const entry = this.floatingTextActive[i]!
       const elapsed = Math.max(trackTimeMs - entry.spawnedAtMs, 0)
@@ -2936,14 +3117,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
       const theta = (st.rotationDeg * Math.PI) / 180
       const offset = st.textY * barHeight * st.pieceScale
       const text = entry.visual.text
-      text.position.set(cx - Math.sin(theta) * offset, cy + Math.cos(theta) * offset)
-      text.rotation = theta
+      // #159：位移与旋转都是屏幕方向的（字往下坠、Miss 绕方块中心转）。纵向时判定层在转了 −90° 的轨道里：屏幕位移 (dx, dy) 在轨道里是 (−dy, dx)，
+      // 字再加 `uprightRotation` 转回正立（`trackFrame.ts` 的 `screenVectorToTrack`；这里内联，每帧不分配）。横向时与 #159 之前逐项相同。
+      const dx = -Math.sin(theta) * offset
+      const dy = Math.cos(theta) * offset
+      text.position.set(vertical ? cx - dy : cx + dx, vertical ? cy + dx : cy + dy)
+      text.rotation = theta + this.frame.uprightRotation
       text.scale.set((unit / JUDGEMENT_TEXT_SUPERSAMPLE) * st.textScale * st.pieceScale)
       text.alpha = st.alpha
       for (let r = 0; r < entry.specs.length; r++) {
         const ring = entry.visual.rings[r]!
         const p = ringAt(entry.specs[r]!, elapsed)
-        ring.position.set(cx + p.x * unit, cy + p.y * unit)
+        ring.position.set(vertical ? cx - p.y * unit : cx + p.x * unit, vertical ? cy + p.x * unit : cy + p.y * unit)
         ring.scale.set(unit)
         ring.alpha = p.alpha * st.alpha
       }

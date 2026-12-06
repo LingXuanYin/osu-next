@@ -138,6 +138,8 @@ export default {
   'settings.search.terms.taiko_hit_animations': '命中|动画|飞出',
   'settings.search.item.taiko_rate_adjusted_hit_animation': '太鼓命中动画随倍速调整',
   'settings.search.terms.taiko_rate_adjusted_hit_animation': '命中|动画|倍速',
+  'settings.search.item.taiko_vertical_track': '纵向下落轨道',
+  'settings.search.terms.taiko_vertical_track': '太鼓|纵向|竖屏|下落|轨道|手机',
   'settings.search.item.mania_scroll_direction': '滚动方向',
   'settings.search.terms.mania_scroll_direction': '方向|上行|下行',
   'settings.search.item.mania_scroll_speed': '滚动速度',
