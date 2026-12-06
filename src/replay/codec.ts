@@ -8,6 +8,7 @@
 
 import type { Replay, ReplayFrame, ReplayModSettings } from './types.ts'
 import { REPLAY_FORMAT_VERSION } from './types.ts'
+import { PLAY_MODE_IDS } from '../modes/playMode.ts'
 
 /** 格式 1 没有 `modSettings`（22i 之前的回放）；解码照旧接受，设置取默认。 */
 const LEGACY_FORMAT_VERSION = 1
@@ -78,8 +79,13 @@ export function decodeReplay(text: string): Replay {
   if (obj.formatVersion !== LEGACY_FORMAT_VERSION && obj.formatVersion !== REPLAY_FORMAT_VERSION) {
     throw new ReplayDecodeError(`decodeReplay: unknown formatVersion ${String(obj.formatVersion)} (this module only accepts ${LEGACY_FORMAT_VERSION} and ${REPLAY_FORMAT_VERSION})`)
   }
-  if (obj.mode !== 'osu' && obj.mode !== 'taiko' && obj.mode !== 'catch' && obj.mode !== 'mania') {
+  // #160：街机 id 也是合法的模式（`PLAY_MODE_IDS` = 四个官方模式 + 四个街机模式）。
+  const mode = PLAY_MODE_IDS.find((id) => id === obj.mode)
+  if (mode === undefined) {
     throw new ReplayDecodeError(`decodeReplay: invalid mode field (${String(obj.mode)})`)
+  }
+  if (obj.converterVersion !== undefined && (typeof obj.converterVersion !== 'number' || !Number.isInteger(obj.converterVersion))) {
+    throw new ReplayDecodeError('decodeReplay: converterVersion must be an integer')
   }
   if (!Array.isArray(obj.mods) || !obj.mods.every((m) => typeof m === 'string')) {
     throw new ReplayDecodeError('decodeReplay: mods must be an array of strings')
@@ -105,10 +111,11 @@ export function decodeReplay(text: string): Replay {
 
   return {
     formatVersion: obj.formatVersion,
-    mode: obj.mode,
+    mode,
     mods: obj.mods as readonly string[],
     // 只在有值时才带这个键：格式 1 的回放解码出来的对象里没有它，往返 deepEqual 才成立。
     ...(modSettings === undefined ? {} : { modSettings }),
+    ...(obj.converterVersion === undefined ? {} : { converterVersion: obj.converterVersion }),
     frames: obj.frames as readonly ReplayFrame[],
   }
 }
