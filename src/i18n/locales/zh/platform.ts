@@ -8,6 +8,7 @@ export default {
   'platform.mode_fit.portrait_only': '{mode} 只能竖屏游玩，请把设备竖过来。',
   'platform.mode_fit.needs_keyboard': '{mode} 暂不支持触屏操作，请连接键盘游玩。',
   'platform.mode_fit.dismiss': '关闭提示',
+  'platform.mode_fit.desktop_framed': '{mode} 是为竖屏触屏设计的模式，在这里画面收在竖框里：用 {keys} 点按。',
 
   'platform.settings.touch_performance': '触屏设备流畅优先',
   'platform.settings.touch_performance_note': '渲染分辨率最高 2 倍、不播放故事板视频，让游玩稳定在 60 帧。',

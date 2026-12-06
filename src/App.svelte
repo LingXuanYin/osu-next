@@ -49,7 +49,12 @@
   import type { Replay } from './replay/types.ts'
   // 22i：这一局 mod 的设置值随开局材料一路传给过渡屏、`Gameplay`、结算页的星级键与重试；看回放时取回放携带的。
   import { deserializeSelectedModSettings, type SelectedModSettings } from './mods/modSettings.ts'
-  import { modRulesetOf } from './modes/playMode.ts'
+  import { modRulesetOf, isArcadeMode, type PlayModeId } from './modes/playMode.ts'
+  // #160: arcade sessions (Trace, Dash, ...): play mode, score store and replay routing.
+  import type { ArcadeModeId } from './arcade/core/types.ts'
+  import { arcadeFieldOf, scoreStoreFor } from './arcade/scores/arcadeScoreStore.ts'
+  import { arcadeConsumesKey, arcadeGreatWindowMs } from './arcade/shell/gameplayArcade.ts'
+  import { starModsFor } from './arcade/shell/songSelectArcade.ts'
   import { scoreStore, saveScore } from './scores/scoreStore.ts'
   import { failedScoreInput } from './scores/failedScoreInput.ts'
   import { statsUnavailableMessage, statsUnavailableMessageCountsStored, type ScoreDetail } from './scores/scoreDetail.ts'
@@ -207,6 +212,8 @@
      *  来源有两条：选歌页菜单「观看回放」（`SongSelect` 的 `onWatch` 直接带来）；点卡片进成绩详情页后按「回放」（`handleOpenScore` 把 `record.playedAt` 记进 `lastPlay`，`handleResultsWatchReplay` 再传回来）。
      *  27：也传给 `Gameplay`，回放横幅的日期读它（官方 `ReplayPlayer.cs:117-120` 的 `Score.ScoreInfo.Date`）；没有时 `Gameplay` 取挂载时刻。 */
     playedAt?: number
+    /** #160: the arcade mode this run plays the beatmap in (any source mode); not given = the official ruleset of the beatmap. */
+    arcadeMode?: ArcadeModeId
   }
 
   /** **第三修复轮 gap3**：官方全局唯一的 `Bindable<WorkingBeatmap>`（`Beatmap.Value`）的等价物——
@@ -236,7 +243,8 @@
     | {
         name: 'results'
         state: ModeRulesetScoreState
-        mode: RulesetId
+        /** #160: the play mode (an arcade id for arcade runs; their source mode is in the stored record). */
+        mode: PlayModeId
         circleSize: number
         /** 29 号票顺带补上的既有缺口：`Results` 早就接受这个 prop（银色 SH/XH 评级），此前
          *  一直没人传、恒为默认值 false。HD/FL 两个 mod 本身还没有任何票据实现（选歌页 mod
@@ -1191,7 +1199,7 @@
 
     // 游玩中不再整体让位（38f 审查裁定 4）：官方 `OsuGame.OnPressed` 不按屏幕挡，游玩中音量键照常。只有游玩键位自己用的键游玩先收
     // （官方游玩的键位容器更深、处理了就不再往上传，见 `gameplayKeyOwnership.ts`）。
-    if (screen.name === 'play' && inGameplay && rulesetConsumesKey(screen.beatmap.general.mode, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides), pressed, key)) return
+    if (screen.name === 'play' && inGameplay && (screen.arcadeMode !== undefined ? arcadeConsumesKey(screen.arcadeMode, key) : rulesetConsumesKey(screen.beatmap.general.mode, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides), pressed, key))) return
 
     // 焦点在输入控件里时，只有**这个控件自己处理的键**才不进全局快捷键（43l D181，判断在 `dispatchGlobalKey` 里用 `focusedControlHandlesKey`，
     // 规则与官方出处见 `screens/textBoxKeys.ts`）。
@@ -1551,12 +1559,12 @@
    *  读失败不影响开局：排行榜只有本局一行。 */
   let playLeaderboardHistory = $state.raw<readonly StoredScoreRecord[]>([])
 
-  async function loadPlayLeaderboardHistory(setId: string, difficultyFilename: string, mods: readonly string[], session: number): Promise<void> {
+  async function loadPlayLeaderboardHistory(setId: string, difficultyFilename: string, mods: readonly string[], session: number, playMode?: PlayModeId): Promise<void> {
     try {
       await awaitPendingScoreSave()
       const history = await loadLeaderboardHistory(
-        { scores: scoreStore, library: setSource.meta },
-        { setId, difficultyFilename, mods },
+        { scores: playMode !== undefined ? scoreStoreFor(playMode) : scoreStore, library: setSource.meta },
+        { setId, difficultyFilename, mods, playMode },
       )
       if (session === playSession) playLeaderboardHistory = history
     } catch (err) {
@@ -1583,6 +1591,8 @@
     kind: 'live' | 'watch' | 'autoplay'
     /** 46h 修复轮 B（裁定 5）：这一局的游玩时间。实况局在 `handleFinish` 进结算页时记下（与落库同一个值）；看回放是那条成绩的 `playedAt`；autoplay 没有。 */
     playedAt: number | undefined
+    /** #160: retry and autoplay restarts play the same arcade mode again (replays carry it in `replay.mode`). */
+    arcadeMode?: ArcadeModeId
   } | null = null
 
   /** 21b-2：换局时旧 `Gameplay` 卸载收尾完成的信号（`Gameplay` 的 `onTeardown`）。只在 `beginPlay(…, true)` 等它的那一段非空。 */
@@ -1600,7 +1610,7 @@
     if (screen.name === 'play' && !replacingPlay) return
     // 203：与谱面、皮肤无关的渲染器重活（catch 的图集烘焙 / 读盘）在点「开始」这一刻就发起，不等过渡屏进场（真实时钟约 0.7–0.9 s）与游玩屏挂载；
     // 游玩屏装配起点（`Gameplay.svelte`）仍会调同一个，拿到的是同一个 Promise。
-    warmModeRenderer(payload.beatmap.general.mode)
+    warmModeRenderer(payload.arcadeMode ?? payload.beatmap.general.mode)
     // 换局：旧 `Gameplay` 要到失败层淡出（200 ms）走完才卸载，它的收尾会清纹理桥、删 `window.__ow*` 钩子。新的一局的 `Gameplay` 必须在它卸载完之后再挂，
     // 否则收尾落到新实例头上（回放的帧循环取不到跟随点纹理而抛错，回放停在开头）。信号要在下面把 `skinReadyForPlay` 置假（旧实例开始卸载）之前建好。
     const oldGone = replacingPlay ? new Promise<void>((resolve) => (oldGameplayGone = resolve)) : null
@@ -1620,6 +1630,7 @@
       replay: payload.replay,
       kind: payload.replay !== undefined ? 'watch' : autoplay ? 'autoplay' : 'live',
       playedAt: payload.playedAt,
+      arcadeMode: payload.arcadeMode,
     }
     enterPlayLease() // 38g：官方 Push `PlayerLoader`（重看是 `ReplayPlayerLoader`，继承它）取租约，见上面「游玩与结算期间的点唱机租约」。
     // draft `12-shell-navigation.md` §2.3「进入游玩时点唱机让位」——16b 裁定 R5：**不在点击时让位**，挪到放行时
@@ -1652,7 +1663,7 @@
     playLoaderStarIdentity = undefined
     loadStoredStarRating(payload.setId, payload.difficultyFilename ?? '', session).catch(ignoreReportedStorageFailure)
     playLeaderboardHistory = []
-    loadPlayLeaderboardHistory(payload.setId, payload.difficultyFilename ?? '', payload.mods, session).catch(ignoreReportedStorageFailure)
+    loadPlayLeaderboardHistory(payload.setId, payload.difficultyFilename ?? '', payload.mods, session, payload.arcadeMode).catch(ignoreReportedStorageFailure)
     screen = {
       name: 'play',
       phase: 'loader',
@@ -1667,6 +1678,7 @@
       difficultyFilename: payload.difficultyFilename,
       autoplay,
       playedAt: payload.playedAt,
+      arcadeMode: payload.arcadeMode,
     }
     // 39c-manage 修复轮 1 item 1：切到游玩屏之前先等启动时那次皮肤恢复完成，见 `awaitSkinRestoreBeforePlay` 头注释。
     // 16b：这段等待现在发生在过渡屏上（用户有反馈），次序约束不变：必须在挂 `Gameplay` 之前。
@@ -1696,6 +1708,7 @@
     setId: string
     difficultyFilename: string
     archive?: BeatmapArchive | null
+    arcadeMode?: ArcadeModeId
   }, restart: 'normal' | 'quick' | null = null): Promise<void> {
     await beginPlay({
       beatmap: payload.beatmap,
@@ -1707,6 +1720,7 @@
       archive: payload.archive ?? null,
       difficultyFilename: payload.difficultyFilename,
       setId: payload.setId,
+      arcadeMode: payload.arcadeMode,
     }, false, restart)
   }
 
@@ -1723,12 +1737,12 @@
     const mods = detail.kind === 'resimulated' ? [...detail.replay.mods] : [...record.mods]
     // 22i：设置值同理取回放携带的（格式 1 的回放没有，全取默认）；没有回放时存档不记设置值，取默认。
     const modSettings: SelectedModSettings = detail.kind === 'resimulated' ? deserializeSelectedModSettings(modRulesetOf(detail.replay.mode), detail.replay.modSettings) : {}
-    const starRating = await detailStarRatingFor(setId, difficultyFilename, detail.beatmap, record.mode, mods, modSettings)
+    const starRating = await detailStarRatingFor(setId, difficultyFilename, detail.beatmap, record.mode, starModsFor(record.arcade ?? record.mode, mods), modSettings)
 
     lastSelection = { setId, difficultyFilename }
     lastPlay =
       detail.kind === 'resimulated'
-        ? { setId, difficultyFilename, beatmapMd5: record.beatmapMd5, archive, mods, modSettings, replay: detail.replay, kind: 'watch', playedAt: record.playedAt }
+        ? { setId, difficultyFilename, beatmapMd5: record.beatmapMd5, archive, mods, modSettings, replay: detail.replay, kind: 'watch', playedAt: record.playedAt, arcadeMode: record.arcade }
         : null
     jukebox.setSelectionLocked(true)
     jukebox.setTrackControlAllowed(true)
@@ -1736,10 +1750,11 @@
     screen = {
       name: 'results',
       state: detail.state,
-      mode: record.mode,
+      mode: record.arcade ?? record.mode,
       // 热力图要的是这一局实际打的 CS（开了 HR 时不同于生谱面），与 `handleFinish` 同一个算法；没有谱面时没有热力图，这个数不会被读。
       circleSize: beatmap ? applyModsToBeatmap(beatmap, mods, modSettings).difficulty.circleSize : 0,
       ...(beatmap ? resultsTimingOf(record.mode, applyModsToBeatmap(beatmap, mods, modSettings), mods, modSettings) : {}),
+      ...(beatmap && record.arcade !== undefined ? { greatWindowMs: arcadeGreatWindowMs(record.arcade, beatmap.difficulty, mods) } : {}),
       hasHiddenOrFlashlight: hasSilverRankMod(mods),
       controlPoints: beatmap?.controlPoints,
       beatmapInfo: beatmap
@@ -1809,6 +1824,8 @@
       setId: payload.setId,
       playedAt: payload.playedAt,
       beatmapMd5: payload.beatmapMd5,
+      // #160: an arcade replay carries its arcade mode as `mode`.
+      arcadeMode: isArcadeMode(payload.replay.mode) ? payload.replay.mode : undefined,
     }, replacingPlay, restart)
   }
 
@@ -1819,9 +1836,10 @@
    */
   function handleSaveFailedScore(state: ModeRulesetScoreState, replay: Replay): Promise<number> {
     if (screen.name !== 'play' || !screen.beatmapMd5) return Promise.reject(new Error(t(AppStrings.noRunToSave)))
-    const { beatmap, mods, beatmapMd5 } = screen
+    const { beatmap, mods, beatmapMd5, arcadeMode } = screen
     const playedAt = Date.now()
-    const saving = saveScore(scoreStore, failedScoreInput({ beatmapMd5, beatmap, mods, state, replay, playedAt })).then(() => playedAt)
+    const runMode = arcadeMode ?? beatmap.general.mode
+    const saving = saveScore(scoreStoreFor(runMode), { ...failedScoreInput({ beatmapMd5, beatmap, mods, state, replay, playedAt }), ...arcadeFieldOf(runMode) }).then(() => playedAt)
     pendingScoreSave = saving.catch(() => undefined)
     return saving
   }
@@ -1978,8 +1996,10 @@
     // （`ResultsScreen.cs:45`，与 `PlayerLoader` 共用同一份租约，直到 `handleBackToSelect` / `handleToolbarHome` 才还）。
     jukebox.setTrackControlAllowed(true)
     // 落库要用的值必须在下面这行把 `screen` 重新赋值成 `'results'` 之前先摘出来。
-    const { beatmap, mods, beatmapMd5, modSettings, backgroundBytes } = screen
+    const { beatmap, mods, beatmapMd5, modSettings, backgroundBytes, arcadeMode } = screen
     const mode = beatmap.general.mode
+    // #160: the results screen and the score store follow the play mode; `mode` (the source) stays the star-rating and record key.
+    const runMode: PlayModeId = arcadeMode ?? mode
     // 热力图要的是**这一局实际打的** CS：`beatmap` 是生谱面，开了 HR 时两者不同。
     // 与 `Gameplay` 用同一个函数、同一组 mods 算，不另写一份 CS 换算。
     const moddedBeatmap = applyModsToBeatmap(beatmap, mods, modSettings)
@@ -1991,9 +2011,9 @@
     const modList = [...mods]
     const starIdentity = playLoaderStarIdentity
     const cachedStars = starIdentity
-      ? beatmapDifficultyCache.get(starRatingCacheKey(starIdentity.contentHash, starIdentity.difficultyFilename, mode, modList, modSettings))
+      ? beatmapDifficultyCache.get(starRatingCacheKey(starIdentity.contentHash, starIdentity.difficultyFilename, mode, [...starModsFor(runMode, modList)], modSettings))
       : undefined
-    const starRating = cachedStars ?? (modList.length === 0 ? playLoaderInitialStars : null)
+    const starRating = cachedStars ?? (starModsFor(runMode, modList).length === 0 ? playLoaderInitialStars : null)
     // 真人局录下的回放换上去；重看局没有录制（`recorder` 恒为 null），保留那份被重看的回放，结算页的「回放」照常可用（裁定 8）。
     if (lastPlay && recordedReplay !== undefined) lastPlay.replay = recordedReplay
     const replayAvailable = lastPlay !== null && (lastPlay.replay !== undefined || lastPlay.kind === 'autoplay')
@@ -2010,7 +2030,7 @@
     screen = {
       name: 'results',
       state: resultsStateForRun(state, run),
-      mode,
+      mode: runMode,
       circleSize,
       hasHiddenOrFlashlight,
       controlPoints: beatmap.controlPoints,
@@ -2022,6 +2042,7 @@
       background: resultsBackgroundOf(beatmap, backgroundBytes),
       playTimeline: lastPlay !== null && lastPlay.kind !== 'autoplay',
       ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
+      ...(arcadeMode !== undefined ? { greatWindowMs: arcadeGreatWindowMs(arcadeMode, beatmap.difficulty, mods) } : {}),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
       // #135：中段接续的一局另带 `resumed`（结算页「中段接续 · 不计成绩」，与回退标签同一行）。
@@ -2063,7 +2084,8 @@
     // 真人录制"的信号——重看/autoplay 时 `Gameplay.svelte` 的 `recorder` 恒为 null，第二个
     // 参数天然是 `undefined`，这条门槛已经自然挡掉"重放同一局又在库里多存一条"的重复记录。
     if (recordedReplay && !state.hasFailed && beatmapMd5 && storable) {
-      pendingScoreSave = saveScore(scoreStore, {
+      pendingScoreSave = saveScore(scoreStoreFor(runMode), {
+        ...arcadeFieldOf(runMode),
         beatmapMd5,
         mode,
         title: beatmap.metadata.title,
@@ -2172,6 +2194,7 @@
         setId: play.setId,
         difficultyFilename: play.difficultyFilename,
         archive: play.archive,
+        arcadeMode: play.arcadeMode,
       }, restart)
     } catch (err) {
       pushError(t(AppStrings.retryFailed, { reason: errorText(err) }))
@@ -2215,6 +2238,7 @@
           difficultyFilename: play.difficultyFilename,
           archive: play.archive,
           autoplay: true,
+          arcadeMode: play.arcadeMode,
         }, false, restart)
       }
     } catch (err) {
@@ -2466,6 +2490,7 @@
           roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
           onRoamSave={handleRoamSave}
           roamRadio={playOrigin === 'roam' && screen.replay === undefined ? { initialAuto: roamInitialAuto, resume: () => roamResumeFacts } : undefined}
+          arcadeMode={screen.arcadeMode}
         />
       {/key}
     {/if}

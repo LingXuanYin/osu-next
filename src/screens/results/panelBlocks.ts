@@ -8,10 +8,11 @@
 // 数据来源与官方的对应（draft 07 §2.8，已用 `pinned-b11b274d` 的四份 `CreateStatisticsForScore` 核实）：时间类统计 osu / taiko / mania 有、catch 没有（无时间判定窗），
 // 热力图只有 osu 有；catch 的接盘位置分布是本仓补的。
 
-import type { RulesetId } from '../../beatmap/types.ts'
+import { isArcadeMode, type PlayModeId } from '../../modes/playMode.ts'
 
 export interface PanelBlockInput {
-  readonly mode: RulesetId | undefined
+  /** #160: arcade runs have timed judgements (the gauge) but no positions (no heatmap, no catch distribution). */
+  readonly mode: PlayModeId | undefined
   /** 成绩详情页重新模拟不了时的说明（有值 = 靠命中事件算的统计都不能给）。 */
   readonly statsUnavailable: boolean
   /** 判定计数能不能显示（`!statsUnavailable || 记录里存了判定计数`）。 */
@@ -40,7 +41,7 @@ export function panelBlocks(input: PanelBlockInput): PanelBlocks {
   const live = !statsUnavailable
   return {
     judgements: mode !== undefined && countsShown,
-    gauge: live && (mode === 'osu' || mode === 'taiko' || mode === 'mania'),
+    gauge: live && (mode === 'osu' || mode === 'taiko' || mode === 'mania' || (mode !== undefined && isArcadeMode(mode))),
     heatmap: live && mode === 'osu' && hasCircleSize,
     catchPositions: live && mode === 'catch',
     comboStrip: live,

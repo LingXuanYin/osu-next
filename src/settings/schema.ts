@@ -19,6 +19,7 @@
 // 排除 `Scaling`/`UIScale`（Q37 通则：桌面遗留设置不存在，见 CLAUDE.md 与 draft §2.9）。
 
 import type { RulesetId } from '../beatmap/types.ts'
+import type { ArcadeModeId } from '../arcade/core/types.ts'
 import { inferPrefer24HourTime } from '../i18n/hourCycle.ts'
 import { browserLanguages, detectLanguage } from '../i18n/languages.ts'
 import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
@@ -305,6 +306,9 @@ export const SETTINGS_SCHEMA = {
   /** 全局模式：工具栏的模式选择器与选歌页的按模式筛选都读它（官方 `Ruleset` bindable，`OsuGame.cs:420-436`）。
    *  读回来的值先过 `readStoredRuleset`（`src/modes/globalRuleset.ts`），不合法的按缺省 osu!。 */
   globalRuleset: def('globalRuleset', 'osu' as RulesetId, 'singleton', false, 'shell'),
+  /** #160: the selected arcade mode (Trace, Dash, ...) on top of `globalRuleset`; `null` = an official ruleset is selected.
+   *  Read back through `readStoredArcadeMode` (`src/arcade/shell/playModeStore.ts`): unknown or unshipped values read as `null`. */
+  globalArcadeMode: def('globalArcadeMode', null as ArcadeModeId | null, 'singleton', false, 'shell'),
 
   // --- 选歌页（34d 第二阶段，D330）：排序方式、分组方式、星级滑块两端，离开选歌页再回来还在 ---
   /** 选歌页排序方式（官方 `OsuSetting.SongSelectSortingMode`，默认 `SortMode.Title`，`OsuConfigManager.cs:53`；`FilterControl.cs:227` 把排序下拉绑在它上面）。

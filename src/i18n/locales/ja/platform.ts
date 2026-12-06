@@ -8,6 +8,7 @@ export default {
   'platform.mode_fit.portrait_only': '{mode} は縦画面でのみプレイできます。端末を縦向きにしてください。',
   'platform.mode_fit.needs_keyboard': '{mode} はまだタッチ操作に対応していません。キーボードを接続してプレイしてください。',
   'platform.mode_fit.dismiss': '閉じる',
+  'platform.mode_fit.desktop_framed': '{mode} は縦画面のタッチ操作向けのモードです。ここでは縦長の枠の中で遊べます：{keys} でタップしてください。',
 
   'platform.settings.touch_performance': 'タッチ端末で滑らかさを優先',
   'platform.settings.touch_performance_note': '描画解像度を最大 2 倍に抑え、ストーリーボードの動画を再生せず、60 fps を保ちます。',

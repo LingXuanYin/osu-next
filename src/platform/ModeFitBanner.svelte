@@ -6,13 +6,16 @@
   // - 方向转对之后自动消失（提示为空）；关闭钮关掉的是「这一次」：同一模式、同一组提示不再出现，直到提示变了或消失过一次再出现。
   // - 挂在哪：`App.svelte` 在选歌页、漫游台与开局前的过渡屏时给 `active`，主菜单上从不出现（不碰许可证归属块）。
   // - 宿主（`hostBridge.ts`）在场时，把模式偏好的方向作为提示交给宿主；没有宿主时是空操作。
+  // - #160: reads `playMode` (arcade modes included, names via `playModeLabel`). On desktop the only advice is `desktop-framed`
+  //   (modes made for portrait touch screens, `desktop: 'framed'` in `modeFit.ts`): one gentle line with the keys, never blocking.
   // - 占的高：提示条在场时把「条高 + 上下各 0.5rem 的间隔」实测写在根元素的 `MODE_FIT_BANNER_HEIGHT_VAR` 上（`ResizeObserver` 跟着换行、改字号重写），
   //   收起或关掉时移除（读方缺省 0）。竖屏的选歌页与漫游台按它把顶部内容排到提示条之下（`shell/phoneLayout.ts`）。
   import { deviceProfile } from './deviceProfile.ts'
   import { adviceKey, modeAdvice, modeFitOf, preferredOrientation, type ModeAdvice } from './modeFit.ts'
   import { hostBridge } from './hostBridge.ts'
-  import { globalRuleset } from '../modes/globalRuleset.ts'
-  import { RULESET_DESCRIPTION } from '../shell/rulesetSelector.ts'
+  import { playMode } from '../arcade/shell/playModeStore.ts'
+  import { playModeLabel } from '../arcade/shell/playModeLabel.ts'
+  import { arcadeKeyHint } from '../arcade/shell/gameplayArcade.ts'
   import { t } from '../i18n/index.ts'
   import { PlatformStrings as P } from '../i18n/strings/platform.ts'
   import { MODE_FIT_BANNER_HEIGHT_VAR } from '../shell/phoneLayout.ts'
@@ -23,7 +26,7 @@
   }
   let { active }: Props = $props()
 
-  const mode = $derived($globalRuleset)
+  const mode = $derived($playMode)
   const fit = $derived(modeFitOf(mode))
   const advice = $derived(modeAdvice(fit, $deviceProfile))
   const key = $derived(advice.length > 0 ? adviceKey(mode, advice) : null)
@@ -55,18 +58,22 @@
   }
 
   function line(a: ModeAdvice): string {
-    const name = RULESET_DESCRIPTION[mode]
+    const name = playModeLabel(mode)
     if (a.kind === 'needs-keyboard') return t(P.modeFitNeedsKeyboard, { mode: name })
+    if (a.kind === 'desktop-framed') return t(P.modeFitDesktopFramed, { mode: name, keys: arcadeKeyHint(mode) })
     if (a.to === 'landscape') return t(a.required ? P.modeFitLandscapeOnly : P.modeFitRotateLandscape, { mode: name })
     return t(a.required ? P.modeFitPortraitOnly : P.modeFitRotatePortrait, { mode: name })
   }
 </script>
 
 {#if shown && key !== null}
-  <div class="mode-fit-layer">
+  <div class="mode-fit-layer" class:is-desktop={advice[0]?.kind === 'desktop-framed'}>
     <div class="mode-fit-banner" use:reportHeight role="status" aria-label={t(P.modeFitRegion)} data-testid="mode-fit-banner" data-advice={key}>
       <span class="mode-fit-icon" aria-hidden="true">
-        {#if advice[0]?.kind === 'needs-keyboard'}
+        {#if advice[0]?.kind === 'desktop-framed'}
+          <!-- #160: a monitor with a tall frame inside (the playfield is framed on desktop) -->
+          <svg viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="13" rx="1.5" /><rect x="9.5" y="5.5" width="5" height="9" rx="0.75" /><path d="M8.5 20.5h7M12 16.5v4" /></svg>
+        {:else if advice[0]?.kind === 'needs-keyboard'}
           <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h1M11 10h1M15 10h1M8 14h8" /></svg>
         {:else if advice[0]?.kind === 'rotate' && advice[0].to === 'portrait'}
           <!-- 竖着的手机 + 旁边一道回转箭头 -->
@@ -114,6 +121,14 @@
 
   :global(:root[data-orientation='landscape']) .mode-fit-banner {
     max-width: min(34rem, calc(50vw - 1.5rem));
+  }
+
+  /* #160: the desktop hint sits bottom-left, above the song select footer (about 4 rem tall): the top-left is the details
+   * wedge title, and on desktop there is no portrait layout reading the reported height. */
+  .mode-fit-layer.is-desktop {
+    top: auto;
+    bottom: calc(var(--safe-bottom) + 5rem);
+    justify-content: flex-start;
   }
 
   .mode-fit-banner {

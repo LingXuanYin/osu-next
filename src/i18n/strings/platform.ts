@@ -15,6 +15,8 @@ export const PlatformStrings = {
   modeFitPortraitOnly: msg('platform.mode_fit.portrait_only', '{mode} only works in portrait. Rotate your device to play.'),
   modeFitNeedsKeyboard: msg('platform.mode_fit.needs_keyboard', "{mode} doesn't support touch input yet. Connect a keyboard to play."),
   modeFitDismiss: msg('platform.mode_fit.dismiss', 'Dismiss'),
+  /** #160: desktop players entering a mode made for portrait touch screens (`desktop: 'framed'` in `modeFit.ts`). Gentle, never blocks play. */
+  modeFitDesktopFramed: msg('platform.mode_fit.desktop_framed', '{mode} is made for portrait touch screens. Here it plays in a portrait frame: tap with {keys}.'),
 
   // ---- 设置：图形 > 渲染里只在触屏设备上出现的两项 ----
   touchPerformance: msg('platform.settings.touch_performance', 'Smooth performance on touch devices'),

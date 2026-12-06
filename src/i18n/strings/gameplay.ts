@@ -48,6 +48,8 @@ export const GameplayStrings = {
 
   // ---- 装配失败时游玩屏错误条与「谱面加载失败」通知里显示的异常（`LocalizedError`，见 `../localizedError.ts`；`message` 仍是英文）----
   errorReplayModeMismatch: msg('gameplay.errors.replay_mode_mismatch', 'replay.mode ({replayMode}) does not match beatmap.general.mode ({beatmapMode})'),
+  /** #160: an arcade replay recorded with another converter version would play back a different chart. */
+  errorReplayConverterMismatch: msg('gameplay.errors.replay_converter_mismatch', 'This {mode} replay was recorded with converter version {recorded}; this version converts with {current}, so it cannot be played back.'),
   errorTimeStretchWorker: msg('gameplay.errors.time_stretch_worker', 'Time-stretch worker error: {detail}'),
 }
 

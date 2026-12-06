@@ -37,7 +37,6 @@
   import { onDestroy, onMount, untrack } from 'svelte'
   import type { TransitionConfig } from 'svelte/transition'
   import { get, readable, writable } from 'svelte/store'
-  import type { RulesetId } from '../beatmap/types.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
   import { htmlLangOf } from '../i18n/languages.ts'
@@ -63,8 +62,12 @@
   import { barGrowthAt } from './results/barGrowth.ts'
   import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
   import { catchPositionBins, catchPositionSummary } from './results/catchPosition.ts'
-  import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
-  import RulesetIcon from './RulesetIcon.svelte'
+  import { listAllScores } from '../scores/scoreStore.ts'
+  import PlayModeIcon from '../arcade/shell/PlayModeIcon.svelte'
+  // #160: arcade runs (`mode` is then an arcade id): arcade score store, mode-defined judgement rows, the mode's fixed keys.
+  import { isArcadeMode, modRulesetOf, type PlayModeId } from '../modes/playMode.ts'
+  import { scoreStoreFor } from '../arcade/scores/arcadeScoreStore.ts'
+  import { arcadeConsumesKey, arcadeResultKinds } from '../arcade/shell/gameplayArcade.ts'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
   import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
@@ -73,7 +76,7 @@
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
-  import { judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { arcadeStatisticsForDisplay, judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
   import { localisedStatisticLabel } from './results/statisticNames.ts'
   import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
@@ -113,7 +116,7 @@
   interface Props {
     state: ResultsScoreState
     /** 本局模式——决定判定明细的行（`ScoreInfo.GetStatisticsForDisplay`）与统计区展示哪几项（draft 07 §2.8 表格）。缺省时不渲染模式相关内容。 */
-    mode?: RulesetId
+    mode?: PlayModeId
     /** osu! 热力图需要的 CS（换算成物件半径）；非 osu! 模式忽略。 */
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
@@ -232,7 +235,7 @@
     const global = key !== null && globalShortcutHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
     // Q10：真人打完的一局（`keepAuto` 为假）：游玩键不开也不停，只有 Enter / 小键盘 Enter / Space 开。
     const handEnded = autoNext?.keepAuto === false
-    const gameplay = handEnded && key !== null && mode !== undefined && gameplayKeyHit(mode, key, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+    const gameplay = handEnded && key !== null && mode !== undefined && (isArcadeMode(mode) ? arcadeConsumesKey(mode, key) : gameplayKeyHit(mode, key, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides)))
     const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' || global, chord: e.ctrlKey || e.altKey || e.metaKey, handEnded, gameplay })
     if (effect === 'cancel') autoNextState.set(cancelAutoNext(get(autoNextState)))
     else if (effect === 'advance') {
@@ -410,7 +413,13 @@
   // 与 46g 裁定 5 的顺序相同。
   /** 判定计数与满数能不能显示：正常（能重新模拟）总是；重新模拟不了时只有记录里存了判定计数才行（48o）。 */
   const countsShown = $derived(!statsUnavailable || judgementCountsStored)
-  const statistics = $derived(mode === undefined || !countsShown ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
+  const statistics = $derived(
+    mode === undefined || !countsShown
+      ? []
+      : isArcadeMode(mode)
+        ? arcadeStatisticsForDisplay(arcadeResultKinds(mode) ?? [], state.scoreResultCounts, state.maximumResultCounts)
+        : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts),
+  )
   const statItems = $derived(
     statistics.map((row, index) => ({
       row,
@@ -492,7 +501,7 @@
     return t(ResultsStrings.catchLabel, { caught: summary.caught, total: summary.total, worst })
   })
   /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
-  const cutoffs = $derived(accuracyCutoffsForMode(mode))
+  const cutoffs = $derived(accuracyCutoffsForMode(mode === undefined ? undefined : modRulesetOf(mode)))
 
   // #17 PR-3：同谱面的本地成绩与个人最佳。挂载时读一次本地成绩库（实况局的落库与结算页同时进行，读到的里面可能有、也可能还没有本局，`buildScoreContext` 两种情形结果相同）。
   // 本文件的 prop 叫 `state`，不能写 `$state`，这里与 `clock` 一样用 `writable`。
@@ -508,7 +517,7 @@
     const md5 = beatmapMd5
     const playMode = mode
     if (md5 === undefined || playMode === undefined) return
-    listAllScores(scoreStore)
+    listAllScores(scoreStoreFor(playMode))
       .then((all) => scoreContext.set(buildScoreContext(all, { beatmapMd5: md5, mode: playMode }, { totalScore: state.totalScore, playedAt, hasFailed: state.hasFailed })))
       .catch((err: unknown) => {
         console.error('Failed to build the local score context for the results screen (history and personal best are left out)', err)
@@ -708,7 +717,7 @@
           <div class="bm-in">
             <p class="bm-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
             <div class="bm-sub">
-              {#if mode !== undefined}<span class="sh-pill sub-ruleset" style:--pill-bg={starAccent} style:color={starTextColour}><span><RulesetIcon {mode} /></span></span>{/if}
+              {#if mode !== undefined}<span class="sh-pill sub-ruleset" style:--pill-bg={starAccent} style:color={starTextColour}><span><PlayModeIcon {mode} /></span></span>{/if}
               <span class="sh-pill" data-testid="results-stars" style:--pill-bg={starAccent} style:color={starTextColour}><span><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span></span>
               <strong class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</strong>
               <span class="bm-sep" aria-hidden="true">·</span>
@@ -827,7 +836,7 @@
             {#if blocks.unavailableNote}
               <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
             {:else if gauge !== null}
-              <DeviationGauge model={gauge} colour={plateColour} />
+              <DeviationGauge model={gauge} colour={plateColour} {mode} />
             {:else if blocks.catchPositions && catchBins}
               <div class="rp-catch" data-testid="results-catch-positions">
                 <h2 class="pane-hd">{t(ResultsStrings.catchHeading)}</h2>
