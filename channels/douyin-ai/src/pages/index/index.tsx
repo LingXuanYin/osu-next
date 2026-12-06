@@ -22,7 +22,7 @@ import {
   type Layout,
 } from '@/game/engine'
 import { drawGame, drawIdle, type Ctx2D, type HudLabels } from '@/game/render'
-import { createFrameScheduler, createGameClock, defaultSchedulerEnv, type FrameScheduler } from '@/game/scheduler'
+import { createFrameScheduler, createGameClock, defaultSchedulerEnv, type FrameScheduler } from '@/game/frameLoop'
 import { encodeWav, synthesizeSong } from '@/game/synth'
 
 type Mode = 'loading' | 'error' | 'intro' | 'preparing' | 'playing' | 'paused' | 'result'

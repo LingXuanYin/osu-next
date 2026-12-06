@@ -25,7 +25,7 @@ import {
   createGameClock,
   defaultSchedulerEnv,
   type FrameScheduler,
-} from "@/game/scheduler";
+} from "@/game/frameLoop";
 import "./index.css";
 
 type Phase = "loading" | "error" | "ready" | "playing" | "paused" | "result";
