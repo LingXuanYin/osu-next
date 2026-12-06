@@ -31,12 +31,18 @@ export interface ArcadeButtonInput {
   readonly source: number
 }
 
-/** Reserved for position-driven modes (drag chains, catcher): normalised playfield coordinates. */
+/**
+ * Position of position-driven modes (Scanline drag chains, Bounce catcher): normalised playfield coordinates (the renderer's
+ * `positionAt`). Without `glideTo` the position holds until the next position input; with it the position moves linearly from
+ * (`x`, `y`) at `timeMs` to (`glideTo.x`, `glideTo.y`) at `glideTo.timeMs` and stays there (the keyboard axis and autoplay use
+ * it; the same idea as the catch position frames' `glideTo`). Evaluate with `positionOfInput` (`position.ts`).
+ */
 export interface ArcadePositionInput {
   readonly kind: 'position'
   readonly x: number
   readonly y: number
   readonly timeMs: number
+  readonly glideTo?: { readonly x: number; readonly y: number; readonly timeMs: number }
 }
 
 /** The argument of an arcade ruleset's `applyInput`. Serialisable: replay frames store it as-is and it always carries `timeMs`. */
@@ -64,8 +70,42 @@ export type ArcadeConverter<O> = (input: ArcadeConvertInput) => ArcadeChart<O>
 export interface ArcadeRenderer extends ModeRenderer {
   /** Canvas pixel to logical action; `null` when the point is outside the playable area. The judge only knows actions. */
   actionAt(canvasX: number, canvasY: number): ArcadeAction | null
-  /** Reserved for position-driven modes: canvas pixel to normalised playfield coordinates. */
+  /**
+   * Position-driven modes: canvas pixel to normalised playfield coordinates; `null` when the point is not playable. Implementing
+   * it turns on position input (`arcadeInput.ts`). Modes that only use one axis return a constant for the other one (so
+   * movement along it is never recorded). Clamp inside the playfield here if drags may leave it.
+   */
   positionAt?(canvasX: number, canvasY: number): { x: number; y: number } | null
+}
+
+/**
+ * Keyboard control of a position axis (like the osu!catch catcher): while a direction key is held the position moves at
+ * `speed` towards `min` / `max` and stops there; both directions held cancel out; a dash key multiplies the speed.
+ */
+export interface KeyboardAxisSpec {
+  readonly axis: 'x' | 'y'
+  /** Keys moving towards `min` (left / up). */
+  readonly negativeKeys: readonly PhysicalKey[]
+  /** Keys moving towards `max` (right / down). */
+  readonly positiveKeys: readonly PhysicalKey[]
+  /** Normalised units per millisecond of track time (so DT / HT scale it like everything else). */
+  readonly speed: number
+  readonly dashKeys?: readonly PhysicalKey[]
+  /** Default 2. */
+  readonly dashMultiplier?: number
+  /** Default 0. */
+  readonly min?: number
+  /** Default 1. */
+  readonly max?: number
+}
+
+/** Position input settings of a mode (`ArcadeModeDef.position`). */
+export interface ArcadePositionConfig {
+  readonly keyboardAxis?: KeyboardAxisSpec
+  /** Mouse moves without a button down drive the position too (desktop catcher). Default false: only pressed pointers do. */
+  readonly hover?: boolean
+  /** Replay sampling of pointer moves (`positionSampler.ts`). */
+  readonly sampling?: { readonly minIntervalMs?: number }
 }
 
 export interface ArcadeModeDef<O = unknown> {
@@ -87,4 +127,6 @@ export interface ArcadeModeDef<O = unknown> {
   readonly resultKinds: readonly HitResult[]
   /** Multiplies the arcade hit windows (`hitWindows.ts`). 1 unless a mode needs otherwise. */
   readonly windowScale: number
+  /** Position-driven modes: keyboard axis, hover, sampling. The pointer side only needs the renderer's `positionAt`. */
+  readonly position?: ArcadePositionConfig
 }

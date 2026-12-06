@@ -40,7 +40,7 @@ export function createArcadeRenderer(id: ArcadeModeId, playfieldRoot: Container,
 
 /** `renderer` must be the one created for the same session as `ruleset` (`createArcadeRenderer` for the same mode). */
 export function attachArcadeModeInput(id: ArcadeModeId, target: HTMLElement, clock: AudioClock, ruleset: ModeRuleset, renderer: ArcadeRenderer): ArcadeInputHandle {
-  return attachArcadeInput(target, clock, ruleset, renderer, ARCADE_MODES[id].keyBindings)
+  return attachArcadeInput(target, clock, ruleset, renderer, ARCADE_MODES[id].keyBindings, ARCADE_MODES[id].position)
 }
 
 /** `ruleset` comes from `createArcadeRuleset(id)` and has been `loadBeatmap`ed. */
