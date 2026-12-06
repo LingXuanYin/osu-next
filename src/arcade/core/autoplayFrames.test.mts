@@ -15,7 +15,8 @@ import { resimulateReplay } from '../../replay/resimulate.ts'
 import type { ReplayFrame } from '../../replay/types.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { AUTOPLAY_TAP_HOLD_MS, framesFromTargets } from './autoplayFrames.ts'
-import { PROVISIONAL_CONVERTER_VERSION, provisionalMode } from './provisional.ts'
+import { provisionalMode } from './provisional.ts'
+import { arcadeModeDef } from '../registry.ts'
 
 function fixture(mode: RulesetId): Beatmap {
   return parseBeatmap(readFileSync(new URL(`./fixtures/${mode}-mini.osu`, import.meta.url), 'utf8'), { onWarning: () => {} })
@@ -71,12 +72,14 @@ test('framesFromTargets: a release and a press at the same time keep release fir
 test('provisional autoplay on all four source fixtures: every judgement maximal, accuracy 1, full combo, complete', () => {
   for (const mode of ['osu', 'taiko', 'catch', 'mania'] as const) {
     const beatmap = fixture(mode)
-    for (const [label, ruleset] of [
-      ['taps', createModeRuleset('trace')],
-      ['holds', provisionalMode('trace', { available: true, holdSpans: true }).createRuleset()],
+    // Built directly, not from the registry: each arcade id is swapped for its real mode as its lane lands.
+    for (const [label, def] of [
+      ['taps', provisionalMode('trace', { available: true })],
+      ['holds', provisionalMode('trace', { available: true, holdSpans: true })],
     ] as const) {
+      const ruleset = def.createRuleset()
       ruleset.loadBeatmap(beatmap)
-      const frames = label === 'taps' ? generateAutoplayFrames('trace', ruleset) : provisionalMode('trace', { available: true, holdSpans: true }).autoplay(ruleset)
+      const frames = def.autoplay(ruleset)
       play(ruleset, frames, 10000)
       const state = ruleset.getScoreState()
       const where = `${mode} ${label}`
@@ -91,17 +94,19 @@ test('provisional autoplay on all four source fixtures: every judgement maximal,
   }
 })
 
+// Goes through the registry on purpose (that is the path a stored arcade replay takes), so it holds for whichever dash mode is registered.
 test('autoplay replay round trip: recorder -> codec -> resimulate gives the same final state; converter version is carried', () => {
   const beatmap = fixture('mania')
+  const version = arcadeModeDef('dash').converterVersion
   const live = createModeRuleset('dash')
   live.loadBeatmap(beatmap, { mods: ['DT'] })
   const frames = generateAutoplayFrames('dash', live)
-  const recorder = createReplayRecorder('dash', ['DT'], {}, PROVISIONAL_CONVERTER_VERSION)
+  const recorder = createReplayRecorder('dash', ['DT'], {}, version)
   for (const f of frames) recorder.record(f.action)
   play(live, frames, 10000)
   const replay = decodeReplay(encodeReplay(recorder.finish()))
   assert.equal(replay.mode, 'dash')
-  assert.equal(replay.converterVersion, PROVISIONAL_CONVERTER_VERSION)
+  assert.equal(replay.converterVersion, version)
   const again = resimulateReplay(beatmap, replay)
   const final = live.getScoreState()
   assert.equal(again.totalScore, final.totalScore)

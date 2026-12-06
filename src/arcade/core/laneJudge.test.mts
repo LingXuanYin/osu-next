@@ -9,9 +9,13 @@ import type { ModeRuleset, ModeRulesetScoreState } from '../../modes/types.ts'
 import { createModeRuleset } from '../../modes/registry.ts'
 import { HitResult } from '../../scoring/hitResult.ts'
 import { provisionalMode, ProvisionalRuleset } from './provisional.ts'
+import { ArcadeRulesetBase } from './ArcadeRulesetBase.ts'
+import { ARCADE_MODE_IDS } from './types.ts'
 import { mulberry32 } from './seed.ts'
 import type { ArcadeButtonInput } from './types.ts'
 
+// The provisional mode is built directly, not taken from the registry: each arcade id is swapped for its real mode as its lane lands.
+const tapMode = provisionalMode('trace', { available: true })
 const holdMode = provisionalMode('trace', { available: true, holdSpans: true })
 
 /** A synthetic osu! beatmap: `objects` are raw `[HitObjects]` lines; 120 BPM, SV 1.4 (a 140 px slider lasts 500 ms). */
@@ -51,7 +55,7 @@ function slider(time: number): string {
 }
 
 function tapRuleset(beatmap: Beatmap, mods: readonly string[] = []): ModeRuleset {
-  const ruleset = createModeRuleset('trace')
+  const ruleset = tapMode.createRuleset()
   ruleset.loadBeatmap(beatmap, { mods })
   return ruleset
 }
@@ -78,10 +82,9 @@ function headResults(ruleset: ModeRuleset): Array<HitResult | null> {
   return (ruleset as ProvisionalRuleset).laneObjects.map((o) => o.headResult)
 }
 
-test('the registry builds the provisional ruleset for arcade ids; the official ids are unchanged', () => {
-  assert.ok(createModeRuleset('trace') instanceof ProvisionalRuleset)
-  assert.ok(createModeRuleset('bounce') instanceof ProvisionalRuleset)
-  assert.ok(!(createModeRuleset('osu') instanceof ProvisionalRuleset))
+test('the registry builds an arcade ruleset for every arcade id (provisional or real); the official ids are unchanged', () => {
+  for (const id of ARCADE_MODE_IDS) assert.ok(createModeRuleset(id) instanceof ArcadeRulesetBase, id)
+  for (const id of ['osu', 'taiko', 'catch', 'mania'] as const) assert.ok(!(createModeRuleset(id) instanceof ArcadeRulesetBase), id)
 })
 
 test('early presses (OD 5): -50 Great, -95 Ok, -140 Miss (consumed), earlier than -140 untouched', () => {
