@@ -20,6 +20,8 @@ export default {
   'settings.offset.wizard_warming_up': '先听拍子，跟上之后随时开始敲',
   'settings.offset.wizard_tapping': '跟着每一拍敲击',
   'settings.offset.wizard_pad_label': '敲击区：跟着节拍点击或按任意键',
+  'settings.offset.wizard_step_3_touch': '随后跟着每一拍点按圆圈，共记录 {count} 次。',
+  'settings.offset.wizard_pad_label_touch': '敲击区：跟着节拍点按',
   'settings.offset.wizard_progress': '已记录 {count} / {target} 次',
   'settings.offset.wizard_last_tap': '最近一次 {value}',
   'settings.offset.wizard_last_tap_ignored': '最近一次 {value}（不计入）',

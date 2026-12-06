@@ -18,6 +18,7 @@ import { t } from '../i18n/index.ts'
 import { ModesStrings } from '../i18n/strings/modes.ts'
 import { flushDisposals, pendingDisposals } from './deferredDisposal.ts'
 import { linkGameplayPrograms, warmGameplayShaders } from './shaderWarmup.ts'
+import { currentRenderResolution } from '../platform/mobileQuality.ts'
 import type { ReadbackFixture, ReadbackResult } from './backdrop/textureReadback.ts'
 
 export interface PixiAppHandle {
@@ -124,7 +125,8 @@ const defaultDeps: PixiAppPoolDeps = {
   warm: (app, alive) => warmGameplayShaders(app.renderer, alive),
   prelink: (app) => linkGameplayPrograms(app.renderer),
   isContextLost: (app) => lostCanvases.has(app.canvas) || (app.renderer as WebGLRenderer).context.isLost,
-  devicePixelRatio: () => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
+  // #159：触屏流畅档开着时封顶 2 倍（`platform/mobileQuality.ts`）；桌面就是 `window.devicePixelRatio`。
+  devicePixelRatio: () => currentRenderResolution(),
   purgeTextures(app) {
     const renderer = app.renderer as WebGLRenderer
     // 每局新建应用时，上一局留下的 GPU 纹理随上下文一起释放；复用之后要在这里放掉。渲染器管着的纹理源（`GlTextureSystem` 的托管表）里，

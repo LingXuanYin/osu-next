@@ -212,6 +212,7 @@
   import { brightnessAt, initialBrightness, retargetBrightness } from './loader/loaderSettingsRules.ts'
   import { BACKGROUND_DIM_BRIGHTNESS } from './loader/loaderTimeline.ts'
   import { registerHook } from '../engine/backdrop/hooks.ts'
+  import { currentBackgroundVideoAllowed } from '../platform/mobileQuality.ts'
   // 21e：实况失败演出的画面（内容层缩放与变灰、背景变暗、红闪、`.hud` 的同一组变换）。数值与出处见 `failVisual.ts`。
   import { failBackdropFactorAt, failContentAt, failRedFlashAlphaWhen, FAIL_VISUAL_DURATION_MS } from './failVisual.ts'
 
@@ -618,6 +619,8 @@
   /** 故事板视频的来源（官方 `DrawableStoryboardVideo.cs`，每个 Video 层元素各一份）：字节从这一局完整解压的 `archive` 里按元素自己的路径取，MIME 取自各自路径的扩展名。
    *  取不到（文件缺失、扩展名不在官方白名单）返回空，只影响那一条，退回静态背景。 */
   function resolveStoryboardVideo(video: StoryboardVideo): StoryboardVideoOptions | null {
+    // #159：触屏流畅档开着时不播视频，退回静态背景（`platform/mobileQuality.ts`）；桌面恒照常。
+    if (!currentBackgroundVideoAllowed()) return null
     const mime = guessVideoMimeType(video.path)
     const bytes = mime ? resolveStoryboardAsset(video.path) : undefined
     return mime && bytes ? { source: bytes, mime } : null

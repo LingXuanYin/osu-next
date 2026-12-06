@@ -61,9 +61,19 @@
     const onWindowBlur = (): void => cursorDisplay.windowActive(false, now())
     const onVisibilityChange = (): void => cursorDisplay.windowActive(!document.hidden && document.hasFocus(), now())
 
-    const onPointerMove = (e: PointerEvent): void => cursorDisplay.pointerMove(e.clientX, e.clientY, e.buttons, now())
-    const onPointerDown = (e: PointerEvent): void => cursorDisplay.pointerDown(e.clientX, e.clientY, now(), getSetting(SETTINGS_SCHEMA.cursorRotation))
-    const onPointerUp = (e: PointerEvent): void => cursorDisplay.pointerUp(e.clientX, e.clientY, e.buttons, now())
+    // #159：每次指针事件先报来源（触屏来源时菜单光标收起，`cursorDisplay.ts` 头注）。
+    const onPointerMove = (e: PointerEvent): void => {
+      cursorDisplay.pointerSource(e.pointerType)
+      cursorDisplay.pointerMove(e.clientX, e.clientY, e.buttons, now())
+    }
+    const onPointerDown = (e: PointerEvent): void => {
+      cursorDisplay.pointerSource(e.pointerType)
+      cursorDisplay.pointerDown(e.clientX, e.clientY, now(), getSetting(SETTINGS_SCHEMA.cursorRotation))
+    }
+    const onPointerUp = (e: PointerEvent): void => {
+      cursorDisplay.pointerSource(e.pointerType)
+      cursorDisplay.pointerUp(e.clientX, e.clientY, e.buttons, now())
+    }
     const onKeyDown = (e: KeyboardEvent): void => cursorDisplay.keyDown(e.repeat, now())
     const onKeyUp = (): void => cursorDisplay.keyUp(now())
     // 44 E12 点击音：每个鼠标键各响一次（官方每个键各一次 `OnMouseDown`），所以用 `mousedown` / `mouseup`，不用只在第一个键上触发的 `pointerdown`；

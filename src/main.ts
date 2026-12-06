@@ -15,6 +15,8 @@ import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.t
 import { BOOT_PRECOMPILE_RECORD, bootPrecompileNeeded } from './boot/bootPrecompile.ts'
 import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPrecompileInPage.ts'
 import { isDiscordActivity, startDiscordActivity } from './channel/discord.ts'
+import { deviceProfile } from './platform/deviceProfile.ts'
+import { registerServiceWorker, type ServiceWorkerEnv } from './platform/serviceWorker.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -22,6 +24,24 @@ frameReads.start()
 // 两个全局缩放单位（46c）：`--s1`（外层）与 `--u`（屏幕层）写在 `:root` 上，挂载之前写好，之后随 resize 重写。
 // 公式只在 `screenUnits.ts` 一份；`app.css` 里的工具栏高、设置抽屉宽等令牌是 `calc(var(--s1) * N)`，第一帧就要有值。
 installScreenUnitWriter(window, document.documentElement.style)
+
+// #159：设备档案写到根元素上（`data-input` = touch / desktop，`data-orientation` = portrait / landscape），样式按设备区分时读它们（`app.css` 的 `--safe-*` 一节）。
+// 挂载之前写好，第一帧就对；之后随旋转、换指针设备更新。整页只订阅这一次，不退订。
+deviceProfile.subscribe((profile) => {
+  document.documentElement.dataset.input = profile.input
+  document.documentElement.dataset.orientation = profile.orientation
+})
+
+// #159：PWA 的 service worker（`public/sw.js`）。只在生产构建、没有测试钩子时注册（条件与理由见 `platform/serviceWorker.ts`）；
+// 等页面 `load` 之后再注册，不和启动抢网络与主线程。地址照 Vite 的 base（根域 `/`，GitHub Pages `/suwebo/`）。
+{
+  const container = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
+  // Discord Activity 里不注册：页面经 Discord 的代理与 URL 映射加载，缓存层夹在中间只会让映射后的请求更难排查。
+  const swEnv: ServiceWorkerEnv = { production: import.meta.env.PROD, testHooks: __OW_TEST_HOOKS__, hasServiceWorker: container !== undefined && !isDiscordActivity() }
+  const register = (): void => void registerServiceWorker(swEnv, import.meta.env.BASE_URL, container)
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
+}
 
 // 存储失败的出口（10b 号票裁定 1）：存储层只调 sink，这里接到通知队列。必须排在第一次 IDB 调用之前——
 // 下面 bindPersistence 的读就是启动期的第一次，启动期失败（隐私模式、indexedDB 不存在）也要出卡片。

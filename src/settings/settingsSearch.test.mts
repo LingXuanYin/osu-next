@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   SETTINGS_ITEMS,
+  TOUCH_ONLY_SETTINGS_ITEMS,
+  settingsItemsForDevice,
   SETTINGS_SECTIONS,
   SETTINGS_SUBSECTIONS,
   matchesFilterTerms,
@@ -120,8 +122,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    70,
-    '#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2；#158 的游玩 > HUD「按键计数器样式」+1',
+    72,
+    '#159 的图形 > 渲染「触屏设备流畅优先」「全屏」两项（只在触屏设备上出现）+2；#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2；#158 的游玩 > HUD「按键计数器样式」+1',
   )
 })
 
@@ -328,8 +330,10 @@ test('没有匹配：有搜索词、没有任何分区可见，触发空状态',
 
 test('帧率：「帧率上限」只命中新条目（字面量）；「帧率」与「fps」还会命中 FPS 表（官方 FilterTerms 含标签，见文件头）', () => {
   assert.deepEqual(itemIds(searchSettings('帧率上限').itemVisible), ['frame-limit'])
-  assert.deepEqual(itemIds(searchSettings('帧率').itemVisible), ['frame-limit', 'fps-meter'])
-  assert.deepEqual(itemIds(searchSettings('fps').itemVisible), ['frame-limit', 'fps-meter'])
+  // #159：全表里还有触屏专用的流畅优先档（关键词含「帧率」「fps」）；桌面上它不参与搜索（`settingsItemsForDevice`），结果就是前两项。
+  assert.deepEqual(itemIds(searchSettings('帧率').itemVisible), ['frame-limit', 'fps-meter', 'touch-performance'])
+  assert.deepEqual(itemIds(searchSettings('fps').itemVisible), ['frame-limit', 'fps-meter', 'touch-performance'])
+  assert.deepEqual(itemIds(searchSettings('fps', undefined, undefined, settingsItemsForDevice(false, true)).itemVisible), ['frame-limit', 'fps-meter'])
 })
 
 test('新条目可以被搜到（字面量）：声像、首次断连、连击色归一化、首个物件增强可见', () => {
@@ -647,4 +651,17 @@ test('#87：维护 > 谱面的「漫游缓存上限」排在删除全部谱面�
   assert.equal(settingsItemLabel('roam-cache-limit'), '漫游缓存上限')
   assert.ok(itemIds(searchSettings('漫游').itemVisible).includes('roam-cache-limit'))
   assert.ok(itemIds(searchSettings('cache').itemVisible).includes('roam-cache-limit'))
+})
+
+test('#159：触屏专用的两项只在触屏设备上参与搜索；全屏另要浏览器有全屏 API', () => {
+  const ids = (items: readonly { id: string }[]): string[] => items.map((it) => it.id)
+  const desktop = ids(settingsItemsForDevice(false, true))
+  assert.deepEqual(desktop, ids(SETTINGS_ITEMS).filter((id) => !TOUCH_ONLY_SETTINGS_ITEMS.has(id)))
+  assert.equal(desktop.length, SETTINGS_ITEMS.length - 2)
+  assert.deepEqual(ids(settingsItemsForDevice(true, true)), ids(SETTINGS_ITEMS))
+  assert.deepEqual(ids(settingsItemsForDevice(true, false)), ids(SETTINGS_ITEMS).filter((id) => id !== 'fullscreen'))
+  // 桌面上搜触屏专用项的词，结果与没有这两项时一样（小节不因它们出现）。
+  const r = searchSettings('fullscreen', undefined, undefined, settingsItemsForDevice(false, true))
+  assert.equal(r.itemVisible.fullscreen, undefined)
+  assert.equal(r.subsectionVisible['graphics-renderer'], false)
 })

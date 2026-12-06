@@ -15,6 +15,7 @@
 // 读它的 helper 在 `tests/helpers/uiSounds44.ts`。
 
 import { audioManager } from '../AudioManager.ts'
+import { UNLOCK_GESTURE_EVENTS } from '../gestureUnlock.ts'
 import { SYNTH_SAMPLE_RATE } from '../../skin/audio/wavSynth.ts'
 import { uiSampleSamples, type UiSampleId } from './uiSamples.ts'
 import { uiSoundsAudible } from './uiSoundRules.ts'
@@ -122,11 +123,11 @@ if (typeof window !== 'undefined') {
     w.__owUiSoundsClear = () => uiSounds.clearEvents()
   }
 
-  // 第一次手势拉起音频上下文（之后摘掉监听）。捕获阶段，不吞事件。
+  // 第一次手势拉起音频上下文（之后摘掉监听）。捕获阶段，不吞事件。#159：手势事件表与 `AudioManager` 的解锁同一份（触屏上 `pointerdown` 不算激活手势，见 `gestureUnlock.ts`）。
   const unlock = (): void => {
     void audioManager.resume().then(() => {
-      if (audioManager.isRunning) for (const type of ['pointerdown', 'keydown'] as const) window.removeEventListener(type, unlock, true)
+      if (audioManager.isRunning) for (const type of UNLOCK_GESTURE_EVENTS) window.removeEventListener(type, unlock, true)
     })
   }
-  for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, unlock, true)
+  for (const type of UNLOCK_GESTURE_EVENTS) window.addEventListener(type, unlock, true)
 }

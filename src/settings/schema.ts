@@ -213,6 +213,10 @@ export const SETTINGS_SCHEMA = {
    *  浏览器出帧由 rAF 决定，页面拿不到显示器刷新率）；这里只存值。`bridge: 'singleton'`：官方这是框架级的全局设置，
    *  将来的消费者（渲染循环）是跨屏单例。 */
   frameSync: def('frameSync', 'limit2x' as FrameSyncMode, 'singleton', true, 'renderer'),
+  /** #159：触屏设备的「流畅优先」画质档（官方没有，官方客户端不在手机浏览器里）。只在 `deviceProfile.input === 'touch'` 时起作用，缺省开：
+   *  游玩画布的分辨率上限 2 倍像素比、故事板视频不播（退回静态背景）。桌面上这一项不显示、不起作用。规则与依据见 `src/platform/mobileQuality.ts`。
+   *  读方：`engine/PixiApp.ts`（建 / 复用画布时的分辨率）、`Gameplay.svelte`（视频来源）；写方：设置页图形 > 渲染里的触屏专用开关。 */
+  touchPerformanceProfile: def('touchPerformanceProfile', true, 'screen-local', false, 'renderer'),
 
   // --- 规则集 → osu!mania（20b B 段；官方 `ManiaRulesetConfigManager.cs`，pinned-b11b274d）---
   /** 滚动速度（官方 `ManiaRulesetSetting.ScrollSpeed`，`SetDefault(…, 8.0, 1.0, 40.0, 0.1)`，`ManiaRulesetConfigManager.cs:24`：

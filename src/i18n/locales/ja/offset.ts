@@ -21,6 +21,8 @@ export default {
   'settings.offset.wizard_warming_up': 'まず拍を聴いて、慣れたらいつでもタップを始めてください',
   'settings.offset.wizard_tapping': '拍に合わせてタップ',
   'settings.offset.wizard_pad_label': 'タップエリア：拍に合わせてクリックするか任意のキーを押してください',
+  'settings.offset.wizard_step_3_touch': 'その後は拍に合わせて円をタップします。合計 {count} 回記録します。',
+  'settings.offset.wizard_pad_label_touch': 'タップエリア：拍に合わせてタップしてください',
   'settings.offset.wizard_progress': '記録済み {count} / {target} 回',
   'settings.offset.wizard_last_tap': '直近のタップ {value}',
   'settings.offset.wizard_last_tap_ignored': '直近のタップ {value}（カウント外）',

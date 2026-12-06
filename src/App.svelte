@@ -133,6 +133,8 @@
   import { isGlobalAltScroll, observeVolumeSettings, type WheelScreen } from './shell/volumeControl.ts'
   import VolumeOverlay from './shell/VolumeOverlay.svelte'
   import OnScreenDisplay from './shell/OnScreenDisplay.svelte'
+  import ModeFitBanner from './platform/ModeFitBanner.svelte'
+  import { screenWakeLock } from './platform/screenControls.ts'
   import MenuCursor from './shell/MenuCursor.svelte'
   import { cursorDisplay } from './shell/menuCursorService.ts'
   import {
@@ -285,6 +287,13 @@
   // 参与响应式或持久化到任何存储。
   let introPlayed = false
   let screen = $state<Screen>(introPlayed ? { name: 'menu' } : { name: 'intro' })
+
+  // #159：游玩屏（含过渡屏）在前台时保持亮屏，离开就放掉（`platform/screenControls.ts`；没有 API 或被拒时什么都不做）。
+  $effect(() => {
+    screenWakeLock.setWanted(screen.name === 'play')
+  })
+  // #159 第 2 节：模式与设备不合的提示条在选歌页、漫游台与开局前的过渡屏上看得到（主菜单上从不出现，不碰许可证归属块）。
+  const modeFitBannerActive = $derived(screen.name === 'select' || screen.name === 'roam' || (screen.name === 'play' && screen.phase === 'loader'))
 
   // #73：换屏（去选歌页、进游玩、回首页…）时谱面列表的卡片试听整条停掉，点唱机按先前状态还原（官方 `PreviewTrackManager.StopAnyPlaying` 的收起时机，
   // `OsuFocusedOverlayContainer.cs:163`；换屏本身官方没有对应——浮层挂在屏幕栈之外——这是票面 #73 的要求）。没有试听时是空操作。
@@ -2592,6 +2601,7 @@
      z-index：音量浮层 64、提示条 65，在通知托盘（60）之上、FPS 表（70）之下。两者都不接收键盘事件，音量浮层只有三条音量条接收鼠标。 -->
 <VolumeOverlay controller={volumeController} />
 <OnScreenDisplay channel={osdChannel} />
+<ModeFitBanner active={modeFitBannerActive} />
 
 <!-- 118 A-03：`hidden` = 看不见（官方状态机收起，或下面几种外加的情形）；`blocked` = 官方 `OverlayActivation.Disabled` 的等价，热键不处理、点唱机浮层关掉。
      只是看不见（主菜单 Initial、Ctrl+T）时热键照常（官方工具栏隐藏时仍收键，`Toolbar.cs:44-45`）。 -->
@@ -2658,6 +2668,7 @@
     position: relative; /* 16b：过渡屏覆盖层 `position: absolute; inset: 0` 的定位基准 */
     width: 100%;
     height: 100vh;
+    height: 100dvh; /* #159：手机上随地址栏收起 / 展开的动态视口高；不认 `dvh` 时留在上一行。桌面上两者相等。 */
   }
 
   /* 190：背景屏幕的指针挡板（取代 `.screen-stage` 的 `inert`）。全屏、透明，压暗层（45）之上、抽屉（47）与工具栏（50）之下，所以抽屉与工具栏照常点；
