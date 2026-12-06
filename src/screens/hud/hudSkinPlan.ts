@@ -14,6 +14,7 @@ import type { LegacyFontKind } from '../../skin/legacyFont.ts'
 import { CATCH_COLOUR_METER, colourMeterSettings, type ColourMeterSettings } from './colourHitErrorMeterModel.ts'
 import { flowKeyCounterSettings, type FlowKeyCounterSettings } from './flowKeyCounterModel.ts'
 import { PLACEMENTS, type HudMode, type Placement } from './hudLayout.ts'
+import type { KeyCounterStyle } from '../../settings/schema.ts'
 
 export interface HudSkinPlanLayer {
   getTextureUrl(name: string): string | null
@@ -76,7 +77,7 @@ export interface HudSkinPlan<L extends HudSkinPlanLayer = HudSkinPlanLayer> {
   /**
    * #158：Flow 按键计数器（官方 `FlowKeyCounterDisplay`，b1419e36）。官方没有放进任何默认布局，玩家在皮肤编辑器里加进 HUD、存在皮肤的布局 JSON 里；
    * 本仓没有皮肤编辑器，布局 JSON 里每个条目一份（与原有按键计数器并存，不占用它的条目）；没有条目为空。
-   * 登记的偏离（#158，官方入口是皮肤编辑器的组件列表、`FlowKeyCounterDisplay.cs:14-58`）：本仓只能经导入皮肤的布局 JSON 选到它，设置里没有开关（见 `PRODUCT.md`）。
+   * 登记的偏离（#158，官方入口是皮肤编辑器的组件列表、`FlowKeyCounterDisplay.cs:14-58`）：本仓用设置「按键计数器样式」代替（`defaultKeyCounterKind`，见 `PRODUCT.md`）。
    */
   readonly flowKeyCounters: readonly FlowKeyCounterPlan[]
   /**
@@ -222,4 +223,15 @@ export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<
     legacyLayout,
     rulesetProvided,
   }
+}
+
+/**
+ * #158：默认位置（`plan.keyCounter`）上的那一份按键计数器画哪种。官方默认 HUD 只有经典那一种，Flow 由玩家在皮肤编辑器里加（`FlowKeyCounterDisplay.cs:14-58`）；
+ * 本仓没有皮肤编辑器，用设置「按键计数器样式」代替（登记的偏离，`PRODUCT.md`）：选 Flow 时默认位置换成 Flow 版，位置照官方默认按键计数器（`PLACEMENTS.keyCounter`，`ArgonSkin.cs:239-241`）。
+ * 导入皮肤的布局 JSON 写明了计数器（经典计数器的条目，或 Flow 计数器的条目）时以皮肤为准：默认位置照旧画经典那一份（或它的条目），Flow 由条目画（`flowKeyCounters`）。
+ * 没有布局 JSON 的旧版皮肤只是给了经典计数器的贴图，不算写明了类型，照设置。
+ */
+export function defaultKeyCounterKind(plan: Pick<HudSkinPlan, 'keyCounter' | 'flowKeyCounters'>, style: KeyCounterStyle): KeyCounterStyle {
+  if (plan.keyCounter.placement !== null || plan.flowKeyCounters.length > 0) return 'classic'
+  return style
 }

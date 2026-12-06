@@ -49,6 +49,8 @@ export default {
   'settings.screen.hud_always': '总是显示',
   'settings.screen.hud_hide_during_gameplay': '游玩中隐藏',
   'settings.screen.hud_never': '从不显示',
+  'settings.screen.key_counter_style_classic': '经典',
+  'settings.screen.key_counter_style_flow': 'Flow',
   'settings.screen.frame_sync_vsync': '垂直同步',
   'settings.screen.frame_sync_2x': '2 倍刷新率',
   'settings.screen.frame_sync_4x': '4 倍刷新率',

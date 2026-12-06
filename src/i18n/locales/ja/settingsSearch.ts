@@ -104,6 +104,8 @@ export default {
   'settings.search.terms.replay_settings_overlay': 'リプレイ|オーバーレイ',
   'settings.search.item.key_counter': 'キーオーバーレイを常に表示',
   'settings.search.terms.key_counter': 'キー|カウンター',
+  'settings.search.item.key_counter_style': 'キーオーバーレイのスタイル',
+  'settings.search.terms.key_counter_style': 'キー|カウンター|スタイル|flow',
   'settings.search.item.gameplay_leaderboard': 'プレイ中のリーダーボードを常に表示',
   'settings.search.terms.gameplay_leaderboard': 'リーダーボード|ランキング|スコア',
   'settings.search.item.always_require_hold_for_pause': 'プレイの一時停止にキーの長押しを必須にする',

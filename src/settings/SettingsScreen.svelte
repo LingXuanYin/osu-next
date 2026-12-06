@@ -48,7 +48,7 @@
   import { sliderTrackFill } from './sliderTrack.ts'
   // 48v：「连击色归一化」方向键每次 5%（官方没设 `KeyboardStep`，`SliderBar.cs:193`）；背景压暗、模糊官方显式 0.01，不挂。
   import { sliderKeyboardStep } from './sliderKeyboardStep.ts'
-  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode } from './schema.ts'
+  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode, type KeyCounterStyle } from './schema.ts'
   import {
     SETTINGS_SECTIONS,
     searchSettings,
@@ -139,6 +139,8 @@
 
   let fpsMeterEnabled = $state(getSetting(SETTINGS_SCHEMA.fpsMeterEnabled))
   let keyCounterEnabled = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  // #158：按键计数器样式（经典 / Flow）。官方没有这一项（Flow 计数器在皮肤编辑器里加，`FlowKeyCounterDisplay.cs:14-58`），本仓用它代替（PRODUCT.md 登记的偏离）。
+  let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
   // 40：「始终显示游玩排行榜」（官方 `HUDSettings.cs:45-48`，`OsuSetting.GameplayLeaderboard`，默认开）；游玩里按 Tab 切的是同一个设置。
   let gameplayLeaderboardEnabled = $state(getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))
   // 13hm：「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
@@ -234,6 +236,7 @@
   function resyncFromStore(): void {
     fpsMeterEnabled = getSetting(SETTINGS_SCHEMA.fpsMeterEnabled)
     keyCounterEnabled = getSetting(SETTINGS_SCHEMA.keyCounterEnabled)
+    keyCounterStyle = getSetting(SETTINGS_SCHEMA.keyCounterStyle)
     gameplayLeaderboardEnabled = getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled)
     alwaysRequireHoldingForPause = getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause)
     alwaysShowHoldForMenuButton = getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton)
@@ -384,6 +387,14 @@
     { value: 'hideDuringGameplay', label: t(SettingsScreenStrings.hudHideDuringGameplay) },
     { value: 'never', label: t(SettingsScreenStrings.hudNever) },
   ])
+  const KEY_COUNTER_STYLE_OPTIONS = $derived<readonly { value: KeyCounterStyle; label: string }[]>([
+    { value: 'classic', label: t(SettingsScreenStrings.keyCounterStyleClassic) },
+    { value: 'flow', label: t(SettingsScreenStrings.keyCounterStyleFlow) },
+  ])
+  function onKeyCounterStyleChange(value: KeyCounterStyle): void {
+    keyCounterStyle = value
+    setSetting(SETTINGS_SCHEMA.keyCounterStyle, keyCounterStyle)
+  }
   const MOD_HOTKEY_STYLE_OPTIONS = $derived<readonly { value: HotkeyStyle; label: string }[]>([
     { value: 'sequential', label: t(SongSelectStrings.modsHotkeySequential) },
     { value: 'classic', label: t(SongSelectStrings.modsHotkeyClassic) },
@@ -1678,6 +1689,14 @@
           <input type="checkbox" checked={keyCounterEnabled} onchange={toggleKeyCounter} data-testid="settings-key-counter-toggle" />
           {settingsItemLabel('key-counter')}
         </label>
+        </SettingItem>
+        <SettingItem id="key-counter-style" hidden={!search.itemVisible['key-counter-style']} atDefault={atDefaultOf(keyCounterStyle, SETTINGS_SCHEMA.keyCounterStyle)} onRevert={() => (keyCounterStyle = revertSetting(SETTINGS_SCHEMA.keyCounterStyle))}>
+        <div class="select-row" hidden={!search.itemVisible['key-counter-style']}>
+          <span id="settings-key-counter-style-label">{settingsItemLabel('key-counter-style')}</span>
+          <span class="select-field">
+            <Dropdown variant="form" unit="var(--s1)" testid="settings-key-counter-style" labelledby="settings-key-counter-style-label" value={keyCounterStyle} options={KEY_COUNTER_STYLE_OPTIONS} onchange={onKeyCounterStyleChange} />
+          </span>
+        </div>
         </SettingItem>
         <SettingItem id="gameplay-leaderboard" hidden={!search.itemVisible['gameplay-leaderboard']} atDefault={atDefaultOf(gameplayLeaderboardEnabled, SETTINGS_SCHEMA.gameplayLeaderboardEnabled)} onRevert={() => (gameplayLeaderboardEnabled = revertSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))}>
         <label class="toggle-row" hidden={!search.itemVisible['gameplay-leaderboard']}>

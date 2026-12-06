@@ -35,6 +35,8 @@ export type HudVisibilityMode = 'never' | 'hideDuringGameplay' | 'always'
 
 /** mod 面板热键风格，官方 `ModSelectHotkeyStyle` 两值（`osu.Game/Overlays/Mods/Input/ModSelectHotkeyStyle.cs`：`Sequential` / `Classic`）。 */
 export type HotkeyStyle = 'sequential' | 'classic'
+/** #158：默认 HUD 的按键计数器样式。`classic` = 现有按键计数器（Argon / 旧版），`flow` = 官方 `FlowKeyCounterDisplay`（b1419e36）。 */
+export type KeyCounterStyle = 'classic' | 'flow'
 
 /** 帧率上限的五个档位，官方 `FrameSync` 枚举，顺序照 `osu.Framework/Configuration/FrameSync.cs:11-26`
  *  （VSync / 2x refresh rate / 4x refresh rate / 8x refresh rate / Basically unlimited）。 */
@@ -98,6 +100,9 @@ export const SETTINGS_SCHEMA = {
   fpsMeterEnabled: def('fpsMeterEnabled', false, 'screen-local', true, 'diagnostics'),
   /** 按键计数器 HUD 默认关闭（票面第 5 条验收）。 */
   keyCounterEnabled: def('keyCounterEnabled', false, 'screen-local', false, 'diagnostics'),
+  /** #158：按键计数器样式，缺省经典（官方默认 HUD 只有经典那一种）。官方没有这一项：Flow 计数器由玩家在皮肤编辑器里加进 HUD（`FlowKeyCounterDisplay.cs:14-58`），
+   *  本仓没有皮肤编辑器，用这一项代替（PRODUCT.md 登记的偏离）。导入皮肤的布局 JSON 写明了计数器时以皮肤为准（`hudSkinPlan.ts` 的 `defaultKeyCounterKind`）。消费者 `ArgonHud.svelte`。 */
+  keyCounterStyle: def('keyCounterStyle', 'classic' as KeyCounterStyle, 'screen-local', false, 'diagnostics'),
 
   // --- 游玩体验（对应官方 `CreateTrackedSettings` 里仍适用本项目范围的三项）---
   /** 官方 `OsuSetting.MouseDisableButtons` 是"禁用"语义（默认 false=不禁用）；本仓存正向

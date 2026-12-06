@@ -1,6 +1,6 @@
 <script lang="ts">
   // #158：Flow 按键计数器（官方 `FlowKeyCounterDisplay.cs`、`FlowKeyCounter.cs`，b1419e36 / ppy/osu #38760）。与原有按键计数器（`KeyCounter.svelte`）并存：
-  // 官方没有把它放进任何默认布局，玩家在皮肤编辑器里加进 HUD；本仓没有皮肤编辑器，导入的皮肤布局 JSON（`MainHUDComponents.json`）里写了 `FlowKeyCounterDisplay` 就画（`hudSkinPlan.ts`）。
+  // 官方没有把它放进任何默认布局，玩家在皮肤编辑器里加进 HUD；本仓没有皮肤编辑器，用设置「按键计数器样式」代替（选 Flow 时换掉默认位置的计数器，登记的偏离）；导入的皮肤布局 JSON 里写了 `FlowKeyCounterDisplay` 也画（`hudSkinPlan.ts`）。
   //
   //   - 一排竖列，每个动作一列：宽 52.5、间距 2、整排高 200（`FlowKeyCounterDisplay.cs:32-47`）；
   //   - 按下：列底长出一根条，流动时长内线性长满一列；松开：高度定住、整根线性上移一列高，250 ms OutQuart 淡到 0.8，流出后摘掉（`FlowKeyCounter.cs:176-235`）；
@@ -26,8 +26,8 @@
     alwaysVisible?: boolean
     /** 游玩暂停（官方 `GameplayClockContainer.IsPaused`）：条停住。 */
     paused?: boolean
-    /** testid 后缀（布局 JSON 的第 n 份）。 */
-    index?: number
+    /** testid 后缀（布局 JSON 的第 n 份；设置「按键计数器样式」换上的默认那一份是 `default`）。 */
+    index?: number | string
   }
   let { store, actionIds, placement, settings, alwaysVisible = false, paused = false, index = 0 }: Props = $props()
 

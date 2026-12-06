@@ -34,7 +34,7 @@
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
   import { getSetting, subscribeSetting } from '../../settings/store.ts'
-  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+  import { SETTINGS_SCHEMA, type KeyCounterStyle } from '../../settings/schema.ts'
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
@@ -50,11 +50,11 @@
   import FlowKeyCounter from './FlowKeyCounter.svelte'
   import { ColourMeterFeed, type ColourMeterEntry } from './colourHitErrorMeterModel.ts'
   import { LegacyBarFeed, type LegacyBarLine } from './legacyBarHitErrorMeterModel.ts'
-  import { flowKeyCounterSettings } from './flowKeyCounterModel.ts'
+  import { FLOW_KEY_COUNTER, flowKeyCounterSettings } from './flowKeyCounterModel.ts'
   import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
   import { PLACEMENTS, WEDGES, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
-  import { hitErrorPlanOf, planHudSkin, RULESET_SHORT_NAMES, toPlacement, type HitErrorPlan } from './hudSkinPlan.ts'
+  import { defaultKeyCounterKind, hitErrorPlanOf, planHudSkin, RULESET_SHORT_NAMES, toPlacement, type HitErrorPlan } from './hudSkinPlan.ts'
   import LegacyAccuracyCounter from './legacy/LegacyAccuracyCounter.svelte'
   import LegacyComboCounter from './legacy/LegacyComboCounter.svelte'
   import LegacyHealthDisplay from './legacy/LegacyHealthDisplay.svelte'
@@ -242,7 +242,17 @@
   // 按键计数器此刻显不显示（官方 `KeyCounterDisplay.UpdateVisibility`：回放或设置「始终显示按键计数器」，`KeyCounterDisplay.cs:70-80`；与 `KeyCounter.svelte` 同一个判据）。
   let keyCounterConfigShown = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (keyCounterConfigShown = v)))
-  const bottomRightLift = $derived(bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }))
+  // #158：默认位置上画经典还是 Flow 计数器（设置「按键计数器样式」；皮肤布局 JSON 写明了计数器时以皮肤为准，`defaultKeyCounterKind`）。
+  // Flow 版的位置照官方默认按键计数器（`PLACEMENTS.keyCounter`，`ArgonSkin.cs:239-241`），设置取官方缺省（`FlowKeyCounterDisplay.cs:14-30`）。
+  let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterStyle, (v) => (keyCounterStyle = v)))
+  const defaultKeysKind = $derived(defaultKeyCounterKind(plan, keyCounterStyle))
+  const defaultFlowSettings = flowKeyCounterSettings({})
+  const bottomRightLift = $derived(
+    defaultKeysKind === 'flow'
+      ? bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: replayLoaded || keyCounterConfigShown, height: FLOW_KEY_COUNTER.height })
+      : bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }),
+  )
   $effect(() => {
     onBottomRightLift?.(bottomRightLift)
   })
@@ -464,7 +474,9 @@
     {#each plan.flowKeyCounters as flow, i (i)}
       <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={flow.placement} settings={flow.settings} {paused} index={i} />
     {/each}
-    {#if keysFamily === 'builtin'}
+    {#if defaultKeysKind === 'flow'}
+      <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={PLACEMENTS.keyCounter} settings={defaultFlowSettings} {paused} index="default" />
+    {:else if keysFamily === 'builtin'}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} />
     {:else if legacyKeys}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} legacy={legacyKeys} />

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SkinLayoutInfo, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
 import type { LegacyFontKind } from '../../skin/legacyFont.ts'
-import { planHudSkin, type HudSkinPlanLayer, type HudSkinPlanSource } from './hudSkinPlan.ts'
+import { defaultKeyCounterKind, planHudSkin, type HudSkinPlanLayer, type HudSkinPlanSource } from './hudSkinPlan.ts'
 
 function drawable(type: string, extra: Partial<SerialisedDrawable> = {}): SerialisedDrawable {
   return { type, position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 }, width: null, height: null, anchor: 9, origin: 9, usesFixedAnchor: false, settings: {}, children: [], ...extra }
@@ -303,6 +303,23 @@ test('Flow 按键计数器：默认布局里没有；布局里每个 FlowKeyCoun
   assert.deepEqual(plan.flowKeyCounters[0]!.placement.anchor, { x: 1, y: 1 })
   assert.deepEqual(plan.flowKeyCounters[0]!.settings, { showTriggerName: false, flowDurationMs: 1200, accent: { r: 255, g: 128, b: 0, a: 1 } })
   assert.deepEqual(plan.flowKeyCounters[1]!.settings, { showTriggerName: true, flowDurationMs: 500, accent: { r: 255, g: 255, b: 255, a: 1 } })
+})
+
+// #158 应用内入口（本仓的偏离：官方经皮肤编辑器加 Flow 计数器，本仓用设置「按键计数器样式」代替）：默认位置上的那一份画哪种。
+// 设置缺省「经典」；选「Flow」时默认 HUD 的按键计数器换成 Flow 版；导入皮肤的布局 JSON 写明了计数器（经典或 Flow 的条目）时以皮肤为准，设置不起作用。
+test('默认位置的按键计数器：没有布局条目时照设置（缺省经典）；布局写了经典或 Flow 计数器时以皮肤为准', () => {
+  const none = planHudSkin(source({ layers: [] }), 'osu')
+  assert.equal(defaultKeyCounterKind(none, 'classic'), 'classic')
+  assert.equal(defaultKeyCounterKind(none, 'flow'), 'flow')
+  const legacyKeys = planHudSkin(source({ layers: [layer(['inputoverlay-key', 'hitcircle'])] }), 'osu')
+  assert.equal(legacyKeys.keyCounter.family, 'legacy')
+  assert.equal(defaultKeyCounterKind(legacyKeys, 'flow'), 'flow', '没有布局 JSON 的旧版皮肤不算写明了计数器类型')
+  const classicHud = layout({ global: [drawable('ArgonKeyCounterDisplay', { position: { x: -36, y: -66 }, anchor: 36, origin: 36 })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], classicHud)] }), 'osu'), 'flow'), 'classic')
+  const flowHud = layout({ global: [drawable('FlowKeyCounterDisplay', { anchor: 36, origin: 36 })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], flowHud)] }), 'osu'), 'flow'), 'classic', 'Flow 由皮肤条目画，默认位置不再多画一份 Flow')
+  const otherHud = layout({ global: [drawable('ArgonScoreCounter', { position: { x: 1, y: 1 } })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], otherHud)] }), 'osu'), 'flow'), 'flow', '布局里没提计数器：照设置')
 })
 
 test('玩法的旧版容器是否被提供（排行榜位置的前提）：combo 字体，或该玩法的标志贴图（taiko 是 taikohitcircle / taiko-bar-left）', () => {
