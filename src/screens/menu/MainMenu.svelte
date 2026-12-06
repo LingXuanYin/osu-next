@@ -78,9 +78,12 @@
   import { handoffClockInjected, handoffNow } from '../sharedLogo/handoffClock.ts'
   import type { LogoFrame } from '../sharedLogo/logoHandoff.ts'
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
-  import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  import { facadeWidthFor, phoneMenuTextUnit, portraitRowOffsetX, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   // 117（A-01）：主菜单整屏按官方屏幕层单位等比缩放（`menuUnit.ts` 头注释）；CSS 里用同一个数的 `--u`。
-  import { liveMenuUnit, menuUnit } from './menuUnit.ts'
+  import { liveMenuUnit, menuBottomReservePx, menuFitForViewport, menuUnit } from './menuUnit.ts'
+  import { screenUnits } from '../../design/screenUnits.ts'
+  import { deviceProfile } from '../../platform/deviceProfile.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
@@ -88,6 +91,11 @@
   import { Easing } from '../../storyboard/easing.ts'
   // 50h：视差（官方 `ParallaxContainer`）：背景跟背景栈共用一份（`OsuScreenStack.cs:28-31`），按钮容器 amount 0.01（`MainMenu.cs:145-147`）。
   import { backgroundParallaxContent, menuButtonsParallaxContent } from '../background/parallaxDriver.ts'
+
+  // #159：手机视口。按钮系统（搁板、按钮行、logo）按 `menuFitForViewport` 整体缩放：本屏的 `--u` 换成乘过系数的单位（与 `menuUnit()` 同一个数）；
+  // 底部的归属块与提示卡按全局单位排字（`--mm-text-u`，有下限，见 `menuLogoLayout.ts` 的 `phoneMenuTextUnit`），按钮区让出底部元素组的高（`--mm-bottom-reserve`），竖屏上下叠放、横屏分列两侧（见样式里的 `.mm-bottom`）。桌面视口两个变量都不写，版式不变。
+  const menuFitNow = $derived(menuFitForViewport($deviceProfile.viewportWidth, $deviceProfile.viewportHeight))
+  const globalUnitNow = $derived(screenUnits($deviceProfile.viewportWidth, $deviceProfile.viewportHeight).u)
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -174,6 +182,8 @@
   let facadeEl: HTMLDivElement | null = null
   /** 131：菜单内容层 = 官方屏幕区域（工具栏以下），Initial 态 logo 的屏心就是它的中心。 */
   let contentEl: HTMLDivElement | null = null
+  /** #159：按钮区（`.mm-area`）。手机上它的下沿抬到底部元素组之上，Initial 态的 logo 落在它的竖直中心。 */
+  let areaEl: HTMLDivElement | null = null
   /** 退场的逐帧值；没在退场时是 null。非响应式：按钮在自己的每帧循环里读它（`MainMenuButton` 的 `getExit`）。 */
   let exitFrame: MenuExitFrame | null = null
   let exitStartMs: number | null = null
@@ -835,6 +845,14 @@
     return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
   }
 
+  /** Initial 态 logo 的位置：屏幕区域的中心；#159 手机上竖直方向取按钮区的中心（底部元素组让出来之后剩下那块的中心），水平不变。 */
+  function initialCentre(): { cx: number; cy: number } | null {
+    const c = rectCentre(contentEl)
+    if (c === null || $phoneLayout === null) return c
+    const a = rectCentre(areaEl)
+    return a === null ? c : { cx: c.cx, cy: a.cy }
+  }
+
   onMount(() => {
     const slot: LogoSlot = {
       owner: 'menu',
@@ -847,7 +865,7 @@
       },
       geometry() {
         // 131：Initial 的屏心是屏幕区域（工具栏以下，`.mm-content`）的中心，不是整个视口的中心（官方 `MoveTo((0.5, 0.5))` 相对 `logoContainer`，`ButtonSystem.cs:473`）。
-        const centre = expanded ? rectCentre(facadeEl) : rectCentre(contentEl)
+        const centre = expanded ? rectCentre(facadeEl) : initialCentre()
         if (!centre) return null
         const restScale = expanded ? LOGO_TOP_LEVEL_SCALE : 1
         // 117（A-01）：logo 也在主菜单这一屏的缩放里（官方 `logoContainer` 与屏幕栈同在 `ScreenContainer`，`OsuGame.cs:1108-1117`）。
@@ -974,7 +992,12 @@
   data-exiting={exiting}
   bind:this={stageEl}
   inert={exiting}
-  style:--mm-row-offset="calc(var(--u) * {rowOffsetX()})"
+  data-phone-layout={$phoneLayout ?? undefined}
+  style:--u={$phoneLayout !== null ? `${globalUnitNow * menuFitNow}px` : undefined}
+  style:--mm-min-text={$touchTargets ? '12px' : undefined}
+  style:--mm-text-u={$phoneLayout !== null ? `${phoneMenuTextUnit(globalUnitNow)}px` : undefined}
+  style:--mm-bottom-reserve={$phoneLayout !== null ? `${menuBottomReservePx($deviceProfile.viewportWidth, $deviceProfile.viewportHeight)}px` : undefined}
+  style:--mm-row-offset="calc(var(--u) * {$phoneLayout === 'portrait' ? portraitRowOffsetX() : rowOffsetX()})"
   style:--mm-expand-delay={leftInitial ? undefined : '0ms'}
   style:opacity={exiting ? stageOpacity : undefined}
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
@@ -1027,7 +1050,7 @@
   <!-- 50h：`.mm-area` 也是官方按钮容器 `buttonsContainer`（`ParallaxContainer { ParallaxAmount = 0.01f }`，`MainMenu.cs:145-147`）本身：
        退场 / 返回时移动的是它（`:294`、`:368`），视差作用在它里面的内容层 `.mm-parallax` 上。展开态 logo 追踪按钮行里的占位，所以跟着一起动。 -->
   <!-- 117（A-01）：退场 / 返回的按钮行位移 −800 是官方屏幕单位（`MainMenu.cs:368` 的 `buttonsContainer.MoveTo(-800, …)`），乘 `--u`。 -->
-  <div class="mm-area" style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
+  <div class="mm-area" bind:this={areaEl} style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
     <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 
@@ -1114,9 +1137,13 @@
     <StarFountain bind:this={rightFountainRef} particleCount={192} particleSkin={fountainParticleSkin} unit={menuUnit} />
   </div>
 
-  <MenuTipDisplay />
-  <!-- 348 / #153：常驻的归属块（左下角，非官方域名下多一块第三方部署提示）。排在按钮行之后，点得到链接；见组件头注释。 -->
-  <MenuUnofficialNotice />
+  <!-- #159：底部元素组。桌面上它是 `display: contents`（不生成盒子，提示卡与归属块照旧各自绝对定位在 `.mm-content` 里）；
+       手机视口里它是一条贴底的弹性盒，竖屏把归属块叠在提示卡上方、横屏分到 logo 两侧，两者不会互相压住。 -->
+  <div class="mm-bottom">
+    <MenuTipDisplay />
+    <!-- 348 / #153：常驻的归属块（左下角，非官方域名下多一块第三方部署提示）。排在按钮行之后，点得到链接；见组件头注释。 -->
+    <MenuUnofficialNotice />
+  </div>
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
        （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
@@ -1191,6 +1218,41 @@
   .mm-content {
     position: absolute;
     inset: var(--toolbar-height) 0 0 0;
+  }
+
+  /* #159：底部元素组（模板注释）。桌面不生成盒子。 */
+  .mm-bottom {
+    display: contents;
+  }
+  /* 手机视口：贴底的弹性盒，左右与底边各留 12 个文字单位；里面按全局单位排字（`--u` 换成 `--mm-text-u`，只在这一组里）。 */
+  .menu-stage[data-phone-layout] .mm-bottom {
+    --u: var(--mm-text-u);
+    position: absolute;
+    /* #159 安全区：底边的手势条、横屏的刘海让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+    left: calc(var(--u) * 12 + var(--safe-left));
+    right: calc(var(--u) * 12 + var(--safe-right));
+    bottom: calc(var(--u) * 12 + var(--safe-bottom));
+    display: flex;
+    gap: calc(var(--u) * 8);
+    pointer-events: none;
+  }
+  .menu-stage[data-phone-layout] .mm-bottom > :global(*) {
+    pointer-events: auto;
+  }
+  /* 竖屏：提示卡在最底，归属块叠在它上方（DOM 里提示卡在前，用 column-reverse）。 */
+  .menu-stage[data-phone-layout='portrait'] .mm-bottom {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  /* 横屏：归属块在左、提示卡在右，并排放在底部条里；按钮系统（`.mm-area`）的下沿抬到底部条之上，在剩下的高里居中（缩放系数按这块高算，`menuUnit.ts`）。 */
+  .menu-stage[data-phone-layout='landscape'] .mm-bottom {
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+  /* 手机：按钮区的下沿抬到底部元素组之上（预留高见 `menuLogoLayout.ts` 的 `bottomReserveUnits`）。 */
+  .menu-stage[data-phone-layout] .mm-area {
+    bottom: var(--mm-bottom-reserve, 0px);
   }
 
   .mm-skin-background {

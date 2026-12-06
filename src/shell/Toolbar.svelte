@@ -55,6 +55,7 @@
   import { onLoginOverlayRequest } from './loginOverlayRequest.ts'
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -620,6 +621,8 @@
   class="toolbar"
   data-testid="toolbar"
   data-shown={!hidden}
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   bind:this={toolbarEl}
   inert={hidden}
   style="translate: 0 -100%; opacity: 0; visibility: hidden"
@@ -848,6 +851,17 @@
   }
 
   /* 官方 `ToolbarBackground.gradientBackground`：贴着工具栏底边向下 80 单位，黑 0.7 → 0 的竖直渐变（`Toolbar.cs:222-230`）。 */
+  /* #159：手机竖屏的排版宽只有 470 单位上下（`design/screenUnits.ts`），整排按钮（约 530 单位）放不下：收起只供阅读的时钟与登录按钮上的名字（头像仍在、仍可点）。
+   * 其余按钮的宽高照官方（官方手机的工具栏也是 40 单位高）。横屏与桌面不动。 */
+  .toolbar[data-phone-layout='portrait'] :global(.toolbar-clock),
+  .toolbar[data-phone-layout='portrait'] .user-name {
+    display: none;
+  }
+  /* #159 安全区：横屏手机的刘海 / 圆角在左右，按钮行让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .toolbar[data-phone-layout] {
+    padding-inline: var(--safe-left) var(--safe-right);
+  }
+
   .toolbar-gradient {
     position: absolute;
     top: 100%;
@@ -1146,5 +1160,36 @@
     line-height: calc(var(--s1) * 16);
     text-align: center;
     box-shadow: 0 0 0 calc(var(--s1) * 2) var(--surface-2);
+  }
+
+  /* #159 触屏点按目标（`data-touch`，`shell/phoneLayout.ts` 的 `touchTargets`）：每个按钮的可点区域不小于 44 × 44 CSS px，工具栏的观感高度不变（官方 40 单位，手机上约 33 px）。
+   * 宽：按钮本身不窄于 44 px。高：`::after` 从按钮顶往下铺到 44 px，伸出工具栏下沿的那一截（约 11 px）也归这个按钮（压在屏幕内容之上，偏离登记见 `PRODUCT.md`）。
+   * 竖屏 390 宽放不下九个 44 px：按钮一律等宽 = min(44 px, 视口宽 / 按钮数)，中间的空当收为 0（按钮数 9；有用户按钮时 10）。 */
+  .toolbar[data-touch] .toolbar-btn {
+    min-width: 44px;
+  }
+  .toolbar[data-touch] .toolbar-btn::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: max(100%, 44px);
+  }
+  .toolbar[data-touch][data-phone-layout='portrait'] {
+    --toolbar-touch-count: 9;
+    --toolbar-touch-w: min(44px, calc(100vw / var(--toolbar-touch-count)));
+  }
+  .toolbar[data-touch][data-phone-layout='portrait']:has(.user-btn) {
+    --toolbar-touch-count: 10;
+  }
+  .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-btn {
+    min-width: var(--toolbar-touch-w);
+    max-width: var(--toolbar-touch-w);
+    padding-inline: 0;
+    justify-content: center;
+  }
+  .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-spacer {
+    flex: 0 0 0;
   }
 </style>

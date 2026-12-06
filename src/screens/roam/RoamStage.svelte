@@ -66,6 +66,8 @@
   import type { RulesetId } from '../../beatmap/types.ts'
   import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamCard, type RoamFilters } from '../../roam/types.ts'
   import RoamTuningDrawer from './RoamTuningDrawer.svelte'
+  import { classifyRoamGesture } from './roamGesture.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
   import RoamHistoryDrawer from './RoamHistoryDrawer.svelte'
   import RoamModsDrawer from './RoamModsDrawer.svelte'
   import {
@@ -555,7 +557,7 @@
   )
 
   /** 台的根元素（→ 换卡时放掉台上按钮的焦点）。 */
-  let stageEl: HTMLElement | null = null
+  let stageEl = $state<HTMLElement | null>(null)
 
   // ---- 键盘：Enter 开始、→ 换一首、T 调谐、H 巡航记录、Esc 先关抽屉再返回 ---------------------------------------------------------
   function handleKeydown(e: KeyboardEvent): void {
@@ -598,6 +600,59 @@
         return
     }
   }
+
+  // ---- #159 触屏手势：滑动换歌、点按开局（判定在 `roamGesture.ts`，语义见那里的头注释）---------------------------------------
+  // 只认手指与笔（`pointerType` 为 touch / pen），鼠标照旧，桌面行为不变。按在按钮、链接、进度条、页脚、状态条、抽屉上的不算（它们有自己的点击与拖动）；
+  // 抽屉开着、全局浮层开着、台上没有卡时都不收。第二根手指按下就作废这一次（双指不是滑动）。
+  // 台的根节点 `touch-action: none`：浏览器不拿这一划去平移、下拉刷新或缩放（台本身不滚动；抽屉里的滚动列表是滚动容器，平移在它们那里照常）。
+  const GESTURE_IGNORE = 'button, a, input, select, textarea, [role="slider"], [data-roam-drawer], .rs-footer, .rs-strip'
+  let gesture: { id: number; x: number; y: number; t: number } | null = null
+  function onGestureDown(e: PointerEvent): void {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+    if (!e.isPrimary) {
+      gesture = null
+      return
+    }
+    gesture = null
+    if (drawer !== null || overlayOpen || card === null || !screenHotkeysEnabled()) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest(GESTURE_IGNORE)) return
+    gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }
+  }
+  function onGestureUp(e: PointerEvent): void {
+    const g = gesture
+    if (g === null || e.pointerId !== g.id) return
+    gesture = null
+    if (drawer !== null || overlayOpen || card === null) return
+    switch (classifyRoamGesture({ dx: e.clientX - g.x, dy: e.clientY - g.y, durationMs: e.timeStamp - g.t })) {
+      case 'next':
+        releaseButtonFocusWithin(stageEl)
+        void another()
+        return
+      case 'previous':
+        jukebox.prev()
+        return
+      case 'tap':
+        void start()
+        return
+    }
+  }
+  function onGestureCancel(e: PointerEvent): void {
+    if (gesture !== null && e.pointerId === gesture.id) gesture = null
+  }
+  // 监听挂在台的根节点上（台不是交互元素，手势只是触屏的快捷方式，键盘与读屏照旧用台上的按钮）。
+  $effect(() => {
+    const el = stageEl
+    if (el === null) return
+    el.addEventListener('pointerdown', onGestureDown)
+    el.addEventListener('pointerup', onGestureUp)
+    el.addEventListener('pointercancel', onGestureCancel)
+    return () => {
+      el.removeEventListener('pointerdown', onGestureDown)
+      el.removeEventListener('pointerup', onGestureUp)
+      el.removeEventListener('pointercancel', onGestureCancel)
+    }
+  })
 
   // ---- 共享 logo：右下角的占位（同选歌页：页脚右下的 facade，缩到 0.4），点击 = 开始游玩 ----------------------------------------
   let logoFacadeEl: HTMLDivElement | null = null
@@ -666,7 +721,16 @@
 
 <svelte:window bind:innerWidth={viewportW} bind:innerHeight={viewportH} onkeydown={handleKeydown} />
 
-<main class="roam-stage" bind:this={stageEl} data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
+<main
+  class="roam-stage"
+  bind:this={stageEl}
+  data-testid="roam-stage"
+  data-state={listState}
+  data-drawer={drawer ?? 'none'}
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
+  style={cssVars}
+>
   <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
   <div class="rs-backdrop" aria-hidden="true">
     {#if coverUrl !== null}
@@ -896,6 +960,8 @@
     width: 100%;
     height: 100%;
     overflow: clip;
+    /* #159：触屏手势（脚本里的 `onGestureDown`）。台本身不滚动，抽屉里的列表是滚动容器、平移在那里照常。 */
+    touch-action: none;
     color: var(--text-primary);
     background: var(--surface-1);
   }
@@ -1667,5 +1733,168 @@
     width: var(--ss-logo-d);
     height: var(--ss-logo-d);
     pointer-events: none;
+  }
+
+  /* #159 安全区：台的底边（页脚）让开手势条，左右让开横屏的刘海。台里都是按台的边绝对定位的，所以缩的是台本身，底下露出的是屏幕底色
+   * （`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .roam-stage[data-phone-layout] {
+    height: calc(100% - var(--safe-bottom));
+    margin-left: var(--safe-left);
+    width: calc(100% - var(--safe-left) - var(--safe-right));
+  }
+
+  /* #159 点按目标：手机上开始 / 换一首与返回钮不矮于 44 CSS px（官方单位换算下来横屏只有约 42、返回钮约 40）。返回钮贴底定位，加高往上长。 */
+  .roam-stage[data-phone-layout] .rs-start,
+  .roam-stage[data-phone-layout] .rs-another {
+    height: max(calc(var(--ss-u) * 56), 44px);
+  }
+  .roam-stage[data-phone-layout] :global([data-testid='roam-back']) {
+    height: max(var(--ss-footer-h), 44px);
+  }
+
+  /* ---- #159 手机竖屏（排版区约 470 × 980 单位）--------------------------------------------------------------------------- */
+  /* 状态条：放不下一行时折成两行，「漫游」两个字不再被挤成竖排；下一首的标题照旧省略。 */
+  /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，状态条排在它下面（没写时为 0，位置不变）。 */
+  .roam-stage[data-phone-layout='portrait'] .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra, 0px) + var(--mode-fit-banner-h, 0px));
+    height: auto;
+    min-height: calc(var(--ss-u) * 34);
+    flex-wrap: wrap;
+    row-gap: calc(var(--ss-u) * 4);
+    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 16);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-strip-title {
+    flex: none;
+    white-space: nowrap;
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-next-title {
+    max-width: calc(var(--ss-u) * 150);
+  }
+  /* 自下而上：页脚（返回 | logo）→ 三个抽屉按钮一行（logo 之上，占满宽）→ 上游引用 → 编辑式信息块。 */
+  .roam-stage[data-phone-layout='portrait'] {
+    --rs-phone-edge: calc(var(--ss-u) * 16);
+    --rs-phone-buttons-h: calc(var(--ss-u) * 56);
+    --rs-phone-logo-d: calc(var(--ss-u) * 96);
+    /* 按钮行的底 = logo 顶之上 8 单位（logo 圆心在页脚中线之上 6 单位，比页脚高，上半截伸出页脚）。 */
+    --rs-phone-buttons-bottom: calc(var(--ss-footer-h) / 2 + var(--ss-u) * 6 + var(--rs-phone-logo-d) / 2 + var(--ss-u) * 8);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-editorial,
+  .roam-stage[data-phone-layout='portrait'] .rs-editorial.is-narrow {
+    left: var(--rs-phone-edge);
+    width: calc(100% - var(--rs-phone-edge) * 2);
+    bottom: calc(var(--rs-phone-buttons-bottom) + var(--rs-phone-buttons-h) + var(--ss-u) * 64);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-credit {
+    left: var(--rs-phone-edge);
+    max-width: calc(100% - var(--rs-phone-edge) * 2);
+    bottom: calc(var(--rs-phone-buttons-bottom) + var(--rs-phone-buttons-h) + var(--ss-u) * 18);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-title {
+    font-size: calc(var(--ss-u) * 44);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-footer-buttons {
+    left: var(--rs-phone-edge);
+    right: var(--rs-phone-edge);
+    bottom: var(--rs-phone-buttons-bottom);
+    height: var(--rs-phone-buttons-h);
+    gap: calc(var(--ss-u) * 8);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-face {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: calc(var(--ss-u) * 2);
+    padding: 0 calc(var(--ss-u) * 12) calc(var(--ss-u) * 3);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-label,
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-summary {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .roam-stage[data-phone-layout='portrait'] :global([data-testid='roam-back']) {
+    width: calc(var(--ss-u) * 150);
+  }
+  /* logo 缩小后放进页脚右端（点击仍是开始游玩；台上另有「开始游玩」按钮与点按手势）。共享 logo 按这个占位的宽画。 */
+  .roam-stage[data-phone-layout='portrait'] .rs-logo-facade {
+    right: var(--rs-phone-edge);
+    bottom: calc((var(--ss-footer-h) - var(--rs-phone-logo-d)) / 2 + var(--ss-u) * 6);
+    width: var(--rs-phone-logo-d);
+    height: var(--rs-phone-logo-d);
+  }
+
+  /* ---- #159 手机横屏（排版区约 1024 × 470 单位）：信息块压紧，免得顶到状态条 ------------------------------------------------- */
+  /* 上游引用放在返回钮（贴底 12 单位、手机上不矮于 44 px）之上 4 单位，信息块在引用之上。 */
+  .roam-stage[data-phone-layout='landscape'] {
+    --rs-landscape-credit-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) + var(--ss-u) * 4);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-editorial {
+    bottom: calc(var(--rs-landscape-credit-bottom) + var(--ss-u) * 26);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-credit {
+    bottom: var(--rs-landscape-credit-bottom);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-title {
+    font-size: calc(var(--ss-u) * 40);
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-primary-metrics {
+    margin-top: calc(var(--ss-u) * 10);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-actions {
+    margin-top: calc(var(--ss-u) * 14);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-save-row {
+    margin-top: calc(var(--ss-u) * 6);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：「保存到曲库」、电台的暂停 / 继续、状态条的「下一首」点击热区（`::after`）不小于 44 × 44 px，版式不变。 */
+  /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：状态条排在热区之下，不让两者抢同一块。 */
+  .roam-stage[data-touch] {
+    --rs-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
+  }
+  .roam-stage[data-touch]:not([data-phone-layout='portrait']) .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra));
+  }
+  .roam-stage[data-touch] .rs-save,
+  .roam-stage[data-touch] .rs-air-toggle,
+  .roam-stage[data-touch] .rs-next {
+    position: relative;
+    z-index: 1; /* 热区盖过紧挨着的、文档顺序在后的兄弟（状态条的其余部分） */
+  }
+  /* 出处一行只有里面的链接可点；横屏它紧贴在「保存到曲库」下面，文字本身让点按穿过去，落到保存钮的热区上。 */
+  .roam-stage[data-touch] .rs-credit {
+    pointer-events: none;
+  }
+  .roam-stage[data-touch] .rs-credit-link {
+    pointer-events: auto;
+  }
+  .roam-stage[data-touch] .rs-save::after,
+  .roam-stage[data-touch] .rs-air-toggle::after,
+  .roam-stage[data-touch] .rs-next::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  /* 「下一首」在状态条上，状态条贴着工具栏点击热区的下沿；「保存到曲库」紧挨在开始钮下面：两者的热区只往下伸，不和上面的工具栏、开始钮抢那截。
+   * 电台的暂停 / 继续紧挨在开始钮上面：热区只往上伸。 */
+  .roam-stage[data-touch] .rs-next::after,
+  .roam-stage[data-touch] .rs-save::after {
+    top: 0;
+    bottom: auto;
+    height: max(100%, 44px);
+  }
+  .roam-stage[data-touch] .rs-air-toggle::after {
+    top: auto;
+    bottom: 0;
+    height: max(100%, 44px);
   }
 </style>

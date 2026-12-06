@@ -188,6 +188,7 @@
   import { beatmapDifficultyCache, starCalculatorForDisplay } from '../shell/beatmapDifficultyCache.ts'
   // 16b S4：页脚返回钮与过渡屏是同一个官方元素（`ScreenFooter` 里的 `ScreenBackButton`），共享组件。
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
   // 16b S4：列表加载层（官方 `BeatmapCarousel.Filter` 里的 `LoadingLayer`，`BeatmapCarousel.cs:774-803`）。生命周期与官方出处在 `songSelectListLoading.ts` 文件头；
   // 层里的加载指示是共享的 `LoadingSpinner`（16b S2，排行榜与过渡屏缩略图也用它）。
   import { ListLoadingGate, LIST_DIM_OUT_MS, listDimBrightnessAt } from './songSelectListLoading.ts'
@@ -947,7 +948,10 @@
     listBoxBorderBox?.[0] ? Math.max(0, scrollportHeight - listBoxBorderBox[0].blockSize - CAROUSEL_BLEED_BOTTOM_UNITS * layout.u) : 0,
   )
 
-  const carousel = $derived(carouselGeometry(layout, scrollportHeight, lastKind))
+  // #159：竖屏的轮播只铺下面那一段（从筛选栏顶到屏幕底，样式表里竖屏那一节）。官方 vhh = 选歌页高 / 2 是「轮播铺满整页」时的值；
+  // 这里轮播那一段就是它的整页，vhh 取滚动口高的一半，选中项停在这一段的正中（落在筛选栏之下），而不是页面正中（竖屏常被筛选栏盖住）。
+  const carouselMetrics = $derived($phoneLayout === 'portrait' ? { ...layout, carouselVisibleHalfHeightPx: scrollportHeight / 2 } : layout)
+  const carousel = $derived(carouselGeometry(carouselMetrics, scrollportHeight, lastKind))
   // 43o：变高面板——每个面板的顶与高来自前缀和（`carouselLayout`，单一几何出处）。43n：`gap` 回调填官方 `GetSpacingBetweenPanels`（`panelSpacingUnits`，× u）。
   // 面板的内容坐标 = 首部留白 + tops[position]；可见范围按「去掉首部留白之后」的滚动量二分。
   /** 三角纹的种子：同一个面板每次挂载图案一样（官方 `TrianglesV2(seed = null)` 随机，这里取面板键的哈希，免得滚动时图案跳变）。 */
@@ -5185,6 +5189,8 @@
 <main
   data-testid="song-select"
   data-theme="song-select"
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   style:--ss-elastic={ELASTIC}
   data-global-pending={globalPending ? 'true' : 'false'}
   data-global-diff-key={globalSelected ? rowStarKey(globalSelected) : ''}
@@ -9662,5 +9668,102 @@
     transition: transform 300ms var(--ease-out-quint);
     pointer-events: none;
   }
-</style>
 
+  /* ---- #159 手机竖屏（排版区约 470 × 980 单位）----------------------------------------------------------------------------
+   * 官方三列（详情 | 空 | 筛选栏 + 轮播，右列最小 500 单位）在 470 宽里放不下。竖屏改成上下两段：上 33% 是详情（标题楔形、难度、数值、详情 / 排行榜，内容多时在段内滚动），
+   * 下面是筛选栏与轮播，都占满宽。轮播的滚动元素只铺下面这一段（从筛选栏顶到屏幕底，筛选栏照桌面画在它上面），
+   * 居中线、首尾留白、横向弧形偏移仍是 `carouselGeometry` 那一套，只是量的是这一段：选中项停在这一段的正中，不停在页面正中——
+   * 页面正中在竖屏常落在筛选栏底下（提示条在场时更靠下），选中项会被盖住。官方手机只许横屏，没有对应物（`PRODUCT.md` 偏离登记）。 */
+  /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，详情段与筛选栏整体排在它下面（没写时为 0，位置不变）。 */
+  main[data-phone-layout='portrait'] {
+    --ss-phone-details: 33; /* 详情段占选歌页的百分比：30 时详情 / 排行榜页签的下半截压在筛选栏底下 */
+    padding-top: calc(var(--toolbar-height, 2.5rem) + var(--ss-touch-toolbar-extra, 0px) + var(--mode-fit-banner-h, 0px));
+  }
+  main[data-phone-layout='portrait'] .ss-body {
+    grid-template-columns: minmax(0, 1fr);
+    /* 提示条在场时选歌页矮了它占的高 B；详情段的高仍按没有提示条时算（d% × (H + B)），不让页签被挤到筛选栏底下，少掉的高都由轮播一段让。 */
+    grid-template-rows: calc(var(--ss-phone-details) * 1% + var(--mode-fit-banner-h, 0px) * var(--ss-phone-details) / 100) minmax(0, 1fr);
+  }
+  main[data-phone-layout='portrait'] .ss-col-left {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    z-index: 2;
+    padding-right: var(--ss-edge);
+    background: linear-gradient(to bottom, rgb(0 0 0 / 0.72) 85%, rgb(0 0 0 / 0));
+  }
+  main[data-phone-layout='portrait'] .ss-col-right {
+    grid-column: 1;
+    grid-row: 2;
+    padding-left: var(--ss-edge);
+  }
+  main[data-phone-layout='portrait'] .ss-right-gradient {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  /* 页脚：返回钮收窄，三个页脚按钮收窄挪近，logo 缩小放进页脚右端（共享 logo 按占位的宽画）。 */
+  main[data-phone-layout='portrait'] .ss-footer {
+    --ss-slot-x0: calc(var(--ss-u) * 104);
+    --ss-slot-w: calc(var(--ss-u) * 80);
+    --ss-slot-step: calc(var(--ss-u) * 84);
+  }
+  main[data-phone-layout='portrait'] .ss-footer :global([data-testid='footer-back']) {
+    width: calc(var(--ss-u) * 84);
+    padding-left: calc(var(--ss-u) * 6);
+  }
+  main[data-phone-layout='portrait'] .ss-logo-facade {
+    --ss-logo-d: calc(var(--ss-u) * 92);
+    right: var(--ss-edge);
+    bottom: calc((var(--ss-footer-h) - var(--ss-logo-d)) / 2 + var(--ss-u) * 6 - var(--ss-reveal-logo-shift));
+  }
+
+  /* #159 安全区：页脚让开底边的手势条，左右两列让开横屏的刘海（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  main[data-phone-layout] {
+    padding-bottom: var(--safe-bottom);
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
+
+  /* #159 点按目标：返回钮不矮于 44 CSS px（贴底定位，加高往上长；页脚按钮本来就有 65 单位高）。 */
+  main[data-phone-layout] .ss-footer :global([data-testid='footer-back']) {
+    height: max(var(--ss-footer-h), 44px);
+  }
+
+  /* ---- #159 手机横屏：左列（详情）的下沿停在返回钮之上（返回钮贴底、高出页脚 12 单位，手机上又加高到 44 px），不让详情的末行压在它下面 ------------- */
+  main[data-phone-layout='landscape'] .ss-col-left {
+    margin-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) - var(--ss-footer-h));
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：详情 / 排行榜两个页签的点击热区（`::after`，桌面 24 px 高、居中）放大到 44 × 44 px，从页签底往上伸到上面的数值区（那里没有可点的东西；竖屏的页签贴在详情段这个滚动容器的底边，往下伸会被裁掉，也会压到筛选栏），版式不变；筛选栏的按钮、下拉（共用下拉 `Dropdown.svelte` 的头部按钮）与搜索框的输入区不矮于 44 px（筛选栏跟着变高；搜索框底下另有 12 单位的状态行）。 */
+  /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：选歌页的内容排在热区之下。 */
+  main[data-touch] {
+    --ss-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
+  }
+  main[data-touch]:not([data-phone-layout='portrait']) {
+    padding-top: calc(var(--toolbar-height, 2.5rem) + var(--ss-touch-toolbar-extra));
+  }
+  main[data-touch] .ss-tab {
+    z-index: 1;
+  }
+  /* 两个页签之间只有 20 单位：「详情」的热区占满这段间隔、不够 44 的宽往左补（它离列的左沿只有几像素，左边至多再伸 6 px）；
+   * 「排行榜」从自己的左沿起、不够 44 的宽往右补。两块热区首尾相接，不重叠。 */
+  main[data-touch] .ss-tab::after {
+    left: min(-6px, calc(100% + var(--ss-u) * 20 - 44px));
+    right: calc(var(--ss-u) * -20);
+    top: auto;
+    bottom: 0;
+    height: max(44px, 100%);
+    transform: none;
+  }
+  main[data-touch] .ss-tab + .ss-tab::after {
+    left: 0;
+    right: min(-6px, calc(100% - 44px));
+  }
+  main[data-touch] .ss-filter-select :global(.dd-trigger) {
+    height: var(--ss-filter-control-height);
+  }
+  main[data-touch] .ss-controls {
+    --ss-filter-control-height: max(calc(var(--ss-u) * 30), 44px);
+    --ss-filter-search-height: max(calc(var(--ss-u) * 54), calc(44px + var(--ss-filter-status-height)));
+  }
+</style>

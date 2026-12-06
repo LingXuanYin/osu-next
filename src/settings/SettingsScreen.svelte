@@ -126,6 +126,7 @@
   import { offsetControlView, offsetExplanation, offsetValueLabel } from './offset/offsetControlView.ts'
   import { OFFSET_MAX_MS, OFFSET_MIN_MS, OFFSET_STEP_MS, settleOffsetMs } from './offset/offsetMath.ts'
   import { offsetSuggestionStore } from './offset/offsetSuggestion.ts'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
 
   interface Props {
     onClose?: () => void
@@ -1189,6 +1190,8 @@
   style={subPanelMotionVars}
   data-theme="settings"
   data-testid="settings-screen"
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   bind:this={rootEl}
   use:settingControlSounds
   role="dialog"
@@ -2638,6 +2641,54 @@
     color: var(--text-muted);
   }
 
+  /* #159：手机竖屏。抽屉官方宽 570 外层单位（侧栏 170 + 内容 400），竖屏视口只有约 470 单位宽：抽屉收到视口宽（`App.svelte` 的 `.settings-overlay` 在这里用 `:has` 限宽，
+   * 不改它的挂载结构），侧栏收窄到 90 单位、分区名改用小一档的字号（与改键子面板开着时的收起态同一种排法），内容列吃掉剩下的宽（约 380 单位，接近官方的 400）。
+   * 改键子面板同样收到视口宽。横屏手机放得下，照官方。 */
+  :global(.settings-overlay:has(> .settings-screen[data-phone-layout='portrait'])) {
+    max-width: 100vw;
+  }
+  .settings-screen[data-phone-layout='portrait'] {
+    --settings-phone-nav-width: calc(var(--s1) * 90);
+  }
+  /* #159 安全区：分区导航让开横屏左侧的刘海，正文的末尾让开底边的手势条（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .settings-screen[data-phone-layout] .settings-nav {
+    padding-left: calc(var(--s1) * 8 + var(--safe-left));
+  }
+  .settings-screen[data-phone-layout] .settings-body {
+    padding-bottom: calc(var(--s1) * 24 + var(--safe-bottom));
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav {
+    width: var(--settings-phone-nav-width);
+    padding-inline: calc(var(--s1) * 2);
+  }
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav {
+    width: var(--sp-collapsed-width);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item {
+    padding-inline: calc(var(--s1) * 9) calc(var(--s1) * 2);
+    font-size: var(--font-size-caption2);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-indicator {
+    left: calc(var(--s1) * 2);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-body {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .settings-screen[data-phone-layout='portrait'] > .settings-subpanel {
+    width: calc(100% - var(--sp-collapsed-width));
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-nav {
+    flex-basis: var(--sp-collapsed-width);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-back {
+    height: var(--sp-collapsed-width);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-body {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   /* `hidden` 属性要压过上面各规则里的 `display`（搜索过滤靠它把条目整块藏起来，控件状态保留）。 */
   .settings-screen [hidden] {
     display: none !important;
@@ -3444,5 +3495,21 @@
     /* `color-mix()` 是给 `var(--warning)` 叠半透明用的标准写法——`--warning` 本身是一个不透明的
      * `hsl()` 值，没有单独的色相分量可以拆出来重新拼一个带 alpha 的版本。 */
     background-image: radial-gradient(ellipse at top, color-mix(in srgb, var(--warning) 50%, transparent), transparent 60%);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：关闭钮的点击热区（`::after`）、分区导航项与搜索框的高不小于 44 px；版式只在后两者上变高。 */
+  .settings-screen[data-touch] .settings-close::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  .settings-screen[data-touch] .settings-nav-item {
+    min-height: max(calc(var(--s1) * 46), 44px);
+  }
+  .settings-screen[data-touch] [data-testid='settings-search'] {
+    min-height: 44px;
   }
 </style>

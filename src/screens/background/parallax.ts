@@ -5,6 +5,7 @@
 //     r' = sign(r) · Damp(0, 1, 0.999, |r|) = sign(r) · (1 − 0.999^|r|)（framework `Interpolation.cs:27-33`），在 ±1 里软饱和。
 //     官方单位：容器所在的缩放层是保持 1024×768 的 `DrawSizePreservingFillContainer`（`ScalingContainer.cs:86-126`，目标尺寸 `OsuGame.cs:940`），
 //     本仓每个挂点的容器都铺满所在的屏幕区域，所以 1 单位 = min(宽 / 1024, 高 / 768) 像素——全视口的容器就是 `--s1`（`design/screenUnits.ts`）。
+//     公式在 `screenUnits.ts` 的 `containerUnit`（#159：手机视口换成按长边 1024 单位的目标，桌面即上式）。
 //     半尺寸 × amount 换回像素后与单位无关，单位只进 Damp 的指数。
 //   - 缩放每帧追随 1 + |amount|：`ValueAt(elapsed, 当前, 1 + |amount|, 0, 1000, OutQuint)`（`:94`），起点 1（`Drawable.Scale` 缺省）。
 //   - #10 A12（3f3504e，ppy/osu PR 38443，tag `latest-20261126` 的 `ParallaxContainer.cs:60-95`）：开关 `MenuParallax` 换成滑条 `MenuParallaxScale`（0–2，缺省 1）。
@@ -16,7 +17,7 @@
 // 设置的变化在下一帧读到（官方也是 `Update()` 里每帧读 `parallaxScale.Value`）。
 
 import { outQuint } from '../../design/officialEasing.ts'
-import { TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH } from '../../design/screenUnits.ts'
+import { containerUnit } from '../../design/screenUnits.ts'
 
 /** `ParallaxContainer.DEFAULT_PARALLAX_AMOUNT`（`:20`）。 */
 export const DEFAULT_PARALLAX_AMOUNT = 0.02
@@ -50,6 +51,10 @@ export interface ParallaxInput {
   /** 容器尺寸（像素）。 */
   readonly width: number
   readonly height: number
+  /** #159：此刻的视口尺寸（像素），决定缩放层的目标尺寸（`screenUnits.ts` 的 `containerUnit`；桌面视口与容器无关地是 1024 × 768）。
+   *  不给时按容器尺寸当视口（全视口的容器就是这样）。 */
+  readonly viewportWidth?: number
+  readonly viewportHeight?: number
 }
 
 /** 容器创建时的状态：位置 0、缩放 1。 */
@@ -83,7 +88,7 @@ export function stepParallax(state: ParallaxState, input: ParallaxInput): Parall
   if (input.pointer) {
     const halfW = input.width / 2
     const halfH = input.height / 2
-    const unitPx = Math.min(input.width / TARGET_DRAW_WIDTH, input.height / TARGET_DRAW_HEIGHT)
+    const unitPx = containerUnit(input.width, input.height, input.viewportWidth ?? input.width, input.viewportHeight ?? input.height)
     if (unitPx > 0) {
       targetX = damped((input.pointer.x - halfW) / unitPx) * halfW * amount
       targetY = damped((input.pointer.y - halfH) / unitPx) * halfH * amount

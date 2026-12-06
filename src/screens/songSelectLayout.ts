@@ -37,7 +37,7 @@
 //              取那一项的**顶**（`BeatmapCarousel.cs:684-704`）。「滚动焦点」与回落规则在 `songSelectCarousel.ts`，这里只负责把项下标换成 scrollTop。
 
 import { LOGO_REFERENCE_SIZE, LOGO_SCALE_ADJUST } from './menu/logoVisualiser.ts'
-import { OFFICIAL_TOOLBAR_UNITS, TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH, screenUnits } from '../design/screenUnits.ts'
+import { OFFICIAL_TOOLBAR_UNITS, TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH, isPhoneViewport, screenUnits, targetDrawSize } from '../design/screenUnits.ts'
 
 // 三个常量定义在 design/screenUnits.ts（那边不能反向 import 本文件），这里重新导出，导出名不变。
 export { OFFICIAL_TOOLBAR_UNITS, TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH }
@@ -194,10 +194,12 @@ export interface OfficialChain {
 
 /** 官方链逐步复现（单测的 oracle；产品走下面的闭式）。 */
 export function officialChain(viewportW: number, viewportH: number): OfficialChain {
-  const s1 = Math.min(viewportW / TARGET_DRAW_WIDTH, viewportH / TARGET_DRAW_HEIGHT)
+  // #159：两层容器的目标尺寸都是 `ScalingContainerTargetDrawSize`（`ScalingContainer.cs:121`）；手机视口换成移动端的目标（`targetDrawSize`）。
+  const target = targetDrawSize(viewportW, viewportH)
+  const s1 = Math.min(viewportW / target.w, viewportH / target.h)
   const childW = viewportW / s1
   const childH = viewportH / s1 - OFFICIAL_TOOLBAR_UNITS
-  const s2 = Math.min(childW / TARGET_DRAW_WIDTH, childH / TARGET_DRAW_HEIGHT)
+  const s2 = Math.min(childW / target.w, childH / target.h)
   const drawWidth = childW / s2
   const drawHeight = childH / s2
   const bonus = Math.max(0, drawWidth / drawHeight - WIDESCREEN_ASPECT)
@@ -240,7 +242,10 @@ export interface SongSelectMetrics {
 /** 闭式（产品用）：u = min(W/1024, (H − 40·s1)/768)，bonus·u = max(0, W/768 − 2u)。 */
 export function songSelectMetrics(viewportW: number, viewportH: number): SongSelectMetrics {
   const { s1, u } = screenUnits(viewportW, viewportH)
-  const bonusU = Math.max(0, viewportW / TARGET_DRAW_HEIGHT - WIDESCREEN_ASPECT * u)
+  // #159：手机视口不是按高度受限的 1024×768，闭式 W/768 不成立；用一般式 bonus·u = (排版宽 / 排版高 − 2)·u = W·u/(H − 40·s1) − 2u。
+  const bonusU = isPhoneViewport(viewportW, viewportH)
+    ? Math.max(0, (viewportW * u) / (viewportH - OFFICIAL_TOOLBAR_UNITS * s1) - WIDESCREEN_ASPECT * u)
+    : Math.max(0, viewportW / TARGET_DRAW_HEIGHT - WIDESCREEN_ASPECT * u)
   return {
     u,
     bonusU,

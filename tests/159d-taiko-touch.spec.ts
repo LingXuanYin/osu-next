@@ -158,18 +158,27 @@ const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a
 
 /** 「按住以暂停」整组（文字 + 按钮）与按钮本身，都不和四块鼓区的包围矩形相交（#159：挂了 taiko 触屏鼓区时按钮挪到右上，同 159c 的 mania 触屏层）。 */
 async function expectHoldForMenuClearOfDrum(page: Page): Promise<void> {
-  const segments: Rect[] = []
-  for (const which of ['left-centre', 'right-centre', 'left-rim', 'right-rim']) {
-    const box = await page.getByTestId(`taiko-touch-segment-${which}`).boundingBox()
+  // 一次 `page.evaluate` 读完：CI 软件渲染下游玩中每次 locator 往返 1.5–3 s，逐个 boundingBox 会把整条用例拖过 30 s。
+  const { segments, groups } = await page.evaluate(() => {
+    const rect = (testId: string) => {
+      const el = document.querySelector(`[data-testid="${testId}"]`)
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    }
+    return {
+      segments: ['left-centre', 'right-centre', 'left-rim', 'right-rim'].map((which) => ({ which, box: rect(`taiko-touch-segment-${which}`) })),
+      groups: ['hold-for-menu', 'hold-for-menu-button'].map((testId) => ({ testId, box: rect(testId) })),
+    }
+  })
+  for (const { which, box } of segments) {
     expect(box, `鼓块 ${which} 不在页面上`).not.toBeNull()
     expect(box!.width * box!.height, `鼓块 ${which} 没有面积`).toBeGreaterThan(0)
-    segments.push(box!)
   }
-  for (const testId of ['hold-for-menu', 'hold-for-menu-button']) {
-    const box = await page.getByTestId(testId).boundingBox()
+  for (const { testId, box } of groups) {
     expect(box, `${testId} 不在页面上`).not.toBeNull()
     expect(box!.width * box!.height, `${testId} 没有面积`).toBeGreaterThan(0)
-    segments.forEach((seg, i) => expect(intersects(box!, seg), `${testId} ${JSON.stringify(box)} 压在第 ${i} 块鼓区 ${JSON.stringify(seg)} 上`).toBe(false))
+    segments.forEach(({ box: seg }, i) => expect(intersects(box!, seg!), `${testId} ${JSON.stringify(box)} 压在第 ${i} 块鼓区 ${JSON.stringify(seg)} 上`).toBe(false))
   }
 }
 
@@ -215,6 +224,8 @@ async function expectVerticalLayout(page: Page): Promise<void> {
 }
 
 test('竖屏 390×844：轨道纵向（判定圈在底部、鼓区之上，音符往下落）；中心与边各一根手指同一刻按下，两块都亮起按下反馈，抬起后都松开；键盘一按鼓区隐藏', { tag: '@core' }, async ({ page }) => {
+  // CI 软件渲染下游玩中每次 locator 往返 1.5–3 s，整条要二十几次往返，30 s 上限不够；放宽到 90 s（谱面约 42 s，这条在 CI 上约 30 s 跑完），断言不变。
+  test.setTimeout(90_000)
   const errors = collectPageErrors(page)
   await startGameplay(page)
   const drum = page.getByTestId('taiko-touch-drum')
