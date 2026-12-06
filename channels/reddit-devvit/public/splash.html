@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>su!webo</title>
+    <link rel="modulepreload" href="splash.js">
+    <style>
+    body {
+      margin: 0;
+      width: 100dvw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #15121d;
+      color: #f4f6fa;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    main {
+      display: grid;
+      gap: 0.75rem;
+      justify-items: center;
+      text-align: center;
+      padding: 0.75rem;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(2.25rem, 9vw, 4rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+    h1 b {
+      color: #ff66ab;
+    }
+    .tag {
+      margin: 0;
+      font-size: 1rem;
+      color: #c9cbe0;
+    }
+    #start-btn {
+      font: inherit;
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: #15121d;
+      background: #ff66ab;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.7rem 2.5rem;
+      cursor: pointer;
+    }
+    .credit {
+      max-width: 40rem;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #b3b5cc;
+    }
+    .credit p,
+    .credit ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .credit a {
+      color: #ffffff;
+    }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>su<b>!</b>webo</h1>
+      <p class="tag">
+        Click circles, drum, catch and press keys to the beat. Four modes, one
+        song inside.
+      </p>
+      <button id="start-btn" type="button">Play</button>
+      <div class="credit">
+        <p>
+          su!webo is an independent, unofficial project and is not affiliated
+          with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
+        </p>
+        <ul>
+          <li>
+            Project Official Website:
+            <a href="https://suwebo.anti-entropy.link/"
+              >https://suwebo.anti-entropy.link/</a
+            >
+          </li>
+          <li>
+            Project Repository:
+            <a href="https://github.com/LingXuanYin/suwebo"
+              >https://github.com/LingXuanYin/suwebo</a
+            >
+          </li>
+          <li>
+            Upstream osu! Repository:
+            <a href="https://github.com/ppy/osu">https://github.com/ppy/osu</a>
+          </li>
+          <li>
+            Upstream osu! Official Website:
+            <a href="https://osu.ppy.sh/">https://osu.ppy.sh/</a>
+          </li>
+        </ul>
+      </div>
+    </main>
+    <script src="splash.js" type="module"></script>
+  </body>
+</html>

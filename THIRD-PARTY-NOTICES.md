@@ -232,3 +232,10 @@ These assets keep their own licences; this project's licence does not apply to t
 Every code dependency above is permissive (MIT / ISC / BSD / Apache-2.0 / WTFPL / SIL OFL 1.1),
 which keeps this project consistent with its own MIT licence and with upstream ppy/osu.
 **Copyleft dependencies (GPL, LGPL, AGPL, SSPL) must not be added.**
+
+## Reddit Devvit app scaffold (branch `channel/reddit-devvit` only)
+
+`channels/reddit-devvit/` starts from Reddit's Devvit Web "bare" template (configuration, build
+scripts, server skeleton), BSD-3-Clause, Copyright (c) 2025 Reddit Inc. The full licence text is
+kept next to it as `channels/reddit-devvit/LICENSE-template.md`. The su!webo code it bundles stays
+under this project's licence.
