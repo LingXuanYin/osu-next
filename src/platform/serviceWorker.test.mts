@@ -48,13 +48,20 @@ interface FakeResponse {
   readonly ok: boolean
   readonly type: string
   readonly redirected: boolean
+  readonly headers: Headers
   readonly tag: string
   clone(): FakeResponse
 }
 
-function response(tag: string, opts: Partial<Pick<FakeResponse, 'ok' | 'type' | 'redirected'>> = {}): FakeResponse {
-  const r: FakeResponse = { ok: opts.ok ?? true, type: opts.type ?? 'basic', redirected: opts.redirected ?? false, tag, clone: () => r }
+function response(tag: string, opts: Partial<Pick<FakeResponse, 'ok' | 'type' | 'redirected'>> & { contentType?: string } = {}): FakeResponse {
+  const headers = new Headers({ 'content-type': opts.contentType ?? 'text/html; charset=utf-8' })
+  const r: FakeResponse = { ok: opts.ok ?? true, type: opts.type ?? 'basic', redirected: opts.redirected ?? false, headers, tag, clone: () => r }
   return r
+}
+
+/** 假网络按路径给的 content-type：站点根下的纯文本文件（许可证、第三方声明）是 text/plain，其余是 HTML。 */
+function contentTypeOf(path: string): string {
+  return ['LICENSE', '.md', '.txt'].some((end) => path.endsWith(end)) ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8'
 }
 
 interface FakeRequest {
@@ -74,7 +81,7 @@ const keyOf = (k: string | FakeRequest): string => (typeof k === 'string' ? new 
 function loadWorker(scope: string, respond?: () => FakeResponse) {
   const listeners = new Map<string, (e: unknown) => void>()
   const stores = new Map<string, Map<string, FakeResponse>>()
-  const network = { offline: false, hang: false, fetched: [] as string[] }
+  const network = { offline: false, hang: false, fetched: [] as string[], version: '' }
   const cacheFor = (name: string) => {
     let m = stores.get(name)
     if (!m) stores.set(name, (m = new Map()))
@@ -104,7 +111,8 @@ function loadWorker(scope: string, respond?: () => FakeResponse) {
       if (respond) return Promise.resolve(respond())
       if (network.offline) return Promise.reject(new TypeError('offline'))
       if (network.hang) return new Promise(() => undefined)
-      return Promise.resolve(response(`net:${new URL(req.url).pathname}`))
+      const path = new URL(req.url).pathname
+      return Promise.resolve(response(`net:${path}${network.version}`, { contentType: contentTypeOf(path) }))
     },
     URL,
     setTimeout,
@@ -156,6 +164,49 @@ for (const scope of ['/', '/suwebo/']) {
     assert.equal(sw.network.fetched.at(-1), `${ORIGIN}${scope}?v=2`)
   })
 }
+
+for (const scope of ['/', '/suwebo/']) {
+  test(`sw.js（作用域 ${scope}）：导航到纯文本地址（LICENSE、第三方声明）不覆盖首页的缓存；首页导航照常更新`, async () => {
+    const sw = loadWorker(scope)
+    await sw.dispatch(request(scope, { mode: 'navigate' }))
+    const license = await sw.dispatch(request(`${scope}LICENSE`, { mode: 'navigate' }))
+    assert.equal(license?.tag, `net:${scope}LICENSE`, '在线时照常给许可证原文')
+    await sw.dispatch(request(`${scope}THIRD-PARTY-NOTICES.md`, { mode: 'navigate' }))
+    const homeKey = `${ORIGIN}${scope}`
+    const pages = (): Map<string, FakeResponse> | undefined => [...sw.stores.entries()].find(([name]) => name.startsWith('suwebo-pages-'))?.[1]
+    assert.equal(pages()?.get(homeKey)?.tag, `net:${scope}`, '首页键里仍是 HTML')
+
+    sw.network.version = '#2'
+    await sw.dispatch(request(`${scope}index.html`, { mode: 'navigate' }))
+    assert.equal(pages()?.get(homeKey)?.tag, `net:${scope}index.html#2`, 'index.html 也算首页，更新首页键')
+
+    sw.network.offline = true
+    const offlineHome = await sw.dispatch(request(scope, { mode: 'navigate' }))
+    assert.equal(offlineHome?.tag, `net:${scope}index.html#2`, '离线打开首页给 HTML')
+    const offlineLicense = await sw.dispatch(request(`${scope}LICENSE`, { mode: 'navigate' }))
+    assert.equal(offlineLicense?.tag, `net:${scope}LICENSE`, '离线打开看过的许可证给它自己的副本，不是首页')
+    await assert.rejects(sw.dispatch(request(`${scope}never-seen.txt`, { mode: 'navigate' })), '没缓存过的非首页地址离线时不回落到首页')
+  })
+
+  test(`sw.js（作用域 ${scope}）：首页地址返回的不是 HTML（服务端出错页之类）时不写进首页键`, async () => {
+    let next = response('html-1')
+    const sw = loadWorker(scope, () => next)
+    await sw.dispatch(request(scope, { mode: 'navigate' }))
+    next = response('plain', { contentType: 'text/plain' })
+    await sw.dispatch(request(scope, { mode: 'navigate' }))
+    const pages = [...sw.stores.entries()].find(([name]) => name.startsWith('suwebo-pages-'))?.[1]
+    assert.equal(pages?.get(`${ORIGIN}${scope}`)?.tag, 'html-1')
+  })
+}
+
+test('sw.js：首页键里已经是纯文本（旧版本写坏的）时，离线也不把它当首页给出去', async () => {
+  const sw = loadWorker('/')
+  await sw.dispatch(request('/favicon.svg'))
+  const pages = [...sw.stores.entries()].find(([name]) => name.startsWith('suwebo-pages-'))![1]
+  pages.set(`${ORIGIN}/`, response('poisoned', { contentType: 'text/plain' }))
+  sw.network.offline = true
+  await assert.rejects(sw.dispatch(request('/', { mode: 'navigate' })))
+})
 
 test('sw.js：网络迟迟不回（弱网）时，导航在超时后给缓存的页面', async () => {
   const sw = loadWorker('/')
