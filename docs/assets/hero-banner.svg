@@ -108,7 +108,7 @@
 
     <!-- Right-side minimal tech metadata -->
     <g transform="translate(1152, 274)" text-anchor="end" font-family="'Manrope', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#9a91b0">
-      <text x="0" y="0">Svelte 5 · TypeScript · PixiJS 8 · Web Audio · MIT</text>
+      <text x="0" y="0">Svelte 5 · TypeScript · PixiJS 8 · Web Audio</text>
     </g>
   </g>
 

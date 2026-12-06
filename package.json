@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "description": "Unofficial browser port of osu!lazer (ppy/osu, MIT) covering all four rulesets as a static front-end.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://suwebo.anti-entropy.link",
   "repository": {
     "type": "git",
