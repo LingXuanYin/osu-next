@@ -12,6 +12,23 @@
     }
   },
   "server": {},
+  "permissions": {
+    "http": {
+      "enable": true,
+      "domains": [
+        "catboy.best",
+        "osu.direct",
+        "api.sayobot.cn",
+        "dl.sayobot.cn",
+        "assets.ppy.sh",
+        "b.ppy.sh"
+      ]
+    },
+    "redis": true,
+    "reddit": {
+      "enable": true
+    }
+  },
   "menu": {
     "items": [
       {

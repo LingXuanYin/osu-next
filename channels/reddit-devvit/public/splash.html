@@ -50,6 +50,53 @@
       padding: 0.7rem 2.5rem;
       cursor: pointer;
     }
+    #board {
+      width: min(28rem, 100%);
+      font-size: 0.8rem;
+      color: #c9cbe0;
+    }
+    #board[hidden] {
+      display: none;
+    }
+    #board .tabs {
+      display: flex;
+      gap: 0.5rem;
+      justify-content: center;
+      margin-bottom: 0.25rem;
+    }
+    #board .tabs button {
+      font: inherit;
+      color: #c9cbe0;
+      background: none;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      padding: 0.1rem 0.25rem;
+      cursor: pointer;
+    }
+    #board .tabs button[aria-pressed='true'] {
+      color: #ffffff;
+      border-bottom-color: #ff66ab;
+    }
+    #board ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    #board li {
+      display: grid;
+      grid-template-columns: 1.25rem 1fr auto;
+      gap: 0.5rem;
+      text-align: left;
+      white-space: nowrap;
+    }
+    #board li span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #board .empty {
+      display: block;
+      text-align: center;
+    }
     .credit {
       max-width: 40rem;
       font-size: 0.75rem;
@@ -75,6 +122,17 @@
         song inside.
       </p>
       <button id="start-btn" type="button">Play</button>
+      <section id="board" aria-label="Leaderboard" hidden>
+        <div class="tabs">
+          <button type="button" data-scope="post" aria-pressed="true">
+            Top in this post
+          </button>
+          <button type="button" data-scope="sub" aria-pressed="false">
+            Top in this subreddit
+          </button>
+        </div>
+        <ol id="board-list"></ol>
+      </section>
       <div class="credit">
         <p>
           su!webo is an independent, unofficial project and is not affiliated
