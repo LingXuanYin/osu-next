@@ -43,7 +43,7 @@ import {
   MAX_COORDINATE_VALUE,
   MAX_PARSE_VALUE,
   officialParseByte,
-  officialParseCoordinate,
+  officialParseHitObjectCoordinate,
   officialParseDouble,
   officialParseEventType,
   officialParseInt,
@@ -663,10 +663,11 @@ function readCustomSampleBanks(str: string, info: RawSampleBankInfo, banksOnly =
 function handleHitObjectLine(line: string, ctx: ParseContext): RawHitObject | null {
   const split = line.split(',')
 
-  // 官方 ConvertHitObjectParser.cs:58-59：x 先于 y 解析，两者都是 ParseFloat(…, MAX_COORDINATE_VALUE)；v128 之前再 (int) 截断。
+  // 官方 ConvertHitObjectParser.cs:57-62（2026.1117.0-lazer，#10 A10）：x 先于 y 解析，两者都是 ParseFloat(…, MAX_COORDINATE_VALUE)，
+  // 先夹到 [0, 512]，v128 之前再 (int) 截断。
   const keepFloat = ctx.formatVersion >= FIRST_LAZER_VERSION
-  const x = officialParseCoordinate(split[0], keepFloat)
-  const y = officialParseCoordinate(split[1], keepFloat)
+  const x = officialParseHitObjectCoordinate(split[0], keepFloat)
+  const y = officialParseHitObjectCoordinate(split[1], keepFloat)
   const startTime = officialParseDouble(split[2]) + (ctx.applyOffsets ? ctx.offset : 0)
 
   let type = officialParseInt(split[3])

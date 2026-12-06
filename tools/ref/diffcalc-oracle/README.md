@@ -1,6 +1,6 @@
 # diffcalc-oracle：官方 osu! 难度计算与可玩谱面的实跑 oracle
 
-编译钉住版本（`pinned-b11b274d`）的**官方** osu! 代码并实际运行，产出官方自己算出的数字：带 mods 的星级、
+编译钉住版本（`2026.1117.0-lazer` = `078f5a22`，#158 起；此前为 `pinned-b11b274d`）的**官方** osu! 代码并实际运行，产出官方自己算出的数字：带 mods 的星级、
 最大连击、`GetPlayableBeatmap(ruleset, mods)` 的物件摘要。输入只用仓库里 ppy 自造的 MIT 合成夹具。
 产出写进 `src/difficulty/fixtures/oracle/`，供难度计算器与谱面转换的验收当**只读参照**（票 22c）。
 
@@ -12,14 +12,14 @@
 
 | 需要 | 本次使用 | 说明 |
 | --- | --- | --- |
-| .NET SDK ≥ 8 | 10.0.401 | 官方各项目的目标是 `net8.0`；SDK 10 没带 net8.0 目标包，首次还原会从 NuGet 取 `Microsoft.NETCore.App.Ref 8.x`。 |
-| .NET 运行时 ≥ 8 | 10.0.12（本机只装了它） | `DiffcalcOracle.csproj` 设了 `RollForward=Major`：目标 `net8.0`，机器上只有更新的运行时时也能跑（用 `dotnet DiffcalcOracle.dll` 启动，`UseAppHost=false`）。 |
+| .NET SDK ≥ 10 | 10.0.404 | `2026.1117.0-lazer` 起官方各项目的目标是 `net10.0`（`pinned-b11b274d` 是 `net8.0`，用 `--tag` 回到它时 SDK 10 会从 NuGet 取 `Microsoft.NETCore.App.Ref 8.x`）。没装 SDK 的机器可用微软的 `dotnet-install` 脚本装进工作区内的目录，命令行临时把它放到 PATH 前面即可。 |
+| .NET 运行时 ≥ 10 | 随 SDK 10.0.404 | `DiffcalcOracle.csproj` 的目标是 `net10.0`，设了 `RollForward=Major`：机器上只有更新的运行时时也能跑（用 `dotnet DiffcalcOracle.dll` 启动，`UseAppHost=false`）。 |
 | Node ≥ 22.18（原生去类型） | 24.14.0 | `run.mjs` 直接 `import` 产品的 `src/mods/catalogue.ts` 与 `src/mods/challengeCatalogue.ts` 来取 mod 清单，不手抄一份。 |
 | `git`、`tar` 在 PATH 上 | Git for Windows 自带 | 导出参照树用（`git archive | tar -x`）。 |
-| 能访问 nuget.org | 经代理 | 首次还原约 2 GB（其中 `ppy.osu.Game.Resources` 250 MB，oracle 并不使用它，只是 `osu.Game` 的依赖）。 |
-| 参照树 `../ppy-osu-ref/osu`，含 tag `pinned-b11b274d` | 已有 | 用 `OW_REF_ROOT` 指向别处（目录里要有 `osu/`），`--tag` 换 tag。 |
+| 能访问 nuget.org | 经代理 | 首次还原约 2 GB（其中 `ppy.osu.Game.Resources` 2026.1112.1 约 118 MB，oracle 并不使用它，只是 `osu.Game` 的依赖）。代理断流时 NuGet 对大包不续传，重试几次后还原失败：可先用 `curl -C -` 把那几个 `.nupkg` 下到一个目录，核对 nuget.org 返回的 `Content-MD5`，再带环境变量 `RestoreAdditionalProjectSources=<该目录>` 跑（MSBuild 把环境变量当属性读，不用改 `nuget.config`）。 |
+| 参照树 `../ppy-osu-ref/osu`，含 tag `2026.1117.0-lazer` | `tools/ref/fetch-ref-trees.sh` 取 | 用 `OW_REF_ROOT` 指向别处（目录里要有 `osu/`），`--tag` 换 tag（缺省 `2026.1117.0-lazer`）。 |
 
-官方仓库根的 `global.json` 钉了 SDK 8.0.100（`rollForward: latestFeature`），**不会生效**：`dotnet` 只从当前目录向上找
+官方仓库根的 `global.json` 钉了 SDK（`2026.1117.0-lazer` 是 10.0.100，`rollForward: latestFeature`），**不会生效**：`dotnet` 只从当前目录向上找
 `global.json`，而 `run.mjs` 在 `.tmp/diffcalc-oracle/`（仓库内，仓库没有 `global.json`）里调用它。仓库路径里的 `!`（`<repo>`）实测不影响构建与运行。
 
 ## 步骤
@@ -33,13 +33,14 @@ node tools/ref/diffcalc-oracle/run.mjs --profile 22f   # 22f：只跑「带 mod 
 ```
 
 环境变量 `OW_ORACLE_NUGET_DIR`（可选）：用这个目录当 NuGet 包缓存，代替 `.tmp/diffcalc-oracle/nuget`（省磁盘：指向另一份检出里已有的缓存）。不设时行为不变。
+环境变量 `OW_ORACLE_WORK_DIR`（可选）：用这个目录代替 `.tmp/diffcalc-oracle/` 当整个工作目录（导出树、构建产物、未另设 `OW_ORACLE_NUGET_DIR` 时的 NuGet 缓存、dotnet home、临时目录、产出），`run.mjs` 同时把它作为 `-p:OracleWorkDir` 传给构建。不设时行为不变。下文的 `.tmp/diffcalc-oracle/` 都指这个工作目录。
 `--profile 22f` 与默认运行互不影响：默认运行（不带这个选项）的清单、字段、产出路径与产出字节都不变（22f 段 A2 前后各跑一遍，六个产出文件逐字节相同）。
 
 诊断（`22h-3b` 加，不改变 `run.mjs` 的任何行为；要现成的编译产物，先跑一次 `run.mjs` 或 `run.mjs --no-copy`）：
 
 ```
-dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose-osu \
-  --osu-root .tmp/diffcalc-oracle/osu-b11b274d --repo-root . --commit <sha> --tag pinned-b11b274d --sdk <ver> \
+dotnet .tmp/diffcalc-oracle/build/bin/Release/net10.0/DiffcalcOracle.dll diagnose-osu \
+  --osu-root .tmp/diffcalc-oracle/osu-078f5a22 --repo-root . --commit <sha> --tag 2026.1117.0-lazer --sdk <ver> \
   --fixture src/difficulty/osu/fixtures/diffcalc-test.osu --mods FL --out .tmp/<你的槽位>/official-fl.jsonl
 ```
 
@@ -48,14 +49,16 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 `run.mjs` 做的事，按顺序：
 
-1. `git -C $OW_REF_ROOT/osu archive pinned-b11b274d` 导出到 `.tmp/diffcalc-oracle/osu-b11b274d/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
+1. `git -C $OW_REF_ROOT/osu archive 2026.1117.0-lazer` 导出到 `.tmp/diffcalc-oracle/osu-078f5a22/`（已导出过且 `.exported-from` 标记的提交一致就复用）。
 2. `dotnet build --disable-build-servers -c Release tools/ref/diffcalc-oracle/DiffcalcOracle.csproj -p:OsuRoot=<导出目录>/`。
    **`--disable-build-servers` 必须带**：否则 MSBuild 节点复用与编译器服务会在构建后留成孤儿后台进程。不要跑 `dotnet build-server shutdown`（会同时停掉别的会话的构建服务）。
 3. 按产品的 mod 目录生成作业清单 `.tmp/diffcalc-oracle/jobs.json`。RD 不在其中（`run.mjs` 的 `SEED_DEPENDENT`）：它的种子缺省为空，官方每次处理谱面都随机抽一个，没有可复现的星级；RD 的作业在 `--profile 22f`，每个都带种子。
 4. **校准**（`DiffcalcOracle.dll calibrate`）：复算官方四份 `*DifficultyCalculatorTest` 的全部向量；任何一行超出 `CHECK_PRECISION = 0.00001`（星级）或连击不等就 **退出码 2、不写任何产出**。校准不过说明 oracle 不可信，**不要改工具去迁就**，先报告。
 5. 生成（`DiffcalcOracle.dll generate`），写进 `src/difficulty/fixtures/oracle/`。有作业失败时退出码 3、不拷贝（产出留在 `.tmp/diffcalc-oracle/out/`）。
+   **官方版本里没有的 mod 或设置：跳过，不算失败**（#158）。作业清单取自本仓的 mod 目录，本仓可能已经有官方更晚版本才加的 mod 或设置。`generate` 先逐个作业查编译进来的官方版本：目标 ruleset 的 `CreateModFromAcronym` 返回空，或作业写的设置键不在该 mod 的设置里，这个作业就不运行，写进该产出文件的 `skipped[]`（带原因），控制台打一行 `skipped:`。设置的**值**被官方 bindable 拒绝仍是失败。`difficulty.json` 头部的 `officialMods`（官方各 ruleset `CreateAllMods()` 的缩写）是 `src/difficulty/oracle.test.mts` 覆盖面检查的依据：只要求官方有的 mod 有行。
 
 耗时（本机，i9-14900HX，SDK 10.0.401）：首次（空 NuGet 缓存，含下载还原约 2 GB）构建约 67 s；`--clean` 之后重新导出 + 构建约 25 s；校准约 1.3 s；生成约 0.8 s。
+`2026.1117.0-lazer` 重跑（另一台机器，SDK 10.0.404，经代理首次还原约 20 分钟、大包断流见「前置条件」）：还原好之后构建约 6–8 s；校准约 2.1 s；生成约 3 s（973 个难度作业）。
 
 工具自己的工作目录是 `.tmp/diffcalc-oracle/`；`run.mjs` 给子进程设了 `NUGET_PACKAGES`、`NUGET_HTTP_CACHE_PATH`、`NUGET_PLUGINS_CACHE_PATH`、
 `DOTNET_CLI_HOME`、`TEMP/TMP`（都在该目录内）与 `DOTNET_CLI_TELEMETRY_OPTOUT=1`、`DOTNET_NOLOGO=1`、`DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`、`DOTNET_GENERATE_ASPNET_CERTIFICATE=false`。
@@ -74,7 +77,7 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 
 | 项 | 内容 |
 | --- | --- |
-| 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（osu 5、taiko 2、catch 1、mania 1，目录内全部 `.osu`；osu 的第 5 个 `ow-hidden-stack.osu` 是 22h-3d 自造的，见下文「自造夹具」）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
+| 夹具 | 原生：`src/difficulty/{osu,taiko,catch,mania}/fixtures/*.osu`（`2026.1117.0-lazer` 重跑时 osu 16、taiko 3、catch 4、mania 4，目录内全部 `.osu`；`ow-` 开头的是本仓自造的，见下文「自造夹具」）。转谱：`src/difficulty/osu/fixtures/diffcalc-test.osu` 分别转 taiko / catch / mania。catch 的 `playable-catch.json` 另含 `src/mods/fixtures/catch-conversion/hardrock-*.osu`（osu! 谱转 catch）。 |
 | mods（difficulty.json） | 无 mod；该 ruleset 在本仓 mod 面板上的每个 mod 单独一次（`coreModsForRuleset` + `challengeModsForRuleset`）；HR+DT、EZ+HT（四个 ruleset 都有）；HD+FL（22h-3c 加）：仅当该 ruleset 同时提供 HD 与 FL、且两者不在同一互斥组时加。HD+HR、HD+DT（22h-3d 加）：同样的条件。互斥组取 `EXCLUSION_GROUPS`（`catalogue.ts`）与 `challengeExclusionGroupsForRuleset(ruleset)`（`challengeCatalogue.ts`），`run.mjs` 的 `exclusive()` 直接查表，不按模式写死。当前 HD+FL 在 osu、taiko、catch 加，mania 的 HD/FL 互斥不加；HD+HR、HD+DT 四个 ruleset 都加。 |
 | mods（playable-*.json） | taiko：无 mod / HR / EZ / DT；catch、mania、osu：无 mod / HR / EZ；catch 的 `hardrock-*`：无 mod / HR。 |
 | 校准 | 官方 `Osu/Taiko/Catch/ManiaDifficultyCalculatorTest` 的全部 `TestCase` 行（含 DT 与 Classic）、`TestTimedExtended`；以及仓库夹具副本与官方资源的逐字节一致性核对（CRLF 归一化后的 SHA-256）。该核对的列表是显式写死的（`Calibration.cs` 的 `pairs`），只含官方来源的夹具；`ow-hidden-stack.osu` 是本仓自造的，不在列表里，也不需要在。801165 是官方的真实谱面行，只在校准里读取（取自导出目录），**不提交**。 |
@@ -175,17 +178,27 @@ dotnet .tmp/diffcalc-oracle/build/bin/Release/net8.0/DiffcalcOracle.dll diagnose
 - 9000：x = `256abc`（尾随字符）；10000：x = `0x10`；11000：x = `Infinity`；12000：y = `NaN`；13000：x 为空；14000：y = `1e400`（溢出）；
 - 15000：时间 = 2147483648（超 int.MaxValue）；16000：采样组没有冒号；
 - 17000：滑条长度 131073；18000、19000：滑条路径顶点 x = ±131073。
-- 边界与保留：3000、4000 的 x = ±131072 官方保留；20000、21000、22000 的 `" 300 "`、`"+200"`、`"1.5E2"` 官方保留（x = 300、200、150）。
+- 边界与保留：3000、4000 的 x = ±131072 官方保留（`2026.1117.0-lazer` 起再夹到 512 与 0，见下节 A10）；20000、21000、22000 的 `" 300 "`、`"+200"`、`"1.5E2"` 官方保留（x = 300、200、150）。
 
 物件数与星级由 `src/difficulty/oracle.test.mts`（22 个难度作业）与 `src/modes/oraclePlayable.test.mts`（3 个可玩作业）对照官方覆盖；解析边界的单测在 `src/beatmap/parseNumericLimits.test.mts`。拔线（08e 段一，副本）：去掉 x、y 上限、去掉滑条长度上限、去掉顶点上限、x、y 改回 `Number.parseFloat`，各自都使对应单测与 oracle 作业变红。
+
+### 自造夹具 `ow-coordinate-clamp.osu`（#10 A10）
+
+不是 ppy 的夹具，也不是社区谱面。`2026.1117.0-lazer` 起官方解析物件时先把 x、y 夹到 [0, 512]，再按格式版本决定是否 `(int)` 截断（`ConvertHitObjectParser.cs:57-62`，PR 38844 / beee8eb）；滑条路径顶点不夹，按夹过的头部取相对坐标。两份同名夹具，`//` 注释放在 `osu file format v14` 之后，同 `ow-hidden-stack.osu`：
+
+- `src/difficulty/osu/fixtures/ow-coordinate-clamp.osu`（`Mode: 0`，v14，`StackLeniency: 0.7`，AR 9）：21 个物件。x 为 -40、-120、600、900.6，y 为 -30、-200、700，x、y 同为 130000；y = 450 在 [0, 512] 内照常保留（场地只有 384 高，官方也不夹）；1188 与 1375 两个圆夹后同在 (0, 192)，相隔 187 ms，于是堆叠；滑条头 x = -60（顶点 200 不夹）、贝塞尔滑条头 x = 560（顶点 x = 600 不夹）；转盘在 (-5, -5)；最后 8 个圆在 x = -30 与 540 之间来回（夹后是 0 与 512 的满宽跳）。
+- `src/difficulty/catch/fixtures/ow-coordinate-clamp.osu`（`Mode: 2`）：catch 的水果位置直接取物件 x。20 个物件：x = -50、600、-10、700 的水果；头部 x = -40（指向 200:100）与 560（指向 300:50）的果汁流，顶点相对夹过的头部取差，路径方向因此改变；香蕉雨；8 个在 x = -30 与 540 之间来回的水果；最后 4 个水果 x = -40、10、560、300，相隔 900 ms，开 HR 时偏移的状态按夹过的 0 与 512 走（同 `src/modes/catch/convert.test.mts` 的 A10 用例）。- mania 没有单独的夹具：官方 mania 转谱取列时自己就把 `floor(x / (512 / 列数))` 夹在 `[0, 列数 - 1]`，x 的夹取不改变列。
+
+判别力（拔线：副本里去掉 `officialParseHitObjectCoordinate` 的夹取）：`parseNumericLimits.test.mts` 的 3 个 A10 单测红；`oracle.test.mts` 里 osu 夹具的全部 32 个星级行、catch 夹具的全部 27 个星级行红（另有 `ow-old-stack-v5/v6.osu`、`ow-parse-limits.osu` 的行，这三份 ppy 之外的夹具本来就有越界坐标）；`oraclePlayable.test.mts` 里两份夹具的 nomod / HR / EZ 作业与 ppy 的 `hardrock-offscreen-x.osu [HR]` 红。
 
 ## 产出字段
 
 所有产出文件的头部一致：
 
 - `schema`：`diffcalc-oracle/1`。
-- `generator`：`tool`、`officialRepository`、`officialTag`、`officialCommit`（完整 SHA）、`osuFrameworkAssembly`（`ppy.osu.Framework` 程序集的信息版本，`2026.629.0+<framework commit>`）、`dotnetSdk`、`dotnetRuntime`（实际运行时）、`targetFramework`、`numberEncoding`。
+- `generator`：`tool`、`officialRepository`、`officialTag`、`officialCommit`（完整 SHA）、`osuFrameworkAssembly`（`ppy.osu.Framework` 程序集的信息版本，`2026.1117.0+<framework commit>`；`pinned-b11b274d` 时是 `2026.629.0+…`）、`dotnetSdk`、`dotnetRuntime`（实际运行时）、`targetFramework`、`numberEncoding`。
 - `fixtures`：本文件用到的每个夹具的 `仓库相对路径 → SHA-256`（CRLF 归一化为 LF 后算，不受 `autocrlf` 影响）。
+- `skipped`：因官方版本没有某个 mod 或设置而跳过的作业（`fixture`、`sourceRuleset`、`targetRuleset`、`mods`、`reason`），见「步骤」第 5 条；通常为空数组。`difficulty.json` 另有 `officialMods`（每个 ruleset 的官方 mod 缩写，按字母序）。
 - **没有时间戳**：同一台机器同一输入两次运行逐字节相同。`dotnetSdk` / `dotnetRuntime` 随机器而异。
 
 数值编码：`double` 写成能无损还原为 float64 的最短十进制；C# `float`（位置、CS/AR/OD/HP、X 等）写成能无损还原为 float32 的最短十进制——读入后**再套一次 `Math.fround`** 才是官方的值；非有限数写成字符串 `"NaN"` / `"Infinity"` / `"-Infinity"`。
@@ -229,9 +242,9 @@ mod 记录：`{"acronym": "DT", "settings": {…}}`，`settings` 是该 mod **�
 - osu!（ppy/osu）与 osu-framework 是 **MIT**。本目录不含官方源码，运行时只读导出副本。
 - 还原到的 NuGet 包**只用于开发机上的本工具**，在 `.tmp/diffcalc-oracle/nuget/`（gitignored）里；**不得进入 `vite build` 产物**
   （产品不引用 `tools/`、`.tmp/` 与 `src/difficulty/fixtures/oracle/*.json`：`src/` 里没有 `import.meta.glob`，也没有任何模块导入这些 JSON）。
-- 依赖图共 228 个包（`project.assets.json`），按声明的许可证：MIT 107、旧式 Microsoft .NET 库许可证链接（`go.microsoft.com/fwlink/?LinkId=329770`，4.3.0 年代的 `System.*`/`runtime.*` 包）83、Apache-2.0 8（`DiffPlex`、`Realm`、`SQLitePCLRaw.*`、`Microsoft.Extensions.ObjectPool`、`Remotion.Linq` 等）、BSD-2-Clause 1（`Markdig`）、其余为 `file:` / `url:` 形式的各家许可证（ppy 的 `Veldrid`/`ManagedBass`/`managed-midi` 分支、`SixLabors.ImageSharp`、`MongoDB.Bson`、`StbiSharp` 等）。
+- 依赖图（`2026.1117.0-lazer`，`net10.0`）共 136 个包（`project.assets.json`），按 `.nuspec` 声明的许可证：MIT 100、`file:` 形式 11（`FFmpeg.AutoGen`、`Fody`、`MongoDB.Bson`、ppy 的 `ManagedBass` 分支、`SharpFNT` 等）、`url:` 形式 7（ppy 的 `Veldrid`/`managed-midi` 分支、`ppy.osu.Game.Resources`、`Remotion.Linq`）、Apache-2.0 6（`DiffPlex`、`Realm`、`SQLitePCLRaw.*`）、没有声明 4（`HidSharpCore`、`ppy.osuTK.NS20`、`ppy.SDL2-CS`、`ppy.Vk`）、旧式 Microsoft .NET 库许可证链接（`go.microsoft.com/fwlink/?LinkId=329770`）2、BSD-2-Clause 1（`Markdig`）、LGPL 5（下一条）。`pinned-b11b274d`（`net8.0`）时是 228 个包，多出的主要是 4.3.0 年代的 `System.*`/`runtime.*` 包。
 - **LGPL（本仓 `CLAUDE.md` 的 copyleft 禁令点名的类别）出现在依赖图里**：`OpenTabletDriver`、`OpenTabletDriver.Configurations`、`OpenTabletDriver.Native`、`OpenTabletDriver.Plugin`（0.6.7，LGPL-3.0-or-later，经 `ppy.osu.Framework` 传入）和 `TagLibSharp` 2.3.0（LGPL-2.1-only，`osu.Game` 直接依赖）。它们只链接进这个开发机工具，不是产品依赖；**永远不要把它们、或 `.tmp/diffcalc-oracle/` 下的任何文件复制进 `src/`、`public/` 或构建产物**。
-- **`ppy.osu.Game.Resources` 2026.710.0 不是 MIT**（官方 osu-resources 的许可，见 `CLAUDE.md` 「素材版权边界」）：它只是 `osu.Game` 的依赖，被还原到缓存里，oracle 不读取其中任何资源；同样不得进入仓库或产物。
+- **`ppy.osu.Game.Resources`（`2026.1117.0-lazer` 时 2026.1112.1，`pinned-b11b274d` 时 2026.710.0）不是 MIT**（官方 osu-resources 的许可，见 `CLAUDE.md` 「素材版权边界」）：它只是 `osu.Game` 的依赖，被还原到缓存里，oracle 不读取其中任何资源；同样不得进入仓库或产物。
 - 完整的逐包清单可在构建后用 `.tmp/diffcalc-oracle/build/obj/project.assets.json` 与各包的 `.nuspec`（`.tmp/diffcalc-oracle/nuget/<id>/<version>/`）生成。
 
 ## 文件

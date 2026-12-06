@@ -125,6 +125,8 @@ export default {
   'settings.search.terms.osu_snaking_in': '滑条|蛇形',
   'settings.search.item.osu_snaking_out': '滑条蛇形收尾',
   'settings.search.terms.osu_snaking_out': '滑条|蛇形',
+  'settings.search.item.osu_hit_animations': '命中动画',
+  'settings.search.terms.osu_hit_animations': '命中|动画|圆圈',
   'settings.search.item.osu_cursor_trail': '光标拖尾',
   'settings.search.terms.osu_cursor_trail': '光标|拖尾',
   'settings.search.item.osu_cursor_ripples': '光标涟漪',

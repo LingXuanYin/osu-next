@@ -1,18 +1,20 @@
 #!/usr/bin/env node
-// 离线渠道构建（小红书小工具、Reddit Devvit）的内置谱面生成器。
+// 渠道构建（小红书小工具、Reddit Devvit）的内置谱面生成器。
 //
-// 输入：OutFox Serenity Volume 1.5 的《Umi's Secret (Chiptune Mix)》歌曲目录（.ssc / .tja / .opus / bg.png / credits.txt），
-//   来源 https://github.com/TeamRizu/OutFox-Serenity ，钉在提交 e92f5439。不给目录时自动下载到 `.tmp/channel-src/`。
-// 输出：`.tmp/channel-bundled/` 下的 `umi-audio.mp3`（重编码的音频）与 `umi-charts.osz`（不含音频的谱面包：全部 .osu + 背景图）。
-//   本仓不提交谱面与音频（CLAUDE.md「素材版权边界」），所以产物在 .tmp 里、由 `npm run build:rednote` 先生成。
+// 输入：OutFox Serenity Volume 2.5 的《Halcyon》歌曲目录（.ssc / .tja / .opus / background.jpg / license.txt），
+//   来源 https://github.com/TeamRizu/OutFox-Serenity ，钉在提交 e92f5439。不给目录时自动下载到 `.tmp/channel-src-halcyon/`。
+// 输出：`.tmp/channel-bundled/` 下的 `bundled-audio.mp3`（重编码的音频）与 `bundled-charts.osz`（不含音频的谱面包：全部 .osu + 背景图）。
+//   本仓不提交谱面与音频（CLAUDE.md「素材版权边界」），所以产物在 .tmp 里、由 `npm run build:rednote|build:devvit` 先生成。
 //   运行时把两者拼回一个完整的 .osz 走正常导入（见 src/channel/bundledBeatmap.ts）。
 //
-// 谱面来源与授权：
-//   - 音乐：Umi's Secret (Chiptune Mix) by ペコネコ (Pekoneko)，CC BY-SA 3.0。本包内为截取不变、重编码为 mp3 的版本。
-//   - 背景：artwork by Trinitroid，CC BY-SA 4.0，本包内缩小为 960×540 的 jpg。
-//   - mania 谱：原 .ssc 谱面（-YOSEFU- / Daniel Rotwind / Kawafumi），CC BY 4.0（OutFox Serenity 谱面统一授权），本脚本转成 .osu。
-//   - taiko 谱：原 .tja 谱面（yokoyoko*27），同上，转成 .osu。
-//   - osu!standard / osu!catch 谱：本脚本按 mania 谱的打点时间自动排布生成（改编自上述 CC BY 4.0 谱面）。
+// 谱面来源与授权（歌曲目录里的 license.txt 与 OutFox Serenity 贡献指南）：
+//   - 音乐：Halcyon © 2022 Akako Hinami，CC BY-SA 4.0。本包内为截取不变、重编码为 mp3 的版本。
+//   - 背景：Graphics by Lirodon，CC BY-SA 4.0，本包内缩小为 960×540 的 jpg。
+//   - mania 谱：原 .ssc 谱面（4 键：Rippy Ripster、Daniel Rotwind；8 键 dance-double：Marukomuru、PCBoyGames），
+//     OutFox Serenity 谱面统一 CC BY 4.0，本脚本转成 .osu。
+//   - taiko 谱：原 .tja 谱面（OpenTaiko Team (bol)），同上，转成 .osu。
+//   - osu!standard / osu!catch 谱：本脚本按上述 mania 谱的打点时间自动排布生成（改编自上述谱面）。
+//   - 同步：.ssc 与 .tja 各按原谱的 OFFSET；2026-12-06 用起音检测对过音频，两者偏差都在 ±15 ms 内，不做调整。
 //
 // 用法：node tools/channels/make-bundled-beatmap.mjs [歌曲目录]
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
@@ -23,8 +25,8 @@ import { zipSync, strToU8 } from 'fflate'
 const repoRoot = resolve(import.meta.dirname, '../..')
 const outDir = join(repoRoot, '.tmp/channel-bundled')
 const UPSTREAM =
-  "https://raw.githubusercontent.com/TeamRizu/OutFox-Serenity/e92f5439f563285dbf26399a88d4b2ada5c46247/OutFox%20Serenity%20Volume%201.5/Pekoneko%20-%20Umi's%20Secret%20(Chiptune%20Mix)/"
-const SOURCES = { 'umi.ssc': "Umi's%20Secret.ssc", 'umi.tja': "Umi's%20Secret.tja", 'umi.opus': "Umi's%20Secret.opus", 'bg.png': "Umi's%20Secret-bg.png", 'credits.txt': 'credits.txt' }
+  'https://raw.githubusercontent.com/TeamRizu/OutFox-Serenity/e92f5439f563285dbf26399a88d4b2ada5c46247/OutFox%20Serenity%20Volume%202.5/Akako%20Hinami%20-%20Halcyon/'
+const SOURCES = { 'Halcyon.ssc': 'Halcyon.ssc', 'Halcyon.tja': 'Halcyon.tja', 'Halcyon.opus': 'Halcyon.opus', 'background.jpg': 'background.jpg', 'license.txt': 'license.txt' }
 
 function ensureSources(dir) {
   mkdirSync(dir, { recursive: true })
@@ -35,13 +37,13 @@ function ensureSources(dir) {
   }
   return dir
 }
-const srcDir = process.argv[2] ? resolve(process.argv[2]) : ensureSources(join(repoRoot, '.tmp/channel-src'))
+const srcDir = process.argv[2] ? resolve(process.argv[2]) : ensureSources(join(repoRoot, '.tmp/channel-src-halcyon'))
 const AUDIO = 'audio.mp3'
 const BG = 'bg.jpg'
-const PREVIEW_MS = 48523
+const PREVIEW_MS = 48000 // .ssc 的 SAMPLESTART
 
 // ---------- 时间轴（.ssc 全曲共用一份 BPM 表；.tja 自带 BPM 与小节） ----------
-const ssc = readFileSync(join(srcDir, 'umi.ssc'), 'utf8')
+const ssc = readFileSync(join(srcDir, 'Halcyon.ssc'), 'utf8').replace(/^\uFEFF/, '')
 const tag = (text, name) => {
   const m = new RegExp(`#${name}:([^;]*);`).exec(text)
   return m ? m[1].trim() : ''
@@ -131,7 +133,7 @@ function sscNotes(noteData, keys) {
 
 // ---------- .tja 谱面 ----------
 function parseTja() {
-  const text = readFileSync(join(srcDir, 'umi.tja'), 'utf8').replace(/^﻿/, '')
+  const text = readFileSync(join(srcDir, 'Halcyon.tja'), 'utf8').replace(/^﻿/, '')
   const header = (name) => (new RegExp(`^${name}:(.*)$`, 'm').exec(text) ?? [])[1]?.trim()
   const startBpm = Number(header('BPM'))
   const startMs = -Number(header('OFFSET')) * 1000
@@ -142,7 +144,7 @@ function parseTja() {
     const level = Number((/^LEVEL:(.*)$/m.exec(block) ?? [])[1])
     const designer = (/^NOTESDESIGNER\d:(.*)$/m.exec(block) ?? [])[1]?.trim() || header('MAKER')
     const body = block.split('#START')[1].split('#END')[0]
-    course = { name, level, designer, notes: [], kiai: [] }
+    course = { name, level, designer, startMs, startBpm, notes: [], kiai: [] }
     let bpm = startBpm
     let measureBeats = 4
     let t = startMs
@@ -218,14 +220,14 @@ function osuFile({ mode, version, creator, difficulty, timing, objects, extraTag
     'TimelineZoom: 1',
     '',
     '[Metadata]',
-    "Title:Umi's Secret (Chiptune Mix)",
-    "TitleUnicode:Umi's Secret (Chiptune Mix)",
-    'Artist:Pekoneko',
-    'ArtistUnicode:ペコネコ',
+    'Title:Halcyon',
+    'TitleUnicode:Halcyon',
+    'Artist:Akako Hinami',
+    'ArtistUnicode:Akako Hinami',
     `Creator:${creator}`,
     `Version:${version}`,
-    'Source:OutFox Serenity Volume 1.5',
-    `Tags:outfox serenity chiptune cc-by-sa trinitroid ${extraTags}`.trim(),
+    'Source:OutFox Serenity Volume 2.5',
+    `Tags:outfox serenity happy hardcore funkot cc-by-sa lirodon ${extraTags}`.trim(),
     'BeatmapID:0',
     'BeatmapSetID:-1',
     '',
@@ -261,22 +263,23 @@ const r = Math.round
 const files = {}
 const safe = (s) => s.replace(/[^A-Za-z0-9 ()\-]/g, '').trim()
 const addOsu = (spec) => {
-  files[`Pekoneko - Umi's Secret (Chiptune Mix) (${safe(spec.creator)}) [${safe(spec.version)}].osu`] = strToU8(osuFile(spec))
+  files[`Akako Hinami - Halcyon (${safe(spec.creator)}) [${safe(spec.version)}].osu`] = strToU8(osuFile(spec))
 }
 
-// mania：4K（dance-single）、6K（bm-single5：5 键 + 皿）、8K（bm-single7：7 键 + 皿）。
-const KEYS = { 'dance-single': 4, 'bm-single5': 6, 'bm-single7': 8 }
-const ODS = { Beginner: 5, Easy: 6, Medium: 7, Hard: 8, Challenge: 8.5 }
+// mania：4K（dance-single）、8K（dance-double，两块 4 向踏板）。
+const KEYS = { 'dance-single': 4, 'dance-double': 8 }
+const ODS = { Beginner: 5, Easy: 6, Medium: 7, Hard: 8, Challenge: 8.5, Edit: 5 }
 const charts = parseSscCharts().filter((c) => c.stepsType in KEYS)
 const maniaByKey = {}
 for (const c of charts) {
   const keys = KEYS[c.stepsType]
   const notes = sscNotes(c.notes, keys)
-  ;(maniaByKey[`${keys}:${c.difficulty}`] = notes), (notes.credit = c.credit)
-  const label = c.chartName && !/^BeMu5/.test(c.chartName) ? ` ${c.chartName}` : ''
+  ;(maniaByKey[`${keys}:${c.difficulty}:${c.meter}`] = notes), (notes.credit = c.credit)
+  // 谱面名与作者同名时不重复；同一档难度有两张（8K Easy 8 / 9）时靠等级区分。
+  const label = c.chartName && c.chartName !== c.credit ? ` ${c.chartName}` : ''
   addOsu({
     mode: 3,
-    version: `${keys}K ${c.difficulty}${label} (${c.credit})`,
+    version: `${keys}K ${c.difficulty} Lv.${c.meter}${label} (${c.credit})`,
     creator: c.credit,
     difficulty: { hp: 7, cs: keys, od: ODS[c.difficulty] ?? 7, ar: 5, sm: 1.4 },
     timing: sscTimingPoints(),
@@ -292,8 +295,8 @@ for (const c of charts) {
 
 // taiko：.tja 原谱。
 for (const c of parseTja()) {
-  const bl0 = 60000 / 150.65
-  const timing = [...sscTimingPoints()]
+  // 红线照 .tja 自己的起点与 BPM（与 .ssc 的 OFFSET 差约 17 ms，各按原谱）。
+  const timing = [`${r(c.startMs)},${(60000 / c.startBpm).toFixed(12)},4,2,1,60,1,0`]
   for (const k of c.kiai) timing.push(`${r(k.ms)},-100,4,2,1,60,0,${k.on ? 1 : 0}`)
   timing.sort((a, b) => Number(a.split(',')[0]) - Number(b.split(',')[0]) || (a.split(',')[6] === '1' ? -1 : 1))
   const objects = c.notes.map((n) => {
@@ -305,7 +308,6 @@ for (const c of parseTja()) {
     const hs = { 1: 0, 2: 8, 3: 4, 4: 12 }[n.kind]
     return `256,192,${r(n.ms)},1,${hs},0:0:0:0:`
   })
-  void bl0
   addOsu({
     mode: 1,
     version: `Taiko ${c.name} (${c.designer})`,
@@ -387,13 +389,16 @@ function generateStd(notes, { sm, spacing }) {
   return objects
 }
 
+// 打点来源：4K Beginner（81 拍）→ Easy；8K Easy Lv.8 → Normal；8K Medium → Hard；4K Hard → Insane（200 BPM，约 7 个 / 秒）。
 const STD = [
-  { from: '4:Easy', version: 'Normal', diff: { hp: 4, cs: 3.5, od: 4, ar: 5, sm: 1.2 }, spacing: 110 },
-  { from: '4:Medium', version: 'Hard', diff: { hp: 5, cs: 4, od: 6, ar: 7.5, sm: 1.4 }, spacing: 120 },
-  { from: '4:Hard', version: 'Insane', diff: { hp: 6, cs: 4, od: 8, ar: 9, sm: 1.6 }, spacing: 130 },
+  { from: '4:Beginner:3', version: 'Easy', diff: { hp: 3, cs: 3, od: 3, ar: 4, sm: 1.0 }, spacing: 100 },
+  { from: '8:Easy:8', version: 'Normal', diff: { hp: 4, cs: 3.5, od: 4, ar: 6, sm: 1.2 }, spacing: 110 },
+  { from: '8:Medium:15', version: 'Hard', diff: { hp: 5, cs: 4, od: 6, ar: 8, sm: 1.4 }, spacing: 120 },
+  { from: '4:Hard:18', version: 'Insane', diff: { hp: 6, cs: 4, od: 8, ar: 9.3, sm: 1.6 }, spacing: 130 },
 ]
 for (const s of STD) {
   const src = maniaByKey[s.from]
+  if (!src) throw new Error(`no source chart ${s.from}; have ${Object.keys(maniaByKey).join(', ')}`)
   const objects = generateStd(src, { sm: s.diff.sm, spacing: s.spacing })
   const credit = src.credit
   addOsu({
@@ -420,26 +425,27 @@ for (const s of STD) {
 mkdirSync(outDir, { recursive: true })
 const work = mkdtempSync(join(outDir, 'work-'))
 try {
-  const audioOut = join(outDir, 'umi-audio.mp3')
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(srcDir, 'umi.opus'), '-map_metadata', '-1', '-ac', '2', '-ar', '44100', '-b:a', '80k', audioOut])
+  const audioOut = join(outDir, 'bundled-audio.mp3')
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(srcDir, 'Halcyon.opus'), '-map_metadata', '-1', '-ac', '2', '-ar', '44100', '-b:a', '80k', audioOut])
   const bgPath = join(work, BG)
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(srcDir, 'bg.png'), '-vf', 'scale=960:540', '-q:v', '5', bgPath])
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', join(srcDir, 'background.jpg'), '-vf', 'scale=960:540', '-q:v', '5', bgPath])
   files[BG] = readFileSync(bgPath)
   files['CREDITS.txt'] = strToU8(
     [
-      "Umi's Secret (Chiptune Mix) — ペコネコ (Pekoneko). Music licensed under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). Re-encoded to MP3.",
-      'Background artwork by Trinitroid, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Downscaled.',
-      'Charts from OutFox Serenity Volume 1.5 (https://github.com/TeamRizu/OutFox-Serenity), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):',
-      '  mania charts by -YOSEFU-, Daniel Rotwind, Kawafumi; taiko charts by yokoyoko*27. Converted to the .osu format.',
+      'Halcyon (c) 2022 by Akako Hinami, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Re-encoded to MP3.',
+      '  Akako Hinami: https://akakohinami-jp.bandcamp.com/ , https://twitter.com/AkakoHinami',
+      'Graphics by Lirodon, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Downscaled.',
+      'Charts from OutFox Serenity Volume 2.5 (https://github.com/TeamRizu/OutFox-Serenity), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):',
+      '  mania charts by Rippy Ripster, Daniel Rotwind, Marukomuru and PCBoyGames; taiko charts by OpenTaiko Team (bol). Converted to the .osu format.',
       '  osu!standard and osu!catch difficulties were generated from the timing of those charts by su!webo.',
       '',
     ].join('\n'),
   )
   const osz = zipSync(files, { level: 9 })
-  writeFileSync(join(outDir, 'umi-charts.osz'), osz)
+  writeFileSync(join(outDir, 'bundled-charts.osz'), osz)
   const audioSize = readFileSync(audioOut).length
   console.log(`difficulties: ${Object.keys(files).filter((f) => f.endsWith('.osu')).length}`)
-  console.log(`umi-charts.osz: ${osz.length} bytes; umi-audio.mp3: ${audioSize} bytes`)
+  console.log(`bundled-charts.osz: ${osz.length} bytes; bundled-audio.mp3: ${audioSize} bytes`)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

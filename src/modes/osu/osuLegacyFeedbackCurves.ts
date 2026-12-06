@@ -45,11 +45,12 @@ export interface LegacyHitCircleState {
  * 数字按皮肤 `Version`（`:177-179` `legacyVersion > 1.0m`；皮肤链不答版本时 `null > 1.0m` 为假，走旧版那一支，调用方传 `undefined`）：
  * 大于 1.0 只淡出 60 ms，不缩放；否则与圆一起 240 ms 淡出并放大到 1.4（`:183-186`）。
  */
-export function writeLegacyHitCircle(out: LegacyHitCircleState, hitMs: number, version: number | undefined, tMs: number): void {
+export function writeLegacyHitCircle(out: LegacyHitCircleState, hitMs: number, version: number | undefined, tMs: number, hitAnimations = true): void {
   out.bodyAlpha = tweenValue(1, 0, hitMs, LEGACY_HIT_FADE_MS, Easing.None, tMs)
   out.bodyScale = tweenValue(1, LEGACY_HIT_SCALE, hitMs, LEGACY_HIT_FADE_MS, Easing.Out, tMs)
   if (version !== undefined && version > 1.0) {
-    out.numberAlpha = tweenValue(1, 0, hitMs, LEGACY_NUMBER_SHORT_FADE_MS, Easing.None, tMs)
+    // 设置「打击动画」关时这一段被绕过（e643ee3 `LegacyMainCirclePiece.cs:177-190`，#10 A4）：数字这一层不动，只随整个圆圈的 60 ms 淡出一起消失。
+    out.numberAlpha = hitAnimations ? tweenValue(1, 0, hitMs, LEGACY_NUMBER_SHORT_FADE_MS, Easing.None, tMs) : 1
     out.numberScale = 1
   } else {
     out.numberAlpha = out.bodyAlpha
@@ -57,9 +58,9 @@ export function writeLegacyHitCircle(out: LegacyHitCircleState, hitMs: number, v
   }
 }
 
-export function legacyHitCircleAt(hitMs: number, version: number | undefined, tMs: number): LegacyHitCircleState {
+export function legacyHitCircleAt(hitMs: number, version: number | undefined, tMs: number, hitAnimations = true): LegacyHitCircleState {
   const out: LegacyHitCircleState = { bodyAlpha: 1, bodyScale: 1, numberAlpha: 1, numberScale: 1 }
-  writeLegacyHitCircle(out, hitMs, version, tMs)
+  writeLegacyHitCircle(out, hitMs, version, tMs, hitAnimations)
   return out
 }
 

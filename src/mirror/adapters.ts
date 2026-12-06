@@ -13,6 +13,7 @@
 import type { RulesetId } from '../beatmap/types.ts'
 import type { ListingCard, ListingCategory, ListingDifficulty, ListingQuery, ListingStatus, MirrorId, SearchSourceId } from './types.ts'
 import { MirrorError } from './types.ts'
+import { channelUrl } from '../channel/platform.ts'
 
 export interface MirrorCapabilities {
   /** 有专门的无视频下载地址。 */
@@ -80,7 +81,7 @@ export const officialPreviewUrl = (setId: number): string => `https://b.ppy.sh/p
 
 /** #122 封面回退：官方封面加载失败时换 osu.direct 按集合号给的背景图（`/api/media/background/set/<id>`，2026-12-05 实测：带跨站 Referer 照常返回 `image/jpeg`，不存在的集合 404）。
  *  地址只由我们按集合号拼，不从镜像响应里取。 */
-export const fallbackCoverUrl = (setId: number): string => `https://osu.direct/api/media/background/set/${setId}`
+export const fallbackCoverUrl = (setId: number): string => channelUrl(`https://osu.direct/api/media/background/set/${setId}`)
 
 /** #122：一张卡片下一个该试的封面地址。先官方（卡片上的 `coverUrl`，空串跳过），再回退地址；`failed` 是已经加载失败的地址。
  *  两个都失败返回 `null`（显示无封面的样子）：每个封面最多两次请求，不循环、不定时重试。 */
@@ -131,8 +132,9 @@ export function parseV2Set(raw: unknown): ListingCard | null {
     status: statusOf(raw.ranked, raw.status),
     hasVideo: typeof raw.video === 'boolean' ? raw.video : null,
     difficulties,
-    coverUrl: trustedMediaUrl(covers.card, 'assets.ppy.sh', officialCoverUrl(setId)),
-    previewUrl: trustedMediaUrl(raw.preview_url, 'b.ppy.sh', officialPreviewUrl(setId)),
+    // 渠道要服务端代理时，进 `<img>` / `<audio>` 的地址也改走代理（`channelUrl`，网页版原样）。
+    coverUrl: channelUrl(trustedMediaUrl(covers.card, 'assets.ppy.sh', officialCoverUrl(setId))),
+    previewUrl: channelUrl(trustedMediaUrl(raw.preview_url, 'b.ppy.sh', officialPreviewUrl(setId))),
   }
 }
 
@@ -197,8 +199,8 @@ function parseSayobotSearch(json: unknown): ListingCard[] {
       status: statusOf(raw.approved, undefined),
       hasVideo: null,
       difficulties: null,
-      coverUrl: officialCoverUrl(raw.sid),
-      previewUrl: officialPreviewUrl(raw.sid),
+      coverUrl: channelUrl(officialCoverUrl(raw.sid)),
+      previewUrl: channelUrl(officialPreviewUrl(raw.sid)),
     })
   }
   return cards

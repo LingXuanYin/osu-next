@@ -19,6 +19,7 @@ export const SettingsScreenStrings = {
   frameLimitNote: msg('settings.screen.frame_limit_note', 'In a browser the frame rate follows the display refresh rate; this setting does not change it.'),
   taikoHitAnimationsTooltip: msg('settings.screen.taiko_hit_animations_tooltip', 'When on, hit notes fly off the screen; when off, they disappear immediately'),
   taikoRateAdjustedTooltip: msg('settings.screen.taiko_rate_adjusted_tooltip', 'Hits will fly faster or slower when beatmap rate is adjusted via mods.'),
+  osuHitAnimationsTooltip: msg('settings.screen.osu_hit_animations_tooltip', 'When enabled, hit circles will play an animation when hit. When disabled, they will disappear almost immediately.'),
 
   // ---- 输入 > 快捷键与游玩键位、改键子面板的页眉（官方 `BindingSettingsStrings.ChangeBindingsButton`、`InputSettingsStrings.KeyBindingPanelHeader` / `KeyBindingPanelDescription`） ----
   configureTooltip: msg('settings.screen.configure_tooltip', 'change global shortcut keys and gameplay bindings'),

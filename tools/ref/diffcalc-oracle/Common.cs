@@ -22,6 +22,7 @@ using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Osu;
 using osu.Game.Rulesets.Taiko;
+using osu.Game.Scoring; // APIMod.ToMod is an extension (ConfiguredModExtensions) from 2026.1117.0-lazer on
 using osu.Game.Tests.Beatmaps;
 
 namespace DiffcalcOracle;

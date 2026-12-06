@@ -14,8 +14,9 @@ import { audioManager } from './audio/AudioManager.ts'
 import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.ts'
 import { BOOT_PRECOMPILE_RECORD, bootPrecompileNeeded } from './boot/bootPrecompile.ts'
 import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPrecompileInPage.ts'
-import { IS_OFFLINE_CHANNEL } from './channel/platform.ts'
+import { CHANNEL_CAPS } from './channel/platform.ts'
 import { seedBundledBeatmaps } from './channel/bundledBeatmap.ts'
+import { isDiscordActivity, startDiscordActivity } from './channel/discord.ts'
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -82,12 +83,17 @@ const rendererReady = bootPrecompile.then((p) => p?.painted).then(() => whenBoot
   return linked
 })
 
-// 离线渠道（小红书、Reddit Devvit）：谱面库只在内存里，挂载之前先把内置谱面导入（见 `channel/bundledBeatmap.ts`）。导入失败照样挂载，选歌页为空。
-const bundledReady = IS_OFFLINE_CHANNEL
+// 渠道构建（小红书、Reddit Devvit）：挂载之前先把内置谱面导入（见 `channel/bundledBeatmap.ts`）。导入失败照样挂载。
+const bundledReady = CHANNEL_CAPS.bundledBeatmap
   ? settingsLoaded.then(() => seedBundledBeatmaps()).catch((err: unknown) => console.error('[channel] bundled beatmap import failed:', err))
   : null
 
-void Promise.all([settingsLoaded, rendererReady, bundledReady])
+// Discord Activity（`channel/discord.ts`）：在第一个请求之前把第三方请求改写到 Discord 代理；只在本应用的 discordsays.com 主机上加载 SDK。
+const discordReady = isDiscordActivity()
+  ? startDiscordActivity().catch((err: unknown) => console.error('[discord] activity setup failed:', err))
+  : null
+
+void Promise.all([settingsLoaded, rendererReady, bundledReady, discordReady])
   .finally(async () => {
     // #76：语言已是韩文时先等谚文字面（字体是 `font-display: block`，不等的话第一屏文字空白）；有上限，不会卡死启动。
     await preloadCurrentLanguageFonts()

@@ -1,7 +1,7 @@
 # 渠道构建（小红书小工具、Reddit Devvit）
 
 `channels/integration` 在同一份游戏代码上加了几个离线渠道的构建目标，各渠道分支（`rednote`、`channel/*`）从它派生。
-运行期开关在 `src/channel/platform.ts`（`CHANNEL`、`IS_OFFLINE_CHANNEL`、`CAN_PICK_FILES`），构建期差异在 `vite.config.ts` 的渠道模式里。
+运行期开关在 `src/channel/platform.ts`（`CHANNEL` 与按渠道逐项填写的能力表 `CHANNEL_CAPS`：谱面列表、服务端代理、漫游、账号、文件选择、IndexedDB、宿主存储、内置谱面、blob 媒体、首次运行向导），构建期差异在 `vite.config.ts` 的渠道模式里。
 
 ## 构建
 
@@ -11,7 +11,7 @@ npm run build:devvit     # 生成内置谱面 → vite build --mode devvit → d
 ```
 
 产物 `dist-<渠道>/`、`dist-rednote.zip` 都不进 git，交付一律先发 GitHub Release。
-第一次构建会从 OutFox Serenity 仓库下载内置谱面的原始素材到 `.tmp/channel-src/`（要能访问 GitHub），需要本机有 `ffmpeg`。
+第一次构建会从 OutFox Serenity 仓库下载内置谱面（《Halcyon》，Akako Hinami）的原始素材到 `.tmp/channel-src-halcyon/`（要能访问 GitHub），需要本机有 `ffmpeg`。
 
 ## 与网页版的差异
 

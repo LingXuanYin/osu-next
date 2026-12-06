@@ -7,6 +7,8 @@
 // src/mods/fixtures/oracle-22f/ (built in .tmp/diffcalc-oracle/out-22f/). Without the option nothing below changes.
 // OW_ORACLE_NUGET_DIR (env): use that directory as the NuGet package cache instead of .tmp/diffcalc-oracle/nuget (disk-saving: point it at
 // another checkout's cache). Unset, nothing changes.
+// OW_ORACLE_WORK_DIR (env): use that directory instead of .tmp/diffcalc-oracle as the tool's whole work directory (exported tree, build
+// output, NuGet cache unless OW_ORACLE_NUGET_DIR is set, dotnet home, temp, outputs). Unset, nothing changes.
 //
 // 1. exports the pinned ppy/osu tree once (`git archive`, never a checkout) into
 //    .tmp/diffcalc-oracle/osu-<shortsha>/ ;
@@ -32,7 +34,7 @@ const option = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback
 }
 
-const TAG = option('--tag', 'pinned-b11b274d')
+const TAG = option('--tag', '2026.1117.0-lazer')
 const PROFILE = option('--profile', null)
 if (PROFILE !== null && PROFILE !== '22f') {
   console.error(`[oracle] unknown --profile ${PROFILE} (only 22f)`)
@@ -40,7 +42,7 @@ if (PROFILE !== null && PROFILE !== '22f') {
 }
 const refRoot = resolve(process.env.OW_REF_ROOT ?? join(repoRoot, '..', 'ppy-osu-ref'))
 const refOsu = join(refRoot, 'osu')
-const work = join(repoRoot, '.tmp', 'diffcalc-oracle')
+const work = process.env.OW_ORACLE_WORK_DIR ? resolve(process.env.OW_ORACLE_WORK_DIR) : join(repoRoot, '.tmp', 'diffcalc-oracle')
 const outDirRepo = PROFILE === '22f' ? join(repoRoot, 'src', 'mods', 'fixtures', 'oracle-22f') : join(repoRoot, 'src', 'difficulty', 'fixtures', 'oracle')
 const outDirWork = PROFILE === '22f' ? join(work, 'out-22f') : join(work, 'out')
 const csproj = join(here, 'DiffcalcOracle.csproj')
@@ -131,6 +133,8 @@ const buildStatus = run('dotnet', [
   '-c', 'Release',
   '--disable-build-servers', // no MSBuild node reuse / compiler server left running afterwards
   `-p:OsuRoot=${exported}${process.platform === 'win32' ? '\\' : '/'}`,
+  // Directory.Build.props puts this tool's obj/ and bin/ under OracleWorkDir; keep it in step with `work` (OW_ORACLE_WORK_DIR).
+  `-p:OracleWorkDir=${work}${process.platform === 'win32' ? '\\' : '/'}`,
   '-nologo', '-v:minimal',
 ])
 if (buildStatus !== 0) {
@@ -138,7 +142,7 @@ if (buildStatus !== 0) {
   process.exit(buildStatus)
 }
 stamp('build done', t1)
-const dll = join(work, 'build', 'bin', 'Release', 'net8.0', 'DiffcalcOracle.dll')
+const dll = join(work, 'build', 'bin', 'Release', 'net10.0', 'DiffcalcOracle.dll')
 const common = ['--osu-root', exported, '--repo-root', repoRoot, '--commit', commit, '--tag', TAG, '--sdk', sdk]
 
 // ---------------------------------------------------------------- jobs (mods come from the product's own catalogues)
