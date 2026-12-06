@@ -288,6 +288,18 @@ export async function openWatch(page: Page, f: WatchFixture, frames: readonly Fr
 export const readTrackTime = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
 
+export interface TrackAndWallClock {
+  trackMs: number
+  wallMs: number
+}
+
+/** 同一个同步回调里取音轨时刻与 `performance.now()`：两个读数之间没有协议往返。 */
+export const readTrackAndWallClock = (page: Page): Promise<TrackAndWallClock> =>
+  page.evaluate(() => ({ trackMs: (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs(), wallMs: performance.now() }))
+
+/** 音轨时刻相对 1× 墙钟的偏移：`after` 比 `before` 多走的音轨毫秒减去多走的墙钟毫秒。匀速播放是 0，往回跳 5 s 是 −5000，往前跳 5 s 是 +5000。 */
+export const trackOffsetFromWallClock = (before: TrackAndWallClock, after: TrackAndWallClock): number => after.trackMs - before.trackMs - (after.wallMs - before.wallMs)
+
 export interface WatchProbe {
   userRate: number
   clockRate: number | null
@@ -424,9 +436,14 @@ export async function exerciseWatchControls(page: Page, where: string): Promise<
   expect(await percent(), `${where}：拖进度条到 30% 处`).toBeGreaterThanOrEqual(27)
   await page.mouse.move(5, 5)
 
-  const beforeLeft = await readTrackTime(page)
+  // ← 的判据是「音轨时刻相对墙钟的偏移」，不是音轨时刻的绝对值：音轨在 1× 地走，软件渲染的慢机上一次 evaluate 往返要 2–5 s（同 `expandWatchPanel`），
+  // 绝对值判据（读数 < 前读数 − 2.5 s）留给读数的余量只有 2.5 s，往回跳 5 s 之后音轨走回线上之前读不到就假红（#170，CI 软件渲染）。
+  // 每次读数在同一个同步回调里取「音轨时刻 + performance.now()」；偏移 = Δ音轨 − Δ墙钟（用户倍速与 mod 速率都是 1，见函数头），往回跳 5 s 就是 −5 s，之后读多晚都一样。
+  const beforeLeft = await readTrackAndWallClock(page)
   await page.keyboard.press('ArrowLeft')
-  await expect.poll(() => readTrackTime(page), { message: `${where}：← 往回跳`, timeout: 5000 }).toBeLessThan(beforeLeft - 2500)
+  await expect
+    .poll(async () => trackOffsetFromWallClock(beforeLeft, await readTrackAndWallClock(page)), { message: `${where}：← 往回跳`, timeout: 5000 })
+    .toBeLessThan(-2500)
   const beforeRight = await readTrackTime(page)
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => readTrackTime(page), { message: `${where}：→ 往前跳`, timeout: 5000 }).toBeGreaterThan(beforeRight + 2500)

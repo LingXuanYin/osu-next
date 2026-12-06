@@ -182,6 +182,46 @@ interface Rect {
 
 const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
+/** mania 触屏层的版式读数，一次 `page.evaluate` 读完。CI 的软件渲染下游玩中每次 locator 往返 1.5–3 s，谱面 30 s 就结束，逐项读会拖过结尾、进了结算屏。 */
+const readManiaTouchLayout = (page: Page) =>
+  page.evaluate(() => {
+    const rect = (el: Element | null) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    }
+    const area = document.querySelector('[data-testid="mania-touch-area"]')
+    const stage = document.querySelector('[data-testid="playfield-stage"]')
+    return {
+      area: rect(area),
+      cells: area ? [...area.querySelectorAll('.mania-touch-receptor')].map((el) => rect(el)!) : [],
+      touchAction: stage ? getComputedStyle(stage).touchAction : null,
+      cols: (window as unknown as { __owManiaColumns: () => readonly { x: number; width: number }[] }).__owManiaColumns(),
+      holdForMenu: rect(document.querySelector('[data-testid="hold-for-menu"]')),
+      holdForMenuButton: rect(document.querySelector('[data-testid="hold-for-menu-button"]')),
+    }
+  })
+
+type ManiaTouchLayout = Awaited<ReturnType<typeof readManiaTouchLayout>>
+
+/** 等到触摸区里每列一格都在，再读一次版式。 */
+async function settledManiaTouchLayout(page: Page, keys: number): Promise<ManiaTouchLayout> {
+  await expect(page.getByTestId('mania-touch-area')).toBeAttached()
+  await expect.poll(async () => (await readManiaTouchLayout(page)).cells.length, { message: '触摸区里每列一格' }).toBe(keys)
+  return readManiaTouchLayout(page)
+}
+
+/** 同 `expectHoldForMenuClearOfTouchCells`，但只用已读好的版式，不再往返。 */
+function expectHoldClear(layout: ManiaTouchLayout): void {
+  const box = layout.area!
+  for (const [testId, hb] of [['hold-for-menu', layout.holdForMenu], ['hold-for-menu-button', layout.holdForMenuButton]] as const) {
+    expect(hb, `${testId} 不在页面上`).not.toBeNull()
+    expect(hb!.width * hb!.height, `${testId} 没有面积`).toBeGreaterThan(0)
+    expect(intersects(hb!, box), `${testId} ${JSON.stringify(hb)} 压在触摸区 ${JSON.stringify(box)} 上`).toBe(false)
+    layout.cells.forEach((cell, i) => expect(intersects(hb!, cell), `${testId} 压在第 ${i} 列的触摸格上`).toBe(false))
+  }
+}
+
 /** 「按住以暂停」整组（文字 + 按钮）与按钮本身，都不和触摸区、任何一格相交（#159：挂了触屏层时按钮挪到右上）。 */
 async function expectHoldForMenuClearOfTouchCells(page: Page): Promise<void> {
   const area = page.getByTestId('mania-touch-area')
@@ -206,32 +246,11 @@ test.describe('竖屏 390×844', () => {
   test.use({ viewport: PORTRAIT })
 
   test('mania 4K：触屏层挂上、每列一格占下半屏；舞台铺满屏宽', { tag: '@core' }, async ({ page }) => {
-    // 谱面 30 s 就结束。CI 的软件渲染下游玩中每次 locator 往返 1.5–3 s，逐项读会拖过结尾、进了结算屏：所以触摸区挂上之后，
-    // 要读的东西在一次 `page.evaluate` 里读完（等到四格都在），断言在 Node 这边做。
+    // 谱面 30 s 就结束：触摸区挂上之后，要读的东西在一次 `page.evaluate` 里读完（`readManiaTouchLayout`），断言在 Node 这边做。
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await startMap(page, mania4kOsz(), 'fixture-159c-4k')
-    await expect(page.getByTestId('mania-touch-area')).toBeAttached()
-    const readLayout = () =>
-      page.evaluate(() => {
-        const rect = (el: Element | null) => {
-          if (!el) return null
-          const r = el.getBoundingClientRect()
-          return { x: r.x, y: r.y, width: r.width, height: r.height }
-        }
-        const area = document.querySelector('[data-testid="mania-touch-area"]')
-        const stage = document.querySelector('[data-testid="playfield-stage"]')
-        return {
-          area: rect(area),
-          cells: area ? [...area.querySelectorAll('.mania-touch-receptor')].map((el) => rect(el)!) : [],
-          touchAction: stage ? getComputedStyle(stage).touchAction : null,
-          cols: (window as unknown as { __owManiaColumns: () => readonly { x: number; width: number }[] }).__owManiaColumns(),
-          holdForMenu: rect(document.querySelector('[data-testid="hold-for-menu"]')),
-          holdForMenuButton: rect(document.querySelector('[data-testid="hold-for-menu-button"]')),
-        }
-      })
-    await expect.poll(async () => (await readLayout()).cells.length, { message: '触摸区里每列一格' }).toBe(4)
-    const layout = await readLayout()
+    const layout = await settledManiaTouchLayout(page, MANIA_4K.keys)
     const box = layout.area!
     expect(box.width).toBeCloseTo(PORTRAIT.width, 0)
     expect(box.height).toBeCloseTo(PORTRAIT.height / 2, 0)
@@ -240,12 +259,7 @@ test.describe('竖屏 390×844', () => {
     const left = layout.cols[0]!.x
     const right = layout.cols[layout.cols.length - 1]!.x + layout.cols[layout.cols.length - 1]!.width
     expect(right - left, `舞台没有铺满屏宽：[${left}, ${right}]`).toBeGreaterThan(PORTRAIT.width * 0.95)
-    for (const [testId, hb] of [['hold-for-menu', layout.holdForMenu], ['hold-for-menu-button', layout.holdForMenuButton]] as const) {
-      expect(hb, `${testId} 不在页面上`).not.toBeNull()
-      expect(hb!.width * hb!.height, `${testId} 没有面积`).toBeGreaterThan(0)
-      expect(intersects(hb!, box), `${testId} ${JSON.stringify(hb)} 压在触摸区 ${JSON.stringify(box)} 上`).toBe(false)
-      layout.cells.forEach((cell, i) => expect(intersects(hb!, cell), `${testId} 压在第 ${i} 列的触摸格上`).toBe(false))
-    }
+    expectHoldClear(layout)
     expect(errors).toEqual([])
   })
 
@@ -322,21 +336,23 @@ test.describe('横屏 844×390', () => {
   test.use({ viewport: LANDSCAPE })
 
   test('mania 4K：横屏照桌面版式（舞台不铺满），触屏层仍是下半屏全宽每列一格', async ({ page }, testInfo) => {
+    // 同竖屏那条：谱面 30 s 就结束，版式在一次 `page.evaluate` 里读完；整条在 CI 的软件渲染下要几十秒，放宽到 90 s。
+    test.setTimeout(90_000)
     const errors = collectPageErrors(page)
     await startMap(page, mania4kOsz(), 'fixture-159c-4k')
     const area = page.getByTestId('mania-touch-area')
-    await expect(area).toBeAttached()
-    const box = (await area.boundingBox())!
+    const layout = await settledManiaTouchLayout(page, MANIA_4K.keys)
+    const box = layout.area!
     expect(box.width).toBeCloseTo(LANDSCAPE.width, 0)
     expect(box.height).toBeCloseTo(LANDSCAPE.height / 2, 0)
-    await expect(area.locator('.mania-touch-receptor')).toHaveCount(4)
-    const cols = await page.evaluate(() => (window as unknown as { __owManiaColumns: () => readonly { x: number; width: number }[] }).__owManiaColumns())
+    const cols = layout.cols
     const stageWidth = cols[cols.length - 1]!.x + cols[cols.length - 1]!.width - cols[0]!.x
     expect(stageWidth, '横屏舞台照桌面版式，不铺满').toBeLessThan(LANDSCAPE.width * 0.5)
-    await expectHoldForMenuClearOfTouchCells(page)
+    expectHoldClear(layout)
     const cdp = await page.context().newCDPSession(page)
     const touches = new Touches(cdp)
-    const { xs, y } = await maniaColumnCentres(page, MANIA_4K.keys)
+    const xs = Array.from({ length: MANIA_4K.keys }, (_, c) => box.x + ((c + 0.5) * box.width) / MANIA_4K.keys)
+    const y = box.y + box.height / 2
     await touches.down(1, xs[1]!, y)
     await expect(area).toHaveAttribute('data-shown', 'true')
     await expect(area).toHaveAttribute('data-pressed', '1')
