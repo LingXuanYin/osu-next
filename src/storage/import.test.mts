@@ -252,6 +252,18 @@ test('importOszFiles: 一个 .osz 里没有任何可解析难度时，标记 fai
   assert.equal((await store.raw.keys()).length, 0)
 })
 
+test('importOszFiles: 条目名只差大小写的 .osz 拒绝导入（failed、不写库），同批其余文件照常导入（ppy/osu PR 38792）', async () => {
+  const store = newStore()
+  const result = await importOszFiles(store, [
+    { filename: 'dup.osz', data: osz({ 'diff.osu': osuBytes({ version: 'Dup' }), 'audio.mp3': new Uint8Array([1]), 'Audio.MP3': new Uint8Array([2]) }) },
+    { filename: 'good.osz', data: osz({ 'diff.osu': osuBytes({ version: 'Good' }), 'audio.mp3': new Uint8Array([1]) }) },
+  ])
+  assert.equal(result.outcomes[0].kind, 'failed')
+  assert.match(String((result.outcomes[0] as { error: unknown }).error), /ignoring case/)
+  assert.equal(result.outcomes[1].kind, 'imported')
+  assert.equal((await store.raw.keys()).length, 1)
+})
+
 /** 把 `set` 按发生顺序记进 `events`（用来证明 onProgress 在写库之后）。 */
 function logSets<T>(inner: KvStore<T>, name: string, events: string[]): KvStore<T> {
   return {

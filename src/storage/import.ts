@@ -172,7 +172,7 @@ function countsTowardProgress(outcome: ImportOutcome): boolean {
 async function processFile(store: LibraryStore, file: ImportFile, options: ImportOptions, now: () => number): Promise<FileResult> {
   let phase: 'parse' | 'store' = 'parse'
   try {
-    const archive = await loadOszNarrow(file.data, { calculateStarRating: options.calculateStarRating })
+    const archive = await loadOszNarrow(file.data, { calculateStarRating: options.calculateStarRating, rejectCaseOnlyDuplicates: true })
     if (archive.difficulties.size === 0) {
       return {
         kind: 'failed',
