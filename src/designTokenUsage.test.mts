@@ -373,6 +373,26 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     how: '73c：谱面列表开着时，它用 `setProperty` 把提示条加头部的高度写在 `:root` 上（关掉时 `removeProperty`）；`NotificationTray.svelte` 读它把 toast 托盘让到头部下面，没写时用缺省 0px',
     names: ['--toast-tray-listing-offset'],
   },
+  {
+    declaredIn: 'src/screens/menu/MainMenu.svelte',
+    how: '#159：手机视口里 `.menu-stage` 上的 `style:--x={…}` 指令：`--mm-text-u` 是底部元素组的文字单位，`--mm-bottom-reserve` 是按钮区让给底部元素组的高（桌面都不写）',
+    names: ['--mm-bottom-reserve', '--mm-text-u'],
+  },
+  {
+    declaredIn: 'src/screens/roam/RoamStage.svelte',
+    how: '#159：手机竖屏 / 横屏下 `.roam-stage[data-phone-layout]` 的 CSS 规则里声明的版式量（边距、页脚按钮行的高与底、logo 直径、横屏上游引用的底），只在同一文件里读',
+    names: ['--rs-landscape-credit-bottom', '--rs-phone-buttons-bottom', '--rs-phone-buttons-h', '--rs-phone-edge', '--rs-phone-logo-d'],
+  },
+  {
+    declaredIn: 'src/settings/SettingsScreen.svelte',
+    how: '#159：手机竖屏下 `.settings-screen[data-phone-layout]` 的 CSS 规则里声明的分区导航宽，只在同一文件里读',
+    names: ['--settings-phone-nav-width'],
+  },
+  {
+    declaredIn: 'src/screens/SongSelect.svelte',
+    how: '#159：手机竖屏下 `main[data-phone-layout]` 的 CSS 规则里声明的详情段高（占选歌页的比例），只在同一文件里读',
+    names: ['--ss-phone-details'],
+  },
 ]
 
 // ---------------------------------------------------------------------------------------------

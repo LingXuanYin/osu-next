@@ -188,6 +188,7 @@
   import { beatmapDifficultyCache, starCalculatorForDisplay } from '../shell/beatmapDifficultyCache.ts'
   // 16b S4：页脚返回钮与过渡屏是同一个官方元素（`ScreenFooter` 里的 `ScreenBackButton`），共享组件。
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
+  import { phoneLayout } from '../shell/phoneLayout.ts'
   // 16b S4：列表加载层（官方 `BeatmapCarousel.Filter` 里的 `LoadingLayer`，`BeatmapCarousel.cs:774-803`）。生命周期与官方出处在 `songSelectListLoading.ts` 文件头；
   // 层里的加载指示是共享的 `LoadingSpinner`（16b S2，排行榜与过渡屏缩略图也用它）。
   import { ListLoadingGate, LIST_DIM_OUT_MS, listDimBrightnessAt } from './songSelectListLoading.ts'
@@ -5185,6 +5186,7 @@
 <main
   data-testid="song-select"
   data-theme="song-select"
+  data-phone-layout={$phoneLayout ?? undefined}
   style:--ss-elastic={ELASTIC}
   data-global-pending={globalPending ? 'true' : 'false'}
   data-global-diff-key={globalSelected ? rowStarKey(globalSelected) : ''}
@@ -9662,5 +9664,69 @@
     transition: transform 300ms var(--ease-out-quint);
     pointer-events: none;
   }
-</style>
 
+  /* ---- #159 手机竖屏（排版区约 470 × 980 单位）----------------------------------------------------------------------------
+   * 官方三列（详情 | 空 | 筛选栏 + 轮播，右列最小 500 单位）在 470 宽里放不下。竖屏改成上下两段：上 30% 是详情（标题楔形、难度、数值、详情 / 排行榜，内容多时在段内滚动），
+   * 下面是筛选栏与轮播，都占满宽。轮播的滚动元素仍铺满整个选歌页（向上伸到详情段底下），所以居中线、首尾留白、横向弧形偏移的几何与桌面同一套（`carouselGeometry`），
+   * 选中项照旧停在页面正中；详情段画在它上面并带底色，滚到上面去的面板藏在详情后面。官方手机只许横屏，没有对应物（`PRODUCT.md` 偏离登记）。 */
+  main[data-phone-layout='portrait'] {
+    --ss-phone-details: 30%;
+  }
+  main[data-phone-layout='portrait'] .ss-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--ss-phone-details) minmax(0, 1fr);
+  }
+  main[data-phone-layout='portrait'] .ss-col-left {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    z-index: 2;
+    padding-right: var(--ss-edge);
+    background: linear-gradient(to bottom, rgb(0 0 0 / 0.72) 85%, rgb(0 0 0 / 0));
+  }
+  main[data-phone-layout='portrait'] .ss-col-right {
+    grid-column: 1;
+    grid-row: 2;
+    padding-left: var(--ss-edge);
+  }
+  main[data-phone-layout='portrait'] .ss-right-gradient {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  /* 列表向上伸到选歌页顶：右列占下 70%，上 30% 换成右列高的 30/70。 */
+  main[data-phone-layout='portrait'] .ss-list {
+    top: calc(-100% * 30 / 70);
+  }
+  /* 页脚：返回钮收窄，三个页脚按钮收窄挪近，logo 缩小放进页脚右端（共享 logo 按占位的宽画）。 */
+  main[data-phone-layout='portrait'] .ss-footer {
+    --ss-slot-x0: calc(var(--ss-u) * 104);
+    --ss-slot-w: calc(var(--ss-u) * 80);
+    --ss-slot-step: calc(var(--ss-u) * 84);
+  }
+  main[data-phone-layout='portrait'] .ss-footer :global([data-testid='footer-back']) {
+    width: calc(var(--ss-u) * 84);
+    padding-left: calc(var(--ss-u) * 6);
+  }
+  main[data-phone-layout='portrait'] .ss-logo-facade {
+    --ss-logo-d: calc(var(--ss-u) * 92);
+    right: var(--ss-edge);
+    bottom: calc((var(--ss-footer-h) - var(--ss-logo-d)) / 2 + var(--ss-u) * 6 - var(--ss-reveal-logo-shift));
+  }
+
+  /* #159 安全区：页脚让开底边的手势条，左右两列让开横屏的刘海（页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
+  main[data-phone-layout] {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  /* #159 点按目标：返回钮不矮于 44 CSS px（贴底定位，加高往上长；页脚按钮本来就有 65 单位高）。 */
+  main[data-phone-layout] .ss-footer :global([data-testid='footer-back']) {
+    height: max(var(--ss-footer-h), 44px);
+  }
+
+  /* ---- #159 手机横屏：左列（详情）的下沿停在返回钮之上（返回钮贴底、高出页脚 12 单位，手机上又加高到 44 px），不让详情的末行压在它下面 ------------- */
+  main[data-phone-layout='landscape'] .ss-col-left {
+    margin-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) - var(--ss-footer-h));
+  }
+</style>

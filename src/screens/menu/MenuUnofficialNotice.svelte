@@ -76,6 +76,46 @@
     transform: scale(var(--mm-bottom-scale, 1));
     opacity: var(--mm-bottom-alpha, 1);
   }
+  /* #159：手机视口里归属块进了 `MainMenu.svelte` 的底部弹性盒（`.mm-bottom`），不再自己绝对定位。字号、行高、不透明度、底色都不变（全局单位排字，
+   * 见 `.mm-bottom` 的 `--u`）：竖屏占满宽、叠在提示卡上方，四条地址各占一行原样可见；横屏在底部条左侧，同一组的两条地址并排（两行四条），
+   * 免责句按地址行的宽折行，块高约 104 单位（`menuLogoLayout.ts` 的 `landscapeBottomReserveUnits` 按它预留），地址照旧在任意字符处折行。 */
+  :global(.menu-stage[data-phone-layout]) .mm-notice {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    width: auto;
+    max-width: none;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice {
+    flex: 0 1 auto;
+    width: max-content;
+    max-width: calc(100% - var(--u) * 240);
+  }
+  /* 竖屏块占满宽：多出来的宽给地址列，组名列只取自身宽（两列都是 auto 时多余的宽会平分，组名与地址之间空出一大截）。 */
+  :global(.menu-stage[data-phone-layout='portrait']) .mm-notice-links {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  /* 横屏、非官方域名：第三方部署提示与归属块并排（归属块在左、提示在右吃掉剩下的宽），底部条不加高；提示卡挪到底部条之上（`MenuTipDisplay.svelte`）。 */
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice:has(.mm-third-party) {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice:has(.mm-third-party) .mm-notice-body {
+    flex-direction: row-reverse;
+    align-items: stretch;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-third-party {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice-links {
+    grid-template-columns: auto auto auto;
+  }
+  /* 第二条地址前的空组名格（`aria-hidden`、没有文字）在并排时不占格，同组的两条地址落在同一行。 */
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice-row:not(.is-group-start) > .mm-notice-group {
+    display: none;
+  }
   /* 韩文按空格词界折行（同 `app.css` 的 #76 规则；地址仍由 `overflow-wrap: anywhere` 兜底）。日文的按文节折行是全局规则。 */
   .mm-notice:lang(ko) {
     word-break: keep-all;

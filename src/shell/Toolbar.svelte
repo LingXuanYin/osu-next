@@ -55,6 +55,7 @@
   import { onLoginOverlayRequest } from './loginOverlayRequest.ts'
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
+  import { phoneLayout } from './phoneLayout.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -620,6 +621,7 @@
   class="toolbar"
   data-testid="toolbar"
   data-shown={!hidden}
+  data-phone-layout={$phoneLayout ?? undefined}
   bind:this={toolbarEl}
   inert={hidden}
   style="translate: 0 -100%; opacity: 0; visibility: hidden"
@@ -848,6 +850,17 @@
   }
 
   /* 官方 `ToolbarBackground.gradientBackground`：贴着工具栏底边向下 80 单位，黑 0.7 → 0 的竖直渐变（`Toolbar.cs:222-230`）。 */
+  /* #159：手机竖屏的排版宽只有 470 单位上下（`design/screenUnits.ts`），整排按钮（约 530 单位）放不下：收起只供阅读的时钟与登录按钮上的名字（头像仍在、仍可点）。
+   * 其余按钮的宽高照官方（官方手机的工具栏也是 40 单位高）。横屏与桌面不动。 */
+  .toolbar[data-phone-layout='portrait'] :global(.toolbar-clock),
+  .toolbar[data-phone-layout='portrait'] .user-name {
+    display: none;
+  }
+  /* #159 安全区：横屏手机的刘海 / 圆角在左右，按钮行让开（页面声明 `viewport-fit=cover` 之前 env() 都是 0）。 */
+  .toolbar[data-phone-layout] {
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+
   .toolbar-gradient {
     position: absolute;
     top: 100%;

@@ -42,3 +42,28 @@ test('展开态没有色带：占位的一半比球半径小，按钮内端（�
   const buttonInnerEdge = facadeWidthFor(ball) / 2 - 20
   assert.ok(buttonInnerEdge < ball / 2, `按钮内端 ${buttonInnerEdge} 应在球半径 ${ball / 2} 之内`)
 })
+
+// #159：手机视口里按钮系统的缩放。期望值手算：竖屏跨度 = 160 + 460 × 0.5 × 0.74 + 300 = 630.2；横屏 = 0.85 × 按钮区高 / 432.4。
+test('#159 menuFitFor：桌面恒为 1；竖屏按宽度缩到整行放得下；横屏把 logo 缩到按钮区高的 0.85', async () => {
+  const { menuFitFor, portraitRowOffsetX, PORTRAIT_ROW_SPAN_UNITS } = await import('./menuLogoLayout.ts')
+  near(PORTRAIT_ROW_SPAN_UNITS, 160 + 460 * 0.5 * 0.74 + 300, '竖屏跨度')
+  assert.equal(menuFitFor(null, 1365, 768), 1)
+  near(menuFitFor('portrait', 492, 1024), (492 - 24) / (160 + 170.2 + 300), '竖屏 492 单位宽')
+  assert.equal(menuFitFor('portrait', 900, 1024), 1) // 放得下就不缩
+  near(menuFitFor('landscape', 1024, 330), (0.85 * 330) / 432.4, '横屏按钮区 330 单位高')
+  assert.equal(menuFitFor('landscape', 1024, 768), 1)
+  near(portraitRowOffsetX(), -70, '竖屏行偏移')
+})
+
+// #159：手机上底部文字的单位下限与底部条的预留高。期望值手算：12.5 单位的链接 × 0.96 = 12 px；
+// 横屏预留 = 底边距 12 + 块高 104 + 间隔 8 = 124，第三方部署提示（与归属块并排）另加 24；竖屏 = 底边距 12 + 提示卡 64 + 间隔 8 + 归属块 140 + 间隔 8 = 232，第三方另加 140。
+test('#159 phoneMenuTextUnit 不小于 0.96 px / 单位；bottomReserveUnits 横屏 124 / 148、竖屏 232 / 372、桌面 0', async () => {
+  const { phoneMenuTextUnit, bottomReserveUnits } = await import('./menuLogoLayout.ts')
+  assert.equal(phoneMenuTextUnit(0.82), 0.96)
+  assert.equal(phoneMenuTextUnit(1.2), 1.2)
+  assert.equal(bottomReserveUnits('landscape', false), 124)
+  assert.equal(bottomReserveUnits('landscape', true), 148)
+  assert.equal(bottomReserveUnits('portrait', false), 232)
+  assert.equal(bottomReserveUnits('portrait', true), 372)
+  assert.equal(bottomReserveUnits(null, true), 0)
+})
