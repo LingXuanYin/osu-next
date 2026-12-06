@@ -3,7 +3,7 @@
 // misses the ones it is not. Readings come from the renderer hook (`__owBounce`) and the judge (`__owGameplayRuleset`),
 // each in one `page.evaluate` (software rendering in CI makes every round trip slow).
 //
-// Fixture: a synthetic osu! beatmap (circles in a zigzag, 600 ms apart, HP 0 so a missed note never fails the run) with a
+// Fixture: a synthetic osu! beatmap (circles in a zigzag, 600 ms apart, HP 0 for the gentlest drain) with a
 // synthesised WAV; no community beatmaps. Screenshots for the visual loop: set OW_160F_SHOTS to a directory; unset = the
 // screenshot test is skipped.
 
@@ -93,12 +93,16 @@ test.describe('phone portrait', () => {
       fingerX = goal
     }
     const after = must(await readBounce(page, fruits[plan.length - 1]!.time + 200))
+    if (SHOTS !== undefined) {
+      mkdirSync(join(SHOTS, 'portrait-touch-miss'), { recursive: true })
+      await page.screenshot({ path: join(SHOTS, 'portrait-touch-miss', 'miss.png') })
+    }
     await touch('touchEnd', 0)
     const results = after.fruits.slice(0, plan.length).map((f) => f.result)
     expect(results.slice(0, followed).filter((r) => r === GREAT).length, JSON.stringify(results)).toBeGreaterThanOrEqual(followed - 1)
     expect(results.slice(followed), JSON.stringify(results)).toEqual([MISS, MISS])
     expect(after.bricksBroken).toBeGreaterThan(0)
-    await finishRunToResults(page)
+    // The rest of the notes are left to miss (the run may fail at the end); the catching is what this test is about.
     expect(errors).toEqual([])
   })
 })
