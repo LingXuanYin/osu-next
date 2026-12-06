@@ -138,8 +138,8 @@ test('cached geometry: frames reuse the layout-time shapes; resize rebuilds them
     r.render(ruleset, t)
     for (const ctx of contexts(root)) seen.add(ctx)
   }
-  // 12 shapes plus the backdrop's own context, however many frames and pooled sprites.
-  assert.ok(seen.size <= 13, `distinct contexts over 300 frames: ${seen.size}`)
+  // 14 shapes plus the backdrop's own context, however many frames and pooled sprites.
+  assert.ok(seen.size <= 15, `distinct contexts over 300 frames: ${seen.size}`)
   r.resize(844, 390)
   r.render(ruleset, 6000)
   const resized = contexts(root)

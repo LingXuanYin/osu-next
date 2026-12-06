@@ -73,7 +73,7 @@ export function bounceLayout(width: number, height: number, reach: number): Boun
     brickH: rowH * 0.66,
     spawnY: h * SPAWN_Y,
     plateY: h * PLATE_Y,
-    plateH: Math.max(6, h * 0.014),
+    plateH: Math.max(7, h * 0.017),
     plateHalfW: reach * innerW,
     fruitR,
     ballR: Math.max(3, fruitR * 0.5),

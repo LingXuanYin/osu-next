@@ -65,16 +65,19 @@ export const BRICK_FLASH_MS = 110
 export const SHATTER_MS = 360
 export const CRUMBLE_MS = 280
 export const TICK_LEAD_MS = 380
-const TRAIL_STEP_MS = 18
-const TRAIL_GHOSTS = 3
+/** The ball's streak covers where it was this long ago. */
+const STREAK_MS = 70
 /** Longest a fruit matters after its time: the longest flight (< 560 ms) plus the shatter. */
 const LIVE_TAIL_MS = 1000
 
+/** Shard flight: x / y in brick widths / row heights, spin in half turns. */
 const SHARD_DIRECTIONS: ReadonlyArray<readonly [number, number, number]> = [
-  [-1, -0.55, -1.1],
-  [1, -0.65, 1.3],
-  [-0.55, 0.9, 0.7],
-  [0.6, 0.8, -0.9],
+  [-1, -0.7, -1.1],
+  [1, -0.8, 1.3],
+  [-0.35, -1.2, 0.8],
+  [0.45, -1.1, -0.7],
+  [-0.8, 0.6, 0.9],
+  [0.75, 0.7, -1],
 ]
 
 function clamp01(v: number): number {
@@ -95,10 +98,13 @@ class SpritePool {
   private used = 0
   private context: GraphicsContext
   private readonly layer: Container
+  private readonly additive: boolean
 
-  constructor(layer: Container, context: GraphicsContext) {
+  /** `additive`: the sprites light up what is under them (flashes, rings). */
+  constructor(layer: Container, context: GraphicsContext, additive = false) {
     this.layer = layer
     this.context = context
+    this.additive = additive
   }
 
   begin(): void {
@@ -109,6 +115,7 @@ class SpritePool {
     let g = this.items[this.used]
     if (g === undefined) {
       g = new Graphics(this.context)
+      if (this.additive) g.blendMode = 'add'
       this.items.push(g)
       this.layer.addChild(g)
     }
@@ -139,12 +146,14 @@ class SpritePool {
 
 interface Shapes {
   brick: GraphicsContext
+  flash: GraphicsContext
   shard: GraphicsContext
   fruitRing: GraphicsContext
   fruitCore: GraphicsContext
   halo: GraphicsContext
   ball: GraphicsContext
-  glow: GraphicsContext
+  streak: GraphicsContext
+  wallLight: GraphicsContext
   catcher: GraphicsContext
   catcherGlow: GraphicsContext
   tick: GraphicsContext
@@ -163,21 +172,25 @@ function buildShapes(L: BounceLayout): Shapes {
     .fill(0xffffff)
     .rect(-bw / 2 + r, bh / 2 - Math.max(1.5, bh * 0.12), bw - 2 * r, Math.max(1.5, bh * 0.12))
     .fill(0x8a8a8a)
-  const s = Math.max(3, bh * 0.34)
+  const flash = new GraphicsContext().roundRect(-bw / 2, -bh / 2, bw, bh, r).fill(0xffffff)
+  const s = Math.max(4, bh * 0.5)
   const shard = new GraphicsContext().poly([-s / 2, -s / 2, s / 2, -s * 0.3, s * 0.2, s / 2, -s / 2, s * 0.25]).fill(0xffffff)
   const fr = L.fruitR
   const fruitRing = new GraphicsContext().circle(0, 0, fr).fill(0xffffff).circle(0, 0, fr * 0.62).fill(0x9a9a9a)
   const fruitCore = new GraphicsContext().circle(0, 0, fr * 0.42).fill(0xffffff)
   const halo = new GraphicsContext().circle(0, 0, fr * 1.45).stroke({ width: Math.max(1.5, fr * 0.14), color: 0xffffff })
   const ball = new GraphicsContext().circle(0, 0, L.ballR).fill(0xffffff)
-  // Unit glow: concentric discs of rising alpha (no filters), scaled to the size wanted.
-  const glow = new GraphicsContext()
-    .circle(0, 0, 1)
-    .fill({ color: 0xffffff, alpha: 0.1 })
-    .circle(0, 0, 0.68)
-    .fill({ color: 0xffffff, alpha: 0.14 })
-    .circle(0, 0, 0.4)
-    .fill({ color: 0xffffff, alpha: 0.22 })
+  // Streak: a tapered wedge from the ball (x = 0) back to x = -1, scaled along the flight and rotated to it.
+  const streak = new GraphicsContext().poly([0, -L.ballR * 0.9, 0, L.ballR * 0.9, -1, 0]).fill(0xffffff)
+  // Light behind the wall: stacked bands across the column, brightest in the middle of the wall (no filters).
+  const wallLight = new GraphicsContext()
+  const wallH = L.wallBottom - L.wallTop
+  for (let i = 0; i < 6; i++) {
+    const k = i / 6
+    const top = L.wallTop - L.rowH * 1.2 + k * (wallH / 2 + L.rowH * 1.2)
+    const bottom = L.wallBottom + L.rowH * 1.6 - k * (wallH / 2 + L.rowH * 1.6)
+    wallLight.rect(L.fieldX, top, L.fieldW, bottom - top).fill({ color: 0xffffff, alpha: 0.022 })
+  }
   const hw = L.plateHalfW
   const ph = L.plateH
   const catcher = new GraphicsContext()
@@ -202,7 +215,7 @@ function buildShapes(L: BounceLayout): Shapes {
     .moveTo(c, -c)
     .lineTo(-c, c)
     .stroke({ width: Math.max(2, fr * 0.2), color: 0xffffff, cap: 'round' })
-  return { brick, shard, fruitRing, fruitCore, halo, ball, glow, catcher, catcherGlow, tick, ring, cross }
+  return { brick, flash, shard, fruitRing, fruitCore, halo, ball, streak, wallLight, catcher, catcherGlow, tick, ring, cross }
 }
 
 function destroyShapes(shapes: Shapes): void {
@@ -284,20 +297,20 @@ export class BounceRenderer implements ArcadeRenderer {
   private constructor(playfieldRoot: Container, width: number, height: number) {
     this.layout = bounceLayout(width, height, this.reach)
     this.shapes = buildShapes(this.layout)
-    this.wallLight.context = this.shapes.glow
+    this.wallLight.context = this.shapes.wallLight
     this.catcherGlow.context = this.shapes.catcherGlow
     this.catcherBody.context = this.shapes.catcher
     const fruitsBack = new Container({ label: 'bounce-fruit-back' })
     this.bricks = new SpritePool(this.wallLayer, this.shapes.brick)
-    this.flashes = new SpritePool(this.wallLayer, this.shapes.brick)
+    this.flashes = new SpritePool(this.wallLayer, this.shapes.flash, true)
     this.shards = new SpritePool(this.wallLayer, this.shapes.shard)
     this.ticks = new SpritePool(this.tickLayer, this.shapes.tick)
     this.halos = new SpritePool(fruitsBack, this.shapes.halo)
     this.fruitRings = new SpritePool(this.fruitLayer, this.shapes.fruitRing)
     this.fruitCores = new SpritePool(this.fruitLayer, this.shapes.fruitCore)
-    this.trails = new SpritePool(this.ballLayer, this.shapes.ball)
+    this.trails = new SpritePool(this.ballLayer, this.shapes.streak)
     this.balls = new SpritePool(this.ballLayer, this.shapes.ball)
-    this.rings = new SpritePool(this.fxLayer, this.shapes.ring)
+    this.rings = new SpritePool(this.fxLayer, this.shapes.ring, true)
     this.crosses = new SpritePool(this.fxLayer, this.shapes.cross)
     this.catcherLayer.addChild(this.catcherGlow, this.catcherBody)
     this.objects.addChild(this.wallLight, this.wallLayer, this.tickLayer, fruitsBack, this.fruitLayer, this.ballLayer)
@@ -389,7 +402,7 @@ export class BounceRenderer implements ArcadeRenderer {
           if (age < CATCH_RING_MS) {
             const g = this.rings.next()
             const p = age / CATCH_RING_MS
-            g.position.set(fx, L.plateY)
+            g.position.set(fruitCanvasX(L, catchX), L.plateY)
             g.scale.set((1 + 1.6 * easeOutCubic(p)) * (f.big ? 1.3 : 1), (0.45 + 0.5 * easeOutCubic(p)) * (f.big ? 1.3 : 1))
             g.tint = mix(hue, 0xffffff, 0.35)
             g.alpha = 0.9 * (1 - p)
@@ -447,17 +460,17 @@ export class BounceRenderer implements ArcadeRenderer {
     const old = this.shapes
     this.shapes = buildShapes(this.layout)
     this.bricks.setContext(this.shapes.brick)
-    this.flashes.setContext(this.shapes.brick)
+    this.flashes.setContext(this.shapes.flash)
     this.shards.setContext(this.shapes.shard)
     this.ticks.setContext(this.shapes.tick)
     this.halos.setContext(this.shapes.halo)
     this.fruitRings.setContext(this.shapes.fruitRing)
     this.fruitCores.setContext(this.shapes.fruitCore)
-    this.trails.setContext(this.shapes.ball)
+    this.trails.setContext(this.shapes.streak)
     this.balls.setContext(this.shapes.ball)
     this.rings.setContext(this.shapes.ring)
     this.crosses.setContext(this.shapes.cross)
-    this.wallLight.context = this.shapes.glow
+    this.wallLight.context = this.shapes.wallLight
     this.catcherGlow.context = this.shapes.catcherGlow
     this.catcherBody.context = this.shapes.catcher
     destroyShapes(old)
@@ -485,8 +498,6 @@ export class BounceRenderer implements ArcadeRenderer {
     const railY = L.plateY + L.plateH * 0.5
     g.rect(L.innerX - L.plateHalfW, railY - 1, L.innerW + L.plateHalfW * 2, 2).fill({ color: PALETTE.rail, alpha: 0.22 })
     g.rect(L.fieldX, railY + L.plateH * 1.2, L.fieldW, L.height - railY).fill({ color: 0x000000, alpha: 0.18 })
-    this.wallLight.position.set(L.fieldX + L.fieldW / 2, (L.wallTop + L.wallBottom) / 2)
-    this.wallLight.scale.set(L.fieldW * 0.62, (L.wallBottom - L.wallTop) * 0.95)
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------------
@@ -498,7 +509,7 @@ export class BounceRenderer implements ArcadeRenderer {
     const last = Math.min(rows.length - 1, Math.ceil(offset) + VISIBLE_ROWS)
     const front = rows[Math.min(rows.length - 1, Math.max(0, Math.round(offset)))]
     this.wallLight.tint = front === undefined ? PALETTE.guide : PALETTE.hues[front.hue]!
-    this.wallLight.alpha = front === undefined ? 0 : 0.55
+    this.wallLight.alpha = front === undefined ? 0 : 1
     for (let g = first; g <= last; g++) {
       const row = rows[g]!
       const slot = g - offset
@@ -553,21 +564,27 @@ export class BounceRenderer implements ArcadeRenderer {
     if (age >= SHATTER_MS) return
     const L = this.layout
     if (age < BRICK_FLASH_MS) {
+      // The impact: the brick flashes white and swells, then is gone.
       const p = age / BRICK_FLASH_MS
       const g = this.flashes.next()
       g.position.set(x, y)
-      g.scale.set(1 + 0.18 * p, 1 + 0.5 * p)
+      g.scale.set(1 + 0.25 * easeOutCubic(p), 1 + 0.7 * easeOutCubic(p))
       g.tint = mix(0xffffff, hue, p * 0.5)
-      g.alpha = 1 - p
+      g.alpha = 0.9 * (1 - p * p)
     }
     const p = age / SHATTER_MS
     const travel = easeOutCubic(p)
+    const ring = this.rings.next()
+    ring.position.set(x, y)
+    ring.scale.set((L.brickW / (2 * L.fruitR)) * (0.75 + 0.45 * travel), (L.brickH / (2 * L.fruitR)) * (0.9 + 0.9 * travel))
+    ring.tint = hue
+    ring.alpha = 0.7 * (1 - p)
     for (const [dx, dy, spin] of SHARD_DIRECTIONS) {
       const g = this.shards.next()
-      g.position.set(x + dx * L.brickW * 0.75 * travel, y + dy * L.rowH * 1.1 * travel + p * p * L.rowH * 1.4)
+      g.position.set(x + dx * L.brickW * 0.7 * travel, y + dy * L.rowH * 1.3 * travel + p * p * L.rowH * 2.2)
       g.rotation = spin * p * Math.PI
-      g.scale.set(1 - 0.5 * p)
-      g.tint = mix(hue, 0xffffff, 0.25 * (1 - p))
+      g.scale.set(1 - 0.45 * p)
+      g.tint = mix(hue, 0xffffff, 0.35 * (1 - p))
       g.alpha = 1 - p * p
     }
   }
@@ -610,17 +627,17 @@ export class BounceRenderer implements ArcadeRenderer {
       const p = clamp01((time - T) / flightMs)
       return [fromX + (toX - fromX) * p, fromY + (toY - fromY) * p]
     }
-    for (let k = TRAIL_GHOSTS; k >= 1; k--) {
-      const time = t - k * TRAIL_STEP_MS
-      if (time < T) continue
-      const [x, y] = at(time)
-      const g = this.trails.next()
-      g.position.set(x, y)
-      g.scale.set(1 - k * 0.2)
-      g.tint = hue
-      g.alpha = 0.5 - k * 0.13
-    }
     const [x, y] = at(t)
+    const [tx, ty] = at(t - STREAK_MS)
+    const length = Math.hypot(x - tx, y - ty)
+    if (length > 1) {
+      const streak = this.trails.next()
+      streak.position.set(x, y)
+      streak.rotation = Math.atan2(y - ty, x - tx)
+      streak.scale.set(length, 1)
+      streak.tint = hue
+      streak.alpha = 0.7
+    }
     const ball = this.balls.next()
     ball.position.set(x, y)
     ball.scale.set(1)
