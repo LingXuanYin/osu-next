@@ -298,6 +298,8 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('hud-visibility', { subsection: 'gameplay-hud' }, S.hudVisibility, S.hudVisibilityTerms),
   item('replay-settings-overlay', { subsection: 'gameplay-hud' }, S.replaySettingsOverlay, S.replaySettingsOverlayTerms),
   item('key-counter', { subsection: 'gameplay-hud' }, S.keyCounter, S.keyCounterTerms),
+  // #158：按键计数器样式（经典 / Flow）。官方没有这一项（Flow 计数器在皮肤编辑器里加），本仓没有皮肤编辑器，用它代替（PRODUCT.md 登记的偏离）。
+  item('key-counter-style', { subsection: 'gameplay-hud' }, S.keyCounterStyle, S.keyCounterStyleTerms),
   // 40：`:45-48` AlwaysShowGameplayLeaderboard（`OsuSetting.GameplayLeaderboard`，默认开）。
   item('gameplay-leaderboard', { subsection: 'gameplay-hud' }, S.gameplayLeaderboard, S.gameplayLeaderboardTerms),
   // 13hm：`:49-58` AlwaysRequireHoldForMenu（`OsuSetting.AlwaysRequireHoldingForPause`）、AlwaysShowHoldForMenuButton（`OsuSetting.AlwaysShowHoldForMenuButton`），都默认关。

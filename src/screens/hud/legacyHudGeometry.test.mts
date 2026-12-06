@@ -11,6 +11,7 @@ import {
   comboTextPivots,
   formatLegacyScore,
   keyCounterPlacement,
+  LEGACY_KEY_COUNTER,
   legacyAccuracyPlacement,
   legacyLeaderboardLayout,
   legacySongProgressPlacement,
@@ -108,4 +109,9 @@ test('排行榜（taiko 旧版容器）：左下锚点，Y = −(连击高 × 1.
 test('排行榜：osu / taiko 的位置要连击的高；连击还是内置外观（没有高）返回 null，由调用方保留 Argon 的位置', () => {
   assert.equal(legacyLeaderboardLayout({ mode: 'osu', rulesetProvided: true, comboHeight: null }), null)
   assert.equal(legacyLeaderboardLayout({ mode: 'taiko', rulesetProvided: true, comboHeight: null }), null)
+})
+
+test('旧版按键计数器的几何（#10 A15，官方 f06789b、f5f9e91、3fe1c05 之后的 `LegacyKeyCounterDisplay.cs:31-47`、`LegacyKeyCounter.cs:18`、`:90`、`:106`）', () => {
+  // 背景图 X = 1（原来没有 X）；键列 Y 7 → 7.35、间距 1.8 → 1.2、去掉 X = −1.5；按下缩放 0.75 → 0.8；每键 46 × 46；变换 160 ms
+  assert.deepEqual(LEGACY_KEY_COUNTER, { backgroundX: 1, flowX: 0, flowY: 7.35, spacing: 1.2, keySize: 46, pressedScale: 0.8, transitionMs: 160 })
 })

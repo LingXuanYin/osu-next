@@ -104,6 +104,8 @@ export default {
   'settings.search.terms.replay_settings_overlay': '리플레이|오버레이',
   'settings.search.item.key_counter': '키 오버레이 항상 표시',
   'settings.search.terms.key_counter': '키|카운터',
+  'settings.search.item.key_counter_style': '키 오버레이 스타일',
+  'settings.search.terms.key_counter_style': '키|카운터|스타일|flow',
   'settings.search.item.gameplay_leaderboard': '플레이 중 리더보드 항상 표시',
   'settings.search.terms.gameplay_leaderboard': '리더보드|순위|점수',
   'settings.search.item.always_require_hold_for_pause': '일시정지하려면 키를 길게 누르기',

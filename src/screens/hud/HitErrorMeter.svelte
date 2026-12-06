@@ -18,7 +18,7 @@
   import { bitmapSide, lineRect } from './hitErrorLineRect.ts'
 
   interface Props {
-    /** `left` / `right`：Argon 的两份；`legacy`：旧版容器里唯一的一份（旋转 −90°，39i）；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。 */
+    /** `left` / `right`：Argon 的两份；其余字符串（布局 JSON 的第 n 份）要同时给 `placement`。旧版容器里的误差条（#10 A7、A15）不再是这个竖条：旧版横条 / 彩色方块条各有组件。 */
     side: string
     windows: readonly MeterWindow[]
     lines: readonly MeterLine[]
@@ -29,7 +29,7 @@
   }
   let { side, windows, lines, average, placement = null }: Props = $props()
 
-  const resolved = $derived(placement ?? (side === 'right' ? PLACEMENTS.hitErrorRight : side === 'legacy' ? PLACEMENTS.hitErrorLegacy : PLACEMENTS.hitErrorLeft))
+  const resolved = $derived(placement ?? (side === 'right' ? PLACEMENTS.hitErrorRight : PLACEMENTS.hitErrorLeft))
   /** 整体镜像 / 旋转之后，标签（官方 `UprightAspectMaintainingContainer`）要抵回去保持直立。 */
   const mirrored = $derived(resolved.scale.x < 0)
   const labelRotation = $derived(-(resolved.rotation ?? 0))
@@ -392,7 +392,7 @@
     scale: -1 1;
   }
 
-  /* 旋转（旧版容器的 −90°）：标签转回来保持直立。 */
+  /* 旋转（布局 JSON 给的 Rotation）：标签转回来保持直立。 */
   .label {
     rotate: var(--hud-label-rotate, 0deg);
   }

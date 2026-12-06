@@ -106,6 +106,8 @@ export default {
   'settings.search.terms.replay_settings_overlay': '回放',
   'settings.search.item.key_counter': '按键计数器 HUD',
   'settings.search.terms.key_counter': '按键|计数',
+  'settings.search.item.key_counter_style': '按键计数器样式',
+  'settings.search.terms.key_counter_style': '按键|计数|样式|flow',
   'settings.search.item.gameplay_leaderboard': '始终显示游玩排行榜',
   'settings.search.terms.gameplay_leaderboard': '排行榜|成绩',
   'settings.search.item.always_require_hold_for_pause': '必须按住键才能暂停游玩',

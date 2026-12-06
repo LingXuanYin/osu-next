@@ -49,6 +49,8 @@ export default {
   'settings.screen.hud_always': '常に表示',
   'settings.screen.hud_hide_during_gameplay': 'プレイ中は非表示',
   'settings.screen.hud_never': '表示しない',
+  'settings.screen.key_counter_style_classic': 'クラシック',
+  'settings.screen.key_counter_style_flow': 'Flow',
   'settings.screen.frame_sync_vsync': '垂直同期',
   'settings.screen.frame_sync_2x': 'リフレッシュレートの 2 倍',
   'settings.screen.frame_sync_4x': 'リフレッシュレートの 4 倍',

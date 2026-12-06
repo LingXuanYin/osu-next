@@ -16,7 +16,8 @@
   //
   // 整套旧版布局（`HudSkinPlan.legacyLayout`，五件里至少一件取皮肤位图）：官方的旧版默认容器是一整套（`LegacySkin.cs:426-470`），不与 Argon 件混摆——
   //   · 歌曲进度：旧版圆圈（`LegacySongProgress`），TopRight / CentreRight，X = −准确率绘制盒宽 − 18、Y = 准确率盒上沿 + 盒高 / 2（`:436-444`）；Argon 的条不出现；
-  //   · 误差条：一份，BottomCentre / CentreLeft、旋转 −90°（`:446-453`）；Argon 的左右两份不出现；
+  //   · 误差条：一份（#10 A7、A15，官方 12df2e4 之后住在各玩法的旧版容器里）：osu / taiko / mania 是旧版横条、底部居中；catch 是彩色方块条、底部转 −90°、× 1.7；
+  //     Argon 的左右两份不出现。误差条的种类与位置全由 `plan.hitErrors` 给（`hudSkinPlan.ts` 的 `defaultHitErrors`），内置外观下 catch 也是左右两份彩色方块条；
   //   · 排行榜：旧版位置（`legacyLeaderboardLayout`，经 `hudLayoutBus` 告诉游玩屏里的排行榜）。
   // 皮肤布局 JSON 里的 `Playfield.json`：`SkinLayoutLayer` 挂在 playfield 的矩形上（`HUDOverlay.cs:252-257`），本站已有的部件按条目的锚点、位置、缩放画。
   //
@@ -33,7 +34,7 @@
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
   import { getSetting, subscribeSetting } from '../../settings/store.ts'
-  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+  import { SETTINGS_SCHEMA, type KeyCounterStyle } from '../../settings/schema.ts'
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
@@ -44,10 +45,16 @@
   import ArgonSongProgress from './ArgonSongProgress.svelte'
   import { bottomRightLiftUnits } from './holdForMenuModel.ts'
   import HitErrorMeter from './HitErrorMeter.svelte'
+  import ColourHitErrorMeter from './ColourHitErrorMeter.svelte'
+  import LegacyBarHitErrorMeter from './LegacyBarHitErrorMeter.svelte'
+  import FlowKeyCounter from './FlowKeyCounter.svelte'
+  import { ColourMeterFeed, type ColourMeterEntry } from './colourHitErrorMeterModel.ts'
+  import { LegacyBarFeed, type LegacyBarLine } from './legacyBarHitErrorMeterModel.ts'
+  import { FLOW_KEY_COUNTER, flowKeyCounterSettings } from './flowKeyCounterModel.ts'
   import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
-  import { WEDGES, type HudMode, type ScrollDirection } from './hudLayout.ts'
-  import { planHudSkin, RULESET_SHORT_NAMES, toPlacement } from './hudSkinPlan.ts'
+  import { PLACEMENTS, WEDGES, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
+  import { defaultKeyCounterKind, hitErrorPlanOf, planHudSkin, RULESET_SHORT_NAMES, toPlacement, type HitErrorPlan } from './hudSkinPlan.ts'
   import LegacyAccuracyCounter from './legacy/LegacyAccuracyCounter.svelte'
   import LegacyComboCounter from './legacy/LegacyComboCounter.svelte'
   import LegacyHealthDisplay from './legacy/LegacyHealthDisplay.svelte'
@@ -100,8 +107,10 @@
     onTopRightBottom?: (units: number) => void
     /** 13hm：右下元素组（按住以暂停按钮）被抬高的官方单位（`holdForMenuModel.ts` 的 `bottomRightLiftUnits`）。 */
     onBottomRightLift?: (units: number) => void
+    /** #158：游玩时钟暂停（官方 `GameplayClockContainer.IsPaused`）：Flow 按键计数器的条停住（`FlowKeyCounter.cs:147-153`）。 */
+    paused?: boolean
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom, onBottomRightLift }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom, onBottomRightLift, paused = false }: Props = $props()
 
   // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
   // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
@@ -233,10 +242,28 @@
   // 按键计数器此刻显不显示（官方 `KeyCounterDisplay.UpdateVisibility`：回放或设置「始终显示按键计数器」，`KeyCounterDisplay.cs:70-80`；与 `KeyCounter.svelte` 同一个判据）。
   let keyCounterConfigShown = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (keyCounterConfigShown = v)))
-  const bottomRightLift = $derived(bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }))
+  // #158：默认位置上画经典还是 Flow 计数器（设置「按键计数器样式」；皮肤布局 JSON 写明了计数器时以皮肤为准，`defaultKeyCounterKind`）。
+  // Flow 版的位置照官方默认按键计数器（`PLACEMENTS.keyCounter`，`ArgonSkin.cs:239-241`），设置取官方缺省（`FlowKeyCounterDisplay.cs:14-30`）。
+  let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterStyle, (v) => (keyCounterStyle = v)))
+  const defaultKeysKind = $derived(defaultKeyCounterKind(plan, keyCounterStyle))
+  const defaultFlowSettings = flowKeyCounterSettings({})
+  const bottomRightLift = $derived(
+    defaultKeysKind === 'flow'
+      ? bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: replayLoaded || keyCounterConfigShown, height: FLOW_KEY_COUNTER.height })
+      : bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }),
+  )
   $effect(() => {
     onBottomRightLift?.(bottomRightLift)
   })
+
+  /** 误差条的 testid 后缀：默认的两份是 left / right、旧版那一份是 legacy；布局 JSON 给的第 n 份是 json{n}。 */
+  function meterSide(p: Placement, i: number): string {
+    if (p === PLACEMENTS.hitErrorLeft) return 'left'
+    if (p === PLACEMENTS.hitErrorRight) return 'right'
+    if (p === PLACEMENTS.legacyBarHitError || p === PLACEMENTS.colourHitErrorLegacy) return 'legacy'
+    return `json${i}`
+  }
 
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))
 
@@ -276,17 +303,58 @@
   let revertCount = $state(0)
   let seenSeek = untrack(() => seekSerial)
 
+  // #10 A7、A15：彩色方块条与旧版横条各有自己的数据流（收的判定、寿命、浮动平均都与竖条不同）。按需建：彩色方块条按块数各一份（同块数的几份共用），
+  // 旧版横条一份；游玩中途（换皮肤）才建的从此刻的判定列表末尾起收，不补画之前的。
+  const colourFeeds = new Map<number, ColourMeterFeed>()
+  let colourEntries = $state<ReadonlyMap<number, readonly ColourMeterEntry[]>>(new Map())
+  let legacyBarFeed: LegacyBarFeed | null = null
+  let legacyLines = $state<readonly LegacyBarLine[]>([])
+  let legacyFloating = $state(0)
+  /** 主件层与 `Playfield.json` 里用得到的彩色方块条块数、要不要旧版横条。 */
+  function neededFeeds(): { counts: Set<number>; legacyBar: boolean } {
+    const counts = new Set<number>()
+    let legacyBar = false
+    for (const m of plan.hitErrors) {
+      if (m.kind === 'colour' && m.colour) counts.add(m.colour.count)
+      if (m.kind === 'legacyBar') legacyBar = true
+    }
+    for (const layer of currentSkin.legacyLayers()) {
+      const list = layer.getLayout('Playfield')?.drawableInfo.get(RULESET_SHORT_NAMES[mode])
+      if (list === undefined) continue
+      for (const entry of list) {
+        const m = hitErrorPlanOf(entry)
+        if (m?.kind === 'colour' && m.colour) counts.add(m.colour.count)
+        if (m?.kind === 'legacyBar') legacyBar = true
+      }
+      break
+    }
+    return { counts, legacyBar }
+  }
+
   $effect(() => {
     const events = score.hitEvents
     const behind = catchingUp
     const seek = seekSerial
+    void plan
     const now = performance.now()
     untrack(() => {
       let changed = false
+      const needed = neededFeeds()
+      for (const count of needed.counts) if (!colourFeeds.has(count)) colourFeeds.set(count, new ColourMeterFeed(count, events.length))
+      if (needed.legacyBar && legacyBarFeed === null) legacyBarFeed = new LegacyBarFeed(meterWindows, events.length)
       if (seek !== seenSeek) {
         feed.clear()
+        for (const f of colourFeeds.values()) f.clear()
+        legacyBarFeed?.clear()
         seenSeek = seek
         changed = true
+      }
+      let colourChanged = false
+      for (const f of colourFeeds.values()) if (f.feed(events, now)) colourChanged = true
+      if (colourChanged || changed) colourEntries = new Map([...colourFeeds].map(([count, f]) => [count, [...f.entries]]))
+      if (legacyBarFeed !== null && (legacyBarFeed.feed(events, now) || changed)) {
+        legacyLines = [...legacyBarFeed.lines]
+        legacyFloating = legacyBarFeed.floatingError
       }
       if (feed.feed(events, now, behind)) changed = true
       if (missCount !== feed.misses) missCount = feed.misses
@@ -335,7 +403,23 @@
       <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} {placement} />
     {/if}
   {:else if component.role === 'hitError'}
-    <HitErrorMeter side="playfield" windows={meterWindows} {lines} {average} {placement} />
+    {@const meter = hitErrorPlanOf(entry)}
+    {#if meter}
+      {@render hitErrorMeter(meter, 'playfield')}
+    {/if}
+  {:else if component.role === 'flowKeyCounter'}
+    <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} {placement} settings={flowKeyCounterSettings(entry.settings)} {paused} />
+  {/if}
+{/snippet}
+
+<!-- #10 A7、A15：一份误差条，按种类画（竖条 / 彩色方块条 / 旧版横条）。 -->
+{#snippet hitErrorMeter(meter: HitErrorPlan, side: string)}
+  {#if meter.kind === 'colour' && meter.colour}
+    <ColourHitErrorMeter {side} entries={colourEntries.get(meter.colour.count) ?? []} settings={meter.colour} placement={meter.placement} />
+  {:else if meter.kind === 'legacyBar'}
+    <LegacyBarHitErrorMeter {side} windows={meterWindows} lines={legacyLines} floatingError={legacyFloating} placement={meter.placement} />
+  {:else}
+    <HitErrorMeter {side} placement={meter.placement} windows={meterWindows} {lines} {average} />
   {/if}
 {/snippet}
 
@@ -384,17 +468,15 @@
         />
       {/if}
     {/if}
-    {#if plan.hitErrors}
-      {#each plan.hitErrors as hitErrorPlacement, i (i)}
-        <HitErrorMeter side={`json${i}`} placement={hitErrorPlacement} windows={meterWindows} {lines} {average} />
-      {/each}
-    {:else if plan.legacyLayout}
-      <HitErrorMeter side="legacy" windows={meterWindows} {lines} {average} />
-    {:else}
-      <HitErrorMeter side="left" windows={meterWindows} {lines} {average} />
-      <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
-    {/if}
-    {#if keysFamily === 'builtin'}
+    {#each plan.hitErrors as meter, i (i)}
+      {@render hitErrorMeter(meter, meterSide(meter.placement, i))}
+    {/each}
+    {#each plan.flowKeyCounters as flow, i (i)}
+      <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={flow.placement} settings={flow.settings} {paused} index={i} />
+    {/each}
+    {#if defaultKeysKind === 'flow'}
+      <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={PLACEMENTS.keyCounter} settings={defaultFlowSettings} {paused} index="default" />
+    {:else if keysFamily === 'builtin'}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} />
     {:else if legacyKeys}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} legacy={legacyKeys} />

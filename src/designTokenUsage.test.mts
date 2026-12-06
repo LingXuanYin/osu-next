@@ -201,6 +201,21 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--hud-elastic', '--hud-label-rotate', '--hud-meter-colour'],
   },
   {
+    declaredIn: 'src/screens/hud/ColourHitErrorMeter.svelte',
+    how: '根节点内联样式（#10 A7：彩色方块误差条的动画时长，取 `COLOUR_METER.animationMs`）',
+    names: ['--colour-meter-ms'],
+  },
+  {
+    declaredIn: 'src/screens/hud/FlowKeyCounter.svelte',
+    how: '根节点内联样式（#158：Flow 按键计数器的键名留白、顶部渐隐高、条圆角、键名显隐时长，取 `FLOW_KEY_COUNTER`）',
+    names: ['--flow-area-bottom', '--flow-fade', '--flow-radius', '--flow-toggle'],
+  },
+  {
+    declaredIn: 'src/settings/KeyCounter.svelte',
+    how: '根节点内联样式：Argon 形态的尺寸取 `ARGON_KEY_COUNTER`（`--argon-key-*`），旧版形态的几何取 `LEGACY_KEY_COUNTER`（`--legacy-*`，#10 A15）',
+    names: ['--argon-key-gap', '--argon-key-h', '--argon-key-line', '--argon-key-offset', '--argon-key-w', '--legacy-flow-x', '--legacy-flow-y', '--legacy-key-size', '--legacy-pressed-scale', '--legacy-spacing', '--legacy-transition'],
+  },
+  {
     declaredIn: 'src/screens/hud/FailingLayer.svelte',
     how: 'Svelte 的 `style:--hud-failing-size={…}` 指令（左右渐变各占的宽度）',
     names: ['--hud-failing-size'],

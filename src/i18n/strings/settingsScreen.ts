@@ -67,6 +67,9 @@ export const SettingsScreenStrings = {
   hudAlways: msg('settings.screen.hud_always', 'Always'),
   hudHideDuringGameplay: msg('settings.screen.hud_hide_during_gameplay', 'Hide during gameplay'),
   hudNever: msg('settings.screen.hud_never', 'Never'),
+  // #158：按键计数器样式（本仓的项，官方没有；Flow 是官方组件名 `FlowKeyCounterDisplay`，各语言照原词）。
+  keyCounterStyleClassic: msg('settings.screen.key_counter_style_classic', 'Classic'),
+  keyCounterStyleFlow: msg('settings.screen.key_counter_style_flow', 'Flow'),
   frameSyncVsync: msg('settings.screen.frame_sync_vsync', 'VSync'),
   frameSync2x: msg('settings.screen.frame_sync_2x', '2x refresh rate'),
   frameSync4x: msg('settings.screen.frame_sync_4x', '4x refresh rate'),

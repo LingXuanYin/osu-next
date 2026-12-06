@@ -63,7 +63,7 @@ export const PLACEMENTS = {
   score: place([0, 0], [1, 0], [COMPONENTS_X_OFFSET + 200, 20 + 30]),
   /** `:198-200`：TopRight / TopRight、Position (−20, 20)。 */
   accuracy: place([1, 0], [1, 0], [-20, 20]),
-  /** `:214-215`：CentreLeft / CentreLeft。 */
+  /** `:214-215`：CentreLeft / CentreLeft。官方 12df2e4 起两份误差条挪进各玩法的 HUD 容器、位置不变（`ArgonSkin.cs:139-151`，各玩法的 Argon / Triangles 变换器同值），catch 的彩色方块条同一对位置。 */
   hitErrorLeft: place([0, 0.5], [0, 0.5], [0, 0]),
   /** `:222-225`：Anchor CentreRight、Scale (−1, 1)、Origin CentreLeft（镜像后向左长）。 */
   hitErrorRight: place([1, 0.5], [0, 0.5], [0, 0], [-1, 1]),
@@ -71,8 +71,13 @@ export const PLACEMENTS = {
   keyCounter: place([1, 1], [1, 1], [-(26 + 10), -(10 * 2 + (36 + 10))]),
   /** `ArgonSongProgress.cs:47-48`：BottomCentre / BottomCentre，宽度相对（整个容器）；`ArgonSkin.cs:234-235`：Position (0, −10)、Scale (0.9, 1)。 */
   songProgress: place([0.5, 1], [0.5, 1], [0, -10], [0.9, 1]),
-  /** 旧版容器里唯一的一份误差条（39i，`LegacySkin.cs:446-453`）：BottomCentre / CentreLeft、Rotation −90。 */
-  hitErrorLegacy: place([0.5, 1], [0, 0.5], [0, 0], [1, 1], -90),
+  /**
+   * #10 A15：旧版容器里的旧版横条误差条（`LegacyBarHitErrorMeter`，官方 de07bcf、12df2e4 之后住在各玩法的旧版容器里）：BottomCentre / BottomCentre
+   * （`LegacySkin.cs:425-429`、`OsuLegacySkinTransformer.cs:109-113`、`TaikoLegacySkinTransformer.cs:85-89`、`ManiaLegacySkinTransformer.cs:128-132`，`2026.1204.0-tachyon`）。
+   */
+  legacyBarHitError: place([0.5, 1], [0.5, 1], [0, 0]),
+  /** #10 A7：catch 旧版容器里的彩色方块条（`CatchLegacySkinTransformer.cs:78-87`）：BottomCentre / CentreLeft、Rotation −90、Scale 1.7。 */
+  colourHitErrorLegacy: place([0.5, 1], [0, 0.5], [0, 0], [1.7, 1.7], -90),
 } as const satisfies Record<string, Placement>
 
 /**
@@ -184,3 +189,9 @@ export const HEALTH_LINE = { width: 45, height: 3 } as const
  * 官方这一步靠框架的自动尺寸得出，没有字面量；这里是手算推导，不是运行读数。
  */
 export const HIT_ERROR = { width: 26, height: 204, margin: 2, barHeight: 200, columnWidth: 14, chevronWidth: 8 } as const
+
+/**
+ * Argon 按键计数器的尺寸（`ArgonKeyCounter.cs:25-34`，b1419e36 起是公开常数，Flow 按键计数器共用）：每键 52.5 × 45、指示条高 `LINE_HEIGHT` 6（之前是 3 × 1.5 = 4.5）、
+ * 按下下移 4，内容区顶边距 = 6 + 4（`:58`）；键名 15、计数 21（Torus 粗体）；键间距 2（`ArgonKeyCounterDisplay.cs:21`）。
+ */
+export const ARGON_KEY_COUNTER = { width: 52.5, height: 45, lineHeight: 6, pressOffset: 4, labelFontSize: 15, countFontSize: 21, spacing: 2 } as const

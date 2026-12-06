@@ -120,8 +120,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    69,
-    '#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2',
+    70,
+    '#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2；#158 的游玩 > HUD「按键计数器样式」+1',
   )
 })
 
@@ -147,11 +147,16 @@ test('「故事板与视频」可以按 storyboard / video / 故事板 搜到；
   for (const term of ['dim', 'level']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('lighten-during-breaks'), term)
 })
 
-test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-58）：HUD 可见性、显示回放设置浮层、按键计数器、游玩排行榜、必须按住才暂停、始终显示按住按钮', () => {
+test('游玩 > HUD 的条目顺序照官方（HUDSettings.cs:23-58）：HUD 可见性、显示回放设置浮层、按键计数器（#158 起后面跟本仓的按键计数器样式）、游玩排行榜、必须按住才暂停、始终显示按住按钮', () => {
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-hud').map((it) => it.id),
-    ['hud-visibility', 'replay-settings-overlay', 'key-counter', 'gameplay-leaderboard', 'require-hold-for-pause', 'show-hold-for-menu-button'],
+    ['hud-visibility', 'replay-settings-overlay', 'key-counter', 'key-counter-style', 'gameplay-leaderboard', 'require-hold-for-pause', 'show-hold-for-menu-button'],
   )
+})
+
+test('#158「按键计数器样式」紧跟按键计数器那一项，按 flow / 样式 / 按键 搜得到（官方没有这一项，本仓代替皮肤编辑器的入口）', () => {
+  assert.equal(settingsItemLabel('key-counter-style'), '按键计数器样式')
+  for (const term of ['flow', '样式', '按键']) assert.ok(itemIds(searchSettings(term).itemVisible).includes('key-counter-style'), term)
 })
 
 test('「游玩排行榜」可以按排行榜 / leaderboard 搜到（HUDSettings.cs:45-48 `AlwaysShowGameplayLeaderboard`）', () => {

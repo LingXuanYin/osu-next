@@ -49,6 +49,8 @@ export default {
   'settings.screen.hud_always': '항상 표시',
   'settings.screen.hud_hide_during_gameplay': '플레이 중 숨김',
   'settings.screen.hud_never': '표시 안 함',
+  'settings.screen.key_counter_style_classic': '클래식',
+  'settings.screen.key_counter_style_flow': 'Flow',
   'settings.screen.frame_sync_vsync': '수직 동기화',
   'settings.screen.frame_sync_2x': '주사율 2배',
   'settings.screen.frame_sync_4x': '주사율 4배',

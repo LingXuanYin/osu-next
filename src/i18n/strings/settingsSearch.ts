@@ -123,6 +123,8 @@ export const SettingsSearchStrings = {
   replaySettingsOverlayTerms: msg('settings.search.terms.replay_settings_overlay', 'replay|overlay|hide'),
   keyCounter: msg('settings.search.item.key_counter', 'Always show key overlay'),
   keyCounterTerms: msg('settings.search.terms.key_counter', 'counter|key'),
+  keyCounterStyle: msg('settings.search.item.key_counter_style', 'Key overlay style'),
+  keyCounterStyleTerms: msg('settings.search.terms.key_counter_style', 'counter|key|flow|style'),
   gameplayLeaderboard: msg('settings.search.item.gameplay_leaderboard', 'Always show gameplay leaderboard'),
   gameplayLeaderboardTerms: msg('settings.search.terms.gameplay_leaderboard', 'leaderboard|gameplay'),
   alwaysRequireHoldForPause: msg('settings.search.item.always_require_hold_for_pause', 'Require holding key to pause gameplay'),
