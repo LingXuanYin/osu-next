@@ -157,6 +157,16 @@ for (const scope of ['/', '/suwebo/']) {
   })
 }
 
+test('sw.js：网络迟迟不回（弱网）时，导航在超时后给缓存的页面', async () => {
+  const sw = loadWorker('/')
+  await sw.dispatch(request('/', { mode: 'navigate' }))
+  sw.network.hang = true
+  const started = Date.now()
+  const slow = await sw.dispatch(request('/', { mode: 'navigate' }))
+  assert.equal(slow?.tag, 'net:/')
+  assert.ok(Date.now() - started >= 3900, '等满超时才回落')
+})
+
 test('sw.js：不缓存失败的、跨域不透明的、重定向来的响应', async () => {
   let next: FakeResponse = response('bad', { ok: false })
   const sw = loadWorker('/', () => next)
