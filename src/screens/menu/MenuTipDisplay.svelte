@@ -118,7 +118,8 @@
     position: absolute;
     right: 0;
     bottom: calc(100% + var(--u) * 8);
-    width: calc(var(--u) * 300);
+    /* 260 单位：Initial 态工具栏收起、舞台放大时，卡的左沿仍在 logo 右边之外。 */
+    width: calc(var(--u) * 260);
     max-width: none;
   }
   /* 卡片本体：每条提示的进出场（不透明度与缩放）由脚本的 Web Animation 写；缩放支点是上沿中点（官方 `MenuTipDisplay` 的 Origin = TopCentre，`MainMenu.cs:200-204`）。

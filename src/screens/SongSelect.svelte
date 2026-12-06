@@ -9669,8 +9669,10 @@
    * 官方三列（详情 | 空 | 筛选栏 + 轮播，右列最小 500 单位）在 470 宽里放不下。竖屏改成上下两段：上 30% 是详情（标题楔形、难度、数值、详情 / 排行榜，内容多时在段内滚动），
    * 下面是筛选栏与轮播，都占满宽。轮播的滚动元素仍铺满整个选歌页（向上伸到详情段底下），所以居中线、首尾留白、横向弧形偏移的几何与桌面同一套（`carouselGeometry`），
    * 选中项照旧停在页面正中；详情段画在它上面并带底色，滚到上面去的面板藏在详情后面。官方手机只许横屏，没有对应物（`PRODUCT.md` 偏离登记）。 */
+  /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，详情段与筛选栏整体排在它下面（没写时为 0，位置不变）。 */
   main[data-phone-layout='portrait'] {
     --ss-phone-details: 30%;
+    padding-top: calc(var(--toolbar-height, 2.5rem) + var(--mode-fit-banner-h, 0px));
   }
   main[data-phone-layout='portrait'] .ss-body {
     grid-template-columns: minmax(0, 1fr);

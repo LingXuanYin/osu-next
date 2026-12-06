@@ -20,3 +20,9 @@ export function phoneLayoutOf(p: Pick<DeviceProfile, 'orientation' | 'viewportWi
 
 /** 当前窗口的手机版式（只读订阅）。 */
 export const phoneLayout: Readable<PhoneLayout> = derived(deviceProfile, phoneLayoutOf)
+
+/**
+ * #159：竖屏模式提示横幅（工具栏之下的那一条）显示时，把自己的高（px）用 `setProperty` 写在根元素上的变量名，隐藏时 `removeProperty`。
+ * 选歌页与漫游台的竖屏顶部区读它（`var(--mode-fit-banner-h, 0px)`），排在横幅之下；没写时为 0，版式不变。
+ */
+export const MODE_FIT_BANNER_HEIGHT_VAR = '--mode-fit-banner-h'

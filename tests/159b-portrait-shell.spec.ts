@@ -92,6 +92,19 @@ async function hitAtCentre(page: Page, selector: string, index = 0): Promise<boo
   )
 }
 
+/** 竖屏模式提示横幅（另一路的组件）显示时写在根上的高；这里直接写一个值，看顶部区是否排到它下面。 */
+const BANNER_PX = 90
+
+/** 竖屏：根上写了横幅高之后，`selector` 的顶落在工具栏底 + 横幅高之下（再撤掉，版式回原样）。 */
+async function expectBelowBanner(page: Page, selector: string, where: string): Promise<void> {
+  const toolbarBottom = (await boxes(page, { 工具栏: '[data-testid="toolbar"]' })).boxes['工具栏']!.b
+  await page.evaluate((px) => document.documentElement.style.setProperty('--mode-fit-banner-h', `${px}px`), BANNER_PX)
+  await expect
+    .poll(async () => (await boxes(page, { x: selector })).boxes['x']!.y, { message: `${where}：${selector} 排在横幅之下` })
+    .toBeGreaterThanOrEqual(toolbarBottom + BANNER_PX - 1)
+  await page.evaluate(() => document.documentElement.style.removeProperty('--mode-fit-banner-h'))
+}
+
 /** 等到几个矩形连续两次读数相同（进场动效走完）。 */
 async function settled(page: Page, selectors: Record<string, string>): Promise<Awaited<ReturnType<typeof boxes>>> {
   let prev = ''
@@ -268,6 +281,7 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
       expectTapSize(r, ['返回', 'Mods', '随机', '选项'], `${vp.name} 选歌页`)
       for (const sel of ['[data-testid="footer-back"]', '[data-testid="footer-mods"]', '.ss-footer-button-random', '[data-testid="footer-options"]']) expect(await hitAtCentre(page, sel), `${vp.name}：${sel} 点得到`).toBe(true)
       await shot(page, `${vp.name}-songselect`)
+      if (vp.width < vp.height) await expectBelowBanner(page, '[data-testid="song-select-left"]', `${vp.name} 选歌页`)
       expect(errors).toEqual([])
     })
 
@@ -295,6 +309,7 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
         expect(await hitAtCentre(page, `[data-testid="${id}"]`), `${vp.name}：${id} 点得到`).toBe(true)
       }
       await shot(page, `${vp.name}-roam`)
+      if (vp.width < vp.height) await expectBelowBanner(page, '[data-testid="roam-strip"]', `${vp.name} 漫游台`)
 
       const cdp = await page.context().newCDPSession(page)
       const at = await emptyStagePoint(page, vp.width < vp.height ? 0.5 : 0.75, vp.width < vp.height ? 0.4 : 0.3)

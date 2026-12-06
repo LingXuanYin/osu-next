@@ -393,6 +393,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     how: '#159：手机竖屏下 `main[data-phone-layout]` 的 CSS 规则里声明的详情段高（占选歌页的比例），只在同一文件里读',
     names: ['--ss-phone-details'],
   },
+  {
+    declaredIn: 'src/shell/phoneLayout.ts',
+    how: '#159：竖屏模式提示横幅显示时用 `setProperty` 写在根上的自身高度（变量名是 `MODE_FIT_BANNER_HEIGHT_VAR`，横幅负责写，缺省 0px）；选歌页与漫游台的竖屏顶部区读它排在横幅之下',
+    names: ['--mode-fit-banner-h'],
+  },
 ]
 
 // ---------------------------------------------------------------------------------------------

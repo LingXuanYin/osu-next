@@ -1753,7 +1753,9 @@
 
   /* ---- #159 手机竖屏（排版区约 470 × 980 单位）--------------------------------------------------------------------------- */
   /* 状态条：放不下一行时折成两行，「漫游」两个字不再被挤成竖排；下一首的标题照旧省略。 */
+  /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，状态条排在它下面（没写时为 0，位置不变）。 */
   .roam-stage[data-phone-layout='portrait'] .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--mode-fit-banner-h, 0px));
     height: auto;
     min-height: calc(var(--ss-u) * 34);
     flex-wrap: wrap;
