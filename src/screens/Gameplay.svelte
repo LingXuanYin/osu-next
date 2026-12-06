@@ -24,7 +24,10 @@
   import { AudioClock } from '../engine/AudioClock.ts'
   import { acquirePixiApp, type PixiAppHandle } from '../engine/PixiApp.ts'
   import { deferDisposal, markTeardown, TEARDOWN_MARKS, type DisposalStep } from '../engine/deferredDisposal.ts'
-  import { attachInputCapture, type InputCaptureHandle } from '../engine/InputCapture.ts'
+  import { attachInputCapture, correctedTrackTimeMs, type InputCaptureHandle, type InputCaptureOptions } from '../engine/InputCapture.ts'
+  import { deviceProfile } from '../platform/deviceProfile.ts'
+  import ManiaTouchOverlay from './touch/ManiaTouchOverlay.svelte'
+  import type { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
   import { createModeRuleset, createModeRenderer, warmModeRenderer, applySkinToRuleset, attachModeSpecificInput, setTaikoSingleTapGate, type ModeSpecificInputHandle } from '../modes/registry.ts'
   import { visibilityConfigFor } from '../modes/shared/visibilityWiring.ts'
   import type { ModeRuleset, ModeRulesetScoreState, RulesetInputEvent, RulesetSoundEvent } from '../modes/types.ts'
@@ -842,6 +845,12 @@
    *  按模式分派（osu! 恒 `null`，只走上面的通用 `input`）。与 `input` 同生命周期：装配/重开/卸载
    *  时一起 attach/detach，暂停时一起 `releaseAll()`（见 `dispatch()`）。 */
   let modeInput: ModeSpecificInputHandle | null = null
+  /** #159：触屏层——只在触屏设备（`deviceProfile.input === 'touch'`）的实况局里挂；桌面、回放、自动游玩不挂，输入与版式不变。
+   *  mania 挂 `ManiaTouchOverlay`（下半屏每列一格）并让渲染器竖屏铺满屏宽；osu! 把触摸指针交给 `InputCapture` 的触点映射。 */
+  const touchLayerOn = $derived($deviceProfile.input === 'touch' && !isWatching)
+  const maniaTouchOn = $derived(touchLayerOn && beatmap.general.mode === 'mania')
+  let maniaTouchColumns = $state(0)
+  let maniaTouchRef: ManiaTouchOverlay | undefined = $state()
   /** 25b 号票：按键计数器（`KeyCounterStore`）——所有输入通道在识别出一次判定动作时喂它一次。
    *  32b 修复轮 2 已把 `KeyCounter.svelte` 挂进下面 `.hud`（官方 HUD 内的一部分，不是工具栏），
    *  订阅这个 store 渲染实时数字；这里只负责"输入源喂它"这半件事。一局重开清零，不跨局累计。 */
@@ -1090,6 +1099,7 @@
   function releaseAllHeldInputs(): void {
     input?.releaseAll()
     modeInput?.releaseAll()
+    maniaTouchRef?.releaseAll() // #159
   }
 
   /** 唯一的状态转移入口：算出下一个状态 + 该执行的副作用，再逐个执行副作用。 */
@@ -1665,6 +1675,23 @@
     if (!clock || !ruleset || !renderer) return
     const mode = beatmap.general.mode
     const currentClock = clock
+    // #159：触屏层开着时，osu! 的触摸指针走触点映射（官方 `OsuTouchInputMapper`），mania 的触摸指针只归触屏层（不再当鼠标左键进这条管线）。
+    const touchOptions: InputCaptureOptions = !touchLayerOn
+      ? {}
+      : mode === 'osu'
+        ? {
+            touch: {
+              isDirectTouch: (canvasX, canvasY, timeMs) => {
+                const model = renderer?.toModelInput(canvasX, canvasY, timeMs, 'move') as OsuInputEvent | null | undefined
+                return model != null && (ruleset as unknown as OsuRuleset | null)?.hasJudgeableCircleAt(timeMs, model.x, model.y) === true
+              },
+            },
+          }
+        : mode === 'mania'
+          ? { touch: 'ignore' }
+          : {}
+    renderer.setTouchLayout?.(mode === 'mania' && touchLayerOn)
+    if (mode === 'mania') maniaTouchColumns = (ruleset as unknown as ManiaRuleset).stageSplit.effectiveTotalColumns
     input = attachInputCapture(
       el,
       currentClock,
@@ -1768,6 +1795,7 @@
       // 与上面 onPress 收到的合并 'up' 是两条并行信号，见 `InputCapture.ts` 里 `onActionRelease`
       // 头注释与 `handleActionRelease` 本身。同样只在 osu! 时接（其它模式没有滑条头这回事）。
       mode === 'osu' ? handleActionRelease : undefined,
+      touchOptions,
     )
     modeInput = attachModeSpecificInput(mode, el, currentClock, ruleset, renderer)
   }
@@ -3709,6 +3737,7 @@
       resizeObserver?.disconnect()
       input?.detach()
       modeInput?.detach()
+      maniaTouchRef?.releaseAll() // #159：卸载前先把触屏层按着的列送松开（触屏层自己随后随组件卸载摘监听）
       recordingPatch?.restore()
       playbackPatch?.restore()
       if (stageEl && stagePointerMoveHandler) {
@@ -3848,7 +3877,15 @@
     {#if scoreState}
       {@render hudContent(scoreState, true)}
       <!-- 13hm：不在 `hudContent` 里（它要渲染两份）、不随 `showHud` 显隐（官方右下元素组不在 `hideTargets`，`HUDOverlay.cs:178`）。 -->
-      <HoldForMenuButton bind:this={holdForMenuRef} controller={holdForMenu} alwaysShow={alwaysShowHoldForMenu} activationDelayMs={holdForMenuDelayMs} bottomLiftUnits={hudBottomRightLift} />
+      <!-- #159：挂了 mania 触屏层时按钮挪到右上（右上元素组之下），不压在下半屏的触摸格上。 -->
+      <HoldForMenuButton
+        bind:this={holdForMenuRef}
+        controller={holdForMenu}
+        alwaysShow={alwaysShowHoldForMenu}
+        activationDelayMs={holdForMenuDelayMs}
+        bottomLiftUnits={hudBottomRightLift}
+        topAnchorUnits={maniaTouchOn ? (hudTopRightBottom ?? 0) : null}
+      />
     {/if}
   </div>
 
@@ -3859,7 +3896,17 @@
     </div>
   {/if}
 
-  <div class="stage" data-testid="playfield-stage" bind:this={stageEl}></div>
+  <div class="stage" data-testid="playfield-stage" bind:this={stageEl} style:touch-action={touchLayerOn ? 'none' : undefined}></div>
+
+  <!-- #159：mania 触屏层（官方 `ManiaTouchInputArea`）：画布之上、HUD 之下。 -->
+  {#if maniaTouchOn && maniaTouchColumns > 0}
+    <ManiaTouchOverlay
+      bind:this={maniaTouchRef}
+      columns={maniaTouchColumns}
+      toTrackTimeMs={(ts) => (clock ? correctedTrackTimeMs(ts, clock) : 0)}
+      apply={(e) => ruleset?.applyInput(e)}
+    />
+  {/if}
 
   <!-- 07b / D318：血量低时的红边（官方 `FailingLayer`）。`HUDOverlay` 的直接子件、不在 HUD 可见性容器里，所以与 HUD 可见性设置无关；层次在玩法（`.stage`）之上、HUD（`.hud`）之下。 -->
   {#if scoreState}

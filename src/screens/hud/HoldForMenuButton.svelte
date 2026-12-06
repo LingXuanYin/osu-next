@@ -35,8 +35,13 @@
     activationDelayMs: number
     /** 右下元素组被抬高的官方单位（见头注释）。 */
     bottomLiftUnits: number
+    /**
+     * #159：非 null 时改锚右上，上沿在这个官方单位处（游玩屏传右上元素组的底边）。mania 触屏层占满下半屏全宽，按钮留在右下会压在最右一列的触摸格上；
+     * 官方没有处理这个冲突（`HUDOverlay.cs:154-168` 的右下元素组不看触屏层），这里挪到右上，是登记过的偏离（`PRODUCT.md`）。缺省 null：照官方右下。
+     */
+    topAnchorUnits?: number | null
   }
-  let { controller, alwaysShow, activationDelayMs, bottomLiftUnits }: Props = $props()
+  let { controller, alwaysShow, activationDelayMs, bottomLiftUnits, topAnchorUnits = null }: Props = $props()
 
   // ---- 视觉状态（逐帧写，只在需要时才有帧循环）----
   let alpha = $state(0)
@@ -200,7 +205,8 @@
     data-interactive={interactive}
     style:opacity={alpha}
     style:right={U(HOLD_FOR_MENU_GROUP_MARGIN)}
-    style:bottom={U(HOLD_FOR_MENU_GROUP_MARGIN + bottomLiftUnits)}
+    style:bottom={topAnchorUnits === null ? U(HOLD_FOR_MENU_GROUP_MARGIN + bottomLiftUnits) : undefined}
+    style:top={topAnchorUnits === null ? undefined : U(HOLD_FOR_MENU_GROUP_MARGIN + topAnchorUnits)}
     style:padding={U(HOLD_FOR_MENU_MARGIN)}
     style:gap={U(HOLD_FOR_MENU_SPACING)}
   >

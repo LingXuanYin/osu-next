@@ -68,6 +68,7 @@ import { resolveRulesetBindings, matchActions, type RulesetScope, type Slot, typ
 import { physicalKeyFromKeyboardEvent, physicalKeysFromButtonsBitmask, buttonIndexToButtonsBit } from '../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { OsuTouchInputMapper, OSU_TOUCH_LOCK_IN_DISTANCE_UNITS, type OsuTouchOutput } from '../modes/osu/touchInputMapper.ts'
 
 export interface InputPress {
   /** 触发这次输入时，光标在 `target` 内的像素坐标（未经 `PlayfieldTransform` 换算）。 */
@@ -92,6 +93,19 @@ export interface InputCaptureHandle {
    *  见 `Gameplay.svelte` `dispatch()` 头注释"暂停时必须先松手再关闸"。空操作（当前无持有）时
    *  不发任何事件。 */
   releaseAll(): void
+}
+
+/**
+ * #159：触屏（`pointerType === 'touch'` 的指针）怎么进这条管线。不传（桌面）时触摸指针照旧当鼠标左键处理，行为与改动前逐字相同。
+ * - `'ignore'`：触摸指针一律不进这条管线（mania 等有自己触屏层的模式）。
+ * - `{ isDirectTouch }`：osu! 触屏——触摸指针交给 `OsuTouchInputMapper`（官方 `OsuTouchInputMapper` 的移植），它吐出的光标与左 / 右键
+ *   走和鼠标、键盘同一套 `emit('down' / 'move' / 'up')` 与 `onActionRelease`；不经鼠标按键追踪，也不受 `mouseButtonsEnabledInGameplay` 影响
+ *   （官方触屏不走 `MouseDownEvent`）。`isDirectTouch(画布 x, 画布 y, 谱面时间)`：落点上有没有还能判定的圆圈。
+ */
+export type InputCaptureTouchMode = 'ignore' | { readonly isDirectTouch: (canvasX: number, canvasY: number, timeMs: number) => boolean }
+
+export interface InputCaptureOptions {
+  readonly touch?: InputCaptureTouchMode
 }
 
 /** osu! 判定动作里真正对应"点一下"的两个——`smoke` 特意排除，见文件头注释。 */
@@ -234,6 +248,7 @@ export function attachInputCapture(
   clock: AudioClock,
   onPress: (press: InputPress) => void,
   onActionRelease?: (actionId: string, timeMs: number) => void,
+  options: InputCaptureOptions = {},
 ): InputCaptureHandle {
   let lastCanvasX = 0
   let lastCanvasY = 0
@@ -244,6 +259,18 @@ export function attachInputCapture(
   // 卡在"一直按住"。这里单独维护"当前有哪些 *click* 动作处于激活态"，只在这个集合清空时才发
   // `'up'`，与 `smoke` 是否还按着无关。
   const activeClickActions = new Set<string>()
+  // #159：触点按着的点击动作（与上面键盘 / 鼠标的那份分开记；桌面下恒空）。'up' 要两份都空才发。
+  const touchClickActions = new Set<string>()
+  const touchMode = options.touch
+  const touchMapper =
+    typeof touchMode === 'object'
+      ? new OsuTouchInputMapper(() => {
+          const rect = target.getBoundingClientRect()
+          return OSU_TOUCH_LOCK_IN_DISTANCE_UNITS * Math.min(rect.width / 1024, rect.height / 768)
+        })
+      : null
+  /** 这次指针事件归触屏路径：传了 `touch` 选项且是触摸指针。 */
+  const isTouchPointer = (e: PointerEvent): boolean => touchMode !== undefined && e.pointerType === 'touch'
 
   let bindings = resolveRulesetBindings(OSU_SCOPE, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
   const unsubscribeOverrides = subscribeSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides, (overrides) => {
@@ -306,12 +333,62 @@ export function attachInputCapture(
     // 'actionUp' 在回放录制里的相对顺序与现场投递顺序不一致（核实方核出过 0.1ms 的确定性顺序差，
     // 见 `.tmp/24e-verify-r1.md` 第 4 节）。
     const correctedMs = correctedTrackTimeMs(timeStampMs, clock)
-    for (const action of releasedClickActions) onActionRelease?.(action, correctedMs)
+    for (const action of releasedClickActions) if (!touchClickActions.has(action)) onActionRelease?.(action, correctedMs)
     // "'up' 只在持有集合清空时发一次"（25b 号票正文第 1 条）：`CursorTrack` 只有一条按下区间栈、
     // 不区分具体按键，握着 Z 再点一下 X 然后只松开 X，不能把区间闭掉——但这里的"持有集合"必须是
     // `activeClickActions`（只数 `leftButton`/`rightButton`），不能是 `tracker.isAnyHeld`（见上方
     // `activeClickActions` 声明处注释：那会被同时按着的 `smoke` 污染）。
-    if (activeClickActions.size === 0) emit('up', timeStampMs, undefined, correctedMs)
+    if (activeClickActions.size === 0 && touchClickActions.size === 0) emit('up', timeStampMs, undefined, correctedMs)
+  }
+
+  /** #159：触点按下一个点击动作。这个动作已经被别的来源按着时不再发 'down'（与键盘的「已激活不重复触发」同一判据）。 */
+  function pressTouchAction(action: string, timeStampMs: number): void {
+    const already = activeClickActions.has(action) || touchClickActions.has(action)
+    touchClickActions.add(action)
+    if (!already) emit('down', timeStampMs, action)
+  }
+
+  /** #159：触点松开一个点击动作——与 `handleRelease` 同形：先发单动作松开，两份持有集合都空了再发合并 'up'，共用一次时间换算。 */
+  function releaseTouchAction(action: string, timeStampMs: number): void {
+    if (!touchClickActions.delete(action)) return
+    if (activeClickActions.has(action)) return
+    const correctedMs = correctedTrackTimeMs(timeStampMs, clock)
+    onActionRelease?.(action, correctedMs)
+    if (activeClickActions.size === 0 && touchClickActions.size === 0) emit('up', timeStampMs, undefined, correctedMs)
+  }
+
+  function applyTouchOutputs(outputs: readonly OsuTouchOutput[], timeStampMs: number): void {
+    for (const o of outputs) {
+      if (o.kind === 'cursor') {
+        lastCanvasX = o.x
+        lastCanvasY = o.y
+        emit('move', timeStampMs)
+      } else if (o.kind === 'press') pressTouchAction(o.action, timeStampMs)
+      else releaseTouchAction(o.action, timeStampMs)
+    }
+  }
+
+  function touchPoint(e: PointerEvent): { x: number; y: number } {
+    const rect = target.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+
+  function onTouchDown(e: PointerEvent): void {
+    if (touchMapper === null || typeof touchMode !== 'object') return
+    const { x, y } = touchPoint(e)
+    const direct = touchMode.isDirectTouch(x, y, correctedTrackTimeMs(e.timeStamp, clock))
+    applyTouchOutputs(touchMapper.down(e.pointerId, x, y, direct), e.timeStamp)
+  }
+
+  function onTouchMove(e: PointerEvent): void {
+    if (touchMapper === null) return
+    const { x, y } = touchPoint(e)
+    applyTouchOutputs(touchMapper.move(e.pointerId, x, y), e.timeStamp)
+  }
+
+  function onTouchUp(e: PointerEvent): void {
+    if (touchMapper === null) return
+    applyTouchOutputs(touchMapper.up(e.pointerId), e.timeStamp)
   }
 
   const pointerButtons = new PointerButtonsTracker()
@@ -324,6 +401,10 @@ export function attachInputCapture(
   }
 
   function onPointerMove(e: PointerEvent): void {
+    if (isTouchPointer(e)) {
+      onTouchMove(e)
+      return
+    }
     updateCursor(e.clientX, e.clientY)
     emit('move', e.timeStamp)
     // target 内：既是光标位置来源，也可能是"和弦"按下的合法来源——但只认**这次事件本身变化的那一个
@@ -343,10 +424,15 @@ export function attachInputCapture(
    *  与 `onPointerMove` 会对同一个落在 `target` 内的事件各触发一次（`window` 的捕获阶段监听器
    *  先到），`PointerButtonsTracker.update()` 对此幂等，不会重复处理。 */
   function onWindowPointerMove(e: PointerEvent): void {
+    if (isTouchPointer(e)) return
     handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
   }
 
   function onPointerDown(e: PointerEvent): void {
+    if (isTouchPointer(e)) {
+      onTouchDown(e)
+      return
+    }
     updateCursor(e.clientX, e.clientY)
     // `e.buttons` 兜底 `e.button`：见 `inputEvents.ts` 的 `buttonIndexToButtonsBit` 头注释——
     // 真实 `pointerdown` 的 `buttons` 不可能是 0，只有历史遗留的"只填 `button` 不填 `buttons`"
@@ -359,10 +445,18 @@ export function attachInputCapture(
   }
 
   function onPointerUp(e: PointerEvent): void {
+    if (isTouchPointer(e)) {
+      onTouchUp(e)
+      return
+    }
     handleButtonsDiff({ pressed: [], released: pointerButtons.update(e.buttons, 0).released }, e.timeStamp)
   }
 
   function onPointerCancel(e: PointerEvent): void {
+    if (isTouchPointer(e)) {
+      onTouchUp(e)
+      return
+    }
     // 25c 号票第 4 条：cancel 等价于"全部按键已松开"，不读 e.buttons。
     handleButtonsDiff({ pressed: [], released: pointerButtons.update(0, 0).released }, e.timeStamp)
   }
@@ -377,10 +471,12 @@ export function attachInputCapture(
   }
 
   function forceReleaseAll(timeStampMs: number): void {
-    const wasClickHeld = activeClickActions.size > 0
+    const wasClickHeld = activeClickActions.size > 0 || touchClickActions.size > 0
     tracker.releaseAll()
     pointerButtons.reset()
     activeClickActions.clear()
+    touchMapper?.releaseAll()
+    touchClickActions.clear()
     if (wasClickHeld) emit('up', timeStampMs)
   }
 

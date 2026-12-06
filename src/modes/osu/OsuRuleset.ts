@@ -1819,6 +1819,22 @@ export class OsuRuleset implements ModeRuleset {
   }
 
   /**
+   * #159：触点 (x, y)（判定坐标）此刻有没有落在一个还能判定的圆圈上——官方 `OsuInputManager.CheckScreenSpaceActionPressJudgeable`
+   * （参照树 latest-20261126，`OsuInputManager.cs:46-51`）：输入队列里（已进入存活期，同 `applyInput` 的目标选择）还没判完（`CanBeHit` = `!AllJudged`）、
+   * 且触点在它的命中区里的 `HitReceptor`。圆圈与滑条头都算。只读，触屏映射用它决定新触点是不是「直接触点」（`modes/osu/touchInputMapper.ts`）。
+   */
+  hasJudgeableCircleAt(timeMs: number, x: number, y: number): boolean {
+    for (const c of this.circles) {
+      if (c.judged) continue
+      if (timeMs < c.time - c.preemptMs) continue
+      const dx = x - c.x
+      const dy = y - c.y
+      if (dx * dx + dy * dy <= c.radius * c.radius) return true
+    }
+    return false
+  }
+
+  /**
    * 22g：Relax 要的只读答案——这一刻、光标在 (x, y)，该不该点击、该不该按住。逐段对照 `OsuModRelax.cs:79-130`：
    * 按开始时间升序扫存活物件，开始晚于 `timeMs + 12` 的就停（`:86-87`）；已判定或已过结束时刻的跳过（`:90-91`）；
    * 圆圈：光标在圆内（`HitArea.IsHovered`）且 `CanBeHit(timeMs − 开始)` ⇒ 要点击（`:124-131`）；
