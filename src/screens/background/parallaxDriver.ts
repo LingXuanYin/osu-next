@@ -76,7 +76,7 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
 
   /** 容器的布局矩形；视差关着或没有 DOM 挂点时不读（`null`）。 */
   function readHostRect(): DOMRect | null {
-    if (!getSetting(SETTINGS_SCHEMA.menuParallax)) return null
+    if (getSetting(SETTINGS_SCHEMA.menuParallaxScale) * amount === 0) return null
     return attached.at(-1)?.el.parentElement?.getBoundingClientRect() ?? null
   }
 
@@ -101,13 +101,12 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
     raf = 0
     const elapsed = lastTs === null ? 0 : ts - lastTs
     lastTs = ts
-    const enabled = getSetting(SETTINGS_SCHEMA.menuParallax)
-    // 关着时不跟光标，用不到容器几何：不读 `getBoundingClientRect()`（它会逼浏览器在 rAF 里同步排版）。
-    const rect = enabled ? containerRect() : null
-    state = stepParallax(state ?? initialParallaxState(enabled), {
-      nowMs: ts,
+    const scale = getSetting(SETTINGS_SCHEMA.menuParallaxScale)
+    // 视差量为 0 时不跟光标，用不到容器几何：不读 `getBoundingClientRect()`（它会逼浏览器在 rAF 里同步排版）。
+    const rect = scale * amount !== 0 ? containerRect() : null
+    state = stepParallax(state ?? initialParallaxState(), {
       elapsedMs: elapsed,
-      enabled,
+      scale,
       amount,
       pointer: rect && pointer ? { x: pointer.x - rect.left, y: pointer.y - rect.top } : null,
       width: rect?.width ?? 0,
@@ -133,8 +132,7 @@ function createParallaxDriver(options: DriverOptions): ParallaxDriver {
 
   function start(): void {
     listenPointer()
-    // 容器创建的那一刻读设置（官方 `load()` 里取 bindable；开机时就是关的，不触发关闭那一段）。
-    state ??= initialParallaxState(getSetting(SETTINGS_SCHEMA.menuParallax))
+    state ??= initialParallaxState()
     started = true
     schedule()
   }

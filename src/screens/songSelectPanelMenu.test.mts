@@ -36,8 +36,8 @@ test('难度面板·没收藏·没玩过·可隐藏：开始游玩 / 分隔线 /
     spacer,
     item('favourite', '收藏', 'standard'),
     item('mark-played', '标记为已游玩', 'standard'),
-    item('clear-scores', '清空本地成绩', 'standard'),
-    item('hide', '隐藏', 'destructive'),
+    item('clear-scores', '清空本地成绩', 'destructive'),
+    item('hide', '隐藏', 'standard'),
   ])
 })
 

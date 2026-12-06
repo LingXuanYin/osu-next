@@ -5,6 +5,7 @@
 //   HitsoundVolume                OsuConfigManager.cs:106（latest-20261126）  默认 0.6、0..1、0.01
 //   AudioOffset                   OsuConfigManager.cs:109    1
 //   MenuCursorSize / GameplayCursorSize   :114 / :115       0.01
+//   MenuParallaxScale             :141（latest-20261126）    默认 1、0..2、0.1
 //   PositionalHitsoundsLevel      :141                      0.01
 //   DimLevel / BlurLevel          :142 / :143               0.01
 //   UIHoldActivationDelay         :191                      50
@@ -26,6 +27,7 @@ const OFFICIAL_PRECISION: Partial<Record<SettingKey, number>> = {
   audioOffsetMs: 1,
   menuCursorSize: 0.01,
   gameplayCursorSize: 0.01,
+  menuParallaxScale: 0.1,
   hitSoundPositionalLevel: 0.01,
   dimLevel: 0.01,
   blurLevel: 0.01,

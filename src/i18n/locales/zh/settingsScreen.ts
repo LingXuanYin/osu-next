@@ -6,6 +6,7 @@ export default {
   'settings.screen.close': '关闭',
   'settings.screen.subtitle': '调整 su!webo 的行为方式',
   'settings.screen.search_placeholder': '搜索设置',
+  'settings.screen.value_disabled': '已禁用',
   'settings.screen.search_empty': '没有匹配的设置',
   'settings.screen.frame_limit_note': '网页里的帧率跟随显示器的刷新率，这一项不会改变帧率。',
   'settings.screen.taiko_hit_animations_tooltip': '开启时命中的音符会飞出屏幕；关闭时命中的音符立即消失',

@@ -7,12 +7,13 @@
 //     本仓每个挂点的容器都铺满所在的屏幕区域，所以 1 单位 = min(宽 / 1024, 高 / 768) 像素——全视口的容器就是 `--s1`（`design/screenUnits.ts`）。
 //     半尺寸 × amount 换回像素后与单位无关，单位只进 Damp 的指数。
 //   - 缩放每帧追随 1 + |amount|：`ValueAt(elapsed, 当前, 1 + |amount|, 0, 1000, OutQuint)`（`:94`），起点 1（`Drawable.Scale` 缺省）。
-//   - 关闭（设置 `MenuParallax` 变为假，`:53-60`）：缩放**直接**设为 1 + |amount|；位置 `MoveTo(0, firstUpdate ? 0 : 1000, OutQuint)`。
-//     这是一个补间变换，框架在容器的 `Update()` 之后才应用子节点的变换，所以补间走完之前它盖住位置——中途重新打开也一样（`:69-98` 与
-//     framework `Drawable.UpdateSubTree` 的顺序）。开机时就是关的：`ValueChanged +=` 不在绑定时回调，缩放留在 1、位置 0。
-//   - 关着时什么都不追随（`:73`）。没有光标位置时目标偏移为 0（`:75-77`；浏览器在第一次指针事件之前不知道指针在哪）。
+//   - #10 A12（3f3504e，ppy/osu PR 38443，tag `latest-20261126` 的 `ParallaxContainer.cs:60-95`）：开关 `MenuParallax` 换成滑条 `MenuParallaxScale`（0–2，缺省 1）。
+//     每帧 `amount = ParallaxAmount × scale`，缩放目标 `1 + |amount|`；`amount == 0` 且内容已在 (0, 0)、缩放 1 时整帧跳过；
+//     位置与缩放距目标不足 `Precision.AlmostEquals` 的 1e-3 时直接落在目标，否则照旧 `ValueAt(…, OutQuint)`。
+//     原来的「关闭」补间（`MoveTo(0, 1000)` 与缩放直接设值）随这次提交一起删了：视差量调到 0 时，位置与缩放就是追随新目标 0 / 1。
+//   - 关着（amount 为 0）时什么都不追随。没有光标位置时目标偏移为 0（`:75-77`；浏览器在第一次指针事件之前不知道指针在哪）。
 //
-// 设置的变化在下一帧读到（`enabled` 与上一帧不同即视为官方的 `ValueChanged`），补间的起点取这一帧的时刻——与官方相差不到一帧。
+// 设置的变化在下一帧读到（官方也是 `Update()` 里每帧读 `parallaxScale.Value`）。
 
 import { outQuint } from '../../design/officialEasing.ts'
 import { TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH } from '../../design/screenUnits.ts'
@@ -23,8 +24,8 @@ export const DEFAULT_PARALLAX_AMOUNT = 0.02
 export const PARALLAX_DURATION_MS = 100
 /** 缩放追随的时长（`:94`）。 */
 export const PARALLAX_SCALE_DURATION_MS = 1000
-/** 关闭时位置回零的时长（`:57`）。 */
-export const PARALLAX_RETURN_DURATION_MS = 1000
+/** `Precision.FLOAT_EPSILON`（framework `Precision.cs:18`）：位置、缩放距目标小于它即落在目标（官方 `Precision.AlmostEquals`）。 */
+export const PARALLAX_SNAP_EPSILON = 1e-3
 /** `base_factor`（`:83`）。 */
 export const PARALLAX_DAMP_BASE = 0.999
 
@@ -35,29 +36,13 @@ export interface ParallaxFrame {
   readonly scale: number
 }
 
-/** 关闭时的回零补间（官方 `content.MoveTo(Vector2.Zero, …, OutQuint)`）。 */
-interface ParallaxReturn {
-  readonly fromX: number
-  readonly fromY: number
-  readonly startMs: number
-  readonly durationMs: number
-}
-
-export interface ParallaxState extends ParallaxFrame {
-  /** 上一帧读到的设置值；与这一帧不同即官方的 `ValueChanged`。 */
-  readonly enabled: boolean
-  /** 走过至少一帧（官方 `firstUpdate` 的反面）。 */
-  readonly updated: boolean
-  readonly returning: ParallaxReturn | null
-}
+export type ParallaxState = ParallaxFrame
 
 export interface ParallaxInput {
-  /** 这一帧的时刻（毫秒，任意原点，单调）。回零补间按它量。 */
-  readonly nowMs: number
   /** 距上一帧的时长（官方 `Clock.ElapsedFrameTime`）。 */
   readonly elapsedMs: number
-  /** 设置 `menuParallax`（官方 `OsuSetting.MenuParallax`）。 */
-  readonly enabled: boolean
+  /** 设置 `menuParallaxScale`（官方 `OsuSetting.MenuParallaxScale`，0–2）。 */
+  readonly scale: number
   /** 官方 `ParallaxAmount`；负值反向。 */
   readonly amount: number
   /** 光标在容器里的位置（像素，相对容器左上角）；还不知道时为 null。 */
@@ -67,9 +52,9 @@ export interface ParallaxInput {
   readonly height: number
 }
 
-/** 容器创建时的状态：位置 0、缩放 1；`enabled` 是那一刻的设置值。 */
-export function initialParallaxState(enabled: boolean): ParallaxState {
-  return { x: 0, y: 0, scale: 1, enabled, updated: false, returning: null }
+/** 容器创建时的状态：位置 0、缩放 1。 */
+export function initialParallaxState(): ParallaxState {
+  return { x: 0, y: 0, scale: 1 }
 }
 
 /** framework `Interpolation.ValueAt(time, val1, val2, 0, duration, OutQuint)`（`Interpolation.cs:351-361`）。 */
@@ -83,48 +68,35 @@ function damped(units: number): number {
   return Math.sign(units) * (1 - Math.pow(PARALLAX_DAMP_BASE, Math.abs(units)))
 }
 
-/** 走一帧。 */
+function almostEqual(a: number, b: number): boolean {
+  return Math.abs(a - b) <= PARALLAX_SNAP_EPSILON
+}
+
+/** 走一帧（官方 `ParallaxContainer.Update`）。 */
 export function stepParallax(state: ParallaxState, input: ParallaxInput): ParallaxState {
-  let { x, y, scale, returning } = state
+  const amount = input.amount * input.scale
+  // `:65-66`：视差量为 0 且内容已静止在原位，什么都不做。
+  if (amount === 0 && state.x === 0 && state.y === 0 && state.scale === 1) return state
 
-  if (input.enabled !== state.enabled && !input.enabled) {
-    // `:55-59`：关闭。缩放直接设，位置开一段回零补间（还没走过一帧时 0 ms）。
-    returning = { fromX: x, fromY: y, startMs: input.nowMs, durationMs: state.updated ? PARALLAX_RETURN_DURATION_MS : 0 }
-    scale = 1 + Math.abs(input.amount)
-  }
-
-  if (input.enabled) {
-    let targetX = 0
-    let targetY = 0
-    if (input.pointer) {
-      const halfW = input.width / 2
-      const halfH = input.height / 2
-      const unitPx = Math.min(input.width / TARGET_DRAW_WIDTH, input.height / TARGET_DRAW_HEIGHT)
-      if (unitPx > 0) {
-        targetX = damped((input.pointer.x - halfW) / unitPx) * halfW * input.amount
-        targetY = damped((input.pointer.y - halfH) / unitPx) * halfH * input.amount
-      }
-    }
-    const elapsed = Math.min(PARALLAX_DURATION_MS, Math.max(0, input.elapsedMs))
-    x = valueAt(elapsed, x, targetX, PARALLAX_DURATION_MS)
-    y = valueAt(elapsed, y, targetY, PARALLAX_DURATION_MS)
-    scale = valueAt(elapsed, scale, 1 + Math.abs(input.amount), PARALLAX_SCALE_DURATION_MS)
-  }
-
-  if (returning) {
-    // 补间在容器的 `Update()` 之后应用，盖住位置；走完的那一帧落在终值 0，之后不再有补间。
-    const t = input.nowMs - returning.startMs
-    if (returning.durationMs === 0 || t >= returning.durationMs) {
-      x = 0
-      y = 0
-      returning = null
-    } else {
-      x = valueAt(Math.max(0, t), returning.fromX, 0, returning.durationMs)
-      y = valueAt(Math.max(0, t), returning.fromY, 0, returning.durationMs)
+  let targetX = 0
+  let targetY = 0
+  if (input.pointer) {
+    const halfW = input.width / 2
+    const halfH = input.height / 2
+    const unitPx = Math.min(input.width / TARGET_DRAW_WIDTH, input.height / TARGET_DRAW_HEIGHT)
+    if (unitPx > 0) {
+      targetX = damped((input.pointer.x - halfW) / unitPx) * halfW * amount
+      targetY = damped((input.pointer.y - halfH) / unitPx) * halfH * amount
     }
   }
+  const targetScale = 1 + Math.abs(amount)
 
-  return { x, y, scale, enabled: input.enabled, updated: true, returning }
+  const elapsed = Math.min(PARALLAX_DURATION_MS, Math.max(0, input.elapsedMs))
+  const snapPosition = almostEqual(state.x, targetX) && almostEqual(state.y, targetY)
+  const x = snapPosition ? targetX : valueAt(elapsed, state.x, targetX, PARALLAX_DURATION_MS)
+  const y = snapPosition ? targetY : valueAt(elapsed, state.y, targetY, PARALLAX_DURATION_MS)
+  const scale = almostEqual(state.scale, targetScale) ? targetScale : valueAt(elapsed, state.scale, targetScale, PARALLAX_SCALE_DURATION_MS)
+  return { x, y, scale }
 }
 
 /** 主菜单按钮容器的 `ParallaxAmount`（`MainMenu.cs:145-147`）。 */

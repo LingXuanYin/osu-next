@@ -48,7 +48,7 @@
   import { sliderTrackFill } from './sliderTrack.ts'
   // 48v：「连击色归一化」方向键每次 5%（官方没设 `KeyboardStep`，`SliderBar.cs:193`）；背景压暗、模糊官方显式 0.01，不挂。
   import { sliderKeyboardStep } from './sliderKeyboardStep.ts'
-  import { SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode } from './schema.ts'
+  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode } from './schema.ts'
   import {
     SETTINGS_SECTIONS,
     searchSettings,
@@ -204,7 +204,7 @@
   let cursorRotationEnabled = $state(getSetting(SETTINGS_SCHEMA.cursorRotation))
   let menuCursorSize = $state(getSetting(SETTINGS_SCHEMA.menuCursorSize))
   // 50h：同一小节的视差复选（官方 `GeneralSettings.cs:38-42`）。视差容器每帧读设置单例，改了立即生效。
-  let menuParallaxEnabled = $state(getSetting(SETTINGS_SCHEMA.menuParallax))
+  let menuParallaxScale = $state(getSetting(SETTINGS_SCHEMA.menuParallaxScale))
   // 17c：游玩 → 输入三项（官方 `Gameplay/InputSettings.cs:24-42`）与规则集 → osu! 五项（官方 `OsuSettingsSubsection.cs:30-55`）。游玩中的渲染器每帧直接读，改了立即生效。
   let gameplayCursorSize = $state(getSetting(SETTINGS_SCHEMA.gameplayCursorSize))
   let autoCursorSize = $state(getSetting(SETTINGS_SCHEMA.autoCursorSize))
@@ -273,7 +273,7 @@
     maniaTimingColouring = getSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring)
     cursorRotationEnabled = getSetting(SETTINGS_SCHEMA.cursorRotation)
     menuCursorSize = getSetting(SETTINGS_SCHEMA.menuCursorSize)
-    menuParallaxEnabled = getSetting(SETTINGS_SCHEMA.menuParallax)
+    menuParallaxScale = getSetting(SETTINGS_SCHEMA.menuParallaxScale)
     gameplayCursorSize = getSetting(SETTINGS_SCHEMA.gameplayCursorSize)
     autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
     gameplayCursorDuringTouch = getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch)
@@ -504,9 +504,14 @@
     cursorRotationEnabled = !cursorRotationEnabled
     setSetting(SETTINGS_SCHEMA.cursorRotation, cursorRotationEnabled)
   }
-  function toggleMenuParallax(): void {
-    menuParallaxEnabled = !menuParallaxEnabled
-    setSetting(SETTINGS_SCHEMA.menuParallax, menuParallaxEnabled)
+  /** 视差量滑条（官方 `FormSliderBar<float>`，0–2、步长 0.1，`OsuConfigManager.cs:141`）。 */
+  function onMenuParallaxScaleInput(e: Event): void {
+    menuParallaxScale = Number((e.currentTarget as HTMLInputElement).value)
+    setSetting(SETTINGS_SCHEMA.menuParallaxScale, menuParallaxScale)
+  }
+  /** 值标签照官方 `LabelFormat = v => v == 0 ? CommonStrings.Disabled : FormSliderBar<float>.DefaultLabelFormat(v, true)`（`GeneralSettings.cs:41-42`、`AudioSettings.cs:29`）：0 显示「已禁用」，其余按百分比。 */
+  function zeroIsDisabledLabel(v: number): string {
+    return v === 0 ? t(SettingsScreenStrings.valueDisabled) : `${Math.round(v * 100)}%`
   }
   /** 菜单光标大小的值标签：与游玩光标大小同一个官方格式（`GeneralSettings.cs:36` 的 `LabelFormat = v => $"{v:0.##}x"`）。 */
   function onMenuCursorSizeInput(e: Event): void {
@@ -1208,7 +1213,8 @@
           onclick={() => onRunSetupWizard?.()}
           data-testid="settings-run-setup-wizard"
         >
-          {settingsItemLabel('run-setup-wizard')}
+          <!-- #10 A19（官方 2716707 `QuickActionSettings.cs`）：会打开别的界面的按钮，文字后补省略号（只在按钮上，搜索与标签不带）。 -->
+          {settingsItemLabel('run-setup-wizard')}...
         </button>
         <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/suwebo`（地址在 `projectLinks.ts`）。#153 起任何构建都渲染，没有隐藏开关。 -->
         <a
@@ -1282,7 +1288,7 @@
         </SettingItem>
         <div class="skin-actions">
           <button type="button" class="skin-action-button" disabled={skinIsBuiltin} onclick={openSkinRename} bind:this={skinRenameButtonEl} data-testid="settings-skin-rename">
-            {t(SettingsScreenStrings.skinRename)}
+            {t(SettingsScreenStrings.skinRename)}...
           </button>
           <button type="button" class="skin-delete-button" disabled={skinIsBuiltin} onclick={() => (skinDeleteOpen = true)} bind:this={skinDeleteEl} data-testid="settings-skin-restore-default">
             {t(SettingsScreenStrings.skinDelete)}
@@ -1360,7 +1366,7 @@
           onclick={openKeybindsSubPanel}
           data-testid="settings-keybinds-configure"
         >
-          {settingsItemLabel('keybinds-configure')}
+          {settingsItemLabel('keybinds-configure')}...
         </button>
       </div>
       <div class="settings-subsection" data-testid="settings-subsection-input-mouse" hidden={!search.subsectionVisible['input-mouse']}>
@@ -1418,10 +1424,20 @@
           <span data-testid="settings-menu-cursor-size-value">{@render fixedValue(cursorSizeLabel(menuCursorSize))}</span>
         </label>
         </SettingItem>
-        <SettingItem id="menu-parallax" hidden={!search.itemVisible['menu-parallax']} atDefault={atDefaultOf(menuParallaxEnabled, SETTINGS_SCHEMA.menuParallax)} onRevert={() => (menuParallaxEnabled = revertSetting(SETTINGS_SCHEMA.menuParallax))}>
-        <label class="toggle-row" hidden={!search.itemVisible['menu-parallax']}>
-          <input type="checkbox" checked={menuParallaxEnabled} onchange={toggleMenuParallax} data-testid="settings-menu-parallax-toggle" />
-          {settingsItemLabel('menu-parallax')}
+        <SettingItem id="menu-parallax" hidden={!search.itemVisible['menu-parallax']} atDefault={atDefaultOf(menuParallaxScale, SETTINGS_SCHEMA.menuParallaxScale)} onRevert={() => (menuParallaxScale = revertSetting(SETTINGS_SCHEMA.menuParallaxScale))}>
+        <label class="slider-row" hidden={!search.itemVisible['menu-parallax']}>
+          <span class="slider-label">{settingsItemLabel('menu-parallax')}</span>
+          <input
+            type="range"
+            min={MENU_PARALLAX_SCALE_MIN}
+            max={MENU_PARALLAX_SCALE_MAX}
+            step="0.1"
+            value={menuParallaxScale}
+            style:background-image={sliderTrackFill((menuParallaxScale - MENU_PARALLAX_SCALE_MIN) / (MENU_PARALLAX_SCALE_MAX - MENU_PARALLAX_SCALE_MIN))}
+            oninput={onMenuParallaxScaleInput}
+            data-testid="settings-menu-parallax"
+          />
+          <span data-testid="settings-menu-parallax-value">{@render fixedValue(zeroIsDisabledLabel(menuParallaxScale))}</span>
         </label>
         </SettingItem>
         <SettingItem id="hold-to-confirm-delay" hidden={!search.itemVisible['hold-to-confirm-delay']} atDefault={atDefaultOf(uiHoldActivationDelay, SETTINGS_SCHEMA.uiHoldActivationDelay)} onRevert={() => (uiHoldActivationDelay = revertSetting(SETTINGS_SCHEMA.uiHoldActivationDelay))}>
@@ -1523,7 +1539,7 @@
             oninput={onHitSoundPositionalLevelInput}
             data-testid="settings-hitsound-positional-level"
           />
-          <span data-testid="settings-hitsound-positional-level-value">{@render fixedValue(`${Math.round(hitSoundPositionalLevel * 100)}%`)}</span>
+          <span data-testid="settings-hitsound-positional-level-value">{@render fixedValue(zeroIsDisabledLabel(hitSoundPositionalLevel))}</span>
         </label>
         </SettingItem>
         <SettingItem id="always-first-combo-break" hidden={!search.itemVisible['always-first-combo-break']} atDefault={atDefaultOf(alwaysPlayFirstComboBreak, SETTINGS_SCHEMA.alwaysPlayFirstComboBreak)} onRevert={() => (alwaysPlayFirstComboBreak = revertSetting(SETTINGS_SCHEMA.alwaysPlayFirstComboBreak))}>
@@ -1535,6 +1551,51 @@
             data-testid="settings-always-first-combo-break-toggle"
           />
           {settingsItemLabel('always-first-combo-break')}
+        </label>
+        </SettingItem>
+      </div>
+      <div class="settings-subsection" data-testid="settings-subsection-gameplay-background" hidden={!search.subsectionVisible['gameplay-background']}>
+        <h3>{settingsSubsectionTitle('gameplay-background')}</h3>
+        <SettingItem id="background-dim" hidden={!search.itemVisible['background-dim']} atDefault={atDefaultOf(dimLevel, SETTINGS_SCHEMA.dimLevel)} onRevert={() => (dimLevel = revertSetting(SETTINGS_SCHEMA.dimLevel))}>
+        <label class="slider-row" hidden={!search.itemVisible['background-dim']}>
+          <span class="slider-label">{settingsItemLabel('background-dim')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(dimLevel * 100)}
+            style:background-image={sliderTrackFill(dimLevel)}
+            oninput={onDimLevelInput}
+            data-testid="settings-background-dim"
+          />
+          <span data-testid="settings-background-dim-value">{@render fixedValue(`${Math.round(dimLevel * 100)}%`)}</span>
+        </label>
+        </SettingItem>
+        <SettingItem id="background-blur" hidden={!search.itemVisible['background-blur']} atDefault={atDefaultOf(blurLevel, SETTINGS_SCHEMA.blurLevel)} onRevert={() => (blurLevel = revertSetting(SETTINGS_SCHEMA.blurLevel))}>
+        <label class="slider-row" hidden={!search.itemVisible['background-blur']}>
+          <span class="slider-label">{settingsItemLabel('background-blur')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(blurLevel * 100)}
+            style:background-image={sliderTrackFill(blurLevel)}
+            oninput={onBlurLevelInput}
+            data-testid="settings-background-blur"
+          />
+          <span data-testid="settings-background-blur-value">{@render fixedValue(`${Math.round(blurLevel * 100)}%`)}</span>
+        </label>
+        </SettingItem>
+        <SettingItem id="lighten-during-breaks" hidden={!search.itemVisible['lighten-during-breaks']} atDefault={atDefaultOf(lightenDuringBreaks, SETTINGS_SCHEMA.lightenDuringBreaks)} onRevert={() => (lightenDuringBreaks = revertSetting(SETTINGS_SCHEMA.lightenDuringBreaks))}>
+        <label class="toggle-row" hidden={!search.itemVisible['lighten-during-breaks']}>
+          <input type="checkbox" checked={lightenDuringBreaks} onchange={toggleLightenDuringBreaks} data-testid="settings-lighten-during-breaks-toggle" />
+          {settingsItemLabel('lighten-during-breaks')}
+        </label>
+        </SettingItem>
+        <SettingItem id="fade-playfield-when-health-low" hidden={!search.itemVisible['fade-playfield-when-health-low']} atDefault={atDefaultOf(fadePlayfieldWhenHealthLow, SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)} onRevert={() => (fadePlayfieldWhenHealthLow = revertSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow))}>
+        <label class="toggle-row" hidden={!search.itemVisible['fade-playfield-when-health-low']}>
+          <input type="checkbox" checked={fadePlayfieldWhenHealthLow} onchange={toggleFadePlayfieldWhenHealthLow} data-testid="settings-fade-playfield-when-health-low-toggle" />
+          {settingsItemLabel('fade-playfield-when-health-low')}
         </label>
         </SettingItem>
       </div>
@@ -1593,51 +1654,6 @@
             data-testid="settings-combo-colour-normalisation"
           />
           <span data-testid="settings-combo-colour-normalisation-value">{@render fixedValue(`${Math.round(comboColourNormalisation * 100)}%`)}</span>
-        </label>
-        </SettingItem>
-      </div>
-      <div class="settings-subsection" data-testid="settings-subsection-gameplay-background" hidden={!search.subsectionVisible['gameplay-background']}>
-        <h3>{settingsSubsectionTitle('gameplay-background')}</h3>
-        <SettingItem id="background-dim" hidden={!search.itemVisible['background-dim']} atDefault={atDefaultOf(dimLevel, SETTINGS_SCHEMA.dimLevel)} onRevert={() => (dimLevel = revertSetting(SETTINGS_SCHEMA.dimLevel))}>
-        <label class="slider-row" hidden={!search.itemVisible['background-dim']}>
-          <span class="slider-label">{settingsItemLabel('background-dim')}</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(dimLevel * 100)}
-            style:background-image={sliderTrackFill(dimLevel)}
-            oninput={onDimLevelInput}
-            data-testid="settings-background-dim"
-          />
-          <span data-testid="settings-background-dim-value">{@render fixedValue(`${Math.round(dimLevel * 100)}%`)}</span>
-        </label>
-        </SettingItem>
-        <SettingItem id="background-blur" hidden={!search.itemVisible['background-blur']} atDefault={atDefaultOf(blurLevel, SETTINGS_SCHEMA.blurLevel)} onRevert={() => (blurLevel = revertSetting(SETTINGS_SCHEMA.blurLevel))}>
-        <label class="slider-row" hidden={!search.itemVisible['background-blur']}>
-          <span class="slider-label">{settingsItemLabel('background-blur')}</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(blurLevel * 100)}
-            style:background-image={sliderTrackFill(blurLevel)}
-            oninput={onBlurLevelInput}
-            data-testid="settings-background-blur"
-          />
-          <span data-testid="settings-background-blur-value">{@render fixedValue(`${Math.round(blurLevel * 100)}%`)}</span>
-        </label>
-        </SettingItem>
-        <SettingItem id="lighten-during-breaks" hidden={!search.itemVisible['lighten-during-breaks']} atDefault={atDefaultOf(lightenDuringBreaks, SETTINGS_SCHEMA.lightenDuringBreaks)} onRevert={() => (lightenDuringBreaks = revertSetting(SETTINGS_SCHEMA.lightenDuringBreaks))}>
-        <label class="toggle-row" hidden={!search.itemVisible['lighten-during-breaks']}>
-          <input type="checkbox" checked={lightenDuringBreaks} onchange={toggleLightenDuringBreaks} data-testid="settings-lighten-during-breaks-toggle" />
-          {settingsItemLabel('lighten-during-breaks')}
-        </label>
-        </SettingItem>
-        <SettingItem id="fade-playfield-when-health-low" hidden={!search.itemVisible['fade-playfield-when-health-low']} atDefault={atDefaultOf(fadePlayfieldWhenHealthLow, SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)} onRevert={() => (fadePlayfieldWhenHealthLow = revertSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow))}>
-        <label class="toggle-row" hidden={!search.itemVisible['fade-playfield-when-health-low']}>
-          <input type="checkbox" checked={fadePlayfieldWhenHealthLow} onchange={toggleFadePlayfieldWhenHealthLow} data-testid="settings-fade-playfield-when-health-low-toggle" />
-          {settingsItemLabel('fade-playfield-when-health-low')}
         </label>
         </SettingItem>
       </div>
@@ -1730,12 +1746,12 @@
     </section>
     {/if}
 
-    <!-- 规则集分区（官方 `RulesetSection.cs`，排在游玩之后、音频之前，`SettingsOverlay.cs:44`）：每个规则集一个小节（官方顺序 osu!、taiko、catch、mania），本仓有设置项的是 osu!（17c）、太鼓（18b）与 mania（20b）。 -->
-    {#if sectionMounted('ruleset')}
-    <section data-section="ruleset" data-current={currentSection === 'ruleset'} data-testid="settings-section-ruleset" hidden={!search.sectionVisible.ruleset}>
-      <h2>{settingsSectionTitle('ruleset')}</h2>
+    <!-- 规则集分区（#10 A19，官方 38b9aa5 起 `RulesetSection.cs:11-27`）：不再有「Rulesets」父分区，每个规则集一个顶层分区（标题 = 规则集名，排在游玩之后、音频之前，`SettingsOverlay.cs:44`），
+         分区里只有一个没有标题的小节（`RulesetSettingsSubsection.cs` 的 `Header => string.Empty`、`CreateHeader() => Empty()`）。本仓有设置项的规则集是 osu!、taiko、mania；catch 没有设置项，不建。 -->
+    {#if sectionMounted('osu')}
+    <section data-section="osu" data-current={currentSection === 'osu'} data-testid="settings-section-osu" hidden={!search.sectionVisible.osu}>
+      <h2>{settingsSectionTitle('osu')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-osu" hidden={!search.subsectionVisible['ruleset-osu']}>
-        <h3>{settingsSubsectionTitle('ruleset-osu')}</h3>
         <SettingItem id="osu-snaking-in" hidden={!search.itemVisible['osu-snaking-in']} atDefault={atDefaultOf(osuSnakingIn, SETTINGS_SCHEMA.sliderSnakingIn)} onRevert={() => (osuSnakingIn = revertSetting(SETTINGS_SCHEMA.sliderSnakingIn))}>
         <label class="toggle-row" hidden={!search.itemVisible['osu-snaking-in']}>
           <input type="checkbox" checked={osuSnakingIn} onchange={toggleOsuSnakingIn} data-testid="settings-osu-snaking-in-toggle" />
@@ -1775,8 +1791,13 @@
         </div>
         </SettingItem>
       </div>
+    </section>
+    {/if}
+
+    {#if sectionMounted('taiko')}
+    <section data-section="taiko" data-current={currentSection === 'taiko'} data-testid="settings-section-taiko" hidden={!search.sectionVisible.taiko}>
+      <h2>{settingsSectionTitle('taiko')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-taiko" hidden={!search.subsectionVisible['ruleset-taiko']}>
-        <h3>{settingsSubsectionTitle('ruleset-taiko')}</h3>
         <SettingItem id="taiko-hit-animations" hidden={!search.itemVisible['taiko-hit-animations']} atDefault={atDefaultOf(taikoHitAnimationsEnabled, SETTINGS_SCHEMA.taikoHitAnimations)} onRevert={() => (taikoHitAnimationsEnabled = revertSetting(SETTINGS_SCHEMA.taikoHitAnimations))}>
         <label class="toggle-row" hidden={!search.itemVisible['taiko-hit-animations']} title={t(SettingsScreenStrings.taikoHitAnimationsTooltip)}>
           <input
@@ -1807,8 +1828,13 @@
         </label>
         </SettingItem>
       </div>
+    </section>
+    {/if}
+
+    {#if sectionMounted('mania')}
+    <section data-section="mania" data-current={currentSection === 'mania'} data-testid="settings-section-mania" hidden={!search.sectionVisible.mania}>
+      <h2>{settingsSectionTitle('mania')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-mania" hidden={!search.subsectionVisible['ruleset-mania']}>
-        <h3>{settingsSubsectionTitle('ruleset-mania')}</h3>
         <SettingItem id="mania-scroll-direction" hidden={!search.itemVisible['mania-scroll-direction']} atDefault={atDefaultOf(maniaScrollDirection, SETTINGS_SCHEMA.maniaScrollDirection)} onRevert={() => (maniaScrollDirection = revertSetting(SETTINGS_SCHEMA.maniaScrollDirection))}>
         <div class="select-row" hidden={!search.itemVisible['mania-scroll-direction']}>
           <span id="settings-mania-scroll-direction-label">{settingsItemLabel('mania-scroll-direction')}</span>

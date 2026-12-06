@@ -145,6 +145,15 @@ export async function bindPersistence(kv: SettingsKvStore, options: BindPersiste
     }),
   )
 
+  // 一次性迁移：旧的菜单视差开关 → 视差量（官方 `OsuGame.cs:1405-1406`：`MenuParallaxScale = MenuParallax ? 1 : 0`）。
+  // 只在新键从未存过时做；落盘一次，之后下次开机不再依赖旧键。旧键本身留在存储里不动（官方同）。
+  const legacyParallax = await kv.get(SETTINGS_SCHEMA.menuParallax.key)
+  if (typeof legacyParallax === 'boolean' && (await kv.get(SETTINGS_SCHEMA.menuParallaxScale.key)) === undefined) {
+    const migrated = legacyParallax ? 1 : 0
+    values.set(SETTINGS_SCHEMA.menuParallaxScale.key as SettingKey, migrated)
+    void kv.set(SETTINGS_SCHEMA.menuParallaxScale.key, migrated).catch(() => {})
+  }
+
   // 待写的键：最新的值，与它的防抖计时器。
   const pending = new Map<SettingKey, { value: unknown; timer: CancellableTimer }>()
   const flush = (key: SettingKey): void => {

@@ -16,6 +16,8 @@ export const SettingsScreenStrings = {
   subtitle: msg('settings.screen.subtitle', 'change the way su!webo behaves'),
   searchPlaceholder: msg('settings.screen.search_placeholder', 'Search settings'),
   searchEmpty: msg('settings.screen.search_empty', 'No matching settings'),
+  // #10 A12：滑条值为 0 时的标签（官方 `CommonStrings.Disabled`，`GeneralSettings.cs:42`）。
+  valueDisabled: msg('settings.screen.value_disabled', 'Disabled'),
   frameLimitNote: msg('settings.screen.frame_limit_note', 'In a browser the frame rate follows the display refresh rate; this setting does not change it.'),
   taikoHitAnimationsTooltip: msg('settings.screen.taiko_hit_animations_tooltip', 'When on, hit notes fly off the screen; when off, they disappear immediately'),
   taikoRateAdjustedTooltip: msg('settings.screen.taiko_rate_adjusted_tooltip', 'Hits will fly faster or slower when beatmap rate is adjusted via mods.'),

@@ -6,6 +6,7 @@ export default {
   'settings.screen.close': '閉じる',
   'settings.screen.subtitle': 'su!weboの動作を変更します',
   'settings.screen.search_placeholder': '設定を検索',
+  'settings.screen.value_disabled': '無効',
   'settings.screen.search_empty': '一致する設定がありません',
   'settings.screen.frame_limit_note': 'ブラウザではフレームレートはディスプレイのリフレッシュレートに従うため、この設定でフレームレートは変わりません。',
   'settings.screen.taiko_hit_animations_tooltip': 'オンにすると、ヒットしたノーツが画面外へ飛んでいきます。オフにすると即座に消えます',

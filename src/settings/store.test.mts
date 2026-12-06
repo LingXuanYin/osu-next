@@ -409,3 +409,38 @@ test('20b mania 键默认值：滚动速度 8（:24）、滚动方向 down（:25
   assert.equal(SETTINGS_SCHEMA.maniaScrollDirection.tracked, false)
   assert.equal(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring.tracked, false)
 })
+
+test('bindPersistence：旧的菜单视差开关迁移成视差量（官方 OsuGame.cs:1405-1406：开 → 1，关 → 0）', async () => {
+  for (const [legacy, want] of [
+    [true, 1],
+    [false, 0],
+  ] as const) {
+    resetSettingsStoreForTest()
+    const kv = createFakeKv({ [SETTINGS_SCHEMA.menuParallax.key]: legacy })
+    const { schedule, flushAll } = createManualScheduler()
+    const unbind = await bindPersistence(kv, { schedule })
+    assert.equal(getSetting(SETTINGS_SCHEMA.menuParallaxScale), want, `旧值 ${legacy}`)
+    flushAll()
+    assert.deepEqual(
+      kv.setCalls.filter((call) => call.key === SETTINGS_SCHEMA.menuParallaxScale.key),
+      [{ key: SETTINGS_SCHEMA.menuParallaxScale.key, value: want }],
+      '迁移出的值要落盘一次，下次开机不再依赖旧键',
+    )
+    unbind()
+  }
+})
+
+test('bindPersistence：视差量已经存过就不再被旧开关覆盖；两个键都没有时保持缺省 1', async () => {
+  resetSettingsStoreForTest()
+  const stored = createFakeKv({ [SETTINGS_SCHEMA.menuParallax.key]: false, [SETTINGS_SCHEMA.menuParallaxScale.key]: 1.4 })
+  const unbindStored = await bindPersistence(stored)
+  assert.equal(getSetting(SETTINGS_SCHEMA.menuParallaxScale), 1.4)
+  unbindStored()
+
+  resetSettingsStoreForTest()
+  const empty = createFakeKv({})
+  const unbindEmpty = await bindPersistence(empty)
+  assert.equal(getSetting(SETTINGS_SCHEMA.menuParallaxScale), 1)
+  assert.deepEqual(empty.setCalls, [], '没有旧键就没有迁移，开机不写回')
+  unbindEmpty()
+})

@@ -4,7 +4,8 @@
 //     `Interpolation.Damp(0, 1, b, e)` = 1 − b^e（framework `Interpolation.cs:27-33`）。
 //   - 每帧 `ValueAt(clamp(elapsed, 0, 100), 当前, 目标, 0, 100, OutQuint)`（`:91-93`），缩放同理但时长 1000、目标 1 + |amount|（`:94`）；
 //     `ValueAt` 在 current == 0 时原样返回（`Interpolation.cs:356-357`），OutQuint(t) = 1 − (1 − t)^5（`DefaultEasingFunction.cs:84-85`）。
-//   - 关闭时 `MoveTo(0, firstUpdate ? 0 : 1000, OutQuint)` 并把缩放直接设为 1 + |amount|（`:53-60`）；开机时就是关的，不触发（`ValueChanged` 不在绑定时回调）。
+//   - #10 A12（latest-20261126 的 3f3504e）：`MenuParallax` 开关换成 `MenuParallaxScale`（0–2），容器每帧用 `amount = ParallaxAmount × scale`，
+//     缩放目标 1 + |amount|，位置与缩放距目标不足 1e-3（`Precision.AlmostEquals`）时直接落在目标；`amount == 0` 且内容已静止时不更新。旧的「关闭」补间已删。
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +15,7 @@ const W = 1024
 const H = 768
 
 function input(over: Partial<ParallaxInput>): ParallaxInput {
-  return { nowMs: 0, elapsedMs: 16, enabled: true, amount: 0.02, pointer: null, width: W, height: H, ...over }
+  return { elapsedMs: 16, scale: 1, amount: 0.02, pointer: null, width: W, height: H, ...over }
 }
 
 function close(actual: number, expected: number, eps: number, msg?: string): void {
@@ -22,9 +23,9 @@ function close(actual: number, expected: number, eps: number, msg?: string): voi
 }
 
 /** 连续走若干帧（每帧 `frameMs`），返回最后的状态。 */
-function run(state: ParallaxState, frames: number, frameMs: number, over: Partial<ParallaxInput>, startMs = 0): ParallaxState {
+function run(state: ParallaxState, frames: number, frameMs: number, over: Partial<ParallaxInput>): ParallaxState {
   let s = state
-  for (let i = 1; i <= frames; i++) s = stepParallax(s, input({ ...over, nowMs: startMs + i * frameMs, elapsedMs: frameMs }))
+  for (let i = 1; i <= frames; i++) s = stepParallax(s, input({ ...over, elapsedMs: frameMs }))
   return s
 }
 
@@ -33,35 +34,35 @@ test('常数：DEFAULT_PARALLAX_AMOUNT = 0.02（ParallaxContainer.cs:20）', () 
 })
 
 test('光标在中心：目标偏移为 0，位置不动', () => {
-  const s = stepParallax(initialParallaxState(true), input({ pointer: { x: W / 2, y: H / 2 }, elapsedMs: 100 }))
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: W / 2, y: H / 2 }, elapsedMs: 100 }))
   assert.equal(s.x, 0)
   assert.equal(s.y, 0)
 })
 
 test('光标在右下角（1024×768 容器，单位 1 px）：一帧走满 100 ms 即到目标；Damp 软饱和', () => {
   // r = (512, 384) 单位；(1 − 0.999^512) · 512 · 0.02 = 4.104783；(1 − 0.999^384) · 384 · 0.02 = 2.449916。
-  const s = stepParallax(initialParallaxState(true), input({ pointer: { x: W, y: H }, elapsedMs: 100 }))
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: W, y: H }, elapsedMs: 100 }))
   close(s.x, 4.104783, 1e-5, 'x')
   close(s.y, 2.449916, 1e-5, 'y')
 })
 
 test('官方单位：容器 2048×1536（单位 2 px）时，Damp 的指数仍是 512 / 384 单位，偏移按像素半尺寸放大一倍', () => {
   // 半尺寸 1024 / 768 px：(1 − 0.999^512) · 1024 · 0.02 = 8.209566；(1 − 0.999^384) · 768 · 0.02 = 4.899831。
-  const s = stepParallax(initialParallaxState(true), input({ pointer: { x: 2048, y: 1536 }, width: 2048, height: 1536, elapsedMs: 100 }))
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: 2048, y: 1536 }, width: 2048, height: 1536, elapsedMs: 100 }))
   close(s.x, 8.209566, 1e-5, 'x')
   close(s.y, 4.899831, 1e-5, 'y')
 })
 
 test('Damp 饱和：光标远在容器外，偏移趋于 半尺寸 × amount = 512 × 0.02 = 10.24', () => {
-  const s = stepParallax(initialParallaxState(true), input({ pointer: { x: 1e6, y: H / 2 }, elapsedMs: 100 }))
+  const s = stepParallax(initialParallaxState(), input({ pointer: { x: 1e6, y: H / 2 }, elapsedMs: 100 }))
   close(s.x, 10.24, 1e-9, 'x')
   assert.equal(s.y, 0)
 })
 
 test('左上方向符号相反；负的 amount 把方向反过来，缩放仍取 |amount|', () => {
-  const left = stepParallax(initialParallaxState(true), input({ pointer: { x: 0, y: H / 2 }, elapsedMs: 100 }))
+  const left = stepParallax(initialParallaxState(), input({ pointer: { x: 0, y: H / 2 }, elapsedMs: 100 }))
   close(left.x, -4.104783, 1e-5, '左边')
-  const negative = stepParallax(initialParallaxState(true), input({ pointer: { x: W, y: H / 2 }, elapsedMs: 100, amount: -0.02 }))
+  const negative = stepParallax(initialParallaxState(), input({ pointer: { x: W, y: H / 2 }, elapsedMs: 100, amount: -0.02 }))
   close(negative.x, -4.104783, 1e-5, '负 amount')
   // 缩放：1 + 0.02 · OutQuint(100 / 1000) = 1 + 0.02 · 0.40951 = 1.0081902。
   close(negative.scale, 1.0081902, 1e-9, '负 amount 的缩放')
@@ -69,81 +70,77 @@ test('左上方向符号相反；负的 amount 把方向反过来，缩放仍取
 
 test('100 ms OutQuint 追随：一帧 50 ms 走剩余的 OutQuint(0.5) = 0.96875；16 ms 走 OutQuint(0.16) = 0.581788', () => {
   // 目标 x = (1 − 0.999^256) · 512 · 0.02 = 2.313802（光标在 (768, 384)）。
-  const half = stepParallax(initialParallaxState(true), input({ pointer: { x: 768, y: H / 2 }, elapsedMs: 50 }))
+  const half = stepParallax(initialParallaxState(), input({ pointer: { x: 768, y: H / 2 }, elapsedMs: 50 }))
   close(half.x, 2.313802 * 0.96875, 1e-5, '50 ms')
-  const frame = stepParallax(initialParallaxState(true), input({ pointer: { x: 768, y: H / 2 }, elapsedMs: 16 }))
+  const frame = stepParallax(initialParallaxState(), input({ pointer: { x: 768, y: H / 2 }, elapsedMs: 16 }))
   close(frame.x, 2.313802 * 0.581788, 1e-5, '16 ms')
 })
 
 test('帧时间夹在 [0, 100]：500 ms 的一帧与 100 ms 相同；0 ms 的一帧什么都不变（ValueAt 在 current == 0 时原样返回）', () => {
-  const long = stepParallax(initialParallaxState(true), input({ pointer: { x: W, y: H }, elapsedMs: 500 }))
+  const long = stepParallax(initialParallaxState(), input({ pointer: { x: W, y: H }, elapsedMs: 500 }))
   close(long.x, 4.104783, 1e-5, '500 ms')
   close(long.scale, 1.0081902, 1e-9, '500 ms 的缩放按 100 ms 算')
-  const zero = stepParallax(initialParallaxState(true), input({ pointer: { x: W, y: H }, elapsedMs: 0 }))
+  const zero = stepParallax(initialParallaxState(), input({ pointer: { x: W, y: H }, elapsedMs: 0 }))
   assert.equal(zero.x, 0)
   assert.equal(zero.scale, 1)
 })
 
 test('缩放：从 1 起按 1000 ms OutQuint 逐帧逼近 1 + |amount|；没有光标时目标偏移为 0', () => {
-  const one = stepParallax(initialParallaxState(true), input({ elapsedMs: 100 }))
+  const one = stepParallax(initialParallaxState(), input({ elapsedMs: 100 }))
   close(one.scale, 1.0081902, 1e-9, '一帧 100 ms')
   assert.equal(one.x, 0)
-  const later = run(initialParallaxState(true), 300, 16, {})
+  const later = run(initialParallaxState(), 300, 16, {})
   close(later.scale, 1.02, 1e-6, '几秒之后')
-  const button = run(initialParallaxState(true), 300, 16, { amount: 0.01 })
+  const button = run(initialParallaxState(), 300, 16, { amount: 0.01 })
   close(button.scale, 1.01, 1e-6, '主菜单按钮容器 0.01')
 })
 
-test('关闭：缩放立即设为 1 + |amount|，位置从关闭那一刻起 1000 ms OutQuint 回到 0，期间不再跟光标', () => {
-  const pointer = { x: W, y: H }
-  // 每帧 16 ms 剩 (1 − 0.16)^5 = 0.418；40 帧剩 0.418^40 ≈ 7e-16，已到目标。
-  const on = run(initialParallaxState(true), 40, 16, { pointer })
-  close(on.x, 4.104783, 1e-5, '开着时已到目标')
-  assert.ok(on.scale < 1.02)
-  const t0 = 1000
-  const off = stepParallax(on, input({ nowMs: t0, elapsedMs: 16, enabled: false, pointer }))
-  assert.equal(off.scale, 1.02, '关闭那一刻缩放直接设为 1.02')
-  close(off.x, 4.104783, 1e-5, '关闭那一帧（t = 0）还在原处')
-  // t = 300：剩 (1 − 0.3)^5 = 0.16807；t = 500：剩 0.5^5 = 0.03125；光标挪到左上也不影响。
-  const at300 = stepParallax(off, input({ nowMs: t0 + 300, elapsedMs: 16, enabled: false, pointer: { x: 0, y: 0 } }))
-  close(at300.x, 4.104783 * 0.16807, 1e-5, 't = 300')
-  close(at300.y, 2.449916 * 0.16807, 1e-5, 't = 300 y')
-  const at500 = stepParallax(at300, input({ nowMs: t0 + 500, elapsedMs: 16, enabled: false, pointer: { x: 0, y: 0 } }))
-  close(at500.x, 4.104783 * 0.03125, 1e-5, 't = 500')
-  const at1000 = stepParallax(at500, input({ nowMs: t0 + 1000, elapsedMs: 16, enabled: false, pointer: { x: 0, y: 0 } }))
-  assert.equal(at1000.x, 0)
-  assert.equal(at1000.y, 0)
-  assert.equal(at1000.scale, 1.02, '缩放保持')
-  const after = run(at1000, 20, 16, { enabled: false, pointer: { x: W, y: H } }, t0 + 1000)
-  assert.equal(after.x, 0, '关着时不跟光标')
-  assert.equal(after.scale, 1.02)
-})
-
-test('开机时就是关的：不触发关闭的那一段（官方 ValueChanged 不在绑定时回调），缩放留在 1、位置 0', () => {
-  const s = run(initialParallaxState(false), 50, 16, { enabled: false, pointer: { x: W, y: H } })
-  assert.equal(s.scale, 1)
+test('视差量 0（官方 `MenuParallaxScale` = 0，`ParallaxContainer.cs:63-66`）：位置 0、缩放 1 的内容什么都不动，光标再远也不跟', () => {
+  const s = run(initialParallaxState(), 50, 16, { scale: 0, pointer: { x: W, y: H } })
   assert.equal(s.x, 0)
   assert.equal(s.y, 0)
+  assert.equal(s.scale, 1)
 })
 
-test('还没走过一帧就被关掉（firstUpdate）：位置立即归 0，不走 1000 ms', () => {
-  const fresh: ParallaxState = { ...initialParallaxState(true), x: 3, y: 2 }
-  const off = stepParallax(fresh, input({ nowMs: 0, enabled: false }))
-  assert.equal(off.x, 0)
-  assert.equal(off.y, 0)
-  assert.equal(off.scale, 1.02)
+test('视差量 2：有效 amount = amount × 2（`ParallaxContainer.cs:63`）——偏移与缩放增量都翻倍', () => {
+  // 右下角：(1 − 0.999^512) · 512 · 0.04 = 8.209566；缩放目标 1 + 0.04。
+  const s = run(initialParallaxState(), 60, 16, { scale: 2, pointer: { x: W, y: H } })
+  close(s.x, 8.209566, 1e-5, 'x')
+  close(s.y, 4.899831, 1e-5, 'y')
+  close(s.scale, 1.04, 1e-6, '缩放')
 })
 
-test('回零途中重新打开：回零的补间仍盖住位置直到走完（官方 MoveTo 的变换在 Update 之后应用），之后从 0 起追随', () => {
+test('视差量 0.5：偏移与缩放增量减半；负 amount 乘视差量仍反向、缩放取 |amount × 视差量|', () => {
+  const s = run(initialParallaxState(), 60, 16, { scale: 0.5, pointer: { x: W, y: H } })
+  close(s.x, 2.052392, 1e-5, 'x')
+  close(s.scale, 1.01, 1e-6, '缩放')
+  const rev = run(initialParallaxState(), 60, 16, { scale: 0.5, amount: -0.02, pointer: { x: W, y: H } })
+  close(rev.x, -2.052392, 1e-5, '反向')
+  close(rev.scale, 1.01, 1e-6, '反向的缩放')
+})
+
+test('视差量从 1 调到 0：不再有 1000 ms 回零的补间——位置每帧按 100 ms OutQuint 追随新目标 0，缩放按 1000 ms OutQuint 回 1（官方 `:93-101`）', () => {
   const pointer = { x: W, y: H }
-  const on = run(initialParallaxState(true), 40, 16, { pointer })
-  const off = stepParallax(on, input({ nowMs: 1000, enabled: false, pointer }))
-  const reOn = stepParallax(off, input({ nowMs: 1500, elapsedMs: 16, enabled: true, pointer }))
-  close(reOn.x, 4.104783 * 0.03125, 1e-5, '重新打开后 t = 500 仍是补间值')
-  const done = stepParallax(reOn, input({ nowMs: 2000, elapsedMs: 16, enabled: true, pointer }))
-  assert.equal(done.x, 0, '补间走完的那一帧落在 0')
-  const follow = stepParallax(done, input({ nowMs: 2050, elapsedMs: 50, enabled: true, pointer }))
-  close(follow.x, 4.104783 * 0.96875, 1e-5, '之后照常追随')
+  const on = run(initialParallaxState(), 60, 16, { pointer })
+  close(on.x, 4.104783, 1e-5, '开着时已到目标')
+  close(on.scale, 1.02, 1e-6)
+  // 一帧 50 ms：位置剩 1 − OutQuint(0.5) = 0.03125；缩放从 1.02 朝 1 走 OutQuint(0.05) = 1 − 0.95^5 = 0.226219。
+  const next = stepParallax(on, input({ scale: 0, elapsedMs: 50, pointer }))
+  close(next.x, 4.104783 * 0.03125, 1e-5, '位置')
+  close(next.scale, 1.02 - 0.02 * 0.226219, 1e-6, '缩放')
+  // 走够久之后落在 0 / 1，且之后原样返回。
+  const done = run(next, 400, 16, { scale: 0, pointer })
+  assert.equal(done.x, 0)
+  assert.equal(done.y, 0)
+  assert.equal(done.scale, 1)
+})
+
+test('距目标不足 1e-3 时直接落在目标（官方 `Precision.AlmostEquals`，`:90-96`）', () => {
+  const near = { ...initialParallaxState(), x: 0.0004, y: -0.0004, scale: 1.0199 }
+  const s = stepParallax(near, input({ scale: 1, elapsedMs: 0 }))
+  assert.equal(s.x, 0)
+  assert.equal(s.y, 0)
+  assert.equal(s.scale, 1.02)
 })
 
 test('背景栈的 amount = 0.02 × 当前屏的 BackgroundParallaxAmount（OsuScreenStack.cs:66-67）：缺省 1（OsuScreen.cs:97），游玩 0.1（Player.cs:69），过渡屏快速重开 0、否则 1（PlayerLoader.cs:68）', () => {
