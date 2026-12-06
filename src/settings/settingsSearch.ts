@@ -301,6 +301,8 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 规则集 > osu!（官方 `OsuSettingsSubsection.cs:30-55`，17c；字串 `RulesetSettingsStrings.cs:18-55`）。
   item('osu-snaking-in', { subsection: 'ruleset-osu' }, S.osuSnakingIn, S.osuSnakingInTerms),
   item('osu-snaking-out', { subsection: 'ruleset-osu' }, S.osuSnakingOut, S.osuSnakingOutTerms),
+  // 打击动画（e643ee3 `OsuSettingsSubsection.cs`：排在 snaking out 之后、光标拖尾之前；#10 A4）。
+  item('osu-hit-animations', { subsection: 'ruleset-osu' }, S.osuHitAnimations, S.osuHitAnimationsTerms),
   item('osu-cursor-trail', { subsection: 'ruleset-osu' }, S.osuCursorTrail, S.osuCursorTrailTerms),
   item('osu-cursor-ripples', { subsection: 'ruleset-osu' }, S.osuCursorRipples, S.osuCursorRipplesTerms),
   item('osu-playfield-border-style', { subsection: 'ruleset-osu' }, S.osuPlayfieldBorderStyle, S.osuPlayfieldBorderStyleTerms),

@@ -87,7 +87,7 @@ import { resolveRulesetBindings, type RulesetScope } from '../../settings/keybin
 import { physicalKeyFromKeyboardEvent, buttonIndexToButtonsBit } from '../../settings/inputEvents.ts'
 import { getSetting, subscribeSetting } from '../../settings/store.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
-import { flashlightShapeOf, flashlightSmoothness, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
+import { flashlightShapeOf, flashlightSmoothness, taikoFlashlightCentrePx, taikoHdAlphaForObject, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
 import { installVisibilityHook, type CirclePieceReading, type DrumRollPixelRect, type DrumRollReading, type DrumRollTickReading, type TaikoDrumReading, type TaikoHitTargetReading, type TaikoLegacyScrollerReading, type TaikoSwellReading, type VisibilityObjectReading, type VisibilitySnapshot } from '../shared/visibilityHook.ts'
@@ -1336,16 +1336,18 @@ export class TaikoPlayfieldRenderer implements ModeRenderer {
     this.updateFlashlight(taiko, trackTimeMs)
   }
 
-  /** 22h-2：FL 层每帧一次。中心 = 判定目标中心（`TaikoModFlashlight.cs:67`），单位 = `barHeight/200`（官方 `TaikoPlayfield.BASE_HEIGHT`，
-   *  报告 §2.2）。没有 FL 时整段不执行。 */
+  /** 22h-2：FL 层每帧一次。单位 = `barHeight/200`（官方 `TaikoPlayfield.BASE_HEIGHT`，报告 §2.2）。没有 FL 时整段不执行。
+   *  中心（#10 A8，ppy/osu 9f227ed）：`TaikoModFlashlight.cs:80` 的 `new Vector2(208 × 1.6 × PlayfieldAdjustmentContainer.Scale.X)`，两个分量同值，
+   *  本仓里 `Scale.X = barHeight / 200`（见 `taikoFlashlightCentrePx`）；不再是判定目标中心。 */
   private updateFlashlight(taiko: TaikoRuleset, trackTimeMs: number): void {
     const field = this.flField
     const driver = this.flDriver
     if (!field || !driver) return
     const isBreak = visibilityIsBreakTime(this.visibility.breaks, trackTimeMs, this.visibility.gameplayStartTimeMs, taiko.isComplete())
     const sizeUnits = driver.update(trackTimeMs, taiko.currentCombo, isBreak)
-    const { barTop, barHeight, hitTargetX } = this.layout
-    field.place(hitTargetX, barTop + barHeight / 2, (sizeUnits * barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT, 0)
+    const barHeight = this.layout.barHeight
+    const centre = taikoFlashlightCentrePx(barHeight)
+    field.place(centre, centre, (sizeUnits * barHeight) / TAIKO_PLAYFIELD_BASE_HEIGHT, 0)
   }
 
   dispose(): void {

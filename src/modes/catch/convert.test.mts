@@ -218,7 +218,20 @@ test('EffectiveX 是 float（19i 段 A）：滑条的嵌套物件（水滴、果
   for (const o of objects) assert.equal(o.x, Math.fround(o.x), `${o.kind} @${o.time}`)
 })
 
-test('HR 的输入是未夹的 circle x（19i 段 A 8b，D387）：-40 与 560 不先夹，HR 状态（lastPosition）按未夹值走，写进对象的 x 才夹到 [0,512]（CatchBeatmapConverter.cs:69，Fruit 的 X 不夹；CatchHitObject.cs:72 最后夹）', () => {
+test('HR 的输入是解析器夹过的 circle x（#10 A10，2026.1117.0-lazer 的 ConvertHitObjectParser.cs:57-62）：-40 与 560 解析时先夹成 0 与 512，HR 状态（lastPosition）按夹过的值走', () => {
+  // 圆之间相隔 900ms，x 互不相同（堆叠不生效）。HR：timeDiff = 900，trunc(900 / 3) = 300。
+  // 1000ms x=0（-40 夹过）：第一个物件，lastPosition = 0，被当作“没有上一个”；1900ms x=10 不挪；
+  // 2800ms x=512（560 夹过）：positionDiff = 502，不挪；3700ms x=300：positionDiff = 300 − 512 = −212，挪到 88。
+  // 官方实跑对照：ppy 夹具 hardrock-offscreen-x.osu 的 oracle 作业（src/modes/oraclePlayable.test.mts）。
+  const beatmap = catchBeatmapF32('-40,192,1000,1,0,0:0:0:0:\n10,192,1900,1,0,0:0:0:0:\n560,192,2800,1,0,0:0:0:0:\n300,192,3700,1,0,0:0:0:0:')
+  assert.deepEqual(beatmap.hitObjects.map((o) => o.x), [0, 10, 512, 300])
+  const fruitXs = (hardRockOffsets: boolean) =>
+    convertBeatmapToCatchObjects(beatmap, { hardRockOffsets }).objects.filter((o) => o.kind === 'fruit').map((o) => o.x)
+  assert.deepEqual(fruitXs(true), [0, 10, 512, 88])
+  assert.deepEqual(fruitXs(false), [0, 10, 512, 300])
+})
+
+test('转换器本身不先夹 circle x（19i 段 A 8b，D387）：输入 -40 与 560 时 HR 状态（lastPosition）按未夹值走，写进对象的 x 才夹到 [0,512]（CatchBeatmapConverter.cs:69，Fruit 的 X 不夹；CatchHitObject.cs:72 最后夹）。A10 之后 .osu 解析出不了这种输入，这里直接改谱面对象', () => {
   // 圆之间相隔 900ms，x 互不相同（堆叠不生效）。HR：timeDiff = 900，trunc(900 / 3) = 300。
   // 1000ms x=-40：第一个物件，OriginalX = -40，EffectiveX = clamp(-40) = 0，lastPosition = -40（≠ 0）。
   // 1900ms x=10：positionDiff = 10 − (−40) = 50，|50| < 300，applyOffset：10 + 50 = 60 < 512，挪到 60；EffectiveX = 60，lastPosition = 60。
@@ -227,7 +240,9 @@ test('HR 的输入是未夹的 circle x（19i 段 A 8b，D387）：-40 与 560 �
   // 若先夹输入：1000ms 的 lastPosition 变成 0，被当作“没有上一个”，1900ms 得 10；2800ms 的 lastPosition 变成 512，
   // 3700ms 的 positionDiff = 300 − 512 = −212，得 300 − 212 = 88。
   // 不开 HR：每个果实 x = clamp(x)，即 [0, 10, 512, 300]。
-  const beatmap = catchBeatmapF32('-40,192,1000,1,0,0:0:0:0:\n10,192,1900,1,0,0:0:0:0:\n560,192,2800,1,0,0:0:0:0:\n300,192,3700,1,0,0:0:0:0:')
+  const beatmap = catchBeatmapF32('0,192,1000,1,0,0:0:0:0:\n10,192,1900,1,0,0:0:0:0:\n512,192,2800,1,0,0:0:0:0:\n300,192,3700,1,0,0:0:0:0:')
+  beatmap.hitObjects[0]!.x = -40
+  beatmap.hitObjects[2]!.x = 560
   const fruitXs = (hardRockOffsets: boolean) =>
     convertBeatmapToCatchObjects(beatmap, { hardRockOffsets }).objects.filter((o) => o.kind === 'fruit').map((o) => o.x)
   assert.deepEqual(fruitXs(true), [0, 60, 512, 40])

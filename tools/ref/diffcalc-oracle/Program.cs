@@ -75,7 +75,7 @@ internal static class Program
         w.WriteString("osuFrameworkAssembly", InformationalVersion(framework));
         w.WriteString("dotnetSdk", sdk);
         w.WriteString("dotnetRuntime", RuntimeInformation.FrameworkDescription);
-        w.WriteString("targetFramework", "net8.0 (the target of the official projects; run with RollForward=Major)");
+        w.WriteString("targetFramework", "net10.0 (the target of the official projects from 2026.1117.0-lazer on; run with RollForward=Major)");
         w.WriteString("numberEncoding", "double: shortest decimal that round-trips as float64. float (C# single): shortest decimal that round-trips as float32 - read it, then apply Math.fround. Non-finite numbers are the strings NaN / Infinity / -Infinity. No timestamps.");
         w.WriteEndObject();
     }
@@ -83,8 +83,23 @@ internal static class Program
     private static int RunGenerate(string repoRoot, string jobsPath, string outDir, Action<Utf8JsonWriter> header, bool extended)
     {
         Generate.Extended = extended;
-        var jobs = Generate.ReadJobs(jobsPath);
+        var allJobs = Generate.ReadJobs(jobsPath);
         int failed = 0;
+
+        // Jobs the compiled official version cannot run (a mod or setting it does not have yet) are skipped and listed, not failed.
+        List<(Job Job, string Reason)> Skipped(IEnumerable<Job> list)
+            => list.Select(j => (Job: j, Reason: Generate.Unsupported(j))).Where(p => p.Reason != null).Select(p => (p.Job, p.Reason!)).ToList();
+
+        var skippedDifficulty = Skipped(allJobs.Difficulty);
+        var skippedPlayable = allJobs.Playable.ToDictionary(p => p.Key, p => Skipped(p.Value));
+        foreach (var (job, reason) in skippedDifficulty.Concat(skippedPlayable.Values.SelectMany(v => v)))
+            Console.WriteLine($"skipped: {job.Fixture} -> {job.Target} [{string.Join("+", job.Mods)}]: {reason}");
+
+        var jobs = new JobFile
+        {
+            Difficulty = allJobs.Difficulty.Where(j => skippedDifficulty.All(s => s.Job != j)).ToList(),
+            Playable = allJobs.Playable.ToDictionary(p => p.Key, p => p.Value.Where(j => skippedPlayable[p.Key].All(s => s.Job != j)).ToList()),
+        };
 
         Dictionary<string, string> FixtureHashes(IEnumerable<Job> list)
             => list.Select(j => j.Fixture).Distinct().OrderBy(f => f, StringComparer.Ordinal)
@@ -114,8 +129,10 @@ internal static class Program
             {
                 w.WriteStartObject();
                 header(w);
+                Generate.WriteOfficialMods(w);
                 WriteFixtures(w, jobs.Difficulty);
                 w.WriteNumber("jobCount", entries.Count);
+                Generate.WriteSkipped(w, skippedDifficulty);
                 w.WriteStartArray("entries");
                 foreach (string e in entries) w.Raw(e, 4);
                 w.WriteEndArray();
@@ -146,6 +163,7 @@ internal static class Program
                 if (extended && ruleset == "osu") Generate.OsuConstants(w);
                 WriteFixtures(w, list);
                 w.WriteNumber("jobCount", results.Count);
+                Generate.WriteSkipped(w, skippedPlayable[ruleset]);
                 w.WriteStartArray("jobs");
                 foreach (var r in results) Generate.WritePlayable(w, r);
                 w.WriteEndArray();

@@ -13,6 +13,8 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './helpers/seededTest'
 import { gotoSongSelect } from './helpers/navigation'
+import { readStoredSetting } from './helpers/firstRunStorage41'
+import { SETTINGS_SCHEMA } from '../src/settings/schema.ts'
 
 /** 官方常数（字面量，不从实现里导入，改实现常数时这里的期望不跟着变）。 */
 const OFFICIAL_DRAWER_WIDTH = 570 // SettingsPanel.cs:49
@@ -96,6 +98,30 @@ test.describe('32c 设置抽屉（第一阶段结构）', () => {
     expect(label.text).toBe('语言')
     expect(label.top, `「语言」上缘被裁 ${label.top} px`).toBeLessThanOrEqual(0.5)
     expect(label.bottom, `「语言」下缘被裁 ${label.bottom} px`).toBeLessThanOrEqual(0.5)
+  })
+
+  // #10 A4（ppy/osu e643ee3）：规则集 > osu! 的「命中动画」（缺省开），与 taiko 小节里同名的一项各自独立落盘。
+  // 拔线：去掉 `SettingsScreen.svelte` 里 `toggleOsuHitAnimations` 的 `setSetting` ⇒ 落盘断言红；去掉 `settingsSearch.ts` 的 `osu-hit-animations` 条目 ⇒ 搜索断言红。
+  test('A4 规则集 > osu!「命中动画」：缺省开、点一下落盘为关、与 taiko 那一项互不影响，搜得到', async ({ page }) => {
+    await gotoSongSelect(page)
+    await openSettingsFromToolbar(page)
+    await page.getByTestId('settings-search').fill('命中动画')
+    const osuToggle = page.getByTestId('settings-osu-hit-animations-toggle')
+    const taikoToggle = page.getByTestId('settings-taiko-hit-animations-toggle')
+    await expect(osuToggle).toBeVisible()
+    await expect(taikoToggle).toBeVisible()
+    await expect(osuToggle).toBeChecked()
+    await expect(page.getByTestId('settings-subsection-ruleset-osu')).toBeVisible()
+
+    await osuToggle.click()
+    await expect(osuToggle).not.toBeChecked()
+    await expect.poll(() => readStoredSetting(page, SETTINGS_SCHEMA.osuHitAnimations.key)).toBe(false)
+    await expect(taikoToggle).toBeChecked()
+    expect(await readStoredSetting(page, SETTINGS_SCHEMA.taikoHitAnimations.key)).toBeUndefined()
+
+    await osuToggle.click()
+    await expect(osuToggle).toBeChecked()
+    await expect.poll(() => readStoredSetting(page, SETTINGS_SCHEMA.osuHitAnimations.key)).not.toBe(false)
   })
 
   // M1 / M2（2a 审查裁定 2，主菜单）：同一个作用域判断，主菜单的热键照样要认工具栏按钮。M1：方向键照常展开；M2：按钮上的 Enter 归按钮，

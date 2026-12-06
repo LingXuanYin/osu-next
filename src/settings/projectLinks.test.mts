@@ -39,6 +39,7 @@ test('官方与本机主机名算官方', () => {
     'suwebo.anti-entropy.link',
     'lingxuanyin.github.io',
     'suwebo-preview.anti-entropy.link',
+    '1579019115509715057.discordsays.com',
     'localhost',
     '127.0.0.1',
     '[::1]',

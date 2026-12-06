@@ -10,6 +10,7 @@ export default {
   'settings.screen.frame_limit_note': '网页里的帧率跟随显示器的刷新率，这一项不会改变帧率。',
   'settings.screen.taiko_hit_animations_tooltip': '开启时命中的音符会飞出屏幕；关闭时命中的音符立即消失',
   'settings.screen.taiko_rate_adjusted_tooltip': '倍速改变时，命中的音符飞出得更快或更慢',
+  'settings.screen.osu_hit_animations_tooltip': '开启时，命中的圆圈会播放命中动画；关闭时，圆圈几乎立即消失。',
 
   'settings.screen.configure_tooltip': '更改全局快捷键与游玩键位',
   'settings.screen.keybinds_title': '按键配置',

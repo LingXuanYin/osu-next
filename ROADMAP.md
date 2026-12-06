@@ -35,11 +35,12 @@ flowchart LR
     C3["Mobile Social Distribution<br/>Telegram Mini Apps & Score Cards"]
   end
 
-  subgraph P4["Phase 4 · Generative Gameplay"]
+  subgraph P4["Phase 4 · Generative Gameplay & Creator Ecosystem"]
     direction TB
     D1["Generative Music<br/>Copyright-Clean Original Tracks"]
     D2["Generative Beatmapping<br/>Beat-Aligned 4-Mode Auto-Mapping"]
     D3["Generative Visuals & Storyboards<br/>Auto Storyboard & Live Effects"]
+    D4["Open Creator APIs & Agent Skills<br/>Auto-Create Music, Charts & Visuals on AI Platforms"]
   end
 
   subgraph PARITY["Continuous Track · osu!lazer Upstream Parity"]
@@ -76,7 +77,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **itch.io** | Zero-gate HTML5 indie hub; no forced ad SDK, no exclusivity; natural fit for open-source & transparent 100%-to-ppy donations | Supports full CI/CD publishing via official `butler` CLI | **P0** |
 | **Discord Activities** | Core overseas osu! community lives in Discord voice channels & servers; ideal for Roam radio & future social/multiplayer features | Runs via Discord URL Mapping pointing to our web origin | **P1** |
-| **Reddit Devvit** | Playable interactive posts directly inside subreddits for zero-friction discovery | Lightweight playable teaser cards routing full play back to `suwebo.anti-entropy.link` | **P1** |
+| **Reddit Devvit** | Playable interactive posts directly inside subreddits for zero-friction discovery | Full-capability Devvit Web app: server-proxied beatmap search & no-video `.osz` download, Redis score persistence, and per-post/subreddit leaderboards | **P1** |
 | **Newgrounds** | Classic browser/rhythm-game community with low publishing friction | Community showcase & archival presence | **P2** |
 | **Telegram Mini Apps** | Instant mobile launch inside chats once mobile touch controls are ready | Zero-install mobile sharing backed by our web origin | **P2** |
 | **Game Jolt** | Additional indie HTML5 web-game community mirror | Optional secondary mirror | **P2** |
@@ -96,10 +97,11 @@ flowchart LR
 - Touch-tailored controls for all four rulesets: multi-finger `osu!mania` lanes, drum-zone `osu!taiko`, direct-drag `osu!catch`, and touch-friendly `osu!standard` options.
 - Bite-sized mobile Roam Radio flow: swipe-to-skip songs, seamless mid-song jump-in, and shareable result cards.
 
-### Track 3: Generative Gameplay · 生成式玩法开发（曲 · 谱 · 演出）
+### Track 3: Generative Gameplay & Creator Ecosystem · 生成式玩法与创作生态（曲 · 谱 · 演出 · 开放接口）
 - **Music (曲):** Explore AI-generated original tracks to provide a copyright-clean built-in music library usable on every platform without external beatmap dependencies.
 - **Beatmaps (谱):** Beat/onset-aligned procedural & AI-assisted chart generation across all four rulesets with controllable star rating and density.
 - **Staging & Visuals (演出):** Automated Storyboard (`.osb`) and reactive visual effect generation synced to track energy and structure.
+- **Creator APIs & Agent Skills (开放创作接口与 Skill):** On platforms that provide built-in generative capabilities (such as Neta Studio, Xiaohongshu, and other AI-native creative hubs), expose standardized import/generation interfaces and Agent Skills so creators and AI agents can automatically compose music, generate playable beatmaps, design backgrounds/storyboards, and publish custom playable packs straight into su!webo.
 
 ### Track 4: osu!lazer Upstream Parity · 官方功能追赶（持续主线）
 - Ongoing alignment with [ppy/osu](https://github.com/ppy/osu) across gameplay feel, visual polish, mod edge cases, `.osk` skins, and `.osb` storyboards.

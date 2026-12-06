@@ -17,11 +17,11 @@
   import { t } from '../../i18n/index.ts'
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { APP_NAME } from '../../settings/buildInfo.ts'
-  import { IS_OFFLINE_CHANNEL } from '../../channel/platform.ts'
+  import { CHANNEL } from '../../channel/platform.ts'
   import { isOfficialHost, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
 
   // 渠道构建（小红书、Reddit Devvit 等，`channel/platform.ts`）由本项目自己发布到宿主平台，页面跑在平台的域名上，不算第三方部署。
-  const thirdParty = !IS_OFFLINE_CHANNEL && !isOfficialHost(location.hostname)
+  const thirdParty = CHANNEL === 'web' && !isOfficialHost(location.hostname)
 
   /** 两组：本项目（官网、源码仓）与上游 osu!（源码仓、官网）。组名是专名，不翻译。 */
   const GROUPS: readonly { readonly name: string; readonly urls: readonly string[] }[] = [

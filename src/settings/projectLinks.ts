@@ -29,6 +29,8 @@ export const OFFICIAL_HOSTS: readonly string[] = [
   'suwebo.anti-entropy.link',
   'lingxuanyin.github.io',
   'suwebo-preview.anti-entropy.link',
+  // Discord Activity（`channel/discord.ts`）：本应用的 discordsays.com 主机，内容由 URL Mapping 代理自正式站。
+  '1579019115509715057.discordsays.com',
   'localhost',
   '127.0.0.1',
   '[::1]',

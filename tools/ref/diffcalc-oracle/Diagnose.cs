@@ -349,7 +349,8 @@ internal static class Diagnose
         double baseAim = OsuPerformanceCalculator.DifficultyToPerformance(attributes.AimDifficulty);
         double baseSpeed = HarmonicSkill.DifficultyToPerformance(attributes.SpeedDifficulty);
         double baseReading = HarmonicSkill.DifficultyToPerformance(attributes.ReadingDifficulty);
-        double baseFlashlight = Flashlight.DifficultyToPerformance(attributes.FlashlightDifficulty);
+        // FlashlightDifficulty is null without FL from 2026.1117.0-lazer on (CreateDifficultyAttributes then uses 0 for the flashlight performance).
+        double baseFlashlight = attributes.FlashlightDifficulty is double flashlightDifficulty ? Flashlight.DifficultyToPerformance(flashlightDifficulty) : 0.0;
         double baseCognition = OsuDifficultyCalculator.SumCognitionDifficulty(baseReading, baseFlashlight);
         double basePerformance = DiffUtils.Norm(OsuPerformanceCalculator.PERFORMANCE_NORM_EXPONENT, baseAim, baseSpeed, baseCognition);
         double star = Math.Cbrt(basePerformance * OsuPerformanceCalculator.PERFORMANCE_BASE_MULTIPLIER);
@@ -387,7 +388,7 @@ internal static class Diagnose
             w.Num("aimRating", attributes.AimDifficulty);
             w.Num("speedRating", attributes.SpeedDifficulty);
             w.Num("readingRating", attributes.ReadingDifficulty);
-            w.Num("flashlightRating", attributes.FlashlightDifficulty);
+            w.Num("flashlightRating", attributes.FlashlightDifficulty ?? 0.0);
             w.Num("baseAimPerformance", baseAim);
             w.Num("baseSpeedPerformance", baseSpeed);
             w.Num("baseReadingPerformance", baseReading);

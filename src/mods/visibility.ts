@@ -227,10 +227,29 @@ export function coverDamp(current: number, target: number, elapsedMs: number): n
 // Flashlight：尺寸、形状、跟随
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 尺寸过渡时长（`ModFlashlight.cs:56`，`FLASHLIGHT_FADE_DURATION`）。 */
+/** 尺寸过渡时长（`ModFlashlight.cs:56`，`FLASHLIGHT_FADE_DURATION`）。#10 A8 起只剩 mania 还用这个固定时长（`ManiaModFlashlight.cs` 的 `UpdateFlashlightSize` 仍是 `TransformTo(…, FLASHLIGHT_FADE_DURATION)`）；
+ *  osu!、taiko、catch 改成恒速（`flashlightTransitionDurationMs`，ppy/osu 44f9665）。 */
 export const FLASHLIGHT_FADE_DURATION_MS = 800
-/** 休息时段的尺寸倍率（`ModFlashlight.cs:167`）。 */
+/** 休息时段的尺寸倍率（基类 `ModFlashlight.BreakTimeScale => 2.5f`，44f9665 `ModFlashlight.cs:187`）；catch 覆写成 1.538（见 `FLASHLIGHT_BREAK_MULTIPLIER_CATCH`）。 */
 export const FLASHLIGHT_BREAK_MULTIPLIER = 2.5
+/** catch 的休息倍率（`CatchModFlashlight.cs:55` `BreakTimeScale => 1.538f`，≈ 8.0 / 5.2；44f9665）。 */
+export const FLASHLIGHT_BREAK_MULTIPLIER_CATCH = 1.538
+
+/** 一个模式休息时的尺寸倍率。 */
+export function flashlightBreakMultiplier(mode: RulesetId): number {
+  return mode === 'catch' ? FLASHLIGHT_BREAK_MULTIPLIER_CATCH : FLASHLIGHT_BREAK_MULTIPLIER
+}
+
+/**
+ * 尺寸过渡的恒定速度（相对 `DefaultFlashlightSize`，每毫秒）：osu!、taiko 1.875 / 1000（stable 每帧 0.1 / 3.2，60 fps，`OsuModFlashlight.cs:106`、`TaikoModFlashlight.cs:60`），
+ * catch 1.154 / 1000（0.1 / 5.2，`CatchModFlashlight.cs:78`）；mania 没改，仍是固定 800 ms（`null`）。出处 ppy/osu 44f9665。
+ */
+export const FLASHLIGHT_SCALE_ANIMATION_SPEED_PER_MS: Readonly<Record<RulesetId, number | null>> = {
+  osu: 1.875 / 1000,
+  taiko: 1.875 / 1000,
+  catch: 1.154 / 1000,
+  mania: null,
+}
 
 /**
  * 各模式的默认尺寸（`OsuModFlashlight.cs:43`、`TaikoModFlashlight.cs:26`、`CatchModFlashlight.cs:25`、`ManiaModFlashlight.cs:27`）。
@@ -266,14 +285,29 @@ export function flashlightComboScale(mode: RulesetId, combo: number): number {
 }
 
 /**
- * 目标尺寸（像素，本仓单位见报告 §3.4）：`default × sizeMultiplier × (休息 ? 2.5 : combo 缩放 ? comboScale : 1)`（`ModFlashlight.cs:162-172`）。
+ * 目标尺寸（像素，本仓单位见报告 §3.4）：`default × sizeMultiplier × (休息 ? BreakTimeScale : combo 缩放 ? comboScale : 1)`（`ModFlashlight.cs:171-180`，44f9665 后）。
  * 休息优先于连击（`:166-169`）。mania 的 `comboBasedSize` 默认 false（`ManiaModFlashlight.cs:25`）。
  */
 export function flashlightTargetSizePx(mode: RulesetId, sizeMultiplier: number, comboBasedSize: boolean, combo: number, isBreak: boolean): number {
   let size = FLASHLIGHT_DEFAULT_SIZE[mode] * sizeMultiplier
-  if (isBreak) size *= FLASHLIGHT_BREAK_MULTIPLIER
+  if (isBreak) size *= flashlightBreakMultiplier(mode)
   else if (comboBasedSize) size *= flashlightComboScale(mode, combo)
   return size
+}
+
+/**
+ * taiko FL 光斑中心（画布像素，x、y 同值）：`new Vector2(208 × STABLE_MAGIC_SCALE_FACTOR × drawableRuleset.PlayfieldAdjustmentContainer.Scale.X)`
+ * （`TaikoModFlashlight.cs:80`，ppy/osu 9f227ed，#10 A8）。`STABLE_MAGIC_SCALE_FACTOR = 1.6`（`LegacySkin.cs:39`），所以是 332.8 个局部单位。
+ *
+ * `PlayfieldAdjustmentContainer.Scale.X` 在本仓的对应量：`TaikoPlayfieldAdjustmentContainer.Update`（`:36-56`）里
+ * `Scale = Parent.ChildSize.Y / 768 × (relativeHeight / base_relative_height)`，而容器高 `TaikoPlayfield.BASE_HEIGHT = 200` 个局部单位、屏上高 = `barHeight`，
+ * 所以 `Scale.X = barHeight / 200`（宽高比夹紧与 1/3 封顶都已在 `barHeight` 里）——也就是本仓全体 taiko 常数用的「1 局部单位 = barHeight / 200 px」。
+ * 光斑自己的局部空间是整块游玩区（覆盖层），与 `PlayfieldAdjustmentContainer` 同属 `DrawableRuleset`，没有额外缩放。
+ */
+export const TAIKO_FLASHLIGHT_CENTRE_UNITS = 208 * 1.6
+
+export function taikoFlashlightCentrePx(barHeightPx: number): number {
+  return (TAIKO_FLASHLIGHT_CENTRE_UNITS * barHeightPx) / 200
 }
 
 /** 光斑的烘焙形状：osu!、taiko、catch 是圆斑，mania 是竖向的光带（`ManiaModFlashlight.cs:61`）。 */
@@ -290,11 +324,23 @@ export function flashlightSmoothness(mode: RulesetId): number {
 }
 
 /**
- * 尺寸过渡的当前值：线性 800 ms（`ModFlashlight.cs:56`；`TransformTo` 默认 `Easing.None`，`TransformableExtensions.cs:34`）。
- * `nowMs` 是谱面时间（暂停时由调用方冻结）；`nowMs` 早于 `startMs` 时钳在起点。
+ * 尺寸过渡的时长（ms）：osu!、taiko、catch 是恒速——`|当前尺寸 − 目标尺寸| / DefaultFlashlightSize / 速度`（44f9665，`OsuModFlashlight.cs:108-110` 等：
+ * `relativeDelta = Math.Abs(FlashlightSize.Y - size) / DefaultFlashlightSize; duration = relativeDelta / scale_animation_speed`），
+ * 起点取调用那一刻正在播的值（过渡中途再改目标时是那时的值）；mania 仍是固定 800 ms。`DefaultFlashlightSize` 不含 `SizeMultiplier`。
  */
-export function flashlightSizeAt(fromPx: number, toPx: number, startMs: number, nowMs: number): number {
-  const p = clamp01((nowMs - startMs) / FLASHLIGHT_FADE_DURATION_MS)
+export function flashlightTransitionDurationMs(mode: RulesetId, fromPx: number, toPx: number): number {
+  const speed = FLASHLIGHT_SCALE_ANIMATION_SPEED_PER_MS[mode]
+  if (speed === null) return FLASHLIGHT_FADE_DURATION_MS
+  return Math.abs(fromPx - toPx) / FLASHLIGHT_DEFAULT_SIZE[mode] / speed
+}
+
+/**
+ * 尺寸过渡的当前值：线性（`TransformTo` 默认 `Easing.None`，`TransformableExtensions.cs:34`），时长由 `durationMs` 给（`flashlightTransitionDurationMs`；缺省 800 ms 是 mania 的固定时长）。
+ * `nowMs` 是谱面时间（暂停时由调用方冻结）；`nowMs` 早于 `startMs` 时钳在起点；时长为 0 时直接到目标。
+ */
+export function flashlightSizeAt(fromPx: number, toPx: number, startMs: number, nowMs: number, durationMs = FLASHLIGHT_FADE_DURATION_MS): number {
+  if (!(durationMs > 0)) return nowMs < startMs ? fromPx : toPx
+  const p = clamp01((nowMs - startMs) / durationMs)
   return fromPx + (toPx - fromPx) * p
 }
 
@@ -308,15 +354,19 @@ export class FlashlightSizeTween {
   private fromPx: number
   private toPx: number
   private startMs: number
+  private durationMs = 0
+  private readonly mode: RulesetId
 
-  constructor(initialPx: number, nowMs: number) {
+  // 不用构造函数参数属性：`node --test` 的类型剥离不支持它（`erasableSyntaxOnly`）。
+  constructor(initialPx: number, nowMs: number, mode: RulesetId) {
     this.fromPx = initialPx
     this.toPx = initialPx
     this.startMs = nowMs
+    this.mode = mode
   }
 
   valueAt(nowMs: number): number {
-    return flashlightSizeAt(this.fromPx, this.toPx, this.startMs, nowMs)
+    return flashlightSizeAt(this.fromPx, this.toPx, this.startMs, nowMs, this.durationMs)
   }
 
   setTarget(targetPx: number, nowMs: number): void {
@@ -324,12 +374,14 @@ export class FlashlightSizeTween {
     this.fromPx = this.valueAt(nowMs)
     this.toPx = targetPx
     this.startMs = nowMs
+    this.durationMs = flashlightTransitionDurationMs(this.mode, this.fromPx, targetPx)
   }
 
   snapTo(targetPx: number, nowMs: number): void {
     this.fromPx = targetPx
     this.toPx = targetPx
     this.startMs = nowMs
+    this.durationMs = 0
   }
 }
 

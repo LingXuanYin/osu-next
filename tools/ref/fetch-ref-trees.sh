@@ -24,6 +24,8 @@ fetch_pinned() {
 
 fetch_pinned osu https://github.com/ppy/osu.git pinned-b11b274d b11b274d1cb5c22eabe9dba5df14fa1e4ecc4e6d
 fetch_pinned osu https://github.com/ppy/osu.git fetched-fc819e0 fc819e03b3cea06b1378eb4f36ac7138a561192a
+# Release tag the difficulty calculators, the beatmap parser and the diffcalc oracle are pinned to (same name as upstream).
+fetch_pinned osu https://github.com/ppy/osu.git 2026.1117.0-lazer 078f5a226368e62fd2974f8eb167303b41d71cab
 fetch_pinned osu-framework https://github.com/ppy/osu-framework.git pinned-framework-2026.629.0 refs/tags/2026.629.0
 
 # Leave the trees detached on the default pin, as the reference trees were on the workstation.

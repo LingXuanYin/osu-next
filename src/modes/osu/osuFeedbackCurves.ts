@@ -605,6 +605,17 @@ export function argonTickMissAt(result: HitResult, missMs: number, tMs: number):
 // Argon 命中圈命中后的变换
 // ---------------------------------------------------------------------------------------------
 
+/** 设置「打击动画」关掉时圆圈被打后整体淡出的时长（`DrawableHitCircle.cs:221-222` 的 `this.FadeOut(60, Easing.Out)`，e643ee3；#10 A4）。 */
+export const HIT_ANIMATIONS_OFF_FADE_MS = 60
+
+/**
+ * 设置「打击动画」关时圆圈（含滑条头）整体的淡出系数（0..1）：从 `HitStateUpdateTime` 起 60 ms、`Easing.Out`。
+ * 它作用在 `DrawableHitCircle` 自己，所以与圈内各层（Argon 的 800 / 640 ms、旧版的 240 ms）的淡出沿树相乘，渲染层乘到各层上。
+ */
+export function hitAnimationsOffFadeAlpha(hitMs: number, tMs: number): number {
+  return tweenValue(1, 0, hitMs, HIT_ANIMATIONS_OFF_FADE_MS, Easing.Out, tMs)
+}
+
 /** 去掉 readonly：`writeArgonHitCircle` 逐帧写进同一个对象。 */
 export type MutableArgonHitCircleState = { -readonly [K in keyof ArgonHitCircleState]: ArgonHitCircleState[K] }
 
