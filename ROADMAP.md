@@ -16,7 +16,7 @@
 flowchart LR
   subgraph P1["Phase 1 · Multi-Platform Official Launch"]
     direction TB
-    A1["Domestic Web Containers<br/>Bilibili Toy / Xiaohongshu Mini-Tool<br/>Neta Studio / Douyin AI Studio (Interest Card)"]
+    A1["Domestic Web Containers<br/>Bilibili Toy / Xiaohongshu Mini-Tool<br/>Neta Studio / Cohub"]
     A2["Global Community Launch<br/>itch.io / Discord Activities<br/>Reddit Devvit"]
     A3["Attribution & Transparency<br/>First-Glance 4 Links + OsuRoam<br/>Public Revenue Ledger"]
   end
@@ -67,9 +67,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | **Bilibili Toy** | B 站站内网页互动玩具（视频一键挂载） | 首批官方正版上架，配合视频内容与 UP 主生态导流 | **P0** |
 | **小红书小工具 (Rednote Mini-Tool)** | 笔记 / 评论区挂载，站内离线容器即点即玩 | 轻量单包构建、横屏与触屏引导、漫游电台快速试玩 | **P0** |
-| **Neta Studio** | 泛二次元互动创作生态 | 评估接入形态与互动世界/工具生态联动 | **P1** |
-| **抖音 AI 工坊 / 兴趣卡 (Douyin AI Studio)** | 抖音公域推荐流内嵌可交互轻应用卡片（`interest-card-cli`） | 接入官方兴趣卡 CLI，紧跟平台开放节奏推进即点即玩与自动发布 | **P1** |
-| **抖音 · 抖音小游戏** | 字节开放平台标准小游戏（视频/直播挂载） | 移动端适配成熟后接入小游戏 SDK 与合规资质 | **P2** |
+| **Neta Studio / Cohub** | 泛二次元互动创作生态与 Web Works 托管 | 已原样上线，后续探索开放创作接口与 Agent Skills 联动 | **P1** |
+| **抖音 · 抖音小游戏** | 字节开放平台标准小游戏（视频/直播挂载） | 移动端适配与渲染优化成熟后评估接入（注：抖音 AI 兴趣卡因禁 WebView/DOM 无法原样运行 `su!webo`，已放弃） | **P2** |
 
 ### Global Channels · 海外渠道
 
