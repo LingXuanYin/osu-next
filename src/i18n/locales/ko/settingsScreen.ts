@@ -6,6 +6,7 @@ export default {
   'settings.screen.close': '닫기',
   'settings.screen.subtitle': 'su!webo의 동작 방식을 변경합니다',
   'settings.screen.search_placeholder': '설정 검색',
+  'settings.screen.value_disabled': '사용 안 함',
   'settings.screen.search_empty': '일치하는 설정이 없습니다',
   'settings.screen.frame_limit_note': '브라우저에서는 프레임 속도가 모니터 주사율을 따르므로 이 설정은 프레임 속도를 바꾸지 않습니다.',
   'settings.screen.taiko_hit_animations_tooltip': '켜면 맞힌 노트가 화면 밖으로 날아가고, 끄면 즉시 사라집니다',

@@ -58,6 +58,10 @@ function def<T>(key: string, value: T, bridge: 'singleton' | 'screen-local', tra
   return precision === undefined ? { key, default: value, bridge, tracked, group } : { key, default: value, bridge, tracked, group, precision }
 }
 
+/** 视差量滑条的域（`OsuConfigManager.cs:141`）。 */
+export const MENU_PARALLAX_SCALE_MIN = 0
+export const MENU_PARALLAX_SCALE_MAX = 2
+
 export const SETTINGS_SCHEMA = {
   // --- 音量与音色场景（draft §2.5；消费者：`src/audio/` 的音频总线单例，本票不拥有，接线见报告）---
   volumeMaster: def('volumeMaster', 0.6, 'singleton', false, 'audio-bus', 0.01),
@@ -143,10 +147,14 @@ export const SETTINGS_SCHEMA = {
   /** 菜单光标大小（`MenuCursorSize`，默认 1.0，域 [0.5, 2]、步长 0.01，`OsuConfigManager.cs:114`；`MenuCursorContainer.cs:275` 起乘贴图基准比例）。设置页位置同上（`GeneralSettings.cs:31-37`）。 */
   menuCursorSize: def('menuCursorSize', 1, 'screen-local', false, 'shell', 0.01),
 
-  // --- 视差（50h；官方 `OsuConfigManager.cs:135`，pinned-b11b274d）---
-  /** 菜单视差（`MenuParallax`，默认开，`OsuConfigManager.cs:135`；设置页位置：用户界面 → 通用，光标大小之后、按住确认时间之前，`GeneralSettings.cs:38-42`）。
-   *  消费者：视差容器（`src/screens/background/parallaxDriver.ts`）每帧读它——背景栈与主菜单按钮容器（官方唯一的读点 `ParallaxContainer.cs:52`）。
+  // --- 视差（50h；#10 A12 起改为滑条，官方 latest-20261126 `OsuConfigManager.cs:139-141`）---
+  /** 菜单视差量（`MenuParallaxScale`，缺省 1、域 [0, 2]、步长 0.1，`OsuConfigManager.cs:141`；0 即关）。设置页位置：用户界面 → 通用，光标大小之后、按住确认时间之前
+   *  （`GeneralSettings.cs:38-44`）；标签 0 时显示「已禁用」，否则百分比（`LabelFormat`，同处）。
+   *  消费者：视差容器（`src/screens/background/parallaxDriver.ts`）每帧读它——背景栈与主菜单按钮容器（官方唯一的读点 `ParallaxContainer.cs:63`，`amount = ParallaxAmount × 视差量`）。
    *  不在 `CreateTrackedSettings()` 白名单里，`tracked: false`。 */
+  menuParallaxScale: def('menuParallaxScale', 1, 'screen-local', false, 'shell', 0.1),
+  /** 旧的菜单视差开关（官方 `MenuParallax`，标 `[Obsolete]`、计划 2027-01-01 移除，`OsuConfigManager.cs:376-378`）：**只为迁移存在，任何地方都不读它**。
+   *  开机读存储时若有它而没有 `menuParallaxScale`，就写成 开 → 1 / 关 → 0（`OsuGame.cs:1405-1406`；`store.ts` 的 `bindPersistence`）。 */
   menuParallax: def('menuParallax', true, 'screen-local', false, 'shell'),
 
   // --- 命中动画（18b 段 A 登记键；设置抽屉里的两行与其 UI 联动由段 C 接线，这里不加）---

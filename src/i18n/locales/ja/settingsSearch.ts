@@ -5,7 +5,6 @@ export default {
   'settings.search.section.input': '入力',
   'settings.search.section.interface': 'ユーザーインターフェース',
   'settings.search.section.gameplay': 'ゲームプレイ',
-  'settings.search.section.ruleset': 'ルールセット',
   'settings.search.section.audio': 'オーディオ',
   'settings.search.section.graphics': 'グラフィックス',
   'settings.search.section.maintenance': 'メンテナンス',

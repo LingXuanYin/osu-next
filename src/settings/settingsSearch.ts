@@ -41,12 +41,14 @@
 // 英文原文与各语言译文在 `src/i18n/strings/settingsSearch.ts`；标题 / 标签的英文照官方 `*Strings.cs`（出处写在各条目旁），官方没有的自写。
 
 import { CommonStrings } from '../i18n/strings/common.ts'
+import { FirstRunStrings } from '../i18n/strings/firstRun.ts'
 import { GeneralSettingsStrings } from '../i18n/strings/generalSettings.ts'
+import { SettingsScreenStrings } from '../i18n/strings/settingsScreen.ts'
 import { SettingsSearchStrings as S } from '../i18n/strings/settingsSearch.ts'
 import type { Message } from '../i18n/core.ts'
 import { t } from '../i18n/index.ts'
 
-export type SettingsSectionId = 'general' | 'skin' | 'input' | 'interface' | 'gameplay' | 'ruleset' | 'audio' | 'graphics' | 'maintenance'
+export type SettingsSectionId = 'general' | 'skin' | 'input' | 'interface' | 'gameplay' | 'osu' | 'taiko' | 'mania' | 'audio' | 'graphics' | 'maintenance'
 
 export type SettingsSubsectionId =
   | 'general-quick-actions'
@@ -58,8 +60,8 @@ export type SettingsSubsectionId =
   | 'interface-song-select'
   | 'gameplay-general'
   | 'gameplay-audio'
-  | 'gameplay-beatmap'
   | 'gameplay-background'
+  | 'gameplay-beatmap'
   | 'gameplay-hud'
   | 'gameplay-input'
   | 'gameplay-mods'
@@ -140,7 +142,12 @@ function subsection(id: SettingsSubsectionId, sectionId: SettingsSectionId, titl
   }
 }
 
-function item(id: string, parent: SettingsItemParent, label: Message, terms: Message): SettingsItemDef {
+/**
+ * `hint`：这个条目悬停时显示的提示文字（官方 `FormControl.HintText`）。#10 A19（89c81fa，ppy/osu PR 38881）起官方把提示文字也放进 FilterTerms：
+ * `FormCheckBox.cs:138`、`FormTextBox.cs:256` 的 `FilterTerms => [Caption, HintText]`，`FormDropdown.cs:66-72` 在标题之后 `yield return HintText`。
+ * 所以按提示里的词也能搜到这个条目。这里的 `hint` 必须与标记里 `title` 属性用的是同一条 Message（`SettingsScreen.svelte` 里读同一个字符串对象），免得搜到的和看到的不一致。
+ */
+function item(id: string, parent: SettingsItemParent, label: Message, terms: Message, hint?: Message): SettingsItemDef {
   return {
     id,
     ...parent,
@@ -148,7 +155,7 @@ function item(id: string, parent: SettingsItemParent, label: Message, terms: Mes
       return t(label)
     },
     get keywords() {
-      return [label.en, ...termsOf(terms)]
+      return [label.en, ...termsOf(terms), ...(hint === undefined ? [] : [hint.en, t(hint)])]
     },
   }
 }
@@ -162,8 +169,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   section('input', S.sectionInput, ['input']),
   section('interface', S.sectionInterface, ['user interface', 'interface']),
   section('gameplay', S.sectionGameplay, ['gameplay']),
-  // `RulesetSection.cs:15`（RulesetSettingsStrings.Rulesets = 「Rulesets」），`SettingsOverlay.cs:44` 排在游玩之后、音频之前。
-  section('ruleset', S.sectionRuleset, ['rulesets', 'ruleset']),
+  // #10 A19（38b9aa5，ppy/osu PR 38640「Drop the "ruleset" terminology」）：官方不再有「Rulesets」父分区，`RulesetSection.cs:11-27` 变成每个规则集一个顶层分区
+  // （标题 = `ruleset.RulesetInfo.Name`，字面量不翻译），仍排在游玩之后、音频之前（`SettingsOverlay.cs`）。分区标题只有规则集名，所以搜「规则集」不再命中。
+  { id: 'osu', title: 'osu!', keywords: ['osu!'] },
+  { id: 'taiko', title: 'osu!taiko', keywords: ['osu!taiko'] },
+  { id: 'mania', title: 'osu!mania', keywords: ['osu!mania'] },
   section('audio', S.sectionAudio, ['audio']),
   section('graphics', S.sectionGraphics, ['graphics']),
   // 300：`MaintenanceSection.cs:22-33`（Header = `MaintenanceSettingsStrings.MaintenanceSectionHeader`）。官方 `SettingsOverlay.cs:46` 排在 Online 之后、Debug 之前；本仓没有 Online，接在图形之后。
@@ -191,10 +201,10 @@ export const SETTINGS_SUBSECTIONS: readonly SettingsSubsectionDef[] = [
   subsection('gameplay-general', 'gameplay', CommonStrings.general, ['general']),
   // `Gameplay/AudioSettings.cs:16`（GameplaySettingsStrings.AudioHeader）。
   subsection('gameplay-audio', 'gameplay', S.subsectionGameplayAudio, ['audio']),
-  // `Gameplay/BeatmapSettings.cs:16`（GameplaySettingsStrings.BeatmapHeader）。
-  subsection('gameplay-beatmap', 'gameplay', S.subsectionGameplayBeatmap, ['beatmap']),
   // `Gameplay/BackgroundSettings.cs:15`（GameplaySettingsStrings.BackgroundHeader），`GameplaySection.cs:27` 排在谱面之后、HUD 之前（37b）。
   subsection('gameplay-background', 'gameplay', S.subsectionGameplayBackground, ['background']),
+  // `Gameplay/BeatmapSettings.cs:16`（GameplaySettingsStrings.BeatmapHeader）。
+  subsection('gameplay-beatmap', 'gameplay', S.subsectionGameplayBeatmap, ['beatmap']),
   // `Gameplay/HUDSettings.cs:16`（GameplaySettingsStrings.HUDHeader）。
   subsection('gameplay-hud', 'gameplay', S.subsectionGameplayHud, ['hud']),
   // `Gameplay/InputSettings.cs:16`（GameplaySettingsStrings.InputHeader = 「Input」），`GameplaySection.cs:26-27` 排在 HUD 之后、模组之前（17c）。
@@ -202,12 +212,13 @@ export const SETTINGS_SUBSECTIONS: readonly SettingsSubsectionDef[] = [
   // `Gameplay/ModsSettings.cs:16`（Header「Mods」）与 `:18` 的 FilterTerms「mod」。
   subsection('gameplay-mods', 'gameplay', S.subsectionGameplayMods, ['mods', 'mod']),
   // `osu.Game.Rulesets.Osu/UI/OsuSettingsSubsection.cs:17`（Header 是字面量「osu!」），官方 osu! 排在规则集分区的第一个（`RulesetSection.cs:29-32`，17c）。
-  // 三个规则集小节的标题是不翻译的字面量，不走 `t()`。
-  { id: 'ruleset-osu', section: 'ruleset', title: 'osu!', keywords: ['osu'] },
+  // 三个规则集小节的标题是不翻译的字面量，不走 `t()`。#10 A19（38b9aa5）：规则集小节自己没有标题（官方 `RulesetSettingsSubsection.cs`：`Header => string.Empty`、
+  // `CreateHeader() => Empty()`），标题挪到了它所在的顶层分区上；小节本身只留着装条目。
+  { id: 'ruleset-osu', section: 'osu', title: '', keywords: ['osu'] },
   // `osu.Game.Rulesets.Taiko/TaikoSettingsSubsection.cs:17`（Header 是字面量「osu!taiko」，`fetched-fc819e0`），挂在规则集分区下（`RulesetSection.cs:29-32` 每个规则集一个小节）。
-  { id: 'ruleset-taiko', section: 'ruleset', title: 'osu!taiko', keywords: ['taiko'] },
+  { id: 'ruleset-taiko', section: 'taiko', title: '', keywords: ['taiko'] },
   // `osu.Game.Rulesets.Mania/ManiaSettingsSubsection.cs:20`（Header「osu!mania」，不翻译）。
-  { id: 'ruleset-mania', section: 'ruleset', title: 'osu!mania', keywords: ['mania'] },
+  { id: 'ruleset-mania', section: 'mania', title: '', keywords: ['mania'] },
   // `Audio/VolumeSettings.cs:16`（AudioSettingsStrings.VolumeHeader）。
   subsection('audio-volume', 'audio', S.subsectionAudioVolume, ['volume']),
   // `Audio/OffsetSettings.cs:17`（AudioSettingsStrings.OffsetHeader =「Offset Adjustment」）排在音量之后（`AudioSection.cs:28-33`）；`:19` 的 FilterTerms
@@ -229,9 +240,9 @@ export const SETTINGS_SUBSECTIONS: readonly SettingsSubsectionDef[] = [
 /** 全部条目（含两个指向项目仓库的外链「了解更多」「报告问题」；#153 起它们在任何构建里都在）。 */
 export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 通用 > 快捷操作（41，官方 `QuickActionSettings.cs:27-43` 的三个按钮：运行设置向导、了解更多、反馈问题；官方的导出日志本仓没有对应，不建）。
-  item('run-setup-wizard', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.runSetupWizard, S.runSetupWizardTerms),
-  item('learn-more', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.learnMore, S.learnMoreTerms),
-  item('report-issue', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.reportIssue, S.reportIssueTerms),
+  item('run-setup-wizard', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.runSetupWizard, S.runSetupWizardTerms, FirstRunStrings.description),
+  item('learn-more', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.learnMore, S.learnMoreTerms, GeneralSettingsStrings.learnMoreTooltip),
+  item('report-issue', { subsection: 'general-quick-actions' }, GeneralSettingsStrings.reportIssue, S.reportIssueTerms, GeneralSettingsStrings.reportIssueTooltip),
   // 通用 > 语言（33 段 A，官方 `LanguageSettings.cs:24-40` 的三项，顺序相同）。文案取自 `GeneralSettingsStrings`（`GeneralSettingsStrings.cs`），随界面语言走；
   // 关键词里放英文原文，界面是中日韩时仍能用英文搜到。
   item('language-select', { subsection: 'general-language' }, GeneralSettingsStrings.languageDropdown, S.languageSelectTerms),
@@ -244,7 +255,7 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('skin-import', { section: 'skin' }, S.skinImport, S.skinImportTerms),
   // 输入 > 快捷键与游玩键位：一个「配置」按钮，点开改键子面板（官方 `BindingSettings.cs:18-28`，Text = Configure，Action = ToggleVisibility；`BindingSettingsStrings.Configure`）。
   // 子面板里的每一行键位不进这张索引：它们按当前标签页与规则集动态生成，由子面板自己的搜索框过滤（`keybindSubPanel.ts`）。
-  item('keybinds-configure', { subsection: 'input-binding' }, S.keybindsConfigure, S.keybindsConfigureTerms),
+  item('keybinds-configure', { subsection: 'input-binding' }, S.keybindsConfigure, S.keybindsConfigureTerms, SettingsScreenStrings.configureTooltip),
   // 输入 > 鼠标（官方 `MouseSettings.cs:86` 的 MouseDisableWheel 是全局开关，本仓只管游玩中：近似；`MouseSettingsStrings.DisableMouseWheelVolumeAdjust` 加 tooltip 的括注）。
   item('scroll-locks-volume', { subsection: 'input-mouse' }, S.scrollLocksVolume, S.scrollLocksVolumeTerms),
   // 输入 > 鼠标（官方 `MouseSettings.cs:92` 的 MouseDisableButtons，本仓存正向语义；官方是 `DisableClicksDuringGameplay`，这里取反）。
@@ -307,8 +318,8 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   item('osu-cursor-ripples', { subsection: 'ruleset-osu' }, S.osuCursorRipples, S.osuCursorRipplesTerms),
   item('osu-playfield-border-style', { subsection: 'ruleset-osu' }, S.osuPlayfieldBorderStyle, S.osuPlayfieldBorderStyleTerms),
   // 规则集 > osu!taiko（官方 `TaikoSettingsSubsection.cs:35-52`，字串 `RulesetSettingsStrings.HitAnimations` / `RateAdjustedHitAnimation`，`fetched-fc819e0`；18b 加的两行）。
-  item('taiko-hit-animations', { subsection: 'ruleset-taiko' }, S.taikoHitAnimations, S.taikoHitAnimationsTerms),
-  item('taiko-rate-adjusted-hit-animation', { subsection: 'ruleset-taiko' }, S.taikoRateAdjustedHitAnimation, S.taikoRateAdjustedHitAnimationTerms),
+  item('taiko-hit-animations', { subsection: 'ruleset-taiko' }, S.taikoHitAnimations, S.taikoHitAnimationsTerms, SettingsScreenStrings.taikoHitAnimationsTooltip),
+  item('taiko-rate-adjusted-hit-animation', { subsection: 'ruleset-taiko' }, S.taikoRateAdjustedHitAnimation, S.taikoRateAdjustedHitAnimationTerms, SettingsScreenStrings.taikoRateAdjustedTooltip),
   // 规则集 > osu!mania（官方 `ManiaSettingsSubsection.cs:34-38` 方向下拉、`:39-45` 速度滑块、`:46-53` 时值染色，顺序同此；
   // 英文 Caption 来自 `RulesetSettingsStrings.cs:60`、`:75`、`:80`；时值染色另带官方的 `Keywords = "color"`，`:52`）。
   item('mania-scroll-direction', { subsection: 'ruleset-mania' }, S.maniaScrollDirection, S.maniaScrollDirectionTerms),

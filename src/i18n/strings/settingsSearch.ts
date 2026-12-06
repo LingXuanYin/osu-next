@@ -14,7 +14,6 @@ export const SettingsSearchStrings = {
   sectionInput: msg('settings.search.section.input', 'Input'),
   sectionInterface: msg('settings.search.section.interface', 'User Interface'),
   sectionGameplay: msg('settings.search.section.gameplay', 'Gameplay'),
-  sectionRuleset: msg('settings.search.section.ruleset', 'Rulesets'),
   sectionAudio: msg('settings.search.section.audio', 'Audio'),
   sectionGraphics: msg('settings.search.section.graphics', 'Graphics'),
   sectionMaintenance: msg('settings.search.section.maintenance', 'Maintenance'),

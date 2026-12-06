@@ -91,16 +91,16 @@ export function firstRunDismissedStorage(origin: string, extra: Record<string, u
 }
 
 /**
- * 50h：开机时就关着菜单视差的浏览器（向导已走完 + `menuParallax = false`）。用法：`test.use({ storageState: parallaxOffAtBoot })`。
+ * 50h：开机时就关着菜单视差的浏览器（向导已走完 + `menuParallaxScale = 0`）。用法：`test.use({ storageState: parallaxOffAtBoot })`。
  *
  * 给量主菜单按钮系统**自身版式**的 spec 用（按钮宽、占位宽、按钮行位置、悬停宽度随时间）：视差开着时按钮容器整体缩放 1.01、随光标平移（`MainMenu.cs:145-147`），
- * 屏幕上量到的是版式 × 1.01 再加偏移；开机时就关着的容器缩放留在 1、不偏（`ParallaxContainer.cs:53` 的 `ValueChanged` 不在绑定时回调），屏幕坐标 = 版式坐标。
- * 中途关掉不行——关掉时缩放保持 1 + |amount|（`:58`）。视差本身由 `tests/50h-menu-parallax.spec.ts` 验。
+ * 屏幕上量到的是版式 × 1.01 再加偏移；视差量 0 的容器缩放留在 1、不偏（latest-20261126 `ParallaxContainer.cs:63-66`：amount 为 0 且内容静止时整帧跳过），屏幕坐标 = 版式坐标。
+ * 中途调到 0 不行——缩放要 1000 ms OutQuint 才回到 1（`:93-101`）。
  * 写成夹具函数是为了取当前配置的 `baseURL`（本地 `tools/local/e2e.mjs` 与 isolated 配置的端口各不相同）。
  */
 export async function parallaxOffAtBoot({ baseURL }: { baseURL: string | undefined }, use: (state: SeededStorageState) => Promise<void>): Promise<void> {
   if (!baseURL) throw new Error('parallaxOffAtBoot 需要配置里的 use.baseURL')
-  await use(firstRunDismissedStorage(new URL(baseURL).origin, { [SETTINGS_SCHEMA.menuParallax.key]: false }))
+  await use(firstRunDismissedStorage(new URL(baseURL).origin, { [SETTINGS_SCHEMA.menuParallaxScale.key]: 0 }))
 }
 
 /** 读设置库里某个键此刻落盘的值（`undefined` = 没写过）。键传 `SETTINGS_SCHEMA.xxx.key`。 */

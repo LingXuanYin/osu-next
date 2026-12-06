@@ -20,8 +20,8 @@
 //   :80       收藏集子菜单（`CreateCollectionMenuActions`）      ⇒ 收藏集子菜单位置放一个收藏开关（293）：没收藏 ⇒ 「收藏」（id `favourite`），已收藏 ⇒ 「取消收藏」（id `unfavourite`），
 //             二选一，Standard。命名收藏集本身是 Out of Scope；动作 = 既有的本地收藏库开关（`songSelectFavorites.ts`）。
 //   :82-86    `LastPlayed == null` ⇒ 「标记为已游玩」（`MarkAsPlayed`），否则「标记为未游玩」（`RemoveFromPlayed`），二选一，Standard      ⇒ 做。动作 = 既有的 `markPlayed` / `markNotPlayed`。
-//   :88-91    「清空本地成绩」（`ClearAllLocalScores`，推 `BeatmapClearScoresDialog`），**恒列出**、没有成绩时也列出      ⇒ 做。动作 = 既有的清空确认框（按住确认）。
-//   :93-94    「隐藏」（`ButtonsHide`，Destructive）只在 `beatmaps.CanHide(beatmap)` 时列出（`BeatmapManager.cs:250`：隐藏后集合里至少还剩一个可见难度）      ⇒ 做。判据 = 既有的 `canHideDifficulty`，动作 = 既有的 `hideDifficulty`。
+//   :88-91    「清空本地成绩」（`ClearAllLocalScores`，推 `BeatmapClearScoresDialog`），**恒列出**、没有成绩时也列出      ⇒ 做。#10 A19（latest-20261126 的 48c4800）：改 Destructive（清成绩比隐藏更不可逆），「隐藏」同时从 Destructive 改回 Standard（`SoloSongSelect.cs:90-95`）。动作 = 既有的清空确认框（按住确认）。
+//   :93-94    「隐藏」（`ButtonsHide`，pinned 时 Destructive，48c4800 起 Standard）只在 `beatmaps.CanHide(beatmap)` 时列出（`BeatmapManager.cs:250`：隐藏后集合里至少还剩一个可见难度）      ⇒ 做。判据 = 既有的 `canHideDifficulty`，动作 = 既有的 `hideDifficulty`。
 //
 // 分组标题 `PanelGroup.cs:164-175`：只有一项，展开着 ⇒ 「收起」（`WebCommonStrings.ButtonsCollapse`），收起着 ⇒ 「展开」（`ButtonsExpand`），Highlighted，动作 `TriggerClick()`      ⇒ 做（49n）。
 //   动作 = 点这个标题（`activate`，切换展开）；没有分隔线（只有一项）。43v 当时没有列它。
@@ -118,8 +118,8 @@ export function difficultyPanelMenuEntries(input: DifficultyPanelMenuInput): Con
     input.played
       ? { kind: 'item', id: 'mark-not-played', label: PANEL_MENU_LABELS.markNotPlayed, tone: 'standard' }
       : { kind: 'item', id: 'mark-played', label: PANEL_MENU_LABELS.markPlayed, tone: 'standard' },
-    { kind: 'item', id: 'clear-scores', label: PANEL_MENU_LABELS.clearScores, tone: 'standard' },
+    { kind: 'item', id: 'clear-scores', label: PANEL_MENU_LABELS.clearScores, tone: 'destructive' },
   ]
-  if (input.canHide) entries.push({ kind: 'item', id: 'hide', label: PANEL_MENU_LABELS.hide, tone: 'destructive' })
+  if (input.canHide) entries.push({ kind: 'item', id: 'hide', label: PANEL_MENU_LABELS.hide, tone: 'standard' })
   return entries
 }

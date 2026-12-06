@@ -69,7 +69,8 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
     // 33 段 A：官方 General 分区排在第一位（`SettingsOverlay.cs:37`），里面是 Language 小节（`GeneralSection.cs:25-26`）。
-    ['general', 'skin', 'input', 'interface', 'gameplay', 'ruleset', 'audio', 'graphics', 'maintenance'],
+    // #10 A19（官方 38b9aa5，`RulesetSection.cs:11-27`）：不再有「Rulesets」父分区，每个规则集各占一个顶层分区，排在游玩之后、音频之前。
+    ['general', 'skin', 'input', 'interface', 'gameplay', 'osu', 'taiko', 'mania', 'audio', 'graphics', 'maintenance'],
   )
   assert.deepEqual(
     SETTINGS_SUBSECTIONS.map((s) => s.id),
@@ -84,8 +85,9 @@ test('分区、小节的顺序照官方（SettingsOverlay.cs:37-47；Gameplay �
       'interface-song-select',
       'gameplay-general',
       'gameplay-audio',
-      'gameplay-beatmap',
+      // #10 A19（38b9aa5，`GameplaySection.cs:25-27`）：背景排在谱面之前。
       'gameplay-background',
+      'gameplay-beatmap',
       'gameplay-hud',
       'gameplay-input',
       'gameplay-mods',
@@ -130,14 +132,14 @@ test('游玩 > 谱面的条目顺序照官方（BeatmapSettings.cs:26-62）：�
   )
 })
 
-test('游玩 > 背景（BackgroundSettings.cs:21-49）：背景压暗、背景模糊、间奏减弱、血量低时淡出 playfield，排在谱面之后、HUD 之前（GameplaySection.cs:24-30）', () => {
+test('游玩 > 背景（BackgroundSettings.cs:21-49）：背景压暗、背景模糊、间奏减弱、血量低时淡出 playfield，排在音频之后、谱面之前（#10 A19，38b9aa5 起 `GameplaySection.cs:25-27` 背景先于谱面）', () => {
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-background').map((it) => it.id),
     ['background-dim', 'background-blur', 'lighten-during-breaks', 'fade-playfield-when-health-low'],
   )
   const ids = SETTINGS_SUBSECTIONS.map((s) => s.id)
-  assert.equal(ids.indexOf('gameplay-background'), ids.indexOf('gameplay-beatmap') + 1)
-  assert.equal(ids.indexOf('gameplay-hud'), ids.indexOf('gameplay-background') + 1)
+  assert.equal(ids.indexOf('gameplay-beatmap'), ids.indexOf('gameplay-background') + 1)
+  assert.equal(ids.indexOf('gameplay-hud'), ids.indexOf('gameplay-beatmap') + 1)
 })
 
 test('「故事板与视频」可以按 storyboard / video / 故事板 搜到；「间奏减弱」带官方 Keywords「dim」「level」（BackgroundSettings.cs:44）', () => {
@@ -426,19 +428,22 @@ test('16d：「按住确认的激活时间」在界面分区的通用小节（�
   assert.equal(searchSettings('delay').itemVisible['menu-tips'], false)
 })
 
-test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {
+test('20b：mania 三项在顶层分区「osu!mania」，顺序是方向、速度、时值染色（ManiaSettingsSubsection.cs:34-53），都能搜到（字面量）', () => {
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-mania').map((it) => it.id),
     ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'],
   )
-  assert.equal(settingsSubsectionTitle('ruleset-mania'), 'osu!mania')
+  // 小节标题是空的（官方 `RulesetSettingsSubsection.cs` 的 `Header => string.Empty`、`CreateHeader => Empty()`）：分区标题就是规则集名。
+  assert.equal(settingsSubsectionTitle('ruleset-mania'), '')
+  assert.equal(settingsSectionTitle('mania'), 'osu!mania')
   assert.deepEqual(itemIds(searchSettings('滚动速度').itemVisible), ['mania-scroll-speed'])
   assert.deepEqual(itemIds(searchSettings('scrolling direction').itemVisible), ['mania-scroll-direction'])
   // 官方时值染色带 Keywords = "color"（ManiaSettingsSubsection.cs:52）。
   assert.ok(itemIds(searchSettings('color').itemVisible).includes('mania-timing-colouring'))
   // 搜「mania」：小节标题吃掉全部词，三项都留着。
   assert.deepEqual(itemIds(searchSettings('mania').itemVisible), ['mania-scroll-direction', 'mania-scroll-speed', 'mania-timing-colouring'])
-  assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
+  // 官方不再有「规则集」说法（38b9aa5「Drop the ruleset terminology」）：搜它什么都不剩。
+  assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), [])
 })
 
 test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu! 六项（OsuSettingsSubsection.cs:30-55，含 e643ee3 加的「打击动画」）的顺序、标题与搜索（字面量）', () => {
@@ -451,7 +456,7 @@ test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu!
     ['osu-snaking-in', 'osu-snaking-out', 'osu-hit-animations', 'osu-cursor-trail', 'osu-cursor-ripples', 'osu-playfield-border-style'],
   )
   assert.equal(settingsSubsectionTitle('gameplay-input'), '输入')
-  assert.equal(settingsSubsectionTitle('ruleset-osu'), 'osu!')
+  assert.equal(settingsSectionTitle('osu'), 'osu!')
   // 触屏那一行带官方的 Keywords = "touchscreen"（InputSettings.cs:41）。
   assert.deepEqual(itemIds(searchSettings('touchscreen').itemVisible), ['cursor-during-touch'])
   // 官方英文 Caption：Cursor ripples / Snaking out sliders / Playfield border style（RulesetSettingsStrings.cs）。
@@ -531,10 +536,25 @@ test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（�
   // 官方把它们放在规则集分区的 osu!taiko 小节（`RulesetSection.cs:29-32`、`TaikoSettingsSubsection.cs:17`），所以改成 `ruleset`。
   const both = searchSettings('taiko')
   assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
-  assert.deepEqual(sectionIds(both.sectionVisible), ['ruleset'])
+  assert.deepEqual(sectionIds(both.sectionVisible), ['taiko'])
   assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
   const rate = searchSettings('倍速')
   assert.deepEqual(itemIds(rate.itemVisible), ['taiko-rate-adjusted-hit-animation'])
+})
+
+test('#10 A19（官方 89c81fa）：按提示文字搜索——提示文字（悬停时显示的那句）与标签一起进 FilterTerms（`FormCheckBox.cs`、`FormDropdown.cs`、`FormTextBox.cs` 的 `FilterTerms => [Caption, HintText]`）', () => {
+  // taiko 命中动画的提示：「开启时命中的音符会飞出屏幕；关闭时命中的音符立即消失」，倍速那条：「倍速改变时，命中的音符飞出得更快或更慢」。
+  assert.deepEqual(itemIds(searchSettings('飞出屏幕').itemVisible), ['taiko-hit-animations'])
+  assert.deepEqual(itemIds(searchSettings('飞出得更快').itemVisible), ['taiko-rate-adjusted-hit-animation'])
+  // 「配置」按钮的提示：「更改全局快捷键与游玩键位」；了解更多、报告问题、运行设置向导各有一句提示。
+  assert.deepEqual(itemIds(searchSettings('全局快捷键').itemVisible), ['keybinds-configure'])
+  assert.deepEqual(itemIds(searchSettings('project page').itemVisible), ['learn-more'])
+  assert.deepEqual(itemIds(searchSettings('problem with the site').itemVisible), ['report-issue'])
+  assert.deepEqual(itemIds(searchSettings('suit you').itemVisible), ['run-setup-wizard'])
+  // 提示与标签同属一个条目：两个词分别落在提示和标签上也算命中（词能被同一条目的不同 FilterTerms 分摊，`SearchContainer.cs:169-171`）。
+  assert.deepEqual(itemIds(searchSettings('project 了解更多').itemVisible), ['learn-more'])
+  // 没有提示文字的条目不受影响。
+  assert.equal(searchSettings('飞出屏幕').itemVisible['menu-tips'], false)
 })
 
 test('音频 > 偏移调整（09b；官方 `OffsetSettings.cs:17-19`）：排在音量之后，三个条目顺序是滑条、应用建议、向导；官方 FilterTerms 的 universal / uo / timing / delay / latency / wizard 都能搜到这一节', () => {

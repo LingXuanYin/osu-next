@@ -5,7 +5,6 @@ export default {
   'settings.search.section.input': '输入',
   'settings.search.section.interface': '用户界面',
   'settings.search.section.gameplay': '游玩',
-  'settings.search.section.ruleset': '规则集',
   'settings.search.section.audio': '音频',
   'settings.search.section.graphics': '图形',
   'settings.search.section.maintenance': '维护',
