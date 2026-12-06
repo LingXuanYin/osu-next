@@ -24,7 +24,7 @@ test('#160: Ctrl+5..8 select the arcade modes in switcher order; unshipped ones 
   assert.deepEqual(rulesetHotkey('Digit5'), { mode: 'trace' })
   assert.deepEqual(rulesetHotkey('Digit6'), { mode: 'dash' })
   assert.deepEqual(rulesetHotkey('Digit7'), { mode: 'scanline' })
-  assert.deepEqual(rulesetHotkey('Digit8'), { mode: null }, 'bounce is not shipped yet')
+  assert.deepEqual(rulesetHotkey('Digit8'), { mode: 'bounce' })
   assert.equal(rulesetHotkey('Digit5', { altGraph: true }), null)
 })
 
