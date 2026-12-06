@@ -849,6 +849,8 @@
    *  mania 挂 `ManiaTouchOverlay`（下半屏每列一格）并让渲染器竖屏铺满屏宽；osu! 把触摸指针交给 `InputCapture` 的触点映射。 */
   const touchLayerOn = $derived($deviceProfile.input === 'touch' && !isWatching)
   const maniaTouchOn = $derived(touchLayerOn && beatmap.general.mode === 'mania')
+  /** #159：taiko 的触屏鼓区由渲染器自己挂（`TaikoPlayfieldRenderer.attachInput`），这里只用来把「按住以暂停」挪离底部鼓区。 */
+  const taikoTouchOn = $derived(touchLayerOn && beatmap.general.mode === 'taiko')
   let maniaTouchColumns = $state(0)
   let maniaTouchRef: ManiaTouchOverlay | undefined = $state()
   /** 25b 号票：按键计数器（`KeyCounterStore`）——所有输入通道在识别出一次判定动作时喂它一次。
@@ -3887,14 +3889,14 @@
     {#if scoreState}
       {@render hudContent(scoreState, true)}
       <!-- 13hm：不在 `hudContent` 里（它要渲染两份）、不随 `showHud` 显隐（官方右下元素组不在 `hideTargets`，`HUDOverlay.cs:178`）。 -->
-      <!-- #159：挂了 mania 触屏层时按钮挪到右上（右上元素组之下），不压在下半屏的触摸格上。 -->
+      <!-- #159：挂了 mania 触屏层或 taiko 触屏鼓区时按钮挪到右上（右上元素组之下），不压在下半屏的触摸格、鼓区上。 -->
       <HoldForMenuButton
         bind:this={holdForMenuRef}
         controller={holdForMenu}
         alwaysShow={alwaysShowHoldForMenu}
         activationDelayMs={holdForMenuDelayMs}
         bottomLiftUnits={hudBottomRightLift}
-        topAnchorUnits={maniaTouchOn ? (hudTopRightBottom ?? 0) : null}
+        topAnchorUnits={maniaTouchOn || taikoTouchOn ? (hudTopRightBottom ?? 0) : null}
       />
     {/if}
   </div>

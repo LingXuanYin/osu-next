@@ -148,6 +148,32 @@ async function drumThrough(page: Page, cdp: CDPSession, notes: readonly HitRow[]
   }
 }
 
+interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/** 「按住以暂停」整组（文字 + 按钮）与按钮本身，都不和四块鼓区的包围矩形相交（#159：挂了 taiko 触屏鼓区时按钮挪到右上，同 159c 的 mania 触屏层）。 */
+async function expectHoldForMenuClearOfDrum(page: Page): Promise<void> {
+  const segments: Rect[] = []
+  for (const which of ['left-centre', 'right-centre', 'left-rim', 'right-rim']) {
+    const box = await page.getByTestId(`taiko-touch-segment-${which}`).boundingBox()
+    expect(box, `鼓块 ${which} 不在页面上`).not.toBeNull()
+    expect(box!.width * box!.height, `鼓块 ${which} 没有面积`).toBeGreaterThan(0)
+    segments.push(box!)
+  }
+  for (const testId of ['hold-for-menu', 'hold-for-menu-button']) {
+    const box = await page.getByTestId(testId).boundingBox()
+    expect(box, `${testId} 不在页面上`).not.toBeNull()
+    expect(box!.width * box!.height, `${testId} 没有面积`).toBeGreaterThan(0)
+    segments.forEach((seg, i) => expect(intersects(box!, seg), `${testId} ${JSON.stringify(box)} 压在第 ${i} 块鼓区 ${JSON.stringify(seg)} 上`).toBe(false))
+  }
+}
+
 /** 纵向布局：等到第一个音符进场，读判定圈与这个音符的屏幕位置；过一会儿再读一次，同一个音符的 y 更大。 */
 async function expectVerticalLayout(page: Page): Promise<void> {
   await expect.poll(async () => (await readTrack(page)).hits.length, { message: '等第一个音符进场' }).toBeGreaterThan(0)
@@ -177,6 +203,7 @@ test('竖屏 390×844：轨道纵向（判定圈在底部、鼓区之上，音�
   const drum = page.getByTestId('taiko-touch-drum')
   await expect(drum, '开局鼓区隐藏（官方 `DrumTouchInputArea` 开局 Hide）').toHaveAttribute('data-visible', 'false')
   await expectVerticalLayout(page)
+  await expectHoldForMenuClearOfDrum(page)
 
   const cdp = await page.context().newCDPSession(page)
   const lc = page.getByTestId('taiko-touch-segment-left-centre')
@@ -243,6 +270,7 @@ test.describe('横屏手机 844×390', () => {
     const unit = Math.min(844 / 1024, 390 / 768)
     expect(Math.abs(rim.cornerX - (422 - 2 * unit))).toBeLessThan(1)
     expect(Math.abs(rim.cornerY - (390 + 20 * unit))).toBeLessThan(1)
+    await expectHoldForMenuClearOfDrum(page)
 
     const notes = drivenOf(await readHits(page))
     await drumThrough(page, cdp, notes)
