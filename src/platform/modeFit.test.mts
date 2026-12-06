@@ -68,3 +68,29 @@ test('adviceKey：同模式同提示相同，换模式或提示变了就不同',
     adviceKey('x', [{ kind: 'rotate', to: 'landscape', required: true }]),
   )
 })
+
+test('#160 八个模式 × {触屏竖、触屏横、桌面} 的提示表', () => {
+  const rotate = (to: 'portrait' | 'landscape', required: boolean) => ({ kind: 'rotate', to, required }) as const
+  const table: Record<string, readonly [readonly unknown[], readonly unknown[], readonly unknown[]]> = {
+    osu: [[rotate('landscape', false)], [], []],
+    taiko: [[], [], []],
+    catch: [[{ kind: 'needs-keyboard' }, rotate('landscape', false)], [{ kind: 'needs-keyboard' }], []],
+    mania: [[], [], []],
+    trace: [[], [rotate('portrait', true)], [{ kind: 'desktop-framed', to: 'portrait', required: false }]],
+    dash: [[], [], []],
+    scanline: [[rotate('landscape', true)], [], []],
+    bounce: [[], [rotate('portrait', false)], []],
+  }
+  for (const [mode, [portrait, landscape, desktop]] of Object.entries(table)) {
+    const fit = modeFitOf(mode)
+    assert.deepEqual(modeAdvice(fit, touchPortrait), portrait, `${mode} touch portrait`)
+    assert.deepEqual(modeAdvice(fit, touchLandscape), landscape, `${mode} touch landscape`)
+    assert.deepEqual(modeAdvice(fit, desktopPortrait), desktop, `${mode} desktop portrait`)
+    assert.deepEqual(modeAdvice(fit, desktopLandscape), desktop, `${mode} desktop landscape`)
+  }
+})
+
+test('#160 桌面竖框提示有自己的 adviceKey', () => {
+  const advice = modeAdvice(modeFitOf('trace'), desktopLandscape)
+  assert.equal(adviceKey('trace', advice), 'trace:desktop-framed-portrait')
+})

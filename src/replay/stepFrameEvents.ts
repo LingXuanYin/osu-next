@@ -5,18 +5,18 @@
 // catch 是按键变化加位置帧（`action === 'position'`，249 起 Autoplay 的每个官方帧都带一个，Relax 的鼠标位置同款），位置帧是移动，官方 `CatchFramedReplayInputHandler.IsImportant`
 // 只认带动作的帧（`frame.Actions.Any()`，`CatchFramedReplayInputHandler.cs:20`）。`watchSeek.ts` 的 `buildStepFrameTimes` 不认识模式，这一层由这里给。
 
-import type { RulesetId } from '../beatmap/types.ts'
+import type { PlayModeId } from '../modes/playMode.ts'
 import type { ReplayFrame } from './types.ts'
 import type { StepEvent } from './watchSeek.ts'
 
-export function stepEventsFromFrames(mode: RulesetId, frames: readonly ReplayFrame[]): StepEvent[] {
+export function stepEventsFromFrames(mode: PlayModeId, frames: readonly ReplayFrame[]): StepEvent[] {
   return frames.map((f) => ({
     timeMs: f.timeMs,
     important: !isMovementFrame(mode, f.action),
   }))
 }
 
-function isMovementFrame(mode: RulesetId, action: unknown): boolean {
+function isMovementFrame(mode: PlayModeId, action: unknown): boolean {
   if (mode === 'osu') return (action as { kind?: unknown } | null)?.kind === 'move'
   if (mode === 'catch') return (action as { action?: unknown } | null)?.action === 'position'
   return false

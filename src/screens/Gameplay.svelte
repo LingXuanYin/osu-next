@@ -146,6 +146,7 @@
   import { determineRateMode, sampleRateMode, type RateMode } from '../mods/rateMode.ts'
   // 22i：mod 设置值。选中集合（实况）或回放携带的 `modSettings`（重看）经 `modSettingsConsumers.ts` 交给各消费方。
   import { deserializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
+  import { modRulesetOf } from '../modes/playMode.ts'
   import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, relaxPerfectTimingOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
   // 23c：变速不变调——DT / HT 不勾 Adjust pitch 时，音轨换成时间伸缩过的那份（worker 里算）。
   import { playTrackCache } from '../audio/playTrackCache.ts'
@@ -391,7 +392,7 @@
   // 22f：RD 的种子（官方 `Seed.Value ??= RNG.Next()`，每个 `Player` 在克隆出来的 mod 上各取一次，`Player.cs:229`）：实况与 autoplay 在这里把空种子写成本局的值，
   // 录下的回放携带它，重看读回同一个值；选中的设置不被改写。重开（16d：App 新挂一个 Gameplay，对应官方新建一个 `Player`）时这里重新抽一个。设置里已有种子则沿用。重看时读回放携带的，不抽。
   const randomSeedRoll = drawRandomSeed()
-  const effectiveModSettings = $derived(replay ? deserializeSelectedModSettings(replay.mode, replay.modSettings) : resolveRandomSeed(beatmap.general.mode, mods, modSettings, () => randomSeedRoll))
+  const effectiveModSettings = $derived(replay ? deserializeSelectedModSettings(modRulesetOf(replay.mode), replay.modSettings) : resolveRandomSeed(beatmap.general.mode, mods, modSettings, () => randomSeedRoll))
   // HR/EZ 在会话构造时烤进谱面（`applyModsToBeatmap` 对空 mods 原样返回同一个引用，零开销）；
   // DT/HT/NC/DC 不在这里生效——它们只通过下面的 `clockRateForMods` 影响时钟速率，命中窗口/AR/HP
   // 全部停留在谱面时间，不做二次缩放（`applyModsToBeatmap.ts` 头注释"两类 mod 不要混"）。

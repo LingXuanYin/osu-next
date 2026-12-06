@@ -49,6 +49,7 @@
   import type { Replay } from './replay/types.ts'
   // 22i：这一局 mod 的设置值随开局材料一路传给过渡屏、`Gameplay`、结算页的星级键与重试；看回放时取回放携带的。
   import { deserializeSelectedModSettings, type SelectedModSettings } from './mods/modSettings.ts'
+  import { modRulesetOf } from './modes/playMode.ts'
   import { scoreStore, saveScore } from './scores/scoreStore.ts'
   import { failedScoreInput } from './scores/failedScoreInput.ts'
   import { statsUnavailableMessage, statsUnavailableMessageCountsStored, type ScoreDetail } from './scores/scoreDetail.ts'
@@ -1721,7 +1722,7 @@
     // mods 以回放自带的为准（与看回放同一条约定，`ReplayPlayerLoader.cs:24-31`）；没有回放时取存档记下的。
     const mods = detail.kind === 'resimulated' ? [...detail.replay.mods] : [...record.mods]
     // 22i：设置值同理取回放携带的（格式 1 的回放没有，全取默认）；没有回放时存档不记设置值，取默认。
-    const modSettings: SelectedModSettings = detail.kind === 'resimulated' ? deserializeSelectedModSettings(detail.replay.mode, detail.replay.modSettings) : {}
+    const modSettings: SelectedModSettings = detail.kind === 'resimulated' ? deserializeSelectedModSettings(modRulesetOf(detail.replay.mode), detail.replay.modSettings) : {}
     const starRating = await detailStarRatingFor(setId, difficultyFilename, detail.beatmap, record.mode, mods, modSettings)
 
     lastSelection = { setId, difficultyFilename }
@@ -1801,7 +1802,7 @@
       audioBytes: payload.audioBytes,
       backgroundBytes: payload.backgroundBytes ?? null,
       mods: payload.replay.mods,
-      modSettings: deserializeSelectedModSettings(payload.replay.mode, payload.replay.modSettings),
+      modSettings: deserializeSelectedModSettings(modRulesetOf(payload.replay.mode), payload.replay.modSettings),
       replay: payload.replay,
       archive: payload.archive ?? null,
       difficultyFilename: payload.difficultyFilename,
