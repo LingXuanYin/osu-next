@@ -49,38 +49,41 @@ function rippleOf(elapsedMs: number, cursorScale: number) {
 
 // ---- 光标缩放（OsuCursor.cs:103-114、:133-134） ----
 
-test('GetScaleForCircleSize：CS 5 时为 1 − 0.7 × 1 / 5 = 0.86', () => {
-  assertApprox(cursorScaleForCircleSize(5), 1 - (0.7 * (1 + 5 - 5)) / 5, 'CS 5')
-  assertApprox(cursorScaleForCircleSize(5), 0.86, 'CS 5 的手算值')
+// 官方 latest-20261126 OsuCursor.cs:133：GetScaleForCircleSize = 1.8f × CalculateScaleFromCircleSize(cs)（无 fudge）
+// = 1.8 × (1 − 0.7 × (cs − 5) / 5) / 2 = 0.9 × (1 − 0.14 × (cs − 5))。float32 往返，容差 1e-6。
+const CS_EPS = 1e-6
+
+test('GetScaleForCircleSize：CS 5 时为 0.9', () => {
+  assertApprox(cursorScaleForCircleSize(5), 0.9, 'CS 5', CS_EPS)
 })
 
-test('GetScaleForCircleSize：CS 7 时为 1 − 0.7 × 3 / 5 = 0.58（票面锚点）', () => {
-  assertApprox(cursorScaleForCircleSize(7), 0.58, 'CS 7')
+test('GetScaleForCircleSize：CS 7 时为 0.9 × (1 − 0.28) = 0.648', () => {
+  assertApprox(cursorScaleForCircleSize(7), 0.648, 'CS 7', CS_EPS)
 })
 
-test('GetScaleForCircleSize：CS 4 时为 1（CS 低于 5 的一侧，1 + CS − 5 = 0）', () => {
-  assertApprox(cursorScaleForCircleSize(4), 1, 'CS 4')
+test('GetScaleForCircleSize：CS 4 时为 0.9 × 1.14 = 1.026', () => {
+  assertApprox(cursorScaleForCircleSize(4), 1.026, 'CS 4', CS_EPS)
 })
 
-test('GetScaleForCircleSize：CS 10 时为 1 − 0.7 × 6 / 5 = 0.16；CS 0 时为 1 + 0.7 × 4 / 5 = 1.56（两端）', () => {
-  assertApprox(cursorScaleForCircleSize(10), 0.16, 'CS 10')
-  assertApprox(cursorScaleForCircleSize(0), 1.56, 'CS 0')
+test('GetScaleForCircleSize：CS 10 时为 0.9 × 0.3 = 0.27；CS 0 时为 0.9 × 1.7 = 1.53（两端）', () => {
+  assertApprox(cursorScaleForCircleSize(10), 0.27, 'CS 10', CS_EPS)
+  assertApprox(cursorScaleForCircleSize(0), 1.53, 'CS 0', CS_EPS)
 })
 
 test('光标缩放：自动尺寸关时只乘用户尺寸与 mod 缩放，谱面 CS 不参与', () => {
   assertApprox(cursorScaleFor({ userScale: 1.5, modScaleAdjust: 0.8, autoSize: false, circleSize: 7 }), 1.2, '关闭自动尺寸')
 })
 
-test('光标缩放：自动尺寸开、CS 7、用户尺寸 1、mod 1 时为 0.58（票面锚点）', () => {
-  assertApprox(cursorScaleFor({ userScale: 1, modScaleAdjust: 1, autoSize: true, circleSize: 7 }), 0.58, '自动尺寸 CS 7')
+test('光标缩放：自动尺寸开、CS 7、用户尺寸 1、mod 1 时为 0.648', () => {
+  assertApprox(cursorScaleFor({ userScale: 1, modScaleAdjust: 1, autoSize: true, circleSize: 7 }), 0.648, '自动尺寸 CS 7', CS_EPS)
 })
 
 test('光标缩放：自动尺寸开但没有谱面（CS 为 null，对应官方 state == null）时不乘 CS 因子', () => {
   assertApprox(cursorScaleFor({ userScale: 1, modScaleAdjust: 1, autoSize: true, circleSize: null }), 1, '无谱面')
 })
 
-test('光标缩放：三个因子相乘，用户 2、mod 0.5、自动尺寸开、CS 5 时为 2 × 0.5 × 0.86 = 0.86', () => {
-  assertApprox(cursorScaleFor({ userScale: 2, modScaleAdjust: 0.5, autoSize: true, circleSize: 5 }), 0.86, '三因子')
+test('光标缩放：三个因子相乘，用户 2、mod 0.5、自动尺寸开、CS 5 时为 2 × 0.5 × 0.9 = 0.9', () => {
+  assertApprox(cursorScaleFor({ userScale: 2, modScaleAdjust: 0.5, autoSize: true, circleSize: 5 }), 0.9, '三因子', CS_EPS)
 })
 
 // ---- 按下放大与松开收回（SkinnableCursor.cs:11-23） ----
