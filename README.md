@@ -195,7 +195,7 @@ Contributions, bug reports, and parity discrepancy reports are welcome! Please r
 
 This project's source code is governed by the **[su!webo Source License](LICENSE)** (Mandatory Verbatim Attribution & Non-Rebranding).
 
-- **Required verbatim attribution:** Any use, fork, modification, redistribution, or deployment/hosting of this codebase must retain verbatim — without alteration, omission, or rebranding/renaming — the `su!webo` project identity and all four links:
+- **Required verbatim attribution:** Any use, fork, modification, redistribution, wrapping, or deployment/hosting of this codebase (or any portion thereof) must prominently display at first glance upon opening its source homepage, built artifact, or any downstream output — verbatim and without alteration, omission, or rebranding/renaming — the `su!webo` project identity and all four links:
   - Project repository: <https://github.com/LingXuanYin/suwebo>
   - Project website: <https://suwebo.anti-entropy.link/>
   - Upstream osu! repository: <https://github.com/ppy/osu>
