@@ -30,15 +30,13 @@ export interface FrameScheduler {
 }
 
 export function defaultSchedulerEnv(log?: (msg: string) => void): SchedulerEnv {
-  const g = globalThis as unknown as {
-    requestAnimationFrame?: (cb: (t: number) => void) => number
-    cancelAnimationFrame?: (id: number) => void
-  }
+  // 卡片的 JS 运行时没有 globalThis（直接引用会抛 ReferenceError，整页白屏），
+  // 这里只用 typeof 探测全局函数，未声明的标识符 typeof 不会抛错。
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : undefined
+  const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : undefined
   return {
-    requestAnimationFrame:
-      typeof g.requestAnimationFrame === 'function' ? (cb) => g.requestAnimationFrame!(cb) : undefined,
-    cancelAnimationFrame:
-      typeof g.cancelAnimationFrame === 'function' ? (id) => g.cancelAnimationFrame!(id) : undefined,
+    requestAnimationFrame: raf && caf ? (cb) => raf(cb) : undefined,
+    cancelAnimationFrame: raf && caf ? (id) => caf(id) : undefined,
     setTimeout: (cb, ms) => setTimeout(cb, ms),
     clearTimeout: (h) => clearTimeout(h),
     now: () => Date.now(),
