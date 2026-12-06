@@ -3,12 +3,12 @@
   "generator": {
     "tool": "tools/ref/diffcalc-oracle",
     "officialRepository": "https://github.com/ppy/osu",
-    "officialTag": "pinned-b11b274d",
-    "officialCommit": "b11b274d1cb5c22eabe9dba5df14fa1e4ecc4e6d",
-    "osuFrameworkAssembly": "2026.629.0+a0b031e7ff6c83d81da26fcbece7d25edbd222b4",
-    "dotnetSdk": "10.0.401",
-    "dotnetRuntime": ".NET 10.0.12",
-    "targetFramework": "net8.0 (the target of the official projects; run with RollForward=Major)",
+    "officialTag": "2026.1117.0-lazer",
+    "officialCommit": "078f5a226368e62fd2974f8eb167303b41d71cab",
+    "osuFrameworkAssembly": "2026.1117.0+932a5529e34eb8a0f993d51f3c3d501faf921055",
+    "dotnetSdk": "10.0.404",
+    "dotnetRuntime": ".NET 10.0.15",
+    "targetFramework": "net10.0 (the target of the official projects from 2026.1117.0-lazer on; run with RollForward=Major)",
     "numberEncoding": "double: shortest decimal that round-trips as float64. float (C# single): shortest decimal that round-trips as float32 - read it, then apply Math.fround. Non-finite numbers are the strings NaN / Infinity / -Infinity. No timestamps."
   },
   "profile": "22f: jobs carry mod settings; objects carry the extra fields listed in README.md (output fields)",
@@ -16,6 +16,7 @@
     "src/difficulty/mania/fixtures/diffcalc-test.osu": "3348b119b076d68f1de2fb9e5c932365e7d9ea0730839aea2a622ca45d84bf7c"
   },
   "jobCount": 7,
+  "skipped": [],
   "jobs": [
     {
       "fixture": "src/difficulty/mania/fixtures/diffcalc-test.osu",
