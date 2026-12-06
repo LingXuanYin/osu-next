@@ -77,6 +77,31 @@ export function notificationsProcessingFor(input: {
   return !overlayActivationDisabledFor(input.inGameplay, input.playingState)
 }
 
+/** 官方 `singleDisplaySideOverlays` 的五个成员此刻是否开着（`OsuGame.cs:1269`：Settings、Notifications、FirstRunOverlay、loginOverlay、nowPlayingOverlay）。 */
+export interface SideOverlayStates {
+  readonly settings: boolean
+  readonly notifications: boolean
+  readonly firstRun: boolean
+  readonly login: boolean
+  readonly jukebox: boolean
+}
+
+/**
+ * 官方「侧边浮层互相取消」（`OsuGame.cs:1268-1279`，点唱机 `NowPlayingOverlay` 自 ppy/osu PR 38604 起也在名单里）：
+ * 其中任何一个由隐藏变成显示，名单里其余的全部 `Hide()`。本函数只管与点唱机有关的两个方向（登录与点唱机的互斥已在 `Toolbar.svelte`，
+ * 设置、通知与首次运行向导之间的互斥在 `App.svelte`），按「上一次与这一次的状态」找出刚打开的那个，返回要收的。
+ * 同一刻点唱机与别的浮层一起变成打开（理论上不会出现）时，收点唱机、保留别的。
+ */
+export function jukeboxSideOverlayClosures(prev: SideOverlayStates, next: SideOverlayStates): { closeJukebox: boolean; closeSettings: boolean; closeNotifications: boolean } {
+  const othersOpened = (next.settings && !prev.settings) || (next.notifications && !prev.notifications) || (next.firstRun && !prev.firstRun) || (next.login && !prev.login)
+  const jukeboxOpened = next.jukebox && !prev.jukebox
+  return {
+    closeJukebox: next.jukebox && othersOpened,
+    closeSettings: jukeboxOpened && !othersOpened && next.settings,
+    closeNotifications: jukeboxOpened && !othersOpened && next.notifications,
+  }
+}
+
 // 257：被浮层先吃掉的按键。设置抽屉里的 Esc 在自己的处理函数里 `preventDefault` 并关抽屉，事件随后冒泡到 `window` 上游玩屏的监听；
 // 那时浮层门的登记还没撤（`$effect` 在微任务里翻），但保险起见不靠时序：抽屉把这次事件记在这里，游玩屏看到就不再当返回键处理。
 // 官方对应：焦点浮层挡住它下面的非位置输入（`OsuFocusedOverlayContainer.cs:26`），Back 先被浮层收下（`:109-111`）。

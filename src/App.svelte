@@ -118,7 +118,7 @@
   import type { NextRoamView } from './screens/results/nextRoam.ts'
   import { activeModsStore } from './mods/activeMods.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
-  import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
+  import { drawerMustCloseFor, jukeboxSideOverlayClosures, type SideOverlayStates, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
   import { settingsPushTarget, stepSettingsPush } from './settings/settingsDrawerMotion.ts'
   import { DRAWER_RASTER_QUIET_MS, cancelDrawerGhost, prewarmDrawerFocus, prewarmDrawerFrame, prewarmDrawerLayout, prewarmDrawerRaster, slideDrawer } from './settings/drawerAnimator.ts'
@@ -129,8 +129,8 @@
   import { createGlobalHandlers } from './shell/globalHandlers.ts'
   import { dispatchGlobalKey, resolveDispatchBindings } from './shell/globalActions.ts'
   import { rulesetConsumesKey } from './shell/gameplayKeyOwnership.ts'
-  import { applyVolumeWheel, hasScrollableAncestor, volumeController } from './shell/volumeShell.ts'
-  import { observeVolumeSettings, type WheelScreen } from './shell/volumeControl.ts'
+  import { altScrollVolumeBlockedAt, applyVolumeWheel, hasScrollableAncestor, volumeController } from './shell/volumeShell.ts'
+  import { isGlobalAltScroll, observeVolumeSettings, type WheelScreen } from './shell/volumeControl.ts'
   import VolumeOverlay from './shell/VolumeOverlay.svelte'
   import OnScreenDisplay from './shell/OnScreenDisplay.svelte'
   import MenuCursor from './shell/MenuCursor.svelte'
@@ -1108,6 +1108,20 @@
     if (!notificationsEnabled || settingsOpen || firstRunState.open || offsetWizardOpen) setPanelOpen(false)
   })
 
+  // 点唱机也在官方「侧边浮层互相取消」名单里（`OsuGame.cs:1269`，ppy/osu PR 38604）：设置、通知、首次运行向导、登录任何一个打开就收点唱机，
+  // 点唱机打开就收设置与通知。登录与点唱机的互斥在 `Toolbar.svelte`；这里按「刚打开的是哪个」判（`jukeboxSideOverlayClosures`）。
+  let sideOverlaysPrev: SideOverlayStates = { settings: false, notifications: false, firstRun: false, login: false, jukebox: false }
+  $effect(() => {
+    const next: SideOverlayStates = { settings: settingsOpen, notifications: notificationPanelOpen, firstRun: firstRunState.open, login: loginOpen, jukebox: jukeboxOpen }
+    untrack(() => {
+      const closures = jukeboxSideOverlayClosures(sideOverlaysPrev, next)
+      sideOverlaysPrev = next
+      if (closures.closeJukebox) toolbarRef?.closeJukeboxPopover()
+      if (closures.closeSettings) void closeSettings()
+      if (closures.closeNotifications) setPanelOpen(false)
+    })
+  })
+
   // 34c：导入闸门的状态源（官方 `OsuGame.cs:448-453`：本地游玩状态不是 NotPlaying，三个导入器都暂停，break 也算）。离开游玩屏后 `Gameplay` 卸载、不再回报，
   // 它最后一次交出的值可能还是 `break`（暂停菜单里退出），所以只在游玩屏上取它，其余屏一律「不在游玩」。
   $effect(() => {
@@ -1193,7 +1207,7 @@
   // 38f：滚轮调音量的全局入口（官方各屏挂的 `GlobalScrollAdjustsVolume`，`volumeControl.ts` 的 `decideWheelVolume` 有各屏的表）。
   // 游玩屏（`playing`）自己收（`Gameplay.svelte` 的 `handleGameplayWheel`，要看暂停与锁定）；工具栏音乐按钮、音量条各自收并 `stopPropagation`。
   // 选歌页的 Alt+滚轮只 `preventDefault` 不 `stopPropagation`（43m-b），所以这里照样收得到。
-  function wheelScreenKind(): WheelScreen | null {
+  function wheelScreenKind(altScroll: boolean): WheelScreen | null {
     switch (screen.name) {
       case 'intro':
       case 'menu':
@@ -1204,12 +1218,17 @@
       case 'roam':
         return 'select'
       case 'play':
-        return screen.phase === 'loader' ? 'loader' : null
+        // 游玩中的纯滚轮归 `Gameplay.svelte` 自己收；全局 Alt+滚轮在游玩屏上也调（官方全局节点不看屏，其上的暂停菜单、设置抽屉等浮层都在 `<main>` 之外）。
+        return screen.phase === 'loader' ? 'loader' : altScroll ? 'playing' : null
     }
   }
 
   function handleGlobalWheel(e: WheelEvent): void {
-    const kind = wheelScreenKind()
+    // 全局 Alt+滚轮（官方 `ScrollAdjustsVolume(requireAltPressed: true)`，PR 38956）：任何屏幕、含浮层；Alt 加 Ctrl / Shift / Meta 不算；
+    // 指针下有 `IBlockGlobalAltScrollVolume` 的实现者（本仓：按键绑定行，`data-block-alt-scroll-volume`）时不调。
+    const altScroll = isGlobalAltScroll(e)
+    if (e.altKey && (!altScroll || altScrollVolumeBlockedAt(e.target))) return
+    const kind = wheelScreenKind(altScroll)
     if (kind === null || e.ctrlKey) return // Ctrl+滚轮是浏览器缩放
     // 设置抽屉开着：官方浮层吃掉非 Alt 的滚轮（`OsuFocusedOverlayContainer.OnScroll`）。
     if (settingsOpen && !e.altKey) return

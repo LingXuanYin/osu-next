@@ -207,6 +207,19 @@ export function decideWheelVolume(input: WheelInput): WheelDecision {
   return no
 }
 
+/**
+ * 全局 Alt+滚轮（官方 `ScrollAdjustsVolume(requireAltPressed: true)`，`OsuGame.cs` 里挂在整个游戏之上，ppy/osu PR 38956）：
+ * 要按着 Alt，且没有 Ctrl / Shift / Super（Meta）。满足时在**任何屏幕、含浮层**上都调音量，不看各屏自己的规则；
+ * 指针下有 `IBlockGlobalAltScrollVolume` 的实现者时不调（本仓以元素属性 `data-block-alt-scroll-volume` 标记，官方实现者：
+ * `KeyBindingRow` 与编辑器的 `ZoomableScrollContainer`，本仓没有编辑器）。
+ */
+export function isGlobalAltScroll(e: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly metaKey: boolean }): boolean {
+  return e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey
+}
+
+/** 标记「悬停在它上面时不要全局 Alt+滚轮调音量」的元素属性（官方 `IBlockGlobalAltScrollVolume`，`osu.Game/Input/IBlockGlobalAltScrollVolume.cs`）。 */
+export const BLOCK_ALT_SCROLL_VOLUME_ATTRIBUTE = 'data-block-alt-scroll-volume'
+
 /** 一格滚轮在浏览器里的像素量：Chromium 在 Windows 上给 100（缩放系数下偏离，如 80、125），Playwright 的 `page.mouse.wheel` 照给的值；见 `wheelScrollDelta`。 */
 export const WHEEL_NOTCH_PIXELS = 100
 /** 像素模式下小于这个量的事件当触摸板（精确滚动）；一格的量不会比它小（缩放 125% 的 80 也在它之上）。 */

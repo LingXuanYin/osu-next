@@ -2,7 +2,7 @@
 
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { drawerMustCloseFor, hotkeysAllowedFor, keyConsumedByOverlay, markKeyConsumedByOverlay, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
+import { jukeboxSideOverlayClosures, drawerMustCloseFor, hotkeysAllowedFor, keyConsumedByOverlay, markKeyConsumedByOverlay, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, isOverlayOpen, resetOverlayGateForTest, screenHotkeysEnabled, setOverlayOpen, type OverlayKind } from './overlayGate.ts'
 
 const ALL_KINDS: readonly OverlayKind[] = ['settings', 'jukebox', 'notifications', 'contextMenu']
 
@@ -88,4 +88,27 @@ test('offsetWizardBlockedFor：游玩的时钟停着才放行，不在游玩相�
   for (const s of ['paused', 'resumeGate', 'replayPaused', 'failed'] as const) assert.equal(offsetWizardBlockedFor(true, s), false, s)
   for (const s of ['playing', 'failing', 'resultsPending', 'finished', 'loading', 'restarting'] as const) assert.equal(offsetWizardBlockedFor(true, s), true, s)
   for (const s of ['playing', 'paused', 'loading'] as const) assert.equal(offsetWizardBlockedFor(false, s), false, `非游玩相位 ${s}`)
+})
+
+// ppy/osu PR 38604：点唱机加入 singleDisplaySideOverlays（OsuGame.cs:1269）：名单里任何一个打开，其余全部收起。
+const NONE = { settings: false, notifications: false, firstRun: false, login: false, jukebox: false }
+
+test('点唱机开着时，设置、通知、首次运行向导、登录任何一个打开都会收起点唱机', () => {
+  for (const kind of ['settings', 'notifications', 'firstRun', 'login'] as const) {
+    const prev = { ...NONE, jukebox: true }
+    const next = { ...prev, [kind]: true }
+    assert.deepEqual(jukeboxSideOverlayClosures(prev, next), { closeJukebox: true, closeSettings: false, closeNotifications: false }, kind)
+  }
+})
+
+test('点唱机打开时，开着的设置与通知被收起；都没开则什么也不收', () => {
+  const prev = { ...NONE, settings: true, notifications: true }
+  assert.deepEqual(jukeboxSideOverlayClosures(prev, { ...prev, jukebox: true }), { closeJukebox: false, closeSettings: true, closeNotifications: true })
+  assert.deepEqual(jukeboxSideOverlayClosures(NONE, { ...NONE, jukebox: true }), { closeJukebox: false, closeSettings: false, closeNotifications: false })
+})
+
+test('没有新打开的浮层时不收任何东西（点唱机早就开着，设置继续开着也不收）', () => {
+  const state = { ...NONE, jukebox: true, settings: true }
+  assert.deepEqual(jukeboxSideOverlayClosures(state, state), { closeJukebox: false, closeSettings: false, closeNotifications: false })
+  assert.deepEqual(jukeboxSideOverlayClosures({ ...state, settings: true }, { ...state, settings: false }), { closeJukebox: false, closeSettings: false, closeNotifications: false })
 })
