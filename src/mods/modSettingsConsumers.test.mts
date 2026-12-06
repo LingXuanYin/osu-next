@@ -12,6 +12,7 @@ import {
   mirrorReflectionOf,
   mutedSettingsOf,
   randomSettingsOf,
+  relaxPerfectTimingOf,
   timeRampRatesOf,
   trackTempoOf,
   visibilitySettingsOf,
@@ -36,6 +37,7 @@ function readout(mode: RulesetId, acronym: string, selected: SelectedModSettings
     difficultyAdjust: difficultyAdjustSettingsOf(mode, selected),
     random: mode === 'catch' ? null : randomSettingsOf(mode, selected),
     mirror: mirrorReflectionOf(mode, selected),
+    relaxPerfectTiming: relaxPerfectTimingOf(mode, selected),
   })
 }
 

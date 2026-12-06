@@ -10,6 +10,7 @@
 //   失败类 `failModSettingsOf` → `src/mods/failMods.ts`（`attachFailMods`、`restartOnFail`）；
 //   WU / WD / AS `timeRampRatesOf`、`adaptiveSpeedInitialRateOf` → `Gameplay.svelte` 的 `determineRateMode` 与 `enableAdaptiveSpeed`；
 //   DT / HT 的 adjust_pitch、NC / DC 的 speed_change（49d）`trackTempoOf`（23c）→ `Gameplay.svelte` 装配时给 `AudioClock` 换上时间伸缩过的音轨。
+//   osu RX 的 perfect_timing（#158）`relaxPerfectTimingOf` → `Gameplay.svelte` 的 `setUpRelaxMod`（`src/modes/osu/osuRelax.ts` 的 `OsuRelax`）。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import type { AccuracyChallengeSettings } from './accuracyChallenge.ts'
@@ -153,6 +154,11 @@ export function failModSettingsOf(mode: RulesetId, selected: SelectedModSettings
       AC: boolSettingOfSelected(mode, selected, 'AC', 'restart'),
     },
   }
+}
+
+/** #158：osu RX 的 Perfect Timing（`OsuModRelax.cs:25-26`，tag 2026.1204.0-tachyon）。taiko、catch 的 RX 没有这一项，恒 false。 */
+export function relaxPerfectTimingOf(mode: RulesetId, selected: SelectedModSettings): boolean {
+  return mode === 'osu' && boolSettingOfSelected(mode, selected, 'RX', 'perfect_timing')
 }
 
 /** WU / WD 的起止速率（`ModTimeRamp` 的 InitialRate / FinalRate）。 */
