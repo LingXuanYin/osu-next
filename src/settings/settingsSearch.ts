@@ -323,6 +323,8 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 规则集 > osu!taiko（官方 `TaikoSettingsSubsection.cs:35-52`，字串 `RulesetSettingsStrings.HitAnimations` / `RateAdjustedHitAnimation`，`fetched-fc819e0`；18b 加的两行）。
   item('taiko-hit-animations', { subsection: 'ruleset-taiko' }, S.taikoHitAnimations, S.taikoHitAnimationsTerms, SettingsScreenStrings.taikoHitAnimationsTooltip),
   item('taiko-rate-adjusted-hit-animation', { subsection: 'ruleset-taiko' }, S.taikoRateAdjustedHitAnimation, S.taikoRateAdjustedHitAnimationTerms, SettingsScreenStrings.taikoRateAdjustedTooltip),
+  // #159：纵向下落轨道（官方没有，本仓新增），排在命中动画两行之后。
+  item('taiko-vertical-track', { subsection: 'ruleset-taiko' }, S.taikoVerticalTrack, S.taikoVerticalTrackTerms, SettingsScreenStrings.taikoVerticalTrackTooltip),
   // 规则集 > osu!mania（官方 `ManiaSettingsSubsection.cs:34-38` 方向下拉、`:39-45` 速度滑块、`:46-53` 时值染色，顺序同此；
   // 英文 Caption 来自 `RulesetSettingsStrings.cs:60`、`:75`、`:80`；时值染色另带官方的 `Keywords = "color"`，`:52`）。
   item('mania-scroll-direction', { subsection: 'ruleset-mania' }, S.maniaScrollDirection, S.maniaScrollDirectionTerms),

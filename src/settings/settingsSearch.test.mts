@@ -122,8 +122,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    72,
-    '#159 的图形 > 渲染「触屏设备流畅优先」「全屏」两项（只在触屏设备上出现）+2；#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2；#158 的游玩 > HUD「按键计数器样式」+1',
+    73,
+    '#159 的规则集 > osu!taiko「纵向下落轨道」+1；#159 的图形 > 渲染「触屏设备流畅优先」「全屏」两项（只在触屏设备上出现）+2；#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2；#158 的游玩 > HUD「按键计数器样式」+1',
   )
 })
 
@@ -543,8 +543,9 @@ test('69：游玩 > 通用的「命中光效」（官方 GeneralSettings.cs:33-3
 test('18b：taiko 命中动画两行在「规则集 > osu!taiko」小节里（官方 TaikoSettingsSubsection.cs，RulesetSection.cs），按「taiko」两行都搜得到，按「倍速」只剩随倍速那一行', () => {
   // 原值 → 新值：18b 写这条时设置页还是旧布局，两行挂在「游玩体验」分区（`gameplay`）；32d 2b 并入后分区与小节照官方重排，
   // 官方把它们放在规则集分区的 osu!taiko 小节（`RulesetSection.cs:29-32`、`TaikoSettingsSubsection.cs:17`），所以改成 `ruleset`。
+  // #159：同一小节新增「纵向下落轨道」，按「taiko」也搜得到它（原值 → 新值：两行 → 三行）。
   const both = searchSettings('taiko')
-  assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation'])
+  assert.deepEqual(itemIds(both.itemVisible), ['taiko-hit-animations', 'taiko-rate-adjusted-hit-animation', 'taiko-vertical-track'])
   assert.deepEqual(sectionIds(both.sectionVisible), ['taiko'])
   assert.deepEqual(subsectionIds(both.subsectionVisible), ['ruleset-taiko'])
   const rate = searchSettings('倍速')

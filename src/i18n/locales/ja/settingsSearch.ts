@@ -136,6 +136,8 @@ export default {
   'settings.search.terms.taiko_hit_animations': '太鼓|ヒット|アニメーション',
   'settings.search.item.taiko_rate_adjusted_hit_animation': '倍速に応じたヒットアニメーション',
   'settings.search.terms.taiko_rate_adjusted_hit_animation': '太鼓|ヒット|アニメーション|倍速',
+  'settings.search.item.taiko_vertical_track': '縦スクロールのレーン',
+  'settings.search.terms.taiko_vertical_track': '太鼓|縦|縦画面|落下|レーン|スマホ',
   'settings.search.item.mania_scroll_direction': 'スクロール方向',
   'settings.search.terms.mania_scroll_direction': '方向|上|下',
   'settings.search.item.mania_scroll_speed': 'スクロール速度',

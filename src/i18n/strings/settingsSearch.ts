@@ -155,6 +155,9 @@ export const SettingsSearchStrings = {
   taikoHitAnimationsTerms: msg('settings.search.terms.taiko_hit_animations', 'taiko|hit|animation|animations'),
   taikoRateAdjustedHitAnimation: msg('settings.search.item.taiko_rate_adjusted_hit_animation', 'Rate-adjusted hit animations'),
   taikoRateAdjustedHitAnimationTerms: msg('settings.search.terms.taiko_rate_adjusted_hit_animation', 'taiko|rate|adjusted|animation|DT|HT'),
+  // #159：纵向下落轨道（官方没有，本仓自写）。
+  taikoVerticalTrack: msg('settings.search.item.taiko_vertical_track', 'Vertical falling track'),
+  taikoVerticalTrackTerms: msg('settings.search.terms.taiko_vertical_track', 'taiko|vertical|portrait|falling|track|mobile|phone'),
   maniaScrollDirection: msg('settings.search.item.mania_scroll_direction', 'Scrolling direction'),
   maniaScrollDirectionTerms: msg('settings.search.terms.mania_scroll_direction', 'scrolling direction|scroll direction|direction|up|down'),
   maniaScrollSpeed: msg('settings.search.item.mania_scroll_speed', 'Scroll speed'),

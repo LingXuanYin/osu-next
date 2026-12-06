@@ -11,6 +11,10 @@ export default {
   'settings.screen.frame_limit_note': 'ブラウザではフレームレートはディスプレイのリフレッシュレートに従うため、この設定でフレームレートは変わりません。',
   'settings.screen.taiko_hit_animations_tooltip': 'オンにすると、ヒットしたノーツが画面外へ飛んでいきます。オフにすると即座に消えます',
   'settings.screen.taiko_rate_adjusted_tooltip': 'Mod で譜面の速度が変わると、ヒットしたノーツが飛ぶ速さも変わります。',
+  'settings.screen.taiko_vertical_track_tooltip': 'ノーツが画面上から下の判定円へ落ちてきます。表示だけの変更で、判定とスコアは変わりません。',
+  'settings.screen.taiko_vertical_track_auto': '自動（縦画面のとき）',
+  'settings.screen.taiko_vertical_track_always': '常に',
+  'settings.screen.taiko_vertical_track_never': 'しない',
   'settings.screen.osu_hit_animations_tooltip': 'オンにすると、ヒットしたヒットサークルがアニメーションを再生します。オフにすると、ほぼ即座に消えます。',
 
   'settings.screen.configure_tooltip': 'グローバルショートカットとゲームプレイ操作の割り当てを変更',

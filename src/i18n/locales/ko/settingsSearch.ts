@@ -136,6 +136,8 @@ export default {
   'settings.search.terms.taiko_hit_animations': '태고|히트|애니메이션',
   'settings.search.item.taiko_rate_adjusted_hit_animation': '배속에 따른 히트 애니메이션',
   'settings.search.terms.taiko_rate_adjusted_hit_animation': '태고|히트|애니메이션|배속',
+  'settings.search.item.taiko_vertical_track': '세로 낙하 레인',
+  'settings.search.terms.taiko_vertical_track': '태고|세로|세로 화면|낙하|레인|모바일',
   'settings.search.item.mania_scroll_direction': '스크롤 방향',
   'settings.search.terms.mania_scroll_direction': '방향|위|아래',
   'settings.search.item.mania_scroll_speed': '스크롤 속도',

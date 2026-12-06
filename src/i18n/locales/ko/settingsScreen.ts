@@ -11,6 +11,10 @@ export default {
   'settings.screen.frame_limit_note': '브라우저에서는 프레임 속도가 모니터 주사율을 따르므로 이 설정은 프레임 속도를 바꾸지 않습니다.',
   'settings.screen.taiko_hit_animations_tooltip': '켜면 맞힌 노트가 화면 밖으로 날아가고, 끄면 즉시 사라집니다',
   'settings.screen.taiko_rate_adjusted_tooltip': '모드로 비트맵 속도를 바꾸면 맞힌 노트가 날아가는 속도도 달라집니다.',
+  'settings.screen.taiko_vertical_track_tooltip': '노트가 화면 위에서 아래쪽 판정 원으로 떨어집니다. 표시만 바뀌고 판정과 점수는 그대로입니다.',
+  'settings.screen.taiko_vertical_track_auto': '자동 (세로 화면일 때)',
+  'settings.screen.taiko_vertical_track_always': '항상',
+  'settings.screen.taiko_vertical_track_never': '사용 안 함',
   'settings.screen.osu_hit_animations_tooltip': '켜면 맞힌 히트 서클이 애니메이션을 재생하고, 끄면 거의 즉시 사라집니다.',
 
   'settings.screen.configure_tooltip': '전역 단축키와 게임플레이 키 설정을 변경',

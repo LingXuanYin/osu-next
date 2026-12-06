@@ -109,6 +109,7 @@
   import { attachBeatSync, resolveBeatSyncFrame, type BeatSyncHandle } from '../shell/beatSync.ts'
   import { adjustScrollSpeed, normaliseScrollSpeed, scrollSpeedLabel, SCROLL_SPEED_MAX, SCROLL_SPEED_MIN, SCROLL_SPEED_PRECISION } from '../modes/mania/scrollSpeed.ts'
   import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
+  import type { TaikoVerticalTrackSetting } from '../modes/taiko/trackFrame.ts'
   import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
@@ -202,6 +203,8 @@
   // 18b 段 C：taiko 命中动画两行（官方 `TaikoSettingsSubsection.cs:35-52`，`fetched-fc819e0`）。游玩中的渲染器每帧直接读这两项，改了立即生效。
   let taikoHitAnimationsEnabled = $state(getSetting(SETTINGS_SCHEMA.taikoHitAnimations))
   let taikoRateAdjustedHitAnimation = $state(getSetting(SETTINGS_SCHEMA.taikoRateAdjustedHitAnimation))
+  // #159：taiko 纵向下落轨道（官方没有）。游玩中的渲染器订阅它，改了立即重排。
+  let taikoVerticalTrack = $state<TaikoVerticalTrackSetting>(getSetting(SETTINGS_SCHEMA.taikoVerticalTrack))
   // 20b B 段：规则集 → osu!mania 三项（官方 `ManiaSettingsSubsection.cs:34-53`）。同样：开机从单例读一次，改动即写。
   let maniaScrollDirection = $state<ScrollDirection>(getSetting(SETTINGS_SCHEMA.maniaScrollDirection))
   let maniaScrollSpeed = $state(getSetting(SETTINGS_SCHEMA.maniaScrollSpeed))
@@ -279,6 +282,7 @@
     fadePlayfieldWhenHealthLow = getSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)
     taikoHitAnimationsEnabled = getSetting(SETTINGS_SCHEMA.taikoHitAnimations)
     taikoRateAdjustedHitAnimation = getSetting(SETTINGS_SCHEMA.taikoRateAdjustedHitAnimation)
+    taikoVerticalTrack = getSetting(SETTINGS_SCHEMA.taikoVerticalTrack)
     maniaScrollDirection = getSetting(SETTINGS_SCHEMA.maniaScrollDirection)
     maniaScrollSpeed = getSetting(SETTINGS_SCHEMA.maniaScrollSpeed)
     maniaTimingColouring = getSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring)
@@ -494,6 +498,15 @@
   }
   /** 偏移值「-26 ms」：数字定宽，单位 `ms` 保持自然宽（`m` 的前进宽是 `0` 的 1.64 倍，塞进数字格会和 `s` 叠在一起）。 */
   const OFFSET_VALUE_PLAIN: readonly string[] = [...DEFAULT_NEVER_FIXED_WIDTH, 'm', 's']
+  const TAIKO_VERTICAL_TRACK_OPTIONS = $derived<readonly { value: TaikoVerticalTrackSetting; label: string }[]>([
+    { value: 'auto', label: t(SettingsScreenStrings.taikoVerticalTrackAuto) },
+    { value: 'always', label: t(SettingsScreenStrings.taikoVerticalTrackAlways) },
+    { value: 'never', label: t(SettingsScreenStrings.taikoVerticalTrackNever) },
+  ])
+  function onTaikoVerticalTrackChange(value: TaikoVerticalTrackSetting): void {
+    taikoVerticalTrack = value
+    setSetting(SETTINGS_SCHEMA.taikoVerticalTrack, taikoVerticalTrack)
+  }
   function onManiaScrollDirectionChange(value: ScrollDirection): void {
     maniaScrollDirection = value
     setSetting(SETTINGS_SCHEMA.maniaScrollDirection, maniaScrollDirection)
@@ -1879,6 +1892,14 @@
           />
           {settingsItemLabel('taiko-rate-adjusted-hit-animation')}
         </label>
+        </SettingItem>
+        <SettingItem id="taiko-vertical-track" hidden={!search.itemVisible['taiko-vertical-track']} atDefault={atDefaultOf(taikoVerticalTrack, SETTINGS_SCHEMA.taikoVerticalTrack)} onRevert={() => (taikoVerticalTrack = revertSetting(SETTINGS_SCHEMA.taikoVerticalTrack))}>
+        <div class="select-row" hidden={!search.itemVisible['taiko-vertical-track']} title={t(SettingsScreenStrings.taikoVerticalTrackTooltip)}>
+          <span id="settings-taiko-vertical-track-label">{settingsItemLabel('taiko-vertical-track')}</span>
+          <span class="select-field">
+            <Dropdown variant="form" unit="var(--s1)" testid="settings-taiko-vertical-track" labelledby="settings-taiko-vertical-track-label" value={taikoVerticalTrack} options={TAIKO_VERTICAL_TRACK_OPTIONS} onchange={onTaikoVerticalTrackChange} />
+          </span>
+        </div>
         </SettingItem>
       </div>
     </section>

@@ -21,6 +21,11 @@ export const SettingsScreenStrings = {
   frameLimitNote: msg('settings.screen.frame_limit_note', 'In a browser the frame rate follows the display refresh rate; this setting does not change it.'),
   taikoHitAnimationsTooltip: msg('settings.screen.taiko_hit_animations_tooltip', 'When on, hit notes fly off the screen; when off, they disappear immediately'),
   taikoRateAdjustedTooltip: msg('settings.screen.taiko_rate_adjusted_tooltip', 'Hits will fly faster or slower when beatmap rate is adjusted via mods.'),
+  // #159：纵向下落轨道的说明与三个选项（官方没有，本仓自写）。
+  taikoVerticalTrackTooltip: msg('settings.screen.taiko_vertical_track_tooltip', 'Notes fall from the top of the screen to a judgement circle at the bottom. Display only: judgement and scoring are unchanged.'),
+  taikoVerticalTrackAuto: msg('settings.screen.taiko_vertical_track_auto', 'Automatic (portrait screens)'),
+  taikoVerticalTrackAlways: msg('settings.screen.taiko_vertical_track_always', 'Always'),
+  taikoVerticalTrackNever: msg('settings.screen.taiko_vertical_track_never', 'Never'),
   osuHitAnimationsTooltip: msg('settings.screen.osu_hit_animations_tooltip', 'When enabled, hit circles will play an animation when hit. When disabled, they will disappear almost immediately.'),
 
   // ---- 输入 > 快捷键与游玩键位、改键子面板的页眉（官方 `BindingSettingsStrings.ChangeBindingsButton`、`InputSettingsStrings.KeyBindingPanelHeader` / `KeyBindingPanelDescription`） ----

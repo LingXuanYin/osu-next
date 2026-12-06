@@ -22,6 +22,7 @@ import type { RulesetId } from '../beatmap/types.ts'
 import { inferPrefer24HourTime } from '../i18n/hourCycle.ts'
 import { browserLanguages, detectLanguage } from '../i18n/languages.ts'
 import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
+import type { TaikoVerticalTrackSetting } from '../modes/taiko/trackFrame.ts'
 import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
 import type { GroupMode, SortMode } from '../screens/songSelectFilter.ts'
 import type { BrowseSetting, MirrorSetting } from '../mirror/types.ts'
@@ -170,6 +171,9 @@ export const SETTINGS_SCHEMA = {
   /** 官方 `TaikoRulesetSetting.RateAdjustedHitAnimation`，默认 true（`TaikoRulesetConfigManager.cs:21`，两棵树都有）。
    *  开着时弹跳时长不随倍速变（`DrawableHit.cs:197`）；`taikoHitAnimations` 关掉时它置灰（`TaikoSettingsSubsection.cs:56-59`）。 */
   taikoRateAdjustedHitAnimation: def('taikoRateAdjustedHitAnimation', true, 'screen-local', false, 'gameplay'),
+  /** #159：taiko 纵向下落轨道（官方没有，本仓新增；`src/modes/taiko/trackFrame.ts`）。`auto` = 竖屏时纵向（读 `deviceProfile` 的方向），`always` / `never` 不看方向。缺省 `auto`。
+   *  只改显示（音符从上往下落到底部的判定圈），解析、判定、计分、滚速语义不变。消费者 `TaikoPlayfieldRenderer`（订阅，改了立即重排）。设置页位置：规则集 → osu!taiko，命中动画两行之后。 */
+  taikoVerticalTrack: def('taikoVerticalTrack', 'auto' as TaikoVerticalTrackSetting, 'screen-local', false, 'gameplay'),
 
   // --- 改键（draft §2.2–2.4；本票核心新增，消费者：本文件同目录 `keybinds.ts` 及其 UI）---
   /** 只存"与编译期默认值不同"的槽位（差量存储），键是 `keybinds.ts` 的 `overrideKey()`。
