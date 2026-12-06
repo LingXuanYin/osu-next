@@ -31,7 +31,7 @@ import { SONG_SELECT_ARRIVAL_DUCK } from '../audio/musicDuck.ts'
 import { previewPlayer as songSelectPreviewPlayer, previewStartMs } from '../screens/songSelectPreview.ts'
 import type { ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
-import { IS_OFFLINE_CHANNEL } from '../channel/platform.ts'
+import { CHANNEL_CAPS } from '../channel/platform.ts'
 import { webAudioJukeboxHost } from '../channel/webAudioJukeboxHost.ts'
 import type { TrackChangeDirection } from './jukeboxOverlayMotion.ts'
 
@@ -254,8 +254,8 @@ export interface JukeboxAudioHost {
 type JukeboxElement = ReturnType<JukeboxAudioHost['createElement']>
 
 function defaultAudioHost(): JukeboxAudioHost {
-  // 小红书小工具版：容器不允许 `<audio>` 播 blob 媒体，换成 Web Audio 实现。
-  if (IS_OFFLINE_CHANNEL) return webAudioJukeboxHost()
+  // 渠道容器不允许（或没验证过）`<audio>` 播 blob 媒体时，换成 Web Audio 实现。
+  if (!CHANNEL_CAPS.blobMedia) return webAudioJukeboxHost()
   return {
     createElement: (url) => new Audio(url),
     createObjectUrl: (bytes) => URL.createObjectURL(new Blob([new Uint8Array(bytes)])),

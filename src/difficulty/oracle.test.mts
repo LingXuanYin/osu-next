@@ -1,5 +1,5 @@
 // 22c 号票验收：四个难度计算器对照**官方实跑 oracle**（`src/difficulty/fixtures/oracle/`，由
-// `tools/ref/diffcalc-oracle/` 编译钉住版本 `pinned-b11b274d` 的官方代码实际运行得出，字段说明见该目录的
+// `tools/ref/diffcalc-oracle/` 编译钉住版本 `2026.1117.0-lazer` 的官方代码实际运行得出，字段说明见该目录的
 // `README.md`）。oracle JSON 在本票只读；数字在测试运行时从 JSON 读，测试里不抄任何一个值。
 //
 // - 容差：星级沿用 ppy `DifficultyCalculatorTest.CHECK_PRECISION = 0.00001`（与各 `calculator.test.mts`
@@ -83,7 +83,11 @@ const isConvert = (e: { sourceRuleset: RulesetId; targetRuleset: RulesetId }): b
 /** 验收范围：四个 ruleset 的原生谱 + catch 的全部行（见文件头）。 */
 const inAcceptance = (e: { sourceRuleset: RulesetId; targetRuleset: RulesetId }): boolean => !isConvert(e) || e.targetRuleset === 'catch'
 
-const difficulty = readOracle<{ generator: { officialCommit: string }; entries: readonly DifficultyEntry[] }>('difficulty.json')
+const difficulty = readOracle<{
+  generator: { officialCommit: string }
+  officialMods: Readonly<Record<RulesetId, readonly string[]>>
+  entries: readonly DifficultyEntry[]
+}>('difficulty.json')
 const accepted = difficulty.entries.filter(inAcceptance)
 const excluded = difficulty.entries.filter((e) => !inAcceptance(e))
 
@@ -95,7 +99,7 @@ function assertMatchesOracle(e: DifficultyEntry, attrs: DifficultyAttributes): v
 }
 
 test('oracle 来自钉住版本，计算器版本戳与官方 DifficultyCalculator.Version 一致', () => {
-  assert.ok(difficulty.generator.officialCommit.startsWith('b11b274d'), `officialCommit=${difficulty.generator.officialCommit}`)
+  assert.ok(difficulty.generator.officialCommit.startsWith('078f5a22'), `officialCommit=${difficulty.generator.officialCommit}`)
   for (const e of accepted) {
     assert.equal(getDifficultyCalculator(e.targetRuleset).version, e.difficultyCalculatorVersion, label(e))
   }
@@ -121,7 +125,11 @@ test('验收覆盖面：四个 ruleset 的原生谱 × 本仓 mod 面板上的�
     assert.ok(native.length > 0, `${mode} 没有原生谱的行`)
     // 22f：RD 不在默认 oracle 里——它的 Seed 缺省为空，官方每次处理谱面都随机抽一个（`Seed.Value ??= RNG.Next()`），没有可复现的星级；RD 的行在 `--profile 22f`（每个作业都带种子）。
     // 与 run.mjs 的 SEED_DEPENDENT 同一条。
-    const panel = [...coreModsForRuleset(mode), ...challengeModsForRuleset(mode)].map((m) => m.acronym).filter((a) => a !== 'RD')
+    // 本仓面板上、oracle 所钉官方版本里还没有的 mod（官方后来才加的）不要求有行：oracle 生成时跳过这类作业（README「作业矩阵」），
+    // 判据是 difficulty.json 头部的 officialMods（官方各 ruleset 的 CreateAllMods）。
+    const panel = [...coreModsForRuleset(mode), ...challengeModsForRuleset(mode)]
+      .map((m) => m.acronym)
+      .filter((a) => a !== 'RD' && difficulty.officialMods[mode].includes(a))
     const required: string[][] = [[], ...panel.map((a) => [a]), ['HR', 'DT'], ['EZ', 'HT']]
     // 与 run.mjs 的 modSets 同一条件（22h-3c、22h-3d）：两者都在面板上，且不互斥。
     if (panel.includes('HD') && panel.includes('FL') && !exclusive(mode, 'HD', 'FL')) required.push(['HD', 'FL'])

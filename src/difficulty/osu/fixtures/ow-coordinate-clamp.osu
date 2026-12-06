@@ -1,0 +1,45 @@
+osu file format v14
+
+// Written for this repository (#10 A10): not ppy's fixture, not a community map. Design: tools/ref/diffcalc-oracle/README.md「自造夹具 ow-coordinate-clamp.osu（A10）」.
+// From 2026.1117.0-lazer on the official parser clamps a hit object's x and y to [0, 512] before the (int) truncation of formats < v128
+// (ConvertHitObjectParser.cs:57-62); slider path vertices are not clamped and are taken relative to the clamped head.
+// Rows by time: 1000 in range; 1188 x -40; 1375 x -120 (clamps onto the previous object: stacks); 1563 x 600; 1750 x 900.6, y -30;
+// 1938 y -200; 2125 y 450 (inside [0, 512], kept); 2313 y 700; 2500 x and y 130000; 2875 slider head x -60 (vertex 200 kept);
+// 3500 bezier slider head x 560 (vertices x 600 kept); 4250 spinner at -5,-5; 5500-6156 eight circles alternating x -30 / 540.
+
+[General]
+StackLeniency: 0.7
+Mode: 0
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,375,4,2,1,60,1,0
+
+[HitObjects]
+256,192,1000,5,0,0:0:0:0:
+-40,192,1188,1,0,0:0:0:0:
+-120,192,1375,1,0,0:0:0:0:
+600,100,1563,1,0,0:0:0:0:
+900.6,-30,1750,1,0,0:0:0:0:
+256,-200,1938,1,0,0:0:0:0:
+256,450,2125,1,0,0:0:0:0:
+256,700,2313,1,0,0:0:0:0:
+130000,130000,2500,1,0,0:0:0:0:
+-60,300,2875,6,0,L|200:300,1,140
+560,50,3500,2,0,B|600:50|600:200,1,150
+-5,-5,4250,12,0,5000,0:0:0:0:
+-30,192,5500,5,0,0:0:0:0:
+540,192,5594,1,0,0:0:0:0:
+-30,192,5688,1,0,0:0:0:0:
+540,192,5781,1,0,0:0:0:0:
+-30,192,5875,1,0,0:0:0:0:
+540,192,5969,1,0,0:0:0:0:
+-30,192,6063,1,0,0:0:0:0:
+540,192,6156,1,0,0:0:0:0:

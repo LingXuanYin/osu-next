@@ -191,6 +191,23 @@ test('滑条尾的圆片（导入皮肤）：漏接 100 ms 线性淡出，命中
   near(sliderTailPieceAlpha(12300, { ...o, appearMs: 10500, fadeInMs: 0, judgedAtMs: 11500, hit: true }), 0, 1e-12)
 })
 
+test('滑条尾的圆片：打击动画关时命中后 60 ms Out 淡出，取代 800 ms 后瞬间消失（#10 A4，e643ee3 `DrawableSliderTail.cs:108-117`）', () => {
+  const o = { appearMs: 10500, fadeInMs: 0, delayMs: 0, judgedAtMs: 11500 as number | null, hit: true, hitAnimations: false }
+  // Easing.Out 是 OutQuad：t = 0.5 时进度 0.75，alpha = 0.25。
+  near(sliderTailPieceAlpha(11499, o), 1, 1e-12)
+  near(sliderTailPieceAlpha(11500, o), 1, 1e-12)
+  near(sliderTailPieceAlpha(11530, o), 0.25, 1e-12)
+  near(sliderTailPieceAlpha(11560, o), 0, 1e-12)
+  near(sliderTailPieceAlpha(12000, o), 0, 1e-12)
+  // 开：保持原来的 800 ms。
+  near(sliderTailPieceAlpha(11530, { ...o, hitAnimations: true }), 1, 1e-12)
+  near(sliderTailPieceAlpha(12300, { ...o, hitAnimations: true }), 0, 1e-12)
+  // 不写字段 = 开（老调用方不变）。
+  near(sliderTailPieceAlpha(11530, { appearMs: 10500, fadeInMs: 0, delayMs: 0, judgedAtMs: 11500, hit: true }), 1, 1e-12)
+  // 漏接不受开关影响：100 ms 线性。
+  near(sliderTailPieceAlpha(11550, { ...o, hit: false }), 0.5, 1e-12)
+})
+
 // ---------------------------------------------------------------------------------------------
 // 折返箭头的朝向（`DrawableSliderRepeat.cs:122-170`）
 // ---------------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 // 离线渠道（小红书小工具、Reddit Devvit）的 `KvStore`：容器里没有 / 不该用 IndexedDB，持久化走宿主给的字符串存储
-// （`platform.ts` 的 `hostStorage()`：小红书是 `xhs.miniTool.setStorage`，单个 key ≤ 1 MB；Devvit 是 localStorage）。
+// （`platform.ts` 的 `hostStorage()`：小红书是 `xhs.miniTool.setStorage`，单个 key ≤ 1 MB；Devvit 是服务端 Redis）。
 //
 // 做法：每个库在内存里是一张 Map；名单里的小库（设置、成绩记录、收藏、Mod 预设等）整张 Map 序列化成一个 JSON 串，
 // 防抖后写进宿主存储（key 为 `kv:<db>/<store>`），启动时第一次访问再读回来。
@@ -22,6 +22,11 @@ const PERSISTED = new Set([
 /** 小红书 setStorage 单个 key 的上限是 1 MB；留余量，超了就不写（只保留内存里的），免得整次写失败。 */
 const MAX_SERIALIZED_BYTES = 900 * 1024
 const FLUSH_DELAY_MS = 500
+
+/** 这个库是否在宿主存储的名单里（`kvStore.ts` 用来决定有 IndexedDB 的渠道哪些库改存宿主）。 */
+export function isHostPersisted(dbName: string, storeName: string): boolean {
+  return PERSISTED.has(`${dbName}/${storeName}`)
+}
 
 export function createHostStore<T>(dbName: string, storeName: string): KvStore<T> {
   const name = `${dbName}/${storeName}`

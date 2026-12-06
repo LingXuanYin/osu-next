@@ -1,9 +1,8 @@
 // 22h-2：osu! FL 的两件专属的事（纯逻辑，不 import pixi）：滑条跟踪时的变暗，与光斑跟随光标。
 //
 // 出处（`pinned-b11b274d`，`git show` 回源核过）：
-//   - 变暗：`OsuModFlashlight.cs:68-72`，`FlashlightDim = Time.Current >= StartTime && Tracking ? 0.8f : 0.0f`，
-//     由每条滑条的 `OnUpdate`（`:51-52`）调用。**多条滑条同时存活时是"最早开始的那条说了算"**——见下面
-//     `OsuFlashlightDimPicker` 的推导（22h-4 回源改正：原先写成"最后一条覆盖前面"，方向反了）。
+//   - 变暗：`OsuModFlashlight.cs:59-86`（ppy/osu 19bbcff 之后），由每条滑条的 `OnUpdate` 调用，只有「活动滑条」（开始跟踪的那条）能给出 0.8；
+//     已判定但还在淡出的前一条滑条不再压掉它——见下面 `OsuFlashlightDimPicker`（旧的 pinned 口径是「最早开始的存活滑条说了算」，#10 A8 取代）。
 //   - 跟随：`:74-83`，每次鼠标移动 `pos += (dest − pos)·Out(min(|ElapsedFrameTime|, delay)/delay)`；步进函数是
 //     `visibility.ts` 的 `osuFlashlightFollowStep`，本文件只管状态。
 //     **对每个样本都是这一个公式，第一次也一样，没有"第一个样本直接落位"的分支**（22h-4 第一段审查）：
@@ -97,21 +96,20 @@ export function osuFlashlightCentreCanvas(follower: OsuFlashlightFollower, toCan
 }
 
 /**
- * 一帧内"哪条存活滑条的 dim 说了算"（22h-4 回源改正）。
+ * 一帧内"哪条存活滑条的 dim 说了算"（#10 A8，ppy/osu 19bbcff；取代 22h-4 的「开始最早的存活滑条说了算」）。
  *
- * 官方的调用链：
- *   - 每条 `DrawableSlider` 的 `OnUpdate`（`OsuModFlashlight.cs:51-52` → `:68-72`）写一次
- *     `FlashlightDim = Time.Current >= StartTime && Tracking ? 0.8f : 0f`——**已开始但未按下**时写的是 0；
- *   - `HitObjectContainer` 的排序器把**开始更晚的物件排在前面**（`HitObjectContainer.cs:185`
- *     `y.StartTime.CompareTo(x.StartTime)`；同一个 `Compare` 也决定绘制顺序，先画的就是开始最晚的那个），
- *     框架按同一个顺序逐个 update（`CompositeDrawable.cs:935-937` 的 `aliveInternalChildren` 正序）；
- *   - 于是**最后写入**的是开始最早的存活滑条，`FlashlightDim` 由它决定。
+ * 官方 `OsuModFlashlight.OnSliderUpdate`（`:59-86`，19bbcff）：每条存活滑条的 `OnUpdate` 都调一次——
+ *   `if (e.Tracking.Value) activeSlider = e;`
+ *   `FlashlightDim = activeSlider != null && activeSlider.IsInUse && Time.Current >= activeSlider.HitObject.StartTime && activeSlider.Tracking.Value ? 0.8f : 0.0f;`
+ * 只有一条滑条算「活动」：谁开始跟踪谁就成为活动滑条，已判定但还在淡出的前一条滑条（`Tracking` 已假）不再把后一条的 dim 压掉。
  *
- * 早于它的滑条已经离开 `aliveInternalChildren`（`DrawableHitObject` 的移除会走 `OnUpdate -=`，
- * `OsuModFlashlight.cs:51-52` 挂的就是这条），不会参与；比它晚开始的滑条先写、被它覆盖。
+ * 一帧里的最终值：存活滑条按「开始更晚的先 update」的顺序逐条跑（`HitObjectContainer.cs:185` 排序，`CompositeDrawable.cs:935-937` 正序 update），
+ * 最后一次写入由 `activeSlider` 的最终取值决定。`activeSlider` 要么是本帧最后一条处在跟踪的滑条（= 开始最早的跟踪中滑条），要么（本帧没人在跟踪时）是之前的活动滑条，
+ * 而后者的 `Tracking` 已假，所以结果是 0。于是：**本帧 dim = 开始最早的跟踪中滑条的「已开始」判定**（`Time >= StartTime`）；没有跟踪中的滑条为 0。
+ * 本类按这个口径挑：调用方报每条存活滑条自己的 `osuFlashlightSliderDim`（跟踪且已开始为 0.8，否则 0），报 0 的不参与，非零报价里开始最早的那条胜出。
+ * 跟踪中但还没到开始时刻的滑条报 0，它与更晚开始的跟踪中滑条同样没开始，不改变结论，所以与官方等价，不需要跨帧状态。
  *
- * 没有存活滑条时本仓给 0（官方 `FlashlightDim` 停在最后一次写入的值——最后一条滑条消失那一帧它还是
- * `tracking=false` 写下的 0，除非滑条在跟踪状态中被移除；那是残留状态，不照搬，见报告）。
+ * 没有存活滑条时本仓给 0（官方此时 `activeSlider.IsInUse` 为假，同为 0）。
  */
 export class OsuFlashlightDimPicker {
   private source: number | null = null
@@ -123,19 +121,20 @@ export class OsuFlashlightDimPicker {
     this.value = 0
   }
 
-  /** 报告一条**存活**滑条：它的开始时刻与它这一帧写下的 dim。同开始时刻时先报的那条赢（与官方 `CompareReverseChildID` 一致）。 */
+  /** 报告一条**存活**滑条：它的开始时刻与它这一帧的 dim。dim 为 0（没在跟踪、或还没到开始时刻）的滑条不参与；非零报价里开始最早的那条胜出。 */
   offer(sliderStartMs: number, dim: number): void {
+    if (!(dim > 0)) return
     if (this.source !== null && sliderStartMs >= this.source) return
     this.source = sliderStartMs
     this.value = dim
   }
 
-  /** 本帧的 dim。没有存活滑条时为 0。 */
+  /** 本帧的 dim。没有跟踪中的滑条时为 0。 */
   get current(): number {
     return this.value
   }
 
-  /** 参与决定的滑条开始时刻（诊断用）；没有存活滑条时为 null。 */
+  /** 决定 dim 的滑条开始时刻（诊断用）；没有跟踪中的滑条时为 null。 */
   get currentSourceMs(): number | null {
     return this.source
   }

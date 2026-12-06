@@ -118,6 +118,18 @@ export function officialParseCoordinate(input: string, keepFloat: boolean, parse
   return keepFloat ? Math.fround(value) : Math.trunc(Math.fround(value))
 }
 
+/**
+ * 物件位置的一个分量（`git show 2026.1117.0-lazer:osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs` 的 57-62 行，#10 A10）：
+ * ParseFloat(…, MAX_COORDINATE_VALUE) 之后先 Math.Clamp(…, 0, 512)，再按 keepFloat（v128 起）决定是否 (int) 截断。
+ * 只用于物件位置；滑条路径顶点不夹（officialParseCoordinate）。
+ */
+export function officialParseHitObjectCoordinate(input: string, keepFloat: boolean): number {
+  const value = Math.fround(officialParseFloat(input, MAX_COORDINATE_VALUE))
+  // .NET Math.Clamp(float, min, max)：value < min 取 min，value > max 取 max，否则原值（不用 Math.max / Math.min，保持比较语义一致）。
+  const clamped = value < 0 ? 0 : value > 512 ? 512 : value
+  return keepFloat ? clamped : Math.trunc(clamped)
+}
+
 /** 官方 LegacyEventType 的名字，顺序即数值 0..6（osu.Game/Beatmaps/Legacy/LegacyEventType.cs:8-14）。 */
 const LEGACY_EVENT_NAMES: readonly string[] = ['Background', 'Video', 'Break', 'Colour', 'Sprite', 'Sample', 'Animation']
 

@@ -21,6 +21,7 @@ import {
   followPointLinkSkipped,
   followPointStateAt,
   followPointsBetween,
+  hitAnimationsOffFadeAlpha,
   judgementTextAt,
   judgementTextFor,
   kiaiFlashAlpha,
@@ -792,4 +793,14 @@ test('write* 写进同一个复用对象：先写一个状态再写另一个，�
     splitVerticalAlphaInto(split, colour.topAlpha, colour.bottomAlpha)
     assert.deepEqual(split, splitVerticalAlpha(colour.topAlpha, colour.bottomAlpha))
   }
+})
+
+test('打击动画关：圆圈整体 60 ms Easing.Out 淡出（#10 A4，e643ee3 `DrawableHitCircle.cs:217-222`）', () => {
+  // OutQuad：进度 p = t(2 - t)。t = 0.5 -> 0.75 -> alpha 0.25；t = 0.25 -> 0.4375 -> alpha 0.5625。
+  near(hitAnimationsOffFadeAlpha(1000, 999), 1)
+  near(hitAnimationsOffFadeAlpha(1000, 1000), 1)
+  near(hitAnimationsOffFadeAlpha(1000, 1015), 0.5625)
+  near(hitAnimationsOffFadeAlpha(1000, 1030), 0.25)
+  near(hitAnimationsOffFadeAlpha(1000, 1060), 0)
+  near(hitAnimationsOffFadeAlpha(1000, 5000), 0)
 })

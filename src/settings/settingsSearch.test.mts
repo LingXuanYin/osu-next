@@ -118,8 +118,8 @@ test('结构不变量：每个条目恰好挂在一个存在的小节或分区�
   }
   assert.equal(
     SETTINGS_ITEMS.length,
-    68,
-    '#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2',
+    69,
+    '#10 A4 的规则集 > osu!「打击动画」+1；#87 的维护 > 谱面「漫游缓存上限」+1；A3 的音频 > 音量「打击音音量」+1；50h 的用户界面 > 通用「视差」+1；51 R2 P2-44：界面 > 歌曲选择新增「模组选择快捷键方式」「模组选择文本搜索默认激活」两项 +2；41 的通用 > 快捷操作三项（运行设置向导、了解更多、反馈问题）+3；33 段 A 的通用 > 语言三项 +3；32d 2a 之后：15 个原有条目 + 5 个新条目；43q 交来的「背景模糊」+1；18b 的太鼓命中动画两行 +2；20b 的 mania 三项（规则集 > osu!mania）+3；27 的回放设置浮层 +1；39l 的「当前皮肤」+1；16d 的按住确认激活时间 +1；40 的游玩排行榜 +1；17c 的游玩 > 输入三项 +3、规则集 > osu! 五项 +5；37b 的故事板与视频 +1、游玩 > 背景四项 +4；17e 的用户界面 > 通用的旋转与大小两项 +2；09b 的音频 > 偏移调整三项（音频偏移滑条、应用建议偏移、偏移向导）+3；05c 的游玩 > 通用「星幕喷泉」+1；69 的游玩 > 通用「命中光效」+1；13hm 的游玩 > HUD「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」+2',
   )
 })
 
@@ -441,14 +441,14 @@ test('20b：mania 三项在「规则集 → osu!mania」，顺序是方向、速
   assert.deepEqual(sectionIds(searchSettings('规则集').sectionVisible), ['ruleset'])
 })
 
-test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu! 五项（OsuSettingsSubsection.cs:30-55）的顺序、标题与搜索（字面量）', () => {
+test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu! 六项（OsuSettingsSubsection.cs:30-55，含 e643ee3 加的「打击动画」）的顺序、标题与搜索（字面量）', () => {
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'gameplay-input').map((it) => it.id),
     ['gameplay-cursor-size', 'auto-cursor-size', 'cursor-during-touch'],
   )
   assert.deepEqual(
     SETTINGS_ITEMS.filter((it) => it.subsection === 'ruleset-osu').map((it) => it.id),
-    ['osu-snaking-in', 'osu-snaking-out', 'osu-cursor-trail', 'osu-cursor-ripples', 'osu-playfield-border-style'],
+    ['osu-snaking-in', 'osu-snaking-out', 'osu-hit-animations', 'osu-cursor-trail', 'osu-cursor-ripples', 'osu-playfield-border-style'],
   )
   assert.equal(settingsSubsectionTitle('gameplay-input'), '输入')
   assert.equal(settingsSubsectionTitle('ruleset-osu'), 'osu!')
@@ -458,10 +458,13 @@ test('17c：游玩 > 输入三项（InputSettings.cs:24-42）与规则集 > osu!
   assert.deepEqual(itemIds(searchSettings('cursor ripples').itemVisible), ['osu-cursor-ripples'])
   assert.deepEqual(itemIds(searchSettings('snaking out').itemVisible), ['osu-snaking-out'])
   assert.deepEqual(itemIds(searchSettings('playfield border style').itemVisible), ['osu-playfield-border-style'])
-  // 小节标题「osu!」吃掉词时五项都留着；「规则集」分区下 osu! 小节可见。
+  // 打击动画（e643ee3 `RulesetSettingsStrings.HitAnimations`）：osu! 小节里这一项；taiko 小节还有一项同名的，搜「hit animations」两个都出现。
+  assert.deepEqual(itemIds(searchSettings('hit animations').itemVisible).filter((id) => id.endsWith('hit-animations')), ['osu-hit-animations', 'taiko-hit-animations'])
+  // 小节标题「osu!」吃掉词时六项都留着；「规则集」分区下 osu! 小节可见。
   assert.deepEqual(itemIds(searchSettings('osu!').itemVisible).filter((id) => id.startsWith('osu-')), [
     'osu-snaking-in',
     'osu-snaking-out',
+    'osu-hit-animations',
     'osu-cursor-trail',
     'osu-cursor-ripples',
     'osu-playfield-border-style',

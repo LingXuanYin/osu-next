@@ -120,71 +120,71 @@ test('跟随：中途没有样本（null）时位置不动', () => {
   assert.deepEqual({ x: f.x, y: f.y }, { x: 10, y: 20 })
 })
 
-// ---- 22h-4 回源改正：多条滑条同时存活时，谁决定 FL 的 dim ----
-// 原值：按 `sliderStates` 顺序、最后一条存活滑条的值覆盖前面（即开始最晚的那条）。新值：开始最早的那条。
-// 依据（逐层）：每条 DrawableSlider 的 OnUpdate 写一次 FlashlightDim（`OsuModFlashlight.cs:51-52,68-72`，`Drawable.cs:495-496` 在 Update 之后触发）；
-// HitObjectContainer.Compare 把开始更晚的物件排在前面（`HitObjectContainer.cs:185`）；框架正序 update 存活子节点（`CompositeDrawable.cs:935-937`），
-// 所以最后写入的是开始最早的存活滑条。
+// ---- #10 A8（ppy/osu 19bbcff）：多条滑条同时存活时，谁决定 FL 的 dim ----
+// 官方新逻辑：`if (e.Tracking.Value) activeSlider = e; FlashlightDim = activeSlider != null && activeSlider.IsInUse && Time.Current >= activeSlider.HitObject.StartTime && activeSlider.Tracking.Value ? 0.8f : 0.0f`。
+// 化简（推导见 `OsuFlashlightDimPicker` 的注释）：本帧 dim = 开始最早的、跟踪中且已开始的滑条给 0.8；没有则 0。已判定还在淡出的前一条滑条（报 0）不再压掉后一条。
 // 期望值都是手排的：下面每个用例的"应当胜出的滑条"写在注释里。
-test('dim 归属：开始最早的存活滑条胜出（早的在跟踪、晚的还没开始 → 0.8；这是旧实现会给 0 的场景）', () => {
+test('dim 归属：前一条滑条已判定还在淡出（报 0），后一条在跟踪 → 0.8（19bbcff 修的那个缺陷；旧实现给 0）', () => {
   const p = new OsuFlashlightDimPicker()
   p.reset()
-  p.offer(1000, 0.8) // 早：已开始且在跟踪
-  p.offer(1900, 0) // 晚：还在接近，尚未开始
+  p.offer(1000, 0) // 前一条：已判定、不再跟踪，还在淡出
+  p.offer(2000, 0.8) // 后一条：刚开始跟踪
   assert.equal(p.current, 0.8)
-  assert.equal(p.currentSourceMs, 1000)
+  assert.equal(p.currentSourceMs, 2000)
 })
 
-test('dim 归属：早的没在跟踪、晚的在跟踪 → 0（早的说了算，晚的被覆盖）', () => {
+test('dim 归属：早的在跟踪、晚的还没开始 → 0.8', () => {
   const p = new OsuFlashlightDimPicker()
   p.reset()
-  p.offer(1000, 0)
-  p.offer(1500, 0.8)
-  assert.equal(p.current, 0)
+  p.offer(1000, 0.8)
+  p.offer(1900, 0)
+  assert.equal(p.current, 0.8)
   assert.equal(p.currentSourceMs, 1000)
 })
 
 test('dim 归属：与上报顺序无关（先报晚的再报早的，结果相同）', () => {
   const a = new OsuFlashlightDimPicker()
   a.reset()
-  a.offer(1500, 0)
-  a.offer(1000, 0.8)
+  a.offer(1500, 0.8)
+  a.offer(1000, 0)
   assert.equal(a.current, 0.8)
   const b = new OsuFlashlightDimPicker()
   b.reset()
   b.offer(1000, 0)
   b.offer(1500, 0.8)
-  assert.equal(b.current, 0)
+  assert.equal(b.current, 0.8)
 })
 
-test('dim 归属：开始时刻相同，先报的那条赢（官方 CompareReverseChildID：先加入的排在后面、最后 update）', () => {
+test('dim 归属：两条同时在跟踪时取开始最早的（官方 update 顺序里最后一次赋值的 activeSlider）；同开始时刻先报的赢', () => {
   const p = new OsuFlashlightDimPicker()
   p.reset()
+  p.offer(2000, 0.8)
   p.offer(1000, 0.8)
-  p.offer(1000, 0)
-  assert.equal(p.current, 0.8)
+  assert.equal(p.currentSourceMs, 1000)
   const q = new OsuFlashlightDimPicker()
   q.reset()
-  q.offer(1000, 0)
   q.offer(1000, 0.8)
-  assert.equal(q.current, 0)
+  q.offer(1000, 0.8)
+  assert.equal(q.currentSourceMs, 1000)
+  assert.equal(q.current, 0.8)
 })
 
-test('dim 归属：三条存活，中间那条决定不了；没有存活滑条时为 0、来源为 null；reset 清零', () => {
+test('dim 归属：没有存活滑条或没人在跟踪时为 0、来源为 null；reset 清零且不残留上一帧的来源', () => {
   const p = new OsuFlashlightDimPicker()
+  p.reset()
+  assert.equal(p.current, 0)
+  assert.equal(p.currentSourceMs, null)
+  p.offer(1000, 0)
+  p.offer(1500, 0)
+  assert.equal(p.current, 0)
+  assert.equal(p.currentSourceMs, null)
+  p.offer(3000, 0.8)
+  assert.equal(p.current, 0.8)
   p.reset()
   assert.equal(p.current, 0)
   assert.equal(p.currentSourceMs, null)
   p.offer(2000, 0.8)
-  p.offer(1000, 0)
-  p.offer(1500, 0.8)
-  assert.equal(p.current, 0)
-  assert.equal(p.currentSourceMs, 1000)
-  p.reset()
-  assert.equal(p.current, 0)
-  assert.equal(p.currentSourceMs, null)
-  p.offer(3000, 0.8)
-  assert.equal(p.current, 0.8, 'reset 之后不残留上一帧的来源')
+  assert.equal(p.currentSourceMs, 2000, 'reset 之后不残留上一帧的来源')
 })
 
 // ---- 22h-4 第一段审查：帧间增量取游玩时间（`FrameStabilityContainer.cs:104,134-139,195-205`），不取墙钟 ----

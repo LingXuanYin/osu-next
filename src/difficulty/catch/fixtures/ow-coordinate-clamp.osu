@@ -1,0 +1,45 @@
+osu file format v14
+
+// Written for this repository (#10 A10): not ppy's fixture, not a community map. Design: tools/ref/diffcalc-oracle/README.md「自造夹具 ow-coordinate-clamp.osu（A10）」.
+// catch reads a fruit's position from the hit object's x, which the official parser clamps to [0, 512] from 2026.1117.0-lazer on
+// (ConvertHitObjectParser.cs:57-62). Rows by time: 1000 in range; 1500 x -50; 2000 x 600; 2250 x -10; 2500 x 700;
+// 3000 juice stream head x -40 toward 200:100 (the vertex is relative to the clamped head, so the path's direction changes);
+// 4000 juice stream head x 560 toward 300:50; 5000 banana shower; 7000-7875 eight fruits alternating x -30 / 540;
+// 9000-11700 x -40, 10, 560, 300 900 ms apart (with HR the offset state follows the clamped 0 and 512).
+
+[General]
+StackLeniency: 0.7
+Mode: 2
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,60,1,0
+
+[HitObjects]
+256,192,1000,5,0,0:0:0:0:
+-50,192,1500,1,0,0:0:0:0:
+600,192,2000,1,0,0:0:0:0:
+-10,192,2250,1,0,0:0:0:0:
+700,100,2500,1,0,0:0:0:0:
+-40,192,3000,6,0,L|200:100,1,140
+560,192,4000,2,0,L|300:50,1,200
+256,192,5000,12,0,6000,0:0:0:0:
+-30,192,7000,5,0,0:0:0:0:
+540,192,7125,1,0,0:0:0:0:
+-30,192,7250,1,0,0:0:0:0:
+540,192,7375,1,0,0:0:0:0:
+-30,192,7500,1,0,0:0:0:0:
+540,192,7625,1,0,0:0:0:0:
+-30,192,7750,1,0,0:0:0:0:
+540,192,7875,1,0,0:0:0:0:
+-40,192,9000,5,0,0:0:0:0:
+10,192,9900,1,0,0:0:0:0:
+560,192,10800,1,0,0:0:0:0:
+300,192,11700,1,0,0:0:0:0:

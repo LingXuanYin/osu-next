@@ -18,6 +18,7 @@ import { library } from '../storage/library.ts'
 import { onLocalLibraryChanged } from '../storage/localLibraryChanged.ts'
 import { createDownloadManager, localSetIds } from './downloadManager.ts'
 import { createMirrorClient } from './mirrorClient.ts'
+import { channelUrl } from '../channel/platform.ts'
 import { effectiveBrowseSetting, resolveDownloadMirrorSetting, sanitizeBrowseSetting, sanitizeMirrorSetting } from './policy.ts'
 import { officialFailure } from './officialSearch.ts'
 import { osuAccount } from '../online/appAccount.ts'
@@ -28,7 +29,7 @@ import type { BrowseSetting, MirrorSetting } from './types.ts'
 
 // `fetch` 包一层：直接传 `window.fetch` 会在某些环境丢 `this`；随机数同理，调用时才取（模块加载时不碰 `Math.random`）。
 export const mirrorClient = createMirrorClient({
-  fetch: (url, init) => globalThis.fetch(url, init),
+  fetch: (url, init) => globalThis.fetch(channelUrl(url), init),
   random: () => Math.random(),
   // #133：官方搜索走账号的已认证请求（经中转）与 API 层的共享限流；没登录时 `OsuApi` 直接给 signedOut，不发请求。
   official: async (path) => {

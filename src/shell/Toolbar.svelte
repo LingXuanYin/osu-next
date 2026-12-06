@@ -55,7 +55,7 @@
   import { onLoginOverlayRequest } from './loginOverlayRequest.ts'
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
-  import { IS_OFFLINE_CHANNEL } from '../channel/platform.ts'
+  import { CHANNEL_CAPS } from '../channel/platform.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -719,7 +719,7 @@
 
     <div class="toolbar-group" data-testid="toolbar-right">
       <!-- 小红书小工具版：谱面列表要联网（镜像站），不出现。 -->
-      {#if !IS_OFFLINE_CHANNEL}
+      {#if CHANNEL_CAPS.beatmapListing}
       <div class="toolbar-item">
         <button
           type="button"

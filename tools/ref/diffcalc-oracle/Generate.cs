@@ -6,6 +6,8 @@
 
 using System.Text.Json;
 using osu.Game.Beatmaps;
+using osu.Game.Configuration;
+using osu.Game.Extensions;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Catch.Objects;
 using osu.Game.Rulesets.Mania.Beatmaps;
@@ -94,6 +96,71 @@ internal static class Generate
         foreach (var p in root.GetProperty("playable").EnumerateObject())
             file.Playable[p.Name] = p.Value.EnumerateArray().Select(ReadJob).ToList();
         return file;
+    }
+
+    /// <summary>
+    /// Why the official version this oracle is compiled from cannot run the job, or null if it can: a mod acronym its target ruleset does
+    /// not have, or a setting the official mod does not have. The job lists come from the product's catalogue, which may already offer a mod
+    /// or a setting that a later official release added; such a job is skipped (listed under <c>skipped</c> in the output), not failed.
+    /// A setting value the official bindable refuses is still a failure (<see cref="ModFactory"/>).
+    /// </summary>
+    public static string? Unsupported(Job job)
+    {
+        var ruleset = Rulesets.Create(job.Target);
+
+        foreach (string acronym in job.Mods)
+        {
+            var mod = ruleset.CreateModFromAcronym(acronym);
+            if (mod == null)
+                return $"mod '{acronym}' does not exist in official ruleset '{ruleset.ShortName}'";
+
+            if (!job.Settings.TryGetValue(acronym, out var requested))
+                continue;
+
+            var keys = mod.GetSettingsSourceProperties().Select(p => p.Item2.Name.ToSnakeCase()).ToHashSet();
+            foreach (string key in requested.Keys)
+            {
+                if (!keys.Contains(key))
+                    return $"mod '{acronym}' has no setting '{key}' in official ruleset '{ruleset.ShortName}'";
+            }
+        }
+
+        return null;
+    }
+
+    public static void WriteSkipped(Utf8JsonWriter w, IEnumerable<(Job Job, string Reason)> skipped)
+    {
+        w.WriteStartArray("skipped");
+        foreach (var (job, reason) in skipped)
+        {
+            w.Raw(Json.Line(l =>
+            {
+                l.WriteStartObject();
+                l.WriteString("fixture", job.Fixture);
+                l.WriteString("sourceRuleset", job.Source);
+                l.WriteString("targetRuleset", job.Target);
+                l.WriteStartArray("mods");
+                foreach (string a in job.Mods) l.WriteStringValue(a);
+                l.WriteEndArray();
+                l.WriteString("reason", reason);
+                l.WriteEndObject();
+            }), 4);
+        }
+        w.WriteEndArray();
+    }
+
+    /// <summary>Every mod acronym the official rulesets offer at the compiled version (the oracle's coverage test only requires these).</summary>
+    public static void WriteOfficialMods(Utf8JsonWriter w)
+    {
+        w.WriteStartObject("officialMods");
+        foreach (string id in Rulesets.Ids)
+        {
+            w.WriteStartArray(id);
+            foreach (string acronym in Rulesets.Create(id).CreateAllMods().Select(m => m.Acronym).Distinct().OrderBy(a => a, StringComparer.Ordinal))
+                w.WriteStringValue(acronym);
+            w.WriteEndArray();
+        }
+        w.WriteEndObject();
     }
 
     private static void WriteJobHead(Utf8JsonWriter w, Job job, Mod[] mods)

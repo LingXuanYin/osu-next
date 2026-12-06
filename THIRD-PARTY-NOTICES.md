@@ -16,6 +16,8 @@ licensed; the copyright notice is retained here.
 Reference revisions this project is written against:
 
 - `ppy/osu` @ `b11b274d1cb5c22eabe9dba5df14fa1e4ecc4e6d`
+- `ppy/osu` @ `2026.1117.0-lazer` (`078f5a226368e62fd2974f8eb167303b41d71cab`): difficulty
+  calculation, beatmap parsing and the official difficulty oracle's reference outputs
 - `ppy/osu-framework` @ `2026.629.0` (`a0b031e`)
 
 > Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>. (ppy/osu)
@@ -144,6 +146,12 @@ and upstream repository.
 | `spark-md5` | WTFPL OR MIT | Copyright (C) 2015 André Cruz |
 | `lzma-js-simple-v2` | MIT | Kionell |
 | `idb-keyval` | Apache-2.0 | Copyright 2016, Jake Archibald |
+| `@discord/embedded-app-sdk` | MIT | Copyright (c) 2024 Discord Inc. |
+| `zod` | MIT | Copyright (c) 2025 Colin McDonnell |
+| `uuid` | MIT | Copyright (c) 2010-2020 Robert Kieffer and other contributors |
+| `decimal.js-light` | MIT | Copyright (c) 2020 Michael Mclaughlin |
+| `lodash.transform` | MIT | Copyright jQuery Foundation and other contributors |
+| `big-integer` | Unlicense | Public domain dedication (Peter Olson) |
 
 The MIT text above applies verbatim to each MIT-licensed package, substituting its
 own copyright holder. The Apache-2.0 package (`idb-keyval`) is licensed under the
@@ -152,6 +160,10 @@ The ISC licence is the MIT text with the "sublicense" and "merge" wording remove
 (<https://opensource.org/license/isc-license-txt>). The BSD-3-Clause package is
 licensed under the BSD 3-Clause text at <https://opensource.org/license/bsd-3-clause>,
 with the copyright holder named in the table.
+
+`@discord/embedded-app-sdk` and its dependencies are in a separate chunk that is loaded only
+when su!webo runs as a Discord Activity (`src/channel/discord.ts`). `big-integer` is dedicated to
+the public domain under the Unlicense (<https://unlicense.org/>).
 
 Type-only packages (`@types/*`, `@webgpu/types`) are build-time only and are not part of
 the shipped bundle.
