@@ -8,6 +8,7 @@
 //   - 勾选框、mod 开关：`check-on` / `check-off`。
 //   - 换屏的确认（选歌页开始游玩、主菜单点 logo 展开）：`menuhit`。
 //   - 选歌：展开一组谱面、打开下拉框：`select-expand`；选难度：`select-difficulty`。
+//   - 游玩里暂停 / 失败菜单的按钮各有一对：继续 `pause-continue-*`、重来 `pause-retry-*`、退出 `pause-back-*`（悬停 `-hover`、点击 `-click`）。
 //   - 主菜单按钮各有一对：`menu-play-*`、`menu-freeplay-*`（Solo）、`menu-multiplayer-*`（本仓 Roam 占它的位置）、`menu-options-*`、`menu-back-*`、`menu-direct-*`（找谱）。
 //   - 悬停主菜单 logo 时的心跳：`heartbeat`。拖滑条：`sliderbar`。打字：`key-press-1..4`、`key-delete`、`key-confirm`、`key-movement`。
 //   - 关掉一条通知：`click-close`（wiki：关掉聊天标签页；本仓没有聊天，通知卡的关闭是最近的同类动作）。
@@ -66,6 +67,14 @@ const MENU_BUTTON_STEM: Readonly<Record<string, string>> = {
   browse: 'menu-direct',
 }
 
+/** 暂停 / 失败菜单按钮（`GameplayMenu.svelte` 的来源 `gameplay-menu:<id>`，id 见 `gameplayMenu.ts`）→ stable 文件名的中段。失败菜单与暂停菜单同一套。 */
+const GAMEPLAY_MENU_STEM: Readonly<Record<string, string>> = {
+  continue: 'pause-continue',
+  retry: 'pause-retry',
+  quit: 'pause-back',
+}
+
+const GAMEPLAY_MENU_TAG = /^gameplay-menu:([a-z]+)$/
 const MENU_BUTTON_CLICK_TAG = /^menu-(?:button|portrait)-([a-z]+)$/
 const MENU_BUTTON_HOVER_TAG = /^menu-button-hover:([a-z]+)$/
 
@@ -78,6 +87,14 @@ export function stableSampleNameFor(sample: UiSampleId, tag: string): string | n
   if (hover !== null) {
     const stem = MENU_BUTTON_STEM[hover[1]!]
     return stem === undefined ? null : `${stem}-hover`
+  }
+  const gameplayMenu = GAMEPLAY_MENU_TAG.exec(tag)
+  if (gameplayMenu !== null) {
+    const stem = GAMEPLAY_MENU_STEM[gameplayMenu[1]!]
+    if (stem !== undefined) {
+      if (sample.startsWith('hover:')) return `${stem}-hover`
+      if (sample.startsWith('select:')) return `${stem}-click`
+    }
   }
   const click = MENU_BUTTON_CLICK_TAG.exec(tag)
   if (click !== null) {
@@ -98,6 +115,7 @@ export const STABLE_UI_SAMPLE_NAMES: readonly string[] = [
   ...new Set([
     ...Object.values(BY_SAMPLE),
     ...Object.values(MENU_BUTTON_STEM).flatMap((stem) => [`${stem}-hover`, `${stem}-click`]),
+    ...Object.values(GAMEPLAY_MENU_STEM).flatMap((stem) => [`${stem}-hover`, `${stem}-click`]),
     'back-button-hover',
     'back-button-click',
     'menuclick',

@@ -53,6 +53,21 @@ test('主菜单按钮：每个按钮各有悬停与点击（桌面、竖屏入�
   assert.equal(stableSampleNameFor('menuButtonHover', 'menu-button-hover:unknown'), null, '不认识的按钮种类不乱猜')
 })
 
+test('暂停 / 失败菜单按钮：继续、重来、退出各有悬停与点击（来源 gameplay-menu:<id>）', () => {
+  const cases: [string, string][] = [
+    ['continue', 'pause-continue'],
+    ['retry', 'pause-retry'],
+    ['quit', 'pause-back'],
+  ]
+  for (const [id, stem] of cases) {
+    assert.equal(stableSampleNameFor('hover:button', `gameplay-menu:${id}`), `${stem}-hover`, id)
+    assert.equal(stableSampleNameFor('select:button', `gameplay-menu:${id}`), `${stem}-click`, id)
+  }
+  // 不认识的 id 照一般按钮。
+  assert.equal(stableSampleNameFor('hover:button', 'gameplay-menu:other'), 'click-short')
+  assert.equal(stableSampleNameFor('select:button', 'gameplay-menu:other'), 'click-short-confirm')
+})
+
 test('打字、滑条、心跳、关掉通知', () => {
   assert.deepEqual(
     (['keyPress1', 'keyPress2', 'keyPress3', 'keyPress4'] as const).map((s) => stableSampleNameFor(s, 'text-input')),
@@ -75,7 +90,7 @@ test('stable 没有对应文件的事件不映射（照常用合成音）', () =
 
 test('预解码名单含表里每一个能映射出来的名字，且没有重复', () => {
   const produced = new Set<string>()
-  const tags = ['', 'screen-back:x', 'carousel-panel:beatmap', ...['play', 'solo', 'roam', 'settings', 'back', 'browse'].flatMap((k) => [`menu-button-${k}`, `menu-button-hover:${k}`, `menu-portrait-${k}`])]
+  const tags = ['', 'screen-back:x', 'carousel-panel:beatmap', ...['play', 'solo', 'roam', 'settings', 'back', 'browse'].flatMap((k) => [`menu-button-${k}`, `menu-button-hover:${k}`, `menu-portrait-${k}`]), ...['continue', 'retry', 'quit'].map((k) => `gameplay-menu:${k}`)]
   for (const id of UI_SAMPLE_IDS) for (const tag of tags) {
     const name = stableSampleNameFor(id, tag)
     if (name !== null) produced.add(name)
