@@ -981,12 +981,13 @@
           <!-- 渠道扩展点（src/channel/hooks.ts）：只有渠道注册了动作才出现；这一集已在曲库或缓存里（这一行可见）时才能用。 -->
           {#if saveState !== 'none' && card !== null}
             {#each $nowPlayingActions as action (action.id)}
-              <button type="button" class="rs-save rs-channel-action" data-testid={`roam-${action.id}`} onclick={async (e) => {
+              <button type="button" class="rs-save rs-channel-action" data-testid={`roam-${action.id}`} onclick={(e) => {
                   releasePointerFocus(e)
                   const target = card
                   if (target === null) return
-                  const setId = await setIdForOnline(target.set.setId)
-                  if (setId !== null) action.run({ setId, title: titleOf(target) })
+                  void setIdForOnline(target.set.setId).then((setId) => {
+                    if (setId !== null) action.run({ setId, title: titleOf(target) })
+                  })
                 }}>{action.label}</button>
             {/each}
           {/if}
