@@ -1857,6 +1857,13 @@
    *  官方点唱机换曲改的就是全局 `Beatmap.Value`（`MusicController.cs:513-514`），所以进选歌页时的全局选中就是点唱机当前那首；
    *  本站的 `lastSelection` 只记「刚打的具体难度」，点唱机换走之后它就不再是全局选中。 */
   const jukeboxSetIdAtMount: string | null = jukebox.currentTrack?.id ?? null
+  /** **#199**：挂载那一刻点唱机手里的曲目若是「已经不在库里的」（漫游里放着、库里没有的那首：`exitRadio` 把它挂成队列末尾的缺失项），它的 id；否则 `null`。
+   *  选歌页选不中它（它不在库里），挂载时的兜底（`runEmptySelectionFallback`）只能挑别的行；那一步只选中、不换曲（`carriedTrackStillPlaying`），玩家自己选了谱面才切。 */
+  const carriedTrackIdAtMount: string | null = jukebox.currentTrackMissing ? (jukebox.currentTrack?.id ?? null) : null
+  /** 挂载时带进来的那首还是点唱机的当前曲目（没被玩家选的谱面换走、没放完被库里的下一首接上）、且仍不在库里。 */
+  function carriedTrackStillPlaying(): boolean {
+    return carriedTrackIdAtMount !== null && jukebox.currentTrack?.id === carriedTrackIdAtMount && jukebox.currentTrackMissing
+  }
   $effect(() => {
     if (restoredInitialSelection) return
     const target = initialSelection
@@ -2328,6 +2335,8 @@
       target = 'now'
     }
     setSelected(row)
+    // #199：兜底只选中、没换曲的那一行，玩家再点它（全局选中已经是它，防抖会判「已等于」不提交）= 玩家自己选了这张谱面，换曲。
+    if (carriedTrackStillPlaying() && !untrack(() => suspended) && globalSelected !== null && rowIdentityKey(globalSelected) === rowIdentityKey(row)) syncJukeboxToRow(row)
     if (target === 'now') forceGlobal(row)
     // 129：挂起期间防抖不走（官方被 suspend 的屏不更新，`Scheduler` 里的防抖不到点），只记下，恢复时落定（`refreshOnResume`）。
     else if (untrack(() => suspended) && globalSelected !== null) heldPending = row
@@ -2462,6 +2471,15 @@
     selectRow(row, mode)
   }
 
+  /** **#199**：兜底选中（`runEmptySelectionFallback` 的 ⑤ 与 ③）落一行。点唱机手里是挂载时带进来的、不在库里的那首（`carriedTrackStillPlaying`）时，只选中这一行
+   *  （详情、背景、轮播高亮照常），不驱动点唱机：不 `ensurePlaying`、不起预览，那首接着放；走 `adoptJukeboxRow`（直接写两个选中、不排防抖、不动点唱机）。
+   *  其余情形与 `selectRowAndReveal` 相同。玩家之后点别的行、键盘上下、随机按钮都走 `selectRow`，照常换曲（见 `selectRow` 里同一行再点的那一句）。 */
+  function selectFallbackRow(row: SongSelectRow, mode: 'debounce' | 'now'): void {
+    if (!carriedTrackStillPlaying()) return selectRowAndReveal(row, mode)
+    adoptJukeboxRow(row)
+    requestScrollToSelection(false)
+  }
+
   /** 官方 `HandleFilterCompleted`（`BeatmapCarousel.cs:477-481`）那两步的本项目入口。
    *
    *  ⚠️ **不能做成"每个挂载只跑一次"**（第一版就是一个 `emptySelectionFallbackDone` 旗标，云上首跑
@@ -2497,7 +2515,7 @@
       if (single) {
         // `:558-559`：选中项还在这个唯一集合里、只是被筛掉了 ⇒ 把它捞回来，不重新推荐。
         // 43m-c：走防抖（官方 `BeatmapCarousel.cs:559,564` 经 `RequestSelection` → `queueBeatmapSelection`）；全局为空时 `selectRow` 自己立即落定（裁定第 4 条 a）。
-        selectRowAndReveal(single, 'debounce')
+        selectFallbackRow(single, 'debounce')
         return
       }
     }
@@ -2506,7 +2524,7 @@
     if (globalSelected !== null) return
     const row = nextRandomRow()
     // 43m-c：随机回落立即落定（官方 `SongSelect.cs:610-615`：`NextRandom()` 之后紧跟 `performDebounceSelection()`，不等 150 ms）。
-    if (row) selectRowAndReveal(row, 'now')
+    if (row) selectFallbackRow(row, 'now')
   }
 
   $effect(() => {

@@ -829,6 +829,13 @@ export class JukeboxPlayer {
     return idx >= 0 ? (this.#queue[idx] ?? null) : null
   }
 
+  /** #199：当前曲目是「已经不在库里的」那一首（电台出来时库里没有的那首、或库里刚删掉的正在播的那首，`#missing`）。选歌页进场时用它判断：这一首还在放时，
+   *  挂载时的兜底选中只选中、不换曲（玩家自己选了别的谱面才切）。没有当前曲目时为假。 */
+  get currentTrackMissing(): boolean {
+    const track = this.currentTrack
+    return track !== null && this.#missing.has(track.id)
+  }
+
   /** 当前播放元素播到的位置（毫秒）——beatSync 挂载点（`src/shell/beatSync.ts` 的
    *  `BeatSyncSource.trackTimeMs`）用它驱动跟拍相位。没有当前播放元素（还没 `play()` 过/已
    *  `stop()`）时为 0；这不是"静息态"信号本身，调用方仍要用 `currentTrack === null` 判断要不要
