@@ -2,6 +2,7 @@ import type { TranslationTable } from '../../core.ts'
 
 export default {
   'roam.title': 'ローム',
+  'roam.stage.local_status': 'ローカル',
   'roam.close': '閉じる',
   'roam.end_session': 'ロームを終了',
   'roam.retry': '再試行',

@@ -248,6 +248,22 @@ test('#170 舞台封面：每个地址最多试一次，失败的记下来按链
   assert.equal(stageCoverUrl({ setId: 8, coverUrl: 'https://assets.ppy.sh/beatmaps/8/covers/card.jpg' }, null, failed), 'https://assets.ppy.sh/beatmaps/8/covers/fullsize.jpg')
 })
 
+test('#199 本地曲库来的卡（set.local）：回退链只有本地背景，不放任何网络地址；没有本地背景时链为空（没有封面的兜底）', async () => {
+  const { stageCoverCandidates, stageCoverUrl } = await import('./roamStageModel.ts')
+  const card = { setId: 7, coverUrl: 'https://assets.ppy.sh/beatmaps/7/covers/card.jpg', local: true } as const
+  assert.deepEqual(stageCoverCandidates(card, 'blob:local-7'), ['blob:local-7'])
+  assert.deepEqual(stageCoverCandidates(card, null), [])
+  assert.deepEqual(stageCoverCandidates({ setId: 7, coverUrl: '', local: true }, null), [])
+  assert.equal(stageCoverUrl(card, 'blob:local-7', new Set(['blob:local-7'])), null)
+})
+
+test('#199 本地曲库来的卡：状态位置显示「本地」，不显示占位的 ranked', async () => {
+  const { stageStatusKey } = await import('./roamStageModel.ts')
+  assert.equal(stageStatusKey({ status: 'ranked', local: true }), 'local')
+  assert.equal(stageStatusKey({ status: 'ranked' }), 'ranked')
+  assert.equal(stageStatusKey({ status: 'loved' }), 'loved')
+})
+
 test('#170 舞台封面的本地背景：库里有这一集时优先取同一难度的背景，没有就取集里第一个有背景的难度；都没有为 null', async () => {
   const { localBackgroundPick } = await import('./roamStageModel.ts')
   const metas = [

@@ -2482,7 +2482,7 @@ test.describe('谱面列表（#31）', () => {
       return Buffer.from(zipSync({ 'audio.wav': toneWav(s.audioSeconds), 'local.osu': new TextEncoder().encode(osu), 'bg.png': buildSolidColorPng(32, 18, [40, 90, 140]) }))
     }
 
-    test('#199 @core 仅本地：卡片来自谱面库、不下载直接放整曲，换下一张也是库里的；进漫游之后没有搜索、下载、官方、中转请求（台上封面回退是已知缺口，见断言处）；回主菜单再进选歌页，那首接着放、选中的就是它', async ({ page, baseURL }) => {
+    test('#199 @core 仅本地：卡片来自谱面库、不下载直接放整曲，换下一张也是库里的；进漫游之后一个网络请求都没有（含台上封面）；回主菜单再进选歌页，那首接着放、选中的就是它', async ({ page, baseURL }) => {
       test.setTimeout(120_000)
       const errors = collectPageErrors(page)
       const origin = new URL(baseURL!).origin
@@ -2539,11 +2539,8 @@ test.describe('谱面列表（#31）', () => {
       for (const s of samples) expect(s.lanes.map((l) => [l.role, l.trackId, l.paused]), '一直是同一条音轨在响，没换、没停').toEqual([['current', atMenu[0]!.trackId, false]])
       expect(samples.at(-1)!.lanes[0]!.timeMs, '位置接着往前走，没有重头').toBeGreaterThan(atMenu[0]!.timeMs)
 
-      // 已知缺口（漫游台的封面回退链归界面那一路，`roamStageModel.ts` 的 `stageCoverCandidates`）：本地来源的卡仍会去镜像拿背景图。
-      // 它修好之后这里的过滤去掉，断言回到「一个都没有」。其余（镜像搜索、下载、官方封面与试听、中转）一个都不许有。
-      const stageCover = (url: string): boolean => /^https:[/][/]osu[.]direct[/]api[/]media[/]background[/]set[/][0-9]+$/.test(url)
-      test.info().annotations.push({ type: 'stage-cover-fallback', description: JSON.stringify(external.filter(stageCover)) })
-      expect(external.filter((u) => !stageCover(u)), '仅本地：进漫游之后除了台上封面的回退，一个网络请求都没有').toEqual([])
+      // 本地来源的卡，台上封面只用本地背景（`roamStageModel.ts` 的 `stageCoverCandidates`），镜像搜索、下载、官方封面与试听、中转、封面回退一个都不许有。
+      expect(external, '仅本地：进漫游之后一个网络请求都没有').toEqual([])
       expect({ ...counts(), fallbackCover: before.fallbackCover }).toEqual(before)
       expect(fake.strayRequests).toEqual([])
       expect(errors).toEqual([])

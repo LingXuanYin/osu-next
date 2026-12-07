@@ -206,6 +206,8 @@ export const RoamStrings = {
   /** #133：搜索走 osu! 官方（经本站中转）时的版本。`{search}` 取谱面列表的 `listing.search_official_*` 三种写法之一，`{mirrors}` 是下载会用到的镜像。 */
   stageNoticeOfficial: msg('roam.stage.notice_official', "Search: {search}, through this site's relay. Beatmaps download from {mirrors}, unofficial third-party mirrors not run by osu! or ppy that see your IP address."),
   historyReplay: msg('roam.stage.history_replay', 'Play again'),
+  /** #199：本地曲库来的卡在元信息行状态位置的标签（本地没有在线状态）。 */
+  stageLocalStatus: msg('roam.stage.local_status', 'Local'),
   modsTitle: msg('roam.stage.mods_title', 'Mods'),
   modsNote: msg('roam.stage.mods_note', 'The same mods as song select; customisation and presets live there.'),
 }
