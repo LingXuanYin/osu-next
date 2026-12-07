@@ -31,7 +31,7 @@ export interface LogoSlot {
   readonly stateTween?: { readonly ms: number; readonly easing: Easing; readonly delayMs?: number }
   /** 为真时 logo 淡出（选歌页 Mods 浮层打开，官方 `SongSelect.cs:393-400` 200 ms OutQuint）。 */
   dimmed?(): boolean
-  /** 按钮的可访问名称（主菜单「展开或收起菜单」、选歌页「开始当前选中的难度」）；缺省 `su!webo logo`。 */
+  /** 按钮的可访问名称（主菜单「展开或收起菜单」、选歌页「开始当前选中的难度」）；缺省 `osu!next logo`。 */
   readonly ariaLabel?: string
   /** 层每帧算出 logo 帧之后回调持有者（主菜单据此让按钮行里的占位跟着 logo 的当前尺寸，D308）。 */
   /** 117：`flowScale` 是 logo 此刻的悬停 × 按下缩放（官方 `SizeForFlow` 含这两层，`OsuLogo.cs:76`），占位要乘它。 */

@@ -53,7 +53,7 @@
   let shown = $state(false)
   let pointerOk = $state(false)
   let buttonDisabled = $state(true)
-  let ariaLabel = $state('su!webo logo')
+  let ariaLabel = $state('osu!next logo')
   let tabbable = $state(false)
   let ownerName = $state('')
   /** 最近一次有持有者时是不是过渡屏：过渡屏的覆盖层有自己的 `z-index`（`PlayerLoader.svelte` 的 `.player-loader`），logo 要画在它之上，见样式里的 `.over-loader`。 */
@@ -221,7 +221,7 @@
     if (pointerOk !== nextPointer) pointerOk = nextPointer
     const nextDisabled = slot === null || slot.disabled
     if (buttonDisabled !== nextDisabled) buttonDisabled = nextDisabled
-    const nextLabel = slot?.ariaLabel ?? 'su!webo logo'
+    const nextLabel = slot?.ariaLabel ?? 'osu!next logo'
     if (ariaLabel !== nextLabel) ariaLabel = nextLabel
     const nextTabbable = slot !== null && slot.input === 'click' && !slot.disabled
     if (tabbable !== nextTabbable) tabbable = nextTabbable

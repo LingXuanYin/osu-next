@@ -15,7 +15,7 @@ export default {
   'shell.toolbar.ruleset_play_some': '{ruleset}をプレイ',
   'shell.toolbar.rulesets_label': 'ゲームモード',
   'shell.toolbar.settings_tooltip': '設定',
-  'shell.toolbar.settings_tooltip_sub': 'su!weboの動作を変更する',
+  'shell.toolbar.settings_tooltip_sub': 'osu!nextの動作を変更する',
   'shell.toolbar.jukebox_tooltip': '再生中',
   'shell.toolbar.jukebox_tooltip_sub': '再生中の曲を管理する',
   'shell.toolbar.notifications_tooltip': '通知',

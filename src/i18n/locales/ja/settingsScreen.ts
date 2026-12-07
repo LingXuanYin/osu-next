@@ -4,7 +4,7 @@ export default {
   'settings.screen.title': '設定',
   'settings.screen.sections': '設定のセクション',
   'settings.screen.close': '閉じる',
-  'settings.screen.subtitle': 'su!weboの動作を変更します',
+  'settings.screen.subtitle': 'osu!nextの動作を変更します',
   'settings.screen.search_placeholder': '設定を検索',
   'settings.screen.value_disabled': '無効',
   'settings.screen.search_empty': '一致する設定がありません',

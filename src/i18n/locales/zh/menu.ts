@@ -8,7 +8,7 @@ export default {
   'menu.button.back': '返回',
   'menu.button.browse': '在线找谱',
   'menu.portrait.actions_label': '主菜单',
-  'menu.logo_label': 'su!webo logo，点击展开或收起菜单',
+  'menu.logo_label': 'osu!next logo，点击展开或收起菜单',
 
   'menu.tip.title': '提示',
   'menu.tip.separator': '：',

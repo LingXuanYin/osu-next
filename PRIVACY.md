@@ -1,9 +1,9 @@
 # Privacy Policy · 隐私政策
 
 **Effective Date / 生效日期:** 2026-12-06  
-**Project / 项目:** su!webo (`https://suwebo.anti-entropy.link/`, `https://github.com/LingXuanYin/suwebo`)
+**Project / 项目:** osu!next (`https://suwebo.anti-entropy.link/`, `https://github.com/LingXuanYin/suwebo`)
 
-su!webo is an independent, unofficial open-source browser port of osu!lazer and is **not** affiliated with or endorsed by ppy Pty Ltd.
+osu!next is an independent, unofficial open-source browser port of osu!lazer and is **not** affiliated with or endorsed by ppy Pty Ltd.
 
 ---
 
@@ -34,4 +34,4 @@ For privacy questions or deletion requests, please open an issue at:
 
 ### 中文摘要
 
-su!webo 是独立非官方开源项目，不运营自有追踪或广告服务器，不出售或共享用户个人数据。网页端数据均保存在本地浏览器（`IndexedDB` / `localStorage`）。在 Reddit（Devvit）版本中，仅使用 Reddit 官方 Devvit Redis 按用户保存设置、本地成绩、收藏与 Mod 预设（避免应用更新后清零）；搜谱/封面/试听仅以只读 `GET` 请求访问公开谱面镜像站，不向外部站点发送任何 Reddit 账号或个人信息。如需删除数据或咨询隐私问题，请在 https://github.com/LingXuanYin/suwebo/issues 提交 Issue。
+osu!next 是独立非官方开源项目，不运营自有追踪或广告服务器，不出售或共享用户个人数据。网页端数据均保存在本地浏览器（`IndexedDB` / `localStorage`）。在 Reddit（Devvit）版本中，仅使用 Reddit 官方 Devvit Redis 按用户保存设置、本地成绩、收藏与 Mod 预设（避免应用更新后清零）；搜谱/封面/试听仅以只读 `GET` 请求访问公开谱面镜像站，不向外部站点发送任何 Reddit 账号或个人信息。如需删除数据或咨询隐私问题，请在 https://github.com/LingXuanYin/suwebo/issues 提交 Issue。

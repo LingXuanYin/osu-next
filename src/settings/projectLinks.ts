@@ -1,12 +1,12 @@
 // 本项目对外的规范地址与官方部署域名，全站只在这里写（#153）。`src/` 里的本站域名只允许出现在本文件与它的单测里。
 //
 // 地址逐字取自 `LICENSE` 第 2 节的归属块（含 `https://` 与尾斜杠的有无）：界面上的可见文字与 `href` 都直接用这些常量，不改写、不缩短。
-// 86 号票的设置页两个外链（「了解 su!webo」「报告问题」）也读这里。#153 起它们不再有任何隐藏开关：任何构建、任何部署都显示。
+// 86 号票的设置页两个外链（「了解 osu!next」「报告问题」）也读这里。#153 起它们不再有任何隐藏开关：任何构建、任何部署都显示。
 
-/** su!webo 官网（LICENSE「Project Official Website」）。 */
+/** osu!next 官网（LICENSE「Project Official Website」）。 */
 export const SITE_URL = 'https://suwebo.anti-entropy.link/'
 
-/** su!webo 源码仓（LICENSE「Project Repository」）。设置页「了解 su!webo」的去处。 */
+/** osu!next 源码仓（LICENSE「Project Repository」）。设置页「了解 osu!next」的去处。 */
 export const PROJECT_URL = 'https://github.com/LingXuanYin/suwebo'
 
 /** 「报告问题」的去处：本项目仓库的 issue 列表（#76）。 */

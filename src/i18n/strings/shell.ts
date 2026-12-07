@@ -28,7 +28,7 @@ export const ShellStrings = {
   toolbarRulesetPlaySome: msg('shell.toolbar.ruleset_play_some', 'play some {ruleset}'),
   toolbarRulesetsLabel: msg('shell.toolbar.rulesets_label', 'Game mode'),
   toolbarSettingsTooltip: msg('shell.toolbar.settings_tooltip', 'settings'),
-  toolbarSettingsTooltipSub: msg('shell.toolbar.settings_tooltip_sub', 'change the way su!webo behaves'),
+  toolbarSettingsTooltipSub: msg('shell.toolbar.settings_tooltip_sub', 'change the way osu!next behaves'),
   toolbarJukeboxTooltip: msg('shell.toolbar.jukebox_tooltip', 'now playing'),
   toolbarJukeboxTooltipSub: msg('shell.toolbar.jukebox_tooltip_sub', 'manage the currently playing track'),
   toolbarNotificationsTooltip: msg('shell.toolbar.notifications_tooltip', 'notifications'),

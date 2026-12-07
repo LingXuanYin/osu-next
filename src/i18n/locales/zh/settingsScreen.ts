@@ -4,7 +4,7 @@ export default {
   'settings.screen.title': '设置',
   'settings.screen.sections': '设置分区',
   'settings.screen.close': '关闭',
-  'settings.screen.subtitle': '调整 su!webo 的行为方式',
+  'settings.screen.subtitle': '调整 osu!next 的行为方式',
   'settings.screen.search_placeholder': '搜索设置',
   'settings.screen.value_disabled': '已禁用',
   'settings.screen.search_empty': '没有匹配的设置',

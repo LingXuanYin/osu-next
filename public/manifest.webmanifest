@@ -1,6 +1,6 @@
 {
-  "name": "su!webo",
-  "short_name": "su!webo",
+  "name": "osu!next",
+  "short_name": "osu!next",
   "description": "Unofficial browser port of osu!lazer: all four rulesets, local beatmaps, no account.",
   "id": "./",
   "start_url": "./",
