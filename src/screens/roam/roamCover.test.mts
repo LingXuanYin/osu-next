@@ -94,22 +94,27 @@ test('回退链走到头：停在模糊的小图上，只报一次', () => {
 })
 
 test('本地背景还在库里取：不算失败，不铺底层；取到之后直接加载本地图', () => {
-  const pending = syncStageCover(INITIAL_STAGE_COVER, inputs('1:10', stageCoverBase(CARD_A, 'pending'), null, true))
+  const pending = syncStageCover(INITIAL_STAGE_COVER, inputs('1:10', stageCoverBase({ coverUrl: CARD_A }, 'pending'), null, true))
   assert.equal(pending.phase, 'loading')
   assert.deepEqual(stageCoverView(pending), { base: null, full: null, fullVisible: false })
   assert.equal(coverExhausted(INITIAL_STAGE_COVER, pending), false)
-  const local = syncStageCover(pending, inputs('1:10', stageCoverBase(CARD_A, 'blob:x'), 'blob:x'))
+  const local = syncStageCover(pending, inputs('1:10', stageCoverBase({ coverUrl: CARD_A }, 'blob:x'), 'blob:x'))
   assert.deepEqual(stageCoverView(local), { base: null, full: 'blob:x', fullVisible: false })
   // 库里其实没有背景：回到网络回退链，底层改铺小图。
-  const none = syncStageCover(pending, inputs('1:10', stageCoverBase(CARD_A, null), FULL_A))
+  const none = syncStageCover(pending, inputs('1:10', stageCoverBase({ coverUrl: CARD_A }, null), FULL_A))
   assert.deepEqual(stageCoverView(none), { base: CARD_A, full: FULL_A, fullVisible: false })
 })
 
 test('底层地址：空串当没有；本地图在场或还在取时不铺', () => {
-  assert.equal(stageCoverBase(CARD_A, null), CARD_A)
-  assert.equal(stageCoverBase('', null), null)
-  assert.equal(stageCoverBase(CARD_A, 'pending'), null)
-  assert.equal(stageCoverBase(CARD_A, 'blob:x'), null)
+  assert.equal(stageCoverBase({ coverUrl: CARD_A }, null), CARD_A)
+  assert.equal(stageCoverBase({ coverUrl: '' }, null), null)
+  assert.equal(stageCoverBase({ coverUrl: CARD_A }, 'pending'), null)
+  assert.equal(stageCoverBase({ coverUrl: CARD_A }, 'blob:x'), null)
+})
+
+test('本地曲库来的卡（set.local）：底层不铺网络小图，地址非空也不铺', () => {
+  assert.equal(stageCoverBase({ coverUrl: CARD_A, local: true }, null), null)
+  assert.equal(stageCoverBase({ coverUrl: '', local: true }, null), null)
 })
 
 test('底层小图失败：不再画底层；别的地址的失败不算', () => {

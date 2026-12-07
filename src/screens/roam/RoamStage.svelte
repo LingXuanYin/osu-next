@@ -83,7 +83,9 @@
     roamSaveStateOf,
     stageCardsOf,
     localBackgroundPick,
+    stageCoverCandidates,
     stageCoverUrl,
+    stageStatusKey,
     starRowOf,
     tripLogOf,
     tripSummaryOf,
@@ -490,7 +492,8 @@
     }
     return t(RoamStrings.stageNotice, { mirrors: labels((m) => uses(browse, m) || uses(currentDownloadMirrorSetting(), m)) })
   })
-  const STATUS_TEXT: Record<ListingStatus, () => string> = {
+  const STATUS_TEXT: Record<ListingStatus | 'local', () => string> = {
+    local: () => t(RoamStrings.stageLocalStatus),
     ranked: () => t(ListingStrings.statusRanked),
     approved: () => t(ListingStrings.statusRanked),
     qualified: () => t(ListingStrings.statusQualified),
@@ -577,7 +580,7 @@
   /** 这张卡自己的本地背景：`pending` 还在取，`null` 没有，字符串是 blob 地址。 */
   const localForCard = $derived(card === null || localCover === null ? null : localCover === 'pending' ? 'pending' : localCover.setId === card.set.setId ? localCover.url : null)
   const coverUrl = $derived(
-    card === null || localForCard === 'pending' ? null : stageCoverUrl({ setId: card.set.setId, coverUrl: card.set.coverUrl }, localForCard, failedCovers),
+    card === null || localForCard === 'pending' ? null : stageCoverUrl(card.set, localForCard, failedCovers),
   )
 
   // #199 渐进加载（`roamCover.ts`）：先铺模糊的小图（卡片封面 `covers/card.jpg`），大图透明地挂着加载，`load` 与 `decode()` 都完成才淡入；
@@ -588,14 +591,15 @@
     const c = card
     const next: StageCoverInputs = {
       key: c === null ? null : `${c.set.setId}:${c.diff.beatmapId}`,
-      base: c === null ? null : stageCoverBase(c.set.coverUrl, localForCard),
+      base: c === null ? null : stageCoverBase(c.set, localForCard),
       full: coverUrl,
       localPending: localForCard === 'pending',
     }
     untrack(() => {
       const synced = syncStageCover(cover, next)
       if (synced === cover) return
-      if (coverExhausted(cover, synced)) console.error('[roam] every stage cover failed to load; staying on the blurred card cover', { setId: c?.set.setId, tried: [...failedCovers].filter((u) => u.includes(`/${c?.set.setId}`)) })
+      // 本地曲库来的卡没有本地背景时链本来就是空的（#199，没有封面的兜底），不算失败。
+      if (coverExhausted(cover, synced) && c !== null && stageCoverCandidates(c.set, localForCard === 'pending' ? null : localForCard).length > 0) console.error('[roam] every stage cover failed to load; staying on the blurred card cover', { setId: c?.set.setId, tried: [...failedCovers].filter((u) => u.includes(`/${c?.set.setId}`)) })
       cover = synced
     })
   })
@@ -874,7 +878,7 @@
             <span class="rs-artist">{artistOf(card)}</span>
             <span class="rs-dot" aria-hidden="true">·</span>
             <span>{t(RoamStrings.mappedBy, { creator: card.set.creator })}</span>
-            {#if card.set.year !== null}<span class="rs-dot" aria-hidden="true">·</span><span>{card.set.year} {STATUS_TEXT[card.set.status]()}</span>{:else}<span class="rs-dot" aria-hidden="true">·</span><span>{STATUS_TEXT[card.set.status]()}</span>{/if}
+            {#if card.set.year !== null}<span class="rs-dot" aria-hidden="true">·</span><span>{card.set.year} {STATUS_TEXT[stageStatusKey(card.set)]()}</span>{:else}<span class="rs-dot" aria-hidden="true">·</span><span>{STATUS_TEXT[stageStatusKey(card.set)]()}</span>{/if}
           </p>
           <div class="rs-primary-metrics">
             <span class="rs-star" style:background={starColour(card.diff.stars)} style:color={starText(card.diff.stars)} data-testid="roam-stars"><span class="rs-star-text">★ {formatStarRating(card.diff.stars)}</span></span>

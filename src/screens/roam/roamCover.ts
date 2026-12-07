@@ -33,10 +33,13 @@ export const INITIAL_STAGE_COVER: StageCoverState = { key: null, base: null, bas
 
 const phaseOfFull = (full: string | null, localPending: boolean): StageCoverPhase => (full !== null || localPending ? 'loading' : 'exhausted')
 
-/** 底层用哪张：卡片上的封面地址（空串当没有）；本地背景在场或还在取时不铺。 */
-export function stageCoverBase(coverUrl: string, local: 'pending' | string | null): string | null {
-  if (local !== null) return null
-  return coverUrl === '' ? null : coverUrl
+/**
+ * 底层用哪张：卡片上的封面地址（空串当没有）；本地背景在场或还在取时不铺。
+ * 本地曲库来的卡（`local`）一律不铺：「仅本地」不发任何网络请求，底层小图也是网络地址。
+ */
+export function stageCoverBase(card: { readonly coverUrl: string; readonly local?: true }, local: 'pending' | string | null): string | null {
+  if (card.local === true || local !== null) return null
+  return card.coverUrl === '' ? null : card.coverUrl
 }
 
 /** 输入变了：换卡从头来；同一张卡上回退链换了地址，重新加载大图（底层照旧）；只有底层地址变了就换底层。什么都没变时原样返回（同一个对象）。 */

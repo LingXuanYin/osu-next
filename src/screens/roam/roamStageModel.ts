@@ -5,6 +5,7 @@
 import type { RulesetId } from '../../beatmap/types.ts'
 import { lnRatio } from '../../roam/filter.ts'
 import { isHandEndedRun, type RoamHistoryEntry } from '../../roam/history.ts'
+import type { ListingStatus } from '../../mirror/types.ts'
 import type { RoamCard, RoamFilters } from '../../roam/types.ts'
 import { fallbackCoverUrl, nextUntriedUrl } from '../../mirror/adapters.ts'
 
@@ -242,6 +243,21 @@ export function starsOfSliderRange(range: { lower: number; upper: number }): rea
 }
 
 // ---- 封面：舞台铺满全屏，取能拿到的最大的图 ------------------------------------------------------------------------------
+/** 封面回退链要读的卡片字段。`local` 是 #199 本地曲库来源给的标记（`RoamSet.local`）。 */
+export interface StageCoverCard {
+  readonly setId: number
+  readonly coverUrl: string
+  readonly local?: true
+}
+
+/**
+ * #199：卡片元信息行里状态位置显示什么。本地曲库来的卡没有在线状态（`status` 只是占位的 `ranked`），显示「本地」：
+ * 「在线 + 本地」混排时，玩家要能看出这首不用下载、直接能玩。
+ */
+export function stageStatusKey(set: { readonly status: ListingStatus; readonly local?: true }): ListingStatus | 'local' {
+  return set.local === true ? 'local' : set.status
+}
+
 const OFFICIAL_CARD_COVER = /\/covers\/card(@2x)?\.jpg(\?.*)?$/
 
 /**
@@ -251,10 +267,12 @@ const OFFICIAL_CARD_COVER = /\/covers\/card(@2x)?\.jpg(\?.*)?$/
  *   3. 官方 `covers/cover@2x.jpg`（1800 × 500 的横幅）；
  *   4. #122 的镜像背景图（`fallbackCoverUrl`，按集合号拼）。
  * 卡片上的地址不是官方 `card` 形状时原样排在镜像背景图之前；空串跳过。失败的地址由调用方记下，`stageCoverUrl` 不再给（每个地址最多一次请求）。
+ * #199：本地曲库来的卡（`local`）只有第 1 项：「仅本地」不发任何网络请求；没有本地背景时链为空，舞台走没有封面的兜底（石墨底）。
  */
-export function stageCoverCandidates(card: { readonly setId: number; readonly coverUrl: string }, localUrl: string | null): string[] {
+export function stageCoverCandidates(card: StageCoverCard, localUrl: string | null): string[] {
   const urls: string[] = []
   if (localUrl !== null && localUrl !== '') urls.push(localUrl)
+  if (card.local === true) return urls
   if (OFFICIAL_CARD_COVER.test(card.coverUrl)) {
     urls.push(card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/fullsize.jpg$2'), card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/cover@2x.jpg$2'))
   } else if (card.coverUrl !== '') {
@@ -265,7 +283,7 @@ export function stageCoverCandidates(card: { readonly setId: number; readonly co
 }
 
 /** #170：舞台此刻该显示的封面地址（回退链里第一个还没失败过的，`nextUntriedUrl`）；全失败为 `null`，只剩石墨底。失败按地址记，地址里有集合号，换卡不用清、换回来也不重试。 */
-export function stageCoverUrl(card: { readonly setId: number; readonly coverUrl: string }, localUrl: string | null, failed: ReadonlySet<string>): string | null {
+export function stageCoverUrl(card: StageCoverCard, localUrl: string | null, failed: ReadonlySet<string>): string | null {
   return nextUntriedUrl(stageCoverCandidates(card, localUrl), failed)
 }
 

@@ -2,6 +2,7 @@ import type { TranslationTable } from '../../core.ts'
 
 export default {
   'roam.title': '탐방',
+  'roam.stage.local_status': '로컬',
   'roam.close': '닫기',
   'roam.end_session': '탐방 끝내기',
   'roam.retry': '다시 시도',
