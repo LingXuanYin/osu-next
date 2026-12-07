@@ -702,6 +702,7 @@
     class:is-error={item.kind === 'error'}
     class:is-progress={item.kind === 'progress'}
     class:is-info={item.kind === 'info'}
+    class:is-agent={item.accent === 'agent'}
     class:is-ongoing={ongoing}
     class:is-cancelled={cancelled}
     class:is-actionable={actionable}
@@ -721,7 +722,7 @@
          info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
     <span class="state-cell" data-testid="notification-state" aria-hidden="true">
       {#if item.kind !== 'progress'}
-        <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : 'info-circle'} /></span>
+        <span class="state-icon"><Icon name={item.kind === 'error' ? 'bomb' : item.accent === 'agent' ? 'asterisk' : 'info-circle'} /></span>
       {:else if ongoing}
         <LoadingSpinner size="calc(var(--s1) * 22)" label={t(ShellStrings.notificationImporting)} />
       {:else}
@@ -937,6 +938,16 @@
 
   .is-error {
     border-color: var(--judgement-miss);
+  }
+
+  /* 渠道的「Agent 写好的谱面」通知（`accent: 'agent'`）：琥珀边框与琥珀图标区，区别于普通导入的灰底 info 卡。 */
+  .is-agent {
+    border-color: var(--warning);
+  }
+
+  .is-agent .state-cell {
+    color: var(--surface-1);
+    background: linear-gradient(to bottom, var(--warning-strong), var(--warning));
   }
 
   /* 图标区（官方 `IconContent`，宽 40，`Notification.cs:170-174`；38h 起进度卡有，49u 起 info / error 卡也有）。贴着卡片左边铺满整个高度（卡片的 `overflow: hidden` 让它的直角跟着圆角走）。

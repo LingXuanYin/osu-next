@@ -60,6 +60,7 @@
     saveRoamSetToLibrary,
     type AppRoam,
   } from '../../roam/appRoam.ts'
+  import { nowPlayingActions } from '../../channel/hooks.ts'
   import { applyRoamCacheLimit, currentRoamCacheLimit, roamCache } from '../../roam/appRoamCache.ts'
   import { enterRoam, noteRoamStartPress, roamRadio, roamStageHidden } from '../../roam/appRadio.ts'
   import { radioTrackId } from '../../roam/radio.ts'
@@ -905,6 +906,18 @@
               {saveState === 'saving' ? t(RoamStrings.saving) : t(RoamStrings.saveToLibrary)}
             </button>
           {/if}
+          <!-- 渠道扩展点（src/channel/hooks.ts）：只有渠道注册了动作才出现；这一集已在曲库或缓存里（这一行可见）时才能用。 -->
+          {#if saveState !== 'none' && card !== null}
+            {#each $nowPlayingActions as action (action.id)}
+              <button type="button" class="rs-save rs-channel-action" data-testid={`roam-${action.id}`} onclick={async (e) => {
+                  releasePointerFocus(e)
+                  const target = card
+                  if (target === null) return
+                  const setId = await setIdForOnline(target.set.setId)
+                  if (setId !== null) action.run({ setId, title: titleOf(target) })
+                }}>{action.label}</button>
+            {/each}
+          {/if}
       </div>
     {:else}
       <div class="rs-state" data-testid="roam-{listState}">
@@ -1479,6 +1492,14 @@
   .rs-save:disabled {
     color: var(--text-secondary);
     cursor: default;
+  }
+
+  .rs-channel-action {
+    margin-left: calc(var(--ss-u) * 20);
+  }
+
+  .rs-channel-action:hover:not(:disabled) {
+    border-bottom-color: var(--warning);
   }
 
   .rs-save.is-done {

@@ -36,6 +36,8 @@ export interface NotificationItem {
   /** `progress` 通知的取消态外观（官方 `ProgressNotificationState.Cancelled`，`ProgressNotification.cs:133-155`）。
    *  请求取消被接受后即为真（导入可能还在收尾，此时卡片已不算进行中）；结束为零成功的取消或全部失败时仍为真。 */
   readonly cancelled?: boolean
+  /** 渠道的特殊外观（`src/channel/`）：`'agent'` = Agent 写好的谱面已导入，托盘里用琥珀强调色与星形图标，一眼区别于普通导入。 */
+  readonly accent?: 'agent'
 }
 
 /** 左键点击一张通知时执行的动作，对应官方 `Notification.Activated`（`Notification.cs:52-55`）。
@@ -46,6 +48,8 @@ export interface PushOptions {
   id?: string
   autoDismissMs?: number | null
   onActivate?: ActivationAction
+  /** 见 `NotificationItem.accent`；只对 `pushInfo` 有效。 */
+  accent?: 'agent'
 }
 
 type Listener = (items: readonly NotificationItem[]) => void
@@ -563,7 +567,7 @@ export function pushInfo(message: string, options: PushOptions = {}): string {
   const ms = options.autoDismissMs === undefined ? DEFAULT_AUTO_DISMISS_MS : options.autoDismissMs
   post(() => {
     sounds.popIn('info')
-    items.set(id, { id, kind: 'info', message })
+    items.set(id, options.accent ? { id, kind: 'info', message, accent: options.accent } : { id, kind: 'info', message })
     placeNew(id)
     setActivationAction(id, options.onActivate)
     emit()

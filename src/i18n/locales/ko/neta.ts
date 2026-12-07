@@ -1,0 +1,26 @@
+import type { TranslationTable } from '../../core.ts'
+
+export default {
+  'neta.import.read_failed': '월드에서 {name} 파일을 읽지 못했습니다',
+  'neta.import.read_access_reason': '이 월드의 비트맵 파일을 읽어 로컬 비트맵 라이브러리로 가져옵니다(읽기 전용, 아무것도 업로드하지 않음).',
+  'neta.agent.imported': 'Agent 채보가 준비되었습니다: {title}',
+  'neta.agent.imported_open': '클릭해서 열기',
+  'neta.agent.working': 'Agent가 {title} 채보를 만드는 중입니다. 클릭하면 대화를 볼 수 있습니다.',
+  'neta.agent.working_background': 'Agent가 이 월드의 대화에서 {title} 채보를 만드는 중입니다. 완성되면 여기로 가져옵니다.',
+  'neta.agent.uploading': '{name}({size} MB)을(를) 월드에 넣는 중…',
+  'neta.agent.no_chart': '{title}의 Agent 대화가 새 채보 없이 끝났습니다. 이유는 이 월드의 대화에서 확인할 수 있습니다.',
+  'neta.agent.start_failed': '{title}의 Agent를 시작하지 못했습니다',
+  'neta.agent.no_audio': '이 비트맵에는 Agent에게 보낼 오디오가 없습니다',
+  'neta.agent.authorize_reason': '오디오를 이 월드에 넣고 osu-chart-maker로 채보를 만드는 Agent 대화를 시작한 뒤(Cohub 크레딧 사용), 완성된 채보를 가져옵니다.',
+  'neta.agent.rewrite_action': 'Agent에게 채보 다시 만들기',
+  'neta.dialog.title_new': 'Agent에게 이 곡의 채보를 맡길까요?',
+  'neta.dialog.title_rewrite': 'Agent에게 이 채보를 다시 만들게 할까요?',
+  'neta.dialog.body': '오디오를 이 월드에 넣고 Agent 대화가 채보를 만듭니다. 몇 분 걸리며 Cohub 크레딧을 사용합니다. 완성되면 여기로 가져옵니다.',
+  'neta.dialog.difficulty': '난이도',
+  'neta.dialog.instruction': 'Agent에게 전할 말 (선택)',
+  'neta.dialog.instruction_hint_new': '예: 보컬을 따라가고, 후렴에는 점프를 더',
+  'neta.dialog.instruction_hint_rewrite': '예: 인트로가 너무 빽빽해요, 슬라이더는 피아노를 따라가게',
+  'neta.dialog.submit': 'Agent에게 맡기기',
+  'neta.dialog.submit_rewrite': 'Agent에게 다시 맡기기',
+  'neta.dialog.cancel': '취소',
+} satisfies TranslationTable

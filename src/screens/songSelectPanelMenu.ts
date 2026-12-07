@@ -31,6 +31,7 @@
 import { t } from '../i18n/index.ts'
 import { SongSelectStrings } from '../i18n/strings/songSelect.ts'
 import type { ContextMenuEntry } from '../shell/contextMenuLayout.ts'
+import { extraDifficultyMenuEntries } from '../channel/hooks.ts'
 
 /** 菜单项的文字（33 段 B：getter，每次读都按当前语言；官方英文值见 `SongSelectStrings` 的条目注释）。 */
 export const PANEL_MENU_LABELS = {
@@ -121,5 +122,6 @@ export function difficultyPanelMenuEntries(input: DifficultyPanelMenuInput): Con
     { kind: 'item', id: 'clear-scores', label: PANEL_MENU_LABELS.clearScores, tone: 'destructive' },
   ]
   if (input.canHide) entries.push({ kind: 'item', id: 'hide', label: PANEL_MENU_LABELS.hide, tone: 'standard' })
+  entries.push(...extraDifficultyMenuEntries()) // 渠道扩展点（src/channel/hooks.ts）；没有渠道时为空
   return entries
 }

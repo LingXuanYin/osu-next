@@ -13,6 +13,7 @@
   import Icon from './Icon.svelte'
   import Marquee from './Marquee.svelte'
   import { jukebox, type JukeboxSnapshot } from './jukebox.ts'
+  import { nowPlayingActions } from '../channel/hooks.ts'
   // 44 段 E：官方 `NowPlayingOverlay` 是 `OsuFocusedOverlayContainer`——浮层基类在可见状态变化时播缺省的弹出 / 收起样本，声像 `SFX_STEREO_STRENGTH × 0.75`
   // （`NowPlayingOverlay.cs:62`，`OsuFocusedOverlayContainer.cs:46-51,138-151`）；传送带上的按钮是 `MusicIconButton : IconButton : OsuAnimatedButton`，缺省悬停加点击、样本集 button
   // （`NowPlayingOverlay.cs:436`、`OsuAnimatedButton.cs:51`），禁用时悬停不响、点击响禁用样本。弹出 / 收起样本跟着 `open` 变化播（118 起浮层有收起动画，卸载晚于收起）。
@@ -586,6 +587,10 @@
               {t(ShellStrings.jukeboxNext)}
             </button>
           </div>
+          <!-- 渠道扩展点（src/channel/hooks.ts）：只有渠道注册了动作才出现，在列表钮左边。 -->
+          {#each $nowPlayingActions as action (action.id)}
+            <button type="button" class="channel-action" onclick={() => currentTrack && action.run({ setId: currentTrack.id, title: currentTrack.title })} disabled={!currentTrack} aria-label={action.label} title={action.label} data-testid={`jukebox-${action.id}`}><Icon name="asterisk" /></button>
+          {/each}
           <!-- 官方列表钮在右侧 27.5 处（`:195-202`）；开着时变黄（`:261`）。 -->
           <button
             type="button"
@@ -870,6 +875,11 @@
   }
 
   /* 列表钮在右侧，与随机钮左右对称；开着时变黄，200 ms OutQuint（`NowPlayingOverlay.cs:261`，缓动取 `--ease-out-quint`）。 */
+  .transport .channel-action {
+    position: absolute;
+    right: calc(var(--s1) * 48);
+  }
+
   .transport .playlist-toggle {
     position: absolute;
     right: calc(var(--s1) * 10);

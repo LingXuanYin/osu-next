@@ -1,0 +1,26 @@
+import type { TranslationTable } from '../../core.ts'
+
+export default {
+  'neta.import.read_failed': '读取 {name} 失败',
+  'neta.import.read_access_reason': '读取这个世界里的谱面文件，导入到本地谱面库（只读，不上传任何东西）。',
+  'neta.agent.imported': 'Agent 写的谱面已导入：{title}',
+  'neta.agent.imported_open': '点击打开',
+  'neta.agent.working': 'Agent 正在给 {title} 写谱，点击查看对话。',
+  'neta.agent.working_background': 'Agent 正在这个世界的一轮对话里给 {title} 写谱，写好后自动导入到这里。',
+  'neta.agent.uploading': '正在把 {name}（{size} MB）放进世界…',
+  'neta.agent.no_chart': '{title} 的 Agent 对话结束了，但没有写出新谱面，原因见这个世界里的那轮对话。',
+  'neta.agent.start_failed': '没能让 Agent 开始写 {title}',
+  'neta.agent.no_audio': '这张谱面里没有可以交给 Agent 的音频',
+  'neta.agent.authorize_reason': '把音频放进这个世界，开一轮 Agent 对话用 osu-chart-maker 写谱（会消耗你的 Cohub 额度），写好后导入游戏。',
+  'neta.agent.rewrite_action': '让 Agent 重写谱面',
+  'neta.dialog.title_new': '让 Agent 给这首歌写谱？',
+  'neta.dialog.title_rewrite': '让 Agent 重写这张谱面？',
+  'neta.dialog.body': '音频会放进这个世界，由一轮 Agent 对话写谱。大约要几分钟，会消耗你的 Cohub 额度；写好后自动导入到这里。',
+  'neta.dialog.difficulty': '难度',
+  'neta.dialog.instruction': '想对 Agent 说的（可不填）',
+  'neta.dialog.instruction_hint_new': '例如：跟着人声走，副歌多一点跳',
+  'neta.dialog.instruction_hint_rewrite': '例如：前奏太密了，滑条跟着钢琴走',
+  'neta.dialog.submit': '让 Agent 写谱',
+  'neta.dialog.submit_rewrite': '让 Agent 重写',
+  'neta.dialog.cancel': '取消',
+} satisfies TranslationTable

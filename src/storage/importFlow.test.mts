@@ -611,3 +611,15 @@ test('#87 importPickedFiles 带来源：漫游下载的导入在 report 上标 o
     ['roam', 'user'],
   )
 })
+
+test('importDroppedFiles quietSuccess：全部成功时收起进度卡、不出完成卡（渠道自己出通知）；有失败时照常报', async () => {
+  const { store, flow, reports } = setup()
+  await flow.importDroppedFiles([fakeFile('a.osz', oszBytes('A'))], { quietSuccess: true })
+  assert.equal((await store.meta.values()).length, 1)
+  assert.equal(reports[0].outcomes[0].kind, 'imported')
+  await settle()
+  assert.deepEqual(getAll(), [])
+  await flow.importDroppedFiles([fakeFile('broken.osz', encoder.encode('this is not a zip'))], { quietSuccess: true })
+  await settle()
+  assert.ok(getAll().length > 0, 'a failed quiet import still shows its cards')
+})

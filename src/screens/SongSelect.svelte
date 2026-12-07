@@ -374,6 +374,7 @@
   import { localRankIndex, localRankKey } from '../scores/localRank.ts'
   import { scoreRankName } from './resultsRank.ts'
   import { difficultyPanelMenuEntries, groupPanelMenuEntries, setPanelMenuEntries } from './songSelectPanelMenu.ts'
+  import { extraPickerAccept, runDifficultyAction } from '../channel/hooks.ts'
   import type { ContextMenuEntry } from '../shell/contextMenuLayout.ts'
   import { enterScope, exitScope, setSpreadEnabled, standaloneSpreadEnabled, type ScopeState } from './songSelectScope.ts'
   import SkinLayoutLayer from './hud/SkinLayoutLayer.svelte'
@@ -3125,6 +3126,7 @@
     else if (id === 'mark-played' || id === 'mark-not-played') handleTogglePlayed(row).catch(ignoreReportedStorageFailure)
     else if (id === 'clear-scores') requestClearScores(row)
     else if (id === 'hide') handleHideRow(row).catch(ignoreReportedStorageFailure)
+    else runDifficultyAction(id, { setId: row.set.id, difficultyFilename: row.diff.difficultyFilename }) // 渠道扩展点（src/channel/hooks.ts）
   }
 
   /** 官方 `BeatmapClearScoresDialog(beatmap)`：清的是这个难度的全部本地成绩（不看当前选中的 mods 过滤），走既有的清空确认框（按住确认）。
@@ -5315,7 +5317,7 @@
   <!-- 官方选歌页没有页面标题元素；标题保留给读屏与 `tests/smoke.spec.ts`，视觉上隐藏。 -->
   <h1 class="ss-visually-hidden">{t(SongSelectStrings.pageTitle)}</h1>
 
-  <input id="song-select-osz-input" class="ss-visually-hidden" type="file" accept=".osz" multiple aria-label={t(SongSelectStrings.importOszAria)} data-testid="osz-file-input" bind:this={fileInput} onchange={(e) => handleFiles(e).catch(ignoreReportedStorageFailure)} />
+  <input id="song-select-osz-input" class="ss-visually-hidden" type="file" accept={['.osz', ...extraPickerAccept()].join(',')} multiple aria-label={t(SongSelectStrings.importOszAria)} data-testid="osz-file-input" bind:this={fileInput} onchange={(e) => handleFiles(e).catch(ignoreReportedStorageFailure)} />
   <input id="song-select-osz-directory-input" class="ss-visually-hidden" type="file" webkitdirectory aria-label={t(SongSelectStrings.importFolderAria)} data-testid="osz-directory-input" bind:this={directoryInput} onchange={(e) => handleFiles(e, 'directory').catch(ignoreReportedStorageFailure)} />
 
   {#if footerPanel || exiting.mods || exiting.options}

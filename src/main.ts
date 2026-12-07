@@ -124,6 +124,10 @@ void Promise.all([settingsLoaded, rendererReady, discordReady])
     mount(App, { target: document.getElementById('app')! })
     // Neta Studio / Cohub App（`channel/neta.ts`）：把世界里打开、拖入或由 agent 调用的谱面包交给导入流程；只在 Cohub 的 App 主机上加载 SDK。
     if (isCohubApp()) void import('./channel/neta.ts').then((m) => m.startNetaChannel()).catch((err: unknown) => console.error('[neta] channel setup failed:', err))
+    if (__OW_TEST_HOOKS__) {
+      ;(window as unknown as { __owNetaPreview?: (what: string) => Promise<void> }).__owNetaPreview = (what) =>
+        import('./channel/netaPreview.ts').then((m) => m.netaPreview(what as import('./channel/netaPreview.ts').NetaPreview))
+    }
     // 260：应用挂上之后再过几帧卸掉预编副本，走完才记下本构建（`boot/bootPrecompile.ts`）。
     void bootPrecompile.then((p) => p?.release())
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。

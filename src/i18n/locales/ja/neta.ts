@@ -1,0 +1,26 @@
+import type { TranslationTable } from '../../core.ts'
+
+export default {
+  'neta.import.read_failed': 'ワールドから {name} を読み込めませんでした',
+  'neta.import.read_access_reason': 'このワールドの譜面ファイルを読み込み、ローカルの譜面ライブラリにインポートします（読み取りのみ、何もアップロードしません）。',
+  'neta.agent.imported': 'Agent の譜面ができました：{title}',
+  'neta.agent.imported_open': 'クリックで開く',
+  'neta.agent.working': 'Agent が {title} の譜面を作っています。クリックでチャットを表示。',
+  'neta.agent.working_background': 'Agent がこのワールドのチャットで {title} の譜面を作っています。完成するとここにインポートされます。',
+  'neta.agent.uploading': '{name}（{size} MB）をワールドに置いています…',
+  'neta.agent.no_chart': '{title} の Agent チャットは新しい譜面なしで終了しました。理由はこのワールドのチャットで確認できます。',
+  'neta.agent.start_failed': '{title} の Agent を開始できませんでした',
+  'neta.agent.no_audio': 'このビートマップには Agent に渡せる音声がありません',
+  'neta.agent.authorize_reason': '音声をこのワールドに置き、osu-chart-maker で譜面を作る Agent チャットを開始し（Cohub のクレジットを使います）、完成した譜面をインポートします。',
+  'neta.agent.rewrite_action': 'Agent に譜面を作り直してもらう',
+  'neta.dialog.title_new': 'Agent にこの曲の譜面を作ってもらいますか？',
+  'neta.dialog.title_rewrite': 'Agent にこの譜面を作り直してもらいますか？',
+  'neta.dialog.body': '音声をこのワールドに置き、Agent チャットが譜面を作ります。数分かかり、Cohub のクレジットを使います。完成するとここにインポートされます。',
+  'neta.dialog.difficulty': '難易度',
+  'neta.dialog.instruction': 'Agent への要望（任意）',
+  'neta.dialog.instruction_hint_new': '例：ボーカルに合わせて、サビはジャンプ多め',
+  'neta.dialog.instruction_hint_rewrite': '例：イントロが密すぎる、スライダーはピアノに合わせて',
+  'neta.dialog.submit': 'Agent に作ってもらう',
+  'neta.dialog.submit_rewrite': 'Agent に作り直してもらう',
+  'neta.dialog.cancel': 'キャンセル',
+} satisfies TranslationTable

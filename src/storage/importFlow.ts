@@ -26,8 +26,9 @@ import type { ImportGate } from './importGate.ts'
 import { classifyImportName, packFolderSet, planDirectoryImport } from './importSources.ts'
 import { firstImportedSetId, summarizeImport } from './importSummary.ts'
 import { isStorageFailure } from './storageFailure.ts'
+import { claimUnhandledFiles } from '../channel/hooks.ts'
 import type { StarRatingCalculator } from '../beatmap/osz.ts'
-import { completeProgress, endCancelledProgress, isOngoingProgress, pushError, pushInfo, pushProgress, type NotificationItem } from '../shell/notifications.ts'
+import { completeProgress, dismiss, endCancelledProgress, isOngoingProgress, pushError, pushInfo, pushProgress, type NotificationItem } from '../shell/notifications.ts'
 import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
 import { t } from '../i18n/index.ts'
 import { StorageStrings } from '../i18n/strings/storage.ts'
@@ -58,7 +59,8 @@ export interface ImportFlow {
   /** 选歌页的文件输入：选中的全部文件都交给导入本体，不看扩展名。 */
   importPickedFiles(files: readonly ImportSourceFile[], options?: { readonly origin?: ImportOrigin }): Promise<void>
   /** 窗口级拖放：谱面归档（.osz、.olz）与皮肤包（.osk）各成一批；其余静默忽略，一个目标都没有就什么也不发生。 */
-  importDroppedFiles(files: readonly ImportSourceFile[]): Promise<void>
+  /** `quietSuccess`：谱面批全部成功时只收起进度卡、不出完成卡（调用方自己出通知，如渠道的「Agent 写的谱面已导入」）；有失败、取消时照常。 */
+  importDroppedFiles(files: readonly ImportSourceFile[], options?: { readonly quietSuccess?: boolean }): Promise<void>
   /** 目录选择（`webkitdirectory` 给的文件列表，带相对路径）：规划见 `planDirectoryImport`（顶层的皮肤包也导入）；什么都没找到时给一句提示。 */
   importDirectory(files: readonly ImportSourceFile[]): Promise<void>
   /** 订阅每一批的结果；返回退订函数。 */
@@ -162,7 +164,7 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
     }
   }
 
-  function run(items: readonly ImportItem[], origin: ImportOrigin = 'user'): Promise<void> {
+  function run(items: readonly ImportItem[], origin: ImportOrigin = 'user', quietSuccess = false): Promise<void> {
     const total = items.length
     return queued(total, 'beatmap', async ({ notificationId, signal, reportCompleted }) => {
       const outcomes: ImportOutcome[] = []
@@ -202,7 +204,9 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
       const importError =
         badFileCount > 0 ? t(badFileCount === 1 ? StorageStrings.badFilesOne : StorageStrings.badFilesOther, { count: badFileCount }) : null
       if (importError !== null) pushError(importError)
-      if (summary.state === 'done') {
+      if (summary.state === 'done' && quietSuccess && summary.failedCount === 0 && !summary.someUnprocessed) {
+        dismiss(notificationId)
+      } else if (summary.state === 'done') {
         // 确实有文件因取消没处理时写已导入的个数（裁定 R6）；否则写完成文案，失败数按全部失败计（票面裁定 8 / D6）。
         // 118 E-16：全部成功时照官方写导入了什么——一个写它的名字，多个写个数（`RealmArchiveModelImporter.cs:176-179`）；可点时末尾提示（`:181-183`）。
         const presentSetId = firstImportedSetId(outcomes)
@@ -286,14 +290,16 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
   }
 
   return {
-    importPickedFiles: async (files, options) => {
+    importPickedFiles: async (picked, options) => {
+      const files = claimUnhandledFiles(picked) // 渠道扩展点（src/channel/hooks.ts）；没有渠道时原样返回
       if (files.length > 0) await run(fileItems(files), options?.origin ?? 'user')
     },
-    importDroppedFiles: async (files) => {
+    importDroppedFiles: async (dropped, options) => {
+      const files = claimUnhandledFiles(dropped) // 同上
       const beatmaps = files.filter((f) => classifyImportName(f.name) === 'beatmap')
       const skins = files.filter((f) => classifyImportName(f.name) === 'skin')
       // 两批的 `queued` 在同一个同步段里登记进队列：各一张进度卡，谱面在前，不必等前一批结束才出第二张卡。
-      await Promise.all([beatmaps.length > 0 ? run(fileItems(beatmaps)) : undefined, skins.length > 0 ? runSkins(skins) : undefined])
+      await Promise.all([beatmaps.length > 0 ? run(fileItems(beatmaps), 'user', options?.quietSuccess === true) : undefined, skins.length > 0 ? runSkins(skins) : undefined])
     },
     importDirectory: async (files) => {
       const byPath = new Map<string, ImportSourceFile>()
