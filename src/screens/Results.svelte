@@ -35,6 +35,7 @@
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount, untrack } from 'svelte'
+  import { phoneLayout } from '../shell/phoneLayout.ts'
   import type { TransitionConfig } from 'svelte/transition'
   import { get, readable, writable } from 'svelte/store'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
@@ -699,7 +700,7 @@
   <div class="rs-scrim" aria-hidden="true"></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
-<main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl} style:--rank-colour={plateColour}>
+<main data-testid="results" data-theme="results" data-elapsed={$clock} data-phone-layout={$phoneLayout ?? undefined} bind:this={rootEl} style:--rank-colour={plateColour}>
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -879,7 +880,7 @@
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
-    <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
+    <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={$phoneLayout === null ? backHint : null} ariaShortcut={backAria} />
     <div class="bb-right">
       {#if !onlineScore}
       <button
@@ -1728,5 +1729,144 @@
   .bottom-button:focus-visible .bb-face {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+  }
+
+  /* ---- #192 手机（竖屏与横屏）-------------------------------------------------------------------------------------------
+   * 桌面的判决层是按 16:9 画布绝对定位的（谱面楔左上、本地成绩卡右上、两块面板贴底）。手机上放不下：竖屏谱面楔被挤成一个字宽、成绩卡与面板伸出屏外；
+   * 横屏矮，贴底的两块面板往上长、盖住评级牌与总分。手机上判决层改成文档流，整块在滚动区里滚，什么都不叠、不裁：
+   * 竖屏一列从上往下排（谱面楔 → 评级牌与总分 → 本地成绩卡 →「判定」→「命中分析」）；横屏两列（左：谱面楔、评级牌与总分；右：本地成绩卡），两块面板在下面照桌面并排。
+   * 底栏去掉键盘快捷键提示（手机没有键盘）。 */
+  main[data-phone-layout] {
+    padding-bottom: var(--safe-bottom);
+  }
+  main[data-phone-layout] .verdict {
+    position: relative;
+    inset: auto;
+  }
+  main[data-phone-layout] .bm-wedge,
+  main[data-phone-layout] .hero,
+  main[data-phone-layout] .carousel-wrap,
+  main[data-phone-layout] .panes {
+    position: relative;
+    inset: auto;
+    width: auto;
+  }
+  main[data-phone-layout] .bb-key {
+    display: none;
+  }
+  main[data-phone-layout] .bottom-bar :global([data-testid='results-back']) {
+    height: max(var(--ss-footer-h), 44px);
+  }
+  main[data-phone-layout='landscape'] .verdict {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+    column-gap: calc(var(--k) * 24);
+    row-gap: calc(var(--k) * 18);
+    padding: calc(var(--k) * 12) 0 calc(var(--k) * 6);
+  }
+  main[data-phone-layout='landscape'] .bm-wedge {
+    grid-area: 1 / 1;
+  }
+  main[data-phone-layout='landscape'] .hero {
+    grid-area: 2 / 1;
+    /* 桌面的左距 32（斜切的评级牌左下角不出屏）。 */
+    padding-left: calc(var(--k) * 32);
+  }
+  main[data-phone-layout='landscape'] .carousel-wrap {
+    grid-area: 1 / 2 / span 2;
+  }
+  main[data-phone-layout='landscape'] .panes {
+    grid-area: 3 / 1 / auto / -1;
+    margin: 0 calc(var(--k) * 28);
+  }
+  main[data-phone-layout='portrait'] .verdict {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 10px 12px 6px 14px;
+  }
+  main[data-phone-layout='portrait'] .bm-wedge {
+    padding: 10px 18px 10px 4px;
+  }
+  main[data-phone-layout='portrait'] .bm-bg {
+    left: -24px;
+  }
+  main[data-phone-layout='portrait'] .bm-title {
+    font-size: 21px;
+  }
+  main[data-phone-layout='portrait'] .bm-sub {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  main[data-phone-layout='portrait'] .played-on {
+    font-size: 12px;
+  }
+  main[data-phone-layout='portrait'] .hero {
+    gap: 14px;
+    padding-left: 4px;
+  }
+  main[data-phone-layout='portrait'] .hero-plate {
+    --plate-h: 84px;
+    flex: none;
+    transform: none;
+  }
+  main[data-phone-layout='portrait'] .hero-data {
+    min-width: 0;
+  }
+  main[data-phone-layout='portrait'] .hero-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  main[data-phone-layout='portrait'] .total-score {
+    font-size: calc(48px * var(--score-scale, 1));
+  }
+  main[data-phone-layout='portrait'] .hero-acc .stat-value {
+    font-size: 24px;
+  }
+  main[data-phone-layout='portrait'] .hero-status {
+    font-size: 12px;
+    white-space: normal;
+  }
+  main[data-phone-layout='portrait'] .panes {
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex-direction: column;
+    gap: 14px;
+  }
+  main[data-phone-layout='portrait'] .pane-left,
+  main[data-phone-layout='portrait'] .pane-right,
+  main[data-phone-layout='portrait'] .panes.is-solo .pane-right {
+    flex: none;
+  }
+  main[data-phone-layout='portrait'] .pane {
+    padding: 14px 16px 16px 20px;
+  }
+  main[data-phone-layout='portrait'] .pane-bg {
+    transform: skewX(-3deg);
+  }
+  main[data-phone-layout='portrait'] .pane-hd {
+    font-size: 13px;
+  }
+  main[data-phone-layout='portrait'] .pane-right.has-heat {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 14px;
+  }
+  main[data-phone-layout='portrait'] .sec-meters {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
+  main[data-phone-layout='portrait'] .bb-right {
+    gap: 4px;
+  }
+  main[data-phone-layout='portrait'] .bottom-button {
+    width: max(calc(var(--ss-u) * 108), 72px);
+    min-height: 44px;
+    font-size: 15px;
+  }
+  main[data-phone-layout='portrait'] .bb-next {
+    width: max(calc(var(--ss-u) * 150), 96px);
   }
 </style>

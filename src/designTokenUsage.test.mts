@@ -186,6 +186,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--hud-u'],
   },
   {
+    declaredIn: 'src/screens/hud/ArgonHud.svelte',
+    how: '#192：手机竖屏 HUD 读数的下限，写在根节点 `.hud-root` 上（`data-phone-layout` 为 portrait 时换值），各子件经继承来读：`--hud-text-u`（读数字形与标签的单位）、`--hud-label-min` / `--hud-time-min`（标签、歌曲进度时间的最小字号）、`--hud-combo-lift`（连击整块上抬）',
+    names: ['--hud-text-u', '--hud-label-min', '--hud-time-min', '--hud-combo-lift'],
+  },
+  {
     declaredIn: 'src/screens/hud/ArgonAccuracyCounter.svelte',
     how: '准确率小数部分的自己的 CSS 规则（`.fraction` 里把格子单位缩半，官方 `Scale = 0.5`）；`ArgonCounterText` 经继承来读',
     names: ['--hud-scale'],

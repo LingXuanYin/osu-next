@@ -15,6 +15,7 @@ export default {
   'listing.search_official_sign_in': 'osu! 官方（需先登录）',
 
   'listing.search_placeholder': '输入关键词……',
+  'listing.filter_toggle': '筛选',
   'listing.filter.mode': '模式',
   'listing.filter.status': '状态',
   'listing.filter.any': '全部',

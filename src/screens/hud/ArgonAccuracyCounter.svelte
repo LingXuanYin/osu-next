@@ -51,12 +51,13 @@
 
   /* `ArgonCounterTextComponent.cs:63-67`：标签 Torus 粗体 12，左边距 2.5；颜色 Blue0（本仓取 HUD 的淡强调色，不抄官方蓝）。 */
   .label {
-    margin-left: calc(var(--hud-u) * 2.5);
-    height: calc(var(--hud-u) * 12);
+    margin-left: calc(var(--hud-text-u, var(--hud-u)) * 2.5);
+    /* #192：手机竖屏有最小字号（`--hud-label-min`，`ArgonHud.svelte`）。 */
+    height: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     font-family: var(--font-family-base);
-    font-size: calc(var(--hud-u) * 12);
+    font-size: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     font-weight: 700;
-    line-height: calc(var(--hud-u) * 12);
+    line-height: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     color: var(--hud-accent-subtle);
     white-space: nowrap;
   }

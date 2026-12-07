@@ -67,6 +67,7 @@
   import { createHudSkinSwap, loadHudKitFor, NO_HUD_KIT, planNeedsLegacyKit } from './hudSkinSwap.ts'
   import type { LegacyHudKit } from './legacyHudKit.ts'
   import SkinLayoutLayer from './SkinLayoutLayer.svelte'
+  import { phoneLayout } from '../../shell/phoneLayout.ts'
 
   interface ProgressProps {
     interactive: boolean
@@ -450,7 +451,7 @@
 {/snippet}
 
 <!-- 343：标记声明整棵子树都不能被点到。回放观看时进度条可交互（自己能被点），这时不标，hoverWatch 对这个根退回逐条判断。 -->
-<div class="hud-root" data-testid="hud-root" data-hit-inert={songProgress.interactive ? undefined : ''} data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
+<div class="hud-root" data-testid="hud-root" data-hit-inert={songProgress.interactive ? undefined : ''} data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} data-phone-layout={$phoneLayout ?? undefined} bind:this={rootEl}>
   <div class="hud-main" class:hud-main-hidden={!shown} data-testid="hud-main" data-shown={shown}>
     {@render children?.()}
     {#if showDecor}
@@ -538,9 +539,25 @@
     container-type: size;
     /* 一个官方单位的屏幕像素（同排行榜的 `--gl-u`）。 */
     --hud-u: min(calc(100cqw / 1024), calc(100cqh / 768));
+    /* #192：读数文字（分数、准确率、连击的数码管字形与小标签）用的单位。平时就是 `--hud-u`；手机竖屏下 `--hud-u` 按 1024 宽算只剩 0.38 px，
+     * 数字只有 8–9 px 高，这里给它一个下限，件的位置仍按 `--hud-u`（锚点、边距照官方），只是字变大、从各自的原点往外长。 */
+    --hud-text-u: var(--hud-u);
+    /* 小标签（「准确率」「连击」）与歌曲进度时间的最小字号、连击整块上抬的距离：平时为 0（不起作用）。 */
+    --hud-label-min: 0px;
+    --hud-time-min: 0px;
+    --hud-combo-lift: 0px;
     pointer-events: none;
     color: #fff;
     font-family: var(--font-family-base);
+  }
+
+  /* #192 手机竖屏的读数下限：数码管字形 26 单位高 → 至少 16 px；标签至少 10 px；歌曲进度的时间至少 13 px。
+   * 连击（左下，原点在左下角）整块上抬 16 px，越过歌曲进度左端那一行时间：竖屏的单位小，时间文字按官方的分辨率字号公式算出来比单位大一截，原位会压在连击上。 */
+  .hud-root[data-phone-layout='portrait'] {
+    --hud-text-u: max(var(--hud-u), 0.62px);
+    --hud-label-min: 10px;
+    --hud-time-min: 13px;
+    --hud-combo-lift: 16px;
   }
 
   /* 48j：主件层与游玩区层都铺满根节点（子件的位置、`Playfield.json` 外框的百分比都相对根节点，套这一层不改它们）。 */

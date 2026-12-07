@@ -368,6 +368,7 @@
   // 难度面板上的本地成绩等级（取数规则与官方出处在 `scores/localRank.ts`，小牌是结算页用的 `DrawableRank`）。这里只接线。
   import ContextMenu from '../shell/ContextMenu.svelte'
   import Dropdown from '../shell/Dropdown.svelte'
+  import BottomSheet from '../shell/mobile/BottomSheet.svelte'
   import { DROPDOWN_COMMIT_EVENT, type DropdownCommitDetail } from '../shell/dropdownLogic.ts'
   import DrawableRank from '../scores/DrawableRank.svelte'
   import { localRankIndex, localRankKey } from '../scores/localRank.ts'
@@ -472,8 +473,12 @@
      *  但非选中面板不让开（官方只在 `OnSuspending` 里设 `VisuallyFocusSelected`，`:693`）；淡出走完调 `onExited`，由 `App.svelte` 卸载。 */
     exiting?: boolean
     onExited?: () => void
+    /** #192：空库时手机版式的首选出路「在线找谱」（打开谱面列表浮层）。不给就不画这颗按钮。 */
+    onBrowseOnline?: () => void
+    /** #192：空库时手机版式的首选出路「去漫游」。不给就不画这颗按钮。 */
+    onOpenRoam?: () => void
   }
-  let { onStart, onWatch, onOpenScore, initialSelection = null, arrival = 'enter', onBack, suspended = false, covered = false, exiting: exitingStack = false, onExited }: Props = $props()
+  let { onStart, onWatch, onOpenScore, initialSelection = null, arrival = 'enter', onBack, suspended = false, covered = false, exiting: exitingStack = false, onExited, onBrowseOnline, onOpenRoam }: Props = $props()
 
   /** 251 / B-04：按了开始、谱面还在读（`start()` 里的 `await`）。官方在按下的那一帧就推入过渡屏、选歌页当帧挂起（`SoloSongSelect.cs:127`，`SongSelect.cs:690-699`），
    *  谱面在过渡屏里读；本仓读完才切屏，所以这段时间里选歌页先按挂起的样子走（淡出、不接指针、非选中面板让开），读完 `App` 切屏、`suspended` 接着同一段淡出；
@@ -816,6 +821,14 @@
   /** 43c：筛选栏在加载中 / 空库时**照常显示、整体禁用**（官方 `SongSelect.cs:290-296` 筛选栏与轮播常驻，
    *  不随曲库为空而消失；本仓稿子 `design/screen-song-select.html:1808-1819` 同：筛选栏保留、灰态、占位文案「库是空的，筛选暂不可用」）。 */
   const controlsDisabled = $derived(loading || sets.length === 0)
+  /** #192：手机版式（竖屏、横屏）下，星级条、排序、分组收进「筛选」Bottom Sheet，筛选栏只剩一行搜索框 + 筛选钮。 */
+  const filterInSheet = $derived($phoneLayout !== null)
+  let filterSheetOpen = $state(false)
+  $effect(() => {
+    if (!filterInSheet || controlsDisabled) filterSheetOpen = false
+  })
+  /** 筛选钮上的小点：星级两端、分组有一项不是缺省值，说明列表被筛过或分过组（排序不算：它不藏谱面）。 */
+  const filterActive = $derived(starRange.lower !== STAR_RANGE_DEFAULT.lower || starRange.upper !== STAR_RANGE_DEFAULT.upper || shownGroupMode !== 'none')
   /** 43v「仅看这一集」：官方 `ScopedBeatmapSet` 与 `beforeScopedSelection`（`SongSelect.cs:1262-1282`）。`null` = 没处于该状态。进入、退出、触发源见 `songSelectScope.ts`。 */
   let scope = $state.raw<ScopeState | null>(null)
   const filteredRows = $derived.by(() => {
@@ -958,9 +971,13 @@
     listBoxBorderBox?.[0] ? Math.max(0, scrollportHeight - listBoxBorderBox[0].blockSize - CAROUSEL_BLEED_BOTTOM_UNITS * layout.u) : 0,
   )
 
-  // #159：竖屏的轮播只铺下面那一段（从筛选栏顶到屏幕底，样式表里竖屏那一节）。官方 vhh = 选歌页高 / 2 是「轮播铺满整页」时的值；
-  // 这里轮播那一段就是它的整页，vhh 取滚动口高的一半，选中项停在这一段的正中（落在筛选栏之下），而不是页面正中（竖屏常被筛选栏盖住）。
-  const carouselMetrics = $derived($phoneLayout === 'portrait' ? { ...layout, carouselVisibleHalfHeightPx: scrollportHeight / 2 } : layout)
+  // #159：竖屏的轮播只铺下面那一段（样式表里竖屏那一节）。官方 vhh = 选歌页高 / 2 是「轮播铺满整页」时的值；
+  // 这里轮播那一段就是它的整页，vhh 取滚动口高的一半，选中项停在这一段的正中，而不是页面正中（竖屏常被筛选栏盖住）。
+  // #192：手机版式（竖屏、横屏）的轮播从筛选栏的下沿起（不再从筛选栏顶起、钻到它底下）：面板不会停在筛选栏背后，第一首不被它压住；横屏同样按这一段居中。
+  /** 筛选栏（`.ss-controls`）的高，手机版式下列表的顶从它的下沿起（右列上内边距 `--ss-carousel-gap` + 这个高）。 */
+  let controlsHeightPx = $state(0)
+  const listTopPx = $derived($phoneLayout !== null ? controlsHeightPx : null)
+  const carouselMetrics = $derived($phoneLayout !== null ? { ...layout, carouselVisibleHalfHeightPx: scrollportHeight / 2 } : layout)
   const carousel = $derived(carouselGeometry(carouselMetrics, scrollportHeight, lastKind))
   // 43o：变高面板——每个面板的顶与高来自前缀和（`carouselLayout`，单一几何出处）。43n：`gap` 回调填官方 `GetSpacingBetweenPanels`（`panelSpacingUnits`，× u）。
   // 面板的内容坐标 = 首部留白 + tops[position]；可见范围按「去掉首部留白之后」的滚动量二分。
@@ -3563,8 +3580,10 @@
   // 251：按了开始、谱面还在读（`departing`）时 logo 留在页脚（不可点，`starting`），等过渡屏挂上、`suspended` 立起再交出，与原先的交接时刻相同。
   // 经一层 `$derived`：`departing` 与 `receding` 先后立起时值不变，认领不被撤了又重建。
   const logoHeld = $derived(!receding || departing)
+  // #192：竖屏不认领 logo，页脚右下改由「开始游玩」钮（`footer-play`）担当；转回横屏时重新认领。
+  const logoWanted = $derived(logoHeld && $phoneLayout !== 'portrait')
   $effect(() => {
-    if (!logoHeld) return
+    if (!logoWanted) return
     const claim = untrack(() => claimSharedLogo({
       owner: 'select',
       input: 'click',
@@ -5211,6 +5230,37 @@
 
 <svelte:window bind:innerWidth={viewportW} bind:innerHeight={viewportH} />
 
+<!-- #192：筛选栏的第 1b、2 行（星级条；排序、方向、分组）。桌面直接画在筛选栏里；手机版式（`filterInSheet`）收进「筛选」Bottom Sheet。 -->
+{#snippet filterControlRows()}
+        <!-- 34d：星级范围滑块，官方 `FilterControl.cs:141-166` 的第二行（搜索框之下、排序 / 分组之上）；行号写 `1b` 是为了不动 43c / 43d / 43f 已钉的 1、2 行成员。
+             官方这一行右边还有「显示转谱」开关，本仓没有转谱（spec Q39），所以滑块占满整行。 -->
+        <div class="ss-filter-row" data-filter-row="1b">
+          <StarRangeSlider range={starRange} disabled={controlsDisabled} onchange={changeStarRange} />
+        </div>
+
+        <div class="ss-filter-row" data-filter-row="2">
+          <div class="ss-filter-select">
+            <!-- 46a：下拉触发器补可读名称（WCAG 4.1.2 / 3.3.2）。读屏只会念当前选项「按标题」，分不出这是排序还是分组；
+                 不加可见文字、不改版式（官方 `FilterControl` 的下拉头本身就没有标签文字）。 -->
+            <Dropdown variant="sheared" testid="sort-select" label={t(SongSelectStrings.sortAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={sortMode} options={SORT_OPTIONS} onchange={chooseSortMode} />
+          </div>
+          <button
+            type="button"
+            class="ss-order-toggle ss-filter-control"
+            data-testid="sort-direction"
+            disabled={controlsDisabled}
+            onclick={() => (sortReversed = !sortReversed)}
+            use:hoverClickSounds={{ enabled: !controlsDisabled, tag: 'sort-direction' }}
+          >
+            <span class="ss-filter-icon"><Icon name={effectiveDescending(sortMode, sortReversed) ? 'arrow-down' : 'arrow-up'} /></span>{sortDirectionLabel(sortMode, sortReversed)}
+          </button>
+
+          <div class="ss-filter-select">
+            <Dropdown variant="sheared" testid="group-select" label={t(SongSelectStrings.groupAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={shownGroupMode} options={groupOptions} onchange={chooseGroupMode} />
+          </div>
+        </div>
+{/snippet}
+
 <!-- 43c 号追加票：官方「工具栏 / 三列 / 页脚」骨架（`osu.Game/Screens/Select/SongSelect.cs:183-299`）。
      左列 = 详情（官方标题楔形 + `BeatmapDetailsArea`，`:210-250`），中列 = 弹性空白（`:251` `Empty()`），
      右列 = 筛选栏 + 轮播（`:252-298`）；三列从工具栏底铺到页脚顶（`:188` `Padding.Bottom = ScreenFooter.HEIGHT`），
@@ -5225,6 +5275,7 @@
   data-theme="song-select"
   data-phone-layout={$phoneLayout ?? undefined}
   data-touch={$touchTargets ? '' : undefined}
+  data-library={!loading && sets.length === 0 ? 'empty' : undefined}
   style:--ss-elastic={ELASTIC}
   data-global-pending={globalPending ? 'true' : 'false'}
   data-global-diff-key={globalSelected ? rowStarKey(globalSelected) : ''}
@@ -5331,7 +5382,7 @@
         <!-- 22j：预设列在卡片网格左边（官方预设列是 Mods 浮层的第一列，`ModSelectOverlay.cs:322-328`，选歌页 `ShowPresets = true`）；`.ss-mod-body` 只是把两者排成一行，
              滚动结构不变（只有 `.ss-mod-chips-scroll` 滚，列自己在列内滚）。 -->
         <div class="ss-mod-body">
-        <ModPresetColumn bind:this={modPresetColumn} bind:hasPresets={modPresetsPresent} mode={panelRuleset} unit={layout.u} dimmed={customisationExpanded} query={modSearchQuery} />
+        <ModPresetColumn bind:this={modPresetColumn} bind:hasPresets={modPresetsPresent} mode={panelRuleset} unit={layout.u} dimmed={customisationExpanded} query={modSearchQuery} strip={$phoneLayout === 'portrait'} />
         <div class="ss-mod-chips-scroll" data-testid="mod-chips-scroll">
         <div class="ss-mod-chips">
           {#each filteredModDefs as mod (mod.acronym)}
@@ -5619,7 +5670,7 @@
            43d已将现有Next随机移入页脚槽1（D71→43h承接后续随机语义）。行距与行内间距 = 5 单位（`:121`、`:178/:180`）。
            43f：每个控件都是 `.ss-filter-control`（或它的一份变体），尺寸取自下面 `style` 块的
            「43f 官方规则表」——同一字号、同一控件高、同一斜切；逐个控件的官方对应见该表。 -->
-      <div class="ss-controls" class:is-disabled={controlsDisabled} data-testid="song-select-controls">
+      <div class="ss-controls" class:is-disabled={controlsDisabled} data-testid="song-select-controls" bind:offsetHeight={controlsHeightPx}>
         <!-- 136：筛选栏的楔形底（官方 `FilterControl.cs:97-107` `WedgeBackground`，`Scale = (-1, 1)` 水平镜像、圆角 10、随整块斜切）。轮播的面板滑到它下面（出血），
              它画在面板之上、接指针（官方 `WedgeBackground` 是 `InputBlockingContainer`）。装饰层，不进无障碍树。 -->
         <div class="ss-filter-wedge" data-testid="song-select-filter-wedge" aria-hidden="true"></div>
@@ -5650,35 +5701,23 @@
                  状态行（12 号 semibold）落在左下角（`ShearedFilterTextBox.cs:35-51`）。选歌页用它显示匹配数。 -->
             <span class="ss-search-status" id="ss-search-status" data-testid="search-match-count">{matchCountText}</span>
           </div>
+          {#if filterInSheet}
+            <!-- #192：手机版式的「筛选」钮，打开收着星级条、排序、分组的 Bottom Sheet。列表被筛过或分过组时右上角亮一个点。 -->
+            <button
+              type="button"
+              class="ss-filter-control ss-filter-toggle"
+              class:is-active={filterActive}
+              data-testid="filter-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={filterSheetOpen}
+              disabled={controlsDisabled}
+              onclick={() => (filterSheetOpen = true)}
+              use:hoverClickSounds={{ enabled: !controlsDisabled, tag: 'filter-toggle' }}
+            ><span class="ss-filter-icon"><Icon name="bars" /></span><span class="ss-filter-toggle-text">{t(SongSelectStrings.filterToggle)}</span>{#if filterActive}<span class="ss-filter-toggle-dot" data-testid="filter-toggle-dot" aria-hidden="true"></span>{/if}</button>
+          {/if}
         </div>
 
-        <!-- 34d：星级范围滑块，官方 `FilterControl.cs:141-166` 的第二行（搜索框之下、排序 / 分组之上）；行号写 `1b` 是为了不动 43c / 43d / 43f 已钉的 1、2 行成员。
-             官方这一行右边还有「显示转谱」开关，本仓没有转谱（spec Q39），所以滑块占满整行。 -->
-        <div class="ss-filter-row" data-filter-row="1b">
-          <StarRangeSlider range={starRange} disabled={controlsDisabled} onchange={changeStarRange} />
-        </div>
-
-        <div class="ss-filter-row" data-filter-row="2">
-          <div class="ss-filter-select">
-            <!-- 46a：下拉触发器补可读名称（WCAG 4.1.2 / 3.3.2）。读屏只会念当前选项「按标题」，分不出这是排序还是分组；
-                 不加可见文字、不改版式（官方 `FilterControl` 的下拉头本身就没有标签文字）。 -->
-            <Dropdown variant="sheared" testid="sort-select" label={t(SongSelectStrings.sortAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={sortMode} options={SORT_OPTIONS} onchange={chooseSortMode} />
-          </div>
-          <button
-            type="button"
-            class="ss-order-toggle ss-filter-control"
-            data-testid="sort-direction"
-            disabled={controlsDisabled}
-            onclick={() => (sortReversed = !sortReversed)}
-            use:hoverClickSounds={{ enabled: !controlsDisabled, tag: 'sort-direction' }}
-          >
-            <span class="ss-filter-icon"><Icon name={effectiveDescending(sortMode, sortReversed) ? 'arrow-down' : 'arrow-up'} /></span>{sortDirectionLabel(sortMode, sortReversed)}
-          </button>
-
-          <div class="ss-filter-select">
-            <Dropdown variant="sheared" testid="group-select" label={t(SongSelectStrings.groupAria)} unit="var(--ss-u)" disabled={controlsDisabled} value={shownGroupMode} options={groupOptions} onchange={chooseGroupMode} />
-          </div>
-        </div>
+        {#if !filterInSheet}{@render filterControlRows()}{/if}
 
         <!-- 43v：「仅看这一集」的提示条（官方 `FilterControl.ScopedBeatmapSetDisplay`，`FilterControl.ScopedBeatmapSetDisplay.cs`，规则表在 `songSelectScope.ts`）：筛选栏最后一行，
              整条可点退出，里面的「返回」钮同一动作；进入 / 退出 300 ms OutQuint 展开 / 收起（`:31,106-123`），退出时一层白色闪光从 1 淡出（`:121`）。
@@ -5716,11 +5755,22 @@
           {/if}
         </div>
       {:else if sets.length === 0}
-        <div class="empty-state" data-testid="empty-library">
+        {@const phoneExits = $phoneLayout !== null && (onBrowseOnline !== undefined || onOpenRoam !== undefined)}
+        <div class="empty-state" class:is-phone={phoneExits} data-testid="empty-library">
           <p class="feedback">{t(SongSelectStrings.emptyLibrary)}</p>
-          <p class="feedback">{t(SongSelectStrings.emptyLibraryHint, { options: t(SongSelectStrings.options), importOsz: t(SongSelectStrings.optionsImportOsz) })}</p>
-          <!-- 41（D256）：空库的出路放在首屏，不用先找到页脚「选项」里的导入。与页脚「导入 .osz」是同一个文件输入、同一条导入流程。 -->
-          <button type="button" class="empty-state-import" data-testid="empty-library-import" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-import' }} onclick={() => fileInput?.click()}>{t(SongSelectStrings.optionsImportOsz)}</button>
+          {#if phoneExits}
+            <!-- #192：手机上手边多半没有 .osz 文件：首推在线找谱与漫游，导入 .osz 退为次要入口（同一个文件输入、同一条导入流程）。 -->
+            <p class="feedback">{t(SongSelectStrings.emptyLibraryHintPhone)}</p>
+            <div class="empty-state-actions">
+              {#if onBrowseOnline}<button type="button" class="empty-state-primary" data-testid="empty-library-browse" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-browse' }} onclick={onBrowseOnline}><span class="empty-state-icon" aria-hidden="true"><Icon name="layer-group" /></span>{t(SongSelectStrings.emptyLibraryBrowse)}</button>{/if}
+              {#if onOpenRoam}<button type="button" class="empty-state-primary" data-testid="empty-library-roam" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-roam' }} onclick={onOpenRoam}><span class="empty-state-icon" aria-hidden="true"><Icon name="music" /></span>{t(SongSelectStrings.emptyLibraryRoam)}</button>{/if}
+              <button type="button" class="empty-state-secondary" data-testid="empty-library-import" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-import' }} onclick={() => fileInput?.click()}>{t(SongSelectStrings.optionsImportOsz)}</button>
+            </div>
+          {:else}
+            <p class="feedback">{t(SongSelectStrings.emptyLibraryHint, { options: t(SongSelectStrings.options), importOsz: t(SongSelectStrings.optionsImportOsz) })}</p>
+            <!-- 41（D256）：空库的出路放在首屏，不用先找到页脚「选项」里的导入。与页脚「导入 .osz」是同一个文件输入、同一条导入流程。 -->
+            <button type="button" class="empty-state-import" data-testid="empty-library-import" use:hoverClickSounds={{ set: 'button', tag: 'empty-library-import' }} onclick={() => fileInput?.click()}>{t(SongSelectStrings.optionsImportOsz)}</button>
+          {/if}
         </div>
       {:else}
         <!-- 136：滚动元素带出血（官方 `SongSelect.cs:276-277` `BleedTop` / `BleedBottom`；`Carousel.cs:318` 滚动容器不裁剪）：绝对定位在右列里，
@@ -5737,6 +5787,7 @@
           bind:borderBoxSize={listBorderBox}
           onscroll={handleScroll}
           style:padding-top="{visible.length > 0 ? carousel.head : 0}px"
+          style:top={listTopPx === null ? undefined : `calc(var(--ss-carousel-gap) + ${listTopPx}px)`}
         >
           <!-- 43g：首部留白是滚动口的 padding-top（官方首项从 y = vhh 排起，`Carousel.cs:858`；136 起滚动元素就是官方的整个可视区，
                见 `songSelectLayout.ts` 的 `carouselGeometry`）。第一个子元素仍是虚拟化的 leading spacer。 -->
@@ -6118,6 +6169,8 @@
       <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="exchange-alt" /></span>
       <!-- 120 / B-11：文字固定（官方 `FooterButtonMods.cs:95` `Text = SongSelectStrings.Mods`）；数量只在上方摘要条里出现（溢出时的「N MODS」，`:340`）。 -->
       <span class="ss-footer-button-text">{t(SongSelectStrings.mods)}</span>
+      <!-- #192：竖屏收掉了按钮上方的摘要条（放不下），已选 mod 的个数改成按钮右上角的角标。 -->
+      {#if $phoneLayout === 'portrait' && activeMods.length > 0}<span class="ss-footer-mods-badge" data-testid="footer-mods-badge" aria-label={t(SongSelectStrings.modsCountAria, { count: activeMods.length })}>{activeMods.length}</span>{/if}
       <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
     </button>
     <!-- 43h：官方 `FooterButtonRandom.cs`——点击 Next、Shift+点击 / 右键回退；按住 Shift 文字换成「回退」；
@@ -6156,6 +6209,25 @@
       <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="cog" /></span><span class="ss-footer-button-text">{t(SongSelectStrings.options)}</span>
       <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
     </button>
+    <!-- #192：竖屏的「开始游玩」主按钮，取代页脚右下的 logo（竖屏放不下整颗 logo，只露半截）。与 logo、Enter 同一个动作（`startSelected`），可用条件同 logo（`canStartSelected`）。
+         Mods 浮层打开时同 Random / Options 一起沉下去。 -->
+    {#if $phoneLayout === 'portrait'}
+      <button
+        type="button"
+        class="ss-footer-play"
+        class:is-sunk={footerPanel === 'mods'}
+        inert={footerPanel === 'mods'}
+        data-testid="footer-play"
+        disabled={!canStartSelected}
+        aria-label={t(SongSelectStrings.logoStartAria)}
+        onclick={startSelected}
+        use:hoverClickSounds={{ enabled: canStartSelected, tag: 'footer-play' }}
+      >
+        <span class="ss-footer-play-face" aria-hidden="true"></span>
+        <span class="ss-footer-play-icon" aria-hidden="true"><Icon name="play-circle" /></span>
+        <span class="ss-footer-play-text">{t(SongSelectStrings.footerPlay)}</span>
+      </button>
+    {/if}
 
     <!-- 43u（D172）：浮层的页脚内容，官方 `ModSelectFooterContent`（`ModSelectFooterContent.cs:55-92`）：左侧「全部取消」，右侧排名信息与谱面属性显示。
          它是页脚的子节点（官方挂在 `ScreenFooter.overlayContentContainer`，`ScreenFooter.cs:94-101`），不在浮层主体里；Random / Options 被藏起之后 60 ms 才显示（`ScreenFooter.cs:282`），
@@ -6243,6 +6315,15 @@
   <!-- 39i：皮肤的 SongSelect.json（`SongSelect.cs:306-310`：`SkinnableContainer(SongSelect)`，居中、相对尺寸 Both）。绝对定位、不加 z-index（见上面 logo facade 的警告）、不挡指针。 -->
   <SkinLayoutLayer container="SongSelect" ruleset={null} unit="var(--ss-u)" />
 </main>
+
+<!-- #192：手机版式的「筛选」Bottom Sheet（星级条、排序、分组）。抽屉挂在 body 下，样式变量不再从 `<main>` 继承：`layoutVars` 照抄一份在内容包装层上。 -->
+{#if filterInSheet}
+  <BottomSheet open={filterSheetOpen} title={t(SongSelectStrings.filterSheetTitle)} onclose={() => (filterSheetOpen = false)} testid="filter-sheet">
+    <div class="ss-controls ss-filter-sheet" class:is-disabled={controlsDisabled} style={layoutVars} data-testid="filter-sheet-controls">
+      {@render filterControlRows()}
+    </div>
+  </BottomSheet>
+{/if}
 
 <!-- 43v：轮播面板的右键菜单（43r 的组件；挂到 `document.body` 下）。触发区域是面板元素，上面打了 `data-has-context-menu`（右键绝对滚动据此让路）。 -->
 <ContextMenu open={panelMenuOpen} x={panelMenuPoint.x} y={panelMenuPoint.y} items={panelMenuItems} label={t(SongSelectStrings.panelMenuLabel)} unit={layout.u} onSelect={onPanelMenuSelect} onClose={() => (panelMenuOpen = false)} anchor={panelMenuTargetElement} />
@@ -6646,6 +6727,85 @@
 
   .empty-state-import:hover {
     filter: brightness(1.15);
+  }
+
+  /* #192 手机空库：两颗首选出路（在线找谱、去漫游）是整宽的斜切强调色按钮，导入 .osz 退成下面一行描边的次要按钮；全部不矮于 44 px。
+   * 不要虚线框：出路排在列表区的上部，不在一大片空框正中。 */
+  .empty-state.is-phone {
+    gap: 10px;
+    padding: 18px 6px;
+    border: 0;
+    text-align: start;
+  }
+  .empty-state.is-phone .feedback:first-child {
+    color: var(--text-primary);
+    font-size: 18px;
+    font-weight: 600;
+  }
+  .empty-state-actions {
+    display: grid;
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .empty-state-primary,
+  .empty-state-secondary {
+    position: relative;
+    z-index: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 0 18px;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+  }
+  .empty-state-primary::before,
+  .empty-state-secondary::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    box-sizing: border-box;
+    border-radius: calc(var(--ss-u) * 7);
+    background: var(--accent-strong);
+    transform: skewX(calc(var(--shear-angle, 11.31deg) * -1));
+    transform-origin: right top;
+    transition: filter 150ms var(--ease-out-quint);
+  }
+  .empty-state-secondary {
+    min-height: 44px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+  .empty-state-secondary::before {
+    border: 1px solid var(--border-strong);
+    background: transparent;
+  }
+  .empty-state-primary:hover::before,
+  .empty-state-primary:active::before {
+    filter: brightness(1.15);
+  }
+  .empty-state-secondary:active::before {
+    background: var(--surface-3);
+  }
+  .empty-state-primary:focus-visible,
+  .empty-state-secondary:focus-visible {
+    outline: none;
+  }
+  .empty-state-primary:focus-visible::before,
+  .empty-state-secondary:focus-visible::before {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .empty-state-icon {
+    display: inline-flex;
+    font-size: 18px;
   }
 
   /* ============================================================================
@@ -9710,13 +9870,18 @@
    * 页面正中在竖屏常落在筛选栏底下（提示条在场时更靠下），选中项会被盖住。官方手机只许横屏，没有对应物（`PRODUCT.md` 偏离登记）。 */
   /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，详情段与筛选栏整体排在它下面（没写时为 0，位置不变）。 */
   main[data-phone-layout='portrait'] {
-    --ss-phone-details: 33; /* 详情段占选歌页的百分比：30 时详情 / 排行榜页签的下半截压在筛选栏底下 */
+    /* 详情段占选歌页的百分比。#192：33 → 24，让曲目列表占到视口高的六成以上；详情段放不下的（数值、详情 / 排行榜页签与内容）在段内滚动。 */
+    --ss-phone-details: 24;
     padding-top: calc(var(--toolbar-height, 2.5rem) + var(--ss-touch-toolbar-extra, 0px) + var(--mode-fit-banner-h, 0px));
   }
   main[data-phone-layout='portrait'] .ss-body {
     grid-template-columns: minmax(0, 1fr);
     /* 提示条在场时选歌页矮了它占的高 B；详情段的高仍按没有提示条时算（d% × (H + B)），不让页签被挤到筛选栏底下，少掉的高都由轮播一段让。 */
     grid-template-rows: calc(var(--ss-phone-details) * 1% + var(--mode-fit-banner-h, 0px) * var(--ss-phone-details) / 100) minmax(0, 1fr);
+  }
+  /* #192 空库：详情段没有内容，按内容高收起（只剩导入出错之类的提示），不留一整段空白。 */
+  main[data-phone-layout='portrait'][data-library='empty'] .ss-body {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   main[data-phone-layout='portrait'] .ss-col-left {
     grid-column: 1;
@@ -9735,20 +9900,257 @@
     grid-column: 1;
     grid-row: 1 / span 2;
   }
-  /* 页脚：返回钮收窄，三个页脚按钮收窄挪近，logo 缩小放进页脚右端（共享 logo 按占位的宽画）。 */
+  /* 页脚：返回钮收窄，三个页脚按钮收窄挪近；#192 起右端是「开始游玩」主按钮（`.ss-footer-play`），不再放 logo（竖屏不认领共享 logo）。
+   * Mods 按钮上方的摘要条与 Unranked 徽标收掉（竖屏放不下，会压在列表上），个数改成 Mods 按钮的角标；徽标不再把 Mods 按钮拉宽。 */
+  main[data-phone-layout='portrait'] .ss-footer,
+  main[data-phone-layout='portrait'] .ss-options-panel {
+    --ss-mods-extra: 0px;
+  }
   main[data-phone-layout='portrait'] .ss-footer {
-    --ss-slot-x0: calc(var(--ss-u) * 104);
-    --ss-slot-w: calc(var(--ss-u) * 80);
-    --ss-slot-step: calc(var(--ss-u) * 84);
+    --ss-slot-x0: calc(var(--ss-u) * 96);
+    --ss-slot-w: calc(var(--ss-u) * 76);
+    --ss-slot-step: calc(var(--ss-u) * 80);
   }
   main[data-phone-layout='portrait'] .ss-footer :global([data-testid='footer-back']) {
     width: calc(var(--ss-u) * 84);
     padding-left: calc(var(--ss-u) * 6);
   }
+  main[data-phone-layout='portrait'] .ss-footer-mods-summary,
+  main[data-phone-layout='portrait'] .ss-footer-unranked-badge {
+    display: none;
+  }
   main[data-phone-layout='portrait'] .ss-logo-facade {
-    --ss-logo-d: calc(var(--ss-u) * 92);
+    display: none;
+  }
+
+  /* ---- #192 竖屏 Mods 浮层：铺满工具栏与页脚之间的整块（左右不留边、不画外框），层级抬到手机全屏面板一档（`--layer-panel`），高于横竖屏提示条（44）；
+   * 背板同抬到它下面一级。预设列改成顶上的紧凑条（`ModPresetColumn` 的 `strip`），卡片单列占满宽、说明折行不截断。
+   * 页脚内容（「全部取消」与 Ranked / 倍率）改成一行弹性排布，不再按桌面的绝对位置互相压住；谱面属性（星级、BPM、难度数值）竖屏不显示，选歌页详情段里有。 */
+  main[data-phone-layout='portrait'] .ss-footer-panel-backdrop {
+    z-index: calc(var(--layer-panel, 48) - 1);
+  }
+  main[data-phone-layout='portrait'] .ss-mod-window {
+    z-index: var(--layer-panel, 48);
+    top: calc(var(--toolbar-height, 2.5rem) + var(--ss-touch-toolbar-extra, 0px));
+    left: 0;
+    right: 0;
+    bottom: calc(max(var(--ss-slot-h), 44px) + var(--safe-bottom) + 6px);
+    width: auto;
+    max-height: none;
+    padding: 6px 8px 8px calc(8px + var(--ss-u) * 6);
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-window .ss-footer-panel-heading {
+    margin-bottom: 4px;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-panel {
+    flex: 1 1 auto;
+    padding: 6px 2px 6px 6px;
+    border: 0;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-body {
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-top-row {
+    flex-wrap: wrap;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-chips {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main[data-phone-layout='portrait'] .ss-mod-chip-name,
+  main[data-phone-layout='portrait'] .ss-mod-chip-desc {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  main[data-phone-layout='portrait'] .ss-footer-content {
+    left: calc(var(--ss-slot-x0) + var(--ss-slot-w) + var(--ss-u) * 10);
     right: var(--ss-edge);
-    bottom: calc((var(--ss-footer-h) - var(--ss-logo-d)) / 2 + var(--ss-u) * 6 - var(--ss-reveal-logo-shift));
+    bottom: 0;
+    height: max(var(--ss-slot-h), 44px);
+    display: flex;
+    align-items: stretch;
+    gap: calc(var(--ss-u) * 14);
+  }
+  main[data-phone-layout='portrait'] .ss-mod-deselect {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+    height: auto;
+    font-size: 15px;
+  }
+  main[data-phone-layout='portrait'] .ss-footer-info,
+  main[data-phone-layout='portrait'] .ss-footer-info.is-stacked {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    flex: none;
+    flex-direction: row;
+    align-items: stretch;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-attributes {
+    display: none;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-ranking {
+    height: auto;
+    font-size: 15px;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-ranking-state {
+    min-width: 0;
+    padding: 0 10px;
+  }
+  main[data-phone-layout='portrait'] .ss-mod-ranking-multiplier {
+    width: auto;
+    padding: 0 10px;
+  }
+  /* 触屏上浮层标题行的「关闭」钮不矮于 44 px（手机上没有 Esc，它和点背板是关浮层的两条路）。 */
+  main[data-touch] .ss-footer-panel-heading .ss-sheared-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* #192 Mods 按钮的数量角标：右上角一块斜切的强调色小牌，深色字。 */
+  .ss-footer-mods-badge {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    z-index: 1;
+    min-width: 18px;
+    padding: 1px 5px;
+    box-sizing: border-box;
+    background: var(--ss-footer-accent);
+    color: var(--surface-0);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    transform: skewX(calc(var(--shear-angle, 11.31deg) * -1));
+    pointer-events: none;
+  }
+
+  /* #192 竖屏「开始游玩」主按钮：占页脚第 3 槽之后到右边距的整段，与页脚按钮同高、贴底。形状是一块斜切的强调色面（`::before` 形状层，宿主不变换，字正立），
+   * 不可用（没有选中、浮层开着、正在开局）时降成石墨面。按下回弹同页脚按钮的强调色反转，不另加动效。 */
+  .ss-footer-play {
+    position: absolute;
+    bottom: 0;
+    left: calc(var(--ss-slot-x0) + var(--ss-slot-step) * 2 + var(--ss-slot-w) + var(--ss-u) * 10);
+    right: var(--ss-edge);
+    z-index: 0;
+    height: max(var(--ss-slot-h), 44px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: var(--surface-0);
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: opacity 240ms var(--ease-out-cubic), transform 240ms var(--ease-out-cubic), visibility 0s;
+  }
+  .ss-footer-play-face {
+    position: absolute;
+    inset: 0 0 0 0;
+    z-index: -1;
+    background: var(--accent);
+    transform: skewX(calc(var(--shear-angle, 11.31deg) * -1));
+    transform-origin: right top;
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+  .ss-footer-play:not(:disabled):hover .ss-footer-play-face {
+    background: color-mix(in srgb, var(--accent) 85%, white);
+  }
+  .ss-footer-play:not(:disabled):active .ss-footer-play-face {
+    background: color-mix(in srgb, var(--accent) 80%, black);
+  }
+  .ss-footer-play:disabled {
+    color: var(--text-muted);
+    cursor: default;
+  }
+  .ss-footer-play:disabled .ss-footer-play-face {
+    background: var(--surface-3);
+  }
+  .ss-footer-play:focus-visible {
+    outline: none;
+  }
+  .ss-footer-play:focus-visible .ss-footer-play-face {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .ss-footer-play-icon {
+    display: inline-flex;
+    font-size: 20px;
+  }
+  .ss-footer-play-text {
+    white-space: nowrap;
+  }
+  .ss-footer-play.is-sunk {
+    opacity: 0;
+    transform: translateY(calc(var(--ss-u) * 100));
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 240ms cubic-bezier(0.645, 0.045, 0.355, 1), transform 240ms cubic-bezier(0.645, 0.045, 0.355, 1), visibility 0s linear 240ms;
+  }
+
+  /* ---- #192 手机版式（竖屏、横屏）的筛选栏：只剩一行，搜索框 + 「筛选」钮；星级条、排序、分组在「筛选」Bottom Sheet 里 -------------------------------- */
+  .ss-filter-toggle {
+    flex: none;
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--ss-u) * 6);
+    font-size: var(--ss-filter-font-size);
+  }
+  .ss-filter-toggle.is-active {
+    color: var(--accent);
+  }
+  .ss-filter-toggle-dot {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  main[data-touch] .ss-filter-toggle {
+    min-width: 44px;
+    height: max(44px, var(--ss-filter-control-height));
+  }
+
+  /* 抽屉里的筛选控件：抽屉挂在 body 下，`.ss-controls` 的变量照常从本类上来（`layoutVars` 写在这一层的 style 上），但 `main[data-touch]` 那条放大点按目标的规则够不着，这里按触屏写死。
+   * 进场动画（`.ss-controls` 的右侧滑入）交给抽屉自己的升起，不重复。行距放宽一档，手指好分。 */
+  .ss-filter-sheet {
+    --ss-filter-control-height: max(calc(var(--ss-u) * 30), 44px);
+    --ss-filter-font-size: max(calc(var(--ss-u) * 14.5), 15px);
+    gap: 14px;
+    padding: 6px 4px 10px 12px;
+    animation: none;
+    z-index: auto;
+  }
+  .ss-filter-sheet .ss-filter-select :global(.dd-trigger) {
+    height: var(--ss-filter-control-height);
+  }
+  .ss-filter-sheet .ss-filter-row[data-filter-row='2'] > .ss-filter-select {
+    flex: 1 1 0;
+  }
+  /* 两个下拉撑满自己那一格（桌面按内容宽，抽屉里一行三件平分，不在中间留一段空）。 */
+  .ss-filter-sheet .ss-filter-row[data-filter-row='2'] > .ss-filter-select :global(.dd) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ss-filter-sheet .ss-filter-row[data-filter-row='2'] > .ss-filter-select :global(.dd-trigger) {
+    width: 100%;
   }
 
   /* #159 安全区：页脚让开底边的手势条，左右两列让开横屏的刘海（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
@@ -9761,6 +10163,13 @@
   /* #159 点按目标：返回钮不矮于 44 CSS px（贴底定位，加高往上长；页脚按钮本来就有 65 单位高）。 */
   main[data-phone-layout] .ss-footer :global([data-testid='footer-back']) {
     height: max(var(--ss-footer-h), 44px);
+  }
+
+  /* #192 手机横屏：logo 缩小、整颗放进页脚右端（桌面照官方伸出屏外一截；横屏手机矮，伸出去的那截会被切成半个圆）。 */
+  main[data-phone-layout='landscape'] .ss-logo-facade {
+    --ss-logo-d: calc(var(--ss-u) * 100);
+    right: var(--ss-edge);
+    bottom: calc(var(--ss-u) * 4 - var(--ss-reveal-logo-shift));
   }
 
   /* ---- #159 手机横屏：左列（详情）的下沿停在返回钮之上（返回钮贴底、高出页脚 12 单位，手机上又加高到 44 px），不让详情的末行压在它下面 ------------- */
