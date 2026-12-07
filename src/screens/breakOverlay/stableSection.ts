@@ -44,13 +44,13 @@ export function stableSectionAt(periods: readonly BreakDisplayPeriod[], timeMs: 
 const SECTION_SPAN_MS = BLINK_MS * 4 + LAST_BLINK_MS + LAST_FADE_MS
 
 /**
- * 原生休息段信息块（进度、准确率、评级）给 section 图让位时的淡出、淡回时长。stable 没有这块信息，值是本仓选的：与 section 图末段的淡出同长（200 ms）。
- * 淡出排在中点之前走完，section 图一亮时信息块已经看不见，两者不叠。
+ * 原生休息段中间的三样（剩余秒数、剩余时间条、信息块：进度、准确率、评级）给 section 图让位时的淡出、淡回时长。stable 的休息段中间没有这三样。值是本仓选的：与 section 图末段的淡出同长（200 ms）。
+ * 淡出排在中点之前走完，section 图一亮时它们已经看不见，不压在图上。
  */
 export const SECTION_INFO_FADE_MS = LAST_FADE_MS
 
 /**
- * 对齐 stable 时原生信息块的透明度乘数（0..1）：中点前 200 ms 线性淡到 0；section 图显示期间（含闪烁的灭段）保持 0；
+ * 对齐 stable 时原生休息段中间三样的透明度乘数（0..1）：中点前 200 ms 线性淡到 0；section 图显示期间（含闪烁的灭段）保持 0；
  * 图彻底消失（中点 + 1600，或被休息段结束截断的那一刻，同 `stableSectionAt`）后 200 ms 线性淡回 1。其余时候 1。
  * 只在 section 图真的会画出来时用（宿主判断皮肤有没有这张图），没有图就不让位。
  */
@@ -64,6 +64,20 @@ export function stableSectionInfoAlpha(periods: readonly BreakDisplayPeriod[], t
   if (timeMs <= end) return 0
   if (timeMs < end + SECTION_INFO_FADE_MS) return (timeMs - end) / SECTION_INFO_FADE_MS
   return 1
+}
+
+/** 原生休息段中间三样此刻的 CSS 透明度。`null` = 不写行内透明度（让位乘数为 1 时，样子与之前逐字相同，交给样式表的 `--break-fade`）。 */
+export interface BreakCentreOpacity {
+  readonly counter: number | null
+  readonly remaining: number | null
+  readonly info: number | null
+}
+
+/** 覆盖层整体淡入淡出 `fadeAlpha` 乘上让位乘数 `yieldAlpha`；三样同时、同一个值（同一段淡出、同一段淡回）。 */
+export function breakCentreOpacity(fadeAlpha: number, yieldAlpha: number): BreakCentreOpacity {
+  if (yieldAlpha >= 1) return { counter: null, remaining: null, info: null }
+  const v = fadeAlpha * yieldAlpha
+  return { counter: v, remaining: v, info: v }
 }
 
 /** 通过（显示 section-pass、放 sectionpass）还是失败：血量 ≥ 0.5（PR 37680；与故事板 Pass 层的判据同一个函数）。 */

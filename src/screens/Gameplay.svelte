@@ -1037,11 +1037,11 @@
   )
   /** #198：本局的开场倒数节拍表——stable 开着、本模式有倒数（osu、catch）、谱面的 `Countdown` 不是 none 且放得下时才有（`stableCountdown.ts`）。 */
   /**
-   * #198 stable：section-pass / fail 显示期间原生休息段信息块让位（淡出，图消失后淡回，`stableSectionInfoAlpha`）。
+   * #198 stable：section-pass / fail 显示期间原生休息段中间三样（剩余秒数、剩余时间条、信息块）让位（淡出，图消失后淡回，`stableSectionInfoAlpha`）。
    * 只在 section 图真的会画出来时：stable 素材已装好、不是 mania（同 `StableSectionResult` 的挂载条件），且皮肤有此刻该画的那一张（按血量选 pass / fail）。其余时候 1。
    */
   const stableBreakPeriods = $derived(breakPeriodsOf(playedBeatmap.breaks))
-  function stableBreakInfoAlpha(health: number): number {
+  function stableBreakCentreAlpha(health: number): number {
     if (!stableKit || playMode === 'mania') return 1
     const image = stableSectionPassing(health) ? stableKit.section.pass : stableKit.section.fail
     return image ? stableSectionInfoAlpha(stableBreakPeriods, trackTimeMs) : 1
@@ -4028,7 +4028,7 @@
       accuracy={scoreState.accuracy}
       rank={scoreState.rank}
       shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn}
-      infoAlpha={stableBreakInfoAlpha(scoreState.health)}
+      centreAlpha={stableBreakCentreAlpha(scoreState.health)}
     />
     <!-- #198 stable：休息段一半时的 section-pass / fail（wiki：mania 没有）。显示条件跟休息段覆盖层一样。 -->
     {#if stableKit && playMode !== 'mania'}

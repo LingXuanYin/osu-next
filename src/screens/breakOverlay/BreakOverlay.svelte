@@ -23,6 +23,7 @@
   import { breakArrowsBlurredParallaxContent, breakArrowsGlowParallaxContent } from '../background/parallaxDriver.ts'
   import type { BreakPeriodLike } from '../localPlayingState.ts'
   import { breakShadowTextureUrl } from './shadowTexture.ts'
+  import { breakCentreOpacity } from './stableSection.ts'
   import { breakPeriodsOf, displayPeriodAt, remainingFractionAt, stateAt, stepRemainingBar } from './breakOverlayModel.ts'
 
   interface Props {
@@ -37,12 +38,12 @@
     /** 宿主要不要显示（失败演出里整个内容层要退场）。 */
     shown?: boolean
     /**
-     * #198「对齐 stable」：信息块（进度、准确率、评级）额外乘的透明度，section-pass / fail 显示期间宿主把它压到 0（`stableSection.ts` 的 `stableSectionInfoAlpha`）。
-     * 缺省 1：不写行内透明度，样子与之前逐字相同。
+     * #198「对齐 stable」：中间三样（剩余秒数、剩余时间条、信息块）额外乘的透明度，section-pass / fail 显示期间宿主把它压到 0
+     * （`stableSection.ts` 的 `stableSectionInfoAlpha`）。缺省 1：不写行内透明度，样子与之前逐字相同（`breakCentreOpacity`）。
      */
-    infoAlpha?: number
+    centreAlpha?: number
   }
-  let { breaks, timeMs, accuracy, rank, shown = true, infoAlpha = 1 }: Props = $props()
+  let { breaks, timeMs, accuracy, rank, shown = true, centreAlpha = 1 }: Props = $props()
 
   /** 阴影位图（运行期生成一次，见 `shadowTexture.ts`）。 */
   const shadowImage = breakShadowTextureUrl()
@@ -51,6 +52,8 @@
   const period = $derived(displayPeriodAt(periods, timeMs))
   const view = $derived(stateAt(period, timeMs))
   const visible = $derived(shown && view.fadeAlpha > 0)
+  /** #198 stable：中间三样的行内透明度（让位时才有）。 */
+  const centre = $derived(breakCentreOpacity(view.fadeAlpha, centreAlpha))
 
   // 剩余时间条的阻尼：状态在本组件里，每帧按谱面时间的差推进（暂停时差为 0，不动）。官方 `Update` 每帧写一次（`BreakOverlay.cs:133-139`）。
   let barFraction = $state(0)
@@ -88,18 +91,23 @@
 >
   <div class="shadow" data-testid="break-glow" style:background-image={shadowImage}></div>
 
-  <div class="bar-adjust" data-testid="break-remaining" data-bar-adjust-width={view.barAdjustWidth.toFixed(4)} style:--break-adjust={view.barAdjustWidth}>
+  <div
+    class="bar-adjust"
+    data-testid="break-remaining"
+    data-bar-adjust-width={view.barAdjustWidth.toFixed(4)}
+    style:--break-adjust={view.barAdjustWidth}
+    style:opacity={centre.remaining ?? undefined}
+  >
     <div class="bar" style:--break-fraction={barFraction}></div>
   </div>
 
-  <div class="counter" data-testid="break-counter" style:--break-slide={view.counterX}>{counterText}</div>
+  <div class="counter" data-testid="break-counter" style:--break-slide={view.counterX} style:opacity={centre.counter ?? undefined}>{counterText}</div>
 
   <div
     class="info"
     data-testid="break-info"
-    data-info-alpha={infoAlpha < 1 ? infoAlpha.toFixed(4) : undefined}
     style:--break-slide={view.infoX}
-    style:opacity={infoAlpha < 1 ? view.fadeAlpha * infoAlpha : undefined}
+    style:opacity={centre.info ?? undefined}
   >
     <div class="info-title">{t(GameplayStrings.breakCurrentProgress)}</div>
     <div class="info-line">

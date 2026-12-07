@@ -5,7 +5,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stableSectionAt, stableSectionCueBetween, stableSectionInfoAlpha, stableSectionPassing } from './stableSection.ts'
+import { breakCentreOpacity, stableSectionAt, stableSectionCueBetween, stableSectionInfoAlpha, stableSectionPassing } from './stableSection.ts'
 import type { BreakDisplayPeriod } from './breakOverlayModel.ts'
 
 const P: BreakDisplayPeriod = { start: 1000, end: 10675, duration: 9675 }
@@ -74,4 +74,19 @@ test('短休息段：section 图被休息段结束截断时，信息块从截断
   assert.equal(stableSectionInfoAlpha([S], 1300), 0)
   assert.equal(stableSectionInfoAlpha([S], 1400), 0.5)
   assert.equal(stableSectionInfoAlpha([S], 1500), 1)
+})
+
+test('剩余秒数、剩余时间条与信息块同一段让位：section 图亮着时三样都是 0，图消失后同时淡回', () => {
+  // 覆盖层本身全显（fadeAlpha 1）的休息段中段。
+  const at = (t: number) => breakCentreOpacity(1, stableSectionInfoAlpha([P], t))
+  assert.deepEqual(at(3000), { counter: null, remaining: null, info: null }, '让位之外不写行内透明度')
+  assert.deepEqual(at(H - 100), { counter: 0.5, remaining: 0.5, info: 0.5 })
+  assert.deepEqual(at(H + 50), { counter: 0, remaining: 0, info: 0 })
+  assert.deepEqual(at(H + 1700), { counter: 0.5, remaining: 0.5, info: 0.5 })
+  assert.deepEqual(at(H + 1800), { counter: null, remaining: null, info: null })
+  for (let t = P.start; t <= P.end + 500; t += 10) {
+    if (stableSectionAt([P], t) > 0) assert.deepEqual(at(t), { counter: 0, remaining: 0, info: 0 }, `t=${t}`)
+  }
+  // 覆盖层自己在淡入淡出时，两者相乘。
+  assert.deepEqual(breakCentreOpacity(0.4, 0.5), { counter: 0.2, remaining: 0.2, info: 0.2 })
 })
