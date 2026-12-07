@@ -64,14 +64,19 @@ const MANIA_4K = { keys: 4, chordMs: 3000, holdHeadMs: 4000, holdTailMs: 5500, e
 /** 7K：3000 列 0、列 3（特殊列）、列 6 三指同时。 */
 const MANIA_7K = { keys: 7, chordMs: 3000, endMs: 30000 }
 
-function mania4kOsz(): Buffer {
+/** `endMs`：末尾远端音符的时刻，音频比它长 2 s。缺省 30 s；横屏那条用例要多走几趟往返（读版式、按下、截图、松开），在 CI 的慢机软件渲染下
+ *  30 s 的谱面会在它读到「松开」之前播完、退到结算屏（触摸区随游玩屏卸掉，`data-pressed` 的断言读到的是 element(s) not found），所以它用 120 s 的。 */
+function mania4kOsz(endMs: number = MANIA_4K.endMs): Buffer {
   const k = MANIA_4K.keys
   return buildOsz22h4(
     'fixture-159c-4k',
-    mapText(3, '159c mania 4K touch', -159041, k, [tap(0, k, MANIA_4K.chordMs), tap(3, k, MANIA_4K.chordMs), hold(1, k, MANIA_4K.holdHeadMs, MANIA_4K.holdTailMs), tap(2, k, MANIA_4K.endMs)]),
-    32000,
+    mapText(3, '159c mania 4K touch', -159041, k, [tap(0, k, MANIA_4K.chordMs), tap(3, k, MANIA_4K.chordMs), hold(1, k, MANIA_4K.holdHeadMs, MANIA_4K.holdTailMs), tap(2, k, endMs)]),
+    endMs + 2000,
   )
 }
+
+/** 横屏用例的谱面长度（见 `mania4kOsz`）。 */
+const MANIA_4K_LANDSCAPE_END_MS = 120_000
 
 function mania7kOsz(): Buffer {
   const k = MANIA_7K.keys
@@ -336,10 +341,11 @@ test.describe('横屏 844×390', () => {
   test.use({ viewport: LANDSCAPE })
 
   test('mania 4K：横屏照桌面版式（舞台不铺满），触屏层仍是下半屏全宽每列一格', async ({ page }, testInfo) => {
-    // 同竖屏那条：谱面 30 s 就结束，版式在一次 `page.evaluate` 里读完；整条在 CI 的软件渲染下要几十秒，放宽到 90 s。
+    // 版式在一次 `page.evaluate` 里读完；整条在 CI 的软件渲染下要几十秒，放宽到 90 s。之后还要按下、截图、松开，谱面用 120 s 的（`mania4kOsz`），
+    // 不在读到「松开」之前播完。
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
-    await startMap(page, mania4kOsz(), 'fixture-159c-4k')
+    await startMap(page, mania4kOsz(MANIA_4K_LANDSCAPE_END_MS), 'fixture-159c-4k')
     const area = page.getByTestId('mania-touch-area')
     const layout = await settledManiaTouchLayout(page, MANIA_4K.keys)
     const box = layout.area!
