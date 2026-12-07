@@ -72,6 +72,7 @@ export default {
   'listing.notify.downloading': '正在下载 {name}',
   'listing.notify.switching': '{failed} 失败，正在试 {next}。',
   'listing.notify.download_failed_short': '{mirrors} 都没有响应',
+  'listing.notify.retrying': '连接中断，{seconds} 秒后自动重试（{attempt}/{total}）。',
   'listing.notify.note_includes_video': '{mirror} 没有无视频版，这次下载会带上视频，文件更大。',
   'listing.notify.note_very_slow': '{mirror} 非常慢，可能要几分钟。',
   'listing.notify.note_no_video_unavailable': '{mirror} 没有无视频版，这次下载会带上视频。',

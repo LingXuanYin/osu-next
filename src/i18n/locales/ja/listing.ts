@@ -72,6 +72,7 @@ export default {
   'listing.notify.downloading': '{name} をダウンロード中',
   'listing.notify.switching': '{failed} に失敗、{next} を試しています。',
   'listing.notify.download_failed_short': '{mirrors} から応答がありません',
+  'listing.notify.retrying': '接続が切れました。{seconds} 秒後に自動で再試行します（{attempt}/{total}）。',
   'listing.notify.note_includes_video': '{mirror} にはビデオなし版がないため、今回のダウンロードはビデオ込みでサイズが大きくなります。',
   'listing.notify.note_very_slow': '{mirror} は非常に遅く、数分かかることがあります。',
   'listing.notify.note_no_video_unavailable': '{mirror} にはビデオなし版がないため、今回のダウンロードはビデオ込みです。',

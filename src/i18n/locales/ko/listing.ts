@@ -72,6 +72,7 @@ export default {
   'listing.notify.downloading': '{name} 다운로드 중',
   'listing.notify.switching': '{failed} 실패, {next}을(를) 시도하는 중입니다.',
   'listing.notify.download_failed_short': '{mirrors}이(가) 응답하지 않습니다',
+  'listing.notify.retrying': '연결이 끊겼습니다. {seconds}초 후 자동으로 다시 시도합니다({attempt}/{total}).',
   'listing.notify.note_includes_video': '{mirror}에는 비디오 없는 버전이 없어 이번 다운로드에는 비디오가 포함되며 파일이 더 큽니다.',
   'listing.notify.note_very_slow': '{mirror}은(는) 매우 느려서 몇 분 걸릴 수 있습니다.',
   'listing.notify.note_no_video_unavailable': '{mirror}에는 비디오 없는 버전이 없어 이번 다운로드에는 비디오가 포함됩니다.',
