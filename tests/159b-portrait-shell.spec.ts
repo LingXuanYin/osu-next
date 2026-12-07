@@ -254,7 +254,8 @@ async function openPhoneMenu(browser: Browser, origin: string, lang: string, vie
     })
   }
   await page.goto(`${origin}/`)
-  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'initial', { timeout: 20_000 })
+  // #192 U2：竖屏主菜单没有 Initial 态（四个主入口一直在），一进来就是 TopLevel。
+  await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', viewport.height > viewport.width ? 'topLevel' : 'initial', { timeout: 20_000 })
   await expect(page.getByTestId('menu-tip')).toBeVisible({ timeout: 15_000 })
   return { page, close: () => context.close() }
 }
@@ -270,8 +271,9 @@ async function expectMenuClean(page: Page, where: string, thirdParty: boolean): 
   if (thirdParty) parts['第三方提示'] = '[data-testid="menu-third-party-notice"]'
   await settled(page, MENU_PARTS)
   // 按钮行与归属块分开比：同一行的按钮彼此贴边、logo 压在按钮行上（官方如此），只要求它们不压归属块、提示卡、第三方提示。
+  // #192 U2：竖屏的纵向主入口与模式胶囊同样不得压归属块、提示卡、第三方提示（桌面按钮行在竖屏不显示，零尺寸的不算）。
   const all = await boxes(page, parts)
-  const buttonBoxes = await page.locator('[data-testid^="menu-button-"]').evaluateAll((els) =>
+  const buttonBoxes = await page.locator('[data-testid^="menu-button-"], button[data-testid^="menu-portrait-"], [data-testid="menu-mode-pill"]').evaluateAll((els) =>
     els.map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0).map((b) => ({ x: b.x, y: b.y, r: b.right, b: b.bottom })),
   )
   buttonBoxes.forEach((b, i) => (all.boxes[`按钮 ${i}`] = b))
@@ -318,6 +320,20 @@ test('@core #159：手机竖屏（390×844、412×915）与横屏（844×390）�
       const where = `${thirdParty ? '第三方域名' : '本地'} ${vp.name} ${lang}`
       const { page, close } = await openPhoneMenu(browser, origin, lang, { width: vp.width, height: vp.height }, baseURL!)
       const errors = collectPageErrors(page)
+      if (vp.height > vp.width) {
+        // #192 U2：竖屏是纵向主入口（没有 Initial、没有 Play 子菜单）：版式整体由 `192b-mobile-menu-settings-roam.spec.ts` 量，这里核归属块不被入口压住、入口名字号与工具栏热区。
+        await expectMenuClean(page, `${where} 竖屏`, thirdParty)
+        await shot(page, `${vp.name}-${lang}-menu-portrait${thirdParty ? '-thirdparty' : ''}`)
+        if (!thirdParty) {
+          const fonts = await page.locator('button[data-testid^="menu-portrait-"] .mm-pbtn-label').evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).fontSize)))
+          expect(fonts.length, `${where}：竖屏主入口`).toBe(4)
+          for (const f of fonts) expect(f, `${where}：竖屏主入口的名字字号`).toBeGreaterThanOrEqual(12)
+          await expectToolbarTapTargets(page, where)
+        }
+        expect(errors).toEqual([])
+        await close()
+        continue
+      }
       await expectMenuClean(page, `${where} Initial`, thirdParty)
       await shot(page, `${vp.name}-${lang}-menu-initial${thirdParty ? '-thirdparty' : ''}`)
       await page.getByTestId('menu-logo').click()
@@ -377,7 +393,8 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
     test(`#159 ${vp.name}：设置面板与工具栏不出视口、不相交`, async ({ page }) => {
       const errors = collectPageErrors(page)
       await gotoMainMenuInitial(page)
-      await page.getByTestId('menu-logo').click()
+      // #192 U2：竖屏主菜单一进来就是 TopLevel（logo 在竖屏等于「单人游戏」，不再点它）。
+      if (vp.width > vp.height) await page.getByTestId('menu-logo').click()
       await expect(page.getByTestId('main-menu')).toHaveAttribute('data-stage', 'topLevel')
       await page.getByTestId('toolbar-settings').click()
       await expect(page.getByTestId('settings-screen')).toBeVisible()

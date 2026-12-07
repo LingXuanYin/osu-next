@@ -127,6 +127,8 @@
   import { OFFSET_MAX_MS, OFFSET_MIN_MS, OFFSET_STEP_MS, settleOffsetMs } from './offset/offsetMath.ts'
   import { offsetSuggestionStore } from './offset/offsetSuggestion.ts'
   import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
+  // #192 U2：手机竖屏的设置是一块铺满宽的全屏面板：顶栏（标题 + ×）、横向滚动的分区标签、全宽单列的正文。
+  import OverlayHeader from '../shell/mobile/OverlayHeader.svelte'
 
   interface Props {
     onClose?: () => void
@@ -975,6 +977,24 @@
   /** 侧栏点击：滚到对应分区（官方 `SettingsPanel.cs:286-296`，`SectionsContainer.ScrollTo(section)`）。
    *  不用浏览器的 `behavior: 'smooth'`：它的时长因平台而异（远端 Linux 约 1 s、本机 Windows 一帧瞬跳）。官方是指数衰减追目标（每毫秒 exp(−0.01)，90% 约 230 ms，
    *  `ScrollContainer.cs:110`、`:555`），目标是分区顶落在可视高度 10% 处（`SectionsContainer.cs:41-45`、`:195-198`）；这里逐帧按时间积分，目标每帧重算（分区高度变了也跟得上）。 */
+  // #192 U2：竖屏的分区标签横排、可横向滚动；当前分区（点标签或滚正文时变）的标签滚进标签条可见的范围里。
+  const portraitLayout = $derived($phoneLayout === 'portrait')
+  let navEl = $state<HTMLElement | null>(null)
+  $effect(() => {
+    const id = currentSection
+    const nav = navEl
+    if (!portraitLayout || !nav || !open) return
+    untrack(() => {
+      const item = nav.querySelector<HTMLElement>(`[data-testid="settings-nav-${id}"]`)
+      if (!item) return
+      const left = item.offsetLeft
+      const right = left + item.offsetWidth
+      const pad = 16
+      if (left - pad < nav.scrollLeft) nav.scrollTo({ left: Math.max(0, left - pad), behavior: 'smooth' })
+      else if (right + pad > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right + pad - nav.clientWidth, behavior: 'smooth' })
+    })
+  })
+
   function scrollToSection(id: SettingsSectionId): void {
     const body = bodyEl
     if (!body) return
@@ -1058,8 +1078,9 @@
     uiSounds.play({ sample: 'settingsPopIn', pan: -SFX_STEREO_STRENGTH, tag: 'settings-pop-in' })
     // 打开即聚焦搜索框（官方 `SettingsPanel.PopIn`：`SearchTextBox.TakeFocus()`，`SettingsPanel.cs:190-191`）。抽屉外壳的 `data-shown` 在 App 的同一轮 effect 里翻，
     // 聚焦要等它翻完（`content-visibility: hidden` 的内容聚焦不了）。不让浏览器把搜索框滚进视野：搜索条常驻在顶部，滚动位置是用户留下的。
+    // #192 U2：触屏上不抢焦点：一聚焦屏幕键盘就弹起来盖住半个抽屉。官方同样如此（`FocusedTextBox.TakeFocus` 在屏幕键盘会盖住游戏窗口的设备上什么也不做，`FocusedTextBox.cs:22`、`:29-35`）。
     void tick().then(() => {
-      if (open) searchEl?.focus({ preventScroll: true })
+      if (open && !$touchTargets) searchEl?.focus({ preventScroll: true })
       updateCurrentSection()
     })
   }
@@ -1201,7 +1222,11 @@
   onkeydown={onDrawerKeydown}
 >
   <div class="settings-beat-glow" aria-hidden="true" bind:this={glowEl}></div>
-  <nav class="settings-nav" aria-label={t(SettingsScreenStrings.sections)} inert={subPanelOpen} data-testid="settings-nav">
+  {#if portraitLayout && onClose}
+    <!-- #192 U2：竖屏顶栏（共用的 `OverlayHeader`：标题与屏内可见的 ×，热区 44）。抽屉在工具栏之下，不用再让顶部安全区。正文里的页头在竖屏不显示。 -->
+    <OverlayHeader title={t(SettingsScreenStrings.title)} closeLabel={t(SettingsScreenStrings.close)} onclose={onClose} safeTop={false} testid="settings" />
+  {/if}
+  <nav class="settings-nav" aria-label={t(SettingsScreenStrings.sections)} inert={subPanelOpen} data-testid="settings-nav" bind:this={navEl}>
     {#each SETTINGS_SECTIONS as section (section.id)}
       <!-- 123（E-09）：当前分区的按钮有选中态（官方 `SidebarIconButton.cs:116-134`：选中条 + 文字变亮；悬停淡入背景 `SidebarButton.cs:45-48`）。 -->
       <button
@@ -1232,12 +1257,12 @@
     onpointerdown={onUserScrollIntent}
     data-testid="settings-body"
   >
-    <header>
+    <header hidden={portraitLayout && onClose !== undefined}>
       <div class="settings-heading">
         <h1>{t(SettingsScreenStrings.title)}</h1>
         <p class="settings-subtitle" data-testid="settings-subtitle">{t(SettingsScreenStrings.subtitle)}</p>
       </div>
-      {#if onClose}
+      {#if onClose && !portraitLayout}
         <button type="button" class="settings-close" onclick={onClose} data-testid="settings-close">{t(SettingsScreenStrings.close)}</button>
       {/if}
     </header>
@@ -2641,15 +2666,6 @@
     color: var(--text-muted);
   }
 
-  /* #159：手机竖屏。抽屉官方宽 570 外层单位（侧栏 170 + 内容 400），竖屏视口只有约 470 单位宽：抽屉收到视口宽（`App.svelte` 的 `.settings-overlay` 在这里用 `:has` 限宽，
-   * 不改它的挂载结构），侧栏收窄到 90 单位、分区名改用小一档的字号（与改键子面板开着时的收起态同一种排法），内容列吃掉剩下的宽（约 380 单位，接近官方的 400）。
-   * 改键子面板同样收到视口宽。横屏手机放得下，照官方。 */
-  :global(.settings-overlay:has(> .settings-screen[data-phone-layout='portrait'])) {
-    max-width: 100vw;
-  }
-  .settings-screen[data-phone-layout='portrait'] {
-    --settings-phone-nav-width: calc(var(--s1) * 90);
-  }
   /* #159 安全区：分区导航让开横屏左侧的刘海，正文的末尾让开底边的手势条（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
   .settings-screen[data-phone-layout] .settings-nav {
     padding-left: calc(var(--s1) * 8 + var(--safe-left));
@@ -2657,26 +2673,78 @@
   .settings-screen[data-phone-layout] .settings-body {
     padding-bottom: calc(var(--s1) * 24 + var(--safe-bottom));
   }
-  .settings-screen[data-phone-layout='portrait'] .settings-nav {
-    width: var(--settings-phone-nav-width);
-    padding-inline: calc(var(--s1) * 2);
+
+  /* #192 U2：手机竖屏。不再把桌面的「侧栏 + 内容列」两栏挤进 390 px（#159 的排法：侧栏收到 90 单位、内容约 380 单位），换成竖屏自己的一套：
+   *   - 抽屉铺满视口宽（`App.svelte` 的 `.settings-overlay` 在这里用 `:has` 改宽，不改它的挂载结构；它仍在工具栏之下）；
+   *   - 顶栏：共用的 `OverlayHeader`（标题 + 屏内的 ×，模板里）；
+   *   - 分区导航横排成一条可横向滚动的标签（高 44），当前分区的标签底下一条强调色的线；
+   *   - 正文全宽单列，搜索条照旧贴在正文滚动区顶上。
+   * 改键子面板铺满整块抽屉（它有自己的返回钮）。横屏手机放得下，照官方。长度按 CSS px 给的只有触屏热区（44）与标签条的边距，其余照旧按 `--s1`。 */
+  :global(.settings-overlay:has(> .settings-screen[data-phone-layout='portrait'])) {
+    width: 100vw;
+    max-width: 100vw;
   }
+  .settings-screen[data-phone-layout='portrait'] {
+    flex-direction: column;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav,
   .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav {
-    width: var(--sp-collapsed-width);
+    flex: none;
+    flex-direction: row;
+    gap: 0;
+    width: 100%;
+    padding: 0 calc(6px + var(--safe-right)) 0 calc(6px + var(--safe-left));
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    border-bottom: 1px solid var(--border-subtle);
   }
-  .settings-screen[data-phone-layout='portrait'] .settings-nav-item {
-    padding-inline: calc(var(--s1) * 9) calc(var(--s1) * 2);
-    font-size: var(--font-size-caption2);
+  /* 标签条不画滚动条（手指横扫就是它的滚法；条高只有 44，画上滚动条会压住标签）。 */
+  .settings-screen[data-phone-layout='portrait'] .settings-nav::-webkit-scrollbar {
+    display: none;
   }
-  .settings-screen[data-phone-layout='portrait'] .settings-nav-indicator {
-    left: calc(var(--s1) * 2);
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item,
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav-item {
+    flex: none;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 0;
+    font-size: var(--font-size-caption1);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item:lang(en) .settings-nav-label {
+    overflow: visible;
+  }
+  /* 选中线：桌面是左侧的竖条，竖屏换成标签底下的一条（同色、同样的进场缓动）。 */
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-indicator,
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav-indicator {
+    top: auto;
+    bottom: 0;
+    left: 14px;
+    right: 14px;
+    width: auto;
+    height: 3px;
+    border-radius: 0;
+    transform: none;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item.selected .settings-nav-indicator {
+    height: 3px;
   }
   .settings-screen[data-phone-layout='portrait'] .settings-body {
     flex: 1 1 auto;
-    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    padding: calc(var(--s1) * 16) calc(var(--s1) * 16 + var(--safe-right)) calc(var(--s1) * 24 + var(--safe-bottom)) calc(var(--s1) * 16 + var(--safe-left));
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-search-bar {
+    top: calc(var(--s1) * -16);
+    margin-inline: calc(var(--s1) * -16 - var(--safe-left)) calc(var(--s1) * -16 - var(--safe-right));
+    padding: calc(var(--s1) * 6) calc(var(--s1) * 16 + var(--safe-right)) calc(var(--s1) * 6) calc(var(--s1) * 16 + var(--safe-left));
   }
   .settings-screen[data-phone-layout='portrait'] > .settings-subpanel {
-    width: calc(100% - var(--sp-collapsed-width));
+    left: 0;
+    width: 100%;
   }
   .settings-screen[data-phone-layout='portrait'] .settings-subpanel-nav {
     flex-basis: var(--sp-collapsed-width);

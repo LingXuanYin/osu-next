@@ -2585,6 +2585,7 @@
       onRoam={openRoam}
       onStageChange={handleMenuStageChange}
       onSettings={handleMenuSettings}
+      onBrowse={() => toolbarRef?.openListing()}
       overlayOpen={mainMenuOverlayOpen}
       exiting={screen.name !== 'menu'}
       onExited={() => (menuLeaving = false)}
