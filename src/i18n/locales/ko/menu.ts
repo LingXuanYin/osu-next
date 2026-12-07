@@ -6,6 +6,8 @@ export default {
   'menu.button.solo': '솔로',
   'menu.button.roam': '탐방',
   'menu.button.back': '뒤로',
+  'menu.button.browse': '비트맵 찾기',
+  'menu.portrait.actions_label': '메인 메뉴',
   'menu.logo_label': 'su!webo 로고, 클릭하면 메뉴를 펼치거나 접습니다',
 
   'menu.tip.title': '팁',

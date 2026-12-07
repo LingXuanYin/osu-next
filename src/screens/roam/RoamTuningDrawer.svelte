@@ -45,8 +45,10 @@
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
+    /** #192 U2：竖屏底部抽屉开没开（宿主关上之后还留着它一会儿，收起动画走完），见 `RoamDrawer.svelte`。缺省开。 */
+    open?: boolean
   }
-  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, radioAutoOffered = true, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, radioAutoOffered = true, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose, open = true }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -102,7 +104,7 @@
   }
 </script>
 
-<RoamDrawer title={t(RoamStrings.tuning)} testid="roam-tuning" {onClose}>
+<RoamDrawer title={t(RoamStrings.tuning)} testid="roam-tuning" {onClose} {open}>
   {#snippet actions()}
     <button type="button" onclick={onReset} data-testid="roam-tuning-reset" use:hoverClickSounds={{ tag: 'roam-tuning-reset' }}>{t(RoamStrings.resetDefaults)}</button>
   {/snippet}
@@ -539,5 +541,30 @@
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 12);
     line-height: var(--line-height-normal);
+  }
+
+  /* #192 U2：竖屏底部抽屉（`RoamDrawer.svelte` 的 `.rs-sheet`）里按手指的点按目标排：分段钮与区间条高 44；开关与标签的点击热区（`::after`）向外扩到 44 × 44。 */
+  :global(.rs-sheet) .rt-seg-btn {
+    min-height: 44px;
+  }
+  :global(.rs-sheet) .rt-range {
+    height: 44px;
+    margin-top: 0;
+  }
+  :global(.rs-sheet) .rt-chip {
+    position: relative;
+  }
+  /* 开关所在的行至少 44 高，扩出的热区落在行内，不压到下面的星级块。 */
+  :global(.rs-sheet) .rt-row:has(> .rt-switch) {
+    min-height: 44px;
+  }
+  :global(.rs-sheet) .rt-switch::after,
+  :global(.rs-sheet) .rt-chip::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
   }
 </style>

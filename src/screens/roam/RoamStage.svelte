@@ -12,7 +12,7 @@
   // 漫游电台（#87 PR ②）：在播的卡经工具栏的点唱机放完整首（标题、艺术家、完整进度都在点唱机上），放完按「听过」换下一张；还没下好时官方试听顶着（循环），
   // 这一行显示「缓冲中 x%」。暂停、拖动、下一首与点唱机浮层是同一个点唱机。控制器在 `src/roam/radio.ts`，这里只读状态、转发操作。
 
-  import { onMount, untrack } from 'svelte'
+  import { onMount, setContext, untrack } from 'svelte'
   import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
   import { t, metadataText } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
@@ -88,6 +88,7 @@
     tripLogOf,
     tripSummaryOf,
     tuningSummaryOf,
+    ROAM_HOST_VARS,
     type MetricKey,
   } from './roamStageModel.ts'
 
@@ -103,6 +104,8 @@
   let viewportH = $state(typeof window === 'undefined' ? 720 : window.innerHeight)
   const metrics = $derived(songSelectMetrics(viewportW, viewportH))
   const cssVars = $derived(songSelectCssVars(metrics))
+  // #192 U2：竖屏的底部抽屉挂在 body 下，继承不到根节点上的这串变量，经 context 交给它（`RoamDrawer.svelte`）。
+  setContext(ROAM_HOST_VARS, () => cssVars)
 
   // ---- 会话 ------------------------------------------------------------------------------------------------------------------
   let cards = $state<readonly RoamCard[]>([])
@@ -432,8 +435,12 @@
   type Drawer = 'tuning' | 'history' | 'mods'
   let drawer = $state<Drawer | null>(null)
   let history = $state<readonly RoamHistoryEntry[]>([])
+  /** #192 U2：竖屏底部抽屉里画的是哪一个：关上（`drawer` 变 null）之后仍是刚才那个，收起动画才走得完；下次打开别的再换。 */
+  let sheetDrawer = $state<Drawer | null>(null)
+  const shownDrawer = $derived($phoneLayout === 'portrait' ? (drawer ?? sheetDrawer) : drawer)
   function toggleDrawer(d: Drawer): void {
     drawer = drawer === d ? null : d
+    if (drawer !== null) sheetDrawer = drawer
     uiSounds.play({ sample: drawer === null ? 'overlayPopOut' : 'overlayPopIn', tag: `roam-${d}` })
     if (drawer === 'history') void loadHistory()
   }
@@ -919,10 +926,12 @@
     (MIT)
   </p>
 
-  {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} radioAutoOffered={roamRadioAutoOffered($playMode)} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
-  {:else if drawer === 'history'}
+  <!-- #192 U2：竖屏上抽屉是底部抽屉，关上之后还挂着（`open` 为假）走完收起动画；其余版式关上就撤。 -->
+  {#if shownDrawer === 'tuning'}
+    <RoamTuningDrawer open={drawer === 'tuning'} {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} radioAutoOffered={roamRadioAutoOffered($playMode)} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+  {:else if shownDrawer === 'history'}
     <RoamHistoryDrawer
+      open={drawer === 'history'}
       entries={history}
       {localIds}
       {cacheIds}
@@ -932,8 +941,8 @@
       onRedownload={(e) => void redownloadHistory(e)}
       onClose={() => toggleDrawer('history')}
     />
-  {:else if drawer === 'mods'}
-    <RoamModsDrawer mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
+  {:else if shownDrawer === 'mods'}
+    <RoamModsDrawer open={drawer === 'mods'} mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
   {/if}
 
   <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
@@ -1774,6 +1783,10 @@
     flex-wrap: wrap;
     row-gap: calc(var(--ss-u) * 4);
     padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 16);
+  }
+  /* #192 U2：竖屏的抽屉是底部抽屉（`RoamDrawer.svelte`），不占右侧一栏，状态条不让位。 */
+  .roam-stage[data-phone-layout='portrait'][data-drawer] .rs-strip {
+    right: 0;
   }
   .roam-stage[data-phone-layout='portrait'] .rs-strip-title {
     flex: none;

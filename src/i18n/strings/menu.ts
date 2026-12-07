@@ -14,6 +14,9 @@ export const MenuStrings = {
   solo: msg('menu.button.solo', 'Solo'),
   roam: msg('menu.button.roam', 'Roam'),
   back: msg('menu.button.back', 'Back'),
+  // #192 U2：竖屏主菜单的「找谱」入口（打开谱面列表浮层）与四个主入口那一列的读屏名。官方没有竖屏主菜单，本仓新增。
+  browse: msg('menu.button.browse', 'Browse beatmaps'),
+  portraitActionsLabel: msg('menu.portrait.actions_label', 'Main menu'),
   logoLabel: msg('menu.logo_label', 'su!webo logo, click to expand or collapse the menu'),
 
   // ---- 主菜单提示的标题（官方 `MenuTipStrings.MenuTipTitle`：`a tip for you:`，冒号在标题里；本仓标题半粗、冒号不粗，所以拆成标题与分隔两条）----

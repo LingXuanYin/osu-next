@@ -284,3 +284,6 @@ export function localBackgroundPick(
   const picked = meta.sets.find((d) => d.beatmapId === beatmapId && d.backgroundFile) ?? meta.sets.find((d) => d.backgroundFile)
   return picked?.backgroundFile ? { librarySetId: meta.id, file: picked.backgroundFile } : null
 }
+
+/** #192 U2：宿主（`RoamStage.svelte`）经 context 把根节点上的 `--ss-*` 变量串交给抽屉：竖屏的底部抽屉挂在 `document.body` 下，继承不到宿主的变量。 */
+export const ROAM_HOST_VARS = 'roam-host-vars'

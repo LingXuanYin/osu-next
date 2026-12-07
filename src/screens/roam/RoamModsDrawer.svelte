@@ -23,8 +23,10 @@
     /** #160 S3：工具栏的游玩模式；街机模式下面板是街机白名单、宿主 osu!（同选歌页，`roamModsPanel`）。缺省 = 频道本身。 */
     playMode?: PlayModeId
     onClose: () => void
+    /** #192 U2：竖屏底部抽屉开没开（宿主关上之后还留着它一会儿，收起动画走完），见 `RoamDrawer.svelte`。缺省开。 */
+    open?: boolean
   }
-  let { mode, playMode, onClose }: Props = $props()
+  let { mode, playMode, onClose, open = true }: Props = $props()
 
   const panel = $derived(roamModsPanel(playMode ?? mode, mode))
   /** mod 目录的宿主：官方模式下就是频道，街机模式下是 osu!。 */
@@ -54,7 +56,7 @@
   }
 </script>
 
-<RoamDrawer title={t(RoamStrings.modsTitle)} testid="roam-mods" {onClose}>
+<RoamDrawer title={t(RoamStrings.modsTitle)} testid="roam-mods" {onClose} {open}>
   {#snippet actions()}
     <button type="button" onclick={() => setActiveMods([])} disabled={active.length === 0} data-testid="roam-mods-clear" use:hoverClickSounds={{ tag: 'roam-mods-clear', enabled: active.length > 0 }}>{t(SongSelectStrings.modsDeselectAll)}</button>
   {/snippet}
@@ -148,5 +150,10 @@
 
   .rm-note {
     margin: 0;
+  }
+
+  /* #192 U2：竖屏底部抽屉（`RoamDrawer.svelte` 的 `.rs-sheet`）里每个 Mod 一行高 44（手指的点按目标）。 */
+  :global(.rs-sheet) .rm-mod {
+    min-height: 44px;
   }
 </style>
