@@ -255,8 +255,8 @@ test.describe('portrait phone', () => {
     // Jukebox: an on-screen 44 px close.
     await page.getByTestId('toolbar-jukebox-toggle').tap()
     await expect(page.getByTestId('jukebox-popover')).toHaveAttribute('data-open', 'true')
-    const jc = (await page.getByTestId('now-playing-close').boundingBox())!
-    expect(Math.min(jc.width, jc.height)).toBeGreaterThanOrEqual(TAP)
+    // The popover pops in from 0.9 scale; read the button once it has settled.
+    await expect.poll(async () => { const b = await page.getByTestId('now-playing-close').boundingBox(); return b ? Math.min(b.width, b.height) : 0 }).toBeGreaterThanOrEqual(TAP)
     await page.getByTestId('now-playing-close').tap()
     await expect(page.getByTestId('jukebox-popover')).toHaveCount(0)
 

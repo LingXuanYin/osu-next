@@ -64,9 +64,8 @@
   import { isArcadeMode, type PlayModeId } from '../modes/playMode.ts'
   import type { ArcadeModeId } from '../arcade/core/types.ts'
   import { ArcadeStrings } from '../i18n/strings/arcade.ts'
-  // #192: phone shell. The mode picker is a bottom sheet (and can be opened from elsewhere, `toolbarModePicker.ts`); one-tap browser fullscreen.
+  // #192: phone shell. The mode picker is a bottom sheet (other screens open it through `openModeMenu()`); one-tap browser fullscreen.
   import BottomSheet from './mobile/BottomSheet.svelte'
-  import { onModePickerRequest } from './toolbarModePicker.ts'
   import { fullscreenButtonMode, isFullscreen, subscribeFullscreenChange, toggleFullscreen, type FullscreenButtonMode } from '../platform/screenControls.ts'
   import { pushInfo } from './notifications.ts'
 
@@ -247,17 +246,12 @@
 
   // #160: phone portrait has no room for every mode button, so the mode area collapses into one button with the current mode.
   // #192: on phone portrait that button is a pill (icon + short name) and opens a bottom sheet with both groups (every row at least
-  // 44 px tall). Other places (the portrait main menu's mode pill) open the same sheet through `requestModePicker`.
+  // 44 px tall). Other places (the portrait main menu's mode pill) open the same sheet through `openModeMenu()`.
   const modesCollapsed = $derived($phoneLayout === 'portrait')
   let modeMenuOpen = $state(false)
   $effect(() => {
     if (rulesetDisabled || blocked) untrack(() => (modeMenuOpen = false))
   })
-  $effect(() =>
-    onModePickerRequest(() => {
-      if (!rulesetDisabled && !blocked) modeMenuOpen = true
-    }),
-  )
   function pickFromModeMenu(mode: PlayModeId): void {
     selectPlayMode(mode)
     modeMenuOpen = false
@@ -535,6 +529,17 @@
   /** #76：从外面打开谱面列表（首次运行向导第二步的入口），走与工具栏按钮同一个 `setListingOpen`。 */
   export function openListing(): void {
     setListingOpen(true)
+  }
+
+  /**
+   * #192：从外面打开模式选择器（竖屏主菜单的模式胶囊），打开后与点工具栏里的模式按钮完全一样：同一个 Bottom Sheet、同一份状态
+   * （`aria-expanded`、选中一行即关、×／遮罩／下滑／Esc 关）。模式按钮不可用时（`rulesetDisabled`）或工具栏被挡住时（`blocked`）什么都不做；
+   * 已经开着时保持开着。返回是否开着。
+   */
+  export function openModeMenu(): boolean {
+    if (rulesetDisabled || blocked) return false
+    modeMenuOpen = true
+    return true
   }
 
   /** Alt+Home（A-11）：等于点一下「主菜单」（`ToolbarHomeButton.cs:16`）。 */
@@ -1025,7 +1030,7 @@
   </div>
 </div>
 
-<!-- #160 / #192: the mode picker (phone portrait, or opened through `requestModePicker`): official modes, then the arcade group;
+<!-- #160 / #192: the mode picker (phone portrait, or opened through `openModeMenu()`): official modes, then the arcade group;
      every row at least 44 px tall. A bottom sheet: close button, backdrop tap, swipe down, Esc. -->
 <BottomSheet open={modeMenuOpen} title={t(ShellStrings.toolbarModeSheetTitle)} onclose={() => (modeMenuOpen = false)} testid="toolbar-mode-sheet">
   <div class="mode-menu" role="menu" aria-label={t(ShellStrings.toolbarRulesetsLabel)} data-testid="toolbar-mode-menu-list">
