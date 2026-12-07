@@ -278,6 +278,13 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--glow-red', '--glow-white'],
   },
   {
+    declaredIn: 'src/screens/results/legacy/LegacyResults.svelte',
+    how:
+      '#198 旧皮肤结算页：`--lr-u`（一个官方逻辑单位的像素数，按区域尺寸算）、`--lr-fade` / `--lr-idle` / `--lr-spin`（按钮淡入时长、按钮平时的不透明度、背景光一圈的时长，官方常量）是 `style:--x` 指令；' +
+      '`--lr-tint` / `--lr-mask`（判定图的乘色与它自己的图做遮罩）、`--lr-button-w` / `--lr-button-h`（竖屏按钮列里按图放大后的宽高）写在内联 `style` 串里',
+    names: ['--lr-button-h', '--lr-button-w', '--lr-fade', '--lr-idle', '--lr-mask', '--lr-spin', '--lr-tint', '--lr-u'],
+  },
+  {
     declaredIn: 'src/screens/StarCounter.svelte',
     how: '星级计数器自己的内联 `style`',
     names: ['--sc-gap', '--sc-size'],
