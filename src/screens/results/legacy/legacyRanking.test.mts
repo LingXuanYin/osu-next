@@ -13,7 +13,9 @@ import {
   elementStateAt,
   formatLegacyTotalScore,
   gradeStateAt,
+  legacyButtonLift,
   legacyButtonsInRow,
+  legacyUnitPx,
   legacyRankingCounts,
   legacyRankingPanel,
   legacyRankingScreenLayout,
@@ -254,4 +256,27 @@ test('竖屏手机：按钮按官方缩放后矮于 44 px 才改成底部一行�
   assert.equal(legacyButtonsInRow({ portrait: true, unitPx: 1, buttonHeights: [55, 60] }), false)
   assert.equal(legacyButtonsInRow({ portrait: false, unitPx: 0.38, buttonHeights: [55] }), false)
   assert.equal(legacyButtonsInRow({ portrait: true, unitPx: 0.38, buttonHeights: [] }), false)
+})
+
+test('单位：宽 / 1024 与视口高 / 768 取小（同暂停层），16:9 的 1280 × 720 是 0.9375', () => {
+  near(legacyUnitPx({ widthPx: 1280, viewportHeightPx: 720 }), 0.9375)
+  near(legacyUnitPx({ widthPx: 390, viewportHeightPx: 844 }), 390 / 1024)
+  near(legacyUnitPx({ widthPx: 844, viewportHeightPx: 390 }), 390 / 768)
+  assert.equal(legacyUnitPx({ widthPx: 0, viewportHeightPx: 720 }), 0)
+})
+
+test('按钮上让：按官方坐标落进底栏（含触屏 44 px 命中区）时整体上移，正好让开；落不进去就不动', () => {
+  const buttons = [
+    { y: 576, height: 50 },
+    { y: 672, height: 50 },
+  ]
+  // 1280 × 720：舞台从工具栏下沿（38）到屏底，高 682；底栏 44。回放钮下缘 672 × 0.9375 + 25 × 0.9375 = 653.4375，可用到 682 − 44 = 638。
+  near(legacyButtonLift({ unitPx: 0.9375, areaHeightPx: 682, bottomInsetPx: 44, minHitPx: 0, buttons }), 653.4375 - 638)
+  // 同一场景、触屏：图高 46.875 px 已经超过 44，命中区就是图本身，让开的量相同。
+  near(legacyButtonLift({ unitPx: 0.9375, areaHeightPx: 682, bottomInsetPx: 44, minHitPx: 44, buttons }), 653.4375 - 638)
+  // 矮按钮在触屏上按 44 px 的命中区算：中线 672 × 0.5 = 336，命中区下缘 358，可用到 346 − 44 = 302。
+  near(legacyButtonLift({ unitPx: 0.5, areaHeightPx: 346, bottomInsetPx: 44, minHitPx: 44, buttons }), 358 - 302)
+  // 4:3 的 1024 × 768（舞台 730、底栏 50、单位约 0.95）：回放钮下缘 697 × 0.95 ≈ 662，够不到 680，不动。
+  assert.equal(legacyButtonLift({ unitPx: 0.95, areaHeightPx: 730, bottomInsetPx: 50, minHitPx: 0, buttons }), 0)
+  assert.equal(legacyButtonLift({ unitPx: 1, areaHeightPx: 800, bottomInsetPx: 44, minHitPx: 0, buttons: [] }), 0)
 })
