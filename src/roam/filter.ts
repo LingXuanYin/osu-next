@@ -54,9 +54,12 @@ export function eligible(set: RoamSet, d: RoamDifficulty, f: RoamFilters, option
   if (f.mode === 'mania' && f.maniaKeys !== null && d.keys !== f.maniaKeys) return false
   if (d.stars < f.stars[0] || (f.stars[1] !== null && d.stars > f.stars[1])) return false
   if (d.lengthSec < f.lengthSec[0] || (f.lengthSec[1] !== null && d.lengthSec > f.lengthSec[1])) return false
-  const year = set.year ?? 0
-  if (year < f.years[0] || year > f.years[1]) return false
-  if (!statusAllowed(f.category, set.status)) return false
+  // #199：本地谱面库的集合没有在线的年份与状态（`.osu` 里不带）：这两项不筛，星级、时长、标签照常。
+  if (set.local !== true) {
+    const year = set.year ?? 0
+    if (year < f.years[0] || year > f.years[1]) return false
+    if (!statusAllowed(f.category, set.status)) return false
+  }
   if (excluded(set, f)) return false
   if (options.relaxIncludeTags !== true && includeMissed(set, f)) return false
   if (f.mode === 'mania' && f.lnRatio !== null) {

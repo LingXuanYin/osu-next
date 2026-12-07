@@ -27,6 +27,7 @@ function world(over: {
   /** #120：缺省是空画像；`history` = 用真的 `buildProfile` 读这份历史（没有成绩）。 */
   profile?: 'empty' | 'history'
   keepInPlace?: (setId: number) => boolean
+  sourceAllows?: (card: import('./types.ts').RoamCard) => boolean
 } = {}) {
   const clock = fakeClock()
   const w = {
@@ -104,6 +105,7 @@ function world(over: {
     onAdvance: (card, outcome) => void w.advances.push([card.set.setId, outcome]),
     ...(over.mayPrefetch ? { mayPrefetch: over.mayPrefetch } : {}),
     ...(over.keepInPlace ? { keepInPlace: over.keepInPlace } : {}),
+    ...(over.sourceAllows ? { sourceAllows: over.sourceAllows } : {}),
     present: (id, o) => void w.presents.push([id, o]),
     snapshots: w.snapshots,
     history: createRoamHistory(w.history),
@@ -489,6 +491,25 @@ test('#87 PR-C retainMode：切了模式，别的模式的卡撤下（不向池�
   assert.equal(w.waterCalls, calls)
   await session.fill()
   assert.deepEqual(ids(session), [7, 8])
+})
+
+test('#199 retainMode：换了谱面来源档，这一档不收的卡撤下（预下载的目标若被撤也取消），模式没变也照撤；随后 fill 补上', async () => {
+  let allowed = (id: number): boolean => id !== 0
+  const { w, session } = world({ sets: [mk(1), mk(2), mk(3), mk(4)], hold: true, sourceAllows: (c) => allowed(c.set.setId) })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
+  void session.play(10)
+  await tick()
+  session.onGameplayStarted({ md5: 'md5-10', beatmapId: 10, mods: [] })
+  await tick()
+  assert.equal(session.nextPhase().phase, 'preparing', '前提：在预下载第二张')
+  allowed = (id) => id === 1 || id === 3 || id === 4 // 换成「仅本地」：库里只有 1、3、4
+  session.retainMode()
+  assert.deepEqual(ids(session), [1, 3])
+  assert.deepEqual(w.cancels, [2], '指向被撤的卡的预下载取消')
+  w.sets = [mk(1), mk(3), mk(4)] // 池按来源档给（`appRoam.ts` 的 `combineRoamSources`）
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 3, 4])
 })
 
 test('#87 dispose 之后（设置里删全部）：在途的 ▶、跳过都不再写快照与历史，免得把刚清掉的库又写回去', async () => {

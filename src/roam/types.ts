@@ -47,7 +47,12 @@ export interface RoamSet {
   readonly coverUrl: string
   readonly previewUrl: string
   readonly difficulties: readonly RoamDifficulty[]
+  /** #199：来自本地谱面库（`localSource.ts` 转出来的）：没有在线的状态与年份（`.osu` 里不带），过滤时不看这两项；封面、试听地址为空串（不联网）。 */
+  readonly local?: true
 }
+
+/** #199 漫游的谱面来源（调谐抽屉）：`online` 只从镜像找（库里已有的垫底，现状）；`mixed` 镜像加本地谱面库；`local` 只用本地谱面库，不发任何网络请求。 */
+export type RoamSource = 'online' | 'mixed' | 'local'
 
 export interface RoamFilters {
   readonly mode: RulesetId
@@ -71,6 +76,8 @@ export interface RoamFilters {
   readonly exploration: number
   /** 推荐列表的张数。 */
   readonly listSize: number
+  /** #199：谱面来源。缺省 `online`（老用户的设置里没有这一项，读回来也是它）。 */
+  readonly source: RoamSource
 }
 
 export type RoamReason = 'tags' | 'mapper' | 'stars' | 'explore'
@@ -124,9 +131,11 @@ export const DEFAULT_ROAM_FILTERS: RoamFilters = Object.freeze({
   lnRatio: null,
   exploration: 0.45,
   listSize: 5,
+  source: 'online',
 })
 
 const MODES: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
+const SOURCES: readonly RoamSource[] = ['online', 'mixed', 'local']
 const CATEGORIES: readonly ListingCategory[] = ['any', 'leaderboard', 'ranked', 'qualified', 'loved', 'pending', 'wip', 'graveyard']
 const MAX_TAGS = 50
 const MAX_TAG_LENGTH = 40
@@ -188,5 +197,6 @@ export function sanitizeRoamFilters(raw: unknown): RoamFilters {
     lnRatio: closedRange(raw.lnRatio, 0, 1, false),
     exploration: isNum(raw.exploration) && Number.isFinite(raw.exploration) ? clamp(raw.exploration, 0, 1) : d.exploration,
     listSize: typeof raw.listSize === 'number' && Number.isInteger(raw.listSize) && raw.listSize >= 1 && raw.listSize <= 20 ? raw.listSize : d.listSize,
+    source: SOURCES.includes(raw.source as RoamSource) ? (raw.source as RoamSource) : d.source,
   }
 }

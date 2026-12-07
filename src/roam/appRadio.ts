@@ -56,6 +56,8 @@ async function fullTrack(card: RoamCard): Promise<JukeboxTrack | null> {
 /** 缓冲时顶着的官方试听：循环放（Q8）。 */
 const filler: RadioFiller = {
   start(card) {
+    // #199：本地来源的卡没有试听地址（不联网）：不顶；它在库里，电台随后直接放整曲。
+    if (card.set.local === true || card.set.previewUrl === '') return
     if (previews.state().playing === card.set.setId) return
     void previews.toggle(card.set.setId, card.set.previewUrl, { loop: true })
   },
@@ -98,6 +100,7 @@ function wire(): { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher }
     pinnedIds: () => roamCache.pinnedIds(),
     limit: currentRoamCacheLimit,
     request(card) {
+      if (card.set.local === true) return // #199：本地来源的卡在库里，不下载（库的读数还没到时窗口会以为要下）
       session.noteDownload(card.set.setId)
       void downloads.request(listingCardOf(card.set), 'roam', { quiet: true }) // 后台预下载不出进度卡（漫游台与点唱机显示缓冲进度）
     },
