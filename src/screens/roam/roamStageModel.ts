@@ -1,5 +1,5 @@
 // #87 漫游台（Roam Stage）的纯逻辑：调谐抽屉的分段控件与过滤条件之间的映射、自动星级的折叠态、调谐摘要、卡片上只列真实存在的数值、
-// 本趟统计、开局 / 回程的路由判定。官方没有漫游，这一整屏都是有意偏离官方，见 #87；版式照选歌页的页脚语法（`SongSelect.svelte` 的 `.ss-footer`）。
+// 本趟统计、开局 / 回程的路由判定。官方没有漫游，这一整屏都是有意偏离官方，见 #87；页脚是与选歌页共用的底栏（`../footer/ScreenFooter.svelte`）。
 // 本文件不碰 DOM、不 import `.svelte`，单测在旁边（`roamStageModel.test.mts`）。
 
 import type { RulesetId } from '../../beatmap/types.ts'

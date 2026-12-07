@@ -377,7 +377,7 @@ async function emptyStagePoint(page: Page, fx: number, fy: number): Promise<{ x:
       const x = innerWidth * fx
       const y = innerHeight * fy
       const hit = document.elementFromPoint(x, y)
-      const ok = hit !== null && hit.closest('[data-testid="roam-stage"]') !== null && hit.closest('button, a, input, [role="slider"], [data-roam-drawer], .rs-footer, .rs-strip') === null
+      const ok = hit !== null && hit.closest('[data-testid="roam-stage"]') !== null && hit.closest('button, a, input, [role="slider"], [data-roam-drawer], [data-screen-footer], .rs-strip') === null
       return { x, y, ok, hit: hit?.outerHTML.slice(0, 120) ?? null }
     },
     [fx, fy] as const,
