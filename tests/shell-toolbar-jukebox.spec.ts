@@ -406,7 +406,7 @@ SliderTickRate:1
     expect(errors).toEqual([])
   })
 
-  test('#87 去过漫游台之后库队列完好：漫游台上点唱机换成电台（队列只有在播那张），回主菜单那首接着响，进选歌页换回库：队列仍是全库三首、当前是库里的', async ({ page, baseURL }) => {
+  test('#87 去过漫游台之后库队列完好：漫游台上点唱机换成电台（队列只有在播那张），回主菜单那首接着响，进选歌页它仍接着响，玩家选了库里的谱面才换回库：队列仍是全库三首、当前是库里的', async ({ page, baseURL }) => {
     const errors = collectPageErrors(page)
     await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
     await gotoSongSelect(page)
@@ -425,7 +425,12 @@ SliderTickRate:1
 
     await enterSoloFromMainMenu(page)
     await expect(page.getByTestId('song-select')).toBeVisible()
-    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '选歌页换回库里的曲目' }).not.toMatch(/^roam:/)
+    // #199：漫游里放的那首不在库里，选歌页只选中一行看详情，不把它切走；玩家自己点了别的谱面才换回库里的曲目，那一刻库队列里没有漫游曲目。
+    await page.waitForTimeout(2000)
+    expect((await jukeboxState(page)).currentId, '选歌页不切走电台那首').toMatch(/^roam:/)
+    expect((await jukeboxState(page)).playing).toBe(true)
+    await page.locator('[data-testid="beatmap-set"]:not([aria-expanded="true"])').first().click()
+    await expect.poll(async () => (await jukeboxState(page)).currentId, { message: '玩家选了库里的谱面，换回库里的曲目' }).not.toMatch(/^roam:/)
     await expect.poll(async () => (await jukeboxState(page)).queueLength, { message: '队列仍是全库，漫游曲目没进去' }).toBe(3)
     await expect.poll(async () => (await jukeboxState(page)).playing).toBe(true)
     expect(errors).toEqual([])

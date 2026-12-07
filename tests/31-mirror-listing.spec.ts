@@ -1353,6 +1353,59 @@ test.describe('谱面列表（#31）', () => {
     expect(errors).toEqual([])
   })
 
+  for (const pick of ['other', 'selected'] as const) test(`#199 跨屏连续：漫游里在放的那首不在曲库里，回主菜单进选歌页，它接着放到玩家自己选谱面为止（选歌页只选中一行看详情，不切歌）；玩家点${pick === 'other' ? '另一行' : '兜底选中的那一行'}才切，且交叉淡化`, async ({ page, baseURL }) => {
+    test.setTimeout(150_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await importSets(page, [
+      { setId: 933001, title: 'Carry Missing Alpha', audioSeconds: 60, lastObjectMs: 1500 },
+      { setId: 933002, title: 'Carry Missing Bravo', audioSeconds: 61, lastObjectMs: 1500 },
+    ])
+    await goToMenu(page)
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const onAir = Number(await current.getAttribute('data-set-id'))
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${onAir}`)
+    await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.trackId, l.paused]), { message: '库里那首淡出走完，只剩电台这首在响', timeout: 10_000 }).toEqual([['current', `roam:${onAir}`, false]])
+    expect(await readLibrary(page), '漫游下载的不进曲库').toHaveLength(2)
+
+    // 回主菜单、进选歌页：开头就起采样，3 秒里任何一刻出现第二条音轨、换了曲目、暂停，都算被切走。
+    await page.getByTestId('roam-back').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.trackId, l.paused])).toEqual([['current', `roam:${onAir}`, false]])
+    await startLaneSampler(page)
+    await enterSoloFromMainMenu(page)
+    await expect(page.getByTestId('song-select')).toBeVisible()
+    await expect(page.locator('[data-testid="beatmap-set"][aria-expanded="true"]'), '选歌页照常选中了一行（看详情、背景）').toHaveCount(1)
+    await page.waitForTimeout(3000)
+    const held = await stopLaneSampler(page)
+    const heldSamples = held.filter((s) => s.lanes.length > 0)
+    test.info().annotations.push({ type: 'carry-3s', description: JSON.stringify({ n: held.length, first: held[0], last: held.at(-1) }) })
+    expect(heldSamples.length, '采到了读数').toBeGreaterThan(20)
+    for (const s of heldSamples) expect(s.lanes.map((l) => [l.role, l.trackId, l.paused]), '3 秒里一直是电台那首，没换、没停、没有第二条音轨').toEqual([['current', `roam:${onAir}`, false]])
+    for (let i = 1; i < heldSamples.length; i++) expect(heldSamples[i]!.lanes[0]!.timeMs, '位置连续往前走').toBeGreaterThanOrEqual(heldSamples[i - 1]!.lanes[0]!.timeMs)
+    expect(heldSamples.at(-1)!.lanes[0]!.timeMs, '位置真的在走').toBeGreaterThan(heldSamples[0]!.lanes[0]!.timeMs + 2000)
+
+    // 玩家点另一行：照常切歌，交叉淡化（电台那首淡出、库里那首淡入）。
+    // `other`：点没被选中的那一行；`selected`：点兜底选中的那一行（选中本来就是它，也算玩家自己选了这张谱面）。
+    const other = page.locator(pick === 'other' ? '[data-testid="beatmap-set"]:not([aria-expanded="true"])' : '[data-testid="beatmap-set"][aria-expanded="true"]').first()
+    const otherTitle = ((await other.textContent()) ?? '').includes('Alpha') ? 'Carry Missing Alpha' : 'Carry Missing Bravo'
+    await startLaneSampler(page)
+    await other.click()
+    await expect.poll(async () => (await radioProbe(page)).currentTitle, { timeout: 10_000 }).toBe(otherTitle)
+    await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.paused]), { timeout: 10_000 }).toEqual([['current', false]])
+    const switched = await stopLaneSampler(page)
+    const crossfade = switched.filter((s) => s.lanes.length === 2)
+    test.info().annotations.push({ type: 'switch', description: JSON.stringify({ n: switched.length, crossfade: crossfade.length }) })
+    expect(crossfade.length, '切歌时有交叉淡化（两条音轨同时在）').toBeGreaterThanOrEqual(1)
+    for (const s of crossfade) expect(s.lanes.map((l) => [l.role, l.trackId]).at(0)).toEqual(['retiring', `roam:${onAir}`])
+    expect((await lanes(page))[0]!.trackId, '现在放的是库里的').not.toMatch(/^roam:/)
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
   test('#87 结算页 Enter：结算页一出现就按 Enter，开下一张漫游谱面', async ({ page, baseURL }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
