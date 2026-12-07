@@ -112,12 +112,21 @@ test.describe('phone portrait, real touches', () => {
     expect(holds, 'a slider hold and a spin hold').toBe(2)
 
     await recordTraceSnapshots(page)
-    const fromMs = Math.max(2000, first.trackTimeMs + 600)
-    const { count } = await playWithTouches(page, cdp, first, fromMs)
-    // A slow runner draws the first frame late (fromMs moves on), so fewer nodes stay ahead of the touches: 3 is enough
-    // to show that every touch reaches the judge in order.
-    test.info().annotations.push({ type: 'touches', description: `from ${Math.round(fromMs)} ms: ${count}` })
-    expect(count).toBeGreaterThanOrEqual(3)
+    // A burst of taps paced by the wall clock, not by track time: on a slow runner every page round trip costs seconds, and
+    // waiting for each node's time ran the chart out after two touches. Landing on time is the @gpu test's job.
+    const stage = await page.getByTestId('playfield-stage').boundingBox()
+    expect(stage).not.toBeNull()
+    const count = 5
+    for (let i = 0; i < count; i++) {
+      const [fx, fy] = SPOTS[i]!
+      await touch(cdp, stage!.x + stage!.width * fx, stage!.y + stage!.height * fy, i + 1)
+      await lift(cdp)
+      await page.waitForTimeout(60)
+    }
+    test.info().annotations.push({ type: 'first frame', description: `${Math.round(first.trackTimeMs)} ms` })
+    await expect
+      .poll(async () => (await lastRecordedTrace(page))?.presses.length ?? 0, { message: 'presses seen by the renderer', timeout: 20_000 })
+      .toBe(count)
 
     await finishToResults(page)
     // The last frame the renderer drew before the results screen.
