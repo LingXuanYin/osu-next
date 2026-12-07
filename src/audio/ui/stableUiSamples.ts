@@ -4,7 +4,7 @@
 import { audioManager } from '../AudioManager.ts'
 import { onSkinChanged } from '../../skin/currentSkin.ts'
 import { activeStableLegacyLayer, stableLegacyActive } from '../../skin/legacyFidelity.ts'
-import { StableUiSampleBank } from './stableUiSampleBank.ts'
+import { STABLE_UI_SILENT_MAX_MS, StableUiSampleBank } from './stableUiSampleBank.ts'
 
 /** 皮肤层给的是 `data:` URI（`LegacySkinLayer.getSampleUrl`），直接解出字节交给 `decodeAudioData`。 */
 async function decodeSkinSample(url: string): Promise<AudioBuffer> {
@@ -15,10 +15,24 @@ async function decodeSkinSample(url: string): Promise<AudioBuffer> {
   return audioManager.context.decodeAudioData(bytes.buffer)
 }
 
+/** 皮肤文件名：data URI 只带 MIME，扩展名照 `getSampleUrl` 探测的三种还原。 */
+function skinFileName(name: string, url: string): string {
+  const mime = url.slice(5, url.search(/[;,]/))
+  const ext = mime === 'audio/ogg' ? 'ogg' : mime === 'audio/mpeg' ? 'mp3' : mime === 'audio/wav' || mime === 'audio/x-wav' ? 'wav' : null
+  return ext === null ? name : `${name}.${ext}`
+}
+
 export const stableUiSampleBank = new StableUiSampleBank<AudioBuffer>({
   activeLayer: activeStableLegacyLayer,
   decode: decodeSkinSample,
-  reportError: (name, error) => console.error(`Skin interface sound "${name}" could not be decoded; the built-in sound is used instead.`, error),
+  durationMs: (buffer) => buffer.duration * 1000,
+  reportError: (name, error) => console.error(`Skin interface sound "${name}" could not be decoded.`, error),
+  reportSilenced: (name, url, reason) =>
+    console.warn(
+      `Skin interface sound "${skinFileName(name, url)}" is muted: ${
+        reason === 'empty' ? `it is shorter than ${STABLE_UI_SILENT_MAX_MS} ms (an empty file mutes this sound)` : 'the file could not be decoded'
+      }.`,
+    ),
 })
 
 if (typeof window !== 'undefined') {

@@ -13,10 +13,10 @@
 //   `window.__owUiSounds()`       → `{ events, startedCount, hoverStampMs }`，触发日志见 `UiSoundEvent`；
 //   `window.__owUiSoundsClear()`  → 清空日志与 started 计数。
 // 读它的 helper 在 `tests/helpers/uiSounds44.ts`。
-//   `window.__owStableUiSounds()` → #198：用皮肤音效播放的记录（样本、来源、皮肤文件名与 URL），`window.__owStableUiSoundsSettled()` 等皮肤音效解码完。
+//   `window.__owStableUiSounds()` → #198：用皮肤音效播放的记录（样本、来源、皮肤文件名与 URL；按静音播的带 `silent: true`），`window.__owStableUiSoundsSettled()` 等皮肤音效解码完。
 //
-// #198「对齐 stable」：导入的 `.osk` 且设置为 stable 时，一次性音效先问 `stableUiSampleBank`（映射到的皮肤文件已解码好就播它），
-// 否则照常播合成音。循环音（暂停层底噪）不在这里换。
+// #198「对齐 stable」：导入的 `.osk` 且设置为 stable 时，一次性音效先问 `stableUiSampleBank`：映射到的皮肤文件已解码好就播它；
+// 皮肤里有这个文件但是空的或解码不了，就静音（播一个一帧长的静音缓冲，调用方照常拿到声部）；皮肤里没有这个文件才照常播合成音。循环音（暂停层底噪）不在这里换。
 
 import { audioManager } from '../AudioManager.ts'
 import { UNLOCK_GESTURE_EVENTS } from '../gestureUnlock.ts'
@@ -32,12 +32,14 @@ export interface StableUiSoundPlay {
   readonly tag: string
   readonly name: string
   readonly url: string
+  readonly silent: boolean
 }
 const MAX_STABLE_PLAYS = 200
 const stablePlays: StableUiSoundPlay[] = []
 
 class WebAudioUiOutput implements UiSoundOutput {
   readonly #buffers = new Map<UiSampleId, AudioBuffer>()
+  #silence: AudioBuffer | null = null
 
   canPlay(): boolean {
     const v = audioManager.volumes
@@ -59,9 +61,11 @@ class WebAudioUiOutput implements UiSoundOutput {
     const ctx = audioManager.context
     const source = ctx.createBufferSource()
     const skin = stableUiSampleBank.lookup(request.sample, tag)
-    source.buffer = skin?.buffer ?? this.#buffer(ctx, request.sample)
+    if (skin === null) source.buffer = this.#buffer(ctx, request.sample)
+    else if (skin.kind === 'skin') source.buffer = skin.buffer
+    else source.buffer = this.#silence ??= ctx.createBuffer(1, 1, ctx.sampleRate)
     if (__OW_TEST_HOOKS__ && skin !== null) {
-      stablePlays.push({ sample: request.sample, tag, name: skin.name, url: skin.url })
+      stablePlays.push({ sample: request.sample, tag, name: skin.name, url: skin.url, silent: skin.kind === 'silent' })
       if (stablePlays.length > MAX_STABLE_PLAYS) stablePlays.splice(0, stablePlays.length - MAX_STABLE_PLAYS)
     }
     if (request.pitch !== 1 && Number.isFinite(request.pitch) && request.pitch > 0) source.playbackRate.value = request.pitch
