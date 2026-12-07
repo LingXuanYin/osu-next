@@ -381,6 +381,54 @@ test.describe('portrait phone', () => {
   })
 })
 
+// The portrait toolbar's mode pill never shows a clipped name: at 360 / 375 / 390 / 412 px wide, for every mode and the longest
+// translated names (arcade modes in zh / ja; the official names are not translated), the name is either shown whole
+// (scrollWidth <= clientWidth) or not shown at all, and then the button's accessible name still carries it.
+const ALL_MODES = ['osu', 'taiko', 'catch', 'mania', 'trace', 'dash', 'scanline', 'bounce'] as const
+const ARCADE_MODES = ['trace', 'dash', 'scanline', 'bounce'] as const
+test('#192 U1: portrait mode pill shows no clipped name at 360 / 375 / 390 / 412 px, every mode, en / zh / ja', async ({ browser, baseURL }) => {
+  test.setTimeout(240_000)
+  const problems: string[] = []
+  for (const [locale, modes] of [['en-US', ALL_MODES], ['zh-CN', ARCADE_MODES], ['ja-JP', ARCADE_MODES]] as const) {
+    const context = await browser.newContext({ viewport: PORTRAIT, baseURL, locale, ...PHONE })
+    const page = await context.newPage()
+    await toTopLevelMenu(page)
+    for (const mode of modes) {
+      await page.setViewportSize(PORTRAIT)
+      await page.getByTestId('toolbar-mode-menu').tap()
+      const option = page.getByTestId(`toolbar-mode-option-${mode}`)
+      await expect(option).toBeVisible()
+      const name = ((await option.textContent()) ?? '').trim()
+      expect(name, `${locale} ${mode}: option name`).not.toBe('')
+      await option.tap()
+      await expect(page.getByTestId('toolbar-mode-sheet')).toHaveCount(0)
+      await expect(page.getByTestId('toolbar-mode-menu')).toHaveAttribute('data-mode', mode)
+      for (const width of [360, 375, 390, 412]) {
+        await page.setViewportSize({ width, height: PORTRAIT.height })
+        const r = await page.evaluate(() => {
+          const btn = document.querySelector('[data-testid="toolbar-mode-menu"]')!
+          const label = btn.querySelector('.mode-pill-label') as HTMLElement | null
+          const lb = label?.getBoundingClientRect()
+          const cs = label ? getComputedStyle(label) : null
+          const shown = !!label && !!lb && lb.width > 0 && cs!.display !== 'none' && cs!.visibility !== 'hidden'
+          const b = btn.getBoundingClientRect()
+          return { vw: innerWidth, shown, text: label?.textContent?.trim() ?? '', sw: label?.scrollWidth ?? 0, cw: label?.clientWidth ?? 0, aria: btn.getAttribute('aria-label') ?? '', x: b.x, r: b.right, w: b.width, h: b.height }
+        })
+        const where = `${locale} ${mode} @${width}`
+        if (r.shown) {
+          if (r.sw > r.cw) problems.push(`${where}: name clipped (scrollWidth ${r.sw} > clientWidth ${r.cw})`)
+          if (r.text !== name) problems.push(`${where}: shows "${r.text}", not "${name}"`)
+        } else if (!r.aria.includes(name)) problems.push(`${where}: name hidden and aria-label "${r.aria}" lacks "${name}"`)
+        if (Math.min(r.w, r.h) < TAP) problems.push(`${where}: pill ${r.w}x${r.h} under 44`)
+        if (r.x < -0.5 || r.r > r.vw + 0.5) problems.push(`${where}: pill outside the viewport (${r.x}..${r.r} of ${r.vw})`)
+        if (mode === modes[modes.length - 1] || mode === 'mania') await shot(page, `pill-${locale}-${mode}-${width}`)
+      }
+    }
+    await context.close()
+  }
+  expect(problems).toEqual([])
+})
+
 test('#192 U1: desktop gameplay has no touch pause button', async ({ page }) => {
   test.setTimeout(90_000)
   await page.setViewportSize(DESKTOP)

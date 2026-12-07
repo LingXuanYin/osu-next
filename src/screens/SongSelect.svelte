@@ -9905,6 +9905,56 @@
     grid-row: 2;
     padding-left: var(--ss-edge);
   }
+  /* #192 竖屏详情卡压紧：详情段只有选歌页高的 24%，桌面排法的标题楔形比它高，难度数值那一行落在段底（被裁掉、压在筛选栏上）。
+   * 竖屏去掉「本地谱面 · 模式」这行小字（曲库都是本地谱面，模式在工具栏的模式钮上），标题字号与上内边距收一档；难度名、谱师不折行（放不下时省略，
+   * 难度名的全文在 `title` 里）；下行改成上下两行：物件数一行，难度条一行四格均分、标签与数值排在同一行（桌面是标签在上、数值在下）。
+   * 这样整块楔形的高与宽度、字长无关，360–412 px 宽时都整块落在详情段里。 */
+  main[data-phone-layout='portrait'] .ss-local-badge {
+    display: none;
+  }
+  main[data-phone-layout='portrait'] .ss-title-content {
+    padding-top: calc(var(--ss-u) * 8);
+  }
+  main[data-phone-layout='portrait'] .ss-title {
+    font-size: calc(var(--ss-u) * 28);
+  }
+  main[data-phone-layout='portrait'] .ss-difficulty-heading {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  main[data-phone-layout='portrait'] .ss-star-badge {
+    flex: none;
+  }
+  main[data-phone-layout='portrait'] .ss-difficulty-heading > span:not(.ss-star-badge) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  main[data-phone-layout='portrait'] .ss-difficulty-strip {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: calc(var(--ss-u) * 4);
+    padding-block: calc(var(--ss-u) * 6);
+  }
+  main[data-phone-layout='portrait'] .ss-object-stats {
+    flex: none;
+    min-width: 0;
+  }
+  main[data-phone-layout='portrait'] .ss-stat-block {
+    flex-wrap: nowrap;
+  }
+  main[data-phone-layout='portrait'] .ss-stat {
+    flex: 1 1 0;
+    min-width: 0;
+    grid-template-columns: auto auto;
+    justify-content: start;
+    align-items: baseline;
+    column-gap: calc(var(--ss-u) * 6);
+    padding-top: calc(var(--ss-u) * 6);
+  }
   main[data-phone-layout='portrait'] .ss-right-gradient {
     grid-column: 1;
     grid-row: 1 / span 2;
@@ -10210,6 +10260,21 @@
   main[data-touch] .ss-tab + .ss-tab::after {
     left: 0;
     right: min(-6px, calc(100% - 44px));
+  }
+  /* #192 竖屏：页签本身 44 px 高（页头跟着加高），热区就是页签自己，不往上伸。竖屏详情段压紧之后，难度数值紧贴在段底，页签在段底之外（要在段内滚过去），
+   * 往上伸的热区会盖在看得见的数值上，点数值会切到排行榜。高亮条随页签文字的中心下移，与文字的间距同桌面（条底 = 页头高 / 2 − 12 单位，页头 35 单位时即 5.5）。 */
+  main[data-touch][data-phone-layout='portrait'] .ss-details-header,
+  main[data-touch][data-phone-layout='portrait'] .ss-tabs {
+    height: calc(max(calc(var(--ss-u) * 35), 44px) + var(--ss-u) * 2);
+  }
+  main[data-touch][data-phone-layout='portrait'] .ss-tab {
+    height: 44px;
+  }
+  main[data-touch][data-phone-layout='portrait'] .ss-tab::after {
+    height: 100%;
+  }
+  main[data-touch][data-phone-layout='portrait'] .ss-tab-strip {
+    bottom: calc((max(calc(var(--ss-u) * 35), 44px) + var(--ss-u) * 2) / 2 - var(--ss-u) * 12);
   }
   main[data-touch] .ss-filter-select :global(.dd-trigger) {
     height: var(--ss-filter-control-height);
