@@ -283,7 +283,7 @@ test('分区 / 小节标题与条目关键词同时命中（「皮肤」）：�
   // 300：维护分区的「皮肤」小节（删除全部皮肤）也命中「皮肤」，与游玩的谱面皮肤条目并列。
   assert.deepEqual(sectionIds(r.sectionVisible), ['skin', 'gameplay', 'maintenance'])
   assert.deepEqual(subsectionIds(r.subsectionVisible), ['gameplay-beatmap', 'maintenance-skins'])
-  // #198：「旧版皮肤表现」一项的中文标签含「皮肤」，同样留着。
+  // #198：「导入皮肤的表现」一项的中文标签含「皮肤」，同样留着。
   assert.deepEqual(itemIds(r.itemVisible), ['skin-current', 'skin-legacy-fidelity', 'skin-import', 'beatmap-skins', 'maintenance-delete-skins'])
 })
 
