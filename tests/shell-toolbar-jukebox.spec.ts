@@ -835,3 +835,151 @@ test.describe('#50 D2 漫游画像接官方 Best（路由桩）', () => {
     expect(errors).toEqual([])
   })
 })
+
+// ---- #199：登录在居中的弹窗里进行，主窗口不跳走。协议与单测见 `src/online/oauthPopup.ts`；这里用真浏览器验：开窗、回传（opener 与 COOP 切断后的频道两条路）、校验、取消、关窗、被拦截。----
+
+test.describe('#199 osu! 登录弹窗（路由桩）', () => {
+  /**
+   * 弹窗回到站点根、带上授权结果（中转的 callback 302 回来的样子）。必须由弹窗自己发起导航：`popup.goto` 是浏览器侧发起的跨站导航，
+   * Chromium 会换浏览上下文组、把 `window.opener` 切断，那就测不到「没有 COOP 时 opener 还在」这条路了。
+   */
+  async function popupReturns(page: Page, popup: Page, query: string): Promise<void> {
+    const target = `${new URL(page.url()).origin}/#${query}`
+    await popup.evaluate((url) => location.assign(url), target)
+  }
+
+  async function prepare(page: Page, opts: { coop?: boolean } = {}): Promise<{ log: RelayLogEntry[]; errors: string[] }> {
+    const errors = collectPageErrors(page)
+    const log = await installEnabledRelay(page)
+    // 弹窗是另一个 Page：授权页的桩挂在 context 上，弹窗才拦得到。
+    await page.context().route('https://osu.ppy.sh/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>authorize stub</title>', headers: opts.coop ? { 'Cross-Origin-Opener-Policy': 'same-origin' } : {} }),
+    )
+    // 记下回调页加载时 `window.opener` 是不是空的（COOP 切断之后应当是空的）。
+    await page.context().addInitScript(() => {
+      if (location.hash.includes('osu_state=')) localStorage.setItem('oauth-popup-opener-null', String(window.opener === null))
+    })
+    await gotoMainMenuInitial(page)
+    await page.evaluate(() => {
+      ;(window as unknown as { __oauthMainAlive: string }).__oauthMainAlive = 'alive'
+    })
+    await revealToolbar(page)
+    await page.getByTestId('toolbar-user').click()
+    await expect(page.getByTestId('login-overlay')).toHaveAttribute('data-open', 'true')
+    return { log, errors }
+  }
+
+  async function clickSignIn(page: Page): Promise<{ popup: Page; state: string }> {
+    const opened = page.waitForEvent('popup')
+    await page.getByTestId('login-sign-in').click()
+    const popup = await opened
+    await popup.waitForURL(/osu\.ppy\.sh\/oauth\/authorize/)
+    return { popup, state: new URL(popup.url()).searchParams.get('state') ?? '' }
+  }
+
+  /** 主窗口没有被导航走：页面里放的标记还在，地址没变。 */
+  async function expectMainUntouched(page: Page): Promise<void> {
+    expect(await page.evaluate(() => (window as unknown as { __oauthMainAlive?: string }).__oauthMainAlive)).toBe('alive')
+    expect(new URL(page.url()).pathname).toBe('/')
+    expect(new URL(page.url()).hash).toBe('')
+  }
+
+  for (const coop of [false, true]) {
+    test(`授权成功（${coop ? '授权站点带 COOP，opener 被切断，走 BroadcastChannel' : '走 opener.postMessage'}）：弹窗自己关掉，主窗口不跳走、换令牌、显示用户`, async ({ page }) => {
+      const { log, errors } = await prepare(page, { coop })
+      const { popup, state } = await clickSignIn(page)
+      expect(state).toMatch(/^[0-9a-f]{64}$/)
+      await expectMainUntouched(page)
+      expect(log.filter((e) => e.path === '/api/osu/token')).toEqual([])
+
+      const closed = popup.waitForEvent('close')
+      await popupReturns(page, popup, `osu_code=code-1&osu_state=${state}`)
+      await closed
+      const userButton = page.getByTestId('toolbar-user')
+      await expect(userButton).toHaveAttribute('data-phase', 'signedIn')
+      await expect(page.getByTestId('toolbar-username')).toHaveText('StubPlayer')
+      expect(log.filter((e) => e.path === '/api/osu/token').map((e) => e.body)).toEqual([{ code: 'code-1' }])
+      expect(log.filter((e) => e.path === '/api/osu/v2/me').length).toBe(1)
+      await expectMainUntouched(page)
+      expect(await page.evaluate(() => localStorage.getItem('oauth-popup-opener-null')), coop ? 'COOP 之后回调页的 opener 为空' : '回调页还有 opener').toBe(String(coop))
+      expect(await page.evaluate(() => sessionStorage.getItem('osu-oauth-state')), 'state 用一次即删').toBeNull()
+      expect(errors).toEqual([])
+    })
+  }
+
+  test('授权站点回 osu_error（玩家点了取消）：主窗口提示已取消（不是错误样式），保持未登录，不换令牌，弹窗关掉', async ({ page }) => {
+    const { log } = await prepare(page)
+    const { popup, state } = await clickSignIn(page)
+    const closed = popup.waitForEvent('close')
+    await popupReturns(page, popup, `osu_error=access_denied&osu_state=${state}`)
+    await closed
+    const note = page.locator('[data-testid="notification-item"][data-kind="info"]').filter({ hasText: zhAccount['account.notice.denied'] })
+    await expect(note).toHaveCount(1)
+    await expect(page.locator('[data-testid="notification-item"][data-kind="error"]')).toHaveCount(0)
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedOut')
+    expect(log.filter((e) => e.path === '/api/osu/token')).toEqual([])
+    await expectMainUntouched(page)
+  })
+
+  test('玩家直接关掉弹窗：主窗口没有卡在登录中，登录按钮还能再点，再点开新弹窗', async ({ page }) => {
+    await prepare(page)
+    const first = await clickSignIn(page)
+    await first.popup.close()
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedOut')
+    await expect(page.getByTestId('login-connecting')).toHaveCount(0)
+    await expectMainUntouched(page)
+    const second = await clickSignIn(page)
+    expect(second.state).toMatch(/^[0-9a-f]{64}$/)
+    expect(second.state).not.toBe(first.state)
+  })
+
+  test('弹窗还开着时再点登录：只把它提到前台，不开第二个窗口', async ({ page }) => {
+    await prepare(page)
+    const { popup } = await clickSignIn(page)
+    let extra = 0
+    page.context().on('page', () => extra++)
+    await page.getByTestId('login-sign-in').click()
+    await page.waitForTimeout(300)
+    expect(extra).toBe(0)
+    expect(popup.isClosed()).toBe(false)
+  })
+
+  test('state 对不上的回传一律丢弃：不换令牌、不提示、不消耗正在等的 state；之后正确的那条照常完成', async ({ page }) => {
+    const { log } = await prepare(page)
+    const { popup, state } = await clickSignIn(page)
+    // 同源的页面可以往频道、往自己的窗口发任意消息：这里发两条 state 不对的，一条格式不对的。
+    await page.evaluate(() => {
+      const forged = { type: 'osu-oauth-result', fragment: { code: 'evil', state: 'not-the-one', error: null } }
+      new BroadcastChannel('osu-oauth-relay').postMessage(forged)
+      window.postMessage(forged, '*')
+      window.postMessage({ type: 'osu-oauth-result', fragment: { code: 1 } }, '*')
+    })
+    await page.waitForTimeout(400)
+    expect(log.filter((e) => e.path === '/api/osu/token')).toEqual([])
+    await expect(page.getByTestId('notification-item')).toHaveCount(0)
+    expect(await page.evaluate(() => sessionStorage.getItem('osu-oauth-state'))).toBe(state)
+    const closed = popup.waitForEvent('close')
+    await popupReturns(page, popup, `osu_code=code-ok&osu_state=${state}`)
+    await closed
+    await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedIn')
+    expect(log.filter((e) => e.path === '/api/osu/token').map((e) => e.body)).toEqual([{ code: 'code-ok' }])
+  })
+
+  test('弹窗被浏览器拦截（window.open 返回 null）：退回整页跳转到授权页', async ({ page }) => {
+    await page.context().addInitScript(() => {
+      window.open = () => null
+    })
+    await installEnabledRelay(page)
+    let authorize: URL | null = null
+    await page.route('https://osu.ppy.sh/**', (route) => {
+      authorize = new URL(route.request().url())
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>authorize stub</title>' })
+    })
+    await gotoMainMenuInitial(page)
+    await revealToolbar(page)
+    await page.getByTestId('toolbar-user').click()
+    await page.getByTestId('login-sign-in').click()
+    await expect.poll(() => (authorize as URL | null)?.pathname ?? '').toBe('/oauth/authorize')
+    expect(page.context().pages().length).toBe(1)
+  })
+})

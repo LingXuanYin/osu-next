@@ -7,6 +7,7 @@
 import { t } from '../i18n/index.ts'
 import { ListingStrings } from '../i18n/strings/listing.ts'
 import { sourceLabel } from './adapters.ts'
+import { DEFAULT_RETRY_DELAYS_MS, abortableSleep, isTransientFailure } from './downloadRetry.ts'
 import type { AttemptEvent, DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
 import type { DownloadNote } from './policy.ts'
 import { AllMirrorsFailedError, type ListingCard, type MirrorSetting, type SearchSourceId } from './types.ts'
@@ -21,6 +22,8 @@ export interface DownloadView {
   readonly message: string | null
   /** 卡片上那一行小字放得下的短版（卡片高度固定，只有一行）：换镜像时「X 失败，正在试 Y」，否则第一条说明，失败时「X、Y 都没有响应」。 */
   readonly summary: string | null
+  /** #199：正在等下一轮自动重试时有值（`phase` 仍是 `downloading`，进度为 `null`）：第几轮、共几轮、这一轮前等多久（毫秒）。没在重试时没有这一项。 */
+  readonly retry?: { readonly attempt: number; readonly of: number; readonly delayMs: number }
 }
 
 /** 通知通道的最小接口（实现接 `shell/notifications.ts`）。进度卡的 id 是 `download-<集合号>`。 */
@@ -41,6 +44,8 @@ export interface DownloadManagerDeps {
   afterImport(): Promise<void>
   /** 每次请求时现读。 */
   getPrefs(): { setting: MirrorSetting; noVideo: boolean }
+  /** #199 瞬时失败（`downloadRetry.ts`）的自动重试。缺省：退避 2 s、5 s、10 s，真实计时器；单测换假的。`delaysMs` 为空 = 不重试。 */
+  retry?: { readonly delaysMs?: readonly number[]; readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void> }
   notify: DownloadNotifier
 }
 
@@ -133,38 +138,64 @@ export function createDownloadManager(deps: DownloadManagerDeps): DownloadManage
     entry.wake = pushCard
     setView(card.setId, { phase: 'downloading', progress: null, message: null, summary: null })
     pushCard()
-    let outcome: DownloadOutcome
-    try {
-      outcome = await deps.download(card, {
-        setting: prefs.setting,
-        // #87 决策 1：漫游的下载（▶、预下载）一律优先无视频版（游玩中在后台下，越小越好）；谱面列表照玩家的偏好。
-        noVideo: sourceNow() === 'roam' ? true : prefs.noVideo,
-        signal: controller.signal,
-        onAttempt: (event) => {
-          extra = attemptMessage(event)
-          summary = attemptSummary(event)
-          fraction = null
-          setView(card.setId, { phase: 'downloading', progress: null, message: extra, summary })
-          pushCard()
-        },
-        onProgress: (received, total) => {
-          fraction = total !== null ? Math.min(1, received / total) : null
-          setView(card.setId, { phase: 'downloading', progress: fraction, message: extra, summary })
-          pushCard()
-        },
-      })
-    } catch (error) {
-      if (controller.signal.aborted) {
-        setView(card.setId, null)
-        deps.notify.cancelled(id)
-        return false
-      }
-      const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => label(f.mirror)))].join(', ') : ''
-      const message = t(ListingStrings.downloadFailed, { name, mirrors })
-      setView(card.setId, { phase: 'failed', progress: null, message, summary: t(ListingStrings.downloadFailedShort, { mirrors }) })
-      deps.notify.dismiss(id)
-      if (!quietNow()) deps.notify.error(message)
+    const delaysMs = deps.retry?.delaysMs ?? DEFAULT_RETRY_DELAYS_MS
+    const sleep = deps.retry?.sleep ?? abortableSleep
+    const cancelled = (): false => {
+      setView(card.setId, null)
+      deps.notify.cancelled(id)
       return false
+    }
+    let outcome: DownloadOutcome | undefined
+    // 一轮 = 把镜像链走一遍；瞬时失败的话退避、再来一轮，最多 `delaysMs.length` 次重试。
+    for (let round = 0; outcome === undefined; round++) {
+      try {
+        outcome = await deps.download(card, {
+          setting: prefs.setting,
+          // #87 决策 1：漫游的下载（▶、预下载）一律优先无视频版（游玩中在后台下，越小越好）；谱面列表照玩家的偏好。
+          noVideo: sourceNow() === 'roam' ? true : prefs.noVideo,
+          signal: controller.signal,
+          onAttempt: (event) => {
+            extra = attemptMessage(event)
+            summary = attemptSummary(event)
+            fraction = null
+            setView(card.setId, { phase: 'downloading', progress: null, message: extra, summary })
+            pushCard()
+          },
+          onProgress: (received, total) => {
+            fraction = total !== null ? Math.min(1, received / total) : null
+            setView(card.setId, { phase: 'downloading', progress: fraction, message: extra, summary })
+            pushCard()
+          },
+        })
+      } catch (error) {
+        if (controller.signal.aborted) return cancelled()
+        const delayMs = delaysMs[round]
+        if (delayMs === undefined || !isTransientFailure(error)) {
+          const mirrors = error instanceof AllMirrorsFailedError ? [...new Set(error.failures.map((f) => label(f.mirror)))].join(', ') : ''
+          const message = t(ListingStrings.downloadFailed, { name, mirrors })
+          setView(card.setId, { phase: 'failed', progress: null, message, summary: t(ListingStrings.downloadFailedShort, { mirrors }) })
+          deps.notify.dismiss(id)
+          if (!quietNow()) deps.notify.error(message)
+          return false
+        }
+        // 等下一轮：状态仍是「下载中」（不新增 phase，现有的卡片、漫游台都照下载中画），说明里写清是自动重试，进度不定。
+        extra = t(ListingStrings.retrying, { seconds: Math.round(delayMs / 1000), attempt: round + 1, total: delaysMs.length })
+        summary = extra
+        fraction = null
+        setView(card.setId, { phase: 'downloading', progress: null, message: extra, summary, retry: { attempt: round + 1, of: delaysMs.length, delayMs } })
+        pushCard()
+        try {
+          await sleep(delayMs, controller.signal)
+        } catch (sleepError) {
+          if (!controller.signal.aborted) throw sleepError
+          return cancelled()
+        }
+        // 新一轮开始：去掉「重试中」的标记与说明（镜像链第一次尝试的 `onAttempt` 会接着写新的）。
+        extra = null
+        summary = null
+        setView(card.setId, { phase: 'downloading', progress: null, message: null, summary: null })
+        pushCard()
+      }
     }
     // 导入接手：下载卡收掉，导入流程自己出「正在导入」卡（点完成通知会跳到选歌页）。
     entry.wake = undefined

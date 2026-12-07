@@ -320,6 +320,7 @@ test.describe('谱面列表（#31）', () => {
   })
 
   test('下载失败换另一个镜像；两个都失败时卡片留下说明，可以重试', async ({ page, baseURL }) => {
+    test.setTimeout(90_000) // 三家都失败（5xx、断开都是瞬时失败）要先走完三轮自动重试：退避 2 s + 5 s + 10 s，才出失败说明（#199）
     const fake = await setup(page, baseURL)
     await openListing(page)
     await expect(card(page, 900001)).toBeVisible()
@@ -340,7 +341,11 @@ test.describe('谱面列表（#31）', () => {
     await card(page, 900002).getByTestId('listing-download').click()
     const message = card(page, 900002).getByTestId('listing-card-message')
     await expect(message).toBeVisible()
-    await expect(message).toContainText('Mino')
+    // #199：瞬时失败先自动重试。等待期间卡片仍是「下载中」，说明里写着正在重试；不出失败说明、不弹错误通知。
+    await expect(message).toContainText(/Retrying|重试/)
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'downloading')
+    // 三轮都失败之后才是失败说明（点一下可重试）。
+    await expect(message).toContainText('Mino', { timeout: 40_000 })
     await expect(message).toContainText('osu.direct')
     await expect(message).toContainText('SayoBot')
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'idle')
@@ -351,6 +356,7 @@ test.describe('谱面列表（#31）', () => {
   })
 
   test('锁定镜像：只问它，不换；锁 osu.direct 又要无视频时说明它没有无视频版', async ({ page, baseURL }) => {
+    test.setTimeout(90_000) // 锁定的镜像 5xx：三轮自动重试的退避共 17 s（#199）
     const fake = await setup(page, baseURL)
     await openListing(page)
     await expect(card(page, 900002)).toBeVisible()
@@ -367,11 +373,12 @@ test.describe('谱面列表（#31）', () => {
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
     expect(fake.hostsOf('download')).toEqual(['osu.direct'])
 
-    // 锁定的镜像失败：不去别处，直接说失败。
+    // 锁定的镜像失败：不去别处。5xx 是瞬时失败，先自动重试三轮（#199，一轮只问它），三轮都失败才说失败。
     fake.fail('osu.direct', 'http500')
     await card(page, 900001).getByTestId('listing-download').click()
-    await expect(card(page, 900001).getByTestId('listing-card-message')).toBeVisible()
-    expect(fake.hostsOf('download')).toEqual(['osu.direct', 'osu.direct'])
+    await expect(card(page, 900001).getByTestId('listing-card-message')).toContainText('osu.direct', { timeout: 40_000 })
+    await expect(card(page, 900001).getByTestId('listing-card-message')).not.toContainText(/Retrying|重试/)
+    expect(fake.hostsOf('download')).toEqual(['osu.direct', 'osu.direct', 'osu.direct', 'osu.direct', 'osu.direct'])
   })
 
   test('#122 浏览源与下载源分开锁：搜索只打浏览源，下载只打下载源，失败不换', async ({ page, baseURL }) => {
@@ -396,9 +403,9 @@ test.describe('谱面列表（#31）', () => {
     expect(fake.hostsOf('search').slice(searchesBefore).every((h) => h === 'osu.direct')).toBe(true)
     fake.failOnce('catboy.best', 'http503')
     await card(page, 900002).getByTestId('listing-download').click()
-    await expect(card(page, 900002).getByTestId('listing-card-message')).toBeVisible()
-    expect(fake.hostsOf('download')).toEqual(['osu.direct', 'catboy.best'])
-    await card(page, 900002).getByTestId('listing-download').click()
+    // 503 是瞬时失败：不去别处，卡片写着正在重试，退避 2 s 之后再问同一个镜像（#199），这一次成功。
+    await expect(card(page, 900002).getByTestId('listing-card-message')).toContainText(/Retrying|重试/)
+    await expect.poll(() => fake.hostsOf('download')).toEqual(['osu.direct', 'catboy.best', 'catboy.best'])
     await reopenListing(page)
     await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
     expect(fake.mirrorRequests.filter((r) => /\/(d\/|api\/d\/)/.test(r.url)).map((r) => r.url)).toEqual(['https://osu.direct/api/d/900001', 'https://catboy.best/d/900002n', 'https://catboy.best/d/900002n'])

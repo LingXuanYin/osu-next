@@ -423,3 +423,30 @@ test('#50 D2：reloadUser 无视 TTL 重取 me（登录浮层的「刷新」）'
   assert.equal(t.relay.calls.filter((c) => c.url === '/api/osu/v2/me').length, before + 1)
   assert.equal(t.account.snapshot.user?.username, 'peppy-like')
 })
+
+// ---- #199 弹窗登录：主窗口收到弹窗回传的授权结果，走与整页回来同一套的换令牌流程 ----
+
+test('弹窗回传：pendingState 读发起时存的 state，不消耗它；对上之后 completeFromRelay 换令牌、登录，state 用一次即删', async () => {
+  const t = setup()
+  await t.account.start('')
+  const state = new URL(t.account.signInUrl()!).searchParams.get('state')!
+  assert.equal(t.account.pendingState(), state)
+  assert.equal(t.account.pendingState(), state, '读不消耗')
+  await t.account.completeFromRelay({ code: 'c-popup', state, error: null })
+  assert.deepEqual(JSON.parse(t.relay.calls.find((c) => c.url === '/api/osu/token')!.body!), { code: 'c-popup' })
+  assert.equal(t.account.snapshot.phase, 'signedIn')
+  assert.equal(t.account.snapshot.user?.username, 'peppy-like')
+  assert.equal(t.account.pendingState(), null)
+  assert.equal(t.cleared(), 0, '弹窗回传不碰主窗口的地址栏')
+  assert.deepEqual(t.notices, [])
+})
+
+test('弹窗回传：授权站点回 error（玩家点了取消）→ 不换令牌，提示 denied（界面上是「已取消」，不是错误），保持未登录', async () => {
+  const t = setup()
+  await t.account.start('')
+  const state = new URL(t.account.signInUrl()!).searchParams.get('state')!
+  await t.account.completeFromRelay({ code: null, state, error: 'access_denied' })
+  assert.equal(t.relay.calls.filter((c) => c.url === '/api/osu/token').length, 0)
+  assert.deepEqual(t.notices, ['denied'])
+  assert.equal(t.account.snapshot.phase, 'signedOut')
+})
