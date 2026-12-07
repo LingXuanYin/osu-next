@@ -3,15 +3,16 @@
 // 生命期（`App.svelte` 与 `RoamStage.svelte` 调用）：
 //   · 进漫游台 `enterRoam()`：打开漫游的联网闸门，点唱机进电台模式，预下载窗口开始工作（上台立即下在播的那张，Q2）；
 //   · 漫游台卸载（开局）`roamStageHidden()`；开局 `roamPlayStarting()`；从结算页回到漫游台再 `enterRoam()`（重新对台）；
-//   · 离开漫游 `leaveRoam(target)`：电台退出（主菜单让在响的那首放完，选歌页马上换回库，Q6），预下载解除武装，漫游来源的在途下载整批取消，联网闸门关上。
+//   · 离开漫游 `leaveRoam()`：电台退出（#199：回主菜单、去选歌页都让在响的那首接着放），预下载解除武装，漫游来源的在途下载整批取消，联网闸门关上。
 //     离开之后到下次进漫游台之前，漫游不发任何请求：非漫游的游玩零请求（`tests/31-mirror-listing.spec.ts` 守着）。
 // 模块加载时不建任何东西、不发请求；第一次进漫游台才建。
 
 import { loadOszEntries } from '../beatmap/osz.ts'
 import { currentLocalSetIds, downloads, previews, subscribeLocalSetIds } from '../mirror/appMirror.ts'
-import { jukeboxTrackFor } from '../screens/jukeboxTrack.ts'
+import { jukeboxTrackFor, loadArchiveUncached } from '../screens/jukeboxTrack.ts'
 import { libraryDifficultyOf } from '../screens/roam/roamStageModel.ts'
-import { jukebox } from '../shell/jukebox.ts'
+import { jukebox, type JukeboxTrack } from '../shell/jukebox.ts'
+import { library } from '../storage/library.ts'
 import { appRoam, closeRoamEgress, openRoamEgress, setIdForOnline, setRoamPrefetchGate, subscribeRoamReset, type AppRoam } from './appRoam.ts'
 import { currentRoamCacheLimit, roamCache, setRoamCacheLivePins, setSource } from './appRoamCache.ts'
 import { createRoamPrefetcher, type RoamPrefetcher } from './prefetch.ts'
@@ -34,8 +35,11 @@ function subscribeSources(listener: () => void): () => void {
   }
 }
 
-/** 这张卡能放的完整曲目：库里或缓存里那一集的这张难度（认不出就用第一张难度，音频是同一首）。 */
-async function fullTrack(card: RoamCard) {
+/**
+ * 这张卡能放的完整曲目：库里或缓存里那一集的这张难度（认不出就用第一张难度，音频是同一首）。
+ * #199：在谱面库里的，带上它在库里的身份（`libraryTrack`，与选歌页 / 主菜单建的那一份同形）：库里正放着这一首时电台直接接过去，离开漫游时留下的这首认回库队列。
+ */
+async function fullTrack(card: RoamCard): Promise<JukeboxTrack | null> {
   const id = await setIdForOnline(card.set.setId)
   if (id === null) return null
   const meta = await setSource.metaOf(id)
@@ -45,12 +49,15 @@ async function fullTrack(card: RoamCard) {
     const raw = await setSource.rawOf(setId)
     return raw === undefined ? null : loadOszEntries(raw.data, wanted)
   })
-  return { ...track, id: radioTrackId(card.set.setId) }
+  const inLibrary = (await library.meta.get(id)) !== undefined
+  return { ...track, id: radioTrackId(card.set.setId), ...(inLibrary ? { libraryTrack: jukeboxTrackFor(id, diff, loadArchiveUncached) } : {}) }
 }
 
 /** 缓冲时顶着的官方试听：循环放（Q8）。 */
 const filler: RadioFiller = {
   start(card) {
+    // #199：本地来源的卡没有试听地址（不联网）：不顶；它在库里，电台随后直接放整曲。
+    if (card.set.local === true || card.set.previewUrl === '') return
     if (previews.state().playing === card.set.setId) return
     void previews.toggle(card.set.setId, card.set.previewUrl, { loop: true })
   },
@@ -93,6 +100,7 @@ function wire(): { roam: AppRoam; radio: RoamRadio; prefetcher: RoamPrefetcher }
     pinnedIds: () => roamCache.pinnedIds(),
     limit: currentRoamCacheLimit,
     request(card) {
+      if (card.set.local === true) return // #199：本地来源的卡在库里，不下载（库的读数还没到时窗口会以为要下）
       session.noteDownload(card.set.setId)
       void downloads.request(listingCardOf(card.set), 'roam', { quiet: true }) // 后台预下载不出进度卡（漫游台与点唱机显示缓冲进度）
     },
@@ -158,13 +166,17 @@ export function roamPlayStarting(): void {
   wired?.radio.suspend()
 }
 
-/** 离开漫游。`menu`：回主菜单，电台在响的那首放完再接库里的下一首；`select`：去选歌页，马上换回库（Q6）。 */
-export function leaveRoam(target: 'menu' | 'select'): void {
+/**
+ * 离开漫游（回主菜单或去选歌页）。#199：两处都让电台在响的那首接着放，不掐断、不重头（改了 Q6「选歌页马上换回库」）：
+ * 库里也有这一集的认回库队列里那一项（选歌页把它当全局选中），只在缓存里的挂在库队列当前曲目之后，放完接库里的下一首；
+ * 玩家选了别的谱面、点了下一首才换，换的时候交叉淡化（`jukebox.ts` 的 `CARRIED_TRACK_CROSSFADE_MS`）。
+ */
+export function leaveRoam(): void {
   inRoam = false
   stageVisible = false
   closeRoamEgress()
   if (wired !== null) {
-    wired.radio.exit(target === 'menu')
+    wired.radio.exit(true)
     wired.prefetcher.stop()
   }
   downloads.cancelSource('roam')

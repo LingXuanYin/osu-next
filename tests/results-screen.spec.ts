@@ -22,6 +22,9 @@ import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
 import { decodePng } from './helpers/pngTools'
 import { HEATMAP_GRID_SIZE, isHeatmapCellInHitZone } from '../src/screens/resultsHeatmap.ts'
+import { buildSolidColorPng } from './helpers/pngTools'
+import { importSkinViaSettings } from './helpers/skinImport'
+import { selectOption } from './helpers/dropdown'
 
 interface CircleFixture {
   x: number
@@ -1342,6 +1345,184 @@ test.describe('13rk-results-keyboard', () => {
     await page.keyboard.press('Control+Backquote')
     await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 5000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible()
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('198-legacy-results', () => {
+  // #198 档 2：导入的旧版皮肤在「对齐 stable」（缺省）时换用旧皮肤的结算页（官方 tag 2026.1117.0-lazer 的 `Screens/RankingV2/Legacy/*`，
+  // 摆放照 `LegacySkin.cs:478-566`）；切到「对齐 lazer」立即回到本仓的结算页。合成皮肤：纯色占位图（不是任何真实皮肤），
+  // skin.ini 的 Version 2.5（新版式），带面板、重试 / 回放钮、自动打出来的 X 评级大图与分数字体。
+
+  const NOTE_TIMES_MS = [3000, 3400, 3800, 4200] as const
+
+  function legacyMapOsz(): Buffer {
+    const text = [
+      'osu file format v14',
+      '',
+      '[General]',
+      'AudioFilename: audio.wav',
+      'Mode: 0',
+      'StackLeniency: 0',
+      '',
+      '[Metadata]',
+      'Title:198 legacy results',
+      'TitleUnicode:198 legacy results',
+      'Artist:198',
+      'ArtistUnicode:198',
+      'Creator:198',
+      'Version:Fixture',
+      'Tags:',
+      'BeatmapID:0',
+      'BeatmapSetID:1981',
+      '',
+      '[Difficulty]',
+      'HPDrainRate:0',
+      'CircleSize:4',
+      'OverallDifficulty:5',
+      'ApproachRate:9',
+      'SliderMultiplier:1.4',
+      'SliderTickRate:1',
+      '',
+      '[TimingPoints]',
+      '0,500,4,1,0,100,1,0',
+      '',
+      '[HitObjects]',
+      ...NOTE_TIMES_MS.map((t, i) => `${i % 2 === 0 ? 120 : 392},${i % 3 === 0 ? 120 : 264},${t},1,0,0:0:0:0:`),
+      '',
+    ].join('\n')
+    return buildOsz22h4('198-legacy', text, 6000)
+  }
+
+  /** 按钮图 200 × 50、大评级图 100 × 120（都不带 @2x：显示尺寸 = 原生像素个逻辑单位）。 */
+  const BUTTON = { w: 200, h: 50 }
+  const GRADE = { w: 100, h: 120 }
+
+  function legacySkinOsk(): Buffer {
+    const png = (w: number, h: number, rgba: [number, number, number, number]): Uint8Array => new Uint8Array(buildSolidColorPng(w, h, rgba))
+    const files: Record<string, Uint8Array> = {
+      'skin.ini': new TextEncoder().encode('[General]\nName: 198 legacy results fixture\nAuthor: suwebo tests\nVersion: 2.5\n'),
+      'ranking-panel.png': png(420, 360, [20, 30, 60, 220]),
+      'ranking-retry.png': png(BUTTON.w, BUTTON.h, [200, 40, 40, 255]),
+      'ranking-replay.png': png(BUTTON.w, BUTTON.h, [40, 160, 60, 255]),
+      'ranking-X.png': png(GRADE.w, GRADE.h, [230, 190, 40, 255]),
+      'hit300.png': png(64, 64, [80, 160, 255, 255]),
+    }
+    for (const ch of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'x', 'percent', 'dot']) files[`score-${ch}.png`] = png(20, 30, [255, 255, 255, 255])
+    return Buffer.from(zipSync(files))
+  }
+
+  async function legacySkinAutoplayToResults(page: Page): Promise<void> {
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, legacySkinOsk(), '198-legacy.osk')
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '198-legacy.osz', mimeType: 'application/octet-stream', buffer: legacyMapOsz() })
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    // 关设置页后焦点留在工具栏按钮上，Ctrl+Enter 会被它吃掉（同 `36-replay-mod-display.spec.ts` 的 `startAutoplay170`）。
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Control+Enter')
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 120_000 })
+  }
+
+  /** 旧皮肤结算页上的几何（同一次 evaluate 读）：区域、单位、重试 / 回放钮与大评级图的矩形。 */
+  async function legacyGeometry(page: Page) {
+    return page.evaluate(() => {
+      const rect = (testid: string) => {
+        const el = document.querySelector(`[data-testid="${testid}"]`)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+      }
+      const root = document.querySelector('[data-testid="results-legacy"]') as HTMLElement
+      const area = root.getBoundingClientRect()
+      const gradeImg = document.querySelector('[data-testid="results-legacy-grade"] img')
+      const g = gradeImg?.getBoundingClientRect()
+      return {
+        area: { left: area.left, right: area.right, top: area.top, width: area.width, height: area.height },
+        lu: Math.min(area.width / 1024, area.height / 768),
+        retry: rect('results-legacy-retry'),
+        replay: rect('results-legacy-replay'),
+        grade: g ? { cx: (g.left + g.right) / 2, cy: (g.top + g.bottom) / 2, width: g.width, height: g.height } : null,
+        gradeSource: document.querySelector('[data-testid="results-legacy-grade"]')?.getAttribute('data-source') ?? null,
+        gradeTexture: document.querySelector('[data-testid="results-legacy-grade"]')?.getAttribute('data-rank') ?? null,
+        scoreFont: document.querySelector('[data-testid="results-legacy-score"]')?.getAttribute('data-font') ?? null,
+        scoreLabel: document.querySelector('[data-testid="results-legacy-score"]')?.getAttribute('aria-label') ?? null,
+        nativeRetry: document.querySelectorAll('[data-testid="results-retry"]').length,
+        nativeReplay: document.querySelectorAll('[data-testid="results-replay"]').length,
+        nativeBody: document.querySelectorAll('[data-testid="results-scroll"]').length,
+        back: rect('results-back'),
+      }
+    })
+  }
+
+  test('对齐 stable：导入皮肤的结算页换成旧皮肤版式，按钮与大评级照官方坐标摆，按钮按下去走 menuhit 并重开一局', { tag: '@core' }, async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await legacySkinAutoplayToResults(page)
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+
+    const geo = await legacyGeometry(page)
+    expect(geo.nativeBody, '本仓结算页的内容区不在').toBe(0)
+    expect(geo.nativeRetry + geo.nativeReplay, '皮肤带了重试、回放钮，底栏的本仓按钮让出来').toBe(0)
+    expect(geo.back, '返回钮还在').not.toBeNull()
+    expect(geo.gradeSource).toBe('skin')
+    expect(geo.gradeTexture).toBe('ranking-X')
+    expect(geo.scoreFont, '总分用皮肤的分数字体').toBe('skin')
+    expect(geo.scoreLabel).toMatch(/^\d{7,}$/)
+
+    // 重试 / 回放：锚右上、右中原点，y = 360 × 1.6 / 420 × 1.6（`LegacySkin.cs:553-561`）；尺寸 = 图的原生像素个逻辑单位。
+    const { lu, area } = geo
+    for (const [name, box, y] of [['retry', geo.retry, 576], ['replay', geo.replay, 672]] as const) {
+      expect(box, `${name} 钮`).not.toBeNull()
+      expect(Math.abs(box!.right - area.right), `${name} 钮贴右缘`).toBeLessThan(1)
+      expect(Math.abs((box!.top + box!.bottom) / 2 - (area.top + y * lu)), `${name} 钮的中线`).toBeLessThan(1)
+      expect(Math.abs(box!.height - BUTTON.h * lu), `${name} 钮高`).toBeLessThan(1)
+      expect(Math.abs(box!.width - BUTTON.w * lu), `${name} 钮宽`).toBeLessThan(1)
+    }
+    // 大评级：锚右上、中心原点，(-120, 200) × 1.6（新版式，`:541-544`）。
+    expect(geo.grade).not.toBeNull()
+    expect(Math.abs(geo.grade!.cx - (area.right - 192 * lu))).toBeLessThan(1)
+    expect(Math.abs(geo.grade!.cy - (area.top + 320 * lu))).toBeLessThan(1)
+    expect(Math.abs(geo.grade!.height - GRADE.h * lu)).toBeLessThan(1)
+
+    // 按下重试：放界面音效通道的「确认」（对齐 stable 时映射到皮肤的 menuhit），并照本仓的重试重开一局。
+    await page.evaluate(() => (window as unknown as { __owUiSoundsClear: () => void }).__owUiSoundsClear())
+    await page.getByTestId('results-legacy-retry').click()
+    const events = await page.evaluate(() => (window as unknown as { __owUiSounds: () => { events: { kind: string; sample: string; tag: string }[] } }).__owUiSounds().events)
+    expect(events.some((e) => e.kind === 'play' && e.sample === 'confirmSelection' && e.tag === 'results-legacy-retry')).toBe(true)
+    await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
+    expect(errors).toEqual([])
+  })
+
+  test('结算页上把设置切到「对齐 lazer」立即回到本仓的结算页，再切回 stable 又换回旧皮肤版式', async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await legacySkinAutoplayToResults(page)
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+
+    const setFidelity = async (value: 'lazer' | 'stable'): Promise<void> => {
+      await page.getByTestId('toolbar-settings').click()
+      await expect(page.getByTestId('settings-screen')).toBeVisible()
+      await selectOption(page.getByTestId('settings-skin-legacy-fidelity'), value)
+      const close = page.getByTestId('settings-close')
+      if (await close.count()) await close.click()
+      else await page.keyboard.press('Escape')
+      await expect(page.getByTestId('settings-screen')).toBeHidden()
+    }
+
+    await setFidelity('lazer')
+    await expect(page.getByTestId('results-legacy')).toHaveCount(0)
+    await expect(page.getByTestId('results-scroll')).toBeVisible()
+    await expect(page.getByTestId('results-retry')).toBeVisible()
+    await expect(page.getByTestId('results-replay')).toBeVisible()
+    await expect(page.getByTestId('results-rank')).toBeVisible()
+
+    await setFidelity('stable')
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+    await expect(page.getByTestId('results-retry')).toHaveCount(0)
+    await expect(page.getByTestId('results-legacy-replay')).toBeVisible()
     expect(errors).toEqual([])
   })
 })

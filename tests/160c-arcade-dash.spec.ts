@@ -115,7 +115,11 @@ test.describe('phone', () => {
     expect(side.judge[0].y).toBeLessThan(side.judge[1].y)
     for (const o of side.objects) expect(Math.abs(o.y - side.judge[o.lane].y)).toBeLessThan(side.canvas.height * 0.15)
     const ahead = side.objects.filter((o) => o.kind !== 'obstacle' && o.time > side.trackTimeMs + 100).sort((a, b) => a.time - b.time)
-    for (let i = 1; i < ahead.length; i++) expect(ahead[i]!.x).toBeGreaterThan(ahead[i - 1]!.x)
+    // Objects at the same time (one per lane) share an x; only a later object has to be farther right.
+    for (let i = 1; i < ahead.length; i++) {
+      if (ahead[i]!.time > ahead[i - 1]!.time) expect(ahead[i]!.x).toBeGreaterThan(ahead[i - 1]!.x)
+      else expect(ahead[i]!.x).toBeCloseTo(ahead[i - 1]!.x, 3)
+    }
     expect(side.runner.x).toBeLessThan(side.judge[0].x)
 
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 90_000 })

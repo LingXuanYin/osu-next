@@ -7,8 +7,8 @@
 // 游玩中才会预下载。刷新后的快照只在玩家再次打开漫游时把列表摆回来，不自动恢复会话、不发请求。
 
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
-import { getSetting } from '../settings/store.ts'
-import { downloads, currentLocalSetIds, currentBrowseMirrorSetting, mirrorClient, osuSignedIn } from '../mirror/appMirror.ts'
+import { getSetting, subscribeSetting } from '../settings/store.ts'
+import { downloads, currentLocalSetIds, currentBrowseMirrorSetting, mirrorClient, osuSignedIn, refreshLocalSetIds } from '../mirror/appMirror.ts'
 import { librarySetIdOf } from '../mirror/downloadManager.ts'
 import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
 import { createIdbStore } from '../storage/kvStore.ts'
@@ -23,7 +23,8 @@ import { createRoamSearcher } from './query.ts'
 import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { roamCache, setRoamCacheLivePins } from './appRoamCache.ts'
 import { clearRoamData, type SaveResult } from './roamCache.ts'
-import { sanitizeRoamFilters } from './types.ts'
+import { sanitizeRoamFilters, type RoamSource } from './types.ts'
+import { cardFitsSource, createSourcedPool, localRoamSets, spentSetIdsFor } from './localSource.ts'
 import { requestPresentBeatmapSet } from '../shell/presentBeatmap.ts'
 import { officialCoverUrl, officialPreviewUrl } from '../mirror/adapters.ts'
 import type { ListingCard } from '../mirror/types.ts'
@@ -43,6 +44,14 @@ export interface AppRoamOptions {
 
 /** 设置里存的漫游过滤条件（读回来先过校验）。 */
 export const currentRoamFilters = () => sanitizeRoamFilters(getSetting(SETTINGS_SCHEMA.roamFilters))
+
+// ---- #199 本地谱面来源：库的索引转成的候选（`localSource.ts`），按来源档与镜像的候选合起来 ---------------------------------------------
+/** 重读谱面库的索引，转成漫游的候选（每次补水时，非在线档）。读失败时抛出：补水失败，漫游台显示「出错、重试」。顺带刷新「库里已有的集合号」：电台据此认出本地的卡不用下载。 */
+async function loadLocalRoamSets() {
+  const sets = localRoamSets(await library.meta.values())
+  await refreshLocalSetIds()
+  return sets
+}
 
 // ---- #87 漫游的联网闸门：进漫游台打开，离开漫游（`appRadio.ts` 的 `leaveRoam`）关上 --------------------------------------------
 // 补给（翻页搜索）一轮要好几页、每页隔 1.5 s；离开漫游时还在翻的那一轮随闸门中止，非漫游的屏幕不再有漫游的搜索。
@@ -105,22 +114,34 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     // 每落一页先把列表补出来（不等补给走完，翻到水位可能要好几页、每页间隔 1.5 s）。
     onPageMerged: () => session?.topUp(),
   })
-  const pool: CandidatePool = { ...rawPool, ensureWater: (signal) => rawPool.ensureWater(egressSignal(signal)) }
+  // #199：池按来源档给候选：在线只要镜像的；仅本地只要库的、不翻镜像（不发任何请求）；混合两边都要。
+  const sourced = createSourcedPool({
+    raw: rawPool,
+    source: () => currentRoamFilters().source,
+    loadLocal: loadLocalRoamSets,
+    freshQualified: () => session?.freshQualified() ?? 0,
+    waterLevel: () => waterLevelFor(currentRoamFilters().listSize),
+  })
+  const pool = { ...sourced, ensureWater: (signal?: AbortSignal) => sourced.ensureWater(egressSignal(signal)) }
+  /** 库里有的在线集合号：本地候选的与库的同步读数合起来（后者由谱面列表、电台订着）。 */
+  const libraryHas = (onlineSetId: number): boolean => currentLocalSetIds().has(onlineSetId) || sourced.localSets().some((s) => s.setId === onlineSetId)
 
   session = createRoamSession({
     pool,
     // #120：画像也读漫游历史（口味、跨会话去重、跳过的负反馈）；前进之后会话会重读它。
     loadProfile: async () => {
       const filters = currentRoamFilters()
-      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, await history.list(), await officialSamplesFor(filters))
+      return buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, await history.list(), await officialSamplesFor(filters, filters.source))
     },
     // #120：预下载窗口下好、放在缓存里的卡，重排时原位不动（下好的不闪、不白下）。
     keepInPlace: (onlineSetId) => roamCache.has(onlineSetId),
     filters: currentRoamFilters,
     random: () => Math.random(),
     downloads: roamDownloads,
-    // 排序时算 spent 的只有谱面库（漫游缓存里的不算「库里已有」）。
-    localSetIds: currentLocalSetIds,
+    // 排序时算 spent 的只有谱面库（漫游缓存里的不算「库里已有」）。#199：只在在线档这样；混合与仅本地里库里的就是候选本身。
+    localSetIds: () => spentSetIdsFor(currentRoamFilters().source, currentLocalSetIds()),
+    // #199：谱面来源是频道：换了档，这一档不收的卡撤下（`retainMode`）。
+    sourceAllows: (card) => cardFitsSource(card, currentRoamFilters().source, libraryHas),
     findSet: setIdForOnline,
     present: (setId, o) => {
       // 开局：缓存里的那一集算「刚用过」（LRU）。
@@ -133,6 +154,18 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     snapshots,
     history,
     now: () => Date.now(),
+  })
+  // #199：换了谱面来源档：撤掉这一档不收的卡（库里有哪些读同步的读数，谱面列表与电台订着它），池的放弃冷却清掉、按新来源从头翻；
+  // 换到仅本地时在途的镜像补给中止，那一轮按本地收尾。漫游台随后补卡（它的调谐改动走 `fill`，补水时重读库）。删全部之后换了新的一份，旧的这份退订。
+  let lastSource: RoamSource = currentRoamFilters().source
+  const own = session
+  const offSource = subscribeSetting(SETTINGS_SCHEMA.roamFilters, (raw) => {
+    if (instance?.session !== own) return offSource()
+    const source = sanitizeRoamFilters(raw).source
+    if (source === lastSource) return
+    lastSource = source
+    sourced.sourceChanged(source)
+    own.retainMode()
   })
   // 缓存的钉子：在播的卡、正在跑的局、预下载的下一张（现读会话）；换上台的卡算「刚用过」。
   const live = session
@@ -266,7 +299,9 @@ export async function deleteAllRoamData(kind: 'beatmaps' | 'scores'): Promise<vo
  * #50 D2：登录后当前模式的官方 Best 样本（`officialSamples.ts`）。没登录、没启用中转、拉不到都是空数组，画像照旧。
  * Best 按模式 24 小时只拉一次（`osuApi.ts`），所以这里每次建画像都调也只是读缓存。只读画像要的东西；漫游的谱面搜索在已登录时也可能经中转走官方（#133，`query.ts`），下载不经中转。
  */
-async function officialSamplesFor(filters: { mode: RulesetId; maniaKeys: number | null }): Promise<OfficialSample[]> {
+async function officialSamplesFor(filters: { mode: RulesetId; maniaKeys: number | null }, source: RoamSource): Promise<OfficialSample[]> {
+  // #199：仅本地不发任何网络请求（官方 Best 要经中转去拉）。
+  if (source === 'local') return []
   const res = await osuApi.bestScores(apiRulesetOf(filters.mode))
   return res.ok ? officialSamplesOf(res.value.scores, filters.mode, filters.maniaKeys) : []
 }
@@ -281,7 +316,7 @@ export interface RoamStarSuggestion {
 /** 「按成绩建议」：按本地成绩（当前过滤的模式与键数）算出的星级区间；#50 D2 起登录后也读官方 Best（理由见 `profile.ts` 头注释）。本地部分只读本地库。 */
 export async function suggestRoamStars(): Promise<RoamStarSuggestion> {
   const filters = currentRoamFilters()
-  const profile = buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, [], await officialSamplesFor(filters))
+  const profile = buildProfile(await listAllScores(scoreStore), await profileMetas(), filters.mode, filters.maniaKeys, [], await officialSamplesFor(filters, filters.source))
   return { stars: profile.suggestedStars, officialSamples: profile.officialSampleCount }
 }
 

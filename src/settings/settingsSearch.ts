@@ -252,6 +252,8 @@ export const SETTINGS_ITEMS: readonly SettingsItemDef[] = [
   // 皮肤（分区下直接放，没有小节）。「当前皮肤」下拉与改名、删除按钮是官方 `SkinSection.cs:62-82` 的控件（39l；导出不做，spec Q13）。
   // 标签 `SkinSettingsStrings.CurrentSkin`。
   item('skin-current', { section: 'skin' }, S.skinCurrent, S.skinCurrentTerms),
+  // #198：导入的旧版皮肤对齐 lazer / stable（官方没有这一项，所有者裁定）。
+  item('skin-legacy-fidelity', { section: 'skin' }, S.skinLegacyFidelity, S.skinLegacyFidelityTerms),
   // 导入项的偏离：官方没有导入项，最近的官方分区是 Skin。
   item('skin-import', { section: 'skin' }, S.skinImport, S.skinImportTerms),
   // 输入 > 快捷键与游玩键位：一个「配置」按钮，点开改键子面板（官方 `BindingSettings.cs:18-28`，Text = Configure，Action = ToggleVisibility；`BindingSettingsStrings.Configure`）。

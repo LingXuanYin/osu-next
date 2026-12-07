@@ -51,6 +51,10 @@ function harness(initial: number[]) {
   /** `fadeInRadio` 怎么落地：`ok` 立即兑现为真（真的放起来了）；`fail` 兑现为假（起播被拒）；`hold` 一直不兑现，直到 `settleFadeIn()`。 */
   let fadeIn: 'ok' | 'fail' | 'hold' = 'ok'
   let settleFadeIn: (ok: boolean) => void = () => {}
+  /** #199：点唱机此刻元素里的曲目 id（`adoptRadio` 认它）与是否在响（`sounding`）。 */
+  let held: string | null = null
+  let jukeboxSounding = false
+  let lastCrossfade: number | undefined
 
   const advance = (beatmapId: number, why: string): void => {
     calls.push(`${why}:${beatmapId}`)
@@ -73,19 +77,33 @@ function harness(initial: number[]) {
       showRadio: (track, buffering) => {
         shown = { id: track.id, buffering }
       },
-      playRadio: async (track: JukeboxTrack, start) => {
+      playRadio: async (track: JukeboxTrack, start, options) => {
         shown = null // 同真的点唱机：起播清掉缓冲标记
         lastStart = typeof start === 'function' ? start() : start
+        lastCrossfade = options?.crossfadeMs
         calls.push(`playRadio:${track.id}`)
+        held = track.id
+        jukeboxSounding = true
         return true
       },
+      adoptRadio: (track: JukeboxTrack) => {
+        if (held === null || (held !== track.id && held !== track.libraryTrack?.id)) return false
+        calls.push(`adopt:${track.id}`)
+        held = track.id
+        shown = null
+        return true
+      },
+      sounding: () => jukeboxSounding,
       fadeInRadio: (ms) => {
         calls.push(`fadeIn:${ms}`)
         if (fadeIn === 'ok') return Promise.resolve(true)
         if (fadeIn === 'fail') return Promise.resolve(false)
         return new Promise<boolean>((resolve) => (settleFadeIn = resolve))
       },
-      pause: (byUser) => void calls.push(`pause:${byUser === true}`),
+      pause: (byUser) => {
+        calls.push(`pause:${byUser === true}`)
+        jukeboxSounding = false
+      },
       ensurePlaying: () => void calls.push('ensurePlaying'),
     },
     filler: {
@@ -138,6 +156,12 @@ function harness(initial: number[]) {
     fillerOn: () => fillerOn,
     setFillerPos: (ms: number) => void (fillerPos = ms),
     lastStart: () => lastStart,
+    lastCrossfade: () => lastCrossfade,
+    /** #199：点唱机元素里放着这一首（库里的、上一趟留下的），在响与否。 */
+    setHeld: (id: string | null, sounding: boolean) => {
+      held = id
+      jukeboxSounding = sounding
+    },
     setPreviewTime: (ms: number) => void (previewTime = ms),
     setFadeIn: (how: 'ok' | 'fail' | 'hold') => void (fadeIn = how),
     settleFadeIn: (ok: boolean) => settleFadeIn(ok),
@@ -408,4 +432,94 @@ test('离台时停掉的试听，回到漫游台还在缓冲就接着顶上', as
   h.radio.setStage(true)
   await flush()
   assert.equal(h.fillerOn(), 1)
+})
+
+// ---- #199 续播、跨屏带着走与交叉淡化 ----
+
+test('#199 续播：回到漫游台对上同一张卡、点唱机里就是这一首（离开时留下的）：接过去，不从 0 重放', async () => {
+  const h = harness([1, 2])
+  h.available.add(1)
+  h.setHeld(radioTrackId(1), true)
+  h.radio.enter()
+  await flush()
+  assert.ok(h.calls.includes(`adopt:${radioTrackId(1)}`))
+  assert.ok(!h.calls.some((c) => c.startsWith('playRadio:')), '没有重新起播')
+  assert.equal(h.radio.state().phase, 'playing')
+  assert.equal(h.fillerOn(), null)
+})
+
+test('#199 换到已下好的卡：此刻在响的那首不先停，playRadio 带交叉淡化时长（250–350 ms）', async () => {
+  assert.ok(RADIO_CROSSFADE_MS >= 250 && RADIO_CROSSFADE_MS <= 350)
+  const h = harness([1, 2])
+  h.available.add(1)
+  h.setHeld('library-set', true)
+  h.radio.enter()
+  await flush()
+  assert.ok(h.calls.includes(`playRadio:${radioTrackId(1)}`))
+  assert.equal(h.lastStart(), 0)
+  assert.equal(h.lastCrossfade(), RADIO_CROSSFADE_MS)
+  assert.ok(!h.calls.some((c) => c.startsWith('pause:')), '没有先停库里那首')
+})
+
+test('#199 进漫游时库里那首在响、第一张卡要缓冲：不用试听顶（不停它），等整曲就绪从头放并交叉淡化', async () => {
+  const h = harness([1, 2])
+  h.setHeld('library-set', true)
+  h.downloads.set(1, { phase: 'downloading', progress: 0.3 })
+  h.radio.enter()
+  await flush()
+  assert.equal(h.radio.state().phase, 'buffering')
+  assert.equal(h.fillerOn(), null, '没起试听')
+  assert.ok(!h.calls.some((c) => c.startsWith('pause:')))
+  assert.equal(h.shown()?.buffering.progress, 0.3)
+  assert.equal(h.shown()?.buffering.sounding, true, '点唱机显示在响（响的是带过来的那首）')
+  h.downloads.delete(1)
+  h.available.add(1)
+  h.sourcesChanged()
+  await flush()
+  assert.ok(h.calls.includes(`playRadio:${radioTrackId(1)}`))
+  assert.equal(h.lastStart(), 0, '没有试听可接：从头放')
+  assert.equal(h.lastCrossfade(), RADIO_CROSSFADE_MS)
+  assert.equal(h.fillerOn(), null)
+  assert.ok(!h.calls.some((c) => c.startsWith('filler:')), '整个过程没起过试听')
+  assert.equal(h.radio.state().phase, 'playing')
+})
+
+test('#199 缓冲中带着库里那首：按播放 / 暂停 = 暂停它（用户暂停），转正后也不出声；它放完了（不再响）试听才顶上', async () => {
+  const h = harness([1])
+  h.setHeld('library-set', true)
+  h.downloads.set(1, { phase: 'downloading', progress: 0.1 })
+  h.radio.enter()
+  await flush()
+  h.port().onBufferingToggle()
+  assert.ok(h.calls.includes('pause:true'))
+  assert.equal(h.fillerOn(), null)
+  h.available.add(1)
+  h.downloads.delete(1)
+  h.sourcesChanged()
+  await flush()
+  assert.equal(h.calls.filter((c) => c === 'pause:true').length, 2, '转正之后照样停着')
+
+  const ended = harness([1])
+  ended.setHeld('library-set', true)
+  ended.downloads.set(1, { phase: 'downloading', progress: 0.1 })
+  ended.radio.enter()
+  await flush()
+  assert.equal(ended.fillerOn(), null)
+  ended.setHeld('library-set', false) // 带过来的那首放完了
+  ended.downloads.set(1, { phase: 'downloading', progress: 0.2 })
+  ended.sourcesChanged()
+  assert.equal(ended.fillerOn(), 1, '试听顶上')
+})
+
+test('#199 这一趟已经放过完整曲目，再换到要缓冲的卡：照旧先让上一首让位、试听顶上（只有进电台时带过来的那首才不停）', async () => {
+  const h = harness([1, 2])
+  h.available.add(1)
+  h.radio.enter()
+  await flush()
+  h.downloads.set(2, { phase: 'downloading', progress: 0 })
+  h.port().onNext()
+  await flush()
+  assert.equal(h.radio.state().phase, 'buffering')
+  assert.ok(h.calls.includes('pause:false'))
+  assert.equal(h.fillerOn(), 2)
 })

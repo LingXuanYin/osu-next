@@ -35,7 +35,7 @@
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount, untrack } from 'svelte'
-  import { phoneLayout } from '../shell/phoneLayout.ts'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
   import type { TransitionConfig } from 'svelte/transition'
   import { get, readable, writable } from 'svelte/store'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
@@ -113,6 +113,12 @@
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  // #198 档 2：导入的旧版皮肤在「对齐 stable」时换用旧皮肤的结算页（`results/legacy/`）。
+  import LegacyResults from './results/legacy/LegacyResults.svelte'
+  import { stableLegacyLayer } from './results/legacy/stableLegacyLayer.ts'
+  import { REPLAY_BUTTON_NAMES, RETRY_BUTTON_NAMES, firstSkinTexture, legacyResultsAvailable } from './results/legacy/legacyRankingAssets.ts'
+  import { resultsSoundCues } from './results/resultsSounds.ts'
+  import type { UiOneShotHandle } from '../audio/ui/uiSoundHub.ts'
 
   interface Props {
     state: ResultsScoreState
@@ -360,8 +366,9 @@
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
-  // 只在退场函数里命令式地调，不参与渲染，用普通变量（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。
-  let rankReveal: RankReveal | undefined
+  // 只在退场函数里命令式地调，不参与渲染（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。#198 起它在 `{#if}` 里（旧皮肤结算页时不挂），
+  // 绑到普通对象的属性上：绑普通变量时 Svelte 会提示「更新了但不是 `$state`」。
+  const rankRevealRef: { current?: RankReveal } = {}
   /** 99：背景随结算页一起淡出（同一个时长，热键重试跳过）。 */
   function backgroundExit(_node: HTMLElement): TransitionConfig {
     return { duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS, css: (t) => `opacity: ${t};` }
@@ -400,7 +407,9 @@
       }
     }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
-    rankReveal?.exitScreen()
+    rankRevealRef.current?.exitScreen()
+    legacyApplause?.stop()
+    legacyApplause = null
     return { duration }
   }
 
@@ -616,6 +625,27 @@
   /** 右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
   const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods) && radioRun === undefined)
 
+  // #198 档 2：旧版皮肤的结算页。条件：导入的 `.osk`、设置为「对齐 stable」（`stableLegacyLayer`，只读 `legacyFidelity.ts` 的派生值）、皮肤带 `ranking-panel`、
+  // 四个官方模式之一（街机模式没有旧皮肤的判定图）、判定计数可知（重新模拟不了又没存计数的旧记录，面板上的计数会是错的 0）、不是电台接手的一局
+  // （那一局的评级不算数，页头的电台标签只有本仓的结算页有）。不满足时一切照旧。
+  const legacySkin = $derived(
+    $stableLegacyLayer !== null && mode !== undefined && !isArcadeMode(mode) && countsShown && radioRun === undefined && legacyResultsAvailable($stableLegacyLayer) ? $stableLegacyLayer : null,
+  )
+  const legacyRuleset = $derived(mode !== undefined && !isArcadeMode(mode) ? mode : null)
+  /** 旧皮肤的重试、回放钮（候选顺序照官方）。没有图的那个由底栏的本仓按钮接手；不可用的（成绩详情页没有重试、没有回放）不画。 */
+  const legacyRetry = $derived(legacySkin !== null && onRetry !== undefined ? firstSkinTexture(legacySkin, RETRY_BUTTON_NAMES) : null)
+  const legacyReplay = $derived(legacySkin !== null && !onlineScore && canWatchReplay ? firstSkinTexture(legacySkin, REPLAY_BUTTON_NAMES) : null)
+  /** 旧皮肤结算页的掌声：大评级落下时播（stable 的结算页进场放 `applause`；样本与音量同本仓结算页的掌声，B 以上有皮肤的 `applause` 就用它，`audio/uiSkinSamples.ts`）。 */
+  let legacyApplause: UiOneShotHandle | null = null
+  function playLegacyApplause(): void {
+    const cue = resultsSoundCues({ rank: displayRank, accuracy: state.accuracy, silver: hasHiddenOrFlashlight, cutoffs }).find((c) => c.kind === 'applause')
+    if (cue !== undefined) legacyApplause = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-legacy-applause' })
+  }
+  /** 旧皮肤按钮按下：官方 `menuhit`（`LegacyRankingButton.cs:43`、`:73`）。走界面音效通道的「确认」样本，「对齐 stable」时它映射到皮肤的 `menuhit`（`audio/ui/stableUiSampleMap.ts`），皮肤没有就是本仓的确认音。 */
+  function playLegacyButtonSound(which: 'retry' | 'replay'): void {
+    uiSounds.play({ sample: 'confirmSelection', tag: `results-legacy-${which}` })
+  }
+
   // 2026-12-03（#17，所有者：去掉所有装饰性的光效）：评级牌顶边的节拍高光拿掉后，结算页不再挂 `attachBeatSync`（它只为那一道高光写 `--beat-pulse`）。
   // 原先的节拍源是结算页继续放的游玩音轨（`resultsTrack.trackTimeMs()`），那条音轨本身照常放，只是页面不再读它的节拍。
   let rootEl: HTMLElement | null = null
@@ -645,7 +675,8 @@
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
     // #17 PR-1：成绩卡出现的一声 top-appear（panel-focus 官方第一张卡不响，见 `resultsEntryCues`）。同样不看 `playTimeline`：官方 `playAppearanceSound = firstLoad`，与有没有 flair 无关。
-    for (const cue of resultsEntryCues()) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-top-appear' })
+    // #198：旧皮肤的结算页没有这张成绩卡，不响。
+    if (untrack(() => legacySkin) === null) for (const cue of resultsEntryCues()) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-top-appear' })
     holdDriver = createHoldDriver({
       overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
       actions: ['quickRetry'],
@@ -701,6 +732,31 @@
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
 <main data-testid="results" data-theme="results" data-elapsed={$clock} data-phone-layout={$phoneLayout ?? undefined} bind:this={rootEl} style:--rank-colour={plateColour}>
+  {#if legacySkin !== null && legacyRuleset !== null}
+    <LegacyResults
+      layer={legacySkin}
+      ruleset={legacyRuleset}
+      counts={state.scoreResultCounts ?? new Map()}
+      totalScore={state.totalScore}
+      accuracy={state.accuracy}
+      maxCombo={state.highestCombo}
+      rank={displayRank}
+      rankText={rankDisplay.text}
+      rankColourVar={rankDisplay.cssVar}
+      perfect={comboPerfect}
+      {beatmapInfo}
+      playedOnText={playedOnText}
+      {playTimeline}
+      retry={legacyRetry}
+      {onRetry}
+      replay={legacyReplay}
+      {onWatchReplay}
+      onButtonSound={playLegacyButtonSound}
+      onGradeAppear={playLegacyApplause}
+      portrait={$phoneLayout === 'portrait'}
+      phoneTouch={$phoneLayout !== null && $touchTargets}
+    />
+  {:else}
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -745,7 +801,7 @@
       <!-- 判决：评级牌（揭晓时间线与声音在 `RankReveal.svelte`）、总分（PR-1 的滚动）、准确率与一行状态、个人最佳增量条。没有框。 -->
       <section class="hero" data-testid="results-hero" style={wedgeStyle(scoreEntry)}>
         <div class="hero-plate" class:is-unranked={radioRun !== undefined} data-testid="results-hero-plate" data-unranked={radioRun !== undefined ? 'true' : undefined}>
-          <RankReveal bind:this={rankReveal} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
+          <RankReveal bind:this={rankRevealRef.current} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
         </div>
         <div class="hero-data">
           <div class="hero-line">
@@ -872,6 +928,7 @@
       </div>
     </div>
   </div>
+  {/if}
 
   <!-- #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，`latest-20261126`）：与选歌页同一根页脚（`ScreenFooter`：全宽、高 50、整条底色，`SongSelect.svelte` 的 `.ss-footer`），
        左下是同一个返回钮（`ScreenBackButton`），右边两个斜切按钮：回放 Lime、再来一次 Blue，各 150 宽、带图标（`:94-115`；色值本仓自选，#80 起的令牌）。
@@ -882,7 +939,7 @@
   <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
     <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={$phoneLayout === null ? backHint : null} ariaShortcut={backAria} />
     <div class="bb-right">
-      {#if !onlineScore}
+      {#if !onlineScore && legacyReplay === null}
       <button
         type="button"
         class="bottom-button bb-replay"
@@ -896,7 +953,7 @@
       >
       {/if}
       <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
-      {#if onRetry !== undefined}
+      {#if onRetry !== undefined && legacyRetry === null}
         <button
           type="button"
           class="bottom-button bb-retry"

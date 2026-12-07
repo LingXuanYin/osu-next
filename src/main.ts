@@ -18,6 +18,14 @@ import { isDiscordActivity, startDiscordActivity } from './channel/discord.ts'
 import { isCohubApp } from './channel/neta.ts'
 import { deviceProfile } from './platform/deviceProfile.ts'
 import { registerServiceWorker, type ServiceWorkerEnv } from './platform/serviceWorker.ts'
+import { handOffOAuthCallback } from './online/oauthPopup.ts'
+
+// #199：osu! 授权在弹窗里进行时，回调页（地址栏带着授权结果）一加载就把结果交回主窗口，主窗口收下后这个弹窗自己关掉、不挂应用。
+// 没人收下（这是一次整页回来的登录，或主窗口不在）就照常挂载，由 `appAccount.ts` 的 `startOsuAccount` 按整页流程处理。协议见 `online/oauthPopup.ts`。
+const oauthHandedOff = handOffOAuthCallback(location.hash)
+void oauthHandedOff.then((handedOff) => {
+  if (handedOff) window.close()
+})
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -115,6 +123,8 @@ const discordReady = isDiscordActivity()
 
 void Promise.all([settingsLoaded, rendererReady, discordReady])
   .finally(async () => {
+    // #199：交给了主窗口的回调页不挂应用（它正在关闭）。
+    if (await oauthHandedOff) return
     // #76：语言已是韩文时先等谚文字面（字体是 `font-display: block`，不等的话第一屏文字空白）；有上限，不会卡死启动。
     await preloadCurrentLanguageFonts()
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。

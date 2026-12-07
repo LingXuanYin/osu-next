@@ -1,7 +1,7 @@
 // 下载管理：一次只下一个、排队，进度与换镜像的说明，下载完进导入，库里已有的集合号。全部注入假的依赖。
-import test, { after } from 'node:test'
+import test, { after, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { createDownloadManager, librarySetIdOf, localSetIds, type DownloadView } from './downloadManager.ts'
+import { createDownloadManager, librarySetIdOf, localSetIds, type DownloadManagerDeps, type DownloadView } from './downloadManager.ts'
 import type { DownloadOptions, DownloadOutcome } from './mirrorClient.ts'
 import { AllMirrorsFailedError, MirrorError, type ListingCard } from './types.ts'
 import { resetSettingsStoreForTest, setSetting } from '../settings/store.ts'
@@ -25,7 +25,8 @@ const card = (setId: number): ListingCard => ({
   previewUrl: '',
 })
 
-function harness(downloadImpl: (c: ListingCard, o: DownloadOptions) => Promise<DownloadOutcome>) {
+/** 默认不重试：既有用例测的是失败就是失败；重试自己的用例显式传 `retry`（假时钟加真实的退避表）。 */
+function harness(downloadImpl: (c: ListingCard, o: DownloadOptions) => Promise<DownloadOutcome>, retry: DownloadManagerDeps['retry'] = { delaysMs: [] }) {
   const log: string[] = []
   const views: Record<number, (DownloadView | null)[]> = {}
   const manager = createDownloadManager({
@@ -37,6 +38,7 @@ function harness(downloadImpl: (c: ListingCard, o: DownloadOptions) => Promise<D
       log.push('refresh')
     },
     getPrefs: () => ({ setting: 'auto', noVideo: true }),
+    retry,
     notify: {
       progress: (id, message, progress) => log.push(`progress:${id}:${message}:${progress?.current ?? '-'}/${progress?.total ?? '-'}`),
       dismiss: (id) => log.push(`dismiss:${id}`),
@@ -472,4 +474,173 @@ test('#87 quiet（漫游台的后台预下载）：不出进度卡与失败通�
   assert.ok(log.some((l) => l.startsWith('progress:download-2')), '转回出卡时立刻补出进度卡')
   release()
   await p
+})
+
+// ---- #199 自动重试：只对瞬时失败（网络错、5xx、超时）按 2 s、5 s、10 s 退避，最多三轮，每一轮走一遍镜像链 ----
+
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+const allFailed = (...failures: MirrorError[]): AllMirrorsFailedError => new AllMirrorsFailedError(failures)
+const transient = (): AllMirrorsFailedError => allFailed(new MirrorError('mino', 'network', 'x'), new MirrorError('osudirect', 'http', 'y', 503))
+const RETRY = { delaysMs: [2000, 5000, 10000] } as const
+
+/** 假时钟下跑一个用例：只换 `setTimeout`（`setImmediate` 留着给 `flush` 用）。 */
+async function withFakeClock(body: () => Promise<void>): Promise<void> {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await body()
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+test('重试：瞬时失败后成功。退避 2 s、5 s，期间是下载中且带「第几轮 / 共几轮」，不弹错误，成功后走导入', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager, log, views } = harness(async (c) => {
+      calls++
+      if (calls < 3) throw transient()
+      return outcome(`${c.setId}.osz`)
+    }, RETRY)
+    const done = manager.request(card(10), 'listing')
+    await flush()
+    assert.equal(calls, 1)
+    const waiting = manager.viewOf(10)!
+    assert.equal(waiting.phase, 'downloading', '复用现有的状态类型，不新增 phase')
+    assert.deepEqual(waiting.retry, { attempt: 1, of: 3, delayMs: 2000 })
+    assert.equal(waiting.progress, null)
+    assert.match(waiting.summary ?? '', /Retrying/)
+    assert.match(waiting.summary ?? '', /1\/3/)
+    mock.timers.tick(1999)
+    await flush()
+    assert.equal(calls, 1, '没到 2 s 不重试')
+    mock.timers.tick(1)
+    await flush()
+    assert.equal(calls, 2)
+    assert.deepEqual(manager.viewOf(10)!.retry, { attempt: 2, of: 3, delayMs: 5000 })
+    mock.timers.tick(5000)
+    await done
+    assert.equal(calls, 3)
+    assert.ok(log.includes('import:10.osz'))
+    assert.ok(!log.some((l) => l.startsWith('error:')), log.join(' | '))
+    assert.ok(views[10]!.every((v) => v === null || v.phase !== 'failed'))
+    assert.equal(manager.viewOf(10), null)
+    // 新一轮开始的那一刻，重试标记要清掉（卡片不能一直写着「重试中」）。
+    assert.ok(views[10]!.some((v) => v !== null && v.phase === 'downloading' && v.retry === undefined && v.message === null))
+  })
+})
+
+test('重试：三轮都失败后才进失败态并弹一次错误；总共 4 次调用（首次 + 三轮），退避依次 2 s、5 s、10 s', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager, log } = harness(async () => {
+      calls++
+      throw transient()
+    }, RETRY)
+    const done = manager.request(card(11), 'listing')
+    for (const wait of [2000, 5000, 10000]) {
+      await flush()
+      assert.equal(manager.viewOf(11)!.retry?.delayMs, wait)
+      assert.equal(manager.viewOf(11)!.phase, 'downloading')
+      mock.timers.tick(wait)
+    }
+    await done
+    assert.equal(calls, 4)
+    const view = manager.viewOf(11)!
+    assert.equal(view.phase, 'failed')
+    assert.equal(view.retry, undefined)
+    assert.equal(log.filter((l) => l.startsWith('error:')).length, 1)
+  })
+})
+
+test('重试：404、4xx、解析失败不重试，一轮就失败', async () => {
+  for (const failures of [
+    [new MirrorError('mino', 'http', 'a', 404), new MirrorError('osudirect', 'http', 'b', 404)],
+    [new MirrorError('mino', 'http', 'a', 403), new MirrorError('osudirect', 'http', 'b', 429)],
+    [new MirrorError('mino', 'parse', 'a'), new MirrorError('osudirect', 'parse', 'b')],
+  ]) {
+    await withFakeClock(async () => {
+      let calls = 0
+      const { manager, log } = harness(async () => {
+        calls++
+        throw allFailed(...failures)
+      }, RETRY)
+      await manager.request(card(12), 'listing')
+      assert.equal(calls, 1, failures.map((f) => `${f.kind}/${f.status}`).join(','))
+      assert.equal(manager.viewOf(12)!.phase, 'failed')
+      assert.equal(log.filter((l) => l.startsWith('error:')).length, 1)
+    })
+  }
+})
+
+test('重试：镜像链里只要有一家是瞬时失败（超时）就重试，另一家的 404 不代表这个集合不存在', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager } = harness(async (c) => {
+      calls++
+      if (calls === 1) throw allFailed(new MirrorError('mino', 'http', 'a', 404), new MirrorError('osudirect', 'timeout', 'b'))
+      return outcome(`${c.setId}.osz`)
+    }, RETRY)
+    const done = manager.request(card(13), 'listing')
+    await flush()
+    mock.timers.tick(2000)
+    await done
+    assert.equal(calls, 2)
+  })
+})
+
+test('重试：退避期间用户取消，等待立刻中止，不再发请求，不弹错误，回到空闲', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager, log } = harness(async () => {
+      calls++
+      throw transient()
+    }, RETRY)
+    const done = manager.request(card(14), 'listing')
+    await flush()
+    assert.equal(manager.viewOf(14)!.retry?.attempt, 1)
+    manager.cancel(14)
+    await done
+    assert.equal(calls, 1)
+    assert.equal(manager.viewOf(14), null)
+    assert.ok(log.includes('cancelled:download-14'))
+    assert.ok(!log.some((l) => l.startsWith('error:') || l.startsWith('import:')))
+    mock.timers.tick(60_000)
+    await flush()
+    assert.equal(calls, 1, '取消后时间走完也不重试')
+  })
+})
+
+test('重试：下载进行中用户取消（AbortSignal）不重试', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager, log } = harness(async (_c, o) => {
+      calls++
+      await new Promise<void>((_res, rej) => o.signal!.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))))
+      throw new Error('unreachable')
+    }, RETRY)
+    const done = manager.request(card(15), 'listing')
+    await flush()
+    manager.cancel(15)
+    await done
+    assert.equal(calls, 1)
+    assert.ok(log.includes('cancelled:download-15'))
+  })
+})
+
+test('重试：重试期间不触发批事件；成功后批事件照常通知', async () => {
+  await withFakeClock(async () => {
+    let calls = 0
+    const { manager } = harness(async (c) => {
+      if (++calls === 1) throw transient()
+      return outcome(`${c.setId}.osz`)
+    }, RETRY)
+    const batches: number[] = []
+    manager.subscribeBatchImported((id) => batches.push(id))
+    const done = manager.request(card(16), 'listing')
+    await flush()
+    assert.deepEqual(batches, [])
+    mock.timers.tick(2000)
+    await done
+    assert.deepEqual(batches, [16])
+  })
 })

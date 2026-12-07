@@ -88,7 +88,7 @@ export interface RoamSession {
   /** #87：只用池里已有的、没给过的严格达标候选补列表（不放宽、不动用垫底档，那两档要等补给放弃之后）；不向池要水。池每落一页调一次。 */
   topUp(): void
   /** #87 PR-C：漫游台切了模式（工具栏的模式图标）：列表里别的模式的卡撤下，指向它们的预下载取消。模式是漫游台的「频道」，不是一项偏好；
-   *  其余条件仍是只加不换。不向池要水，调用方随后 `fill()`。 */
+   *  其余条件仍是只加不换。不向池要水，调用方随后 `fill()`。#199：谱面来源同样是频道：换了来源档，列表里这一档不收的卡一起撤下（`sourceAllows`）。 */
   retainMode(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
@@ -134,6 +134,8 @@ export interface RoamSessionDeps {
   onAdvance?(card: RoamCard, outcome: ConsumeOutcome): void
   /** #87：开局时能不能预下载这一集（预下载窗口的预算，`prefetch.ts`）。缺省都能。缓存上限 1 时窗口只有在播的那张，开局时不再下下一张。 */
   mayPrefetch?(onlineSetId: number): boolean
+  /** #199：这张卡此刻的谱面来源档收不收（仅本地只收库里有的，`localSource.ts` 的 `cardFitsSource`）。缺省都收。 */
+  sourceAllows?(card: RoamCard): boolean
   snapshots: KvStore<RoamSessionSnapshot>
   history: RoamHistory
   now(): number
@@ -441,10 +443,11 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const mode = deps.filters().mode
       if (mode !== lastMode) deps.pool.rearm?.()
       lastMode = mode
-      const kept = list.filter((c) => c.diff.mode === mode)
+      const fits = (c: RoamCard): boolean => c.diff.mode === mode && deps.sourceAllows?.(c) !== false
+      const kept = list.filter(fits)
       if (kept.length === list.length) return
       list = kept
-      if (target !== null && target.diff.mode !== mode) {
+      if (target !== null && !fits(target)) {
         if (phase === 'preparing') deps.downloads.cancel(target.set.setId)
         clearTarget()
       }

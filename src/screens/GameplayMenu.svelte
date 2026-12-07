@@ -35,6 +35,8 @@
   import { PauseLoopController } from './gameplayMenuLoop.ts'
   import { t } from '../i18n/index.ts'
   import { GameplayStrings } from '../i18n/strings/gameplay.ts'
+  import { stableMenuView, type StableMenuSkin } from './stablePlay/stableMenu.ts'
+  import { stableSdPx } from './stablePlay/stablePlayKit.ts'
 
   interface Props {
     rootTestId: string
@@ -50,10 +52,21 @@
     onActivate: (id: MenuButtonId) => void
     /** 网格最后一行（页脚，贴着菜单盒底边）的附加内容（失败层的保存成绩横栏，官方 `FailOverlay.cs:29-60` 往基类的 `FooterContent` 里 `Add` 的那个容器）。跟着遮罩一起淡入淡出。 */
     footer?: Snippet
+    /** #198「对齐 stable」：玩家导入的 `.osk` 里的铺底与按钮图（`stableLegacyActive` 时由宿主给，`stablePlayKit.ts`）。缺省 = 原生样子。版式见 `stableMenu.ts`。 */
+    stableSkin?: StableMenuSkin
   }
 
-  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, footer }: Props =
+  let { rootTestId, infoTestPrefix, title, buttons, selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, footer, stableSkin }: Props =
     $props()
+
+  /** #198：铺底、按钮图与 stable 版式（缺哪张图那一处用原生）。 */
+  const stable = $derived(
+    stableMenuView(
+      stableSkin,
+      infoTestPrefix,
+      buttons.map((b) => b.id),
+    ),
+  )
 
   /** 按钮组的宽（`bind:clientWidth`，只在尺寸变时更新，含左右内边距）：三角纹的数量按色块的面积算，色块闲置时宽 = 按钮宽的 0.8，按钮宽 = 组宽 − 两侧内边距。 */
   let rowWidth = $state(0)
@@ -270,20 +283,39 @@
   in:fade|global={{ duration: MENU_FADE_MS, easing: quadIn }}
 >
   <div class="menu-box" bind:this={boxEl}>
-    <div class="panel">
-      <h2 id="{rootTestId}-title">{title}</h2>
+    <!-- #198 stable：皮肤铺底（暂停 `pause-overlay` 按高度等比、居中；失败 `fail-background` 拉伸铺满），在遮罩之上、按钮之下。装饰图，读屏跳过。 -->
+    {#if stable.background}
+      <img
+        class="stable-bg"
+        class:stretch={stable.background.fit === 'stretch'}
+        data-testid="{infoTestPrefix}-stable-background"
+        src={stable.background.image.url}
+        alt=""
+        aria-hidden="true"
+        draggable="false"
+        style:height={stable.background.fit === 'height' ? `calc(100% * ${stable.background.image.height} / 768)` : undefined}
+      />
+    {/if}
+    <!-- #198 stable 版式：按钮按 stable 的位置摆，标题与信息文字只留给读屏（皮肤铺底自己画了标题；对话框的名字仍取标题）。 -->
+    <div class="panel" class:stable-layout={stable.layout}>
+      <h2 id="{rootTestId}-title" class:visually-hidden={stable.layout}>{title}</h2>
       <div class="buttons" bind:clientWidth={rowWidth} bind:clientHeight={rowsHeight}>
         {#each buttons as button, index (button.id)}
           <!-- `onmousedown` 取消默认：鼠标点击不抢焦点，焦点只跟选中走。`onclick` 任何点击都触发一次（读屏软件与程序发出的点击也算）。
                键盘不会两次触发，靠的是 `Gameplay.svelte` 窗口级监听吞掉 Enter、Space 的默认行为。
                悬停 / 点击音（44 段 D 普查补行）：官方按钮是 `DialogButton`（`GameplayMenuOverlay.cs:208`、`:296`）← `OsuClickableContainer`，`Button` 样本集、悬停加点击
                （`DialogButton.cs:23`、`:88`，`OsuClickableContainer.cs:31`）；键盘激活（`click` 的 `detail === 0`）不响，与官方 `TriggerClick` 一致。 -->
+          {@const stableButton = stable.buttons[index] ?? null}
           <button
             bind:this={buttonEls[index]}
             type="button"
             class="menu-button {button.id}"
             class:selected={selectedIndex === index}
             class:seen={seen[index]}
+            class:stable-pos={stableButton !== null}
+            class:stable-image={stableButton?.image != null}
+            style:top={stableButton ? `calc(100% * ${stableButton.y})` : undefined}
+            style:height={stableButton?.image ? `max(${stableSdPx(80)}, 44px, ${stableSdPx(stableButton.image.height)})` : undefined}
             data-testid={button.testid}
             data-selected={selectedIndex === index ? 'true' : 'false'}
             onfocus={() => onSelect(index)}
@@ -295,7 +327,17 @@
             onmouseleave={() => onButtonLeave(index)}
             use:hoverClickSounds={{ set: 'button', tag: `gameplay-menu:${button.id}` }}
             onclick={() => onActivate(button.id)}
-            ><span class="tri-block" aria-hidden="true"
+            >{#if stableButton?.image}<img
+                class="stable-button-img"
+                src={stableButton.image.url}
+                alt=""
+                aria-hidden="true"
+                draggable="false"
+                style:width={stableSdPx(stableButton.image.width)}
+                style:height={stableSdPx(stableButton.image.height)}
+              /><span
+                class="visually-hidden">{button.label}</span
+              >{:else}<span class="tri-block" aria-hidden="true"
               ><span class="unshear"
                 ><Triangles
                   variant="v2"
@@ -308,11 +350,11 @@
                   top="currentColor"
                 /></span
               ></span
-            ><span class="label">{button.label}</span></button
+            ><span class="label">{button.label}</span>{/if}</button
           >
         {/each}
       </div>
-      <div class="info">
+      <div class="info" class:visually-hidden={stable.layout}>
         <p>{t(GameplayStrings.menuRetryCount)} <strong data-testid="{infoTestPrefix}-retry-count">{retryCount}</strong></p>
         <p>{t(GameplayStrings.menuSongProgress)} <strong data-testid="{infoTestPrefix}-song-progress">{songProgressPercent}%</strong></p>
         <p>{t(GameplayStrings.menuAccuracy)} <strong data-testid="{infoTestPrefix}-accuracy">{accuracyText}</strong></p>
@@ -358,6 +400,7 @@
   /* 4 行网格（GameplayMenuOverlay.cs:99-157）：标题（`Dimension()`，弹性）、按钮组（自适应）、信息文字（弹性）、页脚（自适应）。
      两条弹性行平分按钮组与页脚之外剩下的高度，标题与信息文字各自在自己那行里居中（`Anchor = Origin = Centre`，`:117-119`、`:141-142`）。没有卡片：不要底色、圆角、阴影。 */
   .panel {
+    position: relative; /* #198：stable 版式里按钮组绝对定位，以面板为参照 */
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr) auto;
     width: 100%;
@@ -537,6 +580,95 @@
     transition:
       letter-spacing 200ms cubic-bezier(0.22, 1, 0.36, 1),
       transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* ── #198「对齐 stable」：皮肤铺底与按钮图（版式与依据见 `stablePlay/stableMenu.ts`）。尺寸单位：皮肤图的 1 个 SD 像素 = `stableSdPx`
+     （min(视口宽/1024, 视口高/768)：stable 按画面高缩放，窄于 4:3 时按宽度收，按钮不出屏；手机上不用 `--s1`，理由见 `stablePlayKit.ts`）。 */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* `pause-overlay`：不拉伸，整图高 768 → 高 = 画面高 × 图高 / 768（行内样式），宽按原比例，居中（小图四周透明、大图被裁，wiki）。 */
+  .stable-bg {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: auto;
+    max-width: none;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* `fail-background`：拉伸铺满（wiki「will stretch to fit」）。 */
+  .stable-bg.stretch {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    transform: none;
+    object-fit: fill;
+  }
+
+  /* 按钮组铺满面板、自己不接指针（不挡失败层页脚的保存钮）；按钮各自按 stable 的高度摆，热区不比原生小：宽同原生（面板宽 − 两侧 50），高取原生 80、44 px 与图高的最大者。 */
+  .panel.stable-layout {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  /* `align-self: stretch` 必须写：原生规则的 `align-self: center` 对绝对定位的盒子同样生效（CSS Box Alignment），会把它收成 0 高、居中在面板中线上。 */
+  .panel.stable-layout .buttons {
+    position: absolute;
+    inset: 0;
+    align-self: stretch;
+    display: block;
+    padding: 0;
+    pointer-events: none;
+  }
+
+  /* 中心的高度（`top`）与有图时的高（取原生 80、44 px 与图高的最大者）写在行内样式里。 */
+  .menu-button.stable-pos {
+    position: absolute;
+    left: calc(var(--s1) * 50);
+    width: calc(100% - var(--s1) * 100);
+    transform: translateY(-50%);
+    pointer-events: auto;
+  }
+
+  /* 有图的按钮不画原生的斜切色块与光晕。 */
+  .menu-button.stable-image::before,
+  .menu-button.stable-image::after {
+    content: none;
+  }
+
+  /* 选中：stable 的悬停效果没有公开的常量，这里取放大 1.05、提亮 1.15、150 ms 缓出（自选值，见 `stableMenu.ts` 头注释）。 */
+  .stable-button-img {
+    max-width: none;
+    pointer-events: none;
+    user-select: none;
+    transition:
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .menu-button.stable-image.selected .stable-button-img {
+    transform: scale(1.05);
+    filter: brightness(1.15);
+  }
+
+  /* 焦点环画在图上（色块 `::after` 已经没了）。 */
+  .menu-button.stable-image:focus-visible .stable-button-img {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 
   .info {

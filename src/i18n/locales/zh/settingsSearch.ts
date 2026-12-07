@@ -50,6 +50,8 @@ export default {
   'settings.search.terms.prefer_24_hour_time': '24 小时|24小时|时间|时钟',
   'settings.search.item.skin_current': '当前皮肤',
   'settings.search.terms.skin_current': '皮肤|切换|改名|重命名|删除',
+  'settings.search.item.skin_legacy_fidelity': '导入皮肤的表现',
+  'settings.search.terms.skin_legacy_fidelity': 'stable|lazer|旧版|皮肤|光标|音效',
   'settings.search.item.skin_import': '导入 .osk 皮肤包',
   'settings.search.terms.skin_import': '皮肤|导入',
   'settings.search.item.keybinds_configure': '配置',

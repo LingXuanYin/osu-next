@@ -117,6 +117,52 @@ export interface JukeboxTrack {
   /** 148：这首曲目的谱面背景图（官方 `WorkingBeatmap.GetBackground()`，点唱机浮层的播放器背景用）。**惰性**：只有浮层要显示这首时才调用；没有背景图或取失败返回 `null`。
    *  取法与选歌页的面板背景同一条（从归档里取该难度 `backgroundFile`），见 `screens/jukeboxTrack.ts`。可选——洗牌算法测试用的裸夹具不需要它。 */
   readonly loadBackground?: () => Promise<Blob | null>
+  /** #199：漫游电台的曲目（`roam:<在线集合号>`）在谱面库里也有这一集时，同一首歌在库里的身份（库的集合 id、这张难度的 `diffKey` 与加载器，`screens/jukeboxTrack.ts` 建的那一份）。
+   *  出电台时留下在响的这首，就按它认回库队列里那一项（选歌页据此把它当全局选中，不换曲）；进电台时点唱机正放着库里这一首，电台直接接过去，不重放。只有电台的曲目带它。 */
+  readonly libraryTrack?: JukeboxTrack
+}
+
+/** #199：一条音轨的音量线性斜坡（交叉淡化用）：从 `startMs` 起，`durMs` 内从 `from` 走到 `to`；之前是 `from`，之后是 `to`。时间是点唱机时钟的毫秒。 */
+export interface JukeboxVolumeRamp {
+  readonly from: number
+  readonly to: number
+  readonly startMs: number
+  readonly durMs: number
+}
+
+/** #199：斜坡在 `nowMs` 时的音量；没有斜坡为 1（单位增益）。 */
+export function rampVolumeAt(ramp: JukeboxVolumeRamp | null, nowMs: number): number {
+  if (ramp === null) return 1
+  if (ramp.durMs <= 0 || nowMs >= ramp.startMs + ramp.durMs) return ramp.to
+  if (nowMs <= ramp.startMs) return ramp.from
+  return ramp.from + ((ramp.to - ramp.from) * (nowMs - ramp.startMs)) / ramp.durMs
+}
+
+/** #199：此刻在出声（或正要出声）的一条音轨：`current` 是点唱机的当前元素，`retiring` 是交叉淡化中正在淡出的上一首。 */
+export interface JukeboxAudioLane {
+  readonly role: 'current' | 'retiring'
+  readonly trackId: string | null
+  /** 元素放到哪了（毫秒）。 */
+  readonly timeMs: number
+  /** 这条音轨的单位增益：接着真实 Web Audio 链时读 `GainNode.gain.value`，否则按斜坡模型算。 */
+  readonly volume: number
+  readonly paused: boolean
+}
+
+/** #199：切走从漫游带出来的那首（选歌页选了别的谱面、点了下一首）时的交叉淡化时长；与电台的 `RADIO_CROSSFADE_MS` 同值（250–350 ms）。 */
+export const CARRIED_TRACK_CROSSFADE_MS = 280
+
+/** #199：交叉淡化的计时（毫秒时钟与淡出走完后的释放）。测试注入假时钟。 */
+export interface JukeboxClock {
+  now(): number
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+const realClock: JukeboxClock = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
 /**
@@ -250,6 +296,18 @@ export interface JukeboxAudioHost {
 
 /** `JukeboxAudioHost.createElement` 返回的元素类型。 */
 type JukeboxElement = ReturnType<JukeboxAudioHost['createElement']>
+
+/** #199：交叉淡化中正在淡出的上一首。元素已经不是点唱机的当前元素，只等淡出走完释放（`#releaseRetiring`）。 */
+interface RetiringLane {
+  readonly element: JukeboxElement
+  readonly trackId: string | null
+  readonly objectUrl: string | null
+  readonly mediaSource: MediaElementAudioSourceNode | null
+  /** 它自己的增益（从共用的 `#gain` 上摘下来单独接到音乐总线，淡出不牵动新的那首）。没有真实 Web Audio 链时为 `null`。 */
+  readonly gain: GainNode | null
+  ramp: JukeboxVolumeRamp | null
+  timer: unknown
+}
 
 function defaultAudioHost(): JukeboxAudioHost {
   return {
@@ -421,12 +479,20 @@ export class JukeboxPlayer {
   #elementFromRadio = false
   /** #87：大于 0 时不发通知（电台期间改收起来的整库队列，显示的电台不变）。 */
   #muted = 0
+  /** #199：当前元素是从漫游带出来的（出电台时它在响、留下接着放）。切走它的那次换曲做交叉淡化（`CARRIED_TRACK_CROSSFADE_MS`）。 */
+  #elementCarried = false
+  /** #199：当前元素单位增益的斜坡模型（`#gain` 上排的那一条；没有真实链时 `audioLanes()` 按它算）。`null` = 1。 */
+  #currentRamp: JukeboxVolumeRamp | null = null
+  /** #199：交叉淡化中正在淡出的上一首；同一时刻至多一条。 */
+  #retiring: RetiringLane | null = null
+  #clock: JukeboxClock
 
   private readonly listeners = new Set<Listener>()
 
-  constructor(host: JukeboxAudioHost = defaultAudioHost(), rng: () => number = Math.random) {
+  constructor(host: JukeboxAudioHost = defaultAudioHost(), rng: () => number = Math.random, clock: JukeboxClock = realClock) {
     this.#host = host
     this.#rng = rng
+    this.#clock = clock
   }
 
   #emit(): void {
@@ -500,13 +566,54 @@ export class JukeboxPlayer {
    * 放电台的这一首（完整曲目）。`startAtMs` 在曲目加载完、建元素那一刻才求值（缓冲转正时接上试听此刻的位置）。系统发起的：不看锁，也不改用户暂停的标记。
    * 试听占用中（`#previewHeld`）只建好元素、不出声，放回时接着播：控制器先等它（返回值兑现 = 元素已建好），再停试听，中间没有空档。返回 `false` = 加载失败。
    */
-  playRadio(track: JukeboxTrack, startAtMs: number | (() => number) = 0): Promise<boolean> {
+  playRadio(track: JukeboxTrack, startAtMs: number | (() => number) = 0, options: { readonly crossfadeMs?: number } = {}): Promise<boolean> {
     if (this.#radio === null) return Promise.resolve(false)
     this.#setRadioEntry(track)
     this.#radioBuffering = null
-    const started = this.#startTrack(track, 0, startAtMs)
+    // #199：`crossfadeMs`：此刻在响的那首（库里的、或上一张电台）不马上停，等这一首加载完起播时两边交叉淡化。
+    const started = this.#startTrack(track, 0, startAtMs, options.crossfadeMs ?? 0)
     this.#emit()
     return started
+  }
+
+  /**
+   * #199：电台要放的这一首此刻就在元素里（正在放或停着）：电台直接接过去，接着当前进度放，不从 0 重放。
+   * 认法：元素的曲目 id 是这一首（离开漫游时留下在响的电台曲目），或是它在库里的身份（`libraryTrack`，主菜单 / 选歌页正放着库里这一首）。
+   * 接过去之后它算电台起播的（放完交给会话）。没在放、也不是用户暂停的，接着放；用户暂停的保持暂停。不在电台里、认不上为 `false`（调用方照常 `playRadio`）。
+   */
+  adoptRadio(track: JukeboxTrack): boolean {
+    if (this.#radio === null) return false
+    const held = this.#elementTrackId
+    if (held === null || (this.#element === null && this.#pendingLoad === null)) return false
+    if (held !== track.id && held !== track.libraryTrack?.id) return false
+    this.#setRadioEntry(track)
+    this.#radioBuffering = null
+    this.#elementTrackId = track.id
+    this.#elementFromRadio = true
+    this.#elementCarried = false
+    this.#emit()
+    if (!this.#playing && !this.#userPauseRequested) this.resume()
+    return true
+  }
+
+  /** #199：此刻在响或正要响（元素在放、加载完就放、`play()` 在飞），含交叉淡化中淡出的那一首。电台据此决定缓冲时要不要用试听顶上。 */
+  sounding(): boolean {
+    return this.#playing || this.#pendingLoad === 'play' || this.#confirming || this.#retiring !== null
+  }
+
+  /** #199：此刻在出声的音轨（当前元素与交叉淡化中淡出的上一首）的读数：曲目、位置、音量。e2e 与单测读它断言交叉淡化与续播。 */
+  audioLanes(): JukeboxAudioLane[] {
+    const now = this.#clock.now()
+    const lanes: JukeboxAudioLane[] = []
+    const retiring = this.#retiring
+    if (retiring !== null) {
+      lanes.push({ role: 'retiring', trackId: retiring.trackId, timeMs: retiring.element.currentTime * 1000, volume: retiring.gain?.gain.value ?? rampVolumeAt(retiring.ramp, now), paused: false })
+    }
+    if (this.#element !== null) {
+      const real = this.#mediaSource !== null && this.#gain !== null ? this.#gain.gain.value : null
+      lanes.push({ role: 'current', trackId: this.#elementTrackId, timeMs: this.#element.currentTime * 1000, volume: real ?? rampVolumeAt(this.#currentRamp, now), paused: !this.#playing })
+    }
+    return lanes
   }
 
   /**
@@ -532,6 +639,7 @@ export class JukeboxPlayer {
 
   /** #120：单位增益从 0 线性升到 1（只有真实元素接在 `#gain` 上；测试的假元素没有这条链，什么都不做）。 */
   #rampGainFromSilence(ms: number): void {
+    this.#currentRamp = { from: 0, to: 1, startMs: this.#clock.now(), durMs: Math.max(0, ms) }
     if (this.#mediaSource === null || this.#gain === null) return
     const now = audioManager.context.currentTime
     const gain = this.#gain.gain
@@ -542,9 +650,10 @@ export class JukeboxPlayer {
 
   /**
    * 出电台：收起来的整库队列原样放回（#99 的队列没被电台碰过）。
-   * - `keepSounding`（回主菜单，Q6）：电台那首正在响就让它放完：作为「已不在库里的当前曲目」挂在库队列原来的当前曲目之后（与 300 的 `#missing` 同一条路），
-   *   放完由 `ended` 接库里的下一首，那一刻它被拿掉，从不进整库队列。
-   * - 否则（去选歌页，Q6「马上换回库」），或它没在响：拆掉电台的元素；库里那首没有元素，之后的 `resume()` / 选歌页的开播从头起。
+   * - `keepSounding`（#199：回主菜单、去选歌页都是）：电台那首正在响就让它接着放。库里也有这一集（`libraryTrack`）时认回库队列里那一项；
+   *   否则作为「已不在库里的当前曲目」挂在库队列原来的当前曲目之后（与 300 的 `#missing` 同一条路），放完由 `ended` 接库里的下一首，那一刻它被拿掉，从不进整库队列。
+   *   之后切走它的那次换曲交叉淡化（`#elementCarried`）。
+   * - 否则（删全部之后电台作废），或它没在响：拆掉电台的元素；库里那首没有元素，之后的 `resume()` / 选歌页的开播从头起。
    * 元素若是进电台之前库里那首（电台还没放过），不动它。
    */
   exitRadio(options: { readonly keepSounding: boolean }): void {
@@ -563,12 +672,24 @@ export class JukeboxPlayer {
     this.#roundSteps = s.roundSteps
     this.#missing = s.missing
     if (keep) {
-      const at = this.#currentPos < 0 ? this.#order.length : this.#currentPos + 1
-      this.#queue = [...this.#queue, current]
-      this.#order = [...this.#order.slice(0, at), this.#queue.length - 1, ...this.#order.slice(at)]
-      this.#currentPos = at
-      this.#missing = new Set([...this.#missing, current.id])
+      this.#elementCarried = true
+      // #199：库里也有这一集（`libraryTrack`）且它在整库队列里：就是库里那一项在放。换成这张难度的身份、当前位置指向它，元素认作库里的那首（选歌页把它当全局选中，不换曲）。
+      const home = current.libraryTrack
+      const homeIndex = home === undefined || this.#missing.has(home.id) ? -1 : this.#queue.findIndex((t) => t.id === home.id)
+      if (home !== undefined && homeIndex >= 0) {
+        this.#queue = this.#queue.map((t, i) => (i === homeIndex ? home : t))
+        this.#currentPos = this.#order.indexOf(homeIndex)
+        this.#elementTrackId = home.id
+        this.#elementFromRadio = false
+      } else {
+        const at = this.#currentPos < 0 ? this.#order.length : this.#currentPos + 1
+        this.#queue = [...this.#queue, current]
+        this.#order = [...this.#order.slice(0, at), this.#queue.length - 1, ...this.#order.slice(at)]
+        this.#currentPos = at
+        this.#missing = new Set([...this.#missing, current.id])
+      }
     } else if (this.#elementFromRadio) {
+      this.#releaseRetiring()
       this.#teardownElement()
     }
     this.#emit()
@@ -706,6 +827,13 @@ export class JukeboxPlayer {
   get currentTrack(): JukeboxTrack | null {
     const idx = this.getSnapshot().currentIndex
     return idx >= 0 ? (this.#queue[idx] ?? null) : null
+  }
+
+  /** #199：当前曲目是「已经不在库里的」那一首（电台出来时库里没有的那首、或库里刚删掉的正在播的那首，`#missing`）。选歌页进场时用它判断：这一首还在放时，
+   *  挂载时的兜底选中只选中、不换曲（玩家自己选了别的谱面才切）。没有当前曲目时为假。 */
+  get currentTrackMissing(): boolean {
+    const track = this.currentTrack
+    return track !== null && this.#missing.has(track.id)
   }
 
   /** 当前播放元素播到的位置（毫秒）——beatSync 挂载点（`src/shell/beatSync.ts` 的
@@ -887,10 +1015,72 @@ export class JukeboxPlayer {
     this.#elapsedBaseSeconds = 0
     this.#elementTrackId = null
     this.#elementFromRadio = false
+    this.#elementCarried = false
+    this.#currentRamp = null
     if (this.#objectUrl) {
       this.#host.revokeObjectUrl(this.#objectUrl)
       this.#objectUrl = null
     }
+  }
+
+  /**
+   * #199 交叉淡化的前半：换曲时此刻在响的元素不停，摘成「淡出中」（它的音源从共用的 `#gain` 上摘下、单独接一个增益到音乐总线），
+   * 当前元素的位置空出来给新的一首（随后的 `#teardownElement()` 不再碰它）。新的一首起播时 `#crossfadeRetiring` 让两边同时走斜坡。
+   * 已有一条在淡出的先释放（同一时刻至多一条）。
+   */
+  #retireCurrent(): void {
+    const element = this.#element
+    if (element === null) return
+    this.#releaseRetiring()
+    const now = this.#clock.now()
+    const volume = this.#mediaSource !== null && this.#gain !== null ? this.#gain.gain.value : rampVolumeAt(this.#currentRamp, now)
+    let gain: GainNode | null = null
+    const source = this.#mediaSource
+    if (source !== null) {
+      source.disconnect()
+      gain = audioManager.context.createGain()
+      gain.gain.value = volume
+      gain.connect(audioManager.musicGain)
+      source.connect(gain)
+    }
+    this.#retiring = { element, trackId: this.#elementTrackId, objectUrl: this.#objectUrl, mediaSource: source, gain, ramp: volume === 1 ? null : { from: volume, to: volume, startMs: now, durMs: 0 }, timer: null }
+    this.#element = null
+    this.#mediaSource = null
+    this.#objectUrl = null
+  }
+
+  /** #199：淡出中的那一首在 `ms` 内降到无声，走完释放；新的一首（若有）同时从 0 升到 1（`#rampGainFromSilence`）。 */
+  #crossfadeRetiring(ms: number, fadeInCurrent: boolean): void {
+    const retiring = this.#retiring
+    if (retiring === null) return
+    const now = this.#clock.now()
+    const from = retiring.gain?.gain.value ?? rampVolumeAt(retiring.ramp, now)
+    retiring.ramp = { from, to: 0, startMs: now, durMs: Math.max(0, ms) }
+    if (retiring.gain !== null) {
+      const t = audioManager.context.currentTime
+      retiring.gain.gain.cancelScheduledValues(t)
+      retiring.gain.gain.setValueAtTime(from, t)
+      retiring.gain.gain.linearRampToValueAtTime(0, t + Math.max(0, ms) / 1000)
+    }
+    if (fadeInCurrent) this.#rampGainFromSilence(ms)
+    if (retiring.timer !== null) this.#clock.clearTimeout(retiring.timer)
+    retiring.timer = this.#clock.setTimeout(() => {
+      if (this.#retiring === retiring) this.#releaseRetiring()
+    }, Math.max(0, ms))
+  }
+
+  /** #199：释放淡出中的那一首（顺序同 `#teardownElement`：暂停、摘 `src`、`load()`，最后撤销 URL）。没有就什么都不做。 */
+  #releaseRetiring(): void {
+    const retiring = this.#retiring
+    if (retiring === null) return
+    this.#retiring = null
+    if (retiring.timer !== null) this.#clock.clearTimeout(retiring.timer)
+    retiring.element.pause()
+    retiring.element.removeAttribute('src')
+    retiring.element.load()
+    retiring.mediaSource?.disconnect()
+    retiring.gain?.disconnect()
+    if (retiring.objectUrl !== null) this.#host.revokeObjectUrl(retiring.objectUrl)
   }
 
   #ensureGain(): GainNode {
@@ -976,8 +1166,12 @@ export class JukeboxPlayer {
    *  **有意偏离官方（产品裁定）**。官方 `SongSelect.cs:512-521` `beginLooping`（`:734` 进屏）在选歌页期间 `PrepareTrackForPreview(true)`，
    *  此后音轨 `Restart()` 一律回 `RestartPoint`（预览点）：选歌页上按下一首 / 上一首（`MusicController.cs:346-373`、`:242-252` 的 `restartTrack()`，`:448-453`）也是从预览点起。
    *  本站要求用户主动点歌 / 切歌从头放整首；只有选歌页轮播选行（`ensurePlaying(id)`）才从预览点起，放完回预览点的循环（`ended` 监听器）照旧。 */
-  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' | number | (() => number) = 'screen'): Promise<boolean> {
+  async #startTrack(track: JukeboxTrack, autoAdvanceBudget = 0, startAt: 'screen' | 'zero' | number | (() => number) = 'screen', crossfadeMs = 0): Promise<boolean> {
     songSelectPreviewPlayer.stop() // 见文件头注释：单向打断选歌页自己的预览，防止叠音。
+    // #199：切走从漫游带出来的那首（选歌页选了别的谱面、点了下一首）同样交叉淡化。
+    const fadeMs = crossfadeMs > 0 ? crossfadeMs : this.#elementCarried ? CARRIED_TRACK_CROSSFADE_MS : 0
+    // #199：要交叉淡化、且此刻在响：旧的那首摘成「淡出中」接着响，等这一首起播再一起走斜坡（加载期间不断音）。
+    if (fadeMs > 0 && this.#playing && this.#element !== null) this.#retireCurrent()
     this.#teardownElement()
     const myGeneration = this.#generation
     this.#elementTrackId = track.id
@@ -997,6 +1191,8 @@ export class JukeboxPlayer {
       // 「加载还在飞」而什么都不做。只清自己这一代的：被更晚的调用取代了，窗口归它。
       if (myGeneration === this.#generation) {
         this.#pendingLoad = null
+        // #199：新的这首放不出来，交叉淡化等着的上一首也淡出收掉（不留一条没人管的声音）。
+        this.#crossfadeRetiring(fadeMs, false)
         this.#emit() // 快照的 `startPending` 由真变假，订阅者当场收到
         // #91：顺播链不能因为一首放不出来就断掉——跳到再下一首，预算用完（最多试完一轮队列）就停在这里。
         if (autoAdvanceBudget > 0) this.#step(1, autoAdvanceBudget - 1)
@@ -1037,7 +1233,6 @@ export class JukeboxPlayer {
     const element = this.#host.createElement(url)
     element.currentTime = startSeconds
     this.#applyAdjustment(element) // 49e：新曲目带当前调整（选歌页按已选 mod 设的速率与变调方式）
-    const fromRadio = this.#elementFromRadio
     element.addEventListener('ended', () => {
       if (myGeneration !== this.#generation) return // 已被更晚一次调用取代，不要复活一个过期的循环
       if (this.#radio !== null) {
@@ -1046,7 +1241,8 @@ export class JukeboxPlayer {
         this.#playing = false
         this.#confirming = false
         this.#emit()
-        if (fromRadio) this.#radio.port.onEnded()
+        // #199：读此刻的标记，不读建元素时的：库里那首被电台接过去（`adoptRadio`）之后，它放完同样交给会话。
+        if (this.#elementFromRadio) this.#radio.port.onEnded()
         return
       }
       if (!this.#songSelectActive) {
@@ -1109,7 +1305,14 @@ export class JukeboxPlayer {
 
     // 38e：窗口里有人按了暂停——元素已建好、停在预览起点，但不 `play()`（官方「音轨在、没在走」的暂停态，
     // 见 `#pendingLoad` 注释）。`#playing` 本来就是假、窗口开始时已经 `#emit()` 过，没有状态变化要通知。
-    if (!playWhenLoaded) return true
+    if (!playWhenLoaded) {
+      this.#releaseRetiring() // #199：窗口里有人要它停：交叉淡化等着的上一首一起停
+      return true
+    }
+
+    // #199：上一首还在响（交叉淡化等着）：两边同时走斜坡；这一次没要交叉淡化（被更晚的普通换曲取代了）就直接停掉上一首。
+    if (fadeMs > 0) this.#crossfadeRetiring(fadeMs, true)
+    else this.#releaseRetiring()
 
     // 加载完成要播：纪元沿用当前值，不递增——入口的 `#teardownElement()` 已经 `#generation++`，之前任何请求都被代号挡住；
     // 之后的 `pause()`/`resume()` 会递增纪元，使这条链失效（见 `#playEpoch`）。
@@ -1298,6 +1501,7 @@ export class JukeboxPlayer {
     this.#playEpoch++
     this.#confirming = false
     this.#element?.pause()
+    this.#releaseRetiring() // #199：交叉淡化中淡出的上一首也一起停（「现在不要响」）
     this.#playing = false
     this.#emit()
   }
@@ -1574,6 +1778,7 @@ export class JukeboxPlayer {
    *  `pause()`/`resume()` 覆盖了本票范围内的所有已知场景）。与 `pause()` 的区别：`pause()` 保留
    *  `currentTrack` 供 `resume()`，这里连当前曲目指向都清掉。 */
   stop(): void {
+    this.#releaseRetiring()
     this.#teardownElement()
     this.#playing = false
     this.#currentPos = -1
@@ -1585,3 +1790,8 @@ export class JukeboxPlayer {
 
 /** 全站共享单例——工具栏浮层、主菜单/选歌页内嵌面板三处渲染视图共同订阅的那一份状态。 */
 export const jukebox = new JukeboxPlayer()
+
+// #199 测试钩子：此刻在出声的音轨（曲目、位置、真实增益），e2e 断言续播与交叉淡化时一次读全。
+if (__OW_TEST_HOOKS__ && typeof window !== 'undefined') {
+  ;(window as unknown as { __owJukeboxLanes?: () => JukeboxAudioLane[] }).__owJukeboxLanes = () => jukebox.audioLanes()
+}

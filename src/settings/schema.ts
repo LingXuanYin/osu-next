@@ -39,6 +39,8 @@ export type HudVisibilityMode = 'never' | 'hideDuringGameplay' | 'always'
 export type HotkeyStyle = 'sequential' | 'classic'
 /** #158：默认 HUD 的按键计数器样式。`classic` = 现有按键计数器（Argon / 旧版），`flow` = 官方 `FlowKeyCounterDisplay`（b1419e36）。 */
 export type KeyCounterStyle = 'classic' | 'flow'
+/** #198：导入的旧版皮肤对齐哪一边。`lazer` = 只用 lazer 正式流程会读旧皮肤的部分；`stable` = 另外把菜单光标、UI 音效、结算页等也换成皮肤里的。 */
+export type LegacySkinFidelity = 'lazer' | 'stable'
 
 /** 帧率上限的五个档位，官方 `FrameSync` 枚举，顺序照 `osu.Framework/Configuration/FrameSync.cs:11-26`
  *  （VSync / 2x refresh rate / 4x refresh rate / 8x refresh rate / Basically unlimited）。 */
@@ -211,6 +213,12 @@ export const SETTINGS_SCHEMA = {
   beatmapSkinsEnabled: def('beatmapSkinsEnabled', true, 'singleton', false, 'skin'),
   beatmapColoursEnabled: def('beatmapColoursEnabled', true, 'singleton', false, 'skin'),
   beatmapHitsoundsEnabled: def('beatmapHitsoundsEnabled', true, 'singleton', false, 'skin'),
+
+  // --- 皮肤（#198）：导入的旧版皮肤对齐 lazer 还是对齐 stable ---
+  /** 官方没有这一项（所有者裁定，#198）：`'lazer'` 只用 lazer 正式流程会读旧皮肤的那部分；`'stable'` 另外把结算页、菜单光标、通用 UI 音效、
+   *  暂停与失败遮罩、开场倒数等也换成皮肤里的。缺省 `'stable'`。只对导入的 `.osk` 起作用，内置皮肤不受影响。
+   *  `bridge: 'singleton'`：消费方只读 `src/skin/legacyFidelity.ts` 的派生值 `stableLegacyActive`，不直接读这个键。不弹 OSD。 */
+  legacySkinFidelity: def('legacySkinFidelity', 'stable' as LegacySkinFidelity, 'singleton', false, 'skin'),
 
   // --- 图形（32d 2a）：帧率上限 ---
   /** 帧率上限（32d 2a；官方 `FrameworkSetting.FrameSync`，默认 `Limit2x`，`FrameworkConfigManager.cs:42`；

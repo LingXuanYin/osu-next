@@ -195,7 +195,7 @@
   // 「怎么算」的入口（含 43i 的测试覆盖钩子）也只留这一份。见 `src/shell/beatmapDifficultyCache.ts`。
   import { beatmapDifficultyCache, starCalculatorForDisplay } from '../shell/beatmapDifficultyCache.ts'
   // 16b S4：页脚返回钮与过渡屏是同一个官方元素（`ScreenFooter` 里的 `ScreenBackButton`），共享组件。
-  import ScreenBackButton from '../shell/ScreenBackButton.svelte'
+  import ScreenFooter from './footer/ScreenFooter.svelte'
   import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
   // 16b S4：列表加载层（官方 `BeatmapCarousel.Filter` 里的 `LoadingLayer`，`BeatmapCarousel.cs:774-803`）。生命周期与官方出处在 `songSelectListLoading.ts` 文件头；
   // 层里的加载指示是共享的 `LoadingSpinner`（16b S2，排行榜与过渡屏缩略图也用它）。
@@ -371,6 +371,7 @@
   import BottomSheet from '../shell/mobile/BottomSheet.svelte'
   import { DROPDOWN_COMMIT_EVENT, type DropdownCommitDetail } from '../shell/dropdownLogic.ts'
   import DrawableRank from '../scores/DrawableRank.svelte'
+  import SkinRankBadge from '../scores/SkinRankBadge.svelte'
   import { localRankIndex, localRankKey } from '../scores/localRank.ts'
   import { scoreRankName } from './resultsRank.ts'
   import { difficultyPanelMenuEntries, groupPanelMenuEntries, setPanelMenuEntries } from './songSelectPanelMenu.ts'
@@ -1857,6 +1858,13 @@
    *  官方点唱机换曲改的就是全局 `Beatmap.Value`（`MusicController.cs:513-514`），所以进选歌页时的全局选中就是点唱机当前那首；
    *  本站的 `lastSelection` 只记「刚打的具体难度」，点唱机换走之后它就不再是全局选中。 */
   const jukeboxSetIdAtMount: string | null = jukebox.currentTrack?.id ?? null
+  /** **#199**：挂载那一刻点唱机手里的曲目若是「已经不在库里的」（漫游里放着、库里没有的那首：`exitRadio` 把它挂成队列末尾的缺失项），它的 id；否则 `null`。
+   *  选歌页选不中它（它不在库里），挂载时的兜底（`runEmptySelectionFallback`）只能挑别的行；那一步只选中、不换曲（`carriedTrackStillPlaying`），玩家自己选了谱面才切。 */
+  const carriedTrackIdAtMount: string | null = jukebox.currentTrackMissing ? (jukebox.currentTrack?.id ?? null) : null
+  /** 挂载时带进来的那首还是点唱机的当前曲目（没被玩家选的谱面换走、没放完被库里的下一首接上）、且仍不在库里。 */
+  function carriedTrackStillPlaying(): boolean {
+    return carriedTrackIdAtMount !== null && jukebox.currentTrack?.id === carriedTrackIdAtMount && jukebox.currentTrackMissing
+  }
   $effect(() => {
     if (restoredInitialSelection) return
     const target = initialSelection
@@ -2328,6 +2336,8 @@
       target = 'now'
     }
     setSelected(row)
+    // #199：兜底只选中、没换曲的那一行，玩家再点它（全局选中已经是它，防抖会判「已等于」不提交）= 玩家自己选了这张谱面，换曲。
+    if (carriedTrackStillPlaying() && !untrack(() => suspended) && globalSelected !== null && rowIdentityKey(globalSelected) === rowIdentityKey(row)) syncJukeboxToRow(row)
     if (target === 'now') forceGlobal(row)
     // 129：挂起期间防抖不走（官方被 suspend 的屏不更新，`Scheduler` 里的防抖不到点），只记下，恢复时落定（`refreshOnResume`）。
     else if (untrack(() => suspended) && globalSelected !== null) heldPending = row
@@ -2462,6 +2472,15 @@
     selectRow(row, mode)
   }
 
+  /** **#199**：兜底选中（`runEmptySelectionFallback` 的 ⑤ 与 ③）落一行。点唱机手里是挂载时带进来的、不在库里的那首（`carriedTrackStillPlaying`）时，只选中这一行
+   *  （详情、背景、轮播高亮照常），不驱动点唱机：不 `ensurePlaying`、不起预览，那首接着放；走 `adoptJukeboxRow`（直接写两个选中、不排防抖、不动点唱机）。
+   *  其余情形与 `selectRowAndReveal` 相同。玩家之后点别的行、键盘上下、随机按钮都走 `selectRow`，照常换曲（见 `selectRow` 里同一行再点的那一句）。 */
+  function selectFallbackRow(row: SongSelectRow, mode: 'debounce' | 'now'): void {
+    if (!carriedTrackStillPlaying()) return selectRowAndReveal(row, mode)
+    adoptJukeboxRow(row)
+    requestScrollToSelection(false)
+  }
+
   /** 官方 `HandleFilterCompleted`（`BeatmapCarousel.cs:477-481`）那两步的本项目入口。
    *
    *  ⚠️ **不能做成"每个挂载只跑一次"**（第一版就是一个 `emptySelectionFallbackDone` 旗标，云上首跑
@@ -2497,7 +2516,7 @@
       if (single) {
         // `:558-559`：选中项还在这个唯一集合里、只是被筛掉了 ⇒ 把它捞回来，不重新推荐。
         // 43m-c：走防抖（官方 `BeatmapCarousel.cs:559,564` 经 `RequestSelection` → `queueBeatmapSelection`）；全局为空时 `selectRow` 自己立即落定（裁定第 4 条 a）。
-        selectRowAndReveal(single, 'debounce')
+        selectFallbackRow(single, 'debounce')
         return
       }
     }
@@ -2506,7 +2525,7 @@
     if (globalSelected !== null) return
     const row = nextRandomRow()
     // 43m-c：随机回落立即落定（官方 `SongSelect.cs:610-615`：`NextRandom()` 之后紧跟 `performDebounceSelection()`，不等 150 ms）。
-    if (row) selectRowAndReveal(row, 'now')
+    if (row) selectFallbackRow(row, 'now')
   }
 
   $effect(() => {
@@ -5992,7 +6011,8 @@
                        小牌是评级的唯一载体，可读名称由 `DrawableRank` 的 `role="img"` 给出；`data-rank` 是评级的枚举名（银色与普通 S / X 字母相同，只能靠它认）。 -->
                   {#if localRank}
                     <span class="ss-local-rank" data-testid="row-local-rank" data-rank={scoreRankName(localRank.rank)}>
-                      <DrawableRank rank={localRank.rank} colourVar={localRank.colourVar} />
+                      <!-- #198：「对齐 stable」的导入皮肤带 `ranking-{评级}-small` 时换成它，没有就是本仓的小牌（`SkinRankBadge`）。 -->
+                      <SkinRankBadge rank={localRank.rank} class="ss-local-rank-skin"><DrawableRank rank={localRank.rank} colourVar={localRank.colourVar} /></SkinRankBadge>
                     </span>
                   {/if}
 
@@ -6120,189 +6140,196 @@
   </div>
 
   <!-- 43d: SongSelect.cs:349-380 fixes Mods/Random/Options in that order. Extra local actions live in Options. -->
-  <footer class="ss-footer" class:is-mods-none={activeMods.length === 0} class:is-reveal-hidden={revealFooterHidden} class:is-overlay-hue={footerPanel === 'mods'} class:is-footer-above={footerPanel === 'mods' || exiting.mods} data-testid="song-select-footer">
-    <!-- 16b S4：共享组件（`src/shell/ScreenBackButton.svelte`），过渡屏用的是同一个；位置与尺寸只在组件里有一份。 -->
-    <ScreenBackButton testid="footer-back" onclick={handleFooterBack} />
-    <!-- 43j（故事 188）：官方 `FooterButtonMods.UnrankedBadge`（`FooterButtonMods.cs:391-434`）。
-         位置：`Margin.Left = BUTTON_WIDTH + 5`、`Y = -5`、`Origin = BottomLeft`、高 `BAR_HEIGHT` = 30（`:397-404`）——
-         即摘要条右边 5 单位、底边同在 Mods 按钮顶边之上 5 单位；橙底、2 单位白边、「UNRANKED」黑字 14 号粗体、左右各 15（`:406-431`）。
-         显隐（`updateDisplay`，`:214-250`，240ms OutQuint）：有 mod 且任一不 Ranked ⇒ X 归 0 + 淡入；有 mod 但全 Ranked ⇒
-         X 移到 −自身宽度 + 淡出；没有 mod ⇒ Y 下沉 20 + 淡出。三态用同一条 `transform` 过渡表达。
-         层叠：官方 `Depth = float.MaxValue`（`:399`）= 画在摘要条后面，所以它在 DOM 里排在摘要条之前。
-         按钮自己拉宽（`:236,243`）、邻居右移：本仓也做（leader 裁定 2026-10-15 第 3 条），用 `<main>` 上的 `--ss-mods-extra` 驱动，见 `<style>` 里 `.ss-footer-button-mods`。 -->
-    <div
-      class="ss-footer-unranked-badge"
-      class:is-unranked={activeMods.length > 0 && modsUnranked}
-      class:is-ranked={activeMods.length > 0 && !modsUnranked}
-      data-testid="footer-unranked-badge"
-      bind:borderBoxSize={unrankedBadgeBox}
-      title={t(SongSelectStrings.modsUnrankedTitle)}
-      aria-hidden={!(activeMods.length > 0 && modsUnranked)}
-    >
-      <span class="ss-footer-unranked-badge-text">{t(SongSelectStrings.modsUnrankedBadge)}</span>
-    </div>
-    <!-- 摘要条（PLAN:52 / `FooterButtonMods.cs:102-165`）：宽高与 Mods 按钮同宽（116×30，
-         `ScreenFooterButton.cs:32`、`FooterButtonMods.cs:41`），底边贴在按钮顶边之上 5
-         （`Y = -5`、Origin BottomLeft、`.ss-footer` 内绝对定位），圆角同页脚按钮。
-         整个元素作为**叶子**做 240ms 上移淡入/下移淡出（`:211-247`），不碰任何祖先的层叠属性。
-         Unranked 徽标是它右边的兄弟叶子（见下一块注释）。 -->
-    <div
-      class="ss-footer-mods-summary"
-      class:is-visible={activeMods.length > 0}
-      data-testid="footer-mods-summary"
-      data-trend={modsScoreMultiplier > 1 ? 'up' : modsScoreMultiplier < 1 ? 'down' : 'none'}
-      aria-hidden={activeMods.length === 0}
-    >
-      <!-- 49h：官方 `FooterButtonMods.Update`（`:264-275`）在 mod 显示宽于 65% 容器时显示 `overflowModCountDisplay`（`ModCountText`，`:277-341`）：
-           铺满那个容器的一层「{n} MODS」（底 `Background3` 0.8 不透明、14 粗体、300 ms OutExpo 淡入淡出），悬停提示列出全部已选 mod。
-           本仓：65% 容器是 `.ss-footer-mods-summary-box`（裁剪盒），文字在里面，放不下就叠计数层、文字被盒子裁掉而不出省略号；
-           `footer-mods-summary-mods` 仍是只含缩写文字的那个节点（既有 spec 读它）。 -->
-      <div class="ss-footer-mods-summary-box" bind:this={modsSummaryBox}>
-        <span class="ss-footer-mods-summary-mods" data-testid="footer-mods-summary-mods" bind:this={modsSummaryText}>{activeMods.join(' ')}</span>
-        <span class="ss-footer-mods-count" class:is-shown={modsCountShown} data-testid="footer-mods-count" aria-hidden="true">{modsCountText}</span>
-      </div>
-      <span class="ss-footer-mods-summary-multiplier" data-testid="footer-mods-summary-multiplier">{formatScoreMultiplier(modsScoreMultiplier)}</span>
-      <!-- 官方 `ModOverflowTooltip`（`:343-388`）：`Background5` 圆角 10 的底、`ModFlowDisplay` 最宽 400；本仓画缩写文字（素材边界），悬停计数层时 240 ms OutQuint 淡入。读屏已经能读到摘要条里的缩写，所以这里 `aria-hidden`。 -->
-      <div class="ss-footer-mods-tooltip" data-testid="footer-mods-tooltip" aria-hidden="true">
-        {#each activeMods as acronym (acronym)}<span class="ss-footer-mods-tooltip-item" data-testid="footer-mods-tooltip-item">{acronym}</span>{/each}
-      </div>
-    </div>
-    <button type="button" class="ss-footer-button ss-footer-button-mods" style:--ss-slot="0" data-testid="footer-mods" disabled={modsButtonDisabled} aria-expanded={footerPanel === 'mods'} onclick={(event) => void toggleFooterPanel('mods', originOfClick(event, 'footer-mods'))} oncontextmenu={deselectAllModsFromFooter} use:footerFlash use:hoverClickSounds={{ enabled: !modsButtonDisabled, tag: 'footer-mods' }}>
-      <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="exchange-alt" /></span>
-      <!-- 120 / B-11：文字固定（官方 `FooterButtonMods.cs:95` `Text = SongSelectStrings.Mods`）；数量只在上方摘要条里出现（溢出时的「N MODS」，`:340`）。 -->
-      <span class="ss-footer-button-text">{t(SongSelectStrings.mods)}</span>
-      <!-- #192：竖屏收掉了按钮上方的摘要条（放不下），已选 mod 的个数改成按钮右上角的角标。 -->
-      {#if $phoneLayout === 'portrait' && activeMods.length > 0}<span class="ss-footer-mods-badge" data-testid="footer-mods-badge" aria-label={t(SongSelectStrings.modsCountAria, { count: activeMods.length })}>{activeMods.length}</span>{/if}
-      <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
-    </button>
-    <!-- 43h：官方 `FooterButtonRandom.cs`——点击 Next、Shift+点击 / 右键回退；按住 Shift 文字换成「回退」；
-         回退时一份「回退」下落淡出、常驻文字淡入（规则与出处见 script 里 43h 那一节）。 -->
-    <button
-      type="button"
-      class="ss-footer-button ss-footer-button-random"
-      class:is-sunk={footerPanel === 'mods'}
-      inert={footerPanel === 'mods'}
-      style:--ss-slot="1"
-      data-testid="random-button"
-      data-mode={randomRewindLabel ? 'rewind' : 'random'}
-      disabled={randomDisabled}
-      onclick={(event) => activateRandom(event.shiftKey)}
-      onpointerdown={handleRandomPointerDown}
-      onpointerup={handleRandomPointerUp}
-      oncontextmenu={(event) => event.preventDefault()}
-      use:footerFlash
-      use:hoverClickSounds={{ enabled: !randomDisabled, tag: 'footer-random' }}
-    >
-      <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="random" /></span>
-      <span class="ss-footer-button-text">
-        {#key randomRewindSeq}
-          <span class="ss-random-labels" class:is-fading-in={randomRewindSeq > 0} data-testid="random-button-labels">
-            <span class="ss-random-label" class:is-off={randomRewindLabel} data-testid="random-label-random">{t(SongSelectStrings.random)}</span>
-            <span class="ss-random-label" class:is-off={!randomRewindLabel} data-testid="random-label-rewind">{t(SongSelectStrings.rewind)}</span>
-          </span>
-        {/key}
-        {#each randomFallingRewinds as id (id)}
-          <span class="ss-random-falling" aria-hidden="true" data-testid="random-falling-rewind" onanimationend={() => dropFallingRewind(id)}>{t(SongSelectStrings.rewind)}</span>
-        {/each}
-      </span>
-      <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
-    </button>
-    <button type="button" class="ss-footer-button ss-footer-button-options" class:is-sunk={footerPanel === 'mods'} inert={footerPanel === 'mods'} style:--ss-slot="2" data-testid="footer-options" aria-expanded={footerPanel === 'options'} onclick={(event) => void toggleFooterPanel('options', originOfClick(event, 'footer-options'))} use:footerFlash use:hoverClickSounds={{ tag: 'footer-options' }}>
-      <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="cog" /></span><span class="ss-footer-button-text">{t(SongSelectStrings.options)}</span>
-      <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
-    </button>
-    <!-- #192：竖屏的「开始游玩」主按钮，取代页脚右下的 logo（竖屏放不下整颗 logo，只露半截）。与 logo、Enter 同一个动作（`startSelected`），可用条件同 logo（`canStartSelected`）。
-         Mods 浮层打开时同 Random / Options 一起沉下去。 -->
-    {#if $phoneLayout === 'portrait'}
-      <button
-        type="button"
-        class="ss-footer-play"
-        class:is-sunk={footerPanel === 'mods'}
-        inert={footerPanel === 'mods'}
-        data-testid="footer-play"
-        disabled={!canStartSelected}
-        aria-label={t(SongSelectStrings.logoStartAria)}
-        onclick={startSelected}
-        use:hoverClickSounds={{ enabled: canStartSelected, tag: 'footer-play' }}
-      >
-        <span class="ss-footer-play-face" aria-hidden="true"></span>
-        <span class="ss-footer-play-icon" aria-hidden="true"><Icon name="play-circle" /></span>
-        <span class="ss-footer-play-text">{t(SongSelectStrings.footerPlay)}</span>
-      </button>
-    {/if}
-
-    <!-- 43u（D172）：浮层的页脚内容，官方 `ModSelectFooterContent`（`ModSelectFooterContent.cs:55-92`）：左侧「全部取消」，右侧排名信息与谱面属性显示。
-         它是页脚的子节点（官方挂在 `ScreenFooter.overlayContentContainer`，`ScreenFooter.cs:94-101`），不在浮层主体里；Random / Options 被藏起之后 60 ms 才显示（`ScreenFooter.cs:282`），
-         显示 400 ms OutQuint 移到 0 并淡入、隐藏 200 ms OutQuint 上移 20 并淡出（`ModSelectFooterContent.cs:171-181`）。规则表见 `<style>`。 -->
-    {#if footerContentPresent}
-      <div
-        class="ss-footer-content"
-        class:is-shown={modsFooterShown}
-        inert={!modsFooterShown}
-        data-testid="mods-footer-content"
-        data-stacked={footerStacked ? 'true' : 'false'}
-        ontransitionend={handleModsFooterTransitionEnd}
-      >
-        <button type="button" class="ss-mod-deselect" data-testid="mod-deselect-all" disabled={!deselectAllEnabled} onclick={deselectAllMods} use:hoverClickSounds={{ enabled: deselectAllEnabled, tag: 'mod-deselect-all' }}><span class="ss-mod-deselect-text">{t(SongSelectStrings.modsDeselectAll)}</span></button>
-        <div class="ss-footer-info" class:is-stacked={footerStacked} bind:this={footerInfoEl}>
-          <!-- 43j（故事 188）：官方 `RankingInformationDisplay`（`RankingInformationDisplay.cs:136-154`）的 Ranked / Unranked 文字，由「选中的 mod 里有没有 `Ranked == false`」驱动
-               （`ModSelectFooterContent.cs:135`）。官方文字与说明来自 `ModSelectOverlayStrings.cs:66-81`；说明用中文改写，放在 `title` 里（官方是悬停提示）。
-               43u：这块从浮层主体挪进页脚行，右半是分数倍率（`:101-119`，250 ms 滚动）；变化时闪一下（`:157-163`）。 -->
-          <div class="ss-mod-ranking" class:is-unranked={modsUnranked} data-testid="mod-ranking-status" data-ranked={modsUnranked ? 'false' : 'true'}>
-            {#key `${modsUnranked}|${modsScoreMultiplier}`}<span class="ss-mod-ranking-flash" aria-hidden="true"></span>{/key}
-            <span class="ss-mod-ranking-state">
-              <span
-                class="ss-mod-ranking-text"
-                data-testid="mod-ranking-text"
-                title={modsUnranked ? t(SongSelectStrings.modsUnrankedTitle) : t(SongSelectStrings.modsRankedTitle)}
-              >{modsUnranked ? t(SongSelectStrings.modsUnranked) : t(SongSelectStrings.modsRanked)}</span>
-            </span>
-            <span
-              class="ss-mod-ranking-multiplier"
-              data-testid="mod-ranking-multiplier"
-              data-trend={modsScoreMultiplier > 1 ? 'up' : modsScoreMultiplier < 1 ? 'down' : 'none'}
-              title={t(SongSelectStrings.modsScoreMultiplier)}
-              use:rolling={{ value: modsScoreMultiplier, format: formatScoreMultiplier }}
-            ></span>
-          </div>
-          <!-- 官方 `BeatmapAttributesDisplay`（`BeatmapAttributesDisplay.cs`）：左半星级与 BPM，右半难度属性；默认折叠（`:38,76`），折叠且没被悬停时右半不可见，250 ms OutQuint。 -->
-          <div
-            class="ss-mod-attributes"
-            role="group"
-            aria-label={t(SongSelectStrings.modsAttributes)}
-            class:is-expanded={attributesExpanded}
-            data-testid="mod-attributes"
-            data-collapsed={attributesCollapsed ? 'true' : 'false'}
-            onpointerenter={() => (attributesHovered = true)}
-            onpointerleave={() => (attributesHovered = false)}
-          >
-            <span class="ss-mod-attr-left">
-              {#if globalSelected}
-                <span class="ss-mod-attr-star" data-testid="mod-attributes-star" style:--ss-diff-colour={starColour(footerStar ?? 0)} style:--ss-diff-text={starTextBand(footerStar ?? 0) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)'}>
-                  {#if footerStar === null}{t(SongSelectStrings.unknown)}{:else}{formatStarRating(footerStar)}<span class="ss-star-icon"><Icon name="star" /></span>{/if}
-                </span>
-                {#if footerBpm !== null}
-                  <span class="ss-mod-attr-bpm" data-testid="mod-attributes-bpm" use:rolling={{ value: footerBpm, format: formatBpmValue }}></span>
-                {:else}
-                  <span class="ss-mod-attr-bpm" data-testid="mod-attributes-bpm">—</span>
-                {/if}
-              {/if}
-            </span>
-            <span class="ss-mod-attr-right" data-testid="mod-attributes-right">
-              <span class="ss-mod-attr-right-inner">
-                {#each footerAttributes as attr (attr.label)}
-                  <span class="ss-mod-attr" data-testid="mod-attribute-{attr.label.toLowerCase()}" data-effect={attributeEffect(attr.original, attr.value)}>
-                    <span class="ss-mod-attr-label">{attr.label}</span>
-                    <span class="ss-mod-attr-value" use:rolling={{ value: attr.value, format: formatAttributeValue }}></span>
-                  </span>
-                {/each}
+  <!-- #199：底栏是共享组件（`./footer/ScreenFooter.svelte`，官方 `ScreenFooter`），漫游台用的是同一个；高度、返回钮、按钮槽的起点与间距只在组件里有一份。
+       这一层包裹只管选歌页自己的事：页脚的进出场与按住揭示的位移（`transform` 不能落在底栏上，见组件头注释）、浮层色相（`--ss-footer-*`）、Mods 徽标拉宽的状态类。
+       16b S4：返回钮（`src/shell/ScreenBackButton.svelte`）与过渡屏是同一个组件。 -->
+  <div class="ss-footer" class:is-mods-none={activeMods.length === 0} class:is-reveal-hidden={revealFooterHidden} class:is-overlay-hue={footerPanel === 'mods'} class:is-footer-above={footerPanel === 'mods' || exiting.mods} data-testid="song-select-footer">
+    <ScreenFooter backTestid="footer-back" onBack={handleFooterBack}>
+      {#snippet buttons()}
+        <button type="button" class="ss-footer-button ss-footer-button-mods" style:--ss-slot="0" data-testid="footer-mods" disabled={modsButtonDisabled} aria-expanded={footerPanel === 'mods'} onclick={(event) => void toggleFooterPanel('mods', originOfClick(event, 'footer-mods'))} oncontextmenu={deselectAllModsFromFooter} use:footerFlash use:hoverClickSounds={{ enabled: !modsButtonDisabled, tag: 'footer-mods' }}>
+          <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="exchange-alt" /></span>
+          <!-- 120 / B-11：文字固定（官方 `FooterButtonMods.cs:95` `Text = SongSelectStrings.Mods`）；数量只在上方摘要条里出现（溢出时的「N MODS」，`:340`）。 -->
+          <span class="ss-footer-button-text">{t(SongSelectStrings.mods)}</span>
+          <!-- #192：竖屏收掉了按钮上方的摘要条（放不下），已选 mod 的个数改成按钮右上角的角标。 -->
+          {#if $phoneLayout === 'portrait' && activeMods.length > 0}<span class="ss-footer-mods-badge" data-testid="footer-mods-badge" aria-label={t(SongSelectStrings.modsCountAria, { count: activeMods.length })}>{activeMods.length}</span>{/if}
+          <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
+        </button>
+        <!-- 43h：官方 `FooterButtonRandom.cs`——点击 Next、Shift+点击 / 右键回退；按住 Shift 文字换成「回退」；
+             回退时一份「回退」下落淡出、常驻文字淡入（规则与出处见 script 里 43h 那一节）。 -->
+        <button
+          type="button"
+          class="ss-footer-button ss-footer-button-random"
+          class:is-sunk={footerPanel === 'mods'}
+          inert={footerPanel === 'mods'}
+          style:--ss-slot="1"
+          data-testid="random-button"
+          data-mode={randomRewindLabel ? 'rewind' : 'random'}
+          disabled={randomDisabled}
+          onclick={(event) => activateRandom(event.shiftKey)}
+          onpointerdown={handleRandomPointerDown}
+          onpointerup={handleRandomPointerUp}
+          oncontextmenu={(event) => event.preventDefault()}
+          use:footerFlash
+          use:hoverClickSounds={{ enabled: !randomDisabled, tag: 'footer-random' }}
+        >
+          <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="random" /></span>
+          <span class="ss-footer-button-text">
+            {#key randomRewindSeq}
+              <span class="ss-random-labels" class:is-fading-in={randomRewindSeq > 0} data-testid="random-button-labels">
+                <span class="ss-random-label" class:is-off={randomRewindLabel} data-testid="random-label-random">{t(SongSelectStrings.random)}</span>
+                <span class="ss-random-label" class:is-off={!randomRewindLabel} data-testid="random-label-rewind">{t(SongSelectStrings.rewind)}</span>
               </span>
-            </span>
-          </div>
+            {/key}
+            {#each randomFallingRewinds as id (id)}
+              <span class="ss-random-falling" aria-hidden="true" data-testid="random-falling-rewind" onanimationend={() => dropFallingRewind(id)}>{t(SongSelectStrings.rewind)}</span>
+            {/each}
+          </span>
+          <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="ss-footer-button ss-footer-button-options" class:is-sunk={footerPanel === 'mods'} inert={footerPanel === 'mods'} style:--ss-slot="2" data-testid="footer-options" aria-expanded={footerPanel === 'options'} onclick={(event) => void toggleFooterPanel('options', originOfClick(event, 'footer-options'))} use:footerFlash use:hoverClickSounds={{ tag: 'footer-options' }}>
+          <span class="ss-footer-button-icon" aria-hidden="true"><Icon name="cog" /></span><span class="ss-footer-button-text">{t(SongSelectStrings.options)}</span>
+          <span class="ss-footer-flash" data-testid="footer-flash" aria-hidden="true"></span>
+        </button>
+      {/snippet}
+      {#snippet end()}
+        <!-- #192：竖屏的「开始游玩」主按钮，取代页脚右下的 logo（竖屏放不下整颗 logo，只露半截）。与 logo、Enter 同一个动作（`startSelected`），可用条件同 logo（`canStartSelected`）。
+             Mods 浮层打开时同 Random / Options 一起沉下去。 -->
+        {#if $phoneLayout === 'portrait'}
+          <button
+            type="button"
+            class="ss-footer-play"
+            class:is-sunk={footerPanel === 'mods'}
+            inert={footerPanel === 'mods'}
+            data-testid="footer-play"
+            disabled={!canStartSelected}
+            aria-label={t(SongSelectStrings.logoStartAria)}
+            onclick={startSelected}
+            use:hoverClickSounds={{ enabled: canStartSelected, tag: 'footer-play' }}
+          >
+            <span class="ss-footer-play-face" aria-hidden="true"></span>
+            <span class="ss-footer-play-icon" aria-hidden="true"><Icon name="play-circle" /></span>
+            <span class="ss-footer-play-text">{t(SongSelectStrings.footerPlay)}</span>
+          </button>
+        {/if}
+
+      {/snippet}
+      <!-- 43j（故事 188）：官方 `FooterButtonMods.UnrankedBadge`（`FooterButtonMods.cs:391-434`）。
+           位置：`Margin.Left = BUTTON_WIDTH + 5`、`Y = -5`、`Origin = BottomLeft`、高 `BAR_HEIGHT` = 30（`:397-404`）——
+           即摘要条右边 5 单位、底边同在 Mods 按钮顶边之上 5 单位；橙底、2 单位白边、「UNRANKED」黑字 14 号粗体、左右各 15（`:406-431`）。
+           显隐（`updateDisplay`，`:214-250`，240ms OutQuint）：有 mod 且任一不 Ranked ⇒ X 归 0 + 淡入；有 mod 但全 Ranked ⇒
+           X 移到 −自身宽度 + 淡出；没有 mod ⇒ Y 下沉 20 + 淡出。三态用同一条 `transform` 过渡表达。
+           层叠：官方 `Depth = float.MaxValue`（`:399`）= 画在摘要条后面，所以它在 DOM 里排在摘要条之前。
+           按钮自己拉宽（`:236,243`）、邻居右移：本仓也做（leader 裁定 2026-10-15 第 3 条），用 `<main>` 上的 `--ss-mods-extra` 驱动，见 `<style>` 里 `.ss-footer-button-mods`。 -->
+      <div
+        class="ss-footer-unranked-badge"
+        class:is-unranked={activeMods.length > 0 && modsUnranked}
+        class:is-ranked={activeMods.length > 0 && !modsUnranked}
+        data-testid="footer-unranked-badge"
+        bind:borderBoxSize={unrankedBadgeBox}
+        title={t(SongSelectStrings.modsUnrankedTitle)}
+        aria-hidden={!(activeMods.length > 0 && modsUnranked)}
+      >
+        <span class="ss-footer-unranked-badge-text">{t(SongSelectStrings.modsUnrankedBadge)}</span>
+      </div>
+      <!-- 摘要条（PLAN:52 / `FooterButtonMods.cs:102-165`）：宽高与 Mods 按钮同宽（116×30，
+           `ScreenFooterButton.cs:32`、`FooterButtonMods.cs:41`），底边贴在按钮顶边之上 5
+           （`Y = -5`、Origin BottomLeft、`.ss-footer` 内绝对定位），圆角同页脚按钮。
+           整个元素作为**叶子**做 240ms 上移淡入/下移淡出（`:211-247`），不碰任何祖先的层叠属性。
+           Unranked 徽标是它右边的兄弟叶子（见下一块注释）。 -->
+      <div
+        class="ss-footer-mods-summary"
+        class:is-visible={activeMods.length > 0}
+        data-testid="footer-mods-summary"
+        data-trend={modsScoreMultiplier > 1 ? 'up' : modsScoreMultiplier < 1 ? 'down' : 'none'}
+        aria-hidden={activeMods.length === 0}
+      >
+        <!-- 49h：官方 `FooterButtonMods.Update`（`:264-275`）在 mod 显示宽于 65% 容器时显示 `overflowModCountDisplay`（`ModCountText`，`:277-341`）：
+             铺满那个容器的一层「{n} MODS」（底 `Background3` 0.8 不透明、14 粗体、300 ms OutExpo 淡入淡出），悬停提示列出全部已选 mod。
+             本仓：65% 容器是 `.ss-footer-mods-summary-box`（裁剪盒），文字在里面，放不下就叠计数层、文字被盒子裁掉而不出省略号；
+             `footer-mods-summary-mods` 仍是只含缩写文字的那个节点（既有 spec 读它）。 -->
+        <div class="ss-footer-mods-summary-box" bind:this={modsSummaryBox}>
+          <span class="ss-footer-mods-summary-mods" data-testid="footer-mods-summary-mods" bind:this={modsSummaryText}>{activeMods.join(' ')}</span>
+          <span class="ss-footer-mods-count" class:is-shown={modsCountShown} data-testid="footer-mods-count" aria-hidden="true">{modsCountText}</span>
+        </div>
+        <span class="ss-footer-mods-summary-multiplier" data-testid="footer-mods-summary-multiplier">{formatScoreMultiplier(modsScoreMultiplier)}</span>
+        <!-- 官方 `ModOverflowTooltip`（`:343-388`）：`Background5` 圆角 10 的底、`ModFlowDisplay` 最宽 400；本仓画缩写文字（素材边界），悬停计数层时 240 ms OutQuint 淡入。读屏已经能读到摘要条里的缩写，所以这里 `aria-hidden`。 -->
+        <div class="ss-footer-mods-tooltip" data-testid="footer-mods-tooltip" aria-hidden="true">
+          {#each activeMods as acronym (acronym)}<span class="ss-footer-mods-tooltip-item" data-testid="footer-mods-tooltip-item">{acronym}</span>{/each}
         </div>
       </div>
-    {/if}
-  </footer>
+      <!-- 43u（D172）：浮层的页脚内容，官方 `ModSelectFooterContent`（`ModSelectFooterContent.cs:55-92`）：左侧「全部取消」，右侧排名信息与谱面属性显示。
+           它是页脚的子节点（官方挂在 `ScreenFooter.overlayContentContainer`，`ScreenFooter.cs:94-101`），不在浮层主体里；Random / Options 被藏起之后 60 ms 才显示（`ScreenFooter.cs:282`），
+           显示 400 ms OutQuint 移到 0 并淡入、隐藏 200 ms OutQuint 上移 20 并淡出（`ModSelectFooterContent.cs:171-181`）。规则表见 `<style>`。 -->
+      {#if footerContentPresent}
+        <div
+          class="ss-footer-content"
+          class:is-shown={modsFooterShown}
+          inert={!modsFooterShown}
+          data-testid="mods-footer-content"
+          data-stacked={footerStacked ? 'true' : 'false'}
+          ontransitionend={handleModsFooterTransitionEnd}
+        >
+          <button type="button" class="ss-mod-deselect" data-testid="mod-deselect-all" disabled={!deselectAllEnabled} onclick={deselectAllMods} use:hoverClickSounds={{ enabled: deselectAllEnabled, tag: 'mod-deselect-all' }}><span class="ss-mod-deselect-text">{t(SongSelectStrings.modsDeselectAll)}</span></button>
+          <div class="ss-footer-info" class:is-stacked={footerStacked} bind:this={footerInfoEl}>
+            <!-- 43j（故事 188）：官方 `RankingInformationDisplay`（`RankingInformationDisplay.cs:136-154`）的 Ranked / Unranked 文字，由「选中的 mod 里有没有 `Ranked == false`」驱动
+                 （`ModSelectFooterContent.cs:135`）。官方文字与说明来自 `ModSelectOverlayStrings.cs:66-81`；说明用中文改写，放在 `title` 里（官方是悬停提示）。
+                 43u：这块从浮层主体挪进页脚行，右半是分数倍率（`:101-119`，250 ms 滚动）；变化时闪一下（`:157-163`）。 -->
+            <div class="ss-mod-ranking" class:is-unranked={modsUnranked} data-testid="mod-ranking-status" data-ranked={modsUnranked ? 'false' : 'true'}>
+              {#key `${modsUnranked}|${modsScoreMultiplier}`}<span class="ss-mod-ranking-flash" aria-hidden="true"></span>{/key}
+              <span class="ss-mod-ranking-state">
+                <span
+                  class="ss-mod-ranking-text"
+                  data-testid="mod-ranking-text"
+                  title={modsUnranked ? t(SongSelectStrings.modsUnrankedTitle) : t(SongSelectStrings.modsRankedTitle)}
+                >{modsUnranked ? t(SongSelectStrings.modsUnranked) : t(SongSelectStrings.modsRanked)}</span>
+              </span>
+              <span
+                class="ss-mod-ranking-multiplier"
+                data-testid="mod-ranking-multiplier"
+                data-trend={modsScoreMultiplier > 1 ? 'up' : modsScoreMultiplier < 1 ? 'down' : 'none'}
+                title={t(SongSelectStrings.modsScoreMultiplier)}
+                use:rolling={{ value: modsScoreMultiplier, format: formatScoreMultiplier }}
+              ></span>
+            </div>
+            <!-- 官方 `BeatmapAttributesDisplay`（`BeatmapAttributesDisplay.cs`）：左半星级与 BPM，右半难度属性；默认折叠（`:38,76`），折叠且没被悬停时右半不可见，250 ms OutQuint。 -->
+            <div
+              class="ss-mod-attributes"
+              role="group"
+              aria-label={t(SongSelectStrings.modsAttributes)}
+              class:is-expanded={attributesExpanded}
+              data-testid="mod-attributes"
+              data-collapsed={attributesCollapsed ? 'true' : 'false'}
+              onpointerenter={() => (attributesHovered = true)}
+              onpointerleave={() => (attributesHovered = false)}
+            >
+              <span class="ss-mod-attr-left">
+                {#if globalSelected}
+                  <span class="ss-mod-attr-star" data-testid="mod-attributes-star" style:--ss-diff-colour={starColour(footerStar ?? 0)} style:--ss-diff-text={starTextBand(footerStar ?? 0) === 'light' ? 'var(--star-text-light)' : 'var(--star-text-dark)'}>
+                    {#if footerStar === null}{t(SongSelectStrings.unknown)}{:else}{formatStarRating(footerStar)}<span class="ss-star-icon"><Icon name="star" /></span>{/if}
+                  </span>
+                  {#if footerBpm !== null}
+                    <span class="ss-mod-attr-bpm" data-testid="mod-attributes-bpm" use:rolling={{ value: footerBpm, format: formatBpmValue }}></span>
+                  {:else}
+                    <span class="ss-mod-attr-bpm" data-testid="mod-attributes-bpm">—</span>
+                  {/if}
+                {/if}
+              </span>
+              <span class="ss-mod-attr-right" data-testid="mod-attributes-right">
+                <span class="ss-mod-attr-right-inner">
+                  {#each footerAttributes as attr (attr.label)}
+                    <span class="ss-mod-attr" data-testid="mod-attribute-{attr.label.toLowerCase()}" data-effect={attributeEffect(attr.original, attr.value)}>
+                      <span class="ss-mod-attr-label">{attr.label}</span>
+                      <span class="ss-mod-attr-value" use:rolling={{ value: attr.value, format: formatAttributeValue }}></span>
+                    </span>
+                  {/each}
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+      {/if}
+    </ScreenFooter>
+  </div>
 
   <!-- logo facade：中心在 (W − 76u, H − 36u)（`ScreenFooter.cs:143-145`，`LogoTrackingContainer.cs:77-80` 跟踪中心），
        直径 0.4 × 0.94 × 460 单位（`SongSelect.cs:78,785`；460 是代用值，见 `songSelectLayout.ts` `LOGO_BALL_UNITS`）。
@@ -7220,12 +7247,11 @@
     pointer-events: none;
   }
 
-  /* 页脚：官方 `ScreenFooter.cs:69-72` 全宽、贴底，`:39` 高 50 单位，`:85-89` 整条不透明底（色值本仓自选）。
-   * `position: relative` 给按钮当包含块；**不加 `z-index`**（理由同 `main`）。 */
+  /* 页脚：底栏本身（官方 `ScreenFooter.cs:69-72` 全宽、贴底，`:39` 高 50 单位，`:85-89` 整条不透明底）是共享组件 `./footer/ScreenFooter.svelte`（#199），
+   * 这一层是它在选歌页纵向排布里的包裹：高度随组件、底色由组件读这里的 `--ss-footer-bg`；**不加 `z-index`**（理由同 `main`）。 */
   .ss-footer {
     position: relative;
     flex: none;
-    height: var(--ss-footer-h);
     /* 43u（D172）：页脚的色相由浮层决定。官方 `RegisterActiveOverlayContainer` -> `updateColourScheme(overlay.ColourProvider.Hue)`（`ScreenFooter.cs:272,331-338`）：
        页脚背景 `FadeColour(Background5, 150, OutQuint)`（`:335`），按钮重算 `UpdateDisplay`（按钮底色 150 ms OutQuint、发光层 150 ms OutQuint，`ScreenFooterButton.cs:243-257`）；
        关闭时换回默认色相（`ScreenFooter.cs:318`，`OverlayColourScheme.Aquamarine.GetHue()`）。本仓把这几个角色写成三个变量，浮层开着时（`.is-overlay-hue`）换成浮层色相下的同一组饱和度 / 明度，
@@ -7239,7 +7265,6 @@
     --ss-footer-btn: var(--surface-3);
     --ss-footer-btn-hover: var(--surface-4);
     --ss-footer-deepest: var(--surface-2);
-    background: var(--ss-footer-bg);
   }
 
   .ss-footer.is-overlay-hue {
@@ -7252,9 +7277,7 @@
   /* 43q 按住揭示：页脚收起（官方 `ScreenFooter.PopOut`：下移 `ScreenFooterButton.HEIGHT` = 75 单位，500 ms OutQuint，`ScreenFooter.cs:177-186`、`:43`；
    * 展开 `PopIn` 同样 500 ms OutQuint 回到 0，`:169-175`）。静息时没有 `transform`，只在揭示的这一段有。 */
   .ss-footer {
-    transition:
-      transform 500ms var(--ease-out-quint),
-      background-color 150ms var(--ease-out-quint);
+    transition: transform 500ms var(--ease-out-quint);
   }
 
   .ss-footer.is-reveal-hidden {
@@ -7262,6 +7285,7 @@
   }
 
   /* 页脚按钮：第 i 槽左缘 = 312 + 123i 单位、宽 116 单位（`ScreenFooter.cs:93,103-111`、`ScreenFooterButton.cs:32`）；
+   * #199：按钮挂在共享底栏的按钮流里（`./footer/ScreenFooter.svelte`，流的左缘就是 312 单位的槽起点），这里的 `left` 从槽起点量起；
    * 官方按钮高 75、底部 10 单位压在屏外（`:108` `Y = CORNER_RADIUS`），这里只画可见的 65 单位、上两角圆角 10 单位，
    * 什么都不伸出视口。图标顶 10、文字顶 35、字号 16 单位（`ScreenFooterButton.cs:146-158`）；底部强调条 100 × 5 单位、
    * 中心落在按钮底向上 10 单位处 = 屏幕底边（`:163-175`）⇒ 可见上半截 2.5 单位。阴影照 `:111-118`（半径 4、下移 2、
@@ -7270,7 +7294,7 @@
     position: absolute;
     bottom: 0;
     /* 43j：第 1、2 槽（Random / Options）随 Mods 按钮被徽标拉宽而右移 `--ss-mods-extra`（`min(槽号, 1)` 对第 0 槽为 0）。 */
-    left: calc(var(--ss-slot-x0) + var(--ss-slot, 0) * var(--ss-slot-step) + var(--ss-mods-extra, 0px) * min(var(--ss-slot, 0), 1));
+    left: calc(var(--ss-slot, 0) * var(--ss-slot-step) + var(--ss-mods-extra, 0px) * min(var(--ss-slot, 0), 1));
     width: var(--ss-slot-w);
     height: var(--ss-slot-h);
     margin: 0;
@@ -8338,6 +8362,18 @@
     flex: none;
     width: calc(var(--ss-u) * 32);
     height: calc(var(--ss-u) * 16);
+  }
+
+  /* #198：皮肤的 `ranking-*-small`（常见是竖长的图）：高放宽到 24 单位、在 32 宽的格里等比居中，不改变行的排法（本仓选的值，stable 的选歌面板没有对应的格）。 */
+  .ss-local-rank:has(:global(.ss-local-rank-skin)) {
+    display: grid;
+    place-items: center;
+    height: calc(var(--ss-u) * 24);
+  }
+
+  .ss-local-rank :global(.ss-local-rank-skin) {
+    width: 100%;
+    height: 100%;
   }
 
   .ss-row {
@@ -9961,7 +9997,7 @@
     grid-column: 1;
     grid-row: 1 / span 2;
   }
-  /* 页脚：返回钮收窄，三个页脚按钮收窄挪近；#192 起右端是「开始游玩」主按钮（`.ss-footer-play`），不再放 logo（竖屏不认领共享 logo）。
+  /* 页脚：返回钮收窄（共享底栏里的规则，84 单位），三个页脚按钮收窄挪近；#192 起右端是「开始游玩」主按钮（`.ss-footer-play`），不再放 logo（竖屏不认领共享 logo）。
    * Mods 按钮上方的摘要条与 Unranked 徽标收掉（竖屏放不下，会压在列表上），个数改成 Mods 按钮的角标；徽标不再把 Mods 按钮拉宽。 */
   main[data-phone-layout='portrait'] .ss-footer,
   main[data-phone-layout='portrait'] .ss-options-panel {
@@ -9971,10 +10007,6 @@
     --ss-slot-x0: calc(var(--ss-u) * 96);
     --ss-slot-w: calc(var(--ss-u) * 76);
     --ss-slot-step: calc(var(--ss-u) * 80);
-  }
-  main[data-phone-layout='portrait'] .ss-footer :global([data-testid='footer-back']) {
-    width: calc(var(--ss-u) * 84);
-    padding-left: calc(var(--ss-u) * 6);
   }
   main[data-phone-layout='portrait'] .ss-footer-mods-summary,
   main[data-phone-layout='portrait'] .ss-footer-unranked-badge {
@@ -10221,10 +10253,7 @@
     padding-right: var(--safe-right);
   }
 
-  /* #159 点按目标：返回钮不矮于 44 CSS px（贴底定位，加高往上长；页脚按钮本来就有 65 单位高）。 */
-  main[data-phone-layout] .ss-footer :global([data-testid='footer-back']) {
-    height: max(var(--ss-footer-h), 44px);
-  }
+  /* #159 点按目标：返回钮不矮于 44 CSS px、竖屏收窄到 84 单位，都在共享底栏里（`./footer/ScreenFooter.svelte`，漫游台同一条规则）。 */
 
   /* #192 手机横屏：logo 缩小、整颗放进页脚右端（桌面照官方伸出屏外一截；横屏手机矮，伸出去的那截会被切成半个圆）。 */
   main[data-phone-layout='landscape'] .ss-logo-facade {
