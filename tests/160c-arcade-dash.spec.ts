@@ -127,8 +127,10 @@ test('#160 Dash: the lane keys move the runner (D / F / left / up to lane 0, J /
   test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await page.setViewportSize({ width: 1280, height: 720 })
-  // Nothing to hit for the first 20 s: unhit notes and crashes would fail the run (and stop the input) before the last key.
-  await importFixture(page, 20_000)
+  // Nothing to hit for the first 60 s: unhit notes and crashes would fail the run (and stop the input) before the last key.
+  // 20 s was not enough on a slow CI runner: six key round trips took 19.85 s there (full run 47745254248).
+  const leadMs = 60_000
+  await importFixture(page, leadMs)
   await pickDash(page)
   await page.getByTestId('start-difficulty').first().click()
   await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
@@ -144,7 +146,7 @@ test('#160 Dash: the lane keys move the runner (D / F / left / up to lane 0, J /
     await page.keyboard.press(key)
     await expect.poll(async () => (await track(page))?.runner.lane, { timeout: 5_000 }).toBe(lane)
   }
-  expect((await track(page))!.trackTimeMs).toBeLessThan(20_000 - 1300)
+  expect((await track(page))!.trackTimeMs).toBeLessThan(leadMs - 1300)
   expect(errors).toEqual([])
 })
 
