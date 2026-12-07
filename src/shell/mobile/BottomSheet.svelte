@@ -6,7 +6,7 @@
   //   不被调用方所在屏幕的层叠上下文困住。挪走以后 Svelte 的事件委托照常经 document 分发。
   // - 关闭：点遮罩、点 ×、按 Esc、下滑超过阈值。下滑跟手，松手按 `sheetGesture.ts` 判定关闭或回弹。拖动指示条与顶栏任何时候都能拖；
   //   内容区只在已经滚到顶、并且第一下明确往下时才拖抽屉，否则是原生滚动。组件只调 `onclose`，`open` 由调用方翻。
-  // - 挡住屏幕：开着时登记为阻断层（`blockingOverlays.ts`，同确认框）：屏幕压暗，`modalOverlayOpen()` 为真，选歌页等按它不再响应自己的热键。
+  // - 挡住屏幕：开着时登记为阻断层（`blockingOverlays.ts`，同确认框，屏幕压暗），并登记浮层门的 `'sheet'`（`sheetGate.ts`）：`modalOverlayOpen()` 为真、`screenHotkeysEnabled()` 为假，屏幕不再响应自己的热键。
   //   Esc：焦点在抽屉里时由抽屉收下（`markKeyConsumedByOverlay`，不再冒泡到屏幕的监听）；焦点在外面时由窗口上的监听兜底，别人已经处理过（`defaultPrevented`）的不再处理。
   //   其余按键不拦，全局快捷键照旧。Tab 圈在抽屉里。
   // - 焦点：打开后落在面板上（不画环）；关上时还给打开前持有焦点的元素（它还在文档里时）。
@@ -20,6 +20,7 @@
   import { setProp, tweenTo } from '../overlayMotion.ts'
   import { outQuint } from '../../design/officialEasing.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
+  import { registerOpenSheet } from './sheetGate.ts'
   import {
     moveSheetGesture,
     releaseSheetGesture,
@@ -33,8 +34,8 @@
   interface Props {
     open: boolean
     title: string
-    /** 关闭钮的无障碍名（见 `OverlayHeader.svelte` 头注释）。 */
-    closeLabel: string
+    /** 关闭钮的无障碍名，缺省 `CommonStrings.close`（由 `OverlayHeader` 补）。 */
+    closeLabel?: string
     /** 点遮罩、点 ×、按 Esc、下滑关闭时调用。调用方把 `open` 置假。 */
     onclose: () => void
     /** 面板的最大高度（CSS 长度），缺省 `85dvh`。无论给多少，顶边都不越过安全区。内容不满时面板按内容高。 */
@@ -109,6 +110,12 @@
   $effect(() => {
     if (!open) return
     return showBlockingOverlay()
+  })
+
+  // 浮层门的 'sheet'（`sheetGate.ts` 按实例计数）：开着时屏幕自己的热键不响应（`screenHotkeysEnabled()`）。
+  $effect(() => {
+    if (!open) return
+    return registerOpenSheet()
   })
 
   // 浮层的弹出 / 收起音，同仓里其他浮层（找谱、点唱机）。

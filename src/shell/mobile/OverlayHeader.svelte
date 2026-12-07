@@ -7,7 +7,7 @@
   //   按钮的底是一块斜切的石墨面，字形在面外、保持直立；按下时面提亮一档，键盘焦点的环画在斜切面上。不画圆角，不加渐变与描边。
   // - `safeTop`：贴着视口顶边用时让开刘海（`--safe-top`），缺省开；嵌在不贴顶的容器里（Bottom Sheet）时关掉。
   // - 标题的 `id` 由调用方给（`titleId`），对话框用 `aria-labelledby` 指向它。
-  // - 关闭钮的文字由调用方给（`closeLabel`）：共用文案（`CommonStrings`）里还没有「关闭」，各区域都有自己的一条（找谱、漫游、设置、选歌）。
+  // - 关闭钮的无障碍名缺省是 `CommonStrings.close`，调用方可以换成自己区域的一条（`closeLabel`）。
   import type { Snippet } from 'svelte'
   import Icon from '../Icon.svelte'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
@@ -16,8 +16,8 @@
 
   interface Props {
     title: string
-    /** 关闭钮的无障碍名（按钮只画 ×）。 */
-    closeLabel: string
+    /** 关闭钮的无障碍名（按钮只画 ×），缺省 `CommonStrings.close`。 */
+    closeLabel?: string
     onclose: () => void
     /** 给了才画返回钮。 */
     onback?: () => void
@@ -49,7 +49,7 @@
   {#if extra}
     <div class="oh-extra">{@render extra()}</div>
   {/if}
-  <button type="button" class="oh-btn" aria-label={closeLabel} data-testid="{testid}-close" onclick={onclose} use:hoverClickSounds={{ tag: `${testid}-close` }}>
+  <button type="button" class="oh-btn" aria-label={closeLabel ?? t(CommonStrings.close)} data-testid="{testid}-close" onclick={onclose} use:hoverClickSounds={{ tag: `${testid}-close` }}>
     <span class="oh-face" aria-hidden="true"></span>
     <span class="oh-glyph" aria-hidden="true"><Icon name="times" /></span>
   </button>

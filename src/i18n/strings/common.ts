@@ -12,6 +12,8 @@ export const CommonStrings = {
   general: msg('common.general', 'General'),
   /** `CommonStrings.Back`。 */
   back: msg('common.back', 'Back'),
+  /** `CommonStrings.Close`（#192：手机浮层顶栏的关闭钮，`src/shell/mobile/OverlayHeader.svelte`）。 */
+  close: msg('common.close', 'Close'),
 }
 
 registerTranslations({ zh, ja, ko })
