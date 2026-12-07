@@ -39,6 +39,10 @@
   import type { BrowseSetting, ListingStatus } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
+  // #160 S3：工具栏选了街机模式时，漫游台的「开始游玩」用它开局；状态条、Mods 抽屉、调谐抽屉跟着它（同选歌页的街机行为）。
+  import { playMode } from '../../arcade/shell/playModeStore.ts'
+  import { roamChannelLabel, roamRadioAutoOffered } from '../../arcade/shell/roamArcade.ts'
+  import { isArcadeMode } from '../../modes/playMode.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { getSetting, setSetting } from '../../settings/store.ts'
   import { OSUROAM_REPO_URL } from '../../settings/projectLinks.ts'
@@ -748,7 +752,7 @@
     <div class="rs-strip-left">
       <span class="rs-strip-bar" aria-hidden="true"></span>
       <span class="rs-strip-title">{t(RoamStrings.title)}</span>
-      <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
+      <span class="rs-strip-sub" class:is-arcade={isArcadeMode($playMode)} data-testid="roam-channel" data-play-mode={$playMode}>{filters.autoStars ? `${roamChannelLabel($playMode, MODE_NAME[filters.mode])} · ${t(RoamStrings.stageAutoSubtitle)}` : roamChannelLabel($playMode, MODE_NAME[filters.mode])}</span>
     </div>
     <div class="rs-strip-right">
       {#if card !== null}
@@ -916,7 +920,7 @@
   </p>
 
   {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} radioAutoOffered={roamRadioAutoOffered($playMode)} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
   {:else if drawer === 'history'}
     <RoamHistoryDrawer
       entries={history}
@@ -929,7 +933,7 @@
       onClose={() => toggleDrawer('history')}
     />
   {:else if drawer === 'mods'}
-    <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
+    <RoamModsDrawer mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
   {/if}
 
   <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
@@ -1054,6 +1058,14 @@
   .rs-strip-sub {
     color: var(--text-primary);
     font-weight: var(--font-weight-medium);
+  }
+
+  /* #160 S3：街机模式的副标题多了模式名，抽屉开着把状态条挤窄时收成一行省略，不折成一栏。 */
+  .rs-strip-sub.is-arcade {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .rs-trip {
@@ -1852,14 +1864,31 @@
   .roam-stage[data-phone-layout='landscape'] .rs-save-row {
     margin-top: calc(var(--ss-u) * 6);
   }
+  /* #160 S3：横屏顶上有模式提示条时（它在场时根上写着 `--mode-fit-banner-h`），状态条排到它下面（见下面 `[data-touch]` 那条），
+   * 信息块让出同样的高：收起推荐理由与电台那一行、次要数值，标题缩小、行距收紧；标题、星级、开始 / 换一首都还在。提示条关掉、不在时版式一字不变。 */
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-reason,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-secondary-metrics,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-air {
+    display: none;
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-title {
+    font-size: calc(var(--ss-u) * 30);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-primary-metrics {
+    margin-top: calc(var(--ss-u) * 6);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-actions {
+    margin-top: calc(var(--ss-u) * 8);
+  }
 
   /* #159 触屏点按目标（`data-touch`）：「保存到曲库」、电台的暂停 / 继续、状态条的「下一首」点击热区（`::after`）不小于 44 × 44 px，版式不变。 */
   /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：状态条排在热区之下，不让两者抢同一块。 */
   .roam-stage[data-touch] {
     --rs-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
   }
+  /* #160 S3：横屏顶上也可能有模式提示条（靠左、最宽半屏）：同竖屏，状态条排在它下面（`--mode-fit-banner-h`，没写时为 0，位置不变）。 */
   .roam-stage[data-touch]:not([data-phone-layout='portrait']) .rs-strip {
-    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra));
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra) + var(--mode-fit-banner-h, 0px));
   }
   .roam-stage[data-touch] .rs-save,
   .roam-stage[data-touch] .rs-air-toggle,

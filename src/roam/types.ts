@@ -99,6 +99,8 @@ export interface RoamPlayInfo {
   readonly assist?: RoamAssistStats
   /** #120：这一局结束时电台自动在手（不是人打完的；Autoplay 局也算）。巡航记录与本趟计数只算人打完的局。缺省 = 人打完。 */
   readonly endedUnderAuto?: boolean
+  /** #160 S3：街机局（漫游台在街机模式下开的一局）。结算时卡照样离开流，但不写历史结局、不重读口味：漫游的画像、历史、巡航记录只读官方局。 */
+  readonly untracked?: true
 }
 
 /** #87 D5：混合局的手打段（`roam/humanSegmentStats.ts`）：手打的物件数、判定了的物件数、手打段的准确率（0..1）。 */

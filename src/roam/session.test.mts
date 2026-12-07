@@ -735,3 +735,23 @@ test('#120 跨会话去重：历史里玩过、跳过的集合在新会话（没
   assert.deepEqual(ids(exhausted.session).slice(0, 3), [3, 4, 5], '补给放弃了：玩过 / 跳过的垫底')
   assert.deepEqual(ids(exhausted.session).slice(3).sort(), [1, 2])
 })
+
+test('#160 S3 结算交接 `untracked`（街机局）：卡照样离开流、在播换下一张、本趟前进，但历史不写玩过、画像不重读', async () => {
+  const { w, session } = world({ sets: tasteSets(), listSize: 3, profile: 'history' })
+  await session.fill()
+  await session.play(10)
+  session.onGameplayStarted({ md5: 'md5-10', mods: ['NF'] })
+  await tick()
+  const loads = w.profileLoads
+  await session.onResults({ md5: 'md5-10', mods: ['NF'], untracked: true })
+  await tick()
+  assert.equal(session.playing(), null)
+  assert.ok(!ids(session).includes(1), '玩过的离开列表')
+  assert.deepEqual(w.advances, [[1, 'played']], '流前进一格（本趟「第 N 首」照算）')
+  assert.deepEqual((await session.listHistory()).filter((e) => e.beatmapId === 10).map((e) => e.outcome), ['recommended'], '这一张只有开局时的「推荐过」，没有玩过')
+  assert.ok((await session.listHistory()).every((e) => e.outcome === 'recommended'), '历史里没有任何结局')
+  assert.equal(w.profileLoads, loads, '不是口味信号，不重读画像')
+  w.presents.length = 0
+  assert.equal(await session.next(), 'started')
+  assert.notEqual(w.presents[0]![1].beatmapId, 10, 'Next 不回到这一张')
+})

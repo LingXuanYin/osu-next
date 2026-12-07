@@ -4,6 +4,7 @@
   // 年份不在这里：漫游台不按年份筛（宿主进屏时把年份放回全范围），不留玩家看不见的过滤。官方没有漫游，有意偏离官方，见 #87。
   import { t } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { ArcadeRoamStrings } from '../../i18n/strings/arcadeRoam.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import type { RoamFilters } from '../../roam/types.ts'
   import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN } from '../../roam/roamCache.ts'
@@ -38,12 +39,14 @@
     onAutoNextAfterHuman: (next: boolean) => void
     /** #135：「从电台当前位置开打」（设置 `roamResumeFromRadio`，缺省开）。 */
     resumeFromRadio: boolean
+    /** #160 S3：漫游台给不给电台自动。街机模式下不给：开关停用（设置值不动），下面写明原因。缺省给。 */
+    radioAutoOffered?: boolean
     onResumeFromRadio: (next: boolean) => void
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
   }
-  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, radioAutoOffered = true, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -231,17 +234,22 @@
       <button
         type="button"
         class="rt-switch"
-        class:is-on={resumeFromRadio}
+        class:is-on={resumeFromRadio && radioAutoOffered}
         role="switch"
-        aria-checked={resumeFromRadio}
+        aria-checked={resumeFromRadio && radioAutoOffered}
         aria-labelledby="rt-resume-label"
         aria-describedby="rt-resume-hint"
+        disabled={!radioAutoOffered}
         data-testid="roam-resume-from-radio"
         onclick={() => onResumeFromRadio(!resumeFromRadio)}
-        use:hoverClickSounds={{ tag: 'roam-resume-from-radio' }}
+        use:hoverClickSounds={{ tag: 'roam-resume-from-radio', enabled: radioAutoOffered }}
       ><span class="rt-switch-nub" aria-hidden="true"></span></button>
     </div>
-    <p class="rt-help" id="rt-resume-hint">{t(RoamStrings.resumeFromRadioHint)}</p>
+    {#if radioAutoOffered}
+      <p class="rt-help" id="rt-resume-hint">{t(RoamStrings.resumeFromRadioHint)}</p>
+    {:else}
+      <p class="rt-help" id="rt-resume-hint" data-testid="roam-radio-auto-off">{t(ArcadeRoamStrings.radioAutoOff)}</p>
+    {/if}
   </section>
 
   <section class="rt-group">
@@ -332,6 +340,12 @@
 
   .rt-switch.is-on {
     background: var(--accent);
+  }
+
+  /* #160 S3：街机模式下没有电台自动，「从电台当前位置开打」停用（同 `.rm-mod.is-dim` 的压暗）。 */
+  .rt-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .rt-switch.is-on .rt-switch-nub {
