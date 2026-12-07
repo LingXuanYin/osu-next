@@ -7,7 +7,8 @@ import { activeModsStore, setActiveMods } from '../../mods/activeMods.ts'
 import { globalRuleset } from '../../modes/globalRuleset.ts'
 import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
 import { getSetting, resetSettingsStoreForTest, setSetting } from '../../settings/store.ts'
-import type { ArcadeModeId } from '../core/types.ts'
+import { ARCADE_MODE_IDS, type ArcadeModeId } from '../core/types.ts'
+import { arcadeModeDef } from '../registry.ts'
 import { globalArcadeMode, playMode, readStoredArcadeMode, selectArcadeMode, selectOfficialRuleset, selectPlayMode } from './playModeStore.ts'
 import { playModeLabel } from './playModeLabel.ts'
 
@@ -26,7 +27,8 @@ test('stored values read back as an arcade mode only when they name a shipped on
   assert.equal(readStoredArcadeMode('trace'), 'trace')
   assert.equal(readStoredArcadeMode('dash'), 'dash')
   assert.equal(readStoredArcadeMode('scanline'), 'scanline')
-  for (const bad of ['bounce', 'osu', '', 'TRACE', null, undefined, 3, {}]) assert.equal(readStoredArcadeMode(bad), null, String(bad))
+  assert.equal(readStoredArcadeMode('bounce'), 'bounce')
+  for (const bad of ['osu', '', 'TRACE', null, undefined, 3, {}]) assert.equal(readStoredArcadeMode(bad), null, String(bad))
   setSetting(SETTINGS_SCHEMA.globalArcadeMode, 'bogus' as unknown as ArcadeModeId)
   assert.equal(get(playMode), 'osu')
 })
@@ -48,8 +50,13 @@ test('selecting an arcade mode moves mods to the osu! host and cuts them to the 
   assert.equal(state.ruleset, 'osu')
 })
 
-test('unshipped arcade modes are ignored', () => {
-  selectArcadeMode('bounce')
+test('unshipped arcade modes are ignored', (t) => {
+  const unshipped = ARCADE_MODE_IDS.find((m) => !arcadeModeDef(m).available)
+  if (!unshipped) {
+    t.skip('every arcade mode ships')
+    return
+  }
+  selectArcadeMode(unshipped)
   assert.equal(get(playMode), 'osu')
   assert.equal(getSetting(SETTINGS_SCHEMA.globalArcadeMode), null)
 })

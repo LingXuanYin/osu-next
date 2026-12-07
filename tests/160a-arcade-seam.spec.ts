@@ -172,7 +172,7 @@ test.describe('touch devices', () => {
 
     await menuButton.click()
     const options = page.locator('[data-testid^="toolbar-mode-option-"]')
-    await expect(options).toHaveCount(7)
+    await expect(options).toHaveCount(8)
     const heights = await options.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))
     expect(Math.min(...heights), `menu option heights ${JSON.stringify(heights)}`).toBeGreaterThanOrEqual(TAP_MIN - 0.5)
     await shot(page, 'portrait-mode-menu')
