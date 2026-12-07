@@ -133,6 +133,13 @@
   import { breakShadowTextureUrl } from './breakOverlay/shadowTexture.ts'
   import { breakPeriodsOf, displayPeriodAt, stateAt } from './breakOverlay/breakOverlayModel.ts'
   import { skipIntroTargetMs } from './skipOverlay/skipIntroTarget.ts'
+  // #198「对齐 stable」档 3：导入的 `.osk` + 设置为 stable 时，暂停与失败层的皮肤铺底与按钮图、`play-skip`、开场倒数、休息段 section-pass / fail。
+  // 判断只读 `stableLegacyActive` / `activeStableLegacyLayer()`；素材在 `stablePlay/stablePlayKit.ts` 一次装好，缺哪件哪件回落原生。
+  import { activeStableLegacyLayer, stableLegacyActive } from '../skin/legacyFidelity.ts'
+  import { loadStablePlayKit, type StablePlayKit } from './stablePlay/stablePlayKit.ts'
+  import { stableCountdownAllowedFor, stableCountdownTimings } from './stablePlay/stableCountdown.ts'
+  import StableCountdown from './stablePlay/StableCountdown.svelte'
+  import StableSectionResult from './breakOverlay/StableSectionResult.svelte'
   // 37c：尾声跳过——同一个组件，出现与放行条件在 `skipOutro.ts`（规则表在它的头注释里）。
   import { decideOutro, outroSkipOverlayParams } from './skipOverlay/skipOutro.ts'
   import { MODIFIER_KEYS, resolveGlobalBindings, resolveRulesetBindings, slotMatchesExactModifiers, type PhysicalKey, type RulesetKeyBindingOverrides } from '../settings/keybinds.ts'
@@ -1007,6 +1014,41 @@
   }
   let skipRun = $state<SkipRun | null>(null)
   let skipRunEpoch = 0
+
+  // #198「对齐 stable」：开关与皮肤的派生值（同步），以及这一层皮肤里 stable 元素的素材（异步装好之前是 null，这段时间画原生样子）。
+  // 换皮肤、改开关都会重新装；旧的一次装完晚到时丢掉（`stableKitGeneration`）。
+  let stableActive = $state(false)
+  let stableKit = $state<StablePlayKit | null>(null)
+  let stableKitGeneration = 0
+  $effect(() =>
+    stableLegacyActive.subscribe((active) => {
+      stableActive = active
+      const generation = ++stableKitGeneration
+      const layer = active ? activeStableLegacyLayer() : null
+      if (layer === null) {
+        stableKit = null
+        return
+      }
+      void loadStablePlayKit(layer).then((kit) => {
+        if (generation === stableKitGeneration) stableKit = kit
+      })
+    }),
+  )
+  /** #198：本局的开场倒数节拍表——stable 开着、本模式有倒数（osu、catch）、谱面的 `Countdown` 不是 none 且放得下时才有（`stableCountdown.ts`）。 */
+  const stableCountdown = $derived.by(() => {
+    if (!stableActive || !stableCountdownAllowedFor(playMode)) return null
+    const timings = stableCountdownTimings({
+      countdown: playedBeatmap.general.countdown,
+      countdownOffset: playedBeatmap.general.countdownOffset,
+      firstObjectTimeMs: playedBeatmap.hitObjects[0]?.time ?? null,
+      timingPointAt: (ms) => playedBeatmap.controlPoints.timingPointAt(ms),
+    })
+    return timings?.useCountdown ? timings : null
+  })
+  /** #198：倒数与 section 的皮肤音效（游玩音效，走 `SamplePlayer`，见 `playSkinCue` 的注释）。 */
+  function playStableCue(url: string): void {
+    samplePlayer.playSkinCue(url)
+  }
   let skipOverlayRef = $state<ReturnType<typeof SkipOverlay> | undefined>()
   /** 与 `SongSelect.svelte` 的 `heldKeys` 同一套语义：当前按住的非修饰键（修饰键从事件上取），失焦清空。精确修饰键匹配要它。 */
   const heldKeys = new Set<PhysicalKey>()
@@ -2223,7 +2265,11 @@
    *  官方 `Player.cs:510-513`：`SkipOverlay(DrawableRuleset.GameplayStartTime)`，`displayTime` 在它 `LoadComplete` 时取 `gameplayClock.CurrentTime`，
    *  也就是 `Reset(startClock: true)` 之后的起播值（设计报告 §6 推断第 1 条）。每次换新 `epoch`，模板里 `{#key}` 重建实例。 */
   function beginSkipRun(runStartTimeMs: number): void {
-    skipRun = { epoch: ++skipRunEpoch, gameplayStartTimeMs: gameplayStartTimeForRun(), runStartTimeMs }
+    // #198 stable：有开场倒数时，跳过落到倒数之前（wiki「Beatmap/Countdown」：有前奏的谱面，跳过直接跳到倒数；ppy/osu PR 21009 用 `goTime − 6 拍` 代替 `GameplayStartTime`）。
+    // 只改跳过按钮，不改本局的起播值（`startTimeMsForRun`）：起播早于倒数的谱面（首物件很早）倒数开头会被截掉一段，见回报。
+    const countdown = stableCountdown
+    const gameplayStartTimeMs = countdown === null ? gameplayStartTimeForRun() : Math.min(gameplayStartTimeForRun(), countdown.skipBoundaryMs)
+    skipRun = { epoch: ++skipRunEpoch, gameplayStartTimeMs, runStartTimeMs }
   }
 
   /**
@@ -3965,6 +4011,23 @@
        CN 局里不显示（`ModCinema.cs:48` 的 `BreakOverlay.Hide()`，无时长）。 -->
   {#if scoreState}
     <BreakOverlay breaks={playedBeatmap.breaks} timeMs={trackTimeMs} accuracy={scoreState.accuracy} rank={scoreState.rank} shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn} />
+    <!-- #198 stable：休息段一半时的 section-pass / fail（wiki：mania 没有）。显示条件跟休息段覆盖层一样。 -->
+    {#if stableKit && playMode !== 'mania'}
+      <StableSectionResult
+        breaks={playedBeatmap.breaks}
+        timeMs={trackTimeMs}
+        health={scoreState.health}
+        images={stableKit.section}
+        samples={stableKit.sectionSamples}
+        playCue={playStableCue}
+        shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn}
+      />
+    {/if}
+  {/if}
+
+  <!-- #198 stable：开场倒数（ready、3、2、1、go），见 `stablePlay/StableCountdown.svelte`。 -->
+  {#if stableKit && stableCountdown}
+    <StableCountdown timings={stableCountdown} timeMs={trackTimeMs} images={stableKit.countdown} samples={stableKit.countdownSamples} playCue={playStableCue} />
   {/if}
 
   <!-- 16c S4b：前奏跳过按钮（官方 `SkipOverlay`）。层次：`.hud`(5) 之上、暂停菜单 / 恢复确认门(20) 之下；`SkipOverlay` 不是 `.stage` 的子节点，
@@ -3978,6 +4041,7 @@
         displayTimeMs={skipRun.runStartTimeMs}
         pointerBlocked={playState === 'paused' || playState === 'resumeGate'}
         onSkip={performIntroSkip}
+        stableSkip={stableKit?.skip ?? null}
       />
     {/key}
   {/if}
@@ -3991,6 +4055,7 @@
         displayTimeMs={outroRun.displayTimeMs}
         pointerBlocked={playState === 'paused' || playState === 'resumeGate'}
         onSkip={() => (skipOutroRequested = true)}
+        stableSkip={stableKit?.skip ?? null}
       />
     {/key}
   {/if}
@@ -4067,6 +4132,7 @@
       {onRoamSave}
       radioAuto={pauseRadioAuto}
       onRadioAuto={onPauseRadioAuto}
+      stableSkin={stableKit ?? undefined}
     />
   {:else if playState === 'failed'}
     <FailMenu
@@ -4079,6 +4145,7 @@
       onActivate={activateMenuButtonById}
       onSave={onSaveButtonClick}
       onSaveFocus={() => (menuSelection = null)}
+      stableSkin={stableKit ?? undefined}
     />
   {:else if playState === 'resumeGate'}
     <ResumeGate

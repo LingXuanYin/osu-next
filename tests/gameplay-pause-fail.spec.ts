@@ -22,6 +22,9 @@ import { test } from './helpers/seededTest'
 import { demoOszPayload, type DemoMode } from './helpers/demoOsz'
 import { gotoSongSelect } from './helpers/navigation'
 import { collectPageErrors } from './helpers/pageErrors'
+import { zipSync } from 'fflate'
+import { buildSolidColorPng, decodePng } from './helpers/pngTools'
+import { importSkinViaSettings } from './helpers/skinImport'
 
 async function importAndStart(page: import('@playwright/test').Page, mode: DemoMode): Promise<void> {
   await gotoSongSelect(page)
@@ -128,4 +131,97 @@ test('osu!：暂停后「退出」离开游玩屏（需要 leader 接线 App.sve
   await expect(page.getByTestId('playfield-stage')).toBeHidden()
 
   expect(errors, 'osu! 退出流程有页面错误:\n' + errors.join('\n')).toEqual([])
+})
+
+// ---------------------------------------------------------------------
+// #198「对齐 stable」：导入的 `.osk` 里的暂停铺底与按钮图（`src/screens/stablePlay/stableMenu.ts`）。
+// 合成皮肤：脚本生成的纯色 PNG（`pause-overlay` 1366×768 深青、三颗按钮 300×80 各一色），不含任何真实皮肤。
+// 断言读屏幕像素（`page.screenshot()` 解码），不读 CSS：铺底与按钮图真的画在 stable 的位置上（按钮中心在画面高的 224 / 400 / 576 ÷ 768）。
+// ---------------------------------------------------------------------
+
+const STABLE_OVERLAY_RGB: [number, number, number] = [20, 90, 110]
+const STABLE_BUTTON_RGB = { 'pause-resume': [230, 60, 40], 'pause-restart': [40, 200, 70], 'pause-quit': [60, 80, 230] } as const
+const STABLE_BUTTON_Y = { 'pause-resume': 224 / 768, 'pause-restart': 400 / 768, 'pause-quit': 576 / 768 } as const
+
+function buildStablePauseOsk(): Buffer {
+  const png = (w: number, h: number, rgb: readonly [number, number, number]) => new Uint8Array(buildSolidColorPng(w, h, [rgb[0], rgb[1], rgb[2], 255]))
+  return Buffer.from(
+    zipSync({
+      'skin.ini': new TextEncoder().encode('[General]\nName: stable pause fixture\nVersion: 2.5\n'),
+      'pause-overlay.png': png(1366, 768, STABLE_OVERLAY_RGB),
+      'pause-continue.png': png(300, 80, STABLE_BUTTON_RGB['pause-resume']),
+      'pause-retry.png': png(300, 80, STABLE_BUTTON_RGB['pause-restart']),
+      'pause-back.png': png(300, 80, STABLE_BUTTON_RGB['pause-quit']),
+    }),
+  )
+}
+
+function nearRgb(actual: readonly number[], expected: readonly number[], tolerance = 6): boolean {
+  return expected.every((v, i) => Math.abs(actual[i]! - v) <= tolerance)
+}
+
+async function startOsuAndPause(page: import('@playwright/test').Page): Promise<void> {
+  const startButton = page.getByTestId('start-difficulty').first()
+  await expect(startButton).toBeVisible({ timeout: 20000 })
+  await startButton.click()
+  await expect(page.getByTestId('hud-health')).toBeVisible({ timeout: 20000 })
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pause-menu')).toBeVisible()
+  await page.waitForTimeout(400) // 菜单 200 ms 淡入走完
+}
+
+test('#198 stable：导入的皮肤有暂停铺底与按钮图时，暂停层换成皮肤图、摆在 stable 的位置且可点；切到对齐 lazer 恢复原生', { tag: '@core' }, async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await gotoSongSelect(page)
+  await importSkinViaSettings(page, buildStablePauseOsk())
+  await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('osu'))
+  await startOsuAndPause(page)
+
+  // 一次读完：菜单盒、三颗按钮里图的中心（按钮本身热区更大，取图的矩形）。
+  const geometry = await page.evaluate((ids) => {
+    const menu = document.querySelector('[data-testid="pause-menu"]')!.getBoundingClientRect()
+    const centre = (id: string) => {
+      const img = document.querySelector(`[data-testid="${id}"] img`)
+      if (!img) return null
+      const r = img.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    }
+    return { menu: { top: menu.top, height: menu.height, left: menu.left, width: menu.width }, buttons: Object.fromEntries(ids.map((id) => [id, centre(id)])) }
+  }, Object.keys(STABLE_BUTTON_Y))
+  const shot = decodePng(await page.screenshot())
+  const scale = shot.width / page.viewportSize()!.width
+  const pixel = (x: number, y: number) => shot.getPixel(Math.round(x * scale), Math.round(y * scale))
+
+  for (const [id, y] of Object.entries(STABLE_BUTTON_Y) as [keyof typeof STABLE_BUTTON_Y, number][]) {
+    const c = geometry.buttons[id]
+    expect(c, `${id} 里应该是皮肤的按钮图`).not.toBeNull()
+    expect(Math.abs(c!.y - (geometry.menu.top + geometry.menu.height * y)), `${id} 的中心在画面高的 ${y.toFixed(4)}`).toBeLessThan(2)
+    const got = pixel(c!.x, c!.y)
+    expect(nearRgb(got, STABLE_BUTTON_RGB[id]), `${id} 中心的屏幕像素应是皮肤按钮的颜色，实际 ${got.join(',')}`).toBe(true)
+  }
+  // 铺底：按钮之外的一点（左上 10%）是 pause-overlay 的颜色（不透明，盖在压暗的游玩画面上）。
+  const bg = pixel(geometry.menu.left + geometry.menu.width * 0.1, geometry.menu.top + geometry.menu.height * 0.1)
+  expect(nearRgb(bg, STABLE_OVERLAY_RGB), `铺底像素应是 pause-overlay 的颜色，实际 ${bg.join(',')}`).toBe(true)
+
+  // 皮肤按钮照常可点：退出回到选歌页。
+  await page.getByTestId('pause-quit').click()
+  await expect(page.getByTestId('playfield-stage')).toBeHidden()
+
+  // 切到对齐 lazer：暂停层回到原生（没有皮肤铺底，按钮里没有图）。
+  await page.getByTestId('toolbar-settings').click()
+  await expect(page.getByTestId('settings-screen')).toBeVisible()
+  await page.getByTestId('settings-skin-legacy-fidelity').click()
+  await page.getByTestId('settings-skin-legacy-fidelity-option-lazer').click()
+  await page.getByTestId('settings-close').click()
+  await expect(page.getByTestId('settings-screen')).toBeHidden()
+  await startOsuAndPause(page)
+  const native = await page.evaluate(() => ({
+    background: document.querySelectorAll('[data-testid="pause-stable-background"]').length,
+    images: document.querySelectorAll('[data-testid="pause-menu"] .menu-button img').length,
+    title: getComputedStyle(document.querySelector('#pause-menu-title')!).position,
+  }))
+  expect(native).toEqual({ background: 0, images: 0, title: 'static' })
+
+  expect(errors, `stable 暂停层流程有页面错误:\n${errors.join('\n')}`).toEqual([])
 })

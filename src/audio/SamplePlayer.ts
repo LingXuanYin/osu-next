@@ -1096,6 +1096,27 @@ export class SamplePlayer {
   }
 
   /**
+   * #198「对齐 stable」：开场倒数（`readys`、`count3s`…`gos`、`count`）与休息段（`sectionpass` / `sectionfail`）的游玩音效，URL 是调用方从玩家皮肤层查到的
+   * （`stablePlayKit.ts`，只在 `stableLegacyActive` 时）。stable 才有的元素，lazer 没有；ppy/osu PR 21009 / 37680（MIT，未合并）里它们是 HUD / 覆盖层的
+   * 普通皮肤样本，不在 `drawableRuleset.Audio` 里，所以这里同断连音：直连音效总线 `effectGain`，不经打击音的 MU dim 总线，音量 `effectiveSampleVolume(100)`。
+   * - 抑制：调用时与解码落地时都看 `#suppressed`（seek、回放重建期间不响，同 `playComboBreak`）。
+   * - 解不开：`console.error` 一次（解码缓存按 URL，只报一次），之后静音（皮肤有文件但坏了，规则同 ST-A 的界面音效）。没有内置兜底：原生模式没有这两种元素。
+   */
+  playSkinCue(url: string): void {
+    if (this.#suppressed) return
+    const decode = this.#cachedDecode(url, () =>
+      this.#decodeDataUri(url, (error) => {
+        this.#decodeFailureCause.set(url, error)
+        console.error('skin gameplay cue could not be decoded; it stays silent', error)
+      }),
+    )
+    void decode.then((buffer) => {
+      if (!buffer || this.#suppressed) return
+      this.#startComboBreakSource(buffer)
+    })
+  }
+
+  /**
    * 27：观看控制面按住连发的提示音（官方 `RepeatingButtonBehaviour.cs:79-86`：每次连发点击后 `sample.Frequency.Value = pitch`、`Play()`）。
    * - 音源：原创合成（`repeatTickSpec()`），不查皮肤：官方取的是游戏资源里的 UI 样本（`audio.Samples.Get(@"UI/notch-tick")`，`:45`），
    *   不是 `SkinnableSound`。

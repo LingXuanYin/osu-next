@@ -18,6 +18,7 @@
   import { RoamStrings } from '../i18n/strings/roam.ts'
   import { menuButtonsFor, type MenuButtonId } from './gameplayMenu.ts'
   import type { RoamSaveState } from './roam/roamStageModel.ts'
+  import type { StableMenuSkin } from './stablePlay/stableMenu.ts'
 
   interface Props {
     selectedIndex: number | null
@@ -31,8 +32,10 @@
     /** #87：电台自动开关。缺省 = 不是漫游的一局，没有这颗钮。 */
     radioAuto?: 'on' | 'off' | 'blocked'
     onRadioAuto?: () => void
+    /** #198「对齐 stable」：皮肤的 `pause-overlay` 与按钮图，原样交给 `GameplayMenu`。 */
+    stableSkin?: StableMenuSkin
   }
-  let { selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, roamSave, onRoamSave, radioAuto, onRadioAuto }: Props = $props()
+  let { selectedIndex, retryCount, songProgressPercent, accuracyText, onSelect, onActivate, roamSave, onRoamSave, radioAuto, onRadioAuto, stableSkin }: Props = $props()
 
   const roamSaveLabel = $derived(roamSave === 'already' ? t(RoamStrings.inLibrary) : roamSave === 'saving' ? t(RoamStrings.saveQueued) : t(RoamStrings.saveAfterResults))
   const roamSaveShown = $derived(roamSave !== undefined && roamSave !== 'none')
@@ -50,6 +53,7 @@
   {accuracyText}
   {onSelect}
   {onActivate}
+  {stableSkin}
   footer={roamSaveShown || radioAuto !== undefined ? roamFooter : undefined}
 />
 
