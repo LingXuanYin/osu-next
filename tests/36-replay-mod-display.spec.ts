@@ -393,9 +393,8 @@ test('#170 Solo Autoplay × 内置皮肤：Argon 进度条点、拖都 seek；�
   expect(errors).toEqual([])
 })
 
-test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁另有可交互进度条，点、拖、← / →、Shift、倍速滑块都管用；旧版分数与按键计数器三种视口都不出屏；进度条常态与悬停都不压旧版 HUD 件', async ({ page }) => {
-  test.setTimeout(150_000)
-  const errors = collectPageErrors(page)
+/** 旧版皮肤（HD 数字）开一局 Solo Autoplay，等旧版圆形进度和旁边的可交互进度条都挂上。 */
+async function startLegacyHdAutoplay170(page: Page): Promise<void> {
   await gotoSongSelect(page)
   await importSkinViaSettings(page, buildLegacyHudOsk('t170 legacy hd', 'hd'))
   await startAutoplay170(page)
@@ -404,10 +403,24 @@ test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁�
   // 软件渲染的慢机上这一步要十几秒（本机 12× CPU 节流实测约 10 s），所以按挂载实际依赖的时长等，同 `startAutoplay170` 等起播的 40 s。
   await expect(page.locator('[data-testid="hud-song-progress"][data-family="legacy"]')).toHaveCount(1, { timeout: 40_000 })
   await expect(page.getByTestId('hud-legacy-watch-progress')).toHaveCount(1)
+}
+
+// 控件与版式分成两条：合在一条里，CI 软件渲染的慢机上整条超过 150 s（full run 47740216631）。
+test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版圆形进度旁另有可交互进度条，点、拖、← / →、Shift、倍速滑块都管用', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  await startLegacyHdAutoplay170(page)
   await shot(page, 'autoplay-legacy-170')
   await exerciseWatchControls(page, 'Solo AT 旧版')
+  expect(errors).toEqual([])
+  // 拔线：`ArgonHud.svelte` 两处 `{@render legacyWatchProgress()}` 去掉 ⇒ 旧版布局下没有 `watch-progress`，`exerciseWatchControls` 第一条红。
+})
+
+test('#170 Solo Autoplay × 旧版皮肤（HD 数字）：旧版分数与按键计数器三种视口都不出屏；进度条常态与悬停都不压旧版 HUD 件', async ({ page }) => {
+  test.setTimeout(150_000)
+  const errors = collectPageErrors(page)
+  await startLegacyHdAutoplay170(page)
   await expectLegacyHudInViewport(page, 'Solo AT 旧版 HD', true)
   await expectLegacyWatchProgressClear(page, 'Solo AT 旧版 HD', (name) => shot(page, name))
   expect(errors).toEqual([])
-  // 拔线：`ArgonHud.svelte` 两处 `{@render legacyWatchProgress()}` 去掉 ⇒ 旧版布局下没有 `watch-progress`，`exerciseWatchControls` 第一条红。
 })
