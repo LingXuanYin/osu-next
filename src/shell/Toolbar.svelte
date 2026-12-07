@@ -857,8 +857,10 @@
       </div>
     {/if}
 
-    <!-- #160: phone portrait collapses both groups into this one button. #192: a pill with the current mode's icon and short name;
-         it opens the mode sheet (both groups). -->
+    <!-- #160: phone portrait collapses both groups into this one button. #192: a pill with the current mode's icon and a down caret;
+         it opens the mode sheet (both groups). No visible name: beside the other 44 px buttons a 360-412 px wide portrait bar
+         leaves too little room for the names (up to "osu!mania" or seven kana), which got clipped to a letter or two. The
+         accessible name carries the mode; the portrait main menu's mode pill and the sheet show it in full. -->
     <div class="toolbar-item mode-menu-item">
       <button
         type="button"
@@ -879,10 +881,8 @@
         disabled={rulesetDisabled}
         data-testid="toolbar-mode-menu"
         data-mode={$playMode}
-        ><span class="mode-pill-face" aria-hidden="true"></span><span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span><span
-          class="mode-pill-label"
-          aria-hidden="true">{playModeLabel($playMode)}</span
-        ><svg class="mode-pill-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1 L5 5 L9 1" /></svg></button
+        ><span class="mode-pill-face" aria-hidden="true"></span><span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span><svg
+          class="mode-pill-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1 L5 5 L9 1" /></svg></button
       >
     </div>
 
@@ -1509,8 +1509,8 @@
     filter: brightness(0.5);
   }
 
-  /* #192 模式胶囊：当前模式的图标 + 简名 + 一个向下的小折角。底是一块斜切的石墨面（同 `OverlayHeader` 的按钮面），不画圆角胶囊；
-   * 名字太长时截断，整颗按钮最窄 44 px（只剩图标）。 */
+  /* #192 模式胶囊：当前模式的图标 + 一个向下的小折角，不写名字（竖屏 360–412 px 宽时，其余 44 px 按钮排开后留给胶囊的宽放不下名字，
+   * 原先会被截成一两个字母；名字在可访问名称里，竖屏主菜单的模式胶囊与模式抽屉写全名）。底是一块斜切的石墨面（同 `OverlayHeader` 的按钮面），不画圆角胶囊；整颗按钮不窄于 44 px。 */
   .toolbar[data-phone-layout='portrait'] .toolbar-btn.mode-menu-btn {
     width: auto;
     max-width: 100%;
@@ -1538,15 +1538,6 @@
   .mode-menu-btn .ruleset-icon-wrap {
     flex: none;
     color: var(--accent);
-  }
-  .mode-pill-label {
-    position: relative;
-    min-width: 0;
-    overflow: hidden;
-    font-size: 14px;
-    font-weight: var(--font-weight-bold);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .mode-pill-caret {
     position: relative;

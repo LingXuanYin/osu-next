@@ -667,7 +667,10 @@
 
   // ---- 共享 logo：右下角的占位（同选歌页：页脚右下的 facade，缩到 0.4），点击 = 开始游玩 ----------------------------------------
   let logoFacadeEl: HTMLDivElement | null = null
+  // #192：竖屏不认领 logo（同选歌页）：页脚右下放不下整颗，只会露出半个裁出屏的圆；开始游玩由台上的「开始游玩」钮担当。转回横屏时重新认领。
+  const logoWanted = $derived($phoneLayout !== 'portrait')
   $effect(() => {
+    if (!logoWanted) return
     const claim = untrack(() =>
       claimSharedLogo({
         // 漫游台与选歌页同级（紧挨主菜单之上），logo 的交接按选歌页那一档走。
@@ -945,7 +948,7 @@
     <RoamModsDrawer open={drawer === 'mods'} mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
   {/if}
 
-  <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
+  <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo；竖屏不放 logo）。 -->
   <footer class="rs-footer" data-testid="roam-footer">
     <ScreenBackButton testid="roam-back" onclick={onBack} />
     <div class="rs-footer-buttons">
@@ -1795,13 +1798,12 @@
   .roam-stage[data-phone-layout='portrait'] .rs-next-title {
     max-width: calc(var(--ss-u) * 150);
   }
-  /* 自下而上：页脚（返回 | logo）→ 三个抽屉按钮一行（logo 之上，占满宽）→ 上游引用 → 编辑式信息块。 */
+  /* 自下而上：页脚（只有返回）→ 三个抽屉按钮一行（占满宽）→ 上游引用 → 编辑式信息块。
+   * #192：竖屏不放共享 logo（同选歌页竖屏的干净底栏），开始游玩是台上的「开始游玩」钮；按钮行排在返回钮之上 10 单位（返回钮离台底 `--ss-edge`、不矮于 44 px，见 `ScreenBackButton.svelte`）。 */
   .roam-stage[data-phone-layout='portrait'] {
     --rs-phone-edge: calc(var(--ss-u) * 16);
     --rs-phone-buttons-h: calc(var(--ss-u) * 56);
-    --rs-phone-logo-d: calc(var(--ss-u) * 96);
-    /* 按钮行的底 = logo 顶之上 8 单位（logo 圆心在页脚中线之上 6 单位，比页脚高，上半截伸出页脚）。 */
-    --rs-phone-buttons-bottom: calc(var(--ss-footer-h) / 2 + var(--ss-u) * 6 + var(--rs-phone-logo-d) / 2 + var(--ss-u) * 8);
+    --rs-phone-buttons-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) + var(--ss-u) * 10);
   }
   .roam-stage[data-phone-layout='portrait'] .rs-editorial,
   .roam-stage[data-phone-layout='portrait'] .rs-editorial.is-narrow {
@@ -1844,12 +1846,8 @@
   .roam-stage[data-phone-layout='portrait'] :global([data-testid='roam-back']) {
     width: calc(var(--ss-u) * 150);
   }
-  /* logo 缩小后放进页脚右端（点击仍是开始游玩；台上另有「开始游玩」按钮与点按手势）。共享 logo 按这个占位的宽画。 */
   .roam-stage[data-phone-layout='portrait'] .rs-logo-facade {
-    right: var(--rs-phone-edge);
-    bottom: calc((var(--ss-footer-h) - var(--rs-phone-logo-d)) / 2 + var(--ss-u) * 6);
-    width: var(--rs-phone-logo-d);
-    height: var(--rs-phone-logo-d);
+    display: none;
   }
 
   /* ---- #159 手机横屏（排版区约 1024 × 470 单位）：信息块压紧，免得顶到状态条 ------------------------------------------------- */

@@ -228,6 +228,72 @@ test.describe('portrait-390', () => {
     await expect(banner).toBeVisible()
     await page.waitForTimeout(600) // 提示条的进场位移（400 ms）走完
 
+    // 台上没有任何东西越出视口右边、下边（旧版右下角留着半个裁出屏的共享 logo）：漫游台与共享 logo 的每个看得见的元素（不透明、非零尺寸），
+    // 矩形越过视口右边或下边时，要有一个祖先在视口之内就把它裁掉（overflow 不是 visible、裁剪边在视口里）；裁剪边落在屏幕边上或屏外的，就是被屏幕切掉了。
+    // 开始游玩、换一首两个入口在视口里、≥ 44 px、中心点点得到。
+    await expect(page.getByTestId('roam-start')).toBeEnabled({ timeout: 20_000 })
+    const stage = await page.evaluate(() => {
+      const vw = innerWidth
+      const vh = innerHeight
+      const visible = (el: Element): boolean => {
+        let alpha = 1
+        for (let e: Element | null = el; e; e = e.parentElement) {
+          const cs = getComputedStyle(e)
+          if (cs.display === 'none' || cs.visibility === 'hidden') return false
+          alpha *= parseFloat(cs.opacity)
+        }
+        return alpha > 0.05
+      }
+      const out: string[] = []
+      const els = [...document.querySelectorAll('[data-testid="roam-stage"], [data-testid="roam-stage"] *, [data-testid="menu-logo"], [data-testid="menu-logo"] *')]
+      for (const el of els) {
+        const b = el.getBoundingClientRect()
+        if (b.width < 0.5 || b.height < 0.5 || !visible(el)) continue
+        if (b.right <= vw + 0.5 && b.bottom <= vh + 0.5) continue
+        // 祖先的裁剪边：最靠里的右边、下边。
+        let clipR = Infinity
+        let clipB = Infinity
+        let clipL = -Infinity
+        let clipT = -Infinity
+        for (let e = el.parentElement; e; e = e.parentElement) {
+          const cs = getComputedStyle(e)
+          const c = e.getBoundingClientRect()
+          if (cs.overflowX !== 'visible') {
+            clipR = Math.min(clipR, c.right)
+            clipL = Math.max(clipL, c.left)
+          }
+          if (cs.overflowY !== 'visible') {
+            clipB = Math.min(clipB, c.bottom)
+            clipT = Math.max(clipT, c.top)
+          }
+        }
+        // 整个被裁没了（滚出可见区的内容）不算。
+        if (Math.min(b.right, clipR) - Math.max(b.left, clipL) < 0.5 || Math.min(b.bottom, clipB) - Math.max(b.top, clipT) < 0.5) continue
+        const cutRight = b.right > vw + 0.5 && clipR > vw - 0.5
+        const cutBottom = b.bottom > vh + 0.5 && clipB > vh - 0.5
+        if (cutRight || cutBottom) {
+          const id = el.getAttribute('data-testid') ?? (el.getAttribute('class') ?? el.tagName).toString().split(' ')[0]
+          out.push(`${id} ${Math.round(b.left)},${Math.round(b.top)}..${Math.round(b.right)},${Math.round(b.bottom)}`)
+        }
+      }
+      const entry = (id: string) => {
+        const el = document.querySelector(`[data-testid="${id}"]`)!
+        const b = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+        return { x: b.x, y: b.y, r: b.right, b: b.bottom, hit: hit !== null && (hit === el || el.contains(hit)) }
+      }
+      return { vw, vh, out, start: entry('roam-start'), another: entry('roam-another'), back: entry('roam-back'), row: ['roam-footer-mods', 'roam-footer-tuning', 'roam-footer-history'].map(entry) }
+    })
+    expect(stage.out, '越出视口右边、下边的元素').toEqual([])
+    for (const [name, b] of [['开始游玩', stage.start], ['换一首', stage.another]] as const) {
+      expect(inViewport(b, stage.vw, stage.vh), `${name} ${JSON.stringify(b)} 在视口里`).toBe(true)
+      expect(Math.min(b.r - b.x, b.b - b.y), `${name} 的点按目标不小于 ${TAP_MIN} px`).toBeGreaterThanOrEqual(TAP_MIN - 0.5)
+      expect(b.hit, `${name} 中心点点得到`).toBe(true)
+    }
+    // 收掉 logo 之后三个抽屉按钮下移到返回钮之上：不压返回钮。
+    for (const b of stage.row) expect(overlaps(b, stage.back), `抽屉按钮 ${JSON.stringify(b)} 压在返回钮 ${JSON.stringify(stage.back)} 上`).toBe(false)
+    await shot(page, 'portrait-roam-stage')
+
     for (const [kind, closeBy] of [['history', 'close'], ['tuning', 'backdrop'], ['mods', 'close']] as const) {
       const id = `roam-${kind}`
       await page.getByTestId(`roam-footer-${kind}`).click()

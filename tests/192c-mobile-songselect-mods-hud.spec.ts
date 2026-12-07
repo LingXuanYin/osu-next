@@ -70,6 +70,45 @@ function expectTapTarget(b: NonNullable<Box>, name: string): void {
   expect.soft(b.h, `${name} 高不足 44`).toBeGreaterThanOrEqual(44 - 0.5)
 }
 
+/** 详情卡里 CS / AR / OD / HP（各模式的难度数值）的数字：一次 evaluate 读齐，每个数字的矩形整个落在详情卡（标题楔形）内、也在左列的可见区里，
+ *  中心点命中它自己（没有被别的层盖住），不和筛选栏（搜索框、筛选钮）相交。 */
+async function expectStatValuesVisible(page: Page, where: string): Promise<void> {
+  const r = await page.evaluate(() => {
+    const box = (el: Element | null) => {
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { x: b.left, y: b.top, w: b.width, h: b.height }
+    }
+    const values = [...document.querySelectorAll('[data-testid="difficulty-stats"] .ss-stat')].map((stat) => {
+      const v = stat.querySelector('strong')!
+      const b = v.getBoundingClientRect()
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+      const over = hit === null ? 'null' : `${hit.tagName.toLowerCase()}${hit.getAttribute('data-testid') ? `[${hit.getAttribute('data-testid')}]` : ''}.${String(hit.getAttribute('class') ?? '').split(' ').join('.')}`
+      return { stat: stat.getAttribute('data-stat') ?? '', text: v.textContent ?? '', box: box(v)!, hit: hit !== null && (hit === v || v.contains(hit)), over }
+    })
+    return {
+      values,
+      card: box(document.querySelector('[data-testid="title-wedge"]')),
+      col: box(document.querySelector('[data-testid="song-select-left"]')),
+      controls: box(document.querySelector('[data-testid="song-select-controls"]')),
+      search: box(document.querySelector('[data-testid="search-input"]')),
+      filter: box(document.querySelector('[data-testid="filter-toggle"]')),
+    }
+  })
+  expect(r.values.length, `${where}：难度数值不足 4 项`).toBeGreaterThanOrEqual(4)
+  const card = must(r.card, `${where} 详情卡`)
+  const col = must(r.col, `${where} 左列`)
+  const inside = (a: NonNullable<Box>, b: NonNullable<Box>) => a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5
+  for (const v of r.values) {
+    const name = `${where}：${v.stat} 的数值 ${v.text} ${JSON.stringify(v.box)}`
+    expect.soft(v.box.h, `${name} 没有高`).toBeGreaterThan(0)
+    expect.soft(inside(v.box, card), `${name} 不在详情卡 ${JSON.stringify(card)} 内`).toBe(true)
+    expect.soft(inside(v.box, col), `${name} 被左列的可见区 ${JSON.stringify(col)} 裁掉`).toBe(true)
+    expect.soft(v.hit, `${name} 被别的层（${v.over}）盖住`).toBe(true)
+    for (const [k, b] of [['筛选栏', r.controls], ['搜索框', r.search], ['筛选钮', r.filter]] as const) expect.soft(intersects(v.box, must(b, k)), `${name} 与${k} ${JSON.stringify(b)} 相交`).toBe(false)
+  }
+}
+
 async function dismissNotifications(page: Page): Promise<void> {
   for (const b of await page.getByTestId('notification-item').getByTestId('notification-dismiss').all()) await b.click({ timeout: 2000 }).catch(() => {})
 }
@@ -106,6 +145,9 @@ test('@core #192 U3 竖屏选歌页：空库「在线找谱」开找谱、「去
   await expect(page.getByTestId('beatmap-set').first()).toBeVisible({ timeout: 20_000 })
   await dismissNotifications(page)
   await expect(page.getByTestId('footer-play')).toBeEnabled({ timeout: 10_000 })
+  // 选中谱面时详情卡的难度数值完整可见（提示横幅在场）。
+  await page.waitForTimeout(700) // 详情卡进场（600 ms）走完
+  await expectStatValuesVisible(page, '提示横幅在场')
 
   // 页脚：返回、Mods、随机、选项、开始；竖屏不画 logo（被切成半个圆的那颗）。
   const footerKeys = ['footer-back', 'footer-mods', 'css:.ss-footer-button-random', 'footer-options', 'footer-play'] as const
@@ -226,6 +268,7 @@ test('@core #192 U3 竖屏选歌页：空库「在线找谱」开找谱、「去
   const controls = must(list['song-select-controls'], '筛选栏')
   expect.soft(listBox.y, '列表顶压在筛选栏底下').toBeGreaterThanOrEqual(controls.y + controls.h - 0.5)
   expect.soft((Math.min(listBox.y + listBox.h, footerTop) - listBox.y) / vh, '列表不足视口高的 60%').toBeGreaterThanOrEqual(0.6)
+  await expectStatValuesVisible(page, '提示横幅收起')
   await page.context().close()
 })
 
@@ -355,6 +398,12 @@ test.describe('截图', () => {
       await expect(difficultyRow(page, VERSION).getByTestId('start-difficulty')).toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(600)
       await shot(page, `${vp.name}-ss-selected`)
+      if (vp === PORTRAIT) {
+        await page.getByTestId('details-tab').evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
+        await page.waitForTimeout(300)
+        await shot(page, `${vp.name}-ss-selected-tabs`)
+        await page.getByTestId('song-select-left').evaluate((el) => (el.scrollTop = 0))
+      }
       await difficultyRow(page, VERSION).getByTestId('start-difficulty').click()
       await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 30_000 })
       await page.waitForTimeout(4500)
