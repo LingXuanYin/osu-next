@@ -1296,10 +1296,15 @@ test.describe('谱面列表（#31）', () => {
     await startLaneSampler(page)
     held.release()
     await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${onAir}`)
-    await expect.poll(async () => (await lanes(page)).map((l) => l.role).join(','), { timeout: 10_000 }).toBe('current')
+    // 等到只剩电台这一条（电台的曲目号在载入前就换上了，只看「一条音轨」会在淡化开始之前就满足）。
+    await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.trackId]), { timeout: 10_000 }).toEqual([['current', `roam:${onAir}`]])
     await page.waitForTimeout(300)
     const samples = await stopLaneSampler(page)
-    const both = samples.filter((s) => s.lanes.length === 2)
+    // `AudioParam.value` 读的是音频线程渲染过的值：排下斜坡的那一拍里，新的那条还可能读到排之前的 1（两条都满，此刻新的还没 `play()`）。
+    // 这样的开头几次读数不算进斜坡（真在淡化时两条不可能同时是满的）。
+    const twoLane = samples.filter((s) => s.lanes.length === 2)
+    const firstRendered = twoLane.findIndex((s) => !(s.lanes[0]!.volume > 0.99 && s.lanes[1]!.volume > 0.99))
+    const both = firstRendered < 0 ? [] : twoLane.slice(firstRendered)
     test.info().annotations.push({ type: 'crossfade', description: JSON.stringify(both.map((s) => ({ t: Math.round(s.t), lanes: s.lanes.map((l) => [l.role, l.trackId, Math.round(l.volume * 1000) / 1000, Math.round(l.timeMs)]) }))) })
     expect(both.length, '采到了两条音轨同时在的时刻').toBeGreaterThanOrEqual(2)
     for (const s of both) expect(s.lanes.map((l) => [l.role, l.trackId])).toEqual([['retiring', library], ['current', `roam:${onAir}`]])
