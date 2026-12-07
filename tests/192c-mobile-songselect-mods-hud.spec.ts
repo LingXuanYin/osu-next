@@ -74,7 +74,7 @@ async function dismissNotifications(page: Page): Promise<void> {
   for (const b of await page.getByTestId('notification-item').getByTestId('notification-dismiss').all()) await b.click({ timeout: 2000 }).catch(() => {})
 }
 
-test('@core #192 U3 竖屏选歌页：页脚五钮（含开始）在视口内、互不相交、≥44；筛选收进抽屉（× 与点背景都能关）；Mods 盖过提示横幅、卡片全宽、页脚不相交；找谱全宽、筛选默认收起、能关；列表占视口高六成以上', async ({ browser, baseURL }) => {
+test('@core #192 U3 竖屏选歌页：空库「在线找谱」开找谱、「去漫游」进漫游台；页脚五钮（含开始）在视口内、互不相交、≥44；筛选收进抽屉（× 与点背景都能关）；Mods 盖过提示横幅、卡片全宽、页脚不相交；找谱全宽、筛选默认收起、能关；列表占视口高六成以上', async ({ browser, baseURL }) => {
   test.setTimeout(120_000)
   const vw = PORTRAIT.width
   const vh = PORTRAIT.height
@@ -85,9 +85,22 @@ test('@core #192 U3 竖屏选歌页：页脚五钮（含开始）在视口内、
   // 空库：主列没有一整段空白，导入入口在视口内。
   await expect(page.getByTestId('song-select')).toHaveAttribute('data-library', 'empty')
   await expect(page.getByTestId('song-select')).toHaveAttribute('data-phone-layout', 'portrait')
-  const empty = await boxes(page, ['empty-library-import', 'filter-toggle'])
-  expectInViewport(must(empty['empty-library-import'], '空库导入钮'), '空库导入钮', vw, vh)
+  const empty = await boxes(page, ['empty-library-import', 'empty-library-browse', 'empty-library-roam', 'filter-toggle'])
+  for (const k of ['empty-library-browse', 'empty-library-roam', 'empty-library-import'] as const) {
+    expectInViewport(must(empty[k], k), k, vw, vh)
+    expectTapTarget(empty[k]!, k)
+  }
   expectTapTarget(must(empty['filter-toggle'], '筛选钮'), '筛选钮')
+  // 空库的两个主出口：「在线找谱」打开找谱浮层（关掉回到选歌页）；「去漫游」进漫游台（选歌页退出）。
+  await page.getByTestId('empty-library-browse').click()
+  await expect(page.getByTestId('beatmap-listing')).toBeVisible()
+  await page.getByTestId('listing-close').click()
+  await expect(page.getByTestId('beatmap-listing')).toBeHidden()
+  await page.getByTestId('empty-library-roam').click()
+  await expect(page.getByTestId('roam-stage')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('song-select')).toHaveCount(0, { timeout: 10_000 })
+  await gotoSongSelect(page)
+  await expect(page.getByTestId('song-select')).toHaveAttribute('data-library', 'empty')
 
   await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('osu'))
   await expect(page.getByTestId('beatmap-set').first()).toBeVisible({ timeout: 20_000 })

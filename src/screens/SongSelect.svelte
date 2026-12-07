@@ -6747,6 +6747,15 @@
     gap: 10px;
     margin-top: 6px;
   }
+  /* 横屏手机矮：三颗按钮排一行（两颗首选平分，导入按内容宽），上下内边距收一档，整块放进筛选栏与页脚之间。 */
+  main[data-phone-layout='landscape'] .empty-state.is-phone {
+    padding: 10px 6px;
+    gap: 6px;
+  }
+  main[data-phone-layout='landscape'] .empty-state-actions {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: stretch;
+  }
   .empty-state-primary,
   .empty-state-secondary {
     position: relative;
