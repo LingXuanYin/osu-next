@@ -34,11 +34,19 @@ async function phonePage(browser: Browser, viewport: { width: number; height: nu
   return context.newPage()
 }
 
+/** Taps on a touch context (a real finger: pointerType 'touch', so the menu cursor stays hidden), clicks on a desktop one. */
+async function press(page: Page, testId: string): Promise<void> {
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0)
+  const target = page.getByTestId(testId).first()
+  if (touch) await target.tap()
+  else await target.click()
+}
+
 async function toTopLevelMenu(page: Page): Promise<void> {
   await page.goto('/')
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible({ timeout: 20_000 })
-  if ((await menu.getAttribute('data-stage')) === 'initial') await page.getByTestId('menu-logo').click()
+  if ((await menu.getAttribute('data-stage')) === 'initial') await press(page, 'menu-logo')
   await expect(menu).toHaveAttribute('data-stage', 'topLevel')
   await expect(page.getByTestId('toolbar')).toHaveAttribute('data-shown', 'true')
   await page.waitForTimeout(800)
@@ -49,7 +57,7 @@ async function startMap(page: Page, osz: Buffer, name: string): Promise<void> {
   await page.getByTestId('osz-file-input').setInputFiles({ name: `${name}.osz`, mimeType: 'application/octet-stream', buffer: osz })
   const start = page.getByTestId('start-difficulty').first()
   await expect(start).toBeVisible({ timeout: 20_000 })
-  await start.click()
+  await press(page, 'start-difficulty')
   await waitForGameplayPlaying(page)
 }
 
@@ -183,6 +191,15 @@ test.describe('portrait phone', () => {
     expect(Math.max(...bar.buttons.map((b) => b.x + b.w)), 'no dead gap at the right edge').toBeGreaterThanOrEqual(bar.vw - 8)
     await expect(page.getByTestId('toolbar-fullscreen')).toHaveAttribute('data-mode', /^(toggle|guide)$/)
 
+    // The portrait main menu's mode pill opens the toolbar's mode sheet (the same sheet and the same open state as the toolbar pill).
+    await page.getByTestId('menu-mode-pill').tap()
+    await expect(page.getByTestId('toolbar-mode-sheet')).toBeVisible()
+    await expect(page.getByTestId('toolbar-mode-sheet')).toHaveCount(1)
+    await expect(page.getByTestId('toolbar-mode-menu')).toHaveAttribute('aria-expanded', 'true')
+    await page.getByTestId('toolbar-mode-sheet-close').tap()
+    await expect(page.getByTestId('toolbar-mode-sheet')).toHaveCount(0)
+    await expect(page.getByTestId('toolbar-mode-menu')).toHaveAttribute('aria-expanded', 'false')
+
     // Mode picker: a bottom sheet with 8 rows of at least 44 px; its close button closes it; a row picks the mode and closes it.
     const pill = page.getByTestId('toolbar-mode-menu')
     await pill.tap()
@@ -230,6 +247,9 @@ test.describe('portrait phone', () => {
     const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tb.x + tb.width / 2, y }] })
     await touch('touchStart', tb.y + tb.height / 2)
     for (let i = 1; i <= 6; i++) await touch('touchMove', tb.y + tb.height / 2 - i * 12)
+    // Hold still before lifting (a drag, not a fling): a flung synthetic touch leaves Chromium's gesture pipeline swallowing the next tap's click.
+    await page.waitForTimeout(250)
+    await touch('touchMove', tb.y + tb.height / 2 - 6 * 12)
     await touch('touchEnd', 0)
     await expect.poll(async () => (await trayTexts()).map((x) => x.trim()).sort()).toEqual(['first', 'second', 'third'].filter((x) => x !== swiped))
     await expect.poll(() => page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible').count()).toBe(2)

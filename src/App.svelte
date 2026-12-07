@@ -78,6 +78,7 @@
   // 不是某一屏内部的局部组件，draft `12-shell-navigation.md` §2.1 的推论）。上一轮从未真正挂进
   // 这个文件（核实方证伪 #8：leftUnwired 清单第一条），本轮补上。
   import Toolbar from './shell/Toolbar.svelte'
+  import { phoneLayout, touchTargets } from './shell/phoneLayout.ts'
   import { rulesetDisabledFor } from './shell/rulesetSelector.ts'
   import ScreenDim from './shell/ScreenDim.svelte'
   import { anyBlockingOverlay, subscribeBlockingOverlays } from './shell/blockingOverlays.ts'
@@ -2586,6 +2587,7 @@
       onStageChange={handleMenuStageChange}
       onSettings={handleMenuSettings}
       onBrowse={() => toolbarRef?.openListing()}
+      onPickMode={() => toolbarRef?.openModeMenu()}
       overlayOpen={mainMenuOverlayOpen}
       exiting={screen.name !== 'menu'}
       onExited={() => (menuLeaving = false)}
@@ -2667,7 +2669,7 @@
        190：收起时不再设 `inert`（抽屉约 1100 个元素，切一次整树样式重算约 9 ms，打开那一帧就付）。收起后（206 起）`content-visibility: hidden`（等 600 ms 滑完）已经把它摘出焦点、命中与读屏；
        滑出的那 600 ms 里它还看得见，由 `aria-hidden`（读屏）、焦点守卫（script 里的 effect）、`.drawer-shield`（指针，收起态才显示）补上。
        基础样式（收起态）与 `data-shown="true"` 的终态见下面 `.settings-overlay` 的注释。 -->
-  <div class="settings-overlay" bind:this={settingsDrawerEl} aria-hidden={settingsShown ? undefined : 'true'}>
+  <div class="settings-overlay" bind:this={settingsDrawerEl} aria-hidden={settingsShown ? undefined : 'true'} data-phone-touch={$phoneLayout !== null && $touchTargets ? '' : undefined}>
     <SettingsScreen open={settingsShown} onIdleMounted={warmDrawerLayout} onClose={() => void closeSettings()} onOpenOffsetWizard={openOffsetWizard} offsetWizardBlocked={offsetWizardBlocked} onRunSetupWizard={runSetupWizard} />
     <div class="drawer-shield" data-testid="drawer-shield"></div>
   </div>
@@ -2739,6 +2741,12 @@
     transform: translateX(calc(var(--s1) * -570));
     opacity: 0;
     content-visibility: hidden;
+  }
+
+  /* #192：触屏手机上工具栏是 `安全区 + max(工具栏高, 44px)`（`Toolbar.svelte`），抽屉全显时的顶边让开同样的高（同选歌页、漫游台、模式提示条）。
+   * 工具栏滑动中的逐帧 `top`（`applyToolbarOffset`）不变。桌面与平板不变。 */
+  .settings-overlay[data-phone-touch] {
+    top: calc(var(--safe-top) + max(var(--toolbar-height), 44px));
   }
 
   /* 190：收起态的指针挡板（取代抽屉的 `inert`）：盖满抽屉、跟着它一起滑，展开时不显示。`z-index: 100` 要压过设置页里各子块的 `z-index: 1..3`（`SettingsScreen` 的侧栏、子面板、页眉；抽屉根是层叠上下文，数值只在抽屉内部比较）。 */
