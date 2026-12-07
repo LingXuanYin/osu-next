@@ -24,6 +24,7 @@ import { SYNTH_SAMPLE_RATE } from '../../skin/audio/wavSynth.ts'
 import { uiSampleSamples, type UiSampleId } from './uiSamples.ts'
 import { uiSoundsAudible } from './uiSoundRules.ts'
 import { stableUiSampleBank } from './stableUiSamples.ts'
+import { withSkinSamples } from '../uiSkinOutput.ts'
 import { UiSoundHub, type ResolvedUiSound, type UiLoopVoice, type UiOneShotVoice, type UiSoundEvent, type UiSoundOutput } from './uiSoundHub.ts'
 
 /** #198：一次用皮肤音效的播放（测试钩子读）。 */
@@ -128,7 +129,7 @@ class WebAudioUiOutput implements UiSoundOutput {
 }
 
 /** 全站唯一的界面音效 hub。 */
-export const uiSounds = new UiSoundHub(new WebAudioUiOutput(), () => performance.now())
+export const uiSounds = new UiSoundHub(withSkinSamples(new WebAudioUiOutput()), () => performance.now())
 
 export interface UiSoundsReading {
   readonly events: readonly UiSoundEvent[]
