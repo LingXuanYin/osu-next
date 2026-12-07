@@ -100,12 +100,22 @@
   //   - 开合（工具栏「通知」，`NotificationOverlay.cs:230-248`）：整块 `MoveToX(0 / WIDTH, 600, OutQuint)`，内容 `FadeTo(1 / 0, 300, OutQuint)`；收起时 600 ms 走完才撤掉。#76 起这是**面板**的开合（见下面「面板」一节），toast 托盘本身不再收起。
   //   - 托盘顶边跟着工具栏走（`OsuGame.cs:1720-1723` 每帧按 `Toolbar.Position.Y + DrawHeight` 写 `overlayOffsetContainer` 的上内边距）：工具栏 `MoveToY` 500 ms OutQuint，托盘的 `top` 同样 500 ms OutQuint（170：由 `App.svelte` 每帧按工具栏位移动画的进度写，不是托盘自己的补间）。
   //   - 托盘不再给自己开滚动：滚动容器会把甩出、转走的卡裁在自己的边框里（官方不裁）。只有卡片总高超过视口剩余高度时才打开纵向滚动（`.is-overflowing`），见样式。
+  //
+  // **#192：手机上的横幅与面板**（官方客户端不在手机浏览器里，没有对应物；桌面版式一字不变）：
+  //   - 手机版式（`phoneLayout` 非 null）下，托盘变成视口顶部、工具栏之下的全宽横幅：同时最多露两张（更早的仍在队列里，到期照常转进面板），
+  //     字号按 CSS px 给（不随 `--s1` 缩到 11 px），× 钮 44 × 44。层级是通知带的 `--layer-toast`（62，`mobile/layers.ts`）。
+  //   - 收起：点 ×（官方 `Close(true)`：普通卡移出，进行中的进度卡是请求取消），或把横幅往上划（`forwardToast`：提前转进面板，不关闭、不取消）。
+  //     手机上转走与关掉都是向上滑出 + 淡出（顶部横幅往哪来往哪去），不是桌面那样向右滑走、向左甩出。
+  //   - 面板：触屏上（含平板）顶上有一条 `OverlayHeader`（标题 + 44 px 的 ×）；手机上面板铺满视口宽、从工具栏下面落下，下面留一截遮罩，点遮罩收起。
   import { onMount, untrack } from 'svelte'
-  import { subscribe, getAll, setHovered, activate, requestClose, isOngoingProgress, takeRemovalReason, isPanelOpen, setPanelOpen, subscribePanelOpen, subscribeLive, getPanelItems, clearSection, sectionOf, type NotificationItem, type NotificationSectionId, type RemovalReason } from './notifications.ts'
+  import { subscribe, getAll, setHovered, activate, requestClose, forwardToast, isOngoingProgress, takeRemovalReason, isPanelOpen, setPanelOpen, subscribePanelOpen, subscribeLive, getPanelItems, clearSection, sectionOf, type NotificationItem, type NotificationSectionId, type RemovalReason } from './notifications.ts'
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  import OverlayHeader from './mobile/OverlayHeader.svelte'
   import { isOverlayOpen, markKeyConsumedByOverlay } from './overlayGate.ts'
   import { anyBlockingOverlay } from './blockingOverlays.ts'
   import { setProp, tweenTo } from './overlayMotion.ts'
-  import { followToolbarTop } from './toolbarFollow.ts'
+  import { followToolbarTop, toolbarFollowTop } from './toolbarFollow.ts'
+  import { subscribeToolbarShownFraction, toolbarShownFraction } from '../design/screenUnits.ts'
   import { inQuad, linearEase, outQuart, outQuint } from '../design/officialEasing.ts'
   import Icon from './Icon.svelte'
   import LoadingSpinner from './LoadingSpinner.svelte'
@@ -139,6 +149,97 @@
   let trayEl = $state<HTMLDivElement | null>(null)
   let flowEl = $state<HTMLDivElement | null>(null)
   let overflowing = $state(false)
+
+  // ---- #192：手机横幅 ----
+  /** 手机版式：托盘是顶部横幅，面板铺满视口宽。 */
+  const phone = $derived($phoneLayout !== null)
+  /** 触屏手机上工具栏是 `安全区 + max(工具栏高, 44px)` 高（`Toolbar.svelte`）：跟随工具栏的浮层在 `--toolbar-height` 之外再让这么多。 */
+  const toolbarExtra = $derived(phone && $touchTargets ? 'calc(var(--safe-top) + max(0px, 44px - var(--toolbar-height)))' : null)
+  /** 手机上同时露出的横幅最多几张（新的在上）。 */
+  const PHONE_BANNER_MAX = 2
+  /** 手机上排在第 `PHONE_BANNER_MAX` 张之后、暂不露出的卡（仍在托盘里，到期照常转进面板）。 */
+  const overflowIds = $derived.by(() => {
+    if (!phone) return new Set<string>()
+    const live = rendered.filter((entry) => entry.leaving === null)
+    return new Set(live.slice(0, Math.max(0, live.length - PHONE_BANNER_MAX)).map((entry) => entry.id))
+  })
+  /** 上划超过这么多 CSS px（或快速上甩）就收起这张横幅。 */
+  const SWIPE_DISMISS_PX = 36
+  const SWIPE_FLICK_PX_PER_MS = 0.5
+
+  /**
+   * 横幅上划收起（手机托盘里的卡）。跟手：往上拖时 `.notification-drag` 跟着走（往下不动）；松手超过阈值或快速上甩就 `forwardToast`，否则回弹。
+   * 拖过（超过 8 px 的死区）的这一下不再当成点击（不触发卡片的 `activate`）。
+   */
+  function swipeUp(node: HTMLElement, params: { id: string; enabled: boolean }) {
+    let current = params
+    let pointerId: number | null = null
+    let startY = 0
+    let lastY = 0
+    let lastT = 0
+    let velocity = 0
+    let dragged = false
+    const layer = (): HTMLElement | null => node.closest<HTMLElement>('.notification-drag')
+    const down = (e: PointerEvent): void => {
+      if (!current.enabled || pointerId !== null || e.button !== 0) return
+      if ((e.target as Element | null)?.closest('.dismiss')) return
+      pointerId = e.pointerId
+      startY = lastY = e.clientY
+      lastT = e.timeStamp
+      velocity = 0
+      dragged = false
+    }
+    const move = (e: PointerEvent): void => {
+      if (e.pointerId !== pointerId) return
+      const dy = e.clientY - startY
+      if (!dragged && dy < -8) {
+        dragged = true
+        node.setPointerCapture?.(e.pointerId)
+      }
+      const dt = e.timeStamp - lastT
+      if (dt > 0) velocity = (e.clientY - lastY) / dt
+      lastY = e.clientY
+      lastT = e.timeStamp
+      if (!dragged) return
+      const el = layer()
+      if (el) setProp(el, 'translate', `0px ${Math.min(0, dy)}px`)
+    }
+    const up = (e: PointerEvent): void => {
+      if (e.pointerId !== pointerId) return
+      pointerId = null
+      if (!dragged) return
+      const dy = e.clientY - startY
+      const el = layer()
+      if (e.type !== 'pointercancel' && (dy <= -SWIPE_DISMISS_PX || velocity <= -SWIPE_FLICK_PX_PER_MS)) {
+        forwardToast(current.id)
+      } else if (el) {
+        void tweenTo(el, 'translate', '0px 0px', 200, outQuint)
+      }
+    }
+    const swallowClick = (e: MouseEvent): void => {
+      if (!dragged) return
+      dragged = false
+      e.stopPropagation()
+      e.preventDefault()
+    }
+    node.addEventListener('pointerdown', down)
+    node.addEventListener('pointermove', move)
+    node.addEventListener('pointerup', up)
+    node.addEventListener('pointercancel', up)
+    node.addEventListener('click', swallowClick, true)
+    return {
+      update(next: { id: string; enabled: boolean }): void {
+        current = next
+      },
+      destroy(): void {
+        node.removeEventListener('pointerdown', down)
+        node.removeEventListener('pointermove', move)
+        node.removeEventListener('pointerup', up)
+        node.removeEventListener('pointercancel', up)
+        node.removeEventListener('click', swallowClick, true)
+      },
+    }
+  }
 
   /** 每张卡的三层元素（`registerSlot` 登记）。 */
   interface SlotEls {
@@ -276,6 +377,7 @@
       const before = pendingMeasure ?? new Map<string, Measured>()
       pendingMeasure = null
       const unit = s1()
+      const phoneExit = phone
       // 1) 转走的卡先从 flow 里拿出来，钉在它此刻的屏幕位置上。
       for (const entry of list) {
         if (entry.leaving !== 'forwarded' || exiting.has(entry.id)) continue
@@ -310,6 +412,11 @@
         seen.add(entry.id)
         if (entry.leaving === 'closed') {
           void tweenTo(els.slot, 'opacity', '0', 100, linearEase).then(() => finishExit(entry.id, generation))
+        } else if (phoneExit) {
+          // #192：手机横幅转走、关掉都是往上挪一小段 + 淡出（从此刻的位置接着走，上划松手的那一截也算）。
+          // 不整张滑出：下面那张的离场会从上面那张身上扫过去。
+          void tweenTo(els.slot, 'translate', '0px -16px', 200, outQuint)
+          void tweenTo(els.slot, 'opacity', '0', 200, outQuint).then(() => finishExit(entry.id, generation))
         } else if (entry.leaving === 'forwarded') {
           void tweenTo(els.slot, 'translate', `${400 * unit}px 0px`, 600, outQuint)
           void tweenTo(els.slot, 'opacity', '0', 600, outQuint).then(() => finishExit(entry.id, generation))
@@ -391,15 +498,16 @@
         panelPose = null
         return
       }
-      const width = 320 * s1()
+      // #192：手机上面板铺满视口宽，从工具栏下面落下一小段（不是从右边滑进来）。
+      const away = phone ? '0px -24px' : `${320 * s1()}px 0px`
       if (panelPose === null) {
         if (v && panelEnterPending) {
-          setProp(el, 'translate', `${width}px 0px`)
+          setProp(el, 'translate', away)
           setProp(el, 'opacity', '0')
           panelPose = false
         } else {
           panelPose = v
-          setProp(el, 'translate', v ? '0px 0px' : `${width}px 0px`)
+          setProp(el, 'translate', v ? '0px 0px' : away)
           setProp(el, 'opacity', v ? '1' : '0')
           return
         }
@@ -419,7 +527,7 @@
           document.querySelector<HTMLElement>('[data-testid="toolbar-notifications"]')?.focus({ preventScroll: true })
         }
         void tweenTo(el, 'opacity', '0', 300, outQuint)
-        void tweenTo(el, 'translate', `${width}px 0px`, 600, outQuint).then((done) => {
+        void tweenTo(el, 'translate', away, 600, outQuint).then((done) => {
           if (!done || panelOpen) return
           panelPresent = false
         })
@@ -432,12 +540,27 @@
     const el = trayEl
     if (!el) return
     // 谱面列表开着时（它写 `--toast-tray-listing-offset`）托盘让到列表的提示条与头部下面，不盖住头部的关闭钮；没开时变量不存在，偏移为 0。
-    return followToolbarTop(el, 'var(--toast-tray-listing-offset, 0px)')
+    if (!phone) return followToolbarTop(el, 'var(--toast-tray-listing-offset, 0px)')
+    // #192：手机横幅再往下让 6 px，与工具栏下沿隔开；触屏手机的工具栏更高，多让 `toolbarExtra`。
+    // 工具栏收起时（游玩屏）也不顶到最上面：至少让开 `安全区 + 50px`，那里是游玩屏触屏暂停钮的位置（`GameplayTouchPause.svelte`）。
+    const extra = `calc(var(--toast-tray-listing-offset, 0px)${toolbarExtra === null ? '' : ` + ${toolbarExtra}`} + 6px)`
+    const apply = (f: number): void => {
+      el.style.top = `max(${toolbarFollowTop(f, extra)}, calc(var(--safe-top) + 50px))`
+    }
+    apply(toolbarShownFraction())
+    return subscribeToolbarShownFraction(apply)
   })
   $effect(() => {
     const el = panelEl
     if (!el) return
-    return followToolbarTop(el)
+    return followToolbarTop(el, toolbarExtra)
+  })
+  /** #192：手机面板下的遮罩从工具栏下沿开始（工具栏不压暗，铃铛照样能点）。 */
+  let scrimEl = $state<HTMLDivElement | null>(null)
+  $effect(() => {
+    const el = scrimEl
+    if (!el) return
+    return followToolbarTop(el, toolbarExtra)
   })
 
   /** 面板开着时 Esc 收起它（官方 `OsuFocusedOverlayContainer.OnPressed` 的 `Back` → `Hide()`，`:109-111`）；事件标记为浮层已消费，屏幕不再把它当返回键（`overlayGate.ts`）。 */
@@ -592,6 +715,7 @@
     onclick={() => activate(item.id)}
     onpointerdown={(event) => handlePointerDown(event, item.id)}
     onkeydown={(event) => handleKeydown(event, item.id)}
+    use:swipeUp={{ id: item.id, enabled: phone && where === 'tray' && !leaving }}
   >
     <!-- 图标区（官方 `IconContent`，宽 40、铺满卡高，`Notification.cs:170-174`；每张通知都有，49u）。进度卡进行中放加载指示——装饰性的，包一层 `aria-hidden`（它自带的 `role="status"` 不该在 live region 里再念一遍）；
          info 卡是 info-circle（`SimpleNotification.cs:31`）、error 卡是 bomb（`SimpleErrorNotification.cs:14`），16 单位（`SimpleNotification.cs:74-80`）。 -->
@@ -624,7 +748,7 @@
         requestClose(item.id)
       }}
       data-testid="notification-dismiss"
-      aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled ? 'times' : 'check'} /></span></button>
+      aria-label={ongoing ? t(ShellStrings.notificationCancelImport) : t(ShellStrings.notificationDismiss)}><span class="dismiss-icon"><Icon name={ongoing || cancelled || phone ? 'times' : 'check'} /></span></button>
     <!-- 118：进场的白色加亮层（官方 `initialFlash`：白 0.8、加色混合，`Notification.cs:201-206`），盖在卡片最上面，2000 ms OutQuart 淡掉。不接收输入。 -->
     <span class="initial-flash" aria-hidden="true"></span>
   </div>
@@ -636,13 +760,13 @@
      `data-testid="notification-tray"` 仍在托盘上，收起动画走完后整块摘掉（`38b-toast-parity.spec.ts` 的 `toHaveCount(0)` 断言不变）；收起途中不接收输入（`inert`）。
      这一层必须是 `position: fixed`（见样式）：`#app` 是 `display: grid`，一个在流内的零高度 div 会成为额外的隐式网格行，把主屏内容挤偏。
      游玩判定中 `App.svelte` 卸载本组件；官方的 `FlushAllToasts()`（关闸即收走正在显示的 toast）由 `notifications.ts` 的 `setNotificationsProcessing(false)` 做（38h，D251），不靠这里的卸载，所以重新挂载时不会冒出进判定之前显示过的卡。 -->
-<div class="notification-live" aria-live="polite" data-testid="notification-live-region">
+<div class="notification-live" aria-live="polite" data-testid="notification-live-region" data-phone={$phoneLayout ?? undefined}>
   <div class="notification-tray" class:is-overflowing={overflowing} data-testid="notification-tray" bind:this={trayEl}>
     <div class="toast-flow" bind:this={flowEl}>
     {#each rendered as entry (entry.id)}
       {@const leaving = entry.leaving !== null}
       <!-- 118：三层（见 script 头注释）：slot = `Notification`，drag = `DragContainer`，item = `MainContent`。退场中的卡 `inert`、不进读屏。 -->
-      <div class="notification-slot" data-leaving={entry.leaving ?? undefined} inert={leaving} aria-hidden={leaving ? 'true' : undefined} use:registerSlot={entry.id}>
+      <div class="notification-slot" class:is-overflow={overflowIds.has(entry.id)} data-leaving={entry.leaving ?? undefined} inert={leaving} aria-hidden={leaving ? 'true' : undefined} use:registerSlot={entry.id}>
         <div class="notification-drag">
           {@render card(entry.item, leaving, 'tray')}
         </div>
@@ -653,17 +777,29 @@
 </div>
 
 <!-- #76：通知面板（官方 `NotificationOverlay`）。不放进上面的 live region：里面是历史，不是「刚发生的事」，读屏不该把它每次变动都念一遍。 -->
+{#if panelPresent && phone}
+  <!-- #192：手机上面板下面那一截的遮罩：点它收起面板（不让这一下点到下面的屏幕）。 -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="notification-scrim" class:is-open={panelOpen} data-testid="notification-panel-backdrop" onclick={() => setPanelOpen(false)} bind:this={scrimEl}></div>
+{/if}
 {#if panelPresent}
   <div
     class="notification-panel"
     data-testid="notification-panel"
     data-open={panelOpen}
+    data-phone={$phoneLayout ?? undefined}
     role="dialog"
     aria-label={t(ShellStrings.notificationPanelTitle)}
     tabindex="-1"
     inert={!panelOpen}
     bind:this={panelEl}
   >
+    <!-- #192：触屏上（手机与平板）面板顶上有屏内可见的关闭钮：没有 Esc。 -->
+    {#if $touchTargets}
+      <div class="panel-header">
+        <OverlayHeader title={t(ShellStrings.notificationPanelTitle)} onclose={() => setPanelOpen(false)} safeTop={false} testid="notification-panel" />
+      </div>
+    {/if}
     {#each SECTIONS as section (section.id)}
       {@const sectionItems = itemsOf(section.id)}
       <section class="panel-section" data-testid="notification-section-{section.id}" aria-labelledby="notification-section-title-{section.id}">
@@ -986,5 +1122,142 @@
   .panel-flow {
     display: flex;
     flex-direction: column;
+  }
+
+  /* ---- #192：手机横幅（手机版式下的托盘）---- */
+  .notification-live[data-phone] {
+    z-index: var(--layer-toast);
+  }
+
+  .notification-live[data-phone] .notification-tray {
+    left: calc(var(--safe-left) + 8px);
+    right: calc(var(--safe-right) + 8px);
+    width: auto;
+    padding: 0;
+    max-height: none;
+  }
+
+  /* 横屏手机：横幅靠右、宽 400 px，不横跨整个画面。 */
+  .notification-live[data-phone='landscape'] .notification-tray {
+    left: auto;
+    width: min(400px, calc(100vw - var(--safe-left) - var(--safe-right) - 16px));
+  }
+
+  /* 离场中的横幅（`inert`）不挡点按：Chromium 里点在 inert 元素上的一下不会落到它下面，刚上划收起一张、马上点下一张的 × 会被吃掉。 */
+  .notification-live[data-phone] .notification-slot[data-leaving] {
+    pointer-events: none;
+  }
+
+  /* 第三张起不露出（仍在托盘里，到期照常转进面板）。 */
+  .notification-slot.is-overflow {
+    display: none;
+  }
+
+  .notification-live[data-phone] .notification-drag {
+    padding-block: 3px;
+  }
+
+  /* 横幅：直角、底色压实一档、左边 40 px 的图标区、右边 44 px 的 ×；正文 14 px、最多两行。上划交给脚本（`touch-action: none`）。 */
+  .notification-live[data-phone] .notification-item {
+    min-height: 52px;
+    padding: 6px 44px 6px 52px;
+    border-radius: 0;
+    background: var(--surface-2);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+    touch-action: none;
+  }
+
+  .notification-live[data-phone] .message {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  :is(.notification-live, .notification-panel)[data-phone] .message {
+    padding-right: 0;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+
+  :is(.notification-live, .notification-panel)[data-phone] .state-cell {
+    width: 40px;
+  }
+
+  :is(.notification-live, .notification-panel)[data-phone] .state-icon {
+    font-size: 16px;
+  }
+
+  :is(.notification-live, .notification-panel)[data-phone] .dismiss {
+    top: 50%;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 0;
+    font-size: 16px;
+    translate: 0 -50%;
+  }
+
+  .notification-panel[data-phone] .notification-item {
+    min-height: 52px;
+    padding: 6px 44px 6px 52px;
+    border-radius: 0;
+  }
+
+  /* ---- #192：触屏的面板顶栏，手机上的面板与遮罩 ---- */
+  .panel-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ov-background4);
+  }
+
+  .notification-panel[data-phone] {
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: auto;
+    max-height: 78dvh;
+    padding: 0 var(--safe-right) 8px var(--safe-left);
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .notification-panel[data-phone] .panel-section {
+    padding: 10px 16px 4px;
+  }
+
+  .notification-panel[data-phone] .panel-section-header {
+    align-items: center;
+    min-height: 44px;
+    margin-bottom: 0;
+  }
+
+  .notification-panel[data-phone] .panel-section-title {
+    font-size: 14px;
+  }
+
+  .notification-panel[data-phone] .panel-clear-all {
+    min-height: 44px;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+
+  .notification-scrim {
+    position: fixed;
+    inset: 0;
+    top: var(--toolbar-height);
+    z-index: 60;
+    background: color-mix(in srgb, var(--surface-0) 55%, transparent);
+    opacity: 0;
+    transition: opacity 300ms var(--ease-out-quint);
+  }
+
+  .notification-scrim.is-open {
+    opacity: 1;
+  }
+
+  .notification-scrim:not(.is-open) {
+    pointer-events: none;
   }
 </style>

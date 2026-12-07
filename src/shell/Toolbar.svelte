@@ -64,6 +64,10 @@
   import { isArcadeMode, type PlayModeId } from '../modes/playMode.ts'
   import type { ArcadeModeId } from '../arcade/core/types.ts'
   import { ArcadeStrings } from '../i18n/strings/arcade.ts'
+  // #192: phone shell. The mode picker is a bottom sheet (other screens open it through `openModeMenu()`); one-tap browser fullscreen.
+  import BottomSheet from './mobile/BottomSheet.svelte'
+  import { fullscreenButtonMode, isFullscreen, subscribeFullscreenChange, toggleFullscreen, type FullscreenButtonMode } from '../platform/screenControls.ts'
+  import { pushInfo } from './notifications.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -240,40 +244,51 @@
     })
   })
 
-  // #160: phone portrait has no room for every mode button (390 px already held nine at about 43 px each, #159), so the mode
-  // area collapses into one button with the current mode's icon; it opens a menu with both groups, every item at least 44 px tall.
+  // #160: phone portrait has no room for every mode button, so the mode area collapses into one button with the current mode.
+  // #192: on phone portrait that button is a pill (icon + short name) and opens a bottom sheet with both groups (every row at least
+  // 44 px tall). Other places (the portrait main menu's mode pill) open the same sheet through `openModeMenu()`.
   const modesCollapsed = $derived($phoneLayout === 'portrait')
   let modeMenuOpen = $state(false)
-  let modeMenuEl: HTMLDivElement | null = $state(null)
-  let modeMenuButtonEl: HTMLButtonElement | null = $state(null)
-  let modeMenuLeft = $state(0)
   $effect(() => {
-    if (!modesCollapsed || rulesetDisabled || hidden) untrack(() => (modeMenuOpen = false))
-  })
-  $effect(() => {
-    if (!modeMenuOpen) return
-    const outside = (e: PointerEvent): void => {
-      const target = e.target as Node | null
-      if (target && (modeMenuEl?.contains(target) || modeMenuButtonEl?.contains(target))) return
-      modeMenuOpen = false
-    }
-    const escape = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      modeMenuOpen = false
-      modeMenuButtonEl?.focus()
-    }
-    window.addEventListener('pointerdown', outside, true)
-    window.addEventListener('keydown', escape, true)
-    return () => {
-      window.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('keydown', escape, true)
-    }
+    if (rulesetDisabled || blocked) untrack(() => (modeMenuOpen = false))
   })
   function pickFromModeMenu(mode: PlayModeId): void {
     selectPlayMode(mode)
     modeMenuOpen = false
+  }
+
+  // ---- #192: one-tap browser fullscreen (touch only; hidden on desktop and when the page already runs as an installed app) ----
+  // `fullscreenTick` re-reads the document after a fullscreen change or a resize (rotating into fullscreen on some phones).
+  let fullscreenTick = $state(0)
+  const fullscreenMode: FullscreenButtonMode = $derived.by(() => {
+    void fullscreenTick
+    if (typeof document === 'undefined') return 'hidden'
+    return fullscreenButtonMode($touchTargets, document, {
+      matchMedia: typeof matchMedia === 'function' ? (q) => matchMedia(q) : undefined,
+      navigatorStandalone: (navigator as Navigator & { standalone?: boolean }).standalone,
+    })
+  })
+  const fullscreenOn = $derived.by(() => {
+    void fullscreenTick
+    return typeof document !== 'undefined' && isFullscreen(document)
+  })
+  onMount(() => {
+    const bump = (): void => void fullscreenTick++
+    const unsub = subscribeFullscreenChange(document, bump)
+    window.addEventListener('resize', bump)
+    return () => {
+      unsub()
+      window.removeEventListener('resize', bump)
+    }
+  })
+  async function onFullscreenButton(): Promise<void> {
+    if (fullscreenMode === 'guide') {
+      pushInfo(t(ShellStrings.toolbarFullscreenGuide))
+      return
+    }
+    const result = await toggleFullscreen(document)
+    if (result === 'unavailable' || result === 'denied') pushInfo(t(ShellStrings.toolbarFullscreenGuide))
+    fullscreenTick++
   }
 
   onMount(() => {
@@ -516,6 +531,17 @@
     setListingOpen(true)
   }
 
+  /**
+   * #192：从外面打开模式选择器（竖屏主菜单的模式胶囊），打开后与点工具栏里的模式按钮完全一样：同一个 Bottom Sheet、同一份状态
+   * （`aria-expanded`、选中一行即关、×／遮罩／下滑／Esc 关）。模式按钮不可用时（`rulesetDisabled`）或工具栏被挡住时（`blocked`）什么都不做；
+   * 已经开着时保持开着。返回是否开着。
+   */
+  export function openModeMenu(): boolean {
+    if (rulesetDisabled || blocked) return false
+    modeMenuOpen = true
+    return true
+  }
+
   /** Alt+Home（A-11）：等于点一下「主菜单」（`ToolbarHomeButton.cs:16`）。 */
   export function triggerHome(): void {
     flash(buttonByTestId('toolbar-home'))
@@ -706,7 +732,7 @@
   <div class="toolbar-inner">
     <!-- 44（H 表工具栏行）：官方 `ToolbarButton : OsuClickableContainer` 默认挂 `HoverClickSounds`（`OsuClickableContainer.cs:31,59`）。 -->
     <div class="toolbar-group" data-testid="toolbar-left">
-      <div class="toolbar-item">
+      <div class="toolbar-item item-settings">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -726,7 +752,7 @@
         >
         {@render tooltip('toolbar-tooltip-settings', t(ShellStrings.toolbarSettingsTooltip), t(ShellStrings.toolbarSettingsTooltipSub), settingsKeys, false)}
       </div>
-      <div class="toolbar-item">
+      <div class="toolbar-item item-home">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -831,33 +857,39 @@
       </div>
     {/if}
 
-    <!-- #160: phone portrait collapses both groups into this one button (current mode icon) and a menu with both groups. -->
+    <!-- #160: phone portrait collapses both groups into this one button. #192: a pill with the current mode's icon and short name;
+         it opens the mode sheet (both groups). -->
     <div class="toolbar-item mode-menu-item">
       <button
         type="button"
         class="toolbar-btn ruleset-btn mode-menu-btn"
         class:is-disabled={rulesetDisabled}
-        bind:this={modeMenuButtonEl}
         onclick={(e) => {
           flash(e.currentTarget)
-          modeMenuLeft = e.currentTarget.getBoundingClientRect().left
+          // Opened by a tap or a click: do not keep focus on the pill. The sheet hands focus back to whatever was focused when it
+          // opened, and a focused pill would turn the next Enter (Ctrl+Enter = autoplay on song select) into "open the sheet again".
+          // Opened from the keyboard (detail 0) the focus stays, so it comes back here for keyboard users.
+          if (e.detail > 0) e.currentTarget.blur()
           modeMenuOpen = !modeMenuOpen
         }}
         use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
         aria-label={t(ArcadeStrings.modeMenuButton, { mode: playModeLabel($playMode) })}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={modeMenuOpen}
         disabled={rulesetDisabled}
         data-testid="toolbar-mode-menu"
         data-mode={$playMode}
-        >{@render layers(true, modeMenuOpen)}<span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span></button
+        ><span class="mode-pill-face" aria-hidden="true"></span><span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span><span
+          class="mode-pill-label"
+          aria-hidden="true">{playModeLabel($playMode)}</span
+        ><svg class="mode-pill-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1 L5 5 L9 1" /></svg></button
       >
     </div>
 
     <div class="toolbar-spacer"></div>
 
     <div class="toolbar-group" data-testid="toolbar-right">
-      <div class="toolbar-item">
+      <div class="toolbar-item item-listing">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -879,7 +911,7 @@
         {@render tooltip('toolbar-tooltip-listing', t(ListingStrings.toolbarListingTooltip), t(ListingStrings.toolbarListingTooltipSub), [], true)}
       </div>
 
-      <div class="toolbar-item">
+      <div class="toolbar-item item-jukebox">
         <button
           type="button"
           class="toolbar-btn jukebox-btn"
@@ -911,7 +943,7 @@
            左右各留半个工具栏高（`ToolbarButton.cs:108`）。官方没有悬停说明（`TooltipText` 在线 / 离线时为空，`:136-140`），这里也不挂。
            只在本站有登录中转时出现；探测之前、未启用时整个不渲染。连接中头像上压一层加载指示（官方 `LoadingLayer`，`:73-79`）。 -->
       {#if $osuAccount.phase === 'signedOut' || $osuAccount.phase === 'connecting' || $osuAccount.phase === 'signedIn'}
-        <div class="toolbar-item">
+        <div class="toolbar-item item-user">
           <button
             type="button"
             class="toolbar-btn user-btn"
@@ -942,7 +974,35 @@
 
       <ToolbarClock active={!hidden} />
 
-      <div class="toolbar-item">
+      <!-- #192: one-tap browser fullscreen. Only on touch devices in a browser tab (not desktop, not an installed app); without the
+           Fullscreen API (iPhone Safari) it posts a short how-to instead of doing nothing. The glyph is original geometry (corner marks). -->
+      {#if fullscreenMode !== 'hidden'}
+        <div class="toolbar-item item-fullscreen">
+          <button
+            type="button"
+            class="toolbar-btn icon-btn fullscreen-btn"
+            aria-label={t(fullscreenOn ? ShellStrings.toolbarFullscreenExit : ShellStrings.toolbarFullscreenEnter)}
+            aria-pressed={fullscreenMode === 'toggle' ? fullscreenOn : undefined}
+            onclick={(e) => {
+              flash(e.currentTarget)
+              void onFullscreenButton()
+            }}
+            data-testid="toolbar-fullscreen"
+            data-mode={fullscreenMode}
+            data-on={fullscreenOn}
+            use:hoverClickSounds={{ tag: 'toolbar-fullscreen' }}
+            >{@render layers(false, false)}<span class="btn-icon"
+              ><svg class="fullscreen-glyph" viewBox="0 0 20 20" aria-hidden="true"
+                >{#if fullscreenOn}<path d="M7 2 V7 H2 M13 2 V7 H18 M7 18 V13 H2 M13 18 V13 H18" />{:else}<path
+                    d="M2 7 V2 H7 M13 2 H18 V7 M2 13 V18 H7 M13 18 H18 V13"
+                  />{/if}</svg
+              ></span
+            ></button
+          >
+        </div>
+      {/if}
+
+      <div class="toolbar-item item-notifications">
         <button
           type="button"
           class="toolbar-btn icon-btn notification-indicator"
@@ -970,9 +1030,10 @@
   </div>
 </div>
 
-{#if modeMenuOpen}
-  <!-- #160: the collapsed phone-portrait mode menu: official modes, then the arcade group; every item is at least 44 px tall. -->
-  <div class="mode-menu" role="menu" aria-label={t(ShellStrings.toolbarRulesetsLabel)} data-testid="toolbar-mode-menu-list" style:left="{modeMenuLeft}px" bind:this={modeMenuEl}>
+<!-- #160 / #192: the mode picker (phone portrait, or opened through `openModeMenu()`): official modes, then the arcade group;
+     every row at least 44 px tall. A bottom sheet: close button, backdrop tap, swipe down, Esc. -->
+<BottomSheet open={modeMenuOpen} title={t(ShellStrings.toolbarModeSheetTitle)} onclose={() => (modeMenuOpen = false)} testid="toolbar-mode-sheet">
+  <div class="mode-menu" role="menu" aria-label={t(ShellStrings.toolbarRulesetsLabel)} data-testid="toolbar-mode-menu-list">
     {#each [{ label: t(ArcadeStrings.officialGroupLabel), ids: RULESET_IDS as readonly PlayModeId[] }, { label: t(ArcadeStrings.groupLabel), ids: arcadeIds as readonly PlayModeId[] }] as group (group.label)}
       {#if group.ids.length > 0}
         <div class="mode-menu-group" role="group" aria-label={group.label}>
@@ -988,6 +1049,7 @@
               data-testid="toolbar-mode-option-{mode}"
               data-mode={mode}
             >
+              <span class="mode-menu-mark" aria-hidden="true"></span>
               <span class="mode-menu-icon" aria-hidden="true"><PlayModeIcon {mode} /></span>
               <span class="mode-menu-label">{playModeLabel(mode)}</span>
             </button>
@@ -996,7 +1058,7 @@
       {/if}
     {/each}
   </div>
-{/if}
+</BottomSheet>
 
 <JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 <BeatmapListingOverlay open={listingOpen} onClose={() => setListingOpen(false)} />
@@ -1327,10 +1389,9 @@
     box-shadow: 0 0 0 calc(var(--s1) * 2) var(--surface-2);
   }
 
-  /* #159 触屏点按目标（`data-touch`，`shell/phoneLayout.ts` 的 `touchTargets`）：每个按钮的可点区域不小于 44 × 44 CSS px，工具栏的观感高度不变（官方 40 单位，手机上约 33 px）。
-   * 宽：按钮本身不窄于 44 px。高：`::after` 从按钮顶往下铺到 44 px，伸出工具栏下沿的那一截（约 11 px）也归这个按钮（压在屏幕内容之上，偏离登记见 `PRODUCT.md`）。
-   * 竖屏 390 宽放不下九个 44 px：按钮一律等宽 = min(44 px, 视口宽 / 按钮数)，中间的空当收为 0（按钮数 9；有用户按钮时 10）。
-   * #160: phone portrait collapses the mode buttons into one menu button, so the count is 6 (7 with the user button) and every button gets the full 44 px. */
+  /* #159 触屏点按目标（`data-touch`，`shell/phoneLayout.ts` 的 `touchTargets`）：每个按钮的可点区域不小于 44 × 44 CSS px，工具栏的观感高度不变（官方 40 单位）。
+   * 宽：按钮本身不窄于 44 px。高：`::after` 从按钮顶往下铺到 44 px，伸出工具栏下沿的那一截也归这个按钮（压在屏幕内容之上，偏离登记见 `PRODUCT.md`）。
+   * #192：手机（竖屏、横屏）上工具栏本身就是 44 px 高（见下），`::after` 不再伸出；这一条留给触屏平板。 */
   .toolbar[data-touch] .toolbar-btn {
     min-width: 44px;
   }
@@ -1342,21 +1403,78 @@
     right: 0;
     height: max(100%, 44px);
   }
-  .toolbar[data-touch][data-phone-layout='portrait'] {
-    --toolbar-touch-count: 6;
-    --toolbar-touch-w: min(44px, calc(100vw / var(--toolbar-touch-count)));
+
+  /* #192 手机壳：触屏手机上工具栏是 44 px 高、再让开顶部安全区（刘海）。官方工具栏 40 单位在手机上只有 33 px，按钮够不到 44 px 的热区；
+   * 44 与已有的让位一致：选歌页、漫游台、提示条、模式抽屉都按 `安全区 + max(工具栏高, 44px)` 排在它下面。整条铺满视口宽，不留右侧空当。
+   * 触屏上没有滚轮调音量，音乐按钮边上那根音量条（`ToolbarMusicButton` 的滚轮反馈）只剩一根细线，不画。 */
+  .toolbar[data-touch][data-phone-layout] {
+    height: calc(var(--safe-top) + max(var(--toolbar-height), 44px));
+    padding-top: var(--safe-top);
+    box-sizing: border-box;
+    /* 下沿的分隔线画在 44 px 之内（不占高度）：按钮整整 44 px，下面让位 `安全区 + 44px` 的屏幕不被压住 1 px。 */
+    border-bottom: 0;
+    box-shadow:
+      inset 0 -1px 0 var(--border-default),
+      var(--shadow-inset-highlight),
+      0 2px 8px hsl(0 0% 0% / 0.35);
   }
-  .toolbar[data-touch][data-phone-layout='portrait']:has(.user-btn) {
-    --toolbar-touch-count: 7;
+  .toolbar[data-touch] .volume-display {
+    display: none;
+  }
+
+  /* #192 手机竖屏：左边是主菜单与模式胶囊，右边（`margin-left: auto` 的空当之后）是找谱、音乐、用户、全屏、通知、设置。
+   * 两组按钮的外层盒子在竖屏上让位（`display: contents`），按钮按 `order` 排；读屏与 Tab 的顺序仍是文档顺序（与桌面同序）。 */
+  .toolbar[data-phone-layout='portrait'] .toolbar-group {
+    display: contents;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-home {
+    order: 1;
+  }
+  .toolbar[data-phone-layout='portrait'] .mode-menu-item {
+    order: 2;
+    flex: 0 1 auto;
+    min-width: 44px;
+  }
+  .toolbar[data-phone-layout='portrait'] .toolbar-spacer {
+    order: 3;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-listing {
+    order: 4;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-jukebox {
+    order: 5;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-user {
+    order: 6;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-fullscreen {
+    order: 7;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-notifications {
+    order: 8;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-settings {
+    order: 9;
   }
   .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-btn {
-    min-width: var(--toolbar-touch-w);
-    max-width: var(--toolbar-touch-w);
+    width: 44px;
     padding-inline: 0;
     justify-content: center;
   }
-  .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-spacer {
-    flex: 0 0 0;
+  .toolbar[data-touch][data-phone-layout='portrait'] .user-btn {
+    width: auto;
+  }
+
+  /* 全屏钮的字形：四个角标（原创几何），进全屏时角标朝里。描边跟随文字色。 */
+  .fullscreen-glyph {
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: square;
   }
 
   /* #160: arcade group (design section 8). A thin divider between the groups; each group has its own line, the inactive group's
@@ -1376,7 +1494,7 @@
     background: var(--border-default);
   }
 
-  /* #160: phone portrait collapses both mode groups into the menu button (the menu lists both groups). */
+  /* #160: phone portrait collapses both mode groups into the menu button (the sheet lists both groups). */
   .mode-menu-item {
     display: none;
   }
@@ -1391,45 +1509,79 @@
     filter: brightness(0.5);
   }
 
+  /* #192 模式胶囊：当前模式的图标 + 简名 + 一个向下的小折角。底是一块斜切的石墨面（同 `OverlayHeader` 的按钮面），不画圆角胶囊；
+   * 名字太长时截断，整颗按钮最窄 44 px（只剩图标）。 */
+  .toolbar[data-phone-layout='portrait'] .toolbar-btn.mode-menu-btn {
+    width: auto;
+    max-width: 100%;
+    min-width: 44px;
+    gap: 8px;
+    padding: 0 12px;
+    color: var(--text-primary);
+  }
+  .toolbar[data-phone-layout='portrait'] .toolbar-btn.mode-menu-btn .btn-bg {
+    display: none;
+  }
+  .mode-pill-face {
+    position: absolute;
+    inset: 7px 4px;
+    background: var(--surface-4);
+    transform: var(--shear-skew);
+    pointer-events: none;
+    transition: background-color var(--duration-fast) var(--ease-out-quint);
+  }
+  .mode-menu-btn[aria-expanded='true'] .mode-pill-face,
+  .mode-menu-btn:active .mode-pill-face {
+    background: var(--surface-6);
+    transition-duration: 0s;
+  }
+  .mode-menu-btn .ruleset-icon-wrap {
+    flex: none;
+    color: var(--accent);
+  }
+  .mode-pill-label {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: var(--font-weight-bold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mode-pill-caret {
+    position: relative;
+    flex: none;
+    width: 10px;
+    height: 6px;
+    fill: none;
+    stroke: var(--text-secondary);
+    stroke-width: 1.6;
+  }
+
+  /* 模式抽屉里的列表：两组，组名是小号大写字幕；每一行 52 px 高（至少 44），当前模式前面一根斜切的强调色条、图标与名字用强调色。 */
   .mode-menu {
-    position: fixed;
-    top: calc(var(--safe-top) + max(var(--toolbar-height), 44px) + 0.25rem);
-    z-index: 51;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    min-width: 13rem;
-    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 1rem);
-    padding: 0.375rem;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-    box-shadow: var(--shadow-lg);
-    animation: mode-menu-in 200ms var(--ease-out-quint) both;
+    gap: var(--space-sm);
   }
   .mode-menu-group {
     display: flex;
     flex-direction: column;
   }
-  .mode-menu-group + .mode-menu-group {
-    padding-top: 0.25rem;
-    border-top: 1px solid var(--border-default);
-  }
   .mode-menu-caption {
-    padding: 0.25rem 0.75rem 0.125rem;
+    padding: 0 var(--space-xs) var(--space-2xs);
     color: var(--text-tertiary);
     font-size: var(--font-size-caption2);
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .mode-menu-option {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    min-height: 44px;
-    padding: 0 0.75rem;
+    gap: var(--space-sm);
+    min-height: 52px;
+    padding: 0 var(--space-xs);
     border: 0;
-    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-primary);
     font: inherit;
@@ -1437,35 +1589,38 @@
     text-align: left;
     cursor: pointer;
   }
-  .mode-menu-option:hover,
-  .mode-menu-option:focus-visible {
-    background: rgb(255 255 255 / 0.08);
+  .mode-menu-option + .mode-menu-option {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .mode-menu-option:active {
+    background: var(--surface-3);
+  }
+  @media (hover: hover) {
+    .mode-menu-option:hover {
+      background: var(--surface-3);
+    }
   }
   .mode-menu-option.is-active {
     color: var(--accent);
+    font-weight: var(--font-weight-bold);
+  }
+  .mode-menu-mark {
+    flex: none;
+    width: 4px;
+    height: 22px;
+    background: transparent;
+    transform: var(--shear-skew);
+  }
+  .mode-menu-option.is-active .mode-menu-mark {
+    background: var(--accent);
   }
   .mode-menu-icon {
     flex: none;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
   }
   .mode-menu-icon :global(svg) {
     width: 100%;
     height: 100%;
-  }
-  @keyframes mode-menu-in {
-    from {
-      opacity: 0;
-      transform: translateY(-0.25rem);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .mode-menu {
-      animation: none;
-    }
   }
 </style>

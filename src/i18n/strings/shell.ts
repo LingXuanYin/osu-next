@@ -13,6 +13,13 @@ export const ShellStrings = {
   toolbarJukebox: msg('shell.toolbar.jukebox', 'Now Playing'),
   toolbarSettings: msg('shell.toolbar.settings', 'Settings'),
   toolbarNotifications: msg('shell.toolbar.notifications', 'Notifications'),
+  /** #192：手机工具栏的一键全屏钮（只在触屏的浏览器标签页里出现）。 */
+  toolbarFullscreenEnter: msg('shell.toolbar.fullscreen_enter', 'Enter fullscreen'),
+  toolbarFullscreenExit: msg('shell.toolbar.fullscreen_exit', 'Exit fullscreen'),
+  /** #192：没有全屏 API（iPhone Safari）或全屏被拒时，点全屏钮发的引导。 */
+  toolbarFullscreenGuide: msg('shell.toolbar.fullscreen_guide', 'This browser cannot go fullscreen from a button. To play fullscreen, open the browser Share menu, choose Add to Home Screen, then start the game from the new icon.'),
+  /** #192：手机竖屏的模式抽屉标题。 */
+  toolbarModeSheetTitle: msg('shell.toolbar.mode_sheet_title', 'Game mode'),
   // 118 A-15：工具栏按钮的悬停说明（官方 `ToolbarButton.TooltipMain / TooltipSub`）。标题与说明照官方 `ToolbarStrings.HomeHeaderTitle / HomeHeaderDescription`、
   // `SettingsStrings.HeaderTitle / HeaderDescription`、`NowPlayingStrings.HeaderTitle / HeaderDescription`、`NotificationsStrings.HeaderTitle / HeaderDescription`（官方小写）。
   toolbarHomeTooltip: msg('shell.toolbar.home_tooltip', 'home'),

@@ -17,6 +17,7 @@ export default {
 
   'gameplay.hold_for_menu.hold': '長押しでメニュー',
   'gameplay.hold_for_menu.press': '押してメニュー',
+  'gameplay.touch.pause': '一時停止',
 
   'gameplay.resume.message': 'オレンジ色のカーソルをクリックして再開',
   'gameplay.resume.cursor_label': 'クリックしてプレイを再開',

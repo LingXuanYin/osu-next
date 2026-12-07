@@ -28,6 +28,7 @@
   import { deviceProfile } from '../platform/deviceProfile.ts'
   import { touchLayerOnFor, touchLayoutFor } from './gameplayTouchLayer.ts'
   import ManiaTouchOverlay from './touch/ManiaTouchOverlay.svelte'
+  import GameplayTouchPause from './GameplayTouchPause.svelte'
   import type { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
   import { createModeRuleset, createModeRenderer, warmModeRenderer, applySkinToRuleset, attachModeSpecificInput, setTaikoSingleTapGate, type ModeSpecificInputHandle } from '../modes/registry.ts'
   import { visibilityConfigFor } from '../modes/shared/visibilityWiring.ts'
@@ -867,6 +868,12 @@
   const maniaTouchOn = $derived(touchLayerOn && playMode === 'mania')
   /** #159：taiko 的触屏鼓区由渲染器自己挂（`TaikoPlayfieldRenderer.attachInput`），这里只用来把「按住以暂停」挪离底部鼓区。 */
   const taikoTouchOn = $derived(touchLayerOn && playMode === 'taiko')
+  /** #192：触屏上的显式暂停钮（`GameplayTouchPause.svelte`）：触屏设备上，实况局与观看局（自动游玩、回放）、官方模式与街机模式都挂；只在正在玩 / 正在放（观看局停住时也在）时出现。 */
+  const touchPausePhase = $derived.by((): 'live' | 'watching' | 'watchPaused' | null => {
+    if ($deviceProfile.input !== 'touch') return null
+    if (isWatching) return playState === 'playing' ? 'watching' : playState === 'replayPaused' ? 'watchPaused' : null
+    return playState === 'playing' ? 'live' : null
+  })
   let maniaTouchColumns = $state(0)
   let maniaTouchRef: ManiaTouchOverlay | undefined = $state()
   /** 25b 号票：按键计数器（`KeyCounterStore`）——所有输入通道在识别出一次判定动作时喂它一次。
@@ -4036,6 +4043,16 @@
   {/if}
 
   <RadioAutoHint shown={radioAutoState === 'auto' && playState === 'playing'} />
+
+  <!-- #192：触屏的显式暂停钮（手机没有 Esc）。实况局 = Esc 的暂停；观看局 = 回放暂停，停住后给「继续」「退出」。点它不算游玩输入（不在 `.stage` 里，见组件头注释）。 -->
+  {#if touchPausePhase !== null}
+    <GameplayTouchPause
+      phase={touchPausePhase}
+      onPause={() => (isWatching ? performWatchAction('togglePauseReplay') : requestPause('key'))}
+      onResumeWatch={() => performWatchAction('togglePauseReplay')}
+      onQuitWatch={() => requestPause('key')}
+    />
+  {/if}
   <RewindHint shown={radioAvailability === 'available' && (playState === 'failing' || playState === 'failed')} />
 
   {#if playState === 'paused'}

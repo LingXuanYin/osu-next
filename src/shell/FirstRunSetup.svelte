@@ -40,6 +40,9 @@
   // 与「下一步」（`ShearedButton`）是缺省集（`data-ui-sounds="default"`）；返回钮自带声音（`ScreenBackButton.svelte`），外层标 `own` 让委托跳过。
   import { settingControlSounds } from '../settings/settingSounds.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
+  // #192：手机与触屏。手机版式（`phoneLayout`）下向导铺满视口宽、底是不透明的（主菜单的提示卡不再从页脚上方透出来）；
+  // 触屏上（含平板）关闭钮、语言钮、导入钮、勾选行、页脚按钮的点按目标都不小于 44 px。桌面版式不动。
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
 
   interface Props {
     wizard: FirstRunState
@@ -211,6 +214,8 @@
     data-theme="main-menu"
     data-testid="first-run-setup"
     data-step={step}
+    data-phone-layout={$phoneLayout ?? undefined}
+    data-touch={$touchTargets ? '' : undefined}
     role="dialog"
     aria-modal="true"
     aria-labelledby="frs-title"
@@ -424,7 +429,7 @@
   .frs-main {
     position: absolute;
     top: calc(var(--s1) * 98);
-    bottom: calc(var(--s1) * (50 + 14));
+    bottom: calc(var(--ss-footer-h) + var(--s1) * 14);
     left: 0;
     right: 0;
     padding-bottom: calc(var(--s1) * 20);
@@ -626,7 +631,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: calc(var(--s1) * 50);
+    height: var(--ss-footer-h);
     background: var(--ov-background5);
   }
 
@@ -642,7 +647,7 @@
     left: calc(var(--s1) * (12 + 240 + 60));
     right: calc(var(--s1) * 12);
     bottom: var(--ss-edge);
-    height: calc(var(--s1) * 50);
+    height: var(--ss-footer-h);
     padding: 0;
     border: 0;
     background: none;
@@ -689,5 +694,79 @@
 
   .frs-next-text {
     position: relative;
+  }
+
+  /* ---- #192：触屏的点按目标（手机与平板）---- */
+  .frs[data-touch] {
+    --ss-footer-h: max(calc(var(--s1) * 50), 52px);
+  }
+
+  /* 关闭钮 44 × 44，中心仍在头部主区的竖直中线上。 */
+  .frs[data-touch] .frs-close {
+    top: calc(var(--s1) * 14 + (var(--s1) * 70 - 44px) / 2);
+    right: max(0px, calc(var(--s1) * 30 - 22px));
+    width: 44px;
+    height: 44px;
+  }
+
+  .frs[data-touch] .frs-language,
+  .frs[data-touch] .frs-import {
+    min-height: 44px;
+  }
+
+  .frs[data-touch] .frs-checkbox {
+    min-height: 44px;
+  }
+
+  .frs[data-touch] .frs-checkbox input {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* ---- #192：手机版式（竖屏、横屏）---- */
+  /* 不透明的底：官方是 75% 的 Background6（桌面照旧），手机上主菜单的提示卡、归属块会从页脚上方透出来压在按钮后面。 */
+  .frs[data-phone-layout] .frs-backdrop {
+    background: var(--ov-background6);
+  }
+
+  .frs[data-phone-layout] .frs-header {
+    left: calc(var(--safe-left) + 8px);
+    right: calc(var(--safe-right) + 8px);
+  }
+
+  .frs[data-phone-layout] .frs-header-text {
+    left: 16px;
+    right: 56px;
+  }
+
+  /* 刘海：头部与面板整体往下让开顶部安全区。 */
+  .frs[data-phone-layout] .frs-header {
+    top: calc(var(--safe-top) - var(--s1) * 14);
+  }
+
+  .frs[data-phone-layout] .frs-main {
+    top: calc(var(--safe-top) + var(--s1) * 98);
+  }
+
+  .frs[data-phone-layout] .frs-footer {
+    padding-bottom: var(--safe-bottom);
+  }
+
+  /* 竖屏：面板铺满宽度（左右各留 8 px 与安全区），不再按桌面的 640 单位最窄宽把右半截推出视口。 */
+  .frs[data-phone-layout='portrait'] .frs-main {
+    grid-template-columns: calc(var(--safe-left) + 8px) minmax(0, 1fr) calc(var(--safe-right) + 8px);
+  }
+
+  .frs[data-phone-layout='portrait'] .frs-step {
+    padding: 0 16px;
+  }
+
+  .frs[data-phone-layout='portrait'] .frs-language {
+    width: calc(50% - var(--s1) * 2.5);
+  }
+
+  .frs[data-phone-layout='portrait'] .frs-text,
+  .frs[data-phone-layout='portrait'] .frs-text p {
+    overflow-wrap: anywhere;
   }
 </style>

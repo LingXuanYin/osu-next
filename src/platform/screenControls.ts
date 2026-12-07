@@ -133,6 +133,52 @@ export async function toggleFullscreen(doc: FullscreenDocumentLike | undefined):
   }
 }
 
+// ---- 工具栏的一键全屏（#192）----
+
+/** 判断「这页是不是已经作为独立应用打开」要用到的那一点环境。 */
+export interface DisplayModeEnv {
+  /** `window.matchMedia`。 */
+  readonly matchMedia?: (query: string) => { readonly matches: boolean }
+  /** iOS Safari 从主屏幕打开时为 true（非标准的 `navigator.standalone`）。 */
+  readonly navigatorStandalone?: boolean
+}
+
+/**
+ * 页面是不是以独立应用打开的（PWA 的 `standalone` / `fullscreen` 显示模式，或 iOS 主屏幕图标）。这时已经没有浏览器外壳，不需要全屏钮。
+ * 注意：Chromium 在元素全屏（Fullscreen API）期间也让 `(display-mode: fullscreen)` 成立，调用方要先看 `isFullscreen`（见 `fullscreenButtonMode`）。
+ */
+export function isStandaloneDisplay(env: DisplayModeEnv): boolean {
+  if (env.navigatorStandalone === true) return true
+  const mq = env.matchMedia
+  if (typeof mq !== 'function') return false
+  return mq('(display-mode: standalone)').matches || mq('(display-mode: fullscreen)').matches
+}
+
+/**
+ * 工具栏全屏钮的形态：
+ *   - `hidden`：不是触屏设备，或页面已经作为独立应用打开；
+ *   - `toggle`：有 Fullscreen API，点一下进 / 出全屏（已经在元素全屏里时也是它，按钮用来退出）；
+ *   - `guide`：没有 API（iPhone Safari），点了给一条「分享 → 添加到主屏幕」的引导，不当死按钮。
+ */
+export type FullscreenButtonMode = 'hidden' | 'toggle' | 'guide'
+
+export function fullscreenButtonMode(touch: boolean, doc: FullscreenDocumentLike | undefined, display: DisplayModeEnv): FullscreenButtonMode {
+  if (!touch) return 'hidden'
+  if (isFullscreen(doc)) return 'toggle'
+  if (isStandaloneDisplay(display)) return 'hidden'
+  return fullscreenAvailable(doc) ? 'toggle' : 'guide'
+}
+
+/** 订阅全屏状态变化（含 WebKit 前缀事件）。返回退订。 */
+export function subscribeFullscreenChange(doc: Pick<Document, 'addEventListener' | 'removeEventListener'>, listener: () => void): () => void {
+  doc.addEventListener('fullscreenchange', listener)
+  doc.addEventListener('webkitfullscreenchange', listener)
+  return () => {
+    doc.removeEventListener('fullscreenchange', listener)
+    doc.removeEventListener('webkitfullscreenchange', listener)
+  }
+}
+
 /** 本页的防息屏（非浏览器环境里是不支持的空壳）。 */
 export const screenWakeLock: WakeLockKeeper = createWakeLockKeeper(
   typeof document === 'undefined' ? {} : { navigator: navigator as unknown as WakeLockEnv['navigator'], document },
