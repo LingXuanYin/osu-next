@@ -18,12 +18,14 @@
 //     `BlockNonPositionalInput => true`），开着时背后的屏幕收不到键；Enter、Esc 归向导。
 //   · 'contextMenu' 右键菜单（43r，`src/shell/ContextMenu.svelte`）。官方菜单打开时持有焦点（`Menu.RequestsFocus`，framework `Menu.cs:651`），
 //     方向键 / Enter / Esc 归菜单，不再落到下面的选歌页上；`ContextMenu.svelte` 打开时登记、关闭或卸载时撤销。
+//   · 'sheet'     手机竖屏的 Bottom Sheet（#192，`src/shell/mobile/BottomSheet.svelte`）：模态抽屉，开着时背后的屏幕不响应自己的热键。
+//     可能叠开不止一个，由 `src/shell/mobile/sheetGate.ts` 计数，至少一个开着时登记、最后一个关上时撤销。
 //   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
 //     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
 import type { GameplayPlayState } from '../screens/gameplayPlayState.ts'
 
-export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'login' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
+export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'login' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup' | 'sheet'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {
