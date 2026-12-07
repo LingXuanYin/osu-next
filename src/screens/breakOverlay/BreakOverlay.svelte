@@ -36,8 +36,13 @@
     rank: ScoreRank
     /** 宿主要不要显示（失败演出里整个内容层要退场）。 */
     shown?: boolean
+    /**
+     * #198「对齐 stable」：信息块（进度、准确率、评级）额外乘的透明度，section-pass / fail 显示期间宿主把它压到 0（`stableSection.ts` 的 `stableSectionInfoAlpha`）。
+     * 缺省 1：不写行内透明度，样子与之前逐字相同。
+     */
+    infoAlpha?: number
   }
-  let { breaks, timeMs, accuracy, rank, shown = true }: Props = $props()
+  let { breaks, timeMs, accuracy, rank, shown = true, infoAlpha = 1 }: Props = $props()
 
   /** 阴影位图（运行期生成一次，见 `shadowTexture.ts`）。 */
   const shadowImage = breakShadowTextureUrl()
@@ -89,7 +94,13 @@
 
   <div class="counter" data-testid="break-counter" style:--break-slide={view.counterX}>{counterText}</div>
 
-  <div class="info" data-testid="break-info" style:--break-slide={view.infoX}>
+  <div
+    class="info"
+    data-testid="break-info"
+    data-info-alpha={infoAlpha < 1 ? infoAlpha.toFixed(4) : undefined}
+    style:--break-slide={view.infoX}
+    style:opacity={infoAlpha < 1 ? view.fadeAlpha * infoAlpha : undefined}
+  >
     <div class="info-title">{t(GameplayStrings.breakCurrentProgress)}</div>
     <div class="info-line">
       <span class="info-name">{t(GameplayStrings.menuAccuracy)}</span>

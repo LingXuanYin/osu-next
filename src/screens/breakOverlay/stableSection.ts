@@ -40,6 +40,32 @@ export function stableSectionAt(periods: readonly BreakDisplayPeriod[], timeMs: 
   return 0
 }
 
+/** section 图从中点起亮到彻底淡出的整段时长（亮灭四段 100、长亮 1000、淡出 200）。 */
+const SECTION_SPAN_MS = BLINK_MS * 4 + LAST_BLINK_MS + LAST_FADE_MS
+
+/**
+ * 原生休息段信息块（进度、准确率、评级）给 section 图让位时的淡出、淡回时长。stable 没有这块信息，值是本仓选的：与 section 图末段的淡出同长（200 ms）。
+ * 淡出排在中点之前走完，section 图一亮时信息块已经看不见，两者不叠。
+ */
+export const SECTION_INFO_FADE_MS = LAST_FADE_MS
+
+/**
+ * 对齐 stable 时原生信息块的透明度乘数（0..1）：中点前 200 ms 线性淡到 0；section 图显示期间（含闪烁的灭段）保持 0；
+ * 图彻底消失（中点 + 1600，或被休息段结束截断的那一刻，同 `stableSectionAt`）后 200 ms 线性淡回 1。其余时候 1。
+ * 只在 section 图真的会画出来时用（宿主判断皮肤有没有这张图），没有图就不让位。
+ */
+export function stableSectionInfoAlpha(periods: readonly BreakDisplayPeriod[], timeMs: number): number {
+  const period = displayPeriodAt(periods, timeMs)
+  if (period === null) return 1
+  const half = halfOf(period)
+  const end = Math.min(half + SECTION_SPAN_MS, period.end + BREAK_FADE_DURATION_MS)
+  if (timeMs < half - SECTION_INFO_FADE_MS) return 1
+  if (timeMs < half) return (half - timeMs) / SECTION_INFO_FADE_MS
+  if (timeMs <= end) return 0
+  if (timeMs < end + SECTION_INFO_FADE_MS) return (timeMs - end) / SECTION_INFO_FADE_MS
+  return 1
+}
+
 /** 通过（显示 section-pass、放 sectionpass）还是失败：血量 ≥ 0.5（PR 37680；与故事板 Pass 层的判据同一个函数）。 */
 export function stableSectionPassing(health: number): boolean {
   return isPassingHealth(health)

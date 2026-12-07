@@ -5,7 +5,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stableSectionAt, stableSectionCueBetween, stableSectionPassing } from './stableSection.ts'
+import { stableSectionAt, stableSectionCueBetween, stableSectionInfoAlpha, stableSectionPassing } from './stableSection.ts'
 import type { BreakDisplayPeriod } from './breakOverlayModel.ts'
 
 const P: BreakDisplayPeriod = { start: 1000, end: 10675, duration: 9675 }
@@ -48,4 +48,30 @@ test('出声：谱面时间走过中点的那一帧报一次；暂停、往回�
   assert.equal(stableSectionCueBetween([P], H, H), false)
   assert.equal(stableSectionCueBetween([P], H + 5, H - 5), false)
   assert.equal(stableSectionCueBetween([P], 0, H + 1), false)
+})
+
+test('原生信息块给 section 图让位：图亮着（含闪烁灭段）时信息块为 0，图之外信息块为 1，两者不同时可见', () => {
+  // 淡出：h − 200 → h；淡回：h + 1600 → h + 1800。
+  assert.equal(stableSectionInfoAlpha([P], 3000), 1, '休息段前半')
+  assert.equal(stableSectionInfoAlpha([P], H - 200), 1)
+  assert.equal(stableSectionInfoAlpha([P], H - 100), 0.5)
+  assert.equal(stableSectionInfoAlpha([P], H), 0)
+  assert.equal(stableSectionInfoAlpha([P], H + 150), 0, '闪烁的灭段里信息块也不回来')
+  assert.equal(stableSectionInfoAlpha([P], H + 1600), 0)
+  assert.equal(stableSectionInfoAlpha([P], H + 1700), 0.5)
+  assert.equal(stableSectionInfoAlpha([P], H + 1800), 1)
+  assert.equal(stableSectionInfoAlpha([P], 500), 1, '第一段之前')
+  assert.equal(stableSectionInfoAlpha([], H), 1)
+  // 两者的可见性互斥：逐 10 ms 扫整段，section 图可见的每一刻信息块都是 0；图消失 200 ms 之后信息块回到 1。
+  for (let t = P.start; t <= P.end + 500; t += 10) {
+    if (stableSectionAt([P], t) > 0) assert.equal(stableSectionInfoAlpha([P], t), 0, `t=${t}`)
+  }
+})
+
+test('短休息段：section 图被休息段结束截断时，信息块从截断那一刻起淡回', () => {
+  // 谱面休息段 [0, 1300] → Period(0, 975)，中点 487.5；图在 975 + 325 = 1300 截断（早于 487.5 + 1600）。
+  const S: BreakDisplayPeriod = { start: 0, end: 975, duration: 975 }
+  assert.equal(stableSectionInfoAlpha([S], 1300), 0)
+  assert.equal(stableSectionInfoAlpha([S], 1400), 0.5)
+  assert.equal(stableSectionInfoAlpha([S], 1500), 1)
 })
