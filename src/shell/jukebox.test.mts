@@ -4,7 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, type JukeboxTrack, type JukeboxLoadedTrack, type JukeboxAudioHost } from './jukebox.ts'
+import { buildShuffleOrder, sequentialOrder, stepOrderPosition, JukeboxPlayer, CARRIED_TRACK_CROSSFADE_MS, type JukeboxTrack, type JukeboxLoadedTrack, type JukeboxAudioHost } from './jukebox.ts'
 import { TIMING_DEFAULT, type ControlPointInfo } from '../beatmap/controlPoints.ts'
 import { previewStartMs } from '../screens/songSelectPreview.ts'
 import { jukeboxLibraryQueue } from '../screens/songSelectCarousel.ts'
@@ -3228,4 +3228,227 @@ test('#120 fadeInRadio：起播被拒兑现为假；不在电台里、没有电�
   host.elements.at(-1)!.nextPlayError = new DOMException('blocked', 'NotAllowedError')
   assert.equal(await jb.fadeInRadio(280), false)
   assert.equal(jb.getSnapshot().playing, false)
+})
+
+// ---- #199 漫游电台的续播、跨屏带着走与交叉淡化（`adoptRadio`、`exitRadio` 认回库、`playRadio` 的 `crossfadeMs`）----
+
+/** 假时钟：`advance(ms)` 推进并跑到点的计时器（交叉淡化走完后的释放）。 */
+function fakeClock(): { clock: import('./jukebox.ts').JukeboxClock; advance: (ms: number) => void } {
+  let now = 0
+  let seq = 0
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  return {
+    clock: {
+      now: () => now,
+      setTimeout: (fn, ms) => {
+        timers.set(++seq, { at: now + ms, fn })
+        return seq
+      },
+      clearTimeout: (h) => void timers.delete(h as number),
+    },
+    advance(ms) {
+      now += ms
+      for (const [id, t] of [...timers]) {
+        if (t.at > now) continue
+        timers.delete(id)
+        t.fn()
+      }
+    },
+  }
+}
+
+/** 加载要等 `release()` 才兑现的曲目（交叉淡化：加载期间上一首照响）。 */
+function gatedTrack(id: string, lengthMs = 120_000): { track: JukeboxTrack; release: () => void } {
+  let release: () => void = () => {}
+  const loaded = new Promise<JukeboxLoadedTrack>((resolve) => {
+    release = () => resolve({ audioBytes: new Uint8Array([9]), controlPoints: fakeControlPoints })
+  })
+  return { track: { ...track(id, 0, lengthMs), load: () => loaded }, release: () => release() }
+}
+
+const laneRows = (jb: JukeboxPlayer): [string, string | null, number][] => jb.audioLanes().map((l) => [l.role, l.trackId, Math.round(l.volume * 100) / 100])
+
+test('#199 进电台时库里那首在响：playRadio 带 crossfadeMs 时加载期间它照响，新的一首起播后两边同时走斜坡（0→1 / 1→0），走完释放旧元素', async () => {
+  const host = makeFakeHost()
+  const c = fakeClock()
+  const jb = new JukeboxPlayer(host, Math.random, c.clock)
+  jb.setQueue([track('a', 0, 120_000), track('b')])
+  jb.play('a')
+  await flush()
+  const libEl = host.elements.at(-1)!
+  libEl.currentTime = 42
+  jb.enterRadio(radioPort().port)
+  const g = gatedTrack('roam:1')
+  const started = jb.playRadio(g.track, 0, { crossfadeMs: 280 })
+  await flush()
+  assert.equal(libEl.pauseCalls, 0, '加载期间库里那首不停')
+  assert.deepEqual(laneRows(jb), [['retiring', 'a', 1]])
+  assert.equal(jb.sounding(), true)
+  g.release()
+  assert.equal(await started, true)
+  await flush()
+  const radioEl = host.elements.at(-1)!
+  assert.notEqual(radioEl, libEl)
+  assert.equal(radioEl.playCalls, 1)
+  assert.deepEqual(laneRows(jb), [['retiring', 'a', 1], ['current', 'roam:1', 0]], '起播那一刻：旧的满音量、新的从 0 起')
+  assert.equal(jb.audioLanes()[0]!.timeMs, 42_000, '淡出中的那首接着自己的位置响')
+  c.advance(140)
+  assert.deepEqual(laneRows(jb), [['retiring', 'a', 0.5], ['current', 'roam:1', 0.5]])
+  assert.equal(libEl.pauseCalls, 0)
+  c.advance(140)
+  assert.deepEqual(laneRows(jb), [['current', 'roam:1', 1]], '走完：只剩新的一首，满音量')
+  assert.equal(libEl.paused, true)
+  assert.equal(libEl.src, null, '旧元素释放了')
+  assert.equal(host.srcHoldersAtRevoke.every((n) => n === 0), true, '撤销 URL 时没有元素还拿着它')
+})
+
+test('#199 交叉淡化：没要 crossfadeMs 时照旧一刀切；加载期间按暂停，等着淡出的上一首一起停', async () => {
+  const host = makeFakeHost()
+  const c = fakeClock()
+  const jb = new JukeboxPlayer(host, Math.random, c.clock)
+  jb.setQueue([track('a'), track('b')])
+  jb.play('a')
+  await flush()
+  const libEl = host.elements.at(-1)!
+  jb.enterRadio(radioPort().port)
+  await jb.playRadio(track('roam:1'), 0)
+  assert.equal(libEl.src, null, '不带 crossfadeMs：上一首当场释放')
+
+  const host2 = makeFakeHost()
+  const jb3 = new JukeboxPlayer(host2, Math.random, c.clock)
+  jb3.setQueue([track('a')])
+  jb3.play('a')
+  await flush()
+  const el = host2.elements.at(-1)!
+  jb3.enterRadio(radioPort().port)
+  const g = gatedTrack('roam:2')
+  const started = jb3.playRadio(g.track, 0, { crossfadeMs: 280 })
+  await flush()
+  assert.equal(el.pauseCalls, 0)
+  jb3.pause(true)
+  assert.equal(el.paused, true, '用户暂停：淡出中的那首也停')
+  assert.equal(el.src, null)
+  assert.equal(jb3.sounding(), false)
+  g.release()
+  await started
+  assert.equal(host2.elements.at(-1)!.playCalls, 0, '加载完也不出声（窗口里暂停过）')
+})
+
+test('#199 续播：离开漫游时留下在响的电台曲目，回到漫游台对上同一张卡：adoptRadio 接过去，同一个元素、位置不动、不重放；放完照常交给会话', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b')])
+  const first = radioPort()
+  jb.enterRadio(first.port)
+  await jb.playRadio(track('roam:1', 0, 120_000), 0)
+  await flush()
+  const el = host.elements.at(-1)!
+  el.currentTime = 33
+  jb.exitRadio({ keepSounding: true })
+  assert.equal(jb.currentTrack?.id, 'roam:1')
+  const second = radioPort()
+  jb.enterRadio(second.port)
+  assert.equal(jb.adoptRadio(track('roam:2')), false, '别的卡认不上')
+  assert.equal(jb.adoptRadio(track('roam:1', 0, 120_000)), true)
+  assert.equal(host.elements.length, 1, '没有新建元素')
+  assert.equal(el.currentTime, 33, '从当前进度接着放')
+  assert.equal(el.pauseCalls, 0)
+  assert.equal(jb.currentTrack?.id, 'roam:1')
+  assert.equal(jb.getSnapshot().radio, true)
+  assert.equal(jb.getSnapshot().playing, true)
+  el.fireEnded()
+  assert.equal(second.ended, 1, '接过去的这首放完交给会话')
+})
+
+test('#199 续播：主菜单 / 选歌页正放着库里这一首（libraryTrack 认得上）：进电台直接接过去；系统让位过的接着放，用户暂停过的保持暂停', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a', 0, 120_000), track('b')])
+  jb.play('a')
+  await flush()
+  const el = host.elements.at(-1)!
+  el.currentTime = 50
+  const p = radioPort()
+  jb.enterRadio(p.port)
+  const radioTrack: JukeboxTrack = { ...track('roam:7', 0, 120_000), libraryTrack: track('a', 0, 120_000) }
+  assert.equal(jb.adoptRadio(radioTrack), true)
+  assert.equal(host.elements.length, 1)
+  assert.equal(el.currentTime, 50)
+  assert.equal(jb.currentTrack?.id, 'roam:7')
+  el.fireEnded()
+  assert.equal(p.ended, 1, '库里那首放完同样交给会话（读此刻的标记）')
+
+  const host2 = makeFakeHost()
+  const jb2 = new JukeboxPlayer(host2)
+  jb2.setQueue([track('a')])
+  jb2.play('a')
+  await flush()
+  jb2.pause() // 系统让位
+  jb2.enterRadio(radioPort().port)
+  assert.equal(jb2.adoptRadio({ ...track('roam:7'), libraryTrack: track('a') }), true)
+  await flush()
+  assert.equal(jb2.getSnapshot().playing, true, '系统让位的接着放')
+
+  const host3 = makeFakeHost()
+  const jb3 = new JukeboxPlayer(host3)
+  jb3.setQueue([track('a')])
+  jb3.play('a')
+  await flush()
+  jb3.pause(true)
+  jb3.enterRadio(radioPort().port)
+  assert.equal(jb3.adoptRadio({ ...track('roam:7'), libraryTrack: track('a') }), true)
+  await flush()
+  assert.equal(jb3.getSnapshot().playing, false, '用户暂停的保持暂停')
+  assert.equal(new JukeboxPlayer(makeFakeHost()).adoptRadio(track('roam:7')), false, '不在电台里')
+})
+
+test('#199 出电台留下在响的那首：库里也有这一集时认回库队列里那一项（当前位置指向它、换成这张难度的身份、不算「已不在库里」）；选歌页对它 ensurePlaying 是空操作', async () => {
+  const host = makeFakeHost()
+  const jb = new JukeboxPlayer(host)
+  jb.setQueue([track('a'), track('b'), track('c')])
+  jb.toggleShuffle()
+  jb.play('a')
+  await flush()
+  jb.enterRadio(radioPort().port)
+  const home: JukeboxTrack = { ...track('b', 0, 120_000), diffKey: 'b-hard.osu' }
+  await jb.playRadio({ ...track('roam:9', 0, 120_000), libraryTrack: home }, 0)
+  await flush()
+  const el = host.elements.at(-1)!
+  el.currentTime = 20
+  jb.exitRadio({ keepSounding: true })
+  assert.equal(jb.currentTrack?.id, 'b')
+  assert.equal(jb.currentTrack?.diffKey, 'b-hard.osu')
+  assert.deepEqual(jb.getSnapshot().queue.map((t) => t.id), ['a', 'b', 'c'], '不往库队列里多塞一项')
+  assert.equal(el.pauseCalls, 0)
+  assert.equal(jb.getSnapshot().playing, true)
+  jb.ensurePlaying('b')
+  assert.equal(host.elements.length, 2, '同一首：不重放')
+  assert.equal(el.currentTime, 20)
+  el.fireEnded()
+  await flush()
+  assert.equal(jb.currentTrack?.id, 'c', '放完照库队列接下一首（不交给电台）')
+})
+
+test('#199 从漫游带出来的那首，玩家选了别的谱面才换：换的时候交叉淡化（CARRIED_TRACK_CROSSFADE_MS），之后库里自己的换曲照旧一刀切', async () => {
+  const host = makeFakeHost()
+  const c = fakeClock()
+  const jb = new JukeboxPlayer(host, Math.random, c.clock)
+  jb.setQueue([track('a'), track('b')])
+  jb.enterRadio(radioPort().port)
+  await jb.playRadio(track('roam:3', 0, 120_000), 0)
+  await flush()
+  const radioEl = host.elements.at(-1)!
+  jb.exitRadio({ keepSounding: true })
+  jb.ensurePlaying('a') // 选歌页上玩家选了库里的 a
+  await flush()
+  assert.equal(radioEl.pauseCalls, 0, '还在淡出')
+  assert.deepEqual(laneRows(jb), [['retiring', 'roam:3', 1], ['current', 'a', 0]])
+  c.advance(CARRIED_TRACK_CROSSFADE_MS)
+  assert.equal(radioEl.src, null)
+  assert.deepEqual(laneRows(jb), [['current', 'a', 1]])
+  const aEl = host.elements.at(-1)!
+  jb.ensurePlaying('b')
+  await flush()
+  assert.equal(aEl.src, null, '库里自己的换曲不淡化')
+  assert.deepEqual(laneRows(jb), [['current', 'b', 1]])
 })
