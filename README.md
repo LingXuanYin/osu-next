@@ -18,7 +18,7 @@
 
 ### **[▶ Play Online (suwebo.anti-entropy.link)](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
-*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Repository: [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo).*
+*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Formerly su!webo. Repository: [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo).*
 
 <sub>Pre-release preview (changes waiting to be published, may be unstable): [suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link). For normal play use the main site above.</sub>
 
