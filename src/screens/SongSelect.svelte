@@ -371,6 +371,7 @@
   import BottomSheet from '../shell/mobile/BottomSheet.svelte'
   import { DROPDOWN_COMMIT_EVENT, type DropdownCommitDetail } from '../shell/dropdownLogic.ts'
   import DrawableRank from '../scores/DrawableRank.svelte'
+  import SkinRankBadge from '../scores/SkinRankBadge.svelte'
   import { localRankIndex, localRankKey } from '../scores/localRank.ts'
   import { scoreRankName } from './resultsRank.ts'
   import { difficultyPanelMenuEntries, groupPanelMenuEntries, setPanelMenuEntries } from './songSelectPanelMenu.ts'
@@ -5990,7 +5991,8 @@
                        小牌是评级的唯一载体，可读名称由 `DrawableRank` 的 `role="img"` 给出；`data-rank` 是评级的枚举名（银色与普通 S / X 字母相同，只能靠它认）。 -->
                   {#if localRank}
                     <span class="ss-local-rank" data-testid="row-local-rank" data-rank={scoreRankName(localRank.rank)}>
-                      <DrawableRank rank={localRank.rank} colourVar={localRank.colourVar} />
+                      <!-- #198：「对齐 stable」的导入皮肤带 `ranking-{评级}-small` 时换成它，没有就是本仓的小牌（`SkinRankBadge`）。 -->
+                      <SkinRankBadge rank={localRank.rank} class="ss-local-rank-skin"><DrawableRank rank={localRank.rank} colourVar={localRank.colourVar} /></SkinRankBadge>
                     </span>
                   {/if}
 
@@ -8340,6 +8342,18 @@
     flex: none;
     width: calc(var(--ss-u) * 32);
     height: calc(var(--ss-u) * 16);
+  }
+
+  /* #198：皮肤的 `ranking-*-small`（常见是竖长的图）：高放宽到 24 单位、在 32 宽的格里等比居中，不改变行的排法（本仓选的值，stable 的选歌面板没有对应的格）。 */
+  .ss-local-rank:has(:global(.ss-local-rank-skin)) {
+    display: grid;
+    place-items: center;
+    height: calc(var(--ss-u) * 24);
+  }
+
+  .ss-local-rank :global(.ss-local-rank-skin) {
+    width: 100%;
+    height: 100%;
   }
 
   .ss-row {
