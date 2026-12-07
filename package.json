@@ -59,6 +59,7 @@
     "@fontsource-variable/manrope": "5.3.0",
     "@fontsource-variable/noto-sans-kr": "5.3.1",
     "@fontsource-variable/noto-sans-sc": "5.3.1",
+    "@neta-art/cohub": "13.37.0",
     "fflate": "^0.8.3",
     "idb-keyval": "^6.3.0",
     "lzma-js-simple-v2": "^1.2.3",

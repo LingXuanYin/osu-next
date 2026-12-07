@@ -152,9 +152,10 @@ and upstream repository.
 | `decimal.js-light` | MIT | Copyright (c) 2020 Michael Mclaughlin |
 | `lodash.transform` | MIT | Copyright jQuery Foundation and other contributors |
 | `big-integer` | Unlicense | Public domain dedication (Peter Olson) |
+| `@neta-art/cohub` | Apache-2.0 | Copyright 2026 Viscept Limited |
 
 The MIT text above applies verbatim to each MIT-licensed package, substituting its
-own copyright holder. The Apache-2.0 package (`idb-keyval`) is licensed under the
+own copyright holder. The Apache-2.0 packages (`idb-keyval`, `@neta-art/cohub`) are licensed under the
 Apache License 2.0; the full text is at <https://www.apache.org/licenses/LICENSE-2.0>.
 The ISC licence is the MIT text with the "sublicense" and "merge" wording removed
 (<https://opensource.org/license/isc-license-txt>). The BSD-3-Clause package is
@@ -164,6 +165,13 @@ with the copyright holder named in the table.
 `@discord/embedded-app-sdk` and its dependencies are in a separate chunk that is loaded only
 when su!webo runs as a Discord Activity (`src/channel/discord.ts`). `big-integer` is dedicated to
 the public domain under the Unlicense (<https://unlicense.org/>).
+
+`@neta-art/cohub` is in a separate chunk that is loaded only when su!webo runs as a Cohub / Neta
+Studio app (`src/channel/neta.ts`); it brings its own copy of `zod` (v4, same licence and holder as
+above). Its NOTICE file reads: "Cohub. Copyright 2026 Viscept Limited. This product includes software
+developed by Viscept Limited and contributors." Its other dependencies (`@chenglou/pretext`,
+`es-module-lexer`, `perfect-freehand`, all MIT) are not reached by the code su!webo imports and are
+not in the bundle.
 
 Type-only packages (`@types/*`, `@webgpu/types`) are build-time only and are not part of
 the shipped bundle.

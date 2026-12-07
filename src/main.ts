@@ -15,6 +15,7 @@ import { dismissBootSpinner, whenBootSpinnerPainted } from './boot/bootSpinner.t
 import { BOOT_PRECOMPILE_RECORD, bootPrecompileNeeded } from './boot/bootPrecompile.ts'
 import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPrecompileInPage.ts'
 import { isDiscordActivity, startDiscordActivity } from './channel/discord.ts'
+import { isCohubApp } from './channel/neta.ts'
 import { deviceProfile } from './platform/deviceProfile.ts'
 import { registerServiceWorker, type ServiceWorkerEnv } from './platform/serviceWorker.ts'
 
@@ -121,6 +122,8 @@ void Promise.all([settingsLoaded, rendererReady, discordReady])
     // 265：启动等待期的加载圈（`index.html`）在片头挂上的同一刻收掉（官方 `Loader.cs:89-104`，偏差见 `boot/bootSpinner.ts`）。
     dismissBootSpinner()
     mount(App, { target: document.getElementById('app')! })
+    // Neta Studio / Cohub App（`channel/neta.ts`）：把世界里打开、拖入或由 agent 调用的谱面包交给导入流程；只在 Cohub 的 App 主机上加载 SDK。
+    if (isCohubApp()) void import('./channel/neta.ts').then((m) => m.startNetaChannel()).catch((err: unknown) => console.error('[neta] channel setup failed:', err))
     // 260：应用挂上之后再过几帧卸掉预编副本，走完才记下本构建（`boot/bootPrecompile.ts`）。
     void bootPrecompile.then((p) => p?.release())
     // 140：`index.html` 里的着色器预热环在加载阶段已经画过；应用挂上、再画两帧之后摘掉（片头有自己的预热环兜底，见 `Intro.svelte`）。
