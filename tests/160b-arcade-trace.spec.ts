@@ -15,7 +15,7 @@ import { installTrackTimeCapture } from './helpers/trackTime'
 import { collectPageErrors } from './helpers/pageErrors'
 import { waitForResultsSettled } from './helpers/resultsSettled'
 import { closeSongSelectMods, openSongSelectMods } from './helpers/songSelect43d'
-import { captureTraceFrames, lastRecordedTrace, recordTraceSnapshots, takeTraceFrames, RESULT, readTrace, readTraceWhenDrawn, selectTrace, traceOsz, type TraceSnapshot } from './helpers/arcadeTrace160b'
+import { captureTraceFrames, lastRecordedTrace, recordTraceSnapshots, takeTraceFrames, RESULT, readTraceWhenDrawn, selectTrace, traceOsz, type TraceSnapshot } from './helpers/arcadeTrace160b'
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const
 /** Touches are dispatched this long before the node: the CDP round trip. */
@@ -175,10 +175,27 @@ test.describe('desktop', () => {
   test('#160 Trace: on desktop the picture sits in a centred 9:16 frame; nodes stay inside it', async ({ page }, testInfo) => {
     test.setTimeout(90_000)
     const errors = collectPageErrors(page)
-    await startTrace(page, 'auto')
+    // The 30 s tail and the in-page wait: on a slow runner the read came late, with one node left on a short chart
+    // (full run 47740216631). The frame whose nodes are checked is the first one with at least two on screen.
+    await startTrace(page, 'auto', false, false, 30_000)
     await readTraceWhenDrawn(page)
     await waitUntilTrackTime(page, 3600)
-    const s = await readTrace(page)
+    const s = await page.evaluate(
+      () =>
+        new Promise<TraceSnapshot | null>((resolve) => {
+          const read = (window as unknown as { __owArcadeTrace: () => TraceSnapshot }).__owArcadeTrace
+          const until = performance.now() + 20_000
+          const step = (): void => {
+            const snap = read()
+            if (snap.nodes.length > 1) resolve(snap)
+            else if (performance.now() > until) resolve(null)
+            else requestAnimationFrame(step)
+          }
+          step()
+        }),
+    )
+    expect(s, 'a frame with at least two nodes on screen').not.toBeNull()
+    if (!s) return
     const width = s.canvas.height * (9 / 16)
     expect(Math.abs(s.frame.width - width)).toBeLessThan(0.5)
     expect(Math.abs(s.frame.x - (s.canvas.width - width) / 2)).toBeLessThan(0.5)
