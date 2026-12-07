@@ -9,6 +9,8 @@ import { HoverBehavior } from './hoverBehavior.ts'
 class FakeOutput implements UiSoundOutput {
   audible = true
   played: ResolvedUiSound[] = []
+  /** #198：每次 `play` 收到的触发来源（输出端按它认 stable 皮肤音效，`stableUiSampleMap.ts`）。 */
+  tags: string[] = []
   loops: Array<{ sample: string; volumes: number[]; stopped: boolean }> = []
 
   canPlay(): boolean {
@@ -18,8 +20,9 @@ class FakeOutput implements UiSoundOutput {
   /** 每次 `play` 起的一次性音：`stops` 记它们各被停了几次（按起播的先后）。 */
   stops: number[] = []
 
-  play(req: ResolvedUiSound): UiOneShotVoice {
+  play(req: ResolvedUiSound, tag: string): UiOneShotVoice {
     this.played.push(req)
+    this.tags.push(tag)
     const at = this.stops.push(0) - 1
     return {
       stop: () => {
@@ -55,6 +58,15 @@ test('play：缺省音高 1、音量 1、声像 0、延迟 0，记一条触发�
   assert.deepEqual([e.kind, e.sample, e.pitch, e.volume, e.pan, e.delayMs, e.tag, e.audible], ['play', 'error', 1, 1, 0, 0, 'x', true])
   assert.equal(output.played.length, 1)
   assert.equal(hub.startedCount(), 1)
+})
+
+test('#198：触发来源也交给输出端（缺省空串）；悬停与点击基础件带的来源同样传过去', () => {
+  const { hub, output } = makeHub()
+  hub.play({ sample: 'error', tag: 'x' })
+  hub.play({ sample: 'error' })
+  hub.playHover('tab', { buttonsPressed: false, enabled: true, tag: 'screen-back:footer-back' })
+  hub.playClick('default', { button: 0, enabled: true, tag: 'carousel-panel:set' })
+  assert.deepEqual(output.tags, ['x', '', 'screen-back:footer-back', 'carousel-panel:set'])
 })
 
 test('输出端不可播（effect 音量为 0 / 上下文没起来）：照样记触发，但不交给输出端，也不计入 started', () => {

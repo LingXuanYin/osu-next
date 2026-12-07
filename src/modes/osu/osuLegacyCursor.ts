@@ -17,6 +17,7 @@ import { skinTexturesFor } from './skinTextureBridge.ts'
 import type { RgbColour } from '../../skin/types.ts'
 import type { LegacyFrame } from './osuLegacySkin.ts'
 import { STAR_BREAK_ADDITIVE_DEFAULT } from './osuCursorParticles.ts'
+import { legacyCursorCentre, legacyCursorExpand, legacyCursorRotate, legacyCursorTrailRotate } from './cursorVisuals.ts'
 
 export interface LegacyCursorSkin {
   /** `cursor` 图：按下放大与旋转的对象（官方 `ExpandTarget`，`LegacyCursor.cs:39-44`）。 */
@@ -73,7 +74,7 @@ export function loadLegacyCursorSkin(skin: ComposedSkin = currentSkin): Promise<
 
 /** 按皮肤链（谱面层、玩家层）把光标与拖尾的旧版部件与行为开关解出来。渲染器构造时按 `currentSkin` `await` 一次；48u：游玩中换层时按目标开关下的快照再解一份。 */
 async function decodeLegacyCursorSkin(scope: OwnedTextureScope, skin: ComposedSkin): Promise<LegacyCursorSkins> {
-  const expand = skin.getConfig<boolean>('CursorExpand') ?? true
+  const expand = legacyCursorExpand(skin)
   const layers = skin.legacyLayers()
   const cursorLayer = layers.find((l) => l.getTextureUrl('cursor') !== null)
   const trailLayer = layers.find((l) => l.getTextureUrl('cursortrail') !== null)
@@ -83,17 +84,17 @@ async function decodeLegacyCursorSkin(scope: OwnedTextureScope, skin: ComposedSk
     cursor = {
       cursor: image!,
       middle,
-      centre: cursorLayer.getConfig<boolean>('CursorCentre') ?? true,
-      spin: cursorLayer.getConfig<boolean>('CursorRotate') ?? true,
+      centre: legacyCursorCentre(cursorLayer),
+      spin: legacyCursorRotate(cursorLayer),
     }
   }
   let trail: LegacyCursorTrailSkin | null = null
   if (trailLayer !== undefined) {
     trail = {
       texture: (await loadFrameOf(scope, trailLayer, 'cursortrail'))!,
-      rotate: trailLayer.getConfig<boolean>('CursorTrailRotate') ?? true,
+      rotate: legacyCursorTrailRotate(trailLayer),
       disjoint: cursor === null || cursor.middle === null,
-      centre: trailLayer.getConfig<boolean>('CursorCentre') ?? true,
+      centre: legacyCursorCentre(trailLayer),
     }
   }
   // 48r：涟漪同样各问各的，取第一个有 `cursor-ripple` 的层（`OsuLegacySkinTransformer.cs:222`），图取那一层自己的。

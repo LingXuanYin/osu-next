@@ -13,7 +13,16 @@
   // 大小 = 基准尺寸 × 设置 `menuCursorSize`（官方是贴图 × 0.15 × 设置值，`:254`、`:275`；贴图不可抄，基准尺寸自选）。
   //
   // 事件监听在 window 的捕获阶段：页面里的组件常对事件 `stopPropagation`，捕获阶段挡不住，才不会漏掉按下与松开。
+  //
+  // #198「对齐 stable」：导入的 `.osk` 且设置为 stable（`stableLegacyActive`）、皮肤里有 `cursor` 时，本体换成皮肤的 `cursor` / `cursormiddle`，
+  // 拖尾画在一层 canvas 上；放大、转动、拖尾的规则与尺寸在 `menuLegacyCursor.ts`。显不显示（触屏收起、窗口失焦）仍由 `cursorDisplay` 决定，
+  // 只取它的透明度；lazer 菜单光标特有的拖动旋转与弹入缩放不用。皮肤没有 `cursor`、图解不出来时保持本仓原生的光标。
   import { onMount } from 'svelte'
+  import { onSkinChanged } from '../skin/currentSkin.ts'
+  import { activeStableLegacyLayer, stableLegacyActive } from '../skin/legacyFidelity.ts'
+  import type { LegacySkinLayer } from '../skin/import/LegacySkinLayer.ts'
+  import { screenUnits } from '../design/screenUnits.ts'
+  import { MenuLegacyCursorMotion, MenuLegacyTrail, menuLegacyCursorParts, menuLegacyDisplayPx, type MenuLegacyCursorParts, type MenuLegacyImage } from './menuLegacyCursor.ts'
   import { SETTINGS_SCHEMA } from '../settings/schema.ts'
   import { getSetting } from '../settings/store.ts'
   import { cursorDisplay } from './menuCursorService.ts'
@@ -37,6 +46,45 @@
   let bodyEl: HTMLDivElement
   let additiveEl: HTMLDivElement
 
+  /** #198：解好的皮肤光标（图都已 `decode()`，宽高可读）。 */
+  interface LoadedLegacyCursor {
+    readonly parts: MenuLegacyCursorParts
+    readonly cursor: HTMLImageElement
+    readonly middle: HTMLImageElement | null
+    readonly trail: HTMLImageElement | null
+    readonly motion: MenuLegacyCursorMotion
+  }
+  let legacy = $state<LoadedLegacyCursor | null>(null)
+  let legacyEl: HTMLDivElement | undefined = $state()
+  let legacyCursorEl: HTMLImageElement | undefined = $state()
+  let legacyMiddleEl: HTMLImageElement | undefined = $state()
+  let trailCanvas: HTMLCanvasElement | undefined = $state()
+
+  /** 解一张皮肤图；解不出来时带上下文报错并返回 `null`（调用方回退）。 */
+  async function decodeSkinImage(image: MenuLegacyImage, name: string): Promise<HTMLImageElement | null> {
+    const el = new Image()
+    el.src = image.url
+    try {
+      await el.decode()
+      return el
+    } catch (err) {
+      console.error(`Skin menu cursor image "${name}" could not be decoded; ${name === 'cursor' ? 'the built-in menu cursor is used instead' : 'it is left out'}.`, err)
+      return null
+    }
+  }
+
+  async function loadLegacyCursor(layer: LegacySkinLayer): Promise<LoadedLegacyCursor | null> {
+    const parts = menuLegacyCursorParts(layer)
+    if (parts === null) return null
+    const [cursor, middle, trail] = await Promise.all([
+      decodeSkinImage(parts.cursor, 'cursor'),
+      parts.middle === null ? null : decodeSkinImage(parts.middle, 'cursormiddle'),
+      parts.trail === null ? null : decodeSkinImage(parts.trail, 'cursortrail'),
+    ])
+    if (cursor === null) return null
+    return { parts, cursor, middle, trail, motion: new MenuLegacyCursorMotion(parts, performance.now()) }
+  }
+
   /** 测试钩子 `window.__owMenuCursor()` 读到的：这一帧真正写进节点的值。 */
   interface MenuCursorReading {
     /** 这一帧用的时钟读数（`performance.now()`，毫秒）：端到端用它把读数对到按下、松开的时刻上。 */
@@ -50,11 +98,37 @@
     readonly additiveAlpha: number
     /** 光标盒子的布局边长（CSS px，不含缩放与旋转）。 */
     readonly sizePx: number
+    /** #198：皮肤光标（`null` = 本仓原生光标）。`widthPx` 是 `cursor` 的布局宽（不含放大），`trailParts` 是这一帧画了几片拖尾。 */
+    readonly legacy: { readonly cursorUrl: string; readonly widthPx: number; readonly scale: number; readonly rotationDeg: number; readonly trailParts: number } | null
   }
   type HookWindow = { __owMenuCursor?: () => MenuCursorReading }
 
   onMount(() => {
     const now = (): number => performance.now()
+
+    // #198：当前生效的 stable 皮肤层换了（换皮肤、切开关）就重新取部件；序号挡掉迟到的旧结果。
+    let legacyLayer: LegacySkinLayer | null = null
+    let legacySeq = 0
+    const refreshLegacy = (): void => {
+      const layer = activeStableLegacyLayer()
+      if (layer === legacyLayer) return
+      legacyLayer = layer
+      const seq = ++legacySeq
+      if (layer === null) {
+        legacy = null
+        return
+      }
+      void loadLegacyCursor(layer).then((loaded) => {
+        if (seq === legacySeq) legacy = loaded
+      })
+    }
+    const offFidelity = stableLegacyActive.subscribe(refreshLegacy)
+    const offSkin = onSkinChanged(refreshLegacy)
+    let unitPx = screenUnits(window.innerWidth, window.innerHeight).s1
+    const onResize = (): void => {
+      unitPx = screenUnits(window.innerWidth, window.innerHeight).s1
+    }
+    window.addEventListener('resize', onResize)
     // 窗口聚焦状态（官方 `game.IsActive`）：按事件的含义更新，起始值读一次 `document.hasFocus()`。
     cursorDisplay.windowActive(document.hasFocus(), now())
     const onWindowFocus = (): void => cursorDisplay.windowActive(true, now())
@@ -69,10 +143,12 @@
     const onPointerDown = (e: PointerEvent): void => {
       cursorDisplay.pointerSource(e.pointerType)
       cursorDisplay.pointerDown(e.clientX, e.clientY, now(), getSetting(SETTINGS_SCHEMA.cursorRotation))
+      legacy?.motion.press(now())
     }
     const onPointerUp = (e: PointerEvent): void => {
       cursorDisplay.pointerSource(e.pointerType)
       cursorDisplay.pointerUp(e.clientX, e.clientY, e.buttons, now())
+      if (e.buttons === 0) legacy?.motion.release(now())
     }
     const onKeyDown = (e: KeyboardEvent): void => cursorDisplay.keyDown(e.repeat, now())
     const onKeyUp = (): void => cursorDisplay.keyUp(now())
@@ -101,7 +177,97 @@
     let writtenTransform = ''
     let writtenOpacity = -1
     let writtenAdditive = -1
-    let reading: MenuCursorReading = { timeMs: 0, hasPointer: false, x: 0, y: 0, alpha: 0, scale: 0.6, rotation: 0, additiveAlpha: 0, sizePx }
+    let reading: MenuCursorReading = { timeMs: 0, hasPointer: false, x: 0, y: 0, alpha: 0, scale: 0.6, rotation: 0, additiveAlpha: 0, sizePx, legacy: null }
+
+    // #198：皮肤光标这一帧的写入（同样只在变了时写样式）。拖尾按 `cursortrail` 的显示宽建，宽变了（视口、大小设置）就重建。
+    let drawnLegacy: LoadedLegacyCursor | null = null
+    let legacyTrail: MenuLegacyTrail | null = null
+    let legacyTrailWidth = -1
+    let trailDrawn = false
+    let writtenLegacyTransform = ''
+    let writtenLegacyOpacity = -1
+    let writtenLegacyWidth = -1
+    const frameLegacy = (l: LoadedLegacyCursor, frameMs: number, x: number, y: number, alpha: number, size: number): MenuCursorReading['legacy'] => {
+      if (drawnLegacy !== l) {
+        drawnLegacy = l
+        legacyTrail = null
+        legacyTrailWidth = -1
+        writtenLegacyTransform = ''
+        writtenLegacyOpacity = -1
+        writtenLegacyWidth = -1
+      }
+      const { parts } = l
+      const w = menuLegacyDisplayPx(l.cursor.naturalWidth, parts.cursor.scale, unitPx, size)
+      const h = menuLegacyDisplayPx(l.cursor.naturalHeight, parts.cursor.scale, unitPx, size)
+      const scale = l.motion.scale(frameMs)
+      const rotationDeg = l.motion.rotationDeg(frameMs)
+      if (legacyEl !== undefined && legacyCursorEl !== undefined) {
+        if (w !== writtenLegacyWidth) {
+          writtenLegacyWidth = w
+          legacyCursorEl.style.width = `${w}px`
+          legacyCursorEl.style.height = `${h}px`
+          if (l.middle !== null && parts.middle !== null && legacyMiddleEl !== undefined) {
+            legacyMiddleEl.style.width = `${menuLegacyDisplayPx(l.middle.naturalWidth, parts.middle.scale, unitPx, size)}px`
+            legacyMiddleEl.style.height = `${menuLegacyDisplayPx(l.middle.naturalHeight, parts.middle.scale, unitPx, size)}px`
+          }
+        }
+        const container = `translate(${x}px, ${y}px)`
+        if (container !== writtenLegacyTransform) {
+          legacyEl.style.transform = container
+          writtenLegacyTransform = container
+        }
+        legacyCursorEl.style.transform = `${parts.centre ? 'translate(-50%, -50%) ' : ''}rotate(${rotationDeg}deg) scale(${scale})`
+        if (alpha !== writtenLegacyOpacity) {
+          legacyEl.style.opacity = String(alpha)
+          writtenLegacyOpacity = alpha
+        }
+      }
+      let trailParts = 0
+      if (l.trail !== null && parts.trail !== null && trailCanvas !== undefined) {
+        const tw = menuLegacyDisplayPx(l.trail.naturalWidth, parts.trail.scale, unitPx, size)
+        const th = menuLegacyDisplayPx(l.trail.naturalHeight, parts.trail.scale, unitPx, size)
+        if (tw !== legacyTrailWidth) {
+          legacyTrailWidth = tw
+          legacyTrail = new MenuLegacyTrail({ disjoint: parts.disjointTrail, displayWidthPx: tw })
+        }
+        legacyTrail!.update(frameMs, x, y, alpha > 0, scale, size)
+        const dpr = window.devicePixelRatio || 1
+        const cw = Math.round(window.innerWidth * dpr)
+        const ch = Math.round(window.innerHeight * dpr)
+        if (trailCanvas.width !== cw || trailCanvas.height !== ch) {
+          trailCanvas.width = cw
+          trailCanvas.height = ch
+        }
+        const ctx = trailCanvas.getContext('2d')
+        if (ctx !== null) {
+          if (trailDrawn) ctx.clearRect(0, 0, cw, ch)
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          // 沿路径插片的拖尾加色、原点居中；分离拖尾不加色、原点按 `CursorCentre`（`LegacyCursorTrail.cs:47-53`）。
+          ctx.globalCompositeOperation = parts.disjointTrail ? 'source-over' : 'lighter'
+          const anchor = parts.disjointTrail && !parts.centre ? 0 : 0.5
+          const partRotation = parts.trailRotate ? (rotationDeg * Math.PI) / 180 : 0
+          const image = l.trail
+          legacyTrail!.forEachPart(frameMs, (px, py, partAlpha, partScale) => {
+            trailParts++
+            ctx.globalAlpha = partAlpha
+            const pw = tw * partScale
+            const ph = th * partScale
+            if (partRotation === 0) {
+              ctx.drawImage(image, px - pw * anchor, py - ph * anchor, pw, ph)
+            } else {
+              ctx.save()
+              ctx.translate(px, py)
+              ctx.rotate(partRotation)
+              ctx.drawImage(image, -pw * anchor, -ph * anchor, pw, ph)
+              ctx.restore()
+            }
+          })
+          ctx.globalAlpha = 1
+          trailDrawn = trailParts > 0
+        }
+      }
+      return { cursorUrl: parts.cursor.url, widthPx: w, scale, rotationDeg, trailParts }
+    }
 
     // 274：命中检测只在指针动了、提供者变了、布局变了时重做；「布局变了」的信号由这个观察者给（`hoverWatch.ts`），每帧在 `frame` 之前取一次动画状态。
     const hoverWatch = startHoverWatch(cursorDisplay)
@@ -120,20 +286,24 @@
         writtenSize = sizePx
       }
       const alpha = f.hasPointer ? f.pose.alpha : 0
+      // #198：皮肤光标在用时，原生光标透明（节点留着，读数钩子照旧）。
+      const l = legacy
+      const legacyReading = l === null ? null : frameLegacy(l, frameMs, f.x, f.y, alpha, getSetting(SETTINGS_SCHEMA.menuCursorSize))
+      const nativeAlpha = l === null ? alpha : 0
       const transform = `translate(${f.x}px, ${f.y}px) rotate(${f.pose.rotation}deg) scale(${f.pose.scale})`
       if (transform !== writtenTransform) {
         cursorEl.style.transform = transform
         writtenTransform = transform
       }
-      if (alpha !== writtenOpacity) {
-        cursorEl.style.opacity = String(alpha)
-        writtenOpacity = alpha
+      if (nativeAlpha !== writtenOpacity) {
+        cursorEl.style.opacity = String(nativeAlpha)
+        writtenOpacity = nativeAlpha
       }
       if (f.pose.additiveAlpha !== writtenAdditive) {
         additiveEl.style.opacity = String(f.pose.additiveAlpha * ADDITIVE_GAIN)
         writtenAdditive = f.pose.additiveAlpha
       }
-      reading = { timeMs: frameMs, hasPointer: f.hasPointer, x: f.x, y: f.y, alpha, scale: f.pose.scale, rotation: f.pose.rotation, additiveAlpha: f.pose.additiveAlpha, sizePx }
+      reading = { timeMs: frameMs, hasPointer: f.hasPointer, x: f.x, y: f.y, alpha, scale: f.pose.scale, rotation: f.pose.rotation, additiveAlpha: f.pose.additiveAlpha, sizePx, legacy: legacyReading }
       raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
@@ -145,6 +315,10 @@
 
     return () => {
       cancelAnimationFrame(raf)
+      offFidelity()
+      offSkin()
+      legacySeq++
+      window.removeEventListener('resize', onResize)
       hoverWatch.dispose()
       window.removeEventListener('dragstart', onDragStart, true)
       window.removeEventListener('mousedown', onMouseDown, true)
@@ -165,6 +339,16 @@
 
 <!-- 整个视口的一层，盖在所有东西之上（官方菜单光标 `Depth = float.MinValue`，`CursorContainer.cs:23`），不接收任何指针事件。 -->
 <div class="menu-cursor-layer" aria-hidden="true" data-testid="menu-cursor-layer">
+  {#if legacy !== null}
+    <!-- #198：皮肤光标。拖尾在下、光标在上；`cursormiddle` 盖在 `cursor` 上，不放大不转（`LegacyCursor.cs:39-50`）。 -->
+    <canvas class="legacy-trail" data-testid="menu-cursor-legacy-trail" bind:this={trailCanvas}></canvas>
+    <div class="legacy-cursor" data-testid="menu-cursor-legacy" bind:this={legacyEl}>
+      <img class="legacy-cursor-main" class:centre={legacy.parts.centre} src={legacy.parts.cursor.url} alt="" draggable="false" bind:this={legacyCursorEl} />
+      {#if legacy.middle !== null && legacy.parts.middle !== null}
+        <img class="legacy-cursor-middle" class:centre={legacy.parts.centre} src={legacy.parts.middle.url} alt="" draggable="false" bind:this={legacyMiddleEl} />
+      {/if}
+    </div>
+  {/if}
   <div class="menu-cursor" data-testid="menu-cursor" bind:this={cursorEl}>
     <div class="menu-cursor-body" data-testid="menu-cursor-body" bind:this={bodyEl}>
       <!-- 本体在下，按下时的光边在上（官方 `menu-cursor` 与 `menu-cursor-additive`，`MenuCursorContainer.cs:268-278`）。
@@ -191,6 +375,40 @@
     z-index: 2147483647;
     pointer-events: none;
     overflow: hidden;
+  }
+
+  /* #198：皮肤光标。容器只管位置与透明度；`cursor` 的放大与转动绕它的原点（`CursorCentre` 开是中心，关是左上角 = 指针处）。 */
+  .legacy-trail {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .legacy-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    will-change: transform, opacity;
+  }
+
+  .legacy-cursor-main,
+  .legacy-cursor-middle {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: none;
+    transform-origin: 0 0;
+    user-select: none;
+  }
+
+  .legacy-cursor-main.centre {
+    transform-origin: 50% 50%;
+  }
+
+  .legacy-cursor-middle.centre {
+    transform: translate(-50%, -50%);
   }
 
   /* 位置、旋转、缩放、透明度都写在这个节点上（`transform-origin` 取左上角 = 箭头尖）。 */
