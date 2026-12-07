@@ -27,6 +27,7 @@ import type { ArcadeRenderer } from '../core/types.ts'
 import { TRACE_ACTION, type TraceObject, type TraceTimingSection } from './convert.ts'
 import { TraceBeatClock, TracePath, TraceScroll, traceBeatsBetween } from './geometry.ts'
 import type { TraceRuleset } from './TraceRuleset.ts'
+import { installTraceHook, type TraceHookSnapshot } from './traceHook.ts'
 
 // ---- palette (original) ---------------------------------------------------------------------------------------------
 
@@ -36,6 +37,7 @@ const COLOUR_CORE = 0xfff3e8
 const COLOUR_GOLD = 0xffd36e
 const COLOUR_DULL = 0x6e5a6a
 const COLOUR_FLASH = 0xff4d5e
+const COLOUR_MISS_SHARD = 0xb34a5a
 const COLOUR_FIELD = 0x0d0a18
 const COLOUR_OUTSIDE = 0x000000
 
@@ -58,6 +60,7 @@ const LINE_STEP_PX = 14
 // ---- timing of effects (ms) -----------------------------------------------------------------------------------------
 
 const BURST_MS = 340
+const FLASH_DISC_MS = 160
 const SHARD_MS = 440
 const MISS_FADE_MS = 420
 const FLASH_MS = 260
@@ -66,6 +69,8 @@ const FLARE_MS = 200
 /** A finished object stays in the live range this long (longest effect). */
 const LINGER_MS = 600
 const RIPPLE_SLOTS = 6
+/** Presses kept for the test hook. */
+const HOOK_PRESSES = 256
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
@@ -106,6 +111,10 @@ function starPoints(spikes: number, outer: number, inner: number): number[] {
   return pts
 }
 
+/** Unit shapes are drawn at this radius and scaled down by it: Pixi tessellates a circle by its drawn radius, so a radius-1
+ *  circle scaled up shows its polygon edges. */
+const U = 64
+
 interface UnitShapes {
   readonly disc: GraphicsContext
   readonly ring: GraphicsContext
@@ -115,20 +124,25 @@ interface UnitShapes {
   readonly shard: GraphicsContext
 }
 
+/** A soft radial glow: many thin concentric discs whose alphas add up to a smooth falloff (no gradient texture). */
+function haloContext(): GraphicsContext {
+  const ctx = new GraphicsContext()
+  const rings = 14
+  for (let k = 0; k < rings; k++) {
+    const r = U * (1 - k / rings)
+    ctx.circle(0, 0, r).fill({ color: 0xffffff, alpha: 0.018 + 0.006 * k })
+  }
+  return ctx
+}
+
 function createUnitShapes(): UnitShapes {
   return {
-    disc: new GraphicsContext().circle(0, 0, 1).fill(0xffffff),
-    ring: new GraphicsContext().circle(0, 0, 1).stroke({ width: 0.16, color: 0xffffff }),
-    thinRing: new GraphicsContext().circle(0, 0, 1).stroke({ width: 0.07, color: 0xffffff }),
-    halo: new GraphicsContext()
-      .circle(0, 0, 1)
-      .fill({ color: 0xffffff, alpha: 0.06 })
-      .circle(0, 0, 0.72)
-      .fill({ color: 0xffffff, alpha: 0.08 })
-      .circle(0, 0, 0.48)
-      .fill({ color: 0xffffff, alpha: 0.12 }),
-    star: new GraphicsContext().poly(starPoints(4, 1, 0.34)).fill(0xffffff),
-    shard: new GraphicsContext().poly([0, -1, 0.32, 0, 0, 1, -0.32, 0]).fill(0xffffff),
+    disc: new GraphicsContext().circle(0, 0, U).fill(0xffffff),
+    ring: new GraphicsContext().circle(0, 0, U).stroke({ width: 0.16 * U, color: 0xffffff }),
+    thinRing: new GraphicsContext().circle(0, 0, U).stroke({ width: 0.07 * U, color: 0xffffff }),
+    halo: haloContext(),
+    star: new GraphicsContext().poly(starPoints(4, U, 0.34 * U)).fill(0xffffff),
+    shard: new GraphicsContext().poly([0, -U, 0.32 * U, 0, 0, U, -0.32 * U, 0]).fill(0xffffff),
   }
 }
 
@@ -151,6 +165,7 @@ class NodeView {
     this.outer.scale.set(1.5)
     this.core.scale.set(0.56)
     this.star.scale.set(0.95)
+    this.halo.blendMode = 'add'
     this.root.addChild(this.halo, this.outer, this.ring, this.core, this.star)
   }
 }
@@ -201,6 +216,8 @@ export class TraceRenderer implements ArcadeRenderer {
   private readonly nodePool: NodeView[] = []
   private readonly ringPool: Graphics[] = []
   private readonly shardPool: Graphics[] = []
+  private readonly thinRingPool: Graphics[] = []
+  private readonly flashPool: Graphics[] = []
   private readonly shownRails: Graphics[] = []
   private readonly ripples: number[] = []
 
@@ -216,6 +233,15 @@ export class TraceRenderer implements ArcadeRenderer {
   private lastObjects: readonly LaneObjectState[] | null = null
   private lastTrackTimeMs = Number.NEGATIVE_INFINITY
   private firstLive = 0
+  /** Test hook state: which object each pooled node showed in the last frame, and the presses seen. */
+  private readonly nodeIndex: number[] = []
+  private readonly hookPresses: number[] = []
+  private lastRuleset: TraceRuleset | null = null
+  private sparkX = 0
+  /** Per-frame counters of the burst pools (reset at the start of `render`). */
+  private thinRings = 0
+  private flashes = 0
+  private readonly removeHook: () => void
 
   private constructor(playfieldRoot: Container, width: number, height: number) {
     this.root.label = 'arcade-trace'
@@ -233,9 +259,14 @@ export class TraceRenderer implements ArcadeRenderer {
     this.lockRing = new Graphics(this.shapes.thinRing)
     this.lockRing.label = 'trace-lock'
     this.coreLayer.tint = COLOUR_CORE
+    // Light adds up: glows, effects and the spark halo blend additively (neon on a dark field).
+    this.glowLayer.blendMode = 'add'
+    this.fxLayer.blendMode = 'add'
+    this.sparkHalo.blendMode = 'add'
     this.root.addChild(this.backdrop, this.scroller, this.nodeLayer, this.lockRing, this.veil, this.barGlow, this.barCore, this.sparkLayer, this.fxLayer)
     playfieldRoot.addChild(this.root)
     this.resize(width, height)
+    this.removeHook = __OW_TEST_HOOKS__ ? installTraceHook(() => this.hookSnapshot()) : () => undefined
   }
 
   static async create(playfieldRoot: Container, initialWidth: number, initialHeight: number): Promise<TraceRenderer> {
@@ -273,6 +304,10 @@ export class TraceRenderer implements ArcadeRenderer {
 
   onRulesetInput(event: RulesetInputEvent): void {
     if (event.type !== 'press' || event.blocked === true) return
+    if (__OW_TEST_HOOKS__) {
+      this.hookPresses.push(event.timeMs)
+      if (this.hookPresses.length > HOOK_PRESSES) this.hookPresses.shift()
+    }
     this.ripples.push(event.timeMs)
     if (this.ripples.length > RIPPLE_SLOTS) this.ripples.shift()
   }
@@ -284,6 +319,7 @@ export class TraceRenderer implements ArcadeRenderer {
 
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
     const trace = ruleset as TraceRuleset
+    this.lastRuleset = trace
     const objects = trace.traceObjects
     const lane = trace.laneObjects
     if (this.built === null || this.built.objects !== objects) this.build(objects, trace.timing)
@@ -318,6 +354,8 @@ export class TraceRenderer implements ArcadeRenderer {
     let nodes = 0
     let rings = 0
     let shards = 0
+    this.thinRings = 0
+    this.flashes = 0
     let nextIndex = -1
     let currentColour = objects[Math.min(this.firstLive, Math.max(0, objects.length - 1))]?.colour ?? 0
     let latestFailMs = Number.NEGATIVE_INFINITY
@@ -359,13 +397,13 @@ export class TraceRenderer implements ArcadeRenderer {
           nextIndex = i
           currentColour = o.colour
         }
-        const v = this.acquireNode(nodes++)
+        const v = this.acquireNode(nodes++, i)
         this.placeNode(v, o, x, headY, 1, 1, false, now)
         if (i === nextIndex) {
           const lead = clamp01((o.time - now) / beat.beatLength)
           this.lockRing.visible = true
           this.lockRing.position.set(x, headY)
-          this.lockRing.scale.set(this.nodeRadius * (1.2 + 1.8 * lead))
+          this.lockRing.scale.set((this.nodeRadius * (1.2 + 1.8 * lead)) / U)
           this.lockRing.alpha = 0.2 + 0.8 * (1 - lead)
           this.lockRing.tint = o.strong ? COLOUR_GOLD : lightOf(o.colour)
         }
@@ -377,8 +415,9 @@ export class TraceRenderer implements ArcadeRenderer {
         // Missed head: dull node sinks past the bar and fades.
         const age = now - state.headResultMs!
         latestFailMs = Math.max(latestFailMs, state.headResultMs!)
+        ;[rings, shards] = this.missBurst(rings, shards, x, state.headResultMs!, now, i)
         if (age < MISS_FADE_MS) {
-          const v = this.acquireNode(nodes++)
+          const v = this.acquireNode(nodes++, i)
           this.placeNode(v, o, x, headY + age * 0.08, 1 - 0.35 * clamp01(age / MISS_FADE_MS), 1 - clamp01(age / MISS_FADE_MS), true, now)
         }
         continue
@@ -395,7 +434,7 @@ export class TraceRenderer implements ArcadeRenderer {
         holding = { o, index: i }
         currentColour = o.colour
         const lateral = built.path.lateralAt(Math.min(Math.max(now, o.time), o.endTime))
-        const v = this.acquireNode(nodes++)
+        const v = this.acquireNode(nodes++, i)
         this.placeNode(v, o, this.centerX + lateral * this.amplitude, this.barY, 1.12 + 0.1 * pulse, 1, false, now)
         v.halo.alpha = 1
         continue
@@ -408,31 +447,36 @@ export class TraceRenderer implements ArcadeRenderer {
         // Released early: the head drops off the bar.
         latestFailMs = Math.max(latestFailMs, state.tailResultMs!)
         const age = now - state.tailResultMs!
+        const lateral = built.path.lateralAt(Math.min(Math.max(state.tailResultMs!, o.time), o.endTime))
+        ;[rings, shards] = this.missBurst(rings, shards, this.centerX + lateral * this.amplitude, state.tailResultMs!, now, i + 0.5)
         if (age < MISS_FADE_MS) {
-          const lateral = built.path.lateralAt(Math.min(Math.max(state.tailResultMs!, o.time), o.endTime))
-          const v = this.acquireNode(nodes++)
+          const v = this.acquireNode(nodes++, i)
           this.placeNode(v, o, this.centerX + lateral * this.amplitude, this.barY + age * 0.12, 1 - 0.35 * clamp01(age / MISS_FADE_MS), 1 - clamp01(age / MISS_FADE_MS), true, now)
         }
       }
     }
     if (nextIndex < 0) this.lockRing.visible = false
     for (let i = nodes; i < this.nodePool.length; i++) this.nodePool[i]!.root.visible = false
+    this.nodeIndex.length = nodes
 
     // Press ripples at the spark.
     const sparkX = this.centerX + built.path.lateralAt(now) * this.amplitude
+    this.sparkX = sparkX
     for (const at of this.ripples) {
       const age = now - at
       if (age < 0 || age >= RIPPLE_MS) continue
       const g = this.acquireRing(rings++)
       const u = age / RIPPLE_MS
       g.position.set(sparkX, this.barY)
-      g.scale.set(this.nodeRadius * (0.7 + 1.3 * easeOutCubic(u)))
+      g.scale.set((this.nodeRadius * (0.7 + 1.3 * easeOutCubic(u))) / U)
       g.alpha = 0.55 * (1 - u)
       g.tint = 0xffffff
       g.rotation = 0
     }
     for (let i = rings; i < this.ringPool.length; i++) this.ringPool[i]!.visible = false
     for (let i = shards; i < this.shardPool.length; i++) this.shardPool[i]!.visible = false
+    for (let i = this.thinRings; i < this.thinRingPool.length; i++) this.thinRingPool[i]!.visible = false
+    for (let i = this.flashes; i < this.flashPool.length; i++) this.flashPool[i]!.visible = false
 
     // Bar, glow, spark.
     const hue = paletteOf(currentColour)
@@ -446,21 +490,42 @@ export class TraceRenderer implements ArcadeRenderer {
     this.sparkLayer.position.set(sparkX, this.barY)
     const held = trace.isHeld
     const sparkScale = 1 + 0.25 * pulse + 0.6 * flare + (holding !== null && held ? 0.35 : 0)
-    this.sparkHalo.scale.set(this.nodeRadius * 2.4 * sparkScale)
+    this.sparkHalo.scale.set((this.nodeRadius * 2.4 * sparkScale) / U)
     this.sparkHalo.tint = hue
-    this.sparkCore.scale.set(this.nodeRadius * 0.42 * (1 + 0.3 * flare))
+    this.sparkCore.scale.set((this.nodeRadius * 0.42 * (1 + 0.3 * flare)) / U)
     this.sparkCore.tint = flash > 0 ? mixColour(0xffffff, COLOUR_FLASH, flash) : mixColour(0xffffff, hue, 0.25)
   }
 
   dispose(): void {
+    this.removeHook()
+    this.lastRuleset = null
     this.clearBuilt()
     this.root.parent?.removeChild(this.root)
     this.nodePool.length = 0
     this.ringPool.length = 0
     this.shardPool.length = 0
+    this.thinRingPool.length = 0
+    this.flashPool.length = 0
     this.shownRails.length = 0
     this.root.destroy({ children: true })
     for (const ctx of Object.values(this.shapes)) ctx.destroy()
+  }
+
+  private hookSnapshot(): TraceHookSnapshot {
+    const objects = this.built?.objects ?? []
+    const lane = this.lastRuleset?.laneObjects ?? []
+    return {
+      canvas: { width: this.width, height: this.height },
+      frame: this.frame,
+      trackTimeMs: this.lastTrackTimeMs,
+      spark: { x: this.sparkX, y: this.barY },
+      nodes: this.nodeIndex.map((index, k) => {
+        const v = this.nodePool[k]!.root
+        return { index, time: objects[index]?.time ?? Number.NaN, x: v.position.x, y: v.position.y, alpha: v.alpha }
+      }),
+      presses: this.hookPresses.slice(),
+      objects: lane.map((o) => [o.target.time, o.target.endTime, o.headResult, o.tailResult] as const),
+    }
   }
 
   // ---- static parts --------------------------------------------------------------------------------------------------
@@ -489,14 +554,20 @@ export class TraceRenderer implements ArcadeRenderer {
 
     // Veils: the line emerges from darkness at the top and fades into the past below the bar.
     const v = this.veil.clear()
-    const steps = 12
+    // Bands meet exactly (no overlap, no gap): overlapping translucent bands would stripe the line passing under them.
+    const steps = 32
     const topBand = h * 0.16
     for (let k = 0; k < steps; k++) {
-      v.rect(fx, (topBand * k) / steps, fw, topBand / steps + 0.5).fill({ color: COLOUR_FIELD, alpha: 0.92 * (1 - k / steps) })
+      const y0 = (topBand * k) / steps
+      const y1 = (topBand * (k + 1)) / steps
+      v.rect(fx, y0, fw, y1 - y0).fill({ color: COLOUR_FIELD, alpha: 0.92 * (1 - k / steps) })
     }
-    const below = h - barY - 6
+    const belowTop = barY + 6
+    const below = h - belowTop
     for (let k = 0; k < steps; k++) {
-      v.rect(fx, barY + 6 + (below * k) / steps, fw, below / steps + 0.5).fill({ color: COLOUR_FIELD, alpha: 0.35 + 0.55 * (k / (steps - 1)) })
+      const y0 = belowTop + (below * k) / steps
+      const y1 = belowTop + (below * (k + 1)) / steps
+      v.rect(fx, y0, fw, y1 - y0).fill({ color: COLOUR_FIELD, alpha: 0.55 + 0.4 * (k / (steps - 1)) })
     }
 
     const bandH = Math.max(10, this.nodeRadius * 1.1)
@@ -553,11 +624,11 @@ export class TraceRenderer implements ArcadeRenderer {
           bottom = Math.max(bottom, y)
         }
         trace(glow)
-        glow.stroke({ width: lineWidth * 7, color: 0xffffff, alpha: 0.07, cap: 'round', join: 'round' })
+        glow.stroke({ width: lineWidth * 7, color: 0xffffff, alpha: 0.07, cap: 'butt', join: 'round' })
         trace(glow)
-        glow.stroke({ width: lineWidth * 3.2, color: 0xffffff, alpha: 0.14, cap: 'round', join: 'round' })
+        glow.stroke({ width: lineWidth * 3.2, color: 0xffffff, alpha: 0.14, cap: 'butt', join: 'round' })
         trace(core)
-        core.stroke({ width: lineWidth, color: 0xffffff, alpha: 0.92, cap: 'round', join: 'round' })
+        core.stroke({ width: lineWidth, color: 0xffffff, alpha: 0.92, cap: 'butt', join: 'round' })
         // Beat dots on this stretch of line.
         const tEnd = times[end]!
         while (beatCursor < beatTimes.length && beatTimes[beatCursor]!.time <= tEnd) {
@@ -616,7 +687,8 @@ export class TraceRenderer implements ArcadeRenderer {
 
   // ---- pools ---------------------------------------------------------------------------------------------------------
 
-  private acquireNode(index: number): NodeView {
+  private acquireNode(index: number, objectIndex: number): NodeView {
+    this.nodeIndex[index] = objectIndex
     let v = this.nodePool[index]
     if (v === undefined) {
       v = new NodeView(this.shapes)
@@ -632,6 +704,17 @@ export class TraceRenderer implements ArcadeRenderer {
     if (g === undefined) {
       g = new Graphics(this.shapes.ring)
       this.ringPool.push(g)
+      this.fxLayer.addChild(g)
+    }
+    g.visible = true
+    return g
+  }
+
+  private acquireFrom(pool: Graphics[], index: number, shape: GraphicsContext): Graphics {
+    let g = pool[index]
+    if (g === undefined) {
+      g = new Graphics(shape)
+      pool.push(g)
       this.fxLayer.addChild(g)
     }
     g.visible = true
@@ -654,7 +737,7 @@ export class TraceRenderer implements ArcadeRenderer {
     const light = dull ? COLOUR_DULL : lightOf(o.colour)
     const r = this.nodeRadius * (o.strong ? 1.3 : 1) * scale
     v.root.position.set(x, y)
-    v.root.scale.set(r)
+    v.root.scale.set(r / U)
     v.root.alpha = alpha
     v.halo.tint = hue
     v.halo.alpha = dull ? 0.3 : 0.85
@@ -669,18 +752,54 @@ export class TraceRenderer implements ArcadeRenderer {
     v.star.rotation = spin ? now / 260 : 0
   }
 
+  /** A miss at the bar: a red ring that barely opens and four dull shards dropping out of it. */
+  private missBurst(rings: number, shards: number, x: number, atMs: number, now: number, seed: number): [number, number] {
+    const age = now - atMs
+    if (age < 0 || age >= MISS_FADE_MS) return [rings, shards]
+    const u = age / MISS_FADE_MS
+    const r = this.nodeRadius
+    const g = this.acquireRing(rings++)
+    g.position.set(x, this.barY)
+    g.scale.set((r * (1.1 + 0.7 * easeOutCubic(u))) / U)
+    g.alpha = 0.95 * (1 - u)
+    g.tint = COLOUR_FLASH
+    g.rotation = 0
+    const offset = (seed * 0.618034) % 1
+    for (let k = 0; k < 4; k++) {
+      const angle = Math.PI * (0.15 + 0.7 * ((k + offset) / 4))
+      const t = age / 1000
+      const shard = this.acquireShard(shards++)
+      shard.position.set(x + Math.cos(angle) * r * 4 * t * 3, this.barY + Math.sin(angle) * r * 3 * t * 3 + 900 * t * t)
+      shard.rotation = angle + Math.PI / 2
+      shard.scale.set((r * 0.26) / U, (r * 0.42) / U)
+      shard.alpha = 1 - u
+      shard.tint = COLOUR_MISS_SHARD
+    }
+    return [rings, shards]
+  }
+
   /** Ring and shards of a hit at `(x, y)` that happened at `atMs`. `seed` varies the shard angles per object. */
   private burst(rings: number, shards: number, x: number, y: number, atMs: number, now: number, colour: number, size: number, count: number, seed: number, strong: boolean): [number, number] {
     const age = now - atMs
     if (age < 0 || age >= Math.max(BURST_MS, SHARD_MS)) return [rings, shards]
     const r = this.nodeRadius * (strong ? 1.3 : 1)
+    const hue = strong ? COLOUR_GOLD : paletteOf(colour)
+    if (age < FLASH_DISC_MS) {
+      // A short bright flash where the node met the bar.
+      const u = age / FLASH_DISC_MS
+      const f = this.acquireFrom(this.flashPool, this.flashes++, this.shapes.halo)
+      f.position.set(x, y)
+      f.scale.set((r * (1.6 + 0.8 * u) * (0.6 + 0.4 * size)) / U)
+      f.alpha = (1 - u) * size
+      f.tint = mixColour(hue, 0xffffff, 0.5)
+    }
     if (age < BURST_MS) {
       const u = age / BURST_MS
-      const g = this.acquireRing(rings++)
+      const g = this.acquireFrom(this.thinRingPool, this.thinRings++, this.shapes.thinRing)
       g.position.set(x, y)
-      g.scale.set(r * (1 + 2.4 * size * easeOutCubic(u)))
-      g.alpha = 1 - u
-      g.tint = strong ? COLOUR_GOLD : lightOf(colour)
+      g.scale.set((r * (1 + 2.6 * size * easeOutCubic(u))) / U)
+      g.alpha = 1 - u * u
+      g.tint = hue
       g.rotation = 0
     }
     if (age < SHARD_MS) {
@@ -692,7 +811,7 @@ export class TraceRenderer implements ArcadeRenderer {
         const g = this.acquireShard(shards++)
         g.position.set(x + Math.cos(angle) * reach, y + Math.sin(angle) * reach * 0.8)
         g.rotation = angle + Math.PI / 2
-        g.scale.set(r * 0.32 * (1 - 0.6 * u), r * 0.55 * (1 - 0.5 * u))
+        g.scale.set((r * 0.32 * (1 - 0.6 * u)) / U, (r * 0.55 * (1 - 0.5 * u)) / U)
         g.alpha = 1 - u
         g.tint = k % 2 === 0 ? paletteOf(colour) : 0xffffff
       }

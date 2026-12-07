@@ -173,7 +173,15 @@ export class TracePath {
     const u = (t - t0) / (t1 - t0)
     const a = this.laterals[i]!
     const b = this.laterals[i + 1]!
-    return a + (b - a) * (this.eased[i]! ? smoothstep(u) : u)
+    if (this.eased[i]!) return a + (b - a) * smoothstep(u)
+    // Inside a curve: Catmull-Rom through the curve's knots (they are evenly spaced in time), so a coil or a bend has no
+    // corners at its samples. A curve's first and last segments reuse their own end as the missing neighbour.
+    const before = i > 0 && !this.eased[i - 1]! ? this.laterals[i - 1]! : a
+    const after = i + 2 < n && !this.eased[i + 1]! ? this.laterals[i + 2]! : b
+    const u2 = u * u
+    const u3 = u2 * u
+    const v = 0.5 * (2 * a + (b - before) * u + (2 * before - 5 * a + 4 * b - after) * u2 + (3 * a - before - 3 * b + after) * u3)
+    return Math.max(-1, Math.min(1, v))
   }
 
   /**

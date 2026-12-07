@@ -44,6 +44,17 @@ test('path: through every node head, along hold curves, smoothstep between nodes
     const t = hold.time + ((hold.endTime - hold.time) * i) / (curve.length - 1)
     assert.ok(Math.abs(path.lateralAt(t) - curve[i]!) < 1e-12, `curve sample ${i}`)
   }
+  // Between samples the curve has no corners: the slope just before an inner sample equals the slope just after it.
+  const step = (hold.endTime - hold.time) / (curve.length - 1)
+  const slope = (t: number): number => (path.lateralAt(t + 1e-3) - path.lateralAt(t - 1e-3)) / 2e-3
+  for (let i = 1; i < curve.length - 1; i++) {
+    const t = hold.time + step * i
+    const before = (path.lateralAt(t) - path.lateralAt(t - step * 0.01)) / (step * 0.01)
+    const after = (path.lateralAt(t + step * 0.01) - path.lateralAt(t)) / (step * 0.01)
+    if (Math.abs(curve[i + 1]! - curve[i]! - (curve[i]! - curve[i - 1]!)) > 1e-6) {
+      assert.ok(Math.abs(before - after) < Math.abs(slope(t)) * 0.1 + 1e-6, `smooth at curve sample ${i}: ${before} vs ${after}`)
+    }
+  }
   const a = chart.objects[0]!
   const b = chart.objects[1]!
   const mid = path.lateralAt((a.time + b.time) / 2)
