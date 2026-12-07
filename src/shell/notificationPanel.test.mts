@@ -9,6 +9,7 @@ import {
   clearSection,
   completeProgress,
   endCancelledProgress,
+  forwardToast,
   getAll,
   getLive,
   getPanelItems,
@@ -265,4 +266,21 @@ test('面板条目上限：从托盘转进来的也受限', () => {
   for (let i = 0; i < PANEL_ITEM_LIMIT + 5; i++) pushInfo(`提示 ${i}`)
   setPanelOpen(true)
   assert.equal(getPanelItems().length, PANEL_ITEM_LIMIT)
+})
+
+test('#192 forwardToast（手机横幅上滑）：卡离开托盘、进面板，原因是转走；进行中的进度卡不被取消；不在托盘里的 id 不动', () => {
+  resetNotificationsForTest()
+  const id = pushError('banner')
+  pushProgress('p1', 'importing', { current: 1, total: 4 })
+  forwardToast(id)
+  assert.equal(takeRemovalReason(id), 'forwarded')
+  assert.deepEqual(getAll().map((n) => n.id), ['p1'])
+  assert.equal(getPanelItems()[0]?.id, id)
+  forwardToast('p1')
+  assert.deepEqual(getAll(), [])
+  const progress = getPanelItems().find((n) => n.id === 'p1')
+  assert.equal(progress?.kind === 'progress' && progress.cancelled === true, false)
+  forwardToast(id)
+  forwardToast('missing')
+  assert.equal(getPanelItems().length, 2)
 })

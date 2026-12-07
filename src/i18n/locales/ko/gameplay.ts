@@ -17,6 +17,7 @@ export default {
 
   'gameplay.hold_for_menu.hold': '길게 눌러 메뉴',
   'gameplay.hold_for_menu.press': '눌러서 메뉴',
+  'gameplay.touch.pause': '일시 정지',
 
   'gameplay.resume.message': '주황색 커서를 클릭해 계속하세요',
   'gameplay.resume.cursor_label': '클릭하여 플레이 재개',

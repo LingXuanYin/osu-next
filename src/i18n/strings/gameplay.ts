@@ -28,6 +28,8 @@ export const GameplayStrings = {
   // ---- 右下的「按住以暂停」按钮（官方 `HoldForMenuButton.cs:94-98`，字串 `UserInterfaceStrings.HoldForMenu` / `PressForMenu`，`UserInterfaceStrings.cs:180、:185`）----
   holdForMenu: msg('gameplay.hold_for_menu.hold', 'hold for menu'),
   pressForMenu: msg('gameplay.hold_for_menu.press', 'press for menu'),
+  /** #192：触屏游玩屏顶部的暂停钮（无障碍名）。 */
+  touchPause: msg('gameplay.touch.pause', 'Pause'),
 
   // ---- 恢复确认门（官方 `OsuResumeOverlay.cs:29` 的 `Click the orange cursor to resume`）----
   resumeMessage: msg('gameplay.resume.message', 'Click the orange cursor to resume'),

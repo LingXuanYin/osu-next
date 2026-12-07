@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createWakeLockKeeper, fullscreenAvailable, isFullscreen, screenWakeLock, toggleFullscreen, type FullscreenDocumentLike, type WakeLockEnv, type WakeLockSentinelLike } from './screenControls.ts'
+import { createWakeLockKeeper, fullscreenAvailable, fullscreenButtonMode, isFullscreen, isStandaloneDisplay, screenWakeLock, toggleFullscreen, type DisplayModeEnv, type FullscreenDocumentLike, type WakeLockEnv, type WakeLockSentinelLike } from './screenControls.ts'
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -135,4 +135,38 @@ test('全屏：标准与 WebKit 前缀都能进出', async () => {
 
 test('全屏：被拒时返回 denied、不抛', async () => {
   assert.equal(await toggleFullscreen(fakeDoc('standard', { reject: true })), 'denied')
+})
+
+// #192：工具栏的一键全屏钮。
+function display(modes: readonly string[], navigatorStandalone?: boolean): DisplayModeEnv {
+  return { matchMedia: (q) => ({ matches: modes.some((m) => q === `(display-mode: ${m})`) }), navigatorStandalone }
+}
+
+test('独立应用：PWA 的 standalone / fullscreen 显示模式、iOS 主屏幕图标都算；普通浏览器标签页与没有 matchMedia 不算', () => {
+  assert.equal(isStandaloneDisplay(display(['standalone'])), true)
+  assert.equal(isStandaloneDisplay(display(['fullscreen'])), true)
+  assert.equal(isStandaloneDisplay(display([], true)), true)
+  assert.equal(isStandaloneDisplay(display(['browser'])), false)
+  assert.equal(isStandaloneDisplay(display(['minimal-ui'])), false)
+  assert.equal(isStandaloneDisplay({}), false)
+})
+
+test('全屏钮：桌面不显示；手机浏览器里有 API 是切换、没有是引导；独立应用里不显示', () => {
+  const tab = display(['browser'])
+  assert.equal(fullscreenButtonMode(false, fakeDoc('standard'), tab), 'hidden')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('standard'), tab), 'toggle')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('webkit'), tab), 'toggle')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('none'), tab), 'guide')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('standard', { enabled: false }), tab), 'guide')
+  assert.equal(fullscreenButtonMode(true, undefined, tab), 'guide')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('standard'), display(['standalone'])), 'hidden')
+  assert.equal(fullscreenButtonMode(true, fakeDoc('none'), display([], true)), 'hidden')
+})
+
+test('全屏钮：已在元素全屏里（Chromium 此时 display-mode 也是 fullscreen）仍显示，用来退出', async () => {
+  const doc = fakeDoc('standard')
+  await toggleFullscreen(doc)
+  assert.equal(fullscreenButtonMode(true, doc, display(['fullscreen'])), 'toggle')
+  await toggleFullscreen(doc)
+  assert.equal(fullscreenButtonMode(true, doc, display(['browser'])), 'toggle')
 })

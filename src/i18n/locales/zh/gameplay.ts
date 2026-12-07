@@ -17,6 +17,7 @@ export default {
 
   'gameplay.hold_for_menu.hold': '按住以暂停',
   'gameplay.hold_for_menu.press': '按下以暂停',
+  'gameplay.touch.pause': '暂停',
 
   'gameplay.resume.message': '点击橙色光标以继续',
   'gameplay.resume.cursor_label': '点击以恢复游玩',
