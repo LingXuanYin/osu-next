@@ -48,6 +48,8 @@ export default {
   'settings.search.terms.prefer_24_hour_time': '24時間|時間|時計|24h',
   'settings.search.item.skin_current': '現在のスキン',
   'settings.search.terms.skin_current': 'スキン|切り替え|名前変更|削除',
+  'settings.search.item.skin_legacy_fidelity': 'インポートしたスキンの挙動',
+  'settings.search.terms.skin_legacy_fidelity': 'stable|lazer|旧|スキン|カーソル|効果音',
   'settings.search.item.skin_import': '.osk スキンパックをインポート',
   'settings.search.terms.skin_import': 'スキン|インポート',
   'settings.search.item.keybinds_configure': '設定',

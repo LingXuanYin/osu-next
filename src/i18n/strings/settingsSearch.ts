@@ -66,6 +66,9 @@ export const SettingsSearchStrings = {
   prefer24HourTimeTerms: msg('settings.search.terms.prefer_24_hour_time', 'prefer 24-hour time display|24-hour|24 hour|24h|time|clock'),
   skinCurrent: msg('settings.search.item.skin_current', 'Current skin'),
   skinCurrentTerms: msg('settings.search.terms.skin_current', 'skin|rename|delete'),
+  // #198：导入的旧版皮肤对齐 lazer 还是 stable（官方没有这一项，所有者裁定）。
+  skinLegacyFidelity: msg('settings.search.item.skin_legacy_fidelity', 'Imported skin behaviour'),
+  skinLegacyFidelityTerms: msg('settings.search.terms.skin_legacy_fidelity', 'stable|lazer|legacy|skin|cursor|sound'),
   skinImport: msg('settings.search.item.skin_import', 'Import .osk skin pack'),
   skinImportTerms: msg('settings.search.terms.skin_import', 'osk|skin'),
   keybindsConfigure: msg('settings.search.item.keybinds_configure', 'Configure'),

@@ -48,7 +48,7 @@
   import { sliderTrackFill } from './sliderTrack.ts'
   // 48v：「连击色归一化」方向键每次 5%（官方没设 `KeyboardStep`，`SliderBar.cs:193`）；背景压暗、模糊官方显式 0.01，不挂。
   import { sliderKeyboardStep } from './sliderKeyboardStep.ts'
-  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode, type KeyCounterStyle } from './schema.ts'
+  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode, type KeyCounterStyle, type LegacySkinFidelity } from './schema.ts'
   import {
     SETTINGS_SECTIONS,
     searchSettings,
@@ -94,6 +94,7 @@
   } from '../skin/currentSkin.ts'
   import { BUILTIN_SKIN_ID, RANDOM_SKIN_ID, type SkinEntry } from '../skin/skinLibrary.ts'
   import { DEFAULT_COMPOSED_SKIN_SWITCHES } from '../skin/import/ComposedSkin.ts'
+  import { readStoredFidelity, setLegacySkinFidelity } from '../skin/legacyFidelity.ts'
   import { pushError, pushInfo } from '../shell/notifications.ts'
   import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
   import { library, deleteAllBeatmapSets } from '../storage/library.ts'
@@ -149,6 +150,8 @@
   let keyCounterEnabled = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   // #158：按键计数器样式（经典 / Flow）。官方没有这一项（Flow 计数器在皮肤编辑器里加，`FlowKeyCounterDisplay.cs:14-58`），本仓用它代替（PRODUCT.md 登记的偏离）。
   let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
+  // #198：导入的旧版皮肤对齐 lazer / stable（官方没有这一项，所有者裁定；缺省 stable）。读写都经 `legacyFidelity.ts`。
+  let legacySkinFidelity = $state<LegacySkinFidelity>(readStoredFidelity(getSetting(SETTINGS_SCHEMA.legacySkinFidelity)))
   // 40：「始终显示游玩排行榜」（官方 `HUDSettings.cs:45-48`，`OsuSetting.GameplayLeaderboard`，默认开）；游玩里按 Tab 切的是同一个设置。
   let gameplayLeaderboardEnabled = $state(getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))
   // 13hm：「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
@@ -251,6 +254,7 @@
     touchPerformanceProfile = getSetting(SETTINGS_SCHEMA.touchPerformanceProfile)
     keyCounterEnabled = getSetting(SETTINGS_SCHEMA.keyCounterEnabled)
     keyCounterStyle = getSetting(SETTINGS_SCHEMA.keyCounterStyle)
+    legacySkinFidelity = readStoredFidelity(getSetting(SETTINGS_SCHEMA.legacySkinFidelity))
     gameplayLeaderboardEnabled = getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled)
     alwaysRequireHoldingForPause = getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause)
     alwaysShowHoldForMenuButton = getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton)
@@ -406,6 +410,14 @@
     { value: 'classic', label: t(SettingsScreenStrings.keyCounterStyleClassic) },
     { value: 'flow', label: t(SettingsScreenStrings.keyCounterStyleFlow) },
   ])
+  const LEGACY_SKIN_FIDELITY_OPTIONS = $derived<readonly { value: LegacySkinFidelity; label: string }[]>([
+    { value: 'lazer', label: t(SettingsScreenStrings.skinLegacyFidelityLazer) },
+    { value: 'stable', label: t(SettingsScreenStrings.skinLegacyFidelityStable) },
+  ])
+  function onLegacySkinFidelityChange(value: LegacySkinFidelity): void {
+    legacySkinFidelity = value
+    setLegacySkinFidelity(value)
+  }
   function onKeyCounterStyleChange(value: KeyCounterStyle): void {
     keyCounterStyle = value
     setSetting(SETTINGS_SCHEMA.keyCounterStyle, keyCounterStyle)
@@ -1411,6 +1423,16 @@
           returnFocus={returnFocusAfterSkinDelete}
         />
       </div>
+      <!-- #198：导入的旧版皮肤对齐 lazer / stable（官方没有对应物，所有者裁定）。改了即时生效；内置皮肤不受影响。 -->
+      <SettingItem id="skin-legacy-fidelity" hidden={!search.itemVisible['skin-legacy-fidelity']} atDefault={atDefaultOf(legacySkinFidelity, SETTINGS_SCHEMA.legacySkinFidelity)} onRevert={() => (legacySkinFidelity = readStoredFidelity(revertSetting(SETTINGS_SCHEMA.legacySkinFidelity)))}>
+      <div class="select-row" hidden={!search.itemVisible['skin-legacy-fidelity']}>
+        <span id="settings-skin-legacy-fidelity-label">{settingsItemLabel('skin-legacy-fidelity')}</span>
+        <span class="select-field">
+          <Dropdown variant="form" unit="var(--s1)" testid="settings-skin-legacy-fidelity" labelledby="settings-skin-legacy-fidelity-label" describedby="settings-skin-legacy-fidelity-note" value={legacySkinFidelity} options={LEGACY_SKIN_FIDELITY_OPTIONS} onchange={onLegacySkinFidelityChange} />
+        </span>
+      </div>
+      </SettingItem>
+      <p class="setting-note" id="settings-skin-legacy-fidelity-note" hidden={!search.itemVisible['skin-legacy-fidelity']} data-testid="settings-skin-legacy-fidelity-note">{t(SettingsScreenStrings.skinLegacyFidelityHint)}</p>
       <!-- 123（E-17）：导入控件不再用浏览器原生文件框（「选择文件 / 未选择任何文件」由浏览器按系统语言显示，不跟站内语言）：按钮与状态行都是站内文案，原生 input 留在底下收文件。
            状态行：没导入过写「还没有导入皮肤」，导入成功写「已导入「名字」」。官方 `SkinSection.cs` 里没有导入控件，没有对应物。 -->
       <div class="skin-import-wrap" hidden={!search.itemVisible['skin-import']}>

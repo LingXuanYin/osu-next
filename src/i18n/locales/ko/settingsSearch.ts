@@ -48,6 +48,8 @@ export default {
   'settings.search.terms.prefer_24_hour_time': '24시간|시간|시계|24h',
   'settings.search.item.skin_current': '현재 스킨',
   'settings.search.terms.skin_current': '스킨|전환|이름 변경|삭제',
+  'settings.search.item.skin_legacy_fidelity': '가져온 스킨 동작',
+  'settings.search.terms.skin_legacy_fidelity': 'stable|lazer|레거시|스킨|커서|효과음',
   'settings.search.item.skin_import': '.osk 스킨 팩 가져오기',
   'settings.search.terms.skin_import': '스킨|가져오기',
   'settings.search.item.keybinds_configure': '설정',

@@ -47,8 +47,9 @@ export interface UiOneShotVoice {
 export interface UiSoundOutput {
   /** 现在能不能出声：effect 音量大于 0、音频上下文已在运行。不能时 hub 只记日志，不调用 `play` / `startLoop`。 */
   canPlay(): boolean
-  /** 返回这次起播的句柄；不关心停止的输出端可以什么都不返回，hub 对它的 `stop` 是空操作。 */
-  play(request: ResolvedUiSound): UiOneShotVoice | void
+  /** 返回这次起播的句柄；不关心停止的输出端可以什么都不返回，hub 对它的 `stop` 是空操作。
+   *  `tag` 是触发来源（缺省空串）：#198「对齐 stable」时输出端按样本与来源认出该播皮肤里的哪个文件（`stableUiSampleMap.ts`）。 */
+  play(request: ResolvedUiSound, tag: string): UiOneShotVoice | void
   startLoop(sample: UiSampleId, volume: number): UiLoopVoice
 }
 
@@ -165,7 +166,7 @@ export class UiSoundHub {
     let voice: UiOneShotVoice | null = null
     if (audible) {
       this.#started += 1
-      voice = this.#output.play(resolved) ?? null
+      voice = this.#output.play(resolved, tag) ?? null
     }
     let stopped = false
     return {

@@ -48,6 +48,10 @@ export const SettingsScreenStrings = {
   skinImportNone: msg('settings.screen.skin_import_none', 'No skin imported yet'),
   skinImportDone: msg('settings.screen.skin_import_done', 'Imported "{name}"'),
   skinRestored: msg('settings.screen.skin_restored', 'Restored the default skin'),
+  // #198：导入的旧版皮肤对齐 lazer / stable（官方没有对应物）。
+  skinLegacyFidelityLazer: msg('settings.screen.skin_legacy_fidelity_lazer', 'Match lazer'),
+  skinLegacyFidelityStable: msg('settings.screen.skin_legacy_fidelity_stable', 'Match stable'),
+  skinLegacyFidelityHint: msg('settings.screen.skin_legacy_fidelity_hint', 'Only affects imported .osk skins. Match stable also uses the skin for the menu cursor, interface sounds, results and pause screens.'),
 
   // ---- 300 维护分区：危险确认框（官方 `Overlays/Dialog/DangerousActionDialog.cs` 的构造：标题 `DialogStrings.CautionHeaderText`，按钮 `DialogStrings.Confirm` / `Cancel`）、四条正文（`DeleteConfirmationContentStrings.cs`）、
   //      模组预设的两条提示（`MaintenanceSettingsStrings.cs`，本仓以 toast 呈现）----

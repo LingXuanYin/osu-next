@@ -224,6 +224,36 @@ export function legacyTrailPartAlpha(ageMs: number, lifetimeMs: number): number 
 export const LEGACY_TRAIL_SCALE_ADJUST = 1.6
 /** 分离拖尾（皮肤没有 `cursormiddle`）两片之间的最短间隔（LegacyCursorTrail.cs:19）。 */
 export const LEGACY_DISJOINT_TRAIL_INTERVAL_MS = 1000 / 60
+/** 旧版拖尾一片的寿命 `FadeDuration`（LegacyCursorTrail.cs:66）：分离拖尾 150，否则 500。游玩光标层与菜单光标（#198「对齐 stable」）共用。 */
+export function legacyTrailLifetimeMs(disjoint: boolean): number {
+  return disjoint ? 150 : 500
+}
+/** 旧版沿路径插片的拖尾的间距乘数 `IntervalMultiplier`（LegacyCursorTrail.cs:71）：1 / max(光标尺寸设置, 1)。 */
+export function legacyTrailIntervalMultiplier(cursorSizeSetting: number): number {
+  return 1 / Math.max(cursorSizeSetting, 1)
+}
+
+/** 读旧版光标行为开关要的最小接口（`LegacySkinLayer.getConfig` / `ComposedSkin.getConfig`）。 */
+export interface LegacyCursorConfigSource {
+  getConfig<T>(key: string): T | undefined
+}
+
+/**
+ * 旧版光标的四个 skin.ini 开关，没声明都是 true：`CursorCentre`、`CursorRotate`（LegacyCursor.cs:34-35）、`CursorTrailRotate`（LegacyCursorTrail.cs:37）、
+ * `CursorExpand`（OsuCursor.cs:118）。游玩光标层（`osuLegacyCursor.ts`）与菜单光标（#198「对齐 stable」）共用这一份读法。
+ */
+export function legacyCursorCentre(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorCentre') ?? true
+}
+export function legacyCursorRotate(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorRotate') ?? true
+}
+export function legacyCursorTrailRotate(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorTrailRotate') ?? true
+}
+export function legacyCursorExpand(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorExpand') ?? true
+}
 
 /** Argon 拖尾的 IntervalMultiplier（ArgonCursorTrail.cs:14）。基类默认 1（CursorTrail.cs:165）。 */
 export const ARGON_TRAIL_INTERVAL_MULTIPLIER = 0.4
