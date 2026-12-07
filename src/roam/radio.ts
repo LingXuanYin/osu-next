@@ -5,7 +5,9 @@
 //     下载失败：显示失败，3 s 后自动跳过（连续两张都失败就停下，等玩家自己按，免得镜像全挂时一路跳着烧配额）；
 //   · 曲目放完：会话按「听过」前进一格（`listened`），换上下一张；点唱机的「下一首」= 跳过在播的卡；「上一首」= 从头放（Q7，点唱机自己做）。
 // 生命期：进漫游台 `enter()`；开局时漫游台卸载（`setStage(false)`），游玩中点唱机照常在过渡屏放行时让位；从结算页回到漫游台重新对台（`setStage(true)`）；
-// 离开漫游（回主菜单、去选歌页）`exit()`：主菜单让在响的那首放完再接库里的下一首，选歌页马上换回库（Q6，点唱机的 `exitRadio`）。
+// 离开漫游（回主菜单、去选歌页）`exit()`：#199 起两处都让在响的那首接着放（点唱机的 `exitRadio`），玩家选了别的谱面才换。
+// #199 进电台时：点唱机正放着这张卡的这一首（上一趟留下的，或库里同一首）就接过去（`adoptRadio`），不重放；正放着别的就不先停，
+// 这张卡的整曲就绪时交叉淡化过去（`playRadio` 的 `crossfadeMs`），要缓冲也不用试听顶（`carrying`）。
 // 游玩与结算期间不跟会话：结算推进了游标，但结算页在放这一局的音轨，回到漫游台才换台。例外是结算页上点唱机的「下一首」：换到在播的那张（`playInBackground`）。
 //
 // 纯逻辑：会话、点唱机、谱面来源、下载、试听、计时器都由调用方注入（装配在 `appRadio.ts`），单测在旁边（`radio.test.mts`）。
@@ -35,7 +37,12 @@ export interface RadioJukebox {
   enterRadio(port: JukeboxRadioPort): void
   exitRadio(options: { readonly keepSounding: boolean }): void
   showRadio(track: JukeboxTrack, buffering: JukeboxRadioBuffering): void
-  playRadio(track: JukeboxTrack, startAtMs: number | (() => number)): Promise<boolean>
+  /** #199：`crossfadeMs`：此刻在响的那首等这一首起播时交叉淡化，不先停。 */
+  playRadio(track: JukeboxTrack, startAtMs: number | (() => number), options?: { readonly crossfadeMs?: number }): Promise<boolean>
+  /** #199：这一首此刻就在点唱机的元素里（离开漫游时留下的，或库里正放着的同一首）：接过去接着放，不重放。认不上为 `false`。 */
+  adoptRadio(track: JukeboxTrack): boolean
+  /** #199：点唱机此刻在响或正要响。 */
+  sounding(): boolean
   /** #120：试听占着音频时建好的这一首现在就起播，音量在 `ms` 内从 0 淡入；兑现为真 = 真的放起来了（`play()` 兑现），假 = 起播被拒或元素已换掉。 */
   fadeInRadio(ms: number): Promise<boolean>
   /** 系统让位（不是用户暂停）。 */
@@ -154,6 +161,8 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
   let playedFull = false
   /** 缓冲中玩家按了暂停（试听停在原处，转正之后也不出声）。 */
   let fillerPaused = false
+  /** #199：缓冲中不用试听顶：进电台时点唱机正响着别的（库里那首、上一趟留下的电台曲目），这一趟还没放过完整曲目，就让它接着响，等这张卡的整曲就绪再交叉淡化过去。 */
+  let carrying = false
   let pinned: number | null = null
   let skipTimer: unknown = null
   let failuresInARow = 0
@@ -198,7 +207,12 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     },
     onBufferingToggle() {
       if (phase !== 'buffering' && phase !== 'failed') return
-      if (deps.filler.sounding()) {
+      if (carrying) {
+        // #199：响着的是带过来的那首：暂停它（用户暂停），转正之后也不出声。
+        carrying = false
+        fillerPaused = true
+        deps.jukebox.pause(true)
+      } else if (deps.filler.sounding()) {
         deps.filler.pause()
         fillerPaused = true
       } else if (tuned !== null) {
@@ -212,7 +226,7 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
 
   function showBuffering(): void {
     if (tuned === null || upgrading) return
-    deps.jukebox.showRadio(placeholderTrack(tuned), { progress, sounding: deps.filler.sounding() })
+    deps.jukebox.showRadio(placeholderTrack(tuned), { progress, sounding: deps.filler.sounding() || carrying })
   }
 
   function retune(): void {
@@ -230,8 +244,9 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       return
     }
     if (tuned !== null && tuned.diff.beatmapId === card.diff.beatmapId) {
-      // 回到漫游台、还在缓冲：离台时停掉的试听接着顶上（玩家暂停过的不动）。
-      if (phase === 'buffering' && !fillerPaused && deps.filler.positionMs(tuned) === null) deps.filler.start(tuned)
+      // 回到漫游台、还在缓冲：离台时停掉的试听接着顶上（玩家暂停过的不动；带过来的那首还在响就不顶）。
+      if (carrying && !deps.jukebox.sounding()) carrying = false
+      if (phase === 'buffering' && !fillerPaused && !carrying && deps.filler.positionMs(tuned) === null) deps.filler.start(tuned)
       refresh()
       if (phase === 'playing') deps.jukebox.ensurePlaying()
       return
@@ -244,6 +259,7 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     tuned = card
     upgrading = false
     fillerPaused = false
+    carrying = false
     progress = null
     clearSkip()
     setPin(card.set.setId)
@@ -253,7 +269,14 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       const track = await deps.fullTrack(card)
       if (my !== token) return
       if (track !== null) {
-        const ok = await deps.jukebox.playRadio(track, 0)
+        // #199：点唱机正放着这一首（离开漫游时留下的、或库里同一首）：接过去，从当前进度接着放。
+        if (deps.jukebox.adoptRadio(track)) {
+          settle(true)
+          deps.filler.stop()
+          return
+        }
+        // #199：此刻在响的那首（库里的、上一张电台）不先停，等这一首起播时交叉淡化。
+        const ok = await deps.jukebox.playRadio(track, 0, { crossfadeMs: RADIO_CROSSFADE_MS })
         if (my !== token) return
         settle(ok)
         // 上一张还在缓冲时的试听：等新曲目放起来再交叉淡化（#120）；没在响就直接收掉。
@@ -265,7 +288,9 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     // 要缓冲：上一首完整曲目先让位（不是用户暂停），试听占用时不会再被放回来。
     if (playedFull) deps.jukebox.pause()
     phase = 'buffering'
-    deps.filler.start(card)
+    // #199：这一趟还没放过完整曲目、点唱机正响着别的：让它接着响，不用试听顶（试听占用会把它停掉）。
+    carrying = !playedFull && deps.jukebox.sounding()
+    if (!carrying) deps.filler.start(card)
     readDownload()
     showBuffering()
     notify()
@@ -308,6 +333,11 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     // 不在漫游台上（开局、结算页）不转正：结算页上导入落地时不能在背后起播；回到漫游台 `setStage(true)` 会再走这里。
     if (!following() || tuned === null) return
     if (phase !== 'buffering' && phase !== 'failed') return
+    // #199：带过来的那首放完了（或被停了）、这张还没下好：试听顶上。
+    if (carrying && !deps.jukebox.sounding()) {
+      carrying = false
+      if (!fillerPaused) deps.filler.start(tuned)
+    }
     if (deps.available(tuned.set.setId)) {
       void upgrade(tuned)
       return
@@ -363,8 +393,11 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
     }
     clearSkip()
     // 起播位置在曲目建好那一刻才读：试听此刻放到哪，完整曲目就从预览点加上这一段接着放（#120：预览点本身，`previewPointMs`）。
-    const ok = await deps.jukebox.playRadio(track, () => previewPointMs(track) + (deps.filler.positionMs(card) ?? 0))
+    // #199：带着别的那首在响（没用试听顶）：这一首从头放，与它交叉淡化。
+    const start = carrying ? 0 : () => previewPointMs(track) + (deps.filler.positionMs(card) ?? 0)
+    const ok = await deps.jukebox.playRadio(track, start, { crossfadeMs: RADIO_CROSSFADE_MS })
     if (my !== token) return
+    carrying = false
     if (!ok) {
       settle(false)
       upgrading = false
@@ -434,6 +467,7 @@ export function createRoamRadio(deps: RadioDeps): RoamRadio {
       offSession = offSources = offFiller = null
       deps.jukebox.exitRadio({ keepSounding })
       deps.filler.stop()
+      carrying = false
       tuned = null
       phase = 'off'
       progress = null

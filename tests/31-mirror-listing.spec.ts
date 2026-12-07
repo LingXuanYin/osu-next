@@ -15,6 +15,8 @@ import { BROWSER_DEFAULT_HEADERS, DEFAULT_FAKE_SETS, ROAM_AUTO_OBJECT_TIMES, ROA
 import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { importSkinFileInSettings } from './helpers/skinImport'
 import { buildLegacyHudOsk, exerciseWatchControls, expectLegacyHudInViewport } from './helpers/watch27'
+import { buildMenuTestOsu, buildSolidColorPng, toneWav } from './helpers/menu05b'
+import { zipSync } from 'fflate'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstRunDismissedStorage, type SeededStorageState } from './helpers/firstRunStorage41'
@@ -1156,6 +1158,12 @@ test.describe('谱面列表（#31）', () => {
     const rows = await importSets(page, LIB)
     await expect.poll(async () => (await radioProbe(page)).queueLength).toBe(2)
     await goToMenu(page)
+    // #199：主菜单上库里那首在响时进漫游，缓冲中不用试听顶（它接着响，见下一条用例）。这一条测试听顶着的那条路：进漫游前先把点唱机暂停。
+    await expect.poll(async () => (await radioProbe(page)).playing).toBe(true)
+    await (await openJukeboxPopover(page)).getByTestId('jukebox-play-pause').click()
+    await expect.poll(async () => (await radioProbe(page)).playing).toBe(false)
+    await page.getByTestId('toolbar-jukebox-toggle').click()
+    await expect(page.getByTestId('jukebox-popover')).toHaveCount(0)
 
     // 在播的那张的下载先压着：漫游台显示缓冲进度，试听顶着；点唱机浮层同样标缓冲。
     const held = fake.holdDownloads()
@@ -1235,6 +1243,112 @@ test.describe('谱面列表（#31）', () => {
     await expect(page.getByTestId('results')).toBeVisible({ timeout: 30_000 }) // 一个圆没打，局终进结算页：整局加结算
     await expect(page.getByTestId('results-next-roam')).toHaveCount(0)
     expect(fake.mirrorRequests.slice(requestsAtLeave).map((r) => r.url)).toEqual([])
+    expect(fake.strayRequests).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  // ---- #199 跨屏音频连续：读点唱机的音轨本身（`__owJukeboxLanes`：曲目、位置、真实增益），不读界面文案 --------------------------------------------
+  type Lane = { role: 'current' | 'retiring'; trackId: string | null; timeMs: number; volume: number; paused: boolean }
+  const lanes = (page: Page): Promise<Lane[]> => page.evaluate(() => (window as unknown as { __owJukeboxLanes: () => Lane[] }).__owJukeboxLanes())
+  /** 页面里每 20 ms 记一次音轨读数（交叉淡化只有 280 ms，往返 evaluate 赶不上）。 */
+  const startLaneSampler = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const w = window as unknown as { __owJukeboxLanes: () => Lane[]; __ow199Samples: { t: number; lanes: Lane[] }[]; __ow199Stop: boolean }
+      w.__ow199Samples = []
+      w.__ow199Stop = false
+      const tick = (): void => {
+        w.__ow199Samples.push({ t: performance.now(), lanes: w.__owJukeboxLanes() })
+        if (!w.__ow199Stop && w.__ow199Samples.length < 3000) setTimeout(tick, 20)
+      }
+      tick()
+    })
+  const stopLaneSampler = (page: Page): Promise<{ t: number; lanes: Lane[] }[]> =>
+    page.evaluate(() => {
+      const w = window as unknown as { __ow199Samples: { t: number; lanes: Lane[] }[]; __ow199Stop: boolean }
+      w.__ow199Stop = true
+      return w.__ow199Samples
+    })
+
+  test('#199 跨屏连续：主菜单库里那首在响时进漫游，缓冲中它接着响（不起试听）；整曲就绪交叉淡化（两条音轨 1→0 / 0→1）；回主菜单电台那首接着放；再进漫游同一张卡从原进度接续', async ({ page, baseURL }) => {
+    test.setTimeout(150_000)
+    const errors = collectPageErrors(page)
+    const fake = await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
+    await gotoSongSelect(page)
+    await importSets(page, [
+      { setId: 931001, title: 'Library Carry Alpha', audioSeconds: 60, lastObjectMs: 1500 },
+      { setId: 931002, title: 'Library Carry Bravo', audioSeconds: 61, lastObjectMs: 1500 },
+    ])
+    await goToMenu(page)
+    await expect.poll(async () => (await lanes(page)).find((l) => l.role === 'current' && !l.paused)?.trackId ?? null, { message: '主菜单上库里那首在响' }).not.toBeNull()
+    const library = (await lanes(page)).find((l) => l.role === 'current')!.trackId!
+    expect(library).not.toMatch(/^roam:/)
+
+    // 缓冲中：库里那首接着响（同一首、位置往前走、满音量），没有试听请求。
+    const held = fake.holdDownloads()
+    await enterRoamFromMainMenu(page)
+    const current = page.getByTestId('roam-card')
+    await expect(current).toBeVisible({ timeout: 20_000 })
+    const onAir = Number(await current.getAttribute('data-set-id'))
+    await expect(page.getByTestId('roam-air')).toHaveAttribute('data-kind', 'buffering', { timeout: 10_000 })
+    const before = await lanes(page)
+    await page.waitForTimeout(600)
+    const during = await lanes(page)
+    test.info().annotations.push({ type: 'buffering-lanes', description: JSON.stringify({ before, during }) })
+    expect(before.map((l) => [l.role, l.trackId, l.paused])).toEqual([['current', library, false]])
+    expect(during.map((l) => [l.role, l.trackId, l.paused, l.volume])).toEqual([['current', library, false, 1]])
+    expect(during[0]!.timeMs, '缓冲期间库里那首往前走，没被停').toBeGreaterThan(before[0]!.timeMs)
+    expect(fake.ppyRequests.filter((u) => u.includes(`/preview/${onAir}`)), '没起试听').toEqual([])
+
+    // 整曲就绪：两条音轨交叉淡化（库里那首 1→0、电台这首 0→1），走完只剩电台这首、满音量。
+    await startLaneSampler(page)
+    held.release()
+    await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 20_000 }).toBe(`roam:${onAir}`)
+    // 等到只剩电台这一条（电台的曲目号在载入前就换上了，只看「一条音轨」会在淡化开始之前就满足）。
+    await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.trackId]), { timeout: 10_000 }).toEqual([['current', `roam:${onAir}`]])
+    await page.waitForTimeout(300)
+    const samples = await stopLaneSampler(page)
+    // `AudioParam.value` 读的是音频线程渲染过的值：排下斜坡的那一拍里，新的那条还可能读到排之前的 1（两条都满，此刻新的还没 `play()`）。
+    // 这样的开头几次读数不算进斜坡（真在淡化时两条不可能同时是满的）。
+    const twoLane = samples.filter((s) => s.lanes.length === 2)
+    const firstRendered = twoLane.findIndex((s) => !(s.lanes[0]!.volume > 0.99 && s.lanes[1]!.volume > 0.99))
+    const both = firstRendered < 0 ? [] : twoLane.slice(firstRendered)
+    test.info().annotations.push({ type: 'crossfade', description: JSON.stringify(both.map((s) => ({ t: Math.round(s.t), lanes: s.lanes.map((l) => [l.role, l.trackId, Math.round(l.volume * 1000) / 1000, Math.round(l.timeMs)]) }))) })
+    expect(both.length, '采到了两条音轨同时在的时刻').toBeGreaterThanOrEqual(2)
+    for (const s of both) expect(s.lanes.map((l) => [l.role, l.trackId])).toEqual([['retiring', library], ['current', `roam:${onAir}`]])
+    const out = both.map((s) => s.lanes[0]!.volume)
+    const inn = both.map((s) => s.lanes[1]!.volume)
+    for (let i = 1; i < both.length; i++) {
+      expect(out[i]!, '淡出那条不升').toBeLessThanOrEqual(out[i - 1]! + 0.02)
+      expect(inn[i]!, '淡入那条不降').toBeGreaterThanOrEqual(inn[i - 1]! - 0.02)
+    }
+    expect(out[0]! - out.at(-1)!, '淡出那条真的在降').toBeGreaterThan(0.2)
+    expect(inn.at(-1)! - inn[0]!, '淡入那条真的在升').toBeGreaterThan(0.2)
+    expect(both.at(-1)!.t - both[0]!.t, '交叉淡化不拖（280 ms 的斜坡，留出采样与调度的余量）').toBeLessThan(900)
+    const lastSingle = samples.filter((s) => s.lanes.length === 1 && s.lanes[0]!.trackId === library).at(-1)!
+    expect(both[0]!.lanes[0]!.timeMs, '淡出的那条接着自己的位置，没有重头').toBeGreaterThanOrEqual(lastSingle.lanes[0]!.timeMs)
+    const after = samples.at(-1)!.lanes
+    expect(after.map((l) => [l.role, l.trackId])).toEqual([['current', `roam:${onAir}`]])
+    expect(after[0]!.volume).toBeGreaterThan(0.99)
+
+    // 回主菜单：电台那首接着放，同一个元素（起播位置不变）、位置往前走。
+    await page.evaluate(() => (window as unknown as { __owJukeboxProbe: { seekToMs: (ms: number) => void } }).__owJukeboxProbe.seekToMs(12_000))
+    const startMs = await page.evaluate(() => (window as unknown as { __owJukeboxStartMs: () => number | null }).__owJukeboxStartMs())
+    await page.getByTestId('roam-back').click()
+    await expect(page.getByTestId('main-menu')).toBeVisible()
+    const onMenu = await lanes(page)
+    expect(onMenu.map((l) => [l.role, l.trackId, l.paused])).toEqual([['current', `roam:${onAir}`, false]])
+    expect(onMenu[0]!.timeMs, '没有重头').toBeGreaterThanOrEqual(12_000)
+    expect(await page.evaluate(() => (window as unknown as { __owJukeboxStartMs: () => number | null }).__owJukeboxStartMs())).toBe(startMs)
+
+    // 再进漫游：台上还是这一张，电台接过同一个元素，从原进度接着放（不从 0 重放）。
+    await enterRoamFromMainMenu(page)
+    await expect(current).toHaveAttribute('data-set-id', String(onAir), { timeout: 20_000 })
+    await expect(page.getByTestId('roam-air')).toHaveAttribute('data-kind', 'playing', { timeout: 10_000 })
+    const back = await lanes(page)
+    test.info().annotations.push({ type: 're-enter', description: JSON.stringify({ onMenu, back }) })
+    expect(back.map((l) => [l.role, l.trackId, l.paused])).toEqual([['current', `roam:${onAir}`, false]])
+    expect(back[0]!.timeMs, '从离开时的进度接着放').toBeGreaterThanOrEqual(onMenu[0]!.timeMs)
+    expect(await page.evaluate(() => (window as unknown as { __owJukeboxStartMs: () => number | null }).__owJukeboxStartMs()), '同一个元素，没有重新起播').toBe(startMs)
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
   })
@@ -2347,6 +2461,93 @@ test.describe('谱面列表（#31）', () => {
     await shot120(page, 'history-mixed-session')
     expect(fake.strayRequests).toEqual([])
     expect(errors).toEqual([])
+  })
+
+  test.describe('#199 漫游只用本地谱面库（谱面来源：仅本地）', () => {
+    test.use({
+      storageState: async ({ baseURL }, use) => {
+        if (!baseURL) throw new Error('需要配置里的 use.baseURL')
+        const filters = { ...DEFAULT_ROAM_FILTERS, source: 'local' as const, stars: [0, null] as const, autoStars: false }
+        await use(firstRunDismissedStorage(new URL(baseURL).origin, { [SETTINGS_SCHEMA.roamFilters.key]: filters }))
+      },
+    })
+
+    /** 库里的两集：有在线集合号与难度号（漫游按它们认），带一张背景图（舞台封面用本地背景，不联网）。 */
+    const LOCAL_SETS = [
+      { setId: 932001, beatmapId: 9320011, title: 'Local Roam Alpha', audioSeconds: 40 },
+      { setId: 932002, beatmapId: 9320021, title: 'Local Roam Bravo', audioSeconds: 41 },
+    ] as const
+    const localOsz = (s: (typeof LOCAL_SETS)[number]): Buffer => {
+      const osu = buildMenuTestOsu({ setId: s.setId, beatmapId: s.beatmapId, title: s.title, version: 'Normal', previewTimeMs: 0, lastObjectTimeMs: 1500 }).replace('[TimingPoints]', '[Events]\n0,0,"bg.png",0,0\n\n[TimingPoints]')
+      return Buffer.from(zipSync({ 'audio.wav': toneWav(s.audioSeconds), 'local.osu': new TextEncoder().encode(osu), 'bg.png': buildSolidColorPng(32, 18, [40, 90, 140]) }))
+    }
+
+    test('#199 @core 仅本地：卡片来自谱面库、不下载直接放整曲，换下一张也是库里的；进漫游之后没有搜索、下载、官方、中转请求（台上封面回退是已知缺口，见断言处）；回主菜单再进选歌页，那首接着放、选中的就是它', async ({ page, baseURL }) => {
+      test.setTimeout(120_000)
+      const errors = collectPageErrors(page)
+      const origin = new URL(baseURL!).origin
+      const fake = await installFakeMirror(page, ROAM_FAKE_SETS, origin)
+      await gotoSongSelect(page)
+      await page.getByTestId('osz-file-input').setInputFiles(LOCAL_SETS.map((s) => ({ name: `local-roam-${s.setId}.osz`, mimeType: 'application/octet-stream', buffer: localOsz(s) })))
+      await expect(page.getByTestId('beatmap-set')).toHaveCount(LOCAL_SETS.length, { timeout: 15_000 })
+      await goToMenu(page)
+
+      // 从进漫游起记下一切不是本站的请求（镜像、官方封面与试听、封面回退、中转都算）。
+      const external: string[] = []
+      page.on('request', (r) => {
+        const url = r.url()
+        if (!url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:')) external.push(url)
+      })
+      const counts = () => ({ mirror: fake.mirrorRequests.length, ppy: fake.ppyRequests.length, fallbackCover: fake.fallbackCoverRequests.length, stray: fake.strayRequests.length })
+      const before = counts()
+
+      await enterRoamFromMainMenu(page)
+      const current = page.getByTestId('roam-card')
+      await expect(current).toBeVisible({ timeout: 20_000 })
+      const ids: readonly number[] = LOCAL_SETS.map((s) => s.setId)
+      const first = Number(await current.getAttribute('data-set-id'))
+      expect(ids, '台上是库里的一集').toContain(first)
+      await expect(page.getByTestId('roam-air')).not.toHaveAttribute('data-kind', 'buffering')
+      await expect.poll(async () => (await radioProbe(page)).currentId, { message: '不下载，直接放整曲', timeout: 15_000 }).toBe(`roam:${first}`)
+      await expect.poll(async () => (await radioProbe(page)).playing).toBe(true)
+      expect((await radioProbe(page)).lengthMs, '整曲（不是试听片段）').toBeGreaterThan(35_000)
+
+      await page.getByTestId('roam-footer-tuning').click()
+      await expect(page.getByTestId('roam-source-local')).toHaveAttribute('aria-checked', 'true')
+      await expect(page.getByTestId('roam-source-online')).toHaveAttribute('aria-checked', 'false')
+      await page.getByTestId('roam-footer-tuning').click()
+
+      await page.keyboard.press('ArrowRight')
+      await expect(current).not.toHaveAttribute('data-set-id', String(first))
+      const second = Number(await current.getAttribute('data-set-id'))
+      expect(ids, '下一张也是库里的').toContain(second)
+      await expect.poll(async () => (await radioProbe(page)).currentId, { timeout: 15_000 }).toBe(`roam:${second}`)
+
+      // 回主菜单再进选歌页：那首接着放（同一条音轨、位置往前走、没有第二条音轨淡入），选歌页选中的就是它。
+      await page.getByTestId('roam-back').click()
+      await expect(page.getByTestId('main-menu')).toBeVisible()
+      await expect.poll(async () => (await lanes(page)).map((l) => [l.role, l.paused]), { message: '换下一张的交叉淡化走完，只剩一条音轨在响' }).toEqual([['current', false]])
+      const atMenu = await lanes(page)
+      await startLaneSampler(page)
+      await enterSoloFromMainMenu(page)
+      await expect(page.getByTestId('song-select')).toBeVisible()
+      const secondTitle = LOCAL_SETS.find((s) => s.setId === second)!.title
+      await expect(page.locator('[data-testid="beatmap-set"][aria-expanded="true"]'), '选歌页选中的是在放的那集').toContainText(secondTitle)
+      await page.waitForTimeout(800)
+      const samples = await stopLaneSampler(page)
+      test.info().annotations.push({ type: 'menu-to-select', description: JSON.stringify({ atMenu, last: samples.at(-1) }) })
+      for (const s of samples) expect(s.lanes.map((l) => [l.role, l.trackId, l.paused]), '一直是同一条音轨在响，没换、没停').toEqual([['current', atMenu[0]!.trackId, false]])
+      expect(samples.at(-1)!.lanes[0]!.timeMs, '位置接着往前走，没有重头').toBeGreaterThan(atMenu[0]!.timeMs)
+
+      // 已知缺口（漫游台的封面回退链归界面那一路，`roamStageModel.ts` 的 `stageCoverCandidates`）：本地来源的卡仍会去镜像拿背景图。
+      // 它修好之后这里的过滤去掉，断言回到「一个都没有」。其余（镜像搜索、下载、官方封面与试听、中转）一个都不许有。
+      const stageCover = (url: string): boolean => /^https:[/][/]osu[.]direct[/]api[/]media[/]background[/]set[/][0-9]+$/.test(url)
+      test.info().annotations.push({ type: 'stage-cover-fallback', description: JSON.stringify(external.filter(stageCover)) })
+      expect(external.filter((u) => !stageCover(u)), '仅本地：进漫游之后除了台上封面的回退，一个网络请求都没有').toEqual([])
+      expect({ ...counts(), fallbackCover: before.fallbackCover }).toEqual(before)
+      expect(fake.strayRequests).toEqual([])
+      expect(errors).toEqual([])
+    })
   })
 
   test.describe('#120 推荐跟着本会话与历史走（探索度 0：排序只看分数）', () => {

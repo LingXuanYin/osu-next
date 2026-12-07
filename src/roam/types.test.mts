@@ -40,8 +40,18 @@ test('sanitize：合法值原样通过（含不限的上限 null、mania 键数�
     lnRatio: [0.2, 0.9],
     exploration: 0.7,
     listSize: 8,
+    source: 'mixed',
   }
   assert.deepEqual(sanitizeRoamFilters(JSON.parse(JSON.stringify(good))), good)
+})
+
+test('#199 谱面来源：缺省在线；老设置里没有这一项、或值不认识，读回来都是在线（老用户行为不变）；三档原样通过', () => {
+  assert.equal(D.source, 'online')
+  const { source: _drop, ...legacy } = { ...D, mode: 'taiko' as const }
+  void _drop
+  assert.equal(sanitizeRoamFilters(legacy).source, 'online')
+  assert.equal(sanitizeRoamFilters({ ...D, source: 'cloud' }).source, 'online')
+  for (const source of ['online', 'mixed', 'local'] as const) assert.equal(sanitizeRoamFilters({ ...D, source }).source, source)
 })
 
 test('sanitize：坏的项各自回缺省，好的项保留', () => {

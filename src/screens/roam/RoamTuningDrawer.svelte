@@ -6,7 +6,7 @@
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { ArcadeRoamStrings } from '../../i18n/strings/arcadeRoam.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
-  import type { RoamFilters } from '../../roam/types.ts'
+  import type { RoamFilters, RoamSource } from '../../roam/types.ts'
   import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN } from '../../roam/roamCache.ts'
   import StarRangeSlider from '../StarRangeSlider.svelte'
   import RoamDrawer from './RoamDrawer.svelte'
@@ -77,6 +77,19 @@
 
   const fmt = (v: number): string => v.toFixed(2)
 
+  /** #199 谱面来源的三档（分段单选，同时长、键数那一行的控件）与每一档的一行说明。 */
+  const SOURCES: readonly RoamSource[] = ['online', 'mixed', 'local']
+  const SOURCE_LABEL: Record<RoamSource, () => string> = {
+    online: () => t(RoamStrings.sourceOnline),
+    mixed: () => t(RoamStrings.sourceMixed),
+    local: () => t(RoamStrings.sourceLocal),
+  }
+  const SOURCE_HINT: Record<RoamSource, () => string> = {
+    online: () => t(RoamStrings.sourceOnlineHint),
+    mixed: () => t(RoamStrings.sourceMixedHint),
+    local: () => t(RoamStrings.sourceLocalHint),
+  }
+
   let adding = $state(false)
   let tagDraft = $state('')
   let tagInput: HTMLInputElement | null = $state(null)
@@ -108,6 +121,17 @@
   {#snippet actions()}
     <button type="button" onclick={onReset} data-testid="roam-tuning-reset" use:hoverClickSounds={{ tag: 'roam-tuning-reset' }}>{t(RoamStrings.resetDefaults)}</button>
   {/snippet}
+
+  <!-- #199：谱面来源是漫游的「频道」（同模式）：放在最上面；换档时这一档不收的卡撤下（`appRoam.ts`）。 -->
+  <section class="rt-group">
+    <span class="rt-label rt-label-strong" id="rt-source-label">{t(RoamStrings.source)}</span>
+    <div class="rt-seg" role="radiogroup" aria-labelledby="rt-source-label" aria-describedby="rt-source-hint">
+      {#each SOURCES as source (source)}
+        <button type="button" role="radio" class="rt-seg-btn" class:is-on={filters.source === source} aria-checked={filters.source === source} data-testid="roam-source-{source}" onclick={() => onChange({ source })}>{SOURCE_LABEL[source]()}</button>
+      {/each}
+    </div>
+    <p class="rt-help" id="rt-source-hint" data-testid="roam-source-hint">{SOURCE_HINT[filters.source]()}</p>
+  </section>
 
   <section class="rt-group">
     <div class="rt-row">
