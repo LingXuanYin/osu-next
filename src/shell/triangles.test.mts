@@ -240,7 +240,10 @@ test('描边三角形：外三角 + 以重心为中心缩放 k 的内三角两�
 
 test('三角纹不引入二进制资源：src/shell/ 下只有 .ts / .mts / .svelte 文本，且不含空字节（三角形是行内 SVG 路径，不是位图，也没有 SVG 文件）', () => {
   const dir = path.dirname(fileURLToPath(import.meta.url))
-  const files = readdirSync(dir)
+  // #192：`src/shell/mobile/` 这类子目录本身不是文件，逐层走进去查里面的文件。
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
   assert.ok(files.includes('Triangles.svelte') && files.includes('triangles.ts'))
   const offenders = files.filter((f) => !['.ts', '.mts', '.svelte'].includes(path.extname(f)) || readFileSync(path.join(dir, f)).includes(0))
   assert.deepEqual(offenders, [])
