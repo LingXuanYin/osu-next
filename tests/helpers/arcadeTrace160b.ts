@@ -17,8 +17,9 @@ export const RESULT = { Miss: 1, Ok: 3, Great: 5, LargeTickMiss: 9, LargeTickHit
  *   7500..8250  four half-beat taps
  *   8500..10000 a spinner (a coiled spin hold)
  *   10500..12500 taps, a chord at 11000 (one strong node) and a finish at 12500
+ * `tailMs` adds one tap a second after that (and as much audio): a slow runner still has a run on screen to touch.
  */
-export function traceOsz(): { name: string; mimeType: string; buffer: Buffer } {
+export function traceOsz(tailMs = 0): { name: string; mimeType: string; buffer: Buffer } {
   const xs = [96, 416, 160, 352, 64, 448, 256, 200]
   const objects: string[] = []
   xs.forEach((x, i) => objects.push(`${x},192,${2000 + i * 500},${i === 0 ? 5 : 1},0,0:0:0:0:`))
@@ -26,6 +27,7 @@ export function traceOsz(): { name: string; mimeType: string; buffer: Buffer } {
   ;[7500, 7750, 8000, 8250].forEach((t, i) => objects.push(`${[300, 380, 300, 220][i]},192,${t},1,0,0:0:0:0:`))
   objects.push('256,192,8500,12,0,10000,0:0:0:0:')
   objects.push('128,192,10500,5,0,0:0:0:0:', '384,192,11000,1,0,0:0:0:0:', '256,192,11000,1,0,0:0:0:0:', '160,192,11500,1,0,0:0:0:0:', '352,192,12000,1,0,0:0:0:0:', '256,192,12500,1,4,0:0:0:0:')
+  for (let t = 13500; t <= 12500 + tailMs; t += 1000) objects.push(`${t % 2000 === 0 ? 160 : 352},192,${t},1,0,0:0:0:0:`)
   const osu = `osu file format v14
 
 [General]
@@ -57,7 +59,7 @@ SliderTickRate:1
 [HitObjects]
 ${objects.join('\n')}
 `
-  const wav = synthSoundDataUri({ durationMs: 15000, layers: [{ waveform: 'sine', freqHz: 220, weight: 1 }], volume: 0.03, decayRate: 0.2 })
+  const wav = synthSoundDataUri({ durationMs: 15000 + tailMs, layers: [{ waveform: 'sine', freqHz: 220, weight: 1 }], volume: 0.03, decayRate: 0.2 })
   const wavBytes = Uint8Array.from(Buffer.from(wav.slice('data:audio/wav;base64,'.length), 'base64'))
   const bytes = zipSync({ '160b.osu': new TextEncoder().encode(osu), 'audio.wav': wavBytes }, { level: 6, mtime: new Date('2026-01-01T00:00:00Z') })
   return { name: '160b.osz', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) }

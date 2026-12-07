@@ -32,10 +32,10 @@ const SPOTS = [
 ] as const
 
 /** `noFail`: live runs that may miss everything (software rendering) keep playing to the end instead of failing. */
-async function startTrace(page: Page, start: 'live' | 'auto', noFail = false, quiet = false): Promise<void> {
+async function startTrace(page: Page, start: 'live' | 'auto', noFail = false, quiet = false, tailMs = 0): Promise<void> {
   await installTrackTimeCapture(page)
   await gotoSongSelect(page)
-  await page.getByTestId('osz-file-input').setInputFiles(traceOsz())
+  await page.getByTestId('osz-file-input').setInputFiles(traceOsz(tailMs))
   await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 30_000 })
   await selectTrace(page)
   if (quiet) await noToasts(page)
@@ -98,7 +98,8 @@ test.describe('phone portrait, real touches', () => {
     test.setTimeout(150_000)
     const errors = collectPageErrors(page)
     // NF: under CI software rendering the touches land after their nodes have been missed; the run must reach the end.
-    await startTrace(page, 'live', true)
+    // A 30 s tail: on CI each CDP touch waits about a second for a frame, and the 12.5 s chart ended after two of them.
+    await startTrace(page, 'live', true, false, 30_000)
     const cdp = await page.context().newCDPSession(page)
 
     const first = await readTraceWhenDrawn(page)
