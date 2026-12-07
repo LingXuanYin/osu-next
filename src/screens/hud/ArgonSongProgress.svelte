@@ -75,7 +75,8 @@
     display: flex;
     justify-content: space-between;
     font-family: var(--font-family-base);
-    font-size: calc(18px + (var(--hud-u) - 1px) * 9);
+    /* #192：手机竖屏有最小字号（`--hud-time-min`，`ArgonHud.svelte`）。 */
+    font-size: max(calc(18px + (var(--hud-u) - 1px) * 9), var(--hud-time-min, 0px));
     font-weight: 700;
     line-height: 1;
     color: #fff;

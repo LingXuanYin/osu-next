@@ -427,7 +427,13 @@
     toolbarRef?.closeListing()
     toolbarRef?.closeJukeboxPopover()
     resetRoamTrip()
-    menuLeaving = true
+    // #192：选歌页空库的「去漫游」也走这里。主菜单的退场只在从主菜单出发时才有；选歌页与漫游台同级，离开它照「首页」那样退出栈（当前屏先播完退场再卸载）。
+    if (screen.name === 'menu') menuLeaving = true
+    if (screen.name === 'select') {
+      selectExiting = selectInStack
+      selectInStack = false
+      selectCovered = false
+    }
     screen = { name: 'roam' }
   }
 
@@ -2569,7 +2575,7 @@
      与它们同在 `.screen-stage` 的单格网格里叠放：先淡出（盖在过渡屏之上，它在 DOM 里排在游玩包装之后，两者都是定位元素，按树序叠放），之后停在看不出的不透明度上（204：留住光栅分块）、不接指针、焦点挡在外面（177，`SongSelect.svelte` 挂起 / 恢复一节），不接输入。 -->
 {#if selectInStack || selectExiting}
   {#key selectInstance}
-    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
+    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} onBrowseOnline={() => toolbarRef?.openListing()} onOpenRoam={openRoam} />
   {/key}
 {/if}
 <!-- #87 PR-C：漫游台（选歌页的同级屏）。与选歌页一样挂在链外：过渡屏按返回退场时（`retiringLoader`）两者并存。 -->

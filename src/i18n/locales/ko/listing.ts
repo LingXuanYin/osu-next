@@ -15,6 +15,7 @@ export default {
   'listing.search_official_sign_in': 'osu! 공식 (먼저 로그인 필요)',
 
   'listing.search_placeholder': '키워드를 입력하세요……',
+  'listing.filter_toggle': '필터',
   'listing.filter.mode': '모드',
   'listing.filter.status': '상태',
   'listing.filter.any': '전체',

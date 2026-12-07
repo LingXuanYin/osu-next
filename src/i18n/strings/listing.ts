@@ -28,6 +28,8 @@ export const ListingStrings = {
 
   // ---- 搜索与筛选 ----
   searchPlaceholder: msg('listing.search_placeholder', 'type in keywords...'),
+  /** #192：手机竖屏收起筛选行的开关。 */
+  filterToggle: msg('listing.filter_toggle', 'Filters'),
   filterMode: msg('listing.filter.mode', 'Mode'),
   filterStatus: msg('listing.filter.status', 'Status'),
   filterAny: msg('listing.filter.any', 'Any'),

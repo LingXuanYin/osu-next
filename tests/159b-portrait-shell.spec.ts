@@ -415,6 +415,8 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
       await page.getByTestId('osz-file-input').setInputFiles(demoOszPayload('osu'))
       await expect(page.getByTestId('beatmap-set').first()).toBeVisible({ timeout: 15_000 })
       // logo 照官方贴在页脚右下、有一截伸出屏外（桌面同样），不进「整块在视口里」；只要求它不压别的东西。
+      // #192：竖屏页脚不再放 logo（被切成半个圆），换成 footer-play，它与其余四个页脚按钮同样整块在视口里、不相交、≥44、点得到。横屏的 logo 整颗收进页脚右端，仍按可伸出的算。
+      const portrait = vp.width < vp.height
       const r = await settled(page, {
         详情列: '[data-testid="song-select-left"]',
         筛选栏: '[data-testid="song-select-controls"]',
@@ -422,18 +424,22 @@ for (const vp of [PORTRAIT, LANDSCAPE]) {
         Mods: '[data-testid="footer-mods"]',
         随机: '.ss-footer-button-random',
         选项: '[data-testid="footer-options"]',
-        logo: '[data-testid="song-select-logo"]',
+        ...(portrait ? { 开始: '[data-testid="footer-play"]' } : { logo: '[data-testid="song-select-logo"]' }),
       })
       expectLaidOut(r, `${vp.name} 选歌页`, ['logo'])
-      expectTapSize(r, ['返回', 'Mods', '随机', '选项'], `${vp.name} 选歌页`)
-      for (const sel of ['[data-testid="footer-back"]', '[data-testid="footer-mods"]', '.ss-footer-button-random', '[data-testid="footer-options"]']) expect(await hitAtCentre(page, sel), `${vp.name}：${sel} 点得到`).toBe(true)
+      expectTapSize(r, ['返回', 'Mods', '随机', '选项', ...(portrait ? ['开始'] : [])], `${vp.name} 选歌页`)
+      for (const sel of ['[data-testid="footer-back"]', '[data-testid="footer-mods"]', '.ss-footer-button-random', '[data-testid="footer-options"]', ...(portrait ? ['[data-testid="footer-play"]'] : [])]) expect(await hitAtCentre(page, sel), `${vp.name}：${sel} 点得到`).toBe(true)
       await shot(page, `${vp.name}-songselect`)
       // 导入完成的通知卡片会暂时叠在筛选栏右边：点掉它再量。
       for (const b of await page.getByTestId('notification-item').getByTestId('notification-dismiss').all()) await b.click()
       await expect(page.getByTestId('notification-item')).toHaveCount(0)
       await expect(page.getByTestId('notification-item-leaving')).toHaveCount(0)
       await expect(page.getByTestId('song-select')).toHaveAttribute('data-touch', '')
-      for (const sel of ['[data-testid="details-tab"]', '[data-testid="ranking-tab"]', '.ss-filter-control', '.ss-filter-select .dd-trigger']) {
+      // #192：手机上星级、排序、分组收进「筛选」抽屉（抽屉里的控件由 192c 量），主页面上量「筛选」钮；竖屏详情段变矮，页签在段内滚到看得见再量。
+      for (const sel of ['[data-testid="details-tab"]', '[data-testid="ranking-tab"]']) {
+        await expectTapTarget(page, sel, `${vp.name} 选歌页`, 44, 44, portrait)
+      }
+      for (const sel of ['.ss-filter-control', '[data-testid="filter-toggle"]']) {
         await expectTapTarget(page, sel, `${vp.name} 选歌页`)
       }
       await expectToolbarTapTargets(page, `${vp.name} 选歌页`)

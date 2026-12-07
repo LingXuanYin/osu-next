@@ -15,6 +15,7 @@ export default {
   'listing.search_official_sign_in': 'osu! 公式（先にログインが必要）',
 
   'listing.search_placeholder': 'キーワードを入力……',
+  'listing.filter_toggle': 'フィルター',
   'listing.filter.mode': 'モード',
   'listing.filter.status': 'ステータス',
   'listing.filter.any': 'すべて',

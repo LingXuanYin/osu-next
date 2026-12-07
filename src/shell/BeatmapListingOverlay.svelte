@@ -28,6 +28,8 @@
   import { onMount, tick, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import Dropdown from './Dropdown.svelte'
+  import OverlayHeader from './mobile/OverlayHeader.svelte'
+  import { phoneLayout } from './phoneLayout.ts'
   import { decidePagination, TIME_BETWEEN_FETCHES_MS } from './listingPagination.ts'
   import RulesetIcon, { RULESET_LABEL } from '../screens/RulesetIcon.svelte'
   import { t, metadataText } from '../i18n/index.ts'
@@ -650,6 +652,12 @@
   }
 
   const lockedNoVideoNote = $derived(downloadMirrorSetting === 'osudirect' && noVideo)
+
+  // #192 手机竖屏：浮层铺满宽，顶上是手机浮层的标题栏（`OverlayHeader`，标题 + 44 px 的 ×），常驻提示条在它下面；
+  // 模式、状态、镜像、无视频几行筛选默认收在「筛选」钮后面，打开浮层第一眼就能看到可下载的卡片。
+  const portrait = $derived($phoneLayout === 'portrait')
+  let filtersExpanded = $state(false)
+  const filtersShown = $derived(!portrait || filtersExpanded)
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -667,14 +675,20 @@
     onkeydown={handleTab}
     onfocusin={rememberPanelFocus}
   >
-    <div class="listing-panel" bind:this={panelEl} role="dialog" aria-modal="true" aria-label={t(ListingStrings.title)} style="translate: 0 100%">
+    <div class="listing-panel" class:is-portrait={portrait} bind:this={panelEl} role="dialog" aria-modal="true" aria-label={t(ListingStrings.title)} style="translate: 0 100%">
+      {#if portrait}
+        <div class="listing-phone-header" bind:this={headerEl}>
+          <OverlayHeader title={t(ListingStrings.title)} closeLabel={t(ListingStrings.close)} onclose={onClose} safeTop={false} testid="listing" />
+        </div>
+      {/if}
       <!-- 常驻提示条：说明这是非官方的第三方镜像，并点名正在用的那一个（所有者 2026-12-01 裁定：不弹首次确认，用这一条代替）。 -->
       <div class="listing-notice" bind:this={noticeEl} data-testid="listing-notice" role="note">
         <span class="notice-icon"><Icon name="info-circle" /></span>
         <span class="notice-text">{noticeText}</span>
       </div>
 
-      <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} style:scroll-padding-top="{headerH}px" data-testid="listing-scroll">
+      <div class="listing-scroll" bind:this={scrollEl} onscroll={onScroll} style:scroll-padding-top="{portrait ? 0 : headerH}px" data-testid="listing-scroll">
+        {#if !portrait}
         <header class="listing-header" bind:this={headerEl}>
           <div class="header-titles">
             <h2 class="header-title">{t(ListingStrings.title)}</h2>
@@ -684,8 +698,10 @@
             <Icon name="times" />
           </button>
         </header>
+        {/if}
 
         <section class="search-control">
+          <div class="search-row">
           <input
             class="search-box"
             type="search"
@@ -699,8 +715,21 @@
             spellcheck="false"
             data-testid="listing-search"
           />
+          {#if portrait}
+            <button
+              type="button"
+              class="filter-toggle"
+              aria-expanded={filtersExpanded}
+              aria-controls="listing-filter-rows"
+              data-testid="listing-filter-toggle"
+              onclick={() => (filtersExpanded = !filtersExpanded)}
+              use:hoverClickSounds={{ tag: 'listing-filter-toggle' }}
+            ><span class="filter-toggle-icon"><Icon name="bars" /></span>{t(ListingStrings.filterToggle)}</button>
+          {/if}
+          </div>
 
-          <div class="filter-rows">
+          {#if filtersShown}
+          <div class="filter-rows" id="listing-filter-rows">
             <div class="filter-row" role="radiogroup" aria-label={t(ListingStrings.filterMode)} data-testid="listing-filter-mode">
               <span class="filter-label">{t(ListingStrings.filterMode)}</span>
               <div class="filter-items">
@@ -753,6 +782,7 @@
               <p class="pref-note" data-testid="listing-locked-note">{t(ListingStrings.lockedNoVideoUnavailable)}</p>
             {/if}
           </div>
+          {/if}
         </section>
 
         <section class="results" aria-live="polite" data-testid="listing-results" aria-busy={searching || loadingMore}>
@@ -1675,5 +1705,125 @@
     color: var(--success);
     text-align: center;
     white-space: nowrap;
+  }
+
+  /* ---- #192 手机竖屏 ------------------------------------------------------------------------------------------------
+   * 浮层铺满宽（不再是居中的 85%），顶上是 `OverlayHeader`（不在滚动容器里，一直在顶上），提示条在它下面；
+   * 搜索框右边一颗「筛选」钮，筛选行默认收起；卡片单列占满宽。热区按触屏放大到 44 px。 */
+  .listing-panel.is-portrait {
+    width: 100%;
+    box-shadow: none;
+  }
+  .listing-phone-header {
+    flex: 0 0 auto;
+    background: var(--surface-3);
+  }
+  .listing-panel.is-portrait .listing-notice {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+  .search-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .search-row .search-box {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .listing-panel.is-portrait .search-control {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .listing-panel.is-portrait .search-box {
+    height: 44px;
+    font-size: 16px;
+  }
+  .filter-toggle {
+    position: relative;
+    z-index: 0;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+  .filter-toggle::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: var(--radius-badge);
+    background: var(--surface-3);
+    transform: var(--shear-skew);
+    transition: background-color 150ms var(--ease-out-quint);
+  }
+  .filter-toggle[aria-expanded='true'] {
+    color: var(--text-primary);
+  }
+  .filter-toggle[aria-expanded='true']::before {
+    background: var(--surface-5);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .filter-toggle:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  .filter-toggle-icon {
+    display: inline-flex;
+  }
+  .listing-panel.is-portrait .filter-rows {
+    padding: 0;
+    gap: 8px;
+  }
+  .listing-panel.is-portrait .filter-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .listing-panel.is-portrait .filter-label {
+    flex: none;
+    font-size: 12px;
+  }
+  .listing-panel.is-portrait .filter-items {
+    gap: 4px 6px;
+  }
+  .listing-panel.is-portrait .filter-item {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .listing-panel.is-portrait .mode-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .listing-panel.is-portrait .results {
+    padding: 0 10px 24px;
+  }
+  .listing-panel.is-portrait .card-grid {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 10px;
+  }
+  .listing-panel.is-portrait .card {
+    width: auto;
+  }
+  /* #192 触屏：卡片上的下载钮与试听钮不小于 44 CSS px 的点按目标。 */
+  :global(:root[data-input='touch']) .download-btn {
+    width: max(calc(var(--s1) * 30), 44px);
+    height: max(calc(var(--s1) * 30), 44px);
+  }
+  :global(:root[data-input='touch']) .preview-btn {
+    width: max(calc(var(--s1) * 36), 44px);
+    height: max(calc(var(--s1) * 36), 44px);
   }
 </style>
