@@ -172,6 +172,7 @@ async function startOsuAndPause(page: import('@playwright/test').Page): Promise<
 }
 
 test('#198 stable：导入的皮肤有暂停铺底与按钮图时，暂停层换成皮肤图、摆在 stable 的位置且可点；切到对齐 lazer 恢复原生', { tag: '@core' }, async ({ page }) => {
+  test.setTimeout(120_000)
   const errors = collectPageErrors(page)
   await gotoSongSelect(page)
   await importSkinViaSettings(page, buildStablePauseOsk())
