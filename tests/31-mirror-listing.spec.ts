@@ -2713,19 +2713,19 @@ test.describe('#122 旧设置迁移：只存过一个镜像设置（拆分之前
     await expect(page.getByTestId('listing-mirror-select')).toContainText('Mino')
     await expect(page.getByTestId('listing-download-mirror-select')).toContainText('Mino')
 
-    // 锁定的下载源失败不换。
+    // 锁定的下载源失败不换。503 是瞬时失败：卡片写着正在重试，退避 2 s 之后再问同一个镜像（#199），这一次成功。
     fake.failOnce('catboy.best', 'http503')
     await card(page, 900001).getByTestId('listing-download').click()
-    await expect(card(page, 900001).getByTestId('listing-card-message')).toBeVisible()
-    expect(fake.hostsOf('download')).toEqual(['catboy.best'])
+    await expect(card(page, 900001).getByTestId('listing-card-message')).toContainText(/Retrying|重试/)
+    await expect.poll(() => fake.hostsOf('download')).toEqual(['catboy.best', 'catboy.best'])
 
     await selectOption(page.getByTestId('listing-mirror-select'), 'osudirect')
     await expect.poll(() => fake.hostsOf('search').at(-1)).toBe('osu.direct')
     await expect(page.getByTestId('listing-download-mirror-select')).toContainText('Mino')
-    await card(page, 900001).getByTestId('listing-download').click()
+    await card(page, 900002).getByTestId('listing-download').click()
     await reopenListing(page)
-    await expect(card(page, 900001)).toHaveAttribute('data-state', 'local')
-    expect(fake.hostsOf('download')).toEqual(['catboy.best', 'catboy.best'])
+    await expect(card(page, 900002)).toHaveAttribute('data-state', 'local')
+    expect(fake.hostsOf('download')).toEqual(['catboy.best', 'catboy.best', 'catboy.best'])
     expect(fake.strayRequests).toEqual([])
   })
 })

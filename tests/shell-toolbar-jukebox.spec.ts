@@ -638,6 +638,10 @@ test.describe('#50 osu! 账号登录（路由桩）', () => {
 
   test('登录闭环：跳授权页（参数与 state）→ 带 fragment 回来 → 先抹 fragment 再换令牌 → 快过期自动续一次 → 显示用户名与头像 → 退出后 IndexedDB 没有令牌', async ({ page }) => {
     const errors = collectPageErrors(page)
+    // 这一条测整页跳转的那条路（弹窗被浏览器拦截时的退路，也是弹窗里没人接手时回调页自己的处理）；弹窗登录见下面 `#199` 一组。
+    await page.addInitScript(() => {
+      window.open = () => null
+    })
     // 换来的令牌 30 s 后过期，落在续期余量（60 s）里：取资料之前要先续一次。
     const log = await installEnabledRelay(page, { codeExpiresIn: 30 })
     let authorizeUrl: URL | null = null
