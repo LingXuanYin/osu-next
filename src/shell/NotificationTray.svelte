@@ -413,9 +413,10 @@
         if (entry.leaving === 'closed') {
           void tweenTo(els.slot, 'opacity', '0', 100, linearEase).then(() => finishExit(entry.id, generation))
         } else if (phoneExit) {
-          // #192：手机横幅转走、关掉都是向上滑出 + 淡出（从此刻的位置接着走，上划松手的那一截也算）。
-          void tweenTo(els.slot, 'translate', '0px -120%', 250, outQuint)
-          void tweenTo(els.slot, 'opacity', '0', 250, outQuint).then(() => finishExit(entry.id, generation))
+          // #192：手机横幅转走、关掉都是往上挪一小段 + 淡出（从此刻的位置接着走，上划松手的那一截也算）。
+          // 不整张滑出：下面那张的离场会从上面那张身上扫过去。
+          void tweenTo(els.slot, 'translate', '0px -16px', 200, outQuint)
+          void tweenTo(els.slot, 'opacity', '0', 200, outQuint).then(() => finishExit(entry.id, generation))
         } else if (entry.leaving === 'forwarded') {
           void tweenTo(els.slot, 'translate', `${400 * unit}px 0px`, 600, outQuint)
           void tweenTo(els.slot, 'opacity', '0', 600, outQuint).then(() => finishExit(entry.id, generation))
@@ -1140,6 +1141,11 @@
   .notification-live[data-phone='landscape'] .notification-tray {
     left: auto;
     width: min(400px, calc(100vw - var(--safe-left) - var(--safe-right) - 16px));
+  }
+
+  /* 离场中的横幅（`inert`）不挡点按：Chromium 里点在 inert 元素上的一下不会落到它下面，刚上划收起一张、马上点下一张的 × 会被吃掉。 */
+  .notification-live[data-phone] .notification-slot[data-leaving] {
+    pointer-events: none;
   }
 
   /* 第三张起不露出（仍在托盘里，到期照常转进面板）。 */

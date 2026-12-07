@@ -221,19 +221,24 @@ test.describe('portrait phone', () => {
       expect(c.card.w, 'banner spans the width').toBeGreaterThanOrEqual(banners.vw - 2 * 8 - 1)
       expect(Math.min(c.close.w, c.close.h), 'banner close').toBeGreaterThanOrEqual(TAP)
     }
-    // Swipe one up: it goes to the panel (badge unchanged: still unread), the third one comes out.
+    // Swipe one up: it leaves the tray for the panel (badge unchanged: still unread), the hidden one comes out.
+    const trayTexts = () => page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]) .message').allTextContents()
     const top = page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible .notification-item').first()
+    const swiped = ((await top.locator('.message').textContent()) ?? '').trim()
     const tb = (await top.boundingBox())!
     const cdp = await page.context().newCDPSession(page)
     const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tb.x + tb.width / 2, y }] })
     await touch('touchStart', tb.y + tb.height / 2)
     for (let i = 1; i <= 6; i++) await touch('touchMove', tb.y + tb.height / 2 - i * 12)
     await touch('touchEnd', 0)
+    await expect.poll(async () => (await trayTexts()).map((x) => x.trim()).sort()).toEqual(['first', 'second', 'third'].filter((x) => x !== swiped))
     await expect.poll(() => page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible').count()).toBe(2)
     await expect(page.getByTestId('toolbar-notification-badge')).toHaveText('3')
-    // Close with the x: one fewer.
-    await page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible .dismiss').first().tap()
-    await expect.poll(() => page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible').count()).toBe(1)
+    // Close with the x right away (the swiped banner is still fading out above): that one leaves the tray.
+    const closing = page.locator('[data-testid="notification-live-region"] .notification-slot:not([data-leaving]):visible').first()
+    const closed = ((await closing.locator('.message').textContent()) ?? '').trim()
+    await closing.locator('.dismiss').tap()
+    await expect.poll(async () => (await trayTexts()).map((x) => x.trim())).toEqual(['first', 'second', 'third'].filter((x) => x !== swiped && x !== closed))
 
     // Panel: full width, an on-screen 44 px close, and a tap below it closes it too.
     await page.getByTestId('toolbar-notifications').tap()
