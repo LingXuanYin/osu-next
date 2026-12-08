@@ -1,5 +1,5 @@
-su!webo Source License (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial)
-su!webo 源代码许可协议（强制原样归属、禁止换皮重命名与非商业授权）
+osu!next Source License (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial)
+osu!next 源代码许可协议（强制原样归属、禁止换皮重命名与非商业授权）
 
 Copyright (c) 2026 LingXuanYin
 
@@ -36,12 +36,12 @@ private web application or service — MUST clearly include and preserve,
 verbatim and without modification, omission, obfuscation, or renaming, the
 following Required Attribution Block:
 
-  Project Name: su!webo
-  Project Repository: https://github.com/LingXuanYin/suwebo
-  Project Official Website: https://suwebo.anti-entropy.link/
+  Project Name: osu!next
+  Project Repository: https://github.com/LingXuanYin/osu-next
+  Project Official Website: https://osu-next.anti-entropy.link/
   Upstream osu! Repository: https://github.com/ppy/osu
   Upstream osu! Official Website: https://osu.ppy.sh/
-  Disclaimer: su!webo is an independent, unofficial project and is not
+  Disclaimer: osu!next is an independent, unofficial project and is not
   affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
 
 Additionally, whenever the beatmap recommendation / Roam feature or any portion
@@ -71,18 +71,18 @@ Where and how the attribution must appear (First-Glance Visibility):
 
   (a) No Alteration, Burying, or Hiding of Attribution or Links: You MUST NOT
       alter, shorten, redirect, strip, hide, obscure, bury below the fold or
-      behind collapsed/secondary menus, or rename the project name "su!webo",
+      behind collapsed/secondary menus, or rename the project name "osu!next",
       the copyright notice, this License, or any of the required canonical URLs
       listed in Section 2.
   (b) No Rebranding or Renaming: While you may modify the source code and
-      create derivative works, you MUST retain "su!webo" as the primary
+      create derivative works, you MUST retain "osu!next" as the primary
       attributed project name and MUST NOT rename, rebrand, or white-label the
       Software or any portion, derivative, or deployed/wrapped instance of it
       as an unrelated or independent product, nor present it as your own
       original creation. Any modified version or derivative deployment must
       clearly indicate that it is a modified version while keeping the
-      "su!webo" name and the Required Attribution Block verbatim (for example,
-      "su!webo (modified by <YourName>)").
+      "osu!next" name and the Required Attribution Block verbatim (for example,
+      "osu!next (modified by <YourName>)").
 
 4. Non-Commercial Use; Third-Party Store Publishing Only With Public Revenue
    Fully Dedicated to ppy
@@ -190,12 +190,12 @@ SOFTWARE.
 任何公开或私有的网页应用与在线服务——均必须清晰保留并标注以下“必备归属声明”，且不得以任何
 形式修改、删节、隐藏、混淆或重命名：
 
-  项目名称：su!webo
-  项目仓库：https://github.com/LingXuanYin/suwebo
-  项目官网：https://suwebo.anti-entropy.link/
+  项目名称：osu!next
+  项目仓库：https://github.com/LingXuanYin/osu-next
+  项目官网：https://osu-next.anti-entropy.link/
   上游 osu! 仓库：https://github.com/ppy/osu
   上游 osu! 官网：https://osu.ppy.sh/
-  非官方声明：su!webo 为独立非官方项目，与 ppy Pty Ltd 无任何关联，亦未获得其认可。
+  非官方声明：osu!next 为独立非官方项目，与 ppy Pty Ltd 无任何关联，亦未获得其认可。
   “osu!” 为 ppy Pty Ltd 的注册商标。
 
 此外，凡包含、使用或部署漫游推荐流功能或 `src/roam/` 任意部分者，亦须同步原样保留上游漫游
@@ -216,13 +216,13 @@ SOFTWARE.
 3. 禁止篡改归属、禁止换皮与重命名
 
   (a) 禁止修改、隐藏或折叠归属与链接：不得修改、缩短、重定向、删除、隐藏、混淆、埋藏于
-      首屏之外或折叠/二级菜单内，或重命名项目名称“su!webo”、版权声明、本协议全文，或
+      首屏之外或折叠/二级菜单内，或重命名项目名称“osu!next”、版权声明、本协议全文，或
       第 2 条列出的必备规范链接中的任何一条。
-  (b) 禁止换皮与重命名：允许修改源代码和进行二次开发，但必须保留“su!webo”作为核心归属项目名，
+  (b) 禁止换皮与重命名：允许修改源代码和进行二次开发，但必须保留“osu!next”作为核心归属项目名，
       不得将本软件或其任意部分、衍生作品或部署/封装实例改名、换皮或白标化为其他无关或独立
       产品，亦不得将其冒充为开发者自身的原创项目。任何修改版或二次开发部署均须在原样保留
-      “su!webo”原名与第 2 条必备归属声明的前提下明确注明修改状态（例如
-      “su!webo (modified by <修改者>)”）。
+      “osu!next”原名与第 2 条必备归属声明的前提下明确注明修改状态（例如
+      “osu!next (modified by <修改者>)”）。
 
 4. 非商业用途；第三方商店/小游戏平台上架须公示收益并全额支持 ppy
 

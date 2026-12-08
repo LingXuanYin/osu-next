@@ -2,64 +2,71 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/suwebo/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>su!webo</title>
-    <meta name="application-name" content="su!webo" />
+    <link rel="icon" type="image/svg+xml" href="/osu-next/favicon.svg" />
+    <!-- #159：`viewport-fit=cover` 让页面铺到刘海与底部横条下面，安全区由 `src/app.css` 的 `--safe-*` 变量让出（桌面上全为 0）。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- #159：PWA 清单与主屏图标（清单与 service worker 见 `src/platform/serviceWorker.ts`）。 -->
+    <link rel="manifest" href="/osu-next/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/osu-next/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>osu!next</title>
+    <meta name="application-name" content="osu!next" />
     <meta
       name="description"
-      content="su!webo is an unofficial, pure client-side browser port of osu!lazer (MIT) — all 4 rulesets (standard, taiko, catch, mania), 35+ mods, .osz/.osk/.osr import, and zero backend."
+      content="osu!next is an unofficial, pure client-side browser port of osu!lazer (MIT) — all 4 rulesets (standard, taiko, catch, mania), 35+ mods, .osz/.osk/.osr import, and zero backend."
     />
     <meta
       name="keywords"
-      content="su!webo, suwebo, osu, osu!lazer, osu web, browser rhythm game, osu!standard, osu!taiko, osu!catch, osu!mania, open source rhythm game"
+      content="osu!next, suwebo, osu, osu!lazer, osu web, browser rhythm game, osu!standard, osu!taiko, osu!catch, osu!mania, open source rhythm game"
     />
     <meta name="theme-color" content="#ff66ab" />
-    <link rel="canonical" href="https://suwebo.anti-entropy.link/" />
+    <link rel="canonical" href="https://osu-next.anti-entropy.link/" />
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="su!webo" />
-    <meta property="og:title" content="su!webo — Unofficial osu!lazer in Your Browser" />
+    <meta property="og:site_name" content="osu!next" />
+    <meta property="og:title" content="osu!next — Unofficial osu!lazer in Your Browser" />
     <meta
       property="og:description"
       content="Play an unofficial, pure client-side browser port of osu!lazer — all 4 rulesets, 35+ mods, drag-and-drop .osz/.osk/.osr, zero backend."
     />
-    <meta property="og:url" content="https://suwebo.anti-entropy.link/" />
-    <meta property="og:image" content="https://suwebo.anti-entropy.link/og-image.png" />
+    <meta property="og:url" content="https://osu-next.anti-entropy.link/" />
+    <meta property="og:image" content="https://osu-next.anti-entropy.link/og-image.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="su!webo — Unofficial osu!lazer browser port with all 4 rulesets, 35+ mods, and zero backend" />
+    <meta property="og:image:alt" content="osu!next — Unofficial osu!lazer browser port with all 4 rulesets, 35+ mods, and zero backend" />
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="su!webo — Unofficial osu!lazer in Your Browser" />
+    <meta name="twitter:title" content="osu!next — Unofficial osu!lazer in Your Browser" />
     <meta
       name="twitter:description"
       content="Unofficial, pure client-side browser port of osu!lazer (MIT). All 4 rulesets, 35+ mods, .osz/.osk/.osr import, zero backend. Desktop browsers."
     />
-    <meta name="twitter:image" content="https://suwebo.anti-entropy.link/og-image.png" />
-    <meta name="twitter:image:alt" content="su!webo — Unofficial osu!lazer browser port preview" />
+    <meta name="twitter:image" content="https://osu-next.anti-entropy.link/og-image.png" />
+    <meta name="twitter:image:alt" content="osu!next — Unofficial osu!lazer browser port preview" />
 
     <!-- Structured Data (JSON-LD) -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": ["VideoGame", "WebApplication"],
-        "name": "su!webo",
+        "name": "osu!next",
         "alternateName": "suwebo",
         "description": "An unofficial, pure client-side browser port of osu!lazer supporting all 4 rulesets (osu!standard, osu!taiko, osu!catch, osu!mania), 35+ mods, and local .osz/.osk/.osr import with zero backend.",
-        "url": "https://suwebo.anti-entropy.link/",
-        "image": "https://suwebo.anti-entropy.link/og-image.png",
+        "url": "https://osu-next.anti-entropy.link/",
+        "image": "https://osu-next.anti-entropy.link/og-image.png",
         "applicationCategory": "GameApplication",
         "genre": "Rhythm game",
         "playMode": "SinglePlayer",
         "operatingSystem": "Any (Desktop Web Browser)",
         "browserRequirements": "Requires WebGL and Web Audio API",
         "isAccessibleForFree": true,
-        "license": "https://github.com/LingXuanYin/suwebo/blob/master/LICENSE",
-        "codeRepository": "https://github.com/LingXuanYin/suwebo",
+        "license": "https://github.com/LingXuanYin/osu-next/blob/master/LICENSE",
+        "codeRepository": "https://github.com/LingXuanYin/osu-next",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -156,22 +163,22 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="/suwebo/assets/index-qyXIrNGV.js"></script>
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/rolldown-runtime-QTnfLwEv.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/Geometry-Dt2I8YjY.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/Filter-BGHSOUjo.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/canvasUtils-CCSwkUzF.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/defaultFilter.vert-B6EeOcrY.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/ViewableBuffer-DrR49Tpc.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/RenderTargetSystem-B3FaxV2g.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/getTextureBatchBindGroup-DZTdSgbn.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/CanvasRenderer-Crysjzbo.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/CanvasPool-DhpdTC9o.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/GpuStencilModesToPixi-BbGW_SaP.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/BufferResource-DpGcnYV5.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/GlUniformGroupSystem-C0X3AeBU.js">
-    <link rel="modulepreload" crossorigin href="/suwebo/assets/GpuUboSystem-DVuDJu-U.js">
-    <link rel="stylesheet" crossorigin href="/suwebo/assets/index-Bzq_Jnxc.css">
+    <script type="module" crossorigin src="/osu-next/assets/index-CnYG9yVc.js"></script>
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/rolldown-runtime-QTnfLwEv.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/Geometry-Dt2I8YjY.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/Filter-BGHSOUjo.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/canvasUtils-CCSwkUzF.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/defaultFilter.vert-B6EeOcrY.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/ViewableBuffer-DrR49Tpc.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/RenderTargetSystem-B3FaxV2g.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/getTextureBatchBindGroup-DZTdSgbn.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/CanvasRenderer-Crysjzbo.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/CanvasPool-DhpdTC9o.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/GpuStencilModesToPixi-BbGW_SaP.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/BufferResource-DpGcnYV5.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/GlUniformGroupSystem-C0X3AeBU.js">
+    <link rel="modulepreload" crossorigin href="/osu-next/assets/GpuUboSystem-DVuDJu-U.js">
+    <link rel="stylesheet" crossorigin href="/osu-next/assets/index-C1FefqpT.css">
   </head>
   <body>
     <!-- 140（126 交回）：片头 lazer logo 的环用 stroke-dasharray 画，浏览器 GPU 进程第一次画它要现编着色器（远端冷启动约 95 ms）。
