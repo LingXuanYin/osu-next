@@ -78,7 +78,7 @@ export function buildAgentPrompt(input: {
   readonly appRef: string | null
 }): string {
   const lines = [
-    `Chart this song for su!webo with the osu-chart-maker skill, from start to a packed .osz, without asking me anything.`,
+    `Chart this song for osu!next with the osu-chart-maker skill, from start to a packed .osz, without asking me anything.`,
     ``,
     `- If .agents/skills/osu-chart-maker/ is missing, install it first: npx -y @neta-art/neta-search-cli@latest skills add ${AGENT_SKILL_ID}`,
     `- Audio: ${input.audioPath}`,
@@ -121,7 +121,7 @@ export async function startAgentChart(request: AgentChartRequest, deps: AgentCha
     language: request.language,
     appRef: deps.appRef,
   })
-  const title = `su!webo chart: ${request.songLabel}`.slice(0, 120)
+  const title = `osu!next chart: ${request.songLabel}`.slice(0, 120)
   const { sessionId, turnId } = await deps.prompt(title, text)
   return { sessionId, turnId, startedAt, workDir }
 }

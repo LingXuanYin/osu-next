@@ -65,7 +65,7 @@ describe('startAgentChart', () => {
     assert.deepEqual(calls, [
       'authorize file.edit,session.prompt.fullaccess,session.view',
       'upload a b.mp3 5 work/agent-chart/A-B-1000',
-      'prompt su!webo chart: A / B | - Audio: work/agent-chart/A-B-1000/a b.mp3',
+      'prompt osu!next chart: A / B | - Audio: work/agent-chart/A-B-1000/a b.mp3',
     ])
   })
 
@@ -75,7 +75,7 @@ describe('startAgentChart', () => {
       { audio: { kind: 'space', path: 'music/x.ogg' }, reference: { name: 'X [Hard].osu', text: 'osu file format v14' }, songLabel: 'X', difficulty: 'normal', instruction: 'slower', language: 'en', authorizeReason: 'r' },
       deps,
     )
-    assert.deepEqual(calls.slice(1), ['write work/agent-chart/X-1000/X-Hard.osu', 'prompt su!webo chart: X | - Audio: music/x.ogg'])
+    assert.deepEqual(calls.slice(1), ['write work/agent-chart/X-1000/X-Hard.osu', 'prompt osu!next chart: X | - Audio: music/x.ogg'])
   })
 
   it('stops before touching the world when the player declines', async () => {
