@@ -12,8 +12,8 @@ export const SettingsScreenStrings = {
   title: msg('settings.screen.title', 'Settings'),
   sections: msg('settings.screen.sections', 'Settings sections'),
   close: msg('settings.screen.close', 'Close'),
-  // 123（E-12）：页头标题下的副标题（官方 `SettingsStrings.HeaderDescription`，`SettingsOverlay.cs:30`、`:61`；英文里指本产品的 `osu!` 换成 `su!webo`，同 `firstRun.ts` 的做法）。
-  subtitle: msg('settings.screen.subtitle', 'change the way su!webo behaves'),
+  // 123（E-12）：页头标题下的副标题（官方 `SettingsStrings.HeaderDescription`，`SettingsOverlay.cs:30`、`:61`；英文里指本产品的 `osu!` 换成 `osu!next`，同 `firstRun.ts` 的做法）。
+  subtitle: msg('settings.screen.subtitle', 'change the way osu!next behaves'),
   searchPlaceholder: msg('settings.screen.search_placeholder', 'Search settings'),
   searchEmpty: msg('settings.screen.search_empty', 'No matching settings'),
   // #10 A12：滑条值为 0 时的标签（官方 `CommonStrings.Disabled`，`GeneralSettings.cs:42`）。

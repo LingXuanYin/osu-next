@@ -333,3 +333,71 @@ for (const vp of VIEWPORTS) {
     })
   })
 }
+
+// 欢迎语在各种视口里的版式：官方文字是屏幕单位里的一行、居中、不出界。字距动画 900 ms 起、到 1450 ms 欢迎语淡出，
+// 所以「字距最大」的那一刻是 1450 ms 之前的最后几帧。读数合进一次 evaluate：字距、行数、左右缘、中心都取自同一帧。
+// 竖屏手机上屏幕单位按长边算（844 / 1024），文字按这个单位排会比视口宽，折成两行、左缘贴着 0。
+const WELCOME_VIEWPORTS = [
+  { name: '竖屏 390x844 触屏', w: 390, h: 844, touch: true },
+  { name: '竖屏 360x640 触屏', w: 360, h: 640, touch: true },
+  { name: '横屏 844x390 触屏', w: 844, h: 390, touch: true },
+  { name: '桌面 1280x720', w: 1280, h: 720, touch: false },
+] as const
+
+for (const vp of WELCOME_VIEWPORTS) {
+  test.describe(`欢迎语版式 ${vp.name}`, () => {
+    test.use({ viewport: { width: vp.w, height: vp.h }, hasTouch: vp.touch, isMobile: vp.touch, deviceScaleFactor: vp.touch ? 2 : 1 })
+
+    test('字距最大那一刻：只有一行，左右都在视口内，中心对上视口中心', async ({ page }) => {
+      test.setTimeout(90_000)
+      const errors = collectPageErrors(page)
+      const start = Date.UTC(2026, 10, 10)
+      await page.clock.install({ time: start })
+      await page.clock.pauseAt(start + 1000)
+      await page.goto('/')
+      await expect(page.getByTestId('intro-screen')).toBeVisible()
+      const elapsed = async (): Promise<number> => Number(await page.getByTestId('intro-screen').getAttribute('data-elapsed'))
+      // 推进到 1450 ms 之前的最后几帧（16 ms 一步，停在 1420 之后）。
+      for (let i = 0; i < 400 && (await elapsed()) < 1420; i++) await page.clock.runFor(16)
+      const m = await page.evaluate(() => {
+        const stage = document.querySelector('[data-testid="intro-screen"]')!
+        const p = document.querySelector('[data-testid="intro-welcome-text"]') as HTMLElement | null
+        if (!p) return null
+        const cs = getComputedStyle(p)
+        const range = document.createRange()
+        range.selectNodeContents(p)
+        const lineTops = new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top)))
+        const lineHeight = range.getClientRects()[0]?.height ?? 0
+        const r = p.getBoundingClientRect()
+        const spacing = parseFloat(cs.letterSpacing)
+        const contentHeight = r.height - parseFloat(cs.paddingBottom)
+        // 文字笔画的左右缘：元素盒去掉末字之后留的那一份字距（右侧负边距抵掉了它，字距增大时仍以屏心为中）。
+        const inkLeft = r.left
+        const inkRight = r.right - spacing
+        return {
+          el: Number(stage.getAttribute('data-elapsed')),
+          text: p.textContent,
+          fontSize: parseFloat(cs.fontSize),
+          spacing,
+          lines: lineTops.size,
+          lineHeight,
+          contentHeight,
+          inkLeft,
+          inkRight,
+          centerOffset: (inkLeft + inkRight) / 2 - window.innerWidth / 2,
+          vw: window.innerWidth,
+        }
+      })
+      expect(m, '1420 ms 前后欢迎语还在').not.toBeNull()
+      test.info().annotations.push({ type: 'welcome-metrics', description: JSON.stringify(m) })
+      expect(m!.el).toBeLessThan(1450)
+      expect(m!.text).toBe('welcome to osu!next')
+      expect(m!.lines, `${vp.name} 一行`).toBe(1)
+      expect(m!.contentHeight, `${vp.name} 内容高小于两倍行高`).toBeLessThan(2 * m!.lineHeight)
+      expect(m!.inkLeft, `${vp.name} 左缘在视口内`).toBeGreaterThanOrEqual(0)
+      expect(m!.inkRight, `${vp.name} 右缘在视口内`).toBeLessThanOrEqual(m!.vw)
+      expect(Math.abs(m!.centerOffset), `${vp.name} 中心偏差`).toBeLessThanOrEqual(2)
+      expect(errors).toEqual([])
+    })
+  })
+}

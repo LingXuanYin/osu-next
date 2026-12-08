@@ -1,6 +1,6 @@
 # Third-party notices
 
-This project's own code is released under the custom su!webo Source License in [LICENSE](LICENSE).
+This project's own code is released under the custom osu!next Source License in [LICENSE](LICENSE).
 The third-party code and assets listed below are covered by their own licences, which
 are reproduced or linked here as those licences require. Nothing in `LICENSE`
 removes or narrows any right you have in the third-party material under its own terms.
@@ -10,7 +10,7 @@ endorsed by ppy.
 
 ## Ported code: ppy/osu and ppy/osu-framework
 
-su!webo ports game logic and algorithms from osu!lazer. The upstream code is MIT
+osu!next ports game logic and algorithms from osu!lazer. The upstream code is MIT
 licensed; the copyright notice is retained here.
 
 Reference revisions this project is written against:
@@ -163,7 +163,7 @@ licensed under the BSD 3-Clause text at <https://opensource.org/license/bsd-3-cl
 with the copyright holder named in the table.
 
 `@discord/embedded-app-sdk` and its dependencies are in a separate chunk that is loaded only
-when su!webo runs as a Discord Activity (`src/channel/discord.ts`). `big-integer` is dedicated to
+when osu!next runs as a Discord Activity (`src/channel/discord.ts`). `big-integer` is dedicated to
 the public domain under the Unlicense (<https://unlicense.org/>).
 
 `@neta-art/cohub` is in a separate chunk that is loaded only when su!webo runs as a Cohub / Neta

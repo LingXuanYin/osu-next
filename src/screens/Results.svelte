@@ -565,6 +565,8 @@
   const replayAria = $derived(footerAriaShortcut('inGame', 'saveReplay', $shortcutOverrides))
   const retryAria = $derived(footerAriaShortcut('inGame', 'quickRetry', $shortcutOverrides, 1))
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
+  /** 底栏量出来的高（#198 旧皮肤结算页的舞台铺到屏底，按钮要让开它；手机上返回钮至少 44 px、会从底栏上探出，另取大）。 */
+  const footerHeightPx = writable(0) // 本文件的 prop 叫 `state`，不能写 `$state`（同上）
 
   /** 评级牌色（`--rank-plate-*`）：牌、本地成绩卡、刻度条的 ±1σ、连击条最长段、个人最佳增量都用它。 */
   /** #87 D5：电台自动接过手的一局评级不算数，评级色退成中性灰（牌本身见 `.hero-plate.is-unranked`）。 */
@@ -755,6 +757,8 @@
       onGradeAppear={playLegacyApplause}
       portrait={$phoneLayout === 'portrait'}
       phoneTouch={$phoneLayout !== null && $touchTargets}
+      footerInsetPx={$phoneLayout !== null ? Math.max($footerHeightPx, 44) : $footerHeightPx}
+      touchHit={$touchTargets}
     />
   {:else}
   <div class="results-scroll" data-testid="results-scroll">
@@ -936,7 +940,7 @@
        按钮的悬停 / 点击音：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`Button` 样本集，`ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
-  <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
+  <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars} bind:offsetHeight={$footerHeightPx}>
     <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={$phoneLayout === null ? backHint : null} ariaShortcut={backAria} />
     <div class="bb-right">
       {#if !onlineScore && legacyReplay === null}
@@ -1570,6 +1574,9 @@
    * 整条底色 `--surface-2`；左下是共享的返回钮（`ScreenBackButton`，自己绝对定位），右边两个斜切按钮。度量变量写在本元素上（`footerVars`）。
    * 底栏自己淡入（官方 V1 `ResultsScreen.cs:403` 的 250 ms；PR-1 起只有它淡入）。 */
   .bottom-bar {
+    /* 钉在第 2 行：#198 旧皮肤结算页的舞台跨两行（铺到屏底），底栏排在它后面、浮在它上面；本仓结算页本来就在第 2 行。 */
+    grid-row: 2;
+    grid-column: 1;
     position: relative;
     height: var(--ss-footer-h);
     background: var(--surface-2);

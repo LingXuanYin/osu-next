@@ -35,6 +35,7 @@
     elementStateAt,
     formatLegacyTotalScore,
     gradeStateAt,
+    legacyButtonLift,
     legacyButtonsInRow,
     legacyRankingCounts,
     legacyRankingPanel,
@@ -42,6 +43,7 @@
     legacyRankingTimeline,
     legacyRankingTimelineEnd,
     legacyScoreTextAt,
+    legacyUnitPx,
     perfectStateAt,
     usesNewRankingLayout,
     type LegacyRankingElementSpec,
@@ -87,6 +89,10 @@
     portrait: boolean
     /** 触屏手机：工具栏是 `安全区 + max(工具栏高, 44px)`（`Toolbar.svelte`），比结算页留给它的 `--toolbar-height` 高，页头要往下让开这一截。 */
     phoneTouch: boolean
+    /** 底栏在屏底占的高（px；手机上返回钮至少 44 px，取两者大）：舞台铺到屏底，底栏浮在上面，按钮要让开它。 */
+    footerInsetPx: number
+    /** 触屏：按钮的命中区至少 44 px（见样式里的 `[data-touch-hit]`）。 */
+    touchHit: boolean
   }
 
   let {
@@ -111,6 +117,8 @@
     onGradeAppear,
     portrait,
     phoneTouch,
+    footerInsetPx,
+    touchHit,
   }: Props = $props()
 
   const newLayout = $derived(usesNewRankingLayout(legacySkinVersion(layer)))
@@ -214,18 +222,30 @@
   let rootEl: HTMLElement | undefined = $state()
   let areaW = $state(0)
   let areaH = $state(0)
+  /** 视口高：舞台铺到屏底，单位按它算（同暂停层）。 */
+  let viewportH = $state(0)
   onMount(() => {
     if (!rootEl) return
+    // 尺寸读布局尺寸（`contentRect`），不读 `getBoundingClientRect`：结算页入场时外层有缩放动画，变换中的矩形会把单位与按钮上让量算错，
+    // 而动画结束时布局尺寸不变、观察器不会再报。
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect
       if (!rect) return
       areaW = rect.width
       areaH = rect.height
+      viewportH = window.innerHeight
     })
     observer.observe(rootEl)
-    return () => observer.disconnect()
+    const onResize = (): void => {
+      viewportH = window.innerHeight
+    }
+    window.addEventListener('resize', onResize)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', onResize)
+    }
   })
-  const lu = $derived(areaW > 0 && areaH > 0 ? Math.min(areaW / 1024, areaH / 768) : 0)
+  const lu = $derived(areaH > 0 ? legacyUnitPx({ widthPx: areaW, viewportHeightPx: viewportH }) : 0)
 
   const retryDims = $derived(dims(retry))
   const replayDims = $derived(dims(replay))
@@ -236,6 +256,23 @@
       unitPx: lu,
       buttonHeights: [retryDims, replayDims].filter((d) => d !== null).map((d) => d.h),
     }),
+  )
+
+  /** 按钮按官方坐标会落进底栏时，两个一起往上让的像素数（`legacyButtonLift`）。竖屏按钮列不用它。 */
+  const buttonLift = $derived(
+    buttonsInRow
+      ? 0
+      : legacyButtonLift({
+          unitPx: lu,
+          areaHeightPx: areaH,
+          // 再留 4 px 缝：量到的底栏高是取整的（`offsetHeight`），按钮下缘不贴着底栏上沿。
+          bottomInsetPx: footerInsetPx + 4,
+          minHitPx: touchHit ? MIN_TOUCH_TARGET_PX : 0,
+          buttons: [
+            ...(retry !== null && retryDims !== null ? [{ y: screen.retry.y, height: retryDims.h }] : []),
+            ...(replay !== null && replayDims !== null ? [{ y: screen.replay.y, height: replayDims.h }] : []),
+          ],
+        }),
   )
 
   /** 竖屏回退里按钮的共同缩放（像素 / 单位）：较高的那张图高 44 px，两张图之间的大小关系照官方。 */
@@ -255,6 +292,8 @@
     readonly scale?: number
     readonly rotate?: number
     readonly opacity?: number
+    /** 在单位坐标之外再往下挪的像素（负数向上；按钮让底栏用）。 */
+    readonly dyPx?: number
   }
 
   /** 一件的样式：左上角放在「锚点 + 位置」，再绕原点缩放、旋转（官方 `Origin`）。 */
@@ -264,7 +303,7 @@
     if (p.scale !== undefined && p.scale !== 1) transforms.push(`scale(${p.scale})`)
     if (p.rotate) transforms.push(`rotate(${p.rotate}deg)`)
     transforms.push(`translate(${-(p.ox ?? 0) * 100}%, ${-(p.oy ?? 0) * 100}%)`)
-    const parts = [`left: ${left}`, `top: calc(var(--lr-u) * ${p.y})`, `width: calc(var(--lr-u) * ${p.w})`, `height: calc(var(--lr-u) * ${p.h})`, `transform: ${transforms.join(' ')}`]
+    const parts = [`left: ${left}`, `top: calc(var(--lr-u) * ${p.y} + ${p.dyPx ?? 0}px)`, `width: calc(var(--lr-u) * ${p.w})`, `height: calc(var(--lr-u) * ${p.h})`, `transform: ${transforms.join(' ')}`]
     if (p.opacity !== undefined && p.opacity !== 1) parts.push(`opacity: ${p.opacity}`)
     return parts.join('; ')
   }
@@ -339,14 +378,14 @@
     data-testid={`results-legacy-${which}`}
     data-texture={texture.name}
     aria-label={label}
-    style={buttonsInRow ? `--lr-button-w: ${d.w * rowScale}px; --lr-button-h: ${d.h * rowScale}px` : place({ x: 0, y, w: d.w, h: d.h, right: true, ox: 1, oy: 0.5 })}
+    style={buttonsInRow ? `--lr-button-w: ${d.w * rowScale}px; --lr-button-h: ${d.h * rowScale}px` : place({ x: 0, y, w: d.w, h: d.h, right: true, ox: 1, oy: 0.5, dyPx: -buttonLift })}
     style:--lr-fade={`${BUTTON_FADE_MS}ms`}
     style:--lr-idle={BUTTON_IDLE_OPACITY}
     onclick={onpress}><img alt="" src={texture.url} /></button
   >
 {/snippet}
 
-<section class="lr-root" class:is-ready={ready && lu > 0} data-testid="results-legacy" data-ready={ready ? 'true' : 'false'} data-layout={newLayout ? 'new' : 'old'} data-elapsed={elapsed} bind:this={rootEl} data-phone-touch={phoneTouch ? '' : undefined} style:--lr-u={`${lu}px`}>
+<section class="lr-root" class:is-ready={ready && lu > 0} data-testid="results-legacy" data-ready={ready ? 'true' : 'false'} data-layout={newLayout ? 'new' : 'old'} data-elapsed={elapsed} bind:this={rootEl} data-phone-touch={phoneTouch ? '' : undefined} data-touch-hit={touchHit ? '' : undefined} data-button-lift={buttonLift} style:--lr-u={`${lu}px`} style:--lr-footer-inset={`${footerInsetPx}px`}>
   <h1 class="lr-visually-hidden">{t(ResultsStrings.heading)}</h1>
   <div class="lr-canvas">
     <!-- 背景光（官方 `LegacyRankingBackgroundOverlay`）：本仓原创的放射光，加色混合，20 s 一圈；锚右上、中心原点。 -->
@@ -364,17 +403,20 @@
       </svg>
     </div>
 
-    <!-- 页头（`LegacySkin.cs:503-523`）：黑条铺满，三行字。 -->
-    <div class="lr-header" aria-hidden="true" style={`left: calc(var(--lr-u) * ${screen.header.x}); top: calc(var(--lr-u) * ${screen.header.y}); height: calc(var(--lr-u) * ${screen.header.height})`}></div>
-    {#if artistTitle !== null}
-      <p class="lr-line" data-testid="results-legacy-title-line" style={`left: calc(var(--lr-u) * ${screen.artistTitle.x}); top: calc(var(--lr-u) * ${screen.artistTitle.y}); font-size: calc(var(--lr-u) * ${screen.artistTitle.fontSize})`}>{artistTitle}</p>
-    {/if}
-    {#if beatmapInfo?.creator}
-      <p class="lr-line" style={`left: calc(var(--lr-u) * ${screen.creator.x}); top: calc(var(--lr-u) * ${screen.creator.y}); font-size: calc(var(--lr-u) * ${screen.creator.fontSize})`}>{t(ResultsStrings.mappedBy)} {beatmapInfo.creator}</p>
-    {/if}
-    {#if playedOnText !== null}
-      <p class="lr-line" style={`left: calc(var(--lr-u) * ${screen.playedBy.x}); top: calc(var(--lr-u) * ${screen.playedBy.y}); font-size: calc(var(--lr-u) * ${screen.playedBy.fontSize})`}>{playedOnText}</p>
-    {/if}
+    <!-- 页头（`LegacySkin.cs:503-523`）：黑条铺满宽度，字号照官方（22 / 16 / 16 × 1.6 单位）。官方三行是给拉丁窄字体的固定 y（0、20、34 × 1.6），
+         换成 CJK 字体行高变大会叠在一起：这里三行纵向排、行高随字号（1.1 倍），黑条至少官方的高；
+         左边留 max(8 px, 10 单位) 的内边距（官方第一行贴 x = 0，CJK 字贴边会被裁）。 -->
+    <div class="lr-header" data-testid="results-legacy-header" style={`min-height: calc(var(--lr-u) * ${screen.header.y + screen.header.height})`}>
+      {#if artistTitle !== null}
+        <p class="lr-line" data-testid="results-legacy-title-line" style={`font-size: calc(var(--lr-u) * ${screen.artistTitle.fontSize})`}>{artistTitle}</p>
+      {/if}
+      {#if beatmapInfo?.creator}
+        <p class="lr-line" style={`font-size: calc(var(--lr-u) * ${screen.creator.fontSize})`}>{t(ResultsStrings.mappedBy)} {beatmapInfo.creator}</p>
+      {/if}
+      {#if playedOnText !== null}
+        <p class="lr-line" style={`font-size: calc(var(--lr-u) * ${screen.playedBy.fontSize})`}>{playedOnText}</p>
+      {/if}
+    </div>
     {#if dims(tex.title) !== null && tex.title !== null}
       {@const d = dims(tex.title)!}
       <img class="lr-image" alt="" data-testid="results-legacy-ranking-title" src={tex.title.url} style={place({ x: screen.title.x, y: screen.title.y, w: d.w, h: d.h, right: true, ox: 1, oy: 0 })} />
@@ -438,9 +480,9 @@
 </section>
 
 <style>
-  /* 结算页 `main` 两行网格的第一行（工具栏与底栏之间）。 */
+  /* 舞台从工具栏下沿铺到屏底（结算页 `main` 两行网格都跨），底栏排在后面、浮在舞台上（`Results.svelte` 把底栏钉在第 2 行）。 */
   .lr-root {
-    grid-row: 1;
+    grid-row: 1 / 3;
     grid-column: 1;
     position: relative;
     min-height: 0;
@@ -570,15 +612,28 @@
   }
 
   .lr-header {
-    right: calc(var(--lr-u) * -5);
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    box-sizing: border-box;
+    padding-left: max(8px, calc(var(--lr-u) * 10));
+    padding-right: max(8px, calc(var(--lr-u) * 10));
     background: #000;
   }
 
   .lr-line {
+    max-width: 100%;
     margin: 0;
+    overflow: hidden;
     color: #fff;
     font-family: var(--font-family-base);
-    line-height: 1.15;
+    /* 行高 1.1 倍字号（随字号缩放）：三行 (22 + 16 + 16) × 1.6 × 1.1 ≈ 95 单位，正好落在官方 96 单位高的黑条里、面板（y = 102 单位）之上；
+     * 中文与拉丁字的字形都在 1.1 倍的行盒里，相邻两行的字不会碰。用字体自己的行高（`normal`，中文常到 1.3 倍以上）三行会长出黑条、压到面板下面。 */
+    line-height: 1.1;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -622,7 +677,7 @@
   }
 
   /* 触屏：按官方缩放后的按钮可能矮于 44 px（横屏手机），命中区向上下撑到 44 px，画面不变。 */
-  :global(html[data-input='touch']) .lr-canvas .lr-button::before {
+  .lr-root[data-touch-hit] .lr-canvas .lr-button::before {
     content: '';
     position: absolute;
     left: 0;
@@ -636,8 +691,8 @@
     position: absolute;
     left: 0;
     right: 0;
-    /* 底栏左边的返回钮比底栏高、向上探出（`ScreenBackButton` 至少 44 px，竖屏底栏约 40 px），按钮行再让开一截，不贴在它头顶上。 */
-    bottom: 28px;
+    /* 舞台铺到屏底、底栏浮在上面：列底停在底栏（含手机上向上探出的返回钮，`--lr-footer-inset`）上方再留 24 px。 */
+    bottom: calc(var(--lr-footer-inset) + 24px);
     display: flex;
     flex-direction: column;
     align-items: flex-end;

@@ -4,7 +4,7 @@ export default {
   'settings.screen.title': '설정',
   'settings.screen.sections': '설정 분류',
   'settings.screen.close': '닫기',
-  'settings.screen.subtitle': 'su!webo의 동작 방식을 변경합니다',
+  'settings.screen.subtitle': 'osu!next의 동작 방식을 변경합니다',
   'settings.screen.search_placeholder': '설정 검색',
   'settings.screen.value_disabled': '사용 안 함',
   'settings.screen.search_empty': '일치하는 설정이 없습니다',

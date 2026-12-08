@@ -139,7 +139,7 @@
                 </span>
                 <!-- 字号系数同 `MenuLogo.svelte`（来由见那里的样式注释），两处一致由 `bootPrecompileLogoFace.test.mts` 守着。 -->
                 <span class="logo-rim" style:inset="{rimGeometry(diameter).insetPercent}%" style:border-width="{rimGeometry(diameter).borderWidthPx}px"></span>
-                <span class="logo-face" style:font-size="{diameter * 0.112}px">su!webo</span>
+                <span class="logo-face" style:font-size="{diameter * 0.112}px">osu!next</span>
                 <span class="logo-impact" style:border-width="{(10 * diameter) / (460 * 0.94)}px"></span>
               </span>
             </span>

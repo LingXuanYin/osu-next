@@ -397,3 +397,32 @@ export function legacyButtonsInRow(input: { readonly portrait: boolean; readonly
   if (!input.portrait || input.buttonHeights.length === 0) return false
   return Math.min(...input.buttonHeights) * input.unitPx < MIN_TOUCH_TARGET_PX
 }
+
+// ---- 舞台与按钮 ----
+
+/**
+ * 一个官方逻辑单位的像素数：min(舞台宽 / 1024, 视口高 / 768)，与 stable 暂停层同一条规则（视口而不是工具栏下的净高）。
+ * 舞台从工具栏下沿铺到屏底；用视口高算单位，16:9 屏上 16:9 的整屏 `ranking-panel`（1366 × 768 单位）正好铺满宽度，
+ * 代价是 768 单位的坐标系底部有工具栏那么高的一截落在屏外（那里本来就被底栏盖着）。
+ */
+export function legacyUnitPx(input: { readonly widthPx: number; readonly viewportHeightPx: number }): number {
+  if (input.widthPx <= 0 || input.viewportHeightPx <= 0) return 0
+  return Math.min(input.widthPx / 1024, input.viewportHeightPx / 768)
+}
+
+/**
+ * 重试 / 回放钮按官方坐标（右中原点）摆下后，若有一个的命中区下缘落进底栏（`bottomInsetPx`），两个一起上移的像素数，正好让开；
+ * 落不进去返回 0。命中区 = 图高与 `minHitPx`（触屏 44 px）取大，绕按钮中线。
+ */
+export function legacyButtonLift(input: {
+  readonly unitPx: number
+  readonly areaHeightPx: number
+  readonly bottomInsetPx: number
+  readonly minHitPx: number
+  readonly buttons: readonly { readonly y: number; readonly height: number }[]
+}): number {
+  const limit = input.areaHeightPx - input.bottomInsetPx
+  let lowest = Number.NEGATIVE_INFINITY
+  for (const b of input.buttons) lowest = Math.max(lowest, b.y * input.unitPx + Math.max(b.height * input.unitPx, input.minHitPx) / 2)
+  return lowest > limit ? lowest - limit : 0
+}
