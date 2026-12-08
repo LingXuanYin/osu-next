@@ -6,7 +6,7 @@
 //   - 带测试钩子的构建（`--mode e2e`，`__OW_TEST_HOOKS__` 为真）不注册：e2e 的 `page.route` 拦不到经 service worker 发出的请求，
 //     缓存也会让同一浏览器上下文里的用例互相看到对方的产物。发布构建的 e2e（`e2e.mjs --release`）照常注册。
 //   - 浏览器要有 `navigator.serviceWorker`（只在安全上下文里有：https 或 localhost；局域网 http 访问时没有，静默跳过）。
-// 注册地址照 Vite 的 `base`（`import.meta.env.BASE_URL`）：根域构建是 `/sw.js`、作用域 `/`；GitHub Pages 构建是 `/suwebo/sw.js`、作用域 `/suwebo/`。
+// 注册地址照 Vite 的 `base`（`import.meta.env.BASE_URL`）：根域构建是 `/sw.js`、作用域 `/`；GitHub Pages 构建是 `/osu-next/sw.js`、作用域 `/osu-next/`。
 // 页面里的入口在 `main.ts`（读 `import.meta.env`，等页面 `load` 之后再注册，不和启动抢网络与主线程）。
 // 注册失败只记一条告警，不出错误卡（离线缓存是锦上添花，失败不影响游玩）。
 

@@ -5,13 +5,13 @@ import { resolve } from 'node:path'
 
 // https://vite.dev/config/
 
-// 80 号票：GitHub Pages 构建（`npm run build:pages` = `vite build --mode pages`）。站点发在 `https://lingxuanyin.github.io/suwebo/`
-// （子路径），所以 base 是 `/suwebo/`；产物进 `dist-pages/`（不动 `dist/`，那是 preview 与 e2e 的目录）。
+// 80 号票：GitHub Pages 构建（`npm run build:pages` = `vite build --mode pages`）。站点发在 `https://lingxuanyin.github.io/osu-next/`
+// （子路径），所以 base 是 `/osu-next/`；产物进 `dist-pages/`（不动 `dist/`，那是 preview 与 e2e 的目录）。
 // Pages 版只在 mode 为 'pages' 时与普通构建不同，下面每一处差异都挂在 `mode === 'pages'` 上，普通构建与 dev 的行为一字不变：
 //   - 不产出 source map：`build.sourcemap` 的默认值就是 false，这里在 Pages 下写明钉死，免得以后全局打开 map 时连带发布出去；
 //   - 产物根目录带上 `LICENSE`、`THIRD-PARTY-NOTICES.md`（许可证与第三方声明随产物走）与空文件 `.nojekyll`
 //     （GitHub Pages 默认用 Jekyll 处理，会丢掉下划线开头的文件与目录；有了它就原样发布）。
-const PAGES_BASE = '/suwebo/'
+const PAGES_BASE = '/osu-next/'
 const PAGES_OUT_DIR = 'dist-pages'
 const PAGES_ROOT_FILES = ['LICENSE', 'THIRD-PARTY-NOTICES.md']
 

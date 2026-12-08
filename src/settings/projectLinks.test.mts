@@ -18,12 +18,12 @@ import { SETTINGS_SCHEMA } from './schema.ts'
 import { resetSettingsStoreForTest, setSetting } from './store.ts'
 
 test('规范地址逐字是 LICENSE 归属块里的原文（含 https:// 与尾斜杠的有无）', () => {
-  assert.equal(SITE_URL, 'https://suwebo.anti-entropy.link/')
-  assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/suwebo')
+  assert.equal(SITE_URL, 'https://osu-next.anti-entropy.link/')
+  assert.equal(PROJECT_URL, 'https://github.com/LingXuanYin/osu-next')
   assert.equal(UPSTREAM_OSU_REPO_URL, 'https://github.com/ppy/osu')
   assert.equal(OSU_WEBSITE_URL, 'https://osu.ppy.sh/')
   assert.equal(OSUROAM_REPO_URL, 'https://github.com/lEttEr93/OsuRoam')
-  assert.equal(ISSUES_URL, 'https://github.com/LingXuanYin/suwebo/issues')
+  assert.equal(ISSUES_URL, 'https://github.com/LingXuanYin/osu-next/issues')
 })
 
 test('每个规范地址都能在 LICENSE 原文里逐字找到（LICENSE 改了地址，这条就红）', () => {
@@ -37,9 +37,11 @@ test('每个规范地址都能在 LICENSE 原文里逐字找到（LICENSE 改了
 
 test('官方与本机主机名算官方', () => {
   assert.deepEqual([...OFFICIAL_HOSTS], [
+    'osu-next.anti-entropy.link',
+    'osu-next-preview.anti-entropy.link',
     'suwebo.anti-entropy.link',
-    'lingxuanyin.github.io',
     'suwebo-preview.anti-entropy.link',
+    'lingxuanyin.github.io',
     '1579019115509715057.discordsays.com',
     'localhost',
     '127.0.0.1',
@@ -49,8 +51,10 @@ test('官方与本机主机名算官方', () => {
 })
 
 test('大小写不敏感，末尾一个 . 的 FQDN 写法也算', () => {
+  assert.equal(isOfficialHost('OSU-NEXT.Anti-Entropy.LINK'), true)
   assert.equal(isOfficialHost('SUWEBO.Anti-Entropy.LINK'), true)
   assert.equal(isOfficialHost('LingXuanYin.github.io'), true)
+  assert.equal(isOfficialHost('osu-next.anti-entropy.link.'), true)
   assert.equal(isOfficialHost('suwebo.anti-entropy.link.'), true)
   assert.equal(isOfficialHost('LOCALHOST.'), true)
 })
@@ -59,6 +63,10 @@ test('子域、相似域名、前后缀、空串都不算官方', () => {
   for (const host of [
     '',
     '.',
+    'evil.osu-next.anti-entropy.link',
+    'www.osu-next.anti-entropy.link',
+    'xosu-next.anti-entropy.link',
+    'osu-next.anti-entropy.link.evil.example',
     'evil.suwebo.anti-entropy.link',
     'www.suwebo.anti-entropy.link',
     'anti-entropy.link',
@@ -85,7 +93,10 @@ const COHUB = '/w/a482a836-67cc-4139-ac0b-c2affbd3d3f0/suwebo/'
 const NETA = '/w/4fc21a42-07f8-4ebf-b472-7707fd21929f/suwebo/'
 
 test('官方部署：官方主机名照旧；works.cohub.live 只认两个官方作品路径', () => {
-  assert.equal(isOfficialDeployment(dep('suwebo.anti-entropy.link')), true)
+  assert.equal(isOfficialDeployment(dep('osu-next.anti-entropy.link')), true)
+  assert.equal(isOfficialDeployment(dep('osu-next-preview.anti-entropy.link')), true)
+  assert.equal(isOfficialDeployment(dep('suwebo.anti-entropy.link')), true) // 旧域名：301 跳转生效前后都不能被判成第三方
+  assert.equal(isOfficialDeployment(dep('lingxuanyin.github.io', '/osu-next/')), true)
   assert.equal(isOfficialDeployment(dep('works.cohub.live', COHUB + 'index.html')), true)
   assert.equal(isOfficialDeployment(dep('works.cohub.live', NETA)), true)
   assert.equal(isOfficialDeployment(dep('works.cohub.live', NETA.slice(0, -1))), true)

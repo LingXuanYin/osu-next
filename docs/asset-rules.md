@@ -1,6 +1,6 @@
 # 素材、色值与视觉验证规则
 
-本页从旧 `docs/SPEC.md` §0、§0.1 里摘出仍然有效的规则（原文在只读归档分支 [`archive/pre-cleanup-2026-12`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/docs/SPEC.md)）。英文摘要见 `CONTRIBUTING.md`「Hard Licensing & Asset Boundaries」。
+本页从旧 `docs/SPEC.md` §0、§0.1 里摘出仍然有效的规则（原文在只读归档分支 [`archive/pre-cleanup-2026-12`](https://github.com/LingXuanYin/osu-next/blob/archive/pre-cleanup-2026-12/docs/SPEC.md)）。英文摘要见 `CONTRIBUTING.md`「Hard Licensing & Asset Boundaries」。
 
 ## 素材版权边界（硬约束）
 
