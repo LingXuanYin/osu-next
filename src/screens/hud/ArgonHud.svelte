@@ -16,7 +16,8 @@
   //
   // 整套旧版布局（`HudSkinPlan.legacyLayout`，五件里至少一件取皮肤位图）：官方的旧版默认容器是一整套（`LegacySkin.cs:426-470`），不与 Argon 件混摆——
   //   · 歌曲进度：旧版圆圈（`LegacySongProgress`），TopRight / CentreRight，X = −准确率绘制盒宽 − 18、Y = 准确率盒上沿 + 盒高 / 2（`:436-444`）；Argon 的条不出现；
-  //   · 误差条：一份，BottomCentre / CentreLeft、旋转 −90°（`:446-453`）；Argon 的左右两份不出现；
+  //   · 误差条：一份（#10 A7、A15，官方 12df2e4 之后住在各玩法的旧版容器里）：osu / taiko / mania 是旧版横条、底部居中；catch 是彩色方块条、底部转 −90°、× 1.7；
+  //     Argon 的左右两份不出现。误差条的种类与位置全由 `plan.hitErrors` 给（`hudSkinPlan.ts` 的 `defaultHitErrors`），内置外观下 catch 也是左右两份彩色方块条；
   //   · 排行榜：旧版位置（`legacyLeaderboardLayout`，经 `hudLayoutBus` 告诉游玩屏里的排行榜）。
   // 皮肤布局 JSON 里的 `Playfield.json`：`SkinLayoutLayer` 挂在 playfield 的矩形上（`HUDOverlay.cs:252-257`），本站已有的部件按条目的锚点、位置、缩放画。
   //
@@ -33,7 +34,7 @@
   import type { KeyCounterStore } from '../../settings/keyCounterStore.ts'
   import KeyCounter from '../../settings/KeyCounter.svelte'
   import { getSetting, subscribeSetting } from '../../settings/store.ts'
-  import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
+  import { SETTINGS_SCHEMA, type KeyCounterStyle } from '../../settings/schema.ts'
   import { currentSkin, registerSkinSwapParticipant } from '../../skin/currentSkin.ts'
   import { layoutLegacyKitText } from '../../skin/legacyFontKit.ts'
   import type { HudFamily, HudRole, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
@@ -42,12 +43,19 @@
   import ArgonHealthDisplay from './ArgonHealthDisplay.svelte'
   import ArgonScoreCounter from './ArgonScoreCounter.svelte'
   import ArgonSongProgress from './ArgonSongProgress.svelte'
+  import WatchProgress from '../../replay/WatchProgress.svelte'
   import { bottomRightLiftUnits } from './holdForMenuModel.ts'
   import HitErrorMeter from './HitErrorMeter.svelte'
+  import ColourHitErrorMeter from './ColourHitErrorMeter.svelte'
+  import LegacyBarHitErrorMeter from './LegacyBarHitErrorMeter.svelte'
+  import FlowKeyCounter from './FlowKeyCounter.svelte'
+  import { ColourMeterFeed, type ColourMeterEntry } from './colourHitErrorMeterModel.ts'
+  import { LegacyBarFeed, legacyBarSpecs, type LegacyBarLine } from './legacyBarHitErrorMeterModel.ts'
+  import { FLOW_KEY_COUNTER, flowKeyCounterSettings } from './flowKeyCounterModel.ts'
   import { HitErrorFeed, type MeterLine, type MeterWindow } from './hitErrorMeterModel.ts'
   import { hudLayoutState } from './hudLayoutBus.ts'
-  import { WEDGES, type HudMode, type ScrollDirection } from './hudLayout.ts'
-  import { planHudSkin, RULESET_SHORT_NAMES, toPlacement } from './hudSkinPlan.ts'
+  import { PLACEMENTS, WEDGES, type HudMode, type Placement, type ScrollDirection } from './hudLayout.ts'
+  import { defaultKeyCounterKind, hitErrorPlanOf, planHudSkin, RULESET_SHORT_NAMES, toPlacement, type HitErrorPlan } from './hudSkinPlan.ts'
   import LegacyAccuracyCounter from './legacy/LegacyAccuracyCounter.svelte'
   import LegacyComboCounter from './legacy/LegacyComboCounter.svelte'
   import LegacyHealthDisplay from './legacy/LegacyHealthDisplay.svelte'
@@ -59,6 +67,7 @@
   import { createHudSkinSwap, loadHudKitFor, NO_HUD_KIT, planNeedsLegacyKit } from './hudSkinSwap.ts'
   import type { LegacyHudKit } from './legacyHudKit.ts'
   import SkinLayoutLayer from './SkinLayoutLayer.svelte'
+  import { phoneLayout } from '../../shell/phoneLayout.ts'
 
   interface ProgressProps {
     interactive: boolean
@@ -100,8 +109,10 @@
     onTopRightBottom?: (units: number) => void
     /** 13hm：右下元素组（按住以暂停按钮）被抬高的官方单位（`holdForMenuModel.ts` 的 `bottomRightLiftUnits`）。 */
     onBottomRightLift?: (units: number) => void
+    /** #158：游玩时钟暂停（官方 `GameplayClockContainer.IsPaused`）：Flow 按键计数器的条停住（`FlowKeyCounter.cs:147-153`）。 */
+    paused?: boolean
   }
-  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom, onBottomRightLift }: Props = $props()
+  let { mode, score, meterWindows, scrollDirection, keyCounterStore, keyCounterActionIds, replayLoaded = false, songProgress, shown, playfieldLayerShown, catchingUp = false, seekSerial = 0, children, mods = [], revealed = false, onTopRightBottom, onBottomRightLift, paused = false }: Props = $props()
 
   // 皮肤计划与旧版素材套件：挂载时按当前皮肤定一次；游玩中改「谱面皮肤」「谱面颜色」时（48u）作为两段式换层的参与方（order 1，在纹理桥之后）整份换掉：
   // prepare 按目标开关下的皮肤快照算好计划、装好素材（期间继续画旧的），commit 与纹理桥、渲染器在同一个同步段里换上，不先画一帧旧、不闪缺图（107，`hudSkinSwap.ts`）。
@@ -233,11 +244,42 @@
   // 按键计数器此刻显不显示（官方 `KeyCounterDisplay.UpdateVisibility`：回放或设置「始终显示按键计数器」，`KeyCounterDisplay.cs:70-80`；与 `KeyCounter.svelte` 同一个判据）。
   let keyCounterConfigShown = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
   $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterEnabled, (v) => (keyCounterConfigShown = v)))
-  const bottomRightLift = $derived(bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }))
+  // #158：默认位置上画经典还是 Flow 计数器（设置「按键计数器样式」；皮肤布局 JSON 写明了计数器时以皮肤为准，`defaultKeyCounterKind`）。
+  // Flow 版的位置照官方默认按键计数器（`PLACEMENTS.keyCounter`，`ArgonSkin.cs:239-241`），设置取官方缺省（`FlowKeyCounterDisplay.cs:14-30`）。
+  let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
+  $effect(() => subscribeSetting(SETTINGS_SCHEMA.keyCounterStyle, (v) => (keyCounterStyle = v)))
+  const defaultKeysKind = $derived(defaultKeyCounterKind(plan, keyCounterStyle))
+  const defaultFlowSettings = flowKeyCounterSettings({})
+  const bottomRightLift = $derived(
+    defaultKeysKind === 'flow'
+      ? bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: replayLoaded || keyCounterConfigShown, height: FLOW_KEY_COUNTER.height })
+      : bottomRightLiftUnits({ ...plan.keyCounter, shown: replayLoaded || keyCounterConfigShown }),
+  )
   $effect(() => {
     onBottomRightLift?.(bottomRightLift)
   })
 
+  /** 误差条的 testid 后缀：默认的两份是 left / right、旧版那一份是 legacy；布局 JSON 给的第 n 份是 json{n}。 */
+  function meterSide(p: Placement, i: number): string {
+    if (p === PLACEMENTS.hitErrorLeft) return 'left'
+    if (p === PLACEMENTS.hitErrorRight) return 'right'
+    if (p === PLACEMENTS.legacyBarHitError || p === PLACEMENTS.colourHitErrorLegacy) return 'legacy'
+    return `json${i}`
+  }
+
+  /**
+   * #170：旧版布局下另挂的可交互进度条（见 `legacyWatchProgress`）不压任何旧版 HUD 件，常态与悬停变高（10 → 35，`WatchProgress.svelte`）都一样：
+   * 贴底边、只占底部居中旧版横条误差条右侧之外的那一段——左缘 = 屏幕正中 + 误差条半宽（`legacyBarSpecs` 的宽度，随判定窗变）+ 间隙 10，右缘、底缘各离屏幕边 10
+   * （同 Argon 歌曲进度的底边距，`PLACEMENTS.songProgress`）。选右侧而不是左右两段：左下是旧版连击数（`OsuLegacySkinTransformer.cs:85-89`，宽度随连击数变），
+   * 右下在旧版布局里没有件（按键计数器从右侧正中往上 64 处起往下排，`:71-73`；计分、HP 在上边）。也不放误差条下方：误差条贴着底边（BottomCentre，`OsuLegacySkinTransformer.cs:109-113`、`LegacySkin.cs:425-429`），下面没有空间。
+   */
+  const LEGACY_WATCH_PROGRESS_EDGE = 10
+  const legacyWatchProgressStyle = $derived.by(() => {
+    const legacyBar = plan.hitErrors.some((m) => m.kind === 'legacyBar' && m.placement === PLACEMENTS.legacyBarHitError)
+    const half = legacyBar ? legacyBarSpecs(meterWindows).width / 2 : 0
+    const e = LEGACY_WATCH_PROGRESS_EDGE
+    return `left:calc(50% + var(--hud-u) * ${half + e});right:calc(var(--hud-u) * ${e});bottom:calc(var(--hud-u) * ${e})`
+  })
   const progressPlacement = $derived(plan.songProgress.placement ?? (accuracyQuad === null ? null : legacySongProgressPlacement(accuracyQuad)))
 
   // `Playfield.json` 的外框：playfield 的矩形（官方 `SkinnableComponentScreenSpaceDrawQuad`，`HUDOverlay.cs:252-257`）。
@@ -276,17 +318,58 @@
   let revertCount = $state(0)
   let seenSeek = untrack(() => seekSerial)
 
+  // #10 A7、A15：彩色方块条与旧版横条各有自己的数据流（收的判定、寿命、浮动平均都与竖条不同）。按需建：彩色方块条按块数各一份（同块数的几份共用），
+  // 旧版横条一份；游玩中途（换皮肤）才建的从此刻的判定列表末尾起收，不补画之前的。
+  const colourFeeds = new Map<number, ColourMeterFeed>()
+  let colourEntries = $state<ReadonlyMap<number, readonly ColourMeterEntry[]>>(new Map())
+  let legacyBarFeed: LegacyBarFeed | null = null
+  let legacyLines = $state<readonly LegacyBarLine[]>([])
+  let legacyFloating = $state(0)
+  /** 主件层与 `Playfield.json` 里用得到的彩色方块条块数、要不要旧版横条。 */
+  function neededFeeds(): { counts: Set<number>; legacyBar: boolean } {
+    const counts = new Set<number>()
+    let legacyBar = false
+    for (const m of plan.hitErrors) {
+      if (m.kind === 'colour' && m.colour) counts.add(m.colour.count)
+      if (m.kind === 'legacyBar') legacyBar = true
+    }
+    for (const layer of currentSkin.legacyLayers()) {
+      const list = layer.getLayout('Playfield')?.drawableInfo.get(RULESET_SHORT_NAMES[mode])
+      if (list === undefined) continue
+      for (const entry of list) {
+        const m = hitErrorPlanOf(entry)
+        if (m?.kind === 'colour' && m.colour) counts.add(m.colour.count)
+        if (m?.kind === 'legacyBar') legacyBar = true
+      }
+      break
+    }
+    return { counts, legacyBar }
+  }
+
   $effect(() => {
     const events = score.hitEvents
     const behind = catchingUp
     const seek = seekSerial
+    void plan
     const now = performance.now()
     untrack(() => {
       let changed = false
+      const needed = neededFeeds()
+      for (const count of needed.counts) if (!colourFeeds.has(count)) colourFeeds.set(count, new ColourMeterFeed(count, events.length))
+      if (needed.legacyBar && legacyBarFeed === null) legacyBarFeed = new LegacyBarFeed(meterWindows, events.length)
       if (seek !== seenSeek) {
         feed.clear()
+        for (const f of colourFeeds.values()) f.clear()
+        legacyBarFeed?.clear()
         seenSeek = seek
         changed = true
+      }
+      let colourChanged = false
+      for (const f of colourFeeds.values()) if (f.feed(events, now)) colourChanged = true
+      if (colourChanged || changed) colourEntries = new Map([...colourFeeds].map(([count, f]) => [count, [...f.entries]]))
+      if (legacyBarFeed !== null && (legacyBarFeed.feed(events, now) || changed)) {
+        legacyLines = [...legacyBarFeed.lines]
+        legacyFloating = legacyBarFeed.floatingError
       }
       if (feed.feed(events, now, behind)) changed = true
       if (missCount !== feed.misses) missCount = feed.misses
@@ -299,6 +382,17 @@
     })
   })
 </script>
+
+{#snippet legacyWatchProgress()}
+  <!-- #170：旧版歌曲进度（官方 `LegacySongProgress`）不接输入（`LegacySongProgress.cs:19-20`），官方在旧版皮肤下观看时没有可拖的进度条。
+       本站在观看、Autoplay、电台自动在手（`songProgress.interactive`）时另挂一条可交互的进度条（`WatchProgress`），贴底边、在旧版横条误差条右侧
+       （位置与理由见 `legacyWatchProgressStyle`），不压任何旧版 HUD 件；旧版圆圈照旧在。有意偏离官方，见 #170：不挂的话玩家在旧版皮肤下没法点拖快进。 -->
+  {#if songProgress.interactive}
+    <div class="legacy-watch-progress" data-testid="hud-legacy-watch-progress" style={legacyWatchProgressStyle}>
+      <WatchProgress interactive progress={songProgress.progress} audioProgress={songProgress.audioProgress} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} onSeek={songProgress.onSeek} />
+    </div>
+  {/if}
+{/snippet}
 
 {#snippet playfieldRole(entry: SerialisedDrawable, component: { role: HudRole; family: HudFamily })}
   {@const placement = toPlacement(entry)}
@@ -331,16 +425,33 @@
   {:else if component.role === 'songProgress'}
     {#if component.family === 'legacy'}
       <LegacySongProgress {placement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
+      {@render legacyWatchProgress()}
     {:else}
       <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} {placement} />
     {/if}
   {:else if component.role === 'hitError'}
-    <HitErrorMeter side="playfield" windows={meterWindows} {lines} {average} {placement} />
+    {@const meter = hitErrorPlanOf(entry)}
+    {#if meter}
+      {@render hitErrorMeter(meter, 'playfield')}
+    {/if}
+  {:else if component.role === 'flowKeyCounter'}
+    <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} {placement} settings={flowKeyCounterSettings(entry.settings)} {paused} />
+  {/if}
+{/snippet}
+
+<!-- #10 A7、A15：一份误差条，按种类画（竖条 / 彩色方块条 / 旧版横条）。 -->
+{#snippet hitErrorMeter(meter: HitErrorPlan, side: string)}
+  {#if meter.kind === 'colour' && meter.colour}
+    <ColourHitErrorMeter {side} entries={colourEntries.get(meter.colour.count) ?? []} settings={meter.colour} placement={meter.placement} />
+  {:else if meter.kind === 'legacyBar'}
+    <LegacyBarHitErrorMeter {side} windows={meterWindows} lines={legacyLines} floatingError={legacyFloating} placement={meter.placement} />
+  {:else}
+    <HitErrorMeter {side} placement={meter.placement} windows={meterWindows} {lines} {average} />
   {/if}
 {/snippet}
 
 <!-- 343：标记声明整棵子树都不能被点到。回放观看时进度条可交互（自己能被点），这时不标，hoverWatch 对这个根退回逐条判断。 -->
-<div class="hud-root" data-testid="hud-root" data-hit-inert={songProgress.interactive ? undefined : ''} data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} bind:this={rootEl}>
+<div class="hud-root" data-testid="hud-root" data-hit-inert={songProgress.interactive ? undefined : ''} data-mode={mode} data-layout={plan.legacyLayout ? 'legacy' : 'argon'} data-phone-layout={$phoneLayout ?? undefined} bind:this={rootEl}>
   <div class="hud-main" class:hud-main-hidden={!shown} data-testid="hud-main" data-shown={shown}>
     {@render children?.()}
     {#if showDecor}
@@ -384,17 +495,15 @@
         />
       {/if}
     {/if}
-    {#if plan.hitErrors}
-      {#each plan.hitErrors as hitErrorPlacement, i (i)}
-        <HitErrorMeter side={`json${i}`} placement={hitErrorPlacement} windows={meterWindows} {lines} {average} />
-      {/each}
-    {:else if plan.legacyLayout}
-      <HitErrorMeter side="legacy" windows={meterWindows} {lines} {average} />
-    {:else}
-      <HitErrorMeter side="left" windows={meterWindows} {lines} {average} />
-      <HitErrorMeter side="right" windows={meterWindows} {lines} {average} />
-    {/if}
-    {#if keysFamily === 'builtin'}
+    {#each plan.hitErrors as meter, i (i)}
+      {@render hitErrorMeter(meter, meterSide(meter.placement, i))}
+    {/each}
+    {#each plan.flowKeyCounters as flow, i (i)}
+      <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={flow.placement} settings={flow.settings} {paused} index={i} />
+    {/each}
+    {#if defaultKeysKind === 'flow'}
+      <FlowKeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={PLACEMENTS.keyCounter} settings={defaultFlowSettings} {paused} index="default" />
+    {:else if keysFamily === 'builtin'}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} />
     {:else if legacyKeys}
       <KeyCounter store={keyCounterStore} actionIds={keyCounterActionIds} alwaysVisible={replayLoaded} placement={plan.keyCounter.placement} legacy={legacyKeys} />
@@ -403,6 +512,7 @@
       {#if progressPlacement}
         <LegacySongProgress placement={progressPlacement} timeMs={songProgress.timeMs} firstHitMs={songProgress.firstHitMs} lastHitMs={songProgress.lastHitMs} judged={score.judgedCount} total={score.totalCount} />
       {/if}
+      {@render legacyWatchProgress()}
     {:else}
       <ArgonSongProgress {...songProgress} judged={score.judgedCount} total={score.totalCount} placement={plan.songProgress.placement} />
     {/if}
@@ -419,15 +529,35 @@
 </div>
 
 <style>
+  .legacy-watch-progress {
+    position: absolute;
+  }
+
   .hud-root {
     position: absolute;
     inset: 0;
     container-type: size;
     /* 一个官方单位的屏幕像素（同排行榜的 `--gl-u`）。 */
     --hud-u: min(calc(100cqw / 1024), calc(100cqh / 768));
+    /* #192：读数文字（分数、准确率、连击的数码管字形与小标签）用的单位。平时就是 `--hud-u`；手机竖屏下 `--hud-u` 按 1024 宽算只剩 0.38 px，
+     * 数字只有 8–9 px 高，这里给它一个下限，件的位置仍按 `--hud-u`（锚点、边距照官方），只是字变大、从各自的原点往外长。 */
+    --hud-text-u: var(--hud-u);
+    /* 小标签（「准确率」「连击」）与歌曲进度时间的最小字号、连击整块上抬的距离：平时为 0（不起作用）。 */
+    --hud-label-min: 0px;
+    --hud-time-min: 0px;
+    --hud-combo-lift: 0px;
     pointer-events: none;
     color: #fff;
     font-family: var(--font-family-base);
+  }
+
+  /* #192 手机竖屏的读数下限：数码管字形 26 单位高 → 至少 16 px；标签至少 10 px；歌曲进度的时间至少 13 px。
+   * 连击（左下，原点在左下角）整块上抬 16 px，越过歌曲进度左端那一行时间：竖屏的单位小，时间文字按官方的分辨率字号公式算出来比单位大一截，原位会压在连击上。 */
+  .hud-root[data-phone-layout='portrait'] {
+    --hud-text-u: max(var(--hud-u), 0.62px);
+    --hud-label-min: 10px;
+    --hud-time-min: 13px;
+    --hud-combo-lift: 16px;
   }
 
   /* 48j：主件层与游玩区层都铺满根节点（子件的位置、`Playfield.json` 外框的百分比都相对根节点，套这一层不改它们）。 */

@@ -57,6 +57,25 @@ test('advanceMetronome: downbeat 用 pitchMultiplier=1，其余拍 0.5；boundar
   assert.deepEqual(beat4, { pitchMultiplier: 1, boundaryTrackTimeMs: 2000 }) // beatIndex=4, 4%4===0
 })
 
+// ppy/osu PR 38997：`BeatSyncedContainer.MinimumBeatLength` 缺省 50 ms（latest-20261126:BeatSyncedContainer.cs:72），
+// `MetronomeBeat` 不设它，所以拍长低于 50 ms 就翻倍（:130-131）。BL 20 ms：20 → 40 → 80，拍号与拍点按 80 ms 步长算。
+test('beatIndexAt: BL 20 ms 按翻倍后的 80 ms 步长数拍（MinimumBeatLength = 50）', () => {
+  const t = tp({ time: 0, beatLength: 20 })
+  assert.equal(beatIndexAt(t, 1000), 12) // trunc(1000 / 80)
+  assert.equal(beatIndexAt(t, 79), 0)
+  assert.equal(beatIndexAt(t, 80), 1)
+})
+
+test('advanceMetronome: BL 20 ms 的拍点在 80 ms 步长上，音高按翻倍后的拍号判；门槛仍用计时点原拍长', () => {
+  const t = tp({ time: 0, beatLength: 20, timeSignature: 4 })
+  const state = createMetronomeState()
+  // 1361：步长 80 下是第 17 拍（1360），17 % 4 = 1 → 半音高；若按 20 ms 数则是第 68 拍、音高 1。
+  assert.deepEqual(advanceMetronome(state, t, 0, 1361, 0, 1), { pitchMultiplier: 0.5, boundaryTrackTimeMs: 1360 })
+  // 门槛：firstHit = 1000，一小节 = 20 × 4 = 80 ms（计时点原拍长，MetronomeBeat.OnNewBeat 读 timingPoint.BeatLength）；1360 在 920 之后，放行。
+  const early = createMetronomeState()
+  assert.equal(advanceMetronome(early, t, 100000, 1361, 0, 1), null, '早于第一个物件前一小节：不响')
+})
+
 test('advanceMetronome: 同一拍在多帧内重复调用只触发一次', () => {
   const t = tp()
   const state = createMetronomeState()

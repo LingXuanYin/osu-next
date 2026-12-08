@@ -17,6 +17,7 @@ export default {
 
   'gameplay.hold_for_menu.hold': '長押しでメニュー',
   'gameplay.hold_for_menu.press': '押してメニュー',
+  'gameplay.touch.pause': '一時停止',
 
   'gameplay.resume.message': 'オレンジ色のカーソルをクリックして再開',
   'gameplay.resume.cursor_label': 'クリックしてプレイを再開',
@@ -31,5 +32,6 @@ export default {
   'gameplay.break.grade': 'ランク',
 
   'gameplay.errors.replay_mode_mismatch': 'replay.mode ({replayMode}) と beatmap.general.mode ({beatmapMode}) が一致しません',
+  'gameplay.errors.replay_converter_mismatch': 'この {mode} のリプレイは変換バージョン {recorded} で記録されました。現在のバージョンは {current} のため再生できません。',
   'gameplay.errors.time_stretch_worker': 'タイムストレッチ worker でエラーが発生しました：{detail}',
 } satisfies TranslationTable

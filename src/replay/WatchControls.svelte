@@ -55,6 +55,8 @@
     onStep: (direction: 1 | -1) => void
     onTogglePause: () => void
     onRepeatTick: (pitch: number) => void
+    /** #170：漫游实况局电台自动在手时的同一块面板：只有 seek 与倍速（实况局的暂停是暂停菜单，逐帧要停走时钟），逐帧与暂停两钮不出现。 */
+    radio?: boolean
   }
   let {
     active,
@@ -69,6 +71,7 @@
     onStep,
     onTogglePause,
     onRepeatTick,
+    radio = false,
   }: Props = $props()
 
   let rootEl: HTMLDivElement | undefined = $state()
@@ -219,16 +222,18 @@
             <div class="buttons">
               <WatchIconButton icon="fast-backward" label={t(ReplayStrings.seekBackward, { seconds: 10 })} testid="watch-seek-back-10" repeating onAction={() => onSeekBy(-10)} {onRepeatTick} />
               <WatchIconButton icon="backward" label={t(ReplayStrings.seekBackward, { seconds: 1 })} testid="watch-seek-back-1" repeating onAction={() => onSeekBy(-1)} {onRepeatTick} />
-              <WatchIconButton icon="step-backward" label={t(ReplayStrings.stepBackward)} testid="watch-step-back" repeating onAction={() => onStep(-1)} {onRepeatTick} />
-              <WatchIconButton
-                icon={paused ? 'play-circle' : 'pause-circle'}
-                label={paused ? t(ReplayStrings.resume) : t(ReplayStrings.pause)}
-                testid="watch-toggle-pause"
-                scale={1.4}
-                iconScale={1.4}
-                onAction={onTogglePause}
-              />
-              <WatchIconButton icon="step-forward" label={t(ReplayStrings.stepForward)} testid="watch-step-forward" repeating onAction={() => onStep(1)} {onRepeatTick} />
+              {#if !radio}
+                <WatchIconButton icon="step-backward" label={t(ReplayStrings.stepBackward)} testid="watch-step-back" repeating onAction={() => onStep(-1)} {onRepeatTick} />
+                <WatchIconButton
+                  icon={paused ? 'play-circle' : 'pause-circle'}
+                  label={paused ? t(ReplayStrings.resume) : t(ReplayStrings.pause)}
+                  testid="watch-toggle-pause"
+                  scale={1.4}
+                  iconScale={1.4}
+                  onAction={onTogglePause}
+                />
+                <WatchIconButton icon="step-forward" label={t(ReplayStrings.stepForward)} testid="watch-step-forward" repeating onAction={() => onStep(1)} {onRepeatTick} />
+              {/if}
               <WatchIconButton icon="forward" label={t(ReplayStrings.seekForward, { seconds: 1 })} testid="watch-seek-forward-1" repeating onAction={() => onSeekBy(1)} {onRepeatTick} />
               <WatchIconButton icon="fast-forward" label={t(ReplayStrings.seekForward, { seconds: 10 })} testid="watch-seek-forward-10" repeating onAction={() => onSeekBy(10)} {onRepeatTick} />
             </div>

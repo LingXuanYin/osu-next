@@ -35,6 +35,7 @@
   import Triangles from '../../shell/Triangles.svelte'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
+  import { stableSdPx, type StableSkip } from '../stablePlay/stablePlayKit.ts'
 
   interface Props {
     /** 前奏跳过（`'intro'`）或尾声跳过（`'outro'`，37c）。只影响 `data-kind`。 */
@@ -51,8 +52,23 @@
     pointerBlocked?: boolean
     /** 模型说「触发了跳过」之后调用（点击与键盘同一个出口）。 */
     onSkip: () => void
+    /**
+     * #198「对齐 stable」：玩家导入的 `.osk` 里的 `play-skip`（帧序列 `play-skip-0..N` 或单张，`stablePlayKit.ts`）；缺省 / null = 原生样子。
+     * 有图时：图贴画面右下角（wiki「Skinning/Interface」§Playfield：原点 Bottom Right），尺寸 = 显示尺寸 × stable 的 SD 单位（`stableSdPx`），帧按 `AnimationFramerate` 循环（缺省一秒放完所有帧，
+     * wiki「Skinning/skin.ini」）；热区是图的矩形（不小于 44 px）。何时出现、淡入淡出、自动隐藏、点击与键盘仍走同一个模型（`skipOverlayModel.ts`），只换外观。
+     * wiki 写的混合方式是 Multiplicative，含义没有公开说明，这里按普通混合画（不让皮肤图被游玩画面染色）。
+     */
+    stableSkip?: StableSkip | null
   }
-  let { kind, startTimeMs, displayTimeMs, shown = true, enabled = true, pointerBlocked = false, onSkip }: Props = $props()
+  let { kind, startTimeMs, displayTimeMs, shown = true, enabled = true, pointerBlocked = false, onSkip, stableSkip = null }: Props = $props()
+
+  /** #198：`step` 在非响应式入口里读帧序列，读快照（理由同 `pointerBlockedNow`）。 */
+  let stableSkipNow = untrack(() => stableSkip)
+  $effect.pre(() => {
+    stableSkipNow = stableSkip
+  })
+  /** #198：当前显示 `play-skip` 的第几帧（墙钟驱动，暂停中也动，同原生按钮的动效时钟）。 */
+  let stableFrame = $state(0)
 
   // 48k：`pointerBlocked` 在非响应式的入口（宿主主循环每帧调的 `step`、窗口级指针监听）里只读这份快照，不直接读属性。
   // 宿主传的是表达式（`playState === 'paused' || …`），编译成属于宿主模板的 derived。游玩屏离场时（暂停 / 失败层 `transition:fade|global` 淡出 200 ms，
@@ -101,6 +117,11 @@
     stepInput.nowMs = nowMs
     model.step(stepInput)
     sync()
+    const frames = stableSkipNow?.frames.length ?? 0
+    if (frames > 1) {
+      const next = Math.floor(nowMs / stableSkipNow!.frameMs) % frames
+      if (next !== stableFrame) stableFrame = next
+    }
   }
 
   /** 键盘（`skipCutscene`）与测试入口：可用时与点击同一条模型路径，返回是否触发了跳过。 */
@@ -193,7 +214,33 @@
 
 <svelte:window onpointermove={onWindowPointerMove} onpointerout={onWindowPointerOut} onblur={onWindowBlur} />
 
-{#if showButton}
+{#if showButton && stableSkip}
+  <!-- #198 stable：皮肤的 `play-skip`，见 `stableSkip` 属性的注释。 -->
+  {@const frame = stableSkip.frames[stableFrame % stableSkip.frames.length]!}
+  <div class="skip-overlay stable" data-testid="skip-overlay" data-kind={kind} data-fade-state={view.fadeState} data-button-state={view.buttonState}>
+    <div
+      bind:this={bandEl}
+      class="stable-skip"
+      data-testid="skip-band"
+      style:pointer-events={acceptsPointer ? 'auto' : 'none'}
+      style:opacity={view.buttonAlpha * view.fadeAlpha}
+      use:hoverClickSounds={{ enabled: view.inSkipPeriod, tag: `skip-band:${kind}` }}
+      role="presentation"
+      onpointerdown={onBandPointerDown}
+    >
+      <img
+        data-testid="skip-button"
+        data-stable-frame={stableFrame}
+        data-enabled={view.inSkipPeriod}
+        src={frame.url}
+        alt=""
+        draggable="false"
+        style:width={stableSdPx(frame.width)}
+        style:height={stableSdPx(frame.height)}
+      />
+    </div>
+  </div>
+{:else if showButton}
   <div class="skip-overlay" data-testid="skip-overlay" data-kind={kind} data-fade-state={view.fadeState} data-button-state={view.buttonState}>
     <div
       bind:this={bandEl}
@@ -249,6 +296,33 @@
   .band {
     position: absolute;
     inset: 0;
+  }
+
+  /* #198 stable：整屏铺开（根不接指针），图的容器贴右下角，热区至少 44 px。 */
+  .skip-overlay.stable {
+    top: 0;
+    bottom: 0;
+    height: auto;
+    transform: none;
+  }
+
+  .stable-skip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    min-width: 44px;
+    min-height: 44px;
+    cursor: pointer;
+  }
+
+  .stable-skip img {
+    display: block;
+    max-width: none;
+    user-select: none;
+    pointer-events: none;
   }
 
   .fade {

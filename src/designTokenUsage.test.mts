@@ -67,6 +67,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     ],
   },
   {
+    declaredIn: 'src/screens/menu/Intro.svelte',
+    how: '开屏欢迎语（`introWelcomeFit.ts`）：`--welcome-fit` 是 Svelte 的 `style:--welcome-fit={…}` 指令，由挂载与 resize 时量出的「宽度放得下」系数写出；`--welcome-u` 写在 `.intro-welcome-text` 的 CSS 规则里（= `--u` 乘系数）',
+    names: ['--welcome-fit', '--welcome-u'],
+  },
+  {
     declaredIn: 'src/shell/VolumeOverlay.svelte',
     how: '音量条自己的 CSS 规则：`.vm` / `.vm-master` 写 `--vm-colour`（每根条的主色）与默认 `--vm-size`，`.vm-mute` 写 `--vm-mute-bg`；每根条的直径由模板里的 `style="--vm-size: …px"` 覆盖',
     names: ['--vm-colour', '--vm-mute-bg', '--vm-size'],
@@ -186,6 +191,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     names: ['--hud-u'],
   },
   {
+    declaredIn: 'src/screens/hud/ArgonHud.svelte',
+    how: '#192：手机竖屏 HUD 读数的下限，写在根节点 `.hud-root` 上（`data-phone-layout` 为 portrait 时换值），各子件经继承来读：`--hud-text-u`（读数字形与标签的单位）、`--hud-label-min` / `--hud-time-min`（标签、歌曲进度时间的最小字号）、`--hud-combo-lift`（连击整块上抬）',
+    names: ['--hud-text-u', '--hud-label-min', '--hud-time-min', '--hud-combo-lift'],
+  },
+  {
     declaredIn: 'src/screens/hud/ArgonAccuracyCounter.svelte',
     how: '准确率小数部分的自己的 CSS 规则（`.fraction` 里把格子单位缩半，官方 `Scale = 0.5`）；`ArgonCounterText` 经继承来读',
     names: ['--hud-scale'],
@@ -199,6 +209,21 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     declaredIn: 'src/screens/hud/HitErrorMeter.svelte',
     how: 'Svelte 的 `style:--hud-meter-colour={…}` / `style:--hud-elastic={…}` 指令（每条色条 / 判定线 / 中心标记的判定色；中心标记弹性缩放的缓动曲线）；`--hud-label-rotate` 写在根节点内联样式里（39i：旧版布局里误差条整体旋转 −90°，标签反向转回，保持可读）',
     names: ['--hud-elastic', '--hud-label-rotate', '--hud-meter-colour'],
+  },
+  {
+    declaredIn: 'src/screens/hud/ColourHitErrorMeter.svelte',
+    how: '根节点内联样式（#10 A7：彩色方块误差条的动画时长，取 `COLOUR_METER.animationMs`）',
+    names: ['--colour-meter-ms'],
+  },
+  {
+    declaredIn: 'src/screens/hud/FlowKeyCounter.svelte',
+    how: '根节点内联样式（#158：Flow 按键计数器的键名留白、顶部渐隐高、条圆角、键名显隐时长，取 `FLOW_KEY_COUNTER`）',
+    names: ['--flow-area-bottom', '--flow-fade', '--flow-radius', '--flow-toggle'],
+  },
+  {
+    declaredIn: 'src/settings/KeyCounter.svelte',
+    how: '根节点内联样式：Argon 形态的尺寸取 `ARGON_KEY_COUNTER`（`--argon-key-*`），旧版形态的几何取 `LEGACY_KEY_COUNTER`（`--legacy-*`，#10 A15）',
+    names: ['--argon-key-gap', '--argon-key-h', '--argon-key-line', '--argon-key-offset', '--argon-key-w', '--legacy-flow-x', '--legacy-flow-y', '--legacy-key-size', '--legacy-pressed-scale', '--legacy-spacing', '--legacy-transition'],
   },
   {
     declaredIn: 'src/screens/hud/FailingLayer.svelte',
@@ -256,6 +281,13 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     declaredIn: 'src/screens/hud/ArgonHealthDisplay.svelte',
     how: '血条光晕色的两条混色比例：`.glow` 的规则写默认值，内联 `style:--glow-white` / `style:--glow-red` 指令每帧由 `healthDisplayModel.ts` 的读数驱动（122）',
     names: ['--glow-red', '--glow-white'],
+  },
+  {
+    declaredIn: 'src/screens/results/legacy/LegacyResults.svelte',
+    how:
+      '#198 旧皮肤结算页：`--lr-u`（一个官方逻辑单位的像素数，按舞台宽与视口高算）、`--lr-footer-inset`（底栏占的高）、`--lr-fade` / `--lr-idle` / `--lr-spin`（按钮淡入时长、按钮平时的不透明度、背景光一圈的时长，官方常量）是 `style:--x` 指令；' +
+      '`--lr-tint` / `--lr-mask`（判定图的乘色与它自己的图做遮罩）、`--lr-button-w` / `--lr-button-h`（竖屏按钮列里按图放大后的宽高）写在内联 `style` 串里',
+    names: ['--lr-button-h', '--lr-button-w', '--lr-footer-inset', '--lr-fade', '--lr-idle', '--lr-mask', '--lr-spin', '--lr-tint', '--lr-u'],
   },
   {
     declaredIn: 'src/screens/StarCounter.svelte',
@@ -357,6 +389,36 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     declaredIn: 'src/shell/BeatmapListingOverlay.svelte',
     how: '73c：谱面列表开着时，它用 `setProperty` 把提示条加头部的高度写在 `:root` 上（关掉时 `removeProperty`）；`NotificationTray.svelte` 读它把 toast 托盘让到头部下面，没写时用缺省 0px',
     names: ['--toast-tray-listing-offset'],
+  },
+  {
+    declaredIn: 'src/screens/menu/MainMenu.svelte',
+    how: '#159：手机视口里 `.menu-stage` 上的 `style:--x={…}` 指令：`--mm-text-u` 是底部元素组的文字单位，`--mm-bottom-reserve` 是按钮区让给底部元素组的高，`--mm-min-text` 是触屏下按钮名的最小字号（`MainMenuButton.svelte` 读；桌面都不写）',
+    names: ['--mm-bottom-reserve', '--mm-min-text', '--mm-text-u'],
+  },
+  {
+    declaredIn: 'src/screens/roam/RoamStage.svelte',
+    how: '#159：手机竖屏 / 横屏下 `.roam-stage[data-phone-layout]` 的 CSS 规则里声明的版式量（边距、页脚按钮行的高与底、logo 直径、横屏上游引用的底），与触屏下 `.roam-stage[data-touch]` 里工具栏点击热区伸出工具栏的那截高，只在同一文件里读',
+    names: ['--rs-landscape-credit-bottom', '--rs-phone-buttons-bottom', '--rs-phone-buttons-h', '--rs-phone-edge', '--rs-phone-logo-d', '--rs-touch-toolbar-extra'],
+  },
+  {
+    declaredIn: 'src/settings/SettingsScreen.svelte',
+    how: '#159：手机竖屏下 `.settings-screen[data-phone-layout]` 的 CSS 规则里声明的分区导航宽，只在同一文件里读',
+    names: ['--settings-phone-nav-width'],
+  },
+  {
+    declaredIn: 'src/screens/SongSelect.svelte',
+    how: '#159：手机竖屏下 `main[data-phone-layout]` 的 CSS 规则里声明的详情段高（占选歌页的比例），与触屏下 `main[data-touch]` 里工具栏点击热区伸出工具栏的那截高，只在同一文件里读',
+    names: ['--ss-phone-details', '--ss-touch-toolbar-extra'],
+  },
+  {
+    declaredIn: 'src/shell/phoneLayout.ts',
+    how: '#159：竖屏模式提示横幅显示时用 `setProperty` 写在根上的自身高度（变量名是 `MODE_FIT_BANNER_HEIGHT_VAR`，横幅负责写，缺省 0px）；选歌页与漫游台的竖屏顶部区读它排在横幅之下',
+    names: ['--mode-fit-banner-h'],
+  },
+  {
+    declaredIn: 'src/shell/Toolbar.svelte',
+    how: '#159：触屏竖屏下 `.toolbar[data-touch]` 的 CSS 规则里声明的按钮数与按钮等宽（min(44px, 视口宽 / 按钮数)），只在同一文件里读',
+    names: ['--toolbar-touch-count', '--toolbar-touch-w'],
   },
 ]
 

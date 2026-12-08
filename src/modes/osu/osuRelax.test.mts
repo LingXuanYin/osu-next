@@ -205,3 +205,63 @@ test('对照：同样的光标剧本、没有 RX 的点击 ⇒ 圈全 Miss（点
   const ruleset = play(false)
   for (const c of ruleset.circleStates) assert.equal(c.result, HitResult.Miss, `圈 ${c.index}`)
 })
+
+// ---- #158：Perfect Timing（官方 `OsuModRelax.cs:25-26`、`:110`、`:132-151`，tag 2026.1204.0-tachyon，ppy/osu #34350） ----
+//   打开后：圆圈（含滑条头）只在「上一帧 < StartTime ≤ 这一帧」那一帧要点击（`lastProcessTime < StartTime && time >= StartTime`），
+//   不看光标在不在圆内、也不看 `CanBeHit`；滑条只要在扫描范围内就要按住（`PerfectTiming.Value || IsMouseInFollowArea(...)`）。
+//   `lastProcessTime` 是 mod 的字段，初值 0（C# double 缺省），每帧 `Update` 末尾写成这一帧的时刻（`:130`）。
+
+test('relaxProbe（Perfect Timing）：圆圈只在跨过开始时刻的那一帧要点击，不看光标在不在圆内', () => {
+  const ruleset = load([CIRCLE])
+  assert.equal(ruleset.relaxProbe(995, 100, 100, { lastProcessTimeMs: 990 }).requiresHit, false, '还没到开始时刻（关掉 PT 时这里已经要点击）')
+  assert.equal(ruleset.relaxProbe(1000, 100, 100, { lastProcessTimeMs: 995 }).requiresHit, true, '这一帧跨过开始时刻')
+  assert.equal(ruleset.relaxProbe(1003, 900, 900, { lastProcessTimeMs: 997 }).requiresHit, true, '光标远在圆外也照样点击')
+  assert.equal(ruleset.relaxProbe(1010, 100, 100, { lastProcessTimeMs: 1000 }).requiresHit, false, '上一帧已经到了开始时刻：不再点击')
+  assert.equal(ruleset.relaxProbe(1000, 100, 100, { lastProcessTimeMs: 1000 }).requiresHit, false, '上一帧恰好等于开始时刻（严格小于才算跨过）')
+})
+
+test('relaxProbe（Perfect Timing）：滑条在扫描范围内就要按住，不看光标在不在跟随圈内；头照圆圈的跨点规则点击', () => {
+  const ruleset = load([SLIDER])
+  assert.deepEqual(ruleset.relaxProbe(1000, 900, 900, { lastProcessTimeMs: 990 }), { requiresHit: true, requiresHold: true })
+  assert.deepEqual(ruleset.relaxProbe(1200, 900, 900, { lastProcessTimeMs: 1190 }), { requiresHit: false, requiresHold: true })
+  assert.deepEqual(ruleset.relaxProbe(1800, 900, 900, { lastProcessTimeMs: 1790 }), { requiresHit: false, requiresHold: false }, '过了结束时刻')
+})
+
+test('OsuRelax（Perfect Timing）：把上一帧的时刻交给探针（初值 0，之后每帧更新）；关着时交 null', () => {
+  const seen: unknown[] = []
+  const record = (_t: number, _x: number, _y: number, perfectTiming: { lastProcessTimeMs: number } | null) => {
+    seen.push(perfectTiming === null ? null : perfectTiming.lastProcessTimeMs)
+    return { requiresHit: false, requiresHold: false }
+  }
+  const relax = new OsuRelax({ perfectTiming: true })
+  relax.step(-500, { x: 0, y: 0 }, record)
+  relax.step(-484, { x: 0, y: 0 }, record)
+  relax.step(16, { x: 0, y: 0 }, record)
+  assert.deepEqual(seen, [0, -500, -484])
+  seen.length = 0
+  const plain = new OsuRelax()
+  plain.step(0, { x: 0, y: 0 }, record)
+  plain.step(16, { x: 0, y: 0 }, record)
+  assert.deepEqual(seen, [null, null])
+})
+
+test('端到端（Perfect Timing）：光标跟着物件走——每个圈都在开始时刻之后的第一帧被点中', () => {
+  const ruleset = load(MAP_OBJECTS)
+  const relax = new OsuRelax({ perfectTiming: true })
+  const downs: number[] = []
+  for (let t = 0; t <= 5500; t += 8) {
+    const pos = cursorAt(t)
+    ruleset.applyInput({ kind: 'move', x: pos.x, y: pos.y, timeMs: t } satisfies OsuInputEvent)
+    for (const e of relax.step(t, pos, (time, x, y, pt) => ruleset.relaxProbe(time, x, y, pt))) {
+      if (e.kind === 'down') downs.push(e.timeMs)
+      ruleset.applyInput(e)
+    }
+    ruleset.advance(t)
+  }
+  // 帧步 8 ms。圈 1000、1400 与滑条头 1800 落在帧上：点击恰在开始时刻；圈 4500 不在帧上，点击在其后的第一帧 4504。
+  // 滑条进入扫描范围（1800 − 12 = 1788）后的第一帧 1792 就按住（PT 下不看光标），到 1800 先松再按（头的跨点点击）；
+  // 转盘同理在 2988 之后的第一帧 2992 按住。
+  assert.deepEqual(downs, [1000, 1400, 1792, 1800, 2992, 4504])
+  for (const c of ruleset.circleStates) assert.equal(c.result, HitResult.Great, `圈 ${c.index}`)
+  assert.equal(ruleset.getScoreState().combo, ruleset.getScoreState().highestCombo)
+})

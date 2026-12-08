@@ -12,13 +12,20 @@ export const SettingsScreenStrings = {
   title: msg('settings.screen.title', 'Settings'),
   sections: msg('settings.screen.sections', 'Settings sections'),
   close: msg('settings.screen.close', 'Close'),
-  // 123（E-12）：页头标题下的副标题（官方 `SettingsStrings.HeaderDescription`，`SettingsOverlay.cs:30`、`:61`；英文里指本产品的 `osu!` 换成 `su!webo`，同 `firstRun.ts` 的做法）。
-  subtitle: msg('settings.screen.subtitle', 'change the way su!webo behaves'),
+  // 123（E-12）：页头标题下的副标题（官方 `SettingsStrings.HeaderDescription`，`SettingsOverlay.cs:30`、`:61`；英文里指本产品的 `osu!` 换成 `osu!next`，同 `firstRun.ts` 的做法）。
+  subtitle: msg('settings.screen.subtitle', 'change the way osu!next behaves'),
   searchPlaceholder: msg('settings.screen.search_placeholder', 'Search settings'),
   searchEmpty: msg('settings.screen.search_empty', 'No matching settings'),
+  // #10 A12：滑条值为 0 时的标签（官方 `CommonStrings.Disabled`，`GeneralSettings.cs:42`）。
+  valueDisabled: msg('settings.screen.value_disabled', 'Disabled'),
   frameLimitNote: msg('settings.screen.frame_limit_note', 'In a browser the frame rate follows the display refresh rate; this setting does not change it.'),
   taikoHitAnimationsTooltip: msg('settings.screen.taiko_hit_animations_tooltip', 'When on, hit notes fly off the screen; when off, they disappear immediately'),
   taikoRateAdjustedTooltip: msg('settings.screen.taiko_rate_adjusted_tooltip', 'Hits will fly faster or slower when beatmap rate is adjusted via mods.'),
+  // #159：纵向下落轨道的说明与三个选项（官方没有，本仓自写）。
+  taikoVerticalTrackTooltip: msg('settings.screen.taiko_vertical_track_tooltip', 'Notes fall from the top of the screen to a judgement circle at the bottom. Display only: judgement and scoring are unchanged.'),
+  taikoVerticalTrackAuto: msg('settings.screen.taiko_vertical_track_auto', 'Automatic (portrait screens)'),
+  taikoVerticalTrackAlways: msg('settings.screen.taiko_vertical_track_always', 'Always'),
+  taikoVerticalTrackNever: msg('settings.screen.taiko_vertical_track_never', 'Never'),
   osuHitAnimationsTooltip: msg('settings.screen.osu_hit_animations_tooltip', 'When enabled, hit circles will play an animation when hit. When disabled, they will disappear almost immediately.'),
 
   // ---- 输入 > 快捷键与游玩键位、改键子面板的页眉（官方 `BindingSettingsStrings.ChangeBindingsButton`、`InputSettingsStrings.KeyBindingPanelHeader` / `KeyBindingPanelDescription`） ----
@@ -41,6 +48,10 @@ export const SettingsScreenStrings = {
   skinImportNone: msg('settings.screen.skin_import_none', 'No skin imported yet'),
   skinImportDone: msg('settings.screen.skin_import_done', 'Imported "{name}"'),
   skinRestored: msg('settings.screen.skin_restored', 'Restored the default skin'),
+  // #198：导入的旧版皮肤对齐 lazer / stable（官方没有对应物）。
+  skinLegacyFidelityLazer: msg('settings.screen.skin_legacy_fidelity_lazer', 'Match lazer'),
+  skinLegacyFidelityStable: msg('settings.screen.skin_legacy_fidelity_stable', 'Match stable'),
+  skinLegacyFidelityHint: msg('settings.screen.skin_legacy_fidelity_hint', 'Only affects imported .osk skins. Match stable also uses the skin for the menu cursor, interface sounds, results and pause screens.'),
 
   // ---- 300 维护分区：危险确认框（官方 `Overlays/Dialog/DangerousActionDialog.cs` 的构造：标题 `DialogStrings.CautionHeaderText`，按钮 `DialogStrings.Confirm` / `Cancel`）、四条正文（`DeleteConfirmationContentStrings.cs`）、
   //      模组预设的两条提示（`MaintenanceSettingsStrings.cs`，本仓以 toast 呈现）----
@@ -65,6 +76,9 @@ export const SettingsScreenStrings = {
   hudAlways: msg('settings.screen.hud_always', 'Always'),
   hudHideDuringGameplay: msg('settings.screen.hud_hide_during_gameplay', 'Hide during gameplay'),
   hudNever: msg('settings.screen.hud_never', 'Never'),
+  // #158：按键计数器样式（本仓的项，官方没有；Flow 是官方组件名 `FlowKeyCounterDisplay`，各语言照原词）。
+  keyCounterStyleClassic: msg('settings.screen.key_counter_style_classic', 'Classic'),
+  keyCounterStyleFlow: msg('settings.screen.key_counter_style_flow', 'Flow'),
   frameSyncVsync: msg('settings.screen.frame_sync_vsync', 'VSync'),
   frameSync2x: msg('settings.screen.frame_sync_2x', '2x refresh rate'),
   frameSync4x: msg('settings.screen.frame_sync_4x', '4x refresh rate'),

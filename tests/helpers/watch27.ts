@@ -8,6 +8,7 @@ import { zipSync } from 'fflate'
 import { gotoSongSelect, waitRulesetPersisted } from './navigation'
 import { waitForGameplayPlaying } from './gameplayReady'
 import { reloadAndSelectFirst, startReplayFromRanking } from './loader16b'
+import { buildSolidColorPng } from './pngTools'
 
 export type WatchMode = 'osu' | 'taiko' | 'catch' | 'mania'
 
@@ -287,6 +288,18 @@ export async function openWatch(page: Page, f: WatchFixture, frames: readonly Fr
 export const readTrackTime = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs())
 
+export interface TrackAndWallClock {
+  trackMs: number
+  wallMs: number
+}
+
+/** 同一个同步回调里取音轨时刻与 `performance.now()`：两个读数之间没有协议往返。 */
+export const readTrackAndWallClock = (page: Page): Promise<TrackAndWallClock> =>
+  page.evaluate(() => ({ trackMs: (window as unknown as { __owGameplayTrackTimeMs: () => number }).__owGameplayTrackTimeMs(), wallMs: performance.now() }))
+
+/** 音轨时刻相对 1× 墙钟的偏移：`after` 比 `before` 多走的音轨毫秒减去多走的墙钟毫秒。匀速播放是 0，往回跳 5 s 是 −5000，往前跳 5 s 是 +5000。 */
+export const trackOffsetFromWallClock = (before: TrackAndWallClock, after: TrackAndWallClock): number => after.trackMs - before.trackMs - (after.wallMs - before.wallMs)
+
 export interface WatchProbe {
   userRate: number
   clockRate: number | null
@@ -390,4 +403,192 @@ export async function dispatchRepeatKeydown(page: Page, code: string, key: strin
     },
     { code, key, shiftKey: modifiers.shiftKey },
   )
+}
+
+/**
+ * #170 验收矩阵的一格：观看控制面在这一局里都在、都管用（Solo Autoplay 与漫游电台自动 × 内置 / 旧版皮肤共用）。
+ *   - 进度条：可交互；点 60% 处，进度落到 60% 附近；从那里拖到 30% 处，进度落到 30% 附近（读条上的 `aria-valuenow`，即 playfield 进度）；
+ *   - ← / →：音轨时刻各退 / 进一段（官方 `SeekInDirection(±5 × 倍速)`）；
+ *   - Shift：按住时用户倍速 ×2、时钟速率跟着变（`__owWatchProbe` 的 `userRate` / `clockRate`），松开回到 1；
+ *   - 倍速滑块：拖到 1.5 时时钟速率 1.5，再拨回 1。
+ * 调用前这一局要在走（`playing`），用户倍速为 1、mod 速率为 1，且离谱面开头、结尾都至少有 10 s。
+ */
+export async function exerciseWatchControls(page: Page, where: string): Promise<void> {
+  const bar = page.getByTestId('watch-progress').first()
+  await expect(bar, `${where}：可交互的进度条在`).toHaveAttribute('data-interactive', 'true')
+  const percent = async (): Promise<number> => Number(await bar.getAttribute('aria-valuenow'))
+  const pointAt = async (fraction: number): Promise<{ x: number; y: number }> => {
+    const box = (await bar.boundingBox())!
+    return { x: box.x + box.width * fraction, y: box.y + box.height / 2 }
+  }
+  const click = await pointAt(0.6)
+  await page.mouse.click(click.x, click.y)
+  await expect.poll(percent, { message: `${where}：点进度条 60% 处`, timeout: 10_000 }).toBeGreaterThanOrEqual(57)
+  expect(await percent(), `${where}：点进度条 60% 处`).toBeLessThanOrEqual(66)
+  const from = await pointAt(0.6)
+  const to = await pointAt(0.3)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move((from.x + to.x) / 2, from.y, { steps: 4 })
+  await page.mouse.move(to.x, from.y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(percent, { message: `${where}：拖进度条到 30% 处`, timeout: 10_000 }).toBeLessThanOrEqual(34)
+  expect(await percent(), `${where}：拖进度条到 30% 处`).toBeGreaterThanOrEqual(27)
+  await page.mouse.move(5, 5)
+
+  // ← 的判据是「音轨时刻相对墙钟的偏移」，不是音轨时刻的绝对值：音轨在 1× 地走，软件渲染的慢机上一次 evaluate 往返要 2–5 s（同 `expandWatchPanel`），
+  // 绝对值判据（读数 < 前读数 − 2.5 s）留给读数的余量只有 2.5 s，往回跳 5 s 之后音轨走回线上之前读不到就假红（#170，CI 软件渲染）。
+  // 每次读数在同一个同步回调里取「音轨时刻 + performance.now()」；偏移 = Δ音轨 − Δ墙钟（用户倍速与 mod 速率都是 1，见函数头），往回跳 5 s 就是 −5 s，之后读多晚都一样。
+  const beforeLeft = await readTrackAndWallClock(page)
+  await page.keyboard.press('ArrowLeft')
+  await expect
+    .poll(async () => trackOffsetFromWallClock(beforeLeft, await readTrackAndWallClock(page)), { message: `${where}：← 往回跳`, timeout: 5000 })
+    .toBeLessThan(-2500)
+  const beforeRight = await readTrackTime(page)
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => readTrackTime(page), { message: `${where}：→ 往前跳`, timeout: 5000 }).toBeGreaterThan(beforeRight + 2500)
+
+  expect((await readWatchProbe(page)).userRate, `${where}：快进前倍速是 1`).toBe(1)
+  await page.keyboard.down('Shift')
+  await expect.poll(async () => (await readWatchProbe(page)).userRate, { message: `${where}：按住 Shift 倍速 ×2` }).toBe(2)
+  expect((await readWatchProbe(page)).clockRate, `${where}：时钟速率跟着 ×2`).toBe(2)
+  await page.keyboard.up('Shift')
+  await expect.poll(async () => (await readWatchProbe(page)).userRate, { message: `${where}：松开 Shift 回到 1` }).toBe(1)
+  expect((await readWatchProbe(page)).clockRate).toBe(1)
+
+  const slider = page.getByTestId('watch-rate-slider')
+  await expect(slider, `${where}：倍速滑块在`).toHaveCount(1)
+  const setRate = (rate: number) =>
+    slider.evaluate((el: HTMLInputElement, v) => {
+      el.value = String(v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, rate)
+  await setRate(1.5)
+  await expect.poll(async () => (await readWatchProbe(page)).clockRate, { message: `${where}：倍速滑块 1.5` }).toBe(1.5)
+  await expect(page.getByTestId('watch-rate-text')).toHaveText('1.50x')
+  await setRate(1)
+  await expect.poll(async () => (await readWatchProbe(page)).clockRate, { message: `${where}：倍速滑块拨回 1` }).toBe(1)
+}
+
+/**
+ * #170：最小的旧版 HUD 皮肤（合成，不含任何真实皮肤素材）。`score-0`…`score-9` 让分数、准确率、连击走旧版位图字体（主 HUD 整套换成旧版布局，
+ * 歌曲进度换成旧版的圆，`hudSkinPlan.ts`），`inputoverlay-key` / `-background` 让 osu! 的按键计数器走旧版形态，`scorebar-bg` / `-colour` 让 HP 条走旧版。
+ * `digits`：`'hd'` 只给 `@2x` 图（66 × 92 像素 = 33 × 46 单位），`'sd'` 只给普通图（33 × 46）。
+ */
+export function buildLegacyHudOsk(name: string, digits: 'hd' | 'sd'): Buffer {
+  const suffix = digits === 'hd' ? '@2x' : ''
+  const k = digits === 'hd' ? 2 : 1
+  const white: [number, number, number, number] = [255, 255, 255, 255]
+  const files: Record<string, Uint8Array> = { 'skin.ini': new TextEncoder().encode(['[General]', `Name: ${name}`, 'Author: t170', ''].join('\n')) }
+  for (let d = 0; d <= 9; d++) files[`score-${d}${suffix}.png`] = buildSolidColorPng(33 * k, 46 * k, white)
+  files[`score-percent${suffix}.png`] = buildSolidColorPng(33 * k, 46 * k, white)
+  files[`score-dot${suffix}.png`] = buildSolidColorPng(10 * k, 46 * k, white)
+  files[`inputoverlay-key${suffix}.png`] = buildSolidColorPng(46 * k, 46 * k, white)
+  files[`inputoverlay-background${suffix}.png`] = buildSolidColorPng(193 * k, 90 * k, [40, 40, 40, 200])
+  files[`scorebar-bg${suffix}.png`] = buildSolidColorPng(400 * k, 30 * k, [60, 60, 60, 255])
+  files[`scorebar-colour${suffix}.png`] = buildSolidColorPng(380 * k, 12 * k, [255, 255, 255, 255])
+  return Buffer.from(zipSync(files))
+}
+
+/**
+ * #170：旧版分数与旧版按键计数器在三种视口下都不出屏（1280 × 720、1920 × 1080、1280 × 800）：分数每个字形的上缘 ≥ 0、右缘 ≤ 视口宽；
+ * `keys` 时（按键计数器在显示：观看局一直显示，实况局缺省不显示，官方 `KeyCounterDisplay.cs:53-56`、`:70-75`）每个键图的右缘 ≤ 视口宽、上下都在视口内。
+ * 读的是真实布局的包围盒。最后把视口换回 1280 × 720。
+ */
+export async function expectLegacyHudInViewport(page: Page, where: string, keys: boolean): Promise<void> {
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    const read = () =>
+      page.evaluate(() => {
+        const boxes = (sel: string) => [...document.querySelectorAll(sel)].map((el) => el.getBoundingClientRect()).map((b) => ({ top: b.top, right: b.right, bottom: b.bottom }))
+        return { vw: innerWidth, score: boxes('[data-testid="hud-score"] img'), keys: boxes('[data-testid="key-counter-key"]') }
+      })
+    await expect.poll(async () => (await read()).vw, { message: `${where}：视口换到 ${size.width}` }).toBe(size.width)
+    await page.waitForTimeout(300)
+    const r = await read()
+    const label = `${where} @ ${size.width}x${size.height}`
+    expect(r.score.length, `${label}：旧版分数是位图字形`).toBeGreaterThan(0)
+    for (const b of r.score) {
+      expect(b.top, `${label}：分数字形上缘不出屏`).toBeGreaterThanOrEqual(-0.5)
+      expect(b.right, `${label}：分数字形右缘不出屏`).toBeLessThanOrEqual(size.width + 0.5)
+    }
+    expect(r.keys.length > 0, `${label}：旧版按键计数器的键图${keys ? '在' : '不在'}`).toBe(keys)
+    for (const b of r.keys) {
+      expect(b.right, `${label}：键图右缘不出屏`).toBeLessThanOrEqual(size.width + 0.5)
+      expect(b.top, `${label}：键图在视口内`).toBeGreaterThanOrEqual(0)
+      expect(b.bottom, `${label}：键图在视口内`).toBeLessThanOrEqual(size.height)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+}
+
+/**
+ * #170：旧版布局下另挂的可交互进度条与旧版 HUD 件互不相交，常态与悬停变高之后都量（1280 × 720、1920 × 1080、1280 × 800）。
+ * 每件取它和所有后代的 `getBoundingClientRect` 的并（字形、旋转的背景图会超出外框），面积为 0 的不算；进度条量 `watch-progress` 本身。
+ * 件：底部居中的旧版横条误差条、左下连击数、按键计数器、计分、准确率、HP 条。`shot` 给了就在 1280 × 720 悬停时截一张。最后把视口换回 1280 × 720。
+ */
+export async function expectLegacyWatchProgressClear(page: Page, where: string, shot?: (name: string) => Promise<void>): Promise<void> {
+  const parts = {
+    误差条: '[data-testid="hud-legacy-bar-error-legacy"]',
+    连击数: '[data-testid="hud-combo-box"][data-family="legacy"]',
+    按键计数器: '[data-testid="key-counter"][data-family="legacy"]',
+    计分: '[data-testid="hud-score-box"]',
+    准确率: '[data-testid="hud-accuracy-box"]',
+    HP条: '[data-testid="hud-health"]',
+  }
+  const read = () =>
+    page.evaluate((sels) => {
+      const unionOf = (root: Element | null) => {
+        if (!root) return null
+        let box: { left: number; top: number; right: number; bottom: number } | null = null
+        for (const el of [root, ...root.querySelectorAll('*')]) {
+          const b = el.getBoundingClientRect()
+          if (b.width <= 0 || b.height <= 0) continue
+          box = box === null ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom } : { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right), bottom: Math.max(box.bottom, b.bottom) }
+        }
+        return box
+      }
+      const bar = document.querySelector('[data-testid="hud-legacy-watch-progress"] [data-testid="watch-progress"]')!.getBoundingClientRect()
+      return {
+        bar: { left: bar.left, top: bar.top, right: bar.right, bottom: bar.bottom },
+        parts: Object.fromEntries(Object.entries(sels).map(([name, sel]) => [name, unionOf(document.querySelector(sel))])),
+      }
+    }, parts)
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size.width)
+    await page.mouse.move(5, size.height / 2)
+    await page.waitForTimeout(1000) // 离开时 800 ms 回到常态高
+    for (const state of ['常态', '悬停'] as const) {
+      if (state === '悬停') {
+        const b = (await read()).bar
+        await page.mouse.move((b.left + b.right) / 2, (b.top + b.bottom) / 2)
+        await page.waitForTimeout(400) // 悬停 200 ms 变高
+      }
+      const r = await read()
+      const label = `${where} @ ${size.width}x${size.height} ${state}`
+      if (state === '悬停') {
+        const u = Math.min(size.width / 1024, size.height / 768)
+        expect(r.bar.bottom - r.bar.top, `${label}：悬停时进度条变高到 35 单位`).toBeCloseTo(35 * u, 0)
+        if (size.width === 1280 && size.height === 720 && shot) await shot('autoplay-legacy-170-hover')
+      }
+      expect(r.bar.right, `${label}：进度条不出右缘`).toBeLessThanOrEqual(size.width)
+      expect(r.bar.bottom, `${label}：进度条不出下缘`).toBeLessThanOrEqual(size.height)
+      for (const [name, box] of Object.entries(r.parts)) {
+        expect(box, `${label}：${name}在`).not.toBeNull()
+        const hit = r.bar.left < box!.right && box!.left < r.bar.right && r.bar.top < box!.bottom && box!.top < r.bar.bottom
+        expect(hit, `${label}：进度条 ${JSON.stringify(r.bar)} 与${name} ${JSON.stringify(box)} 相交`).toBe(false)
+      }
+    }
+  }
+  await page.mouse.move(5, 360)
+  await page.setViewportSize({ width: 1280, height: 720 })
 }

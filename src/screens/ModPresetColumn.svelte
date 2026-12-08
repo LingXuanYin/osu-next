@@ -49,8 +49,10 @@
     /** 当前模式有没有预设：浮层据此决定整体宽度（列收窄时浮层同步变窄）。 */
     hasPresets?: boolean
     store?: ModPresetStore
+    /** #192：手机竖屏把预设列排成浮层顶上的一条横向紧凑条（列头在左，卡片横向滚动），不占半个浮层宽。 */
+    strip?: boolean
   }
-  let { mode, unit, dimmed = false, query = '', hasPresets = $bindable(false), store = modPresetStore }: Props = $props()
+  let { mode, unit, dimmed = false, query = '', hasPresets = $bindable(false), store = modPresetStore, strip = false }: Props = $props()
 
   // `$state.raw`：预设与它们的 mod 列表要原样写进 IndexedDB（结构化克隆），`$state` 的深层代理克隆不了（`DataCloneError`），
   // 编辑保存时就会静默失败（22j 端到端第一次运行查出）。下面带预设对象的状态同理。
@@ -229,7 +231,7 @@
   const tipRows = $derived(tip === null ? [] : presetRowsOf(tip.preset))
 </script>
 
-<section class="mp-col" class:is-empty={presets.length === 0} class:is-dimmed={dimmed} aria-label={t(ModsStrings.presetsTitle)} data-testid="mod-preset-column" data-count={presets.length}>
+<section class="mp-col" class:is-empty={presets.length === 0} class:is-dimmed={dimmed} class:is-strip={strip} aria-label={t(ModsStrings.presetsTitle)} data-testid="mod-preset-column" data-count={presets.length}>
   <header class="mp-head"><h3 class="mp-title">{t(ModsStrings.presetsTitle)}</h3></header>
   <div class="mp-body">
     <div class="mp-scroll">
@@ -580,6 +582,47 @@
   .mp-add:disabled {
     cursor: not-allowed;
     opacity: 0.5;
+  }
+
+  /* #192 竖屏紧凑条：列头缩成左端一块竖排的橙色标签，卡片排成一行横向滚动（每张定宽），「+」钮是行尾一个方块；整条高 = 一张卡 + 上下内边距。
+   * 进出场仍是「从上方飞入」（序号 0），其余规则不变。 */
+  .mp-col.is-strip,
+  .mp-col.is-strip.is-empty {
+    flex-direction: row;
+    width: auto;
+    min-height: 0;
+    contain: none;
+  }
+  .mp-col.is-strip .mp-head {
+    height: auto;
+    max-width: 30%;
+    padding: 0 calc(var(--ss-mod-u) * 12);
+  }
+  .mp-col.is-strip .mp-title {
+    white-space: normal;
+    font-size: calc(var(--ss-mod-u) * 15);
+    line-height: 1.15;
+  }
+  .mp-col.is-strip .mp-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-top-width: calc(var(--ss-mod-u) * 3);
+    border-left-width: 0;
+  }
+  .mp-col.is-strip .mp-scroll {
+    flex-direction: row;
+    height: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+  .mp-col.is-strip .mp-card {
+    width: min(65%, calc(var(--ss-mod-u) * 190));
+    height: max(var(--ss-mod-card-h), 44px);
+  }
+  .mp-col.is-strip .mp-add {
+    width: max(calc(var(--ss-mod-u) * 60), 44px);
+    height: max(var(--ss-mod-card-h), 44px);
   }
 
   /* 提示（`ModPresetTooltip.cs:23,31-49,88-89`）：宽 250、圆角 7、`Background6`、内边距 10、子项间距 7；淡入淡出 200 ms OutQuint。 */

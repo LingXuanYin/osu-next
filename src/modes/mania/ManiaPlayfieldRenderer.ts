@@ -39,6 +39,7 @@ import { argonColumnSlot } from './argonPalette.ts'
 import { argonDarken, argonLighten, argonMultiplyTint } from './argonColour.ts'
 import { ArgonTextures, DEFAULT_ARGON_PALETTE, ManiaArgonStage, readArgonPalette, type ArgonPalette, type ArgonStageFrame, type ArgonStageReading } from './ManiaArgonStage.ts'
 import { maniaPlayfieldFit } from './playfieldFit.ts'
+import { portraitTouchColumnWidths } from './touchLayout.ts'
 import { actualTimeRangeMs, adjustScrollSpeed as adjustedScrollSpeed } from './scrollSpeed.ts'
 import { ARGON_HOLD_HIT_COLOUR_ALPHA, argonHoldHitAlpha, lightenAccent } from './argonHoldHighlight.ts'
 import { getSetting, setSetting, subscribeSetting } from '../../settings/store.ts'
@@ -294,11 +295,12 @@ function createLayout(
   direction: ScrollDirection,
   legacyStage: boolean,
   argon: boolean,
+  touchLayout = false,
 ): Layout {
   const defaultColumnWidths = (): number[] => new Array(perStageColumns).fill(LOGICAL_COLUMN_WIDTH) as number[]
   // 20j：内置外观（Argon）的列宽 60（特殊列 120）与列距（左右各 1）取 `argonStage.ts`（官方 `ManiaArgonSkinTransformer.cs:142-155`）。
   const argonGeometry = argon ? argonStageGeometry({ columns: perStageColumns, direction }) : null
-  const stage0Widths = argonGeometry
+  let stage0Widths = argonGeometry
     ? [...argonGeometry.columnWidths]
     : skinManiaConfig
       ? (sliceStageColumnWidths(skinManiaConfig.columnWidth, 0, perStageColumns) ?? defaultColumnWidths())
@@ -316,10 +318,16 @@ function createLayout(
       ? columnMarginsFromSpacing(skinManiaConfig.columnSpacing, perStageColumns)
       : columnMarginsFromSpacing([], perStageColumns)
 
-  const stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
+  let stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
   const stage1WidthLogical = stageWidthWithMargins(stage1Widths, stageMargins)
   // 内容框（`playfieldFit.ts`）：竖屏单舞台照官方用 Maximum（D397），其它情形 Minimum；两支都填满画布（48i）。
   const fit = maniaPlayfieldFit({ canvasWidth, canvasHeight, stageCount, stageWidth: stage0WidthLogical })
+  // #159：挂了触屏层的竖屏单舞台，缩放仍按上面官方那一支，列宽改成内容框宽等分，舞台铺满屏宽、与等分的触摸格对齐（`touchLayout.ts` 头注释）。
+  const touchWidths = portraitTouchColumnWidths({ touchLayout, canvasWidth, canvasHeight, stageCount, frameWidth: fit.frameWidth, margins: stageMargins })
+  if (touchWidths !== null) {
+    stage0Widths = touchWidths
+    stage0WidthLogical = stageWidthWithMargins(stage0Widths, stageMargins)
+  }
   const gameScale = fit.scale
   const gameOffsetX = fit.offsetX
   const gameOffsetY = fit.offsetY
@@ -798,6 +806,8 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
   /** 墙钟（毫秒）：列光与键位区的时钟（官方挂游戏全局时钟，不随暂停与变速）。单测用 `setWallClockSource` 换成可控的。 */
   private wallClock: () => number = () => performance.now()
   private layout: Layout
+  /** #159：游玩屏挂了触屏层（竖屏单舞台时列宽改成铺满屏宽，见 `touchLayout.ts`）。缺省关：桌面版式不变。 */
+  private touchLayout = false
 
   private readonly tapPool: TapVisual[] = []
   private readonly assignedTaps = new Map<number, TapVisual>() // object.index -> visual
@@ -1014,6 +1024,11 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     return renderer
   }
 
+  /** #159：`ModeRenderer.setTouchLayout`。下一次 `render()` 起按新值重建布局。 */
+  setTouchLayout(enabled: boolean): void {
+    this.touchLayout = enabled
+  }
+
   resize(width: number, height: number): void {
     this.rememberCanvasSize(width, height)
     this.flField?.resize(width, height)
@@ -1026,7 +1041,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     const skinConfig = split ? this.refreshLegacySource(split.effectiveTotalColumns).config : null
     if (!split) this.legacySource = BUILTIN_LEGACY_SOURCE
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig, this.scrollDirection, this.legacySource.components, this.legacySource.source === 'builtin')
+    this.layout = createLayout(width, height, split?.perStageColumns ?? 4, split?.stageCount ?? 1, skinConfig, this.scrollDirection, this.legacySource.components, this.legacySource.source === 'builtin', this.touchLayout)
   }
 
   private currentRulesetForLayout: ManiaRuleset | null = null
@@ -1068,7 +1083,7 @@ export class ManiaPlayfieldRenderer implements ModeRenderer {
     // transform 的写法，只是这里的 transform 还依赖谱面本身）。
     const skinConfig = this.refreshLegacySource(split.effectiveTotalColumns).config
     this.currentSkinConfig = skinConfig
-    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig, this.scrollDirection, this.legacySource.components, this.legacySource.source === 'builtin')
+    this.layout = createLayout(this.layoutCanvasSize.width, this.layoutCanvasSize.height, split.perStageColumns, split.stageCount, skinConfig, this.scrollDirection, this.legacySource.components, this.legacySource.source === 'builtin', this.touchLayout)
 
     const beatmap = ruleset.beatmap
     // 20b：时间跨度每帧按设置换算（官方 `DrawableManiaRuleset.updateTimeRange`，每帧 `Update()` 里算一次）：

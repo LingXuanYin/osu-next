@@ -36,12 +36,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 | 树 | 钉在 | 里面有什么 |
 | --- | --- | --- |
-| `$OW_REF_ROOT/osu` | `b11b274d`（2026-07-17），tag `pinned-b11b274d` | ruleset、难度计算、计分、HP、皮肤、UI，绝大多数移植对象 |
+| `$OW_REF_ROOT/osu` | `2026.1117.0-lazer`（`078f5a22`，当前难度/解析/oracle 对齐基线）；另保留历史 tag `pinned-b11b274d`（2026-07-17） | ruleset、难度计算、计分、HP、皮肤、UI，绝大多数移植对象 |
 | `$OW_REF_ROOT/osu-framework` | `2026.629.0`（= `osu.Game.csproj` 锁的版本），tag `pinned-framework-2026.629.0` | `PathApproximator`（贝塞尔细分 / Catmull / 圆弧拟合）、`Easing`、绘制基建 |
 
-`osu` 树另有 tag `fetched-fc819e0`（晚 5 天，功能面差 26 文件，四模式 golden 难度值逐字节相同）。
+`osu` 树另有历史 tag `fetched-fc819e0`。
 
-**参照树是 detached HEAD，多个 agent 同时在读**：不跑 `git checkout` / `switch` / `reset` / `stash`，它们会把树从其余 agent 脚下抽走。看文件用 `git show pinned-b11b274d:<path>`，找文件用 `git ls-files | grep`，比较用不移动 HEAD 的 `git diff pinned-b11b274d fetched-fc819e0 -- <path>`。
+**参照树是 detached HEAD，多个 agent 同时在读**：不跑 `git checkout` / `switch` / `reset` / `stash`，它们会把树从其余 agent 脚下抽走。看文件用 `git show 2026.1117.0-lazer:<path>`（或 `pinned-b11b274d:<path>`），找文件用 `git ls-files | grep`，比较用不移动 HEAD 的 `git diff pinned-b11b274d 2026.1117.0-lazer -- <path>`。
 
 ## 素材版权边界（硬约束）
 

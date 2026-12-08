@@ -16,6 +16,11 @@ export const SongSelectStrings = {
   unknown: msg('songSelect.page.unknown', 'Unknown'), // 官方 `SongSelectStrings.StatusUnknown`
   back: msg('songSelect.page.back', 'Back'), // 官方 `CommonStrings.Back`
   close: msg('songSelect.page.close', 'Close'),
+  // #192：手机版式的筛选钮与筛选抽屉、竖屏页脚的「开始游玩」钮、Mods 钮上的数量角标。
+  filterToggle: msg('songSelect.page.filter_toggle', 'Filter'),
+  filterSheetTitle: msg('songSelect.page.filter_sheet_title', 'Sort & filter'),
+  footerPlay: msg('songSelect.page.footer_play', 'Play'),
+  modsCountAria: msg('songSelect.page.mods_count_aria', '{count} mods selected'),
 
   // ---- 排序 / 分组下拉（官方 `SortMode` / `GroupMode` 的 `LocalisableDescription`：`SongSelectStrings.Title` 等）----
   sortAria: msg('songSelect.filter.sort_aria', 'Sort'), // 官方 `SongSelectStrings.Sort`
@@ -73,7 +78,7 @@ export const SongSelectStrings = {
   matchesOne: msg('songSelect.filter.matches_one', '{count} match'), // 官方 `SongSelectStrings.MatchesCount`：`{0:#,0} match|{0:#,0} matches`
   matchesMany: msg('songSelect.filter.matches_many', '{count} matches'),
   // 「仅看这一集」提示条：集合名（粗体）夹在前后两段文字之间；两段文字自带与集合名之间的空格（zh / en 有，日文、韩文没有）。官方 `SongSelectStrings.TemporarilyShowingAllBeatmapsIn`。
-  scopeBannerPrefix: msg('songSelect.filter.scope_banner_prefix', 'Temporarily showing all beatmaps in '),
+  scopeBannerPrefix: msg('songSelect.filter.scope_banner_prefix', 'Temporarily showing all difficulties in '),
   scopeBannerSuffix: msg('songSelect.filter.scope_banner_suffix', ''),
 
   // ---- 星级范围滑块（`StarRangeSlider.svelte`、`songSelectStarRange.ts`；官方 `SongSelectStrings.Stars`、`NoLimit`）----
@@ -89,6 +94,10 @@ export const SongSelectStrings = {
   listLoading: msg('songSelect.list.loading', 'Loading beatmap list'),
   emptyLibrary: msg('songSelect.list.empty_library', 'No beatmaps imported yet.'),
   emptyLibraryHint: msg('songSelect.list.empty_library_hint', 'In the footer, open “{options}” and choose “{importOsz}” to pick beatmaps.'),
+  // #192：手机版式空库时的首选出路（在线找谱、漫游），导入 .osz 退为次要。
+  emptyLibraryHintPhone: msg('songSelect.list.empty_library_hint_phone', 'Find beatmaps online or head to Roam. You can also import .osz files.'),
+  emptyLibraryBrowse: msg('songSelect.list.empty_library_browse', 'Browse online beatmaps'),
+  emptyLibraryRoam: msg('songSelect.list.empty_library_roam', 'Open Roam'),
   noResults: msg('songSelect.list.no_results', 'No beatmaps match your filter criteria!'), // 官方 `SongSelectStrings.NoMatchingBeatmapsDescription`
   // 120 / B-09：无结果占位（官方 `NoResultsPlaceholder.cs`）。标题 = `SongSelectStrings.NoMatchingBeatmaps`；两条建议照 `:153-182` 的英文原句，`{link}` 是句中可点的那个词。
   noResultsTitle: msg('songSelect.list.no_results_title', 'No matching beatmaps'),

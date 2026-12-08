@@ -22,6 +22,9 @@ import { parkPointerOffLoaderColumn } from './helpers/loaderPointer'
 import { buildOsz22h4 } from './helpers/visibility22h4-fixtures'
 import { decodePng } from './helpers/pngTools'
 import { HEATMAP_GRID_SIZE, isHeatmapCellInHitZone } from '../src/screens/resultsHeatmap.ts'
+import { buildSolidColorPng } from './helpers/pngTools'
+import { importSkinViaSettings } from './helpers/skinImport'
+import { selectOption } from './helpers/dropdown'
 
 interface CircleFixture {
   x: number
@@ -1342,6 +1345,276 @@ test.describe('13rk-results-keyboard', () => {
     await page.keyboard.press('Control+Backquote')
     await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 5000 })
     await expect(page.getByTestId('start-difficulty').first()).toBeVisible()
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('198-legacy-results', () => {
+  // #198 档 2：导入的旧版皮肤在「对齐 stable」（缺省）时换用旧皮肤的结算页（官方 tag 2026.1117.0-lazer 的 `Screens/RankingV2/Legacy/*`，
+  // 摆放照 `LegacySkin.cs:478-566`）；切到「对齐 lazer」立即回到本仓的结算页。合成皮肤：纯色占位图（不是任何真实皮肤），
+  // skin.ini 的 Version 2.5（新版式），带面板、重试 / 回放钮、自动打出来的 X 评级大图与分数字体。
+
+  const NOTE_TIMES_MS = [3000, 3400, 3800, 4200] as const
+
+  function legacyMapOsz(): Buffer {
+    const text = [
+      'osu file format v14',
+      '',
+      '[General]',
+      'AudioFilename: audio.wav',
+      'Mode: 0',
+      'StackLeniency: 0',
+      '',
+      '[Metadata]',
+      'Title:198 legacy results',
+      'TitleUnicode:198 legacy results',
+      'Artist:198',
+      'ArtistUnicode:198',
+      'Creator:198',
+      'Version:Fixture',
+      'Tags:',
+      'BeatmapID:0',
+      'BeatmapSetID:1981',
+      '',
+      '[Difficulty]',
+      'HPDrainRate:0',
+      'CircleSize:4',
+      'OverallDifficulty:5',
+      'ApproachRate:9',
+      'SliderMultiplier:1.4',
+      'SliderTickRate:1',
+      '',
+      '[TimingPoints]',
+      '0,500,4,1,0,100,1,0',
+      '',
+      '[HitObjects]',
+      ...NOTE_TIMES_MS.map((t, i) => `${i % 2 === 0 ? 120 : 392},${i % 3 === 0 ? 120 : 264},${t},1,0,0:0:0:0:`),
+      '',
+    ].join('\n')
+    return buildOsz22h4('198-legacy', text, 6000)
+  }
+
+  /** 按钮图 200 × 50、大评级图 100 × 120（都不带 @2x：显示尺寸 = 原生像素个逻辑单位）。 */
+  const BUTTON = { w: 200, h: 50 }
+  const GRADE = { w: 100, h: 120 }
+
+  /** `panel`：`ranking-panel` 的原生尺寸（缺省 420 × 360；16:9 整屏面板用 1366 × 768）。 */
+  function legacySkinOsk(panel: { w: number; h: number } = { w: 420, h: 360 }): Buffer {
+    const png = (w: number, h: number, rgba: [number, number, number, number]): Uint8Array => new Uint8Array(buildSolidColorPng(w, h, rgba))
+    const files: Record<string, Uint8Array> = {
+      'skin.ini': new TextEncoder().encode('[General]\nName: 198 legacy results fixture\nAuthor: suwebo tests\nVersion: 2.5\n'),
+      'ranking-panel.png': png(panel.w, panel.h, [20, 30, 60, 220]),
+      'ranking-retry.png': png(BUTTON.w, BUTTON.h, [200, 40, 40, 255]),
+      'ranking-replay.png': png(BUTTON.w, BUTTON.h, [40, 160, 60, 255]),
+      'ranking-X.png': png(GRADE.w, GRADE.h, [230, 190, 40, 255]),
+      'hit300.png': png(64, 64, [80, 160, 255, 255]),
+    }
+    for (const ch of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'x', 'percent', 'dot']) files[`score-${ch}.png`] = png(20, 30, [255, 255, 255, 255])
+    return Buffer.from(zipSync(files))
+  }
+
+  async function legacySkinAutoplayToResults(page: Page, osk: Buffer = legacySkinOsk()): Promise<void> {
+    await installTrackTimeCapture(page)
+    await gotoSongSelect(page)
+    await importSkinViaSettings(page, osk, '198-legacy.osk')
+    await page.getByTestId('osz-file-input').setInputFiles({ name: '198-legacy.osz', mimeType: 'application/octet-stream', buffer: legacyMapOsz() })
+    await expect(page.getByTestId('start-difficulty').first()).toBeVisible({ timeout: 20_000 })
+    // 关设置页后焦点留在工具栏按钮上，Ctrl+Enter 会被它吃掉（同 `36-replay-mod-display.spec.ts` 的 `startAutoplay170`）。
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Control+Enter')
+    await parkPointerOffLoaderColumn(page)
+    await expect(page.getByTestId('results')).toBeVisible({ timeout: 120_000 })
+  }
+
+  /** 等结算页的入场缩放走完：舞台的视觉矩形与它的布局尺寸一致（变换中的矩形会把单位、按钮位置读偏）。 */
+  async function settleLegacyStage(page: Page): Promise<void> {
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const el = document.querySelector('[data-testid="results-legacy"]') as HTMLElement | null
+          if (!el) return false
+          // 布局尺寸读计算样式（带小数、不受祖先变换影响；`offsetWidth` 是取整的）。
+          const r = el.getBoundingClientRect()
+          const cs = getComputedStyle(el)
+          return Math.abs(r.width - parseFloat(cs.width)) < 0.05 && Math.abs(r.height - parseFloat(cs.height)) < 0.05
+        }),
+      )
+      .toBe(true)
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+  }
+
+  /** 旧皮肤结算页上的几何（同一次 evaluate 读）：区域、单位、重试 / 回放钮与大评级图的矩形。 */
+  async function legacyGeometry(page: Page) {
+    return page.evaluate(() => {
+      const rect = (testid: string) => {
+        const el = document.querySelector(`[data-testid="${testid}"]`)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+      }
+      const root = document.querySelector('[data-testid="results-legacy"]') as HTMLElement
+      const area = root.getBoundingClientRect()
+      const gradeImg = document.querySelector('[data-testid="results-legacy-grade"] img')
+      const g = gradeImg?.getBoundingClientRect()
+      return {
+        area: { left: area.left, right: area.right, top: area.top, bottom: area.bottom, width: area.width, height: area.height },
+        // 单位 = min(舞台宽 / 1024, 视口高 / 768)：舞台从工具栏下沿铺到屏底，下缘就是视口高（同暂停层）。
+        lu: Math.min(area.width / 1024, area.bottom / 768),
+        footerHeight: document.querySelector('[data-testid="results-bottom-bar"]')?.getBoundingClientRect().height ?? null,
+        retry: rect('results-legacy-retry'),
+        replay: rect('results-legacy-replay'),
+        grade: g ? { cx: (g.left + g.right) / 2, cy: (g.top + g.bottom) / 2, width: g.width, height: g.height } : null,
+        gradeSource: document.querySelector('[data-testid="results-legacy-grade"]')?.getAttribute('data-source') ?? null,
+        gradeTexture: document.querySelector('[data-testid="results-legacy-grade"]')?.getAttribute('data-rank') ?? null,
+        scoreFont: document.querySelector('[data-testid="results-legacy-score"]')?.getAttribute('data-font') ?? null,
+        scoreLabel: document.querySelector('[data-testid="results-legacy-score"]')?.getAttribute('aria-label') ?? null,
+        nativeRetry: document.querySelectorAll('[data-testid="results-retry"]').length,
+        nativeReplay: document.querySelectorAll('[data-testid="results-replay"]').length,
+        nativeBody: document.querySelectorAll('[data-testid="results-scroll"]').length,
+        back: rect('results-back'),
+      }
+    })
+  }
+
+  /** 页头几行、面板右缘与重试 / 回放钮的命中（同一时刻，一次 evaluate）。 */
+  async function legacyChrome(page: Page) {
+    return page.evaluate(() => {
+      const root = document.querySelector('[data-testid="results-legacy"]') as HTMLElement
+      const lines = Array.from(root.querySelectorAll('p')).map((p) => {
+        const r = p.getBoundingClientRect()
+        // 行盒（`p`）与文字本身的矩形：行盒判相交，文字的左缘判离屏幕左边多远。
+        const range = document.createRange()
+        range.selectNodeContents(p)
+        const t = range.getBoundingClientRect()
+        return { text: p.textContent ?? '', box: { left: r.left, top: r.top, bottom: r.bottom }, ink: { left: t.left, top: t.top, bottom: t.bottom } }
+      })
+      const panel = document.querySelector('[data-testid="results-legacy-panel"]')?.getBoundingClientRect() ?? null
+      const hit = (testid: string) => {
+        const el = document.querySelector(`[data-testid="${testid}"]`)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+        return { self: at !== null && el.contains(at), hitTestid: at?.closest('[data-testid]')?.getAttribute('data-testid') ?? null }
+      }
+      return {
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        lines,
+        panelRight: panel ? panel.right : null,
+        retry: hit('results-legacy-retry'),
+        replay: hit('results-legacy-replay'),
+      }
+    })
+  }
+
+  function expectHeaderLinesApart(chrome: Awaited<ReturnType<typeof legacyChrome>>, label: string): void {
+    expect(chrome.lines.length, `${label}：页头至少有「艺术家 - 标题」和「谱师」两行`).toBeGreaterThanOrEqual(2)
+    for (const line of chrome.lines) expect.soft(line.ink.left, `${label}：「${line.text}」离左缘至少 8 px`).toBeGreaterThanOrEqual(8)
+    // 行盒两两不相交（相邻的不交，排序后其余的更不交）。
+    const sorted = [...chrome.lines].sort((a, b) => a.box.top - b.box.top)
+    for (let i = 1; i < sorted.length; i++) {
+      expect.soft(sorted[i]!.box.top, `${label}：「${sorted[i]!.text}」的行不压在「${sorted[i - 1]!.text}」上`).toBeGreaterThanOrEqual(sorted[i - 1]!.box.bottom - 0.5)
+    }
+  }
+
+  test('页头几行不互相压、离左缘留边；16:9 整屏面板铺到右缘；重试 / 回放钮中心点得到的是它自己', async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await legacySkinAutoplayToResults(page, legacySkinOsk({ w: 1366, h: 768 }))
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+
+    await settleLegacyStage(page)
+    const wide = await legacyChrome(page)
+    test.info().annotations.push({ type: '1280x720', description: JSON.stringify(wide) })
+    expectHeaderLinesApart(wide, '1280×720')
+    expect(wide.panelRight, '面板在').not.toBeNull()
+    expect.soft(wide.viewport.width - wide.panelRight!, '16:9 面板的右缘到视口右缘不超过 1 px').toBeLessThanOrEqual(1)
+    expect.soft(wide.retry?.self, `重试钮中心点命中它自己（实际 ${wide.retry?.hitTestid}）`).toBe(true)
+    expect.soft(wide.replay?.self, `回放钮中心点命中它自己（实际 ${wide.replay?.hitTestid}）`).toBe(true)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(async () => (await legacyChrome(page)).viewport.width).toBe(390)
+    await settleLegacyStage(page)
+    const tall = await legacyChrome(page)
+    test.info().annotations.push({ type: '390x844', description: JSON.stringify(tall) })
+    expectHeaderLinesApart(tall, '390×844')
+    expect.soft(tall.retry?.self, `竖屏：重试钮中心点命中它自己（实际 ${tall.retry?.hitTestid}）`).toBe(true)
+    expect.soft(tall.replay?.self, `竖屏：回放钮中心点命中它自己（实际 ${tall.replay?.hitTestid}）`).toBe(true)
+    expect(errors).toEqual([])
+  })
+
+  test('对齐 stable：导入皮肤的结算页换成旧皮肤版式，按钮与大评级照官方坐标摆，按钮按下去走 menuhit 并重开一局', { tag: '@core' }, async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await legacySkinAutoplayToResults(page)
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+
+    await settleLegacyStage(page)
+    const geo = await legacyGeometry(page)
+    expect(geo.nativeBody, '本仓结算页的内容区不在').toBe(0)
+    expect(geo.nativeRetry + geo.nativeReplay, '皮肤带了重试、回放钮，底栏的本仓按钮让出来').toBe(0)
+    expect(geo.back, '返回钮还在').not.toBeNull()
+    expect(geo.gradeSource).toBe('skin')
+    expect(geo.gradeTexture).toBe('ranking-X')
+    expect(geo.scoreFont, '总分用皮肤的分数字体').toBe('skin')
+    expect(geo.scoreLabel).toMatch(/^\d{7,}$/)
+
+    // 重试 / 回放：锚右上、右中原点，y = 360 × 1.6 / 420 × 1.6（`LegacySkin.cs:553-561`）；尺寸 = 图的原生像素个逻辑单位。
+    // 舞台铺到屏底、底栏浮在上面：回放钮下缘按官方坐标落进底栏时，两个钮一起往上让，让到底栏上方 4 px（桌面无触屏命中区）。
+    const { lu, area } = geo
+    expect(geo.footerHeight, '底栏在').not.toBeNull()
+    // 底栏高在产品里是取整的 `offsetHeight`，再留 4 px 缝。
+    const lift = Math.max(0, (672 + BUTTON.h / 2) * lu - (area.height - Math.round(geo.footerHeight!) - 4))
+    for (const [name, box, y] of [['retry', geo.retry, 576], ['replay', geo.replay, 672]] as const) {
+      expect(box, `${name} 钮`).not.toBeNull()
+      expect(Math.abs(box!.right - area.right), `${name} 钮贴右缘`).toBeLessThan(1)
+      expect(Math.abs((box!.top + box!.bottom) / 2 - (area.top + y * lu - lift)), `${name} 钮的中线（上让 ${lift.toFixed(1)} px）`).toBeLessThan(1)
+      expect(box!.bottom, `${name} 钮不进底栏`).toBeLessThanOrEqual(area.top + area.height - geo.footerHeight! + 0.5)
+      expect(Math.abs(box!.height - BUTTON.h * lu), `${name} 钮高`).toBeLessThan(1)
+      expect(Math.abs(box!.width - BUTTON.w * lu), `${name} 钮宽`).toBeLessThan(1)
+    }
+    // 大评级：锚右上、中心原点，(-120, 200) × 1.6（新版式，`:541-544`）。
+    expect(geo.grade).not.toBeNull()
+    expect(Math.abs(geo.grade!.cx - (area.right - 192 * lu))).toBeLessThan(1)
+    expect(Math.abs(geo.grade!.cy - (area.top + 320 * lu))).toBeLessThan(1)
+    expect(Math.abs(geo.grade!.height - GRADE.h * lu)).toBeLessThan(1)
+
+    // 按下重试：放界面音效通道的「确认」（对齐 stable 时映射到皮肤的 menuhit），并照本仓的重试重开一局。
+    await page.evaluate(() => (window as unknown as { __owUiSoundsClear: () => void }).__owUiSoundsClear())
+    await page.getByTestId('results-legacy-retry').click()
+    const events = await page.evaluate(() => (window as unknown as { __owUiSounds: () => { events: { kind: string; sample: string; tag: string }[] } }).__owUiSounds().events)
+    expect(events.some((e) => e.kind === 'play' && e.sample === 'confirmSelection' && e.tag === 'results-legacy-retry')).toBe(true)
+    await expect(page.getByTestId('results')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('playfield-stage')).toBeVisible({ timeout: 20_000 })
+    expect(errors).toEqual([])
+  })
+
+  test('结算页上把设置切到「对齐 lazer」立即回到本仓的结算页，再切回 stable 又换回旧皮肤版式', async ({ page }) => {
+    test.setTimeout(300_000)
+    const errors = collectPageErrors(page)
+    await legacySkinAutoplayToResults(page)
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+
+    const setFidelity = async (value: 'lazer' | 'stable'): Promise<void> => {
+      await page.getByTestId('toolbar-settings').click()
+      await expect(page.getByTestId('settings-screen')).toBeVisible()
+      await selectOption(page.getByTestId('settings-skin-legacy-fidelity'), value)
+      const close = page.getByTestId('settings-close')
+      if (await close.count()) await close.click()
+      else await page.keyboard.press('Escape')
+      await expect(page.getByTestId('settings-screen')).toBeHidden()
+    }
+
+    await setFidelity('lazer')
+    await expect(page.getByTestId('results-legacy')).toHaveCount(0)
+    await expect(page.getByTestId('results-scroll')).toBeVisible()
+    await expect(page.getByTestId('results-retry')).toBeVisible()
+    await expect(page.getByTestId('results-replay')).toBeVisible()
+    await expect(page.getByTestId('results-rank')).toBeVisible()
+
+    await setFidelity('stable')
+    await expect(page.getByTestId('results-legacy')).toHaveAttribute('data-ready', 'true', { timeout: 10_000 })
+    await expect(page.getByTestId('results-retry')).toHaveCount(0)
+    await expect(page.getByTestId('results-legacy-replay')).toBeVisible()
     expect(errors).toEqual([])
   })
 })

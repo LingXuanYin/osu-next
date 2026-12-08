@@ -267,9 +267,15 @@ export function createImportFlow(deps: ImportFlowDeps): ImportFlow {
         : onlyOne
           ? t(StorageStrings.skinImportedOne, { name: first.displayName })
           : t(StorageStrings.skinImportedMany, { count: n })
-      const hint = onlyOne ? t(StorageStrings.skinClickToUse) : t(StorageStrings.skinClickToUseNamed, { name: first.name })
-      // 点通知才切（批中途才进了游玩的话，画面套用由 `setSkinApplyDeferred` 挂到离开游玩）。
-      completeProgress(notificationId, `${text}${hint}`, { onActivate: () => deps.skins.presentSkin(first.id) })
+      // #170：只拖了一个皮肤、导入成功时直接切到它，通知写明已在用（有意偏离官方：官方导入完只进库，点完成通知才切，`RealmArchiveModelImporter.cs:183-190`、
+      // `OsuGame.cs:1076`）；换回去仍是设置页「当前皮肤」下拉一步。一次拖多个照官方：点通知才切到成功导入的第一个。
+      // 批中途才进了游玩的话，画面套用由 `setSkinApplyDeferred` 挂到离开游玩。
+      if (onlyOne) {
+        deps.skins.presentSkin(first.id)
+        completeProgress(notificationId, `${text}${t(StorageStrings.skinNowUsing)}`)
+        return
+      }
+      completeProgress(notificationId, `${text}${t(StorageStrings.skinClickToUseNamed, { name: first.name })}`, { onActivate: () => deps.skins.presentSkin(first.id) })
     })
   }
 

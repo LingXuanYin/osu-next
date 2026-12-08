@@ -4,7 +4,7 @@
   //
   // 版式（自上而下）：工具栏下一行状态条（左「漫游」+ 副标题，右「本趟 X 首 · 平均」|「下一首」）；当前卡的封面铺满全屏，左 0→48% 一层石墨压暗（唯一的渐变，只为字可读）；
   // 左下一组编辑式信息（推荐理由 + 试听、大标题、艺术家 · 谱师 · 年份 / 状态、星级 + 难度名 + 时长 / BPM、镜像真给了的数值、试听进度线、开始游玩 / 换一首）；
-  // 页脚照选歌页的页脚语法（`SongSelect.svelte` 的 `.ss-footer`）：左「返回」，三个石墨按钮（Mods / 漫游调谐 / 巡航记录，各一条 3px 色条），右下共享 logo（点击 = 开始游玩）。
+  // 页脚是与选歌页共用的底栏（`../footer/ScreenFooter.svelte`，官方 `ScreenFooter`，#199）：左「返回」，按钮流里三个石墨按钮（Mods / 漫游调谐 / 巡航记录，各一条 3px 色条），右下共享 logo（点击 = 开始游玩）。
   // 调谐（T）、巡航记录（H）、Mods 是右侧 360 单位的抽屉，停在页脚之上；抽屉开着时左侧照样看得到时长、BPM 与试听进度。
   //
   // 开始游玩：库里没有就先下载（来源 `roam`，按钮里显示进度），导入完由引擎的 `present` 交给 `App.svelte` 的 `startRoamPlay` 直接进过渡屏（不经选歌页），用当前选中的 mods。
@@ -12,8 +12,8 @@
   // 漫游电台（#87 PR ②）：在播的卡经工具栏的点唱机放完整首（标题、艺术家、完整进度都在点唱机上），放完按「听过」换下一张；还没下好时官方试听顶着（循环），
   // 这一行显示「缓冲中 x%」。暂停、拖动、下一首与点唱机浮层是同一个点唱机。控制器在 `src/roam/radio.ts`，这里只读状态、转发操作。
 
-  import { onMount, untrack } from 'svelte'
-  import ScreenBackButton from '../../shell/ScreenBackButton.svelte'
+  import { onMount, setContext, untrack } from 'svelte'
+  import ScreenFooter from '../footer/ScreenFooter.svelte'
   import { t, metadataText } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { osuAccount } from '../../online/appAccount.ts'
@@ -28,13 +28,21 @@
   import { starColour, starTextBand, starTextCss } from '../songSelectStarColour.ts'
   import { formatAccuracy } from '../../scoring/formatUtils.ts'
   import { SvelteSet } from 'svelte/reactivity'
-  import { ADAPTERS, nextCoverUrl } from '../../mirror/adapters.ts'
+  import { ADAPTERS } from '../../mirror/adapters.ts'
+  import { getArchiveFile } from '../../beatmap/osz.ts'
+  import { guessImageMime } from '../../engine/backdrop/imageTexture.ts'
+  import { library } from '../../storage/library.ts'
+  import { loadArchiveUncached } from '../jukeboxTrack.ts'
   import { currentDownloadMirrorSetting, currentLocalSetIds, downloads, previews, relayStateOf, storedBrowseMirrorSetting, subscribeLocalSetIds } from '../../mirror/appMirror.ts'
   import type { DownloadView } from '../../mirror/downloadManager.ts'
   import { effectiveBrowseSetting } from '../../mirror/policy.ts'
   import type { BrowseSetting, ListingStatus } from '../../mirror/types.ts'
   import { activeModsStore } from '../../mods/activeMods.ts'
   import { globalRuleset } from '../../modes/globalRuleset.ts'
+  // #160 S3：工具栏选了街机模式时，漫游台的「开始游玩」用它开局；状态条、Mods 抽屉、调谐抽屉跟着它（同选歌页的街机行为）。
+  import { playMode } from '../../arcade/shell/playModeStore.ts'
+  import { roamChannelLabel, roamRadioAutoOffered } from '../../arcade/shell/roamArcade.ts'
+  import { isArcadeMode } from '../../modes/playMode.ts'
   import { SETTINGS_SCHEMA } from '../../settings/schema.ts'
   import { getSetting, setSetting } from '../../settings/store.ts'
   import { OSUROAM_REPO_URL } from '../../settings/projectLinks.ts'
@@ -62,6 +70,8 @@
   import type { RulesetId } from '../../beatmap/types.ts'
   import { DEFAULT_ROAM_FILTERS, sanitizeRoamFilters, type RoamCard, type RoamFilters } from '../../roam/types.ts'
   import RoamTuningDrawer from './RoamTuningDrawer.svelte'
+  import { classifyRoamGesture } from './roamGesture.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
   import RoamHistoryDrawer from './RoamHistoryDrawer.svelte'
   import RoamModsDrawer from './RoamModsDrawer.svelte'
   import {
@@ -72,13 +82,30 @@
     modePatch,
     roamSaveStateOf,
     stageCardsOf,
+    localBackgroundPick,
+    stageCoverCandidates,
     stageCoverUrl,
+    stageStatusKey,
     starRowOf,
     tripLogOf,
     tripSummaryOf,
     tuningSummaryOf,
+    ROAM_HOST_VARS,
     type MetricKey,
   } from './roamStageModel.ts'
+  import {
+    INITIAL_STAGE_COVER,
+    coverExhausted,
+    isCurrentFull,
+    stageCoverBase,
+    stageCoverBaseFailed,
+    stageCoverDecoded,
+    stageCoverRevealed,
+    stageCoverView,
+    syncStageCover,
+    type StageCoverInputs,
+    type StageCoverState,
+  } from './roamCover.ts'
 
   interface Props {
     onBack: () => void
@@ -92,6 +119,8 @@
   let viewportH = $state(typeof window === 'undefined' ? 720 : window.innerHeight)
   const metrics = $derived(songSelectMetrics(viewportW, viewportH))
   const cssVars = $derived(songSelectCssVars(metrics))
+  // #192 U2：竖屏的底部抽屉挂在 body 下，继承不到根节点上的这串变量，经 context 交给它（`RoamDrawer.svelte`）。
+  setContext(ROAM_HOST_VARS, () => cssVars)
 
   // ---- 会话 ------------------------------------------------------------------------------------------------------------------
   let cards = $state<readonly RoamCard[]>([])
@@ -421,8 +450,12 @@
   type Drawer = 'tuning' | 'history' | 'mods'
   let drawer = $state<Drawer | null>(null)
   let history = $state<readonly RoamHistoryEntry[]>([])
+  /** #192 U2：竖屏底部抽屉里画的是哪一个：关上（`drawer` 变 null）之后仍是刚才那个，收起动画才走得完；下次打开别的再换。 */
+  let sheetDrawer = $state<Drawer | null>(null)
+  const shownDrawer = $derived($phoneLayout === 'portrait' ? (drawer ?? sheetDrawer) : drawer)
   function toggleDrawer(d: Drawer): void {
     drawer = drawer === d ? null : d
+    if (drawer !== null) sheetDrawer = drawer
     uiSounds.play({ sample: drawer === null ? 'overlayPopOut' : 'overlayPopIn', tag: `roam-${d}` })
     if (drawer === 'history') void loadHistory()
   }
@@ -459,7 +492,8 @@
     }
     return t(RoamStrings.stageNotice, { mirrors: labels((m) => uses(browse, m) || uses(currentDownloadMirrorSetting(), m)) })
   })
-  const STATUS_TEXT: Record<ListingStatus, () => string> = {
+  const STATUS_TEXT: Record<ListingStatus | 'local', () => string> = {
+    local: () => t(RoamStrings.stageLocalStatus),
     ranked: () => t(ListingStrings.statusRanked),
     approved: () => t(ListingStrings.statusRanked),
     qualified: () => t(ListingStrings.statusQualified),
@@ -504,13 +538,90 @@
   const showFailed = $derived(card === null && !filling && lastWater === 'failed')
   const listState = $derived(card !== null ? 'card' : showFailed ? 'failed' : showEmpty ? 'empty' : 'loading')
 
-  // ---- 封面：换卡时淡入；加载失败就只剩石墨底 ------------------------------------------------------------------------------
-  // #122：官方封面失败换回退地址一次（`nextCoverUrl`），再失败只剩石墨底。地址里有集合号，换卡不用清。
+  // ---- 封面：模糊的小图先铺，大图加载解码完淡入（#199）；全失败停在小图上 ------------------------------------------------------------------------------
+  // #170：回退链在 `roamStageModel.ts` 的 `stageCoverCandidates`（本地背景 → fullsize → cover@2x → #122 的镜像背景图），每个地址失败一次就记下、不再试。
+  // 地址里有集合号（本地图是这张卡专属的 blob 地址），换卡不用清。
   const failedCovers = new SvelteSet<string>()
-  const coverUrl = $derived(card === null ? null : nextCoverUrl({ setId: card.set.setId, coverUrl: stageCoverUrl(card.set.coverUrl) }, failedCovers))
+  /** 当前卡的本地背景：`pending` 时还在库里取（这时不发网络请求，免得库里明明有图还先去拉官方）；`null` = 库里没有这一集或集里没有背景。 */
+  let localCover = $state<{ readonly setId: number; readonly url: string | null } | 'pending' | null>(null)
+  $effect(() => {
+    const current = card
+    const inLibrary = current !== null && localIds.has(current.set.setId)
+    if (current === null || !inLibrary) {
+      localCover = null
+      return
+    }
+    let cancelled = false
+    let objectUrl: string | null = null
+    localCover = 'pending'
+    void loadLocalBackground(current.set.setId, current.diff.beatmapId).then((blob) => {
+      if (cancelled) return
+      objectUrl = blob === null ? null : URL.createObjectURL(blob)
+      localCover = { setId: current.set.setId, url: objectUrl }
+    })
+    return () => {
+      cancelled = true
+      if (objectUrl !== null) URL.revokeObjectURL(objectUrl)
+    }
+  })
+  async function loadLocalBackground(onlineSetId: number, beatmapId: number): Promise<Blob | null> {
+    try {
+      const pick = localBackgroundPick(await library.meta.values(), onlineSetId, beatmapId)
+      if (pick === null) return null
+      const archive = await loadArchiveUncached(pick.librarySetId, [pick.file])
+      const bytes = archive ? getArchiveFile(archive, pick.file) : undefined
+      return bytes ? new Blob([bytes as BlobPart], { type: guessImageMime(pick.file) }) : null
+    } catch (error) {
+      // 取不到本地图不是故障可见的地方：照常走网络回退链（官方封面），只留一条日志。
+      console.error('[roam] loading the local stage background failed', error)
+      return null
+    }
+  }
+  /** 这张卡自己的本地背景：`pending` 还在取，`null` 没有，字符串是 blob 地址。 */
+  const localForCard = $derived(card === null || localCover === null ? null : localCover === 'pending' ? 'pending' : localCover.setId === card.set.setId ? localCover.url : null)
+  const coverUrl = $derived(
+    card === null || localForCard === 'pending' ? null : stageCoverUrl(card.set, localForCard, failedCovers),
+  )
+
+  // #199 渐进加载（`roamCover.ts`）：先铺模糊的小图（卡片封面 `covers/card.jpg`），大图透明地挂着加载，`load` 与 `decode()` 都完成才淡入；
+  // 换卡、换回退地址时 `token` 加一，旧一轮的加载结果对不上就丢掉。回退链走到头时停在小图上，记一条错误。
+  let cover = $state<StageCoverState>(INITIAL_STAGE_COVER)
+  const coverView = $derived(stageCoverView(cover))
+  $effect(() => {
+    const c = card
+    const next: StageCoverInputs = {
+      key: c === null ? null : `${c.set.setId}:${c.diff.beatmapId}`,
+      base: c === null ? null : stageCoverBase(c.set, localForCard),
+      full: coverUrl,
+      localPending: localForCard === 'pending',
+    }
+    untrack(() => {
+      const synced = syncStageCover(cover, next)
+      if (synced === cover) return
+      // 本地曲库来的卡没有本地背景时链本来就是空的（#199，没有封面的兜底），不算失败。
+      if (coverExhausted(cover, synced) && c !== null && stageCoverCandidates(c.set, localForCard === 'pending' ? null : localForCard).length > 0) console.error('[roam] every stage cover failed to load; staying on the blurred card cover', { setId: c?.set.setId, tried: [...failedCovers].filter((u) => u.includes(`/${c?.set.setId}`)) })
+      cover = synced
+    })
+  })
+  /** 大图元素与它发起时的那一轮（`data-token`）、地址。 */
+  function fullCoverOf(e: Event): { img: HTMLImageElement; token: number; url: string } {
+    const img = e.currentTarget as HTMLImageElement
+    return { img, token: Number(img.dataset['token']), url: img.getAttribute('src') ?? '' }
+  }
+  function onFullCoverLoad(e: Event): void {
+    const f = fullCoverOf(e)
+    void f.img.decode().then(
+      () => (cover = stageCoverDecoded(cover, f.token, f.url)),
+      // 解码失败与加载失败一样：回退链换下一个地址（`load` 之后解码失败少见，图本身坏了）。
+      () => onFullCoverError(f),
+    )
+  }
+  function onFullCoverError(f: { token: number; url: string }): void {
+    if (isCurrentFull(cover, f.token, f.url)) failedCovers.add(f.url)
+  }
 
   /** 台的根元素（→ 换卡时放掉台上按钮的焦点）。 */
-  let stageEl: HTMLElement | null = null
+  let stageEl = $state<HTMLElement | null>(null)
 
   // ---- 键盘：Enter 开始、→ 换一首、T 调谐、H 巡航记录、Esc 先关抽屉再返回 ---------------------------------------------------------
   function handleKeydown(e: KeyboardEvent): void {
@@ -554,9 +665,65 @@
     }
   }
 
-  // ---- 共享 logo：右下角的占位（同选歌页：页脚右下的 facade，缩到 0.4），点击 = 开始游玩 ----------------------------------------
-  let logoFacadeEl: HTMLDivElement | null = null
+  // ---- #159 触屏手势：滑动换歌、点按开局（判定在 `roamGesture.ts`，语义见那里的头注释）---------------------------------------
+  // 只认手指与笔（`pointerType` 为 touch / pen），鼠标照旧，桌面行为不变。按在按钮、链接、进度条、页脚、状态条、抽屉上的不算（它们有自己的点击与拖动）；
+  // 抽屉开着、全局浮层开着、台上没有卡时都不收。第二根手指按下就作废这一次（双指不是滑动）。
+  // 台的根节点 `touch-action: none`：浏览器不拿这一划去平移、下拉刷新或缩放（台本身不滚动；抽屉里的滚动列表是滚动容器，平移在它们那里照常）。
+  const GESTURE_IGNORE = 'button, a, input, select, textarea, [role="slider"], [data-roam-drawer], [data-screen-footer], .rs-strip'
+  let gesture: { id: number; x: number; y: number; t: number } | null = null
+  function onGestureDown(e: PointerEvent): void {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+    if (!e.isPrimary) {
+      gesture = null
+      return
+    }
+    gesture = null
+    if (drawer !== null || overlayOpen || card === null || !screenHotkeysEnabled()) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest(GESTURE_IGNORE)) return
+    gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }
+  }
+  function onGestureUp(e: PointerEvent): void {
+    const g = gesture
+    if (g === null || e.pointerId !== g.id) return
+    gesture = null
+    if (drawer !== null || overlayOpen || card === null) return
+    switch (classifyRoamGesture({ dx: e.clientX - g.x, dy: e.clientY - g.y, durationMs: e.timeStamp - g.t })) {
+      case 'next':
+        releaseButtonFocusWithin(stageEl)
+        void another()
+        return
+      case 'previous':
+        jukebox.prev()
+        return
+      case 'tap':
+        void start()
+        return
+    }
+  }
+  function onGestureCancel(e: PointerEvent): void {
+    if (gesture !== null && e.pointerId === gesture.id) gesture = null
+  }
+  // 监听挂在台的根节点上（台不是交互元素，手势只是触屏的快捷方式，键盘与读屏照旧用台上的按钮）。
   $effect(() => {
+    const el = stageEl
+    if (el === null) return
+    el.addEventListener('pointerdown', onGestureDown)
+    el.addEventListener('pointerup', onGestureUp)
+    el.addEventListener('pointercancel', onGestureCancel)
+    return () => {
+      el.removeEventListener('pointerdown', onGestureDown)
+      el.removeEventListener('pointerup', onGestureUp)
+      el.removeEventListener('pointercancel', onGestureCancel)
+    }
+  })
+
+  // ---- 共享 logo：右下角的占位（同选歌页：页脚右下的 facade，缩到 0.4），点击 = 开始游玩 ----------------------------------------
+  let logoFacadeEl = $state<HTMLDivElement | null>(null)
+  // #192：竖屏不认领 logo（同选歌页）：页脚右下放不下整颗，只会露出半个裁出屏的圆；开始游玩由台上的「开始游玩」钮担当。转回横屏时重新认领。
+  const logoWanted = $derived($phoneLayout !== 'portrait')
+  $effect(() => {
+    if (!logoWanted) return
     const claim = untrack(() =>
       claimSharedLogo({
         // 漫游台与选歌页同级（紧挨主菜单之上），logo 的交接按选歌页那一档走。
@@ -621,12 +788,40 @@
 
 <svelte:window bind:innerWidth={viewportW} bind:innerHeight={viewportH} onkeydown={handleKeydown} />
 
-<main class="roam-stage" bind:this={stageEl} data-testid="roam-stage" data-state={listState} data-drawer={drawer ?? 'none'} style={cssVars}>
+<main
+  class="roam-stage"
+  bind:this={stageEl}
+  data-testid="roam-stage"
+  data-state={listState}
+  data-drawer={drawer ?? 'none'}
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
+  style={cssVars}
+>
   <!-- 封面铺满全屏（封面代表这张谱面；没有、加载失败时只剩石墨底）。 -->
   <div class="rs-backdrop" aria-hidden="true">
-    {#if coverUrl !== null}
-      {#key coverUrl}
-        <img class="rs-cover" src={coverUrl} alt="" decoding="async" onerror={() => failedCovers.add(coverUrl)} data-testid="roam-cover" />
+    {#if coverView.base !== null}
+      {#key coverView.base}
+        <img class="rs-cover-base" src={coverView.base} alt="" decoding="async" onerror={(e) => (cover = stageCoverBaseFailed(cover, (e.currentTarget as HTMLImageElement).getAttribute('src') ?? ''))} data-testid="roam-cover-base" />
+      {/key}
+    {/if}
+    {#if coverView.full !== null}
+      {#key `${cover.token}|${coverView.full}`}
+        <img
+          class="rs-cover"
+          class:is-visible={coverView.fullVisible}
+          src={coverView.full}
+          alt=""
+          decoding="async"
+          data-token={cover.token}
+          onload={onFullCoverLoad}
+          onerror={(e) => onFullCoverError(fullCoverOf(e))}
+          ontransitionend={(e) => {
+            const f = fullCoverOf(e)
+            if (e.propertyName === 'opacity') cover = stageCoverRevealed(cover, f.token, f.url)
+          }}
+          data-testid="roam-cover"
+        />
       {/key}
     {/if}
     <div class="rs-dim"></div>
@@ -639,7 +834,7 @@
     <div class="rs-strip-left">
       <span class="rs-strip-bar" aria-hidden="true"></span>
       <span class="rs-strip-title">{t(RoamStrings.title)}</span>
-      <span class="rs-strip-sub">{filters.autoStars ? `${MODE_NAME[filters.mode]} · ${t(RoamStrings.stageAutoSubtitle)}` : MODE_NAME[filters.mode]}</span>
+      <span class="rs-strip-sub" class:is-arcade={isArcadeMode($playMode)} data-testid="roam-channel" data-play-mode={$playMode}>{filters.autoStars ? `${roamChannelLabel($playMode, MODE_NAME[filters.mode])} · ${t(RoamStrings.stageAutoSubtitle)}` : roamChannelLabel($playMode, MODE_NAME[filters.mode])}</span>
     </div>
     <div class="rs-strip-right">
       {#if card !== null}
@@ -683,7 +878,7 @@
             <span class="rs-artist">{artistOf(card)}</span>
             <span class="rs-dot" aria-hidden="true">·</span>
             <span>{t(RoamStrings.mappedBy, { creator: card.set.creator })}</span>
-            {#if card.set.year !== null}<span class="rs-dot" aria-hidden="true">·</span><span>{card.set.year} {STATUS_TEXT[card.set.status]()}</span>{:else}<span class="rs-dot" aria-hidden="true">·</span><span>{STATUS_TEXT[card.set.status]()}</span>{/if}
+            {#if card.set.year !== null}<span class="rs-dot" aria-hidden="true">·</span><span>{card.set.year} {STATUS_TEXT[stageStatusKey(card.set)]()}</span>{:else}<span class="rs-dot" aria-hidden="true">·</span><span>{STATUS_TEXT[stageStatusKey(card.set)]()}</span>{/if}
           </p>
           <div class="rs-primary-metrics">
             <span class="rs-star" style:background={starColour(card.diff.stars)} style:color={starText(card.diff.stars)} data-testid="roam-stars"><span class="rs-star-text">★ {formatStarRating(card.diff.stars)}</span></span>
@@ -806,10 +1001,12 @@
     (MIT)
   </p>
 
-  {#if drawer === 'tuning'}
-    <RoamTuningDrawer {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
-  {:else if drawer === 'history'}
+  <!-- #192 U2：竖屏上抽屉是底部抽屉，关上之后还挂着（`open` 为假）走完收起动画；其余版式关上就撤。 -->
+  {#if shownDrawer === 'tuning'}
+    <RoamTuningDrawer open={drawer === 'tuning'} {filters} {starRow} {notice} {officialNote} {cacheLimit} onCacheLimit={setCacheLimit} radioAutoOffered={roamRadioAutoOffered($playMode)} {autoNextAfterHuman} onAutoNextAfterHuman={setAutoNextAfterHuman} {resumeFromRadio} onResumeFromRadio={setResumeFromRadio} onChange={updateFilters} onReset={resetFilters} onClose={() => toggleDrawer('tuning')} />
+  {:else if shownDrawer === 'history'}
     <RoamHistoryDrawer
+      open={drawer === 'history'}
       entries={history}
       {localIds}
       {cacheIds}
@@ -819,14 +1016,13 @@
       onRedownload={(e) => void redownloadHistory(e)}
       onClose={() => toggleDrawer('history')}
     />
-  {:else if drawer === 'mods'}
-    <RoamModsDrawer mode={filters.mode} onClose={() => toggleDrawer('mods')} />
+  {:else if shownDrawer === 'mods'}
+    <RoamModsDrawer open={drawer === 'mods'} mode={filters.mode} playMode={$playMode} onClose={() => toggleDrawer('mods')} />
   {/if}
 
-  <!-- 页脚：选歌页的页脚语法（左返回、石墨按钮、右下 logo）。 -->
-  <footer class="rs-footer" data-testid="roam-footer">
-    <ScreenBackButton testid="roam-back" onclick={onBack} />
-    <div class="rs-footer-buttons">
+  <!-- #199 页脚：与选歌页是同一个共享底栏（`../footer/ScreenFooter.svelte`，官方 `ScreenFooter`）：左返回、按钮流里三个石墨按钮、右下 logo 占位（竖屏不放 logo）。 -->
+  <ScreenFooter backTestid="roam-back" onBack={onBack} testid="roam-footer" placement="overlay" logoTestid="roam-logo" bind:logoEl={logoFacadeEl}>
+    {#snippet buttons()}
       <button type="button" class="rs-fbtn is-mods" aria-expanded={drawer === 'mods'} data-testid="roam-footer-mods" onclick={() => toggleDrawer('mods')} use:hoverClickSounds={{ tag: 'roam-footer-mods' }}>
         <span class="rs-fbtn-face"><span class="rs-fbtn-label">Mods</span><span class="rs-fbtn-summary" class:is-mods={mods.length > 0} data-testid="roam-footer-mods-summary">{mods.length > 0 ? mods.join(' ') : t(RoamStrings.modsNone)}</span></span>
       </button>
@@ -840,9 +1036,8 @@
       <button type="button" class="rs-fbtn is-history" aria-expanded={drawer === 'history'} aria-keyshortcuts="H" data-testid="roam-footer-history" onclick={() => toggleDrawer('history')} use:hoverClickSounds={{ tag: 'roam-footer-history' }}>
         <span class="rs-fbtn-face"><span class="rs-fbtn-label">{t(RoamStrings.tripLog)}</span><span class="rs-fbtn-summary">{trip.played}</span></span>
       </button>
-    </div>
-    <div class="rs-logo-facade" bind:this={logoFacadeEl} aria-hidden="true"></div>
-  </footer>
+    {/snippet}
+  </ScreenFooter>
 </main>
 
 <style>
@@ -851,6 +1046,8 @@
     width: 100%;
     height: 100%;
     overflow: clip;
+    /* #159：触屏手势（脚本里的 `onGestureDown`）。台本身不滚动，抽屉里的列表是滚动容器、平移在那里照常。 */
+    touch-action: none;
     color: var(--text-primary);
     background: var(--surface-1);
   }
@@ -862,13 +1059,31 @@
     pointer-events: none;
   }
 
-  .rs-cover {
+  .rs-cover,
+  .rs-cover-base {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    animation: rs-cover-in 500ms var(--ease-out-quint) backwards;
+  }
+
+  /* #199 底层：卡片小图（400 × 140）拉满全屏，模糊掉放大后的像素块；放大 1.08 倍，模糊在四边带进来的透明边推到屏外。
+   * 换卡时淡入（同原先整张封面的进场），省得从石墨底硬切到一张图。 */
+  .rs-cover-base {
+    filter: blur(calc(var(--ss-u) * 18));
+    transform: scale(1.08);
+    animation: rs-cover-in 300ms var(--ease-out-quint) backwards;
+  }
+
+  /* 大图透明地挂着加载；加载并解码完（`.is-visible`）才淡入。 */
+  .rs-cover {
+    opacity: 0;
+    transition: opacity 500ms var(--ease-out-quint);
+  }
+
+  .rs-cover.is-visible {
+    opacity: 1;
   }
 
   @keyframes rs-cover-in {
@@ -943,6 +1158,14 @@
   .rs-strip-sub {
     color: var(--text-primary);
     font-weight: var(--font-weight-medium);
+  }
+
+  /* #160 S3：街机模式的副标题多了模式名，抽屉开着把状态条挤窄时收成一行省略，不折成一栏。 */
+  .rs-strip-sub.is-arcade {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .rs-trip {
@@ -1054,8 +1277,13 @@
 
   @media (prefers-reduced-motion: reduce) {
     .rs-info,
-    .rs-cover {
+    .rs-cover-base {
       animation: none;
+    }
+
+    /* 不淡入就没有 `transitionend`：底层留在大图下面（被不透明的大图整个盖住，看不见）。 */
+    .rs-cover {
+      transition: none;
     }
   }
 
@@ -1405,7 +1633,9 @@
     border-radius: var(--radius-xs);
     background: hsl(331 74% 63%);
     transform: var(--shear-skew);
-    transform-origin: bottom left;
+    /* #199：斜切的支点与按钮的底（`::before`，缺省支点在正中）同在半高处：`skewX` 只按到支点的竖直距离平移，两者支点同高、左缘同在 x = 0，
+     * 左缘就逐行重合。原先这里是 `bottom left`，比底低了半个按钮高，填充整体右移 (h / 2)·tan 11.31°，左边露出一道斜缝。 */
+    transform-origin: 0 50%;
     transition: width 200ms linear;
   }
 
@@ -1525,26 +1755,7 @@
     }
   }
 
-  /* ---- 页脚：选歌页页脚的语法（`SongSelect.svelte` 的 `.ss-footer`）------------------------------------------------------- */
-  .rs-footer {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: var(--ss-footer-h);
-    background: var(--surface-2);
-  }
-
-  .rs-footer-buttons {
-    position: absolute;
-    left: var(--ss-slot-x0);
-    bottom: 0;
-    display: flex;
-    align-items: flex-end;
-    gap: calc(var(--ss-u) * 10);
-    height: var(--ss-slot-h);
-  }
-
+  /* ---- 页脚：共享底栏（`../footer/ScreenFooter.svelte`）的按钮流里的三个按钮；底栏本身、返回钮、按钮槽的起点与间距（官方 7 单位）、logo 占位都在组件里 ---- */
   .rs-fbtn {
     position: relative;
     min-width: var(--ss-slot-w);
@@ -1615,12 +1826,174 @@
     color: var(--warning);
   }
 
-  .rs-logo-facade {
-    position: absolute;
-    right: var(--ss-logo-right);
-    bottom: var(--ss-logo-bottom);
-    width: var(--ss-logo-d);
-    height: var(--ss-logo-d);
+  /* #159 安全区：台的底边（页脚）让开手势条，左右让开横屏的刘海。台里都是按台的边绝对定位的，所以缩的是台本身，底下露出的是屏幕底色
+   * （`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .roam-stage[data-phone-layout] {
+    height: calc(100% - var(--safe-bottom));
+    margin-left: var(--safe-left);
+    width: calc(100% - var(--safe-left) - var(--safe-right));
+  }
+
+  /* #159 点按目标：手机上开始 / 换一首不矮于 44 CSS px（官方单位换算下来横屏只有约 42）。返回钮的 44 px 在共享底栏里（两屏同一条规则）。 */
+  .roam-stage[data-phone-layout] .rs-start,
+  .roam-stage[data-phone-layout] .rs-another {
+    height: max(calc(var(--ss-u) * 56), 44px);
+  }
+
+  /* ---- #159 手机竖屏（排版区约 470 × 980 单位）--------------------------------------------------------------------------- */
+  /* 状态条：放不下一行时折成两行，「漫游」两个字不再被挤成竖排；下一首的标题照旧省略。 */
+  /* 竖屏顶上（工具栏之下）可能有一条模式提示横幅；横幅显示时把自己的高写在根上的 `--mode-fit-banner-h`，状态条排在它下面（没写时为 0，位置不变）。 */
+  .roam-stage[data-phone-layout='portrait'] .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra, 0px) + var(--mode-fit-banner-h, 0px));
+    height: auto;
+    min-height: calc(var(--ss-u) * 34);
+    flex-wrap: wrap;
+    row-gap: calc(var(--ss-u) * 4);
+    padding: calc(var(--ss-u) * 6) calc(var(--ss-u) * 16);
+  }
+  /* #192 U2：竖屏的抽屉是底部抽屉（`RoamDrawer.svelte`），不占右侧一栏，状态条不让位。 */
+  .roam-stage[data-phone-layout='portrait'][data-drawer] .rs-strip {
+    right: 0;
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-strip-title {
+    flex: none;
+    white-space: nowrap;
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-next-title {
+    max-width: calc(var(--ss-u) * 150);
+  }
+  /* 自下而上：页脚（只有返回）→ 三个抽屉按钮一行（占满宽）→ 上游引用 → 编辑式信息块。
+   * #192：竖屏不放共享 logo（同选歌页竖屏的干净底栏），开始游玩是台上的「开始游玩」钮；按钮行排在返回钮之上 10 单位（返回钮离台底 `--ss-edge`、不矮于 44 px，见 `ScreenBackButton.svelte`）。 */
+  .roam-stage[data-phone-layout='portrait'] {
+    --rs-phone-edge: calc(var(--ss-u) * 16);
+    --rs-phone-buttons-h: calc(var(--ss-u) * 56);
+    --rs-phone-buttons-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) + var(--ss-u) * 10);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-editorial,
+  .roam-stage[data-phone-layout='portrait'] .rs-editorial.is-narrow {
+    left: var(--rs-phone-edge);
+    width: calc(100% - var(--rs-phone-edge) * 2);
+    bottom: calc(var(--rs-phone-buttons-bottom) + var(--rs-phone-buttons-h) + var(--ss-u) * 64);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-credit {
+    left: var(--rs-phone-edge);
+    max-width: calc(100% - var(--rs-phone-edge) * 2);
+    bottom: calc(var(--rs-phone-buttons-bottom) + var(--rs-phone-buttons-h) + var(--ss-u) * 18);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-title {
+    font-size: calc(var(--ss-u) * 44);
+  }
+  /* 竖屏的按钮流（共享底栏里的 `[data-screen-footer-buttons]`）从槽起点挪到返回钮上方、占满宽。 */
+  .roam-stage[data-phone-layout='portrait'] :global([data-screen-footer-buttons]) {
+    left: var(--rs-phone-edge);
+    right: var(--rs-phone-edge);
+    bottom: var(--rs-phone-buttons-bottom);
+    height: var(--rs-phone-buttons-h);
+    gap: calc(var(--ss-u) * 8);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-face {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: calc(var(--ss-u) * 2);
+    padding: 0 calc(var(--ss-u) * 12) calc(var(--ss-u) * 3);
+  }
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-label,
+  .roam-stage[data-phone-layout='portrait'] .rs-fbtn-summary {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---- #159 手机横屏（排版区约 1024 × 470 单位）：信息块压紧，免得顶到状态条 ------------------------------------------------- */
+  /* 上游引用放在返回钮（贴底 12 单位、手机上不矮于 44 px）之上 4 单位，信息块在引用之上。 */
+  .roam-stage[data-phone-layout='landscape'] {
+    --rs-landscape-credit-bottom: calc(var(--ss-edge) + max(var(--ss-footer-h), 44px) + var(--ss-u) * 4);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-editorial {
+    bottom: calc(var(--rs-landscape-credit-bottom) + var(--ss-u) * 26);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-credit {
+    bottom: var(--rs-landscape-credit-bottom);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-title {
+    font-size: calc(var(--ss-u) * 40);
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-primary-metrics {
+    margin-top: calc(var(--ss-u) * 10);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-actions {
+    margin-top: calc(var(--ss-u) * 14);
+  }
+  .roam-stage[data-phone-layout='landscape'] .rs-save-row {
+    margin-top: calc(var(--ss-u) * 6);
+  }
+  /* #160 S3：横屏顶上有模式提示条时（它在场时根上写着 `--mode-fit-banner-h`），状态条排到它下面（见下面 `[data-touch]` 那条），
+   * 信息块让出同样的高：收起推荐理由与电台那一行、次要数值，标题缩小、行距收紧；标题、星级、开始 / 换一首都还在。提示条关掉、不在时版式一字不变。 */
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-reason,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-secondary-metrics,
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-air {
+    display: none;
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-title {
+    font-size: calc(var(--ss-u) * 30);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-primary-metrics {
+    margin-top: calc(var(--ss-u) * 6);
+  }
+  :global(html[style*='--mode-fit-banner-h']) .roam-stage[data-phone-layout='landscape'] .rs-actions {
+    margin-top: calc(var(--ss-u) * 8);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：「保存到曲库」、电台的暂停 / 继续、状态条的「下一首」点击热区（`::after`）不小于 44 × 44 px，版式不变。 */
+  /* 工具栏按钮的点击热区在触屏下往下伸到 44 px（`Toolbar.svelte`）：状态条排在热区之下，不让两者抢同一块。 */
+  .roam-stage[data-touch] {
+    --rs-touch-toolbar-extra: max(0px, calc(44px - var(--toolbar-height, 2.5rem)));
+  }
+  /* #160 S3：横屏顶上也可能有模式提示条（靠左、最宽半屏）：同竖屏，状态条排在它下面（`--mode-fit-banner-h`，没写时为 0，位置不变）。 */
+  .roam-stage[data-touch]:not([data-phone-layout='portrait']) .rs-strip {
+    top: calc(var(--toolbar-height, 2.5rem) + var(--rs-touch-toolbar-extra) + var(--mode-fit-banner-h, 0px));
+  }
+  .roam-stage[data-touch] .rs-save,
+  .roam-stage[data-touch] .rs-air-toggle,
+  .roam-stage[data-touch] .rs-next {
+    position: relative;
+    z-index: 1; /* 热区盖过紧挨着的、文档顺序在后的兄弟（状态条的其余部分） */
+  }
+  /* 出处一行只有里面的链接可点；横屏它紧贴在「保存到曲库」下面，文字本身让点按穿过去，落到保存钮的热区上。 */
+  .roam-stage[data-touch] .rs-credit {
     pointer-events: none;
+  }
+  .roam-stage[data-touch] .rs-credit-link {
+    pointer-events: auto;
+  }
+  .roam-stage[data-touch] .rs-save::after,
+  .roam-stage[data-touch] .rs-air-toggle::after,
+  .roam-stage[data-touch] .rs-next::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  /* 「下一首」在状态条上，状态条贴着工具栏点击热区的下沿；「保存到曲库」紧挨在开始钮下面：两者的热区只往下伸，不和上面的工具栏、开始钮抢那截。
+   * 电台的暂停 / 继续紧挨在开始钮上面：热区只往上伸。 */
+  .roam-stage[data-touch] .rs-next::after,
+  .roam-stage[data-touch] .rs-save::after {
+    top: 0;
+    bottom: auto;
+    height: max(100%, 44px);
+  }
+  .roam-stage[data-touch] .rs-air-toggle::after {
+    top: auto;
+    bottom: 0;
+    height: max(100%, 44px);
   }
 </style>

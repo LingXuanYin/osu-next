@@ -49,3 +49,16 @@ test('回调拿到的是切到的新模式（调用方据此发声）', () => {
   assert.deepEqual(seen, ['mania', 'osu'])
   unsub()
 })
+
+test('#160: switching into, between and out of arcade modes sounds once per switch', async () => {
+  const { selectArcadeMode, selectOfficialRuleset } = await import('../arcade/shell/playModeStore.ts')
+  const heard: string[] = []
+  const unsub = subscribeRulesetSwitchSound((next) => heard.push(next))
+  selectArcadeMode('trace')
+  selectArcadeMode('trace')
+  selectArcadeMode('dash')
+  selectOfficialRuleset('mania')
+  selectOfficialRuleset('mania')
+  assert.deepEqual(heard, ['trace', 'dash', 'mania'], 'leaving an arcade mode goes straight to the new ruleset, no intermediate value')
+  unsub()
+})

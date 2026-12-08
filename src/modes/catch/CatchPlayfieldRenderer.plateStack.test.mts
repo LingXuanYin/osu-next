@@ -52,6 +52,7 @@ function makeObj(kind: CatchObjectKind, comboIndexWithOffsets: number): CatchObj
     catchAtMs: 0,
     comboAtJudgement: 0,
     accentTint: null,
+    catcherXAtJudgement: null,
   }
 }
 

@@ -26,6 +26,9 @@
   import { setProp, tweenTo } from './overlayMotion.ts'
   import { markKeyConsumedByOverlay } from './overlayGate.ts'
   import { followToolbarTop } from './toolbarFollow.ts'
+  // #192：触屏上没有 Esc：播放器上方加一条带 44 px × 的顶栏（`OverlayHeader`）；点浮层外面收起由 `Toolbar.svelte` 的外部点击处理（手机上同样生效）。
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  import OverlayHeader from './mobile/OverlayHeader.svelte'
   import { linearEase, outCubic, outElastic, outElasticHalf, outQuint } from '../design/officialEasing.ts'
   import { BACKGROUND_SLIDE_MS, PLAYER_WIDTH, RUBBER_BAND_RECOVER_MS, backgroundSlide, rubberBand, type TrackChangeDirection } from './jukeboxOverlayMotion.ts'
   import { SeekGate, classifyDragStart, keyboardSeekStep, progressFill, seekProportion } from './jukeboxProgress.ts'
@@ -110,7 +113,9 @@
   $effect(() => {
     const root = element
     if (!root) return
-    return followToolbarTop(root, 'calc(var(--s1) * 10)')
+    // #192：触屏手机的工具栏是 `安全区 + max(工具栏高, 44px)`（`Toolbar.svelte`），多让出这一截。
+    const extra = $phoneLayout !== null && $touchTargets ? 'calc(var(--s1) * 10 + var(--safe-top) + max(0px, 44px - var(--toolbar-height)))' : 'calc(var(--s1) * 10)'
+    return followToolbarTop(root, extra)
   })
 
   const currentTrack = $derived(snapshot.currentIndex >= 0 ? snapshot.queue[snapshot.currentIndex] : null)
@@ -494,6 +499,11 @@
       onclickcapture={onDragClickCapture}
       role="presentation"
     >
+      {#if $touchTargets}
+        <div class="np-header">
+          <OverlayHeader title={t(ShellStrings.toolbarJukebox)} onclose={onClose} safeTop={false} testid="now-playing" />
+        </div>
+      {/if}
       <div class="np-player" onpointerdown={onPlayerPointerDown} role="presentation">
         <!-- 148：播放器背景（官方 `Background`，`:460-499`）：当前谱面的背景图，换曲时左右滑动；没有背景图时不画，露出纯色底。 -->
         {#each bgLayers as layer (layer.key)}
@@ -665,6 +675,13 @@
     width: calc(var(--s1) * 400);
     color: var(--text-primary);
     font-family: var(--font-family-base);
+  }
+
+  /* #192：触屏的顶栏（标题 + 44 px ×），与播放器同底色、直角。 */
+  .np-header {
+    background: var(--surface-3);
+    border: 1px solid var(--border-default);
+    box-shadow: var(--shadow-lg);
   }
 
   /* 官方 `dragContainer`：以中心为原点缩放（`Anchor = Origin = Centre`，`:90-96`）。 */

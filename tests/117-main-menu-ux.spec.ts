@@ -308,7 +308,7 @@ async function openMenuOn(browser: Browser, origin: string, lang: string, viewpo
   const state = firstRunDismissedStorage(origin, {
     [SETTINGS_SCHEMA.language.key]: lang,
     [SETTINGS_SCHEMA.fpsMeterEnabled.key]: true,
-    [SETTINGS_SCHEMA.menuParallax.key]: false,
+    [SETTINGS_SCHEMA.menuParallaxScale.key]: 0,
   })
   const context = await browser.newContext({ viewport, storageState: state })
   await assertSeedReadable(context, state)

@@ -18,6 +18,7 @@ import type { ScoreRank } from '../scoring/rank.ts'
 import type { HitResult } from '../scoring/hitResult.ts'
 import { toStoredStatistics } from './storedStatistics.ts'
 import type { StoredScoreRecord } from './types.ts'
+import type { ArcadeModeId } from '../arcade/core/types.ts'
 
 export interface ScoreStore {
   records: KvStore<StoredScoreRecord>
@@ -52,6 +53,8 @@ export interface SaveScoreInput {
   /** 48o：各判定结果的计数与满分模拟计数（`ModeRulesetScoreState` 的同名两项），存成 `statistics` / `maximumStatistics`（`storedStatistics.ts`）。不给就不存（旧调用方）。 */
   scoreResultCounts?: ReadonlyMap<HitResult, number>
   maximumResultCounts?: ReadonlyMap<HitResult, number>
+  /** #160: arcade mode of the session (`mode` is then the source mode). Written only when given. */
+  arcade?: ArcadeModeId
   /** 供测试注入固定时钟；生产默认 `Date.now`。 */
   now?: () => number
 }
@@ -77,6 +80,7 @@ export async function saveScore(store: ScoreStore, input: SaveScoreInput): Promi
     // 48o：只在调用方给了计数时才带这两个字段（没给 = 旧形状，字段根本不在记录上）。
     ...(input.scoreResultCounts !== undefined ? { statistics: toStoredStatistics(input.scoreResultCounts) } : {}),
     ...(input.maximumResultCounts !== undefined ? { maximumStatistics: toStoredStatistics(input.maximumResultCounts) } : {}),
+    ...(input.arcade !== undefined ? { arcade: input.arcade } : {}),
   }
   await store.records.set(id, record)
   return record

@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { anchorFractions, hudComponentOfType, layoutDrawables, layoutFileName, parseSkinLayoutInfo, SKINNABLE_CONTAINERS } from './skinLayoutInfo.ts'
+import { anchorFractions, hitErrorMeterKind, hudComponentOfType, layoutDrawables, layoutFileName, parseSkinLayoutInfo, SKINNABLE_CONTAINERS } from './skinLayoutInfo.ts'
 
 const RULESETS = ['osu', 'taiko', 'fruits', 'mania'] as const
 
@@ -147,6 +147,12 @@ test('类型名到 HUD 部件：旧版 / 内置各一族；不是这五件的返
   assert.deepEqual(hudComponentOfType('LegacySongProgress'), { role: 'songProgress', family: 'legacy' })
   assert.deepEqual(hudComponentOfType('ArgonSongProgress'), { role: 'songProgress', family: 'builtin' })
   assert.deepEqual(hudComponentOfType('DefaultSongProgress'), { role: 'songProgress', family: 'builtin' })
-  assert.equal(hudComponentOfType('ColourHitErrorMeter'), null)
+  assert.deepEqual(hudComponentOfType('ColourHitErrorMeter'), { role: 'hitError', family: 'builtin' })
+  assert.deepEqual(hudComponentOfType('LegacyBarHitErrorMeter'), { role: 'hitError', family: 'legacy' })
+  assert.deepEqual(hudComponentOfType('FlowKeyCounterDisplay'), { role: 'flowKeyCounter', family: 'builtin' })
+  assert.equal(hitErrorMeterKind('BarHitErrorMeter'), 'bar')
+  assert.equal(hitErrorMeterKind('ColourHitErrorMeter'), 'colour')
+  assert.equal(hitErrorMeterKind('LegacyBarHitErrorMeter'), 'legacyBar')
+  assert.equal(hitErrorMeterKind('ArgonKeyCounterDisplay'), null)
   assert.equal(hudComponentOfType('ArgonWedgePiece'), null)
 })

@@ -3,6 +3,9 @@
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { RULESET_IDS } from '../modes/globalRuleset.ts'
+import type { PlayModeId } from '../modes/playMode.ts'
+import { ARCADE_MODE_IDS } from '../arcade/core/types.ts'
+import { arcadeModeDef } from '../arcade/registry.ts'
 
 /** 悬停标题：官方 `Ruleset.Description`（`OsuRuleset.cs:255`、`TaikoRuleset.cs:195`、`CatchRuleset.cs:174`、`ManiaRuleset.cs:312`）。品牌名，不翻译。 */
 export const RULESET_DESCRIPTION: Readonly<Record<RulesetId, string>> = {
@@ -25,12 +28,17 @@ export interface RulesetHotkeyModifiers {
  * 用 `code` 而不用 `key`：官方取的是顶排数字键（`Key.Number1`），小键盘不算。
  * 本仓多两条不处理：Alt 与 AltGr（Windows 的 AltGr 报成 Ctrl+Alt，会打出字符，那是输入，不是快捷键）、输入法组字中（官方 `TextBox.cs:1210-1211` 组字时先吞键）。
  * 输入框聚焦本身不挡：官方 `TextBox.cs:1245` 只在有文字输入待处理时吞键，Ctrl+数字不产生文字，所以照常往上传。
+ * #160: deviation from the official 5-9 being swallowed: Ctrl+5-8 select the arcade modes in switcher order (trace, dash,
+ * scanline, bounce). An arcade mode that is not shipped yet is swallowed like an empty official slot; Ctrl+9 stays swallowed.
  */
-export function rulesetHotkey(code: string, mods: RulesetHotkeyModifiers = {}): { readonly mode: RulesetId | null } | null {
+export function rulesetHotkey(code: string, mods: RulesetHotkeyModifiers = {}): { readonly mode: PlayModeId | null } | null {
   const match = /^Digit([1-9])$/.exec(code)
   if (match === null) return null
   if (mods.altKey === true || mods.altGraph === true || mods.composing === true) return null
-  return { mode: RULESET_IDS[Number(match[1]) - 1] ?? null }
+  const index = Number(match[1]) - 1
+  if (index < RULESET_IDS.length) return { mode: RULESET_IDS[index] ?? null }
+  const arcade = ARCADE_MODE_IDS[index - RULESET_IDS.length]
+  return { mode: arcade !== undefined && arcadeModeDef(arcade).available ? arcade : null }
 }
 
 /**

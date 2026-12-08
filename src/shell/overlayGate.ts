@@ -18,12 +18,14 @@
 //     `BlockNonPositionalInput => true`），开着时背后的屏幕收不到键；Enter、Esc 归向导。
 //   · 'contextMenu' 右键菜单（43r，`src/shell/ContextMenu.svelte`）。官方菜单打开时持有焦点（`Menu.RequestsFocus`，framework `Menu.cs:651`），
 //     方向键 / Enter / Esc 归菜单，不再落到下面的选歌页上；`ContextMenu.svelte` 打开时登记、关闭或卸载时撤销。
+//   · 'sheet'     手机竖屏的 Bottom Sheet（#192，`src/shell/mobile/BottomSheet.svelte`）：模态抽屉，开着时背后的屏幕不响应自己的热键。
+//     可能叠开不止一个，由 `src/shell/mobile/sheetGate.ts` 计数，至少一个开着时登记、最后一个关上时撤销。
 //   · 'popover'   带文本框的弹层（22j，`src/screens/ModPresetPopover.svelte`）。官方弹层打开时持有焦点；框里的 Backspace 是删字，
 //     不能落到选歌页上变成「全部取消」，Esc 只收弹层。弹层打开时登记、关闭或卸载时撤销。
 
 import type { GameplayPlayState } from '../screens/gameplayPlayState.ts'
 
-export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'login' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup'
+export type OverlayKind = 'settings' | 'jukebox' | 'listing' | 'login' | 'notifications' | 'contextMenu' | 'offsetWizard' | 'popover' | 'dropdown' | 'firstRunSetup' | 'sheet'
 
 /** 纯判断：没有任何浮层开着 ⇒ 屏幕热键响应；开着任何一个 ⇒ 不响应。 */
 export function hotkeysAllowedFor(openOverlays: ReadonlySet<OverlayKind>): boolean {
@@ -75,6 +77,31 @@ export function notificationsProcessingFor(input: {
 }): boolean {
   if (input.screenName === 'intro') return false
   return !overlayActivationDisabledFor(input.inGameplay, input.playingState)
+}
+
+/** 官方 `singleDisplaySideOverlays` 的五个成员此刻是否开着（`OsuGame.cs:1269`：Settings、Notifications、FirstRunOverlay、loginOverlay、nowPlayingOverlay）。 */
+export interface SideOverlayStates {
+  readonly settings: boolean
+  readonly notifications: boolean
+  readonly firstRun: boolean
+  readonly login: boolean
+  readonly jukebox: boolean
+}
+
+/**
+ * 官方「侧边浮层互相取消」（`OsuGame.cs:1268-1279`，点唱机 `NowPlayingOverlay` 自 ppy/osu PR 38604 起也在名单里）：
+ * 其中任何一个由隐藏变成显示，名单里其余的全部 `Hide()`。本函数只管与点唱机有关的两个方向（登录与点唱机的互斥已在 `Toolbar.svelte`，
+ * 设置、通知与首次运行向导之间的互斥在 `App.svelte`），按「上一次与这一次的状态」找出刚打开的那个，返回要收的。
+ * 同一刻点唱机与别的浮层一起变成打开（理论上不会出现）时，收点唱机、保留别的。
+ */
+export function jukeboxSideOverlayClosures(prev: SideOverlayStates, next: SideOverlayStates): { closeJukebox: boolean; closeSettings: boolean; closeNotifications: boolean } {
+  const othersOpened = (next.settings && !prev.settings) || (next.notifications && !prev.notifications) || (next.firstRun && !prev.firstRun) || (next.login && !prev.login)
+  const jukeboxOpened = next.jukebox && !prev.jukebox
+  return {
+    closeJukebox: next.jukebox && othersOpened,
+    closeSettings: jukeboxOpened && !othersOpened && next.settings,
+    closeNotifications: jukeboxOpened && !othersOpened && next.notifications,
+  }
 }
 
 // 257：被浮层先吃掉的按键。设置抽屉里的 Esc 在自己的处理函数里 `preventDefault` 并关抽屉，事件随后冒泡到 `window` 上游玩屏的监听；

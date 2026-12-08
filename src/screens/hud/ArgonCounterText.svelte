@@ -47,8 +47,9 @@
   .cell {
     display: block;
     flex: none;
-    width: calc(var(--hud-u) * var(--hud-scale, 1) * var(--hud-cell-w));
-    height: calc(var(--hud-u) * var(--hud-scale, 1) * 26);
+    /* #192：读数字形按 `--hud-text-u`（`ArgonHud.svelte` 定义；平时等于 `--hud-u`，手机竖屏有下限）。 */
+    width: calc(var(--hud-text-u, var(--hud-u)) * var(--hud-scale, 1) * var(--hud-cell-w));
+    height: calc(var(--hud-text-u, var(--hud-u)) * var(--hud-scale, 1) * 26);
     overflow: visible;
   }
 

@@ -13,6 +13,7 @@
   // 这里不重复贴引用。
   import { CHANNEL_CAPS } from '../../channel/platform.ts'
   import { flushSync, onMount, untrack } from 'svelte'
+  import { get } from 'svelte/store'
   import { focusedControlHandlesKey, textKeyEventOf } from '../textBoxKeys.ts'
   import { jukebox, type JukeboxTrack } from '../../shell/jukebox.ts'
   // 32c 第一阶段（D109）：浮层打开时屏幕热键不响应（`overlayGate.ts`）。
@@ -79,9 +80,18 @@
   import { handoffClockInjected, handoffNow } from '../sharedLogo/handoffClock.ts'
   import type { LogoFrame } from '../sharedLogo/logoHandoff.ts'
   import type { LogoSlot } from '../sharedLogo/logoSlot.ts'
-  import { facadeWidthFor, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
+  import { facadeWidthFor, phoneMenuTextUnit, portraitRowOffsetX, rowOffsetX, MAIN_MENU_LOGO_DIAMETER } from './menuLogoLayout.ts'
   // 117（A-01）：主菜单整屏按官方屏幕层单位等比缩放（`menuUnit.ts` 头注释）；CSS 里用同一个数的 `--u`。
-  import { liveMenuUnit, menuUnit } from './menuUnit.ts'
+  import { liveMenuUnit, menuBottomReservePx, menuFitForViewport, menuUnit } from './menuUnit.ts'
+  import { screenUnits } from '../../design/screenUnits.ts'
+  import { deviceProfile } from '../../platform/deviceProfile.ts'
+  import { phoneLayout, touchTargets } from '../../shell/phoneLayout.ts'
+  // #192 U2：竖屏主菜单的模式胶囊与纵向主入口。
+  import Icon from '../../shell/Icon.svelte'
+  import PlayModeIcon from '../../arcade/shell/PlayModeIcon.svelte'
+  import { playModeLabel } from '../../arcade/shell/playModeLabel.ts'
+  import { playMode } from '../../arcade/shell/playModeStore.ts'
+  import { ArcadeStrings } from '../../i18n/strings/arcade.ts'
   import { menuExitAt, MENU_EXIT_MS, type MenuExitFrame } from './menuExitTimeline.ts'
   import { menuResumeAt, MENU_RESUME_MS } from './menuResumeTimeline.ts'
   import { metadataText, t } from '../../i18n/index.ts'
@@ -89,6 +99,11 @@
   import { Easing } from '../../storyboard/easing.ts'
   // 50h：视差（官方 `ParallaxContainer`）：背景跟背景栈共用一份（`OsuScreenStack.cs:28-31`），按钮容器 amount 0.01（`MainMenu.cs:145-147`）。
   import { backgroundParallaxContent, menuButtonsParallaxContent } from '../background/parallaxDriver.ts'
+
+  // #159：手机视口。按钮系统（搁板、按钮行、logo）按 `menuFitForViewport` 整体缩放：本屏的 `--u` 换成乘过系数的单位（与 `menuUnit()` 同一个数）；
+  // 底部的归属块与提示卡按全局单位排字（`--mm-text-u`，有下限，见 `menuLogoLayout.ts` 的 `phoneMenuTextUnit`），按钮区让出底部元素组的高（`--mm-bottom-reserve`），竖屏上下叠放、横屏分列两侧（见样式里的 `.mm-bottom`）。桌面视口两个变量都不写，版式不变。
+  const menuFitNow = $derived(menuFitForViewport($deviceProfile.viewportWidth, $deviceProfile.viewportHeight))
+  const globalUnitNow = $derived(screenUnits($deviceProfile.viewportWidth, $deviceProfile.viewportHeight).u)
 
   /** Initial → TopLevel 的展开时长（`ButtonSystem.cs:493`：`logo.ScaleTo(0.5, 200, In)`，`:496` 同为 200 ms）。 */
   const LOGO_EXPAND_MS = 200
@@ -146,16 +161,39 @@
     /** 118 A-03：按钮系统状态（挂载时报一次，之后每次变化报一次）。`App.svelte` 据此显隐工具栏（官方 `ButtonSystem.updateLogoState` 里的
      *  `Toolbar.Show / Hide`，`ButtonSystem.cs:462-505`；规则在 `src/shell/toolbarVisibility.ts`）。 */
     onStageChange?: (stage: MenuStage) => void
+    /** #192 U2：竖屏主入口的「找谱」：打开现有的谱面列表浮层（与工具栏的谱面列表按钮同一个动作）。没给就不画这一项。 */
+    onBrowse?: () => void
+    /** #192 U2：竖屏 logo 下的模式胶囊：打开工具栏现有的模式选择菜单。没给时胶囊只显示当前模式，不可点。 */
+    onPickMode?: () => void
   }
   // 离线渠道（小红书、Reddit Devvit）：漫游要联网（搜索与下载谱面），按钮不出现。
   const RIGHT_BUTTONS = CHANNEL_CAPS.roam ? (['solo', 'roam', 'play'] as const) : (['solo', 'play'] as const)
-  let { onSolo, onRoam, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange }: Props = $props()
+  let { onSolo, onRoam, onSettings, overlayOpen = false, exiting = false, onExited, onStageChange, onBrowse, onPickMode }: Props = $props()
+
+  // #192 U2：手机竖屏的主菜单是自己的一套版式（不是把桌面的横排按钮行缩进来）：上部 logo 与模式胶囊，中下部拇指区纵向排四个主入口
+  // （漫游 / 单人 / 找谱 / 设置），底部是归属块与提示卡。四个入口调用的是桌面按钮同一组动作（`onRoam` / `onSolo` / `onSettings`，找谱是 `onBrowse`），不另写逻辑。
+  // 竖屏没有「只剩 logo」的 Initial 态：入口一直在，所以按钮系统一进来就是 TopLevel（工具栏随之出现，通知、全屏这些入口不用先点 logo），
+  // 也不闲置收起、不被 Esc 收起。横屏与桌面照旧走两态。
+  const portrait = $derived($phoneLayout === 'portrait')
 
   // 49x：这一次挂载是不是「从别的屏返回」（官方 `LogoArriving(logo, resuming)`，`MainMenu.cs:278-297`）：第一次到达（Intro 之后，`OnEntering`）为假，之后每次为真
   // （本仓主菜单每次进入都是重新挂载，`App.svelte` 的 `menuInstance`）。返回时按钮系统直接是 TopLevel（`:291`），整屏淡入、按钮行回位、侧翼闪光延后淡入（`:293-296`，
   // 时间轴在 `menuResumeTimeline.ts`）；同一个信号也决定响不响重现音（`onMount`）。只能在这里取一次：`arrive()` 每调一次就记一次到达。
   const resuming = mainMenuEntry.arrive()
-  let menuState = $state<MenuStateMachine>(initialMenuState(resuming, performance.now()))
+  /** #192 U2：竖屏一进来就是 TopLevel（见上面 `portrait` 的注释）。`activateLogo` 只改状态，不响声音。 */
+  function portraitStartState(state: MenuStateMachine): MenuStateMachine {
+    return state.stage === 'initial' ? activateLogo(state, performance.now()) : state
+  }
+  let menuState = $state<MenuStateMachine>(
+    get(phoneLayout) === 'portrait' ? portraitStartState(initialMenuState(resuming, performance.now())) : initialMenuState(resuming, performance.now()),
+  )
+  // 运行中转成竖屏（横屏手机转过来）：同样直接展开。
+  $effect(() => {
+    if (!portrait || exiting) return
+    untrack(() => {
+      if (menuState.stage === 'initial') menuState = portraitStartState(menuState)
+    })
+  })
   /** 按钮区展开着（TopLevel 或 #87 的 Play 态）：搁板、logo 缩小、工具栏都按「展开」走（官方 `ButtonArea.cs:53-73`：两态都显示按钮区）。 */
   let expanded = $derived(menuState.stage !== 'initial')
   /** #87：上一次状态变化是不是从 Initial 出来（官方 `ButtonSystem.cs:441`：只有离开 Initial 的那一次延迟 150 ms，TopLevel ⇄ Play 不延迟）。 */
@@ -177,6 +215,8 @@
   let facadeEl: HTMLDivElement | null = null
   /** 131：菜单内容层 = 官方屏幕区域（工具栏以下），Initial 态 logo 的屏心就是它的中心。 */
   let contentEl: HTMLDivElement | null = null
+  /** #159：按钮区（`.mm-area`）。手机上它的下沿抬到底部元素组之上，Initial 态的 logo 落在它的竖直中心。 */
+  let areaEl: HTMLDivElement | null = null
   /** 退场的逐帧值；没在退场时是 null。非响应式：按钮在自己的每帧循环里读它（`MainMenuButton` 的 `getExit`）。 */
   let exitFrame: MenuExitFrame | null = null
   let exitStartMs: number | null = null
@@ -253,6 +293,11 @@
     // 在这个唯一入口挡住，`handleActivatePlay()`/`handleActivateSettings()` 也一并防到
     // （见各自函数头注释）。
     if (overlayOpen || exiting) return
+    // #192 U2：竖屏的 logo 没有展开这一步（入口一直在），点它等于点「单人游戏」（桌面上连点两下 logo 也是进选歌页）。
+    if (portrait) {
+      activatePortrait('solo')
+      return
+    }
     const action = logoAction(menuState.stage)
     if (action !== 'expand') {
       // 修复轮 1（leader 裁定 2026-09-23 item 1，撤回此前"再点 logo 收起"的裁剪）：官方
@@ -280,7 +325,8 @@
   /** 41：官方 `MainMenu.ReturnToOsuLogo()`（`MainMenu.cs:252`）——首次运行向导弹出前把按钮行收回、只剩 logo（Initial 态）。已经是 Initial 就什么也不做。
    *  与 Esc 收起同一条路径（含把焦点还给 logo，避免焦点留在刚收起的「开始游玩」上）。 */
   export function returnToOsuLogo(): void {
-    if (menuState.stage === 'initial') return
+    // #192 U2：竖屏没有 Initial 态，向导直接盖在入口上。
+    if (menuState.stage === 'initial' || portrait) return
     playStageChangeSounds(false, menuState.stage)
     menuState = returnToLogo(menuState, now())
     focusedIndex = 0
@@ -344,6 +390,19 @@
     uiSounds.play({ sample: menuButtonTriggerSample('back'), tag: 'menu-button-back' })
     menuState = collapseMenu(menuState, now())
     focusButton('play')
+  }
+
+  /** #192 U2：竖屏的四个主入口。 */
+  type PortraitAction = 'roam' | 'solo' | 'browse' | 'settings'
+  /** #192 U2：竖屏主入口。调用的是桌面按钮同一组动作；触发音同桌面对应的按钮（找谱取 Solo 那一档的默认触发音）。不看按钮系统的状态（竖屏上入口一直在）。 */
+  function activatePortrait(kind: PortraitAction): void {
+    if (overlayOpen || exiting) return
+    recordActivity()
+    uiSounds.play({ sample: menuButtonTriggerSample(kind === 'browse' ? 'solo' : kind), tag: `menu-portrait-${kind}` })
+    if (kind === 'roam') onRoam()
+    else if (kind === 'solo') onSolo()
+    else if (kind === 'settings') onSettings()
+    else onBrowse?.()
   }
 
   function bindButtonEl(kind: MenuButtonKind): (el: HTMLButtonElement | null) => void {
@@ -471,7 +530,7 @@
         handleActivateBack()
         return
       }
-      if (menuState.stage === 'topLevel') {
+      if (menuState.stage === 'topLevel' && !portrait) {
         e.preventDefault()
         playStageChangeSounds(true)
         menuState = collapseMenu(menuState, now())
@@ -639,7 +698,7 @@
       // 静置超过阈值）里浮层刚打开、DOM 焦点可能还没落到任何具体控件上（例如只是点了工具栏的
       // 设置按钮，没有紧接着点/Tab 进浮层内部），`hasFocusedControl()` 那条防线单独不够，
       // `overlayOpen` 是这里的主防线。
-      if (overlayOpen || exiting) return
+      if (overlayOpen || exiting || portrait) return
       const from = menuState.stage
       const next = checkIdleCollapse(menuState, now(), hasFocusedControl())
       const justCollapsed = next !== menuState && next.stage === 'initial'
@@ -838,6 +897,19 @@
     return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
   }
 
+  /** #192 U2：竖屏 logo 的占位（上部区块里的正方形）。 */
+  let portraitLogoEl = $state<HTMLDivElement | null>(null)
+  /** #192 U2：球径占占位边长的比例：外圈的频谱环伸出球外，留出这一圈。 */
+  const PORTRAIT_LOGO_BALL_RATIO = 0.78
+
+  /** Initial 态 logo 的位置：屏幕区域的中心；#159 手机上竖直方向取按钮区的中心（底部元素组让出来之后剩下那块的中心），水平不变。 */
+  function initialCentre(): { cx: number; cy: number } | null {
+    const c = rectCentre(contentEl)
+    if (c === null || $phoneLayout === null) return c
+    const a = rectCentre(areaEl)
+    return a === null ? c : { cx: c.cx, cy: a.cy }
+  }
+
   onMount(() => {
     const slot: LogoSlot = {
       owner: 'menu',
@@ -849,8 +921,16 @@
         return t(MenuStrings.logoLabel)
       },
       geometry() {
+        // #192 U2：竖屏的 logo 停在上部区块的占位中心，两态同一处、同一大小（缩放取 TopLevel 的 0.5，直径按占位算）。
+        if (portrait) {
+          const el = portraitLogoEl
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          if (r.width <= 0 || r.height <= 0) return null
+          return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, restScale: LOGO_TOP_LEVEL_SCALE, visualDiameterAtRest: Math.min(r.width, r.height) * PORTRAIT_LOGO_BALL_RATIO }
+        }
         // 131：Initial 的屏心是屏幕区域（工具栏以下，`.mm-content`）的中心，不是整个视口的中心（官方 `MoveTo((0.5, 0.5))` 相对 `logoContainer`，`ButtonSystem.cs:473`）。
-        const centre = expanded ? rectCentre(facadeEl) : rectCentre(contentEl)
+        const centre = expanded ? rectCentre(facadeEl) : initialCentre()
         if (!centre) return null
         const restScale = expanded ? LOGO_TOP_LEVEL_SCALE : 1
         // 117（A-01）：logo 也在主菜单这一屏的缩放里（官方 `logoContainer` 与屏幕栈同在 `ScreenContainer`，`OsuGame.cs:1108-1117`）。
@@ -977,7 +1057,12 @@
   data-exiting={exiting}
   bind:this={stageEl}
   inert={exiting}
-  style:--mm-row-offset="calc(var(--u) * {rowOffsetX()})"
+  data-phone-layout={$phoneLayout ?? undefined}
+  style:--u={$phoneLayout !== null ? `${globalUnitNow * menuFitNow}px` : undefined}
+  style:--mm-min-text={$touchTargets ? '12px' : undefined}
+  style:--mm-text-u={$phoneLayout !== null ? `${phoneMenuTextUnit(globalUnitNow)}px` : undefined}
+  style:--mm-bottom-reserve={$phoneLayout !== null ? `${menuBottomReservePx($deviceProfile.viewportWidth, $deviceProfile.viewportHeight)}px` : undefined}
+  style:--mm-row-offset="calc(var(--u) * {$phoneLayout === 'portrait' ? portraitRowOffsetX() : rowOffsetX()})"
   style:--mm-expand-delay={leftInitial ? undefined : '0ms'}
   style:opacity={exiting ? stageOpacity : undefined}
   style:--mm-bottom-scale={exiting ? bottomScale : undefined}
@@ -1030,7 +1115,7 @@
   <!-- 50h：`.mm-area` 也是官方按钮容器 `buttonsContainer`（`ParallaxContainer { ParallaxAmount = 0.01f }`，`MainMenu.cs:145-147`）本身：
        退场 / 返回时移动的是它（`:294`、`:368`），视差作用在它里面的内容层 `.mm-parallax` 上。展开态 logo 追踪按钮行里的占位，所以跟着一起动。 -->
   <!-- 117（A-01）：退场 / 返回的按钮行位移 −800 是官方屏幕单位（`MainMenu.cs:368` 的 `buttonsContainer.MoveTo(-800, …)`），乘 `--u`。 -->
-  <div class="mm-area" style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
+  <div class="mm-area" bind:this={areaEl} style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}>
     <div class="mm-parallax" data-testid="menu-buttons-parallax" data-parallax="menu-buttons" use:menuButtonsParallaxContent>
     <div class="mm-band" aria-hidden="true"></div>
 
@@ -1117,9 +1202,69 @@
     <StarFountain bind:this={rightFountainRef} particleCount={192} particleSkin={fountainParticleSkin} unit={menuUnit} />
   </div>
 
-  <MenuTipDisplay />
-  <!-- 348 / #153：常驻的归属块（左下角，非官方域名下多一块第三方部署提示）。排在按钮行之后，点得到链接；见组件头注释。 -->
-  <MenuUnofficialNotice />
+  {#if portrait}
+    <!-- #192 U2：竖屏主菜单（脚本里 `portrait` 的注释）。上部：logo 的占位（共享 logo 停在它中心）与模式胶囊；中下部：四个主入口。
+         `.mm-content` 在竖屏是一条纵向弹性盒，这一块吃掉底部元素组之外的高。退场 / 返回时入口跟桌面按钮行一样横移（`areaOffsetX`）。 -->
+    <div class="mm-portrait" data-testid="menu-portrait">
+      <div class="mm-portrait-hero">
+        <div class="mm-portrait-logo" bind:this={portraitLogoEl} aria-hidden="true" data-testid="menu-portrait-logo-slot"></div>
+        {#if onPickMode}
+          <button
+            type="button"
+            class="mm-mode-pill"
+            onclick={() => {
+              if (!overlayOpen && !exiting) onPickMode?.()
+            }}
+            aria-label={t(ArcadeStrings.modeMenuButton, { mode: playModeLabel($playMode) })}
+            aria-haspopup="menu"
+            data-testid="menu-mode-pill"
+            data-mode={$playMode}
+          >
+            <span class="mm-mode-pill-face" aria-hidden="true"></span>
+            <span class="mm-mode-pill-icon" aria-hidden="true"><PlayModeIcon mode={$playMode} /></span>
+            <span class="mm-mode-pill-label">{playModeLabel($playMode)}</span>
+            <span class="mm-mode-pill-swap" aria-hidden="true"><Icon name="exchange-alt" /></span>
+          </button>
+        {:else}
+          <p class="mm-mode-pill is-static" data-testid="menu-mode-pill" data-mode={$playMode}>
+            <span class="mm-mode-pill-face" aria-hidden="true"></span>
+            <span class="mm-mode-pill-icon" aria-hidden="true"><PlayModeIcon mode={$playMode} /></span>
+            <span class="mm-mode-pill-label">{playModeLabel($playMode)}</span>
+          </p>
+        {/if}
+      </div>
+      <nav
+        class="mm-portrait-actions"
+        aria-label={t(MenuStrings.portraitActionsLabel)}
+        style:transform={exiting || entering ? `translateX(calc(var(--u) * ${areaOffsetX}))` : undefined}
+      >
+        {#each [['roam', 'random'], ['solo', 'play-circle'], ['browse', 'layer-group'], ['settings', 'cog']] as const as [kind, icon] (kind)}
+          {#if (kind !== 'browse' || onBrowse) && (kind !== 'roam' || CHANNEL_CAPS.roam)}
+            <button
+              type="button"
+              class="mm-pbtn"
+              class:is-primary={kind === 'roam' || kind === 'solo'}
+              data-role={kind}
+              data-testid="menu-portrait-{kind}"
+              onclick={() => activatePortrait(kind)}
+            >
+              <span class="mm-pbtn-face" aria-hidden="true"></span>
+              <span class="mm-pbtn-icon" aria-hidden="true"><Icon name={icon} /></span>
+              <span class="mm-pbtn-label">{t(MenuStrings[kind])}</span>
+            </button>
+          {/if}
+        {/each}
+      </nav>
+    </div>
+  {/if}
+
+  <!-- #159：底部元素组。桌面上它是 `display: contents`（不生成盒子，提示卡与归属块照旧各自绝对定位在 `.mm-content` 里）；
+       手机视口里它是一条贴底的弹性盒，竖屏把归属块叠在提示卡上方、横屏分到 logo 两侧，两者不会互相压住。 -->
+  <div class="mm-bottom">
+    <MenuTipDisplay />
+    <!-- 348 / #153：常驻的归属块（左下角，非官方域名下多一块第三方部署提示）。排在按钮行之后，点得到链接；见组件头注释。 -->
+    <MenuUnofficialNotice />
+  </div>
   </div>
   <!-- 05e：osu! logo 不在本屏里。官方 logo 画在屏幕栈之上的 `logoContainer`（`OsuGame.cs:1117`），本仓是 `App.svelte` 里的共享层
        （`../sharedLogo/SharedLogo.svelte`），在所有屏幕之后，所以仍然盖过整个主菜单。本屏只在按钮行里留 `LogoFacade`（见上面）。 -->
@@ -1194,6 +1339,270 @@
   .mm-content {
     position: absolute;
     inset: var(--toolbar-height) 0 0 0;
+  }
+
+  /* #159：底部元素组（模板注释）。桌面不生成盒子。 */
+  .mm-bottom {
+    display: contents;
+  }
+  /* 手机视口：贴底的弹性盒，左右与底边各留 12 个文字单位；里面按全局单位排字（`--u` 换成 `--mm-text-u`，只在这一组里）。 */
+  .menu-stage[data-phone-layout] .mm-bottom {
+    --u: var(--mm-text-u);
+    position: absolute;
+    /* #159 安全区：底边的手势条、横屏的刘海让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+    left: calc(var(--u) * 12 + var(--safe-left));
+    right: calc(var(--u) * 12 + var(--safe-right));
+    bottom: calc(var(--u) * 12 + var(--safe-bottom));
+    display: flex;
+    gap: calc(var(--u) * 8);
+    pointer-events: none;
+  }
+  .menu-stage[data-phone-layout] .mm-bottom > :global(*) {
+    pointer-events: auto;
+  }
+  /* 竖屏：提示卡在最底，归属块叠在它上方（DOM 里提示卡在前，用 column-reverse）。 */
+  .menu-stage[data-phone-layout='portrait'] .mm-bottom {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  /* 横屏：归属块在左、提示卡在右，并排放在底部条里；按钮系统（`.mm-area`）的下沿抬到底部条之上，在剩下的高里居中（缩放系数按这块高算，`menuUnit.ts`）。 */
+  .menu-stage[data-phone-layout='landscape'] .mm-bottom {
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+  /* 手机：按钮区的下沿抬到底部元素组之上（预留高见 `menuLogoLayout.ts` 的 `bottomReserveUnits`）。 */
+  .menu-stage[data-phone-layout] .mm-area {
+    bottom: var(--mm-bottom-reserve, 0px);
+  }
+
+  /* ---- #192 U2：竖屏主菜单 ----------------------------------------------------------------------------------------------------
+   * `.mm-content`（工具栏以下的屏幕区域）换成纵向弹性盒：上面是 `.mm-portrait`（吃掉剩下的高），下面是底部元素组（归属块 + 提示卡，按内容高）。
+   * 背景、侧翼闪光、跑马灯、喷泉都是绝对定位，不进这条流。桌面的按钮行（`.mm-area`）在竖屏不显示，logo 停在 `.mm-portrait-logo` 的中心。
+   * 长度按 CSS px 写（触屏热区按 CSS px 算），不随 `--u` 缩。 */
+  .menu-stage[data-phone-layout='portrait'] .mm-area {
+    display: none;
+  }
+  .menu-stage[data-phone-layout='portrait'] .mm-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .menu-stage[data-phone-layout='portrait'] .mm-bottom {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex: none;
+    margin: 0 calc(var(--u) * 12 + var(--safe-right)) calc(var(--u) * 12 + var(--safe-bottom)) calc(var(--u) * 12 + var(--safe-left));
+  }
+  .mm-portrait {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    /* 模式提示条（只在选歌页、漫游台出现）在场时也让开它。 */
+    padding: calc(12px + var(--mode-fit-banner-h, 0px)) calc(20px + var(--safe-right)) 18px calc(20px + var(--safe-left));
+  }
+  /* 上部：logo 占位按剩下的高伸缩（正方形，最大 240），模式胶囊挂在它下面。 */
+  .mm-portrait-hero {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .mm-portrait-logo {
+    flex: 1 1 0;
+    min-height: 72px;
+    max-height: 240px;
+    max-width: 100%;
+    aspect-ratio: 1;
+  }
+
+  /* 模式胶囊：斜切的石墨面上放当前模式的图标、名字与「切换」记号；热区高 44。 */
+  .mm-mode-pill {
+    flex: none;
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 18px;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-semibold);
+    line-height: 1;
+    cursor: pointer;
+  }
+  .mm-mode-pill.is-static {
+    cursor: default;
+  }
+  .mm-mode-pill-face {
+    position: absolute;
+    inset: 6px 0;
+    z-index: -1;
+    background: color-mix(in srgb, var(--surface-2) 88%, transparent);
+    border-bottom: 2px solid var(--accent);
+    transform: var(--shear-skew);
+    transition: background-color var(--duration-fast) var(--ease-out-quint);
+  }
+  .mm-mode-pill-icon {
+    display: inline-grid;
+    width: 18px;
+    height: 18px;
+    color: var(--accent-text);
+  }
+  .mm-mode-pill-icon :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+  .mm-mode-pill-swap {
+    color: var(--text-muted);
+    font-size: 0.8em;
+  }
+  .mm-mode-pill:not(.is-static):active .mm-mode-pill-face {
+    background: var(--surface-4);
+    transition-duration: 0s;
+  }
+  .mm-mode-pill:focus-visible {
+    outline: none;
+  }
+  .mm-mode-pill:focus-visible .mm-mode-pill-face {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  /* 中下部：四个主入口纵向排在拇指区。整列是一块平行四边形：每一行比上一行右移一点（与斜切同向），斜切的面、朝外一侧的色条照桌面主菜单按钮。
+   * 漫游、单人是主入口（高 60、字大一档），找谱、设置次之（高 52）。 */
+  .mm-portrait-actions {
+    flex: none;
+    align-self: center;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    max-width: 400px;
+  }
+  .mm-pbtn {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 52px;
+    margin: 0 24px 0 0;
+    padding: 0 24px;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-semibold);
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mm-pbtn:nth-child(2) {
+    margin: 0 16px 0 8px;
+  }
+  .mm-pbtn:nth-child(3) {
+    margin: 0 8px 0 16px;
+  }
+  .mm-pbtn:nth-child(4) {
+    margin: 0 0 0 24px;
+  }
+  .mm-pbtn.is-primary {
+    height: 60px;
+    font-size: var(--font-size-heading1);
+  }
+  .mm-pbtn-face {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: var(--radius-xs);
+    background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+    box-shadow: 0 0 8px hsl(0 0% 0% / 0.2);
+    transform: skewX(calc(var(--shear-angle) * -1));
+    transition: background-color var(--duration-fast) var(--ease-out-quint);
+  }
+  .mm-pbtn-face::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 5px;
+    background: var(--text-tertiary);
+  }
+  .mm-pbtn[data-role='solo'] .mm-pbtn-face::before {
+    background: var(--accent);
+  }
+  .mm-pbtn[data-role='roam'] .mm-pbtn-face::before {
+    background: var(--accent-strong);
+  }
+  .mm-pbtn[data-role='settings'] .mm-pbtn-face::before {
+    background: var(--text-muted);
+  }
+  .mm-pbtn-icon {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 1.25em;
+    color: var(--text-secondary);
+  }
+  .mm-pbtn.is-primary .mm-pbtn-icon {
+    color: var(--accent-text);
+  }
+  .mm-pbtn-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @media (hover: hover) {
+    .mm-pbtn:hover .mm-pbtn-face {
+      background: var(--surface-4);
+    }
+  }
+  /* 按下提亮一档，不过渡（手指松开前就要看到）。 */
+  .mm-pbtn:active .mm-pbtn-face {
+    background: var(--surface-5);
+    transition-duration: 0s;
+  }
+  .mm-pbtn:focus-visible {
+    outline: none;
+  }
+  .mm-pbtn:focus-visible .mm-pbtn-face {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -3px;
+  }
+  /* 矮的竖屏（iPhone SE 一类，高 ≤ 740）：提示卡让位（它是可关的设置项，归属块不让），入口收矮一档，logo 的区块才放得下。 */
+  @media (max-height: 740px) {
+    .menu-stage[data-phone-layout='portrait'] .mm-bottom > :global(.mm-tip) {
+      display: none;
+    }
+    .mm-portrait {
+      gap: 12px;
+    }
+    .mm-portrait-actions {
+      gap: 8px;
+    }
+    .mm-pbtn,
+    .mm-pbtn.is-primary {
+      height: 48px;
+    }
+    .mm-pbtn.is-primary {
+      height: 52px;
+    }
   }
 
   .mm-skin-background {

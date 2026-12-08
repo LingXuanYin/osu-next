@@ -3020,3 +3020,55 @@ test('有效增益：mixer 内但 IsHitsound 为 false 的 SampleInfo（taiko �
   audio.setVolumes({ effect: 0 })
   assert.equal(chainGain(created[0], destination).product, 0, 'effect = 0 时这类样本无声（与普通打击音不同）')
 })
+
+// ---------------------------------------------------------------------
+// #198「对齐 stable」：倒数与休息段的游玩音效 playSkinCue（URL 由调用方从玩家皮肤层查好）
+// ---------------------------------------------------------------------
+
+test('playSkinCue：解码给定的 URL 并起播，接音效总线 effectGain、不经打击音总线；同一个 URL 只解码一次', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.playSkinCue(tinyWavDataUri(9))
+  player.playSkinCue(tinyWavDataUri(9))
+  await flushMicrotasks()
+  const ctx = audio.context as unknown as FakeAudioContext
+  assert.equal(ctx.decodedBuffers.length, 1)
+  assert.equal(ctx.decodedBuffers[0].firstByte, 9)
+  assert.equal(created.length, 2)
+  for (const source of created) {
+    assert.equal(source.started, true)
+    assert.ok(reaches(source, audio.effectGain))
+    assert.ok(!reaches(source, audio.hitsoundGain))
+  }
+})
+
+test('playSkinCue：抑制中（seek、回放重建）不响', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  player.setSuppressed(true)
+  player.playSkinCue(tinyWavDataUri(4))
+  await flushMicrotasks()
+  assert.equal(created.length, 0)
+})
+
+test('playSkinCue：皮肤里的文件解不开时静音，console.error 一次', async () => {
+  const audio = makeAudioBus()
+  const created = recordSources(audio)
+  const ctx = audio.context as unknown as FakeAudioContext
+  ctx.decodeAudioData = () => Promise.reject(new Error('not audio'))
+  const player = new SamplePlayer({ skin: new FakeSkin({}), audio })
+  const errors: unknown[] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => errors.push(args)
+  try {
+    player.playSkinCue(tinyWavDataUri(5))
+    player.playSkinCue(tinyWavDataUri(5))
+    await flushMicrotasks()
+  } finally {
+    console.error = original
+  }
+  assert.equal(created.length, 0)
+  assert.equal(errors.length, 1)
+})

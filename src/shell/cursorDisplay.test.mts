@@ -565,3 +565,44 @@ test('E12 还没有任何鼠标输入：不触发', () => {
   d.buttonDown()
   assert.equal(taps.length, 0)
 })
+
+// ---- #159：触屏来源（`GlobalCursorDisplay.cs:63-69`：`lastMouseSource is ISourcedFromTouch` 且 `GameplayCursorDuringTouch` 关着时全部收起） ----
+
+test('#159 触屏来源：手指按下、拖动时菜单光标不显示；设置「触屏时显示光标」开着时照常显示', () => {
+  let showDuringTouch = false
+  const d = new CursorDisplay(fakeHost(), { showDuringTouch: () => showDuringTouch })
+  d.frame(0)
+  d.pointerSource('touch')
+  d.pointerDown(200, 300, 100, true)
+  d.pointerSource('touch')
+  d.pointerMove(260, 320, 1, 150)
+  assert.equal(d.frame(150 + SETTLE_MS).pose.alpha, 0)
+
+  showDuringTouch = true
+  d.frame(2000)
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 1)
+})
+
+test('#159 按每次输入的来源判：触屏之后换回鼠标（带触屏的笔记本），菜单光标回来；笔不算触屏', () => {
+  const d = new CursorDisplay(fakeHost())
+  d.frame(0)
+  d.pointerSource('touch')
+  moveTo(d, 100, 100, 100)
+  assert.equal(d.frame(100 + SETTLE_MS).pose.alpha, 0)
+  d.pointerSource('mouse')
+  moveTo(d, 120, 100, 2000)
+  assert.equal(d.frame(2000 + SETTLE_MS).pose.alpha, 1)
+  d.pointerSource('pen')
+  moveTo(d, 140, 100, 4000)
+  assert.equal(d.frame(4000 + SETTLE_MS).pose.alpha, 1)
+})
+
+test('#159 触屏来源时手指点按不出菜单光标的点击音（官方菜单光标已 Hide，State 不是 Visible）', () => {
+  const { d, taps } = tapRig()
+  d.pointerSource('touch')
+  d.pointerDown(500, 100, 3000, true)
+  // 浏览器给触屏补发的兼容 mousedown / mouseup 在同一个任务里、下一帧之前就到。
+  d.buttonDown()
+  d.buttonUp(0)
+  assert.equal(taps.length, 0)
+})

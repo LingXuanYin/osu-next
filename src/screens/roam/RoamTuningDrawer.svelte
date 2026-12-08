@@ -4,8 +4,9 @@
   // 年份不在这里：漫游台不按年份筛（宿主进屏时把年份放回全范围），不留玩家看不见的过滤。官方没有漫游，有意偏离官方，见 #87。
   import { t } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
+  import { ArcadeRoamStrings } from '../../i18n/strings/arcadeRoam.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
-  import type { RoamFilters } from '../../roam/types.ts'
+  import type { RoamFilters, RoamSource } from '../../roam/types.ts'
   import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN } from '../../roam/roamCache.ts'
   import StarRangeSlider from '../StarRangeSlider.svelte'
   import RoamDrawer from './RoamDrawer.svelte'
@@ -38,12 +39,16 @@
     onAutoNextAfterHuman: (next: boolean) => void
     /** #135：「从电台当前位置开打」（设置 `roamResumeFromRadio`，缺省开）。 */
     resumeFromRadio: boolean
+    /** #160 S3：漫游台给不给电台自动。街机模式下不给：开关停用（设置值不动），下面写明原因。缺省给。 */
+    radioAutoOffered?: boolean
     onResumeFromRadio: (next: boolean) => void
     onChange: (patch: Partial<RoamFilters>) => void
     onReset: () => void
     onClose: () => void
+    /** #192 U2：竖屏底部抽屉开没开（宿主关上之后还留着它一会儿，收起动画走完），见 `RoamDrawer.svelte`。缺省开。 */
+    open?: boolean
   }
-  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose }: Props = $props()
+  let { filters, starRow, notice, officialNote = null, cacheLimit, onCacheLimit, radioAutoOffered = true, autoNextAfterHuman, onAutoNextAfterHuman, resumeFromRadio, onResumeFromRadio, onChange, onReset, onClose, open = true }: Props = $props()
 
   /** 缓存上限拖动中的值（松手才写设置：调低会立即淘汰，不能每一格都删一次）。 */
   let limitLive = $state<number | null>(null)
@@ -72,6 +77,19 @@
 
   const fmt = (v: number): string => v.toFixed(2)
 
+  /** #199 谱面来源的三档（分段单选，同时长、键数那一行的控件）与每一档的一行说明。 */
+  const SOURCES: readonly RoamSource[] = ['online', 'mixed', 'local']
+  const SOURCE_LABEL: Record<RoamSource, () => string> = {
+    online: () => t(RoamStrings.sourceOnline),
+    mixed: () => t(RoamStrings.sourceMixed),
+    local: () => t(RoamStrings.sourceLocal),
+  }
+  const SOURCE_HINT: Record<RoamSource, () => string> = {
+    online: () => t(RoamStrings.sourceOnlineHint),
+    mixed: () => t(RoamStrings.sourceMixedHint),
+    local: () => t(RoamStrings.sourceLocalHint),
+  }
+
   let adding = $state(false)
   let tagDraft = $state('')
   let tagInput: HTMLInputElement | null = $state(null)
@@ -99,10 +117,21 @@
   }
 </script>
 
-<RoamDrawer title={t(RoamStrings.tuning)} testid="roam-tuning" {onClose}>
+<RoamDrawer title={t(RoamStrings.tuning)} testid="roam-tuning" {onClose} {open}>
   {#snippet actions()}
     <button type="button" onclick={onReset} data-testid="roam-tuning-reset" use:hoverClickSounds={{ tag: 'roam-tuning-reset' }}>{t(RoamStrings.resetDefaults)}</button>
   {/snippet}
+
+  <!-- #199：谱面来源是漫游的「频道」（同模式）：放在最上面；换档时这一档不收的卡撤下（`appRoam.ts`）。 -->
+  <section class="rt-group">
+    <span class="rt-label rt-label-strong" id="rt-source-label">{t(RoamStrings.source)}</span>
+    <div class="rt-seg" role="radiogroup" aria-labelledby="rt-source-label" aria-describedby="rt-source-hint">
+      {#each SOURCES as source (source)}
+        <button type="button" role="radio" class="rt-seg-btn" class:is-on={filters.source === source} aria-checked={filters.source === source} data-testid="roam-source-{source}" onclick={() => onChange({ source })}>{SOURCE_LABEL[source]()}</button>
+      {/each}
+    </div>
+    <p class="rt-help" id="rt-source-hint" data-testid="roam-source-hint">{SOURCE_HINT[filters.source]()}</p>
+  </section>
 
   <section class="rt-group">
     <div class="rt-row">
@@ -231,17 +260,22 @@
       <button
         type="button"
         class="rt-switch"
-        class:is-on={resumeFromRadio}
+        class:is-on={resumeFromRadio && radioAutoOffered}
         role="switch"
-        aria-checked={resumeFromRadio}
+        aria-checked={resumeFromRadio && radioAutoOffered}
         aria-labelledby="rt-resume-label"
         aria-describedby="rt-resume-hint"
+        disabled={!radioAutoOffered}
         data-testid="roam-resume-from-radio"
         onclick={() => onResumeFromRadio(!resumeFromRadio)}
-        use:hoverClickSounds={{ tag: 'roam-resume-from-radio' }}
+        use:hoverClickSounds={{ tag: 'roam-resume-from-radio', enabled: radioAutoOffered }}
       ><span class="rt-switch-nub" aria-hidden="true"></span></button>
     </div>
-    <p class="rt-help" id="rt-resume-hint">{t(RoamStrings.resumeFromRadioHint)}</p>
+    {#if radioAutoOffered}
+      <p class="rt-help" id="rt-resume-hint">{t(RoamStrings.resumeFromRadioHint)}</p>
+    {:else}
+      <p class="rt-help" id="rt-resume-hint" data-testid="roam-radio-auto-off">{t(ArcadeRoamStrings.radioAutoOff)}</p>
+    {/if}
   </section>
 
   <section class="rt-group">
@@ -332,6 +366,12 @@
 
   .rt-switch.is-on {
     background: var(--accent);
+  }
+
+  /* #160 S3：街机模式下没有电台自动，「从电台当前位置开打」停用（同 `.rm-mod.is-dim` 的压暗）。 */
+  .rt-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .rt-switch.is-on .rt-switch-nub {
@@ -525,5 +565,30 @@
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 12);
     line-height: var(--line-height-normal);
+  }
+
+  /* #192 U2：竖屏底部抽屉（`RoamDrawer.svelte` 的 `.rs-sheet`）里按手指的点按目标排：分段钮与区间条高 44；开关与标签的点击热区（`::after`）向外扩到 44 × 44。 */
+  :global(.rs-sheet) .rt-seg-btn {
+    min-height: 44px;
+  }
+  :global(.rs-sheet) .rt-range {
+    height: 44px;
+    margin-top: 0;
+  }
+  :global(.rs-sheet) .rt-chip {
+    position: relative;
+  }
+  /* 开关所在的行至少 44 高，扩出的热区落在行内，不压到下面的星级块。 */
+  :global(.rs-sheet) .rt-row:has(> .rt-switch) {
+    min-height: 44px;
+  }
+  :global(.rs-sheet) .rt-switch::after,
+  :global(.rs-sheet) .rt-chip::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
   }
 </style>

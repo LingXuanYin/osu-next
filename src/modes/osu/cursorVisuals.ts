@@ -1,7 +1,7 @@
 // 光标层的纯函数（17c 段 A）。每个导出的官方出处写在它上面：osu 部分参照 pinned-b11b274d，
 // 框架部分参照 pinned-framework-2026.629.0。不引 Pixi、不碰 DOM；段 B 的渲染器把这些数拿去设节点属性。
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
-import { csToRadius } from '../../difficulty/difficultyRanges.ts'
+import { csToRadius, csToScale, fround32 } from '../../difficulty/difficultyRanges.ts'
 import { lerpColourLinear } from '../catch/catchHyperTint.ts'
 
 /** 官方 BeatmapDifficulty.DEFAULT_DIFFICULTY（BeatmapDifficulty.cs:14）。 */
@@ -31,11 +31,12 @@ function transformAt(elapsedMs: number, from: number, to: number, durationMs: nu
 // ---- 光标缩放（OsuCursor.cs） ----
 
 /**
- * 官方 OsuCursor.GetScaleForCircleSize（OsuCursor.cs:133-134）：1 − 0.7 × (1 + CS − 5) / 5。
- * CS 5 为 0.86，CS 7 为 0.58，CS 4 为 1。
+ * 官方 OsuCursor.GetScaleForCircleSize（latest-20261126 的 OsuCursor.cs:133，ppy/osu PR 39155）：
+ * 1.8f × CalculateScaleFromCircleSize(cs)（缺省 applyFudge = false）= 0.9 × (1 − 0.14 × (cs − 5))。
+ * CS 5 为 0.9，CS 7 为 0.648，CS 4 为 1.026。旧式 1 − 0.7 × (1 + cs − 5) / 5 已被取代。
  */
 export function cursorScaleForCircleSize(circleSize: number): number {
-  return 1 - (0.7 * (1 + circleSize - DEFAULT_DIFFICULTY)) / DEFAULT_DIFFICULTY
+  return fround32(fround32(1.8) * csToScale(circleSize, false))
 }
 
 /**
@@ -223,6 +224,36 @@ export function legacyTrailPartAlpha(ageMs: number, lifetimeMs: number): number 
 export const LEGACY_TRAIL_SCALE_ADJUST = 1.6
 /** 分离拖尾（皮肤没有 `cursormiddle`）两片之间的最短间隔（LegacyCursorTrail.cs:19）。 */
 export const LEGACY_DISJOINT_TRAIL_INTERVAL_MS = 1000 / 60
+/** 旧版拖尾一片的寿命 `FadeDuration`（LegacyCursorTrail.cs:66）：分离拖尾 150，否则 500。游玩光标层与菜单光标（#198「对齐 stable」）共用。 */
+export function legacyTrailLifetimeMs(disjoint: boolean): number {
+  return disjoint ? 150 : 500
+}
+/** 旧版沿路径插片的拖尾的间距乘数 `IntervalMultiplier`（LegacyCursorTrail.cs:71）：1 / max(光标尺寸设置, 1)。 */
+export function legacyTrailIntervalMultiplier(cursorSizeSetting: number): number {
+  return 1 / Math.max(cursorSizeSetting, 1)
+}
+
+/** 读旧版光标行为开关要的最小接口（`LegacySkinLayer.getConfig` / `ComposedSkin.getConfig`）。 */
+export interface LegacyCursorConfigSource {
+  getConfig<T>(key: string): T | undefined
+}
+
+/**
+ * 旧版光标的四个 skin.ini 开关，没声明都是 true：`CursorCentre`、`CursorRotate`（LegacyCursor.cs:34-35）、`CursorTrailRotate`（LegacyCursorTrail.cs:37）、
+ * `CursorExpand`（OsuCursor.cs:118）。游玩光标层（`osuLegacyCursor.ts`）与菜单光标（#198「对齐 stable」）共用这一份读法。
+ */
+export function legacyCursorCentre(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorCentre') ?? true
+}
+export function legacyCursorRotate(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorRotate') ?? true
+}
+export function legacyCursorTrailRotate(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorTrailRotate') ?? true
+}
+export function legacyCursorExpand(source: LegacyCursorConfigSource): boolean {
+  return source.getConfig<boolean>('CursorExpand') ?? true
+}
 
 /** Argon 拖尾的 IntervalMultiplier（ArgonCursorTrail.cs:14）。基类默认 1（CursorTrail.cs:165）。 */
 export const ARGON_TRAIL_INTERVAL_MULTIPLIER = 0.4

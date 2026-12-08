@@ -84,16 +84,17 @@ function isPlayKey(key: PhysicalKey, playKeys: ReadonlyMap<RulesetActionId, read
   return false
 }
 
-/** 电台自动在手时这次按下是不是 seek：只认观看局回放键里的两个 seek 动作（缺省 ← / →，改键照新键）；那个键同时是这局的游玩键时留给游玩（按下即接手），
- *  只能拖进度条（catch 缺省的移动键就是 ← / →）。按实际键位判，不写死模式。 */
-export function radioSeekKeyAction(
+/** 电台自动在手时这次按下是不是观看控制：只认观看局回放键里的两个 seek 动作（缺省 ← / →）与快进（缺省 Shift，#170），改键照新键；
+ *  那个键同时是这局的游玩键时留给游玩（按下即接手），只能拖进度条（catch 缺省的移动键就是 ← / →、冲刺就是 Shift）。按实际键位判，不写死模式。
+ *  暂停、逐帧、Ctrl+H 不接：实况局的暂停是暂停菜单，逐帧要停走时钟。 */
+export function radioWatchKeyAction(
   trigger: PhysicalKey,
   pressed: ReadonlySet<PhysicalKey>,
   overrides: GlobalShortcutOverrides,
   playKeys: ReadonlyMap<RulesetActionId, readonly Slot[]>,
-): 'seekReplayBackward' | 'seekReplayForward' | null {
+): 'seekReplayBackward' | 'seekReplayForward' | 'fastForwardReplay' | null {
   const action = watchActionFor(trigger, pressed, overrides)
-  if (action !== 'seekReplayBackward' && action !== 'seekReplayForward') return null
+  if (action !== 'seekReplayBackward' && action !== 'seekReplayForward' && action !== 'fastForwardReplay') return null
   return isPlayKey(trigger, playKeys) ? null : action
 }
 

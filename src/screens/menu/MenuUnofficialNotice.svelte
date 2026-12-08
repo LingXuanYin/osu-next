@@ -3,8 +3,8 @@
   // 项目名、免责句，以及四条规范地址（官网、源码仓、上游 osu! 源码仓、osu! 官网），地址原样显示、可直接点击、不得遮挡或用 CSS 隐藏。
   // 官方主菜单没有对应物（开源发布时加的，见 `PRODUCT.md` 偏离登记），所以版式不是照官方搬的，只有单位与字号照本屏的既有元素取。常驻、不设关闭钮。
   //
-  // 不在官方域名上（`isOfficialHost`，白名单在 `settings/projectLinks.ts`）时，归属块上方多一块第三方部署提示，导流到官网。
-  // 这块提示没有任何开关：不读 query、不读环境变量、不读设置，只看 `location.hostname`。
+  // 不是官方部署（`isOfficialDeployment`，白名单在 `settings/projectLinks.ts`）时，归属块上方多一块第三方部署提示，导流到官网。
+  // 这块提示没有任何开关：不读 query、不读环境变量、不读设置，只看页面的主机名、路径与嵌入它的页面（`currentDeployment`）。
   //
   // 挂在 `.mm-content` 里、排在按钮行之后（按钮行整屏 `inset: 0`，排在它前面就会被盖住，点不到链接）。进场淡入随 `.mm-content`。
   // 两层：外层 `.mm-notice` 只跟退场的整组底部元素走（`--mm-bottom-scale` / `--mm-bottom-alpha`，与提示卡同一组变量、同一帧、不带过渡）；
@@ -18,10 +18,10 @@
   import { MenuStrings } from '../../i18n/strings/menu.ts'
   import { APP_NAME } from '../../settings/buildInfo.ts'
   import { CHANNEL } from '../../channel/platform.ts'
-  import { isOfficialHost, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
+  import { currentDeployment, isOfficialDeployment, OSU_WEBSITE_URL, PROJECT_URL, SITE_URL, UPSTREAM_OSU_REPO_URL } from '../../settings/projectLinks.ts'
 
   // 渠道构建（小红书、Reddit Devvit 等，`channel/platform.ts`）由本项目自己发布到宿主平台，页面跑在平台的域名上，不算第三方部署。
-  const thirdParty = CHANNEL === 'web' && !isOfficialHost(location.hostname)
+  const thirdParty = CHANNEL === 'web' && !isOfficialDeployment(currentDeployment())
 
   /** 两组：本项目（官网、源码仓）与上游 osu!（源码仓、官网）。组名是专名，不翻译。 */
   const GROUPS: readonly { readonly name: string; readonly urls: readonly string[] }[] = [
@@ -77,6 +77,46 @@
     transform-origin: 0 100%;
     transform: scale(var(--mm-bottom-scale, 1));
     opacity: var(--mm-bottom-alpha, 1);
+  }
+  /* #159：手机视口里归属块进了 `MainMenu.svelte` 的底部弹性盒（`.mm-bottom`），不再自己绝对定位。字号、行高、不透明度、底色都不变（全局单位排字，
+   * 见 `.mm-bottom` 的 `--u`）：竖屏占满宽、叠在提示卡上方，四条地址各占一行原样可见；横屏在底部条左侧，同一组的两条地址并排（两行四条），
+   * 免责句按地址行的宽折行，块高约 104 单位（`menuLogoLayout.ts` 的 `landscapeBottomReserveUnits` 按它预留），地址照旧在任意字符处折行。 */
+  :global(.menu-stage[data-phone-layout]) .mm-notice {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    width: auto;
+    max-width: none;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice {
+    flex: 0 1 auto;
+    width: max-content;
+    max-width: calc(100% - var(--u) * 240);
+  }
+  /* 竖屏块占满宽：多出来的宽给地址列，组名列只取自身宽（两列都是 auto 时多余的宽会平分，组名与地址之间空出一大截）。 */
+  :global(.menu-stage[data-phone-layout='portrait']) .mm-notice-links {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  /* 横屏、非官方域名：第三方部署提示与归属块并排（归属块在左、提示在右吃掉剩下的宽），底部条不加高；提示卡挪到底部条之上（`MenuTipDisplay.svelte`）。 */
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice:has(.mm-third-party) {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice:has(.mm-third-party) .mm-notice-body {
+    flex-direction: row-reverse;
+    align-items: stretch;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-third-party {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice-links {
+    grid-template-columns: auto auto auto;
+  }
+  /* 第二条地址前的空组名格（`aria-hidden`、没有文字）在并排时不占格，同组的两条地址落在同一行。 */
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-notice-row:not(.is-group-start) > .mm-notice-group {
+    display: none;
   }
   /* 韩文按空格词界折行（同 `app.css` 的 #76 规则；地址仍由 `overflow-wrap: anywhere` 兜底）。日文的按文节折行是全局规则。 */
   .mm-notice:lang(ko) {

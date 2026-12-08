@@ -12,6 +12,8 @@ import {
   createVolumeController,
   decideWheelVolume,
   displayText,
+  isGlobalAltScroll,
+  BLOCK_ALT_SCROLL_VOLUME_ATTRIBUTE,
   quantizeVolume,
   roundHalfEven,
   observeVolumeSettings,
@@ -513,6 +515,18 @@ test('decideWheelVolume：挂载了全局滚轮的屏都调；ScrollDelta 为 0 
     assert.deepEqual(decideWheelVolume({ ...base, screen }), { adjust: true, delta: -2, isPrecise: true }, screen)
   }
   assert.deepEqual(decideWheelVolume({ ...base, screen: 'menu', scrollDeltaY: 0 }), { adjust: false })
+})
+
+// ppy/osu PR 38956：全局 Alt+滚轮（`ScrollAdjustsVolume(requireAltPressed: true)`）：Alt 按着、Ctrl / Shift / Super 都没按才算。
+test('isGlobalAltScroll：只有「Alt 单独按着」算；加 Ctrl、Shift、Meta 任何一个、或没按 Alt 都不算', () => {
+  const none = { altKey: false, ctrlKey: false, shiftKey: false, metaKey: false }
+  assert.equal(isGlobalAltScroll({ ...none, altKey: true }), true)
+  assert.equal(isGlobalAltScroll(none), false)
+  assert.equal(isGlobalAltScroll({ ...none, altKey: true, ctrlKey: true }), false)
+  assert.equal(isGlobalAltScroll({ ...none, altKey: true, shiftKey: true }), false)
+  assert.equal(isGlobalAltScroll({ ...none, altKey: true, metaKey: true }), false)
+  assert.equal(isGlobalAltScroll({ ...none, ctrlKey: true }), false)
+  assert.equal(BLOCK_ALT_SCROLL_VOLUME_ATTRIBUTE, 'data-block-alt-scroll-volume')
 })
 
 test('decideWheelVolume：游玩屏照 shouldAllowGameplayScroll（暂停放行；锁定且无 Alt 拦下；Alt 放行）', () => {

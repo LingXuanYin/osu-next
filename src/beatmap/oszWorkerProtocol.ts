@@ -74,8 +74,57 @@ export type OszWorkerResponse =
   | { readonly id: number; readonly ok: true; readonly result: OszWorkerResult }
   | { readonly id: number; readonly ok: false; readonly error: string }
 
-function unzipSelected(data: Uint8Array, selector: EntrySelector): Record<string, Uint8Array> {
-  return unzipSync(data, { filter: (file) => selectorMatches(selector, file.name) })
+/**
+ * 归档里单个条目解出后的体积上限：200 MiB（官方 `ZipArchiveReader.MaximumEntrySize = 200 * 1024 * 1024`，
+ * `latest-20261126:ZipArchiveReader.cs:36`；ppy/osu PR 38845 设 100 MiB，PR 39003 提到 200 MiB）。
+ * 官方在取某个条目的流时才查（`GetStream`，`:58-60`），超出抛 `InsufficientMemoryException`；这里对应「要解出的条目」，
+ * 在 fflate 开始 inflate 之前按中央目录声明的未压缩体积查，不 inflate 就拒绝。
+ */
+export const MAX_ARCHIVE_ENTRY_BYTES = 200 * 1024 * 1024
+
+/** 条目声明的未压缩体积超过上限就抛（对应官方 `ZipArchiveReader.GetStream` 的 `InsufficientMemoryException`）。 */
+export function assertEntrySizeAllowed(name: string, declaredBytes: number, maxBytes: number = MAX_ARCHIVE_ENTRY_BYTES): void {
+  if (declaredBytes > maxBytes) throw new Error(`Size of file "${name}" exceeds allowable limit of ${maxBytes} bytes`)
+}
+
+/**
+ * 找出名字只差大小写（含斜杠方向）的条目：返回第二个出现的那一个的规范化名，没有则 null。
+ * 官方导入时对归档里的每个文件名（去前缀、标准化路径之后）按 `OrdinalIgnoreCase` 查重，重复就抛
+ * `InvalidOperationException`（`RealmArchiveModelImporter.cs:520-535`，ppy/osu PR 38792）：模型按名字查文件不分大小写，
+ * 同时有 audio.mp3 与 Audio.MP3 的谱面一旦入库，取文件时断言失败。目录条目（以 `/` 结尾）不算文件，不参与。
+ */
+export function findCaseOnlyDuplicate(names: Iterable<string>): string | null {
+  const seen = new Set<string>()
+  for (const name of names) {
+    if (name.endsWith('/')) continue
+    const normalized = normalizeArchiveName(name)
+    if (seen.has(normalized)) return normalized
+    seen.add(normalized)
+  }
+  return null
+}
+
+/** 导入前的查重：只读中央目录（filter 恒返回 false，不 inflate 任何字节），有只差大小写的条目就抛（与官方同一条件，见 `findCaseOnlyDuplicate`）。 */
+export function assertNoCaseOnlyDuplicates(data: Uint8Array): void {
+  const names: string[] = []
+  unzipSync(data, {
+    filter: (file) => {
+      names.push(file.name)
+      return false
+    },
+  })
+  const duplicate = findCaseOnlyDuplicate(names)
+  if (duplicate !== null) throw new Error(`Multiple files with the name "${duplicate}" (ignoring case) are present. Only one of them can be kept.`)
+}
+
+export function unzipSelected(data: Uint8Array, selector: EntrySelector, maxEntryBytes: number = MAX_ARCHIVE_ENTRY_BYTES): Record<string, Uint8Array> {
+  return unzipSync(data, {
+    filter: (file) => {
+      if (!selectorMatches(selector, file.name)) return false
+      assertEntrySizeAllowed(file.name, file.originalSize, maxEntryBytes)
+      return true
+    },
+  })
 }
 
 function parseBytes(bytes: Uint8Array): Beatmap {

@@ -10,7 +10,8 @@
 //     `badgeNum` 只数出现过的徽章；`badgeNum < badges.Count - 1`（六枚徽章，即前五枚）用 dink，最后一枚（只有 X / XH 才会走到）用 dink-max；
 //   · impact  `:318-327`：评级字母出现（`TEXT_APPEAR_DELAY` 之后）的那一刻，样本按评级选（`:375-399`）；
 //   · 掌声    `:330-333`：impact 之后再 545 ms，经 `ResultsScreen.PlayApplause`（`ResultsScreen.cs:261-313`：音量 0.8，样本按评级选）。
-// 官方 B 以上会再叠一个 `applause`（只有旧皮肤才有这个样本，默认皮肤取不到、落到后一个），本仓没有这条皮肤查找，不叠。
+// 官方 B 以上的查找名列表是 `[applause, Results/applause-x]`（`ResultsScreen.cs:270-272`），第一个找到的算数：旧皮肤带 `applause` 就用它，没有才落到后一个。
+// 这条皮肤查找放在输出端（`audio/uiSkinSamples.ts`，按样本 id 查 `applause`，只对 B / A / S 三档生效），本表只管时刻、音高与音量，样本 id 不变。
 // 填环期间的打点音（`scoreTickSound`，`:204`、`:271-288`、`:368-372`；#17 PR-1 推翻 Q31 后加）不是静态时刻：官方在 `Update` 里去抖
 // （`isTicking && now - lastTick >= tickPlaybackRate`），所以放在下面的 `nextScoreTick`，由调用方每帧问一次。
 

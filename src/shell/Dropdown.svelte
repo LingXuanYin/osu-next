@@ -438,7 +438,10 @@
     style:height={place && expanded ? `${place.height}px` : '0px'}
     style:visibility={place ? undefined : 'hidden'}
     role="presentation"
-    onwheel={(event) => event.stopPropagation()}
+    onwheel={(event) => {
+      // Alt+滚轮是全局调音量（官方 `ScrollAdjustsVolume(requireAltPressed: true)`，PR 38956），放行给 `App.svelte` 的全局处理。
+      if (!event.altKey) event.stopPropagation()
+    }}
   >
     <div class="dd-items" id={listId} role="listbox" aria-label={label} aria-labelledby={label ? undefined : labelledby} bind:this={itemsEl}>
       {#each visible as index (index)}

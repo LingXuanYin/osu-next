@@ -44,13 +44,14 @@ const ARGON_KEY_COUNTER_HEIGHT = 45
  * 按键计数器的高取决于它此刻显不显示：`KeyCounterDisplay` 把内容放进 `Content`（`Alpha = 0`、`AutoSizeAxes = Both`，`KeyCounterDisplay.cs:32-36`），隐藏时 `AlwaysPresent = false`
  * （`:70-80`），自动尺寸不计不在场的子件，整个计数器是 0 × 0，上沿就是锚点处的 −66；显示时高 45（`ArgonKeyCounter.cs:88-89`，`Height = 30 × 1.5`），上沿在 −66 − 45。
  * 所以实况默认（计数器隐藏）抬 66，回放或开了「始终显示按键计数器」抬 111。
+ * #158：默认位置上换成 Flow 按键计数器（设置「按键计数器样式」）时，`height` 传它的整排高 200（`FlowKeyCounterDisplay.cs:32-47`），同一条规则。
  * 旧版布局的件都不在右下，不抬（偏离：旧版布局里官方会按那些件的位置抬，本仓没有对应的右下件）。
  */
-export function bottomRightLiftUnits(keyCounter: { readonly family: HudFamily; readonly visible: boolean; readonly placement: Placement | null; readonly shown: boolean }): number {
+export function bottomRightLiftUnits(keyCounter: { readonly family: HudFamily; readonly visible: boolean; readonly placement: Placement | null; readonly shown: boolean; readonly height?: number }): number {
   if (!keyCounter.visible || keyCounter.family !== 'builtin') return 0
   const placement = keyCounter.placement ?? PLACEMENTS.keyCounter
   if (placement.anchor.x !== 1 || placement.anchor.y !== 1) return 0
-  const height = keyCounter.shown ? ARGON_KEY_COUNTER_HEIGHT * Math.abs(placement.scale.y) * placement.origin.y : 0
+  const height = keyCounter.shown ? (keyCounter.height ?? ARGON_KEY_COUNTER_HEIGHT) * Math.abs(placement.scale.y) * placement.origin.y : 0
   return Math.max(0, -placement.position.y + height)
 }
 

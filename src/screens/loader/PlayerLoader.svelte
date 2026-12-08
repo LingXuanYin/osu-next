@@ -84,7 +84,7 @@
   // 140（C-06 剩余）：左列提示卡与右栏的滑入 / 淡入 / 退场跑在合成器上（主线程装配游玩屏时照样走），见 `loaderSideTracks.ts`。
   import { LoaderSideTracks } from './loaderSideTracks.ts'
   import { contentInDelayMs, loaderVisualAt, restartBackdropAlphaAt, starPillAlphaAt, footerPopOutAt, LOGO_SCALE, FOOTER_POP_OUT_UNITS } from './loaderTimeline.ts'
-  import { OFFICIAL_TOOLBAR_UNITS, TARGET_DRAW_HEIGHT, TARGET_DRAW_WIDTH, screenUnits, subscribeToolbarShownFraction, toolbarShownFraction } from '../../design/screenUnits.ts'
+  import { OFFICIAL_TOOLBAR_UNITS, screenLayerUnit, screenUnits, subscribeToolbarShownFraction, toolbarShownFraction } from '../../design/screenUnits.ts'
   import { samplePlayer } from '../../audio/SamplePlayer.ts'
   import { blockedLayerAlphaAt, blockedLayerFadeOutAlpha } from './loaderBlocked.ts'
   import { attachBeatSync, type BeatSyncHandle } from '../../shell/beatSync.ts'
@@ -175,10 +175,10 @@
   /** 工具栏此刻占的高度（外层 px）= 比例 × 40·s1：从选歌页进来全显，重开回来（`PlayerLoader.cs:570-573` 隐藏）为 0，滑动中连续变。 */
   const toolbarPx = $derived(toolbarFraction * OFFICIAL_TOOLBAR_UNITS * screenUnits(viewportW, viewportH).s1)
   /** 46c / 151：本屏一个官方单位的像素，写成根节点的 `--loader-u`：min(W/1024, (H − 工具栏此刻的高)/768)，全显时 = u、收起时 = s1；
-   *  窄视口（≤ 720 宽，16b2 的纵向版式）是 1 px（样式表里的媒体查询给，脚本不写）。logo 占位的边长要用 px 数写进样式。 */
+   *  公式在 `screenUnits.ts` 的 `screenLayerUnit`（桌面即上式）。窄视口（≤ 720 宽，16b2 的纵向版式）是 1 px（样式表里的媒体查询给，脚本不写）。logo 占位的边长要用 px 数写进样式。 */
   const loaderUnitPx = $derived.by(() => {
     if (viewportW <= NARROW_MAX_WIDTH) return 1
-    return Math.min(viewportW / TARGET_DRAW_WIDTH, (viewportH - toolbarPx) / TARGET_DRAW_HEIGHT)
+    return screenLayerUnit(viewportW, viewportH, toolbarPx) // #159：与屏幕层同一份公式（手机视口按长边 1024 单位）
   })
   /** 球径 = 占位边长 × `SCALE_ADJUST` 0.94（`OsuLogo.cs:42`、`:177`；与 134 主菜单、`SharedLogo.svelte` 的 `LOCAL_BALL_UNITS` 同一换算）。
    *  占位边长本身是 `SizeForFlow × Scale`（`LogoTrackingContainer.cs:94`），不含 0.94。 */

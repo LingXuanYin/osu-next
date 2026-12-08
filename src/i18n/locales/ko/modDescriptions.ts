@@ -43,6 +43,7 @@ export default {
   'mods.description.catch.hd': '과일이 점점 사라집니다.',
   'mods.description.catch.mr': '과일이 좌우로 뒤집힙니다.',
   'mods.description.catch.rx': '마우스로 캐처를 조작하세요.',
+  'mods.description.catch.rf': '과일이 상해 버렸어요... 피하세요!',
 
   'mods.description.mania.ez': 'HP 감소가 너그러워지고, 필요한 정확도가 낮아지며, 추가 목숨이 생깁니다!',
   'mods.description.mania.hd': '키가 맞히기 전에 사라집니다!',

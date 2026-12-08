@@ -19,9 +19,11 @@
 // 排除 `Scaling`/`UIScale`（Q37 通则：桌面遗留设置不存在，见 CLAUDE.md 与 draft §2.9）。
 
 import type { RulesetId } from '../beatmap/types.ts'
+import type { ArcadeModeId } from '../arcade/core/types.ts'
 import { inferPrefer24HourTime } from '../i18n/hourCycle.ts'
 import { browserLanguages, detectLanguage } from '../i18n/languages.ts'
 import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
+import type { TaikoVerticalTrackSetting } from '../modes/taiko/trackFrame.ts'
 import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
 import type { GroupMode, SortMode } from '../screens/songSelectFilter.ts'
 import type { BrowseSetting, MirrorSetting } from '../mirror/types.ts'
@@ -35,6 +37,10 @@ export type HudVisibilityMode = 'never' | 'hideDuringGameplay' | 'always'
 
 /** mod 面板热键风格，官方 `ModSelectHotkeyStyle` 两值（`osu.Game/Overlays/Mods/Input/ModSelectHotkeyStyle.cs`：`Sequential` / `Classic`）。 */
 export type HotkeyStyle = 'sequential' | 'classic'
+/** #158：默认 HUD 的按键计数器样式。`classic` = 现有按键计数器（Argon / 旧版），`flow` = 官方 `FlowKeyCounterDisplay`（b1419e36）。 */
+export type KeyCounterStyle = 'classic' | 'flow'
+/** #198：导入的旧版皮肤对齐哪一边。`lazer` = 只用 lazer 正式流程会读旧皮肤的部分；`stable` = 另外把菜单光标、UI 音效、结算页等也换成皮肤里的。 */
+export type LegacySkinFidelity = 'lazer' | 'stable'
 
 /** 帧率上限的五个档位，官方 `FrameSync` 枚举，顺序照 `osu.Framework/Configuration/FrameSync.cs:11-26`
  *  （VSync / 2x refresh rate / 4x refresh rate / 8x refresh rate / Basically unlimited）。 */
@@ -57,6 +63,10 @@ export interface SettingDefinition<T> {
 function def<T>(key: string, value: T, bridge: 'singleton' | 'screen-local', tracked: boolean, group: string, precision?: number): SettingDefinition<T> {
   return precision === undefined ? { key, default: value, bridge, tracked, group } : { key, default: value, bridge, tracked, group, precision }
 }
+
+/** 视差量滑条的域（`OsuConfigManager.cs:141`）。 */
+export const MENU_PARALLAX_SCALE_MIN = 0
+export const MENU_PARALLAX_SCALE_MAX = 2
 
 export const SETTINGS_SCHEMA = {
   // --- 音量与音色场景（draft §2.5；消费者：`src/audio/` 的音频总线单例，本票不拥有，接线见报告）---
@@ -94,6 +104,9 @@ export const SETTINGS_SCHEMA = {
   fpsMeterEnabled: def('fpsMeterEnabled', false, 'screen-local', true, 'diagnostics'),
   /** 按键计数器 HUD 默认关闭（票面第 5 条验收）。 */
   keyCounterEnabled: def('keyCounterEnabled', false, 'screen-local', false, 'diagnostics'),
+  /** #158：按键计数器样式，缺省经典（官方默认 HUD 只有经典那一种）。官方没有这一项：Flow 计数器由玩家在皮肤编辑器里加进 HUD（`FlowKeyCounterDisplay.cs:14-58`），
+   *  本仓没有皮肤编辑器，用这一项代替（PRODUCT.md 登记的偏离）。导入皮肤的布局 JSON 写明了计数器时以皮肤为准（`hudSkinPlan.ts` 的 `defaultKeyCounterKind`）。消费者 `ArgonHud.svelte`。 */
+  keyCounterStyle: def('keyCounterStyle', 'classic' as KeyCounterStyle, 'screen-local', false, 'diagnostics'),
 
   // --- 游玩体验（对应官方 `CreateTrackedSettings` 里仍适用本项目范围的三项）---
   /** 官方 `OsuSetting.MouseDisableButtons` 是"禁用"语义（默认 false=不禁用）；本仓存正向
@@ -143,10 +156,14 @@ export const SETTINGS_SCHEMA = {
   /** 菜单光标大小（`MenuCursorSize`，默认 1.0，域 [0.5, 2]、步长 0.01，`OsuConfigManager.cs:114`；`MenuCursorContainer.cs:275` 起乘贴图基准比例）。设置页位置同上（`GeneralSettings.cs:31-37`）。 */
   menuCursorSize: def('menuCursorSize', 1, 'screen-local', false, 'shell', 0.01),
 
-  // --- 视差（50h；官方 `OsuConfigManager.cs:135`，pinned-b11b274d）---
-  /** 菜单视差（`MenuParallax`，默认开，`OsuConfigManager.cs:135`；设置页位置：用户界面 → 通用，光标大小之后、按住确认时间之前，`GeneralSettings.cs:38-42`）。
-   *  消费者：视差容器（`src/screens/background/parallaxDriver.ts`）每帧读它——背景栈与主菜单按钮容器（官方唯一的读点 `ParallaxContainer.cs:52`）。
+  // --- 视差（50h；#10 A12 起改为滑条，官方 latest-20261126 `OsuConfigManager.cs:139-141`）---
+  /** 菜单视差量（`MenuParallaxScale`，缺省 1、域 [0, 2]、步长 0.1，`OsuConfigManager.cs:141`；0 即关）。设置页位置：用户界面 → 通用，光标大小之后、按住确认时间之前
+   *  （`GeneralSettings.cs:38-44`）；标签 0 时显示「已禁用」，否则百分比（`LabelFormat`，同处）。
+   *  消费者：视差容器（`src/screens/background/parallaxDriver.ts`）每帧读它——背景栈与主菜单按钮容器（官方唯一的读点 `ParallaxContainer.cs:63`，`amount = ParallaxAmount × 视差量`）。
    *  不在 `CreateTrackedSettings()` 白名单里，`tracked: false`。 */
+  menuParallaxScale: def('menuParallaxScale', 1, 'screen-local', false, 'shell', 0.1),
+  /** 旧的菜单视差开关（官方 `MenuParallax`，标 `[Obsolete]`、计划 2027-01-01 移除，`OsuConfigManager.cs:376-378`）：**只为迁移存在，任何地方都不读它**。
+   *  开机读存储时若有它而没有 `menuParallaxScale`，就写成 开 → 1 / 关 → 0（`OsuGame.cs:1405-1406`；`store.ts` 的 `bindPersistence`）。 */
   menuParallax: def('menuParallax', true, 'screen-local', false, 'shell'),
 
   // --- 命中动画（18b 段 A 登记键；设置抽屉里的两行与其 UI 联动由段 C 接线，这里不加）---
@@ -157,6 +174,9 @@ export const SETTINGS_SCHEMA = {
   /** 官方 `TaikoRulesetSetting.RateAdjustedHitAnimation`，默认 true（`TaikoRulesetConfigManager.cs:21`，两棵树都有）。
    *  开着时弹跳时长不随倍速变（`DrawableHit.cs:197`）；`taikoHitAnimations` 关掉时它置灰（`TaikoSettingsSubsection.cs:56-59`）。 */
   taikoRateAdjustedHitAnimation: def('taikoRateAdjustedHitAnimation', true, 'screen-local', false, 'gameplay'),
+  /** #159：taiko 纵向下落轨道（官方没有，本仓新增；`src/modes/taiko/trackFrame.ts`）。`auto` = 竖屏时纵向（读 `deviceProfile` 的方向），`always` / `never` 不看方向。缺省 `auto`。
+   *  只改显示（音符从上往下落到底部的判定圈），解析、判定、计分、滚速语义不变。消费者 `TaikoPlayfieldRenderer`（订阅，改了立即重排）。设置页位置：规则集 → osu!taiko，命中动画两行之后。 */
+  taikoVerticalTrack: def('taikoVerticalTrack', 'auto' as TaikoVerticalTrackSetting, 'screen-local', false, 'gameplay'),
 
   // --- 改键（draft §2.2–2.4；本票核心新增，消费者：本文件同目录 `keybinds.ts` 及其 UI）---
   /** 只存"与编译期默认值不同"的槽位（差量存储），键是 `keybinds.ts` 的 `overrideKey()`。
@@ -194,12 +214,22 @@ export const SETTINGS_SCHEMA = {
   beatmapColoursEnabled: def('beatmapColoursEnabled', true, 'singleton', false, 'skin'),
   beatmapHitsoundsEnabled: def('beatmapHitsoundsEnabled', true, 'singleton', false, 'skin'),
 
+  // --- 皮肤（#198）：导入的旧版皮肤对齐 lazer 还是对齐 stable ---
+  /** 官方没有这一项（所有者裁定，#198）：`'lazer'` 只用 lazer 正式流程会读旧皮肤的那部分；`'stable'` 另外把结算页、菜单光标、通用 UI 音效、
+   *  暂停与失败遮罩、开场倒数等也换成皮肤里的。缺省 `'stable'`。只对导入的 `.osk` 起作用，内置皮肤不受影响。
+   *  `bridge: 'singleton'`：消费方只读 `src/skin/legacyFidelity.ts` 的派生值 `stableLegacyActive`，不直接读这个键。不弹 OSD。 */
+  legacySkinFidelity: def('legacySkinFidelity', 'stable' as LegacySkinFidelity, 'singleton', false, 'skin'),
+
   // --- 图形（32d 2a）：帧率上限 ---
   /** 帧率上限（32d 2a；官方 `FrameworkSetting.FrameSync`，默认 `Limit2x`，`FrameworkConfigManager.cs:42`；
    *  `tracked` 为 true，`FrameworkConfigManager.cs:62`）。**没有消费方**：32d 票面裁定 1（照官方做设置项、不加限帧门，
    *  浏览器出帧由 rAF 决定，页面拿不到显示器刷新率）；这里只存值。`bridge: 'singleton'`：官方这是框架级的全局设置，
    *  将来的消费者（渲染循环）是跨屏单例。 */
   frameSync: def('frameSync', 'limit2x' as FrameSyncMode, 'singleton', true, 'renderer'),
+  /** #159：触屏设备的「流畅优先」画质档（官方没有，官方客户端不在手机浏览器里）。只在 `deviceProfile.input === 'touch'` 时起作用，缺省开：
+   *  游玩画布的分辨率上限 2 倍像素比、故事板视频不播（退回静态背景）。桌面上这一项不显示、不起作用。规则与依据见 `src/platform/mobileQuality.ts`。
+   *  读方：`engine/PixiApp.ts`（建 / 复用画布时的分辨率）、`Gameplay.svelte`（视频来源）；写方：设置页图形 > 渲染里的触屏专用开关。 */
+  touchPerformanceProfile: def('touchPerformanceProfile', true, 'screen-local', false, 'renderer'),
 
   // --- 规则集 → osu!mania（20b B 段；官方 `ManiaRulesetConfigManager.cs`，pinned-b11b274d）---
   /** 滚动速度（官方 `ManiaRulesetSetting.ScrollSpeed`，`SetDefault(…, 8.0, 1.0, 40.0, 0.1)`，`ManiaRulesetConfigManager.cs:24`：
@@ -284,6 +314,9 @@ export const SETTINGS_SCHEMA = {
   /** 全局模式：工具栏的模式选择器与选歌页的按模式筛选都读它（官方 `Ruleset` bindable，`OsuGame.cs:420-436`）。
    *  读回来的值先过 `readStoredRuleset`（`src/modes/globalRuleset.ts`），不合法的按缺省 osu!。 */
   globalRuleset: def('globalRuleset', 'osu' as RulesetId, 'singleton', false, 'shell'),
+  /** #160: the selected arcade mode (Trace, Dash, ...) on top of `globalRuleset`; `null` = an official ruleset is selected.
+   *  Read back through `readStoredArcadeMode` (`src/arcade/shell/playModeStore.ts`): unknown or unshipped values read as `null`. */
+  globalArcadeMode: def('globalArcadeMode', null as ArcadeModeId | null, 'singleton', false, 'shell'),
 
   // --- 选歌页（34d 第二阶段，D330）：排序方式、分组方式、星级滑块两端，离开选歌页再回来还在 ---
   /** 选歌页排序方式（官方 `OsuSetting.SongSelectSortingMode`，默认 `SortMode.Title`，`OsuConfigManager.cs:53`；`FilterControl.cs:227` 把排序下拉绑在它上面）。

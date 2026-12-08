@@ -109,6 +109,10 @@ export const CORE_MODS: readonly CoreModDef[] = [
   { acronym: '8K', name: 'Eight Keys', type: 'Conversion', classicHotkey: null },
   { acronym: '9K', name: 'Nine Keys', type: 'Conversion', classicHotkey: null },
   { acronym: '10K', name: 'Ten Keys', type: 'Conversion', classicHotkey: null },
+  // #158：catch 的 Rotten Fruits（`CatchModRottenFruits.cs:24-29`，tag 2026.1204.0-tachyon，ppy/osu #37065）。只在 catch（`CatchRuleset.cs:161`）；
+  // 执行层：判定取反与冲刺清空在 `modes/catch/CatchRuleset.ts`，换色、弹出动画、不放盘不发光、Fail 残影在 `CatchPlayfieldRenderer.ts`，
+  // 难度在 `difficulty/catch/calculator.ts`。与 AT、CN 的互斥在 `automationMods.ts`；面板位置在 `panelOrder.ts`。
+  { acronym: 'RF', name: 'Rotten Fruits', type: 'Conversion', classicHotkey: null },
   WIND_UP_DEF,
   WIND_DOWN_DEF,
   ADAPTIVE_SPEED_DEF,
@@ -172,6 +176,8 @@ const CORE_RULESET_COVERAGE: Readonly<Partial<Record<string, readonly RulesetId[
   '10K': ['mania'],
   IN: ['mania'],
   SW: ['taiko'],
+  // #158：RF 只在 catch 注册（`CatchRuleset.cs:161`，tag 2026.1204.0-tachyon）。
+  RF: ['catch'],
   CS: ['taiko', 'mania'],
   // 22f：DA 四模式都有；RD 没有 catch（`CatchRuleset.cs:135-141`）；MR 没有 taiko（`TaikoRuleset.cs:156-165`）。
   RD: ['osu', 'taiko', 'mania'],
@@ -310,6 +316,8 @@ export const MOD_RANKED: Readonly<Record<string, RankedEntry>> = {
   AC: { rule: rankedAlways },
   // 22l：`ModSynesthesia.cs:13-20` 全文没有 `Ranked` 覆写，osu! 与 catch 的子类也没有，沿用基类 `Mod.cs:117` 的 false。
   SY: { rule: rankedNever },
+  // #158：`CatchModRottenFruits.cs`（tag 2026.1204.0-tachyon）没有 `Ranked` 覆写，沿用基类 `Mod.cs` 的 false。
+  RF: { rule: rankedNever },
   // 302：见上面的出处块（DS 与 1K–10K）。
   DS: { rule: rankedNever },
   '1K': { rule: rankedNever },

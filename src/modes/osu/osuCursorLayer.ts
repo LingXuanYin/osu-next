@@ -55,6 +55,8 @@ import {
   legacyCursorExpandScaleAt,
   legacyCursorRippleAt,
   legacyCursorRotationAt,
+  legacyTrailIntervalMultiplier,
+  legacyTrailLifetimeMs,
   legacyTrailPartAlpha,
   playfieldBorderGeometry,
   playfieldBorderTransitionAt,
@@ -562,7 +564,7 @@ export class OsuCursorLayer {
       // 分离拖尾：原点按 `CursorCentre`、不加色（`:47-53`）；否则原点是中心（基类默认）、加色。
       this.trailAnchor = legacyTrail.disjoint && !legacyTrail.centre ? 0 : 0.5
       this.trailBlend = legacyTrail.disjoint ? 'normal' : 'add'
-      this.trailLifetimeMs = legacyTrail.disjoint ? 150 : 500
+      this.trailLifetimeMs = legacyTrailLifetimeMs(legacyTrail.disjoint)
       this.trailModel = new CursorTrailModel({
         textureDisplayWidthPx: this.trailDisplayWidth,
         lifetimeMs: this.trailLifetimeMs,
@@ -948,7 +950,7 @@ export class OsuCursorLayer {
       this.trailLastAddedY = this.pos.y
       this.trailModel.setCursorScaleX(this.cursorScale)
       // 旧版（沿路径插片的那种）间距乘数 = 1 / max(光标尺寸设置, 1)（`LegacyCursorTrail.cs:71`，读的是设置本身，不含自动尺寸与 mod）。
-      if (legacyTrail !== null) this.trailModel.setIntervalMultiplier(1 / Math.max(cursorSizeSetting, 1))
+      if (legacyTrail !== null) this.trailModel.setIntervalMultiplier(legacyTrailIntervalMultiplier(cursorSizeSetting))
       // 新片的缩放取当前的按下放大（`OsuCursorContainer.cs:93` 的 `CurrentExpandedScale`），间距取光标尺寸（`:74` 的 `CursorScale`），两个不是同一个值。
       this.trailModel.addPosition(this.pos.x / this.trailDrawScale, this.pos.y / this.trailDrawScale, nowMs, this.expandScale, this.expandScale)
     }

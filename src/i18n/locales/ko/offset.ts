@@ -21,6 +21,8 @@ export default {
   'settings.offset.wizard_warming_up': '먼저 박자를 듣고, 익숙해지면 언제든 탭을 시작하세요',
   'settings.offset.wizard_tapping': '박자마다 탭하세요',
   'settings.offset.wizard_pad_label': '탭 영역: 박자마다 클릭하거나 아무 키나 누르세요',
+  'settings.offset.wizard_step_3_touch': '그다음 박자마다 원을 탭하세요. 총 {count}번 기록합니다.',
+  'settings.offset.wizard_pad_label_touch': '탭 영역: 박자마다 탭하세요',
   'settings.offset.wizard_progress': '기록됨 {count} / {target}회',
   'settings.offset.wizard_last_tap': '최근 탭 {value}',
   'settings.offset.wizard_last_tap_ignored': '최근 탭 {value}(집계 제외)',

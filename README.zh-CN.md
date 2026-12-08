@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.svg" alt="su!webo — 浏览器原生 osu!lazer 移植" width="100%" />
+<img src="docs/assets/hero-banner.svg" alt="osu!next — 浏览器原生 osu!lazer 移植" width="100%" />
 
 <br />
 <br />
@@ -11,13 +11,14 @@
 [![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
 [![在线试玩](https://img.shields.io/badge/在线试玩-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
 [![GitHub Pages](https://img.shields.io/badge/镜像站-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![X](https://img.shields.io/badge/X-@YGNC232031-000000?logo=x&logoColor=white)](https://x.com/YGNC232031/status/2127267299203960899)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
 <br />
 
-### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)**
+### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[作者 X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
-*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。项目仓库：[LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo)。*
+*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。原名 su!webo。项目仓库：[LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo)。*
 
 <sub>发布前预览站（待发布的改动，可能不稳定）：[suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link)。正常游玩请用上面的正式站。</sub>
 
@@ -26,11 +27,11 @@
 ---
 
 > **非官方项目声明**
-> **su!webo** 是独立的非官方开源项目，与 ppy Pty Ltd 无关，也未获得其认可。「osu!」是 ppy Pty Ltd 的商标。本项目不使用官方 `osu-resources` 中的任何皮肤贴图、音效或字体素材。
+> **osu!next** 是独立的非官方开源项目，与 ppy Pty Ltd 无关，也未获得其认可。「osu!」是 ppy Pty Ltd 的商标。本项目不使用官方 `osu-resources` 中的任何皮肤贴图、音效或字体素材。
 
 ## 项目简介
 
-**su!webo** 将 [osu!lazer](https://github.com/ppy/osu) 的核心游玩逻辑、四模式规则、难度计算、计分与血量系统、Mod、回放、故事板及 Argon 风格界面交互完整移植到现代浏览器中：
+**osu!next** 将 [osu!lazer](https://github.com/ppy/osu) 的核心游玩逻辑、四模式规则、难度计算、计分与血量系统、Mod、回放、故事板及 Argon 风格界面交互完整移植到现代浏览器中：
 
 - **纯前端静态站**：`vite build` 产物可直接部署到任意静态托管平台，**无后端、无账号、无联机对战、无数据上报**。除站点自身外，唯一的网络访问是你自己打开的谱面列表：它从第三方镜像站搜索并下载谱面。
 - **本地优先、隐私可控**：在本地直接导入 `.osz` 谱面、`.osk` 皮肤与 `.osr` 回放；所有曲库、成绩、回放、皮肤和设置均保存在浏览器本地 IndexedDB 中，从不上传。你也可以用应用里的谱面列表搜索并下载谱面，这是唯一会联网的地方：浏览器直接连接非官方的第三方镜像站（Mino、osu.direct，SayoBot 兜底），对方能看到你的搜索词和 IP 地址；封面与试听从官方的 `assets.ppy.sh`、`b.ppy.sh` 加载，这两个站同样能看到你的 IP 地址；这些请求都带浏览器默认的 `Referer`（写明本站来源），因为有的镜像没有它会拒绝下载。除此之外不发送任何数据，本地游玩完全离线可用。
@@ -44,7 +45,7 @@
 ## 界面预览
 
 <div align="center">
-  <img src="docs/assets/screenshots/song-select.png" alt="su!webo 选歌界面" width="96%" />
+  <img src="docs/assets/screenshots/song-select.png" alt="osu!next 选歌界面" width="96%" />
   <br />
   <sub><em>选歌界面 —— 星级光谱筛选、谱面详情、Mod 状态与本地排行</em></sub>
 </div>
@@ -196,9 +197,9 @@ src/
 
 ## 许可证与第三方声明
 
-本项目源代码受 **[su!webo 源代码许可协议](LICENSE)**（强制原样归属、禁止换皮重命名与非商业授权）约束。
+本项目源代码受 **[osu!next 源代码许可协议](LICENSE)**（强制原样归属、禁止换皮重命名与非商业授权）约束。
 
-- **强制原样归属要求**：任何针对本代码库（或其任意部分）的使用、Fork、修改、再分发、封装或部署/托管行为，均必须在打开其源码主页、构建产物及任何后续产物的第一眼可见位置原样保留 `su!webo` 项目标识及以下四条链接，且不得删改、隐藏或换皮重命名：
+- **强制原样归属要求**：任何针对本代码库（或其任意部分）的使用、Fork、修改、再分发、封装或部署/托管行为，均必须在打开其源码主页、构建产物及任何后续产物的第一眼可见位置原样保留 `osu!next` 项目标识及以下四条链接，且不得删改、隐藏或换皮重命名：
   - 项目仓库：<https://github.com/LingXuanYin/suwebo>
   - 项目官网：<https://suwebo.anti-entropy.link/>
   - 上游 osu! 仓库：<https://github.com/ppy/osu>
