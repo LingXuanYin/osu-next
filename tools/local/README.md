@@ -45,7 +45,7 @@ node tools/check-style-blocks.mjs src/App.svelte          # 传真实路径；�
       3. 只结束 webServer 那一枝：`taskkill /PID <它的 cmd> /T /F`。
 
       结束之后 Playwright 照常写完汇总与 JSON，外层脚本的收尾（`exit.txt`、拷现场）也跑完了。
-  - **全量门禁分 A / B 两段串行**，每段都要在 2 小时内跑完。各段的口径、结果与定性见 [`.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md)。
+  - **全量门禁分 A / B 两段串行**，每段都要在 2 小时内跑完。各段的口径、结果与定性见 [`.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md`](https://github.com/LingXuanYin/osu-next/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/audits/2026-10-13-local-gate-baseline.md)。
   - **浏览器锁**（2026-11-10）：`e2e.mjs`、`shot.mjs` 构建完、起浏览器之前拿一把锁（`<git 公共目录>/ow-browser.lock`，所有 worktree 共用）。拿不到时立即退出，退出码 75，消息里写着占用的槽位和你前面还排着谁；45 秒后重跑，源码自上次构建没改就加 `--no-build`，不要自己写循环排队。排队按首次尝试的先后（`ow-browser-queue/`），10 分钟没再来的登记作废；持锁的 PID 已不在时下一次运行自动接管。构建不占锁，可以并行。
   - **在 worktree 里同样可用**（2026-10-20）：`.claude/worktrees/<名>/` 下照常跑；`tools/local/` 和 `vite.config.ts` 按 Node 的查找顺序逐级向上找 node_modules，worktree 没有自己的 node_modules 时用主仓的那份。
 - **发布构建（issue #4）**：`node tools/local/e2e.mjs <槽位> <端口> --release <spec…>` 用默认模式构建（`vite build`，测试钩子整段剥掉）。
@@ -92,7 +92,7 @@ SwiftShader 软件渲染**。`--gpu`（= `OW_E2E_GPU=1`）注入的参数让它�
 **不得给 `app.init()` 加 `powerPreference: 'high-performance'`**（历史回退两次）。
 
 - **本机可信**：DOM 结构与交互是否正确、静态版面与配色、任何由时钟驱动的**时序计算结果**、帧率与限帧的计算逻辑。
-- **本机 `--gpu` 下 rAF 只有约 32 fps**（2026-10-13 leader 实测，证据 [`.scratch/rebuild/lane-reports-2026-10-01/24g-evidence/leader-raf-probe.txt`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/lane-reports-2026-10-01/24g-evidence/leader-raf-probe.txt)）：
+- **本机 `--gpu` 下 rAF 只有约 32 fps**（2026-10-13 leader 实测，证据 [`.scratch/rebuild/lane-reports-2026-10-01/24g-evidence/leader-raf-probe.txt`](https://github.com/LingXuanYin/osu-next/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/lane-reports-2026-10-01/24g-evidence/leader-raf-probe.txt)）：
   `channel: 'chromium'` + 硬件渲染时 p50 31.3 ms，有头无头、核显独显都一样；默认的 headless-shell + SwiftShader 是 16.7 ms；
   加 `--disable-gpu-vsync --disable-frame-rate-limit` 回到 17.6 ms ⇒ vsync 源约 32 Hz。
   - **32 Hz 是远程桌面会话的属性，不是这台机器的**（2026-10-18 leader 读数）：

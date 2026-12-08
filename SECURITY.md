@@ -21,7 +21,7 @@ Please **do not** disclose security vulnerabilities in public GitHub issues.
 
 Instead, report vulnerabilities privately through GitHub's Private Vulnerability Reporting:
 
-- **Report privately:** <https://github.com/LingXuanYin/suwebo/security/advisories/new>
+- **Report privately:** <https://github.com/LingXuanYin/osu-next/security/advisories/new>
 
 When reporting, please include:
 

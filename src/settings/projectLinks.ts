@@ -4,13 +4,13 @@
 // 86 号票的设置页两个外链（「了解 osu!next」「报告问题」）也读这里。#153 起它们不再有任何隐藏开关：任何构建、任何部署都显示。
 
 /** osu!next 官网（LICENSE「Project Official Website」）。 */
-export const SITE_URL = 'https://suwebo.anti-entropy.link/'
+export const SITE_URL = 'https://osu-next.anti-entropy.link/'
 
 /** osu!next 源码仓（LICENSE「Project Repository」）。设置页「了解 osu!next」的去处。 */
-export const PROJECT_URL = 'https://github.com/LingXuanYin/suwebo'
+export const PROJECT_URL = 'https://github.com/LingXuanYin/osu-next'
 
 /** 「报告问题」的去处：本项目仓库的 issue 列表（#76）。 */
-export const ISSUES_URL = 'https://github.com/LingXuanYin/suwebo/issues'
+export const ISSUES_URL = 'https://github.com/LingXuanYin/osu-next/issues'
 
 /** 上游 osu! 源码仓（LICENSE「Upstream osu! Repository」）。 */
 export const UPSTREAM_OSU_REPO_URL = 'https://github.com/ppy/osu'
@@ -26,9 +26,13 @@ export const OSUROAM_REPO_URL = 'https://github.com/lEttEr93/OsuRoam'
  * 不在表里的主机一律算第三方部署，主菜单会显示第三方部署提示（#153）。
  */
 export const OFFICIAL_HOSTS: readonly string[] = [
+  'osu-next.anti-entropy.link',
+  'osu-next-preview.anti-entropy.link',
+  // 旧域名：已改为 301 跳到新域名，但留在表里，跳转配置生效前后都不会被误判成第三方部署。
   'suwebo.anti-entropy.link',
-  'lingxuanyin.github.io',
   'suwebo-preview.anti-entropy.link',
+  // GitHub Pages：只按主机名判（`lingxuanyin.github.io` 是本项目的 Pages 主机），不看路径，所以 base 从 `/suwebo/` 改成 `/osu-next/` 不影响判定。
+  'lingxuanyin.github.io',
   // Discord Activity（`channel/discord.ts`）：本应用的 discordsays.com 主机，内容由 URL Mapping 代理自正式站。
   '1579019115509715057.discordsays.com',
   'localhost',
