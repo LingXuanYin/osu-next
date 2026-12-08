@@ -14,8 +14,8 @@ a copy of this repository, its source code, build artifacts, assets, and
 associated documentation files (collectively, the "Software"), to use, copy,
 modify, merge, publish, distribute, fork, embed, mirror, and deploy or host
 copies or derivative works of the Software or any portion thereof strictly for
-NON-COMMERCIAL purposes (or as expressly permitted under Section 4(b)) and
-strictly subject to all conditions set forth in this License.
+NON-COMMERCIAL purposes and strictly subject to all conditions set forth in
+this License.
 
 No Sublicensing or Relicensing: You may NOT sublicense the Software or any
 portion thereof, and you may NOT relicense any copy, fork, modification, or
@@ -84,41 +84,22 @@ Where and how the attribution must appear (First-Glance Visibility):
       "osu!next" name and the Required Attribution Block verbatim (for example,
       "osu!next (modified by <YourName>)").
 
-4. Non-Commercial Use; Third-Party Store Publishing Only With Public Revenue
-   Fully Dedicated to ppy
+4. Non-Commercial Use and Prohibition on Third-Party Store Publishing
 
 Without prior explicit written permission from LingXuanYin:
-  (a) No Commercial Exploitation: Except as expressly permitted under Section
-      4(b), you may NOT use, copy, modify, distribute,
+  (a) No Commercial Exploitation: You may NOT use, copy, modify, distribute,
       embed, wrap, mirror, or deploy/host the Software or any portion thereof
       for commercial advantage or monetary compensation, including but not
       limited to advertising monetization, paywalls, memberships/subscriptions,
       in-app purchases, paid hosting or SaaS, sponsored traffic diversion, or
       bundling into a commercial product or service.
-  (b) Third-Party App Store and Mini-Game Platform Publishing: You MAY
+  (b) No Third-Party App Store or Mini-Game Platform Publishing: You may NOT
       package, submit, list, distribute, or publish the Software or any portion
-      or derivative thereof on third-party application stores, game
-      storefronts, or mini-program / mini-game platforms (including but not
+      or derivative thereof on any third-party application store, game
+      storefront, or mini-program / mini-game platform (including but not
       limited to Apple App Store, Google Play, Steam, itch.io, WeChat Mini
       Games / Mini Programs, Douyin / TikTok Mini Games, Alipay Mini Programs,
-      Xiaohongshu / rednote Mini Tools, or similar distribution portals), only
-      if ALL of the following conditions are met:
-      (i)   Public Disclosure: All revenue of any kind derived directly or
-            indirectly from such listing or distribution (including but not
-            limited to sales, in-app purchases, advertising, platform
-            incentives, creator rewards, traffic subsidies, tips, and
-            sponsorships) is disclosed in full, and kept up to date, in a
-            place freely accessible to the public, stating the gross amounts,
-            every deduction made, and evidence of how the net amount was used.
-      (ii)  Net Proceeds Entirely to ppy: After deducting only the taxes,
-            platform commissions or channel fees, and payment processing fees
-            that were actually incurred and are directly attributable to that
-            revenue, 100% of the remaining amount is used to support ppy Pty
-            Ltd (for example, through osu!supporter or other support channels
-            officially offered by ppy). No portion may be retained by you or
-            by any third party.
-      (iii) All other Sections of this License, in particular Sections 2, 3,
-            5 and 6, continue to apply in full.
+      Xiaohongshu / rednote Mini Tools, or similar distribution portals).
 
 5. Preservation of License and Third-Party Notices
 
@@ -175,7 +156,7 @@ SOFTWARE.
 1. 授权范围（限非商业用途；禁止再许可与换协议）
 
 特此免费授予任何获得本代码库、源代码、构建产物、素材及相关文档文件（统称“本软件”）的个人或
-组织以下许可：仅限用于【非商业用途】（或第 4 条 (b) 款明确允许的情形）且在严格遵守本协议全部条款的前提下，可以使用、复制、
+组织以下许可：仅限用于【非商业用途】且在严格遵守本协议全部条款的前提下，可以使用、复制、
 修改、合并、发布、分发、Fork、嵌入、镜像以及部署或托管本软件或其任意部分的副本或衍生作品。
 
 禁止再许可或更换协议：您不得对本软件或其任意部分进行再许可（sublicense），亦不得将任何
@@ -224,24 +205,16 @@ SOFTWARE.
       “osu!next”原名与第 2 条必备归属声明的前提下明确注明修改状态（例如
       “osu!next (modified by <修改者>)”）。
 
-4. 非商业用途；第三方商店/小游戏平台上架须公示收益并全额支持 ppy
+4. 非商业用途与禁止第三方商店/小游戏平台上架
 
 未经 LingXuanYin 事先书面明确许可：
-  (a) 禁止商业化利用：除第 4 条 (b) 款明确允许的情形外，不得将本软件或其任意部分用于商业
-      利益或货币变现，包括但不限于投放广告
+  (a) 禁止商业化利用：不得将本软件或其任意部分用于商业利益或货币变现，包括但不限于投放广告
       变现、设置付费墙、会员/订阅收费、应用内购买、付费托管或 SaaS 服务、商业导流，或打包
       整合进商业产品与服务中。
-  (b) 第三方应用商店与小游戏平台上架：可以将本软件或其任意部分、衍生作品打包、提交、分发或
-      上架至第三方应用商店、游戏商店或小程序/小游戏平台（包括但不限于 Apple App Store、
-      Google Play、Steam、itch.io、微信小游戏/小程序、抖音小游戏、支付宝小程序、小红书小工具
-      及其他同类分发平台），但须同时满足以下全部条件：
-      (i)   收益公示：因该上架或分发直接或间接产生的全部收益（包括但不限于销售、应用内购买、
-            广告、平台激励、创作者奖励、流量补贴、打赏与赞助）须在公众可免费访问的位置完整
-            公示并持续更新，写明收入总额、每一项扣除及净额去向的凭证。
-      (ii)  净收益全额支持 ppy：仅可扣除实际发生且直接对应该笔收益的税费、平台抽成或渠道
-            费用及支付手续费；扣除后剩余金额须 100% 用于支持 ppy Pty Ltd（例如 osu!supporter
-            或 ppy 官方提供的其他支持渠道），您或任何第三方均不得保留任何部分。
-      (iii) 本协议其余各条（尤其第 2、3、5、6 条）继续完全适用。
+  (b) 禁止上架第三方应用商店与小游戏平台：不得将本软件或其任意部分、衍生作品打包、提交、
+      分发或上架至任何第三方应用商店、游戏商店或小程序/小游戏平台（包括但不限于 Apple App
+      Store、Google Play、Steam、itch.io、微信小游戏/小程序、抖音小游戏、支付宝小程序、小红书小工具
+      及其他同类分发平台）。
 
 5. 保留协议与第三方声明
 
