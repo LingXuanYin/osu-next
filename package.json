@@ -1,16 +1,16 @@
 {
-  "name": "suwebo",
+  "name": "osu-next",
   "private": true,
   "version": "0.0.0",
   "description": "Unofficial browser port of osu!lazer (ppy/osu, MIT) covering all four rulesets as a static front-end.",
   "license": "SEE LICENSE IN LICENSE",
-  "homepage": "https://suwebo.anti-entropy.link",
+  "homepage": "https://osu-next.anti-entropy.link",
   "repository": {
     "type": "git",
-    "url": "https://github.com/LingXuanYin/suwebo.git"
+    "url": "https://github.com/LingXuanYin/osu-next.git"
   },
   "bugs": {
-    "url": "https://github.com/LingXuanYin/suwebo/issues"
+    "url": "https://github.com/LingXuanYin/osu-next/issues"
   },
   "keywords": [
     "osu",
