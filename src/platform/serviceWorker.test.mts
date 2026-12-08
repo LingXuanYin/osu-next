@@ -15,18 +15,18 @@ test('只在生产构建、没有测试钩子、浏览器有 serviceWorker 时�
   assert.equal(shouldRegisterServiceWorker({ production: true, testHooks: false, hasServiceWorker: false }), false, '非安全上下文')
 })
 
-test('注册地址与作用域照 Vite 的 base：根域 / 与 Pages 的 /suwebo/', () => {
+test('注册地址与作用域照 Vite 的 base：根域 / 与 Pages 的 /osu-next/', () => {
   assert.deepEqual(serviceWorkerLocation('/'), { scriptUrl: '/sw.js', scope: '/' })
-  assert.deepEqual(serviceWorkerLocation('/suwebo/'), { scriptUrl: '/suwebo/sw.js', scope: '/suwebo/' })
-  assert.deepEqual(serviceWorkerLocation('/suwebo'), { scriptUrl: '/suwebo/sw.js', scope: '/suwebo/' })
+  assert.deepEqual(serviceWorkerLocation('/osu-next/'), { scriptUrl: '/osu-next/sw.js', scope: '/osu-next/' })
+  assert.deepEqual(serviceWorkerLocation('/osu-next'), { scriptUrl: '/osu-next/sw.js', scope: '/osu-next/' })
 })
 
 test('registerServiceWorker：条件不满足不调 register；满足时按 base 注册，被拒只记告警', async () => {
   const calls: unknown[] = []
   const ok = { register: async (url: string, opts: { scope: string }) => void calls.push([url, opts]) }
   assert.equal(registerServiceWorker({ production: false, testHooks: false, hasServiceWorker: true }, '/', ok), false)
-  assert.equal(registerServiceWorker({ production: true, testHooks: false, hasServiceWorker: true }, '/suwebo/', ok), true)
-  assert.deepEqual(calls, [['/suwebo/sw.js', { scope: '/suwebo/' }]])
+  assert.equal(registerServiceWorker({ production: true, testHooks: false, hasServiceWorker: true }, '/osu-next/', ok), true)
+  assert.deepEqual(calls, [['/osu-next/sw.js', { scope: '/osu-next/' }]])
   const warn = console.warn
   const warned: unknown[] = []
   console.warn = (...args: unknown[]) => void warned.push(args)
@@ -128,7 +128,7 @@ function loadWorker(scope: string, respond?: () => FakeResponse) {
   return { dispatch, network, stores, listeners }
 }
 
-for (const scope of ['/', '/suwebo/']) {
+for (const scope of ['/', '/osu-next/']) {
   test(`sw.js（作用域 ${scope}）：/api/、跨域、非 GET、range 请求、作用域外的路径都不拦`, async () => {
     const sw = loadWorker(scope)
     assert.equal(await sw.dispatch(request(`${scope}api/osu/status`)), null)
@@ -165,7 +165,7 @@ for (const scope of ['/', '/suwebo/']) {
   })
 }
 
-for (const scope of ['/', '/suwebo/']) {
+for (const scope of ['/', '/osu-next/']) {
   test(`sw.js（作用域 ${scope}）：导航到纯文本地址（LICENSE、第三方声明）不覆盖首页的缓存；首页导航照常更新`, async () => {
     const sw = loadWorker(scope)
     await sw.dispatch(request(scope, { mode: 'navigate' }))

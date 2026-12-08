@@ -7,20 +7,20 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml)
+[![CI](https://github.com/LingXuanYin/osu-next/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/osu-next/actions/workflows/ci.yml)
 [![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
-[![Live Demo](https://img.shields.io/badge/Play%20Online-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
-[![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![Live Demo](https://img.shields.io/badge/Play%20Online-osu--next.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://osu-next.anti-entropy.link)
+[![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/osu-next/)
 [![X](https://img.shields.io/badge/X-@YGNC232031-000000?logo=x&logoColor=white)](https://x.com/YGNC232031/status/2127267299203960899)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
 <br />
 
-### **[▶ Play Online (suwebo.anti-entropy.link)](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
+### **[▶ Play Online (osu-next.anti-entropy.link)](https://osu-next.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/osu-next/)** &nbsp;·&nbsp; **[X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
-*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Formerly su!webo. Repository: [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo).*
+*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Formerly su!webo. Repository: [LingXuanYin/osu-next](https://github.com/LingXuanYin/osu-next).*
 
-<sub>Pre-release preview (changes waiting to be published, may be unstable): [suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link). For normal play use the main site above.</sub>
+<sub>Pre-release preview (changes waiting to be published, may be unstable): [osu-next-preview.anti-entropy.link](https://osu-next-preview.anti-entropy.link). For normal play use the main site above.</sub>
 
 </div>
 
@@ -103,7 +103,7 @@
 
 ## Quick Start (Players)
 
-1. Open **[suwebo.anti-entropy.link](https://suwebo.anti-entropy.link)** (or the [GitHub Pages mirror](https://lingxuanyin.github.io/suwebo/)).
+1. Open **[osu-next.anti-entropy.link](https://osu-next.anti-entropy.link)** (or the [GitHub Pages mirror](https://lingxuanyin.github.io/osu-next/)).
 2. Drag and drop any `.osz` beatmap archive (or `.osk` skin / `.osr` replay) into the window — or use the import dialog in Song Select / Settings.
 3. Pick a ruleset from the top toolbar, configure mods if desired, and click a difficulty to play.
 
@@ -122,8 +122,8 @@
 
 ```bash
 # 1. Clone and install dependencies
-git clone https://github.com/LingXuanYin/suwebo.git
-cd suwebo
+git clone https://github.com/LingXuanYin/osu-next.git
+cd osu-next
 npm ci
 
 # 2. Start local dev server (http://localhost:5173)
@@ -200,8 +200,8 @@ Contributions, bug reports, and parity discrepancy reports are welcome! Please r
 This project's source code is governed by the **[osu!next Source License](LICENSE)** (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial).
 
 - **Required verbatim attribution:** Any use, fork, modification, redistribution, wrapping, or deployment/hosting of this codebase (or any portion thereof) must prominently display at first glance upon opening its source homepage, built artifact, or any downstream output — verbatim and without alteration, omission, or rebranding/renaming — the `osu!next` project identity and all four links:
-  - Project repository: <https://github.com/LingXuanYin/suwebo>
-  - Project website: <https://suwebo.anti-entropy.link/>
+  - Project repository: <https://github.com/LingXuanYin/osu-next>
+  - Project website: <https://osu-next.anti-entropy.link/>
   - Upstream osu! repository: <https://github.com/ppy/osu>
   - Upstream osu! website: <https://osu.ppy.sh/>
   - When including or deploying the Roam beatmap recommendation feature (`src/roam/`), also preserve verbatim: <https://github.com/lEttEr93/OsuRoam> (MIT).

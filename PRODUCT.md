@@ -47,7 +47,7 @@ web
 - **行为基准**：没导入皮肤时目标皮肤是 **Argon**（不是 Default / Triangles）。
 - **未决**：全站性的无障碍标准（WCAG 目标等级）没有由所有者定过，本记录不替所有者定。
 
-来源：`CLAUDE.md`「素材版权边界」「本项目自己的许可证」；`docs/asset-rules.md`；Argon 一条见归档 spec 故事 309、473（[`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)）。
+来源：`CLAUDE.md`「素材版权边界」「本项目自己的许可证」；`docs/asset-rules.md`；Argon 一条见归档 spec 故事 309、473（[`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/osu-next/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)）。
 
 ## Brand Commitments
 
@@ -60,7 +60,7 @@ web
 
 - 官方参照树：`../ppy-osu-ref/osu`（`pinned-b11b274d`）、`../ppy-osu-ref/osu-framework`（`pinned-framework-2026.629.0`），只读。
 - 进行中的工作：GitHub Issues。
-- 历史功能范围与工单（只作背景）：归档分支的 [`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/suwebo/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)（528 条用户故事）、[`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/suwebo/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues)。
+- 历史功能范围与工单（只作背景）：归档分支的 [`.scratch/rebuild/spec.md`](https://github.com/LingXuanYin/osu-next/blob/archive/pre-cleanup-2026-12/.scratch/rebuild/spec.md)（528 条用户故事）、[`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/osu-next/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues)。
 - 设计令牌：`design/_tokens.css` 与 `src/app.css`（两份要同步，见 `designTokensSync` 单测）。
 - **不存在的**：没有用户研究、没有真实用户测试记录、没有社区谱面、没有任何官方素材。未来工作不得虚构这几样。
 

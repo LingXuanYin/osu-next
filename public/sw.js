@@ -1,6 +1,6 @@
 /* osu!next service worker (#159). Hand-written, no dependencies; registered only in production builds (src/platform/serviceWorker.ts).
  *
- * Scope: the directory this file is served from, i.e. Vite's `base` (`/` for the root build, `/suwebo/` for the GitHub Pages build).
+ * Scope: the directory this file is served from, i.e. Vite's `base` (`/` for the root build, `/osu-next/` for the GitHub Pages build).
  * All paths below are derived from `registration.scope`, so the same file works under either base.
  *
  * Caching rules:

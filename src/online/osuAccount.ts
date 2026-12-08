@@ -83,7 +83,7 @@ export interface AccountDeps {
   notify: (notice: AccountNotice) => void
   /** 抹掉地址栏里的授权结果（`history.replaceState`）。 */
   clearFragment: () => void
-  /** 探测地址，缺省 `STATUS_PATH`。站点挂在子路径下时（GitHub Pages 的 `/suwebo/`）跟着站点根走，落到构建里的静态「未启用」文件。 */
+  /** 探测地址，缺省 `STATUS_PATH`。站点挂在子路径下时（GitHub Pages 的 `/osu-next/`）跟着站点根走，落到构建里的静态「未启用」文件。 */
   statusUrl?: string
 }
 

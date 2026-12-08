@@ -1314,7 +1314,7 @@
           <!-- #10 A19（官方 2716707 `QuickActionSettings.cs`）：会打开别的界面的按钮，文字后补省略号（只在按钮上，搜索与标签不带）。 -->
           {settingsItemLabel('run-setup-wizard')}...
         </button>
-        <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/suwebo`（地址在 `projectLinks.ts`）。#153 起任何构建都渲染，没有隐藏开关。 -->
+        <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/osu-next`（地址在 `projectLinks.ts`）。#153 起任何构建都渲染，没有隐藏开关。 -->
         <a
           class="quick-action-button quick-action-yellow-dark"
           href={PROJECT_URL}

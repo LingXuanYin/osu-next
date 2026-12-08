@@ -28,7 +28,7 @@ export const osuAccount = new OsuAccount({
   // 玩家在授权页点了取消不是出错：提示一句已取消，不用错误样式（#199）。
   notify: (notice) => void (notice === 'denied' ? pushInfo(t(NOTICE_TEXT[notice])) : pushError(t(NOTICE_TEXT[notice]))),
   clearFragment: () => history.replaceState(history.state, '', `${location.pathname}${location.search}`),
-  // 跟着站点根走（Pages 构建的 base 是 `/suwebo/`）：纯静态托管上落到构建里的静态「未启用」文件，不产生 404。
+  // 跟着站点根走（Pages 构建的 base 是 `/osu-next/`）：纯静态托管上落到构建里的静态「未启用」文件，不产生 404。
   statusUrl: `${import.meta.env.BASE_URL}api/osu/status`,
 })
 

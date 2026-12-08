@@ -49,7 +49,7 @@ body:
     attributes:
       label: Environment
       description: Browser, version, OS, and deployment URL (or local commit SHA).
-      placeholder: "e.g., Chrome 135 on Windows 11, https://suwebo.anti-entropy.link"
+      placeholder: "e.g., Chrome 135 on Windows 11, https://osu-next.anti-entropy.link"
     validations:
       required: true
   - type: textarea
