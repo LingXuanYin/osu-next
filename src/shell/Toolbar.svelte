@@ -56,6 +56,7 @@
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
   import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  import { mountToolbarItem, toolbarItems } from '../channel/hooks.ts'
   // #160: the arcade group after the official modes (design section 8), and the collapsed mode menu on phone portrait.
   import PlayModeIcon from '../arcade/shell/PlayModeIcon.svelte'
   import { globalArcadeMode, playMode, selectArcadeMode, selectOfficialRuleset, selectPlayMode } from '../arcade/shell/playModeStore.ts'
@@ -1002,6 +1003,10 @@
         </div>
       {/if}
 
+      {#each $toolbarItems as item (item.id)}
+        <div class="toolbar-item item-channel" use:mountToolbarItem={item}></div>
+      {/each}
+
       <div class="toolbar-item item-notifications">
         <button
           type="button"
@@ -1450,6 +1455,10 @@
     order: 6;
   }
   .toolbar[data-phone-layout='portrait'] .item-fullscreen {
+    order: 7;
+  }
+  /* 渠道项（`channel/hooks.ts` 的 `toolbarItems`）与全屏同序：文档里在全屏之后，所以落在全屏与通知之间。 */
+  .toolbar[data-phone-layout='portrait'] .item-channel {
     order: 7;
   }
   .toolbar[data-phone-layout='portrait'] .item-notifications {

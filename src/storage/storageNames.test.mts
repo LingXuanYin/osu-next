@@ -28,6 +28,8 @@ const PINNED: ReadonlyArray<readonly [file: string, names: readonly string[]]> =
   ['src/main.ts', ['settings', 'kv']],
   ['src/boot/bootPrecompile.ts', ['boot', 'kv', 'precompiledBuild']],
   ['src/modes/catch/argonAtlasWorker.ts', ['ow-argon-atlas', 'atlas']],
+  // Neta Studio / Cohub 渠道的 Agent 写谱任务表（只在 Cohub App 里写）。
+  ['src/channel/netaAgentRuntime.ts', ['osu-web-neta-agent-jobs', 'jobs', 'list']],
   // Service Worker 的缓存名：改前缀会让旧缓存清不掉（`startsWith('suwebo-')` 那一行）、新旧两套并存。
   ['public/sw.js', ['suwebo-assets-', 'suwebo-pages-', 'suwebo-']],
 ]

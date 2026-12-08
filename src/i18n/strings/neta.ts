@@ -19,8 +19,6 @@ export const NetaStrings = {
   agentWorking: msg('neta.agent.working', 'The Agent is charting {title}. Click to watch the chat.'),
   /** The host cannot open the chat from here (standalone App page): no click action. */
   agentWorkingBackground: msg('neta.agent.working_background', 'The Agent is charting {title} in a chat in this world. The chart is imported here when it is done.'),
-  /** Progress card while the audio is uploaded into the world (one request, no byte progress). */
-  agentUploading: msg('neta.agent.uploading', 'Putting {name} ({size} MB) into the world...'),
   /** The Agent chat ended without a new chart in charts/. */
   agentNoChart: msg('neta.agent.no_chart', 'The Agent chat for {title} ended without a new chart. The chat in this world shows why.'),
   /** Starting the Agent failed (upload or prompt). */
@@ -47,6 +45,29 @@ export const NetaStrings = {
   dialogSubmit: msg('neta.dialog.submit', 'Let the Agent chart it'),
   dialogSubmitRewrite: msg('neta.dialog.submit_rewrite', 'Let the Agent rewrite it'),
   dialogCancel: msg('neta.dialog.cancel', 'Cancel'),
+  // Progress block in the toolbar and its panel (`AgentJobsToolbar.svelte`).
+  jobsTitle: msg('neta.jobs.title', 'Agent charts'),
+  jobsTypical: msg('neta.jobs.typical', 'Usually 10-15 minutes'),
+  jobsBackground: msg('neta.jobs.background', 'Runs in a chat in this world; imported here when done'),
+  jobsReady: msg('neta.jobs.ready', 'Chart ready'),
+  jobsFailed: msg('neta.jobs.failed', 'No chart'),
+  jobsOpenChat: msg('neta.jobs.open_chat', 'Open chat'),
+  jobsShowReason: msg('neta.jobs.show_reason', 'See why'),
+  jobsOpenSongSelect: msg('neta.jobs.open_song_select', 'Open in song select'),
+  jobsClear: msg('neta.jobs.clear', 'Clear'),
+  jobsToolbarLabel: msg('neta.jobs.toolbar_label', 'Agent chart progress'),
+  stageUpload: msg('neta.jobs.stage.upload', 'Uploading'),
+  stageAnalyse: msg('neta.jobs.stage.analyse', 'Analysing'),
+  stageChart: msg('neta.jobs.stage.chart', 'Charting'),
+  stageCheck: msg('neta.jobs.stage.check', 'Checking'),
+  stagePack: msg('neta.jobs.stage.pack', 'Packing'),
+  stageImport: msg('neta.jobs.stage.import', 'Importing'),
+  stepUpload: msg('neta.jobs.step.upload', 'Upload'),
+  stepAnalyse: msg('neta.jobs.step.analyse', 'Analyse'),
+  stepChart: msg('neta.jobs.step.chart', 'Chart'),
+  stepCheck: msg('neta.jobs.step.check', 'Check'),
+  stepPack: msg('neta.jobs.step.pack', 'Pack'),
+  stepImport: msg('neta.jobs.step.import', 'Import'),
 }
 
 registerTranslations({ zh, ja, ko })

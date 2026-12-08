@@ -7,7 +7,8 @@
 //   - `screens/SongSelect.svelte` 的文件选择框 `accept`：拼上 `extraPickerAccept()`；
 //   - `screens/songSelectPanelMenu.ts` 的难度菜单：末尾拼上 `extraDifficultyMenuEntries()`；
 //   - `screens/SongSelect.svelte` 的 `onPanelMenuSelect`：没认出的 id 交给 `runDifficultyAction`；
-//   - `shell/JukeboxPopover.svelte`：渲染 `nowPlayingActions`。
+//   - `shell/JukeboxPopover.svelte`：渲染 `nowPlayingActions`；
+//   - `shell/Toolbar.svelte` 右组、通知按钮左边：每个 `toolbarItems` 挂一个空容器（没有注册时一个元素也不渲染）。
 import type { ContextMenuEntry } from '../shell/contextMenuLayout.ts'
 
 /** 和 `storage/importFlow.ts` 的 `ImportSourceFile` 同形；这里不导入它，免得主干与本文件互相引用。 */
@@ -46,6 +47,13 @@ export interface NowPlayingAction {
   readonly id: string
   readonly label: string
   run(target: NowPlayingTarget): void
+}
+
+/** 顶栏右组的渠道项。渠道自己挂进容器、自己管样式与显隐：没东西要显示时什么也不渲染，容器就不占位。 */
+export interface ToolbarItem {
+  readonly id: string
+  /** 挂进 `target`（顶栏里的一个 flex 容器，高度等于顶栏），返回卸载函数。 */
+  mount(target: HTMLElement): () => void
 }
 
 const claimers: FileClaimer[] = []
@@ -108,7 +116,32 @@ export const nowPlayingActions = {
   },
 }
 
+let toolbarList: readonly ToolbarItem[] = []
+const toolbarListeners = new Set<(list: readonly ToolbarItem[]) => void>()
+
+export function registerToolbarItem(item: ToolbarItem): void {
+  toolbarList = [...toolbarList, item]
+  for (const listener of [...toolbarListeners]) listener(toolbarList)
+}
+
+/** Svelte store 约定（`$toolbarItems`）。 */
+export const toolbarItems = {
+  subscribe(listener: (list: readonly ToolbarItem[]) => void): () => void {
+    toolbarListeners.add(listener)
+    listener(toolbarList)
+    return () => toolbarListeners.delete(listener)
+  },
+}
+
+/** Svelte action：`<div use:mountToolbarItem={item}>`。 */
+export function mountToolbarItem(node: HTMLElement, item: ToolbarItem): { destroy(): void } {
+  const unmount = item.mount(node)
+  return { destroy: unmount }
+}
+
 export function resetChannelHooksForTest(): void {
+  toolbarList = []
+  toolbarListeners.clear()
   claimers.length = 0
   difficultyActions.length = 0
   nowPlayingList = []

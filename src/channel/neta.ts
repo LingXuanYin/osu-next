@@ -237,6 +237,7 @@ export async function startNetaChannel(): Promise<void> {
     importFrom,
     agentImported,
     showImported: ({ setId, name }) => showImported({ setId, path: name, name, summary: null }),
+    presentSet: requestPresentBeatmapSet,
   })
   const openWorldFile = (spaceId: string, path: string): void => {
     if (isAudioName(path)) agent.offerSpaceAudio(spaceId, path)
@@ -261,6 +262,7 @@ export async function startNetaChannel(): Promise<void> {
       currentSpace: () => currentSpace,
       onAgentImport: (notice) => {
         agentImported.add(notice.path)
+        if (currentSpace) agent.noteAgentImport(currentSpace, notice.setId)
         showImported(notice)
       },
     }),
