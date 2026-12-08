@@ -1,13 +1,13 @@
 # Terms & Conditions · 使用条款
 
 **Effective Date / 生效日期:** 2026-12-06  
-**Project / 项目:** su!webo (`https://suwebo.anti-entropy.link/`, `https://github.com/LingXuanYin/suwebo`)
+**Project / 项目:** osu!next (`https://suwebo.anti-entropy.link/`, `https://github.com/LingXuanYin/suwebo`)
 
 ---
 
 ## 1. Unofficial Project & Trademark Notice · 非官方声明与商标声明
 
-su!webo is an independent, unofficial open-source project and is **not** affiliated with, sponsored by, or endorsed by **ppy Pty Ltd**. "osu!" is a trademark of ppy Pty Ltd.
+osu!next is an independent, unofficial open-source project and is **not** affiliated with, sponsored by, or endorsed by **ppy Pty Ltd**. "osu!" is a trademark of ppy Pty Ltd.
 
 - Project Official Website: https://suwebo.anti-entropy.link/
 - Project Repository: https://github.com/LingXuanYin/suwebo
@@ -16,9 +16,9 @@ su!webo is an independent, unofficial open-source project and is **not** affilia
 
 ## 2. License & Acceptable Use · 许可与使用规范
 
-- Use, redistribution, and modification of su!webo are governed by our repository [LICENSE](https://github.com/LingXuanYin/suwebo/blob/master/LICENSE).
+- Use, redistribution, and modification of osu!next are governed by our repository [LICENSE](https://github.com/LingXuanYin/suwebo/blob/master/LICENSE).
 - You are responsible for ensuring that any custom beatmaps (`.osz`), skins (`.osk`), or audio files you import comply with applicable copyright laws and host platform rules (including Reddit's User Agreement and Content Policy when playing inside Reddit).
-- su!webo is provided **"AS IS"** without warranty of any kind, express or implied, to the fullest extent permitted by applicable law.
+- osu!next is provided **"AS IS"** without warranty of any kind, express or implied, to the fullest extent permitted by applicable law.
 
 ## 3. Third-Party Services & External Mirrors · 第三方服务与外部镜像
 
@@ -26,7 +26,7 @@ su!webo is an independent, unofficial open-source project and is **not** affilia
 
 ## 4. Revenue Transparency · 收益透明承诺
 
-- su!webo is free to play. If any official channel generates net revenue (after mandatory platform fees and statutory taxes), 100% of net proceeds will be publicly disclosed and directed to supporting osu! official (ppy Pty Ltd) per our [LICENSE](https://github.com/LingXuanYin/suwebo/blob/master/LICENSE) and [ROADMAP](https://github.com/LingXuanYin/suwebo/blob/master/ROADMAP.md).
+- osu!next is free to play. If any official channel generates net revenue (after mandatory platform fees and statutory taxes), 100% of net proceeds will be publicly disclosed and directed to supporting osu! official (ppy Pty Ltd) per our [LICENSE](https://github.com/LingXuanYin/suwebo/blob/master/LICENSE) and [ROADMAP](https://github.com/LingXuanYin/suwebo/blob/master/ROADMAP.md).
 
 ## 5. Contact · 联系方式
 

@@ -15,7 +15,7 @@ export default {
   'shell.toolbar.ruleset_play_some': '来一局 {ruleset}',
   'shell.toolbar.rulesets_label': '游戏模式',
   'shell.toolbar.settings_tooltip': '设置',
-  'shell.toolbar.settings_tooltip_sub': '调整 su!webo 的各项行为',
+  'shell.toolbar.settings_tooltip_sub': '调整 osu!next 的各项行为',
   'shell.toolbar.jukebox_tooltip': '正在播放',
   'shell.toolbar.jukebox_tooltip_sub': '管理当前播放的曲目',
   'shell.toolbar.notifications_tooltip': '通知',

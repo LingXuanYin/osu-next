@@ -2787,7 +2787,7 @@
   /* 视觉验证第 2、3 轮的 `max-width: 60rem` 与居中列已经撤掉：抽屉贴左，与通知托盘在几何上不再冲突（票面「要建什么」5）。 */
 
   /* 页头（123，E-12）：标题 40、副标题 18（Content2 色），官方 `SettingsHeader.cs:44-49`，上下内边距 20（`:40`）。关闭钮取与抽屉里其余按钮同一套样式。 */
-  /* 关闭钮绝对定位在页头右上角（position: absolute），不占副标题的行宽：副标题占满页头宽度，换成更长的译文（英文「change the way su!webo behaves」）时不会为了让位给关闭钮而换行。
+  /* 关闭钮绝对定位在页头右上角（position: absolute），不占副标题的行宽：副标题占满页头宽度，换成更长的译文（英文「change the way osu!next behaves」）时不会为了让位给关闭钮而换行。
    * 官方 `SettingsHeader.cs:27-36`：标题与说明同在一个 RelativeSizeAxes.X 的文本流里，说明占满页头宽度。 */
   header {
     position: relative;

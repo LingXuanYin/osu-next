@@ -152,16 +152,17 @@ test.describe('桌面（没有触屏）', () => {
 })
 
 test.describe('PWA', () => {
-  test('清单可取到：名字 su!webo，图标都在，相对地址（根域与 /suwebo/ 两种 base 都对）', async ({ page }) => {
+  test('清单可取到：名字 osu!next，图标都在，相对地址（根域与 /suwebo/ 两种 base 都对）', async ({ page }) => {
     await page.goto('/')
     const href = await page.locator('link[rel="manifest"]').getAttribute('href')
     expect(href).toMatch(/manifest\.webmanifest$/)
     const manifest = await page.evaluate(async (url) => {
       const res = await fetch(url!)
-      return { status: res.status, body: (await res.json()) as { name: string; start_url: string; scope: string; icons: { src: string }[] } }
+      return { status: res.status, body: (await res.json()) as { name: string; short_name: string; start_url: string; scope: string; icons: { src: string }[] } }
     }, href)
     expect(manifest.status).toBe(200)
-    expect(manifest.body.name).toBe('su!webo')
+    expect(manifest.body.name).toBe('osu!next')
+    expect(manifest.body.short_name).toBe('osu!next')
     expect(manifest.body.start_url).toBe('./')
     expect(manifest.body.scope).toBe('./')
     for (const icon of manifest.body.icons) {
