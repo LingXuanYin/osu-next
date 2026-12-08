@@ -39,8 +39,8 @@ Please read these rules carefully before opening a PR — violations cannot be m
 ### Quick Start
 
 ```bash
-git clone https://github.com/LingXuanYin/suwebo.git
-cd suwebo
+git clone https://github.com/LingXuanYin/osu-next.git
+cd osu-next
 npm ci
 npm run dev        # Start Vite dev server at http://localhost:5173
 ```
@@ -78,7 +78,7 @@ Releases of the live site are not tied to merges: the site is rebuilt from `mast
 
 ### Historical ticket numbers
 
-Code comments often cite numbers like `332`, `46b` or `D28`. These are tickets and debt entries from before the move to GitHub Issues; their text is on the archive branch under [`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/suwebo/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues). New work references GitHub issues (`#30`).
+Code comments often cite numbers like `332`, `46b` or `D28`. These are tickets and debt entries from before the move to GitHub Issues; their text is on the archive branch under [`.scratch/rebuild/issues/`](https://github.com/LingXuanYin/osu-next/tree/archive/pre-cleanup-2026-12/.scratch/rebuild/issues). New work references GitHub issues (`#30`).
 
 ---
 

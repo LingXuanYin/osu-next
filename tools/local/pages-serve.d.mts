@@ -4,7 +4,7 @@ import type { Server } from 'node:http'
 export interface PagesServer {
   /** 底层 HTTP 服务。 */
   readonly server: Server
-  /** 带前缀的地址，形如 `http://127.0.0.1:<端口>/suwebo/`；端口传 0 时是系统分配的那个。 */
+  /** 带前缀的地址，形如 `http://127.0.0.1:<端口>/osu-next/`；端口传 0 时是系统分配的那个。 */
   readonly url: string
   close(): Promise<void>
 }
@@ -14,7 +14,7 @@ export interface PagesServeOptions {
   dir: string
   /** 监听端口，0 为系统分配。 */
   port: number
-  /** 子路径前缀，形如 `/suwebo/`。 */
+  /** 子路径前缀，形如 `/osu-next/`。 */
   prefix?: string
   host?: string
 }
