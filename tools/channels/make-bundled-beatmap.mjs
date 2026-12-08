@@ -404,7 +404,7 @@ for (const s of STD) {
   addOsu({
     mode: 0,
     version: `${s.version} (timing from ${credit})`,
-    creator: 'su!webo',
+    creator: 'osu!next',
     difficulty: s.diff,
     timing: sscTimingPoints(),
     objects,
@@ -413,7 +413,7 @@ for (const s of STD) {
   addOsu({
     mode: 2,
     version: `Catch ${s.version} (timing from ${credit})`,
-    creator: 'su!webo',
+    creator: 'osu!next',
     difficulty: { ...s.diff, cs: s.diff.cs },
     timing: sscTimingPoints(),
     objects,
@@ -437,7 +437,7 @@ try {
       'Graphics by Lirodon, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Downscaled.',
       'Charts from OutFox Serenity Volume 2.5 (https://github.com/TeamRizu/OutFox-Serenity), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):',
       '  mania charts by Rippy Ripster, Daniel Rotwind, Marukomuru and PCBoyGames; taiko charts by OpenTaiko Team (bol). Converted to the .osu format.',
-      '  osu!standard and osu!catch difficulties were generated from the timing of those charts by su!webo.',
+      '  osu!standard and osu!catch difficulties were generated from the timing of those charts by osu!next.',
       '',
     ].join('\n'),
   )
