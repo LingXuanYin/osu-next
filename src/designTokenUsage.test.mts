@@ -67,6 +67,11 @@ const LOCAL_VARIABLES: readonly LocalVariableGroup[] = [
     ],
   },
   {
+    declaredIn: 'src/screens/menu/Intro.svelte',
+    how: '开屏欢迎语（`introWelcomeFit.ts`）：`--welcome-fit` 是 Svelte 的 `style:--welcome-fit={…}` 指令，由挂载与 resize 时量出的「宽度放得下」系数写出；`--welcome-u` 写在 `.intro-welcome-text` 的 CSS 规则里（= `--u` 乘系数）',
+    names: ['--welcome-fit', '--welcome-u'],
+  },
+  {
     declaredIn: 'src/shell/VolumeOverlay.svelte',
     how: '音量条自己的 CSS 规则：`.vm` / `.vm-master` 写 `--vm-colour`（每根条的主色）与默认 `--vm-size`，`.vm-mute` 写 `--vm-mute-bg`；每根条的直径由模板里的 `style="--vm-size: …px"` 覆盖',
     names: ['--vm-colour', '--vm-mute-bg', '--vm-size'],

@@ -16,7 +16,9 @@
   // 纯前端语境下没有"启动进程"概念）——`App.svelte` 只在模块级 `introPlayed` 标记为 false 时渲染
   // 本组件（模块级变量随整页刷新自然重置，天然实现"刷新会再放、同会话内不重复"）。
   import { onMount, onDestroy } from 'svelte'
-  import { introFrameAt, type IntroFrame } from './introTimeline.ts'
+  import { introFrameAt, INTRO_RULESETS_1_MS, type IntroFrame } from './introTimeline.ts'
+  import { welcomeFitScale } from './introWelcomeFit.ts'
+  import { screenUnits } from '../../design/screenUnits.ts'
   import { createGlitchTriangles, glitchTriangleShape, stepGlitchTriangles, type GlitchTriangle, type Point } from './introGlitch.ts'
   import RulesetIcon from '../RulesetIcon.svelte'
   import { claimSharedLogo } from '../sharedLogo/logoLayerHost.ts'
@@ -37,6 +39,21 @@
   let stageEl: HTMLDivElement | null = null
   let glitchCanvas: HTMLCanvasElement | null = null
   const glitch = createGlitchTriangles()
+
+  /**
+   * 欢迎语的「宽度放得下」系数（`introWelcomeFit.ts`）：文字最宽时（字距涨到欢迎语淡出前的最后一帧）的笔画宽，用一个隐藏的探针按 1 px 一个单位量出来，
+   * 再按此刻的屏幕单位 s1 与视口宽算系数。竖屏手机上单位按长边算，不取这一次 min 文字会比视口宽。桌面与横屏里系数恒为 1。
+   */
+  const WELCOME_FULL_TEXT = introFrameAt(INTRO_RULESETS_1_MS - 1).welcomeText
+  const WELCOME_MAX_SPACING = introFrameAt(INTRO_RULESETS_1_MS - 1).welcomeSpacing
+  let welcomeProbe: HTMLSpanElement | null = null
+  let welcomeFit = $state(1)
+  function measureWelcomeFit(): void {
+    if (!welcomeProbe) return
+    const inkWidthUnits = welcomeProbe.getBoundingClientRect().width - WELCOME_MAX_SPACING
+    const w = window.innerWidth
+    welcomeFit = welcomeFitScale(screenUnits(w, window.innerHeight).s1, w, inkWidthUnits)
+  }
 
   /**
    * 119（A-13）：官方 GlitchingTriangles（`IntroTriangles.cs` `Update()`）——容器 0.4 x 0.16 屏幕、居中，
@@ -144,6 +161,10 @@
 
   onMount(() => {
     mountedAtMs = performance.now()
+    measureWelcomeFit()
+    // 字体晚到会改变字宽：到位后再量一次。
+    void document.fonts?.ready.then(measureWelcomeFit)
+    window.addEventListener('resize', measureWelcomeFit)
     rafHandle = requestAnimationFrame(tick)
     // 修复轮 2（leader 裁定 2026-09-23 item 5）：给"工具栏首页不重放 Intro"这条断言一个真正能
     // 被拔线抓到的信号——此前的 e2e 只断言"点完之后某个时刻 intro-screen count 为 0"，如果
@@ -158,6 +179,7 @@
     }
   })
   onDestroy(() => {
+    window.removeEventListener('resize', measureWelcomeFit)
     if (rafHandle !== null) cancelAnimationFrame(rafHandle)
   })
 </script>
@@ -172,10 +194,13 @@
     <p
       class="intro-welcome-text"
       data-testid="intro-welcome-text"
-      style:letter-spacing="calc(var(--u) * {frame.welcomeSpacing})"
-      style:margin-right="calc(var(--u) * {-frame.welcomeSpacing})"
+      style:--welcome-fit={welcomeFit}
+      style:letter-spacing="calc(var(--welcome-u) * {frame.welcomeSpacing})"
+      style:margin-right="calc(var(--welcome-u) * {-frame.welcomeSpacing})"
     >{frame.welcomeText}</p>
   {/if}
+  <!-- 欢迎语最宽时的探针：1 px 一个单位、不可见、不占位，只为量字宽（见 measureWelcomeFit）。 -->
+  <span class="intro-welcome-probe" aria-hidden="true" bind:this={welcomeProbe} style:letter-spacing="{WELCOME_MAX_SPACING}px">{WELCOME_FULL_TEXT}</span>
 
   {#if frame.rulesetsVisible}
     <!-- 官方 RulesetFlow（:271-300）：外层容器线性缩放，内层图标行的 Scale 与 Spacing 在 1450/1650/1850 瞬切（200/30/10，1/2/4）。
@@ -260,19 +285,34 @@
     pointer-events: none;
   }
 
+  /* 欢迎语的单位：屏幕单位乘「宽度放得下」系数（introWelcomeFit.ts；系数 1 时就是 --u，桌面与横屏不变）。 */
   .intro-welcome-text {
+    --welcome-u: calc(var(--u) * var(--welcome-fit, 1));
     position: relative;
     z-index: 1;
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-light, 300);
     /* 官方 OsuFont Light 42（IntroTriangles.cs:143）；字距由内联样式逐帧给（5 到 50 个单位）。
      * 125：片头在官方 ScalingContainer 里，长度都是屏幕单位，乘 `--u`（与主菜单同一个 u，117；交接给主菜单的 logo 也按它算）。 */
-    font-size: calc(var(--u) * 42);
-    padding-bottom: calc(var(--u) * 10);
+    font-size: calc(var(--welcome-u) * 42);
+    padding-bottom: calc(var(--welcome-u) * 10);
+    white-space: nowrap;
     /* 46a：同上，黑底上的白字属于「无主题可换」的固定值（官方开场欢迎语是默认白色的 `OsuSpriteText`，
      * `IntroTriangles.cs:138`），不进令牌；0.92 是在纯白上压一点、留出与故障层的层次。 */
     color: hsl(0 0% 100% / 0.92);
     margin: 0;
+  }
+
+  .intro-welcome-probe {
+    position: absolute;
+    left: 0;
+    top: 0;
+    visibility: hidden;
+    pointer-events: none;
+    white-space: nowrap;
+    font-family: var(--font-family-base);
+    font-weight: var(--font-weight-light, 300);
+    font-size: 42px;
   }
 
   .intro-rulesets-outer {
